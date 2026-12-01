@@ -78,6 +78,8 @@ export const ERROR_CODES = [
   "canvas.invalid_project_id",
   /** 项目不存在 */
   "canvas.project_not_found",
+  /** 画布中不存在指定的时间线节点 */
+  "canvas.node_not_found",
   /** 项目版本已变化，通常是请求迟到或并发保存 */
   "canvas.project_revision_conflict",
 
@@ -172,6 +174,10 @@ export const ERROR_CODES = [
   "upload.direct_unavailable",
   /** 用户存储配额已满，无法接收新内容 */
   "upload.quota_exceeded",
+  /** derived 上传授权缺失、失效或与文件不匹配 */
+  "upload.authorization_invalid",
+  /** 授权服务暂不可用，上传不得绕过提权 */
+  "upload.authorization_unavailable",
 
   // ── 文件 ──
   /** 文件路径非法 */

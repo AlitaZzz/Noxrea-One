@@ -48,9 +48,13 @@ async function processFile(
   userId: number,
   source: "upload" | "derived",
   maxSizeMb: number,
+  options: { derived: boolean },
 ): Promise<UploadItemResult> {
+  // derived 授权只豁免固定单文件上限；mime、hash、配额与落库复检全部保留。
   const maxSize = maxSizeMb * 1024 * 1024;
-  if (file.size > maxSize) return itemError(index, "upload.file_too_large", { limit: maxSizeMb });
+  if (!options.derived && file.size > maxSize) {
+    return itemError(index, "upload.file_too_large", { limit: maxSizeMb });
+  }
 
   const identity = evaluateUploadIdentity(file.name, file.type);
   if (!identity.admitted) {
@@ -113,13 +117,15 @@ export async function processUploadBatch(
   files: File[],
   userId: number,
   source: "upload" | "derived",
+  options: { derived: boolean } = { derived: false },
 ): Promise<UploadBatchResult> {
   // 批次处理入口读取一次下传，逐文件不再各自访问
   const maxSizeMb = getSetting("upload.max_file_mb");
   const results: UploadItemResult[] = [];
   for (let start = 0; start < files.length; start += FILE_PROCESS_CONCURRENCY) {
     const chunk = files.slice(start, start + FILE_PROCESS_CONCURRENCY);
-    results.push(...await Promise.all(chunk.map((file, offset) => processFile(file, start + offset, userId, source, maxSizeMb))));
+    results.push(...await Promise.all(chunk.map((file, offset) =>
+      processFile(file, start + offset, userId, source, maxSizeMb, options))));
   }
   return { items: results.sort((a, b) => a.index - b.index) };
 }

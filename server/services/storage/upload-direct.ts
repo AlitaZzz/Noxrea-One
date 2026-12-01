@@ -28,6 +28,11 @@ import { createXmlContentDetector } from "./xml-content";
 import { buildStorageKey, getStorageBackend, storedFileView, type StoredFileView } from "./service";
 import { supportsDirectUpload, STAGING_PREFIX, STAGING_KEY_PATTERN } from "./backend";
 import { sweepAgedPrefix } from "./sweep";
+import {
+  DerivedAuthorizationError,
+  resolveDerivedAuthorization,
+  type DerivedUploadAuthorization,
+} from "./upload-authorization";
 
 /** 直传业务错误：路由层按携带的 status/code 直接映射响应 */
 export class UploadDirectError extends Error {
@@ -63,6 +68,33 @@ function cleanupStaging(stagingKey: string): Promise<void> {
 }
 
 /**
+ * 来源与提权标记绑定在票据签发的 staging key 后缀中，complete 只读该服务端记录，
+ * 不信任 complete body 的 source/授权字段：
+ * - `.export`：持有效导出授权，豁免固定单文件上限，且来源必为 derived；
+ * - `.derived`：普通画布加工派生来源，仍受普通上传限制；
+ * - 无后缀：普通原始上传。
+ */
+const EXPORT_TICKET_SUFFIX = ".export";
+const DERIVED_SOURCE_SUFFIX = ".derived";
+
+function stagingKeyOf(userId: number, opts: { privileged: boolean; provenance: "upload" | "derived" }): string {
+  const suffix = opts.privileged
+    ? EXPORT_TICKET_SUFFIX
+    : opts.provenance === "derived"
+      ? DERIVED_SOURCE_SUFFIX
+      : "";
+  return `${STAGING_PREFIX}${userId}/${randomUUID()}${suffix}`;
+}
+
+function ticketFlags(stagingKey: string): { privileged: boolean; provenance: "upload" | "derived" } {
+  const privileged = stagingKey.endsWith(EXPORT_TICKET_SUFFIX);
+  return {
+    privileged,
+    provenance: privileged || stagingKey.endsWith(DERIVED_SOURCE_SUFFIX) ? "derived" : "upload",
+  };
+}
+
+/**
  * 直传票据：先查秒传（同用户同 hash 已有对象即直接返回），否则签发
  * staging 预签名 PUT。准入与中转同一口径（evaluateUploadIdentity：白名单 MIME
  * 或白名单扩展名任一命中即受理；无字节可嗅探，两侧皆缺即 415 快速失败）。
@@ -71,17 +103,43 @@ function cleanupStaging(stagingKey: string): Promise<void> {
  */
 export async function createUploadTicket(
   userId: number,
-  input: { hash: string; size: number; name: string; contentType?: string },
+  input: {
+    hash: string;
+    size: number;
+    name: string;
+    contentType?: string;
+    /** 来源标记：只写入 file_object.source，不参与限制分派 */
+    source?: "upload" | "derived";
+    derived?: { purpose: "timeline-export"; projectId: string; intentId: string; timelineNodeId: string };
+    derivedAuthorization?: string;
+  },
 ): Promise<UploadTicket> {
-  const backend = getStorageBackend();
   // 直传能力统一判定（与 mode/complete 同口径）：票据是直传链路入口，缺能力在此 fail-fast，
   // 客户端字节尚未出发，不会出现「票据已签发、完成必 409」的半链路
+  const backend = getStorageBackend();
   if (!supportsDirectUpload(backend)) {
     throw new UploadDirectError(409, "upload.direct_unavailable");
   }
 
+  // 用途标识不能单独提权：必须同时持服务端签发的凭据，且票面用途与授权记录逐项一致
+  let authorization: DerivedUploadAuthorization | null = null;
+  if (input.derived || input.derivedAuthorization) {
+    if (!input.derived || !input.derivedAuthorization) {
+      throw new DerivedAuthorizationError(403, "upload.authorization_invalid");
+    }
+    authorization = await resolveDerivedAuthorization(userId, input.derivedAuthorization);
+    if (
+      input.derived.purpose !== authorization.purpose ||
+      input.derived.projectId !== authorization.projectId ||
+      input.derived.intentId !== authorization.intentId ||
+      input.derived.timelineNodeId !== authorization.timelineNodeId
+    ) {
+      throw new DerivedAuthorizationError(403, "upload.authorization_invalid");
+    }
+  }
+
   const maxSizeMb = getSetting("upload.max_file_mb");
-  if (input.size > maxSizeMb * 1024 * 1024) {
+  if (!authorization && input.size > maxSizeMb * 1024 * 1024) {
     throw new UploadDirectError(413, "upload.file_too_large", { limit: maxSizeMb });
   }
   const identity = evaluateUploadIdentity(input.name, input.contentType);
@@ -105,7 +163,11 @@ export async function createUploadTicket(
   }
 
   const contentType = identity.whitelistedMime ?? mimeByExt(identity.nameExt);
-  const stagingKey = `${STAGING_PREFIX}${userId}/${randomUUID()}`;
+  // 导出产物在语义上必为 derived 来源；普通上传的来源标记按票面记录。
+  const stagingKey = stagingKeyOf(userId, {
+    privileged: authorization !== null,
+    provenance: authorization ? "derived" : input.source ?? "upload",
+  });
   const uploadUrl = await backend.presignPut(stagingKey, { contentType });
   return {
     duplicate: false,
@@ -122,7 +184,7 @@ export async function createUploadTicket(
  */
 export async function completeDirectUpload(
   userId: number,
-  input: { stagingKey: string; hash: string; name: string; contentType?: string; source?: "upload" | "derived" },
+  input: { stagingKey: string; hash: string; name: string; contentType?: string },
 ): Promise<DirectUploadResult> {
   const backend = getStorageBackend();
   // 直传能力统一判定（与 mode/ticket 同口径）；谓词同时收窄 presignPut / copy
@@ -149,8 +211,10 @@ export async function completeDirectUpload(
   if (!stat) {
     throw new UploadDirectError(404, "upload.staging_missing");
   }
+  // 来源与提权以票据签发的 staging key 后缀为准；complete body 不读取这些字段。
+  const flags = ticketFlags(input.stagingKey);
   const maxSizeMb = getSetting("upload.max_file_mb");
-  if (stat.size > maxSizeMb * 1024 * 1024) {
+  if (!flags.privileged && stat.size > maxSizeMb * 1024 * 1024) {
     await cleanupStaging(input.stagingKey);
     throw new UploadDirectError(413, "upload.file_too_large", { limit: maxSizeMb });
   }
@@ -221,7 +285,7 @@ export async function completeDirectUpload(
     size: stat.size,
     mimeType: mime,
     ext: finalExt,
-    source: input.source ?? "upload",
+    source: flags.provenance,
   });
 
   // 体检门槛（仅视频）内聚于 probeUploadVideo

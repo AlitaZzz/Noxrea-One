@@ -11,6 +11,7 @@ import type { ApiErrorBody } from "@/lib/api/error-message";
 import { parseErrorBody, resolveApiError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
 import { captureSession, onSessionChange } from "@/lib/session-lifecycle";
+import { uploadRetryAfterMs } from "@/lib/utils/retry-after";
 
 // 同源请求：/api/* 由 next.config.ts 的 rewrites 透明代理至 server/ 的 Hono 服务
 export const BASE = "";
@@ -194,19 +195,6 @@ function parseJsonSafe(text: string): unknown {
 }
 
 /**
- * 解析 Retry-After 头（秒数或 HTTP 日期两种官方格式），返回应等待的毫秒数。
- * 网关 / 限流中间件可能下发任一格式；解析失败或已过期返回 undefined，由调用方退回指数退避。
- */
-function parseRetryAfterMs(header: string | null): number | undefined {
-  if (!header?.trim()) return undefined;
-  const seconds = Number(header);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-  const at = new Date(header).getTime();
-  if (!Number.isNaN(at)) return Math.max(0, at - Date.now());
-  return undefined;
-}
-
-/**
  * XHR 上传共用底座：挂起检测（传输 / 响应双档位）、离线止损、会话与逐操作中止。
  * 应用 API（POST /api/*，会话凭据 + envelope）与 S3 预签名直传 PUT（外域、无凭据）
  * 共用同一传输语义，只有请求构造与响应解析不同（由调用方回调完成）。
@@ -216,6 +204,8 @@ function xhrUploadWithWatch<T>(opts: {
   url: string;
   body: FormData | Blob;
   contentType?: string;
+  /** 应用 API 的附加请求头：derived 上传授权等服务端凭据 */
+  headers?: Record<string, string>;
   /** 应用 API：会话绑定 + 全局 401 处理；预签名直传（外域）为 false */
   sessionBound: boolean;
   signal?: AbortSignal;
@@ -228,6 +218,7 @@ function xhrUploadWithWatch<T>(opts: {
     const xhr = new XMLHttpRequest();
     xhr.open(opts.method, opts.url);
     if (opts.contentType) xhr.setRequestHeader("Content-Type", opts.contentType);
+    for (const [name, value] of Object.entries(opts.headers ?? {})) xhr.setRequestHeader(name, value);
 
     // 挂起检测：传输阶段看字节是否推进，等待响应阶段看服务端是否回应
     let lastActiveAt = Date.now();
@@ -311,12 +302,14 @@ export function apiUploadWithProgress<T = unknown>(
   path: string,
   formData: FormData,
   onProgress?: (pct: number, loaded: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  headers?: Record<string, string>
 ): Promise<T> {
   return xhrUploadWithWatch<T>({
     method: "POST",
     url: `${BASE}${path}`,
     body: formData,
+    headers,
     sessionBound: true,
     onProgress,
     signal,
@@ -332,7 +325,7 @@ export function apiUploadWithProgress<T = unknown>(
           : xhr.status >= 500
             ? i18n.t("error.upload.server_error", { status: xhr.status })
             : i18n.t("error.upload.http_error", { status: xhr.status });
-        const retryAfterMs = parseRetryAfterMs(xhr.getResponseHeader?.("Retry-After"));
+        const retryAfterMs = uploadRetryAfterMs(xhr.getResponseHeader?.("Retry-After"));
         throw new UploadTransportError("http", message, xhr.status, retryAfterMs);
       }
       try { return unwrapBody<T>(JSON.parse(xhr.responseText)); }
@@ -362,7 +355,7 @@ export function apiPresignedPutWithProgress(
     signal,
     parse: (xhr) => {
       if (xhr.status < 200 || xhr.status >= 300) {
-        const retryAfterMs = parseRetryAfterMs(xhr.getResponseHeader?.("Retry-After"));
+        const retryAfterMs = uploadRetryAfterMs(xhr.getResponseHeader?.("Retry-After"));
         throw new UploadTransportError(
           "http",
           i18n.t("error.upload.http_error", { status: xhr.status }),

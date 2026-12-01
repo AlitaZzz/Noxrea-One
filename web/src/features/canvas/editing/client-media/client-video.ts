@@ -34,7 +34,12 @@ import {
 import { SoundTouch } from "soundtouchjs";
 
 import { apiUploadWithProgress } from "@/lib/api/client";
-import { credentialsForDelivery, type FileDelivery, resolveMediaUrlWithRetry } from "@/lib/file-access";
+import {
+  credentialsForDelivery,
+  type FileDelivery,
+  resolveMediaUrlWithRetry,
+  throwIfAborted,
+} from "@/lib/file-access";
 import { isUploadResult, type UploadBatchResponse } from "@/lib/utils/upload";
 
 import { isProbeUnsupported, mapFraction, markProbeUnsupported, resolveVideoBitrate } from "./support";
@@ -99,7 +104,7 @@ async function openVideoSourceOrThrow(
   signal?: AbortSignal,
   opts: { videoMuxOnly?: boolean } = {},
 ): Promise<ClientVideoSource> {
-  ensureNotAborted(signal);
+  throwIfAborted(signal);
   // 本次探测的唯一档位：按操作所需收口（Spec 规则 1.1），缓存读写共用
   const probeTier = opts.videoMuxOnly ? "video-mux" : "video-decode";
   // 缓存查询按档位：mux 档失败（无编码描述）蕴含解码必败，同时封杀两类
@@ -112,7 +117,7 @@ async function openVideoSourceOrThrow(
   // 字节按分发形态直连（S3 签名 URL / local 应用流式），与媒体元素同一解析层。
   // 描述在途期间可被取消：signal 必须传入，取消后不再打开媒体源。
   const { url: accessUrl, delivery } = await resolveMediaUrlWithRetry(videoRef, { signal });
-  ensureNotAborted(signal);
+  throwIfAborted(signal);
   const input = new Input({
     source: mediaSourceOf(accessUrl, delivery),
     formats: ALL_FORMATS,
@@ -121,7 +126,7 @@ async function openVideoSourceOrThrow(
     if (!(await input.canRead())) {
       throw new ClientUnsupportedError("容器格式不可解析");
     }
-    ensureNotAborted(signal);
+    throwIfAborted(signal);
     const videoTrack = await input.getPrimaryVideoTrack();
     if (!videoTrack) {
       throw new ClientUnsupportedError("视频轨缺失");
@@ -132,7 +137,7 @@ async function openVideoSourceOrThrow(
     if (opts.videoMuxOnly ? !(await videoTrack.getDecoderConfig()) : !(await videoTrack.canDecode())) {
       throw new ClientUnsupportedError(opts.videoMuxOnly ? "视频轨缺少编码描述" : "视频轨不可解码");
     }
-    ensureNotAborted(signal);
+    throwIfAborted(signal);
     const audioTrack = await input.getPrimaryAudioTrack();
     return { input, videoTrack, audioTrack };
   } catch (err) {
@@ -169,7 +174,7 @@ async function openAudioSourceOrThrow(
   audioRef: string,
   signal?: AbortSignal,
 ): Promise<ClientAudioSource> {
-  ensureNotAborted(signal);
+  throwIfAborted(signal);
   // 键用逻辑引用（存储 key），不随签名 URL 跨窗口轮换
   if (isProbeUnsupported("audio", audioRef)) {
     throw new ClientUnsupportedError("音频源此前探测失败（会话缓存命中）");
@@ -177,13 +182,13 @@ async function openAudioSourceOrThrow(
   // 字节按分发形态直连（S3 签名 URL / local 应用流式），与媒体元素同一解析层。
   // 描述在途期间可被取消：signal 必须传入，取消后不再打开媒体源。
   const { url: accessUrl, delivery } = await resolveMediaUrlWithRetry(audioRef, { signal });
-  ensureNotAborted(signal);
+  throwIfAborted(signal);
   const input = new Input({ source: mediaSourceOf(accessUrl, delivery), formats: ALL_FORMATS });
   try {
     if (!(await input.canRead())) {
       throw new ClientUnsupportedError("音频容器不可解析");
     }
-    ensureNotAborted(signal);
+    throwIfAborted(signal);
     const audioTrack = await input.getPrimaryAudioTrack();
     if (!audioTrack || !(await audioTrack.canDecode())) {
       throw new ClientUnsupportedError("音频轨缺失或不可解码");
@@ -198,14 +203,10 @@ async function openAudioSourceOrThrow(
   }
 }
 
-function ensureNotAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-}
-
 /**
  * 管线失败的归一出口（Spec 规则 1.6 回退边界）：上传失败原样放行（调用方按
  * 普通失败上报 + 手动重试，不回退），其余包装为 ClientUnsupportedError 触发
- * 服务端兜底。中止由调用方先行的 ensureNotAborted 处理，不经过这里。
+ * 服务端兜底。中止由调用方先行的 throwIfAborted 处理，不经过这里。
  */
 function toPipelineFailure(label: string, err: unknown): Error {
   if (err instanceof ClientUploadError) return err;
@@ -243,7 +244,7 @@ async function runWithAbortCancel(
   onCancel: () => void,
   execute: () => Promise<void>,
 ): Promise<void> {
-  ensureNotAborted(signal);
+  throwIfAborted(signal);
   signal?.addEventListener("abort", onCancel, { once: true });
   try {
     await execute();
@@ -289,7 +290,7 @@ async function uploadDerivedFile(
       opts.signal,
     );
   } catch (err) {
-    // 取消原样上抛（中止语义由调用方的 ensureNotAborted 归一），其余归一为上传失败
+    // 取消原样上抛（中止语义由调用方的 throwIfAborted 归一），其余归一为上传失败
     if (opts.signal?.aborted) throw err;
     throw new ClientUploadError(err instanceof Error ? err.message : String(err), { cause: err });
   }
@@ -316,7 +317,7 @@ export async function tryClipOnClient(
   range: { start: number; end: number },
   opts: ClientOperationOptions = {},
 ): Promise<{ url: string; key: string }> {
-  ensureNotAborted(opts.signal);
+  throwIfAborted(opts.signal);
   // openVideoSourceOrThrow 在 try 内：源读取网络失败按 Spec「异常与边界」归入管线异常回退
   // 服务端，而不是作为意外异常跳过兜底
   let source: ClientVideoSource | undefined;
@@ -377,9 +378,9 @@ export async function tryClipOnClient(
     return { url: uploaded.url, key: uploaded.key };
   } catch (err) {
     // 失败路径取消产物（仅活动态，见 cancelIfCancellable）；中止经
-    // ensureNotAborted 原样抛出
+    // throwIfAborted 原样抛出
     await cancelIfCancellable(conversion);
-    ensureNotAborted(opts.signal);
+    throwIfAborted(opts.signal);
     throw toPipelineFailure("片段截取", err);
   } finally {
     source?.input.dispose();
@@ -397,7 +398,7 @@ export async function tryCropOnClient(
   rect: CropRectPx,
   opts: ClientOperationOptions = {},
 ): Promise<{ url: string; key: string }> {
-  ensureNotAborted(opts.signal);
+  throwIfAborted(opts.signal);
   // openVideoSourceOrThrow 在 try 内：同片段截取，源读取网络失败回退服务端
   let source: ClientVideoSource | undefined;
   let output: Output<Mp4OutputFormat, BufferTarget> | undefined;
@@ -470,7 +471,7 @@ export async function tryCropOnClient(
     for await (const sample of sink.samples()) {
       // 中止 / 编码异常时也必须释放已产出的帧（VideoFrame 底层资源只能显式 close）
       try {
-        ensureNotAborted(opts.signal);
+        throwIfAborted(opts.signal);
         await videoSource.add(sample); // await 即背压：编码跟不上时暂停取帧
       } finally {
         sample.close();
@@ -481,7 +482,7 @@ export async function tryCropOnClient(
 
     if (audioSink && audioSource) {
       for await (const packet of audioSink.packets()) {
-        ensureNotAborted(opts.signal);
+        throwIfAborted(opts.signal);
         await audioSource.add(packet, audioMeta);
         audioMeta = undefined; // decoderConfig 只需随首个包提供
       }
@@ -502,7 +503,7 @@ export async function tryCropOnClient(
   } catch (err) {
     // 失败路径取消产物（仅活动态，见 cancelIfCancellable）
     await cancelIfCancellable(output);
-    ensureNotAborted(opts.signal);
+    throwIfAborted(opts.signal);
     throw toPipelineFailure("裁剪", err);
   } finally {
     source?.input.dispose();
@@ -524,7 +525,7 @@ export async function tryDetachAudioOnClient(
   videoKey: string,
   opts: ClientOperationOptions = {},
 ): Promise<DetachedAudioClientResult> {
-  ensureNotAborted(opts.signal);
+  throwIfAborted(opts.signal);
   // openVideoSourceOrThrow 在 try 内：同片段截取，源读取网络失败回退服务端
   let source: ClientVideoSource | undefined;
   let audioConv: Conversion | undefined;
@@ -596,7 +597,7 @@ export async function tryDetachAudioOnClient(
     // 失败路径取消两路产物（仅活动态，见 cancelIfCancellable）
     await cancelIfCancellable(audioConv);
     await cancelIfCancellable(videoConv);
-    ensureNotAborted(opts.signal);
+    throwIfAborted(opts.signal);
     throw toPipelineFailure("分离音轨", err);
   } finally {
     source?.input.dispose();
@@ -617,7 +618,7 @@ export async function tryApplyAudioSpeedOnClient(
   speed: number,
   opts: ClientOperationOptions = {},
 ): Promise<{ url: string; key: string }> {
-  ensureNotAborted(opts.signal);
+  throwIfAborted(opts.signal);
   // openAudioSourceOrThrow 在 try 内：源读取网络失败与探测失败同归回退路径
   let input: Input | undefined;
   // 失败路径取消 Output：output.start() 之后的编码循环中途失败 / 被取消时，
@@ -627,7 +628,7 @@ export async function tryApplyAudioSpeedOnClient(
     const audio = await openAudioSourceOrThrow(audioKey, opts.signal);
     input = audio.input;
     const { audioTrack } = audio;
-    ensureNotAborted(opts.signal);
+    throwIfAborted(opts.signal);
     if (!(await canEncodeAudio("aac"))) {
       throw new ClientUnsupportedError("无可用的 AAC 音频编码器");
     }
@@ -649,7 +650,7 @@ export async function tryApplyAudioSpeedOnClient(
     for await (const sample of sink.samples()) {
       // 中止 / 拷贝异常时也必须释放已产出的样本（AudioSample 底层资源只能显式 close）
       try {
-        ensureNotAborted(opts.signal);
+        throwIfAborted(opts.signal);
         for (let ch = 0; ch < channelCount; ch++) {
           const plane = new Float32Array(sample.numberOfFrames);
           // 按 planar 平面逐通道拷取：交错格式下 planeIndex 必须 0，逐通道必须用 planar
@@ -710,7 +711,7 @@ export async function tryApplyAudioSpeedOnClient(
 
     const feedChunkFrames = 8192;
     for (let offset = 0; offset < inFrames; offset += feedChunkFrames) {
-      ensureNotAborted(opts.signal);
+      throwIfAborted(opts.signal);
       const frames = Math.min(feedChunkFrames, inFrames - offset);
       const chunk = new Float32Array(frames * 2);
       for (let i = 0; i < frames; i++) {
@@ -746,7 +747,7 @@ export async function tryApplyAudioSpeedOnClient(
 
     const chunkFrames = 4096;
     for (let offset = 0; offset < outFrames; offset += chunkFrames) {
-      ensureNotAborted(opts.signal);
+      throwIfAborted(opts.signal);
       const frames = Math.min(chunkFrames, outFrames - offset);
       let data: Float32Array;
       if (mono) {
@@ -783,7 +784,7 @@ export async function tryApplyAudioSpeedOnClient(
   } catch (err) {
     // 失败路径取消产物（仅活动态，见 cancelIfCancellable）
     await cancelIfCancellable(output);
-    ensureNotAborted(opts.signal);
+    throwIfAborted(opts.signal);
     throw toPipelineFailure("音频变速", err);
   } finally {
     input?.dispose();
@@ -799,7 +800,7 @@ export async function tryExtractAudioClipOnClient(
   range: { start: number; end: number },
   opts: ClientOperationOptions = {},
 ): Promise<{ url: string; key: string }> {
-  ensureNotAborted(opts.signal);
+  throwIfAborted(opts.signal);
   // openAudioSourceOrThrow 在 try 内：源读取网络失败与探测失败同归回退路径
   let input: Input | undefined;
   let conversion: Conversion | undefined;
@@ -807,7 +808,7 @@ export async function tryExtractAudioClipOnClient(
     const audio = await openAudioSourceOrThrow(audioKey, opts.signal);
     input = audio.input;
     const { audioTrack } = audio;
-    ensureNotAborted(opts.signal);
+    throwIfAborted(opts.signal);
     await ensureAacConvertible(audioTrack);
 
     const target = new BufferTarget();
@@ -843,9 +844,9 @@ export async function tryExtractAudioClipOnClient(
     return { url: uploaded.url, key: uploaded.key };
   } catch (err) {
     // 失败路径取消产物（仅活动态，见 cancelIfCancellable）；中止经
-    // ensureNotAborted 原样抛出
+    // throwIfAborted 原样抛出
     await cancelIfCancellable(conversion);
-    ensureNotAborted(opts.signal);
+    throwIfAborted(opts.signal);
     throw toPipelineFailure("音频片段截取", err);
   } finally {
     input?.dispose();

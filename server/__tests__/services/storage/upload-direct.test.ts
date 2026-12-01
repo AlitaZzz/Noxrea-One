@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   persist: vi.fn(),
   probe: vi.fn(),
   getStorageBackend: vi.fn(),
+  resolveDerivedAuthorization: vi.fn(),
 }));
 
 vi.mock("@server/core/config", () => ({
@@ -47,6 +48,14 @@ vi.mock("@server/services/storage/service", () => ({
   },
 }));
 vi.mock("@server/services/storage/persist", () => ({ persistFileObject: mocks.persist }));
+vi.mock("@server/services/storage/upload-authorization", () => ({
+  DERIVED_UPLOAD_PURPOSE: "timeline-export",
+  DerivedAuthorizationError: class extends Error {
+    constructor(readonly status: number, readonly code: string) { super(code); }
+  },
+  resolveDerivedAuthorization: mocks.resolveDerivedAuthorization,
+  issueDerivedAuthorization: vi.fn(),
+}));
 vi.mock("@server/services/storage/media-probe", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@server/services/storage/media-probe")>()),
   probeUploadVideo: mocks.probe,
@@ -83,6 +92,12 @@ beforeEach(() => {
   mocks.aggregate.mockResolvedValue({ _sum: { size: null } });
   mocks.persist.mockResolvedValue({ width: 10, height: 20, duration: null });
   mocks.probe.mockResolvedValue(undefined);
+  mocks.resolveDerivedAuthorization.mockResolvedValue({
+    purpose: "timeline-export",
+    projectId: "project-1",
+    intentId: "intent-1",
+    timelineNodeId: "timeline-1",
+  });
 });
 
 describe("createUploadTicket", () => {
@@ -102,6 +117,61 @@ describe("createUploadTicket", () => {
       code: "upload.file_too_large",
       ctx: { limit: 1 },
     });
+  });
+
+  it("持服务端导出授权时不受固定单文件上限约束，票据标记 export", async () => {
+    const result = await createUploadTicket(USER, {
+      ...input,
+      size: 200 * 1024 * 1024,
+      derived: {
+        purpose: "timeline-export",
+        projectId: "project-1",
+        intentId: "intent-1",
+        timelineNodeId: "timeline-1",
+      },
+      derivedAuthorization: "server-issued-token",
+    });
+    expect(result).not.toHaveProperty("duplicate", true);
+    expect(result).not.toHaveProperty("derived_authorization");
+    expect(mocks.presignPut.mock.calls[0][0]).toMatch(/\.export$/);
+  });
+
+  it("票面用途与授权记录不一致时拒绝", async () => {
+    await expect(createUploadTicket(USER, {
+      ...input,
+      derived: {
+        purpose: "timeline-export",
+        projectId: "other-project",
+        intentId: "intent-1",
+        timelineNodeId: "timeline-1",
+      },
+      derivedAuthorization: "server-issued-token",
+    })).rejects.toMatchObject({ status: 403, code: "upload.authorization_invalid" });
+    expect(mocks.presignPut).not.toHaveBeenCalled();
+  });
+
+  it("只有用途标识没有服务端授权时不得提权", async () => {
+    await expect(createUploadTicket(USER, {
+      ...input,
+      size: 2 * 1024 * 1024,
+      derived: {
+        purpose: "timeline-export",
+        projectId: "project-1",
+        intentId: "intent-1",
+        timelineNodeId: "timeline-1",
+      },
+    })).rejects.toMatchObject({ status: 403, code: "upload.authorization_invalid" });
+  });
+
+  it("普通加工派生来源只记录来源标记，仍受普通单文件上限约束", async () => {
+    const result = await createUploadTicket(USER, { ...input, source: "derived" });
+    expect(result).not.toHaveProperty("duplicate", true);
+    expect(mocks.presignPut.mock.calls[0][0]).toMatch(/\.derived$/);
+    await expect(createUploadTicket(USER, {
+      ...input,
+      size: 2 * 1024 * 1024,
+      source: "derived",
+    })).rejects.toMatchObject({ status: 413, code: "upload.file_too_large" });
   });
 
   it("扩展名不受支持：415 unsupported_type", async () => {
@@ -422,12 +492,29 @@ describe("completeDirectUpload", () => {
     expect(mocks.delete).not.toHaveBeenCalled();
   });
 
-  it("source=derived 透传落库（画布派生文件）", async () => {
+  it("票据标记 derived 时按服务端记录落库为加工派生来源", async () => {
     mocks.stat.mockResolvedValueOnce({ size: content.length, mtimeMs: 1 });
     mocks.get.mockResolvedValueOnce(Readable.from([Buffer.from(content)]));
 
-    await completeDirectUpload(USER, { stagingKey: STAGING, hash, name: "a.png", source: "derived" });
+    await completeDirectUpload(USER, { stagingKey: `${STAGING}.derived`, hash, name: "a.png" });
     expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({ source: "derived" }));
+  });
+
+  it("票据标记 export 时豁免固定单文件上限，并按导出产物来源落库", async () => {
+    const big = Buffer.alloc(2 * 1024 * 1024, 1);
+    mocks.stat.mockResolvedValueOnce({ size: big.length, mtimeMs: 1 });
+    mocks.get.mockResolvedValueOnce(Readable.from([big]));
+
+    await completeDirectUpload(USER, { stagingKey: `${STAGING}.export`, hash: sha256(big), name: "export.mp4" });
+    expect(mocks.copy).toHaveBeenCalled();
+    expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({ source: "derived" }));
+  });
+
+  it("无标记的普通 staging 超限仍拒绝", async () => {
+    mocks.stat.mockResolvedValueOnce({ size: 2 * 1024 * 1024, mtimeMs: 1 });
+    await expect(
+      completeDirectUpload(USER, { stagingKey: STAGING, hash, name: "a.png" }),
+    ).rejects.toMatchObject({ status: 413, code: "upload.file_too_large" });
   });
 
   it("视频扩展名：落库后经探测返回 media_warning", async () => {

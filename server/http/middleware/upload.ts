@@ -10,12 +10,30 @@ import { GateRejectedError, waitForUserConcurrency } from "@server/core/ratelimi
 import { failClientDisconnected, failCode } from "@server/core/response";
 import { getSetting } from "@server/core/settings";
 import { authenticateRequest, type AuthUser } from "@server/http/middleware/auth";
+import {
+  DerivedAuthorizationError,
+  resolveDerivedAuthorization,
+} from "@server/services/storage/upload-authorization";
+import { DERIVED_AUTH_HEADER } from "@server/services/storage/upload-authorization-contract";
 
 export type UploadEnv = {
   Variables: {
     uploadUser: AuthUser;
+    /** 已通过服务端校验的 derived 授权；未核验前不得放宽任何限制 */
+    derivedAuthorization: {
+      purpose: "timeline-export";
+      projectId: string;
+      intentId: string;
+      timelineNodeId: string;
+    } | null;
   };
 };
+
+declare module "hono" {
+  interface ContextVariableMap {
+    derivedAuthorization: UploadEnv["Variables"]["derivedAuthorization"];
+  }
+}
 
 /** 认证并挂载 uploadUser，供并发租约中间件与处理器读取 */
 export const requireUploadUser: MiddlewareHandler<UploadEnv> = async (c, next) => {
@@ -23,6 +41,30 @@ export const requireUploadUser: MiddlewareHandler<UploadEnv> = async (c, next) =
   if ("error" in auth) return auth.error;
   c.set("uploadUser", auth.user);
   return next();
+};
+
+/**
+ * 在流式 body 限制之前核验 derived 授权：无效凭据直接失败，
+ * 不让「仅持有 header」提前获得更大的请求体预算。
+ */
+export const verifyDerivedAuthorization: MiddlewareHandler<UploadEnv> = async (c, next) => {
+  const token = c.req.raw.headers.get(DERIVED_AUTH_HEADER);
+  if (!token) {
+    c.set("derivedAuthorization", null);
+    return next();
+  }
+  try {
+    const authorization = await resolveDerivedAuthorization(c.get("uploadUser").id, token);
+    // 用途标识必须与本次请求一致：防止把已签发的授权挪作其它 derived 用途。
+    if (c.req.query("source") !== "derived") {
+      throw new DerivedAuthorizationError(403, "upload.authorization_invalid");
+    }
+    c.set("derivedAuthorization", authorization);
+    return next();
+  } catch (err) {
+    if (err instanceof DerivedAuthorizationError) return failCode(err.status, err.code);
+    throw err;
+  }
 };
 
 export function uploadConcurrencyLease(): MiddlewareHandler<UploadEnv> {

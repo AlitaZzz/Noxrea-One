@@ -15,11 +15,12 @@ import type { StorageCapabilities, StorageProvider } from "./providers";
 export const STAGING_PREFIX = "staging/";
 
 /**
- * staging key 严格形态：{prefix}{userId}/{uuid-v4}。
+ * staging key 严格形态：{prefix}{userId}/{uuid-v4}，可带票据标记后缀：
+ * `.export`（导出授权产物）或 `.derived`（普通加工派生来源）。
  * 直传 ticket 校验与归属解析（ownership.ts）共用同一形态知识，防止两份拷贝漂移。
  */
 export const STAGING_KEY_PATTERN = new RegExp(
-  `^${STAGING_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\d+)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
+  `^${STAGING_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\d+)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.(?:export|derived))?$`,
 );
 
 /**

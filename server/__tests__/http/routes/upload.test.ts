@@ -7,17 +7,28 @@ const mocks = vi.hoisted(() => ({
   probeUpload: vi.fn(),
   aggregate: vi.fn(),
   findUnique: vi.fn(),
+  projectFindFirst: vi.fn(),
+  redisGet: vi.fn(),
+  redisSet: vi.fn(),
 }));
 
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 
 vi.mock("@server/core/database/client", () => ({
-  prisma: { fileObject: { findUnique: mocks.findUnique, aggregate: mocks.aggregate } },
+  prisma: {
+    fileObject: { findUnique: mocks.findUnique, aggregate: mocks.aggregate },
+    canvasProject: { findFirst: mocks.projectFindFirst },
+  },
+}));
+
+vi.mock("@server/core/redis/client", () => ({
+  getRequestPathRedis: () => ({ get: mocks.redisGet, set: mocks.redisSet }),
 }));
 
 vi.mock("@server/core/config", () => ({
   getConfig: () => ({
     UPLOAD_BATCH_MAX_MB: 2,
+    UPLOAD_DERIVED_BODY_MAX_MB: 32,
     UPLOAD_DIR: "uploads",
     LOG_LEVEL: "silent",
     ALLOW_INSECURE_SECRETS: true,
@@ -68,6 +79,11 @@ beforeEach(() => {
   mocks.aggregate.mockResolvedValue({ _sum: { size: null } });
   // 配额判定去重感知（quota.ts findQuotaViolation）：中转通道净增内容预检会查既有行，默认未命中
   mocks.findUnique.mockResolvedValue(null);
+  mocks.projectFindFirst.mockResolvedValue({
+    canvasData: JSON.stringify({ nodes: [{ id: "timeline-1", type: "timeline-node" }] }),
+  });
+  mocks.redisSet.mockResolvedValue("OK");
+  mocks.redisGet.mockResolvedValue(null);
 });
 
 const errorOf = async (res: Response): Promise<{ error: string; ctx?: unknown }> =>
@@ -238,6 +254,170 @@ describe("POST /api/files/upload 体积校验", () => {
       }),
     );
     expect(saveOrder).toEqual(keys);
+  });
+
+  describe("derived 中转授权", () => {
+    const authHeader = { "x-noxrea-derived-authorization": "server-issued-token" };
+    const authRecord = JSON.stringify({
+      userId: 1,
+      purpose: "timeline-export",
+      projectId: "p1",
+      intentId: "intent-1",
+      timelineNodeId: "timeline-1",
+    });
+
+    async function issueAuth(): Promise<void> {
+      const res = await router.request("/api/files/upload-derived-authorization", {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: "p1",
+          timeline_node_id: "timeline-1",
+          intent_id: "intent-1",
+          purpose: "timeline-export",
+        }),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { data: { authorization: string } };
+      expect(body.data.authorization).toBeTruthy();
+    }
+
+    it("授权端点拒绝超过 JSON 体积上限的请求体", async () => {
+      const res = await router.request("/api/files/upload-derived-authorization", {
+        method: "POST",
+        headers: { "content-length": String(128 * 1024) },
+        body: "{}",
+      });
+      expect(res.status).toBe(413);
+      expect((await errorOf(res)).error).toBe("common.body_too_large");
+      expect(mocks.redisSet).not.toHaveBeenCalled();
+    });
+
+    it("签发前校验画布归属与节点存在", async () => {
+      mocks.projectFindFirst.mockResolvedValueOnce(null);
+      const res = await router.request("/api/files/upload-derived-authorization", {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: "p1",
+          timeline_node_id: "timeline-1",
+          intent_id: "intent-1",
+          purpose: "timeline-export",
+        }),
+      });
+      expect(res.status).toBe(404);
+      expect((await errorOf(res)).error).toBe("canvas.project_not_found");
+      expect(mocks.redisSet).not.toHaveBeenCalled();
+    });
+
+    it("无授权时 ?source=derived 不能放宽单文件或批次体积限制", async () => {
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array(1.5 * MB)], "export.mp4", { type: "video/mp4" }));
+      const res = await router.request("/api/files/upload?source=derived", { method: "POST", body: form });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { data: { items: Array<{ ok: boolean; error?: { code: string } }> } };
+      expect(body.data.items[0]).toMatchObject({ ok: false, error: { code: "upload.file_too_large" } });
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
+
+    it("无授权时 ?source=derived 仍是普通加工来源，按普通限制上传并记录来源", async () => {
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array(64)], "crop.png", { type: "image/png" }));
+      const res = await router.request("/api/files/upload?source=derived", { method: "POST", body: form });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { data: { items: Array<{ ok: boolean }> } };
+      expect(body.data.items[0].ok).toBe(true);
+      expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({ source: "derived" }));
+    });
+
+    it("持有效授权时按独立请求体上限分派，单文件大小不受普通上限约束", async () => {
+      await issueAuth();
+      mocks.redisGet.mockResolvedValueOnce(authRecord);
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array(1.5 * MB)], "export.mp4", { type: "video/mp4" }));
+      const res = await router.request("/api/files/upload?source=derived", {
+        method: "POST",
+        headers: authHeader,
+        body: form,
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { data: { items: Array<{ ok: boolean }> } };
+      expect(body.data.items[0].ok).toBe(true);
+      expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({ source: "derived" }));
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+    });
+
+    it("derived 批次超限的 413 携带 derived 限额，而非普通批次限额", async () => {
+      await issueAuth();
+      mocks.redisGet.mockResolvedValueOnce(authRecord);
+      // 普通批次为 20 个文件 / 2MB；derived 为单文件批次 / 32MB 请求体
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array([1])], "a.mp4", { type: "video/mp4" }));
+      form.append("file", new File([new Uint8Array([2])], "b.mp4", { type: "video/mp4" }));
+      const res = await router.request("/api/files/upload?source=derived", {
+        method: "POST",
+        headers: authHeader,
+        body: form,
+      });
+      expect(res.status).toBe(413);
+      expect(await errorOf(res)).toMatchObject({
+        error: "upload.batch_too_large",
+        ctx: { files: 1, totalMb: 32 },
+      });
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
+
+    it("derived 请求体预检超限的 413 同样携带 derived 限额", async () => {
+      await issueAuth();
+      mocks.redisGet.mockResolvedValueOnce(authRecord);
+      // 声明 34MB > derived 32MB + 1MB 余量；普通通道只有 2MB，若用错限额文案会失真
+      const res = await router.request("/api/files/upload?source=derived", {
+        method: "POST",
+        headers: { ...authHeader, "content-length": String(34 * MB) },
+        body: "x".repeat(1024),
+      });
+      expect(res.status).toBe(413);
+      expect(await errorOf(res)).toMatchObject({
+        error: "upload.batch_too_large",
+        ctx: { files: 1, totalMb: 32 },
+      });
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
+
+    it("授权失效时不回退普通上传，也不提权", async () => {
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array([1])], "export.mp4", { type: "video/mp4" }));
+      const res = await router.request("/api/files/upload?source=derived", {
+        method: "POST",
+        headers: authHeader,
+        body: form,
+      });
+      expect(res.status).toBe(403);
+      expect((await errorOf(res)).error).toBe("upload.authorization_invalid");
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
+
+    it("配额不足时 derived 上传仍被拒绝", async () => {
+      await issueAuth();
+      mocks.redisGet.mockResolvedValueOnce(authRecord);
+      resetTestSettings({
+        "upload.max_file_mb": 1,
+        "upload.batch_max_files": 20,
+        "upload.batch_max_concurrent": 1,
+        "upload.batch_max_pending": 2,
+        "storage.quota.default_mb": 1,
+      });
+      mocks.aggregate.mockResolvedValue({ _sum: { size: BigInt(1048576) } });
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array(1000)], "export.mp4", { type: "video/mp4" }));
+      const res = await router.request("/api/files/upload?source=derived", {
+        method: "POST",
+        headers: authHeader,
+        body: form,
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { data: { items: Array<{ error?: { code: string } }> } };
+      expect(body.data.items[0].error?.code).toBe("upload.quota_exceeded");
+      expect(mocks.save).not.toHaveBeenCalled();
+    });
   });
 
   it("无 Content-Length 的超限请求在达到批次上限后停止读取", async () => {

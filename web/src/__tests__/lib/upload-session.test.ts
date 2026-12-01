@@ -23,4 +23,10 @@ describe("upload task session ownership", () => {
     expect(upload).toHaveBeenCalledTimes(1);
     expect(classifyUploadError(new SessionChangedError())).toMatchObject({ category: "abort", retryable: false });
   });
+
+  it("调用方取消上传按中止分类，不提供重试", () => {
+    // 编辑器关闭等调用方取消以 AbortError 结算：取消不是失败，重试无意义
+    expect(classifyUploadError(new DOMException("cancelled", "AbortError")))
+      .toMatchObject({ category: "abort", retryable: false });
+  });
 });

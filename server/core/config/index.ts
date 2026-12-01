@@ -35,6 +35,9 @@ const configSchema = z.object({
 
   // Upload：批次总大小上限与 Next 代理层（proxyClientMaxBodySize）共用同一 env 来源，故不入库
   UPLOAD_BATCH_MAX_MB: z.coerce.number().int().positive().default(128),
+  // 中转派生上传的独立请求体上限（MiB）：derived 授权只放宽体积，不放宽鉴权。
+  // 与常规批次上限分开，避免为导出产物把普通上传的代理/服务端上限整体抬高。
+  UPLOAD_DERIVED_BODY_MAX_MB: z.coerce.number().int().positive().default(1024),
   // 上传文件根目录（相对项目根，或绝对路径）
   UPLOAD_DIR: z.string().default("data/uploads"),
   /** 资源目录（模型配置等 JSON 资源根目录），相对项目根或绝对路径；Docker 指向 /data/resources */

@@ -18,9 +18,11 @@ import {
   UploadTransportError,
 } from "@/lib/api/client";
 import { type ApiErrorBody, resolveApiError } from "@/lib/api/error-message";
+import { isAbortError } from "@/lib/file-access/abort";
 import i18n from "@/lib/i18n/config";
 import { captureSession, SessionChangedError } from "@/lib/session-lifecycle";
 import { getUploadMode, invalidateUploadLimits } from "@/lib/upload-formats";
+import { DERIVED_AUTH_HEADER, type DerivedUploadPurpose } from "@/lib/utils/upload-authorization";
 import { computeFileSha256 } from "@/lib/utils/upload-hash";
 
 /** 单个上传失败后的最大重试次数 */
@@ -169,7 +171,8 @@ export function splitUploadBatches<T>(
  * 业务错误（code !== 200）不可重试；传输错误按其类别判定；其余按可重试处理。
  */
 export function classifyUploadError(err: unknown): UploadErrorInfo {
-  if (err instanceof SessionChangedError) {
+  // 会话切换与调用方取消（编辑器关闭等）都是中止：取消不是失败，不得提供重试
+  if (err instanceof SessionChangedError || isAbortError(err)) {
     return { category: "abort", message: i18n.t("error.upload.aborted"), retryable: false };
   }
   if (err instanceof UploadOfflineError) {
@@ -254,6 +257,7 @@ export async function uploadBatchWithRetry(
   maxRetries: number = UPLOAD_MAX_RETRIES,
   source?: "upload" | "derived",
   sessionOverride?: UploadSession,
+  derived?: BatchUploadParams["derived"],
 ): Promise<PromiseSettledResult<UploadResult>[]> {
   if (files.length === 0) return [];
   const params: BatchUploadParams = {
@@ -261,6 +265,7 @@ export async function uploadBatchWithRetry(
     onProgress,
     maxRetries,
     source,
+    derived,
     session: sessionOverride ?? captureSession(),
   };
   // mode 取自启动预热的 upload-limits 缓存；缓存未就绪按 relay（服务端兜底校验不变）
@@ -276,7 +281,16 @@ interface BatchUploadParams {
   /** 逐文件进度：(批内下标, 阶段化进度值) */
   onProgress?: (index: number, progress: UploadProgressValue) => void;
   maxRetries: number;
+  /** 来源标记：只写入 file_object.source，不参与任何限制分派 */
   source?: "upload" | "derived";
+  /** 导出专用通道的用途与服务端凭据；两者缺一不可，且只由批次驱动注入 */
+  derived?: {
+    purpose: DerivedUploadPurpose;
+    intentId: string;
+    timelineNodeId: string;
+    projectId: string;
+    token: string;
+  };
   session: UploadSession;
 }
 
@@ -289,8 +303,10 @@ function filePctOf(loaded: number, size: number, offset: number): number {
 
 /** relay 模式：multipart 中转批次（一个请求承载全部文件） */
 async function uploadBatchRelay(params: BatchUploadParams): Promise<PromiseSettledResult<UploadResult>[]> {
-  const { files, onProgress, maxRetries, source, session: currentSession } = params;
+  const { files, onProgress, maxRetries, source, derived, session: currentSession } = params;
+  // source 是来源标记，独立于导出授权；只有携带服务端凭据才进入提权通道。
   const sourceQuery = source ? `?source=${source}` : "";
+  const derivedHeaders = derived ? { [DERIVED_AUTH_HEADER]: derived.token } : undefined;
   // 浏览器按 FormData append 顺序发送各 part：按体积预计算每个文件的字节区间，
   // XHR 的累计已传字节据此归因到单文件（该区间语义只在此处成立，故归因留在 relay 内部）
   const offsets: number[] = [];
@@ -320,6 +336,8 @@ async function uploadBatchRelay(params: BatchUploadParams): Promise<PromiseSettl
         `/api/files/upload${sourceQuery}`,
         formData,
         (_pct, loaded) => reportAll(loaded),
+        currentSession.signal,
+        derivedHeaders,
       ));
       currentSession.assertCurrent();
 
@@ -424,6 +442,7 @@ async function directUploadFile(
     session: UploadSession;
     hash: string;
     source?: "upload" | "derived";
+    derived?: BatchUploadParams["derived"];
     onPutProgress?: (pct: number, loaded: number) => void;
   },
 ): Promise<UploadResult> {
@@ -436,6 +455,17 @@ async function directUploadFile(
       size: file.size,
       name: file.name,
       ...(contentType ? { content_type: contentType } : {}),
+      // source 只记录来源；导出通道另由 derived 用途 + 服务端凭据确认
+      ...(opts.source ? { source: opts.source } : {}),
+      ...(opts.derived ? {
+        derived: {
+          purpose: opts.derived.purpose,
+          intent_id: opts.derived.intentId,
+          timeline_node_id: opts.derived.timelineNodeId,
+          project_id: opts.derived.projectId,
+        },
+        derived_authorization: opts.derived.token,
+      } : {}),
     }),
   })).catch(rethrowMapped);
 
@@ -466,7 +496,6 @@ async function directUploadFile(
       hash,
       name: file.name,
       ...(contentType ? { content_type: contentType } : {}),
-      ...(opts.source ? { source: opts.source } : {}),
     }),
   })).catch(rethrowMapped);
 
@@ -480,7 +509,7 @@ async function directUploadFile(
  * PUT 阶段上报传输百分比——进度条全程属于真实传输，哈希不再折算成百分比。
  */
 async function uploadBatchDirect(params: BatchUploadParams): Promise<PromiseSettledResult<UploadResult>[]> {
-  const { files, onProgress, maxRetries, source, session: currentSession } = params;
+  const { files, onProgress, maxRetries, source, derived, session: currentSession } = params;
   const results: PromiseSettledResult<UploadResult>[] = files.map(() => ({
     status: "rejected",
     reason: new UploadBusinessError(i18n.t("error.upload.upload_failed")),
@@ -507,6 +536,7 @@ async function uploadBatchDirect(params: BatchUploadParams): Promise<PromiseSett
           session: currentSession,
           hash,
           source,
+          derived,
           onPutProgress: (_pct, loaded) => reportItem({ phase: "uploading", pct: filePctOf(loaded, size, 0) }),
         });
         reportItem({ phase: "uploading", pct: 100 });

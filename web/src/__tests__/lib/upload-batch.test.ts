@@ -130,4 +130,60 @@ describe("uploadBatchWithRetry", () => {
 
     expect(result.status).toBe("rejected");
   });
+
+  it("derived 中转必须携带服务端授权头，complete/source 不由客户端自报", async () => {
+    uploadBatch.mockResolvedValue({ items: [{ index: 0, ok: true, data: { url: "a", key: "a" } }] });
+    const derived = {
+      purpose: "timeline-export" as const,
+      token: "server-issued",
+      intentId: "intent-1",
+      timelineNodeId: "timeline-1",
+      projectId: "project-1",
+    };
+
+    const [result] = await uploadBatchWithRetry(
+      [new File(["a"], "export.mp4", { type: "video/mp4" })],
+      undefined,
+      1,
+      "derived",
+      undefined,
+      derived,
+    );
+
+    expect(result.status).toBe("fulfilled");
+    expect(uploadBatch.mock.calls[0][0]).toBe("/api/files/upload?source=derived");
+    expect(uploadBatch.mock.calls[0][4]).toEqual({ "x-noxrea-derived-authorization": "server-issued" });
+  });
+
+  it("无授权时 derived 只作为来源标记，不带提权请求头", async () => {
+    uploadBatch.mockResolvedValue({ items: [{ index: 0, ok: true, data: { url: "a", key: "a" } }] });
+
+    await uploadBatchWithRetry([new File(["a"], "crop.png", { type: "image/png" })], undefined, 1, "derived");
+
+    expect(uploadBatch.mock.calls[0][0]).toBe("/api/files/upload?source=derived");
+    expect(uploadBatch.mock.calls[0][4]).toBeUndefined();
+  });
+
+  it("授权头作为第五参数传给传输层，避免被进度回调位置挤掉", async () => {
+    uploadBatch.mockResolvedValue({ items: [{ index: 0, ok: true, data: { url: "a", key: "a" } }] });
+
+    await uploadBatchWithRetry(
+      [new File(["a"], "export.mp4", { type: "video/mp4" })],
+      undefined,
+      1,
+      "derived",
+      undefined,
+      {
+        purpose: "timeline-export",
+        token: "server-issued",
+        intentId: "intent-1",
+        timelineNodeId: "timeline-1",
+        projectId: "project-1",
+      },
+    );
+
+    const call = uploadBatch.mock.calls[0];
+    expect(call[3]).toBeInstanceOf(AbortSignal);
+    expect(call[4]).toEqual({ "x-noxrea-derived-authorization": "server-issued" });
+  });
 });

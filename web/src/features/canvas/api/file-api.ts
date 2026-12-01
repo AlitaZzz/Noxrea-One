@@ -8,6 +8,7 @@ import type { TFunction } from "i18next";
 import { notifyActionFailed } from "@/features/canvas/shared/notify";
 import { apiRaw } from "@/lib/api/client";
 import type { NotificationApi } from "@/lib/feedback";
+import { parseRetryAfterMs } from "@/lib/utils/retry-after";
 
 /** 抽帧服务端响应：持久化 key、渲染 URL、尺寸和抽帧时间。 */
 export interface CapturedFrameInfo {
@@ -100,10 +101,10 @@ export interface MediaRequestError {
   receivedAt: number;
 }
 
-/** 读取 Retry-After（秒）；缺失或非法时为 null */
+/** 读取 Retry-After（秒）；缺失、非法或无需等待时为 null。解析统一走共享层 */
 function retryAfterOf(res: Response): number | null {
-  const seconds = Number(res.headers.get("Retry-After"));
-  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  const ms = parseRetryAfterMs(res.headers.get("Retry-After"));
+  return ms === undefined || ms === 0 ? null : Math.ceil(ms / 1000);
 }
 
 /** 从失败响应中读出错误码与 Retry-After：429 / 503 / 路由失败码共用 */

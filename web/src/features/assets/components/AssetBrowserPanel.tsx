@@ -94,8 +94,8 @@ export default function AssetBrowserPanel({ onInsertAsset }: Props) {
   const showFolderGrid = typeFilter.length === 0 && !appliedSearch.trim();
 
   return (
-    // canvas-asset-drawer：画布拖放链路的排除标记（CanvasSurface 的 shouldIgnoreFileDrop），
-    // 使抽屉区域不作为画布落点——拖到抽屉上透传建节点 / 触发上传均被拦截
+    // canvas-asset-drawer：面板样式与语义标记。本面板渲染在资源管理 Sheet 内，
+    // 与画布表面互为兄弟节点、不在画布拖放链路上，不作为画布落点。
     <div className="canvas-asset-drawer flex flex-col h-full">
       {/* 搜索栏 + 风格筛选 */}
       <div className="flex shrink-0 items-center gap-2 px-4 py-3">

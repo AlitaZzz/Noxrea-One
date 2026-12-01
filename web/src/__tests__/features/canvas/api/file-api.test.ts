@@ -110,6 +110,26 @@ describe("readEditResultKey", () => {
     );
   });
 
+  it("Retry-After 的秒数与 HTTP 日期共用解析，非法值不显示倒计时", async () => {
+    const retryAfterSeconds = async (header: string | null): Promise<number | null | undefined> => {
+      const response = new Response(JSON.stringify({ error: "media.busy" }), {
+        status: 503,
+        headers: header ? { "Retry-After": header } : {},
+      });
+      await readEditResultKey(response, new AbortController().signal, ctx);
+      return vi.mocked(notifyActionFailed).mock.lastCall?.[5];
+    };
+
+    expect(await retryAfterSeconds("5")).toBe(5);
+    expect(await retryAfterSeconds("not-a-date")).toBeNull();
+    expect(await retryAfterSeconds("1e999")).toBeNull();
+    expect(await retryAfterSeconds("9".repeat(400))).toBeNull();
+    expect(await retryAfterSeconds(new Date(Date.now() + 60_000).toUTCString())).toBeGreaterThanOrEqual(58);
+    expect(await retryAfterSeconds("-1")).toBeNull();
+    expect(await retryAfterSeconds("0")).toBeNull();
+    expect(await retryAfterSeconds(null)).toBeNull();
+  });
+
   it("请求已中止时丢弃收尾响应且不提示", async () => {
     const controller = new AbortController();
     controller.abort();

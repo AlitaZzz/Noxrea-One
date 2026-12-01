@@ -3,9 +3,25 @@ import { Hono } from "hono";
 
 import { getSetting } from "@server/core/settings";
 import { failCode, ok } from "@server/core/response";
-import { requireUploadUser, uploadConcurrencyLease, type UploadEnv } from "@server/http/middleware/upload";
-import { uploadBodyLimit, uploadBodyStreamLimit, UploadBodyTooLargeError } from "@server/http/middleware/body-limit";
-import { failBatchTooLarge, getUploadBatchLimits } from "@server/services/storage/upload-limits";
+import {
+  requireUploadUser,
+  uploadConcurrencyLease,
+  verifyDerivedAuthorization,
+  type UploadEnv,
+} from "@server/http/middleware/upload";
+import {
+  jsonBodyLimit,
+  uploadBodyLimit,
+  uploadBodyStreamLimit,
+  UploadBodyTooLargeError,
+} from "@server/http/middleware/body-limit";
+import { DerivedAuthorizationError, issueDerivedAuthorization } from "@server/services/storage/upload-authorization";
+import { derivedPurposeSchema } from "@server/schemas/storage";
+import {
+  failBatchTooLarge,
+  getDerivedUploadLimits,
+  getUploadBatchLimits,
+} from "@server/services/storage/upload-limits";
 import { getStorageBackend } from "@server/services/storage/service";
 import { supportsDirectUpload } from "@server/services/storage/backend";
 import { UPLOAD_FORMATS } from "@server/services/storage/formats";
@@ -26,21 +42,59 @@ router.get("/api/files/upload-limits", requireUploadUser, async (c) => {
   }));
 });
 
+/**
+ * 签发 derived 中转授权：校验画布归属与节点存在后签发短期凭据。
+ * 此端点只发送授权，不接收文件字节；没有授权的任何 ?source=derived 请求都不提权。
+ */
+router.post(
+  "/api/files/upload-derived-authorization",
+  requireUploadUser,
+  jsonBodyLimit(64 * 1024),
+  // 与上传/票据共用按用户闸门：签发要做画布查询与 Redis 写入，不能成为无成本放大点
+  uploadConcurrencyLease(),
+  async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return failCode(400, "common.invalid_json");
+    }
+    const parsed = derivedPurposeSchema.safeParse(body);
+    if (!parsed.success) return failCode(422, "common.invalid_request");
+    try {
+      const token = await issueDerivedAuthorization({
+        userId: c.get("uploadUser").id,
+        projectId: parsed.data.project_id,
+        timelineNodeId: parsed.data.timeline_node_id,
+        intentId: parsed.data.intent_id,
+        purpose: parsed.data.purpose,
+      });
+      return c.json(ok({ authorization: token }));
+    } catch (err) {
+      if (err instanceof DerivedAuthorizationError) return failCode(err.status, err.code);
+      throw err;
+    }
+  },
+);
+
 router.post(
   "/api/files/upload",
   requireUploadUser,
-  // 请求体 header 预检先于并发租约；chunked 请求在租约内通过流式 middleware 限制
+  // 先核验授权，再按已核验类型做请求体预检；无效凭据不会获得更大的 body 预算
+  verifyDerivedAuthorization,
   uploadBodyLimit(),
   uploadConcurrencyLease(),
   uploadBodyStreamLimit(),
   async (c) => {
     const user = c.get("uploadUser");
+    const derived = c.get("derivedAuthorization") !== null;
+    const activeLimits = derived ? getDerivedUploadLimits() : getUploadBatchLimits();
 
     let formData: FormData;
     try {
       formData = await c.req.formData();
     } catch (err) {
-      if (err instanceof UploadBodyTooLargeError) return failBatchTooLarge();
+      if (err instanceof UploadBodyTooLargeError) return failBatchTooLarge(activeLimits);
       return failCode(400, "upload.invalid_form_data");
     }
 
@@ -49,14 +103,14 @@ router.post(
     if (entries.length !== files.length) return failCode(400, "upload.invalid_form_data");
     if (files.length === 0) return failCode(400, "upload.no_file");
 
-    const limits = getUploadBatchLimits();
-    if (files.length > limits.maxFiles) return failBatchTooLarge();
+    if (files.length > activeLimits.maxFiles) return failBatchTooLarge(activeLimits);
 
     const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (totalBytes > limits.maxBytes) return failBatchTooLarge();
+    if (!derived && totalBytes > activeLimits.maxBytes) return failBatchTooLarge(activeLimits);
 
+    // source 始终只是来源标记；只有服务端授权决定是否豁免固定单文件上限。
     const source = c.req.query("source") === "derived" ? "derived" : "upload";
-    const result = await processUploadBatch(files, user.id, source);
+    const result = await processUploadBatch(files, user.id, source, { derived });
     return c.json(ok(result));
   },
 );

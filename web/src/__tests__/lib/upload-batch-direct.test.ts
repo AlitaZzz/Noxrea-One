@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   relayBatch: vi.fn(),
   getUploadMode: vi.fn(),
   invalidateUploadLimits: vi.fn(),
+  requestDerivedAuthorization: vi.fn(),
 }));
 
 vi.mock("@/lib/api/client", async (original) => ({
@@ -22,6 +23,10 @@ vi.mock("@/lib/api/client", async (original) => ({
 vi.mock("@/lib/upload-formats", () => ({
   getUploadMode: mocks.getUploadMode,
   invalidateUploadLimits: mocks.invalidateUploadLimits,
+}));
+vi.mock("@/lib/utils/upload-authorization", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/utils/upload-authorization")>(),
+  requestDerivedAuthorization: mocks.requestDerivedAuthorization,
 }));
 vi.mock("@/lib/i18n/config", () => ({ default: { t: (key: string) => key, exists: () => true } }));
 vi.mock("@/lib/api/error-message", () => ({ resolveApiError: () => "item failed" }));
@@ -55,6 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.getUploadMode.mockReturnValue("direct");
   mocks.put.mockResolvedValue(undefined);
+  mocks.requestDerivedAuthorization.mockReset().mockResolvedValue({ token: "server-issued" });
 });
 
 afterEach(() => {
@@ -74,9 +80,47 @@ describe("直传批次 uploadBatchWithRetry(direct)", () => {
     expect(mocks.put).toHaveBeenCalledWith(TICKET.upload_url, expect.any(File), "image/png", expect.any(Function), expect.anything());
 
     const ticketBody = JSON.parse(mocks.api.mock.calls[0][1].body as string);
-    expect(ticketBody).toMatchObject({ hash: HASH, size: 5, name: "a.png", content_type: "image/png" });
+    expect(ticketBody).toMatchObject({
+      hash: HASH,
+      size: 5,
+      name: "a.png",
+      content_type: "image/png",
+      source: "derived",
+    });
+    expect(ticketBody).not.toHaveProperty("derived");
     const completeBody = JSON.parse(mocks.api.mock.calls[1][1].body as string);
-    expect(completeBody).toMatchObject({ staging_key: TICKET.staging_key, hash: HASH, source: "derived" });
+    expect(completeBody).toMatchObject({ staging_key: TICKET.staging_key, hash: HASH });
+    expect(completeBody).not.toHaveProperty("source");
+    expect(completeBody).not.toHaveProperty("derived_authorization");
+  });
+
+  it("derived 直传携带服务端授权与用途标识，complete 不再发送授权或来源", async () => {
+    stubApi(() => Promise.resolve(TICKET), () => Promise.resolve(COMPLETE));
+    const derived = {
+      purpose: "timeline-export" as const,
+      token: "server-issued",
+      intentId: "intent-1",
+      timelineNodeId: "timeline-1",
+      projectId: "project-1",
+    };
+
+    const [result] = await uploadBatchWithRetry([FILE], undefined, 1, "derived", undefined, derived);
+
+    expect(result.status).toBe("fulfilled");
+    const ticketBody = JSON.parse(mocks.api.mock.calls[0][1].body as string);
+    expect(ticketBody).toMatchObject({
+      source: "derived",
+      derived: {
+        purpose: "timeline-export",
+        project_id: "project-1",
+        intent_id: "intent-1",
+        timeline_node_id: "timeline-1",
+      },
+      derived_authorization: "server-issued",
+    });
+    const completeBody = JSON.parse(mocks.api.mock.calls[1][1].body as string);
+    expect(completeBody).not.toHaveProperty("derived_authorization");
+    expect(completeBody).not.toHaveProperty("source");
   });
 
   it("秒传命中：不 PUT 不 complete，直接返回既有对象", async () => {

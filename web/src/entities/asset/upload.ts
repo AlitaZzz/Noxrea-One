@@ -36,8 +36,16 @@ export interface RawUploadSummary {
 
 interface RawUploadOptions {
   source?: "upload" | "derived";
+  /** derived 用途标识：服务端签发授权的前提，不得由客户端自报提权 */
+  derivedPurpose?: {
+    projectId: string;
+    timelineNodeId: string;
+    intentId: string;
+  };
   /** index 是原始入参 items 的下标（不是批次内下标）。 */
   onProgress?: (index: number, progress: UploadProgressValue) => void;
+  /** 调用方取消（编辑器关闭等）：中止后续批次与在途请求 */
+  signal?: AbortSignal;
 }
 
 interface PreparedRawItem {
@@ -84,12 +92,14 @@ export async function uploadMany(
   await runUploadBatches(prepared, {
     fileOf: (item) => item.file,
     source: options?.source,
+    derivedPurpose: options?.derivedPurpose,
     progress: (item, progress) => options?.onProgress?.(item.index, progress),
     settle: (item, result) => {
       outcomes[item.index] = result.status === "fulfilled"
         ? { result: result.value, error: null }
         : { result: null, error: classifyUploadError(result.reason) };
     },
+    signal: options?.signal,
   });
 
   return { outcomes };

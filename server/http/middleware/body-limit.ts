@@ -2,7 +2,12 @@ import { bodyLimit } from "hono/body-limit";
 import type { MiddlewareHandler } from "hono";
 
 import { failCode } from "@server/core/response";
-import { failBatchTooLarge, getUploadBatchLimits } from "@server/services/storage/upload-limits";
+import type { UploadEnv } from "@server/http/middleware/upload";
+import {
+  failBatchTooLarge,
+  getDerivedUploadLimits,
+  getUploadBatchLimits,
+} from "@server/services/storage/upload-limits";
 
 /** 受限请求体超过上限时由流包装器抛出，路由将其映射为结构化 413。 */
 export class UploadBodyTooLargeError extends Error {
@@ -19,18 +24,34 @@ export function jsonBodyLimit(maxSize: number) {
   });
 }
 
+/** 请求体字节上限：只按已核验的授权分派，未持授权保持普通批次限制。 */
+function uploadMaxBodyBytes(derived: boolean): number {
+  const limits = derived ? getDerivedUploadLimits() : getUploadBatchLimits();
+  return limits.maxBytes + 1024 * 1024;
+}
+
+function hasDerivedAuthorization(c: { get(key: "derivedAuthorization"): UploadEnv["Variables"]["derivedAuthorization"] }): boolean {
+  return c.get("derivedAuthorization") !== null;
+}
+
 /**
  * multipart 上传的 header 预检。它必须放在并发租约之前，避免已知超限请求占用队列。
  * 无长度的 chunked body 由 uploadBodyStreamLimit 在租约内边读边限流。
+ *
+ * 授权有效性由前置的 verifyDerivedAuthorization 原子校验，只有已核验的凭据
+ * 才会进入这条分派路径。
  */
 export function uploadBodyLimit(): MiddlewareHandler {
   return async (c, next) => {
-    const maxBodyBytes = getUploadBatchLimits().maxBytes + 1024 * 1024;
+    const derived = hasDerivedAuthorization(c);
+    const maxBodyBytes = uploadMaxBodyBytes(derived);
     const request = c.req.raw;
     const contentLength = request.headers.get("content-length");
     if (!request.headers.has("transfer-encoding") && contentLength !== null) {
       const length = Number(contentLength);
-      if (Number.isFinite(length) && length > maxBodyBytes) return failBatchTooLarge();
+      if (Number.isFinite(length) && length > maxBodyBytes) {
+        return failBatchTooLarge(derived ? getDerivedUploadLimits() : undefined);
+      }
     }
     return next();
   };
@@ -42,7 +63,8 @@ export function uploadBodyLimit(): MiddlewareHandler {
  */
 export function uploadBodyStreamLimit(): MiddlewareHandler {
   return async (c, next) => {
-    const maxBodyBytes = getUploadBatchLimits().maxBytes + 1024 * 1024;
+    const derived = hasDerivedAuthorization(c);
+    const maxBodyBytes = uploadMaxBodyBytes(derived);
     const body = c.req.raw.body;
     if (!body) return next();
 

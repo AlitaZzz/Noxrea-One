@@ -157,6 +157,7 @@ Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署�
 | `WEB_APP_NAME` | 浏览器端显示的应用名（构建期固化） |
 | `UPLOAD_DIR` | 上传文件目录，默认 `data/uploads` |
 | `UPLOAD_BATCH_MAX_MB` | 单次批量上传总大小上限，默认 `128` MiB（配置键沿用 MB 命名；Next 代理层共用，故保留在 env；修改后需重新构建 Next 镜像并重启后端） |
+| `UPLOAD_DERIVED_BODY_MAX_MB` | 时间线导出产物（derived 授权）中转上传的独立请求体上限，默认 `1024` MiB；只影响服务端中转（filesystem）模式，普通上传批次与 S3 直传不受此值影响 |
 | `FFMPEG_PATH` | `ffmpeg` 和 `ffprobe` 所在目录，默认 `bin` |
 | `RESOURCES_DIR` | 模型配置、Prompt 与技能资源目录 |
 | `LOG_LEVEL` | 日志级别，可选 `DEBUG`、`INFO`、`WARN`、`ERROR` |

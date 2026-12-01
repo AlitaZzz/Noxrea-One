@@ -31,8 +31,10 @@ for (const [k, v] of Object.entries({ ...rootEnv, ...process.env })) {
 const appName = envValue("WEB_APP_NAME");
 if (appName) publicEnv["NEXT_PUBLIC_APP_NAME"] = appName;
 
-// proxy body 限制跟随批次总大小，留 5MB 余量给 multipart 开销
-const maxUploadMB = Number(envValue("UPLOAD_BATCH_MAX_MB")) || 128;
+// Next 的外部 rewrite 代理会把整个请求体缓冲进内存（proxyClientMaxBodySize，全局生效）。
+// 上传字节改由 App Router 的流式上传路由（src/app/api/files/upload/route.ts）直接转发，
+// 不走 rewrite 代理；这里只需覆盖普通 API 请求，保持普通批次的代理预算，不因 derived 抬高。
+const regularUploadMB = Number(envValue("UPLOAD_BATCH_MAX_MB")) || 128;
 
 const nextConfig: NextConfig = {
   // 保持 React 默认的双挂载检查：组件 effect 必须写成幂等（挂载两次不产生重复副作用）
@@ -42,7 +44,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(__dirname, ".."),
   serverExternalPackages: ["sharp", "pino"],
   experimental: {
-    proxyClientMaxBodySize: `${maxUploadMB + 5}mb`,
+    proxyClientMaxBodySize: `${regularUploadMB + 5}mb`,
     // 禁用 Turbopack dev 文件系统缓存：Next 16.1+ 默认把编译结果累积进内存，
     // 打开画布等大模块图页面时会持续吃掉堆内存（见 GitHub issue #92246）。
     turbopackFileSystemCacheForDev: false,
@@ -55,18 +57,25 @@ const nextConfig: NextConfig = {
       { source: "/canvas", destination: "/project", permanent: false },
     ];
   },
-  // 透明代理：所有 /api/* 请求转发到后端 Hono 服务。
+  // 透明代理：所有未由 App Router 处理的 /api/* 请求转发到后端 Hono 服务。
+  // 必须是 fallback（动态路由之后）：上传字节由 app/api/files/upload/route.ts 流式转发，
+  // 不能先被 rewrite 代理截获并整段缓冲。
   // 目标在 `next build` 时固化进 routes-manifest：默认随后端端口 API_PORT 推导（同机），
   // 分开部署时用 WEB_API_ORIGIN 指向远程 Hono 地址
   async rewrites() {
     const apiPort = envValue("API_PORT") || "4000";
     const backendUrl = (envValue("WEB_API_ORIGIN") || `http://localhost:${apiPort}`).replace(/\/$/, "");
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${backendUrl}/api/:path*`,
-      },
-    ];
+    // 根 .env 只由本文件解析（Next 仅自动加载 web/.env）；上传路由处理器运行时
+    // 需要与 rewrite 完全相同的目标，因此把解析结果回填到进程环境。
+    process.env.WEB_API_ORIGIN = backendUrl;
+    return {
+      fallback: [
+        {
+          source: "/api/:path*",
+          destination: `${backendUrl}/api/:path*`,
+        },
+      ],
+    };
   },
 };
 

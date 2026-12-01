@@ -6,11 +6,29 @@ import { z } from "zod";
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 
+const purpose = z.literal("timeline-export");
+const intentId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const nodeId = z.string().min(1).max(200);
+const token = z.string().min(1).max(200);
+
+/** derived 用途标识由服务端校验；它只是「申请使用专用通道」的请求，不构成提权凭据。 */
+export const derivedPurposeSchema = z.object({
+  purpose,
+  intent_id: intentId,
+  timeline_node_id: nodeId,
+  project_id: z.string().min(1).max(100),
+});
+
 export const uploadTicketSchema = z.object({
   hash: sha256Hex,
   size: z.number().int().positive(),
   name: z.string().min(1).max(255),
   content_type: z.string().max(100).optional(),
+  /** 来源标记：只写入 file_object.source，不参与限制分派 */
+  source: z.enum(["upload", "derived"]).optional(),
+  derived: derivedPurposeSchema.optional(),
+  /** 服务端签发的 derived 授权凭据：与用途标识一起构成授权请求 */
+  derived_authorization: token.optional(),
 });
 
 export const uploadCompleteSchema = z.object({
@@ -18,6 +36,5 @@ export const uploadCompleteSchema = z.object({
   hash: sha256Hex,
   name: z.string().min(1).max(255),
   content_type: z.string().max(100).optional(),
-  // 与中转上传的 ?source= 同口：画布加工派生文件标记 derived
-  source: z.enum(["upload", "derived"]).optional(),
+  /** 来源与提权标记只由票据签发的 staging key 记录；complete body 不接收 source/授权 */
 });

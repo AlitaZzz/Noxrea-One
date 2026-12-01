@@ -17,6 +17,7 @@ import {
   createUploadTicket,
   UploadDirectError,
 } from "@server/services/storage/upload-direct";
+import { DerivedAuthorizationError } from "@server/services/storage/upload-authorization";
 
 const router = new Hono<UploadEnv>();
 
@@ -24,6 +25,9 @@ const router = new Hono<UploadEnv>();
 function failDirect(err: unknown): Response {
   if (err instanceof UploadDirectError) {
     return failCode(err.status, err.code, err.ctx);
+  }
+  if (err instanceof DerivedAuthorizationError) {
+    return failCode(err.status, err.code);
   }
   logger.error({ err }, "Direct upload failed");
   return failCode(500, "upload.upload_failed");
@@ -64,6 +68,14 @@ router.post(
       size: data.size,
       name: data.name,
       contentType: data.content_type,
+      source: data.source,
+      derived: data.derived ? {
+        purpose: data.derived.purpose,
+        projectId: data.derived.project_id,
+        intentId: data.derived.intent_id,
+        timelineNodeId: data.derived.timeline_node_id,
+      } : undefined,
+      derivedAuthorization: data.derived_authorization,
     }),
   ),
 );
@@ -78,7 +90,6 @@ router.post(
       hash: data.hash,
       name: data.name,
       contentType: data.content_type,
-      source: data.source,
     }),
   ),
 );
