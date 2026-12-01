@@ -4,6 +4,10 @@
  * 解码规格、单飞、IndexedDB 命中不发请求、外部 URL 不落盘、403 重描述一次、
  * IndexedDB 故障降级。
  *
+ * jsdom 没有 `AudioDecoder` / `Worker`，本文件的解码断言覆盖能力回退路径
+ * （`decodeAudioData`，规则 2A.4）；Worker 主路径见 `audio-peaks-worker.test.ts`，
+ * 64 ms 分桶见 `audio-peaks-buckets.test.ts`。
+ *
  * 持久层整体替身（与 `file-access.test.ts` 对 `file-access-store` 的做法一致）：
  * 环境里没有 fake-indexeddb，IDB 语义由 `store.ts` 自身承载，这里只验证编排。
  *
@@ -11,6 +15,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  audioBuffer,
+  audioContexts,
+  decodeState,
+  EXTERNAL_URL,
+  FakeAudioContext,
+  MEDIA_URL,
+  resetAudioContexts,
+  responseOf,
+  stubProbe,
+} from "@/__tests__/test-utils/audio-peaks-fixtures";
 import { makeStorageKey } from "@/__tests__/test-utils/storage-fixtures";
 
 const fileAccess = vi.hoisted(() => ({
@@ -33,11 +48,6 @@ vi.mock("@/lib/audio-peaks/store", () => ({
 
 import { getAudioPeaks, peekAudioPeaks } from "@/lib/audio-peaks";
 
-/** 真实的 createElement：探测元素必须是真 DOM 节点（要能挂监听并 dispatchEvent） */
-const createElement = document.createElement.bind(document);
-
-const MEDIA_URL = "https://signed.example/audio.mp3?sig=1";
-const EXTERNAL_URL = "https://cdn.example.com/a.mp3";
 /** 每个用例一个独立 key：内存缓存跨用例存活，复用 key 会命中上一条结果 */
 const KEYS = {
   spec: makeStorageKey("audio-peaks-spec", ".mp3"),
@@ -67,83 +77,6 @@ const KEYS = {
   queueNext: makeStorageKey("audio-peaks-queue-next", ".mp3"),
 };
 
-/**
- * 探测元素替身：真元素 + 覆写 `src` 赋值（按给定时长派发 loadedmetadata；
- * `null` 派发 error）。jsdom 的媒体元素不会真的加载，只能这样模拟容器头部解析。
- */
-function stubProbe(duration: number | null): void {
-  const element = createElement("audio") as HTMLAudioElement;
-  Object.defineProperty(element, "duration", {
-    configurable: true,
-    value: duration ?? Number.NaN,
-  });
-  Object.defineProperty(element, "load", { configurable: true, value: vi.fn() });
-  Object.defineProperty(element, "src", {
-    configurable: true,
-    get: () => "",
-    set: () => {
-      setTimeout(() => {
-        element.dispatchEvent(new Event(duration === null ? "error" : "loadedmetadata"));
-      }, 0);
-    },
-  });
-  vi.spyOn(document, "createElement").mockImplementation(
-    ((tag: string) => (tag === "audio" ? element : createElement(tag))) as typeof document.createElement,
-  );
-}
-
-interface FakeBuffer {
-  duration: number;
-  numberOfChannels: number;
-  getChannelData(channel: number): Float32Array;
-}
-
-function audioBuffer(channels: Float32Array[], duration: number): FakeBuffer {
-  return {
-    duration,
-    numberOfChannels: channels.length,
-    getChannelData: (channel: number) => channels[channel],
-  };
-}
-
-const audioContexts: { sampleRate: number; state: string; close: ReturnType<typeof vi.fn> }[] = [];
-let nextBuffer: FakeBuffer;
-
-class FakeAudioContext {
-  sampleRate: number;
-  state = "running";
-  close = vi.fn(async () => {
-    this.state = "closed";
-  });
-  decodeAudioData = vi.fn(async () => nextBuffer);
-
-  constructor(options?: { sampleRate?: number }) {
-    this.sampleRate = options?.sampleRate ?? 48_000;
-    audioContexts.push(this);
-  }
-}
-
-/** 响应替身：只实现解码路径用到的部分 */
-function responseOf(
-  bytes: Uint8Array,
-  init: { status?: number; contentLength?: number } = {},
-): Response {
-  const status = init.status ?? 200;
-  const headers = new Map<string, string>();
-  if (init.contentLength !== undefined) headers.set("content-length", String(init.contentLength));
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: { get: (name: string) => headers.get(name.toLowerCase()) ?? null },
-    body: new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(bytes);
-        controller.close();
-      },
-    }),
-  } as unknown as Response;
-}
-
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -156,7 +89,7 @@ beforeEach(() => {
   store.write.mockResolvedValue(undefined);
   store.touch.mockResolvedValue(undefined);
   fetchMock.mockResolvedValue(responseOf(new Uint8Array([1, 2, 3])));
-  nextBuffer = audioBuffer([new Float32Array(1024)], 0.128);
+  decodeState.nextBuffer = audioBuffer([new Float32Array(1024)], 0.128);
 });
 
 afterEach(() => {
@@ -164,7 +97,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
-  audioContexts.length = 0;
+  resetAudioContexts();
 });
 
 describe("解码规格（规则 2.1 / 2.2 / 2.3）", () => {
@@ -177,7 +110,7 @@ describe("解码规格（规则 2.1 / 2.2 / 2.3）", () => {
     right[0] = 0.75;
     const third = new Float32Array(1024);
     third.fill(0.9);
-    nextBuffer = audioBuffer([left, right, third], 0.128);
+    decodeState.nextBuffer = audioBuffer([left, right, third], 0.128);
 
     const result = await getAudioPeaks(KEYS.spec);
 
@@ -492,14 +425,14 @@ describe("解码串行（规则 1.4）", () => {
     fetchMock.mockImplementation(async () => responseOf(new Uint8Array([1, 2, 3])));
 
     // 第一个源解码失败（空声道 → decode_failed，与终止性失败用例同一入口）
-    nextBuffer = audioBuffer([new Float32Array(0)], 1);
+    decodeState.nextBuffer = audioBuffer([new Float32Array(0)], 1);
     expect(await getAudioPeaks(KEYS.queueFailed)).toMatchObject({
       status: "unavailable",
       error: "decode_failed",
     });
 
     // 队列尾部已被失败任务占用：后续任务仍必须入队并解码成功
-    nextBuffer = audioBuffer([new Float32Array(1024)], 0.128);
+    decodeState.nextBuffer = audioBuffer([new Float32Array(1024)], 0.128);
     expect(await getAudioPeaks(KEYS.queueNext)).toMatchObject({ status: "ready" });
   });
 });
@@ -507,7 +440,7 @@ describe("解码串行（规则 1.4）", () => {
 describe("会话内的失败记忆（异常与边界「同一会话内不自动重试」）", () => {
   it("终止性失败（解码失败 / 超限）重挂载时直接返回同一结果，不再探测与下载", async () => {
     stubProbe(1);
-    nextBuffer = audioBuffer([new Float32Array(0)], 1);
+    decodeState.nextBuffer = audioBuffer([new Float32Array(0)], 1);
 
     const first = await getAudioPeaks(KEYS.remembered);
     expect(first).toMatchObject({ status: "unavailable", error: "decode_failed" });

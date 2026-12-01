@@ -1,6 +1,6 @@
 # Canvas Audio Peaks Cache
 
-状态：已实现（2026-10-27 用户确认全部 7 项待确认事项；实现代码已提交为 `736ace9a`，验收标准 1、2、3、6、7 的浏览器走查于 2026-10-29 经用户确认通过，4、5 由单测与实现结构保证，见「当前状态」）
+状态：已实现（2026-10-27 用户确认全部 7 项待确认事项；实现代码已提交为 `736ace9a`，验收标准 1、2、3、6、7 的浏览器走查于 2026-10-29 经用户确认通过，4、5 由单测与实现结构保证，见「当前状态」）；2026-11-21 峰值解码修订「已确认」（当日用户确认后实施）：主路径改为 mediabunny AudioSampleSink + Worker，保留 IndexedDB 缓存（规则 2A）；实现已完成，自动化检查与开发环境浏览器走查通过（见「当前状态」），待用户确认验收与提交后随主状态一并收口；主状态仅覆盖已提交的 `736ace9a`，2026-11-21 修订为未提交增量，不因主状态「已实现」而视为已实现
 
 ## 目标
 
@@ -83,15 +83,15 @@
 
 1.3 单飞：同一 key 的并发请求合并为同一个 Promise，节点与截取面板同时打开只解码一次。
 
-1.4 解码串行：全局并发 1，FIFO（按**进入解码队列**的顺序，即取数完成的先后；不按可见性重排）。队列里只有 `decodeAudioData` 与峰值抽取：取址、探测与字节读取是 I/O，在队列外并发，一个慢下载不得把其他文件的波形堵在它后面；单个文件失败不阻断后续任务。解码是 CPU/内存重操作，多节点同时挂载不得并行解码。（2026-10-28 按根因修复调整并经用户确认，修订确认结论 5 的「按挂载顺序」，见「与 Spec 的实现偏差」4。）
+1.4 解码串行：全局并发 1，FIFO（按**进入解码队列**的顺序，即取数完成的先后；不按可见性重排）。队列里只有 `decodeAudioData` 与峰值抽取：取址、探测与字节读取是 I/O，在队列外并发，一个慢下载不得把其他文件的波形堵在它后面；单个文件失败不阻断后续任务。解码是 CPU/内存重操作，多节点同时挂载不得并行解码。（2026-10-28 按根因修复调整并经用户确认，修订确认结论 5 的「按挂载顺序」，见「与 Spec 的实现偏差」4。）2026-11-21 修订：主路径的队列项为 Worker 内的 AudioSampleSink 峰值扫描（2A.3），回退路径仍为 decodeAudioData。
 
 1.5 消费者卸载不取消已在执行的解码（结果会入缓存，取消会波及其他消费者）；订阅随组件卸载解除。
 
 ### 2. 解码规格
 
-2.1 `new AudioContext({ sampleRate: 8000 })` → `decodeAudioData(arrayBuffer)`，`finally` 中 `close()`（异常路径也必须关闭，避免 AudioContext 泄漏）。8kHz 是内存上界的来源（1 小时立体声解码缓冲约 230 MB，见「现状与动机」）；构造失败按解码失败处理，不回退到更高采样率——回退会让时长上限失去意义。
+2.1 `new AudioContext({ sampleRate: 8000 })` → `decodeAudioData(arrayBuffer)`，`finally` 中 `close()`（异常路径也必须关闭，避免 AudioContext 泄漏）。8kHz 是内存上界的来源（1 小时立体声解码缓冲约 230 MB，见「现状与动机」）；构造失败按解码失败处理，不回退到更高采样率——回退会让时长上限失去意义。2026-11-21 修订：本条降为能力回退路径（2A.4）；主路径见 2A.1，不创建 AudioContext。
 
-2.2 峰值抽取：每 512 个采样为一个桶，取桶内绝对值最大；最多取前 2 个声道；结果落在 `[-1, 1]`。
+2.2 峰值抽取：每 512 个采样为一个桶，取桶内绝对值最大；最多取前 2 个声道；结果落在 `[-1, 1]`。2026-11-21 修订：主路径按源采样率、以 64 ms 桶宽分桶（与 512 采样@8kHz 等价），见 2A.2。
 
 2.3 时长取 `AudioBuffer.duration`；`duration <= 0` 或声道为空按解码失败处理（wavesurfer 的 `createBuffer` 不接受这类输入）。
 
@@ -104,7 +104,7 @@
 
 两道闸门缺一不可：只有字节闸门时，32 kbps 的 3 小时音频仅 43 MB，解码却要约 690 MB；只有时长闸门时，5 分钟的 WAV 就能超过 50 MB。探测得不到有限时长（`NaN` / `Infinity`，如流式容器或头部损坏）按超限处理——宁可没有波形，也不冒解码内存风险；播放不受影响。
 
-2.6 解码成功后立即丢弃 `ArrayBuffer` 与 `AudioBuffer` 引用；只有峰值数组进入缓存。
+2.6 解码成功后立即丢弃 `ArrayBuffer` 与 `AudioBuffer` 引用；只有峰值数组进入缓存。2026-11-21 修订：主路径逐块 `copyTo` 后立即 `close()`，不产生 `AudioBuffer`，见 2A.1 / 2A.6。
 
 2.7 超时按阶段设，不用一个总时限盖住下载：下载时长由文件体积与用户带宽决定（48 MB 在 1 Mbps 下要 6 分钟），给下载设总时限会让慢网用户永远看不到波形。
 
@@ -113,7 +113,27 @@
 - 字节读取：**停滞超时**（默认 20 秒内没有任何新字节即中止），不设总量时限；上限由字节闸门控制。
 - 解码：30 秒。
 
-取址超时、探测超时与读取停滞都中止在途请求（`AbortController`）；解码超时则中止等待并关闭 `AudioContext`。四种结果都不缓存，下次打开可重试——与「同一输入重复解码不会改变结果」的失败不同，超时是环境问题。取址超时为 2026-10-28 补充并经用户确认（规则原列举未含取址，原因见「与 Spec 的实现偏差」3）。
+取址超时、探测超时与读取停滞都中止在途请求（`AbortController`）；解码超时则中止等待并关闭 `AudioContext`。四种结果都不缓存，下次打开可重试——与「同一输入重复解码不会改变结果」的失败不同，超时是环境问题。取址超时为 2026-10-28 补充并经用户确认（规则原列举未含取址，原因见「与 Spec 的实现偏差」3）。2026-11-21 修订：主路径的扫描超时与取消语义见 2A.5。
+
+### 2A. 2026-11-21 峰值解码方案修订（已确认 2026-11-21；实现完成，待验收确认与提交）
+
+> 本节为已确认修订（2026-11-21 用户确认「确认，开始实现」）：主路径取代规则 2.1 / 2.2 的原解码方式；规则 2.3–2.7 的时长语义、闸门、超时、失败分类与缓存语义继续有效，未特别说明处保持不变。
+
+2A.1 主路径（流式扫描）：`loadAudioSource` 取回的压缩字节以 `BufferSource` 交给 mediabunny `Input`（动态 import，避免把库打入波形首屏 chunk）；`getPrimaryAudioTrack()` 存在且 `canDecode()` 为真时，用 `AudioSampleSink.samples()` 顺序迭代 `AudioSample`，每块用 `copyTo` 以 `f32-planar` 读取后立即 `close()`。不创建 `AudioContext`，不物化整段 PCM；输出保持源采样率与声道，最多取前 2 个声道。文件先经现有取址、探测、字节闸门与 401/403/404 重描述流程，扫描阶段不再发起网络请求。
+
+2A.2 峰值与缓存：桶宽固定 64 ms（等价于原 512 采样@8kHz），按样本时间归桶（`floor((sample.timestamp + i / sampleRate) / 0.064)`），桶内取绝对值最大，桶数按探测时长 `ceil(duration / 0.064)` 预分配；超出桶数的样本忽略，缺失桶保持 0。结果仍为 `{ channels: Float32Array[], duration }`，IndexedDB 记录形状与数据库版本不变。旧 8kHz 峰值记录继续命中并被复用（2026-11-21 用户确认）；只存 peak，不存 RMS（同日确认）。
+
+2A.3 Worker：峰值扫描在 module Worker 内执行（`new Worker(new URL(...), { type: "module" })`，仓库首个 Worker）；主线程负责取数、闸门、调度与缓存，Worker 只使用 mediabunny 音频路径与 `AudioSample`，不得访问 `document` / `window`。全局扫描并发仍为 1（规则 1.4），单个失败不阻断后续任务。Worker 与主线程之间以 transferable `ArrayBuffer` 传递压缩字节，结果只回传峰值数组与时长。若后续引入 CSP，`worker-src` 必须允许该 Worker 来源。
+
+2A.4 回退（能力分支）：以下能力/环境缺失按回退处理——主线程构造前可判定的 `AudioDecoder` 不存在、`Worker` 不存在、`new Worker()` 同步抛错（如 CSP 未放行 `worker-src`），以及 Worker 内能力检查的 `getPrimaryAudioTrack()` 不存在、`canDecode()` 为 false、Input 无法解封装。回退现有 `AudioContext({ sampleRate: 8000 }) + decodeAudioData` 路径（规则 2.1 原文），峰值仍按 64 ms 桶输出；回退失败按 `decode_failed`（内容类）处理。主线程构造前失败时字节尚未 transfer；Worker 内能力失败由 Worker 把原始字节 transfer 回主线程，不重新下载。回退是能力分支，用于保住 Firefox/Safari、浏览器原生解码覆盖与 Worker 被部署策略禁用的环境；不得在回退失败后再尝试第三条路径。
+
+2A.5 取消、超时与基础设施失败：扫描超时（30 秒，沿用规则 2.7）时调用 `Input.dispose()` 并等待 Worker 任务结束；Worker 无响应时终止并重建。超时结果不缓存、不写终止性失败记忆。Worker 构造成功后的脚本加载失败、运行中崩溃、显式 `error` 回复、未知或畸形回复，以及主线程 `postMessage(request, [bytes])` 同步抛错，均按环境类 `internal` 处理并终止、重建 Singleton Worker，不自动回退，也不写 `decode_failed`；此时字节已 detach 或 Worker 不可用，流式扫描无法无损续接。规则 1.5 不变：消费者卸载不取消已在执行的扫描。
+
+2A.6 内存与闸门：时长闸门（≤20 分钟）与字节闸门（≤48 MB）保持不变，仍在扫描前判定；流式扫描不再产生整段 PCM 缓冲，压缩字节与单个 `AudioSample` 是主要瞬时内存。单飞、内存缓存 500 条 / 32 MiB、IndexedDB LRU 语义不变。
+
+2A.7 失败分类：能力/环境缺失按 2A.4 回退；只有能力判定通过后的真实 `AudioSampleSink` 采样迭代失败按 `decode_failed`。动态 import、`Input` / `AudioSampleSink` 构造、分桶结果准备、回复 transfer 等准备或投递失败，以及 Worker 构造后脚本加载失败、显式 `error` 回复、未知/畸形回复、主线程 `postMessage` 同步抛错，均按 `internal`（环境类，不缓存、终止并重建 Worker、下次挂载重试）；扫描超时按 `timeout`。取数与签名失败沿用规则 6.2（扫描阶段不再有网络请求）。波形不可用不影响播放（规则 4.5）。
+
+2A.8 测试：新增主路径用例（AudioSampleSink 迭代、64 ms 分桶、跨块/间隙、源采样率、2 声道、`copyTo` / `close`、超时 dispose），回退用例（主线程 `AudioDecoder` 缺失 / `Worker` 缺失 / `new Worker()` 同步抛错；Worker 内 `canDecode()` false / 无音轨 / Input 无法解封装走 decodeAudioData），Worker 协议用例（ArrayBuffer 传递、结果形状、超时终止、构造后崩溃 / `error` 回复 / 未知或畸形回复 / `postMessage` 同步抛错→`internal` 并终止重建、不写失败记忆、不卡住单飞与队列），缓存用例（旧记录复用、记录形状不变）。jsdom 无 Worker/WebCodecs，Worker 与 mediabunny 以模块 mock 或纯函数单测覆盖。
 
 ### 3. 存储
 
@@ -215,6 +235,8 @@
 
 不新增依赖。
 
+2026-11-21 修订（已确认）：新增 `web/src/lib/audio-peaks/decode-worker.ts`（Worker 入口与消息协议）与 `web/src/lib/audio-peaks/sample-buckets.ts`（纯函数分桶，Worker 与单测共用）；`decode.ts` 主路径改为 `BufferSource` + `Input` + `AudioSampleSink`，mediabunny 在 Worker 内以动态 import 加载；现有 `decodeAudioData` 代码保留为能力回退（2A.4）。测试桩：`web/src/__tests__/test-utils/audio-peaks-fixtures.ts`（探测元素、响应、AudioContext 与解码缓冲替身）、`audio-peaks-worker.test.ts`（主线程侧 Worker 协议）、`audio-peaks-decode-worker.test.ts`（mock mediabunny 执行 Worker 内扫描）、`audio-peaks-buckets.test.ts`（分桶纯函数）。
+
 ## 与现有 Spec 的关系
 
 - `specs/storage-signed-direct-delivery.md` 规则 3.1（凭据映射）、3.6（重试闩锁）、3.8（主动刷新不打断已挂载媒体）继续适用；本 Spec 让 3.8 的「不打断」在音频上真正成立（此前重建实例必然打断）。
@@ -253,9 +275,21 @@
 
 浏览器走查（与既有 Spec 同口径，由用户确认完成）：真实 signed 桶上打开含音频节点的画布，在 DevTools Network 面板核对第 1、2、3 条的实际请求序列；解码失败与超限两种情况用构造文件验证占位与播放可用。
 
+### 2026-11-21 修订的验收（已确认）
+
+1. 主路径处理 20 分钟立体声源时不创建 `AudioContext`，不物化整段 PCM；峰值桶宽 64 ms，渲染密度与旧实现一致。
+2. 扫描在 Worker 内执行，主线程不出现与音频时长相关的长同步任务。
+3. 扫描超时后 `Input` 已 `dispose()`、Worker 无残留任务，结果不缓存。
+4. `AudioDecoder` 不可用或 `canDecode()` 为 false 时走 `decodeAudioData` 回退，并产出同样桶宽的峰值。
+5. 旧 IndexedDB 峰值记录直接命中，不重新解码、不产生波形字节请求。
+6. 现有峰值 / 波形 / 截取面板 / 时间线测试全部通过；新增用例覆盖 2A.8。
+7. 真实浏览器走查（用户确认）：signed 与 stream 两种分发下各打开一个音频节点，核对 Worker 扫描、超时路径与旧缓存命中。
+
 ## 待确认事项
 
 无。业务规则、接口契约与技术方案均已确认（见「确认结论」）；验收标准 1–7 的浏览器走查属于验收进度，由用户在「当前状态」中确认完成情况，不是待确认决策。
+
+2026-11-21 修订：规则 2A（mediabunny AudioSampleSink + Worker，保留 IndexedDB）已由用户于 2026-11-21 确认（「确认，开始实现」）；四项设计决策同日确认（保留 decodeAudioData 回退、首版使用 Worker、复用旧 8kHz 峰值记录、只存 peak）。本节不再是待确认事项。
 
 ## 确认结论（2026-10-27）
 
@@ -276,6 +310,27 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 2026-11-12 编辑面板指针会话失焦收尾（用户要求根因修复）：`AudioClipStripPanel` 的拖拽会话失焦残留已修复；契约见 [canvas-editing-panel-pointer-sessions.md](canvas-editing-panel-pointer-sessions.md) 规则 1「会话建立」–规则 4「卸载收尾」，本 Spec 的峰值 / 波形 / 播放规则不变。起始键过滤已按同一规则 1「会话建立」统一补齐，提交为 `539710f3`。回归：本文件新增 3 例（亮带失焦、拖入手柄失焦、起始键过滤）通过；拖入手柄用例的重新抓取点改为 5%，断言与失焦残留值可区分。主体修复已提交 `ea0083d9`；本轮审查修复与文档修正已提交为 `416e3ea5`。2026-11-12 真实 Chromium 走查：亮带失焦、拖入手柄失焦与起始键过滤均按预期；预览页为后台隐藏状态，实际切标签页 / Alt+Tab 未现场复现。
 
 2026-10-29 浏览器走查（用户预览，真实 signed 桶）：验收标准 1、2、3、6、7 逐项通过。方法与证据：以页面内 `performance.getEntriesByType('resource')`（`initiatorType` / `encodedBodySize` / `responseStatus`）和对 `fetch`（记录方法、是否带签名参数）、`decodeAudioData`、`AudioContext` 的计数埋点替代 DevTools Network；构造文件经画布拖放走真实上传管道写入真实桶。（1）新上传 1s WAV 首次打开：只有 1 条带 `X-Amz-Signature` 的 GET（200，解码取数），无其他字节请求；`decodeAudioData` 1 次、AudioContext 创建 / 关闭各 1 次；波形 2 个 canvas（378×64）。（2）整页刷新：两个音频节点波形照常渲染，资源条目只有 `initiator:"audio"` 的 0 字节元数据 / Range 请求，无 `fetch`；`noxrea-audio-peaks` 命中 duration 2s 的峰值记录。（3）节点打开后再开截取面板：`decodeAudioData` 计数 1→1；页面同时 3 个波形实例（2 节点 + 面板）各 2 个 canvas，面板由内存峰值渲染。（6）21:05 / 19.3MB WAV：`decodeAudioData` 不增加、无该 key 的取数请求、波形空白占位；点击播放后按钮转为暂停、进度到 00:09 / 21:05（音频元素 Range 请求），播放可用；该文件无峰值记录落盘。（7）构造损坏文件覆盖两层失败：媒体元数据探测失败的 64KB 随机 mp3 不进入解码、显示「音频加载失败」覆盖层、无未捕获异常；moov 完好 / mdat 破坏的 m4a 完成取数与 `decodeAudioData`（计数 1→2）后失败——AudioContext 创建 2 / 关闭 2、波形空白占位、时长仍由元数据给出（00:07）且播放路径独立、失败结果未写入 IndexedDB、无未捕获异常。主题（`web/AGENTS.md` 九.2）：按真实切换的提交顺序同时切换根 `dark` class 与画布 `colorMode` 的 `react-flow dark` 类，节点波形由深色主题的白色（像素采样均值 250）重绘为浅色主题的近黑（均值 10），切回后复原；波形宿主元素始终是同一个节点（实例未重建，走查时该节点处于暂停态，未验证播放中的主题切换）；截取面板的固定白由单测断言（`waveColor: "#ffffff"`）。验收 4 由单测覆盖（规则 3.8）、5 由实现结构保证，未另做浏览器走查。走查在用户画布新建了 5 个音频节点与 5 个上传资产（tone 2s、overlimit 21:05、corrupt、decodefail、fetchcheck 1s），经用户确认保留、不清理（2026-10-29）。
+
+2026-11-21 峰值解码方案修订（已确认，实现完成，待用户验收确认与提交）：用户确认采用「mediabunny AudioSampleSink 流式解码 + 保留 IndexedDB 缓存」，并确认四项决策：保留 decodeAudioData 能力回退、首版使用 Worker、复用旧 8kHz 峰值记录、只存 peak（不加 RMS）。调研结论保持不变：mediabunny 1.61.4 提供 AudioSampleSink（输出保持源采样率、支持 `Input.dispose()` 取消、音频路径可在 Worker 运行），仓库已有 AudioSampleSink 先例（`client-video.ts`），本修订按 64 ms 桶宽而非即梦的 2048 桶。实现产物见下方「2026-11-21 修订」小节；未新增依赖、未改动数据库与持久层记录形状。
+
+2026-11-21 补充决策（用户）：Worker 构造失败保持能力回退，不改为 `internal`。失败边界按三条收口：能力/环境静态缺失（主线程构造前失败与 Worker 内能力检查）→ `decodeAudioData` 回退；构造后的基础设施失败 → `internal`（不自动回退）；扫描超时 → `timeout`。规则 2A.4 / 2A.5 / 2A.7 / 2A.8 与「已知边界」已按此更新；现有实现与测试（构造前同步失败回退、Worker 内能力失败 transfer 回字节、崩溃→`internal` 并重建）与此一致，待用户验收与提交。
+
+已验证事实（2026-11-21，开发环境）：
+
+- 自动化：`web` 266 个测试文件 / 2325 例全部通过（`npx vitest run --maxWorkers=1`，含新增 26 例峰值用例）；`npx tsc --noEmit -p web/tsconfig.json` 无错误；本次改动文件 ESLint 无告警。
+- 浏览器走查（真实 Chromium + 当前 dev 服务器，Turbopack；临时账号 + 临时画布，结束后已删除）：3.2s WAV、signed 分发。Worker 主路径：构造 module Worker（Turbopack chunk `turbopack-worker-[client-fs]…`，参数中含 `decode-worker.ts` 与 `mediabunny` chunk），`AudioDecoder` 存在，`AudioContext` 创建 0 次；解码取数为 1 次带 `X-Amz-Signature` 的 GET（`credentials: omit`，200）；IndexedDB 写回 `duration 3.2`、双声道各 50 桶（`ceil(3.2/0.064)`），波形 2 个 canvas（378×64）。刷新后缓存命中：0 次 Worker 构造、0 次 AudioContext、0 次波形字节 `fetch`，波形照常绘制。旧记录兼容：预置一条旧形状记录（双声道各 50 桶、值 0.875）后打开画布，0 次 Worker / fetch，波形按记录绘制，仅刷新 `lastUsedAt`。超时路径（用 CDP `Fetch` 暂停 Worker 脚本请求）：扫描请求发出后 30 008 ms 发送取消，再过 2 001 ms `terminate`，无 AudioContext、无缓存写入、无未捕获异常；解除拦截后刷新，新 Worker 扫描成功并写回记录。
+- 旧 8kHz 记录兼容由桶宽等价性保证：512 采样 @ 8kHz 恰为 64 ms，旧记录桶数与语义不变，读取路径不区分新旧记录。
+
+尚未验证 / 本次未覆盖：
+
+- `stream` 分发未重复走查：切换 `storage.backend` 属于系统设置变更，未经授权不改。取数与 `credentialsForDelivery` 链路本次未改动（`stream → include` 由既有单测与原 Spec 走查覆盖），Worker 扫描与分发形态无关。
+- 20 分钟立体声真实文件未在浏览器中跑通：桶数上限（1200 s → 18 750 桶/声道）由分桶单测锁定，主路径不创建 `AudioContext` 由结构与浏览器计数保证；「主线程无长同步任务」由 Worker 执行结构保证，未做大文件计时。
+- 生产构建（`next build`）未验证：用户 dev 服务器正在使用 `.next`，构建会与之冲突；Worker 在 Turbopack dev 下的编译与运行已由本次走查证实。
+- 走查上传的 564 KB WAV（key `19/88/8877…wav`）在删除临时画布后成为无引用对象，待存储 GC 宽限期（48h）后回收。
+
+2026-11-22 Worker 生命周期加固：2A.5 / 2A.7 / 2A.8 已按 `error` / 畸形回复 / `postMessage` 同步抛错→终止重建与 Worker 侧准备或 transfer 失败→`error` 收口；定向测试覆盖上述分支，既有采样失败→`decode_failed` 与能力回退用例仍通过。
+
+2026-11-21 复查补测：新增 Worker 内 `Input.canRead() === false`（无法解封装）回退用例，断言原始字节以 `fallback` 状态转移回主线程且 `Input` 只释放一次；补齐规则 2A.8 与验收 6 对该分支的回归要求。自动化（串行）：`audio-peaks-decode-worker.test.ts` 8 用例、web 全量 Vitest 单 worker 266 文件 / 2331 用例通过；`tsc --noEmit` 与变更文件 ESLint 通过。未验证：该分支未做真实浏览器复验（无法自然构造无法解封装的媒体）；用户验收与 commit/push 未进行。
 
 ### 实现产物
 
@@ -316,7 +371,38 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 | `web/src/__tests__/lib/use-media-events.test.ts` | 挂载即订阅 / 卸载摘除、元素未就绪不抛错、订阅只建立一次且用最新闭包、后出现的回调不需要重新订阅、无回调的事件不抛错 |
 | `web/src/__tests__/lib/use-media-playback-mirror.test.ts` | play 同步位置、timeupdate 跟随、pause / ended 收尾、非有限时长与 0 不覆盖已知时长、换身份回到初始值、附加回调只在对应事件执行、`reportProgress` 回写与 timeupdate 同维度 |
 
+#### 2026-11-21 修订（峰值解码）
+
+新增：
+
+- `web/src/lib/audio-peaks/sample-buckets.ts`：64 ms 分桶纯函数（`createPeakAccumulator` / `addPeakBlock` / `finalizePeaks`），Worker 与回退共用；按样本播放时间归桶、桶内取绝对值最大、最多 2 声道、缺失桶为 0、超桶与负播放位置样本忽略，桶数 `ceil(duration / 0.064)`。
+- `web/src/lib/audio-peaks/decode-worker.ts`：module Worker 入口与消息协议（`ScanRequest` / `ScanCancelRequest` / `ScanReply`）；动态 import mediabunny，`BufferSource` + `Input` + `AudioSampleSink` 流式扫描，逐块 `copyTo("f32-planar")` 后立即 `close()`；能力判定失败把原始字节 transfer 回主线程走回退；取消时 `Input.dispose()`；五类回复 `ready` / `fallback` / `failed` / `error` / `cancelled`。
+- `web/src/__tests__/test-utils/audio-peaks-fixtures.ts`：峰值解码测试共享夹具（探针桩、AudioContext 替身、响应构造、`audioBuffer`），两个服务测试文件不再各自维护。
+- 新增测试：`web/src/__tests__/lib/audio-peaks-buckets.test.ts`（11 例）、`audio-peaks-worker.test.ts`（8 例）、`audio-peaks-decode-worker.test.ts`（7 例）。
+
+修改：
+
+- `web/src/lib/audio-peaks/decode.ts`：`decodeAudioPeaks` 改为「Worker 主路径 + `decodeAudioData` 能力回退」；Worker 客户端（单例、按 id 分派、30 s 超时取消、2 s 宽限 terminate、崩溃只结算所属 Worker 的扫描）、失败分类（构造前能力/环境缺失→回退，采样失败→`decode_failed`，构造后基础设施失败→`internal`）、回退路径改用共享分桶。
+- `web/src/lib/audio-peaks/index.ts`：仅注释与取数顺序说明随新路径更新（内存 → IDB → 解码；队列内为峰值扫描）。
+- `web/src/__tests__/lib/audio-peaks.test.ts`：夹具改为共享模块；jsdom 环境覆盖能力回退路径（无 Worker / WebCodecs）。
+
+| 文件 | 覆盖 |
+| --- | --- |
+| `audio-peaks-buckets.test.ts` | 桶数预分配（0.128→2、5→79、1200→18750）、8kHz 512 采样/桶与 48kHz 3072 采样/桶等价、跨块累计、缺失桶与超桶/负位置样本、最多 2 声道、非法采样率/空声道→null、产物只含 `channels`/`duration` |
+| `audio-peaks-worker.test.ts` | 字节 transfer 入 Worker、结果还原与内存缓存、`AudioDecoder` 缺失与 Worker 构造前同步失败回退、`failed`→`decode_failed` 入失败记忆、30 s 超时取消与 cancelled→timeout（不缓存）、2 s 宽限 terminate 后重建、崩溃→`internal` 并重建 |
+| `audio-peaks-decode-worker.test.ts` | 逐块 `copyTo`/`close`、64 ms 分桶与结果 transfer、无样本→failed、`canDecode` false/无音轨→fallback（字节 transfer 回主线程）、采样中途失败→failed、迭代中取消→dispose 一次+cancelled、取消先于 Input 建立→cancelled |
+
 ### 验收结果
+
+#### 2026-11-21 修订的验收（1–7，证据见「当前状态」）
+
+1. 主路径不创建 `AudioContext`：浏览器实测 0 次；流式扫描不物化整段 PCM 由实现结构保证；64 ms 桶宽与旧渲染密度一致由桶宽等价性保证。20 分钟真实文件未跑通（未验证项，见「当前状态」）。
+2. Worker 内扫描：真实 Chromium 中 Worker 构造并扫描成功（Turbopack module Worker chunk），`AudioDecoder` 存在；未做大文件主线程长任务计时。
+3. 超时后 `Input.dispose()`、Worker 无残留、结果不缓存：真实浏览器中取消消息在扫描请求后 30 008 ms 发出、`terminate` 在取消后 2 001 ms 执行，IndexedDB 无记录；单测覆盖 Worker 回复 cancelled 与无响应两条分支。
+4. 能力回退：单测覆盖 `AudioDecoder` 缺失、`canDecode()` 为 false、无音轨、Worker 构造前同步失败四种回退入口，回退产物同为 64 ms 桶；构造后崩溃→`internal` 由 Worker 协议用例覆盖。浏览器未构造回退场景。
+5. 旧 IndexedDB 记录命中：当前浏览器配置中没有 2026-10-29 遗留的真实历史记录，改为预置一条旧形状记录（双声道各 50 桶、值 0.875）验证：命中、0 次 Worker、0 次字节 `fetch`、波形按记录绘制、仅刷新 `lastUsedAt`。
+6. 现有峰值 / 波形 / 截取面板 / 时间线测试全部通过：`web` 266 文件 / 2325 例全绿（含新增 26 例）；`tsc --noEmit` 无错误；改动文件 ESLint 无告警。
+7. 真实浏览器走查：signed 分发已验证（见「当前状态」）；`stream` 分发未重复走查——取数与 `credentialsForDelivery` 链路本次未改动，且切换 `storage.backend` 属于系统设置变更，未经授权不改动。**待用户确认验收。**
 
 已验证事实（自动化）：
 
@@ -337,6 +423,11 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 - 波形依赖 CORS（peaks 走 `fetch`），播放不依赖（`<audio>` 不带 `crossOrigin`）；跨域桶未配 CORS 时波形占位而播放正常，这是设计内行为。
 - 探测元素 `preload="metadata"` 的实际字节量因浏览器而异，Spec 只依赖它不触发全量下载（未验证假设，见规则 2.5）。
 - 视频侧两个面板（`ClipStripPanel` / `FrameStripPanel`）的播放头跟随已统一到 `useMediaProgress`（2026-10-28，用户确认后实施）：时间源改为读取函数（读视频播放注册表），`ClipStripPanel` 的选区折回走每帧回调（进度写入之后执行，回跳值胜出），`FrameStripPanel` 的拖动挂起走写入守卫（拖动中不写；读注册表无副作用）。两面板在暂停时仍保持 rAF 循环——视频播放注册表没有位置 / 播放态订阅通道，改为事件驱动会让暂停拖动跳步；这是已知取舍，不属于本 Spec 的规则。
+- 2026-11-21：峰值主路径依赖 module Worker 与 WebCodecs；失败边界按三条收口（2026-11-21 用户确认）：
+  1. **能力/环境静态缺失** → `decodeAudioData` 能力回退（规则 2A.4）。包括主线程构造前的 `Worker` 缺失 / `new Worker()` 同步抛错（如 CSP 未放行 `worker-src`，字节尚未 transfer），以及 Worker 内能力检查的 `AudioDecoder` 缺失、无音轨、`canDecode()` 为 false、Input 无法解封装（Worker 把原始字节 transfer 回主线程，不重新下载）。
+  2. **构造后的基础设施失败**（Worker 脚本加载失败、运行中崩溃、内部基础设施异常）→ 环境类 `internal` 降级（波形占位、播放不受影响、下次挂载重试），不自动回退——字节已随扫描请求 transfer 且 Worker 不可用，流式扫描无法无损续接。
+  3. **扫描超时** → `timeout` 收口（取消并 dispose、宽限后 terminate；结果不缓存、下次挂载重试）。
+- 2026-11-21：Worker 在生产构建（`next build`）下的编译未在本次验证；Turbopack dev 下已由浏览器走查证实。
 
 ### 与 Spec 的实现偏差
 
@@ -365,3 +456,7 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 - 签名 URL 轮换会销毁并重建 wavesurfer 实例，播放被强制中断；规则 3.8「主动刷新不打断已挂载媒体」在音频上实际未成立。
 - 截取面板对同一文件重复全量下载与解码。
 - 画布上所有音频节点（无论是否可见）都会下载并解码。
+
+2026-11-25 时间线波形时间映射根因修复（工作区未提交，随 `canvas-timeline-node.md` 第三轮双轴审查修复记录）：时间线音频片段的 `in/out` 以素材探测时长（`computeDuration`）为时间基准，峰值桶按固定 64ms 桶宽排布；原 `TimelineClipWaveform` 用 `peaks.duration` 直接解释片段时间并在尾部钳制，媒体元数据与 edit-list 时长不一致时波形错位、尾段丢失。现组件接收 `sourceDuration`，先按素材时长定位 `[in,out)`，再按 `PEAK_BUCKET_SECONDS` 将归一化时间点换算为峰值桶；新增单元测试覆盖探测时长 10s、峰值时长 8s 时 `[8,10)` 仍绘制有效波形。自动化（串行）：web `tsc --noEmit`、变更文件 ESLint、波形定向 1 用例通过；此前全量 web Vitest 271 文件 / 2466 用例通过，波形换算修正后仅追加该用例复验，未重复跑全量。未验证：探测时长与解码时长天然不一致的真实素材，浏览器视觉对齐尚未独立取证。2026-11-25 浏览器预览补验（已验证事实）：上传 2s WAV，IndexedDB 记录 duration=2s/32 桶，时间线片段放大并裁短后 canvas 画布为 45px 宽，右端 10% 仍有 3/5 非空列、最大 alpha=140；该素材探测时长与峰值时长一致，只能证明裁剪后的尾部峰值未被错误截掉，不能单独证明时长错位映射。用户验收与 commit/push 未进行。
+
+2026-11-29 双轴审查根因修复（工作区未提交；状态保持已确认，用户验收与 commit/push 未进行）。本轮对 2A.2 / 2A.4 / 2A.5 / 2A.7 补充执行口径：① 静态波形与时间线波形统一按「前两个声道逐桶取绝对值最大后合成」绘制，仅左声道有数据时右声道独奏素材应显示波形（领域规则 2.2/2A.2 一处实现）；② Worker 能力判定显式检查 `getPrimaryAudioTrack` 是否存在，缺失即回退而非落成 `internal`；③ Worker 消息通道监听 `messageerror`，反序列化失败按畸形回复终止重建；④ `ready` 回复必须含至少一个非空声道、每个声道长度与非负有限时长一致，空数组 / 零长 / 负时长按畸形回复处理；⑤ 能力分支 `fallback` 回复 transfer 失败时单独投递 `error` 回复，避免字节已 detach 后挂到 30s 超时。新增回归测试覆盖上述分支。

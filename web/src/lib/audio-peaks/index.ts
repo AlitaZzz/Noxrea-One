@@ -4,7 +4,8 @@
  * 取数顺序：内存缓存 → IndexedDB → 取数 → 解码。命中前两级时 peaks 路径不发起
  * 任何网络请求；未命中才走取数（取址、探测、下载，可与其它文件并发），随后解码
  * ——解码本身是 CPU/内存重操作，全局串行（并发 1，FIFO，规则 1.4），多节点同时
- * 挂载不会并行解码。
+ * 挂载不会并行解码。解码主路径是 Worker 内的 AudioSampleSink 峰值扫描，能力
+ * 不满足时回退 `decodeAudioData`（规则 2A）。
  *
  * 缓存键复用解析层的归一化（`requestOf`）：托管值取存储 key，同一文件经 key 或
  * 托管 URL 引用时命中同一条记录；非托管值只有 `http(s)` 可缓存且只进内存——
@@ -29,7 +30,7 @@ type AudioPeaksFailure = Extract<AudioPeaksResult, { status: "unavailable" }>;
 const MEMORY_ENTRY_LIMIT = 500;
 /**
  * 内存缓存字节上限（32 MiB）。单条峰值受 20 分钟闸门约束，最大约 150 KB
- * （8kHz、512 采样/桶、双声道），500 条满长条目约 75 MB：条数上限挡不住这个量级，
+ * （64 ms 桶宽、双声道），500 条满长条目约 75 MB：条数上限挡不住这个量级，
  * 需要独立的字节预算。与 IndexedDB 的条数淘汰是两回事（规则 3.4 只约束持久层）。
  */
 const MEMORY_BYTE_LIMIT = 32 * 1024 * 1024;
@@ -129,8 +130,8 @@ function recordUse(target: PeaksTarget): void {
 
 /**
  * 解码串行：全局并发 1，FIFO（按进入解码队列的顺序，不按可见性重排，规则 1.4）。
- * 只有解码步骤进队列：取址、探测与下载在队列外并发，一个慢下载不得把其他文件的
- * 波形堵在它后面。失败不阻断后续任务。
+ * 队列里只有峰值扫描（Worker 主路径或 decodeAudioData 回退）：取址、探测与下载
+ * 在队列外并发，一个慢下载不得把其他文件的波形堵在它后面。失败不阻断后续任务。
  */
 function enqueueDecode<T>(job: () => Promise<T>): Promise<T> {
   const run = queueTail.then(job);

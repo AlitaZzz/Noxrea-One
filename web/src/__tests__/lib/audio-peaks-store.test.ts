@@ -32,7 +32,7 @@ function connection(patch: Partial<FakeConnection> = {}): FakeConnection {
 function validRecord(): PeaksRecord {
   return {
     key: KEY,
-    channels: [new Float32Array([0.1, 0.2])],
+    channels: [new Float32Array(16).fill(0.1)],
     duration: 1,
     savedAt: 1,
     lastUsedAt: 1,
@@ -127,6 +127,18 @@ describe("记录形状校验（规则 3.2 / 3.6）", () => {
     expect(await store.readPeaks(KEY)).toEqual(valid);
   });
 
+  it("旧 8kHz 记录按旧桶数命中，不因浮点误差重新解码", async () => {
+    const legacy = {
+      ...validRecord(),
+      channels: [new Float32Array(4001).fill(0.1)],
+      duration: 256.064,
+    };
+    openDB.mockResolvedValue(connection({ get: vi.fn().mockResolvedValue(legacy) }) as never);
+    const store = await loadStore();
+
+    expect(await store.readPeaks(KEY)).toEqual(legacy);
+  });
+
   it("形状不符或主键不一致的记录按未命中处理", async () => {
     const invalid = [
       null,
@@ -134,7 +146,9 @@ describe("记录形状校验（规则 3.2 / 3.6）", () => {
       record({ channels: null }),
       record({ channels: [] }),
       record({ channels: [new Float32Array(0)] }),
-      record({ channels: [new Uint8Array(2)] }),
+      record({ channels: [new Uint8Array(16)] }),
+      record({ channels: [new Float32Array(16), new Float32Array(15)] }),
+      record({ channels: [new Float32Array(15)] }),
       record({ duration: Number.NaN }),
       record({ duration: 0 }),
       record({ savedAt: Number.NaN }),
@@ -146,6 +160,17 @@ describe("记录形状校验（规则 3.2 / 3.6）", () => {
       const store = await loadStore();
       expect(await store.readPeaks(KEY)).toBeNull();
     }
+  });
+
+  it("稀疏 channels 的记录按未命中处理（空洞不会被绘制）", async () => {
+    const channels: Float32Array[] = [new Float32Array(16)];
+    channels.length = 2;
+    openDB.mockResolvedValue(connection({
+      get: vi.fn().mockResolvedValue(record({ channels })),
+    }) as never);
+    const store = await loadStore();
+
+    expect(await store.readPeaks(KEY)).toBeNull();
   });
 
   it("刷新使用时刻遇到形状不符的记录时不回写", async () => {

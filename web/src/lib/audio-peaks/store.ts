@@ -14,6 +14,8 @@ import { type DBSchema } from "idb";
 
 import { createCacheDatabase, putAndTrim } from "@/lib/idb-cache";
 
+import { isValidPeaks } from "./sample-buckets";
+
 /** 一条持久化的峰值；`channels` 由结构化克隆原样保存为 `Float32Array` */
 export interface PeaksRecord {
   /** 存储 key：与引用值归一化后的缓存键同形（规则 3.1） */
@@ -46,21 +48,16 @@ const db = createCacheDatabase<PeaksDB>(DB_NAME, DB_VERSION, (connection) => {
 });
 
 /**
- * 读取边界上的形状校验：`channels` 必须是非空的 `Float32Array` 数组、`duration`
- * 必须是有限正数，其余数值字段必须有限。不校验数值范围之外的内容——峰值本身
- * 是否落在 [-1, 1] 由解码产物负责，持久层只保证结构可用。
+ * 读取边界上的形状校验：峰值主体复用 `isValidPeaks` 这一唯一不变量（声道数、
+ * 每声道桶数与 duration 一致），其余时间戳字段必须有限。不校验数值范围之外的
+ * 内容——峰值本身是否落在 [-1, 1] 由解码产物负责，持久层只保证结构可用。
  */
 function isValidRecord(value: unknown): value is PeaksRecord {
   if (!value || typeof value !== "object") return false;
   const record = value as Partial<PeaksRecord>;
   return (
     typeof record.key === "string"
-    && Array.isArray(record.channels)
-    && record.channels.length > 0
-    && record.channels.every((channel) => channel instanceof Float32Array && channel.length > 0)
-    && typeof record.duration === "number"
-    && Number.isFinite(record.duration)
-    && record.duration > 0
+    && isValidPeaks({ channels: record.channels, duration: record.duration })
     && typeof record.savedAt === "number"
     && Number.isFinite(record.savedAt)
     && typeof record.lastUsedAt === "number"

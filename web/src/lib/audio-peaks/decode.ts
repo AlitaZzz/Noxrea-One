@@ -1,16 +1,17 @@
 /**
- * 音频取数与解码（specs/canvas-audio-peaks-cache.md 规则 2 / 6）。
+ * 音频取数与解码（specs/canvas-audio-peaks-cache.md 规则 2 / 2A / 6）。
  *
  * 分成两段执行：`loadAudioSource` 取址、探测时长、下载压缩字节——在全局解码队列
- * 之外，可与其它文件并发；`decodeAudioPeaks` 执行一次 `decodeAudioData` 并抽取
- * 峰值——CPU/内存重操作，由 `index.ts` 放进全局串行队列（规则 1.4）。
+ * 之外，可与其它文件并发；`decodeAudioPeaks` 执行一次峰值扫描——CPU/内存重操作，
+ * 由 `index.ts` 放进全局串行队列（规则 1.4）。
  *
- * 一次 `decodeAudioData` 拿到整段 PCM，抽成「每 512 采样一个桶的最大绝对值」后
- * 立即丢弃 `ArrayBuffer` 与 `AudioBuffer`：常驻内存只剩峰值数组（20 分钟立体声
- * 约 150 KB，而 8kHz 解码缓冲约 77 MB）。
+ * 主路径（规则 2A.1）：压缩字节交给 module Worker，mediabunny 的 `Input` +
+ * `AudioSampleSink` 以源采样率顺序解码，逐块 `copyTo` 后立即 `close()`，按 64 ms
+ * 桶累计绝对值最大——不创建 `AudioContext`、不物化整段 PCM。WebCodecs 音频
+ * 解码器、Worker 或解封装能力不满足时回退 `AudioContext({ sampleRate: 8000 })` +
+ * `decodeAudioData`（规则 2A.4），峰值仍按 64 ms 桶输出。
  *
- * 两道闸门都在解码**前**判定——`decodeAudioData` 一次吃下完整 `ArrayBuffer`，
- * 解码期间的内存只由时长与采样率决定，事后判定已经来不及：
+ * 两道闸门都在解码**前**判定（规则 2.5）：
  * - 时长闸门：脱离文档的 `<audio preload="metadata">` 只取容器头部探测时长；
  * - 字节闸门：流式读取压缩字节并累计，`Content-Length` 可用时先看长度。
  *
@@ -24,12 +25,22 @@ import {
 } from "@/lib/file-access";
 import { detachMediaSource } from "@/lib/media-element";
 
-/** 解码采样率：内存上界的来源；构造失败按解码失败处理，不回退到更高采样率（规则 2.1） */
+import type {
+  ScanCancelRequest,
+  ScanReply,
+  ScanRequest,
+} from "./decode-worker";
+import {
+  addPeakBlock,
+  createPeakAccumulator,
+  finalizePeaks,
+  isValidPeaks,
+  PEAK_MAX_CHANNELS,
+  type PeakChannels,
+} from "./sample-buckets";
+
+/** 回退路径的解码采样率：内存上界的来源；构造失败按解码失败处理，不回退到更高采样率（规则 2.1） */
 const TARGET_SAMPLE_RATE = 8000;
-/** 每个峰值桶的采样数（规则 2.2） */
-const BUCKET_SIZE = 512;
-/** 最多保留的声道数（规则 2.2） */
-const MAX_CHANNELS = 2;
 /** 时长上限：20 分钟（确认结论 3） */
 const MAX_DURATION_S = 20 * 60;
 /** 压缩字节上限：48 MB（确认结论 3） */
@@ -38,13 +49,15 @@ const MAX_BYTES = 48 * 1024 * 1024;
 const PROBE_TIMEOUT_MS = 10_000;
 /** 字节读取停滞超时：这么久没有新字节即中止，不设总量时限（规则 2.7） */
 const STALL_TIMEOUT_MS = 20_000;
-/** 解码超时（规则 2.7） */
+/** 解码超时：Worker 扫描与回退解码共用（规则 2.7 / 2A.5） */
 const DECODE_TIMEOUT_MS = 30_000;
 /** 取地址（描述请求）超时：描述悬挂会无限期占住该文件的单飞条目，同样要有上界（规则 2.7） */
 const RESOLVE_TIMEOUT_MS = 10_000;
+/** 取消后等待 Worker 收尾的宽限；仍无响应即终止并重建（规则 2A.5） */
+const SCAN_STOP_GRACE_MS = 2_000;
 
 /**
- * 波形不可用的原因；只用于诊断，不影响降级行为。`internal` 是取数阶段的
+ * 波形不可用的原因；只用于诊断，不影响降级行为。`internal` 是取数 / Worker 阶段的
  * 非预期异常：按环境类处理，不进入终止性失败记忆（下次挂载仍重试）
  */
 type PeaksError =
@@ -55,12 +68,11 @@ type PeaksError =
   | "timeout"
   | "internal";
 
-/** 解码产物：峰值数组（视为不可变，见规则 2.4）与解码时长 */
-export interface AudioPeaks {
-  channels: Float32Array[];
-  /** 来自 `AudioBuffer.duration`（规则 2.3） */
-  duration: number;
-}
+/**
+ * 解码产物：峰值数组（视为不可变，见规则 2.4）与解码时长。
+ * 主路径与回退产物同形（规则 2A.2），也与持久层记录同形。
+ */
+export type AudioPeaks = PeakChannels;
 
 /**
  * 波形不可用的结果形状（取数与解码两个阶段共用，播放不受影响）。`duration` 是
@@ -164,22 +176,256 @@ export async function loadAudioSource(value: string): Promise<AudioSourceResult>
 }
 
 /**
- * 解码已取回的压缩字节并抽取峰值（规则 2.1–2.3）。这是全局串行队列里唯一执行的
- * 步骤：CPU/内存重操作，多节点同时挂载不得并行（规则 1.4）；耗时只由
- * `decodeAudioData` 决定，与网络无关。
+ * 解码已取回的压缩字节并抽取峰值（规则 2A.1–2A.7）。这是全局串行队列里唯一执行的
+ * 步骤：CPU/内存重操作，多节点同时挂载不得并行（规则 1.4）；耗时由解码本身决定，
+ * 与网络无关。
  */
 export async function decodeAudioPeaks(source: {
   bytes: ArrayBuffer;
   duration: number;
 }): Promise<AudioPeaksResult> {
   try {
-    const decoded = await decodeBuffer(source.bytes);
-    const peaks = extractPeaks(decoded);
+    const peaks = await decodePeaks(source.bytes, source.duration);
     if (!peaks) return { status: "unavailable", duration: source.duration, error: "decode_failed" };
     return { status: "ready", peaks };
   } catch (error) {
     return { status: "unavailable", duration: source.duration, error: decodeFailureOf(error) };
   }
+}
+
+/**
+ * 解码编排（规则 2A.1 / 2A.4）：能力满足时走 Worker 流式扫描；Worker 报告能力分支
+ * 或环境本身没有 WebCodecs / Worker 时回退 `decodeAudioData`。回退只进行一次，
+ * 失败不再尝试第三条路径。
+ */
+async function decodePeaks(bytes: ArrayBuffer, duration: number): Promise<AudioPeaks | null> {
+  if (typeof AudioDecoder === "undefined" || typeof Worker === "undefined") {
+    return decodeBufferPeaks(bytes);
+  }
+  const outcome = await scanInWorker(bytes, duration);
+  switch (outcome.status) {
+    case "ready":
+      return outcome.peaks;
+    case "fallback":
+      return decodeBufferPeaks(outcome.bytes);
+    case "failed":
+      // 能力判定通过后的采样失败：内容层面的确定失败（规则 2A.7）
+      throw new PeaksFailure("decode_failed");
+    case "timeout":
+      throw new PeaksFailure("timeout");
+    case "internal":
+      // Worker 基础设施问题：环境类，不写终止性记忆（下次挂载重试）
+      throw new PeaksFailure("internal");
+  }
+}
+
+/** 一次扫描的结果：五类互斥，由 `scanInWorker` 归一 */
+type ScanOutcome =
+  | { status: "ready"; peaks: AudioPeaks }
+  | { status: "fallback"; bytes: ArrayBuffer }
+  | { status: "failed" }
+  | { status: "timeout" }
+  | { status: "internal" };
+
+/** 单例扫描 Worker。全局扫描并发 1（规则 1.4），同一时刻至多一个在途条目 */
+let scanWorker: Worker | null = null;
+/** 扫描序号：回复按 id 归属，迟到回复不会落到下一次扫描上 */
+let scanSequence = 1;
+/** 在途扫描：记录所属 Worker，重建时旧 Worker 的异常不会误伤新 Worker 的扫描 */
+interface PendingScan {
+  worker: Worker;
+  settle: (reply: ScanReply | "crashed") => void;
+}
+const scans = new Map<number, PendingScan>();
+
+/** 取（或创建）扫描 Worker：监听只挂一次，消息按 id 分派到在途扫描 */
+function scannerWorker(): Worker {
+  if (scanWorker) return scanWorker;
+  const worker = new Worker(new URL("./decode-worker.ts", import.meta.url), { type: "module" });
+  worker.addEventListener("message", (event: MessageEvent<ScanReply>) => {
+    // 回复内容不可信：解释、归属、分派任一环节失败都说明 Worker 处于不可信状态，
+    // 统一终止并重建；在途扫描按环境类落定，绝不记成内容失败，也不冒出消息处理器。
+    try {
+      const parsed = interpretReply(event.data);
+      if ("crashed" in parsed) {
+        discardScanWorker(worker);
+        return;
+      }
+      const pending = scans.get(parsed.id);
+      if (pending?.worker !== worker) {
+        discardScanWorker(worker);
+        return;
+      }
+      if (!isWellFormedReply(parsed.reply)) {
+        discardScanWorker(worker);
+        return;
+      }
+      scans.delete(parsed.id);
+      pending.settle(parsed.reply);
+    } catch {
+      discardScanWorker(worker);
+    }
+  });
+  // 模块加载失败、未捕获异常等基础设施问题：在途扫描按环境类落定，下次扫描重建
+  worker.addEventListener("error", () => discardScanWorker(worker));
+  // 结构化克隆反序列化失败：没有 message 事件，不处理会挂到 30s 超时（规则 2A.5）
+  worker.addEventListener("messageerror", () => discardScanWorker(worker));
+  scanWorker = worker;
+  return worker;
+}
+
+/** 终止 Worker 并把它名下的在途扫描按崩溃落定；下次扫描重新创建（规则 2A.5） */
+function discardScanWorker(worker: Worker): void {
+  worker.terminate();
+  if (scanWorker === worker) scanWorker = null;
+  // 先摘除再逐个落定：settle 可能同步重建并占用 Map，迭代中不能混入新条目
+  const owned = [...scans].filter(([, pending]) => pending.worker === worker);
+  for (const [id, pending] of owned) {
+    scans.delete(id);
+    pending.settle("crashed");
+  }
+}
+
+/**
+ * 归一化 Worker 回复：只有可归属到在途扫描、结构完整的已定义状态才进入分派；
+ * `error` 与未知 / 畸形回复都收敛为崩溃（终止并重建 Worker），不能记成内容失败。
+ */
+function interpretReply(reply: ScanReply): { id: number; reply: ScanReply } | { crashed: true } {
+  try {
+    if (!reply || typeof reply !== "object") return { crashed: true };
+    const id = reply.id;
+    return typeof id === "number" && Number.isSafeInteger(id) ? { id, reply } : { crashed: true };
+  } catch {
+    return { crashed: true };
+  }
+}
+
+/** 已归属到在途扫描的回复必须是已定义状态且结构完整；`error` 也在此终止 Worker */
+function isWellFormedReply(reply: ScanReply): boolean {
+  try {
+    switch (reply.status) {
+      case "ready":
+        return (
+          Array.isArray(reply.channels)
+          && reply.channels.length > 0
+          && reply.channels.length <= PEAK_MAX_CHANNELS
+          && reply.channels.every(
+            (channel) => channel instanceof ArrayBuffer && channel.byteLength % 4 === 0,
+          )
+          && isValidPeaks({
+            channels: reply.channels.map((buffer) => new Float32Array(buffer)),
+            duration: reply.duration,
+          })
+        );
+      case "fallback":
+        return reply.bytes instanceof ArrayBuffer;
+      case "failed":
+      case "cancelled":
+        return true;
+      // Worker 显式报告的 setup / transfer 错误也是环境类信号：终止并重建
+      default:
+        return false;
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 一次 Worker 扫描（规则 2A.3 / 2A.5）：压缩字节以 transferable 交给 Worker；
+ * 超时后请求取消（Worker 对 Input 调用 `dispose()`），宽限内无响应则终止并重建。
+ * Worker 构造失败（如 CSP 未放行 `worker-src`）按能力分支回退，字节尚未转移。
+ */
+function scanInWorker(bytes: ArrayBuffer, duration: number): Promise<ScanOutcome> {
+  return new Promise((resolve) => {
+    let worker: Worker;
+    try {
+      worker = scannerWorker();
+    } catch {
+      resolve({ status: "fallback", bytes });
+      return;
+    }
+
+    const id = scanSequence++;
+    let timedOut = false;
+    let done = false;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    // 定时器先于挂起条目建立：最早 30 秒后才可能触发，不存在回调先于 finish 定义执行
+    const timer = setTimeout(() => {
+      timedOut = true;
+      const cancel: ScanCancelRequest = { id, cancel: true };
+      try {
+        worker.postMessage(cancel);
+      } catch {
+        // 取消信号都投递失败：Worker 已不可用，立即终止重建；在途扫描落定为 timeout
+        discardScanWorker(worker);
+        return;
+      }
+      // Worker 未在宽限内收尾：终止并重建，在途扫描由 discardScanWorker 落定
+      grace = setTimeout(() => discardScanWorker(worker), SCAN_STOP_GRACE_MS);
+    }, DECODE_TIMEOUT_MS);
+    const finish = (outcome: ScanOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      scans.delete(id);
+      resolve(outcome);
+    };
+
+    scans.set(id, {
+      worker,
+      settle: (reply) => {
+        if (reply === "crashed") {
+          // 未超时的崩溃是环境类问题；超时后的崩溃由超时语义收口
+          finish(timedOut ? { status: "timeout" } : { status: "internal" });
+          return;
+        }
+        // 30 秒预算已用尽：即使 Worker 赶在取消前完成也按超时处理（结果不缓存）
+        if (timedOut) {
+          finish({ status: "timeout" });
+          return;
+        }
+        switch (reply.status) {
+          case "ready":
+            finish({
+              status: "ready",
+              peaks: {
+                channels: reply.channels.map((buffer) => new Float32Array(buffer)),
+                duration: reply.duration,
+              },
+            });
+            break;
+          case "fallback":
+            finish({ status: "fallback", bytes: reply.bytes });
+            break;
+          case "failed":
+            finish({ status: "failed" });
+            break;
+          case "cancelled":
+            finish({ status: "timeout" });
+            break;
+          default:
+            finish({ status: "internal" });
+        }
+      },
+    });
+
+    const request: ScanRequest = { id, bytes, duration };
+    try {
+      worker.postMessage(request, [bytes]);
+    } catch {
+      // 同步投递失败：字节可能已被 detach，回退不可用。终止 / 重建 Worker 并结束本次
+      // 扫描，否则 scans 中的在途条目与解码队列都会永久挂住（规则 2A.5）
+      finish({ status: "internal" });
+      discardScanWorker(worker);
+    }
+  });
+}
+
+/** 能力回退（规则 2A.4）：8kHz `decodeAudioData`，峰值仍按 64 ms 桶输出 */
+async function decodeBufferPeaks(bytes: ArrayBuffer): Promise<AudioPeaks | null> {
+  return extractPeaks(await decodeBuffer(bytes));
 }
 
 /** 探测结果：拿到有限时长，或失败原因（错误码决定是否进会话内失败记忆） */
@@ -328,7 +574,7 @@ async function readBounded(response: Response, controller: AbortController): Pro
   return bytes.buffer;
 }
 
-/** 解码（规则 2.1）：8kHz 构造，`finally` 中关闭——异常路径也必须关闭，避免 AudioContext 泄漏 */
+/** 回退解码（规则 2.1）：8kHz 构造，`finally` 中关闭——异常路径也必须关闭，避免 AudioContext 泄漏 */
 async function decodeBuffer(buffer: ArrayBuffer): Promise<AudioBuffer> {
   let context: AudioContext;
   try {
@@ -355,29 +601,22 @@ async function decodeBuffer(buffer: ArrayBuffer): Promise<AudioBuffer> {
   }
 }
 
-/** 峰值抽取（规则 2.2 / 2.3）：每桶取绝对值最大，最多 2 声道，结果落在 [-1, 1] */
+/**
+ * 回退路径的峰值抽取（规则 2A.4）：8kHz `AudioBuffer` 走同一 64 ms 分桶，
+ * 产物与 Worker 主路径同形；每桶取绝对值最大，最多 2 声道。
+ */
 function extractPeaks(buffer: AudioBuffer): AudioPeaks | null {
   const { duration, numberOfChannels } = buffer;
   // 空声道或零时长会被 wavesurfer 的 createBuffer 拒绝（规则 2.3）
   if (!(duration > 0) || numberOfChannels <= 0) return null;
 
-  const channels: Float32Array[] = [];
-  for (let channel = 0; channel < Math.min(numberOfChannels, MAX_CHANNELS); channel += 1) {
+  const planes: Float32Array[] = [];
+  for (let channel = 0; channel < Math.min(numberOfChannels, PEAK_MAX_CHANNELS); channel += 1) {
     const samples = buffer.getChannelData(channel);
     if (samples.length === 0) return null;
-    const buckets = Math.ceil(samples.length / BUCKET_SIZE);
-    const peaks = new Float32Array(buckets);
-    for (let bucket = 0; bucket < buckets; bucket += 1) {
-      const start = bucket * BUCKET_SIZE;
-      const end = Math.min(start + BUCKET_SIZE, samples.length);
-      let max = 0;
-      for (let i = start; i < end; i += 1) {
-        const value = Math.abs(samples[i]);
-        if (value > max) max = value;
-      }
-      peaks[bucket] = max;
-    }
-    channels.push(peaks);
+    planes.push(samples);
   }
-  return { channels, duration };
+  const accumulator = createPeakAccumulator(duration);
+  addPeakBlock(accumulator, { timestamp: 0, sampleRate: buffer.sampleRate, planes });
+  return finalizePeaks(accumulator, duration);
 }
