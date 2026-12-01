@@ -1,8 +1,7 @@
 "use client"
 
-import { MinusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
 import { cn } from "cn"
+import { CheckIcon, MinusIcon } from "lucide-react"
 import { Checkbox as CheckboxPrimitive } from "radix-ui"
 import * as React from "react"
 
@@ -23,8 +22,8 @@ function Checkbox({
         data-slot="checkbox-indicator"
         className="group/checkbox-indicator grid place-content-center text-current transition-none [&>svg]:size-3.5"
       >
-        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className="group-data-[state=indeterminate]/checkbox-indicator:hidden" />
-        <HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} className="hidden group-data-[state=indeterminate]/checkbox-indicator:block" />
+        <CheckIcon className="group-data-[state=indeterminate]/checkbox-indicator:hidden" />
+        <MinusIcon className="hidden group-data-[state=indeterminate]/checkbox-indicator:block" />
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   )

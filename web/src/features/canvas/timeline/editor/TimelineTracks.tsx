@@ -59,13 +59,18 @@ import {
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
 import {
+  resolveSameTrackGroupMove,
+  type SameTrackGroupCommit,
+  sameTrackGroupEdit,
+} from "@/features/canvas/timeline/move-group";
+import {
   moveClip,
-  moveClips,
   moveClipsToIndex,
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
   type TimelineCrossTrackPlacement,
+  type TimelineEditResult,
   type TimelineMoveGroupPlacement,
   trimClip,
 } from "@/features/canvas/timeline/operations";
@@ -187,7 +192,8 @@ export interface TimelineTracksProps {
    */
   /** 拖动中传预览文档与边缘帧；松手时传最终文档，由父级一次写入草稿并结束预览 */
   onTrimPreview: (data: TimelineNodeData | null, seconds: number | null, commit?: boolean) => void;
-  onCommit: (data: TimelineNodeData) => void;
+  /** 拖动提交：回调在父级事务内按最新草稿重算，不接收预先快照。 */
+  onCommit: (edit: (current: TimelineNodeData) => TimelineEditResult) => void;
   /** 跨轨移动提交：id/sourceId/in/out/volume/muted 原样迁移，父级原子提交并写回选区 */
   onCommitCrossTrackMove: (
     refs: readonly TimelineClipRef[],
@@ -305,10 +311,8 @@ interface DragSession {
   baseData: TimelineNodeData;
   /** 移动组冻结成员；少于 2 项时走既有单片段拖动。 */
   groupMembers: readonly MoveGroupMember[];
-  /** 同轨主轨批量的独立目标下标；null 表示非批量主轨拖动。 */
-  batchTargetIndex: number | null;
-  /** G9：本帧计算但不在拖动中写入草稿的批量换位结果，松手才提交。 */
-  batchCommitData: TimelineNodeData | null;
+  /** G9/G2：松手时重算的整组提交意图；null 表示本次没有同轨批量提交。 */
+  batchCommit: SameTrackGroupCommit | null;
   trackId: string;
   clipId: string;
   mode: "move" | "trim-left" | "trim-right";
@@ -1781,8 +1785,7 @@ export function TimelineTracks({
 
       const session: DragSession = {
         groupMembers,
-        batchTargetIndex: null,
-        batchCommitData: null,
+        batchCommit: null,
         pointerId: event.nativeEvent.pointerId,
         startX: event.clientX,
         startY: event.clientY,
@@ -1872,8 +1875,8 @@ export function TimelineTracks({
 
       const clearPreview = () => {
         session.crossTrack = null;
-        session.batchTargetIndex = null;
-        session.batchCommitData = null;
+        session.groupPlacement = null;
+        session.batchCommit = null;
         session.newTrack = null;
         setNewTrackZoneKind(null);
         session.latest = null;
@@ -1914,7 +1917,11 @@ export function TimelineTracks({
       const resolvePlacement = () => snapPlacementSeconds(
         session.startSeconds + session.deltaPixels / session.scale,
         session.durationSeconds,
-        collectSnapTargets(session.baseData, getPlayheadTime(), session.clipId),
+        collectSnapTargets(
+          session.baseData,
+          getPlayheadTime(),
+          { trackId: session.trackId, clipId: session.clipId },
+        ),
         session.scale,
         snapEnabled,
       );
@@ -2178,8 +2185,6 @@ export function TimelineTracks({
           ? session.groupMembers.map((member) => member.ref)
           : [anchorRef];
         const markGroupInvalid = (placementSeconds: number) => {
-          session.crossTrack = null;
-          session.groupPlacement = null;
           clearPreview();
           syncFloating(placementSeconds, sourceRefs, true);
           followFloating(deltaPixels);
@@ -2230,8 +2235,8 @@ export function TimelineTracks({
                 updateCandidateEnd(resolution.seconds + session.durationSeconds);
                 return;
               }
-              session.groupPlacement = placement;
               session.crossTrack = null;
+              session.batchCommit = null;
               session.resolved = false;
               clearPreview();
               session.groupPlacement = placement;
@@ -2287,8 +2292,8 @@ export function TimelineTracks({
                 updateCandidateEnd(groupStartSeconds + session.durationSeconds);
                 return;
               }
-              session.groupPlacement = placement;
               session.crossTrack = null;
+              session.batchCommit = null;
               session.resolved = false;
               clearPreview();
               session.groupPlacement = placement;
@@ -2438,10 +2443,14 @@ export function TimelineTracks({
             if (resolution.kind === "blocked") markInvalid();
             return;
           }
-          // 回到源轨：先清掉跨轨目标与 latest，再按同轨规则重算；
-          // 否则同轨失败路径只标非法，松手会把陈旧目标交给 finish 提交。
-          if (session.crossTrack) clearPreview();
+          // 回到源轨：仅当存在陈旧的跨轨/整组目标时才清预览与提交意图，再按同轨规则重算。
+          // 无条件清空会把本帧刚算好的同轨预览一并删除，导致松手零提交。
+          if (session.crossTrack || session.groupPlacement || session.batchCommit || session.newTrack) {
+            clearPreview();
+          }
           session.crossTrack = null;
+          session.groupPlacement = null;
+          session.batchCommit = null;
           syncFloating(session.startSeconds, sourceRefs);
           followFloating(deltaPixels);
         }
@@ -2456,8 +2465,6 @@ export function TimelineTracks({
               member.ref.trackId === session.trackId && member.ref.clipId === session.clipId);
             const anchorStart = anchorMember?.startTick;
             if (anchorStart === undefined) return;
-            const deltaTicks = timelineTicks(anchorStart / TIMELINE_FPS + deltaSeconds)
-              - anchorStart;
             const track = session.baseData.tracks.find((candidate) => candidate.id === session.trackId);
             const isPrimary = track?.kind === "video" && track.role === "primary";
             let result;
@@ -2496,8 +2503,7 @@ export function TimelineTracks({
               target = Math.min(Math.max(target, 0), maxTarget);
               if (target === firstIndex) {
                 // G9：回到原位只清除待提交结果；常驻片段继续按指针位移跟手。
-                session.batchTargetIndex = null;
-                session.batchCommitData = null;
+                session.batchCommit = null;
                 setGroupReorderTarget(null);
                 setDragInvalid(false);
                 updateCandidateEnd(null);
@@ -2506,9 +2512,8 @@ export function TimelineTracks({
               }
               result = moveClipsToIndex(session.baseData, groupRefs, target);
               if (result.ok) {
-                session.batchTargetIndex = target;
+                session.batchCommit = { kind: "insert", targetIndex: target };
                 // G9：换位结果只留给松手提交，不写 previewData，避免邻段提前 reflow。
-                session.batchCommitData = result.data;
                 const restLayouts = session.baseLayouts.filter(
                   (layout) => !memberIds.has(layout.clip.id),
                 );
@@ -2521,13 +2526,32 @@ export function TimelineTracks({
                 });
               }
             } else {
-              if (deltaTicks === 0) {
+              // 同轨覆盖轨/音频整组沿用单片段的落点锚定与吸附（10.11.3.10）：
+              // 以组锚点原始起点 + 内容位移求落点，再按所有成员的组时间偏移整体平移。
+              // 结果只记录位移参数，松手时在最新草稿上重算提交；拖动中源片段保持原位，
+              // 由 transform 单独跟手。若同时写 previewData，left 与 transform 会叠加。
+              const resolution = resolveSameTrackGroupMove(
+                session.baseData,
+                groupRefs,
+                anchorRef,
+                deltaSeconds,
+                getPlayheadTime(),
+                scale,
+                snapEnabled,
+              );
+              if (!resolution.ok) {
                 clearPreview();
                 updateCandidateEnd(null);
                 updateSnapGuide(null);
+                markInvalid();
                 return;
               }
-              result = moveClips(session.baseData, groupRefs, deltaTicks);
+              const moved = resolution.deltaTicks !== 0;
+              session.batchCommit = moved ? { kind: "shift", deltaTicks: resolution.deltaTicks } : null;
+              updateSnapGuide(resolution.guideSeconds);
+              updateCandidateEnd(resolution.candidateEndSeconds);
+              setDragInvalid(false);
+              return;
             }
             if (result.ok) {
               if (!isPrimary) applyPreview(result.data);
@@ -2535,8 +2559,7 @@ export function TimelineTracks({
               updateSnapGuide(null);
               setDragInvalid(false);
             } else {
-              session.batchTargetIndex = null;
-              session.batchCommitData = null;
+              session.batchCommit = null;
               setGroupReorderTarget(null);
               markInvalid();
             }
@@ -2622,7 +2645,11 @@ export function TimelineTracks({
 
         // 同轨覆盖轨/音频移动：跨轨/非法目标已在上面收口，不会到达这里
         if (session.mode === "move") {
-          const targets = collectSnapTargets(session.baseData, getPlayheadTime(), session.clipId);
+          const targets = collectSnapTargets(
+            session.baseData,
+            getPlayheadTime(),
+            { trackId: session.trackId, clipId: session.clipId },
+          );
           const placement = snapPlacementSeconds(
             session.startSeconds + deltaSeconds,
             session.durationSeconds,
@@ -2656,7 +2683,11 @@ export function TimelineTracks({
           updateCandidateEnd(null);
           effectiveDelta = deltaSeconds;
         } else {
-          const targets = collectSnapTargets(session.baseData, getPlayheadTime(), session.clipId);
+          const targets = collectSnapTargets(
+            session.baseData,
+            getPlayheadTime(),
+            { trackId: session.trackId, clipId: session.clipId },
+          );
           const rawEdge = session.mode === "trim-left"
             ? session.startSeconds + deltaSeconds
             : session.startSeconds + session.durationSeconds + deltaSeconds;
@@ -2740,23 +2771,33 @@ export function TimelineTracks({
           );
           return;
         }
-        if (session.visual && session.mode === "move" && !session.crossTrack && !session.groupPlacement) {
+        if (
+          session.visual
+          && session.mode === "move"
+          && !session.crossTrack
+          && !session.groupPlacement
+          && !session.batchCommit
+        ) {
           const sourceTrack = session.baseData.tracks.find(
             (candidate) => candidate.id === session.trackId,
           );
           // 主轨是序列模型，只有插入下标变化才提交；覆盖轨按绝对起点移动，
           // 预览文档即为最终位置，回到原轨松手必须提交（规则 3.7 / 4.4）。
           if (sourceTrack?.kind === "video" && sourceTrack.role === "primary") {
-            if (session.batchTargetIndex !== null) {
-              const commitData = session.batchCommitData ?? latest;
-              if (commitData) onCommit(commitData);
-            } else if (session.targetIndex !== session.index && latest) onCommit(latest);
+            if (session.targetIndex !== session.index && latest) {
+              const expected = latest;
+              onCommit(() => ({ ok: true, data: expected }));
+            }
           } else if (latest && latest !== session.baseData) {
-            onCommit(latest);
+            const expected = latest;
+            onCommit(() => ({ ok: true, data: expected }));
           }
           return;
         }
-        if (session.groupPlacement) {
+        if (session.batchCommit) {
+          const refs = session.groupMembers.map((member) => member.ref);
+          onCommit(sameTrackGroupEdit(refs, session.batchCommit));
+        } else if (session.groupPlacement) {
           const anchorRef: TimelineClipRef = { trackId: session.trackId, clipId: session.clipId };
           const refs = session.groupMembers.length > 1
             ? session.groupMembers.map((member) => member.ref)
@@ -2768,7 +2809,9 @@ export function TimelineTracks({
             session.crossTrack.trackId,
             session.crossTrack.placement,
           );
-        } else if (latest && latest !== session.baseData) onCommit(latest);
+        } else if (latest && latest !== session.baseData) {
+          onCommit(() => ({ ok: true, data: latest }));
+        }
       };
       const pointerSession: PointerSession = {
         kind: "clip",

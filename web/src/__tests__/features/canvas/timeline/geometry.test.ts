@@ -244,14 +244,47 @@ describe("量化与吸附", () => {
 
   it("吸附目标排除正在拖动的片段，其余片段边缘保留", () => {
     const data = dataWithClips();
-    const withoutVisual = collectSnapTargets(data, 15.25, "c2");
+    const withoutVisual = collectSnapTargets(data, 15.25, { trackId: "t-video", clipId: "c2" });
     expect(withoutVisual).not.toContain(5);
     expect(withoutVisual).toContain(2);
-    const withoutAudio = collectSnapTargets(data, 15.25, "a1");
+    const withoutAudio = collectSnapTargets(data, 15.25, { trackId: "t-audio", clipId: "a1" });
     expect(withoutAudio).not.toContain(7);
     expect(withoutAudio).not.toContain(10);
     expect(withoutAudio).toContain(12);
     expect(withoutAudio).toContain(14);
+  });
+
+  it("吸附目标可一次排除整组拖动的所有成员", () => {
+    const data = dataWithClips();
+    const targets = collectSnapTargets(
+      data,
+      15.25,
+      { trackId: "t-video", clipId: "c2" },
+      { trackId: "t-audio", clipId: "a1" },
+    );
+    expect(targets).not.toContain(5);
+    expect(targets).not.toContain(7);
+    expect(targets).not.toContain(10);
+    expect(targets).toContain(2);
+    expect(targets).toContain(12);
+    expect(targets).toContain(14);
+  });
+
+  it("吸附目标按轨道与片段身份排除，不会误删另一轨同名片段", () => {
+    const data = dataWithClips();
+    const audioTrack = data.tracks.find((track) => track.id === "t-audio");
+    if (!audioTrack || audioTrack.kind !== "audio") throw new Error("fixture track kind");
+    data.tracks = [
+      ...data.tracks,
+      {
+        ...audioTrack,
+        id: "t-audio-2",
+        clips: [{ ...audioTrack.clips[0], id: "c2", start: 4 }],
+      },
+    ];
+    const targets = collectSnapTargets(data, 0, { trackId: "t-video", clipId: "c2" });
+    expect(targets).not.toContain(5);
+    expect(targets).toContain(4);
   });
 
   it("吸附目标只消费模型布局（兼容读取历史脏 start 字段产生的布局）", () => {

@@ -268,20 +268,24 @@ export function snapPlacementSeconds(
 }
 
 /**
- * 吸附目标：0 / 派生时间跨度、播放头与所有片段边缘（可视片段使用布局派生起点）；
- * 排除正在拖动的片段自身。可视片段换位/裁剪不使用时间吸附。
+ * 吸附目标：0 / 派生时间跨度、播放头与所有片段边缘（可视片段使用布局派生起点）。
+ *
+ * 排除项按 `{ trackId, clipId }` 身份匹配：模型不保证跨轨 clipId 唯一，多选组
+ * 必须按成员身份排除，不能把另一条轨上的同名片段当成吸附目标（多选 Spec G2.2）。
+ * 可视片段换位/裁剪不使用时间吸附。
  */
 export function collectSnapTargets(
   data: TimelineNodeData,
   playhead: number,
-  excludeClipId?: string,
+  ...excludeRefs: readonly TimelineClipRef[]
 ): number[] {
+  const excluded = new Set(excludeRefs.map((ref) => `${ref.trackId}\u0000${ref.clipId}`));
   const layout = timelineLayout(data);
   const span = Math.max(TIMELINE_MIN_VISIBLE_SPAN_SECONDS, layout.durationTicks / TIMELINE_FPS);
   const targets = new Set<number>([0, quantizeFrame(span), quantizeFrame(clampSeconds(playhead, span))]);
   for (const trackLayout of layout.tracks) {
     for (const clipLayout of trackLayout.clips) {
-      if (clipLayout.clip.id === excludeClipId) continue;
+      if (excluded.has(`${clipLayout.track.id}\u0000${clipLayout.clip.id}`)) continue;
       targets.add(quantizeFrame(clipLayout.startTick / TIMELINE_FPS));
       targets.add(quantizeFrame(clipLayout.endTick / TIMELINE_FPS));
     }

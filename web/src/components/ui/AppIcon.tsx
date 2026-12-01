@@ -59,10 +59,10 @@ import {
   Search as LucideSearch,
   Square as LucideSquare,
   SquareDashed as LucideSquareDashed,
+  SquareX as LucideSquareX,
   Star as LucideStar,
   StepBack as LucideStepBack,
   StepForward as LucideStepForward,
-  Trash2 as LucideTrash2,
   TriangleAlert as LucideTriangleAlert,
   Type as LucideType,
   Undo2 as LucideUndo2,
@@ -77,11 +77,12 @@ import {
 } from "lucide-react";
 import type { ComponentProps, ComponentType } from "react";
 
+import { TrashIcon } from "./icons/common/TrashIcon";
+
 export * from './icons/agent/ArrangeIcon';
 export * from './icons/agent/CanvasStateIcon';
 export * from './icons/agent/ConnectNodesIcon';
 export * from './icons/agent/CreateNodeIcon';
-export * from './icons/agent/DeleteNodeIcon';
 export * from './icons/agent/DuplicateIcon';
 export * from './icons/agent/HistoryIcon';
 export * from './icons/agent/MoveIcon';
@@ -139,7 +140,6 @@ export * from './icons/canvas/SunIcon';
 export * from './icons/canvas/ThermometerIcon';
 export * from './icons/canvas/TimelineFilmIcon';
 export * from './icons/canvas/TimelineSplitIcon';
-export * from './icons/canvas/TrashIcon';
 export * from './icons/canvas/UndoIcon';
 export * from './icons/canvas/UngroupIcon';
 export * from './icons/canvas/VerticalLayoutIcon';
@@ -167,7 +167,6 @@ export * from './icons/director/DirRotateIcon';
 export * from './icons/director/DirScaleIcon';
 export * from './icons/director/DirSendIcon';
 export * from './icons/director/DirShotIcon';
-export * from './icons/director/DirTrashIcon';
 export * from './icons/director/DirUploadIcon';
 export * from './icons/director/DirVideoIcon';
 export * from './icons/director/NavSvg';
@@ -228,7 +227,12 @@ const ClockCircleOutlined = adaptIcon(LucideClock3);
 const CloseOutlined = adaptIcon(LucideX);
 const CopyOutlined = adaptIcon(LucideCopy);
 const CrownOutlined = adaptIcon(LucideCrown);
-const DeleteOutlined = adaptIcon(LucideTrash2);
+const DeleteNodeIcon = adaptIcon(LucideSquareX);
+
+// 官方 trash 几何由本地图标提供：lucide-react 1.49 的 Trash 已合并带竖线的 Trash2。
+function DeleteOutlined({ size = "1em", ...props }: ComponentProps<typeof TrashIcon> & { size?: string | number }) {
+  return <TrashIcon width={size} height={size} {...props} />;
+}
 const DownloadOutlined = adaptIcon(LucideDownload);
 const DownOutlined = adaptIcon(LucideChevronDown);
 const EditOutlined = adaptIcon(LucidePencil);
@@ -292,7 +296,7 @@ export {
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, Bold,
   BorderInnerOutlined, BorderOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,
-  DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
+  DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
   Heading3, InfoCircleOutlined, Italic, LeftOutlined, List, ListOrdered, LockOutlined, Minus,

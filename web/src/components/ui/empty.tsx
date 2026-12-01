@@ -1,7 +1,6 @@
-import { InboxIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
+import { InboxIcon } from "lucide-react"
 
 function Empty({ className, ...props }: React.ComponentProps<"div">) {
   return (
@@ -54,7 +53,7 @@ function EmptyMedia({
       className={cn(emptyMediaVariants({ variant, className }))}
       {...props}
     >
-      {children ?? (variant === "icon" ? <HugeiconsIcon icon={InboxIcon} strokeWidth={2} /> : null)}
+      {children ?? (variant === "icon" ? <InboxIcon /> : null)}
     </div>
   )
 }

@@ -1777,7 +1777,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
               onCommitCrossTrackMove={commitCrossTrackMove}
               onCommitMoveGroup={commitMoveGroup}
               onCommitClipToNewTrack={handleCommitClipToNewTrack}
-              onCommit={(next) => draft.commit(() => next)}
+              onCommit={(edit) => { applyEdit(edit); }}
               onDragStart={pausePlayback}
               onDragActiveChange={setDragSessionActive}
               onZoomChange={setPxPerSecond}

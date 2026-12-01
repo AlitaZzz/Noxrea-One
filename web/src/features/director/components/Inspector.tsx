@@ -16,7 +16,6 @@ import { DirExpandIcon } from "@/components/ui/AppIcon";
 import { DirEyeIcon } from "@/components/ui/AppIcon";
 import { DirEyeOffIcon } from "@/components/ui/AppIcon";
 import { DirSendIcon } from "@/components/ui/AppIcon";
-import { DirTrashIcon } from "@/components/ui/AppIcon";
 import { UngroupIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -240,7 +239,7 @@ function CameraShots({ cameraId }: { cameraId: string }) {
                       </TooltipTrigger><TooltipContent>{t("director.sendToCanvasTip")}</TooltipContent></Tooltip>
                     <Tooltip><TooltipTrigger asChild>
                         <Button type="button" variant="ghost" size="icon-xs" aria-label={t("common.delete")} className="bg-background/80 text-foreground hover:bg-background" onClick={(e) => { e.stopPropagation(); removeShot(shot.id); }}>
-                          <DirTrashIcon style={{ width: 14, height: 14 }} />
+                          <DeleteOutlined style={{ width: 14, height: 14 }} />
                         </Button>
                       </TooltipTrigger><TooltipContent>{t("common.delete")}</TooltipContent></Tooltip>
                     <Tooltip><TooltipTrigger asChild>

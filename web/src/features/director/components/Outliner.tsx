@@ -16,7 +16,6 @@ import { DirEyeIcon } from "@/components/ui/AppIcon";
 import { DirEyeOffIcon } from "@/components/ui/AppIcon";
 import { DirGroupIcon } from "@/components/ui/AppIcon";
 import { DirPersonIcon } from "@/components/ui/AppIcon";
-import { DirTrashIcon } from "@/components/ui/AppIcon";
 import { UngroupIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import {
@@ -191,7 +190,7 @@ export default function Outliner() {
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem variant="destructive" onSelect={() => contextIds.forEach((id) => runtime?.remove(id))}>
-                    <span className="w-[18px] flex items-center justify-center"><DirTrashIcon /></span>
+                    <span className="w-[18px] flex items-center justify-center"><DeleteOutlined /></span>
                     <span className="flex-1">{t("common.delete")}</span>
                   </ContextMenuItem>
                 </ContextMenuContent>

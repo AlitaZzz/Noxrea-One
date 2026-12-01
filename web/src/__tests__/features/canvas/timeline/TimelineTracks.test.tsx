@@ -38,8 +38,10 @@ import {
   createEmptyTimelineData,
   type TimelineAudioTrack,
   type TimelineNodeData,
+  timelineTicks,
   type TimelineVideoTrack,
 } from "@/features/canvas/timeline/model";
+import type { TimelineEditResult } from "@/features/canvas/timeline/operations";
 import {
   addClip,
   addTimelineTrack,
@@ -103,6 +105,7 @@ vi.mock("@/lib/audio-peaks/use-audio-peaks", () => ({
 const operationSpies = vi.hoisted(() => ({
   moveClipsToTrack: vi.fn(),
   moveMoveGroup: vi.fn(),
+  moveClips: vi.fn(),
 }));
 vi.mock("@/features/canvas/timeline/operations", async (importOriginal) => {
   const actual = await importOriginal<
@@ -117,6 +120,10 @@ vi.mock("@/features/canvas/timeline/operations", async (importOriginal) => {
     moveMoveGroup: (...args: Parameters<typeof actual.moveMoveGroup>) => {
       operationSpies.moveMoveGroup(...args);
       return actual.moveMoveGroup(...args);
+    },
+    moveClips: (...args: Parameters<typeof actual.moveClips>) => {
+      operationSpies.moveClips(...args);
+      return actual.moveClips(...args);
     },
   };
 });
@@ -451,10 +458,18 @@ function rowOfClip(container: HTMLElement, clipId: string): HTMLElement {
   return row;
 }
 
-function committedData(spy: ReturnType<typeof vi.fn>, callIndex = 0): TimelineNodeData {
+function committedData(
+  spy: ReturnType<typeof vi.fn>,
+  data: TimelineNodeData,
+  callIndex = 0,
+): TimelineNodeData {
   const call = spy.mock.calls[callIndex];
   if (!call) throw new Error("onCommit 未调用");
-  return call[0] as TimelineNodeData;
+  const edit = call[0] as (current: TimelineNodeData) => TimelineEditResult;
+  expect(typeof edit).toBe("function");
+  const result = edit(data);
+  if (!result.ok) throw new Error(`提交编辑失败：${result.reason}`);
+  return result.data;
 }
 
 /** 读取可视裁剪松手时发布的最终预览文档（第三参数为提交标记）。 */
@@ -549,7 +564,10 @@ function renderTracks(
     onSeekCommit: vi.fn(),
     onSeekCancel: vi.fn(),
     onTrimPreview: vi.fn(),
-    onCommit: vi.fn(),
+    onCommit: vi.fn((edit: (current: TimelineNodeData) => TimelineEditResult) => {
+      const result = edit(latestData);
+      if (result.ok) latestData = result.data;
+    }),
     onCommitCrossTrackMove: vi.fn(),
     onCommitMoveGroup: vi.fn(),
     onDragStart: vi.fn(),
@@ -695,7 +713,9 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     return {
       onCommitClipToNewTrack: vi.fn(),
       onCommitCrossTrackMove: vi.fn(),
-      onCommit: vi.fn(),
+      onCommit: vi.fn((edit: (current: TimelineNodeData) => TimelineEditResult) => {
+        edit(createEmptyTimelineData());
+      }),
     };
   }
 
@@ -1017,7 +1037,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
 
     expect(onCommitCrossTrackMove).not.toHaveBeenCalled();
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const track = videoTrackOf(committedData(onCommit), configured.videoTrackIds[1]);
+    const track = videoTrackOf(committedData(onCommit, added.data), configured.videoTrackIds[1]);
     expect(track.clips[0].start).toBeCloseTo(32 / 30, 10);
   });
 
@@ -1045,7 +1065,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
 
     fireWindowPointerUp(400, 1, y);
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const committed = committedData(onCommit);
+    const committed = committedData(onCommit, added.data);
     expect(videoTrackOf(committed, configured.videoTrackIds[1]).clips[0].start).toBe(13);
 
     // 提交后的文档跨度等于最终放置终点，内容宽不再次增长或回缩
@@ -1086,7 +1106,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
 
     fireWindowPointerUp(247, 1, y);
     expect(videoTrackOf(
-      committedData(onCommit),
+      committedData(onCommit, added.data),
       configured.videoTrackIds[1],
     ).clips[0].start).toBe(8);
     expect(snapGuideElements(view.container)).toHaveLength(0);
@@ -1114,7 +1134,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
 
     fireWindowPointerUp(247, 1, y);
     expect(videoTrackOf(
-      committedData(onCommit),
+      committedData(onCommit, added.data),
       configured.videoTrackIds[1],
     ).clips[0].start).toBeCloseTo(7.9, 6);
   });
@@ -1230,7 +1250,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     fireWindowPointerUp(142, 1, 50);
     expect(onCommitClipToNewTrack).not.toHaveBeenCalled();
     expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(videoTrackOf(committedData(onCommit), configured.videoTrackIds[1]).clips[0].start)
+    expect(videoTrackOf(committedData(onCommit, added.data), configured.videoTrackIds[1]).clips[0].start)
       .toBeCloseTo(92 / 30, 10);
   });
 
@@ -2271,7 +2291,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
     expect(leftPx(clipElement(container, second.clipId))).toBe(12);
     fireWindowPointerUp(210);
     expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(videoTrackOf(committedData(onCommit), trackId).clips.map((clip) => clip.id)).toEqual([
+    expect(videoTrackOf(committedData(onCommit, third.data), trackId).clips.map((clip) => clip.id)).toEqual([
       second.clipId,
       third.clipId,
       first.clipId,
@@ -2283,8 +2303,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
     expect(clipElement(container, third.clipId)).toHaveClass("invisible");
     fireWindowPointerUp(20);
     expect(onCommit).toHaveBeenCalledTimes(2);
-    const lastCall = onCommit.mock.calls[onCommit.mock.calls.length - 1];
-    const lastCommitted = lastCall?.[0] as TimelineNodeData;
+    const lastCommitted = committedData(onCommit, third.data, 1);
     expect(videoTrackOf(lastCommitted, trackId).clips.map((clip) => clip.id)).toEqual([
       third.clipId,
       first.clipId,
@@ -2306,7 +2325,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
     fireWindowPointerUp(60);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const committed = committedData(onCommit);
+    const committed = committedData(onCommit, data);
     expect(committed).toEqual(expected.data);
     expect(videoTrackOf(committed, trackId).clips.map((clip) => clip.id)).toEqual([
       secondId,
@@ -2340,7 +2359,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
     fireWindowPointerUp(-30, 2);
     fireWindowPointerUp(80, 1);
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const committed = committedData(onCommit);
+    const committed = committedData(onCommit, data);
     expect(videoTrackOf(committed, trackId).clips.map((clip) => clip.id)).toEqual([
       secondId,
       firstId,
@@ -2588,7 +2607,7 @@ describe("TimelineTracks 10.11.3 边缘自动滚动", () => {
 
     fireWindowPointerUp(195);
     expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(videoTrackOf(committedData(onCommit), trackId).clips.map((clip) => clip.id)).toEqual([
+    expect(videoTrackOf(committedData(onCommit, second.data), trackId).clips.map((clip) => clip.id)).toEqual([
       second.clipId,
       first.clipId,
     ]);
@@ -2668,7 +2687,7 @@ describe("TimelineTracks 10.11.3 音频片段拖动", () => {
 
     fireWindowPointerUp(105, 1, trackY);
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const track = audioTrackOf(committedData(onCommit), audioTrackId);
+    const track = audioTrackOf(committedData(onCommit, added.data), audioTrackId);
     expect(track.clips[0].start).toBeCloseTo(5 / 30, 10);
   });
 
@@ -2689,7 +2708,7 @@ describe("TimelineTracks 10.11.3 音频片段拖动", () => {
     fireWindowPointerUp(55, 1, trackY);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const track = audioTrackOf(committedData(onCommit), audioTrackId);
+    const track = audioTrackOf(committedData(onCommit, added.data), audioTrackId);
     expect(track.clips).toHaveLength(1);
     expect(track.clips[0]).toMatchObject({
       id: added.clipId,
@@ -2717,7 +2736,7 @@ describe("TimelineTracks 10.11.3 音频片段拖动", () => {
     fireWindowPointerUp(97, 1, trackY);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const track = audioTrackOf(committedData(onCommit), audioTrackId);
+    const track = audioTrackOf(committedData(onCommit, added.data), audioTrackId);
     expect(track.clips[0].start).toBe(3);
   });
 
@@ -2744,7 +2763,7 @@ describe("TimelineTracks 10.11.3 音频片段拖动", () => {
     fireWindowPointerUp(160, 1, trackY);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const track = audioTrackOf(committedData(onCommit), audioTrackId);
+    const track = audioTrackOf(committedData(onCommit, second.data), audioTrackId);
     expect(track.clips.map((clip) => ({ id: clip.id, start: clip.start }))).toEqual([
       { id: first.clipId, start: 4 },
       { id: second.clipId, start: 6 },
@@ -2778,7 +2797,7 @@ describe("TimelineTracks 拖动有效跨度：裁剪与素材箱绝对起点", (
 
     fireWindowPointerUp(342, 1, y);
     expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(audioTrackOf(committedData(onCommit), audioTrackId).clips[0].out).toBe(11);
+    expect(audioTrackOf(committedData(onCommit, shortened.data), audioTrackId).clips[0].out).toBe(11);
   });
 
   it("可视裁剪预览同样按有效跨度扩展内容宽，但不启用时间吸附", () => {
@@ -4123,6 +4142,90 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(translateYPx(groupClipElement(view.container, first.clipId))).toBe(0);
   });
 
+  it("覆盖轨多选同轨拖动：按整组起点锚定落点，整组吸附后一次提交", () => {
+    const configured = twoVideoTwoAudioTracks(4);
+    const first = addClipOk(
+      configured.data,
+      configured.videoSourceId,
+      configured.videoTrackIds[1],
+      0,
+    );
+    const second = addClipOk(first.data, configured.videoSourceId, configured.videoTrackIds[1], 2);
+    const refs = [
+      { trackId: configured.videoTrackIds[1], clipId: first.clipId },
+      { trackId: configured.videoTrackIds[1], clipId: second.clipId },
+    ];
+    const onCommit = vi.fn();
+    const view = renderTracks(second.data, { selection: refs, onCommit });
+    const y = rowCenterY(view.container, configured.videoTrackIds[1]);
+    const firstClip = () => groupClipElement(view.container, first.clipId);
+    const secondClip = () => groupClipElement(view.container, second.clipId);
+
+    // 抓取第二段中部：right 100 对应内容位移 +60px（2s）。锚点为第二段原起点
+    // 4s，位移后锚点落点 6s；第一段保留 −4s 组时间偏移落在 2s。组内片段不得
+    // 互相作为吸附目标，否则整组会被错误拉到另一个落点。
+    firePointerDown(secondClip(), { clientX: 40, clientY: y });
+    fireWindowPointerMove(100, 1, y);
+
+    expect(translateXPx(firstClip())).toBe(60);
+    expect(translateXPx(secondClip())).toBe(60);
+    expect(leftPx(firstClip())).toBe(12);
+    expect(leftPx(secondClip())).toBe(132);
+    expect(view.container.querySelector("[data-snap-guide]")).not.toBeNull();
+
+    fireWindowPointerUp(100, 1, y);
+
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(operationSpies.moveClips.mock.calls.at(-1)?.[2]).toBe(60);
+    const committed = videoTrackOf(committedData(onCommit, second.data), configured.videoTrackIds[1]);
+    expect(committed.clips.map((clip) => clip.id)).toEqual([first.clipId, second.clipId]);
+    expect(committed.clips.map((clip) => timelineTicks(clip.start))).toEqual([60, 180]);
+  });
+
+  it("覆盖轨多选跨轨后回到源轨：清除陈旧跨轨目标并按同轨落点提交", () => {
+    const configured = twoVideoTwoAudioTracks(4);
+    const first = addClipOk(
+      configured.data,
+      configured.videoSourceId,
+      configured.videoTrackIds[1],
+      0,
+    );
+    const second = addClipOk(first.data, configured.videoSourceId, configured.videoTrackIds[1], 2);
+    const refs = [
+      { trackId: configured.videoTrackIds[1], clipId: first.clipId },
+      { trackId: configured.videoTrackIds[1], clipId: second.clipId },
+    ];
+    const onCommit = vi.fn();
+    const onCommitMoveGroup = vi.fn();
+    const view = renderTracks(second.data, {
+      selection: refs,
+      onCommit,
+      onCommitMoveGroup,
+    });
+    const sourceY = rowCenterY(view.container, configured.videoTrackIds[1]);
+    const targetY = rowCenterY(view.container, configured.videoTrackIds[0]);
+    const firstClip = () => groupClipElement(view.container, first.clipId);
+    const secondClip = () => groupClipElement(view.container, second.clipId);
+
+    firePointerDown(secondClip(), { clientX: 40, clientY: sourceY });
+    fireWindowPointerMove(100, 1, targetY);
+    expect(onCommitMoveGroup).not.toHaveBeenCalled();
+    expect(firstClip().className).not.toContain("border-destructive");
+
+    // 回到源轨后，旧的跨轨 placement 必须失效；两段恢复同轨跟手。
+    fireWindowPointerMove(100, 1, sourceY);
+    expect(firstClip().className).not.toContain("border-destructive");
+    expect(translateXPx(firstClip())).toBe(60);
+    expect(translateXPx(secondClip())).toBe(60);
+
+    fireWindowPointerUp(100, 1, sourceY);
+    expect(onCommitMoveGroup).not.toHaveBeenCalled();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    const committed = videoTrackOf(committedData(onCommit, second.data), configured.videoTrackIds[1]);
+    expect(committed.clips.map((clip) => clip.id)).toEqual([first.clipId, second.clipId]);
+    expect(committed.clips.map((clip) => clip.start)).toEqual([2, 6]);
+  });
+
   it("视频与音频混合选区跨轨：两个轨道区分别解析、单一标线且一次提交", () => {
     const configured = twoVideoTwoAudioTracks(2);
     const video = addClipOk(configured.data, configured.videoSourceId, configured.videoTrackIds[1], 0);
@@ -4163,7 +4266,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     fireWindowPointerUp(160, 1, y);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(videoTrackOf(committedData(onCommit), base.trackId).clips.map((clip) => clip.id))
+    expect(videoTrackOf(committedData(onCommit, third.data), base.trackId).clips.map((clip) => clip.id))
       .toEqual([third.clipId, first.clipId, second.clipId]);
   });
 
@@ -4205,7 +4308,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
 
     expect(reorderMarkerElement(view.container)).toBeNull();
     expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(videoTrackOf(committedData(onCommit), base.trackId).clips.map((clip) => clip.id))
+    expect(videoTrackOf(committedData(onCommit, third.data), base.trackId).clips.map((clip) => clip.id))
       .toEqual([third.clipId, first.clipId, second.clipId]);
   });
 
@@ -4270,7 +4373,7 @@ describe("TimelineTracks 10.12.6 缩放下进行中的指针会话", () => {
     fireWindowPointerUp(82, 1, trackY);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const track = audioTrackOf(committedData(onCommit), audioTrackId);
+    const track = audioTrackOf(committedData(onCommit, added.data), audioTrackId);
     expect(track.clips[0].start).toBeCloseTo(2.2, 6);
   });
 
@@ -4324,7 +4427,7 @@ describe("TimelineTracks 10.12.6 缩放下进行中的指针会话", () => {
     fireWindowPointerUp(70, 1, trackY);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    const track = audioTrackOf(committedData(onCommit), audioTrackId);
+    const track = audioTrackOf(committedData(onCommit, added.data), audioTrackId);
     expect(track.clips[0].start).toBeCloseTo(2, 6);
   });
 });
