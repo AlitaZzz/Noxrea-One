@@ -8,9 +8,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { executeCanvasToolCall, fillNodeData, parseRatioValue } from "@/features/canvas/agent/tools/executors";
-import { createImageNode, createTextNode, createVideoNode } from "@/features/canvas/node-defaults";
+import {
+  createImageNode,
+  createTextNode,
+  createTimelineNode,
+  createVideoNode,
+} from "@/features/canvas/node-defaults";
 import { saveManager } from "@/features/canvas/persistence/save-manager";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
@@ -178,5 +184,46 @@ describe("select_nodes", () => {
     expect(result.content).toBe("所有节点都不存在：x");
     expect(useCanvasStore.getState().nodes).toBe(nodes);
     expect(saveManager.markDirtyImmediate).not.toHaveBeenCalled();
+  });
+});
+
+describe("update_node 时间线标题归一化", () => {
+  function labelOf(nodeId: string): string {
+    const node = useCanvasStore.getState().nodes.find((candidate) => candidate.id === nodeId);
+    if (!node) throw new Error("节点不存在");
+    return (node.data as { label?: string }).label ?? "";
+  }
+
+  it("时间线标题按 80 字符 / 240 字节截断，与卡片标题共用同一归一化", () => {
+    const node = createTimelineNode(at);
+    useCanvasStore.setState({ nodes: [node] });
+    // 80 个 4 字节码点 = 320 字节：字符数未超限，但必须按字节上限截到 60 个
+    const title = "😀".repeat(80);
+
+    const result = executeCanvasToolCall({
+      id: "t1",
+      name: "update_node",
+      args: { nodeId: node.id, title },
+    });
+
+    expect(result.failed).toBeFalsy();
+    const label = labelOf(node.id);
+    expect(label).toBe(timelineLabelFrom(title));
+    expect(Array.from(label)).toHaveLength(60);
+    expect(new TextEncoder().encode(label).byteLength).toBeLessThanOrEqual(240);
+  });
+
+  it("非时间线节点保留完整标题，不套用时间线上限", () => {
+    const node = createTextNode(at);
+    useCanvasStore.setState({ nodes: [node] });
+    const title = "x".repeat(100);
+
+    executeCanvasToolCall({
+      id: "t2",
+      name: "update_node",
+      args: { nodeId: node.id, title },
+    });
+
+    expect(labelOf(node.id)).toBe(title);
   });
 });

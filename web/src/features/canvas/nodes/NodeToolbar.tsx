@@ -6,7 +6,7 @@
 "use client";
 
 import { storageKeyOf } from "@noxrea/shared/url";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
@@ -34,6 +34,7 @@ import { MultiAngleIcon } from "@/components/ui/AppIcon";
 import { PanoramaIcon } from "@/components/ui/AppIcon";
 import { SmartLayoutIcon } from "@/components/ui/AppIcon";
 import { SpeedIcon } from "@/components/ui/AppIcon";
+import { TimelineFilmIcon } from "@/components/ui/AppIcon";
 import { UngroupIcon } from "@/components/ui/AppIcon";
 import { VerticalLayoutIcon } from "@/components/ui/AppIcon";
 import { VideoToPromptIcon } from "@/components/ui/AppIcon";
@@ -47,12 +48,14 @@ import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { unsaveAssetsByFileKeys, useKnownAssetKeys } from "@/entities/asset";
 import AudioSpeedPanel from "@/features/canvas/editing/AudioSpeedPanel";
+import { openTimelineEditor } from "@/features/canvas/shared/canvas-edit-actions";
 import { mediaDataHasContent } from "@/features/canvas/shared/gen-settings-node";
 import type { CanvasLayoutMode } from "@/features/canvas/shared/layout-modes";
 import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
 import PresetMenuContent from "@/features/canvas/shared/PresetMenuContent";
 import { usePromptTemplateCatalog } from "@/features/canvas/shared/prompt-presets";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { parseTimelineData } from "@/features/canvas/timeline/model";
 import { DEFAULT_GROUP_COLOR_KEY, EventNames, getGroupColor,getGroupSurfaceBackground, GROUP_COLOR_KEYS, GROUP_COLORS, NODE_TYPE } from "@/lib/constants";
 
 /**
@@ -289,7 +292,7 @@ function NodeToolbar({
   const { t } = useTranslation();
   // 只订阅工具条真正消费的节点字段（四个原语），一次查找；useShallow 保证
   // 值不变时不随 nodes 数组更新重渲染（整理动画等程序化位置帧每秒数十次替换 nodes）。
-  const { assetSrc, videoHasAudio, textContent, groupColor } = useCanvasStore(
+  const { assetSrc, videoHasAudio, textContent, groupColor, timelineRaw } = useCanvasStore(
     useShallow((s) => {
       const data = s.nodes.find((n) => n.id === nodeId)?.data as {
         src?: string;
@@ -302,8 +305,14 @@ function NodeToolbar({
         videoHasAudio: data?.hasAudio,
         textContent: data?.plainText,
         groupColor: data?.color,
+        timelineRaw: nodeType === NODE_TYPE.TIMELINE ? data : undefined,
       };
     }),
+  );
+  // 非法时间线数据不得进入编辑器（规则 2.8）：工具条入口直接禁用
+  const timelineEditable = useMemo(
+    () => (timelineRaw ? parseTimelineData(timelineRaw).ok : false),
+    [timelineRaw],
   );
   // 工具条内容门槛：媒体看 src，文本看去空白后的 plainText；空内容工具条不渲染
   const hasContent = nodeHasToolbarContent(nodeType, { src: assetSrc, plainText: textContent });
@@ -375,6 +384,21 @@ function NodeToolbar({
               onClick={handleInfo}
             ><InfoCircleOutlined /></Button>
           </TooltipTrigger><TooltipContent>{t("common.info")}</TooltipContent></Tooltip>
+      )}
+
+      {/* Timeline node actions */}
+      {nodeType === NODE_TYPE.TIMELINE && (
+        <>
+          <Separator orientation="vertical" className="mx-1 h-5 self-center" />
+          <Tooltip><TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                disabled={!timelineEditable}
+                onClick={() => openTimelineEditor(nodeId)}
+              ><TimelineFilmIcon /></Button>
+            </TooltipTrigger><TooltipContent>{t("timeline.open")}</TooltipContent></Tooltip>
+        </>
       )}
 
       {/* Image node actions */}

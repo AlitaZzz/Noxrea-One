@@ -8,11 +8,15 @@
 // @vitest-environment jsdom
 
 import { act, renderHook } from "@testing-library/react";
-import type { DragEvent } from "react";
+import type { DragEvent, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ASSET_DRAG_TYPE } from "@/entities/asset";
-import { useFileDrop } from "@/features/canvas/hooks/use-file-drop";
+import {
+  isCanvasDropTarget,
+  useFileDrop,
+} from "@/features/canvas/hooks/use-file-drop";
+import { TIMELINE_SOURCE_DRAG_TYPE } from "@/features/canvas/timeline/editor/source-drag";
 
 const mocks = vi.hoisted(() => ({
   createNodesFromFiles: vi.fn(),
@@ -119,6 +123,25 @@ describe("useFileDrop（生产 hook）", () => {
     expect(mocks.createNodesFromFiles).not.toHaveBeenCalled();
   });
 
+  it("时间线素材拖放：画布容器不抢放置，也不触发上传", async () => {
+    const { result } = renderHook(() => useFileDrop((p) => p));
+    const transfer = makeDataTransfer({ types: [TIMELINE_SOURCE_DRAG_TYPE] });
+
+    const over = makeEvent(transfer);
+    act(() => { result.current.handleDragOver(over); });
+    expect(over.preventDefault).not.toHaveBeenCalled();
+    expect(transfer.dropEffect).toBe("none");
+
+    await act(async () => {
+      await result.current.handleDrop(makeEvent(transfer));
+    });
+    expect(mocks.createNodesFromFiles).not.toHaveBeenCalled();
+
+    const start = makeEvent(transfer);
+    act(() => { result.current.handleDragStart(start); });
+    expect(start.preventDefault).not.toHaveBeenCalled();
+  });
+
   it("参考区缩略图拖拽、空文件列表：不触发上传", async () => {
     const { result } = renderHook(() => useFileDrop((p) => p));
 
@@ -134,7 +157,7 @@ describe("useFileDrop（生产 hook）", () => {
     expect(mocks.createNodesFromFiles).not.toHaveBeenCalled();
   });
 
-  it("忽略目标（资产弹窗 / 抽屉）：drop 与 dragover 都不处理", async () => {
+  it("额外忽略策略：drop 与 dragover 都不处理", async () => {
     const blocked = { closest: () => ({}) } as unknown as HTMLElement;
     const { result } = renderHook(() => useFileDrop((p) => p, (target) => target === blocked));
 
@@ -181,5 +204,94 @@ describe("useFileDrop（生产 hook）", () => {
     const asset = makeEvent(makeDataTransfer({ types: [ASSET_DRAG_TYPE] }));
     act(() => { result.current.handleDragStart(asset); });
     expect(asset.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe("useFileDrop 落点 DOM 判定（只接受画布容器内的落点）", () => {
+  function setupWithContainer() {
+    const container = document.createElement("div");
+    const inner = document.createElement("div");
+    // 模拟经 Portal 挂到画布容器之外的覆盖浮层（全屏模态、媒体预览、节点检查器等）
+    const overlay = document.createElement("div");
+    container.append(inner);
+    document.body.append(container, overlay);
+    const containerRef = { current: container } as RefObject<HTMLElement | null>;
+    const screenToFlowPosition = vi.fn(() => ({ x: 1, y: 2 }));
+    const { result } = renderHook(() => useFileDrop(screenToFlowPosition, undefined, containerRef));
+    return { result, inner, overlay };
+  }
+
+  it("落点在画布容器内：drop 建节点，dragover 显示遮罩", async () => {
+    const { result, inner } = setupWithContainer();
+
+    const over = makeEvent(makeDataTransfer({ types: ["Files"] }), inner);
+    act(() => { result.current.handleDragOver(over); });
+    expect(over.preventDefault).toHaveBeenCalled();
+    expect(result.current.isFileDragging).toBe(true);
+
+    await act(async () => {
+      await result.current.handleDrop(
+        makeEvent(makeDataTransfer({ types: ["Files"], files: [file("a.png", "image/png")] }), inner),
+      );
+    });
+    expect(mocks.createNodesFromFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("落点在 Portal 浮层（容器外）：drop 不建节点，dragover 不显示遮罩", async () => {
+    const { result, overlay } = setupWithContainer();
+
+    await act(async () => {
+      await result.current.handleDrop(
+        makeEvent(makeDataTransfer({ types: ["Files"], files: [file("a.png", "image/png")] }), overlay),
+      );
+    });
+    expect(mocks.createNodesFromFiles).not.toHaveBeenCalled();
+
+    const over = makeEvent(makeDataTransfer({ types: ["Files"] }), overlay);
+    act(() => { result.current.handleDragOver(over); });
+    expect(over.preventDefault).not.toHaveBeenCalled();
+    expect(result.current.isFileDragging).toBe(false);
+  });
+
+  it("拖入资产卡片到容器内落点：走资产回调，不受落点判定影响", async () => {
+    const container = document.createElement("div");
+    const inner = document.createElement("div");
+    container.append(inner);
+    document.body.append(container);
+    const containerRef = { current: container } as RefObject<HTMLElement | null>;
+    const screenToFlowPosition = vi.fn(() => ({ x: 5, y: 6 }));
+    const onAssetDrop = vi.fn();
+    const { result } = renderHook(() =>
+      useFileDrop(screenToFlowPosition, undefined, containerRef, onAssetDrop),
+    );
+
+    const asset = { id: "asset-1", fileKey: "user/1/a.png" };
+    await act(async () => {
+      await result.current.handleDrop(
+        makeEvent(
+          makeDataTransfer({ types: [ASSET_DRAG_TYPE], data: { [ASSET_DRAG_TYPE]: JSON.stringify(asset) } }),
+          inner,
+        ),
+      );
+    });
+
+    expect(onAssetDrop).toHaveBeenCalledWith(asset, { x: 5, y: 6 });
+    expect(mocks.createNodesFromFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe("isCanvasDropTarget", () => {
+  it("容器自身与后代为真，容器外与非元素目标为假，空容器退化为真", () => {
+    const container = document.createElement("div");
+    const child = document.createElement("div");
+    container.append(child);
+
+    expect(isCanvasDropTarget(container, container)).toBe(true);
+    expect(isCanvasDropTarget(container, child)).toBe(true);
+    expect(isCanvasDropTarget(container, document.createElement("div"))).toBe(false);
+    // 无容器时无法判定，退化为接受
+    expect(isCanvasDropTarget(null, child)).toBe(true);
+    // 非元素目标（无法做 DOM 落点判定）按不在画布落点处理
+    expect(isCanvasDropTarget(container, {} as unknown as HTMLElement)).toBe(false);
   });
 });

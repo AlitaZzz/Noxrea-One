@@ -19,6 +19,7 @@ import {
   LoadingOutlined,
   RightOutlined,
   VideoCameraOutlined,
+  VolumeUpIcon,
 } from "@/components/ui/AppIcon";
 import { AssetsIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,10 @@ import { getCanvasDerived, getCanvasOutline } from "@/features/canvas/shared/can
 import { useCenterNode } from "@/features/canvas/shared/center-node";
 import { applySelection } from "@/features/canvas/shared/selection";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import {
+  parseTimelineData,
+  timelineCardSummary,
+} from "@/features/canvas/timeline/model";
 import type { AnyNode } from "@/features/canvas/types";
 import { isGenerating, NODE_TYPE } from "@/lib/constants";
 import { withManagedFileWidth } from "@/lib/file-url";
@@ -311,8 +316,19 @@ function ElementItemImpl(props: ElementItemProps) {
   // 来源引用（存储 key / 外部 URL）；缩略与悬浮预览经派生 URL 展示
   const fileKey = (node.data as { src?: string }).src;
   const thumb = nodeType === NODE_TYPE.VIDEO ? withManagedFileWidth(fileKey, 64) : fileKey;
+  // 时间线行与卡片共用同一摘要：海报/时长/片段数只在 model 层派生一次
+  const timelineSummary = useMemo(() => {
+    if (nodeType !== NODE_TYPE.TIMELINE) return null;
+    const parsed = parseTimelineData(node.data);
+    return parsed.ok ? timelineCardSummary(parsed.data) : null;
+  }, [node.data, nodeType]);
+  const timelineCover = timelineSummary?.cover ?? null;
+  const timelinePoster = timelineCover ? withManagedFileWidth(timelineCover.source.src, 64) : undefined;
+  const timelineClipCount = timelineSummary?.clipCount ?? 0;
   const hasPreview = Boolean(
-    (nodeType === NODE_TYPE.IMAGE && src) || (nodeType === NODE_TYPE.VIDEO && thumb),
+    (nodeType === NODE_TYPE.IMAGE && src)
+    || (nodeType === NODE_TYPE.VIDEO && thumb)
+    || (nodeType === NODE_TYPE.TIMELINE && timelinePoster),
   );
 
   // 状态点：生成/处理中转圈，失败（任务失败或上传失败）红点，其余不显示
@@ -344,6 +360,13 @@ function ElementItemImpl(props: ElementItemProps) {
     }
     case NODE_TYPE.TEXT: {
       if (plainText && plainText.length > 0) metaParts.push(String(plainText.length));
+      break;
+    }
+    case NODE_TYPE.TIMELINE: {
+      if (timelineSummary) {
+        metaParts.push(formatTime(timelineSummary.duration));
+        metaParts.push(t("timeline.clipCount", { count: timelineSummary.clipCount }));
+      }
       break;
     }
   }
@@ -408,6 +431,11 @@ function ElementItemImpl(props: ElementItemProps) {
               />
             </span>
           </>
+        ) : nodeType === NODE_TYPE.TIMELINE && timelinePoster ? (
+          /* 时间线：首个视觉素材海报；无视觉片段时用音频/类型图标，不挂视频元素 */
+          <ResolvedImage value={timelinePoster} alt={label} className="w-full h-full object-cover" />
+        ) : nodeType === NODE_TYPE.TIMELINE && timelineClipCount > 0 ? (
+          <VolumeUpIcon className="text-muted-foreground" />
         ) : nodeType === NODE_TYPE.TEXT && plainText ? (
           /* 文本节点：内容预览小卡（与参考排版一致，正文片段替代类型图标） */
           <div className="h-full w-full overflow-hidden border border-border bg-popover px-1 py-0.5">

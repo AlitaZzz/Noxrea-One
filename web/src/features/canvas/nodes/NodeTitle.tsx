@@ -125,6 +125,8 @@ interface NodeTitleProps {
   trailing?: ReactNode;
   /** 追加到标题栏容器的类名（如文本节点需要 z-10 压在正文之上） */
   className?: string;
+  /** 标题领域约束：保存前规范化（如时间线 80 字符 / 240 字节上限），缺省原样写入 */
+  normalizeTitle?: (value: string) => string;
 }
 
 export default function NodeTitle({
@@ -134,10 +136,11 @@ export default function NodeTitle({
   icon,
   trailing,
   className,
+  normalizeTitle,
 }: NodeTitleProps) {
   const { t } = useTranslation();
   const { editing, draft, setDraft, startEdit, handleSave, handleKeyDown } =
-    useEditableTitle(nodeId, title);
+    useEditableTitle(nodeId, title, normalizeTitle);
 
   return (
     <div

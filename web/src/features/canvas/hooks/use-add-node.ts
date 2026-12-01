@@ -10,6 +10,7 @@ import {
   createGroupNode,
   createImageNode,
   createTextNode,
+  createTimelineNode,
   createVideoNode,
   directorNode,
 } from "@/features/canvas/node-defaults";
@@ -17,7 +18,7 @@ import { findFreePosition, useCanvasStore } from "@/features/canvas/stores/canva
 import type { AnyNode } from "@/features/canvas/types";
 
 /** 支持的节点类型 */
-export type AddNodeType = "text" | "image" | "video" | "audio" | "group" | "director";
+export type AddNodeType = "text" | "image" | "video" | "audio" | "group" | "director" | "timeline";
 
 /**
  * 在画布中添加节点的 hook。
@@ -59,6 +60,9 @@ export function useAddNode() {
           break;
         case "director":
           node = directorNode({ x: 0, y: 0 });
+          break;
+        case "timeline":
+          node = createTimelineNode({ x: 0, y: 0 });
           break;
       }
 

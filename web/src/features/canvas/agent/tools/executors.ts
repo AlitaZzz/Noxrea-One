@@ -21,6 +21,7 @@ import {
   createGroupNode,
   createImageNode,
   createTextNode,
+  createTimelineNode,
   createVideoNode,
   directorNode as createDirectorNode,
   duplicateNode,
@@ -41,6 +42,7 @@ import {
   markDirtyImmediate,
   useCanvasStore,
 } from "@/features/canvas/stores/canvas-store";
+import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode, ImageGenSettings, TextGenSettings, TextNodeData, VideoGenSettings } from "@/features/canvas/types";
 import { canConnect, NODE_TYPE, VALID_CONNECTION_OUTPUTS } from "@/lib/constants";
 import { useModelStore } from "@/lib/model-store";
@@ -71,6 +73,8 @@ const NODE_FACTORIES: Record<CanvasNodeType, (at: { x: number; y: number }) => A
   [NODE_TYPE.AUDIO]: createAudioNode,
   [NODE_TYPE.DIRECTOR]: createDirectorNode,
   [NODE_TYPE.GROUP]: (at) => createGroupNode(at, { width: 480, height: 320 }),
+  // 工具 kind 暂不包含时间线；工厂表按节点类型穷举，新增类型必须在此登记
+  [NODE_TYPE.TIMELINE]: createTimelineNode,
 };
 
 function nodeSize(n: AnyNode): { width: number; height: number } {
@@ -490,7 +494,11 @@ function execUpdateNode(args: ToolArgs): ExecOutcome {
     ? (args.params as Record<string, unknown>)
     : undefined;
 
-  if (title !== undefined) patch.label = title;
+  // 时间线文档要求 label 满足 80 字符 / 240 字节上限，否则整份文档解析失败；
+  // 与卡片标题输入共用同一领域归一化，不在这里另写一套截断规则。
+  if (title !== undefined) {
+    patch.label = node.type === NODE_TYPE.TIMELINE ? timelineLabelFrom(title) : title;
+  }
   if (content && node.type === NODE_TYPE.TEXT) {
     patch.content = textToTiptapHtml(content);
     patch.plainText = content;

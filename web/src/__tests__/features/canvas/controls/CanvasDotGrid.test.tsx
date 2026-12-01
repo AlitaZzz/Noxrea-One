@@ -203,3 +203,32 @@ describe("CanvasDotGrid 颜色与底色契约", () => {
     ).toBe("var(--canvas-bg)");
   });
 });
+
+/**
+ * 时间线编辑器用 Space 播放/暂停，且快捷键按 10.8.3.7 跳过已消费事件。
+ * React Flow 的 panActivationKeyCode 会在窗口级 preventDefault，若面板打开时
+ * 仍固定为 "Space"，时间线的 Space 会被当作已消费而静默失效。锁定该属性必须
+ * 随媒体编辑面板状态关闭，而不是写成常量。
+ */
+describe("CanvasSurface 键盘让权契约", () => {
+  it("媒体编辑面板打开时停用 React Flow 的 Space 平移激活键", () => {
+    const sourceFile = ts.createSourceFile(
+      "CanvasSurface.tsx",
+      canvasSurfaceSource,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX
+    );
+    const expression = jsxAttributeExpression(sourceFile, "ReactFlow", "panActivationKeyCode");
+    expect(expression).not.toBeNull();
+    expect(ts.isConditionalExpression(expression!)).toBe(true);
+    const conditional = expression as ts.ConditionalExpression;
+    expect(conditional.condition.getText(sourceFile)).toBe("mediaEditorOpen");
+    expect(conditional.whenTrue.kind).toBe(ts.SyntaxKind.NullKeyword);
+    expect(ts.isStringLiteral(conditional.whenFalse)).toBe(true);
+    expect((conditional.whenFalse as ts.StringLiteral).text).toBe("Space");
+    expect(sourceFile.text).toMatch(
+      /useCanvasStore\(\(s\) => selectMediaEditorNodeId\(s\) !== null\)/
+    );
+  });
+});

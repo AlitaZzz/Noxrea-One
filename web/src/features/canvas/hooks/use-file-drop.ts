@@ -8,6 +8,7 @@
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { ASSET_DRAG_TYPE } from "@/entities/asset";
+import { TIMELINE_SOURCE_DRAG_TYPE } from "@/features/canvas/timeline/editor/source-drag";
 import { createNodesFromFiles } from "@/features/canvas/upload";
 
 /** 参考区缩略图拖拽的自定义标记：携带此类标记的拖拽一律不视为文件上传 */
@@ -18,8 +19,30 @@ function isRefDrag(dt: DataTransfer | null): boolean {
   return REF_DRAG_TYPES.some((k) => dt.types.includes(k));
 }
 
+function isTimelineSourceDrag(dt: DataTransfer | null): boolean {
+  return Boolean(dt?.types.includes(TIMELINE_SOURCE_DRAG_TYPE));
+}
+
 /** 资产卡片拖拽的落点回调：data 为 ASSET_DRAG_TYPE 上的 JSON，pos 为画布坐标 */
 export type AssetDropHandler = (data: unknown, pos: { x: number; y: number }) => void;
+
+/**
+ * 落点 DOM 判定：只接受画布容器内的落点。
+ *
+ * 覆盖画布的浮层（全屏模态、时间线编辑器、媒体预览、节点检查器等）经 Portal
+ * 挂到画布容器之外，React 合成事件却沿 React 树跨 Portal 冒泡到容器的
+ * onDragOver / onDrop / onDragStart。若只按 React 树事件目标判定，落在这些
+ * 浮层上的拖放会被当作画布落点、在浮层背后创建媒体节点。
+ * 以 e.target 的 DOM 是否位于画布容器内为准：容器内的节点、轨道、工具条与
+ * 面板都是画布自身；容器外的 Portal 浮层一律不是落点，自动排除，
+ * 不再需要逐浮层维护排除选择器。容器缺失时无法判定 DOM 落点，
+ * 退化为「命中即接受」，与无容器引用的既有行为一致。
+ */
+export function isCanvasDropTarget(container: HTMLElement | null | undefined, target: HTMLElement): boolean {
+  if (!container) return true;
+  if (!(target instanceof Element)) return false;
+  return container.contains(target);
+}
 
 /**
  * 文件拖放 hook。
@@ -28,6 +51,8 @@ export type AssetDropHandler = (data: unknown, pos: { x: number; y: number }) =>
  * 上传成功后用 updateNodeData 原地替换为真实内容；失败则删除占位节点。
  *
  * @param screenToFlowPosition  React Flow 的屏幕坐标→画布坐标转换函数
+ * @param shouldIgnore  DOM 落点判定之外的额外忽略策略，可选
+ * @param containerRef  画布容器引用：既用于坐标边界判定，也用于落点 DOM 判定
  * @param onAssetDrop  资产卡片（ASSET_DRAG_TYPE）拖入画布的落点回调，可选
  * @returns { handleDragOver, handleDrop, isFileDragging } 供 JSX 绑定
  */
@@ -73,6 +98,7 @@ export function useFileDrop(
       if (!draggingRef.current) return;
       if (isRefDrag(e.dataTransfer)) return;
       if (!e.dataTransfer?.types.includes("Files")) return;
+      if (!isCanvasDropTarget(containerRef?.current, e.target as HTMLElement)) return;
       if (shouldIgnore?.(e.target as HTMLElement)) return;
       if (!isInsideCanvas(e)) return;
       lastActiveRef.current = Date.now();
@@ -80,7 +106,7 @@ export function useFileDrop(
     };
     window.addEventListener("dragover", onWindowDragOver, true);
     return () => window.removeEventListener("dragover", onWindowDragOver, true);
-  }, [shouldIgnore, isInsideCanvas, isFileDragging]);
+  }, [shouldIgnore, isInsideCanvas, isFileDragging, containerRef]);
 
   const startWatcher = useCallback(() => {
     draggingRef.current = true;
@@ -114,6 +140,7 @@ export function useFileDrop(
   const isAssetDrag = useCallback((dt: DataTransfer | null) => !!dt?.types.includes(ASSET_DRAG_TYPE), []);
 
   const handleDragOver = useCallback((e: DragEvent) => {
+    if (!isCanvasDropTarget(containerRef?.current, e.target as HTMLElement)) return;
     if (shouldIgnore?.(e.target as HTMLElement)) return;
     // 资产卡片拖入：接受放置，落点由 handleDrop 建节点
     if (isAssetDrag(e.dataTransfer)) {
@@ -121,10 +148,12 @@ export function useFileDrop(
       e.dataTransfer.dropEffect = "copy";
       return;
     }
-    // 非文件拖拽（画布内元素 / 选中文本的原生拖拽）：不弹上传遮罩、也不建节点，
-    // 但仍必须 preventDefault —— 否则浏览器判定「此处不可放置」，光标变成禁止图标。
-    // dropEffect 置为 none，明确表示不接受放置（handleDrop 对这些类型同样放行）。
-    if (isRefDrag(e.dataTransfer) || !e.dataTransfer.types.includes("Files")) {
+    // 时间线素材拖放由轨道落点处理：画布容器不抢 preventDefault，
+    // 否则会把轨道的禁止放置语义改成画布可接受，drop 也不走上传管道。
+    if (isTimelineSourceDrag(e.dataTransfer)) return;
+    // 其它非文件拖拽（含参考区排序）：不弹上传遮罩、也不建节点；
+    // 仍必须 preventDefault，否则浏览器把「此处不可放置」显示为禁止光标。
+    if (!e.dataTransfer.types.includes("Files")) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "none";
       return;
@@ -132,13 +161,14 @@ export function useFileDrop(
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
     startWatcher();
-  }, [isAssetDrag, shouldIgnore, startWatcher]);
+  }, [isAssetDrag, shouldIgnore, startWatcher, containerRef]);
 
   const handleDrop = useCallback(
     async (e: DragEvent) => {
+      if (!isCanvasDropTarget(containerRef?.current, e.target as HTMLElement)) return;
       if (shouldIgnore?.(e.target as HTMLElement)) return;
-      // 参考区缩略图排序拖拽落到画布：不作为文件上传处理
-      if (isRefDrag(e.dataTransfer)) return;
+      // 参考区缩略图排序、时间线素材拖放落到画布：不作为文件上传处理
+      if (isRefDrag(e.dataTransfer) || isTimelineSourceDrag(e.dataTransfer)) return;
       // 资产卡片拖入：按拖拽携带的资产数据直接建节点，不走上传
       if (isAssetDrag(e.dataTransfer)) {
         e.preventDefault();
@@ -159,7 +189,7 @@ export function useFileDrop(
       // 共享的「本地文件 → 新节点」落位 + 上传逻辑（右键菜单上传也走这里）
       await createNodesFromFiles(files, pos);
     },
-    [isAssetDrag, onAssetDrop, screenToFlowPosition, shouldIgnore, stopWatcher],
+    [isAssetDrag, onAssetDrop, screenToFlowPosition, shouldIgnore, stopWatcher, containerRef],
   );
 
   /**
@@ -169,13 +199,13 @@ export function useFileDrop(
    * 因此需要自己补回来。项目自定义的参考图排序拖拽（REF_DRAG_TYPES）要放行。
    */
   const handleDragStart = useCallback((e: DragEvent) => {
+    if (!isCanvasDropTarget(containerRef?.current, e.target as HTMLElement)) return;
     if (shouldIgnore?.(e.target as HTMLElement)) return;
-    if (isRefDrag(e.dataTransfer)) return;
-    // 资产抽屉渲染在画布容器内，卡片的 dragstart 会冒泡到这里：放行，
-    // 否则刚启动的资产拖拽会被下面的 preventDefault 取消
+    if (isRefDrag(e.dataTransfer) || isTimelineSourceDrag(e.dataTransfer)) return;
+    // 资产卡片拖拽必须放行，否则刚启动的拖拽会被下面的 preventDefault 取消
     if (isAssetDrag(e.dataTransfer)) return;
     e.preventDefault();
-  }, [isAssetDrag, shouldIgnore]);
+  }, [isAssetDrag, shouldIgnore, containerRef]);
 
   return { handleDragOver, handleDragStart, handleDrop, isFileDragging };
 }

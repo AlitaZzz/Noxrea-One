@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NodeToolbar from "@/features/canvas/nodes/NodeToolbar";
-import { GROUP_COLOR_KEYS } from "@/lib/constants";
+import { createEmptyTimelineData } from "@/features/canvas/timeline/model";
+import { GROUP_COLOR_KEYS, NODE_TYPE } from "@/lib/constants";
 
 interface NodeFixture {
   id: string;
@@ -26,9 +27,15 @@ vi.mock("@/entities/asset", () => ({
   useKnownAssetKeys: () => new Set(),
   unsaveAssetsByFileKeys: vi.fn(),
 }));
-vi.mock("@/features/canvas/stores/canvas-store", () => ({
-  useCanvasStore: (selector: (state: unknown) => unknown) => selector(canvasState),
-}));
+vi.mock("@/features/canvas/stores/canvas-store", () => {
+  const useCanvasStore = (selector: (state: unknown) => unknown) => selector(canvasState);
+  return {
+    useCanvasStore: Object.assign(useCanvasStore, {
+      getState: () => canvasState,
+      subscribe: () => () => {},
+    }),
+  };
+});
 vi.mock("@/features/canvas/shared/node-action", () => ({ dispatchNodeAction }));
 vi.mock("@/features/canvas/shared/prompt-presets", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/shared/prompt-presets")>(),
@@ -94,6 +101,15 @@ describe("NodeToolbar content gate", () => {
       expect(container.querySelectorAll("button").length).toBeGreaterThan(0);
       unmount();
     }
+  });
+});
+
+describe("NodeToolbar timeline entry", () => {
+  it("uses the filmstrip icon for the open-timeline action", () => {
+    const { container } = renderNode(NODE_TYPE.TIMELINE, createEmptyTimelineData("timeline"));
+    const icon = container.querySelector('svg[data-icon="timeline-film"]');
+    expect(icon).not.toBeNull();
+    expect(icon?.closest("button")?.disabled).toBe(false);
   });
 });
 

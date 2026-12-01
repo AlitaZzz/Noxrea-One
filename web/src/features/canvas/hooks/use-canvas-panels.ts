@@ -81,6 +81,7 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
   const angleEditorNodeId = useCanvasStore((s) => s.angleEditorNodeId);
   const panoramaNodeId = useCanvasStore((s) => s.panoramaNodeId);
   const audioClipNodeId = useCanvasStore((s) => s.audioClipNodeId);
+  const timelineNodeId = useCanvasStore((s) => s.timelineNodeId);
   const multiExpandedNodeId = useCanvasStore((s) => s.multiExpandedNodeId);
   const editingNodeId = useCanvasStore(selectMediaEditorNodeId);
 
@@ -184,6 +185,7 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
           audioClipNodeId,
           angleEditorNodeId,
           panoramaNodeId,
+          timelineNodeId,
         },
         nodeId,
       ),
@@ -198,6 +200,7 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
       audioClipNodeId,
       angleEditorNodeId,
       panoramaNodeId,
+      timelineNodeId,
     ],
   );
 
@@ -227,6 +230,9 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
     audioClipNode,
     audioClipRef,
     closeAudioClipPanel,
+    // 时间线宿主按 id 挂载（而不是按节点存在性）：节点删除后宿主仍要渲染一帧
+    // 以给出提示并清掉残留 id，否则 undo 会幽灵重开编辑器（规则 7.7）
+    timelineNodeId,
   };
 }
 

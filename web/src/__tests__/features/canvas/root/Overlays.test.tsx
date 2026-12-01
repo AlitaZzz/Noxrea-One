@@ -145,6 +145,7 @@ function makePanels(overrides: Partial<CanvasPanels> = {}): CanvasPanels {
     audioClipNode: null,
     audioClipRef: "",
     closeAudioClipPanel: vi.fn(),
+    timelineNodeId: null,
     ...overrides,
   };
 }

@@ -5,6 +5,7 @@ import DirectorNode from "@/features/canvas/nodes/DirectorNode";
 import GroupNode from "@/features/canvas/nodes/GroupNode";
 import ImageNode from "@/features/canvas/nodes/ImageNode";
 import TextNode from "@/features/canvas/nodes/TextNode";
+import TimelineNode from "@/features/canvas/nodes/TimelineNode";
 import VideoNode from "@/features/canvas/nodes/VideoNode";
 import { memoCanvasNode } from "@/features/canvas/shared/memo-canvas-node";
 import { NODE_TYPE } from "@/lib/constants";
@@ -25,4 +26,5 @@ export const CANVAS_NODE_TYPES = {
   [NODE_TYPE.AUDIO]: memoCanvasNode(AudioNode),
   [NODE_TYPE.GROUP]: memoCanvasNode(GroupNode),
   [NODE_TYPE.DIRECTOR]: memoCanvasNode(DirectorNode),
+  [NODE_TYPE.TIMELINE]: memoCanvasNode(TimelineNode),
 } satisfies NodeTypes;

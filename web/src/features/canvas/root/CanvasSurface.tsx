@@ -52,6 +52,7 @@ import {
   getCanvasDerived,
   selectCanvasToolbarMode,
 } from "@/features/canvas/shared/canvas-derived";
+import { selectMediaEditorNodeId } from "@/features/canvas/shared/canvas-edit-actions";
 import { collectSelectionLayoutUnits } from "@/features/canvas/shared/selection-layout";
 import { findFreePosition, getCanvasProjectId, markDirtyImmediate, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
@@ -113,6 +114,10 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const addNodes = useCanvasStore((s) => s.addNodes);
+  // 媒体编辑面板（含时间线）打开时画布整体让出键盘：面板自己的快捷键之外，
+  // React Flow 的 panActivationKeyCode（Space）也必须在窗口级停用，否则它会
+  // preventDefault，令面板内以 Space 触发的命令被当成已被消费而失效。
+  const mediaEditorOpen = useCanvasStore((s) => selectMediaEditorNodeId(s) !== null);
 
   // Programmatic position frames (e.g. tidy animation) replace the nodes array
   // every frame; drag previews bypass the store entirely. Keep all cross-node
@@ -287,6 +292,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
     handleAddImage,
     handleAddVideo,
     handleAddAudio,
+    handleAddTimeline,
     handleAddDirector,
   } = useCanvasPointer({
     dragSession,
@@ -334,13 +340,10 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   useGroupOperations();
 
   // ---- File drop on canvas → create image node ----
+  // 落点判定（只接受画布容器内的 DOM 落点，覆盖画布的 Portal 浮层自动排除）
+  // 由 useFileDrop 按容器 ref 内部执行，见其 isCanvasDropTarget。
 
-  const shouldIgnoreFileDrop = useCallback((target: HTMLElement) => {
-    // 资产弹窗与资产抽屉都不是画布落点：拖到其上不建节点、不触发上传遮罩
-    return target.closest('.asset-library-modal, .canvas-asset-drawer') !== null;
-  }, []);
-
-  // 资产抽屉卡片拖入画布：在落点直接建资产节点（不走上传管道）
+  // 资产卡片拖入画布：在落点直接建资产节点（不走上传管道）
   const handleAssetDrop = useCallback((data: unknown, pos: { x: number; y: number }) => {
     if (!data || typeof data !== "object") return;
     const asset = data as AssetItem;
@@ -350,7 +353,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   }, [addNodes, message, t]);
 
   useCanvasEvents(canvasContainerRef);
-  const { handleDragOver, handleDragStart, handleDrop, isFileDragging } = useFileDrop(screenToFlowPosition, shouldIgnoreFileDrop, canvasContainerRef, handleAssetDrop);
+  const { handleDragOver, handleDragStart, handleDrop, isFileDragging } = useFileDrop(screenToFlowPosition, undefined, canvasContainerRef, handleAssetDrop);
 
   return (
     <div
@@ -388,6 +391,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
           onAddImage: handleAddImage,
           onAddVideo: handleAddVideo,
           onAddAudio: handleAddAudio,
+          onAddTimeline: handleAddTimeline,
           onAddDirector: handleAddDirector,
           onTidy: handleTidyCanvas,
           tidyDisabled,
@@ -440,7 +444,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         panOnDrag={[1]}
         selectionOnDrag={false}
         selectionKeyCode={null}
-        panActivationKeyCode="Space"
+        panActivationKeyCode={mediaEditorOpen ? null : "Space"}
         panOnScroll={false}
         zoomOnScroll={true}
         zoomOnPinch={true}

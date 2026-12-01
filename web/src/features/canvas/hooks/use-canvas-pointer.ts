@@ -247,6 +247,7 @@ export function useCanvasPointer({
   const handleAddImage = useCallback(() => addNodeAtMenu("image"), [addNodeAtMenu]);
   const handleAddVideo = useCallback(() => addNodeAtMenu("video"), [addNodeAtMenu]);
   const handleAddAudio = useCallback(() => addNodeAtMenu("audio"), [addNodeAtMenu]);
+  const handleAddTimeline = useCallback(() => addNodeAtMenu("timeline"), [addNodeAtMenu]);
   const handleAddDirector = useCallback(() => addNodeAtMenu("director"), [addNodeAtMenu]);
 
   return {
@@ -263,6 +264,7 @@ export function useCanvasPointer({
     handleAddImage,
     handleAddVideo,
     handleAddAudio,
+    handleAddTimeline,
     handleAddDirector,
   };
 }

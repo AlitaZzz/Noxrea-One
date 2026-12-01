@@ -24,6 +24,10 @@ const ClipStripPanel = dynamic(() => import("@/features/canvas/editing/ClipStrip
 const FrameStripPanel = dynamic(() => import("@/features/canvas/editing/FrameStripPanel"), { ssr: false });
 const LightingPanel = dynamic(() => import("@/features/canvas/editing/LightingPanel"), { ssr: false });
 const MultiAngleEditor = dynamic(() => import("@/features/canvas/editing/MultiAngleEditor"), { ssr: false });
+const TimelineEditorHost = dynamic(
+  () => import("@/features/canvas/timeline/editor/TimelineEditorHost"),
+  { ssr: false },
+);
 
 // 节点工具条动作 → store 派发。定义在组件外保证引用稳定，使 NodeToolbarUI
 // （memo）在程序化位置帧重渲染时直接 bail，不随每帧重新绑定。
@@ -64,10 +68,15 @@ export function NodeOverlays({ panels, nodes, selectedNodeIds, toolbarMode }: No
     audioClipNode,
     audioClipRef,
     closeAudioClipPanel,
+    timelineNodeId,
   } = panels;
 
   return (
     <>
+      {/* 时间线全屏编辑器 — 按宿主 id 动态加载；节点被删除时宿主仍会挂载一帧，
+          负责提示并清除残留 id（规则 7.7） */}
+      {timelineNodeId && <TimelineEditorHost key={timelineNodeId} nodeId={timelineNodeId} />}
+
       {/* 生成面板 — 三类面板常驻，跟随单选切换 nodeId 与显隐 */}
       <GenerationPanelHost target={generationPanelTarget} />
 

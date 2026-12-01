@@ -27,7 +27,7 @@ const SKIP = new Set(["__tests__", "node_modules", ".next"]);
 const UPLOAD_DIR = path.join(SRC, "features", "canvas", "upload");
 const UPLOAD_PREFIX = path.relative(SRC, UPLOAD_DIR) + path.sep;
 /** 生产代码中节点创建调用点基线：新增 / 删除调用点时同步更新（扫描面自检） */
-const NODE_CREATION_CALLS = 23;
+const NODE_CREATION_CALLS = 24;
 
 /** 托管访问 URL 的派生入口：出现在持久化引用字段的右值里即越界 */
 const URL_HELPERS = new Set([

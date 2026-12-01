@@ -8,6 +8,7 @@
 import { PartitionOutlined, PictureOutlined, VideoCameraOutlined } from "@/components/ui/AppIcon";
 import { GroupIcon } from "@/components/ui/AppIcon";
 import { TextIcon } from "@/components/ui/AppIcon";
+import { TimelineFilmIcon } from "@/components/ui/AppIcon";
 import { WaveIcon } from "@/components/ui/AppIcon";
 import { NODE_TYPE, NODE_TYPE_COLOR } from "@/lib/constants";
 
@@ -19,6 +20,7 @@ export const NODE_TYPE_I18N: Record<string, string> = {
   [NODE_TYPE.TEXT]: "node.text",
   [NODE_TYPE.GROUP]: "node.group",
   [NODE_TYPE.AUDIO]: "node.audio",
+  [NODE_TYPE.TIMELINE]: "node.timeline",
 };
 
 /** 节点类型在侧边栏中的显示顺序 */
@@ -28,6 +30,7 @@ export const NODE_TYPE_ORDER = [
   NODE_TYPE.VIDEO,
   NODE_TYPE.TEXT,
   NODE_TYPE.AUDIO,
+  NODE_TYPE.TIMELINE,
   NODE_TYPE.GROUP,
 ];
 
@@ -47,6 +50,7 @@ export function getNodeTypeIcon(type: string) {
     case NODE_TYPE.DIRECTOR: return <PartitionOutlined style={s} />;
     case NODE_TYPE.GROUP:    return <GroupIcon style={s} />;
     case NODE_TYPE.AUDIO:    return <WaveIcon style={s} />;
+    case NODE_TYPE.TIMELINE: return <TimelineFilmIcon style={s} />;
     default:                 return <PictureOutlined style={s} />;
   }
 }
