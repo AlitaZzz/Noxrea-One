@@ -25,6 +25,13 @@ describe("Slider", () => {
     expect(onValueChange).toHaveBeenCalledWith([35]);
   });
 
+  it("names the thumb, which carries the slider role, not the root", () => {
+    render(<Slider aria-label="Opacity" value={[30]} />);
+
+    expect(screen.getByRole("slider", { name: "Opacity" })).toBe(screen.getByRole("slider"));
+    expect(document.querySelector('[data-slot="slider"]')).not.toHaveAttribute("aria-label");
+  });
+
   it("supports uncontrolled keyboard interaction", () => {
     render(<Slider aria-label="Scale" min={0.2} max={3} step={0.1} defaultValue={[1.3]} />);
     const slider = screen.getByRole("slider");
@@ -41,6 +48,33 @@ describe("Slider", () => {
     fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight" });
 
     expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  it("uses the hand cursor when enabled and drops it when disabled", () => {
+    const { rerender } = render(<Slider aria-label="Volume" value={[50]} />);
+
+    const root = document.querySelector('[data-slot="slider"]');
+    expect(root).toHaveClass("cursor-pointer");
+    expect(root).not.toHaveAttribute("data-disabled");
+    expect(document.querySelector('[data-slot="slider-track"]')).toHaveClass("cursor-pointer");
+    expect(document.querySelector('[data-slot="slider-range"]')).toHaveClass("cursor-pointer");
+    expect(document.querySelector('[data-slot="slider-thumb"]')).toHaveClass("cursor-pointer");
+
+    rerender(<Slider aria-label="Volume" value={[50]} disabled />);
+
+    expect(root).toHaveAttribute("data-disabled");
+    expect(root).toHaveClass("data-disabled:cursor-not-allowed");
+    expect(root).not.toHaveClass("disabled:cursor-not-allowed");
+    expect(document.querySelector('[data-slot="slider-track"]')).toHaveClass("data-disabled:cursor-not-allowed");
+    expect(document.querySelector('[data-slot="slider-range"]')).toHaveClass("data-disabled:cursor-not-allowed");
+    expect(document.querySelector('[data-slot="slider-thumb"]')).toHaveClass("data-disabled:cursor-not-allowed");
+    // 同一元素上禁用规则必须位于启用规则之后，否则等优先级下 cursor-pointer 会胜出。
+    const thumbClass = document.querySelector('[data-slot="slider-thumb"]')?.className ?? "";
+    expect(thumbClass.indexOf("data-disabled:cursor-not-allowed")).toBeGreaterThan(
+      thumbClass.indexOf("cursor-pointer"),
+    );
+    expect(document.querySelector('[data-slot="slider-track"]')).not.toHaveClass("disabled:cursor-not-allowed");
+    expect(document.querySelector('[data-slot="slider-range"]')).not.toHaveClass("disabled:cursor-not-allowed");
   });
 
   it("supports the official two-thumb range contract", () => {

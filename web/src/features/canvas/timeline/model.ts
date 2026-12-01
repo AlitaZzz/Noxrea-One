@@ -1,0 +1,853 @@
+/**
+ * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
+ *
+ * 设计口径见 `specs/canvas-timeline-model-revision.md`（v3）：
+ * - 所有时间值对齐到 1/fps 网格，跨边界比较一律换算为整数帧 tick；
+ * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
+ *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
+ * - `parseTimelineData` 先做完整 shape 校验，再校验不变量，非法数据整包拒绝；
+ * - 图片片段以 `in = 0`、`out = 片段时长` 表示；
+ * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start 与源内时长派生布局，
+ *   不产生第二时间源；合成时长为所有片段终点的最大值。
+ */
+import { isStorageKey } from "@noxrea/shared/url";
+
+import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
+
+export const TIMELINE_SCHEMA_VERSION = 3 as const;
+export const TIMELINE_FPS = 30 as const;
+export const TIMELINE_FRAME = 1 / TIMELINE_FPS;
+export const TIMELINE_MAX_SOURCES = 50;
+export const TIMELINE_MAX_CLIPS = 50;
+export const TIMELINE_MAX_DOCUMENT_BYTES = 32 * 1024;
+const TIMELINE_MAX_LABEL_BYTES = 240;
+const TIMELINE_MAX_LABEL_CHARS = 80;
+const TIMELINE_MAX_TRACK_NAME_BYTES = 120;
+const TIMELINE_MAX_TRACK_NAME_CHARS = 40;
+const TIMELINE_MAX_ID_LENGTH = 64;
+export const TIMELINE_MAX_IMAGE_EDGE = 8192;
+export const TIMELINE_MAX_IMAGE_PIXELS = 40_000_000;
+export const TIMELINE_DEFAULT_IMAGE_DURATION = 5;
+
+/** 时间边界比较容差：浮点换算帧 tick 时的安全余量 */
+const TICK_EPSILON = 1e-9;
+
+export interface TimelinePreset {
+  readonly id: string;
+  readonly labelKey: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * 固定合成比例预设（规则 2.7 / 10.15.4.2 / 10.17）；声明顺序参与自动匹配并列裁决。
+ * 尺寸固定为 1080 档，只决定画幅与合成；导出分辨率由导出档位另行缩放（10.17）。
+ */
+export const TIMELINE_PRESETS: readonly TimelinePreset[] = [
+  { id: "16:9", labelKey: "timeline.preset.ratio16x9", width: 1920, height: 1080 },
+  { id: "9:16", labelKey: "timeline.preset.ratio9x16", width: 1080, height: 1920 },
+  { id: "1:1", labelKey: "timeline.preset.ratio1x1", width: 1080, height: 1080 },
+  { id: "4:3", labelKey: "timeline.preset.ratio4x3", width: 1440, height: 1080 },
+  { id: "3:4", labelKey: "timeline.preset.ratio3x4", width: 1080, height: 1440 },
+  { id: "3:2", labelKey: "timeline.preset.ratio3x2", width: 1620, height: 1080 },
+  { id: "2:3", labelKey: "timeline.preset.ratio2x3", width: 1080, height: 1620 },
+  { id: "2.39:1", labelKey: "timeline.preset.ratio239", width: 1920, height: 804 },
+] as const;
+
+export type TimelineTrackKind = "video" | "audio";
+
+export type TimelineSourceBase = {
+  id: string;
+  /** 严格存储 key（不含外部 URL、`?w=`、`/api/files/` 派生地址） */
+  src: string;
+  label: string;
+  /** 仅用于溯源；源节点后续换源/删除不影响素材 */
+  sourceNodeId?: string;
+};
+
+export type TimelineVideoSource = TimelineSourceBase & {
+  kind: "video";
+  duration: number;
+  hasAudio: boolean;
+  channels: 0 | 1 | 2;
+};
+
+export type TimelineAudioSource = TimelineSourceBase & {
+  kind: "audio";
+  duration: number;
+  hasAudio: true;
+  channels: 1 | 2;
+};
+
+export type TimelineImageSource = TimelineSourceBase & {
+  kind: "image";
+  width: number;
+  height: number;
+};
+
+export type TimelineSource = TimelineVideoSource | TimelineAudioSource | TimelineImageSource;
+
+export type TimelineClipBase = {
+  id: string;
+  sourceId: string;
+  /** 源内起点（秒）；图片片段恒为 0 */
+  in: number;
+  /** 源内终点（秒）；图片片段为片段时长 */
+  out: number;
+  volume: number;
+  muted?: boolean;
+};
+
+/** 视频片段：持久化绝对起点，主轨连续、覆盖轨允许空隙 */
+export type TimelineVisualClip = TimelineClipBase & { start: number };
+/** 音频片段：保留自由时间线起点 `start` */
+export type TimelineAudioClip = TimelineClipBase & { start: number };
+export type TimelineClip = TimelineVisualClip | TimelineAudioClip;
+
+/** 片段身份由轨道 id 与片段 id 共同决定；模型不要求 clip.id 跨轨唯一。 */
+export interface TimelineClipRef {
+  trackId: string;
+  clipId: string;
+}
+
+export type TimelineTrackBase = {
+  id: string;
+  name?: string;
+  volume: number;
+  muted: boolean;
+};
+
+export type TimelineVideoTrack = TimelineTrackBase & {
+  kind: "video";
+  role: "primary" | "overlay";
+  clips: TimelineVisualClip[];
+};
+
+export type TimelineAudioTrack = TimelineTrackBase & {
+  kind: "audio";
+  clips: TimelineAudioClip[];
+};
+
+export type TimelineTrack = TimelineVideoTrack | TimelineAudioTrack;
+
+export type TimelineNodeData = {
+  schemaVersion: typeof TIMELINE_SCHEMA_VERSION;
+  label: string;
+  width: number;
+  height: number;
+  fps: typeof TIMELINE_FPS;
+  sources: TimelineSource[];
+  tracks: TimelineTrack[];
+};
+
+export type TimelineParseFailure =
+  | "shape"
+  | "version"
+  | "fps"
+  | "preset"
+  | "label"
+  | "sources"
+  | "tracks"
+  | "limits"
+  | "document-size";
+
+export type TimelineParseResult =
+  | { ok: true; data: TimelineNodeData }
+  | { ok: false; reason: TimelineParseFailure };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFinitePositive(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function isUnitInterval(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function isId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= TIMELINE_MAX_ID_LENGTH;
+}
+
+function isByteLimitedText(value: unknown, maxBytes: number): value is string {
+  return typeof value === "string" && getUtf8ByteLength(value) <= maxBytes;
+}
+
+function isAlignedToFrame(value: number): boolean {
+  return Math.abs(value * TIMELINE_FPS - Math.round(value * TIMELINE_FPS)) <= TICK_EPSILON;
+}
+
+/** 秒 -> 整数帧 tick（仅用于已对齐的时间值；不对齐时调用方必须先拒绝） */
+export function timelineTicks(seconds: number): number {
+  return Math.round(seconds * TIMELINE_FPS);
+}
+
+/** 对齐到最近的 1/fps 网格 */
+export function quantizeFrame(seconds: number): number {
+  return Math.round(seconds * TIMELINE_FPS) / TIMELINE_FPS;
+}
+
+/** 向下对齐到 1/fps 网格（用于源可用时长上限，禁止越过源时长） */
+export function floorToFrame(seconds: number): number {
+  return Math.floor(seconds * TIMELINE_FPS + TICK_EPSILON) / TIMELINE_FPS;
+}
+
+/** 源可用时长上限（帧对齐后的秒数） */
+export function sourceUsableDuration(source: TimelineVideoSource | TimelineAudioSource): number {
+  return floorToFrame(source.duration);
+}
+
+/**
+ * 与源显示宽高比最接近的预设（10.15.4.2）：
+ * 比例距离 `|ln(源宽高比 / 预设宽高比)|` 最小；并列按像素面积大者优先，
+ * 再按 `TIMELINE_PRESETS` 声明顺序（前者已稳定，故只在严格更大面积时替换）。
+ */
+export function nearestTimelinePreset(width: number, height: number): TimelinePreset | null {
+  if (!isFinitePositive(width) || !isFinitePositive(height)) return null;
+  const sourceAspect = width / height;
+  let best: TimelinePreset | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const preset of TIMELINE_PRESETS) {
+    const distance = Math.abs(Math.log(sourceAspect / (preset.width / preset.height)));
+    if (best === null || distance < bestDistance) {
+      best = preset;
+      bestDistance = distance;
+      continue;
+    }
+    if (Math.abs(distance - bestDistance) <= 1e-12) {
+      if (preset.width * preset.height > best.width * best.height) best = preset;
+    }
+  }
+  return best;
+}
+
+function isTimelinePresetSize(width: unknown, height: unknown): boolean {
+  return (
+    typeof width === "number" &&
+    typeof height === "number" &&
+    TIMELINE_PRESETS.some((preset) => preset.width === width && preset.height === height)
+  );
+}
+
+function parseSource(value: unknown, ctx: { ids: Set<string>; srcs: Set<string> }): TimelineSource | null {
+  if (!isRecord(value)) return null;
+  const id = value.id;
+  if (!isId(id) || ctx.ids.has(id)) return null;
+  const src = value.src;
+  if (typeof src !== "string" || !isStorageKey(src) || ctx.srcs.has(src)) return null;
+  if (!isByteLimitedText(value.label, TIMELINE_MAX_LABEL_BYTES)) return null;
+  const sourceNodeId = value.sourceNodeId;
+  if (
+    sourceNodeId !== undefined &&
+    (typeof sourceNodeId !== "string" || sourceNodeId.length > TIMELINE_MAX_ID_LENGTH)
+  ) {
+    return null;
+  }
+  const base: TimelineSourceBase = {
+    id,
+    src,
+    label: value.label,
+    ...(sourceNodeId !== undefined ? { sourceNodeId } : {}),
+  };
+
+  switch (value.kind) {
+    case "video": {
+      const duration = value.duration;
+      const channels = value.channels;
+      const hasAudio = value.hasAudio;
+      if (!isFinitePositive(duration)) return null;
+      if (channels !== 0 && channels !== 1 && channels !== 2) return null;
+      if (typeof hasAudio !== "boolean" || hasAudio !== (channels > 0)) return null;
+      return { ...base, kind: "video", duration, hasAudio, channels };
+    }
+    case "audio": {
+      const duration = value.duration;
+      const channels = value.channels;
+      if (!isFinitePositive(duration)) return null;
+      if (channels !== 1 && channels !== 2) return null;
+      if (value.hasAudio !== true) return null;
+      return { ...base, kind: "audio", duration, hasAudio: true, channels };
+    }
+    case "image": {
+      const width = value.width;
+      const height = value.height;
+      if (typeof width !== "number" || !Number.isInteger(width) || width <= 0) return null;
+      if (typeof height !== "number" || !Number.isInteger(height) || height <= 0) return null;
+      if (Math.max(width, height) > TIMELINE_MAX_IMAGE_EDGE) return null;
+      if (width * height > TIMELINE_MAX_IMAGE_PIXELS) return null;
+      return { ...base, kind: "image", width, height };
+    }
+    default:
+      return null;
+  }
+}
+
+export function clipDuration(clip: TimelineClip, source: TimelineSource): number {
+  return source.kind === "image" ? clip.out : clip.out - clip.in;
+}
+
+export function clipDurationTicks(clip: TimelineClip, source: TimelineSource): number {
+  return source.kind === "image"
+    ? timelineTicks(clip.out)
+    : timelineTicks(clip.out) - timelineTicks(clip.in);
+}
+
+export function isVisualTrack(track: TimelineTrack): track is TimelineVideoTrack {
+  return track.kind === "video";
+}
+
+/** 文档内全部片段数：「素材箱 50 条 / 片段 50 条」上限判定的唯一口径 */
+export function totalClipCount(data: TimelineNodeData): number {
+  return data.tracks.reduce((total, track) => total + track.clips.length, 0);
+}
+
+export function sourceMap(sources: readonly TimelineSource[]): Map<string, TimelineSource> {
+  return new Map(sources.map((source) => [source.id, source]));
+}
+
+/** 片段在时间线上的派生布局（片段 + 素材 + 轨道 + 起点/终点/时长 tick） */
+export interface TimelineClipLayout {
+  clip: TimelineClip;
+  source: TimelineSource;
+  track: TimelineTrack;
+  trackIndex: number;
+  clipIndex: number;
+  startTick: number;
+  endTick: number;
+  durationTicks: number;
+}
+
+export interface TimelineVisualClipLayout extends TimelineClipLayout {
+  clip: TimelineVisualClip;
+  source: TimelineVideoSource | TimelineImageSource;
+  track: TimelineVideoTrack;
+}
+
+export interface TimelineAudioClipLayout extends TimelineClipLayout {
+  clip: TimelineAudioClip;
+  source: TimelineAudioSource;
+  track: TimelineAudioTrack;
+}
+
+export type TimelineTrackLayout =
+  | {
+      kind: "video";
+      track: TimelineVideoTrack;
+      trackIndex: number;
+      clips: TimelineVisualClipLayout[];
+      durationTicks: number;
+    }
+  | {
+      kind: "audio";
+      track: TimelineAudioTrack;
+      trackIndex: number;
+      clips: TimelineAudioClipLayout[];
+      durationTicks: number;
+    };
+
+export type TimelineVideoTrackLayout = Extract<TimelineTrackLayout, { kind: "video" }>;
+
+export interface TimelineLayout {
+  data: TimelineNodeData;
+  tracks: TimelineTrackLayout[];
+  /** 合成时长：所有片段（视频/音频）起点与时长之和的最大值 */
+  durationTicks: number;
+}
+
+export function trackClipLayouts(
+  track: TimelineVideoTrack,
+  sources: ReadonlyMap<string, TimelineSource>,
+  trackIndex?: number,
+): TimelineVisualClipLayout[];
+export function trackClipLayouts(
+  track: TimelineAudioTrack,
+  sources: ReadonlyMap<string, TimelineSource>,
+  trackIndex?: number,
+): TimelineAudioClipLayout[];
+export function trackClipLayouts(
+  track: TimelineTrack,
+  sources: ReadonlyMap<string, TimelineSource>,
+  trackIndex?: number,
+): TimelineClipLayout[];
+export function trackClipLayouts(
+  track: TimelineTrack,
+  sources: ReadonlyMap<string, TimelineSource>,
+  trackIndex = 0,
+): TimelineClipLayout[] {
+  const layouts: TimelineClipLayout[] = [];
+  track.clips.forEach((clip, clipIndex) => {
+    const source = sources.get(clip.sourceId);
+    if (!source) return;
+    if (track.kind === "video" ? source.kind === "audio" : source.kind !== "audio") return;
+    const durationTicks = clipDurationTicks(clip, source);
+    const startTick = timelineTicks(clip.start);
+    layouts.push({
+      clip,
+      source,
+      track,
+      trackIndex,
+      clipIndex,
+      startTick,
+      endTick: startTick + durationTicks,
+      durationTicks,
+    });
+  });
+  return layouts;
+}
+
+const layoutCache = new WeakMap<TimelineNodeData, TimelineLayout>();
+
+/**
+ * 文档级布局：视频/音频片段都从持久化 start 派生起点；合成时长取所有片段终点最大值。
+ * 以文档引用为键缓存；文档未变化时重复调用不重建布局。
+ */
+export function timelineLayout(data: TimelineNodeData): TimelineLayout {
+  const cached = layoutCache.get(data);
+  if (cached) return cached;
+  const sourceById = sourceMap(data.sources);
+  let durationTicks = 0;
+  const tracks: TimelineTrackLayout[] = data.tracks.map((track, trackIndex) => {
+    const clips = trackClipLayouts(track, sourceById, trackIndex);
+    for (const layout of clips) durationTicks = Math.max(durationTicks, layout.endTick);
+    if (track.kind === "video") {
+      return {
+        kind: "video",
+        track,
+        trackIndex,
+        clips: clips as TimelineVisualClipLayout[],
+        durationTicks: clips.reduce((max, layout) => Math.max(max, layout.endTick), 0),
+      };
+    }
+    return {
+      kind: "audio",
+      track,
+      trackIndex,
+      clips: clips as TimelineAudioClipLayout[],
+      durationTicks: clips.reduce((max, layout) => Math.max(max, layout.endTick), 0),
+    };
+  });
+  const layout: TimelineLayout = { data, tracks, durationTicks };
+  layoutCache.set(data, layout);
+  return layout;
+}
+
+export function clipEnd(layout: TimelineClipLayout): number {
+  return layout.endTick / TIMELINE_FPS;
+}
+
+/** 时间线时刻对应的源内时间；图片片段恒为 0（调用方负责钳制到片段范围） */
+export function sourceTimeAt(layout: TimelineClipLayout, timelineTime: number): number {
+  if (layout.source.kind === "image") return 0;
+  return layout.clip.in + (timelineTime - layout.startTick / TIMELINE_FPS);
+}
+
+/** 播放头是否落在片段区间内（按帧量化比较，右端开区间） */
+export function clipContainsTime(layout: TimelineClipLayout, timelineTime: number): boolean {
+  if (timelineTime < 0) return false;
+  const tick = timelineTicks(timelineTime);
+  return tick >= layout.startTick && tick < layout.endTick;
+}
+
+function parseVisualClip(
+  value: unknown,
+  ctx: { ids: Set<string>; sourceById: Map<string, TimelineSource> },
+): TimelineVisualClip | null {
+  if (!isRecord(value)) return null;
+  const id = value.id;
+  if (!isId(id) || ctx.ids.has(id)) return null;
+  const sourceId = value.sourceId;
+  if (typeof sourceId !== "string") return null;
+  const source = ctx.sourceById.get(sourceId);
+  if (!source || source.kind === "audio") return null;
+
+  const inValue = value.in;
+  const outValue = value.out;
+  const startValue = value.start;
+  if (
+    typeof inValue !== "number" ||
+    typeof outValue !== "number" ||
+    typeof startValue !== "number" ||
+    !Number.isFinite(inValue) ||
+    !Number.isFinite(outValue) ||
+    !Number.isFinite(startValue)
+  ) {
+    return null;
+  }
+  if (!isAlignedToFrame(inValue) || !isAlignedToFrame(outValue) || !isAlignedToFrame(startValue)) {
+    return null;
+  }
+  if (startValue < 0) return null;
+
+  const inTick = timelineTicks(inValue);
+  const outTick = timelineTicks(outValue);
+
+  if (source.kind === "image") {
+    if (inTick !== 0) return null;
+    if (outTick < 1) return null;
+    if (value.volume !== 1) return null;
+    if (value.muted !== undefined && value.muted !== false) return null;
+    ctx.ids.add(id);
+    return {
+      id,
+      sourceId,
+      start: startValue,
+      in: inValue,
+      out: outValue,
+      volume: 1,
+      ...(value.muted === false ? { muted: false } : {}),
+    };
+  }
+
+  if (inTick < 0 || outTick - inTick < 1) return null;
+  const sourceTicks = Math.floor(source.duration * TIMELINE_FPS + TICK_EPSILON);
+  if (outTick > sourceTicks) return null;
+  const volume = value.volume;
+  if (!isUnitInterval(volume)) return null;
+  const muted = value.muted;
+  if (muted !== undefined && typeof muted !== "boolean") return null;
+  ctx.ids.add(id);
+  return {
+    id,
+    sourceId,
+    start: startValue,
+    in: inValue,
+    out: outValue,
+    volume,
+    ...(muted !== undefined ? { muted } : {}),
+  };
+}
+
+function parseAudioClip(
+  value: unknown,
+  ctx: { ids: Set<string>; sourceById: Map<string, TimelineSource> },
+): TimelineAudioClip | null {
+  if (!isRecord(value)) return null;
+  const id = value.id;
+  if (!isId(id) || ctx.ids.has(id)) return null;
+  const sourceId = value.sourceId;
+  if (typeof sourceId !== "string") return null;
+  const source = ctx.sourceById.get(sourceId);
+  if (!source || source.kind !== "audio") return null;
+
+  const inValue = value.in;
+  const outValue = value.out;
+  const startValue = value.start;
+  if (
+    typeof inValue !== "number" ||
+    typeof outValue !== "number" ||
+    typeof startValue !== "number" ||
+    !Number.isFinite(inValue) ||
+    !Number.isFinite(outValue) ||
+    !Number.isFinite(startValue)
+  ) {
+    return null;
+  }
+  if (!isAlignedToFrame(inValue) || !isAlignedToFrame(outValue) || !isAlignedToFrame(startValue)) {
+    return null;
+  }
+  if (startValue < 0) return null;
+
+  const inTick = timelineTicks(inValue);
+  const outTick = timelineTicks(outValue);
+  if (inTick < 0 || outTick - inTick < 1) return null;
+  const sourceTicks = Math.floor(source.duration * TIMELINE_FPS + TICK_EPSILON);
+  if (outTick > sourceTicks) return null;
+
+  const volume = value.volume;
+  if (!isUnitInterval(volume)) return null;
+  const muted = value.muted;
+  if (muted !== undefined && typeof muted !== "boolean") return null;
+  ctx.ids.add(id);
+  return {
+    id,
+    sourceId,
+    in: inValue,
+    out: outValue,
+    start: startValue,
+    volume,
+    ...(muted !== undefined ? { muted } : {}),
+  };
+}
+
+/**
+ * 主轨片段必须从 0 开始、首尾相接；覆盖轨按绝对 start 允许空隙，
+ * 但必须按起点升序存储且互不重叠（落点插入与后续右移都以此为前提）。
+ */
+function visualClipsMatchRole(
+  clips: readonly TimelineVisualClip[],
+  role: "primary" | "overlay" | undefined,
+  sourceById: Map<string, TimelineSource>,
+): boolean {
+  let previousEnd = 0;
+  for (const clip of clips) {
+    const start = timelineTicks(clip.start);
+    if (role === "primary" ? start !== previousEnd : start < previousEnd) return false;
+    const source = sourceById.get(clip.sourceId);
+    if (!source) return false;
+    previousEnd = start + clipDurationTicks(clip, source);
+  }
+  return true;
+}
+
+function audioClipsDoNotOverlap(
+  clips: TimelineAudioClip[],
+  sourceById: Map<string, TimelineSource>,
+): boolean {
+  const intervals = clips
+    .map((clip) => {
+      const source = sourceById.get(clip.sourceId);
+      if (!source) return null;
+      return { start: timelineTicks(clip.start), end: timelineTicks(clip.start) + clipDurationTicks(clip, source) };
+    })
+    .filter((interval): interval is { start: number; end: number } => interval !== null)
+    .sort((a, b) => a.start - b.start);
+  for (let i = 1; i < intervals.length; i += 1) {
+    if (intervals[i].start < intervals[i - 1].end) return false;
+  }
+  return true;
+}
+
+function parseTrack(
+  value: unknown,
+  ctx: { ids: Set<string>; sourceById: Map<string, TimelineSource> },
+): TimelineTrack | null {
+  if (!isRecord(value)) return null;
+  const id = value.id;
+  if (!isId(id) || ctx.ids.has(id)) return null;
+  if (value.kind !== "video" && value.kind !== "audio") return null;
+  const role: "primary" | "overlay" | undefined =
+    value.kind === "video" && (value.role === "primary" || value.role === "overlay")
+      ? value.role
+      : undefined;
+  if (value.kind === "video" && !role) return null;
+  if (!isUnitInterval(value.volume)) return null;
+  if (typeof value.muted !== "boolean") return null;
+  const name = value.name;
+  if (name !== undefined && !isByteLimitedText(name, TIMELINE_MAX_TRACK_NAME_BYTES)) return null;
+  if (!Array.isArray(value.clips)) return null;
+  // 轨道 ID 必须在解析片段前占用：片段解析会把自身 ID 加入同一集合，
+  // 若轨道 ID 到片段解析后才加入，片段就能复用自己轨道的 ID（规则 2.2）。
+  ctx.ids.add(id);
+  const common = {
+    id,
+    ...(name !== undefined ? { name } : {}),
+    volume: value.volume,
+    muted: value.muted,
+  };
+
+  if (value.kind === "video") {
+    const clips: TimelineVisualClip[] = [];
+    for (const rawClip of value.clips) {
+      const clip = parseVisualClip(rawClip, ctx);
+      if (!clip) return null;
+      clips.push(clip);
+    }
+    const videoRole = role as "primary" | "overlay";
+    if (!visualClipsMatchRole(clips, videoRole, ctx.sourceById)) return null;
+    return { ...common, kind: "video", role: videoRole, clips };
+  }
+
+  const clips: TimelineAudioClip[] = [];
+  for (const rawClip of value.clips) {
+    const clip = parseAudioClip(rawClip, ctx);
+    if (!clip) return null;
+    clips.push(clip);
+  }
+  if (!audioClipsDoNotOverlap(clips, ctx.sourceById)) return null;
+  return { ...common, kind: "audio", clips };
+}
+
+/**
+ * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
+ * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
+ */
+export function parseTimelineData(value: unknown): TimelineParseResult {
+  if (!isRecord(value)) return { ok: false, reason: "shape" };
+  if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
+  if (value.fps !== TIMELINE_FPS) return { ok: false, reason: "fps" };
+  if (!isTimelinePresetSize(value.width, value.height)) return { ok: false, reason: "preset" };
+  if (!isByteLimitedText(value.label, TIMELINE_MAX_LABEL_BYTES)) return { ok: false, reason: "label" };
+  if (!Array.isArray(value.sources) || value.sources.length > TIMELINE_MAX_SOURCES) {
+    return { ok: false, reason: "sources" };
+  }
+
+  const ctx = { ids: new Set<string>(), srcs: new Set<string>(), sourceById: new Map<string, TimelineSource>() };
+  const sources: TimelineSource[] = [];
+  for (const rawSource of value.sources) {
+    const source = parseSource(rawSource, ctx);
+    if (!source) return { ok: false, reason: "sources" };
+    sources.push(source);
+    ctx.ids.add(source.id);
+    ctx.srcs.add(source.src);
+    ctx.sourceById.set(source.id, source);
+  }
+
+  if (!Array.isArray(value.tracks) || value.tracks.length < 1) return { ok: false, reason: "tracks" };
+  const tracks: TimelineTrack[] = [];
+  let primaryCount = 0;
+  let clipCount = 0;
+  for (const rawTrack of value.tracks) {
+    const track = parseTrack(rawTrack, ctx);
+    if (!track) return { ok: false, reason: "tracks" };
+    if (track.kind === "video" && track.role === "primary") primaryCount += 1;
+    clipCount += track.clips.length;
+    tracks.push(track);
+  }
+  if (primaryCount !== 1) return { ok: false, reason: "tracks" };
+  const primaryIndex = tracks.findIndex((track) => track.kind === "video" && track.role === "primary");
+  const videoTracks = tracks.filter((track) => track.kind === "video");
+  if (videoTracks[0]?.id !== tracks[primaryIndex].id) {
+    return { ok: false, reason: "tracks" };
+  }
+  if (clipCount > TIMELINE_MAX_CLIPS) return { ok: false, reason: "limits" };
+
+  const data: TimelineNodeData = {
+    schemaVersion: TIMELINE_SCHEMA_VERSION,
+    label: value.label,
+    width: value.width as number,
+    height: value.height as number,
+    fps: TIMELINE_FPS,
+    sources,
+    tracks,
+  };
+  if (getUtf8ByteLength(JSON.stringify(data)) > TIMELINE_MAX_DOCUMENT_BYTES) {
+    return { ok: false, reason: "document-size" };
+  }
+  return { ok: true, data };
+}
+
+/** 新建时间线 id（source / track / clip 共用，文档内唯一由 parseTimelineData 保证） */
+export function createTimelineId(): string {
+  return crypto.randomUUID();
+}
+
+export function createTimelineTrack(kind: "video", name?: string, role?: "primary" | "overlay"): TimelineVideoTrack;
+export function createTimelineTrack(kind: "audio", name?: string): TimelineAudioTrack;
+export function createTimelineTrack(
+  kind: TimelineTrackKind,
+  name?: string,
+  role?: "primary" | "overlay",
+): TimelineTrack;
+export function createTimelineTrack(
+  kind: TimelineTrackKind,
+  name?: string,
+  role: "primary" | "overlay" = "overlay",
+): TimelineTrack {
+  const base = {
+    id: createTimelineId(),
+    ...(name ? { name } : {}),
+    volume: 1,
+    muted: false,
+  };
+  return kind === "video"
+    ? { ...base, kind: "video", role, clips: [] }
+    : { ...base, kind: "audio", clips: [] };
+}
+
+/** 新建空时间线：默认 1920×1080 / 30 fps + 1 主视频轨 + 1 音频轨 */
+export function createEmptyTimelineData(label = ""): TimelineNodeData {
+  return {
+    schemaVersion: TIMELINE_SCHEMA_VERSION,
+    label,
+    width: 1920,
+    height: 1080,
+    fps: TIMELINE_FPS,
+    sources: [],
+    tracks: [createTimelineTrack("video", undefined, "primary"), createTimelineTrack("audio")],
+  };
+}
+
+/** 深拷贝草稿；时间线文档只含 JSON 值，structuredClone 保留字段类型且不共享引用 */
+export function cloneTimelineData(data: TimelineNodeData): TimelineNodeData {
+  return structuredClone(data);
+}
+
+function canonicalClip<T extends TimelineClip>(clip: T): T {
+  return clip.muted === false ? { ...clip, muted: undefined } : clip;
+}
+
+/** 视频/音频轨道的片段数组类型不同，收窄只在这里做一次 */
+function canonicalTrack(track: TimelineTrack): TimelineTrack {
+  return track.kind === "video"
+    ? { ...track, clips: track.clips.map(canonicalClip) }
+    : { ...track, clips: track.clips.map(canonicalClip) };
+}
+
+/**
+ * 比较前归一化可选字段：片段的 `muted: false` 与缺省表示同一个业务状态。
+ * 不归一化时，`setClipMuted` 写入 false 后再取值会被 `JSON.stringify` 判成修改，
+ * 撤销回到初始数据也仍然脏。
+ */
+function canonicalTimelineData(data: TimelineNodeData): TimelineNodeData {
+  return {
+    ...data,
+    tracks: data.tracks.map(canonicalTrack),
+  };
+}
+
+/** 深比较（用于「取消/关闭」的未保存变更判定） */
+export function timelineDataEquals(a: TimelineNodeData, b: TimelineNodeData): boolean {
+  return JSON.stringify(canonicalTimelineData(a)) === JSON.stringify(canonicalTimelineData(b));
+}
+
+/**
+ * 卡片封面与 Explorer 缩略信息：取绘制顺序最上层非空视频轨中时间起点最早的片段。
+ * 主轨固定在数组末尾且绘制在最下层，因此从后向前找第一条非空视频轨。
+ */
+export function firstVisualClip(data: TimelineNodeData): TimelineVisualClipLayout | null {
+  const layout = timelineLayout(data);
+  for (let index = layout.tracks.length - 1; index >= 0; index -= 1) {
+    const track = layout.tracks[index];
+    if (track.kind !== "video" || track.clips.length === 0) continue;
+    return track.clips.reduce((earliest, candidate) =>
+      candidate.startTick < earliest.startTick ? candidate : earliest,
+    );
+  }
+  return null;
+}
+
+export function hasVisualClip(data: TimelineNodeData): boolean {
+  return firstVisualClip(data) !== null;
+}
+
+export function compositeDurationTicks(data: TimelineNodeData): number {
+  return timelineLayout(data).durationTicks;
+}
+
+export function compositeDuration(data: TimelineNodeData): number {
+  return compositeDurationTicks(data) / TIMELINE_FPS;
+}
+
+/** 时间线卡片/Explorer 行共用的只读摘要（只接受已解析文档） */
+export interface TimelineCardSummary {
+  cover: TimelineVisualClipLayout | null;
+  duration: number;
+  clipCount: number;
+}
+
+/**
+ * 卡片封面、时长与片段数的唯一派生入口。
+ * 两个展示组件共用本函数，避免各自复制「首视觉片段 + 合成时长 + 片段数」口径。
+ */
+export function timelineCardSummary(data: TimelineNodeData): TimelineCardSummary {
+  return {
+    cover: firstVisualClip(data),
+    duration: compositeDuration(data),
+    clipCount: totalClipCount(data),
+  };
+}
+
+/** 轨道/片段标签：最多保留 80 字符并按 UTF-8 字节截断，保证可被 parseTimelineData 接受 */
+export function timelineLabelFrom(value: string): string {
+  return truncateUtf8(Array.from(value).slice(0, TIMELINE_MAX_LABEL_CHARS).join(""), TIMELINE_MAX_LABEL_BYTES);
+}
+
+/** 轨道名：最多保留 40 字符并按 UTF-8 字节截断 */
+export function timelineTrackNameFrom(value: string): string {
+  return truncateUtf8(
+    Array.from(value).slice(0, TIMELINE_MAX_TRACK_NAME_CHARS).join(""),
+    TIMELINE_MAX_TRACK_NAME_BYTES,
+  );
+}

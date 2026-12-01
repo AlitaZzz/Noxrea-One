@@ -14,8 +14,12 @@ import {
 } from "@/features/canvas/shared/canvas-clipboard-format";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
+import i18n from "@/lib/i18n/config";
 
-const mocks = vi.hoisted(() => ({ readSystemClipboard: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  readSystemClipboard: vi.fn(),
+  errorMessage: vi.fn(),
+}));
 vi.mock("@/features/canvas/shared/canvas-system-clipboard", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/canvas/shared/canvas-system-clipboard")>();
   return { ...actual, readSystemClipboard: mocks.readSystemClipboard };
@@ -30,7 +34,7 @@ vi.mock("@xyflow/react", () => ({
   }),
 }));
 vi.mock("@/components/ui/use-app-feedback", () => ({
-  useAppFeedback: () => ({ message: { info: vi.fn() } }),
+  useAppFeedback: () => ({ message: { info: vi.fn(), error: mocks.errorMessage } }),
 }));
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
   saveManager: {
@@ -80,6 +84,7 @@ beforeEach(() => {
   });
   useSelectionStore.setState({ clipboard: null });
   mocks.readSystemClipboard.mockReset();
+  mocks.errorMessage.mockClear();
 });
 afterEach(cleanup);
 
@@ -181,6 +186,30 @@ describe("useCanvasKeyboard", () => {
     expect(useCanvasStore.getState().nodes[0].data.label).toBe("Internal");
   });
 
+  it("reports a failed copy instead of silently swallowing Ctrl+C", () => {
+    useCanvasStore.setState({
+      ...useCanvasStore.getInitialState(),
+      nodes: [{
+        id: "broken",
+        type: "timeline-node",
+        position: { x: 0, y: 0 },
+        data: { schemaVersion: 2, width: 1, height: 1, fps: 30, tracks: [], sources: [] },
+        selected: true,
+      } as never],
+      edges: [],
+    });
+    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+
+    const event = new Event("keydown", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "key", { value: "c" });
+    Object.defineProperty(event, "ctrlKey", { value: true });
+    window.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(mocks.errorMessage).toHaveBeenCalledWith(i18n.t("common.copyFailed"));
+    expect(useSelectionStore.getState().clipboard).toBeNull();
+  });
+
   it("leaves paste events in editable targets to the browser", () => {
     resetCanvas();
     renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
@@ -193,5 +222,19 @@ describe("useCanvasKeyboard", () => {
     expect(mocks.readSystemClipboard).not.toHaveBeenCalled();
     expect(useCanvasStore.getState().nodes).toHaveLength(0);
     input.remove();
+  });
+
+  it("leaves paste events to the open media editor instead of the canvas", () => {
+    resetCanvas();
+    useCanvasStore.setState({ timelineNodeId: "timeline-1" });
+    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    const payload = clipboardPayload("Blocked");
+
+    const event = pasteEvent(window, { "text/html": buildCanvasClipboardHtml(payload) });
+
+    // 编辑面板打开时画布让出键盘与剪贴板，面板内输入框自行处理粘贴
+    expect(event.defaultPrevented).toBe(false);
+    expect(mocks.readSystemClipboard).not.toHaveBeenCalled();
+    expect(useCanvasStore.getState().nodes).toHaveLength(0);
   });
 });

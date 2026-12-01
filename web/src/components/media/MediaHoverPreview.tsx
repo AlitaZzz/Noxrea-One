@@ -28,6 +28,11 @@ export interface MediaHoverPreviewProps {
   /** 纯文本预览内容（mediaType 为 "text" 时使用） */
   plainText?: string;
   enabled?: boolean;
+  /**
+   * 暂时压制浮层（如原生拖拽期间）。只关闭浮层内容，触发元素保持挂载：
+   * 卸载或重排 trigger 会打断进行中的原生拖拽。
+   */
+  dismissed?: boolean;
   children: ReactElement;
 }
 
@@ -37,6 +42,7 @@ export function MediaHoverPreview({
   fileKey,
   plainText,
   enabled = true,
+  dismissed = false,
   children,
 }: MediaHoverPreviewProps) {
   const isVideo = mediaType === "video";
@@ -54,11 +60,15 @@ export function MediaHoverPreview({
     if (open) setOpen(false);
     return children;
   }
+  if (dismissed && open) setOpen(false);
 
   return (
     <HoverCard
-      open={open}
-      onOpenChange={setOpen}
+      open={open && !dismissed}
+      onOpenChange={(next) => {
+        // 压制期间忽略重新打开的请求（拖拽中鼠标仍停在卡片上）
+        if (!dismissed) setOpen(next);
+      }}
       openDelay={HOVER_OPEN_DELAY}
       closeDelay={HOVER_CLOSE_DELAY}
     >

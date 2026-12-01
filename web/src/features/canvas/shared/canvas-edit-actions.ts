@@ -69,7 +69,7 @@ export function getSelectedEdgeIds(): string[] {
 
 /**
  * 媒体编辑面板当前节点 id（无面板打开时为 null）：标注 / 裁剪 / 选帧 /
- * 片段截取 / 音频片段截取 / 打光 / 多视角 / 全景。
+ * 片段截取 / 音频片段截取 / 打光 / 多视角 / 全景 / 时间线。
  * 键盘作用域所有权：面板打开时画布整体让出键盘——RF 的选中节点方向键移动
  * （disableKeyboardA11y）与画布全局快捷键（use-canvas-keyboard）都以此为准，
  * 各编辑面板自己的按键监听不经过此判断、始终生效。
@@ -138,10 +138,12 @@ export function nudgeSelectedNodes(direction: { x: number; y: number }, factor: 
  * 4. 连线取任一端在选中集内的全部相关边：内部剪贴板据此还原上游关系，
  *    系统载荷只取两端都在集内的边。
  */
-function collectSelectionSnapshot(): {
+interface CanvasSelectionSnapshot {
   nodes: CanvasClipboardNode[];
   edges: CanvasClipboardEdge[];
-} | null {
+}
+
+function collectSelectionSnapshot(): CanvasSelectionSnapshot | null {
   const selIds = getSelectedNodeIds();
   if (selIds.length === 0) return null;
   const state = useCanvasStore.getState();
@@ -177,8 +179,10 @@ function collectSelectionSnapshot(): {
     toAbsoluteNodes(canvasNodes).map((n) => [n.id, n.position] as const),
   );
 
-  const nodes = exportable.map((node) => {
+  const nodes: CanvasClipboardNode[] = [];
+  for (const node of exportable) {
     const sanitized = sanitizeNodeForClipboard(node);
+    if (!sanitized) return null;
     const parentId = memberParentId(node);
     if (parentId !== undefined) {
       const parent = canvasById.get(parentId);
@@ -189,8 +193,8 @@ function collectSelectionSnapshot(): {
         delete sanitized.parentId;
       }
     }
-    return sanitized;
-  });
+    nodes.push(sanitized);
+  }
 
   // 任一端在选中集内的连线都保留在内部快照；系统载荷由
   // createCanvasClipboardPayload 过滤为两端都在载荷内的边
@@ -202,17 +206,23 @@ function collectSelectionSnapshot(): {
 }
 
 /**
- * 复制当前选中节点到画布剪贴板。
+ * 生成复制快照：返回 null 表示当前选择不可复制（损坏文档或无可复制内容）。
+ * 调用方必须先确认快照存在，再吞掉浏览器默认复制行为并给出失败反馈
+ * （web/AGENTS.md 七.1）。
+ */
+export function createSelectionSnapshot(): CanvasSelectionSnapshot | null {
+  return collectSelectionSnapshot();
+}
+
+/**
+ * 提交已生成的选择快照到内部与系统剪贴板。
  * @param onSystemWriteResult 系统剪贴板写入结果回调（React 调用方经
  *        useCanvasClipboardFeedback 提供统一提示）；内部剪贴板始终已更新。
- * @returns 是否实际执行了复制
  */
-export function copySelection(
+export function copySelectionSnapshot(
+  snapshot: CanvasSelectionSnapshot,
   onSystemWriteResult?: (result: CanvasClipboardWriteResult) => void,
-): boolean {
-  const snapshot = collectSelectionSnapshot();
-  if (!snapshot) return false;
-
+): void {
   // 内部剪贴板只保存规范快照（data 已深拷贝，不再共享 store 引用）
   useSelectionStore
     .getState()
@@ -226,7 +236,6 @@ export function copySelection(
     (result) => onSystemWriteResult?.(result),
     () => onSystemWriteResult?.({ ok: false, reason: "rejected" }),
   );
-  return true;
 }
 
 /**
@@ -353,6 +362,10 @@ function pasteCanvasClipboardJson(json: string, at: { x: number; y: number }): b
  * 落位语义（Sub Flow 模型）：剪贴板内成员的 position 是组内相对坐标，包围盒与
  * 平移在绝对坐标空间计算；父组在剪贴板内时成员保持相对坐标（视觉随新父落位），
  * 原父不在剪贴板内则成员展平为顶层（按绝对坐标落位）。
+ *
+ * 调用方必须传入已校验的规范快照：系统载荷经 `parseCanvasClipboard`，选择快照
+ * 与创建副本经 `collectSelectionSnapshot`，外部载荷经 `parseCanvasClipboard`；
+ * 两条路径都已在规范节点边界解析并规范化，本函数不再重复解析。
  */
 function pasteNodes(
   clipNodes: AnyNode[],
@@ -496,6 +509,18 @@ export function selectAllNodes(): void {
   const store = useCanvasStore.getState();
   if (store.nodes.length === 0) return;
   applySelection(store.nodes, () => true, store.setNodes);
+}
+
+/** 单选：把选区收敛为指定节点（打开时间线编辑器前保证宿主是当前单选） */
+export function selectOnlyNode(nodeId: string): void {
+  const store = useCanvasStore.getState();
+  applySelection(store.nodes, (node) => node.id === nodeId, store.setNodes);
+}
+
+/** 打开时间线编辑器：先收敛选区，再设置编辑器宿主 */
+export function openTimelineEditor(nodeId: string): void {
+  selectOnlyNode(nodeId);
+  useCanvasStore.getState().setTimelineNodeId(nodeId);
 }
 
 /**

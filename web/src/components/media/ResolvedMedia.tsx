@@ -57,8 +57,14 @@ type ResolvedVideoProps = Omit<ResolvedMediaProps, "width">
  *
  * 失败按**最终地址**记录：地址一变（换源、重描述成功、账号切换后重解析）失败态
  * 自动复位；同一地址在重试用尽后再次失败则保持失败，避免反复重试。
+ *
+ * 除 `ResolvedImage` / `ResolvedVideo` 外，需要**自己渲染元素并复用解析地址**的调用方
+ * （如时间线图片片段的海报与重复海报条，10.15.3.5）也直接使用本 Hook。
+ * 一个 Hook 实例对应**一个错误来源**：多元素共享地址时只能给其中一个元素挂
+ * `handleError`，其余为纯装饰副本。`retrySigned` 的重试预算按 Hook 实例记一次，
+ * 多个元素同时上报失败会把同一地址的一次重试误记成多次并让地址进入失败态。
  */
-function useResolvedMedia(value: string | null | undefined, width: number | undefined) {
+export function useResolvedMedia(value: string | null | undefined, width: number | undefined) {
   const logical = width !== undefined && value ? withManagedFileWidth(value, width) : value;
   const { url, failed, refresh, retrySigned, reloadToken } = useFileAccessUrl(logical);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);

@@ -1,0 +1,357 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildTimelineExportPlan,
+  estimateTimelineExportBytes,
+  planTimelineAudioChunks,
+  TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+  timelineAudioSegment,
+  timelineExportBitrate,
+  timelineExportDimensions,
+  timelineExportFrameCount,
+} from "@/features/canvas/timeline/export/plan";
+import {
+  createEmptyTimelineData,
+  parseTimelineData,
+  TIMELINE_FPS,
+  type TimelineAudioClip,
+  type TimelineAudioSource,
+  type TimelineAudioTrack,
+  type TimelineNodeData,
+  type TimelineVideoSource,
+  type TimelineVideoTrack,
+  type TimelineVisualClip,
+} from "@/features/canvas/timeline/model";
+import { moveClipToIndex } from "@/features/canvas/timeline/operations";
+
+const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
+
+function videoSource(overrides: Partial<TimelineVideoSource> = {}): TimelineVideoSource {
+  return {
+    id: "s-video",
+    src: keyOf(1),
+    label: "video",
+    kind: "video",
+    duration: 60,
+    hasAudio: false,
+    channels: 0,
+    ...overrides,
+  };
+}
+
+function audioSource(overrides: Partial<TimelineAudioSource> = {}): TimelineAudioSource {
+  return {
+    id: "s-audio",
+    src: keyOf(2),
+    label: "audio",
+    kind: "audio",
+    duration: 60,
+    hasAudio: true,
+    channels: 2,
+    ...overrides,
+  };
+}
+
+function videoTrack(
+  clips: TimelineVisualClip[],
+  overrides: Partial<TimelineVideoTrack> = {},
+): TimelineVideoTrack {
+  return {
+    id: "t-video",
+    kind: "video",
+    role: "primary",
+    volume: 1,
+    muted: false,
+    clips,
+    ...overrides,
+  };
+}
+
+function audioTrack(
+  clips: TimelineAudioClip[],
+  overrides: Partial<TimelineAudioTrack> = {},
+): TimelineAudioTrack {
+  return { id: "t-audio", kind: "audio", volume: 1, muted: false, clips, ...overrides };
+}
+
+function makeData(
+  sources: TimelineNodeData["sources"],
+  tracks: TimelineNodeData["tracks"],
+): TimelineNodeData {
+  return {
+    schemaVersion: 3,
+    label: "",
+    width: 1920,
+    height: 1080,
+    fps: TIMELINE_FPS,
+    sources,
+    tracks,
+  };
+}
+
+/** v3 可视片段：绝对起点由调用方显式给出，默认从 0 开始 */
+function visualClip(
+  overrides: Partial<TimelineVisualClip> & Pick<TimelineVisualClip, "id">,
+): TimelineVisualClip {
+  return { sourceId: "s-video", start: 0, in: 0, out: 5, volume: 1, ...overrides };
+}
+
+/** 音频片段：保留自由起点 `start` */
+function audioClip(
+  overrides: Partial<TimelineAudioClip> & Pick<TimelineAudioClip, "id">,
+): TimelineAudioClip {
+  return { sourceId: "s-audio", in: 0, out: 5, start: 0, volume: 1, ...overrides };
+}
+
+function planOf(data: TimelineNodeData) {
+  const built = buildTimelineExportPlan(data);
+  if (!built.ok) throw new Error(`plan failed: ${built.reason}`);
+  return built.plan;
+}
+
+describe("buildTimelineExportPlan 10.11 序列布局", () => {
+  it("duration 与 frameCount 使用合成时长并包含音频尾部", () => {
+    const video = videoSource();
+    const audio = audioSource();
+    const data = makeData(
+      [video, audio],
+      [
+        videoTrack([visualClip({ id: "v1", sourceId: video.id, in: 0, out: 10 })]),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 5, start: 12 })]),
+      ],
+    );
+
+    const plan = planOf(data);
+    // 可视轨总时长 10s，音频终点 12 + 5 = 17s
+    expect(plan.duration).toBe(17);
+    expect(plan.frameCount).toBe(17 * TIMELINE_FPS);
+  });
+
+  it("visualClips 使用持久化 start，audioClips 使用存储 start", () => {
+    const video = videoSource();
+    const audio = audioSource();
+    const data = makeData(
+      [video, audio],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 4, start: 0 }),
+          visualClip({ id: "v2", sourceId: video.id, in: 2, out: 9, start: 4 }),
+        ]),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 1, out: 4, start: 10 })]),
+      ],
+    );
+
+    const plan = planOf(data);
+    expect(plan.visualClips.map((entry) => [entry.clip.id, entry.layout.startTick])).toEqual([
+      ["v1", 0],
+      // v3 可视片段使用持久化绝对起点，与源内入点 in=2 无关
+      ["v2", 4 * TIMELINE_FPS],
+    ]);
+    expect(plan.visualClips[0].clip.start).toBe(0);
+
+    expect(plan.audioClips).toHaveLength(1);
+    expect(plan.audioClips[0].clip.id).toBe("a1");
+    expect(plan.audioClips[0].layout.startTick).toBe(10 * TIMELINE_FPS);
+    expect(plan.duration).toBe(13);
+  });
+
+  it("视频源音频条目按可视片段派生起点计算绝对位置", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 5, start: 0 }),
+          visualClip({ id: "v2", sourceId: video.id, in: 0, out: 8, start: 5 }),
+        ]),
+      ],
+    );
+
+    const plan = planOf(data);
+    expect(plan.audioClips).toHaveLength(2);
+    const second = plan.audioClips.find((entry) => entry.clip.id === "v2");
+    expect(second?.track.kind).toBe("video");
+    expect(second?.source).toMatchObject({ kind: "video", hasAudio: true });
+    // 第二段派生起点 5s，而不是任何存储字段
+    expect(second?.layout.startTick).toBe(5 * TIMELINE_FPS);
+    expect(second?.layout.endTick).toBe(13 * TIMELINE_FPS);
+    expect(plan.duration).toBe(13);
+  });
+
+  it("换位后视频源音频绝对位置随数组索引变化且总时长不变", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 4, start: 0 }),
+          visualClip({ id: "v2", sourceId: video.id, in: 0, out: 6, start: 4 }),
+        ]),
+      ],
+    );
+    const before = planOf(data);
+    expect(before.audioClips.map((entry) => [entry.clip.id, entry.layout.startTick])).toEqual([
+      ["v1", 0],
+      ["v2", 4 * TIMELINE_FPS],
+    ]);
+    expect(before.duration).toBe(10);
+
+    const track = data.tracks[0];
+    if (track.kind !== "video") throw new Error("expected video track");
+    const moved = moveClipToIndex(data, track.id, "v2", 0);
+    if (!moved.ok) throw new Error(`move failed: ${moved.reason}`);
+
+    const after = planOf(moved.data);
+    expect(after.audioClips.map((entry) => [entry.clip.id, entry.layout.startTick])).toEqual([
+      ["v2", 0],
+      ["v1", 6 * TIMELINE_FPS],
+    ]);
+    expect(after.duration).toBe(before.duration);
+    expect(after.frameCount).toBe(before.frameCount);
+  });
+
+  it("schemaVersion 1 文档按 version 拒绝，导出计划同步返回 invalid", () => {
+    const video = videoSource();
+    const data = makeData(
+      [video],
+      [videoTrack([visualClip({ id: "v1", sourceId: video.id, in: 0, out: 4 })])],
+    );
+    const v1 = { ...data, schemaVersion: 1 };
+
+    expect(parseTimelineData(v1)).toEqual({ ok: false, reason: "version" });
+    expect(buildTimelineExportPlan(v1 as unknown as TimelineNodeData)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+  });
+});
+
+describe("导出计划失败原因与体积/分块 helper", () => {
+  it("空时间线返回 empty，纯音频时间线返回 no-visual", () => {
+    expect(buildTimelineExportPlan(createEmptyTimelineData())).toEqual({
+      ok: false,
+      reason: "empty",
+    });
+
+    const audio = audioSource();
+    const noVisual = makeData(
+      [audio],
+      [
+        videoTrack([]),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 2, start: 0 })]),
+      ],
+    );
+    expect(buildTimelineExportPlan(noVisual)).toEqual({ ok: false, reason: "no-visual" });
+  });
+
+  it("码率、尺寸、帧数与体积估算按导出档位计算", () => {
+    expect(timelineExportBitrate("1080p")).toBe(3_500_000);
+    expect(timelineExportBitrate("720p")).toBe(2_500_000);
+
+    expect(timelineExportDimensions(1920, 1080, "1080p")).toEqual({ width: 1920, height: 1080 });
+    expect(timelineExportDimensions(1920, 1080, "720p")).toEqual({ width: 1280, height: 720 });
+    expect(timelineExportDimensions(1080, 1920, "720p")).toEqual({ width: 720, height: 1280 });
+    expect(timelineExportDimensions(1920, 804, "720p")).toEqual({ width: 1280, height: 536 });
+    expect(timelineExportDimensions(1440, 1080, "720p")).toEqual({ width: 960, height: 720 });
+    expect(timelineExportDimensions(1620, 1080, "720p")).toEqual({ width: 1080, height: 720 });
+
+    expect(timelineExportFrameCount(0)).toBe(1);
+    expect(timelineExportFrameCount(10)).toBe(300);
+    expect(timelineExportFrameCount(1 / TIMELINE_FPS)).toBe(1);
+    expect(timelineExportFrameCount(10.001)).toBe(301);
+
+    // 10 秒：1080p 视频 3.5 Mbps、720p 2.5 Mbps，另加音频与 2 MB 容器/编码余量
+    expect(estimateTimelineExportBytes(10, "1080p")).toBe(6_632_152);
+    expect(estimateTimelineExportBytes(10, "720p")).toBe(5_382_152);
+  });
+
+  it("导出计划的宽高与码率取所选分辨率档位", () => {
+    const video = videoSource();
+    const data = makeData(
+      [video],
+      [videoTrack([visualClip({ id: "v1", sourceId: video.id, in: 0, out: 4 })])],
+    );
+
+    const plan1080 = buildTimelineExportPlan(data, "1080p");
+    expect(plan1080.ok).toBe(true);
+    if (plan1080.ok) {
+      expect(plan1080.plan.width).toBe(1920);
+      expect(plan1080.plan.height).toBe(1080);
+      expect(plan1080.plan.resolution).toBe("1080p");
+      expect(plan1080.plan.videoBitrate).toBe(3_500_000);
+    }
+
+    const plan720 = buildTimelineExportPlan(data, "720p");
+    expect(plan720.ok).toBe(true);
+    if (plan720.ok) {
+      expect(plan720.plan.width).toBe(1280);
+      expect(plan720.plan.height).toBe(720);
+      expect(plan720.plan.resolution).toBe("720p");
+      expect(plan720.plan.videoBitrate).toBe(2_500_000);
+    }
+  });
+
+  it("视频源无音轨时不进入音频计划", () => {
+    const video = videoSource({ hasAudio: false, channels: 0 });
+    const plan = planOf(
+      makeData([video], [videoTrack([visualClip({ id: "v1", sourceId: video.id, in: 0, out: 5 })])]),
+    );
+
+    expect(plan.visualClips).toHaveLength(1);
+    expect(plan.audioClips).toHaveLength(0);
+  });
+
+  it("AAC 分块按 48 kHz 采样精确切分且不补零", () => {
+    expect(planTimelineAudioChunks(12)).toEqual([
+      { start: 0, end: 5, samples: 5 * TIMELINE_EXPORT_AUDIO_SAMPLE_RATE },
+      { start: 5, end: 10, samples: 5 * TIMELINE_EXPORT_AUDIO_SAMPLE_RATE },
+      { start: 10, end: 12, samples: 2 * TIMELINE_EXPORT_AUDIO_SAMPLE_RATE },
+    ]);
+    const chunks = planTimelineAudioChunks(12);
+    expect(chunks.reduce((sum, chunk) => sum + chunk.samples, 0)).toBe(
+      12 * TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+    );
+    expect(planTimelineAudioChunks(5)).toEqual([
+      { start: 0, end: 5, samples: 5 * TIMELINE_EXPORT_AUDIO_SAMPLE_RATE },
+    ]);
+  });
+
+  it("解码块跨出片段起点时裁掉入点之前的音频", () => {
+    // 解码块从 4.875s 开始、长 0.25s，片段起点 5s：入点前 0.125s 不得播放
+    expect(timelineAudioSegment(4.875, 0.25, 5, 10, 0)).toEqual({
+      when: 5,
+      offset: 0.125,
+      duration: 0.125,
+    });
+  });
+
+  it("解码块跨出片段终点时裁掉出点之后的音频", () => {
+    // 解码块从 9.875s 开始、长 0.25s，片段终点 10s：出点后 0.125s 不得播放
+    expect(timelineAudioSegment(9.875, 0.25, 5, 10, 5)).toEqual({
+      when: 4.875,
+      offset: 0,
+      duration: 0.125,
+    });
+  });
+
+  it("解码块跨出分块起点时夹到分块边界", () => {
+    expect(timelineAudioSegment(4.875, 0.25, 5, 10, 5)).toEqual({
+      when: 0,
+      offset: 0.125,
+      duration: 0.125,
+    });
+  });
+
+  it("解码块被片段与分块窗口同时裁剪", () => {
+    expect(timelineAudioSegment(4.875, 5.25, 5, 10, 0)).toEqual({
+      when: 5,
+      offset: 0.125,
+      duration: 5,
+    });
+  });
+
+  it("解码块完全落在窗口外时跳过", () => {
+    expect(timelineAudioSegment(4.5, 0.25, 5, 10, 0)).toBeNull();
+    expect(timelineAudioSegment(10, 0.25, 5, 10, 5)).toBeNull();
+  });
+});

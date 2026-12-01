@@ -3,6 +3,10 @@
 import { useCallback } from "react";
 
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
+import {
+  copySelectionSnapshot,
+  createSelectionSnapshot,
+} from "@/features/canvas/shared/canvas-edit-actions";
 import type { CanvasClipboardWriteResult } from "@/features/canvas/shared/canvas-system-clipboard";
 import i18n from "@/lib/i18n/config";
 
@@ -32,4 +36,25 @@ export function useCanvasClipboardFeedback(): (result: CanvasClipboardWriteResul
     },
     [message],
   );
+}
+
+/**
+ * 复制选中内容的统一入口：生成规范快照 → 写入内部与系统剪贴板。
+ *
+ * 快照为 null（选择不可复制）时明确提示复制失败：不静默、不降级为浏览器
+ * 原生复制（web/AGENTS.md 七.1）。右键菜单、选区工具条与 Ctrl+C 共用同一
+ * 口径，避免三处守卫各自漂移。
+ */
+export function useCopySelectionSnapshot(): () => void {
+  const { message } = useAppFeedback();
+  const notifyClipboardWrite = useCanvasClipboardFeedback();
+
+  return useCallback(() => {
+    const snapshot = createSelectionSnapshot();
+    if (!snapshot) {
+      message.error(i18n.t("common.copyFailed"));
+      return;
+    }
+    copySelectionSnapshot(snapshot, notifyClipboardWrite);
+  }, [message, notifyClipboardWrite]);
 }

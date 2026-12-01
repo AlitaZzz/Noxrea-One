@@ -316,6 +316,7 @@ describe("节点组件本地 state 同步", () => {
 describe("删除节点时同步清空节点级 UI 态", () => {
   // 残留 id 本身无害（uid 会话内永不复用），但撤销会以同一 id 复活节点：
   // 不清空的话，Ctrl+Z 回来的节点会带着展开/标注/裁剪/编辑/选帧模式。
+  // 时间线是唯一例外：宿主需要观察到节点消失，才能按规则 7.7 提示并关闭。
   function makeImageNode(id: string): AnyNode {
     return {
       id, type: "image-node",
@@ -331,6 +332,7 @@ describe("删除节点时同步清空节点级 UI 态", () => {
       croppingNodeId: null,
       editingTextNodeId: null,
       frameCaptureNodeId: null,
+      timelineNodeId: null,
     });
   });
 
@@ -359,6 +361,23 @@ describe("删除节点时同步清空节点级 UI 态", () => {
     expect(s.croppingNodeId).toBeNull();
     expect(s.editingTextNodeId).toBeNull();
     expect(s.frameCaptureNodeId).toBeNull();
+  });
+
+  it("删除时间线节点时保留 timelineNodeId，供宿主观察到删除后再提示关闭", () => {
+    useCanvasStore.setState({
+      nodes: [makeImageNode("tl")],
+      timelineNodeId: "tl",
+      croppingNodeId: "tl",
+    });
+
+    useCanvasStore.getState().removeNodes(["tl"], { skipHistory: true });
+
+    const s = useCanvasStore.getState();
+    expect(s.nodes).toHaveLength(0);
+    // 同一批原子更新里清空会让 TimelineEditorHost 直接卸载，7.7 提示路径永远不会执行
+    expect(s.timelineNodeId).toBe("tl");
+    // 其余编辑态仍随节点删除同步清空
+    expect(s.croppingNodeId).toBeNull();
   });
 
   it("删除无关节点不影响其他节点挂载的 UI 态", () => {
@@ -503,6 +522,33 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
     expect(useCanvasStore.getState().nodes).toHaveLength(0);
   });
 
+  it("restoreFromProject 真正切换项目时清空全部编辑态宿主", () => {
+    useCanvasStore.getState().restoreFromProject("owner-a", { nodes: [] });
+    useCanvasStore.setState({
+      timelineNodeId: "tl",
+      croppingNodeId: "n1",
+      multiExpandedNodeId: "n2",
+    });
+
+    useCanvasStore.getState().restoreFromProject("owner-b", { nodes: [] });
+
+    const s = useCanvasStore.getState();
+    for (const key of NODE_UI_STATE_KEYS) expect(s[key]).toBeNull();
+    // 时间线宿主不得带着旧文档的节点 id 误报「节点已删除」
+    expect(s.timelineNodeId).toBeNull();
+  });
+
+  it("restoreFromProject 同项目恢复保留编辑态，不冲掉加载在途的过期态", () => {
+    useCanvasStore.getState().restoreFromProject("owner-a", { nodes: [] });
+    useCanvasStore.setState({ timelineNodeId: "tl", croppingNodeId: "n1" });
+
+    useCanvasStore.getState().restoreFromProject("owner-a", { nodes: [] });
+
+    const s = useCanvasStore.getState();
+    expect(s.timelineNodeId).toBe("tl");
+    expect(s.croppingNodeId).toBe("n1");
+  });
+
   it("运行时写入口拒绝重复节点 ID，避免把非法状态交给 React Flow", () => {
     const node = { id: "n1", position: { x: 0, y: 0 }, data: { label: "node" } } as AnyNode;
     useCanvasStore.getState().setNodes([node]);
@@ -598,12 +644,12 @@ describe("节点级编辑态全局互斥（store 收口）", () => {
   });
 });
 
-describe("isNodeInUiState（10 态清单单源）", () => {
+describe("isNodeInUiState（11 态清单单源）", () => {
   const emptyUi = {
     multiExpandedNodeId: null, annotatingNodeId: null, croppingNodeId: null,
     editingTextNodeId: null, frameCaptureNodeId: null, clipCaptureNodeId: null,
     lightingNodeId: null, audioClipNodeId: null, angleEditorNodeId: null,
-    panoramaNodeId: null,
+    panoramaNodeId: null, timelineNodeId: null,
   };
 
   it("节点担任任一编辑态宿主时返回 true", () => {
@@ -623,12 +669,12 @@ describe("isNodeInUiState（10 态清单单源）", () => {
     expect(isNodeInUiState(emptyUi, "n1")).toBe(false);
   });
 
-  it("清单契约：键集合恰为 10 态字面量（删键/改名即红，防静默漂移）", () => {
+  it("清单契约：键集合恰为 11 态字面量（删键/改名即红，防静默漂移）", () => {
     expect([...NODE_UI_STATE_KEYS]).toEqual([
       "multiExpandedNodeId", "annotatingNodeId", "croppingNodeId",
       "editingTextNodeId", "frameCaptureNodeId", "clipCaptureNodeId",
       "lightingNodeId", "audioClipNodeId", "angleEditorNodeId",
-      "panoramaNodeId",
+      "panoramaNodeId", "timelineNodeId",
     ]);
   });
 });

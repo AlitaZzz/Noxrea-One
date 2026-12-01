@@ -6,9 +6,10 @@
  * （节点本体悬停反馈）三处共用本模块，保证「拖拽中看到的反馈」与「松手后的实际
  * 结果」一致——包括多选扇出、类型校验、自连与已连去重。
  *
- * 可迠除类型外还受节点能力约束：上传来源（source === "upload"）的图片/视频是
- * 纯素材，不渲染输入轨、不能作为连线目标（acceptsInput）。这条能力规则是节点
- * 组件渲染输入轨的同一判定（ImageNode / VideoNode 左轨），轨道渲染与连线判定
+ * 可连除类型外还受节点能力约束：上传来源（source === "upload"）的图片/视频是
+ * 纯素材，不渲染输入轨、不能作为连线目标（acceptsInput）；时间线节点不参与连线，
+ * 输入与输出两侧都不具备连接能力。这条能力规则是节点组件渲染连接轨的同一判定
+ * （ImageNode / VideoNode 左轨、TimelineNode 不渲染轨道），轨道渲染与连线判定
  * 共用单一实现，不会出现「反馈亮绿灯却建不出边」或反向的漏网。
  *
  * 多选扇出语义：发起端节点处于多选集合（≥2 非组节点）中且对端不在集合内时，
@@ -37,8 +38,14 @@ export interface ConnectionRuleState {
  * 输入轨渲染共用本函数。
  */
 export function acceptsInput(type: string | undefined, source: string | undefined): boolean {
+  if (type === NODE_TYPE.TIMELINE) return false;
   if (type !== NODE_TYPE.IMAGE && type !== NODE_TYPE.VIDEO) return true;
   return source !== "upload";
+}
+
+/** 节点能否作为连线起点：时间线节点不参与连线（无输出轨） */
+function acceptsOutput(type: string | undefined): boolean {
+  return type !== NODE_TYPE.TIMELINE;
 }
 
 /** acceptsInput 的节点形态便捷封装（连线判定路径用） */
@@ -46,19 +53,27 @@ export function nodeAcceptsInput(node: AnyNode): boolean {
   return acceptsInput(node.type, (node.data as { source?: string } | undefined)?.source);
 }
 
+/** acceptsOutput 的节点形态便捷封装（连线判定路径用） */
+function nodeAcceptsOutput(node: AnyNode): boolean {
+  return acceptsOutput(node.type);
+}
+
 /**
- * 边不变量清洗：剔除「target 节点存在但不接受输入」的边。target 没有输入轨时
- * xyflow 渲染该边会因找不到 Handle 抛 error #008，故「边的 target 必须可接受
- * 输入」是 store 数据的前置条件。指向不存在节点的悬空边由 removeNodes /
- * 落库清理负责，不在此扩大口径。restoreFromProject 用它清洗连线能力规则
- * （acceptsInput）确立之前落库的历史数据。
+ * 边不变量清洗：剔除 source 或 target 节点存在但对应侧不具备连接能力的边。
+ * target 没有输入轨、source 没有输出轨时 xyflow 渲染该边会因找不到 Handle
+ * 抛 error #008，故「边的两端都必须具备对应侧能力」是 store 数据的前置条件。
+ * 指向不存在节点的悬空边由 removeNodes / 落库清理负责，不在此扩大口径。
+ * restoreFromProject 用它清洗连线能力规则（acceptsInput / acceptsOutput）
+ * 确立之前落库的历史数据。
  */
-export function pruneEdgesToCapability<T extends { target: string }>(
+export function pruneEdgesToCapability<T extends { source: string; target: string }>(
   nodes: AnyNode[],
   edges: readonly T[]
 ): T[] {
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   return edges.filter((e) => {
+    const source = nodeById.get(e.source);
+    if (source && !nodeAcceptsOutput(source)) return false;
     const target = nodeById.get(e.target);
     return !target || nodeAcceptsInput(target);
   });
@@ -92,6 +107,7 @@ export function buildFanInPairs(
   participants: AnyNode[]
 ): { source: string; target: string }[] {
   if (participants.length === 0) return [];
+  if (!nodeAcceptsOutput(source)) return [];
   if (participants.some((p) => p.id === source.id)) return [];
   if (!participants.every((p) => nodeAcceptsInput(p) && canConnect(source.type, p.type))) return [];
   return participants.map((p) => ({ source: source.id, target: p.id }));
@@ -112,6 +128,7 @@ export function buildConnectionPairs(
   const src = nodeById.get(srcId);
   const tgt = nodeById.get(tgtId);
   if (!src || !tgt) return [];
+  if (!nodeAcceptsOutput(src)) return [];
 
   // 多选扇出：拖线起点/终点在多选集合（≥2 非组节点）中时，
   // 扩展为「所有选中节点 ↔ 对端节点」的批量连线，任一类型不可连则整体拒绝

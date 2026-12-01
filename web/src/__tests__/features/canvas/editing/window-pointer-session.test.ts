@@ -70,4 +70,18 @@ describe("startWindowPointerSession", () => {
     expect(handlers.onCancel).not.toHaveBeenCalled();
     expect(handlers.onBlur).not.toHaveBeenCalled();
   });
+
+  it("提供 onEscape 时 Esc 取消会话并阻止默认行为，清理后不再响应", () => {
+    const handlers = { ...createHandlers(), onEscape: vi.fn() };
+    const detach = startWindowPointerSession(handlers);
+
+    const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    window.dispatchEvent(escape);
+    expect(handlers.onEscape).toHaveBeenCalledTimes(1);
+    expect(escape.defaultPrevented).toBe(true);
+
+    detach();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(handlers.onEscape).toHaveBeenCalledTimes(1);
+  });
 });

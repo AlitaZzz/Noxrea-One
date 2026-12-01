@@ -42,6 +42,7 @@ describe("CanvasContextMenu", () => {
         onAddVideo={vi.fn()}
         onAddAudio={vi.fn()}
         onAddDirector={vi.fn()}
+        onAddTimeline={vi.fn()}
         onTidy={vi.fn()}
         tidyDisabled={false}
         onResetView={vi.fn()}
@@ -51,6 +52,29 @@ describe("CanvasContextMenu", () => {
     act(() => useContextMenuStore.getState().show(120, 240, kind, "node-1"));
 
     await waitFor(() => expect(screen.getByRole("menu")).toBeTruthy());
+  });
+
+  it("uses the filmstrip icon for the add-timeline entry", async () => {
+    render(
+      <CanvasContextMenu
+        onAddText={vi.fn()}
+        onAddImage={vi.fn()}
+        onAddVideo={vi.fn()}
+        onAddAudio={vi.fn()}
+        onAddDirector={vi.fn()}
+        onAddTimeline={vi.fn()}
+        onTidy={vi.fn()}
+        tidyDisabled={false}
+        onResetView={vi.fn()}
+      />,
+    );
+
+    act(() => useContextMenuStore.getState().show(120, 240, "create"));
+
+    const item = await screen.findByRole("menuitem", {
+      name: new RegExp(i18n.t("node.timeline")),
+    });
+    expect(item.querySelector('svg[data-icon="timeline-film"]')).not.toBeNull();
   });
 
   it("pastes the newest system clipboard content instead of the stale internal snapshot", async () => {
@@ -88,6 +112,7 @@ describe("CanvasContextMenu", () => {
         onAddVideo={vi.fn()}
         onAddAudio={vi.fn()}
         onAddDirector={vi.fn()}
+        onAddTimeline={vi.fn()}
         onTidy={vi.fn()}
         tidyDisabled={false}
         onResetView={vi.fn()}

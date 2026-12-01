@@ -42,7 +42,8 @@ vi.mock("@/components/ui/use-app-feedback", () => ({
 // 展示层测试不触达真实画布动作；容器层只在 CanvasOverlays 中挂载。
 vi.mock("@/features/canvas/shared/canvas-edit-actions", () => ({
   arrangeSelection: vi.fn(),
-  copySelection: vi.fn(),
+  copySelectionSnapshot: vi.fn(),
+  createSelectionSnapshot: vi.fn(() => null),
   deleteSelection: vi.fn(),
   duplicateSelection: vi.fn(),
 }));

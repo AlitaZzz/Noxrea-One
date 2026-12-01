@@ -1,0 +1,586 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  autoTimelineHeight,
+  chooseRulerStep,
+  clampSeconds,
+  clampTimelineAssetWidth,
+  clampTimelineHeight,
+  clipWidthPx,
+  collectSnapTargets,
+  fitPixelsPerSecond,
+  formatTimelineTime,
+  hitTestTimelineClipRects,
+  hitTestTimelineTrackRow,
+  rulerTickSeconds,
+  scrollLeftForZoom,
+  scrollLeftToFollow,
+  scrollLeftToReveal,
+  secondsFromClientX,
+  snapPlacementSeconds,
+  stepPixelsPerSecond,
+  TIMELINE_ASSET_DEFAULT_WIDTH,
+  TIMELINE_ASSET_MAX_WIDTH,
+  TIMELINE_ASSET_MIN_WIDTH,
+  TIMELINE_DEFAULT_PX_PER_SECOND,
+  TIMELINE_FIT_MIN_PX_PER_SECOND,
+  TIMELINE_GUTTER_PX,
+  TIMELINE_MAX_PX_PER_SECOND,
+  TIMELINE_MIN_PX_PER_SECOND,
+  TIMELINE_MIN_VISIBLE_SPAN_SECONDS,
+  TIMELINE_RESIZE_STEP,
+  TIMELINE_TRACK_HEADER_WIDTH,
+  TIMELINE_TRIM_HANDLE_HIT_WIDTH,
+  timelineContentWidth,
+  timelineHeightBounds,
+  timelineSpanSeconds,
+  trimHandleLefts,
+  unclampedSecondsFromClientX,
+} from "@/features/canvas/timeline/editor/geometry";
+import {
+  createEmptyTimelineData,
+  quantizeFrame,
+  TIMELINE_FPS,
+  type TimelineAudioSource,
+  type TimelineAudioTrack,
+  type TimelineImageSource,
+  type TimelineNodeData,
+  type TimelineVideoSource,
+  type TimelineVideoTrack,
+} from "@/features/canvas/timeline/model";
+
+const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
+
+function imageSource(): TimelineImageSource {
+  return {
+    id: "s-image",
+    src: keyOf(1),
+    label: "still",
+    kind: "image",
+    width: 1920,
+    height: 1080,
+  };
+}
+
+function videoSource(duration = 10): TimelineVideoSource {
+  return {
+    id: "s-video",
+    src: keyOf(2),
+    label: "motion",
+    kind: "video",
+    duration,
+    hasAudio: false,
+    channels: 0,
+  };
+}
+
+function audioSource(): TimelineAudioSource {
+  return {
+    id: "s-audio",
+    src: keyOf(3),
+    label: "music",
+    kind: "audio",
+    duration: 10,
+    hasAudio: true,
+    channels: 2,
+  };
+}
+
+function dataWithClips(): TimelineNodeData {
+  const data = createEmptyTimelineData("几何");
+  data.sources = [imageSource(), videoSource(), audioSource()];
+  const videoTrack: TimelineVideoTrack = {
+    id: "t-video",
+    kind: "video",
+    role: "primary",
+    volume: 1,
+    muted: false,
+    clips: [
+      { id: "c1", sourceId: "s-image", start: 0, in: 0, out: 2, volume: 1 },
+      { id: "c2", sourceId: "s-video", start: 2, in: 1, out: 4, volume: 0.8 },
+    ],
+  };
+  const audioTrack: TimelineAudioTrack = {
+    id: "t-audio",
+    kind: "audio",
+    volume: 1,
+    muted: false,
+    clips: [
+      { id: "a1", sourceId: "s-audio", in: 0, out: 3, start: 7, volume: 1 },
+      { id: "a2", sourceId: "s-audio", in: 1, out: 3, start: 12, volume: 1 },
+    ],
+  };
+  data.tracks = [videoTrack, audioTrack];
+  return data;
+}
+
+describe("派生时间跨度与钳制", () => {
+  it("空时间线采用最小可视跨度，长内容由片段实际终点派生", () => {
+    expect(timelineSpanSeconds(createEmptyTimelineData())).toBe(TIMELINE_MIN_VISIBLE_SPAN_SECONDS);
+    expect(timelineSpanSeconds(dataWithClips())).toBe(14);
+    const data = dataWithClips();
+    data.sources = [videoSource(400)];
+    data.tracks = [{
+      id: "t-video",
+      kind: "video",
+      role: "primary",
+      volume: 1,
+      muted: false,
+      clips: [{ id: "c-long", sourceId: "s-video", start: 0, in: 0, out: 400, volume: 1 }],
+    }];
+    // 超过旧 180 秒上限不再被截断
+    expect(timelineSpanSeconds(data)).toBe(400);
+  });
+
+  it("钳制在 [0, 派生跨度]，无 180 秒常量", () => {
+    expect(clampSeconds(-3, 14)).toBe(0);
+    expect(clampSeconds(20, 14)).toBe(14);
+    expect(clampSeconds(12.5, 14)).toBe(12.5);
+    expect(clampSeconds(400, 400)).toBe(400);
+    expect(clampSeconds(10, Number.NaN)).toBe(0);
+  });
+});
+
+describe("gutter 与指针横坐标换算", () => {
+  it("内容宽 = 左右 gutter + 跨度×缩放", () => {
+    expect(TIMELINE_GUTTER_PX).toBe(12);
+    expect(timelineContentWidth(14, 30)).toBe(444);
+    expect(timelineContentWidth(0, 30)).toBe(24);
+  });
+
+  it("时间 0 映射到左 gutter，落点量化到 1/fps", () => {
+    expect(secondsFromClientX(112, 100, 30, 60)).toBe(0);
+    expect(secondsFromClientX(262, 100, 30, 60)).toBe(5);
+    expect(secondsFromClientX(262, 100, 60, 60)).toBe(2.5);
+    // 0.5 帧向上取整到 1 帧
+    expect(secondsFromClientX(113, 100, 60, 60)).toBeCloseTo(1 / TIMELINE_FPS, 10);
+  });
+
+  it("gutter 内与跨度之后的落点钳制，不产生负时间或越界时间", () => {
+    expect(secondsFromClientX(0, 100, 30, 60)).toBe(0);
+    expect(secondsFromClientX(100 + 12 + 60 * 30 + 300, 100, 30, 60)).toBe(60);
+  });
+
+  it("绝对起点目标使用不钳制已提交跨度的换算，只应用 0 下界与帧量化", () => {
+    expect(unclampedSecondsFromClientX(0, 100, 30)).toBe(0);
+    expect(unclampedSecondsFromClientX(100 + 12 + 60 * 30 + 300, 100, 30)).toBe(70);
+    expect(unclampedSecondsFromClientX(113, 100, 60)).toBeCloseTo(1 / TIMELINE_FPS, 10);
+    expect(unclampedSecondsFromClientX(250, null, 30)).toBeNull();
+    expect(unclampedSecondsFromClientX(250, 100, 0)).toBeNull();
+  });
+
+  it("缺少有效左边界、缩放或指针坐标时返回 null", () => {
+    expect(secondsFromClientX(250, null, 30, 60)).toBeNull();
+    expect(secondsFromClientX(250, 100, 0, 60)).toBeNull();
+    expect(secondsFromClientX(250, 100, -1, 60)).toBeNull();
+    expect(secondsFromClientX(Number.NaN, 100, 30, 60)).toBeNull();
+    expect(secondsFromClientX(Number.POSITIVE_INFINITY, 100, 30, 60)).toBeNull();
+  });
+});
+
+describe("量化与吸附", () => {
+  it("始终量化到 1/fps 网格并应用 0 下界，不钳制已提交跨度", () => {
+    expect(snapPlacementSeconds(1.016, 0, [], 100, false)).toEqual({
+      seconds: quantizeFrame(1.016),
+      guideSeconds: null,
+    });
+    expect(snapPlacementSeconds(1.016, 0, [], 100, false).seconds).toBe(1);
+    expect(snapPlacementSeconds(90, 0, [], 100, false).seconds).toBe(90);
+    expect(snapPlacementSeconds(-3, 0, [], 100, false).seconds).toBe(0);
+  });
+
+  it("阈值内吸附起点或终点，并返回参考线目标", () => {
+    expect(snapPlacementSeconds(1.02, 2, [1], 100, true)).toEqual({
+      seconds: 1,
+      guideSeconds: 1,
+    });
+    // 终点 9.9s 距目标 10s 为 3px（30px/s），起点平移到 8s
+    expect(snapPlacementSeconds(7.9, 2, [10], 30, true)).toEqual({
+      seconds: 8,
+      guideSeconds: 10,
+    });
+    // 起点为负的终点目标忽略
+    expect(snapPlacementSeconds(0, 1, [0.95], 100, true)).toEqual({
+      seconds: 0,
+      guideSeconds: null,
+    });
+  });
+
+  it("超出阈值保持量化结果且无参考线", () => {
+    expect(snapPlacementSeconds(1.2, 2, [1], 100, true)).toEqual({
+      seconds: quantizeFrame(1.2),
+      guideSeconds: null,
+    });
+  });
+
+  it("关闭吸附时忽略目标与参考线", () => {
+    expect(snapPlacementSeconds(1.02, 2, [1], 100, false)).toEqual({
+      seconds: quantizeFrame(1.02),
+      guideSeconds: null,
+    });
+  });
+
+  it("标尺刻度只生成不超过有效跨度的位置", () => {
+    expect(rulerTickSeconds(23.8, 5)).toEqual([0, 5, 10, 15, 20]);
+    expect(rulerTickSeconds(10, 5)).toEqual([0, 5, 10]);
+    expect(rulerTickSeconds(0, 5)).toEqual([0]);
+  });
+
+  it("吸附目标包含 0、派生跨度、播放头与全部片段边缘", () => {
+    const data = dataWithClips();
+    const targets = collectSnapTargets(data, 15.25);
+    expect(targets).toContain(0);
+    expect(targets).toContain(14);
+    expect(targets).not.toContain(180);
+    // 播放头目标按派生跨度钳制，落在跨度上；0 与跨度都在目标集中
+    expect(targets).toContain(14);
+    expect(targets).toContain(2);
+    expect(targets).toContain(5);
+    expect(targets).toContain(7);
+    expect(targets).toContain(10);
+    expect(targets).toContain(12);
+    expect(targets).toContain(14);
+  });
+
+  it("吸附目标排除正在拖动的片段，其余片段边缘保留", () => {
+    const data = dataWithClips();
+    const withoutVisual = collectSnapTargets(data, 15.25, "c2");
+    expect(withoutVisual).not.toContain(5);
+    expect(withoutVisual).toContain(2);
+    const withoutAudio = collectSnapTargets(data, 15.25, "a1");
+    expect(withoutAudio).not.toContain(7);
+    expect(withoutAudio).not.toContain(10);
+    expect(withoutAudio).toContain(12);
+    expect(withoutAudio).toContain(14);
+  });
+
+  it("吸附目标只消费模型布局（兼容读取历史脏 start 字段产生的布局）", () => {
+    const data = dataWithClips();
+    const [videoTrackData, audioTrackData] = data.tracks;
+    if (videoTrackData.kind !== "video") throw new Error("fixture track kind");
+    const withStrayStart = {
+      ...data,
+      tracks: [
+        {
+          ...videoTrackData,
+          clips: videoTrackData.clips.map((clip, index) => ({
+            ...clip,
+            start: index === 0 ? 100 : 0,
+          })),
+        },
+        audioTrackData,
+      ],
+    } as unknown as TimelineNodeData;
+    const targets = collectSnapTargets(withStrayStart, 0);
+    // 残留的 start=100 是 v2 脏数据：模型按该字段排序布局，产生 100/102 边缘。
+    // 新文档不再写入该字段；这里的断言确认 collectSnapTargets 只消费模型布局结果。
+    expect(targets).toContain(100);
+    expect(targets).toContain(102);
+    expect(targets).toContain(3);
+    expect(targets).toContain(7);
+  });
+});
+
+describe("标尺", () => {
+  it("按缩放选择使标签间距不小于 60px 的档位", () => {
+    expect(chooseRulerStep(20)).toEqual({ seconds: 5, frameBased: false });
+    expect(chooseRulerStep(60)).toEqual({ seconds: 1, frameBased: false });
+    expect(chooseRulerStep(200)).toEqual({ seconds: 10 / TIMELINE_FPS, frameBased: true });
+    expect(chooseRulerStep(5)).toEqual({ seconds: 15, frameBased: false });
+  });
+
+  it("帧级时间码与整秒时间码", () => {
+    expect(formatTimelineTime(0)).toBe("00:00:00");
+    expect(formatTimelineTime(61.5)).toBe("01:01:15");
+    expect(formatTimelineTime(61.5, false)).toBe("01:01");
+    expect(formatTimelineTime(-1)).toBe("00:00:00");
+  });
+});
+
+describe("缩放适配", () => {
+  it("默认 24 px/s，手动 20–200，适配独立 4–200", () => {
+    expect(TIMELINE_DEFAULT_PX_PER_SECOND).toBe(24);
+    expect(TIMELINE_MIN_PX_PER_SECOND).toBe(20);
+    expect(TIMELINE_MAX_PX_PER_SECOND).toBe(200);
+    expect(TIMELINE_FIT_MIN_PX_PER_SECOND).toBe(4);
+  });
+
+  it("按可用宽度与 10 秒跨度计算适配比例", () => {
+    expect(fitPixelsPerSecond(1493, 8)).toBeCloseTo(146.9, 6);
+    expect(fitPixelsPerSecond(960, 8)).toBeCloseTo(93.6, 6);
+    expect(fitPixelsPerSecond(2496, 8)).toBe(200);
+    expect(fitPixelsPerSecond(1493, 10)).toBeCloseTo(146.9, 6);
+    expect(fitPixelsPerSecond(1493, 20)).toBeCloseTo(73.45, 6);
+    expect(fitPixelsPerSecond(1493, 60)).toBeCloseTo(24.4833, 4);
+    expect(fitPixelsPerSecond(960, 400)).toBe(4);
+    expect(fitPixelsPerSecond(40, 10)).toBe(4);
+    expect(fitPixelsPerSecond(10000, 10)).toBe(200);
+  });
+
+  it("W 或时长非正时不适配", () => {
+    expect(fitPixelsPerSecond(0, 10)).toBeNull();
+    expect(fitPixelsPerSecond(1493, 0)).toBeNull();
+    expect(fitPixelsPerSecond(Number.NaN, 10)).toBeNull();
+    expect(fitPixelsPerSecond(1493, Number.POSITIVE_INFINITY)).toBeNull();
+  });
+
+  it("手动缩放步进单调经过适配值", () => {
+    expect(stepPixelsPerSecond(24, 0.8)).toBe(20);
+    expect(stepPixelsPerSecond(24, 1.25)).toBe(30);
+    expect(stepPixelsPerSecond(20, 0.8)).toBe(20);
+    expect(stepPixelsPerSecond(200, 1.25)).toBe(200);
+    expect(stepPixelsPerSecond(8.16, 0.8)).toBe(8.16);
+    expect(stepPixelsPerSecond(8.16, 1.25)).toBeCloseTo(10.2, 6);
+    expect(stepPixelsPerSecond(19.92, 1.25)).toBeCloseTo(24.9, 6);
+    expect(stepPixelsPerSecond(199, 1.25)).toBe(200);
+  });
+});
+
+describe("视野锚点与跟随（含 gutter）", () => {
+  const viewport = { spanSeconds: 180 };
+
+  it("缩放锚定可见播放头，保持其屏幕位置", () => {
+    expect(scrollLeftForZoom({
+      ...viewport,
+      playheadSeconds: 20,
+      pxPerSecond: 24,
+      nextPxPerSecond: 30,
+      scrollLeft: 240,
+      laneWidth: 960,
+    })).toBe(360);
+  });
+
+  it("播放头不可见时锚定视口中心对应时间", () => {
+    expect(scrollLeftForZoom({
+      ...viewport,
+      playheadSeconds: 10,
+      pxPerSecond: 24,
+      nextPxPerSecond: 30,
+      scrollLeft: 2400,
+      laneWidth: 960,
+    })).toBe(3117);
+  });
+
+  it("缩放锚点受 0 与含 gutter 的 maxScroll 钳制", () => {
+    expect(scrollLeftForZoom({
+      ...viewport,
+      playheadSeconds: 180,
+      pxPerSecond: 4,
+      nextPxPerSecond: 200,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBe(35064);
+    expect(scrollLeftForZoom({
+      ...viewport,
+      playheadSeconds: 0,
+      pxPerSecond: 24,
+      nextPxPerSecond: 5,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBe(0);
+    expect(scrollLeftForZoom({
+      ...viewport,
+      playheadSeconds: 10,
+      pxPerSecond: 24,
+      nextPxPerSecond: 30,
+      scrollLeft: 100,
+      laneWidth: 0,
+    })).toBe(100);
+  });
+
+  it("短时间线的滚动上限由最小跨度而不是 180 秒决定", () => {
+    expect(scrollLeftToFollow({
+      spanSeconds: 10,
+      playheadSeconds: 10,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBeNull();
+  });
+
+  it("暂停定位只在 24px 安全带外滚动", () => {
+    expect(scrollLeftToReveal({
+      ...viewport,
+      playheadSeconds: 10,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBeNull();
+    expect(scrollLeftToReveal({
+      ...viewport,
+      playheadSeconds: 8,
+      pxPerSecond: 24,
+      scrollLeft: 240,
+      laneWidth: 960,
+    })).toBe(180);
+    expect(scrollLeftToReveal({
+      ...viewport,
+      playheadSeconds: 40,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBe(36);
+    expect(scrollLeftToReveal({
+      ...viewport,
+      playheadSeconds: 180,
+      pxPerSecond: 24,
+      scrollLeft: 3384,
+      laneWidth: 960,
+    })).toBeNull();
+    expect(scrollLeftToReveal({
+      ...viewport,
+      playheadSeconds: 10,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 0,
+    })).toBeNull();
+  });
+
+  it("跟随在越出 24px 安全带时翻页", () => {
+    expect(scrollLeftToFollow({
+      ...viewport,
+      playheadSeconds: 40,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBe(948);
+    expect(scrollLeftToFollow({
+      ...viewport,
+      playheadSeconds: 10,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBeNull();
+    expect(scrollLeftToFollow({
+      ...viewport,
+      playheadSeconds: 0.5,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 960,
+    })).toBeNull();
+    expect(scrollLeftToFollow({
+      ...viewport,
+      playheadSeconds: 8,
+      pxPerSecond: 24,
+      scrollLeft: 240,
+      laneWidth: 960,
+    })).toBe(180);
+    expect(scrollLeftToFollow({
+      ...viewport,
+      playheadSeconds: 180,
+      pxPerSecond: 24,
+      scrollLeft: 3384,
+      laneWidth: 960,
+    })).toBeNull();
+    expect(scrollLeftToFollow({
+      ...viewport,
+      playheadSeconds: 10,
+      pxPerSecond: 24,
+      scrollLeft: 0,
+      laneWidth: 0,
+    })).toBeNull();
+  });
+});
+
+describe("编辑器布局尺寸", () => {
+  it("自动高度为分隔条 + 工具栏 + 标尺 + 轨道 + 实测滚动条", () => {
+    expect(autoTimelineHeight(1, 6)).toBe(146);
+    expect(autoTimelineHeight(2, 6)).toBe(216);
+    expect(autoTimelineHeight(3, 6)).toBe(286);
+    expect(autoTimelineHeight(4, 6)).toBe(356);
+    expect(autoTimelineHeight(3, 10)).toBe(290);
+    expect(autoTimelineHeight(-1, 6)).toBe(76);
+    expect(clampTimelineHeight(autoTimelineHeight(1, 6), 745)).toBe(200);
+  });
+
+  it("拖拽边界为 min(200px, 40vh) 与 max(下限, 60vh)", () => {
+    expect(timelineHeightBounds(745)).toEqual({ min: 200, max: 447 });
+    expect(timelineHeightBounds(400)).toEqual({ min: 160, max: 240 });
+    expect(timelineHeightBounds(100)).toEqual({ min: 40, max: 60 });
+    expect(timelineHeightBounds(0)).toEqual({ min: 0, max: 0 });
+  });
+
+  it("手动高度按当前视口钳制", () => {
+    expect(clampTimelineHeight(100, 745)).toBe(200);
+    expect(clampTimelineHeight(286, 745)).toBe(286);
+    expect(clampTimelineHeight(600, 745)).toBe(447);
+    expect(clampTimelineHeight(600, 400)).toBe(240);
+  });
+
+  it("轨道头 64px 与资产栏宽度钳制", () => {
+    expect(TIMELINE_TRACK_HEADER_WIDTH).toBe(64);
+    expect(TIMELINE_ASSET_DEFAULT_WIDTH).toBe(280);
+    expect(TIMELINE_ASSET_MIN_WIDTH).toBe(240);
+    expect(TIMELINE_ASSET_MAX_WIDTH).toBe(360);
+    expect(TIMELINE_RESIZE_STEP).toBe(16);
+    expect(clampTimelineAssetWidth(200)).toBe(240);
+    expect(clampTimelineAssetWidth(280)).toBe(280);
+    expect(clampTimelineAssetWidth(400)).toBe(360);
+  });
+});
+
+describe("轨道行纵向命中（10.24.3.1）", () => {
+  const rows = [
+    { trackId: "video-2", top: 0, bottom: 64 },
+    { trackId: "video-1", top: 70, bottom: 134 },
+    { trackId: "audio-1", top: 140, bottom: 204 },
+    { trackId: "audio-2", top: 210, bottom: 274 },
+  ];
+
+  it("行内命中，顶含底不含", () => {
+    expect(hitTestTimelineTrackRow(0, rows)).toEqual({ kind: "lane", trackId: "video-2" });
+    expect(hitTestTimelineTrackRow(63.9, rows)).toEqual({ kind: "lane", trackId: "video-2" });
+    expect(hitTestTimelineTrackRow(64, rows)).toEqual({ kind: "gap" });
+    expect(hitTestTimelineTrackRow(70, rows)).toEqual({ kind: "lane", trackId: "video-1" });
+    expect(hitTestTimelineTrackRow(273.9, rows)).toEqual({ kind: "lane", trackId: "audio-2" });
+  });
+
+  it("6px 行间隙为 gap，行堆栈之外为 outside", () => {
+    expect(hitTestTimelineTrackRow(66, rows)).toEqual({ kind: "gap" });
+    expect(hitTestTimelineTrackRow(137, rows)).toEqual({ kind: "gap" });
+    expect(hitTestTimelineTrackRow(-1, rows)).toEqual({ kind: "outside" });
+    expect(hitTestTimelineTrackRow(274, rows)).toEqual({ kind: "outside" });
+    expect(hitTestTimelineTrackRow(Number.NaN, rows)).toEqual({ kind: "outside" });
+    expect(hitTestTimelineTrackRow(10, [])).toEqual({ kind: "outside" });
+  });
+
+  it("矩形顺序与视觉顺序无关，按 top 计算", () => {
+    const shuffled = [rows[3], rows[0], rows[2], rows[1]];
+    expect(hitTestTimelineTrackRow(100, shuffled)).toEqual({ kind: "lane", trackId: "video-1" });
+  });
+});
+
+describe("片段宽度与选中把手几何（10.24.6.2.5）", () => {
+  const clip = { id: "c1", sourceId: "s-image", start: 0, in: 0, out: 2, volume: 1 };
+
+  it("片段宽度与片段根共用，缺失源或非法比例回退 2px", () => {
+    expect(clipWidthPx(clip, imageSource(), 30)).toBe(60);
+    expect(clipWidthPx({ ...clip, in: 0, out: 0.01 }, imageSource(), 30)).toBe(2);
+    expect(clipWidthPx(clip, undefined, 30)).toBe(2);
+    expect(clipWidthPx(clip, imageSource(), Number.NaN)).toBe(2);
+  });
+
+  it("左右条带紧贴片段外侧，边界不再内侧钳制，由 gutter 容纳", () => {
+    expect(TIMELINE_TRIM_HANDLE_HIT_WIDTH).toBe(8);
+    expect(trimHandleLefts(60, 60)).toEqual({ left: 52, right: 120 });
+    expect(trimHandleLefts(12, 60)).toEqual({ left: 4, right: 72 });
+    expect(trimHandleLefts(12 + 400 * 30, 60)).toEqual({ left: 12 + 400 * 30 - 8, right: 12 + 400 * 30 + 60 });
+  });
+});
+
+
+describe("框选片段矩形命中", () => {
+  it("按相交判定跨轨命中，边界接触不算命中", () => {
+    const clips = [
+      { ref: { trackId: "v1", clipId: "a" }, left: 10, top: 0, right: 60, bottom: 20 },
+      { ref: { trackId: "v2", clipId: "b" }, left: 30, top: 30, right: 80, bottom: 50 },
+      { ref: { trackId: "v2", clipId: "c" }, left: 90, top: 30, right: 120, bottom: 50 },
+    ];
+    expect(hitTestTimelineClipRects({ left: 20, top: 10, right: 70, bottom: 40 }, clips)).toEqual([
+      { trackId: "v1", clipId: "a" },
+      { trackId: "v2", clipId: "b" },
+    ]);
+    expect(hitTestTimelineClipRects({ left: 60, top: 0, right: 90, bottom: 20 }, clips)).toEqual([]);
+    expect(hitTestTimelineClipRects({ left: 10, top: 10, right: 10, bottom: 20 }, clips)).toEqual([]);
+  });
+});

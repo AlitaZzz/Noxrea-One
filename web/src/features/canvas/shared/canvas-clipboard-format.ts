@@ -10,8 +10,10 @@
  * 页面内入口见 specs/canvas-clipboard.md。
  */
 import { acceptsInput } from "@/features/canvas/shared/connection-rules";
+import { parseTimelineData } from "@/features/canvas/timeline/model";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
 import { canConnect, NODE_TYPE } from "@/lib/constants";
+import { getUtf8ByteLength } from "@/lib/utils/utf8";
 
 /** 自定义 MIME 的裸类型（Blob.type / clipboard.read() 中的类型） */
 export const CANVAS_CLIPBOARD_MIME = "application/vnd.noxrea.canvas-selection+json";
@@ -121,19 +123,56 @@ function cloneNodeData(data: unknown): Record<string, unknown> {
   }
 }
 
+/** 节点 data 中可跨项目迁移的字段；顺序无关，未列出的字段一律不进入载荷。 */
+const CLIPBOARD_DATA_FIELDS: Record<string, readonly string[]> = {
+  [NODE_TYPE.TEXT]: ["label", "content", "plainText", "createdAt", "genSettings"],
+  [NODE_TYPE.IMAGE]: [
+    "label", "src", "lockAspectRatio", "naturalWidth", "naturalHeight", "createdAt",
+    "fileSize", "genSettings", "multiResultKeys", "multiResultTotalCount", "source",
+    "pendingNaturalSize",
+  ],
+  [NODE_TYPE.VIDEO]: [
+    "label", "src", "naturalWidth", "naturalHeight", "duration", "createdAt", "fileSize",
+    "genSettings", "source", "hasAudio",
+  ],
+  [NODE_TYPE.AUDIO]: ["label", "src", "duration", "createdAt", "fileSize"],
+  [NODE_TYPE.GROUP]: ["label", "color"],
+  [NODE_TYPE.DIRECTOR]: ["label", "createdAt", "directorState"],
+};
+
+/**
+ * 规范 data 的唯一实现：只保留该节点类型已定义的字段；时间线文档用
+ * parseTimelineData 重建，丢弃未知字段并保证进入 store 或再次保存的数据都是合法文档。
+ * 快照导出与外部载荷导入共用，避免两处各自维护一份解析与清理规则。
+ */
+function normalizeClipboardData(
+  type: string,
+  source: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (type === NODE_TYPE.TIMELINE) {
+    const parsed = parseTimelineData(source);
+    if (!parsed.ok) return null;
+    return parsed.data as unknown as Record<string, unknown>;
+  }
+  // 协议不再逐条罗列瞬时字段：未知字段（包括未来新增的运行时状态）默认不迁移。
+  const allowed = CLIPBOARD_DATA_FIELDS[type];
+  if (!allowed) return null;
+  const data: Record<string, unknown> = {};
+  for (const key of allowed) {
+    if (source[key] !== undefined) data[key] = source[key];
+  }
+  return data;
+}
+
 /**
  * 导出规范节点：只保留 id / type / position / style / parentId / data。
  * 运行时字段（selected、measured、internals……）天然被丢弃；
  * data 内的任务绑定、上传会话（含失败原因）与未渲染的旋转/翻转状态一并剥离。
+ * 时间线文档在此解析规范化；返回 null 表示文档损坏，不得进入剪贴板。
  */
-export function sanitizeNodeForClipboard(node: AnyNode): CanvasClipboardNode {
-  const data = cloneNodeData(node.data);
-  delete data.taskBinding;
-  // 上传会话不可迁移：失败原因也剥离，避免副本显示无法重试的上传失败 UI
-  delete data.upload;
-  delete data.rotation;
-  delete data.flipH;
-  delete data.flipV;
+export function sanitizeNodeForClipboard(node: AnyNode): CanvasClipboardNode | null {
+  const data = normalizeClipboardData(node.type, cloneNodeData(node.data));
+  if (!data) return null;
 
   const sanitized: CanvasClipboardNode = {
     id: node.id,
@@ -206,19 +245,6 @@ export function textOnlyPlainText(nodes: CanvasClipboardNode[]): string | undefi
   return text.trim() ? text : undefined;
 }
 
-const utf8Encoder = typeof TextEncoder === "undefined" ? null : new TextEncoder();
-
-/** UTF-8 字节数（不依赖 Blob，SSR / jsdom 均可用） */
-export function getUtf8ByteLength(value: string): number {
-  if (utf8Encoder) return utf8Encoder.encode(value).byteLength;
-  let bytes = 0;
-  for (const char of value) {
-    const codePoint = char.codePointAt(0) ?? 0;
-    bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
-  }
-  return bytes;
-}
-
 export function encodeCanvasClipboardPayload(payload: CanvasClipboardPayload): string {
   return JSON.stringify(payload);
 }
@@ -274,6 +300,9 @@ function hasValidBaseFields(
       );
     case NODE_TYPE.AUDIO:
       return typeof data.src === "string" && isAllowedMediaRef(data.src);
+    case NODE_TYPE.TIMELINE:
+      // 时间线文档已在 normalizeClipboardData 中由 parseTimelineData 校验并重建
+      return true;
     case NODE_TYPE.GROUP:
     case NODE_TYPE.DIRECTOR:
       return true;
@@ -281,7 +310,7 @@ function hasValidBaseFields(
   return false;
 }
 
-/** 已知可选字段的类型校验；未知字段按原值保留（协议不为全量 schema 背书） */
+/** 已知可选字段的类型校验；未知字段已在规范化阶段剥离 */
 function hasValidOptionalFields(
   type: CanvasClipboardNodeType,
   data: Record<string, unknown>,
@@ -342,16 +371,13 @@ function normalizeClipboardNode(value: unknown): CanvasClipboardNode | null {
     if (!isPositiveNumber(style.width) || !isPositiveNumber(style.height)) return null;
     normalizedStyle = { width: style.width, height: style.height };
   }
-  if (!hasValidBaseFields(type, data) || !hasValidOptionalFields(type, data)) return null;
-
-  // 导入时同样剥离运行时/瞬时状态：不把未知顶层字段展开进 store，
-  // 也不让复制品继承生成任务、上传会话（含失败原因）或未渲染的旋转/翻转状态
-  const normalizedData: Record<string, unknown> = { ...data };
-  delete normalizedData.taskBinding;
-  delete normalizedData.upload;
-  delete normalizedData.rotation;
-  delete normalizedData.flipH;
-  delete normalizedData.flipV;
+  // 与快照导出共用同一份 data 规范化：外部载荷中的时间线文档也必须按
+  // parseTimelineData 校验并重建，非法文档不得展开进 store。
+  const normalizedData = normalizeClipboardData(type, data);
+  if (!normalizedData) return null;
+  if (!hasValidBaseFields(type, normalizedData) || !hasValidOptionalFields(type, normalizedData)) {
+    return null;
+  }
 
   const node: CanvasClipboardNode = {
     id,

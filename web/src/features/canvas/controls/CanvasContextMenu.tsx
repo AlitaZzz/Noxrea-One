@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 
 import { AppstoreOutlined, CopyOutlined, DeleteOutlined, DuplicateIcon, ExpandOutlined, PartitionOutlined, PictureOutlined, RedoOutlined, SelectOutlined, SnippetsOutlined, UndoOutlined, UploadOutlined, VideoCameraOutlined } from "@/components/ui/AppIcon";
 import { TextIcon } from "@/components/ui/AppIcon";
+import { TimelineFilmIcon } from "@/components/ui/AppIcon";
 import { WaveIcon } from "@/components/ui/AppIcon";
 import {
   DropdownMenu,
@@ -30,10 +31,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
-import { useCanvasClipboardFeedback } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
+import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
 import {
   copyImageSrcToClipboard,
-  copySelection,
   deleteSelection,
   duplicateSelection,
   hasGeneratingNodeIn,
@@ -58,6 +58,7 @@ interface Props {
   onAddVideo: () => void;
   onAddAudio: () => void;
   onAddDirector: () => void;
+  onAddTimeline: () => void;
   onTidy: () => void;
   /** 节点少于 2 个时整理无意义，置灰 */
   tidyDisabled: boolean;
@@ -113,7 +114,7 @@ function renderMenuItems(items: CanvasMenuItem[], onSelect: (key: string) => voi
 function CanvasContextMenu(props: Props) {
   const { t } = useTranslation();
   const { message } = useAppFeedback();
-  const notifyClipboardWrite = useCanvasClipboardFeedback();
+  const copySelection = useCopySelectionSnapshot();
   const { x, y, visible, kind, hide } = useContextMenuStore();
   // 菜单坐标是屏幕坐标，粘贴落点需要的是画布坐标
   const { screenToFlowPosition } = useReactFlow();
@@ -136,6 +137,9 @@ function CanvasContextMenu(props: Props) {
     if (sel.length !== 1 || sel[0].type !== NODE_TYPE.IMAGE) return null;
     return (sel[0].data as { src?: string }).src || null;
   });
+
+  /** 右键菜单「复制」：与 Ctrl+C 同口径，快照生成失败时明确提示 */
+  const handleMenuCopy = copySelection;
 
   /** 右键菜单「复制图片」：节点图片转 PNG 写入系统剪贴板，可贴到画布外应用 */
   const handleCopyImage = async () => {
@@ -186,6 +190,7 @@ function CanvasContextMenu(props: Props) {
           { key: "add-image", icon: <PictureOutlined />, label: t("node.image") },
           { key: "add-video", icon: <VideoCameraOutlined />, label: t("node.video") },
           { key: "add-audio", icon: <WaveIcon />, label: t("node.audio") },
+          { key: "add-timeline", icon: <TimelineFilmIcon />, label: t("node.timeline") },
           { key: "add-director", icon: <PartitionOutlined />, label: t("node.director") },
         ]
       : kind === "canvas"
@@ -214,6 +219,7 @@ function CanvasContextMenu(props: Props) {
       case "add-image": props.onAddImage(); hide(); break;
       case "add-video": props.onAddVideo(); hide(); break;
       case "add-audio": props.onAddAudio(); hide(); break;
+      case "add-timeline": props.onAddTimeline(); hide(); break;
       case "add-director": props.onAddDirector(); hide(); break;
       case "upload": hide(); void handleUpload(); break;
       case "paste": void handleMenuPaste(); break;
@@ -222,7 +228,7 @@ function CanvasContextMenu(props: Props) {
       case "fit": props.onResetView(); hide(); break;
       case "undo": undoAction(); hide(); break;
       case "redo": redoAction(); hide(); break;
-      case "copy": copySelection(notifyClipboardWrite); hide(); break;
+      case "copy": handleMenuCopy(); hide(); break;
       case "copyImage": void handleCopyImage(); break;
       case "duplicate": duplicateSelection(); hide(); break;
       case "delete": deleteSelection(); hide(); break;

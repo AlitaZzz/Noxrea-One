@@ -6,6 +6,7 @@
 import { resolveModelDefaultField } from "@/features/canvas/shared/model-defaults";
 import { createNodeId } from "@/features/canvas/shared/node-id-registry";
 import { ratioToNodeSize } from "@/features/canvas/shared/ratio-size";
+import { createEmptyTimelineData } from "@/features/canvas/timeline/model";
 import {
   type AnyNode,
   type AudioNode,
@@ -19,6 +20,7 @@ import {
   type TextGenSettings,
   type TextNode,
   type TextNodeData,
+  type TimelineNode,
   type VideoGenSettings,
   type VideoNode,
   type VideoNodeData,
@@ -35,6 +37,8 @@ import {
   TEXT_NODE_DEFAULT_WIDTH,
   TEXT_NODE_MIN_HEIGHT,
   TEXT_NODE_MIN_WIDTH,
+  TIMELINE_NODE_HEIGHT,
+  TIMELINE_NODE_WIDTH,
 } from "@/lib/constants";
 import { NODE_TYPE } from "@/lib/constants";
 
@@ -143,6 +147,16 @@ export function directorNode(position: { x: number; y: number }): DirectorNode {
   };
 }
 
+export function createTimelineNode(position: { x: number; y: number }): TimelineNode {
+  return {
+    id: uid("l"),
+    type: NODE_TYPE.TIMELINE,
+    position,
+    data: createEmptyTimelineData(),
+    style: { width: TIMELINE_NODE_WIDTH, height: TIMELINE_NODE_HEIGHT },
+  };
+}
+
 export function createGroupNode(
   position: { x: number; y: number },
   size: { width: number; height: number },
@@ -165,6 +179,7 @@ const NODE_ID_PREFIX: Record<string, string> = {
   [NODE_TYPE.TEXT]: "t",
   [NODE_TYPE.GROUP]: "g",
   [NODE_TYPE.DIRECTOR]: "d",
+  [NODE_TYPE.TIMELINE]: "l",
 };
 
 /**

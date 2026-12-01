@@ -20,9 +20,9 @@ import {
   CANVAS_CLIPBOARD_WEB_MIME,
   type CanvasClipboardPayload,
   encodeCanvasClipboardPayload,
-  getUtf8ByteLength,
 } from "@/features/canvas/shared/canvas-clipboard-format";
 import i18n from "@/lib/i18n/config";
+import { getUtf8ByteLength } from "@/lib/utils/utf8";
 
 /** 粘贴入口统一内容模型（键盘 paste 事件与右键主动 read 共用） */
 export interface ClipboardPasteContent {

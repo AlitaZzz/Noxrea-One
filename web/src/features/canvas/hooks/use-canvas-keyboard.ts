@@ -10,12 +10,11 @@ import { useReactFlow } from "@xyflow/react";
 import { useEffect, useRef } from "react";
 
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
-import { useCanvasClipboardFeedback } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
+import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
 import { useCanvasInputBlocked } from "@/features/canvas/root/CanvasInputGateContext";
 import { useCanvasPorts } from "@/features/canvas/root/CanvasPortsContext";
 import {
   clearSelection,
-  copySelection,
   deleteSelection,
   duplicateSelection,
   getSelectedEdgeIds,
@@ -40,7 +39,7 @@ import i18n from "@/lib/i18n/config";
  */
 export function useCanvasKeyboard() {
   const { message } = useAppFeedback();
-  const notifyClipboardWrite = useCanvasClipboardFeedback();
+  const copySelection = useCopySelectionSnapshot();
   const { zoomIn, zoomOut, fitView, screenToFlowPosition } = useReactFlow();
   const inputBlocked = useCanvasInputBlocked();
   const { onOpenShortcuts } = useCanvasPorts();
@@ -66,7 +65,8 @@ export function useCanvasKeyboard() {
   // 输入框 / Tiptap 内的原生粘贴在监听器开头放行，不受影响。
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
-      if (inputBlocked) return;
+      // 媒体编辑面板打开时画布整体让出键盘与剪贴板；面板内输入框自行处理粘贴
+      if (inputBlocked || isMediaEditorOpen()) return;
       if (isEditableTarget(e.target)) return;
 
       if (!e.clipboardData) return;
@@ -154,8 +154,10 @@ export function useCanvasKeyboard() {
         // 如果用户在画布外（如通知、弹窗文本）选中了文字，交给浏览器原生复制
         const textSelection = window.getSelection()?.toString() ?? "";
         if (selIds.length > 0 && !textSelection) {
+          // 选择存在却无法生成规范快照属于复制失败：吞掉默认行为并明确提示，
+          // 不能静默失败，也不能降级成浏览器原生复制（由 copySelection 统一处理）。
           e.preventDefault();
-          copySelection(notifyClipboardWrite);
+          copySelection();
         }
       }
 
@@ -242,5 +244,5 @@ export function useCanvasKeyboard() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [zoomIn, zoomOut, fitView, inputBlocked, message, notifyClipboardWrite, onOpenShortcuts, resetViewport, screenToFlowPosition]);
+  }, [zoomIn, zoomOut, fitView, inputBlocked, message, copySelection, onOpenShortcuts, resetViewport, screenToFlowPosition]);
 }

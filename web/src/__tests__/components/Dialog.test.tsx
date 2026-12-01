@@ -73,6 +73,20 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name" }));
   });
 
+  it("prefers a data-autofocus target over editable controls", () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>Timeline</DialogTitle>
+          <header data-autofocus tabIndex={-1}>Timeline editor</header>
+          <input aria-label="Name" />
+        </DialogContent>
+      </Dialog>,
+    );
+
+    expect(document.activeElement).toBe(screen.getByText("Timeline editor"));
+  });
+
   it("falls back to the dialog surface when no editable control exists", () => {
     render(
       <Dialog open>

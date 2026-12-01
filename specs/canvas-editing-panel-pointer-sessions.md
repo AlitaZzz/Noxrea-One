@@ -45,7 +45,8 @@
 1. 轨道 / 手柄 / 亮带的 `pointerdown` 在通过起始键守卫（仅主指针左键）、
    各面板自己的可操作守卫与重入守卫后，建立**一个** window 指针会话。
 2. 会话必须通过 `startWindowPointerSession` 注册 `pointermove` / `pointerup` /
-   `pointercancel` / `blur` 四条监听；禁止在面板内手写其中任意子集。
+   `pointercancel` / `blur` 四条监听；需要 Esc 取消的会话通过同一个原语的可选
+   `onEscape` 注册 `keydown`，只在会话激活期间生效；禁止在面板内手写这些监听。
 3. `startWindowPointerSession` 返回按函数身份移除全部监听的清理函数；会话结束时
    必须调用，重复调用无副作用。
 4. 所有会话过滤 `pointerId`：只有起始指针的 move / up / cancel 参与本次会话；
@@ -63,8 +64,8 @@
 
 1. `pointercancel` 与 window `blur` 都按**取消**收尾，复用同一取消函数；
    `blur` 不等待浏览器补发 `pointerup` / `pointercancel`。
-2. 取消必须完成：移除四条监听、清空指针与 `dragCleanupRef` 守卫、取消挂起的
-   rAF seek、清除拖动视觉状态。
+2. 取消必须完成：移除已注册的四条监听及可选的 `keydown`、清空指针与
+   `dragCleanupRef` 守卫、取消挂起的 rAF seek、清除拖动视觉状态。
 3. 取消不得按指针落点应用最终位置：不 seek 到最后移动位置、不按亮带旧落点
    定位播放头、不重建已取消的拖动。
 4. 取消按**拖动前状态**恢复播放：
@@ -93,8 +94,9 @@
 
 - 新增 `web/src/features/canvas/editing/window-pointer-session.ts`：
   `isPrimaryLeftPointerDown`（主指针左键判定）、`WindowPointerSessionHandlers`
-  （`onMove` / `onUp` / `onCancel` / `onBlur`）与 `startWindowPointerSession`；
-  四条监听的注册 / 移除只此一处。
+  （`onMove` / `onUp` / `onCancel` / `onBlur`，以及可选的 `onEscape`）与
+  `startWindowPointerSession`；四条指针/失焦监听及可选 Esc `keydown` 的注册 /
+  移除只此一处。
 - `FrameStripPanel.tsx`：播放头会话改走共享原语，补齐起始键、`pointerId` 与重入
   守卫；`onCancel` / `onBlur` / 卸载均走 `cancelDrag`（摘监听、清指针与拖动
   守卫、撤销挂起 rAF），`pointerup` 只做 cleanup，保留最后一次预览 seek。

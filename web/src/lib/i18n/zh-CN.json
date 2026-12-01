@@ -172,6 +172,7 @@
     "groupColor": "颜色",
     "groupColorDefault": "默认",
     "director": "导演台",
+    "timeline": "时间线",
     "directorDesc": "3D空间搭建场景并进行多视角截图",
     "directorOpen": "打开导演台",
     "setAsMain": "设为主图",
@@ -991,7 +992,9 @@
       "staging_missing": "直传对象不存在或已过期，请重新上传",
       "verify_failed": "上传内容校验未通过，请重新上传",
       "direct_unavailable": "当前存储不支持直传，请改用普通上传",
-      "quota_exceeded": "存储空间已满，无法添加新内容"
+      "quota_exceeded": "存储空间已满，无法添加新内容",
+      "authorization_invalid": "导出上传授权缺失或已失效，请重新导出",
+      "authorization_unavailable": "授权服务暂不可用，请稍后重试导出"
     },
     "files": {
       "invalid_path": "文件路径非法",
@@ -1071,6 +1074,7 @@
       "template_not_found": "提示词模板 {{type}} 不存在",
       "invalid_project_id": "项目 ID 非法",
       "project_not_found": "项目不存在",
+      "node_not_found": "画布节点不存在或无权访问",
       "project_revision_conflict": "画布已被更新，请刷新后重试"
     },
     "assets": {
@@ -1096,6 +1100,250 @@
       "upstream_server_error": "上游服务异常（{{host}}，HTTP {{status}}）",
       "upstream_fetch_failed": "上游返回错误（{{host}}，HTTP {{status}}）",
       "upstream_unreachable": "无法连接上游服务 {{host}}，请检查网络或地址是否正确"
+    }
+  },
+  "timeline": {
+    "open": "编辑时间线",
+    "invalid": {
+      "title": "时间线数据无效",
+      "hint": "请删除该节点后重新创建"
+    },
+    "empty": {
+      "title": "空时间线",
+      "hint": "双击或点击按钮添加视频、图片和音频"
+    },
+    "coverUnavailable": "封面不可用",
+    "clipCount": "{{count}} 个片段",
+    "trackSummary": "{{video}} 视频轨 · {{audio}} 音频轨",
+    "preset": {
+      "ratio16x9": "16:9",
+      "ratio9x16": "9:16",
+      "ratio1x1": "1:1",
+      "ratio4x3": "4:3",
+      "ratio3x4": "3:4",
+      "ratio3x2": "3:2",
+      "ratio2x3": "2:3",
+      "ratio239": "2.39:1"
+    },
+    "sourceKind": {
+      "video": "视频",
+      "audio": "音频",
+      "image": "图片"
+    },
+    "track": {
+      "video": "视频轨 {{index}}",
+      "audio": "音频轨 {{index}}"
+    },
+    "editError": {
+      "source-missing": "素材已不存在。",
+      "source-limit": "素材数量已达上限（50）。",
+      "track-missing": "目标轨道或片段已不存在。",
+      "track-kind": "该素材不能放到这条轨道上。",
+      "clip-limit": "片段数量已达上限（50）。",
+      "invalid-time": "播放头不在所选片段范围内。",
+      "too-short": "片段至少需要一帧长度。",
+      "overlap": "同一轨道上的片段不能重叠。"
+    },
+    "probe": {
+      "descriptor": "无法读取媒体描述信息。",
+      "unreadable": "该文件无法作为媒体读取。",
+      "no-track": "未找到可用的视频或音频轨。",
+      "undecodable": "当前浏览器无法解码该媒体。",
+      "duration": "无法获取媒体时长。",
+      "channels": "不支持超过 2 声道的音频。",
+      "image-size": "图片超出支持的尺寸限制。",
+      "image-decode": "图片无法解码。"
+    },
+    "error": {
+      "invalidData": "该时间线数据无效，无法编辑。"
+    },
+    "editor": {
+      "title": "时间线编辑器",
+      "description": "编辑时间线草稿、预览播放并导出 MP4。",
+      "close": "关闭时间线编辑器",
+      "untitled": "未命名时间线",
+      "ratio": "画幅比例",
+      "undo": "撤销",
+      "redo": "重做",
+      "save": "保存",
+      "export": "导出",
+      "cancelExport": "取消导出",
+      "saveFailed": "时间线保存失败，请检查数据后重试。",
+      "nodeDeleted": "时间线节点已删除，编辑器即将关闭。",
+      "discardTitle": "放弃修改？",
+      "discardContent": "放弃未保存的时间线修改？",
+      "discardConfirm": "放弃修改",
+      "keepEditing": "继续编辑",
+      "removeSourceTitle": "移除素材？",
+      "removeSourceContent": "从素材箱移除该素材并删除其全部片段？"
+    },
+    "layout": {
+      "resize": "调整时间线高度",
+      "resizeWidth": "调整素材栏宽度"
+    },
+    "bin": {
+      "title": "素材",
+      "collapse": "收起素材",
+      "expand": "展开素材",
+      "count": "{{count}}/{{max}}",
+      "upload": "上传",
+      "uploading": "上传中",
+      "empty": "暂无素材。上传文件，或添加画布上的媒体节点。",
+      "noCanvasNodes": "当前画布没有可用的媒体节点。",
+      "tabs": {
+        "label": "素材来源",
+        "bin": "素材箱",
+        "canvas": "画布资产"
+      },
+      "filter": {
+        "label": "按类型筛选",
+        "all": "全部"
+      },
+      "added": "已添加",
+      "emptyFilter": "没有符合筛选条件的素材。",
+      "add": "添加 {{label}}",
+      "remove": "移除 {{label}}",
+      "inUse": "{{count}} 个片段",
+      "unused": "未使用",
+      "limitReached": "素材箱已达上限",
+      "uploadFailed": "上传失败。"
+    },
+    "actions": {
+      "disabledReason": "{{action}}：{{reason}}"
+    },
+    "tracks": {
+      "title": "轨道",
+      "snap": "吸附",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "fit": "适配",
+      "zoomInLimit": "已到最大缩放",
+      "zoomOutLimit": "已到最小缩放",
+      "fitEmpty": "时间线为空，无法适配",
+      "split": "分割",
+      "cutLeft": "左切",
+      "cutRight": "右切",
+      "deleteClip": "删除片段",
+      "selectClip": "请先选中片段",
+      "playing": "播放中不可编辑",
+      "exporting": "导出中不可编辑",
+      "muteTrack": "静音 {{name}}",
+      "unmuteTrack": "取消静音 {{name}}"
+    },
+    "inspector": {
+      "title": "属性",
+      "collapse": "收起属性",
+      "expand": "展开属性",
+      "clip": "片段",
+      "track": "轨道",
+      "multiSelected": "已选择 {{count}} 个片段",
+      "multiSelectHint": "仅摘要最后加入的片段，暂不提供多片段属性编辑。",
+      "empty": "选择片段或轨道以编辑属性。",
+      "missingSource": "素材缺失",
+      "start": "开始",
+      "in": "入点",
+      "out": "出点",
+      "duration": "时长",
+      "volume": "音量",
+      "mute": "静音",
+      "clipVolume": "片段音量",
+      "trackVolume": "轨道音量",
+      "trackName": "轨道名称",
+      "layerOrder": "图层顺序",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "primaryTrackHint": "主轨固定在底部、不可删除；清空后仍保留。"
+    },
+    "preview": {
+      "canvas": "时间线预览",
+      "play": "播放",
+      "pause": "暂停",
+      "playFailed": "播放无法开始。",
+      "audioUnavailable": "音频不可用，预览将静音播放。",
+      "sourceError": "素材 {{label}} 无法预览。",
+      "sourceBusy": "素材 {{label}} 的预览图生成繁忙，稍后会重试。",
+      "dismissError": "关闭提示",
+      "exporting": "正在导出",
+      "mute": "静音预览监听",
+      "unmute": "取消静音预览监听",
+      "volume": "预览监听音量"
+    },
+    "export": {
+      "settingsTitle": "导出设置",
+      "resolution": "分辨率",
+      "resolution1080": "1080p",
+      "resolution720": "720p",
+      "outputLabel": "{{title}} 导出",
+      "doneTitle": "已生成输出节点",
+      "doneDescription": "导出的视频已添加到画布。",
+      "locate": "定位输出节点",
+      "invalid": "时间线数据无效。",
+      "empty": "时间线为空。",
+      "no-visual": "至少添加一个视频或图片片段后才能导出。",
+      "sourceDecode": "素材 {{label}} 无法用于导出。",
+      "sourceTruncated": "素材 {{label}} 在导出所需范围之前结束，已按源截断中止。",
+      "checking": "正在检测编码能力…",
+      "unsupported": "当前浏览器不支持导出 H.264/AAC 视频。",
+      "probeFailed": "导出编码能力检测失败，请重试或刷新页面。",
+      "estimatedSize": "预计输出约 {{size}}（仅供参考）。",
+      "uploadReason": "导出上传失败：{{reason}}",
+      "authorization": "无法取得导出上传授权。",
+      "upload": "导出文件上传失败。",
+      "render": "导出渲染失败。",
+      "aborted": "已取消导出。"
+    },
+    "shortcuts": {
+      "title": "时间线快捷键",
+      "open": "时间线快捷键",
+      "group": {
+        "playback": "播放与定位",
+        "edit": "编辑",
+        "selection": "选择",
+        "general": "通用"
+      },
+      "desc": {
+        "playPause": "播放 / 暂停",
+        "frameBack": "上一帧",
+        "frameForward": "下一帧",
+        "secondBack": "后退 1 秒",
+        "secondForward": "前进 1 秒",
+        "start": "跳到开头",
+        "end": "跳到末尾",
+        "split": "在播放头分割",
+        "cutLeft": "左切",
+        "cutRight": "右切",
+        "delete": "删除选中片段",
+        "selectAll": "全选片段",
+        "deselect": "清除选择",
+        "modifierClick": "追加 / 切换片段",
+        "marquee": "在空白处拖框选择",
+        "undo": "撤销",
+        "redo": "重做",
+        "snap": "切换吸附"
+      },
+      "key": {
+        "space": "空格",
+        "left": "←",
+        "right": "→",
+        "shiftLeft": "Shift+←",
+        "shiftRight": "Shift+→",
+        "home": "Home",
+        "end": "End",
+        "s": "S",
+        "j": "J",
+        "k": "K",
+        "l": "L",
+        "q": "Q",
+        "w": "W",
+        "n": "N",
+        "delete": "Delete / Backspace",
+        "escape": "Esc",
+        "drag": "拖拽",
+        "modA": "{{mod}}+A",
+        "modZ": "{{mod}}+Z",
+        "modShiftZ": "{{mod}}+Shift+Z",
+        "modClick": "{{mod}} / Shift+点击"
+      }
     }
   }
 }

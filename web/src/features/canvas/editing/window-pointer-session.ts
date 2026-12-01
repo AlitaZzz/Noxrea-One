@@ -19,6 +19,8 @@ export interface WindowPointerSessionHandlers {
   onCancel: (event: PointerEvent) => void;
   /** 窗口失焦：浏览器可能不再补发 pointerup / pointercancel，会话必须自行收尾。 */
   onBlur: () => void;
+  /** Esc：会话激活期间取消；由需要该语义的调用方提供。 */
+  onEscape?: () => void;
 }
 
 /** 拖拽会话的起始资格：只接受主指针左键。 */
@@ -35,15 +37,23 @@ export function startWindowPointerSession({
   onUp,
   onCancel,
   onBlur,
+  onEscape,
 }: WindowPointerSessionHandlers): () => void {
+  const handleEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    onEscape?.();
+  };
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointercancel", onCancel);
   window.addEventListener("blur", onBlur);
+  if (onEscape) window.addEventListener("keydown", handleEscape);
   return () => {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onCancel);
     window.removeEventListener("blur", onBlur);
+    if (onEscape) window.removeEventListener("keydown", handleEscape);
   };
 }

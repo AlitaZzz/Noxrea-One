@@ -1,0 +1,720 @@
+/**
+ * 时间线客户端导出：逐源复核 → 画面分层渲染 → 分块混音 → mp4 封装 → 派生上传。
+ *
+ * 渲染口径（`specs/canvas-timeline-node.md` 6.1–6.8）：
+ * - 视频片段按活动窗口建立 `CanvasSink` 顺序迭代器（不逐帧重建），图片按原图
+ *   解码到当前 `contain` 尺寸；轨道自底向上绘制，透明层叠加，最终黑底；
+ * - 音频按 5 秒采样块用 `OfflineAudioContext` 混音，每个块（含全静音块）都
+ *   渲染为恰好该块长度的 buffer；纯图片时间线生成等长静音 AAC 轨；
+ * - 输出固定 H.264 + AAC、30 fps、fastStart，体积预估只作提示、不阻断；
+ *   取消/失败显式释放迭代器、Input、Output 与图片缓存。
+ */
+import {
+  ALL_FORMATS,
+  AudioBufferSink,
+  AudioBufferSource,
+  BufferTarget,
+  canEncodeAudio,
+  canEncodeVideo,
+  CanvasSink,
+  type CanvasSource,
+  Input,
+  type InputAudioTrack,
+  type InputVideoTrack,
+  Mp4OutputFormat,
+  Output,
+  Quality,
+  type WrappedCanvas,
+} from "mediabunny";
+
+import { uploadMany } from "@/entities/asset";
+import {
+  clipEnd,
+  sourceTimeAt,
+  TIMELINE_FPS,
+  type TimelineImageSource,
+  timelineLayout,
+  type TimelineNodeData,
+  type TimelineSource,
+  type TimelineVideoTrackLayout,
+  type TimelineVisualClipLayout,
+} from "@/features/canvas/timeline/model";
+import { containRect } from "@/features/canvas/timeline/preview/frame";
+import {
+  TIMELINE_IMAGE_CACHE_MAX_BYTES,
+  TIMELINE_IMAGE_CACHE_MAX_ENTRIES,
+  TimelineImageCache,
+  timelineImageKey,
+} from "@/features/canvas/timeline/preview/image-cache";
+import { timelineMediaSourceOf } from "@/features/canvas/timeline/source-probe";
+import { resolveMediaUrlWithRetry, throwIfAborted } from "@/lib/file-access";
+import { loadMediaDimensions } from "@/lib/utils/image-utils";
+
+import { createTimelineVideoSource, timelineVideoCapabilityOptions } from "./encoding";
+import {
+  buildTimelineExportPlan,
+  planTimelineAudioChunks,
+  TIMELINE_EXPORT_AUDIO_BITRATE,
+  TIMELINE_EXPORT_AUDIO_CHANNELS,
+  TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+  TIMELINE_EXPORT_RESOLUTIONS,
+  timelineAudioSegment,
+  timelineExportBitrate,
+  type TimelineExportClip,
+  timelineExportDimensions,
+  type TimelineExportPlan,
+  type TimelineExportResolution,
+} from "./plan";
+
+export type TimelineExportErrorCode =
+  | "invalid"
+  | "empty"
+  | "no-visual"
+  | "source-decode"
+  | "source-truncated"
+  | "unsupported"
+  | "limits"
+  | "authorization"
+  | "upload"
+  | "aborted"
+  | "render";
+
+export class TimelineExportError extends Error {
+  readonly code: TimelineExportErrorCode;
+  /** 可本地化的补充数据（源标签等） */
+  readonly detail?: string;
+
+  constructor(code: TimelineExportErrorCode, detail?: string) {
+    super(detail ? `${code}: ${detail}` : code);
+    this.name = "TimelineExportError";
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+export interface TimelineExportOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: number) => void;
+}
+
+export interface TimelineExportResult {
+  key: string;
+  size: number;
+}
+
+interface OpenSource {
+  input: Input;
+  videoTrack: InputVideoTrack | null;
+  audioTrack: InputAudioTrack | null;
+}
+
+interface VisualState {
+  trackId: string;
+  clipId: string;
+  source: TimelineSource;
+  kind: "video" | "image";
+  iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null;
+  current: WrappedCanvas | null;
+  bitmap: ImageBitmap | null;
+  /** 图片状态的缓存键；视频状态为 null。导出按活动窗口钉住/释放位图（6.4） */
+  imageKey: string | null;
+}
+
+let aacRegistration: Promise<void> | null = null;
+
+/** 并发调用共享同一次动态导入与注册（注册全局生效且无注销 API） */
+function ensureAacEncoder(): Promise<void> {
+  if (!aacRegistration) {
+    aacRegistration = import("@mediabunny/aac-encoder")
+      .then(({ registerAacEncoder }) => {
+        registerAacEncoder();
+      })
+      .catch((error: unknown) => {
+        // 导入失败允许下次重试
+        aacRegistration = null;
+        throw error;
+      });
+  }
+  return aacRegistration;
+}
+
+/**
+ * 编辑器打开时的导出能力探测（规则 5.11 / 10.17.4）：H.264 与 AAC 的可用性
+ * 取决于实际导出尺寸、帧率、码率与 48 kHz/双声道参数，不能只检查编解码器名称。
+ * 按导出档位逐一探测（缩放尺寸 + 档位码率），返回当前预设下可编码的档位；
+ * 编码器能力随尺寸分档，不能以合成尺寸或默认质量代表全部档位。
+ * 会触发 AAC 扩展注册（Mediabunny 注册全局生效且无注销 API）。
+ */
+export async function checkTimelineExportSupport(
+  width: number,
+  height: number,
+): Promise<TimelineExportResolution[]> {
+  await ensureAacEncoder();
+  const [audioOk, videoTiers] = await Promise.all([
+    canEncodeAudio("aac", {
+      sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+      numberOfChannels: TIMELINE_EXPORT_AUDIO_CHANNELS,
+    }),
+    Promise.all(
+      TIMELINE_EXPORT_RESOLUTIONS.map(async (resolution) => {
+        const dims = timelineExportDimensions(width, height, resolution);
+        const ok = await canEncodeVideo(
+          "avc",
+          timelineVideoCapabilityOptions(dims.width, dims.height, timelineExportBitrate(resolution)),
+        );
+        return ok ? resolution : null;
+      }),
+    ),
+  ]);
+  if (!audioOk) return [];
+  return videoTiers.filter(
+    (resolution): resolution is TimelineExportResolution => resolution !== null,
+  );
+}
+
+/** 导出前能力预检（编辑器确认导出设置后调用）；体积只提示，不参与闸门 */
+export async function prepareTimelineExport(
+  data: TimelineNodeData,
+  resolution: TimelineExportResolution,
+): Promise<TimelineExportPlan> {
+  const built = buildTimelineExportPlan(data, resolution);
+  if (!built.ok) throw new TimelineExportError(built.reason);
+  const plan = built.plan;
+  await ensureAacEncoder();
+  const [videoOk, audioOk] = await Promise.all([
+    canEncodeVideo(
+      "avc",
+      timelineVideoCapabilityOptions(plan.width, plan.height, plan.videoBitrate),
+    ),
+    canEncodeAudio("aac", {
+      sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+      numberOfChannels: TIMELINE_EXPORT_AUDIO_CHANNELS,
+    }),
+  ]);
+  if (!videoOk || !audioOk) throw new TimelineExportError("unsupported");
+  return plan;
+}
+
+async function openSource(
+  source: TimelineSource,
+  plan: TimelineExportPlan,
+  signal?: AbortSignal,
+): Promise<OpenSource> {
+  let resolvedSource: Awaited<ReturnType<typeof resolveMediaUrlWithRetry>>;
+  try {
+    resolvedSource = await resolveMediaUrlWithRetry(source.src, { signal });
+  } catch {
+    // 源地址解析失败（签名刷新/网络/过载重试后仍失败）按源不可用分类，
+    // 不得以原始异常落到通用「渲染失败」（错误必须可区分、可本地化）。
+    throw new TimelineExportError("source-decode", source.label);
+  }
+  const { url, delivery } = resolvedSource;
+  throwIfAborted(signal);
+  const input = new Input({ source: timelineMediaSourceOf(url, delivery), formats: ALL_FORMATS });
+  try {
+    if (!(await input.canRead())) throw new TimelineExportError("source-decode", source.label);
+    throwIfAborted(signal);
+    if (source.kind === "audio") {
+      const audioTrack = await input.getPrimaryAudioTrack();
+      if (!audioTrack || !(await audioTrack.canDecode())) {
+        throw new TimelineExportError("source-decode", source.label);
+      }
+      if (audioTrack.numberOfChannels !== source.channels) {
+        throw new TimelineExportError("source-decode", source.label);
+      }
+      const duration = await audioTrack.computeDuration();
+      assertClipsFitSource(plan, source, duration);
+      return { input, videoTrack: null, audioTrack };
+    }
+    if (source.kind === "video") {
+      const videoTrack = await input.getPrimaryVideoTrack();
+      if (!videoTrack || !(await videoTrack.canDecode())) {
+        throw new TimelineExportError("source-decode", source.label);
+      }
+      const audioTrack = await input.getPrimaryAudioTrack();
+      const actualChannels = audioTrack?.numberOfChannels ?? 0;
+      if (actualChannels !== source.channels) {
+        throw new TimelineExportError("source-decode", source.label);
+      }
+      if (audioTrack && !(await audioTrack.canDecode())) {
+        throw new TimelineExportError("source-decode", source.label);
+      }
+      const duration = await videoTrack.computeDuration();
+      assertClipsFitSource(plan, source, duration);
+      return { input, videoTrack, audioTrack };
+    }
+    throw new TimelineExportError("source-decode", source.label);
+  } catch (error) {
+    input.dispose();
+    throw error;
+  }
+}
+
+/** 源截断判定容差（秒）：与预检时长核对同一口径 */
+const SOURCE_TRUNCATION_EPSILON_S = 1e-3;
+
+/** 容器标称时长可能大于可解码时长；片段 out 越过实际时长按源截断阻断 */
+function assertClipsFitSource(
+  plan: TimelineExportPlan,
+  source: TimelineSource,
+  actualDuration: number,
+): void {
+  if (!Number.isFinite(actualDuration) || actualDuration <= 0) {
+    throw new TimelineExportError("source-decode", source.label);
+  }
+  for (const track of plan.data.tracks) {
+    for (const clip of track.clips) {
+      if (clip.sourceId !== source.id) continue;
+      if (clip.out > actualDuration + SOURCE_TRUNCATION_EPSILON_S) {
+        throw new TimelineExportError("source-decode", source.label);
+      }
+    }
+  }
+}
+
+/** 预检解码的最长边：只需证明可解码，不在这里按原图尺寸分配位图（6.1） */
+const IMAGE_PRECHECK_MAX_EDGE = 256;
+
+/**
+ * 图片逐源复核：先核对原图实际宽高（3.5），再解码一次让 CORS/解码错误在
+ * 渲染前暴露。尺寸探测复用添加素材时的权威路径；解码按小尺寸派生（6.1），
+ * 复用图片缓存以获得 signed 地址刷新与 429/503 过载重试（10.15.4.1.8），
+ * 不预加载原图；实际绘制时再按 `contain` 尺寸解码。
+ */
+async function verifyImageSource(
+  source: TimelineImageSource,
+  imageCache: TimelineImageCache,
+  signal?: AbortSignal,
+): Promise<void> {
+  throwIfAborted(signal);
+  let resolvedImage: Awaited<ReturnType<typeof resolveMediaUrlWithRetry>>;
+  try {
+    resolvedImage = await resolveMediaUrlWithRetry(source.src, { signal });
+  } catch {
+    throw new TimelineExportError("source-decode", source.label);
+  }
+  const { url } = resolvedImage;
+  throwIfAborted(signal);
+  const { w, h } = await loadMediaDimensions(url, false, 10_000, signal);
+  throwIfAborted(signal);
+  if (w !== source.width || h !== source.height) {
+    throw new TimelineExportError("source-decode", source.label);
+  }
+  const scale = Math.min(1, IMAGE_PRECHECK_MAX_EDGE / Math.max(source.width, source.height));
+  const bitmap = await imageCache.load(
+    source.src,
+    Math.max(1, Math.round(source.width * scale)),
+    Math.max(1, Math.round(source.height * scale)),
+    false,
+    signal,
+  );
+  throwIfAborted(signal);
+  if (!bitmap) throw new TimelineExportError("source-decode", source.label);
+}
+
+/** 逐源预检：图片解码 + 尺寸复核；视频/音频打开并核对轨道、声道与实际时长 */
+async function verifyAllSources(
+  plan: TimelineExportPlan,
+  inputs: Map<string, OpenSource>,
+  imageCache: TimelineImageCache,
+  signal?: AbortSignal,
+): Promise<void> {
+  for (const source of plan.sources) {
+    throwIfAborted(signal);
+    if (source.kind === "image") {
+      await verifyImageSource(source, imageCache, signal);
+      continue;
+    }
+    inputs.set(source.id, await openSource(source, plan, signal));
+  }
+}
+
+function imageTargetSize(
+  source: TimelineImageSource,
+  canvasWidth: number,
+  canvasHeight: number,
+): { width: number; height: number } {
+  const rect = containRect(canvasWidth, canvasHeight, source.width, source.height);
+  return {
+    width: Math.max(1, Math.min(source.width, Math.round(rect.width))),
+    height: Math.max(1, Math.min(source.height, Math.round(rect.height))),
+  };
+}
+
+async function renderVideo(
+  plan: TimelineExportPlan,
+  canvas: HTMLCanvasElement,
+  inputs: Map<string, OpenSource>,
+  imageCache: TimelineImageCache,
+  videoSource: CanvasSource,
+  opts: TimelineExportOptions,
+): Promise<void> {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new TimelineExportError("render");
+
+  const layout = timelineLayout(plan.data);
+  const videoTracks = layout.tracks.filter(
+    (trackLayout): trackLayout is TimelineVideoTrackLayout => trackLayout.kind === "video",
+  );
+  const cursors = new Map<string, number>();
+  const states = new Map<string, VisualState>();
+
+  const closeState = async (state: VisualState) => {
+    await state.iterator?.return(undefined);
+    state.iterator = null;
+    state.current = null;
+  };
+
+  try {
+    for (let frame = 0; frame < plan.frameCount; frame += 1) {
+      throwIfAborted(opts.signal);
+      const time = frame / TIMELINE_FPS;
+      ctx.save();
+      ctx.globalCompositeOperation = "source-over";
+      ctx.clearRect(0, 0, plan.width, plan.height);
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, plan.width, plan.height);
+
+      // 帧号即 30 fps 下的 tick；片段时间区间预先算好，逐帧只推进每轨游标
+      for (const trackLayout of videoTracks) {
+        const track = trackLayout.track;
+        const clips = trackLayout.clips;
+        let index = cursors.get(track.id) ?? 0;
+        while (index < clips.length && frame >= clips[index].endTick) index += 1;
+        cursors.set(track.id, index);
+        const clipLayout = index < clips.length && frame >= clips[index].startTick
+          ? clips[index]
+          : null;
+        if (!clipLayout) {
+          const stale = states.get(track.id);
+          if (stale) {
+            await closeState(stale);
+            states.delete(track.id);
+          }
+          continue;
+        }
+
+        let state = states.get(track.id);
+        if (!state || state.clipId !== clipLayout.clip.id) {
+          if (state) await closeState(state);
+          state = await createVisualState(
+            trackLayout,
+            clipLayout,
+            inputs,
+            imageCache,
+            plan.width,
+            plan.height,
+            opts.signal,
+          );
+          states.set(track.id, state);
+        }
+
+        if (state.kind === "image") {
+          if (state.bitmap) {
+            const box = containRect(plan.width, plan.height, state.bitmap.width, state.bitmap.height);
+            ctx.drawImage(state.bitmap, box.x, box.y, box.width, box.height);
+          }
+          continue;
+        }
+
+        const sourceTime = sourceTimeAt(clipLayout, time);
+        while (
+          state.current
+          && sourceTime >= state.current.timestamp + state.current.duration
+        ) {
+          const next = await state.iterator!.next();
+          if (next.done) {
+            // 迭代在片段区间结束前耗尽：容器标称时长大于实际可解码时长，
+            // 按源截断阻断，不得静默渲染黑帧（10.13.1）。
+            if (time < clipLayout.endTick / TIMELINE_FPS) {
+              throw new TimelineExportError("source-truncated", state.source.label);
+            }
+            state.current = null;
+            break;
+          }
+          state.current = next.value;
+        }
+        if (state.current) {
+          ctx.drawImage(state.current.canvas, 0, 0);
+        }
+      }
+      ctx.restore();
+
+      // 只钉住当前活动图片；离开活动窗口的位图立即关闭（6.4）
+      const activeImageKeys: string[] = [];
+      for (const state of states.values()) {
+        if (state.imageKey) activeImageKeys.push(state.imageKey);
+      }
+      imageCache.setPinned(activeImageKeys);
+      imageCache.pruneUnpinned();
+
+      await videoSource.add(frame / TIMELINE_FPS, 1 / TIMELINE_FPS);
+      opts.onProgress?.(((frame + 1) / plan.frameCount) * 80);
+    }
+    videoSource.close();
+  } finally {
+    for (const state of states.values()) await closeState(state);
+    // 渲染结束/取消后不再有活动图片，立即关闭全部位图（6.4）
+    imageCache.setPinned([]);
+    imageCache.pruneUnpinned();
+  }
+}
+
+async function createVisualState(
+  trackLayout: TimelineVideoTrackLayout,
+  clipLayout: TimelineVisualClipLayout,
+  inputs: Map<string, OpenSource>,
+  imageCache: TimelineImageCache,
+  canvasWidth: number,
+  canvasHeight: number,
+  signal: AbortSignal | undefined,
+): Promise<VisualState> {
+  const clip = clipLayout.clip;
+  const source = clipLayout.source;
+  if (source.kind === "image") {
+    const target = imageTargetSize(source, canvasWidth, canvasHeight);
+    const bitmap = await imageCache.load(source.src, target.width, target.height, false, signal);
+    throwIfAborted(signal);
+    if (!bitmap) throw new TimelineExportError("source-decode", source.label);
+    return {
+      trackId: trackLayout.track.id,
+      clipId: clip.id,
+      source,
+      kind: "image",
+      iterator: null,
+      current: null,
+      bitmap,
+      imageKey: timelineImageKey(source.src, target.width, target.height, false),
+    };
+  }
+
+  const opened = inputs.get(source.id);
+  if (!opened?.videoTrack) throw new TimelineExportError("source-decode", source.label);
+  throwIfAborted(signal);
+  const sink = new CanvasSink(opened.videoTrack, {
+    width: canvasWidth,
+    height: canvasHeight,
+    fit: "contain",
+    alpha: true,
+  });
+  const iterator = sink.canvases(clip.in, clip.out);
+  const first = await iterator.next();
+  if (first.done) throw new TimelineExportError("source-decode", source.label);
+  return {
+    trackId: trackLayout.track.id,
+    clipId: clip.id,
+    source,
+    kind: "video",
+    iterator,
+    current: first.value,
+    bitmap: null,
+    imageKey: null,
+  };
+}
+
+async function renderAudio(
+  plan: TimelineExportPlan,
+  inputs: Map<string, OpenSource>,
+  audioSource: AudioBufferSource,
+  opts: TimelineExportOptions,
+): Promise<void> {
+  const sinks = new Map<string, AudioBufferSink>();
+  const sinkOf = (clip: TimelineExportClip): AudioBufferSink | null => {
+    const opened = inputs.get(clip.source.id);
+    if (!opened?.audioTrack) return null;
+    let sink = sinks.get(clip.source.id);
+    if (!sink) {
+      sink = new AudioBufferSink(opened.audioTrack);
+      sinks.set(clip.source.id, sink);
+    }
+    return sink;
+  };
+
+  const chunks = planTimelineAudioChunks(plan.duration);
+  try {
+    for (let index = 0; index < chunks.length; index += 1) {
+      throwIfAborted(opts.signal);
+      const chunk = chunks[index];
+      const rendered = await renderAudioChunk(plan, chunk.start, chunk.end, chunk.samples, sinkOf, opts.signal);
+      await audioSource.add(rendered);
+      opts.onProgress?.(80 + ((index + 1) / chunks.length) * 10);
+    }
+    audioSource.close();
+  } catch (error) {
+    audioSource.close();
+    throw error;
+  }
+}
+
+async function renderAudioChunk(
+  plan: TimelineExportPlan,
+  chunkStart: number,
+  chunkEnd: number,
+  samples: number,
+  sinkOf: (clip: TimelineExportClip) => AudioBufferSink | null,
+  signal: AbortSignal | undefined,
+): Promise<AudioBuffer> {
+  const audible = plan.audioClips.filter((entry) => {
+    if (entry.track.muted || entry.clip.muted || entry.clip.volume <= 0) return false;
+    const start = entry.layout.startTick / TIMELINE_FPS;
+    const end = start + entry.layout.durationTicks / TIMELINE_FPS;
+    return start < chunkEnd && end > chunkStart;
+  });
+
+  if (audible.length === 0) {
+    return new AudioBuffer({
+      length: samples,
+      sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+      numberOfChannels: TIMELINE_EXPORT_AUDIO_CHANNELS,
+    });
+  }
+
+  const offline = new OfflineAudioContext(
+    TIMELINE_EXPORT_AUDIO_CHANNELS,
+    samples,
+    TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+  );
+
+  for (const entry of audible) {
+    throwIfAborted(signal);
+    const { clip, source, track } = entry;
+    const sink = sinkOf(entry);
+    if (!sink) throw new TimelineExportError("source-decode", source.label);
+    // 视频源片段的音频也按派生起点绝对定位（可视轨没有存储 start）
+    const clipStart = entry.layout.startTick / TIMELINE_FPS;
+    const clipEndTime = clipEnd(entry.layout);
+    const windowStart = Math.max(chunkStart, clipStart);
+    const windowEnd = Math.min(chunkEnd, clipEndTime);
+    if (windowEnd <= windowStart) continue;
+    const sourceStart = clip.in + (windowStart - clipStart);
+    const sourceEnd = clip.in + (windowEnd - clipStart);
+
+    const gain = offline.createGain();
+    // `audible` 已排除静音轨道，这里只需应用轨道与片段音量
+    gain.gain.value = track.volume * clip.volume;
+    gain.connect(offline.destination);
+
+    try {
+      let coveredEnd = sourceStart;
+      for await (const wrapped of sink.buffers(sourceStart, sourceEnd)) {
+        throwIfAborted(signal);
+        coveredEnd = Math.max(coveredEnd, wrapped.timestamp + wrapped.buffer.duration);
+        const timelineStart = clipStart + (wrapped.timestamp - clip.in);
+        // 解码块可能跨出片段/分块边界，按公共窗口裁剪后再起播
+        const segment = timelineAudioSegment(
+          timelineStart,
+          wrapped.buffer.duration,
+          windowStart,
+          windowEnd,
+          chunkStart,
+        );
+        if (!segment) continue;
+        const node = offline.createBufferSource();
+        node.buffer = wrapped.buffer;
+        node.connect(gain);
+        node.start(segment.when, segment.offset, segment.duration);
+      }
+      // 解码未覆盖到片段出点：源实际可解码时长短于声明范围，按源截断阻断，
+      // 不得静默产出缺尾静音（10.13.1）。
+      if (coveredEnd < sourceEnd - SOURCE_TRUNCATION_EPSILON_S) {
+        throw new TimelineExportError("source-truncated", source.label);
+      }
+    } catch (error) {
+      if (error instanceof TimelineExportError) throw error;
+      throw new TimelineExportError("source-decode", source.label);
+    }
+  }
+
+  return offline.startRendering();
+}
+
+async function uploadExport(
+  file: File,
+  opts: TimelineExportOptions & {
+    derivedPurpose: { projectId: string; timelineNodeId: string; intentId: string };
+    onUploadError?: (message: string) => void;
+  },
+): Promise<TimelineExportResult> {
+  const { outcomes } = await uploadMany([{ blob: file, filename: "timeline.mp4" }], {
+    source: "derived",
+    derivedPurpose: opts.derivedPurpose,
+    signal: opts.signal,
+    onProgress: (_index, progress) => {
+      if (progress.phase === "uploading") {
+        opts.onProgress?.(90 + progress.pct * 0.1);
+      }
+    },
+  });
+  const outcome = outcomes[0];
+  if (outcome?.result) {
+    return { key: outcome.result.key, size: file.size };
+  }
+  const reason = outcome?.error?.message;
+  // 保留服务端授权/配额等具体原因，供 UI 优先展示，不回退成笼统「导出失败」
+  if (reason) opts.onUploadError?.(reason);
+  throw new TimelineExportError("upload", reason);
+}
+
+/** 渲染并上传时间线导出产物；调用方先用 `prepareTimelineExport` 完成能力预检。 */
+export async function renderTimelineExport(
+  plan: TimelineExportPlan,
+  opts: TimelineExportOptions & {
+    derivedPurpose: { projectId: string; timelineNodeId: string; intentId: string };
+    onUploadError?: (message: string) => void;
+  },
+): Promise<TimelineExportResult> {
+  const inputs = new Map<string, OpenSource>();
+  const imageCache = new TimelineImageCache({
+    maxEntries: TIMELINE_IMAGE_CACHE_MAX_ENTRIES,
+    maxBytes: TIMELINE_IMAGE_CACHE_MAX_BYTES,
+  });
+  let output: Output<Mp4OutputFormat, BufferTarget> | null = null;
+  let finalized = false;
+
+  try {
+    await verifyAllSources(plan, inputs, imageCache, opts.signal);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = plan.width;
+    canvas.height = plan.height;
+    const videoSource = createTimelineVideoSource(canvas, plan.videoBitrate);
+    const audioSource = new AudioBufferSource({
+      codec: "aac",
+      quality: new Quality({
+        bitrate: TIMELINE_EXPORT_AUDIO_BITRATE,
+        bitrateMode: "constant",
+      }),
+      transform: {
+        numberOfChannels: TIMELINE_EXPORT_AUDIO_CHANNELS,
+        sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+      },
+    });
+
+    const target = new BufferTarget();
+    output = new Output({
+      format: new Mp4OutputFormat({ fastStart: "in-memory" }),
+      target,
+    });
+    output.addVideoTrack(videoSource, { frameRate: TIMELINE_FPS });
+    output.addAudioTrack(audioSource);
+    await output.start();
+
+    await renderVideo(plan, canvas, inputs, imageCache, videoSource, opts);
+    await renderAudio(plan, inputs, audioSource, opts);
+    await output.finalize();
+    finalized = true;
+    if (!target.buffer) throw new TimelineExportError("render");
+    const file = new File([target.buffer], "timeline.mp4", { type: "video/mp4" });
+    opts.onProgress?.(90);
+    return await uploadExport(file, opts);
+  } catch (error) {
+    if (opts.signal?.aborted) throw new TimelineExportError("aborted");
+    throw error;
+  } finally {
+    imageCache.dispose();
+    for (const opened of inputs.values()) opened.input.dispose();
+    inputs.clear();
+    // 取消只在这里执行一次：catch 里重复 cancel 会让编码器收到两次清理
+    if (output && !finalized) await output.cancel().catch(() => undefined);
+  }
+}

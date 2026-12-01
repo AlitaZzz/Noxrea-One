@@ -15,7 +15,7 @@
 2. **选区装饰只在空闲态显示**：`web/src/features/canvas/hooks/use-canvas-interaction.ts` 的 `showSelectionChrome = interaction.mode === "idle"` 是调查时唯一的可见性真相源。框选会话激活即进入 `box-selecting` 并隐藏装饰；调查时 `MarqueeSession.commit()` 只写入选区、不派发交互动作，因此框选松手后状态仍停留在 `box-selecting`，直到下一次点击才回到 `idle`——并非「松手即回到 idle」。这是聚合工具条「松手后出现」必须先拆分交互状态的原因（见 4.1 与第 9 节）。
 3. **现有选区外框不覆盖组节点**：`web/src/features/canvas/shared/canvas-derived.ts:185` 的 `computeSelectionFrame` 只统计 `!isGroupNode` 的选中节点，且少于 2 个时返回 null。它服务于批量连线（`InfiniteCanvas.tsx:1391` 的 `BatchConnectHandle`），不能直接作为聚合工具条的锚点：选中两个组时它为空；选中“组 + 散节点”时，散节点不足 2 个也为空，散节点 ≥2 个则只覆盖散节点。
 4. **编组 / 解组已有完整动作**：`web/src/features/canvas/hooks/use-group-operations.ts:92` 监听 `CANVAS_GROUP_NODES`，过滤掉组节点后要求至少 2 个；`:136` 监听 `CANVAS_UNGROUP_NODES`，解组所有选中组。键盘入口在 `web/src/features/canvas/hooks/use-canvas-keyboard.ts:172-181`。
-5. **复制 / 创建副本 / 删除已有完整动作**：`web/src/features/canvas/shared/canvas-edit-actions.ts:97` 的 `copySelection()`、`:139` 的 `duplicateSelection()`、`:468` 的 `deleteSelection()`。删除组会级联删除成员（`canvas-store.ts:455` 的容器型语义），解组则保留成员。
+5. **复制 / 创建副本 / 删除已有完整动作**：`web/src/features/canvas/shared/canvas-edit-actions.ts` 的 `createSelectionSnapshot()` + `copySelectionSnapshot()`、`duplicateSelection()`、`deleteSelection()`。删除组会级联删除成员（`canvas-store.ts:455` 的容器型语义），解组则保留成员。
 6. **多选没有统一动作入口**：节点右键菜单只有复制 / 创建副本 / 粘贴 / 删除（`web/src/features/canvas/controls/CanvasContextMenu.tsx:181-230`），没有编组 / 解组；编组目前主要靠快捷键和组节点自己的工具条，发现性低。
 7. **多选布局不存在**：`web/src/features/canvas/shared/group-layout.ts:29` 的 `GroupLayoutMode` 与 `arrangeGroup` 只处理组内相对坐标与组框尺寸，不能直接用于任意选中节点。
 8. **多选 per-node 工具条有可量化成本**：`specs/canvas-selection-chrome-scheduling.md:78` 记录 Ctrl+A 选中 129 节点时新增约 642 个元素（约 5 个/节点），出现 273ms + 109ms 长任务。聚合工具条可以直接消掉每个节点各挂一条工具条的 DOM 与挂载成本。
@@ -164,7 +164,7 @@ Phase 2 的「布局」按钮不改变上表的 Phase 1 按钮矩阵；其可见
 ### 4.5 更多菜单
 
 1. “更多”使用 `DropdownMenu`，菜单项为：
-   - 复制（`common.copy`）：调用 `copySelection()`；
+   - 复制（`common.copy`）：调用 `createSelectionSnapshot()`，快照非空时再调用 `copySelectionSnapshot()`；失败按统一反馈提示复制失败；
    - 删除（`common.delete`）：调用 `deleteSelection()`。
 2. 删除沿用现有语义：删除选中节点及选中连线；删除组会级联删除成员；不取消关联的生成任务。不新增确认弹窗，与 Delete 键、节点右键菜单的现有行为一致。
 3. 菜单项选择后关闭菜单；焦点按现有 `DropdownMenu` 约定回到触发器。
@@ -259,7 +259,7 @@ Phase 2 的「布局」按钮不改变上表的 Phase 1 按钮矩阵；其可见
 
 - 编组 / 解组：派发 `EventNames.CANVAS_GROUP_NODES` / `EventNames.CANVAS_UNGROUP_NODES`，不新增事件。
 - 术语统一：只改 i18n 文案值，不改 key；`common.group`、`node.group`、`node.groupWithCount`、`shortcuts.group`、`shortcuts.desc.group` 的中文统一为“编组”，`common.ungroup` 保持“解组”，英文保持 `Group`。
-- 创建副本 / 复制 / 删除：直接调用 `duplicateSelection()` / `copySelection()` / `deleteSelection()`，不复制实现。
+- 创建副本 / 复制 / 删除：直接调用 `duplicateSelection()` / `createSelectionSnapshot()` + `copySelectionSnapshot()` / `deleteSelection()`，不复制实现。
 - 键盘快捷键与工具条共用同一动作函数，不产生两套语义。
 - 不修改 `use-group-operations.ts` 的归属变换与历史逻辑；`canvas-edit-actions.ts` 的剪贴板协议已由 `specs/canvas-clipboard.md` 取代（删除语义不变），不再使用旧 `noxrea-nodes:` 文本载荷。
 

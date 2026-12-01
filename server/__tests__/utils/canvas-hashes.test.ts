@@ -42,6 +42,37 @@ describe("extractHashCountsFromCanvas", () => {
     expect(Object.fromEntries(counts)).toEqual({ [HASH_A]: 1, [HASH_B]: 2 });
   });
 
+  it("时间线素材箱 sources[].src 计入，即使没有 directorState 或未被片段使用", () => {
+    const counts = extractHashCountsFromCanvas({
+      nodes: [
+        {
+          data: {
+            sources: [
+              { id: "s1", src: key(HASH_A), kind: "image" },
+              { id: "s2", src: key(HASH_B), kind: "video" },
+              { id: "s3", src: key(HASH_A, ".jpg"), kind: "audio" },
+              { id: "s4", src: "https://example.com/a.png" },
+              { id: "s5" },
+            ],
+            tracks: [],
+          },
+        },
+      ],
+    });
+    expect(Object.fromEntries(counts)).toEqual({ [HASH_A]: 1, [HASH_B]: 1 });
+  });
+
+  it("畸形时间线 sources 结构不抛错且不计入", () => {
+    const counts = extractHashCountsFromCanvas({
+      nodes: [
+        { data: { sources: { 0: { src: key(HASH_A) } } } },
+        { data: { sources: [null, 1, "x", { src: 7 }] } },
+        { data: { sources: "x" } },
+      ],
+    });
+    expect(counts.size).toBe(0);
+  });
+
   it("同一 hash 的不同 key 形态在同一节点内只计一次", () => {
     const counts = extractHashCountsFromCanvas({
       nodes: [

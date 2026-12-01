@@ -221,6 +221,30 @@ describe("SaveManager page lifecycle", () => {
     expect(unload.defaultPrevented).toBe(false);
   });
 
+  it("prompts for transient editor drafts without marking the canvas dirty", () => {
+    saveManager.setUnloadPromptEligible(true);
+    saveManager.setTransientUnsaved(true);
+
+    const dirtyDraft = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirtyDraft);
+    expect(dirtyDraft.defaultPrevented).toBe(true);
+    expect(saveManager.getSavePhase()).toBe("unknown");
+
+    saveManager.setTransientUnsaved(false);
+    const cleanDraft = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(cleanDraft);
+    expect(cleanDraft.defaultPrevented).toBe(false);
+  });
+
+  it("never prompts for a transient draft outside the canvas route", () => {
+    saveManager.setUnloadPromptEligible(false);
+    saveManager.setTransientUnsaved(true);
+
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(false);
+  });
+
   it("never prompts on visibilitychange or pagehide", () => {
     saveManager.setUnloadPromptEligible(true);
     saveManager.markDirty();

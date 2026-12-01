@@ -1,0 +1,253 @@
+/**
+ * 轨道片段缩略条纯函数（规则 10.15.2 / 10.15.3.2–3.3 / 10.15.3.5）。
+ *
+ * 块几何、采样时间、帧钳制与解码尺寸都在这里计算；组件与调度器只消费结果。
+ * 采样块不是雪碧图：每块对应源时间栅格上的一个时间点，块宽由块高 × 源显示宽高比派生。
+ * 栅格以源时间 0 为原点、由片段的像素/秒比例映射；裁剪 in/out 只改变可见栅格范围，
+ * 已存在块的采样时间与宽度不随裁剪变化，两端由片段容器裁剪。
+ * 图片片段复用同一块几何，但按 `planPosterStrip` 重复平铺同一张海报：没有采样、
+ * 解码或缓存，块内容只由片段宽度与源宽高决定。
+ */
+import { TIMELINE_FPS, timelineTicks } from "@/features/canvas/timeline/model";
+
+import { TIMELINE_TRACK_HEIGHT } from "./geometry";
+
+export const FILMSTRIP_MAX_TILES = 63;
+const FILMSTRIP_LOGICAL_DECODE_HEIGHT = 64;
+const FILMSTRIP_MAX_DPR = 2;
+export const FILMSTRIP_JPEG_QUALITY = 0.72;
+export const FILMSTRIP_MAX_CACHE_BYTES = 64 * 1024 * 1024;
+export const FILMSTRIP_ROOT_MARGIN = "256px";
+export const FILMSTRIP_ZOOM_DEBOUNCE_MS = 150;
+export const FILMSTRIP_SOURCE_OPEN_TIMEOUT_MS = 20_000;
+export const FILMSTRIP_TILE_TIMEOUT_MS = 5_000;
+export const FILMSTRIP_SOURCE_TOTAL_TIMEOUT_MS = 300_000;
+
+/** 片段上下各 4px 内缩；轨道行与片段各 1px 边框（border-box），内容高度当前 53px */
+const FILMSTRIP_CLIP_INSET_Y = 4;
+const FILMSTRIP_TRACK_BORDER_Y = 1;
+const FILMSTRIP_CLIP_BORDER_Y = 1;
+export const FILMSTRIP_TILE_HEIGHT =
+  TIMELINE_TRACK_HEIGHT -
+  FILMSTRIP_CLIP_INSET_Y * 2 -
+  FILMSTRIP_TRACK_BORDER_Y -
+  FILMSTRIP_CLIP_BORDER_Y * 2;
+
+/**
+ * 胶片有效 DPR：排块、解码尺寸、组件订阅代次与缓存键统一使用该值。
+ * 非有限值按 1，钳制到 [1, FILMSTRIP_MAX_DPR]；原始 `devicePixelRatio`
+ * 在钳制范围内变化不构成新计划或新代次（10.15.3.2.3 / 10.15.3.3.2）。
+ */
+export function normalizeFilmstripDpr(rawDpr: number): number {
+  return Math.min(Math.max(Number.isFinite(rawDpr) ? rawDpr : 1, 1), FILMSTRIP_MAX_DPR);
+}
+
+export interface FilmstripTile {
+  index: number;
+  left: number;
+  width: number;
+  /** 解码/缓存使用的整数帧 tick（同一 tick 的多个块复用一张图） */
+  tick: number;
+}
+
+export interface FilmstripPlan {
+  tileHeight: number;
+  displayTileWidth: number;
+  decodeWidth: number;
+  decodeHeight: number;
+  tiles: FilmstripTile[];
+  /** 去重升序的采样 tick；传入 `CanvasSink.canvasesAtTimestamps` 时换算为秒 */
+  ticks: number[];
+}
+
+export interface FilmstripPlanInput {
+  clipIn: number;
+  clipOut: number;
+  clipWidth: number;
+  displayWidth: number;
+  displayHeight: number;
+  dpr: number;
+  /** 源首个可解码帧的 tick；缺省为 0（源栅格从源时间 0 开始） */
+  firstPlayableTick?: number;
+}
+
+function isPositiveFinite(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function filmstripCacheKey(
+  src: string,
+  tick: number,
+  decodeWidth: number,
+  decodeHeight: number,
+): string {
+  return `${src}|${tick}|${decodeWidth}|${decodeHeight}`;
+}
+
+export interface FilmstripTileGeometry {
+  tileHeight: number;
+  tileWidth: number;
+  /** 实际铺块宽度：`max(tileWidth, clipWidth / 63)`，密度下限保证块数上限 63 */
+  displayTileWidth: number;
+}
+
+/** 片段块几何：块高固定为内容高度，块宽按源显示宽高比，显示块宽受 63 块密度下限约束 */
+function filmstripTileGeometry(
+  clipWidth: number,
+  displayWidth?: number,
+  displayHeight?: number,
+): FilmstripTileGeometry | null {
+  if (
+    !isPositiveFinite(clipWidth)
+    || !isPositiveFinite(displayWidth)
+    || !isPositiveFinite(displayHeight)
+  ) {
+    return null;
+  }
+  const tileHeight = FILMSTRIP_TILE_HEIGHT;
+  const tileWidth = (tileHeight * displayWidth) / displayHeight;
+  if (!isPositiveFinite(tileWidth)) return null;
+  return {
+    tileHeight,
+    tileWidth,
+    displayTileWidth: Math.max(tileWidth, clipWidth / FILMSTRIP_MAX_TILES),
+  };
+}
+
+export interface PosterStripTile {
+  index: number;
+  left: number;
+  width: number;
+}
+
+export interface PosterStripPlan {
+  tileHeight: number;
+  displayTileWidth: number;
+  tiles: PosterStripTile[];
+}
+
+export interface PosterStripPlanInput {
+  /** 片段内容宽度（CSS px） */
+  clipWidth: number;
+  /** 图片片段时长（`clip.out`；图片片段 `in ≡ 0`） */
+  clipOut: number;
+  /** 源固有宽高；缺省或非法时返回 null（只显示海报），见 10.15.12.3 */
+  sourceWidth?: number;
+  sourceHeight?: number;
+}
+
+/**
+ * 图片片段的重复海报条计划（10.15.3.5）。
+ *
+ * 图片没有源时间采样：所有块内容相同，从片段左边缘按显示块宽平铺，
+ * 块数 `ceil(clipWidth / displayTileWidth)`，由密度下限保证不超过 63；
+ * 两端超出片段的部分由片段容器裁剪，末块不缩窄。
+ * 片段宽 <1px、时长 <1 帧或源宽高非法时返回 null（只显示海报）。
+ */
+export function planPosterStrip(input: PosterStripPlanInput): PosterStripPlan | null {
+  const { clipWidth, clipOut, sourceWidth, sourceHeight } = input;
+  if (!isPositiveFinite(clipWidth) || clipWidth < 1) return null;
+  if (!Number.isFinite(clipOut) || timelineTicks(clipOut) < 1) return null;
+  const geometry = filmstripTileGeometry(clipWidth, sourceWidth, sourceHeight);
+  if (!geometry) return null;
+  const count = Math.min(
+    FILMSTRIP_MAX_TILES,
+    Math.ceil(clipWidth / geometry.displayTileWidth - 1e-9),
+  );
+  if (count < 1) return null;
+  const tiles: PosterStripTile[] = [];
+  for (let index = 0; index < count; index += 1) {
+    tiles.push({
+      index,
+      left: index * geometry.displayTileWidth,
+      width: geometry.displayTileWidth,
+    });
+  }
+  return {
+    tileHeight: geometry.tileHeight,
+    displayTileWidth: geometry.displayTileWidth,
+    tiles,
+  };
+}
+
+/**
+ * 计算一个片段的胶片计划；宽 <1px、时长 <1 帧、尺寸非法或没有可采样帧时返回 null。
+ *
+ * 第 `index` 块采样源时间 `index × displayTileWidth / pixelsPerSecond`；片段内可见的
+ * 栅格索引为与 `[clip.in, clip.out)` 相交的范围，块数还受源帧数与 63 上限约束。
+ * `displayTileWidth` 下限保证块数上限 63；放大的块由 `object-cover` 居中裁切。
+ */
+export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
+  const { clipIn, clipOut, clipWidth, displayWidth, displayHeight } = input;
+  if (
+    !isPositiveFinite(clipWidth) ||
+    clipWidth < 1 ||
+    !isPositiveFinite(displayWidth) ||
+    !isPositiveFinite(displayHeight) ||
+    !Number.isFinite(clipIn) ||
+    !Number.isFinite(clipOut)
+  ) {
+    return null;
+  }
+  const duration = clipOut - clipIn;
+  if (!(duration > 0)) return null;
+
+  const inTick = timelineTicks(clipIn);
+  const outTick = timelineTicks(clipOut);
+  if (outTick - inTick < 1) return null;
+  const firstPlayableTick = Number.isFinite(input.firstPlayableTick)
+    ? Math.max(0, Math.ceil(input.firstPlayableTick as number))
+    : 0;
+  // 源首个可解码帧不早于片段 out 时没有可显示帧
+  if (firstPlayableTick >= outTick) return null;
+
+  const geometry = filmstripTileGeometry(clipWidth, displayWidth, displayHeight);
+  if (!geometry) return null;
+  const { tileHeight, displayTileWidth } = geometry;
+  const pixelsPerSecond = clipWidth / duration;
+  const inPixels = clipIn * pixelsPerSecond;
+  const outPixels = clipOut * pixelsPerSecond;
+  const startIndex = Math.floor(inPixels / displayTileWidth + 1e-9);
+  const rawEndIndex = Math.ceil(outPixels / displayTileWidth - 1e-9);
+  const availableFrames = outTick - inTick;
+  // 块数受源帧数与 63 上限约束；1 帧片段只排 1 块，不重复铺同一帧
+  const endIndex = Math.min(
+    rawEndIndex,
+    startIndex + FILMSTRIP_MAX_TILES,
+    startIndex + availableFrames,
+  );
+  if (endIndex <= startIndex) return null;
+  // 片段只有 1 帧时边缘栅格块可能覆盖到 in 之前；此时直接采样片段帧
+  const singleFrameTick = availableFrames === 1 ? Math.max(inTick, firstPlayableTick) : null;
+
+  const dpr = normalizeFilmstripDpr(input.dpr);
+  const decodeHeight = Math.max(1, Math.round(FILMSTRIP_LOGICAL_DECODE_HEIGHT * dpr));
+  const decodeWidth = Math.max(
+    1,
+    Math.round(displayTileWidth * (FILMSTRIP_LOGICAL_DECODE_HEIGHT / tileHeight) * dpr),
+  );
+
+  const tiles: FilmstripTile[] = [];
+  const tickSet = new Set<number>();
+  for (let index = startIndex; index < endIndex; index += 1) {
+    // 块宽恒定；两端超出片段的部分由容器的 overflow-hidden 裁剪，不缩窄末块
+    const left = index * displayTileWidth - inPixels;
+    const sampleSeconds = (index * displayTileWidth) / pixelsPerSecond;
+    // 取采样时刻所在帧（向下取整），保证 tick / fps < clip.out
+    const tick =
+      singleFrameTick ??
+      Math.max(firstPlayableTick, Math.floor(sampleSeconds * TIMELINE_FPS + 1e-9));
+    tiles.push({ index, left, width: displayTileWidth, tick });
+    tickSet.add(tick);
+  }
+  if (tiles.length === 0) return null;
+
+  return {
+    tileHeight,
+    displayTileWidth,
+    decodeWidth,
+    decodeHeight,
+    tiles,
+    ticks: [...tickSet].sort((a, b) => a - b),
+  };
+}

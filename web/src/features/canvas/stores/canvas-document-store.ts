@@ -234,6 +234,9 @@ export interface CanvasState {
   // 查看态不属于节点内容——不落库、不进撤销历史，刷新后不自动恢复）
   panoramaNodeId: string | null;
   setPanoramaNodeId: (id: string | null) => void;
+  // 时间线全屏编辑器宿主（与其余编辑态互斥；打开期间画布快捷键让权）
+  timelineNodeId: string | null;
+  setTimelineNodeId: (id: string | null) => void;
 
   /** 关闭不属于 nodeId 的编辑态（nodeId 传 null 即全部关闭） */
   closeForeignNodeEditors: (nodeId: string | null) => void;
@@ -276,7 +279,7 @@ export interface CanvasState {
  * - 目标节点被删除时需在 removeNodes 中同步清空——
  *   残留 id 本身无害（uid 会话内永不复用），但撤销会以同一 id 复活节点，
  *   不清空就会带着对应模式（展开/标注/裁剪/文本编辑/选帧）回来。
- * - 十个编辑态全局互斥（同一时刻只允许一个编辑浮层），由 applyNodeUiState
+ * - 全部编辑态全局互斥（同一时刻只允许一个编辑浮层），由 applyNodeUiState
  *   统一收口，调用方不再各自手工罗列关闭清单。
  */
 export const NODE_UI_STATE_KEYS = [
@@ -290,9 +293,22 @@ export const NODE_UI_STATE_KEYS = [
   "audioClipNodeId",
   "angleEditorNodeId",
   "panoramaNodeId",
+  "timelineNodeId",
 ] as const;
 
 type NodeUiStateKey = (typeof NODE_UI_STATE_KEYS)[number];
+
+/**
+ * 删除节点时同步清空的编辑态。
+ *
+ * 时间线编辑器是唯一例外：`TimelineEditorHost` 需要在节点消失后观察到
+ * 「节点已被删除」，按规则 7.7 提示并丢弃草稿；若 removeNodes 在同一批
+ * 原子更新里清空 `timelineNodeId`，宿主会直接卸载，提示路径永远不会执行。
+ * 其余编辑浮层没有删除提示语义，仍随节点删除同步清空。
+ */
+const NODE_UI_STATE_KEYS_CLEARED_ON_REMOVE = NODE_UI_STATE_KEYS.filter(
+  (key) => key !== "timelineNodeId",
+);
 
 /**
  * 媒体编辑面板宿主键（NODE_UI_STATE_KEYS 子集）。
@@ -390,6 +406,15 @@ function applyNodeUiState(key: NodeUiStateKey, id: string | null): Partial<Canva
   const patch: Partial<CanvasState> = {};
   for (const k of NODE_UI_STATE_KEYS) {
     (patch as Record<string, unknown>)[k] = k === key ? id : null;
+  }
+  return patch;
+}
+
+/** 清空全部编辑态宿主：项目切换后旧文档的节点 id 一律失效 */
+function clearedNodeUiState(): Partial<CanvasState> {
+  const patch: Partial<CanvasState> = {};
+  for (const k of NODE_UI_STATE_KEYS) {
+    (patch as Record<string, unknown>)[k] = null;
   }
   return patch;
 }
@@ -501,7 +526,7 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
           (e) => !removedIds.has(e.source) && !removedIds.has(e.target)
         ),
       };
-      for (const key of NODE_UI_STATE_KEYS) {
+      for (const key of NODE_UI_STATE_KEYS_CLEARED_ON_REMOVE) {
         const id = s[key];
         if (id && removedIds.has(id)) patch[key] = null;
       }
@@ -554,6 +579,8 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
   setAngleEditorNodeId: (id) => set(() => applyNodeUiState("angleEditorNodeId", id)),
   panoramaNodeId: null,
   setPanoramaNodeId: (id) => set(() => applyNodeUiState("panoramaNodeId", id)),
+  timelineNodeId: null,
+  setTimelineNodeId: (id) => set(() => applyNodeUiState("timelineNodeId", id)),
 
   closeForeignNodeEditors: (nodeId) => {
     set((s) => {
@@ -636,6 +663,9 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
       snapEnabled: data.snapEnabled ?? DEFAULT_SNAP_ENABLED,
       agentModel: data.agentModel ?? null,
       viewportSyncCount: get().viewportSyncCount + 1,
+      // 真正切换项目时旧文档的编辑态宿主全部失效；同项目恢复保留，避免
+      // 加载在途时的 evict/恢复冲掉已有过期态（时间线宿主也不得误报节点删除）
+      ...(isProjectSwitch ? clearedNodeUiState() : {}),
     });
   },
 }));

@@ -1,0 +1,1694 @@
+/**
+ * 时间线离散编辑操作（纯函数）。
+ *
+ * 所有操作返回新的 `TimelineNodeData`（sources/tracks/clips 均为新引用），
+ * 不改动入参。时间边界统一按整数帧 tick 比较；无法满足规则时返回错误，
+ * 由编辑器提示，不做静默修正（model-revision v3：主轨首尾相接，覆盖轨与音频轨按绝对起点）。
+ */
+import {
+  clipDurationTicks,
+  createTimelineId,
+  createTimelineTrack,
+  floorToFrame,
+  hasVisualClip,
+  nearestTimelinePreset,
+  sourceMap,
+  sourceUsableDuration,
+  TIMELINE_DEFAULT_IMAGE_DURATION,
+  TIMELINE_FPS,
+  TIMELINE_MAX_CLIPS,
+  TIMELINE_MAX_SOURCES,
+  type TimelineAudioClip,
+  type TimelineAudioTrack,
+  type TimelineClip,
+  type TimelineClipRef,
+  timelineLabelFrom,
+  type TimelineNodeData,
+  type TimelineSource,
+  timelineTicks,
+  type TimelineTrack,
+  type TimelineTrackKind,
+  timelineTrackNameFrom,
+  type TimelineVideoTrack,
+  type TimelineVisualClip,
+  totalClipCount,
+  trackClipLayouts,
+} from "./model";
+import { type ProbedSource, probedSourceVisualSize } from "./source-probe";
+
+export type TimelineEditError =
+  | "source-missing"
+  | "source-limit"
+  | "track-missing"
+  | "track-kind"
+  | "clip-limit"
+  | "invalid-time"
+  | "too-short"
+  | "overlap";
+
+export type TimelineEditResult<T = { data: TimelineNodeData }> =
+  | ({ ok: true } & T)
+  | { ok: false; reason: TimelineEditError };
+
+/** 跨轨落点：视频按主轨插入下标或覆盖轨绝对起点；音频按量化绝对起点。 */
+export type TimelineCrossTrackPlacement =
+  | { kind: "video"; targetIndex: number; start?: number }
+  | { kind: "audio"; start: number };
+
+/**
+ * 移动组落点：锚点已有目标轨时给出轨 id；热区时给出新建轨道区与帧对齐落点。
+ * `targetTrackId` 与 `newTrackKind` 互斥且必须恰有一个。
+ */
+export type TimelineMoveGroupPlacement =
+  | { targetTrackId: string; newTrackKind?: never; start: number }
+  | { targetTrackId?: never; newTrackKind: "video" | "audio"; start: number };
+
+/** 移动组提交结果：targetRefs 与输入 refs 同序、同长度，供 UI 一次写回选区。 */
+export interface TimelineMoveGroupResult {
+  data: TimelineNodeData;
+  targetRefs: TimelineClipRef[];
+}
+
+function fail(reason: TimelineEditError): { ok: false; reason: TimelineEditError } {
+  return { ok: false, reason };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function trackById(data: TimelineNodeData, trackId: string): TimelineTrack | undefined {
+  return data.tracks.find((track) => track.id === trackId);
+}
+
+/** UI 显示顺序：覆盖轨逆序显示在视频主轨上方，音频轨随后，与 TimelineTracks 的 trackRows 一致。 */
+function orderedTracks(data: TimelineNodeData): TimelineTrack[] {
+  const video = data.tracks.filter((track) => track.kind === "video");
+  const primary = video.filter((track) => isPrimaryTrack(track));
+  const overlays = video.filter((track) => !isPrimaryTrack(track)).reverse();
+  return [...overlays, ...primary, ...data.tracks.filter((track) => track.kind === "audio")];
+}
+
+function isPrimaryTrack(track: TimelineTrack): boolean {
+  return track.kind === "video" && track.role === "primary";
+}
+
+/** 主轨起点重排：按新顺序从 0 起重新写入每片段的绝对 start。 */
+function reflowPrimaryTrack(track: TimelineVideoTrack, sources: ReadonlyMap<string, TimelineSource>): TimelineVideoTrack {
+  let cursor = 0;
+  const clips = track.clips.map((clip) => {
+    const next = { ...clip, start: cursor / TIMELINE_FPS };
+    const source = sources.get(clip.sourceId);
+    if (source) cursor += clipDurationTicks(clip, source);
+    return next;
+  });
+  return { ...track, clips };
+}
+
+/** 删除/移出后清理空非主轨（覆盖轨与音频轨）；主轨始终保留。 */
+function pruneEmptyTracks(data: TimelineNodeData): TimelineNodeData {
+  const tracks = data.tracks.filter((track) => isPrimaryTrack(track) || track.clips.length > 0);
+  return tracks.length === data.tracks.length ? data : { ...data, tracks };
+}
+
+/**
+ * 覆盖轨按落点插入：起点落在既有片段内部时顺延到该片段结束，
+ * 起点不早于插入点的后续片段整体右移让位，保留原有空隙，结果保持按起点升序。
+ */
+function insertOverlayClip(
+  track: TimelineVideoTrack,
+  clip: TimelineVisualClip,
+  durationTicks: number,
+  requestedTick: number,
+  sources: ReadonlyMap<string, TimelineSource>,
+): TimelineVisualClip[] {
+  const layouts = trackClipLayouts(track, sources);
+  let startTick = Math.max(0, requestedTick);
+  for (const layout of layouts) {
+    if (layout.startTick < startTick && startTick < layout.endTick) startTick = layout.endTick;
+  }
+  const clips = track.clips.map((candidate) => {
+    const layout = layouts.find((item) => item.clip.id === candidate.id);
+    if (!layout || layout.startTick < startTick) return candidate;
+    return { ...candidate, start: (layout.startTick + durationTicks) / TIMELINE_FPS };
+  });
+  const insertAt = layouts.findIndex((layout) => layout.startTick >= startTick);
+  const inserted = { ...clip, start: startTick / TIMELINE_FPS };
+  if (insertAt < 0) clips.push(inserted);
+  else clips.splice(insertAt, 0, inserted);
+  return clips;
+}
+
+/** 主轨裁剪后重排所有主轨片段，使后续片段自动补空。 */
+function reflowVisualClipTracks(
+  data: TimelineNodeData,
+  sources: ReadonlyMap<string, TimelineSource>,
+): TimelineNodeData {
+  let changed = false;
+  const tracks = data.tracks.map((track) => {
+    if (track.kind !== "video" || !isPrimaryTrack(track)) return track as TimelineVideoTrack | TimelineTrack;
+    const reflowed = reflowPrimaryTrack(track, sources);
+    if (reflowed.clips.some((clip, index) => clip.start !== track.clips[index].start)) changed = true;
+    return reflowed;
+  });
+  return changed ? { ...data, tracks } : data;
+}
+
+function sourceById(data: TimelineNodeData, sourceId: string): TimelineSource | undefined {
+  return data.sources.find((source) => source.id === sourceId);
+}
+
+function trackKindOfSource(source: TimelineSource): TimelineTrackKind {
+  return source.kind === "audio" ? "audio" : "video";
+}
+
+/** 按谓词删除片段；视频/音频轨道的片段数组类型不同，收窄只在这里做一次 */
+function filterTrackClips(
+  track: TimelineTrack,
+  predicate: (clip: TimelineClip) => boolean,
+): TimelineTrack {
+  return track.kind === "video"
+    ? { ...track, clips: track.clips.filter(predicate) }
+    : { ...track, clips: track.clips.filter(predicate) };
+}
+
+function replaceTrack(data: TimelineNodeData, trackId: string, nextTrack: TimelineTrack): TimelineNodeData {
+  return {
+    ...data,
+    tracks: data.tracks.map((track) => (track.id === trackId ? nextTrack : track)),
+  };
+}
+
+function mapVisualClip(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  updater: (clip: TimelineVisualClip) => TimelineVisualClip,
+): TimelineNodeData | null {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "video") return null;
+  let found = false;
+  const clips = track.clips.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    found = true;
+    return updater(clip);
+  });
+  return found ? replaceTrack(data, trackId, { ...track, clips }) : null;
+}
+
+function mapAudioClip(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  updater: (clip: TimelineAudioClip) => TimelineAudioClip,
+): TimelineNodeData | null {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "audio") return null;
+  let found = false;
+  const clips = track.clips.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    found = true;
+    return updater(clip);
+  });
+  return found ? replaceTrack(data, trackId, { ...track, clips }) : null;
+}
+
+/** 轨道终点：所有片段起点与时长之和的最大值 */
+function trackEndTicks(track: TimelineTrack, sources: readonly TimelineSource[]): number {
+  return trackClipLayouts(track, sourceMap(sources))
+    .reduce((max, layout) => Math.max(max, layout.endTick), 0);
+}
+
+/** 同轨片段重叠检查：音频移动与覆盖轨自由移动共用 */
+function clipsOverlap(
+  clips: readonly TimelineClip[],
+  sources: ReadonlyMap<string, TimelineSource>,
+  startTick: number,
+  endTick: number,
+  excludeClipId?: string,
+  placedStarts?: ReadonlyMap<string, number>,
+): boolean {
+  return clips.some((clip) => {
+    if (clip.id === excludeClipId) return false;
+    const source = sources.get(clip.sourceId);
+    if (!source) return false;
+    const clipStart = placedStarts?.get(clip.id) ?? timelineTicks(clip.start);
+    const clipEnd = clipStart + clipDurationTicks(clip, source);
+    return startTick < clipEnd && clipStart < endTick;
+  });
+}
+
+/** 音频轨前一相邻片段结束（end ≤ 当前起点中最大的 end） */
+function audioPreviousEndTick(
+  track: TimelineAudioTrack,
+  sources: ReadonlyMap<string, TimelineSource>,
+  beforeTick: number,
+): number {
+  let end = 0;
+  for (const clip of track.clips) {
+    const source = sources.get(clip.sourceId);
+    if (!source) continue;
+    const clipEnd = timelineTicks(clip.start) + clipDurationTicks(clip, source);
+    if (clipEnd <= beforeTick) end = Math.max(end, clipEnd);
+  }
+  return end;
+}
+
+/** 空闲区段的右界：下一个片段起点，无后继时为无穷（不设产品时长上限） */
+function nextClipStartTick(
+  clips: readonly { id: string; start: number }[],
+  afterTick: number,
+  excludeClipId?: string,
+): number {
+  let start = Number.POSITIVE_INFINITY;
+  for (const clip of clips) {
+    if (clip.id === excludeClipId) continue;
+    const clipStart = timelineTicks(clip.start);
+    if (clipStart >= afterTick) start = Math.min(start, clipStart);
+  }
+  return start;
+}
+
+/** 音频轨后一相邻片段起点，无后继时为无穷 */
+function audioNextStartTick(
+  track: TimelineAudioTrack,
+  _sources: ReadonlyMap<string, TimelineSource>,
+  afterTick: number,
+): number {
+  return nextClipStartTick(track.clips, afterTick);
+}
+
+/** 用探测结果创建素材；src 必须是已通过严格存储 key 校验的源 key */
+export function createTimelineSource(
+  src: string,
+  probed: ProbedSource,
+  label: string,
+  sourceNodeId?: string,
+): TimelineSource {
+  const base = {
+    id: createTimelineId(),
+    src,
+    label: timelineLabelFrom(label),
+    ...(sourceNodeId ? { sourceNodeId } : {}),
+  };
+  // 显式挑选持久化字段：探测结果中的视频 displayWidth/displayHeight 只属于会话
+  switch (probed.kind) {
+    case "video":
+      return {
+        ...base,
+        kind: "video",
+        duration: probed.duration,
+        hasAudio: probed.hasAudio,
+        channels: probed.channels,
+      };
+    case "audio":
+      return {
+        ...base,
+        kind: "audio",
+        duration: probed.duration,
+        hasAudio: true,
+        channels: probed.channels,
+      };
+    case "image":
+      return { ...base, kind: "image", width: probed.width, height: probed.height };
+  }
+}
+
+export interface TimelineVisualSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * 首个视觉片段加入空默认画幅时的一次性比例匹配（10.15.4.2）。
+ * 只在该次提交恰好新增一个视觉片段时调用；`before` 必须是提交前的草稿。
+ * `addedVisualSizes` 每个新增视觉片段一项，尺寸不可得时为 `null`（不匹配）；
+ * 决定是否「单片段」的是新增视觉片段数，不是其中尺寸已知的个数。
+ */
+export function autoMatchFirstVisualClipPreset(
+  before: TimelineNodeData,
+  after: TimelineNodeData,
+  addedVisualSizes: readonly (TimelineVisualSize | null)[],
+): TimelineNodeData {
+  if (addedVisualSizes.length !== 1) return after;
+  const visualSize = addedVisualSizes[0];
+  if (!visualSize) return after;
+  if (before.width !== 1920 || before.height !== 1080) return after;
+  if (hasVisualClip(before)) return after;
+  const preset = nearestTimelinePreset(visualSize.width, visualSize.height);
+  return preset ? { ...after, width: preset.width, height: preset.height } : after;
+}
+
+/**
+ * 同 src 去重加入素材箱：已存在时复用，不新增；新素材返回追加后的文档。
+ */
+export function ensureTimelineSource(
+  data: TimelineNodeData,
+  source: TimelineSource,
+): TimelineEditResult<{ data: TimelineNodeData; sourceId: string }> {
+  const existing = data.sources.find((candidate) => candidate.src === source.src);
+  if (existing) return { ok: true, data, sourceId: existing.id };
+  if (data.sources.length >= TIMELINE_MAX_SOURCES) return fail("source-limit");
+  return {
+    ok: true,
+    data: { ...data, sources: [...data.sources, source] },
+    sourceId: source.id,
+  };
+}
+
+function preferredTrackFor(
+  data: TimelineNodeData,
+  source: TimelineSource,
+  preferredTrackId: string | null,
+): string | null {
+  const kind = source.kind === "audio" ? "audio" : "video";
+  const preferred = data.tracks.find((track) => track.id === preferredTrackId && track.kind === kind);
+  if (preferred) return preferred.id;
+  return data.tracks.find((track) => track.kind === kind)?.id ?? null;
+}
+
+/** 把素材放到首选同类轨道；没有同类轨道时先创建一条 */
+export function placeSourceClip(
+  data: TimelineNodeData,
+  sourceId: string,
+  playhead: number,
+  preferredTrackId: string | null,
+  afterClipId?: string,
+): TimelineEditResult<{ data: TimelineNodeData; trackId: string; clipId: string }> {
+  const source = sourceById(data, sourceId);
+  if (!source) return fail("source-missing");
+  const kind = trackKindOfSource(source);
+  let next = data;
+  let trackId = preferredTrackFor(next, source, preferredTrackId);
+  if (!trackId) {
+    const added = addTimelineTrack(next, kind);
+    if (!added.ok) return added;
+    next = added.data;
+    trackId = [...next.tracks].reverse().find((track) => track.kind === kind)?.id ?? null;
+    if (!trackId) return fail("track-missing");
+  }
+  const placed = addClip(next, sourceId, trackId, playhead, afterClipId);
+  if (!placed.ok) return placed;
+  return { ok: true, data: placed.data, trackId, clipId: placed.clipId };
+}
+
+/** 加入素材箱（同 src 去重）并放置片段；上传与画布候选共用同一条路径 */
+export function addTimelineSourceClip(
+  data: TimelineNodeData,
+  source: TimelineSource,
+  playhead: number,
+  preferredTrackId: string | null,
+  afterClipId?: string,
+): TimelineEditResult<{
+  data: TimelineNodeData;
+  sourceId: string;
+  trackId: string;
+  clipId: string;
+}> {
+  const ensured = ensureTimelineSource(data, source);
+  if (!ensured.ok) return ensured;
+  const placed = placeSourceClip(ensured.data, ensured.sourceId, playhead, preferredTrackId, afterClipId);
+  if (!placed.ok) return placed;
+  return {
+    ok: true,
+    data: placed.data,
+    sourceId: ensured.sourceId,
+    trackId: placed.trackId,
+    clipId: placed.clipId,
+  };
+}
+
+export interface TimelineSourceInsertion {
+  src: string;
+  probed: ProbedSource;
+  label: string;
+}
+
+export interface TimelineSourceBatchResult {
+  data: TimelineNodeData;
+  /** 最后一个成功放置的片段；全部失败时为 null */
+  lastSelection: { trackId: string; clipId: string } | null;
+  /** 每个新增可视片段一项，尺寸未知记 null（首个视觉片段画幅匹配用） */
+  visualSizes: (TimelineVisualSize | null)[];
+  /** 中途失败的原因；已放置的片段保留。未失败为 null */
+  failure: TimelineEditError | null;
+}
+
+/**
+ * 一批探测完成的素材按输入顺序连续放置（10.11.2.1）：首段按播放头落点，
+ * 后续段紧随同类的上一段。锚点按「可视 / 音频」分开记录：音频片段不接受
+ * afterClipId，共用单一锚点会被音频插入覆盖，导致后续可视片段回到播放头落点。
+ */
+export function addTimelineSourceBatch(
+  data: TimelineNodeData,
+  entries: readonly TimelineSourceInsertion[],
+  playhead: number,
+  preferredTrackId: string | null,
+): TimelineSourceBatchResult {
+  let working = data;
+  const visualSizes: (TimelineVisualSize | null)[] = [];
+  let lastSelection: TimelineSourceBatchResult["lastSelection"] = null;
+  const afterClipByKind = new Map<"visual" | "audio", string>();
+  for (const entry of entries) {
+    const kind = entry.probed.kind === "audio" ? "audio" : "visual";
+    const placed = addTimelineSourceClip(
+      working,
+      createTimelineSource(entry.src, entry.probed, entry.label),
+      playhead,
+      preferredTrackId,
+      afterClipByKind.get(kind),
+    );
+    if (!placed.ok) return { data: working, lastSelection, visualSizes, failure: placed.reason };
+    working = placed.data;
+    if (kind === "visual") visualSizes.push(probedSourceVisualSize(entry.probed));
+    afterClipByKind.set(kind, placed.clipId);
+    lastSelection = { trackId: placed.trackId, clipId: placed.clipId };
+  }
+  return { data: working, lastSelection, visualSizes, failure: null };
+}
+
+/**
+ * 新增轨道：视频轨追加为最上层覆盖轨（数组越靠后绘制越靠上），
+ * 音频轨追加到音频轨数组末尾。主轨只能由 `createEmptyTimelineData` 创建。
+ */
+export function addTimelineTrack(
+  data: TimelineNodeData,
+  kind: TimelineTrackKind,
+  name?: string,
+): TimelineEditResult {
+  const track = createTimelineTrack(kind, name);
+  if (kind === "audio") {
+    return { ok: true, data: { ...data, tracks: [...data.tracks, track] } };
+  }
+  const primaryIndex = data.tracks.findIndex((candidate) => isPrimaryTrack(candidate));
+  if (primaryIndex < 0) return fail("track-missing");
+  const lastVideoIndex = data.tracks.reduce(
+    (last, candidate, index) => (candidate.kind === "video" ? index : last),
+    primaryIndex,
+  );
+  const tracks = [...data.tracks];
+  tracks.splice(lastVideoIndex + 1, 0, track);
+  return { ok: true, data: { ...data, tracks } };
+}
+
+/** 只调整覆盖轨相对顺序；主轨固定在最底部且不参与排序 */
+export function moveVideoTrack(data: TimelineNodeData, trackId: string, direction: -1 | 1): TimelineEditResult {
+  const videoTracks = data.tracks.filter((track) => track.kind === "video" && track.role === "overlay");
+  const index = videoTracks.findIndex((track) => track.id === trackId);
+  if (index < 0) return fail("track-missing");
+  const target = index + direction;
+  if (target < 0 || target >= videoTracks.length) return fail("track-missing");
+  const sourceTrack = videoTracks[index];
+  const targetTrack = videoTracks[target];
+  return {
+    ok: true,
+    data: {
+      ...data,
+      tracks: data.tracks.map((track) => {
+        if (track.id === sourceTrack.id) return targetTrack;
+        if (track.id === targetTrack.id) return sourceTrack;
+        return track;
+      }),
+    },
+  };
+}
+
+function updateTrack(
+  data: TimelineNodeData,
+  trackId: string,
+  updater: (track: TimelineTrack) => TimelineTrack,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  const next = updater(track);
+  const normalized = next.name !== undefined
+    ? { ...next, name: timelineTrackNameFrom(next.name) }
+    : next;
+  return { ok: true, data: replaceTrack(data, trackId, normalized) };
+}
+
+export function setTrackVolume(data: TimelineNodeData, trackId: string, volume: number): TimelineEditResult {
+  return updateTrack(data, trackId, (track) => ({ ...track, volume: clamp(volume, 0, 1) }));
+}
+
+export function setTrackMuted(data: TimelineNodeData, trackId: string, muted: boolean): TimelineEditResult {
+  return updateTrack(data, trackId, (track) => ({ ...track, muted }));
+}
+
+export function setTrackName(data: TimelineNodeData, trackId: string, name: string): TimelineEditResult {
+  return updateTrack(data, trackId, (track) => ({ ...track, name }));
+}
+
+export function setClipVolume(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  volume: number,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  const next = track.kind === "video"
+    ? mapVisualClip(data, trackId, clipId, (clip) => ({ ...clip, volume: clamp(volume, 0, 1) }))
+    : mapAudioClip(data, trackId, clipId, (clip) => ({ ...clip, volume: clamp(volume, 0, 1) }));
+  return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+export function setClipMuted(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  muted: boolean,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  const next = track.kind === "video"
+    ? mapVisualClip(data, trackId, clipId, (clip) => ({ ...clip, muted }))
+    : mapAudioClip(data, trackId, clipId, (clip) => ({ ...clip, muted }));
+  return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+export function setTimelinePreset(data: TimelineNodeData, width: number, height: number): TimelineNodeData {
+  return { ...data, width, height };
+}
+
+/**
+ * 添加片段。
+ * - 主轨：按播放头下标插入，后续片段自动从 0 重排补空；
+ * - 覆盖轨：起点取量化后的落点按落点插入，后续片段右移让位，保留空隙且不重叠；
+ * - 音频轨：播放头优先，重叠时追加到轨道末尾。
+ * 图片默认 5 秒；不足 1 帧拒绝；音频 `afterClipId` 不参与。
+ */
+export function addClip(
+  data: TimelineNodeData,
+  sourceId: string,
+  trackId: string,
+  playhead: number,
+  afterClipId?: string,
+): TimelineEditResult<{ data: TimelineNodeData; clipId: string }> {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  const source = sourceById(data, sourceId);
+  if (!source) return fail("source-missing");
+  if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
+  const requestedTick = timelineTicks(playhead);
+  if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
+  const byId = sourceMap(data.sources);
+  const desiredTicks = source.kind === "image"
+    ? Math.round(TIMELINE_DEFAULT_IMAGE_DURATION * TIMELINE_FPS)
+    : timelineTicks(sourceUsableDuration(source));
+  if (desiredTicks < 1) return fail("too-short");
+  const out = desiredTicks / TIMELINE_FPS;
+
+  if (track.kind === "video") {
+    if (source.kind === "audio") return fail("track-kind");
+    const clip: TimelineVisualClip = {
+      id: createTimelineId(),
+      sourceId,
+      start: 0,
+      in: 0,
+      out,
+      volume: 1,
+    };
+    if (track.role === "primary") {
+      const layouts = trackClipLayouts(track, byId);
+      let index = layouts.findIndex((layout) => layout.startTick >= requestedTick);
+      if (index < 0) index = track.clips.length;
+      if (afterClipId) {
+        const afterIndex = track.clips.findIndex((candidate) => candidate.id === afterClipId);
+        if (afterIndex >= 0) index = afterIndex + 1;
+      }
+      const clips = [...track.clips];
+      clips.splice(index, 0, clip);
+      return {
+        ok: true,
+        data: replaceTrack(data, trackId, reflowPrimaryTrack({ ...track, clips }, byId)),
+        clipId: clip.id,
+      };
+    }
+    return {
+      ok: true,
+      data: replaceTrack(data, trackId, {
+        ...track,
+        clips: insertOverlayClip(track, clip, desiredTicks, requestedTick, byId),
+      }),
+      clipId: clip.id,
+    };
+  }
+
+  if (source.kind !== "audio") return fail("track-kind");
+  let startTick = requestedTick;
+  if (clipsOverlap(track.clips, byId, startTick, startTick + desiredTicks)) {
+    startTick = trackEndTicks(track, data.sources);
+  }
+  if (clipsOverlap(track.clips, byId, startTick, startTick + desiredTicks)) return fail("overlap");
+
+  const clip: TimelineAudioClip = {
+    id: createTimelineId(),
+    sourceId,
+    in: 0,
+    out,
+    start: startTick / TIMELINE_FPS,
+    volume: 1,
+  };
+  return {
+    ok: true,
+    data: replaceTrack(data, trackId, { ...track, clips: [...track.clips, clip] }),
+    clipId: clip.id,
+  };
+}
+
+/**
+ * 已有片段跨轨移动：只接受同类轨道。主轨按插入下标重排并补空；覆盖轨按绝对起点插入，
+ * 未给显式落点时沿用片段原起点。音频按目标轨绝对起点移动并保留空隙。
+ */
+export function moveClipToTrack(
+  data: TimelineNodeData,
+  sourceTrackId: string,
+  clipId: string,
+  targetTrackId: string,
+  placement:
+    | { kind: "video"; targetIndex: number; start?: number }
+    | { kind: "audio"; start: number },
+): TimelineEditResult {
+  const sourceTrack = trackById(data, sourceTrackId);
+  const targetTrack = trackById(data, targetTrackId);
+  if (!sourceTrack || !targetTrack) return fail("track-missing");
+
+  if (sourceTrack.kind === "video" && targetTrack.kind === "video") {
+    if (placement.kind !== "video"
+      || !Number.isInteger(placement.targetIndex)
+      || placement.targetIndex < 0) return fail("invalid-time");
+    const visualClip = sourceTrack.clips.find((candidate) => candidate.id === clipId);
+    if (!visualClip) return fail("track-missing");
+    if (sourceTrack.id === targetTrack.id) return { ok: true, data };
+    const source = sourceById(data, visualClip.sourceId);
+    if (!source || source.kind === "audio") return fail("source-missing");
+    const durationTicks = clipDurationTicks(visualClip, source);
+    const byId = sourceMap(data.sources);
+    let nextSource = filterTrackClips(sourceTrack, (candidate) => candidate.id !== clipId);
+    if (isPrimaryTrack(sourceTrack)) {
+      nextSource = reflowPrimaryTrack(nextSource as TimelineVideoTrack, byId);
+    }
+    let next = replaceTrack(data, sourceTrackId, nextSource);
+
+    if (targetTrack.role === "primary") {
+      if (placement.targetIndex > targetTrack.clips.length) return fail("invalid-time");
+      const clips: TimelineVisualClip[] = [...targetTrack.clips];
+      clips.splice(placement.targetIndex, 0, { ...visualClip, start: 0 });
+      next = replaceTrack(next, targetTrackId, reflowPrimaryTrack({ ...targetTrack, clips }, byId));
+    } else {
+      // 覆盖轨没有序列语义：显式落点优先，缺省沿用源片段原起点（规则 4.5），
+      // 两种入口的默认值一致；targetIndex 只为兼容主轨插入语义而保留。
+      const requested = placement.start !== undefined
+        ? timelineTicks(placement.start)
+        : timelineTicks(visualClip.start);
+      if (!Number.isFinite(requested) || requested < 0) return fail("invalid-time");
+      const clips = insertOverlayClip(targetTrack, visualClip, durationTicks, requested, byId);
+      next = replaceTrack(next, targetTrackId, { ...targetTrack, clips });
+    }
+    return { ok: true, data: pruneEmptyTracks(next) };
+  }
+
+  if (sourceTrack.kind === "audio" && targetTrack.kind === "audio") {
+    if (placement.kind !== "audio") return fail("track-kind");
+    const audioClip = sourceTrack.clips.find((candidate) => candidate.id === clipId);
+    if (!audioClip) return fail("track-missing");
+    if (sourceTrack.id === targetTrack.id) return { ok: true, data };
+    if (!Number.isFinite(placement.start)) return fail("invalid-time");
+    const source = sourceById(data, audioClip.sourceId);
+    if (!source || source.kind !== "audio") return fail("source-missing");
+    const durationTicks = clipDurationTicks(audioClip, source);
+    const startTick = timelineTicks(placement.start);
+    if (startTick < 0) return fail("invalid-time");
+    if (clipsOverlap(targetTrack.clips, sourceMap(data.sources), startTick, startTick + durationTicks)) {
+      return fail("overlap");
+    }
+    const nextSource = filterTrackClips(sourceTrack, (candidate) => candidate.id !== clipId);
+    const moved: TimelineAudioClip = { ...audioClip, start: startTick / TIMELINE_FPS };
+    const nextTarget: TimelineAudioTrack = { ...targetTrack, clips: [...targetTrack.clips, moved] };
+    // 与视频跨轨一致：移出后源音频轨若清空，按空轨规则在同一提交内删除。
+    return {
+      ok: true,
+      data: pruneEmptyTracks(
+        replaceTrack(replaceTrack(data, sourceTrackId, nextSource), targetTrackId, nextTarget),
+      ),
+    };
+  }
+
+  return fail("track-kind");
+}
+
+/**
+ * 整组跨轨/同轨移动（方案 A）：
+ * - 先全量校验引用、同类轨、片段类型、组内偏移与落点；
+ * - 主轨按统一插入下标连续写入并 reflow；覆盖轨按绝对起点 + 组内偏移精确放置，
+ *   音频按量化绝对起点 + 组内偏移写入，两者任一项重叠整组拒绝且不顺延既有片段；
+ * - 一次返回新文档，空源轨只在成功后清理一次。
+ */
+export function moveClipsToTrack(
+  data: TimelineNodeData,
+  refs: readonly TimelineClipRef[],
+  targetTrackId: string,
+  placement: TimelineCrossTrackPlacement,
+): TimelineEditResult {
+  if (refs.length === 0) return { ok: true, data };
+  const seen = new Set<string>();
+  const members: Array<{ ref: TimelineClipRef; track: TimelineTrack; clip: TimelineClip }> = [];
+  for (const ref of refs) {
+    const key = `${ref.trackId}\u0000${ref.clipId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const track = trackById(data, ref.trackId);
+    const clip = track?.clips.find((candidate) => candidate.id === ref.clipId);
+    if (!track || !clip) return fail("track-missing");
+    members.push({ ref, track, clip });
+  }
+  if (members.length === 0) return { ok: true, data };
+
+  const targetTrack = trackById(data, targetTrackId);
+  if (!targetTrack) return fail("track-missing");
+  const firstTrack = members[0].track;
+  const kind = firstTrack.kind;
+  const isVideo = kind === "video";
+  if (targetTrack.kind !== kind) return fail("track-kind");
+  if (members.some((member) => member.track.kind !== kind)) return fail("track-kind");
+  if (placement.kind !== (isVideo ? "video" : "audio")) return fail("track-kind");
+
+  const byId = sourceMap(data.sources);
+  const anchor = members[0];
+  for (const member of members) {
+    const source = byId.get(member.clip.sourceId);
+    if (!source) return fail("source-missing");
+    if (isVideo ? source.kind === "audio" : source.kind !== "audio") return fail("source-missing");
+    if (clipDurationTicks(member.clip, source) < 1) return fail("too-short");
+  }
+
+  // 同轨移动保持既有单轨语义：主轨走索引换位，覆盖轨/音频走帧位移。
+  if (members.every((member) => member.ref.trackId === targetTrackId)) {
+    if (isVideo && targetTrack.kind === "video" && isPrimaryTrack(targetTrack)) {
+      if (placement.kind !== "video" || !Number.isInteger(placement.targetIndex)) {
+        return fail("invalid-time");
+      }
+      return moveClipsToIndex(data, members.map((member) => member.ref), placement.targetIndex);
+    }
+    if (placement.start === undefined) return fail("invalid-time");
+    const anchorTicks = timelineTicks(anchor.clip.start);
+    const targetTicks = timelineTicks(placement.start);
+    return moveClips(data, members.map((member) => member.ref), targetTicks - anchorTicks);
+  }
+
+  const anchorTicks = timelineTicks(anchor.clip.start);
+  const offsets = members.map((member) => timelineTicks(member.clip.start) - anchorTicks);
+  if (offsets.some((offset) => !Number.isFinite(offset))) return fail("invalid-time");
+
+  // 先校验所有落点与重叠，全部合法后才构造结果文档。
+  let targetTicks: number[];
+  if (isVideo && targetTrack.kind === "video" && targetTrack.role === "primary") {
+    if (placement.kind !== "video"
+      || !Number.isInteger(placement.targetIndex)
+      || placement.targetIndex < 0
+      || placement.targetIndex > targetTrack.clips.length) return fail("invalid-time");
+    // 主轨按序列插入，不检查绝对起点；reflow 后保持组内相对顺序与首尾相接。
+    targetTicks = [];
+  } else {
+    const requested = placement.start;
+    if (requested === undefined || !Number.isFinite(requested)) return fail("invalid-time");
+    const requestedTick = timelineTicks(requested);
+    if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
+    const finalTicks = offsets.map((offset) => requestedTick + offset);
+    if (finalTicks.some((tick) => tick < 0)) return fail("invalid-time");
+    targetTicks = finalTicks;
+    // 落点型目标（覆盖轨与音频）要求精确放得下：成员与目标轨既有片段或其他成员
+    // 重叠即整组拒绝，不得顺延既有片段（10.24.2.2 / 10.24.6.4.1）；主轨目标按
+    // 序列插入并 reflow，不在此列。
+    const movingIds = new Set(members.map((member) => member.ref.clipId));
+    const existing = targetTrack.clips.filter((clip) => !movingIds.has(clip.id));
+    const targetStartById = new Map(
+      members.map((member, index) => [member.ref.clipId, targetTicks[index]]),
+    );
+    for (const [index, member] of members.entries()) {
+      const durationTicks = clipDurationTicks(member.clip, byId.get(member.clip.sourceId)!);
+      const otherMoving = members
+        .filter((candidate) => candidate.ref.clipId !== member.ref.clipId)
+        .map((candidate) => candidate.clip);
+      const start = targetTicks[index];
+      if (clipsOverlap(existing, byId, start, start + durationTicks)) return fail("overlap");
+      if (clipsOverlap(
+        otherMoving,
+        byId,
+        start,
+        start + durationTicks,
+        undefined,
+        targetStartById,
+      )) return fail("overlap");
+    }
+  }
+
+  const grouped = new Map<string, Set<string>>();
+  for (const member of members) {
+    const ids = grouped.get(member.ref.trackId) ?? new Set<string>();
+    ids.add(member.ref.clipId);
+    grouped.set(member.ref.trackId, ids);
+  }
+  let next = data;
+  for (const [trackId, ids] of grouped) {
+    const track = trackById(next, trackId);
+    if (!track) return fail("track-missing");
+    const clipped = filterTrackClips(track, (clip) => !ids.has(clip.id));
+    const nextTrack = track.kind === "video" && isPrimaryTrack(track)
+      ? reflowPrimaryTrack(clipped as TimelineVideoTrack, byId)
+      : clipped;
+    next = replaceTrack(next, trackId, nextTrack);
+  }
+  const currentTarget = trackById(next, targetTrackId);
+  if (!currentTarget) return fail("track-missing");
+  if (isVideo && currentTarget.kind === "video") {
+    const visualMembers = members as Array<{
+      ref: TimelineClipRef;
+      track: TimelineTrack;
+      clip: TimelineVisualClip;
+    }>;
+    if (currentTarget.role === "primary") {
+      if (placement.kind !== "video") return fail("track-kind");
+      const clips = [...currentTarget.clips];
+      clips.splice(placement.targetIndex, 0, ...visualMembers.map((member) => ({
+        ...member.clip,
+        start: 0,
+      })));
+      next = replaceTrack(next, targetTrackId, reflowPrimaryTrack(
+        { ...currentTarget, clips },
+        byId,
+      ));
+    } else {
+      // 覆盖轨按落点精确放置：重叠已在上方拒绝，既有片段保持绝对起点、不被顺延
+      //（10.24.2.2 / 10.24.6.4.1），只把移动成员按起点排序写入。
+      const inserted = visualMembers.map((member, index) => ({
+        ...member.clip,
+        start: targetTicks[index] / TIMELINE_FPS,
+      }));
+      const clips = [...currentTarget.clips, ...inserted].sort(
+        (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
+      );
+      next = replaceTrack(next, targetTrackId, { ...currentTarget, clips });
+    }
+  } else if (!isVideo && currentTarget.kind === "audio") {
+    if (placement.kind !== "audio") return fail("track-kind");
+    const moved = members.map((member, index) => ({
+      ...(member.clip as TimelineAudioClip),
+      start: targetTicks[index] / TIMELINE_FPS,
+    }));
+    const clips = [...currentTarget.clips, ...moved].sort(
+      (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
+    );
+    next = replaceTrack(next, targetTrackId, { ...currentTarget, clips });
+  } else {
+    return fail("track-kind");
+  }
+  return { ok: true, data: pruneEmptyTracks(next) };
+}
+
+interface MoveGroupMember {
+  ref: TimelineClipRef;
+  clip: TimelineClip;
+  durationTicks: number;
+  startTick: number;
+  section: TimelineTrackKind;
+  displayIndex: number;
+  /** 来源层级单元：同一源轨且同一轨道区的成员共享一条目标轨 */
+  layerKey: string;
+}
+
+/**
+ * OpenCut 式移动组跨轨提交（G1–G8）：
+ * - refs 与 anchorRef 冻结成员身份、时间偏移；同轨层级序以 refs 顺序为准；
+ * - 现有轨模式按锚点相对显示位置在同类轨道区分配互不占用的目标轨；
+ * - 新轨热区模式为锚点所在轨道区每个需要新位置的成员创建一条同类新轨，
+ *   异区成员仍在既有同类轨区解析；
+ * - 主轨按序列插入并 reflow，覆盖轨/音频按绝对落点 + 成员偏移；
+ * - 组内与组外重叠独立校验，整组零提交；一次返回新文档与同序 targetRefs。
+ *
+ * 时间偏移由本操作从 `data` 冻结（而非 UI 传入）：UI 与提交必须共用同一权威
+ * 草稿；由操作内部计算可避免 UI 快照与最新草稿不一致导致组内相对偏移漂移。
+ */
+export function moveMoveGroup(
+  data: TimelineNodeData,
+  refs: readonly TimelineClipRef[],
+  anchorRef: TimelineClipRef,
+  placement: TimelineMoveGroupPlacement,
+): TimelineEditResult<TimelineMoveGroupResult> {
+  if (refs.length === 0) return { ok: true, data, targetRefs: [] };
+  if (!Number.isFinite(placement.start)) return fail("invalid-time");
+  const targetTrackId = placement.targetTrackId;
+  const newTrackKind = placement.newTrackKind;
+  if ((targetTrackId === undefined) === (newTrackKind === undefined)) return fail("track-kind");
+
+  const ordered = orderedTracks(data);
+  const displayIndexOf = new Map(ordered.map((track, index) => [track.id, index]));
+  const byId = sourceMap(data.sources);
+  const seen = new Set<string>();
+  const members: MoveGroupMember[] = [];
+  for (const ref of refs) {
+    const key = `${ref.trackId}\u0000${ref.clipId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const track = trackById(data, ref.trackId);
+    const clip = track?.clips.find((candidate) => candidate.id === ref.clipId);
+    if (!track || !clip) return fail("track-missing");
+    const source = byId.get(clip.sourceId);
+    if (!source) return fail("source-missing");
+    if (track.kind === "video" ? source.kind === "audio" : source.kind !== "audio") {
+      return fail("source-missing");
+    }
+    const durationTicks = clipDurationTicks(clip, source);
+    if (durationTicks < 1) return fail("too-short");
+    const displayIndex = displayIndexOf.get(track.id);
+    if (displayIndex === undefined) return fail("track-missing");
+    members.push({
+      ref,
+      clip,
+      durationTicks,
+      startTick: track.kind === "video"
+        ? trackClipLayouts(track as TimelineVideoTrack, byId).find((layout) => layout.clip.id === clip.id)?.startTick ?? timelineTicks(clip.start)
+        : timelineTicks(clip.start),
+      section: track.kind,
+      displayIndex,
+      layerKey: `${track.kind}\u0000${track.id}`,
+    });
+  }
+
+  const anchorKey = `${anchorRef.trackId}\u0000${anchorRef.clipId}`;
+  const anchorIndex = members.findIndex((member) =>
+    `${member.ref.trackId}\u0000${member.ref.clipId}` === anchorKey);
+  if (anchorIndex < 0) return fail("track-missing");
+  const anchor = members[anchorIndex];
+  const offsets = members.map((member) => member.startTick - anchor.startTick);
+  if (offsets.some((offset) => !Number.isFinite(offset))) return fail("invalid-time");
+  const anchorTick = timelineTicks(placement.start);
+  if (!Number.isFinite(anchorTick) || anchorTick < 0) return fail("invalid-time");
+  if (offsets.some((offset) => anchorTick + offset < 0)) return fail("invalid-time");
+
+  const existingTargetTrack = targetTrackId === undefined ? undefined : trackById(data, targetTrackId);
+  if (targetTrackId !== undefined && !existingTargetTrack) return fail("track-missing");
+  if (existingTargetTrack && existingTargetTrack.kind !== anchor.section) return fail("track-kind");
+
+  // G2：同一源轨且同一轨道区的成员归入同一个来源层级单元，共享一条目标轨；
+  // 不同来源轨按显示序号保持相对层级。offset < 0 在锚点上方，> 0 在锚点下方。
+  const layerOffsetOf = (member: MoveGroupMember): number =>
+    member.layerKey === anchor.layerKey
+      ? 0
+      : displayIndexOf.get(member.ref.trackId)! - displayIndexOf.get(anchor.ref.trackId)!;
+  const layerGroups = new Map<string, {
+    key: string;
+    member: MoveGroupMember;
+    indices: number[];
+    offset: number;
+  }>();
+  for (const [index, member] of members.entries()) {
+    const existing = layerGroups.get(member.layerKey);
+    if (existing) {
+      existing.indices.push(index);
+      continue;
+    }
+    layerGroups.set(member.layerKey, {
+      key: member.layerKey,
+      member,
+      indices: [index],
+      offset: layerOffsetOf(member),
+    });
+  }
+  const orderedLayers = [...layerGroups.values()]
+    .sort((a, b) => a.offset - b.offset || a.member.section.localeCompare(b.member.section) || a.indices[0] - b.indices[0]);
+  const targetByMember = new Array<string | null>(members.length).fill(null);
+  const occupied = new Set<string>();
+  let document = data;
+
+  if (targetTrackId !== undefined) {
+    const anchorLayer = layerGroups.get(anchor.layerKey)!;
+    for (const index of anchorLayer.indices) targetByMember[index] = targetTrackId;
+    occupied.add(targetTrackId);
+    const anchorTargetIndex = ordered.findIndex((track) => track.id === targetTrackId);
+    // G3.2：上方来源层级单元从锚点目标轨向 UI 上方、下方单元向 UI 下方，
+    // 逐条找最近的同类型未占用轨；同一单元内的成员共享该轨。
+    const above = orderedLayers.filter((layer) =>
+      layer.key !== anchor.layerKey && layer.offset < 0).reverse();
+    const below = orderedLayers.filter((layer) =>
+      layer.key !== anchor.layerKey && layer.offset > 0);
+    const assignDirection = (layers: readonly (typeof orderedLayers)[number][], direction: -1 | 1) => {
+      for (const layer of layers) {
+        let chosen: string | null = null;
+        for (let slot = anchorTargetIndex + direction;
+          slot >= 0 && slot < ordered.length;
+          slot += direction) {
+          const track = ordered[slot];
+          if (track.kind === layer.member.section && !occupied.has(track.id)) {
+            chosen = track.id;
+            break;
+          }
+        }
+        if (!chosen) return fail("track-missing");
+        occupied.add(chosen);
+        for (const index of layer.indices) targetByMember[index] = chosen;
+      }
+      return null;
+    };
+    const failure = assignDirection(above, -1) ?? assignDirection(below, 1);
+    if (failure) return failure;
+  } else {
+    // 新轨热区：锚点区每个需要新位置的来源层级单元各建一条同类轨；
+    // 同一单元内成员共用该轨，异区单元落在既有同类轨。
+    const section = newTrackKind!;
+    if (section !== anchor.section) return fail("track-kind");
+    const sectionLayers = orderedLayers.filter((layer) => layer.member.section === section);
+    const newIds: string[] = [];
+    for (let slot = 0; slot < sectionLayers.length; slot += 1) {
+      const added = addTimelineTrack(document, section);
+      if (!added.ok) return added;
+      document = added.data;
+      const created = document.tracks.find((track) =>
+        track.kind === section && !newIds.includes(track.id)
+        && !data.tracks.some((existing) => existing.id === track.id));
+      if (!created) return fail("track-missing");
+      newIds.push(created.id);
+    }
+    // addTimelineTrack 连续建视频轨时每条新轨都插为最上层覆盖轨，创建顺序与显示顺序相反。
+    // 按相对层级从下到上分配：offset 最大（最下方单元）取第一条新轨，最小（最上方）取最后一条。
+    sectionLayers.forEach((layer, slot) => {
+      const chosen = section === "video" ? newIds[newIds.length - 1 - slot] : newIds[slot];
+      for (const index of layer.indices) targetByMember[index] = chosen;
+    });
+    // 异区成员：从锚点源轨的全局显示位置按 offset 方向找最近的同类型未占用轨。
+    // offset 为 0 时允许留在原轨（G3.6 无操作成员），但不占用其他成员的轨。
+    const anchorDisplayIndex = displayIndexOf.get(anchor.ref.trackId)!;
+    for (const layer of orderedLayers) {
+      if (layer.member.section === section) continue;
+      const ownSectionTracks = ordered.filter((track) => track.kind === layer.member.section);
+      if (ownSectionTracks.length === 0) return fail("track-missing");
+      let chosen: string | null = null;
+      if (layer.offset === 0 && !occupied.has(layer.member.ref.trackId)) {
+        chosen = layer.member.ref.trackId;
+      } else {
+        const direction = layer.offset < 0 ? -1 : 1;
+        for (let slot = anchorDisplayIndex + direction;
+          slot >= 0 && slot < ordered.length;
+          slot += direction) {
+          const track = ordered[slot];
+          if (track.kind === layer.member.section && !occupied.has(track.id)) {
+            chosen = track.id;
+            break;
+          }
+        }
+      }
+      if (!chosen) return fail("track-missing");
+      occupied.add(chosen);
+      for (const index of layer.indices) targetByMember[index] = chosen;
+    }
+  }
+
+  if (targetByMember.some((id) => id === null)) return fail("track-missing");
+  const starts = members.map((_, index) => anchorTick + offsets[index]);
+  const primaryInsert = new Map<string, number>();
+  for (const [index, member] of members.entries()) {
+    const trackId = targetByMember[index]!;
+    const track = trackById(document, trackId);
+    if (!track || track.kind !== member.section) return fail("track-kind");
+    if (member.section === "video" && isPrimaryTrack(track)) {
+      const layouts = trackClipLayouts(track as TimelineVideoTrack, byId);
+      const at = layouts.findIndex((layout) => layout.startTick >= anchorTick);
+      primaryInsert.set(trackId, at < 0 ? track.clips.length : at);
+    }
+  }
+
+  // 独立校验每条目标轨：移除本组成员后，检查绝对落点与其他片段及组内成员冲突。
+  const byTarget = new Map<string, number[]>();
+  for (const [index, id] of targetByMember.entries()) {
+    const list = byTarget.get(id!) ?? [];
+    list.push(index);
+    byTarget.set(id!, list);
+  }
+  for (const [trackId, indices] of byTarget) {
+    const track = trackById(document, trackId)!;
+    if (track.kind === "video" && isPrimaryTrack(track)) continue;
+    for (const index of indices) {
+      const member = members[index];
+      const start = starts[index];
+      const otherMembers = indices.filter((candidate) => candidate !== index).map((candidate) => members[candidate]);
+      const placedStarts = new Map(
+        indices.map((candidate) => [members[candidate].ref.clipId, starts[candidate]]),
+      );
+      if (clipsOverlap(
+        track.clips.filter((clip) => !indices.some((candidate) => members[candidate].ref.clipId === clip.id)),
+        byId, start, start + member.durationTicks,
+      )) return fail("overlap");
+      if (clipsOverlap(otherMembers.map((item) => item.clip), byId,
+        start, start + member.durationTicks, undefined, placedStarts)) return fail("overlap");
+    }
+  }
+
+  // 一次移除所有来源成员，再按目标轨写入；空源轨在成功后统一清理一次。
+  const grouped = new Map<string, Set<string>>();
+  for (const member of members) {
+    const ids = grouped.get(member.ref.trackId) ?? new Set<string>();
+    ids.add(member.ref.clipId);
+    grouped.set(member.ref.trackId, ids);
+  }
+  for (const [trackId, ids] of grouped) {
+    const track = trackById(document, trackId);
+    if (!track) return fail("track-missing");
+    document = replaceTrack(document, trackId, filterTrackClips(track, (clip) => !ids.has(clip.id)));
+  }
+  const inserted = new Map<string, Array<{ clip: TimelineClip; start: number; durationTicks: number }>>();
+  for (const [index, member] of members.entries()) {
+    const trackId = targetByMember[index]!;
+    const list = inserted.get(trackId) ?? [];
+    list.push({ clip: member.clip, start: starts[index], durationTicks: member.durationTicks });
+    inserted.set(trackId, list);
+  }
+  for (const [trackId, list] of inserted) {
+    const track = trackById(document, trackId);
+    if (!track) return fail("track-missing");
+    if (track.kind === "video") {
+      const videoTrack = track as TimelineVideoTrack;
+      if (isPrimaryTrack(videoTrack)) {
+        const clips = [...videoTrack.clips];
+        clips.splice(primaryInsert.get(trackId) ?? clips.length, 0,
+          ...list.map(({ clip }) => ({ ...(clip as TimelineVisualClip), start: 0 })));
+        document = replaceTrack(document, trackId, reflowPrimaryTrack({ ...videoTrack, clips }, byId));
+      } else {
+        const layouts = trackClipLayouts(videoTrack, byId);
+        const candidates = [
+          ...layouts.map((layout) => ({
+            clip: layout.clip, startTick: layout.startTick, endTick: layout.endTick, priority: 1,
+          })),
+          ...list.map(({ clip, start, durationTicks }) => ({
+            clip: clip as TimelineVisualClip, startTick: start, endTick: start + durationTicks, priority: 0,
+          })),
+        ].sort((a, b) => a.startTick - b.startTick || a.priority - b.priority || a.endTick - b.endTick);
+        let cursor = 0;
+        const clips = candidates.map((candidate) => {
+          const startTick = Math.max(cursor, candidate.startTick);
+          cursor = startTick + candidate.endTick - candidate.startTick;
+          return { ...candidate.clip, start: startTick / TIMELINE_FPS };
+        });
+        document = replaceTrack(document, trackId, { ...videoTrack, clips });
+      }
+    } else {
+      const clips = [
+        ...(track.clips as TimelineAudioClip[]),
+        ...list.map(({ clip, start }) => ({ ...(clip as TimelineAudioClip), start: start / TIMELINE_FPS })),
+      ].sort((a, b) => timelineTicks(a.start) - timelineTicks(b.start));
+      document = replaceTrack(document, trackId, { ...track, clips });
+    }
+  }
+  document = pruneEmptyTracks(reflowVisualClipTracks(document, byId));
+
+  const locations = new Map<string, string>();
+  for (const track of document.tracks) {
+    for (const clip of track.clips) locations.set(clip.id, track.id);
+  }
+  const targetRefs = members.map((member) => {
+    const trackId = locations.get(member.ref.clipId);
+    return trackId ? { trackId, clipId: member.ref.clipId } : member.ref;
+  });
+  const changed = members.some((member, index) =>
+    locations.get(member.ref.clipId) !== member.ref.trackId
+    || starts[index] !== member.startTick);
+  return { ok: true, data: changed ? document : data, targetRefs };
+}
+
+/**
+ * 同轨自由移动：音频片段与覆盖轨视频片段都按绝对起点移动，无隐式时长上限；
+ * 重叠返回错误供拖动显示无效态。主轨靠序列重排，不走本入口。
+ */
+export function moveClip(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  nextStart: number,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  if (track.kind === "video" && isPrimaryTrack(track)) return fail("track-kind");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return fail("track-missing");
+  const source = sourceById(data, clip.sourceId);
+  if (!source) return fail("source-missing");
+  if (track.kind === "video" ? source.kind === "audio" : source.kind !== "audio") {
+    return fail("source-missing");
+  }
+  const durationTicks = clipDurationTicks(clip, source);
+  const requested = timelineTicks(nextStart);
+  if (!Number.isFinite(requested) || requested < 0) return fail("invalid-time");
+  if (clipsOverlap(track.clips, sourceMap(data.sources), requested, requested + durationTicks, clipId)) {
+    return fail("overlap");
+  }
+  const next = track.kind === "audio"
+    ? mapAudioClip(data, trackId, clipId, (current) => ({
+        ...current,
+        start: requested / TIMELINE_FPS,
+      }))
+    : mapVisualClip(data, trackId, clipId, (current) => ({
+        ...current,
+        start: requested / TIMELINE_FPS,
+      }));
+  if (!next) return fail("track-missing");
+  if (track.kind === "video") {
+    // 覆盖轨以「按起点升序」为解析与导出逐帧游标的前提；同轨移动可能跨过其他片段，
+    // 松手后必须重排，禁止留下仅在本会话内可见的乱序文档。
+    const moved = trackById(next, trackId);
+    if (moved?.kind === "video") {
+      const sorted = [...moved.clips].sort(
+        (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
+      );
+      const reordered = sorted.some((candidate, index) => candidate !== moved.clips[index]);
+      if (reordered) return { ok: true, data: replaceTrack(next, trackId, { ...moved, clips: sorted }) };
+    }
+  }
+  return { ok: true, data: next };
+}
+
+/**
+ * 主轨片段换位：splice 后按新顺序从 0 重排补空。覆盖轨使用绝对起点，换位由跨轨移动入口处理。
+ */
+export function moveClipToIndex(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  targetIndex: number,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "video" || !isPrimaryTrack(track)) return fail("track-kind");
+  const index = track.clips.findIndex((clip) => clip.id === clipId);
+  if (index < 0) return fail("track-missing");
+  if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= track.clips.length) {
+    return fail("invalid-time");
+  }
+  if (targetIndex === index) return { ok: true, data };
+  const clips = [...track.clips];
+  const [clip] = clips.splice(index, 1);
+  clips.splice(targetIndex, 0, clip);
+  const reflowed = reflowPrimaryTrack({ ...track, clips }, sourceMap(data.sources));
+  return { ok: true, data: replaceTrack(data, trackId, reflowed) };
+}
+
+/**
+ * 裁剪片段：edge 为左/右把手，delta 为指针位移（秒，向右为正）。
+ * - 主轨：左裁剪改源内 in 且起点仍为 0（涟漪），右裁剪只改源内 out；后续片段自动补空；
+ * - 覆盖轨：左/右裁剪只改源内 in/out，绝对 start 不变，右界受同轨下片段起点约束；
+ * - 音频轨：左裁剪同步改 start，右裁剪受下一片段起点约束，无产品时长上限。
+ */
+export function trimClip(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  edge: "left" | "right",
+  delta: number,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  const byId = sourceMap(data.sources);
+
+  if (track.kind === "video") {
+    const clip = track.clips.find((candidate) => candidate.id === clipId);
+    if (!clip) return fail("track-missing");
+    const source = sourceById(data, clip.sourceId);
+    if (!source || source.kind === "audio") return fail("source-missing");
+    const layouts = trackClipLayouts(track, byId);
+    const layout = layouts.find((candidate) => candidate.clip.id === clipId);
+    if (!layout) return fail("source-missing");
+    const curTicks = layout.durationTicks;
+    const deltaTicks = Math.round(delta * TIMELINE_FPS);
+    const inTick = timelineTicks(clip.in);
+    const outTick = timelineTicks(clip.out);
+    const startTick = timelineTicks(clip.start);
+    const primary = isPrimaryTrack(track);
+    const nextStart = primary
+      ? Number.POSITIVE_INFINITY
+      : nextClipStartTick(track.clips, (startTick + curTicks) / TIMELINE_FPS, clipId);
+    const budget = primary ? Number.POSITIVE_INFINITY : Math.max(1, nextStart - startTick);
+    const sourceOutTick = source.kind === "image"
+      ? Number.MAX_SAFE_INTEGER
+      : timelineTicks(floorToFrame(source.duration));
+
+    if (source.kind === "image") {
+      const requested = edge === "left" ? outTick - deltaTicks : outTick + deltaTicks;
+      const nextOut = clamp(requested, 1, Math.min(Math.max(budget, curTicks), sourceOutTick));
+      if (nextOut < 1) return fail("too-short");
+      const next = mapVisualClip(data, trackId, clipId, (current) => ({
+        ...current,
+        out: nextOut / TIMELINE_FPS,
+      }));
+      if (!next) return fail("track-missing");
+      return primary ? { ok: true, data: reflowVisualClipTracks(next, byId) } : { ok: true, data: next };
+    }
+
+    if (edge === "left") {
+      const duration = clamp(curTicks - deltaTicks, 1, Math.min(outTick, budget));
+      if (duration < 1) return fail("too-short");
+      const nextIn = outTick - duration;
+      const next = mapVisualClip(data, trackId, clipId, (current) => ({
+        ...current,
+        in: nextIn / TIMELINE_FPS,
+        start: primary ? 0 : current.start,
+      }));
+      if (!next) return fail("track-missing");
+      return primary ? { ok: true, data: reflowVisualClipTracks(next, byId) } : { ok: true, data: next };
+    }
+
+    const maxOut = Math.min(sourceOutTick, inTick + budget);
+    const nextOut = clamp(outTick + deltaTicks, inTick + 1, maxOut);
+    if (nextOut - inTick < 1) return fail("too-short");
+    const next = mapVisualClip(data, trackId, clipId, (current) => ({
+      ...current,
+      out: nextOut / TIMELINE_FPS,
+    }));
+    if (!next) return fail("track-missing");
+    return primary ? { ok: true, data: reflowVisualClipTracks(next, byId) } : { ok: true, data: next };
+  }
+
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return fail("track-missing");
+  const source = sourceById(data, clip.sourceId);
+  if (!source || source.kind !== "audio") return fail("source-missing");
+
+  const deltaTicks = Math.round(delta * TIMELINE_FPS);
+  const inTick = timelineTicks(clip.in);
+  const outTick = timelineTicks(clip.out);
+  const startTick = timelineTicks(clip.start);
+  const endTick = startTick + clipDurationTicks(clip, source);
+  const prevEnd = audioPreviousEndTick(track, byId, startTick);
+  const nextStart = audioNextStartTick(track, byId, endTick);
+
+  if (edge === "left") {
+    const maxIn = outTick - 1;
+    const nextIn = clamp(inTick + deltaTicks, 0, maxIn);
+    const nextStartValue = startTick + (nextIn - inTick);
+    if (nextStartValue < 0 || nextStartValue < prevEnd) return fail("overlap");
+    const next = mapAudioClip(data, trackId, clipId, (current) => ({
+      ...current,
+      in: nextIn / TIMELINE_FPS,
+      start: nextStartValue / TIMELINE_FPS,
+    }));
+    return next ? { ok: true, data: next } : fail("track-missing");
+  }
+
+  // out 是源内时间，右边界按源时长钳制后再换算回时间线终点与后一片段比较；
+  // 只比较 out 会漏掉 start > 0 时把终点推过 nextStart 的情况。
+  const maxSourceOut = timelineTicks(floorToFrame(source.duration));
+  const nextOut = clamp(outTick + deltaTicks, inTick + 1, maxSourceOut);
+  if (nextOut - inTick < 1) return fail("too-short");
+  if (startTick + (nextOut - inTick) > nextStart) return fail("overlap");
+  const next = mapAudioClip(data, trackId, clipId, (current) => ({
+    ...current,
+    out: nextOut / TIMELINE_FPS,
+  }));
+  return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+/** 在播放头处分割片段；两侧均不足 1 帧或片段数已满时拒绝 */
+export function splitClip(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  playhead: number,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  const index = track.clips.findIndex((clip) => clip.id === clipId);
+  if (index < 0) return fail("track-missing");
+  if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
+
+  if (track.kind === "video") {
+    const clip = track.clips[index];
+    const source = sourceById(data, clip.sourceId);
+    if (!source || source.kind === "audio") return fail("source-missing");
+    const layout = trackClipLayouts(track, sourceMap(data.sources)).find(
+      (candidate) => candidate.clip.id === clipId,
+    );
+    if (!layout) return fail("source-missing");
+    const splitTick = timelineTicks(playhead);
+    if (splitTick <= layout.startTick || splitTick >= layout.endTick) return fail("invalid-time");
+
+    if (source.kind === "image") {
+      const frontTicks = splitTick - layout.startTick;
+      const rearTicks = layout.endTick - splitTick;
+      if (frontTicks < 1 || rearTicks < 1) return fail("too-short");
+      const front: TimelineVisualClip = { ...clip, out: frontTicks / TIMELINE_FPS };
+      const rear: TimelineVisualClip = {
+        ...clip,
+        id: createTimelineId(),
+        start: splitTick / TIMELINE_FPS,
+        in: 0,
+        out: rearTicks / TIMELINE_FPS,
+      };
+      const clips = [...track.clips];
+      clips.splice(index, 1, front, rear);
+      return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
+    }
+
+    const cutTick = timelineTicks(clip.in) + (splitTick - layout.startTick);
+    if (cutTick - timelineTicks(clip.in) < 1 || timelineTicks(clip.out) - cutTick < 1) {
+      return fail("too-short");
+    }
+    const front: TimelineVisualClip = { ...clip, out: cutTick / TIMELINE_FPS };
+    const rear: TimelineVisualClip = {
+      ...clip,
+      id: createTimelineId(),
+      start: splitTick / TIMELINE_FPS,
+      in: cutTick / TIMELINE_FPS,
+    };
+    const clips = [...track.clips];
+    clips.splice(index, 1, front, rear);
+    return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
+  }
+
+  const clip = track.clips[index];
+  const source = sourceById(data, clip.sourceId);
+  if (!source || source.kind !== "audio") return fail("source-missing");
+
+  const splitTick = timelineTicks(playhead);
+  const startTick = timelineTicks(clip.start);
+  const endTick = startTick + clipDurationTicks(clip, source);
+  if (splitTick <= startTick || splitTick >= endTick) return fail("invalid-time");
+  const cutTick = timelineTicks(clip.in) + (splitTick - startTick);
+  if (cutTick - timelineTicks(clip.in) < 1 || timelineTicks(clip.out) - cutTick < 1) {
+    return fail("too-short");
+  }
+  const front: TimelineAudioClip = { ...clip, out: cutTick / TIMELINE_FPS };
+  const rear: TimelineAudioClip = {
+    ...clip,
+    id: createTimelineId(),
+    in: cutTick / TIMELINE_FPS,
+    start: splitTick / TIMELINE_FPS,
+  };
+  const clips = [...track.clips];
+  clips.splice(index, 1, front, rear);
+  return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
+}
+
+/**
+ * 播放头剪切：保留播放头一侧、删除另一侧；语义等价于把对应裁剪把手移到播放头。
+ * `left` 保留 `[playhead, end]`（删除左侧），`right` 保留 `[start, playhead]`（删除右侧）。
+ * 复用 `trimClip` 的裁剪数学；剪辑点必须严格在片段内部，端点不能靠 `trimClip` 的钳制变成 1 帧。
+ */
+function cutClipToPlayhead(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  playhead: number,
+  side: "left" | "right",
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+
+  let startTick: number;
+  let endTick: number;
+  if (track.kind === "video") {
+    const clip = track.clips.find((candidate) => candidate.id === clipId);
+    if (!clip) return fail("track-missing");
+    const source = sourceById(data, clip.sourceId);
+    if (!source || source.kind === "audio") return fail("source-missing");
+    const layout = trackClipLayouts(track, sourceMap(data.sources)).find(
+      (candidate) => candidate.clip.id === clipId,
+    );
+    if (!layout) return fail("source-missing");
+    startTick = layout.startTick;
+    endTick = layout.endTick;
+  } else {
+    const clip = track.clips.find((candidate) => candidate.id === clipId);
+    if (!clip) return fail("track-missing");
+    const source = sourceById(data, clip.sourceId);
+    if (!source || source.kind !== "audio") return fail("source-missing");
+    startTick = timelineTicks(clip.start);
+    endTick = startTick + clipDurationTicks(clip, source);
+  }
+
+  const cutTick = timelineTicks(playhead);
+  if (cutTick <= startTick || cutTick >= endTick) return fail("invalid-time");
+  const retainedTicks = side === "left" ? endTick - cutTick : cutTick - startTick;
+  if (retainedTicks < 1) return fail("too-short");
+
+  const delta = (side === "left" ? cutTick - startTick : cutTick - endTick) / TIMELINE_FPS;
+  return trimClip(data, trackId, clipId, side, delta);
+}
+
+/** 左切：删除播放头左侧，保留 `[playhead, end]`；clip id、选区与片段数不变 */
+export function cutClipLeft(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  playhead: number,
+): TimelineEditResult {
+  return cutClipToPlayhead(data, trackId, clipId, playhead, "left");
+}
+
+/** 右切：删除播放头右侧，保留 `[start, playhead]`；clip id、选区与片段数不变 */
+export function cutClipRight(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  playhead: number,
+): TimelineEditResult {
+  return cutClipToPlayhead(data, trackId, clipId, playhead, "right");
+}
+
+export function deleteClip(data: TimelineNodeData, trackId: string, clipId: string): TimelineEditResult {
+  return deleteClips(data, [{ trackId, clipId }]);
+}
+
+/**
+ * 一次删除多个片段：先校验全部引用，再按轨道统一过滤/reflow/prune。
+ * 任一引用无效则整组零提交，禁止在 UI 层循环调用 deleteClip 制造多步历史。
+ */
+export function deleteClips(
+  data: TimelineNodeData,
+  refs: readonly TimelineClipRef[],
+): TimelineEditResult {
+  if (refs.length === 0) return { ok: true, data };
+  const grouped = new Map<string, Set<string>>();
+  for (const ref of refs) {
+    const track = trackById(data, ref.trackId);
+    if (!track || !track.clips.some((clip) => clip.id === ref.clipId)) return fail("track-missing");
+    const ids = grouped.get(ref.trackId) ?? new Set<string>();
+    ids.add(ref.clipId);
+    grouped.set(ref.trackId, ids);
+  }
+  const byId = sourceMap(data.sources);
+  let next = data;
+  for (const [trackId, ids] of grouped) {
+    const track = trackById(next, trackId);
+    if (!track) return fail("track-missing");
+    const clipped = filterTrackClips(track, (clip) => !ids.has(clip.id));
+    const nextTrack = track.kind === "video" && isPrimaryTrack(track)
+      ? reflowPrimaryTrack(clipped as TimelineVideoTrack, byId)
+      : clipped;
+    next = replaceTrack(next, trackId, nextTrack);
+  }
+  return { ok: true, data: pruneEmptyTracks(next) };
+}
+
+/**
+ * 主轨多选整体换位：被选片段保持原顺序整体插入到 `insertAt`，
+ * 序列从 0 重排补空；一次调用只返回一份文档。
+ */
+export function moveClipsToIndex(
+  data: TimelineNodeData,
+  refs: readonly TimelineClipRef[],
+  insertAt: number,
+): TimelineEditResult {
+  if (refs.length === 0) return { ok: true, data };
+  if (!Number.isInteger(insertAt) || insertAt < 0) return fail("invalid-time");
+  const grouped = new Map<string, Set<string>>();
+  for (const ref of refs) {
+    const track = trackById(data, ref.trackId);
+    if (!track || !track.clips.some((clip) => clip.id === ref.clipId)) return fail("track-missing");
+    const ids = grouped.get(ref.trackId) ?? new Set<string>();
+    ids.add(ref.clipId);
+    grouped.set(ref.trackId, ids);
+  }
+  if (grouped.size !== 1) return fail("track-kind");
+  const [trackId, selectedIds] = [...grouped][0];
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "video" || !isPrimaryTrack(track)) return fail("track-kind");
+  if (insertAt > track.clips.length - selectedIds.size) return fail("invalid-time");
+  const rest = track.clips.filter((clip) => !selectedIds.has(clip.id));
+  const ordered = [...rest];
+  ordered.splice(insertAt, 0, ...track.clips.filter((clip) => selectedIds.has(clip.id)));
+  return {
+    ok: true,
+    data: replaceTrack(data, trackId, reflowPrimaryTrack(
+      { ...track, clips: ordered },
+      sourceMap(data.sources),
+    )),
+  };
+}
+
+/**
+ * 同轨多选整体平移（多选 Spec 2.4–2.5）：
+ * - 主轨按索引整体搬移，序列首尾相接不变量不变；
+ * - 覆盖轨/音频轨按帧量化起点整体平移，任一项重叠则整组拒绝；
+ * - 跨轨引用、部分失败均整组零提交，一次调用只返回一份文档。
+ */
+export function moveClips(
+  data: TimelineNodeData,
+  refs: readonly TimelineClipRef[],
+  deltaTicks: number,
+): TimelineEditResult {
+  if (refs.length === 0) return { ok: true, data };
+  if (!Number.isInteger(deltaTicks)) return fail("invalid-time");
+  const grouped = new Map<string, Set<string>>();
+  for (const ref of refs) {
+    const track = trackById(data, ref.trackId);
+    if (!track || !track.clips.some((clip) => clip.id === ref.clipId)) return fail("track-missing");
+    const ids = grouped.get(ref.trackId) ?? new Set<string>();
+    ids.add(ref.clipId);
+    grouped.set(ref.trackId, ids);
+  }
+  // 批量移动只允许同一条轨道；跨轨仍由 moveClipToTrack 的单片段语义负责。
+  if (grouped.size !== 1) return fail("track-kind");
+  const [trackId, selectedIds] = [...grouped][0];
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  const sources = sourceMap(data.sources);
+  if (track.kind === "video" && isPrimaryTrack(track)) return fail("track-kind");
+  const moving = track.clips.filter((clip) => selectedIds.has(clip.id));
+  const starts = new Map<string, number>();
+  for (const clip of moving) {
+    const source = sources.get(clip.sourceId);
+    if (!source) return fail("source-missing");
+    const nextStart = timelineTicks(clip.start) + deltaTicks;
+    if (nextStart < 0) return fail("invalid-time");
+    const movingIds = new Set(moving.map((candidate) => candidate.id));
+    const staticClips = track.clips.filter((candidate) => !movingIds.has(candidate.id));
+    if (clipsOverlap(
+      staticClips,
+      sources,
+      nextStart,
+      nextStart + clipDurationTicks(clip, source),
+    )) return fail("overlap");
+    starts.set(clip.id, nextStart);
+  }
+  const clips = track.clips.map((clip) => {
+    const nextStart = starts.get(clip.id);
+    return nextStart === undefined ? clip : { ...clip, start: nextStart / TIMELINE_FPS };
+  });
+  if (track.kind === "video") {
+    clips.sort((a, b) => timelineTicks(a.start) - timelineTicks(b.start));
+  }
+  return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
+}
+
+/** 移出素材箱：同时删除所有引用该素材的片段；主轨自动补空，空覆盖轨自动删除 */
+export function removeSource(data: TimelineNodeData, sourceId: string): TimelineNodeData {
+  const byId = sourceMap(data.sources);
+  const tracks = data.tracks.map((track) => {
+    const filtered = filterTrackClips(track, (clip) => clip.sourceId !== sourceId);
+    return track.kind === "video" && isPrimaryTrack(track)
+      ? reflowPrimaryTrack(filtered as TimelineVideoTrack, byId)
+      : filtered;
+  });
+  return pruneEmptyTracks({
+    ...data,
+    sources: data.sources.filter((source) => source.id !== sourceId),
+    tracks,
+  });
+}

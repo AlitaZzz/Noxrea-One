@@ -32,6 +32,23 @@ describe("project feedback adapter", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Updated");
   });
 
+  it("dismisses a notification automatically after the explicit duration in seconds", () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(useAppFeedback, { wrapper: AppUiProvider });
+      act(() => result.current.notification.success({ title: "Export done", duration: 8 }));
+      expect(screen.getByRole("alert")).toHaveTextContent("Export done");
+
+      act(() => vi.advanceTimersByTime(7999));
+      expect(screen.getByRole("alert")).toHaveTextContent("Export done");
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("flushes pre-mount and unmounted feedback once under StrictMode", () => {
     globalFeedback.message.info("before mount");
     const tree = <StrictMode><AppUiProvider><span>App</span></AppUiProvider></StrictMode>;

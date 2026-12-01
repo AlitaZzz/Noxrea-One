@@ -10,6 +10,7 @@ import type { Edge, Node } from "@xyflow/react";
 
 import type { DirectorStateData } from "@/entities/director";
 import type { ProjectSummary } from "@/entities/project";
+import type { TimelineNodeData } from "@/features/canvas/timeline/model";
 import type { NODE_TYPE } from "@/lib/constants";
 import type { TaskBinding, UploadState, ViewportState } from "@/lib/types/canvas";
 
@@ -196,8 +197,16 @@ export type VideoNode = Node<VideoNodeData, typeof NODE_TYPE.VIDEO>;
 export type AudioNode = Node<AudioNodeData, typeof NODE_TYPE.AUDIO>;
 export type DirectorNode = Node<DirectorNodeData, typeof NODE_TYPE.DIRECTOR>;
 export type GroupNode = Node<GroupNodeData, typeof NODE_TYPE.GROUP>;
+export type TimelineNode = Node<TimelineNodeData, typeof NODE_TYPE.TIMELINE>;
 
-export type AnyNode = TextNode | ImageNode | VideoNode | AudioNode | DirectorNode | GroupNode;
+export type AnyNode =
+  | TextNode
+  | ImageNode
+  | VideoNode
+  | AudioNode
+  | DirectorNode
+  | GroupNode
+  | TimelineNode;
 
 // ============================================================
 // 画布文档（项目内容与编辑会话）

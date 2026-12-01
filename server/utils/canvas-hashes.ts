@@ -11,6 +11,7 @@
  * specs/canvas-file-ref-ledger-coverage.md）：
  * - 所有节点 `data.src`（图片 / 视频 / 音频的主媒体引用）；
  * - 图片多结果 `data.multiResultKeys[]`（堆叠卡与展开网格逐张渲染）；
+ * - 时间线素材箱 `data.sources[].src`（未被片段使用的素材同样受引用保护）；
  * - 导演节点 `data.directorState.shots[].ref`（镜头缩略图与「落回画布」的来源）；
  * - 导演实体 `data.directorState.entities[].srcUrl`（含 crowd 的 members 嵌套）。
  *
@@ -48,6 +49,13 @@ function collectNodeRefs(data: Record<string, unknown>, refs: string[]): void {
 
   if (Array.isArray(data.multiResultKeys)) {
     for (const ref of data.multiResultKeys) pushStringRef(refs, ref);
+  }
+
+  // 时间线素材箱：未使用的素材同样计入引用，必须早于 directorState 提前返回
+  if (Array.isArray(data.sources)) {
+    for (const source of data.sources) {
+      if (isRecord(source)) pushStringRef(refs, source.src);
+    }
   }
 
   const director = data.directorState;

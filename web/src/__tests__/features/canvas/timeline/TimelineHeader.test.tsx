@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import "@/lib/i18n/config";
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  TimelineHeader,
+  type TimelineHeaderProps,
+} from "@/features/canvas/timeline/editor/TimelineHeader";
+
+afterEach(cleanup);
+
+function baseProps(overrides: Partial<TimelineHeaderProps> = {}): TimelineHeaderProps {
+  return {
+    title: "旅行剪辑",
+    onSave: vi.fn(),
+    onClose: vi.fn(),
+    exporting: false,
+    exportProgress: 0,
+    canExport: true,
+    exportDisabledReason: null,
+    exportResolutions: ["1080p", "720p"],
+    onExport: vi.fn(),
+    onCancelExport: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderHeader(props: TimelineHeaderProps) {
+  return render(
+    <TooltipProvider>
+      <TimelineHeader {...props} />
+    </TooltipProvider>,
+  );
+}
+
+describe("TimelineHeader 只读标题（规则 10.9 / 10.19）", () => {
+  it("标题为纯文本，不渲染输入框，并声明 Dialog 初始焦点标记", () => {
+    renderHeader(baseProps());
+
+    expect(screen.getByText("旅行剪辑")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "时间线标题" })).toBeNull();
+
+    const header = document.querySelector("header")!;
+    expect(header.hasAttribute("data-autofocus")).toBe(true);
+    expect(header.tabIndex).toBe(-1);
+  });
+
+  it("空标题回退为未命名时间线，不提供悬停提示", () => {
+    renderHeader(baseProps({ title: "   " }));
+
+    const title = screen.getByText("未命名时间线");
+    expect(title.hasAttribute("title")).toBe(false);
+    fireEvent.pointerMove(title, { pointerType: "mouse" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("非空标题经 Tooltip 提供完整文案，不输出原生 title", async () => {
+    renderHeader(baseProps({ title: "这是一个很长的时间线标题" }));
+
+    const title = screen.getByText("这是一个很长的时间线标题");
+    expect(title.hasAttribute("title")).toBe(false);
+
+    fireEvent.pointerMove(title, { pointerType: "mouse" });
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent("这是一个很长的时间线标题"),
+    );
+  });
+
+  it("编辑器头部提供静态快捷键速查入口，可打开并关闭", async () => {
+    renderHeader(baseProps());
+
+    const trigger = screen.getByRole("button", { name: "时间线快捷键" });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.getByText("时间线快捷键")).toBeTruthy());
+    expect(screen.getByText("播放与定位")).toBeTruthy();
+    expect(screen.getByText("全选片段")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("播放与定位")).toBeNull());
+  });
+
+  it("画幅比例控件位于传输条，顶栏不再渲染比例选择", () => {
+    renderHeader(baseProps());
+
+    expect(screen.queryByRole("button", { name: "画幅比例" })).toBeNull();
+  });
+});

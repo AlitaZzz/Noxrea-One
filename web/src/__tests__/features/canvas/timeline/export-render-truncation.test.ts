@@ -1,0 +1,369 @@
+// @vitest-environment jsdom
+/**
+ * 时间线导出渲染的源截断回归（specs/canvas-timeline-node.md 10.13.1）。
+ *
+ * 容器标称时长可能大于实际可解码时长：视频迭代器在片段区间结束前耗尽、或音频
+ * 解码未覆盖片段出点时，必须按「源截断」阻断，不得静默渲染黑帧或产出缺尾静音。
+ * 源地址解析失败同样必须归类为「源不可用」（source-decode），不得落原始异常。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { uploadMany } from "@/entities/asset";
+import {
+  buildTimelineExportPlan,
+  type TimelineExportPlan,
+} from "@/features/canvas/timeline/export/plan";
+import {
+  renderTimelineExport,
+  TimelineExportError,
+} from "@/features/canvas/timeline/export/render";
+import {
+  createEmptyTimelineData,
+  TIMELINE_FPS,
+  type TimelineNodeData,
+} from "@/features/canvas/timeline/model";
+import {
+  addClip,
+  createTimelineSource,
+  ensureTimelineSource,
+} from "@/features/canvas/timeline/operations";
+
+const VIDEO_SRC = `1/aa/${"1".repeat(64)}`;
+const AUDIO_SRC = `1/ab/${"2".repeat(64)}`;
+
+/** 源打开顺序（与 plan.sources 插入序一致），MockInput 按序判定轨道类型 */
+const harness = vi.hoisted(() => ({
+  kinds: [] as Array<"video" | "audio">,
+  canvasFrames: [] as Array<{ timestamp: number; duration: number; canvas: unknown }>,
+  audioBuffers: [] as Array<{ timestamp: number; buffer: { duration: number } }>,
+}));
+
+const fileAccess = vi.hoisted(() => ({
+  resolveMediaUrlWithRetry: vi.fn(async (src: string) => ({ url: src, delivery: undefined })),
+}));
+
+const asset = vi.hoisted(() => ({
+  uploadMany: vi.fn(async () => ({
+    outcomes: [{ result: { key: "test-export-key", size: 1 } }],
+  })),
+}));
+
+vi.mock("mediabunny", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("mediabunny")>();
+
+  class MockInput {
+    private readonly kind: "video" | "audio";
+
+    constructor() {
+      this.kind = harness.kinds.shift() ?? "video";
+    }
+
+    async canRead(): Promise<boolean> {
+      return true;
+    }
+
+    async getPrimaryVideoTrack() {
+      if (this.kind !== "video") return null;
+      return {
+        canDecode: async () => true,
+        computeDuration: async () => 2,
+        numberOfChannels: 0,
+      };
+    }
+
+    async getPrimaryAudioTrack() {
+      if (this.kind !== "audio") return null;
+      return {
+        canDecode: async () => true,
+        computeDuration: async () => 2,
+        numberOfChannels: 2,
+      };
+    }
+
+    dispose(): void {}
+  }
+
+  class MockCanvasSink {
+    canvases() {
+      const frames = harness.canvasFrames;
+      return (async function* () {
+        for (const value of frames) yield value;
+      })();
+    }
+  }
+
+  class MockAudioBufferSink {
+    buffers() {
+      const buffers = harness.audioBuffers;
+      return (async function* () {
+        for (const value of buffers) yield value;
+      })();
+    }
+  }
+
+  class MockCanvasSource {
+    add = vi.fn(async () => undefined);
+    close = vi.fn();
+  }
+
+  class MockAudioBufferSource {
+    add = vi.fn(async () => undefined);
+    close = vi.fn();
+  }
+
+  class MockBufferTarget {
+    buffer: Uint8Array | null = new Uint8Array([1]);
+  }
+
+  class MockMp4OutputFormat {}
+
+  class MockOutput {
+    addVideoTrack(): void {}
+    addAudioTrack(): void {}
+    async start(): Promise<void> {}
+    async finalize(): Promise<void> {}
+    async cancel(): Promise<undefined> {
+      return undefined;
+    }
+  }
+
+  class MockQuality {}
+
+  return {
+    ...actual,
+    Input: MockInput,
+    CanvasSink: MockCanvasSink,
+    AudioBufferSink: MockAudioBufferSink,
+    CanvasSource: MockCanvasSource,
+    AudioBufferSource: MockAudioBufferSource,
+    BufferTarget: MockBufferTarget,
+    Mp4OutputFormat: MockMp4OutputFormat,
+    Output: MockOutput,
+    Quality: MockQuality,
+    ALL_FORMATS: [],
+  };
+});
+
+vi.mock("@/entities/asset", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/entities/asset")>();
+  return { ...actual, uploadMany: asset.uploadMany };
+});
+
+vi.mock("@/lib/file-access", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/file-access")>();
+  return { ...actual, resolveMediaUrlWithRetry: fileAccess.resolveMediaUrlWithRetry };
+});
+
+/** jsdom 无 2D 上下文：给出绘制替身，绘制调用全部落空 */
+const ctxStub = {
+  save: vi.fn(),
+  restore: vi.fn(),
+  clearRect: vi.fn(),
+  fillRect: vi.fn(),
+  drawImage: vi.fn(),
+};
+
+class MockOfflineAudioContext {
+  destination = {};
+
+  createGain() {
+    return { gain: { value: 1 }, connect: vi.fn() };
+  }
+
+  createBufferSource() {
+    return { buffer: null, connect: vi.fn(), start: vi.fn() };
+  }
+
+  async startRendering() {
+    return { length: 1, sampleRate: 48000, numberOfChannels: 2 };
+  }
+}
+
+class MockAudioBuffer {}
+
+let restoreCanvasContext: (() => void) | null = null;
+
+beforeEach(() => {
+  harness.kinds = [];
+  harness.canvasFrames = [];
+  harness.audioBuffers = [];
+  fileAccess.resolveMediaUrlWithRetry.mockReset();
+  fileAccess.resolveMediaUrlWithRetry.mockImplementation(async (src: string) => ({
+    url: src,
+    delivery: undefined,
+  }));
+  asset.uploadMany.mockClear();
+  restoreCanvasContext = (() => {
+    const spy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(ctxStub as unknown as CanvasRenderingContext2D);
+    return () => spy.mockRestore();
+  })();
+  vi.stubGlobal("OfflineAudioContext", MockOfflineAudioContext);
+  vi.stubGlobal("AudioBuffer", MockAudioBuffer);
+});
+
+afterEach(() => {
+  restoreCanvasContext?.();
+  restoreCanvasContext = null;
+  vi.unstubAllGlobals();
+});
+
+function videoTimeline(duration: number): {
+  data: TimelineNodeData;
+  sourceId: string;
+  videoTrackId: string;
+} {
+  const ensured = ensureTimelineSource(
+    createEmptyTimelineData(),
+    createTimelineSource(
+      VIDEO_SRC,
+      { kind: "video", duration, hasAudio: false, channels: 0 },
+      "视频素材",
+    ),
+  );
+  if (!ensured.ok) throw new Error("视频素材入箱失败");
+  return { data: ensured.data, sourceId: ensured.sourceId, videoTrackId: ensured.data.tracks[0].id };
+}
+
+function addVideoClip(data: TimelineNodeData, sourceId: string, trackId: string, playhead: number) {
+  const result = addClip(data, sourceId, trackId, playhead);
+  if (!result.ok) throw new Error(`add failed: ${result.reason}`);
+  return { data: result.data, clipId: result.clipId };
+}
+
+function addAudioClipAt(data: TimelineNodeData, sourceId: string): {
+  data: TimelineNodeData;
+  clipId: string;
+} {
+  const audioTrack = data.tracks.find((track) => track.kind === "audio");
+  if (!audioTrack) throw new Error("音频轨缺失");
+  const result = addClip(data, sourceId, audioTrack.id, 0);
+  if (!result.ok) throw new Error(`add failed: ${result.reason}`);
+  return { data: result.data, clipId: result.clipId };
+}
+
+/** 覆盖 [0, count) 帧的完整解码序列（30 fps，每帧 1/30 秒） */
+function videoFrames(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    timestamp: index / TIMELINE_FPS,
+    duration: 1 / TIMELINE_FPS,
+    canvas: {},
+  }));
+}
+
+function buildPlan(data: TimelineNodeData): TimelineExportPlan {
+  const built = buildTimelineExportPlan(data, "1080p");
+  if (!built.ok) throw new Error(`plan failed: ${built.reason}`);
+  return built.plan;
+}
+
+const EXPORT_OPTS = {
+  derivedPurpose: { projectId: "p1", timelineNodeId: "timeline-1", intentId: "intent-1" },
+};
+
+describe("时间线导出渲染 10.13.1 源截断", () => {
+  it("视频迭代在片段区间结束前耗尽：按源截断阻断，不静默渲染黑帧", async () => {
+    const video = videoTimeline(2);
+    const added = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    // 容器标称 2 秒，实际只解码出 2 帧：第 3 帧推进时迭代耗尽
+    harness.kinds = ["video"];
+    harness.canvasFrames = videoFrames(2);
+
+    const plan = buildPlan(added.data);
+
+    const error = await renderTimelineExport(plan, EXPORT_OPTS).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TimelineExportError);
+    expect((error as TimelineExportError).code).toBe("source-truncated");
+    expect((error as TimelineExportError).detail).toBe("视频素材");
+  });
+
+  it("音频解码未覆盖片段出点：按源截断阻断，不静默产出缺尾静音", async () => {
+    const video = videoTimeline(2);
+    const videoAdded = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const combined = ensureTimelineSource(
+      videoAdded.data,
+      createTimelineSource(
+        AUDIO_SRC,
+        { kind: "audio", duration: 2, hasAudio: true, channels: 2 },
+        "音频素材",
+      ),
+    );
+    if (!combined.ok) throw new Error("音频素材入箱失败");
+    const audioAdded = addAudioClipAt(combined.data, combined.sourceId);
+
+    harness.kinds = ["video", "audio"];
+    harness.canvasFrames = videoFrames(60);
+    // 音频只解码出 0.5 秒：覆盖不到片段出点（2 秒）
+    harness.audioBuffers = [{ timestamp: 0, buffer: { duration: 0.5 } }];
+
+    const plan = buildPlan(audioAdded.data);
+
+    const error = await renderTimelineExport(plan, EXPORT_OPTS).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TimelineExportError);
+    expect((error as TimelineExportError).code).toBe("source-truncated");
+    expect((error as TimelineExportError).detail).toBe("音频素材");
+  });
+
+  it("源地址解析失败：按源不可用分类，不落原始异常", async () => {
+    const video = videoTimeline(2);
+    const added = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    harness.kinds = ["video"];
+    harness.canvasFrames = videoFrames(60);
+    fileAccess.resolveMediaUrlWithRetry.mockRejectedValue(new Error("signed url expired"));
+
+    const plan = buildPlan(added.data);
+
+    const error = await renderTimelineExport(plan, EXPORT_OPTS).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TimelineExportError);
+    expect((error as TimelineExportError).code).toBe("source-decode");
+    expect((error as TimelineExportError).detail).toBe("视频素材");
+  });
+
+  it("解码完整覆盖时正常完成并上传：截断判定不误伤", async () => {
+    const video = videoTimeline(2);
+    const videoAdded = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const combined = ensureTimelineSource(
+      videoAdded.data,
+      createTimelineSource(
+        AUDIO_SRC,
+        { kind: "audio", duration: 2, hasAudio: true, channels: 2 },
+        "音频素材",
+      ),
+    );
+    if (!combined.ok) throw new Error("音频素材入箱失败");
+    const audioAdded = addAudioClipAt(combined.data, combined.sourceId);
+
+    harness.kinds = ["video", "audio"];
+    harness.canvasFrames = videoFrames(60);
+    harness.audioBuffers = [{ timestamp: 0, buffer: { duration: 2 } }];
+
+    const plan = buildPlan(audioAdded.data);
+
+    const result = await renderTimelineExport(plan, EXPORT_OPTS);
+    expect(result).toEqual({ key: "test-export-key", size: 1 });
+    expect(uploadMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("渲染产物超过 100 MB 时不再因产品上限阻断，走 derived 授权上传", async () => {
+    const video = videoTimeline(2);
+    const added = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    harness.kinds = ["video"];
+    harness.canvasFrames = videoFrames(60);
+
+    // 模拟 200 MB 编码产物：时间线层不做 file.size 复检
+    const originalFile = globalThis.File;
+    class LargeFile extends originalFile {
+      override get size(): number { return 200 * 1024 * 1024; }
+    }
+    vi.stubGlobal("File", LargeFile);
+    try {
+      const plan = buildPlan(added.data);
+      const result = await renderTimelineExport(plan, EXPORT_OPTS);
+      expect(result).toEqual({ key: "test-export-key", size: 200 * 1024 * 1024 });
+      expect(uploadMany).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.stubGlobal("File", originalFile);
+    }
+  });
+});

@@ -262,6 +262,11 @@ class SaveManager {
   private lastPhase: CanvasSavePhase = "unknown";
   /** 画布路由是否活跃：/login、/project 等非画布页面不得弹离开确认。 */
   private unloadPromptEligible = false;
+  /**
+   * 编辑器草稿是否存在未保存修改。草稿不写入节点、不进入服务端保存，
+   * 但关闭/刷新页面同样会丢失，必须并入唯一 beforeunload 谓词。
+   */
+  private transientUnsaved = false;
 
   // ==================== 公开接口 ====================
 
@@ -317,6 +322,7 @@ class SaveManager {
     this.sessionEpoch += 1;
     this.pendingDelay = SAVE_DELAY;
     this.persistedCanvas = null;
+    this.transientUnsaved = false;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -451,6 +457,15 @@ class SaveManager {
   /** 画布路由活跃性由组合根维护：非画布页面不得因残留 owner 弹离开确认。 */
   setUnloadPromptEligible(active: boolean): void {
     this.unloadPromptEligible = active;
+  }
+
+  /**
+   * 编辑器草稿的未保存标记（如时间线编辑器）。
+   * 只参与离开确认，不改变保存相位、不触发服务端保存；
+   * 草稿有变更时置 true，撤销回初始/保存/放弃/关闭/卸载时置 false。
+   */
+  setTransientUnsaved(active: boolean): void {
+    this.transientUnsaved = active;
   }
 
   /** 兜底保存的公共实现 */
@@ -730,6 +745,7 @@ class SaveManager {
     if (!this.unloadPromptEligible) return false;
     const projectId = getCanvasProjectId();
     if (!projectId || this.expired) return false;
+    if (this.transientUnsaved) return true;
     if (this.dirty) return true;
     return this.isSaveOwnedBy(projectId);
   }

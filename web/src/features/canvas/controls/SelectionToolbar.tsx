@@ -40,11 +40,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
-import { useCanvasClipboardFeedback } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
+import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
 import type { SelectionChromeBounds } from "@/features/canvas/shared/canvas-derived";
 import {
   arrangeSelection,
-  copySelection,
   deleteSelection,
   duplicateSelection,
 } from "@/features/canvas/shared/canvas-edit-actions";
@@ -285,7 +284,7 @@ export function SelectionToolbarLayer({
   selectionKey,
   layoutUnitCount,
 }: SelectionToolbarLayerProps) {
-  const notifyClipboardWrite = useCanvasClipboardFeedback();
+  const copySelection = useCopySelectionSnapshot();
   const viewport = useViewport();
   const viewportWidth = useStore((state) => state.width);
   const viewportHeight = useStore((state) => state.height);
@@ -341,9 +340,7 @@ export function SelectionToolbarLayer({
   const handleDuplicate = useCallback(() => {
     duplicateSelection();
   }, []);
-  const handleCopy = useCallback(() => {
-    copySelection(notifyClipboardWrite);
-  }, [notifyClipboardWrite]);
+  const handleCopy = copySelection;
   const handleDelete = useCallback(() => {
     deleteSelection();
   }, []);

@@ -54,6 +54,13 @@ export function pauseVideo(nodeId: string): void {
   if (v && !v.paused) v.pause();
 }
 
+/** 暂停画布上全部节点视频：打开时间线编辑器等全屏编辑态前调用 */
+export function pauseAllVideos(): void {
+  for (const v of registry.values()) {
+    if (!v.paused) v.pause();
+  }
+}
+
 /** 播放节点视频——片段截取面板用它循环预览。返回 play() 的 promise（未注册时
     为 undefined）；策略拒绝由调用方经 usePlaybackBlocked 转成恢复提示。
     不加 paused 守卫：自然 ended 与 NotAllowedError 拒绝后 paused 都仍是 false

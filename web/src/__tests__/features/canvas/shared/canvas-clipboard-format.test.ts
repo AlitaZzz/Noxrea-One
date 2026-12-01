@@ -14,14 +14,20 @@ import {
   type CanvasClipboardPayload,
   createCanvasClipboardPayload,
   encodeCanvasClipboardPayload,
-  getUtf8ByteLength,
   parseCanvasClipboard,
   sanitizeEdgeForClipboard,
   sanitizeNodeForClipboard,
   textOnlyPlainText,
 } from "@/features/canvas/shared/canvas-clipboard-format";
+import {
+  createEmptyTimelineData,
+  createTimelineTrack,
+  parseTimelineData,
+  type TimelineNodeData,
+} from "@/features/canvas/timeline/model";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
+import { getUtf8ByteLength } from "@/lib/utils/utf8";
 
 function textNode(
   id: string,
@@ -34,6 +40,13 @@ function textNode(
     position: { x: 0, y: 0 },
     data: { label: id, content: `<p>${plainText}</p>`, plainText, ...extra },
   } as AnyNode;
+}
+
+function sanitize(node: AnyNode): CanvasClipboardNode {
+  const result = sanitizeNodeForClipboard(node);
+  expect(result).not.toBeNull();
+  if (!result) throw new Error("sanitizeNodeForClipboard returned null");
+  return result;
 }
 
 function imageNode(
@@ -92,6 +105,57 @@ function groupNode(id: string, extra: Record<string, unknown> = {}): AnyNode {
   } as AnyNode;
 }
 
+function timelineData(): TimelineNodeData {
+  const data = createEmptyTimelineData("时间线");
+  data.sources.push(
+    {
+      id: "s1",
+      src: `1/ab/${"a".repeat(64)}.mp4`,
+      label: "素材",
+      kind: "video",
+      duration: 10,
+      hasAudio: true,
+      channels: 2,
+    },
+    {
+      id: "s2",
+      src: `1/ab/${"b".repeat(64)}.mp3`,
+      label: "音频",
+      kind: "audio",
+      duration: 10,
+      hasAudio: true,
+      channels: 2,
+    },
+  );
+  const videoTrack = createTimelineTrack("video", undefined, "primary");
+  videoTrack.clips.push({ id: "c1", sourceId: "s1", start: 0, in: 0, out: 10, volume: 1 });
+  const audioTrack = createTimelineTrack("audio");
+  audioTrack.clips.push({ id: "c2", sourceId: "s2", in: 0, out: 5, start: 0, volume: 1 });
+  data.tracks = [videoTrack, audioTrack];
+  return data;
+}
+
+function timelineNode(id: string, data: TimelineNodeData = timelineData()): AnyNode {
+  return {
+    id,
+    type: NODE_TYPE.TIMELINE,
+    position: { x: 0, y: 0 },
+    data,
+  } as AnyNode;
+}
+
+/** 用给定内容替换音频轨片段，用于构造非法时间线载荷 */
+function timelineWithAudioClips(clips: unknown): TimelineNodeData {
+  const data = timelineData();
+  return {
+    ...data,
+    tracks: [
+      data.tracks[0],
+      { id: "track-audio", kind: "audio", volume: 1, muted: false, clips },
+    ],
+  } as unknown as TimelineNodeData;
+}
+
 function edge(id: string, source: string, target: string): AnyEdge {
   return { id, source, target } as AnyEdge;
 }
@@ -102,7 +166,7 @@ function validPayload(
   return {
     kind: CANVAS_CLIPBOARD_KIND,
     version: CANVAS_CLIPBOARD_VERSION,
-    nodes: [sanitizeNodeForClipboard(textNode("text"))],
+    nodes: [sanitize(textNode("text"))],
     edges: [],
     ...overrides,
   };
@@ -151,7 +215,7 @@ describe("sanitizeNodeForClipboard", () => {
       style: { width: 320, height: 240, minWidth: 10 },
     } as unknown as AnyNode;
 
-    const sanitized = sanitizeNodeForClipboard(source);
+    const sanitized = sanitize(source);
 
     expect(Object.keys(sanitized).sort()).toEqual([
       "data",
@@ -178,6 +242,21 @@ describe("sanitizeNodeForClipboard", () => {
     expect(sanitized.parentId).toBe("g1");
   });
 
+  it("非时间线节点只保留已定义字段，未知字段在规范边界剥离", () => {
+    const sanitized = sanitize(textNode("text", "hello", {
+      futureRuntimeState: { visible: true },
+      nested: { value: 1 },
+    }));
+
+    expect(sanitized.data).toEqual({
+      label: "text",
+      content: "<p>hello</p>",
+      plainText: "hello",
+    });
+    expect(sanitized.data).not.toHaveProperty("futureRuntimeState");
+    expect(sanitized.data).not.toHaveProperty("nested");
+  });
+
   it("上传失败原因与上传中状态一样整体剥离，已落定 src 保留", () => {
     const source = imageNode("img", {
       src: "/api/files/old.png",
@@ -189,7 +268,7 @@ describe("sanitizeNodeForClipboard", () => {
       },
     });
 
-    const sanitized = sanitizeNodeForClipboard(source);
+    const sanitized = sanitize(source);
 
     expect(sanitized.data).not.toHaveProperty("upload");
     expect(sanitized.data.src).toBe("/api/files/old.png");
@@ -197,13 +276,13 @@ describe("sanitizeNodeForClipboard", () => {
 
   it("data 是深拷贝，不共享 store 内嵌套引用", () => {
     const source = textNode("text", "hello", { genSettings: { refOrder: ["a"] } });
-    const sanitized = sanitizeNodeForClipboard(source);
+    const sanitized = sanitize(source);
     (sanitized.data.genSettings as { refOrder: string[] }).refOrder.push("b");
     expect((source.data as { genSettings: { refOrder: string[] } }).genSettings.refOrder).toEqual(["a"]);
   });
 
   it("组节点不携带 parentId，无效尺寸不进入 style", () => {
-    const sanitized = sanitizeNodeForClipboard({
+    const sanitized = sanitize({
       ...groupNode("group"),
       parentId: "outer",
       style: { width: 0, height: Number.NaN },
@@ -216,10 +295,10 @@ describe("sanitizeNodeForClipboard", () => {
 describe("createCanvasClipboardPayload", () => {
   it("系统载荷只保留两端在节点集内且符合连接规则的内部连线", () => {
     const nodes = [
-      sanitizeNodeForClipboard(textNode("a")),
-      sanitizeNodeForClipboard(textNode("b")),
-      sanitizeNodeForClipboard(imageNode("imgUpload", { source: "upload" })),
-      sanitizeNodeForClipboard(groupNode("group")),
+      sanitize(textNode("a")),
+      sanitize(textNode("b")),
+      sanitize(imageNode("imgUpload", { source: "upload" })),
+      sanitize(groupNode("group")),
     ];
     const edges = [
       edge("e1", "a", "b"),
@@ -243,26 +322,26 @@ describe("createCanvasClipboardPayload", () => {
 describe("textOnlyPlainText", () => {
   it("纯文本选择按节点顺序以空行连接", () => {
     const nodes = [
-      sanitizeNodeForClipboard(textNode("a", "第一段")),
-      sanitizeNodeForClipboard(textNode("b", "第二段")),
+      sanitize(textNode("a", "第一段")),
+      sanitize(textNode("b", "第二段")),
     ];
     expect(textOnlyPlainText(nodes)).toBe("第一段\n\n第二段");
   });
 
   it("混合选择与非空白文本才写 text/plain", () => {
     const mixed = [
-      sanitizeNodeForClipboard(textNode("a", "文字")),
-      sanitizeNodeForClipboard(imageNode("img")),
+      sanitize(textNode("a", "文字")),
+      sanitize(imageNode("img")),
     ];
     expect(textOnlyPlainText(mixed)).toBeUndefined();
-    expect(textOnlyPlainText([sanitizeNodeForClipboard(textNode("empty", "   "))])).toBeUndefined();
+    expect(textOnlyPlainText([sanitize(textNode("empty", "   "))])).toBeUndefined();
   });
 });
 
 describe("buildCanvasClipboardHtml", () => {
   it("属性内是转义 JSON，可见文本只含 plainText", () => {
     const payload = validPayload({
-      nodes: [sanitizeNodeForClipboard(textNode("text", "a < b & c"))],
+      nodes: [sanitize(textNode("text", "a < b & c"))],
     });
     const html = buildCanvasClipboardHtml(payload, "a < b & c");
 
@@ -274,7 +353,7 @@ describe("buildCanvasClipboardHtml", () => {
   });
 
   it("非文本选择为空 span，不泄露任何可见 JSON", () => {
-    const payload = validPayload({ nodes: [sanitizeNodeForClipboard(imageNode("img"))] });
+    const payload = validPayload({ nodes: [sanitize(imageNode("img"))] });
     const html = buildCanvasClipboardHtml(payload);
     expect(html.slice(html.indexOf(">") + 1)).toBe("</span>");
   });
@@ -291,11 +370,11 @@ describe("getUtf8ByteLength", () => {
 describe("parseCanvasClipboard：往返", () => {
   it("六类节点与可选内容字段完整往返", () => {
     const nodes: CanvasClipboardNode[] = [
-      sanitizeNodeForClipboard(textNode("text", "hello", {
+      sanitize(textNode("text", "hello", {
         genSettings: { kind: "text", prompt: "p", modelKey: "m", refOrder: [], refAudioOrder: ["a"], refVideoOrder: ["v"] },
         createdAt: 1,
       })),
-      sanitizeNodeForClipboard(imageNode("img", {
+      sanitize(imageNode("img", {
         genSettings: { kind: "image", prompt: "p", modelKey: "m", refOrder: ["r"] },
         multiResultKeys: ["uploads/1.png", "uploads/2.png"],
         multiResultTotalCount: 2,
@@ -304,17 +383,17 @@ describe("parseCanvasClipboard：往返", () => {
         fileSize: 1234,
         createdAt: 2,
       })),
-      sanitizeNodeForClipboard({
+      sanitize({
         ...videoNode("video"),
         data: { ...videoNode("video").data, duration: 12.5, hasAudio: true, source: "generate", fileSize: 999 },
       } as AnyNode),
-      sanitizeNodeForClipboard({
+      sanitize({
         ...audioNode("audio"),
         data: { ...audioNode("audio").data, duration: 3.2 },
       } as AnyNode),
-      sanitizeNodeForClipboard(directorNode("director")),
-      sanitizeNodeForClipboard(groupNode("group", { color: "blue" })),
-      sanitizeNodeForClipboard({
+      sanitize(directorNode("director")),
+      sanitize(groupNode("group", { color: "blue" })),
+      sanitize({
         ...textNode("member", "member"),
         parentId: "group",
       } as AnyNode),
@@ -338,8 +417,34 @@ describe("parseCanvasClipboard：往返", () => {
     ]);
   });
 
+  it("v3 时间线节点素材箱、轨道与片段完整往返，并丢弃未知字段", () => {
+    const data = timelineData();
+    const withExtra = {
+      ...data,
+      extra: true,
+      sources: data.sources.map((source) => ({ ...source, extra: 1 })),
+    } as unknown as TimelineNodeData;
+    // 外部粘贴载荷也必须走同一规范化函数：未知字段不进 store
+    const rawClipboardNode: CanvasClipboardNode = {
+      id: "timeline",
+      type: NODE_TYPE.TIMELINE,
+      position: { x: 0, y: 0 },
+      data: withExtra as unknown as Record<string, unknown>,
+    };
+    const parsed = parse(validPayload({ nodes: [rawClipboardNode] }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.payload.version).toBe(CANVAS_CLIPBOARD_VERSION);
+    expect(parsed.payload.nodes[0].type).toBe(NODE_TYPE.TIMELINE);
+    expect(parsed.payload.nodes[0].data).toEqual(data);
+    const nodeData = parsed.payload.nodes[0].data as unknown as TimelineNodeData;
+    expect(nodeData.schemaVersion).toBe(3);
+    expect(nodeData.tracks[0].clips[0]).toHaveProperty("start", 0);
+    expect(nodeData.tracks[1].clips[0]).toHaveProperty("start", 0);
+  });
+
   it("导入时剥离 taskBinding / upload / rotation / flipH / flipV", () => {
-    const node = sanitizeNodeForClipboard(imageNode("img"));
+    const node = sanitize(imageNode("img"));
     node.data = {
       ...node.data,
       taskBinding: { taskId: "t" },
@@ -356,6 +461,50 @@ describe("parseCanvasClipboard：往返", () => {
     expect(parsed.payload.nodes[0].data).not.toHaveProperty("rotation");
     expect(parsed.payload.nodes[0].data).not.toHaveProperty("flipH");
     expect(parsed.payload.nodes[0].data).not.toHaveProperty("flipV");
+  });
+});
+
+describe("parseCanvasClipboard：时间线版本与片段", () => {
+  it("嵌套 schemaVersion 1/2 在快照边界拒绝，无法进入载荷", () => {
+    for (const version of [1, 2]) {
+      const old = { ...timelineData(), schemaVersion: version } as unknown;
+      expect(parseTimelineData(old)).toEqual({ ok: false, reason: "version" });
+      expect(sanitizeNodeForClipboard(timelineNode("timeline", old as TimelineNodeData))).toBeNull();
+    }
+  });
+
+  it("v3 视频片段保留 start，未知字段被丢弃", () => {
+    const data = timelineData();
+    const withUnknown = {
+      ...data,
+      extra: true,
+      tracks: data.tracks.map((track) =>
+        track.kind === "video"
+          ? { ...track, clips: track.clips.map((clip, index) => ({ ...clip, start: index, extra: 1 })) }
+          : track,
+      ),
+    };
+    const expected = {
+      ...data,
+      tracks: data.tracks.map((track) =>
+        track.kind === "video"
+          ? { ...track, clips: track.clips.map((clip, index) => ({ ...clip, start: index })) }
+          : track,
+      ),
+    };
+    expect(parseTimelineData(withUnknown)).toEqual({ ok: true, data: expected });
+
+    const sanitized = sanitize(
+      timelineNode("timeline", withUnknown as unknown as TimelineNodeData),
+    );
+    const sanitizedData = sanitized.data as unknown as TimelineNodeData;
+    expect(sanitizedData.tracks[0].clips[0]).toHaveProperty("start", 0);
+    expect(sanitizedData.tracks[0].clips[0]).not.toHaveProperty("extra");
+
+    const parsed = parse(validPayload({ nodes: [sanitized] }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.payload.nodes[0].data).toEqual(expected);
   });
 });
 
@@ -426,6 +575,33 @@ describe("parseCanvasClipboard：整包拒绝", () => {
   });
 
   it.each([
+    {
+      name: "时间线素材使用外链",
+      node: timelineNode("timeline", {
+        ...timelineData(),
+        sources: timelineData().sources.map((source) =>
+          source.id === "s1" ? { ...source, src: "https://example.com/a.mp4" } : source,
+        ),
+      }),
+    },
+    {
+      name: "时间线音频片段重叠",
+      node: timelineNode("timeline", timelineWithAudioClips([
+        { id: "c2", sourceId: "s2", in: 0, out: 5, start: 0, volume: 1 },
+        { id: "c3", sourceId: "s2", in: 0, out: 5, start: 1, volume: 1 },
+      ])),
+    },
+    {
+      name: "音频片段缺少 start",
+      node: timelineNode("timeline", timelineWithAudioClips([
+        { id: "c2", sourceId: "s2", in: 0, out: 5, volume: 1 },
+      ])),
+    },
+  ])("快照边界拒绝损坏时间线：$name", ({ node }) => {
+    expect(sanitizeNodeForClipboard(node)).toBeNull();
+  });
+
+  it.each([
     { name: "自连", edges: [edge("e", "a", "a")] },
     { name: "悬空端点", edges: [edge("e", "a", "missing")] },
     { name: "组端点", edges: [edge("e", "a", "group")], nodes: [textNode("a"), groupNode("group"), { ...textNode("m"), parentId: "group" }] },
@@ -433,8 +609,10 @@ describe("parseCanvasClipboard：整包拒绝", () => {
     { name: "重复有序端点", edges: [edge("e1", "a", "b"), edge("e2", "a", "b")] },
     { name: "连接规则不满足", edges: [edge("e", "video", "img")], nodes: [videoNode("video"), imageNode("img")] },
     { name: "上传素材作为目标", edges: [edge("e", "a", "imgUpload")], nodes: [textNode("a"), imageNode("imgUpload", { source: "upload" })] },
+    { name: "时间线作为输入", edges: [edge("e", "text", "timeline")], nodes: [textNode("text"), timelineNode("timeline")] },
+    { name: "时间线作为输出", edges: [edge("e", "timeline", "text")], nodes: [textNode("text"), timelineNode("timeline")] },
   ])("拒绝非法连线：$name", ({ edges, nodes }) => {
-    const payloadNodes = (nodes ?? [textNode("a"), textNode("b")]).map(sanitizeNodeForClipboard);
+    const payloadNodes = (nodes ?? [textNode("a"), textNode("b")]).map(sanitize);
     // 组节点必须有成员：由用例自身保证
     expect(
       parse(validPayload({ nodes: payloadNodes, edges: edges.map(sanitizeEdgeForClipboard) })),

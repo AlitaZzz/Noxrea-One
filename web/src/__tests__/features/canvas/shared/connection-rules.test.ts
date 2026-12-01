@@ -88,6 +88,12 @@ describe("buildConnectionPairs", () => {
     const nodes = [makeNode("a", NODE_TYPE.TEXT, true), makeNode("b", NODE_TYPE.TEXT, true)];
     expect(buildConnectionPairs("a", "b", nodes)).toEqual([{ source: "a", target: "b" }]);
   });
+
+  it("时间线节点不参与连线：输入与输出两侧都无候选对", () => {
+    const nodes = [makeNode("text"), makeNode("timeline", NODE_TYPE.TIMELINE)];
+    expect(buildConnectionPairs("text", "timeline", nodes)).toEqual([]);
+    expect(buildConnectionPairs("timeline", "text", nodes)).toEqual([]);
+  });
 });
 
 describe("buildFanoutPairs", () => {
@@ -279,6 +285,15 @@ describe("pruneEdgesToCapability", () => {
       { source: "txt", target: "derived-img" },
       { source: "up-img", target: "txt" },
     ]);
+  });
+
+  it("时间线节点作为 input 或 output 的边都被剔除", () => {
+    const nodes = [makeNode("text"), makeNode("timeline", NODE_TYPE.TIMELINE)];
+    const edges = [
+      { source: "text", target: "timeline" },
+      { source: "timeline", target: "text" },
+    ];
+    expect(pruneEdgesToCapability(nodes, edges)).toEqual([]);
   });
 
   it("target 节点不存在的悬空边不在此处理（removeNodes / 落库清理的职责）", () => {

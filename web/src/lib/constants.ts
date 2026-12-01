@@ -98,6 +98,10 @@ export const TIDY_MAX_ANIMATED_NODES = 80;
 export const AUDIO_NODE_WIDTH = 420;
 export const AUDIO_NODE_HEIGHT = 237;
 
+// Timeline node (fixed-size card, editor is a full-screen modal)
+export const TIMELINE_NODE_WIDTH = 480;
+export const TIMELINE_NODE_HEIGHT = 300;
+
 // Image/video thumbnail display (short side max pixels)
 /** 节点显示尺寸上限（长边约束，px） */
 export const NODE_DISPLAY_MAX = 600;
@@ -110,6 +114,7 @@ export const NODE_TYPE = {
   AUDIO: "audio-node",
   DIRECTOR: "director-node",
   GROUP: "group-node",
+  TIMELINE: "timeline-node",
 } as const;
 
 // ── 资产分类（自 lib/types/assets.ts 迁移） ──
@@ -147,6 +152,7 @@ export const NODE_TYPE_COLOR: Record<string, string> = {
   [NODE_TYPE.AUDIO]: "#ffb020",
   [NODE_TYPE.GROUP]: "#a78bfa",
   [NODE_TYPE.DIRECTOR]: "#a78bfa",
+  [NODE_TYPE.TIMELINE]: "#f472b6",
 };
 
 // ── 连接轨道（Handle）与连线端点 ──

@@ -105,6 +105,37 @@ describe("MediaHoverPreview", () => {
     expect(document.querySelector("video")).toBeNull();
   });
 
+  it("dismissed 期间关闭浮层但保留触发元素挂载", async () => {
+    vi.useFakeTimers();
+    const { rerender } = render(
+      <MediaHoverPreview name="portrait" mediaType="image" fileKey="/portrait.png">
+        <button type="button">Asset</button>
+      </MediaHoverPreview>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Asset" });
+    fireEvent.focus(trigger);
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(document.querySelector('[data-slot="hover-card-content"]')).toBeTruthy();
+
+    rerender(
+      <MediaHoverPreview name="portrait" mediaType="image" fileKey="/portrait.png" dismissed>
+        <button type="button">Asset</button>
+      </MediaHoverPreview>,
+    );
+    expect(document.querySelector('[data-slot="hover-card-content"]')).toBeNull();
+    // 触发元素不重挂载：原生拖拽依赖同一个 DOM 节点
+    expect(screen.getByRole("button", { name: "Asset" })).toBe(trigger);
+
+    // 压制解除不会恢复旧打开态，需新的悬停/聚焦
+    rerender(
+      <MediaHoverPreview name="portrait" mediaType="image" fileKey="/portrait.png">
+        <button type="button">Asset</button>
+      </MediaHoverPreview>,
+    );
+    expect(document.querySelector('[data-slot="hover-card-content"]')).toBeNull();
+  });
+
   it("重新启用后从关闭态开始，不恢复上一次悬停留下的打开态", async () => {
     vi.useFakeTimers();
     const { rerender } = render(

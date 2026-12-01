@@ -33,3 +33,8 @@ export function getAudioPlaybackTime(nodeId: string): number {
 export function pauseAudio(nodeId: string): void {
   registry.get(nodeId)?.pause();
 }
+
+/** 暂停画布上全部节点音频：打开时间线编辑器等全屏编辑态前调用 */
+export function pauseAllAudioNodes(): void {
+  for (const handle of registry.values()) handle.pause();
+}

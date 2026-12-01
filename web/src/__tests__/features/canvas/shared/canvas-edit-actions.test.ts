@@ -56,7 +56,8 @@ import {
   arrangeSelection,
   canUndoNow,
   clearSelection,
-  copySelection,
+  copySelectionSnapshot,
+  createSelectionSnapshot,
   deleteSelection,
   duplicateSelection,
   nudgeSelectedNodes,
@@ -113,6 +114,15 @@ function writtenItem(write: ReturnType<typeof vi.fn>) {
 
 function systemPayloadOf(item: FakeClipboardItem): CanvasClipboardPayload {
   return JSON.parse(item.items[CANVAS_CLIPBOARD_WEB_MIME].content) as CanvasClipboardPayload;
+}
+
+function createAndCopySelection(
+  onSystemWriteResult?: Parameters<typeof copySelectionSnapshot>[1],
+): boolean {
+  const snapshot = createSelectionSnapshot();
+  if (!snapshot) return false;
+  copySelectionSnapshot(snapshot, onSystemWriteResult);
+  return true;
 }
 
 function makeNode(id: string, type: string, x: number, y: number): AnyNode {
@@ -195,10 +205,20 @@ afterEach(() => vi.unstubAllGlobals());
 describe("复制：捕获任一端在选中集内的连线", () => {
   it("多选 imgA+imgB 时，imgA→imgB 与 imgA→vidA 都进剪贴板，vidA→textC 不进", () => {
     select("imgA", "imgB");
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const clip = useSelectionStore.getState().clipboard!;
     expect(clip.nodes.map((n) => (n.data as { label: string }).label)).toEqual(["imgA", "imgB"]);
     expect(clip.edges.map((e) => `${e.source}→${e.target}`)).toEqual(["imgA→imgB", "imgA→vidA"]);
+  });
+
+  it("时间线文档损坏时复制被拒绝，且不写入内部剪贴板", () => {
+    useCanvasStore.setState({
+      nodes: [makeNode("tl", NODE_TYPE.TIMELINE, 0, 0)],
+      edges: [],
+    });
+    select("tl");
+    expect(createAndCopySelection()).toBe(false);
+    expect(useSelectionStore.getState().clipboard).toBeNull();
   });
 
   it("选中组时自动带上全部成员", () => {
@@ -210,7 +230,7 @@ describe("复制：捕获任一端在选中集内的连线", () => {
       edges: [makeEdge("imgA", "imgB")],
     });
     select("group");
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const clip = useSelectionStore.getState().clipboard!;
     expect(clip.nodes.map((n) => n.id)).toEqual(["group", "imgA", "imgB"]);
     expect(clip.nodes.filter((n) => n.parentId === "group")).toHaveLength(2);
@@ -236,7 +256,7 @@ describe("复制：捕获任一端在选中集内的连线", () => {
       edges: [],
     });
 
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const clip = useSelectionStore.getState().clipboard!;
     expect(clip.nodes[0]).not.toHaveProperty("measured");
     expect(clip.nodes[0].data).not.toHaveProperty("taskBinding");
@@ -262,7 +282,7 @@ describe("上传失败节点：复制与创建副本只继承已落定内容", (
     useCanvasStore.setState({ nodes: [{ ...failed, selected: true }], edges: [] });
     const { write } = stubSystemClipboard();
 
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
 
     const clip = useSelectionStore.getState().clipboard!;
     expect(clip.nodes[0].data).not.toHaveProperty("upload");
@@ -311,7 +331,7 @@ describe("系统剪贴板：规范载荷", () => {
   ])("真实 $type 节点经过复制和系统粘贴后保留内容", ({ type, node }) => {
     useCanvasStore.setState({ nodes: [{ ...node, selected: true }], edges: [] });
     const { write } = stubSystemClipboard();
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const payload = systemPayloadOf(writtenItem(write));
     expect(payload.nodes).toHaveLength(1);
     const canonical = payload.nodes[0];
@@ -337,7 +357,7 @@ describe("系统剪贴板：规范载荷", () => {
   it("非文本选择不写 text/plain，节点 JSON 不进入可读文本", () => {
     select("imgA");
     const { write, writeText } = stubSystemClipboard();
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
 
     const item = writtenItem(write);
     expect(Object.keys(item.items).sort()).toEqual(
@@ -354,7 +374,7 @@ describe("系统剪贴板：规范载荷", () => {
     vi.stubGlobal("navigator", { clipboard: undefined });
 
     const result = await new Promise<CanvasClipboardWriteResult>((resolve) => {
-      expect(copySelection(resolve)).toBe(true);
+      expect(createAndCopySelection(resolve)).toBe(true);
     });
 
     expect(result).toEqual({ ok: false, reason: "unsupported" });
@@ -370,7 +390,7 @@ describe("系统剪贴板：规范载荷", () => {
     });
     select("t1", "t2");
     const { write } = stubSystemClipboard();
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
 
     const item = writtenItem(write);
     expect(item.items["text/plain"].content).toBe("第一段\n\n第二段");
@@ -392,7 +412,7 @@ describe("系统剪贴板：规范载荷", () => {
     });
     select("imgA", "imgB");
     const { write } = stubSystemClipboard();
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const payload = systemPayloadOf(writtenItem(write));
     expect(payload.nodes.map((n) => n.id)).toEqual(["imgA", "imgB"]);
     // imgA→vidA 的上游外部边只留在内部剪贴板，不进入系统载荷
@@ -428,7 +448,7 @@ describe("系统剪贴板：规范载荷", () => {
     // 由选择快照自动带上成员，验证保留相对坐标的路径
     select("group");
     const { write } = stubSystemClipboard();
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const payload = systemPayloadOf(writtenItem(write));
     expect(payload.nodes.filter((n) => n.parentId === "group")).toHaveLength(2);
 
@@ -456,7 +476,7 @@ describe("系统剪贴板：规范载荷", () => {
     useCanvasStore.setState({ nodes: [group, member], edges: [] });
     select("img");
     const { write } = stubSystemClipboard();
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const payload = systemPayloadOf(writtenItem(write));
     expect(payload.nodes[0].parentId).toBeUndefined();
     expect(payload.nodes[0].position).toEqual({ x: 120, y: 240 });
@@ -572,7 +592,7 @@ describe("系统剪贴板：规范载荷", () => {
     select("imgA");
     stubSystemClipboard(vi.fn().mockRejectedValue(new Error("denied")));
 
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     expect(useSelectionStore.getState().clipboard?.nodes).toHaveLength(1);
     await Promise.resolve();
     await Promise.resolve();
@@ -613,7 +633,7 @@ describe("场景1：单选视频A创建副本 → 只保留上游连线", () => 
 describe("场景2：单选图片B复制粘贴 → 不继承外部连线", () => {
   it("新节点无任何新边", () => {
     select("imgB");
-    copySelection();
+    createAndCopySelection();
     pasteClipboard({ x: 500, y: 500 });
     expect(useCanvasStore.getState().nodes).toHaveLength(5);
     expect(edgePairs()).toEqual(["imgA→imgB", "imgA→vidA", "vidA→textC"]);
@@ -623,7 +643,7 @@ describe("场景2：单选图片B复制粘贴 → 不继承外部连线", () => 
 describe("场景3：多选图片A+B复制粘贴 → 副本之间保留内部连线", () => {
   it("新边为 图片A副本 → 图片B副本，不连任何原节点", () => {
     select("imgA", "imgB");
-    copySelection();
+    createAndCopySelection();
     pasteClipboard({ x: 500, y: 500 });
     const aCopy = copyIdOf("imgA");
     const bCopy = copyIdOf("imgB");
@@ -635,7 +655,7 @@ describe("场景3：多选图片A+B复制粘贴 → 副本之间保留内部连�
 describe("场景4：全选三个复制粘贴 → 所有内部连线还原到副本", () => {
   it("两条内部边都重映射到副本，下游外部边（→文本C）不还原", () => {
     select("imgA", "imgB", "vidA");
-    copySelection();
+    createAndCopySelection();
     pasteClipboard({ x: 500, y: 500 });
     const aCopy = copyIdOf("imgA");
     const bCopy = copyIdOf("imgB");
@@ -827,7 +847,7 @@ describe("离散操作压栈（批量守卫 + forceHistory）", () => {
 
   it("粘贴（节点+连线）批量合并为一条撤销", () => {
     select("imgA", "vidA");
-    expect(copySelection()).toBe(true);
+    expect(createAndCopySelection()).toBe(true);
     const depth = useHistoryStore.getState().undoStack.length;
     expect(pasteClipboard({ x: 1000, y: 1000 })).toBe(true);
     expect(useHistoryStore.getState().undoStack.length).toBe(depth + 1);

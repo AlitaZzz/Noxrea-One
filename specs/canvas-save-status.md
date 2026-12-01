@@ -2,7 +2,7 @@
 
 状态：已实现
 
-决策记录：2026-11-13 起草并只读调查 SaveManager、画布右上状态行、i18n 与既有 Spec。同日用户确认本 Spec，并裁定 8 项待确认事项：能对齐即梦画布语义的按对齐处理，其余采用有据可查的行业成熟方案（裁定结果见「已确认事项」）。随后根据实现前对抗核验回写 4 处事实修订：卸载提示增加画布路由活跃门、指示器内容行 `pointer-events` 结构调整、内部导航保护声明改为已知限制、同租约测试分工；用户确认先回写再实施。同日用户提出将指示器移出独立行、改为项目卡片内标题之后的尾部槽位（见已确认事项 13），已按此实现，布局规则与指针语义随之修订。「已确认」仅表示方案获批、可以开始实现，不代表已实现或已验收。2026-11-14 用户确认走查结果与当前布局，实现代码已提交（e3e4ec82），状态回写为「已实现」。
+决策记录：2026-11-13 起草并只读调查 SaveManager、画布右上状态行、i18n 与既有 Spec。同日用户确认本 Spec，并裁定 8 项待确认事项：能对齐即梦画布语义的按对齐处理，其余采用有据可查的行业成熟方案（裁定结果见「已确认事项」）。随后根据实现前对抗核验回写 4 处事实修订：卸载提示增加画布路由活跃门、指示器内容行 `pointer-events` 结构调整、内部导航保护声明改为已知限制、同租约测试分工；用户确认先回写再实施。同日用户提出将指示器移出独立行、改为项目卡片内标题之后的尾部槽位（见已确认事项 13），已按此实现，布局规则与指针语义随之修订。「已确认」仅表示方案获批、可以开始实现，不代表已实现或已验收。2026-11-14 用户确认走查结果与当前布局，实现代码已提交（e3e4ec82），状态回写为「已实现」。2026-11-22 新增 `transientUnsaved`（时间线编辑器草稿未保存接入离开确认）规则与实现，工作区未提交；提交与验收前，该增量不视为已实现。
 
 ## 目标
 
@@ -194,6 +194,7 @@
 
 | 条件 | 提示 | 说明 |
 | --- | --- | --- |
+| `transientUnsaved && 有所有者 && !expired` | 是 | 编辑器草稿（如时间线）有未保存修改；草稿未写入节点、不参与 flush |
 | `dirty && 有所有者 && !expired` | 是 | 未派发或失败待重试 |
 | `savingProjectId === 所有者 && (saving \|\| pendingSave !== null) && !expired` | 是 | 在途或排队补存的请求可能被浏览器取消；`flush` 在 `saving` 时有意不补发第二个请求 |
 | `offline && !dirty && !saving` | 否 | 没有未落库内容 |
@@ -231,7 +232,7 @@
 
 ### 19. 分层与公共 API
 
-指示器与订阅接口属于 canvas feature 内部；`features/canvas/index.ts` 不新增导出。`saveManager` 只新增只读方法与观察字段，不新增保存协议写入口；`notifySessionValid(projectId)` 只在事件归属当前画布所有者时清除会话阻塞标记并发布，不改变 dirty、基线或请求时序，属于会话有效性通知；`notifyEvicted(projectId)` 同样按所有者过滤，旧项目迟到驱逐不得污染新画布；`setUnloadPromptEligible()` 只设置卸载提示资格，不参与保存协议。`persistence` 不导入 React；依赖方向保持 `root → persistence`，文件级与模块级（含 `import type`）无环，架构测试通过。
+指示器与订阅接口属于 canvas feature 内部；`features/canvas/index.ts` 不新增导出。`saveManager` 只新增只读方法与观察字段，不新增保存协议写入口；`notifySessionValid(projectId)` 只在事件归属当前画布所有者时清除会话阻塞标记并发布，不改变 dirty、基线或请求时序，属于会话有效性通知；`notifyEvicted(projectId)` 同样按所有者过滤，旧项目迟到驱逐不得污染新画布；`setUnloadPromptEligible()` 只设置卸载提示资格，`setTransientUnsaved(active)` 只设置编辑器草稿未保存标记，二者都不参与保存协议。`persistence` 不导入 React；依赖方向保持 `root → persistence`，文件级与模块级（含 `import type`）无环，架构测试通过。
 
 ## 技术影响
 
@@ -320,7 +321,7 @@
 8. 项目切换后 `unknown`；旧项目在途保存晚到的成功 / 409 不改变新画布相位。
 9. 同项目恢复期间收到 evict：保持 `expired`。
 10. 重复发布相同相位：订阅回调 0 次；相位变化：恰好 1 次。
-11. 卸载提示：`dirty` 且有所有者时 `defaultPrevented === true`（含 `blocked` / `offline` 且保留 dirty 的情况）；`saving` 相位（`savingProjectId` 为同一所有者，含 `pendingSave`）同样为 `true`；`saved` / `unknown` / `expired` / `offline && !dirty` / 无所有者时为 `false`；画布路由不活跃时（`CanvasRoot` 已卸载）即使 owner / dirty 保留也一律为 `false`。
+11. 卸载提示：`dirty` 且有所有者时 `defaultPrevented === true`（含 `blocked` / `offline` 且保留 dirty 的情况）；`transientUnsaved` 且有所有者、未过期时同样为 `true`（编辑器草稿未写入节点、不参与 flush）；`saving` 相位（`savingProjectId` 为同一所有者，含 `pendingSave`）同样为 `true`；`saved` / `unknown` / `expired` / `offline && !dirty` / 无所有者时为 `false`；画布路由不活跃时（`CanvasRoot` 已卸载）即使 owner / dirty 保留也一律为 `false`。
 12. `pagehide` / `visibilitychange` 从不设置 `defaultPrevented`；`saving` 期间 `pagehide` 的 keepalive 请求数为 0（既有行为）。
 
 ### 指示器组件（组件测试）
@@ -374,7 +375,7 @@
 
 ## 当前状态
 
-- 状态为「已实现」（2026-11-14 用户确认验收）。实现方案于 2026-11-13 经用户确认：8 项待确认事项已按「能对齐即梦语义的按对齐，其余采用行业成熟方案」裁定；4 处实现前事实修订已回写；同日另裁定验收 14 按「不渲染可见胶囊、保留常驻空 live region」理解，保留当前实现；用户随后提出将状态移入项目卡片、位于标题之后（已确认事项 13），已按该布局修订规则、实现与走查证据。2026-11-14 用户确认走查结果与当前布局，实现代码已提交为 `e3e4ec82`（push 尚未执行），状态同日回写为「已实现」。
+- 状态为「已实现」（2026-11-14 用户确认验收）。2026-11-22 `transientUnsaved` 增量（时间线编辑器草稿未保存接入 SaveManager 离开确认，规则 12 与测试）已在工作区实现，尚未提交；在主状态「已实现」下单独记录为未提交增量，提交与验收前不视为已实现。实现方案于 2026-11-13 经用户确认：8 项待确认事项已按「能对齐即梦语义的按对齐，其余采用行业成熟方案」裁定；4 处实现前事实修订已回写；同日另裁定验收 14 按「不渲染可见胶囊、保留常驻空 live region」理解，保留当前实现；用户随后提出将状态移入项目卡片、位于标题之后（已确认事项 13），已按该布局修订规则、实现与走查证据。2026-11-14 用户确认走查结果与当前布局，实现代码已提交为 `e3e4ec82`（push 尚未执行），状态同日回写为「已实现」。
 - 已实现（已提交 `e3e4ec82`）：
   - `save-manager.ts`：`CanvasSavePhase`、`getSavePhase()` / `subscribeSavePhase()`、`savingProjectId`、`publishSavePhase()`、`notifySessionValid(projectId)`、`notifyEvicted(projectId)`、`setUnloadPromptEligible()`；基线建立时注册生命周期监听并采样在线状态；`beforeunload` 离开确认先判定后 flush；保存归属判定收敛为单一 `isSaveOwnedBy(projectId)`；`resetForProjectSwitch` 同步清空 `savingProjectId`。
   - `session-events.ts`：同租约 adopted 分支调用 `notifySessionValid(projectId)`，只解除 401 暂停；evict 路径调用 `notifyEvicted(projectId)`，旧项目迟到事件按归属过滤。
