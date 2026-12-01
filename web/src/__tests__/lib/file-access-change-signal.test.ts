@@ -71,6 +71,7 @@ describe("访问解析变更信号", () => {
 
     storeIfNewer(cacheKey(), 1, signed("https://signed/a"));
     expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith("descriptor-write");
     expect(peekMediaAccess(KEY)).toEqual({
       url: "https://signed/a",
       delivery: "signed",
@@ -81,16 +82,23 @@ describe("访问解析变更信号", () => {
     // 信号是全局的：无关 key 的写入同样通知，是否重渲染由订阅方按源比较决定
     storeIfNewer(cacheKeyB(), 1, signed("https://signed/b"));
     expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenLastCalledWith("descriptor-write");
     expect(peekMediaAccess(KEY)?.url).toBe("https://signed/a");
     unsubscribe();
   });
 
-  it("同一 key 的描述更新后同步读取返回新地址", () => {
+  it("同一 key 的描述更新按地址变更通知，同步读取返回新地址", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAccessChanges(listener);
     storeIfNewer(cacheKey(), 1, signed("https://signed/a"));
     expect(peekMediaAccess(KEY)?.url).toBe("https://signed/a");
+    listener.mockClear();
 
     storeIfNewer(cacheKey(), 2, signed("https://signed/a2"));
     expect(peekMediaAccess(KEY)?.url).toBe("https://signed/a2");
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith("address-invalidated");
+    unsubscribe();
   });
 
   it("会话重置清空旧账号缓存并通知，新作用域只读到新写入", () => {

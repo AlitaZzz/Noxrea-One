@@ -37,9 +37,9 @@ import {
 } from "./protocol";
 import { beginNewScope, currentScope, isStreamLearned } from "./state";
 
-export { isAbortError } from "./abort";
+export { abortReason, isAbortError, throwIfAborted } from "./abort";
 export { peekMediaAccess } from "./access";
-export { subscribeAccessChanges } from "./change-signal";
+export { type AccessChangeReason, subscribeAccessChanges } from "./change-signal";
 export { FileAccessError, isManagedMediaValue } from "./protocol";
 export type { FileDelivery, ResolvedMediaAccess, ResolvedMediaUrl };
 

@@ -7,6 +7,7 @@ export interface NotificationOptions {
   title: string;
   description?: ReactNode;
   placement?: "bottomRight";
+  /** 自动关闭时间，单位为秒；0 表示不自动关闭，缺省按消息类型取 5/6 秒 */
   duration?: number;
   key?: string;
 }

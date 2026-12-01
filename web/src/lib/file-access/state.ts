@@ -27,7 +27,7 @@ export function isStreamLearned(): boolean {
 export function learnStreamDelivery(): void {
   if (streamLearned) return;
   streamLearned = true;
-  notifyAccessChanged();
+  notifyAccessChanged("descriptor-write");
 }
 
 export function nextRequestSeq(): number {
@@ -38,5 +38,5 @@ export function nextRequestSeq(): number {
 export function beginNewScope(): void {
   scope += 1;
   streamLearned = false;
-  notifyAccessChanged();
+  notifyAccessChanged("address-invalidated");
 }

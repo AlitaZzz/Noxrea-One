@@ -6,8 +6,12 @@
  * 同一次写入已由缓存通知。本模块不依赖 React，避免缓存模块反向依赖渲染层。
  *
  * 通知只表示「可能变了」：订阅方重新取快照，由快照的稳定引用决定是否真正重渲染。
+ * 通知附带语义原因：缓存/持久化条目的常规写入不改变已解析地址的身份，只有地址
+ * 被替换或作用域重置才要求字节预热等按地址缓存的订阅方作废旧身份。
  */
-type Listener = () => void;
+export type AccessChangeReason = "descriptor-write" | "address-invalidated";
+
+type Listener = (reason: AccessChangeReason) => void;
 
 const listeners = new Set<Listener>();
 
@@ -29,7 +33,7 @@ export function subscribeAccessChanges(listener: Listener): () => void {
   };
 }
 
-export function notifyAccessChanged(): void {
+export function notifyAccessChanged(reason: AccessChangeReason): void {
   version += 1;
-  for (const listener of listeners) listener();
+  for (const listener of listeners) listener(reason);
 }

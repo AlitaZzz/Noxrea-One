@@ -84,7 +84,7 @@ export function hydratePersisted(): void {
       }
     }
     // 载入完成即一批新命中：订阅方重新取快照后出图（水合阶段由 server snapshot 挡住）
-    if (changed) notifyAccessChanged();
+    if (changed) notifyAccessChanged("descriptor-write");
     void deletePersistedDescriptors(stale);
   }).catch(() => {
     // 载入失败按「无持久化」处理：解析路径必须永远能继续（IndexedDB 是可选加速）
@@ -140,6 +140,6 @@ export function persistDescriptor(request: AccessRequest, descriptor: FileAccess
 export function resetPersisted(): void {
   copies = new Map();
   hydration = Promise.resolve();
-  notifyAccessChanged();
+  notifyAccessChanged("address-invalidated");
   void clearPersistedDescriptors();
 }

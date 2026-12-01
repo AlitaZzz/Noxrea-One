@@ -25,7 +25,7 @@ const cache = new Map<string, CacheEntry>();
 
 export function resetCache(): void {
   cache.clear();
-  notifyAccessChanged();
+  notifyAccessChanged("address-invalidated");
 }
 
 /**
@@ -58,10 +58,12 @@ export function storeIfNewer(
   if (current && current.seq >= seq) return false;
   // Map 覆盖已有 key 不改变插入顺序；先删再插，刷新过的条目才回到「最新写入」队尾，
   // 上界淘汰时不会把刚刷新的描述当成最旧项丢掉。
+  // 新 key 只是新增可用地址；替换已有 key 才是签名刷新/地址变更。
+  const invalidatesAddress = current !== undefined;
   cache.delete(cacheKey);
   cache.set(cacheKey, { descriptor, seq, expiresAtMs: expiryOf(descriptor) });
   boundCache();
-  notifyAccessChanged();
+  notifyAccessChanged(invalidatesAddress ? "address-invalidated" : "descriptor-write");
   return true;
 }
 

@@ -14,3 +14,19 @@ export function isAbortError(error: unknown): boolean {
   return typeof error === "object" && error !== null
     && (error as { name?: unknown }).name === "AbortError";
 }
+
+/**
+ * 中止原因：优先使用调用方提供的原因，缺失时回退到统一 `AbortError`。
+ * Promise 等待与检查点共用本函数，避免各处各写一份 DOMException 兜底。
+ */
+export function abortReason(signal?: AbortSignal): unknown {
+  return signal?.reason ?? abortError();
+}
+
+/**
+ * 检查点：已中止时以中止原因抛出，未中止则不做事。
+ * 供长流程在异步步骤之间复用同一中止判定。
+ */
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortReason(signal);
+}

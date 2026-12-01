@@ -1,3 +1,5 @@
+import { throwIfAborted } from "./file-access/abort";
+
 export class SessionChangedError extends Error {
   constructor() {
     super("Session changed");
@@ -37,7 +39,13 @@ export function changeSession(accountKey: string | null = null): void {
   for (const listener of listeners) listener();
 }
 
-export function captureSession() {
+export interface SessionScope {
+  signal: AbortSignal;
+  assertCurrent: () => void;
+  run<T>(task: () => Promise<T>): Promise<T>;
+}
+
+export function captureSession(): SessionScope {
   const signal = controller.signal;
   const assertCurrent = () => {
     if (signal.aborted) throw new SessionChangedError();
@@ -51,6 +59,33 @@ export function captureSession() {
         return await task();
       } finally {
         // Also discard failures: an old request must not affect the new session.
+        assertCurrent();
+      }
+    },
+  };
+}
+
+/**
+ * 合并调用方取消信号与会话信号：任一中止都停止工作。
+ * 会话中止仍抛 `SessionChangedError`（既有语义），调用方取消抛其 `reason`
+ * （缺省为 `AbortError`）。作用域形状与会话对象完全一致，调用方只面对一个契约。
+ */
+export function withSessionSignal(session: SessionScope, signal?: AbortSignal): SessionScope {
+  if (!signal) return session;
+  const assertCurrent = () => {
+    if (session.signal.aborted) throw new SessionChangedError();
+    throwIfAborted(signal);
+  };
+  return {
+    signal: AbortSignal.any([session.signal, signal]),
+    assertCurrent,
+    async run<T>(task: () => Promise<T>): Promise<T> {
+      assertCurrent();
+      try {
+        return await task();
+      } finally {
+        // 与 assertCurrent 同源：会话切换与调用方取消都必须结算，
+        // 不能只查会话信号而吞掉 task 已完成后的逐操作取消。
         assertCurrent();
       }
     },

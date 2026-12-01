@@ -12,8 +12,13 @@ import { vi } from "vitest";
 interface PointerInit {
   pointerId?: number;
   clientX?: number;
+  clientY?: number;
   button?: number;
   isPrimary?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
 }
 
 function pointerEvent(type: string, init: PointerInit): MouseEvent {
@@ -21,7 +26,12 @@ function pointerEvent(type: string, init: PointerInit): MouseEvent {
     bubbles: true,
     cancelable: true,
     clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
     button: init.button ?? 0,
+    ctrlKey: init.ctrlKey ?? false,
+    metaKey: init.metaKey ?? false,
+    shiftKey: init.shiftKey ?? false,
+    altKey: init.altKey ?? false,
   });
   Object.defineProperty(event, "pointerId", {
     configurable: true,
@@ -41,12 +51,12 @@ export function firePointerDown(target: Element, init: PointerInit = {}): MouseE
   return event;
 }
 
-export function fireWindowPointerMove(clientX: number, pointerId = 1): void {
-  fireEvent(window, pointerEvent("pointermove", { clientX, pointerId }));
+export function fireWindowPointerMove(clientX: number, pointerId = 1, clientY = 0, ctrlKey = false): void {
+  fireEvent(window, pointerEvent("pointermove", { clientX, clientY, pointerId, ctrlKey }));
 }
 
-export function fireWindowPointerUp(clientX: number, pointerId = 1): void {
-  fireEvent(window, pointerEvent("pointerup", { clientX, pointerId }));
+export function fireWindowPointerUp(clientX: number, pointerId = 1, clientY = 0, ctrlKey = false): void {
+  fireEvent(window, pointerEvent("pointerup", { clientX, clientY, pointerId, ctrlKey }));
 }
 
 export function fireWindowPointerCancel(pointerId = 1): void {
