@@ -30,6 +30,7 @@ import {
   moveClipToTrack,
   moveMoveGroup,
   moveVideoTrack,
+  primaryTrackTargetIndex,
   removeSource,
   setClipMuted,
   setClipVolume,
@@ -1897,6 +1898,64 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
     expect(new Set(moved.targetRefs.map((ref) => ref.trackId)).size).toBe(1);
     expect(moved.targetRefs.map((ref) => ref.clipId)).toEqual(refs.map((ref) => ref.clipId));
     expectValid(moved.data);
+  });
+
+  it("从其他轨落入主轨：单选与多选按同一落点槽位插入", () => {
+    const base = withVisualClips(3, 4);
+    const sourceData = expectOk(addTimelineTrack(base.data, "video")).data;
+    const sourceId = sourceData.tracks.filter((track) => track.kind === "video" && track.role === "overlay").at(-1)!.id;
+    const first = expectOk(addClip(sourceData, base.sourceId, sourceId, 0));
+    const second = expectOk(addClip(first.data, base.sourceId, sourceId, 4));
+    const singleRef = { trackId: sourceId, clipId: first.clipId };
+    const groupRefs = [singleRef, { trackId: sourceId, clipId: second.clipId }];
+    const primary = trackOf(second.data, base.videoTrackId);
+    if (primary.kind !== "video") throw new Error("primary track missing");
+    const sources = sourceMap(second.data.sources);
+
+    for (const [seconds, expectedIndex] of [[4, 1], [5, 2], [12, 3]] as const) {
+      const targetIndex = primaryTrackTargetIndex(primary, seconds, sources);
+      expect(targetIndex).toBe(expectedIndex);
+
+      const single = expectOk(moveClipsToTrack(second.data, [singleRef], base.videoTrackId, {
+        kind: "video",
+        targetIndex,
+      }));
+      const group = expectOk(moveMoveGroup(second.data, groupRefs, groupRefs[0], {
+        targetTrackId: base.videoTrackId,
+        start: seconds,
+        primaryTargetIndex: targetIndex,
+      }));
+      const singleIds = single.data.tracks.find((track) => track.id === base.videoTrackId)!.clips.map((item) => item.id);
+      const groupIds = group.data.tracks.find((track) => track.id === base.videoTrackId)!.clips.map((item) => item.id);
+      expect(groupIds.indexOf(singleIds[targetIndex])).toBe(targetIndex);
+    }
+  });
+
+  it("主轨落点恰在片段起点时插到该片段之前，多选与单选一致", () => {
+    const base = withVisualClips(3, 4);
+    const sourceData = expectOk(addTimelineTrack(base.data, "video")).data;
+    const sourceId = sourceData.tracks.filter((track) => track.kind === "video" && track.role === "overlay").at(-1)!.id;
+    const first = expectOk(addClip(sourceData, base.sourceId, sourceId, 0));
+    const second = expectOk(addClip(first.data, base.sourceId, sourceId, 4));
+    const refs = [first, second].map((item) => ({ trackId: sourceId, clipId: item.clipId }));
+    const primary = trackOf(second.data, base.videoTrackId);
+    if (primary.kind !== "video") throw new Error("primary track missing");
+    const targetIndex = primaryTrackTargetIndex(primary, 8, sourceMap(second.data.sources));
+    expect(targetIndex).toBe(2);
+
+    const single = expectOk(moveClipsToTrack(second.data, [refs[0]], base.videoTrackId, {
+      kind: "video",
+      targetIndex,
+    }));
+    const group = expectOk(moveMoveGroup(second.data, refs, refs[0], {
+      targetTrackId: base.videoTrackId,
+      start: 8,
+      primaryTargetIndex: targetIndex,
+    }));
+
+    const singleIds = single.data.tracks.find((track) => track.id === base.videoTrackId)!.clips.map((clip) => clip.id);
+    const groupIds = group.data.tracks.find((track) => track.id === base.videoTrackId)!.clips.map((clip) => clip.id);
+    expect(groupIds.indexOf(singleIds[targetIndex])).toBe(targetIndex);
   });
 
   it("音频热区只建音频轨，视频成员仍落在既有视频区", () => {

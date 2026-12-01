@@ -43,6 +43,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { isPrimaryLeftPointerDown, startWindowPointerSession } from "@/features/canvas/editing/window-pointer-session";
 import {
   clipDuration,
+  clipDurationTicks,
   compositeDuration,
   isVisualTrack,
   sourceMap,
@@ -56,9 +57,11 @@ import {
   type TimelineSource,
   timelineTicks,
   type TimelineTrack,
+  type TimelineVideoTrack,
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
 import {
+  moveGroupEndSeconds,
   resolveSameTrackGroupMove,
   type SameTrackGroupCommit,
   sameTrackGroupEdit,
@@ -69,6 +72,7 @@ import {
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
+  primaryTrackTargetIndex,
   type TimelineCrossTrackPlacement,
   type TimelineEditResult,
   type TimelineMoveGroupPlacement,
@@ -313,6 +317,11 @@ interface DragSession {
   groupMembers: readonly MoveGroupMember[];
   /** G9/G2：松手时重算的整组提交意图；null 表示本次没有同轨批量提交。 */
   batchCommit: SameTrackGroupCommit | null;
+  /** 跨轨多选的松手提交意图：与主轨单片段一样只记录解析后的落点，每次移动重算。 */
+  groupCrossTrack: {
+    trackId: string;
+    placement: TimelineMoveGroupPlacement;
+  } | null;
   trackId: string;
   clipId: string;
   mode: "move" | "trim-left" | "trim-right";
@@ -379,6 +388,10 @@ interface FloatingDrag {
 interface CrossTrackTarget {
   trackId: string;
   leftPx: number;
+  /** 跨轨多选整组占用的时间跨度；单选按其单片段时长推导。 */
+  durationTicks?: number;
+  /** 主轨插入槽位；多选直接用落点解析出的槽位，避免从标线像素反推。 */
+  targetIndex?: number;
 }
 
 type DropResolution =
@@ -395,6 +408,8 @@ type DropResolution =
       kind: "cross";
       trackId: string;
       placement: TimelineCrossTrackPlacement;
+      /** 拖动解析出的锚点落点；主轨 placement 只携带槽位，仍需此值驱动浮层与让位预览 */
+      seconds: number;
       /** 起点/终点双边吸附命中的目标；关闭吸附或未命中为 null */
       guideSeconds: number | null;
     };
@@ -1585,11 +1600,9 @@ export function TimelineTracks({
    * 目标轨必须精确放得下（放不下由无效落点处理，不产生顺延）。
    */
   const crossTrackRipple = (() => {
-    if (!dragActive || dragMode !== "move" || !crossTrackTarget || !dragFloating || dragFloating.members.length !== 1) return null;
-    const anchor = dragFloating.members[0];
-    if (!anchor) return null;
+    if (!dragActive || dragMode !== "move" || !crossTrackTarget || !dragFloating || dragFloating.members.length === 0) return null;
     const sourceTrack = displayData.tracks.find((candidate) =>
-      candidate.clips.some((item) => item.id === anchor.clipId));
+      dragFloating.members.some((member) => candidate.clips.some((item) => item.id === member.clipId)));
     const targetTrack = displayData.tracks.find(
       (candidate) => candidate.id === crossTrackTarget.trackId,
     );
@@ -1597,17 +1610,23 @@ export function TimelineTracks({
       return null;
     }
     const sourceLayout = layout.tracks.find((candidate) => candidate.track.id === sourceTrack.id);
-    const sourceIndex = sourceLayout?.clips.findIndex(
-      (item) => item.clip.id === anchor.clipId,
-    ) ?? -1;
-    const dragged = sourceIndex >= 0 ? sourceLayout?.clips[sourceIndex]?.clip : undefined;
-    const source = dragged ? sourceById.get(dragged.sourceId) : undefined;
-    if (!dragged || !source) return null;
+    const draggedIds = new Set(dragFloating.members.map((member) => member.clipId));
+    const sourceIndexes = (sourceLayout?.clips ?? [])
+      .flatMap((item, index) => draggedIds.has(item.clip.id) ? [index] : []);
+    if (sourceIndexes.length === 0) return null;
+    const draggedTicks = sourceIndexes.reduce((sum, index) => {
+      const clip = sourceLayout?.clips[index]?.clip;
+      const source = clip ? sourceById.get(clip.sourceId) : undefined;
+      return clip && source ? sum + clipDurationTicks(clip, source) : sum;
+    }, 0);
+    const sourceIndex = Math.min(...sourceIndexes);
     // 主轨目标没有显式起点：用当前浮层位移推导插入槽位（与单片段 DOM 命中口径一致）。
     const targetLayout = layout.tracks.find((candidate) => candidate.track.id === targetTrack.id);
-    const startPx = crossTrackTarget.leftPx;
     let targetIndex = targetTrack.clips.length;
-    if (targetLayout) {
+    if (crossTrackTarget.targetIndex !== undefined) {
+      targetIndex = crossTrackTarget.targetIndex;
+    } else if (targetLayout) {
+      const startPx = crossTrackTarget.leftPx;
       const index = targetLayout.clips.findIndex((item) => (
         TIMELINE_GUTTER_PX + item.startTick / TIMELINE_FPS * pxPerSecond >= startPx
       ));
@@ -1617,12 +1636,14 @@ export function TimelineTracks({
       sourceTrackId: sourceTrack.id,
       // 只有主轨移出后补位；覆盖轨保留原绝对起点，预览不得擅自左移。
       // null 显式表示“不补位”，不能退化成 -1 再参与下标比较（否则所有片段都会被左移）。
-      sourceIndex: primaryVideoTrack?.id === sourceTrack.id ? sourceIndex : null,
+      sourceIndex: primaryVideoTrack?.id === sourceTrack.id && sourceIndexes.length === 1 ? sourceIndex : null,
       targetTrackId: targetTrack.id,
       // 只有主轨目标需要让位；覆盖轨目标保持既有片段绝对起点。
       // null 显式表示“不位移”，渲染处必须守卫后再参与下标比较。
       targetIndex: targetTrack.role === "primary" ? targetIndex : null,
-      shiftPx: clipDuration(dragged, source) * pxPerSecond,
+      shiftPx: (crossTrackTarget.durationTicks !== undefined
+        ? crossTrackTarget.durationTicks / TIMELINE_FPS
+        : draggedTicks / TIMELINE_FPS) * pxPerSecond,
     };
   })();
 
@@ -1786,6 +1807,7 @@ export function TimelineTracks({
       const session: DragSession = {
         groupMembers,
         batchCommit: null,
+        groupCrossTrack: null,
         pointerId: event.nativeEvent.pointerId,
         startX: event.clientX,
         startY: event.clientY,
@@ -1799,7 +1821,6 @@ export function TimelineTracks({
         startTick: clipLayout.startTick,
         durationTicks: clipLayout.durationTicks,
         startSeconds: clipLayout.startTick / TIMELINE_FPS,
-
         durationSeconds: clipLayout.durationTicks / TIMELINE_FPS,
         baseLayouts,
         thresholdMet: false,
@@ -1873,9 +1894,10 @@ export function TimelineTracks({
         setDragInvalid(false);
       };
 
-      const clearPreview = () => {
+      const clearPreview = ({ keepGroupCrossTrack = false }: { keepGroupCrossTrack?: boolean } = {}) => {
         session.crossTrack = null;
-        session.groupPlacement = null;
+        if (!keepGroupCrossTrack) session.groupPlacement = null;
+        if (!keepGroupCrossTrack) session.groupCrossTrack = null;
         session.batchCommit = null;
         session.newTrack = null;
         setNewTrackZoneKind(null);
@@ -1936,13 +1958,15 @@ export function TimelineTracks({
         const placement = resolvePlacement();
         const seconds = placement.seconds;
         if (target.kind === "video") {
-          const layouts = trackClipLayouts(target, sourceMap(session.baseData.sources));
-          const tick = timelineTicks(seconds);
-          const index = layouts.findIndex((layout) => layout.startTick >= tick);
-          const targetIndex = index < 0 ? target.clips.length : index;
+          const targetIndex = primaryTrackTargetIndex(
+            target as TimelineVideoTrack,
+            seconds,
+            sourceMap(session.baseData.sources),
+          );
           return {
             kind: "cross",
             trackId: target.id,
+            seconds,
             placement: target.role === "primary"
               ? { kind: "video", targetIndex }
               : { kind: "video", targetIndex, start: seconds },
@@ -1952,6 +1976,7 @@ export function TimelineTracks({
         return {
           kind: "cross",
           trackId: target.id,
+          seconds,
           placement: { kind: "audio", start: seconds },
           guideSeconds: placement.guideSeconds,
         };
@@ -2184,6 +2209,10 @@ export function TimelineTracks({
         const sourceRefs: readonly TimelineClipRef[] = groupMove
           ? session.groupMembers.map((member) => member.ref)
           : [anchorRef];
+        // 有效跨度覆盖整组最大终点；锚点时长只代表被按下片段，不能代表整组。
+        const moveEndSeconds = groupMove
+          ? moveGroupEndSeconds(session.baseData, sourceRefs)
+          : session.startSeconds + session.durationSeconds;
         const markGroupInvalid = (placementSeconds: number) => {
           clearPreview();
           syncFloating(placementSeconds, sourceRefs, true);
@@ -2232,7 +2261,7 @@ export function TimelineTracks({
               );
               if (!result.ok) {
                 markGroupInvalid(resolution.seconds);
-                updateCandidateEnd(resolution.seconds + session.durationSeconds);
+                updateCandidateEnd(resolution.seconds + (moveEndSeconds - session.startSeconds));
                 return;
               }
               session.crossTrack = null;
@@ -2250,7 +2279,7 @@ export function TimelineTracks({
                 });
               }
               syncFloating(resolution.seconds, result.targetRefs, true);
-              updateCandidateEnd(resolution.seconds + session.durationSeconds);
+              updateCandidateEnd(resolution.seconds + (moveEndSeconds - session.startSeconds));
               followPlacedFloating(resolution.seconds, deltaPixels);
               return;
             }
@@ -2276,34 +2305,51 @@ export function TimelineTracks({
           }
           if (resolution.kind === "cross") {
             if (groupMove) {
-              const groupStartSeconds = resolution.placement.start ?? session.startSeconds;
-              const placement: TimelineMoveGroupPlacement = {
+              const groupStartSeconds = resolution.seconds;
+              const groupEndSeconds = groupStartSeconds + (moveEndSeconds - session.startSeconds);
+              // 成员层级与目标轨分配仍由 moveMoveGroup 在每次拖动中校验，选择只记录
+              // 最新落点；松手时再从最新草稿重算，不提交拖动中的文档快照。
+              const targetTrackForGroup = session.baseData.tracks.find(
+                (track) => track.id === resolution.trackId,
+              );
+              const groupPlacement: TimelineMoveGroupPlacement = {
                 targetTrackId: resolution.trackId,
                 start: groupStartSeconds,
+                ...(resolution.placement.kind === "video"
+                  && targetTrackForGroup?.kind === "video"
+                  && targetTrackForGroup.role === "primary"
+                  ? { primaryTargetIndex: resolution.placement.targetIndex }
+                  : {}),
               };
               const result = moveMoveGroup(
                 session.baseData,
                 sourceRefs,
                 anchorRef,
-                placement,
+                groupPlacement,
               );
               if (!result.ok) {
                 markGroupInvalid(groupStartSeconds);
-                updateCandidateEnd(groupStartSeconds + session.durationSeconds);
+                updateCandidateEnd(groupEndSeconds);
                 return;
               }
               session.crossTrack = null;
+              session.groupPlacement = null;
               session.batchCommit = null;
               session.resolved = false;
-              clearPreview();
-              session.groupPlacement = placement;
+              session.latest = null;
+              clearPreview({ keepGroupCrossTrack: true });
+              session.groupCrossTrack = { trackId: resolution.trackId, placement: groupPlacement };
               setDragInvalid(false);
               setCrossTrackTarget({
                 trackId: resolution.trackId,
                 leftPx: TIMELINE_GUTTER_PX + groupStartSeconds * scale,
+                durationTicks: timelineTicks(moveEndSeconds - session.startSeconds),
+                ...(resolution.placement.kind === "video"
+                  ? { targetIndex: resolution.placement.targetIndex }
+                  : {}),
               });
-              syncFloating(groupStartSeconds, result.targetRefs, true);
-              updateCandidateEnd(groupStartSeconds + session.durationSeconds);
+              syncFloating(groupStartSeconds, sourceRefs, true);
+              updateCandidateEnd(groupEndSeconds);
               followPlacedFloating(groupStartSeconds, deltaPixels);
               return;
             }
@@ -2445,11 +2491,12 @@ export function TimelineTracks({
           }
           // 回到源轨：仅当存在陈旧的跨轨/整组目标时才清预览与提交意图，再按同轨规则重算。
           // 无条件清空会把本帧刚算好的同轨预览一并删除，导致松手零提交。
-          if (session.crossTrack || session.groupPlacement || session.batchCommit || session.newTrack) {
+          if (session.crossTrack || session.groupPlacement || session.groupCrossTrack || session.batchCommit || session.newTrack) {
             clearPreview();
           }
           session.crossTrack = null;
           session.groupPlacement = null;
+          session.groupCrossTrack = null;
           session.batchCommit = null;
           syncFloating(session.startSeconds, sourceRefs);
           followFloating(deltaPixels);
@@ -2458,7 +2505,7 @@ export function TimelineTracks({
         const deltaSeconds = deltaPixels / scale;
         // 同轨整组平移：主轨用邻段中点计算独立批量目标下标，覆盖轨/音频按帧整体位移。
         // 跨轨与新建轨会话已在上面收口，不会到达这里。
-        if (groupMove && session.mode === "move" && !session.crossTrack && !session.groupPlacement) {
+        if (groupMove && session.mode === "move" && !session.crossTrack && !session.groupPlacement && !session.groupCrossTrack) {
           const groupRefs = sourceRefs;
           {
             const anchorMember = session.groupMembers.find((member) =>
@@ -2776,6 +2823,7 @@ export function TimelineTracks({
           && session.mode === "move"
           && !session.crossTrack
           && !session.groupPlacement
+          && !session.groupCrossTrack
           && !session.batchCommit
         ) {
           const sourceTrack = session.baseData.tracks.find(
@@ -2794,7 +2842,13 @@ export function TimelineTracks({
           }
           return;
         }
-        if (session.batchCommit) {
+        if (session.groupCrossTrack) {
+          const anchorRef: TimelineClipRef = { trackId: session.trackId, clipId: session.clipId };
+          const refs = session.groupMembers.length > 1
+            ? session.groupMembers.map((member) => member.ref)
+            : [anchorRef];
+          onCommitMoveGroup(refs, anchorRef, session.groupCrossTrack.placement);
+        } else if (session.batchCommit) {
           const refs = session.groupMembers.map((member) => member.ref);
           onCommit(sameTrackGroupEdit(refs, session.batchCommit));
         } else if (session.groupPlacement) {

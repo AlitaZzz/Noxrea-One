@@ -50,7 +50,22 @@ export type TimelineEditResult<T = { data: TimelineNodeData }> =
   | ({ ok: true } & T)
   | { ok: false; reason: TimelineEditError };
 
-/** 跨轨落点：视频按主轨插入下标或覆盖轨绝对起点；音频按量化绝对起点。 */
+/** 主轨插入槽位：第一个布局起点 >= 落点的片段，全部更晚则追加。 */
+export function primaryTrackTargetIndex(
+  track: TimelineVideoTrack,
+  seconds: number,
+  sources: ReadonlyMap<string, TimelineSource>,
+): number {
+  const tick = timelineTicks(seconds);
+  if (!Number.isFinite(tick)) return track.clips.length;
+  const index = trackClipLayouts(track, sources).findIndex((layout) => layout.startTick >= tick);
+  return index < 0 ? track.clips.length : index;
+}
+
+/**
+ * 跨轨落点：主轨只携带插入下标；覆盖轨携带插入下标（标线用）与绝对起点（提交用）；
+ * 音频携带量化绝对起点。主轨和覆盖轨不得用插入下标反推绝对起点。
+ */
 export type TimelineCrossTrackPlacement =
   | { kind: "video"; targetIndex: number; start?: number }
   | { kind: "audio"; start: number };
@@ -58,10 +73,23 @@ export type TimelineCrossTrackPlacement =
 /**
  * 移动组落点：锚点已有目标轨时给出轨 id；热区时给出新建轨道区与帧对齐落点。
  * `targetTrackId` 与 `newTrackKind` 互斥且必须恰有一个。
+ * `start` 是绝对落点；`primaryTargetIndex` 是落点时间换算出的主轨统一插入槽位，
+ * 由 UI 与操作共用，避免主轨槽位在不同链路中被重复解析。
+ * `targetTrackId` 与 `primaryTargetIndex` 同时存在时表示主轨目标。
  */
 export type TimelineMoveGroupPlacement =
-  | { targetTrackId: string; newTrackKind?: never; start: number }
-  | { targetTrackId?: never; newTrackKind: "video" | "audio"; start: number };
+  | {
+      targetTrackId: string;
+      newTrackKind?: never;
+      start: number;
+      primaryTargetIndex?: number;
+    }
+  | {
+      targetTrackId?: never;
+      newTrackKind: "video" | "audio";
+      start: number;
+      primaryTargetIndex?: never;
+    };
 
 /** 移动组提交结果：targetRefs 与输入 refs 同序、同长度，供 UI 一次写回选区。 */
 export interface TimelineMoveGroupResult {
@@ -1112,9 +1140,15 @@ export function moveMoveGroup(
     const track = trackById(document, trackId);
     if (!track || track.kind !== member.section) return fail("track-kind");
     if (member.section === "video" && isPrimaryTrack(track)) {
-      const layouts = trackClipLayouts(track as TimelineVideoTrack, byId);
-      const at = layouts.findIndex((layout) => layout.startTick >= anchorTick);
-      primaryInsert.set(trackId, at < 0 ? track.clips.length : at);
+      const index = placement.primaryTargetIndex ?? primaryTrackTargetIndex(
+        track as TimelineVideoTrack,
+        placement.start,
+        byId,
+      );
+      if (!Number.isInteger(index) || index < 0 || index > track.clips.length) {
+        return fail("invalid-time");
+      }
+      primaryInsert.set(trackId, index);
     }
   }
 

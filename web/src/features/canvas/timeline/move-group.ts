@@ -10,6 +10,8 @@ import {
   type TimelineClipRef,
   type TimelineNodeData,
   timelineTicks,
+  type TimelineVideoTrack,
+  trackClipLayouts,
 } from "@/features/canvas/timeline/model";
 import {
   moveClips,
@@ -129,6 +131,28 @@ export function resolveSameTrackGroupMove(
     guideSeconds: placement.guideSeconds,
     candidateEndSeconds: placement.seconds + groupSpanTicks / TIMELINE_FPS,
   };
+}
+
+/**
+ * 移动组冻结列表的最大终点（秒）：组成员在拖动中的右边界取全体最大终点，
+ * 不能拿锚点片段时长代替，否则锚点短、末尾成员长时有效跨度会少算。
+ */
+export function moveGroupEndSeconds(
+  data: TimelineNodeData,
+  refs: readonly TimelineClipRef[],
+): number {
+  const byId = new Map(data.sources.map((source) => [source.id, source]));
+  return refs.reduce((max, ref) => {
+    const track = data.tracks.find((candidate) => candidate.id === ref.trackId);
+    const clip = track?.clips.find((candidate) => candidate.id === ref.clipId);
+    const source = clip ? byId.get(clip.sourceId) : undefined;
+    if (!track || !clip || !source) return max;
+    const startTicks = track.kind === "video"
+      ? trackClipLayouts(track as TimelineVideoTrack, byId).find((layout) => layout.clip.id === clip.id)?.startTick ?? timelineTicks(clip.start)
+      : timelineTicks(clip.start);
+    const endTicks = startTicks + clipDurationTicks(clip, source);
+    return Math.max(max, endTicks / TIMELINE_FPS);
+  }, 0);
 }
 
 /** 松手时在最新草稿上重算整组结果，不提交拖动中缓存的文档快照。 */

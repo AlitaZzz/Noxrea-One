@@ -4112,6 +4112,80 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(onCommitMoveGroup.mock.calls[0][2]).toEqual({ targetTrackId, start: 2 });
   });
 
+  it("多选整组跨轨到主轨：目标轨从插入槽位起按整组跨度让位", () => {
+    const configured = twoVideoTwoAudioTracks(2);
+    const sourceFirst = addClipOk(configured.data, configured.videoSourceId, configured.videoTrackIds[1], 0);
+    const sourceSecond = addClipOk(sourceFirst.data, configured.videoSourceId, configured.videoTrackIds[1], 2);
+    const targetFirst = addClipOk(sourceSecond.data, configured.videoSourceId, configured.videoTrackIds[0], 0);
+    const targetSecond = addClipOk(targetFirst.data, configured.videoSourceId, configured.videoTrackIds[0], 2);
+    const refs = [
+      { trackId: configured.videoTrackIds[1], clipId: sourceFirst.clipId },
+      { trackId: configured.videoTrackIds[1], clipId: sourceSecond.clipId },
+    ];
+    const view = renderTracks(targetSecond.data, {
+      selection: refs,
+      snapEnabled: false,
+      onCommitMoveGroup: vi.fn(),
+    });
+    const sourceY = rowCenterY(view.container, configured.videoTrackIds[1]);
+    const targetY = rowCenterY(view.container, configured.videoTrackIds[0]);
+
+    firePointerDown(clipElement(view.container, sourceFirst.clipId), { clientX: 10, clientY: sourceY });
+    // 0.4s 落点仍在目标首段（0–2s）内，插入槽位为 1：首段不动，后续段右移整组 4s。
+    fireWindowPointerMove(22, 1, targetY);
+
+    expect(leftPx(crossTrackMarkerElement(view.container)!)).toBe(24);
+    expect(leftPx(clipElement(view.container, targetFirst.clipId))).toBe(12);
+    expect(leftPx(clipElement(view.container, targetSecond.clipId))).toBe(192);
+
+    // 保持按住在主轨上继续右移到 1s 落点：标线与让位必须跟随当前落点重算，
+    // 不能停在第一次命中主轨时解析出的原始起点。
+    fireWindowPointerMove(42, 1, targetY);
+    expect(leftPx(crossTrackMarkerElement(view.container)!)).toBe(44);
+    expect(leftPx(clipElement(view.container, targetFirst.clipId))).toBe(12);
+    expect(leftPx(clipElement(view.container, targetSecond.clipId))).toBe(192);
+  });
+
+  it("多选整组跨轨：候选终点按整组最大终点扩展，不只按锚点片段", () => {
+    const configured = twoVideoTwoAudioTracks(4);
+    const small = createTimelineSource(
+      `1/ad/${"44".repeat(32)}`,
+      { kind: "video", duration: 4, hasAudio: false, channels: 0 },
+      "短片段",
+    );
+    const withSmall = ensureTimelineSource(configured.data, small);
+    if (!withSmall.ok) throw new Error("短素材入箱失败");
+    const long = createTimelineSource(
+      `1/ae/${"55".repeat(32)}`,
+      { kind: "video", duration: 8, hasAudio: false, channels: 0 },
+      "长片段",
+    );
+    const withLong = ensureTimelineSource(withSmall.data, long);
+    if (!withLong.ok) throw new Error("长素材入箱失败");
+    const first = addClipOk(withLong.data, withLong.sourceId, configured.videoTrackIds[1], 0);
+    const second = addClipOk(first.data, withLong.sourceId, configured.videoTrackIds[1], 0);
+    const refs = [
+      { trackId: configured.videoTrackIds[1], clipId: first.clipId },
+      { trackId: configured.videoTrackIds[1], clipId: second.clipId },
+    ];
+    const view = renderTracks(second.data, {
+      selection: refs,
+      pxPerSecond: 30,
+      snapEnabled: false,
+      spanSeconds: 4,
+      onCommitMoveGroup: vi.fn(),
+    });
+    const sourceY = rowCenterY(view.container, configured.videoTrackIds[1]);
+    const targetY = rowCenterY(view.container, configured.videoTrackIds[0]);
+
+    // 两个 8s 片段首尾相接：锚点落点 6s，组时长 16s，候选终点应为 22s；
+    // 有效跨度必须按整组时长扩展，不能用锚点片段自身的 8s 时长。
+    firePointerDown(clipElement(view.container, first.clipId), { clientX: 10, clientY: sourceY });
+    fireWindowPointerMove(190, 1, targetY);
+
+    expect(contentWidthPx(view.container)).toBe(24 + 22 * 30);
+  });
+
   it("多选整组跨轨：Escape 取消后零提交，来源位置恢复", () => {
     const configured = twoVideoTwoAudioTracks(2);
     const first = addClipOk(configured.data, configured.videoSourceId, configured.videoTrackIds[1], 0);
