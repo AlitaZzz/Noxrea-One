@@ -1137,7 +1137,6 @@
     },
     "editError": {
       "source-missing": "素材已不存在。",
-      "source-limit": "素材数量已达上限（50）。",
       "track-missing": "目标轨道或片段已不存在。",
       "track-kind": "该素材不能放到这条轨道上。",
       "clip-limit": "片段数量已达上限（50）。",
@@ -1183,10 +1182,8 @@
       "resizeWidth": "调整素材栏宽度"
     },
     "bin": {
-      "title": "素材",
       "collapse": "收起素材",
       "expand": "展开素材",
-      "count": "{{count}}/{{max}}",
       "upload": "上传",
       "uploading": "上传中",
       "empty": "暂无素材。上传文件，或添加画布上的媒体节点。",
@@ -1206,7 +1203,6 @@
       "remove": "移除 {{label}}",
       "inUse": "{{count}} 个片段",
       "unused": "未使用",
-      "limitReached": "素材箱已达上限",
       "uploadFailed": "上传失败。"
     },
     "actions": {

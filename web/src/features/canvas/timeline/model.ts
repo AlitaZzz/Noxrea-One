@@ -17,9 +17,7 @@ import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 export const TIMELINE_SCHEMA_VERSION = 3 as const;
 export const TIMELINE_FPS = 30 as const;
 export const TIMELINE_FRAME = 1 / TIMELINE_FPS;
-export const TIMELINE_MAX_SOURCES = 50;
 export const TIMELINE_MAX_CLIPS = 50;
-export const TIMELINE_MAX_DOCUMENT_BYTES = 32 * 1024;
 const TIMELINE_MAX_LABEL_BYTES = 240;
 const TIMELINE_MAX_LABEL_CHARS = 80;
 const TIMELINE_MAX_TRACK_NAME_BYTES = 120;
@@ -149,8 +147,7 @@ export type TimelineParseFailure =
   | "label"
   | "sources"
   | "tracks"
-  | "limits"
-  | "document-size";
+  | "limits";
 
 export type TimelineParseResult =
   | { ok: true; data: TimelineNodeData }
@@ -676,7 +673,7 @@ export function parseTimelineData(value: unknown): TimelineParseResult {
   if (value.fps !== TIMELINE_FPS) return { ok: false, reason: "fps" };
   if (!isTimelinePresetSize(value.width, value.height)) return { ok: false, reason: "preset" };
   if (!isByteLimitedText(value.label, TIMELINE_MAX_LABEL_BYTES)) return { ok: false, reason: "label" };
-  if (!Array.isArray(value.sources) || value.sources.length > TIMELINE_MAX_SOURCES) {
+  if (!Array.isArray(value.sources)) {
     return { ok: false, reason: "sources" };
   }
 
@@ -719,9 +716,6 @@ export function parseTimelineData(value: unknown): TimelineParseResult {
     sources,
     tracks,
   };
-  if (getUtf8ByteLength(JSON.stringify(data)) > TIMELINE_MAX_DOCUMENT_BYTES) {
-    return { ok: false, reason: "document-size" };
-  }
   return { ok: true, data };
 }
 

@@ -19,7 +19,6 @@ import {
   sourceTimeAt,
   TIMELINE_FPS,
   TIMELINE_FRAME,
-  TIMELINE_MAX_DOCUMENT_BYTES,
   TIMELINE_PRESETS,
   TIMELINE_SCHEMA_VERSION,
   type TimelineAudioClip,
@@ -37,6 +36,7 @@ import {
   type TimelineVisualClip,
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
+import { addTimelineTrack } from "@/features/canvas/timeline/operations";
 
 const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
 
@@ -601,11 +601,37 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason(makeData([video], [videoTrack(clips)]), "limits");
   });
 
-  it("拒绝超过 50 个素材与超过 32 KB 的文档", () => {
-    const sources = Array.from({ length: 50 }, (_, index) =>
+  it("接受超过 50 个素材与超过 32 KB 的合法文档", () => {
+    const sources = Array.from({ length: 51 }, (_, index) =>
       videoSource({
-        id: `${index.toString().padStart(64, "0")}`,
+        id: `s${index.toString().padStart(63, "0")}`,
         src: keyOf(index + 10),
+        label: "中".repeat(80),
+        sourceNodeId: `n${index.toString().padStart(63, "0")}`,
+        duration: 100,
+      }),
+    );
+    let data = makeData(sources, [videoTrack()]);
+    for (let index = 0; index < 50; index += 1) {
+      const name = `轨${index.toString().padStart(20, "0")}`.repeat(2);
+      const added = addTimelineTrack(data, "video", name);
+      expect(added.ok).toBe(true);
+      if (added.ok) data = added.data;
+    }
+    expect(Buffer.byteLength(JSON.stringify(data), "utf8")).toBeGreaterThan(32 * 1024);
+    const result = parseTimelineData(data);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.sources).toHaveLength(51);
+      expect(result.data.sources[50].label).toBe("中".repeat(80));
+    }
+  });
+
+  it("超过 32 KB 的文档仍拒绝字段级非法数据", () => {
+    const sources = Array.from({ length: 51 }, (_, index) =>
+      videoSource({
+        id: `s${index.toString().padStart(63, "0")}`,
+        src: keyOf(index + 100),
         label: "中".repeat(80),
         sourceNodeId: `n${index.toString().padStart(63, "0")}`,
         duration: 100,
@@ -620,10 +646,13 @@ describe("parseTimelineData", () => {
         out: 1,
       }),
     );
-    expectRejectedWithReason(makeData(sources, [videoTrack(clips)]), "document-size");
-    expect(TIMELINE_MAX_DOCUMENT_BYTES).toBe(32 * 1024);
+    const data = makeData(sources, [videoTrack(clips)]);
     expectRejectedWithReason(
-      makeData([...sources, videoSource({ id: "overflow", src: keyOf(999) })]),
+      { ...data, label: "中".repeat(81) },
+      "label",
+    );
+    expectRejectedWithReason(
+      makeData([...sources, videoSource({ id: "overflow", src: "https://example.com/a" })], [videoTrack(clips)]),
       "sources",
     );
   });

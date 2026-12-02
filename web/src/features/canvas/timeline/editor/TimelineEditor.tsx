@@ -65,7 +65,6 @@ import {
   sourceMap,
   TIMELINE_FPS,
   TIMELINE_MAX_CLIPS,
-  TIMELINE_MAX_SOURCES,
   type TimelineClipRef,
   timelineDataEquals,
   type TimelineNodeData,
@@ -1231,10 +1230,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       if (exporting) return;
       // 同步在途集合：state 更新前的连点不会重复发起探测/添加
       if (probingRef.current.has(candidate.src)) return;
-      if (getDraftData().sources.length >= TIMELINE_MAX_SOURCES) {
-        reportEditError("source-limit");
-        return;
-      }
       probingRef.current.add(candidate.src);
       setProbingKeys((current) => new Set(current).add(candidate.src));
       try {
@@ -1260,17 +1255,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         }
       }
     },
-    [addProbedSource, closedRef, exporting, getDraftData, message, reportEditError, t],
+    [addProbedSource, closedRef, exporting, message, t],
   );
 
   const handleUploadFiles = useCallback(
     async (files: File[]) => {
       if (exporting || files.length === 0 || uploading) return;
       const current = getDraftData();
-      if (current.sources.length + files.length > TIMELINE_MAX_SOURCES) {
-        reportEditError("source-limit");
-        return;
-      }
       if (totalClipCount(current) + files.length > TIMELINE_MAX_CLIPS) {
         reportEditError("clip-limit");
         return;

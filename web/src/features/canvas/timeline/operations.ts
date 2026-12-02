@@ -17,7 +17,6 @@ import {
   TIMELINE_DEFAULT_IMAGE_DURATION,
   TIMELINE_FPS,
   TIMELINE_MAX_CLIPS,
-  TIMELINE_MAX_SOURCES,
   type TimelineAudioClip,
   type TimelineAudioTrack,
   type TimelineClip,
@@ -38,7 +37,6 @@ import { type ProbedSource, probedSourceVisualSize } from "./source-probe";
 
 export type TimelineEditError =
   | "source-missing"
-  | "source-limit"
   | "track-missing"
   | "track-kind"
   | "clip-limit"
@@ -376,7 +374,6 @@ export function ensureTimelineSource(
 ): TimelineEditResult<{ data: TimelineNodeData; sourceId: string }> {
   const existing = data.sources.find((candidate) => candidate.src === source.src);
   if (existing) return { ok: true, data, sourceId: existing.id };
-  if (data.sources.length >= TIMELINE_MAX_SOURCES) return fail("source-limit");
   return {
     ok: true,
     data: { ...data, sources: [...data.sources, source] },

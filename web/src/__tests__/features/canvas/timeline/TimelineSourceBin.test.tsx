@@ -140,12 +140,13 @@ function renderBin(overrides: Partial<TimelineSourceBinProps> = {}) {
 }
 
 describe("TimelineSourceBin 标签与筛选", () => {
-  it("默认素材箱标签，头部计数固定为素材箱 n/50", () => {
+  it("默认素材箱标签，头部不显示标题与计数", () => {
     renderBin();
 
     expect(screen.getByRole("tab", { name: "素材箱", selected: true })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "画布资产" })).toBeTruthy();
-    expect(screen.getByText("1/50")).toBeTruthy();
+    expect(screen.queryByText("素材")).toBeNull();
+    expect(screen.queryByText("1")).toBeNull();
     expect(screen.getByRole("button", { name: "添加 已有素材" })).toBeTruthy();
     expect(screen.queryByText("已添加")).toBeNull();
     expect(document.querySelectorAll(".sr-only")).toHaveLength(2);
@@ -252,7 +253,7 @@ describe("TimelineSourceBin 标签与筛选", () => {
     ).toBe(true);
   });
 
-  it("上传入口在上传中与达到 50 条时给出可读状态，且不提供 Tooltip", async () => {
+  it("上传入口在上传中给出可读状态，且不因素材数量达到 50 而禁用", async () => {
     const { unmount } = renderBin({ uploading: true });
     const uploading = screen.getByRole("button", { name: "上传中" });
     fireEvent.pointerMove(uploading, { pointerType: "mouse" });
@@ -273,9 +274,8 @@ describe("TimelineSourceBin 标签与筛选", () => {
       data = ensured.data;
     }
     renderBin({ data });
-    expect(
-      (screen.getByRole("button", { name: "上传：素材箱已达上限" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    const upload = screen.getByRole("button", { name: "上传" });
+    expect((upload as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("折叠再展开保留标签与筛选", () => {

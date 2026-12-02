@@ -1137,7 +1137,6 @@
     },
     "editError": {
       "source-missing": "The source no longer exists.",
-      "source-limit": "Source limit reached (50).",
       "track-missing": "The target track or clip no longer exists.",
       "track-kind": "This source cannot be placed on that track.",
       "clip-limit": "Clip limit reached (50).",
@@ -1183,10 +1182,8 @@
       "resizeWidth": "Resize sources panel"
     },
     "bin": {
-      "title": "Sources",
       "collapse": "Collapse sources",
       "expand": "Expand sources",
-      "count": "{{count}}/{{max}}",
       "upload": "Upload",
       "uploading": "Uploading",
       "empty": "No sources yet. Upload a file or add a media node from the canvas.",
@@ -1206,7 +1203,6 @@
       "remove": "Remove {{label}}",
       "inUse": "{{count}} clips",
       "unused": "Unused",
-      "limitReached": "Source bin is full",
       "uploadFailed": "Upload failed."
     },
     "actions": {

@@ -35,11 +35,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  TIMELINE_MAX_SOURCES,
-  type TimelineNodeData,
-  type TimelineSource,
-} from "@/features/canvas/timeline/model";
+import type { TimelineNodeData, TimelineSource } from "@/features/canvas/timeline/model";
 
 import { formatTimelineTime } from "./geometry";
 import type { TimelineSourceCandidate } from "./source-candidates";
@@ -276,8 +272,7 @@ export function TimelineSourceBin({
     kindFilter === "all" || kindFilter === kind;
   const filteredSources = data.sources.filter((source) => matchesFilter(source.kind));
   const filteredCandidates = candidates.filter((candidate) => matchesFilter(candidate.kind));
-  const atSourceLimit = data.sources.length >= TIMELINE_MAX_SOURCES;
-  const uploadDisabled = interactionDisabled || uploading || atSourceLimit;
+  const uploadDisabled = interactionDisabled || uploading;
   const uploadText = interactionDisabled
     ? t("timeline.actions.disabledReason", {
       action: t("timeline.bin.upload"),
@@ -285,12 +280,7 @@ export function TimelineSourceBin({
     })
     : uploading
       ? t("timeline.bin.uploading")
-      : atSourceLimit
-        ? t("timeline.actions.disabledReason", {
-          action: t("timeline.bin.upload"),
-          reason: t("timeline.bin.limitReached"),
-        })
-        : t("timeline.bin.upload");
+      : t("timeline.bin.upload");
   const uploadButton = (
     <Button
       type="button"
@@ -394,17 +384,6 @@ export function TimelineSourceBin({
               {collapsed ? <RightOutlined /> : <LeftOutlined />}
             </Button>
           </CollapsibleTrigger>
-          {!collapsed && (
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-              {t("timeline.bin.title")}
-              <span className="ml-1.5 text-muted-foreground">
-                {t("timeline.bin.count", {
-                  count: data.sources.length,
-                  max: TIMELINE_MAX_SOURCES,
-                })}
-              </span>
-            </span>
-          )}
           {uploadDisabled ? <span className="inline-flex">{uploadButton}</span> : uploadButton}
           <input
             ref={inputRef}

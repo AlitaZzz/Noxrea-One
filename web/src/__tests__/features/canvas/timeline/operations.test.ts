@@ -160,7 +160,8 @@ describe("素材箱操作", () => {
         "x",
       ),
     );
-    expect(overflow).toEqual({ ok: false, reason: "source-limit" });
+    expect(overflow.ok).toBe(true);
+    if (overflow.ok) expect(overflow.data.sources).toHaveLength(51);
   });
 });
 
