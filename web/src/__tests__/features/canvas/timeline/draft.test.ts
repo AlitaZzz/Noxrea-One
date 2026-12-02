@@ -56,6 +56,7 @@ function makeTimeline(label: string): TimelineNodeData {
     id: base.tracks[0].id,
     kind: "video",
     role: "primary",
+    hidden: false,
     volume: 1,
     muted: false,
     clips: [
@@ -304,6 +305,7 @@ describe("跨轨移动的一步历史（10.24.4）", () => {
       id: "v2",
       kind: "video",
       role: "overlay",
+      hidden: false,
       volume: 1,
       muted: false,
       clips: [],

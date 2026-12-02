@@ -563,6 +563,12 @@ export function setTrackMuted(data: TimelineNodeData, trackId: string, muted: bo
   return updateTrack(data, trackId, (track) => ({ ...track, muted }));
 }
 
+export function setTrackHidden(data: TimelineNodeData, trackId: string, hidden: boolean): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "video") return fail("track-missing");
+  return updateTrack(data, trackId, (current) => ({ ...current, hidden }));
+}
+
 export function setTrackName(data: TimelineNodeData, trackId: string, name: string): TimelineEditResult {
   return updateTrack(data, trackId, (track) => ({ ...track, name }));
 }

@@ -120,8 +120,11 @@ export function buildTimelineExportPlan(
         source,
         layout: clipLayout,
       };
-      if (trackLayout.kind === "video") visualClips.push(entry);
-      else audioClips.push(entry);
+      if (trackLayout.kind === "video") {
+        if (!trackLayout.track.hidden) visualClips.push(entry);
+      } else {
+        audioClips.push(entry);
+      }
       if (source.kind === "video" && source.hasAudio && source.channels > 0) {
         audioClips.push(entry);
       }

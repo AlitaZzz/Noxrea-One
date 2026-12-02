@@ -1228,7 +1228,9 @@
       "playing": "播放中不可编辑",
       "exporting": "导出中不可编辑",
       "muteTrack": "静音 {{name}}",
-      "unmuteTrack": "取消静音 {{name}}"
+      "unmuteTrack": "取消静音 {{name}}",
+      "hideTrack": "隐藏 {{name}}",
+      "showTrack": "显示 {{name}}"
     },
     "inspector": {
       "title": "属性",

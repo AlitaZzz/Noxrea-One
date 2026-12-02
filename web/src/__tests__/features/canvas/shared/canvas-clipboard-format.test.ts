@@ -128,6 +128,7 @@ function timelineData(): TimelineNodeData {
     },
   );
   const videoTrack = createTimelineTrack("video", undefined, "primary");
+  videoTrack.hidden = true;
   videoTrack.clips.push({ id: "c1", sourceId: "s1", start: 0, in: 0, out: 10, volume: 1 });
   const audioTrack = createTimelineTrack("audio");
   audioTrack.clips.push({ id: "c2", sourceId: "s2", in: 0, out: 5, start: 0, volume: 1 });

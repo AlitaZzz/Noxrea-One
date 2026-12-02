@@ -12,6 +12,7 @@ import {
 } from "@/features/canvas/timeline/export/plan";
 import {
   createEmptyTimelineData,
+  hasVisualClip,
   parseTimelineData,
   TIMELINE_FPS,
   type TimelineAudioClip,
@@ -60,6 +61,7 @@ function videoTrack(
     id: "t-video",
     kind: "video",
     role: "primary",
+    hidden: false,
     volume: 1,
     muted: false,
     clips,
@@ -227,7 +229,7 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
 });
 
 describe("导出计划失败原因与体积/分块 helper", () => {
-  it("空时间线返回 empty，纯音频时间线返回 no-visual", () => {
+  it("空时间线返回 empty，纯音频时间线返回 no-visual（音频轨独立源文件）", () => {
     expect(buildTimelineExportPlan(createEmptyTimelineData())).toEqual({
       ok: false,
       reason: "empty",
@@ -353,5 +355,38 @@ describe("导出计划失败原因与体积/分块 helper", () => {
   it("解码块完全落在窗口外时跳过", () => {
     expect(timelineAudioSegment(4.5, 0.25, 5, 10, 0)).toBeNull();
     expect(timelineAudioSegment(10, 0.25, 5, 10, 5)).toBeNull();
+  });
+});
+
+describe("视频轨可见性与导出计划", () => {
+  it("隐藏轨不进入 visualClips，但视频源声音仍进入 audioClips", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const audio = audioSource();
+    const data = makeData(
+      [video, audio],
+      [
+        videoTrack([visualClip({ id: "c1", sourceId: video.id, in: 0, out: 2 })], { hidden: true }),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 2, start: 0 })]),
+      ],
+    );
+    const built = buildTimelineExportPlan(data);
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.plan.visualClips).toHaveLength(0);
+    expect(built.plan.audioClips.map((entry) => entry.clip.id)).toEqual(["c1", "a1"]);
+  });
+
+  it("可见轨全部隐藏时允许导出黑底加音频，且不再要求视觉片段", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const audio = audioSource();
+    const data = makeData(
+      [video, audio],
+      [
+        videoTrack([visualClip({ id: "c1", sourceId: video.id, in: 0, out: 2 })], { hidden: true }),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 2, start: 0 })]),
+      ],
+    );
+    expect(hasVisualClip(data)).toBe(true);
+    expect(buildTimelineExportPlan(data).ok).toBe(true);
   });
 });

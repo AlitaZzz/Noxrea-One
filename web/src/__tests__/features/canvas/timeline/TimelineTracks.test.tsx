@@ -578,6 +578,7 @@ function renderTracks(
     onCommitClipToNewTrack: vi.fn(),
     spanSeconds: 10,
     onSetTrackMuted: vi.fn(),
+    onSetTrackHidden: vi.fn(),
     onDropSource: vi.fn(),
     canUndo: false,
     canRedo: false,
@@ -4644,6 +4645,31 @@ describe("TimelineTracks 轨道头交互", () => {
     fireEvent.click(mute);
     expect(onSetTrackMuted).toHaveBeenCalledExactlyOnceWith(trackId, true);
     expect(onSelectTrack).not.toHaveBeenCalled();
+  });
+
+  it("视频轨可见性按钮表达状态并提交切换，音频轨不渲染该按钮", () => {
+    const { data, trackId } = withSource(10);
+    const onSelectTrack = vi.fn();
+    const onSetTrackHidden = vi.fn();
+    const view = renderTracks(data, { onSelectTrack, onSetTrackHidden });
+
+    const hide = screen.getByRole("button", { name: "隐藏 视频轨 1" });
+    expect(hide.getAttribute("aria-pressed")).toBe("false");
+    firePointerDown(hide, { clientX: 30 });
+    expect(onSelectTrack).not.toHaveBeenCalled();
+    fireEvent.click(hide);
+    expect(onSetTrackHidden).toHaveBeenCalledExactlyOnceWith(trackId, true);
+
+    const hiddenData = structuredClone(data);
+    const videoTrack = hiddenData.tracks[0];
+    if (videoTrack.kind !== "video") throw new Error("missing video track");
+    videoTrack.hidden = true;
+    view.rerenderWith(hiddenData);
+
+    const show = screen.getByRole("button", { name: "显示 视频轨 1" });
+    expect(show.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: /音频轨 1/ })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /隐藏 音频轨 1/ })).toBeNull();
   });
 });
 

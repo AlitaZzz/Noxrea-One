@@ -88,6 +88,7 @@ import {
   setClipMuted,
   setClipVolume,
   setTimelinePreset,
+  setTrackHidden,
   setTrackMuted,
   setTrackName,
   setTrackVolume,
@@ -1833,6 +1834,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
               onAddSourceToNewTrack={handleAddSourceToNewTrack}
               onSetTrackMuted={(trackId, muted) =>
                 applyEdit((current) => setTrackMuted(current, trackId, muted))}
+              onSetTrackHidden={(trackId, hidden) =>
+                applyEdit((current) => setTrackHidden(current, trackId, hidden))}
               onDropSource={handlePlaceSource}
               canUndo={draft.canUndo && !exporting}
               canRedo={draft.canRedo && !exporting}

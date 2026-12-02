@@ -27,6 +27,8 @@ import {
   ClipCutRightIcon,
   DeleteOutlined,
   ExpandOutlined,
+  EyeIcon,
+  EyeOffIcon,
   MagnetIcon,
   RedoOutlined,
   TimelineSplitIcon,
@@ -229,6 +231,7 @@ export interface TimelineTracksProps {
    */
   onAddSourceToNewTrack: (sourceId: string, seconds: number) => void;
   onSetTrackMuted: (trackId: string, muted: boolean) => void;
+  onSetTrackHidden: (trackId: string, hidden: boolean) => void;
   /** 素材箱拖放到同类轨道：落点由本组件换算，拼接/错误由父级统一处理（规则 10.23） */
   onDropSource: (sourceId: string, placement: SourceDropPlacement) => void;
   /** 片段命令：启用条件与禁用原因由父级计算，Tracks 只渲染（规则 10.8.3） */
@@ -578,6 +581,7 @@ function ClipBlock({
   invalid,
   failed,
   dragging,
+  hidden = false,
   previewing = false,
   floating = false,
   dragPlaceholder = false,
@@ -605,6 +609,7 @@ function ClipBlock({
   invalid: boolean;
   failed: boolean;
   dragging: boolean;
+  hidden?: boolean;
   /** 可视裁剪拖动中的被裁剪片段：临时置于同轨其他片段之上（低于播放头） */
   previewing?: boolean;
   floating?: boolean;
@@ -680,8 +685,9 @@ function ClipBlock({
       {...(previewing ? { "data-trim-preview": "true" } : {})}
       {...(dragPlaceholder ? { "data-drag-placeholder": "" } : {})}
       {...(floating ? { "data-clip-floating": "" } : {})}
+      data-hidden={hidden ? "true" : undefined}
       className={`absolute text-left text-[11px] rounded-md border shadow-sm ${
-        failed ? "opacity-70" : ""
+        failed ? "opacity-70" : hidden ? "opacity-40" : ""
       } ${
         source?.kind === "audio" ? "bg-emerald-500/10" : "bg-primary/10"
       } ${
@@ -803,30 +809,36 @@ function NewTrackInsertLine({ kind, top }: { kind: "video" | "audio"; top: numbe
 }
 
 /**
- * 轨道头单元格：只显示类型图标与静音按钮（规则 10.8.4）。
+ * 轨道头单元格：显示类型图标、静音按钮，视频轨另有可见性按钮（规则 10.8.4 / 10.27）。
  * 默认轨道名不提供悬停提示；仅自定义名称经 Tooltip 补足（规则 10.19）。
  */
 function TrackHeadCell({
   kind,
   selected,
   muted,
+  hidden,
   muteLabel,
+  visibilityLabel,
   tooltip,
   onSelect,
   onToggleMute,
+  onToggleVisibility,
 }: {
   kind: TimelineTrack["kind"];
   selected: boolean;
   muted: boolean;
+  hidden: boolean;
   muteLabel: string;
+  visibilityLabel: string | null;
   tooltip: string | null;
   onSelect: () => void;
   onToggleMute: () => void;
+  onToggleVisibility: () => void;
 }) {
   const cell = (
     <div
       data-track-head=""
-      className={`flex items-center justify-center gap-0.5 border-b border-border/60 px-1 ${
+      className={`flex items-center justify-center gap-0.5 border-b border-border/60 px-2 ${
         selected ? "bg-muted" : ""
       }`}
       style={{ height: TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP }}
@@ -838,15 +850,16 @@ function TrackHeadCell({
         onSelect();
       }}
     >
-      <span className="inline-flex shrink-0 text-muted-foreground" aria-hidden="true">
-        {kind === "video"
-          ? <VideoCameraOutlined className="text-xs" />
-          : <WaveIcon className="text-xs" />}
+      <span
+        className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground"
+        aria-hidden="true"
+      >
+        {kind === "video" ? <VideoCameraOutlined /> : <WaveIcon />}
       </span>
       <Button
         type="button"
         variant="ghost"
-        size="icon-xs"
+        size="icon-sm"
         aria-pressed={muted}
         aria-label={muteLabel}
         onClick={(event) => {
@@ -856,6 +869,21 @@ function TrackHeadCell({
       >
         {muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
       </Button>
+      {visibilityLabel === null ? null : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-pressed={hidden}
+          aria-label={visibilityLabel}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleVisibility();
+          }}
+        >
+          {hidden ? <EyeOffIcon /> : <EyeIcon />}
+        </Button>
+      )}
     </div>
   );
   if (!tooltip) return cell;
@@ -902,6 +930,7 @@ export function TimelineTracks({
   onToggleSnap,
   onAddSourceToNewTrack,
   onSetTrackMuted,
+  onSetTrackHidden,
   onDropSource,
   canUndo,
   canRedo,
@@ -3255,13 +3284,19 @@ export function TimelineTracks({
                     kind={track.kind}
                     selected={selected}
                     muted={track.muted}
+                    hidden={track.kind === "video" && track.hidden}
                     muteLabel={t(
                       track.muted ? "timeline.tracks.unmuteTrack" : "timeline.tracks.muteTrack",
+                      { name: trackLabel },
+                    )}
+                    visibilityLabel={track.kind !== "video" ? null : t(
+                      track.hidden ? "timeline.tracks.showTrack" : "timeline.tracks.hideTrack",
                       { name: trackLabel },
                     )}
                     tooltip={customName ? trackLabel : null}
                     onSelect={() => onSelectTrack(track.id)}
                     onToggleMute={() => onSetTrackMuted(track.id, !track.muted)}
+                    onToggleVisibility={() => onSetTrackHidden(track.id, !(track.kind === "video" && track.hidden))}
                   />
                 );
               })}
@@ -3377,6 +3412,7 @@ export function TimelineTracks({
                         invalid={dragClipId === clip.id && dragInvalid}
                         failed={!!source && failedSourceIds.has(source.id)}
                         dragging={dragMoving}
+                        hidden={track.kind === "video" && track.hidden}
                         displaced={!draggedClipKeys.has(clip.id) &&
                           (displacedClipIds.has(clip.id) || restoringClipIds.has(clip.id))}
                         previewing={!!trim}

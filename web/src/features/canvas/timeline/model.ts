@@ -120,6 +120,7 @@ export type TimelineTrackBase = {
 export type TimelineVideoTrack = TimelineTrackBase & {
   kind: "video";
   role: "primary" | "overlay";
+  hidden: boolean;
   clips: TimelineVisualClip[];
 };
 
@@ -622,6 +623,12 @@ function parseTrack(
       ? value.role
       : undefined;
   if (value.kind === "video" && !role) return null;
+  const hidden = value.hidden;
+  if (value.kind === "video") {
+    if (typeof hidden !== "boolean") return null;
+  } else if (hidden !== undefined) {
+    return null;
+  }
   if (!isUnitInterval(value.volume)) return null;
   if (typeof value.muted !== "boolean") return null;
   const name = value.name;
@@ -646,7 +653,7 @@ function parseTrack(
     }
     const videoRole = role as "primary" | "overlay";
     if (!visualClipsMatchRole(clips, videoRole, ctx.sourceById)) return null;
-    return { ...common, kind: "video", role: videoRole, clips };
+    return { ...common, kind: "video", role: videoRole, hidden: hidden as boolean, clips };
   }
 
   const clips: TimelineAudioClip[] = [];
@@ -742,7 +749,7 @@ export function createTimelineTrack(
     muted: false,
   };
   return kind === "video"
-    ? { ...base, kind: "video", role, clips: [] }
+    ? { ...base, kind: "video", role, hidden: false, clips: [] }
     : { ...base, kind: "audio", clips: [] };
 }
 

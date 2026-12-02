@@ -1228,7 +1228,9 @@
       "playing": "Unavailable during playback",
       "exporting": "Unavailable while exporting",
       "muteTrack": "Mute {{name}}",
-      "unmuteTrack": "Unmute {{name}}"
+      "unmuteTrack": "Unmute {{name}}",
+      "hideTrack": "Hide {{name}}",
+      "showTrack": "Show {{name}}"
     },
     "inspector": {
       "title": "Inspector",

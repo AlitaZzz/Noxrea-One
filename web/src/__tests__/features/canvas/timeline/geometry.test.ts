@@ -93,6 +93,7 @@ function dataWithClips(): TimelineNodeData {
     id: "t-video",
     kind: "video",
     role: "primary",
+    hidden: false,
     volume: 1,
     muted: false,
     clips: [
@@ -124,6 +125,7 @@ describe("派生时间跨度与钳制", () => {
       id: "t-video",
       kind: "video",
       role: "primary",
+      hidden: false,
       volume: 1,
       muted: false,
       clips: [{ id: "c-long", sourceId: "s-video", start: 0, in: 0, out: 400, volume: 1 }],
@@ -540,8 +542,8 @@ describe("编辑器布局尺寸", () => {
     expect(clampTimelineHeight(600, 400)).toBe(240);
   });
 
-  it("轨道头 64px 与资产栏宽度钳制", () => {
-    expect(TIMELINE_TRACK_HEADER_WIDTH).toBe(64);
+  it("轨道头宽度与资产栏宽度钳制", () => {
+    expect(TIMELINE_TRACK_HEADER_WIDTH).toBe(100);
     expect(TIMELINE_ASSET_DEFAULT_WIDTH).toBe(280);
     expect(TIMELINE_ASSET_MIN_WIDTH).toBe(240);
     expect(TIMELINE_ASSET_MAX_WIDTH).toBe(360);

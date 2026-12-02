@@ -92,7 +92,7 @@ function videoTrack(
   clips: TimelineVisualClip[] = [],
   overrides: Partial<Omit<TimelineVideoTrack, "kind" | "clips">> = {},
 ): TimelineVideoTrack {
-  return { id: "t-video", kind: "video", role: "primary", volume: 1, muted: false, clips, ...overrides };
+  return { id: "t-video", kind: "video", role: "primary", hidden: false, volume: 1, muted: false, clips, ...overrides };
 }
 
 function audioTrack(
@@ -190,6 +190,32 @@ describe("TIMELINE_PRESETS 与最近比例匹配（10.15.4.2）", () => {
 });
 
 describe("parseTimelineData", () => {
+  it("视频轨 hidden 必须严格为布尔值，音频轨不得携带 hidden", () => {
+    const data = makeData([], [videoTrack(), audioTrack()]);
+    expect(parseTimelineData(data).ok).toBe(true);
+
+    for (const hidden of [true, false]) {
+      const parsed = parseTimelineData(makeData([], [videoTrack([], { hidden }), audioTrack()]));
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        const track = parsed.data.tracks[0];
+        expect(track.kind === "video" && track.hidden).toBe(hidden);
+      }
+    }
+
+    for (const hidden of [undefined, 0, "false", null]) {
+      const raw = makeData([], [videoTrack(), audioTrack()]);
+      const video = raw.tracks[0] as Record<string, unknown>;
+      if (hidden === undefined) delete video.hidden;
+      else video.hidden = hidden;
+      expectRejectedWithReason(raw, "tracks");
+    }
+
+    const withAudioHidden = makeData([], [videoTrack(), audioTrack()]);
+    (withAudioHidden.tracks[1] as Record<string, unknown>).hidden = false;
+    expectRejectedWithReason(withAudioHidden, "tracks");
+  });
+
   it("新建文档写 schemaVersion 3，且只接受 v3", () => {
     const data = createEmptyTimelineData("我的时间线");
     expect(TIMELINE_SCHEMA_VERSION).toBe(3);

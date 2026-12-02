@@ -2754,3 +2754,53 @@ describe("TimelinePreviewEngine 失败分类（规则 3.6 / 5.10）", () => {
     engine.dispose();
   });
 });
+
+describe("TimelinePreviewEngine 视频轨可见性", () => {
+  it("隐藏视频轨不创建图片/视频槽且不绘制，显示后恢复", async () => {
+    let data = timelineWithClips(1);
+    const track = data.tracks[0];
+    if (track.kind !== "video") throw new Error("missing video track");
+    data = {
+      ...data,
+      tracks: [{ ...track, hidden: true }, ...data.tracks.slice(1)],
+    };
+
+    const { canvas, drawImage } = makeCanvas();
+    const engine = new TimelinePreviewEngine(canvas, data);
+    engine.seek(0);
+    await flushAsync();
+    expect(createdMedia).toHaveLength(0);
+    engine.dispose();
+    expect(drawImage).not.toHaveBeenCalled();
+
+    createdMedia = [];
+    const shown = {
+      ...data,
+      tracks: [{ ...track, hidden: false }, ...data.tracks.slice(1)],
+    };
+    const shownEngine = new TimelinePreviewEngine(makeCanvas().canvas, shown);
+    shownEngine.seek(0);
+    await flushAsync();
+    expect(createdMedia).toHaveLength(1);
+    shownEngine.dispose();
+  });
+
+  it("隐藏轨的有声视频仍创建媒体槽参与混音，但不参与视觉绘制", async () => {
+    let data = timelineWithAudibleVideo();
+    const track = data.tracks[0];
+    if (track.kind !== "video") throw new Error("missing video track");
+    data = {
+      ...data,
+      tracks: [{ ...track, hidden: true }, ...data.tracks.slice(1)],
+    };
+
+    const { canvas, drawImage } = makeCanvas();
+    const engine = new TimelinePreviewEngine(canvas, data);
+    engine.seek(0);
+    await flushAsync();
+    expect(createdMedia).toHaveLength(1);
+    expect(createdMedia[0].tagName).toBe("VIDEO");
+    expect(drawImage).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+});

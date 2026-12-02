@@ -34,6 +34,7 @@ import {
   removeSource,
   setClipMuted,
   setClipVolume,
+  setTrackHidden,
   setTrackMuted,
   setTrackVolume,
   splitClip,
@@ -2016,5 +2017,34 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
     expect(moved.targetRefs[0].clipId).toBe(ref.clipId);
     expect(countClips(moved.data)).toBe(countClips(second.data));
     expectValid(moved.data);
+  });
+});
+
+describe("视频轨可见性编辑", () => {
+  it("setTrackHidden 只修改视频轨并保留其它字段", () => {
+    const configured = setup("video", 4);
+    const hidden = expectOk(setTrackHidden(configured.data, configured.videoTrackId, true));
+    const track = hidden.data.tracks[0];
+    expect(track.kind).toBe("video");
+    expect(track.kind === "video" && track.hidden).toBe(true);
+    expect(track.volume).toBe(1);
+    expect(track.muted).toBe(false);
+    expectValid(hidden.data);
+
+    const shown = expectOk(setTrackHidden(hidden.data, configured.videoTrackId, false));
+    expect(shown.data.tracks[0].kind === "video" && shown.data.tracks[0].hidden).toBe(false);
+    expectValid(shown.data);
+  });
+
+  it("setTrackHidden 拒绝音频轨与缺失轨道", () => {
+    const configured = setup("video", 4);
+    expect(setTrackHidden(configured.data, configured.audioTrackId, true)).toEqual({
+      ok: false,
+      reason: "track-missing",
+    });
+    expect(setTrackHidden(configured.data, "missing-track", true)).toEqual({
+      ok: false,
+      reason: "track-missing",
+    });
   });
 });

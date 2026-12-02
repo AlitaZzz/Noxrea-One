@@ -64,7 +64,7 @@ function imageSource(overrides: Partial<TimelineImageSource> = {}): TimelineImag
 }
 
 function videoTrack(clips: TimelineVisualClip[], id = "t-video"): TimelineVideoTrack {
-  return { id, kind: "video", role: "primary", volume: 1, muted: false, clips };
+  return { id, kind: "video", role: "primary", hidden: false, volume: 1, muted: false, clips };
 }
 
 function audioTrack(clips: TimelineAudioClip[], id = "t-audio"): TimelineAudioTrack {

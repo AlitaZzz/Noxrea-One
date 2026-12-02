@@ -354,7 +354,8 @@ async function renderVideo(
 
   const layout = timelineLayout(plan.data);
   const videoTracks = layout.tracks.filter(
-    (trackLayout): trackLayout is TimelineVideoTrackLayout => trackLayout.kind === "video",
+    (trackLayout): trackLayout is TimelineVideoTrackLayout =>
+      trackLayout.kind === "video" && !trackLayout.track.hidden,
   );
   const cursors = new Map<string, number>();
   const states = new Map<string, VisualState>();
