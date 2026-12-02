@@ -832,13 +832,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   /**
    * 可视裁剪拖动：预览引擎临时改用预览文档并定位到拖动边缘帧；播放头本身
-   * 不移动。松手时先把同一结果写入草稿，再结束临时预览；引擎的草稿 effect
-   * 随后用相同文档恢复播放头帧，避免旧草稿中间帧（10.11.3.7）。
+   * 不移动。松手时先把同一结果写入草稿，再把引擎恢复到播放头帧；提交与取消
+   * 都必须恢复，避免停在边缘帧或旧草稿中间帧（10.11.3.7）。
    */
   const previewTrimEdge = useCallback(
     (data: TimelineNodeData | null, seconds: number | null, commit = false) => {
       if (commit && data) {
         draft.commitWithResult(() => ({ data, result: undefined }), true);
+        if (!exporting) engineRef.current?.setData(draft.getData(), playheadRef.current);
         return;
       }
       const engine = engineRef.current;

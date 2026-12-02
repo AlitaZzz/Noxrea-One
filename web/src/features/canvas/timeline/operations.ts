@@ -264,9 +264,9 @@ function clipsOverlap(
   });
 }
 
-/** 音频轨前一相邻片段结束（end ≤ 当前起点中最大的 end） */
-function audioPreviousEndTick(
-  track: TimelineAudioTrack,
+/** 同轨前一相邻片段结束（end ≤ 当前起点中最大的 end） */
+function previousEndTick(
+  track: TimelineTrack,
   sources: ReadonlyMap<string, TimelineSource>,
   beforeTick: number,
 ): number {
@@ -1329,8 +1329,10 @@ export function moveClipToIndex(
 
 /**
  * 裁剪片段：edge 为左/右把手，delta 为指针位移（秒，向右为正）。
- * - 主轨：左裁剪改源内 in 且起点仍为 0（涟漪），右裁剪只改源内 out；后续片段自动补空；
- * - 覆盖轨：左/右裁剪只改源内 in/out，绝对 start 不变，右界受同轨下片段起点约束；
+ * - 主轨：无空隙序列，左裁剪只在向右拖动时改源内 in/out 并涟漪后续片段，向左拖动无操作；
+ *   右裁剪只改源内 out，后续片段自动补空；
+ * - 覆盖轨：左裁剪右边缘固定、起点跟随指针（视频同步改 in，图片改 out）；
+ *   右裁剪只改源内 out，右界受同轨后一片段起点约束；
  * - 音频轨：左裁剪同步改 start，右裁剪受下一片段起点约束，无产品时长上限。
  */
 export function trimClip(
@@ -1358,48 +1360,75 @@ export function trimClip(
     const outTick = timelineTicks(clip.out);
     const startTick = timelineTicks(clip.start);
     const primary = isPrimaryTrack(track);
-    const nextStart = primary
-      ? Number.POSITIVE_INFINITY
-      : nextClipStartTick(track.clips, (startTick + curTicks) / TIMELINE_FPS, clipId);
-    const budget = primary ? Number.POSITIVE_INFINITY : Math.max(1, nextStart - startTick);
+    const endTick = startTick + curTicks;
     const sourceOutTick = source.kind === "image"
       ? Number.MAX_SAFE_INTEGER
       : timelineTicks(floorToFrame(source.duration));
-
-    if (source.kind === "image") {
-      const requested = edge === "left" ? outTick - deltaTicks : outTick + deltaTicks;
-      const nextOut = clamp(requested, 1, Math.min(Math.max(budget, curTicks), sourceOutTick));
-      if (nextOut < 1) return fail("too-short");
-      const next = mapVisualClip(data, trackId, clipId, (current) => ({
-        ...current,
-        out: nextOut / TIMELINE_FPS,
-      }));
+    /** 统一写回被裁剪的可视片段：映射失败返回 track-missing，主轨写回后按顺序重排。 */
+    const writeVisualClip = (
+      update: (current: TimelineVisualClip) => TimelineVisualClip,
+      reflow: boolean,
+    ): TimelineEditResult => {
+      const next = mapVisualClip(data, trackId, clipId, update);
       if (!next) return fail("track-missing");
-      return primary ? { ok: true, data: reflowVisualClipTracks(next, byId) } : { ok: true, data: next };
-    }
+      return { ok: true, data: reflow ? reflowVisualClipTracks(next, byId) : next };
+    };
 
     if (edge === "left") {
-      const duration = clamp(curTicks - deltaTicks, 1, Math.min(outTick, budget));
-      if (duration < 1) return fail("too-short");
-      const nextIn = outTick - duration;
-      const next = mapVisualClip(data, trackId, clipId, (current) => ({
+      if (primary) {
+        // 主轨无空隙：左边缘不能脱离序列，只支持向右拖动缩短并涟漪后续片段；
+        // 向左拖动保持无操作，禁止把时长加在尾部（10.29.3）。
+        if (deltaTicks <= 0) return { ok: true, data };
+        if (source.kind === "image") {
+          const nextOut = clamp(outTick - deltaTicks, 1, outTick);
+          if (nextOut === outTick) return { ok: true, data };
+          return writeVisualClip((current) => ({ ...current, out: nextOut / TIMELINE_FPS }), true);
+        }
+        const nextIn = clamp(inTick + deltaTicks, inTick, outTick - 1);
+        if (nextIn === inTick) return { ok: true, data };
+        return writeVisualClip((current) => ({ ...current, in: nextIn / TIMELINE_FPS }), true);
+      }
+
+      // 覆盖轨左裁剪：右边缘固定，起点跟随指针；图片改 out，视频同步改 in（10.29.3）。
+      const prevEnd = previousEndTick(track, byId, startTick);
+      if (source.kind === "image") {
+        const nextStart = clamp(startTick + deltaTicks, Math.max(0, prevEnd), endTick - 1);
+        if (nextStart === startTick) return { ok: true, data };
+        return writeVisualClip((current) => ({
+          ...current,
+          start: nextStart / TIMELINE_FPS,
+          out: (endTick - nextStart) / TIMELINE_FPS,
+        }), false);
+      }
+      // 下界：不早于轨道 0、前一片段终点，也不超过源内 in 回退到 0 的位置。
+      const nextStart = clamp(
+        startTick + deltaTicks,
+        Math.max(0, prevEnd, startTick - inTick),
+        endTick - 1,
+      );
+      if (nextStart === startTick) return { ok: true, data };
+      return writeVisualClip((current) => ({
         ...current,
-        in: nextIn / TIMELINE_FPS,
-        start: primary ? 0 : current.start,
-      }));
-      if (!next) return fail("track-missing");
-      return primary ? { ok: true, data: reflowVisualClipTracks(next, byId) } : { ok: true, data: next };
+        start: nextStart / TIMELINE_FPS,
+        in: (inTick + nextStart - startTick) / TIMELINE_FPS,
+      }), false);
+    }
+
+    // 右界取当前片段终点之后的下一个同轨片段起点（tick 统一按帧比较）。
+    const nextClipStart = primary
+      ? Number.POSITIVE_INFINITY
+      : nextClipStartTick(track.clips, endTick, clipId);
+    const budget = primary ? Number.POSITIVE_INFINITY : Math.max(1, nextClipStart - startTick);
+
+    if (source.kind === "image") {
+      const nextOut = clamp(outTick + deltaTicks, 1, Math.min(Math.max(budget, curTicks), sourceOutTick));
+      return writeVisualClip((current) => ({ ...current, out: nextOut / TIMELINE_FPS }), primary);
     }
 
     const maxOut = Math.min(sourceOutTick, inTick + budget);
     const nextOut = clamp(outTick + deltaTicks, inTick + 1, maxOut);
     if (nextOut - inTick < 1) return fail("too-short");
-    const next = mapVisualClip(data, trackId, clipId, (current) => ({
-      ...current,
-      out: nextOut / TIMELINE_FPS,
-    }));
-    if (!next) return fail("track-missing");
-    return primary ? { ok: true, data: reflowVisualClipTracks(next, byId) } : { ok: true, data: next };
+    return writeVisualClip((current) => ({ ...current, out: nextOut / TIMELINE_FPS }), primary);
   }
 
   const clip = track.clips.find((candidate) => candidate.id === clipId);
@@ -1412,7 +1441,7 @@ export function trimClip(
   const outTick = timelineTicks(clip.out);
   const startTick = timelineTicks(clip.start);
   const endTick = startTick + clipDurationTicks(clip, source);
-  const prevEnd = audioPreviousEndTick(track, byId, startTick);
+  const prevEnd = previousEndTick(track, byId, startTick);
   const nextStart = audioNextStartTick(track, byId, endTick);
 
   if (edge === "left") {

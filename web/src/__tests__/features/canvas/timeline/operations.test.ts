@@ -422,6 +422,143 @@ describe("可视轨涟漪裁剪", () => {
     expectValid(right.data);
   });
 
+  it("主轨左裁剪向左拖动为无操作，不从尾部增长时长", () => {
+    const configured = setup("video", 10);
+    const added = expectOk(addClip(configured.data, configured.sourceId, configured.videoTrackId, 0));
+    const videoLeft = expectOk(
+      trimClip(added.data, configured.videoTrackId, added.clipId, "left", -2),
+    );
+    expect(videoLeft.data).toBe(added.data);
+    expect(clipsOf(videoLeft.data, configured.videoTrackId)[0]).toMatchObject({ in: 0, out: 10 });
+
+    const image = setup("image");
+    const imageAdded = expectOk(addClip(image.data, image.sourceId, image.videoTrackId, 0));
+    const imageLeft = expectOk(
+      trimClip(imageAdded.data, image.videoTrackId, imageAdded.clipId, "left", -2),
+    );
+    expect(imageLeft.data).toBe(imageAdded.data);
+    expect(clipsOf(imageLeft.data, image.videoTrackId)[0]).toMatchObject({ in: 0, out: 5 });
+  });
+
+  it("主轨图片左裁剪向右拖动缩短并让后续片段左移", () => {
+    const configured = setup("image");
+    const first = expectOk(addClip(configured.data, configured.sourceId, configured.videoTrackId, 0));
+    const second = expectOk(addClip(first.data, configured.sourceId, configured.videoTrackId, 5));
+    expect(startSeconds(second.data, configured.videoTrackId)).toEqual([0, 5]);
+
+    const left = expectOk(trimClip(second.data, configured.videoTrackId, first.clipId, "left", 1));
+    expect(clipsOf(left.data, configured.videoTrackId)[0]).toMatchObject({ in: 0, out: 4 });
+    expect(startSeconds(left.data, configured.videoTrackId)).toEqual([0, 4]);
+    expectValid(left.data);
+  });
+
+  it("覆盖轨图片左裁剪右边缘固定，起点受前一片段与最短 1 帧限制", () => {
+    const configured = setup("image");
+    const overlay = expectOk(addTimelineTrack(configured.data, "video"));
+    const overlayId = overlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    )!.id;
+    const first = expectOk(addClip(overlay.data, configured.sourceId, overlayId, 0));
+    const second = expectOk(addClip(first.data, configured.sourceId, overlayId, 8));
+
+    const extended = expectOk(trimClip(second.data, overlayId, second.clipId, "left", -2));
+    expect(clipsOf(extended.data, overlayId).find((clip) => clip.id === second.clipId)).toMatchObject({
+      start: 6,
+      in: 0,
+      out: 7,
+    });
+    expect(
+      layoutsOf(extended.data, overlayId).find((layout) => layout.clip.id === second.clipId),
+    ).toMatchObject({ startTick: 180, endTick: 390 });
+
+    // 前一片段终点为 5 秒：继续左拖钳制到 5 秒，再拖为无操作
+    const blocked = expectOk(trimClip(second.data, overlayId, second.clipId, "left", -5));
+    expect(clipsOf(blocked.data, overlayId).find((clip) => clip.id === second.clipId)).toMatchObject({
+      start: 5,
+      out: 8,
+    });
+    const atPrev = expectOk(trimClip(blocked.data, overlayId, second.clipId, "left", -5));
+    expect(atPrev.data).toBe(blocked.data);
+
+    const shortened = expectOk(trimClip(second.data, overlayId, second.clipId, "left", 2));
+    expect(
+      layoutsOf(shortened.data, overlayId).find((layout) => layout.clip.id === second.clipId),
+    ).toMatchObject({ startTick: 300, endTick: 390 });
+
+    const collapsed = expectOk(trimClip(second.data, overlayId, second.clipId, "left", 100));
+    expect(
+      layoutsOf(collapsed.data, overlayId).find((layout) => layout.clip.id === second.clipId),
+    ).toMatchObject({ startTick: 389, endTick: 390 });
+    expectValid(extended.data);
+    expectValid(shortened.data);
+    expectValid(collapsed.data);
+  });
+
+  it("覆盖轨视频左裁剪保持右边缘，起点与 in 同步移动", () => {
+    const configured = setup("video", 10);
+    const overlay = expectOk(addTimelineTrack(configured.data, "video"));
+    const overlayId = overlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    )!.id;
+    const placed = expectOk(addClip(overlay.data, configured.sourceId, overlayId, 5));
+
+    const shortened = expectOk(trimClip(placed.data, overlayId, placed.clipId, "left", 2));
+    expect(clipsOf(shortened.data, overlayId)[0]).toMatchObject({ start: 7, in: 2, out: 10 });
+    expect(layoutsOf(shortened.data, overlayId)[0]).toMatchObject({ startTick: 210, endTick: 450 });
+
+    const restored = expectOk(trimClip(shortened.data, overlayId, placed.clipId, "left", -2));
+    expect(clipsOf(restored.data, overlayId)[0]).toMatchObject({ start: 5, in: 0, out: 10 });
+
+    // in 已到源头：继续左拖无操作
+    const noHead = expectOk(trimClip(restored.data, overlayId, placed.clipId, "left", -2));
+    expect(noHead.data).toBe(restored.data);
+    expectValid(shortened.data);
+  });
+
+  it("覆盖轨右裁剪只受后一片段与源时长限制，不被更早片段压缩", () => {
+    const configured = setup("video", 10);
+    const overlay = expectOk(addTimelineTrack(configured.data, "video"));
+    const overlayId = overlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    )!.id;
+    const first = expectOk(addClip(overlay.data, configured.sourceId, overlayId, 1));
+    const second = expectOk(addClip(first.data, configured.sourceId, overlayId, 10));
+    // 第一段 1..11，第二段重叠落位到 11..21；第一段起点不应被当成右界。
+    expect(clipsOf(second.data, overlayId).map((clip) => clip.start)).toEqual([1, 11]);
+
+    const shortened = expectOk(trimClip(second.data, overlayId, second.clipId, "right", -5));
+    expect(clipsOf(shortened.data, overlayId).find((clip) => clip.id === second.clipId)).toMatchObject({
+      start: 11,
+      out: 5,
+    });
+    expectValid(shortened.data);
+
+    // 后一片段起点是右界：第二段右拉最多贴住 21s 的第三段。
+    const third = expectOk(addClip(shortened.data, configured.sourceId, overlayId, 21));
+    const room = expectOk(trimClip(third.data, overlayId, second.clipId, "right", 20));
+    expect(clipsOf(room.data, overlayId).find((clip) => clip.id === second.clipId)).toMatchObject({
+      start: 11,
+      out: 10,
+    });
+    expectValid(room.data);
+
+    // 图片右拉同样不受更早片段影响：第一段 1..6，第二段 11..16，可延长到 18。
+    const image = setup("image");
+    const imageOverlay = expectOk(addTimelineTrack(image.data, "video"));
+    const imageOverlayId = imageOverlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    )!.id;
+    const imageFirst = expectOk(addClip(imageOverlay.data, image.sourceId, imageOverlayId, 1));
+    const imageSecond = expectOk(addClip(imageFirst.data, image.sourceId, imageOverlayId, 11));
+    const imageExtended = expectOk(
+      trimClip(imageSecond.data, imageOverlayId, imageSecond.clipId, "right", 2),
+    );
+    expect(
+      clipsOf(imageExtended.data, imageOverlayId).find((clip) => clip.id === imageSecond.clipId),
+    ).toMatchObject({ start: 11, out: 7 });
+    expectValid(imageExtended.data);
+  });
+
   it("主轨右裁剪受后续片段限制，覆盖轨右裁剪受源时长限制", () => {
     const configured = setup("video", 10);
     const first = expectOk(addClip(configured.data, configured.sourceId, configured.videoTrackId, 0));
@@ -465,6 +602,30 @@ describe("可视轨涟漪裁剪", () => {
     const removed = removeSource(second.data, configured.sourceId);
     expect(removed.tracks.some((track) => track.id === configured.audioTrackId)).toBe(false);
     expect(removed.tracks.map((track) => track.kind)).toEqual(["video"]);
+  });
+
+  it("音频左裁剪同步移动起点与 in，右边缘固定", () => {
+    const configured = setup("audio");
+    const placed = expectOk(addClip(configured.data, configured.sourceId, configured.audioTrackId, 5));
+    const trimmed = expectOk(
+      trimClip(placed.data, configured.audioTrackId, placed.clipId, "left", 2),
+    );
+    expect(audioClipsOf(trimmed.data, configured.audioTrackId)[0]).toMatchObject({
+      start: 7,
+      in: 2,
+      out: 10,
+    });
+    expectValid(trimmed.data);
+
+    const restored = expectOk(
+      trimClip(trimmed.data, configured.audioTrackId, placed.clipId, "left", -2),
+    );
+    expect(audioClipsOf(restored.data, configured.audioTrackId)[0]).toMatchObject({
+      start: 5,
+      in: 0,
+      out: 10,
+    });
+    expectValid(restored.data);
   });
 
   it("源缺失的片段裁剪返回 source-missing", () => {
@@ -679,6 +840,36 @@ describe("播放头左右切（可视轨涟漪）", () => {
     expect(clipsOf(cutRight.data, configured.videoTrackId)[0]).toMatchObject({ in: 0, out: 2 });
     expectValid(cutLeft.data);
     expectValid(cutRight.data);
+  });
+
+  it("覆盖轨左切使起点落到播放头且右边缘固定", () => {
+    const video = setup("video", 10);
+    const videoOverlay = expectOk(addTimelineTrack(video.data, "video"));
+    const videoOverlayId = videoOverlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    )!.id;
+    const videoClip = expectOk(addClip(videoOverlay.data, video.sourceId, videoOverlayId, 5));
+    const videoCut = expectOk(cutClipLeft(videoClip.data, videoOverlayId, videoClip.clipId, 9));
+    expect(clipsOf(videoCut.data, videoOverlayId)[0]).toMatchObject({ start: 9, in: 4, out: 10 });
+    expect(layoutsOf(videoCut.data, videoOverlayId)[0]).toMatchObject({
+      startTick: 270,
+      endTick: 450,
+    });
+    expectValid(videoCut.data);
+
+    const image = setup("image");
+    const imageOverlay = expectOk(addTimelineTrack(image.data, "video"));
+    const imageOverlayId = imageOverlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    )!.id;
+    const imageClip = expectOk(addClip(imageOverlay.data, image.sourceId, imageOverlayId, 5));
+    const imageCut = expectOk(cutClipLeft(imageClip.data, imageOverlayId, imageClip.clipId, 7));
+    expect(clipsOf(imageCut.data, imageOverlayId)[0]).toMatchObject({ start: 7, in: 0, out: 3 });
+    expect(layoutsOf(imageCut.data, imageOverlayId)[0]).toMatchObject({
+      startTick: 210,
+      endTick: 300,
+    });
+    expectValid(imageCut.data);
   });
 
   it("音频片段在 in>0 时左右切复用裁剪公式", () => {
