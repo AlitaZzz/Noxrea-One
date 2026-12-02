@@ -1226,7 +1226,8 @@
       "muteTrack": "Mute {{name}}",
       "unmuteTrack": "Unmute {{name}}",
       "hideTrack": "Hide {{name}}",
-      "showTrack": "Show {{name}}"
+      "showTrack": "Show {{name}}",
+      "region": "Timeline tracks"
     },
     "inspector": {
       "title": "Inspector",

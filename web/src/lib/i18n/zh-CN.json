@@ -1226,7 +1226,8 @@
       "muteTrack": "静音 {{name}}",
       "unmuteTrack": "取消静音 {{name}}",
       "hideTrack": "隐藏 {{name}}",
-      "showTrack": "显示 {{name}}"
+      "showTrack": "显示 {{name}}",
+      "region": "轨道编辑区"
     },
     "inspector": {
       "title": "属性",

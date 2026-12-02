@@ -116,10 +116,11 @@ function baseProps(overrides: Partial<TimelineSourceBinProps> = {}): TimelineSou
     collapsed: false,
     revealSignal: 0,
     onCollapsedChange: vi.fn(),
-    onAddSource: vi.fn(),
-    onAddCandidate: vi.fn(),
+    onAddSource: vi.fn(() => false),
+    onAddCandidate: vi.fn(async () => false),
     onRequestRemoveSource: vi.fn(),
     onUploadFiles: vi.fn(),
+    onFocusTimeline: vi.fn(),
     ...overrides,
   };
 }
@@ -178,7 +179,7 @@ describe("TimelineSourceBin 标签与筛选", () => {
   });
 
   it("画布资产展示已加入项并禁用添加，未加入项可添加", () => {
-    const onAddCandidate = vi.fn();
+    const onAddCandidate = vi.fn(async () => false);
     renderBin({ onAddCandidate });
 
     switchTab("画布资产");
@@ -606,9 +607,9 @@ describe("TimelineSourceBin 素材箱拖放源（10.23）", () => {
 
 describe("TimelineSourceBin 导出中禁用编辑（10.23）", () => {
   it("上传、添加、移除、起拖与画布资产添加入口全部禁用", () => {
-    const onAddSource = vi.fn();
+    const onAddSource = vi.fn(() => false);
     const onRequestRemoveSource = vi.fn();
-    const onAddCandidate = vi.fn();
+    const onAddCandidate = vi.fn(async () => false);
     renderBin({
       interactionDisabled: true,
       onAddSource,
@@ -644,5 +645,59 @@ describe("TimelineSourceBin 导出中禁用编辑（10.23）", () => {
     const file = new File(["x"], "a.png", { type: "image/png" });
     fireEvent.change(input, { target: { files: [file] } });
     expect(onUploadFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe("TimelineSourceBin 添加后的焦点交接（10.8.2.12）", () => {
+  it("指针添加成功且焦点仍在按钮上时交回时间线", () => {
+    const onAddSource = vi.fn(() => true);
+    const onFocusTimeline = vi.fn();
+    renderBin({ onAddSource, onFocusTimeline });
+
+    const add = screen.getByRole("button", { name: "添加 已有素材" }) as HTMLButtonElement;
+    add.focus();
+    fireEvent.click(add, { detail: 1 });
+
+    expect(onAddSource).toHaveBeenCalledTimes(1);
+    expect(onFocusTimeline).toHaveBeenCalledTimes(1);
+  });
+
+  it("键盘激活保留焦点，不交回时间线", () => {
+    const onAddSource = vi.fn(() => true);
+    const onFocusTimeline = vi.fn();
+    renderBin({ onAddSource, onFocusTimeline });
+
+    const add = screen.getByRole("button", { name: "添加 已有素材" }) as HTMLButtonElement;
+    add.focus();
+    fireEvent.click(add, { detail: 0 });
+
+    expect(onAddSource).toHaveBeenCalledTimes(1);
+    expect(onFocusTimeline).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(add);
+  });
+
+  it("添加失败时不交回时间线", () => {
+    const onAddSource = vi.fn(() => false);
+    const onFocusTimeline = vi.fn();
+    renderBin({ onAddSource, onFocusTimeline });
+
+    const add = screen.getByRole("button", { name: "添加 已有素材" }) as HTMLButtonElement;
+    add.focus();
+    fireEvent.click(add, { detail: 1 });
+
+    expect(onFocusTimeline).not.toHaveBeenCalled();
+  });
+
+  it("异步画布资产添加成功后按同一输入方式规则交接", async () => {
+    const onAddCandidate = vi.fn(async () => true);
+    const onFocusTimeline = vi.fn();
+    renderBin({ onAddCandidate, onFocusTimeline });
+
+    switchTab("画布资产");
+    const add = screen.getByRole("button", { name: "添加 新素材" }) as HTMLButtonElement;
+    add.focus();
+    fireEvent.click(add, { detail: 1 });
+
+    await waitFor(() => expect(onFocusTimeline).toHaveBeenCalledTimes(1));
   });
 });

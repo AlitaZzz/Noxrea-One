@@ -176,11 +176,27 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: "y", ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
-  it("交互目标内只放行撤销/重做，其余快捷键跳过", () => {
+  it("交互目标内只放行撤销/重做与删除，其余快捷键跳过", () => {
     const tabPanel = parse('<div role="tabpanel"></div>');
-    expect(resolveTimelineShortcut(key({ key: "Delete", target: tabPanel }))).toBeNull();
     expect(resolveTimelineShortcut(key({ key: " ", target: tabPanel }))).toBeNull();
     expect(resolveTimelineShortcut(key({ key: "ArrowLeft", target: parse('<div role="slider"></div>') }))).toBeNull();
+  });
+
+  it("Delete/Backspace 是选区级命令：非文本控件不拦截，文本编辑目标内让位", () => {
+    const button = parse("<button></button>");
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: button }))).toBe("delete");
+    expect(resolveTimelineShortcut(key({ key: "Backspace", target: button }))).toBe("delete");
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="slider"></div>') })))
+      .toBe("delete");
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="menuitem"></div>') })))
+      .toBe("delete");
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse("<input />") }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Backspace", target: parse("<textarea></textarea>") })))
+      .toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div contenteditable="true"></div>') })))
+      .toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="textbox"></div>') })))
+      .toBeNull();
   });
 
   it("无修饰键映射到对应命令", () => {

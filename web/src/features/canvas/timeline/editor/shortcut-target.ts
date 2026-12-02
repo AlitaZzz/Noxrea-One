@@ -2,8 +2,10 @@
  * 时间线全局快捷键的目标判定与动作解析（规则 4.10 / 10.8.3.7）。
  *
  * 先处理 Ctrl/Cmd+Z 撤销/重做（聚焦按钮、标签、滑杆等交互目标时仍可撤销），
- * 再跳过可编辑或可交互目标以及其他修饰键组合，避免控件原生键盘操作被播放、
- * 定位或删除吞掉。判定只基于语义角色与原生元素，不为单个控件叠加标记或分支。
+ * 再处理 Delete/Backspace：它是选区级命令，只有文本编辑目标拥有该按键；
+ * 其余按键跳过可编辑或可交互目标以及其他修饰键组合，避免控件原生键盘操作
+ * 被播放、定位或切换吞掉。判定只基于语义角色与原生元素，不为单个控件叠加
+ * 标记或分支。
  */
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 
@@ -67,7 +69,7 @@ const TEXT_INPUT_TYPES = new Set([
   "number",
 ]);
 
-function isTextSelectionTarget(target: EventTarget | null): boolean {
+function isTextEditingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target instanceof HTMLInputElement) return TEXT_INPUT_TYPES.has(target.type);
   return isEditableTarget(target);
@@ -85,7 +87,7 @@ export function shouldSuppressTimelineSelectAll(event: TimelineShortcutEvent): b
   const commandModifier = event.ctrlKey === true || event.metaKey === true;
   if (!commandModifier || event.altKey === true || event.shiftKey === true) return false;
   if (event.key.toLowerCase() !== "a") return false;
-  return !isTextSelectionTarget(event.target);
+  return !isTextEditingTarget(event.target);
 }
 
 export interface TimelineShortcutEvent {
@@ -109,7 +111,8 @@ function isTimelineComposition(event: TimelineShortcutEvent): boolean {
  * 把键盘事件解析为时间线命令；返回 null 表示不处理。
  *
  * 顺序即规则：已处理的 defaultPrevented 事件不重复处理 → 撤销/重做优先 →
- * 其余带 Ctrl/Meta/Alt 的组合键不处理 → 交互目标内不处理 → 无修饰键快捷键。
+ * 其余带 Ctrl/Meta/Alt 的组合键不处理 → Delete/Backspace 仅文本编辑目标让位 →
+ * 其余按键在交互目标内不处理 → 无修饰键快捷键。
  */
 export function resolveTimelineShortcut(
   event: TimelineShortcutEvent,
@@ -125,9 +128,14 @@ export function resolveTimelineShortcut(
     return "redo";
   }
   if (commandModifier && event.altKey !== true && event.shiftKey !== true && key === "a") {
-    return isTextSelectionTarget(event.target) ? null : "select-all";
+    return isTextEditingTarget(event.target) ? null : "select-all";
   }
   if (commandModifier || event.altKey === true) return null;
+  // Delete/Backspace 是选区级命令：原生按钮只消费 Enter/Space，Tabs/滑杆/菜单等
+  // 非文本控件也不消费删除键，因此不得被交互目标守卫拦截；只有文本编辑目标让位。
+  if (event.key === "Delete" || event.key === "Backspace") {
+    return isTextEditingTarget(event.target) ? null : "delete";
+  }
   if (isTimelineShortcutTarget(event.target)) return null;
   switch (event.key) {
     case " ":
@@ -163,9 +171,6 @@ export function resolveTimelineShortcut(
     case "n":
     case "N":
       return "toggle-snap";
-    case "Delete":
-    case "Backspace":
-      return "delete";
     default:
       return null;
   }

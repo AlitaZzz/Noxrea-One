@@ -8,7 +8,11 @@
  */
 "use client";
 
-import type { DragEvent as ReactDragEvent, ReactNode } from "react";
+import type {
+  DragEvent as ReactDragEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+} from "react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -58,10 +62,14 @@ export interface TimelineSourceBinProps {
   /** 上传成功并加入至少一个源后由父级递增，用于切回素材箱并回到顶部 */
   revealSignal: number;
   onCollapsedChange: (collapsed: boolean) => void;
-  onAddSource: (sourceId: string) => void;
-  onAddCandidate: (candidate: TimelineSourceCandidate) => void;
+  /** 返回是否提交成功；成功后按输入方式决定是否交接焦点（10.8.2.12） */
+  onAddSource: (sourceId: string) => boolean;
+  /** 返回是否提交成功；探测与提交为异步路径 */
+  onAddCandidate: (candidate: TimelineSourceCandidate) => Promise<boolean>;
   onRequestRemoveSource: (sourceId: string) => void;
   onUploadFiles: (files: File[]) => void;
+  /** 指针激活的添加成功后把键盘焦点交回时间线编辑区（10.8.2.12） */
+  onFocusTimeline: () => void;
 }
 
 type SourceTab = "bin" | "canvas";
@@ -80,6 +88,25 @@ function clipCountOf(data: TimelineNodeData, sourceId: string): number {
 /** 卡片操作图标的统一尺寸与投影：叠在任意缩略图上保持边缘可辨 */
 const CARD_ACTION_ICON_CLASS = "size-3.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.55)]";
 
+/**
+ * 添加成功后的焦点交接（10.8.2.12）：
+ * - 键盘/辅助技术激活（`detail === 0`）保留焦点在按钮上，支持连续添加；
+ * - 指针激活成功时，若焦点仍在触发按钮（同步添加）或已回落到 body（异步按钮
+ *   因禁用失去焦点），把焦点交回时间线；用户已把焦点移到其它控件时不抢焦点。
+ */
+function handoffFocusAfterAdd(
+  trigger: HTMLButtonElement,
+  keyboard: boolean,
+  succeeded: boolean,
+  focusTimeline: () => void,
+): void {
+  if (!succeeded || keyboard) return;
+  const active = document.activeElement;
+  if (active === trigger || active === document.body || active === null) {
+    focusTimeline();
+  }
+}
+
 /** 素材卡片内的图标操作：单一无边框圆，只保留 aria-label，不提供悬停 Tooltip（规则 10.18） */
 function CardActionButton({
   label,
@@ -92,7 +119,7 @@ function CardActionButton({
   disabled?: boolean;
   disabledLabel?: string | null;
   icon: ReactNode;
-  onClick: () => void;
+  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
   const { t } = useTranslation();
   // 禁用时在可访问名称中保留动作与素材标签，再追加原因，避免多个「已添加」按钮无法区分
@@ -263,6 +290,7 @@ export function TimelineSourceBin({
   onAddCandidate,
   onRequestRemoveSource,
   onUploadFiles,
+  onFocusTimeline,
 }: TimelineSourceBinProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -460,7 +488,14 @@ export function TimelineSourceBin({
                                       : failed
                                         ? t("timeline.inspector.missingSource")
                                         : null}
-                                    onClick={() => onAddSource(source.id)}
+                                    onClick={(event) => {
+                                      handoffFocusAfterAdd(
+                                        event.currentTarget,
+                                        event.detail === 0,
+                                        onAddSource(source.id),
+                                        onFocusTimeline,
+                                      );
+                                    }}
                                     icon={<PlusOutlined className={CARD_ACTION_ICON_CLASS} />}
                                   />
                                   <CardActionButton
@@ -523,7 +558,14 @@ export function TimelineSourceBin({
                                     : added
                                       ? t("timeline.bin.added")
                                       : null}
-                                onClick={() => onAddCandidate(candidate)}
+                                onClick={(event) => {
+                                  // currentTarget 在 await 后会被清空，先捕获触发按钮与输入方式
+                                  const trigger = event.currentTarget;
+                                  const keyboard = event.detail === 0;
+                                  void onAddCandidate(candidate).then((succeeded) => {
+                                    handoffFocusAfterAdd(trigger, keyboard, succeeded, onFocusTimeline);
+                                  });
+                                }}
                                 icon={probing
                                   ? <LoadingOutlined spin className={CARD_ACTION_ICON_CLASS} />
                                   : <PlusOutlined className={CARD_ACTION_ICON_CLASS} />}

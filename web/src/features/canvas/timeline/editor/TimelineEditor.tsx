@@ -370,6 +370,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     },
     [],
   );
+  /** 指针激活的添加成功后把键盘焦点交回时间线（10.8.2.12） */
+  const focusTimelineRegion = useCallback(() => {
+    viewportRef.current?.focus();
+  }, []);
   const registerPlayheadLine = useCallback((node: HTMLDivElement | null) => {
     playheadLineRef.current = node;
   }, []);
@@ -1205,8 +1209,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
    * 无落点参数时按播放头放到首选同类轨道，有落点参数时放到目标轨道的时间点。
    */
   const handlePlaceSource = useCallback(
-    (sourceId: string, drop?: SourceDropPlacement) => {
-      if (exporting || dragSessionActive) return;
+    (sourceId: string, drop?: SourceDropPlacement): boolean => {
+      if (exporting || dragSessionActive) return false;
       const result = commitSourcePlacement(
         draft.commitWithResult,
         sourceId,
@@ -1218,33 +1222,35 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       );
       if (!result.ok) {
         reportEditError(result.reason);
-        return;
+        return false;
       }
       setSelection([result.selection]);
       setSelectedTrackId(result.selection.trackId);
+      return true;
     },
     [activeSelectedTrackId, primarySelection, draft, dragSessionActive, exporting, reportEditError],
   );
 
   const handleAddCandidate = useCallback(
-    async (candidate: TimelineSourceCandidate) => {
-      if (exporting) return;
+    async (candidate: TimelineSourceCandidate): Promise<boolean> => {
+      if (exporting) return false;
       // 同步在途集合：state 更新前的连点不会重复发起探测/添加
-      if (probingRef.current.has(candidate.src)) return;
+      if (probingRef.current.has(candidate.src)) return false;
       probingRef.current.add(candidate.src);
       setProbingKeys((current) => new Set(current).add(candidate.src));
       try {
         const probed = await probeTimelineSource(candidate.src, candidate.kind);
-        if (!mountedRef.current || closedRef.current) return;
+        if (!mountedRef.current || closedRef.current) return false;
         // 探测在导出开始前发起：允许完成并提交，导出产物取开始时快照（10.23.4.7）。
-        addProbedSource(candidate.src, probed, candidate.label, candidate.nodeId);
+        return addProbedSource(candidate.src, probed, candidate.label, candidate.nodeId) !== null;
       } catch (error) {
-        if (!mountedRef.current || closedRef.current) return;
+        if (!mountedRef.current || closedRef.current) return false;
         if (error instanceof TimelineSourceProbeError) {
           message.error(t(`timeline.probe.${error.code}`));
         } else if (!isAbortError(error)) {
           message.error(t("timeline.probe.unreadable"));
         }
+        return false;
       } finally {
         probingRef.current.delete(candidate.src);
         if (mountedRef.current) {
@@ -1612,9 +1618,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
             revealSignal={binRevealSignal}
             onCollapsedChange={layout.setAssetCollapsed}
             onAddSource={handlePlaceSource}
-            onAddCandidate={(candidate) => { void handleAddCandidate(candidate); }}
+            onAddCandidate={handleAddCandidate}
             onRequestRemoveSource={setConfirmSourceRemoval}
             onUploadFiles={(files) => { void handleUploadFiles(files); }}
+            onFocusTimeline={focusTimelineRegion}
           />
 
           <TimelineSplitter

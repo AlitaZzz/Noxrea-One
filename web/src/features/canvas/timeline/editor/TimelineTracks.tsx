@@ -153,6 +153,8 @@ export interface TimelineViewportController {
   resetFollow: () => void;
   /** 自然结束：按结束前的挂起快照决定是否露出末尾 */
   endPlayback: (seconds: number) => void;
+  /** 指针激活的添加成功后把键盘焦点交回时间线编辑区（10.8.2.12） */
+  focus: () => void;
 }
 
 export interface TimelineTracksProps {
@@ -1289,6 +1291,10 @@ export function TimelineTracks({
         // 否则结束后残留的播放 rAF 帧会在已挂起时写入 scrollLeft。
         const suspended = followSuspendedRef.current || pointerSessionRef.current;
         if (!suspended) revealPlayhead(seconds);
+      },
+      focus: () => {
+        // preventScroll：视口滚动由播放头 reveal/跟随管理，焦点交接不得改写 scrollLeft。
+        scrollRef.current?.focus({ preventScroll: true });
       },
     };
     registerViewportController(controller);
@@ -3306,7 +3312,10 @@ export function TimelineTracks({
 
             <div
               ref={scrollRef}
-              className="scrollbar-ui relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+              className="scrollbar-ui relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden outline-none"
+              role="region"
+              aria-label={t("timeline.tracks.region")}
+              tabIndex={-1}
               onScroll={syncRulerScroll}
             >
               <div
