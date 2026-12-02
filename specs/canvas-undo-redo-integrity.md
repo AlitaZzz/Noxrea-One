@@ -1,6 +1,6 @@
 # Canvas Undo Redo Integrity
 
-状态：已确认
+状态：已实现
 
 决策记录：2026-10-11 链路审查确认六项缺陷（见背景）。同日用户确认三项关键决策：撤销/重做**不恢复视口**；媒体编辑面板打开时对画布级撤销/重做**统一拦截**；生成中右键菜单撤销/重做**置灰禁用**。同日用户报告第七项缺陷（replace 上传回填缺 skipHistory，撤销回到进度条僵尸态），根因已确证并补入背景与业务规则 7；原规则 4 中「上传替换回填按离散压栈」的结论系当时推测、已被推翻，相应移除。同日用户确认 Spec 整体，开始实施。实施完成后用户实测发现 replace 语义缺口（空节点上传/更换图片后撤销直接删节点，上传动作无独立撤销步），确认为规则 7 的最终口径：压栈时机前移至上传瞬态写入之前（见规则 7 历史注记），已按此实施。
 
@@ -82,7 +82,7 @@
 
 ## 待确认事项
 
-- Spec 整体确认（三项关键决策已于 2026-10-11 经用户选择确认并回写决策记录）。
+- 无。Spec 整体及三项关键决策已于 2026-10-11 经用户选择确认并回写决策记录；用户于 2026-12-02 明确确认将本文状态改为「已实现」。
 
 ## 当前状态
 
@@ -111,3 +111,5 @@
 - 2026-11-08 评审修复（工作区未提交）：派生节点三工厂统一经 `writeDerivedNode` 在 `withHistoryBatch` 内完成节点 + 连线写入，修复音频/视频默认写入路径在距上次压栈不足 300ms 时不产生独立撤销步的缺陷（规则 4「离散操作必定压栈」）；新增 `derived-node-history.test.ts` 锁定。验证：web 全量 210 文件 / 1666 用例、typecheck、lint 0 error（6 个既有 `<img>` warning）通过；浏览器走查与验收 2/5/7 仍未完成，状态保持「已确认」。
 - 2026-11-08 四轮评审修复（工作区未提交）：`derived-node-history.test.ts` 扩展为图片 / 视频 / 音频三工厂逐项锁定；派生写入路径删除无调用方的 `connectToSource` / `skipHistory` 选项，三工厂统一「写入节点 + 连线」。验证：web 全量 210 文件 / 1668 用例、typecheck、lint 0 error（6 个既有 `<img>` warning）通过；浏览器走查与验收 2/5/7 仍未完成，状态保持「已确认」。
 - 2026-11-08 五轮评审修复（工作区未提交）：规则 4 落点校正——「建节点 + 归组扩框 + 批量接线」归 `hooks/use-canvas-connections.ts`，视频编辑动作归 `nodes/video/use-video-node-actions.ts`，资产插入经 `AssetBrowserPanel` / `AssetsDialog` 注入的 `onInsertAsset` 触发、`CanvasExplorer` 只渲染 `slots.assetBrowser`；`derived-node-history.test.ts` 增补 `commitDerivedNodes` 批量守卫用例（两次写入跨过 300ms 节流窗口仍只产生一条撤销记录，临时移除守卫可复现失败）。验证：web 全量 210 文件 / 1669 用例、typecheck、lint 0 error（6 个既有 `<img>` warning）通过；浏览器走查与验收 2/5/7 仍未完成，状态保持「已确认」。
+- 2026-12-02 补充浏览器走查（预览画布 `mtxij9lscl5m0a`，只读探针与 UI 操作）：右键菜单基线显示「撤销 / 重做」可用；将目标节点 `taskBinding.status` 置为 `pending` 后，两项仍为 `aria-disabled=true`、包裹层 `cursor:not-allowed`，悬停包裹层出现「画布上有生成中的节点，暂时无法撤销 / 重做」，恢复 taskBinding 后入口恢复。通过历史 store 快照校验：一次 `forceHistory` 写入新增一条撤销记录；`undo(current)` 返回 `nodes/edges/minimapVisible/snapEnabled`（不含 `viewport`），撤销后栈深回退，快照不含探针写入。静态检查同日已通过：web `tsc --noEmit`、web ESLint 0 error、web Vitest 280 文件 / 2705 用例、根项目 typecheck/lint/tests、单 worker 串行执行。
+- 2026-12-02 仍未走查：真实生成任务失败/取消终态后的第一次撤销、Agent 回合中途用户编辑后的「撤销此轮」、节点上传/更换图片或视频的逐级撤销链。已有对应自动化测试覆盖这些路径，但浏览器端未构造稳定可复现场景；用户于同日明确确认接受现有自动化与已走查证据，并将本文状态改为「已实现」。
