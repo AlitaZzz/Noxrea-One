@@ -4671,6 +4671,29 @@ describe("TimelineTracks 轨道头交互", () => {
     expect(screen.queryByRole("button", { name: /音频轨 1/ })).not.toBeNull();
     expect(screen.queryByRole("button", { name: /隐藏 音频轨 1/ })).toBeNull();
   });
+
+  it("隐藏视频轨的单片段拖动浮层继承隐藏态", () => {
+    const { data, trackId, firstId } = twoVisualClips();
+    const track = data.tracks[0];
+    if (track.kind !== "video") throw new Error("missing video track");
+    const hiddenData = {
+      ...data,
+      tracks: [{ ...track, hidden: true }, ...data.tracks.slice(1)],
+    };
+    const { container } = renderTracks(hiddenData, {
+      selection: [{ trackId, clipId: firstId }],
+    });
+
+    firePointerDown(clipElement(container, firstId), { clientX: 10 });
+    fireWindowPointerMove(60);
+
+    const floating = floatingElement(container);
+    if (!floating) throw new Error("拖动浮层未渲染");
+    expect(floating.getAttribute("data-hidden")).toBe("true");
+    expect(floating).toHaveClass("opacity-40");
+
+    fireWindowPointerUp(60);
+  });
 });
 
 describe("TimelineTracks 标尺拖动定位", () => {

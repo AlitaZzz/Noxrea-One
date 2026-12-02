@@ -35,7 +35,12 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { TimelineNodeData, TimelineSource } from "@/features/canvas/timeline/model";
+import {
+  TIMELINE_MAX_CLIPS,
+  type TimelineNodeData,
+  type TimelineSource,
+  totalClipCount,
+} from "@/features/canvas/timeline/model";
 
 import { formatTimelineTime } from "./geometry";
 import type { TimelineSourceCandidate } from "./source-candidates";
@@ -272,7 +277,8 @@ export function TimelineSourceBin({
     kindFilter === "all" || kindFilter === kind;
   const filteredSources = data.sources.filter((source) => matchesFilter(source.kind));
   const filteredCandidates = candidates.filter((candidate) => matchesFilter(candidate.kind));
-  const uploadDisabled = interactionDisabled || uploading;
+  const clipLimitReached = totalClipCount(data) >= TIMELINE_MAX_CLIPS;
+  const uploadDisabled = interactionDisabled || uploading || clipLimitReached;
   const uploadText = interactionDisabled
     ? t("timeline.actions.disabledReason", {
       action: t("timeline.bin.upload"),
@@ -280,7 +286,12 @@ export function TimelineSourceBin({
     })
     : uploading
       ? t("timeline.bin.uploading")
-      : t("timeline.bin.upload");
+      : clipLimitReached
+        ? t("timeline.actions.disabledReason", {
+          action: t("timeline.bin.upload"),
+          reason: t("timeline.editError.clip-limit"),
+        })
+        : t("timeline.bin.upload");
   const uploadButton = (
     <Button
       type="button"

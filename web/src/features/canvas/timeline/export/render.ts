@@ -30,6 +30,7 @@ import {
 import { uploadMany } from "@/entities/asset";
 import {
   clipEnd,
+  isTrackHidden,
   sourceTimeAt,
   TIMELINE_FPS,
   type TimelineImageSource,
@@ -355,7 +356,7 @@ async function renderVideo(
   const layout = timelineLayout(plan.data);
   const videoTracks = layout.tracks.filter(
     (trackLayout): trackLayout is TimelineVideoTrackLayout =>
-      trackLayout.kind === "video" && !trackLayout.track.hidden,
+      trackLayout.kind === "video" && !isTrackHidden(trackLayout.track),
   );
   const cursors = new Map<string, number>();
   const states = new Map<string, VisualState>();

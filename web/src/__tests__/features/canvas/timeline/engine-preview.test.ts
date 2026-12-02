@@ -2756,33 +2756,30 @@ describe("TimelinePreviewEngine 失败分类（规则 3.6 / 5.10）", () => {
 });
 
 describe("TimelinePreviewEngine 视频轨可见性", () => {
-  it("隐藏视频轨不创建图片/视频槽且不绘制，显示后恢复", async () => {
-    let data = timelineWithClips(1);
+  it("隐藏视频轨不创建槽且不绘制，同一引擎重新显示后恢复", async () => {
+    const data = timelineWithClips(1);
     const track = data.tracks[0];
     if (track.kind !== "video") throw new Error("missing video track");
-    data = {
+    const hidden = {
       ...data,
       tracks: [{ ...track, hidden: true }, ...data.tracks.slice(1)],
     };
 
     const { canvas, drawImage } = makeCanvas();
-    const engine = new TimelinePreviewEngine(canvas, data);
+    const engine = new TimelinePreviewEngine(canvas, hidden);
     engine.seek(0);
     await flushAsync();
     expect(createdMedia).toHaveLength(0);
-    engine.dispose();
     expect(drawImage).not.toHaveBeenCalled();
 
-    createdMedia = [];
     const shown = {
       ...data,
       tracks: [{ ...track, hidden: false }, ...data.tracks.slice(1)],
     };
-    const shownEngine = new TimelinePreviewEngine(makeCanvas().canvas, shown);
-    shownEngine.seek(0);
+    engine.setData(shown, 0);
     await flushAsync();
     expect(createdMedia).toHaveLength(1);
-    shownEngine.dispose();
+    engine.dispose();
   });
 
   it("隐藏轨的有声视频仍创建媒体槽参与混音，但不参与视觉绘制", async () => {
@@ -2802,5 +2799,121 @@ describe("TimelinePreviewEngine 视频轨可见性", () => {
     expect(createdMedia[0].tagName).toBe("VIDEO");
     expect(drawImage).not.toHaveBeenCalled();
     engine.dispose();
+  });
+
+  it("隐藏视频轨上的图片不预取也不绘制，重新显示后恢复", async () => {
+    const fetchMock = vi.fn(async () => imageResponse(200));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async (_blob: Blob, options: ImageBitmapOptions) => ({
+        width: options.resizeWidth ?? 1,
+        height: options.resizeHeight ?? 1,
+        close: vi.fn(),
+      })),
+    );
+    try {
+      const visible = timelineWithImage();
+      const track = visible.tracks[0];
+      if (track.kind !== "video") throw new Error("missing video track");
+      const hidden = {
+        ...visible,
+        tracks: [{ ...track, hidden: true }, ...visible.tracks.slice(1)],
+      };
+      const { canvas, drawImage } = makeCanvas();
+      const engine = new TimelinePreviewEngine(canvas, hidden);
+      engine.seek(0);
+      await flushAsync();
+      await flushImageDecode();
+      flushAnimationFrame();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(drawImage).not.toHaveBeenCalled();
+
+      const shown = {
+        ...visible,
+        tracks: [{ ...track, hidden: false }, ...visible.tracks.slice(1)],
+      };
+      engine.setData(shown, 0);
+      await flushAsync();
+      await flushImageDecode();
+      flushAnimationFrame();
+      expect(fetchMock).toHaveBeenCalled();
+      expect(drawImage).toHaveBeenCalled();
+      engine.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("隐藏/重新显示覆盖图片轨时恢复原叠放层序", async () => {
+    const fetchMock = vi.fn(async () => imageResponse(200));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async (_blob: Blob, options: ImageBitmapOptions) => ({
+        width: options.resizeWidth ?? 1,
+        height: options.resizeHeight ?? 1,
+        close: vi.fn(),
+      })),
+    );
+    try {
+      const data = timelineWithVideoAndImageTracks();
+      const overlayIndex = data.tracks.findIndex(
+        (track) => track.kind === "video" && track.role === "overlay",
+      );
+      const overlay = data.tracks[overlayIndex];
+      if (!overlay || overlay.kind !== "video") throw new Error("missing overlay track");
+      const hidden = {
+        ...data,
+        tracks: data.tracks.map((track, index) =>
+          index === overlayIndex ? { ...overlay, hidden: true } : track),
+      };
+
+      const { canvas, drawImage } = makeCanvas();
+      const layerContexts: ReturnType<typeof fakeCanvasContext>[] = [];
+      const layerContextsByCanvas = new WeakMap<
+        HTMLCanvasElement,
+        ReturnType<typeof fakeCanvasContext>
+      >();
+      vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (
+        this: HTMLCanvasElement,
+      ) {
+        if (this === canvas) return canvas.getContext("2d") as CanvasRenderingContext2D;
+        let context = layerContextsByCanvas.get(this);
+        if (!context) {
+          context = fakeCanvasContext();
+          layerContextsByCanvas.set(this, context);
+          layerContexts.push(context);
+        }
+        return context as unknown as CanvasRenderingContext2D;
+      });
+
+      const imageFetchCount = () =>
+        (fetchMock.mock.calls as unknown as Array<[string, RequestInit?]>)
+          .filter(([, init]) => !init?.headers).length;
+
+      const engine = new TimelinePreviewEngine(canvas, hidden);
+      engine.seek(0);
+      await flushAsync();
+      const video = createdMedia.find((element) => element instanceof HTMLVideoElement);
+      if (!video) throw new Error("video slot missing");
+      completeSeek(video);
+      flushAnimationFrame();
+      expect(imageFetchCount()).toBe(0);
+      expect(layerContexts).toHaveLength(1);
+
+      drawImage.mockClear();
+      engine.setData({ ...data }, 0);
+      await flushAsync();
+      await flushImageDecode();
+      flushAnimationFrame();
+      expect(imageFetchCount()).toBeGreaterThan(0);
+      expect(layerContexts).toHaveLength(2);
+      expect(drawImage).toHaveBeenCalledTimes(2);
+      expect(layerContexts[1]?.drawImage).toHaveBeenCalled();
+      engine.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

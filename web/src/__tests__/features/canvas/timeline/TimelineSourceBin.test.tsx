@@ -14,9 +14,11 @@ import {
 } from "@/features/canvas/timeline/editor/TimelineSourceBin";
 import {
   createEmptyTimelineData,
+  TIMELINE_MAX_CLIPS,
   type TimelineNodeData,
 } from "@/features/canvas/timeline/model";
 import {
+  addClip,
   createTimelineSource,
   ensureTimelineSource,
   placeSourceClip,
@@ -276,6 +278,31 @@ describe("TimelineSourceBin 标签与筛选", () => {
     renderBin({ data });
     const upload = screen.getByRole("button", { name: "上传" });
     expect((upload as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("片段达到上限时禁用上传入口并在可访问名称中说明原因", () => {
+    const ensured = ensureTimelineSource(
+      createEmptyTimelineData(),
+      createTimelineSource(
+        keyOf(1),
+        { kind: "video", duration: 2, hasAudio: false, channels: 0 },
+        "素材",
+      ),
+    );
+    if (!ensured.ok) throw new Error("setup failed");
+    let data = ensured.data;
+    const trackId = data.tracks[0].id;
+    let afterClipId: string | undefined;
+    for (let index = 0; index < TIMELINE_MAX_CLIPS; index += 1) {
+      const added = addClip(data, ensured.sourceId, trackId, 0, afterClipId);
+      if (!added.ok) throw new Error("failed to fill clips");
+      data = added.data;
+      afterClipId = added.clipId;
+    }
+
+    renderBin({ data });
+    const upload = screen.getByRole("button", { name: "上传：片段数量已达上限（50）。" });
+    expect((upload as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("折叠再展开保留标签与筛选", () => {

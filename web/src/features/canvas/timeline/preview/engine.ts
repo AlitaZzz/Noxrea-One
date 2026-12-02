@@ -14,6 +14,8 @@
 
 import {
   clipContainsTime,
+  isAudibleVideoSource,
+  isTrackHidden,
   sourceMap,
   sourceTimeAt,
   TIMELINE_FPS,
@@ -266,11 +268,8 @@ export class TimelinePreviewEngine {
     this.layoutBySlotKey.clear();
     this.hiddenAudibleVideoTracks.clear();
     for (const trackLayout of this.layout.tracks) {
-      if (trackLayout.kind === "video" && trackLayout.track.hidden
-        && trackLayout.clips.some((clipLayout) =>
-          clipLayout.source.kind === "video"
-          && clipLayout.source.hasAudio
-          && clipLayout.source.channels > 0)) {
+      if (isTrackHidden(trackLayout.track)
+        && trackLayout.clips.some((clipLayout) => isAudibleVideoSource(clipLayout.source))) {
         this.hiddenAudibleVideoTracks.add(trackLayout.track.id);
       }
       for (const clipLayout of trackLayout.clips) {
@@ -286,7 +285,7 @@ export class TimelinePreviewEngine {
   private pruneLayerFrames(): void {
     const activeKeys = new Set<string>();
     for (const trackLayout of this.layout.tracks) {
-      if (trackLayout.kind !== "video" || trackLayout.track.hidden) continue;
+      if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
       for (const clipLayout of trackLayout.clips) {
         activeKeys.add(`${trackLayout.track.id}|${clipLayout.clip.id}|${clipLayout.source.id}`);
       }
@@ -312,7 +311,7 @@ export class TimelinePreviewEngine {
       { identity: string; distance: number; url: string | null; delivery: "signed" | "stream" | undefined }
     >();
     for (const trackLayout of this.layout.tracks) {
-      if (trackLayout.kind !== "video" || trackLayout.track.hidden) continue;
+      if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
       for (const layout of trackLayout.clips) {
         if (layout.source.kind !== "video") continue;
         const slot = this.slots.get(`${trackLayout.track.id}:${layout.clip.id}`);
@@ -838,7 +837,7 @@ export class TimelinePreviewEngine {
         const source = sources.get(clip.sourceId);
         if (!source) return false;
         if (source.kind === "audio") return true;
-        return source.kind === "video" && source.hasAudio && source.channels > 0;
+        return isAudibleVideoSource(source);
       }),
     );
   }
@@ -1087,24 +1086,18 @@ export class TimelinePreviewEngine {
       }
 
       const key = (layout: TimelineClipLayout) => `${trackLayout.track.id}:${layout.clip.id}`;
-      const hiddenTrack = trackLayout.kind === "video" && trackLayout.track.hidden;
+      const hiddenTrack = isTrackHidden(trackLayout.track);
       const audibleOnly = hiddenTrack && this.hiddenAudibleVideoTracks.has(trackLayout.track.id);
-      if (current && (!hiddenTrack || audibleOnly
-        && current.source.kind === "video"
-        && current.source.hasAudio
-        && current.source.channels > 0)) {
+      if (current && (!hiddenTrack || (audibleOnly && isAudibleVideoSource(current.source)))) {
         wanted.set(key(current), { layout: current, role: "current" });
       }
-      if (next && (!hiddenTrack || audibleOnly
-        && next.source.kind === "video"
-        && next.source.hasAudio
-        && next.source.channels > 0)) {
+      if (next && (!hiddenTrack || (audibleOnly && isAudibleVideoSource(next.source)))) {
         wanted.set(key(next), { layout: next, role: "next" });
       }
 
       // 图片缓存：当前与下一片段都保持在活动窗口内；隐藏视频轨不解码画面
       for (const layout of [current, next]) {
-        if (!layout || layout.source.kind !== "image") continue;
+        if (!layout || hiddenTrack || layout.source.kind !== "image") continue;
         const source = layout.source;
         const request = this.imageRequestOf(source);
         const key = timelineImageKey(source.src, request.width, request.height, request.thumbnail);
@@ -1528,7 +1521,7 @@ export class TimelinePreviewEngine {
     let hasVisibleFrame = false;
 
     for (const trackLayout of this.layout.tracks) {
-      if (trackLayout.kind !== "video" || trackLayout.track.hidden) continue;
+      if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
       const layout = trackLayout.clips.find(
         (candidate) => clipContainsTime(candidate, time),
       );
@@ -1636,7 +1629,7 @@ export class TimelinePreviewEngine {
 
     const targets: { layout: TimelineClipLayout; readiness: ReturnType<TimelinePreviewEngine["layerReadiness"]> }[] = [];
     for (const trackLayout of this.layout.tracks) {
-      if (trackLayout.kind !== "video" || trackLayout.track.hidden) continue;
+      if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
       const layout = trackLayout.clips.find(
         (candidate) => clipContainsTime(candidate, commit.time),
       );
@@ -1750,7 +1743,7 @@ export class TimelinePreviewEngine {
    */
   private visualFrameReady(time: number, requireTargetTime: boolean): boolean {
     for (const trackLayout of this.layout.tracks) {
-      if (trackLayout.kind !== "video" || trackLayout.track.hidden) continue;
+      if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
       const layout = trackLayout.clips.find(
         (candidate) => clipContainsTime(candidate, time),
       );
@@ -1817,7 +1810,7 @@ export class TimelinePreviewEngine {
   private scrubFrameReady(time: number): boolean {
     let hasReady = false;
     for (const trackLayout of this.layout.tracks) {
-      if (trackLayout.kind !== "video" || trackLayout.track.hidden) continue;
+      if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
       const layout = trackLayout.clips.find((candidate) =>
         clipContainsTime(candidate, time),
       );

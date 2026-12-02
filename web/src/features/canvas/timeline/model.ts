@@ -296,6 +296,16 @@ export function isVisualTrack(track: TimelineTrack): track is TimelineVideoTrack
   return track.kind === "video";
 }
 
+/** 视频轨是否隐藏；音频轨没有 hidden 字段，恒为可见 */
+export function isTrackHidden(track: TimelineTrack): boolean {
+  return track.kind === "video" && track.hidden;
+}
+
+/** 视频源是否携带可混音音轨；用于隐藏视频轨的「仅音频」槽判定 */
+export function isAudibleVideoSource(source: TimelineSource): source is TimelineVideoSource {
+  return source.kind === "video" && source.hasAudio && source.channels > 0;
+}
+
 /** 文档内全部片段数：「素材箱 50 条 / 片段 50 条」上限判定的唯一口径 */
 export function totalClipCount(data: TimelineNodeData): number {
   return data.tracks.reduce((total, track) => total + track.clips.length, 0);

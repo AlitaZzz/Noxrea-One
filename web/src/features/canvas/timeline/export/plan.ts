@@ -8,6 +8,8 @@
  */
 import {
   hasVisualClip,
+  isAudibleVideoSource,
+  isTrackHidden,
   parseTimelineData,
   TIMELINE_FPS,
   type TimelineClip,
@@ -121,11 +123,11 @@ export function buildTimelineExportPlan(
         layout: clipLayout,
       };
       if (trackLayout.kind === "video") {
-        if (!trackLayout.track.hidden) visualClips.push(entry);
+        if (!isTrackHidden(trackLayout.track)) visualClips.push(entry);
       } else {
         audioClips.push(entry);
       }
-      if (source.kind === "video" && source.hasAudio && source.channels > 0) {
+      if (isAudibleVideoSource(source)) {
         audioClips.push(entry);
       }
     }

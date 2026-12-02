@@ -47,6 +47,7 @@ import {
   clipDuration,
   clipDurationTicks,
   compositeDuration,
+  isTrackHidden,
   isVisualTrack,
   sourceMap,
   sourceUsableDuration,
@@ -3284,19 +3285,19 @@ export function TimelineTracks({
                     kind={track.kind}
                     selected={selected}
                     muted={track.muted}
-                    hidden={track.kind === "video" && track.hidden}
+                    hidden={isTrackHidden(track)}
                     muteLabel={t(
                       track.muted ? "timeline.tracks.unmuteTrack" : "timeline.tracks.muteTrack",
                       { name: trackLabel },
                     )}
                     visibilityLabel={track.kind !== "video" ? null : t(
-                      track.hidden ? "timeline.tracks.showTrack" : "timeline.tracks.hideTrack",
+                      isTrackHidden(track) ? "timeline.tracks.showTrack" : "timeline.tracks.hideTrack",
                       { name: trackLabel },
                     )}
                     tooltip={customName ? trackLabel : null}
                     onSelect={() => onSelectTrack(track.id)}
                     onToggleMute={() => onSetTrackMuted(track.id, !track.muted)}
-                    onToggleVisibility={() => onSetTrackHidden(track.id, !(track.kind === "video" && track.hidden))}
+                    onToggleVisibility={() => onSetTrackHidden(track.id, !isTrackHidden(track))}
                   />
                 );
               })}
@@ -3346,6 +3347,7 @@ export function TimelineTracks({
                           invalid={dragInvalid}
                           failed={false}
                           dragging={false}
+                          hidden={sourceTrack ? isTrackHidden(sourceTrack) : false}
                           floating
                           styleTransform={dragTranslate}
                           rowTop={targetTop}
@@ -3412,7 +3414,7 @@ export function TimelineTracks({
                         invalid={dragClipId === clip.id && dragInvalid}
                         failed={!!source && failedSourceIds.has(source.id)}
                         dragging={dragMoving}
-                        hidden={track.kind === "video" && track.hidden}
+                        hidden={isTrackHidden(track)}
                         displaced={!draggedClipKeys.has(clip.id) &&
                           (displacedClipIds.has(clip.id) || restoringClipIds.has(clip.id))}
                         previewing={!!trim}
