@@ -592,6 +592,9 @@ function restoreSnapshot(snapshot: HistorySnapshot): void {
       }
     }
     if (Object.keys(uiPatch).length > 0) useCanvasStore.setState(uiPatch);
+    // 历史快照恢复不属于时间线编辑器的合法写回；宿主仍打开时必须按未同步处理，
+    // 否则内部草稿与节点内容分叉后仍被当作「已同步」放行关闭或生成。
+    useCanvasStore.getState().setTimelineSyncState({ status: "unknown", nodeId: s.timelineNodeId });
     // 快照节点来自历史记录，引用天然是新的：这里只需清除选中态，
     // 不必再克隆整表（updateSelection 对未变化项原样返回）。
     // 写入必须无条件执行：快照恢复本身就要整表替换 store，与选区是否变化无关。

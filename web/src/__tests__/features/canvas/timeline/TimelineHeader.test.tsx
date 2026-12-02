@@ -15,7 +15,6 @@ afterEach(cleanup);
 function baseProps(overrides: Partial<TimelineHeaderProps> = {}): TimelineHeaderProps {
   return {
     title: "旅行剪辑",
-    onSave: vi.fn(),
     onClose: vi.fn(),
     exporting: false,
     exportProgress: 0,
@@ -86,5 +85,11 @@ describe("TimelineHeader 只读标题（规则 10.9 / 10.19）", () => {
     renderHeader(baseProps());
 
     expect(screen.queryByRole("button", { name: "画幅比例" })).toBeNull();
+  });
+
+  it("时间线内容自动写回，顶栏不再提供保存按钮", () => {
+    renderHeader(baseProps());
+
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
   });
 });

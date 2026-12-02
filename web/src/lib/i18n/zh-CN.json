@@ -1046,7 +1046,8 @@
       "task_already_finished": "任务已结束",
       "quota_exceeded": "存储空间已满，无法添加新内容",
       "submit_failed": "提交生成任务失败",
-      "no_task_id": "服务端未返回任务 ID"
+      "no_task_id": "服务端未返回任务 ID",
+      "timeline_not_synced": "生成已阻断：请先把当前时间线修改写回节点。"
     },
     "generation": {
       "timeout": "调用服务商超时，请稍后重试",
@@ -1159,19 +1160,19 @@
     },
     "editor": {
       "title": "时间线编辑器",
-      "description": "编辑时间线草稿、预览播放并导出 MP4。",
+      "dialogDescription": "时间线编辑工作区",
+      "description": "编辑时间线草稿、预览播放并导出 MP4。内容自动保存，撤销历史仅在当前会话；刷新后不能撤销此前操作。",
       "close": "关闭时间线编辑器",
       "untitled": "未命名时间线",
       "ratio": "画幅比例",
       "undo": "撤销",
       "redo": "重做",
-      "save": "保存",
       "export": "导出",
       "cancelExport": "取消导出",
-      "saveFailed": "时间线保存失败，请检查数据后重试。",
+      "autoSyncFailed": "时间线自动写回失败，请检查数据后重试；当前状态不能用于生成。",
       "nodeDeleted": "时间线节点已删除，编辑器即将关闭。",
       "discardTitle": "放弃修改？",
-      "discardContent": "放弃未保存的时间线修改？",
+      "discardContent": "放弃未写回的时间线修改？",
       "discardConfirm": "放弃修改",
       "keepEditing": "继续编辑",
       "removeSourceTitle": "移除素材？",
@@ -1342,6 +1343,7 @@
         "modA": "{{mod}}+A",
         "modZ": "{{mod}}+Z",
         "modShiftZ": "{{mod}}+Shift+Z",
+        "redo": "{{mod}}+Shift+Z / {{mod}}+Y",
         "modClick": "{{mod}} / Shift+点击"
       }
     }

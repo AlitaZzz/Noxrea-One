@@ -30,47 +30,81 @@ const HISTORY_THROTTLE = 300;
 let _lastHistoryTime = 0;
 
 /**
- * 同步批量守卫：批量内的压栈调用只让首次生效。
- * 用于同一原子操作内的多步写入（如删除选中=删节点+删边、粘贴=建节点+建边），
- * 保证一次 Ctrl+Z 精确回退整步。批量是同步语义（同一 JS 任务内 begin/end），
- * 异步间隙的独立操作不会被并吞。
+ * 历史批量守卫分为两个独立职责：
+ * - 同步批量：同一原子操作内多步写入（删节点+删边、建节点+建边）只压一次；
+ * - 会话合并：同一编辑器会话内跨多次用户操作的写回只压一次。
+ * 两者用不同状态记录，避免同步批量的深度影响会话合并，也避免会话合并吞掉无关历史。
  */
-let _historyBatchDepth = 0;
-let _historyBatchPushed = false;
+let _syncBatchDepth = 0;
+let _syncBatchPushed = false;
+const _sessionPushedScopes = new Set<string>();
+const _sessionScopes = new Set<string>();
 
-function beginHistoryBatch(): void {
-  if (_historyBatchDepth === 0) _historyBatchPushed = false;
-  _historyBatchDepth += 1;
-}
-
-function endHistoryBatch(): void {
-  _historyBatchDepth = Math.max(0, _historyBatchDepth - 1);
-}
+/** 时间线编辑器会话内所有合法写回共用此 scope，一次撤销回到打开前状态。 */
+export const TIMELINE_SYNC_HISTORY_SCOPE = "timeline-editor-sync";
 
 /**
  * 同步批量守卫入口：fn 内的压栈调用只让首次生效，整批一条撤销。
  * try/finally 保证 fn 抛错也配对退出，批量深度不会泄漏。
  */
 export function withHistoryBatch<T>(fn: () => T): T {
-  beginHistoryBatch();
+  if (_syncBatchDepth === 0) _syncBatchPushed = false;
+  _syncBatchDepth += 1;
   try {
     return fn();
   } finally {
-    endHistoryBatch();
+    _syncBatchDepth = Math.max(0, _syncBatchDepth - 1);
   }
 }
 
 /**
- * 压栈通道二分：
- * - forceHistory（离散操作：删除/粘贴/连线/改名等）绕过节流必定压栈；
- * - 其余走 300ms 节流（连续写入：打字、方向键微调）；
- * - 批量期间仅首次压栈生效（批量本身保证原子操作必有一条记录）。
+ * 会话级历史合并守卫：覆盖同一编辑器会话内跨多次用户操作的自动写回。
+ * 只有显式声明该 scope 的压栈才参与合并；其它写入保持独立历史路径。
+ * 会话所有者只用于配对释放，防止错误调用方关闭他人会话。
  */
-function maybePushHistory(options?: { skipHistory?: boolean; forceHistory?: boolean }) {
+export type HistorySessionOwner = symbol;
+
+let _sessionOwner: HistorySessionOwner | null = null;
+
+export function beginSessionHistoryBatch(scope: string): HistorySessionOwner {
+  const owner = Symbol("canvas-history-session-batch");
+  if (_sessionOwner === null) {
+    _sessionOwner = owner;
+    _sessionPushedScopes.delete(scope);
+    _sessionScopes.add(scope);
+  }
+  return owner;
+}
+
+export function endSessionHistoryBatch(owner: HistorySessionOwner, scope: string): void {
+  if (_sessionOwner !== owner) return;
+  _sessionOwner = null;
+  _sessionScopes.delete(scope);
+  _sessionPushedScopes.delete(scope);
+}
+
+/**
+ * 压栈通道二分：
+ * - skipHistory 直接返回；
+ * - 会话合并：显式 scope 命中活动会话时，每个 scope 只压一次；
+ * - 同步批量：原子操作内只压一次；
+ * - 其余按 forceHistory / 300ms 节流决定。
+ */
+function maybePushHistory(
+  options?: { skipHistory?: boolean; forceHistory?: boolean; historyScope?: string },
+) {
   if (options?.skipHistory) return;
-  if (_historyBatchDepth > 0) {
-    if (_historyBatchPushed) return;
-    _historyBatchPushed = true;
+  const scope = options?.historyScope;
+  if (scope !== undefined && _sessionScopes.has(scope)) {
+    if (_sessionPushedScopes.has(scope)) return;
+    _sessionPushedScopes.add(scope);
+    useHistoryStore.getState().push(takeCanvasSnapshot());
+    _lastHistoryTime = Date.now();
+    return;
+  }
+  if (_syncBatchDepth > 0) {
+    if (_syncBatchPushed) return;
+    _syncBatchPushed = true;
     useHistoryStore.getState().push(takeCanvasSnapshot());
     _lastHistoryTime = Date.now();
     return;
@@ -153,6 +187,8 @@ export function getLiveViewport(): ViewportState {
 export interface HistoryPushOptions {
   skipHistory?: boolean;
   forceHistory?: boolean;
+  /** 批量合并归属；只有同 scope 的首次压栈生效。 */
+  historyScope?: string;
 }
 
 export interface CanvasState {
@@ -236,6 +272,9 @@ export interface CanvasState {
   setPanoramaNodeId: (id: string | null) => void;
   // 时间线全屏编辑器宿主（与其余编辑态互斥；打开期间画布快捷键让权）
   timelineNodeId: string | null;
+  /** 时间线编辑器当前草稿是否已同步到节点；仅编辑器会话内有效。 */
+  timelineSyncState: { status: "unknown" | "synced" | "unsynced"; nodeId: string | null };
+  setTimelineSyncState: (state: CanvasState["timelineSyncState"]) => void;
   setTimelineNodeId: (id: string | null) => void;
 
   /** 关闭不属于 nodeId 的编辑态（nodeId 传 null 即全部关闭） */
@@ -406,6 +445,9 @@ function applyNodeUiState(key: NodeUiStateKey, id: string | null): Partial<Canva
   const patch: Partial<CanvasState> = {};
   for (const k of NODE_UI_STATE_KEYS) {
     (patch as Record<string, unknown>)[k] = k === key ? id : null;
+  }
+  if (key === "timelineNodeId") {
+    patch.timelineSyncState = { status: "unknown", nodeId: id };
   }
   return patch;
 }
@@ -580,6 +622,8 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
   panoramaNodeId: null,
   setPanoramaNodeId: (id) => set(() => applyNodeUiState("panoramaNodeId", id)),
   timelineNodeId: null,
+  timelineSyncState: { status: "unknown", nodeId: null },
+  setTimelineSyncState: (state) => set({ timelineSyncState: state }),
   setTimelineNodeId: (id) => set(() => applyNodeUiState("timelineNodeId", id)),
 
   closeForeignNodeEditors: (nodeId) => {

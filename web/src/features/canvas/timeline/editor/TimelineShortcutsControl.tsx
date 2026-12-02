@@ -43,7 +43,7 @@ export function TimelineShortcutsControl() {
         { description: t("timeline.shortcuts.desc.cutRight"), key: t("timeline.shortcuts.key.w") },
         { description: t("timeline.shortcuts.desc.delete"), key: t("timeline.shortcuts.key.delete") },
         { description: t("timeline.shortcuts.desc.undo"), key: t("timeline.shortcuts.key.modZ", { mod: MOD_KEY }) },
-        { description: t("timeline.shortcuts.desc.redo"), key: t("timeline.shortcuts.key.modShiftZ", { mod: MOD_KEY }) },
+        { description: t("timeline.shortcuts.desc.redo"), key: t("timeline.shortcuts.key.redo", { mod: MOD_KEY }) },
       ],
     },
     {
@@ -84,6 +84,7 @@ export function TimelineShortcutsControl() {
       <PopoverContent align="end" side="bottom" className="w-80">
         <div className="flex flex-col gap-3">
           <span className="text-sm font-medium">{t("timeline.shortcuts.title")}</span>
+          <p className="text-xs text-muted-foreground">{t("timeline.editor.description")}</p>
           {groups.map((group) => (
             <section key={group.title} className="space-y-1">
               <p className="text-xs font-medium text-foreground">{group.title}</p>

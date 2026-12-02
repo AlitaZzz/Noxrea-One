@@ -1046,7 +1046,8 @@
       "task_already_finished": "Task already finished",
       "quota_exceeded": "Storage quota is full. New content cannot be added",
       "submit_failed": "Failed to submit the generation task",
-      "no_task_id": "The server did not return a task ID"
+      "no_task_id": "The server did not return a task ID",
+      "timeline_not_synced": "Generate blocked: sync the current timeline changes to the node first."
     },
     "generation": {
       "timeout": "The provider request timed out, please try again later",
@@ -1159,19 +1160,19 @@
     },
     "editor": {
       "title": "Timeline editor",
-      "description": "Edit the timeline draft, preview playback, and export an MP4.",
+      "dialogDescription": "Timeline editing workspace",
+      "description": "Edit the timeline draft, preview playback, and export an MP4. Content is saved automatically; undo history exists only in this session and cannot undo actions after a refresh.",
       "close": "Close timeline editor",
       "untitled": "Untitled timeline",
       "ratio": "Aspect ratio",
       "undo": "Undo",
       "redo": "Redo",
-      "save": "Save",
       "export": "Export",
       "cancelExport": "Cancel export",
-      "saveFailed": "The timeline could not be saved. Check the data and try again.",
+      "autoSyncFailed": "The timeline could not be synced automatically. Check the data and try again. The current state is unsafe to generate from.",
       "nodeDeleted": "The timeline node was deleted; the editor is closing.",
       "discardTitle": "Discard changes?",
-      "discardContent": "Discard unsaved timeline changes?",
+      "discardContent": "Discard timeline changes that have not been synced?",
       "discardConfirm": "Discard",
       "keepEditing": "Keep editing",
       "removeSourceTitle": "Remove source?",
@@ -1342,6 +1343,7 @@
         "modA": "{{mod}}+A",
         "modZ": "{{mod}}+Z",
         "modShiftZ": "{{mod}}+Shift+Z",
+        "redo": "{{mod}}+Shift+Z / {{mod}}+Y",
         "modClick": "{{mod}} / Shift+Click"
       }
     }

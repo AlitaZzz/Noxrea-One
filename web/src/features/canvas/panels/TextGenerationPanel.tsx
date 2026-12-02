@@ -90,7 +90,8 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
   // ── 生成提交：ownership fencing 收口在 useGenerationSubmit（GEN-01）──
   // owner = 画布项目 + 目标节点 + 提交世代；owner 失效（取消 / 新一轮 / 卸载 /
   // 切项目 / 节点已删）时迟到的 taskId 会被静默取消，绝不写绑定
-  const { beginRun, isCurrent, invalidate, submitWithOwner } = useGenerationSubmit();
+  const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked } =
+    useGenerationSubmit({ requiresTimelineSync: true });
   const { submitting, setSubmitting, isRefDragging, setIsRefDragging, menuOpen, setMenuOpen } =
     useGenerationPanelState(nodeId, active, invalidate);
 
@@ -250,6 +251,10 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
       });
 
       if (!isCurrent(runId)) return;
+      if (outcome.status === "blocked") {
+        reportBlocked(outcome.reason, nodeId);
+        return;
+      }
       if (outcome.status === "failed") {
         notification.error({
           title: t("generation.failed"),
@@ -340,7 +345,8 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
           <div className="flex-1" />
           <IconActionButton
             cancel={isGenerating || submitting}
-            disabled={!isGenerating && !submitting && ((!prompt.trim() && upstreamTexts.length === 0) || !modelKey)}
+            disabled={!isGenerating && !submitting && (Boolean(timelineBlocked) || (!prompt.trim() && upstreamTexts.length === 0) || !modelKey)}
+            title={timelineBlocked ?? undefined}
             onClick={isGenerating || submitting ? handleCancel : handleGenerate}
           />
         </div>

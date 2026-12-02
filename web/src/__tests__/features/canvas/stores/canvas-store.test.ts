@@ -20,7 +20,16 @@ import type { Edge } from "@xyflow/react";
 import { beforeEach,describe, expect, it, vi } from "vitest";
 
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
-import { isNodeInUiState, NODE_UI_STATE_KEYS, takeCanvasSnapshot, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
+import {
+  beginSessionHistoryBatch,
+  endSessionHistoryBatch,
+  isNodeInUiState,
+  NODE_UI_STATE_KEYS,
+  takeCanvasSnapshot,
+  TIMELINE_SYNC_HISTORY_SCOPE,
+  useCanvasStore,
+  withHistoryBatch,
+} from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { AnyNode, ImageNodeData } from "@/features/canvas/types";
 import type { HistorySnapshot } from "@/features/canvas/types";
@@ -828,6 +837,67 @@ describe("压栈通道二分与批量守卫（Spec: canvas-undo-redo-integrity�
       useCanvasStore.getState().updateNodeData("a", { label: "b" }, undefined, { skipHistory: true });
     });
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
+  });
+
+  it("会话级批量守卫：跨多次写入只产生一条历史，释放后恢复独立压栈", () => {
+    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    const owner = beginSessionHistoryBatch("session-a");
+    useCanvasStore.getState().updateNodeData("a", { label: "first" }, undefined, {
+      forceHistory: true,
+      historyScope: "session-a",
+    });
+    useCanvasStore.getState().updateNodeData("a", { label: "second" }, undefined, {
+      forceHistory: true,
+      historyScope: "session-a",
+    });
+    expect(useHistoryStore.getState().undoStack.length).toBe(1);
+    endSessionHistoryBatch(owner, "session-a");
+    useCanvasStore.getState().updateNodeData("a", { label: "third" }, undefined, { forceHistory: true });
+    expect(useHistoryStore.getState().undoStack.length).toBe(2);
+  });
+
+  it("会话级时间线批量只合并同 scope，不吞掉导出节点等无关历史", () => {
+    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    const owner = beginSessionHistoryBatch(TIMELINE_SYNC_HISTORY_SCOPE);
+    useCanvasStore.getState().addNodes([node("output")], { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "timeline" }, undefined, {
+      forceHistory: true,
+      historyScope: TIMELINE_SYNC_HISTORY_SCOPE,
+    });
+    useCanvasStore.getState().updateNodeData("a", { label: "timeline-2" }, undefined, {
+      forceHistory: true,
+      historyScope: TIMELINE_SYNC_HISTORY_SCOPE,
+    });
+    expect(useHistoryStore.getState().undoStack.length).toBe(2);
+    endSessionHistoryBatch(owner, TIMELINE_SYNC_HISTORY_SCOPE);
+  });
+
+  it("重复释放会话批量不会泄漏深度", () => {
+    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    const owner = beginSessionHistoryBatch("session-b");
+    endSessionHistoryBatch(owner, "session-b");
+    endSessionHistoryBatch(owner, "session-b");
+    useCanvasStore.getState().updateNodeData("a", { label: "first" }, undefined, { forceHistory: true });
+    expect(useHistoryStore.getState().undoStack.length).toBe(1);
+  });
+
+  it("错误 owner 释放不应误关真实会话批量", () => {
+    const owner = beginSessionHistoryBatch("session-c");
+    endSessionHistoryBatch(Symbol("wrong-owner"), "session-c");
+    useCanvasStore.getState().addNodes([node("a")], { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "x" }, undefined, {
+      forceHistory: true,
+      historyScope: "session-c",
+    });
+    useCanvasStore.getState().updateNodeData("a", { label: "y" }, undefined, {
+      forceHistory: true,
+      historyScope: "session-c",
+    });
+    // 会话批量写回必须吃到「打开编辑器前」的快照，而不是无关写入之后的快照。
+    const sessionSnapshot = useHistoryStore.getState().undoStack[1];
+    expect(sessionSnapshot?.nodes.find((item) => item.id === "a")?.data).toEqual({ label: "a" });
+    expect(useHistoryStore.getState().undoStack.length).toBe(2);
+    endSessionHistoryBatch(owner, "session-c");
   });
 
   it("批量 fn 抛错也配对退出：深度不泄漏，后续压栈不受批量影响", () => {

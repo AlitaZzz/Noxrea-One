@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TIMELINE_HISTORY_LIMIT, useTimelineDraft } from "@/features/canvas/timeline/draft";
 import {
@@ -16,7 +16,6 @@ import {
 import {
   moveClipToIndex,
   moveClipToTrack,
-  setClipMuted,
   type TimelineEditResult,
 } from "@/features/canvas/timeline/operations";
 
@@ -120,7 +119,6 @@ describe("useTimelineDraft", () => {
     expect(visualClipIds(result.current.data)).toEqual(["c1", "c2"]);
     expect(visualClipStarts(result.current.data)).toEqual([0, 2]);
     expect(audioClipStarts(result.current.data)).toEqual([4]);
-    expect(result.current.dirty).toBe(false);
   });
 
   it("commit 生成新引用并保留上一版本快照，不原地修改", () => {
@@ -136,7 +134,6 @@ describe("useTimelineDraft", () => {
     expect(result.current.data.tracks[0]).not.toBe(before.tracks[0]);
     expect(result.current.data.tracks[1]).toBe(before.tracks[1]);
     expect(nodeData).toEqual(snapshot);
-    expect(result.current.dirty).toBe(true);
   });
 
   it("可视换位作为一步历史：撤销一次恢复原顺序，音频 start 不变", () => {
@@ -156,13 +153,11 @@ describe("useTimelineDraft", () => {
     expect(visualClipIds(result.current.data)).toEqual(["c2", "c1"]);
     expect(audioClipStarts(result.current.data)).toEqual([4]);
     expect(result.current.canUndo).toBe(true);
-    expect(result.current.dirty).toBe(true);
 
     act(() => result.current.undo());
     expect(result.current.data).toBe(before);
     expect(visualClipIds(result.current.data)).toEqual(["c1", "c2"]);
     expect(result.current.canUndo).toBe(false);
-    expect(result.current.dirty).toBe(false);
   });
 
   it("撤销/重做恢复历史快照引用，timelineDataEquals 判定稳定", () => {
@@ -176,13 +171,11 @@ describe("useTimelineDraft", () => {
     act(() => result.current.undo());
     expect(result.current.data).toBe(before);
     expect(timelineDataEquals(result.current.data, initial)).toBe(true);
-    expect(result.current.dirty).toBe(false);
     expect(result.current.canRedo).toBe(true);
 
     act(() => result.current.redo());
     expect(result.current.data).toBe(after);
     expect(timelineDataEquals(result.current.data, after)).toBe(true);
-    expect(result.current.dirty).toBe(true);
   });
 
   it("无变化的 commit 不产生历史", () => {
@@ -192,7 +185,6 @@ describe("useTimelineDraft", () => {
     act(() => result.current.commit((current) => structuredClone(current)));
     expect(result.current.data).toBe(before);
     expect(result.current.canUndo).toBe(false);
-    expect(result.current.dirty).toBe(false);
   });
 
   it("同一 tick 内连续 commitWithResult：后一次读取前一次的提交结果并各自进入历史", () => {
@@ -235,7 +227,6 @@ describe("useTimelineDraft", () => {
     expect(outcome).toBe("rejected");
     expect(result.current.data).toBe(before);
     expect(result.current.canUndo).toBe(false);
-    expect(result.current.dirty).toBe(false);
   });
 
   it("publish 提交同步内容相等的预览引用且不增加历史", () => {
@@ -261,58 +252,36 @@ describe("useTimelineDraft", () => {
     expect(result.current.canUndo).toBe(false);
   });
 
-  it("getSnapshot 同步反映已发布但尚未渲染的提交与脏状态", () => {
+  it("getSnapshot 同步反映已发布但尚未渲染的提交", () => {
     const { result } = renderHook(() => useTimelineDraft(makeTimeline("初始")));
     const rendered = result.current;
 
     act(() => {
       rendered.commit((current) => rename(current, "A"));
-      // 渲染值仍是上一次投影；同步快照必须已是提交后的草稿
       expect(rendered.data.label).toBe("初始");
       expect(rendered.getData().label).toBe("A");
       expect(rendered.getSnapshot().data).toBe(rendered.getData());
-      expect(rendered.getSnapshot().dirty).toBe(true);
-
-      rendered.markSaved();
-      expect(rendered.getSnapshot().data.label).toBe("A");
-      expect(rendered.getSnapshot().dirty).toBe(false);
+      expect(rendered.getSnapshot().canUndo).toBe(true);
     });
-
-    expect(result.current.data.label).toBe("A");
-    expect(result.current.dirty).toBe(false);
   });
 
-  it("静音再取消回到初始业务状态：muted:false 与缺省等价，不产生脏状态", () => {
-    const initial = makeTimeline("初始");
-    const trackId = initial.tracks[0].id;
-    const { result } = renderHook(() => useTimelineDraft(initial));
-    const setMuted = (current: TimelineNodeData, muted: boolean): TimelineNodeData => {
-      const next = setClipMuted(current, trackId, "c1", muted);
-      if (!next.ok) throw new Error(`setClipMuted failed: ${next.reason}`);
-      return next.data;
-    };
+  it("自动写回只在合法提交与撤销/重做后触发", () => {
+    const { result } = renderHook(() => useTimelineDraft(makeTimeline("自动写回")));
+    const autoCommit = vi.fn();
+    act(() => result.current.setAutoCommit(autoCommit));
 
-    act(() => result.current.commit((current) => setMuted(current, true)));
-    expect(result.current.dirty).toBe(true);
+    act(() => result.current.commit((current) => rename(current, "A")));
+    expect(autoCommit).toHaveBeenCalledTimes(1);
+    expect(autoCommit.mock.calls[0][0]).toBe(result.current.data);
 
-    // 取消静音写入 muted:false：与基线的缺省表示同一业务状态，不能继续判脏
-    act(() => result.current.commit((current) => setMuted(current, false)));
-    expect(result.current.dirty).toBe(false);
-  });
+    act(() => result.current.undo());
+    expect(autoCommit).toHaveBeenCalledTimes(2);
+    act(() => result.current.redo());
+    expect(autoCommit).toHaveBeenCalledTimes(3);
 
-  it("markSaved 前移脏基线并清空本地历史，不改当前草稿", () => {
-    const { result } = renderHook(() => useTimelineDraft(makeTimeline("初始")));
-    act(() => result.current.commit(swapVisualClips));
-    const before = result.current.data;
-    act(() => result.current.markSaved());
-    expect(result.current.data).toBe(before);
-    expect(visualClipIds(result.current.data)).toEqual(["c2", "c1"]);
-    expect(result.current.dirty).toBe(false);
-    expect(result.current.canUndo).toBe(false);
-    expect(result.current.canRedo).toBe(false);
+    act(() => result.current.setAutoCommit(null));
     act(() => result.current.commit((current) => rename(current, "B")));
-    expect(result.current.dirty).toBe(true);
-    expect(result.current.canUndo).toBe(true);
+    expect(autoCommit).toHaveBeenCalledTimes(3);
   });
 
   it("本地历史最多保留 50 步", () => {
@@ -362,7 +331,6 @@ describe("跨轨移动的一步历史（10.24.4）", () => {
     });
     expect(outcome).toMatchObject({ ok: true });
     expect(visualClipIds(result.current.data)).toEqual(["c2", "c1"]);
-    expect(result.current.dirty).toBe(true);
     expect(result.current.canUndo).toBe(true);
 
     act(() => result.current.undo());
@@ -394,6 +362,5 @@ describe("跨轨移动的一步历史（10.24.4）", () => {
     expect(outcome).toMatchObject({ ok: false, reason: "invalid-time" });
     expect(result.current.data).toBe(before);
     expect(result.current.canUndo).toBe(false);
-    expect(result.current.dirty).toBe(false);
   });
 });

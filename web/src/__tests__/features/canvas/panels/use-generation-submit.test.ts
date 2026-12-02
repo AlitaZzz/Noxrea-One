@@ -33,6 +33,12 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
   },
 }));
 
+vi.mock("@/components/ui/use-app-feedback", () => ({
+  useAppFeedback: () => ({
+    notification: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warning: vi.fn() },
+  }),
+}));
+
 import {
   clearPreGenSnapshots,
   discardPreGenSnapshot,
@@ -95,6 +101,65 @@ function beginSubmit(
   });
   return promise;
 }
+
+describe("时间线同步护栏", () => {
+  it("当前时间线未同步时阻断提交，不发送请求、不写绑定", async () => {
+    const { result } = renderHook(() => useGenerationSubmit({ requiresTimelineSync: true }));
+    act(() => {
+      useCanvasStore.getState().setTimelineSyncState({ status: "unsynced", nodeId: "n1" });
+    });
+
+    let outcome: GenerationSubmitOutcome | undefined;
+    await act(async () => {
+      const runId = result.current.beginRun();
+      outcome = await result.current.submitWithOwner({ runId, nodeId: "n1", request: () => mocks.submitGenerationTask() });
+    });
+
+    expect(outcome?.status).toBe("blocked");
+    expect(mocks.submitGenerationTask).not.toHaveBeenCalled();
+    expect(bindingOf("n1")).toBeUndefined();
+    expect(useHistoryStore.getState().undoStack.length).toBe(0);
+    act(() => {
+      useCanvasStore.getState().setTimelineSyncState({ status: "unknown", nodeId: null });
+    });
+  });
+
+  it("没有打开的时间线时不影响普通生成", async () => {
+    mocks.submitGenerationTask.mockResolvedValue(okResponse("task-plain"));
+    const { result } = renderHook(() => useGenerationSubmit({ requiresTimelineSync: true }));
+    act(() => {
+      useCanvasStore.getState().setTimelineSyncState({ status: "unknown", nodeId: null });
+    });
+
+    let outcome: GenerationSubmitOutcome | undefined;
+    await act(async () => {
+      const runId = result.current.beginRun();
+      outcome = await result.current.submitWithOwner({ runId, nodeId: "n1", request: () => mocks.submitGenerationTask() });
+    });
+
+    expect(outcome).toEqual({ status: "submitted" });
+  });
+
+  it("未声明依赖时间线的生成不受未同步状态阻断", async () => {
+    mocks.submitGenerationTask.mockResolvedValue(okResponse("task-independent"));
+    const { result } = renderHook(() => useGenerationSubmit());
+    act(() => {
+      useCanvasStore.getState().setTimelineSyncState({ status: "unsynced", nodeId: "n1" });
+    });
+
+    let outcome: GenerationSubmitOutcome | undefined;
+    await act(async () => {
+      const runId = result.current.beginRun();
+      outcome = await result.current.submitWithOwner({ runId, nodeId: "n1", request: () => mocks.submitGenerationTask() });
+    });
+
+    expect(outcome).toEqual({ status: "submitted" });
+    expect(result.current.timelineBlocked).toBeNull();
+    act(() => {
+      useCanvasStore.getState().setTimelineSyncState({ status: "unknown", nodeId: null });
+    });
+  });
+});
 
 describe("useGenerationSubmit owner 终验通过", () => {
   it("owner 全部有效：绑定写入、预生成快照压栈、等待落盘、不取消", async () => {

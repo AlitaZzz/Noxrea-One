@@ -1,9 +1,9 @@
 /**
- * 时间线编辑器顶栏：返回/关闭、只读标题、保存与导出。
+ * 时间线编辑器顶栏：返回/关闭、只读标题与导出。
  *
  * 撤销/重做与片段命令位于时间线工具栏（规则 10.8.3）；标题在编辑器内只读，
  * 重命名入口为节点卡片标题（规则 10.9.1）；画幅预设位于传输条右格（10.17.1）。
- * 导出期间顶栏锁定保存/关闭，只保留取消导出（规则 6.11）。
+ * 导出期间顶栏锁定关闭，只保留取消导出（规则 6.11）。
  */
 "use client";
 
@@ -20,7 +20,6 @@ import { TimelineShortcutsControl } from "./TimelineShortcutsControl";
 
 export interface TimelineHeaderProps {
   title: string;
-  onSave: () => void;
   onClose: () => void;
   exporting: boolean;
   exportProgress: number;
@@ -84,9 +83,6 @@ export function TimelineHeader(props: TimelineHeaderProps) {
               resolutions={props.exportResolutions}
               onExport={props.onExport}
             />
-            <Button type="button" size="sm" onClick={props.onSave}>
-              {t("timeline.editor.save")}
-            </Button>
           </>
         )}
       </div>

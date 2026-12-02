@@ -121,6 +121,9 @@ export function resolveTimelineShortcut(
   if (commandModifier && event.altKey !== true && key === "z") {
     return event.shiftKey === true ? "redo" : "undo";
   }
+  if (commandModifier && event.altKey !== true && event.shiftKey !== true && key === "y") {
+    return "redo";
+  }
   if (commandModifier && event.altKey !== true && event.shiftKey !== true && key === "a") {
     return isTextSelectionTarget(event.target) ? null : "select-all";
   }

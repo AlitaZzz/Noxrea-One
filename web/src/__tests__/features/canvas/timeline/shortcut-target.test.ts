@@ -129,6 +129,8 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: "z", ctrlKey: true, target: button }))).toBe("undo");
     expect(resolveTimelineShortcut(key({ key: "z", metaKey: true, target: button }))).toBe("undo");
     expect(resolveTimelineShortcut(key({ key: "z", ctrlKey: true, shiftKey: true, target: button }))).toBe("redo");
+    expect(resolveTimelineShortcut(key({ key: "y", ctrlKey: true, target: button }))).toBe("redo");
+    expect(resolveTimelineShortcut(key({ key: "Y", metaKey: true, target: button }))).toBe("redo");
   });
 
   it("已处理的事件（defaultPrevented）不重复处理，包括撤销", () => {
@@ -171,6 +173,7 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: "Delete", ctrlKey: true }))).toBeNull();
     expect(resolveTimelineShortcut(key({ key: " ", altKey: true }))).toBeNull();
     expect(resolveTimelineShortcut(key({ key: "z", ctrlKey: true, altKey: true }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "y", ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
   it("交互目标内只放行撤销/重做，其余快捷键跳过", () => {

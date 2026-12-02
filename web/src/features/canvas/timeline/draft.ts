@@ -2,8 +2,9 @@
  * 时间线编辑器草稿与本地历史。
  *
  * 草稿只存在于编辑器内：每次提交生成新的 sources/tracks/clips 引用，
- * 不修改节点 data、历史快照或上一次草稿。拖动中的连续位置不进入历史，
- * 由调用方在指针提交时调用一次 `commit`。
+ * 不修改节点 data 或上一次草稿。拖动中的连续位置不进入历史，
+ * 由调用方在指针提交时调用一次 `commit`。合法提交和内部撤销/重做会
+ * 同步通知宿主写回节点；写回状态由宿主维护，草稿不参与保存判定。
  */
 "use client";
 
@@ -28,15 +29,17 @@ export interface TimelineDraftSnapshot {
   data: TimelineNodeData;
   canUndo: boolean;
   canRedo: boolean;
-  dirty: boolean;
 }
 
 export interface TimelineDraftController {
+  /**
+   * 注册同步写回回调。调用后，每次合法提交或内部撤销/重做都会通知宿主；
+   * 传 null 可撤销注册。草稿控制器不持有画布 store、节点 id 或校验逻辑。
+   */
+  setAutoCommit: (handler: ((data: TimelineNodeData) => void) | null) => void;
   data: TimelineNodeData;
   canUndo: boolean;
   canRedo: boolean;
-  /** 与最近一次写回/打开时快照不同；撤销回初始状态视为未修改 */
-  dirty: boolean;
   /** 离散编辑：将当前草稿压入撤销栈并应用 updater（updater 必须纯函数且返回新引用） */
   commit: (updater: (current: TimelineNodeData) => TimelineNodeData) => void;
   /**
@@ -53,8 +56,8 @@ export interface TimelineDraftController {
     publish?: boolean,
   ) => T;
   /**
-   * 读取同步快照（ref 权威）：保存/导出/关闭等事件期决策必须使用它，
-   * 不能依赖渲染时的 `data`/`dirty`，否则会漏掉已发布但尚未渲染的提交。
+   * 读取同步快照（ref 权威）：导出/关闭等事件期决策必须使用它，
+   * 不能依赖渲染时的 `data`，否则会漏掉已发布但尚未渲染的提交。
    */
   getSnapshot: () => TimelineDraftSnapshot;
   /**
@@ -64,19 +67,12 @@ export interface TimelineDraftController {
   getData: () => TimelineNodeData;
   undo: () => void;
   redo: () => void;
-  /**
-   * 记录「草稿已写回节点」：重置脏判定基线并清空本地历史（规则 7.2/7.3）。
-   * 导出前置的提交草稿与保存共用这一语义，但保存后编辑器随即关闭。
-   */
-  markSaved: () => void;
 }
 
 interface DraftState {
   present: TimelineNodeData;
   past: TimelineNodeData[];
   future: TimelineNodeData[];
-  /** 脏判定基线：打开时的快照，保存/导出提交后前移到当前草稿 */
-  baseline: TimelineNodeData;
 }
 
 function pushBounded(stack: TimelineNodeData[], value: TimelineNodeData): TimelineNodeData[] {
@@ -90,22 +86,25 @@ function pushBounded(stack: TimelineNodeData[], value: TimelineNodeData): Timeli
  * （宿主校验负责关闭/丢弃，见规则 7.7）。
  */
 export function useTimelineDraft(initial: TimelineNodeData): TimelineDraftController {
-  const [state, setState] = useState<DraftState>(() => {
-    const snapshot = cloneTimelineData(initial);
-    return {
-      present: cloneTimelineData(initial),
-      past: [],
-      future: [],
-      baseline: snapshot,
-    };
-  });
+  const [state, setState] = useState<DraftState>(() => ({
+    present: cloneTimelineData(initial),
+    past: [],
+    future: [],
+  }));
   // 提交以 ref 为权威：setState 要等到渲染才可见，同一 tick 内的第二次提交
   // （如两个异步放置同时完成）必须在前一次结果上继续，而不是覆盖它。
   const stateRef = useRef(state);
+  const autoCommitRef = useRef<((data: TimelineNodeData) => void) | null>(null);
 
-  const publishState = useCallback((next: DraftState) => {
+  // 自动写回只在合法提交和撤销/重做成功后触发；草稿历史本身不受写回状态影响。
+  const publishState = useCallback((next: DraftState, autoCommit = false) => {
     stateRef.current = next;
     setState(next);
+    if (autoCommit) autoCommitRef.current?.(next.present);
+  }, []);
+
+  const setAutoCommit = useCallback((handler: ((data: TimelineNodeData) => void) | null) => {
+    autoCommitRef.current = handler;
   }, []);
 
   const commitWithResult = useCallback(<T,>(
@@ -115,12 +114,12 @@ export function useTimelineDraft(initial: TimelineNodeData): TimelineDraftContro
     const current = stateRef.current;
     const { data, result } = updater(current.present);
     if (!timelineDataEquals(data, current.present)) {
-      publishState({
+      const next: DraftState = {
         present: data,
         past: pushBounded(current.past, current.present),
         future: [],
-        baseline: current.baseline,
-      });
+      };
+      publishState(next, true);
     } else if (shouldPublish) {
       // 内容相等但需要同步引用：不产生历史步骤，只把权威 ref 指向预览文档。
       publishState({ ...current, present: data });
@@ -138,7 +137,6 @@ export function useTimelineDraft(initial: TimelineNodeData): TimelineDraftContro
       data: current.present,
       canUndo: current.past.length > 0,
       canRedo: current.future.length > 0,
-      dirty: !timelineDataEquals(current.present, current.baseline),
     };
   }, []);
 
@@ -148,34 +146,24 @@ export function useTimelineDraft(initial: TimelineNodeData): TimelineDraftContro
     const current = stateRef.current;
     if (current.past.length === 0) return;
     const previous = current.past[current.past.length - 1];
-    publishState({
+    const next: DraftState = {
       present: previous,
       past: current.past.slice(0, -1),
       future: pushBounded(current.future, current.present),
-      baseline: current.baseline,
-    });
+    };
+    publishState(next, true);
   }, [publishState]);
 
   const redo = useCallback(() => {
     const current = stateRef.current;
     if (current.future.length === 0) return;
-    const next = current.future[current.future.length - 1];
-    publishState({
-      present: next,
+    const nextData = current.future[current.future.length - 1];
+    const next: DraftState = {
+      present: nextData,
       past: pushBounded(current.past, current.present),
       future: current.future.slice(0, -1),
-      baseline: current.baseline,
-    });
-  }, [publishState]);
-
-  const markSaved = useCallback(() => {
-    const current = stateRef.current;
-    publishState({
-      present: current.present,
-      past: [],
-      future: [],
-      baseline: cloneTimelineData(current.present),
-    });
+    };
+    publishState(next, true);
   }, [publishState]);
 
   return useMemo(
@@ -183,15 +171,14 @@ export function useTimelineDraft(initial: TimelineNodeData): TimelineDraftContro
       data: state.present,
       canUndo: state.past.length > 0,
       canRedo: state.future.length > 0,
-      dirty: !timelineDataEquals(state.present, state.baseline),
+      setAutoCommit,
       commit,
       commitWithResult,
       getSnapshot,
       getData,
       undo,
       redo,
-      markSaved,
     }),
-    [state, commit, commitWithResult, getSnapshot, getData, undo, redo, markSaved],
+    [state, commit, commitWithResult, getSnapshot, getData, undo, redo, setAutoCommit],
   );
 }

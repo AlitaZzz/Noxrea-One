@@ -3,9 +3,9 @@
  * 保存/放弃关闭与客户端导出。
  *
  * 口径见 `specs/canvas-timeline-node.md` 规则 1.5–1.9、4–7：
- * - 编辑器只改草稿；保存/导出前置提交才写回节点（单次 `withHistoryBatch`）；
+ * - 编辑器只改草稿；合法提交与内部撤销/重做立即写回节点，会话内写回共用一条画布历史；
  * - 播放头位置通过 rAF 直接写 DOM，不逐帧写 React 状态或画布 store；
- * - 未保存草稿接入 SaveManager 的 transient 谓词，关闭前二次确认；
+ * - 未同步草稿接入 SaveManager 的 transient 谓词，关闭前二次确认；
  * - 导出先提交草稿、暂停并释放预览，再调用独立的导出渲染管线。
  */
 "use client";
@@ -32,7 +32,12 @@ import { pauseAllAudioNodes } from "@/features/canvas/shared/audio-playback-regi
 import { selectOnlyNode } from "@/features/canvas/shared/canvas-edit-actions";
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { pauseAllVideos } from "@/features/canvas/shared/video-playback-registry";
-import { useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
+import {
+  beginSessionHistoryBatch,
+  endSessionHistoryBatch,
+  TIMELINE_SYNC_HISTORY_SCOPE,
+  useCanvasStore,
+} from "@/features/canvas/stores/canvas-store";
 import { useTimelineDraft } from "@/features/canvas/timeline/draft";
 import {
   clearCommitPreviewError,
@@ -62,6 +67,7 @@ import {
   TIMELINE_MAX_CLIPS,
   TIMELINE_MAX_SOURCES,
   type TimelineClipRef,
+  timelineDataEquals,
   type TimelineNodeData,
   timelineTicks,
   totalClipCount,
@@ -223,6 +229,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const exportAbortRef = useRef<AbortController | null>(null);
   const pendingLocateRef = useRef<string | null>(null);
   const hostInvalidRef = useRef(false);
+  const lastSyncedDataRef = useRef<TimelineNodeData | null>(null);
+  const historySessionRef = useRef<symbol | null>(null);
   const heightSplitterRef = useRef<TimelineSplitterHandle>(null);
   const assetSplitterRef = useRef<TimelineSplitterHandle>(null);
   // 引擎创建/重建时从 ref 读取最新会话值，主音量/静音不得进入引擎 effect 依赖
@@ -369,24 +377,44 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     playheadHandleRef.current = node;
   }, []);
 
+  const releaseHistorySession = useCallback(() => {
+    const owner = historySessionRef.current;
+    if (owner === null) return;
+    historySessionRef.current = null;
+    endSessionHistoryBatch(owner, TIMELINE_SYNC_HISTORY_SCOPE);
+  }, []);
+
+  const markSyncState = useCallback((status: "synced" | "unsynced") => {
+    const store = useCanvasStore.getState();
+    if (closedRef.current || store.timelineNodeId !== nodeId) return;
+    const next = { status, nodeId };
+    if (store.timelineSyncState.status !== status || store.timelineSyncState.nodeId !== nodeId) {
+      store.setTimelineSyncState(next);
+    }
+  }, [nodeId]);
+
   const finishClose = useCallback(() => {
     if (closedRef.current) return;
     closedRef.current = true;
+    draft.setAutoCommit(null);
+    releaseHistorySession();
+    useCanvasStore.getState().setTimelineSyncState({ status: "unknown", nodeId: null });
     saveManager.setTransientUnsaved(false);
     const locate = pendingLocateRef.current;
     pendingLocateRef.current = null;
     onClose();
     if (locate) selectOnlyNode(locate);
-  }, [onClose]);
+  }, [draft, onClose, releaseHistorySession]);
 
   const requestClose = useCallback(() => {
     if (closedRef.current || exporting) return;
-    if (draft.getSnapshot().dirty) {
+    const sync = useCanvasStore.getState().timelineSyncState;
+    if (sync.nodeId !== nodeId || sync.status !== "synced") {
       setConfirmDiscard(true);
       return;
     }
     finishClose();
-  }, [draft, exporting, finishClose]);
+  }, [exporting, finishClose, nodeId]);
 
   const reportEditError = useCallback(
     (reason: TimelineEditError) => {
@@ -415,13 +443,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     [draft, reportEditError],
   );
 
-  /** 保存语义的写回：校验通过后单次历史批量写入节点，不关闭编辑器 */
-  const commitDraft = useCallback((): boolean => {
+  /** 自动写回：校验通过后写入节点；同一编辑器会话内的写回合并为一步画布历史 */
+  const syncToNode = useCallback((data: TimelineNodeData): boolean => {
     if (closedRef.current) return false;
-    // 必须写回同步快照：渲染值可能漏掉刚发布、尚未渲染的放置/编辑。
-    const parsed = parseTimelineData(draft.getSnapshot().data);
+    if (lastSyncedDataRef.current && timelineDataEquals(lastSyncedDataRef.current, data)) return true;
+    const parsed = parseTimelineData(data);
     if (!parsed.ok) {
-      message.error(t("timeline.editor.saveFailed"));
+      markSyncState("unsynced");
+      message.error(t("timeline.editor.autoSyncFailed"));
       return false;
     }
     const exists = useCanvasStore
@@ -429,27 +458,51 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       .nodes.some((candidate) => candidate.id === nodeId && candidate.type === NODE_TYPE.TIMELINE);
     if (!exists) {
       message.warning(t("timeline.editor.nodeDeleted"));
+      draft.setAutoCommit(null);
       finishClose();
       return false;
     }
-    withHistoryBatch(() => {
-      useCanvasStore
-        .getState()
-        .updateNodeData(nodeId, { ...parsed.data }, undefined, { forceHistory: true });
-    });
-    draft.markSaved();
-    saveManager.setTransientUnsaved(false);
+    const writtenData = { ...parsed.data };
+    useCanvasStore
+      .getState()
+      .updateNodeData(nodeId, { ...writtenData }, undefined, {
+        forceHistory: true,
+        historyScope: TIMELINE_SYNC_HISTORY_SCOPE,
+      });
+    lastSyncedDataRef.current = writtenData;
+    markSyncState("synced");
     return true;
-  }, [draft, finishClose, message, nodeId, t]);
+  }, [draft, finishClose, markSyncState, message, nodeId, t]);
 
-  const handleSave = useCallback(() => {
-    if (exporting) return;
-    if (!draft.getSnapshot().dirty) {
-      finishClose();
-      return;
+  // 未同步状态既要阻止离开，也要阻止生成读到过期节点；SaveManager 只有一个 beforeunload 谓词。
+  const timelineSyncStatus = useCanvasStore((state) => state.timelineSyncState);
+  useEffect(() => {
+    if (!closedRef.current && timelineSyncStatus.nodeId === nodeId && timelineSyncStatus.status !== "synced") {
+      saveManager.setTransientUnsaved(true);
+    } else {
+      saveManager.setTransientUnsaved(false);
     }
-    if (commitDraft()) finishClose();
-  }, [commitDraft, draft, exporting, finishClose]);
+  }, [nodeId, timelineSyncStatus]);
+
+  // 合法提交、内部撤销/重做后立即写回节点；草稿历史继续由 draft 管理。
+  const setAutoCommit = draft.setAutoCommit;
+  // 批量守卫只随节点/编辑器会话建立，不能依赖每次状态变化都会替换的 draft 引用。
+  useEffect(() => {
+    historySessionRef.current = beginSessionHistoryBatch(TIMELINE_SYNC_HISTORY_SCOPE);
+    lastSyncedDataRef.current = null;
+    markSyncState("synced");
+    return () => {
+      setAutoCommit(null);
+      releaseHistorySession();
+    };
+  }, [markSyncState, releaseHistorySession, setAutoCommit]);
+
+  useEffect(() => {
+    setAutoCommit((data) => {
+      syncToNode(data);
+    });
+    return () => setAutoCommit(null);
+  }, [setAutoCommit, syncToNode]);
 
   // 打开编辑器：暂停画布媒体；关闭/卸载时清除 transient 与预览
   useEffect(() => {
@@ -465,10 +518,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       engineRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    saveManager.setTransientUnsaved(draft.dirty && !closedRef.current);
-  }, [draft.dirty]);
 
   // 渲染期不写 ref：在布局阶段同步异步回调需要的「最新值」，并刷新播放头位置。
   // 子级缩放的滚动锚点也在布局阶段写入，两者必须在同一帧绘制前完成（10.12.6）。
@@ -1364,7 +1413,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       message.warning(t("timeline.export.no-visual"));
       return;
     }
-    if (snapshot.dirty && !commitDraft()) return;
+    if (!syncToNode(snapshot.data)) return;
     if (closedRef.current) return;
     setExporting(true);
     setExportProgress(0);
@@ -1464,7 +1513,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       }
     }
   }, [
-    commitDraft,
     draft,
     exporting,
     filmstripRuntime,
@@ -1474,6 +1522,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     nodeId,
     notification,
     projectId,
+    syncToNode,
     t,
   ]);
 
@@ -1539,11 +1588,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         }}
       >
         <DialogTitle className="sr-only">{t("timeline.editor.title")}</DialogTitle>
-        <DialogDescription className="sr-only">{t("timeline.editor.description")}</DialogDescription>
+        <DialogDescription className="sr-only">{t("timeline.editor.dialogDescription")}</DialogDescription>
 
         <TimelineHeader
           title={draft.data.label}
-          onSave={handleSave}
           onClose={requestClose}
           exporting={exporting}
           exportProgress={exportProgress}

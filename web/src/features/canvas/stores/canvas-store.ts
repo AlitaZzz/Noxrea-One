@@ -22,6 +22,8 @@ export type {
   NodeUiStateSnapshot,
 } from "@/features/canvas/stores/canvas-document-store";
 export {
+  beginSessionHistoryBatch,
+  endSessionHistoryBatch,
   findFreePosition,
   getCanvasProjectId,
   getLiveViewport,
@@ -35,6 +37,7 @@ export {
   pushHistoryThrottled,
   syncLiveViewport,
   takeCanvasSnapshot,
+  TIMELINE_SYNC_HISTORY_SCOPE,
   withHistoryBatch,
 } from "@/features/canvas/stores/canvas-document-store";
 

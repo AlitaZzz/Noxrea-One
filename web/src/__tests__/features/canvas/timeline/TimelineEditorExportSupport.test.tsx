@@ -2,7 +2,7 @@
 /** 导出能力探测三态：10.25 待确认前的唯一自动化约束（探测失败不得并入 unsupported） */
 import "@/lib/i18n/config";
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -28,6 +28,12 @@ vi.mock("@/components/ui/use-app-feedback", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "project-export-support" }),
+}));
+const { setTransientUnsaved } = vi.hoisted(() => ({ setTransientUnsaved: vi.fn() }));
+const { flushAndWait } = vi.hoisted(() => ({ flushAndWait: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/features/canvas/persistence/save-manager", () => ({
+  saveManager: { setTransientUnsaved },
+  flushAndWait,
 }));
 vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),
@@ -98,13 +104,17 @@ function timelineData(): TimelineNodeData {
 
 function mountEditor(): void {
   const data = timelineData();
+  act(() => {
   useCanvasStore.setState({
     nodes: [{
       id: NODE_ID,
       type: NODE_TYPE.TIMELINE,
       position: { x: 0, y: 0 },
       data,
+      selected: true,
     } as never],
+    timelineNodeId: NODE_ID,
+  });
   });
   render(
     <TooltipProvider>
@@ -123,12 +133,37 @@ async function exportButton(): Promise<HTMLElement> {
 
 beforeEach(() => {
   checkTimelineExportSupport.mockReset();
+  checkTimelineExportSupport.mockResolvedValue(false);
+  useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
   useCanvasStore.setState({ nodes: [] });
 });
 
 afterEach(() => {
   cleanup();
+  useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
   useCanvasStore.setState({ nodes: [] });
+});
+
+describe("TimelineEditor 自动写回与离开护栏", () => {
+  it("编辑器挂载后同步状态为已同步，不触发 transient unsaved", () => {
+    checkTimelineExportSupport.mockReturnValue(new Promise(() => {}));
+    mountEditor();
+    expect(useCanvasStore.getState().timelineSyncState).toEqual({ status: "synced", nodeId: NODE_ID });
+    expect(setTransientUnsaved).toHaveBeenCalledWith(false);
+  });
+
+  it("同步状态未同步时接入 SaveManager 的单一 beforeunload 谓词", () => {
+    checkTimelineExportSupport.mockReturnValue(new Promise(() => {}));
+    mountEditor();
+    act(() => {
+      useCanvasStore.getState().setTimelineSyncState({ status: "unsynced", nodeId: NODE_ID });
+    });
+    expect(setTransientUnsaved).toHaveBeenCalledWith(true);
+    act(() => {
+      useCanvasStore.getState().setTimelineSyncState({ status: "synced", nodeId: NODE_ID });
+    });
+    expect(setTransientUnsaved).toHaveBeenLastCalledWith(false);
+  });
 });
 
 describe("TimelineEditor 导出能力探测三态（10.25，实现先行待用户确认）", () => {

@@ -18,8 +18,10 @@
  */
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 
+import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { generationApi } from "@/features/canvas/api/generation-api";
 import { flushAndWait, getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
@@ -31,6 +33,7 @@ import i18n from "@/lib/i18n/config";
 export type GenerationSubmitOutcome =
   | { status: "submitted" }
   | { status: "stale" }
+  | { status: "blocked"; reason: string }
   | { status: "failed"; error: string };
 
 /**
@@ -64,7 +67,25 @@ export function clearPreGenSnapshots(): void {
   preGenSnapshots.clear();
 }
 
-export function useGenerationSubmit() {
+/**
+ * 生成提交护栏与反馈收口。
+ * `requiresTimelineSync` 表示本次提交依赖当前时间线节点的最新内容；
+ * 未显式声明的生成入口不受时间线同步状态影响。
+ */
+export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } = {}) {
+  const { requiresTimelineSync = false } = options;
+  const { t } = useTranslation();
+  const { notification } = useAppFeedback();
+  const blockedReason = requiresTimelineSync ? i18n.t("error.generate.timeline_not_synced") : null;
+  /** 当前时间线编辑器是否已把草稿同步到节点；跨组件护栏读取 store 的单一状态 */
+  const timelineSyncState = useCanvasStore((state) => state.timelineSyncState);
+  const timelineBlocked = useMemo(
+    () => blockedReason !== null && timelineSyncState.nodeId !== null && timelineSyncState.status !== "synced"
+      ? blockedReason
+      : null,
+    [blockedReason, timelineSyncState]
+  );
+
   /** 当前提交世代：每次 beginRun / invalidate / unmount 递增 */
   const runRef = useRef(0);
   /** 组件是否仍挂载：unmount 后闭包仍存活，runRef 无法区分「存活但未变」与「已卸载」 */
@@ -108,6 +129,14 @@ export function useGenerationSubmit() {
       request: () => Promise<Response>;
     }): Promise<GenerationSubmitOutcome> => {
       const { runId, nodeId, request } = args;
+      // 发起前最后一道护栏：只有显式依赖时间线节点的生成才读取同步状态。
+      // 不得静默提交替用户「补写」；提示原因并阻断请求。
+      if (blockedReason !== null) {
+        const sync = useCanvasStore.getState().timelineSyncState;
+        if (sync.nodeId !== null && sync.status !== "synced") {
+          return { status: "blocked", reason: blockedReason };
+        }
+      }
       // 发起前的最后一道校验：发起前已被取消 / 组件已卸载则不发请求
       if (!isCurrent(runId)) return { status: "stale" };
       // 快照画布所有者：返回后画布已切换项目即失去写资格
@@ -146,8 +175,18 @@ export function useGenerationSubmit() {
         return { status: "failed", error: e instanceof Error ? e.message : "Failed to submit task" };
       }
     },
-    [isCurrent]
+    [blockedReason, isCurrent]
   );
 
-  return { beginRun, isCurrent, invalidate, submitWithOwner };
+  /** blocked 反馈只需要节点身份做去重，所有启用护栏的生成入口共用同一实现。 */
+  const reportBlocked = useCallback((reason: string, nodeId: string) => {
+    notification.error({
+      title: t("generation.failed"),
+      description: reason,
+      placement: "bottomRight",
+      key: `generation-blocked-${nodeId}`,
+    });
+  }, [notification, t]);
+
+  return { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked };
 }

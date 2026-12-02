@@ -15,9 +15,11 @@ interface IconActionButtonProps {
   loading?: boolean;
   /** 取消态：红底 + ✕（点击取消任务），仍可点击 */
   cancel?: boolean;
+  /** 禁用原因的常驻原生提示 */
+  title?: string;
 }
 
-export default function IconActionButton({ onClick, disabled, loading = false, cancel = false }: IconActionButtonProps) {
+export default function IconActionButton({ onClick, disabled, loading = false, cancel = false, title }: IconActionButtonProps) {
   return (
     <Button
       type="button"
@@ -26,6 +28,7 @@ export default function IconActionButton({ onClick, disabled, loading = false, c
       disabled={disabled}
       loading={loading && !cancel}
       onClick={onClick}
+      title={title}
       aria-label={cancel ? "Cancel" : loading ? "Loading" : "Submit"}
     >
       {cancel ? <CloseOutlined aria-hidden="true" /> : <ArrowUpOutlined aria-hidden="true" />}
