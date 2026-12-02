@@ -252,9 +252,11 @@ describe("TimelineSourceBin 标签与筛选", () => {
     ).toBe(true);
   });
 
-  it("上传入口在上传中与达到 50 条时给出可读状态", () => {
+  it("上传入口在上传中与达到 50 条时给出可读状态，且不提供 Tooltip", async () => {
     const { unmount } = renderBin({ uploading: true });
-    expect(screen.getByRole("button", { name: "上传中" })).toBeTruthy();
+    const uploading = screen.getByRole("button", { name: "上传中" });
+    fireEvent.pointerMove(uploading, { pointerType: "mouse" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
     unmount();
 
     let data = createEmptyTimelineData();

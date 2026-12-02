@@ -73,6 +73,8 @@ describe("TimelineHeader 只读标题（规则 10.9 / 10.19）", () => {
     renderHeader(baseProps());
 
     const trigger = screen.getByRole("button", { name: "时间线快捷键" });
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
     fireEvent.click(trigger);
     await waitFor(() => expect(screen.getByText("时间线快捷键")).toBeTruthy());
     expect(screen.getByText("播放与定位")).toBeTruthy();

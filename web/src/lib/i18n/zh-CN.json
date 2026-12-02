@@ -1213,7 +1213,6 @@
       "disabledReason": "{{action}}：{{reason}}"
     },
     "tracks": {
-      "title": "轨道",
       "snap": "吸附",
       "zoomIn": "放大",
       "zoomOut": "缩小",

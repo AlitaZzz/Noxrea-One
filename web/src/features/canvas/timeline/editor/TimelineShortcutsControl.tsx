@@ -11,7 +11,6 @@ import { useTranslation } from "react-i18next";
 import { ShortcutIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { MOD_KEY } from "@/lib/platform";
 
 interface ShortcutRow {
@@ -66,21 +65,16 @@ export function TimelineShortcutsControl() {
 
   return (
     <Popover>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={label}
-            >
-              <ShortcutIcon />
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{label}</TooltipContent>
-      </Tooltip>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+        >
+          <ShortcutIcon />
+        </Button>
+      </PopoverTrigger>
       <PopoverContent align="end" side="bottom" className="w-80">
         <div className="flex flex-col gap-3">
           <span className="text-sm font-medium">{t("timeline.shortcuts.title")}</span>

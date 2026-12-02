@@ -1213,7 +1213,6 @@
       "disabledReason": "{{action}}: {{reason}}"
     },
     "tracks": {
-      "title": "Tracks",
       "snap": "Snapping",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",

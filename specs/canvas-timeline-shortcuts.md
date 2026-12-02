@@ -77,7 +77,7 @@
 
 ### 4. 帮助展示
 
-1. 时间线编辑器头部新增一个快捷键帮助按钮，用 `Popover` 展示分组表：播放/定位、编辑、选择、通用。入口与 `PopoverContent` 遵循 `web/AGENTS.md` 八.6「第三方 UI 库使用规范」中 Popover 焦点与 Portal 契约，不自定义 z-index/Portal。
+1. 时间线编辑器头部新增一个快捷键帮助按钮，用 `Popover` 展示分组表：播放/定位、编辑、选择、通用。图标按钮只保留 `aria-label`，不额外挂 Tooltip；入口与 `PopoverContent` 遵循 `web/AGENTS.md` 八.6「第三方 UI 库使用规范」中 Popover 焦点与 Portal 契约，不自定义 z-index/Portal。
 2. 帮助内容是静态速查，不做键位录制或冲突检测；表中展示的按键必须与 `resolveTimelineShortcut` 的实际映射一致，并由测试锁定。
 3. 修饰键展示复用 `lib/platform.ts` 的 `modKey`（Windows/Linux 显示 `Ctrl`，Apple 显示 `⌘`）；不硬编码平台符号。
 4. 帮助文案放在 `timeline.shortcuts.*` i18n 子树，中英键集合与内容一致性由 `web/src/__tests__/lib/i18n/timeline-keys.test.ts` 覆盖。
@@ -97,7 +97,7 @@
 ### 前端
 
 - 必改：`web/src/features/canvas/timeline/editor/shortcut-target.ts`（动作联合与映射）、`TimelineEditor.tsx`（keydown 分流、命令调用）、`TimelineHeader.tsx` 或编辑器头部（帮助按钮）、`components/ui/AppIcon` 的现有图标出口、i18n 中英文案。
-- 复用：`TimelineEditor.tsx` 现有的 `splitSelected` / `cutClipLeft` / `cutClipRight` / `setSnapEnabled` / `draft.undo` / `draft.redo` / `seek` 命令，不新增第二套业务动作；`lib/platform.ts` 的 `modKey`；`components/ui` 的 `Popover`/`Tooltip`/`Button`。
+- 复用：`TimelineEditor.tsx` 现有的 `splitSelected` / `cutClipLeft` / `cutClipRight` / `setSnapEnabled` / `draft.undo` / `draft.redo` / `seek` 命令，不新增第二套业务动作；`lib/platform.ts` 的 `modKey`；`components/ui` 的 `Popover`/`Button`。
 - 模块与控件边界遵循 `web/AGENTS.md` 八.4「领域层规范」、八.5「UI 基础层规范」、八.6「第三方 UI 库使用规范」与九.2「重构后的维护约束」。
 - 不新增跨 feature 依赖；帮助面板属于 `features/canvas/timeline/editor/` 内部组合，不通过全局事件总线通信。
 
@@ -144,7 +144,7 @@
 
 ## 当前状态
 
-- 2026-12-02：新增 `Ctrl/Cmd+Y` 等价重做键与快捷键帮助文案；自动化已覆盖 `Ctrl+Y`、Shift+Y 不处理及帮助面板的中英文键位。浏览器预览已确认快捷键面板显示 `Ctrl+Shift+Z / Ctrl+Y` 且 `Ctrl+Y` 可触发重做；自动保存改造的重做写回节点走查由 `specs/canvas-autosave-history-semantics.md` 记录。未重复提交本 Spec 的旧验收记录。
+- 2026-12-02：新增 `Ctrl/Cmd+Y` 等价重做键与快捷键帮助文案；自动化已覆盖 `Ctrl+Y`、Shift+Y 不处理及帮助面板的中英文键位。浏览器预览已确认快捷键面板显示 `Ctrl+Shift+Z / Ctrl+Y` 且 `Ctrl+Y` 可触发重做；自动保存改造的重做写回节点走查由 `specs/canvas-autosave-history-semantics.md` 记录。用户追加确认快捷键图标按钮不需要 Tooltip，4.1 已同步；本次验证记录见 `specs/canvas-timeline-node.md` 10.26。未重复提交本 Spec 的旧验收记录。
 - 2026-12-01：补齐走查并回写状态。预览标签页（localhost:3000，画布 `mtxij9lscl5m0a`，未保存草稿）复核快捷键帮助 Popover：按钮「时间线快捷键」可点击，面板列出空格/K/←/→/J/L/Home/End/S/Q/W/Delete·Backspace/Ctrl+Z/Ctrl+Shift+Z/Ctrl+A/Esc/Ctrl·Shift+点击/拖拽/N，与键位表和 i18n 一致；1557×745 与 1024×768 下编辑器无横向溢出；明暗主题切换后快捷键面板与编辑器保持可用，暗色已恢复。Apple/Windows 平台展示口径由 `modKey` 共用实现与 i18n 键测试约束，当前浏览器环境仅验证 Windows 展示（Ctrl）。代码已提交；push 未进行。用户确认按现有证据验收后，本文状态改为「已实现」。
 - 2026-11-30：用户按推荐确认；状态由草稿转为已确认并进入实现。此前仅调研 OpenCut classic（`cf5e79e`）与本地源码；自动化与浏览器验收尚未完成。
 - 2026-11-30：实现已完成；`tsc --noEmit`、web lint 与 timeline/i18n/架构测试（35 文件、610 用例）通过；浏览器已走查 1557×745 与 1024×768 的快捷键面板、全选/追加切换、框选与批量删除/撤销；修复全选键被前置 `preventDefault` 阻断后，复核 Ctrl+A 全选、非文本快捷键目标消费与文本输入保留原生全选。仍待用户人工验收与单独授权的 commit/push，故状态保持“已确认”。

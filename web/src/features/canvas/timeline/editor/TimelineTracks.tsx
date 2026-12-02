@@ -3144,12 +3144,6 @@ export function TimelineTracks({
           />
           <span className="mx-1 h-4 w-px bg-border" />
         </div>
-        <span className="min-w-0 truncate text-xs font-medium text-foreground">
-          {t("timeline.tracks.title")}
-        </span>
-        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-          {formatTimelineTime(duration)}
-        </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <TimelineToolbarButton
             label={t("timeline.tracks.snap")}

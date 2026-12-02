@@ -4507,6 +4507,14 @@ describe("TimelineTracks 10.12.6 缩放下进行中的指针会话", () => {
 });
 
 describe("TimelineTracks 工具栏", () => {
+  it("不渲染轨道标题与当前时长，只保留操作按钮和缩放读数", () => {
+    renderTracks(withSource(10).data);
+
+    expect(screen.queryByText("轨道")).toBeNull();
+    expect(screen.queryByText("00:00:10")).toBeNull();
+    expect(screen.getByText("30 px/s")).toBeTruthy();
+  });
+
   it("左组按撤销/重做/分割/左切/右切/删除顺序渲染", () => {
     renderTracks(withSource(10).data);
 

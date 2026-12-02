@@ -405,12 +405,7 @@ export function TimelineSourceBin({
               </span>
             </span>
           )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              {uploadDisabled ? <span className="inline-flex">{uploadButton}</span> : uploadButton}
-            </TooltipTrigger>
-            <TooltipContent side="top">{uploadText}</TooltipContent>
-          </Tooltip>
+          {uploadDisabled ? <span className="inline-flex">{uploadButton}</span> : uploadButton}
           <input
             ref={inputRef}
             type="file"
