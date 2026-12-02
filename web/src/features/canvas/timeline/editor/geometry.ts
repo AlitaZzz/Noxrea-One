@@ -33,6 +33,10 @@ const TIMELINE_FOLLOW_EDGE_PX = 24;
 const TIMELINE_SEEK_MARGIN_PX = 24;
 export const TIMELINE_TRACK_HEIGHT = 64;
 export const TIMELINE_TRACK_GAP = 6;
+/** 轨道行盒高：片段 64px + 上下各 3px 留白（原 6px 行距吸入行盒，行盒相邻无外边距）。 */
+export const TIMELINE_TRACK_ROW_HEIGHT = TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP;
+/** 片段在行盒内的纵向内缩：上下各 3px，片段在行内上下居中。 */
+export const TIMELINE_TRACK_INSET_Y = TIMELINE_TRACK_GAP / 2;
 export const TIMELINE_RULER_HEIGHT = 28;
 const TIMELINE_SNAP_THRESHOLD_PX = 8;
 /** 左右时间轴 gutter：容纳首尾裁剪把手，不写入文档、不参与时间量化。 */
@@ -63,7 +67,7 @@ export function autoTimelineHeight(trackCount: number, scrollbarHeight: number):
     TIMELINE_SPLITTER_SIZE +
     TIMELINE_TOOLBAR_HEIGHT +
     TIMELINE_RULER_HEIGHT +
-    Math.max(0, trackCount) * (TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP) +
+    Math.max(0, trackCount) * TIMELINE_TRACK_ROW_HEIGHT +
     Math.max(0, scrollbarHeight)
   );
 }
@@ -165,13 +169,13 @@ export interface TimelineTrackRowRect {
 
 export type TimelineTrackRowHit =
   | { kind: "lane"; trackId: string }
-  | { kind: "gap" }
   | { kind: "outside" };
 
 /**
  * 纵向轨道行命中：调用方传入各泳道的实测矩形（视觉顺序）。
- * 行内为 lane，首行之上或末行之下为 outside，行与行之间（6px 间隙）为 gap。
- * 跨轨拖动只按该结果解析目标轨，不新增纵向数值阈值（10.24.3.1）。
+ * 行盒上下相邻、无间隙，因此 [首行顶, 末行底) 内属于行盒顶不大于指针的最近一行，
+ * 其余为 outside；片段外的上下 3px 留白同样归所在行（10.8.4.2 / 10.24.3.1）。
+ * 跨轨拖动只按该结果解析目标轨，不新增纵向数值阈值。
  */
 export function hitTestTimelineTrackRow(
   clientY: number,
@@ -182,12 +186,17 @@ export function hitTestTimelineTrackRow(
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
   if (clientY < first.top || clientY >= last.bottom) return { kind: "outside" };
+  let hit = first;
   for (const row of sorted) {
-    if (clientY >= row.top && clientY < row.bottom) {
-      return { kind: "lane", trackId: row.trackId };
-    }
+    if (clientY < row.top) break;
+    hit = row;
   }
-  return { kind: "gap" };
+  return { kind: "lane", trackId: hit.trackId };
+}
+
+/** 片段在行盒内的顶：视觉行下标 × 行盒高 + 上下均分留白（3px）。 */
+export function timelineClipTop(rowIndex: number): number {
+  return rowIndex * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y;
 }
 
 export interface TimelineClipRect {

@@ -105,10 +105,11 @@ import {
   TIMELINE_MIN_VISIBLE_SPAN_SECONDS,
   TIMELINE_RULER_HEIGHT,
   TIMELINE_TOOLBAR_HEIGHT,
-  TIMELINE_TRACK_GAP,
   TIMELINE_TRACK_HEADER_WIDTH,
   TIMELINE_TRACK_HEIGHT,
+  TIMELINE_TRACK_ROW_HEIGHT,
   TIMELINE_TRIM_HANDLE_HIT_WIDTH,
+  timelineClipTop,
   timelineContentWidth,
   trimHandleLefts,
   unclampedSecondsFromClientX,
@@ -347,11 +348,6 @@ interface DragSession {
     trackId: string;
     placement: TimelineCrossTrackPlacement;
   } | null;
-  /**
-   * 已解析的同类跨轨目标行：指针进入该行相邻的 6px 行间隙时保持，直到回到源轨、
-   * 进入其他轨道或离开轨道视口（10.24.3.1）。仅单片段跨轨使用；多选整组按 G5。
-   */
-  heldCrossTrackId: string | null;
   /** 移动组当前有效落点；合法性由 moveMoveGroup 唯一判定。 */
   groupPlacement: TimelineMoveGroupPlacement | null;
   /** 已有片段拖入新建轨热区：松手时一次提交建轨并迁移 */
@@ -594,7 +590,7 @@ function ClipBlock({
   filmstripSuspended,
   initialFilmstripSnapshot = false,
   displaced = false,
-  rowTop,
+  clipTop,
   styleTransform,
   onPointerDown,
   onSourceDragEnter,
@@ -635,10 +631,10 @@ function ClipBlock({
   /** 因换位或跨轨让位被挤开：仅该片段的 left 使用短过渡，浮层与被拖片段不使用 */
   displaced?: boolean;
   /**
-   * 精确行顶偏移：常驻单节点按行顶绝对定位；浮层在容器内传 0，使两种渲染路径
-   * 使用相同的 top/height，避免拖动时几何内缩。
+   * 片段在内容层内的精确顶偏移：行盒顶 + 上下均分留白（3px）；浮层与常驻节点
+   * 使用同一 top/height，避免拖动时几何内缩（10.24.6.2.1）。
    */
-  rowTop: number;
+  clipTop: number;
   styleTransform?: string;
   onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   /** 素材箱 HTML5 拖入转发：片段不在轨道行内，必须由单节点接住并交给所属轨（10.24.6.3.2） */
@@ -715,7 +711,7 @@ function ClipBlock({
       style={{
         left,
         width,
-        top: rowTop,
+        top: clipTop,
         height: TIMELINE_TRACK_HEIGHT,
         ...(styleTransform === undefined ? {} : { transform: styleTransform }),
         zIndex: previewing ? TRIM_PREVIEW_Z_INDEX : floating ? undefined : CLIP_PRESENTATION_Z_INDEX,
@@ -838,13 +834,15 @@ function TrackHeadCell({
   onToggleMute: () => void;
   onToggleVisibility: () => void;
 }) {
+  // 与轨道行同为 70px 行盒（片段 64px + 上下各 3px）：分隔线、选中底色与控件中心
+  // 和轨道行/片段中心对齐；行盒相邻、无外边距。
   const cell = (
     <div
       data-track-head=""
       className={`flex items-center justify-center gap-0.5 border-b border-border/60 px-2 ${
         selected ? "bg-muted" : ""
       }`}
-      style={{ height: TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP }}
+      style={{ height: TIMELINE_TRACK_ROW_HEIGHT }}
       onPointerDown={(event) => {
         if (!isPrimaryLeftPointerDown(event.nativeEvent)) return;
         // 静音按钮是单元格内的独立操作：pointerdown 冒泡到单元格时不能顺带选中轨道，
@@ -1623,7 +1621,7 @@ export function TimelineTracks({
       track: rowTrack,
       trackId: primary.trackId,
       clipId: primary.clipId,
-      top: rowIndex * (TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP),
+      top: timelineClipTop(rowIndex),
       left: TIMELINE_GUTTER_PX + (clipLayout.startTick / TIMELINE_FPS) * pxPerSecond,
       width: clipWidthPx(clipLayout.clip, source, pxPerSecond),
     };
@@ -1861,7 +1859,6 @@ export function TimelineTracks({
         baseLayouts,
         thresholdMet: false,
         crossTrack: null,
-        heldCrossTrackId: null,
         groupPlacement: null,
         newTrack: null,
         resolved: false,
@@ -1985,8 +1982,8 @@ export function TimelineTracks({
       );
 
       /**
-       * 同类目标行的落点解析：正常行命中与行间隙保持共用同一份插入下标/起点计算，
-       * 保证标线、浮层与松手提交同源（10.11.3.10 / 10.24.3.1）。
+       * 同类目标行的落点解析：标线、浮层与松手提交共用同一份插入下标/起点计算，
+       * 保证三者同源（10.11.3.10 / 10.24.3.1）。
        */
       const resolveCrossTarget = (target: TimelineTrack): DropResolution => {
         // 落点以被拖片段原始起点为锚点并保留抓取偏移；不得直接取指针位置，
@@ -2027,7 +2024,6 @@ export function TimelineTracks({
           (candidate) => candidate.id === session.trackId,
         );
         if (!content || !lane || !rowsViewport || !sourceTrack) {
-          session.heldCrossTrackId = null;
           return { kind: "none" };
         }
         const laneRect = lane.getBoundingClientRect();
@@ -2052,7 +2048,6 @@ export function TimelineTracks({
         );
         if (hotZoneKind) {
           // 新建轨是明确的模式切换：不保留已解析的跨轨目标行（10.24.3.1）。
-          session.heldCrossTrackId = null;
           if (!inViewport) return { kind: "none" };
           const placement = resolvePlacement();
           return {
@@ -2062,7 +2057,8 @@ export function TimelineTracks({
             guideSeconds: placement.guideSeconds,
           };
         }
-        // 目标轨只按泳道实测矩形命中：DOM 顺序即视觉顺序，行间隙与泳道外无目标。
+        // 目标轨只按泳道实测矩形命中：DOM 顺序即视觉顺序，行盒相邻无间隙，
+        // 整行 70px（含片段外上下各 3px 留白）归该行；行盒外无目标。
         const rows = Array.from(content.querySelectorAll<HTMLElement>("[data-track-id]"))
           .flatMap((row) => {
             const trackId = row.dataset.trackId;
@@ -2071,49 +2067,15 @@ export function TimelineTracks({
             return [{ trackId, top: rect.top, bottom: rect.bottom }];
           });
         const hit = hitTestTimelineTrackRow(clientY, rows);
-        if (hit.kind !== "lane") {
-          // 单片段命中过同类目标行后，指针进入该行相邻的 6px 行间隙仍保持目标：
-          // 行命中与浮层贴行不再因边界抖动在目标/源轨之间来回切换（10.24.3.1）。
-          // 尚未进入过目标行时（例如从源轨直接落入间隙）仍按无目标处理。
-          if (hit.kind === "gap" && inViewport && !groupMove && session.heldCrossTrackId) {
-            const heldRow = rows.find((row) => row.trackId === session.heldCrossTrackId);
-            const heldTarget = session.baseData.tracks.find(
-              (candidate) => candidate.id === session.heldCrossTrackId,
-            );
-            const adjacent = heldRow !== undefined
-              && clientY >= heldRow.top - TIMELINE_TRACK_GAP
-              && clientY <= heldRow.bottom + TIMELINE_TRACK_GAP;
-            if (heldTarget
-              && heldTarget.id !== sourceTrack.id
-              && heldTarget.kind === sourceTrack.kind
-              && adjacent) {
-              return resolveCrossTarget(heldTarget);
-            }
-          }
-          session.heldCrossTrackId = null;
-          return { kind: "none" };
-        }
+        if (hit.kind !== "lane") return { kind: "none" };
         const target = session.baseData.tracks.find((candidate) => candidate.id === hit.trackId);
-        if (!target) {
-          session.heldCrossTrackId = null;
-          return { kind: "none" };
-        }
+        if (!target) return { kind: "none" };
         // 同轨换位/移动只按行命中判定，横向位移允许越出泳道（边缘自动滚动继续跟随）
-        if (target.id === sourceTrack.id) {
-          session.heldCrossTrackId = null;
-          return { kind: "same" };
-        }
+        if (target.id === sourceTrack.id) return { kind: "same" };
         // 跨轨目标必须同时位于泳道横向可视区与轨道区纵向可视区：轨道头、标尺、
         // 工具栏和滚出视口的行都不是目标（10.24.3.1）。
-        if (!inViewport) {
-          session.heldCrossTrackId = null;
-          return { kind: "none" };
-        }
-        if (!groupMove && target.kind !== sourceTrack.kind) {
-          session.heldCrossTrackId = null;
-          return { kind: "blocked" };
-        }
-        if (!groupMove) session.heldCrossTrackId = target.id;
+        if (!inViewport) return { kind: "none" };
+        if (!groupMove && target.kind !== sourceTrack.kind) return { kind: "blocked" };
         return resolveCrossTarget(target);
       };
 
@@ -3334,9 +3296,9 @@ export function TimelineTracks({
                     className="pointer-events-none absolute inset-x-0 z-20"
                   >
                     {dragFloating.members.flatMap((member) => {
-                      const targetTop = trackRows.findIndex(
+                      const targetTop = timelineClipTop(trackRows.findIndex(
                         (track) => track.id === member.trackId,
-                      ) * (TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP);
+                      ));
                       const sourceTrack = displayData.tracks.find((candidate) =>
                         candidate.clips.some((item) => item.id === member.clipId));
                       const clip = sourceTrack?.clips.find(
@@ -3359,7 +3321,7 @@ export function TimelineTracks({
                           hidden={sourceTrack ? isTrackHidden(sourceTrack) : false}
                           floating
                           styleTransform={dragTranslate}
-                          rowTop={targetTop}
+                          clipTop={targetTop}
                           scrollRoot={scrollRef}
                           filmstripSuspended={filmstripSuspended}
                           initialFilmstripSnapshot
@@ -3369,7 +3331,7 @@ export function TimelineTracks({
                   </div>
                 )}
                 {/* 每个片段只有一个常驻交互节点，挂在内容根；跨轨提交只改
-                    rowTop / trackId，同一节点、胶片与订阅保持存活（10.24.6）。 */}
+                    clipTop / trackId，同一节点、胶片与订阅保持存活（10.24.6）。 */}
                 {trackRows.flatMap((track, rowIndex) => {
                   const trackLayout = layout.tracks.find((candidate) => candidate.track.id === track.id);
                   return (trackLayout?.clips ?? []).map((clipLayout, clipIndex) => {
@@ -3414,7 +3376,7 @@ export function TimelineTracks({
                       <ClipBlock
                         key={clip.id}
                         trackId={track.id}
-                        rowTop={rowIndex * (TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP)}
+                        clipTop={timelineClipTop(rowIndex)}
                         clip={renderedClip}
                         source={source}
                         pxPerSecond={pxPerSecond}
@@ -3469,7 +3431,7 @@ export function TimelineTracks({
                     className={`relative border-b border-border/60 ${
                       selectedTrackId === track.id ? "bg-muted/40" : "bg-background"
                     }`}
-                    style={{ height: TIMELINE_TRACK_HEIGHT, marginBottom: TIMELINE_TRACK_GAP }}
+                    style={{ height: TIMELINE_TRACK_ROW_HEIGHT }}
                     onPointerDown={(event) => {
                       if (!isPrimaryLeftPointerDown(event.nativeEvent)) return;
                       const started = beginMarquee(event, () => onSelectTrack(track.id));
@@ -3552,13 +3514,12 @@ export function TimelineTracks({
             {newTrackLineKind && (
               <NewTrackInsertLine
                 kind={newTrackLineKind}
-                // 音频线贴最后一条轨道下缘（70N−6）；70N 已越过滚动内容下边界，
-                // 短时间线会被裁掉，并可能把 2px 计入溢出产生滚动条。
+                // 音频线贴最后一条轨道行盒下缘（内容底部）；线自身高 2px，
+                // top 取 70N−2 以保证整条线留在滚动内容内，不越界产生额外滚动。
                 top={
                   newTrackLineKind === "video"
                     ? 0
-                    : trackRows.length * (TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP)
-                      - TIMELINE_TRACK_GAP
+                    : trackRows.length * TIMELINE_TRACK_ROW_HEIGHT - 2
                 }
               />
             )}

@@ -555,26 +555,27 @@ describe("编辑器布局尺寸", () => {
 });
 
 describe("轨道行纵向命中（10.24.3.1）", () => {
+  // 70px 等高行盒，行盒相邻无间隙（片段 64px 居中，上下各 3px 留白仍归该行）
   const rows = [
-    { trackId: "video-2", top: 0, bottom: 64 },
-    { trackId: "video-1", top: 70, bottom: 134 },
-    { trackId: "audio-1", top: 140, bottom: 204 },
-    { trackId: "audio-2", top: 210, bottom: 274 },
+    { trackId: "video-2", top: 0, bottom: 70 },
+    { trackId: "video-1", top: 70, bottom: 140 },
+    { trackId: "audio-1", top: 140, bottom: 210 },
+    { trackId: "audio-2", top: 210, bottom: 280 },
   ];
 
-  it("行内命中，顶含底不含", () => {
+  it("整行盒命中，顶含底不含；原行间隙位置属于上一行", () => {
     expect(hitTestTimelineTrackRow(0, rows)).toEqual({ kind: "lane", trackId: "video-2" });
     expect(hitTestTimelineTrackRow(63.9, rows)).toEqual({ kind: "lane", trackId: "video-2" });
-    expect(hitTestTimelineTrackRow(64, rows)).toEqual({ kind: "gap" });
+    expect(hitTestTimelineTrackRow(66, rows)).toEqual({ kind: "lane", trackId: "video-2" });
+    expect(hitTestTimelineTrackRow(69.9, rows)).toEqual({ kind: "lane", trackId: "video-2" });
     expect(hitTestTimelineTrackRow(70, rows)).toEqual({ kind: "lane", trackId: "video-1" });
-    expect(hitTestTimelineTrackRow(273.9, rows)).toEqual({ kind: "lane", trackId: "audio-2" });
+    expect(hitTestTimelineTrackRow(137, rows)).toEqual({ kind: "lane", trackId: "video-1" });
+    expect(hitTestTimelineTrackRow(279.9, rows)).toEqual({ kind: "lane", trackId: "audio-2" });
   });
 
-  it("6px 行间隙为 gap，行堆栈之外为 outside", () => {
-    expect(hitTestTimelineTrackRow(66, rows)).toEqual({ kind: "gap" });
-    expect(hitTestTimelineTrackRow(137, rows)).toEqual({ kind: "gap" });
+  it("行堆栈之外为 outside", () => {
     expect(hitTestTimelineTrackRow(-1, rows)).toEqual({ kind: "outside" });
-    expect(hitTestTimelineTrackRow(274, rows)).toEqual({ kind: "outside" });
+    expect(hitTestTimelineTrackRow(280, rows)).toEqual({ kind: "outside" });
     expect(hitTestTimelineTrackRow(Number.NaN, rows)).toEqual({ kind: "outside" });
     expect(hitTestTimelineTrackRow(10, [])).toEqual({ kind: "outside" });
   });
