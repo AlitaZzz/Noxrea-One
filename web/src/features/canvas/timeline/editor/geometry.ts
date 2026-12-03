@@ -46,7 +46,8 @@ export const TIMELINE_MIN_VISIBLE_SPAN_SECONDS = 10;
 
 /** 编辑器布局：顶栏、分隔条、轨道工具栏、轨道头与面板尺寸（规则 10.3/10.4） */
 export const TIMELINE_HEADER_HEIGHT = 48;
-export const TIMELINE_SPLITTER_SIZE = 6;
+/** 分隔条可见厚度：官方默认 Handle 为 1px 线（`h-px`/`w-px`）；指针命中区由组件扩展，不占布局。 */
+export const TIMELINE_SPLITTER_SIZE = 1;
 export const TIMELINE_TOOLBAR_HEIGHT = 36;
 export const TIMELINE_TRACK_HEADER_WIDTH = 100;
 export const TIMELINE_ASSET_DEFAULT_WIDTH = 280;
@@ -55,7 +56,6 @@ export const TIMELINE_ASSET_MAX_WIDTH = 360;
 export const TIMELINE_ASSET_COLLAPSED_WIDTH = 48;
 export const TIMELINE_INSPECTOR_WIDTH = 300;
 export const TIMELINE_INSPECTOR_COLLAPSED_WIDTH = 48;
-export const TIMELINE_RESIZE_STEP = 16;
 export const TIMELINE_SCROLLBAR_FALLBACK_HEIGHT = 6;
 const TIMELINE_MIN_HEIGHT = 200;
 const TIMELINE_MIN_VIEWPORT_RATIO = 0.4;
@@ -87,11 +87,6 @@ export function timelineHeightBounds(viewportHeight: number): TimelineHeightBoun
 export function clampTimelineHeight(height: number, viewportHeight: number): number {
   const { min, max } = timelineHeightBounds(viewportHeight);
   return Math.min(Math.max(height, min), max);
-}
-
-/** 资产栏宽度固定范围 240–360px，与视口无关 */
-export function clampTimelineAssetWidth(width: number): number {
-  return Math.min(TIMELINE_ASSET_MAX_WIDTH, Math.max(TIMELINE_ASSET_MIN_WIDTH, width));
 }
 
 /** 派生时间跨度：文档内片段的实际终点，附最小可视跨度（model-revision 1.4/1.5）。 */

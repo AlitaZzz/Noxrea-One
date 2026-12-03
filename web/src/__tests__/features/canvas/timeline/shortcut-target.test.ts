@@ -182,7 +182,7 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: "ArrowLeft", target: parse('<div role="slider"></div>') }))).toBeNull();
   });
 
-  it("Delete/Backspace 是选区级命令：非文本控件不拦截，文本编辑目标内让位", () => {
+  it("Delete/Backspace 是选区级命令：非文本控件不拦截，文本编辑目标与分隔条让位", () => {
     const button = parse("<button></button>");
     expect(resolveTimelineShortcut(key({ key: "Delete", target: button }))).toBe("delete");
     expect(resolveTimelineShortcut(key({ key: "Backspace", target: button }))).toBe("delete");
@@ -196,6 +196,10 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div contenteditable="true"></div>') })))
       .toBeNull();
     expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="textbox"></div>') })))
+      .toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="separator"></div>') })))
+      .toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Backspace", target: parse('<div role="separator"><span></span></div>') })))
       .toBeNull();
   });
 

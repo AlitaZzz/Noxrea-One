@@ -57,6 +57,8 @@ function DialogContent({
   global = false,
   style,
   onOpenAutoFocus,
+  onPointerDownOutside,
+  ref: forwardedRef,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -66,6 +68,15 @@ function DialogContent({
   const { parentContainer, overlayRef, overlayRoot, depth, zIndex: layerZIndex } = useLayerParent()
   const container = global ? undefined : parentContainer
   const layerStyle = { zIndex: layerZIndex }
+  const contentRef = React.useRef<HTMLDivElement>(null)
+  const setRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      contentRef.current = node
+      if (typeof forwardedRef === "function") forwardedRef(node)
+      else if (forwardedRef) forwardedRef.current = node
+    },
+    [forwardedRef],
+  )
   const content = (
     <div
       data-slot="dialog-positioner"
@@ -74,6 +85,7 @@ function DialogContent({
     >
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        ref={setRef}
         className={cn(
           "pointer-events-auto relative grid w-full max-w-[calc(100%-2rem)] gap-6 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
@@ -83,6 +95,17 @@ function DialogContent({
           onOpenAutoFocus?.(event);
           if (event.defaultPrevented) return;
           focusDialogInitialTarget(event);
+        }}
+        onPointerDownOutside={(event) => {
+          onPointerDownOutside?.(event);
+          if (event.defaultPrevented) return;
+          // Radix 以 React 合成事件的 defaultPrevented 判定指针按下是否在内容树内；
+          // 祖先在 document 捕获阶段取消 pointerdown（如 resizable-panels 分隔条）
+          // 会让该判定失效，把内容区内的按下误判为外部交互。这里以真实 DOM 目标纠正。
+          const target = event.detail.originalEvent.target;
+          if (target instanceof Node && contentRef.current?.contains(target)) {
+            event.preventDefault();
+          }
         }}
         {...props}
       >

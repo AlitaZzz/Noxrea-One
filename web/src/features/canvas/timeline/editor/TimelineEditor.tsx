@@ -23,6 +23,12 @@ import {
 import { Button } from "@/components/ui/button";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  type ResizablePanelHandle,
+} from "@/components/ui/resizable";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
@@ -114,6 +120,10 @@ import { FilmstripRuntimeProvider, useFilmstripRuntimeInstance } from "./filmstr
 import {
   clampSeconds,
   formatTimelineTime,
+  TIMELINE_ASSET_COLLAPSED_WIDTH,
+  TIMELINE_ASSET_DEFAULT_WIDTH,
+  TIMELINE_ASSET_MAX_WIDTH,
+  TIMELINE_ASSET_MIN_WIDTH,
   TIMELINE_DEFAULT_PX_PER_SECOND,
   TIMELINE_GUTTER_PX,
   TIMELINE_SPLITTER_SIZE,
@@ -133,7 +143,6 @@ import { TimelineHeader } from "./TimelineHeader";
 import { TimelineInspector } from "./TimelineInspector";
 import { TimelineRatioMenu } from "./TimelineRatioMenu";
 import { TimelineSourceBin } from "./TimelineSourceBin";
-import { TimelineSplitter, type TimelineSplitterHandle } from "./TimelineSplitter";
 import { TimelineTracks, type TimelineViewportController } from "./TimelineTracks";
 import { useTimelineLayout } from "./use-timeline-layout";
 
@@ -231,12 +240,26 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const hostInvalidRef = useRef(false);
   const lastSyncedDataRef = useRef<TimelineNodeData | null>(null);
   const historySessionRef = useRef<symbol | null>(null);
-  const heightSplitterRef = useRef<TimelineSplitterHandle>(null);
-  const assetSplitterRef = useRef<TimelineSplitterHandle>(null);
+  const timelinePanelRef = useRef<ResizablePanelHandle>(null);
+  const assetPanelRef = useRef<ResizablePanelHandle>(null);
+  const timelineGroupRef = useRef<HTMLDivElement>(null);
   // 引擎创建/重建时从 ref 读取最新会话值，主音量/静音不得进入引擎 effect 依赖
   const masterVolumeRef = useRef(1);
   const masterMutedRef = useRef(false);
   const previousPresetKeyRef = useRef(`${initialData.width}x${initialData.height}`);
+
+  // 高度目标（auto 重算 / manual 钳制）统一同步到 Resizable 面板；程序化调整不记为交互。
+  useEffect(() => {
+    timelinePanelRef.current?.resize(Math.max(0, layout.height - TIMELINE_SPLITTER_SIZE));
+  }, [layout.height]);
+
+  // 折叠状态与面板尺寸双向同步：按钮、Enter 与拖拽折叠都落到同一会话状态。
+  useEffect(() => {
+    const panel = assetPanelRef.current;
+    if (!panel) return;
+    if (layout.assetCollapsed && !panel.isCollapsed()) panel.collapse();
+    else if (!layout.assetCollapsed && panel.isCollapsed()) panel.expand();
+  }, [layout.assetCollapsed]);
 
   const duration = compositeDuration(draft.data);
   const spanSeconds = timelineSpanSeconds(draft.data);
@@ -1567,14 +1590,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
             active.blur();
             return;
           }
-          if (
-            heightSplitterRef.current?.isResizing()
-            || assetSplitterRef.current?.isResizing()
-            || active?.closest("[data-timeline-splitter]")
-          ) {
+          // Resizable 不消费分隔条拖拽中的 Esc（拖拽会话继续，pointerup 正常提交）；
+          // 分隔条聚焦（含拖拽中）时在此吞掉 Esc 并阻止 Dialog 关闭（10.3.3 / 10.6.7）。
+          if (active?.closest("[data-timeline-splitter]")) {
             event.preventDefault();
-            heightSplitterRef.current?.cancel();
-            assetSplitterRef.current?.cancel();
             return;
           }
           if (activeSelection.length > 0) {
@@ -1601,43 +1620,76 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           onCancelExport={() => exportAbortRef.current?.abort()}
         />
 
-        <div
-          className="grid min-h-0 flex-1"
-          style={{
-            gridTemplateColumns: `${layout.assetWidth}px ${TIMELINE_SPLITTER_SIZE}px minmax(0,1fr) ${layout.inspectorWidth}px`,
-          }}
-        >
-          <TimelineSourceBin
-            data={draft.data}
-            candidates={candidates}
-            probingKeys={probingKeys}
-            failedSourceIds={failedSourceIds}
-            uploading={uploading}
-            interactionDisabled={exporting}
-            collapsed={layout.assetCollapsed}
-            revealSignal={binRevealSignal}
-            onCollapsedChange={layout.setAssetCollapsed}
-            onAddSource={handlePlaceSource}
-            onAddCandidate={handleAddCandidate}
-            onRequestRemoveSource={setConfirmSourceRemoval}
-            onUploadFiles={(files) => { void handleUploadFiles(files); }}
-            onFocusTimeline={focusTimelineRegion}
-          />
-
-          <TimelineSplitter
-            ref={assetSplitterRef}
+        <div className="min-h-0 flex-1">
+          <ResizablePanelGroup
             orientation="vertical"
-            value={layout.assetWidth}
-            min={layout.assetMinWidth}
-            max={layout.assetMaxWidth}
-            label={t("timeline.layout.resizeWidth")}
-            disabled={layout.assetCollapsed}
-            onPreview={layout.previewAssetResize}
-            onCommit={layout.commitAssetResize}
-            onCancel={layout.cancelAssetResize}
-          />
+            elementRef={timelineGroupRef}
+            onLayoutChanged={(nextLayout, meta) => {
+              if (!meta.isUserInteraction) return;
+              const group = timelineGroupRef.current;
+              const percent = nextLayout["timeline-dock"];
+              if (!group || percent === undefined) return;
+              // 回调发生在 DOM 应用新布局之前，getSize() 读到的是旧像素值；
+              // 布局参数是本次的新百分比，按分组内容轴尺寸换算为提交高度。
+              const axisSize = group.getBoundingClientRect().height - TIMELINE_SPLITTER_SIZE;
+              layout.commitHeightResize((percent / 100) * axisSize + TIMELINE_SPLITTER_SIZE);
+            }}
+          >
+            <ResizablePanel
+              id="timeline-workspace"
+              className="h-full min-h-0"
+              style={{ overflow: "hidden" }}
+            >
+              <div className="flex h-full min-h-0">
+                <div className="min-w-0 flex-1">
+                  <ResizablePanelGroup
+                    orientation="horizontal"
+                    onLayoutChanged={() => {
+                      const panel = assetPanelRef.current;
+                      if (panel) layout.setAssetCollapsed(panel.isCollapsed());
+                    }}
+                  >
+                    <ResizablePanel
+                      id="timeline-assets"
+                      panelRef={assetPanelRef}
+                      defaultSize={TIMELINE_ASSET_DEFAULT_WIDTH}
+                      minSize={TIMELINE_ASSET_MIN_WIDTH}
+                      maxSize={TIMELINE_ASSET_MAX_WIDTH}
+                      collapsedSize={TIMELINE_ASSET_COLLAPSED_WIDTH}
+                      collapsible
+                      groupResizeBehavior="preserve-pixel-size"
+                      className="h-full min-h-0"
+                      style={{ overflow: "hidden" }}
+                    >
+                      <TimelineSourceBin
+                        data={draft.data}
+                        candidates={candidates}
+                        probingKeys={probingKeys}
+                        failedSourceIds={failedSourceIds}
+                        uploading={uploading}
+                        interactionDisabled={exporting}
+                        collapsed={layout.assetCollapsed}
+                        revealSignal={binRevealSignal}
+                        onCollapsedChange={layout.setAssetCollapsed}
+                        onAddSource={handlePlaceSource}
+                        onAddCandidate={handleAddCandidate}
+                        onRequestRemoveSource={setConfirmSourceRemoval}
+                        onUploadFiles={(files) => { void handleUploadFiles(files); }}
+                        onFocusTimeline={focusTimelineRegion}
+                      />
+                    </ResizablePanel>
 
-          <div className="@container/preview-transport flex min-h-0 flex-col bg-black">
+                    <ResizableHandle
+                      data-timeline-splitter
+                      aria-label={t("timeline.layout.resizeWidth")}
+                    />
+
+                    <ResizablePanel
+                      id="timeline-preview"
+                      className="h-full min-h-0"
+                      style={{ overflow: "hidden" }}
+                    >
+                      <div className="@container/preview-transport flex h-full min-h-0 flex-col bg-black">
             <div
               ref={previewStageRef}
               className="relative flex min-h-0 flex-1 items-center justify-center bg-neutral-900"
@@ -1756,104 +1808,115 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                 </div>
               </div>
             </div>
-          </div>
+                      </div>
+                    </ResizablePanel>
+                  </ResizablePanelGroup>
+                </div>
 
-          <TimelineInspector
-            data={draft.data}
-            selection={activeSelection}
-            selectedTrackId={activeSelectedTrackId}
-            collapsed={layout.inspectorCollapsed}
-            onCollapsedChange={layout.setInspectorCollapsed}
-            onSetTrackName={(trackId, name) =>
-              applyEdit((current) => setTrackName(current, trackId, name))}
-            onSetTrackVolume={(trackId, volume) =>
-              applyEdit((current) => setTrackVolume(current, trackId, volume))}
-            onSetTrackMuted={(trackId, muted) =>
-              applyEdit((current) => setTrackMuted(current, trackId, muted))}
-            onMoveTrack={(trackId, direction) =>
-              applyEdit((current) => moveVideoTrack(current, trackId, direction))}
-            onSetClipVolume={(trackId, clipId, volume) =>
-              applyEdit((current) => setClipVolume(current, trackId, clipId, volume))}
-            onSetClipMuted={(trackId, clipId, muted) =>
-              applyEdit((current) => setClipMuted(current, trackId, clipId, muted))}
-          />
-        </div>
+                <div
+                  className="shrink-0"
+                  style={{ width: layout.inspectorWidth }}
+                >
+                  <TimelineInspector
+                    data={draft.data}
+                    selection={activeSelection}
+                    selectedTrackId={activeSelectedTrackId}
+                    collapsed={layout.inspectorCollapsed}
+                    onCollapsedChange={layout.setInspectorCollapsed}
+                    onSetTrackName={(trackId, name) =>
+                      applyEdit((current) => setTrackName(current, trackId, name))}
+                    onSetTrackVolume={(trackId, volume) =>
+                      applyEdit((current) => setTrackVolume(current, trackId, volume))}
+                    onSetTrackMuted={(trackId, muted) =>
+                      applyEdit((current) => setTrackMuted(current, trackId, muted))}
+                    onMoveTrack={(trackId, direction) =>
+                      applyEdit((current) => moveVideoTrack(current, trackId, direction))}
+                    onSetClipVolume={(trackId, clipId, volume) =>
+                      applyEdit((current) => setClipVolume(current, trackId, clipId, volume))}
+                    onSetClipMuted={(trackId, clipId, muted) =>
+                      applyEdit((current) => setClipMuted(current, trackId, clipId, muted))}
+                  />
+                </div>
+              </div>
+            </ResizablePanel>
 
-        <TimelineSplitter
-          ref={heightSplitterRef}
-          orientation="horizontal"
-          value={layout.height}
-          min={layout.minHeight}
-          max={layout.maxHeight}
-          label={t("timeline.layout.resize")}
-          onPreview={layout.previewHeightResize}
-          onCommit={layout.commitHeightResize}
-          onCancel={layout.cancelHeightResize}
-          onReset={layout.resetHeightResize}
-        />
-
-        <div
-          className="shrink-0"
-          style={{ height: Math.max(0, layout.height - TIMELINE_SPLITTER_SIZE) }}
-        >
-          <FilmstripRuntimeProvider value={filmstripRuntime}>
-            <TimelineTracks
-              data={draft.data}
-              selection={activeSelection}
-              selectedTrackId={activeSelectedTrackId}
-              pxPerSecond={pxPerSecond}
-              spanSeconds={spanSeconds}
-              snapEnabled={snapEnabled}
-              interactionDisabled={exporting}
-              filmstripSuspended={previewSuspended}
-              scrollbarHeight={layout.scrollbarHeight}
-              onScrollbarHeightChange={layout.setScrollbarHeight}
-              getPlayheadTime={getPlayheadTime}
-              getData={getDraftData}
-              registerViewportController={registerViewportController}
-              registerPlayheadLine={registerPlayheadLine}
-              registerPlayheadHandle={registerPlayheadHandle}
-              failedSourceIds={failedSourceIds}
-              onSelectClip={handleSelectClip}
-              onSelectClips={handleSelectClips}
-              onSelectTrack={handleSelectTrack}
-              onSeekBegin={beginSeek}
-              onSeekPreview={previewSeek}
-              onSeekCommit={commitSeek}
-              onSeekCancel={cancelSeek}
-              onTrimPreview={previewTrimEdge}
-              onCommitCrossTrackMove={commitCrossTrackMove}
-              onCommitMoveGroup={commitMoveGroup}
-              onCommitClipToNewTrack={handleCommitClipToNewTrack}
-              onCommit={(edit) => { applyEdit(edit); }}
-              onDragStart={pausePlayback}
-              onDragActiveChange={setDragSessionActive}
-              onZoomChange={setPxPerSecond}
-              onToggleSnap={() => setSnapEnabled((value) => !value)}
-              onAddSourceToNewTrack={handleAddSourceToNewTrack}
-              onSetTrackMuted={(trackId, muted) =>
-                applyEdit((current) => setTrackMuted(current, trackId, muted))}
-              onSetTrackHidden={(trackId, hidden) =>
-                applyEdit((current) => setTrackHidden(current, trackId, hidden))}
-              onDropSource={handlePlaceSource}
-              canUndo={draft.canUndo && !exporting}
-              canRedo={draft.canRedo && !exporting}
-              onUndo={draft.undo}
-              onRedo={draft.redo}
-              canSplit={splitDisabledReason === null}
-              splitDisabledReason={splitDisabledReason}
-              onSplit={splitSelected}
-              canCutLeft={cutDisabledReason === null}
-              cutLeftDisabledReason={cutDisabledReason}
-              onCutLeft={() => cutSelected("left")}
-              canCutRight={cutDisabledReason === null}
-              cutRightDisabledReason={cutDisabledReason}
-              onCutRight={() => cutSelected("right")}
-              canDelete={deleteDisabledReason === null}
-              deleteDisabledReason={deleteDisabledReason}
-              onDelete={deleteSelected}
+            <ResizableHandle
+              data-timeline-splitter
+              aria-label={t("timeline.layout.resize")}
+              disableDoubleClick
+              onDoubleClick={() => layout.resetHeightResize()}
             />
-          </FilmstripRuntimeProvider>
+
+            <ResizablePanel
+              id="timeline-dock"
+              panelRef={timelinePanelRef}
+              defaultSize={Math.max(0, layout.height - TIMELINE_SPLITTER_SIZE)}
+              minSize={Math.max(0, layout.minHeight - TIMELINE_SPLITTER_SIZE)}
+              maxSize={Math.max(0, layout.maxHeight - TIMELINE_SPLITTER_SIZE)}
+              groupResizeBehavior="preserve-pixel-size"
+              className="h-full min-h-0"
+              style={{ overflow: "hidden" }}
+            >
+              <FilmstripRuntimeProvider value={filmstripRuntime}>
+                <TimelineTracks
+                  data={draft.data}
+                  selection={activeSelection}
+                  selectedTrackId={activeSelectedTrackId}
+                  pxPerSecond={pxPerSecond}
+                  spanSeconds={spanSeconds}
+                  snapEnabled={snapEnabled}
+                  interactionDisabled={exporting}
+                  filmstripSuspended={previewSuspended}
+                  scrollbarHeight={layout.scrollbarHeight}
+                  onScrollbarHeightChange={layout.setScrollbarHeight}
+                  getPlayheadTime={getPlayheadTime}
+                  getData={getDraftData}
+                  registerViewportController={registerViewportController}
+                  registerPlayheadLine={registerPlayheadLine}
+                  registerPlayheadHandle={registerPlayheadHandle}
+                  failedSourceIds={failedSourceIds}
+                  onSelectClip={handleSelectClip}
+                  onSelectClips={handleSelectClips}
+                  onSelectTrack={handleSelectTrack}
+                  onSeekBegin={beginSeek}
+                  onSeekPreview={previewSeek}
+                  onSeekCommit={commitSeek}
+                  onSeekCancel={cancelSeek}
+                  onTrimPreview={previewTrimEdge}
+                  onCommitCrossTrackMove={commitCrossTrackMove}
+                  onCommitMoveGroup={commitMoveGroup}
+                  onCommitClipToNewTrack={handleCommitClipToNewTrack}
+                  onCommit={(edit) => { applyEdit(edit); }}
+                  onDragStart={pausePlayback}
+                  onDragActiveChange={setDragSessionActive}
+                  onZoomChange={setPxPerSecond}
+                  onToggleSnap={() => setSnapEnabled((value) => !value)}
+                  onAddSourceToNewTrack={handleAddSourceToNewTrack}
+                  onSetTrackMuted={(trackId, muted) =>
+                    applyEdit((current) => setTrackMuted(current, trackId, muted))}
+                  onSetTrackHidden={(trackId, hidden) =>
+                    applyEdit((current) => setTrackHidden(current, trackId, hidden))}
+                  onDropSource={handlePlaceSource}
+                  canUndo={draft.canUndo && !exporting}
+                  canRedo={draft.canRedo && !exporting}
+                  onUndo={draft.undo}
+                  onRedo={draft.redo}
+                  canSplit={splitDisabledReason === null}
+                  splitDisabledReason={splitDisabledReason}
+                  onSplit={splitSelected}
+                  canCutLeft={cutDisabledReason === null}
+                  cutLeftDisabledReason={cutDisabledReason}
+                  onCutLeft={() => cutSelected("left")}
+                  canCutRight={cutDisabledReason === null}
+                  cutRightDisabledReason={cutDisabledReason}
+                  onCutRight={() => cutSelected("right")}
+                  canDelete={deleteDisabledReason === null}
+                  deleteDisabledReason={deleteDisabledReason}
+                  onDelete={deleteSelected}
+                />
+              </FilmstripRuntimeProvider>
+            </ResizablePanel>
+          </ResizablePanelGroup>
         </div>
 
         <ConfirmModal

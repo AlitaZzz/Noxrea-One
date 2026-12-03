@@ -2,10 +2,10 @@
  * 时间线全局快捷键的目标判定与动作解析（规则 4.10 / 10.8.3.7）。
  *
  * 先处理 Ctrl/Cmd+Z 撤销/重做（聚焦按钮、标签、滑杆等交互目标时仍可撤销），
- * 再处理 Delete/Backspace：它是选区级命令，只有文本编辑目标拥有该按键；
- * 其余按键跳过可编辑或可交互目标以及其他修饰键组合，避免控件原生键盘操作
- * 被播放、定位或切换吞掉。判定只基于语义角色与原生元素，不为单个控件叠加
- * 标记或分支。
+ * 再处理 Delete/Backspace：它是选区级命令，只有文本编辑目标和布局分隔条
+ * 拥有该按键；其余按键跳过可编辑或可交互目标以及其他修饰键组合，避免控件
+ * 原生键盘操作被播放、定位或切换吞掉。判定只基于语义角色与原生元素，不为
+ * 单个控件叠加标记或分支。
  */
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 
@@ -75,6 +75,11 @@ function isTextEditingTarget(target: EventTarget | null): boolean {
   return isEditableTarget(target);
 }
 
+/** 布局分隔条：方向键/Home/End/Enter 归组件所有，删除键也不得落到时间线选区。 */
+function isSeparatorTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[role="separator"]') !== null;
+}
+
 /**
  * 编辑器 chrome 禁止浏览器文本全选：非文本编辑目标上的 `Ctrl/Cmd+A` 必须消费。
  * 文本输入框、文本域与 contenteditable 保留原生全选；滑杆/复选框等非文本
@@ -132,9 +137,12 @@ export function resolveTimelineShortcut(
   }
   if (commandModifier || event.altKey === true) return null;
   // Delete/Backspace 是选区级命令：原生按钮只消费 Enter/Space，Tabs/滑杆/菜单等
-  // 非文本控件也不消费删除键，因此不得被交互目标守卫拦截；只有文本编辑目标让位。
+  // 非文本控件也不消费删除键，因此不得被交互目标守卫拦截；文本编辑目标与
+  // 布局分隔条让位（分隔条的键盘归 Resizable 组件，10.3.3）。
   if (event.key === "Delete" || event.key === "Backspace") {
-    return isTextEditingTarget(event.target) ? null : "delete";
+    return isTextEditingTarget(event.target) || isSeparatorTarget(event.target)
+      ? null
+      : "delete";
   }
   if (isTimelineShortcutTarget(event.target)) return null;
   switch (event.key) {

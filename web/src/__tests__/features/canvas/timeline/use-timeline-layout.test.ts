@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   autoTimelineHeight,
-  TIMELINE_ASSET_DEFAULT_WIDTH,
   TIMELINE_INSPECTOR_COLLAPSED_WIDTH,
   TIMELINE_INSPECTOR_WIDTH,
   TIMELINE_SCROLLBAR_FALLBACK_HEIGHT,
@@ -35,15 +34,26 @@ describe("useTimelineLayout", () => {
     expect(result.current.inspectorWidth).toBe(TIMELINE_INSPECTOR_COLLAPSED_WIDTH);
   });
 
-  it("重新挂载恢复默认折叠与默认资产栏宽度", () => {
+  it("提交高度进入 manual，重置回到 auto；重新挂载恢复默认", () => {
     const first = renderHook(() => useTimelineLayout(2));
+
+    act(() => first.result.current.commitHeightResize(340));
+    expect(first.result.current.height).toBe(340);
+
+    act(() => first.result.current.resetHeightResize());
+    expect(first.result.current.height).toBe(
+      autoTimelineHeight(2, TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
+    );
+
     act(() => first.result.current.setInspectorCollapsed(false));
-    act(() => first.result.current.commitAssetResize(340));
-    expect(first.result.current.assetWidth).toBe(340);
+    act(() => first.result.current.setAssetCollapsed(true));
     first.unmount();
 
     const second = renderHook(() => useTimelineLayout(2));
     expect(second.result.current.inspectorCollapsed).toBe(true);
-    expect(second.result.current.assetWidth).toBe(TIMELINE_ASSET_DEFAULT_WIDTH);
+    expect(second.result.current.assetCollapsed).toBe(false);
+    expect(second.result.current.height).toBe(
+      autoTimelineHeight(2, TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
+    );
   });
 });
