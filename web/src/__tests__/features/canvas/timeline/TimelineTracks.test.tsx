@@ -5148,8 +5148,8 @@ describe("TimelineTracks 10.12 时间线视野", () => {
 
   it("内容层与标尺内层同宽，W 由 CSS 变量提供下限", () => {
     const view = renderTracks(createEmptyTimelineData(), { pxPerSecond: 24, spanSeconds: 180 });
-    const section = view.container.querySelector("section");
-    expect(section?.style.getPropertyValue("--timeline-lane-width")).toBe("960px");
+    const card = view.container.querySelector<HTMLElement>("[data-slot='card']");
+    expect(card?.style.getPropertyValue("--timeline-lane-width")).toBe("960px");
 
     const lane = scrollLane(view.container);
     const content = lane.firstElementChild as HTMLElement;

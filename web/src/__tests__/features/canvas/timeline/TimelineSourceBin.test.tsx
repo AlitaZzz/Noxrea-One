@@ -113,9 +113,7 @@ function baseProps(overrides: Partial<TimelineSourceBinProps> = {}): TimelineSou
     failedSourceIds: new Set<string>(),
     uploading: false,
     interactionDisabled: false,
-    collapsed: false,
     revealSignal: 0,
-    onCollapsedChange: vi.fn(),
     onAddSource: vi.fn(() => false),
     onAddCandidate: vi.fn(async () => false),
     onRequestRemoveSource: vi.fn(),
@@ -143,19 +141,34 @@ function renderBin(overrides: Partial<TimelineSourceBinProps> = {}) {
 }
 
 describe("TimelineSourceBin 标签与筛选", () => {
-  it("默认素材箱标签，头部不显示标题与计数", () => {
-    renderBin();
+  it("默认已导入标签，无独立头部、标题与计数，面板移除 Card 默认内边距", () => {
+    const { container } = renderBin();
 
-    expect(screen.getByRole("tab", { name: "素材箱", selected: true })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "已导入", selected: true })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "画布资产" })).toBeTruthy();
+    expect(container.querySelector(".h-10")).toBeNull();
     expect(screen.queryByText("素材")).toBeNull();
     expect(screen.queryByText("1")).toBeNull();
     expect(screen.getByRole("button", { name: "添加 已有素材" })).toBeTruthy();
     expect(screen.queryByText("已添加")).toBeNull();
     expect(document.querySelectorAll(".sr-only")).toHaveLength(2);
+
+    const card = container.querySelector<HTMLElement>("[data-slot='card']");
+    expect(card?.className).toContain("gap-0");
+    expect(card?.className).toContain("py-0");
+    expect(card?.className).toContain("overflow-hidden");
   });
 
-  it("素材箱卡片不提供「添加到新轨」操作", () => {
+  it("上传按钮位于标签行右侧", () => {
+    renderBin();
+
+    const tablist = screen.getByRole("tablist", { name: "素材来源" });
+    const upload = screen.getByRole("button", { name: "上传" });
+    expect(tablist.parentElement?.contains(upload)).toBe(true);
+    expect(upload.className).toContain("size-6");
+  });
+
+  it("已导入卡片不提供「添加到新轨」操作", () => {
     const { props } = renderBin();
 
     expect(
@@ -165,7 +178,7 @@ describe("TimelineSourceBin 标签与筛选", () => {
     ).toBeNull();
   });
 
-  it("素材箱仅在素材已放到轨道时显示已添加角标", () => {
+  it("已导入仅在素材已放到轨道时显示已添加角标", () => {
     const fixture = setup();
     const placed = placeSourceClip(fixture.data, fixture.data.sources[0].id, 0, null);
     if (!placed.ok) throw new Error("place failed");
@@ -208,18 +221,18 @@ describe("TimelineSourceBin 标签与筛选", () => {
     expect(screen.queryByRole("button", { name: "添加 新素材" })).toBeNull();
   });
 
-  it("上传成功信号切回素材箱并重置筛选", () => {
+  it("上传成功信号切回已导入并重置筛选", () => {
     const { rerenderBin } = renderBin();
     switchTab("画布资产");
     fireEvent.click(screen.getByRole("radio", { name: "视频" }));
 
     rerenderBin({ revealSignal: 1 });
 
-    expect(screen.getByRole("tab", { name: "素材箱", selected: true })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "已导入", selected: true })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "全部", checked: true })).toBeTruthy();
   });
 
-  it("失效素材在素材箱与画布资产都标记缺失并禁用添加", async () => {
+  it("失效素材在已导入与画布资产都标记缺失并禁用添加", async () => {
     const fixture = setup();
     const failedId = fixture.data.sources[0].id;
     const placed = placeSourceClip(fixture.data, failedId, 0, null);
@@ -306,18 +319,6 @@ describe("TimelineSourceBin 标签与筛选", () => {
     expect((upload as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("折叠再展开保留标签与筛选", () => {
-    const { rerenderBin } = renderBin();
-    switchTab("画布资产");
-    fireEvent.click(screen.getByRole("radio", { name: "视频" }));
-
-    rerenderBin({ collapsed: true });
-    expect(screen.queryByRole("tab", { name: "画布资产" })).toBeNull();
-
-    rerenderBin({ collapsed: false });
-    expect(screen.getByRole("tab", { name: "画布资产", selected: true })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "视频", checked: true })).toBeTruthy();
-  });
 });
 
 describe("TimelineSourceBin 素材卡片悬浮预览", () => {
@@ -519,14 +520,14 @@ function twoSourceData(): TimelineNodeData {
   return data;
 }
 
-describe("TimelineSourceBin 素材箱拖放源（10.23）", () => {
-  it("素材箱有效卡片写入时间线专用载荷，画布资产标签不起拖", () => {
+describe("TimelineSourceBin 已导入拖放源（10.23）", () => {
+  it("已导入有效卡片写入时间线专用载荷，画布资产标签不起拖", () => {
     const { props } = renderBin();
     const { transfer, values } = dragTransfer();
 
     const thumbnails = document.querySelectorAll<HTMLElement>(".relative.size-full");
     const sourceThumb = Array.from(thumbnails).find((node) => node.draggable);
-    if (!sourceThumb) throw new Error("素材箱缩略图未渲染为可拖拽");
+    if (!sourceThumb) throw new Error("已导入缩略图未渲染为可拖拽");
     fireEvent.dragStart(sourceThumb, { dataTransfer: transfer });
 
     expect(transfer.effectAllowed).toBe("copy");
@@ -562,7 +563,7 @@ describe("TimelineSourceBin 素材箱拖放源（10.23）", () => {
     const label = props.data.sources[0].label;
     const latestPreview = () => [...hoverPreviews].reverse().find((preview) => preview.name === label);
     const thumb = draggableThumbnails()[0];
-    if (!thumb) throw new Error("素材箱缩略图未渲染为可拖拽");
+    if (!thumb) throw new Error("已导入缩略图未渲染为可拖拽");
     const { transfer } = dragTransfer();
 
     expect(latestPreview()?.dismissed).toBe(false);

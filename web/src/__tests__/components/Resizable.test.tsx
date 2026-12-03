@@ -35,4 +35,24 @@ describe("components/ui/resizable", () => {
     expect(handle).toHaveAttribute("aria-label", "调整资产栏宽度");
     expect(handle).toHaveAttribute("data-testid", "handle");
   });
+
+  it("分隔条采用 6px 布局轨道、1px 居中视觉线与不越界的命中区", () => {
+    const { container } = render(
+      <ResizablePanelGroup orientation="horizontal">
+        <ResizablePanel defaultSize={280}>A</ResizablePanel>
+        <ResizableHandle data-testid="vertical-handle" aria-label="竖向分隔条" />
+        <ResizablePanel>B</ResizablePanel>
+      </ResizablePanelGroup>,
+    );
+
+    const handle = container.querySelector('[data-testid="vertical-handle"]')!;
+    expect(handle.className).toContain("w-1.5");
+    expect(handle.className).toContain("before:left-1/2");
+    expect(handle.className).toContain("before:w-px");
+    expect(handle.className).toContain("aria-[orientation=horizontal]:h-1.5");
+    expect(handle.className).toContain("aria-[orientation=horizontal]:before:top-1/2");
+    expect(handle.className).toContain("aria-[orientation=horizontal]:before:h-px");
+    expect(handle.className).toContain("after:w-4");
+    expect(handle.className).toContain("aria-[orientation=horizontal]:after:h-full");
+  });
 });

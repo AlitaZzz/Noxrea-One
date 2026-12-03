@@ -11,17 +11,11 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowUpOutlined,
   DownOutlined,
-  LeftOutlined,
-  RightOutlined,
   VolumeMuteIcon,
   VolumeUpIcon,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -41,8 +35,6 @@ export interface TimelineInspectorProps {
   data: TimelineNodeData;
   selection: readonly TimelineClipRef[];
   selectedTrackId: string | null;
-  collapsed: boolean;
-  onCollapsedChange: (collapsed: boolean) => void;
   onSetTrackName: (trackId: string, name: string) => void;
   onSetTrackVolume: (trackId: string, volume: number) => void;
   onSetTrackMuted: (trackId: string, muted: boolean) => void;
@@ -151,17 +143,7 @@ function TrackNameEditor({
 
 export function TimelineInspector(props: TimelineInspectorProps) {
   const { t } = useTranslation();
-  const { data, selection, collapsed, onCollapsedChange } = props;
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const handleOpenChange = (open: boolean) => {
-    if (!open) {
-      const active = document.activeElement as HTMLElement | null;
-      if (active && contentRef.current?.contains(active)) active.blur();
-      triggerRef.current?.focus();
-    }
-    onCollapsedChange(!open);
-  };
+  const { data, selection } = props;
   const sourceById = sourceMap(data.sources);
   // 主片段是集合末项；失效引用由父级过滤，这里只做一次防御性解析。
   const primaryRef = selection.length > 0 ? selection[selection.length - 1] : undefined;
@@ -188,51 +170,19 @@ export function TimelineInspector(props: TimelineInspectorProps) {
     : -1;
 
   return (
-    <Collapsible
-      open={!collapsed}
-      onOpenChange={handleOpenChange}
-      className="flex h-full min-h-0"
-    >
-      <aside className="flex h-full min-h-0 w-full flex-col border-l border-border bg-card/60">
-        <div
-          className={
-            collapsed
-              ? "flex shrink-0 items-center justify-center py-2"
-              : "flex h-10 shrink-0 items-center justify-between gap-2 px-3 text-xs font-medium text-foreground"
-          }
-        >
-          {!collapsed && (
-            <span className="min-w-0 flex-1 truncate">
-              {multiSelect
-                ? t("timeline.inspector.multiSelected", { count: selection.length })
-                : clip
-                  ? t("timeline.inspector.clip")
-                  : track
-                    ? t("timeline.inspector.track")
-                    : t("timeline.inspector.title")}
-            </span>
-          )}
-          <CollapsibleTrigger asChild>
-            <Button
-              ref={triggerRef}
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={
-                collapsed
-                  ? t("timeline.inspector.expand")
-                  : t("timeline.inspector.collapse")
-              }
-            >
-              {collapsed ? <LeftOutlined /> : <RightOutlined />}
-            </Button>
-          </CollapsibleTrigger>
-        </div>
-        <CollapsibleContent className="flex min-h-0 flex-1 flex-col">
-          <div
-            ref={contentRef}
-            className="scrollbar-ui min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-3"
-          >
+  <Card className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0">
+    <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-3 text-xs font-medium text-foreground">
+      <span className="min-w-0 flex-1 truncate">
+        {multiSelect
+          ? t("timeline.inspector.multiSelected", { count: selection.length })
+          : clip
+            ? t("timeline.inspector.clip")
+            : track
+              ? t("timeline.inspector.track")
+              : t("timeline.inspector.title")}
+      </span>
+    </div>
+      <div className="scrollbar-ui min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-3">
             {!clip && !track && (
               <p className="pt-6 text-center text-xs text-muted-foreground">
                 {t("timeline.inspector.empty")}
@@ -403,9 +353,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                 )}
               </>
             )}
-          </div>
-        </CollapsibleContent>
-      </aside>
-    </Collapsible>
+      </div>
+    </Card>
   );
 }

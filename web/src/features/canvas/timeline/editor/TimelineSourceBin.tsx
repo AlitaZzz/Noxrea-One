@@ -1,10 +1,10 @@
 /**
- * 时间线素材面板：「素材箱」「画布资产」双标签 + 类型筛选 + 双列网格 + 上传入口。
+ * 时间线素材面板：「已导入」「画布资产」双标签 + 类型筛选 + 双列网格 + 上传入口。
  *
- * 素材箱是时间线文档的一部分；条目即使未被片段使用也计入文件引用（规则 8.2）。
+ * 「已导入」是时间线文档的一部分；条目即使未被片段使用也计入文件引用（规则 8.2）。
  * 视频/图片缩略图使用渲染期 `?w=` 派生，不写入文档（规则 3.9）。
- * 标签与筛选状态由面板壳层持有：折叠只卸载内容，展开后保持当前标签与筛选（规则 10.8.2）。
- * 上传成功且至少加入一个源后，父级递增 `revealSignal`，这里切回素材箱、重置筛选并回到顶部。
+ * 标签与筛选状态由面板壳层持有，面板宽度由外层 Resizable 控制。
+ * 上传成功且至少加入一个源后，父级递增 `revealSignal`，这里切回「已导入」、重置筛选并回到顶部。
  */
 "use client";
 
@@ -21,24 +21,21 @@ import { ResolvedImage } from "@/components/media/ResolvedMedia";
 import { StaticAudioWaveform } from "@/components/media/StaticAudioWaveform";
 import {
   DeleteOutlined,
-  LeftOutlined,
   LoadingOutlined,
   PlusOutlined,
-  RightOutlined,
   UploadOutlined,
   WarningOutlined,
 } from "@/components/ui/AppIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   TIMELINE_MAX_CLIPS,
   type TimelineNodeData,
@@ -58,10 +55,8 @@ export interface TimelineSourceBinProps {
   uploading: boolean;
   /** 导出等不可编辑阶段：禁用上传、添加、移除与起拖。 */
   interactionDisabled: boolean;
-  collapsed: boolean;
-  /** 上传成功并加入至少一个源后由父级递增，用于切回素材箱并回到顶部 */
+  /** 上传成功并加入至少一个源后由父级递增，用于切回「已导入」并回到顶部 */
   revealSignal: number;
-  onCollapsedChange: (collapsed: boolean) => void;
   /** 返回是否提交成功；成功后按输入方式决定是否交接焦点（10.8.2.12） */
   onAddSource: (sourceId: string) => boolean;
   /** 返回是否提交成功；探测与提交为异步路径 */
@@ -86,7 +81,8 @@ function clipCountOf(data: TimelineNodeData, sourceId: string): number {
 }
 
 /** 卡片操作图标的统一尺寸与投影：叠在任意缩略图上保持边缘可辨 */
-const CARD_ACTION_ICON_CLASS = "size-3.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.55)]";
+const CARD_ACTION_ICON_CLASS =
+  "size-3.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.55)]";
 
 /**
  * 添加成功后的焦点交接（10.8.2.12）：
@@ -123,9 +119,13 @@ function CardActionButton({
 }) {
   const { t } = useTranslation();
   // 禁用时在可访问名称中保留动作与素材标签，再追加原因，避免多个「已添加」按钮无法区分
-  const text = disabled && disabledLabel
-    ? t("timeline.actions.disabledReason", { action: label, reason: disabledLabel })
-    : label;
+  const text =
+    disabled && disabledLabel
+      ? t("timeline.actions.disabledReason", {
+          action: label,
+          reason: disabledLabel,
+        })
+      : label;
   return (
     <Button
       type="button"
@@ -185,16 +185,24 @@ function AssetCard({
     <div
       className="relative size-full"
       draggable={Boolean(drag)}
-      onDragStart={drag ? (event) => {
-        dragTokenRef.current = drag.onDragStart(event);
-        setDragging(true);
-      } : undefined}
-      onDragEnd={drag ? () => {
-        setDragging(false);
-        const token = dragTokenRef.current;
-        dragTokenRef.current = undefined;
-        if (token) drag.onDragEnd(token);
-      } : undefined}
+      onDragStart={
+        drag
+          ? (event) => {
+              dragTokenRef.current = drag.onDragStart(event);
+              setDragging(true);
+            }
+          : undefined
+      }
+      onDragEnd={
+        drag
+          ? () => {
+              setDragging(false);
+              const token = dragTokenRef.current;
+              dragTokenRef.current = undefined;
+              if (token) drag.onDragEnd(token);
+            }
+          : undefined
+      }
     >
       {kind === "audio" ? (
         <div className="relative size-full bg-[#21323d]">
@@ -283,9 +291,7 @@ export function TimelineSourceBin({
   failedSourceIds,
   uploading,
   interactionDisabled,
-  collapsed,
   revealSignal,
-  onCollapsedChange,
   onAddSource,
   onAddCandidate,
   onRequestRemoveSource,
@@ -294,31 +300,35 @@ export function TimelineSourceBin({
 }: TimelineSourceBinProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<SourceTab>("bin");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
 
-  const sourceBySrc = new Map(data.sources.map((source) => [source.src, source]));
+  const sourceBySrc = new Map(
+    data.sources.map((source) => [source.src, source]),
+  );
   const matchesFilter = (kind: TimelineSource["kind"]) =>
     kindFilter === "all" || kindFilter === kind;
-  const filteredSources = data.sources.filter((source) => matchesFilter(source.kind));
-  const filteredCandidates = candidates.filter((candidate) => matchesFilter(candidate.kind));
+  const filteredSources = data.sources.filter((source) =>
+    matchesFilter(source.kind),
+  );
+  const filteredCandidates = candidates.filter((candidate) =>
+    matchesFilter(candidate.kind),
+  );
   const clipLimitReached = totalClipCount(data) >= TIMELINE_MAX_CLIPS;
   const uploadDisabled = interactionDisabled || uploading || clipLimitReached;
   const uploadText = interactionDisabled
     ? t("timeline.actions.disabledReason", {
-      action: t("timeline.bin.upload"),
-      reason: t("timeline.tracks.exporting"),
-    })
+        action: t("timeline.bin.upload"),
+        reason: t("timeline.tracks.exporting"),
+      })
     : uploading
       ? t("timeline.bin.uploading")
       : clipLimitReached
         ? t("timeline.actions.disabledReason", {
-          action: t("timeline.bin.upload"),
-          reason: t("timeline.editError.clip-limit"),
-        })
+            action: t("timeline.bin.upload"),
+            reason: t("timeline.editError.clip-limit"),
+          })
         : t("timeline.bin.upload");
   const uploadButton = (
     <Button
@@ -334,7 +344,7 @@ export function TimelineSourceBin({
     </Button>
   );
 
-  // 上传成功后的显隐：先切回素材箱并重置筛选，渲染提交后再滚动到顶部。
+  // 上传成功后的显隐：先切回「已导入」并重置筛选，渲染提交后再滚动到顶部。
   const lastRevealRef = useRef(revealSignal);
   const pendingRevealRef = useRef(false);
   useEffect(() => {
@@ -351,23 +361,21 @@ export function TimelineSourceBin({
     if (listRef.current) listRef.current.scrollTop = 0;
   });
 
-  const handleOpenChange = (open: boolean) => {
-    if (!open) {
-      const active = document.activeElement as HTMLElement | null;
-      if (active && contentRef.current?.contains(active)) triggerRef.current?.focus();
-    }
-    onCollapsedChange(!open);
-  };
-
   const tabList = (
-    <TabsList aria-label={t("timeline.bin.tabs.label")} className="h-8! w-full">
-      <TabsTrigger value="bin" className="text-xs">
-        {t("timeline.bin.tabs.bin")}
-      </TabsTrigger>
-      <TabsTrigger value="canvas" className="text-xs">
-        {t("timeline.bin.tabs.canvas")}
-      </TabsTrigger>
-    </TabsList>
+    <div className="flex min-w-0 items-center gap-2">
+      <TabsList
+        aria-label={t("timeline.bin.tabs.label")}
+        className="h-8! min-w-0 flex-1"
+      >
+        <TabsTrigger value="bin" className="min-w-0 text-xs">
+          {t("timeline.bin.tabs.bin")}
+        </TabsTrigger>
+        <TabsTrigger value="canvas" className="min-w-0 text-xs">
+          {t("timeline.bin.tabs.canvas")}
+        </TabsTrigger>
+      </TabsList>
+      {uploadButton}
+    </div>
   );
 
   const filterRow = (
@@ -380,7 +388,11 @@ export function TimelineSourceBin({
       aria-label={t("timeline.bin.filter.label")}
       className="w-full"
     >
-      <ToggleGroupItem value="all" size="sm" className="min-w-0 flex-1 px-1 text-[11px]">
+      <ToggleGroupItem
+        value="all"
+        size="sm"
+        className="min-w-0 flex-1 px-1 text-[11px]"
+      >
         {t("timeline.bin.filter.all")}
       </ToggleGroupItem>
       {(["image", "video", "audio"] as const).map((kind) => (
@@ -397,191 +409,227 @@ export function TimelineSourceBin({
   );
 
   return (
-    <Collapsible
-      open={!collapsed}
-      onOpenChange={handleOpenChange}
-      className="flex h-full min-h-0"
-    >
-      <aside className="flex h-full min-h-0 w-full flex-col bg-card/60">
-        <div
-          className={
-            collapsed
-              ? "flex shrink-0 flex-col items-center gap-2 py-2"
-              : "flex h-10 shrink-0 items-center justify-between gap-2 px-3"
-          }
+    <Card className="h-full min-h-0 w-full gap-0 overflow-hidden py-0">
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*,audio/*"
+        className="hidden"
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          // 导出中按钮已禁用；文件选择器在此之前已打开时也不得绕过硬性禁用
+          if (!interactionDisabled && files.length > 0) onUploadFiles(files);
+        }}
+      />
+
+      <div className="flex min-h-0 flex-1 flex-col px-2 pt-2 pb-3">
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value as SourceTab)}
+          className="flex min-h-0 flex-1 flex-col gap-0"
         >
-          <CollapsibleTrigger asChild>
-            <Button
-              ref={triggerRef}
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={
-                collapsed ? t("timeline.bin.expand") : t("timeline.bin.collapse")
-              }
+          <div className="shrink-0">{tabList}</div>
+          <div className="mt-2 shrink-0">{filterRow}</div>
+
+          <TabsContent
+            value="bin"
+            className="mt-2 flex min-h-0 flex-1 flex-col"
+          >
+            <div
+              ref={listRef}
+              className="scrollbar-ui min-h-0 flex-1 overflow-y-auto"
             >
-              {collapsed ? <RightOutlined /> : <LeftOutlined />}
-            </Button>
-          </CollapsibleTrigger>
-          {uploadDisabled ? <span className="inline-flex">{uploadButton}</span> : uploadButton}
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            accept="image/*,video/*,audio/*"
-            className="hidden"
-            onChange={(event) => {
-              const files = Array.from(event.target.files ?? []);
-              event.target.value = "";
-              // 导出中按钮已禁用；文件选择器在此之前已打开时也不得绕过硬性禁用
-              if (!interactionDisabled && files.length > 0) onUploadFiles(files);
-            }}
-          />
-        </div>
-
-        <CollapsibleContent className="flex min-h-0 flex-1 flex-col px-2 pb-3">
-          <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
-            <Tabs
-              value={tab}
-              onValueChange={(value) => setTab(value as SourceTab)}
-              className="mt-1 flex min-h-0 flex-1 flex-col gap-0"
-            >
-              <div className="shrink-0">{tabList}</div>
-              <div className="mt-2 shrink-0">{filterRow}</div>
-
-              <TabsContent value="bin" className="mt-2 flex min-h-0 flex-1 flex-col">
-                <div ref={listRef} className="scrollbar-ui min-h-0 flex-1 overflow-y-auto">
-                  {data.sources.length === 0 ? (
-                    <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                      {t("timeline.bin.empty")}
-                    </p>
-                  ) : filteredSources.length === 0 ? (
-                    <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                      {t("timeline.bin.emptyFilter")}
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2">
-                      {filteredSources.map((source) => {
-                        const usage = clipCountOf(data, source.id);
-                        const failed = failedSourceIds.has(source.id);
-                        return (
-                          <div key={source.id} className="relative">
-                            <AssetCard
-                              kind={source.kind}
-                              src={source.src}
-                              label={source.label}
-                              addedLabel={usage > 0 ? t("timeline.bin.added") : undefined}
-                              warningLabel={failed ? t("timeline.inspector.missingSource") : undefined}
-                              durationText={durationTextOf(source)}
-                              meta={
-                                usage > 0
-                                  ? t("timeline.bin.inUse", { count: usage })
-                                  : t("timeline.bin.unused")
-                              }
-                              actions={
-                                <>
-                                  <CardActionButton
-                                    label={t("timeline.bin.add", { label: source.label })}
-                                    disabled={failed || interactionDisabled}
-                                    disabledLabel={interactionDisabled
-                                      ? t("timeline.tracks.exporting")
-                                      : failed
-                                        ? t("timeline.inspector.missingSource")
-                                        : null}
-                                    onClick={(event) => {
-                                      handoffFocusAfterAdd(
-                                        event.currentTarget,
-                                        event.detail === 0,
-                                        onAddSource(source.id),
-                                        onFocusTimeline,
-                                      );
-                                    }}
-                                    icon={<PlusOutlined className={CARD_ACTION_ICON_CLASS} />}
-                                  />
-                                  <CardActionButton
-                                    label={t("timeline.bin.remove", { label: source.label })}
-                                    disabled={interactionDisabled}
-                                    disabledLabel={interactionDisabled ? t("timeline.tracks.exporting") : null}
-                                    onClick={() => onRequestRemoveSource(source.id)}
-                                    icon={<DeleteOutlined className={CARD_ACTION_ICON_CLASS} />}
-                                  />
-                                </>
-                              }
-                              drag={failed || interactionDisabled ? undefined : {
-                                onDragStart: (event) => writeTimelineSourceDrag(event, source.id),
-                                onDragEnd: (token) => endTimelineSourceDrag(token),
-                              }}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </TabsContent>
-
-              <TabsContent value="canvas" className="mt-2 flex min-h-0 flex-1 flex-col">
-                <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto">
-                  {candidates.length === 0 ? (
-                    <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                      {t("timeline.bin.noCanvasNodes")}
-                    </p>
-                  ) : filteredCandidates.length === 0 ? (
-                    <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                      {t("timeline.bin.emptyFilter")}
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2">
-                      {filteredCandidates.map((candidate) => {
-                        const matched = sourceBySrc.get(candidate.src);
-                        const added = matched !== undefined;
-                        const probing = probingKeys.has(candidate.src);
-                        const failed = matched !== undefined && failedSourceIds.has(matched.id);
-                        return (
-                          <AssetCard
-                            key={candidate.nodeId}
-                            kind={candidate.kind}
-                            src={candidate.src}
-                            label={candidate.label}
-                            addedLabel={added ? t("timeline.bin.added") : undefined}
-                            warningLabel={failed ? t("timeline.inspector.missingSource") : undefined}
-                            durationText={durationTextOf(matched)}
-                            meta={t(`timeline.sourceKind.${candidate.kind}`)}
-                            actions={
+              {data.sources.length === 0 ? (
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                  {t("timeline.bin.empty")}
+                </p>
+              ) : filteredSources.length === 0 ? (
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                  {t("timeline.bin.emptyFilter")}
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {filteredSources.map((source) => {
+                    const usage = clipCountOf(data, source.id);
+                    const failed = failedSourceIds.has(source.id);
+                    return (
+                      <div key={source.id} className="relative">
+                        <AssetCard
+                          kind={source.kind}
+                          src={source.src}
+                          label={source.label}
+                          addedLabel={
+                            usage > 0 ? t("timeline.bin.added") : undefined
+                          }
+                          warningLabel={
+                            failed
+                              ? t("timeline.inspector.missingSource")
+                              : undefined
+                          }
+                          durationText={durationTextOf(source)}
+                          meta={
+                            usage > 0
+                              ? t("timeline.bin.inUse", { count: usage })
+                              : t("timeline.bin.unused")
+                          }
+                          actions={
+                            <>
                               <CardActionButton
-                                label={t("timeline.bin.add", { label: candidate.label })}
-                                disabled={added || probing || failed || interactionDisabled}
-                                disabledLabel={interactionDisabled
-                                  ? t("timeline.tracks.exporting")
-                                  : failed
-                                    ? t("timeline.inspector.missingSource")
-                                    : added
-                                      ? t("timeline.bin.added")
-                                      : null}
+                                label={t("timeline.bin.add", {
+                                  label: source.label,
+                                })}
+                                disabled={failed || interactionDisabled}
+                                disabledLabel={
+                                  interactionDisabled
+                                    ? t("timeline.tracks.exporting")
+                                    : failed
+                                      ? t("timeline.inspector.missingSource")
+                                      : null
+                                }
                                 onClick={(event) => {
-                                  // currentTarget 在 await 后会被清空，先捕获触发按钮与输入方式
-                                  const trigger = event.currentTarget;
-                                  const keyboard = event.detail === 0;
-                                  void onAddCandidate(candidate).then((succeeded) => {
-                                    handoffFocusAfterAdd(trigger, keyboard, succeeded, onFocusTimeline);
-                                  });
+                                  handoffFocusAfterAdd(
+                                    event.currentTarget,
+                                    event.detail === 0,
+                                    onAddSource(source.id),
+                                    onFocusTimeline,
+                                  );
                                 }}
-                                icon={probing
-                                  ? <LoadingOutlined spin className={CARD_ACTION_ICON_CLASS} />
-                                  : <PlusOutlined className={CARD_ACTION_ICON_CLASS} />}
+                                icon={
+                                  <PlusOutlined
+                                    className={CARD_ACTION_ICON_CLASS}
+                                  />
+                                }
                               />
+                              <CardActionButton
+                                label={t("timeline.bin.remove", {
+                                  label: source.label,
+                                })}
+                                disabled={interactionDisabled}
+                                disabledLabel={
+                                  interactionDisabled
+                                    ? t("timeline.tracks.exporting")
+                                    : null
+                                }
+                                onClick={() => onRequestRemoveSource(source.id)}
+                                icon={
+                                  <DeleteOutlined
+                                    className={CARD_ACTION_ICON_CLASS}
+                                  />
+                                }
+                              />
+                            </>
+                          }
+                          drag={
+                            failed || interactionDisabled
+                              ? undefined
+                              : {
+                                  onDragStart: (event) =>
+                                    writeTimelineSourceDrag(event, source.id),
+                                  onDragEnd: (token) =>
+                                    endTimelineSourceDrag(token),
+                                }
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </TabsContent>
+
+          <TabsContent
+            value="canvas"
+            className="mt-2 flex min-h-0 flex-1 flex-col"
+          >
+            <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto">
+              {candidates.length === 0 ? (
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                  {t("timeline.bin.noCanvasNodes")}
+                </p>
+              ) : filteredCandidates.length === 0 ? (
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                  {t("timeline.bin.emptyFilter")}
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {filteredCandidates.map((candidate) => {
+                    const matched = sourceBySrc.get(candidate.src);
+                    const added = matched !== undefined;
+                    const probing = probingKeys.has(candidate.src);
+                    const failed =
+                      matched !== undefined && failedSourceIds.has(matched.id);
+                    return (
+                      <AssetCard
+                        key={candidate.nodeId}
+                        kind={candidate.kind}
+                        src={candidate.src}
+                        label={candidate.label}
+                        addedLabel={added ? t("timeline.bin.added") : undefined}
+                        warningLabel={
+                          failed
+                            ? t("timeline.inspector.missingSource")
+                            : undefined
+                        }
+                        durationText={durationTextOf(matched)}
+                        meta={t(`timeline.sourceKind.${candidate.kind}`)}
+                        actions={
+                          <CardActionButton
+                            label={t("timeline.bin.add", {
+                              label: candidate.label,
+                            })}
+                            disabled={
+                              added || probing || failed || interactionDisabled
+                            }
+                            disabledLabel={
+                              interactionDisabled
+                                ? t("timeline.tracks.exporting")
+                                : failed
+                                  ? t("timeline.inspector.missingSource")
+                                  : added
+                                    ? t("timeline.bin.added")
+                                    : null
+                            }
+                            onClick={(event) => {
+                              // currentTarget 在 await 后会被清空，先捕获触发按钮与输入方式
+                              const trigger = event.currentTarget;
+                              const keyboard = event.detail === 0;
+                              void onAddCandidate(candidate).then(
+                                (succeeded) => {
+                                  handoffFocusAfterAdd(
+                                    trigger,
+                                    keyboard,
+                                    succeeded,
+                                    onFocusTimeline,
+                                  );
+                                },
+                              );
+                            }}
+                            icon={
+                              probing ? (
+                                <LoadingOutlined
+                                  spin
+                                  className={CARD_ACTION_ICON_CLASS}
+                                />
+                              ) : (
+                                <PlusOutlined
+                                  className={CARD_ACTION_ICON_CLASS}
+                                />
+                              )
                             }
                           />
-                        );
-                      })}
-                    </div>
-                  )}
+                        }
+                      />
+                    );
+                  })}
                 </div>
-              </TabsContent>
-            </Tabs>
-          </div>
-        </CollapsibleContent>
-      </aside>
-    </Collapsible>
+              )}
+            </div>
+          </TabsContent>
+        </Tabs>
+      </div>
+    </Card>
   );
 }

@@ -46,16 +46,14 @@ export const TIMELINE_MIN_VISIBLE_SPAN_SECONDS = 10;
 
 /** 编辑器布局：顶栏、分隔条、轨道工具栏、轨道头与面板尺寸（规则 10.3/10.4） */
 export const TIMELINE_HEADER_HEIGHT = 48;
-/** 分隔条可见厚度：官方默认 Handle 为 1px 线（`h-px`/`w-px`）；指针命中区由组件扩展，不占布局。 */
-export const TIMELINE_SPLITTER_SIZE = 1;
+/** 分隔条布局轨道厚度；可见线固定 1px，由 `components/ui/resizable` 的 `before` 绘制，命中区不占布局。 */
+export const TIMELINE_SPLITTER_SIZE = 6;
 export const TIMELINE_TOOLBAR_HEIGHT = 36;
 export const TIMELINE_TRACK_HEADER_WIDTH = 100;
-export const TIMELINE_ASSET_DEFAULT_WIDTH = 280;
-export const TIMELINE_ASSET_MIN_WIDTH = 240;
-export const TIMELINE_ASSET_MAX_WIDTH = 360;
-export const TIMELINE_ASSET_COLLAPSED_WIDTH = 48;
-export const TIMELINE_INSPECTOR_WIDTH = 300;
-export const TIMELINE_INSPECTOR_COLLAPSED_WIDTH = 48;
+/** 两侧面板共用同一套 Resizable 像素约束；字符串避免 v4 把数字按百分比处理。 */
+export const TIMELINE_SIDE_PANEL_DEFAULT_SIZE = "280px";
+export const TIMELINE_SIDE_PANEL_MIN_SIZE = "240px";
+export const TIMELINE_SIDE_PANEL_MAX_SIZE = "360px";
 export const TIMELINE_SCROLLBAR_FALLBACK_HEIGHT = 6;
 const TIMELINE_MIN_HEIGHT = 200;
 const TIMELINE_MIN_VIEWPORT_RATIO = 0.4;

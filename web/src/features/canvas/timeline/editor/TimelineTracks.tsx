@@ -41,6 +41,7 @@ import {
   ZoomOutOutlined,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isPrimaryLeftPointerDown, startWindowPointerSession } from "@/features/canvas/editing/window-pointer-session";
 import {
@@ -951,7 +952,7 @@ export function TimelineTracks({
   onDelete,
 }: TimelineTracksProps) {
   const { t } = useTranslation();
-  const rootRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // 轨道区纵向滚动视口：跨轨命中同时要求指针位于该可视区内（标尺/工具栏不算）
   const rowsViewportRef = useRef<HTMLDivElement>(null);
@@ -3093,7 +3094,7 @@ export function TimelineTracks({
   const fitDisabled = duration <= 0;
 
   return (
-    <section ref={rootRef} className="flex h-full min-h-0 flex-col bg-background">
+    <Card className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0" ref={rootRef}>
       <div
         className="flex shrink-0 items-center gap-2 border-b border-border px-3"
         style={{ height: TIMELINE_TOOLBAR_HEIGHT }}
@@ -3140,7 +3141,6 @@ export function TimelineTracks({
             onClick={onDelete}
             icon={<DeleteOutlined className="text-destructive" />}
           />
-          <span className="mx-1 h-4 w-px bg-border" />
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <TimelineToolbarButton
@@ -3527,6 +3527,6 @@ export function TimelineTracks({
         </div>
         </div>
       </div>
-    </section>
+    </Card>
   );
 }

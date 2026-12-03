@@ -18,15 +18,15 @@ import {
   secondsFromClientX,
   snapPlacementSeconds,
   stepPixelsPerSecond,
-  TIMELINE_ASSET_DEFAULT_WIDTH,
-  TIMELINE_ASSET_MAX_WIDTH,
-  TIMELINE_ASSET_MIN_WIDTH,
   TIMELINE_DEFAULT_PX_PER_SECOND,
   TIMELINE_FIT_MIN_PX_PER_SECOND,
   TIMELINE_GUTTER_PX,
   TIMELINE_MAX_PX_PER_SECOND,
   TIMELINE_MIN_PX_PER_SECOND,
   TIMELINE_MIN_VISIBLE_SPAN_SECONDS,
+  TIMELINE_SIDE_PANEL_DEFAULT_SIZE,
+  TIMELINE_SIDE_PANEL_MAX_SIZE,
+  TIMELINE_SIDE_PANEL_MIN_SIZE,
   TIMELINE_TRACK_HEADER_WIDTH,
   TIMELINE_TRIM_HANDLE_HIT_WIDTH,
   timelineContentWidth,
@@ -517,12 +517,12 @@ describe("视野锚点与跟随（含 gutter）", () => {
 
 describe("编辑器布局尺寸", () => {
   it("自动高度为分隔条 + 工具栏 + 标尺 + 轨道 + 实测滚动条", () => {
-    expect(autoTimelineHeight(1, 6)).toBe(141);
-    expect(autoTimelineHeight(2, 6)).toBe(211);
-    expect(autoTimelineHeight(3, 6)).toBe(281);
-    expect(autoTimelineHeight(4, 6)).toBe(351);
-    expect(autoTimelineHeight(3, 10)).toBe(285);
-    expect(autoTimelineHeight(-1, 6)).toBe(71);
+    expect(autoTimelineHeight(1, 6)).toBe(146);
+    expect(autoTimelineHeight(2, 6)).toBe(216);
+    expect(autoTimelineHeight(3, 6)).toBe(286);
+    expect(autoTimelineHeight(4, 6)).toBe(356);
+    expect(autoTimelineHeight(3, 10)).toBe(290);
+    expect(autoTimelineHeight(-1, 6)).toBe(76);
     expect(clampTimelineHeight(autoTimelineHeight(1, 6), 745)).toBe(200);
   });
 
@@ -540,11 +540,11 @@ describe("编辑器布局尺寸", () => {
     expect(clampTimelineHeight(600, 400)).toBe(240);
   });
 
-  it("轨道头宽度与资产栏宽度常量", () => {
+  it("轨道头宽度与两侧面板共用同一套像素约束", () => {
     expect(TIMELINE_TRACK_HEADER_WIDTH).toBe(100);
-    expect(TIMELINE_ASSET_DEFAULT_WIDTH).toBe(280);
-    expect(TIMELINE_ASSET_MIN_WIDTH).toBe(240);
-    expect(TIMELINE_ASSET_MAX_WIDTH).toBe(360);
+    expect(TIMELINE_SIDE_PANEL_DEFAULT_SIZE).toBe("280px");
+    expect(TIMELINE_SIDE_PANEL_MIN_SIZE).toBe("240px");
+    expect(TIMELINE_SIDE_PANEL_MAX_SIZE).toBe("360px");
   });
 });
 

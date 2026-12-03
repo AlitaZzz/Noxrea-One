@@ -36,6 +36,22 @@ function renderHeader(props: TimelineHeaderProps) {
 }
 
 describe("TimelineHeader 只读标题（规则 10.9 / 10.19）", () => {
+  it("顶栏无边框，关闭按钮位于右侧动作区末端", () => {
+    renderHeader(baseProps());
+
+    const header = document.querySelector("header")!;
+    expect(header.className).not.toContain("border-b");
+    expect(header.className).not.toContain("border-border");
+    expect(header.className).toContain("bg-background");
+
+    const actions = header.querySelector(".ml-auto")!;
+    const close = screen.getByRole("button", { name: "关闭时间线编辑器" });
+    const exportButton = screen.getByRole("button", { name: "导出" });
+    expect(actions.contains(close)).toBe(true);
+    expect(actions.contains(exportButton)).toBe(true);
+    expect(close.compareDocumentPosition(exportButton) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
   it("标题为纯文本，不渲染输入框，并声明 Dialog 初始焦点标记", () => {
     renderHeader(baseProps());
 

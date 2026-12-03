@@ -1179,18 +1179,17 @@
     },
     "layout": {
       "resize": "调整时间线高度",
-      "resizeWidth": "调整素材栏宽度"
+      "resizeWidth": "调整素材栏宽度",
+      "resizeInspector": "调整属性栏宽度"
     },
     "bin": {
-      "collapse": "收起素材",
-      "expand": "展开素材",
       "upload": "上传",
       "uploading": "上传中",
       "empty": "暂无素材。上传文件，或添加画布上的媒体节点。",
       "noCanvasNodes": "当前画布没有可用的媒体节点。",
       "tabs": {
         "label": "素材来源",
-        "bin": "素材箱",
+        "bin": "已导入",
         "canvas": "画布资产"
       },
       "filter": {
@@ -1231,8 +1230,6 @@
     },
     "inspector": {
       "title": "属性",
-      "collapse": "收起属性",
-      "expand": "展开属性",
       "clip": "片段",
       "track": "轨道",
       "multiSelected": "已选择 {{count}} 个片段",

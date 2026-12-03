@@ -43,20 +43,9 @@ export function TimelineHeader(props: TimelineHeaderProps) {
       // 打开即可用 Space 播放；不覆写 onOpenAutoFocus（web/AGENTS.md 八.6）
       data-autofocus
       tabIndex={-1}
-      className="flex shrink-0 items-center gap-3 border-b border-border bg-card px-3 outline-none"
+      className="flex shrink-0 items-center gap-3 bg-background px-3 outline-none"
       style={{ height: TIMELINE_HEADER_HEIGHT }}
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        onClick={props.onClose}
-        disabled={props.exporting}
-        aria-label={t("timeline.editor.close")}
-      >
-        <CloseOutlined />
-      </Button>
-
       {rawTitle ? (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -85,6 +74,16 @@ export function TimelineHeader(props: TimelineHeaderProps) {
             />
           </>
         )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={props.onClose}
+          disabled={props.exporting}
+          aria-label={t("timeline.editor.close")}
+        >
+          <CloseOutlined />
+        </Button>
       </div>
     </header>
   );

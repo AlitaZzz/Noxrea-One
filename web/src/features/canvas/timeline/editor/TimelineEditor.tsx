@@ -21,6 +21,7 @@ import {
   VolumeUpIcon,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -120,12 +121,11 @@ import { FilmstripRuntimeProvider, useFilmstripRuntimeInstance } from "./filmstr
 import {
   clampSeconds,
   formatTimelineTime,
-  TIMELINE_ASSET_COLLAPSED_WIDTH,
-  TIMELINE_ASSET_DEFAULT_WIDTH,
-  TIMELINE_ASSET_MAX_WIDTH,
-  TIMELINE_ASSET_MIN_WIDTH,
   TIMELINE_DEFAULT_PX_PER_SECOND,
   TIMELINE_GUTTER_PX,
+  TIMELINE_SIDE_PANEL_DEFAULT_SIZE,
+  TIMELINE_SIDE_PANEL_MAX_SIZE,
+  TIMELINE_SIDE_PANEL_MIN_SIZE,
   TIMELINE_SPLITTER_SIZE,
   timelineSpanSeconds,
 } from "./geometry";
@@ -241,7 +241,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const lastSyncedDataRef = useRef<TimelineNodeData | null>(null);
   const historySessionRef = useRef<symbol | null>(null);
   const timelinePanelRef = useRef<ResizablePanelHandle>(null);
-  const assetPanelRef = useRef<ResizablePanelHandle>(null);
   const timelineGroupRef = useRef<HTMLDivElement>(null);
   // 引擎创建/重建时从 ref 读取最新会话值，主音量/静音不得进入引擎 effect 依赖
   const masterVolumeRef = useRef(1);
@@ -252,14 +251,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   useEffect(() => {
     timelinePanelRef.current?.resize(Math.max(0, layout.height - TIMELINE_SPLITTER_SIZE));
   }, [layout.height]);
-
-  // 折叠状态与面板尺寸双向同步：按钮、Enter 与拖拽折叠都落到同一会话状态。
-  useEffect(() => {
-    const panel = assetPanelRef.current;
-    if (!panel) return;
-    if (layout.assetCollapsed && !panel.isCollapsed()) panel.collapse();
-    else if (!layout.assetCollapsed && panel.isCollapsed()) panel.expand();
-  }, [layout.assetCollapsed]);
 
   const duration = compositeDuration(draft.data);
   const spanSeconds = timelineSpanSeconds(draft.data);
@@ -1640,24 +1631,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
               className="h-full min-h-0"
               style={{ overflow: "hidden" }}
             >
-              <div className="flex h-full min-h-0">
-                <div className="min-w-0 flex-1">
-                  <ResizablePanelGroup
-                    orientation="horizontal"
-                    onLayoutChanged={() => {
-                      const panel = assetPanelRef.current;
-                      if (panel) layout.setAssetCollapsed(panel.isCollapsed());
-                    }}
-                  >
+              <ResizablePanelGroup orientation="horizontal">
                     <ResizablePanel
                       id="timeline-assets"
-                      panelRef={assetPanelRef}
-                      defaultSize={TIMELINE_ASSET_DEFAULT_WIDTH}
-                      minSize={TIMELINE_ASSET_MIN_WIDTH}
-                      maxSize={TIMELINE_ASSET_MAX_WIDTH}
-                      collapsedSize={TIMELINE_ASSET_COLLAPSED_WIDTH}
-                      collapsible
-                      groupResizeBehavior="preserve-pixel-size"
+                      defaultSize={TIMELINE_SIDE_PANEL_DEFAULT_SIZE}
+                      minSize={TIMELINE_SIDE_PANEL_MIN_SIZE}
+                      maxSize={TIMELINE_SIDE_PANEL_MAX_SIZE}
+                          groupResizeBehavior="preserve-pixel-size"
                       className="h-full min-h-0"
                       style={{ overflow: "hidden" }}
                     >
@@ -1668,9 +1648,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                         failedSourceIds={failedSourceIds}
                         uploading={uploading}
                         interactionDisabled={exporting}
-                        collapsed={layout.assetCollapsed}
                         revealSignal={binRevealSignal}
-                        onCollapsedChange={layout.setAssetCollapsed}
                         onAddSource={handlePlaceSource}
                         onAddCandidate={handleAddCandidate}
                         onRequestRemoveSource={setConfirmSourceRemoval}
@@ -1689,140 +1667,143 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       className="h-full min-h-0"
                       style={{ overflow: "hidden" }}
                     >
-                      <div className="@container/preview-transport flex h-full min-h-0 flex-col bg-black">
-            <div
-              ref={previewStageRef}
-              className="relative flex min-h-0 flex-1 items-center justify-center bg-neutral-900"
-            >
-              <canvas
-                ref={bindPreviewCanvas}
-                className="block"
-                aria-label={t("timeline.preview.canvas")}
-              />
-              {exporting && (
-                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
-                  <span className="text-sm">{t("timeline.preview.exporting")}</span>
-                  <span className="text-lg font-medium tabular-nums">{Math.round(exportProgress)}%</span>
-                </div>
-              )}
-              {previewError && !exporting && (
-                <div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-3 rounded-md bg-destructive/95 px-3 py-2 text-xs text-white">
-                  <span>{previewError.message}</span>
+                        <Card className="@container/preview-transport flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0">
+              <div
+                ref={previewStageRef}
+                className="relative flex min-h-0 flex-1 items-center justify-center bg-neutral-900"
+              >
+                <canvas
+                  ref={bindPreviewCanvas}
+                  className="block"
+                  aria-label={t("timeline.preview.canvas")}
+                />
+                {exporting && (
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
+                    <span className="text-sm">{t("timeline.preview.exporting")}</span>
+                    <span className="text-lg font-medium tabular-nums">{Math.round(exportProgress)}%</span>
+                  </div>
+                )}
+                {previewError && !exporting && (
+                  <div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-3 rounded-md bg-destructive/95 px-3 py-2 text-xs text-white">
+                    <span>{previewError.message}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="text-white hover:bg-white/15 hover:text-white"
+                      aria-label={t("timeline.preview.dismissError")}
+                      onClick={() => setPreviewError(null)}
+                    >
+                      ×
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid h-11 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 bg-card px-2 @[420px]/preview-transport:gap-3 @[420px]/preview-transport:px-4">
+                <div aria-hidden="true" />
+                <div className="flex items-center justify-center gap-2.5">
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="text-white hover:bg-white/15 hover:text-white"
-                    aria-label={t("timeline.preview.dismissError")}
-                    onClick={() => setPreviewError(null)}
+                    variant="secondary"
+                    size="icon-sm"
+                    aria-label={playing ? t("timeline.preview.pause") : t("timeline.preview.play")}
+                    disabled={!engineReady || exporting || duration <= 0}
+                    onClick={() => { void togglePlayback(); }}
                   >
-                    ×
+                    {playing ? <PauseIcon /> : <PlayIcon />}
                   </Button>
+                  <span
+                    ref={timeLabelRef}
+                    className="text-sm font-medium tabular-nums text-foreground"
+                  >
+                    {formatTimelineTime(playheadState)}
+                  </span>
+                  <span className="hidden text-xs tabular-nums text-muted-foreground @[420px]/preview-transport:inline">
+                    / {formatTimelineTime(duration)}
+                  </span>
                 </div>
-              )}
-            </div>
-
-            <div className="grid h-11 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 border-t border-border bg-card px-2 @[420px]/preview-transport:gap-3 @[420px]/preview-transport:px-4">
-              <div aria-hidden="true" />
-              <div className="flex items-center justify-center gap-2.5">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="icon-sm"
-                  aria-label={playing ? t("timeline.preview.pause") : t("timeline.preview.play")}
-                  disabled={!engineReady || exporting || duration <= 0}
-                  onClick={() => { void togglePlayback(); }}
-                >
-                  {playing ? <PauseIcon /> : <PlayIcon />}
-                </Button>
-                <span
-                  ref={timeLabelRef}
-                  className="text-sm font-medium tabular-nums text-foreground"
-                >
-                  {formatTimelineTime(playheadState)}
-                </span>
-                <span className="hidden text-xs tabular-nums text-muted-foreground @[420px]/preview-transport:inline">
-                  / {formatTimelineTime(duration)}
-                </span>
-              </div>
-              <div className="flex min-w-0 items-center justify-end gap-2 text-[11px] text-muted-foreground">
-                {audioGraphAvailable === false && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="truncate">{t("timeline.preview.audioUnavailable")}</span>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">
-                      {t("timeline.preview.audioUnavailable")}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                {(exportStatus === "unsupported" || exportStatus === "probeFailed") && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="truncate text-destructive">
-                        {t(`timeline.export.${exportStatus}`)}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">{t(`timeline.export.${exportStatus}`)}</TooltipContent>
-                  </Tooltip>
-                )}
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <TimelineRatioMenu
-                    width={draft.data.width}
-                    height={draft.data.height}
-                    disabled={exporting}
-                    onPresetChange={handlePresetChange}
-                  />
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-pressed={masterMuted}
-                        aria-label={masterMuted
+                <div className="flex min-w-0 items-center justify-end gap-2 text-[11px] text-muted-foreground">
+                  {audioGraphAvailable === false && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="truncate">{t("timeline.preview.audioUnavailable")}</span>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">
+                        {t("timeline.preview.audioUnavailable")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                  {(exportStatus === "unsupported" || exportStatus === "probeFailed") && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="truncate text-destructive">
+                          {t(`timeline.export.${exportStatus}`)}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">{t(`timeline.export.${exportStatus}`)}</TooltipContent>
+                    </Tooltip>
+                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <TimelineRatioMenu
+                      width={draft.data.width}
+                      height={draft.data.height}
+                      disabled={exporting}
+                      onPresetChange={handlePresetChange}
+                    />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-pressed={masterMuted}
+                          aria-label={masterMuted
+                            ? t("timeline.preview.unmute")
+                            : t("timeline.preview.mute")}
+                          disabled={audioGraphAvailable === false}
+                          onClick={toggleMasterMuted}
+                        >
+                          {masterMuted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">
+                        {masterMuted
                           ? t("timeline.preview.unmute")
                           : t("timeline.preview.mute")}
-                        disabled={audioGraphAvailable === false}
-                        onClick={toggleMasterMuted}
-                      >
-                        {masterMuted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">
-                      {masterMuted
-                        ? t("timeline.preview.unmute")
-                        : t("timeline.preview.mute")}
-                    </TooltipContent>
-                  </Tooltip>
-                  <Slider
-                    className="hidden w-20 @[560px]/preview-transport:flex"
-                    value={[Math.round(masterVolume * 100)]}
-                    min={0}
-                    max={100}
-                    step={1}
-                    aria-label={t("timeline.preview.volume")}
-                    disabled={audioGraphAvailable === false}
-                    onValueChange={(values) => applyMasterVolume((values[0] ?? 0) / 100)}
-                  />
+                      </TooltipContent>
+                    </Tooltip>
+                    <Slider
+                      className="hidden w-20 @[560px]/preview-transport:flex"
+                      value={[Math.round(masterVolume * 100)]}
+                      min={0}
+                      max={100}
+                      step={1}
+                      aria-label={t("timeline.preview.volume")}
+                      disabled={audioGraphAvailable === false}
+                      onValueChange={(values) => applyMasterVolume((values[0] ?? 0) / 100)}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-                      </div>
+                      </Card>
                     </ResizablePanel>
-                  </ResizablePanelGroup>
-                </div>
-
-                <div
-                  className="shrink-0"
-                  style={{ width: layout.inspectorWidth }}
+                <ResizableHandle
+                  data-timeline-splitter
+                  aria-label={t("timeline.layout.resizeInspector")}
+                />
+                <ResizablePanel
+                  id="timeline-inspector"
+                  defaultSize={TIMELINE_SIDE_PANEL_DEFAULT_SIZE}
+                  minSize={TIMELINE_SIDE_PANEL_MIN_SIZE}
+                  maxSize={TIMELINE_SIDE_PANEL_MAX_SIZE}
+                  className="h-full min-h-0"
+                  style={{ overflow: "hidden" }}
                 >
                   <TimelineInspector
                     data={draft.data}
                     selection={activeSelection}
                     selectedTrackId={activeSelectedTrackId}
-                    collapsed={layout.inspectorCollapsed}
-                    onCollapsedChange={layout.setInspectorCollapsed}
                     onSetTrackName={(trackId, name) =>
                       applyEdit((current) => setTrackName(current, trackId, name))}
                     onSetTrackVolume={(trackId, volume) =>
@@ -1836,8 +1817,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     onSetClipMuted={(trackId, clipId, muted) =>
                       applyEdit((current) => setClipMuted(current, trackId, clipId, muted))}
                   />
-                </div>
-              </div>
+                </ResizablePanel>
+              </ResizablePanelGroup>
             </ResizablePanel>
 
             <ResizableHandle

@@ -1179,18 +1179,17 @@
     },
     "layout": {
       "resize": "Resize timeline",
-      "resizeWidth": "Resize sources panel"
+      "resizeWidth": "Resize sources panel",
+      "resizeInspector": "Resize properties panel"
     },
     "bin": {
-      "collapse": "Collapse sources",
-      "expand": "Expand sources",
       "upload": "Upload",
       "uploading": "Uploading",
       "empty": "No sources yet. Upload a file or add a media node from the canvas.",
       "noCanvasNodes": "This canvas has no media nodes available.",
       "tabs": {
         "label": "Source tabs",
-        "bin": "Bin",
+        "bin": "Imported",
         "canvas": "Canvas assets"
       },
       "filter": {
@@ -1231,8 +1230,6 @@
     },
     "inspector": {
       "title": "Inspector",
-      "collapse": "Collapse inspector",
-      "expand": "Expand inspector",
       "clip": "Clip",
       "track": "Track",
       "multiSelected": "{{count}} clips selected",

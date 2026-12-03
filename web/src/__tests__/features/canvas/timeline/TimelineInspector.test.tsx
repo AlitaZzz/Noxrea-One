@@ -84,8 +84,6 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     data,
     selection: [],
     selectedTrackId: data.tracks[0].id,
-    collapsed: false,
-    onCollapsedChange: vi.fn(),
     onSetTrackName: vi.fn(),
     onSetTrackVolume: vi.fn(),
     onSetTrackMuted: vi.fn(),
@@ -113,34 +111,19 @@ function renderInspector(overrides: Partial<TimelineInspectorProps> = {}) {
 }
 
 describe("TimelineInspector 布局与可访问性", () => {
-  it("展开时轨道名输入框有可访问名称，且不再包含分割/删除入口", () => {
+  it("默认展开且无折叠按钮，轨道名输入框有可访问名称，且不再包含分割/删除入口", () => {
     const data = createEmptyTimelineData();
-    renderInspector({ data, selectedTrackId: data.tracks[0].id });
+    const { container } = renderInspector({ data, selectedTrackId: data.tracks[0].id });
 
     const input = screen.getByRole("textbox", { name: "轨道名称" });
     expect((input as HTMLInputElement).value).toBe(data.tracks[0].name ?? "");
+    expect(input).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /展开|收起/ })).toBeNull();
+    expect(container.querySelector('[data-slot="collapsible"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "分割" })).toBeNull();
     expect(screen.queryByRole("button", { name: "删除片段" })).toBeNull();
   });
 
-  it("折叠时卸载内容并保留展开触发按钮", () => {
-    const onCollapsedChange = vi.fn();
-    renderInspector({ collapsed: true, onCollapsedChange });
-
-    expect(screen.queryByRole("textbox", { name: "轨道名称" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "展开属性" }));
-    expect(onCollapsedChange).toHaveBeenCalledWith(false);
-  });
-
-  it("折叠时焦点回到折叠触发按钮", () => {
-    const { rerenderInspector } = renderInspector();
-
-    screen.getByRole("textbox", { name: "轨道名称" }).focus();
-    fireEvent.click(screen.getByRole("button", { name: "收起属性" }));
-    rerenderInspector({ collapsed: true });
-
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "展开属性" }));
-  });
 });
 
 describe("TimelineInspector 音量控件（共享 Slider）", () => {
