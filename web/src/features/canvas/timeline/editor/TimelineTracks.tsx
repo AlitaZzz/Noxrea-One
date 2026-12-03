@@ -840,7 +840,7 @@ function TrackHeadCell({
   const cell = (
     <div
       data-track-head=""
-      className={`flex items-center justify-center gap-0.5 border-b border-border/60 px-2 ${
+      className={`flex items-center justify-center gap-0.5 border-b border-border/60 px-2 bg-card ${
         selected ? "bg-muted" : ""
       }`}
       style={{ height: TIMELINE_TRACK_ROW_HEIGHT }}
@@ -3429,7 +3429,7 @@ export function TimelineTracks({
                     ref={track.id === lastTrackId ? lastTrackRowRef : undefined}
                     data-track-id={track.id}
                     className={`relative border-b border-border/60 ${
-                      selectedTrackId === track.id ? "bg-muted/40" : "bg-background"
+                      selectedTrackId === track.id ? "bg-muted/40" : "bg-card"
                     }`}
                     style={{ height: TIMELINE_TRACK_ROW_HEIGHT }}
                     onPointerDown={(event) => {

@@ -688,7 +688,7 @@ describe("时间线模型修订：轨道 UI", () => {
     expect(overlayHead.querySelector("[data-primary-track-marker]")).toBeNull();
   });
 
-  it("轨道头单元格与轨道行同为 70px 等高行盒，无行间隙", () => {
+  it("轨道头单元格与轨道行同为 70px 等高行盒，常态为 Card 底色，无行间隙", () => {
     const configured = twoVideoTwoAudioTracks(2);
     const view = renderTracks(configured.data);
     const headCells = Array.from(view.container.querySelectorAll<HTMLElement>("[data-track-head]"));
@@ -699,8 +699,10 @@ describe("时间线模型修订：轨道 UI", () => {
     headCells.forEach((head, index) => {
       expect(head.style.height).toBe(height);
       expect(head.style.marginBottom).toBe("");
+      expect(head.className).toContain("bg-card");
       expect(rows[index].style.height).toBe(height);
       expect(rows[index].style.marginBottom).toBe("");
+      expect(rows[index].className).toContain("bg-card");
     });
   });
 });
