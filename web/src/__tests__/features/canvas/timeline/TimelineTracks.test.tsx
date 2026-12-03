@@ -5184,18 +5184,19 @@ describe("TimelineTracks 10.12 时间线视野", () => {
     expect(scroll.get()).toBe(0);
   });
 
-  it("适配低于 20 时缩小禁用，放大按 ×1.25 单调经过", () => {
+  it("适配低于 20 时滑杆显示左端，缩小按钮禁用，放大进入手动范围", () => {
     const { data, sourceId, trackId } = withSource(8);
     const added = addClipOk(data, sourceId, trackId, 0);
     const onZoomChange = vi.fn();
     renderTracks(added.data, { pxPerSecond: 8.16, onZoomChange });
 
+    const zoom = screen.getByRole("slider", { name: "时间线缩放" });
+    expect(zoom).toHaveAttribute("aria-valuenow", "0");
     const zoomOut = screen.getByRole("button", { name: /缩小/ });
     expect(zoomOut).toBeDisabled();
-    expect(zoomOut).toHaveAttribute("aria-label", "缩小：已到最小缩放");
     fireEvent.click(screen.getByRole("button", { name: /放大/ }));
     expect(onZoomChange).toHaveBeenCalledTimes(1);
-    expect(onZoomChange.mock.calls[0][0]).toBeCloseTo(10.2, 6);
+    expect(onZoomChange.mock.calls[0][0]).toBe(20);
   });
 
   it("手动缩放锚定可见播放头，并在布局阶段写入滚动位置", () => {
@@ -5214,8 +5215,10 @@ describe("TimelineTracks 10.12 时间线视野", () => {
     const lane = scrollLane(view.container);
     const scroll = stubLaneScroll(lane, 240);
 
-    fireEvent.click(screen.getByRole("button", { name: /放大/ }));
-    expect(onZoomChange).toHaveBeenCalledWith(30);
+    const zoom = screen.getByRole("slider", { name: "时间线缩放" });
+    expect(zoom).toHaveAttribute("aria-valuenow", "8");
+    fireEvent.keyDown(zoom, { key: "ArrowRight" });
+    expect(onZoomChange).toHaveBeenCalledWith(25);
     expect(scroll.get()).toBe(240);
 
     view.rerenderWithProps({ pxPerSecond: 30 });

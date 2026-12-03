@@ -30,6 +30,8 @@ import {
   EyeIcon,
   EyeOffIcon,
   MagnetIcon,
+  MinusOutlined,
+  PlusOutlined,
   RedoOutlined,
   TimelineSplitIcon,
   UndoOutlined,
@@ -37,11 +39,10 @@ import {
   VolumeMuteIcon,
   VolumeUpIcon,
   WaveIcon,
-  ZoomInOutlined,
-  ZoomOutOutlined,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isPrimaryLeftPointerDown, startWindowPointerSession } from "@/features/canvas/editing/window-pointer-session";
 import {
@@ -93,16 +94,14 @@ import {
   formatTimelineTime,
   hitTestTimelineClipRects,
   hitTestTimelineTrackRow,
+  pixelsPerSecondToZoomSlider,
   rulerTickSeconds,
   scrollLeftForZoom,
   scrollLeftToFollow,
   scrollLeftToReveal,
   secondsFromClientX,
   snapPlacementSeconds,
-  stepPixelsPerSecond,
   TIMELINE_GUTTER_PX,
-  TIMELINE_MAX_PX_PER_SECOND,
-  TIMELINE_MIN_PX_PER_SECOND,
   TIMELINE_MIN_VISIBLE_SPAN_SECONDS,
   TIMELINE_RULER_HEIGHT,
   TIMELINE_TOOLBAR_HEIGHT,
@@ -114,6 +113,7 @@ import {
   timelineContentWidth,
   trimHandleLefts,
   unclampedSecondsFromClientX,
+  zoomSliderToPixelsPerSecond,
 } from "./geometry";
 import { getTimelineDragSourceId, readTimelineSourceDrag } from "./source-drag";
 import type { SourceDropPlacement } from "./source-placement";
@@ -3069,29 +3069,31 @@ export function TimelineTracks({
     setLaneScrollLeft(0);
   }, [duration, effectiveSpanSeconds, onZoomChange, setLaneScrollLeft]);
 
-  const zoomBy = useCallback((factor: number) => {
-    const lane = scrollRef.current;
-    if (!lane) return;
-    const width = lane.clientWidth;
-    if (width <= 0) return;
-    const next = stepPixelsPerSecond(pxPerSecond, factor);
+  const zoomTick = pixelsPerSecondToZoomSlider(pxPerSecond);
+  const zoomOutDisabled = zoomTick <= 0;
+  const zoomInDisabled = zoomTick >= 100;
+  const fitDisabled = duration <= 0;
+
+  // 滑杆 value 始终由当前比例派生；拖动不等松手，每个档位变化立即写一次比例。
+  const applyZoomTick = useCallback((tick: number) => {
+    const next = zoomSliderToPixelsPerSecond(tick);
     if (next === pxPerSecond) return;
-    // 锚点在提交新比例之前按旧比例、旧滚动位置捕获（10.12.6.1）；
-    // 拖动中的钳制预测使用有效跨度，而不是已提交跨度（model-revision 1.9）。
+    const lane = scrollRef.current;
+    if (!lane || lane.clientWidth <= 0) return;
     pendingZoomAnchorRef.current = scrollLeftForZoom({
       playheadSeconds: getPlayheadTime(),
       pxPerSecond,
       nextPxPerSecond: next,
       scrollLeft: lane.scrollLeft,
-      laneWidth: width,
+      laneWidth: lane.clientWidth,
       spanSeconds: effectiveSpanSeconds,
     });
     onZoomChange(next);
   }, [effectiveSpanSeconds, getPlayheadTime, onZoomChange, pxPerSecond]);
 
-  const zoomOutDisabled = pxPerSecond <= TIMELINE_MIN_PX_PER_SECOND;
-  const zoomInDisabled = pxPerSecond >= TIMELINE_MAX_PX_PER_SECOND;
-  const fitDisabled = duration <= 0;
+  const stepZoomTick = useCallback((delta: number) => {
+    applyZoomTick(Math.min(100, Math.max(0, zoomTick + delta)));
+  }, [applyZoomTick, zoomTick]);
 
   return (
     <Card className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0" ref={rootRef}>
@@ -3153,8 +3155,27 @@ export function TimelineTracks({
             label={t("timeline.tracks.zoomOut")}
             disabled={zoomOutDisabled}
             disabledReason={t("timeline.tracks.zoomOutLimit")}
-            onClick={() => zoomBy(0.8)}
-            icon={<ZoomOutOutlined />}
+            onClick={() => stepZoomTick(-1)}
+            icon={<MinusOutlined />}
+          />
+          <Slider
+            min={0}
+            max={100}
+            step={1}
+            value={[zoomTick]}
+            aria-label={t("timeline.tracks.zoom")}
+            className="w-28"
+            onValueChange={(values) => {
+              const tick = values[0];
+              if (tick !== undefined) applyZoomTick(tick);
+            }}
+          />
+          <TimelineToolbarButton
+            label={t("timeline.tracks.zoomIn")}
+            disabled={zoomInDisabled}
+            disabledReason={t("timeline.tracks.zoomInLimit")}
+            onClick={() => stepZoomTick(1)}
+            icon={<PlusOutlined />}
           />
           <TimelineToolbarButton
             label={t("timeline.tracks.fit")}
@@ -3162,13 +3183,6 @@ export function TimelineTracks({
             disabledReason={t("timeline.tracks.fitEmpty")}
             onClick={fitToWindow}
             icon={<ExpandOutlined />}
-          />
-          <TimelineToolbarButton
-            label={t("timeline.tracks.zoomIn")}
-            disabled={zoomInDisabled}
-            disabledReason={t("timeline.tracks.zoomInLimit")}
-            onClick={() => zoomBy(1.25)}
-            icon={<ZoomInOutlined />}
           />
           <span className="w-14 text-right text-[11px] tabular-nums text-muted-foreground">
             {Math.round(pxPerSecond)} px/s

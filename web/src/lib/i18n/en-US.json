@@ -1211,6 +1211,7 @@
       "snap": "Snapping",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
+      "zoom": "Timeline zoom",
       "fit": "Fit",
       "zoomInLimit": "Maximum zoom reached",
       "zoomOutLimit": "Minimum zoom reached",

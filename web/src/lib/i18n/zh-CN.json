@@ -1211,6 +1211,7 @@
       "snap": "吸附",
       "zoomIn": "放大",
       "zoomOut": "缩小",
+      "zoom": "时间线缩放",
       "fit": "适配",
       "zoomInLimit": "已到最大缩放",
       "zoomOutLimit": "已到最小缩放",

@@ -366,13 +366,24 @@ export function fitPixelsPerSecond(viewportWidth: number, duration: number): num
   );
 }
 
-/** 手动缩放步进：放大 ×1.25 至 200；缩小 ×0.8 至 min(20, 当前值)（10.12.3） */
-export function stepPixelsPerSecond(current: number, factor: number): number {
-  if (!Number.isFinite(current) || !Number.isFinite(factor) || factor <= 0) return current;
-  const next = current * factor;
-  if (factor > 1) return Math.min(TIMELINE_MAX_PX_PER_SECOND, next);
-  const floor = Math.min(TIMELINE_MIN_PX_PER_SECOND, current);
-  return Math.max(floor, Math.min(TIMELINE_MAX_PX_PER_SECOND, next));
+/** 缩放滑杆：0–100 整数对数刻度映射到 20–200 px/s（10.12.3） */
+export function zoomSliderToPixelsPerSecond(tick: number): number {
+  if (!Number.isFinite(tick)) return TIMELINE_MIN_PX_PER_SECOND;
+  const clamped = Math.min(100, Math.max(0, tick));
+  return Math.round(
+    TIMELINE_MIN_PX_PER_SECOND
+    * 10 ** (clamped / 100),
+  );
+}
+
+/** 反向映射用于显示当前滑杆位置；适配产生的 4–20 px/s 显示为左端 20 */
+export function pixelsPerSecondToZoomSlider(pxPerSecond: number): number {
+  if (!Number.isFinite(pxPerSecond) || pxPerSecond < TIMELINE_MIN_PX_PER_SECOND) return 0;
+  if (pxPerSecond >= TIMELINE_MAX_PX_PER_SECOND) return 100;
+  return Math.round(
+    100 * Math.log(pxPerSecond / TIMELINE_MIN_PX_PER_SECOND)
+    / Math.log(TIMELINE_MAX_PX_PER_SECOND / TIMELINE_MIN_PX_PER_SECOND),
+  );
 }
 
 export interface TimelineViewportMetrics {

@@ -11,13 +11,13 @@ import {
   formatTimelineTime,
   hitTestTimelineClipRects,
   hitTestTimelineTrackRow,
+  pixelsPerSecondToZoomSlider,
   rulerTickSeconds,
   scrollLeftForZoom,
   scrollLeftToFollow,
   scrollLeftToReveal,
   secondsFromClientX,
   snapPlacementSeconds,
-  stepPixelsPerSecond,
   TIMELINE_DEFAULT_PX_PER_SECOND,
   TIMELINE_FIT_MIN_PX_PER_SECOND,
   TIMELINE_GUTTER_PX,
@@ -34,6 +34,7 @@ import {
   timelineSpanSeconds,
   trimHandleLefts,
   unclampedSecondsFromClientX,
+  zoomSliderToPixelsPerSecond,
 } from "@/features/canvas/timeline/editor/geometry";
 import {
   createEmptyTimelineData,
@@ -358,14 +359,17 @@ describe("缩放适配", () => {
   });
 
   it("手动缩放步进单调经过适配值", () => {
-    expect(stepPixelsPerSecond(24, 0.8)).toBe(20);
-    expect(stepPixelsPerSecond(24, 1.25)).toBe(30);
-    expect(stepPixelsPerSecond(20, 0.8)).toBe(20);
-    expect(stepPixelsPerSecond(200, 1.25)).toBe(200);
-    expect(stepPixelsPerSecond(8.16, 0.8)).toBe(8.16);
-    expect(stepPixelsPerSecond(8.16, 1.25)).toBeCloseTo(10.2, 6);
-    expect(stepPixelsPerSecond(19.92, 1.25)).toBeCloseTo(24.9, 6);
-    expect(stepPixelsPerSecond(199, 1.25)).toBe(200);
+    expect(pixelsPerSecondToZoomSlider(8.16)).toBe(0);
+    expect(pixelsPerSecondToZoomSlider(20)).toBe(0);
+    expect(pixelsPerSecondToZoomSlider(24)).toBe(8);
+    expect(pixelsPerSecondToZoomSlider(30)).toBe(18);
+    expect(pixelsPerSecondToZoomSlider(200)).toBe(100);
+    expect(zoomSliderToPixelsPerSecond(-1)).toBe(20);
+    expect(zoomSliderToPixelsPerSecond(0)).toBe(20);
+    expect(zoomSliderToPixelsPerSecond(8)).toBe(24);
+    expect(zoomSliderToPixelsPerSecond(17)).toBe(30);
+    expect(zoomSliderToPixelsPerSecond(100)).toBe(200);
+    expect(zoomSliderToPixelsPerSecond(101)).toBe(200);
   });
 });
 
