@@ -102,7 +102,7 @@ export type TimelineVisualClip = TimelineClipBase & { start: number };
 export type TimelineAudioClip = TimelineClipBase & { start: number };
 export type TimelineClip = TimelineVisualClip | TimelineAudioClip;
 
-/** 片段身份由轨道 id 与片段 id 共同决定；模型不要求 clip.id 跨轨唯一。 */
+/** 片段身份使用轨道 id + 片段 id 的复合引用；解析器另要求 source/clip/track 的 id 在文档内唯一。 */
 export interface TimelineClipRef {
   trackId: string;
   clipId: string;
@@ -301,7 +301,7 @@ export function isTrackHidden(track: TimelineTrack): boolean {
   return track.kind === "video" && track.hidden;
 }
 
-/** 视频源是否携带可混音音轨；用于隐藏视频轨的「仅音频」槽判定 */
+/** 视频源是否携带可混音音轨；预览音频事件投影与导出音频列表共用 */
 export function isAudibleVideoSource(source: TimelineSource): source is TimelineVideoSource {
   return source.kind === "video" && source.hasAudio && source.channels > 0;
 }

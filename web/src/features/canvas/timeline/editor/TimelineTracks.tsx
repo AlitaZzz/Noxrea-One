@@ -95,7 +95,6 @@ import {
   hitTestTimelineClipRects,
   hitTestTimelineTrackRow,
   pixelsPerSecondToZoomSlider,
-  rulerTickSeconds,
   scrollLeftForZoom,
   scrollLeftToFollow,
   scrollLeftToReveal,
@@ -117,6 +116,11 @@ import {
 } from "./geometry";
 import { getTimelineDragSourceId, readTimelineSourceDrag } from "./source-drag";
 import type { SourceDropPlacement } from "./source-placement";
+import {
+  clipInRenderWindow,
+  timelineRenderWindowOf,
+  visibleRulerTicks,
+} from "./timeline-window";
 import { TimelineClipFilmstrip } from "./TimelineClipFilmstrip";
 import { TimelineClipImagePoster } from "./TimelineClipImagePoster";
 import { TimelineClipWaveform } from "./TimelineClipWaveform";
@@ -983,6 +987,10 @@ export function TimelineTracks({
   const seekRafRef = useRef<number | null>(null);
   const pendingSeekXRef = useRef<number | null>(null);
   const [previewData, setPreviewData] = useState<TimelineNodeData | null>(null);
+  const [renderWindowState, setRenderWindowState] = useState(() => ({
+    scrollLeft: 0,
+    laneWidth: 0,
+  }));
   const [trimPreview, setTrimPreview] = useState<TrimPreview | null>(null);
   const [dragClipId, setDragClipId] = useState<string | null>(null);
   const [dragMode, setDragMode] = useState<DragSession["mode"] | null>(null);
@@ -1153,6 +1161,9 @@ export function TimelineTracks({
     const programmatic = Math.abs(current - expectedScrollLeftRef.current) <= 1;
     scrollLeftRef.current = current;
     if (!programmatic) followSuspendedRef.current = true;
+    setRenderWindowState((state) => state.scrollLeft === current
+      ? state
+      : { ...state, scrollLeft: current });
     const ruler = rulerInnerRef.current;
     if (ruler) ruler.style.transform = `translateX(${-current}px)`;
   }, []);
@@ -1187,6 +1198,22 @@ export function TimelineTracks({
     update();
     return () => observer.disconnect();
   }, [onScrollbarHeightChange, spanSeconds]);
+
+  // 横向可视窗口只按滚动位置更新；未知宽度保持整段渲染，不改变无布局环境行为。
+  useEffect(() => {
+    const lane = scrollRef.current;
+    if (!lane || typeof ResizeObserver === "undefined") return;
+    const syncWindow = () => {
+      setRenderWindowState((current) => current.scrollLeft === lane.scrollLeft
+        && current.laneWidth === lane.clientWidth
+        ? current
+        : { scrollLeft: lane.scrollLeft, laneWidth: lane.clientWidth });
+    };
+    const observer = new ResizeObserver(syncWindow);
+    observer.observe(lane);
+    syncWindow();
+    return () => observer.disconnect();
+  }, []);
 
   // 有效跨度变化（拖动候选/取消/提交）后内容宽与滚动上限同步变化：
   // 以浏览器读回值为准更新 expected token，避免把钳制误判成用户滚动（model-revision 1.9/1.11）。
@@ -1569,7 +1596,13 @@ export function TimelineTracks({
     minWidth: "var(--timeline-lane-width, 0px)",
   };
   const rulerStep = chooseRulerStep(pxPerSecond);
-  const ticks = rulerTickSeconds(effectiveSpanSeconds, rulerStep.seconds);
+  const renderWindow = timelineRenderWindowOf({
+    scrollLeft: renderWindowState.scrollLeft,
+    laneWidth: renderWindowState.laneWidth,
+    pxPerSecond,
+    spanSeconds: effectiveSpanSeconds,
+  });
+  const ticks = visibleRulerTicks(effectiveSpanSeconds, rulerStep.seconds, renderWindow);
   const visibleSnapGuideSeconds = snapEnabled ? snapGuideSeconds : null;
   const snapGuideLeftPx = visibleSnapGuideSeconds === null
     ? null
@@ -3348,7 +3381,21 @@ export function TimelineTracks({
                     clipTop / trackId，同一节点、胶片与订阅保持存活（10.24.6）。 */}
                 {trackRows.flatMap((track, rowIndex) => {
                   const trackLayout = layout.tracks.find((candidate) => candidate.track.id === track.id);
-                  return (trackLayout?.clips ?? []).map((clipLayout, clipIndex) => {
+                  const renderedClips = dragClipId
+                    ? (trackLayout?.clips ?? []).map((clipLayout, clipIndex) => ({
+                        clipLayout,
+                        clipIndex,
+                      }))
+                    : (trackLayout?.clips ?? []).flatMap((clipLayout, clipIndex) =>
+                      clipInRenderWindow({
+                        startTick: clipLayout.startTick,
+                        endTick: clipLayout.endTick,
+                        pxPerSecond,
+                        window: renderWindow,
+                      })
+                        ? [{ clipLayout, clipIndex }]
+                        : []);
+                  return renderedClips.map(({ clipLayout, clipIndex }) => {
                     const clip = clipLayout.clip;
                     const trim = trimPreview?.trackId === track.id && trimPreview.clipId === clip.id
                       ? trimPreview

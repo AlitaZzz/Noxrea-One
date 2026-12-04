@@ -39,27 +39,6 @@ vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),
   checkTimelineExportSupport,
 }));
-vi.mock("@/features/canvas/timeline/preview/engine", () => ({
-  TimelinePreviewEngine: class {
-    dispose() {}
-    clearImageCache() {}
-    setData() {}
-    getDuration() { return 2; }
-    getTime() { return 0; }
-    seek() {}
-    beginScrub() {}
-    previewFrame() {}
-    commitSeek() {}
-    cancelScrub() {}
-    isScrubActive() { return false; }
-    pause() {}
-    isPlaying() { return false; }
-    play() { return Promise.resolve(); }
-    setMasterVolume() {}
-    setMasterMuted() {}
-  },
-}));
-
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {

@@ -10,34 +10,38 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const engine = vi.hoisted(() => {
+const player = vi.hoisted(() => {
   const state: { time: number; data: unknown } = { time: 0, data: null };
-  class TimelinePreviewEngine {
-    setData(data: unknown, time?: number) {
-      state.data = data;
-      state.time = time ?? state.time;
-    }
+  class PlaybackEngine {
+    setDocument(data: unknown) { state.data = data; }
     getTime() { return state.time; }
     getDuration() { return 2; }
-    seek(time: number) { state.time = time; }
-    beginScrub(time: number) { state.time = time; }
-    previewFrame(time: number) { state.time = time; }
-    commitSeek(time: number) { state.time = time; }
+    seek(time: number) { state.time = time; return Promise.resolve(); }
+    beginScrub(time: number) { state.time = time; return Promise.resolve(); }
+    updateScrub(time: number) { state.time = time; return Promise.resolve(); }
+    endScrub(time: number) { state.time = time; return Promise.resolve(); }
     cancelScrub() {}
-    isScrubActive() { return false; }
     pause() {}
     isPlaying() { return false; }
     play() { return Promise.resolve(); }
-    setMasterVolume() {}
-    setMasterMuted() {}
-    clearImageCache() {}
+    setMasterGain() {}
     dispose() {}
   }
-  return { state, TimelinePreviewEngine };
+  return { state, PlaybackEngine };
 });
-vi.mock("@/features/canvas/timeline/preview/engine", () => ({
-  TimelinePreviewEngine: engine.TimelinePreviewEngine,
+vi.mock("@/features/canvas/timeline/playback-engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/canvas/timeline/playback-engine")>();
+  return {
+    ...actual,
+    PlaybackEngine: player.PlaybackEngine,
+  };
+});
+vi.mock("@/features/canvas/timeline/media-session", () => ({
+  MediaSessionPool: class {
+    dispose() {}
+  },
 }));
+vi.mock("@/features/canvas/timeline/source", () => ({ SourceStore: class {} }));
 
 const ports = vi.hoisted(() => ({
   trimPreview: null as null | ((data: unknown, seconds: number | null, commit?: boolean) => void),
@@ -160,8 +164,8 @@ function mountEditor(): void {
 }
 
 beforeEach(() => {
-  engine.state.time = 0;
-  engine.state.data = null;
+  player.state.time = 0;
+  player.state.data = null;
   ports.trimPreview = null;
   ports.seekCommit = null;
   checkTimelineExportSupport.mockReset();
@@ -180,15 +184,15 @@ describe("TimelineEditor 可视裁剪松手后的预览定位", () => {
   it("提交后回到播放头帧，不停留在拖动边缘帧", () => {
     mountEditor();
     act(() => { ports.seekCommit?.(1.2); });
-    expect(engine.state.time).toBe(1.2);
+    expect(player.state.time).toBe(1.2);
 
     const preview = trimmedPreview(timelineData());
     act(() => { ports.trimPreview?.(preview, 1.5); });
-    expect(engine.state.time).toBe(1.5);
+    expect(player.state.time).toBe(1.5);
 
     act(() => { ports.trimPreview?.(preview, null, true); });
-    expect(engine.state.time).toBe(1.2);
-    expect(engine.state.data).toEqual(preview);
+    expect(player.state.time).toBe(1.2);
+    expect(player.state.data).toMatchObject({ duration: DURATION_SECONDS - 1 / TIMELINE_FPS });
   });
 
   it("取消后回到播放头帧", () => {
@@ -196,9 +200,9 @@ describe("TimelineEditor 可视裁剪松手后的预览定位", () => {
     act(() => { ports.seekCommit?.(1.2); });
 
     act(() => { ports.trimPreview?.(trimmedPreview(timelineData()), 1.5); });
-    expect(engine.state.time).toBe(1.5);
+    expect(player.state.time).toBe(1.5);
 
     act(() => { ports.trimPreview?.(null, null); });
-    expect(engine.state.time).toBe(1.2);
+    expect(player.state.time).toBe(1.2);
   });
 });

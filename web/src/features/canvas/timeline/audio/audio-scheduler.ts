@@ -1,0 +1,349 @@
+/**
+ * AudioScheduler：AudioBufferSink 流式读取 + AudioBufferSourceNode 绝对时间排程。
+ *
+ * 语义对齐 OpenCut AudioManager：
+ * - 每个片段连续遍历一次缓冲，按缓冲自身的时间戳映射到 AudioContext 时间轴上播放，
+ *   不在片段内部按窗口切片，因此不会产生窗口边界的增益台阶与爆音；
+ * - 2s 预排程 / 500ms 补充，片段只在进入窗口时启动一次；
+ * - seek / 暂停只做一次短渐变停止，重新开始按新的时间锚点排程。
+ */
+import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, type WrappedAudioBuffer } from "mediabunny";
+
+import type { AudioScheduler, AudioSchedulerOptions, ScheduledAudioClip } from "./types";
+
+interface SourceSink {
+  readonly input: Input;
+  readonly sink: AudioBufferSink;
+}
+
+interface QueuedSource {
+  readonly source: AudioBufferSourceNode;
+  readonly gain: GainNode;
+}
+
+const LOOKAHEAD_SECONDS = 2;
+const REFILL_INTERVAL_MS = 500;
+const MAX_SCHEDULE_AHEAD_SECONDS = 1;
+const STOP_FADE_SECONDS = 0.008;
+const RESYNC_LATE_BUFFER_COUNT = 5;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+export class TimelineAudioScheduler implements AudioScheduler {
+  private readonly getContext: () => AudioContext | null;
+  private readonly lookaheadSeconds: number;
+  private readonly tickMs: number;
+  private clips: readonly ScheduledAudioClip[] = [];
+  private readonly sinks = new Map<string, SourceSink>();
+  private readonly sinkPromises = new Map<string, Promise<AudioBufferSink | null>>();
+  private readonly iterators = new Map<string, AsyncGenerator<WrappedAudioBuffer, void, unknown>>();
+  private readonly activeClipIds = new Set<string>();
+  private readonly queued = new Set<QueuedSource>();
+  private readonly waitTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly waitResolvers = new Set<() => void>();
+  private master: GainNode | null = null;
+  private context: AudioContext | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private sessionId = 0;
+  private startedAt = 0;
+  private anchorTime = 0;
+  private playing = false;
+  private masterGain = 1;
+  private disposed = false;
+
+  constructor(options: AudioSchedulerOptions) {
+    this.getContext = options.getContext;
+    this.lookaheadSeconds = options.lookaheadSeconds ?? LOOKAHEAD_SECONDS;
+    this.tickMs = options.tickMs ?? REFILL_INTERVAL_MS;
+  }
+
+  async prepare(clips: readonly ScheduledAudioClip[], signal?: AbortSignal): Promise<void> {
+    if (this.disposed) return;
+    this.clips = clips;
+    if (signal?.aborted) return;
+    const liveSources = new Set(clips.map((clip) => clip.sourceId));
+    for (const sourceId of [...this.sinks.keys()]) {
+      if (!liveSources.has(sourceId)) this.disposeSink(sourceId);
+    }
+  }
+
+  async start(time: number, sessionId: number): Promise<void> {
+    const context = this.ensureContext();
+    if (!context || this.disposed) return;
+    if (context.state === "suspended") await context.resume().catch(() => undefined);
+    if (this.disposed) return;
+    this.resetPlayback(time, sessionId);
+    this.playing = true;
+    this.scheduleUpcoming();
+    if (this.timer === null) {
+      this.timer = setInterval(() => this.scheduleUpcoming(), this.tickMs);
+    }
+  }
+
+  seek(time: number, sessionId: number): void {
+    if (this.disposed) return;
+    const context = this.context;
+    if (!context) return;
+    this.resetPlayback(time, sessionId);
+    if (this.playing) this.scheduleUpcoming();
+  }
+
+  pause(): void {
+    this.playing = false;
+    this.stopSources();
+    this.clearTimer();
+  }
+
+  stop(): void {
+    this.playing = false;
+    this.stopSources();
+    this.clearTimer();
+    this.sessionId += 1;
+  }
+
+  setMasterGain(value: number): void {
+    this.masterGain = clamp(value, 0, 1);
+    const context = this.context;
+    if (this.master && context) {
+      this.master.gain.cancelScheduledValues(context.currentTime);
+      this.master.gain.linearRampToValueAtTime(this.masterGain, context.currentTime + 0.01);
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.playing = false;
+    this.stopSources();
+    this.clearTimer();
+    for (const sourceId of [...this.sinks.keys()]) this.disposeSink(sourceId);
+    this.sinks.clear();
+    this.master?.disconnect();
+    this.master = null;
+    this.clips = [];
+    this.context = null;
+  }
+
+  private resetPlayback(time: number, sessionId: number): void {
+    const context = this.context;
+    this.sessionId = sessionId;
+    this.anchorTime = Math.max(0, time);
+    this.startedAt = context?.currentTime ?? 0;
+    this.stopSources();
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (this.disposed) return null;
+    const context = this.getContext();
+    if (!context) return null;
+    if (this.context === context) return context;
+    this.context = context;
+    this.master = context.createGain();
+    this.master.gain.value = this.masterGain;
+    this.master.connect(context.destination);
+    return context;
+  }
+
+  private clockTime(context: AudioContext): number {
+    return this.anchorTime + Math.max(0, context.currentTime - this.startedAt);
+  }
+
+  /**
+   * 只有片段的起始时间进入窗口才启动；启动后由迭代器连续排完，
+   * 不做按窗口重复排程，避免同一片段被多次切片。
+   */
+  private scheduleUpcoming(): void {
+    const context = this.context;
+    if (!context || !this.master || !this.playing || context.state !== "running") return;
+    const current = this.clockTime(context);
+    const windowEnd = current + this.lookaheadSeconds;
+    for (const clip of this.clips) {
+      if (clip.muted || clip.gain <= 0) continue;
+      if (this.activeClipIds.has(clip.id)) continue;
+      if (clip.timelineEnd <= current) continue;
+      if (clip.timelineStart > windowEnd) continue;
+      this.activeClipIds.add(clip.id);
+      void this.runClip(clip, this.sessionId);
+    }
+  }
+
+  private async runClip(clip: ScheduledAudioClip, sessionId: number): Promise<void> {
+    const sink = await this.getSink(clip);
+    if (!sink) return;
+    if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
+    const context = this.context;
+    if (!context) return;
+
+    const sourceStartTime = clip.sourceStart + Math.max(0, this.clockTime(context) - clip.timelineStart);
+    const sourceEndTime = clip.sourceStart + Math.max(0, clip.timelineEnd - clip.timelineStart);
+    if (sourceEndTime <= sourceStartTime) return;
+
+    const iterator = sink.buffers(sourceStartTime, sourceEndTime);
+    this.iterators.set(clip.id, iterator);
+    let lateCount = 0;
+    try {
+      for await (const { buffer, timestamp } of iterator) {
+        if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
+        const timelineTime = clip.timelineStart + (timestamp - clip.sourceStart);
+        if (timelineTime >= clip.timelineEnd - 1e-6) break;
+        const scheduled = this.startBuffer(clip, buffer, timelineTime, context);
+        if (scheduled === "late") {
+          lateCount += 1;
+          if (lateCount >= RESYNC_LATE_BUFFER_COUNT) {
+            // 主线程长时间阻塞导致排程整体落后：从当前播放时间重新起排，
+            // 让音频追上时钟，而不是永远以旧偏移播放。
+            this.iterators.delete(clip.id);
+            if (this.playing && sessionId === this.sessionId) void this.runClip(clip, sessionId);
+            return;
+          }
+          continue;
+        }
+        lateCount = 0;
+        const ahead = timelineTime - this.clockTime(context);
+        if (ahead >= MAX_SCHEDULE_AHEAD_SECONDS) {
+          await this.waitUntilCaughtUp(sessionId, timelineTime);
+          if (!this.playing || sessionId !== this.sessionId) return;
+        }
+      }
+    } finally {
+      if (this.iterators.get(clip.id) === iterator) this.iterators.delete(clip.id);
+    }
+  }
+
+  private startBuffer(
+    clip: ScheduledAudioClip,
+    buffer: AudioBuffer,
+    timelineTime: number,
+    context: AudioContext,
+  ): "scheduled" | "late" {
+    if (!this.master) return "late";
+    // 缓冲起点可能早于片段入点（sink 返回包含目标时间的缓冲），
+    // 统一用三个时间下界求真正开始的位置：缓冲映射时间、片段入点、当前时间。
+    const desired = this.startedAt + (timelineTime - this.anchorTime);
+    const clipStart = this.startedAt + (clip.timelineStart - this.anchorTime);
+    const clipEnd = this.startedAt + (clip.timelineEnd - this.anchorTime);
+    const when = Math.max(desired, clipStart, context.currentTime);
+    const offset = when - desired;
+    const duration = Math.min(buffer.duration - offset, clipEnd - when);
+    if (offset >= buffer.duration || duration <= 0.001) return "late";
+
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    const gain = context.createGain();
+    gain.gain.value = clamp(clip.gain, 0, 1);
+    source.connect(gain);
+    gain.connect(this.master);
+    source.start(when, offset, duration);
+
+    const queued: QueuedSource = { source, gain };
+    this.queued.add(queued);
+    source.onended = () => {
+      this.queued.delete(queued);
+      source.disconnect();
+      gain.disconnect();
+    };
+    return "scheduled";
+  }
+
+  private waitUntilCaughtUp(sessionId: number, timelineTime: number): Promise<void> {
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        this.waitResolvers.delete(finish);
+        resolve();
+      };
+      this.waitResolvers.add(finish);
+      const check = (): void => {
+        const context = this.context;
+        const ahead = context ? timelineTime - this.clockTime(context) : 0;
+        if (
+          ahead < MAX_SCHEDULE_AHEAD_SECONDS
+          || !this.playing
+          || sessionId !== this.sessionId
+          || this.disposed
+        ) {
+          finish();
+          return;
+        }
+        schedule();
+      };
+      const schedule = (): void => {
+        const timer = setTimeout(() => {
+          this.waitTimers.delete(timer);
+          check();
+        }, 100);
+        this.waitTimers.add(timer);
+      };
+      schedule();
+    });
+  }
+
+  private async getSink(clip: ScheduledAudioClip): Promise<AudioBufferSink | null> {
+    const existing = this.sinks.get(clip.sourceId);
+    if (existing) return existing.sink;
+    const opening = this.sinkPromises.get(clip.sourceId);
+    if (opening) return opening;
+    const promise = (async (): Promise<AudioBufferSink | null> => {
+      const input = new Input({ source: new BlobSource(clip.blob), formats: ALL_FORMATS });
+      try {
+        const track = await input.getPrimaryAudioTrack();
+        if (!track) {
+          input.dispose();
+          return null;
+        }
+        const sink = new AudioBufferSink(track);
+        if (this.disposed) {
+          input.dispose();
+          return null;
+        }
+        this.sinks.set(clip.sourceId, { input, sink });
+        return sink;
+      } catch {
+        input.dispose();
+        return null;
+      } finally {
+        this.sinkPromises.delete(clip.sourceId);
+      }
+    })();
+    this.sinkPromises.set(clip.sourceId, promise);
+    return promise;
+  }
+
+  private disposeSink(sourceId: string): void {
+    const sink = this.sinks.get(sourceId);
+    if (!sink) return;
+    sink.input.dispose();
+    this.sinks.delete(sourceId);
+  }
+
+  private stopSources(): void {
+    for (const iterator of this.iterators.values()) void iterator.return(undefined).catch(() => undefined);
+    this.iterators.clear();
+    this.activeClipIds.clear();
+    for (const timer of this.waitTimers) clearTimeout(timer);
+    this.waitTimers.clear();
+    for (const resolve of [...this.waitResolvers]) resolve();
+    this.waitResolvers.clear();
+
+    const context = this.context;
+    const now = context?.currentTime ?? 0;
+    for (const queued of [...this.queued]) {
+      try {
+        queued.gain.gain.cancelScheduledValues(now);
+        queued.gain.gain.setValueAtTime(queued.gain.gain.value, now);
+        queued.gain.gain.linearRampToValueAtTime(0, now + STOP_FADE_SECONDS);
+        queued.source.stop(now + STOP_FADE_SECONDS + 0.002);
+      } catch {
+        // 已经结束。
+      }
+      this.queued.delete(queued);
+    }
+  }
+
+  private clearTimer(): void {
+    if (this.timer === null) return;
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+}

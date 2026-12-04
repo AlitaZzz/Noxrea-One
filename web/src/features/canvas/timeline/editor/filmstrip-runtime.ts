@@ -1,46 +1,40 @@
 /**
  * 时间线胶片运行时（规则 10.15.3.3 / 10.15.5）。
  *
- * - 编辑器挂载级实例：共享 64 MiB blob URL 缓存、全局并发 1 的调度器、
+ * - 编辑器挂载级实例：共享 64 MiB blob URL 缓存、全局单执行槽的调度器、
  *   页面会话内的源显示尺寸/首帧元数据与单源预算；
- * - 每个源一个 `SourceSession`，持有该源的 `Input`、轨道与在途请求；
- *   订阅只登记缓存键等待引用，不再独占解码任务或 `Input`；
- * - 同一缓存键只有一个 `TileRequest`，批次按键广播结果；片段离开时只释放
- *   自己的等待引用，最后一个等待者离开后才 dispose 会话 `Input`；
+ * - 媒体解码全部由胶片条专用的 MediaSessionPool/Worker 完成；主线程只把 L1
+ *   位图转成 JPEG blob URL 交给 DOM `<img>`；源地址由主线程解析，Worker 按
+ *   HTTP Range 读取，不预取整文件 Blob；
+ * - 每个源一个 `SourceSession`，持有在途请求与取消信号；订阅只登记缓存键
+ *   等待引用，同一缓存键只有一个 `TileRequest`，批次广播同一 blob URL；
  * - 零等待者结算延后一个微任务，StrictMode/同提交内退订重订复用原请求；
- * - `Input.dispose()` 是唯一取消原语：取消不写负缓存、不标记源不可用；
- * - 缓存按引用计数保护相交片段正在显示的块，LRU 只在无引用条目中驱逐；
- * - 导出冻结与播放/隐藏共用同一个门控：只阻断新工作，不清缓存、不取消会话，
- *   已有订阅、在途请求与 blob URL 原样保留，解冻后继续（10.15.5.4）。
+ * - 取消不写负缓存、不标记源不可用；缓存按引用计数保护相交片段正在显示的
+ *   块，LRU 只在无引用条目中驱逐；
+ * - 导出冻结只阻断新工作，不清缓存、不取消会话；播放/拖动则额外中止在途批次
+ *   （epoch 失效 + AbortSignal），避免后台采样与预览/拖动争用 CPU 与网络；
+ *   恢复后按当前计划重新调度，取消不写负缓存。
  */
 "use client";
 
-import {
-  ALL_FORMATS,
-  CanvasSink,
-  Input,
-  type InputVideoTrack,
-  type WrappedCanvas,
-} from "mediabunny";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
-import { TIMELINE_FPS } from "@/features/canvas/timeline/model";
-import { resolveMediaUrlWithRetry } from "@/lib/file-access";
-
+import { rememberTimelineVideoDisplaySize, timelineVideoDisplaySize } from "../source-probe";
 import {
-  rememberTimelineVideoDisplaySize,
-  timelineMediaSourceOf,
-} from "../source-probe";
-import {
-  FILMSTRIP_JPEG_QUALITY,
   FILMSTRIP_MAX_CACHE_BYTES,
-  FILMSTRIP_SOURCE_OPEN_TIMEOUT_MS,
   FILMSTRIP_SOURCE_TOTAL_TIMEOUT_MS,
-  FILMSTRIP_TILE_TIMEOUT_MS,
   filmstripCacheKey,
   type FilmstripPlan,
   planFilmstrip,
 } from "./filmstrip";
+import {
+  type FilmstripFrameSource,
+  WorkerFilmstripFrameSource,
+} from "./filmstrip-frame-source";
+import {
+  decodeFilmstripTiles,
+  type FilmstripDecodeTile,
+} from "./filmstrip-worker-decoder";
 
 export interface FilmstripSubscriberSpec {
   src: string;
@@ -68,6 +62,8 @@ interface CacheEntry {
   url: string;
   bytes: number;
   refs: number;
+  /** 解码得到的 blob URL 与帧租约由该批次持有 */
+  tile: FilmstripDecodeTile;
 }
 
 interface TileRequest {
@@ -84,26 +80,21 @@ interface TileRequest {
 interface DecodeBatch {
   /** 批次开始时的会话 epoch；会话取消/清缓存后晚到结果按它丢弃 */
   epoch: number;
-  decodeWidth: number;
-  decodeHeight: number;
-  /** 批次开始时的请求快照；已被移除的请求在推进时触发重建 */
   requests: TileRequest[];
-  iterator: AsyncGenerator<WrappedCanvas | null, void, unknown>;
-  index: number;
+  controller: AbortController;
+  promise: Promise<void>;
 }
 
 interface SourceSession {
   src: string;
   meta: SourceMeta | null;
-  input: Input | null;
-  track: InputVideoTrack | null;
-  open: Promise<boolean> | null;
-  openAbort: AbortController | null;
+  /** 元数据探测：只读取会话内探测缓存，不打开媒体流 */
+  metaProbe: Promise<boolean> | null;
   pending: Map<string, TileRequest>;
   /** 等待源元数据后才能排计划的订阅者 */
   pendingPlans: Set<number>;
   batch: DecodeBatch | null;
-  /** 会话取消代数；晚到的打开/解码/编码结果必须与批次代数一致 */
+  /** 会话取消代数；晚到的解码结果必须与批次代数一致 */
   epoch: number;
   queued: boolean;
   /** 缓存饱和：保留请求但暂停调度，引用释放或新订阅后重试 */
@@ -125,77 +116,18 @@ interface Subscriber {
   acquired: Map<string, CacheEntry>;
 }
 
-class FilmstripTimeoutError extends Error {
-  constructor() {
-    super("filmstrip timeout");
-    this.name = "FilmstripTimeoutError";
-  }
-}
-
-class FilmstripOpenCancelled extends Error {
-  constructor() {
-    super("filmstrip source open cancelled");
-    this.name = "FilmstripOpenCancelled";
-  }
-}
-
-function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new FilmstripTimeoutError()), Math.max(1, milliseconds));
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
-
 function yieldEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function copyCanvas(
-  source: HTMLCanvasElement | OffscreenCanvas,
-  width: number,
-  height: number,
-): HTMLCanvasElement | OffscreenCanvas {
-  if (typeof OffscreenCanvas !== "undefined" && source instanceof OffscreenCanvas) {
-    const owned = new OffscreenCanvas(width, height);
-    const context = owned.getContext("2d");
-    if (!context) throw new Error("filmstrip offscreen context unavailable");
-    context.drawImage(source, 0, 0, width, height);
-    return owned;
-  }
-  const owned = document.createElement("canvas");
-  owned.width = width;
-  owned.height = height;
-  const context = owned.getContext("2d");
-  if (!context) throw new Error("filmstrip canvas context unavailable");
-  context.drawImage(source, 0, 0, width, height);
-  return owned;
-}
-
-function isOffscreenCanvas(
-  canvas: HTMLCanvasElement | OffscreenCanvas,
-): canvas is OffscreenCanvas {
-  return typeof OffscreenCanvas !== "undefined" && canvas instanceof OffscreenCanvas;
-}
-
-function encodeJpeg(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<Blob | null> {
-  if (isOffscreenCanvas(canvas)) {
-    return canvas.convertToBlob({ type: "image/jpeg", quality: FILMSTRIP_JPEG_QUALITY });
-  }
-  return new Promise((resolve) => {
-    canvas.toBlob(resolve, "image/jpeg", FILMSTRIP_JPEG_QUALITY);
-  });
+export interface FilmstripRuntimeOptions {
+  /** 帧源注入点；缺省创建胶片条专用的 Worker 帧源 */
+  frameSource?: FilmstripFrameSource;
 }
 
 export class FilmstripRuntime {
+  private readonly frameSource: FilmstripFrameSource;
+  private readonly ownsFrameSource: boolean;
   private readonly entries = new Map<string, CacheEntry>();
   private readonly failedKeys = new Set<string>();
   private readonly unavailableSources = new Set<string>();
@@ -214,7 +146,15 @@ export class FilmstripRuntime {
   private disposed = false;
   private listening = false;
   private playbackActive = false;
+  private scrubbingActive = false;
+  private suspended = false;
   private frozen = false;
+
+  constructor(options: FilmstripRuntimeOptions = {}) {
+    // 编辑器挂载内复用同一帧源：解码会话与 Worker 生命周期和运行时对齐
+    this.ownsFrameSource = options.frameSource === undefined;
+    this.frameSource = options.frameSource ?? new WorkerFilmstripFrameSource();
+  }
 
   get isDisposed(): boolean {
     return this.disposed;
@@ -231,11 +171,51 @@ export class FilmstripRuntime {
     document.addEventListener("visibilitychange", this.handleVisibilityChange);
   }
 
-  /** 播放中暂停新块解码；已有块保留（10.15.3.3.3） */
+  /**
+   * 播放开始/结束门控：播放期间暂停后台采样，并中止在途批次。
+   * 已缓存块与订阅原样保留；结束播放后按当前计划重新调度。
+   */
   setPlaybackActive(active: boolean): void {
     if (this.playbackActive === active) return;
     this.playbackActive = active;
-    if (!active) this.wake();
+    this.refreshSuspension();
+  }
+
+  /**
+   * 播放头拖动门控：拖动期间同样中止后台采样，避免解码与 scrub/exact 争用。
+   * 与播放门控独立，任一为真都保持挂起。
+   */
+  setScrubbingActive(active: boolean): void {
+    if (this.scrubbingActive === active) return;
+    this.scrubbingActive = active;
+    this.refreshSuspension();
+  }
+
+  private refreshSuspension(): void {
+    const suspended = this.playbackActive || this.scrubbingActive;
+    if (suspended === this.suspended) return;
+    this.suspended = suspended;
+    if (suspended) {
+      this.abortBatches();
+      return;
+    }
+    for (const session of this.sessions.values()) {
+      if (!session.blocked && this.hasWork(session)) this.enqueue(session);
+    }
+    this.wake();
+  }
+
+  /**
+   * 中止在途批次：先抬 epoch，晚到结果按过期丢弃；AbortSignal 让主线程请求
+   * 立即失败，Worker 通过 cancel-requests 丢弃尚未开始的排队请求。
+   * 不清理 pending / waiters，恢复后可重新组成同一批请求。
+   */
+  private abortBatches(): void {
+    for (const session of this.sessions.values()) {
+      if (!session.batch) continue;
+      session.epoch += 1;
+      this.releaseBatch(session);
+    }
   }
 
   /**
@@ -303,7 +283,7 @@ export class FilmstripRuntime {
       subscriber.waiting.clear();
       subscriber.acquired.clear();
     }
-    for (const entry of this.entries.values()) URL.revokeObjectURL(entry.url);
+    for (const entry of this.entries.values()) entry.tile.close();
     this.entries.clear();
     this.bytes = 0;
   }
@@ -315,11 +295,10 @@ export class FilmstripRuntime {
       document.removeEventListener("visibilitychange", this.handleVisibilityChange);
     }
     this.listening = false;
-    for (const session of this.sessions.values()) this.abortSession(session);
+    this.clearCache();
     this.sessions.clear();
     this.subscribers.clear();
     this.queue.length = 0;
-    this.clearCache();
     this.failedKeys.clear();
     this.unavailableSources.clear();
     this.sourceMeta.clear();
@@ -327,6 +306,7 @@ export class FilmstripRuntime {
     this.sourceHasSuccess.clear();
     this.bytes = 0;
     this.wakeRequested = false;
+    if (this.ownsFrameSource) this.frameSource.dispose();
   }
 
   /** 可见性不缓存：`isActive()` 实时读取，监听只负责恢复可见时唤醒调度 */
@@ -337,7 +317,7 @@ export class FilmstripRuntime {
   private isActive(): boolean {
     return (
       !this.disposed &&
-      !this.playbackActive &&
+      !this.suspended &&
       !this.frozen &&
       (typeof document === "undefined" || document.visibilityState !== "hidden")
     );
@@ -421,10 +401,7 @@ export class FilmstripRuntime {
     const session: SourceSession = {
       src,
       meta: this.sourceMeta.get(src) ?? null,
-      input: null,
-      track: null,
-      open: null,
-      openAbort: null,
+      metaProbe: null,
       pending: new Map(),
       pendingPlans: new Set(),
       batch: null,
@@ -481,16 +458,10 @@ export class FilmstripRuntime {
     this.abortSession(session);
   }
 
-  /** 会话取消：epoch 失效晚到结果，dispose 中止在途读取，再非阻塞结束迭代器 */
+  /** 会话取消：epoch 失效晚到结果，AbortSignal 取消在途 Worker 请求 */
   private abortSession(session: SourceSession): void {
     session.epoch += 1;
-    session.openAbort?.abort();
-    session.openAbort = null;
-    if (session.input) {
-      session.input.dispose();
-      session.input = null;
-    }
-    session.track = null;
+    session.metaProbe = null;
     this.releaseBatch(session);
     for (const [key, request] of session.pending) {
       for (const id of request.waiters) {
@@ -516,7 +487,7 @@ export class FilmstripRuntime {
   }
 
   /**
-   * 推进一个会话：打开源/计划或解码一块。返回后由 drain 决定是否继续入队。
+   * 推进一个会话：读取会话内元数据 / 排计划 / 启动一批 Worker 解码。
    */
   private async stepSession(session: SourceSession): Promise<void> {
     if (this.disposed || !this.isActive()) return;
@@ -525,21 +496,12 @@ export class FilmstripRuntime {
       this.planPending(session);
     } else {
       if (session.pendingPlans.size === 0) return;
-      const opened = await this.openSession(session);
-      if (!opened || !session.meta) return;
+      const ready = await this.ensureMeta(session);
+      if (!ready || !session.meta) return;
       this.planPending(session);
     }
 
     if (!this.hasWork(session) || this.unavailableSources.has(session.src)) return;
-    if (!this.isActive()) return;
-    if (this.sourceBudgetExceeded(session.src)) {
-      this.failSource(session);
-      return;
-    }
-    if (!session.input || !session.track) {
-      const opened = await this.openSession(session);
-      if (!opened || !session.track) return;
-    }
     if (!this.isActive() || this.disposed) return;
     if (this.sourceBudgetExceeded(session.src)) {
       this.failSource(session);
@@ -555,30 +517,12 @@ export class FilmstripRuntime {
       }
     }
     const batch = session.batch;
-    if (!batch || !session.track) return;
-    const request = batch.requests[batch.index];
-    if (!request) {
-      this.releaseBatch(session);
-      return;
-    }
-    // 批次快照中的请求已被取消/移除：重建迭代器，避免解码无人等待的 tick
-    if (session.pending.get(request.key) !== request || request.waiters.size === 0) {
-      this.releaseBatch(session);
-      return;
-    }
-
-    await this.decodeTile(session, batch, request);
+    if (!batch) return;
+    await batch.promise;
     if (this.disposed || session.epoch !== batch.epoch) return;
-    if (session.batch === batch) {
-      batch.index += 1;
-      if (batch.index >= batch.requests.length) this.releaseBatch(session);
-    }
+    if (session.batch === batch) this.releaseBatch(session);
     if (session.blocked) return;
-    if (!this.hasWork(session)) {
-      this.closeIdle(session);
-      return;
-    }
-    if (this.sourceBudgetExceeded(session.src)) this.failSource(session);
+    if (!this.hasWork(session)) this.closeIdle(session);
   }
 
   private planPending(session: SourceSession): void {
@@ -676,115 +620,41 @@ export class FilmstripRuntime {
     this.unavailableSources.add(session.src);
   }
 
-  private async openSession(session: SourceSession): Promise<boolean> {
-    if (session.meta && session.input && session.track) return true;
-    if (session.open) return session.open;
-    if (session.input && !session.track) {
-      session.input.dispose();
-      session.input = null;
-    }
-    session.open = this.performOpen(session).finally(() => {
-      session.open = null;
-    });
-    return session.open;
-  }
-
   /**
-   * 打开源：首次读取显示尺寸/首帧并写入会话元数据；之后重开只恢复
-   * `Input` 与轨道，不重复读取显示尺寸。每个 await 后检查会话 epoch 与等待者。
+   * 元数据优先读导入阶段的会话探测缓存；已保存文档在页面重载后没有缓存，
+   * 由胶片专用 Worker 打开源并回报显示尺寸（canvas-timeline-node 10.15.3.1「数据与适用范围」第 2–3 条），主线程不建媒体流。
+   * 同一源在一次挂载内只描述一次；描述失败标记源不可用，不反复重开。
    */
-  private async performOpen(session: SourceSession): Promise<boolean> {
-    const src = session.src;
-    if (this.unavailableSources.has(src)) return false;
-    if (!this.isActive()) return false;
+  private async ensureMeta(session: SourceSession): Promise<boolean> {
+    if (session.meta) return true;
+    if (this.unavailableSources.has(session.src)) return false;
+    if (session.metaProbe) return session.metaProbe;
     const epoch = session.epoch;
-    const abort = new AbortController();
-    session.openAbort = abort;
-    try {
-      const track = await this.measureSourceWork(src, async () => {
-        const deadline = performance.now() + FILMSTRIP_SOURCE_OPEN_TIMEOUT_MS;
-        const remaining = () => Math.max(1, deadline - performance.now());
-        const resolved = await withTimeout(
-          resolveMediaUrlWithRetry(src, { signal: abort.signal }),
-          remaining(),
-        );
-        this.throwIfOpenStale(session, epoch);
-        const opened = new Input({
-          source: timelineMediaSourceOf(resolved.url, resolved.delivery),
-          formats: ALL_FORMATS,
-        });
-        session.input = opened;
-        if (!(await withTimeout(opened.canRead(), remaining()))) {
-          throw new Error("filmstrip source unreadable");
-        }
-        this.throwIfOpenStale(session, epoch);
-        const videoTrack = await withTimeout(opened.getPrimaryVideoTrack(), remaining());
-        if (!videoTrack) throw new Error("filmstrip source has no video track");
-        this.throwIfOpenStale(session, epoch);
-        if (!(await withTimeout(videoTrack.canDecode(), remaining()))) {
-          throw new Error("filmstrip source not decodable");
-        }
-        this.throwIfOpenStale(session, epoch);
-        if (!session.meta) {
-          const displayWidth = await withTimeout(videoTrack.getDisplayWidth(), remaining());
-          const displayHeight = await withTimeout(videoTrack.getDisplayHeight(), remaining());
-          if (
-            !Number.isFinite(displayWidth) ||
-            !Number.isFinite(displayHeight) ||
-            displayWidth <= 0 ||
-            displayHeight <= 0
-          ) {
-            throw new Error("filmstrip source has no display size");
-          }
-          const firstTimestamp = await withTimeout(videoTrack.getFirstTimestamp(), remaining());
-          this.throwIfOpenStale(session, epoch);
-          const meta: SourceMeta = {
-            width: Math.round(displayWidth),
-            height: Math.round(displayHeight),
-            firstPlayableTick: Number.isFinite(firstTimestamp)
-              ? Math.ceil(firstTimestamp * TIMELINE_FPS)
-              : 0,
-          };
-          this.sourceMeta.set(src, meta);
-          session.meta = meta;
-          rememberTimelineVideoDisplaySize(src, meta.width, meta.height);
-        }
-        return videoTrack;
-      });
-      this.throwIfOpenStale(session, epoch);
-      session.track = track;
-      session.openAbort = null;
-      return true;
-    } catch (error) {
-      const cancelled = error instanceof FilmstripOpenCancelled || this.isOpenStale(session, epoch);
-      abort.abort();
-      if (session.input) {
-        session.input.dispose();
-        session.input = null;
+    session.metaProbe = this.measureSourceWork(session.src, async () => {
+      const size = timelineVideoDisplaySize(session.src)
+        ?? await this.frameSource.describe({ src: session.src });
+      // 描述失败才是源不可用；会话在等待期间被取消/清空只丢弃本次结果，
+      // 不写负缓存，重新订阅时仍可复用 Worker 中已打开的源会话。
+      if (!size) {
+        this.failSource(session);
+        return false;
       }
-      if (cancelled) return false;
-      this.failSource(session);
-      return false;
-    } finally {
-      if (session.openAbort === abort) session.openAbort = null;
-    }
-  }
-
-  private isOpenStale(session: SourceSession, epoch: number): boolean {
-    return (
-      this.disposed ||
-      session.epoch !== epoch ||
-      !this.hasWork(session)
-    );
-  }
-
-  private throwIfOpenStale(session: SourceSession, epoch: number): void {
-    if (this.isOpenStale(session, epoch)) throw new FilmstripOpenCancelled();
+      if (this.disposed || session.epoch !== epoch || !this.hasWork(session)) return false;
+      session.meta = {
+        width: size.width,
+        height: size.height,
+        firstPlayableTick: 0,
+      };
+      this.sourceMeta.set(session.src, session.meta);
+      rememberTimelineVideoDisplaySize(session.src, size.width, size.height);
+      return true;
+    }).finally(() => {
+      session.metaProbe = null;
+    });
+    return session.metaProbe;
   }
 
   private startBatch(session: SourceSession): boolean {
-    const track = session.track;
-    if (!track) return false;
     const groups = new Map<
       string,
       { decodeWidth: number; decodeHeight: number; requests: TileRequest[] }
@@ -809,161 +679,98 @@ export class FilmstripRuntime {
       if (!chosen || group.requests[0].tick < chosen.requests[0].tick) chosen = group;
     }
     if (!chosen) return false;
-    const iterator = this.createIterator(
-      track,
-      chosen.decodeWidth,
-      chosen.decodeHeight,
-      chosen.requests.map((request) => request.tick),
-    );
-    session.batch = {
-      epoch: session.epoch,
+
+    const requests = chosen.requests;
+    const epoch = session.epoch;
+    const controller = new AbortController();
+    const plan: FilmstripPlan = {
+      tileHeight: 0,
+      displayTileWidth: 0,
       decodeWidth: chosen.decodeWidth,
       decodeHeight: chosen.decodeHeight,
-      requests: chosen.requests,
-      iterator,
-      index: 0,
+      tiles: requests.map((request) => ({
+        index: request.tick,
+        left: 0,
+        width: 0,
+        tick: request.tick,
+      })),
+      ticks: requests.map((request) => request.tick),
     };
+    const promise = this.measureSourceWork(session.src, () =>
+      decodeFilmstripTiles({
+        src: session.src,
+        plan,
+        frameSource: this.frameSource,
+        signal: controller.signal,
+      }),
+    ).then(
+      (result) => {
+        this.settleTiles(session, epoch, requests, result.tiles);
+      },
+      () => {
+        if (this.disposed || session.epoch !== epoch) return;
+        for (const request of requests) this.failOrDiscard(session, request);
+      },
+    );
+    session.batch = { epoch, requests, controller, promise };
     return true;
   }
 
-  private createIterator(
-    track: InputVideoTrack,
-    decodeWidth: number,
-    decodeHeight: number,
-    ticks: readonly number[],
-  ): AsyncGenerator<WrappedCanvas | null, void, unknown> {
-    const sink = new CanvasSink(track, {
-      width: decodeWidth,
-      height: decodeHeight,
-      fit: "cover",
-      poolSize: 0,
-    });
-    return sink.canvasesAtTimestamps(ticks.map((tick) => tick / TIMELINE_FPS));
-  }
-
-  /** 不等待关闭：Input.dispose() 已中止在途读取，晚到的迭代器结束不影响结果 */
+  /** 取消批次：中止在途 Worker 请求；晚到的结果按 epoch 丢弃 */
   private releaseBatch(session: SourceSession): void {
     const batch = session.batch;
     if (!batch) return;
     session.batch = null;
-    try {
-      void batch.iterator.return(undefined).catch(() => undefined);
-    } catch {
-      // 取消路径的迭代器关闭失败不影响会话清理
-    }
+    batch.controller.abort();
   }
 
-  private async decodeTile(
+  private settleTiles(
     session: SourceSession,
-    batch: DecodeBatch,
-    request: TileRequest,
-  ): Promise<void> {
-    const src = session.src;
-    request.queued = false;
-    const tileStartedAt = performance.now();
-
-    let wrapped: WrappedCanvas | null;
-    try {
-      const next = await this.measureSourceWork(src, () =>
-        withTimeout(batch.iterator.next(), FILMSTRIP_TILE_TIMEOUT_MS),
-      );
-      if (this.isBatchStale(session, batch)) return;
-      if (next.done) {
-        // 迭代器提前结束：当前键无法产出，剩余请求由下一批次重建迭代器
+    epoch: number,
+    requests: TileRequest[],
+    tiles: FilmstripDecodeTile[],
+  ): void {
+    if (this.disposed || session.epoch !== epoch || session.batch?.epoch !== epoch) {
+      for (const tile of tiles) tile.close();
+      return;
+    }
+    const byTick = new Map(tiles.map((tile) => [tile.tick, tile]));
+    let blocked = false;
+    for (const request of requests) {
+      if (session.pending.get(request.key) !== request) continue;
+      const tile = byTick.get(request.tick);
+      if (!tile) {
         this.failOrDiscard(session, request);
-        this.releaseBatch(session);
-        return;
+        continue;
       }
-      wrapped = next.value;
-    } catch (error) {
-      if (this.isBatchStale(session, batch)) return;
-      if (error instanceof FilmstripTimeoutError) {
-        this.failSource(session);
-        return;
+      const liveWaiters = this.liveWaiters(request);
+      if (liveWaiters.length === 0) {
+        this.discardRequest(session, request);
+        tile.close();
+        continue;
       }
-      this.failOrDiscard(session, request);
-      // 解码错误会终止当前生成器：为剩余请求重建迭代器
-      this.releaseBatch(session);
-      return;
-    }
-
-    if (this.isBatchStale(session, batch)) return;
-    if (session.pending.get(request.key) !== request) return;
-    if (!wrapped) {
-      this.failOrDiscard(session, request);
-      return;
-    }
-
-    let owned: HTMLCanvasElement | OffscreenCanvas;
-    try {
-      owned = copyCanvas(wrapped.canvas, batch.decodeWidth, batch.decodeHeight);
-    } catch {
-      if (this.isBatchStale(session, batch)) return;
-      this.failOrDiscard(session, request);
-      return;
-    }
-
-    let blob: Blob | null;
-    try {
-      blob = await this.measureSourceWork(src, () =>
-        withTimeout(
-          encodeJpeg(owned),
-          FILMSTRIP_TILE_TIMEOUT_MS - (performance.now() - tileStartedAt),
-        ),
-      );
-    } catch (error) {
-      if (this.isBatchStale(session, batch)) return;
-      if (error instanceof FilmstripTimeoutError) {
-        this.failSource(session);
-        return;
+      const inserted = this.insert(request.key, tile.url, tile.bytes, tile);
+      if (!inserted) {
+        // 缓存饱和：保留请求等待引用释放，不写负缓存
+        blocked = true;
+        session.blocked = true;
+        request.queued = true;
+        tile.close();
+        continue;
       }
-      this.failOrDiscard(session, request);
-      return;
-    }
-
-    if (this.isBatchStale(session, batch)) return;
-    if (session.pending.get(request.key) !== request) return;
-    if (!blob) {
-      this.failOrDiscard(session, request);
-      return;
-    }
-
-    const liveWaiters = this.liveWaiters(request);
-    if (liveWaiters.length === 0) {
+      for (const subscriber of liveWaiters) {
+        if (subscriber.cancelled || this.subscribers.get(subscriber.id) !== subscriber) continue;
+        if (!request.waiters.has(subscriber.id)) continue;
+        if (!this.acquire(subscriber, request.key)) continue;
+        subscriber.waiting.delete(request.key);
+        this.sourceHasSuccess.add(session.src);
+        this.notifyTile(subscriber, request.tick, inserted.url);
+      }
       this.discardRequest(session, request);
-      return;
     }
-
-    const url = URL.createObjectURL(blob);
-    if (this.isBatchStale(session, batch) || session.pending.get(request.key) !== request) {
-      URL.revokeObjectURL(url);
-      return;
-    }
-    const inserted = this.insert(request.key, url, blob.size);
-    if (!inserted) {
-      // 缓存饱和：保留请求等待引用释放，不写负缓存；停止本批次避免空转
-      session.blocked = true;
-      request.queued = true;
-      this.releaseBatch(session);
-      return;
-    }
-
-    for (const subscriber of liveWaiters) {
-      if (subscriber.cancelled || this.subscribers.get(subscriber.id) !== subscriber) continue;
-      if (!request.waiters.has(subscriber.id)) continue;
-      if (!this.acquire(subscriber, request.key)) continue;
-      subscriber.waiting.delete(request.key);
-      this.sourceHasSuccess.add(src);
-      this.notifyTile(subscriber, request.tick, inserted.url);
-    }
-    this.discardRequest(session, request);
-    // 新条目可能通过驱逐腾出空间，唤醒因缓存饱和暂停的其他会话
+    if (blocked) return;
     this.wakeBlockedSessions();
-    if (this.sourceBudgetExceeded(src)) this.failSource(session);
-  }
-
-  private isBatchStale(session: SourceSession, batch: DecodeBatch): boolean {
-    return this.disposed || session.epoch !== batch.epoch || session.batch !== batch;
+    if (this.sourceBudgetExceeded(session.src)) this.failSource(session);
   }
 
   private liveWaiters(request: TileRequest): Subscriber[] {
@@ -1060,19 +867,24 @@ export class FilmstripRuntime {
   }
 
   /** 返回该键的规范 URL；命中已有条目时 revoke 新 URL，调用方不得使用新 URL */
-  private insert(key: string, url: string, bytes: number): { url: string } | null {
+  private insert(
+    key: string,
+    url: string,
+    bytes: number,
+    tile: FilmstripDecodeTile,
+  ): { url: string } | null {
     const existing = this.entries.get(key);
     if (existing) {
-      URL.revokeObjectURL(url);
+      tile.close();
       return { url: existing.url };
     }
     while (this.bytes + bytes > FILMSTRIP_MAX_CACHE_BYTES) {
       if (!this.evictOne()) {
-        URL.revokeObjectURL(url);
+        tile.close();
         return null;
       }
     }
-    this.entries.set(key, { url, bytes, refs: 0 });
+    this.entries.set(key, { url, bytes, refs: 0, tile });
     this.bytes += bytes;
     return { url };
   }
@@ -1080,7 +892,7 @@ export class FilmstripRuntime {
   private evictOne(): boolean {
     for (const [key, entry] of this.entries) {
       if (entry.refs > 0) continue;
-      URL.revokeObjectURL(entry.url);
+      entry.tile.close();
       this.entries.delete(key);
       this.bytes -= entry.bytes;
       return true;

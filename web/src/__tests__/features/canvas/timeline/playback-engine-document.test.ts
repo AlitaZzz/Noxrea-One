@@ -1,0 +1,278 @@
+import { describe, expect, it } from "vitest";
+
+import { buildTimelineExportPlan } from "@/features/canvas/timeline/export/plan";
+import {
+  TIMELINE_FPS,
+  TIMELINE_SCHEMA_VERSION,
+  type TimelineAudioClip,
+  type TimelineAudioSource,
+  type TimelineAudioTrack,
+  type TimelineImageSource,
+  type TimelineNodeData,
+  type TimelineVideoSource,
+  type TimelineVideoTrack,
+  type TimelineVisualClip,
+} from "@/features/canvas/timeline/model";
+import { playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
+
+const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
+
+function videoSource(overrides: Partial<TimelineVideoSource> = {}): TimelineVideoSource {
+  return {
+    id: "s-video",
+    src: keyOf(1),
+    label: "video",
+    kind: "video",
+    duration: 60,
+    hasAudio: false,
+    channels: 0,
+    ...overrides,
+  };
+}
+
+function audioSource(overrides: Partial<TimelineAudioSource> = {}): TimelineAudioSource {
+  return {
+    id: "s-audio",
+    src: keyOf(2),
+    label: "audio",
+    kind: "audio",
+    duration: 60,
+    hasAudio: true,
+    channels: 2,
+    ...overrides,
+  };
+}
+
+function imageSource(overrides: Partial<TimelineImageSource> = {}): TimelineImageSource {
+  return {
+    id: "s-image",
+    src: keyOf(3),
+    label: "image",
+    kind: "image",
+    width: 1920,
+    height: 1080,
+    ...overrides,
+  };
+}
+
+function videoTrack(
+  clips: TimelineVisualClip[],
+  overrides: Partial<TimelineVideoTrack> = {},
+): TimelineVideoTrack {
+  return {
+    id: "t-video",
+    kind: "video",
+    role: "primary",
+    hidden: false,
+    volume: 1,
+    muted: false,
+    clips,
+    ...overrides,
+  };
+}
+
+function audioTrack(
+  clips: TimelineAudioClip[],
+  overrides: Partial<TimelineAudioTrack> = {},
+): TimelineAudioTrack {
+  return { id: "t-audio", kind: "audio", volume: 1, muted: false, clips, ...overrides };
+}
+
+function visualClip(
+  overrides: Partial<TimelineVisualClip> & Pick<TimelineVisualClip, "id">,
+): TimelineVisualClip {
+  return { sourceId: "s-video", start: 0, in: 0, out: 5, volume: 1, ...overrides };
+}
+
+function audioClip(
+  overrides: Partial<TimelineAudioClip> & Pick<TimelineAudioClip, "id">,
+): TimelineAudioClip {
+  return { sourceId: "s-audio", in: 0, out: 5, start: 0, volume: 1, ...overrides };
+}
+
+function makeData(
+  sources: TimelineNodeData["sources"],
+  tracks: TimelineNodeData["tracks"],
+): TimelineNodeData {
+  return {
+    schemaVersion: TIMELINE_SCHEMA_VERSION,
+    label: "",
+    width: 1920,
+    height: 1080,
+    fps: TIMELINE_FPS,
+    sources,
+    tracks,
+  };
+}
+
+describe("playbackEngineDocumentOf 音频投影", () => {
+  it("音频轨片段按布局进入投影并组合轨道/片段增益与静音", () => {
+    const audio = audioSource();
+    const data = makeData(
+      [audio],
+      [
+        audioTrack(
+          [
+            audioClip({
+              id: "a1",
+              sourceId: audio.id,
+              in: 2,
+              out: 5,
+              start: 10,
+              volume: 0.8,
+              muted: true,
+            }),
+          ],
+          { volume: 0.5 },
+        ),
+      ],
+    );
+
+    expect(playbackEngineDocumentOf(data).audioClips()).toEqual([
+      {
+        id: JSON.stringify(["t-audio", "a1"]),
+        sourceId: audio.id,
+        kind: "audio",
+        src: audio.src,
+        timelineStart: 10,
+        timelineEnd: 13,
+        sourceStart: 2,
+        gain: 0.4,
+        muted: true,
+      },
+    ]);
+  });
+
+  it("视频轨有声源进入投影，隐藏轨不排除", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack(
+          [
+            visualClip({
+              id: "v1",
+              sourceId: video.id,
+              in: 0,
+              out: 5,
+              start: 0,
+              volume: 0.8,
+            }),
+          ],
+          { hidden: true, volume: 0.5, muted: true },
+        ),
+      ],
+    );
+
+    const projection = playbackEngineDocumentOf(data);
+    expect(projection.visualAt(0)).toEqual([]);
+    expect(projection.audioClips()).toEqual([
+      {
+        id: JSON.stringify(["t-video", "v1"]),
+        sourceId: video.id,
+        kind: "video",
+        src: video.src,
+        timelineStart: 0,
+        timelineEnd: 5,
+        sourceStart: 0,
+        gain: 0.4,
+        muted: true,
+      },
+    ]);
+  });
+
+  it("音频轨与视频轨音频同时进入投影", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const audio = audioSource();
+    const data = makeData(
+      [video, audio],
+      [
+        videoTrack([visualClip({ id: "v1", sourceId: video.id })]),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id })]),
+      ],
+    );
+
+    expect(
+      playbackEngineDocumentOf(data)
+        .audioClips()
+        .map((ref) => [ref.kind, ref.sourceId]),
+    ).toEqual([
+      ["video", video.id],
+      ["audio", audio.id],
+    ]);
+  });
+
+  it("无音轨视频与图片不进入音频投影", () => {
+    const silent = videoSource({ id: "s-silent", src: keyOf(4) });
+    const image = imageSource();
+    const data = makeData(
+      [silent, image],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: silent.id, in: 0, out: 5, start: 0 }),
+          visualClip({ id: "i1", sourceId: image.id, in: 0, out: 5, start: 5 }),
+        ]),
+      ],
+    );
+
+    expect(playbackEngineDocumentOf(data).audioClips()).toEqual([]);
+  });
+
+  it("同一源的两个片段生成不同事件 id", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 3, start: 0 }),
+          visualClip({ id: "v2", sourceId: video.id, in: 3, out: 6, start: 3 }),
+        ]),
+      ],
+    );
+
+    const refs = playbackEngineDocumentOf(data).audioClips();
+    expect(refs.map((ref) => ref.id)).toEqual([
+      JSON.stringify(["t-video", "v1"]),
+      JSON.stringify(["t-video", "v2"]),
+    ]);
+    expect(new Set(refs.map((ref) => ref.id)).size).toBe(2);
+    expect(refs.every((ref) => ref.kind === "video")).toBe(true);
+  });
+
+  it("预览音频投影与导出计划的音频片段集合一致", () => {
+    const video = videoSource({ id: "s-video-audio", hasAudio: true, channels: 2 });
+    const silent = videoSource({ id: "s-video-silent", src: keyOf(4) });
+    const audio = audioSource();
+    const data = makeData(
+      [video, silent, audio],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 3, start: 0 }),
+          visualClip({ id: "v2", sourceId: video.id, in: 3, out: 5, start: 3 }),
+          visualClip({ id: "v3", sourceId: silent.id, in: 0, out: 2, start: 5 }),
+        ]),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id })]),
+      ],
+    );
+
+    const plan = buildTimelineExportPlan(data);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    const preview = playbackEngineDocumentOf(data)
+      .audioClips()
+      .map((ref) => ref.id)
+      .sort();
+    const exported = plan.plan.audioClips
+      .map((entry) => JSON.stringify([entry.track.id, entry.clip.id]))
+      .sort();
+    expect(preview).toEqual(exported);
+    expect(preview).toEqual(
+      [
+        JSON.stringify(["t-audio", "a1"]),
+        JSON.stringify(["t-video", "v1"]),
+        JSON.stringify(["t-video", "v2"]),
+      ].sort(),
+    );
+  });
+});

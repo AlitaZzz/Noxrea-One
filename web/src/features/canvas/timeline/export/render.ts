@@ -29,6 +29,12 @@ import {
 
 import { uploadMany } from "@/entities/asset";
 import {
+  DEFAULT_IMAGE_CACHE_BYTES,
+  DEFAULT_IMAGE_CACHE_ENTRIES,
+  ExportImageCache,
+  exportImageKey,
+} from "@/features/canvas/timeline/export/image-cache";
+import {
   clipEnd,
   isTrackHidden,
   sourceTimeAt,
@@ -41,12 +47,6 @@ import {
   type TimelineVisualClipLayout,
 } from "@/features/canvas/timeline/model";
 import { containRect } from "@/features/canvas/timeline/preview/frame";
-import {
-  TIMELINE_IMAGE_CACHE_MAX_BYTES,
-  TIMELINE_IMAGE_CACHE_MAX_ENTRIES,
-  TimelineImageCache,
-  timelineImageKey,
-} from "@/features/canvas/timeline/preview/image-cache";
 import { timelineMediaSourceOf } from "@/features/canvas/timeline/source-probe";
 import { resolveMediaUrlWithRetry, throwIfAborted } from "@/lib/file-access";
 import { loadMediaDimensions } from "@/lib/utils/image-utils";
@@ -284,7 +284,7 @@ const IMAGE_PRECHECK_MAX_EDGE = 256;
  */
 async function verifyImageSource(
   source: TimelineImageSource,
-  imageCache: TimelineImageCache,
+  imageCache: ExportImageCache,
   signal?: AbortSignal,
 ): Promise<void> {
   throwIfAborted(signal);
@@ -306,7 +306,6 @@ async function verifyImageSource(
     source.src,
     Math.max(1, Math.round(source.width * scale)),
     Math.max(1, Math.round(source.height * scale)),
-    false,
     signal,
   );
   throwIfAborted(signal);
@@ -317,7 +316,7 @@ async function verifyImageSource(
 async function verifyAllSources(
   plan: TimelineExportPlan,
   inputs: Map<string, OpenSource>,
-  imageCache: TimelineImageCache,
+  imageCache: ExportImageCache,
   signal?: AbortSignal,
 ): Promise<void> {
   for (const source of plan.sources) {
@@ -346,7 +345,7 @@ async function renderVideo(
   plan: TimelineExportPlan,
   canvas: HTMLCanvasElement,
   inputs: Map<string, OpenSource>,
-  imageCache: TimelineImageCache,
+  imageCache: ExportImageCache,
   videoSource: CanvasSource,
   opts: TimelineExportOptions,
 ): Promise<void> {
@@ -466,7 +465,7 @@ async function createVisualState(
   trackLayout: TimelineVideoTrackLayout,
   clipLayout: TimelineVisualClipLayout,
   inputs: Map<string, OpenSource>,
-  imageCache: TimelineImageCache,
+  imageCache: ExportImageCache,
   canvasWidth: number,
   canvasHeight: number,
   signal: AbortSignal | undefined,
@@ -475,7 +474,7 @@ async function createVisualState(
   const source = clipLayout.source;
   if (source.kind === "image") {
     const target = imageTargetSize(source, canvasWidth, canvasHeight);
-    const bitmap = await imageCache.load(source.src, target.width, target.height, false, signal);
+    const bitmap = await imageCache.load(source.src, target.width, target.height, signal);
     throwIfAborted(signal);
     if (!bitmap) throw new TimelineExportError("source-decode", source.label);
     return {
@@ -486,7 +485,7 @@ async function createVisualState(
       iterator: null,
       current: null,
       bitmap,
-      imageKey: timelineImageKey(source.src, target.width, target.height, false),
+      imageKey: exportImageKey(source.src, target.width, target.height),
     };
   }
 
@@ -666,9 +665,9 @@ export async function renderTimelineExport(
   },
 ): Promise<TimelineExportResult> {
   const inputs = new Map<string, OpenSource>();
-  const imageCache = new TimelineImageCache({
-    maxEntries: TIMELINE_IMAGE_CACHE_MAX_ENTRIES,
-    maxBytes: TIMELINE_IMAGE_CACHE_MAX_BYTES,
+  const imageCache = new ExportImageCache({
+    maxEntries: DEFAULT_IMAGE_CACHE_ENTRIES,
+    maxBytes: DEFAULT_IMAGE_CACHE_BYTES,
   });
   let output: Output<Mp4OutputFormat, BufferTarget> | null = null;
   let finalized = false;

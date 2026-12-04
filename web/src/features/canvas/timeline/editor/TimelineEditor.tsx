@@ -45,13 +45,10 @@ import {
   TIMELINE_SYNC_HISTORY_SCOPE,
   useCanvasStore,
 } from "@/features/canvas/stores/canvas-store";
+import { TimelineCompositor } from "@/features/canvas/timeline/compositor/compositor";
+import type { VideoLayer } from "@/features/canvas/timeline/compositor/types";
 import { useTimelineDraft } from "@/features/canvas/timeline/draft";
-import {
-  clearCommitPreviewError,
-  commitPreviewError,
-  resourcePreviewError,
-  type TimelinePreviewErrorNotice,
-} from "@/features/canvas/timeline/editor/preview-error-notice";
+import type { TimelinePreviewErrorNotice } from "@/features/canvas/timeline/editor/preview-error-notice";
 import { commitTimelineOutputNode } from "@/features/canvas/timeline/export/output-node";
 import {
   buildTimelineExportPlan,
@@ -64,6 +61,7 @@ import {
   renderTimelineExport,
   TimelineExportError,
 } from "@/features/canvas/timeline/export/render";
+import { MediaSessionPool } from "@/features/canvas/timeline/media-session";
 import {
   compositeDuration,
   hasVisualClip,
@@ -104,9 +102,11 @@ import {
   type TimelineEditResult,
   type TimelineMoveGroupPlacement,
 } from "@/features/canvas/timeline/operations";
-import { TimelinePreviewEngine } from "@/features/canvas/timeline/preview/engine";
+import type { PlaybackEngineSink } from "@/features/canvas/timeline/playback-engine";
+import { PlaybackEngine, playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
+import { playheadVideoFrame } from "@/features/canvas/timeline/playback-engine/playhead-video-frame";
 import { previewFrameRect } from "@/features/canvas/timeline/preview/frame";
-import { createScrubTiming, markScrubTiming, scrubNow, type ScrubTiming } from "@/features/canvas/timeline/preview/scrub-session";
+import { SourceStore } from "@/features/canvas/timeline/source";
 import {
   type ProbedSource,
   probeTimelineSource,
@@ -176,7 +176,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [playheadState, setPlayheadState] = useState(0);
-  const [audioGraphAvailable, setAudioGraphAvailable] = useState<boolean | null>(null);
+  const audioGraphAvailable: boolean | null = null;
   const [failedSourceIds, setFailedSourceIds] = useState<ReadonlySet<string>>(new Set());
   const [previewError, setPreviewError] = useState<TimelinePreviewErrorNotice | null>(null);
   const [probingKeys, setProbingKeys] = useState<ReadonlySet<string>>(new Set());
@@ -210,8 +210,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     filmstripRuntime.setPlaybackActive(playing);
   }, [filmstripRuntime, playing]);
 
-  const engineRef = useRef<TimelinePreviewEngine | null>(null);
-  const engineEpochRef = useRef(0);
+  const controllerRef = useRef<PlaybackEngine | null>(null);
+  const audioMixerRef = useRef<{ setMasterGain(value: number): void } | null>(null);
+  const compositorRef = useRef<TimelineCompositor | null>(null);
+  const frameSizeRef = useRef({ width: 1, height: 1, dpr: 1 });
+  const visibleRef = useRef(false);
+  const descriptorRevisionRef = useRef(0);
+
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bindPreviewCanvas = useCallback((node: HTMLCanvasElement | null) => {
@@ -532,8 +537,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       uploadAbortRef.current?.abort();
       exportAbortRef.current?.abort();
       saveManager.setTransientUnsaved(false);
-      engineRef.current?.dispose();
-      engineRef.current = null;
     };
   }, []);
 
@@ -580,58 +583,81 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (previewSuspended || !previewCanvas || !canvas) return;
-    let engine: TimelinePreviewEngine | null = null;
-    const engineEpoch = ++engineEpochRef.current;
-    engine = new TimelinePreviewEngine(canvas, latestDraftRef.current, {
-      onEnded: () => {
-        setPlaying(false);
-        const end = engine?.getDuration() ?? 0;
-        setPlayheadState(end);
-        applyPlayheadUi(end);
-        viewportRef.current?.endPlayback(end);
-      },
-      onError: (error) => {
-        if (!mountedRef.current) return;
-        const label = latestDraftRef.current.sources.find((source) => source.id === error.sourceId)?.label
-          ?? error.sourceId;
-        if (error.retryable) {
-          // 过载不是源缺失：只给可重试提示，不写失败源（10.15.4.1.8）
-          setPreviewError(resourcePreviewError(tRef.current("timeline.preview.sourceBusy", { label })));
-          return;
+    visibleRef.current = true;
+    let audioContext: AudioContext | null = null;
+    const getAudioContext = (): AudioContext | null => {
+      try {
+        if (!audioContext) {
+          audioContext = new AudioContext({ latencyHint: "playback" });
         }
-        if (!failedSourceIdsRef.current.has(error.sourceId)) {
-          const next = new Set(failedSourceIdsRef.current).add(error.sourceId);
-          failedSourceIdsRef.current = next;
-          setFailedSourceIds(next);
+        if (audioContext.state === "suspended") void audioContext.resume().catch(() => undefined);
+        return audioContext;
+      } catch {
+        return null;
+      }
+    };
+    const sourceStore = new SourceStore();
+    const pool = new MediaSessionPool();
+
+
+    compositorRef.current = new TimelineCompositor(canvas, window.devicePixelRatio || 1);
+    const sink: PlaybackEngineSink = {
+      present(frames, target) {
+        const layers: VideoLayer[] = [];
+        frames.forEach((bitmap, index) => {
+          if (!bitmap) return;
+          const layerTarget = target.layers[index];
+          layers.push({
+            kind: layerTarget.source.kind === "image" ? "image" : "video",
+            frameKey: playheadVideoFrame(layerTarget.source.id, layerTarget.sourceTime),
+            bitmap,
+            sourceRect: { x: 0, y: 0, width: bitmap.width, height: bitmap.height },
+            targetRect: {
+              x: 0,
+              y: 0,
+              width: frameSizeRef.current.width,
+              height: frameSizeRef.current.height,
+            },
+            opacity: 1,
+            alpha: false,
+          });
+        });
+        if (visibleRef.current) compositorRef.current?.render({
+          tick: Math.round(target.time * TIMELINE_FPS),
+          revision: descriptorRevisionRef.current,
+          width: frameSizeRef.current.width,
+          height: frameSizeRef.current.height,
+          background: "#000000",
+          layers,
+        });
+      },
+      setPlayhead(time) {
+        applyPlayheadUi(time);
+      },
+      onSessionChange(session) {
+        if (session === "begin") {
+          setDragSessionActive(true);
+          filmstripRuntime.setScrubbingActive(true);
         }
-        setPreviewError(resourcePreviewError(tRef.current("timeline.preview.sourceError", { label })));
-      },
-      onCommitResult: (result) => {
-        if (!mountedRef.current) return;
-        if (result.status === "failed") {
-          const label = latestDraftRef.current.sources
-            .find((source) => result.sourceIds.includes(source.id))?.label
-            ?? latestDraftRef.current.sources.find((source) => source.id === result.sourceIds[0])?.label
-            ?? result.sourceIds[0]
-            ?? "";
-          setPreviewError(commitPreviewError(
-            engineEpoch,
-            result.id,
-            tRef.current("timeline.preview.sourceError", { label }),
-          ));
-        } else if (result.status === "success") {
-          setPreviewError((current) => clearCommitPreviewError(current, engineEpoch, result.id));
+        if (session !== "begin") {
+          setDragSessionActive(false);
+          filmstripRuntime.setScrubbingActive(false);
         }
+        if (session === "end") setPlaying(false);
       },
-      onAudioGraphChange: (available) => {
-        if (mountedRef.current) setAudioGraphAvailable(available);
-      },
+    };
+    const engine = new PlaybackEngine({
+      sourceStore,
+      pool,
+      getAudioContext,
+      now: () => performance.now() / 1000,
+      sink,
     });
-    engineRef.current = engine;
-    // 引擎重建（导出挂起后恢复等）重新应用会话内的主音量/静音（规则 10.8.5.5）
-    engine.setMasterVolume(masterVolumeRef.current);
-    engine.setMasterMuted(masterMutedRef.current);
-    engine.seek(playheadRef.current);
+    controllerRef.current = engine;
+    audioMixerRef.current = { setMasterGain: (value) => engine.setMasterGain(value) };
+    audioMixerRef.current.setMasterGain(masterMutedRef.current ? 0 : masterVolumeRef.current);
+    engine.setDocument(playbackEngineDocumentOf(latestDraftRef.current));
+    void engine.seek(playheadRef.current);
     applyPlayheadUi(playheadRef.current);
 
     // 预览画框：CSS 尺寸立即写入，backing 在面板/窗口连续变化后按 rAF 时间戳
@@ -650,7 +676,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       }
       const next = pendingBacking;
       pendingBacking = null;
-      engine?.setFrameSize(next.width, next.height, next.dpr);
+      compositorRef.current?.resize(next.width, next.height);
+      engine.redraw();
     };
 
     const applyFrame = (immediate: boolean): void => {
@@ -669,7 +696,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         if (backingRaf !== null) cancelAnimationFrame(backingRaf);
         backingRaf = null;
         pendingBacking = null;
-        engine?.setFrameSize(frame.width, frame.height, dpr);
+        frameSizeRef.current = { width: frame.width, height: frame.height, dpr };
+        compositorRef.current?.resize(frame.width, frame.height);
+        engine.redraw();
         return;
       }
       pendingBacking = { width: frame.width, height: frame.height, dpr };
@@ -716,6 +745,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      visibleRef.current = false;
+      compositorRef.current?.dispose();
+      compositorRef.current = null;
+      controllerRef.current?.dispose();
+      controllerRef.current = null;
+      audioMixerRef.current = null;
+      void audioContext?.close().catch(() => undefined);
+      audioContext = null;
       applyPreviewFrameRef.current = () => undefined;
       observer?.disconnect();
       window.removeEventListener("resize", onStageResize);
@@ -724,51 +761,29 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       pendingBacking = null;
       dprQuery?.removeEventListener("change", onDprChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      engineRef.current = null;
-      engine.dispose();
       setPlaying(false);
     };
-  }, [applyPlayheadUi, previewCanvas, previewSuspended]);
+  }, [applyPlayheadUi, filmstripRuntime, previewCanvas, previewSuspended]);
 
   useEffect(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    engine.setData(draft.data);
-    const nextDuration = engine.getDuration();
+    const controller = controllerRef.current;
+    if (!controller) return;
+    controller.setDocument(playbackEngineDocumentOf(draft.data));
+    const nextDuration = controller.getDuration();
     if (playheadRef.current > nextDuration) {
-      playheadRef.current = nextDuration;
       setPlayheadState(nextDuration);
       applyPlayheadUi(nextDuration);
     }
   }, [applyPlayheadUi, draft.data]);
 
-  // 画幅切换（含首片段自动匹配）：清空图片预览缓存并按当前画框立即重建 backing。
-  // 文档 effect 已先 setData；本 effect 在同一提交内随后执行（10.15.4.1.6）。
+  // 画幅切换（含首片段自动匹配）：按当前画框立即重建 backing。
   useEffect(() => {
     if (previousPresetKeyRef.current === presetKey) return;
     previousPresetKeyRef.current = presetKey;
-    engineRef.current?.clearImageCache();
     applyPreviewFrameRef.current(true);
   }, [presetKey]);
 
-  // 播放期间只写 DOM / ref，不逐帧写 React 状态（规则 4.10 / 5.5）
-  useEffect(() => {
-    if (!playing) return;
-    let raf = 0;
-    const tick = () => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      const seconds = engine.getTime();
-      applyPlayheadUi(seconds);
-      viewportRef.current?.follow(seconds);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [applyPlayheadUi, playing]);
-
   const scrubSessionRef = useRef(false);
-  const scrubTimingRef = useRef<ScrubTiming | null>(null);
 
   const updatePlayheadUi = useCallback(
     (seconds: number, reveal = false) => {
@@ -782,13 +797,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const beginSeek = useCallback(
     (seconds: number) => {
       if (exporting) return;
-      const engine = engineRef.current;
       const next = quantizeFrame(clampSeconds(seconds, spanSeconds));
-      const timing = createScrubTiming(scrubNow());
-      scrubTimingRef.current = timing;
       scrubSessionRef.current = true;
-      // 引擎在播放/启动中先统一暂停；按下即暂停，不等待移动阈值
-      engine?.beginScrub(next, timing);
+      controllerRef.current?.beginScrub(next);
       setPlaying(false);
       updatePlayheadUi(next);
     },
@@ -798,12 +809,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const commitSeek = useCallback(
     (seconds: number) => {
       if (exporting) return;
-      const engine = engineRef.current;
       scrubSessionRef.current = false;
-      const timing = scrubTimingRef.current;
-      scrubTimingRef.current = null;
       const next = quantizeFrame(clampSeconds(seconds, spanSeconds));
-      engine?.commitSeek(next, timing);
+      void controllerRef.current?.endScrub(next).catch(() => undefined);
       setPlaying(false);
       updatePlayheadUi(next, true);
     },
@@ -824,27 +832,19 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         commitSeek(seconds);
         return;
       }
-      const engine = engineRef.current;
-      const timing = scrubTimingRef.current;
-      if (timing) markScrubTiming(timing, "latestPositionAt", scrubNow());
       const next = quantizeFrame(clampSeconds(seconds, spanSeconds));
-      if (engine && !engine.isScrubActive()) {
-        // 外部提交替换文档会清空引擎的 scrub 代次；父级会话仍有效时重新武装，
-        // 否则本次轻预览被静默丢弃，预览画面停在提交前。
-        engine.beginScrub(next, timing);
-      } else {
-        engine?.previewFrame(next, timing);
-      }
-      updatePlayheadUi(next);
+      // 拖动期间只更新播放头 DOM 与预览请求，不写 React 状态：
+      // 每次 pointermove 触发整棵时间线重渲染会直接抬高拖动时的 CPU 占用。
+      // 播放头时间标签由 applyPlayheadUi 直接写 textContent，提交时再同步状态。
+      controllerRef.current?.updateScrub(next);
     },
-    [commitSeek, exporting, spanSeconds, updatePlayheadUi],
+    [commitSeek, exporting, spanSeconds],
   );
 
   /** 标尺会话取消：不调用 commitSeek（避免额外精确定位），只关闭会话并停止轻预览 */
   const cancelSeek = useCallback(() => {
     scrubSessionRef.current = false;
-    scrubTimingRef.current = null;
-    engineRef.current?.cancelScrub();
+    controllerRef.current?.cancelScrub();
     updatePlayheadUi(playheadRef.current);
   }, [updatePlayheadUi]);
 
@@ -857,16 +857,21 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     (data: TimelineNodeData | null, seconds: number | null, commit = false) => {
       if (commit && data) {
         draft.commitWithResult(() => ({ data, result: undefined }), true);
-        if (!exporting) engineRef.current?.setData(draft.getData(), playheadRef.current);
+        if (!exporting) {
+          controllerRef.current?.setDocument(playbackEngineDocumentOf(draft.getData()));
+          void controllerRef.current?.seek(playheadRef.current);
+        }
         return;
       }
-      const engine = engineRef.current;
-      if (!engine || exporting) return;
+      const controller = controllerRef.current;
+      if (!controller || exporting) return;
       if (!data || seconds === null) {
-        engine.setData(draft.getData(), playheadRef.current);
+        controller.setDocument(playbackEngineDocumentOf(draft.getData()));
+        void controller.seek(playheadRef.current);
         return;
       }
-      engine.setData(data, seconds);
+      controller.setDocument(playbackEngineDocumentOf(data));
+      void controller.seek(seconds);
     },
     [draft, exporting],
   );
@@ -876,53 +881,53 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
    * 不按 `isPlaying()` 提前返回：`play()` 启动中（`starting`）同样要作废播放请求。
    */
   const pausePlayback = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine || exporting) return;
-    engine.pause();
-    const current = engine.getTime();
+    const controller = controllerRef.current;
+    if (!controller || exporting) return;
+    controller.pause();
+    const current = controller.getTime();
     setPlaying(false);
     setPlayheadState(current);
     applyPlayheadUi(current);
-  }, [applyPlayheadUi, exporting]);
+    filmstripRuntime.setPlaybackActive(false);
+  }, [applyPlayheadUi, exporting, filmstripRuntime]);
 
   const togglePlayback = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || exporting) return;
-    if (engine.isPlaying()) {
+    const controller = controllerRef.current;
+    if (!controller || exporting) return;
+    if (controller.isPlaying()) {
       // 暂停只停止跟随；用户滚走后不自动回拉，下一次显式 seek/播放才恢复（10.12.7.4）
       pausePlayback();
       return;
     }
-    if (engine.getDuration() <= 0) return;
-    if (playheadRef.current >= engine.getDuration() - 1 / TIMELINE_FPS / 2) {
-      engine.seek(0);
+    if (controller.getDuration() <= 0) return;
+    if (playheadRef.current >= controller.getDuration() - 1 / TIMELINE_FPS / 2) {
+      void controller.seek(0);
       setPlayheadState(0);
       applyPlayheadUi(0);
     }
     try {
-      await engine.play();
-      // play() 在引擎已释放/启动中会静默返回，播放态必须以引擎实际状态为准
-      const started = engine.isPlaying();
-      if (mountedRef.current) setPlaying(started);
-      if (started) viewportRef.current?.resetFollow();
+      await controller.play();
+      if (mountedRef.current) setPlaying(controller.isPlaying());
+      if (controller.isPlaying()) viewportRef.current?.resetFollow();
+      filmstripRuntime.setPlaybackActive(controller.isPlaying());
     } catch {
       if (mountedRef.current) message.error(t("timeline.preview.playFailed"));
     }
-  }, [applyPlayheadUi, exporting, message, pausePlayback, t]);
+  }, [applyPlayheadUi, exporting, filmstripRuntime, message, pausePlayback, t]);
 
   // 预览监听音量/静音只作用于 masterGain；ref 供引擎重建时重新应用（规则 10.8.5）
   const applyMasterVolume = useCallback((volume: number) => {
     const next = Math.min(1, Math.max(0, volume));
     masterVolumeRef.current = next;
     setMasterVolume(next);
-    engineRef.current?.setMasterVolume(next);
+    audioMixerRef.current?.setMasterGain(masterMutedRef.current ? 0 : next);
   }, []);
 
   const toggleMasterMuted = useCallback(() => {
     const next = !masterMutedRef.current;
     masterMutedRef.current = next;
+    audioMixerRef.current?.setMasterGain(next ? 0 : masterVolumeRef.current);
     setMasterMuted(next);
-    engineRef.current?.setMasterMuted(next);
   }, []);
 
   const splitSelected = useCallback(() => {
@@ -1436,7 +1441,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     // 解冻后按原计划继续（10.15.5.4）。
     filmstripRuntime.setFrozen(true);
     setPlaying(false);
-    engineRef.current?.pause();
+    controllerRef.current?.pause();
     const controller = new AbortController();
     exportAbortRef.current = controller;
     let uploadReason: string | undefined;
