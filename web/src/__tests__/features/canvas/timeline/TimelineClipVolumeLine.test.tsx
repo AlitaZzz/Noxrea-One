@@ -83,6 +83,26 @@ describe("TimelineClipVolumeLine 指针交互", () => {
     expect(props.onCommit).toHaveBeenCalledWith("t-audio", "a1", 20);
   });
 
+  it("dB 标签只在拖动期间显示，松手后即使命中区仍有焦点也隐藏", () => {
+    const { slider } = renderLine({ volume: -6 });
+    const label = screen.getByText("-6.0 dB");
+    expect(label).toHaveClass("opacity-0");
+    // 不能靠悬停保活，否则鼠标仍停在片段上时标签不会消失
+    expect(label.className).not.toContain("group-hover/volume:opacity-100");
+
+    pointerDownAtLineTop(slider, -6);
+    expect(document.activeElement).toBe(slider);
+    expect(screen.getByText("-6.0 dB")).toHaveClass("opacity-100");
+
+    fireWindowPointerMove(0, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    expect(screen.getByText("0.0 dB")).toHaveClass("opacity-100");
+
+    fireWindowPointerUp(0, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    // 命中区保留焦点（父级提交后由 aria-valuetext 提供键盘反馈）
+    expect(document.activeElement).toBe(slider);
+    expect(screen.getByText("-6.0 dB")).toHaveClass("opacity-0");
+  });
+
   it("Escape、pointercancel 与窗口失焦按取消收尾，不提交历史", () => {
     for (const finish of [
       () => fireEvent.keyDown(window, { key: "Escape" }),

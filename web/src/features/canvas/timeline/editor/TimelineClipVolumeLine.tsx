@@ -68,7 +68,6 @@ export function TimelineClipVolumeLine({
   const detachRef = useRef<(() => void) | null>(null);
   const dragRef = useRef<{ pointerId: number; db: number } | null>(null);
   const [dragDb, setDragDb] = useState<number | null>(null);
-  const [focused, setFocused] = useState(false);
 
   // 卸载时结束仍然存在的窗口指针会话（编辑器关闭/片段被删除）
   useEffect(() => () => {
@@ -79,7 +78,9 @@ export function TimelineClipVolumeLine({
 
   const db = dragDb ?? volume;
   const lineTop = clipDbToLineTop(db, areaHeight);
-  const labelVisible = dragDb !== null || focused;
+  // 与 OpenCut 一致：dB 标签只在拖动期间显示；松手/取消后立即隐藏，
+  // 不随命中区余留的焦点或悬停继续保持可见。键盘反馈由 aria-valuetext 提供。
+  const labelVisible = dragDb !== null;
 
   const finish = useCallback((cancelled: boolean) => {
     const drag = dragRef.current;
@@ -181,8 +182,6 @@ export function TimelineClipVolumeLine({
         style={{ top: lineTop - VOLUME_LINE_HIT_AREA_PX / 2, height: VOLUME_LINE_HIT_AREA_PX }}
         onPointerDown={handlePointerDown}
         onKeyDown={handleKeyDown}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
         onClick={(event) => event.stopPropagation()}
       >
         <span
@@ -195,7 +194,7 @@ export function TimelineClipVolumeLine({
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute left-1/2 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded bg-black/70 px-1 py-0.5 text-[10px] tabular-nums text-white transition-opacity motion-reduce:transition-none ${
-          labelVisible ? "opacity-100" : "opacity-0 group-hover/volume:opacity-100"
+          labelVisible ? "opacity-100" : "opacity-0"
         }`}
         style={{ top: Math.max(lineTop - 4, 12) }}
       >
