@@ -285,8 +285,11 @@ export class PreviewScheduler {
 
   /**
    * 精确/拖动请求发出 20ms 后仍无结果时，用同源 anchor 先上屏。
-   * 只有当前目标仍是最新目标且每一层都有 anchor 时才绘制，避免多轨
-   * 近似覆盖已有精确帧或让上层缺失；精确帧到达后按正常路径覆盖。
+   * 拖动允许在飞 job 的旧目标 anchor 上屏：单飞解码下它的目标必然落后于
+   * 最新目标，若只接受最新目标，连续拖动会一直等到解码完成（与 allowStale
+   * 的 scrub 语义冲突）。拖动结束后改由 exact settle 的 fallback 负责，避免
+   * 旧 scrub anchor 抢先覆盖最终画面。每一层都必须有 anchor，避免多轨近似
+   * 让上层缺失；精确帧到达后按正常路径覆盖。
    */
   private armAnchorFallback(job: Job): void {
     if (!this.resolveAnchor || job.mode === "playback" || job.target.layers.length === 0) return;
@@ -298,7 +301,14 @@ export class PreviewScheduler {
 
   private presentAnchor(job: Job): void {
     if (this.active !== job || !this.canPresent(job) || !this.resolveAnchor) return;
-    if (!this.latest || targetKey(job.target) !== targetKey(this.latest)) return;
+    if (!this.latest) return;
+    if (job.mode === "scrub") {
+      // endScrub 后 canPresent 仍允许 stale scrub 帧上屏，但 anchor fallback
+      // 交给 exact settle，避免旧目标近似先于最终目标出现。
+      if (!this.scrubbing) return;
+    } else if (targetKey(job.target) !== targetKey(this.latest)) {
+      return;
+    }
     const frames: MediaFrameHandle[] = [];
     for (const layer of job.target.layers) {
       const anchor = this.resolveAnchor(layer);

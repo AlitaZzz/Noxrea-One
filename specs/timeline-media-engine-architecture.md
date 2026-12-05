@@ -260,12 +260,30 @@ AudioScheduler (parallel)
   - 对同一签名 URL 手动发 `Range: bytes=0-99` 返回 206 / 100B，服务端支持区间请求；网络面板未单独归因胶片 Worker 的 Range 事务（播放 SourceStore 已整文件拉取，浏览器缓存使二者难以区分），冷缓存下 Range 流式的收益未实测。
 - 图片导出已迁移到新引擎：`export/image-cache.ts` 只做位图 LRU，`export/image-source.ts` 用独立 `MediaSessionPool` + URL 直连 Worker 解码；主线程解析地址与凭据，Worker fetch 原图字节。旧 `WorkerHost`、`media-worker.ts`、`SequentialFrameChain`、`FrameCache`、`frame-service/media-id.ts` 及其测试已删除；anchor 帧生成能力已于 2026-12-05 补齐，见下。
 - 导出图片浏览器实测（2026-12-04）：在含 2 个图片片段的 53s 时间线上确认导出 1080p，导出专用 session-worker 收到 3 条图片 decode（预检 144×256，绘制 608×1080 两次），返回 3 帧、0 错误，导出完成后收到 `dispose` 并结束；导出成功并提交输出节点。全程当前页面无 console 错误。
-- 2026-12-05 按用户要求补齐媒体引擎未实现项（工作区改动，未提交，未推送；Spec 仍为草稿）：
+- 2026-12-05 按用户要求补齐媒体引擎未实现项（已随 `6dc19c2d` 提交，未推送；按用户确认 Spec 仍为草稿）：
   - Worker 解码：新增 `sample-anchors`，使用独立 anchor `MediaSessionPool`/Worker 与低清 `CanvasSink`（150 帧上限、192px、≥0.5s 间距），保存实际帧时间；回退环改为整个 Worker 共享（30 帧 / 64 MiB scrub 预算），按 `mediaId|version` 隔离，只存 scrub 完整帧，exact 仅接受精确区间命中、scrub 允许回退 2s，命中持有引用计数，克隆完成前被淘汰只标记退役、释放后再关闭位图。
-  - 主线程：`AnchorStore` 以 MemoryGovernor anchor 48 MiB 记账；`PreviewScheduler` 对 scrub/seek/exact settle 启用 20ms anchor fallback（最新目标、全部图层均有 anchor 才上屏，精确帧后到覆盖；播放帧不启用）；SourceStore 接入 Cache Storage（`noxrea-timeline-source-v1`、12 条 / 512 MiB、URL 元数据 LRU、读取失败降级内存），增加加载前 pin 与播放头 ±10s pin（按 1s 播放头时间刷新，pin 超上限仍按 LRU 兜底）；共享 `MediaStats` 计数并仅在开发模式 pause/stop/dispose 输出。
+  - 主线程：`AnchorStore` 以 MemoryGovernor anchor 48 MiB 记账；`PreviewScheduler` 对 scrub/seek/exact settle 启用 20ms anchor fallback（scrub 允许在飞旧目标，exact/seek 要求最新目标；全部图层均有 anchor 才上屏，精确帧后到覆盖；播放帧不启用）；SourceStore 接入 Cache Storage（`noxrea-timeline-source-v1`、12 条 / 512 MiB、URL 元数据 LRU、读取失败降级内存），增加加载前 pin 与播放头 ±10s pin（按 1s 播放头时间刷新，pin 超上限仍按 LRU 兜底）；共享 `MediaStats` 计数并仅在开发模式 pause/stop/dispose 输出。
   - 合成纹理键改为实际帧时间的毫秒量化，避免 60fps 相邻帧、anchor 与 exact 在 30fps tick 下撞键；纹理缓存 id 仍包含位图尺寸。
   - 顺带修复：`MemoryGovernor.enforce()` 曾被误返回新登记键而不是实际驱逐键；SourceStore pinned 条目可无限超过 `maxCachedBlobs`；Cache Storage 读取会因 LRU touch 失败而整体失败；anchor 迟到响应曾被记为 `frame.stale` 而非 `anchor.stale`。
   - 验证（2026-12-05）：timeline Vitest 52 文件 / 688 用例通过；`npx tsc --noEmit -p tsconfig.json` 通过；变更文件 ESLint 通过。浏览器实测 53s 时间线文档（2 视频轨 + 1 音频轨、8 片段）：`anchor.request` 2 / `anchor.frames` 48 / `memory.anchorBytes` 约 8.28 MB，`preview.anchorPresent` 3，`frame.path.ring` 3，Cache Storage 中 5 条源缓存，控制台无错误；验证后已关闭编辑器，未改动文档内容。
   - 未验证/未覆盖：播放帧不使用 anchor（按第 4 节仅覆盖拖动与 settle，属实现边界）；回退环 30 帧与 2s 近似阈值仍待用户实测确认（待确认事项第 2 条）；Cache Storage 仍处待确认事项第 1 条；真实音频听感、长时间播放/400 片段内存、多轨重叠、明暗主题、冷缓存 Range 收益未复验。
+- 2026-12-05 预览走查（用户授权，本机预览；现有 53s 文档：2 视频轨 + 1 音频轨、8 片段。上轨 2 图片 + 2 段 `24fe`，下轨 `24fe`/`905d` 各 1 段，音频轨含独立音频与视频原声投影）：
+  - 首次无 anchor：打开 774ms 即开始拖动，此时 `anchor.frames=0`、anchor 采样尚未完成；41 个 preview scrub 目标只产生 1 个在飞解码请求，拖动期间无 anchor fallback、无崩溃；松手后采样恢复（后续累计 48 帧）。
+  - 采样中拖动：打开 1601ms 捕获 anchor 采样在飞；pointerdown 后采样立即取消，拖动期间 `anchor.frames=0`，上屏 42 个 scrub 帧（iterate 25 / ring 17）；松手后重新采样到 24 帧，无错误。
+  - 同源热拖动（32→36.5→32.8s，约 200px/s 往返）：22 个 scrub 帧（ring 17 / iterate 4 / current 1），ring 延迟 0–23ms；全部 scrub 帧 p50 6ms / p95 206ms / max 433ms；该轮 `preview.anchorPresent` 1 次。ring 命中满足首个近似帧的时延目标，iterate 未命中会拉长后续帧。
+  - 锚点保持（40s、40.5s 各按住 400ms）：各触发 1 次 `preview.anchorPresent`，说明 20ms fallback 定时器与 AnchorStore 路径本身可用。
+  - **验收 4 的目标未达成（已复现场景；20 次往返正式 p95 未跑）**：50s 冷区连续拖动 415ms（该源 anchor 已覆盖），23 个 preview scrub 目标只发 1 个在飞解码请求；该 cold seek 耗时 934ms，拖动期间 0 次 present；pointerdown 后 929ms 才上屏 stale scrub 帧、949ms 上屏最新目标 anchor、977ms 上屏 exact。根因：`PreviewScheduler.presentAnchor` 要求 `targetKey(job.target) === targetKey(this.latest)`；连续拖动中在飞 job 的目标始终落后于最新目标，20ms fallback 被该门控抑制，而规则 4.2 已允许 stale scrub 帧提交。与规则 4.4 及验收 4「首个近似帧 p95 ≤50ms」冲突。修复方案待用户确认（建议：scrub job 允许按自身目标 anchor 上屏，仍要求目标图层 anchor 齐全；或把 fallback 改为独立于在飞 job、直接服务最新目标），未改代码（2026-12-05 已按用户确认修复，见下条）。
+  - 跨源拖动（12.5→10.5→13s，`24fe`↔`905d`）：只有 2 个 scrub 帧；`905d` 首次 seek 659ms，反向跨源目标未上屏；该轮 `905d` anchor 尚未采样完成，之后才达到 48 帧。冷跨源拖动仍受单飞解码与 anchor 未就绪共同限制，未再复测预热后的跨源往返。
+  - 取消拖动（Escape）：engine/scheduler 的 scrubbing 均为 false；`preview.request.exact` 不增加、无额外 exact 上屏；编辑器保持打开；播放头停在最后一次轻预览位置（与 Tracks `onCancel` 注释的既定行为一致），无错误。
+  - 播放：冷启动 102ms；从 2s 播放 5s 上屏 95 帧（前 2s 仅 6 帧，之后约 29fps），音频 443 个 buffer 排程、暂停 69 次 stopFade；紧接着第二次 4s 播放 123 帧全部上屏（约 30fps），`compositor.dedupe=5`，无错误。真实听感仍未验证。
+  - 明暗主题：编辑器打开时 dark→light→dark，`html` class 与背景切换，编辑器不关闭、无错误。
+  - 降级：强制 `getContext("webgl2")=null` 时 `compositor.kind=canvas2d` 且预览正常渲染（截图）；再禁用 2D 时 `kind=null`，编辑器正常打开、无崩溃与控制台错误。
+  - 请求模型：多次拖动 `preview.request.scrub` 为 41/23/57 次，在飞 `frame.request.scrub` 始终为 1；anchor fallback 只读 AnchorStore，不产生第二路解码。倒退窗口内的 sink/iterator 复用仅由代码检查（`alignSink` 只在目标变化时重建），本次无法直接观测重建次数；2s/30 帧环对 1080p RGBA 仅约 8 帧，覆盖不保证。
+  - 关闭释放：相对关闭前，Worker terminate +3、ImageBitmap.close +48、WebGL deleteTexture +40、AudioContext.close +1、blob URL revoke +13（新增 create 0），`engine.dispose` 1 次，anchor 内存归零；Cache Storage 保留 5 条源缓存（设计如此）；canvas 已卸载，无新增 console 错误。
+  - 未覆盖：2 视频 + 2 音频同时发声、纯图片时间线、400 片段胶片条、签名 URL 过期、真实听感/爆音、多轨重叠、长时内存与 20 次往返正式 p95 统计。当前文档没有可无修改复用的上述场景，走查未改用户文档。
+- 2026-12-05 修复 anchor fallback 的 latest 门控（按用户确认“修复并补测”；已提交、未推送）：
+  - `PreviewScheduler.presentAnchor`：scrub job 在拖动期间允许按自身目标 anchor 上屏，不再要求 `job.target === latest`；`endScrub` 后仍由 exact settle 的 fallback 负责，exact/seek 继续只接受最新目标；任一层缺少 anchor 时仍不绘制。连续拖动不再因单飞冷 seek 未完成而完全无画面。
+  - 回归测试：`preview-scheduler.test.ts` 将旧负例改为“连续拖动时在飞 scrub 的旧目标 anchor 允许先上屏”，新增“拖动结束后的旧 scrub anchor 不抢先上屏，由 exact settle 负责”；timeline Vitest 52 文件 / 689 用例通过，`tsc --noEmit` 与变更文件 ESLint 通过。
+  - 浏览器复验（本机预览，现有 53s 文档）：50s 冷区拖动 438ms，19 个 preview scrub 请求、1 个在飞 scrub 解码；按下后 103ms 上屏旧目标 anchor（sourceTime 8），824.7ms stale scrub 帧、846.7ms 最新目标 anchor、1574.5ms exact；统计 `preview.anchorPresent` +2、`preview.present.scrub` +1、`preview.stalePresent` +1，无 console 错误。anchor 已进入 20ms fallback 路径，103ms 为包含 `beginScrub` 等待与 rAF 的绝对时间。
 - 尚未验证：导出 MP4 中图片画面逐帧像素、真实音频听感与爆音、真实指针设备下的拖动 CPU 采样、多轨重叠合成、长时间播放与 400 片段内存、明暗主题走查、胶片条冷缓存下的 Range 收益与长项目性能。
 - 媒体引擎重构主体已随 `ea66b470` 提交，音频分离投影增量随 `ddfd49af` 提交；未推送、未部署。本文顶层仍为「草稿」，待用户确认具体取舍。

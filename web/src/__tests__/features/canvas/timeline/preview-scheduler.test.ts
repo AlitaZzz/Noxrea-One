@@ -237,7 +237,7 @@ describe("PreviewScheduler anchor fallback", () => {
     expect(await done).toBe(true);
   });
 
-  it("目标已被更新时，旧请求的 anchor 不得上屏", async () => {
+  it("连续拖动时在飞 scrub 的旧目标 anchor 允许先上屏", async () => {
     vi.useFakeTimers();
     const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
     const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
@@ -247,8 +247,46 @@ describe("PreviewScheduler anchor fallback", () => {
 
     h.scheduler.updateScrub(target(10));
     await vi.advanceTimersByTimeAsync(20);
-    // 旧目标的 anchor 到达 20ms，但最新目标已不是它。
+    // 单飞解码尚未完成，旧目标的 anchor 先上屏；最新目标稍后由新的 scrub job 接替。
+    expect(h.present).toHaveBeenCalledTimes(1);
+    const [frames, presented] = h.present.mock.calls[0]!;
+    expect(presented.quality).toBe("anchor");
+    expect(presented.frame).toBe(0);
+    expect(frames[0]!.bitmap).toBe(anchorBitmap);
+  });
+
+  it("拖动结束后的旧 scrub anchor 不抢先上屏，由 exact settle 负责", async () => {
+    vi.useFakeTimers();
+    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
+    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
+    h.scheduler.beginScrub(target(0));
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+
+    h.scheduler.updateScrub(target(10));
+    const done = h.scheduler.endScrub(target(10));
+    await vi.advanceTimersByTimeAsync(20);
+    // scrubbing 已结束，旧 scrub job 的 fallback 不得先于 exact settle 上屏。
     expect(h.present).not.toHaveBeenCalled();
+
+    h.acquires[0]!.resolve(frame(0));
+    await vi.advanceTimersByTimeAsync(0);
+    // 旧 job 的完成帧仍按 allowStale 上屏；随后 exact 任务开始。
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].quality).toBe("scrub");
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(10 / 30, 5);
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.present.mock.calls[1]![1].quality).toBe("anchor");
+    expect(h.present.mock.calls[1]![1].frame).toBe(10);
+
+    h.acquires[1]!.resolve(frame(10 / 30));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.present).toHaveBeenCalledTimes(3);
+    expect(h.present.mock.calls[2]![1].quality).toBe("exact");
+    expect(await done).toBe(true);
   });
 
   it("任一层缺少 anchor 时不绘制近似帧", async () => {
