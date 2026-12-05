@@ -148,6 +148,8 @@ export class PlaybackEngine {
     this.sources.clear();
     this.anchorCandidates.clear();
     this.cancelAnchorSampling();
+    // 文档替换属于数据钳制：按新文档时长收回播放头，与编辑器的数据钳制一致；
+    // UI 驱动的 seek/scrub 不走这里，可寻址上界由编辑器按有效跨度负责（model-revision 1.12）。
     this.latest = Math.min(this.latest, document.duration);
     this.resetVisualPump();
     const session = this.scheduler.invalidate();
@@ -245,7 +247,7 @@ export class PlaybackEngine {
   async seek(time: number): Promise<void> {
     if (this.disposed) return;
     this.stats.increment("engine.seek");
-    const target = this.clamp(time);
+    const target = this.sanitizeTime(time);
     this.latest = target;
     this.sessionId += 1;
     this.audio.seek(target, this.sessionId);
@@ -269,7 +271,7 @@ export class PlaybackEngine {
     this.scrubbing = true;
     this.cancelAnchorSampling();
     this.haltPlayback();
-    const target = this.clamp(time);
+    const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
     this.sessionId += 1;
@@ -284,7 +286,7 @@ export class PlaybackEngine {
 
   async updateScrub(time: number): Promise<void> {
     if (this.disposed) return;
-    const target = this.clamp(time);
+    const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
     this.sink.setPlayhead(target);
@@ -295,7 +297,7 @@ export class PlaybackEngine {
 
   async endScrub(time: number): Promise<void> {
     if (this.disposed) return;
-    const target = this.clamp(time);
+    const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
     const preview = await this.toTargetsAt(target, "exact");
@@ -401,9 +403,13 @@ export class PlaybackEngine {
     this.lastRequestedFrame = -1;
   }
 
-  private clamp(time: number): number {
+  /**
+   * UI 驱动的定位入口只清洗非法值，不按文档合成时长二次钳制：
+   * 可寻址上界由 `TimelineEditor` 按有效跨度负责（model-revision 1.12）。
+   */
+  private sanitizeTime(time: number): number {
     if (!Number.isFinite(time)) return 0;
-    return Math.max(0, Math.min(time, this.getDuration()));
+    return Math.max(0, time);
   }
 
   private fps(): number {

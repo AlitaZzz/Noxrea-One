@@ -111,7 +111,6 @@ import {
   secondsFromClientX,
   snapPlacementSeconds,
   TIMELINE_GUTTER_PX,
-  TIMELINE_MIN_VISIBLE_SPAN_SECONDS,
   TIMELINE_RULER_HEIGHT,
   TIMELINE_TOOLBAR_HEIGHT,
   TIMELINE_TRACK_HEADER_WIDTH,
@@ -120,6 +119,7 @@ import {
   TIMELINE_TRIM_HANDLE_HIT_WIDTH,
   timelineClipTop,
   timelineContentWidth,
+  timelineVisibleSpanSeconds,
   trimHandleLefts,
   unclampedSecondsFromClientX,
   zoomSliderToPixelsPerSecond,
@@ -208,8 +208,10 @@ export interface TimelineTracksProps {
   onSelectClip: (trackId: string, clipId: string, additive: boolean) => void;
   onSelectClips: (refs: readonly TimelineClipRef[], additive: boolean) => void;
   onSelectTrack: (trackId: string) => void;
-  /** 派生时间跨度：标尺、内容宽、滚动上限、落点与播放头共用（model-revision 1.6） */
+  /** 文档派生内容跨度（不含泳道可视补足）；标尺/滚动/seek 使用组件内的有效跨度 */
   spanSeconds: number;
+  /** 有效（可寻址）跨度变化回报：父级 seek 上界使用，不触发重渲染 */
+  onSeekableSpanChange: (seconds: number) => void;
   /** 标尺/播放头定位会话：按下、rAF 合并的轻预览、松手精确提交或取消 */
   onSeekBegin: (seconds: number) => void;
   onSeekPreview: (seconds: number) => void;
@@ -1047,6 +1049,7 @@ export function TimelineTracks({
   selectedTrackId,
   pxPerSecond,
   spanSeconds,
+  onSeekableSpanChange,
   snapEnabled,
   interactionDisabled,
   filmstripSuspended = false,
@@ -1228,10 +1231,7 @@ export function TimelineTracks({
   const layout = timelineLayout(displayData);
   const sourceById = sourceMap(displayData.sources);
   const dropSources = displayData.sources;
-  const previewSpanSeconds = Math.max(
-    TIMELINE_MIN_VISIBLE_SPAN_SECONDS,
-    layout.durationTicks / TIMELINE_FPS,
-  );
+  const previewSpanSeconds = Math.max(0, layout.durationTicks / TIMELINE_FPS);
   /**
    * 素材箱拖入的绝对起点目标同样按候选终点扩展有效跨度。
    * 主轨素材箱插入仍按下标语义，不因指针越过末端产生空隙（model-revision 1.10）。
@@ -1253,16 +1253,23 @@ export function TimelineTracks({
       : sourceUsableDuration(source);
     return sourceDropTarget.seconds + duration;
   })();
-  const effectiveSpanSeconds = Math.max(
+  // 内容跨度：文档/拖动预览的实际终点，不含泳道可视补足；适配与缩放锚点使用它。
+  const contentSpanSeconds = Math.max(
     spanSeconds,
     previewSpanSeconds,
     dragCandidateEndSeconds ?? 0,
     sourceDropCandidateEndSeconds ?? 0,
   );
+  // 有效跨度：可寻址时间 = 内容终点与泳道可视跨度的较大者；空时间线也铺满可视泳道。
+  const effectiveSpanSeconds = Math.max(
+    contentSpanSeconds,
+    timelineVisibleSpanSeconds(renderWindowState.laneWidth, pxPerSecond),
+  );
   const effectiveSpanRef = useRef(effectiveSpanSeconds);
   useLayoutEffect(() => {
     effectiveSpanRef.current = effectiveSpanSeconds;
-  }, [effectiveSpanSeconds]);
+    onSeekableSpanChange(effectiveSpanSeconds);
+  }, [effectiveSpanSeconds, onSeekableSpanChange]);
   // 关闭吸附立即清除参考线：渲染期只重置本地状态，避免额外 effect 级联渲染。
   if (!snapEnabled && snapGuideSeconds !== null) setSnapGuideSeconds(null);
 
@@ -1445,11 +1452,11 @@ export function TimelineTracks({
         pxPerSecond,
         scrollLeft: scrollLeftRef.current,
         laneWidth: laneWidthRef.current,
-        spanSeconds,
+        spanSeconds: effectiveSpanRef.current,
       });
       if (target !== null) setLaneScrollLeft(target);
     },
-    [pxPerSecond, setLaneScrollLeft, spanSeconds],
+    [pxPerSecond, setLaneScrollLeft],
   );
 
   const followPlayhead = useCallback(
@@ -1460,11 +1467,11 @@ export function TimelineTracks({
         pxPerSecond,
         scrollLeft: scrollLeftRef.current,
         laneWidth: laneWidthRef.current,
-        spanSeconds,
+        spanSeconds: effectiveSpanRef.current,
       });
       if (target !== null) setLaneScrollLeft(target);
     },
-    [pxPerSecond, setLaneScrollLeft, spanSeconds],
+    [pxPerSecond, setLaneScrollLeft],
   );
 
   // 控制器在 layout 阶段重注册：缩放提交后的首个播放 rAF 帧必须使用新比例与新 scrollLeft（10.12.6.5）
@@ -1888,7 +1895,12 @@ export function TimelineTracks({
       const seekFromClientX = (clientX: number) => {
         const rect = contentRef.current?.getBoundingClientRect();
         // 取当前比例：拖动中标尺期间缩放/适配后仍按新标尺定位（10.12.6.4）
-        return secondsFromClientX(clientX, rect?.left ?? null, pxPerSecondRef.current, spanSeconds) ?? undefined;
+        return secondsFromClientX(
+          clientX,
+          rect?.left ?? null,
+          pxPerSecondRef.current,
+          effectiveSpanRef.current,
+        ) ?? undefined;
       };
       // 指针事件频率可能高于帧率：拖动中的位置按 rAF 合并，只应用每帧最新位置
       const flushPendingSeek = () => {
@@ -1971,7 +1983,6 @@ export function TimelineTracks({
       onSeekCommit,
       onSeekPreview,
       revealPlayhead,
-      spanSeconds,
     ],
   );
 
@@ -3256,15 +3267,15 @@ export function TimelineTracks({
   const fitToWindow = useCallback(() => {
     const lane = scrollRef.current;
     const width = lane?.clientWidth ?? 0;
-    // 拖动中或跨轨/新建轨候选越过已提交跨度时，适配按有效跨度包含候选终点（model-revision 1.9）。
-    const fit = fitPixelsPerSecond(width, Math.max(duration, effectiveSpanSeconds));
+    // 适配按实际内容跨度（文档终点 + 拖动候选），不含泳道可视补足；空内容仍禁用。
+    const fit = fitPixelsPerSecond(width, Math.max(duration, contentSpanSeconds));
     if (fit === null) return;
     // 适配不是持续模式：先挂起本轮播放跟随，再提交比例并回到时间 0（10.12.4.2/4.6）
     followSuspendedRef.current = true;
     pendingZoomAnchorRef.current = null;
     onZoomChange(fit);
     setLaneScrollLeft(0);
-  }, [duration, effectiveSpanSeconds, onZoomChange, setLaneScrollLeft]);
+  }, [contentSpanSeconds, duration, onZoomChange, setLaneScrollLeft]);
 
   // 选中片段工具栏的原声入口：只有单选且片段可分离/恢复时出现
   const singleSelection = selection.length === 1 ? selection[0] : null;
@@ -3292,10 +3303,10 @@ export function TimelineTracks({
       nextPxPerSecond: next,
       scrollLeft: lane.scrollLeft,
       laneWidth: lane.clientWidth,
-      spanSeconds: effectiveSpanSeconds,
+      spanSeconds: contentSpanSeconds,
     });
     onZoomChange(next);
-  }, [effectiveSpanSeconds, getPlayheadTime, onZoomChange, pxPerSecond]);
+  }, [contentSpanSeconds, getPlayheadTime, onZoomChange, pxPerSecond]);
 
   const stepZoomTick = useCallback((delta: number) => {
     applyZoomTick(Math.min(100, Math.max(0, zoomTick + delta)));

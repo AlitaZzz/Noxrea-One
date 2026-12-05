@@ -23,7 +23,6 @@ import {
   TIMELINE_GUTTER_PX,
   TIMELINE_MAX_PX_PER_SECOND,
   TIMELINE_MIN_PX_PER_SECOND,
-  TIMELINE_MIN_VISIBLE_SPAN_SECONDS,
   TIMELINE_SIDE_PANEL_DEFAULT_SIZE,
   TIMELINE_SIDE_PANEL_MAX_SIZE,
   TIMELINE_SIDE_PANEL_MIN_SIZE,
@@ -32,6 +31,7 @@ import {
   timelineContentWidth,
   timelineHeightBounds,
   timelineSpanSeconds,
+  timelineVisibleSpanSeconds,
   trimHandleLefts,
   unclampedSecondsFromClientX,
   zoomSliderToPixelsPerSecond,
@@ -115,8 +115,8 @@ function dataWithClips(): TimelineNodeData {
 }
 
 describe("派生时间跨度与钳制", () => {
-  it("空时间线采用最小可视跨度，长内容由片段实际终点派生", () => {
-    expect(timelineSpanSeconds(createEmptyTimelineData())).toBe(TIMELINE_MIN_VISIBLE_SPAN_SECONDS);
+  it("空时间线为 0，长内容由片段实际终点派生", () => {
+    expect(timelineSpanSeconds(createEmptyTimelineData())).toBe(0);
     expect(timelineSpanSeconds(dataWithClips())).toBe(14);
     const data = dataWithClips();
     data.sources = [videoSource(400)];
@@ -139,6 +139,18 @@ describe("派生时间跨度与钳制", () => {
     expect(clampSeconds(12.5, 14)).toBe(12.5);
     expect(clampSeconds(400, 400)).toBe(400);
     expect(clampSeconds(10, Number.NaN)).toBe(0);
+  });
+
+  it("泳道可视跨度扣除左右 gutter，非法输入为 0", () => {
+    expect(timelineVisibleSpanSeconds(1493, 24)).toBeCloseTo(1469 / 24, 10);
+    expect(timelineVisibleSpanSeconds(960, 24)).toBe(39);
+    expect(timelineVisibleSpanSeconds(744, 24)).toBe(30);
+    expect(timelineVisibleSpanSeconds(24, 24)).toBe(0);
+    expect(timelineVisibleSpanSeconds(10, 24)).toBe(0);
+    expect(timelineVisibleSpanSeconds(0, 24)).toBe(0);
+    expect(timelineVisibleSpanSeconds(1493, 0)).toBe(0);
+    expect(timelineVisibleSpanSeconds(Number.NaN, 24)).toBe(0);
+    expect(timelineVisibleSpanSeconds(1493, Number.POSITIVE_INFINITY)).toBe(0);
   });
 });
 
@@ -227,14 +239,14 @@ describe("量化与吸附", () => {
     expect(rulerTickSeconds(0, 5)).toEqual([0]);
   });
 
-  it("吸附目标包含 0、派生跨度、播放头与全部片段边缘", () => {
+  it("吸附目标包含 0、播放头与全部片段边缘", () => {
     const data = dataWithClips();
     const targets = collectSnapTargets(data, 15.25);
     expect(targets).toContain(0);
-    expect(targets).toContain(14);
     expect(targets).not.toContain(180);
-    // 播放头目标按派生跨度钳制，落在跨度上；0 与跨度都在目标集中
-    expect(targets).toContain(14);
+    // 播放头保留原值（可超过内容跨度），不被内容跨度截断
+    expect(targets).toContain(quantizeFrame(15.25));
+    // 跨度末端 14 由其片段边缘提供
     expect(targets).toContain(2);
     expect(targets).toContain(5);
     expect(targets).toContain(7);
@@ -253,6 +265,19 @@ describe("量化与吸附", () => {
     expect(withoutAudio).not.toContain(10);
     expect(withoutAudio).toContain(12);
     expect(withoutAudio).toContain(14);
+  });
+
+  it("跨度末端不绕过排除规则：被拖片段自身定义末端时不再吸附到自身末端", () => {
+    const data = dataWithClips();
+    const targets = collectSnapTargets(
+      data,
+      0,
+      { trackId: "t-video", clipId: "c1" },
+      { trackId: "t-video", clipId: "c2" },
+      { trackId: "t-audio", clipId: "a1" },
+      { trackId: "t-audio", clipId: "a2" },
+    );
+    expect(targets).toEqual([0]);
   });
 
   it("吸附目标可一次排除整组拖动的所有成员", () => {
@@ -339,10 +364,12 @@ describe("缩放适配", () => {
     expect(TIMELINE_FIT_MIN_PX_PER_SECOND).toBe(4);
   });
 
-  it("按可用宽度与 10 秒跨度计算适配比例", () => {
-    expect(fitPixelsPerSecond(1493, 8)).toBeCloseTo(146.9, 6);
-    expect(fitPixelsPerSecond(960, 8)).toBeCloseTo(93.6, 6);
+  it("按可用宽度与实际时长计算适配比例（无最小跨度）", () => {
+    expect(fitPixelsPerSecond(1493, 8)).toBeCloseTo(183.625, 6);
+    expect(fitPixelsPerSecond(960, 8)).toBe(117);
     expect(fitPixelsPerSecond(2496, 8)).toBe(200);
+    expect(fitPixelsPerSecond(1493, 1)).toBe(200);
+    expect(fitPixelsPerSecond(960, 1)).toBe(200);
     expect(fitPixelsPerSecond(1493, 10)).toBeCloseTo(146.9, 6);
     expect(fitPixelsPerSecond(1493, 20)).toBeCloseTo(73.45, 6);
     expect(fitPixelsPerSecond(1493, 60)).toBeCloseTo(24.4833, 4);

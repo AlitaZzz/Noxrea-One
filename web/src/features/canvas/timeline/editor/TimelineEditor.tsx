@@ -273,6 +273,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   const duration = compositeDuration(draft.data);
   const spanSeconds = timelineSpanSeconds(draft.data);
+  // 可寻址跨度由 TimelineTracks 按泳道宽度扩展后回报；seek 上界用它而不是内容跨度。
+  const seekableSpanRef = useRef(spanSeconds);
+  const handleSeekableSpanChange = useCallback((seconds: number) => {
+    seekableSpanRef.current = seconds;
+  }, []);
   const presetKey = `${draft.data.width}x${draft.data.height}`;
   const candidates = useMemo(() => collectTimelineSourceCandidates(nodes), [nodes]);
   const activeSelection = useMemo(() => {
@@ -798,25 +803,25 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const beginSeek = useCallback(
     (seconds: number) => {
       if (exporting) return;
-      const next = quantizeFrame(clampSeconds(seconds, spanSeconds));
+      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
       scrubSessionRef.current = true;
       controllerRef.current?.beginScrub(next);
       setPlaying(false);
       updatePlayheadUi(next);
     },
-    [exporting, spanSeconds, updatePlayheadUi],
+    [exporting, updatePlayheadUi],
   );
 
   const commitSeek = useCallback(
     (seconds: number) => {
       if (exporting) return;
       scrubSessionRef.current = false;
-      const next = quantizeFrame(clampSeconds(seconds, spanSeconds));
+      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
       void controllerRef.current?.endScrub(next).catch(() => undefined);
       setPlaying(false);
       updatePlayheadUi(next, true);
     },
-    [exporting, spanSeconds, updatePlayheadUi],
+    [exporting, updatePlayheadUi],
   );
 
   const seek = useCallback(
@@ -833,13 +838,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         commitSeek(seconds);
         return;
       }
-      const next = quantizeFrame(clampSeconds(seconds, spanSeconds));
+      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
       // 拖动期间只更新播放头 DOM 与预览请求，不写 React 状态：
       // 每次 pointermove 触发整棵时间线重渲染会直接抬高拖动时的 CPU 占用。
       // 播放头时间标签由 applyPlayheadUi 直接写 textContent，提交时再同步状态。
       controllerRef.current?.updateScrub(next);
     },
-    [commitSeek, exporting, spanSeconds],
+    [commitSeek, exporting],
   );
 
   /** 标尺会话取消：不调用 commitSeek（避免额外精确定位），只关闭会话并停止轻预览 */
@@ -1949,6 +1954,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   selectedTrackId={activeSelectedTrackId}
                   pxPerSecond={pxPerSecond}
                   spanSeconds={spanSeconds}
+                  onSeekableSpanChange={handleSeekableSpanChange}
                   snapEnabled={snapEnabled}
                   interactionDisabled={exporting}
                   filmstripSuspended={previewSuspended}

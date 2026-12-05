@@ -77,16 +77,82 @@ function sink(): PlaybackEngineSink & { playheads: number[]; sessions: string[] 
   };
 }
 
-function document(): PlaybackEngineDocument {
+function document(duration = 10): PlaybackEngineDocument {
   return {
-    duration: 10,
+    duration,
     fps: 30,
     visualAt: () => [],
     audioClips: () => [],
   };
 }
 
+function engineWithSink(output: PlaybackEngineSink): PlaybackEngine {
+  return new PlaybackEngine({
+    sourceStore: new SourceStore({
+      fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+    }),
+    pool: fakePool(),
+    getAudioContext: () => null,
+    sink: output,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+}
+
 describe("PlaybackEngine", () => {
+  it("keeps UI-driven seek and scrub positions beyond the document duration", async () => {
+    const output = sink();
+    const engine = engineWithSink(output);
+    engine.setDocument(document(10));
+    await flush();
+
+    // 可寻址上界由编辑器按有效跨度负责，引擎不得按文档时长二次钳制（model-revision 1.12）。
+    await engine.seek(12);
+    expect(engine.getTime()).toBe(12);
+    expect(output.playheads.at(-1)).toBe(12);
+
+    await engine.beginScrub(20);
+    expect(output.playheads.at(-1)).toBe(20);
+    await engine.updateScrub(25);
+    expect(output.playheads.at(-1)).toBe(25);
+    await engine.endScrub(30);
+    expect(engine.getTime()).toBe(30);
+
+    engine.dispose();
+  });
+
+  it("keeps scrub positions outside an empty document", async () => {
+    const output = sink();
+    const engine = engineWithSink(output);
+    engine.setDocument(document(0));
+    await flush();
+
+    await engine.beginScrub(18);
+    await engine.updateScrub(30);
+    expect(output.playheads.at(-1)).toBe(30);
+    expect(engine.getTime()).toBe(30);
+    await engine.endScrub(30);
+    expect(engine.getTime()).toBe(30);
+
+    engine.dispose();
+  });
+
+  it("keeps the existing data clamp when the document is replaced", async () => {
+    const output = sink();
+    const engine = engineWithSink(output);
+    engine.setDocument(document(10));
+    await flush();
+    await engine.seek(30);
+    expect(engine.getTime()).toBe(30);
+
+    // 文档替换属于数据钳制，不属于 UI 驱动定位，仍按新文档时长收回播放头。
+    engine.setDocument(document(10));
+    await flush();
+    expect(engine.getTime()).toBe(10);
+
+    engine.dispose();
+  });
+
   it("does not stop a running session when the document is replaced", async () => {
     const seconds = 0;
     const sourceStore = new SourceStore({

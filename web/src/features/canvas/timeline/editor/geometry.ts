@@ -3,7 +3,7 @@
  *
  * 时间轴手动缩放 20–200 px/s，默认 24 px/s；适配独立放宽到 4–200 px/s（10.12）。
  * 落点先量化到 1/fps。8 CSS px 吸附用于覆盖轨/音频/新建轨的移动落点与音频裁剪边
- * （吸附到 0、已提交跨度末端、播放头与其它片段首尾）；移动同时比较片段起点和终点，
+ * （吸附到 0、播放头与其它片段首尾）；移动同时比较片段起点和终点，
  * 命中时返回参考线目标（10.11.3.10）。主轨序列重排与可视裁剪不使用时间吸附。
  * 拖动期间的有效跨度不在这里计算：移动/裁剪落点只做 0 下界，上界由调用方按
  * `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度与候选终点扩展。
@@ -28,7 +28,6 @@ export const TIMELINE_MAX_PX_PER_SECOND = 200;
 export const TIMELINE_DEFAULT_PX_PER_SECOND = 24;
 export const TIMELINE_FIT_MIN_PX_PER_SECOND = 4;
 const TIMELINE_FIT_PADDING_PX = 24;
-const TIMELINE_FIT_MIN_SPAN_SECONDS = 10;
 const TIMELINE_FOLLOW_EDGE_PX = 24;
 const TIMELINE_SEEK_MARGIN_PX = 24;
 export const TIMELINE_TRACK_HEIGHT = 64;
@@ -41,8 +40,6 @@ export const TIMELINE_RULER_HEIGHT = 28;
 const TIMELINE_SNAP_THRESHOLD_PX = 8;
 /** 左右时间轴 gutter：容纳首尾裁剪把手，不写入文档、不参与时间量化。 */
 export const TIMELINE_GUTTER_PX = 12;
-/** 最小可视跨度：空/短时间线仍可标尺、seek 与拖放，仅为渲染交互参数。 */
-export const TIMELINE_MIN_VISIBLE_SPAN_SECONDS = 10;
 
 /** 编辑器布局：顶栏、分隔条、轨道工具栏、轨道头与面板尺寸（规则 10.3/10.4） */
 export const TIMELINE_HEADER_HEIGHT = 48;
@@ -87,10 +84,19 @@ export function clampTimelineHeight(height: number, viewportHeight: number): num
   return Math.min(Math.max(height, min), max);
 }
 
-/** 派生时间跨度：文档内片段的实际终点，附最小可视跨度（model-revision 1.4/1.5）。 */
+/** 派生时间跨度：文档内片段的实际终点；空文档为 0，不使用固定最小秒数（model-revision 1.5）。 */
 export function timelineSpanSeconds(data: TimelineNodeData): number {
-  const derived = timelineLayout(data).durationTicks / TIMELINE_FPS;
-  return Math.max(TIMELINE_MIN_VISIBLE_SPAN_SECONDS, derived);
+  return Math.max(0, timelineLayout(data).durationTicks / TIMELINE_FPS);
+}
+
+/**
+ * 泳道可视跨度：扣除左右 gutter 后，当前泳道宽度在 `pxPerSecond` 下可见的时间。
+ * 它是渲染/交互参数，不是文档内容时长；调用方与文档终点、拖动候选终点取较大者。
+ */
+export function timelineVisibleSpanSeconds(laneWidth: number, pxPerSecond: number): number {
+  if (!Number.isFinite(laneWidth) || !Number.isFinite(pxPerSecond)) return 0;
+  if (laneWidth <= TIMELINE_GUTTER_PX * 2 || pxPerSecond <= 0) return 0;
+  return (laneWidth - TIMELINE_GUTTER_PX * 2) / pxPerSecond;
 }
 
 /** 时间钳制在 [0, 派生跨度]，gutter 换算先于钳制（gutter 内不产生负时间/越界落点）。 */
@@ -270,7 +276,11 @@ export function snapPlacementSeconds(
 }
 
 /**
- * 吸附目标：0 / 派生时间跨度、播放头与所有片段边缘（可视片段使用布局派生起点）。
+ * 吸附目标：0、播放头与所有未排除片段的首尾（可视片段使用布局派生起点）。
+ *
+ * 跨度末端不单独加入：它必等于某个片段末端；若该片段正是被排除的拖动片段，
+ * 单独加入会绕过排除规则，使片段吸附到自身末端。播放头保留原值（可超出内容跨度，
+ * 由编辑器按有效跨度钳制），不按内容跨度截断。
  *
  * 排除项按 `{ trackId, clipId }` 身份匹配：模型不保证跨轨 clipId 唯一，多选组
  * 必须按成员身份排除，不能把另一条轨上的同名片段当成吸附目标（多选 Spec G2.2）。
@@ -283,8 +293,8 @@ export function collectSnapTargets(
 ): number[] {
   const excluded = new Set(excludeRefs.map((ref) => `${ref.trackId}\u0000${ref.clipId}`));
   const layout = timelineLayout(data);
-  const span = Math.max(TIMELINE_MIN_VISIBLE_SPAN_SECONDS, layout.durationTicks / TIMELINE_FPS);
-  const targets = new Set<number>([0, quantizeFrame(span), quantizeFrame(clampSeconds(playhead, span))]);
+  const playheadTarget = quantizeFrame(Math.max(0, Number.isFinite(playhead) ? playhead : 0));
+  const targets = new Set<number>([0, playheadTarget]);
   for (const trackLayout of layout.tracks) {
     for (const clipLayout of trackLayout.clips) {
       if (excluded.has(`${clipLayout.track.id}\u0000${clipLayout.clip.id}`)) continue;
@@ -352,17 +362,16 @@ export function formatTimelineTime(seconds: number, showFrames = true): string {
 }
 
 /**
- * 适配窗口：可用宽度 = max(1, W - 24)，时长下限 10 秒，结果钳制在 4–200 px/s。
- * W 或时长非正时没有可适配视口，返回 null 由调用方保持现状（10.12.4）。
+ * 适配窗口：可用宽度 = max(1, W - 24)，按实际时长计算，不设最小跨度，
+ * 结果钳制在 4–200 px/s。W 或时长非正时没有可适配视口，返回 null 由调用方保持现状（10.12.4）。
  */
 export function fitPixelsPerSecond(viewportWidth: number, duration: number): number | null {
   if (!Number.isFinite(viewportWidth) || !Number.isFinite(duration)) return null;
   if (viewportWidth <= 0 || duration <= 0) return null;
   const usable = Math.max(1, viewportWidth - TIMELINE_FIT_PADDING_PX);
-  const span = Math.max(TIMELINE_FIT_MIN_SPAN_SECONDS, duration);
   return Math.min(
     TIMELINE_MAX_PX_PER_SECOND,
-    Math.max(TIMELINE_FIT_MIN_PX_PER_SECOND, usable / span),
+    Math.max(TIMELINE_FIT_MIN_PX_PER_SECOND, usable / duration),
   );
 }
 
@@ -391,7 +400,7 @@ export interface TimelineViewportMetrics {
   pxPerSecond: number;
   scrollLeft: number;
   laneWidth: number;
-  /** 派生时间跨度（含最小可视跨度），与标尺/内容宽同源。 */
+  /** 可寻址时间跨度（有效跨度，含泳道可视跨度），与标尺/内容宽同源。 */
   spanSeconds: number;
 }
 
@@ -400,8 +409,8 @@ function normalizeViewport(input: TimelineViewportMetrics) {
   const pxPerSecond = Number.isFinite(input.pxPerSecond) ? Math.max(0, input.pxPerSecond) : 0;
   const scrollLeft = Number.isFinite(input.scrollLeft) ? Math.max(0, input.scrollLeft) : 0;
   const spanSeconds = Number.isFinite(input.spanSeconds)
-    ? Math.max(TIMELINE_MIN_VISIBLE_SPAN_SECONDS, input.spanSeconds)
-    : TIMELINE_MIN_VISIBLE_SPAN_SECONDS;
+    ? Math.max(0, input.spanSeconds)
+    : 0;
   const playheadSeconds = clampSeconds(input.playheadSeconds, spanSeconds);
   return { laneWidth, pxPerSecond, scrollLeft, playheadSeconds, spanSeconds };
 }

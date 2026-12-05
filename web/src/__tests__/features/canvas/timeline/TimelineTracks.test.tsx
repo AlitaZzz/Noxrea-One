@@ -580,6 +580,7 @@ function renderTracks(
     onAddSourceToNewTrack: vi.fn(),
     onCommitClipToNewTrack: vi.fn(),
     spanSeconds: 10,
+    onSeekableSpanChange: vi.fn(),
     onSetTrackMuted: vi.fn(),
     onSetTrackHidden: vi.fn(),
     onDropSource: vi.fn(),
@@ -1102,10 +1103,27 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     expect(snapGuideElements(view.container)).toHaveLength(0);
   });
 
-  it("终点吸附到已提交跨度末端并显示贯穿标尺与轨道的参考线", () => {
+  it("终点吸附到已提交内容末端并显示贯穿标尺与轨道的参考线", () => {
     const { configured, added } = overlayClipFixture();
+    // 另一轨的 1 秒音频片段结束于 10s，只让被拖片段的终点命中；
+    // 被拖片段自身定义的末端按排除规则不参与吸附。
+    const tailSource = ensureTimelineSource(
+      added.data,
+      createTimelineSource(
+        `1/ab/${"9".repeat(64)}`,
+        { kind: "audio", duration: 1, hasAudio: true, channels: 1 },
+        "尾声音频",
+      ),
+    );
+    if (!tailSource.ok) throw new Error("尾声音频入箱失败");
+    const withTail = addClipOk(
+      tailSource.data,
+      tailSource.sourceId,
+      configured.audioTrackIds[0],
+      9,
+    );
     const onCommit = vi.fn();
-    const view = renderTracks(added.data, {
+    const view = renderTracks(withTail.data, {
       pxPerSecond: 30,
       snapEnabled: true,
       spanSeconds: 10,
@@ -1114,7 +1132,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     const y = rowCenterY(view.container, configured.videoTrackIds[1]);
 
     firePointerDown(clipElement(view.container, added.clipId), { clientX: 10, clientY: y });
-    // +237px = 7.9s，2 秒片段终点 9.9s，距已提交跨度末端 10s 仅 3px
+    // +237px = 7.9s，2 秒片段终点 9.9s，距音频片段末端 10s 仅 3px
     fireWindowPointerMove(247, 1, y);
 
     // 可见浮层显示吸附后的起点 8s，而不是未吸附的 7.9s
@@ -1133,7 +1151,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
 
     fireWindowPointerUp(247, 1, y);
     expect(videoTrackOf(
-      committedData(onCommit, added.data),
+      committedData(onCommit, withTail.data),
       configured.videoTrackIds[1],
     ).clips[0].start).toBe(8);
     expect(snapGuideElements(view.container)).toHaveLength(0);
@@ -4246,7 +4264,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(translateYPx(groupClipElement(view.container, first.clipId))).toBe(0);
   });
 
-  it("覆盖轨多选同轨拖动：按整组起点锚定落点，整组吸附后一次提交", () => {
+  it("覆盖轨多选同轨拖动：按整组起点锚定落点，组内片段互不吸附并一次提交", () => {
     const configured = twoVideoTwoAudioTracks(4);
     const first = addClipOk(
       configured.data,
@@ -4267,7 +4285,8 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
 
     // 抓取第二段中部：right 100 对应内容位移 +60px（2s）。锚点为第二段原起点
     // 4s，位移后锚点落点 6s；第一段保留 −4s 组时间偏移落在 2s。组内片段不得
-    // 互相作为吸附目标，否则整组会被错误拉到另一个落点。
+    // 互相作为吸附目标，否则整组会被错误拉到另一个落点；内容跨度末端由组成员
+    // 自身定义时同样不参与，因此没有参考线。
     firePointerDown(secondClip(), { clientX: 40, clientY: y });
     fireWindowPointerMove(100, 1, y);
 
@@ -4275,7 +4294,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(translateXPx(secondClip())).toBe(60);
     expect(leftPx(firstClip())).toBe(12);
     expect(leftPx(secondClip())).toBe(132);
-    expect(view.container.querySelector("[data-snap-guide]")).not.toBeNull();
+    expect(view.container.querySelector("[data-snap-guide]")).toBeNull();
 
     fireWindowPointerUp(100, 1, y);
 
@@ -4726,6 +4745,60 @@ describe("TimelineTracks 轨道头交互", () => {
 });
 
 describe("TimelineTracks 标尺拖动定位", () => {
+  it("空时间线按泳道可视跨度铺满，标尺可定位到 10 秒之后", () => {
+    class CapturingResizeObserver {
+      static instances: CapturingResizeObserver[] = [];
+      private readonly targets = new Set<Element>();
+      constructor(private readonly callback: ResizeObserverCallback) {
+        CapturingResizeObserver.instances.push(this);
+      }
+      observe(target: Element) {
+        this.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.targets.delete(target);
+      }
+      disconnect() {
+        this.targets.clear();
+      }
+      emit() {
+        const entries = [...this.targets].map(
+          (target) => ({ target, contentRect: { width: 0 } }) as unknown as ResizeObserverEntry,
+        );
+        if (entries.length > 0) this.callback(entries, this as unknown as ResizeObserver);
+      }
+    }
+    vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
+    const onSeekableSpanChange = vi.fn();
+    const onSeekBegin = vi.fn();
+    const { container } = renderTracks(createEmptyTimelineData(), {
+      pxPerSecond: 24,
+      spanSeconds: 0,
+      onSeekableSpanChange,
+      onSeekBegin,
+    });
+
+    const lane = scrollLane(container);
+    Object.defineProperty(lane, "clientWidth", { configurable: true, value: 744 });
+    act(() => {
+      for (const observer of CapturingResizeObserver.instances) observer.emit();
+    });
+
+    // (744 - 2 × 12) / 24 = 30 秒；内容宽 2 × 12 + 30 × 24 = 744
+    expect(onSeekableSpanChange).toHaveBeenLastCalledWith(30);
+    const ruler = container.querySelector<HTMLElement>("[data-timeline-ruler]");
+    if (!ruler) throw new Error("标尺未渲染");
+    expect(ruler.style.width).toBe("744px");
+    expect(within(ruler).getByText("00:30")).toBeInTheDocument();
+
+    const content = contentElement(container);
+    stubElementRect(content, { left: 0, width: 744, height: 100 });
+    firePointerDown(ruler, { clientX: 444 });
+    // (444 - 12) / 24 = 18 秒，不再被固定 10 秒跨度钳制
+    expect(onSeekBegin).toHaveBeenCalledExactlyOnceWith(18);
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+
   it("标尺按下进入指针会话，Escape 取消后不再跟随指针", () => {
     const { data } = withSource(10);
     const onSeekBegin = vi.fn();

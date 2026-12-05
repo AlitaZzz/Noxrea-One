@@ -4,7 +4,7 @@
  */
 import { TIMELINE_FPS } from "@/features/canvas/timeline/model";
 
-import { TIMELINE_GUTTER_PX, TIMELINE_MIN_VISIBLE_SPAN_SECONDS } from "./geometry";
+import { TIMELINE_GUTTER_PX } from "./geometry";
 
 export interface TimelineRenderWindow {
   /** 内容层像素坐标，已含左右 gutter */
@@ -26,7 +26,7 @@ export function timelineRenderWindowOf(input: {
   overscanPx?: number;
 }): TimelineRenderWindow {
   const { scrollLeft, laneWidth, pxPerSecond, spanSeconds } = input;
-  const safeSpan = Math.max(TIMELINE_MIN_VISIBLE_SPAN_SECONDS, Number.isFinite(spanSeconds) ? spanSeconds : 0);
+  const safeSpan = Number.isFinite(spanSeconds) ? Math.max(0, spanSeconds) : 0;
   const safeScale = Number.isFinite(pxPerSecond) && pxPerSecond > 0 ? pxPerSecond : 0;
   if (!(laneWidth > 0) || !(safeScale > 0)) {
     return {
