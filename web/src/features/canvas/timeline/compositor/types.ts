@@ -13,6 +13,10 @@ export interface Canvas2DCompositorOptions {
 export interface VideoLayer {
   readonly kind: "video" | "image";
   readonly frameKey: FrameKey;
+  /**
+   * 预乘 alpha 位图：rgb 已按 alpha 预乘，backend 不得再次预乘。
+   * WebGL2 使用 `ONE, ONE_MINUS_SRC_ALPHA` 混合；Canvas2D `drawImage` 按预乘数据直接合成。
+   */
   readonly bitmap: ImageBitmap;
   readonly sourceRect: { x: number; y: number; width: number; height: number };
   readonly targetRect: { x: number; y: number; width: number; height: number };

@@ -1,5 +1,6 @@
 /**
  * WebGL2 后备后端：视频帧上传为纹理，contain/alpha/顺序由 shader + blend 处理。
+ * 纹理按预乘 alpha 解释（`VideoLayer.bitmap` 契约），混合使用 ONE 而非 SRC_ALPHA。
  */
 import { frameKeyString } from "../../frame-service/frame-key";
 import { DEFAULT_MEMORY_BUDGET } from "../../frame-service/memory-governor";
@@ -29,7 +30,8 @@ uniform float alpha;
 out vec4 color;
 void main() {
   vec4 texel = texture(frameTexture, vec2(uv.x, 1.0 - uv.y));
-  color = vec4(texel.rgb, texel.a * alpha);
+  // 位图已是预乘 alpha：透明度必须同时缩放 rgb 与 a，不能再让混合阶段乘一次 alpha。
+  color = vec4(texel.rgb * alpha, texel.a * alpha);
 }`;
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -58,7 +60,7 @@ export class WebGL2Backend implements CompositorBackend {
     this.canvas = options.canvas;
     const gl = this.canvas.getContext("webgl2", {
       alpha: false,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: false,
     });
     if (!gl) throw new Error("WebGL2 unavailable");
@@ -99,7 +101,8 @@ export class WebGL2Backend implements CompositorBackend {
     gl.vertexAttribPointer(location, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
     gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    // 预乘 alpha 合成：src 已含 alpha，混合因子不再乘 src.a。
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   static isSupported(canvas: HTMLCanvasElement): boolean {

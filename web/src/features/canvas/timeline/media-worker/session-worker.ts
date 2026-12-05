@@ -36,6 +36,13 @@ import type {
 import { planAnchorTimes } from "../preview/anchor-plan";
 import { RewindFrameRing, type RewindHit } from "./rewind-ring";
 
+/**
+ * 合成契约：送往主线程的位图统一显式预乘 alpha。
+ * WebGL2 对 ImageBitmap 会忽略 UNPACK_PREMULTIPLY_ALPHA_WEBGL，
+ * alpha 表示必须在创建位图时确定；不得依赖各浏览器的 `default` 行为。
+ */
+const PREMULTIPLIED_BITMAP: ImageBitmapOptions = { premultiplyAlpha: "premultiply" };
+
 interface SinkTarget {
   readonly width?: number;
   readonly height?: number;
@@ -441,7 +448,10 @@ async function resolveImage(request: FrameRequest, blob: Blob): Promise<ImageBit
     imageCanvases.delete(key);
     imageCanvases.set(key, canvas);
   } else {
-    const bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+    const bitmap = await createImageBitmap(blob, {
+      ...PREMULTIPLIED_BITMAP,
+      imageOrientation: "from-image",
+    });
     canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext("2d");
     if (!context) {
@@ -458,7 +468,10 @@ async function resolveImage(request: FrameRequest, blob: Blob): Promise<ImageBit
     }
   }
 
-  const options: ImageBitmapOptions = { imageOrientation: "from-image" };
+  const options: ImageBitmapOptions = {
+    ...PREMULTIPLIED_BITMAP,
+    imageOrientation: "from-image",
+  };
   if (request.desiredWidth) options.resizeWidth = request.desiredWidth;
   if (request.desiredHeight) options.resizeHeight = request.desiredHeight;
   if (request.desiredWidth || request.desiredHeight) options.resizeQuality = "high";
@@ -521,7 +534,7 @@ async function decodeInner(request: FrameRequest): Promise<void> {
         let bitmap: ImageBitmap;
         let sourceTime: number;
         if (resolved.kind === "ring") {
-          bitmap = await createImageBitmap(resolved.hit.frame.bitmap);
+          bitmap = await createImageBitmap(resolved.hit.frame.bitmap, PREMULTIPLIED_BITMAP);
           sourceTime = resolved.hit.frame.time;
         } else {
           bitmap = await createImageBitmap(
@@ -571,7 +584,7 @@ async function rememberFrame(
   if (request.quality !== "scrub") return;
   let ringBitmap: ImageBitmap | null = null;
   try {
-    ringBitmap = await createImageBitmap(responseBitmap);
+    ringBitmap = await createImageBitmap(responseBitmap, PREMULTIPLIED_BITMAP);
     if (!rewindRing.add({
       sourceId: session.sourceId,
       time: frame.timestamp,
@@ -676,7 +689,7 @@ async function sampleAnchors(request: SampleAnchorsRequest): Promise<void> {
         const planned = times[index++];
         if (sampleCancelled(request)) break;
         if (!wrapped || planned === undefined) continue;
-        const bitmap = await createImageBitmap(wrapped.canvas);
+        const bitmap = await createImageBitmap(wrapped.canvas, PREMULTIPLIED_BITMAP);
         if (sampleCancelled(request)) {
           bitmap.close();
           break;
@@ -727,13 +740,13 @@ function consumeCancelled(requestId: number): boolean {
 function bitmapOptions(
   request: FrameRequest,
   frame: WrappedCanvas,
-): ImageBitmapOptions | undefined {
+): ImageBitmapOptions {
   const width = request.desiredWidth;
   const height = request.desiredHeight;
   const widthMatches = !width || Math.round(frame.canvas.width) === Math.round(width);
   const heightMatches = !height || Math.round(frame.canvas.height) === Math.round(height);
-  if (widthMatches && heightMatches) return undefined;
-  const options: ImageBitmapOptions = { resizeQuality: "medium" };
+  if (widthMatches && heightMatches) return PREMULTIPLIED_BITMAP;
+  const options: ImageBitmapOptions = { ...PREMULTIPLIED_BITMAP, resizeQuality: "medium" };
   if (width) options.resizeWidth = width;
   if (height) options.resizeHeight = height;
   return options;

@@ -146,6 +146,7 @@ AudioScheduler (parallel)
 7. **每层 contain**：调用方为每个可见视频/图片层计算 `targetRect = containRect(descriptor.width, descriptor.height, sourceRect.width, sourceRect.height)`；`sourceRect` 表示源裁剪，`targetRect` 是唯一目标几何。本期 `fit` 固定为 contain，不启用 cover；层内未覆盖区域保持透明。backend 必须严格按 `targetRect` 绘制：WebGL2 以 `targetRect` 映射 viewport，不得把纹理铺满整框；Canvas2D 直接 `drawImage` 到 `targetRect`，不得在目标矩形内二次 contain/letterbox；Null 跳过。最终黑底只在最底层可见，由 descriptor.background 清屏。本期 `sourceRect` 恒为完整位图；若未来引入源裁剪，两个后端必须同时按同一 `sourceRect` 采样/裁剪。
 8. **预览/导出一致**：导出在输出画布上使用同一 contain 语义计算目标矩形；同一层目标矩形占画框的比例在预览与导出中一致。预览 backing、CSS 放大、DPR、画框逻辑尺寸变化只改变采样分辨率与绝对像素，不得改变相对几何或把某层拉伸。
 9. **视口不属于 compositor**：预览舞台裁剪、画布 mount、传输条隔离由 `specs/canvas-timeline-node.md` 10.31 规定；compositor 只消费画框逻辑尺寸与 descriptor，不读取 DOM 尺寸、滚动位置或传输条布局。
+10. **Alpha 表示**：`VideoLayer.bitmap` 统一为预乘 alpha 位图；Worker 创建位图必须显式 `premultiplyAlpha: "premultiply"`，不得依赖浏览器 `default` 行为。WebGL2 按预乘 alpha 混合：shader 输出 `vec4(texel.rgb * opacity, texel.a * opacity)`，混合因子为 `ONE, ONE_MINUS_SRC_ALPHA`，禁止再按直通 alpha 使用 `SRC_ALPHA`；Canvas2D 直接 `drawImage`；导出与预览使用同一 alpha 表示。
 
 ### 7. 内存与可观测性
 
@@ -211,6 +212,7 @@ AudioScheduler (parallel)
 14. 音量线预览通道：拖动期间按事件 id 更新已排队与在途 `GainNode`，之后进入 lookahead 的同一片段也使用覆盖值；提交/取消后覆盖值清除，不泄漏到下一次播放；全过程不调用 `setDocument`、不重建源或排程。
 15. 16:9 画框 + 9:16 位图：`targetRect` 宽高比等于位图宽高比，水平居中，左右透明；16:9 + 16:9 铺满；9:16 画框 + 16:9 位图上下透明；WebGL2 与 Canvas2D 对同一 descriptor 的绘制矩形一致（取整误差内）；导出同一层相对矩形一致。
 16. DPR/backing/画框逻辑尺寸变化时，`targetRect` 的相对几何保持一致（只按画框逻辑尺寸等比缩放），不出现某层被拉伸；同 descriptor 去重与 `compositor.resize` 语义不变；舞台裁剪与传输条隔离由 `canvas-timeline-node.md` 10.31 验收覆盖。
+17. 透明 PNG 层内 alpha：同一画框叠加含不透明、半透明、全透明区域的 RGBA 位图，WebGL2 与 Canvas2D 的合成像素一致（取整误差内）；半透明像素按预乘 alpha 与下层混合，不出现二次预乘；不透明与全透明像素保持期望值。导出同一半透明图层保留 alpha，合成关系与预览 Canvas2D 一致（编码损失内）。
 
 ## 与现有 Spec 的关系
 
@@ -248,7 +250,7 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
-- 2026-12-05 补充预览合成坐标与每层 contain 契约（第 6 节第 6–9 条、验收 15–16）：`RenderDescriptor` 使用画框逻辑坐标，每层 `targetRect = containRect(descriptor.width, descriptor.height, sourceRect.width, sourceRect.height)`；backend 禁止二次 contain 或铺满整框；预览/导出相对矩形一致。对应 `canvas-timeline-node.md` 10.31（已确认，2026-12-05；实现与走查状态见该节 10.31.3）。2026-12-05 已按 10.31 实现预览 descriptor 与后端 contain（已提交并推送 `dfdd16ae`）：`buildPreviewDescriptor` 构造每层 contain，Canvas2D 直接按 `targetRect` 绘制，WebGL2 按 `layerViewportRect` 映射；backend `resize()` 只重建 backing、不写 CSS。同日补浏览器走查与端到端导出对照（16:9 + 9:16、9:16 + 16:9、1:1/4:3/3:2/2.39:1、1/4 轨、1557×745/1024×768、DPR 2、明暗主题、WebGL2/强制 Canvas2D/Null 降级；1080p 成片 1920×1080、8.021s，9:16 图片/视频层内容宽 607–608px 且左右黑边，16:9 层铺满），逐项证据见 10.31.3 第 5 条，本节不复制。范围外发现：媒体引擎迁移后 `previewBackingSize` 仅被测试引用，生产 compositor 按原始 DPR 分配 backing，10.15.4.1.2 的 2560 长边/4,000,000 像素预算未接入；是否单独立项由用户确认。
+- 2026-12-05 补充预览合成坐标与每层 contain 契约（第 6 节第 6–9 条、验收 15–16）：`RenderDescriptor` 使用画框逻辑坐标，每层 `targetRect = containRect(descriptor.width, descriptor.height, sourceRect.width, sourceRect.height)`；backend 禁止二次 contain 或铺满整框；预览/导出相对矩形一致。对应 `canvas-timeline-node.md` 10.31（已确认，2026-12-05；实现与走查状态见该节 10.31.3）。2026-12-05 已按 10.31 实现预览 descriptor 与后端 contain（已提交并推送 `dfdd16ae`）：`buildPreviewDescriptor` 构造每层 contain，Canvas2D 直接按 `targetRect` 绘制，WebGL2 按 `layerViewportRect` 映射；backend `resize()` 只重建 backing、不写 CSS。同日补浏览器走查与端到端导出对照（16:9 + 9:16、9:16 + 16:9、1:1/4:3/3:2/2.39:1、1/4 轨、1557×745/1024×768、DPR 2、明暗主题、WebGL2/强制 Canvas2D/Null 降级；1080p 成片 1920×1080、8.021s，9:16 图片/视频层内容宽 607–608px 且左右黑边，16:9 层铺满），逐项证据见 10.31.3 第 5 条，本节不复制。范围外发现：媒体引擎迁移后 `previewBackingSize` 仅被测试引用，生产 compositor 按原始 DPR 分配 backing，10.15.4.1.2 的 2560 长边/4,000,000 像素预算未接入；是否单独立项由用户确认。2026-12-05 补真实透明 PNG 走查：Canvas2D 的层内 alpha 合成正确；WebGL2 对半透明像素出现双重预乘（Worker 默认产出预乘位图，后端按直通 alpha 上传并以 `SRC_ALPHA` 再乘一次 alpha，实测中间绿通道 164，正确值 228），不透明/全透明像素不受影响。已按第 6 节第 10 条修复：Worker 位图创建显式 `premultiplyAlpha: "premultiply"`，WebGL2 改为预乘混合；新增后端回归测试，timeline 测试 58 文件 / 707 用例、`tsc --noEmit` 与 ESLint 通过；WebGL2 与 Canvas2D 复验一致（叠加中间绿通道 228），导出半透明 PNG 成片亦正确；修复代码尚未提交。详见 `canvas-timeline-node.md` 10.31.3。
 - 2026-12-04 用户已明确要求放弃现有架构，不要缝补，而是对齐 OpenReel/OpenCut classic 的优点重构；本文件从旧“已确认”实现 Spec 重写为目标架构草稿。Spec 状态仍为草稿：按项目规则，Agent 不得自行将 Spec 标记为“已确认”。
 - 参考源码已放到本地只读目录并反复核对；OpenCut `main` 是重写空壳，实际参考对象是 `opencut-classic`。
 - 已实现并接入主路径：SourceStore、MasterClock、MediaSessionPool、session-worker、胶片条 URL/Range 帧源、PreviewScheduler、AudioScheduler、PlaybackEngine、WebGL2/Canvas2D compositor。TimelineEditor 已完全使用 PlaybackEngine；旧 `playback/`、`preview/engine.ts`、`preview/image-cache.ts`、`preview/scrub-session.ts` 及对应旧测试已删除，不保留旧预览/音频实现。

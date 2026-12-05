@@ -31,6 +31,7 @@ export class Canvas2DBackend implements CompositorBackend {
     for (const layer of descriptor.layers) {
       context.save();
       context.globalAlpha = layer.opacity;
+      // VideoLayer.bitmap 自带预乘 alpha，drawImage 按预乘数据直接合成。
       context.drawImage(
         layer.bitmap,
         layer.targetRect.x,
