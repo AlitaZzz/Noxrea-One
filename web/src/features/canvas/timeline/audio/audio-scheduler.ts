@@ -9,6 +9,7 @@
  */
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, type WrappedAudioBuffer } from "mediabunny";
 
+import type { MediaStats } from "../frame-service/media-stats";
 import type { AudioScheduler, AudioSchedulerOptions, ScheduledAudioClip } from "./types";
 
 interface SourceSink {
@@ -39,6 +40,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private readonly getContext: () => AudioContext | null;
   private readonly lookaheadSeconds: number;
   private readonly tickMs: number;
+  private readonly stats: MediaStats | undefined;
   private clips: readonly ScheduledAudioClip[] = [];
   private readonly sinks = new Map<string, SourceSink>();
   private readonly sinkPromises = new Map<string, Promise<AudioBufferSink | null>>();
@@ -62,6 +64,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     this.getContext = options.getContext;
     this.lookaheadSeconds = options.lookaheadSeconds ?? LOOKAHEAD_SECONDS;
     this.tickMs = options.tickMs ?? REFILL_INTERVAL_MS;
+    this.stats = options.stats;
   }
 
   async prepare(clips: readonly ScheduledAudioClip[], signal?: AbortSignal): Promise<void> {
@@ -218,6 +221,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
           if (lateCount >= RESYNC_LATE_BUFFER_COUNT) {
             // 主线程长时间阻塞导致排程整体落后：从当前播放时间重新起排，
             // 让音频追上时钟，而不是永远以旧偏移播放。
+            this.stats?.increment("audio.resync");
             this.iterators.delete(clip.id);
             if (this.playing && sessionId === this.sessionId) void this.runClip(clip, sessionId);
             return;
@@ -268,6 +272,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
       source.disconnect();
       gain.disconnect();
     };
+    this.stats?.increment("audio.bufferScheduled");
     return "scheduled";
   }
 
@@ -378,6 +383,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
       } catch {
         // 已经结束。
       }
+      this.stats?.increment("audio.stopFade");
       this.queued.delete(queued);
     }
   }

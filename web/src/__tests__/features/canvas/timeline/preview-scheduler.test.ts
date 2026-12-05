@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MediaFrameHandle, MediaSessionPool, MediaSourceHandle } from "@/features/canvas/timeline/media-session";
 import {
+  type PreviewAnchorResolver,
   PreviewScheduler,
   type PreviewTarget,
 } from "@/features/canvas/timeline/preview/preview-scheduler";
@@ -179,5 +180,106 @@ describe("PreviewScheduler", () => {
     expect(await done).toBe(true);
     expect(h.present).toHaveBeenCalledTimes(1);
     expect(h.present.mock.calls[0]![0]).toEqual([]);
+  });
+});
+
+describe("PreviewScheduler anchor fallback", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function anchorHarness(resolveAnchor: PreviewAnchorResolver) {
+    const { pool: fakePool, acquires } = pool();
+    const present = vi.fn();
+    const scheduled: Array<() => void> = [];
+    const scheduler = new PreviewScheduler({
+      pool: fakePool,
+      present,
+      resolveAnchor,
+      anchorDelayMs: 20,
+      schedule: (callback) => {
+        scheduled.push(callback);
+        return scheduled.length;
+      },
+      cancelSchedule: () => undefined,
+    });
+    return {
+      scheduler,
+      acquires,
+      present,
+      pump: () => {
+        for (const callback of scheduled.splice(0)) callback();
+      },
+    };
+  }
+
+  it("20ms 内无精确帧时先展示 anchor，精确帧到达后覆盖", async () => {
+    vi.useFakeTimers();
+    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
+    const h = anchorHarness(() => ({ time: 0.5, bitmap: anchorBitmap }));
+    const done = h.scheduler.seek(target(3));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(h.acquires).toHaveLength(1);
+    expect(h.present).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    const [anchorFrames, anchorTarget] = h.present.mock.calls[0]!;
+    expect(anchorTarget.quality).toBe("anchor");
+    expect(anchorFrames[0]!.bitmap).toBe(anchorBitmap);
+    expect(anchorFrames[0]!.sourceTime).toBe(0.5);
+
+    h.acquires[0]!.resolve(frame(0.1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
+    expect(await done).toBe(true);
+  });
+
+  it("目标已被更新时，旧请求的 anchor 不得上屏", async () => {
+    vi.useFakeTimers();
+    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
+    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
+    h.scheduler.beginScrub(target(0));
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+
+    h.scheduler.updateScrub(target(10));
+    await vi.advanceTimersByTimeAsync(20);
+    // 旧目标的 anchor 到达 20ms，但最新目标已不是它。
+    expect(h.present).not.toHaveBeenCalled();
+  });
+
+  it("任一层缺少 anchor 时不绘制近似帧", async () => {
+    vi.useFakeTimers();
+    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
+    const layers = [source("source-a"), source("source-b")];
+    const h = anchorHarness((layer) => (
+      layer.source.id === "source-a" ? { time: 0, bitmap: anchorBitmap } : null
+    ));
+    const done = h.scheduler.seek(target(3, layers));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(h.present).not.toHaveBeenCalled();
+
+    h.acquires[0]!.resolve(frame(0.1));
+    h.acquires[1]!.resolve(frame(0.1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(await done).toBe(true);
+  });
+
+  it("播放帧不使用 anchor 近似", async () => {
+    vi.useFakeTimers();
+    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
+    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
+    h.scheduler.setPlaying(true);
+    const done = h.scheduler.playbackFrame(target(3));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(h.present).not.toHaveBeenCalled();
+
+    h.acquires[0]!.resolve(frame(0.1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await done).toBe(true);
   });
 });

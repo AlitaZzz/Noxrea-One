@@ -1,3 +1,5 @@
+import type { MediaStats } from "../frame-service/media-stats";
+
 /** AudioScheduler 契约。 */
 export interface ScheduledAudioClip {
   readonly id: string;
@@ -14,6 +16,7 @@ export interface AudioSchedulerOptions {
   readonly getContext: () => AudioContext | null;
   readonly lookaheadSeconds?: number;
   readonly tickMs?: number;
+  readonly stats?: MediaStats;
 }
 
 export interface AudioScheduler {

@@ -10,6 +10,7 @@ import {
   resolveMediaUrlWithRetry,
 } from "@/lib/file-access";
 
+import type { MediaStats } from "../frame-service/media-stats";
 import {
   type ResolvedTimelineSource,
   type SourceAcquireOptions,
@@ -27,6 +28,7 @@ export interface SourceStoreOptions {
   readonly cache?: SourceCacheAdapter;
   readonly maxCachedBlobs?: number;
   readonly fetcher?: typeof fetch;
+  readonly stats?: MediaStats;
 }
 
 interface Entry {
@@ -48,14 +50,18 @@ export class SourceStore {
   private readonly cache: SourceCacheAdapter | undefined;
   private readonly fetcher: typeof fetch;
   private readonly maxCachedBlobs: number;
+  private readonly stats: MediaStats | undefined;
   private readonly entries = new Map<string, Entry>();
   private readonly inFlight = new Map<string, Promise<ResolvedTimelineSource>>();
+  /** 加载前即可登记的 pin；条目建立时生效。 */
+  private readonly pins = new Set<string>();
   private sequence = 0;
 
   constructor(options: SourceStoreOptions = {}) {
     this.cache = options.cache;
     this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
     this.maxCachedBlobs = Math.max(1, options.maxCachedBlobs ?? 12);
+    this.stats = options.stats;
   }
 
   async acquire(
@@ -66,7 +72,10 @@ export class SourceStore {
     const existing = this.entries.get(id);
     if (existing) {
       existing.lastUsed = this.sequence++;
-      if (!options.forceRefresh) return this.snapshot(existing);
+      if (!options.forceRefresh) {
+        this.stats?.increment("source.memoryHit");
+        return this.snapshot(existing);
+      }
     }
 
     const pending = this.inFlight.get(id);
@@ -80,14 +89,37 @@ export class SourceStore {
   }
 
   pin(key: TimelineMediaKey, pinned = true): void {
-    const entry = this.entries.get(keyString(key));
+    const id = keyString(key);
+    if (pinned) this.pins.add(id);
+    else this.pins.delete(id);
+    const entry = this.entries.get(id);
     if (entry) entry.pinned = pinned;
+  }
+
+  /**
+   * 整体替换 pin 集合：近播放头素材 pin 住，离开窗口后恢复 LRU。
+   * 未加载的源也会记录，避免刚加载就被其它源挤出。
+   */
+  setPinned(keys: Iterable<TimelineMediaKey>): void {
+    const next = new Set([...keys].map(keyString));
+    for (const id of [...this.pins]) {
+      if (next.has(id)) continue;
+      this.pins.delete(id);
+      const entry = this.entries.get(id);
+      if (entry) entry.pinned = false;
+    }
+    for (const id of next) {
+      this.pins.add(id);
+      const entry = this.entries.get(id);
+      if (entry) entry.pinned = true;
+    }
+    this.evict();
   }
 
   release(key: TimelineMediaKey): void {
     const id = keyString(key);
     const entry = this.entries.get(id);
-    if (!entry || entry.pinned) return;
+    if (!entry || entry.pinned || this.pins.has(id)) return;
     this.entries.delete(id);
     void this.cache?.delete(id).catch(() => undefined);
   }
@@ -95,6 +127,7 @@ export class SourceStore {
   dispose(): void {
     this.entries.clear();
     this.inFlight.clear();
+    this.pins.clear();
   }
 
   private async load(
@@ -105,26 +138,30 @@ export class SourceStore {
     try {
       const cached = await this.cache?.get(id, options.signal).catch(() => null);
       if (cached) {
+        this.stats?.increment("source.cacheHit");
         const entry: Entry = {
           id: `${key.kind}:${++this.sequence}`,
           key: id,
           blob: cached,
           version: key.version ?? "cached",
           lastUsed: this.sequence,
-          pinned: false,
+          pinned: this.pins.has(id),
         };
         this.entries.set(id, entry);
         this.evict();
         return this.snapshot(entry);
       }
 
+      if (this.cache) this.stats?.increment("source.cacheMiss");
       const existing = this.entries.get(id);
       if (existing && !options.forceRefresh) return this.snapshot(existing);
 
+      this.stats?.increment("source.resolve");
       const resolved = await resolveMediaUrlWithRetry(key.src, {
         signal: options.signal,
         forceRefresh: options.forceRefresh,
       });
+      this.stats?.increment("source.fetch");
       const response = await this.fetcher(resolved.url, {
         credentials: credentialsForDelivery(resolved.delivery),
         signal: options.signal,
@@ -141,13 +178,14 @@ export class SourceStore {
         delivery: resolved.delivery,
         resolvedUrl: resolved.url,
         lastUsed: this.sequence,
-        pinned: false,
+        pinned: this.pins.has(id),
       };
       this.entries.set(id, entry);
       void this.cache?.put(id, blob).catch(() => undefined);
       this.evict();
       return this.snapshot(entry);
     } catch (error) {
+      this.stats?.increment("source.fail");
       if (isAbortError(error)) throw new SourceError("aborted", "source acquire aborted", { cause: error });
       if (error instanceof SourceError) throw error;
       throw new SourceError("descriptor", "source acquire failed", { cause: error });
@@ -167,14 +205,29 @@ export class SourceStore {
   }
 
   private evict(): void {
-    if (this.entries.size <= this.maxCachedBlobs) return;
-    const candidates = [...this.entries.values()]
-      .filter((entry) => !entry.pinned)
-      .sort((a, b) => a.lastUsed - b.lastUsed);
-    for (const entry of candidates.slice(0, this.entries.size - this.maxCachedBlobs)) {
-      this.entries.delete(entry.key);
-      void this.cache?.delete(entry.key).catch(() => undefined);
+    let overflow = this.entries.size - this.maxCachedBlobs;
+    if (overflow <= 0) return;
+    const byAge = [...this.entries.values()].sort((a, b) => a.lastUsed - b.lastUsed);
+    // 先淘汰未 pin 的旧条目；近播放头窗口的源优先保留。
+    for (const entry of byAge) {
+      if (overflow <= 0) break;
+      if (entry.pinned || this.pins.has(entry.key)) continue;
+      this.removeEntry(entry);
+      overflow -= 1;
     }
+    // 极端情况（播放头窗口内源数超过上限）仍必须遵守缓存上限，退化为 pin 条目 LRU。
+    for (const entry of byAge) {
+      if (overflow <= 0) break;
+      if (!this.entries.has(entry.key)) continue;
+      this.removeEntry(entry);
+      overflow -= 1;
+    }
+  }
+
+  private removeEntry(entry: Entry): void {
+    this.entries.delete(entry.key);
+    this.stats?.increment("source.evict");
+    void this.cache?.delete(entry.key).catch(() => undefined);
   }
 }
 

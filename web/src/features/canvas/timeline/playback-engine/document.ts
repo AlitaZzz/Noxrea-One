@@ -16,6 +16,7 @@ import {
 import type {
   AudioFrameRef,
   PlaybackEngineDocument,
+  SourcePinRef,
   VisualFrameRef,
 } from "./types";
 
@@ -64,6 +65,21 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
         }
       }
       return refs;
+    },
+    sourceRefsNear(time: number, windowSeconds: number): readonly SourcePinRef[] {
+      const start = Math.max(0, time - windowSeconds);
+      const end = time + windowSeconds;
+      const refs = new Map<string, SourcePinRef>();
+      for (const trackLayout of layout.tracks) {
+        for (const clipLayout of trackLayout.clips) {
+          const clipStart = clipLayout.startTick / TIMELINE_FPS;
+          const clipEnd = clipLayout.endTick / TIMELINE_FPS;
+          if (clipEnd < start - 1e-6 || clipStart > end + 1e-6) continue;
+          const source = clipLayout.source;
+          refs.set(source.id, { sourceId: source.id, kind: source.kind, src: source.src });
+        }
+      }
+      return [...refs.values()];
     },
     audioClips(): readonly AudioFrameRef[] {
       const refs: AudioFrameRef[] = [];

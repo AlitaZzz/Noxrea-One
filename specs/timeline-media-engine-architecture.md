@@ -258,7 +258,14 @@ AudioScheduler (parallel)
   - 播放门控：200 px/s 几何下批次进行中点击播放，72ms 内胶片 Worker 收到 4 条 `cancel-requests`；播放 2.5s 内 decode 数不增；暂停后 75ms 恢复新批次。
   - 拖动门控：播放头拖动 1.6s，按下后 80ms 内收到 2 条 `cancel-requests`；拖动期间 decode 数不增；松手 214ms 后恢复。拖动期间时间标签连续变化。
   - 对同一签名 URL 手动发 `Range: bytes=0-99` 返回 206 / 100B，服务端支持区间请求；网络面板未单独归因胶片 Worker 的 Range 事务（播放 SourceStore 已整文件拉取，浏览器缓存使二者难以区分），冷缓存下 Range 流式的收益未实测。
-- 图片导出已迁移到新引擎：`export/image-cache.ts` 只做位图 LRU，`export/image-source.ts` 用独立 `MediaSessionPool` + URL 直连 Worker 解码；主线程解析地址与凭据，Worker fetch 原图字节。旧 `WorkerHost`、`media-worker.ts`、`SequentialFrameChain`、`FrameCache`、`frame-service/media-id.ts` 及其测试已删除；anchor 近似帧质量类型已保留但尚未生成。
+- 图片导出已迁移到新引擎：`export/image-cache.ts` 只做位图 LRU，`export/image-source.ts` 用独立 `MediaSessionPool` + URL 直连 Worker 解码；主线程解析地址与凭据，Worker fetch 原图字节。旧 `WorkerHost`、`media-worker.ts`、`SequentialFrameChain`、`FrameCache`、`frame-service/media-id.ts` 及其测试已删除；anchor 帧生成能力已于 2026-12-05 补齐，见下。
 - 导出图片浏览器实测（2026-12-04）：在含 2 个图片片段的 53s 时间线上确认导出 1080p，导出专用 session-worker 收到 3 条图片 decode（预检 144×256，绘制 608×1080 两次），返回 3 帧、0 错误，导出完成后收到 `dispose` 并结束；导出成功并提交输出节点。全程当前页面无 console 错误。
+- 2026-12-05 按用户要求补齐媒体引擎未实现项（工作区改动，未提交，未推送；Spec 仍为草稿）：
+  - Worker 解码：新增 `sample-anchors`，使用独立 anchor `MediaSessionPool`/Worker 与低清 `CanvasSink`（150 帧上限、192px、≥0.5s 间距），保存实际帧时间；回退环改为整个 Worker 共享（30 帧 / 64 MiB scrub 预算），按 `mediaId|version` 隔离，只存 scrub 完整帧，exact 仅接受精确区间命中、scrub 允许回退 2s，命中持有引用计数，克隆完成前被淘汰只标记退役、释放后再关闭位图。
+  - 主线程：`AnchorStore` 以 MemoryGovernor anchor 48 MiB 记账；`PreviewScheduler` 对 scrub/seek/exact settle 启用 20ms anchor fallback（最新目标、全部图层均有 anchor 才上屏，精确帧后到覆盖；播放帧不启用）；SourceStore 接入 Cache Storage（`noxrea-timeline-source-v1`、12 条 / 512 MiB、URL 元数据 LRU、读取失败降级内存），增加加载前 pin 与播放头 ±10s pin（按 1s 播放头时间刷新，pin 超上限仍按 LRU 兜底）；共享 `MediaStats` 计数并仅在开发模式 pause/stop/dispose 输出。
+  - 合成纹理键改为实际帧时间的毫秒量化，避免 60fps 相邻帧、anchor 与 exact 在 30fps tick 下撞键；纹理缓存 id 仍包含位图尺寸。
+  - 顺带修复：`MemoryGovernor.enforce()` 曾被误返回新登记键而不是实际驱逐键；SourceStore pinned 条目可无限超过 `maxCachedBlobs`；Cache Storage 读取会因 LRU touch 失败而整体失败；anchor 迟到响应曾被记为 `frame.stale` 而非 `anchor.stale`。
+  - 验证（2026-12-05）：timeline Vitest 52 文件 / 688 用例通过；`npx tsc --noEmit -p tsconfig.json` 通过；变更文件 ESLint 通过。浏览器实测 53s 时间线文档（2 视频轨 + 1 音频轨、8 片段）：`anchor.request` 2 / `anchor.frames` 48 / `memory.anchorBytes` 约 8.28 MB，`preview.anchorPresent` 3，`frame.path.ring` 3，Cache Storage 中 5 条源缓存，控制台无错误；验证后已关闭编辑器，未改动文档内容。
+  - 未验证/未覆盖：播放帧不使用 anchor（按第 4 节仅覆盖拖动与 settle，属实现边界）；回退环 30 帧与 2s 近似阈值仍待用户实测确认（待确认事项第 2 条）；Cache Storage 仍处待确认事项第 1 条；真实音频听感、长时间播放/400 片段内存、多轨重叠、明暗主题、冷缓存 Range 收益未复验。
 - 尚未验证：导出 MP4 中图片画面逐帧像素、真实音频听感与爆音、真实指针设备下的拖动 CPU 采样、多轨重叠合成、长时间播放与 400 片段内存、明暗主题走查、胶片条冷缓存下的 Range 收益与长项目性能。
 - 媒体引擎重构主体已随 `ea66b470` 提交，音频分离投影增量随 `ddfd49af` 提交；未推送、未部署。本文顶层仍为「草稿」，待用户确认具体取舍。

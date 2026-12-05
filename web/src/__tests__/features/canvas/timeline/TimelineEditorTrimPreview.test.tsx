@@ -41,7 +41,10 @@ vi.mock("@/features/canvas/timeline/media-session", () => ({
     dispose() {}
   },
 }));
-vi.mock("@/features/canvas/timeline/source", () => ({ SourceStore: class {} }));
+vi.mock("@/features/canvas/timeline/source", () => ({
+  SourceStore: class {},
+  CacheStorageSourceCache: class {},
+}));
 
 const ports = vi.hoisted(() => ({
   trimPreview: null as null | ((data: unknown, seconds: number | null, commit?: boolean) => void),

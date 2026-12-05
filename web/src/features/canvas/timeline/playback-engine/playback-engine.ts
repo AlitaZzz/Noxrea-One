@@ -9,8 +9,14 @@
  */
 import { type ScheduledAudioClip,TimelineAudioScheduler } from "../audio";
 import { type AudioClockProvider, type MasterClock,TimelineMasterClock } from "../clock";
+import {
+  logMediaStats,
+  MediaStats,
+  type MediaStatsSnapshot,
+} from "../frame-service/media-stats";
 import type { MediaSourceHandle } from "../media-session";
 import { MediaSessionPool } from "../media-session";
+import { AnchorStore } from "../preview/anchor-store";
 import {
   type PreviewLayerTarget,
   PreviewScheduler,
@@ -34,9 +40,23 @@ export interface PlaybackEngineOptions {
   readonly cancelSchedule?: (handle: number) => void;
   readonly now?: () => number;
   readonly clock?: MasterClock;
+  /** 开发期观测账本；不传时引擎自建。 */
+  readonly stats?: MediaStats;
+  /** 测试注入：anchor 使用独立会话池与缓存。 */
+  readonly anchorPool?: MediaSessionPool;
+  readonly anchorStore?: AnchorStore;
+  /** 关闭后台 anchor 采样（测试或受限环境）。 */
+  readonly anchorSampling?: boolean;
 }
 
 const FALLBACK_FPS = 30;
+const ANCHOR_SAMPLE_DELAY_MS = 800;
+const ANCHOR_RETRY_DELAY_MS = 600;
+const ANCHOR_MAX_FRAMES = 150;
+const ANCHOR_MAX_WIDTH = 192;
+const ANCHOR_MAX_ATTEMPTS = 2;
+const PIN_WINDOW_SECONDS = 10;
+const PIN_REFRESH_SECONDS = 1;
 
 export class PlaybackEngine {
   private readonly sourceStore: SourceStore;
@@ -47,6 +67,20 @@ export class PlaybackEngine {
   private readonly audio: TimelineAudioScheduler;
   private readonly schedule: (callback: () => void) => number;
   private readonly cancelSchedule: (handle: number) => void;
+  private readonly stats: MediaStats;
+  private readonly anchorPool: MediaSessionPool;
+  private readonly ownsAnchorPool: boolean;
+  private readonly anchorStore: AnchorStore;
+  private readonly ownsAnchorStore: boolean;
+  private readonly anchorSamplingEnabled: boolean;
+  private readonly anchorCandidates = new Map<string, MediaSourceHandle>();
+  private readonly anchorSampled = new Set<string>();
+  private readonly anchorAttempts = new Map<string, number>();
+  private anchorSamplingNow: MediaSourceHandle | null = null;
+  private anchorAbort: AbortController | null = null;
+  private anchorTimer: ReturnType<typeof setTimeout> | null = null;
+  private scrubbing = false;
+  private pinnedAt = Number.NEGATIVE_INFINITY;
   private document: PlaybackEngineDocument | null = null;
   private sources = new Map<string, MediaSourceHandle>();
   private latest = 0;
@@ -64,6 +98,12 @@ export class PlaybackEngine {
     this.sourceStore = options.sourceStore;
     this.pool = options.pool;
     this.sink = options.sink;
+    this.stats = options.stats ?? new MediaStats();
+    this.anchorPool = options.anchorPool ?? new MediaSessionPool({ stats: this.stats });
+    this.ownsAnchorPool = options.anchorPool === undefined;
+    this.anchorStore = options.anchorStore ?? new AnchorStore();
+    this.ownsAnchorStore = options.anchorStore === undefined;
+    this.anchorSamplingEnabled = options.anchorSampling ?? true;
     this.clock = options.clock ?? new TimelineMasterClock({
       getAudioClock: () => options.getAudioContext() as AudioClockProvider | null,
       now: options.now,
@@ -73,12 +113,25 @@ export class PlaybackEngine {
     this.scheduler = new PreviewScheduler({
       pool: options.pool,
       present: (frames, target) => {
-        this.sink.present(frames.map((frame) => frame?.bitmap ?? null), target);
+        this.sink.present(
+          frames.map((frame) => (
+            frame ? { bitmap: frame.bitmap, sourceTime: frame.sourceTime } : null
+          )),
+          target,
+        );
       },
+      resolveAnchor: (layer) => {
+        const anchor = this.anchorStore.nearest(layer.source.id, layer.sourceTime);
+        return anchor ? { time: anchor.time, bitmap: anchor.bitmap } : null;
+      },
+      stats: this.stats,
       schedule: this.schedule,
       cancelSchedule: this.cancelSchedule,
     });
-    this.audio = new TimelineAudioScheduler({ getContext: options.getAudioContext });
+    this.audio = new TimelineAudioScheduler({
+      getContext: options.getAudioContext,
+      stats: this.stats,
+    });
   }
 
   setDocument(document: PlaybackEngineDocument): void {
@@ -91,7 +144,10 @@ export class PlaybackEngine {
     const document = this.document;
     if (!document) return;
     const generation = ++this.documentGeneration;
+    this.stats.increment("engine.document");
     this.sources.clear();
+    this.anchorCandidates.clear();
+    this.cancelAnchorSampling();
     this.latest = Math.min(this.latest, document.duration);
     this.resetVisualPump();
     const session = this.scheduler.invalidate();
@@ -112,6 +168,9 @@ export class PlaybackEngine {
       this.sessionId += 1;
       void this.audio.start(this.clock.now(), this.sessionId);
     }
+    if (generation !== this.documentGeneration) return;
+    this.updatePinnedSources();
+    this.scheduleAnchorSampling();
   }
 
   private async prepareSources(document: PlaybackEngineDocument): Promise<Map<string, MediaSourceHandle>> {
@@ -143,6 +202,8 @@ export class PlaybackEngine {
   async play(): Promise<void> {
     if (this.disposed || this.playing || !this.document) return;
     if (this.latest >= this.getDuration() - this.frameDuration() / 2) this.latest = 0;
+    this.stats.increment("engine.play");
+    this.cancelAnchorSampling();
     const session = ++this.sessionId;
     await this.clock.start(this.latest, session);
     if (this.disposed || !this.document) return;
@@ -162,18 +223,28 @@ export class PlaybackEngine {
 
   pause(): void {
     if (!this.playing) return;
+    this.stats.increment("engine.pause");
     const time = this.haltPlayback();
     this.sink.setPlayhead(time);
+    this.updatePinnedSources();
+    this.scheduleAnchorSampling();
+    logMediaStats(this.getMediaStats(), "pause");
     void this.renderExact(time);
   }
 
   stop(): void {
+    this.stats.increment("engine.stop");
+    this.scrubbing = false;
     this.stopPlayback();
+    this.updatePinnedSources();
+    this.scheduleAnchorSampling();
+    logMediaStats(this.getMediaStats(), "stop");
     this.sink.onSessionChange?.("end");
   }
 
   async seek(time: number): Promise<void> {
     if (this.disposed) return;
+    this.stats.increment("engine.seek");
     const target = this.clamp(time);
     this.latest = target;
     this.sessionId += 1;
@@ -189,16 +260,21 @@ export class PlaybackEngine {
     }
     await this.renderExact(target);
     this.lastRequestedFrame = this.frameIndexOf(target);
+    this.updatePinnedSources();
+    this.scheduleAnchorSampling();
   }
 
   async beginScrub(time: number): Promise<void> {
     if (this.disposed) return;
+    this.scrubbing = true;
+    this.cancelAnchorSampling();
     this.haltPlayback();
     const target = this.clamp(time);
     const token = ++this.scrubToken;
     this.latest = target;
     this.sessionId += 1;
     this.audio.pause();
+    this.updatePinnedSources();
     this.sink.onSessionChange?.("begin");
     this.sink.setPlayhead(target);
     const preview = await this.toTargetsAt(target, "scrub");
@@ -224,12 +300,18 @@ export class PlaybackEngine {
     this.latest = target;
     const preview = await this.toTargetsAt(target, "exact");
     if (preview && token === this.scrubToken) await this.scheduler.endScrub(preview);
+    this.scrubbing = false;
+    this.updatePinnedSources();
+    this.scheduleAnchorSampling();
     this.sink.onSessionChange?.("commit");
   }
 
   cancelScrub(): void {
     this.scrubToken += 1;
+    this.scrubbing = false;
     this.scheduler.cancelScrub();
+    this.updatePinnedSources();
+    this.scheduleAnchorSampling();
     this.sink.onSessionChange?.("cancel");
     this.sink.setPlayhead(this.latest);
   }
@@ -262,14 +344,30 @@ export class PlaybackEngine {
     }
   }
 
+  /** 开发期统计快照；包含 anchor 驻留量的实际记账结果。 */
+  getMediaStats(): MediaStatsSnapshot {
+    return {
+      ...this.stats.snapshot(),
+      "memory.anchorBytes": this.anchorStore.byteLength,
+      "memory.anchorFrames": this.anchorStore.size,
+    };
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.stats.increment("engine.dispose");
+    // 先取快照再释放 anchor，dispose 日志才包含实际驻留量。
+    const snapshot = this.getMediaStats();
+    this.cancelAnchorSampling();
     this.stopPlayback();
     this.scheduler.dispose();
     this.audio.dispose();
     this.pool.dispose();
+    if (this.ownsAnchorPool) this.anchorPool.dispose();
+    if (this.ownsAnchorStore) this.anchorStore.dispose();
     this.sourceStore.dispose();
+    logMediaStats(snapshot, "dispose");
   }
 
   private stopPlayback(): void {
@@ -338,6 +436,7 @@ export class PlaybackEngine {
     this.latest = time;
     this.sink.setPlayhead(time);
     this.requestPlaybackFrame(time);
+    if (time - this.pinnedAt >= PIN_REFRESH_SECONDS) this.updatePinnedSources();
     this.raf = this.schedule(() => this.tick());
   }
 
@@ -420,7 +519,103 @@ export class PlaybackEngine {
     const resolved = await this.sourceStore.acquire(sourceKeyOf(ref.kind, ref.src));
     const handle = this.pool.register(resolved);
     sources.set(ref.sourceId, handle);
+    if (handle.kind === "video") {
+      this.anchorCandidates.set(handle.id, handle);
+      this.scheduleAnchorSampling();
+    }
     return handle;
+  }
+
+  /** 近播放头素材 pin 住，避免长项目里被其它源挤出内存缓存。 */
+  private updatePinnedSources(): void {
+    const document = this.document;
+    if (!document?.sourceRefsNear) return;
+    const time = this.getTime();
+    this.pinnedAt = time;
+    const refs = document.sourceRefsNear(time, PIN_WINDOW_SECONDS);
+    this.sourceStore.setPinned(refs.map((ref) => sourceKeyOf(ref.kind, ref.src)));
+    this.stats.increment("source.pinUpdate");
+  }
+
+  /** 空闲时按播放头附近发现的视频源逐个采样 anchor；播放/拖动期间暂停。 */
+  private scheduleAnchorSampling(delayMs = ANCHOR_SAMPLE_DELAY_MS): void {
+    if (
+      !this.anchorSamplingEnabled
+      || this.disposed
+      || this.anchorTimer !== null
+      || this.anchorSamplingNow
+      || this.playing
+      || this.scrubbing
+    ) {
+      return;
+    }
+    const next = this.nextAnchorCandidate();
+    if (!next) return;
+    this.anchorTimer = setTimeout(() => {
+      this.anchorTimer = null;
+      if (this.disposed) return;
+      if (this.playing || this.scrubbing) {
+        this.scheduleAnchorSampling();
+        return;
+      }
+      const candidate = this.nextAnchorCandidate();
+      if (candidate) void this.runAnchorSampling(candidate);
+    }, Math.max(0, delayMs));
+  }
+
+  private nextAnchorCandidate(): MediaSourceHandle | null {
+    for (const handle of this.anchorCandidates.values()) {
+      if (!this.anchorSampled.has(handle.id)) return handle;
+    }
+    return null;
+  }
+
+  private async runAnchorSampling(handle: MediaSourceHandle): Promise<void> {
+    this.anchorSamplingNow = handle;
+    const controller = new AbortController();
+    this.anchorAbort = controller;
+    this.stats.increment("anchor.start");
+    try {
+      const anchors = await this.anchorPool.sampleAnchors(handle, {
+        sessionId: 1,
+        maxAnchors: ANCHOR_MAX_FRAMES,
+        maxWidth: ANCHOR_MAX_WIDTH,
+        signal: controller.signal,
+      });
+      if (this.disposed) {
+        for (const anchor of anchors) anchor.bitmap.close();
+        return;
+      }
+      if (anchors.length > 0) this.anchorStore.add(handle.id, anchors);
+      this.anchorSampled.add(handle.id);
+      this.stats.increment("anchor.frames", anchors.length);
+    } catch {
+      if (!this.disposed && !controller.signal.aborted) {
+        const attempts = (this.anchorAttempts.get(handle.id) ?? 0) + 1;
+        this.anchorAttempts.set(handle.id, attempts);
+        this.stats.increment("anchor.failed");
+        if (attempts >= ANCHOR_MAX_ATTEMPTS) {
+          // 同一源连续失败后本会话禁用后台采样，避免无限重试。
+          this.anchorSampled.add(handle.id);
+          this.stats.increment("anchor.disabled");
+        }
+      }
+    } finally {
+      if (this.anchorAbort === controller) this.anchorAbort = null;
+      this.anchorSamplingNow = null;
+      if (!this.disposed && !this.playing && !this.scrubbing) {
+        this.scheduleAnchorSampling(ANCHOR_RETRY_DELAY_MS);
+      }
+    }
+  }
+
+  private cancelAnchorSampling(): void {
+    if (this.anchorTimer !== null) {
+      clearTimeout(this.anchorTimer);
+      this.anchorTimer = null;
+    }
+    this.anchorAbort?.abort();
+    this.anchorAbort = null;
   }
 
   private async prepareAudio(document: PlaybackEngineDocument): Promise<void> {

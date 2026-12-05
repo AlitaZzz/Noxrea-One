@@ -59,6 +59,12 @@ export interface DescribeResult {
   readonly height: number;
 }
 
+/**
+ * 帧的取得路径：ring 回退环、current/next 命中、顺序迭代或 re-seek。
+ * 主线程只用于开发期统计，不参与业务判断。
+ */
+export type FramePath = "ring" | "current" | "next" | "iterate" | "seek";
+
 export interface FrameResult {
   readonly requestId: number;
   readonly sessionId: number;
@@ -66,6 +72,34 @@ export interface FrameResult {
   readonly sourceTime: number;
   readonly quality: FrameQuality;
   readonly bitmap: ImageBitmap;
+  readonly framePath?: FramePath;
+}
+
+/**
+ * 播放头近似帧采样：单个前向解码通道产出稀疏低清帧。
+ * 与播放帧共享 session-worker 实现，但由独立 MediaSessionPool/Worker 执行。
+ */
+export interface SampleAnchorsRequest {
+  readonly requestId: number;
+  readonly sessionId: number;
+  readonly mediaId: string;
+  readonly source: MediaSessionSource;
+  readonly maxAnchors: number;
+  readonly maxWidth: number;
+  /** 锚点最小间距（秒） */
+  readonly minSpacing: number;
+}
+
+export interface AnchorSample {
+  readonly time: number;
+  readonly bitmap: ImageBitmap;
+}
+
+export interface AnchorsResult {
+  readonly requestId: number;
+  readonly sessionId: number;
+  readonly mediaId: string;
+  readonly anchors: readonly AnchorSample[];
 }
 
 export interface FrameError {
@@ -77,6 +111,7 @@ export interface FrameError {
 export type MediaWorkerRequest =
   | { type: "decode"; request: FrameRequest }
   | { type: "describe"; request: DescribeRequest }
+  | { type: "sample-anchors"; request: SampleAnchorsRequest }
   | { type: "cancel-session"; sessionId: number }
   | { type: "cancel-requests"; requestIds: number[] }
   | { type: "dispose" };
@@ -84,6 +119,7 @@ export type MediaWorkerRequest =
 export type MediaWorkerResponse =
   | { type: "frame"; result: FrameResult }
   | { type: "described"; result: DescribeResult }
+  | { type: "anchors"; result: AnchorsResult }
   | { type: "error"; error: FrameError }
   | { type: "ready" };
 

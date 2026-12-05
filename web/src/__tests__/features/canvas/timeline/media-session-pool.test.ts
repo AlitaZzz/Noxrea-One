@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   MediaSessionPool,
@@ -90,7 +90,7 @@ describe("MediaSessionPool", () => {
           height: 1080,
         },
       },
-    } as MessageEvent<MediaWorkerResponse>);
+    } as unknown as MessageEvent<MediaWorkerResponse>);
     await expect(pending).resolves.toEqual({ width: 1920, height: 1080 });
     pool.dispose();
   });
@@ -119,6 +119,85 @@ describe("MediaSessionPool", () => {
       type: "cancel-requests",
       requestIds: [1],
     });
+    pool.dispose();
+  });
+
+  it("采样 anchor 发送 sample-anchors 并原样返回位图", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const pending = pool.sampleAnchors(handle, {
+      sessionId: 1,
+      maxAnchors: 5,
+      maxWidth: 64,
+      minSpacing: 0.5,
+    });
+
+    const message = worker.messages.find((item) => item.type === "sample-anchors");
+    if (message?.type !== "sample-anchors") throw new Error("expected sample-anchors message");
+    expect(message.request).toMatchObject({
+      mediaId: "video:1",
+      sessionId: 1,
+      maxAnchors: 5,
+      maxWidth: 64,
+      minSpacing: 0.5,
+    });
+
+    const bitmap = { width: 64, height: 36, close: vi.fn() } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "anchors",
+        result: {
+          requestId: message.request.requestId,
+          sessionId: 1,
+          mediaId: "video:1",
+          anchors: [{ time: 1, bitmap }],
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(pending).resolves.toEqual([{ time: 1, bitmap }]);
+    expect(bitmap.close).not.toHaveBeenCalled();
+    pool.dispose();
+  });
+
+  it("迟到 session 的 anchor 位图在主线程关闭", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const pending = pool.sampleAnchors(handle, {
+      sessionId: 1,
+      maxAnchors: 5,
+      maxWidth: 64,
+    });
+    const message = worker.messages.find((item) => item.type === "sample-anchors");
+    if (message?.type !== "sample-anchors") throw new Error("expected sample-anchors message");
+
+    const bitmap = { width: 64, height: 36, close: vi.fn() } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "anchors",
+        result: {
+          requestId: message.request.requestId,
+          sessionId: 2,
+          mediaId: "video:1",
+          anchors: [{ time: 1, bitmap }],
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(pending).rejects.toThrow("stale session frame");
+    expect(bitmap.close).toHaveBeenCalledTimes(1);
     pool.dispose();
   });
 });

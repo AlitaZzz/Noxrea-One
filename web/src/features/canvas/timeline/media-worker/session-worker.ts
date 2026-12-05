@@ -22,13 +22,19 @@ import {
   type WrappedCanvas,
 } from "mediabunny";
 
+import { DEFAULT_MEMORY_BUDGET } from "../frame-service/memory-governor";
 import type {
+  AnchorSample,
   DescribeRequest,
+  FramePath,
   FrameRequest,
   MediaSessionSource,
   MediaWorkerRequest,
   MediaWorkerResponse,
+  SampleAnchorsRequest,
 } from "../media-session/types";
+import { planAnchorTimes } from "../preview/anchor-plan";
+import { RewindFrameRing, type RewindHit } from "./rewind-ring";
 
 interface SinkTarget {
   readonly width?: number;
@@ -46,6 +52,8 @@ interface SourceRequest {
 }
 
 interface SourceSession {
+  /** 源身份（mediaId + 版本），用于在 Worker 共享回退环中隔离帧。 */
+  readonly sourceId: string;
   readonly input: Input;
   readonly track: InputVideoTrack;
   /** 播放/拖动按显示尺寸；胶片条按请求的缩略尺寸建立，尺寸变化时重建 */
@@ -75,8 +83,21 @@ const scope = self as unknown as {
 
 const FPS_FALLBACK = 30;
 const SEQUENTIAL_WINDOW_SECONDS = 2;
+/** 回退环帧数上限；实际驻留量还受 scrub 字节预算约束。 */
+const REWIND_MAX_FRAMES = 30;
+const REWIND_MAX_BYTES = DEFAULT_MEMORY_BUDGET.scrubBytes;
+/** 早于目标的近似帧最多回退这么远；再早直接 re-seek。 */
+const REWIND_APPROXIMATION_SECONDS = 2;
 const MAX_SOURCES = 4;
 const MAX_IMAGES = 8;
+/**
+ * 有界回退帧环由整个 Worker 共享，按 sourceId 隔离命中；
+ * scrub 字节预算因此是全局上限，而不是每个 source 各占一份。
+ */
+const rewindRing = new RewindFrameRing({
+  maxFrames: REWIND_MAX_FRAMES,
+  maxBytes: REWIND_MAX_BYTES,
+});
 /** 胶片条按 Range 读取，单源缓存必须远小于整文件；播放仍走 Blob。 */
 const URL_SOURCE_CACHE_BYTES = 16 * 1024 * 1024;
 const URL_SOURCE_PARALLELISM = 2;
@@ -170,6 +191,8 @@ async function alignSink(session: SourceSession, request: FrameRequest): Promise
   session.current = null;
   session.next = null;
   session.lastTime = Number.NEGATIVE_INFINITY;
+  // 输出尺寸变化后旧帧不能复用，释放该源在共享环中的帧与预算。
+  rewindRing.clear(session.sourceId);
   session.sink = createSink(session.track, session.width, session.height, target);
   session.sinkTarget = target;
 }
@@ -216,6 +239,7 @@ async function createSource(request: SourceRequest, key: string): Promise<Source
     const sinkTarget = sinkTargetOf(request);
     const sink = createSink(track, width, height, sinkTarget);
     const session: SourceSession = {
+      sourceId: key,
       input,
       track,
       sink,
@@ -252,6 +276,7 @@ function closeSource(key: string): void {
   const session = sources.get(key);
   if (!session) return;
   void session.iterator?.return(undefined).catch(() => undefined);
+  rewindRing.clear(session.sourceId);
   session.input.dispose();
   sources.delete(key);
 }
@@ -348,15 +373,25 @@ async function iterateToTime(session: SourceSession, target: number): Promise<Wr
   }
 }
 
-async function resolveFrame(session: SourceSession, time: number): Promise<WrappedCanvas | null> {
+type ResolvedFrame =
+  | { readonly kind: "canvas"; readonly frame: WrappedCanvas; readonly path: FramePath }
+  | { readonly kind: "ring"; readonly hit: RewindHit; readonly path: "ring" };
+
+async function resolveFrame(
+  session: SourceSession,
+  time: number,
+  quality: FrameRequest["quality"],
+): Promise<ResolvedFrame | null> {
+  let path: FramePath = "current";
   if (session.next && session.next.timestamp <= time + 1e-6) {
     session.current = session.next;
     session.next = null;
     if (session.current) session.lastTime = session.current.timestamp;
+    path = "next";
   }
 
   if (session.current && isFrameValid(session.current, time)) {
-    return session.current;
+    return { kind: "canvas", frame: session.current, path };
   }
 
   if (
@@ -366,10 +401,23 @@ async function resolveFrame(session: SourceSession, time: number): Promise<Wrapp
     && time < session.lastTime + SEQUENTIAL_WINDOW_SECONDS
   ) {
     const frame = await iterateToTime(session, time);
-    if (frame) return frame;
+    if (frame) return { kind: "canvas", frame, path: "iterate" };
   }
 
-  return seekToTime(session, time);
+  // 反向/远跳先查有界回退环：包含目标时间的帧对 exact 也有效；
+  // 更早的帧只允许作为 scrub 近似，不能被 exact settle 当作精确帧。
+  if (quality === "scrub" || quality === "exact") {
+    const hit = rewindRing.find(
+      session.sourceId,
+      time,
+      quality === "scrub",
+      REWIND_APPROXIMATION_SECONDS,
+    );
+    if (hit) return { kind: "ring", hit, path: "ring" };
+  }
+
+  const frame = await seekToTime(session, time);
+  return frame ? { kind: "canvas", frame, path: "seek" } : null;
 }
 
 function imageKeyOf(request: FrameRequest): string {
@@ -462,27 +510,78 @@ async function decodeInner(request: FrameRequest): Promise<void> {
       // 取消可能发生在排队/打开源期间；进入串行段后再确认一次。
       if (consumeCancelled(request.requestId) || request.sessionId < currentGeneration || disposed) return;
       await alignSink(session, request);
-      const frame = await resolveFrame(session, request.sourceTime);
-      if (!frame) throw new Error(`unable to decode frame at ${request.sourceTime}`);
-      if (consumeCancelled(request.requestId)) return;
-      // 必须在触发下一次 iterator 预取前完成画布复制；CanvasSink 的画布池会复用。
-      const bitmap = await createImageBitmap(frame.canvas, bitmapOptions(request, frame));
-      if (consumeCancelled(request.requestId) || request.sessionId < currentGeneration || disposed) {
-        bitmap.close();
-        return;
+      const resolved = await resolveFrame(session, request.sourceTime, request.quality);
+      if (!resolved) throw new Error(`unable to decode frame at ${request.sourceTime}`);
+      // 命中后持有引用，克隆结束（或取消/失败）前不允许环关闭原位图。
+      const hit = resolved.kind === "ring" ? resolved.hit : null;
+      try {
+        if (consumeCancelled(request.requestId)) return;
+        // 必须在触发下一次 iterator 预取前完成画布复制；CanvasSink 的画布池会复用。
+        // 回退环命中时位图由环持有，响应前克隆一份转移给主线程。
+        let bitmap: ImageBitmap;
+        let sourceTime: number;
+        if (resolved.kind === "ring") {
+          bitmap = await createImageBitmap(resolved.hit.frame.bitmap);
+          sourceTime = resolved.hit.frame.time;
+        } else {
+          bitmap = await createImageBitmap(
+            resolved.frame.canvas,
+            bitmapOptions(request, resolved.frame),
+          );
+          sourceTime = resolved.frame.timestamp;
+        }
+        if (consumeCancelled(request.requestId) || request.sessionId < currentGeneration || disposed) {
+          bitmap.close();
+          return;
+        }
+        if (resolved.kind === "canvas") {
+          await rememberFrame(session, request, resolved.frame, bitmap);
+          startPrefetch(session);
+        }
+        post({ type: "frame", result: {
+          requestId: request.requestId,
+          sessionId: request.sessionId,
+          mediaId: request.mediaId,
+          sourceTime,
+          quality: request.quality,
+          bitmap,
+          framePath: resolved.path,
+        } }, [bitmap]);
+      } finally {
+        hit?.release();
       }
-      startPrefetch(session);
-      post({ type: "frame", result: {
-        requestId: request.requestId,
-        sessionId: request.sessionId,
-        mediaId: request.mediaId,
-        sourceTime: request.sourceTime,
-        quality: request.quality,
-        bitmap,
-      } }, [bitmap]);
     });
   } finally {
     session.busy = Math.max(0, session.busy - 1);
+  }
+}
+
+/**
+ * 把刚解码的完整播放帧复制进回退环。缩略/派生请求不参与，
+ * 环写入失败不影响当前帧响应。
+ */
+async function rememberFrame(
+  session: SourceSession,
+  request: FrameRequest,
+  frame: WrappedCanvas,
+  responseBitmap: ImageBitmap,
+): Promise<void> {
+  if (request.desiredWidth || request.desiredHeight) return;
+  // 只缓存 scrub 帧：播放帧每帧复制会显著增加解码 Worker 的带宽与分配抖动。
+  if (request.quality !== "scrub") return;
+  let ringBitmap: ImageBitmap | null = null;
+  try {
+    ringBitmap = await createImageBitmap(responseBitmap);
+    if (!rewindRing.add({
+      sourceId: session.sourceId,
+      time: frame.timestamp,
+      duration: frameDuration(frame),
+      bitmap: ringBitmap,
+    })) {
+      ringBitmap.close();
+    }
+  } catch {
+    ringBitmap?.close();
   }
 }
 
@@ -512,6 +611,107 @@ async function describe(request: DescribeRequest): Promise<void> {
       sessionId: request.sessionId,
       message: error instanceof Error ? error.message : String(error),
     } });
+  }
+}
+
+function sampleCancelled(request: SampleAnchorsRequest): boolean {
+  return disposed
+    || request.sessionId < currentGeneration
+    || cancelledRequests.has(request.requestId);
+}
+
+/**
+ * 播放头 anchor 采样：一条前向低清 CanvasSink 通道，按等距时间点取帧。
+ * 与播放帧共用源会话与取消/代次语义；位图全部采样完成后一次性转移。
+ */
+async function sampleAnchors(request: SampleAnchorsRequest): Promise<void> {
+  if (sampleCancelled(request)) return;
+  if (request.source.kind !== "video") {
+    post({ type: "anchors", result: {
+      requestId: request.requestId,
+      sessionId: request.sessionId,
+      mediaId: request.mediaId,
+      anchors: [],
+    } });
+    return;
+  }
+
+  let session: SourceSession | null = null;
+  const samples: AnchorSample[] = [];
+  let transferred = false;
+  try {
+    session = await openSource(request);
+    session.lastUsed = Date.now();
+    session.busy += 1;
+    if (sampleCancelled(request)) return;
+
+    const duration = await session.input.computeDuration();
+    if (sampleCancelled(request)) return;
+    const times = planAnchorTimes(duration, {
+      maxAnchors: request.maxAnchors,
+      minSpacing: request.minSpacing,
+    });
+    if (times.length === 0) {
+      post({ type: "anchors", result: {
+        requestId: request.requestId,
+        sessionId: request.sessionId,
+        mediaId: request.mediaId,
+        anchors: [],
+      } });
+      return;
+    }
+
+    const width = Math.max(2, Math.min(Math.round(request.maxWidth), session.width));
+    const height = Math.max(2, Math.round((width * session.height) / session.width));
+    const sink = new CanvasSink(session.track, {
+      width,
+      height,
+      fit: "contain",
+      poolSize: 2,
+    });
+    const iterator = sink.canvasesAtTimestamps(times);
+    try {
+      let index = 0;
+      for await (const wrapped of iterator) {
+        const planned = times[index++];
+        if (sampleCancelled(request)) break;
+        if (!wrapped || planned === undefined) continue;
+        const bitmap = await createImageBitmap(wrapped.canvas);
+        if (sampleCancelled(request)) {
+          bitmap.close();
+          break;
+        }
+        // 用实际帧时间而不是计划采样时间：anchor 距离与纹理身份都应以真实帧为准。
+        samples.push({
+          time: Number.isFinite(wrapped.timestamp) ? wrapped.timestamp : planned,
+          bitmap,
+        });
+      }
+    } finally {
+      await iterator.return?.(undefined).catch(() => undefined);
+    }
+
+    if (sampleCancelled(request)) return;
+    post({ type: "anchors", result: {
+      requestId: request.requestId,
+      sessionId: request.sessionId,
+      mediaId: request.mediaId,
+      anchors: samples,
+    } }, samples.map((sample) => sample.bitmap));
+    transferred = true;
+  } catch (error) {
+    post({ type: "error", error: {
+      requestId: request.requestId,
+      sessionId: request.sessionId,
+      message: error instanceof Error ? error.message : String(error),
+    } });
+  } finally {
+    // 失败/取消时未转移的位图必须在这里关闭；成功时 transfer 已移除所有权。
+    if (!transferred) {
+      for (const sample of samples) sample.bitmap.close();
+    }
+    cancelledRequests.delete(request.requestId);
+    if (session) session.busy = Math.max(0, session.busy - 1);
   }
 }
 
@@ -555,6 +755,10 @@ scope.onmessage = (event) => {
     void describe(message.request);
     return;
   }
+  if (message.type === "sample-anchors") {
+    void sampleAnchors(message.request);
+    return;
+  }
   if (message.type === "cancel-session") {
     // 该 session 及更新的请求仍然有效，只丢弃更旧的请求。
     currentGeneration = Math.max(currentGeneration, message.sessionId);
@@ -575,6 +779,7 @@ scope.onmessage = (event) => {
   if (message.type === "dispose") {
     disposed = true;
     for (const key of [...sources.keys()]) closeSource(key);
+    rewindRing.clear();
     imageCanvases.clear();
     cancelledRequests.clear();
   }

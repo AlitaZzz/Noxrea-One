@@ -7,12 +7,21 @@
  * - 播放帧不因每个 rAF 的目标变化而作废，只受显式 seek / 文档变更的 session 影响；
  * - 帧的展示由 scheduler 在请求完成时统一执行，调用方不再直接持有 bitmap。
  */
+import type { MediaStats } from "../frame-service/media-stats";
 import type { MediaFrameHandle, MediaSessionPool, MediaSourceHandle } from "../media-session";
 
 export interface PreviewLayerTarget {
   readonly sourceTime: number;
   readonly source: MediaSourceHandle;
 }
+
+/** anchor 位图归 AnchorStore 所有；scheduler 只在 present 期间借用。 */
+export interface PreviewAnchor {
+  readonly time: number;
+  readonly bitmap: ImageBitmap;
+}
+
+export type PreviewAnchorResolver = (layer: PreviewLayerTarget) => PreviewAnchor | null;
 
 /**
  * 一次视觉请求：同一时间点上的所有视频轨图层，按绘制顺序（底 → 顶）排列。
@@ -32,9 +41,15 @@ export interface PreviewSchedulerOptions {
     frames: readonly (MediaFrameHandle | null)[],
     target: PreviewTarget,
   ) => void;
+  /** 精确帧 20ms 内未到时查找同源 anchor；缺少任一层 anchor 时不做近似。 */
+  readonly resolveAnchor?: PreviewAnchorResolver;
+  readonly anchorDelayMs?: number;
+  readonly stats?: MediaStats;
   readonly schedule?: (callback: () => void) => number;
   readonly cancelSchedule?: (handle: number) => void;
 }
+
+export const DEFAULT_ANCHOR_DELAY_MS = 20;
 
 type JobMode = "scrub" | "playback" | "exact";
 
@@ -44,6 +59,7 @@ interface Job {
   readonly mode: JobMode;
   readonly controller: AbortController;
   resolve: (presented: boolean) => void;
+  fallbackTimer: ReturnType<typeof setTimeout> | null;
 }
 
 function jobOf(
@@ -56,7 +72,14 @@ function jobOf(
     resolve = settle;
   });
   return {
-    job: { target, sessionId, mode, controller: new AbortController(), resolve },
+    job: {
+      target,
+      sessionId,
+      mode,
+      controller: new AbortController(),
+      resolve,
+      fallbackTimer: null,
+    },
     done,
   };
 }
@@ -69,6 +92,9 @@ export class PreviewScheduler {
   ) => void;
   private readonly schedule: (callback: () => void) => number;
   private readonly cancelSchedule: (handle: number) => void;
+  private readonly resolveAnchor: PreviewAnchorResolver | undefined;
+  private readonly anchorDelayMs: number;
+  private readonly stats: MediaStats | undefined;
   private sessionId = 0;
   private scrubbing = false;
   private playing = false;
@@ -85,6 +111,9 @@ export class PreviewScheduler {
     this.present = options.present;
     this.schedule = options.schedule ?? ((callback) => requestAnimationFrame(callback));
     this.cancelSchedule = options.cancelSchedule ?? ((handle) => cancelAnimationFrame(handle));
+    this.resolveAnchor = options.resolveAnchor;
+    this.anchorDelayMs = Math.max(0, options.anchorDelayMs ?? DEFAULT_ANCHOR_DELAY_MS);
+    this.stats = options.stats;
   }
 
   get currentSessionId(): number {
@@ -101,11 +130,11 @@ export class PreviewScheduler {
     this.playing = false;
     this.settlingSession = null;
     this.sessionId += 1;
+    this.stats?.increment("preview.sessionChange");
     this.latest = target;
     this.lastScrubKey = null;
     this.abortActive();
-    clearPending(this.pending);
-    this.pending = null;
+    this.clearPending();
     this.ensureScrubTimer();
   }
 
@@ -121,10 +150,11 @@ export class PreviewScheduler {
     this.latest = target;
     this.lastScrubKey = null;
     this.settlingSession = this.sessionId;
-    clearPending(this.pending);
-    this.pending = null;
+    this.clearPending();
     const exactSession = this.sessionId + 1;
     this.sessionId = exactSession;
+    this.stats?.increment("preview.sessionChange");
+    this.stats?.increment("preview.request.exact");
     const { job, done } = jobOf({ ...target, quality: "exact" }, exactSession, "exact");
     this.pending = job;
     void this.drain();
@@ -138,20 +168,21 @@ export class PreviewScheduler {
     this.lastScrubKey = null;
     this.clearTimer();
     this.sessionId += 1;
-    clearPending(this.pending);
-    this.pending = null;
+    this.stats?.increment("preview.sessionChange");
+    this.clearPending();
     this.abortActive();
   }
 
   async seek(target: PreviewTarget): Promise<boolean> {
     this.settlingSession = null;
     this.sessionId += 1;
+    this.stats?.increment("preview.sessionChange");
     this.latest = target;
     this.lastScrubKey = null;
     this.clearTimer();
-    clearPending(this.pending);
-    this.pending = null;
+    this.clearPending();
     this.abortActive();
+    this.stats?.increment("preview.request.exact");
     const { job, done } = jobOf({ ...target, quality: "exact" }, this.sessionId, "exact");
     this.pending = job;
     void this.drain();
@@ -167,8 +198,8 @@ export class PreviewScheduler {
     this.clearTimer();
     const sessionId = this.sessionId;
     this.latest = target;
-    clearPending(this.pending);
-    this.pending = null;
+    this.clearPending();
+    this.stats?.increment("preview.request.playback");
     const { job, done } = jobOf({ ...target, quality: "exact" }, sessionId, "playback");
     this.pending = job;
     void this.drain();
@@ -184,8 +215,8 @@ export class PreviewScheduler {
     this.lastScrubKey = null;
     this.clearTimer();
     this.sessionId += 1;
-    clearPending(this.pending);
-    this.pending = null;
+    this.stats?.increment("preview.sessionChange");
+    this.clearPending();
     this.abortActive();
     return this.sessionId;
   }
@@ -215,8 +246,8 @@ export class PreviewScheduler {
     const key = targetKey(target);
     if (key === this.lastScrubKey) return;
     this.lastScrubKey = key;
-    clearPending(this.pending);
-    this.pending = null;
+    this.clearPending();
+    this.stats?.increment("preview.request.scrub");
     const { job } = jobOf({ ...target, quality: "scrub" }, this.sessionId, "scrub");
     this.pending = job;
     void this.drain();
@@ -229,9 +260,62 @@ export class PreviewScheduler {
   }
 
   private abortActive(): void {
-    if (!this.active) return;
-    this.active.controller.abort();
+    const job = this.active;
+    if (!job) return;
     this.active = null;
+    this.clearFallback(job);
+    job.controller.abort();
+    this.stats?.increment("preview.abort");
+    job.resolve(false);
+  }
+
+  private clearPending(): void {
+    const job = this.pending;
+    this.pending = null;
+    if (!job) return;
+    this.clearFallback(job);
+    job.resolve(false);
+  }
+
+  private clearFallback(job: Job): void {
+    if (job.fallbackTimer === null) return;
+    clearTimeout(job.fallbackTimer);
+    job.fallbackTimer = null;
+  }
+
+  /**
+   * 精确/拖动请求发出 20ms 后仍无结果时，用同源 anchor 先上屏。
+   * 只有当前目标仍是最新目标且每一层都有 anchor 时才绘制，避免多轨
+   * 近似覆盖已有精确帧或让上层缺失；精确帧到达后按正常路径覆盖。
+   */
+  private armAnchorFallback(job: Job): void {
+    if (!this.resolveAnchor || job.mode === "playback" || job.target.layers.length === 0) return;
+    job.fallbackTimer = setTimeout(() => {
+      job.fallbackTimer = null;
+      this.presentAnchor(job);
+    }, this.anchorDelayMs);
+  }
+
+  private presentAnchor(job: Job): void {
+    if (this.active !== job || !this.canPresent(job) || !this.resolveAnchor) return;
+    if (!this.latest || targetKey(job.target) !== targetKey(this.latest)) return;
+    const frames: MediaFrameHandle[] = [];
+    for (const layer of job.target.layers) {
+      const anchor = this.resolveAnchor(layer);
+      if (!anchor) return;
+      frames.push({
+        mediaId: layer.source.id,
+        sourceTime: anchor.time,
+        quality: "anchor",
+        bitmap: anchor.bitmap,
+        width: anchor.bitmap.width,
+        height: anchor.bitmap.height,
+        // anchor 位图归 AnchorStore 所有，借用到合成结束即止。
+        close: () => undefined,
+      });
+    }
+    this.stats?.increment("preview.anchorPresent");
+    this.present(frames, { ...job.target, quality: "anchor" });
   }
 
   private canPresent(job: Job): boolean {
@@ -253,10 +337,12 @@ export class PreviewScheduler {
         const job = this.pending;
         this.pending = null;
         if (job.sessionId < this.sessionId && !this.canPresent(job)) {
+          this.clearFallback(job);
           job.resolve(false);
           continue;
         }
         this.active = job;
+        this.armAnchorFallback(job);
         let frames: (MediaFrameHandle | null)[] = [];
         try {
           frames = await Promise.all(job.target.layers.map((layer) => (
@@ -270,11 +356,20 @@ export class PreviewScheduler {
         } catch {
           frames = [];
         }
+        this.clearFallback(job);
         if (this.active === job) this.active = null;
         const presentable = this.canPresent(job);
         const acquired = frames.filter((frame): frame is MediaFrameHandle => frame !== null);
         const decodedAll = acquired.length === job.target.layers.length;
         if (presentable && (job.target.layers.length === 0 || acquired.length > 0)) {
+          this.stats?.increment(`preview.present.${job.mode}`);
+          if (
+            job.mode === "scrub"
+            && this.latest
+            && targetKey(job.target) !== targetKey(this.latest)
+          ) {
+            this.stats?.increment("preview.stalePresent");
+          }
           this.present(frames, job.target);
         }
         for (const frame of acquired) frame.close();
@@ -285,10 +380,6 @@ export class PreviewScheduler {
       if (this.pending) void this.drain();
     }
   }
-}
-
-function clearPending(job: Job | null): void {
-  job?.resolve(false);
 }
 
 function targetKey(target: PreviewTarget): string {

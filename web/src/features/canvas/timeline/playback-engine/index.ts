@@ -5,5 +5,7 @@ export type {
   AudioFrameRef,
   PlaybackEngineDocument,
   PlaybackEngineSink,
+  PresentedFrame,
+  SourcePinRef,
   VisualFrameRef,
 } from "./types";

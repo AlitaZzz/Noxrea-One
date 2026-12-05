@@ -31,16 +31,26 @@ function emptyUsage(): Record<FrameQuality, number> {
   return { thumbnail: 0, anchor: 0, scrub: 0, exact: 0 };
 }
 
+export interface MemoryGovernorOptions {
+  /**
+   * 账本驱逐某条登记时通知所有者释放对应资源。
+   * 账本本身仍不持有资源；`unregister`/`dispose` 由调用方自行释放，不触发该回调。
+   */
+  onEvict?: (key: FrameKey) => void;
+}
+
 export class MemoryGovernor {
   private budget: MemoryBudget;
   private total = 0;
   private clock = 0;
   private readonly bytesByQuality = emptyUsage();
   private readonly entries = new Map<string, GovernorEntry>();
+  private readonly onEvict: ((key: FrameKey) => void) | undefined;
 
-  constructor(budget: MemoryBudget = DEFAULT_MEMORY_BUDGET) {
+  constructor(budget: MemoryBudget = DEFAULT_MEMORY_BUDGET, options: MemoryGovernorOptions = {}) {
     this.validateBudget(budget);
     this.budget = { ...budget };
+    this.onEvict = options.onEvict;
   }
 
   get byteLength(): number {
@@ -107,13 +117,9 @@ export class MemoryGovernor {
     return this.entries.has(this.idOf(key));
   }
 
-  /** 返回本次调用新产生的驱逐键；调用方负责关闭对应位图/纹理 */
+  /** 返回本次调用驱逐的键；调用方负责关闭对应位图/纹理 */
   enforce(): FrameKey[] {
-    const before = new Set(this.entries.keys());
-    this.evict();
-    return [...this.entries.values()]
-      .filter((entry) => !before.has(entry.id))
-      .map((entry) => entry.key);
+    return this.evict();
   }
 
   usage(): Record<FrameQuality, number> {
@@ -176,6 +182,7 @@ export class MemoryGovernor {
         this.subtract(candidate);
         this.entries.delete(candidate.id);
         evicted.push(candidate.key);
+        this.onEvict?.(candidate.key);
       }
     }
     return evicted;

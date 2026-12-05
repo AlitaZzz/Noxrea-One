@@ -3,13 +3,16 @@
  * 播放/拖动使用 SourceStore 的 Blob；胶片条使用已解析的 URL 直连源，
  * Worker 通过 HTTP Range 流式读取。地址解析始终发生在主线程。
  */
+import type { MediaStats } from "../frame-service/media-stats";
 import type { FrameQuality } from "../frame-service/types";
 import type {
+  AnchorSample,
   MediaFrameHandle,
   MediaSessionSource,
   MediaSourceHandle,
   MediaWorkerRequest,
   MediaWorkerResponse,
+  SampleAnchorsRequest,
 } from "./types";
 
 interface PendingBase {
@@ -28,11 +31,17 @@ interface DescribePending extends PendingBase {
   resolve: (size: { readonly width: number; readonly height: number } | null) => void;
 }
 
-type Pending = FramePending | DescribePending;
+interface AnchorsPending extends PendingBase {
+  kind: "anchors";
+  resolve: (anchors: readonly AnchorSample[]) => void;
+}
+
+type Pending = FramePending | DescribePending | AnchorsPending;
 
 export interface MediaSessionPoolOptions {
   readonly timeoutMs?: number;
   readonly createWorker?: () => Worker | null;
+  readonly stats?: MediaStats;
 }
 
 export class MediaSessionPool {
@@ -42,11 +51,13 @@ export class MediaSessionPool {
   private readonly sources = new Set<string>();
   private readonly timeoutMs: number;
   private readonly createWorker: () => Worker | null;
+  private readonly stats: MediaStats | undefined;
   private requestId = 0;
   private disposed = false;
 
   constructor(options: MediaSessionPoolOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? 6000;
+    this.stats = options.stats;
     this.createWorker = options.createWorker ?? (() => (
       typeof Worker === "undefined"
         ? null
@@ -71,6 +82,8 @@ export class MediaSessionPool {
     },
   ): Promise<MediaFrameHandle | null> {
     if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
+    this.stats?.increment("frame.request");
+    this.stats?.increment(`frame.request.${options.quality}`);
     const id = ++this.requestId;
     const worker = this.ensureWorker();
     if (!worker) return Promise.resolve(null);
@@ -91,6 +104,7 @@ export class MediaSessionPool {
     return new Promise<MediaFrameHandle | null>((resolve, reject) => {
       const timeout = setTimeout(() => {
         const pending = this.pending.has(id);
+        this.stats?.increment("frame.timeout");
         this.fail(id, new Error("frame request timeout"));
         // 超时后 Worker 可能仍在排队/解码；通知它丢弃该请求，避免拖住后续批次。
         if (pending) this.cancelWorkerRequest(id);
@@ -107,6 +121,7 @@ export class MediaSessionPool {
       this.bySource.set(handle.id, ids);
       options.signal?.addEventListener("abort", () => {
         const pending = this.pending.has(id);
+        this.stats?.increment("frame.cancel");
         this.fail(id, new Error("frame request aborted"));
         if (pending) this.cancelWorkerRequest(id);
       }, { once: true });
@@ -164,6 +179,65 @@ export class MediaSessionPool {
   }
 
   /**
+   * 后台采样稀疏低清 anchor：单个解码通道产出最多 `maxAnchors` 帧。
+   * 采样通常远长于单帧请求，使用独立的 5 分钟超时；取消通过 AbortSignal
+   * 通知 Worker 在下一帧前停止并关闭已采样位图。
+   */
+  sampleAnchors(
+    handle: MediaSourceHandle,
+    options: {
+      sessionId: number;
+      maxAnchors: number;
+      maxWidth: number;
+      minSpacing?: number;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    },
+  ): Promise<readonly AnchorSample[]> {
+    if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
+    this.stats?.increment("anchor.request");
+    const id = ++this.requestId;
+    const worker = this.ensureWorker();
+    if (!worker) return Promise.resolve([]);
+
+    const message: MediaWorkerRequest = {
+      type: "sample-anchors",
+      request: {
+        requestId: id,
+        sessionId: options.sessionId,
+        mediaId: handle.id,
+        source: handle.source,
+        maxAnchors: options.maxAnchors,
+        maxWidth: options.maxWidth,
+        minSpacing: options.minSpacing ?? 0.5,
+      } satisfies SampleAnchorsRequest,
+    };
+    return new Promise<readonly AnchorSample[]>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        const pending = this.pending.has(id);
+        this.fail(id, new Error("anchor sampling timeout"));
+        if (pending) this.cancelWorkerRequest(id);
+      }, options.timeoutMs ?? 300_000);
+      this.pending.set(id, {
+        kind: "anchors",
+        resolve,
+        reject,
+        timeout,
+        sessionId: options.sessionId,
+      });
+      const ids = this.bySource.get(handle.id) ?? new Set<number>();
+      ids.add(id);
+      this.bySource.set(handle.id, ids);
+      options.signal?.addEventListener("abort", () => {
+        const pending = this.pending.has(id);
+        this.fail(id, new Error("anchor sampling aborted"));
+        if (pending) this.cancelWorkerRequest(id);
+      }, { once: true });
+      worker.postMessage(message);
+    });
+  }
+
+  /**
    * 作废早于 sessionId 的请求；属于 sessionId 本身的请求仍然有效。
    * Worker 侧的 currentGeneration 与这里保持同一语义。
    */
@@ -206,6 +280,7 @@ export class MediaSessionPool {
   }
 
   private rebuild(): void {
+    this.stats?.increment("worker.rebuild");
     const previous = this.worker;
     this.worker = null;
     previous?.terminate();
@@ -218,20 +293,26 @@ export class MediaSessionPool {
     const id = message.type === "error" ? message.error.requestId : message.result.requestId;
     const pending = this.pending.get(id);
     if (!pending) {
-      if (message.type === "frame") message.result.bitmap.close();
+      closeMessageBitmaps(message);
       return;
     }
     const sessionId = message.type === "error" ? message.error.sessionId : message.result.sessionId;
     if (sessionId !== pending.sessionId) {
-      if (message.type === "frame") message.result.bitmap.close();
+      closeMessageBitmaps(message);
+      this.stats?.increment(pending.kind === "anchors" ? "anchor.stale" : "frame.stale");
       this.fail(id, new Error("stale session frame"));
       return;
     }
+    const expected = pending.kind;
     if (
-      (pending.kind === "frame" && message.type === "described")
-      || (pending.kind === "describe" && message.type === "frame")
+      message.type !== "error"
+      && (
+        (expected === "frame" && message.type !== "frame")
+        || (expected === "describe" && message.type !== "described")
+        || (expected === "anchors" && message.type !== "anchors")
+      )
     ) {
-      if (message.type === "frame") message.result.bitmap.close();
+      closeMessageBitmaps(message);
       this.fail(id, new Error("unexpected worker response"));
       return;
     }
@@ -239,6 +320,7 @@ export class MediaSessionPool {
     this.pending.delete(id);
     this.detach(id);
     if (message.type === "error") {
+      this.stats?.increment(pending.kind === "anchors" ? "anchor.error" : "frame.error");
       pending.reject(new Error(message.error.message));
       return;
     }
@@ -247,7 +329,13 @@ export class MediaSessionPool {
       pending.resolve({ width: message.result.width, height: message.result.height });
       return;
     }
+    if (pending.kind === "anchors") {
+      if (message.type !== "anchors") return;
+      pending.resolve(message.result.anchors);
+      return;
+    }
     if (message.type !== "frame") return;
+    if (message.result.framePath) this.stats?.increment(`frame.path.${message.result.framePath}`);
     let released = false;
     const bitmap = message.result.bitmap;
     const frame: MediaFrameHandle = {
@@ -289,5 +377,13 @@ export class MediaSessionPool {
 
   private detach(id: number): void {
     for (const ids of this.bySource.values()) ids.delete(id);
+  }
+}
+
+/** 无主或迟到响应必须在主线程关闭位图，避免 Worker 转移后泄漏。 */
+function closeMessageBitmaps(message: MediaWorkerResponse): void {
+  if (message.type === "frame") message.result.bitmap.close();
+  if (message.type === "anchors") {
+    for (const anchor of message.result.anchors) anchor.bitmap.close();
   }
 }

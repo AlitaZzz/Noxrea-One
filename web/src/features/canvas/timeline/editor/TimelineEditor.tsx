@@ -62,6 +62,7 @@ import {
   renderTimelineExport,
   TimelineExportError,
 } from "@/features/canvas/timeline/export/render";
+import { MediaStats } from "@/features/canvas/timeline/frame-service/media-stats";
 import { MediaSessionPool } from "@/features/canvas/timeline/media-session";
 import {
   compositeDuration,
@@ -110,7 +111,7 @@ import type { PlaybackEngineSink } from "@/features/canvas/timeline/playback-eng
 import { PlaybackEngine, playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
 import { playheadVideoFrame } from "@/features/canvas/timeline/playback-engine/playhead-video-frame";
 import { previewFrameRect } from "@/features/canvas/timeline/preview/frame";
-import { SourceStore } from "@/features/canvas/timeline/source";
+import { CacheStorageSourceCache, SourceStore } from "@/features/canvas/timeline/source";
 import {
   type ProbedSource,
   probeTimelineSource,
@@ -610,22 +611,25 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         return null;
       }
     };
-    const sourceStore = new SourceStore();
-    const pool = new MediaSessionPool();
+    // 开发期观测账本由源、解码池、预览调度、音频与合成器共享。
+    const stats = new MediaStats();
+    // 远端受管素材跨编辑器会话复用 Cache Storage；不可用时 SourceStore 自动降级为内存 Blob。
+    const sourceStore = new SourceStore({ cache: new CacheStorageSourceCache(), stats });
+    const pool = new MediaSessionPool({ stats });
 
-
-    compositorRef.current = new TimelineCompositor(canvas, window.devicePixelRatio || 1);
+    compositorRef.current = new TimelineCompositor(canvas, window.devicePixelRatio || 1, stats);
     const sink: PlaybackEngineSink = {
       present(frames, target) {
         const layers: VideoLayer[] = [];
-        frames.forEach((bitmap, index) => {
-          if (!bitmap) return;
+        frames.forEach((frame, index) => {
+          if (!frame) return;
           const layerTarget = target.layers[index];
           layers.push({
             kind: layerTarget.source.kind === "image" ? "image" : "video",
-            frameKey: playheadVideoFrame(layerTarget.source.id, layerTarget.sourceTime),
-            bitmap,
-            sourceRect: { x: 0, y: 0, width: bitmap.width, height: bitmap.height },
+            // 使用实际帧时间：anchor 帧与请求目标时间不同，不能共用纹理键。
+            frameKey: playheadVideoFrame(layerTarget.source.id, frame.sourceTime),
+            bitmap: frame.bitmap,
+            sourceRect: { x: 0, y: 0, width: frame.bitmap.width, height: frame.bitmap.height },
             targetRect: {
               x: 0,
               y: 0,
@@ -666,6 +670,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       getAudioContext,
       now: () => performance.now() / 1000,
       sink,
+      stats,
     });
     controllerRef.current = engine;
     audioMixerRef.current = { setMasterGain: (value) => engine.setMasterGain(value) };

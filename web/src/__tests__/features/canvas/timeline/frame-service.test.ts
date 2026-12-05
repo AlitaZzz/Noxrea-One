@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { frameKeyOf, frameTickOf } from "@/features/canvas/timeline/frame-service/frame-key";
 import { MemoryGovernor } from "@/features/canvas/timeline/frame-service/memory-governor";
@@ -50,6 +50,18 @@ describe("MemoryGovernor", () => {
     expect(governor.register(key("b", 1, "thumbnail"), 60)).toBe(false);
     expect(governor.enforce()).toEqual([]);
     expect(governor.register(key("c", 1, "thumbnail"), 120)).toBe(false);
+  });
+
+  it("驱逐时通知所有者释放资源，unregister 不触发", () => {
+    const onEvict = vi.fn();
+    const governor = new MemoryGovernor(budget({ thumbnailBytes: 120 }), { onEvict });
+    governor.register(key("a", 1, "thumbnail"), 80);
+    expect(governor.register(key("b", 1, "thumbnail"), 60)).toBe(true);
+
+    expect(onEvict).toHaveBeenCalledTimes(1);
+    expect(onEvict).toHaveBeenCalledWith(key("a", 1, "thumbnail"));
+    governor.unregister(key("b", 1, "thumbnail"));
+    expect(onEvict).toHaveBeenCalledTimes(1);
   });
 
   it("returns all registered keys on dispose and starts empty", () => {

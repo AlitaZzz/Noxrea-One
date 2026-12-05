@@ -1,3 +1,7 @@
+export {
+  CacheStorageSourceCache,
+  type CacheStorageSourceCacheOptions,
+} from "./cache-storage";
 export type { SourceCacheAdapter, SourceStoreOptions } from "./source-store";
 export { sourceKeyOf,SourceStore } from "./source-store";
 export type {
