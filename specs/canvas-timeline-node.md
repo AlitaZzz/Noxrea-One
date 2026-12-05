@@ -20,7 +20,7 @@
 >
 > 2026-12-03 布局分隔条迁移到 shadcn Resizable（用户指示“用 Resizable 吧，不要自研”，并按组件原生交互实现）：新增 `components/ui/resizable.tsx`（底层 `react-resizable-panels` v4），编辑器改用嵌套 `ResizablePanelGroup`，删除自研 `TimelineSplitter`。行为按组件原生：方向键 5% 步长、Home/End 到上下限、Enter 折叠/展开可折叠面板、双击复位、ARIA 按百分比；面板模式拖拽实时生效、`pointerup` 提交，`pointercancel`/窗口 `blur` 不回滚尺寸，Esc 不被组件消费（分隔条聚焦路由阻止 Dialog 关闭）；时间线双击仍恢复 `auto`（关闭原生双击并显式复位）。分隔条采用官方默认 Handle 样式：1px 线（`h-px`/`w-px`、`bg-border`，不覆盖 className、不使用抓手），自动高度与高度换算同步为 1px 分隔条口径。修订 10.3.2/10.3.3/10.3.8/10.4.3/10.6.2/10.6.4/10.6.7/10.8.3.7、验收 18 与技术影响。状态沿用本节「已实现」；实现与验证结果见「当前状态」2026-12-03 条目。同日根因修复迁移引入的缺陷（分隔条命中区 pointerdown 被 Radix 误判为内容区外按下，随后 click 关闭编辑器、第二击触发画布双击菜单）：`DialogContent` 按原始 DOM 目标校正外部关闭判定，见 10.3.3/10.6.8 与「当前状态」同日修复条目。2026-12-03 用户确认接受官方默认分隔线样式，验收 23 分隔条口径改为“可见 + 10px 命中区/悬停光标/焦点环”，不单独要求 UI 3:1（折叠面板与折叠态图标条仍按 3:1/4.5:1）。
 >
-> 2026-12-04 新增 10.30「时间线原声分离与 dB 片段音量」：按已确认的 `specs/timeline-audio-separation.md` 同步数据模型、音频轨源能力、片段音量单位、预览/导出筛选、工具栏/右键菜单/检查器入口与音频片段视觉；分离/恢复的业务规则以该 Spec 为单一权威，本文只保留引用与受影响条款的取代说明。状态随主 Spec「已确认」，实现进度见主 Spec 与本文「当前状态」。
+> 2026-12-04 新增 10.30「时间线原声分离与 dB 片段音量」：按已确认的 `specs/timeline-audio-separation.md` 同步数据模型、音频轨源能力、片段音量单位、预览/导出筛选、工具栏/右键菜单/检查器入口与音频片段视觉；分离/恢复的业务规则以该 Spec 为单一权威，本文只保留引用与受影响条款的取代说明。状态随主 Spec「已实现」（2026-12-05，代码随 `ddfd49af` 提交）；实现与验收证据见主 Spec「当前状态」。
 >
 > 2026-11-29 第三次修订（已确认，实现与验证已完成）：移动模式（同轨、跨轨、新建轨）起拖阈值改为水平内容位移 ≥5px 或纵向指针位移 ≥5px，不再要求先产生水平位移；裁剪把手仍只按水平内容位移判定。受影响条款：10.11.3.1、10.11.3.2、10.11.3.5、10.11.3.7、10.24.2.6、10.24.3.1、10.24.4.3/4。用户已指示更新 Spec，并随后指示“确认并实现”，本修订转为「已确认」并完成实现；验证见 10.24.5。
 >
@@ -1638,9 +1638,9 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 2026-12-02 根因修复评审发现的覆盖轨右裁剪缺陷：`nextClipStartTick` 按 tick 比较片段起点，但可视轨右裁剪传入 `endTick / TIMELINE_FPS`（秒），同轨更早片段会被误当作「后一片段」，`budget` 塌缩为 1，视频被压成 1 帧、图片延长变为无操作。修复为传入 `endTick`，并把重复的 `mapVisualClip → fail → reflow` 写回抽为 `trimClip` 内的 `writeVisualClip`（右裁剪变量改名 `nextClipStart`）。回归：`operations.test.ts` 新增覆盖轨视频右裁剪不被更早片段压缩、受后一片段约束、图片右拉延长，主轨图片左拖涟漪，音频左拖右边缘固定；`operations.test.ts` 81/81、timeline 33 文件 / 655 用例（单 worker）、web `tsc --noEmit`、变更文件 ESLint 均通过。未覆盖：本次右裁剪修复的浏览器走查（由新增单测覆盖）；用户验收与 commit。
 
-#### 10.30 时间线原声分离与 dB 片段音量（2026-12-04，随 `specs/timeline-audio-separation.md` 已确认）
+#### 10.30 时间线原声分离与 dB 片段音量（2026-12-04 随 `specs/timeline-audio-separation.md` 已确认；2026-12-05 已实现）
 
-1. 分离/恢复业务规则以 `specs/timeline-audio-separation.md` 为单一权威，本节只记录对既有条款的取代与引用，不复制其正文。该 Spec 已确认：虚拟分离（复用同一 `sourceId`，不新增文件/素材/服务端请求）、同源冲突阻断、分离音频独立、无可用轨自动建轨、目标轨增益、工具栏/右键菜单/检查器三处入口、字段 `sourceAudioEnabled`、schema v4。
+1. 分离/恢复业务规则以 `specs/timeline-audio-separation.md` 为单一权威，本节只记录对既有条款的取代与引用，不复制其正文。该 Spec 已确认并已实现：虚拟分离（复用同一 `sourceId`，不新增文件/素材/服务端请求）、同源冲突阻断、分离音频独立、无可用轨自动建轨、目标轨增益、工具栏/右键菜单/检查器三处入口、字段 `sourceAudioEnabled`、schema v4。
 2. 音频轨源能力：音频轨片段可引用 `TimelineAudibleSource`（`kind === "audio"` 的音频源，或 `hasAudio === true`、`channels` 为 1/2 的视频源）；片段角色由轨道 `kind` 决定，`AudioFrameRef.kind` 取 `source.kind`。取代 2.2 第 7 项与 4.1 的「音频轨只接受音频源」。
 3. 片段音量：视频/音频片段 `volume` 为 dB `[-60,20]`、默认 0；轨道 `volume` 仍为 0–1；图片片段 `volume === 0`。混音增益为 `track.volume * 10^(clip.volume/20)`，允许 `+20 dB` 与削波。取代 2.1 的片段 0–1 注释、2.2 的 `volume ∈ [0,1]`、4.8 与 5.7 的旧增益口径。
 4. 预览与导出筛选：视频轨片段仅在 `isAudibleVideoSource(source)` 且 `sourceAudioEnabled !== false` 时进入音频投影/导出音频列表；音频轨片段全部进入；导出计划与预览投影集合一致。实现口径见 `specs/timeline-media-engine-architecture.md` §5 第 7/8/10/11 条。
@@ -1649,7 +1649,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 7. 增益归属：分离音频只受目标音频轨轨道级音量/静音控制，原视频轨轨道级控制不再作用于它；片段级音量/静音在分离时复制，之后独立。见分离 Spec §2 第 5 条、§5 第 6 条。
 8. 自动建轨例外：无可用音频轨时，分离自动追加一条音频轨，是内容放置的一部分且不创建空轨；这是 `specs/canvas-timeline-model-revision.md` §3 第 9 条「轨道创建只由拖动热区触发」的明确例外，且只在无可用音频轨时创建一条。
 9. 验收按 `specs/timeline-audio-separation.md` 执行，不在此重复。技术影响涉及 `timeline/model.ts`、`operations.ts`、`playback-engine/`、`audio/`、`export/`、`editor/`、`lib/audio-peaks/`、`styles/globals.css` 与 i18n，详见该 Spec「技术影响」。
-10. 本节状态随主 Spec「已确认」；实现完成后由用户验收，再回写主 Spec 与本节的当前状态。
+10. 本节状态随主 Spec「已实现」；实现、自动化检查、真实浏览器走查、真实导出与实机听感验收见主 Spec「当前状态」，代码随 `ddfd49af` 提交。
 
 ## 技术影响
 
@@ -1838,6 +1838,8 @@ v1 范围无待确认事项，所有决策已于 2026-11-15 按推荐值确认�
 
 ## 当前状态
 
+> 2026-12-05 10.30 状态回写：主 Spec `specs/timeline-audio-separation.md` 已实现并随 `ddfd49af` 提交，10.30 同步标为「已实现」。本文整体仍为「部分废弃」，仅预览/解码等被 `specs/timeline-media-engine-architecture.md`（草稿）替代的部分不再按本文实现。
+>
 > 时效说明：本节 2026-11-15/11-16 的历史走查记录描述当时的实现与旧布局口径；现行规则以第 10.3/10.4/10.8 节及验收 17–23、25、29 为准。2026-12-03 后两侧面板无折叠态、宽度默认 280px（240–360px），分隔条为 6px 布局轨道 + 1px 可见线。
 
 > 2026-12-03 分隔条双击关闭编辑器缺陷修复（代码已随 f7b6db89 提交并推送至 main）。用户反馈“双击分隔条的时候，回到画布了，并且出现了画布上双击的菜单”。根因（已验证事实）：`react-resizable-panels` v4 在 `ownerDocument` 捕获阶段监听 `pointerdown`，命中分隔条命中区（含细指针 10px 扩展）即 `preventDefault()`；Radix DismissableLayer 的「树内按下」标记依赖 React 合成事件 `defaultPrevented`（`composeEventHandlers` 默认跳过已取消事件），该标记被跳过，内容区内的按下被记为外部交互，并在随后 `click` 触发 `onOpenChange(false)` → `requestClose()` 关闭编辑器；真实双击的第二击落到画布 pane，浏览器派发 `dblclick` 打开画布创建菜单。修复：`components/ui/dialog.tsx` 的 `DialogContent` 在 `onPointerDownOutside` 中按 `detail.originalEvent.target` 是否位于内容区 DOM 内校正判定，是则 `event.preventDefault()` 取消关闭（真实外部按下不受影响），并补齐内部 `contentRef` 与转发 `ref` 的组合。回归用例（`Dialog.test.tsx`）：内容区内控件在 document 捕获阶段取消 pointerdown 时 `onOpenChange` 不触发（修复前失败、修复后通过），内容区外 pointerdown 仍关闭。验证：`Dialog.test.tsx` 7/7 通过（新增用例修复前失败、修复后通过）；真实浏览器（localhost:3000，整页刷新后经“编辑时间线”进入）对原失败序列（分隔条合成 `pointerdown`+`click`+双击）复验，编辑器保持打开、无画布菜单、分隔条位置不变、控制台 0 错误；自动化（串行）：web `tsc --noEmit` 通过、变更文件 ESLint 0 error、定向 `Dialog.test.tsx` + `Resizable.test.tsx` + timeline 目录 35 文件 / 667 用例通过（45.02s）、web 全量 Vitest `--maxWorkers=1` 282 文件 / 2735 用例通过（264.11s）。2026-12-03 补充浏览器可信输入走查（CDP `Input.dispatchMouseEvent`，事件 `isTrusted=true`，非 OS 驱动级物理鼠标）：在 1557×745 视口、整页刷新后经“编辑时间线”打开的编辑器上，以单击 + `clickCount:2` 第二击产生真实 `dblclick`，双击分隔条后分隔条回到 auto 位置（top 470）、编辑器保持打开；双击目标为分隔条本身，画布 `.react-flow__pane` 的 dblclick 计数 0，浮层菜单 MutationObserver 观察为 0，控制台 0 错误；单击分隔条同样不关闭编辑器。未验证：OS 驱动级物理鼠标双击（本次为浏览器输入管线级可信事件）。受影响条款：10.3.3、10.6.8、验收 18。
