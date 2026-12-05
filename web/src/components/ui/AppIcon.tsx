@@ -99,6 +99,7 @@ export * from './icons/canvas/AssetsIcon';
 export * from './icons/canvas/Back5sIcon';
 export * from './icons/canvas/BrushSizeIcon';
 export * from './icons/canvas/CharacterFaceThreeViewIcon';
+export * from './icons/canvas/CharacterFourViewIcon';
 export * from './icons/canvas/CharacterThreeViewIcon';
 export * from './icons/canvas/ClipCutLeftIcon';
 export * from './icons/canvas/ClipCutRightIcon';

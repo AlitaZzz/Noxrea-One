@@ -16,6 +16,7 @@ import type { ComponentType, CSSProperties } from "react";
 import { Wand2 } from "@/components/ui/AppIcon";
 import { Back5sIcon } from "@/components/ui/AppIcon";
 import { CharacterFaceThreeViewIcon } from "@/components/ui/AppIcon";
+import { CharacterFourViewIcon } from "@/components/ui/AppIcon";
 import { CharacterThreeViewIcon } from "@/components/ui/AppIcon";
 import { Forward3sIcon } from "@/components/ui/AppIcon";
 import { LightCorrectionIcon } from "@/components/ui/AppIcon";
@@ -61,6 +62,7 @@ export type PresetIcon = ComponentType<{ className?: string; style?: CSSProperti
 /** Icons are visual hints only; the API owns the catalog and its identifiers. */
 const presetIcons: Record<string, PresetIcon> = {
   characterFaceThreeView: CharacterFaceThreeViewIcon,
+  characterFourView: CharacterFourViewIcon,
   characterThreeView: CharacterThreeViewIcon,
   productThreeView: ProductThreeViewIcon,
   cinematicLightCorrection: LightCorrectionIcon,

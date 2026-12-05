@@ -39,8 +39,9 @@ import { resetCanvasPresence } from "@server/services/canvas/editor-lease";
 import { CanvasCoverKeyError, CanvasLeaseLostError, CanvasRevisionConflictError } from "@server/services/canvas/project-write";
 
 const selectableIds = [
-  "characterFaceThreeView", "characterThreeView", "productThreeView", "cinematicLightCorrection",
-  "nineGridScene", "storyboard25", "storyboard4", "forward3s", "back5s", "reverse", "expand",
+  "characterFaceThreeView", "characterThreeView", "characterFourView", "productThreeView",
+  "cinematicLightCorrection", "nineGridScene", "storyboard25", "storyboard4", "forward3s", "back5s",
+  "reverse", "expand",
 ];
 
 interface SelectableResponse {
@@ -162,8 +163,9 @@ describe("canvas prompt template routes", () => {
     expect(status).toBe(200);
     expect(body.data.groups.map((group) => group.id))
       .toEqual(["view", "storyboard", "light", "timeline", "prompt"]);
+    expect(body.data.groups[0].label).toEqual({ zh: "多视图", en: "Multi-View" });
     expect(body.data.entries.map((entry) => entry.id)).toEqual(selectableIds);
-    expect(body.data.entries.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(body.data.entries.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     for (const entry of body.data.entries) {
       expect(Object.keys(entry).sort())
         .toEqual(["description", "group", "id", "kind", "label", "order", "target", "template"]);
@@ -195,6 +197,19 @@ describe("canvas prompt template routes", () => {
 
     const preset = await request<TemplateResponse>("/api/canvas/prompt-template?type=productThreeView");
     expect(preset.body.data).toEqual({ type: "productThreeView", template: catalog.entries.find((entry) => entry.id === "productThreeView")!.template });
+
+    const fourView = catalog.entries.find((entry) => entry.id === "characterFourView")!;
+    expect(fourView).toMatchObject({
+      kind: "preset", target: "image", group: "view", order: 3,
+      label: { zh: "角色四视图", en: "Character Four-View" },
+    });
+    expect(fourView.template).toContain("one large frontal head-and-shoulders portrait");
+    expect(fourView.template).toContain("three equal-width wardrobe views, in this exact order: front, true 90-degree side, back");
+    expect(fourView.template).toContain("This is the only head anywhere on the sheet.");
+    expect(fourView.template).toContain("uniform solid gray background");
+    expect(fourView.template).not.toContain("neutral backdrop");
+    const fourViewResponse = await request<TemplateResponse>("/api/canvas/prompt-template?type=characterFourView");
+    expect(fourViewResponse.body.data).toEqual({ type: "characterFourView", template: fourView.template });
 
     const lighting = await request<TemplateResponse>("/api/canvas/prompt-template?type=lighting&azimuth=90&elevation=16&kelvin=3500&intensity=40");
     expect(lighting.body.data.type).toBe("lighting");

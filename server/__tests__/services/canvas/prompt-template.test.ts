@@ -21,13 +21,13 @@ describe("prompt template catalog", () => {
     const presets = entries.filter((entry) => entry.kind === "preset");
     const imagePresets = presets.filter((entry) => entry.target === "image");
     expect(imagePresets.map((entry) => entry.id)).toEqual([
-      "characterFaceThreeView", "characterThreeView", "productThreeView", "cinematicLightCorrection",
-      "nineGridScene", "storyboard25", "storyboard4", "forward3s", "back5s",
+      "characterFaceThreeView", "characterThreeView", "characterFourView", "productThreeView",
+      "cinematicLightCorrection", "nineGridScene", "storyboard25", "storyboard4", "forward3s", "back5s",
     ]);
-    expect(imagePresets.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(imagePresets.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const textPresets = presets.filter((entry) => entry.target === "text");
     expect(textPresets.map((entry) => entry.id)).toEqual(["reverse", "expand"]);
-    expect(textPresets.map((entry) => entry.order)).toEqual([10, 11]);
+    expect(textPresets.map((entry) => entry.order)).toEqual([11, 12]);
     expect(entries.filter((entry) => entry.kind !== "preset").map((entry) => entry.id))
       .toEqual(["lighting", "angle"]);
     for (const entry of entries) expect(entry.template).not.toMatch(chinese);
