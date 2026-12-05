@@ -746,7 +746,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     attachDprQuery();
 
     const onVisibilityChange = (): void => {
-      if (document.visibilityState === "visible") applyFrame(true);
+      if (document.visibilityState === "hidden") controllerRef.current?.cancelPreRoll();
+      else applyFrame(true);
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
@@ -829,6 +830,19 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       commitSeek(seconds);
     },
     [commitSeek],
+  );
+
+  // 键盘逐帧步进：不建立 scrub 会话，由引擎走连续 exact 序列。
+  const stepSeek = useCallback(
+    (seconds: number) => {
+      if (exporting) return;
+      scrubSessionRef.current = false;
+      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
+      void controllerRef.current?.step(next).catch(() => undefined);
+      setPlaying(false);
+      updatePlayheadUi(next, true);
+    },
+    [exporting, updatePlayheadUi],
   );
 
   const previewSeek = useCallback(
@@ -1087,11 +1101,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           break;
         case "seek-back":
           event.preventDefault();
-          seek(playheadRef.current - 1 / TIMELINE_FPS);
+          stepSeek(playheadRef.current - 1 / TIMELINE_FPS);
           break;
         case "seek-forward":
           event.preventDefault();
-          seek(playheadRef.current + 1 / TIMELINE_FPS);
+          stepSeek(playheadRef.current + 1 / TIMELINE_FPS);
           break;
         case "seek-back-second":
           event.preventDefault();
@@ -1189,6 +1203,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     getDraftData,
     pausePlayback,
     seek,
+    stepSeek,
     selectionClipLayout,
     selectionTrack,
     splitSelected,

@@ -41,15 +41,33 @@ export interface PreviewSchedulerOptions {
     frames: readonly (MediaFrameHandle | null)[],
     target: PreviewTarget,
   ) => void;
-  /** 精确帧 20ms 内未到时查找同源 anchor；缺少任一层 anchor 时不做近似。 */
+  /** 精确请求 20ms 内未到时查找同源 anchor；scrub/播放不使用，且缺少任一层 anchor 或 anchor 不改善当前画面时不做近似。 */
   readonly resolveAnchor?: PreviewAnchorResolver;
   readonly anchorDelayMs?: number;
   readonly stats?: MediaStats;
   readonly schedule?: (callback: () => void) => number;
   readonly cancelSchedule?: (handle: number) => void;
+  readonly now?: () => number;
 }
 
 export const DEFAULT_ANCHOR_DELAY_MS = 20;
+
+/** 连续步进序列：目标相差不超过 2 个项目帧、间隔不超过 200ms。 */
+const STEP_SEQUENCE_FRAME_WINDOW = 2;
+const STEP_SEQUENCE_GAP_MS = 200;
+
+/** anchor 源时间比较容差：差值小于该值视为与当前画面同样接近。 */
+const ANCHOR_IMPROVEMENT_EPSILON = 1e-6;
+
+interface PresentedLayer {
+  readonly sourceId: string;
+  readonly sourceTime: number;
+}
+
+interface PresentedState {
+  readonly frame: number;
+  readonly layers: readonly PresentedLayer[];
+}
 
 type JobMode = "scrub" | "playback" | "exact";
 
@@ -57,6 +75,7 @@ interface Job {
   readonly target: PreviewTarget;
   readonly sessionId: number;
   readonly mode: JobMode;
+  readonly step: boolean;
   readonly controller: AbortController;
   resolve: (presented: boolean) => void;
   fallbackTimer: ReturnType<typeof setTimeout> | null;
@@ -66,6 +85,7 @@ function jobOf(
   target: PreviewTarget,
   sessionId: number,
   mode: JobMode,
+  step = false,
 ): { job: Job; done: Promise<boolean> } {
   let resolve!: (presented: boolean) => void;
   const done = new Promise<boolean>((settle) => {
@@ -76,6 +96,7 @@ function jobOf(
       target,
       sessionId,
       mode,
+      step,
       controller: new AbortController(),
       resolve,
       fallbackTimer: null,
@@ -94,6 +115,7 @@ export class PreviewScheduler {
   private readonly cancelSchedule: (handle: number) => void;
   private readonly resolveAnchor: PreviewAnchorResolver | undefined;
   private readonly anchorDelayMs: number;
+  private readonly now: () => number;
   private readonly stats: MediaStats | undefined;
   private sessionId = 0;
   private scrubbing = false;
@@ -104,6 +126,10 @@ export class PreviewScheduler {
   private active: Job | null = null;
   private running = false;
   private lastScrubKey: string | null = null;
+  private lastStepAt: number | null = null;
+  private lastStepFrame = 0;
+  private lastStepComposition: string | null = null;
+  private presented: PresentedState | null = null;
   private timer: number | null = null;
 
   constructor(options: PreviewSchedulerOptions) {
@@ -113,6 +139,7 @@ export class PreviewScheduler {
     this.cancelSchedule = options.cancelSchedule ?? ((handle) => cancelAnimationFrame(handle));
     this.resolveAnchor = options.resolveAnchor;
     this.anchorDelayMs = Math.max(0, options.anchorDelayMs ?? DEFAULT_ANCHOR_DELAY_MS);
+    this.now = options.now ?? Date.now;
     this.stats = options.stats;
   }
 
@@ -122,6 +149,7 @@ export class PreviewScheduler {
 
   setPlaying(playing: boolean): void {
     this.playing = playing;
+    if (playing) this.resetStepSequence();
     if (!playing) this.latest = null;
   }
 
@@ -129,6 +157,7 @@ export class PreviewScheduler {
     this.scrubbing = true;
     this.playing = false;
     this.settlingSession = null;
+    this.resetStepSequence();
     this.sessionId += 1;
     this.stats?.increment("preview.sessionChange");
     this.latest = target;
@@ -148,6 +177,7 @@ export class PreviewScheduler {
     this.scrubbing = false;
     this.clearTimer();
     this.latest = target;
+    this.resetStepSequence();
     this.lastScrubKey = null;
     this.settlingSession = this.sessionId;
     this.clearPending();
@@ -165,6 +195,7 @@ export class PreviewScheduler {
     this.scrubbing = false;
     this.settlingSession = null;
     this.latest = null;
+    this.resetStepSequence();
     this.lastScrubKey = null;
     this.clearTimer();
     this.sessionId += 1;
@@ -175,6 +206,7 @@ export class PreviewScheduler {
 
   async seek(target: PreviewTarget): Promise<boolean> {
     this.settlingSession = null;
+    this.resetStepSequence();
     this.sessionId += 1;
     this.stats?.increment("preview.sessionChange");
     this.latest = target;
@@ -190,11 +222,55 @@ export class PreviewScheduler {
   }
 
   /**
+   * 键盘逐帧步进：单次点按仍是 exact；连续点按在 2 个项目帧 / 200ms 内
+   * 合并为同一序列，不中止在途 exact，只保留最新目标。在途帧完成时即使
+   * 最新目标已前进也上屏，按住方向键期间画面才能持续移动；下一次 drain
+   * 再解码最新目标。step 请求不启用 anchor 近似。
+   */
+  async stepSeek(target: PreviewTarget): Promise<boolean> {
+    const exactTarget: PreviewTarget = { ...target, quality: "exact" };
+    if (this.playing || this.scrubbing) return this.seek(exactTarget);
+    const now = this.now();
+    const composition = layerComposition(target);
+    const continues = this.lastStepAt !== null
+      && this.lastStepComposition === composition
+      && Math.abs(target.frame - this.lastStepFrame) <= STEP_SEQUENCE_FRAME_WINDOW
+      && now - this.lastStepAt <= STEP_SEQUENCE_GAP_MS;
+    this.lastStepAt = now;
+    this.lastStepFrame = target.frame;
+    this.lastStepComposition = composition;
+    this.latest = exactTarget;
+    this.lastScrubKey = null;
+    this.clearTimer();
+    this.stats?.increment("preview.request.step");
+    if (continues) {
+      this.stats?.increment("preview.stepContinue");
+      // 不 abortActive：在途 exact 完成即上屏，保持按住方向键时的连续反馈。
+      this.clearPending();
+      const { job, done } = jobOf(exactTarget, this.sessionId, "exact", true);
+      this.pending = job;
+      void this.drain();
+      return done;
+    }
+
+    this.settlingSession = null;
+    this.sessionId += 1;
+    this.stats?.increment("preview.sessionChange");
+    this.clearPending();
+    this.abortActive();
+    const { job, done } = jobOf(exactTarget, this.sessionId, "exact", true);
+    this.pending = job;
+    void this.drain();
+    return done;
+  }
+
+  /**
    * 播放帧：不递增 session，不取消在途请求；调用方（播放泵）保证单飞。
    * 目标时间变化不会使已完成的帧作废，播放允许迟到帧上屏。
    */
   async playbackFrame(target: PreviewTarget): Promise<boolean> {
     this.scrubbing = false;
+    this.resetStepSequence();
     this.clearTimer();
     const sessionId = this.sessionId;
     this.latest = target;
@@ -212,7 +288,9 @@ export class PreviewScheduler {
     this.playing = false;
     this.settlingSession = null;
     this.latest = null;
+    this.resetStepSequence();
     this.lastScrubKey = null;
+    this.presented = null;
     this.clearTimer();
     this.sessionId += 1;
     this.stats?.increment("preview.sessionChange");
@@ -284,15 +362,22 @@ export class PreviewScheduler {
   }
 
   /**
-   * 精确/拖动请求发出 20ms 后仍无结果时，用同源 anchor 先上屏。
-   * 拖动允许在飞 job 的旧目标 anchor 上屏：单飞解码下它的目标必然落后于
-   * 最新目标，若只接受最新目标，连续拖动会一直等到解码完成（与 allowStale
-   * 的 scrub 语义冲突）。拖动结束后改由 exact settle 的 fallback 负责，避免
-   * 旧 scrub anchor 抢先覆盖最终画面。每一层都必须有 anchor，避免多轨近似
-   * 让上层缺失；精确帧到达后按正常路径覆盖。
+   * 精确请求发出 20ms 后仍无结果时，用同源 anchor 先上屏。
+   * 拖动（scrub）不做 anchor 近似：anchor 是采样帧，可能早于目标并先上屏，
+   * 随后再被精确帧向前覆盖，正是后退拖动中可见的“回退”；拖动期间保持当前
+   * 画面，等 scrub 帧到达。拖动结束后由 exact settle 的 fallback 负责，
+   * 且必须通过 `anchorImproves` 质量门控。每一层都必须有 anchor，避免多轨
+   * 近似让上层缺失；精确帧到达后按正常路径覆盖。
    */
   private armAnchorFallback(job: Job): void {
-    if (!this.resolveAnchor || job.mode === "playback" || job.target.layers.length === 0) return;
+    if (
+      !this.resolveAnchor
+      || job.mode !== "exact"
+      || job.step
+      || job.target.layers.length === 0
+    ) {
+      return;
+    }
     job.fallbackTimer = setTimeout(() => {
       job.fallbackTimer = null;
       this.presentAnchor(job);
@@ -302,18 +387,21 @@ export class PreviewScheduler {
   private presentAnchor(job: Job): void {
     if (this.active !== job || !this.canPresent(job) || !this.resolveAnchor) return;
     if (!this.latest) return;
-    if (job.mode === "scrub") {
-      // endScrub 后 canPresent 仍允许 stale scrub 帧上屏，但 anchor fallback
-      // 交给 exact settle，避免旧目标近似先于最终目标出现。
-      if (!this.scrubbing) return;
-    } else if (targetKey(job.target) !== targetKey(this.latest)) {
-      return;
-    }
-    const frames: MediaFrameHandle[] = [];
+    // 只有 exact job 会 arm fallback；目标必须仍是最新目标，旧目标近似不得上屏。
+    if (targetKey(job.target) !== targetKey(this.latest)) return;
+    const anchors: PreviewAnchor[] = [];
     for (const layer of job.target.layers) {
       const anchor = this.resolveAnchor(layer);
       if (!anchor) return;
-      frames.push({
+      anchors.push(anchor);
+    }
+    if (job.mode === "exact" && !this.anchorImproves(job.target, anchors)) {
+      this.stats?.increment("preview.anchorSkipped");
+      return;
+    }
+    const frames: MediaFrameHandle[] = anchors.map((anchor, index) => {
+      const layer = job.target.layers[index]!;
+      return {
         mediaId: layer.source.id,
         sourceTime: anchor.time,
         quality: "anchor",
@@ -322,10 +410,55 @@ export class PreviewScheduler {
         height: anchor.bitmap.height,
         // anchor 位图归 AnchorStore 所有，借用到合成结束即止。
         close: () => undefined,
-      });
-    }
+      };
+    });
     this.stats?.increment("preview.anchorPresent");
     this.present(frames, { ...job.target, quality: "anchor" });
+    this.recordPresented(job.target, frames);
+  }
+
+  /**
+   * 精确定位的 anchor 必须改善当前画面：
+   * - 目标与当前已上屏画面同帧或相邻帧时，当前帧已是更好的近似；
+   * - 目标更远时，每一图层的 anchor 都必须比该层当前帧严格更接近目标。
+   * 没有当前画面、或某层从未上屏时，anchor 视为改善。
+   */
+  private anchorImproves(
+    target: PreviewTarget,
+    anchors: readonly PreviewAnchor[],
+  ): boolean {
+    const presented = this.presented;
+    if (!presented) return true;
+    if (presented.layers.length > 0 && Math.abs(target.frame - presented.frame) <= 1) {
+      return false;
+    }
+    for (let index = 0; index < target.layers.length; index += 1) {
+      const layer = target.layers[index]!;
+      const anchor = anchors[index]!;
+      const currentSourceTime = closestPresentedSourceTime(presented.layers, layer);
+      if (currentSourceTime === null) continue;
+      const currentDistance = Math.abs(currentSourceTime - layer.sourceTime);
+      const anchorDistance = Math.abs(anchor.time - layer.sourceTime);
+      if (anchorDistance + ANCHOR_IMPROVEMENT_EPSILON >= currentDistance) return false;
+    }
+    return true;
+  }
+
+  /** 记录最近一次真正上屏的逐层实际源时间；null 帧不构成当前画面。 */
+  private recordPresented(
+    target: PreviewTarget,
+    frames: readonly (MediaFrameHandle | null)[],
+  ): void {
+    const layers: PresentedLayer[] = [];
+    for (let index = 0; index < target.layers.length; index += 1) {
+      const frame = frames[index];
+      if (!frame) continue;
+      layers.push({
+        sourceId: target.layers[index]!.source.id,
+        sourceTime: frame.sourceTime,
+      });
+    }
+    this.presented = { frame: target.frame, layers };
   }
 
   private canPresent(job: Job): boolean {
@@ -337,6 +470,11 @@ export class PreviewScheduler {
       return job.sessionId === this.settlingSession;
     }
     return job.sessionId === this.sessionId;
+  }
+
+  private resetStepSequence(): void {
+    this.lastStepAt = null;
+    this.lastStepComposition = null;
   }
 
   private async drain(): Promise<void> {
@@ -360,6 +498,7 @@ export class PreviewScheduler {
               sourceTime: layer.sourceTime,
               quality: job.target.quality,
               sessionId: job.sessionId,
+              cache: job.mode === "playback" ? "none" : job.mode === "scrub" ? "scrub" : "exact",
               signal: job.controller.signal,
             }).catch(() => null)
           )));
@@ -371,7 +510,10 @@ export class PreviewScheduler {
         const presentable = this.canPresent(job);
         const acquired = frames.filter((frame): frame is MediaFrameHandle => frame !== null);
         const decodedAll = acquired.length === job.target.layers.length;
-        if (presentable && (job.target.layers.length === 0 || acquired.length > 0)) {
+        if (
+          presentable
+          && (job.target.layers.length === 0 || acquired.length > 0)
+        ) {
           this.stats?.increment(`preview.present.${job.mode}`);
           if (
             job.mode === "scrub"
@@ -381,6 +523,7 @@ export class PreviewScheduler {
             this.stats?.increment("preview.stalePresent");
           }
           this.present(frames, job.target);
+          this.recordPresented(job.target, frames);
         }
         for (const frame of acquired) frame.close();
         job.resolve(presentable && decodedAll);
@@ -395,4 +538,26 @@ export class PreviewScheduler {
 function targetKey(target: PreviewTarget): string {
   const layers = target.layers.map((layer) => `${layer.source.id}@${layer.sourceTime.toFixed(4)}`);
   return `${target.frame}|${layers.join(",")}`;
+}
+
+/** 图层组成（不含时间）：连续步进只比较同一组可见源。 */
+function layerComposition(target: PreviewTarget): string {
+  return target.layers.map((layer) => layer.source.id).join(",");
+}
+
+function closestPresentedSourceTime(
+  layers: readonly PresentedLayer[],
+  targetLayer: PreviewLayerTarget,
+): number | null {
+  let closest: number | null = null;
+  let closestDistance = Number.POSITIVE_INFINITY;
+  for (const layer of layers) {
+    if (layer.sourceId !== targetLayer.source.id) continue;
+    const distance = Math.abs(layer.sourceTime - targetLayer.sourceTime);
+    if (distance < closestDistance) {
+      closest = layer.sourceTime;
+      closestDistance = distance;
+    }
+  }
+  return closest;
 }

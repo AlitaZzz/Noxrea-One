@@ -31,6 +31,7 @@ import type {
   MediaSessionSource,
   MediaWorkerRequest,
   MediaWorkerResponse,
+  PrefetchWindowRequest,
   SampleAnchorsRequest,
 } from "../media-session/types";
 import { planAnchorTimes } from "../preview/anchor-plan";
@@ -93,8 +94,8 @@ const SEQUENTIAL_WINDOW_SECONDS = 2;
 /** 回退环帧数上限；实际驻留量还受 scrub 字节预算约束。 */
 const REWIND_MAX_FRAMES = 30;
 const REWIND_MAX_BYTES = DEFAULT_MEMORY_BUDGET.scrubBytes;
-/** 早于目标的近似帧最多回退这么远；再早直接 re-seek。 */
-const REWIND_APPROXIMATION_SECONDS = 2;
+/** 反向 exact 未命中时回填的播放头窗口（秒）。 */
+const CACHE_FILL_WINDOW_SECONDS = 0.5;
 const MAX_SOURCES = 4;
 const MAX_IMAGES = 8;
 /**
@@ -143,6 +144,7 @@ function createSink(
   displayWidth: number,
   displayHeight: number,
   target: SinkTarget,
+  poolSize = 3,
 ): CanvasSink {
   if (target.width && target.height) {
     return new CanvasSink(track, {
@@ -151,20 +153,20 @@ function createSink(
       // 与旧路径 createImageBitmap 的 resizeWidth+resizeHeight 一致：块几何由 CSS 决定，
       // 密度下限下允许非等比压缩，不用 letterbox 改变画面内容。
       fit: "fill",
-      poolSize: 3,
+      poolSize,
     });
   }
   if (target.width) {
-    return new CanvasSink(track, { width: target.width, fit: "contain", poolSize: 3 });
+    return new CanvasSink(track, { width: target.width, fit: "contain", poolSize });
   }
   if (target.height) {
-    return new CanvasSink(track, { height: target.height, fit: "contain", poolSize: 3 });
+    return new CanvasSink(track, { height: target.height, fit: "contain", poolSize });
   }
   return new CanvasSink(track, {
     width: displayWidth,
     height: displayHeight,
     fit: "contain",
-    poolSize: 3,
+    poolSize,
   });
 }
 
@@ -384,11 +386,90 @@ type ResolvedFrame =
   | { readonly kind: "canvas"; readonly frame: WrappedCanvas; readonly path: FramePath }
   | { readonly kind: "ring"; readonly hit: RewindHit; readonly path: "ring" };
 
+/**
+ * 取消/代次/卸载的只读判定。回填与预滚在逐帧循环中反复检查，
+ * 不能像单帧请求那样消费取消标记。
+ */
+function requestCancelled(request: {
+  readonly requestId: number;
+  readonly sessionId: number;
+}): boolean {
+  return disposed
+    || request.sessionId < currentGeneration
+    || cancelledRequests.has(request.requestId);
+}
+
+/**
+ * 反向 exact 未命中：从目标前 0.5s（或关键帧）解码到目标，并把目标之前的
+ * 完整预览帧写入播放头缓存。目标帧本身由响应路径 rememberFrame 写入，
+ * 避免重复克隆。返回的 iterator 停在新 current 之后，可继续前向迭代。
+ */
+async function fillBackward(
+  session: SourceSession,
+  request: FrameRequest,
+): Promise<WrappedCanvas | null> {
+  const time = request.sourceTime;
+  await settlePrefetch(session);
+  await session.iterator?.return(undefined).catch(() => undefined);
+  session.iterator = null;
+  session.next = null;
+  session.current = null;
+  session.lastTime = Number.NEGATIVE_INFINITY;
+
+  const start = Math.max(0, time - CACHE_FILL_WINDOW_SECONDS);
+  const iterator = session.sink.canvases(start);
+  const cached: { time: number; duration: number; bitmap: ImageBitmap }[] = [];
+  let target: WrappedCanvas | null = null;
+  let adopted = false;
+  try {
+    while (true) {
+      if (requestCancelled(request)) return null;
+      const { value, done } = await iterator.next();
+      if (done || !value) break;
+      if (isFrameValid(value, time) || value.timestamp > time + 1e-6) {
+        target = value;
+        break;
+      }
+      // 关键帧可能早于回填窗口；窗口外的帧只解码，不写入缓存。
+      if (value.timestamp + frameDuration(value) <= start - 1e-6) continue;
+      const bitmap = await createImageBitmap(value.canvas, PREMULTIPLIED_BITMAP);
+      if (requestCancelled(request)) {
+        bitmap.close();
+        return null;
+      }
+      cached.push({ time: value.timestamp, duration: frameDuration(value), bitmap });
+    }
+    if (!target || requestCancelled(request)) return null;
+
+    for (const frame of cached) {
+      if (!rewindRing.add({
+        sourceId: session.sourceId,
+        time: frame.time,
+        duration: frame.duration,
+        bitmap: frame.bitmap,
+      }, time)) {
+        frame.bitmap.close();
+      }
+    }
+    // 所有权已转移给环（或已关闭），finally 不再重复关闭。
+    cached.length = 0;
+    session.iterator = iterator;
+    session.current = target;
+    session.lastTime = target.timestamp;
+    adopted = true;
+    return target;
+  } finally {
+    for (const frame of cached) frame.bitmap.close();
+    if (!adopted) await iterator.return(undefined).catch(() => undefined);
+  }
+}
+
 async function resolveFrame(
   session: SourceSession,
-  time: number,
-  quality: FrameRequest["quality"],
+  request: FrameRequest,
 ): Promise<ResolvedFrame | null> {
+  const time = request.sourceTime;
+  const cache = request.cache ?? "none";
   let path: FramePath = "current";
   if (session.next && session.next.timestamp <= time + 1e-6) {
     session.current = session.next;
@@ -411,16 +492,24 @@ async function resolveFrame(
     if (frame) return { kind: "canvas", frame, path: "iterate" };
   }
 
-  // 反向/远跳先查有界回退环：包含目标时间的帧对 exact 也有效；
-  // 更早的帧只允许作为 scrub 近似，不能被 exact settle 当作精确帧。
-  if (quality === "scrub" || quality === "exact") {
-    const hit = rewindRing.find(
-      session.sourceId,
-      time,
-      quality === "scrub",
-      REWIND_APPROXIMATION_SECONDS,
-    );
+  // 反向/远跳先查播放头缓存：只接受包含目标时间的帧，exact 与 scrub 一致；
+  // 更早的帧不作为近似上屏，未命中继续走回填或 re-seek。
+  // 派生请求（播放/导出/缩略图）不读缓存，避免拿到不同输出尺寸的帧。
+  if (cache === "scrub" || cache === "exact") {
+    const hit = rewindRing.find(session.sourceId, time);
     if (hit) return { kind: "ring", hit, path: "ring" };
+  }
+
+  // 反向 exact 未命中且已有前向 iterator：回填目标之前的窗口，
+  // 连续后退的后续步进即可命中缓存，而不是每次重新 re-seek。
+  if (
+    cache === "exact"
+    && session.iterator
+    && time < session.lastTime - 1e-6
+  ) {
+    const filled = await fillBackward(session, request);
+    if (filled) return { kind: "canvas", frame: filled, path: "fill" };
+    if (requestCancelled(request)) return null;
   }
 
   const frame = await seekToTime(session, time);
@@ -523,8 +612,11 @@ async function decodeInner(request: FrameRequest): Promise<void> {
       // 取消可能发生在排队/打开源期间；进入串行段后再确认一次。
       if (consumeCancelled(request.requestId) || request.sessionId < currentGeneration || disposed) return;
       await alignSink(session, request);
-      const resolved = await resolveFrame(session, request.sourceTime, request.quality);
-      if (!resolved) throw new Error(`unable to decode frame at ${request.sourceTime}`);
+      const resolved = await resolveFrame(session, request);
+      if (!resolved) {
+        if (requestCancelled(request)) return;
+        throw new Error(`unable to decode frame at ${request.sourceTime}`);
+      }
       // 命中后持有引用，克隆结束（或取消/失败）前不允许环关闭原位图。
       const hit = resolved.kind === "ring" ? resolved.hit : null;
       try {
@@ -570,8 +662,8 @@ async function decodeInner(request: FrameRequest): Promise<void> {
 }
 
 /**
- * 把刚解码的完整播放帧复制进回退环。缩略/派生请求不参与，
- * 环写入失败不影响当前帧响应。
+ * 把刚解码的完整播放帧复制进播放头缓存。播放/导出/缩略图等派生请求
+ * 不参与（显式 cache 意图为 exact/scrub 才写入），环写入失败不影响当前帧响应。
  */
 async function rememberFrame(
   session: SourceSession,
@@ -580,8 +672,7 @@ async function rememberFrame(
   responseBitmap: ImageBitmap,
 ): Promise<void> {
   if (request.desiredWidth || request.desiredHeight) return;
-  // 只缓存 scrub 帧：播放帧每帧复制会显著增加解码 Worker 的带宽与分配抖动。
-  if (request.quality !== "scrub") return;
+  if (request.cache !== "exact" && request.cache !== "scrub") return;
   let ringBitmap: ImageBitmap | null = null;
   try {
     ringBitmap = await createImageBitmap(responseBitmap, PREMULTIPLIED_BITMAP);
@@ -590,7 +681,7 @@ async function rememberFrame(
       time: frame.timestamp,
       duration: frameDuration(frame),
       bitmap: ringBitmap,
-    })) {
+    }, request.sourceTime)) {
       ringBitmap.close();
     }
   } catch {
@@ -628,9 +719,7 @@ async function describe(request: DescribeRequest): Promise<void> {
 }
 
 function sampleCancelled(request: SampleAnchorsRequest): boolean {
-  return disposed
-    || request.sessionId < currentGeneration
-    || cancelledRequests.has(request.requestId);
+  return requestCancelled(request);
 }
 
 /**
@@ -728,6 +817,89 @@ async function sampleAnchors(request: SampleAnchorsRequest): Promise<void> {
   }
 }
 
+/**
+ * 暂停预滚：用独立 CanvasSink 在播放头前窗口内解码并写入同一播放头缓存。
+ * 不占用交互 sink/iterator 与 source 串行锁；逐帧检查取消/代次，收到
+ * 播放、定位、拖动、步进或文档变化即停止。
+ */
+async function prefetchWindow(request: PrefetchWindowRequest): Promise<void> {
+  if (request.source.kind !== "video" || request.windows.length === 0) {
+    post({ type: "prefetched", result: {
+      requestId: request.requestId,
+      sessionId: request.sessionId,
+      mediaId: request.mediaId,
+      frames: 0,
+    } });
+    return;
+  }
+
+  let session: SourceSession | null = null;
+  let cached = 0;
+  try {
+    session = await openSource(request);
+    session.lastUsed = Date.now();
+    session.busy += 1;
+    if (requestCancelled(request)) return;
+
+    // 与交互 sink 相同的输出几何，确保缓存帧可直接用于预览；
+    // 预滚与交互解码使用不同帧，临时 sink 只需一个画布。
+    const sink = createSink(session.track, session.width, session.height, session.sinkTarget, 1);
+    for (const window of request.windows) {
+      if (requestCancelled(request)) return;
+      const start = Math.max(0, window.sourceTime - Math.max(0, window.before));
+      const end = window.sourceTime + Math.max(0, window.after ?? 0);
+      const iterator = sink.canvases(start);
+      try {
+        while (true) {
+          if (requestCancelled(request)) return;
+          const { value, done } = await iterator.next();
+          if (done || !value) break;
+          if (value.timestamp > end + 1e-6) break;
+          if (value.timestamp + frameDuration(value) <= start - 1e-6) continue;
+          const bitmap = await createImageBitmap(value.canvas, PREMULTIPLIED_BITMAP);
+          if (requestCancelled(request)) {
+            bitmap.close();
+            return;
+          }
+          if (rewindRing.add({
+            sourceId: session.sourceId,
+            time: value.timestamp,
+            duration: frameDuration(value),
+            bitmap,
+          }, window.sourceTime)) {
+            cached += 1;
+          } else {
+            bitmap.close();
+          }
+          // 前向窗口缓存到包含播放头源时间的那一帧为止；after>0 时继续。
+          if ((window.after ?? 0) <= 0 && isFrameValid(value, window.sourceTime)) break;
+        }
+      } finally {
+        await iterator.return?.(undefined).catch(() => undefined);
+      }
+    }
+
+    if (requestCancelled(request)) return;
+    post({ type: "prefetched", result: {
+      requestId: request.requestId,
+      sessionId: request.sessionId,
+      mediaId: request.mediaId,
+      frames: cached,
+    } });
+  } catch (error) {
+    if (!requestCancelled(request)) {
+      post({ type: "error", error: {
+        requestId: request.requestId,
+        sessionId: request.sessionId,
+        message: error instanceof Error ? error.message : String(error),
+      } });
+    }
+  } finally {
+    cancelledRequests.delete(request.requestId);
+    if (session) session.busy = Math.max(0, session.busy - 1);
+  }
+}
+
 /** 完成取消标记的消费：每个请求最多命中一次，避免集合无限增长。 */
 function consumeCancelled(requestId: number): boolean {
   return cancelledRequests.delete(requestId);
@@ -770,6 +942,10 @@ scope.onmessage = (event) => {
   }
   if (message.type === "sample-anchors") {
     void sampleAnchors(message.request);
+    return;
+  }
+  if (message.type === "prefetch-window") {
+    void prefetchWindow(message.request);
     return;
   }
   if (message.type === "cancel-session") {

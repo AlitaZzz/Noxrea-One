@@ -16,6 +16,7 @@ function fakePool(): MediaSessionPool {
   return {
     register: (source: { id: string }) => ({ id: source.id, kind: "video" as const, source }),
     acquire: vi.fn(async () => null),
+    prefetchWindow: vi.fn(async () => 0),
     cancelSession: vi.fn(),
     dispose: vi.fn(),
   } as unknown as MediaSessionPool;
@@ -24,6 +25,7 @@ function fakePool(): MediaSessionPool {
 interface FrameRequestLog {
   sourceTime: number;
   quality: string;
+  cache?: string;
   resolve: (frame: {
     mediaId: string;
     sourceTime: number;
@@ -35,19 +37,41 @@ interface FrameRequestLog {
   }) => void;
 }
 
-function controllablePool(): { pool: MediaSessionPool; requests: FrameRequestLog[] } {
+interface PrefetchLog {
+  handle: { id: string };
+  options: { sessionId: number; windows: { sourceTime: number; before: number }[] };
+}
+
+function controllablePool(): {
+  pool: MediaSessionPool;
+  requests: FrameRequestLog[];
+  prefetches: PrefetchLog[];
+} {
   const requests: FrameRequestLog[] = [];
+  const prefetches: PrefetchLog[] = [];
   const pool = {
     register: (source: { id: string }) => ({ id: source.id, kind: "video" as const, source }),
-    acquire: vi.fn((_handle: unknown, options: { sourceTime: number; quality: string }) => (
+    acquire: vi.fn((
+      _handle: unknown,
+      options: { sourceTime: number; quality: string; cache?: string },
+    ) => (
       new Promise((resolve) => {
-        requests.push({ sourceTime: options.sourceTime, quality: options.quality, resolve });
+        requests.push({
+          sourceTime: options.sourceTime,
+          quality: options.quality,
+          cache: options.cache,
+          resolve,
+        });
       })
     )),
+    prefetchWindow: vi.fn(async (handle: PrefetchLog["handle"], options: PrefetchLog["options"]) => {
+      prefetches.push({ handle, options });
+      return 0;
+    }),
     cancelSession: vi.fn(),
     dispose: vi.fn(),
   } as unknown as MediaSessionPool;
-  return { pool, requests };
+  return { pool, requests, prefetches };
 }
 
 function frameAt(sourceTime: number, quality: string) {
@@ -82,6 +106,21 @@ function document(duration = 10): PlaybackEngineDocument {
     duration,
     fps: 30,
     visualAt: () => [],
+    audioClips: () => [],
+  };
+}
+
+function videoDocument(): PlaybackEngineDocument {
+  return {
+    duration: 10,
+    fps: 30,
+    visualAt: (time) => [{
+      sourceId: "source-1",
+      kind: "video",
+      src: "noxrea-file:one",
+      sourceTime: time,
+      gain: 1,
+    }],
     audioClips: () => [],
   };
 }
@@ -242,6 +281,94 @@ describe("PlaybackEngine", () => {
     requests[2]!.resolve(frameAt(0.2, "exact"));
     await flush();
     expect(output.present).toHaveBeenCalledTimes(3);
+
+    engine.dispose();
+  });
+
+  it("连续 step 请求保持 exact 并合并为一个序列", async () => {
+    const { pool, requests } = controllablePool();
+    const output = sink();
+    const sourceStore = new SourceStore({
+      fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+    });
+    const engine = new PlaybackEngine({
+      sourceStore,
+      pool,
+      getAudioContext: () => null,
+      sink: output,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    engine.setDocument(videoDocument());
+    await flush();
+    expect(requests).toHaveLength(1);
+    requests[0]!.resolve(frameAt(0, "exact"));
+    await flush();
+    expect(output.present).toHaveBeenCalledTimes(1);
+
+    const step1 = engine.step(1 / 30);
+    await flush();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.quality).toBe("exact");
+    expect(requests[1]!.cache).toBe("exact");
+
+    const step2 = engine.step(2 / 30);
+    await flush();
+    // 连续步进不中止在途 exact，也不叠加第二个请求。
+    expect(requests).toHaveLength(2);
+
+    requests[1]!.resolve(frameAt(1 / 30, "exact"));
+    await flush();
+    expect(requests).toHaveLength(3);
+    expect(requests[2]!.sourceTime).toBeCloseTo(2 / 30, 5);
+
+    requests[2]!.resolve(frameAt(2 / 30, "exact"));
+    await flush();
+    expect(output.present).toHaveBeenCalledTimes(3);
+    expect(await step1).toBeUndefined();
+    expect(await step2).toBeUndefined();
+    engine.dispose();
+  });
+
+  it("暂停定位稳定后预滚播放头前 0.5 秒，并在拖动时取消", async () => {
+    const { pool, requests, prefetches } = controllablePool();
+    const output = sink();
+    const sourceStore = new SourceStore({
+      fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+    });
+    const engine = new PlaybackEngine({
+      sourceStore,
+      pool,
+      getAudioContext: () => null,
+      sink: output,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    engine.setDocument(videoDocument());
+    await flush();
+    requests[0]!.resolve(frameAt(0, "exact"));
+    await flush();
+    await flush();
+
+    const seek = engine.seek(1);
+    await flush();
+    expect(requests).toHaveLength(2);
+    requests[1]!.resolve(frameAt(1, "exact"));
+    await seek;
+
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    expect(prefetches).toHaveLength(1);
+    expect(prefetches[0]!.options.windows).toEqual([{ sourceTime: 1, before: 0.5 }]);
+
+    const seekAgain = engine.seek(2);
+    await flush();
+    requests[2]!.resolve(frameAt(2, "exact"));
+    await seekAgain;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await engine.beginScrub(3);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // 拖动取消已排定的预滚，不会在交互期间抢占解码。
+    expect(prefetches).toHaveLength(1);
 
     engine.dispose();
   });

@@ -14,7 +14,7 @@ import {
   MediaStats,
   type MediaStatsSnapshot,
 } from "../frame-service/media-stats";
-import type { MediaSourceHandle } from "../media-session";
+import type { MediaSourceHandle, PrefetchWindow } from "../media-session";
 import { MediaSessionPool } from "../media-session";
 import { AnchorStore } from "../preview/anchor-store";
 import {
@@ -57,6 +57,10 @@ const ANCHOR_MAX_WIDTH = 192;
 const ANCHOR_MAX_ATTEMPTS = 2;
 const PIN_WINDOW_SECONDS = 10;
 const PIN_REFRESH_SECONDS = 1;
+/** 暂停/定位/步进稳定后预滚播放头前窗口；连续输入会不断推迟。 */
+const PRE_ROLL_DELAY_MS = 150;
+const PRE_ROLL_WINDOW_SECONDS = 0.5;
+const PRE_ROLL_CONCURRENCY = 2;
 
 export class PlaybackEngine {
   private readonly sourceStore: SourceStore;
@@ -79,6 +83,8 @@ export class PlaybackEngine {
   private anchorSamplingNow: MediaSourceHandle | null = null;
   private anchorAbort: AbortController | null = null;
   private anchorTimer: ReturnType<typeof setTimeout> | null = null;
+  private preRollTimer: ReturnType<typeof setTimeout> | null = null;
+  private preRollAbort: AbortController | null = null;
   private scrubbing = false;
   private pinnedAt = Number.NEGATIVE_INFINITY;
   private document: PlaybackEngineDocument | null = null;
@@ -145,6 +151,7 @@ export class PlaybackEngine {
     if (!document) return;
     const generation = ++this.documentGeneration;
     this.stats.increment("engine.document");
+    this.cancelPreRoll();
     this.sources.clear();
     this.anchorCandidates.clear();
     this.cancelAnchorSampling();
@@ -173,6 +180,7 @@ export class PlaybackEngine {
     if (generation !== this.documentGeneration) return;
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
+    this.schedulePreRoll();
   }
 
   private async prepareSources(document: PlaybackEngineDocument): Promise<Map<string, MediaSourceHandle>> {
@@ -205,6 +213,7 @@ export class PlaybackEngine {
     if (this.disposed || this.playing || !this.document) return;
     if (this.latest >= this.getDuration() - this.frameDuration() / 2) this.latest = 0;
     this.stats.increment("engine.play");
+    this.cancelPreRoll();
     this.cancelAnchorSampling();
     const session = ++this.sessionId;
     await this.clock.start(this.latest, session);
@@ -226,16 +235,19 @@ export class PlaybackEngine {
   pause(): void {
     if (!this.playing) return;
     this.stats.increment("engine.pause");
+    this.cancelPreRoll();
     const time = this.haltPlayback();
     this.sink.setPlayhead(time);
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
     logMediaStats(this.getMediaStats(), "pause");
     void this.renderExact(time);
+    this.schedulePreRoll();
   }
 
   stop(): void {
     this.stats.increment("engine.stop");
+    this.cancelPreRoll();
     this.scrubbing = false;
     this.stopPlayback();
     this.updatePinnedSources();
@@ -247,6 +259,7 @@ export class PlaybackEngine {
   async seek(time: number): Promise<void> {
     if (this.disposed) return;
     this.stats.increment("engine.seek");
+    this.cancelPreRoll();
     const target = this.sanitizeTime(time);
     this.latest = target;
     this.sessionId += 1;
@@ -264,11 +277,41 @@ export class PlaybackEngine {
     this.lastRequestedFrame = this.frameIndexOf(target);
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
+    this.schedulePreRoll();
+  }
+
+  /**
+   * 键盘逐帧步进：暂停态走 scheduler 的连续 step 序列；播放态先按现有
+   * seek 语义暂停，再执行精确步进。单次点按仍是 exact，不降级为 scrub。
+   */
+  async step(time: number): Promise<void> {
+    if (this.disposed) return;
+    this.stats.increment("engine.step");
+    this.cancelPreRoll();
+    if (this.playing) {
+      this.haltPlayback();
+      this.sink.setPlayhead(this.latest);
+    }
+    const target = this.sanitizeTime(time);
+    const token = ++this.scrubToken;
+    this.latest = target;
+    this.sessionId += 1;
+    this.audio.seek(target, this.sessionId);
+    this.sink.setPlayhead(target);
+    this.resetVisualPump();
+    const preview = await this.toTargetsAt(target, "exact");
+    if (!preview || this.disposed || token !== this.scrubToken) return;
+    await this.scheduler.stepSeek(preview);
+    if (this.disposed || token !== this.scrubToken) return;
+    this.lastRequestedFrame = this.frameIndexOf(target);
+    this.updatePinnedSources();
+    this.schedulePreRoll();
   }
 
   async beginScrub(time: number): Promise<void> {
     if (this.disposed) return;
     this.scrubbing = true;
+    this.cancelPreRoll();
     this.cancelAnchorSampling();
     this.haltPlayback();
     const target = this.sanitizeTime(time);
@@ -305,6 +348,7 @@ export class PlaybackEngine {
     this.scrubbing = false;
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
+    this.schedulePreRoll();
     this.sink.onSessionChange?.("commit");
   }
 
@@ -314,6 +358,7 @@ export class PlaybackEngine {
     this.scheduler.cancelScrub();
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
+    this.schedulePreRoll();
     this.sink.onSessionChange?.("cancel");
     this.sink.setPlayhead(this.latest);
   }
@@ -343,6 +388,7 @@ export class PlaybackEngine {
       this.requestPlaybackFrame(time);
     } else {
       void this.renderExact(time);
+      this.schedulePreRoll();
     }
   }
 
@@ -361,6 +407,7 @@ export class PlaybackEngine {
     this.stats.increment("engine.dispose");
     // 先取快照再释放 anchor，dispose 日志才包含实际驻留量。
     const snapshot = this.getMediaStats();
+    this.cancelPreRoll();
     this.cancelAnchorSampling();
     this.stopPlayback();
     this.scheduler.dispose();
@@ -622,6 +669,83 @@ export class PlaybackEngine {
     }
     this.anchorAbort?.abort();
     this.anchorAbort = null;
+  }
+
+  /**
+   * 暂停/定位/步进稳定后预滚可见视频层的播放头前窗口。
+   * 连续输入会重置延迟；播放、拖动、定位、步进或文档变化立即取消。
+   */
+  private schedulePreRoll(delay = PRE_ROLL_DELAY_MS): void {
+    this.cancelPreRoll();
+    if (this.disposed || this.playing || this.scrubbing || !this.document) return;
+    this.preRollTimer = setTimeout(() => {
+      this.preRollTimer = null;
+      void this.runPreRoll();
+    }, Math.max(0, delay));
+  }
+
+  cancelPreRoll(): void {
+    if (this.preRollTimer !== null) {
+      clearTimeout(this.preRollTimer);
+      this.preRollTimer = null;
+    }
+    this.preRollAbort?.abort();
+    this.preRollAbort = null;
+  }
+
+  /** 同一源在多个图层出现时合并成一个请求，按源时间窗口去重。 */
+  private collectPreRollTasks(): { handle: MediaSourceHandle; windows: PrefetchWindow[] }[] {
+    const document = this.document;
+    if (!document) return [];
+    const handles = new Map<string, MediaSourceHandle>();
+    const windows = new Map<string, Map<string, PrefetchWindow>>();
+    for (const ref of document.visualAt(this.latest)) {
+      if (ref.kind !== "video") continue;
+      const handle = this.sources.get(ref.sourceId);
+      if (!handle || handle.kind !== "video") continue;
+      handles.set(handle.id, handle);
+      const byTime = windows.get(handle.id) ?? new Map<string, PrefetchWindow>();
+      byTime.set(ref.sourceTime.toFixed(4), {
+        sourceTime: ref.sourceTime,
+        before: PRE_ROLL_WINDOW_SECONDS,
+      });
+      windows.set(handle.id, byTime);
+    }
+    return [...handles.values()].map((handle) => ({
+      handle,
+      windows: [...(windows.get(handle.id)?.values() ?? [])],
+    }));
+  }
+
+  private async runPreRoll(): Promise<void> {
+    if (this.disposed || this.playing || this.scrubbing) return;
+    const tasks = this.collectPreRollTasks();
+    if (tasks.length === 0) return;
+    const controller = new AbortController();
+    this.preRollAbort = controller;
+    const sessionId = this.scheduler.currentSessionId;
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (!controller.signal.aborted) {
+        const task = tasks[next];
+        next += 1;
+        if (!task) return;
+        try {
+          const frames = await this.pool.prefetchWindow(task.handle, {
+            sessionId,
+            windows: task.windows,
+            signal: controller.signal,
+          });
+          this.stats.increment("preview.preRoll.frames", frames);
+        } catch {
+          if (!controller.signal.aborted) this.stats.increment("preview.preRoll.failed");
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(PRE_ROLL_CONCURRENCY, tasks.length) }, () => worker()),
+    );
+    if (this.preRollAbort === controller) this.preRollAbort = null;
   }
 
   private async prepareAudio(document: PlaybackEngineDocument): Promise<void> {

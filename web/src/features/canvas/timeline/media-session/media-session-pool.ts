@@ -7,11 +7,13 @@ import type { MediaStats } from "../frame-service/media-stats";
 import type { FrameQuality } from "../frame-service/types";
 import type {
   AnchorSample,
+  FrameCacheIntent,
   MediaFrameHandle,
   MediaSessionSource,
   MediaSourceHandle,
   MediaWorkerRequest,
   MediaWorkerResponse,
+  PrefetchWindow,
   SampleAnchorsRequest,
 } from "./types";
 
@@ -36,7 +38,12 @@ interface AnchorsPending extends PendingBase {
   resolve: (anchors: readonly AnchorSample[]) => void;
 }
 
-type Pending = FramePending | DescribePending | AnchorsPending;
+interface PrefetchPending extends PendingBase {
+  kind: "prefetch";
+  resolve: (frames: number) => void;
+}
+
+type Pending = FramePending | DescribePending | AnchorsPending | PrefetchPending;
 
 export interface MediaSessionPoolOptions {
   readonly timeoutMs?: number;
@@ -76,6 +83,7 @@ export class MediaSessionPool {
       sourceTime: number;
       quality: FrameQuality;
       sessionId: number;
+      cache?: FrameCacheIntent;
       signal?: AbortSignal;
       desiredWidth?: number;
       desiredHeight?: number;
@@ -97,6 +105,7 @@ export class MediaSessionPool {
         source: handle.source,
         sourceTime: options.sourceTime,
         quality: options.quality,
+        cache: options.cache,
         desiredWidth: options.desiredWidth,
         desiredHeight: options.desiredHeight,
       },
@@ -238,6 +247,63 @@ export class MediaSessionPool {
   }
 
   /**
+   * 暂停预滚：后台把播放头前窗口的完整预览帧写入 Worker 播放头缓存。
+   * 只写缓存、不返回位图；取消通过 AbortSignal 通知 Worker 逐帧停止。
+   */
+  prefetchWindow(
+    handle: MediaSourceHandle,
+    options: {
+      sessionId: number;
+      windows: readonly PrefetchWindow[];
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    },
+  ): Promise<number> {
+    if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
+    if (options.windows.length === 0) return Promise.resolve(0);
+    this.stats?.increment("preview.preRoll.request");
+    const id = ++this.requestId;
+    const worker = this.ensureWorker();
+    if (!worker) return Promise.resolve(0);
+
+    const message: MediaWorkerRequest = {
+      type: "prefetch-window",
+      request: {
+        requestId: id,
+        sessionId: options.sessionId,
+        mediaId: handle.id,
+        source: handle.source,
+        windows: options.windows,
+      },
+    };
+    return new Promise<number>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        const pending = this.pending.has(id);
+        this.stats?.increment("preview.preRoll.timeout");
+        this.fail(id, new Error("prefetch window timeout"));
+        if (pending) this.cancelWorkerRequest(id);
+      }, options.timeoutMs ?? 30_000);
+      this.pending.set(id, {
+        kind: "prefetch",
+        resolve,
+        reject,
+        timeout,
+        sessionId: options.sessionId,
+      });
+      const ids = this.bySource.get(handle.id) ?? new Set<number>();
+      ids.add(id);
+      this.bySource.set(handle.id, ids);
+      options.signal?.addEventListener("abort", () => {
+        const pending = this.pending.has(id);
+        this.stats?.increment("preview.preRoll.cancel");
+        this.fail(id, new Error("prefetch window aborted"));
+        if (pending) this.cancelWorkerRequest(id);
+      }, { once: true });
+      worker.postMessage(message);
+    });
+  }
+
+  /**
    * 作废早于 sessionId 的请求；属于 sessionId 本身的请求仍然有效。
    * Worker 侧的 currentGeneration 与这里保持同一语义。
    */
@@ -299,7 +365,7 @@ export class MediaSessionPool {
     const sessionId = message.type === "error" ? message.error.sessionId : message.result.sessionId;
     if (sessionId !== pending.sessionId) {
       closeMessageBitmaps(message);
-      this.stats?.increment(pending.kind === "anchors" ? "anchor.stale" : "frame.stale");
+      this.stats?.increment(statsPrefix(pending.kind) + "stale");
       this.fail(id, new Error("stale session frame"));
       return;
     }
@@ -310,6 +376,7 @@ export class MediaSessionPool {
         (expected === "frame" && message.type !== "frame")
         || (expected === "describe" && message.type !== "described")
         || (expected === "anchors" && message.type !== "anchors")
+        || (expected === "prefetch" && message.type !== "prefetched")
       )
     ) {
       closeMessageBitmaps(message);
@@ -320,7 +387,7 @@ export class MediaSessionPool {
     this.pending.delete(id);
     this.detach(id);
     if (message.type === "error") {
-      this.stats?.increment(pending.kind === "anchors" ? "anchor.error" : "frame.error");
+      this.stats?.increment(statsPrefix(pending.kind) + "error");
       pending.reject(new Error(message.error.message));
       return;
     }
@@ -332,6 +399,11 @@ export class MediaSessionPool {
     if (pending.kind === "anchors") {
       if (message.type !== "anchors") return;
       pending.resolve(message.result.anchors);
+      return;
+    }
+    if (pending.kind === "prefetch") {
+      if (message.type !== "prefetched") return;
+      pending.resolve(message.result.frames);
       return;
     }
     if (message.type !== "frame") return;
@@ -378,6 +450,12 @@ export class MediaSessionPool {
   private detach(id: number): void {
     for (const ids of this.bySource.values()) ids.delete(id);
   }
+}
+
+function statsPrefix(kind: Pending["kind"]): string {
+  if (kind === "anchors") return "anchor.";
+  if (kind === "prefetch") return "preview.preRoll.";
+  return "frame.";
 }
 
 /** 无主或迟到响应必须在主线程关闭位图，避免 Worker 转移后泄漏。 */

@@ -17,6 +17,8 @@ const player = vi.hoisted(() => {
     getTime() { return state.time; }
     getDuration() { return 2; }
     seek(time: number) { state.time = time; return Promise.resolve(); }
+    step(time: number) { state.time = time; return Promise.resolve(); }
+    cancelPreRoll() {}
     beginScrub(time: number) { state.time = time; return Promise.resolve(); }
     updateScrub(time: number) { state.time = time; return Promise.resolve(); }
     endScrub(time: number) { state.time = time; return Promise.resolve(); }

@@ -28,6 +28,13 @@ export interface MediaSourceHandle {
   readonly source: MediaSessionSource;
 }
 
+/**
+ * 播放头缓存意图：exact/scrub 的交互帧进入 Worker 播放头缓存；
+ * prefetch 是后台预滚（只写缓存、不返回画面）；none 或省略表示
+ * 播放/导出/缩略图等派生请求，不参与缓存。
+ */
+export type FrameCacheIntent = "none" | "exact" | "scrub" | "prefetch";
+
 export interface FrameRequest {
   readonly requestId: number;
   readonly sessionId: number;
@@ -35,8 +42,32 @@ export interface FrameRequest {
   readonly source: MediaSessionSource;
   readonly sourceTime: number;
   readonly quality: FrameQuality;
+  readonly cache?: FrameCacheIntent;
   readonly desiredWidth?: number;
   readonly desiredHeight?: number;
+}
+
+/** 预滚窗口：缓存 [sourceTime - before, sourceTime + after] 内的完整预览帧。 */
+export interface PrefetchWindow {
+  readonly sourceTime: number;
+  readonly before: number;
+  readonly after?: number;
+}
+
+export interface PrefetchWindowRequest {
+  readonly requestId: number;
+  readonly sessionId: number;
+  readonly mediaId: string;
+  readonly source: MediaSessionSource;
+  readonly windows: readonly PrefetchWindow[];
+}
+
+export interface PrefetchWindowResult {
+  readonly requestId: number;
+  readonly sessionId: number;
+  readonly mediaId: string;
+  /** 实际写入缓存的帧数（含替换同时间戳帧）。 */
+  readonly frames: number;
 }
 
 /**
@@ -63,7 +94,7 @@ export interface DescribeResult {
  * 帧的取得路径：ring 回退环、current/next 命中、顺序迭代或 re-seek。
  * 主线程只用于开发期统计，不参与业务判断。
  */
-export type FramePath = "ring" | "current" | "next" | "iterate" | "seek";
+export type FramePath = "ring" | "current" | "next" | "iterate" | "seek" | "fill";
 
 export interface FrameResult {
   readonly requestId: number;
@@ -112,6 +143,7 @@ export type MediaWorkerRequest =
   | { type: "decode"; request: FrameRequest }
   | { type: "describe"; request: DescribeRequest }
   | { type: "sample-anchors"; request: SampleAnchorsRequest }
+  | { type: "prefetch-window"; request: PrefetchWindowRequest }
   | { type: "cancel-session"; sessionId: number }
   | { type: "cancel-requests"; requestIds: number[] }
   | { type: "dispose" };
@@ -120,6 +152,7 @@ export type MediaWorkerResponse =
   | { type: "frame"; result: FrameResult }
   | { type: "described"; result: DescribeResult }
   | { type: "anchors"; result: AnchorsResult }
+  | { type: "prefetched"; result: PrefetchWindowResult }
   | { type: "error"; error: FrameError }
   | { type: "ready" };
 
@@ -137,6 +170,7 @@ export interface AcquireFrameOptions {
   readonly sourceTime: number;
   readonly quality: FrameQuality;
   readonly sessionId: number;
+  readonly cache?: FrameCacheIntent;
   readonly signal?: AbortSignal;
   readonly desiredWidth?: number;
   readonly desiredHeight?: number;

@@ -1,11 +1,14 @@
 /**
- * 有界回退帧环：保存最近解码的少量完整帧，供反向拖动直接复用，
- * 超过帧数或字节预算再从解码器 re-seek。
+ * 有界播放头帧缓存：保存播放头附近已解码的完整帧，供反向拖动与
+ * 精确步进直接复用，超过帧数或字节预算再从解码器 re-seek。
  *
  * 与 OpenReel FrameRingBuffer 的差异：本实现按字节预算限制（高分辨率
  * 单帧可能就占满预算），命中判定使用帧自身的时间区间；只有包含目标
- * 时间的帧算精确命中，更早的帧仅允许作为 scrub 近似。环由整个 Worker
- * 共享，按 sourceId 隔离命中，scrub 字节预算才是全局上限而不是每源一份。
+ * 时间的帧算命中，更早的帧不作为近似上屏。环由整个 Worker
+ * 共享，按 sourceId 隔离命中，字节预算才是全局上限而不是每源一份。
+ *
+ * 淘汰按“距该源最近一次播放头焦点”的距离进行，而不是按写入顺序；
+ * 反向步进回填与暂停预滚会持续把窗口向播放头收拢。
  *
  * 命中会持有一个引用：位图克隆是异步的，期间帧可能被其它源的解码淘汰；
  * 引用未释放时只标记退役，位图延迟到 release 后再关闭。
@@ -19,8 +22,6 @@ export interface RewindFrame {
 
 export interface RewindHit {
   readonly frame: RewindFrame;
-  /** true：目标时间落在该帧区间内；false：更早的近似帧 */
-  readonly exact: boolean;
   /** 使用方完成克隆后必须释放；重复调用无副作用。 */
   release(): void;
 }
@@ -42,6 +43,7 @@ export class RewindFrameRing {
   private readonly frames: RingEntry[] = [];
   private readonly maxFrames: number;
   private readonly maxBytes: number;
+  private readonly focusBySource = new Map<string, number>();
   private bytes = 0;
 
   constructor(options: RewindRingOptions) {
@@ -57,10 +59,14 @@ export class RewindFrameRing {
     return this.bytes;
   }
 
-  /** 接管位图；返回 false 表示超预算被拒绝，位图仍归调用方。 */
-  add(frame: RewindFrame): boolean {
+  /**
+   * 接管位图；返回 false 表示超预算被拒绝，位图仍归调用方。
+   * `focusTime` 是该源当前的播放头位置，超出预算时淘汰距它最远的帧。
+   */
+  add(frame: RewindFrame, focusTime = frame.time): boolean {
     const bytes = bytesOf(frame.bitmap);
     if (bytes > this.maxBytes) return false;
+    this.focusBySource.set(frame.sourceId, Number.isFinite(focusTime) ? focusTime : frame.time);
     const existing = this.frames.findIndex((item) => (
       item.frame.sourceId === frame.sourceId
       && Math.abs(item.frame.time - frame.time) < EPSILON
@@ -75,42 +81,29 @@ export class RewindFrameRing {
     this.frames.push({ frame, refs: 0, retired: false });
     this.bytes += bytes;
     while (this.frames.length > this.maxFrames || this.bytes > this.maxBytes) {
-      const oldest = this.frames.shift();
-      if (!oldest) break;
-      this.bytes -= bytesOf(oldest.frame.bitmap);
-      this.retire(oldest);
+      const farthest = this.farthestFromFocus();
+      if (!farthest) break;
+      this.frames.splice(farthest.index, 1);
+      this.bytes -= bytesOf(farthest.entry.frame.bitmap);
+      this.retire(farthest.entry);
     }
     return true;
   }
 
   /**
-   * 优先返回包含目标时间的精确帧；`allowApproximate` 为 true 时，
-   * 可回退到目标之前最近的帧（最多回退 `maxDistance` 秒）。
+   * 只返回包含目标时间的帧；目标落在两帧之间视为未命中，由调用方 re-seek。
    * 命中后必须在克隆完成时调用 `hit.release()`。
    */
-  find(
-    sourceId: string,
-    time: number,
-    allowApproximate: boolean,
-    maxDistance: number,
-  ): RewindHit | null {
-    let exact: RingEntry | null = null;
-    let preceding: RingEntry | null = null;
+  find(sourceId: string, time: number): RewindHit | null {
+    this.focusBySource.set(sourceId, time);
     for (const entry of this.frames) {
       const frame = entry.frame;
       if (frame.sourceId !== sourceId) continue;
       if (time >= frame.time - EPSILON && time < frame.time + frame.duration - EPSILON) {
-        exact = entry;
-        break;
-      }
-      if (frame.time <= time && (!preceding || frame.time > preceding.frame.time)) {
-        preceding = entry;
+        return this.lease(entry);
       }
     }
-    if (exact) return this.lease(exact, true);
-    if (!allowApproximate || !preceding) return null;
-    if (time - preceding.frame.time > maxDistance) return null;
-    return this.lease(preceding, false);
+    return null;
   }
 
   /** 只清理指定源的帧；不传 sourceId 时清空整个 Worker 环。 */
@@ -122,14 +115,32 @@ export class RewindFrameRing {
       this.bytes -= bytesOf(entry.frame.bitmap);
       this.retire(entry);
     }
+    if (sourceId === undefined) this.focusBySource.clear();
+    else this.focusBySource.delete(sourceId);
   }
 
-  private lease(entry: RingEntry, exact: boolean): RewindHit {
+  private farthestFromFocus(): { index: number; entry: RingEntry } | null {
+    let farthestIndex = -1;
+    let farthestEntry: RingEntry | null = null;
+    let farthestDistance = -1;
+    for (let index = 0; index < this.frames.length; index += 1) {
+      const entry = this.frames[index]!;
+      const focus = this.focusBySource.get(entry.frame.sourceId) ?? entry.frame.time;
+      const distance = Math.abs(entry.frame.time - focus);
+      if (distance > farthestDistance + EPSILON) {
+        farthestDistance = distance;
+        farthestIndex = index;
+        farthestEntry = entry;
+      }
+    }
+    return farthestEntry ? { index: farthestIndex, entry: farthestEntry } : null;
+  }
+
+  private lease(entry: RingEntry): RewindHit {
     entry.refs += 1;
     let released = false;
     return {
       frame: entry.frame,
-      exact,
       release: () => {
         if (released) return;
         released = true;

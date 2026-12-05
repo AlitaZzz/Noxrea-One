@@ -166,6 +166,71 @@ describe("MediaSessionPool", () => {
     pool.dispose();
   });
 
+  it("预滚窗口发送 prefetch-window 并返回缓存帧数", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const pending = pool.prefetchWindow(handle, {
+      sessionId: 5,
+      windows: [{ sourceTime: 2, before: 0.5 }],
+    });
+
+    const message = worker.messages.find((item) => item.type === "prefetch-window");
+    if (message?.type !== "prefetch-window") throw new Error("expected prefetch-window message");
+    expect(message.request).toMatchObject({
+      mediaId: "video:1",
+      sessionId: 5,
+      windows: [{ sourceTime: 2, before: 0.5 }],
+    });
+
+    worker.onmessage?.({
+      data: {
+        type: "prefetched",
+        result: {
+          requestId: message.request.requestId,
+          sessionId: 5,
+          mediaId: "video:1",
+          frames: 6,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(pending).resolves.toBe(6);
+    pool.dispose();
+  });
+
+  it("中止预滚立即拒绝并通知 Worker 取消请求", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const controller = new AbortController();
+    const pending = pool.prefetchWindow(handle, {
+      sessionId: 5,
+      windows: [{ sourceTime: 2, before: 0.5 }],
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow("prefetch window aborted");
+    const message = worker.messages.find((item) => item.type === "prefetch-window");
+    if (message?.type !== "prefetch-window") throw new Error("expected prefetch-window message");
+    expect(worker.messages).toContainEqual({
+      type: "cancel-requests",
+      requestIds: [message.request.requestId],
+    });
+    pool.dispose();
+  });
+
   it("迟到 session 的 anchor 位图在主线程关闭", async () => {
     const worker = new FakeWorker();
     const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });

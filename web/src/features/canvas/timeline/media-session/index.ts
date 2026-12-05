@@ -2,6 +2,7 @@ export type { MediaSessionPoolOptions } from "./media-session-pool";
 export { MediaSessionPool } from "./media-session-pool";
 export type {
   AcquireFrameOptions,
+  FrameCacheIntent,
   FrameError,
   FrameRequest,
   FrameResult,
@@ -10,5 +11,7 @@ export type {
   MediaSourceHandle,
   MediaWorkerRequest,
   MediaWorkerResponse,
+  PrefetchWindow,
+  PrefetchWindowResult,
   UrlMediaSource,
 } from "./types";
