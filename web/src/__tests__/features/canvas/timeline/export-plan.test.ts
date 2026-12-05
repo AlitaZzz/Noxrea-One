@@ -81,7 +81,7 @@ function makeData(
   tracks: TimelineNodeData["tracks"],
 ): TimelineNodeData {
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     label: "",
     width: 1920,
     height: 1080,
@@ -291,6 +291,25 @@ describe("导出计划失败原因与体积/分块 helper", () => {
       expect(plan720.plan.resolution).toBe("720p");
       expect(plan720.plan.videoBitrate).toBe(2_500_000);
     }
+  });
+
+  it("已分离原声的视频片段不进入音频计划，音频轨上的同源片段只计一次", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 5, sourceAudioEnabled: false }),
+        ]),
+        audioTrack([audioClip({ id: "a1", sourceId: video.id, in: 0, out: 5, start: 0 })]),
+      ],
+    );
+
+    const plan = planOf(data);
+    expect(plan.visualClips.map((entry) => entry.clip.id)).toEqual(["v1"]);
+    expect(plan.audioClips.map((entry) => entry.clip.id)).toEqual(["a1"]);
+    expect(plan.audioClips[0].track.kind).toBe("audio");
+    expect(plan.audioClips[0].source.kind).toBe("video");
   });
 
   it("视频源无音轨时不进入音频计划", () => {

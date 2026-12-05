@@ -23,5 +23,8 @@ export interface AudioScheduler {
   pause(): void;
   stop(): void;
   setMasterGain(value: number): void;
+  /** 轻量增益预览：按事件 id 覆盖排程增益并更新在途 GainNode（绝对线性增益） */
+  previewGain(id: string, gain: number): void;
+  clearGainPreview(id: string): void;
   dispose(): void;
 }

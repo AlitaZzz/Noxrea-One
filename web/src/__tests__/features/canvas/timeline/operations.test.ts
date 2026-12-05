@@ -173,7 +173,7 @@ describe("添加片段（可视轨序列）", () => {
     expect(clipsOf(a.data, configured.videoTrackId)[0]).toMatchObject({
       in: 0,
       out: 10,
-      volume: 1,
+      volume: 0,
     });
     expect(clipsOf(a.data, configured.videoTrackId)[0].start).toBe(0);
 
@@ -248,7 +248,7 @@ describe("添加片段（可视轨序列）", () => {
     expect(clipsOf(added.data, configured.videoTrackId)[0]).toMatchObject({
       in: 0,
       out: 5,
-      volume: 1,
+      volume: 0,
     });
     expect(clipsOf(added.data, configured.videoTrackId)[0].start).toBe(0);
 
@@ -298,14 +298,20 @@ describe("添加片段（可视轨序列）", () => {
     expectValid(tail2.data);
   });
 
-  it("轨道类型不匹配拒绝", () => {
+  it("轨道类型不匹配拒绝，音频轨接受可提供音频的视频源", () => {
     const video = setup("video");
-    expect(addClip(video.data, video.sourceId, video.audioTrackId, 0)).toEqual({
+    // 有声视频源可落到音频轨：分离出的原声与后续重新放入共用同一规则
+    const placed = expectOk(addClip(video.data, video.sourceId, video.audioTrackId, 0));
+    expect(audioClipsOf(placed.data, video.audioTrackId)).toHaveLength(1);
+    expectValid(placed.data);
+
+    const audio = setup("audio");
+    expect(addClip(audio.data, audio.sourceId, audio.videoTrackId, 0)).toEqual({
       ok: false,
       reason: "track-kind",
     });
-    const audio = setup("audio");
-    expect(addClip(audio.data, audio.sourceId, audio.videoTrackId, 0)).toEqual({
+    const image = setup("image");
+    expect(addClip(image.data, image.sourceId, image.audioTrackId, 0)).toEqual({
       ok: false,
       reason: "track-kind",
     });
@@ -323,8 +329,8 @@ describe("可视片段换位", () => {
     const moved = expectOk(moveClipToIndex(muted.data, videoTrackId, ids[0], 2));
 
     expect(clipsOf(moved.data, videoTrackId)).toEqual([
-      { id: ids[1], sourceId, start: 0, in: 0, out: 10, volume: 1 },
-      { id: ids[2], sourceId, start: 10, in: 0, out: 10, volume: 1 },
+      { id: ids[1], sourceId, start: 0, in: 0, out: 10, volume: 0 },
+      { id: ids[2], sourceId, start: 10, in: 0, out: 10, volume: 0 },
       { id: ids[0], sourceId, start: 20, in: 0, out: 10, volume: 0.4, muted: true },
     ]);
     expect(startSeconds(moved.data, videoTrackId)).toEqual([0, 10, 20]);

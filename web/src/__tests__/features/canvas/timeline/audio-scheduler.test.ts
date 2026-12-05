@@ -142,6 +142,42 @@ describe("TimelineAudioScheduler", () => {
     scheduler.dispose();
   });
 
+  it("轻量增益预览直接更新在途节点，清除后恢复文档增益且不重建排程", async () => {
+    const { context, sources, gains } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([clip()]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    const clipGains = gains.filter((gain) => gain !== gains[0]);
+    expect(clipGains.length).toBeGreaterThan(0);
+    const sourceCount = sources.length;
+
+    scheduler.previewGain("clip-1", 10);
+    for (const gain of clipGains) {
+      expect(gain.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(10, 0.01);
+    }
+    // 预览只改增益，不新建/重启任何源
+    expect(sources).toHaveLength(sourceCount);
+
+    // 超过 +20 dB 的线性增益同样按共享上限 10 截断
+    scheduler.previewGain("clip-1", 100);
+    for (const gain of clipGains) {
+      expect(gain.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(10, 0.01);
+    }
+
+    scheduler.clearGainPreview("clip-1");
+    for (const gain of clipGains) {
+      expect(gain.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0.8, 0.01);
+    }
+    expect(sources).toHaveLength(sourceCount);
+
+    // 未知事件 id 与非法值被忽略
+    scheduler.previewGain("missing", 1);
+    scheduler.previewGain("clip-1", Number.NaN);
+    scheduler.dispose();
+  });
+
   it("stops scheduled buffers with one short ramp on pause", async () => {
     const { context, sources, gains } = audioContext();
     const scheduler = new TimelineAudioScheduler({ getContext: () => context });

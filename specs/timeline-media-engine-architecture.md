@@ -127,12 +127,13 @@ AudioScheduler (parallel)
 4. seek/pause/end 时停止旧 source、递增 sessionId、disconnect 旧节点；旧异步解码结果不得播放。
 5. 所有音量、静音、clip gain、track gain 经 GainNode；缓冲区边界保持连续，不做逐块淡入淡出；只有 pause/stop 使用约 8ms 的短 ramp 收尾，禁止硬切。
 6. 拖动时默认静音；如实现 audible scrub，只播放带 envelope 的短音粒，不启动完整排程器。
-7. 音频事件投影必须与画面可见性解耦：遍历 `timelineLayout()` 的轨道布局；音频轨片段全部进入投影；视频轨只接受 `isAudibleVideoSource(source)` 的片段；图片、`hasAudio === false` 或 `channels === 0` 的视频源不得进入投影。音频投影不得引入画面可见性过滤；轨道/片段的音量、静音与隐藏轨参与混音的业务规则以 `canvas-timeline-node.md` §4 第 8 条、5.7、10.27.6 为准，本节只定义投影实现口径。
-8. 音频事件的时间、增益与静音：`timelineStart = layout.startTick / TIMELINE_FPS`、`timelineEnd = layout.endTick / TIMELINE_FPS`、`sourceStart = clip.in`；`gain = track.volume * clip.volume`；`muted = track.muted || clip.muted === true`。预览与导出 `buildTimelineExportPlan` 使用同一布局口径，不得用 `clip.start + (clip.out - clip.in)` 自行推导。
+7. 音频事件投影必须与画面可见性解耦：遍历 `timelineLayout()` 的轨道布局；音频轨片段全部进入投影（源为音频源或可提供音频的视频源）；视频轨只接受 `isAudibleVideoSource(source)` 且 `sourceAudioEnabled !== false` 的片段；图片、`hasAudio === false` 或 `channels === 0` 的视频源不得进入投影。音频投影不得引入画面可见性过滤；轨道/片段的音量、静音与隐藏轨参与混音的业务规则以 `canvas-timeline-node.md` §4 第 8 条、5.7、10.27.6、10.30 为准，本节只定义投影实现口径。
+8. 音频事件的时间、增益与静音：`timelineStart = layout.startTick / TIMELINE_FPS`、`timelineEnd = layout.endTick / TIMELINE_FPS`、`sourceStart = clip.in`；片段 `volume` 为 dB，`gain = track.volume * 10^(clip.volume / 20)`，绝对增益上限 10（`+20 dB`），不得按 0–1 截断；`muted = track.muted || clip.muted === true`。预览与导出 `buildTimelineExportPlan` 使用同一布局口径，不得用 `clip.start + (clip.out - clip.in)` 自行推导。
 9. 音频事件使用两级身份：事件 id 必须使用 `TimelineClipRef` 的片段身份（`trackId` + `clipId`）的无歧义字符串编码（如 `JSON.stringify([trackId, clipId])`），源身份为 `sourceId`；同一源被多个片段引用时共享解码 sink，但每个事件必须独立排程。不得用 `sourceId` 充当事件 id。
-10. 音频事件必须携带源种类 `audio` / `video`；SourceStore 按该种类取源，视频源不得以 `audio` 身份重复取用或缓存。
+10. 音频事件必须携带源种类 `audio` / `video`，且取 `source.kind`，不得取轨道种类；音频轨上引用视频源的片段以 `video` 身份取源。SourceStore 按该种类取源，视频源不得以 `audio` 身份重复取用或缓存。
 11. 预览音频投影与导出计划的片段筛选规则必须一致；筛选、时间或增益口径变化时，必须同时更新 `export/plan.ts` 与预览投影，或收敛为共享纯函数；禁止两处独立维护。
-12. 回归测试至少覆盖：视频轨有声片段进入投影、隐藏视频轨仍进入、隐藏视频轨的音频投影不触发视觉帧请求或图片解码、`hasAudio === false` 与图片排除、轨道/片段增益与静音组合、同一源分割成两段时事件 id 唯一且均可排程，并验证同一 `AudioBufferSink` 的并发迭代器互不干扰。
+12. 回归测试至少覆盖：视频轨有声片段进入投影、`sourceAudioEnabled === false` 的视频轨片段排除、音频轨上的视频源片段以 `video` 身份进入、隐藏视频轨仍进入、隐藏视频轨的音频投影不触发视觉帧请求或图片解码、`hasAudio === false` 与图片排除、轨道/片段增益与静音组合、`+20 dB` 不被 0–1 截断、负 dB 不被当作静音、同一源分割成两段时事件 id 唯一且均可排程，并验证同一 `AudioBufferSink` 的并发迭代器互不干扰。
+13. 片段内音量线拖动需要轻量增益预览通道：按事件 id（`trackId` + `clipId`）更新已排队事件与在途 `GainNode`（约 10ms ramp），并覆盖之后才进入 lookahead 的同一片段；不得用 `setDocument` 重建源或重启排程。该通道的业务交互、历史与取消语义由 `specs/timeline-audio-separation.md` §6 第 8 条定义，本节只要求引擎具备该能力。
 
 ### 6. Compositor
 
@@ -202,7 +203,8 @@ AudioScheduler (parallel)
 10. 胶片条：400 片段、180s 单片段项目中滚动/缩放不全量重挂载，主线程无连续长任务。
 11. 降级：WebGL2/Canvas2D/Null 均不崩溃；导出、快捷键、时间线数据模型无回归。
 12. 走查：同源拖动、跨源拖动、2视频+2音频、纯图片、首次无 anchor、采样中拖动、取消拖动、明暗主题。
-13. 音频投影一致性：同一文档下，预览投影产出的音频事件与导出计划 `audioClips` 的片段集合一致（忽略各自结构差异）；起点/终点按 layout tick 口径一致，增益按 `track.volume * clip.volume`、静音按 `track.muted || clip.muted` 的派生口径一致；同一素材分割成两段后两段都能独立排程。
+13. 音频投影一致性：同一文档下，预览投影产出的音频事件与导出计划 `audioClips` 的片段集合一致（忽略各自结构差异）；起点/终点按 layout tick 口径一致，增益按 `track.volume * 10^(clip.volume/20)`、静音按 `track.muted || clip.muted === true` 的派生口径一致；视频轨片段按 `sourceAudioEnabled !== false` 筛选；同一素材分割成两段后两段都能独立排程。
+14. 音量线预览通道：拖动期间按事件 id 更新已排队与在途 `GainNode`，之后进入 lookahead 的同一片段也使用覆盖值；提交/取消后覆盖值清除，不泄漏到下一次播放；全过程不调用 `setDocument`、不重建源或排程。
 
 ## 与现有 Spec 的关系
 
@@ -229,6 +231,7 @@ AudioScheduler (parallel)
 6. 音频采用流式 `AudioBufferSink`：2 秒 lookahead、每 500ms 补充、缓冲区按绝对时间整体排程；不做逐块淡入淡出，仅 pause/stop 使用约 8ms 短 ramp。
 7. 胶片条迁移源策略选 B（2026-12-04）：胶片专用 Worker 使用主线程解析的 URL 与 HTTP Range 持久解码会话，不预取整文件 Blob；播放/拖动期间中止在途采样批次并暂停后台调度。
 8. 2026-12-04 用户授权实施第 5 节第 7–12 条音频事件投影规则：预览包含视频轨有声片段，隐藏视频轨按静音/音量参与混音，事件使用片段复合身份，源按 `audio` / `video` 种类取用；可同时修改 Spec 与代码。
+9. 2026-12-04 随 `specs/timeline-audio-separation.md` 确认：视频轨音频投影增加 `sourceAudioEnabled !== false` 筛选；片段 `volume` 改为 dB `[-60,20]`，增益改为 `track.volume * 10^(clip.volume/20)` 并允许 `+20 dB`；`AudioFrameRef.kind` 取 `source.kind`；新增按事件 id 的轻量增益预览通道（第 5 节第 13 条）。可同时修改 Spec 与代码。
 
 ## 待确认事项
 
@@ -244,6 +247,7 @@ AudioScheduler (parallel)
 - 播放：rAF 时钟 + 单飞视觉泵，落后只保留最新目标；同一时间点按底 → 顶合成全部可见视频轨，空图层清黑底。浏览器实测：点击播放后按钮进入“暂停”，时间从 00:00 连续推进到 00:01:13，连续截图画面不同，无控制台错误。
 - 拖动：拖动期间不再每次 pointermove 写 React 状态，播放头 DOM 与时间标签由 `applyPlayheadUi` 直接更新；PreviewScheduler 以持续 rAF 节拍 + 项目帧去重发送 scrub 请求，松手执行 exact settle。浏览器 120 次 pointermove 快速来回拖动实测：rAF 间隔 p50 17ms / p95 22ms / max 67ms，长任务 3 个（57–71ms）；拖动中时间标签连续变化，松手定位 00:16:05。
 - 音频：`AudioBufferSink` 流式读取、2 秒 lookahead / 500ms 补充、绝对时间整体排程，无逐块淡入淡出；pause/stop 使用 8ms ramp。单测覆盖排程、无逐块 gain 台阶、pause ramp、seek 重排与空音频失败路径（4/4）。真实听感与爆音回归未验证。
+- 2026-12-04 按 `specs/timeline-audio-separation.md` 同步（已确认，实现中）：第 5 节第 7/8/10/11/12 条补充 `sourceAudioEnabled` 筛选、dB 片段增益公式（上限 10）、`AudioFrameRef.kind` 取 `source.kind`，新增第 13 条轻量增益预览通道与验收 14；实现完成后回写验证结果。
 - 2026-12-04 音频事件投影修复（已实现，未提交）：`playback-engine/types.ts` 的 `AudioFrameRef` 增加 `id` 与 `kind`；`playback-engine/document.ts` 的 `audioClips()` 改为遍历 `timelineLayout()`，音频轨片段全部进入投影，视频轨只接受 `isAudibleVideoSource()`，隐藏轨不排除，时间取 layout tick，增益/静音按 `track.volume * clip.volume`、`track.muted || clip.muted === true` 派生，事件 id 使用 `JSON.stringify([trackId, clipId])`；`playback-engine/playback-engine.ts` 的 `prepareAudio` 按 `clip.kind` 取源并保留事件 id。单测新增 `playback-engine-document.test.ts` 6 例（含预览/导出音频片段集合一致性）与 `playback-engine.test.ts` 的源种类用例。
 - 2026-12-04 跨文件一致性修正：`canvas-timeline-node.md` 顶部状态不再声称媒体引擎 Spec 已由用户确认，改为按目标架构替代并注明该 Spec 为草稿；10.27 第 6 条的预览机制描述改为音频事件投影并引用本文第 5 节；10.27 第 10 条技术影响的 `preview/engine.ts` 更新为 `playback-engine/document.ts`；`model.ts` 的 `TimelineClipRef` 注释改为复合身份并注明解析器要求文档内 ID 唯一。
 - 多轨合成：PreviewScheduler / PlaybackEngine / Editor sink 已按多图层实现，单测覆盖两层合成；当前文档两条视频轨没有重叠可见片段，浏览器未实测多轨叠加。

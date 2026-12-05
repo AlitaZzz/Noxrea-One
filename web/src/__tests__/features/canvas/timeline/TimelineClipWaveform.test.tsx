@@ -1,14 +1,46 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ThemeModeProvider } from "@/components/ui/theme-mode";
+import { clipDbToGain, waveformBarFraction } from "@/features/canvas/timeline/audio/volume";
+import { createClipVolumePreviewStore } from "@/features/canvas/timeline/editor/clip-volume-preview";
 import { TimelineClipWaveform } from "@/features/canvas/timeline/editor/TimelineClipWaveform";
 
 const audioPeaks = vi.hoisted(() => ({ peaks: null as unknown }));
 vi.mock("@/lib/audio-peaks/use-audio-peaks", () => ({
   useAudioPeaks: () => ({ peaks: audioPeaks.peaks, duration: null, status: "ready" }),
 }));
+
+/** 记录每次 fillRect 的几何与当时的 fillStyle（燃烧色共用同一 canvas 上下文） */
+function stubCanvas() {
+  const calls: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    fillStyle: string;
+  }> = [];
+  const state = { fillStyle: "" };
+  const ctx = {
+    get fillStyle() {
+      return state.fillStyle;
+    },
+    set fillStyle(value: string) {
+      state.fillStyle = value;
+    },
+    globalAlpha: 1,
+    setTransform: vi.fn(),
+    clearRect: vi.fn(),
+    fillRect: vi.fn((x: number, y: number, width: number, height: number) => {
+      calls.push({ x, y, width, height, fillStyle: state.fillStyle });
+    }),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    ctx as unknown as CanvasRenderingContext2D,
+  );
+  return calls;
+}
 
 afterEach(() => {
   cleanup();
@@ -45,5 +77,167 @@ describe("TimelineClipWaveform", () => {
 
     expect(fillRect).toHaveBeenCalled();
     expect(fillRect.mock.calls.some((call) => call[3] > 1)).toBe(true);
+  });
+
+  it("音频轨片段使用固定波形色、20px 名称条下方的完整高度与底部对齐 1px 条", () => {
+    audioPeaks.peaks = {
+      duration: 2,
+      channels: [new Float32Array(32).fill(0.5)],
+    };
+    const calls = stubCanvas();
+
+    const { container } = render(
+      <ThemeModeProvider theme="dark">
+        <TimelineClipWaveform
+          src="audio.mp3"
+          inPoint={0}
+          outPoint={2}
+          sourceDuration={2}
+          width={20}
+          height={28}
+          top={20}
+          align="bottom"
+          className="text-[var(--timeline-audio-waveform)]"
+          opacity={1}
+          barWidth={1}
+          barGap={1}
+        />
+      </ThemeModeProvider>,
+    );
+
+    const canvas = container.querySelector("canvas");
+    if (!canvas) throw new Error("波形 canvas 未渲染");
+    expect(canvas.style.top).toBe("20px");
+    expect(canvas.style.height).toBe("28px");
+    expect(canvas.className).toContain("text-[var(--timeline-audio-waveform)]");
+    expect(calls.length).toBeGreaterThan(0);
+    const expectedHeight = Math.max(1, waveformBarFraction(0.5) * 28);
+    for (const { x, y, width, height } of calls) {
+      expect(x % 2).toBe(0);
+      expect(width).toBe(1);
+      // 0.5 峰值按 OpenCut -40 dB 对数映射，条带贴底
+      expect(height).toBeCloseTo(expectedHeight, 10);
+      expect(y + height).toBeCloseTo(28, 10);
+    }
+  });
+
+  it("音量线拖动预览只重绘匹配片段，并按预览 dB 缩放波形", () => {
+    audioPeaks.peaks = {
+      duration: 2,
+      channels: [new Float32Array(32).fill(0.5)],
+    };
+    const calls = stubCanvas();
+    const store = createClipVolumePreviewStore();
+    const initialHeight = Math.max(1, waveformBarFraction(0.5) * 28);
+
+    render(
+      <ThemeModeProvider theme="dark">
+        <TimelineClipWaveform
+          src="audio.mp3"
+          inPoint={0}
+          outPoint={2}
+          sourceDuration={2}
+          width={20}
+          height={28}
+          top={20}
+          align="bottom"
+          opacity={1}
+          barWidth={1}
+          barGap={1}
+          volumeDb={0}
+          trackId="track-1"
+          clipId="clip-1"
+          volumePreviewStore={store}
+        />
+      </ThemeModeProvider>,
+    );
+
+    expect(calls[0].height).toBeCloseTo(initialHeight, 10);
+
+    calls.length = 0;
+    act(() => store.set({ trackId: "track-1", clipId: "clip-1", db: -20 }));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0].height).toBeCloseTo(
+      Math.max(1, waveformBarFraction(0.5 * clipDbToGain(-20)) * 28),
+      10,
+    );
+
+    // 提交/取消：store 置空后按文档 dB 回绘
+    calls.length = 0;
+    act(() => store.set(null));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0].height).toBeCloseTo(initialHeight, 10);
+
+    // 其他片段的预览不触发本片段重绘
+    calls.length = 0;
+    act(() => store.set({ trackId: "track-1", clipId: "clip-2", db: 20 }));
+    expect(calls).toHaveLength(0);
+  });
+
+  it("片段静音时波形为空", () => {
+    audioPeaks.peaks = {
+      duration: 2,
+      channels: [new Float32Array(32).fill(0.5)],
+    };
+    const calls = stubCanvas();
+
+    render(
+      <ThemeModeProvider theme="dark">
+        <TimelineClipWaveform
+          src="audio.mp3"
+          inPoint={0}
+          outPoint={2}
+          sourceDuration={2}
+          width={20}
+          height={28}
+          top={20}
+          align="bottom"
+          opacity={1}
+          barWidth={1}
+          barGap={1}
+          muted
+        />
+      </ThemeModeProvider>,
+    );
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it("输出过 0 dBFS 时条顶绘制燃烧色", () => {
+    audioPeaks.peaks = {
+      duration: 2,
+      channels: [new Float32Array(32).fill(0.5)],
+    };
+    const calls = stubCanvas();
+    vi.spyOn(window, "getComputedStyle").mockReturnValue({
+      color: "rgb(255, 255, 255)",
+      getPropertyValue: (name: string) =>
+        name === "--timeline-audio-waveform-burn" ? "rgba(255, 110, 20, 0.9)" : "",
+    } as CSSStyleDeclaration);
+
+    render(
+      <ThemeModeProvider theme="dark">
+        <TimelineClipWaveform
+          src="audio.mp3"
+          inPoint={0}
+          outPoint={2}
+          sourceDuration={2}
+          width={20}
+          height={28}
+          top={20}
+          align="bottom"
+          opacity={1}
+          barWidth={1}
+          barGap={1}
+          volumeDb={20}
+        />
+      </ThemeModeProvider>,
+    );
+
+    expect(calls[0].fillStyle).toBe("rgb(255, 255, 255)");
+    expect(calls[0].height).toBeCloseTo(28, 10);
+    expect(
+      calls.some((call) => call.fillStyle === "rgba(255, 110, 20, 0.9)" && call.height === 1),
+    ).toBe(true);
   });
 });

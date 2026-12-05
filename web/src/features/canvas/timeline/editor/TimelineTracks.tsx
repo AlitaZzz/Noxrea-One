@@ -12,6 +12,7 @@
 
 import type {
   DragEvent as ReactDragEvent,
+  MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
   Ref,
@@ -33,6 +34,7 @@ import {
   MinusOutlined,
   PlusOutlined,
   RedoOutlined,
+  SwapOutlined,
   TimelineSplitIcon,
   UndoOutlined,
   VideoCameraOutlined,
@@ -42,6 +44,12 @@ import {
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isPrimaryLeftPointerDown, startWindowPointerSession } from "@/features/canvas/editing/window-pointer-session";
@@ -49,6 +57,7 @@ import {
   clipDuration,
   clipDurationTicks,
   compositeDuration,
+  isAudibleSource,
   isTrackHidden,
   isVisualTrack,
   sourceMap,
@@ -85,6 +94,7 @@ import {
 } from "@/features/canvas/timeline/operations";
 import { timelineVideoDisplaySize } from "@/features/canvas/timeline/source-probe";
 
+import type { ClipVolumePreviewStore } from "./clip-volume-preview";
 import {
   chooseRulerStep,
   clampSeconds,
@@ -114,6 +124,7 @@ import {
   unclampedSecondsFromClientX,
   zoomSliderToPixelsPerSecond,
 } from "./geometry";
+import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 import { getTimelineDragSourceId, readTimelineSourceDrag } from "./source-drag";
 import type { SourceDropPlacement } from "./source-placement";
 import {
@@ -123,12 +134,16 @@ import {
 } from "./timeline-window";
 import { TimelineClipFilmstrip } from "./TimelineClipFilmstrip";
 import { TimelineClipImagePoster } from "./TimelineClipImagePoster";
+import { TimelineClipVolumeLine } from "./TimelineClipVolumeLine";
 import { TimelineClipWaveform } from "./TimelineClipWaveform";
 
 /** 起拖阈值：内容空间水平位移达到该值才进入拖动/裁剪（10.11.3.1） */
 const DRAG_THRESHOLD_PX = 5;
 /** 框选激活阈值：屏幕空间欧氏距离 ≥5 CSS px（多选 Spec 3.3） */
 const MARQUEE_THRESHOLD_PX = 5;
+/** 音频轨片段顶部名称条高度：波形与音量线从名称条下方开始（OpenCut 对齐） */
+const AUDIO_CLIP_NAME_BAR_HEIGHT = 20;
+const AUDIO_CLIP_WAVEFORM_HEIGHT = TIMELINE_TRACK_HEIGHT - AUDIO_CLIP_NAME_BAR_HEIGHT;
 
 function additiveModifier(event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): boolean {
   return event.ctrlKey || event.metaKey || event.shiftKey;
@@ -260,6 +275,15 @@ export interface TimelineTracksProps {
   canDelete: boolean;
   deleteDisabledReason: string | null;
   onDelete: () => void;
+  /** 原声分离/恢复命令：三处入口共用编辑器的同一判定与本地化禁用原因 */
+  getSourceAudioCommand: (trackId: string, clipId: string) => TimelineSourceAudioUiCommand | null;
+  onSourceAudio: (trackId: string, clipId: string) => void;
+  /** 片段内音量线：拖动预览走播放引擎轻量增益通道，松手提交一步历史 */
+  onClipVolumePreview: (trackId: string, clipId: string, db: number) => void;
+  onClipVolumeCommit: (trackId: string, clipId: string, db: number) => void;
+  onClipVolumeCancel: (trackId: string, clipId: string) => void;
+  /** 音量线拖动预览：音频片段波形与音量线共用同一轻量 store */
+  volumePreviewStore: ClipVolumePreviewStore;
 }
 
 interface TimelineToolbarButtonProps {
@@ -306,6 +330,40 @@ function TimelineToolbarButton({
         {disabled ? <span className="inline-flex">{button}</span> : button}
       </TooltipTrigger>
       <TooltipContent side="top">{text}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * 片段右键菜单的原声分离/恢复项：禁用时外层可悬停壳保留禁用原因提示，
+ * 与工具栏按钮共用同一文案与原因。
+ */
+function ClipSourceAudioMenuItem({
+  kind,
+  disabledReason,
+  onSelect,
+}: {
+  kind: TimelineSourceAudioUiCommand["kind"];
+  disabledReason: string | null;
+  onSelect: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = kind === "detach"
+    ? t("timeline.tracks.detachAudio")
+    : t("timeline.tracks.restoreSourceAudio");
+  const item = (
+    <DropdownMenuItem disabled={disabledReason !== null} onSelect={onSelect}>
+      {kind === "detach" ? <WaveIcon /> : <SwapOutlined />}
+      <span className="min-w-0 flex-1">{label}</span>
+    </DropdownMenuItem>
+  );
+  if (!disabledReason) return item;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="block w-full cursor-not-allowed">{item}</span>
+      </TooltipTrigger>
+      <TooltipContent side="left">{disabledReason}</TooltipContent>
     </Tooltip>
   );
 }
@@ -578,6 +636,7 @@ const REORDER_DISPLACEMENT_CLASS =
 function ClipBlock({
   clip,
   trackId,
+  trackKind,
   source,
   pxPerSecond,
   left,
@@ -597,7 +656,14 @@ function ClipBlock({
   displaced = false,
   clipTop,
   styleTransform,
+  interactionDisabled = false,
   onPointerDown,
+  onContextMenu,
+  onSelect,
+  onVolumePreview,
+  onVolumeCommit,
+  onVolumeCancel,
+  volumePreviewStore,
   onSourceDragEnter,
   onSourceDragOver,
   onSourceDragLeave,
@@ -606,6 +672,8 @@ function ClipBlock({
   clip: TimelineClip;
   /** 片段所属轨道：单节点不在行内，指针与素材拖放会话必须显式携带（10.24.6） */
   trackId: string;
+  /** 片段角色由轨道决定：音频轨片段绘制音频视觉与音量线，即使 source 是视频源 */
+  trackKind: "video" | "audio";
   source: TimelineSource | undefined;
   pxPerSecond: number;
   left: number;
@@ -641,7 +709,18 @@ function ClipBlock({
    */
   clipTop: number;
   styleTransform?: string;
+  /** 导出等全局禁用：音量线不可拖动/聚焦 */
+  interactionDisabled?: boolean;
   onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  /** 片段右键菜单（原声分离/恢复） */
+  onContextMenu?: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  /** 音量线指针按下时由父级把该片段设为唯一选区 */
+  onSelect?: () => void;
+  onVolumePreview?: (trackId: string, clipId: string, db: number) => void;
+  onVolumeCommit?: (trackId: string, clipId: string, db: number) => void;
+  onVolumeCancel?: (trackId: string, clipId: string) => void;
+  /** 音量线拖动预览 store：波形按预览 dB 实时重绘（浮层片段不传） */
+  volumePreviewStore?: ClipVolumePreviewStore;
   /** 素材箱 HTML5 拖入转发：片段不在轨道行内，必须由单节点接住并交给所属轨（10.24.6.3.2） */
   onSourceDragEnter?: (event: ReactDragEvent<HTMLDivElement>) => void;
   onSourceDragOver?: (event: ReactDragEvent<HTMLDivElement>) => void;
@@ -650,18 +729,28 @@ function ClipBlock({
 }) {
   const { t } = useTranslation();
   const width = clipWidthPx(clip, source, pxPerSecond);
+  // 片段角色由轨道决定：音频轨片段即使引用视频源也绘制音频视觉与音量线
+  const audioTrackClip = trackKind === "audio";
+  // 原声已分离标识只属于视频轨片段；音频片段类型上没有该字段
+  const sourceAudioDetached = !audioTrackClip
+    && "sourceAudioEnabled" in clip
+    && clip.sourceAudioEnabled === false;
   // 裁剪预览的外框与胶片块跟手变化，但海报只能按起拖档位解析，不能每帧换 URL（10.15.3.2.4）
   const posterWidth = filmstripView?.posterWidth ?? filmstripView?.width ?? width;
   const thumbnailWidth = Math.max(32, Math.min(160, Math.round(posterWidth)));
   // 视频片段海报：片段块唯一的解析实例与错误来源；探针提供回退块地址与
   // 临时逐块计划所需的海报固有宽高（10.15.12.2 / 10.15.12.5）
-  const poster = useResolvedMedia(source?.kind === "video" ? source.src : null, thumbnailWidth);
+  // 音频轨片段即使引用视频源也不加载海报或胶片；海报只属于视频轨片段
+  const poster = useResolvedMedia(
+    !audioTrackClip && source?.kind === "video" ? source.src : null,
+    thumbnailWidth,
+  );
   const [posterSize, setPosterSize] = useState<{ width: number; height: number } | null>(null);
   // 源显示尺寸会话缓存（添加素材探测或胶片运行时打开源时写入）：同步可读。
   // 胶片计划缺失时临时逐块计划的宽高比优先取它，缺失时以探针海报固有宽高
   // 兜底，不等探针 onLoad，避免换位浮层在元数据就绪前露出灰色片段底色（10.15.12.3）
   const sourceDisplaySize =
-    source?.kind === "video" ? timelineVideoDisplaySize(source.src) : null;
+    !audioTrackClip && source?.kind === "video" ? timelineVideoDisplaySize(source.src) : null;
   const rememberPosterSize = useCallback((event: SyntheticEvent<HTMLImageElement>) => {
     const naturalWidth = event.currentTarget.naturalWidth;
     const naturalHeight = event.currentTarget.naturalHeight;
@@ -690,12 +779,16 @@ function ClipBlock({
       {...(dragPlaceholder ? { "data-drag-placeholder": "" } : {})}
       {...(floating ? { "data-clip-floating": "" } : {})}
       data-hidden={hidden ? "true" : undefined}
-      className={`absolute text-left text-[11px] rounded-md border shadow-sm ${
+      className={`absolute text-left text-[11px] shadow-sm ${
+        audioTrackClip
+          ? `rounded-[4px] border-[1.5px] bg-[var(--timeline-audio)] ${
+              invalid ? "border-destructive" : selected ? "border-primary" : "border-transparent"
+            }`
+          : `rounded-md border bg-primary/10 ${
+              invalid ? "border-destructive" : selected ? "border-primary" : "border-border hover:border-foreground/30"
+            }`
+      } ${
         failed ? "opacity-70" : hidden ? "opacity-40" : ""
-      } ${
-        source?.kind === "audio" ? "bg-emerald-500/10" : "bg-primary/10"
-      } ${
-        invalid ? "border-destructive" : selected ? "border-primary" : "border-border hover:border-foreground/30"
       } ${
         floating
           ? "pointer-events-none z-20"
@@ -722,6 +815,7 @@ function ClipBlock({
         zIndex: previewing ? TRIM_PREVIEW_Z_INDEX : floating ? undefined : CLIP_PRESENTATION_Z_INDEX,
       }}
       onPointerDown={onPointerDown}
+      onContextMenu={onContextMenu}
       onDragEnter={onSourceDragEnter}
       onDragOver={onSourceDragOver}
       onDragLeave={onSourceDragLeave}
@@ -730,7 +824,7 @@ function ClipBlock({
     >
       {/* 唯一视觉裁剪容器：根节点不裁剪；裁剪把手由内容根的选中覆盖层渲染（10.24.6.2.5） */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
-        {source?.kind === "image" ? (
+        {!audioTrackClip && source?.kind === "image" ? (
           <TimelineClipImagePoster
             src={source.src}
             posterWidth={thumbnailWidth}
@@ -740,7 +834,7 @@ function ClipBlock({
             sourceHeight={source.height}
           />
         ) : null}
-        {source?.kind === "video" && (
+        {!audioTrackClip && source?.kind === "video" && (
           <>
             {/* 海报探针：1×1 不可见，唯一负责加载失败/签名重试；回退块只消费同一地址（10.15.12.5） */}
             {poster.url && (
@@ -771,21 +865,67 @@ function ClipBlock({
             />
           </>
         )}
-        {source?.kind === "audio" && (
+        {audioTrackClip && source && isAudibleSource(source) && (
           <TimelineClipWaveform
             src={source.src}
             inPoint={clip.in}
             outPoint={clip.out}
             sourceDuration={source.duration}
             width={width}
-            height={Math.max(12, TIMELINE_TRACK_HEIGHT - 16)}
+            height={AUDIO_CLIP_WAVEFORM_HEIGHT}
+            top={AUDIO_CLIP_NAME_BAR_HEIGHT}
+            align="bottom"
+            className="text-[var(--timeline-audio-waveform)]"
+            opacity={1}
+            barWidth={1}
+            barGap={1}
+            volumeDb={clip.volume}
+            muted={clip.muted}
+            volumePreviewStore={volumePreviewStore}
+            trackId={trackId}
+            clipId={clip.id}
           />
         )}
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/55 to-transparent px-1.5 py-0.5 text-white">
-          <span className="truncate">{source?.label ?? t("timeline.inspector.missingSource")}</span>
-          {clip.muted && <VolumeMuteIcon className="size-3 shrink-0" />}
-          {failed && <span className="size-1.5 shrink-0 rounded-full bg-destructive" />}
-        </div>
+        {audioTrackClip ? (
+          // 音频轨片段：20px 名称条、白色 75%，不使用黑色渐变（OpenCut 对齐）
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-5 items-center gap-1 px-1.5 text-[0.6rem] leading-none text-white/75">
+            <span className="truncate">{source?.label ?? t("timeline.inspector.missingSource")}</span>
+            {clip.muted && <VolumeMuteIcon className="size-3 shrink-0" />}
+            {failed && <span className="size-1.5 shrink-0 rounded-full bg-destructive" />}
+          </div>
+        ) : (
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/55 to-transparent px-1.5 py-0.5 text-white">
+            <span className="truncate">{source?.label ?? t("timeline.inspector.missingSource")}</span>
+            {sourceAudioDetached && (
+              <span className="shrink-0 rounded bg-black/45 px-1 text-[9px] leading-3 text-white">
+                {t("timeline.tracks.sourceAudioDetachedBadge")}
+              </span>
+            )}
+            {clip.muted && <VolumeMuteIcon className="size-3 shrink-0" />}
+            {failed && <span className="size-1.5 shrink-0 rounded-full bg-destructive" />}
+          </div>
+        )}
+        {audioTrackClip
+          && !floating
+          && !dragPlaceholder
+          && onSelect
+          && onVolumePreview
+          && onVolumeCommit
+          && onVolumeCancel && (
+            <TimelineClipVolumeLine
+              trackId={trackId}
+              clipId={clip.id}
+              volume={clip.volume}
+              label={source?.label ?? t("timeline.inspector.missingSource")}
+              areaHeight={AUDIO_CLIP_WAVEFORM_HEIGHT}
+              top={AUDIO_CLIP_NAME_BAR_HEIGHT}
+              disabled={interactionDisabled}
+              onSelect={onSelect}
+              onPreview={onVolumePreview}
+              onCommit={onVolumeCommit}
+              onCancel={onVolumeCancel}
+            />
+        )}
         {durationBadge && (
           <span className="pointer-events-none absolute bottom-1 left-1.5 rounded bg-black/55 px-1 text-[10px] leading-4 tabular-nums text-white">
             {durationBadge}
@@ -954,6 +1094,12 @@ export function TimelineTracks({
   canDelete,
   deleteDisabledReason,
   onDelete,
+  getSourceAudioCommand,
+  onSourceAudio,
+  onClipVolumePreview,
+  onClipVolumeCommit,
+  onClipVolumeCancel,
+  volumePreviewStore,
 }: TimelineTracksProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -1024,11 +1170,29 @@ export function TimelineTracks({
   const [dragBaseData, setDragBaseData] = useState(data);
   // 外部数据变化时递增，仅用于在 effect 中访问 ref 清理会话（渲染期不读写 ref）
   const [dragResetToken, setDragResetToken] = useState(0);
+  // 片段右键菜单：只承载原声分离/恢复，可执行判定与工具栏/检查器同源
+  const [clipMenu, setClipMenu] = useState<{
+    x: number;
+    y: number;
+    trackId: string;
+    clipId: string;
+  } | null>(null);
 
   const stopAutoScroll = useCallback(() => {
     if (autoScrollRafRef.current !== null) cancelAnimationFrame(autoScrollRafRef.current);
     autoScrollRafRef.current = null;
   }, []);
+
+  /** 片段右键菜单：不可分离/恢复的片段不弹出空菜单；命中后同时把片段设为唯一选区 */
+  const openClipMenu = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>, trackId: string, clipId: string) => {
+      if (!getSourceAudioCommand(trackId, clipId)) return;
+      event.preventDefault();
+      onSelectClip(trackId, clipId, false);
+      setClipMenu({ x: event.clientX, y: event.clientY, trackId, clipId });
+    },
+    [getSourceAudioCommand, onSelectClip],
+  );
 
   // 外部草稿变化（提交/撤销）后丢弃本地拖动预览。
   // 渲染期只重置 state；ref 清理放到下方 effect，避免渲染期副作用。
@@ -3102,6 +3266,15 @@ export function TimelineTracks({
     setLaneScrollLeft(0);
   }, [duration, effectiveSpanSeconds, onZoomChange, setLaneScrollLeft]);
 
+  // 选中片段工具栏的原声入口：只有单选且片段可分离/恢复时出现
+  const singleSelection = selection.length === 1 ? selection[0] : null;
+  const toolbarSourceAudio = singleSelection
+    ? getSourceAudioCommand(singleSelection.trackId, singleSelection.clipId)
+    : null;
+  const clipMenuCommand = clipMenu
+    ? getSourceAudioCommand(clipMenu.trackId, clipMenu.clipId)
+    : null;
+
   const zoomTick = pixelsPerSecondToZoomSlider(pxPerSecond);
   const zoomOutDisabled = zoomTick <= 0;
   const zoomInDisabled = zoomTick >= 100;
@@ -3168,6 +3341,21 @@ export function TimelineTracks({
             onClick={onCutRight}
             icon={<ClipCutRightIcon className="text-base" />}
           />
+          {toolbarSourceAudio && (
+            <TimelineToolbarButton
+              label={toolbarSourceAudio.kind === "detach"
+                ? t("timeline.tracks.detachAudio")
+                : t("timeline.tracks.restoreSourceAudio")}
+              disabled={toolbarSourceAudio.disabledReason !== null}
+              disabledReason={toolbarSourceAudio.disabledReason}
+              onClick={() => {
+                if (singleSelection) onSourceAudio(singleSelection.trackId, singleSelection.clipId);
+              }}
+              icon={toolbarSourceAudio.kind === "detach"
+                ? <WaveIcon className="text-base" />
+                : <SwapOutlined className="text-base" />}
+            />
+          )}
           <TimelineToolbarButton
             label={t("timeline.tracks.deleteClip")}
             variant="ghost"
@@ -3358,6 +3546,7 @@ export function TimelineTracks({
                           key={`floating|${member.clipId}`}
                           clip={clip}
                           trackId={member.trackId}
+                          trackKind={sourceTrack?.kind ?? "video"}
                           source={source}
                           pxPerSecond={pxPerSecond}
                           left={member.leftPx}
@@ -3437,6 +3626,7 @@ export function TimelineTracks({
                       <ClipBlock
                         key={clip.id}
                         trackId={track.id}
+                        trackKind={track.kind}
                         clipTop={timelineClipTop(rowIndex)}
                         clip={renderedClip}
                         source={source}
@@ -3458,6 +3648,13 @@ export function TimelineTracks({
                         filmstripView={filmstripView}
                         scrollRoot={scrollRef}
                         filmstripSuspended={filmstripSuspended}
+                        interactionDisabled={interactionDisabled}
+                        onContextMenu={(event) => openClipMenu(event, track.id, clip.id)}
+                        onSelect={() => onSelectClip(track.id, clip.id, false)}
+                        onVolumePreview={onClipVolumePreview}
+                        onVolumeCommit={onClipVolumeCommit}
+                        onVolumeCancel={onClipVolumeCancel}
+                        volumePreviewStore={volumePreviewStore}
                         onPointerDown={(event) => {
                           if (!source) return;
                           // 片段根只负责选中/移动；裁剪把手在内容根的选中覆盖层（10.24.6.2.5）。
@@ -3588,6 +3785,41 @@ export function TimelineTracks({
         </div>
         </div>
       </div>
+      {clipMenu && clipMenuCommand && (
+        <DropdownMenu
+          key={`${clipMenu.trackId}:${clipMenu.clipId}`}
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (!open) setClipMenu(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden="true"
+              tabIndex={-1}
+              style={{
+                position: "fixed",
+                left: clipMenu.x,
+                top: clipMenu.y,
+                width: 1,
+                height: 1,
+                pointerEvents: "none",
+              }}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" side="bottom" sideOffset={4} className="w-auto min-w-36">
+            <ClipSourceAudioMenuItem
+              kind={clipMenuCommand.kind}
+              disabledReason={clipMenuCommand.disabledReason}
+              onSelect={() => {
+                onSourceAudio(clipMenu.trackId, clipMenu.clipId);
+                setClipMenu(null);
+              }}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </Card>
   );
 }

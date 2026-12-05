@@ -81,13 +81,13 @@ function audioTrack(
 function visualClip(
   overrides: Partial<TimelineVisualClip> & Pick<TimelineVisualClip, "id">,
 ): TimelineVisualClip {
-  return { sourceId: "s-video", start: 0, in: 0, out: 5, volume: 1, ...overrides };
+  return { sourceId: "s-video", start: 0, in: 0, out: 5, volume: 0, ...overrides };
 }
 
 function audioClip(
   overrides: Partial<TimelineAudioClip> & Pick<TimelineAudioClip, "id">,
 ): TimelineAudioClip {
-  return { sourceId: "s-audio", in: 0, out: 5, start: 0, volume: 1, ...overrides };
+  return { sourceId: "s-audio", in: 0, out: 5, start: 0, volume: 0, ...overrides };
 }
 
 function makeData(
@@ -137,7 +137,7 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         timelineStart: 10,
         timelineEnd: 13,
         sourceStart: 2,
-        gain: 0.4,
+        gain: 0.5 * 10 ** (0.8 / 20),
         muted: true,
       },
     ]);
@@ -175,7 +175,7 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         timelineStart: 0,
         timelineEnd: 5,
         sourceStart: 0,
-        gain: 0.4,
+        gain: 0.5 * 10 ** (0.8 / 20),
         muted: true,
       },
     ]);
@@ -237,6 +237,57 @@ describe("playbackEngineDocumentOf 音频投影", () => {
     ]);
     expect(new Set(refs.map((ref) => ref.id)).size).toBe(2);
     expect(refs.every((ref) => ref.kind === "video")).toBe(true);
+  });
+
+  it("sourceAudioEnabled=false 的视频片段不产生音频事件，音频轨上的同源片段仍进入", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, sourceAudioEnabled: false }),
+        ]),
+        audioTrack([
+          audioClip({ id: "a1", sourceId: video.id, in: 0, out: 5, start: 0, volume: 0 }),
+        ]),
+      ],
+    );
+
+    const refs = playbackEngineDocumentOf(data).audioClips();
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({
+      id: JSON.stringify(["t-audio", "a1"]),
+      sourceId: video.id,
+      kind: "video",
+      gain: 1,
+    });
+  });
+
+  it("预览增益包含片段 dB：+20 dB 不被截断，-60 dB 保留可听下限", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([visualClip({ id: "v1", sourceId: video.id, volume: 20 })]),
+        audioTrack([
+          audioClip({ id: "a1", sourceId: video.id, in: 0, out: 5, start: 0, volume: 20 }),
+        ], { volume: 0.5 }),
+        audioTrack([
+          audioClip({ id: "a2", sourceId: video.id, in: 0, out: 5, start: 0, volume: -60 }),
+        ], { id: "t-audio-2", volume: 0.5 }),
+      ],
+    );
+
+    const refs = playbackEngineDocumentOf(data).audioClips();
+    expect(refs.map((ref) => ref.id)).toEqual([
+      JSON.stringify(["t-video", "v1"]),
+      JSON.stringify(["t-audio", "a1"]),
+      JSON.stringify(["t-audio-2", "a2"]),
+    ]);
+    expect(refs[0].gain).toBe(10);
+    expect(refs[1].gain).toBe(5);
+    expect(refs[2].gain).toBeCloseTo(0.0005, 12);
+    expect(playbackEngineDocumentOf(data).visualAt(0)[0].gain).toBe(10);
   });
 
   it("预览音频投影与导出计划的音频片段集合一致", () => {

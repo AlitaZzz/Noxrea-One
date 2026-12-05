@@ -74,7 +74,7 @@ function timelineData(): TimelineNodeData {
           start: 0,
           in: 0,
           out: 2 * TIMELINE_FPS,
-          volume: 1,
+          volume: 0,
         }],
       }
       : item),

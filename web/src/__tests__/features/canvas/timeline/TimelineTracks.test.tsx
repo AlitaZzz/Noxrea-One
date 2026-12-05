@@ -13,6 +13,7 @@ import {
   stubElementRect,
 } from "@/__tests__/test-utils/pointer-events";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { createClipVolumePreviewStore } from "@/features/canvas/timeline/editor/clip-volume-preview";
 import { FILMSTRIP_TILE_HEIGHT, type FilmstripPlan } from "@/features/canvas/timeline/editor/filmstrip";
 import {
   FilmstripRuntimeProvider,
@@ -598,6 +599,12 @@ function renderTracks(
     canDelete: false,
     deleteDisabledReason: "请先选中片段",
     onDelete: vi.fn(),
+    getSourceAudioCommand: () => null,
+    onSourceAudio: vi.fn(),
+    onClipVolumePreview: vi.fn(),
+    onClipVolumeCommit: vi.fn(),
+    onClipVolumeCancel: vi.fn(),
+    volumePreviewStore: createClipVolumePreviewStore(),
     ...overrides,
   };
   const tree = (nextProps: TimelineTracksProps) => {
@@ -5032,7 +5039,10 @@ describe("TimelineTracks 片段时长角标", () => {
     const audio = withAudioSource(2);
     const audioAdded = addClipOk(audio.data, audio.sourceId, audio.audioTrackId, 0);
     const { container: audioContainer } = renderTracks(audioAdded.data);
-    expect(clipElement(audioContainer, audioAdded.clipId).className).toContain("bg-emerald-500/10");
+    // 音频轨片段使用 OpenCut 紫色实底与 4px 圆角，不再带绿色渐变/底色
+    const audioClip = clipElement(audioContainer, audioAdded.clipId);
+    expect(audioClip.className).toContain("bg-[var(--timeline-audio)]");
+    expect(audioClip.className).toContain("rounded-[4px]");
   });
 
   it("选中把手覆盖层位于片段外侧：8px 条带紧贴、相邻片段上方、时间 0 与内容末端钳制", () => {
@@ -5893,5 +5903,131 @@ describe("TimelineTracks 多选框选", () => {
     fireWindowPointerUp(5, 1, POINTER_ROW_Y);
     expect(onSelectClips).toHaveBeenCalledWith([], false);
     expect(onSelectTrack).toHaveBeenCalledWith(trackId);
+  });
+});
+
+describe("TimelineTracks 原声分离入口与音频片段音量线", () => {
+  function audibleVideoSetup(): {
+    data: TimelineNodeData;
+    trackId: string;
+    clipId: string;
+    audioTrackId: string;
+  } {
+    const ensured = ensureTimelineSource(
+      createEmptyTimelineData(),
+      createTimelineSource(
+        VIDEO_SRC,
+        { kind: "video", duration: 2, hasAudio: true, channels: 2 },
+        "素材",
+      ),
+    );
+    if (!ensured.ok) throw new Error("setup failed");
+    const trackId = ensured.data.tracks[0].id;
+    const added = addClipOk(ensured.data, ensured.sourceId, trackId, 0);
+    return {
+      data: added.data,
+      trackId,
+      clipId: added.clipId,
+      audioTrackId: ensured.data.tracks[1].id,
+    };
+  }
+
+  it("单选可分离片段时工具栏显示「分离音频」，点击回调片段引用", () => {
+    const { data, trackId, clipId } = audibleVideoSetup();
+    const onSourceAudio = vi.fn();
+    renderTracks(data, {
+      selection: [{ trackId, clipId }],
+      getSourceAudioCommand: () => ({ kind: "detach", disabledReason: null }),
+      onSourceAudio,
+    });
+
+    const button = screen.getByRole("button", { name: "分离音频" });
+    fireEvent.click(button);
+    expect(onSourceAudio).toHaveBeenCalledWith(trackId, clipId);
+  });
+
+  it("命令为 null 时不显示入口；禁用时按钮不可点", () => {
+    const { data, trackId, clipId } = audibleVideoSetup();
+    const view = renderTracks(data, {
+      selection: [{ trackId, clipId }],
+      getSourceAudioCommand: () => null,
+    });
+    expect(screen.queryByRole("button", { name: /分离音频|恢复原声/ })).toBeNull();
+    view.unmount();
+
+    renderTracks(data, {
+      selection: [{ trackId, clipId }],
+      getSourceAudioCommand: () => ({ kind: "detach", disabledReason: "同源音频重叠" }),
+    });
+    // 禁用时 aria-label 追加原因，按钮仍可被定位
+    expect(screen.getByRole("button", { name: "分离音频：同源音频重叠" })).toBeDisabled();
+  });
+
+  it("右键菜单只在命令可用时打开，选择后回调并关闭", async () => {
+    const { data, trackId, clipId } = audibleVideoSetup();
+    const onSourceAudio = vi.fn();
+    const { container } = renderTracks(data, {
+      selection: [{ trackId, clipId }],
+      getSourceAudioCommand: () => ({ kind: "detach", disabledReason: null }),
+      onSourceAudio,
+    });
+
+    fireEvent.contextMenu(clipElement(container, clipId), { clientX: 80, clientY: 120 });
+    const item = await screen.findByRole("menuitem", { name: "分离音频" });
+    fireEvent.click(item);
+    expect(onSourceAudio).toHaveBeenCalledWith(trackId, clipId);
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "分离音频" })).toBeNull());
+  });
+
+  it("无可用命令时右键不打开原声菜单", () => {
+    const { data, trackId, clipId } = audibleVideoSetup();
+    const { container } = renderTracks(data, {
+      selection: [{ trackId, clipId }],
+      getSourceAudioCommand: () => null,
+    });
+    fireEvent.contextMenu(clipElement(container, clipId), { clientX: 80, clientY: 120 });
+    expect(screen.queryByRole("menuitem")).toBeNull();
+  });
+
+  it("已分离片段在名称条显示状态标记", () => {
+    const { data, trackId, clipId } = audibleVideoSetup();
+    const detached: TimelineNodeData = {
+      ...data,
+      tracks: data.tracks.map((track) =>
+        track.id === trackId && track.kind === "video"
+          ? {
+              ...track,
+              clips: track.clips.map((clip) =>
+                clip.id === clipId ? { ...clip, sourceAudioEnabled: false } : clip),
+            }
+          : track),
+    };
+    const { container } = renderTracks(detached);
+    expect(within(clipElement(container, clipId)).getByText("原声已分离")).toBeTruthy();
+  });
+
+  it("音频轨片段渲染音量线（含视频源片段），视频轨片段不渲染", () => {
+    const audio = withAudioSource(2);
+    const audioAdded = addClipOk(audio.data, audio.sourceId, audio.audioTrackId, 0);
+    const audioView = renderTracks(audioAdded.data);
+    expect(
+      within(audioView.container).getByRole("slider", { name: "调整 音频素材 的片段音量" }),
+    ).toHaveAttribute("aria-valuenow", "0");
+    audioView.unmount();
+
+    const video = audibleVideoSetup();
+    const placed = addClipOk(video.data, video.data.sources[0].id, video.audioTrackId, 0);
+    const videoAudioView = renderTracks(placed.data);
+    expect(
+      within(videoAudioView.container).getByRole("slider", { name: "调整 素材 的片段音量" }),
+    ).toBeTruthy();
+    // 音频轨上的视频源片段只使用音频样式，不渲染视频胶片/图片海报
+    const audioClipEl = clipElement(videoAudioView.container, placed.clipId);
+    expect(audioClipEl.querySelectorAll("[data-timeline-filmstrip]")).toHaveLength(0);
+    expect(audioClipEl.querySelector("[data-timeline-poster-strip]")).toBeNull();
+    videoAudioView.unmount();
+
+    const visualView = renderTracks(video.data);
+    expect(within(visualView.container).queryByRole("slider", { name: /片段音量/ })).toBeNull();
   });
 });

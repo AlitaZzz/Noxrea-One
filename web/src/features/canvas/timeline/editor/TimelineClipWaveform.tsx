@@ -1,8 +1,8 @@
 /**
  * 音频片段波形：复用全局 peaks 缓存，只按片段 [in, out) 区间绘制。
 
- * 不为每个片段创建 wavesurfer 实例（规则 5.8）；颜色取自当前主题前景色，
- * 随编辑器明暗主题保持一致的可读性。
+ * 不为每个片段创建 wavesurfer 实例（规则 5.8）；颜色由 className 提供
+ * （音频轨片段为固定波形色），缺省使用当前主题前景色。
  */
 "use client";
 
@@ -13,6 +13,9 @@ import { drawWaveformBars } from "@/lib/audio-peaks/draw-waveform";
 import { PEAK_BUCKET_SECONDS } from "@/lib/audio-peaks/sample-buckets";
 import { useAudioPeaks } from "@/lib/audio-peaks/use-audio-peaks";
 
+import { clipDbToGain, waveformBarFraction } from "../audio/volume";
+import type { ClipVolumePreviewStore } from "./clip-volume-preview";
+
 export interface TimelineClipWaveformProps {
   src: string;
   inPoint: number;
@@ -22,6 +25,25 @@ export interface TimelineClipWaveformProps {
   /** 片段在时间线上的显示宽度（CSS px） */
   width: number;
   height: number;
+  /** 波形区顶部偏移（CSS px）：音频轨片段从 20px 名称条下方开始；缺省居中 */
+  top?: number;
+  /** 波形前景色 class（如 `text-[var(--timeline-audio-waveform)]`）；缺省主题前景色 */
+  className?: string;
+  /** 绘制不透明度；缺省 0.55 */
+  opacity?: number;
+  /** 条形宽度与间隔（CSS px）；缺省 2px / 1px */
+  barWidth?: number;
+  barGap?: number;
+  /** 纵向对齐；缺省 center */
+  align?: "center" | "bottom";
+  /** 片段音量（dB）；缺省 0 dB */
+  volumeDb?: number;
+  /** 片段静音：波形为空（轨道静音/音量不作用于波形） */
+  muted?: boolean;
+  /** 音量线拖动预览 store：匹配 trackId + clipId 时按预览 dB 实时重绘 */
+  volumePreviewStore?: ClipVolumePreviewStore;
+  trackId?: string;
+  clipId?: string;
 }
 
 export function TimelineClipWaveform({
@@ -31,6 +53,17 @@ export function TimelineClipWaveform({
   sourceDuration,
   width,
   height,
+  top,
+  className,
+  opacity = 0.55,
+  barWidth = 2,
+  barGap = 1,
+  align = "center",
+  volumeDb = 0,
+  muted = false,
+  volumePreviewStore,
+  trackId,
+  clipId,
 }: TimelineClipWaveformProps) {
   const { peaks } = useAudioPeaks(src);
   const theme = useThemeMode();
@@ -42,46 +75,98 @@ export function TimelineClipWaveform({
     const cssWidth = Math.max(1, Math.round(width));
     const cssHeight = Math.max(1, Math.round(height));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.max(1, Math.round(cssWidth * dpr));
-    canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+    const backingWidth = Math.max(1, Math.round(cssWidth * dpr));
+    const backingHeight = Math.max(1, Math.round(cssHeight * dpr));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
-    if (sourceDuration <= 0) return;
-    const from = Math.max(0, Math.min(inPoint, sourceDuration));
-    const to = Math.max(from, Math.min(outPoint, sourceDuration));
-    if (to - from <= 0) return;
 
-    // 主题前景色：绘制在轨道主题底色上，明暗主题都能保持对比度
-    const color = getComputedStyle(canvas).color || "currentColor";
-    ctx.fillStyle = color;
-    ctx.globalAlpha = 0.55;
-    // 桶按 peaks 自己的解码时长排布，片段时间按素材探测时长解释。
-    // 两者可能因元数据与 edit-list 差异而不同：先用源时长定位片段，
-    // 再把该时间点等比映射到峰值桶，避免尾部被错误钳制。
-    drawWaveformBars({
-      channels: peaks.channels,
-      duration: peaks.duration,
-      width: cssWidth,
-      height: cssHeight,
-      bucketSeconds: PEAK_BUCKET_SECONDS,
-      timeAt: (fraction) => (from + fraction * (to - from)) / sourceDuration * peaks.duration,
-      barWidth: 2,
-      barGap: 1,
-      ctx,
+    // 前景色与燃烧色由 canvas 上的 CSS 变量提供，浏览器已解析为可用颜色；
+    // 主题切换会重跑本 effect，预览重绘复用同一解析结果。
+    const style = getComputedStyle(canvas);
+    const color = style.color || "currentColor";
+    const burnColor = style.getPropertyValue("--timeline-audio-waveform-burn").trim() || undefined;
+
+    const previewDbForClip = (): number | null => {
+      const preview = volumePreviewStore?.get();
+      return preview && preview.trackId === trackId && preview.clipId === clipId
+        ? preview.db
+        : null;
+    };
+
+    const draw = (db: number) => {
+      // 预览重绘不改变画布尺寸，避免每帧重建 backing store
+      if (canvas.width !== backingWidth) canvas.width = backingWidth;
+      if (canvas.height !== backingHeight) canvas.height = backingHeight;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssWidth, cssHeight);
+      if (sourceDuration <= 0) return;
+      const from = Math.max(0, Math.min(inPoint, sourceDuration));
+      const to = Math.max(from, Math.min(outPoint, sourceDuration));
+      if (to - from <= 0) return;
+
+      ctx.fillStyle = color;
+      ctx.globalAlpha = opacity;
+      // 桶按 peaks 自己的解码时长排布，片段时间按素材探测时长解释。
+      // 两者可能因元数据与 edit-list 差异而不同：先用源时长定位片段，
+      // 再把该时间点等比映射到峰值桶，避免尾部被错误钳制。
+      // 幅度按 OpenCut 映射：源峰值 × 片段增益；静音片段增益为 0，波形为空。
+      drawWaveformBars({
+        channels: peaks.channels,
+        duration: peaks.duration,
+        width: cssWidth,
+        height: cssHeight,
+        bucketSeconds: PEAK_BUCKET_SECONDS,
+        timeAt: (fraction) => (from + fraction * (to - from)) / sourceDuration * peaks.duration,
+        barWidth,
+        barGap,
+        align,
+        outputGain: muted ? 0 : clipDbToGain(db),
+        fractionAt: waveformBarFraction,
+        burnColor,
+        ctx,
+      });
+      ctx.globalAlpha = 1;
+    };
+
+    draw(previewDbForClip() ?? volumeDb);
+    if (!volumePreviewStore) return;
+    // 音量线拖动只重绘 canvas，不触发 React 重渲染；其他片段的预览不触发本片段重绘。
+    // 提交/取消（store 置空）时按文档 dB 回绘一次，随后由 effect 按新 prop 重绘。
+    let wasPreviewing = previewDbForClip() !== null;
+    return volumePreviewStore.subscribe(() => {
+      const previewDb = previewDbForClip();
+      if (previewDb === null && !wasPreviewing) return;
+      wasPreviewing = previewDb !== null;
+      draw(previewDb ?? volumeDb);
     });
-    ctx.globalAlpha = 1;
-    // 主题色从计算样式读取：主题切换后必须重绘，canvas 不会跟随 CSS 变化
-  }, [peaks, inPoint, outPoint, sourceDuration, width, height, theme]);
+  }, [
+    align,
+    barGap,
+    barWidth,
+    clipId,
+    height,
+    inPoint,
+    muted,
+    opacity,
+    outPoint,
+    peaks,
+    sourceDuration,
+    theme,
+    trackId,
+    volumeDb,
+    volumePreviewStore,
+    width,
+  ]);
 
   if (!peaks) return null;
   return (
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-foreground"
-      style={{ height, width: "100%" }}
+      className={`pointer-events-none absolute left-0 ${className ?? "text-foreground"} ${
+        top === undefined ? "top-1/2 -translate-y-1/2" : ""
+      }`}
+      style={{ height, top, width: "100%" }}
     />
   );
 }

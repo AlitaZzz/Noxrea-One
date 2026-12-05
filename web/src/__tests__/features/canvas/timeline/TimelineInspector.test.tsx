@@ -84,6 +84,13 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     data,
     selection: [],
     selectedTrackId: data.tracks[0].id,
+    volumePreviewStore: {
+      get: () => null,
+      set: () => undefined,
+      subscribe: () => () => undefined,
+    },
+    getSourceAudioCommand: () => null,
+    onSourceAudio: vi.fn(),
     onSetTrackName: vi.fn(),
     onSetTrackVolume: vi.fn(),
     onSetTrackMuted: vi.fn(),
@@ -127,7 +134,7 @@ describe("TimelineInspector 布局与可访问性", () => {
 });
 
 describe("TimelineInspector 音量控件（共享 Slider）", () => {
-  it("片段与轨道音量分别使用 shadcn Slider，并保留 0–1 文档值", () => {
+  it("片段音量使用 dB 滑杆（-60–20，0.1 dB 步进），轨道音量保持百分比", () => {
     const source = videoSource();
     const track = videoTrack([
       { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0.6 },
@@ -138,15 +145,17 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
       selectedTrackId: track.id,
     });
 
-    expect(screen.getByRole("slider", { name: "片段音量" })).toHaveAttribute("aria-valuenow", "60");
+    expect(screen.getByRole("slider", { name: "片段音量" })).toHaveAttribute("aria-valuenow", "0.6");
+    expect(screen.getByText("0.6 dB")).toBeTruthy();
     expect(document.querySelectorAll('[data-slot="slider"]')).toHaveLength(1);
 
     rerenderInspector({ selection: [], selectedTrackId: track.id });
     expect(screen.getByRole("slider", { name: "轨道音量" })).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.getByText("100%")).toBeTruthy();
     expect(document.querySelectorAll('[data-slot="slider"]')).toHaveLength(1);
   });
 
-  it("拖动中不提交历史，交互结束时按 0–1 提交一次", () => {
+  it("拖动中不提交历史，交互结束时按 0.1 dB 提交一次", () => {
     const source = videoSource();
     const track = videoTrack([
       { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0.6 },
@@ -162,7 +171,7 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     const slider = screen.getByRole("slider", { name: "片段音量" });
     fireEvent.keyDown(slider, { key: "ArrowRight" });
     expect(onSetClipVolume).toHaveBeenCalledTimes(1);
-    expect(onSetClipVolume).toHaveBeenCalledWith(track.id, "c1", 0.61);
+    expect(onSetClipVolume).toHaveBeenCalledWith(track.id, "c1", 0.7);
   });
 
   it("外部值变化会同步 Slider，无变化点击不会卡住同步", () => {
@@ -186,7 +195,7 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
         { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0.9 },
       ], track.id)]),
     });
-    expect(screen.getByRole("slider", { name: "片段音量" })).toHaveAttribute("aria-valuenow", "90");
+    expect(screen.getByRole("slider", { name: "片段音量" })).toHaveAttribute("aria-valuenow", "0.9");
   });
 
   it("pointercancel 回滚草稿并恢复外部值同步", () => {
@@ -205,25 +214,25 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     const slider = screen.getByRole("slider", { name: "片段音量" });
     fireEvent.pointerDown(slider);
     fireEvent.keyDown(slider, { key: "ArrowRight" });
-    expect(slider).toHaveAttribute("aria-valuenow", "61");
+    expect(slider).toHaveAttribute("aria-valuenow", "0.7");
     expect(onSetClipVolume).toHaveBeenCalledTimes(1);
 
     fireEvent.pointerCancel(slider);
-    expect(slider).toHaveAttribute("aria-valuenow", "60");
+    expect(slider).toHaveAttribute("aria-valuenow", "0.6");
 
     rerenderInspector({
       data: timelineData([source], [videoTrack([
         { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0.9 },
       ], track.id)]),
     });
-    expect(slider).toHaveAttribute("aria-valuenow", "90");
+    expect(slider).toHaveAttribute("aria-valuenow", "0.9");
     expect(onSetClipVolume).toHaveBeenCalledTimes(1);
   });
 
   it("图片片段不渲染音量 Slider，也不提交音量变更", () => {
     const source = imageSource();
     const track = videoTrack([
-      { id: "i1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 1 },
+      { id: "i1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0 },
     ]);
     const onSetClipVolume = vi.fn();
     renderInspector({
@@ -235,6 +244,113 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
 
     expect(screen.queryByRole("slider", { name: "片段音量" })).toBeNull();
     expect(onSetClipVolume).not.toHaveBeenCalled();
+  });
+});
+
+describe("TimelineInspector 原声分离/恢复入口", () => {
+  function renderClip(
+    source: TimelineVideoSource,
+    clip: TimelineVisualClip,
+    command: ReturnType<TimelineInspectorProps["getSourceAudioCommand"]>,
+    onSourceAudio = vi.fn(),
+  ) {
+    const track = videoTrack([clip]);
+    return renderInspector({
+      data: timelineData([source], [track]),
+      selection: [{ trackId: track.id, clipId: clip.id }],
+      selectedTrackId: track.id,
+      getSourceAudioCommand: () => command,
+      onSourceAudio,
+    });
+  }
+
+  it("可分离时显示「分离音频」，点击携带片段引用", () => {
+    const source = videoSource();
+    const onSourceAudio = vi.fn();
+    renderClip(
+      source,
+      { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0 },
+      { kind: "detach", disabledReason: null },
+      onSourceAudio,
+    );
+
+    expect(screen.getByText("原声")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "分离音频" });
+    expect(button).not.toBeDisabled();
+    fireEvent.click(button);
+    expect(onSourceAudio).toHaveBeenCalledWith("t-video", "c1");
+  });
+
+  it("命令禁用时按钮不可点，并展示禁用原因", () => {
+    const source = videoSource();
+    const onSourceAudio = vi.fn();
+    renderClip(
+      source,
+      { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0 },
+      { kind: "detach", disabledReason: "同源音频片段与片段区间重叠" },
+      onSourceAudio,
+    );
+
+    const button = screen.getByRole("button", { name: "分离音频" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onSourceAudio).not.toHaveBeenCalled();
+    expect(screen.getByText("同源音频片段与片段区间重叠")).toBeTruthy();
+  });
+
+  it("已分离时显示状态标记与「恢复原声」", () => {
+    const source = videoSource();
+    const onSourceAudio = vi.fn();
+    renderClip(
+      source,
+      {
+        id: "c1",
+        sourceId: source.id,
+        start: 0,
+        in: 0,
+        out: 2,
+        volume: 0,
+        sourceAudioEnabled: false,
+      },
+      { kind: "restore", disabledReason: null },
+      onSourceAudio,
+    );
+
+    expect(screen.getByText("原声已分离")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "恢复原声" });
+    fireEvent.click(button);
+    expect(onSourceAudio).toHaveBeenCalledWith("t-video", "c1");
+  });
+
+  it("无音轨视频源显示说明而不是按钮", () => {
+    const source = videoSource({ hasAudio: false, channels: 0 });
+    renderClip(
+      source,
+      { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0 },
+      null,
+      vi.fn(),
+    );
+
+    expect(screen.getByText("该素材没有音轨")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /分离音频|恢复原声/ })).toBeNull();
+  });
+
+  it("音频轨上的视频源片段不显示原声入口，只标注视频原声类型", () => {
+    const source = videoSource();
+    const track = audioTrack([
+      { id: "a1", sourceId: source.id, in: 0, out: 2, start: 0, volume: 0 },
+    ]);
+    const getSourceAudioCommand = vi.fn(() => ({ kind: "detach" as const, disabledReason: null }));
+    renderInspector({
+      data: timelineData([source], [track]),
+      selection: [{ trackId: track.id, clipId: "a1" }],
+      selectedTrackId: track.id,
+      getSourceAudioCommand,
+    });
+
+    expect(screen.getByText("视频原声")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /分离音频|恢复原声/ })).toBeNull();
+    expect(getSourceAudioCommand).not.toHaveBeenCalled();
   });
 });
 
@@ -327,7 +443,7 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
   it("图片片段不显示音量、静音与源内入点/出点", () => {
     const source = imageSource();
     const track = videoTrack([
-      { id: "i1", sourceId: source.id, start: 0, in: 0, out: 5, volume: 1 },
+      { id: "i1", sourceId: source.id, start: 0, in: 0, out: 5, volume: 0 },
     ]);
     const data = timelineData([source], [track]);
     renderInspector({

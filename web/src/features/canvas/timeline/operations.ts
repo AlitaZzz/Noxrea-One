@@ -6,14 +6,18 @@
  * 由编辑器提示，不做静默修正（model-revision v3：主轨首尾相接，覆盖轨与音频轨按绝对起点）。
  */
 import {
+  clampClipVolumeDb,
   clipDurationTicks,
   createTimelineId,
   createTimelineTrack,
   floorToFrame,
   hasVisualClip,
+  isAudibleSource,
+  isAudibleVideoSource,
   nearestTimelinePreset,
   sourceMap,
   sourceUsableDuration,
+  TIMELINE_DEFAULT_CLIP_VOLUME_DB,
   TIMELINE_DEFAULT_IMAGE_DURATION,
   TIMELINE_FPS,
   TIMELINE_MAX_CLIPS,
@@ -42,7 +46,11 @@ export type TimelineEditError =
   | "clip-limit"
   | "invalid-time"
   | "too-short"
-  | "overlap";
+  | "overlap"
+  | "source-audio-missing"
+  | "source-audio-detached"
+  | "source-audio-enabled"
+  | "source-audio-conflict";
 
 export type TimelineEditResult<T = { data: TimelineNodeData }> =
   | ({ ok: true } & T)
@@ -578,9 +586,16 @@ export function setClipVolume(
 ): TimelineEditResult {
   const track = trackById(data, trackId);
   if (!track) return fail("track-missing");
+  const volumeDb = clampClipVolumeDb(volume);
   const next = track.kind === "video"
-    ? mapVisualClip(data, trackId, clipId, (clip) => ({ ...clip, volume: clamp(volume, 0, 1) }))
-    : mapAudioClip(data, trackId, clipId, (clip) => ({ ...clip, volume: clamp(volume, 0, 1) }));
+    ? mapVisualClip(data, trackId, clipId, (clip) => ({
+        ...clip,
+        // 图片片段无音频，音量恒为 0 dB；片段音量单位为 dB（[-60, 20]）
+        volume: sourceById(data, clip.sourceId)?.kind === "image"
+          ? TIMELINE_DEFAULT_CLIP_VOLUME_DB
+          : volumeDb,
+      }))
+    : mapAudioClip(data, trackId, clipId, (clip) => ({ ...clip, volume: volumeDb }));
   return next ? { ok: true, data: next } : fail("track-missing");
 }
 
@@ -595,6 +610,158 @@ export function setClipMuted(
   const next = track.kind === "video"
     ? mapVisualClip(data, trackId, clipId, (clip) => ({ ...clip, muted }))
     : mapAudioClip(data, trackId, clipId, (clip) => ({ ...clip, muted }));
+  return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+interface VideoSourceAudioState {
+  clip: TimelineVisualClip;
+  sourceId: string;
+  startTick: number;
+  endTick: number;
+  enabled: boolean;
+}
+
+/** 可分离/恢复原声的视频轨片段及其布局区间；不可用时返回 null。 */
+function videoSourceAudioState(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+): VideoSourceAudioState | null {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "video") return null;
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return null;
+  const source = sourceById(data, clip.sourceId);
+  if (!source || !isAudibleVideoSource(source)) return null;
+  const layout = trackClipLayouts(track, sourceMap(data.sources)).find(
+    (candidate) => candidate.clip.id === clipId,
+  );
+  if (!layout) return null;
+  return {
+    clip,
+    sourceId: clip.sourceId,
+    startTick: layout.startTick,
+    endTick: layout.endTick,
+    enabled: clip.sourceAudioEnabled !== false,
+  };
+}
+
+/** 音频轨中与给定视频片段同源且时间重叠的片段；分离与恢复共用同一冲突口径。 */
+function hasSourceAudioConflict(
+  data: TimelineNodeData,
+  sourceId: string,
+  startTick: number,
+  endTick: number,
+): boolean {
+  const byId = sourceMap(data.sources);
+  for (const track of data.tracks) {
+    if (track.kind !== "audio") continue;
+    for (const clip of track.clips) {
+      if (clip.sourceId !== sourceId) continue;
+      const source = byId.get(clip.sourceId);
+      if (!source) continue;
+      const clipStart = timelineTicks(clip.start);
+      const clipEnd = clipStart + clipDurationTicks(clip, source);
+      if (startTick < clipEnd && clipStart < endTick) return true;
+    }
+  }
+  return false;
+}
+
+export type TimelineSourceAudioCommand =
+  | { kind: "detach"; disabledReason: null | "clip-limit" | "source-audio-conflict" }
+  | { kind: "restore"; disabledReason: null | "source-audio-conflict" };
+
+/**
+ * 原声分离/恢复入口的统一可执行判定（工具栏、右键菜单、检查器共用）。
+ * 返回 null 表示该片段不适用（非视频轨片段、视频源无音轨、图片或音频片段）。
+ */
+export function sourceAudioCommand(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+): TimelineSourceAudioCommand | null {
+  const state = videoSourceAudioState(data, trackId, clipId);
+  if (!state) return null;
+  const conflict = hasSourceAudioConflict(data, state.sourceId, state.startTick, state.endTick);
+  if (!state.enabled) {
+    return { kind: "restore", disabledReason: conflict ? "source-audio-conflict" : null };
+  }
+  if (conflict) return { kind: "detach", disabledReason: "source-audio-conflict" };
+  if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) {
+    return { kind: "detach", disabledReason: "clip-limit" };
+  }
+  return { kind: "detach", disabledReason: null };
+}
+
+/**
+ * 分离视频片段原声：在同一 source 上新建独立音频片段，并关闭该视频片段原声。
+ * 无音轨、已分离、同源重叠音频或片段数超限时整体失败，不产生部分修改。
+ */
+export function detachClipAudio(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+): TimelineEditResult {
+  const state = videoSourceAudioState(data, trackId, clipId);
+  if (!state) return fail("source-audio-missing");
+  if (!state.enabled) return fail("source-audio-detached");
+  if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
+  if (hasSourceAudioConflict(data, state.sourceId, state.startTick, state.endTick)) {
+    return fail("source-audio-conflict");
+  }
+
+  const clip = state.clip;
+  const byId = sourceMap(data.sources);
+  const audioClip: TimelineAudioClip = {
+    id: createTimelineId(),
+    sourceId: clip.sourceId,
+    in: clip.in,
+    out: clip.out,
+    start: state.startTick / TIMELINE_FPS,
+    volume: clip.volume,
+    ...(clip.muted !== undefined ? { muted: clip.muted } : {}),
+  };
+  // 目标轨：数组顺序中第一条在片段区间空闲的音频轨；全部占用时只在末尾追加一条新轨。
+  const targetTrack = data.tracks.find(
+    (track): track is TimelineAudioTrack =>
+      track.kind === "audio"
+      && !clipsOverlap(track.clips, byId, state.startTick, state.endTick),
+  );
+  let next: TimelineNodeData;
+  if (targetTrack) {
+    next = replaceTrack(data, targetTrack.id, {
+      ...targetTrack,
+      clips: [...targetTrack.clips, audioClip],
+    });
+  } else {
+    const track: TimelineAudioTrack = { ...createTimelineTrack("audio"), clips: [audioClip] };
+    next = { ...data, tracks: [...data.tracks, track] };
+  }
+  const detached = mapVisualClip(next, trackId, clipId, (current) => ({
+    ...current,
+    sourceAudioEnabled: false,
+  }));
+  return detached ? { ok: true, data: detached } : fail("track-missing");
+}
+
+/** 恢复视频片段原声：移除 `sourceAudioEnabled`；存在同源重叠音频时拒绝。 */
+export function restoreClipSourceAudio(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+): TimelineEditResult {
+  const state = videoSourceAudioState(data, trackId, clipId);
+  if (!state) return fail("source-audio-missing");
+  if (state.enabled) return fail("source-audio-enabled");
+  if (hasSourceAudioConflict(data, state.sourceId, state.startTick, state.endTick)) {
+    return fail("source-audio-conflict");
+  }
+  const next = mapVisualClip(data, trackId, clipId, (current) => {
+    const restored: TimelineVisualClip = { ...current };
+    delete restored.sourceAudioEnabled;
+    return restored;
+  });
   return next ? { ok: true, data: next } : fail("track-missing");
 }
 
@@ -638,7 +805,7 @@ export function addClip(
       start: 0,
       in: 0,
       out,
-      volume: 1,
+      volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB,
     };
     if (track.role === "primary") {
       const layouts = trackClipLayouts(track, byId);
@@ -666,7 +833,7 @@ export function addClip(
     };
   }
 
-  if (source.kind !== "audio") return fail("track-kind");
+  if (!isAudibleSource(source)) return fail("track-kind");
   let startTick = requestedTick;
   if (clipsOverlap(track.clips, byId, startTick, startTick + desiredTicks)) {
     startTick = trackEndTicks(track, data.sources);
@@ -679,7 +846,7 @@ export function addClip(
     in: 0,
     out,
     start: startTick / TIMELINE_FPS,
-    volume: 1,
+    volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB,
   };
   return {
     ok: true,
@@ -747,7 +914,7 @@ export function moveClipToTrack(
     if (sourceTrack.id === targetTrack.id) return { ok: true, data };
     if (!Number.isFinite(placement.start)) return fail("invalid-time");
     const source = sourceById(data, audioClip.sourceId);
-    if (!source || source.kind !== "audio") return fail("source-missing");
+    if (!source || !isAudibleSource(source)) return fail("source-missing");
     const durationTicks = clipDurationTicks(audioClip, source);
     const startTick = timelineTicks(placement.start);
     if (startTick < 0) return fail("invalid-time");
@@ -810,7 +977,7 @@ export function moveClipsToTrack(
   for (const member of members) {
     const source = byId.get(member.clip.sourceId);
     if (!source) return fail("source-missing");
-    if (isVideo ? source.kind === "audio" : source.kind !== "audio") return fail("source-missing");
+    if (isVideo ? source.kind === "audio" : !isAudibleSource(source)) return fail("source-missing");
     if (clipDurationTicks(member.clip, source) < 1) return fail("too-short");
   }
 
@@ -987,7 +1154,7 @@ export function moveMoveGroup(
     if (!track || !clip) return fail("track-missing");
     const source = byId.get(clip.sourceId);
     if (!source) return fail("source-missing");
-    if (track.kind === "video" ? source.kind === "audio" : source.kind !== "audio") {
+    if (track.kind === "video" ? source.kind === "audio" : !isAudibleSource(source)) {
       return fail("source-missing");
     }
     const durationTicks = clipDurationTicks(clip, source);
@@ -1269,7 +1436,7 @@ export function moveClip(
   if (!clip) return fail("track-missing");
   const source = sourceById(data, clip.sourceId);
   if (!source) return fail("source-missing");
-  if (track.kind === "video" ? source.kind === "audio" : source.kind !== "audio") {
+  if (track.kind === "video" ? source.kind === "audio" : !isAudibleSource(source)) {
     return fail("source-missing");
   }
   const durationTicks = clipDurationTicks(clip, source);
@@ -1434,7 +1601,7 @@ export function trimClip(
   const clip = track.clips.find((candidate) => candidate.id === clipId);
   if (!clip) return fail("track-missing");
   const source = sourceById(data, clip.sourceId);
-  if (!source || source.kind !== "audio") return fail("source-missing");
+  if (!source || !isAudibleSource(source)) return fail("source-missing");
 
   const deltaTicks = Math.round(delta * TIMELINE_FPS);
   const inTick = timelineTicks(clip.in);
@@ -1529,7 +1696,7 @@ export function splitClip(
 
   const clip = track.clips[index];
   const source = sourceById(data, clip.sourceId);
-  if (!source || source.kind !== "audio") return fail("source-missing");
+  if (!source || !isAudibleSource(source)) return fail("source-missing");
 
   const splitTick = timelineTicks(playhead);
   const startTick = timelineTicks(clip.start);
@@ -1583,7 +1750,7 @@ function cutClipToPlayhead(
     const clip = track.clips.find((candidate) => candidate.id === clipId);
     if (!clip) return fail("track-missing");
     const source = sourceById(data, clip.sourceId);
-    if (!source || source.kind !== "audio") return fail("source-missing");
+    if (!source || !isAudibleSource(source)) return fail("source-missing");
     startTick = timelineTicks(clip.start);
     endTick = startTick + clipDurationTicks(clip, source);
   }

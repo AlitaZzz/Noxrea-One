@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import "@/lib/i18n/config";
+
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  firePointerDown,
+  fireWindowBlur,
+  fireWindowPointerCancel,
+  fireWindowPointerMove,
+  fireWindowPointerUp,
+  stubElementRect,
+} from "@/__tests__/test-utils/pointer-events";
+import { clipDbToLineTop } from "@/features/canvas/timeline/audio/volume";
+import {
+  TimelineClipVolumeLine,
+  type TimelineClipVolumeLineProps,
+} from "@/features/canvas/timeline/editor/TimelineClipVolumeLine";
+
+afterEach(cleanup);
+
+const AREA_HEIGHT = 48;
+
+function renderLine(overrides: Partial<TimelineClipVolumeLineProps> = {}) {
+  const props: TimelineClipVolumeLineProps = {
+    trackId: "t-audio",
+    clipId: "a1",
+    volume: 0,
+    label: "音频素材",
+    areaHeight: AREA_HEIGHT,
+    top: 20,
+    onSelect: vi.fn(),
+    onPreview: vi.fn(),
+    onCommit: vi.fn(),
+    onCancel: vi.fn(),
+    ...overrides,
+  };
+  const view = render(<TimelineClipVolumeLine {...props} />);
+  const area = view.container.firstElementChild;
+  if (!(area instanceof HTMLElement)) throw new Error("音量线容器未渲染");
+  stubElementRect(area, { left: 0, top: 0, width: 200, height: AREA_HEIGHT });
+  const slider = screen.getByRole("slider", { name: "调整 音频素材 的片段音量" });
+  return { ...view, props, slider, area };
+}
+
+function pointerDownAtLineTop(slider: HTMLElement, db: number): void {
+  firePointerDown(slider, {
+    clientY: clipDbToLineTop(db, AREA_HEIGHT),
+    pointerId: 1,
+    button: 0,
+    isPrimary: true,
+  });
+}
+
+describe("TimelineClipVolumeLine 指针交互", () => {
+  it("按下只选中片段；移动合并为预览，松手按最终位置提交一次", () => {
+    const { props, slider } = renderLine();
+    pointerDownAtLineTop(slider, 0);
+    expect(props.onSelect).toHaveBeenCalledTimes(1);
+    expect(props.onPreview).not.toHaveBeenCalled();
+    expect(props.onCommit).not.toHaveBeenCalled();
+
+    // 移到 +20 dB 线位置
+    fireWindowPointerMove(0, 1, clipDbToLineTop(20, AREA_HEIGHT));
+    expect(props.onPreview).toHaveBeenLastCalledWith("t-audio", "a1", 20);
+    const previewCount = vi.mocked(props.onPreview).mock.calls.length;
+
+    fireWindowPointerUp(0, 1, clipDbToLineTop(20, AREA_HEIGHT));
+    expect(props.onCommit).toHaveBeenCalledTimes(1);
+    expect(props.onCommit).toHaveBeenCalledWith("t-audio", "a1", 20);
+    // 松手位置与最后一次移动相同：不重复预览
+    expect(vi.mocked(props.onPreview).mock.calls).toHaveLength(previewCount);
+    expect(props.onCancel).not.toHaveBeenCalled();
+  });
+
+  it("松手位置与最后一次移动不同时，先用最终位置更新预览再提交", () => {
+    const { props, slider } = renderLine({ volume: -6 });
+    pointerDownAtLineTop(slider, -6);
+    fireWindowPointerMove(0, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    fireWindowPointerUp(0, 1, clipDbToLineTop(20, AREA_HEIGHT));
+    expect(props.onPreview).toHaveBeenLastCalledWith("t-audio", "a1", 20);
+    expect(props.onCommit).toHaveBeenCalledWith("t-audio", "a1", 20);
+  });
+
+  it("Escape、pointercancel 与窗口失焦按取消收尾，不提交历史", () => {
+    for (const finish of [
+      () => fireEvent.keyDown(window, { key: "Escape" }),
+      () => fireWindowPointerCancel(1),
+      () => fireWindowBlur(),
+    ]) {
+      vi.clearAllMocks();
+      const { props, slider } = renderLine();
+      pointerDownAtLineTop(slider, 0);
+      fireWindowPointerMove(0, 1, clipDbToLineTop(20, AREA_HEIGHT));
+      finish();
+      expect(props.onCancel).toHaveBeenCalledWith("t-audio", "a1");
+      expect(props.onCommit).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("非主指针或右键不进入拖动会话", () => {
+    const { props, slider } = renderLine();
+    firePointerDown(slider, { clientY: 30, button: 0, isPrimary: false });
+    firePointerDown(slider, { clientY: 30, button: 2, isPrimary: true });
+    expect(props.onSelect).not.toHaveBeenCalled();
+    expect(props.onPreview).not.toHaveBeenCalled();
+    expect(props.onCommit).not.toHaveBeenCalled();
+  });
+
+  it("禁用时不聚焦、不响应指针与键盘", () => {
+    const { props, slider } = renderLine({ disabled: true });
+    expect(slider).toHaveAttribute("aria-disabled", "true");
+    expect(slider).toHaveAttribute("tabindex", "-1");
+    firePointerDown(slider, { clientY: 30 });
+    fireEvent.keyDown(slider, { key: "ArrowUp" });
+    expect(props.onSelect).not.toHaveBeenCalled();
+    expect(props.onCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe("TimelineClipVolumeLine 键盘与可访问性", () => {
+  it("方向键按 0.1 dB、Shift 按 1 dB 提交，Home/End 到边界", () => {
+    const { props, slider } = renderLine({ volume: -6 });
+    fireEvent.keyDown(slider, { key: "ArrowUp" });
+    expect(props.onCommit).toHaveBeenLastCalledWith("t-audio", "a1", -5.9);
+    fireEvent.keyDown(slider, { key: "ArrowDown" });
+    expect(props.onCommit).toHaveBeenLastCalledWith("t-audio", "a1", -6.1);
+    fireEvent.keyDown(slider, { key: "ArrowUp", shiftKey: true });
+    expect(props.onCommit).toHaveBeenLastCalledWith("t-audio", "a1", -5);
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(props.onCommit).toHaveBeenLastCalledWith("t-audio", "a1", -60);
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(props.onCommit).toHaveBeenLastCalledWith("t-audio", "a1", 20);
+  });
+
+  it("键盘事件不冒泡到时间线全局快捷键", () => {
+    const { slider } = renderLine();
+    const windowKeyDown = vi.fn();
+    window.addEventListener("keydown", windowKeyDown);
+    fireEvent.keyDown(slider, { key: "ArrowUp" });
+    expect(windowKeyDown).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", windowKeyDown);
+  });
+
+  it("暴露垂直 slider 语义与 dB 文本；挂载位置对齐名称条下方的波形区", () => {
+    const { slider, area } = renderLine({ volume: -6.02 });
+    expect(slider).toHaveAttribute("aria-orientation", "vertical");
+    expect(slider).toHaveAttribute("aria-valuemin", "-60");
+    expect(slider).toHaveAttribute("aria-valuemax", "20");
+    expect(slider).toHaveAttribute("aria-valuenow", "-6.02");
+    expect(slider).toHaveAttribute("aria-valuetext", "-6.0 dB");
+    expect(area.style.top).toBe("20px");
+    expect(area.style.height).toBe(`${AREA_HEIGHT}px`);
+    expect(screen.getByText("-6.0 dB")).toBeTruthy();
+  });
+});

@@ -80,12 +80,12 @@ function imageSource(overrides: Partial<TimelineImageSource> = {}): TimelineImag
 
 /** 视频片段 fixture：持久化绝对起点 start */
 function videoClip(overrides: Partial<TimelineVisualClip> = {}): TimelineVisualClip {
-  return { id: "c1", sourceId: "s-video", start: 0, in: 0, out: 1, volume: 1, ...overrides };
+  return { id: "c1", sourceId: "s-video", start: 0, in: 0, out: 1, volume: 0, ...overrides };
 }
 
 /** 音频片段 fixture：保留自由起点 start */
 function audioClip(overrides: Partial<TimelineAudioClip> = {}): TimelineAudioClip {
-  return { id: "a1", sourceId: "s-audio", in: 0, out: 1, start: 0, volume: 1, ...overrides };
+  return { id: "a1", sourceId: "s-audio", in: 0, out: 1, start: 0, volume: 0, ...overrides };
 }
 
 function videoTrack(
@@ -216,22 +216,84 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason(withAudioHidden, "tracks");
   });
 
-  it("新建文档写 schemaVersion 3，且只接受 v3", () => {
+  it("新建文档写 schemaVersion 4，接受 v4 并把 v3 读取迁移到 v4", () => {
     const data = createEmptyTimelineData("我的时间线");
-    expect(TIMELINE_SCHEMA_VERSION).toBe(3);
-    expect(data.schemaVersion).toBe(3);
+    expect(TIMELINE_SCHEMA_VERSION).toBe(4);
+    expect(data.schemaVersion).toBe(4);
 
     const parsed = parseTimelineData(data);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.data.schemaVersion).toBe(3);
+    expect(parsed.data.schemaVersion).toBe(4);
     expect(parsed.data.tracks.map((track) => track.kind)).toEqual(["video", "audio"]);
     expect(parsed.data.tracks[0]).toMatchObject({ kind: "video", role: "primary" });
     expect(parsed.data.label).toBe("我的时间线");
 
-    // v1/v2 不迁移，直接按「时间线数据无效」拒绝；其它版本同样拒绝
+    // v1/v2 及更早不迁移，直接按「时间线数据无效」拒绝；其它版本同样拒绝
     for (const version of [1, 2, 0, "3", null]) {
       expectRejectedWithReason({ ...data, schemaVersion: version }, "version");
+    }
+  });
+
+  it("v3→v4 读取迁移：片段线性音量换算为 dB，图片片段 1→0 dB，轨道线性音量不变", () => {
+    const video = videoSource();
+    const audio = audioSource();
+    const image = imageSource();
+    const v4 = makeData(
+      [video, audio, image],
+      [
+        videoTrack([
+          videoClip({ id: "v1", sourceId: video.id, in: 0, out: 1, volume: 0.5 }),
+          videoClip({ id: "i1", sourceId: image.id, start: 1, in: 0, out: 1, volume: 0 }),
+        ], { volume: 0.4 }),
+        audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 1, volume: 0.25 })]),
+      ],
+    );
+    const v3 = {
+      ...v4,
+      schemaVersion: 3,
+      tracks: [
+        { ...v4.tracks[0], volume: 0.4, clips: [
+          { ...(v4.tracks[0].clips[0] as TimelineVisualClip), volume: 0.5 },
+          { ...(v4.tracks[0].clips[1] as TimelineVisualClip), volume: 1 },
+        ] },
+        { ...(v4.tracks[1] as TimelineAudioTrack), clips: [
+          { ...(v4.tracks[1].clips[0] as TimelineAudioClip), volume: 0.25 },
+        ] },
+      ],
+    };
+
+    const parsed = parseTimelineData(v3);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.schemaVersion).toBe(4);
+    const [videoTrackData, audioTrackData] = parsed.data.tracks;
+    if (videoTrackData.kind !== "video" || audioTrackData.kind !== "audio") return;
+    expect(videoTrackData.volume).toBe(0.4);
+    expect(videoTrackData.clips[0].volume).toBeCloseTo(20 * Math.log10(0.5), 10);
+    expect(videoTrackData.clips[1].volume).toBe(0);
+    expect(audioTrackData.clips[0].volume).toBeCloseTo(20 * Math.log10(0.25), 10);
+  });
+
+  it("v3 图片片段 volume 不为 1 时整包拒绝，不做局部修正", () => {
+    const image = imageSource();
+    const v4 = makeData(
+      [image],
+      [videoTrack([videoClip({ id: "i1", sourceId: image.id, in: 0, out: 1, volume: 0 })])],
+    );
+    // v3 图片片段 volume 恒为 1；0 等值不能被静默接受为合法 v4 图片片段
+    for (const volume of [0, 0.5, -6]) {
+      const v3 = {
+        ...v4,
+        schemaVersion: 3,
+        tracks: [
+          {
+            ...v4.tracks[0],
+            clips: [{ ...(v4.tracks[0].clips[0] as TimelineVisualClip), volume }],
+          },
+        ],
+      };
+      expectRejectedWithReason(v3, "tracks");
     }
   });
 
@@ -261,7 +323,7 @@ describe("parseTimelineData", () => {
       in: 1,
       out: 4,
       start: 5,
-      volume: 1,
+      volume: 0,
     });
   });
 
@@ -274,7 +336,7 @@ describe("parseTimelineData", () => {
       [
         videoTrack([
           videoClip({ id: "v1", sourceId: video.id, start: 0, in: 1, out: 4, volume: 0.8, muted: true }),
-          videoClip({ id: "i1", sourceId: image.id, start: 3, in: 0, out: 5, volume: 1 }),
+          videoClip({ id: "i1", sourceId: image.id, start: 3, in: 0, out: 5, volume: 0 }),
         ]),
         audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 2, start: 1 })]),
       ],
@@ -290,7 +352,7 @@ describe("parseTimelineData", () => {
     expect(Object.keys(firstClip)).toEqual(["id", "sourceId", "start", "in", "out", "volume", "muted"]);
     expect(firstClip).toEqual({ id: "v1", sourceId: video.id, start: 0, in: 1, out: 4, volume: 0.8, muted: true });
     expect(Object.keys(secondClip)).toEqual(["id", "sourceId", "start", "in", "out", "volume"]);
-    expect(secondClip).toEqual({ id: "i1", sourceId: image.id, start: 3, in: 0, out: 5, volume: 1 });
+    expect(secondClip).toEqual({ id: "i1", sourceId: image.id, start: 3, in: 0, out: 5, volume: 0 });
 
     const parsedAudioClip = parsedAudioTrack.clips[0];
     expect(Object.keys(parsedAudioClip)).toEqual(["id", "sourceId", "in", "out", "start", "volume"]);
@@ -408,17 +470,21 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason(makeData([imageSource({ width: 0, height: 100 })]), "sources");
   });
 
-  it("拒绝轨道类型与源类型不匹配", () => {
+  it("拒绝轨道类型与源类型不匹配，音频轨接受可提供音频的视频源", () => {
     const video = videoSource();
     const audio = audioSource();
     const image = imageSource();
-    expectRejectedWithReason(
+    const silent = videoSource({ id: "s-silent", src: keyOf(4), hasAudio: false, channels: 0 });
+
+    // 音频轨可引用有声视频源（原声分离/重新放入的合法状态）
+    const parsed = parseTimelineData(
       makeData(
         [video],
-        [audioTrack([{ id: "c1", sourceId: video.id, in: 0, out: 1, start: 0, volume: 1 } as unknown as TimelineAudioClip])],
+        [audioTrack([{ id: "c1", sourceId: video.id, in: 0, out: 1, start: 0, volume: 0 }])],
       ),
-      "tracks",
     );
+    expect(parsed.ok).toBe(true);
+
     expectRejectedWithReason(
       makeData([audio], [videoTrack([videoClip({ id: "c2", sourceId: audio.id })])]),
       "tracks",
@@ -426,7 +492,14 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason(
       makeData(
         [image],
-        [audioTrack([{ id: "c3", sourceId: image.id, in: 0, out: 1, start: 0, volume: 1 } as unknown as TimelineAudioClip])],
+        [audioTrack([{ id: "c3", sourceId: image.id, in: 0, out: 1, start: 0, volume: 0 } as unknown as TimelineAudioClip])],
+      ),
+      "tracks",
+    );
+    expectRejectedWithReason(
+      makeData(
+        [silent],
+        [audioTrack([{ id: "c4", sourceId: silent.id, in: 0, out: 1, start: 0, volume: 0 }])],
       ),
       "tracks",
     );
@@ -484,18 +557,73 @@ describe("parseTimelineData", () => {
     ])).toEqual([[120, 180]]);
   });
 
-  it("图片片段要求 in=0、out≥1 帧、volume=1 且不能静音", () => {
+  it("图片片段要求 in=0、out≥1 帧、volume=0 dB 且不能静音", () => {
     const image = imageSource();
     const build = (clip: Record<string, unknown>) =>
       makeData([image], [videoTrack([clip as unknown as TimelineVisualClip])]);
-    expect(parseTimelineData(build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 5, volume: 1 })).ok).toBe(true);
-    expectRejectedWithReason(build({ id: "c1", sourceId: image.id, start: 0, in: 1, out: 5, volume: 1 }), "tracks");
-    expectRejectedWithReason(build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 0, volume: 1 }), "tracks");
+    expect(parseTimelineData(build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 5, volume: 0 })).ok).toBe(true);
+    expectRejectedWithReason(build({ id: "c1", sourceId: image.id, start: 0, in: 1, out: 5, volume: 0 }), "tracks");
+    expectRejectedWithReason(build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 0, volume: 0 }), "tracks");
+    expectRejectedWithReason(build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 5, volume: 1 }), "tracks");
     expectRejectedWithReason(build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 5, volume: 0.5 }), "tracks");
     expectRejectedWithReason(
-      build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 5, volume: 1, muted: true }),
+      build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 5, volume: 0, muted: true }),
       "tracks",
     );
+  });
+
+  it("sourceAudioEnabled 只允许有声视频源片段，false 保留、true 归一化为缺省", () => {
+    const video = videoSource();
+    const silent = videoSource({ id: "s-silent", src: keyOf(4), hasAudio: false, channels: 0 });
+    const build = (sourceId: string, value: unknown) =>
+      makeData(
+        [video, silent],
+        [videoTrack([{ ...videoClip({ sourceId }), sourceAudioEnabled: value } as unknown as TimelineVisualClip])],
+      );
+
+    const detached = parseTimelineData(build(video.id, false));
+    expect(detached.ok).toBe(true);
+    if (detached.ok) {
+      const track = detached.data.tracks[0];
+      if (track.kind !== "video") return;
+      expect(track.clips[0].sourceAudioEnabled).toBe(false);
+      expect(Object.keys(track.clips[0])).toEqual([
+        "id", "sourceId", "start", "in", "out", "volume", "sourceAudioEnabled",
+      ]);
+    }
+
+    const explicitTrue = parseTimelineData(build(video.id, true));
+    expect(explicitTrue.ok).toBe(true);
+    if (explicitTrue.ok) {
+      const track = explicitTrue.data.tracks[0];
+      if (track.kind !== "video") return;
+      expect("sourceAudioEnabled" in track.clips[0]).toBe(false);
+    }
+
+    for (const [sourceId, value] of [
+      [silent.id, false],
+      [video.id, "false"],
+      [video.id, 0],
+    ] as const) {
+      expectRejectedWithReason(build(sourceId, value), "tracks");
+    }
+  });
+
+  it("音频片段不得携带 sourceAudioEnabled", () => {
+    const video = videoSource();
+    const data = makeData(
+      [video],
+      [audioTrack([{
+        id: "a1",
+        sourceId: video.id,
+        in: 0,
+        out: 1,
+        start: 0,
+        volume: 0,
+        sourceAudioEnabled: false,
+      } as unknown as TimelineAudioClip])],
+    );
+    expectRejectedWithReason(data, "tracks");
   });
 
   it("图片片段可将透明层叠放在覆盖轨上", () => {
@@ -519,15 +647,26 @@ describe("parseTimelineData", () => {
     expect(parseTimelineData(withGap).ok).toBe(true);
   });
 
-  it("拒绝非法音量与静音标记", () => {
+  it("片段音量按 dB 范围 [-60, 20] 校验，轨道音量仍为 0–1 线性", () => {
     const video = videoSource();
     const audio = audioSource();
+    // 边界值合法：+20 dB（10 倍增益）与 -60 dB（可听下限）
+    expect(
+      parseTimelineData(
+        makeData([video], [videoTrack([videoClip({ sourceId: video.id, volume: 20 })])]),
+      ).ok,
+    ).toBe(true);
+    expect(
+      parseTimelineData(
+        makeData([video], [videoTrack([videoClip({ sourceId: video.id, volume: -60 })])]),
+      ).ok,
+    ).toBe(true);
     expectRejectedWithReason(
-      makeData([video], [videoTrack([videoClip({ sourceId: video.id, volume: 1.2 })])]),
+      makeData([video], [videoTrack([videoClip({ sourceId: video.id, volume: 20.1 })])]),
       "tracks",
     );
     expectRejectedWithReason(
-      makeData([video], [videoTrack([videoClip({ sourceId: video.id, volume: -0.1 })])]),
+      makeData([video], [videoTrack([videoClip({ sourceId: video.id, volume: -60.1 })])]),
       "tracks",
     );
     expectRejectedWithReason(
@@ -535,7 +674,7 @@ describe("parseTimelineData", () => {
       "tracks",
     );
     expectRejectedWithReason(
-      makeData([audio], [audioTrack([audioClip({ sourceId: audio.id, volume: 2 })])]),
+      makeData([audio], [audioTrack([audioClip({ sourceId: audio.id, volume: 21 })])]),
       "tracks",
     );
     expectRejectedWithReason(makeData([video], [{ ...videoTrack(), volume: 1.5 }]), "tracks");

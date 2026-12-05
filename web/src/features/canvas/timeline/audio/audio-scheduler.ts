@@ -17,6 +17,7 @@ interface SourceSink {
 }
 
 interface QueuedSource {
+  readonly clipId: string;
   readonly source: AudioBufferSourceNode;
   readonly gain: GainNode;
 }
@@ -26,6 +27,9 @@ const REFILL_INTERVAL_MS = 500;
 const MAX_SCHEDULE_AHEAD_SECONDS = 1;
 const STOP_FADE_SECONDS = 0.008;
 const RESYNC_LATE_BUFFER_COUNT = 5;
+/** 片段绝对线性增益上限：+20 dB = 10 倍；不得按 0–1 截断 */
+const MAX_CLIP_GAIN = 10;
+const PREVIEW_RAMP_SECONDS = 0.01;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -41,6 +45,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private readonly iterators = new Map<string, AsyncGenerator<WrappedAudioBuffer, void, unknown>>();
   private readonly activeClipIds = new Set<string>();
   private readonly queued = new Set<QueuedSource>();
+  private readonly previewGains = new Map<string, number>();
   private readonly waitTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly waitResolvers = new Set<() => void>();
   private master: GainNode | null = null;
@@ -66,6 +71,11 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const liveSources = new Set(clips.map((clip) => clip.sourceId));
     for (const sourceId of [...this.sinks.keys()]) {
       if (!liveSources.has(sourceId)) this.disposeSink(sourceId);
+    }
+    // 预览覆盖只属于当前文档中的片段，避免已删除片段的覆盖值残留。
+    const liveIds = new Set(clips.map((clip) => clip.id));
+    for (const id of [...this.previewGains.keys()]) {
+      if (!liveIds.has(id)) this.previewGains.delete(id);
     }
   }
 
@@ -110,6 +120,20 @@ export class TimelineAudioScheduler implements AudioScheduler {
       this.master.gain.cancelScheduledValues(context.currentTime);
       this.master.gain.linearRampToValueAtTime(this.masterGain, context.currentTime + 0.01);
     }
+  }
+
+  previewGain(id: string, gain: number): void {
+    if (this.disposed || !Number.isFinite(gain)) return;
+    const value = clamp(gain, 0, MAX_CLIP_GAIN);
+    this.previewGains.set(id, value);
+    this.applyQueuedGain(id, value);
+  }
+
+  clearGainPreview(id: string): void {
+    if (this.disposed) return;
+    if (!this.previewGains.delete(id)) return;
+    const clip = this.clips.find((candidate) => candidate.id === id);
+    if (clip) this.applyQueuedGain(id, this.effectiveGainOf(clip));
   }
 
   dispose(): void {
@@ -160,7 +184,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const current = this.clockTime(context);
     const windowEnd = current + this.lookaheadSeconds;
     for (const clip of this.clips) {
-      if (clip.muted || clip.gain <= 0) continue;
+      if (clip.muted || this.effectiveGainOf(clip) <= 0) continue;
       if (this.activeClipIds.has(clip.id)) continue;
       if (clip.timelineEnd <= current) continue;
       if (clip.timelineStart > windowEnd) continue;
@@ -232,12 +256,12 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const source = context.createBufferSource();
     source.buffer = buffer;
     const gain = context.createGain();
-    gain.gain.value = clamp(clip.gain, 0, 1);
+    gain.gain.value = this.effectiveGainOf(clip);
     source.connect(gain);
     gain.connect(this.master);
     source.start(when, offset, duration);
 
-    const queued: QueuedSource = { source, gain };
+    const queued: QueuedSource = { clipId: clip.id, source, gain };
     this.queued.add(queued);
     source.onended = () => {
       this.queued.delete(queued);
@@ -245,6 +269,23 @@ export class TimelineAudioScheduler implements AudioScheduler {
       gain.disconnect();
     };
     return "scheduled";
+  }
+
+  private effectiveGainOf(clip: ScheduledAudioClip): number {
+    return clamp(this.previewGains.get(clip.id) ?? clip.gain, 0, MAX_CLIP_GAIN);
+  }
+
+  /** 按事件 id 更新所有在途节点；不重建 sink、不重启排程。 */
+  private applyQueuedGain(clipId: string, value: number): void {
+    const context = this.context;
+    if (!context) return;
+    const now = context.currentTime;
+    for (const queued of this.queued) {
+      if (queued.clipId !== clipId) continue;
+      queued.gain.gain.cancelScheduledValues(now);
+      queued.gain.gain.setValueAtTime(queued.gain.gain.value, now);
+      queued.gain.gain.linearRampToValueAtTime(value, now + PREVIEW_RAMP_SECONDS);
+    }
   }
 
   private waitUntilCaughtUp(sessionId: number, timelineTime: number): Promise<void> {

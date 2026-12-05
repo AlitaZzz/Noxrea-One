@@ -45,6 +45,7 @@ import {
   TIMELINE_SYNC_HISTORY_SCOPE,
   useCanvasStore,
 } from "@/features/canvas/stores/canvas-store";
+import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import { TimelineCompositor } from "@/features/canvas/timeline/compositor/compositor";
 import type { VideoLayer } from "@/features/canvas/timeline/compositor/types";
 import { useTimelineDraft } from "@/features/canvas/timeline/draft";
@@ -84,11 +85,13 @@ import {
   cutClipLeft,
   cutClipRight,
   deleteClips,
+  detachClipAudio,
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
   moveVideoTrack,
   removeSource,
+  restoreClipSourceAudio,
   setClipMuted,
   setClipVolume,
   setTimelinePreset,
@@ -96,6 +99,7 @@ import {
   setTrackMuted,
   setTrackName,
   setTrackVolume,
+  sourceAudioCommand,
   splitClip,
   type TimelineCrossTrackPlacement,
   type TimelineEditError,
@@ -117,6 +121,7 @@ import { isAbortError } from "@/lib/file-access";
 import { kindOfBlob } from "@/lib/upload-formats";
 import { createDerivedIntentId } from "@/lib/utils/upload-authorization";
 
+import { createClipVolumePreviewStore } from "./clip-volume-preview";
 import { FilmstripRuntimeProvider, useFilmstripRuntimeInstance } from "./filmstrip-runtime";
 import {
   clampSeconds,
@@ -130,6 +135,7 @@ import {
   timelineSpanSeconds,
 } from "./geometry";
 import { resolveTimelineShortcut, shouldSuppressTimelineSelectAll } from "./shortcut-target";
+import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 import { collectTimelineSourceCandidates, type TimelineSourceCandidate } from "./source-candidates";
 import {
   commitClipToNewTrack,
@@ -251,6 +257,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const masterVolumeRef = useRef(1);
   const masterMutedRef = useRef(false);
   const previousPresetKeyRef = useRef(`${initialData.width}x${initialData.height}`);
+  // 音量线拖动预览：只驱动播放引擎轻量增益与检查器显示，按 rAF 合并，不写历史
+  const [volumePreviewStore] = useState(createClipVolumePreviewStore);
+  const volumePreviewRafRef = useRef<number | null>(null);
+  const pendingVolumePreviewRef = useRef<{
+    trackId: string;
+    clipId: string;
+    db: number;
+  } | null>(null);
 
   // 高度目标（auto 重算 / manual 钳制）统一同步到 Resizable 面板；程序化调整不记为交互。
   useEffect(() => {
@@ -928,6 +942,98 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     masterMutedRef.current = next;
     audioMixerRef.current?.setMasterGain(next ? 0 : masterVolumeRef.current);
     setMasterMuted(next);
+  }, []);
+
+  /**
+   * 原声分离/恢复：工具栏、右键菜单与检查器共用同一命令与禁用原因；
+   * 导出中与其它结构编辑一致不可执行。
+   */
+  const getSourceAudioCommand = useCallback(
+    (trackId: string, clipId: string): TimelineSourceAudioUiCommand | null => {
+      const command = sourceAudioCommand(draft.data, trackId, clipId);
+      if (!command) return null;
+      if (exporting) {
+        return { kind: command.kind, disabledReason: t("timeline.tracks.exporting") };
+      }
+      if (command.disabledReason === "clip-limit") {
+        return { kind: command.kind, disabledReason: t("timeline.editError.clip-limit") };
+      }
+      if (command.disabledReason === "source-audio-conflict") {
+        return {
+          kind: command.kind,
+          disabledReason: t("timeline.editError.source-audio-conflict"),
+        };
+      }
+      return { kind: command.kind, disabledReason: null };
+    },
+    [draft.data, exporting, t],
+  );
+
+  const handleSourceAudio = useCallback((trackId: string, clipId: string) => {
+    const command = getSourceAudioCommand(trackId, clipId);
+    if (!command || command.disabledReason !== null) return;
+    applyEdit((current) => command.kind === "detach"
+      ? detachClipAudio(current, trackId, clipId)
+      : restoreClipSourceAudio(current, trackId, clipId));
+  }, [applyEdit, getSourceAudioCommand]);
+
+  /**
+   * 音量线拖动预览：每帧最多写一次播放引擎增益与检查器显示，
+   * 不写草稿、不重建播放文档；预览 gain 与文档投影同公式。
+   */
+  const previewClipVolume = useCallback((trackId: string, clipId: string, db: number) => {
+    pendingVolumePreviewRef.current = { trackId, clipId, db };
+    if (volumePreviewRafRef.current !== null) return;
+    volumePreviewRafRef.current = requestAnimationFrame(() => {
+      volumePreviewRafRef.current = null;
+      const next = pendingVolumePreviewRef.current;
+      if (!next) return;
+      const track = latestDraftRef.current.tracks.find(
+        (candidate) => candidate.id === next.trackId,
+      );
+      if (!track) return;
+      volumePreviewStore.set(next);
+      controllerRef.current?.previewClipGain(
+        next.trackId,
+        next.clipId,
+        track.volume * clipDbToGain(next.db),
+      );
+    });
+  }, [volumePreviewStore]);
+
+  const commitClipVolume = useCallback((trackId: string, clipId: string, db: number) => {
+    if (volumePreviewRafRef.current !== null) {
+      cancelAnimationFrame(volumePreviewRafRef.current);
+      volumePreviewRafRef.current = null;
+    }
+    pendingVolumePreviewRef.current = null;
+    volumePreviewStore.set(null);
+    controllerRef.current?.clearClipGainPreview(trackId, clipId);
+    const current = getDraftData();
+    const clip = current.tracks
+      .find((candidate) => candidate.id === trackId)
+      ?.clips.find((candidate) => candidate.id === clipId);
+    // 与起始值相同不产生历史（单击命中区或键盘回到原值）
+    if (!clip || clip.volume === db) return;
+    applyEdit((data) => setClipVolume(data, trackId, clipId, db));
+  }, [applyEdit, getDraftData, volumePreviewStore]);
+
+  const cancelClipVolume = useCallback((trackId: string, clipId: string) => {
+    if (volumePreviewRafRef.current !== null) {
+      cancelAnimationFrame(volumePreviewRafRef.current);
+      volumePreviewRafRef.current = null;
+    }
+    pendingVolumePreviewRef.current = null;
+    volumePreviewStore.set(null);
+    controllerRef.current?.clearClipGainPreview(trackId, clipId);
+  }, [volumePreviewStore]);
+
+  useEffect(() => () => {
+    if (volumePreviewRafRef.current !== null) {
+      cancelAnimationFrame(volumePreviewRafRef.current);
+      volumePreviewRafRef.current = null;
+    }
+    pendingVolumePreviewRef.current = null;
   }, []);
 
   const splitSelected = useCallback(() => {
@@ -1809,6 +1915,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     data={draft.data}
                     selection={activeSelection}
                     selectedTrackId={activeSelectedTrackId}
+                    volumePreviewStore={volumePreviewStore}
+                    getSourceAudioCommand={getSourceAudioCommand}
+                    onSourceAudio={handleSourceAudio}
                     onSetTrackName={(trackId, name) =>
                       applyEdit((current) => setTrackName(current, trackId, name))}
                     onSetTrackVolume={(trackId, volume) =>
@@ -1899,6 +2008,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   canDelete={deleteDisabledReason === null}
                   deleteDisabledReason={deleteDisabledReason}
                   onDelete={deleteSelected}
+                  getSourceAudioCommand={getSourceAudioCommand}
+                  onSourceAudio={handleSourceAudio}
+                  onClipVolumePreview={previewClipVolume}
+                  onClipVolumeCommit={commitClipVolume}
+                  onClipVolumeCancel={cancelClipVolume}
+                  volumePreviewStore={volumePreviewStore}
                 />
               </FilmstripRuntimeProvider>
             </ResizablePanel>

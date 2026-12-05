@@ -113,23 +113,26 @@ export function buildTimelineExportPlan(
 
   const visualClips: TimelineExportClip[] = [];
   const audioClips: TimelineExportClip[] = [];
+  const exportClipOf = (track: TimelineTrack, layout: TimelineClipLayout): TimelineExportClip => ({
+    track,
+    clip: layout.clip,
+    source: layout.source,
+    layout,
+  });
   for (const trackLayout of layout.tracks) {
-    for (const clipLayout of trackLayout.clips) {
-      const source = clipLayout.source;
-      const entry: TimelineExportClip = {
-        track: trackLayout.track,
-        clip: clipLayout.clip,
-        source,
-        layout: clipLayout,
-      };
-      if (trackLayout.kind === "video") {
+    if (trackLayout.kind === "video") {
+      for (const clipLayout of trackLayout.clips) {
+        const entry = exportClipOf(trackLayout.track, clipLayout);
         if (!isTrackHidden(trackLayout.track)) visualClips.push(entry);
-      } else {
+        // 视频轨原声：有音轨且未分离时才加入音频列表；音频轨片段只在下方分支加入一次。
+        if (!isAudibleVideoSource(clipLayout.source)) continue;
+        if (clipLayout.clip.sourceAudioEnabled === false) continue;
         audioClips.push(entry);
       }
-      if (isAudibleVideoSource(source)) {
-        audioClips.push(entry);
-      }
+      continue;
+    }
+    for (const clipLayout of trackLayout.clips) {
+      audioClips.push(exportClipOf(trackLayout.track, clipLayout));
     }
   }
 

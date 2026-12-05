@@ -33,6 +33,17 @@ describe("timeline i18n", () => {
     expect(zhKeys).toContain("shortcuts.title");
     expect(zhKeys).toContain("inspector.multiSelected");
     expect(zhKeys).toContain("inspector.multiSelectHint");
+    expect(zhKeys).toContain("tracks.detachAudio");
+    expect(zhKeys).toContain("tracks.restoreSourceAudio");
+    expect(zhKeys).toContain("tracks.sourceAudioDetachedBadge");
+    expect(zhKeys).toContain("tracks.clipVolumeLine");
+    expect(zhKeys).toContain("inspector.sourceAudio");
+    expect(zhKeys).toContain("inspector.sourceAudioDetached");
+    expect(zhKeys).toContain("inspector.sourceAudioUnavailable");
+    expect(zhKeys).toContain("inspector.detachAudio");
+    expect(zhKeys).toContain("inspector.restoreSourceAudio");
+    expect(zhKeys).toContain("inspector.videoSourceAudio");
+    expect(zhKeys).toContain("editError.source-audio-conflict");
     expect(valueAt(zh.timeline as Tree, "export.probeFailed").trim()).not.toBe("");
     expect(valueAt(en.timeline as Tree, "export.probeFailed").trim()).not.toBe("");
     for (const key of zhKeys) {

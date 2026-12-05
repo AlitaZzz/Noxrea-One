@@ -28,6 +28,7 @@ import {
 } from "mediabunny";
 
 import { uploadMany } from "@/entities/asset";
+import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
   DEFAULT_IMAGE_CACHE_BYTES,
   DEFAULT_IMAGE_CACHE_ENTRIES,
@@ -556,7 +557,8 @@ async function renderAudioChunk(
   signal: AbortSignal | undefined,
 ): Promise<AudioBuffer> {
   const audible = plan.audioClips.filter((entry) => {
-    if (entry.track.muted || entry.clip.muted || entry.clip.volume <= 0) return false;
+    // 片段音量是 dB，负值是正常衰减不是静音；静音只看轨道/片段 muted。
+    if (entry.track.muted || entry.clip.muted === true) return false;
     const start = entry.layout.startTick / TIMELINE_FPS;
     const end = start + entry.layout.durationTicks / TIMELINE_FPS;
     return start < chunkEnd && end > chunkStart;
@@ -591,8 +593,8 @@ async function renderAudioChunk(
     const sourceEnd = clip.in + (windowEnd - clipStart);
 
     const gain = offline.createGain();
-    // `audible` 已排除静音轨道，这里只需应用轨道与片段音量
-    gain.gain.value = track.volume * clip.volume;
+    // `audible` 已排除静音轨道；片段 dB 换算为线性增益，允许 +20 dB（最大 10 倍）与削波
+    gain.gain.value = track.volume * clipDbToGain(clip.volume);
     gain.connect(offline.destination);
 
     try {

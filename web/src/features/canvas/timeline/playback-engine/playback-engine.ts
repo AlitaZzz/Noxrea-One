@@ -18,6 +18,7 @@ import {
 } from "../preview/preview-scheduler";
 import type { ResolvedTimelineSource } from "../source";
 import { sourceKeyOf,SourceStore } from "../source";
+import { audioEventId } from "./document";
 import type {
   PlaybackEngineDocument,
   PlaybackEngineSink,
@@ -235,6 +236,18 @@ export class PlaybackEngine {
 
   setMasterGain(value: number): void {
     this.audio.setMasterGain(value);
+  }
+
+  /**
+   * 音量线拖动预览：按事件 id（轨道 + 片段）更新排程增益，
+   * 不重建文档、源或音频排程；`gain` 为换算后的绝对线性增益（最大 10）。
+   */
+  previewClipGain(trackId: string, clipId: string, gain: number): void {
+    this.audio.previewGain(audioEventId(trackId, clipId), gain);
+  }
+
+  clearClipGainPreview(trackId: string, clipId: string): void {
+    this.audio.clearGainPreview(audioEventId(trackId, clipId));
   }
 
   /** 画布 backing 重建后重绘当前帧；不改变 transport 状态。 */

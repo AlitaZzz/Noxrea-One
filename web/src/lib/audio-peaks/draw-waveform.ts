@@ -20,6 +20,20 @@ export interface DrawWaveformBarsOptions {
   /** 条形宽度与间隔（CSS 像素） */
   barWidth: number;
   barGap: number;
+  /**
+   * 纵向对齐：`center` 居中并上下各留 2px（既有默认）；
+   * `bottom` 从底部向上绘制并使用完整高度（时间线音频片段对齐 OpenCut）。
+   */
+  align?: "center" | "bottom";
+  /** 输出增益：源峰值乘该值得到输出幅度；仅与 `fractionAt` 同用，缺省 1 */
+  outputGain?: number;
+  /**
+   * 输出幅度 → 条高比例（0–1）。提供时启用 OpenCut 音频片段映射：
+   * 比例为 0 的条不绘制；缺省按线性峰值绘制（静态波形）。
+   */
+  fractionAt?: (outputAmplitude: number) => number;
+  /** 输出幅度 > 1 时条顶叠加的燃烧色；仅与 `fractionAt` 同用 */
+  burnColor?: string;
   /** 绘制上下文，fillStyle 由调用方设定 */
   ctx: CanvasRenderingContext2D;
 }
@@ -34,13 +48,20 @@ export function drawWaveformBars({
   timeAt,
   barWidth,
   barGap,
+  align = "center",
+  outputGain = 1,
+  fractionAt,
+  burnColor,
   ctx,
 }: DrawWaveformBarsOptions): void {
   if (!(duration > 0) || !channels.length) return;
   const bucketCount = channels[0].length;
   if (bucketCount === 0) return;
 
-  const center = height / 2;
+  const baseFillStyle = ctx.fillStyle;
+  const bottomAligned = align === "bottom";
+  // 居中模式上下各留 2px；底部对齐模式使用完整高度
+  const barAreaHeight = bottomAligned ? height : height - 4;
   const step = barWidth + barGap;
   for (let x = 0; x < width; x += step) {
     const seconds = timeAt(x / width);
@@ -50,7 +71,23 @@ export function drawWaveformBars({
     for (const channel of channels) {
       if (bucket < channel.length) amplitude = Math.max(amplitude, Math.abs(channel[bucket]));
     }
-    const barHeight = Math.max(1, Math.min(1, amplitude) * (height - 4));
-    ctx.fillRect(x, center - barHeight / 2, barWidth, barHeight);
+    if (fractionAt) {
+      const outputAmplitude = Math.max(0, amplitude * outputGain);
+      const fraction = Math.min(1, Math.max(0, fractionAt(outputAmplitude)));
+      if (fraction <= 0) continue;
+      const barHeight = Math.max(1, fraction * barAreaHeight);
+      const top = bottomAligned ? height - barHeight : height / 2 - barHeight / 2;
+      ctx.fillRect(x, top, barWidth, barHeight);
+      if (burnColor && outputAmplitude > 1) {
+        // 过 0 dBFS：条顶 1px 燃烧色（OpenCut 对齐）
+        ctx.fillStyle = burnColor;
+        ctx.fillRect(x, top, barWidth, 1);
+        ctx.fillStyle = baseFillStyle;
+      }
+      continue;
+    }
+    const barHeight = Math.max(1, Math.min(1, amplitude) * barAreaHeight);
+    const top = bottomAligned ? height - barHeight : height / 2 - barHeight / 2;
+    ctx.fillRect(x, top, barWidth, barHeight);
   }
 }

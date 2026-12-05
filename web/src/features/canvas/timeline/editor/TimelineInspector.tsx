@@ -11,8 +11,10 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowUpOutlined,
   DownOutlined,
+  SwapOutlined,
   VolumeMuteIcon,
   VolumeUpIcon,
+  WaveIcon,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,6 +24,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import {
   isVisualTrack,
   sourceMap,
+  TIMELINE_CLIP_VOLUME_DB_MAX,
+  TIMELINE_CLIP_VOLUME_DB_MIN,
   TIMELINE_FPS,
   type TimelineClipRef,
   type TimelineNodeData,
@@ -29,62 +33,89 @@ import {
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
 
+import {
+  formatClipVolumeDb,
+  quantizeClipVolumeDb,
+  VOLUME_DB_STEP,
+} from "../audio/volume";
+import { type ClipVolumePreviewStore, useClipVolumePreview } from "./clip-volume-preview";
 import { formatTimelineTime } from "./geometry";
+import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 
 export interface TimelineInspectorProps {
   data: TimelineNodeData;
   selection: readonly TimelineClipRef[];
   selectedTrackId: string | null;
+  /** 音量线拖动预览：检查器片段滑杆只显示该值，不反向提交 */
+  volumePreviewStore: ClipVolumePreviewStore;
   onSetTrackName: (trackId: string, name: string) => void;
   onSetTrackVolume: (trackId: string, volume: number) => void;
   onSetTrackMuted: (trackId: string, muted: boolean) => void;
   onMoveTrack: (trackId: string, direction: -1 | 1) => void;
   onSetClipVolume: (trackId: string, clipId: string, volume: number) => void;
   onSetClipMuted: (trackId: string, clipId: string, muted: boolean) => void;
+  /** 原声分离/恢复与工具栏、右键菜单共用同一命令判定 */
+  getSourceAudioCommand: (trackId: string, clipId: string) => TimelineSourceAudioUiCommand | null;
+  onSourceAudio: (trackId: string, clipId: string) => void;
 }
 
 interface VolumeSliderProps {
   value: number;
+  min: number;
+  max: number;
+  step: number;
   label: string;
+  format: (value: number) => string;
+  /** 外部预览值（音量线拖动）：只显示，不触发提交 */
+  previewValue?: number | null;
   onCommit: (value: number) => void;
 }
 
 /** 滑杆拖动只改本地值，交互提交时才写入一步本地历史 */
-function VolumeSlider({ value, label, onCommit }: VolumeSliderProps) {
-  const valuePct = Math.round(value * 100);
-  const [draftPct, setDraftPct] = useState(valuePct);
+function VolumeSlider({
+  value,
+  min,
+  max,
+  step,
+  label,
+  format,
+  previewValue = null,
+  onCommit,
+}: VolumeSliderProps) {
+  const displayValue = previewValue ?? value;
+  const [draft, setDraft] = useState(displayValue);
   const draggingRef = useRef(false);
-  const draftRef = useRef(valuePct);
+  const draftRef = useRef(displayValue);
 
   useEffect(() => {
     if (draggingRef.current) return;
-    setDraftPct(valuePct);
-    draftRef.current = valuePct;
-  }, [valuePct]);
+    setDraft(displayValue);
+    draftRef.current = displayValue;
+  }, [displayValue]);
 
   const syncDraft = useCallback((next: number) => {
-    setDraftPct(next);
+    setDraft(next);
     draftRef.current = next;
   }, []);
 
   const handleValueChange = useCallback((values: number[]) => {
-    syncDraft(values[0] ?? 0);
-  }, [syncDraft]);
+    syncDraft(values[0] ?? min);
+  }, [min, syncDraft]);
 
   const handleValueCommit = useCallback((values: number[]) => {
     draggingRef.current = false;
-    const committed = values[0] ?? 0;
+    const committed = values[0] ?? min;
     syncDraft(committed);
-    if (committed !== valuePct) onCommit(committed / 100);
-  }, [onCommit, syncDraft, valuePct]);
+    if (committed !== value) onCommit(committed);
+  }, [min, onCommit, syncDraft, value]);
 
   return (
     <div className="flex items-center gap-2">
       <Slider
-        min={0}
-        max={100}
-        step={1}
-        value={[draftPct]}
+        min={min}
+        max={max}
+        step={step}
+        value={[draft]}
         aria-label={label}
         className="min-w-0 flex-1"
         onValueChange={handleValueChange}
@@ -97,11 +128,11 @@ function VolumeSlider({ value, label, onCommit }: VolumeSliderProps) {
         }}
         onPointerCancel={() => {
           draggingRef.current = false;
-          syncDraft(valuePct);
+          syncDraft(displayValue);
         }}
       />
-      <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">
-        {draftPct}%
+      <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">
+        {format(draft)}
       </span>
     </div>
   );
@@ -159,6 +190,20 @@ export function TimelineInspector(props: TimelineInspectorProps) {
     ? trackClipLayouts(clipTrack, sourceById).find((candidate) => candidate.clip.id === clip.id) ?? null
     : null;
   const clipSource = clipLayout?.source ?? (clip ? sourceById.get(clip.sourceId) : undefined);
+  // 音量线拖动预览只影响显示；提交/取消后回到文档值
+  const volumePreview = useClipVolumePreview(props.volumePreviewStore);
+  const clipVolumePreviewDb = clip && clipTrack && volumePreview
+    && volumePreview.trackId === clipTrack.id
+    && volumePreview.clipId === clip.id
+    ? volumePreview.db
+    : null;
+  // 原声入口只属于视频轨上的视频片段；无音轨时命令为 null，显示说明而不是按钮
+  const sourceAudio = clip && clipTrack?.kind === "video" && clipSource?.kind === "video"
+    ? props.getSourceAudioCommand(clipTrack.id, clip.id)
+    : null;
+  const sourceAudioDetached = clip !== undefined
+    && "sourceAudioEnabled" in clip
+    && clip.sourceAudioEnabled === false;
 
   const track: TimelineTrack | undefined = clipTrack
     ?? data.tracks.find((candidate) => candidate.id === props.selectedTrackId);
@@ -222,7 +267,10 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                   )}
                   <p className="text-[11px] text-muted-foreground">
                     {clipSource
-                      ? t(`timeline.sourceKind.${clipSource.kind}`)
+                      ? clipTrack.kind === "audio" && clipSource.kind === "video"
+                        // 音频轨上的视频源片段按轨道角色展示，不显示成普通视频片段
+                        ? t("timeline.inspector.videoSourceAudio")
+                        : t(`timeline.sourceKind.${clipSource.kind}`)
                       : t("timeline.inspector.missingSource")}
                   </p>
                 </section>
@@ -273,9 +321,52 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                     </div>
                     <VolumeSlider
                       value={clip.volume}
+                      min={TIMELINE_CLIP_VOLUME_DB_MIN}
+                      max={TIMELINE_CLIP_VOLUME_DB_MAX}
+                      step={VOLUME_DB_STEP}
                       label={t("timeline.inspector.clipVolume")}
-                      onCommit={(value) => props.onSetClipVolume(clipTrack.id, clip.id, value)}
+                      format={formatClipVolumeDb}
+                      previewValue={clipVolumePreviewDb}
+                      onCommit={(value) =>
+                        props.onSetClipVolume(clipTrack.id, clip.id, quantizeClipVolumeDb(value))}
                     />
+                  </section>
+                )}
+
+                {clipTrack.kind === "video" && clipSource?.kind === "video" && (
+                  <section className="space-y-2 border-t border-border pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {t("timeline.inspector.sourceAudio")}
+                      </span>
+                      {sourceAudioDetached && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {t("timeline.inspector.sourceAudioDetached")}
+                        </span>
+                      )}
+                    </div>
+                    {sourceAudio ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        disabled={sourceAudio.disabledReason !== null}
+                        onClick={() => props.onSourceAudio(clipTrack.id, clip.id)}
+                      >
+                        {sourceAudio.kind === "detach" ? <WaveIcon /> : <SwapOutlined />}
+                        {sourceAudio.kind === "detach"
+                          ? t("timeline.inspector.detachAudio")
+                          : t("timeline.inspector.restoreSourceAudio")}
+                      </Button>
+                    ) : !clipSource.hasAudio ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("timeline.inspector.sourceAudioUnavailable")}
+                      </p>
+                    ) : null}
+                    {sourceAudio?.disabledReason && (
+                      <p className="text-[11px] text-muted-foreground">{sourceAudio.disabledReason}</p>
+                    )}
                   </section>
                 )}
 
@@ -310,9 +401,13 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                     </Button>
                   </div>
                   <VolumeSlider
-                    value={track.volume}
+                    value={Math.round(track.volume * 100)}
+                    min={0}
+                    max={100}
+                    step={1}
                     label={t("timeline.inspector.trackVolume")}
-                    onCommit={(value) => props.onSetTrackVolume(track.id, value)}
+                    format={(value) => `${Math.round(value)}%`}
+                    onCommit={(value) => props.onSetTrackVolume(track.id, value / 100)}
                   />
                 </section>
 

@@ -1,10 +1,14 @@
 /** 把 TimelineNodeData 投影成 PlaybackEngine 的只读文档。 */
+import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
   clipContainsTime,
+  isAudibleSource,
   isAudibleVideoSource,
   isTrackHidden,
   sourceTimeAt,
   TIMELINE_FPS,
+  type TimelineAudibleSource,
+  type TimelineClipLayout,
   timelineLayout,
   type TimelineNodeData,
 } from "@/features/canvas/timeline/model";
@@ -15,8 +19,24 @@ import type {
   VisualFrameRef,
 } from "./types";
 
-function audioEventId(trackId: string, clipId: string): string {
+/** 音频事件身份：轨道 id + 片段 id 的复合编码；模型不保证跨轨 clipId 唯一。 */
+export function audioEventId(trackId: string, clipId: string): string {
   return JSON.stringify([trackId, clipId]);
+}
+
+function audioFrameOf(layout: TimelineClipLayout, source: TimelineAudibleSource): AudioFrameRef {
+  return {
+    id: audioEventId(layout.track.id, layout.clip.id),
+    sourceId: source.id,
+    // 源种类取 source.kind：音频轨上的视频源音频片段按 video 复用视频源解码器。
+    kind: source.kind,
+    src: source.src,
+    timelineStart: layout.startTick / TIMELINE_FPS,
+    timelineEnd: layout.endTick / TIMELINE_FPS,
+    sourceStart: layout.clip.in,
+    gain: layout.track.volume * clipDbToGain(layout.clip.volume),
+    muted: layout.track.muted || layout.clip.muted === true,
+  };
 }
 
 export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngineDocument {
@@ -39,7 +59,7 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
             kind: source.kind,
             src: source.src,
             sourceTime: source.kind === "image" ? 0 : Math.max(0, sourceTimeAt(clipLayout, time)),
-            gain: clipLayout.clip.volume,
+            gain: clipDbToGain(clipLayout.clip.volume),
           });
         }
       }
@@ -48,21 +68,18 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
     audioClips(): readonly AudioFrameRef[] {
       const refs: AudioFrameRef[] = [];
       for (const trackLayout of layout.tracks) {
+        if (trackLayout.kind === "video") {
+          for (const clipLayout of trackLayout.clips) {
+            if (!isAudibleVideoSource(clipLayout.source)) continue;
+            // 已分离原声是「不产生事件」，不是 muted 事件。
+            if (clipLayout.clip.sourceAudioEnabled === false) continue;
+            refs.push(audioFrameOf(clipLayout, clipLayout.source));
+          }
+          continue;
+        }
         for (const clipLayout of trackLayout.clips) {
-          const { track, clip, source } = clipLayout;
-          const kind = trackLayout.kind === "video" ? "video" : "audio";
-          if (kind === "video" && !isAudibleVideoSource(source)) continue;
-          refs.push({
-            id: audioEventId(track.id, clip.id),
-            sourceId: source.id,
-            kind,
-            src: source.src,
-            timelineStart: clipLayout.startTick / TIMELINE_FPS,
-            timelineEnd: clipLayout.endTick / TIMELINE_FPS,
-            sourceStart: clip.in,
-            gain: track.volume * clip.volume,
-            muted: track.muted || clip.muted === true,
-          });
+          if (!isAudibleSource(clipLayout.source)) continue;
+          refs.push(audioFrameOf(clipLayout, clipLayout.source));
         }
       }
       return refs;

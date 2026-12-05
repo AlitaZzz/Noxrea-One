@@ -45,4 +45,114 @@ describe("drawWaveformBars", () => {
     expect(draw([new Float32Array(0)])).not.toHaveBeenCalled();
     expect(draw([new Float32Array(16)], 0)).not.toHaveBeenCalled();
   });
+
+  it("bottom 对齐使用完整高度并从底部向上绘制（OpenCut 音频片段）", () => {
+    const fillRect = vi.fn();
+    drawWaveformBars({
+      channels: [new Float32Array(16).fill(0.5)],
+      duration: 1,
+      width: 30,
+      height: 20,
+      bucketSeconds: 0.064,
+      timeAt: (fraction) => fraction,
+      barWidth: 1,
+      barGap: 1,
+      align: "bottom",
+      ctx: { fillRect } as unknown as CanvasRenderingContext2D,
+    });
+
+    const calls = fillRect.mock.calls as Array<[number, number, number, number]>;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const [x, y, width, height] of calls) {
+      expect(x % 2).toBe(0);
+      expect(width).toBe(1);
+      // 0.5 振幅使用 20px 全高，条带贴底：top + height === height
+      expect(height).toBeCloseTo(10, 10);
+      expect(y).toBeCloseTo(10, 10);
+      expect(y + height).toBeCloseTo(20, 10);
+    }
+    // 居中模式同样振幅只有 (20-4)/2 = 8px；底部对齐使用完整 20px
+    expect(Math.max(...calls.map((call) => call[3]))).toBeGreaterThan(8);
+  });
+
+  it("OpenCut 映射：fractionAt 按比例绘制，0 比例条不绘制", () => {
+    const half = drawMapped({ fractionAt: () => 0.5 });
+    expect(half.length).toBeGreaterThan(0);
+    for (const call of half) {
+      expect(call.height).toBeCloseTo(10, 10);
+      expect(call.y + call.height).toBeCloseTo(20, 10);
+    }
+    expect(drawMapped({ fractionAt: () => 0 })).toHaveLength(0);
+  });
+
+  it("OpenCut 映射：outputGain 先乘峰值再映射", () => {
+    const calls = drawMapped({ outputGain: 0.5, fractionAt: (value) => value });
+    expect(calls.length).toBeGreaterThan(0);
+    // (0.5 峰值 × 0.5 增益) × 20px
+    expect(calls[0].height).toBeCloseTo(5, 10);
+  });
+
+  it("OpenCut 映射：output > 1 时条顶绘制 1px 燃烧色并恢复基础色", () => {
+    const burned = drawMapped({ amplitude: 1.5, fractionAt: () => 1, burnColor: "orange" });
+    expect(burned[0].fillStyle).toBe("");
+    expect(burned[0].height).toBeCloseTo(20, 10);
+    expect(burned[1].fillStyle).toBe("orange");
+    expect(burned[1].y).toBe(0);
+    expect(burned[1].height).toBe(1);
+    expect(burned[2].fillStyle).toBe("");
+    // output 恰好为 1（0 dBFS）不燃烧：每根条只有一次基础色绘制
+    expect(drawMapped({ amplitude: 1, fractionAt: () => 1, burnColor: "orange" })).toHaveLength(15);
+  });
 });
+
+/**
+ * 以身份映射（或给定映射）驱动 OpenCut 绘制路径，记录每次 fillRect 的
+ * 几何与当时的 fillStyle；width 30 / step 2 共 15 根条。
+ */
+function drawMapped({
+  amplitude = 0.5,
+  outputGain = 1,
+  fractionAt,
+  burnColor,
+}: {
+  amplitude?: number;
+  outputGain?: number;
+  fractionAt?: (outputAmplitude: number) => number;
+  burnColor?: string;
+}) {
+  const calls: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    fillStyle: string;
+  }> = [];
+  const state = { fillStyle: "" };
+  const ctx = {
+    get fillStyle() {
+      return state.fillStyle;
+    },
+    set fillStyle(value: string) {
+      state.fillStyle = value;
+    },
+    fillRect: vi.fn((x: number, y: number, width: number, height: number) => {
+      calls.push({ x, y, width, height, fillStyle: state.fillStyle });
+    }),
+  };
+  drawWaveformBars({
+    channels: [new Float32Array(16).fill(amplitude)],
+    duration: 1,
+    width: 30,
+    height: 20,
+    bucketSeconds: 0.064,
+    timeAt: (fraction) => fraction,
+    barWidth: 1,
+    barGap: 1,
+    align: "bottom",
+    outputGain,
+    fractionAt,
+    burnColor,
+    ctx: ctx as unknown as CanvasRenderingContext2D,
+  });
+  return calls;
+}
