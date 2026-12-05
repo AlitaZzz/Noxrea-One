@@ -36,7 +36,7 @@ describe("components/ui/resizable", () => {
     expect(handle).toHaveAttribute("data-testid", "handle");
   });
 
-  it("分隔条采用 6px 布局轨道、1px 居中视觉线与不越界的命中区", () => {
+  it("分隔条采用 6px 布局轨道、按交互状态显示的 1px 线位与不越界的命中区", () => {
     const { container } = render(
       <ResizablePanelGroup orientation="horizontal">
         <ResizablePanel defaultSize={280}>A</ResizablePanel>
@@ -46,9 +46,15 @@ describe("components/ui/resizable", () => {
     );
 
     const handle = container.querySelector('[data-testid="vertical-handle"]')!;
+    const classes = handle.className.split(/\s+/);
     expect(handle.className).toContain("w-1.5");
     expect(handle.className).toContain("before:left-1/2");
     expect(handle.className).toContain("before:w-px");
+    expect(handle.className).toContain("before:bg-transparent");
+    expect(handle.className).toContain("data-[separator=hover]:before:bg-border");
+    expect(handle.className).toContain("data-[separator=active]:before:bg-border");
+    expect(handle.className).toContain("focus-visible:before:bg-border");
+    expect(classes).not.toContain("before:bg-border");
     expect(handle.className).toContain("aria-[orientation=horizontal]:h-1.5");
     expect(handle.className).toContain("aria-[orientation=horizontal]:before:top-1/2");
     expect(handle.className).toContain("aria-[orientation=horizontal]:before:h-px");

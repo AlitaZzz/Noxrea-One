@@ -1712,7 +1712,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           onCancelExport={() => exportAbortRef.current?.abort()}
         />
 
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 px-3 pb-3">
           <ResizablePanelGroup
             orientation="vertical"
             elementRef={timelineGroupRef}
