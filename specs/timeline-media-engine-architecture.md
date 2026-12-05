@@ -280,10 +280,24 @@ AudioScheduler (parallel)
   - 降级：强制 `getContext("webgl2")=null` 时 `compositor.kind=canvas2d` 且预览正常渲染（截图）；再禁用 2D 时 `kind=null`，编辑器正常打开、无崩溃与控制台错误。
   - 请求模型：多次拖动 `preview.request.scrub` 为 41/23/57 次，在飞 `frame.request.scrub` 始终为 1；anchor fallback 只读 AnchorStore，不产生第二路解码。倒退窗口内的 sink/iterator 复用仅由代码检查（`alignSink` 只在目标变化时重建），本次无法直接观测重建次数；2s/30 帧环对 1080p RGBA 仅约 8 帧，覆盖不保证。
   - 关闭释放：相对关闭前，Worker terminate +3、ImageBitmap.close +48、WebGL deleteTexture +40、AudioContext.close +1、blob URL revoke +13（新增 create 0），`engine.dispose` 1 次，anchor 内存归零；Cache Storage 保留 5 条源缓存（设计如此）；canvas 已卸载，无新增 console 错误。
-  - 未覆盖：2 视频 + 2 音频同时发声、纯图片时间线、400 片段胶片条、签名 URL 过期、真实听感/爆音、多轨重叠、长时内存与 20 次往返正式 p95 统计。当前文档没有可无修改复用的上述场景，走查未改用户文档。
+  - 未覆盖：2 视频 + 2 音频同时发声、纯图片时间线、400 片段胶片条、签名 URL 过期、真实听感/爆音、多轨重叠、长时内存与 20 次往返正式 p95 统计。当前文档没有可无修改复用的上述场景，走查未改用户文档（其中 2 视频 + 2 音频、纯图片、多轨重叠与长时内存已在 2026-12-05 补测，见下）。
 - 2026-12-05 修复 anchor fallback 的 latest 门控（按用户确认“修复并补测”；已提交、未推送）：
   - `PreviewScheduler.presentAnchor`：scrub job 在拖动期间允许按自身目标 anchor 上屏，不再要求 `job.target === latest`；`endScrub` 后仍由 exact settle 的 fallback 负责，exact/seek 继续只接受最新目标；任一层缺少 anchor 时仍不绘制。连续拖动不再因单飞冷 seek 未完成而完全无画面。
   - 回归测试：`preview-scheduler.test.ts` 将旧负例改为“连续拖动时在飞 scrub 的旧目标 anchor 允许先上屏”，新增“拖动结束后的旧 scrub anchor 不抢先上屏，由 exact settle 负责”；timeline Vitest 52 文件 / 689 用例通过，`tsc --noEmit` 与变更文件 ESLint 通过。
   - 浏览器复验（本机预览，现有 53s 文档）：50s 冷区拖动 438ms，19 个 preview scrub 请求、1 个在飞 scrub 解码；按下后 103ms 上屏旧目标 anchor（sourceTime 8），824.7ms stale scrub 帧、846.7ms 最新目标 anchor、1574.5ms exact；统计 `preview.anchorPresent` +2、`preview.present.scrub` +1、`preview.stalePresent` +1，无 console 错误。anchor 已进入 20ms fallback 路径，103ms 为包含 `beginScrub` 等待与 rAF 的绝对时间。
-- 尚未验证：导出 MP4 中图片画面逐帧像素、真实音频听感与爆音、真实指针设备下的拖动 CPU 采样、多轨重叠合成、长时间播放与 400 片段内存、明暗主题走查、胶片条冷缓存下的 Range 收益与长项目性能。
+- 2026-12-05 验收补测（浏览器预览；新建隔离验收项目 `验收-媒体引擎-20261205`（`mx9v7fosnztfel`），未改动既有 Test 文档）：
+  - 2 视频 + 2 音频：8s 文档（主轨 24fe→905d，覆盖轨图片，2 条独立音频轨）。1s 时 `visualAt` 返回 2 个视频图层；播放 2.6s 时 AudioContext `running`，4 个音频事件（2 条视频原声投影 + 2 条音频轨）均处于活跃集，`audio.bufferScheduled` 379、`audio.stopFade` 108、上屏 79 帧，无新增 console error。真实听感/爆音仍未验证。
+  - 纯图片：12s、4 片段、0 音频事件；播放 2.2s 上屏 67 帧，跨片段拖动产生 scrub + exact 上屏，无错误。
+  - 多轨重叠：双视频轨在 2–4s 重叠；3s 时 `visualAt` 返回 2 层，播放上屏 `layers=2`（源时间 3.375 / 1.375），无错误。
+  - AudioContext suspended：接管 `resume()` 保持 suspended 时播放 1.2s，画面 36 帧、时间 1.204s（走墙钟，音频 0 次排程）；恢复后 1.2s 再上屏 37 帧、时间 2.418s，无跳时/冻结。
+  - 远程源：播放 Worker 的 decode 消息携带 Blob（2.9MB），无 `url` 字段；SourceStore 命中 Cache Storage。签名 URL 真实过期未触发，缓存 Blob 优先路径由代码与消息形态验证。
+  - 胶片条/长项目（上限调整前）：当时 `TIMELINE_MAX_CLIPS = 50`（上传按钮提示“片段数量已达上限（50）”），验收 10 的“400 片段”无法按当前模型构造；50 片段（当时上限）时间线缩放 12 次后 50 个 clip DOM 全部保留、无 long task；180s 单图片片段 67 个胶片缩略图，滚动/缩放后 67 个全部保留、无 long task。上限调整后的 400 片段复验见下条。
+  - 长时播放：180s 单图片片段连续播放 64.4s，上屏 1923 帧，`usedJSHeapSize` 53.3MB → 55.6MB（暂停后 52.7MB），total 稳定约 63MB；未覆盖完整 180s。
+  - 未完成/无法可信测量：20 次往返正式 p95、真实指针设备拖动 CPU、真实听感/爆音、导出 MP4 图片逐帧像素、真正等待签名 URL 过期；预览页在后台时 rAF/定时器被浏览器节流，未用合成计时结果冒充实时数据。
+  - 发现的验收/模型冲突：验收 10“400 片段”与 `model.ts` 的 `TIMELINE_MAX_CLIPS = 50` 冲突。用户已就该冲突选择「提高上限」（2026-12-05），上限调整为 400，见下条。
+- 2026-12-05 片段总数上限由 50 提高至 400（用户就验收 10 与 `TIMELINE_MAX_CLIPS = 50` 的冲突选择「提高上限」；代码已实现，尚未提交）：
+  - 代码：`model.ts` 的 `TIMELINE_MAX_CLIPS = 400`；`parseTimelineData` 与添加/分割/粘贴/上传/分离入口统一按 400 判定；`timeline.editError.clip-limit` 中英文案改为带 `{{limit}}` 插值，代码统一传常量，避免文案与常量二次漂移；相关测试改为引用 `TIMELINE_MAX_CLIPS`。
+  - 浏览器验证（隔离项目 `验收-媒体引擎-20261205` / `mx9v7fosnztfel`，新增 400 图片片段节点「验收-400片段」，revision 14；单片段 0.5s、总长 200s）：节点卡显示 400 个片段；编辑器打开后上传按钮禁用并提示“片段数量已达上限（400）。”；水平虚拟化生效，滚动位置 0 / 50% / 末端时挂载 clip DOM 206 / 276 / 206 个（中段可见片段 62–337），未全量挂载 400 个；5 个滚动位置无 long task；第二次 fit + 12 次放大循环无 long task（第一次循环出现 375ms / 128ms 一次性长任务，疑为首次 fit/缩放与胶片渲染成本）；播放从 00:00:00 推进到约 01:24。
+  - 测量限制：预览页处于后台，rAF/定时器被浏览器节流，使用 MessageChannel 计时与 rAF 补丁仅为功能证据，不构成可见标签页的真实性能数据；首次缩放的一次性长任务未归因，真实指针拖动 CPU 仍未测。
+- 尚未验证：20 次往返正式 p95（后台页无法可信测量）、真实指针设备拖动 CPU、真实音频听感/爆音、导出 MP4 图片逐帧像素、签名 URL 真实过期、完整 180s 长时播放；400 片段已可构造并完成功能级浏览器复验，但可见标签页真实性能未验证，见上条。
 - 媒体引擎重构主体已随 `ea66b470` 提交，音频分离投影增量随 `ddfd49af` 提交；未推送、未部署。本文顶层仍为「草稿」，待用户确认具体取舍。

@@ -315,7 +315,9 @@ describe("TimelineSourceBin 标签与筛选", () => {
     }
 
     renderBin({ data });
-    const upload = screen.getByRole("button", { name: "上传：片段数量已达上限（50）。" });
+    const upload = screen.getByRole("button", {
+      name: `上传：片段数量已达上限（${TIMELINE_MAX_CLIPS}）。`,
+    });
     expect((upload as HTMLButtonElement).disabled).toBe(true);
   });
 

@@ -1139,7 +1139,7 @@
       "source-missing": "The source no longer exists.",
       "track-missing": "The target track or clip no longer exists.",
       "track-kind": "This source cannot be placed on that track.",
-      "clip-limit": "Clip limit reached (50).",
+      "clip-limit": "Clip limit reached ({{limit}}).",
       "invalid-time": "The playhead is not inside the selected clip.",
       "too-short": "Clips must be at least one frame long.",
       "overlap": "Clips cannot overlap on the same track.",

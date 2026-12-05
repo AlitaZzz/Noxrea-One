@@ -19,6 +19,7 @@ import {
   sourceTimeAt,
   TIMELINE_FPS,
   TIMELINE_FRAME,
+  TIMELINE_MAX_CLIPS,
   TIMELINE_PRESETS,
   TIMELINE_SCHEMA_VERSION,
   type TimelineAudioClip,
@@ -731,12 +732,13 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason({ ...data, tracks: [] }, "tracks");
   });
 
-  it("拒绝超过 50 个片段", () => {
+  it("接受上限片段数并拒绝超过上限", () => {
     const video = videoSource({ duration: 100 });
-    const clips = Array.from({ length: 51 }, (_, index) =>
+    const clips = Array.from({ length: TIMELINE_MAX_CLIPS + 1 }, (_, index) =>
       videoClip({ id: `c${index}`, sourceId: video.id, start: index, in: 0, out: 1 }),
     );
-    expect(parseTimelineData(makeData([video], [videoTrack(clips.slice(0, 50))])).ok).toBe(true);
+    expect(parseTimelineData(makeData([video], [videoTrack(clips.slice(0, TIMELINE_MAX_CLIPS))])).ok)
+      .toBe(true);
     expectRejectedWithReason(makeData([video], [videoTrack(clips)]), "limits");
   });
 

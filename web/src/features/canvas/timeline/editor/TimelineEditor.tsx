@@ -456,7 +456,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   const reportEditError = useCallback(
     (reason: TimelineEditError) => {
-      message.warning(t(`timeline.editError.${reason}`));
+      message.warning(t(`timeline.editError.${reason}`, { limit: TIMELINE_MAX_CLIPS }));
     },
     [message, t],
   );
@@ -961,7 +961,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         return { kind: command.kind, disabledReason: t("timeline.tracks.exporting") };
       }
       if (command.disabledReason === "clip-limit") {
-        return { kind: command.kind, disabledReason: t("timeline.editError.clip-limit") };
+        return {
+          kind: command.kind,
+          disabledReason: t("timeline.editError.clip-limit", { limit: TIMELINE_MAX_CLIPS }),
+        };
       }
       if (command.disabledReason === "source-audio-conflict") {
         return {

@@ -267,7 +267,7 @@ describe("detachClipAudio", () => {
     });
     expect(conflict.data).toEqual(conflictBefore);
 
-    // 50 个片段：视频片段 1 个 + 音频轨 49 个非重叠片段
+    // 片段数达到上限：视频片段 1 个 + 音频轨其余片段非重叠排布
     const full = harness(100);
     const audioTrack = trackById(full.data, full.audioTrackId);
     if (audioTrack.kind !== "audio") throw new Error("audio track missing");

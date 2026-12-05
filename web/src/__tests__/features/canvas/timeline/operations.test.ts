@@ -6,6 +6,7 @@ import {
   parseTimelineData,
   sourceMap,
   TIMELINE_FPS,
+  TIMELINE_MAX_CLIPS,
   type TimelineClipLayout,
   type TimelineNodeData,
   trackClipLayouts,
@@ -696,10 +697,10 @@ describe("分割与删除", () => {
     });
   });
 
-  it("片段数达到 50 时拒绝添加与分割", () => {
+  it("片段数达到上限时拒绝添加与分割", () => {
     const configured = setup("video", 1);
     let data = configured.data;
-    for (let index = 0; index < 50; index += 1) {
+    for (let index = 0; index < TIMELINE_MAX_CLIPS; index += 1) {
       const added = expectOk(addClip(data, configured.sourceId, configured.videoTrackId, 0));
       data = added.data;
     }

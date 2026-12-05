@@ -327,7 +327,7 @@ export function TimelineSourceBin({
       : clipLimitReached
         ? t("timeline.actions.disabledReason", {
             action: t("timeline.bin.upload"),
-            reason: t("timeline.editError.clip-limit"),
+            reason: t("timeline.editError.clip-limit", { limit: TIMELINE_MAX_CLIPS }),
           })
         : t("timeline.bin.upload");
   const uploadButton = (

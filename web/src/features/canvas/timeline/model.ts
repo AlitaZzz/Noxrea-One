@@ -23,7 +23,7 @@ export const TIMELINE_CLIP_VOLUME_DB_MAX = 20 as const;
 export const TIMELINE_DEFAULT_CLIP_VOLUME_DB = 0 as const;
 export const TIMELINE_FPS = 30 as const;
 export const TIMELINE_FRAME = 1 / TIMELINE_FPS;
-export const TIMELINE_MAX_CLIPS = 50;
+export const TIMELINE_MAX_CLIPS = 400;
 const TIMELINE_MAX_LABEL_BYTES = 240;
 const TIMELINE_MAX_LABEL_CHARS = 80;
 const TIMELINE_MAX_TRACK_NAME_BYTES = 120;
@@ -340,7 +340,7 @@ export function isAudibleSource(source: TimelineSource): source is TimelineAudib
   return source.kind === "audio" || isAudibleVideoSource(source);
 }
 
-/** 文档内全部片段数：「素材箱 50 条 / 片段 50 条」上限判定的唯一口径 */
+/** 文档内全部片段数：片段上限判定的唯一口径 */
 export function totalClipCount(data: TimelineNodeData): number {
   return data.tracks.reduce((total, track) => total + track.clips.length, 0);
 }
