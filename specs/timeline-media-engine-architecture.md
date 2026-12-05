@@ -248,7 +248,7 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
-- 2026-12-05 补充预览合成坐标与每层 contain 契约（第 6 节第 6–9 条、验收 15–16）：`RenderDescriptor` 使用画框逻辑坐标，每层 `targetRect = containRect(descriptor.width, descriptor.height, sourceRect.width, sourceRect.height)`；backend 禁止二次 contain 或铺满整框；预览/导出相对矩形一致。对应 `canvas-timeline-node.md` 10.31（已确认，2026-12-05；实现与走查状态见该节 10.31.3）。2026-12-05 已按 10.31 实现预览 descriptor 与后端 contain（已提交，未推送）：`buildPreviewDescriptor` 构造每层 contain，Canvas2D 直接按 `targetRect` 绘制，WebGL2 按 `layerViewportRect` 映射；backend `resize()` 只重建 backing、不写 CSS。同日补浏览器走查（16:9 + 9:16、9:16 + 16:9、1:1/4:3/3:2/2.39:1、1/4 轨、1557×745/1024×768、DPR 2、明暗主题、WebGL2/强制 Canvas2D/Null 降级），逐项证据与端到端导出缺口见 10.31.3 第 5 条，本节不复制。范围外发现：媒体引擎迁移后 `previewBackingSize` 仅被测试引用，生产 compositor 按原始 DPR 分配 backing，10.15.4.1.2 的 2560 长边/4,000,000 像素预算未接入；是否单独立项由用户确认。
+- 2026-12-05 补充预览合成坐标与每层 contain 契约（第 6 节第 6–9 条、验收 15–16）：`RenderDescriptor` 使用画框逻辑坐标，每层 `targetRect = containRect(descriptor.width, descriptor.height, sourceRect.width, sourceRect.height)`；backend 禁止二次 contain 或铺满整框；预览/导出相对矩形一致。对应 `canvas-timeline-node.md` 10.31（已确认，2026-12-05；实现与走查状态见该节 10.31.3）。2026-12-05 已按 10.31 实现预览 descriptor 与后端 contain（已提交并推送 `dfdd16ae`）：`buildPreviewDescriptor` 构造每层 contain，Canvas2D 直接按 `targetRect` 绘制，WebGL2 按 `layerViewportRect` 映射；backend `resize()` 只重建 backing、不写 CSS。同日补浏览器走查与端到端导出对照（16:9 + 9:16、9:16 + 16:9、1:1/4:3/3:2/2.39:1、1/4 轨、1557×745/1024×768、DPR 2、明暗主题、WebGL2/强制 Canvas2D/Null 降级；1080p 成片 1920×1080、8.021s，9:16 图片/视频层内容宽 607–608px 且左右黑边，16:9 层铺满），逐项证据见 10.31.3 第 5 条，本节不复制。范围外发现：媒体引擎迁移后 `previewBackingSize` 仅被测试引用，生产 compositor 按原始 DPR 分配 backing，10.15.4.1.2 的 2560 长边/4,000,000 像素预算未接入；是否单独立项由用户确认。
 - 2026-12-04 用户已明确要求放弃现有架构，不要缝补，而是对齐 OpenReel/OpenCut classic 的优点重构；本文件从旧“已确认”实现 Spec 重写为目标架构草稿。Spec 状态仍为草稿：按项目规则，Agent 不得自行将 Spec 标记为“已确认”。
 - 参考源码已放到本地只读目录并反复核对；OpenCut `main` 是重写空壳，实际参考对象是 `opencut-classic`。
 - 已实现并接入主路径：SourceStore、MasterClock、MediaSessionPool、session-worker、胶片条 URL/Range 帧源、PreviewScheduler、AudioScheduler、PlaybackEngine、WebGL2/Canvas2D compositor。TimelineEditor 已完全使用 PlaybackEngine；旧 `playback/`、`preview/engine.ts`、`preview/image-cache.ts`、`preview/scrub-session.ts` 及对应旧测试已删除，不保留旧预览/音频实现。
@@ -268,7 +268,7 @@ AudioScheduler (parallel)
   - 对同一签名 URL 手动发 `Range: bytes=0-99` 返回 206 / 100B，服务端支持区间请求；网络面板未单独归因胶片 Worker 的 Range 事务（播放 SourceStore 已整文件拉取，浏览器缓存使二者难以区分），冷缓存下 Range 流式的收益未实测。
 - 图片导出已迁移到新引擎：`export/image-cache.ts` 只做位图 LRU，`export/image-source.ts` 用独立 `MediaSessionPool` + URL 直连 Worker 解码；主线程解析地址与凭据，Worker fetch 原图字节。旧 `WorkerHost`、`media-worker.ts`、`SequentialFrameChain`、`FrameCache`、`frame-service/media-id.ts` 及其测试已删除；anchor 帧生成能力已于 2026-12-05 补齐，见下。
 - 导出图片浏览器实测（2026-12-04）：在含 2 个图片片段的 53s 时间线上确认导出 1080p，导出专用 session-worker 收到 3 条图片 decode（预检 144×256，绘制 608×1080 两次），返回 3 帧、0 错误，导出完成后收到 `dispose` 并结束；导出成功并提交输出节点。全程当前页面无 console 错误。
-- 2026-12-05 按用户要求补齐媒体引擎未实现项（已随 `6dc19c2d` 提交，未推送；按用户确认 Spec 仍为草稿）：
+- 2026-12-05 按用户要求补齐媒体引擎未实现项（已随 `6dc19c2d` 提交并推送；按用户确认 Spec 仍为草稿）：
   - Worker 解码：新增 `sample-anchors`，使用独立 anchor `MediaSessionPool`/Worker 与低清 `CanvasSink`（150 帧上限、192px、≥0.5s 间距），保存实际帧时间；回退环改为整个 Worker 共享（30 帧 / 64 MiB scrub 预算），按 `mediaId|version` 隔离，只存 scrub 完整帧，exact 仅接受精确区间命中、scrub 允许回退 2s，命中持有引用计数，克隆完成前被淘汰只标记退役、释放后再关闭位图。
   - 主线程：`AnchorStore` 以 MemoryGovernor anchor 48 MiB 记账；`PreviewScheduler` 对 scrub/seek/exact settle 启用 20ms anchor fallback（scrub 允许在飞旧目标，exact/seek 要求最新目标；全部图层均有 anchor 才上屏，精确帧后到覆盖；播放帧不启用）；SourceStore 接入 Cache Storage（`noxrea-timeline-source-v1`、12 条 / 512 MiB、URL 元数据 LRU、读取失败降级内存），增加加载前 pin 与播放头 ±10s pin（按 1s 播放头时间刷新，pin 超上限仍按 LRU 兜底）；共享 `MediaStats` 计数并仅在开发模式 pause/stop/dispose 输出。
   - 合成纹理键改为实际帧时间的毫秒量化，避免 60fps 相邻帧、anchor 与 exact 在 30fps tick 下撞键；纹理缓存 id 仍包含位图尺寸。
@@ -289,7 +289,7 @@ AudioScheduler (parallel)
   - 请求模型：多次拖动 `preview.request.scrub` 为 41/23/57 次，在飞 `frame.request.scrub` 始终为 1；anchor fallback 只读 AnchorStore，不产生第二路解码。倒退窗口内的 sink/iterator 复用仅由代码检查（`alignSink` 只在目标变化时重建），本次无法直接观测重建次数；2s/30 帧环对 1080p RGBA 仅约 8 帧，覆盖不保证。
   - 关闭释放：相对关闭前，Worker terminate +3、ImageBitmap.close +48、WebGL deleteTexture +40、AudioContext.close +1、blob URL revoke +13（新增 create 0），`engine.dispose` 1 次，anchor 内存归零；Cache Storage 保留 5 条源缓存（设计如此）；canvas 已卸载，无新增 console 错误。
   - 未覆盖：2 视频 + 2 音频同时发声、纯图片时间线、400 片段胶片条、签名 URL 过期、真实听感/爆音、多轨重叠、长时内存与 20 次往返正式 p95 统计。当前文档没有可无修改复用的上述场景，走查未改用户文档（其中 2 视频 + 2 音频、纯图片、多轨重叠与长时内存已在 2026-12-05 补测，见下）。
-- 2026-12-05 修复 anchor fallback 的 latest 门控（按用户确认“修复并补测”；已提交、未推送）：
+- 2026-12-05 修复 anchor fallback 的 latest 门控（按用户确认“修复并补测”；已随 `90879eb8` 提交并推送）：
   - `PreviewScheduler.presentAnchor`：scrub job 在拖动期间允许按自身目标 anchor 上屏，不再要求 `job.target === latest`；`endScrub` 后仍由 exact settle 的 fallback 负责，exact/seek 继续只接受最新目标；任一层缺少 anchor 时仍不绘制。连续拖动不再因单飞冷 seek 未完成而完全无画面。
   - 回归测试：`preview-scheduler.test.ts` 将旧负例改为“连续拖动时在飞 scrub 的旧目标 anchor 允许先上屏”，新增“拖动结束后的旧 scrub anchor 不抢先上屏，由 exact settle 负责”；timeline Vitest 52 文件 / 689 用例通过，`tsc --noEmit` 与变更文件 ESLint 通过。
   - 浏览器复验（本机预览，现有 53s 文档）：50s 冷区拖动 438ms，19 个 preview scrub 请求、1 个在飞 scrub 解码；按下后 103ms 上屏旧目标 anchor（sourceTime 8），824.7ms stale scrub 帧、846.7ms 最新目标 anchor、1574.5ms exact；统计 `preview.anchorPresent` +2、`preview.present.scrub` +1、`preview.stalePresent` +1，无 console 错误。anchor 已进入 20ms fallback 路径，103ms 为包含 `beginScrub` 等待与 rAF 的绝对时间。
@@ -301,11 +301,11 @@ AudioScheduler (parallel)
   - 远程源：播放 Worker 的 decode 消息携带 Blob（2.9MB），无 `url` 字段；SourceStore 命中 Cache Storage。签名 URL 真实过期未触发，缓存 Blob 优先路径由代码与消息形态验证。
   - 胶片条/长项目（上限调整前）：当时 `TIMELINE_MAX_CLIPS = 50`（上传按钮提示“片段数量已达上限（50）”），验收 10 的“400 片段”无法按当前模型构造；50 片段（当时上限）时间线缩放 12 次后 50 个 clip DOM 全部保留、无 long task；180s 单图片片段 67 个胶片缩略图，滚动/缩放后 67 个全部保留、无 long task。上限调整后的 400 片段复验见下条。
   - 长时播放：180s 单图片片段连续播放 64.4s，上屏 1923 帧，`usedJSHeapSize` 53.3MB → 55.6MB（暂停后 52.7MB），total 稳定约 63MB；未覆盖完整 180s。
-  - 未完成/无法可信测量：20 次往返正式 p95、真实指针设备拖动 CPU、真实听感/爆音、导出 MP4 图片逐帧像素、真正等待签名 URL 过期；预览页在后台时 rAF/定时器被浏览器节流，未用合成计时结果冒充实时数据。
+  - 未完成/无法可信测量：20 次往返正式 p95、真实指针设备拖动 CPU、真实听感/爆音、真正等待签名 URL 过期（导出 MP4 图片/视频逐帧像素已由 10.31 端到端对照覆盖，见 `canvas-timeline-node.md` 10.31.3 第 5 条）；预览页在后台时 rAF/定时器被浏览器节流，未用合成计时结果冒充实时数据。
   - 发现的验收/模型冲突：验收 10“400 片段”与 `model.ts` 的 `TIMELINE_MAX_CLIPS = 50` 冲突。用户已就该冲突选择「提高上限」（2026-12-05），上限调整为 400，见下条。
-- 2026-12-05 片段总数上限由 50 提高至 400（用户就验收 10 与 `TIMELINE_MAX_CLIPS = 50` 的冲突选择「提高上限」；代码已实现，尚未提交）：
+- 2026-12-05 片段总数上限由 50 提高至 400（用户就验收 10 与 `TIMELINE_MAX_CLIPS = 50` 的冲突选择「提高上限」；代码已实现，已随 `6d0cdde3` 提交并推送）：
   - 代码：`model.ts` 的 `TIMELINE_MAX_CLIPS = 400`；`parseTimelineData` 与添加/分割/粘贴/上传/分离入口统一按 400 判定；`timeline.editError.clip-limit` 中英文案改为带 `{{limit}}` 插值，代码统一传常量，避免文案与常量二次漂移；相关测试改为引用 `TIMELINE_MAX_CLIPS`。
   - 浏览器验证（隔离项目 `验收-媒体引擎-20261205` / `mx9v7fosnztfel`，新增 400 图片片段节点「验收-400片段」，revision 14；单片段 0.5s、总长 200s）：节点卡显示 400 个片段；编辑器打开后上传按钮禁用并提示“片段数量已达上限（400）。”；水平虚拟化生效，滚动位置 0 / 50% / 末端时挂载 clip DOM 206 / 276 / 206 个（中段可见片段 62–337），未全量挂载 400 个；5 个滚动位置无 long task；第二次 fit + 12 次放大循环无 long task（第一次循环出现 375ms / 128ms 一次性长任务，疑为首次 fit/缩放与胶片渲染成本）；播放从 00:00:00 推进到约 01:24。
   - 测量限制：预览页处于后台，rAF/定时器被浏览器节流，使用 MessageChannel 计时与 rAF 补丁仅为功能证据，不构成可见标签页的真实性能数据；首次缩放的一次性长任务未归因，真实指针拖动 CPU 仍未测。
-- 尚未验证：20 次往返正式 p95（后台页无法可信测量）、真实指针设备拖动 CPU、真实音频听感/爆音、导出 MP4 图片逐帧像素、签名 URL 真实过期、完整 180s 长时播放；400 片段已可构造并完成功能级浏览器复验，但可见标签页真实性能未验证，见上条。
-- 媒体引擎重构主体已随 `ea66b470` 提交，音频分离投影增量随 `ddfd49af` 提交；未推送、未部署。本文顶层仍为「草稿」，待用户确认具体取舍。
+- 尚未验证：20 次往返正式 p95（后台页无法可信测量）、真实指针设备拖动 CPU、真实音频听感/爆音、签名 URL 真实过期、完整 180s 长时播放（导出 MP4 图片/视频逐帧像素已由 10.31 端到端对照覆盖）；400 片段已可构造并完成功能级浏览器复验，但可见标签页真实性能未验证，见上条。
+- 媒体引擎重构主体已随 `ea66b470` 提交，音频分离投影增量随 `ddfd49af` 提交；已推送至 origin/main，未部署。本文顶层仍为「草稿」，待用户确认具体取舍。
