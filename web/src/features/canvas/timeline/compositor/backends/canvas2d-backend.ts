@@ -1,8 +1,8 @@
 /**
  * Canvas2D 降级后端：与 WebGL2 backend 共享 descriptor 和语义。
  */
-import { containRect } from "../../preview/frame";
 import type { Canvas2DCompositorOptions, CompositorBackend, RenderDescriptor } from "../types";
+import { resizeBacking } from "./backing";
 
 export class Canvas2DBackend implements CompositorBackend {
   readonly kind = "canvas2d" as const;
@@ -19,16 +19,7 @@ export class Canvas2DBackend implements CompositorBackend {
   }
 
   resize(width: number, height: number): void {
-    const nextWidth = Math.max(1, Math.round(width * this.dpr));
-    const nextHeight = Math.max(1, Math.round(height * this.dpr));
-    if (this.canvas.width !== nextWidth || this.canvas.height !== nextHeight) {
-      this.canvas.width = nextWidth;
-      this.canvas.height = nextHeight;
-    }
-    const cssWidth = `${width}px`;
-    const cssHeight = `${height}px`;
-    if (this.canvas.style.width !== cssWidth) this.canvas.style.width = cssWidth;
-    if (this.canvas.style.height !== cssHeight) this.canvas.style.height = cssHeight;
+    resizeBacking(this.canvas, width, height, this.dpr);
   }
 
   render(descriptor: RenderDescriptor): void {
@@ -38,20 +29,14 @@ export class Canvas2DBackend implements CompositorBackend {
     context.fillStyle = descriptor.background;
     context.fillRect(0, 0, descriptor.width, descriptor.height);
     for (const layer of descriptor.layers) {
-      const rect = containRect(
-        layer.targetRect.width,
-        layer.targetRect.height,
-        layer.bitmap.width,
-        layer.bitmap.height,
-      );
       context.save();
       context.globalAlpha = layer.opacity;
       context.drawImage(
         layer.bitmap,
-        layer.targetRect.x + rect.x,
-        layer.targetRect.y + rect.y,
-        rect.width,
-        rect.height,
+        layer.targetRect.x,
+        layer.targetRect.y,
+        layer.targetRect.width,
+        layer.targetRect.height,
       );
       context.restore();
     }

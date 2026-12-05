@@ -47,8 +47,8 @@ import {
 } from "@/features/canvas/stores/canvas-store";
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import { TimelineCompositor } from "@/features/canvas/timeline/compositor/compositor";
-import type { VideoLayer } from "@/features/canvas/timeline/compositor/types";
 import { useTimelineDraft } from "@/features/canvas/timeline/draft";
+import { buildPreviewDescriptor } from "@/features/canvas/timeline/editor/preview-descriptor";
 import type { TimelinePreviewErrorNotice } from "@/features/canvas/timeline/editor/preview-error-notice";
 import { commitTimelineOutputNode } from "@/features/canvas/timeline/export/output-node";
 import {
@@ -109,7 +109,6 @@ import {
 } from "@/features/canvas/timeline/operations";
 import type { PlaybackEngineSink } from "@/features/canvas/timeline/playback-engine";
 import { PlaybackEngine, playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
-import { playheadVideoFrame } from "@/features/canvas/timeline/playback-engine/playhead-video-frame";
 import { previewFrameRect } from "@/features/canvas/timeline/preview/frame";
 import { CacheStorageSourceCache, SourceStore } from "@/features/canvas/timeline/source";
 import {
@@ -620,34 +619,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     compositorRef.current = new TimelineCompositor(canvas, window.devicePixelRatio || 1, stats);
     const sink: PlaybackEngineSink = {
       present(frames, target) {
-        const layers: VideoLayer[] = [];
-        frames.forEach((frame, index) => {
-          if (!frame) return;
-          const layerTarget = target.layers[index];
-          layers.push({
-            kind: layerTarget.source.kind === "image" ? "image" : "video",
-            // 使用实际帧时间：anchor 帧与请求目标时间不同，不能共用纹理键。
-            frameKey: playheadVideoFrame(layerTarget.source.id, frame.sourceTime),
-            bitmap: frame.bitmap,
-            sourceRect: { x: 0, y: 0, width: frame.bitmap.width, height: frame.bitmap.height },
-            targetRect: {
-              x: 0,
-              y: 0,
-              width: frameSizeRef.current.width,
-              height: frameSizeRef.current.height,
-            },
-            opacity: 1,
-            alpha: false,
-          });
-        });
-        if (visibleRef.current) compositorRef.current?.render({
-          tick: Math.round(target.time * TIMELINE_FPS),
-          revision: descriptorRevisionRef.current,
+        if (!visibleRef.current) return;
+        compositorRef.current?.render(buildPreviewDescriptor({
+          frames,
+          target,
           width: frameSizeRef.current.width,
           height: frameSizeRef.current.height,
-          background: "#000000",
-          layers,
-        });
+          revision: descriptorRevisionRef.current,
+        }));
       },
       setPlayhead(time) {
         applyPlayheadUi(time);
@@ -695,6 +674,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       }
       const next = pendingBacking;
       pendingBacking = null;
+      frameSizeRef.current = next;
       compositorRef.current?.resize(next.width, next.height);
       engine.redraw();
     };
@@ -708,6 +688,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const data = latestDraftRef.current;
       const frame = previewFrameRect(stageWidth, stageHeight, data.width, data.height);
       if (frame.width <= 0 || frame.height <= 0) return;
+      canvas.style.left = `${frame.x}px`;
+      canvas.style.top = `${frame.y}px`;
       canvas.style.width = `${frame.width}px`;
       canvas.style.height = `${frame.height}px`;
       const dpr = window.devicePixelRatio || 1;
@@ -1789,11 +1771,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                         <Card className="@container/preview-transport flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0">
               <div
                 ref={previewStageRef}
-                className="relative flex min-h-0 flex-1 items-center justify-center bg-neutral-900"
+                className="relative min-h-0 flex-1 overflow-hidden bg-neutral-900"
               >
                 <canvas
                   ref={bindPreviewCanvas}
-                  className="block"
+                  className="absolute block"
                   aria-label={t("timeline.preview.canvas")}
                 />
                 {exporting && (

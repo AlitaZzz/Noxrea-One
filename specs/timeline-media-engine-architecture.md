@@ -1,6 +1,6 @@
 # Timeline Media Engine Architecture（时间线媒体引擎架构重构）
 
-状态：草稿（2026-12-04）。用户已明确放弃在当前实现上继续缝补，要求对齐 OpenReel/OpenCut classic 的优点完整重构媒体引擎；当前文档只记录目标架构、边界和验收，不代表用户已确认具体取舍。确认不等同于数据库变更、生产部署、提交或推送授权。实现进度与验证结果见「当前状态」。
+状态：草稿（2026-12-04；2026-12-05 补充第 6 节预览合成坐标与每层 contain 契约）。用户已明确放弃在当前实现上继续缝补，要求对齐 OpenReel/OpenCut classic 的优点完整重构媒体引擎；当前文档只记录目标架构、边界和验收，不代表用户已确认具体取舍。确认不等同于数据库变更、生产部署、提交或推送授权。实现进度与验证结果见「当前状态」。
 
 > 本文是时间线预览、轨道图、播放头拖动、视频/音频解码的顶层替代 Spec。旧 Spec 中与本文冲突的预览、拖动、解码、合成规则均被本文替代；不再保留旧实现兼容层。
 
@@ -142,6 +142,10 @@ AudioScheduler (parallel)
 3. WebGL2 为主路径，Canvas2D/Null 为降级；纹理按源帧身份 + 尺寸复用，纹理缓存有界 LRU。
 4. 输出合成只处理视频/图片、alpha、contain/cover、轨道顺序；静态层 contentHash 纹理复用为后续扩展点。
 5. compositor 不读取像素回主线程；截图/诊断不得依赖 `preserveDrawingBuffer: false` 下的 `toDataURL()`。
+6. **描述符坐标**：`RenderDescriptor.width/height` 是预览画框的逻辑尺寸（与合成宽高比一致），不是 backing 像素，也不是舞台尺寸；`sourceRect`/`targetRect` 使用该逻辑坐标系。backend 在 `resize()` 中按 DPR 把逻辑尺寸映射到 backing（10.15.4.1.2 的 2560 长边/4,000,000 像素预算为目标状态，接入状态见「当前状态」），并在绘制时对 `targetRect` 做同一比例映射；`resize()` 只更新 backing 与 viewport，不写 canvas CSS 尺寸，画布 CSS 几何由 node Spec 10.31 的预览视口负责；不得在 backend 内按 canvas CSS/舞台尺寸重新推导图层矩形。
+7. **每层 contain**：调用方为每个可见视频/图片层计算 `targetRect = containRect(descriptor.width, descriptor.height, sourceRect.width, sourceRect.height)`；`sourceRect` 表示源裁剪，`targetRect` 是唯一目标几何。本期 `fit` 固定为 contain，不启用 cover；层内未覆盖区域保持透明。backend 必须严格按 `targetRect` 绘制：WebGL2 以 `targetRect` 映射 viewport，不得把纹理铺满整框；Canvas2D 直接 `drawImage` 到 `targetRect`，不得在目标矩形内二次 contain/letterbox；Null 跳过。最终黑底只在最底层可见，由 descriptor.background 清屏。本期 `sourceRect` 恒为完整位图；若未来引入源裁剪，两个后端必须同时按同一 `sourceRect` 采样/裁剪。
+8. **预览/导出一致**：导出在输出画布上使用同一 contain 语义计算目标矩形；同一层目标矩形占画框的比例在预览与导出中一致。预览 backing、CSS 放大、DPR、画框逻辑尺寸变化只改变采样分辨率与绝对像素，不得改变相对几何或把某层拉伸。
+9. **视口不属于 compositor**：预览舞台裁剪、画布 mount、传输条隔离由 `specs/canvas-timeline-node.md` 10.31 规定；compositor 只消费画框逻辑尺寸与 descriptor，不读取 DOM 尺寸、滚动位置或传输条布局。
 
 ### 7. 内存与可观测性
 
@@ -205,12 +209,15 @@ AudioScheduler (parallel)
 12. 走查：同源拖动、跨源拖动、2视频+2音频、纯图片、首次无 anchor、采样中拖动、取消拖动、明暗主题。
 13. 音频投影一致性：同一文档下，预览投影产出的音频事件与导出计划 `audioClips` 的片段集合一致（忽略各自结构差异）；起点/终点按 layout tick 口径一致，增益按 `track.volume * 10^(clip.volume/20)`、静音按 `track.muted || clip.muted === true` 的派生口径一致；视频轨片段按 `sourceAudioEnabled !== false` 筛选；同一素材分割成两段后两段都能独立排程。
 14. 音量线预览通道：拖动期间按事件 id 更新已排队与在途 `GainNode`，之后进入 lookahead 的同一片段也使用覆盖值；提交/取消后覆盖值清除，不泄漏到下一次播放；全过程不调用 `setDocument`、不重建源或排程。
+15. 16:9 画框 + 9:16 位图：`targetRect` 宽高比等于位图宽高比，水平居中，左右透明；16:9 + 16:9 铺满；9:16 画框 + 16:9 位图上下透明；WebGL2 与 Canvas2D 对同一 descriptor 的绘制矩形一致（取整误差内）；导出同一层相对矩形一致。
+16. DPR/backing/画框逻辑尺寸变化时，`targetRect` 的相对几何保持一致（只按画框逻辑尺寸等比缩放），不出现某层被拉伸；同 descriptor 去重与 `compositor.resize` 语义不变；舞台裁剪与传输条隔离由 `canvas-timeline-node.md` 10.31 验收覆盖。
 
 ## 与现有 Spec 的关系
 
 | 现有 Spec / 条款 | 处理 |
 | --- | --- |
 | `specs/canvas-timeline-node.md` 5.1–5.12「预览引擎规则」 | 预览/解码实现由本文第 2、3、4、5、6 节替代；其中 5.7 的轨道/片段音量、静音业务规则继续有效，由本文第 5 节引用 |
+| `specs/canvas-timeline-node.md` 10.31「预览图层 contain 与预览视口裁剪」 | 视口裁剪、画布 mount 与传输条隔离由该节定义；本文第 6 节第 6–9 条定义 compositor 坐标与每层 contain，二者互相引用，不重复正文 |
 | `specs/canvas-timeline-node.md` 10.9.4「暂停态 seek 帧门控与合并」 | 由本文第 4 节替代 |
 | `specs/canvas-timeline-node.md` 10.14.1「重定位单飞」 | 由本文第 3、4 节替代 |
 | `specs/canvas-timeline-node.md` 10.15「胶片条」与 10.15.11 | 由本文第 3、7 节替代 |
@@ -241,6 +248,7 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
+- 2026-12-05 补充预览合成坐标与每层 contain 契约（第 6 节第 6–9 条、验收 15–16）：`RenderDescriptor` 使用画框逻辑坐标，每层 `targetRect = containRect(descriptor.width, descriptor.height, sourceRect.width, sourceRect.height)`；backend 禁止二次 contain 或铺满整框；预览/导出相对矩形一致。对应 `canvas-timeline-node.md` 10.31（已确认，2026-12-05；实现与走查状态见该节 10.31.3）。2026-12-05 已按 10.31 实现预览 descriptor 与后端 contain（已提交，未推送）：`buildPreviewDescriptor` 构造每层 contain，Canvas2D 直接按 `targetRect` 绘制，WebGL2 按 `layerViewportRect` 映射；backend `resize()` 只重建 backing、不写 CSS。同日补浏览器走查（16:9 + 9:16、9:16 + 16:9、1:1/4:3/3:2/2.39:1、1/4 轨、1557×745/1024×768、DPR 2、明暗主题、WebGL2/强制 Canvas2D/Null 降级），逐项证据与端到端导出缺口见 10.31.3 第 5 条，本节不复制。范围外发现：媒体引擎迁移后 `previewBackingSize` 仅被测试引用，生产 compositor 按原始 DPR 分配 backing，10.15.4.1.2 的 2560 长边/4,000,000 像素预算未接入；是否单独立项由用户确认。
 - 2026-12-04 用户已明确要求放弃现有架构，不要缝补，而是对齐 OpenReel/OpenCut classic 的优点重构；本文件从旧“已确认”实现 Spec 重写为目标架构草稿。Spec 状态仍为草稿：按项目规则，Agent 不得自行将 Spec 标记为“已确认”。
 - 参考源码已放到本地只读目录并反复核对；OpenCut `main` 是重写空壳，实际参考对象是 `opencut-classic`。
 - 已实现并接入主路径：SourceStore、MasterClock、MediaSessionPool、session-worker、胶片条 URL/Range 帧源、PreviewScheduler、AudioScheduler、PlaybackEngine、WebGL2/Canvas2D compositor。TimelineEditor 已完全使用 PlaybackEngine；旧 `playback/`、`preview/engine.ts`、`preview/image-cache.ts`、`preview/scrub-session.ts` 及对应旧测试已删除，不保留旧预览/音频实现。

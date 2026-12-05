@@ -4,7 +4,9 @@
 import { frameKeyString } from "../../frame-service/frame-key";
 import { DEFAULT_MEMORY_BUDGET } from "../../frame-service/memory-governor";
 import type { Canvas2DCompositorOptions, CompositorBackend, RenderDescriptor } from "../types";
+import { resizeBacking } from "./backing";
 import { TextureLru } from "./texture-lru";
+import { layerViewportRect } from "./webgl2-viewport";
 
 interface TextureEntry {
   readonly texture: WebGLTexture;
@@ -105,18 +107,15 @@ export class WebGL2Backend implements CompositorBackend {
   }
 
   resize(width: number, height: number): void {
-    const dpr = globalThis.devicePixelRatio ?? 1;
-    const nextWidth = Math.max(1, Math.round(width * dpr));
-    const nextHeight = Math.max(1, Math.round(height * dpr));
-    if (this.canvas.width !== nextWidth || this.canvas.height !== nextHeight) {
-      this.canvas.width = nextWidth;
-      this.canvas.height = nextHeight;
-      this.gl.viewport(0, 0, nextWidth, nextHeight);
+    const backing = resizeBacking(
+      this.canvas,
+      width,
+      height,
+      globalThis.devicePixelRatio ?? 1,
+    );
+    if (backing.changed) {
+      this.gl.viewport(0, 0, backing.width, backing.height);
     }
-    const cssWidth = `${width}px`;
-    const cssHeight = `${height}px`;
-    if (this.canvas.style.width !== cssWidth) this.canvas.style.width = cssWidth;
-    if (this.canvas.style.height !== cssHeight) this.canvas.style.height = cssHeight;
   }
 
   render(descriptor: RenderDescriptor): void {
@@ -149,14 +148,14 @@ export class WebGL2Backend implements CompositorBackend {
       }
       gl.bindTexture(gl.TEXTURE_2D, entry.texture);
       gl.uniform1f(alphaLocation, layer.opacity);
-      const x = layer.targetRect.x / descriptor.width * 2 - 1;
-      const y = 1 - (layer.targetRect.y + layer.targetRect.height) / descriptor.height * 2;
-      gl.viewport(
-        Math.round(x / 2 * canvas.width + canvas.width / 2),
-        Math.round(y / 2 * canvas.height + canvas.height / 2),
-        Math.max(1, Math.round(layer.targetRect.width * (canvas.width / descriptor.width))),
-        Math.max(1, Math.round(layer.targetRect.height * (canvas.height / descriptor.height))),
+      const viewport = layerViewportRect(
+        layer.targetRect,
+        descriptor.width,
+        descriptor.height,
+        canvas.width,
+        canvas.height,
       );
+      gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     gl.bindVertexArray(null);
