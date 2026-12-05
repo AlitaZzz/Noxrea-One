@@ -13,11 +13,11 @@ import {
 
 function plan(ticks: number[]): FilmstripPlan {
   return {
-    tileHeight: 53,
-    displayTileWidth: 94,
+    tileHeight: 62,
+    displayTileWidth: 110,
     decodeWidth: 120,
     decodeHeight: 64,
-    tiles: ticks.map((tick, index) => ({ index, left: index * 94, width: 94, tick })),
+    tiles: ticks.map((tick, index) => ({ index, left: index * 110, width: 110, tick })),
     ticks,
   };
 }

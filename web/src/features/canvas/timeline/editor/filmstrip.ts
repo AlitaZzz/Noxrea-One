@@ -2,9 +2,10 @@
  * 轨道片段缩略条纯函数（规则 10.15.2 / 10.15.3.2–3.3 / 10.15.3.5）。
  *
  * 块几何、采样时间、帧钳制与解码尺寸都在这里计算；组件与调度器只消费结果。
- * 采样块不是雪碧图：每块对应源时间栅格上的一个时间点，块宽由块高 × 源显示宽高比派生。
- * 栅格以源时间 0 为原点、由片段的像素/秒比例映射；裁剪 in/out 只改变可见栅格范围，
- * 已存在块的采样时间与宽度不随裁剪变化，两端由片段容器裁剪。
+ * 采样块不是雪碧图：每块对应片段源时间轴上的一个时间区间，块宽由块高 × 源显示宽高比派生。
+ * 栅格以片段起点 clip.in 为锚、由片段的像素/秒比例映射；第 i 块左边缘对应片段内
+ * i × displayTileWidth / pixelsPerSecond，采样取块中心；块 0 从 clip.in 起排，
+ * 不采样 in 之前的源帧；右端超出片段的部分由片段容器裁剪。
  * 图片片段复用同一块几何，但按 `planPosterStrip` 重复平铺同一张海报：没有采样、
  * 解码或缓存，块内容只由片段宽度与源宽高决定。
  */
@@ -23,15 +24,9 @@ export const FILMSTRIP_SOURCE_OPEN_TIMEOUT_MS = 20_000;
 export const FILMSTRIP_TILE_TIMEOUT_MS = 5_000;
 export const FILMSTRIP_SOURCE_TOTAL_TIMEOUT_MS = 300_000;
 
-/** 片段上下各 4px 内缩；轨道行与片段各 1px 边框（border-box），内容高度当前 53px */
-const FILMSTRIP_CLIP_INSET_Y = 4;
-const FILMSTRIP_TRACK_BORDER_Y = 1;
+/** 片段根节点上下各 1px 边框（border-box），内边距盒（胶片容器）高度当前 62px */
 const FILMSTRIP_CLIP_BORDER_Y = 1;
-export const FILMSTRIP_TILE_HEIGHT =
-  TIMELINE_TRACK_HEIGHT -
-  FILMSTRIP_CLIP_INSET_Y * 2 -
-  FILMSTRIP_TRACK_BORDER_Y -
-  FILMSTRIP_CLIP_BORDER_Y * 2;
+export const FILMSTRIP_TILE_HEIGHT = TIMELINE_TRACK_HEIGHT - FILMSTRIP_CLIP_BORDER_Y * 2;
 
 /**
  * 胶片有效 DPR：排块、解码尺寸、组件订阅代次与缓存键统一使用该值。
@@ -40,6 +35,32 @@ export const FILMSTRIP_TILE_HEIGHT =
  */
 export function normalizeFilmstripDpr(rawDpr: number): number {
   return Math.min(Math.max(Number.isFinite(rawDpr) ? rawDpr : 1, 1), FILMSTRIP_MAX_DPR);
+}
+
+/**
+ * 胶片显示/解码代次几何（10.15.13.3）：显示块宽 + 整数解码尺寸。
+ * 精确计划直接使用其解码尺寸；临时海报计划没有解码尺寸时按同一公式推导，
+ * 使同宽高比的临时计划与精确计划得到同一代次，不强制重挂（10.15.13.3）。
+ */
+export function filmstripPlanGeometry(input: {
+  displayTileWidth: number;
+  tileHeight: number;
+  dpr: number;
+  decodeWidth?: number;
+  decodeHeight?: number;
+}): string {
+  const dpr = normalizeFilmstripDpr(input.dpr);
+  const decodeHeight =
+    input.decodeHeight ?? Math.max(1, Math.round(FILMSTRIP_LOGICAL_DECODE_HEIGHT * dpr));
+  const decodeWidth =
+    input.decodeWidth ??
+    Math.max(
+      1,
+      Math.round(
+        input.displayTileWidth * (FILMSTRIP_LOGICAL_DECODE_HEIGHT / input.tileHeight) * dpr,
+      ),
+    );
+  return `${input.displayTileWidth}|${decodeWidth}|${decodeHeight}`;
 }
 
 export interface FilmstripTile {
@@ -173,9 +194,10 @@ export function planPosterStrip(input: PosterStripPlanInput): PosterStripPlan | 
 /**
  * 计算一个片段的胶片计划；宽 <1px、时长 <1 帧、尺寸非法或没有可采样帧时返回 null。
  *
- * 第 `index` 块采样源时间 `index × displayTileWidth / pixelsPerSecond`；片段内可见的
- * 栅格索引为与 `[clip.in, clip.out)` 相交的范围，块数还受源帧数与 63 上限约束。
- * `displayTileWidth` 下限保证块数上限 63；放大的块由 `object-cover` 居中裁切。
+ * 第 `index` 块左边缘对应片段内时间 `index × displayTileWidth / pixelsPerSecond`，
+ * 采样取块中心 `(index + 0.5) × displayTileWidth / pixelsPerSecond`（相对 `clip.in`）；
+ * 块 0 从片段起点起排，不采样 `clip.in` 之前的源帧。块数受源帧数与 63 上限约束；
+ * `displayTileWidth` 下限保证块数不超过 63；放大的块由 `object-cover` 居中裁切。
  */
 export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
   const { clipIn, clipOut, clipWidth, displayWidth, displayHeight } = input;
@@ -205,19 +227,12 @@ export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
   if (!geometry) return null;
   const { tileHeight, displayTileWidth } = geometry;
   const pixelsPerSecond = clipWidth / duration;
-  const inPixels = clipIn * pixelsPerSecond;
-  const outPixels = clipOut * pixelsPerSecond;
-  const startIndex = Math.floor(inPixels / displayTileWidth + 1e-9);
-  const rawEndIndex = Math.ceil(outPixels / displayTileWidth - 1e-9);
+  const gridCount = Math.ceil(clipWidth / displayTileWidth - 1e-9);
   const availableFrames = outTick - inTick;
   // 块数受源帧数与 63 上限约束；1 帧片段只排 1 块，不重复铺同一帧
-  const endIndex = Math.min(
-    rawEndIndex,
-    startIndex + FILMSTRIP_MAX_TILES,
-    startIndex + availableFrames,
-  );
-  if (endIndex <= startIndex) return null;
-  // 片段只有 1 帧时边缘栅格块可能覆盖到 in 之前；此时直接采样片段帧
+  const tileCount = Math.min(gridCount, FILMSTRIP_MAX_TILES, availableFrames);
+  if (tileCount < 1) return null;
+  // 片段只有 1 帧时块中心可能落到片段外；此时直接采样片段帧
   const singleFrameTick = availableFrames === 1 ? Math.max(inTick, firstPlayableTick) : null;
 
   const dpr = normalizeFilmstripDpr(input.dpr);
@@ -229,14 +244,18 @@ export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
 
   const tiles: FilmstripTile[] = [];
   const tickSet = new Set<number>();
-  for (let index = startIndex; index < endIndex; index += 1) {
-    // 块宽恒定；两端超出片段的部分由容器的 overflow-hidden 裁剪，不缩窄末块
-    const left = index * displayTileWidth - inPixels;
-    const sampleSeconds = (index * displayTileWidth) / pixelsPerSecond;
-    // 取采样时刻所在帧（向下取整），保证 tick / fps < clip.out
+  for (let index = 0; index < tileCount; index += 1) {
+    // 块宽恒定；右端超出片段的部分由容器的 overflow-hidden 裁剪，不缩窄末块
+    const left = index * displayTileWidth;
+    const sampleSeconds =
+      clipIn + ((index + 0.5) * displayTileWidth) / pixelsPerSecond;
+    // 取块中心所在帧（向下取整），钳制到片段内最后一帧，保证 tick / fps < clip.out
     const tick =
       singleFrameTick ??
-      Math.max(firstPlayableTick, Math.floor(sampleSeconds * TIMELINE_FPS + 1e-9));
+      Math.min(
+        Math.max(firstPlayableTick, Math.floor(sampleSeconds * TIMELINE_FPS + 1e-9)),
+        outTick - 1,
+      );
     tiles.push({ index, left, width: displayTileWidth, tick });
     tickSet.add(tick);
   }

@@ -67,7 +67,7 @@ describe("TimelineClipImagePoster（10.15.3.5）", () => {
     expect(poster.closest("[data-timeline-poster-strip]")).toBeNull();
 
     const tiles = Array.from(layer?.querySelectorAll("img") ?? []);
-    expect(tiles).toHaveLength(5);
+    expect(tiles).toHaveLength(4);
     expect(new Set(tiles.map((tile) => tile.getAttribute("src")))).toEqual(
       new Set(["https://media.test/poster.webp"]),
     );
@@ -77,7 +77,7 @@ describe("TimelineClipImagePoster（10.15.3.5）", () => {
     expect(tiles[0].className).toContain("object-cover");
     expect(Number.parseFloat(tiles[0].style.left)).toBe(0);
     expect(Number.parseFloat(tiles[0].style.width)).toBeCloseTo(TILE_16_9, 5);
-    expect(Number.parseFloat(tiles[4].style.left)).toBeCloseTo(4 * TILE_16_9, 5);
+    expect(Number.parseFloat(tiles[3].style.left)).toBeCloseTo(3 * TILE_16_9, 5);
 
     // 多个块共享同一地址：只有海报元素上报加载失败
     fireEvent.error(tiles[0]);
@@ -99,11 +99,11 @@ describe("TimelineClipImagePoster（10.15.3.5）", () => {
 
   it("片段宽度变化只重排块数与位置，块内容不变", () => {
     const { container, rerender } = render(<TimelineClipImagePoster {...PROPS} clipOut={10} />);
-    expect(container.querySelectorAll("[data-timeline-poster-strip] img")).toHaveLength(5);
+    expect(container.querySelectorAll("[data-timeline-poster-strip] img")).toHaveLength(4);
 
     rerender(<TimelineClipImagePoster {...PROPS} clipWidth={800} clipOut={20} />);
     const tiles = container.querySelectorAll("[data-timeline-poster-strip] img");
-    expect(tiles).toHaveLength(9);
+    expect(tiles).toHaveLength(8);
     expect(new Set(Array.from(tiles, (tile) => tile.getAttribute("src"))).size).toBe(1);
   });
 

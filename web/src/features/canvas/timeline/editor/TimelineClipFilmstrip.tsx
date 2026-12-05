@@ -1,21 +1,26 @@
 /**
- * 视频片段块内的客户端胶片层（规则 10.15.3.4 / 10.15.12）。
+ * 视频片段块内的客户端胶片层（规则 10.15.3.4 / 10.15.12 / 10.15.13）。
  *
  * 订阅的唯一依据是观察器给出的相交状态：没有 IntersectionObserver 时没有相交知识，
  * 不订阅也不渲染 tile，避免钉死缓存。相交片段离开观察范围时退订并卸载 tile；
- * 缺块的槽位按 10.15.12 渲染同几何的逐块封面回退，真实 tile 就绪后原位替换，
+ * 缺块的槽位按 10.15.12 渲染同几何的逐块回退，真实 tile 就绪后原位替换，
  * 不露出单张连续海报。
+ *
+ * 显示计划按实时 `clipWidth` 同步生成（10.15.13.1），解码订阅仍按 150ms 防抖后的
+ * 宽度重订。纯缩放且解码尺寸不变时保留已有槽位的 DOM 与已显示 URL，只在尾部增删
+ * 槽位；已显示 URL 按槽位 index 保留到新解码计划交付同槽位块时原位替换。裁剪切点、
+ * 有效 DPR 或解码尺寸（含 63 块密度下限）变化构成新代次，旧代 URL 不跨代复用。
+ *
+ * 缺块回退来源按 10.15.12.2：优先复用当前已解码块中按 index 最近者（并列取左侧），
+ * 没有已解码块时才使用片段海报 URL；二者都不可用时不渲染。回退块只复用既有 URL，
+ * 不新增请求、不挂 `onError`、不写缓存键。
  *
  * 导出挂起时停止观察、退订并保留已挂载 tile 可见；新解码由运行时冻结统一阻断，
  * 缺块槽位同样以逐块回退填充。恢复后必须等观察器给出新的相交回调，不沿用旧状态。
  *
- * 内层按「订阅代次 + 显示块宽 + 有效 DPR」作为 key：正式订阅的裁剪切点或有效 DPR
- * 变化时整层重挂载，旧 `<img>` 与非引用先随卸载移除，再由新订阅取块，避免旧代画面或
- * URL 串代；只读预览代次保持稳定，拖动中逐帧变化只换几何，不重挂载。原始
- * `devicePixelRatio` 在钳制范围内变化时有效 DPR 不变，不重挂载。
- *
- * 可视裁剪拖动按当前预览 `in/out` 与宽度渲染完整窗口：只读缓存命中块直接显示，
- * 缺失槽位逐块封面回退，不平移基线订阅层（10.15.3.2.4）。
+ * 可预览裁剪（cacheOnly）按当前预览 `in/out` 与宽度渲染完整窗口：只读缓存命中块
+ * 直接显示，缺失槽位逐块回退，不平移基线订阅层（10.15.3.2.4）；该模式没有正式
+ * 订阅，槽位 key 不带代次，拖动中逐帧变化只换几何，不重挂载。
  *
  * 海报地址由片段块解析并经 props 传入：本组件只消费同一地址渲染回退块，
  * 不另取 `?w=`、不新增解码、缓存或服务端请求；地址未就绪或加载失败时不渲染
@@ -30,6 +35,7 @@ import type { FilmstripPlan, PosterStripPlan } from "./filmstrip";
 import {
   FILMSTRIP_ROOT_MARGIN,
   FILMSTRIP_ZOOM_DEBOUNCE_MS,
+  filmstripPlanGeometry,
   normalizeFilmstripDpr,
   planPosterStrip,
 } from "./filmstrip";
@@ -53,7 +59,7 @@ export interface TimelineClipFilmstripProps {
    * 决定相交状态，首次非相交回调不得卸载快照块。
    */
   initialSnapshot?: boolean;
-  /** 片段块已解析的视频海报地址：缺块槽位的逐块封面回退（10.15.12）；未就绪/失败为 null */
+  /** 片段块已解析的视频海报地址：缺块槽位的逐块回退（10.15.12）；未就绪/失败为 null */
   posterUrl?: string | null;
   /** 海报重挂令牌：同一地址重试时强制回退块重新加载（10.15.12.5） */
   posterReloadToken?: number;
@@ -65,7 +71,10 @@ interface FilmstripTilesProps {
   src: string;
   clipIn: number;
   clipOut: number;
+  /** 实时显示宽度：显示计划立即按它排块（10.15.13.1） */
   clipWidth: number;
+  /** 防抖后的订阅宽度：解码计划只按它重订（10.15.13.2） */
+  requestWidth: number;
   dpr: number;
   cacheOnly: boolean;
   initialSnapshot: boolean;
@@ -79,8 +88,67 @@ interface FilmstripTilesProps {
 }
 
 interface FilmstripTilesState {
-  plan: FilmstripPlan | null;
+  /** 已交付 URL 所属解码计划的代次；null 表示尚未收到计划 */
+  generation: string | null;
+  /** 槽位 index → 已交付 blob URL；按 index 保留以穿越纯缩放（10.15.13.3） */
   urls: ReadonlyMap<number, string>;
+}
+
+const EMPTY_URLS: ReadonlyMap<number, string> = new Map();
+
+function planBase(src: string, clipIn: number, clipOut: number, dpr: number): string {
+  return `${src}|${clipIn}|${clipOut}|${dpr}`;
+}
+
+/**
+ * 计划代次：`src`/`in`/`out`/有效 DPR + 显示块宽 + 解码尺寸（10.15.13.3）。
+ * 临时海报计划缺解码尺寸时按同一公式推导，同宽高比时与精确计划同代次。
+ */
+function planGeneration(
+  base: string,
+  plan: FilmstripPlan | PosterStripPlan,
+  dpr: number,
+): string {
+  const exact = "decodeWidth" in plan;
+  return `${base}|${filmstripPlanGeometry({
+    displayTileWidth: plan.displayTileWidth,
+    tileHeight: plan.tileHeight,
+    dpr,
+    decodeWidth: exact ? plan.decodeWidth : undefined,
+    decodeHeight: exact ? plan.decodeHeight : undefined,
+  })}`;
+}
+
+/** 解码计划 tick → 槽位 index 映射；同一 tick 的多个槽位共享同一 URL */
+function urlsByIndex(
+  plan: FilmstripPlan,
+  urls: ReadonlyMap<number, string>,
+): Map<number, string> {
+  const byIndex = new Map<number, string>();
+  for (const tile of plan.tiles) {
+    const url = urls.get(tile.tick);
+    if (url) byIndex.set(tile.index, url);
+  }
+  return byIndex;
+}
+
+/** 最近已解码块：按槽位 index 绝对差，并列取较小 index（左侧） */
+function nearestUrl(
+  urls: ReadonlyMap<number, string>,
+  index: number,
+  displayedIndices: ReadonlySet<number>,
+): string | undefined {
+  let bestIndex = -1;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidateIndex of urls.keys()) {
+    if (candidateIndex === index || !displayedIndices.has(candidateIndex)) continue;
+    const distance = Math.abs(candidateIndex - index);
+    if (distance < bestDistance || (distance === bestDistance && candidateIndex < bestIndex)) {
+      bestIndex = candidateIndex;
+      bestDistance = distance;
+    }
+  }
+  return bestIndex >= 0 ? urls.get(bestIndex) : undefined;
 }
 
 function FilmstripTiles({
@@ -88,6 +156,7 @@ function FilmstripTiles({
   clipIn,
   clipOut,
   clipWidth,
+  requestWidth,
   dpr,
   cacheOnly,
   initialSnapshot,
@@ -99,41 +168,47 @@ function FilmstripTiles({
 }: FilmstripTilesProps) {
   const runtime = useFilmstripRuntime();
   const previewOnly = cacheOnly && !initialSnapshot;
-  const currentState = (): FilmstripTilesState => {
-    if (!runtime) return { plan: null, urls: new Map() };
-    // 预览态与可见的正式挂载都允许从缓存播种：裁剪提交/取消会按新代次重挂内层，
-    // 若运行时已有同几何缓存块，首帧直接沿用，不能退回逐块海报造成松手闪动。
-    // 离屏正式挂载仍不消费缓存，避免绑定可能已释放的 blob URL。
-    if (!(cacheOnly || initialSnapshot || visible)) return { plan: null, urls: new Map() };
-    const plan = runtime.cachedPlan({ src, clipIn, clipOut, clipWidth, dpr, cacheOnly });
-    return { plan, urls: plan ? runtime.cachedTiles(plan, src) : new Map() };
-  };
-  const [state, setState] = useState<FilmstripTilesState>(currentState);
-  const activeState = previewOnly ? currentState() : state;
-  const { plan, urls } = activeState;
+  const showTiles = visible || keepMounted;
+  const base = planBase(src, clipIn, clipOut, dpr);
 
-  useEffect(() => {
-    // 只读预览直接消费缓存，不建立正式订阅；否则拖动中会多出一条按预览几何
-    // 取块的解码订阅，与 10.15.3.2.4 的“只读复用”语义相悖。
-    if (previewOnly || !runtime || !visible) return;
-    return runtime.subscribe({
-      src, clipIn, clipOut, clipWidth, dpr, cacheOnly,
-      onPlan: (nextPlan) => setState((current) => ({ ...current, plan: nextPlan })),
-      onTile: (tick, url) => {
-        setState((current) => {
-          if (current.urls.get(tick) === url) return current;
-          const nextUrls = new Map(current.urls);
-          nextUrls.set(tick, url);
-          return { ...current, urls: nextUrls };
-        });
-      },
-    });
-  }, [previewOnly, runtime, visible, src, clipIn, clipOut, clipWidth, dpr, cacheOnly]);
+  const decodePlanRef = useRef<FilmstripPlan | null>(null);
+  const [state, setState] = useState<FilmstripTilesState>(() => {
+    // 首次挂载即可呈现的片段（相交、导出保留、只读预览或浮层快照）先记下计划代次，
+    // 离屏/挂起后仍能以逐块回退渲染最后计划的槽位；没有相交知识时不在此处隐式订阅。
+    if (!(visible || keepMounted || previewOnly) || !runtime) {
+      return { generation: null, urls: new Map() };
+    }
+    const seedPlan =
+      runtime.cachedPlan({ src, clipIn, clipOut, clipWidth, dpr, cacheOnly })
+      ?? planPosterStrip({
+        clipWidth,
+        clipOut,
+        sourceWidth: posterSize?.width,
+        sourceHeight: posterSize?.height,
+      });
+    return {
+      generation: seedPlan == null ? null : planGeneration(base, seedPlan, dpr),
+      urls: new Map(),
+    };
+  });
 
+  // 没有观察器知识且从未收到过计划时不渲染任何块（10.15.3.3.3）；曾经收到过计划的
+  // 离屏片段保留最后计划的逐块回退，直到重新相交后按新计划订阅。
+  const canRender = visible || keepMounted || previewOnly || state.generation != null;
+  // 显示计划始终按实时宽度生成；解码计划按防抖后的宽度生成。`onPlan` 只更新
+  // 解码代次与已交付 URL，不替换显示计划（10.15.13.1）。
+  const requestPlan =
+    canRender && runtime
+      ? runtime.cachedPlan({ src, clipIn, clipOut, clipWidth: requestWidth, dpr, cacheOnly })
+      : null;
+  const livePlan =
+    canRender && runtime
+      ? runtime.cachedPlan({ src, clipIn, clipOut, clipWidth, dpr, cacheOnly })
+      : null;
   // 胶片计划缺失（未订阅、不可解码、尺寸未知或无可用帧）且需要呈现时，按海报宽高比
-  // 生成临时逐块计划：全部槽位渲染封面回退块，元数据就绪后切换到胶片计划（10.15.12.3）
+  // 生成临时逐块计划：全部槽位渲染回退块，元数据就绪后切换到胶片计划（10.15.12.3）。
   const tempPlan: PosterStripPlan | null =
-    plan == null && (visible || keepMounted)
+    (visible || keepMounted || previewOnly) && livePlan == null
       ? planPosterStrip({
           clipWidth,
           clipOut,
@@ -141,52 +216,103 @@ function FilmstripTiles({
           sourceHeight: posterSize?.height,
         })
       : null;
+  const displayPlan: FilmstripPlan | PosterStripPlan | null = livePlan ?? tempPlan;
+  const displayGeneration =
+    displayPlan == null ? null : planGeneration(base, displayPlan, dpr);
 
-  if (plan) {
-    // 只有订阅生效（可见或导出挂起保留）才绑定真实解码块；离屏不渲染可能已释放的
-    // blob URL，缺块槽位按回退块填充（10.15.12.4）
-    const showTiles = visible || keepMounted;
-    return (
-      <>
-        {plan.tiles.map((tile) => {
-          const tileUrl = showTiles ? urls.get(tile.tick) : undefined;
-          const tileSrc = tileUrl ?? posterUrl;
-          if (!tileSrc) return null;
-          return (
-            // 胶片块是逐块解出的 blob URL，next/image 无法提供优化
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              key={
-                tileUrl
-                  ? `${tile.index}-${tile.tick}`
-                  : `${tile.index}-fallback-${posterReloadToken}`
-              }
-              src={tileSrc}
-              alt=""
-              draggable={false}
-              decoding="async"
-              className="absolute top-0 h-full object-cover"
-              style={{ left: tile.left, width: tile.width }}
-            />
-          );
-        })}
-      </>
-    );
+  useEffect(() => {
+    // 只读预览直接消费缓存，不建立正式订阅；否则拖动中会多出一条按预览几何
+    // 取块的解码订阅，与 10.15.3.2.4 的“只读复用”语义相悖。
+    if (previewOnly || !runtime || !visible) return;
+    return runtime.subscribe({
+      src,
+      clipIn,
+      clipOut,
+      clipWidth: requestWidth,
+      dpr,
+      cacheOnly,
+      onPlan: (nextPlan) => {
+        decodePlanRef.current = nextPlan;
+        const nextGeneration = planGeneration(
+          planBase(src, clipIn, clipOut, dpr),
+          nextPlan,
+          dpr,
+        );
+        setState((current) => ({
+          generation: nextGeneration,
+          // 换代时旧 URL 不跨代复用；同代次重订保留已显示 URL（10.15.13.3）
+          urls: current.generation === nextGeneration ? current.urls : new Map(),
+        }));
+      },
+      onTile: (tick, url) => {
+        const plan = decodePlanRef.current;
+        if (!plan) return;
+        const indices: number[] = [];
+        for (const tile of plan.tiles) {
+          if (tile.tick === tick) indices.push(tile.index);
+        }
+        if (indices.length === 0) return;
+        setState((current) => {
+          let changed = false;
+          const nextUrls = new Map(current.urls);
+          for (const index of indices) {
+            if (nextUrls.get(index) === url) continue;
+            nextUrls.set(index, url);
+            changed = true;
+          }
+          return changed ? { ...current, urls: nextUrls } : current;
+        });
+      },
+    });
+  }, [previewOnly, runtime, visible, src, clipIn, clipOut, requestWidth, dpr, cacheOnly]);
+
+  if (!displayPlan) return null;
+
+  // 已交付 URL 只在计划代次与显示代次一致时可见；纯缩放同代次时按 index 保留。
+  const deliveredUrls =
+    !previewOnly && state.generation != null && state.generation === displayGeneration
+      ? state.urls
+      : EMPTY_URLS;
+  // 解码计划（防抖宽度）与显示计划同代次时，从会话缓存同步取回已解码块；
+  // 只读预览没有正式订阅，缓存就是它唯一的块来源。
+  const cachedByIndex =
+    showTiles && requestPlan != null && planGeneration(base, requestPlan, dpr) === displayGeneration
+      ? urlsByIndex(requestPlan, runtime?.cachedTiles(requestPlan, src) ?? EMPTY_URLS)
+      : null;
+  let displayUrls: ReadonlyMap<number, string> = deliveredUrls;
+  if (cachedByIndex && cachedByIndex.size > 0) {
+    const merged = new Map(cachedByIndex);
+    for (const [index, url] of deliveredUrls) merged.set(index, url);
+    displayUrls = merged;
   }
+  const displayedIndices = new Set<number>();
+  for (const tile of displayPlan.tiles) displayedIndices.add(tile.index);
 
-  if (!tempPlan) return null;
-
-  // 临时逐块计划：所有槽位渲染海报回退块，与真实 tile 同几何
   return (
     <>
-      {tempPlan.tiles.map((tile) => {
-        if (!posterUrl) return null;
+      {displayPlan.tiles.map((tile) => {
+        const tileUrl = showTiles ? displayUrls.get(tile.index) : undefined;
+        const nearest =
+          tileUrl == null && showTiles
+            ? nearestUrl(displayUrls, tile.index, displayedIndices)
+            : undefined;
+        const tileSrc = tileUrl ?? nearest ?? posterUrl;
+        if (!tileSrc) return null;
+        const kind = tileUrl != null ? "tile" : nearest != null ? "nearest" : "poster";
+        // 正式挂载的 key 带代次：换代时整层重挂并卸载旧代块；纯缩放同代次时
+        // key 不变，已有 `<img>` 与 URL 原位保留（10.15.13.3）。预览态没有订阅
+        // 代次，key 只按槽位，拖动中不重挂。
+        const key = previewOnly
+          ? `${tile.index}|${kind}${kind === "poster" ? `-${posterReloadToken}` : ""}`
+          : `${displayGeneration}|${tile.index}|${kind}${
+              kind === "poster" ? `-${posterReloadToken}` : ""
+            }`;
         return (
-          // 回退块是纯装饰副本：与真实 tile 同几何、共享同一海报地址，不挂 onError
+          // 胶片块是逐块解出的 blob URL，next/image 无法提供优化
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            key={`${tile.index}-fallback-${posterReloadToken}`}
-            src={posterUrl}
+            key={key}
+            src={tileSrc}
             alt=""
             draggable={false}
             decoding="async"
@@ -236,8 +362,8 @@ export function TimelineClipFilmstrip({
     }
   }
 
-  // 只读预览不创建正式订阅，内部只保留一份临时计划；视觉几何直接采用当前 props。
-  // 正式订阅仍按「裁剪切点 + 显示块宽 + 有效 DPR」换代，防抖逻辑只作用于缩放。
+  // 正式订阅仍按「裁剪切点 + 有效 DPR」立即换代，缩放宽度按 150ms 防抖；
+  // 显示计划不等待防抖，直接使用实时 clipWidth（10.15.13.1/2）。
   const trimKey = `${src}|${clipIn}|${clipOut}`;
   const trimDprKey = `${trimKey}|${dpr}`;
   const [settled, setSettled] = useState({ trimDprKey, width: clipWidth });
@@ -245,10 +371,6 @@ export function TimelineClipFilmstrip({
   if (trimDprChanged) setSettled({ trimDprKey, width: clipWidth });
   const requestWidth = trimDprChanged ? clipWidth : settled.width;
   const previewOnlyOuter = cacheOnly && !initialSnapshot;
-  const outerGenerationKey = `${src}|${clipIn}|${clipOut}|${dpr}`;
-  const requestKey = previewOnlyOuter
-    ? `preview|${src}|${dpr}`
-    : `${outerGenerationKey}|${requestWidth}`;
 
   useEffect(() => {
     if (cacheOnly || settled.trimDprKey !== trimDprKey || settled.width === clipWidth) return;
@@ -316,11 +438,11 @@ export function TimelineClipFilmstrip({
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       <FilmstripTiles
-        key={requestKey}
         src={src}
         clipIn={clipIn}
         clipOut={clipOut}
-        clipWidth={previewOnlyOuter ? clipWidth : requestWidth}
+        clipWidth={clipWidth}
+        requestWidth={previewOnlyOuter ? clipWidth : requestWidth}
         dpr={dpr}
         cacheOnly={cacheOnly}
         initialSnapshot={initialSnapshot}

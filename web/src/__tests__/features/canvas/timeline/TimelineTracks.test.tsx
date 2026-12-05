@@ -1464,8 +1464,8 @@ describe("TimelineTracks 10.15 胶片挂载", () => {
     const portraitTiles = portraitView.container.querySelectorAll<HTMLElement>(
       "[data-timeline-poster-strip] img",
     );
-    // 竖屏块宽 53×9/16，150px 片段排 6 块
-    expect(portraitTiles).toHaveLength(6);
+    // 竖屏块宽 62×9/16，150px 片段排 5 块
+    expect(portraitTiles).toHaveLength(5);
     expect(Number.parseFloat(portraitTiles[0].style.width)).toBeCloseTo(
       (FILMSTRIP_TILE_HEIGHT * 9) / 16,
       5,
@@ -1917,10 +1917,11 @@ describe("TimelineTracks 10.11.3.7 / 10.15.3.2.4 裁剪拖动预览", () => {
     firePointerDown(left, { clientX: 12 });
     fireWindowPointerMove(42);
     expect(Number.parseFloat(clip().style.width)).toBe(110);
-    expect(tiles()).toHaveLength(2);
+    expect(tiles()).toHaveLength(1);
     expect(Number.parseFloat(tiles()[0].style.left)).toBe(0);
     fireWindowPointerUp(30);
     expect(onCommit).not.toHaveBeenCalled();
+    // 提交按帧量化到 1 秒：片段宽回到 120px，排 2 块
     rerenderWith(trimCommittedData(onTrimPreview, 2));
     expect(tiles()).toHaveLength(2);
   });
@@ -1941,10 +1942,10 @@ describe("TimelineTracks 10.11.3.7 / 10.15.3.2.4 裁剪拖动预览", () => {
     expect(tiles()).toHaveLength(2);
     const src = tiles()[0].getAttribute("src");
 
-    // 放大到 60px/s：300px 宽、4 块；块宽恒为 tileWidth，左边缘按 displayTileWidth 递增
+    // 放大到 60px/s：300px 宽、3 块；块宽恒为 tileWidth，左边缘按 displayTileWidth 递增
     rerenderWithProps({ pxPerSecond: 60 });
     expect(Number.parseFloat(clip().style.width)).toBe(300);
-    expect(tiles()).toHaveLength(4);
+    expect(tiles()).toHaveLength(3);
     expect(new Set(tiles().map((tile) => tile.getAttribute("src")))).toEqual(new Set([src]));
     tiles().forEach((tile, index) => {
       expect(Number.parseFloat(tile.style.width)).toBeCloseTo(tileWidth, 5);
@@ -2064,7 +2065,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
     const added = addClipOk(data, sourceId, trackId, 0);
     const runtime = new FakeFilmstripRuntime();
     const nextPlan: FilmstripPlan = {
-      tileHeight: 53,
+      tileHeight: 62,
       displayTileWidth: 60,
       decodeWidth: 114,
       decodeHeight: 64,
@@ -2991,7 +2992,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     );
     const runtime = new FakeFilmstripRuntime();
     const nextPlan: FilmstripPlan = {
-      tileHeight: 53,
+      tileHeight: 62,
       displayTileWidth: 60,
       decodeWidth: 114,
       decodeHeight: 64,
@@ -3001,6 +3002,8 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
       ],
       ticks: [0, 10],
     };
+    // 运行时元数据在 onPlan 之前已缓存：显示计划与会话缓存计划使用同一几何
+    runtime.cachedPlan = () => nextPlan;
     runtime.subscribe = (spec) => {
       runtime.specs.push(spec);
       spec.onPlan(nextPlan);

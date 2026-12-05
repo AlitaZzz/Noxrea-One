@@ -2,7 +2,10 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { FilmstripPlan } from "@/features/canvas/timeline/editor/filmstrip";
+import {
+  type FilmstripPlan,
+  planFilmstrip,
+} from "@/features/canvas/timeline/editor/filmstrip";
 import {
   FilmstripRuntimeProvider,
   type FilmstripSubscriberSpec,
@@ -13,7 +16,7 @@ const SRC = `1/aa/${"a".repeat(64)}`;
 const POSTER_URL = "https://media.test/poster.webp";
 
 const PLAN: FilmstripPlan = {
-  tileHeight: 53,
+  tileHeight: 62,
   displayTileWidth: 99.56,
   decodeWidth: 114,
   decodeHeight: 64,
@@ -22,6 +25,16 @@ const PLAN: FilmstripPlan = {
     { index: 1, left: 99.56, width: 99.56, tick: 10 },
   ],
   ticks: [0, 10],
+};
+
+const PLAN3: FilmstripPlan = {
+  ...PLAN,
+  tiles: [
+    { index: 0, left: 0, width: 99.56, tick: 0 },
+    { index: 1, left: 99.56, width: 99.56, tick: 10 },
+    { index: 2, left: 199.12, width: 99.56, tick: 20 },
+  ],
+  ticks: [0, 10, 20],
 };
 
 class FakeRuntime {
@@ -231,7 +244,8 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     const spec = runtime.specs[0];
     expect(spec.clipWidth).toBe(200);
 
-    // 计划已到、解码未就：每个槽位渲染同几何的封面回退块，不是一张连续大图
+    // 元数据缓存后显示计划按实时宽度生成；解码未就时每个槽位渲染同几何回退块
+    runtime.cachedPlan = () => PLAN;
     act(() => spec.onPlan(PLAN));
     const fallbacks = container.querySelectorAll("img");
     expect(fallbacks).toHaveLength(2);
@@ -261,19 +275,19 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     expect(layer?.className).toContain("pointer-events-none");
   });
 
-  it("海报未就绪或加载失败时不渲染回退块，真实块照常", () => {
+  it("海报未就绪时真实块与最近已解码块照常，不渲染海报来源的回退块", () => {
     const runtime = new FakeRuntime();
     const { container } = renderFilmstrip(runtime, { posterUrl: null });
     act(() => latestObserver().trigger(true));
     const spec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN;
 
     act(() => spec.onPlan(PLAN));
     expect(container.querySelectorAll("img")).toHaveLength(0);
 
+    // 海报不可用不影响已解码块；另一槽位按最近已解码块回退
     act(() => spec.onTile(0, "blob:first"));
-    const images = container.querySelectorAll("img");
-    expect(images).toHaveLength(1);
-    expect(images[0].getAttribute("src")).toBe("blob:first");
+    expect(srcsOf(container)).toEqual(["blob:first", "blob:first"]);
   });
 
   it("胶片计划缺失且可见时按海报宽高比生成临时逐块计划，元数据就绪后切换", () => {
@@ -283,21 +297,23 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     });
     act(() => latestObserver().trigger(true));
 
-    // 计划未到：以海报 16:9 的源比例排临时逐块计划（块宽 53×16/9，200px 片段排 3 块）
+    // 计划未到：以海报 16:9 的源比例排临时逐块计划（块宽 62×16/9，200px 片段排 2 块）
     const tiles = container.querySelectorAll("img");
-    expect(tiles).toHaveLength(3);
-    expect(srcsOf(container)).toEqual([POSTER_URL, POSTER_URL, POSTER_URL]);
-    const tileWidth = (53 * 16) / 9;
+    expect(tiles).toHaveLength(2);
+    expect(srcsOf(container)).toEqual([POSTER_URL, POSTER_URL]);
+    const tileWidth = (62 * 16) / 9;
     expect(Number.parseFloat(tiles[0].style.left)).toBeCloseTo(0, 5);
     expect(Number.parseFloat(tiles[0].style.width)).toBeCloseTo(tileWidth, 5);
-    expect(Number.parseFloat(tiles[2].style.left)).toBeCloseTo(2 * tileWidth, 5);
+    expect(Number.parseFloat(tiles[1].style.left)).toBeCloseTo(tileWidth, 5);
 
     // 胶片元数据就绪：切换到胶片计划，不重新请求海报（同一地址）
+    runtime.cachedPlan = () => PLAN;
     const spec = runtime.specs[0];
     act(() => spec.onPlan(PLAN));
     expect(srcsOf(container)).toEqual([POSTER_URL, POSTER_URL]);
+    // 第二个槽位真实块就绪后，第一个槽位按最近已解码块回退，不再用海报
     act(() => spec.onTile(10, "blob:second"));
-    expect(srcsOf(container)).toEqual([POSTER_URL, "blob:second"]);
+    expect(srcsOf(container)).toEqual(["blob:second", "blob:second"]);
     expect(runtime.specs).toHaveLength(1);
   });
 
@@ -306,6 +322,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     const { container, rerender } = renderFilmstrip(runtime);
     act(() => latestObserver().trigger(true));
     const spec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN;
     act(() => spec.onPlan(PLAN));
     const fallback = container.querySelector("img");
     if (!fallback) throw new Error("回退块未渲染");
@@ -350,12 +367,13 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     act(() => observer.trigger([false, true]));
     expect(runtime.specs).toHaveLength(1);
     const spec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN;
     act(() => {
       spec.onPlan(PLAN);
       spec.onTile(0, "blob:first");
     });
-    // 有解码块的槽位显示真实块，缺块槽位显示回退块
-    expect(srcsOf(container)).toEqual(["blob:first", POSTER_URL]);
+    // 有解码块的槽位显示真实块，缺块槽位按最近已解码块回退
+    expect(srcsOf(container)).toEqual(["blob:first", "blob:first"]);
 
     act(() => observer.trigger([true, false]));
     expect(runtime.unsubscribed).toBe(1);
@@ -372,7 +390,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     const images = container.querySelectorAll("img");
     expect(images).toHaveLength(2);
     expect(images[0].getAttribute("src")).toBe("blob:hit");
-    expect(images[1].getAttribute("src")).toBe(POSTER_URL);
+    expect(images[1].getAttribute("src")).toBe("blob:hit");
     expect(Number.parseFloat(images[1].style.left)).toBeCloseTo(99.56, 5);
     expect(Number.parseFloat(images[1].style.width)).toBeCloseTo(99.56, 5);
   });
@@ -386,11 +404,11 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
       initialSnapshot: true,
     });
 
-    // 命中块显示真实块，缺失槽位显示回退块
+    // 命中块显示真实块，缺失槽位按最近已解码块回退
     const images = container.querySelectorAll("img");
     expect(images).toHaveLength(2);
-    expect(srcsOf(container)).toEqual(["blob:cached", POSTER_URL]);
-    expect(images[1].getAttribute("src")).toBe(POSTER_URL);
+    expect(srcsOf(container)).toEqual(["blob:cached", "blob:cached"]);
+    expect(images[1].getAttribute("src")).toBe("blob:cached");
     expect(runtime.specs).toHaveLength(1);
     expect(runtime.specs[0].cacheOnly).toBe(true);
     expect(FakeIntersectionObserver.instances).toHaveLength(1);
@@ -405,7 +423,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
       initialSnapshot: true,
     });
     expect(runtime.specs).toHaveLength(1);
-    expect(srcsOf(container)).toEqual(["blob:cached", POSTER_URL]);
+    expect(srcsOf(container)).toEqual(["blob:cached", "blob:cached"]);
 
     act(() => latestObserver().trigger(false));
     expect(container.querySelector("img")?.getAttribute("src")).toBe("blob:cached");
@@ -457,11 +475,12 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     const { container } = renderFilmstrip(runtime);
     act(() => latestObserver().trigger(true));
     const firstSpec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN;
     act(() => {
       firstSpec.onPlan(PLAN);
       firstSpec.onTile(0, "blob:first");
     });
-    expect(srcsOf(container)).toEqual(["blob:first", POSTER_URL]);
+    expect(srcsOf(container)).toEqual(["blob:first", "blob:first"]);
 
     act(() => latestObserver().trigger(false));
     // 离屏不渲染 blob URL：真实块卸载，缺块槽位仍按回退块填充
@@ -477,6 +496,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     const { container } = renderFilmstrip(runtime);
     act(() => latestObserver().trigger(true));
     const spec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN;
     act(() => {
       spec.onPlan(PLAN);
       spec.onTile(0, "blob:first");
@@ -486,7 +506,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
 
     const observer = latestObserver();
     renderSuspended(runtime, container);
-    expect(srcsOf(container)).toEqual(["blob:first", POSTER_URL]);
+    expect(srcsOf(container)).toEqual(["blob:first", "blob:first"]);
     expect(container.querySelector("img")).toBe(image);
     expect(container.querySelector("[data-timeline-filmstrip]")).not.toBeNull();
     expect(runtime.unsubscribed).toBe(1);
@@ -529,10 +549,10 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     });
     expect(srcsOf(container)).toEqual([
       "blob:first",
-      POSTER_URL,
-      POSTER_URL,
-      POSTER_URL,
-      POSTER_URL,
+      "blob:first",
+      "blob:first",
+      "blob:first",
+      "blob:first",
     ]);
     const firstImages = Array.from(container.querySelectorAll("img"));
 
@@ -554,7 +574,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
 
     const images = container.querySelectorAll("img");
     expect(images).toHaveLength(4);
-    expect(srcsOf(container)).toEqual(["blob:first", POSTER_URL, POSTER_URL, POSTER_URL]);
+    expect(srcsOf(container)).toEqual(["blob:first", "blob:first", "blob:first", "blob:first"]);
     expect(Number.parseFloat(images[0].style.left)).toBeCloseTo(50, 5);
     expect(runtime.specs).toHaveLength(0);
     expect(runtime.unsubscribed).toBe(0);
@@ -622,10 +642,10 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
       "blob:20",
       "blob:30",
       "blob:40",
-      POSTER_URL,
-      POSTER_URL,
+      "blob:40",
+      "blob:40",
     ]);
-    // 已缓存块不因宽度/槽位数变化重挂载，新增槽位在真实 tile 到达前由同一海报逐块覆盖。
+    // 已缓存块不因宽度/槽位数变化重挂载，新增槽位在真实 tile 到达前由最近已解码块覆盖。
     initialImages.forEach((image, index) => {
       expect(images[index]).toBe(image);
     });
@@ -676,11 +696,12 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     const { container, rerender } = renderFilmstrip(runtime);
     act(() => latestObserver().trigger(true));
     const firstSpec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN;
     act(() => {
       firstSpec.onPlan(PLAN);
       firstSpec.onTile(0, "blob:first");
     });
-    expect(srcsOf(container)).toEqual(["blob:first", POSTER_URL]);
+    expect(srcsOf(container)).toEqual(["blob:first", "blob:first"]);
 
     rerender(
       <FilmstripRuntimeProvider value={runtime as never}>
@@ -695,14 +716,16 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
         />
       </FilmstripRuntimeProvider>,
     );
-    expect(container.querySelectorAll("img")).toHaveLength(0);
+    // 旧代 blob 立即卸载；新计划尚未到达时槽位以海报回退填充
+    expect(srcsOf(container)).toEqual([POSTER_URL, POSTER_URL]);
+    expect(srcsOf(container).some((src) => src.startsWith("blob:"))).toBe(false);
 
     const secondSpec = runtime.specs[1];
     act(() => {
       secondSpec.onPlan(PLAN);
       secondSpec.onTile(0, "blob:new");
     });
-    expect(srcsOf(container)).toEqual(["blob:new", POSTER_URL]);
+    expect(srcsOf(container)).toEqual(["blob:new", "blob:new"]);
   });
 
   it("原始 DPR 在钳制范围内变化不换代；有效 DPR 变化才重新订阅", () => {
@@ -716,6 +739,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     expect(media.queries).toEqual(["(resolution: 2.5dppx)"]);
 
     const firstSpec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN;
     act(() => {
       firstSpec.onPlan(PLAN);
       firstSpec.onTile(0, "blob:first");
@@ -736,7 +760,118 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     expect(runtime.specs).toHaveLength(2);
     expect(runtime.specs[1].dpr).toBe(1.5);
     expect(runtime.unsubscribed).toBe(1);
-    expect(container.querySelector("img")).toBeNull();
+    // 旧代 blob 不再显示；新计划到达前槽位以海报回退填充
+    expect(srcsOf(container)).toEqual([POSTER_URL, POSTER_URL]);
+    expect(srcsOf(container).some((src) => src.startsWith("blob:"))).toBe(false);
     expect(media.queries.at(-1)).toBe("(resolution: 1.5dppx)");
+  });
+
+  it("纯缩放：显示计划立即补尾部槽位并保留已有块，防抖后才按新宽度重订解码", () => {
+    vi.useFakeTimers();
+    try {
+      const runtime = new FakeRuntime();
+      runtime.cachedPlan = (spec: Omit<FilmstripSubscriberSpec, "onPlan" | "onTile">) =>
+        planFilmstrip({
+          clipIn: spec.clipIn,
+          clipOut: spec.clipOut,
+          clipWidth: spec.clipWidth,
+          displayWidth: 1920,
+          displayHeight: 1080,
+          dpr: spec.dpr,
+        });
+      const { container, rerender, scrollRoot } = renderFilmstrip(runtime, {
+        clipIn: 0,
+        clipOut: 2,
+        clipWidth: 200,
+      });
+      act(() => latestObserver().trigger(true));
+      const spec = runtime.specs[0];
+      const narrow = runtime.cachedPlan({
+        src: SRC,
+        clipIn: 0,
+        clipOut: 2,
+        clipWidth: 200,
+        dpr: 1,
+      });
+      if (!narrow) throw new Error("narrow plan expected");
+      act(() => {
+        spec.onPlan(narrow);
+        narrow.tiles.forEach((tile) => spec.onTile(tile.tick, `blob:${tile.index}`));
+      });
+      const initialImages = Array.from(container.querySelectorAll("img"));
+      expect(initialImages).toHaveLength(narrow.tiles.length);
+      expect(srcsOf(container)).toEqual(narrow.tiles.map((_, index) => `blob:${index}`));
+
+      // 拖动缩放滑块：显示计划立即按 400px 排块，防抖窗口内不重订解码
+      rerender(
+        <FilmstripRuntimeProvider value={runtime as never}>
+          <TimelineClipFilmstrip
+            src={SRC}
+            clipIn={0}
+            clipOut={2}
+            clipWidth={400}
+            scrollRoot={scrollRoot}
+            suspended={false}
+            posterUrl={POSTER_URL}
+          />
+        </FilmstripRuntimeProvider>,
+      );
+      const wide = runtime.cachedPlan({
+        src: SRC,
+        clipIn: 0,
+        clipOut: 2,
+        clipWidth: 400,
+        dpr: 1,
+      });
+      if (!wide) throw new Error("wide plan expected");
+      expect(wide.tiles.length).toBeGreaterThan(narrow.tiles.length);
+      const draggedImages = Array.from(container.querySelectorAll("img"));
+      expect(draggedImages).toHaveLength(wide.tiles.length);
+      // 已有槽位 DOM 与 URL 原位保留（tick 随宽度变化也不重挂）
+      narrow.tiles.forEach((tile, index) => {
+        expect(draggedImages[index]).toBe(initialImages[index]);
+        expect(draggedImages[index].getAttribute("src")).toBe(`blob:${tile.index}`);
+      });
+      // 新增尾部槽位按最近已解码块回退，不等待 150ms 防抖
+      const nearest = `blob:${narrow.tiles.length - 1}`;
+      for (let index = narrow.tiles.length; index < wide.tiles.length; index += 1) {
+        expect(draggedImages[index].getAttribute("src")).toBe(nearest);
+      }
+      expect(runtime.specs).toHaveLength(1);
+
+      // 防抖到期：按新宽度重订并补解，已有块仍不重挂
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(runtime.specs).toHaveLength(2);
+      expect(runtime.specs[1].clipWidth).toBe(400);
+      const nextSpec = runtime.specs[1];
+      act(() => {
+        nextSpec.onPlan(wide);
+        wide.tiles.forEach((tile) => nextSpec.onTile(tile.tick, `blob:next-${tile.index}`));
+      });
+      const finalImages = Array.from(container.querySelectorAll("img"));
+      narrow.tiles.forEach((tile, index) => {
+        expect(finalImages[index]).toBe(initialImages[index]);
+        expect(finalImages[index].getAttribute("src")).toBe(`blob:next-${tile.index}`);
+      });
+      expect(srcsOf(container)).toEqual(wide.tiles.map((_, index) => `blob:next-${index}`));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("最近已解码块并列时取左侧 index", () => {
+    const runtime = new FakeRuntime();
+    const { container } = renderFilmstrip(runtime);
+    act(() => latestObserver().trigger(true));
+    const spec = runtime.specs[0];
+    runtime.cachedPlan = () => PLAN3;
+    act(() => {
+      spec.onPlan(PLAN3);
+      spec.onTile(0, "blob:left");
+      spec.onTile(20, "blob:right");
+    });
+    expect(srcsOf(container)).toEqual(["blob:left", "blob:left", "blob:right"]);
   });
 });

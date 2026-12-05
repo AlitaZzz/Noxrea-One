@@ -4,6 +4,7 @@ import {
   FILMSTRIP_MAX_TILES,
   FILMSTRIP_TILE_HEIGHT,
   filmstripCacheKey,
+  filmstripPlanGeometry,
   normalizeFilmstripDpr,
   planFilmstrip,
   planPosterStrip,
@@ -24,16 +25,16 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(plan).not.toBeNull();
     if (!plan) return;
     expect(plan.tileHeight).toBe(FILMSTRIP_TILE_HEIGHT);
-    expect(plan.tileHeight).toBe(53);
+    expect(plan.tileHeight).toBe(62);
     expect(plan.displayTileWidth).toBeCloseTo(TILE_16_9, 9);
     expect(plan.decodeHeight).toBe(64);
     expect(plan.decodeWidth).toBe(114);
-    expect(plan.tiles).toHaveLength(11);
-    expect(plan.tiles[0]).toMatchObject({ index: 0, left: 0, tick: 0 });
-    expect(plan.tiles[10].left).toBeCloseTo(10 * TILE_16_9, 9);
-    expect(plan.tiles[10].width).toBeCloseTo(TILE_16_9, 9);
-    expect(plan.tiles[10].left + plan.tiles[10].width).toBeGreaterThan(1000);
-    expect(plan.ticks[0]).toBe(0);
+    expect(plan.tiles).toHaveLength(10);
+    expect(plan.tiles[0]).toMatchObject({ index: 0, left: 0, tick: 16 });
+    expect(plan.tiles[9].left).toBeCloseTo(9 * TILE_16_9, 9);
+    expect(plan.tiles[9].width).toBeCloseTo(TILE_16_9, 9);
+    expect(plan.tiles[9].left + plan.tiles[9].width).toBeGreaterThan(1000);
+    expect(plan.ticks[0]).toBe(16);
     expect(plan.ticks).toEqual([...plan.ticks].sort((a, b) => a - b));
     expect(new Set(plan.ticks).size).toBe(plan.ticks.length);
     expect(plan.ticks.every((tick) => tick >= 0 && tick <= 299)).toBe(true);
@@ -50,18 +51,18 @@ describe("planFilmstrip（10.15.3.2）", () => {
     });
     expect(plan).not.toBeNull();
     if (!plan) return;
-    expect(plan.displayTileWidth).toBeCloseTo((53 * 9) / 16, 9);
-    expect(plan.tiles).toHaveLength(34);
+    expect(plan.displayTileWidth).toBeCloseTo((FILMSTRIP_TILE_HEIGHT * 9) / 16, 9);
+    expect(plan.tiles).toHaveLength(29);
     expect(plan.decodeWidth).toBe(36);
-    expect(plan.tiles[33].width).toBeCloseTo((53 * 9) / 16, 9);
-    expect(plan.tiles[33].left + plan.tiles[33].width).toBeGreaterThan(1000);
+    expect(plan.tiles[28].width).toBeCloseTo((FILMSTRIP_TILE_HEIGHT * 9) / 16, 9);
+    expect(plan.tiles[28].left + plan.tiles[28].width).toBeGreaterThan(1000);
   });
 
   it("长片段块数封顶 63，显示块宽随片段宽增长", () => {
     const plan = planFilmstrip({
       clipIn: 0,
       clipOut: 10,
-      clipWidth: 6300,
+      clipWidth: 7000,
       displayWidth: 1920,
       displayHeight: 1080,
       dpr: 1,
@@ -69,8 +70,9 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(plan).not.toBeNull();
     if (!plan) return;
     expect(plan.tiles).toHaveLength(FILMSTRIP_MAX_TILES);
-    expect(plan.displayTileWidth).toBeCloseTo(100, 9);
-    expect(plan.decodeWidth).toBe(121);
+    expect(plan.displayTileWidth).toBeCloseTo(7000 / FILMSTRIP_MAX_TILES, 9);
+    expect(plan.decodeWidth).toBe(115);
+    expect(plan.tiles[62].left + plan.tiles[62].width).toBeCloseTo(7000, 6);
   });
 
   it("1 帧片段只排 1 块，块宽不随片段宽度拉伸", () => {
@@ -87,7 +89,7 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(plan.tiles).toHaveLength(1);
     expect(plan.tiles[0].tick).toBe(3);
     expect(plan.tiles[0].width).toBeCloseTo(TILE_16_9, 9);
-    expect(plan.tiles[0].left).toBeCloseTo(9 * TILE_16_9 - 900, 9);
+    expect(plan.tiles[0].left).toBe(0);
     expect(plan.ticks).toEqual([3]);
   });
 
@@ -103,7 +105,8 @@ describe("planFilmstrip（10.15.3.2）", () => {
     });
     expect(plan).not.toBeNull();
     if (!plan) return;
-    expect(plan.ticks).toEqual([10, 12]);
+    expect(plan.tiles).toHaveLength(6);
+    expect(plan.ticks).toEqual([10, 13, 14]);
     expect(plan.tiles.every((tile) => tile.tick >= 10 && tile.tick < 15)).toBe(true);
   });
 
@@ -132,7 +135,40 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(last.left + last.width).toBeGreaterThan(500);
   });
 
-  it("左侧裁剪保持源栅格锚点：重叠块的采样与源位置不变", () => {
+  it("右侧裁剪跨越新右端的末块重采样到 out−1，完全在内的块保留 tick", () => {
+    const base = {
+      displayWidth: 1920,
+      displayHeight: 1080,
+      dpr: 1,
+    };
+    const before = planFilmstrip({ ...base, clipIn: 0, clipOut: 10, clipWidth: 1000 });
+    // 480px / 4.8s 仍是 100 px/s：前 4 块中心均在 out 内；第 5 块中心 4.96s 越过 out
+    const after = planFilmstrip({ ...base, clipIn: 0, clipOut: 4.8, clipWidth: 480 });
+    expect(before).not.toBeNull();
+    expect(after).not.toBeNull();
+    if (!before || !after) return;
+    expect(after.tiles).toHaveLength(5);
+    const beforeByIndex = new Map(before.tiles.map((tile) => [tile.index, tile]));
+    for (const tile of after.tiles.slice(0, 4)) {
+      const original = beforeByIndex.get(tile.index);
+      expect(original).toBeDefined();
+      if (!original) continue;
+      expect(tile.tick).toBe(original.tick);
+      expect(tile.left).toBeCloseTo(original.left, 9);
+      expect(tile.width).toBeCloseTo(original.width, 9);
+    }
+    const boundary = after.tiles[4];
+    const originalBoundary = beforeByIndex.get(4);
+    expect(originalBoundary).toBeDefined();
+    if (!originalBoundary) return;
+    // outTick=144，末块中心 148.8 夹取到 143；位置与块宽不变
+    expect(boundary.tick).toBe(143);
+    expect(boundary.tick).not.toBe(originalBoundary.tick);
+    expect(boundary.left).toBeCloseTo(originalBoundary.left, 9);
+    expect(boundary.width).toBeCloseTo(originalBoundary.width, 9);
+  });
+
+  it("左侧裁剪按新片段起点重排栅格：块 0 从新 in 起排、块中心采样", () => {
     const base = {
       displayWidth: 1920,
       displayHeight: 1080,
@@ -143,14 +179,15 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(full).not.toBeNull();
     expect(tail).not.toBeNull();
     if (!full || !tail) return;
-    const fullByIndex = new Map(full.tiles.map((tile) => [tile.index, tile]));
+    expect(tail.tiles).toHaveLength(5);
+    expect(tail.tiles[0].left).toBe(0);
+    // 新起点 + 块中心：5s 入点、1.102s 块宽 → 首块中心约 5.55s
+    expect(tail.tiles.map((tile) => tile.tick)).toEqual([166, 199, 232, 265, 298]);
+    expect(tail.tiles.every((tile) => tile.tick >= 150)).toBe(true);
+    expect(tail.tiles[0].tick).not.toBe(full.tiles[0].tick);
     for (const tile of tail.tiles) {
-      const original = fullByIndex.get(tile.index);
-      expect(original).toBeDefined();
-      if (!original) continue;
-      expect(tile.tick).toBe(original.tick);
-      expect(tile.left + 5 * (500 / 5)).toBeCloseTo(original.left, 9);
-      expect(tile.width).toBeCloseTo(original.width, 9);
+      expect(tile.left).toBeCloseTo(tile.index * TILE_16_9, 9);
+      expect(tile.width).toBeCloseTo(TILE_16_9, 9);
     }
   });
 
@@ -229,6 +266,79 @@ describe("planFilmstrip（10.15.3.2）", () => {
   it("缓存键包含源、帧 tick 与整数解码尺寸", () => {
     expect(filmstripCacheKey("src", 12, 160, 64)).toBe("src|12|160|64");
   });
+
+  it("实时宽度变化只增减尾部槽位：已有 index/left/width 稳定、tick 可变化", () => {
+    const base = { clipIn: 0, clipOut: 2, displayWidth: 1920, displayHeight: 1080, dpr: 1 };
+    const narrow = planFilmstrip({ ...base, clipWidth: 400 });
+    const wide = planFilmstrip({ ...base, clipWidth: 600 });
+    expect(narrow).not.toBeNull();
+    expect(wide).not.toBeNull();
+    if (!narrow || !wide) return;
+    expect(wide.tiles.length).toBeGreaterThan(narrow.tiles.length);
+    narrow.tiles.forEach((tile, index) => {
+      expect(wide.tiles[index].index).toBe(tile.index);
+      expect(wide.tiles[index].left).toBeCloseTo(tile.left, 9);
+      expect(wide.tiles[index].width).toBeCloseTo(tile.width, 9);
+    });
+    // 块中心采样随像素/秒变化：纯缩放不保证 tick 稳定，显示层按槽位 index 保留旧 URL
+    expect(wide.tiles[0].tick).not.toBe(narrow.tiles[0].tick);
+  });
+
+  it("计划几何代次：纯缩放同代次，密度下限跨阈值换代", () => {
+    const base = { clipIn: 0, clipOut: 10, displayWidth: 1920, displayHeight: 1080, dpr: 1 };
+    const geometryOf = (plan: ReturnType<typeof planFilmstrip>): string | null =>
+      plan == null
+        ? null
+        : filmstripPlanGeometry({
+            displayTileWidth: plan.displayTileWidth,
+            tileHeight: plan.tileHeight,
+            dpr: 1,
+            decodeWidth: plan.decodeWidth,
+            decodeHeight: plan.decodeHeight,
+          });
+    const narrow = planFilmstrip({ ...base, clipWidth: 400 });
+    const wide = planFilmstrip({ ...base, clipWidth: 800 });
+    const floored = planFilmstrip({ ...base, clipWidth: 8000 });
+    expect(geometryOf(narrow)).not.toBeNull();
+    expect(geometryOf(narrow)).toBe(geometryOf(wide));
+    expect(geometryOf(floored)).not.toBe(geometryOf(narrow));
+  });
+
+  it("临时海报计划与同宽高比精确计划得到同一代次几何", () => {
+    const exact = planFilmstrip({
+      clipIn: 0,
+      clipOut: 10,
+      clipWidth: 500,
+      displayWidth: 1920,
+      displayHeight: 1080,
+      dpr: 1,
+    });
+    const poster = planPosterStrip({
+      clipWidth: 500,
+      clipOut: 10,
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+    });
+    expect(exact).not.toBeNull();
+    expect(poster).not.toBeNull();
+    if (!exact || !poster) return;
+    expect(poster.displayTileWidth).toBeCloseTo(exact.displayTileWidth, 9);
+    expect(
+      filmstripPlanGeometry({
+        displayTileWidth: poster.displayTileWidth,
+        tileHeight: poster.tileHeight,
+        dpr: 1,
+      }),
+    ).toBe(
+      filmstripPlanGeometry({
+        displayTileWidth: exact.displayTileWidth,
+        tileHeight: exact.tileHeight,
+        dpr: 1,
+        decodeWidth: exact.decodeWidth,
+        decodeHeight: exact.decodeHeight,
+      }),
+    );
+  });
 });
 
 describe("planPosterStrip（10.15.3.5）", () => {
@@ -241,13 +351,13 @@ describe("planPosterStrip（10.15.3.5）", () => {
     });
     expect(plan).not.toBeNull();
     if (!plan) return;
-    expect(plan.tileHeight).toBe(53);
+    expect(plan.tileHeight).toBe(62);
     expect(plan.displayTileWidth).toBeCloseTo(TILE_16_9, 9);
-    expect(plan.tiles).toHaveLength(5);
+    expect(plan.tiles).toHaveLength(4);
     expect(plan.tiles[0]).toMatchObject({ index: 0, left: 0 });
     expect(plan.tiles[0].width).toBeCloseTo(TILE_16_9, 9);
-    expect(plan.tiles[4].left).toBeCloseTo(4 * TILE_16_9, 9);
-    expect(plan.tiles[4].left + plan.tiles[4].width).toBeGreaterThan(400);
+    expect(plan.tiles[3].left).toBeCloseTo(3 * TILE_16_9, 9);
+    expect(plan.tiles[3].left + plan.tiles[3].width).toBeGreaterThan(400);
     // 图片条没有时间采样产物
     expect(Object.keys(plan).sort()).toEqual(["displayTileWidth", "tileHeight", "tiles"]);
     expect(Object.keys(plan.tiles[0]).sort()).toEqual(["index", "left", "width"]);
@@ -262,10 +372,10 @@ describe("planPosterStrip（10.15.3.5）", () => {
     });
     expect(plan).not.toBeNull();
     if (!plan) return;
-    expect(plan.displayTileWidth).toBeCloseTo((53 * 9) / 16, 9);
-    expect(plan.tiles).toHaveLength(7);
-    expect(plan.tiles[6].width).toBeCloseTo((53 * 9) / 16, 9);
-    expect(plan.tiles[6].left + plan.tiles[6].width).toBeGreaterThan(200);
+    expect(plan.displayTileWidth).toBeCloseTo((FILMSTRIP_TILE_HEIGHT * 9) / 16, 9);
+    expect(plan.tiles).toHaveLength(6);
+    expect(plan.tiles[5].width).toBeCloseTo((FILMSTRIP_TILE_HEIGHT * 9) / 16, 9);
+    expect(plan.tiles[5].left + plan.tiles[5].width).toBeGreaterThan(200);
   });
 
   it("长片段：显示块宽按 clipWidth/63 增长，块数封顶 63", () => {

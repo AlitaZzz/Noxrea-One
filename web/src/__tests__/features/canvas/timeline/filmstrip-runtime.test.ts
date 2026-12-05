@@ -248,7 +248,8 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     const partial = output({ clipIn: 1, clipOut: 2, cacheOnly: true }).spec;
     const plan = runtime.cachedPlan(partial);
     expect(plan).not.toBeNull();
-    expect([...runtime.cachedTiles(plan, SRC).keys()]).toEqual([22]);
+    // 片段起点锚定后，入点不同的窗口不共享采样 tick
+    expect([...runtime.cachedTiles(plan, SRC).keys()]).toEqual([]);
     runtime.dispose();
   });
 
@@ -274,13 +275,15 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     offFirst();
     await flush();
 
-    const floating = output({ clipIn: 1, clipOut: 2, cacheOnly: true });
+    const callsBefore = harness.sinkCalls.length;
+    const floating = output({ clipOut: 1.5, clipWidth: 375, cacheOnly: true });
     const offFloating = runtime.subscribe(floating.spec);
     expect(floating.plans).toEqual([4]);
-    expect([...floating.tiles.keys()]).toEqual([22]);
+    // 浮层 tileCount=4：采样中心 6/19/33，末块夹取到 outTick−1=44；缓存命中 6/19
+    expect([...floating.tiles.keys()]).toEqual([6, 19]);
 
     await flush();
-    expect(harness.sinkCalls.length).toBeGreaterThanOrEqual(1);
+    expect(harness.sinkCalls.length).toBe(callsBefore);
     offFloating();
     runtime.dispose();
   });
@@ -298,10 +301,10 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     await vi.waitFor(() => expect(second.plans).toHaveLength(1));
     await flush();
     expect(harness.sinkCalls.length).toBeGreaterThanOrEqual(1);
-    expect(second.tiles.size).toBe(1);
+    expect(second.tiles.size).toBe(0);
 
     runtime.setPlaybackActive(false);
-    await vi.waitFor(() => expect(second.tiles.size).toBe(4));
+    await vi.waitFor(() => expect(second.tiles.size).toBe(3));
     expect(harness.sinkCalls.length).toBeGreaterThanOrEqual(2);
     offSecond();
     runtime.dispose();
@@ -439,12 +442,12 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
   });
 
   it("单块解码返回 null 只跳过该块并写负缓存，重订阅不重试", async () => {
-    harness.decode = (tick) => (tick === 0 ? "null" : "canvas");
+    harness.decode = (tick) => (tick === 6 ? "null" : "canvas");
     const runtime = new FilmstripRuntime();
     const first = output();
     const offFirst = runtime.subscribe(first.spec);
     await vi.waitFor(() => expect(first.tiles.size).toBe(2));
-    expect(first.tiles.has(0)).toBe(false);
+    expect(first.tiles.has(6)).toBe(false);
     offFirst();
 
     const second = output();
@@ -494,7 +497,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     harness.gate = new Promise<void>((resolve) => {
       gate.release = resolve;
     });
-    harness.decode = (tick) => (tick === 0 ? "null" : "canvas");
+    harness.decode = (tick) => (tick === 6 ? "null" : "canvas");
     const runtime = new FilmstripRuntime();
     const first = output();
     const offFirst = runtime.subscribe(first.spec);
@@ -514,7 +517,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     const offRetry = runtime.subscribe(retry.spec);
     await vi.waitFor(() => expect(retry.plans).toHaveLength(1));
     await vi.waitFor(() => expect(harness.sinkCalls.length).toBeGreaterThanOrEqual(3));
-    expect(harness.sinkCalls.flat()).toContain(0);
+    expect(harness.sinkCalls.flat()).toContain(6);
     offKeeper();
     offRetry();
     runtime.dispose();
@@ -665,23 +668,23 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
 
   it("预算已满且条目都被相交片段引用时停止插入；释放引用后可继续", async () => {
     const runtime = new FilmstripRuntime();
-    const first = output({ clipWidth: 1000, clipOut: 5 });
+    const first = output({ clipWidth: 1200, clipOut: 5 });
     const offFirst = runtime.subscribe(first.spec);
     await vi.waitFor(() => expect(harness.created).toBe(11));
     expect(first.tiles.size).toBe(10);
 
-    const second = output({ src: SRC_B, clipWidth: 1000, clipOut: 5 });
+    const second = output({ src: SRC_B, clipWidth: 1200, clipOut: 5 });
     const offSecond = runtime.subscribe(second.spec);
     await vi.waitFor(() => expect(harness.created).toBeGreaterThanOrEqual(12));
     expect(second.plans).toHaveLength(1);
     expect(second.tiles.size).toBe(0);
 
     offFirst();
-    const third = output({ src: SRC_B, clipWidth: 1000, clipOut: 5 });
+    const third = output({ src: SRC_B, clipWidth: 1200, clipOut: 5 });
     const offThird = runtime.subscribe(third.spec);
     await vi.waitFor(() => expect(third.tiles.size).toBe(10));
-    expect(second.tiles.has(0)).toBe(true);
-    expect(third.tiles.has(0)).toBe(true);
+    expect(second.tiles.has(6)).toBe(true);
+    expect(third.tiles.has(6)).toBe(true);
     expect(second.tiles.size).toBe(10);
     offSecond();
     offThird();
@@ -720,14 +723,15 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
   it("同源同 tick 订阅只打开一次源，按唯一键合并两个片段的计划", async () => {
     const runtime = new FilmstripRuntime();
     const first = output();
-    const second = output({ clipIn: 1, clipOut: 2 });
+    const second = output({ clipOut: 1.5, clipWidth: 375 });
     const offFirst = runtime.subscribe(first.spec);
     const offSecond = runtime.subscribe(second.spec);
     await vi.waitFor(() => expect(first.tiles.size).toBe(3));
     await vi.waitFor(() => expect(second.tiles.size).toBe(4));
 
-    expect(new Set([...first.tiles.values(), ...second.tiles.values()]).size).toBe(6);
-    expect(second.tiles.get(22)).toBe(first.tiles.get(22));
+    // 两个窗口共享采样中心 6/19；唯一 tick 6/19/29/33/44 共 5 个
+    expect(new Set([...first.tiles.values(), ...second.tiles.values()]).size).toBe(5);
+    expect(second.tiles.get(19)).toBe(first.tiles.get(19));
     offFirst();
     offSecond();
     runtime.dispose();
@@ -857,7 +861,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     expect(harness.created).toBe(6);
     const options = harness.sinkOptions as Array<{ width: number; height: number }>;
     expect(new Set(options.map((option) => `${option.width}x${option.height}`)).size).toBe(2);
-    expect(second.tiles.get(0)).not.toBe(first.tiles.get(0));
+    expect(second.tiles.get(6)).not.toBe(first.tiles.get(6));
     offFirst();
     offSecond();
     runtime.dispose();
@@ -885,7 +889,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     runtime.setFrozen(false);
     gate.release?.();
     await vi.waitFor(() => expect(first.tiles.size).toBe(3));
-    await vi.waitFor(() => expect(second.tiles.size).toBe(4));
+    await vi.waitFor(() => expect(second.tiles.size).toBe(3));
     expect(harness.revoked).toEqual([]);
     offFirst();
     offSecond();
