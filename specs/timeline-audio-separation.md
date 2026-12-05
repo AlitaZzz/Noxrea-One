@@ -355,7 +355,7 @@
 
 | 现有 Spec | 关系 |
 | --- | --- |
-| `specs/canvas-timeline-node.md` §2 第 2 条「不变量」第 7 项（源与轨道类型匹配） | 已于 2026-12-04 更新为「可提供音频的源」（该 Spec 10.30），不在两处各维护一份。该不变量列表中 `schemaVersion === 2`、同类轨道 ≤ 2、180 秒等条款已被 `specs/canvas-timeline-model-revision.md` 取代，本 Spec 不引用这些旧口径；§2.1/§2.2 的 `volume` 0–1 类型注释同样以模型修订的数据契约为准，v4 更新时一并核对。 |
+| `specs/canvas-timeline-node.md` §2 第 2 条「不变量」第 7 项（源与轨道类型匹配） | 已于 2026-12-04 更新为「可提供音频的源」（该 Spec 10.30），不在两处各维护一份。该不变量列表中 `schemaVersion === 2`、同类轨道 ≤ 2、180 秒等旧条款已由 `specs/canvas-timeline-model-revision.md` 取代，并于 2026-12-05 从 node Spec 现行条款清理；本 Spec 不引用这些旧口径；§2.1/§2.2 的 `volume` 0–1 类型注释同样以模型修订的数据契约为准，v4 更新时一并核对。 |
 | `specs/canvas-timeline-node.md` §2 第 4 条（默认轨道与片段承载） | 现规则音频轨只承载音频片段；本 Spec 补充音频轨片段可引用视频源，但片段角色仍由轨道决定。轨道数量与建轨方式以 `specs/canvas-timeline-model-revision.md` §3 为准。 |
 | `specs/canvas-timeline-node.md` §4 第 1 条「添加片段」 | 现规则音频轨接受音频；本 Spec 将其扩展为可提供音频的源，并明确分离是独立命令。轨道数量/建轨方式以 `specs/canvas-timeline-model-revision.md` §3 为准。 |
 | `specs/canvas-timeline-node.md` §4 第 2/3/4 条「移动/裁剪/分割」 | 分割/移动/裁剪的既有时间语义继续有效；本 Spec 只补充 `sourceAudioEnabled` 的传播和音频片段独立性。 |
