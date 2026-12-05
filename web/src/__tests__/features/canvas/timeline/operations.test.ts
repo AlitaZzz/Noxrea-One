@@ -1041,6 +1041,33 @@ describe("添加素材并放置片段", () => {
     expectValid(placed.data);
   });
 
+  it("无同类轨道时由放置事务创建一条承载轨，失败不产生空轨", () => {
+    const base = createEmptyTimelineData();
+    const withoutAudio: TimelineNodeData = {
+      ...base,
+      tracks: base.tracks.filter((track) => track.kind !== "audio"),
+    };
+    const source = createTimelineSource(
+      keyOf(202),
+      { kind: "audio", duration: 3, hasAudio: true, channels: 2 },
+      "音频",
+    );
+
+    // 成功路径：只在有内容放入时创建一条承载轨，并立即放入片段
+    const placed = expectOk(addTimelineSourceClip(withoutAudio, source, 0, null));
+    const audioTracks = placed.data.tracks.filter((track) => track.kind === "audio");
+    expect(audioTracks).toHaveLength(1);
+    expect(audioTracks[0].clips).toHaveLength(1);
+    expect(audioTracks[0].clips[0].id).toBe(placed.clipId);
+    expect(placed.data.sources).toHaveLength(1);
+    expectValid(placed.data);
+
+    // 失败路径：放置事务零提交，不留下新建的空音频轨
+    const failed = addTimelineSourceClip(withoutAudio, source, -1, null);
+    expect(failed).toEqual({ ok: false, reason: "invalid-time" });
+    expect(withoutAudio.tracks.some((track) => track.kind === "audio")).toBe(false);
+  });
+
   it("重复 src 复用已入箱素材，并在同轨追加片段", () => {
     const base = createEmptyTimelineData();
     const first = expectOk(
