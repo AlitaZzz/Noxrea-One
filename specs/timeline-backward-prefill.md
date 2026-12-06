@@ -1,6 +1,6 @@
 # Timeline Backward Prefill（时间线后退预填，第一阶段）
 
-状态：已确认（2026-12-06 用户确认；第一阶段实现已完成首轮自测与部分验收，验收未全部完成，不得按「已实现」对待）。母 Spec `timeline-media-engine-architecture.md` 保持「已确认」；本 Spec 确认后已同步修订母 Spec 第 4 节第 8 条、第 7 节第 1 条、验收 20 与已确认决策 11/新增决策 14 的相关参数与引用；母 Spec 其他条款继续有效。
+状态：已实现（2026-12-06 用户确认；验收 1–8 全部通过，用户确认验收 3 冷区首帧基线 38.2–56.8ms 与验收 6 的 engine/worker 级模拟口径；实现代码已随 `4f9015af` 提交）。母 Spec `timeline-media-engine-architecture.md` 保持「已确认」；本 Spec 确认后已同步修订母 Spec 第 4 节第 8 条、第 7 节第 1 条、验收 20 与已确认决策 11/新增决策 14 的相关参数与引用；母 Spec 其他条款继续有效。
 
 ## 目标
 
@@ -151,7 +151,7 @@
 
 ## 当前状态
 
-- 2026-12-06 起草并由用户确认；状态保持「已确认」。
+- 2026-12-06 起草并由用户确认（「已确认」）；验收 1–8 全部通过、实现代码随 `4f9015af` 提交后，同日经用户确认转为「已实现」。
 - 母 Spec 已同步：第 4 节第 8 条、第 7 节第 1 条、验收 20 与决策 11/14 引用本 Spec；旧参数由本 Spec 的确认参数取代。
 - 2026-12-06 第一阶段实现完成，代码在工作区未提交：ring 96 MiB/120 帧与按源覆盖查询；Worker `prefill-window` 块规划、反向缺口回填、逐帧交互让出与 per-source generation；`PreviewScheduler` 方向回调；`PlaybackEngine` 方向控制（指针拖动、连续 ←、低水位续块、容量不足熔断、settle 交接与生命周期取消）；`prefill.*` / `ring.*` 统计。实现评审中修正了「按目标位移 0.25s 中止在途块」导致的取消风暴，改为块完成后按连续覆盖低水位排下一块。
 - 2026-12-06 预览走查发现并修复方向判定缺陷：`PreviewScheduler.trackScrubDirection` 原先比较相邻目标的差值，60Hz 指针在 30fps 项目上每次只移动约 1 个项目帧，恒小于 2 帧阈值，后退拖动全程拿不到 `-1` 方向，方向预填不启动（最小复现：12→10.5s 拖动帧序号 360→359→358…，无方向回调）。根因修复为按「距当前方向极值点的累计位移」判定：单调移动累计 2 帧即成立，反向移动 2 帧才换向，往复抖动仍被过滤，锚点只随当前方向极值推进；只读回调、单飞、allowStale 与反转中止语义不变。新增 3 条回归测试（单帧步进后退发出方向、单帧抖动不发方向、单帧反向触发换向中止），`preview-scheduler.test.ts` 26/26 通过。
@@ -167,18 +167,20 @@
   - 结论：验收 1 的命中率、上屏 p95、同步 seek 次数、最终 exact 与无回退项两轮均达标；验收 5 热区、验收 2 可见窗口 ← 与验收 3 冷区阈值等见下方未完成项。
 - 2026-12-06 验收 2（可见窗口，编辑器预览 885×498、DPR 1、105 px/s；以管道化 keydown 在 2.01s 内发出 60 次 ←）：60/60 步、`engine.step` 60，目标 4.8667s→2.9s 单调递减；预热 3 步后重置统计，59/59 上屏均为 `frame.path.ring`（100%），无 fill/seek；上屏间隔 p50 31.6ms、p95 70.6ms、max 100.7ms，持续后退无停帧；末帧目标 2.9s 等于最后一步目标；`preview.anchorPresent` 0；ring 峰值 57/120 帧、95.84 MiB；预填 3 请求/59 帧、`skipCovered` 1。验收 2 通过（该项未设 p95 阈值）。
 - 2026-12-06 验收 5（5s↔6s 热区）：后退段 31 次 scrub、ring 31/32（96.9%）、p95 33.4ms；前向段 ring 30/32（93.8%）、p95 28.4ms；两段 `anchorPresent` 0、最终 exact 分别落 5.0s / 6.0s；前向无方向预填。播放 1.2s 上屏 37 帧、暂停正常；单点 3.0s 首帧 44.6ms（1 次 seek + 1 次 current），最终 exact 3.0s。验收 5 通过。
-- 2026-12-06 验收 3：从 0.5s 分别跳 11.8s / 8.5s / 6.2s，首帧 44.3 / 56.8 / 38.2ms；三次均恰 1 次 `frame.path.seek` + 1 次 `current`、ring 0、最终 exact 目标、`anchorPresent` 0。冷区首帧基线记录完成；阈值待用户确认，未做 HEAD 对照（冷首帧路径不在本次改动范围）。
+- 2026-12-06 验收 3：从 0.5s 分别跳 11.8s / 8.5s / 6.2s，首帧 44.3 / 56.8 / 38.2ms；三次均恰 1 次 `frame.path.seek` + 1 次 `current`、ring 0、最终 exact 目标、`anchorPresent` 0。冷区首帧基线记录完成；2026-12-06 用户确认以该基线（38.2–56.8ms，恰 1 次关键帧 seek + 1 次 current）作为「不得比当前基线更差」的判定参照，不设固定 50ms 阈值；未做 HEAD 对照（冷首帧路径不在本次改动范围）。验收 3 通过。
 - 2026-12-06 验收 6（可见窗口，engine/worker 级）：页面隐藏（visibilityState 覆盖）915ms 后方向 -1→0、预填帧冻结、无新请求；恢复并继续拖动后 `prefill.request` 3、`prefill.cancel` 1、`prefill.frames` 2，确认取消且不自动续跑。预览尺寸 1455→1200（预览 885×498→682×384）后 `compositor.resize` 1；继续拖动并松手后 ring 64 帧 × 1,047,552 = 67,043,328 字节（63.9 MiB）全为新尺寸，预填 27 帧；恢复 1455 后 ring 35 × 1,762,920 = 61,702,200 字节（58.8 MiB）。文档替换（直接调用 `engine.setDocument` 同一文档）使 `engine.document` +1、方向 -1→0、预填帧冻结于 7，700ms 内无晚到写入，最终 exact 6.8s。Worker 崩溃模拟（`pool.rebuild()`）后 `worker.rebuild` 1、pending 0、重建 worker 后交互继续（54 次 scrub 上屏、6 次 seek、47 次 ring），预填 58 帧、`prefill.yield` 1，最终 exact 6.6s。关闭编辑器后 `engine.disposed`、pool disposed、worker=null、pending/sources/bySource=0、SourceStore entries/pins/inFlight=0、仪表钩子移除；ring 统计为 worker 终止前快照（30 帧 / 52.9 MB），实际随 worker 释放。
 - 2026-12-06 验收 8：本轮观察到的统计键包括 `prefill.request/frames/cancel/yield/skipCovered`、`ring.frames/bytes/contiguousSpan`、`frame.path.ring/seek/current/next` 与 `preview.present.*`；`prefill.capacityMiss` 与 `frame.path.fill` 本轮未触发（规划器/调度单测覆盖）。开发期 dispose 日志未抓取控制台输出。
+- 2026-12-06 验收 7（同版本 A/B，10s→5s、200px/s、8ms 采样 `MediaSessionPool.pending` 并按 kind 区分交互帧与预填）：
+  - 基线（实例置空 `startDirectionPrefill`，ring 预算相同）：交互 `frame` pending max 1 / p95 1 / mean 0.83；prefetch 0；上屏 106 次、p95 61.5ms；`frame.path.ring` 42 / `seek` 59 / `fill` 1 / `current` 5，ring 命中 39.3%。
+  - 启用预填：交互 `frame` pending max 1 / p95 1 / mean 0.43；prefetch max 1（全局并发上限内）；上屏 151 次、p95 33.6ms；ring 151/152（99.3%）、`seek` 0；预填 7 请求 / 184 帧。
+  - 两组 ring 峰值均 57 帧 / 100,486,440 字节（95.84 MiB）≤ 96 MiB、≤ 120 帧。预填未增加交互排队（max/p95 持平，均值下降），验收 7 通过。基线为同版本关闭预填的对照，用于隔离预填影响，不等同于 HEAD 构建。
 - 2026-12-06 验收后检查：临时仪表已移除，`rg` 无残留；时间线 6 个文件 233 项测试、`tsc --noEmit`、ESLint 通过。
 - 已验证（浏览器实测，编辑器实际预览画布 880×495、DPR 1、标尺 100 px/s、指针 200 px/s）：
   - 10s→5s 后退拖动：`frame.path.ring` 128 / `seek` 6 / `current` 1，ring 命中 95.5%；上屏间隔 p95 32.6ms；seek 6 次 = ceil(5/1)+1；松手 exact 落在 5.00s。
   - 按住 ← 2s：60 次 step，时间码从 4.4s 持续后退到 3.0s，无停帧到释放；14 次上屏全部为 ring 命中，无 fill/seek，无 anchor 近似。
   - 5s↔6s 反转热区：后退段 29 次上屏，p95 22.7ms；前向段走 next/current 顺序迭代。
   - 全过程 `preview.anchorPresent` 无增加；ring 峰值 99.3 MB（94.7 MiB）≤ 96 MiB，帧数 57 ≤ 120。
-- 未完成/未验证：
-  - 验收 3 已记录基线 38.2–56.8ms，但 p95 阈值仍需用户确认；未做 HEAD 对照（冷首帧路径未变）。
-  - 验收 7 的「预填不得导致交互请求排队超过现有基线」尚未量化对比；本轮只记录了预填请求/帧数与 ring 预算。
-  - 多源、非单调拖动与不同 GOP 结构仍仅由规划器单测和代码审查覆盖，未做浏览器实测。
-  - 验收 6 的三项模拟并非真实用户操作：文档替换为直接 `engine.setDocument`，Worker 崩溃为 `pool.rebuild()`，页面隐藏为 `visibilityState` 覆盖；关闭后 ring 统计为终止前快照。
-- 下一步：由用户确认验收 3 阈值与验收 7 口径；其余已执行验收项通过。代码提交（须用户确认）后，方可由用户决定是否设为「已实现」。
+- 未完成/未验证（不影响本阶段验收结论）：
+  - 多源、非单调拖动与不同 GOP 结构仍仅由规划器单测和代码审查覆盖，未做浏览器实测；本 Spec 验收前提为单源冷区，不构成本阶段验收缺口，如需覆盖应单独立项。
+  - 验收 6 的三项为 engine/worker 级模拟而非真实用户操作：文档替换为直接 `engine.setDocument`，Worker 崩溃为 `pool.rebuild()`，页面隐藏为 `visibilityState` 覆盖；2026-12-06 用户已确认接受该验证口径。关闭后 ring 统计为终止前快照，实际随 worker 释放。
+- 下一步：无（第一阶段验收完成）。多源/GOP 补测、设备内存分级等后续项见「实现细节待确认」及母 Spec，另行立项。
