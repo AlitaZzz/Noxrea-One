@@ -3246,6 +3246,17 @@ export function TimelineTracks({
     [interactionDisabled, onSelectClips, setSessionActive],
   );
 
+  const zoomTick = pixelsPerSecondToZoomSlider(pxPerSecond);
+  // 适配值可能低于手动下限 20，反向映射会把 20 也折回 0 档。手动提交后保留用户实际
+  // 到达的档位，否则受控滑杆每次回落到 0，放大按钮与键盘会永久停在 20（10.12.3.3）。
+  const [zoomDraftTick, setZoomDraftTick] = useState(zoomTick);
+  const activeZoomTick = zoomSliderToPixelsPerSecond(zoomDraftTick) === pxPerSecond
+    ? zoomDraftTick
+    : zoomTick;
+  const zoomOutDisabled = activeZoomTick <= 0;
+  const zoomInDisabled = activeZoomTick >= 100;
+  const fitDisabled = duration <= 0;
+
   const fitToWindow = useCallback(() => {
     const lane = scrollRef.current;
     const width = lane?.clientWidth ?? 0;
@@ -3255,6 +3266,8 @@ export function TimelineTracks({
     // 适配不是持续模式：先挂起本轮播放跟随，再提交比例并回到时间 0（10.12.4.2/4.6）
     followSuspendedRef.current = true;
     pendingZoomAnchorRef.current = null;
+    // 适配是外部定位，草稿回到适配值对应的档位，不沿用上一次手动档位。
+    setZoomDraftTick(pixelsPerSecondToZoomSlider(fit));
     onZoomChange(fit);
     setLaneScrollLeft(0);
   }, [contentSpanSeconds, duration, onZoomChange, setLaneScrollLeft]);
@@ -3268,14 +3281,14 @@ export function TimelineTracks({
     ? getSourceAudioCommand(clipMenu.trackId, clipMenu.clipId)
     : null;
 
-  const zoomTick = pixelsPerSecondToZoomSlider(pxPerSecond);
-  const zoomOutDisabled = zoomTick <= 0;
-  const zoomInDisabled = zoomTick >= 100;
-  const fitDisabled = duration <= 0;
-
-  // 滑杆 value 始终由当前比例派生；拖动不等松手，每个档位变化立即写一次比例。
+  // 滑杆 value 优先使用手动提交草稿；草稿与当前比例不再一致时回落到比例派生值。
+  // 拖动不等松手，每个档位变化立即写一次比例。
   const applyZoomTick = useCallback((tick: number) => {
-    const next = zoomSliderToPixelsPerSecond(tick);
+    const nextTick = Math.min(100, Math.max(0, tick));
+    // 先认领档位：相邻档位可能因 px/s 取整映射到同一值，此时比例不变但滑杆必须前进，
+    // 下一次同向提交才能离开当前档位（10.12.3.3）。
+    setZoomDraftTick(nextTick);
+    const next = zoomSliderToPixelsPerSecond(nextTick);
     if (next === pxPerSecond) return;
     const lane = scrollRef.current;
     if (!lane || lane.clientWidth <= 0) return;
@@ -3291,8 +3304,8 @@ export function TimelineTracks({
   }, [contentSpanSeconds, getPlayheadTime, onZoomChange, pxPerSecond]);
 
   const stepZoomTick = useCallback((delta: number) => {
-    applyZoomTick(Math.min(100, Math.max(0, zoomTick + delta)));
-  }, [applyZoomTick, zoomTick]);
+    applyZoomTick(activeZoomTick + delta);
+  }, [applyZoomTick, activeZoomTick]);
 
   return (
     <Card className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0" ref={rootRef}>
@@ -3376,7 +3389,7 @@ export function TimelineTracks({
             min={0}
             max={100}
             step={1}
-            value={[zoomTick]}
+            value={[activeZoomTick]}
             aria-label={t("timeline.tracks.zoom")}
             className="w-28"
             onValueChange={(values) => {

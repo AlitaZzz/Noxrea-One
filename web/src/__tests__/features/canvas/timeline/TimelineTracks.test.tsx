@@ -5256,11 +5256,11 @@ describe("TimelineTracks 10.12 时间线视野", () => {
     expect(scroll.get()).toBe(0);
   });
 
-  it("适配低于 20 时滑杆显示左端，缩小按钮禁用，放大进入手动范围", () => {
+  it("适配低于 20 时滑杆显示左端，缩小按钮禁用，放大按档位离开下限", () => {
     const { data, sourceId, trackId } = withSource(8);
     const added = addClipOk(data, sourceId, trackId, 0);
     const onZoomChange = vi.fn();
-    renderTracks(added.data, { pxPerSecond: 8.16, onZoomChange });
+    const view = renderTracks(added.data, { pxPerSecond: 8.16, onZoomChange });
 
     const zoom = screen.getByRole("slider", { name: "时间线缩放" });
     expect(zoom).toHaveAttribute("aria-valuenow", "0");
@@ -5269,6 +5269,30 @@ describe("TimelineTracks 10.12 时间线视野", () => {
     fireEvent.click(screen.getByRole("button", { name: /放大/ }));
     expect(onZoomChange).toHaveBeenCalledTimes(1);
     expect(onZoomChange.mock.calls[0][0]).toBe(20);
+
+    // 父级提交 20 px/s 后，反向映射仍是 0 档；草稿必须停在 1 档，
+    // 下一次放大才会继续到 21 px/s，而不是永久停在 20。
+    view.rerenderWithProps({ pxPerSecond: 20 });
+    expect(screen.getByRole("slider", { name: "时间线缩放" })).toHaveAttribute("aria-valuenow", "1");
+    fireEvent.click(screen.getByRole("button", { name: /放大/ }));
+    expect(onZoomChange).toHaveBeenCalledTimes(2);
+    expect(onZoomChange.mock.calls[1][0]).toBe(21);
+  });
+
+  it("适配低于 20 时键盘放大同样从 20 继续到 21", () => {
+    const { data, sourceId, trackId } = withSource(8);
+    const added = addClipOk(data, sourceId, trackId, 0);
+    const onZoomChange = vi.fn();
+    const view = renderTracks(added.data, { pxPerSecond: 8.16, onZoomChange });
+
+    fireEvent.keyDown(screen.getByRole("slider", { name: "时间线缩放" }), { key: "ArrowRight" });
+    expect(onZoomChange).toHaveBeenCalledTimes(1);
+    expect(onZoomChange.mock.calls[0][0]).toBe(20);
+
+    view.rerenderWithProps({ pxPerSecond: 20 });
+    fireEvent.keyDown(screen.getByRole("slider", { name: "时间线缩放" }), { key: "ArrowRight" });
+    expect(onZoomChange).toHaveBeenCalledTimes(2);
+    expect(onZoomChange.mock.calls[1][0]).toBe(21);
   });
 
   it("手动缩放锚定可见播放头，并在布局阶段写入滚动位置", () => {
