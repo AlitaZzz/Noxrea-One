@@ -160,9 +160,11 @@ import {
   TIMELINE_SPLITTER_SIZE,
   timelineSpanSeconds,
 } from "./geometry";
+import { previewCursorForHandle } from "./preview-edit/cursor";
 import {
   hitTestHandle,
   pointInQuad,
+  type PreviewPoint,
   type PreviewRect,
   previewSpaceScale,
   screenPointToDocument,
@@ -299,6 +301,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const previewOverridesRef = useRef<ReadonlyMap<string, PreviewVisualOverride> | null>(null);
   const previewGestureRef = useRef<PreviewGestureSession | null>(null);
   const previewPanRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const previewCursorRef = useRef("");
+  const previewHoverPointRef = useRef<PreviewPoint | null>(null);
+  const previewHoverTargetsRef = useRef<{
+    data: TimelineNodeData;
+    time: number;
+    targets: readonly PreviewVisualTarget[];
+  } | null>(null);
   /** 调度器保留的暂停态帧：手势/检查器瞬态重绘复用，避免逐帧解码或 seek */
   const retainedPreviewFramesRef = useRef<{
     frames: readonly (PresentedFrame | null)[];
@@ -782,6 +791,63 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     syncPreviewOverlayRef.current = syncPreviewOverlay;
   }, [syncPreviewOverlay]);
 
+  /** 预览舞台光标直接写 DOM，避免指针悬停触发 React 重渲染。 */
+  const setPreviewCursor = useCallback((cursor: string) => {
+    if (previewCursorRef.current === cursor) return;
+    previewCursorRef.current = cursor;
+    const stage = previewStageRef.current;
+    if (stage) stage.style.cursor = cursor;
+  }, []);
+
+  /**
+   * 悬停命中使用的显示目标：暂停编辑时文稿与播放头稳定，按两者缓存，
+   * 避免每次 pointermove 都重排整份时间线。
+   */
+  const hoverDisplayedTargets = useCallback((data: TimelineNodeData, time: number) => {
+    const cached = previewHoverTargetsRef.current;
+    if (cached && cached.data === data && cached.time === time) return cached.targets;
+    const targets = displayedVisualTargets(data, time);
+    previewHoverTargetsRef.current = { data, time, targets };
+    return targets;
+  }, []);
+
+  /** 当前指针位置对应的光标：手柄按旋转后的外法线方向，片段主体为移动。 */
+  const previewCursorAt = useCallback((point: PreviewPoint): string => {
+    if (playingRef.current || exportingRef.current) return "";
+    const data = latestDraftRef.current;
+    const spaceScale = previewSpaceScale(previewCanvasRectRef.current.width, data.width);
+    const overlay = previewOverlayStore.get();
+    if (overlay.handles) {
+      const handle = hitTestHandle(point, overlay.handles, spaceScale);
+      if (handle) {
+        const selected = selectedVisualTargets(data, activeSelectionRef.current);
+        if (selected.length === 1) {
+          const target = selected[0]!;
+          const rotate = previewOverridesRef.current?.get(target.clipId)?.transform.rotate
+            ?? target.transform.rotate;
+          return previewCursorForHandle(handle.kind, rotate);
+        }
+      }
+    }
+    const displayed = hoverDisplayedTargets(data, playheadRef.current);
+    const overVisual = displayed.some((target) => pointInQuad(
+      point,
+      visualGeometryOf(
+        data.width,
+        data.height,
+        target.displayWidth,
+        target.displayHeight,
+        target.transform,
+      ).quad,
+    ));
+    return overVisual ? "move" : "";
+  }, [hoverDisplayedTargets, previewOverlayStore]);
+
+  const updatePreviewCursorAt = useCallback((point: PreviewPoint | null) => {
+    previewHoverPointRef.current = point;
+    setPreviewCursor(point ? previewCursorAt(point) : "");
+  }, [previewCursorAt, setPreviewCursor]);
+
   /** 用最近一次保留帧按当前瞬态变换重绘；无保留帧时由调用方决定是否请求重绘。 */
   const renderPreviewFrames = useCallback((
     frames: readonly (PresentedFrame | null)[],
@@ -832,7 +898,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         // 捕获可能已被浏览器释放。
       }
     }
-  }, [refreshTransientPreview, syncPreviewOverlay]);
+    updatePreviewCursorAt(previewHoverPointRef.current);
+  }, [refreshTransientPreview, syncPreviewOverlay, updatePreviewCursorAt]);
 
   useLayoutEffect(() => {
     previewEditingRef.current = { cancel: cancelPreviewGesture };
@@ -940,7 +1007,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       // 某些输入设备不支持捕获；后续以 pointercancel 兜底。
     }
     syncPreviewOverlay();
-  }, [getDraftData, syncPreviewOverlay]);
+    setPreviewCursor(
+      handle === null
+        ? "move"
+        : handle === "rotate"
+          ? "grabbing"
+          : previewCursorForHandle(handle, primary.transform.rotate),
+    );
+  }, [getDraftData, setPreviewCursor, syncPreviewOverlay]);
 
   const onPreviewPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (exportingRef.current) return;
@@ -955,6 +1029,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       } catch {
         previewPanRef.current = null;
       }
+      if (previewPanRef.current) setPreviewCursor("grabbing");
       return;
     }
     if (event.button !== 0 || playingRef.current || previewGestureRef.current) return;
@@ -996,6 +1071,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     ));
     const topmost = hits[hits.length - 1];
     if (!topmost) {
+      updatePreviewCursorAt(point);
       clearPreviewOverrides(true);
       setSelection([]);
       return;
@@ -1016,7 +1092,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     setSelection([{ trackId: topmost.trackId, clipId: topmost.clipId }]);
     setSelectedTrackId(topmost.trackId);
     beginPreviewGestureAt(event, null, topmost, [topmost]);
-  }, [beginPreviewGestureAt, clearPreviewOverrides, getDraftData, previewOverlayStore]);
+  }, [
+    beginPreviewGestureAt,
+    clearPreviewOverrides,
+    getDraftData,
+    previewOverlayStore,
+    setPreviewCursor,
+    updatePreviewCursorAt,
+  ]);
 
   const onPreviewPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const pan = previewPanRef.current;
@@ -1040,7 +1123,17 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       return;
     }
     const session = previewGestureRef.current;
-    if (!session || session.pointerId !== event.pointerId) return;
+    if (!session || session.pointerId !== event.pointerId) {
+      const stage = previewStageRef.current;
+      if (!stage) return;
+      const stageRect = stage.getBoundingClientRect();
+      updatePreviewCursorAt(screenPointToDocument(
+        { x: event.clientX - stageRect.left, y: event.clientY - stageRect.top },
+        previewCanvasRectRef.current,
+        latestDraftRef.current.width,
+      ));
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     const stage = previewStageRef.current;
@@ -1060,7 +1153,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     previewOverridesRef.current = overrides.size > 0 ? overrides : null;
     refreshTransientPreview(false);
     syncPreviewOverlay();
-  }, [refreshTransientPreview, syncPreviewOverlay]);
+  }, [refreshTransientPreview, syncPreviewOverlay, updatePreviewCursorAt]);
 
   const endPreviewPan = useCallback((pointerId: number) => {
     const pan = previewPanRef.current;
@@ -1078,9 +1171,20 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   }, []);
 
   const onPreviewPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const stage = previewStageRef.current;
+    let point: PreviewPoint | null = null;
+    if (stage) {
+      const stageRect = stage.getBoundingClientRect();
+      point = screenPointToDocument(
+        { x: event.clientX - stageRect.left, y: event.clientY - stageRect.top },
+        previewCanvasRectRef.current,
+        latestDraftRef.current.width,
+      );
+    }
     if (endPreviewPan(event.pointerId)) {
       event.preventDefault();
       event.stopPropagation();
+      updatePreviewCursorAt(point);
       return;
     }
     const session = previewGestureRef.current;
@@ -1109,17 +1213,35 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       }
     }
     finishPreviewGesture(true);
-  }, [endPreviewPan, finishPreviewGesture, getDraftData]);
+    updatePreviewCursorAt(point);
+  }, [endPreviewPan, finishPreviewGesture, getDraftData, updatePreviewCursorAt]);
 
   const onPreviewPointerCancel = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (endPreviewPan(event.pointerId)) return;
-    if (previewGestureRef.current?.pointerId === event.pointerId) cancelPreviewGesture();
-  }, [cancelPreviewGesture, endPreviewPan]);
+    if (endPreviewPan(event.pointerId)) {
+      updatePreviewCursorAt(null);
+      return;
+    }
+    if (previewGestureRef.current?.pointerId === event.pointerId) {
+      cancelPreviewGesture();
+      updatePreviewCursorAt(null);
+    }
+  }, [cancelPreviewGesture, endPreviewPan, updatePreviewCursorAt]);
 
   const onPreviewLostPointerCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (endPreviewPan(event.pointerId)) return;
-    if (previewGestureRef.current?.pointerId === event.pointerId) cancelPreviewGesture();
-  }, [cancelPreviewGesture, endPreviewPan]);
+    if (endPreviewPan(event.pointerId)) {
+      updatePreviewCursorAt(null);
+      return;
+    }
+    if (previewGestureRef.current?.pointerId === event.pointerId) {
+      cancelPreviewGesture();
+      updatePreviewCursorAt(null);
+    }
+  }, [cancelPreviewGesture, endPreviewPan, updatePreviewCursorAt]);
+
+  const onPreviewPointerLeave = useCallback(() => {
+    if (previewGestureRef.current || previewPanRef.current) return;
+    updatePreviewCursorAt(null);
+  }, [updatePreviewCursorAt]);
 
   const applyPreviewZoom = useCallback((zoom: number, fit: boolean) => {
     if (exportingRef.current || previewGestureRef.current) return;
@@ -1265,7 +1387,20 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       previewOverridesRef.current = null;
     }
     syncPreviewOverlay();
-  }, [activeSelection, cancelPreviewGesture, draft.data, exporting, playing, syncPreviewOverlay]);
+    if (playing || exporting) {
+      updatePreviewCursorAt(null);
+    } else if (!previewGestureRef.current && !previewPanRef.current) {
+      updatePreviewCursorAt(previewHoverPointRef.current);
+    }
+  }, [
+    activeSelection,
+    cancelPreviewGesture,
+    draft.data,
+    exporting,
+    playing,
+    syncPreviewOverlay,
+    updatePreviewCursorAt,
+  ]);
 
   const resetPreviewView = useCallback(() => {
     cancelPreviewGesture();
@@ -2564,6 +2699,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                 onPointerMove={onPreviewPointerMove}
                 onPointerUp={onPreviewPointerUp}
                 onPointerCancel={onPreviewPointerCancel}
+                onPointerLeave={onPreviewPointerLeave}
                 onLostPointerCapture={onPreviewLostPointerCapture}
                 onMouseDown={(event) => {
                   // 中键平移时阻止 Chromium 的自动滚动。

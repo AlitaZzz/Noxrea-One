@@ -301,6 +301,65 @@ describe("预览 backing 重建后的重绘顺序", () => {
     expect(compositorState.rendered.at(-1)).toEqual({ width: 1200, height: 675 });
   });
 
+  it("悬停变换手柄与片段时显示对应光标，离开舞台复位", () => {
+    const canvas = mountEditor(visualTimelineData());
+    const stage = canvas.parentElement as HTMLElement;
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 880 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 495 });
+    stage.setPointerCapture = () => undefined;
+    stage.hasPointerCapture = () => false;
+    act(() => {
+      CapturingResizeObserver.instances.at(-1)?.emit();
+      flushRaf();
+    });
+
+    // 点击画面中心选中竖版图片片段，覆盖层出现四角手柄。
+    act(() => {
+      fireEvent.pointerDown(stage, {
+        button: 0,
+        pointerId: 1,
+        clientX: 440,
+        clientY: 247.5,
+        pointerType: "mouse",
+      });
+      fireEvent.pointerUp(stage, {
+        button: 0,
+        pointerId: 1,
+        clientX: 440,
+        clientY: 247.5,
+        pointerType: "mouse",
+      });
+    });
+    expect(screen.getByRole("img", { name: "timeline.preview.handle.nw" })).toBeTruthy();
+
+    // 竖版图片在 1920×1080 画布中居中 contain，左上角位于 (300.78, 0)。
+    act(() => {
+      fireEvent.pointerMove(stage, {
+        pointerId: 2,
+        clientX: 301,
+        clientY: 2,
+        pointerType: "mouse",
+      });
+    });
+    expect(stage.style.cursor).toBe("nwse-resize");
+
+    // 片段主体可拖移。
+    act(() => {
+      fireEvent.pointerMove(stage, {
+        pointerId: 2,
+        clientX: 440,
+        clientY: 247.5,
+        pointerType: "mouse",
+      });
+    });
+    expect(stage.style.cursor).toBe("move");
+
+    act(() => {
+      fireEvent.pointerLeave(stage);
+    });
+    expect(stage.style.cursor).toBe("");
+  });
+
   it("舞台尺寸变化取消进行中的手势且不提交", () => {
     const canvas = mountEditor(visualTimelineData());
     const stage = canvas.parentElement as HTMLElement;
