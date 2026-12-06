@@ -106,6 +106,20 @@ export interface TimelineExportResult {
   size: number;
 }
 
+/**
+ * 音频分块解码预卷（秒）。
+ *
+ * `AudioBufferSink` 从请求区间内的首个关键包开始解码，该包没有前序帧的
+ * MDCT overlap 状态，首包会从零 ramp。导出按 5s 分块重新请求解码区间，
+ * 若直接从分块起点解码，这段 ramp 就会落在每个块首（约一帧时长，实测
+ * 20ms 级幅度下沉）。向前多解一段预卷、仍由重采样器的绝对时间网格吸收，
+ * 块首便由已有解码上下文的包产出，预卷本身不会进入输出。
+ *
+ * 取值需覆盖常见音频编码的单帧时长（AAC 21–32ms、MP3 26ms、Opus 60ms），
+ * 并留出关键包对齐余量；预卷只在每块每个有声片段上增加少量解码量。
+ */
+export const TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS = 0.25;
+
 interface OpenSource {
   input: Input;
   videoTrack: InputVideoTrack | null;
@@ -647,6 +661,9 @@ async function renderAudioChunk(
     if (windowEnd <= windowStart) continue;
     const sourceStart = clip.in + (windowStart - clipStart);
     const sourceEnd = clip.in + (windowEnd - clipStart);
+    // 从分块起点之前多解一段预卷，避免解码器首包 ramp 落在块首；重采样器
+    // origin 仍是分块起点的绝对时间，预卷只提供上下文、不会进入输出。
+    const decodeStart = Math.max(0, sourceStart - TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS);
 
     const gain = offline.createGain();
     // `audible` 已排除静音轨道；片段 dB 换算为线性增益，允许 +20 dB（最大 10 倍）与削波
@@ -679,7 +696,7 @@ async function renderAudioChunk(
         }
       };
       let coveredEnd = sourceStart;
-      for await (const wrapped of sink.buffers(sourceStart, sourceEnd)) {
+      for await (const wrapped of sink.buffers(decodeStart, sourceEnd)) {
         throwIfAborted(signal);
         coveredEnd = Math.max(coveredEnd, wrapped.timestamp + wrapped.buffer.duration);
         scheduleChunks(resampler.push(wrapped.buffer, wrapped.timestamp));

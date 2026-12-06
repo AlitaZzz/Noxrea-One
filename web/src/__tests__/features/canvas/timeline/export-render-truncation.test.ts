@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 /**
- * 时间线导出渲染的源截断回归（specs/canvas-timeline-node.md 10.13.1）。
+ * 时间线导出渲染的源截断与音频分块回归（specs/canvas-timeline-node.md 10.13.1）。
  *
  * 容器标称时长可能大于实际可解码时长：视频迭代器在片段区间结束前耗尽、或音频
  * 解码未覆盖片段出点时，必须按「源截断」阻断，不得静默渲染黑帧或产出缺尾静音。
  * 源地址解析失败同样必须归类为「源不可用」（source-decode），不得落原始异常。
+ *
+ * 音频每个 5s 分块必须带预卷解码：AudioBufferSink 的首包缺少前序 MDCT overlap
+ * 会从零 ramp，直接从分块起点解码会让 ramp 落在块首。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,6 +18,7 @@ import {
 } from "@/features/canvas/timeline/export/plan";
 import {
   renderTimelineExport,
+  TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS,
   TimelineExportError,
 } from "@/features/canvas/timeline/export/render";
 import {
@@ -42,8 +46,10 @@ interface HarnessAudioBuffer {
 
 const harness = vi.hoisted(() => ({
   kinds: [] as Array<"video" | "audio">,
+  trackDuration: 2,
   canvasFrames: [] as Array<{ timestamp: number; duration: number; canvas: unknown }>,
   audioBuffers: [] as Array<{ timestamp: number; buffer: HarnessAudioBuffer }>,
+  audioRanges: [] as Array<{ start?: number; end?: number }>,
 }));
 
 const fileAccess = vi.hoisted(() => ({
@@ -74,7 +80,7 @@ vi.mock("mediabunny", async (importOriginal) => {
       if (this.kind !== "video") return null;
       return {
         canDecode: async () => true,
-        computeDuration: async () => 2,
+        computeDuration: async () => harness.trackDuration,
         numberOfChannels: 0,
       };
     }
@@ -83,7 +89,7 @@ vi.mock("mediabunny", async (importOriginal) => {
       if (this.kind !== "audio") return null;
       return {
         canDecode: async () => true,
-        computeDuration: async () => 2,
+        computeDuration: async () => harness.trackDuration,
         numberOfChannels: 2,
       };
     }
@@ -101,7 +107,8 @@ vi.mock("mediabunny", async (importOriginal) => {
   }
 
   class MockAudioBufferSink {
-    buffers() {
+    buffers(start?: number, end?: number) {
+      harness.audioRanges.push({ start, end });
       const buffers = harness.audioBuffers;
       return (async function* () {
         for (const value of buffers) yield value;
@@ -218,8 +225,10 @@ let restoreCanvasContext: (() => void) | null = null;
 
 beforeEach(() => {
   harness.kinds = [];
+  harness.trackDuration = 2;
   harness.canvasFrames = [];
   harness.audioBuffers = [];
+  harness.audioRanges = [];
   fileAccess.resolveMediaUrlWithRetry.mockReset();
   fileAccess.resolveMediaUrlWithRetry.mockImplementation(async (src: string) => ({
     url: src,
@@ -398,5 +407,37 @@ describe("时间线导出渲染 10.13.1 源截断", () => {
     } finally {
       vi.stubGlobal("File", originalFile);
     }
+  });
+});
+
+describe("时间线导出音频分块预卷", () => {
+  it("每个音频分块从起点前预卷解码，且预卷不早于源起点", async () => {
+    const video = videoTimeline(6);
+    const videoAdded = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const combined = ensureTimelineSource(
+      videoAdded.data,
+      createTimelineSource(
+        AUDIO_SRC,
+        { kind: "audio", duration: 6, hasAudio: true, channels: 2 },
+        "音频素材",
+      ),
+    );
+    if (!combined.ok) throw new Error("音频素材入箱失败");
+    const audioAdded = addAudioClipAt(combined.data, combined.sourceId);
+
+    harness.trackDuration = 6;
+    harness.kinds = ["video", "audio"];
+    harness.canvasFrames = videoFrames(180);
+    harness.audioBuffers = [{ timestamp: 0, buffer: fakeAudioBuffer(6) }];
+
+    const plan = buildPlan(audioAdded.data);
+    const result = await renderTimelineExport(plan, EXPORT_OPTS);
+
+    expect(result).toEqual({ key: "test-export-key", size: 1 });
+    // 第一块窗口止于 5s（分块边界），第二块取片段剩余并带 0.25s 预卷
+    expect(harness.audioRanges).toEqual([
+      { start: 0, end: 5 },
+      { start: 5 - TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS, end: 6 },
+    ]);
   });
 });
