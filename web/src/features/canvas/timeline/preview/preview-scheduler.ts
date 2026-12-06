@@ -33,6 +33,9 @@ export interface PreviewTarget {
   readonly frame: number;
   readonly layers: readonly PreviewLayerTarget[];
   readonly quality: "anchor" | "scrub" | "exact";
+  /** 预览输出 backing 尺寸上限；解码按源比例缩放到不超过该尺寸。 */
+  readonly previewMaxWidth?: number;
+  readonly previewMaxHeight?: number;
 }
 
 export interface PreviewSchedulerOptions {
@@ -44,6 +47,11 @@ export interface PreviewSchedulerOptions {
   /** 精确请求 20ms 内未到时查找同源 anchor；scrub/播放不使用，且缺少任一层 anchor 或 anchor 不改善当前画面时不做近似。 */
   readonly resolveAnchor?: PreviewAnchorResolver;
   readonly anchorDelayMs?: number;
+  /**
+   * scrub 方向变化通知（≥2 个项目帧才算换向）。只读回调，不改变单飞、
+   * allowStale 与反转中止语义；引擎据此启停方向预填。
+   */
+  readonly onScrubDirectionChange?: (direction: -1 | 1, target: PreviewTarget) => void;
   readonly stats?: MediaStats;
   readonly schedule?: (callback: () => void) => number;
   readonly cancelSchedule?: (handle: number) => void;
@@ -55,6 +63,9 @@ export const DEFAULT_ANCHOR_DELAY_MS = 20;
 /** 连续步进序列：目标相差不超过 2 个项目帧、间隔不超过 200ms。 */
 const STEP_SEQUENCE_FRAME_WINDOW = 2;
 const STEP_SEQUENCE_GAP_MS = 200;
+
+/** 方向判定：距当前方向极值点累计 2 个项目帧才成立或换向，过滤指针抖动。 */
+const SCRUB_REVERSAL_MIN_FRAMES = 2;
 
 /** anchor 源时间比较容差：差值小于该值视为与当前画面同样接近。 */
 const ANCHOR_IMPROVEMENT_EPSILON = 1e-6;
@@ -114,6 +125,9 @@ export class PreviewScheduler {
   private readonly schedule: (callback: () => void) => number;
   private readonly cancelSchedule: (handle: number) => void;
   private readonly resolveAnchor: PreviewAnchorResolver | undefined;
+  private readonly onScrubDirectionChange:
+    | ((direction: -1 | 1, target: PreviewTarget) => void)
+    | undefined;
   private readonly anchorDelayMs: number;
   private readonly now: () => number;
   private readonly stats: MediaStats | undefined;
@@ -126,6 +140,9 @@ export class PreviewScheduler {
   private active: Job | null = null;
   private running = false;
   private lastScrubKey: string | null = null;
+  /** 方向判定锚点：当前方向的极值帧（方向未成立时为拖动起始帧）。 */
+  private scrubDirectionAnchor: number | null = null;
+  private lastScrubDirection = 0;
   private lastStepAt: number | null = null;
   private lastStepFrame = 0;
   private lastStepComposition: string | null = null;
@@ -138,6 +155,7 @@ export class PreviewScheduler {
     this.schedule = options.schedule ?? ((callback) => requestAnimationFrame(callback));
     this.cancelSchedule = options.cancelSchedule ?? ((handle) => cancelAnimationFrame(handle));
     this.resolveAnchor = options.resolveAnchor;
+    this.onScrubDirectionChange = options.onScrubDirectionChange;
     this.anchorDelayMs = Math.max(0, options.anchorDelayMs ?? DEFAULT_ANCHOR_DELAY_MS);
     this.now = options.now ?? Date.now;
     this.stats = options.stats;
@@ -153,23 +171,41 @@ export class PreviewScheduler {
     if (!playing) this.latest = null;
   }
 
-  beginScrub(target: PreviewTarget): void {
+  /**
+   * 进入拖动会话。会话状态必须同步建立，不能等异步目标构建完成：
+   * 指针按下后的首个 move 可能先于 beginScrub 的目标到达，若此时仍非拖动
+   * 状态，updateScrub 会被整段丢弃。无目标时由首个 updateScrub 起跑。
+   */
+  beginScrub(target?: PreviewTarget): void {
     this.scrubbing = true;
     this.playing = false;
     this.settlingSession = null;
     this.resetStepSequence();
     this.sessionId += 1;
     this.stats?.increment("preview.sessionChange");
-    this.latest = target;
+    this.latest = target ?? null;
     this.lastScrubKey = null;
+    this.scrubDirectionAnchor = target?.frame ?? null;
+    this.lastScrubDirection = 0;
     this.abortActive();
     this.clearPending();
     this.ensureScrubTimer();
   }
 
+  /**
+   * 同方向拖动保留 allowStale；方向反转说明旧方向的目标已不是有效近似，
+   * 立即作废在飞旧 job 并以最新目标重新入队。
+   * 调度器空闲时直接起跑最新目标，不等下一次 rAF——空等一帧会把
+   * 拖动首个新方向帧的延迟推到 50ms 以上；忙时仍由节拍器合并到最新目标。
+   */
   updateScrub(target: PreviewTarget): void {
     if (!this.scrubbing) return;
+    const reversed = this.trackScrubDirection(target);
     this.latest = target;
+    const aborted = reversed && this.abortForScrubReversal();
+    if (aborted || (!this.running && !this.active && !this.pending)) {
+      this.enqueueScrub();
+    }
     this.ensureScrubTimer();
   }
 
@@ -177,6 +213,7 @@ export class PreviewScheduler {
     this.scrubbing = false;
     this.clearTimer();
     this.latest = target;
+    this.resetScrubReversal();
     this.resetStepSequence();
     this.lastScrubKey = null;
     this.settlingSession = this.sessionId;
@@ -195,6 +232,7 @@ export class PreviewScheduler {
     this.scrubbing = false;
     this.settlingSession = null;
     this.latest = null;
+    this.resetScrubReversal();
     this.resetStepSequence();
     this.lastScrubKey = null;
     this.clearTimer();
@@ -206,6 +244,7 @@ export class PreviewScheduler {
 
   async seek(target: PreviewTarget): Promise<boolean> {
     this.settlingSession = null;
+    this.resetScrubReversal();
     this.resetStepSequence();
     this.sessionId += 1;
     this.stats?.increment("preview.sessionChange");
@@ -288,6 +327,7 @@ export class PreviewScheduler {
     this.playing = false;
     this.settlingSession = null;
     this.latest = null;
+    this.resetScrubReversal();
     this.resetStepSequence();
     this.lastScrubKey = null;
     this.presented = null;
@@ -477,6 +517,64 @@ export class PreviewScheduler {
     this.lastStepComposition = null;
   }
 
+  private resetScrubReversal(): void {
+    this.scrubDirectionAnchor = null;
+    this.lastScrubDirection = 0;
+  }
+
+  /**
+   * 返回 true 表示本次目标与当前方向构成反转。
+   *
+   * 方向按“距当前方向极值点的累计位移”判定：指针每次只移动 1 个项目帧时，
+   * 相邻目标差值永远达不到阈值，方向将一直无法成立；以极值点为锚累计，
+   * 单调移动 2 帧即确定方向，反向移动 2 帧才换向，往复抖动仍被过滤。
+   * 锚点只随当前方向的极值推进，反转判定距离不会随拖动时长增长。
+   */
+  private trackScrubDirection(target: PreviewTarget): boolean {
+    const frame = target.frame;
+    const anchor = this.scrubDirectionAnchor;
+    if (anchor === null) {
+      this.scrubDirectionAnchor = frame;
+      return false;
+    }
+    const direction = this.lastScrubDirection;
+    if (direction === 0) {
+      const span = frame - anchor;
+      if (Math.abs(span) < SCRUB_REVERSAL_MIN_FRAMES) return false;
+      const next: -1 | 1 = span > 0 ? 1 : -1;
+      this.scrubDirectionAnchor = frame;
+      this.lastScrubDirection = next;
+      this.onScrubDirectionChange?.(next, target);
+      return false;
+    }
+    const against = (anchor - frame) * direction;
+    if (against < SCRUB_REVERSAL_MIN_FRAMES) {
+      // 同方向推进时锚点跟随极值；反向未达阈值时锚点保持不动。
+      if ((frame - anchor) * direction > 0) this.scrubDirectionAnchor = frame;
+      return false;
+    }
+    const next: -1 | 1 = direction === 1 ? -1 : 1;
+    this.scrubDirectionAnchor = frame;
+    this.lastScrubDirection = next;
+    this.onScrubDirectionChange?.(next, target);
+    return true;
+  }
+
+  /**
+   * 反转时递增 session，旧 job 即使已拿到部分图层也不会被 present；
+   * 同方向的迟到帧仍按 allowStale 上屏。
+   */
+  private abortForScrubReversal(): boolean {
+    const job = this.active;
+    if (!job || job.mode !== "scrub") return false;
+    this.sessionId += 1;
+    this.stats?.increment("preview.sessionChange");
+    this.stats?.increment("preview.scrubReversal");
+    this.abortActive();
+    this.clearPending();
+    return true;
+  }
+
   private async drain(): Promise<void> {
     if (this.running) return;
     this.running = true;
@@ -500,6 +598,8 @@ export class PreviewScheduler {
               sessionId: job.sessionId,
               cache: job.mode === "playback" ? "none" : job.mode === "scrub" ? "scrub" : "exact",
               signal: job.controller.signal,
+              previewMaxWidth: job.target.previewMaxWidth,
+              previewMaxHeight: job.target.previewMaxHeight,
             }).catch(() => null)
           )));
         } catch {
@@ -537,7 +637,8 @@ export class PreviewScheduler {
 
 function targetKey(target: PreviewTarget): string {
   const layers = target.layers.map((layer) => `${layer.source.id}@${layer.sourceTime.toFixed(4)}`);
-  return `${target.frame}|${layers.join(",")}`;
+  const size = `${target.previewMaxWidth ?? 0}x${target.previewMaxHeight ?? 0}`;
+  return `${target.frame}|${size}|${layers.join(",")}`;
 }
 
 /** 图层组成（不含时间）：连续步进只比较同一组可见源。 */

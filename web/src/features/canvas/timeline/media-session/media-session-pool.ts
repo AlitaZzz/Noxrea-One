@@ -13,7 +13,9 @@ import type {
   MediaSourceHandle,
   MediaWorkerRequest,
   MediaWorkerResponse,
+  PrefetchIntent,
   PrefetchWindow,
+  PrefetchWindowResult,
   SampleAnchorsRequest,
 } from "./types";
 
@@ -40,7 +42,8 @@ interface AnchorsPending extends PendingBase {
 
 interface PrefetchPending extends PendingBase {
   kind: "prefetch";
-  resolve: (frames: number) => void;
+  resolve: (result: PrefetchWindowResult) => void;
+  readonly statsPrefix: string;
 }
 
 type Pending = FramePending | DescribePending | AnchorsPending | PrefetchPending;
@@ -87,6 +90,8 @@ export class MediaSessionPool {
       signal?: AbortSignal;
       desiredWidth?: number;
       desiredHeight?: number;
+      previewMaxWidth?: number;
+      previewMaxHeight?: number;
     },
   ): Promise<MediaFrameHandle | null> {
     if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
@@ -108,6 +113,8 @@ export class MediaSessionPool {
         cache: options.cache,
         desiredWidth: options.desiredWidth,
         desiredHeight: options.desiredHeight,
+        previewMaxWidth: options.previewMaxWidth,
+        previewMaxHeight: options.previewMaxHeight,
       },
     };
     return new Promise<MediaFrameHandle | null>((resolve, reject) => {
@@ -247,24 +254,37 @@ export class MediaSessionPool {
   }
 
   /**
-   * 暂停预滚：后台把播放头前窗口的完整预览帧写入 Worker 播放头缓存。
+   * 后台预填：把播放头前窗口的完整预览帧写入 Worker 播放头缓存。
    * 只写缓存、不返回位图；取消通过 AbortSignal 通知 Worker 逐帧停止。
+   * settle 预滚与方向预填共用此入口，由 `intent` 区分统计键。
    */
   prefetchWindow(
     handle: MediaSourceHandle,
     options: {
       sessionId: number;
       windows: readonly PrefetchWindow[];
+      intent?: PrefetchIntent;
+      blockBudgetRatio?: number;
+      previewMaxWidth?: number;
+      previewMaxHeight?: number;
       signal?: AbortSignal;
       timeoutMs?: number;
     },
-  ): Promise<number> {
+  ): Promise<PrefetchWindowResult> {
     if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
-    if (options.windows.length === 0) return Promise.resolve(0);
-    this.stats?.increment("preview.preRoll.request");
+    const emptyResult = (): PrefetchWindowResult => ({
+      requestId: 0,
+      sessionId: options.sessionId,
+      mediaId: handle.id,
+      frames: 0,
+      skipped: true,
+    });
+    if (options.windows.length === 0) return Promise.resolve(emptyResult());
+    const prefix = options.intent === "direction" ? "prefill." : "preview.preRoll.";
+    this.stats?.increment(`${prefix}request`);
     const id = ++this.requestId;
     const worker = this.ensureWorker();
-    if (!worker) return Promise.resolve(0);
+    if (!worker) return Promise.resolve(emptyResult());
 
     const message: MediaWorkerRequest = {
       type: "prefetch-window",
@@ -274,12 +294,16 @@ export class MediaSessionPool {
         mediaId: handle.id,
         source: handle.source,
         windows: options.windows,
+        intent: options.intent,
+        blockBudgetRatio: options.blockBudgetRatio,
+        previewMaxWidth: options.previewMaxWidth,
+        previewMaxHeight: options.previewMaxHeight,
       },
     };
-    return new Promise<number>((resolve, reject) => {
+    return new Promise<PrefetchWindowResult>((resolve, reject) => {
       const timeout = setTimeout(() => {
         const pending = this.pending.has(id);
-        this.stats?.increment("preview.preRoll.timeout");
+        this.stats?.increment(`${prefix}timeout`);
         this.fail(id, new Error("prefetch window timeout"));
         if (pending) this.cancelWorkerRequest(id);
       }, options.timeoutMs ?? 30_000);
@@ -289,13 +313,14 @@ export class MediaSessionPool {
         reject,
         timeout,
         sessionId: options.sessionId,
+        statsPrefix: prefix,
       });
       const ids = this.bySource.get(handle.id) ?? new Set<number>();
       ids.add(id);
       this.bySource.set(handle.id, ids);
       options.signal?.addEventListener("abort", () => {
         const pending = this.pending.has(id);
-        this.stats?.increment("preview.preRoll.cancel");
+        this.stats?.increment(`${prefix}cancel`);
         this.fail(id, new Error("prefetch window aborted"));
         if (pending) this.cancelWorkerRequest(id);
       }, { once: true });
@@ -365,7 +390,7 @@ export class MediaSessionPool {
     const sessionId = message.type === "error" ? message.error.sessionId : message.result.sessionId;
     if (sessionId !== pending.sessionId) {
       closeMessageBitmaps(message);
-      this.stats?.increment(statsPrefix(pending.kind) + "stale");
+      this.stats?.increment(pendingStatsPrefix(pending) + "stale");
       this.fail(id, new Error("stale session frame"));
       return;
     }
@@ -387,7 +412,7 @@ export class MediaSessionPool {
     this.pending.delete(id);
     this.detach(id);
     if (message.type === "error") {
-      this.stats?.increment(statsPrefix(pending.kind) + "error");
+      this.stats?.increment(pendingStatsPrefix(pending) + "error");
       pending.reject(new Error(message.error.message));
       return;
     }
@@ -403,7 +428,19 @@ export class MediaSessionPool {
     }
     if (pending.kind === "prefetch") {
       if (message.type !== "prefetched") return;
-      pending.resolve(message.result.frames);
+      const result = message.result;
+      const prefix = pending.statsPrefix;
+      this.stats?.increment(`${prefix}frames`, result.frames);
+      if (result.skipped) this.stats?.increment(`${prefix}skipCovered`);
+      if (result.capacityMiss) this.stats?.increment(`${prefix}capacityMiss`);
+      if (result.yielded) this.stats?.increment(`${prefix}yield`);
+      if (result.stale) this.stats?.increment(`${prefix}cancel`);
+      if (result.ringFrames !== undefined) this.stats?.gauge("ring.frames", result.ringFrames);
+      if (result.ringBytes !== undefined) this.stats?.gauge("ring.bytes", result.ringBytes);
+      if (result.cachedSeconds !== undefined) {
+        this.stats?.gauge("ring.contiguousSpan", result.cachedSeconds);
+      }
+      pending.resolve(result);
       return;
     }
     if (message.type !== "frame") return;
@@ -456,6 +493,10 @@ function statsPrefix(kind: Pending["kind"]): string {
   if (kind === "anchors") return "anchor.";
   if (kind === "prefetch") return "preview.preRoll.";
   return "frame.";
+}
+
+function pendingStatsPrefix(pending: Pending): string {
+  return pending.kind === "prefetch" ? pending.statsPrefix : statsPrefix(pending.kind);
 }
 
 /** 无主或迟到响应必须在主线程关闭位图，避免 Worker 转移后泄漏。 */

@@ -118,7 +118,7 @@ AudioScheduler (parallel)
 5. 松手时按最终时间发起一次 exact settle；即使与最后轻预览时间相同也必须确认最终精确帧。
 6. 播放期间按主时钟选帧，落后超过阈值时丢帧，不追帧队列。
 7. 预取只允许 `current + next` 或 2s lookahead 窗口；每个播放 tick 不重复生成全量计划。
-8. **连续步进与播放头帧缓存**：暂停态按 ←/→（Shift ±1s 与 J/L 不纳入连续步进，按普通 exact seek）仍按第 3–5 条走 exact，不因按键自动重复降级为 scrub；scrub 只用于指针拖动。**缓存**：Worker 按源维护播放头帧缓存，条目记录来源（交互精确、拖动或预滚）、完整预览帧的时间与时长，按源身份/内容版本、输出尺寸索引，受帧数与字节预算双重限制，按距该源播放头的距离淘汰；播放帧、导出帧、anchor、thumbnail 与胶片条帧不得写入该缓存。**回填**：精确请求先查缓存；目标落在已缓存帧区间内直接复用；前向且在顺序窗口内仍走第 3 节第 2–3 条的顺序迭代；反向未命中时，从目标之前的关键帧（没有索引时从有界更早时间）解码到目标，把沿途解码帧写入缓存后返回目标，只保留目标及其之前有界窗口内的帧；前向远跳和超出顺序窗口的 seek 仍按第 3 节第 2 条 re-seek，不预填。**预滚**：暂停、seek 落点或拖动 settle 后，后台对当前播放头可见视频层按（源，源时间窗口）去重预滚该层源时间窗口 `[s−W, s]`（本期只做前向窗口，s 为该层源时间），使用独立于交互请求的 sink/generation 和取消信号；预滚不得占用交互请求的 iterator 或持有其 source lock，每解出一帧检查取消；播放、seek、指针拖动、步进键按下、页面隐藏或文档变化时立即取消。同一源同时最多一个预滚请求；预滚属于后台解码，不参与每帧视觉请求计数。**连续步进**：编辑器为 ←/→ 请求标记 step 意图，每次 keydown 仍发送 exact 目标，不维护 keyup 会话；`PreviewScheduler` 将同一图层组成、目标相差不超过有界窗口且间隔不超过有界时间的连续 step exact 请求视为一个步进序列，序列内不 abort 在途 exact，只保留一个在途请求和一个最新 pending；在途 exact 完成即按请求顺序上屏，即使最新目标已前进也不丢弃（保证按住 ←/→ 时画面持续移动），随后只解码最新目标；远距离 seek、播放、指针拖动和文档变化仍按第 1–7 条作废。**画质**：单次点按仍满足第 4 条的质量门控结果（目标与当前画面相差 ≤1 帧时不出现 anchor 近似）；←/→ 的 step 请求不 arm anchor fallback，直接等待 exact/缓存；步进序列中的 exact 同样不使用 anchor 近似；精确请求与 scrub 都只接受目标时间落在缓存帧区间内的命中，更早的帧不作为近似上屏（2026-12-06 取消 scrub 近似）；scrub 未命中直接 re-seek；回填与预滚只写入包含目标时间或位于窗口内的完整预览帧。**生命周期**：源版本、输出尺寸、文档替换、裁剪/时长变化时清除对应缓存；关闭编辑器释放全部位图；缓存命中/未命中/回填/预滚取消纳入开发统计。**已确认参数（2026-12-05）**：W=0.5s；缓存上限沿用现有 64 MiB scrub 预算并叠加 30 帧上限；连续步进序列的目标差 ≤2 个项目帧、请求间隔 ≤200ms；预滚只做播放头前向窗口 `[s−W, s]`，同一源同时最多 1 个请求、全局并发上限 2；Shift ±1s 与 J/L 不纳入 step 序列，按普通 exact seek；播放态按现有 seek 行为暂停后步进。
+8. **连续步进与播放头帧缓存**：暂停态按 ←/→（Shift ±1s 与 J/L 不纳入连续步进，按普通 exact seek）仍按第 3–5 条走 exact，不因按键自动重复降级为 scrub；scrub 只用于指针拖动。**缓存**：Worker 按源维护播放头帧缓存，条目记录来源（交互精确、拖动、settle 预滚或方向预填）、完整预览帧的时间与时长，按源身份/内容版本、输出尺寸索引，受帧数与字节预算双重限制，按距该源播放头的距离淘汰；播放帧、导出帧、anchor、thumbnail 与胶片条帧不得写入该缓存。**回填**：精确请求先查缓存；目标落在已缓存帧区间内直接复用；前向且在顺序窗口内仍走第 3 节第 2–3 条的顺序迭代；反向未命中时，从目标之前的关键帧（没有索引时从有界更早时间）解码到目标，把沿途解码帧写入缓存后返回目标，只保留目标及其之前有界窗口内的帧；前向远跳和超出顺序窗口的 seek 仍按第 3 节第 2 条 re-seek，不预填。**settle 预滚**：暂停、seek 落点或拖动 settle 后，后台对当前播放头可见视频层按（源，源时间窗口）去重预滚该层源时间窗口 `[s−W, s]`（本期只做前向窗口，s 为该层源时间），使用独立于交互请求的 sink/generation 和取消信号；预滚不得占用交互请求的 iterator 或持有其 source lock，每解出一帧检查取消；播放、seek、指针拖动、步进键按下、页面隐藏或文档变化时立即取消。同一源同时最多一个预滚请求；预滚属于后台解码，不参与每帧视觉请求计数。**连续步进**：编辑器为 ←/→ 请求标记 step 意图，每次 keydown 仍发送 exact 目标，不维护 keyup 会话；`PreviewScheduler` 将同一图层组成、目标相差不超过有界窗口且间隔不超过有界时间的连续 step exact 请求视为一个步进序列，序列内不 abort 在途 exact，只保留一个在途请求和一个最新 pending；在途 exact 完成即按请求顺序上屏，即使最新目标已前进也不丢弃（保证按住 ←/→ 时画面持续移动），随后只解码最新目标；远距离 seek、播放、指针拖动和文档变化仍按第 1–7 条作废。**画质**：单次点按仍满足第 4 条的质量门控结果（目标与当前画面相差 ≤1 帧时不出现 anchor 近似）；←/→ 的 step 请求不 arm anchor fallback，直接等待 exact/缓存；步进序列中的 exact 同样不使用 anchor 近似；精确请求与 scrub 都只接受目标时间落在缓存帧区间内的命中，更早的帧不作为近似上屏（2026-12-06 取消 scrub 近似）；scrub 未命中直接 re-seek；回填与 settle 预滚只写入包含目标时间或位于窗口内的完整预览帧。**生命周期**：源版本、输出尺寸、文档替换、裁剪/时长变化时清除对应缓存；关闭编辑器释放全部位图；缓存命中/未命中/回填/settle 预滚与方向预填取消纳入开发统计。**已确认参数（2026-12-05；2026-12-06 由 `specs/timeline-backward-prefill.md` 部分修订）**：后退拖动/连续 ← 的方向预填、块滚动与播放头帧缓存的窗口/预算参数按该 Spec 第 2 节「窗口与滚动」第 1–4 条与第 4 节「缓存容量与正确性」第 2 条执行；连续步进序列的目标差 ≤2 个项目帧、请求间隔 ≤200ms；同一源同时最多 1 个预滚/预填请求、全局并发上限 2；Shift ±1s 与 J/L 不纳入 step 序列，按普通 exact seek；播放态按现有 seek 行为暂停后步进。方向预填与本节 settle 预滚并列，不改变本节预滚在交互开始时取消的规则。
 
 ### 5. 音频事件投影与 AudioScheduler
 
@@ -151,7 +151,7 @@ AudioScheduler (parallel)
 
 ### 7. 内存与可观测性
 
-1. 全局预算按设备内存分级且有绝对硬上限；thumbnail、anchor、scrub、exact、texture、audio buffer 分别记账。播放头帧缓存必须显式记账并有帧数与字节双重上限，预滚与交互共享该上限；已确认（2026-12-05）沿用现有 64 MiB scrub 预算并叠加 30 帧上限，随实测调整。
+1. 全局预算按设备内存分级且有绝对硬上限；thumbnail、anchor、scrub、exact、texture、audio buffer 分别记账。播放头帧缓存必须显式记账并有帧数与字节双重上限，预滚、方向预填与交互共享该上限；播放头帧缓存的预算/帧数上限按 `specs/timeline-backward-prefill.md` 第 4 节「缓存容量与正确性」第 2 条执行（2026-12-06 用户确认），随实测调整。
 2. 位图和 AudioBuffer 使用 lease；dispose 必须关闭所有位图、断开音频节点、终止 Worker、释放 blob URL。
 3. 开发模式记录：源解析次数、cache hit/miss、播放头帧缓存命中/未命中/回填/预滚取消与字节数、每帧请求质量、stale/exact 提交、generation/session 失效、chain 重建次数、canvas resize 次数、音频软切次数。
 4. 不上报用户媒体内容、URL 或逐帧性能明细。
@@ -189,8 +189,8 @@ AudioScheduler (parallel)
 1. `media-worker/rewind-ring.ts` 扩展为播放头帧缓存：条目记录来源与帧区间，按源、播放头焦点和距播放头距离淘汰；`session-worker.ts` 的 `seekToTime` 在反向未命中时从有界更早位置解码到目标，并用扩展后的缓存写入路径逐帧写入（回填帧从解码画布克隆，预滚同理）；缓存写入允许 exact/scrub/pre-roll，继续排除播放、导出、anchor、thumbnail、胶片条和带 `desiredWidth/Height` 的派生请求。新增 `prefetch-window` 预滚：在源 Worker 内使用独立临时 `CanvasSink`（沿用 `sample-anchors` 模式），使用独立 generation/取消信号，不占用交互 iterator 或 source lock，每解出一帧检查取消。
 2. `media-session/types.ts` 的 `FrameRequest` 与 `AcquireFrameOptions` 增加缓存/回填意图（如 `cache: "none" | "exact" | "scrub" | "prefetch"`）；`media-session-pool.ts` 增加可取消的 `prefetchWindow`，预滚请求不参与交互 pending/timeout，取消走现有 `cancel-requests` 或独立 generation；播放、导出、anchor、thumbnail、胶片条请求显式 `cache: "none"`。
 3. `preview/preview-scheduler.ts` 增加 step 意图与序列判定：同一图层组成、目标差/间隔在窗口内的连续 step exact 不 abort 在途请求，在途 exact 完成即按序上屏（不因最新目标前进而冻结画面），随后只解码最新目标；步进 exact 不 arm anchor fallback；非 step 的 exact / seek / 拖动 settle 沿用第 4 条质量门控。编辑器不新增 keyup/held-key 状态，也不新增键盘 scrub 分支。
-4. `playback-engine/playback-engine.ts` 在暂停、seek 落点或拖动 settle 后按可见视频层触发预滚：只预滚 `[s−0.5s, s]`，同一源合并为一个请求，全局并发 2；在播放、seek、指针拖动、步进键按下、页面隐藏和文档变化时取消。`editor/TimelineEditor.tsx` 的 ←/→ 路径调用 `step`，Shift/J/L 保持普通 seek。
-5. `frame-service/types.ts` / `memory-governor.ts` 的播放头缓存预算沿用现有 64 MiB scrub 预算并叠加 30 帧硬上限，缓存帧与纹理、锚点、缩略图分开统计。缓存窗口按预览输出尺寸计算，不按源分辨率复制整段视频。
+4. `playback-engine/playback-engine.ts` 在暂停、seek 落点或拖动 settle 后按可见视频层触发预滚：settle 预滚窗口按 `specs/timeline-backward-prefill.md` 第 2 节「窗口与滚动」第 4 条执行，同一源合并为一个请求，全局并发 2；在播放、seek、指针拖动、步进键按下、页面隐藏和文档变化时取消。`editor/TimelineEditor.tsx` 的 ←/→ 路径调用 `step`，Shift/J/L 保持普通 seek。
+5. `frame-service/types.ts` / `memory-governor.ts` 的播放头缓存预算按 `specs/timeline-backward-prefill.md` 第 4 节「缓存容量与正确性」第 2 条执行；缓存帧与纹理、锚点、缩略图分开统计。缓存窗口按预览输出尺寸计算，不按源分辨率复制整段视频。
 6. 回归测试：`rewind-ring.test.ts` 覆盖反向回填、按距离淘汰、跨源隔离与预算；`preview-scheduler.test.ts` 覆盖连续 step exact 序列、在途 stale exact 按序上屏、随后只解码最新目标、步进不触发 anchor；`media-session-pool.test.ts` 覆盖缓存意图与预滚取消。真实按住走查按验收 19–20。若预滚取消延迟或交互解码延迟超出验收，先停止预滚保证交互；仍不满足时改为独立预滚池与统一缓存，不得让预滚阻塞交互或放弃缓存。
 
 ### 服务端与数据
@@ -216,7 +216,7 @@ AudioScheduler (parallel)
 1. 播放启动：AudioContext suspended 时画面按墙钟前进；resume 后不跳时间、不冻结。
 2. 播放稳定：60Hz 下 24/30fps 素材不重复提交同一源帧；主时钟偏差稳定在一个帧内。
 3. 音频：播放/暂停/seek/拖动后无硬切爆音；master volume 与 mute 生效；未静音的视频轨片段与隐藏但未静音的视频轨片段均能发声；静音轨道/片段保持静音；图片和 `hasAudio === false` 的视频不产生音频事件。
-4. 快速拖动：同一片段内 200px/s 往返 20 次，首个近似帧 p95 ≤50ms；精确帧最终上屏。
+4. 快速拖动：同一片段内 200px/s 往返 20 次，首个朝新方向的帧 p95 ≤50ms；精确帧最终上屏。
 5. 请求模型：每帧最多一个 scrub/anchor 视觉请求；一次 pointer 更新不产生两路解码。
 6. 倒退 seek：2s 窗口内往返不重建 sink/iterator；超窗 re-seek 不关闭其他源。
 7. 渲染：canvas backing size 不变时不重新分配；同 descriptor 不重复 render。
@@ -232,7 +232,7 @@ AudioScheduler (parallel)
 17. 透明 PNG 层内 alpha：同一画框叠加含不透明、半透明、全透明区域的 RGBA 位图，WebGL2 与 Canvas2D 的合成像素一致（取整误差内）；半透明像素按预乘 alpha 与下层混合，不出现二次预乘；不透明与全透明像素保持期望值。导出同一半透明图层保留 alpha，合成关系与预览 Canvas2D 一致（编码损失内）。
 18. 精确定位不出现近似帧回退：暂停态按 ←/→（目标与当前已上屏画面相差 1 帧）且精确帧超过 20ms 未到时，画面保持当前帧直到精确帧到达，`preview.anchorPresent` 不增加；标尺点击/大跨度 seek 在当前画面较远且 anchor 更近时仍绘制 anchor；拖动 settle 时若最后上屏帧已在目标 1 帧内，同样不出现 anchor。
 19. 连续步进不冻结且保持精确：暂停态在预滚完成后的位置按住 ←/→（单帧步长）时，每一步的时间码与画面都前进/后退，不出现时间已变化而画面停在起点直到释放；在途 exact 不得因最新目标领先超过 2 个项目帧而被丢弃上屏；按住期间 `preview.present.exact` 按步增加、播放头缓存命中统计增加，`preview.present.scrub` 不因键盘步进而增加；释放后最终帧与播放头一致。冷位置首次按住允许一次有界回填延迟，但不得停帧直到释放；单次点按仍满足验收 18，步进序列不出现 anchor 近似帧。
-20. 播放头帧缓存边界与生命周期：缓存命中不重新解码（Worker 统计命中/回填路径）；缓存字节与帧数不超过预算；播放、远距离 seek、指针拖动、页面隐藏和文档变化后预滚被取消，不残留旧源/旧尺寸/旧版本帧；关闭编辑器后缓存位图全部关闭，内存回到基线。
+20. 播放头帧缓存边界与生命周期：缓存命中不重新解码（Worker 统计命中/回填路径）；缓存字节与帧数不超过预算；播放、远距离 seek、指针拖动、页面隐藏和文档变化后 settle 预滚被取消，不残留旧源/旧尺寸/旧版本帧；关闭编辑器后缓存位图全部关闭，内存回到基线。后退方向预填的预算、取消与命中验收按 `specs/timeline-backward-prefill.md` 验收标准执行。
 21. 拖动不出现更早的近似帧：后退拖动中，scrub 上屏帧必须包含该请求的目标时间；ring 未命中时保持当前画面，等待 re-seek 或最新目标，不得用更早的缓存帧充数；scrub 不使用 anchor fallback。anchor 仅用于 exact settle / seek，并满足第 4 节第 4 条质量门控。
 
 ## 与现有 Spec 的关系
@@ -247,6 +247,7 @@ AudioScheduler (parallel)
 | `specs/canvas-timeline-node.md` 10.20「播放态绘制」 | 由本文第 2、6 节替代 |
 | `specs/canvas-timeline-node.md` §4 第 8 条「轨道控制：静音、音量」与 10.27 第 6 条「预览」 | 业务规则继续有效；其预览机制描述（HTML 媒体元素/仅音频槽）由本文第 5 节替代，本文只引用业务规则，不复制正文 |
 | `specs/canvas-timeline-preview-scrubbing.md` | 整体废弃，由本文替代 |
+| `specs/timeline-backward-prefill.md` | 第一阶段后退预填、块滚动与播放头帧缓存窗口/预算参数由该 Spec 定义；本文第 4 节第 8 条、第 7 节第 1 条、验收 20、技术影响第 4–5 条与决策 11/14 引用它，不复制正文 |
 | `specs/canvas-media-resolution-lod.md` | 图片派生保留；时间线帧 LOD 由本文第 3 节接管 |
 | `specs/media-processing-concurrency.md` | 运行时预览不再调用服务端 ffmpeg；导入 sidecar 需另立 Spec |
 | `specs/web-module-contracts.md` | 新增模块仍在 features/canvas 内部，模块归属表随实现更新 |
@@ -263,18 +264,32 @@ AudioScheduler (parallel)
 8. 2026-12-04 用户授权实施第 5 节第 7–12 条音频事件投影规则：预览包含视频轨有声片段，隐藏视频轨按静音/音量参与混音，事件使用片段复合身份，源按 `audio` / `video` 种类取用；可同时修改 Spec 与代码。
 9. 2026-12-04 随 `specs/timeline-audio-separation.md` 确认：视频轨音频投影增加 `sourceAudioEnabled !== false` 筛选；片段 `volume` 改为 dB `[-60,20]`，增益改为 `track.volume * 10^(clip.volume/20)` 并允许 `+20 dB`；`AudioFrameRef.kind` 取 `source.kind`；新增按事件 id 的轻量增益预览通道（第 5 节第 13 条）。可同时修改 Spec 与代码。
 10. 2026-12-05 用户确认并实现第 4 节第 4 条精确定位近似帧质量门控：目标与当前已上屏画面相差 ≤1 帧时不绘制 anchor；目标更远时要求每一图层的 anchor 都比当前已上屏帧严格更近；可同时修改 Spec 与代码。
-11. 2026-12-05 用户选择按帧缓存根因方案修复按住 ←/→ 的后退卡顿，替代同日早先选择的 scrub 会话，并确认建议参数：W=0.5s；缓存沿用 64 MiB + 30 帧上限；步进序列目标差 ≤2 个项目帧、间隔 ≤200ms；预滚只做 `[s−W, s]`，每源 1 个、全局并发 2；Shift/J/L 不纳入 step，播放态按现有 seek 行为暂停后步进。暂停态步进保持 exact；Worker 播放头帧缓存复用已解码帧，反向未命中时有界回填沿途帧；暂停/落点后预滚；连续步进作为同一 exact 步进序列，窗口内已完成的 exact 允许上屏（2026-12-06 修正：在途 exact 完成即按序上屏，不再按最新目标窗口丢弃，见当前状态首条与第 4 节第 8 条）；scrub 只用于指针拖动。详细规则见第 4 节第 8 条。
-12. 2026-12-06 用户确认本 Spec 状态为「已确认」：目标架构、模块边界与验收标准获批，可开始实施；第 4 节第 8 条的步进上屏修正与「当前状态」记录纳入本次确认范围。「已确认」不等同于「已实现」：实现代码尚未提交，剩余验收项仍需逐项确认，全部满足后才能由用户设置「已实现」。
+11. 2026-12-05 用户选择按帧缓存根因方案修复按住 ←/→ 的后退卡顿，替代同日早先选择的 scrub 会话，并确认建议参数（W/缓存参数已于 2026-12-06 部分修订，见本条末尾）：W=0.5s；缓存沿用 64 MiB + 30 帧上限；步进序列目标差 ≤2 个项目帧、间隔 ≤200ms；预滚只做 `[s−W, s]`，每源 1 个、全局并发 2；Shift/J/L 不纳入 step，播放态按现有 seek 行为暂停后步进。暂停态步进保持 exact；Worker 播放头帧缓存复用已解码帧，反向未命中时有界回填沿途帧；暂停/落点后预滚；连续步进作为同一 exact 步进序列，窗口内已完成的 exact 允许上屏（2026-12-06 修正：在途 exact 完成即按序上屏，不再按最新目标窗口丢弃，见当前状态首条与第 4 节第 8 条）；scrub 只用于指针拖动。详细规则见第 4 节第 8 条。2026-12-06 部分修订：其中 W、播放头帧缓存字节/帧数上限与 settle 预滚窗口参数由 `specs/timeline-backward-prefill.md` 修订并经用户确认；步进序列窗口、全局并发与其余参数继续有效。
+12. 2026-12-06 用户确认本 Spec 状态为「已确认」：目标架构、模块边界与验收标准获批，可开始实施；第 4 节第 8 条的步进上屏修正与「当前状态」记录纳入本次确认范围。「已确认」不等同于「已实现」：实现代码尚未提交，剩余验收项仍需逐项确认，全部满足后才能由用户设置「已实现」。（2026-12-06 更新：实现代码已随 `602756a5` 提交并推送；仍不得按「已实现」对待，剩余验收项与缺口见「当前状态」首条。）
+13. 2026-12-06 用户确认验收 4 的「首个近似帧」按「首个朝新方向的帧」判定，并选择保留 50ms 阈值、优化方向反转路径（不调整阈值）。优化后同源热拖动该值两轮 p95 29.2ms / 23.9ms，验收 4 已达成；根因、修复与证据见「当前状态」2026-12-06 验收 4 方向反转路径优化条。验收 4 达成不代表其余验收项全部完成，Spec 仍为「已确认」。
+14. 2026-12-06 用户确认 `specs/timeline-backward-prefill.md` 为第一阶段实施依据：后退拖动/连续 ← 使用方向感知的块滚动预填，播放头帧缓存按该 Spec 第 4 节「缓存容量与正确性」第 2 条扩容；不引入近似帧，验收 21 不变。该确认不表示已实现，全部验收通过且代码提交后方可由用户设为「已实现」。
 
 ## 待确认事项
 
-以下为实现细节待确认项，不影响 2026-12-06 的架构确认状态：
+以下为待确认项，不影响 2026-12-06 的架构确认状态：
 
 1. 远程源缓存介质：Cache Storage 还是 IndexedDB；本期先采用 Cache Storage，若验证不支持再调整。
-2. 验收阈值最终数值；本文给出初始目标，实测后由用户确认。
 
 ## 当前状态
 
+- 2026-12-06 第一阶段后退预填 Spec `specs/timeline-backward-prefill.md` 由用户确认（状态「已确认」）：方向预填、块滚动与播放头帧缓存容量参数纳入实施依据；本 Spec 第 4 节第 8 条、第 7 节第 1 条、验收 20 与决策 11/14 已同步。实现尚未开始；完成后按该 Spec 验收，全部通过且代码提交后才能设为「已实现」。
+- 2026-12-06 验收 4 方向反转路径优化（用户决定「保留 50ms 并优化」，不调整阈值；工作区未提交）：
+  - 根因（按实测影响排序）：1）pointerdown 时 `sessionActive`、`dragSessionActive`、`setPlayheadState` 三处 React 状态更新引发整树重渲染（实测 66–107ms 长任务），首个 scrub 请求被主线程阻塞；2）标尺层 pointermove 的 rAF 合并与调度器 rAF 节拍重复排队，增加一段无收益延迟；3）调度器空闲时仍等下一次 rAF 才解码；4）`PlaybackEngine.beginScrub` 先 `await toTargetsAt` 再进入调度器，首个 pointermove 先到时 `scrubToken` 已递增，续体检查失败，调度器从未进入拖动会话，后续 `updateScrub` 全部被忽略（该竞态在移除标尺 rAF 合并后暴露）。
+  - 修复：拖动会话标志改为 ref（`dragSessionActiveRef` / `sessionActiveRef`），不参与渲染；`beginSeek` 只更新播放头 DOM，不在按下时提交 `playheadState`；标尺直接派发预览，删除重复 rAF 合并，由调度器 latest-wins 合并；`PreviewScheduler.beginScrub` 同步建立会话并接受可选初始目标，`PlaybackEngine.beginScrub` 先同步 `scheduler.beginScrub()`，目标构建完成后仅在期间没有新指针位置时补首个目标；调度器空闲（无 running/active/pending）或方向反转时立即以最新目标入队，忙时仍由节拍器合并；方向反转按 ≥2 个项目帧判定，中止在途旧方向 scrub 并立即入队最新目标，同方向保留 allowStale；解码输出限制为预览 backing 尺寸（`contain`、不放大，实测 73×41），回退环按预览输出尺寸记账。
+  - 回归测试：`preview-scheduler.test.ts` 新增「把预览输出上限传给解码请求」「空闲时立即解码最新目标，不等 rAF 节拍」「无初始目标的 beginScrub 直接接受后续 update」；`playback-engine.test.ts` 新增「首个 move 早于 beginScrub 目标完成时仍进入拖动并解码最新位置」；`TimelineTracks.test.tsx` 更新取消/保留轻预览用例为同步派发口径。timeline Vitest 58 文件 / 738 用例通过；`npx tsc --noEmit` 通过；变更文件 ESLint 通过。
+  - 浏览器复测（Test 项目 `mtxij9lscl5m0a` / 时间线 `l-ktc8LY0TesUhF`，可见预览页，HEAD `602756a5` + 工作区改动；合成 PointerEvent，5s↔6s、200px/s、20 次往返共 40 个方向段，每段 8 次 15ms 步进；首个朝新方向的帧定义为段起点沿新方向越过 0.05s 的首个上屏帧）：两轮 p50 17.2ms / 17.1ms、p95 29.2ms / 23.9ms、max 39.0ms / 33.4ms；40/40 段均有上屏、0 段超过 50ms；含预热上屏 241 / 242 帧，松手最终 exact 落 5s。验收 4 达成。测量限制：合成指针事件，不是真实指针设备 CPU 数据；预热阶段另有 25 个 scrub 请求不计入 40 段统计。另观察到一次重载后约 1.4s 无上屏的停顿，未再复现、未归因，作为残余风险记录。
+- 2026-12-06 验收收口验证（Test 项目 `mtxij9lscl5m0a` / 时间线 `l-ktc8LY0TesUhF`，可见预览页，HEAD `602756a5`，未修改业务代码；以下均为合成指针/键盘事件，不是真实指针设备 CPU 数据）：
+  - 验收 4（同源热拖动）：5s 附近、200px/s、20 次往返（40 个方向段）全部有上屏；首个朝新方向的帧 p50 49.8ms / p95 71.5ms / max 93.8ms。2026-12-06 用户确认按「首个朝新方向的帧」判定，因此 50ms 阈值下验收 4 **未达成**；首个任意 scrub 帧 p50 11.6ms / p95 48.4ms 仅作参考。逐段数据显示 37/40 段首帧是 allowStale 的旧方向帧，新方向帧在其后 p50 37.8ms / p95 58ms 才到（仅 3 段首帧即新方向），与单飞等待在飞旧目标完成后再处理最新目标的行为一致。测得 0 个 anchor、ring 命中累计 217、松手最终 exact 落 5s；页面累计 `preview.stalePresent` 193（含预热拖动）。同日用户决定保留 50ms 并优化方向反转路径，复测已达成，见上条。
+  - 验收 20（缓存边界与生命周期）：`session-worker` 的 `resolveFrame` 在 `fillBackward` / `seekToTime` 之前直接返回 ring 命中，命中不重新解码；`rewind-ring.test.ts` 覆盖 30 帧 / 64 MiB 预算、按焦点距离淘汰、引用计数延迟关闭。浏览器：33s 双视频预滚在飞时 pointerdown，`preview.preRoll.cancel` +2、帧数冻结；页面隐藏（页面内覆盖 `visibilityState` 并派发事件）时 +2、帧数冻结，恢复可见后预滚重新发起；播放时 +2，播放期间无预滚帧增长。关闭编辑器后 `engine.disposed=true`、`pool.disposed=true` / `worker=null` / `pending=sources=bySource=0`、`anchorStore` 0 帧 / 0 B、`sourceStore` entries/inFlight/pins 0、预滚关闭、编辑器卸载；`performance.memory.usedJSHeapSize` 未回落（91.5→94.1MB，GC 时机不可控），位图释放是结构性证据而非实测内存基线。远距离 seek / 停止 / 文档变化取消预滚本轮仅代码核对（`seek` / `stop` / `setDocument` 均调用 `cancelPreRoll`，`setDocument` 另调 `scheduler.invalidate` + `pool.cancelSession`），未在浏览器逐项触发；旧源 / 旧尺寸 / 旧版本帧未单独构造验证。
+  - 验收 8（远程源）：`session-worker` 无 `resolveMediaUrlWithRetry` 调用，只对主线程传入的绝对 `source.url` 执行 fetch；主线程 `UrlSourceRegistry` 在 signed 地址失败时重新签发一次。`SourceStore` 命中已有 blob 后不再解析/拉取（单测「fetches once and reuses the stable blob」「reuses a cached blob without fetching」），因此已缓存源不受签名过期影响；真实等待签名 URL 过期仍未测试（TTL 3600s）。
+  - 验收 12（走查）：预热后跨源拖动 10.5↔13s（`video:1`↔`video:3`）正向 18 个 scrub 帧、首帧 118ms、336ms 切换源且后续约 20–40ms 跟随，反向 9 个 scrub 帧、首帧 87ms、松手 150ms 精确。冷跨源首次拖动 409ms 仅 1 个 scrub 帧，松手约 0.7s 后才上屏 stale 帧、约 0.7s anchor / 1.2s exact，冷源首次 seek 停顿明显。31–32.7s 双视频重叠播放 1.5s：51 个 playback 帧全部 `layers=2`，`AudioScheduler.activeClipIds` 2 个事件（`[trackId, clipId]` 编码）、`audio.bufferScheduled` +92；真实听感未验证。Escape 取消拖动：engine/scheduler `scrubbing=false`、无新增 exact、编辑器保持打开、播放头停在 11.5s、取消后无新 scrub 上屏。首次无 anchor、采样中拖动、纯图片、明暗主题引用 2026-12-05 结果，本轮未重复。
+  - 验收 10（400 片段）：隔离验收项目 `mx9v7fosnztfel` 已不可访问（打开跳转 `/project`，项目列表无此项），本轮无法重跑；2026-12-05 的 400 片段功能级证据保留，但可见标签页性能仍未验证。未擅自新建或修改项目；是否重建验收项目由用户决定。
+  - 冷 seek 观测（非独立验收项）：48s 单层约 1.18s、30s 双层约 2.5s、33s 双层 3.79s、31s 双层 3.38s 才出现 exact；这是冷跨源拖动停顿的直接原因，也是后续优化候选。本文未给 cold seek 阈值。
 - 2026-12-06 修复按住 ←/→ 时画面冻结（验收 19，用户实测“一直按画面不动，松手后才变化，单次点击正常”）：
   - 根因：`PreviewScheduler.drain` 对 step exact 任务使用 `stepDeferred` 门控，已完成帧与最新目标相差超过 2 个项目帧时只写缓存、不上屏。连续步进只保留一个在途请求，当解码延迟大于约 2 个按键间隔（实测单步约 85–109ms，按键重复约 30ms）时，每个完成帧都落后最新目标 3 帧以上，全部被丢弃；按住期间画面停在起点，松手后最新 pending 帧才上屏。该问题与取消 scrub anchor 无关，2026-12-05 走查位置因 ring 命中、单步约 33ms 未暴露。
   - 修复：`stepSeek` 仍按 2 个项目帧 / 200ms 分组连续步进且不 abort 在途 exact；`drain` 完成当前序列内的 step exact 即按请求顺序上屏（即使最新目标已前进），随后只解码最新目标；删除 `stepTargetCurrent` 与 `preview.stepDeferred` 统计。步骤序列内上屏顺序按请求顺序单调，不产生反向跳帧；step 仍不启用 anchor。
@@ -301,7 +316,7 @@ AudioScheduler (parallel)
 - 参考源码已放到本地只读目录并反复核对；OpenCut `main` 是重写空壳，实际参考对象是 `opencut-classic`。
 - 已实现并接入主路径：SourceStore、MasterClock、MediaSessionPool、session-worker、胶片条 URL/Range 帧源、PreviewScheduler、AudioScheduler、PlaybackEngine、WebGL2/Canvas2D compositor。TimelineEditor 已完全使用 PlaybackEngine；旧 `playback/`、`preview/engine.ts`、`preview/image-cache.ts`、`preview/scrub-session.ts` 及对应旧测试已删除，不保留旧预览/音频实现。
 - 播放：rAF 时钟 + 单飞视觉泵，落后只保留最新目标；同一时间点按底 → 顶合成全部可见视频轨，空图层清黑底。浏览器实测：点击播放后按钮进入“暂停”，时间从 00:00 连续推进到 00:01:13，连续截图画面不同，无控制台错误。
-- 拖动：拖动期间不再每次 pointermove 写 React 状态，播放头 DOM 与时间标签由 `applyPlayheadUi` 直接更新；PreviewScheduler 以持续 rAF 节拍 + 项目帧去重发送 scrub 请求，松手执行 exact settle。浏览器 120 次 pointermove 快速来回拖动实测：rAF 间隔 p50 17ms / p95 22ms / max 67ms，长任务 3 个（57–71ms）；拖动中时间标签连续变化，松手定位 00:16:05。
+- 拖动：拖动期间不再每次 pointermove 写 React 状态，播放头 DOM 与时间标签由 `applyPlayheadUi` 直接更新；PreviewScheduler 以持续 rAF 节拍 + 项目帧去重发送 scrub 请求，松手执行 exact settle。浏览器 120 次 pointermove 快速来回拖动实测：rAF 间隔 p50 17ms / p95 22ms / max 67ms，长任务 3 个（57–71ms）；拖动中时间标签连续变化，松手定位 00:16:05。（2026-12-06 优化：标尺层不再做 pointermove rAF 合并，调度器空闲时立即解码最新目标，方向反转中止在途旧方向请求；见「当前状态」验收 4 方向反转路径优化条。）
 - 音频：`AudioBufferSink` 流式读取、2 秒 lookahead / 500ms 补充、绝对时间整体排程，无逐块淡入淡出；pause/stop 使用 8ms ramp。单测覆盖排程、无逐块 gain 台阶、pause ramp、seek 重排与空音频失败路径（4/4）。真实听感与爆音回归未验证。
 - 2026-12-04 按 `specs/timeline-audio-separation.md` 同步（已确认，2026-12-05 已实现并随 `ddfd49af` 提交）：第 5 节第 7/8/10/11/12 条补充 `sourceAudioEnabled` 筛选、dB 片段增益公式（上限 10）、`AudioFrameRef.kind` 取 `source.kind`，新增第 13 条轻量增益预览通道与验收 14。验证：预览投影与导出 `audioClips` 一致性、dB 增益/静音、分离片段单次投影由单测覆盖；真实导出与实机听感见 `specs/timeline-audio-separation.md`「当前状态」。
 - 2026-12-04 音频事件投影修复（已实现，已随 `ddfd49af` 提交）：`playback-engine/types.ts` 的 `AudioFrameRef` 增加 `id` 与 `kind`；`playback-engine/document.ts` 的 `audioClips()` 改为遍历 `timelineLayout()`，音频轨片段全部进入投影，视频轨只接受 `isAudibleVideoSource()`，隐藏轨不排除，时间取 layout tick，增益/静音按 `track.volume * clip.volume`、`track.muted || clip.muted === true` 派生，事件 id 使用 `JSON.stringify([trackId, clipId])`；`playback-engine/playback-engine.ts` 的 `prepareAudio` 按 `clip.kind` 取源并保留事件 id。单测新增 `playback-engine-document.test.ts` 6 例（含预览/导出音频片段集合一致性）与 `playback-engine.test.ts` 的源种类用例。
@@ -322,13 +337,13 @@ AudioScheduler (parallel)
   - 合成纹理键改为实际帧时间的毫秒量化，避免 60fps 相邻帧、anchor 与 exact 在 30fps tick 下撞键；纹理缓存 id 仍包含位图尺寸。
   - 顺带修复：`MemoryGovernor.enforce()` 曾被误返回新登记键而不是实际驱逐键；SourceStore pinned 条目可无限超过 `maxCachedBlobs`；Cache Storage 读取会因 LRU touch 失败而整体失败；anchor 迟到响应曾被记为 `frame.stale` 而非 `anchor.stale`。
   - 验证（2026-12-05）：timeline Vitest 52 文件 / 688 用例通过；`npx tsc --noEmit -p tsconfig.json` 通过；变更文件 ESLint 通过。浏览器实测 53s 时间线文档（2 视频轨 + 1 音频轨、8 片段）：`anchor.request` 2 / `anchor.frames` 48 / `memory.anchorBytes` 约 8.28 MB，`preview.anchorPresent` 3，`frame.path.ring` 3，Cache Storage 中 5 条源缓存，控制台无错误；验证后已关闭编辑器，未改动文档内容。
-  - 未验证/未覆盖：播放帧不使用 anchor（按第 4 节仅覆盖拖动与 settle，属实现边界）；回退环 30 帧与 2s 近似阈值仍待用户实测确认（待确认事项第 2 条；2s scrub 近似已于 2026-12-06 取消）；Cache Storage 仍处待确认事项第 1 条；真实音频听感、长时间播放/400 片段内存、多轨重叠、明暗主题、冷缓存 Range 收益未复验。
+  - 未验证/未覆盖：播放帧不使用 anchor（按第 4 节仅覆盖拖动与 settle，属实现边界）；回退环 30 帧与 2s 近似阈值仍待用户实测确认（2s scrub 近似已于 2026-12-06 取消；50ms 验收阈值已于同日确认保留，见已确认决策 13）；Cache Storage 仍处待确认事项第 1 条；真实音频听感、长时间播放/400 片段内存、多轨重叠、明暗主题、冷缓存 Range 收益未复验。
 - 2026-12-05 预览走查（用户授权，本机预览；现有 53s 文档：2 视频轨 + 1 音频轨、8 片段。上轨 2 图片 + 2 段 `24fe`，下轨 `24fe`/`905d` 各 1 段，音频轨含独立音频与视频原声投影）：
   - 首次无 anchor：打开 774ms 即开始拖动，此时 `anchor.frames=0`、anchor 采样尚未完成；41 个 preview scrub 目标只产生 1 个在飞解码请求，拖动期间无 anchor fallback、无崩溃；松手后采样恢复（后续累计 48 帧）。
   - 采样中拖动：打开 1601ms 捕获 anchor 采样在飞；pointerdown 后采样立即取消，拖动期间 `anchor.frames=0`，上屏 42 个 scrub 帧（iterate 25 / ring 17）；松手后重新采样到 24 帧，无错误。
-  - 同源热拖动（32→36.5→32.8s，约 200px/s 往返）：22 个 scrub 帧（ring 17 / iterate 4 / current 1），ring 延迟 0–23ms；全部 scrub 帧 p50 6ms / p95 206ms / max 433ms；该轮 `preview.anchorPresent` 1 次。ring 命中满足首个近似帧的时延目标，iterate 未命中会拉长后续帧。
+  - 同源热拖动（32→36.5→32.8s，约 200px/s 往返）：22 个 scrub 帧（ring 17 / iterate 4 / current 1），ring 延迟 0–23ms；全部 scrub 帧 p50 6ms / p95 206ms / max 433ms；该轮 `preview.anchorPresent` 1 次。ring 命中满足当时口径下首个近似帧的时延目标，iterate 未命中会拉长后续帧（2026-12-06 口径已明确为首个朝新方向的帧）。
   - 锚点保持（40s、40.5s 各按住 400ms）：各触发 1 次 `preview.anchorPresent`，说明 20ms fallback 定时器与 AnchorStore 路径本身可用。
-  - **验收 4 的目标未达成（已复现场景；20 次往返正式 p95 未跑）**：50s 冷区连续拖动 415ms（该源 anchor 已覆盖），23 个 preview scrub 目标只发 1 个在飞解码请求；该 cold seek 耗时 934ms，拖动期间 0 次 present；pointerdown 后 929ms 才上屏 stale scrub 帧、949ms 上屏最新目标 anchor、977ms 上屏 exact。根因：`PreviewScheduler.presentAnchor` 要求 `targetKey(job.target) === targetKey(this.latest)`；连续拖动中在飞 job 的目标始终落后于最新目标，20ms fallback 被该门控抑制，而规则 4.2 已允许 stale scrub 帧提交。与规则 4.4 及验收 4「首个近似帧 p95 ≤50ms」冲突。修复方案待用户确认（建议：scrub job 允许按自身目标 anchor 上屏，仍要求目标图层 anchor 齐全；或把 fallback 改为独立于在飞 job、直接服务最新目标），未改代码（2026-12-05 已按用户确认修复，见下条）。
+  - **验收 4 的目标未达成（已复现场景；20 次往返正式 p95 未跑；2026-12-06 已优化并复测达成，见「当前状态」验收 4 方向反转路径优化条）**：50s 冷区连续拖动 415ms（该源 anchor 已覆盖），23 个 preview scrub 目标只发 1 个在飞解码请求；该 cold seek 耗时 934ms，拖动期间 0 次 present；pointerdown 后 929ms 才上屏 stale scrub 帧、949ms 上屏最新目标 anchor、977ms 上屏 exact。根因：`PreviewScheduler.presentAnchor` 要求 `targetKey(job.target) === targetKey(this.latest)`；连续拖动中在飞 job 的目标始终落后于最新目标，20ms fallback 被该门控抑制，而规则 4.2 已允许 stale scrub 帧提交。与规则 4.4 及验收 4「首个近似帧 p95 ≤50ms」冲突。修复方案待用户确认（建议：scrub job 允许按自身目标 anchor 上屏，仍要求目标图层 anchor 齐全；或把 fallback 改为独立于在飞 job、直接服务最新目标），未改代码（2026-12-05 已按用户确认修复，见下条）。
   - 跨源拖动（12.5→10.5→13s，`24fe`↔`905d`）：只有 2 个 scrub 帧；`905d` 首次 seek 659ms，反向跨源目标未上屏；该轮 `905d` anchor 尚未采样完成，之后才达到 48 帧。冷跨源拖动仍受单飞解码与 anchor 未就绪共同限制，未再复测预热后的跨源往返。
   - 取消拖动（Escape）：engine/scheduler 的 scrubbing 均为 false；`preview.request.exact` 不增加、无额外 exact 上屏；编辑器保持打开；播放头停在最后一次轻预览位置（与 Tracks `onCancel` 注释的既定行为一致），无错误。
   - 播放：冷启动 102ms；从 2s 播放 5s 上屏 95 帧（前 2s 仅 6 帧，之后约 29fps），音频 443 个 buffer 排程、暂停 69 次 stopFade；紧接着第二次 4s 播放 123 帧全部上屏（约 30fps），`compositor.dedupe=5`，无错误。真实听感仍未验证。
@@ -336,7 +351,7 @@ AudioScheduler (parallel)
   - 降级：强制 `getContext("webgl2")=null` 时 `compositor.kind=canvas2d` 且预览正常渲染（截图）；再禁用 2D 时 `kind=null`，编辑器正常打开、无崩溃与控制台错误。
   - 请求模型：多次拖动 `preview.request.scrub` 为 41/23/57 次，在飞 `frame.request.scrub` 始终为 1；anchor fallback 只读 AnchorStore，不产生第二路解码。倒退窗口内的 sink/iterator 复用仅由代码检查（`alignSink` 只在目标变化时重建），本次无法直接观测重建次数；2s/30 帧环对 1080p RGBA 仅约 8 帧，覆盖不保证。
   - 关闭释放：相对关闭前，Worker terminate +3、ImageBitmap.close +48、WebGL deleteTexture +40、AudioContext.close +1、blob URL revoke +13（新增 create 0），`engine.dispose` 1 次，anchor 内存归零；Cache Storage 保留 5 条源缓存（设计如此）；canvas 已卸载，无新增 console 错误。
-  - 未覆盖：2 视频 + 2 音频同时发声、纯图片时间线、400 片段胶片条、签名 URL 过期、真实听感/爆音、多轨重叠、长时内存与 20 次往返正式 p95 统计。当前文档没有可无修改复用的上述场景，走查未改用户文档（其中 2 视频 + 2 音频、纯图片、多轨重叠与长时内存已在 2026-12-05 补测，见下）。
+  - 未覆盖：2 视频 + 2 音频同时发声、纯图片时间线、400 片段胶片条、签名 URL 过期、真实听感/爆音、多轨重叠、长时内存与 20 次往返正式 p95 统计（20 次往返 p95 已于 2026-12-06 补测达成，见验收 4 优化条）。当前文档没有可无修改复用的上述场景，走查未改用户文档（其中 2 视频 + 2 音频、纯图片、多轨重叠与长时内存已在 2026-12-05 补测，见下）。
 - 2026-12-05 修复 anchor fallback 的 latest 门控（按用户确认“修复并补测”；已随 `90879eb8` 提交并推送）：
   - `PreviewScheduler.presentAnchor`：scrub job 在拖动期间允许按自身目标 anchor 上屏，不再要求 `job.target === latest`；`endScrub` 后仍由 exact settle 的 fallback 负责，exact/seek 继续只接受最新目标；任一层缺少 anchor 时仍不绘制。连续拖动不再因单飞冷 seek 未完成而完全无画面。
   - 回归测试：`preview-scheduler.test.ts` 将旧负例改为“连续拖动时在飞 scrub 的旧目标 anchor 允许先上屏”，新增“拖动结束后的旧 scrub anchor 不抢先上屏，由 exact settle 负责”；timeline Vitest 52 文件 / 689 用例通过，`tsc --noEmit` 与变更文件 ESLint 通过。
@@ -349,11 +364,11 @@ AudioScheduler (parallel)
   - 远程源：播放 Worker 的 decode 消息携带 Blob（2.9MB），无 `url` 字段；SourceStore 命中 Cache Storage。签名 URL 真实过期未触发，缓存 Blob 优先路径由代码与消息形态验证。
   - 胶片条/长项目（上限调整前）：当时 `TIMELINE_MAX_CLIPS = 50`（上传按钮提示“片段数量已达上限（50）”），验收 10 的“400 片段”无法按当前模型构造；50 片段（当时上限）时间线缩放 12 次后 50 个 clip DOM 全部保留、无 long task；180s 单图片片段 67 个胶片缩略图，滚动/缩放后 67 个全部保留、无 long task。上限调整后的 400 片段复验见下条。
   - 长时播放：180s 单图片片段连续播放 64.4s，上屏 1923 帧，`usedJSHeapSize` 53.3MB → 55.6MB（暂停后 52.7MB），total 稳定约 63MB；未覆盖完整 180s。
-  - 未完成/无法可信测量：20 次往返正式 p95、真实指针设备拖动 CPU、真实听感/爆音、真正等待签名 URL 过期（导出 MP4 图片/视频逐帧像素已由 10.31 端到端对照覆盖，见 `canvas-timeline-node.md` 10.31.3 第 5 条）；预览页在后台时 rAF/定时器被浏览器节流，未用合成计时结果冒充实时数据。
+  - 未完成/无法可信测量：20 次往返正式 p95（2026-12-06 已补测达成，见验收 4 优化条）、真实指针设备拖动 CPU、真实听感/爆音、真正等待签名 URL 过期（导出 MP4 图片/视频逐帧像素已由 10.31 端到端对照覆盖，见 `canvas-timeline-node.md` 10.31.3 第 5 条）；预览页在后台时 rAF/定时器被浏览器节流，未用合成计时结果冒充实时数据。
   - 发现的验收/模型冲突：验收 10“400 片段”与 `model.ts` 的 `TIMELINE_MAX_CLIPS = 50` 冲突。用户已就该冲突选择「提高上限」（2026-12-05），上限调整为 400，见下条。
 - 2026-12-05 片段总数上限由 50 提高至 400（用户就验收 10 与 `TIMELINE_MAX_CLIPS = 50` 的冲突选择「提高上限」；代码已实现，已随 `6d0cdde3` 提交并推送）：
   - 代码：`model.ts` 的 `TIMELINE_MAX_CLIPS = 400`；`parseTimelineData` 与添加/分割/粘贴/上传/分离入口统一按 400 判定；`timeline.editError.clip-limit` 中英文案改为带 `{{limit}}` 插值，代码统一传常量，避免文案与常量二次漂移；相关测试改为引用 `TIMELINE_MAX_CLIPS`。
   - 浏览器验证（隔离项目 `验收-媒体引擎-20261205` / `mx9v7fosnztfel`，新增 400 图片片段节点「验收-400片段」，revision 14；单片段 0.5s、总长 200s）：节点卡显示 400 个片段；编辑器打开后上传按钮禁用并提示“片段数量已达上限（400）。”；水平虚拟化生效，滚动位置 0 / 50% / 末端时挂载 clip DOM 206 / 276 / 206 个（中段可见片段 62–337），未全量挂载 400 个；5 个滚动位置无 long task；第二次 fit + 12 次放大循环无 long task（第一次循环出现 375ms / 128ms 一次性长任务，疑为首次 fit/缩放与胶片渲染成本）；播放从 00:00:00 推进到约 01:24。
   - 测量限制：预览页处于后台，rAF/定时器被浏览器节流，使用 MessageChannel 计时与 rAF 补丁仅为功能证据，不构成可见标签页的真实性能数据；首次缩放的一次性长任务未归因，真实指针拖动 CPU 仍未测。
-- 尚未验证：20 次往返正式 p95（后台页无法可信测量）、真实指针设备拖动 CPU、真实音频听感/爆音、签名 URL 真实过期、完整 180s 长时播放（导出 MP4 图片/视频逐帧像素已由 10.31 端到端对照覆盖）；400 片段已可构造并完成功能级浏览器复验，但可见标签页真实性能未验证，见上条。
+- 尚未验证：真实指针设备拖动 CPU、真实音频听感/爆音、签名 URL 真实过期、完整 180s 长时播放（导出 MP4 图片/视频逐帧像素已由 10.31 端到端对照覆盖）；验收 4 已按「首个朝新方向的帧」判定并保留 50ms 阈值，方向反转路径优化后两轮 p95 29.2ms / 23.9ms 达成（合成指针事件，见验收 4 优化条），真实指针设备 CPU 仍未测；400 片段已可构造并完成功能级浏览器复验，但验收项目当前不可访问，可见标签页真实性能仍未验证；冷跨源首次拖动停顿、关闭编辑器后的堆内存基线、文档变化取消预滚的浏览器验证仍缺失，见本轮收口条目。
 - 媒体引擎重构主体已随 `ea66b470` 提交，音频分离投影增量随 `ddfd49af` 提交；已推送至 origin/main，未部署。本文顶层已于 2026-12-06 由用户设为「已确认」。

@@ -198,7 +198,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   } | null>(null);
   const [previewSuspended, setPreviewSuspended] = useState(false);
   // 片段拖动/裁剪、播放头拖动会话激活：Escape 先取消会话，不关闭编辑器（10.11.3.6）
-  const [dragSessionActive, setDragSessionActive] = useState(false);
+  // 拖动会话只用于输入门控（快捷键、Esc、放置），不参与渲染；
+  // 用 ref 接收子级通知，避免拖动开始/结束触发整树重渲染。
+  const dragSessionActiveRef = useRef(false);
+  const setDragSessionActive = useCallback((active: boolean) => {
+    dragSessionActiveRef.current = active;
+  }, []);
   // 预览画布经 Dialog Portal 延迟挂载（Radix Portal 首帧渲染 null），
   // 引擎必须跟随元素本身创建，不能只在挂载时的 effect 里读 ref。
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -655,6 +660,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       now: () => performance.now() / 1000,
       sink,
       stats,
+      getPreviewSize: () => ({
+        width: Math.max(1, Math.round(frameSizeRef.current.width * frameSizeRef.current.dpr)),
+        height: Math.max(1, Math.round(frameSizeRef.current.height * frameSizeRef.current.dpr)),
+      }),
     });
     controllerRef.current = engine;
     audioMixerRef.current = { setMasterGain: (value) => engine.setMasterGain(value) };
@@ -770,7 +779,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       setPlaying(false);
     };
-  }, [applyPlayheadUi, filmstripRuntime, previewCanvas, previewSuspended]);
+  }, [applyPlayheadUi, filmstripRuntime, previewCanvas, previewSuspended, setDragSessionActive]);
 
   useEffect(() => {
     const controller = controllerRef.current;
@@ -808,9 +817,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       scrubSessionRef.current = true;
       controllerRef.current?.beginScrub(next);
       setPlaying(false);
-      updatePlayheadUi(next);
+      // 开始拖动只更新播放头 DOM：playheadState 在提交时同步。
+      // 整树重渲染会阻塞主线程数十毫秒，直接推迟拖动后的首批预览帧。
+      applyPlayheadUi(next);
     },
-    [exporting, updatePlayheadUi],
+    [exporting, applyPlayheadUi],
   );
 
   const commitSeek = useCallback(
@@ -1074,7 +1085,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   // 撤销/重做优先于交互目标判断，其余修饰键组合不进入时间线命令；不穿透画布。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const shortcutsBlocked = exporting || dragSessionActive || confirmDiscard || confirmSourceRemoval;
+      const shortcutsBlocked = exporting || dragSessionActiveRef.current || confirmDiscard || confirmSourceRemoval;
       if (shortcutsBlocked) {
         if (shouldSuppressTimelineSelectAll(event)) event.preventDefault();
         return;
@@ -1195,7 +1206,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     confirmDiscard,
     confirmSourceRemoval,
     cutSelected,
-    dragSessionActive,
     deleteSelected,
     primarySelection,
     draft,
@@ -1273,13 +1283,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
    * 素材拖入新建轨热区：建轨、放置、画幅匹配、源轨补空与选区在同一提交内完成。
    */
   const handleAddSourceToNewTrack = useCallback((sourceId: string, seconds: number) => {
-    if (exporting || dragSessionActive) return;
+    if (exporting || dragSessionActiveRef.current) return;
     finishNewTrackPlacement(commitSourcePlacement(
       draft.commitWithResult,
       sourceId,
       { kind: "drop", trackId: null, seconds },
     ));
-  }, [draft, dragSessionActive, exporting, finishNewTrackPlacement]);
+  }, [draft, exporting, finishNewTrackPlacement]);
 
   /** 指针拖动已有片段落入新建轨热区：会话结束时父级已退出拖动态，直接提交。 */
   const handleCommitClipToNewTrack = useCallback((
@@ -1345,7 +1355,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
    */
   const handlePlaceSource = useCallback(
     (sourceId: string, drop?: SourceDropPlacement): boolean => {
-      if (exporting || dragSessionActive) return false;
+      if (exporting || dragSessionActiveRef.current) return false;
       const result = commitSourcePlacement(
         draft.commitWithResult,
         sourceId,
@@ -1363,7 +1373,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       setSelectedTrackId(result.selection.trackId);
       return true;
     },
-    [activeSelectedTrackId, primarySelection, draft, dragSessionActive, exporting, reportEditError],
+    [activeSelectedTrackId, primarySelection, draft, exporting, reportEditError],
   );
 
   const handleAddCandidate = useCallback(
@@ -1692,7 +1702,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           }
           // 片段拖动/裁剪或播放头拖动会话激活时，Escape 由 window 会话监听
           // 取消拖动，此处只阻止 Dialog 关闭与选区清除（10.11.3.4）
-          if (dragSessionActive) {
+          if (dragSessionActiveRef.current) {
             event.preventDefault();
             return;
           }

@@ -1133,8 +1133,6 @@ export function TimelineTracks({
   const sessionDragOffsetYRef = useRef(0);
   // 浮层成员当前所在行：单片段跨轨时用于判定容器是否已定位到目标行。
   const dragFloatingTrackIdRef = useRef<string | null>(null);
-  const seekRafRef = useRef<number | null>(null);
-  const pendingSeekXRef = useRef<number | null>(null);
   const [previewData, setPreviewData] = useState<TimelineNodeData | null>(null);
   const [renderWindowState, setRenderWindowState] = useState(() => ({
     scrollLeft: 0,
@@ -1145,8 +1143,14 @@ export function TimelineTracks({
   const [dragMode, setDragMode] = useState<DragSession["mode"] | null>(null);
   const [dragActive, setDragActive] = useState(false);
   // 父级会话状态（Esc 只取消拖动）：seek 按下即激活，片段拖动越过阈值才激活。
-  // 只由这个 state 同步父级，避免 state 与命令式回调互相覆盖。
-  const [sessionActive, setSessionActive] = useState(false);
+  // 仅用于同步父级输入门控，不参与渲染；用 ref 转移避免拖动开始/结束时
+  // 整棵时间线重渲染阻塞首批预览帧。
+  const sessionActiveRef = useRef(false);
+  const setSessionActive = useCallback((active: boolean) => {
+    if (sessionActiveRef.current === active) return;
+    sessionActiveRef.current = active;
+    onDragActiveChange(active);
+  }, [onDragActiveChange]);
   const [dragInvalid, setDragInvalid] = useState(false);
   const [dragFloating, setDragFloating] = useState<FloatingDrag | null>(null);
   const [displacedClipIds, setDisplacedClipIds] = useState<ReadonlySet<string>>(new Set());
@@ -1296,16 +1300,8 @@ export function TimelineTracks({
       detachRef.current = null;
       pointerSessionRef.current = null;
       stopAutoScroll();
-      if (seekRafRef.current !== null) cancelAnimationFrame(seekRafRef.current);
-      seekRafRef.current = null;
-      pendingSeekXRef.current = null;
     };
   }, [stopAutoScroll]);
-
-  // 会话状态同步给父级：Esc 在会话激活时只取消拖动，不关闭编辑器
-  useEffect(() => {
-    onDragActiveChange(sessionActive);
-  }, [sessionActive, onDragActiveChange]);
 
   /**
    * 横向 scrollLeft 的唯一程序化写入点：写入后读回，更新缓存、expected token
@@ -1902,28 +1898,14 @@ export function TimelineTracks({
           effectiveSpanRef.current,
         ) ?? undefined;
       };
-      // 指针事件频率可能高于帧率：拖动中的位置按 rAF 合并，只应用每帧最新位置
-      const flushPendingSeek = () => {
-        seekRafRef.current = null;
-        const clientX = pendingSeekXRef.current;
-        pendingSeekXRef.current = null;
-        const seconds = clientX === null ? undefined : seekFromClientX(clientX);
+      // 拖动预览直接下发：预览调度器按“单飞 + 最新目标”合并，
+      // 这里再做 rAF 合并只会把首个新方向帧推迟一帧。
+      const previewSeekAt = (clientX: number) => {
+        const seconds = seekFromClientX(clientX);
         if (seconds !== undefined) onSeekPreview(seconds);
-      };
-      const scheduleSeek = (clientX: number) => {
-        pendingSeekXRef.current = clientX;
-        if (seekRafRef.current === null) {
-          seekRafRef.current = requestAnimationFrame(flushPendingSeek);
-        }
-      };
-      const cancelScheduledSeek = () => {
-        if (seekRafRef.current !== null) cancelAnimationFrame(seekRafRef.current);
-        seekRafRef.current = null;
-        pendingSeekXRef.current = null;
       };
       // 同一时刻只允许一个会话：先让另一指针的旧会话完整收口，再接管。
       pointerSessionRef.current?.end(true);
-      cancelScheduledSeek();
       // 会话已结束（提交或任一取消路径）：后续 blur/cancel/Escape 不再重复通知父级
       let sessionSettled = false;
       const session: PointerSession = {
@@ -1933,7 +1915,6 @@ export function TimelineTracks({
           if (sessionSettled || pointerSessionRef.current !== session) return;
           sessionSettled = true;
           // 取消不提交额外 seek：保留最后一次轻预览画面与播放头位置
-          cancelScheduledSeek();
           pointerSessionRef.current = null;
           setSessionActive(false);
           detachRef.current?.();
@@ -1945,17 +1926,16 @@ export function TimelineTracks({
       pointerSessionRef.current = session;
       // 播放头拖动同样属于会话：期间 Escape 只取消拖动，不关闭编辑器
       setSessionActive(true);
-      // 按下开始会话；拖动中的移动按帧合并为轻预览
+      // 按下开始会话；拖动中的移动直接下发轻预览
       const startSeconds = seekFromClientX(event.nativeEvent.clientX);
       if (startSeconds !== undefined) onSeekBegin(startSeconds);
       detachRef.current = startWindowPointerSession({
         onMove: (pointerEvent) => {
           if (sessionSettled || pointerEvent.pointerId !== pointerId) return;
-          scheduleSeek(pointerEvent.clientX);
+          previewSeekAt(pointerEvent.clientX);
         },
         onUp: (pointerEvent) => {
           if (sessionSettled || pointerEvent.pointerId !== pointerId) return;
-          cancelScheduledSeek();
           const seconds = seekFromClientX(pointerEvent.clientX);
           // 先关闭会话（不再接受后续取消），再提交并露出最终播放头
           session.end(false);
@@ -1983,6 +1963,7 @@ export function TimelineTracks({
       onSeekCommit,
       onSeekPreview,
       revealPlayhead,
+      setSessionActive,
     ],
   );
 
@@ -3164,6 +3145,7 @@ export function TimelineTracks({
       rowsScrollVelocity,
       selection,
       setLaneScrollLeft,
+      setSessionActive,
       snapEnabled,
       stopAutoScroll,
     ],
@@ -3261,7 +3243,7 @@ export function TimelineTracks({
       });
       return true;
     },
-    [interactionDisabled, onSelectClips],
+    [interactionDisabled, onSelectClips, setSessionActive],
   );
 
   const fitToWindow = useCallback(() => {

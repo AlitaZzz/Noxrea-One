@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { MediaStats } from "@/features/canvas/timeline/frame-service/media-stats";
 import {
   MediaSessionPool,
   type MediaWorkerRequest,
@@ -200,7 +201,70 @@ describe("MediaSessionPool", () => {
         },
       },
     } as unknown as MessageEvent<MediaWorkerResponse>);
-    await expect(pending).resolves.toBe(6);
+    await expect(pending).resolves.toMatchObject({ frames: 6 });
+    pool.dispose();
+  });
+
+  it("方向预填使用独立统计键并回写 ring 观测", async () => {
+    const worker = new FakeWorker();
+    const stats = new MediaStats();
+    const pool = new MediaSessionPool({
+      createWorker: () => worker as unknown as Worker,
+      stats,
+    });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const pending = pool.prefetchWindow(handle, {
+      sessionId: 7,
+      windows: [{ sourceTime: 2, before: 1 }],
+      intent: "direction",
+      blockBudgetRatio: 0.375,
+      previewMaxWidth: 1600,
+      previewMaxHeight: 900,
+    });
+
+    const message = worker.messages.find((item) => item.type === "prefetch-window");
+    if (message?.type !== "prefetch-window") throw new Error("expected prefetch-window message");
+    expect(message.request).toMatchObject({
+      intent: "direction",
+      blockBudgetRatio: 0.375,
+      previewMaxWidth: 1600,
+      previewMaxHeight: 900,
+    });
+
+    worker.onmessage?.({
+      data: {
+        type: "prefetched",
+        result: {
+          requestId: message.request.requestId,
+          sessionId: 7,
+          mediaId: "video:1",
+          frames: 4,
+          skipped: false,
+          capacityMiss: false,
+          yielded: true,
+          blockSeconds: 0.5,
+          cachedSeconds: 0.6,
+          ringFrames: 9,
+          ringBytes: 2048,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(pending).resolves.toMatchObject({ frames: 4, blockSeconds: 0.5 });
+    expect(stats.snapshot()).toMatchObject({
+      "prefill.request": 1,
+      "prefill.frames": 4,
+      "prefill.yield": 1,
+      "ring.frames": 9,
+      "ring.bytes": 2048,
+      "ring.contiguousSpan": 0.6,
+    });
+    expect(stats.snapshot()["preview.preRoll.request"]).toBeUndefined();
     pool.dispose();
   });
 

@@ -11,6 +11,7 @@ export type {
   MediaSourceHandle,
   MediaWorkerRequest,
   MediaWorkerResponse,
+  PrefetchIntent,
   PrefetchWindow,
   PrefetchWindowResult,
   UrlMediaSource,

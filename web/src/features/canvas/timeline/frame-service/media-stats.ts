@@ -1,6 +1,6 @@
 /**
  * 媒体引擎开发期观测账本（Spec 第 7 节）。
- * 只记录计数器，不上报媒体内容、URL 或逐帧性能明细。
+ * 记录计数器与瞬时值，不上报媒体内容、URL 或逐帧性能明细。
  */
 export type MediaStatsSnapshot = Readonly<Record<string, number>>;
 
@@ -10,6 +10,12 @@ export class MediaStats {
   increment(name: string, by = 1): void {
     if (!Number.isFinite(by) || by === 0) return;
     this.counters.set(name, (this.counters.get(name) ?? 0) + by);
+  }
+
+  /** 覆盖写入瞬时值；用于 ring 帧数/字节等驻留量。 */
+  gauge(name: string, value: number): void {
+    if (!Number.isFinite(value) || value < 0) return;
+    this.counters.set(name, value);
   }
 
   snapshot(): MediaStatsSnapshot {

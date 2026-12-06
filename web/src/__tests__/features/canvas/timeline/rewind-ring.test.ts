@@ -118,6 +118,47 @@ describe("RewindFrameRing", () => {
     expect(bFrame.close).toHaveBeenCalledTimes(1);
   });
 
+  it("按源返回连续覆盖缺口，供方向预填只补未缓存区间", () => {
+    const ring = new RewindFrameRing({ maxFrames: 10, maxBytes: 1024 });
+    ring.add({ sourceId: "a", time: 1, duration: 1, bitmap: bitmap() });
+    ring.add({ sourceId: "a", time: 3, duration: 1, bitmap: bitmap() });
+    ring.add({ sourceId: "b", time: 2, duration: 1, bitmap: bitmap() });
+
+    // b 的缓存不能填补 a 的缺口。
+    expect(ring.missingIntervals("a", 0, 4)).toEqual([
+      { start: 0, end: 1 },
+      { start: 2, end: 3 },
+    ]);
+    expect(ring.missingIntervals("a", 1, 2)).toEqual([]);
+
+    ring.add({ sourceId: "a", time: 2, duration: 1, bitmap: bitmap() });
+    // 1–4 已连续覆盖，只剩源起点前的一段。
+    expect(ring.missingIntervals("a", 0, 4)).toEqual([
+      { start: 0, end: 1 },
+    ]);
+    expect(ring.missingIntervals("a", 1, 4)).toEqual([]);
+    ring.clear();
+  });
+
+  it("覆盖查询按 [from,to] 裁剪并忽略小于容差的缝隙", () => {
+    const ring = new RewindFrameRing({ maxFrames: 10, maxBytes: 1024 });
+    ring.add({ sourceId: "a", time: 0, duration: 0.5, bitmap: bitmap() });
+    ring.add({ sourceId: "a", time: 0.5 + 1e-9, duration: 0.5, bitmap: bitmap() });
+    expect(ring.missingIntervals("a", 0, 1)).toEqual([]);
+    expect(ring.missingIntervals("a", 0.25, 0.75)).toEqual([]);
+    const gaps = ring.missingIntervals("a", 0.75, 1.5);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]!.start).toBeCloseTo(1, 6);
+    expect(gaps[0]!.end).toBeCloseTo(1.5, 6);
+    ring.clear();
+  });
+
+  it("暴露 ring 的帧数与字节上限，供 Worker 规划预填块", () => {
+    const ring = new RewindFrameRing({ maxFrames: 120, maxBytes: 96 * 1024 * 1024 });
+    expect(ring.frameLimit).toBe(120);
+    expect(ring.byteLimit).toBe(96 * 1024 * 1024);
+  });
+
   it("命中克隆期间被淘汰时延迟关闭位图", () => {
     const ring = new RewindFrameRing({ maxFrames: 1, maxBytes: 1024 });
     const first = bitmap();

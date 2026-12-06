@@ -10,7 +10,7 @@ import type { FrameKey, FrameQuality, MemoryBudget } from "./types";
 export const DEFAULT_MEMORY_BUDGET: MemoryBudget = {
   thumbnailBytes: 32 * 1024 * 1024,
   anchorBytes: 48 * 1024 * 1024,
-  scrubBytes: 64 * 1024 * 1024,
+  scrubBytes: 96 * 1024 * 1024,
   exactAndTextureBytes: 128 * 1024 * 1024,
   hardLimitBytes: 320 * 1024 * 1024,
 };

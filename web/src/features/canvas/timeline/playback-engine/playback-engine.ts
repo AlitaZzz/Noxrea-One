@@ -47,6 +47,8 @@ export interface PlaybackEngineOptions {
   readonly anchorStore?: AnchorStore;
   /** 关闭后台 anchor 采样（测试或受限环境）。 */
   readonly anchorSampling?: boolean;
+  /** 预览画布 backing 尺寸；帧按该上限等比解码，避免全分辨率解码后缩小。 */
+  readonly getPreviewSize?: () => { readonly width: number; readonly height: number } | null;
 }
 
 const FALLBACK_FPS = 30;
@@ -59,8 +61,13 @@ const PIN_WINDOW_SECONDS = 10;
 const PIN_REFRESH_SECONDS = 1;
 /** 暂停/定位/步进稳定后预滚播放头前窗口；连续输入会不断推迟。 */
 const PRE_ROLL_DELAY_MS = 150;
-const PRE_ROLL_WINDOW_SECONDS = 0.5;
-const PRE_ROLL_CONCURRENCY = 2;
+/** 预填窗口上限；Worker 按 ring 预算计算实际 W_block（0.25–1.0s）。 */
+const PREFILL_MAX_WINDOW_SECONDS = 1;
+const PREFILL_BUDGET_RATIO = 0.75;
+const PREFILL_CONCURRENCY = 2;
+/** 方向缓存低水位：低于 max(0.15s, 0.3 × W_block) 时排下一块。 */
+const PREFILL_LOW_WATER_RATIO = 0.3;
+const MIN_PREFILL_LOW_WATER_SECONDS = 0.15;
 
 export class PlaybackEngine {
   private readonly sourceStore: SourceStore;
@@ -77,6 +84,7 @@ export class PlaybackEngine {
   private readonly anchorStore: AnchorStore;
   private readonly ownsAnchorStore: boolean;
   private readonly anchorSamplingEnabled: boolean;
+  private readonly getPreviewSize: (() => { readonly width: number; readonly height: number } | null) | undefined;
   private readonly anchorCandidates = new Map<string, MediaSourceHandle>();
   private readonly anchorSampled = new Set<string>();
   private readonly anchorAttempts = new Map<string, number>();
@@ -85,6 +93,22 @@ export class PlaybackEngine {
   private anchorTimer: ReturnType<typeof setTimeout> | null = null;
   private preRollTimer: ReturnType<typeof setTimeout> | null = null;
   private preRollAbort: AbortController | null = null;
+  private prefillTimer: ReturnType<typeof setTimeout> | null = null;
+  private prefillAbort: AbortController | null = null;
+  private prefillRunning = false;
+  private prefillDirection: -1 | 0 = 0;
+  private prefillTarget: number | null = null;
+  private prefillEpoch = 0;
+  /** 每个源最近一次完成块的连续覆盖锚点与秒数；用于低水位续块。 */
+  private readonly prefillCoverage = new Map<string, {
+    readonly anchor: number;
+    readonly cachedSeconds: number;
+    readonly blockSeconds: number;
+    /** 请求窗口已全部覆盖（含源起点裁短），源起点附近不再重复请求。 */
+    readonly complete: boolean;
+  }[]>();
+  /** 容量不足或失败过的源：本次方向会话内不再重试，避免重试风暴。 */
+  private readonly prefillBlocked = new Set<string>();
   private scrubbing = false;
   private pinnedAt = Number.NEGATIVE_INFINITY;
   private document: PlaybackEngineDocument | null = null;
@@ -110,6 +134,7 @@ export class PlaybackEngine {
     this.anchorStore = options.anchorStore ?? new AnchorStore();
     this.ownsAnchorStore = options.anchorStore === undefined;
     this.anchorSamplingEnabled = options.anchorSampling ?? true;
+    this.getPreviewSize = options.getPreviewSize;
     this.clock = options.clock ?? new TimelineMasterClock({
       getAudioClock: () => options.getAudioContext() as AudioClockProvider | null,
       now: options.now,
@@ -129,6 +154,9 @@ export class PlaybackEngine {
       resolveAnchor: (layer) => {
         const anchor = this.anchorStore.nearest(layer.source.id, layer.sourceTime);
         return anchor ? { time: anchor.time, bitmap: anchor.bitmap } : null;
+      },
+      onScrubDirectionChange: (direction, target) => {
+        this.handleScrubDirection(direction, target);
       },
       stats: this.stats,
       schedule: this.schedule,
@@ -287,7 +315,9 @@ export class PlaybackEngine {
   async step(time: number): Promise<void> {
     if (this.disposed) return;
     this.stats.increment("engine.step");
-    this.cancelPreRoll();
+    const previous = this.latest;
+    // 只清 settle 预滚；连续步进的方向预填由下一个目标继续驱动。
+    this.clearPreRoll();
     if (this.playing) {
       this.haltPlayback();
       this.sink.setPlayhead(this.latest);
@@ -295,6 +325,7 @@ export class PlaybackEngine {
     const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
+    this.updateStepDirection(previous, target);
     this.sessionId += 1;
     this.audio.seek(target, this.sessionId);
     this.sink.setPlayhead(target);
@@ -303,6 +334,8 @@ export class PlaybackEngine {
     if (!preview || this.disposed || token !== this.scrubToken) return;
     await this.scheduler.stepSeek(preview);
     if (this.disposed || token !== this.scrubToken) return;
+    // 目标构建完成后源句柄才齐全；目标未变也允许补一次规划。
+    this.updateDirectionPrefill(target);
     this.lastRequestedFrame = this.frameIndexOf(target);
     this.updatePinnedSources();
     this.schedulePreRoll();
@@ -322,9 +355,12 @@ export class PlaybackEngine {
     this.updatePinnedSources();
     this.sink.onSessionChange?.("begin");
     this.sink.setPlayhead(target);
+    // 会话同步进入：首个 move 可能早于 toTargetsAt 完成，先建立拖动状态，
+    // 目标构建完成且期间没有更新的指针位置时再补首个目标。
+    this.scheduler.beginScrub();
     const preview = await this.toTargetsAt(target, "scrub");
     if (!preview || token !== this.scrubToken || this.disposed) return;
-    this.scheduler.beginScrub(preview);
+    this.scheduler.updateScrub(preview);
   }
 
   async updateScrub(time: number): Promise<void> {
@@ -332,14 +368,19 @@ export class PlaybackEngine {
     const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
+    // 目标先于图层构建更新在途预填，避免块继续停在旧目标后方。
+    this.updateDirectionPrefill(target);
     this.sink.setPlayhead(target);
     const preview = await this.toTargetsAt(target, "scrub");
     if (!preview || token !== this.scrubToken || this.disposed) return;
     this.scheduler.updateScrub(preview);
+    this.updateDirectionPrefill(target);
   }
 
   async endScrub(time: number): Promise<void> {
     if (this.disposed) return;
+    // 松手立即停止方向预填，交给 exact settle 与 settle 预滚。
+    this.cancelPreRoll();
     const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
@@ -353,6 +394,7 @@ export class PlaybackEngine {
   }
 
   cancelScrub(): void {
+    this.cancelPreRoll();
     this.scrubToken += 1;
     this.scrubbing = false;
     this.scheduler.cancelScrub();
@@ -382,6 +424,8 @@ export class PlaybackEngine {
   /** 画布 backing 重建后重绘当前帧；不改变 transport 状态。 */
   redraw(): void {
     if (this.disposed) return;
+    // 画布 backing 可能已变化；旧几何的预填不得继续写入。
+    this.cancelPreRoll();
     const time = this.getTime();
     this.resetVisualPump();
     if (this.playing) {
@@ -554,12 +598,23 @@ export class PlaybackEngine {
         sourceTime: ref.kind === "image" ? 0 : ref.sourceTime,
       });
     }
+    const preview = this.previewLimits();
     return {
       time,
       // 图片内容与时间无关，拖动期间同一素材只解码一次。
       frame: refs.every((ref) => ref.kind === "image") ? 0 : this.frameIndexOf(time),
       layers,
       quality,
+      previewMaxWidth: preview.width,
+      previewMaxHeight: preview.height,
+    };
+  }
+
+  private previewLimits(): { readonly width?: number; readonly height?: number } {
+    const preview = this.getPreviewSize?.();
+    return {
+      width: preview && preview.width > 0 ? Math.round(preview.width) : undefined,
+      height: preview && preview.height > 0 ? Math.round(preview.height) : undefined,
     };
   }
 
@@ -674,17 +729,25 @@ export class PlaybackEngine {
   /**
    * 暂停/定位/步进稳定后预滚可见视频层的播放头前窗口。
    * 连续输入会重置延迟；播放、拖动、定位、步进或文档变化立即取消。
+   * 连续 ← 停止输入后由这里的定时器把方向预填交接给 settle 预滚。
    */
   private schedulePreRoll(delay = PRE_ROLL_DELAY_MS): void {
-    this.cancelPreRoll();
+    this.clearPreRoll();
     if (this.disposed || this.playing || this.scrubbing || !this.document) return;
     this.preRollTimer = setTimeout(() => {
       this.preRollTimer = null;
+      this.cancelDirectionPrefill();
       void this.runPreRoll();
     }, Math.max(0, delay));
   }
 
+  /** 页面隐藏/关闭、文档替换、定位、播放：settle 预滚与方向预填一起停。 */
   cancelPreRoll(): void {
+    this.clearPreRoll();
+    this.cancelDirectionPrefill();
+  }
+
+  private clearPreRoll(): void {
     if (this.preRollTimer !== null) {
       clearTimeout(this.preRollTimer);
       this.preRollTimer = null;
@@ -693,13 +756,196 @@ export class PlaybackEngine {
     this.preRollAbort = null;
   }
 
+  private handleScrubDirection(direction: -1 | 1, target: PreviewTarget): void {
+    if (direction < 0) this.startDirectionPrefill(target.time);
+    else this.cancelDirectionPrefill();
+  }
+
+  /** 连续 ← 的方向由相邻 step 目标决定；只有目标更早才启动方向预填。 */
+  private updateStepDirection(previous: number, target: number): void {
+    const delta = target - previous;
+    const frame = this.frameDuration();
+    if (delta < -frame / 2) this.startDirectionPrefill(target);
+    else if (delta > frame / 2) this.cancelDirectionPrefill();
+  }
+
+  private startDirectionPrefill(time: number): void {
+    if (this.disposed) return;
+    if (this.prefillDirection === -1) {
+      this.updateDirectionPrefill(time);
+      return;
+    }
+    this.prefillDirection = -1;
+    this.prefillEpoch += 1;
+    this.prefillCoverage.clear();
+    this.prefillBlocked.clear();
+    this.prefillTarget = time;
+    this.scheduleDirectionPrefill();
+  }
+
+  private updateDirectionPrefill(time: number): void {
+    if (this.disposed || this.prefillDirection !== -1) return;
+    // 在途块继续完成：它覆盖的正是指针接下来要用的更早帧；
+    // 完成后再按连续覆盖与低水位决定是否排下一块，避免快速后退时反复取消。
+    this.prefillTarget = time;
+    this.scheduleDirectionPrefill();
+  }
+
+  private scheduleDirectionPrefill(): void {
+    if (
+      this.disposed
+      || this.prefillTimer !== null
+      || this.prefillRunning
+      || this.prefillDirection !== -1
+      || this.prefillTarget === null
+    ) {
+      return;
+    }
+    if (!this.directionPrefillNeeded(this.prefillTarget)) return;
+    this.prefillTimer = setTimeout(() => {
+      this.prefillTimer = null;
+      void this.runDirectionPrefill();
+    }, 0);
+  }
+
+  /**
+   * 当前目标更早方向的连续覆盖是否低于低水位。覆盖按块完成时的
+   * 源时间锚点与 cachedSeconds 记录；源跳变/未覆盖也视为需要预填。
+   */
+  private directionPrefillNeeded(time: number): boolean {
+    const tasks = this.collectPrefetchTasks(time, PREFILL_MAX_WINDOW_SECONDS);
+    for (const task of tasks) {
+      if (this.prefillBlocked.has(task.handle.id)) continue;
+      const records = this.prefillCoverage.get(task.handle.id);
+      if (!records || records.length === 0) return true;
+      for (let index = 0; index < task.windows.length; index += 1) {
+        const window = task.windows[index]!;
+        const record = records[Math.min(index, records.length - 1)];
+        if (!record) return true;
+        const lowWater = Math.max(
+          MIN_PREFILL_LOW_WATER_SECONDS,
+          PREFILL_LOW_WATER_RATIO * record.blockSeconds,
+        );
+        const coveredFrom = record.anchor - record.cachedSeconds;
+        const remaining = window.sourceTime - coveredFrom;
+        // 源起点把窗口裁短后整个可用前缀都已覆盖：更早没有可回填的帧。
+        if (
+          record.complete
+          && record.anchor <= record.blockSeconds + 1e-6
+          && window.sourceTime >= -1e-6
+          && window.sourceTime <= record.anchor + 1e-6
+        ) {
+          continue;
+        }
+        if (window.sourceTime > record.anchor + 1e-6 || remaining < lowWater) return true;
+      }
+    }
+    return false;
+  }
+
+  private cancelDirectionPrefill(): void {
+    this.prefillEpoch += 1;
+    this.prefillDirection = 0;
+    this.prefillTarget = null;
+    this.prefillCoverage.clear();
+    this.prefillBlocked.clear();
+    if (this.prefillTimer !== null) {
+      clearTimeout(this.prefillTimer);
+      this.prefillTimer = null;
+    }
+    this.prefillAbort?.abort();
+    this.prefillAbort = null;
+  }
+
+  private async runDirectionPrefill(): Promise<void> {
+    if (this.disposed || this.playing || this.prefillDirection !== -1) return;
+    const target = this.prefillTarget;
+    if (target === null) return;
+    const tasks = this.collectPrefetchTasks(target, PREFILL_MAX_WINDOW_SECONDS)
+      .filter((task) => !this.prefillBlocked.has(task.handle.id));
+    if (tasks.length === 0) return;
+    this.prefillRunning = true;
+    const epoch = this.prefillEpoch;
+    const controller = new AbortController();
+    this.prefillAbort = controller;
+    const sessionId = this.scheduler.currentSessionId;
+    const preview = this.previewLimits();
+    // 多源均分块预算；并发仍受全局 2 个预填任务上限约束。
+    const budgetRatio = PREFILL_BUDGET_RATIO / Math.max(1, tasks.length);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (!controller.signal.aborted) {
+        const task = tasks[next];
+        next += 1;
+        if (!task) return;
+        try {
+          const result = await this.pool.prefetchWindow(task.handle, {
+            sessionId,
+            windows: task.windows,
+            signal: controller.signal,
+            intent: "direction",
+            blockBudgetRatio: budgetRatio,
+            previewMaxWidth: preview.width,
+            previewMaxHeight: preview.height,
+          });
+          if (this.prefillEpoch !== epoch || this.prefillDirection !== -1) return;
+          if (result.capacityMiss || result.stale) {
+            this.prefillBlocked.add(task.handle.id);
+            this.prefillCoverage.delete(task.handle.id);
+            continue;
+          }
+          const cachedSeconds = result.cachedSeconds ?? 0;
+          const blockSeconds = result.blockSeconds ?? 0;
+          this.prefillCoverage.set(task.handle.id, task.windows.map((window) => ({
+            anchor: window.sourceTime,
+            cachedSeconds,
+            blockSeconds,
+            complete: result.skipped === true || (
+              blockSeconds > 0
+              && cachedSeconds + 1e-6 >= Math.min(
+                blockSeconds,
+                Math.max(0, window.sourceTime),
+              )
+            ),
+          })));
+        } catch {
+          if (!controller.signal.aborted) {
+            this.stats.increment("prefill.failed");
+            if (this.prefillEpoch === epoch) this.prefillBlocked.add(task.handle.id);
+          }
+        }
+      }
+    };
+    try {
+      await Promise.all(
+        Array.from({ length: Math.min(PREFILL_CONCURRENCY, tasks.length) }, () => worker()),
+      );
+    } finally {
+      this.prefillRunning = false;
+      if (this.prefillAbort === controller) this.prefillAbort = null;
+      // 只有目标在块执行期间继续后退才立即续块；目标未移动时等下一次输入，
+      // 避免容量受限时在低水位上无进展地连续重排。
+      if (
+        !this.disposed
+        && this.prefillDirection === -1
+        && this.prefillTarget !== null
+        && this.prefillTarget !== target
+      ) {
+        this.scheduleDirectionPrefill();
+      }
+    }
+  }
+
   /** 同一源在多个图层出现时合并成一个请求，按源时间窗口去重。 */
-  private collectPreRollTasks(): { handle: MediaSourceHandle; windows: PrefetchWindow[] }[] {
+  private collectPrefetchTasks(
+    time: number,
+    before: number,
+  ): { handle: MediaSourceHandle; windows: PrefetchWindow[] }[] {
     const document = this.document;
     if (!document) return [];
     const handles = new Map<string, MediaSourceHandle>();
     const windows = new Map<string, Map<string, PrefetchWindow>>();
-    for (const ref of document.visualAt(this.latest)) {
+    for (const ref of document.visualAt(time)) {
       if (ref.kind !== "video") continue;
       const handle = this.sources.get(ref.sourceId);
       if (!handle || handle.kind !== "video") continue;
@@ -707,7 +953,7 @@ export class PlaybackEngine {
       const byTime = windows.get(handle.id) ?? new Map<string, PrefetchWindow>();
       byTime.set(ref.sourceTime.toFixed(4), {
         sourceTime: ref.sourceTime,
-        before: PRE_ROLL_WINDOW_SECONDS,
+        before,
       });
       windows.set(handle.id, byTime);
     }
@@ -719,11 +965,13 @@ export class PlaybackEngine {
 
   private async runPreRoll(): Promise<void> {
     if (this.disposed || this.playing || this.scrubbing) return;
-    const tasks = this.collectPreRollTasks();
+    const tasks = this.collectPrefetchTasks(this.latest, PREFILL_MAX_WINDOW_SECONDS);
     if (tasks.length === 0) return;
     const controller = new AbortController();
     this.preRollAbort = controller;
     const sessionId = this.scheduler.currentSessionId;
+    const preview = this.previewLimits();
+    const budgetRatio = PREFILL_BUDGET_RATIO / Math.max(1, tasks.length);
     let next = 0;
     const worker = async (): Promise<void> => {
       while (!controller.signal.aborted) {
@@ -731,19 +979,22 @@ export class PlaybackEngine {
         next += 1;
         if (!task) return;
         try {
-          const frames = await this.pool.prefetchWindow(task.handle, {
+          await this.pool.prefetchWindow(task.handle, {
             sessionId,
             windows: task.windows,
             signal: controller.signal,
+            intent: "preroll",
+            blockBudgetRatio: budgetRatio,
+            previewMaxWidth: preview.width,
+            previewMaxHeight: preview.height,
           });
-          this.stats.increment("preview.preRoll.frames", frames);
         } catch {
           if (!controller.signal.aborted) this.stats.increment("preview.preRoll.failed");
         }
       }
     };
     await Promise.all(
-      Array.from({ length: Math.min(PRE_ROLL_CONCURRENCY, tasks.length) }, () => worker()),
+      Array.from({ length: Math.min(PREFILL_CONCURRENCY, tasks.length) }, () => worker()),
     );
     if (this.preRollAbort === controller) this.preRollAbort = null;
   }

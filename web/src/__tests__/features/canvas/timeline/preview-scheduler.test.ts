@@ -17,6 +17,9 @@ interface PendingAcquire {
   sourceId: string;
   sourceTime: number;
   cache?: FrameCacheIntent;
+  signal?: AbortSignal;
+  previewMaxWidth?: number;
+  previewMaxHeight?: number;
   resolve: (handle: MediaFrameHandle | null) => void;
 }
 
@@ -38,13 +41,22 @@ function pool(): { pool: MediaSessionPool; acquires: PendingAcquire[] } {
   const fake = {
     acquire: vi.fn((
       handle: MediaSourceHandle,
-      options: { sourceTime: number; cache?: FrameCacheIntent },
+      options: {
+        sourceTime: number;
+        cache?: FrameCacheIntent;
+        signal?: AbortSignal;
+        previewMaxWidth?: number;
+        previewMaxHeight?: number;
+      },
     ) => (
       new Promise<MediaFrameHandle | null>((resolve) => {
         acquires.push({
           sourceId: handle.id,
           sourceTime: options.sourceTime,
           cache: options.cache,
+          signal: options.signal,
+          previewMaxWidth: options.previewMaxWidth,
+          previewMaxHeight: options.previewMaxHeight,
           resolve,
         });
       })
@@ -78,7 +90,10 @@ function target(frameIndex: number, layers = [source("source-a")]): PreviewTarge
   };
 }
 
-function schedulerHarness(now?: () => number): {
+function schedulerHarness(
+  now?: () => number,
+  onDirection?: (direction: -1 | 1, target: PreviewTarget) => void,
+): {
   scheduler: PreviewScheduler;
   pool: MediaSessionPool;
   acquires: PendingAcquire[];
@@ -95,6 +110,7 @@ function schedulerHarness(now?: () => number): {
     pool: fakePool,
     present,
     now,
+    onScrubDirectionChange: onDirection,
     stats,
     schedule: (callback) => {
       raf.push(callback);
@@ -138,6 +154,38 @@ describe("PreviewScheduler", () => {
     h.pump();
     expect(h.acquires).toHaveLength(1);
     expect(h.present).toHaveBeenCalledTimes(1);
+  });
+
+  it("无初始目标的 beginScrub 直接接受后续 update", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub();
+    expect(h.stats.snapshot()["preview.sessionChange"]).toBe(1);
+
+    h.scheduler.updateScrub(target(3));
+    expect(h.acquires).toHaveLength(1);
+    expect(h.acquires[0]!.sourceTime).toBeCloseTo(3 / 30, 5);
+
+    h.acquires[0]!.resolve(frame(3 / 30));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+  });
+
+  it("空闲时立即解码最新目标，不等 rAF 节拍", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(0));
+    h.pump();
+    h.acquires[0]!.resolve(frame(0));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+
+    // 调度器空闲：updateScrub 同步发起解码，不依赖下一次节拍器回调。
+    h.scheduler.updateScrub(target(3));
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(3 / 30, 5);
+
+    h.acquires[1]!.resolve(frame(3 / 30));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the newest target when a scrub decode is already in flight", async () => {
@@ -200,6 +248,141 @@ describe("PreviewScheduler", () => {
     expect(await done).toBe(true);
     expect(h.present).toHaveBeenCalledTimes(1);
     expect(h.present.mock.calls[0]![0]).toEqual([]);
+  });
+});
+
+describe("PreviewScheduler scrub reversal", () => {
+  it("方向反转时作废在飞旧方向 scrub，并立即解码最新目标", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(10));
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+
+    // 同方向先前进，然后反向越过起点。
+    h.scheduler.updateScrub(target(20));
+    h.pump();
+    h.scheduler.updateScrub(target(5));
+    await flush();
+
+    expect(h.acquires[0]!.signal?.aborted).toBe(true);
+    expect(h.stats.snapshot()["preview.scrubReversal"]).toBe(1);
+
+    // 旧 job 的返回帧不得上屏；最新目标已在等待下一次 drain。
+    h.acquires[0]!.resolve(frame(10 / 30));
+    await flush();
+    expect(h.present).not.toHaveBeenCalled();
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(5 / 30, 5);
+
+    h.acquires[1]!.resolve(frame(5 / 30));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].frame).toBe(5);
+  });
+
+  it("同方向连续拖动不中止在飞 scrub，迟到帧仍按 allowStale 上屏", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(10));
+    h.pump();
+    h.scheduler.updateScrub(target(14));
+    h.pump();
+    h.scheduler.updateScrub(target(20));
+    h.pump();
+
+    expect(h.acquires).toHaveLength(1);
+    expect(h.acquires[0]!.signal?.aborted).toBe(false);
+    expect(h.stats.snapshot()["preview.scrubReversal"]).toBeUndefined();
+
+    h.acquires[0]!.resolve(frame(10 / 30));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].frame).toBe(10);
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(20 / 30, 5);
+  });
+
+  it("方向变化只通过回调通知，并过滤小于 2 帧的抖动", () => {
+    const directions: Array<{ direction: number; frame: number }> = [];
+    const h = schedulerHarness(undefined, (direction, target) => {
+      directions.push({ direction, frame: target.frame });
+    });
+    h.scheduler.beginScrub(target(10));
+    h.scheduler.updateScrub(target(11));
+    h.scheduler.updateScrub(target(20));
+    h.scheduler.updateScrub(target(19));
+    h.scheduler.updateScrub(target(5));
+    h.scheduler.updateScrub(target(6));
+
+    expect(directions).toEqual([
+      { direction: 1, frame: 20 },
+      { direction: -1, frame: 5 },
+    ]);
+  });
+
+  it("小于 2 个项目帧的来回抖动不触发反转中止", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(10));
+    h.pump();
+    h.scheduler.updateScrub(target(20));
+    h.scheduler.updateScrub(target(19));
+    h.pump();
+
+    expect(h.acquires[0]!.signal?.aborted).toBe(false);
+    expect(h.stats.snapshot()["preview.scrubReversal"]).toBeUndefined();
+
+    h.acquires[0]!.resolve(frame(10 / 30));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(19 / 30, 5);
+  });
+
+  it("单帧步进的后退拖动累计 2 个项目帧后发出方向通知", () => {
+    const directions: Array<{ direction: number; frame: number }> = [];
+    const h = schedulerHarness(undefined, (direction, target) => {
+      directions.push({ direction, frame: target.frame });
+    });
+    h.scheduler.beginScrub(target(360));
+    // 60Hz 指针在 30fps 项目上每次只前进 1 帧：方向必须按累计位移判定。
+    for (let frame = 359; frame >= 350; frame -= 1) {
+      h.scheduler.updateScrub(target(frame));
+    }
+
+    expect(directions).toEqual([{ direction: -1, frame: 358 }]);
+  });
+
+  it("单帧步进的来回抖动不产生方向通知", () => {
+    const directions: number[] = [];
+    const h = schedulerHarness(undefined, (direction) => {
+      directions.push(direction);
+    });
+    h.scheduler.beginScrub(target(10));
+    for (const frame of [11, 10, 11, 10, 11, 10]) {
+      h.scheduler.updateScrub(target(frame));
+    }
+
+    expect(directions).toEqual([]);
+  });
+
+  it("单帧步进反向拖动越过 2 个项目帧后通知换向并中止旧方向", () => {
+    const directions: Array<{ direction: number; frame: number }> = [];
+    const h = schedulerHarness(undefined, (direction, target) => {
+      directions.push({ direction, frame: target.frame });
+    });
+    h.scheduler.beginScrub(target(360));
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+    for (let frame = 359; frame >= 350; frame -= 1) {
+      h.scheduler.updateScrub(target(frame));
+    }
+    for (let frame = 351; frame <= 360; frame += 1) {
+      h.scheduler.updateScrub(target(frame));
+    }
+
+    expect(directions).toEqual([
+      { direction: -1, frame: 358 },
+      { direction: 1, frame: 352 },
+    ]);
+    expect(h.acquires[0]!.signal?.aborted).toBe(true);
+    expect(h.stats.snapshot()["preview.scrubReversal"]).toBe(1);
   });
 });
 
@@ -315,6 +498,22 @@ describe("PreviewScheduler step sequence", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(present).toHaveBeenCalledTimes(1);
     expect(present.mock.calls[0]![1].quality).toBe("exact");
+    expect(await done).toBe(true);
+  });
+
+  it("把预览输出上限传给解码请求", async () => {
+    const h = schedulerHarness();
+    const done = h.scheduler.seek({
+      ...target(3),
+      previewMaxWidth: 320,
+      previewMaxHeight: 180,
+    });
+    await flush();
+    expect(h.acquires[0]!.previewMaxWidth).toBe(320);
+    expect(h.acquires[0]!.previewMaxHeight).toBe(180);
+
+    h.acquires[0]!.resolve(frame(3 / 30));
+    await flush();
     expect(await done).toBe(true);
   });
 

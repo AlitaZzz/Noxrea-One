@@ -31,6 +31,12 @@ export interface RewindRingOptions {
   readonly maxBytes: number;
 }
 
+/** 源时间区间，供方向预填判断连续覆盖。 */
+export interface TimeInterval {
+  readonly start: number;
+  readonly end: number;
+}
+
 interface RingEntry {
   readonly frame: RewindFrame;
   refs: number;
@@ -57,6 +63,14 @@ export class RewindFrameRing {
 
   get byteLength(): number {
     return this.bytes;
+  }
+
+  get frameLimit(): number {
+    return this.maxFrames;
+  }
+
+  get byteLimit(): number {
+    return this.maxBytes;
   }
 
   /**
@@ -117,6 +131,36 @@ export class RewindFrameRing {
     }
     if (sourceId === undefined) this.focusBySource.clear();
     else this.focusBySource.delete(sourceId);
+  }
+
+  /**
+   * 返回 [from, to] 内尚未被该源连续帧覆盖的区间，按时间升序。
+   * 帧区间按并集合并；小于 EPSILON 的缝隙视为连续，避免时间戳舍入导致
+   * 预填重复解码。方向预填从最后一个 gap（最靠近目标）开始回填。
+   */
+  missingIntervals(sourceId: string, from: number, to: number): TimeInterval[] {
+    if (!(to > from)) return [];
+    const intervals: TimeInterval[] = [];
+    for (const entry of this.frames) {
+      const frame = entry.frame;
+      if (frame.sourceId !== sourceId) continue;
+      const start = Math.max(from, frame.time);
+      const end = Math.min(to, frame.time + Math.max(0, frame.duration));
+      if (end > start + EPSILON) intervals.push({ start, end });
+    }
+    intervals.sort((left, right) => left.start - right.start);
+    const gaps: TimeInterval[] = [];
+    let cursor = from;
+    for (const interval of intervals) {
+      if (interval.end <= cursor + EPSILON) continue;
+      if (interval.start > cursor + EPSILON) {
+        gaps.push({ start: cursor, end: Math.min(interval.start, to) });
+      }
+      if (interval.end > cursor) cursor = interval.end;
+      if (cursor >= to - EPSILON) break;
+    }
+    if (cursor < to - EPSILON) gaps.push({ start: cursor, end: to });
+    return gaps.filter((gap) => gap.end > gap.start + EPSILON);
   }
 
   private farthestFromFocus(): { index: number; entry: RingEntry } | null {

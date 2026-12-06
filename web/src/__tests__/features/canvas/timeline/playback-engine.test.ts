@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { TimelineMasterClock } from "@/features/canvas/timeline/clock";
-import { MediaSessionPool } from "@/features/canvas/timeline/media-session";
+import {
+  MediaSessionPool,
+  type PrefetchWindowResult,
+} from "@/features/canvas/timeline/media-session";
 import type { PlaybackEngineDocument, PlaybackEngineSink } from "@/features/canvas/timeline/playback-engine";
 import { PlaybackEngine } from "@/features/canvas/timeline/playback-engine";
 import { SourceStore } from "@/features/canvas/timeline/source";
@@ -12,11 +15,15 @@ vi.mock("@/lib/file-access", () => ({
   resolveMediaUrlWithRetry: vi.fn(async (src: string) => ({ url: `resolved:${src}` })),
 }));
 
+function prefetchResult(frames = 0): PrefetchWindowResult {
+  return { requestId: 1, sessionId: 1, mediaId: "video-1", frames };
+}
+
 function fakePool(): MediaSessionPool {
   return {
     register: (source: { id: string }) => ({ id: source.id, kind: "video" as const, source }),
     acquire: vi.fn(async () => null),
-    prefetchWindow: vi.fn(async () => 0),
+    prefetchWindow: vi.fn(async () => prefetchResult()),
     cancelSession: vi.fn(),
     dispose: vi.fn(),
   } as unknown as MediaSessionPool;
@@ -39,7 +46,13 @@ interface FrameRequestLog {
 
 interface PrefetchLog {
   handle: { id: string };
-  options: { sessionId: number; windows: { sourceTime: number; before: number }[] };
+  options: {
+    sessionId: number;
+    windows: { sourceTime: number; before: number }[];
+    intent?: string;
+    blockBudgetRatio?: number;
+    signal?: AbortSignal;
+  };
 }
 
 function controllablePool(): {
@@ -66,12 +79,61 @@ function controllablePool(): {
     )),
     prefetchWindow: vi.fn(async (handle: PrefetchLog["handle"], options: PrefetchLog["options"]) => {
       prefetches.push({ handle, options });
-      return 0;
+      return prefetchResult();
     }),
     cancelSession: vi.fn(),
     dispose: vi.fn(),
   } as unknown as MediaSessionPool;
   return { pool, requests, prefetches };
+}
+
+/** 方向预填在途时保持 pending，便于断言取消信号；中止后 resolve。 */
+function prefillPool(): {
+  pool: MediaSessionPool;
+  prefetches: PrefetchLog[];
+} {
+  const prefetches: PrefetchLog[] = [];
+  const pool = {
+    register: (source: { id: string }) => ({ id: source.id, kind: "video" as const, source }),
+    acquire: vi.fn(async () => null),
+    prefetchWindow: vi.fn((handle: PrefetchLog["handle"], options: PrefetchLog["options"]) => {
+      prefetches.push({ handle, options });
+      return new Promise<PrefetchWindowResult>((resolve) => {
+        options.signal?.addEventListener("abort", () => resolve(prefetchResult()), { once: true });
+      });
+    }),
+    cancelSession: vi.fn(),
+    dispose: vi.fn(),
+  } as unknown as MediaSessionPool;
+  return { pool, prefetches };
+}
+
+/** 手动控制预填结果，用于验证低水位续块与容量不足熔断。 */
+function manualPrefillPool(): {
+  pool: MediaSessionPool;
+  prefetches: PrefetchLog[];
+  resolveNext: (result: PrefetchWindowResult) => void;
+} {
+  const prefetches: PrefetchLog[] = [];
+  const resolvers: ((result: PrefetchWindowResult) => void)[] = [];
+  const pool = {
+    register: (source: { id: string }) => ({ id: source.id, kind: "video" as const, source }),
+    acquire: vi.fn(async () => null),
+    prefetchWindow: vi.fn((handle: PrefetchLog["handle"], options: PrefetchLog["options"]) => {
+      prefetches.push({ handle, options });
+      return new Promise<PrefetchWindowResult>((resolve) => {
+        resolvers.push(resolve);
+        options.signal?.addEventListener("abort", () => resolve(prefetchResult()), { once: true });
+      });
+    }),
+    cancelSession: vi.fn(),
+    dispose: vi.fn(),
+  } as unknown as MediaSessionPool;
+  return {
+    pool,
+    prefetches,
+    resolveNext: (result) => resolvers.shift()?.(result),
+  };
 }
 
 function frameAt(sourceTime: number, quality: string) {
@@ -156,6 +218,30 @@ describe("PlaybackEngine", () => {
     expect(output.playheads.at(-1)).toBe(25);
     await engine.endScrub(30);
     expect(engine.getTime()).toBe(30);
+
+    engine.dispose();
+  });
+
+  it("首个 move 早于 beginScrub 目标完成时仍进入拖动并解码最新位置", async () => {
+    const output = sink();
+    const engine = engineWithSink(output);
+    engine.setDocument(document(10));
+    await flush();
+    vi.mocked(output.present).mockClear();
+
+    // 不等待 beginScrub：首个 update 先于 begin 的目标构建完成到达，
+    // 会话必须仍处于拖动状态，最新位置由 update 的 scrub job 解码。
+    const begin = engine.beginScrub(5);
+    const update = engine.updateScrub(6);
+    await Promise.all([begin, update]);
+    await flush();
+
+    expect(output.present).toHaveBeenCalledTimes(1);
+    const [frames, target] = vi.mocked(output.present).mock.calls[0]!;
+    expect(frames).toEqual([]);
+    expect(target.time).toBeCloseTo(6, 5);
+    expect(target.quality).toBe("scrub");
+    expect(engine.getTime()).toBe(6);
 
     engine.dispose();
   });
@@ -330,7 +416,7 @@ describe("PlaybackEngine", () => {
     engine.dispose();
   });
 
-  it("暂停定位稳定后预滚播放头前 0.5 秒，并在拖动时取消", async () => {
+  it("暂停定位稳定后按预算窗口预滚播放头前区域，并在拖动时取消", async () => {
     const { pool, requests, prefetches } = controllablePool();
     const output = sink();
     const sourceStore = new SourceStore({
@@ -358,7 +444,9 @@ describe("PlaybackEngine", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 180));
     expect(prefetches).toHaveLength(1);
-    expect(prefetches[0]!.options.windows).toEqual([{ sourceTime: 1, before: 0.5 }]);
+    expect(prefetches[0]!.options.windows).toEqual([{ sourceTime: 1, before: 1 }]);
+    expect(prefetches[0]!.options.intent).toBe("preroll");
+    expect(prefetches[0]!.options.blockBudgetRatio).toBe(0.75);
 
     const seekAgain = engine.seek(2);
     await flush();
@@ -370,6 +458,185 @@ describe("PlaybackEngine", () => {
     // 拖动取消已排定的预滚，不会在交互期间抢占解码。
     expect(prefetches).toHaveLength(1);
 
+    engine.dispose();
+  });
+
+  it("后退拖动启动方向预填，换向时中止在途块", async () => {
+    const { pool, prefetches } = prefillPool();
+    const output = sink();
+    const engine = new PlaybackEngine({
+      sourceStore: new SourceStore({
+        fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+      }),
+      pool,
+      getAudioContext: () => null,
+      sink: output,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    engine.setDocument(videoDocument());
+    await flush();
+
+    await engine.beginScrub(5);
+    await engine.updateScrub(4.9);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+    expect(prefetches[0]!.options.intent).toBe("direction");
+    expect(prefetches[0]!.options.windows).toEqual([{ sourceTime: 4.9, before: 1 }]);
+    expect(prefetches[0]!.options.blockBudgetRatio).toBe(0.75);
+    expect(prefetches[0]!.options.signal?.aborted).toBe(false);
+
+    await engine.updateScrub(5.1);
+    await flush();
+    expect(prefetches[0]!.options.signal?.aborted).toBe(true);
+    expect(prefetches).toHaveLength(1);
+
+    await engine.endScrub(5.1);
+    engine.dispose();
+  });
+
+  it("连续 ← 启动方向预填，停止输入后交给 settle 预滚", async () => {
+    const { pool, prefetches } = prefillPool();
+    const output = sink();
+    const engine = new PlaybackEngine({
+      sourceStore: new SourceStore({
+        fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+      }),
+      pool,
+      getAudioContext: () => null,
+      sink: output,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    engine.setDocument(videoDocument());
+    await flush();
+
+    await engine.seek(5);
+    await engine.step(4.9);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+    expect(prefetches[0]!.options.intent).toBe("direction");
+    expect(prefetches[0]!.options.signal?.aborted).toBe(false);
+
+    await engine.step(4.85);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    expect(prefetches.length).toBeGreaterThanOrEqual(2);
+    expect(prefetches.at(-1)!.options.intent).toBe("preroll");
+    expect(prefetches[0]!.options.signal?.aborted).toBe(true);
+    engine.dispose();
+  });
+
+  it("前向 step 不启动方向预填，并中止后退方向在途块", async () => {
+    const { pool, prefetches } = prefillPool();
+    const output = sink();
+    const engine = new PlaybackEngine({
+      sourceStore: new SourceStore({
+        fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+      }),
+      pool,
+      getAudioContext: () => null,
+      sink: output,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    engine.setDocument(videoDocument());
+    await flush();
+
+    await engine.seek(5);
+    await engine.step(4.9);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+
+    await engine.step(5);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+    expect(prefetches[0]!.options.signal?.aborted).toBe(true);
+    engine.dispose();
+  });
+
+  it("后退目标持续移动不中止在途块，完成后按低水位续块", async () => {
+    const { pool, prefetches, resolveNext } = manualPrefillPool();
+    const output = sink();
+    const engine = new PlaybackEngine({
+      sourceStore: new SourceStore({
+        fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+      }),
+      pool,
+      getAudioContext: () => null,
+      sink: output,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    engine.setDocument(videoDocument());
+    await flush();
+
+    await engine.beginScrub(5);
+    await engine.updateScrub(4.9);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+    expect(prefetches[0]!.options.signal?.aborted).toBe(false);
+
+    // 指针越过块起点 0.3s：在途块覆盖的仍是将要使用的更早帧，不得取消。
+    await engine.updateScrub(4.6);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+    expect(prefetches[0]!.options.signal?.aborted).toBe(false);
+
+    resolveNext({ ...prefetchResult(10), cachedSeconds: 1, blockSeconds: 1 });
+    await flush();
+    // 4.6 距覆盖起点 3.9 还有 0.7s，高于 0.3×W 的低水位。
+    expect(prefetches).toHaveLength(1);
+
+    // 剩余覆盖 0.2s，低于低水位，排下一块并补更早区间。
+    await engine.updateScrub(4.1);
+    await flush();
+    expect(prefetches).toHaveLength(2);
+    expect(prefetches[1]!.options.windows).toEqual([{ sourceTime: 4.1, before: 1 }]);
+    expect(prefetches[1]!.options.signal?.aborted).toBe(false);
+
+    await engine.endScrub(4.1);
+    engine.dispose();
+  });
+
+  it("预填容量不足后本次方向会话不再重试", async () => {
+    const { pool, prefetches, resolveNext } = manualPrefillPool();
+    const output = sink();
+    const engine = new PlaybackEngine({
+      sourceStore: new SourceStore({
+        fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+      }),
+      pool,
+      getAudioContext: () => null,
+      sink: output,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    engine.setDocument(videoDocument());
+    await flush();
+
+    await engine.beginScrub(5);
+    await engine.updateScrub(4.9);
+    await flush();
+    expect(prefetches).toHaveLength(1);
+
+    resolveNext({
+      ...prefetchResult(),
+      capacityMiss: true,
+      blockSeconds: 0,
+      cachedSeconds: 0,
+    });
+    await flush();
+    await engine.updateScrub(4.5);
+    await flush();
+    await engine.updateScrub(4);
+    await flush();
+    // 装不下最小块时走现有 fill/seek，不得进入重试风暴。
+    expect(prefetches).toHaveLength(1);
+
+    await engine.endScrub(4);
     engine.dispose();
   });
 

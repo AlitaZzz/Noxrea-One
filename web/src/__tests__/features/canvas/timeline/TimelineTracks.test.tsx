@@ -4864,9 +4864,9 @@ describe("TimelineTracks 标尺拖动定位", () => {
       firePointerDown(ruler, { clientX: 72 });
       expect(onSeekBegin).toHaveBeenCalledExactlyOnceWith(2);
 
-      // 已排队的轻量预览帧在取消时丢弃，最后画面/播放头保持按下时的位置
+      // 轻预览直接应用，不等待帧调度
       fireWindowPointerMove(102);
-      expect(onSeekPreview).not.toHaveBeenCalled();
+      expect(onSeekPreview).toHaveBeenCalledExactlyOnceWith(3);
       cancel();
 
       expect(onSeekCancel).toHaveBeenCalledTimes(1);
@@ -4879,24 +4879,13 @@ describe("TimelineTracks 标尺拖动定位", () => {
       fireWindowPointerMove(120);
       fireWindowPointerUp(120);
       expect(onSeekCancel).toHaveBeenCalledTimes(1);
-      expect(onSeekPreview).not.toHaveBeenCalled();
+      expect(onSeekPreview).toHaveBeenCalledTimes(1);
       expect(onSeekCommit).not.toHaveBeenCalled();
       expect(onSeekBegin).toHaveBeenCalledTimes(1);
     },
   );
 
   it("已应用的轻预览在取消后保留，不补发预览或提交", () => {
-    const frames = new Map<number, FrameRequestCallback>();
-    let frameId = 0;
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      frameId += 1;
-      frames.set(frameId, callback);
-      return frameId;
-    });
-    vi.stubGlobal("cancelAnimationFrame", vi.fn((id: number) => {
-      frames.delete(id);
-    }));
-
     const { data } = withSource(10);
     const onSeekPreview = vi.fn();
     const onSeekCommit = vi.fn();
@@ -4911,10 +4900,7 @@ describe("TimelineTracks 标尺拖动定位", () => {
 
     firePointerDown(ruler, { clientX: 72 });
     fireWindowPointerMove(102);
-    // 执行已排队的 rAF：取消前最后一个轻量预览帧生效
-    const frame = frames.entries().next();
-    if (frame.done) throw new Error("预览帧未排队");
-    act(() => frame.value[1](0));
+    // 轻预览直接生效，取消不撤销已应用画面
     expect(onSeekPreview).toHaveBeenCalledExactlyOnceWith(3);
 
     fireWindowPointerCancel();

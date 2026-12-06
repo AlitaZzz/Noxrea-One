@@ -45,9 +45,24 @@ export interface FrameRequest {
   readonly cache?: FrameCacheIntent;
   readonly desiredWidth?: number;
   readonly desiredHeight?: number;
+  /**
+   * 预览输出上限（backing 像素）：按源比例等比缩放到不超过该尺寸。
+   * 与 desiredWidth/Height 的 fill 语义区分；播放头缓存按该尺寸记账。
+   */
+  readonly previewMaxWidth?: number;
+  readonly previewMaxHeight?: number;
 }
 
-/** 预滚窗口：缓存 [sourceTime - before, sourceTime + after] 内的完整预览帧。 */
+/**
+ * 后台预填意图：settle 预滚或方向预填。两者共用临时 sink 与共享 ring，
+ * 仅统计键和生命周期来源不同。
+ */
+export type PrefetchIntent = "preroll" | "direction";
+
+/**
+ * 预填窗口：缓存 [sourceTime - before, sourceTime + after] 内的完整预览帧。
+ * `before` 是窗口上限；方向预填与 settle 预滚由 Worker 按 ring 预算规划 W_block。
+ */
 export interface PrefetchWindow {
   readonly sourceTime: number;
   readonly before: number;
@@ -60,6 +75,12 @@ export interface PrefetchWindowRequest {
   readonly mediaId: string;
   readonly source: MediaSessionSource;
   readonly windows: readonly PrefetchWindow[];
+  readonly intent?: PrefetchIntent;
+  /** 本请求允许占用的 ring 容量比例；多源时由调用方均分。 */
+  readonly blockBudgetRatio?: number;
+  /** 预览输出上限；用于新建源会话时按交互几何创建 sink。 */
+  readonly previewMaxWidth?: number;
+  readonly previewMaxHeight?: number;
 }
 
 export interface PrefetchWindowResult {
@@ -68,6 +89,20 @@ export interface PrefetchWindowResult {
   readonly mediaId: string;
   /** 实际写入缓存的帧数（含替换同时间戳帧）。 */
   readonly frames: number;
+  /** 请求窗口已全部被连续缓存覆盖，没有发起解码。 */
+  readonly skipped?: boolean;
+  /** 最小预填块也无法装入 ring，调用方应记录 capacityMiss。 */
+  readonly capacityMiss?: boolean;
+  /** 预填期间曾因交互请求在途而让出。 */
+  readonly yielded?: boolean;
+  /** 实际采用的 W_block（秒）；容量不足时为 0。 */
+  readonly blockSeconds?: number;
+  /** 目标时间前方连续缓存的秒数，用于 ring.contiguousSpan 观测。 */
+  readonly cachedSeconds?: number;
+  readonly ringFrames?: number;
+  readonly ringBytes?: number;
+  /** 输出尺寸/会话已变化，本请求未完成；由调用方按取消处理。 */
+  readonly stale?: boolean;
 }
 
 /**
@@ -174,4 +209,7 @@ export interface AcquireFrameOptions {
   readonly signal?: AbortSignal;
   readonly desiredWidth?: number;
   readonly desiredHeight?: number;
+  /** 预览输出上限，等比缩放且不放大；见 FrameRequest.previewMaxWidth。 */
+  readonly previewMaxWidth?: number;
+  readonly previewMaxHeight?: number;
 }
