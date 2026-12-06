@@ -3304,8 +3304,18 @@ export function TimelineTracks({
   }, [contentSpanSeconds, getPlayheadTime, onZoomChange, pxPerSecond]);
 
   const stepZoomTick = useCallback((delta: number) => {
-    applyZoomTick(activeZoomTick + delta);
-  }, [applyZoomTick, activeZoomTick]);
+    let nextTick = Math.min(100, Math.max(0, activeZoomTick + delta));
+    // 相邻档位可能因 px/s 取整映射到同一读数；按钮与键盘应落到下一个读数不同的
+    // 有效档位，避免点击后画面和读数都不变。端点仍提交端点档位，让禁用态跟随。
+    while (
+      zoomSliderToPixelsPerSecond(nextTick) === pxPerSecond
+      && nextTick > 0
+      && nextTick < 100
+    ) {
+      nextTick = Math.min(100, Math.max(0, nextTick + delta));
+    }
+    applyZoomTick(nextTick);
+  }, [applyZoomTick, activeZoomTick, pxPerSecond]);
 
   return (
     <Card className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0" ref={rootRef}>
@@ -3395,6 +3405,19 @@ export function TimelineTracks({
             onValueChange={(values) => {
               const tick = values[0];
               if (tick !== undefined) applyZoomTick(tick);
+            }}
+            onKeyDownCapture={(event) => {
+              // 滑杆自身的方向键步长是 1 档；这里统一走有效档位，避免键盘在
+              // 20–43 px/s 的低倍率区间也要按两次才看到读数变化（10.12.3.3）。
+              if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+                event.preventDefault();
+                event.stopPropagation();
+                stepZoomTick(1);
+              } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+                event.preventDefault();
+                event.stopPropagation();
+                stepZoomTick(-1);
+              }
             }}
           />
           <TimelineToolbarButton

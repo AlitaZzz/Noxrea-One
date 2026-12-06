@@ -5295,6 +5295,63 @@ describe("TimelineTracks 10.12 时间线视野", () => {
     expect(onZoomChange.mock.calls[1][0]).toBe(21);
   });
 
+  it("20 px/s 左端放大跳过同值档位，缩小回到端点后禁用", () => {
+    const { data, sourceId, trackId } = withSource(8);
+    const added = addClipOk(data, sourceId, trackId, 0);
+    const onZoomChange = vi.fn();
+    const view = renderTracks(added.data, { pxPerSecond: 20, onZoomChange });
+
+    const zoom = screen.getByRole("slider", { name: "时间线缩放" });
+    const zoomOut = () => screen.getByRole("button", { name: /缩小/ });
+    expect(zoom).toHaveAttribute("aria-valuenow", "0");
+    expect(zoomOut()).toBeDisabled();
+
+    // 0 档与 1 档都映射到 20 px/s；+ 必须直接越过 1 档到 2 档（21 px/s）。
+    fireEvent.click(screen.getByRole("button", { name: /放大/ }));
+    expect(onZoomChange).toHaveBeenCalledTimes(1);
+    expect(onZoomChange.mock.calls[0][0]).toBe(21);
+
+    view.rerenderWithProps({ pxPerSecond: 21 });
+    expect(screen.getByRole("slider", { name: "时间线缩放" })).toHaveAttribute("aria-valuenow", "2");
+
+    // 2 档与 3 档都映射到 21 px/s；下一次 + 同样越过 3 档到 4 档（22 px/s）。
+    fireEvent.click(screen.getByRole("button", { name: /放大/ }));
+    expect(onZoomChange).toHaveBeenCalledTimes(2);
+    expect(onZoomChange.mock.calls[1][0]).toBe(22);
+
+    // 回到 21 px/s 后缩小：先到 20 px/s（1 档），再把草稿落到 0 档并禁用。
+    // 最后一步比例不变，但仍须提交端点档位，否则缩小按钮会永久可用。
+    view.rerenderWithProps({ pxPerSecond: 22 });
+    fireEvent.click(zoomOut());
+    expect(onZoomChange).toHaveBeenCalledTimes(3);
+    expect(onZoomChange.mock.calls[2][0]).toBe(21);
+
+    view.rerenderWithProps({ pxPerSecond: 21 });
+    fireEvent.click(zoomOut());
+    expect(onZoomChange).toHaveBeenCalledTimes(4);
+    expect(onZoomChange.mock.calls[3][0]).toBe(20);
+
+    view.rerenderWithProps({ pxPerSecond: 20 });
+    expect(zoomOut()).not.toBeDisabled();
+    fireEvent.click(zoomOut());
+    expect(onZoomChange).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole("slider", { name: "时间线缩放" })).toHaveAttribute("aria-valuenow", "0");
+    expect(zoomOut()).toBeDisabled();
+  });
+
+  it("20 px/s 左端键盘放大跳过同值档位", () => {
+    const { data, sourceId, trackId } = withSource(8);
+    const added = addClipOk(data, sourceId, trackId, 0);
+    const onZoomChange = vi.fn();
+    renderTracks(added.data, { pxPerSecond: 20, onZoomChange });
+
+    const zoom = screen.getByRole("slider", { name: "时间线缩放" });
+    expect(zoom).toHaveAttribute("aria-valuenow", "0");
+    fireEvent.keyDown(zoom, { key: "ArrowRight" });
+    expect(onZoomChange).toHaveBeenCalledTimes(1);
+    expect(onZoomChange.mock.calls[0][0]).toBe(21);
+  });
+
   it("手动缩放锚定可见播放头，并在布局阶段写入滚动位置", () => {
     const { data, sourceId, trackId } = withSource(10);
     const added = addClipOk(data, sourceId, trackId, 0);
