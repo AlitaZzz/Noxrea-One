@@ -20,7 +20,15 @@ interface PendingAcquire {
   signal?: AbortSignal;
   previewMaxWidth?: number;
   previewMaxHeight?: number;
+  coarseFrom?: number;
+  onCoarse?: (frame: MediaFrameHandle) => void;
   resolve: (handle: MediaFrameHandle | null) => void;
+  reject: (error: Error) => void;
+}
+
+interface PoolOptions {
+  /** Worker 在线程内无法真正中止解码时，迟到帧仍可能返回；默认模拟池层立即拒绝。 */
+  readonly abortRejects?: boolean;
 }
 
 function source(id: string): MediaSourceHandle {
@@ -36,29 +44,40 @@ function source(id: string): MediaSourceHandle {
   };
 }
 
-function pool(): { pool: MediaSessionPool; acquires: PendingAcquire[] } {
+function pool(options: PoolOptions = {}): { pool: MediaSessionPool; acquires: PendingAcquire[] } {
+  const abortRejects = options.abortRejects ?? true;
   const acquires: PendingAcquire[] = [];
   const fake = {
     acquire: vi.fn((
       handle: MediaSourceHandle,
-      options: {
+      acquireOptions: {
         sourceTime: number;
         cache?: FrameCacheIntent;
         signal?: AbortSignal;
         previewMaxWidth?: number;
         previewMaxHeight?: number;
+        coarseFrom?: number;
+        onCoarse?: (frame: MediaFrameHandle) => void;
       },
     ) => (
-      new Promise<MediaFrameHandle | null>((resolve) => {
-        acquires.push({
+      new Promise<MediaFrameHandle | null>((resolve, reject) => {
+        const pending: PendingAcquire = {
           sourceId: handle.id,
-          sourceTime: options.sourceTime,
-          cache: options.cache,
-          signal: options.signal,
-          previewMaxWidth: options.previewMaxWidth,
-          previewMaxHeight: options.previewMaxHeight,
+          sourceTime: acquireOptions.sourceTime,
+          cache: acquireOptions.cache,
+          signal: acquireOptions.signal,
+          previewMaxWidth: acquireOptions.previewMaxWidth,
+          previewMaxHeight: acquireOptions.previewMaxHeight,
+          coarseFrom: acquireOptions.coarseFrom,
+          onCoarse: acquireOptions.onCoarse,
           resolve,
-        });
+          reject,
+        };
+        acquires.push(pending);
+        if (!abortRejects) return;
+        acquireOptions.signal?.addEventListener("abort", () => {
+          reject(new Error("frame request aborted"));
+        }, { once: true });
       })
     )),
     register: vi.fn(),
@@ -68,15 +87,20 @@ function pool(): { pool: MediaSessionPool; acquires: PendingAcquire[] } {
   return { pool: fake, acquires };
 }
 
-function frame(sourceTime: number): MediaFrameHandle {
-  const bitmap = { width: 2, height: 2 } as ImageBitmap;
+function frame(
+  sourceTime: number,
+  overrides: Partial<Pick<MediaFrameHandle, "quality" | "duration" | "path">> = {},
+): MediaFrameHandle {
+  const bitmap = { width: 2, height: 2, close: vi.fn() } as unknown as ImageBitmap;
   return {
     mediaId: "source-a",
     sourceTime,
-    quality: "scrub",
+    quality: overrides.quality ?? "scrub",
     bitmap,
     width: 2,
     height: 2,
+    duration: overrides.duration,
+    path: overrides.path,
     close: vi.fn(),
   };
 }
@@ -102,6 +126,7 @@ function target(frameIndex: number, layers = [source("source-a")]): PreviewTarge
 function schedulerHarness(
   now?: () => number,
   onDirection?: (direction: -1 | 1, target: PreviewTarget) => void,
+  poolOptions?: PoolOptions,
 ): {
   scheduler: PreviewScheduler;
   pool: MediaSessionPool;
@@ -111,7 +136,7 @@ function schedulerHarness(
   raf: Array<() => void>;
   pump: () => void;
 } {
-  const { pool: fakePool, acquires } = pool();
+  const { pool: fakePool, acquires } = pool(poolOptions);
   const present = vi.fn();
   const stats = new MediaStats();
   const raf: Array<() => void> = [];
@@ -234,7 +259,7 @@ describe("PreviewScheduler", () => {
     h.acquires[0]!.resolve(frame(0));
     h.acquires[1]!.resolve(frame(0));
     await flush();
-    // 拖动中的迟到帧允许上屏，随后继续执行精确 settle。
+    // endScrub 已抢占不同目标的在飞 scrub；迟到帧不得上屏，exact 重新解码。
     expect(h.acquires).toHaveLength(4);
     expect(h.acquires[2]!.sourceId).toBe("source-a");
     expect(h.acquires[3]!.sourceId).toBe("source-b");
@@ -243,8 +268,8 @@ describe("PreviewScheduler", () => {
     h.acquires[3]!.resolve(frame(5 / 30));
     await flush();
     expect(await done).toBe(true);
-    expect(h.present).toHaveBeenCalledTimes(2);
-    const [frames, presented] = h.present.mock.calls[1]!;
+    expect(h.present).toHaveBeenCalledTimes(1);
+    const [frames, presented] = h.present.mock.calls[0]!;
     expect(frames).toHaveLength(2);
     expect(presented.layers).toHaveLength(2);
     expect(presented.frame).toBe(5);
@@ -257,6 +282,278 @@ describe("PreviewScheduler", () => {
     expect(await done).toBe(true);
     expect(h.present).toHaveBeenCalledTimes(1);
     expect(h.present.mock.calls[0]![0]).toEqual([]);
+  });
+});
+
+describe("PreviewScheduler preemption", () => {
+  it("endScrub 抢占不同目标的在飞 scrub，exact 不等待旧解码", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(0));
+    h.pump();
+    const stale = h.acquires[0]!;
+
+    h.scheduler.updateScrub(target(10));
+    const done = h.scheduler.endScrub(target(10));
+    expect(stale.signal?.aborted).toBe(true);
+    expect(h.stats.snapshot()["preview.preempt.endScrub"]).toBe(1);
+
+    // 迟到粗帧即使已经进入主线程回调，也必须丢弃并关闭位图。
+    const lateCoarse = frame(5 / 30, { quality: "coarse", duration: 1 / 30 });
+    stale.onCoarse?.(lateCoarse);
+    expect(lateCoarse.close).toHaveBeenCalledTimes(1);
+    expect(h.present).not.toHaveBeenCalled();
+
+    await flush();
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.cache).toBe("exact");
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(10 / 30, 5);
+
+    h.acquires[1]!.resolve(frame(10 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await flush();
+    expect(await done).toBe(true);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].quality).toBe("exact");
+    expect(h.present.mock.calls[0]![1].frame).toBe(10);
+  });
+
+  it("被抢占 job 的迟到精确帧关闭且计入 stale.dropped", async () => {
+    const h = schedulerHarness(undefined, undefined, { abortRejects: false });
+    const layers = [source("source-a"), source("source-b")];
+    h.scheduler.beginScrub(target(0, layers));
+    h.pump();
+    expect(h.acquires).toHaveLength(2);
+
+    h.scheduler.updateScrub(target(10, layers));
+    const done = h.scheduler.endScrub(target(10, layers));
+    expect(h.acquires[0]!.signal?.aborted).toBe(true);
+    expect(h.acquires[1]!.signal?.aborted).toBe(true);
+
+    // 模拟解码竞态：中止后旧请求仍返回了两层精确帧。
+    h.acquires[0]!.resolve(frame(0, { quality: "scrub", duration: 1 / 30 }));
+    h.acquires[1]!.resolve(frame(0, { quality: "scrub", duration: 1 / 30 }));
+    await flush();
+    expect(h.present).not.toHaveBeenCalled();
+    expect(h.stats.snapshot()["preview.stale.dropped"]).toBe(2);
+
+    expect(h.acquires).toHaveLength(4);
+    h.acquires[2]!.resolve(frame(10 / 30, { quality: "exact", duration: 1 / 30, path: "seek" }));
+    h.acquires[3]!.resolve(frame(10 / 30, { quality: "exact", duration: 1 / 30, path: "seek" }));
+    await flush();
+    expect(await done).toBe(true);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].quality).toBe("exact");
+  });
+
+  it("endScrub 与在飞 scrub 同目标时复用，不中止也不重复解码当前帧", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(0));
+    h.pump();
+    h.acquires[0]!.resolve(frame(0, { duration: 1 / 30 }));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+
+    h.scheduler.updateScrub(target(10));
+    expect(h.acquires).toHaveLength(2);
+    const active = h.acquires[1]!;
+    const done = h.scheduler.endScrub(target(10));
+    expect(active.signal?.aborted).toBe(false);
+    expect(h.stats.snapshot()["preview.preempt.sameTargetReuse"]).toBe(1);
+    expect(h.stats.snapshot()["preview.preempt.endScrub"]).toBeUndefined();
+
+    active.resolve(frame(10 / 30, { quality: "scrub", duration: 1 / 30, path: "current" }));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.present.mock.calls[1]![1].quality).toBe("scrub");
+    expect(h.acquires).toHaveLength(3);
+    expect(h.acquires[2]!.cache).toBe("exact");
+
+    h.acquires[2]!.resolve(frame(10 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "current",
+    }));
+    await flush();
+    expect(await done).toBe(true);
+    expect(h.present).toHaveBeenCalledTimes(3);
+    expect(h.present.mock.calls[2]![1].quality).toBe("exact");
+  });
+
+  it("updateScrub 在图层组成变化时抢占在飞 scrub", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(0, [source("source-a")]));
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+
+    h.scheduler.updateScrub(target(3, [source("source-a"), source("source-b")]));
+    expect(h.acquires[0]!.signal?.aborted).toBe(true);
+    expect(h.stats.snapshot()["preview.preempt.composition"]).toBe(1);
+
+    await flush();
+    expect(h.acquires).toHaveLength(3);
+    expect(h.acquires[1]!.sourceId).toBe("source-a");
+    expect(h.acquires[2]!.sourceId).toBe("source-b");
+    expect(h.present).not.toHaveBeenCalled();
+
+    h.acquires[1]!.resolve(frame(3 / 30, { duration: 1 / 30 }));
+    h.acquires[2]!.resolve(frame(3 / 30, { duration: 1 / 30 }));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].frame).toBe(3);
+    expect(h.present.mock.calls[0]![0]).toHaveLength(2);
+  });
+
+  it("updateScrub 仅在超过 60 个项目帧时抢占同组成 scrub", async () => {
+    const h = schedulerHarness();
+    h.scheduler.beginScrub(target(0));
+    h.pump();
+
+    h.scheduler.updateScrub(target(60));
+    expect(h.acquires[0]!.signal?.aborted).toBe(false);
+    expect(h.stats.snapshot()["preview.preempt.farTarget"]).toBeUndefined();
+
+    h.scheduler.updateScrub(target(61));
+    expect(h.acquires[0]!.signal?.aborted).toBe(true);
+    expect(h.stats.snapshot()["preview.preempt.farTarget"]).toBe(1);
+    expect(h.present).not.toHaveBeenCalled();
+
+    await flush();
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(61 / 30, 5);
+    h.acquires[1]!.resolve(frame(61 / 30, { duration: 1 / 30 }));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].frame).toBe(61);
+  });
+});
+
+describe("PreviewScheduler coarse frames", () => {
+  it("按层原子呈现粗帧，seek 精确帧到达后停止粗帧", async () => {
+    const h = schedulerHarness();
+    const layers = [source("source-a"), source("source-b")];
+    const done = h.scheduler.seek(target(10, layers));
+    await flush();
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[0]!.coarseFrom).toBeUndefined();
+
+    const firstA = frame(5 / 30, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[0]!.onCoarse?.(firstA);
+    expect(h.present).not.toHaveBeenCalled();
+
+    const firstB = frame(5 / 30, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[1]!.onCoarse?.(firstB);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    const [firstFrames, firstTarget] = h.present.mock.calls[0]!;
+    expect(firstFrames).toHaveLength(2);
+    expect(firstTarget.quality).toBe("coarse");
+    expect(firstTarget.frame).toBe(10);
+    expect(firstA.close).toHaveBeenCalledTimes(1);
+    expect(firstB.close).toHaveBeenCalledTimes(1);
+    expect(h.stats.snapshot()["preview.coarse.present"]).toBe(1);
+
+    // 新粗帧只替换对应层，未集齐前不呈现。
+    const secondA = frame(6 / 30, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[0]!.onCoarse?.(secondA);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    const secondB = frame(6 / 30, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[1]!.onCoarse?.(secondB);
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.present.mock.calls[1]![1].quality).toBe("coarse");
+
+    // 正在 seek 的层拿到最终帧后停止粗帧，迟到粗帧丢弃。
+    h.acquires[0]!.resolve(frame(10 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await flush();
+    const late = frame(7 / 30, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[1]!.onCoarse?.(late);
+    expect(late.close).toHaveBeenCalledTimes(1);
+    expect(h.stats.snapshot()["preview.coarse.dropped"]).toBeGreaterThanOrEqual(1);
+    expect(h.present).toHaveBeenCalledTimes(2);
+
+    h.acquires[1]!.resolve(frame(10 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await flush();
+    expect(await done).toBe(true);
+    expect(h.present).toHaveBeenCalledTimes(3);
+    expect(h.present.mock.calls[2]![1].quality).toBe("exact");
+  });
+
+  it("拒绝越过目标、早于当前画面与一帧内的粗帧", async () => {
+    const h = schedulerHarness();
+    const first = h.scheduler.seek(target(0));
+    await flush();
+    h.acquires[0]!.resolve(frame(0, { quality: "exact", duration: 1 / 30, path: "seek" }));
+    await flush();
+    expect(await first).toBe(true);
+
+    const done = h.scheduler.seek(target(10));
+    await flush();
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.coarseFrom).toBe(0);
+
+    // 与当前画面同时间：不构成前进。
+    const same = frame(0, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[1]!.onCoarse?.(same);
+    expect(same.close).toHaveBeenCalledTimes(1);
+    // 越过目标：只能是最终精确帧。
+    const beyond = frame(10 / 30, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[1]!.onCoarse?.(beyond);
+    expect(beyond.close).toHaveBeenCalledTimes(1);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.stats.snapshot()["preview.coarse.skipped"]).toBe(2);
+
+    const valid = frame(5 / 30, { quality: "coarse", duration: 1 / 30 });
+    h.acquires[1]!.onCoarse?.(valid);
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.present.mock.calls[1]![1].quality).toBe("coarse");
+
+    h.acquires[1]!.resolve(frame(10 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await flush();
+    expect(await done).toBe(true);
+    expect(h.present).toHaveBeenCalledTimes(3);
+    expect(h.present.mock.calls[2]![1].quality).toBe("exact");
+  });
+
+  it("与当前画面相差不超过一帧时不呈现粗帧", async () => {
+    const h = schedulerHarness();
+    const first = h.scheduler.seek(target(10));
+    await flush();
+    h.acquires[0]!.resolve(frame(9.5 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await flush();
+    expect(await first).toBe(true);
+
+    const done = h.scheduler.seek(target(10));
+    await flush();
+    const near = frame(9.6 / 30, { quality: "coarse", duration: 0.4 / 30 });
+    h.acquires[1]!.onCoarse?.(near);
+    expect(near.close).toHaveBeenCalledTimes(1);
+    expect(h.stats.snapshot()["preview.coarse.skipped"]).toBe(1);
+    expect(h.present).toHaveBeenCalledTimes(1);
+
+    h.acquires[1]!.resolve(frame(10 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await flush();
+    expect(await done).toBe(true);
   });
 });
 
@@ -470,14 +767,19 @@ describe("PreviewScheduler step sequence", () => {
     clock = 250;
     void h.scheduler.stepSeek(target(9));
     await flush();
-    // 新序列先作废旧目标；旧解码结束前不会叠加新的在途请求。
-    expect(h.acquires).toHaveLength(1);
+    // 新序列作废旧目标；池层 abort 立即拒绝旧请求，新目标无需等待旧解码结束。
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.sourceTime).toBeCloseTo(9 / 30, 5);
 
     h.acquires[0]!.resolve(frame(10 / 30));
     await flush();
+    // 旧目标的迟到帧不得上屏。
     expect(h.present).not.toHaveBeenCalled();
-    expect(h.acquires).toHaveLength(2);
-    expect(h.acquires[1]!.sourceTime).toBeCloseTo(9 / 30, 5);
+
+    h.acquires[1]!.resolve(frame(9 / 30));
+    await flush();
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![1].frame).toBe(9);
   });
 
   it("step 请求不启用 anchor 近似", async () => {
@@ -630,7 +932,7 @@ describe("PreviewScheduler anchor fallback", () => {
     expect(h.acquires[1]!.sourceTime).toBeCloseTo(10 / 30, 5);
   });
 
-  it("拖动结束后的旧 scrub anchor 不抢先上屏，由 exact settle 负责", async () => {
+  it("endScrub 抢占旧 scrub 后由其迟到帧不再上屏，exact settle 负责最终画面", async () => {
     vi.useFakeTimers();
     const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
     const h = anchorHarness(() => ({ time: 0.5, bitmap: anchorBitmap }));
@@ -640,28 +942,58 @@ describe("PreviewScheduler anchor fallback", () => {
 
     h.scheduler.updateScrub(target(10));
     const done = h.scheduler.endScrub(target(10));
-    await vi.advanceTimersByTimeAsync(20);
-    // scrubbing 已结束，旧 scrub job 的 fallback 不得先于 exact settle 上屏。
-    expect(h.present).not.toHaveBeenCalled();
+    expect(h.acquires[0]!.signal?.aborted).toBe(true);
+    expect(h.stats.snapshot()["preview.preempt.endScrub"]).toBe(1);
 
+    // 旧 scrub 被拒绝后 exact 才开始；20ms 内无精确帧时只允许 exact 的 anchor，
+    // 被抢占 job 的迟到帧不得上屏。
     h.acquires[0]!.resolve(frame(0));
-    await vi.advanceTimersByTimeAsync(0);
-    // 旧 job 的完成帧仍按 allowStale 上屏；随后 exact 任务开始。
+    await vi.advanceTimersByTimeAsync(20);
     expect(h.present).toHaveBeenCalledTimes(1);
-    expect(h.present.mock.calls[0]![1].quality).toBe("scrub");
+    expect(h.present.mock.calls[0]![1].quality).toBe("anchor");
+    expect(h.present.mock.calls[0]![1].frame).toBe(10);
     expect(h.acquires).toHaveLength(2);
     expect(h.acquires[1]!.sourceTime).toBeCloseTo(10 / 30, 5);
 
-    await vi.advanceTimersByTimeAsync(20);
-    expect(h.present).toHaveBeenCalledTimes(2);
-    expect(h.present.mock.calls[1]![1].quality).toBe("anchor");
-    expect(h.present.mock.calls[1]![1].frame).toBe(10);
-
     h.acquires[1]!.resolve(frame(10 / 30));
     await vi.advanceTimersByTimeAsync(0);
-    expect(h.present).toHaveBeenCalledTimes(3);
-    expect(h.present.mock.calls[2]![1].quality).toBe("exact");
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
     expect(await done).toBe(true);
+  });
+
+  it("正向远跳等待渐进帧，不先上屏 anchor 近似", async () => {
+    vi.useFakeTimers();
+    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
+    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
+
+    const first = h.scheduler.seek(target(0));
+    await vi.advanceTimersByTimeAsync(0);
+    h.acquires[0]!.resolve(frame(0, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await first).toBe(true);
+    expect(h.present).toHaveBeenCalledTimes(1);
+
+    const second = h.scheduler.endScrub(target(100));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(h.stats.snapshot()["preview.anchorSuppressed"]).toBe(1);
+    expect(h.stats.snapshot()["preview.anchorPresent"]).toBeUndefined();
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.acquires).toHaveLength(2);
+
+    h.acquires[1]!.resolve(frame(100 / 30, {
+      quality: "exact",
+      duration: 1 / 30,
+      path: "seek",
+    }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await second).toBe(true);
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
   });
 
   it("精确定位与当前画面相差一帧时不使用 anchor 近似", async () => {

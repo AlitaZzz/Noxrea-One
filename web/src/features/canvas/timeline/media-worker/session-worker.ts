@@ -20,6 +20,8 @@ import {
   Input,
   type InputVideoTrack,
   UrlSource,
+  type VideoSample,
+  VideoSampleSink,
   type WrappedCanvas,
 } from "mediabunny";
 
@@ -37,6 +39,11 @@ import type {
   SampleAnchorsRequest,
 } from "../media-session/types";
 import { planAnchorTimes } from "../preview/anchor-plan";
+import {
+  coarseFrameAllowed,
+  INTERACTIVE_FRAME_EPSILON,
+  planInteractiveSampleStart,
+} from "./interactive-plan";
 import { planPrefillBlock, planPrefillCatchUp } from "./prefill-plan";
 import { RewindFrameRing, type RewindHit, type TimeInterval } from "./rewind-ring";
 
@@ -64,12 +71,62 @@ interface SourceRequest {
   readonly previewMaxHeight?: number;
 }
 
+/** 按需绘制的输出几何；与 createSink 的 fit / 尺寸推导保持一致。 */
+interface DrawGeometry {
+  readonly width?: number;
+  readonly height?: number;
+  readonly fit: "fill" | "contain" | "cover";
+}
+
+/** 交互采样流绘制出的稳定帧；canvas 由会话画布池持有，下一轮绘制前有效。 */
+interface RenderedFrame {
+  readonly canvas: OffscreenCanvas;
+  readonly timestamp: number;
+  readonly duration: number;
+}
+
+/** 固定尺寸画布池；粗帧与 exact 各用一套，互不改变对方的画布尺寸。 */
+interface CanvasPool {
+  pool: OffscreenCanvas[];
+  index: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 交互暂停态采样流：与派生 CanvasSink 完全分离，避免播放/胶片条/导出
+ * 与交互 iterator 互相干扰。raw sample 只在绘制或作为 pendingSample 时持有。
+ */
+interface InteractiveChannel {
+  readonly sink: VideoSampleSink;
+  target: SinkTarget;
+  geometry: DrawGeometry;
+  iterator: AsyncGenerator<VideoSample, void, unknown> | null;
+  current: RenderedFrame | null;
+  next: RenderedFrame | null;
+  /** seek 停止在目标后一帧（帧空隙/超出末帧）时保留，供下一次顺序读取。 */
+  pendingSample: VideoSample | null;
+  /** current 帧的起始时间；用于判断顺序窗口。 */
+  lastTime: number;
+  prefetching: boolean;
+  prefetchPromise: Promise<void> | null;
+  /** 正在 seek 的 iterator：cancel-requests 必须能在 next() 挂起时 return()。 */
+  seekingIterator: AsyncGenerator<VideoSample, void, unknown> | null;
+  seekingRequestId: number | null;
+  /** 画布池代次；取消/重对齐后旧 prefetch 不得写回新状态。 */
+  epoch: number;
+  /** exact 帧画布池（预览输出几何）。 */
+  canvasPool: CanvasPool;
+  /** 粗帧画布池（长边受限几何）。 */
+  coarsePool: CanvasPool;
+}
+
 interface SourceSession {
   /** 源身份（mediaId + 版本），用于在 Worker 共享回退环中隔离帧。 */
   readonly sourceId: string;
   readonly input: Input;
   readonly track: InputVideoTrack;
-  /** 播放/拖动按显示尺寸；胶片条按请求的缩略尺寸建立，尺寸变化时重建 */
+  /** 派生路径（播放/胶片条/导出）的 CanvasSink；与交互采样流分离。 */
   sink: CanvasSink;
   sinkTarget: SinkTarget;
   iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null;
@@ -79,6 +136,8 @@ interface SourceSession {
   lastTime: number;
   prefetching: boolean;
   prefetchPromise: Promise<void> | null;
+  /** 交互 scrub / exact 的采样流与按需绘制状态。 */
+  readonly interactive: InteractiveChannel;
   /** 每个 source 的请求串行链，避免并发 iterator.next()。 */
   chain: Promise<unknown>;
   readonly width: number;
@@ -98,6 +157,15 @@ const scope = self as unknown as {
 
 const FPS_FALLBACK = 30;
 const SEQUENTIAL_WINDOW_SECONDS = 2;
+/** 正向远跳粗帧：源时间步长与墙钟最小间隔（timeline-far-jump-feedback §2.4）。 */
+const FRAME_EPSILON = INTERACTIVE_FRAME_EPSILON;
+/** 交互画布池：与 CanvasSink poolSize 3 对齐，覆盖 current + next + 在绘帧。 */
+const INTERACTIVE_CANVAS_POOL = 3;
+/**
+ * 粗帧只服务远跳过程中的近似反馈，按长边限制输出尺寸：
+ * 全尺寸绘制/位图传输会在远跳时与最终采样流抢占解码时间，拖慢 exact 上屏。
+ */
+const COARSE_MAX_LONG_EDGE = 480;
 /** 回退环帧数安全上限；实际驻留量还受 scrub 字节预算约束。 */
 const REWIND_MAX_FRAMES = 120;
 const REWIND_MAX_BYTES = DEFAULT_MEMORY_BUDGET.scrubBytes;
@@ -120,6 +188,8 @@ const sources = new Map<string, SourceSession>();
 const openPromises = new Map<string, Promise<SourceSession>>();
 const imageCanvases = new Map<string, OffscreenCanvas>();
 const cancelledRequests = new Set<number>();
+/** 在途交互 seek 的 requestId → iterator；cancel-requests 直接 return 挂起者。 */
+const activeInteractiveSeeks = new Map<number, AsyncGenerator<VideoSample, void, unknown>>();
 /** 交互视频解码在途数：后台预填在每帧之间让出，交互完成即唤醒。 */
 let interactivePending = 0;
 const interactiveIdleWaiters: (() => void)[] = [];
@@ -201,6 +271,182 @@ function createSink(
     fit: "contain",
     poolSize,
   });
+}
+
+/** 与 createSink 完全一致的输出几何；空 target 时退回显示尺寸 contain。 */
+function drawGeometryOf(
+  session: Pick<SourceSession, "width" | "height">,
+  target: SinkTarget,
+): DrawGeometry {
+  if (target.width && target.height) {
+    return { width: target.width, height: target.height, fit: "fill" };
+  }
+  if (target.width) return { width: target.width, fit: "contain" };
+  if (target.height) return { height: target.height, fit: "contain" };
+  return { width: session.width, height: session.height, fit: "contain" };
+}
+
+function createInteractiveChannel(
+  track: InputVideoTrack,
+  target: SinkTarget,
+  width: number,
+  height: number,
+): InteractiveChannel {
+  return {
+    sink: new VideoSampleSink(track),
+    target,
+    geometry: drawGeometryOf({ width, height }, target),
+    iterator: null,
+    current: null,
+    next: null,
+    pendingSample: null,
+    lastTime: Number.NEGATIVE_INFINITY,
+    prefetching: false,
+    prefetchPromise: null,
+    seekingIterator: null,
+    seekingRequestId: null,
+    epoch: 0,
+    canvasPool: emptyCanvasPool(),
+    coarsePool: emptyCanvasPool(),
+  };
+}
+
+function emptyCanvasPool(): CanvasPool {
+  return { pool: [], index: 0, width: 0, height: 0 };
+}
+
+/** 终止交互采样流并清空所有帧引用；epoch 使在途 prefetch 无法写回。 */
+function resetInteractive(channel: InteractiveChannel): void {
+  channel.epoch += 1;
+  void channel.iterator?.return(undefined).catch(() => undefined);
+  channel.iterator = null;
+  void channel.seekingIterator?.return(undefined).catch(() => undefined);
+  channel.seekingIterator = null;
+  channel.seekingRequestId = null;
+  channel.current = null;
+  channel.next = null;
+  channel.pendingSample?.close();
+  channel.pendingSample = null;
+  channel.lastTime = Number.NEGATIVE_INFINITY;
+  channel.canvasPool = emptyCanvasPool();
+  channel.coarsePool = emptyCanvasPool();
+}
+
+async function settleInteractivePrefetch(channel: InteractiveChannel): Promise<void> {
+  if (!channel.prefetchPromise) return;
+  await channel.prefetchPromise;
+}
+
+/** 在源串行段内把交互 sink 对齐到请求的输出几何。 */
+async function alignInteractive(session: SourceSession, request: FrameRequest): Promise<void> {
+  const target = sinkTargetOf(request, session.width, session.height);
+  if (sameSinkTarget(session.interactive.target, target)) return;
+  session.prefillGeneration += 1;
+  await settleInteractivePrefetch(session.interactive);
+  resetInteractive(session.interactive);
+  session.interactive.target = target;
+  session.interactive.geometry = drawGeometryOf(session, target);
+  // 输出尺寸变化后旧帧不能复用，释放该源在共享环中的帧与预算。
+  rewindRing.clear(session.sourceId);
+}
+
+function canvasFor(poolState: CanvasPool, width: number, height: number): OffscreenCanvas {
+  if (poolState.width !== width || poolState.height !== height) {
+    poolState.pool = [];
+    poolState.index = 0;
+    poolState.width = width;
+    poolState.height = height;
+  }
+  while (poolState.pool.length < INTERACTIVE_CANVAS_POOL) {
+    poolState.pool.push(new OffscreenCanvas(width, height));
+  }
+  const canvas = poolState.pool[poolState.index]!;
+  poolState.index = (poolState.index + 1) % poolState.pool.length;
+  return canvas;
+}
+
+function sampleDuration(sample: VideoSample): number {
+  return Number.isFinite(sample.duration) && sample.duration > 0
+    ? sample.duration
+    : 1 / FPS_FALLBACK;
+}
+
+/**
+ * 按需绘制：transform 内部复用 CanvasSink 同一套 mipmapping / 旋转 / 翻转 /
+ * 裁剪路径；这里只额外复制到会话画布池，得到稳定 canvas 供 current/next 使用。
+ * 不调用 mediabunny 私有 _drawWithFitAndMipmapping。
+ */
+async function drawSample(
+  sample: VideoSample,
+  geometry: DrawGeometry,
+  pool: CanvasPool,
+): Promise<RenderedFrame> {
+  const transformed = await sample.transform({
+    ...(geometry.width ? { width: geometry.width } : {}),
+    ...(geometry.height ? { height: geometry.height } : {}),
+    fit: geometry.fit,
+    // CanvasSink 默认 alpha:false，透明视频合成到黑底；保持一致。
+    alpha: "discard",
+  });
+  try {
+    const source = transformed.toCanvasImageSource();
+    const width = "displayWidth" in source ? source.displayWidth : source.width;
+    const height = "displayHeight" in source ? source.displayHeight : source.height;
+    const canvas = canvasFor(pool, width, height);
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("unable to create interactive canvas context");
+    context.imageSmoothingQuality = "high";
+    context.fillStyle = "black";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(source, 0, 0, width, height);
+    return {
+      canvas,
+      timestamp: sample.timestamp,
+      duration: sampleDuration(sample),
+    };
+  } finally {
+    transformed.close();
+  }
+}
+
+async function renderSample(
+  channel: InteractiveChannel,
+  sample: VideoSample,
+): Promise<RenderedFrame> {
+  return drawSample(sample, channel.geometry, channel.canvasPool);
+}
+
+async function renderSampleBitmap(
+  channel: InteractiveChannel,
+  sample: VideoSample,
+): Promise<{ readonly frame: RenderedFrame; readonly bitmap: ImageBitmap }> {
+  const frame = await renderSample(channel, sample);
+  const bitmap = await createImageBitmap(frame.canvas, PREMULTIPLIED_BITMAP);
+  return { frame, bitmap };
+}
+
+/** 粗帧几何：与 exact 同宽高比，长边不超过 COARSE_MAX_LONG_EDGE。 */
+function coarseGeometryOf(geometry: DrawGeometry): DrawGeometry {
+  const longest = Math.max(geometry.width ?? 0, geometry.height ?? 0);
+  if (longest <= COARSE_MAX_LONG_EDGE) return geometry;
+  const scale = COARSE_MAX_LONG_EDGE / longest;
+  return {
+    ...(geometry.width ? { width: Math.max(1, Math.round(geometry.width * scale)) } : {}),
+    ...(geometry.height ? { height: Math.max(1, Math.round(geometry.height * scale)) } : {}),
+    fit: geometry.fit,
+  };
+}
+
+async function renderCoarseBitmap(
+  channel: InteractiveChannel,
+  sample: VideoSample,
+): Promise<ImageBitmap> {
+  const frame = await drawSample(
+    sample,
+    coarseGeometryOf(channel.geometry),
+    channel.coarsePool,
+  );
+  return createImageBitmap(frame.canvas, PREMULTIPLIED_BITMAP);
 }
 
 function inputOf(source: MediaSessionSource): Input {
@@ -294,6 +540,7 @@ async function createSource(request: SourceRequest, key: string): Promise<Source
       lastTime: Number.NEGATIVE_INFINITY,
       prefetching: false,
       prefetchPromise: null,
+      interactive: createInteractiveChannel(track, sinkTarget, width, height),
       chain: Promise.resolve(),
       width,
       height,
@@ -322,6 +569,7 @@ function closeSource(key: string): void {
   if (!session) return;
   session.prefillGeneration += 1;
   void session.iterator?.return(undefined).catch(() => undefined);
+  resetInteractive(session.interactive);
   rewindRing.clear(session.sourceId);
   session.input.dispose();
   sources.delete(key);
@@ -336,11 +584,14 @@ function withSourceLock<T>(session: SourceSession, task: () => Promise<T>): Prom
   return run;
 }
 
-function frameDuration(frame: WrappedCanvas): number {
+function frameDuration(frame: { readonly duration: number }): number {
   return frame.duration > 0 ? frame.duration : 1 / FPS_FALLBACK;
 }
 
-function isFrameValid(frame: WrappedCanvas, time: number): boolean {
+function isFrameValid(
+  frame: { readonly timestamp: number; readonly duration: number },
+  time: number,
+): boolean {
   return time >= frame.timestamp - 1e-6 && time < frame.timestamp + frameDuration(frame) - 1e-6;
 }
 
@@ -371,6 +622,60 @@ function startPrefetch(session: SourceSession): void {
     } finally {
       session.prefetching = false;
       session.prefetchPromise = null;
+    }
+  })();
+}
+
+/**
+ * 交互采样流预取下一帧并绘制成稳定 canvas；epoch 在取消/重对齐后阻止
+ * 旧 prefetch 写回新状态。与派生路径的 CanvasSink prefetch 完全独立。
+ */
+function startInteractivePrefetch(session: SourceSession): void {
+  const channel = session.interactive;
+  if (
+    channel.prefetching
+    || channel.next
+    || (!channel.iterator && !channel.pendingSample)
+  ) {
+    return;
+  }
+  const epoch = channel.epoch;
+  channel.prefetching = true;
+  channel.prefetchPromise = (async () => {
+    try {
+      let sample: VideoSample | null = null;
+      if (channel.pendingSample) {
+        sample = channel.pendingSample;
+        channel.pendingSample = null;
+      } else {
+        const iterator = channel.iterator;
+        if (!iterator) return;
+        const { value, done } = await iterator.next();
+        if (channel.epoch !== epoch) {
+          value?.close();
+          return;
+        }
+        if (done || !value) {
+          channel.iterator = null;
+          return;
+        }
+        sample = value;
+      }
+      if (channel.epoch !== epoch) {
+        sample.close();
+        return;
+      }
+      try {
+        const frame = await renderSample(channel, sample);
+        if (channel.epoch === epoch) channel.next = frame;
+      } finally {
+        sample.close();
+      }
+    } catch {
+      if (channel.epoch === epoch) channel.iterator = null;
+    } finally {
+      channel.prefetching = false;
+      channel.prefetchPromise = null;
     }
   })();
 }
@@ -467,8 +772,9 @@ function prefillBlockPlan(
   request: PrefetchWindowRequest,
   requestedSeconds: number,
 ) {
-  const width = session.sinkTarget.width ?? session.width;
-  const height = session.sinkTarget.height ?? session.height;
+  const target = sinkTargetOf(request, session.width, session.height);
+  const width = target.width ?? session.width;
+  const height = target.height ?? session.height;
   return planPrefillBlock({
     byteLimit: rewindRing.byteLimit,
     frameLimit: rewindRing.frameLimit,
@@ -612,6 +918,455 @@ async function resolveFrame(
   return frame ? { kind: "canvas", frame, path: "seek" } : null;
 }
 
+type ResolvedInteractiveFrame =
+  | {
+    readonly kind: "canvas";
+    readonly frame: RenderedFrame;
+    readonly path: FramePath;
+    /** seek 渐进过程中已跳过并需要上报的粗帧失败数。 */
+    readonly coarseFailures?: number;
+  }
+  | {
+    readonly kind: "ring";
+    readonly hit: RewindHit;
+    readonly path: "ring";
+  };
+
+interface SeekResult {
+  readonly frame: RenderedFrame;
+  readonly coarseFailures: number;
+}
+
+async function keyPacketTime(
+  session: SourceSession,
+  time: number,
+): Promise<number | null> {
+  try {
+    const packet = await new EncodedPacketSink(session.track).getKeyPacket(time);
+    return packet ? Math.max(0, packet.timestamp) : null;
+  } catch {
+    return null;
+  }
+}
+
+function canPostCoarse(
+  sample: VideoSample,
+  target: number,
+  from: number | undefined,
+  lastSourceTime: number,
+  lastWallTime: number,
+): boolean {
+  return coarseFrameAllowed(
+    { timestamp: sample.timestamp, duration: sampleDuration(sample) },
+    target,
+    from,
+    lastSourceTime,
+    lastWallTime,
+    performance.now(),
+  );
+}
+
+type CoarsePost = "posted" | "cancelled" | "failed";
+
+/** 粗帧失败只跳过本次近似，不影响同一采样的最终精确帧。 */
+async function postCoarseSample(
+  session: SourceSession,
+  request: FrameRequest,
+  sample: VideoSample,
+): Promise<CoarsePost> {
+  if (requestCancelled(request)) return "cancelled";
+  try {
+    const bitmap = await renderCoarseBitmap(session.interactive, sample);
+    if (requestCancelled(request)) {
+      bitmap.close();
+      return "cancelled";
+    }
+    post({ type: "coarse", result: {
+      requestId: request.requestId,
+      sessionId: request.sessionId,
+      mediaId: request.mediaId,
+      sourceTime: sample.timestamp,
+      duration: sampleDuration(sample),
+      quality: "coarse",
+      bitmap,
+    } }, [bitmap]);
+    return "posted";
+  } catch {
+    return "failed";
+  }
+}
+
+/**
+ * 交互远跳：一条 VideoSampleSink.samples 采样流从关键帧/渐进起点解码到目标。
+ * 只绘制粗帧节拍上的样本与最终目标样本，其余样本立即关闭；最终 iterator
+ * 继续作为会话的前向 iterator，不重新 seek。
+ */
+async function seekInteractive(
+  session: SourceSession,
+  request: FrameRequest,
+): Promise<SeekResult | null> {
+  const channel = session.interactive;
+  const time = Math.max(0, request.sourceTime);
+  await settleInteractivePrefetch(channel);
+  resetInteractive(channel);
+
+  const from = request.coarseFrom;
+  const allowCoarse = from === undefined || time > from + FRAME_EPSILON;
+  const keyTime = allowCoarse ? await keyPacketTime(session, time) : null;
+  if (requestCancelled(request)) return null;
+  const start = planInteractiveSampleStart(time, from, keyTime, allowCoarse);
+  const iterator = channel.sink.samples(start);
+  channel.seekingIterator = iterator;
+  channel.seekingRequestId = request.requestId;
+  activeInteractiveSeeks.set(request.requestId, iterator);
+
+  let finalSample: VideoSample | null = null;
+  let pendingSample: VideoSample | null = null;
+  let lastBefore: VideoSample | null = null;
+  let adopted = false;
+  let coarseFailures = 0;
+  let lastCoarseSource = Number.NEGATIVE_INFINITY;
+  let lastCoarseWall = Number.NEGATIVE_INFINITY;
+  try {
+    while (!requestCancelled(request)) {
+      const { value, done } = await iterator.next();
+      if (requestCancelled(request)) {
+        value?.close();
+        return null;
+      }
+      if (done || !value) break;
+      const duration = sampleDuration(value);
+      const end = value.timestamp + duration;
+      if (value.timestamp <= time + FRAME_EPSILON && time < end - FRAME_EPSILON) {
+        lastBefore?.close();
+        lastBefore = null;
+        finalSample = value;
+        break;
+      }
+      if (value.timestamp > time + FRAME_EPSILON) {
+        if (lastBefore) {
+          finalSample = lastBefore;
+          lastBefore = null;
+          // 目标落在帧间空隙/超过末帧：保留下一帧供后续顺序读取，不丢帧。
+          pendingSample = value;
+        } else {
+          // 目标早于源首帧：沿用现有 seek 返回首个样本的行为。
+          finalSample = value;
+        }
+        break;
+      }
+      // 样本整体早于目标：最多保留一帧，下一帧到达时决定是否作为粗帧上报。
+      if (lastBefore) {
+        if (
+          allowCoarse
+          && canPostCoarse(lastBefore, time, from, lastCoarseSource, lastCoarseWall)
+        ) {
+          const posted = await postCoarseSample(session, request, lastBefore);
+          if (posted === "posted") {
+            lastCoarseSource = lastBefore.timestamp;
+            lastCoarseWall = performance.now();
+          } else if (posted === "failed") {
+            coarseFailures += 1;
+          }
+        }
+        lastBefore.close();
+      }
+      lastBefore = value;
+    }
+
+    if (!finalSample && lastBefore) {
+      finalSample = lastBefore;
+      lastBefore = null;
+    }
+    if (!finalSample || requestCancelled(request)) return null;
+
+    const frame = await renderSample(channel, finalSample);
+    finalSample.close();
+    finalSample = null;
+    if (requestCancelled(request)) {
+      pendingSample?.close();
+      pendingSample = null;
+      return null;
+    }
+
+    channel.iterator = iterator;
+    channel.pendingSample = pendingSample;
+    pendingSample = null;
+    channel.current = frame;
+    channel.lastTime = frame.timestamp;
+    adopted = true;
+    return { frame, coarseFailures };
+  } finally {
+    finalSample?.close();
+    lastBefore?.close();
+    pendingSample?.close();
+    activeInteractiveSeeks.delete(request.requestId);
+    if (channel.seekingIterator === iterator) {
+      channel.seekingIterator = null;
+      channel.seekingRequestId = null;
+    }
+    if (!adopted) await iterator.return(undefined).catch(() => undefined);
+  }
+}
+
+/** 顺序窗口内逐样本绘制；near/sequential 路径沿用母 Spec 的帧选择语义。 */
+async function iterateInteractive(
+  session: SourceSession,
+  request: FrameRequest,
+): Promise<RenderedFrame | null> {
+  const channel = session.interactive;
+  const target = request.sourceTime;
+  while (true) {
+    if (requestCancelled(request)) return null;
+    if (channel.prefetching) await settleInteractivePrefetch(channel);
+
+    if (channel.next && channel.next.timestamp <= target + FRAME_EPSILON) {
+      channel.current = channel.next;
+      channel.next = null;
+      channel.lastTime = channel.current.timestamp;
+    }
+    if (channel.current && isFrameValid(channel.current, target)) return channel.current;
+    if (channel.next) {
+      const frame = channel.next;
+      channel.next = null;
+      channel.current = frame;
+      channel.lastTime = frame.timestamp;
+      return frame;
+    }
+
+    let sample: VideoSample | null = null;
+    if (channel.pendingSample) {
+      sample = channel.pendingSample;
+      channel.pendingSample = null;
+    } else {
+      const iterator = channel.iterator;
+      if (!iterator) return null;
+      const { value, done } = await iterator.next();
+      if (requestCancelled(request)) {
+        value?.close();
+        return null;
+      }
+      if (done || !value) {
+        channel.iterator = null;
+        return null;
+      }
+      sample = value;
+    }
+
+    const frame = await renderSample(channel, sample);
+    sample.close();
+    if (requestCancelled(request)) return null;
+    channel.current = frame;
+    channel.lastTime = frame.timestamp;
+    if (isFrameValid(frame, target)) return frame;
+    if (frame.timestamp > target + FRAME_EPSILON) return frame;
+  }
+}
+
+/**
+ * 后退 exact 未命中：从目标前 0.5s 解码到目标，并把目标之前的完整预览帧
+ * 写入播放头缓存。目标帧本身由响应路径 rememberFrame 写入，避免重复克隆。
+ */
+async function fillBackwardInteractive(
+  session: SourceSession,
+  request: FrameRequest,
+): Promise<RenderedFrame | null> {
+  const channel = session.interactive;
+  const time = request.sourceTime;
+  await settleInteractivePrefetch(channel);
+  resetInteractive(channel);
+
+  const start = Math.max(0, time - CACHE_FILL_WINDOW_SECONDS);
+  const iterator = channel.sink.samples(start);
+  channel.seekingIterator = iterator;
+  channel.seekingRequestId = request.requestId;
+  activeInteractiveSeeks.set(request.requestId, iterator);
+  const cached: { time: number; duration: number; bitmap: ImageBitmap }[] = [];
+  let targetSample: VideoSample | null = null;
+  let adopted = false;
+  try {
+    while (!requestCancelled(request)) {
+      const { value, done } = await iterator.next();
+      if (requestCancelled(request)) {
+        value?.close();
+        return null;
+      }
+      if (done || !value) break;
+      if (isFrameValid(value, time) || value.timestamp > time + FRAME_EPSILON) {
+        targetSample = value;
+        break;
+      }
+      // 关键帧可能早于回填窗口；窗口外的帧只解码，不绘制、不写入缓存。
+      if (value.timestamp + sampleDuration(value) <= start - FRAME_EPSILON) {
+        value.close();
+        continue;
+      }
+      const { frame, bitmap } = await renderSampleBitmap(channel, value);
+      value.close();
+      if (requestCancelled(request)) {
+        bitmap.close();
+        return null;
+      }
+      cached.push({ time: frame.timestamp, duration: frame.duration, bitmap });
+    }
+    if (!targetSample || requestCancelled(request)) return null;
+
+    const frame = await renderSample(channel, targetSample);
+    targetSample.close();
+    targetSample = null;
+    if (requestCancelled(request)) return null;
+
+    for (const item of cached) {
+      if (!rewindRing.add({
+        sourceId: session.sourceId,
+        time: item.time,
+        duration: item.duration,
+        bitmap: item.bitmap,
+      }, time)) {
+        item.bitmap.close();
+      }
+    }
+    cached.length = 0;
+    channel.iterator = iterator;
+    channel.current = frame;
+    channel.lastTime = frame.timestamp;
+    adopted = true;
+    return frame;
+  } finally {
+    targetSample?.close();
+    for (const item of cached) item.bitmap.close();
+    activeInteractiveSeeks.delete(request.requestId);
+    if (channel.seekingIterator === iterator) {
+      channel.seekingIterator = null;
+      channel.seekingRequestId = null;
+    }
+    if (!adopted) await iterator.return(undefined).catch(() => undefined);
+  }
+}
+
+async function resolveInteractiveFrame(
+  session: SourceSession,
+  request: FrameRequest,
+): Promise<ResolvedInteractiveFrame | null> {
+  const channel = session.interactive;
+  const time = request.sourceTime;
+  const cache = request.cache ?? "none";
+  let path: FramePath = "current";
+  if (channel.next && channel.next.timestamp <= time + FRAME_EPSILON) {
+    channel.current = channel.next;
+    channel.next = null;
+    if (channel.current) channel.lastTime = channel.current.timestamp;
+    path = "next";
+  }
+  if (channel.current && isFrameValid(channel.current, time)) {
+    return { kind: "canvas", frame: channel.current, path };
+  }
+
+  if (
+    channel.iterator
+    && channel.current
+    && time >= channel.lastTime - FRAME_EPSILON
+    && time < channel.lastTime + SEQUENTIAL_WINDOW_SECONDS
+  ) {
+    const frame = await iterateInteractive(session, request);
+    if (frame) return { kind: "canvas", frame, path: "iterate" };
+    if (requestCancelled(request)) return null;
+  }
+
+  if (cache === "scrub" || cache === "exact") {
+    const hit = rewindRing.find(session.sourceId, time);
+    if (hit) return { kind: "ring", hit, path: "ring" };
+  }
+
+  if (
+    cache === "exact"
+    && channel.iterator
+    && time < channel.lastTime - FRAME_EPSILON
+  ) {
+    const filled = await fillBackwardInteractive(session, request);
+    if (filled) return { kind: "canvas", frame: filled, path: "fill" };
+    if (requestCancelled(request)) return null;
+  }
+
+  const sought = await seekInteractive(session, request);
+  return sought
+    ? {
+      kind: "canvas",
+      frame: sought.frame,
+      path: "seek",
+      coarseFailures: sought.coarseFailures,
+    }
+    : null;
+}
+
+/**
+ * 交互暂停态 seek/scrub/exact 的视频路径。与派生 CanvasSink 路径分离，
+ * 但共用 source 串行锁、取消标记、playhead ring 与响应协议。
+ */
+async function decodeInteractiveVideo(request: FrameRequest): Promise<void> {
+  const session = await openSource(request);
+  session.lastUsed = Date.now();
+  session.busy += 1;
+  try {
+    await withSourceLock(session, async () => {
+      if (consumeCancelled(request.requestId) || request.sessionId < currentGeneration || disposed) {
+        return;
+      }
+      await alignInteractive(session, request);
+      const resolved = await resolveInteractiveFrame(session, request);
+      if (!resolved) {
+        if (requestCancelled(request)) return;
+        throw new Error(`unable to decode frame at ${request.sourceTime}`);
+      }
+      const hit = resolved.kind === "ring" ? resolved.hit : null;
+      try {
+        if (consumeCancelled(request.requestId)) return;
+        let bitmap: ImageBitmap;
+        let sourceTime: number;
+        let duration: number;
+        let path: FramePath;
+        if (resolved.kind === "ring") {
+          bitmap = await createImageBitmap(resolved.hit.frame.bitmap, PREMULTIPLIED_BITMAP);
+          sourceTime = resolved.hit.frame.time;
+          duration = resolved.hit.frame.duration;
+          path = "ring";
+        } else {
+          bitmap = await createImageBitmap(
+            resolved.frame.canvas,
+            bitmapOptions(request, resolved.frame),
+          );
+          sourceTime = resolved.frame.timestamp;
+          duration = resolved.frame.duration;
+          path = resolved.path;
+        }
+        if (consumeCancelled(request.requestId) || request.sessionId < currentGeneration || disposed) {
+          bitmap.close();
+          return;
+        }
+        if (resolved.kind === "canvas") {
+          await rememberFrame(session, request, resolved.frame, bitmap);
+          startInteractivePrefetch(session);
+        }
+        post({ type: "frame", result: {
+          requestId: request.requestId,
+          sessionId: request.sessionId,
+          mediaId: request.mediaId,
+          sourceTime,
+          duration,
+          quality: request.quality,
+          bitmap,
+          framePath: path,
+          coarseFailures: resolved.kind === "canvas" ? resolved.coarseFailures : undefined,
+        } }, [bitmap]);
+      } finally {
+        hit?.release();
+      }
+    });
+  } finally {
+    session.busy = Math.max(0, session.busy - 1);
+  }
+}
+
 function imageKeyOf(request: FrameRequest): string {
   return `${sourceKeyOf(request)}|${request.desiredWidth ?? 0}x${request.desiredHeight ?? 0}`;
 }
@@ -673,6 +1428,9 @@ async function decode(request: FrameRequest): Promise<void> {
       sessionId: request.sessionId,
       message: error instanceof Error ? error.message : String(error),
     } });
+  } finally {
+    // 交互请求可能在已排队后被取消并重新进入；帧请求生命周期结束后清理标记。
+    cancelledRequests.delete(request.requestId);
   }
 }
 
@@ -694,9 +1452,15 @@ async function decodeInner(request: FrameRequest): Promise<void> {
       sessionId: request.sessionId,
       mediaId: request.mediaId,
       sourceTime: request.sourceTime,
+      duration: 0,
       quality: request.quality,
       bitmap,
     } }, [bitmap]);
+    return;
+  }
+
+  if (request.cache === "scrub" || request.cache === "exact") {
+    await decodeInteractiveVideo(request);
     return;
   }
 
@@ -721,15 +1485,18 @@ async function decodeInner(request: FrameRequest): Promise<void> {
         // 回退环命中时位图由环持有，响应前克隆一份转移给主线程。
         let bitmap: ImageBitmap;
         let sourceTime: number;
+        let duration: number;
         if (resolved.kind === "ring") {
           bitmap = await createImageBitmap(resolved.hit.frame.bitmap, PREMULTIPLIED_BITMAP);
           sourceTime = resolved.hit.frame.time;
+          duration = resolved.hit.frame.duration;
         } else {
           bitmap = await createImageBitmap(
             resolved.frame.canvas,
             bitmapOptions(request, resolved.frame),
           );
           sourceTime = resolved.frame.timestamp;
+          duration = frameDuration(resolved.frame);
         }
         if (consumeCancelled(request.requestId) || request.sessionId < currentGeneration || disposed) {
           bitmap.close();
@@ -744,6 +1511,7 @@ async function decodeInner(request: FrameRequest): Promise<void> {
           sessionId: request.sessionId,
           mediaId: request.mediaId,
           sourceTime,
+          duration,
           quality: request.quality,
           bitmap,
           framePath: resolved.path,
@@ -764,7 +1532,7 @@ async function decodeInner(request: FrameRequest): Promise<void> {
 async function rememberFrame(
   session: SourceSession,
   request: FrameRequest,
-  frame: WrappedCanvas,
+  frame: { readonly timestamp: number; readonly duration: number },
   responseBitmap: ImageBitmap,
 ): Promise<void> {
   if (request.desiredWidth || request.desiredHeight) return;
@@ -1220,10 +1988,16 @@ async function prefetchWindow(request: PrefetchWindowRequest): Promise<void> {
     session.busy += 1;
     if (requestCancelled(request)) return;
 
-    // 与交互 sink 相同的输出几何，确保缓存帧可直接用于预览；
-    // 预填与交互解码使用不同帧，临时 sink 只需一个画布。
+    // 与交互输出几何一致，确保缓存帧可直接用于预览；预填与交互解码
+    // 使用不同帧，临时 sink 只需一个画布。
     const generation = session.prefillGeneration;
-    const sink = createSink(session.track, session.width, session.height, session.sinkTarget, 1);
+    const sink = createSink(
+      session.track,
+      session.width,
+      session.height,
+      sinkTargetOf(request, session.width, session.height),
+      1,
+    );
     for (const window of request.windows) {
       if (requestCancelled(request)) return;
       if (session.prefillGeneration !== generation) {
@@ -1285,7 +2059,7 @@ function consumeCancelled(requestId: number): boolean {
  */
 function bitmapOptions(
   request: FrameRequest,
-  frame: WrappedCanvas,
+  frame: { readonly canvas: { readonly width: number; readonly height: number } },
 ): ImageBitmapOptions {
   const width = request.desiredWidth;
   const height = request.desiredHeight;
@@ -1332,6 +2106,11 @@ scope.onmessage = (event) => {
   if (message.type === "cancel-session") {
     // 该 session 及更新的请求仍然有效，只丢弃更旧的请求。
     currentGeneration = Math.max(currentGeneration, message.sessionId);
+    // 挂起的采样流 seek 必须显式 return，否则会继续占用同源串行锁。
+    for (const iterator of activeInteractiveSeeks.values()) {
+      void iterator.return(undefined).catch(() => undefined);
+    }
+    activeInteractiveSeeks.clear();
     for (const session of sources.values()) {
       session.prefillGeneration += 1;
       void session.iterator?.return(undefined).catch(() => undefined);
@@ -1339,12 +2118,21 @@ scope.onmessage = (event) => {
       session.current = null;
       session.next = null;
       session.lastTime = Number.NEGATIVE_INFINITY;
+      resetInteractive(session.interactive);
     }
     return;
   }
   if (message.type === "cancel-requests") {
-    // 已排队的请求在进入串行段前自行退出；正在解码的请求最多完成当前帧。
-    for (const requestId of message.requestIds) cancelledRequests.add(requestId);
+    // 已排队的请求在进入串行段前自行退出；正在 seek 的采样 iterator
+    // 立即 return，使挂起的 next() 结束并释放同源锁。
+    for (const requestId of message.requestIds) {
+      cancelledRequests.add(requestId);
+      const iterator = activeInteractiveSeeks.get(requestId);
+      if (iterator) {
+        activeInteractiveSeeks.delete(requestId);
+        void iterator.return(undefined).catch(() => undefined);
+      }
+    }
     // 预填可能正在等待交互空闲；立即唤醒以便检查取消标记。
     wakeInteractiveWaiters();
     return;
@@ -1352,6 +2140,10 @@ scope.onmessage = (event) => {
   if (message.type === "dispose") {
     disposed = true;
     wakeInteractiveWaiters();
+    for (const iterator of activeInteractiveSeeks.values()) {
+      void iterator.return(undefined).catch(() => undefined);
+    }
+    activeInteractiveSeeks.clear();
     for (const key of [...sources.keys()]) closeSource(key);
     rewindRing.clear();
     imageCanvases.clear();

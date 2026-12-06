@@ -28,6 +28,7 @@ interface PendingBase {
 interface FramePending extends PendingBase {
   kind: "frame";
   resolve: (handle: MediaFrameHandle | null) => void;
+  readonly onCoarse?: (frame: MediaFrameHandle) => void;
 }
 
 interface DescribePending extends PendingBase {
@@ -92,6 +93,8 @@ export class MediaSessionPool {
       desiredHeight?: number;
       previewMaxWidth?: number;
       previewMaxHeight?: number;
+      coarseFrom?: number;
+      onCoarse?: (frame: MediaFrameHandle) => void;
     },
   ): Promise<MediaFrameHandle | null> {
     if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
@@ -115,6 +118,7 @@ export class MediaSessionPool {
         desiredHeight: options.desiredHeight,
         previewMaxWidth: options.previewMaxWidth,
         previewMaxHeight: options.previewMaxHeight,
+        coarseFrom: options.coarseFrom,
       },
     };
     return new Promise<MediaFrameHandle | null>((resolve, reject) => {
@@ -131,6 +135,7 @@ export class MediaSessionPool {
         reject,
         timeout,
         sessionId: options.sessionId,
+        onCoarse: options.onCoarse,
       });
       const ids = this.bySource.get(handle.id) ?? new Set<number>();
       ids.add(id);
@@ -381,6 +386,10 @@ export class MediaSessionPool {
 
   private onMessage(message: MediaWorkerResponse): void {
     if (message.type === "ready") return;
+    if (message.type === "coarse") {
+      this.onCoarseMessage(message);
+      return;
+    }
     const id = message.type === "error" ? message.error.requestId : message.result.requestId;
     const pending = this.pending.get(id);
     if (!pending) {
@@ -445,6 +454,9 @@ export class MediaSessionPool {
     }
     if (message.type !== "frame") return;
     if (message.result.framePath) this.stats?.increment(`frame.path.${message.result.framePath}`);
+    if (message.result.coarseFailures) {
+      this.stats?.increment("preview.coarse.fail", message.result.coarseFailures);
+    }
     let released = false;
     const bitmap = message.result.bitmap;
     const frame: MediaFrameHandle = {
@@ -454,6 +466,8 @@ export class MediaSessionPool {
       bitmap,
       width: bitmap.width,
       height: bitmap.height,
+      duration: message.result.duration,
+      path: message.result.framePath,
       close: () => {
         if (released) return;
         released = true;
@@ -461,6 +475,45 @@ export class MediaSessionPool {
       },
     };
     pending.resolve(frame);
+  }
+
+  /**
+   * 粗帧是最终响应之前同一请求的临时交付；不删除 pending、不重置超时。
+   * 请求已取消/完成或 session 已变化时，位图必须在这里关闭。
+   */
+  private onCoarseMessage(
+    message: Extract<MediaWorkerResponse, { type: "coarse" }>,
+  ): void {
+    const pending = this.pending.get(message.result.requestId);
+    if (!pending || pending.kind !== "frame" || !pending.onCoarse) {
+      message.result.bitmap.close();
+      return;
+    }
+    if (message.result.sessionId !== pending.sessionId) {
+      message.result.bitmap.close();
+      return;
+    }
+    let released = false;
+    const bitmap = message.result.bitmap;
+    const frame: MediaFrameHandle = {
+      mediaId: message.result.mediaId,
+      sourceTime: message.result.sourceTime,
+      quality: "coarse",
+      bitmap,
+      width: bitmap.width,
+      height: bitmap.height,
+      duration: message.result.duration,
+      close: () => {
+        if (released) return;
+        released = true;
+        bitmap.close();
+      },
+    };
+    try {
+      pending.onCoarse(frame);
+    } catch {
+      frame.close();
+    }
   }
 
   private fail(id: number, error: Error): void {
@@ -502,6 +555,7 @@ function pendingStatsPrefix(pending: Pending): string {
 /** 无主或迟到响应必须在主线程关闭位图，避免 Worker 转移后泄漏。 */
 function closeMessageBitmaps(message: MediaWorkerResponse): void {
   if (message.type === "frame") message.result.bitmap.close();
+  if (message.type === "coarse") message.result.bitmap.close();
   if (message.type === "anchors") {
     for (const anchor of message.result.anchors) anchor.bitmap.close();
   }

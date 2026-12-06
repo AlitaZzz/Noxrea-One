@@ -43,7 +43,7 @@ export interface PreviewTarget {
   /** 项目帧序号：拖动去重的依据（对齐 OpenCut 预览循环的 frame 去重）。 */
   readonly frame: number;
   readonly layers: readonly PreviewLayerTarget[];
-  readonly quality: "anchor" | "scrub" | "exact";
+  readonly quality: "anchor" | "scrub" | "exact" | "coarse";
   /** 预览输出 backing 尺寸上限；解码按源比例缩放到不超过该尺寸。 */
   readonly previewMaxWidth?: number;
   readonly previewMaxHeight?: number;
@@ -88,9 +88,16 @@ const SCRUB_REVERSAL_MIN_FRAMES = 2;
 /** anchor 源时间比较容差：差值小于该值视为与当前画面同样接近。 */
 const ANCHOR_IMPROVEMENT_EPSILON = 1e-6;
 
+/** 主线程远距离阈值：60 个项目帧（30fps 下 2s，已确认）。 */
+const FAR_TARGET_FRAMES = 60;
+const COARSE_EPSILON = 1e-6;
+const FALLBACK_FRAME_SECONDS = 1 / 30;
+
 interface PresentedLayer {
   readonly sourceId: string;
+  readonly clipId: string;
   readonly sourceTime: number;
+  readonly duration?: number;
 }
 
 interface PresentedState {
@@ -108,6 +115,18 @@ interface Job {
   readonly controller: AbortController;
   resolve: (presented: boolean) => void;
   fallbackTimer: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * 单飞 job 内的粗帧临时通道：finals 按层保存已到达的精确帧，
+ * candidates 保存每层最新的未上屏粗帧。blocked 表示已有正在 seek 的层
+ * 精确完成，必须停止粗帧、等待全部精确帧。
+ */
+interface CoarseState {
+  readonly job: Job;
+  readonly finals: (MediaFrameHandle | null)[];
+  readonly candidates: (MediaFrameHandle | null)[];
+  blocked: boolean;
 }
 
 function jobOf(
@@ -163,6 +182,7 @@ export class PreviewScheduler {
   private latest: PreviewTarget | null = null;
   private pending: Job | null = null;
   private active: Job | null = null;
+  private coarse: CoarseState | null = null;
   private running = false;
   private lastScrubKey: string | null = null;
   /** 方向判定锚点：当前方向的极值帧（方向未成立时为拖动起始帧）。 */
@@ -231,8 +251,19 @@ export class PreviewScheduler {
     if (!this.scrubbing) return;
     const reversed = this.trackScrubDirection(target);
     this.latest = target;
-    const aborted = reversed && this.abortForScrubReversal();
-    if (aborted || (!this.running && !this.active && !this.pending)) {
+    let preempted = reversed && this.abortForScrubReversal();
+    if (!preempted && this.active?.mode === "scrub") {
+      if (layerComposition(this.active.target) !== layerComposition(target)) {
+        this.preemptActive("preview.preempt.composition");
+        preempted = true;
+      } else if (
+        Math.abs(target.frame - this.active.target.frame) > FAR_TARGET_FRAMES
+      ) {
+        this.preemptActive("preview.preempt.farTarget");
+        preempted = true;
+      }
+    }
+    if (preempted || (!this.running && !this.active && !this.pending)) {
       this.enqueueScrub();
     }
     this.ensureScrubTimer();
@@ -245,13 +276,23 @@ export class PreviewScheduler {
     this.resetScrubReversal();
     this.resetStepSequence();
     this.lastScrubKey = null;
-    this.settlingSession = this.sessionId;
+    const exactTarget: PreviewTarget = { ...target, quality: "exact" };
+    const active = this.active;
+    const sameTarget = active !== null && targetKey(active.target) === targetKey(exactTarget);
+    if (active && sameTarget) {
+      // 同目标复用：不 abort 在途 job；settlingSession 只放行这一个同目标 job。
+      this.stats?.increment("preview.preempt.sameTargetReuse");
+      this.settlingSession = active.sessionId;
+    } else {
+      if (active) this.stats?.increment("preview.preempt.endScrub");
+      this.settlingSession = null;
+      this.abortActive();
+    }
     this.clearPending();
-    const exactSession = this.sessionId + 1;
-    this.sessionId = exactSession;
+    this.sessionId += 1;
     this.stats?.increment("preview.sessionChange");
     this.stats?.increment("preview.request.exact");
-    const { job, done } = jobOf({ ...target, quality: "exact" }, exactSession, "exact");
+    const { job, done } = jobOf(exactTarget, this.sessionId, "exact");
     this.pending = job;
     void this.drain();
     return done;
@@ -412,9 +453,21 @@ export class PreviewScheduler {
     if (!job) return;
     this.active = null;
     this.clearFallback(job);
+    this.dropCoarse("preview.coarse.dropped");
     job.controller.abort();
     this.stats?.increment("preview.abort");
     job.resolve(false);
+  }
+
+  /** 抢占在途 job：作废 session、abort acquire、清空 pending 与粗帧候选。 */
+  private preemptActive(stat: string): void {
+    if (!this.active) return;
+    this.settlingSession = null;
+    this.sessionId += 1;
+    this.stats?.increment("preview.sessionChange");
+    this.stats?.increment(stat);
+    this.abortActive();
+    this.clearPending();
   }
 
   private clearPending(): void {
@@ -455,10 +508,48 @@ export class PreviewScheduler {
     ) {
       return;
     }
+    // 正向远跳渐进期间粗帧是唯一近似来源；anchor 先上屏再被粗帧替换
+    // 会造成可见的方向回退。无渐进流时仍按母 Spec 使用 anchor。
+    if (this.shouldSuppressAnchor(job)) {
+      this.stats?.increment("preview.anchorSuppressed");
+      return;
+    }
     job.fallbackTimer = setTimeout(() => {
       job.fallbackTimer = null;
       this.presentAnchor(job);
     }, this.anchorDelayMs);
+  }
+
+  private shouldSuppressAnchor(job: Job): boolean {
+    const presented = this.presented;
+    if (!presented || job.target.layers.length === 0) return false;
+    if (job.target.frame - presented.frame <= FAR_TARGET_FRAMES) return false;
+    let sawVideo = false;
+    for (const layer of job.target.layers) {
+      if (layer.source.kind !== "video") continue;
+      const from = this.presentedSourceTime(layer);
+      if (!from) continue;
+      sawVideo = true;
+      if (layer.sourceTime <= from.time + COARSE_EPSILON) return false;
+    }
+    return sawVideo;
+  }
+
+  /** 该层最近一次实际上屏的源时间；同源多层时优先按 clipId 对齐。 */
+  private presentedSourceTime(
+    layer: PreviewLayerTarget,
+  ): { readonly time: number; readonly duration?: number } | null {
+    const presented = this.presented;
+    if (!presented) return null;
+    let fallback: { time: number; duration?: number } | null = null;
+    for (const entry of presented.layers) {
+      if (entry.sourceId !== layer.source.id) continue;
+      if (entry.clipId === layer.clipId) {
+        return { time: entry.sourceTime, duration: entry.duration };
+      }
+      if (!fallback) fallback = { time: entry.sourceTime, duration: entry.duration };
+    }
+    return fallback;
   }
 
   private presentAnchor(job: Job): void {
@@ -534,10 +625,158 @@ export class PreviewScheduler {
       if (!frame) continue;
       layers.push({
         sourceId: target.layers[index]!.source.id,
+        clipId: target.layers[index]!.clipId,
         sourceTime: frame.sourceTime,
+        duration: frame.duration,
       });
     }
     this.presented = { frame: target.frame, layers };
+  }
+
+  /**
+   * 粗帧侧通道：只接受仍为 latest 的当前 job；逐帧做单调门控，
+   * 每层只保留最新候选，全部层都有候选时原子呈现一次。
+   */
+  private handleCoarse(
+    state: CoarseState,
+    index: number,
+    frame: MediaFrameHandle,
+  ): void {
+    this.stats?.increment("preview.coarse.request");
+    if (
+      this.coarse !== state
+      || this.active !== state.job
+      || state.blocked
+      || !this.coarseAllowed(state.job)
+    ) {
+      this.stats?.increment("preview.coarse.dropped");
+      frame.close();
+      return;
+    }
+    const layer = state.job.target.layers[index];
+    if (!layer || layer.source.kind !== "video") {
+      frame.close();
+      return;
+    }
+    const duration = frame.duration ?? FALLBACK_FRAME_SECONDS;
+    const targetTime = layer.sourceTime;
+    if (
+      frame.sourceTime > targetTime + COARSE_EPSILON
+      || frame.sourceTime + duration > targetTime + COARSE_EPSILON
+    ) {
+      this.stats?.increment("preview.coarse.skipped");
+      frame.close();
+      return;
+    }
+    const from = this.presentedSourceTime(layer);
+    if (from) {
+      // 与当前画面相差不超过一帧时不呈现粗帧。
+      if (
+        targetTime - from.time
+        <= (from.duration ?? FALLBACK_FRAME_SECONDS) + COARSE_EPSILON
+      ) {
+        this.stats?.increment("preview.coarse.skipped");
+        frame.close();
+        return;
+      }
+      if (frame.sourceTime <= from.time + COARSE_EPSILON) {
+        this.stats?.increment("preview.coarse.skipped");
+        frame.close();
+        return;
+      }
+    }
+    const previous = state.candidates[index];
+    state.candidates[index] = frame;
+    if (previous) {
+      this.stats?.increment("preview.coarse.dropped");
+      previous.close();
+    }
+    this.tryPresentCoarse(state);
+  }
+
+  private coarseAllowed(job: Job): boolean {
+    if (!this.latest || targetKey(job.target) !== targetKey(this.latest)) return false;
+    if (job.mode === "playback") return false;
+    if (job.mode === "scrub") {
+      return this.scrubbing || job.sessionId === this.settlingSession;
+    }
+    return job.sessionId === this.sessionId;
+  }
+
+  private noteFinal(
+    state: CoarseState,
+    index: number,
+    frame: MediaFrameHandle,
+  ): void {
+    if (this.coarse !== state) return;
+    state.finals[index] = frame;
+    // 正在 seek 的层一旦拿到最终精确帧，停止粗帧并与其它 seek 层等待完整合成。
+    if (frame.path === "seek" || frame.path === "fill") {
+      state.blocked = true;
+      this.dropCoarseCandidates(state, "preview.coarse.dropped");
+      return;
+    }
+    if (state.finals.every((final) => final !== null)) return;
+    this.tryPresentCoarse(state);
+  }
+
+  private tryPresentCoarse(state: CoarseState): void {
+    if (
+      this.coarse !== state
+      || this.active !== state.job
+      || state.blocked
+      || !this.coarseAllowed(state.job)
+    ) {
+      return;
+    }
+    const frames: (MediaFrameHandle | null)[] = [];
+    let hasCoarse = false;
+    for (let index = 0; index < state.job.target.layers.length; index += 1) {
+      const final = state.finals[index];
+      if (final) {
+        frames.push(final);
+        continue;
+      }
+      const candidate = state.candidates[index];
+      if (!candidate) return;
+      frames.push(candidate);
+      hasCoarse = true;
+    }
+    if (!hasCoarse) return;
+    this.releaseRetained();
+    const target: PreviewTarget = { ...state.job.target, quality: "coarse" };
+    this.present(frames, target, false);
+    this.recordPresented(target, frames);
+    this.stats?.increment("preview.coarse.present");
+    for (let index = 0; index < state.candidates.length; index += 1) {
+      const candidate = state.candidates[index];
+      if (!candidate) continue;
+      state.candidates[index] = null;
+      candidate.close();
+    }
+  }
+
+  private dropCoarseCandidates(state: CoarseState, stat: string): void {
+    for (let index = 0; index < state.candidates.length; index += 1) {
+      const candidate = state.candidates[index];
+      if (!candidate) continue;
+      state.candidates[index] = null;
+      this.stats?.increment(stat);
+      candidate.close();
+    }
+  }
+
+  private clearCoarseState(state: CoarseState): void {
+    this.dropCoarseCandidates(state, "preview.coarse.dropped");
+    if (this.coarse === state) this.coarse = null;
+  }
+
+  /** 作废当前粗帧通道（抢占/取消）；candidates 必须全部关闭。 */
+  private dropCoarse(stat: string): void {
+    const state = this.coarse;
+    if (!state) return;
+    this.dropCoarseCandidates(state, stat);
+    this.coarse = null;
   }
 
   private canPresent(job: Job): boolean {
@@ -629,14 +868,25 @@ export class PreviewScheduler {
         this.active = job;
         this.armAnchorFallback(job);
         let frames: (MediaFrameHandle | null)[] = [];
+        const finals: (MediaFrameHandle | null)[] = new Array(job.target.layers.length).fill(null);
+        const coarseState: CoarseState = {
+          job,
+          finals,
+          candidates: new Array(job.target.layers.length).fill(null),
+          blocked: false,
+        };
+        this.coarse = coarseState;
         const samples = sourceSamples(job.target);
         try {
-          frames = await Promise.all(job.target.layers.map((layer) => {
+          frames = await Promise.all(job.target.layers.map(async (layer, index) => {
             const sample = samples.get(layer.source.id);
             const isImage = layer.source.kind === "image";
-            return this.pool.acquire(layer.source, {
+            const from = this.presentedSourceTime(layer);
+            // coarse 只用于粗帧合成的 present target，不会成为 job 的解码质量。
+            const quality = job.target.quality === "coarse" ? "scrub" : job.target.quality;
+            const frame = await this.pool.acquire(layer.source, {
               sourceTime: layer.sourceTime,
-              quality: job.target.quality,
+              quality,
               sessionId: job.sessionId,
               cache: job.mode === "playback" ? "none" : job.mode === "scrub" ? "scrub" : "exact",
               signal: job.controller.signal,
@@ -646,13 +896,20 @@ export class PreviewScheduler {
               // 图片按采样尺寸解码（Worker 的图片路径不消费 previewMax）；不放大超过源。
               desiredWidth: isImage ? sample?.width : undefined,
               desiredHeight: isImage ? sample?.height : undefined,
+              coarseFrom: from?.time,
+              onCoarse: job.mode === "scrub" || job.mode === "exact"
+                ? (coarse) => this.handleCoarse(coarseState, index, coarse)
+                : undefined,
             }).catch(() => null);
+            if (frame) this.noteFinal(coarseState, index, frame);
+            return frame;
           }));
         } catch {
           frames = [];
         }
         this.clearFallback(job);
         if (this.active === job) this.active = null;
+        this.clearCoarseState(coarseState);
         const presentable = this.canPresent(job);
         const acquired = frames.filter((frame): frame is MediaFrameHandle => frame !== null);
         const decodedAll = acquired.length === job.target.layers.length;
@@ -680,9 +937,15 @@ export class PreviewScheduler {
           }
           this.present(frames, job.target, retained);
           this.recordPresented(job.target, frames);
+        } else if (acquired.length > 0) {
+          this.stats?.increment("preview.stale.dropped", acquired.length);
         }
         if (!retained) {
           for (const frame of acquired) frame.close();
+        }
+        // 同目标复用的放行只覆盖这一个在途 job；完成后立即收回。
+        if (job.mode === "scrub" && this.settlingSession === job.sessionId) {
+          this.settlingSession = null;
         }
         job.resolve(presentable && decodedAll);
       }

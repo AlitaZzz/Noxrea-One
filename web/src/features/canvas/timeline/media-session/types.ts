@@ -5,6 +5,12 @@ import type { ResolvedTimelineSource } from "../source";
 export type MediaSessionKind = "video" | "image";
 
 /**
+ * 交付级质量：最终响应仍使用 FrameQuality；粗帧是交互远跳解码过程中的
+ * 临时近似帧，不进入 frame-service 的预算账本（见 timeline-far-jump-feedback）。
+ */
+export type MediaDeliveryQuality = FrameQuality | "coarse";
+
+/**
  * URL 直连源（胶片条与导出图片）：主线程只解析地址与凭据，
  * Worker 用 HTTP Range 流式读取视频，或 fetch 图片字节后解码；
  * 不把整段视频读成 Blob。`version` 只标识本次运行内的解析代次，
@@ -51,6 +57,11 @@ export interface FrameRequest {
    */
   readonly previewMaxWidth?: number;
   readonly previewMaxHeight?: number;
+  /**
+   * 该层当前已上屏的实际源时间；Worker 用它规划渐进粗帧起点。
+   * 主线程按合成后的真实帧时间传入，不能用请求目标帧代替。
+   */
+  readonly coarseFrom?: number;
 }
 
 /**
@@ -136,9 +147,26 @@ export interface FrameResult {
   readonly sessionId: number;
   readonly mediaId: string;
   readonly sourceTime: number;
+  readonly duration: number;
   readonly quality: FrameQuality;
   readonly bitmap: ImageBitmap;
   readonly framePath?: FramePath;
+  /** 本次渐进解码中绘制/上报失败、已跳过的粗帧数；主线程计入 preview.coarse.fail。 */
+  readonly coarseFailures?: number;
+}
+
+/**
+ * 交互远跳过程中的粗帧：完整解码帧，但只作为临时近似上屏。
+ * 不带 framePath，不属于 exact / scrub / anchor 的精确结果。
+ */
+export interface CoarseFrameResult {
+  readonly requestId: number;
+  readonly sessionId: number;
+  readonly mediaId: string;
+  readonly sourceTime: number;
+  readonly duration: number;
+  readonly quality: "coarse";
+  readonly bitmap: ImageBitmap;
 }
 
 /**
@@ -185,6 +213,7 @@ export type MediaWorkerRequest =
 
 export type MediaWorkerResponse =
   | { type: "frame"; result: FrameResult }
+  | { type: "coarse"; result: CoarseFrameResult }
   | { type: "described"; result: DescribeResult }
   | { type: "anchors"; result: AnchorsResult }
   | { type: "prefetched"; result: PrefetchWindowResult }
@@ -194,10 +223,14 @@ export type MediaWorkerResponse =
 export interface MediaFrameHandle {
   readonly mediaId: string;
   readonly sourceTime: number;
-  readonly quality: FrameQuality;
+  readonly quality: MediaDeliveryQuality;
   readonly bitmap: ImageBitmap;
   readonly width: number;
   readonly height: number;
+  /** 实际帧时长；粗帧门控与「≤1 帧抑制」需要它。 */
+  readonly duration?: number;
+  /** 最终帧的取得路径；粗帧为 undefined。 */
+  readonly path?: FramePath;
   close(): void;
 }
 
@@ -212,4 +245,11 @@ export interface AcquireFrameOptions {
   /** 预览输出上限，等比缩放且不放大；见 FrameRequest.previewMaxWidth。 */
   readonly previewMaxWidth?: number;
   readonly previewMaxHeight?: number;
+  /** 该层当前已上屏的实际源时间；见 FrameRequest.coarseFrom。 */
+  readonly coarseFrom?: number;
+  /**
+   * 远跳解码过程中收到粗帧时回调；位图所有权交给回调，未消费必须 close()。
+   * 只对 scrub / exact 请求注册；粗帧不是最终结果，不会 resolve acquire。
+   */
+  readonly onCoarse?: (frame: MediaFrameHandle) => void;
 }

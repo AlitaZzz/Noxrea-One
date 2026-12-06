@@ -295,6 +295,226 @@ describe("MediaSessionPool", () => {
     pool.dispose();
   });
 
+  it("粗帧通过 pending 的 onCoarse 回调交付，不提前结束最终请求", async () => {
+    const worker = new FakeWorker();
+    const stats = new MediaStats();
+    const pool = new MediaSessionPool({
+      createWorker: () => worker as unknown as Worker,
+      stats,
+    });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const onCoarse = vi.fn();
+    let settled = false;
+    const pending = pool.acquire(handle, {
+      sourceTime: 10,
+      quality: "scrub",
+      sessionId: 1,
+      cache: "scrub",
+      coarseFrom: 2,
+      onCoarse,
+    });
+    void pending.then(() => {
+      settled = true;
+    });
+
+    const decode = worker.messages.find((message) => message.type === "decode");
+    if (decode?.type !== "decode") throw new Error("expected decode message");
+    expect(decode.request.coarseFrom).toBe(2);
+
+    const coarseBitmap = {
+      width: 64,
+      height: 36,
+      close: vi.fn(),
+    } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "coarse",
+        result: {
+          requestId: decode.request.requestId,
+          sessionId: 1,
+          mediaId: "video:1",
+          sourceTime: 5,
+          duration: 0.1,
+          quality: "coarse",
+          bitmap: coarseBitmap,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+
+    expect(onCoarse).toHaveBeenCalledTimes(1);
+    const coarse = onCoarse.mock.calls[0]![0];
+    expect(coarse).toMatchObject({
+      sourceTime: 5,
+      quality: "coarse",
+      duration: 0.1,
+      width: 64,
+      height: 36,
+    });
+    expect(coarse.path).toBeUndefined();
+    expect(coarseBitmap.close).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    const finalBitmap = {
+      width: 64,
+      height: 36,
+      close: vi.fn(),
+    } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "frame",
+        result: {
+          requestId: decode.request.requestId,
+          sessionId: 1,
+          mediaId: "video:1",
+          sourceTime: 10,
+          duration: 0.1,
+          quality: "scrub",
+          bitmap: finalBitmap,
+          framePath: "seek",
+          coarseFailures: 2,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(pending).resolves.toMatchObject({
+      sourceTime: 10,
+      quality: "scrub",
+      duration: 0.1,
+      path: "seek",
+    });
+    expect(stats.snapshot()["preview.coarse.fail"]).toBe(2);
+    pool.dispose();
+  });
+
+  it("请求中止后到达的粗帧在主线程关闭，不再回调", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const onCoarse = vi.fn();
+    const controller = new AbortController();
+    const pending = pool.acquire(handle, {
+      sourceTime: 10,
+      quality: "scrub",
+      sessionId: 1,
+      cache: "scrub",
+      signal: controller.signal,
+      onCoarse,
+    });
+    const decode = worker.messages.find((message) => message.type === "decode");
+    if (decode?.type !== "decode") throw new Error("expected decode message");
+
+    controller.abort();
+    await expect(pending).rejects.toThrow("frame request aborted");
+
+    const bitmap = { width: 64, height: 36, close: vi.fn() } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "coarse",
+        result: {
+          requestId: decode.request.requestId,
+          sessionId: 1,
+          mediaId: "video:1",
+          sourceTime: 5,
+          duration: 0.1,
+          quality: "coarse",
+          bitmap,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    expect(onCoarse).not.toHaveBeenCalled();
+    expect(bitmap.close).toHaveBeenCalledTimes(1);
+    pool.dispose();
+  });
+
+  it("无回调或 session 不匹配的粗帧在主线程关闭", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "video:1",
+      kind: "video",
+      src: "noxrea-file:one",
+      version: "v1",
+      blob: new Blob(["bytes"]),
+    });
+    const noCallback = pool.acquire(handle, {
+      sourceTime: 10,
+      quality: "scrub",
+      sessionId: 1,
+      cache: "scrub",
+    });
+    const noCallbackDecode = worker.messages.find((message) => message.type === "decode");
+    if (noCallbackDecode?.type !== "decode") throw new Error("expected decode message");
+    const firstBitmap = {
+      width: 64,
+      height: 36,
+      close: vi.fn(),
+    } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "coarse",
+        result: {
+          requestId: noCallbackDecode.request.requestId,
+          sessionId: 1,
+          mediaId: "video:1",
+          sourceTime: 5,
+          duration: 0.1,
+          quality: "coarse",
+          bitmap: firstBitmap,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    expect(firstBitmap.close).toHaveBeenCalledTimes(1);
+
+    const onCoarse = vi.fn();
+    const stale = pool.acquire(handle, {
+      sourceTime: 10,
+      quality: "scrub",
+      sessionId: 1,
+      cache: "scrub",
+      onCoarse,
+    });
+    const staleDecode = [...worker.messages].reverse()
+      .find((message) => message.type === "decode");
+    if (staleDecode?.type !== "decode") throw new Error("expected decode message");
+    const secondBitmap = {
+      width: 64,
+      height: 36,
+      close: vi.fn(),
+    } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "coarse",
+        result: {
+          requestId: staleDecode.request.requestId,
+          sessionId: 2,
+          mediaId: "video:1",
+          sourceTime: 5,
+          duration: 0.1,
+          quality: "coarse",
+          bitmap: secondBitmap,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    expect(onCoarse).not.toHaveBeenCalled();
+    expect(secondBitmap.close).toHaveBeenCalledTimes(1);
+
+    pool.dispose();
+    await expect(noCallback).rejects.toThrow("pool disposed");
+    await expect(stale).rejects.toThrow("pool disposed");
+  });
+
   it("迟到 session 的 anchor 位图在主线程关闭", async () => {
     const worker = new FakeWorker();
     const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
