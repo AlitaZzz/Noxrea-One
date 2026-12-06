@@ -50,6 +50,27 @@ export function timelineStructureKey(data: TimelineNodeData): string {
   ));
 }
 
+/**
+ * 音频事件的时间/源身份：不含增益与静音。变化意味着事件集合或时间线映射
+ * 改变，必须重建排程；仅增益/静音变化则只更新 GainNode。
+ */
+export function audioTimelineKeyOf(clips: readonly AudioFrameRef[]): string {
+  return JSON.stringify(clips.map((clip) => [
+    clip.id,
+    clip.sourceId,
+    clip.kind,
+    clip.src,
+    clip.timelineStart,
+    clip.timelineEnd,
+    clip.sourceStart,
+  ]));
+}
+
+/** 音频事件的增益/静音状态：时间/源不变时按此判断是否需要更新在途节点。 */
+export function audioGainKeyOf(clips: readonly AudioFrameRef[]): string {
+  return JSON.stringify(clips.map((clip) => [clip.id, clip.gain, clip.muted]));
+}
+
 export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngineDocument {
   const layout = timelineLayout(data);
   const sources = new Map(data.sources.map((source) => [source.id, source]));

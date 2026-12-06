@@ -35,7 +35,7 @@ const STOP_FADE_SECONDS = 0.008;
 const RESYNC_LATE_BUFFER_COUNT = 5;
 /** 片段绝对线性增益上限：+20 dB = 10 倍；不得按 0–1 截断 */
 const MAX_CLIP_GAIN = 10;
-const PREVIEW_RAMP_SECONDS = 0.01;
+const GAIN_RAMP_SECONDS = 0.01;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -47,6 +47,8 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private readonly tickMs: number;
   private readonly stats: MediaStats | undefined;
   private clips: readonly ScheduledAudioClip[] = [];
+  private readonly clipById = new Map<string, ScheduledAudioClip>();
+  private readonly fadeInClipIds = new Set<string>();
   private readonly sinks = new Map<string, SourceSink>();
   private readonly sinkPromises = new Map<string, Promise<AudioBufferSink | null>>();
   private readonly iterators = new Map<string, AsyncGenerator<WrappedAudioBuffer, void, unknown>>();
@@ -74,7 +76,10 @@ export class TimelineAudioScheduler implements AudioScheduler {
 
   async prepare(clips: readonly ScheduledAudioClip[], signal?: AbortSignal): Promise<void> {
     if (this.disposed) return;
+    const previous = new Map(this.clips.map((clip) => [clip.id, clip] as const));
     this.clips = clips;
+    this.clipById.clear();
+    for (const clip of clips) this.clipById.set(clip.id, clip);
     if (signal?.aborted) return;
     const liveSources = new Set(clips.map((clip) => clip.sourceId));
     for (const sourceId of [...this.sinks.keys()]) {
@@ -85,6 +90,26 @@ export class TimelineAudioScheduler implements AudioScheduler {
     for (const id of [...this.previewGains.keys()]) {
       if (!liveIds.has(id)) this.previewGains.delete(id);
     }
+    for (const id of [...this.fadeInClipIds]) {
+      if (!liveIds.has(id)) this.fadeInClipIds.delete(id);
+    }
+    // 同一片段只改增益/静音时，直接更新在途 GainNode 与后续 chunk，
+    // 不重建排程。静音解除且片段尚未在排程中时，首块用短淡入重新起播。
+    let rescheduleNeeded = false;
+    for (const clip of clips) {
+      const before = previous.get(clip.id);
+      if (!before) continue;
+      const wasAudible = !before.muted && this.baseGainOf(before) > 0;
+      const isAudible = !clip.muted && this.baseGainOf(clip) > 0;
+      if (!wasAudible && isAudible && !this.activeClipIds.has(clip.id)) {
+        this.fadeInClipIds.add(clip.id);
+      }
+      if (before.gain !== clip.gain || before.muted !== clip.muted) {
+        this.applyQueuedGain(clip.id, this.effectiveGainOf(clip));
+        rescheduleNeeded = true;
+      }
+    }
+    if (this.playing && rescheduleNeeded) this.scheduleUpcoming();
   }
 
   async start(time: number, sessionId: number): Promise<void> {
@@ -114,6 +139,10 @@ export class TimelineAudioScheduler implements AudioScheduler {
     this.clearTimer();
   }
 
+  isPlaying(): boolean {
+    return this.playing;
+  }
+
   stop(): void {
     this.playing = false;
     this.stopSources();
@@ -132,15 +161,15 @@ export class TimelineAudioScheduler implements AudioScheduler {
 
   previewGain(id: string, gain: number): void {
     if (this.disposed || !Number.isFinite(gain)) return;
-    const value = clamp(gain, 0, MAX_CLIP_GAIN);
-    this.previewGains.set(id, value);
-    this.applyQueuedGain(id, value);
+    this.previewGains.set(id, clamp(gain, 0, MAX_CLIP_GAIN));
+    const clip = this.clipById.get(id);
+    if (clip) this.applyQueuedGain(id, this.effectiveGainOf(clip));
   }
 
   clearGainPreview(id: string): void {
     if (this.disposed) return;
     if (!this.previewGains.delete(id)) return;
-    const clip = this.clips.find((candidate) => candidate.id === id);
+    const clip = this.clipById.get(id);
     if (clip) this.applyQueuedGain(id, this.effectiveGainOf(clip));
   }
 
@@ -155,6 +184,8 @@ export class TimelineAudioScheduler implements AudioScheduler {
     this.master?.disconnect();
     this.master = null;
     this.clips = [];
+    this.clipById.clear();
+    this.fadeInClipIds.clear();
     this.context = null;
   }
 
@@ -295,12 +326,21 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const duration = Math.min(buffer.duration - offset, clipEnd - when);
     if (offset >= buffer.duration || duration <= 0.001) return "late";
 
+    // runClip 持有的是启动时的片段快照；增益/静音必须以当前文档为准，
+    // 否则静音期间后续 chunk 仍会按旧增益排入。
+    const current = this.clipById.get(clip.id) ?? clip;
+    const gainValue = this.effectiveGainOf(current);
     const source = context.createBufferSource();
     source.buffer = buffer;
     const gain = context.createGain();
-    gain.gain.value = this.effectiveGainOf(clip);
     source.connect(gain);
     gain.connect(this.master);
+    if (this.fadeInClipIds.delete(clip.id)) {
+      gain.gain.setValueAtTime(0, when);
+      gain.gain.linearRampToValueAtTime(gainValue, when + GAIN_RAMP_SECONDS);
+    } else {
+      gain.gain.value = gainValue;
+    }
     source.start(when, offset, duration);
 
     const queued: QueuedSource = { clipId: clip.id, source, gain };
@@ -314,8 +354,12 @@ export class TimelineAudioScheduler implements AudioScheduler {
     return "scheduled";
   }
 
-  private effectiveGainOf(clip: ScheduledAudioClip): number {
+  private baseGainOf(clip: ScheduledAudioClip): number {
     return clamp(this.previewGains.get(clip.id) ?? clip.gain, 0, MAX_CLIP_GAIN);
+  }
+
+  private effectiveGainOf(clip: ScheduledAudioClip): number {
+    return clip.muted ? 0 : this.baseGainOf(clip);
   }
 
   /** 按事件 id 更新所有在途节点；不重建 sink、不重启排程。 */
@@ -327,7 +371,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
       if (queued.clipId !== clipId) continue;
       queued.gain.gain.cancelScheduledValues(now);
       queued.gain.gain.setValueAtTime(queued.gain.gain.value, now);
-      queued.gain.gain.linearRampToValueAtTime(value, now + PREVIEW_RAMP_SECONDS);
+      queued.gain.gain.linearRampToValueAtTime(value, now + GAIN_RAMP_SECONDS);
     }
   }
 

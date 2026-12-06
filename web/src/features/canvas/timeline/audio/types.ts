@@ -22,6 +22,8 @@ export interface AudioSchedulerOptions {
 export interface AudioScheduler {
   prepare(clips: readonly ScheduledAudioClip[], signal?: AbortSignal): Promise<void>;
   start(time: number, sessionId: number): Promise<void>;
+  /** 是否已进入播放排程；用于文档刷新区分“已在播放”和“尚未起播”。 */
+  isPlaying(): boolean;
   seek(time: number, sessionId: number): void;
   pause(): void;
   stop(): void;

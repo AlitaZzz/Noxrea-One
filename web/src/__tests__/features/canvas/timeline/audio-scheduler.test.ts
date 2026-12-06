@@ -199,6 +199,61 @@ describe("TimelineAudioScheduler", () => {
     scheduler.dispose();
   });
 
+  it("静音/音量变化只更新在途节点，不重建或停止排程", async () => {
+    const { context, sources, gains } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([clip()]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    const sourceCount = sources.length;
+    const clipGains = gains.filter((gain) => gain !== gains[0]);
+    expect(clipGains.length).toBeGreaterThan(0);
+
+    await scheduler.prepare([{ ...clip(), gain: 0.4 }]);
+    expect(sources).toHaveLength(sourceCount);
+    for (const source of sources) expect(source.stop).not.toHaveBeenCalled();
+    for (const gain of clipGains) {
+      expect(gain.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0.4, 0.01);
+    }
+
+    await scheduler.prepare([{ ...clip(), muted: true }]);
+    expect(sources).toHaveLength(sourceCount);
+    for (const source of sources) expect(source.stop).not.toHaveBeenCalled();
+    for (const gain of clipGains) {
+      expect(gain.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 0.01);
+    }
+
+    await scheduler.prepare([clip()]);
+    expect(sources).toHaveLength(sourceCount);
+    for (const source of sources) expect(source.stop).not.toHaveBeenCalled();
+    for (const gain of clipGains) {
+      expect(gain.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0.8, 0.01);
+    }
+    expect(scheduler.isPlaying()).toBe(true);
+    scheduler.dispose();
+  });
+
+  it("静音片段首次解除静音时从当前位置补排，并对首块淡入", async () => {
+    const { context, sources, gains } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([{ ...clip(), muted: true }]);
+    await scheduler.start(0, 1);
+    await flush();
+    expect(sources).toHaveLength(0);
+
+    await scheduler.prepare([clip()]);
+    await flush();
+
+    expect(sources.length).toBeGreaterThan(0);
+    // gains[0] 是 master；首个片段增益节点负责首块淡入。
+    const firstClipGain = gains[1]!;
+    expect(firstClipGain.gain.setValueAtTime).toHaveBeenCalledWith(0, expect.any(Number));
+    expect(firstClipGain.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.8, expect.any(Number));
+    expect(scheduler.isPlaying()).toBe(true);
+    scheduler.dispose();
+  });
+
   it("轻量增益预览直接更新在途节点，清除后恢复文档增益且不重建排程", async () => {
     const { context, sources, gains } = audioContext();
     const scheduler = new TimelineAudioScheduler({ getContext: () => context });

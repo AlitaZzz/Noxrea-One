@@ -7,7 +7,7 @@
  * - 拖动复用 scheduler 的 allowStale + 精确 settle，不在每次 pointermove 上重建会话；
  * - 帧选择与复用由 Worker 按 current 帧有效区间完成，引擎不再为每个 rAF 创建新 session。
  */
-import { type ScheduledAudioClip,TimelineAudioScheduler } from "../audio";
+import { type AudioScheduler, type ScheduledAudioClip, TimelineAudioScheduler } from "../audio";
 import { type AudioClockProvider, type MasterClock,TimelineMasterClock } from "../clock";
 import {
   logMediaStats,
@@ -25,8 +25,9 @@ import {
 } from "../preview/preview-scheduler";
 import type { ResolvedTimelineSource } from "../source";
 import { sourceKeyOf,SourceStore } from "../source";
-import { audioEventId } from "./document";
+import { audioEventId, audioGainKeyOf, audioTimelineKeyOf } from "./document";
 import type {
+  AudioFrameRef,
   PlaybackEngineDocument,
   PlaybackEngineSink,
   VisualFrameRef,
@@ -43,6 +44,8 @@ export interface PlaybackEngineOptions {
   readonly clock?: MasterClock;
   /** 开发期观测账本；不传时引擎自建。 */
   readonly stats?: MediaStats;
+  /** 测试注入：音频调度器；默认按 getAudioContext 自建。 */
+  readonly audioScheduler?: AudioScheduler;
   /** 测试注入：anchor 使用独立会话池与缓存。 */
   readonly anchorPool?: MediaSessionPool;
   readonly anchorStore?: AnchorStore;
@@ -81,7 +84,8 @@ export class PlaybackEngine {
   private readonly sink: PlaybackEngineSink;
   private readonly clock: MasterClock;
   private readonly scheduler: PreviewScheduler;
-  private readonly audio: TimelineAudioScheduler;
+  private readonly audio: AudioScheduler;
+  private readonly ownsAudio: boolean;
   private readonly schedule: (callback: () => void) => number;
   private readonly cancelSchedule: (handle: number) => void;
   private readonly stats: MediaStats;
@@ -122,6 +126,8 @@ export class PlaybackEngine {
   private latest = 0;
   private sessionId = 0;
   private documentGeneration = 0;
+  private appliedAudioTimelineKey: string | null = null;
+  private appliedAudioGainKey: string | null = null;
   private scrubToken = 0;
   private raf: number | null = null;
   private playing = false;
@@ -170,10 +176,11 @@ export class PlaybackEngine {
       cancelSchedule: this.cancelSchedule,
       retainPresented: options.retainPresentedFrames,
     });
-    this.audio = new TimelineAudioScheduler({
+    this.audio = options.audioScheduler ?? new TimelineAudioScheduler({
       getContext: options.getAudioContext,
       stats: this.stats,
     });
+    this.ownsAudio = options.audioScheduler === undefined;
   }
 
   setDocument(document: PlaybackEngineDocument): void {
@@ -190,7 +197,7 @@ export class PlaybackEngine {
       this.updateVisualDocument();
       return;
     }
-    void this.refreshDocument();
+    void this.refreshDocument(document);
   }
 
   private updateVisualDocument(): void {
@@ -205,12 +212,13 @@ export class PlaybackEngine {
     this.schedulePreRoll();
   }
 
-  private async refreshDocument(): Promise<void> {
-    const document = this.document;
-    if (!document) return;
+  private async refreshDocument(document: PlaybackEngineDocument): Promise<void> {
     const generation = ++this.documentGeneration;
     this.stats.increment("engine.document");
     this.cancelPreRoll();
+    // 音频与视觉互不依赖：音频刷新先启动，视觉源准备并行进行。
+    // 仅增益/静音变化时只更新在途 GainNode，不等待视觉重建，也不重启排程。
+    const audioTask = this.refreshAudio(document, generation);
     this.sources.clear();
     this.anchorCandidates.clear();
     this.cancelAnchorSampling();
@@ -221,6 +229,7 @@ export class PlaybackEngine {
     const session = this.scheduler.invalidate();
     this.pool.cancelSession(session);
     const prepared = await this.prepareSources(document);
+    await audioTask;
     if (this.document !== document || generation !== this.documentGeneration) return;
     this.sources = prepared;
     this.scheduler.setPlaying(this.playing);
@@ -230,16 +239,41 @@ export class PlaybackEngine {
       const target = await this.toTargetsAt(this.latest, "exact");
       if (target && generation === this.documentGeneration) await this.scheduler.seek(target);
     }
-    await this.prepareAudio(document);
-    if (this.playing && generation === this.documentGeneration) {
-      // 片段集合已变化：作废旧音频排程并从当前时钟位置重新起排。
-      this.sessionId += 1;
-      void this.audio.start(this.clock.now(), this.sessionId);
-    }
     if (generation !== this.documentGeneration) return;
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
     this.schedulePreRoll();
+  }
+
+  /**
+   * 音频投影变化独立于视觉刷新：
+   * - 时间/源指纹不变且只有 gain/muted 变化：调度器更新在途节点，不重启；
+   * - 时间/源指纹变化：重建片段排程并在播放中从当前时钟重新起排；
+   * - 两者都不变（可见性、名称、transform/opacity 等）：音频完全不动。
+   */
+  private async refreshAudio(
+    document: PlaybackEngineDocument,
+    generation: number,
+  ): Promise<void> {
+    const refs = document.audioClips();
+    const timelineKey = audioTimelineKeyOf(refs);
+    const gainKey = audioGainKeyOf(refs);
+    const timelineChanged = this.appliedAudioTimelineKey !== timelineKey;
+    if (!timelineChanged && this.appliedAudioGainKey === gainKey) return;
+    const clips = await this.resolveAudioClips(refs);
+    if (this.disposed || this.document !== document || generation !== this.documentGeneration) {
+      return;
+    }
+    await this.audio.prepare(clips);
+    if (this.disposed || this.document !== document || generation !== this.documentGeneration) {
+      return;
+    }
+    this.appliedAudioTimelineKey = timelineKey;
+    this.appliedAudioGainKey = gainKey;
+    if (this.playing && (timelineChanged || !this.audio.isPlaying())) {
+      this.sessionId += 1;
+      void this.audio.start(this.clock.now(), this.sessionId);
+    }
   }
 
   private async prepareSources(document: PlaybackEngineDocument): Promise<Map<string, MediaSourceHandle>> {
@@ -283,9 +317,16 @@ export class PlaybackEngine {
     // 音频准备（远程素材取 Blob）不阻塞画面起播：准备完成后按当前时钟起排，
     // 起排锚点与 MasterClock 使用同一时间映射，不会产生音画偏移。
     const document = this.document;
-    void this.prepareAudio(document).then(() => {
+    const audioRefs = document.audioClips();
+    const timelineKey = audioTimelineKeyOf(audioRefs);
+    const gainKey = audioGainKeyOf(audioRefs);
+    void this.resolveAudioClips(audioRefs).then(async (clips) => {
+      if (this.disposed || !this.playing || this.document !== document) return;
+      await this.audio.prepare(clips);
       // 准备期间可能已 seek：按当前时钟与最新 session 起排，而不是用过期的起播时间。
       if (this.disposed || !this.playing || this.document !== document) return;
+      this.appliedAudioTimelineKey = timelineKey;
+      this.appliedAudioGainKey = gainKey;
       void this.audio.start(this.clock.now(), this.sessionId);
     });
     this.tick();
@@ -486,7 +527,7 @@ export class PlaybackEngine {
     this.cancelAnchorSampling();
     this.stopPlayback();
     this.scheduler.dispose();
-    this.audio.dispose();
+    if (this.ownsAudio) this.audio.dispose();
     this.pool.dispose();
     if (this.ownsAnchorPool) this.anchorPool.dispose();
     if (this.ownsAnchorStore) this.anchorStore.dispose();
@@ -1077,9 +1118,11 @@ export class PlaybackEngine {
     if (this.preRollAbort === controller) this.preRollAbort = null;
   }
 
-  private async prepareAudio(document: PlaybackEngineDocument): Promise<void> {
+  private async resolveAudioClips(
+    refs: readonly AudioFrameRef[],
+  ): Promise<ScheduledAudioClip[]> {
     const clips: ScheduledAudioClip[] = [];
-    for (const clip of document.audioClips()) {
+    for (const clip of refs) {
       let resolved: ResolvedTimelineSource | null = null;
       try {
         resolved = await this.sourceStore.acquire(sourceKeyOf(clip.kind, clip.src));
@@ -1098,6 +1141,6 @@ export class PlaybackEngine {
         muted: clip.muted,
       });
     }
-    await this.audio.prepare(clips);
+    return clips;
   }
 }

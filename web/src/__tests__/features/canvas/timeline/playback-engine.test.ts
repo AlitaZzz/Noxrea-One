@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { AudioScheduler, ScheduledAudioClip } from "@/features/canvas/timeline/audio";
 import { TimelineMasterClock } from "@/features/canvas/timeline/clock";
 import {
   MediaSessionPool,
@@ -204,6 +205,67 @@ function engineWithSink(output: PlaybackEngineSink): PlaybackEngine {
     schedule: () => 1,
     cancelSchedule: () => undefined,
   });
+}
+
+function audioDocument(
+  overrides: {
+    structureKey?: string;
+    muted?: boolean;
+    timelineEnd?: number;
+  } = {},
+): PlaybackEngineDocument {
+  return {
+    duration: 10,
+    fps: 30,
+    structureKey: overrides.structureKey ?? "audio-base",
+    visualAt: () => [],
+    audioClips: () => [{
+      id: JSON.stringify(["t-audio", "a1"]),
+      sourceId: "s-audio",
+      kind: "audio",
+      src: "audio-key",
+      timelineStart: 0,
+      timelineEnd: overrides.timelineEnd ?? 5,
+      sourceStart: 0,
+      gain: 1,
+      muted: overrides.muted ?? false,
+    }],
+  };
+}
+
+function fakeAudioScheduler(): {
+  scheduler: AudioScheduler;
+  prepare: ReturnType<typeof vi.fn>;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+} {
+  let playing = false;
+  const prepare = vi.fn(async (clips: readonly ScheduledAudioClip[]) => {
+    void clips;
+  });
+  const start = vi.fn(async (time: number, sessionId: number) => {
+    void time;
+    void sessionId;
+    playing = true;
+  });
+  const stop = vi.fn(() => {
+    playing = false;
+  });
+  const scheduler: AudioScheduler = {
+    prepare,
+    start,
+    seek: vi.fn(),
+    pause: vi.fn(() => {
+      playing = false;
+    }),
+    stop,
+    setMasterGain: vi.fn(),
+    previewGain: vi.fn(),
+    clearGainPreview: vi.fn(),
+    isPlaying: () => playing,
+    dispose: vi.fn(),
+  };
+  return { scheduler, prepare, start, stop };
 }
 
 describe("PlaybackEngine", () => {
@@ -649,6 +711,58 @@ describe("PlaybackEngine", () => {
     expect(prefetches).toHaveLength(1);
 
     await engine.endScrub(4);
+    engine.dispose();
+  });
+
+  it("文档只改可见性/静音/音量时不重启音频，时间线变化才重启", async () => {
+    const { scheduler: audio, prepare: prepareAudio, start: startAudio } = fakeAudioScheduler();
+    const sourceStore = new SourceStore({
+      fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
+    });
+    vi.spyOn(sourceStore, "acquire").mockImplementation(async (key) => ({
+      id: `resolved:${key.kind}`,
+      kind: key.kind,
+      src: key.src,
+      version: "v",
+      blob: new Blob(["bytes"]),
+    }));
+    const engine = new PlaybackEngine({
+      sourceStore,
+      pool: fakePool(),
+      getAudioContext: () => null,
+      sink: sink(),
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+      audioScheduler: audio,
+      now: () => 0,
+    });
+
+    engine.setDocument(audioDocument());
+    await flush();
+    await engine.play();
+    await flush();
+    expect(startAudio).toHaveBeenCalledTimes(1);
+    const preparedBefore = prepareAudio.mock.calls.length;
+
+    // 可见性/名称等变化不改变音频投影：不 prepare、不 start/stop。
+    engine.setDocument(audioDocument({ structureKey: "audio-hidden" }));
+    await flush();
+    expect(prepareAudio).toHaveBeenCalledTimes(preparedBefore);
+    expect(startAudio).toHaveBeenCalledTimes(1);
+
+    // 仅静音变化：更新片段状态，但不重启 session。
+    engine.setDocument(audioDocument({ structureKey: "audio-muted", muted: true }));
+    await flush();
+    expect(prepareAudio).toHaveBeenCalledTimes(preparedBefore + 1);
+    expect((prepareAudio.mock.lastCall?.[0] as ScheduledAudioClip[])[0]?.muted).toBe(true);
+    expect(startAudio).toHaveBeenCalledTimes(1);
+
+    // 时间线/源变化：重建片段排程并重启。
+    engine.setDocument(audioDocument({ structureKey: "audio-timeline", timelineEnd: 6 }));
+    await flush();
+    expect(prepareAudio).toHaveBeenCalledTimes(preparedBefore + 2);
+    expect(startAudio).toHaveBeenCalledTimes(2);
+
     engine.dispose();
   });
 
