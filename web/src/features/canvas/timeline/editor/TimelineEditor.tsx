@@ -1208,12 +1208,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   useEffect(() => {
     const onChange = (): void => {
       setPreviewFullscreen(document.fullscreenElement === previewColumnRef.current);
+      // 全屏切换改变舞台尺寸与 spaceScale；按 Spec 边界第 10 条取消手势。
+      cancelPreviewGesture();
       requestAnimationFrame(() => applyPreviewFrameRef.current(true));
     };
     document.addEventListener("fullscreenchange", onChange);
     // 编辑器卸载时全屏元素随之移除，浏览器会自动退出 Fullscreen API。
     return () => document.removeEventListener("fullscreenchange", onChange);
-  }, []);
+  }, [cancelPreviewGesture]);
 
   // 窗口失焦、页面隐藏时取消手势且不提交（spec §4.5 / §8.4）。
   useEffect(() => {
@@ -1392,6 +1394,18 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         previewViewRef.current,
       );
       if (frame.width <= 0 || frame.height <= 0) return;
+      // 画框几何变化（舞台 resize、画幅/文档切换）会使手势的 spaceScale 与
+      // 指针映射失效：按 Spec 边界第 10 条取消手势且不提交，选择保留。
+      const previous = previewCanvasRectRef.current;
+      if (
+        previewGestureRef.current
+        && (previous.x !== frame.x
+          || previous.y !== frame.y
+          || previous.width !== frame.width
+          || previous.height !== frame.height)
+      ) {
+        cancelPreviewGesture();
+      }
       previewCanvasRectRef.current = frame;
       canvas.style.left = `${frame.x}px`;
       canvas.style.top = `${frame.y}px`;
@@ -1444,6 +1458,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     let dprQuery: MediaQueryList | null = null;
     const onDprChange = (): void => {
       attachDprQuery();
+      // DPR 可能只改变 backing、不改变 CSS 画框，几何比较发现不了；显式取消手势。
+      cancelPreviewGesture();
       applyFrame(true);
     };
     const attachDprQuery = (): void => {

@@ -5,7 +5,7 @@
  */
 import "@/lib/i18n/config";
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -96,10 +96,15 @@ vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
 
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
-import { createEmptyTimelineData, createTimelineClipTransform } from "@/features/canvas/timeline/model";
+import {
+  createEmptyTimelineData,
+  createTimelineClipTransform,
+  type TimelineVideoTrack,
+} from "@/features/canvas/timeline/model";
 import { NODE_TYPE } from "@/lib/constants";
 
 const NODE_ID = "timeline-preview-resize";
+const SOURCE_KEY = "1/aa/0000000000000000000000000000000000000000000000000000000000000001";
 
 const rafQueue: FrameRequestCallback[] = [];
 
@@ -128,8 +133,7 @@ function flushRaf(): void {
   }
 }
 
-function mountEditor(): HTMLElement {
-  const data = createEmptyTimelineData("预览缩放重绘测试");
+function mountEditor(data = createEmptyTimelineData("预览缩放重绘测试")): HTMLElement {
   act(() => {
     useCanvasStore.setState({
       nodes: [{
@@ -148,6 +152,38 @@ function mountEditor(): HTMLElement {
     </TooltipProvider>,
   );
   return screen.getByLabelText("timeline.preview.canvas");
+}
+
+/** 带一个竖版图片片段的文档：画布中心命中该片段。 */
+function visualTimelineData() {
+  const empty = createEmptyTimelineData("预览尺寸取消手势测试");
+  const track = empty.tracks.find((item) => item.kind === "video") as TimelineVideoTrack;
+  return {
+    ...empty,
+    sources: [{
+      id: "source-image",
+      src: SOURCE_KEY,
+      label: "image",
+      kind: "image" as const,
+      width: 1080,
+      height: 1920,
+    }],
+    tracks: empty.tracks.map((item) => item === track
+      ? {
+        ...track,
+        clips: [{
+          id: "clip-image",
+          sourceId: "source-image",
+          start: 0,
+          in: 0,
+          out: 2,
+          volume: 1,
+          transform: createTimelineClipTransform(),
+          opacity: 1,
+        }],
+      }
+      : item),
+  };
 }
 
 function retainedPresent(): void {
@@ -183,6 +219,15 @@ function retainedPresent(): void {
 }
 
 beforeEach(() => {
+  // jsdom 没有 PointerEvent；用 MouseEvent 补齐 clientX/clientY/button 与 pointerId。
+  class TestPointerEvent extends MouseEvent {
+    readonly pointerId: number;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+    }
+  }
+  (window as unknown as Record<string, unknown>).PointerEvent = TestPointerEvent;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -201,6 +246,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  delete (window as unknown as Record<string, unknown>).PointerEvent;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
@@ -253,5 +299,42 @@ describe("预览 backing 重建后的重绘顺序", () => {
 
     expect(compositorState.calls).toEqual(["resize", "render", "redraw"]);
     expect(compositorState.rendered.at(-1)).toEqual({ width: 1200, height: 675 });
+  });
+
+  it("舞台尺寸变化取消进行中的手势且不提交", () => {
+    const canvas = mountEditor(visualTimelineData());
+    const stage = canvas.parentElement as HTMLElement;
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 880 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 495 });
+    stage.setPointerCapture = () => undefined;
+    stage.hasPointerCapture = () => false;
+    act(() => {
+      CapturingResizeObserver.instances.at(-1)?.emit();
+      flushRaf();
+    });
+
+    const zoom = screen.getByLabelText("timeline.preview.zoom") as HTMLButtonElement;
+    expect(zoom.disabled).toBe(false);
+
+    // 画布中心命中图片片段并进入移动手势；手势期间视图控件禁用。
+    act(() => {
+      fireEvent.pointerDown(stage, {
+        button: 0,
+        pointerId: 1,
+        clientX: 440,
+        clientY: 247.5,
+        pointerType: "mouse",
+      });
+    });
+    expect(zoom.disabled).toBe(true);
+
+    // 舞台尺寸变化：画框几何改变，手势必须取消（不提交）并恢复控件。
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 700 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 400 });
+    act(() => {
+      CapturingResizeObserver.instances.at(-1)?.emit();
+      flushRaf();
+    });
+    expect(zoom.disabled).toBe(false);
   });
 });
