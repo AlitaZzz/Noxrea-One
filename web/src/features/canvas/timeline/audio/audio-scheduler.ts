@@ -6,10 +6,15 @@
  *   不在片段内部按窗口切片，因此不会产生窗口边界的增益台阶与爆音；
  * - 2s 预排程 / 500ms 补充，片段只在进入窗口时启动一次；
  * - seek / 暂停只做一次短渐变停止，重新开始按新的时间锚点排程。
+ *
+ * 解码块先经 StreamingAudioResampler 连续重采样到 AudioContext 采样率再排程：
+ * 直接把源采样率的块交给 AudioBufferSourceNode 会让每个节点独立重采样，
+ * 源/上下文采样率不同时相邻节点边界会产生单采样点跳变（听感为爆音）。
  */
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, type WrappedAudioBuffer } from "mediabunny";
 
 import type { MediaStats } from "../frame-service/media-stats";
+import { type ResampledAudioChunk, StreamingAudioResampler } from "./audio-resampler";
 import type { AudioScheduler, AudioSchedulerOptions, ScheduledAudioClip } from "./types";
 
 interface SourceSink {
@@ -209,35 +214,68 @@ export class TimelineAudioScheduler implements AudioScheduler {
 
     const iterator = sink.buffers(sourceStartTime, sourceEndTime);
     this.iterators.set(clip.id, iterator);
-    let lateCount = 0;
+    const resampler = new StreamingAudioResampler(context);
+    const late = { count: 0 };
     try {
       for await (const { buffer, timestamp } of iterator) {
         if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
         const timelineTime = clip.timelineStart + (timestamp - clip.sourceStart);
         if (timelineTime >= clip.timelineEnd - 1e-6) break;
-        const scheduled = this.startBuffer(clip, buffer, timelineTime, context);
-        if (scheduled === "late") {
-          lateCount += 1;
-          if (lateCount >= RESYNC_LATE_BUFFER_COUNT) {
-            // 主线程长时间阻塞导致排程整体落后：从当前播放时间重新起排，
-            // 让音频追上时钟，而不是永远以旧偏移播放。
-            this.stats?.increment("audio.resync");
-            this.iterators.delete(clip.id);
-            if (this.playing && sessionId === this.sessionId) void this.runClip(clip, sessionId);
-            return;
-          }
-          continue;
-        }
-        lateCount = 0;
-        const ahead = timelineTime - this.clockTime(context);
-        if (ahead >= MAX_SCHEDULE_AHEAD_SECONDS) {
-          await this.waitUntilCaughtUp(sessionId, timelineTime);
-          if (!this.playing || sessionId !== this.sessionId) return;
-        }
+        const outcome = await this.scheduleChunks(
+          clip,
+          resampler.push(buffer, timestamp),
+          context,
+          sessionId,
+          late,
+        );
+        if (outcome !== "continue") return;
       }
+      await this.scheduleChunks(clip, resampler.flush(), context, sessionId, late);
     } finally {
       if (this.iterators.get(clip.id) === iterator) this.iterators.delete(clip.id);
     }
+  }
+
+  /**
+   * 按序排程重采样块；块时间戳仍属源时间域，沿用片段的时间映射。
+   * 连续多个块迟到说明主线程长时间阻塞，按当前时钟重新起排。
+   */
+  private async scheduleChunks(
+    clip: ScheduledAudioClip,
+    chunks: readonly ResampledAudioChunk[],
+    context: AudioContext,
+    sessionId: number,
+    late: { count: number },
+  ): Promise<"continue" | "end" | "cancelled" | "resync"> {
+    let lastTimelineTime: number | null = null;
+    for (const chunk of chunks) {
+      if (!this.playing || sessionId !== this.sessionId || this.disposed) return "cancelled";
+      const timelineTime = clip.timelineStart + (chunk.timestamp - clip.sourceStart);
+      if (timelineTime >= clip.timelineEnd - 1e-6) return "end";
+      const scheduled = this.startBuffer(clip, chunk.buffer, timelineTime, context);
+      if (scheduled === "late") {
+        late.count += 1;
+        if (late.count >= RESYNC_LATE_BUFFER_COUNT) {
+          // 主线程长时间阻塞导致排程整体落后：从当前播放时间重新起排，
+          // 让音频追上时钟，而不是永远以旧偏移播放。
+          this.stats?.increment("audio.resync");
+          this.iterators.delete(clip.id);
+          if (this.playing && sessionId === this.sessionId) void this.runClip(clip, sessionId);
+          return "resync";
+        }
+        continue;
+      }
+      late.count = 0;
+      lastTimelineTime = timelineTime;
+    }
+    if (lastTimelineTime !== null) {
+      const ahead = lastTimelineTime - this.clockTime(context);
+      if (ahead >= MAX_SCHEDULE_AHEAD_SECONDS) {
+        await this.waitUntilCaughtUp(sessionId, lastTimelineTime);
+        if (!this.playing || sessionId !== this.sessionId || this.disposed) return "cancelled";
+      }
+    }
+    return "continue";
   }
 
   private startBuffer(

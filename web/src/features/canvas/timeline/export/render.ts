@@ -28,6 +28,7 @@ import {
 } from "mediabunny";
 
 import { uploadMany } from "@/entities/asset";
+import { type ResampledAudioChunk, StreamingAudioResampler } from "@/features/canvas/timeline/audio/audio-resampler";
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
   DEFAULT_IMAGE_CACHE_BYTES,
@@ -653,25 +654,37 @@ async function renderAudioChunk(
     gain.connect(offline.destination);
 
     try {
+      // 插值网格锚定在导出分块起点：相邻 5s 块的输出采样落在同一条时间线网格上，
+      // 拼接处不会因重采样相位偏移产生台阶。源采样率与导出采样率不同时，必须
+      // 先连续重采样再排程，否则每个解码块的节点级重采样会在边界产生爆音。
+      const resampler = new StreamingAudioResampler(offline, {
+        origin: clip.in + (chunkStart - clipStart),
+      });
+      const scheduleChunks = (chunks: readonly ResampledAudioChunk[]): void => {
+        for (const chunk of chunks) {
+          const timelineStart = clipStart + (chunk.timestamp - clip.in);
+          // 解码块可能跨出片段/分块边界，按公共窗口裁剪后再起播
+          const segment = timelineAudioSegment(
+            timelineStart,
+            chunk.duration,
+            windowStart,
+            windowEnd,
+            chunkStart,
+          );
+          if (!segment) continue;
+          const node = offline.createBufferSource();
+          node.buffer = chunk.buffer;
+          node.connect(gain);
+          node.start(segment.when, segment.offset, segment.duration);
+        }
+      };
       let coveredEnd = sourceStart;
       for await (const wrapped of sink.buffers(sourceStart, sourceEnd)) {
         throwIfAborted(signal);
         coveredEnd = Math.max(coveredEnd, wrapped.timestamp + wrapped.buffer.duration);
-        const timelineStart = clipStart + (wrapped.timestamp - clip.in);
-        // 解码块可能跨出片段/分块边界，按公共窗口裁剪后再起播
-        const segment = timelineAudioSegment(
-          timelineStart,
-          wrapped.buffer.duration,
-          windowStart,
-          windowEnd,
-          chunkStart,
-        );
-        if (!segment) continue;
-        const node = offline.createBufferSource();
-        node.buffer = wrapped.buffer;
-        node.connect(gain);
-        node.start(segment.when, segment.offset, segment.duration);
+        scheduleChunks(resampler.push(wrapped.buffer, wrapped.timestamp));
       }
+      scheduleChunks(resampler.flush());
       // 解码未覆盖到片段出点：源实际可解码时长短于声明范围，按源截断阻断，
       // 不得静默产出缺尾静音（10.13.1）。
       if (coveredEnd < sourceEnd - SOURCE_TRUNCATION_EPSILON_S) {

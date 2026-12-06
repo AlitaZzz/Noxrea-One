@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+interface FakeBuffer {
+  numberOfChannels: number;
+  length: number;
+  sampleRate: number;
+  duration: number;
+  getChannelData(channel: number): Float32Array;
+}
+
 const mediabunny = vi.hoisted(() => {
   const state = {
-    buffers: [] as Array<{ buffer: { duration: number }; timestamp: number }>,
+    buffers: [] as Array<{ buffer: FakeBuffer; timestamp: number }>,
     inputs: 0,
     disposedInputs: 0,
   };
@@ -12,8 +20,14 @@ const mediabunny = vi.hoisted(() => {
     dispose() { state.disposedInputs += 1; }
   }
   class AudioBufferSink {
-    async *buffers() {
-      for (const entry of state.buffers) yield entry;
+    async *buffers(startTime?: number, endTime?: number) {
+      for (const entry of state.buffers) {
+        const start = entry.timestamp;
+        const end = start + entry.buffer.duration;
+        if (startTime !== undefined && end <= startTime) continue;
+        if (endTime !== undefined && start >= endTime) continue;
+        yield entry;
+      }
     }
   }
   class BlobSource {
@@ -32,7 +46,7 @@ vi.mock("mediabunny", () => ({
 import { TimelineAudioScheduler } from "@/features/canvas/timeline/audio/audio-scheduler";
 
 interface FakeSource {
-  buffer: unknown;
+  buffer: FakeBuffer | null;
   onended: (() => void) | null;
   connect: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
@@ -51,14 +65,49 @@ interface FakeGain {
   disconnect: ReturnType<typeof vi.fn>;
 }
 
+function bufferOf(rate: number, duration: number, channels = 2): FakeBuffer {
+  const length = Math.round(rate * duration);
+  const data = Array.from({ length: channels }, (_, channel) => {
+    const samples = new Float32Array(length);
+    for (let index = 0; index < length; index += 1) {
+      samples[index] = 0.2 * Math.sin((2 * Math.PI * (220 + channel * 110) * index) / rate);
+    }
+    return samples;
+  });
+  return {
+    numberOfChannels: channels,
+    length,
+    sampleRate: rate,
+    duration: length / rate,
+    getChannelData: (channel) => data[channel]!,
+  };
+}
+
+function bufferWithLength(numberOfChannels: number, length: number, sampleRate: number): FakeBuffer {
+  return {
+    numberOfChannels,
+    length,
+    sampleRate,
+    duration: length / sampleRate,
+    getChannelData: (channel) => {
+      void channel;
+      return new Float32Array(length);
+    },
+  };
+}
+
 function audioContext(): { context: AudioContext; sources: FakeSource[]; gains: FakeGain[] } {
   const sources: FakeSource[] = [];
   const gains: FakeGain[] = [];
   const context = {
     state: "running" as AudioContextState,
     currentTime: 0,
+    sampleRate: 44_100,
     destination: {},
     resume: vi.fn(async () => undefined),
+    createBuffer: vi.fn((numberOfChannels: number, length: number, sampleRate: number) => (
+      bufferWithLength(numberOfChannels, length, sampleRate)
+    )),
     createGain: vi.fn(() => {
       const gain = {
         gain: {
@@ -108,15 +157,16 @@ async function flush(): Promise<void> {
 
 describe("TimelineAudioScheduler", () => {
   beforeEach(() => {
+    // 32 kHz 源 / 44.1 kHz 上下文：覆盖源与上下文采样率不一致的路径。
     mediabunny.state.buffers = [0, 0.4, 0.8].map((timestamp) => ({
-      buffer: { duration: 0.4 },
+      buffer: bufferOf(32_000, 0.4),
       timestamp,
     }));
     mediabunny.state.inputs = 0;
     mediabunny.state.disposedInputs = 0;
   });
 
-  it("schedules each streamed buffer once without per-chunk fades", async () => {
+  it("把解码块连续重采样到上下文采样率后按顺序排程", async () => {
     const { context, sources, gains } = audioContext();
     const scheduler = new TimelineAudioScheduler({ getContext: () => context });
     await scheduler.prepare([clip()]);
@@ -124,14 +174,21 @@ describe("TimelineAudioScheduler", () => {
     await flush();
 
     expect(mediabunny.state.inputs).toBe(1);
-    expect(sources).toHaveLength(3);
+    expect(sources.length).toBeGreaterThan(0);
     const starts = sources.map((source) => source.start.mock.calls[0]!.slice(0, 3) as number[]);
-    expect(starts).toHaveLength(3);
-    [0, 0.4, 0.8].forEach((when, index) => {
-      expect(starts[index]![0]).toBeCloseTo(when, 5);
-      expect(starts[index]![1]).toBeCloseTo(0, 5);
-      expect(starts[index]![2]).toBeCloseTo(0.4, 5);
-    });
+    expect(starts[0]![0]).toBeCloseTo(0, 4);
+    expect(starts[0]![1]).toBeCloseTo(0, 6);
+    for (let index = 1; index < starts.length; index += 1) {
+      // 相邻重采样块连续：下一块起点等于上一块起点 + 时长，中间无空隙/重叠。
+      expect(starts[index]![0]).toBeCloseTo(starts[index - 1]![0]! + starts[index - 1]![2]!, 4);
+      expect(starts[index]![1]).toBeCloseTo(0, 6);
+    }
+    const last = starts.at(-1)!;
+    expect(last[0]! + last[2]!).toBeCloseTo(1.2, 2);
+    // 交给 AudioBufferSourceNode 的缓冲必须已是上下文采样率，节点内不再重采样。
+    for (const source of sources) {
+      expect(source.buffer?.sampleRate).toBe(44_100);
+    }
     // 片段增益只在节点上设一次；缓冲区之间没有 setValueAtTime/ramp 增益台阶。
     const clipGains = gains.filter((gain) => gain !== gains[0]);
     for (const gain of clipGains) {
@@ -207,7 +264,7 @@ describe("TimelineAudioScheduler", () => {
     scheduler.seek(0.9, 2);
     await flush();
 
-    // 第二次起排从 source 0.9s 对应的缓冲位置继续；旧节点已停止。
+    // 第二次起排从 source 0.9s 所在的解码块（0.8s 起点）连续重采样后继续；旧节点已停止。
     const lastStart = sources.at(-1)!.start.mock.calls[0]!;
     expect(lastStart[0]).toBeCloseTo(0.5, 5);
     expect(lastStart[1]).toBeGreaterThanOrEqual(0);

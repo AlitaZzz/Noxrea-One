@@ -277,6 +277,14 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
+- 2026-12-06 修复时间线预览音频爆音（用户听感走查：“任何视频的音频都会有爆音，只放一个片段也是一样”；工作区未提交）：
+  - 根因：`AudioBufferSink` 按 AAC 解码帧逐块产出来源采样率（夹具 32 kHz）的 `AudioBuffer`，此前每块直接交给独立 `AudioBufferSourceNode`；`AudioContext` 为 44.1 kHz 时浏览器为每个节点单独重采样，相邻节点边界在重采样网格上留下单采样跳变，形成爆音。与片段数、lookahead、增益无关，单片段同样复现；导出按 5 s 分块逐缓冲排程存在同一缺陷。
+  - 修复：新增 `web/src/features/canvas/timeline/audio/audio-resampler.ts` 的 `StreamingAudioResampler`，跨解码块按目标采样率连续线性插值并按目标帧网格切块；预览 `audio-scheduler.ts` 与导出 `export/render.ts` 共用。导出分块将输出原点锚定到分块起点对应的源时间，使相邻 5 s 分块共享同一插值网格，边界不产生相位跳变。
+  - 合成复现：1024 帧 32 kHz 块排入 44.1 kHz 上下文时，部分块边界出现约 0.96 的二阶差分单采样尖峰（约每 160–320 ms 一次）；连续 32 kHz 单缓冲与连续重采样后的 44.1 kHz 块均干净（后者 maxD2 0.00269，440 Hz / 0.5 幅度正弦理论上界约 0.002）。
+  - 浏览器对照（外部可见 Chrome 158，隔离夹具 `mmxbhs39g8jwqn` 65 s 有声视频，AudioWorklet 捕获 master 输出，未改源码，页面内临时 instrumentation）：修复前 8 s 内 339 个 1024 帧 @32 kHz 源节点按时启动且排程边界连续，但捕获 peak 1.2215、2 个削顶样点、最大二阶差分 1.21865 恰位于缓冲边界（单采样尖峰）。修复后同夹具全部排程缓冲为 1410–1412 帧 @44.1 kHz（节点内不再重采样），peak 0.7638、削顶 0、最大二阶差分 0.20501（内容瞬态，不在缓冲边界），RMS 0.2220 vs 0.2221，内容未变。
+  - 回归测试：新增 `audio-resampler.test.ts` 3 例（跨块连续与边界二阶差分、origin 锚定、立体声逐通道）；`audio-scheduler.test.ts` 5 例改为 32 kHz 源 / 44.1 kHz 上下文并断言块间连续与上下文采样率；`export-render-truncation.test.ts` 5 例补真实音频 buffer 与 `createBuffer` 替身。13 例通过；`npx tsc --noEmit -p tsconfig.json` 通过；变更文件 ESLint 通过。
+  - 用户复验（2026-12-06）：按原走查复听，确认爆音消失（“爆音消失了”）。
+  - 仍未验证：其他源采样率组合仅单测/合成覆盖，未用真实夹具逐一走查；导出已使用同一重采样器并有单测，但未在浏览器完整导出后试听。
 - 2026-12-06 180s 连续视频长时播放补验（外部可见 Chrome 158；HEAD `473dce4c`；未修改业务代码）：
   - 夹具：本地生成 testsrc2 1280×720 30fps 180s H.264（17,840,861 字节，无音轨）；在项目列表新建隔离验收项目 `mxblauhq7g49tt`，经双击画布添加 1 个时间线节点（「未命名时间线」），在编辑器资产栏上传该视频并自动加入时间线，时长时间码 03:00:00。
   - 播放：从 00:00:04 播放至 03:00:00 用时 180s，播放按钮回到「播放」，编辑器保持挂载；`performance.memory.usedJSHeapSize` 57.5→48.48MB（采样区间 47.96–57.5MB；启动后稳定在约 48MB，无增长）；PerformanceObserver `longtask` 1 个（启动阶段 85ms），播放期间 0 个；页面 error / unhandledrejection / `console.error` 均为 0。
@@ -337,7 +345,7 @@ AudioScheduler (parallel)
 - 已实现并接入主路径：SourceStore、MasterClock、MediaSessionPool、session-worker、胶片条 URL/Range 帧源、PreviewScheduler、AudioScheduler、PlaybackEngine、WebGL2/Canvas2D compositor。TimelineEditor 已完全使用 PlaybackEngine；旧 `playback/`、`preview/engine.ts`、`preview/image-cache.ts`、`preview/scrub-session.ts` 及对应旧测试已删除，不保留旧预览/音频实现。
 - 播放：rAF 时钟 + 单飞视觉泵，落后只保留最新目标；同一时间点按底 → 顶合成全部可见视频轨，空图层清黑底。浏览器实测：点击播放后按钮进入“暂停”，时间从 00:00 连续推进到 00:01:13，连续截图画面不同，无控制台错误。
 - 拖动：拖动期间不再每次 pointermove 写 React 状态，播放头 DOM 与时间标签由 `applyPlayheadUi` 直接更新；PreviewScheduler 以持续 rAF 节拍 + 项目帧去重发送 scrub 请求，松手执行 exact settle。浏览器 120 次 pointermove 快速来回拖动实测：rAF 间隔 p50 17ms / p95 22ms / max 67ms，长任务 3 个（57–71ms）；拖动中时间标签连续变化，松手定位 00:16:05。（2026-12-06 优化：标尺层不再做 pointermove rAF 合并，调度器空闲时立即解码最新目标，方向反转中止在途旧方向请求；见「当前状态」验收 4 方向反转路径优化条。）
-- 音频：`AudioBufferSink` 流式读取、2 秒 lookahead / 500ms 补充、绝对时间整体排程，无逐块淡入淡出；pause/stop 使用 8ms ramp。单测覆盖排程、无逐块 gain 台阶、pause ramp、seek 重排与空音频失败路径（4/4）。真实听感与爆音回归未验证。
+- 音频：`AudioBufferSink` 流式读取、2 秒 lookahead / 500ms 补充、绝对时间整体排程，无逐块淡入淡出；pause/stop 使用 8ms ramp。解码块先经 `StreamingAudioResampler` 连续重采样到上下文采样率再排程（2026-12-06 爆音根因修复，见「当前状态」首条）。单测覆盖排程、块间连续、无逐块 gain 台阶、pause ramp、seek 重排与空音频失败路径（5/5）。用户已于 2026-12-06 复听确认爆音消失。
 - 2026-12-04 按 `specs/timeline-audio-separation.md` 同步（已确认，2026-12-05 已实现并随 `ddfd49af` 提交）：第 5 节第 7/8/10/11/12 条补充 `sourceAudioEnabled` 筛选、dB 片段增益公式（上限 10）、`AudioFrameRef.kind` 取 `source.kind`，新增第 13 条轻量增益预览通道与验收 14。验证：预览投影与导出 `audioClips` 一致性、dB 增益/静音、分离片段单次投影由单测覆盖；真实导出与实机听感见 `specs/timeline-audio-separation.md`「当前状态」。
 - 2026-12-04 音频事件投影修复（已实现，已随 `ddfd49af` 提交）：`playback-engine/types.ts` 的 `AudioFrameRef` 增加 `id` 与 `kind`；`playback-engine/document.ts` 的 `audioClips()` 改为遍历 `timelineLayout()`，音频轨片段全部进入投影，视频轨只接受 `isAudibleVideoSource()`，隐藏轨不排除，时间取 layout tick，增益/静音按 `track.volume * clip.volume`、`track.muted || clip.muted === true` 派生，事件 id 使用 `JSON.stringify([trackId, clipId])`；`playback-engine/playback-engine.ts` 的 `prepareAudio` 按 `clip.kind` 取源并保留事件 id。单测新增 `playback-engine-document.test.ts` 6 例（含预览/导出音频片段集合一致性）与 `playback-engine.test.ts` 的源种类用例。
 - 2026-12-04 跨文件一致性修正：`canvas-timeline-node.md` 顶部状态不再声称媒体引擎 Spec 已由用户确认，改为按目标架构替代并注明该 Spec 为草稿；10.27 第 6 条的预览机制描述改为音频事件投影并引用本文第 5 节；10.27 第 10 条技术影响的 `preview/engine.ts` 更新为 `playback-engine/document.ts`；`model.ts` 的 `TimelineClipRef` 注释改为复合身份并注明解析器要求文档内 ID 唯一。

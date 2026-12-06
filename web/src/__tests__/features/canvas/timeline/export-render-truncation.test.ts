@@ -32,10 +32,18 @@ const VIDEO_SRC = `1/aa/${"1".repeat(64)}`;
 const AUDIO_SRC = `1/ab/${"2".repeat(64)}`;
 
 /** 源打开顺序（与 plan.sources 插入序一致），MockInput 按序判定轨道类型 */
+interface HarnessAudioBuffer {
+  numberOfChannels: number;
+  length: number;
+  sampleRate: number;
+  duration: number;
+  getChannelData(channel: number): Float32Array;
+}
+
 const harness = vi.hoisted(() => ({
   kinds: [] as Array<"video" | "audio">,
   canvasFrames: [] as Array<{ timestamp: number; duration: number; canvas: unknown }>,
-  audioBuffers: [] as Array<{ timestamp: number; buffer: { duration: number } }>,
+  audioBuffers: [] as Array<{ timestamp: number; buffer: HarnessAudioBuffer }>,
 }));
 
 const fileAccess = vi.hoisted(() => ({
@@ -166,11 +174,33 @@ const ctxStub = {
   scale: vi.fn(),
 };
 
+function fakeAudioBuffer(duration: number, sampleRate = 48_000, numberOfChannels = 2): HarnessAudioBuffer {
+  const length = Math.round(duration * sampleRate);
+  return {
+    numberOfChannels,
+    length,
+    sampleRate,
+    duration: length / sampleRate,
+    getChannelData: () => new Float32Array(length),
+  };
+}
+
 class MockOfflineAudioContext {
   destination = {};
+  sampleRate = 48_000;
 
   createGain() {
     return { gain: { value: 1 }, connect: vi.fn() };
+  }
+
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): HarnessAudioBuffer {
+    return {
+      numberOfChannels,
+      length,
+      sampleRate,
+      duration: length / sampleRate,
+      getChannelData: () => new Float32Array(length),
+    };
   }
 
   createBufferSource() {
@@ -298,7 +328,7 @@ describe("时间线导出渲染 10.13.1 源截断", () => {
     harness.kinds = ["video", "audio"];
     harness.canvasFrames = videoFrames(60);
     // 音频只解码出 0.5 秒：覆盖不到片段出点（2 秒）
-    harness.audioBuffers = [{ timestamp: 0, buffer: { duration: 0.5 } }];
+    harness.audioBuffers = [{ timestamp: 0, buffer: fakeAudioBuffer(0.5) }];
 
     const plan = buildPlan(audioAdded.data);
 
@@ -339,7 +369,7 @@ describe("时间线导出渲染 10.13.1 源截断", () => {
 
     harness.kinds = ["video", "audio"];
     harness.canvasFrames = videoFrames(60);
-    harness.audioBuffers = [{ timestamp: 0, buffer: { duration: 2 } }];
+    harness.audioBuffers = [{ timestamp: 0, buffer: fakeAudioBuffer(2) }];
 
     const plan = buildPlan(audioAdded.data);
 
