@@ -214,7 +214,7 @@ AudioScheduler (parallel)
 ## 验收标准
 
 1. 播放启动：AudioContext suspended 时画面按墙钟前进；resume 后不跳时间、不冻结。
-2. 播放稳定：60Hz 下 24/30fps 素材不重复提交同一源帧；主时钟偏差稳定在一个帧内。
+2. 播放稳定：60Hz 下 24/30fps 素材不重复提交同一源帧的解码请求（同一源帧最多解码一次；时间线帧率高于源帧率时，同一源帧可按 `current`/`next` 复用上屏多次）；主时钟偏差稳定在一个帧内。
 3. 音频：播放/暂停/seek/拖动后无硬切爆音；master volume 与 mute 生效；未静音的视频轨片段与隐藏但未静音的视频轨片段均能发声；静音轨道/片段保持静音；图片和 `hasAudio === false` 的视频不产生音频事件。
 4. 快速拖动：同一片段内 200px/s 往返 20 次，首个朝新方向的帧 p95 ≤50ms；精确帧最终上屏。
 5. 请求模型：每帧最多一个 scrub/anchor 视觉请求；一次 pointer 更新不产生两路解码。
@@ -269,6 +269,7 @@ AudioScheduler (parallel)
 13. 2026-12-06 用户确认验收 4 的「首个近似帧」按「首个朝新方向的帧」判定，并选择保留 50ms 阈值、优化方向反转路径（不调整阈值）。优化后同源热拖动该值两轮 p95 29.2ms / 23.9ms，验收 4 已达成；根因、修复与证据见「当前状态」2026-12-06 验收 4 方向反转路径优化条。验收 4 达成不代表其余验收项全部完成，Spec 仍为「已确认」。
 14. 2026-12-06 用户确认 `specs/timeline-backward-prefill.md` 为第一阶段实施依据：后退拖动/连续 ← 使用方向感知的块滚动预填，播放头帧缓存按该 Spec 第 4 节「缓存容量与正确性」第 2 条扩容；不引入近似帧，验收 21 不变。该确认不表示已实现，全部验收通过且代码提交后方可由用户设为「已实现」。
 15. 2026-12-06 用户确认验收 14 的口径：拖动与取消期间不调用 `setDocument`，不重建源或排程；`pointerup` 提交按正常编辑更新文档一次，且不重启音频。验收 14 已按该措辞修订，验收证据按此口径通过。
+16. 2026-12-06 用户确认验收 2 的 24fps 判定口径：「不重复提交同一源帧」指不向解码器重复提交/解码同一源帧；时间线帧率高于源帧率时，同一源帧可因 `current`/`next` 复用上屏多次。验收 2 已按该口径改写；24fps 分支证据见「当前状态」2026-12-06 补验条。
 
 ## 待确认事项
 
@@ -278,6 +279,12 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
+- 2026-12-06 验收 2（24fps 分支）、3（图片/无音轨）、6（sink/iterator 复用）、8（签名过期模拟）补验（HEAD `aa7f8729`，工作区干净；外部可见 Chrome 158，测试项目 `mxbsq2v7ic2bos`、图片夹具 `mmxbgs7ni9ga8q`；页面与 Worker 内 CDP instrumentation，未修改业务代码）：
+  - 验收 2（24fps）：本地生成 1280×720 24fps 8s H.264（`-an`，ffprobe 确认 24/1、192 帧），加入 `mxbsq2v7ic2bos` 的 8–16s 与 16–24s 两个片段。从 8.2s 播放 6s：rAF 采样 361 次；播放帧请求 181、上屏 181，时间线帧序号无重复；主时钟最大偏差 18.695ms（小于单帧 33.33ms）；音频排程跨度 5979.14ms。Worker 路径 `frame.path.next` 144 / `current` 37 / `ring` 0 / `seek` 0：无重复解码提交；6s 内解码源帧 145 个（源时间步长约 41.7ms），181 次上屏中 36 次是同一源帧的第二次上屏（每个重复帧恰两次、无三次），来自 `current` 命中；`compositor.dedupe` 3。前一轮（180 请求/上屏、145 解码帧、35 次重复、偏差约 20.05ms）结果一致。**判定口径**：验收 2 的「不重复提交同一源帧」按「不向解码器重复提交/解码同一源帧」判定；30fps 时间线呈现 24fps 源必然出现每帧 1–2 次上屏，若按「不重复上屏」判定则该分支在数学上不可能成立。2026-12-06 用户确认按该口径（已确认决策 16），验收 2 已按该措辞修订并判定通过。
+  - 验收 3（图片/`hasAudio === false`）：图片夹具 `mmxbgs7ni9ga8q` 的「验收-180s单片段」（180s、单图片片段）：`document.audioClips()` 为 0 个音频事件，0/60/120/179s 的 `visualAt` 均为 image；从 0 播放 2s 上屏 61 帧，`audio.bufferScheduled` / `audio.stopFade` / `audio.sourceStart` 均为 0，`engine.audio.sinks` 前后为空。24fps 源 `66dce074-…` 为 `-an` 视频：全文档 `audioClips()` 的 4 个事件（e4ac07a9、7bd8e131、2c7b0a62、22355f2d）均非该源；在仅该源可见的 9–11s 播放 2s 上屏 61 帧，音频排程/停止淡出/源启动均为 0，未打开该源的音频 sink。测量限制：播放期间 master gain 置 0（不影响排程计数与 sink 观测）；未重复做真实听感。
+  - 验收 6（倒退 seek）：在预览 Worker 的 Turbopack chunk 上以 CDP `Debugger.setBreakpointByUrl` 对 `session.sink = createSink(...)`（sink 重建）、`sources.set/delete`（源创建/关闭）、`seekToTime`、`fillBackward` 设置断点并自动恢复；三个 session-worker 实例中，预览实例以远跳时 `seekToTime` 命中识别。2s 窗口内往返：4s↔5s 三轮、双层视频（跨度 1s，处于 2s 顺序窗口内），12 个帧请求路径为 `ring 6 / current 4 / iterate 2 / fill 0 / seek 0`；`sinkRebuild`、`sourceCreate`、`sourceClose`、`seekToTime`、`fillBackward` 命中均为 0。超窗 re-seek：从 5s seek 到 23s（24fps 源 sourceTime 7，距其上次解码位置 3s），1 个请求路径 `seek 1`，`seekToTime` 命中 1（断点正控制），sink/源创建/源关闭/回填命中均为 0；随后回到 4s，两个非活动源 2 个请求均命中 `ring`，证明远跳未关闭其源会话与播放头缓存。预热阶段 `sourceCreate` 命中 1 次（预热期间首次使用的源），验证断点有效。测量限制：`sourceClose` / `sinkRebuild` 断点本轮无正控制（`closeSource` 仅在同 Worker >4 源 LRU 或 dispose 时触发，dispose 会先 `terminate()`；本轮无几何变化触发 sink 重建），两个断点均解析到打包脚本中的唯一有效位置，同一机制的 `seekToTime` / `sourceCreate` 断点正常命中；未覆盖 >4 源 LRU 淘汰场景。断点会短暂暂停 Worker 后立即恢复，未记录该开销对时序的影响。
+  - 验收 8（签名过期模拟）：整页重载并置 master 静音，CDP `Network.setBlockedURLs` 阻断 MinIO 主机；打开编辑器后 4 个源条目 `version` 均为 `cached`，播放前 `source.cacheHit` 4 / `cacheMiss` 0 / `resolve` 0；播放 3s 上屏 91 帧、`source.memoryHit` 4、`audio.bufferScheduled` 188、最新 3.001s、0 取消。阻断期间 23 个 MinIO `.webp` 缩略图请求失败（胶片条派生请求），播放源未发起任何网络请求。限制：这是「已缓存后源主机不可达」的模拟，不是真实等待 3600s 签名过期后的 403；结论依赖「缓存命中后不再解析/拉取远端地址」的既有代码与单测，Worker 不解析远端地址的既有证据（decode 消息携带 Blob、无 URL）继续有效。
+  - 夹具与状态：`mxbsq2v7ic2bos` 新增 24fps 素材与 2 个 8s 片段（总长 24s），保留作夹具；两个编辑器均已关闭，页面 `window.__engine` 已删除；轨道静音/可见性、master gain、播放头已恢复，未改动其他用户项目。测量限制：验收 2/3 的播放/seek 由页面内 API 与合成事件驱动；未采集真实指针设备数据。
 - 2026-12-06 验收 2/3/14 补验（HEAD `87de8631`，工作区干净；外部可见 Chrome 158，测试项目 `mxbsq2v7ic2bos`；页面内 instrumentation，未修改业务代码）：
   - 验收 2（播放稳定，30fps）：8s 双层时间线从 0 播放 6s；rAF 采样 360 次（约 60Hz），播放帧请求 180 个、上屏 180 个，各自均无重复帧序号；两层源的 180 个播放源时间均不重复；主时钟最大偏差 15.19ms（小于单帧 33.33ms）；音频排程跨度 5979.14ms；播放期间无请求取消。未测 24fps：现有夹具为 30fps、`TIMELINE_FPS` 为 30，本轮未构造 24fps 源。
   - 验收 3（master 音量/静音、隐藏轨发声）：`AudioParam.value` 不反映已排程自动化，改用接在 `engine.audio.master` 的 `AnalyserNode` 测实际输出 RMS：master gain 1 / 0.25 / 0 时 RMS 为 0.06278 / 0.01555 / 0（0.25 相对 1 为 0.2475）；UI「静音预览监听」静音后 0、取消后 0.06250。视频轨 2 解除静音后隐藏，隐藏期间其音频事件保持在与视频轨 1 并列的 active/queued；静音视频轨 2 后其事件移出 active/queued，视频轨 1 保留；音频轨 1/2 静音时其事件不在 active/queued。图片与 `hasAudio === false` 源本轮未重跑浏览器播放，由既有单测覆盖。
