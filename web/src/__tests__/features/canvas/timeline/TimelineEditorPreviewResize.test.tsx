@@ -1,0 +1,257 @@
+// @vitest-environment jsdom
+/**
+ * 预览 backing 重建不得闪空：canvas 尺寸变化会清空画布，暂停态必须在
+ * resize 后同步重绘保留帧，再等待异步精确帧（对齐 OpenCut 的 resize 行为）。
+ */
+import "@/lib/i18n/config";
+
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+const engineState = vi.hoisted(() => ({
+  present: null as null | ((frames: unknown[], target: unknown, retained: boolean) => void),
+  redraw: vi.fn(),
+}));
+
+vi.mock("@/features/canvas/timeline/playback-engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/canvas/timeline/playback-engine")>();
+  class PlaybackEngine {
+    constructor(options: { sink: { present: (frames: unknown[], target: unknown, retained: boolean) => void } }) {
+      engineState.present = options.sink.present;
+    }
+    setDocument() {}
+    getTime() { return 0; }
+    getDuration() { return 2; }
+    seek() { return Promise.resolve(); }
+    step() { return Promise.resolve(); }
+    cancelPreRoll() {}
+    beginScrub() { return Promise.resolve(); }
+    updateScrub() { return Promise.resolve(); }
+    endScrub() { return Promise.resolve(); }
+    cancelScrub() {}
+    pause() {}
+    isPlaying() { return false; }
+    play() { return Promise.resolve(); }
+    setMasterGain() {}
+    redraw() {
+      engineState.redraw();
+      compositorState.calls.push("redraw");
+    }
+    dispose() {}
+  }
+  return { ...actual, PlaybackEngine };
+});
+
+const compositorState = vi.hoisted(() => ({
+  calls: [] as string[],
+  rendered: [] as { width: number; height: number }[],
+}));
+
+vi.mock("@/features/canvas/timeline/compositor/compositor", () => ({
+  TimelineCompositor: class {
+    resize() { compositorState.calls.push("resize"); }
+    render(descriptor: { width: number; height: number }) {
+      compositorState.calls.push("render");
+      compositorState.rendered.push({ width: descriptor.width, height: descriptor.height });
+    }
+    dispose() {}
+  },
+}));
+
+vi.mock("@/features/canvas/timeline/media-session", () => ({
+  MediaSessionPool: class {
+    dispose() {}
+  },
+}));
+vi.mock("@/features/canvas/timeline/source", () => ({
+  SourceStore: class {},
+  CacheStorageSourceCache: class {},
+}));
+vi.mock("@/features/canvas/timeline/editor/TimelineTracks", () => ({
+  TimelineTracks: () => null,
+}));
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...await importOriginal<typeof import("react-i18next")>(),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock("@/components/ui/use-app-feedback", () => ({
+  useAppFeedback: () => ({
+    message: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warning: vi.fn() },
+    notification: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warning: vi.fn() },
+  }),
+}));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ projectId: "project-preview-resize" }),
+}));
+vi.mock("@/features/canvas/persistence/save-manager", () => ({
+  saveManager: { setTransientUnsaved: vi.fn() },
+  flushAndWait: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),
+  checkTimelineExportSupport: vi.fn(() => new Promise(() => {})),
+}));
+
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
+import { createEmptyTimelineData, createTimelineClipTransform } from "@/features/canvas/timeline/model";
+import { NODE_TYPE } from "@/lib/constants";
+
+const NODE_ID = "timeline-preview-resize";
+
+const rafQueue: FrameRequestCallback[] = [];
+
+class CapturingResizeObserver {
+  static instances: CapturingResizeObserver[] = [];
+  constructor(private readonly callback: ResizeObserverCallback) {
+    CapturingResizeObserver.instances.push(this);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  emit(): void {
+    this.callback([], this as unknown as ResizeObserver);
+  }
+}
+
+/** 逐层执行 rAF 队列；时间戳取远大于 debounce 的值，保证 backing 立即重建。 */
+function flushRaf(): void {
+  let guard = 0;
+  let timestamp = performance.now() + 1000;
+  while (rafQueue.length > 0 && guard < 20) {
+    const callbacks = rafQueue.splice(0);
+    timestamp += 200;
+    for (const callback of callbacks) callback(timestamp);
+    guard += 1;
+  }
+}
+
+function mountEditor(): HTMLElement {
+  const data = createEmptyTimelineData("预览缩放重绘测试");
+  act(() => {
+    useCanvasStore.setState({
+      nodes: [{
+        id: NODE_ID,
+        type: NODE_TYPE.TIMELINE,
+        position: { x: 0, y: 0 },
+        data,
+        selected: true,
+      } as never],
+      timelineNodeId: NODE_ID,
+    });
+  });
+  render(
+    <TooltipProvider>
+      <TimelineEditor nodeId={NODE_ID} initialData={data} onClose={vi.fn()} />
+    </TooltipProvider>,
+  );
+  return screen.getByLabelText("timeline.preview.canvas");
+}
+
+function retainedPresent(): void {
+  const target = {
+    time: 0,
+    frame: 0,
+    quality: "exact",
+    layers: [{
+      sourceTime: 0,
+      source: { id: "source-image", kind: "image" },
+      clipId: "clip-image",
+      trackId: "track-video",
+      displayWidth: 1080,
+      displayHeight: 1920,
+      transform: createTimelineClipTransform(),
+      opacity: 1,
+      sampleWidth: 880,
+      sampleHeight: 495,
+    }],
+  };
+  const frames = [{
+    mediaId: "source-image",
+    sourceTime: 0,
+    quality: "exact",
+    bitmap: { width: 540, height: 960 },
+    width: 540,
+    height: 960,
+    close: vi.fn(),
+  }];
+  act(() => {
+    engineState.present?.(frames, target, true);
+  });
+}
+
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    rafQueue.push(callback);
+    return rafQueue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  CapturingResizeObserver.instances = [];
+  rafQueue.length = 0;
+  compositorState.calls.length = 0;
+  compositorState.rendered.length = 0;
+  engineState.redraw.mockClear();
+  useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
+  useCanvasStore.setState({ nodes: [] });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
+  useCanvasStore.setState({ nodes: [] });
+});
+
+describe("预览 backing 重建后的重绘顺序", () => {
+  it("暂停态 resize 后先用保留帧同步重绘，再等待精确帧", () => {
+    const canvas = mountEditor();
+    const stage = canvas.parentElement as HTMLElement;
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 880 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 495 });
+
+    // 建立暂停态保留帧（正常来自 scheduler 的 present 回调）。
+    retainedPresent();
+    compositorState.calls.length = 0;
+    compositorState.rendered.length = 0;
+
+    // 舞台尺寸变化：ResizeObserver → rAF 重测画框 → 防抖 backing 重建。
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 450 });
+    act(() => {
+      CapturingResizeObserver.instances.at(-1)?.emit();
+      flushRaf();
+    });
+
+    // backing 清空后必须立刻重绘保留帧；engine.redraw 的精确帧是异步的。
+    expect(compositorState.calls).toEqual(["resize", "render", "redraw"]);
+    expect(engineState.redraw).toHaveBeenCalledTimes(1);
+    // 重绘使用新画框尺寸，不是旧 backing 尺寸。
+    expect(compositorState.rendered.at(-1)).toEqual({ width: 800, height: 450 });
+  });
+
+  it("全屏等立即重建路径同样先重绘保留帧", () => {
+    const canvas = mountEditor();
+    const stage = canvas.parentElement as HTMLElement;
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 880 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 495 });
+
+    retainedPresent();
+    compositorState.calls.length = 0;
+    compositorState.rendered.length = 0;
+
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 675 });
+    act(() => {
+      document.dispatchEvent(new Event("fullscreenchange"));
+      flushRaf();
+    });
+
+    expect(compositorState.calls).toEqual(["resize", "render", "redraw"]);
+    expect(compositorState.rendered.at(-1)).toEqual({ width: 1200, height: 675 });
+  });
+});

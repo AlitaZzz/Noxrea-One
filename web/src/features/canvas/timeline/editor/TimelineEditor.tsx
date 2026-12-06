@@ -1349,6 +1349,17 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     let pendingBacking: { width: number; height: number; dpr: number } | null = null;
     let lastBackingChange = 0;
 
+    // 重建 backing 会清空画布；精确帧要经异步取帧才能到屏。暂停态先按新画框
+    // 同步重绘保留帧，避免 resize 后出现一帧或多帧空白（OpenCut 同语义）。
+    const repaintRetainedAfterResize = (): void => {
+      const retained = retainedPreviewFramesRef.current;
+      // 播放态不保留位图（scheduler 已关闭），必须用引擎权威状态判断，
+      // 不能只依赖 React state 同步的 playingRef。
+      if (!retained || playingRef.current || exportingRef.current) return;
+      if (controllerRef.current?.isPlaying()) return;
+      renderPreviewFrames(retained.frames, retained.target);
+    };
+
     const runBacking = (timestamp: number): void => {
       backingRaf = null;
       if (!pendingBacking) return;
@@ -1360,6 +1371,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       pendingBacking = null;
       frameSizeRef.current = next;
       compositorRef.current?.resize(next.width, next.height, next.dpr);
+      repaintRetainedAfterResize();
       engine.redraw();
     };
 
@@ -1400,6 +1412,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         pendingBacking = null;
         frameSizeRef.current = { width: frame.width, height: frame.height, dpr };
         compositorRef.current?.resize(frame.width, frame.height, dpr);
+        repaintRetainedAfterResize();
         engine.redraw();
         return;
       }
