@@ -226,7 +226,7 @@ AudioScheduler (parallel)
 11. 降级：WebGL2/Canvas2D/Null 均不崩溃；导出、快捷键、时间线数据模型无回归。
 12. 走查：同源拖动、跨源拖动、2视频+2音频、纯图片、首次无 anchor、采样中拖动、取消拖动、明暗主题。
 13. 音频投影一致性：同一文档下，预览投影产出的音频事件与导出计划 `audioClips` 的片段集合一致（忽略各自结构差异）；起点/终点按 layout tick 口径一致，增益按 `track.volume * 10^(clip.volume/20)`、静音按 `track.muted || clip.muted === true` 的派生口径一致；视频轨片段按 `sourceAudioEnabled !== false` 筛选；同一素材分割成两段后两段都能独立排程。
-14. 音量线预览通道：拖动期间按事件 id 更新已排队与在途 `GainNode`，之后进入 lookahead 的同一片段也使用覆盖值；提交/取消后覆盖值清除，不泄漏到下一次播放；全过程不调用 `setDocument`、不重建源或排程。
+14. 音量线预览通道：拖动期间按事件 id 更新已排队与在途 `GainNode`，之后进入 lookahead 的同一片段也使用覆盖值；提交/取消后覆盖值清除，不泄漏到下一次播放；拖动与取消期间不调用 `setDocument`，不重建源或排程；提交按正常编辑更新文档一次，且不重启音频。
 15. 默认变换（`positionX/Y = 0`、`scaleX/Y = 1`、`rotate = 0`）下，16:9 画框 + 9:16 位图：基础矩形宽高比等于位图宽高比，水平居中，左右透明；16:9 + 16:9 铺满；9:16 画框 + 16:9 位图上下透明；WebGL2 与 Canvas2D 对同一 descriptor 的绘制矩形一致（取整误差内）；导出同一层相对矩形一致。带 `transform`/`opacity` 的预览/导出一致性由 `specs/canvas-timeline-preview-editing.md` 验收覆盖。
 16. DPR/backing/画框逻辑尺寸变化时，基础矩形与 `transform` 的相对几何保持一致（只按画框逻辑尺寸等比缩放），不出现某层被拉伸；backend 按 `backing/descriptor` 比例映射，不假定 descriptor 等于 CSS 尺寸；同 descriptor 去重与 `compositor.resize` 语义不变；舞台裁剪与传输条隔离由 `canvas-timeline-node.md` 10.31 验收覆盖。
 17. 透明 PNG 层内 alpha：同一画框叠加含不透明、半透明、全透明区域的 RGBA 位图，WebGL2 与 Canvas2D 的合成像素一致（取整误差内）；半透明像素按预乘 alpha 与下层混合，不出现二次预乘；不透明与全透明像素保持期望值。导出同一半透明图层保留 alpha，合成关系与预览 Canvas2D 一致（编码损失内）。
@@ -268,6 +268,7 @@ AudioScheduler (parallel)
 12. 2026-12-06 用户确认本 Spec 状态为「已确认」：目标架构、模块边界与验收标准获批，可开始实施；第 4 节第 8 条的步进上屏修正与「当前状态」记录纳入本次确认范围。「已确认」不等同于「已实现」：实现代码尚未提交，剩余验收项仍需逐项确认，全部满足后才能由用户设置「已实现」。（2026-12-06 更新：实现代码已随 `602756a5` 提交并推送；仍不得按「已实现」对待，剩余验收项与缺口见「当前状态」首条。）
 13. 2026-12-06 用户确认验收 4 的「首个近似帧」按「首个朝新方向的帧」判定，并选择保留 50ms 阈值、优化方向反转路径（不调整阈值）。优化后同源热拖动该值两轮 p95 29.2ms / 23.9ms，验收 4 已达成；根因、修复与证据见「当前状态」2026-12-06 验收 4 方向反转路径优化条。验收 4 达成不代表其余验收项全部完成，Spec 仍为「已确认」。
 14. 2026-12-06 用户确认 `specs/timeline-backward-prefill.md` 为第一阶段实施依据：后退拖动/连续 ← 使用方向感知的块滚动预填，播放头帧缓存按该 Spec 第 4 节「缓存容量与正确性」第 2 条扩容；不引入近似帧，验收 21 不变。该确认不表示已实现，全部验收通过且代码提交后方可由用户设为「已实现」。
+15. 2026-12-06 用户确认验收 14 的口径：拖动与取消期间不调用 `setDocument`，不重建源或排程；`pointerup` 提交按正常编辑更新文档一次，且不重启音频。验收 14 已按该措辞修订，验收证据按此口径通过。
 
 ## 待确认事项
 
@@ -277,12 +278,17 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
-- 2026-12-06 修复播放中点击轨道眼睛/静音/音量触发音频整段重启的爆音（用户报障“播放的时候，点击眼睛和声音按钮，会有爆音”；批准“按方案修复”；工作区未提交）：
+- 2026-12-06 验收 2/3/14 补验（HEAD `87de8631`，工作区干净；外部可见 Chrome 158，测试项目 `mxbsq2v7ic2bos`；页面内 instrumentation，未修改业务代码）：
+  - 验收 2（播放稳定，30fps）：8s 双层时间线从 0 播放 6s；rAF 采样 360 次（约 60Hz），播放帧请求 180 个、上屏 180 个，各自均无重复帧序号；两层源的 180 个播放源时间均不重复；主时钟最大偏差 15.19ms（小于单帧 33.33ms）；音频排程跨度 5979.14ms；播放期间无请求取消。未测 24fps：现有夹具为 30fps、`TIMELINE_FPS` 为 30，本轮未构造 24fps 源。
+  - 验收 3（master 音量/静音、隐藏轨发声）：`AudioParam.value` 不反映已排程自动化，改用接在 `engine.audio.master` 的 `AnalyserNode` 测实际输出 RMS：master gain 1 / 0.25 / 0 时 RMS 为 0.06278 / 0.01555 / 0（0.25 相对 1 为 0.2475）；UI「静音预览监听」静音后 0、取消后 0.06250。视频轨 2 解除静音后隐藏，隐藏期间其音频事件保持在与视频轨 1 并列的 active/queued；静音视频轨 2 后其事件移出 active/queued，视频轨 1 保留；音频轨 1/2 静音时其事件不在 active/queued。图片与 `hasAudio === false` 源本轮未重跑浏览器播放，由既有单测覆盖。
+  - 验收 14（音量线轻量预览通道，audio-a 片段，合成 PointerEvent）：拖动至 −60 dB 时覆盖值 0.001 进入 `previewGains`；一次 `applyQueuedGain` 将该事件的 48 个已排队节点更新为 0.001，拖动后新进入 lookahead 的 53 个块以 0.001 启动（拖动前已启动的 77 个块保持 1）；拖动期间 `documentGeneration` 与 engine/audio session 不变、`audio.stopFade` 不增、`audio.resync` 为 0，已排队节点 33/48 自然保留（未重建）。Escape 取消后 `previewGains` 清空、滑杆回到 0 dB、已排队节点增益回到 1，文档与 session 不变。提交后片段增益写为 0.001，`documentGeneration` +1（`setClipVolume` 的编辑语义），音频 session、`audio.stopFade`、`audio.resync` 均不变；撤销恢复增益 1 与 0 dB。验收 14 原文「全过程不调用 `setDocument`」与 §6.8「`pointerup` 提交一次 `setClipVolume`」存在口径歧义；2026-12-06 用户确认按「拖动/取消不调用 `setDocument`，提交按正常编辑更新文档一次且不重启音频」修订验收 14 措辞（已确认决策 15），本条证据按该口径通过。
+  - 测量限制与状态恢复：音量线由合成 `PointerEvent` 驱动，不是真实指针设备；验收 14 期间 master gain 置 0，未做听感；验收 3 未重复覆盖纯图片/无音轨源的浏览器播放。测试项目轨道静音/可见性、master gain、预览静音与播放头已恢复，文档内容与初始一致；验收脚本恢复轨道状态产生的历史步骤保留（最终 `documentGeneration` 38），历史栈未还原。
+- 2026-12-06 修复播放中点击轨道眼睛/静音/音量触发音频整段重启的爆音（用户报障“播放的时候，点击眼睛和声音按钮，会有爆音”；批准“按方案修复”；已随 `87de8631` 提交并推送）：
   - 根因：引擎以 `timelineStructureKey` 统一决定文档刷新，该键只排除 `transform`/`opacity`，静音、音量、可见性、轨道名等都会触发 `refreshDocument`；旧实现播放中每次刷新都重新 `prepareAudio`、`sessionId += 1` 并对 `TimelineAudioScheduler.start(clock.now())`。`start()` → `resetPlayback()` → `stopSources()` 以约 8 ms 淡出停掉全部在途源，随后从当前源时间满增益重新起播，形成阶跃。眼睛切换不改变音频投影（§5.7 隐藏视频轨仍参与混音），重启本无必要。修复前浏览器 50 ms 窗口测得 mute 176 stops/147 starts、unmute 135/204、hide 188/204、show 180/204。
   - 修复：`playback-engine/document.ts` 新增 `audioTimelineKeyOf`（id/sourceId/kind/src/timelineStart/timelineEnd/sourceStart）与 `audioGainKeyOf`（id/gain/muted）；`PlaybackEngine.refreshAudio` 只在音频时间线/源变化时 prepare + restart，纯增益/静音变化只 `audio.prepare` 更新在途状态，不递增 session；可见性/轨道名/transform 等不触碰音频。`TimelineAudioScheduler.prepare` 对比前后片段，增益/静音变化对在途 GainNode 做 10 ms `linearRampToValueAtTime`，播放中补排后续块；`startBuffer` 读取当前片段状态；静音片段首次解除静音且尚未进入排程时首块 10 ms 淡入；`previewGain` 按 mute 生效。音频刷新与视觉源准备并行。
   - 回归测试：`audio-scheduler.test.ts` 新增 2 例（静音/音量仅更新在途节点不重建/停止；静音片段首次解除静音补排并首块淡入）；`playback-engine.test.ts` 新增 1 例（可见性变化不 prepare/不 restart，静音只 prepare 不 restart，时间/源变化才 restart）。timeline Vitest 66 文件 / 813 用例、架构测试 7 文件 / 56 用例、`npx tsc --noEmit -p tsconfig.json`、变更文件 ESLint 均通过。
   - 浏览器复验（外部可见 Chrome 158，项目 `mxbsq2v7ic2bos`，播放中 50 ms 窗口）：修复后静音/取消静音/隐藏/显示四次操作 stop 均为 0，start 均为自然排程新增（116/140/132/136，50 ms 窗口内 20–24 个），时间码 1.06→4.00 s 连续，0 页面错误；mute 记录 48 次 `linearRampToValueAtTime(0, ...)`、unmute 49 次 `(1, ...)`，确认走 GainNode。用户已于 2026-12-06 试听确认：播放中切换静音/取消静音、隐藏/显示均无爆音（“试听了，没有问题”）。
-  - 仍未实现/未验证：真正的时间线或源变化仍会重启并从当前源时间满增益起播（可选 master 10 ms 淡入未做），本次未用听感覆盖新增/移动片段场景；音量滑杆只由单测覆盖，未在浏览器试听；可见性/轨道名变化仍会触发视觉文档重建（音频已解耦，不再造成爆音），视觉键拆分未做。
+  - 仍未实现/未验证：真正的时间线或源变化仍会重启并从当前源时间满增益起播（可选 master 10 ms 淡入未做），本次未用听感覆盖新增/移动片段场景；音量线预览的 GainNode 更新已于同日浏览器验证（见验收 14 条），但未试听，检查器音量滑杆仍只由单测覆盖；可见性/轨道名变化仍会触发视觉文档重建（音频已解耦，不再造成爆音），视觉键拆分未做。
 - 2026-12-06 修复导出音频 5 s 分块边界瞬态（用户要求“修复”；工作区未提交）：
   - 发现（前次导出音频验证）：排程爆音修复后解码导出成片，在每个 5 s 分块边界后约 20 ms 出现幅度下沉与相位扰动（包络 0.040 vs 相邻 0.062，约 −3.8 dB；对齐后残差 max 0.0456）。源文件同位置解码干净，确认由导出引入，与片段数、重采样器和排程无关。
   - 根因：mediabunny `AudioBufferSink.buffers(start, end)` 从请求区间内首个关键包开始解码，不向前多解；AAC 首包缺少前序帧的 MDCT overlap 状态，首个解码包从零 ramp（源 32 kHz 约 32 ms，48 kHz 输出网格一帧 21.3 ms）。导出每 5 s 分块重新发起解码请求，ramp 落在每块块首。预编码 PCM 捕获显示第二块起点 0–1024 帧残差 RMS 0.0132 / max 0.0461，而普通 OfflineAudioContext 控制组逐样点一致，排除渲染与重采样路径。
