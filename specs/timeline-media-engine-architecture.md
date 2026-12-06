@@ -1,6 +1,6 @@
 # Timeline Media Engine Architecture（时间线媒体引擎架构重构）
 
-状态：已实现（2026-12-04 起草；2026-12-05 补充第 6 节预览合成坐标与每层 contain 契约，并增补第 4 节精确定位近似帧质量门控，2026-12-05 用户确认并实现；2026-12-05 用户确认第 4 节连续步进改为双向播放头帧缓存 + 连续 exact 步进的建议参数并授权实现；2026-12-06 用户确认本 Spec 状态为已确认；2026-12-06 全部验收通过、实现代码已提交推送（HEAD `1a759bfc`），用户确认设为已实现）。用户已明确放弃在当前实现上继续缝补，要求对齐 OpenReel/OpenCut classic 的优点完整重构媒体引擎；目标架构与模块边界已实现，验收标准均已通过。「待确认事项」中的实现细节仍按该节继续确认。确认不等同于数据库变更、生产部署、提交或推送授权。实现进度与验证结果见「当前状态」。
+状态：已实现（2026-12-04 起草；2026-12-05 补充第 6 节预览合成坐标与每层 contain 契约，并增补第 4 节精确定位近似帧质量门控，2026-12-05 用户确认并实现；2026-12-05 用户确认第 4 节连续步进改为双向播放头帧缓存 + 连续 exact 步进的建议参数并授权实现；2026-12-06 用户确认本 Spec 状态为已确认；2026-12-06 全部验收通过、实现代码已提交推送（HEAD `1a759bfc`），用户确认设为已实现；2026-12-06 远跳反馈 Spec `specs/timeline-far-jump-feedback.md` 实现并验收通过，用户设为「已实现」，本文第 4 节第 2/4/5 条与验收 21 已改为引用该 Spec）。用户已明确放弃在当前实现上继续缝补，要求对齐 OpenReel/OpenCut classic 的优点完整重构媒体引擎；目标架构与模块边界已实现，验收标准均已通过。「待确认事项」中的实现细节仍按该节继续确认。确认不等同于数据库变更、生产部署、提交或推送授权。实现进度与验证结果见「当前状态」。
 
 > 本文是时间线预览、轨道图、播放头拖动、视频/音频解码的顶层替代 Spec。旧 Spec 中与本文冲突的预览、拖动、解码、合成规则均被本文替代；不再保留旧实现兼容层。
 
@@ -112,10 +112,10 @@ AudioScheduler (parallel)
 ### 4. PreviewScheduler：拖动与精确 settle
 
 1. 每帧最多向 MediaSessionPool 发一个视觉请求；拖动中不得同时发 scrub 和 anchor。
-2. 拖动中若已有在飞 scrub 请求，允许它完成并作为 stale 帧提交；最新目标只保留一个 pending 请求。
+2. 拖动中的在飞 scrub 请求、allowStale 与方向 / 组成 / 远距离抢占按 `specs/timeline-far-jump-feedback.md` 第 3 节「抢占与 allowStale」执行；本文只保留每帧最多一个视觉请求与最新目标单 pending 的单飞前提。
 3. 精确帧目标匹配当前播放头时优先提交；迟到近似帧不得覆盖已有精确帧。
-4. **仅 exact settle / seek** 在 20ms 内没有精确帧且 2s 内有 anchor 时，绘制 anchor；精确帧到达后覆盖。scrub 与播放均不使用 anchor：拖动期间保持当前画面，直到 scrub 帧到达（2026-12-06 取消 scrub anchor，避免采样 anchor 早于目标上屏后再被精确帧向前覆盖）。**精确定位质量门控**：exact settle / seek 的目标与当前已上屏画面相差不超过 1 帧时，保持当前画面，不绘制 anchor；目标更远时，仅当每一图层的 anchor 都比当前已上屏帧严格更接近目标才绘制（任一层缺少 anchor 时仍不上屏）。没有当前画面时不受此限制。
-5. 松手时按最终时间发起一次 exact settle；即使与最后轻预览时间相同也必须确认最终精确帧。
+4. **仅 exact settle / seek** 在 20ms 内没有精确帧且 2s 内有 anchor 时，绘制 anchor；精确帧到达后覆盖。scrub 与播放均不使用 anchor：拖动期间保持当前画面，直到 scrub 帧到达（2026-12-06 取消 scrub anchor，避免采样 anchor 早于目标上屏后再被精确帧向前覆盖）。**精确定位质量门控**：exact settle / seek 的目标与当前已上屏画面相差不超过 1 帧时，保持当前画面，不绘制 anchor；目标更远时，仅当每一图层的 anchor 都比当前已上屏帧严格更接近目标才绘制（任一层缺少 anchor 时仍不上屏）。没有当前画面时不受此限制。正向远跳且请求走渐进路径时，anchor 抑制按 `specs/timeline-far-jump-feedback.md` 第 6 节第 4 条执行。
+5. 松手时按最终时间发起一次 exact settle；即使与最后轻预览时间相同也必须确认最终精确帧。exact settle 对在途视觉 job 的抢占与同目标复用按 `specs/timeline-far-jump-feedback.md` 第 3 节第 1–2 条执行。
 6. 播放期间按主时钟选帧，落后超过阈值时丢帧，不追帧队列。
 7. 预取只允许 `current + next` 或 2s lookahead 窗口；每个播放 tick 不重复生成全量计划。
 8. **连续步进与播放头帧缓存**：暂停态按 ←/→（Shift ±1s 与 J/L 不纳入连续步进，按普通 exact seek）仍按第 3–5 条走 exact，不因按键自动重复降级为 scrub；scrub 只用于指针拖动。**缓存**：Worker 按源维护播放头帧缓存，条目记录来源（交互精确、拖动、settle 预滚或方向预填）、完整预览帧的时间与时长，按源身份/内容版本、输出尺寸索引，受帧数与字节预算双重限制，按距该源播放头的距离淘汰；播放帧、导出帧、anchor、thumbnail 与胶片条帧不得写入该缓存。**回填**：精确请求先查缓存；目标落在已缓存帧区间内直接复用；前向且在顺序窗口内仍走第 3 节第 2–3 条的顺序迭代；反向未命中时，从目标之前的关键帧（没有索引时从有界更早时间）解码到目标，把沿途解码帧写入缓存后返回目标，只保留目标及其之前有界窗口内的帧；前向远跳和超出顺序窗口的 seek 仍按第 3 节第 2 条 re-seek，不预填。**settle 预滚**：暂停、seek 落点或拖动 settle 后，后台对当前播放头可见视频层按（源，源时间窗口）去重预滚该层源时间窗口 `[s−W, s]`（本期只做前向窗口，s 为该层源时间），使用独立于交互请求的 sink/generation 和取消信号；预滚不得占用交互请求的 iterator 或持有其 source lock，每解出一帧检查取消；播放、seek、指针拖动、步进键按下、页面隐藏或文档变化时立即取消。同一源同时最多一个预滚请求；预滚属于后台解码，不参与每帧视觉请求计数。**连续步进**：编辑器为 ←/→ 请求标记 step 意图，每次 keydown 仍发送 exact 目标，不维护 keyup 会话；`PreviewScheduler` 将同一图层组成、目标相差不超过有界窗口且间隔不超过有界时间的连续 step exact 请求视为一个步进序列，序列内不 abort 在途 exact，只保留一个在途请求和一个最新 pending；在途 exact 完成即按请求顺序上屏，即使最新目标已前进也不丢弃（保证按住 ←/→ 时画面持续移动），随后只解码最新目标；远距离 seek、播放、指针拖动和文档变化仍按第 1–7 条作废。**画质**：单次点按仍满足第 4 条的质量门控结果（目标与当前画面相差 ≤1 帧时不出现 anchor 近似）；←/→ 的 step 请求不 arm anchor fallback，直接等待 exact/缓存；步进序列中的 exact 同样不使用 anchor 近似；精确请求与 scrub 都只接受目标时间落在缓存帧区间内的命中，更早的帧不作为近似上屏（2026-12-06 取消 scrub 近似）；scrub 未命中直接 re-seek；回填与 settle 预滚只写入包含目标时间或位于窗口内的完整预览帧。**生命周期**：源版本、输出尺寸、文档替换、裁剪/时长变化时清除对应缓存；关闭编辑器释放全部位图；缓存命中/未命中/回填/settle 预滚与方向预填取消纳入开发统计。**已确认参数（2026-12-05；2026-12-06 由 `specs/timeline-backward-prefill.md` 部分修订）**：后退拖动/连续 ← 的方向预填、块滚动与播放头帧缓存的窗口/预算参数按该 Spec 第 2 节「窗口与滚动」第 1–4 条与第 4 节「缓存容量与正确性」第 2 条执行；连续步进序列的目标差 ≤2 个项目帧、请求间隔 ≤200ms；同一源同时最多 1 个预滚/预填请求、全局并发上限 2；Shift ±1s 与 J/L 不纳入 step 序列，按普通 exact seek；播放态按现有 seek 行为暂停后步进。方向预填与本节 settle 预滚并列，不改变本节预滚在交互开始时取消的规则。
@@ -233,7 +233,7 @@ AudioScheduler (parallel)
 18. 精确定位不出现近似帧回退：暂停态按 ←/→（目标与当前已上屏画面相差 1 帧）且精确帧超过 20ms 未到时，画面保持当前帧直到精确帧到达，`preview.anchorPresent` 不增加；标尺点击/大跨度 seek 在当前画面较远且 anchor 更近时仍绘制 anchor；拖动 settle 时若最后上屏帧已在目标 1 帧内，同样不出现 anchor。
 19. 连续步进不冻结且保持精确：暂停态在预滚完成后的位置按住 ←/→（单帧步长）时，每一步的时间码与画面都前进/后退，不出现时间已变化而画面停在起点直到释放；在途 exact 不得因最新目标领先超过 2 个项目帧而被丢弃上屏；按住期间 `preview.present.exact` 按步增加、播放头缓存命中统计增加，`preview.present.scrub` 不因键盘步进而增加；释放后最终帧与播放头一致。冷位置首次按住允许一次有界回填延迟，但不得停帧直到释放；单次点按仍满足验收 18，步进序列不出现 anchor 近似帧。
 20. 播放头帧缓存边界与生命周期：缓存命中不重新解码（Worker 统计命中/回填路径）；缓存字节与帧数不超过预算；播放、远距离 seek、指针拖动、页面隐藏和文档变化后 settle 预滚被取消，不残留旧源/旧尺寸/旧版本帧；关闭编辑器后缓存位图全部关闭，内存回到基线。后退方向预填的预算、取消与命中验收按 `specs/timeline-backward-prefill.md` 验收标准执行。
-21. 拖动不出现更早的近似帧：后退拖动中，scrub 上屏帧必须包含该请求的目标时间；ring 未命中时保持当前画面，等待 re-seek 或最新目标，不得用更早的缓存帧充数；scrub 不使用 anchor fallback。anchor 仅用于 exact settle / seek，并满足第 4 节第 4 条质量门控。
+21. 拖动的近似帧与远跳粗帧：按 `specs/timeline-far-jump-feedback.md` 第 1 节第 4 条「单调门控」、第 6 节第 2 条与验收标准 1「单 GOP 渐进（浏览器）」–3「后退」执行；后退方向不出现粗帧 / anchor 近似，ring 只接受包含目标时间的完整帧。
 
 ## 与现有 Spec 的关系
 
@@ -248,6 +248,7 @@ AudioScheduler (parallel)
 | `specs/canvas-timeline-node.md` §4 第 8 条「轨道控制：静音、音量」与 10.27 第 6 条「预览」 | 业务规则继续有效；其预览机制描述（HTML 媒体元素/仅音频槽）由本文第 5 节替代，本文只引用业务规则，不复制正文 |
 | `specs/canvas-timeline-preview-scrubbing.md` | 整体废弃，由本文替代 |
 | `specs/timeline-backward-prefill.md` | 第一阶段后退预填、块滚动与播放头帧缓存窗口/预算参数由该 Spec 定义；本文第 4 节第 8 条、第 7 节第 1 条、验收 20、技术影响第 4–5 条与决策 11/14 引用它，不复制正文 |
+| `specs/timeline-far-jump-feedback.md` | 远跳渐进粗帧、endScrub / updateScrub 抢占、Worker 取消与正向远跳 anchor 抑制由该 Spec 定义；本文第 4 节第 2/4/5 条与验收 21 引用它，不复制正文 |
 | `specs/canvas-media-resolution-lod.md` | 图片派生保留；时间线帧 LOD 由本文第 3 节接管 |
 | `specs/media-processing-concurrency.md` | 运行时预览不再调用服务端 ffmpeg；导入 sidecar 需另立 Spec |
 | `specs/web-module-contracts.md` | 新增模块仍在 features/canvas 内部，模块归属表随实现更新 |
@@ -280,6 +281,7 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
+- 2026-12-06 远跳反馈 Spec `specs/timeline-far-jump-feedback.md` 已实现并设为「已实现」（实现 `c379da05`）：本文第 4 节第 2/4/5 条与验收 21 的拖动近似 / 抢占 / anchor 抑制规则改为引用该 Spec，规则正文不再在此重复。
 - 2026-12-06 验收 6 的 2s 跨度复测与 Spec 设为「已实现」（HEAD `1a759bfc`，工作区含本条 Spec 修改；外部可见 Chrome 158，测试项目 `mxbsq2v7ic2bos`；页面内 `engine.seek` 驱动，未修改业务代码）：
   - 双层 4s↔6s 往返两轮（跨度 2s，处于顺序窗口边界）：8 次帧请求路径为 `ring 4 / current 2 / iterate 2 / fill 0 / seek 0`；1s 对照 4s↔5s 同构（`ring 4 / current 2 / iterate 2 / fill 0 / seek 0`）。环命中路径无 sink/iterator 重建、无 re-seek。
   - 单层 8.5s↔10.5s（24fps 片段；首次 4s→10.5s 为远跳）：远跳 `seek 1`；两条后退 2s 腿均走有界回填 `fill 2`，前进腿 `iterate 1`。`fillBackward`（`session-worker.ts`）在保持同一 `sink` 的前提下关闭 `iterator` 并从 `sink.canvases(start)` 重定位，回填窗口 0.5s；该路径不 re-seek，也不调用 `closeSource`（仅在 >4 源 LRU 淘汰或关闭编辑器时触发）。这是第 4 节第 8 条与 `specs/timeline-backward-prefill.md` 的已确认设计。

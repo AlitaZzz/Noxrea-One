@@ -1,6 +1,6 @@
 # Timeline Far-Jump Feedback（时间线远跳反馈、渐进解码与过期请求抢占）
 
-状态：已确认（2026-12-06 起草，同日按用户授权修订为客户端渐进式架构；用户明确「按 A 定稿」，A = `VideoSampleSink.samples` 采样流 + 按需绘制。B/C 不采用；D（自定义 WebCodecs）仅作为 `samples()` 取消实测不达标时的后备，启用前需用户另行确认。2026-12-06 已按 A 在工作区完成实现，自动化检查与浏览器验收证据见「当前状态」；代码未提交，状态仍为「已确认」，待用户确认后设置「已实现」。）
+状态：已实现（2026-12-06 起草，同日按用户授权修订为客户端渐进式架构；用户明确「按 A 定稿」，A = `VideoSampleSink.samples` 采样流 + 按需绘制。B/C 不采用；D（自定义 WebCodecs）仅作为 `samples()` 取消实测不达标时的后备，启用前需用户另行确认。2026-12-06 按 A 完成实现，自动化检查与浏览器验收全部通过，实现代码已随 `c379da05` 提交；同日用户确认设为「已实现」。验收证据与遗留项见「当前状态」。）
 
 ## 目标
 
@@ -184,7 +184,7 @@
 
 ## 与现有 Spec 的关系
 
-母 Spec `specs/timeline-media-engine-architecture.md` 已实现；本 Spec 是其「远跳反馈」线的增量修订，状态已确认，已在工作区实现并完成自动化与浏览器验收（未提交）。待用户设置「已实现」后，母 Spec 的对应条款与验收 21 改为引用本 Spec，规则正文以本 Spec 为唯一权威；在此之前母 Spec 仍描述当前已实现行为。
+母 Spec `specs/timeline-media-engine-architecture.md` 已实现；本 Spec 是其「远跳反馈」线的增量修订，已实现并完成自动化与浏览器验收，实现代码已随 `c379da05` 提交，用户已于 2026-12-06 设为「已实现」。母 Spec 的对应条款与验收 21 已改为引用本 Spec，规则正文以本 Spec 为唯一权威。
 
 | 现有 Spec / 条款 | 处理 |
 | --- | --- |
@@ -192,9 +192,9 @@
 | 同 Spec 第 4 节第 4 条（anchor 质量门控） | anchor 的近似来源、20ms 延迟与方向不变；正向远跳渐进期间由本 Spec 第 6 节第 4 条抑制 anchor，粗帧成为唯一近似来源；无渐进流时按原规则执行。 |
 | 同 Spec 第 4 节第 5 条（松手 exact settle） | 最终 exact 仍必须执行；本 Spec 增加「除同目标外抢占在途 job」。 |
 | 同 Spec 验收 21「拖动不出现更早的近似帧」 | 按本 Spec 第 6 节第 2 条修订；前进方向允许单调粗帧，后退方向仍不出现粗帧 / anchor 近似。 |
-| 母 Spec 第 4 节与验收 21 的正文 | 本 Spec 实现并验收后，母 Spec 对应条款改为引用本 Spec（文件名 + 条款号），不在两处各写一套规则；本 Spec 是远跳反馈规则的唯一权威。 |
+| 母 Spec 第 4 节与验收 21 的正文 | 已改为引用本 Spec 第 3 节与第 6 节（第 4 节第 2/4/5 条、验收 21），不在两处各写一套规则；本 Spec 是远跳反馈规则的唯一权威。 |
 | `specs/timeline-backward-prefill.md` 第 4 节「缓存容量与正确性」第 4 条 | ring 只接受包含目标时间的完整帧；粗帧不进入 ring，不作为命中，预填规则不变。 |
-| `specs/timeline-backward-prefill.md` 非目标「不恢复 scrub 近似帧或 scrub anchor；不改变母 Spec 验收 21」 | 该条针对旧的 ring 近似与 scrub anchor。本 Spec 的粗帧是新类别、受单调门控，不改 ring 命中；验收 21 的修订以本 Spec 为准。本 Spec 实现并验收后同步把该非目标改为引用本 Spec。 |
+| `specs/timeline-backward-prefill.md` 非目标「不恢复旧的 ring 近似帧或 scrub anchor」 | 该条针对旧的 ring 近似与 scrub anchor。本 Spec 的粗帧是新类别、受单调门控，不改 ring 命中；验收 21 的修订以本 Spec 为准。已同步把该非目标改为引用本 Spec 第 1 节第 4 条与第 6 节第 2 条。 |
 | `specs/canvas-timeline-preview-scrubbing.md` | 已废弃，不适用。 |
 | 源加载 / 相邻源预热 / URL Range 流式 | 不属于本 Spec；另立 Spec。 |
 
@@ -203,10 +203,11 @@
 - 2026-12-06 起草，同日按用户授权修订为客户端渐进式架构；用户明确「按 A 定稿」，状态「已确认」。依据是同日只读诊断（夹具 `mxbsq2v7ic2bos`，未修改业务代码、未提交）与 mediabunny 1.61.4 源码核对；本 Spec 尚未实现，未新增测试，未修改任何生产代码或用户项目。
 - 2026-12-06 实现前运行时验证已通过：真实浏览器 Worker 中用自建单 GOP 夹具测 `VideoSampleSink.samples()` 取消。100ms 时 `return()` 0.1ms 返回，挂起 `next()` 0ms 内 done，累计 102.3ms；随后同源新采样 70.7ms 出首样本；无取消基线 359.6ms。取消前提成立，继续按 A 实现；验证夹具为临时文件，未进入版本控制，完成后清理。
 - 已确认的事实与未验证推断已在上文分开标注。采样流 + 按需绘制的性能、公网 / 低端设备表现尚未验证；本轮开发机浏览器走查结果见下。
-- 本 Spec 与工作区中两处未提交的 Spec 引用修改（`specs/canvas-timeline-node.md`、`specs/timeline-backward-prefill.md`）无关；后两者的提交状态不变。
+- 本 Spec 与 `specs/canvas-timeline-node.md`、`specs/timeline-backward-prefill.md` 的状态修改已随 `c379da05` 一并提交。
 
-### 2026-12-06 实现完成（工作区，未提交）
+### 2026-12-06 实现完成（已提交 `c379da05`）
 
+- 2026-12-06 用户确认验收完成并将本 Spec 状态设为「已实现」；实现代码已随 `c379da05` 提交，母 Spec 对应条款与 backward-prefill 非目标已同步引用本 Spec。
 - 交互暂停态 seek / scrub / exact 迁移为 `VideoSampleSink.samples` 采样流 + 公开 `VideoSample.transform` 按需绘制；exact 输出几何与派生 `CanvasSink` 一致，最终 iterator 继续作为会话前向 iterator。派生路径（播放 / 胶片条 / 缩略图 / 导出）仍用独立 `CanvasSink`。
 - 粗帧：`interactive-plan.ts` 承载关键帧 / 渐进起点与单调门控；0.5s 源步长 + 60ms 墙钟；独立 `coarse` 响应与 `onCoarse` 回调；主线程按层收集、全部可见层有候选后原子上屏，任一 seek 层最终帧到达即停止粗帧。
 - 粗帧渲染按长边 ≤480px 绘制（独立画布池）。实现中发现全尺寸粗帧绘制会把单 GOP 0→7.6s 的 exact 上屏推迟到约 1950ms，违反验收 1；限制粗帧分辨率后回落到基线以内。该参数只影响近似帧清晰度，exact 几何与质量不变。
@@ -226,4 +227,4 @@
   - 多 GOP 仅在真实浏览器 Worker 探针验证（项目内三份素材均为单 GOP），未创建隔离项目做时间线 UI 级多 GOP 走查。
   - 导出、胶片条未做新的浏览器走查，依赖既有自动化回归与播放冒烟；母 Spec 验收 18 / 19 由既有测试覆盖。
   - 粗帧长边 480px 为满足验收 1 的实现参数；如用户要求更清晰的粗帧，需要重新评估 exact 时序代价并回写本 Spec。
-  - 状态仍为「已确认」；代码未提交，母 Spec 与 backward-prefill 的引用修改待用户设置「已实现」后进行。
+  - 状态已由用户设为「已实现」；实现代码已随 `c379da05` 提交，母 Spec 与 backward-prefill 的引用修改已同步完成。
