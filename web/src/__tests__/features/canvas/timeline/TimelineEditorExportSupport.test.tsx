@@ -43,6 +43,7 @@ import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {
   createEmptyTimelineData,
+  createTimelineClipTransform,
   TIMELINE_FPS,
   type TimelineNodeData,
   type TimelineVideoTrack,
@@ -75,6 +76,8 @@ function timelineData(): TimelineNodeData {
           in: 0,
           out: 2 * TIMELINE_FPS,
           volume: 0,
+          transform: createTimelineClipTransform(),
+          opacity: 1,
         }],
       }
       : item),

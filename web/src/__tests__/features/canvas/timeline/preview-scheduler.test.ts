@@ -85,7 +85,16 @@ function target(frameIndex: number, layers = [source("source-a")]): PreviewTarge
   return {
     time: frameIndex / 30,
     frame: frameIndex,
-    layers: layers.map((layer) => ({ source: layer, sourceTime: frameIndex / 30 })),
+    layers: layers.map((layer) => ({
+      source: layer,
+      sourceTime: frameIndex / 30,
+      clipId: `${layer.id}-clip`,
+      trackId: "track",
+      displayWidth: 1920,
+      displayHeight: 1080,
+      transform: { positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotate: 0 },
+      opacity: 1,
+    })),
     quality: "scrub",
   };
 }

@@ -1,7 +1,7 @@
 /**
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
- * 设计口径见 `specs/canvas-timeline-model-revision.md`（v4）：
+ * 设计口径见 `specs/canvas-timeline-preview-editing.md`（v5）：
  * - 所有时间值对齐到 1/fps 网格，跨边界比较一律换算为整数帧 tick；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
@@ -9,18 +9,20 @@
  * - 图片片段以 `in = 0`、`out = 片段时长` 表示；
  * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start 与源内时长派生布局，
  *   不产生第二时间源；合成时长为所有片段终点的最大值；
- * - 片段 `volume` 以 dB 存储（[-60, 20]，默认 0），轨道 `volume` 仍为 0–1 线性。
+ * - 片段 `volume` 以 dB 存储（[-60, 20]，默认 0），轨道 `volume` 仍为 0–1 线性；
+ * - 可视片段持久化 `transform` 与 `opacity`，视频源持久化显示宽高。
  */
 import { isStorageKey } from "@noxrea/shared/url";
 
 import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
-export const TIMELINE_SCHEMA_VERSION = 4 as const;
-/** 读取时允许迁移的上一版 schema；v2 及更早整包拒绝 */
-const TIMELINE_MIGRATABLE_SCHEMA_VERSION = 3 as const;
+export const TIMELINE_SCHEMA_VERSION = 5 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MIN = -60 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MAX = 20 as const;
 export const TIMELINE_DEFAULT_CLIP_VOLUME_DB = 0 as const;
+export const TIMELINE_TRANSFORM_POSITION_MAX = 100_000 as const;
+export const TIMELINE_TRANSFORM_SCALE_MIN = 0.01 as const;
+export const TIMELINE_TRANSFORM_SCALE_MAX = 1000 as const;
 export const TIMELINE_FPS = 30 as const;
 export const TIMELINE_FRAME = 1 / TIMELINE_FPS;
 export const TIMELINE_MAX_CLIPS = 400;
@@ -74,6 +76,9 @@ export type TimelineVideoSource = TimelineSourceBase & {
   duration: number;
   hasAudio: boolean;
   channels: 0 | 1 | 2;
+  /** 显示宽高（已应用旋转元数据与像素宽高比，取整为正整数） */
+  width: number;
+  height: number;
 };
 
 export type TimelineAudioSource = TimelineSourceBase & {
@@ -107,11 +112,34 @@ export type TimelineClipBase = {
   muted?: boolean;
 };
 
+/** 片段视觉变换：位置为合成画布像素，缩放为 contain 基础矩形上的乘数，旋转为角度制。 */
+export interface TimelineClipTransform {
+  positionX: number;
+  positionY: number;
+  scaleX: number;
+  scaleY: number;
+  rotate: number;
+}
+
+export const DEFAULT_TIMELINE_CLIP_TRANSFORM: Readonly<TimelineClipTransform> = {
+  positionX: 0,
+  positionY: 0,
+  scaleX: 1,
+  scaleY: 1,
+  rotate: 0,
+};
+
+export function createTimelineClipTransform(): TimelineClipTransform {
+  return { ...DEFAULT_TIMELINE_CLIP_TRANSFORM };
+}
+
 /** 视频片段：持久化绝对起点，主轨连续、覆盖轨允许空隙 */
 export type TimelineVisualClip = TimelineClipBase & {
   start: number;
   /** 原声是否参与混音；缺省等价 true，仅 false 时持久化（仅视频源有音轨的片段有效） */
   sourceAudioEnabled?: boolean;
+  transform: TimelineClipTransform;
+  opacity: number;
 };
 /** 音频片段：保留自由时间线起点 `start` */
 export type TimelineAudioClip = TimelineClipBase & { start: number };
@@ -187,6 +215,64 @@ function isClipVolumeDb(value: unknown): value is number {
     value >= TIMELINE_CLIP_VOLUME_DB_MIN &&
     value <= TIMELINE_CLIP_VOLUME_DB_MAX
   );
+}
+
+function isPositionComponent(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= -TIMELINE_TRANSFORM_POSITION_MAX &&
+    value <= TIMELINE_TRANSFORM_POSITION_MAX
+  );
+}
+
+function isScaleComponent(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= TIMELINE_TRANSFORM_SCALE_MIN &&
+    value <= TIMELINE_TRANSFORM_SCALE_MAX
+  );
+}
+
+/** 解析规范旋转区间 (-180, 180]；-180 与 180 同一朝向，规范值取 180。 */
+function isRotation(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > -180 && value <= 180;
+}
+
+/** 编辑提交时的旋转归一化：结果落在 (-180, 180]，-180 归到 180。 */
+export function normalizeTimelineRotation(rotate: number): number {
+  if (!Number.isFinite(rotate)) return 0;
+  const normalized = ((rotate % 360) + 360) % 360;
+  return normalized > 180 ? normalized - 360 : normalized;
+}
+
+/** 把编辑输入钳制到合法变换范围；旋转按提交口径归一化。 */
+export function clampTimelineClipTransform(transform: TimelineClipTransform): TimelineClipTransform {
+  const clamp = (value: number, min: number, max: number): number =>
+    Math.min(max, Math.max(min, Number.isFinite(value) ? value : 0));
+  return {
+    positionX: clamp(transform.positionX, -TIMELINE_TRANSFORM_POSITION_MAX, TIMELINE_TRANSFORM_POSITION_MAX),
+    positionY: clamp(transform.positionY, -TIMELINE_TRANSFORM_POSITION_MAX, TIMELINE_TRANSFORM_POSITION_MAX),
+    scaleX: clamp(transform.scaleX, TIMELINE_TRANSFORM_SCALE_MIN, TIMELINE_TRANSFORM_SCALE_MAX),
+    scaleY: clamp(transform.scaleY, TIMELINE_TRANSFORM_SCALE_MIN, TIMELINE_TRANSFORM_SCALE_MAX),
+    rotate: normalizeTimelineRotation(transform.rotate),
+  };
+}
+
+function parseTransform(value: unknown): TimelineClipTransform | null {
+  if (!isRecord(value)) return null;
+  const { positionX, positionY, scaleX, scaleY, rotate } = value;
+  if (
+    !isPositionComponent(positionX) ||
+    !isPositionComponent(positionY) ||
+    !isScaleComponent(scaleX) ||
+    !isScaleComponent(scaleY) ||
+    !isRotation(rotate)
+  ) {
+    return null;
+  }
+  return { positionX, positionY, scaleX, scaleY, rotate };
 }
 
 /** 把任意 dB 值钳制到片段音量范围（操作层写入前的唯一口径） */
@@ -284,10 +370,14 @@ function parseSource(value: unknown, ctx: { ids: Set<string>; srcs: Set<string> 
       const duration = value.duration;
       const channels = value.channels;
       const hasAudio = value.hasAudio;
+      const width = value.width;
+      const height = value.height;
       if (!isFinitePositive(duration)) return null;
       if (channels !== 0 && channels !== 1 && channels !== 2) return null;
       if (typeof hasAudio !== "boolean" || hasAudio !== (channels > 0)) return null;
-      return { ...base, kind: "video", duration, hasAudio, channels };
+      if (typeof width !== "number" || !Number.isInteger(width) || width <= 0) return null;
+      if (typeof height !== "number" || !Number.isInteger(height) || height <= 0) return null;
+      return { ...base, kind: "video", duration, hasAudio, channels, width, height };
     }
     case "audio": {
       const duration = value.duration;
@@ -531,6 +621,9 @@ function parseVisualClip(
     if (value.volume !== TIMELINE_DEFAULT_CLIP_VOLUME_DB) return null;
     if (value.muted !== undefined && value.muted !== false) return null;
     if (value.sourceAudioEnabled !== undefined) return null;
+    const transform = parseTransform(value.transform);
+    const opacity = value.opacity;
+    if (!transform || !isUnitInterval(opacity)) return null;
     ctx.ids.add(id);
     return {
       id,
@@ -540,6 +633,8 @@ function parseVisualClip(
       out: outValue,
       volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB,
       ...(value.muted === false ? { muted: false } : {}),
+      transform,
+      opacity,
     };
   }
 
@@ -556,6 +651,9 @@ function parseVisualClip(
     // 字段只对「视频源 + 有音轨」有意义；显式 true 与缺省等价，归一化为缺省
     if (!isAudibleVideoSource(source)) return null;
   }
+  const transform = parseTransform(value.transform);
+  const opacity = value.opacity;
+  if (!transform || !isUnitInterval(opacity)) return null;
   ctx.ids.add(id);
   return {
     id,
@@ -566,6 +664,8 @@ function parseVisualClip(
     volume,
     ...(muted !== undefined ? { muted } : {}),
     ...(sourceAudioEnabled === false ? { sourceAudioEnabled: false } : {}),
+    transform,
+    opacity,
   };
 }
 
@@ -608,6 +708,8 @@ function parseAudioClip(
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
   if (value.sourceAudioEnabled !== undefined) return null;
+  // 音频片段没有视觉属性：显式携带 transform/opacity 视为非法文档
+  if (value.transform !== undefined || value.opacity !== undefined) return null;
   const muted = value.muted;
   if (muted !== undefined && typeof muted !== "boolean") return null;
   ctx.ids.add(id);
@@ -717,54 +819,14 @@ function parseTrack(
 }
 
 /**
- * v3 → v4 读取迁移（纯函数）：片段 `volume` 从 0–1 线性换算为 dB，
- * 图片片段 `1 → 0 dB`，轨道 `volume` 保持 0–1 线性。
- * v3 图片片段 `volume` 恒为 1；出现其他值说明载荷非法，返回 null 由调用方整包拒绝。
- */
-export function migrateTimelineV3ToV4(value: Record<string, unknown>): Record<string, unknown> | null {
-  const sourceKindById = new Map<string, unknown>();
-  if (Array.isArray(value.sources)) {
-    for (const source of value.sources) {
-      if (isRecord(source) && typeof source.id === "string") sourceKindById.set(source.id, source.kind);
-    }
-  }
-  let hasInvalidImageVolume = false;
-  const tracks = Array.isArray(value.tracks)
-    ? value.tracks.map((rawTrack) => {
-        if (!isRecord(rawTrack) || !Array.isArray(rawTrack.clips)) return rawTrack;
-        const clips = rawTrack.clips.map((rawClip) => {
-          if (!isRecord(rawClip) || typeof rawClip.sourceId !== "string") return rawClip;
-          const volume = rawClip.volume;
-          if (typeof volume !== "number" || !Number.isFinite(volume)) return rawClip;
-          if (sourceKindById.get(rawClip.sourceId) === "image") {
-            if (volume !== 1) {
-              hasInvalidImageVolume = true;
-              return rawClip;
-            }
-            return { ...rawClip, volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB };
-          }
-          return { ...rawClip, volume: clampClipVolumeDb(20 * Math.log10(Math.max(volume, 1e-3))) };
-        });
-        return { ...rawTrack, clips };
-      })
-    : value.tracks;
-  if (hasInvalidImageVolume) return null;
-  return { ...value, schemaVersion: TIMELINE_SCHEMA_VERSION, tracks };
-}
-
-/**
  * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
  * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
+ * v5 是唯一接受版本；v4 及更早文档整包拒绝，不做迁移。
  */
 export function parseTimelineData(value: unknown): TimelineParseResult {
   if (!isRecord(value)) return { ok: false, reason: "shape" };
-  const version = value.schemaVersion;
-  if (version !== TIMELINE_SCHEMA_VERSION && version !== TIMELINE_MIGRATABLE_SCHEMA_VERSION) {
-    return { ok: false, reason: "version" };
-  }
-  // v3 读取时迁移到 v4；迁移只改 schemaVersion 与片段 volume，其余仍按 v4 完整校验。
-  const input = version === TIMELINE_MIGRATABLE_SCHEMA_VERSION ? migrateTimelineV3ToV4(value) : value;
-  if (input === null) return { ok: false, reason: "tracks" };
+  if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
+  const input = value;
   if (input.fps !== TIMELINE_FPS) return { ok: false, reason: "fps" };
   if (!isTimelinePresetSize(input.width, input.height)) return { ok: false, reason: "preset" };
   if (!isByteLimitedText(input.label, TIMELINE_MAX_LABEL_BYTES)) return { ok: false, reason: "label" };

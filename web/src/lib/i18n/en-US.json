@@ -1155,6 +1155,7 @@
       "undecodable": "The media cannot be decoded by this browser.",
       "duration": "The media duration is unavailable.",
       "channels": "Audio with more than 2 channels is not supported.",
+      "video-size": "The video display size is unavailable.",
       "image-size": "The image exceeds the supported size limits.",
       "image-decode": "The image cannot be decoded."
     },
@@ -1260,6 +1261,14 @@
       "restoreSourceAudio": "Restore source audio",
       "videoSourceAudio": "Video source audio",
       "trackName": "Track name",
+      "transform": "Transform",
+      "positionX": "Position X",
+      "positionY": "Position Y",
+      "scaleX": "Scale X",
+      "scaleY": "Scale Y",
+      "rotation": "Rotation (°)",
+      "opacity": "Opacity (%)",
+      "visualReadonly": "Visual properties are read-only during playback.",
       "layerOrder": "Layer order",
       "moveUp": "Move up",
       "moveDown": "Move down",
@@ -1277,7 +1286,24 @@
       "exporting": "Exporting",
       "mute": "Mute preview monitoring",
       "unmute": "Unmute preview monitoring",
-      "volume": "Preview monitoring volume"
+      "volume": "Preview monitoring volume",
+      "zoom": "Preview zoom",
+      "zoomFit": "Fit",
+      "enterFullscreen": "Fullscreen preview",
+      "exitFullscreen": "Exit fullscreen",
+      "fullscreenFailed": "Could not toggle fullscreen.",
+      "finishTransform": "Finish the preview edit before exporting.",
+      "overlay": "Preview edit overlay",
+      "handle": {
+        "nw": "Scale from top left",
+        "ne": "Scale from top right",
+        "se": "Scale from bottom right",
+        "sw": "Scale from bottom left",
+        "left": "Scale from left edge",
+        "right": "Scale from right edge",
+        "bottom": "Scale from bottom edge",
+        "rotate": "Rotate"
+      }
     },
     "export": {
       "settingsTitle": "Export settings",

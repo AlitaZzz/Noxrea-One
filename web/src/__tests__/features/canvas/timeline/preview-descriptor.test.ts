@@ -2,9 +2,20 @@ import { describe, expect, it } from "vitest";
 
 import { buildPreviewDescriptor } from "@/features/canvas/timeline/editor/preview-descriptor";
 import type { MediaSourceHandle } from "@/features/canvas/timeline/media-session";
-import { TIMELINE_FPS } from "@/features/canvas/timeline/model";
+import { TIMELINE_FPS, type TimelineClipTransform } from "@/features/canvas/timeline/model";
 import type { PresentedFrame } from "@/features/canvas/timeline/playback-engine/types";
-import type { PreviewTarget } from "@/features/canvas/timeline/preview/preview-scheduler";
+import type {
+  PreviewLayerTarget,
+  PreviewTarget,
+} from "@/features/canvas/timeline/preview/preview-scheduler";
+
+const DEFAULT_TRANSFORM: TimelineClipTransform = {
+  positionX: 0,
+  positionY: 0,
+  scaleX: 1,
+  scaleY: 1,
+  rotate: 0,
+};
 
 function presented(width: number, height: number, sourceTime = 0): PresentedFrame {
   return { bitmap: { width, height } as ImageBitmap, sourceTime };
@@ -14,22 +25,42 @@ function handle(id: string, kind: "video" | "image" = "video"): MediaSourceHandl
   return { id, kind, source: {} } as unknown as MediaSourceHandle;
 }
 
-function target(time: number, handles: readonly MediaSourceHandle[]): PreviewTarget {
+function layer(
+  source: MediaSourceHandle,
+  displayWidth: number,
+  displayHeight: number,
+  transform: TimelineClipTransform = DEFAULT_TRANSFORM,
+  opacity = 1,
+): PreviewLayerTarget {
+  return {
+    sourceTime: 0,
+    source,
+    clipId: `${source.id}-clip`,
+    trackId: "track",
+    displayWidth,
+    displayHeight,
+    transform,
+    opacity,
+  };
+}
+
+function target(time: number, layers: readonly PreviewLayerTarget[]): PreviewTarget {
   return {
     time,
     frame: Math.round(time * TIMELINE_FPS),
     quality: "exact",
-    layers: handles.map((source) => ({ sourceTime: time, source })),
+    layers,
   };
 }
 
-describe("buildPreviewDescriptor（10.31 / 媒体引擎 §6 第 7 条）", () => {
-  it("16:9 画框中的 9:16 源在画框内 contain 居中，左右留边", () => {
+describe("buildPreviewDescriptor（预览编辑 Spec §2）", () => {
+  it("16:9 画框中的 9:16 源按源显示尺寸 contain 居中，左右留边", () => {
     const descriptor = buildPreviewDescriptor({
       frames: [presented(1080, 1920)],
-      target: target(1, [handle("portrait")]),
+      target: target(1, [layer(handle("portrait"), 1080, 1920)]),
       width: 1920,
       height: 1080,
+      documentWidth: 1920,
       revision: 7,
     });
 
@@ -41,25 +72,28 @@ describe("buildPreviewDescriptor（10.31 / 媒体引擎 §6 第 7 条）", () =>
       background: "#000000",
     });
     expect(descriptor.layers).toHaveLength(1);
-    const layer = descriptor.layers[0];
-    expect(layer.sourceRect).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
-    expect(layer.targetRect.height).toBeCloseTo(1080, 6);
-    expect(layer.targetRect.width).toBeCloseTo(607.5, 6);
-    expect(layer.targetRect.x).toBeCloseTo(656.25, 6);
-    expect(layer.targetRect.y).toBeCloseTo(0, 6);
-    expect(layer.frameKey).toEqual({ mediaId: "portrait", tick: 0, quality: "exact" });
+    const value = descriptor.layers[0]!;
+    expect(value.sourceRect).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+    expect(value.targetRect.height).toBeCloseTo(1080, 6);
+    expect(value.targetRect.width).toBeCloseTo(607.5, 6);
+    expect(value.targetRect.x).toBeCloseTo(656.25, 6);
+    expect(value.targetRect.y).toBeCloseTo(0, 6);
+    expect(value.frameKey).toEqual({ mediaId: "portrait", tick: 0, quality: "exact" });
+    expect(value.clipId).toBe("portrait-clip");
+    expect(value.trackId).toBe("track");
   });
 
-  it("16:9 画框中的 16:9 源铺满画框", () => {
+  it("基础矩形由源显示尺寸决定，不依赖当前解码帧尺寸", () => {
     const descriptor = buildPreviewDescriptor({
-      frames: [presented(1920, 1080)],
-      target: target(0, [handle("landscape")]),
+      frames: [presented(640, 360)],
+      target: target(0, [layer(handle("landscape"), 1920, 1080)]),
       width: 1920,
       height: 1080,
+      documentWidth: 1920,
       revision: 0,
     });
 
-    expect(descriptor.layers[0].targetRect).toEqual({
+    expect(descriptor.layers[0]!.targetRect).toEqual({
       x: 0,
       y: 0,
       width: 1920,
@@ -67,33 +101,70 @@ describe("buildPreviewDescriptor（10.31 / 媒体引擎 §6 第 7 条）", () =>
     });
   });
 
-  it("9:16 画框中的 16:9 源上下留边", () => {
+  it("位置按 descriptor/document 宽度换算，缩放与旋转保持不变", () => {
+    const transform: TimelineClipTransform = {
+      positionX: 120,
+      positionY: -60,
+      scaleX: 1.5,
+      scaleY: 0.75,
+      rotate: 30,
+    };
     const descriptor = buildPreviewDescriptor({
       frames: [presented(1920, 1080)],
-      target: target(0, [handle("landscape")]),
-      width: 1080,
-      height: 1920,
+      target: target(0, [layer(handle("landscape"), 1920, 1080, transform, 0.4)]),
+      width: 960,
+      height: 540,
+      documentWidth: 1920,
       revision: 0,
     });
 
-    const rect = descriptor.layers[0].targetRect;
-    expect(rect.width).toBeCloseTo(1080, 6);
-    expect(rect.height).toBeCloseTo(607.5, 6);
-    expect(rect.x).toBeCloseTo(0, 6);
-    expect(rect.y).toBeCloseTo(656.25, 6);
+    expect(descriptor.layers[0]!.transform).toEqual({
+      positionX: 60,
+      positionY: -30,
+      scaleX: 1.5,
+      scaleY: 0.75,
+      rotate: 30,
+    });
+    expect(descriptor.layers[0]!.opacity).toBe(0.4);
+    expect(descriptor.layers[0]!.alpha).toBe(true);
+  });
+
+  it("瞬态覆盖按 clipId 替换变换与不透明度，不修改目标快照", () => {
+    const source = handle("top");
+    const layerTarget = layer(source, 1920, 1080);
+    const descriptor = buildPreviewDescriptor({
+      frames: [presented(1920, 1080)],
+      target: target(0, [layerTarget]),
+      width: 1920,
+      height: 1080,
+      documentWidth: 1920,
+      revision: 0,
+      overrides: new Map([["top-clip", {
+        transform: { ...DEFAULT_TRANSFORM, positionX: 222, rotate: 90 },
+        opacity: 0.25,
+      }]]),
+    });
+
+    expect(descriptor.layers[0]!.transform).toMatchObject({ positionX: 222, rotate: 90 });
+    expect(descriptor.layers[0]!.opacity).toBe(0.25);
+    expect(layerTarget.transform.positionX).toBe(0);
   });
 
   it("跳过解码失败的层，仍按 target.layers 索引对齐并保留实际帧时间", () => {
     const descriptor = buildPreviewDescriptor({
       frames: [null, presented(1080, 1920, 0.5)],
-      target: target(2, [handle("bottom"), handle("top")]),
+      target: target(2, [
+        layer(handle("bottom"), 1920, 1080),
+        layer(handle("top"), 1080, 1920),
+      ]),
       width: 1920,
       height: 1080,
+      documentWidth: 1920,
       revision: 1,
     });
 
     expect(descriptor.layers).toHaveLength(1);
-    expect(descriptor.layers[0].frameKey).toEqual({
+    expect(descriptor.layers[0]!.frameKey).toEqual({
       mediaId: "top",
       tick: 500,
       quality: "exact",

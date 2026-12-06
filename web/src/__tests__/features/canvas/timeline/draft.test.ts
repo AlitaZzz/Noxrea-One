@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TIMELINE_HISTORY_LIMIT, useTimelineDraft } from "@/features/canvas/timeline/draft";
 import {
   createEmptyTimelineData,
+  createTimelineClipTransform,
   type TimelineAudioSource,
   type TimelineAudioTrack,
   timelineDataEquals,
@@ -32,6 +33,8 @@ function videoSource(): TimelineVideoSource {
     duration: 10,
     hasAudio: true,
     channels: 2,
+    width: 1920,
+    height: 1080,
   };
 }
 
@@ -60,8 +63,27 @@ function makeTimeline(label: string): TimelineNodeData {
     volume: 1,
     muted: false,
     clips: [
-      { id: "c1", sourceId: video.id, start: 0, in: 0, out: 2, volume: 1 },
-      { id: "c2", sourceId: video.id, start: 2, in: 2, out: 5, volume: 0.8, muted: true },
+      {
+        id: "c1",
+        sourceId: video.id,
+        start: 0,
+        in: 0,
+        out: 2,
+        volume: 1,
+        transform: createTimelineClipTransform(),
+        opacity: 1,
+      },
+      {
+        id: "c2",
+        sourceId: video.id,
+        start: 2,
+        in: 2,
+        out: 5,
+        volume: 0.8,
+        muted: true,
+        transform: createTimelineClipTransform(),
+        opacity: 1,
+      },
     ],
   };
   const audioTrack: TimelineAudioTrack = {

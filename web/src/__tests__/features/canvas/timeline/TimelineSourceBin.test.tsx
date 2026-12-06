@@ -92,7 +92,7 @@ function setup(): {
     createEmptyTimelineData(),
     createTimelineSource(
       keyOf(1),
-      { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+      { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "已有素材",
     ),
   );
@@ -282,7 +282,7 @@ describe("TimelineSourceBin 标签与筛选", () => {
         data,
         createTimelineSource(
           keyOf(index + 10),
-          { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+          { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
           `素材${index}`,
         ),
       );
@@ -299,7 +299,7 @@ describe("TimelineSourceBin 标签与筛选", () => {
       createEmptyTimelineData(),
       createTimelineSource(
         keyOf(1),
-        { kind: "video", duration: 2, hasAudio: false, channels: 0 },
+        { kind: "video", duration: 2, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         "素材",
       ),
     );
@@ -330,7 +330,7 @@ describe("TimelineSourceBin 素材卡片悬浮预览", () => {
       data,
       createTimelineSource(
         keyOf(31),
-        { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+        { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         "视频素材",
       ),
     );
@@ -514,7 +514,7 @@ function twoSourceData(): TimelineNodeData {
   for (const [src, label] of [[keyOf(51), "素材甲"], [keyOf(52), "素材乙"]] as const) {
     const ensured = ensureTimelineSource(
       data,
-      createTimelineSource(src, { kind: "video", duration: 10, hasAudio: false, channels: 0 }, label),
+      createTimelineSource(src, { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 }, label),
     );
     if (!ensured.ok) throw new Error("setup failed");
     data = ensured.data;

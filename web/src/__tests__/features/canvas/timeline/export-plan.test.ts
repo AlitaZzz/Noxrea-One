@@ -12,9 +12,11 @@ import {
 } from "@/features/canvas/timeline/export/plan";
 import {
   createEmptyTimelineData,
+  createTimelineClipTransform,
   hasVisualClip,
   parseTimelineData,
   TIMELINE_FPS,
+  TIMELINE_SCHEMA_VERSION,
   type TimelineAudioClip,
   type TimelineAudioSource,
   type TimelineAudioTrack,
@@ -36,6 +38,8 @@ function videoSource(overrides: Partial<TimelineVideoSource> = {}): TimelineVide
     duration: 60,
     hasAudio: false,
     channels: 0,
+    width: 1920,
+    height: 1080,
     ...overrides,
   };
 }
@@ -81,7 +85,7 @@ function makeData(
   tracks: TimelineNodeData["tracks"],
 ): TimelineNodeData {
   return {
-    schemaVersion: 4,
+    schemaVersion: TIMELINE_SCHEMA_VERSION,
     label: "",
     width: 1920,
     height: 1080,
@@ -95,7 +99,16 @@ function makeData(
 function visualClip(
   overrides: Partial<TimelineVisualClip> & Pick<TimelineVisualClip, "id">,
 ): TimelineVisualClip {
-  return { sourceId: "s-video", start: 0, in: 0, out: 5, volume: 1, ...overrides };
+  return {
+    sourceId: "s-video",
+    start: 0,
+    in: 0,
+    out: 5,
+    volume: 1,
+    transform: createTimelineClipTransform(),
+    opacity: 1,
+    ...overrides,
+  };
 }
 
 /** 音频片段：保留自由起点 `start` */

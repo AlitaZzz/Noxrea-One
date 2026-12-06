@@ -9,10 +9,21 @@
  */
 import type { MediaStats } from "../frame-service/media-stats";
 import type { MediaFrameHandle, MediaSessionPool, MediaSourceHandle } from "../media-session";
+import type { TimelineClipTransform } from "../model";
 
 export interface PreviewLayerTarget {
   readonly sourceTime: number;
   readonly source: MediaSourceHandle;
+  readonly clipId: string;
+  readonly trackId: string;
+  /** 源显示尺寸（预览几何、命中与导出的唯一尺寸来源） */
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly transform: TimelineClipTransform;
+  readonly opacity: number;
+  /** 按基础矩形 × max(1, scaleX, scaleY) 计算的解码采样尺寸（backing 像素）。 */
+  readonly sampleWidth?: number;
+  readonly sampleHeight?: number;
 }
 
 /** anchor 位图归 AnchorStore 所有；scheduler 只在 present 期间借用。 */
@@ -43,6 +54,8 @@ export interface PreviewSchedulerOptions {
   readonly present: (
     frames: readonly (MediaFrameHandle | null)[],
     target: PreviewTarget,
+    /** true 表示帧由 scheduler 保留到下一次上屏，回调返回后位图仍有效。 */
+    retained: boolean,
   ) => void;
   /** 精确请求 20ms 内未到时查找同源 anchor；scrub/播放不使用，且缺少任一层 anchor 或 anchor 不改善当前画面时不做近似。 */
   readonly resolveAnchor?: PreviewAnchorResolver;
@@ -56,6 +69,11 @@ export interface PreviewSchedulerOptions {
   readonly schedule?: (callback: () => void) => number;
   readonly cancelSchedule?: (handle: number) => void;
   readonly now?: () => number;
+  /**
+   * 保留最近一次暂停态精确/拖动帧到下一位图上屏，供预览瞬态变换重绘。
+   * 播放帧与 anchor 近似帧不保留（anchor 位图归 AnchorStore 所有）。
+   */
+  readonly retainPresented?: boolean;
 }
 
 export const DEFAULT_ANCHOR_DELAY_MS = 20;
@@ -121,6 +139,7 @@ export class PreviewScheduler {
   private readonly present: (
     frames: readonly (MediaFrameHandle | null)[],
     target: PreviewTarget,
+    retained: boolean,
   ) => void;
   private readonly schedule: (callback: () => void) => number;
   private readonly cancelSchedule: (handle: number) => void;
@@ -131,6 +150,12 @@ export class PreviewScheduler {
   private readonly anchorDelayMs: number;
   private readonly now: () => number;
   private readonly stats: MediaStats | undefined;
+  private readonly retainPresented: boolean;
+  /** 已上屏且仍有效的帧；仅 retainPresented 时保留，下一次上屏/播放/失效时关闭。 */
+  private retained: {
+    readonly frames: readonly (MediaFrameHandle | null)[];
+    readonly target: PreviewTarget;
+  } | null = null;
   private sessionId = 0;
   private scrubbing = false;
   private playing = false;
@@ -159,6 +184,7 @@ export class PreviewScheduler {
     this.anchorDelayMs = Math.max(0, options.anchorDelayMs ?? DEFAULT_ANCHOR_DELAY_MS);
     this.now = options.now ?? Date.now;
     this.stats = options.stats;
+    this.retainPresented = options.retainPresented ?? false;
   }
 
   get currentSessionId(): number {
@@ -167,7 +193,10 @@ export class PreviewScheduler {
 
   setPlaying(playing: boolean): void {
     this.playing = playing;
-    if (playing) this.resetStepSequence();
+    if (playing) {
+      this.resetStepSequence();
+      this.releaseRetained();
+    }
     if (!playing) this.latest = null;
   }
 
@@ -323,6 +352,7 @@ export class PreviewScheduler {
 
   /** 文档替换 / 卸载：作废所有在途目标并返回新的 session。 */
   invalidate(): number {
+    this.releaseRetained();
     this.scrubbing = false;
     this.playing = false;
     this.settlingSession = null;
@@ -401,6 +431,13 @@ export class PreviewScheduler {
     job.fallbackTimer = null;
   }
 
+  private releaseRetained(): void {
+    const retained = this.retained;
+    if (!retained) return;
+    this.retained = null;
+    for (const frame of retained.frames) frame?.close();
+  }
+
   /**
    * 精确请求发出 20ms 后仍无结果时，用同源 anchor 先上屏。
    * 拖动（scrub）不做 anchor 近似：anchor 是采样帧，可能早于目标并先上屏，
@@ -427,6 +464,8 @@ export class PreviewScheduler {
   private presentAnchor(job: Job): void {
     if (this.active !== job || !this.canPresent(job) || !this.resolveAnchor) return;
     if (!this.latest) return;
+    // anchor 帧替换当前画面：旧保留帧不再与画面一致。
+    this.releaseRetained();
     // 只有 exact job 会 arm fallback；目标必须仍是最新目标，旧目标近似不得上屏。
     if (targetKey(job.target) !== targetKey(this.latest)) return;
     const anchors: PreviewAnchor[] = [];
@@ -453,7 +492,7 @@ export class PreviewScheduler {
       };
     });
     this.stats?.increment("preview.anchorPresent");
-    this.present(frames, { ...job.target, quality: "anchor" });
+    this.present(frames, { ...job.target, quality: "anchor" }, false);
     this.recordPresented(job.target, frames);
   }
 
@@ -590,18 +629,25 @@ export class PreviewScheduler {
         this.active = job;
         this.armAnchorFallback(job);
         let frames: (MediaFrameHandle | null)[] = [];
+        const samples = sourceSamples(job.target);
         try {
-          frames = await Promise.all(job.target.layers.map((layer) => (
-            this.pool.acquire(layer.source, {
+          frames = await Promise.all(job.target.layers.map((layer) => {
+            const sample = samples.get(layer.source.id);
+            const isImage = layer.source.kind === "image";
+            return this.pool.acquire(layer.source, {
               sourceTime: layer.sourceTime,
               quality: job.target.quality,
               sessionId: job.sessionId,
               cache: job.mode === "playback" ? "none" : job.mode === "scrub" ? "scrub" : "exact",
               signal: job.controller.signal,
-              previewMaxWidth: job.target.previewMaxWidth,
-              previewMaxHeight: job.target.previewMaxHeight,
-            }).catch(() => null)
-          )));
+              // 同一源的多层共用一个 Worker sink：取各层采样上限，避免逐层改尺寸。
+              previewMaxWidth: sample?.width ?? job.target.previewMaxWidth,
+              previewMaxHeight: sample?.height ?? job.target.previewMaxHeight,
+              // 图片按采样尺寸解码（Worker 的图片路径不消费 previewMax）；不放大超过源。
+              desiredWidth: isImage ? sample?.width : undefined,
+              desiredHeight: isImage ? sample?.height : undefined,
+            }).catch(() => null);
+          }));
         } catch {
           frames = [];
         }
@@ -610,10 +656,10 @@ export class PreviewScheduler {
         const presentable = this.canPresent(job);
         const acquired = frames.filter((frame): frame is MediaFrameHandle => frame !== null);
         const decodedAll = acquired.length === job.target.layers.length;
-        if (
-          presentable
-          && (job.target.layers.length === 0 || acquired.length > 0)
-        ) {
+        const presented = presentable
+          && (job.target.layers.length === 0 || acquired.length > 0);
+        let retained = false;
+        if (presented) {
           this.stats?.increment(`preview.present.${job.mode}`);
           if (
             job.mode === "scrub"
@@ -622,10 +668,22 @@ export class PreviewScheduler {
           ) {
             this.stats?.increment("preview.stalePresent");
           }
-          this.present(frames, job.target);
+          // 暂停态的精确/拖动帧保留到下一位图，供预览瞬态变换重绘；播放帧
+          // 与 anchor 近似帧不保留（后者位图归 AnchorStore 所有）。
+          const canRetain = this.retainPresented
+            && job.mode !== "playback"
+            && job.target.quality !== "anchor";
+          if (canRetain) this.releaseRetained();
+          if (canRetain) {
+            this.retained = { frames, target: job.target };
+            retained = true;
+          }
+          this.present(frames, job.target, retained);
           this.recordPresented(job.target, frames);
         }
-        for (const frame of acquired) frame.close();
+        if (!retained) {
+          for (const frame of acquired) frame.close();
+        }
         job.resolve(presentable && decodedAll);
       }
     } finally {
@@ -636,9 +694,27 @@ export class PreviewScheduler {
 }
 
 function targetKey(target: PreviewTarget): string {
-  const layers = target.layers.map((layer) => `${layer.source.id}@${layer.sourceTime.toFixed(4)}`);
+  const layers = target.layers.map((layer) => (
+    `${layer.source.id}@${layer.sourceTime.toFixed(4)}#${layer.sampleWidth ?? 0}x${layer.sampleHeight ?? 0}`
+  ));
   const size = `${target.previewMaxWidth ?? 0}x${target.previewMaxHeight ?? 0}`;
   return `${target.frame}|${size}|${layers.join(",")}`;
+}
+
+/** 同一源在多层使用时的采样上限（宽高独立取最大，宽高比由源决定，不会失真）。 */
+function sourceSamples(target: PreviewTarget): Map<string, { width: number; height: number }> {
+  const samples = new Map<string, { width: number; height: number }>();
+  for (const layer of target.layers) {
+    if (!layer.sampleWidth || !layer.sampleHeight) continue;
+    const current = samples.get(layer.source.id);
+    if (!current) {
+      samples.set(layer.source.id, { width: layer.sampleWidth, height: layer.sampleHeight });
+      continue;
+    }
+    current.width = Math.max(current.width, layer.sampleWidth);
+    current.height = Math.max(current.height, layer.sampleHeight);
+  }
+  return samples;
 }
 
 /** 图层组成（不含时间）：连续步进只比较同一组可见源。 */

@@ -8,6 +8,7 @@ export function descriptorKey(descriptor: RenderDescriptor): string {
     `${layer.frameKey.mediaId}|${layer.frameKey.tick}|${layer.frameKey.quality}`,
     Object.values(layer.sourceRect).join(","),
     Object.values(layer.targetRect).join(","),
+    Object.values(layer.transform).join(","),
     layer.opacity,
     layer.alpha ? 1 : 0,
   ].join(":")).join(";");

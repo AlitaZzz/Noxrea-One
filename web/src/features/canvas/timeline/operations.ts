@@ -7,7 +7,9 @@
  */
 import {
   clampClipVolumeDb,
+  clampTimelineClipTransform,
   clipDurationTicks,
+  createTimelineClipTransform,
   createTimelineId,
   createTimelineTrack,
   floorToFrame,
@@ -25,6 +27,7 @@ import {
   type TimelineAudioTrack,
   type TimelineClip,
   type TimelineClipRef,
+  type TimelineClipTransform,
   timelineLabelFrom,
   type TimelineNodeData,
   type TimelineSource,
@@ -325,7 +328,6 @@ export function createTimelineSource(
     label: timelineLabelFrom(label),
     ...(sourceNodeId ? { sourceNodeId } : {}),
   };
-  // 显式挑选持久化字段：探测结果中的视频 displayWidth/displayHeight 只属于会话
   switch (probed.kind) {
     case "video":
       return {
@@ -334,6 +336,8 @@ export function createTimelineSource(
         duration: probed.duration,
         hasAudio: probed.hasAudio,
         channels: probed.channels,
+        width: probed.displayWidth,
+        height: probed.displayHeight,
       };
     case "audio":
       return {
@@ -613,6 +617,56 @@ export function setClipMuted(
   return next ? { ok: true, data: next } : fail("track-missing");
 }
 
+export interface TimelineVisualClipUpdate {
+  trackId: string;
+  clipId: string;
+  transform: TimelineClipTransform;
+  opacity: number;
+}
+
+/**
+ * 批量写入可视片段的变换与不透明度（预览手势、多选拖移与检查器共用）。
+ * 任一引用失效即整批失败；写入前统一钳制/归一化，确保草稿永远满足解析器约束。
+ */
+export function setVisualClipProperties(
+  data: TimelineNodeData,
+  updates: readonly TimelineVisualClipUpdate[],
+): TimelineEditResult {
+  if (updates.length === 0) return { ok: true, data };
+  const byTrack = new Map<string, Map<string, TimelineVisualClipUpdate>>();
+  for (const update of updates) {
+    const track = trackById(data, update.trackId);
+    if (!track || track.kind !== "video") return fail("track-missing");
+    if (!track.clips.some((clip) => clip.id === update.clipId)) return fail("track-missing");
+    const clips = byTrack.get(update.trackId) ?? new Map<string, TimelineVisualClipUpdate>();
+    clips.set(update.clipId, update);
+    byTrack.set(update.trackId, clips);
+  }
+  return {
+    ok: true,
+    data: {
+      ...data,
+      tracks: data.tracks.map((track) => {
+        if (track.kind !== "video") return track;
+        const clips = byTrack.get(track.id);
+        if (!clips) return track;
+        return {
+          ...track,
+          clips: track.clips.map((clip) => {
+            const update = clips.get(clip.id);
+            if (!update) return clip;
+            return {
+              ...clip,
+              transform: clampTimelineClipTransform(update.transform),
+              opacity: clamp(update.opacity, 0, 1),
+            };
+          }),
+        };
+      }),
+    },
+  };
+}
+
 interface VideoSourceAudioState {
   clip: TimelineVisualClip;
   sourceId: string;
@@ -806,6 +860,8 @@ export function addClip(
       in: 0,
       out,
       volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB,
+      transform: createTimelineClipTransform(),
+      opacity: 1,
     };
     if (track.role === "primary") {
       const layouts = trackClipLayouts(track, byId);
@@ -1900,14 +1956,19 @@ export function moveClips(
     )) return fail("overlap");
     starts.set(clip.id, nextStart);
   }
-  const clips = track.clips.map((clip) => {
+  const shifted = <T extends TimelineClip>(clip: T): T => {
     const nextStart = starts.get(clip.id);
     return nextStart === undefined ? clip : { ...clip, start: nextStart / TIMELINE_FPS };
-  });
+  };
   if (track.kind === "video") {
+    const clips = track.clips.map(shifted);
     clips.sort((a, b) => timelineTicks(a.start) - timelineTicks(b.start));
+    return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
   }
-  return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
+  return {
+    ok: true,
+    data: replaceTrack(data, trackId, { ...track, clips: track.clips.map(shifted) }),
+  };
 }
 
 /** 移出素材箱：同时删除所有引用该素材的片段；主轨自动补空，空覆盖轨自动删除 */

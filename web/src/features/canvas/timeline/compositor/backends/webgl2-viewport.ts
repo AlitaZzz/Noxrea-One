@@ -1,31 +1,29 @@
 /**
- * WebGL2 图层视口：把 compositor 逻辑坐标中的 targetRect 映射到 backing 像素。
- * 逻辑坐标系原点在左上、y 向下；WebGL viewport 原点在左下，因此 y 需要翻转。
+ * WebGL2 图层四边形参数：把 compositor 逻辑坐标中的基础矩形与变换
+ * 换算成 shader 所需的中心/半宽高/缩放/旋转。着色器直接输出裁剪坐标，
+ * 因此不再使用逐层 viewport。
  */
 import type { VideoLayer } from "../types";
 
-type Rect = VideoLayer["targetRect"];
-
-export interface LayerViewport {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
+export interface LayerQuad {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly halfWidth: number;
+  readonly halfHeight: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly rotate: number;
 }
 
-export function layerViewportRect(
-  targetRect: Rect,
-  descriptorWidth: number,
-  descriptorHeight: number,
-  backingWidth: number,
-  backingHeight: number,
-): LayerViewport {
-  const scaleX = backingWidth / descriptorWidth;
-  const scaleY = backingHeight / descriptorHeight;
+export function layerQuad(layer: VideoLayer): LayerQuad {
+  const { targetRect, transform } = layer;
   return {
-    x: Math.round(targetRect.x * scaleX),
-    y: Math.round((descriptorHeight - targetRect.y - targetRect.height) * scaleY),
-    width: Math.max(1, Math.round(targetRect.width * scaleX)),
-    height: Math.max(1, Math.round(targetRect.height * scaleY)),
+    centerX: targetRect.x + targetRect.width / 2 + transform.positionX,
+    centerY: targetRect.y + targetRect.height / 2 + transform.positionY,
+    halfWidth: targetRect.width / 2,
+    halfHeight: targetRect.height / 2,
+    scaleX: transform.scaleX,
+    scaleY: transform.scaleY,
+    rotate: transform.rotate,
   };
 }

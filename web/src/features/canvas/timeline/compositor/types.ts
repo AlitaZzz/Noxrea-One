@@ -7,7 +7,15 @@ export type CompositorBackendKind = "webgl2" | "canvas2d" | "null";
 
 export interface Canvas2DCompositorOptions {
   readonly canvas: HTMLCanvasElement;
-  readonly dpr?: number;
+}
+
+/** descriptor 空间的片段变换；位置已按文档宽度换算。 */
+export interface LayerTransform {
+  readonly positionX: number;
+  readonly positionY: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly rotate: number;
 }
 
 export interface VideoLayer {
@@ -19,9 +27,14 @@ export interface VideoLayer {
    */
   readonly bitmap: ImageBitmap;
   readonly sourceRect: { x: number; y: number; width: number; height: number };
+  /** 源显示尺寸 contain 后的基础矩形；缩放/旋转围绕其中心。 */
   readonly targetRect: { x: number; y: number; width: number; height: number };
+  readonly transform: LayerTransform;
   readonly opacity: number;
   readonly alpha: boolean;
+  /** 预览覆盖层/命中用；compositor 不消费。 */
+  readonly clipId: string;
+  readonly trackId: string;
 }
 
 export interface RenderDescriptor {

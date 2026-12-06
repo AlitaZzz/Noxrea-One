@@ -17,6 +17,7 @@ import {
 import type { MediaSourceHandle, PrefetchWindow } from "../media-session";
 import { MediaSessionPool } from "../media-session";
 import { AnchorStore } from "../preview/anchor-store";
+import { containRect, visualSamplingSize } from "../preview/frame";
 import {
   type PreviewLayerTarget,
   PreviewScheduler,
@@ -49,6 +50,11 @@ export interface PlaybackEngineOptions {
   readonly anchorSampling?: boolean;
   /** 预览画布 backing 尺寸；帧按该上限等比解码，避免全分辨率解码后缩小。 */
   readonly getPreviewSize?: () => { readonly width: number; readonly height: number } | null;
+  /**
+   * 保留最近一次暂停态帧到下一位图上屏，供预览瞬态变换重绘。
+   * sink.present 收到的帧在下次 present 前保持有效；播放/anchor 帧除外。
+   */
+  readonly retainPresentedFrames?: boolean;
 }
 
 const FALLBACK_FPS = 30;
@@ -143,12 +149,13 @@ export class PlaybackEngine {
     this.cancelSchedule = options.cancelSchedule ?? ((handle) => cancelAnimationFrame(handle));
     this.scheduler = new PreviewScheduler({
       pool: options.pool,
-      present: (frames, target) => {
+      present: (frames, target, retained) => {
         this.sink.present(
           frames.map((frame) => (
             frame ? { bitmap: frame.bitmap, sourceTime: frame.sourceTime } : null
           )),
           target,
+          retained,
         );
       },
       resolveAnchor: (layer) => {
@@ -161,6 +168,7 @@ export class PlaybackEngine {
       stats: this.stats,
       schedule: this.schedule,
       cancelSchedule: this.cancelSchedule,
+      retainPresented: options.retainPresentedFrames,
     });
     this.audio = new TimelineAudioScheduler({
       getContext: options.getAudioContext,
@@ -170,8 +178,31 @@ export class PlaybackEngine {
 
   setDocument(document: PlaybackEngineDocument): void {
     if (this.disposed) return;
+    const previous = this.document;
     this.document = document;
+    // 只有 transform/opacity 变化：更新文档快照并重绘当前帧，不清理源、
+    // 不 seek 传输、不重启音频（spec `canvas-timeline-preview-editing` §8.3）。
+    if (
+      previous
+      && previous.structureKey !== undefined
+      && previous.structureKey === document.structureKey
+    ) {
+      this.updateVisualDocument();
+      return;
+    }
     void this.refreshDocument();
+  }
+
+  private updateVisualDocument(): void {
+    this.stats.increment("engine.visualUpdate");
+    this.cancelPreRoll();
+    this.resetVisualPump();
+    if (this.playing) {
+      this.requestPlaybackFrame(this.clock.now());
+      return;
+    }
+    void this.renderExact(this.latest);
+    this.schedulePreRoll();
   }
 
   private async refreshDocument(): Promise<void> {
@@ -583,6 +614,7 @@ export class PlaybackEngine {
     quality: "scrub" | "exact",
   ): Promise<PreviewTarget | null> {
     const refs = this.document?.visualAt(time) ?? [];
+    const preview = this.previewLimits();
     const layers: PreviewLayerTarget[] = [];
     for (const ref of refs) {
       let source: MediaSourceHandle | null = null;
@@ -593,12 +625,20 @@ export class PlaybackEngine {
         source = null;
       }
       if (!source) continue;
+      const sample = this.sampleSizeOf(ref, preview);
       layers.push({
         source,
         sourceTime: ref.kind === "image" ? 0 : ref.sourceTime,
+        clipId: ref.clipId,
+        trackId: ref.trackId,
+        displayWidth: ref.displayWidth,
+        displayHeight: ref.displayHeight,
+        transform: ref.transform,
+        opacity: ref.opacity,
+        sampleWidth: sample?.width,
+        sampleHeight: sample?.height,
       });
     }
-    const preview = this.previewLimits();
     return {
       time,
       // 图片内容与时间无关，拖动期间同一素材只解码一次。
@@ -616,6 +656,27 @@ export class PlaybackEngine {
       width: preview && preview.width > 0 ? Math.round(preview.width) : undefined,
       height: preview && preview.height > 0 ? Math.round(preview.height) : undefined,
     };
+  }
+
+  /**
+   * 单层解码采样：源显示尺寸 contain 到预览 backing 得到基础矩形，
+   * 再乘 max(1, scaleX, scaleY)，不超过源分辨率（spec §2.10）。
+   */
+  private sampleSizeOf(
+    ref: VisualFrameRef,
+    preview: { readonly width?: number; readonly height?: number },
+  ): { width: number; height: number } | null {
+    const document = this.document;
+    if (!document?.width || !document.height || !preview.width || !preview.height) return null;
+    const base = containRect(preview.width, preview.height, ref.displayWidth, ref.displayHeight);
+    if (base.width <= 0 || base.height <= 0) return null;
+    return visualSamplingSize(
+      base,
+      ref.displayWidth,
+      ref.displayHeight,
+      ref.transform.scaleX,
+      ref.transform.scaleY,
+    );
   }
 
   private async ensureSource(
@@ -885,8 +946,8 @@ export class PlaybackEngine {
             signal: controller.signal,
             intent: "direction",
             blockBudgetRatio: budgetRatio,
-            previewMaxWidth: preview.width,
-            previewMaxHeight: preview.height,
+            previewMaxWidth: task.sample?.width ?? preview.width,
+            previewMaxHeight: task.sample?.height ?? preview.height,
           });
           if (this.prefillEpoch !== epoch || this.prefillDirection !== -1) return;
           if (result.capacityMiss || result.stale) {
@@ -940,11 +1001,17 @@ export class PlaybackEngine {
   private collectPrefetchTasks(
     time: number,
     before: number,
-  ): { handle: MediaSourceHandle; windows: PrefetchWindow[] }[] {
+  ): {
+    handle: MediaSourceHandle;
+    windows: PrefetchWindow[];
+    sample?: { width: number; height: number };
+  }[] {
     const document = this.document;
     if (!document) return [];
+    const preview = this.previewLimits();
     const handles = new Map<string, MediaSourceHandle>();
     const windows = new Map<string, Map<string, PrefetchWindow>>();
+    const samples = new Map<string, { width: number; height: number }>();
     for (const ref of document.visualAt(time)) {
       if (ref.kind !== "video") continue;
       const handle = this.sources.get(ref.sourceId);
@@ -956,10 +1023,21 @@ export class PlaybackEngine {
         before,
       });
       windows.set(handle.id, byTime);
+      const sample = this.sampleSizeOf(ref, preview);
+      if (sample) {
+        const current = samples.get(handle.id);
+        samples.set(handle.id, current
+          ? {
+              width: Math.max(current.width, sample.width),
+              height: Math.max(current.height, sample.height),
+            }
+          : sample);
+      }
     }
     return [...handles.values()].map((handle) => ({
       handle,
       windows: [...(windows.get(handle.id)?.values() ?? [])],
+      sample: samples.get(handle.id),
     }));
   }
 
@@ -985,8 +1063,8 @@ export class PlaybackEngine {
             signal: controller.signal,
             intent: "preroll",
             blockBudgetRatio: budgetRatio,
-            previewMaxWidth: preview.width,
-            previewMaxHeight: preview.height,
+            previewMaxWidth: task.sample?.width ?? preview.width,
+            previewMaxHeight: task.sample?.height ?? preview.height,
           });
         } catch {
           if (!controller.signal.aborted) this.stats.increment("preview.preRoll.failed");

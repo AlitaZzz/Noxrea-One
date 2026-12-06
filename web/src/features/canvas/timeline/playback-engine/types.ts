@@ -1,4 +1,5 @@
 /** 新播放引擎的只读时间线投影。 */
+import type { TimelineClipTransform } from "../model";
 import type { PreviewTarget } from "../preview/preview-scheduler";
 
 export type VisualKind = "video" | "image";
@@ -9,6 +10,12 @@ export interface VisualFrameRef {
   readonly src: string;
   readonly sourceTime: number;
   readonly gain: number;
+  readonly clipId: string;
+  readonly trackId: string;
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly transform: TimelineClipTransform;
+  readonly opacity: number;
 }
 
 export interface AudioFrameRef {
@@ -36,6 +43,14 @@ export interface PlaybackEngineDocument {
   readonly duration: number;
   /** 时间线帧率：播放泵用它做帧去重。 */
   readonly fps: number;
+  /** 合成画布逻辑尺寸：预览解码采样按该宽高比的 contain 基础矩形计算。 */
+  readonly width?: number;
+  readonly height?: number;
+  /**
+   * 非视觉结构指纹（排除 transform/opacity）。指纹相同表示新文档只改了
+   * 片段视觉属性，引擎走可视层快速更新，不重建源、不 seek、不重启音频。
+   */
+  readonly structureKey?: string;
   visualAt(time: number): readonly VisualFrameRef[];
   audioClips(): readonly AudioFrameRef[];
   /** 与 [time-window, time+window] 相交片段的源；用于 SourceStore 近播放头 pin。 */
@@ -52,8 +67,13 @@ export interface PlaybackEngineSink {
   /**
    * 每个可见视频轨一帧，索引与 target.layers 对齐；null 表示该层解码失败。
    * 空数组表示该时间点没有可见画面（清黑底）。
+   * `retained` 为 true 时帧位图保留到下一次 present，可用于瞬态重绘。
    */
-  present(frames: readonly (PresentedFrame | null)[], target: PreviewTarget): void;
+  present(
+    frames: readonly (PresentedFrame | null)[],
+    target: PreviewTarget,
+    retained: boolean,
+  ): void;
   setPlayhead(time: number): void;
   onSessionChange?(session: "begin" | "commit" | "cancel" | "end"): void;
 }

@@ -11,6 +11,7 @@ import {
 } from "@/features/canvas/timeline/editor/TimelineInspector";
 import {
   createEmptyTimelineData,
+  createTimelineClipTransform,
   type TimelineAudioClip,
   type TimelineAudioSource,
   type TimelineAudioTrack,
@@ -34,6 +35,8 @@ function videoSource(overrides: Partial<TimelineVideoSource> = {}): TimelineVide
     duration: 10,
     hasAudio: true,
     channels: 2,
+    width: 1920,
+    height: 1080,
     ...overrides,
   };
 }
@@ -63,8 +66,23 @@ function imageSource(overrides: Partial<TimelineImageSource> = {}): TimelineImag
   };
 }
 
-function videoTrack(clips: TimelineVisualClip[], id = "t-video"): TimelineVideoTrack {
-  return { id, kind: "video", role: "primary", hidden: false, volume: 1, muted: false, clips };
+type VisualClipFixture = Omit<TimelineVisualClip, "transform" | "opacity"> &
+  Partial<Pick<TimelineVisualClip, "transform" | "opacity">>;
+
+function videoTrack(clips: VisualClipFixture[], id = "t-video"): TimelineVideoTrack {
+  return {
+    id,
+    kind: "video",
+    role: "primary",
+    hidden: false,
+    volume: 1,
+    muted: false,
+    clips: clips.map((clip) => ({
+      transform: createTimelineClipTransform(),
+      opacity: 1,
+      ...clip,
+    })),
+  };
 }
 
 function audioTrack(clips: TimelineAudioClip[], id = "t-audio"): TimelineAudioTrack {
@@ -91,6 +109,10 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     },
     getSourceAudioCommand: () => null,
     onSourceAudio: vi.fn(),
+    visualEditingEnabled: true,
+    onPreviewVisual: vi.fn(),
+    onCommitVisual: vi.fn(),
+    onCancelVisual: vi.fn(),
     onSetTrackName: vi.fn(),
     onSetTrackVolume: vi.fn(),
     onSetTrackMuted: vi.fn(),
@@ -250,7 +272,7 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
 describe("TimelineInspector 原声分离/恢复入口", () => {
   function renderClip(
     source: TimelineVideoSource,
-    clip: TimelineVisualClip,
+    clip: VisualClipFixture,
     command: ReturnType<TimelineInspectorProps["getSourceAudioCommand"]>,
     onSourceAudio = vi.fn(),
   ) {
@@ -354,6 +376,105 @@ describe("TimelineInspector 原声分离/恢复入口", () => {
   });
 });
 
+describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", () => {
+  function visualSetup(overrides: Partial<TimelineInspectorProps> = {}) {
+    const source = videoSource();
+    const track = videoTrack([{
+      id: "c1",
+      sourceId: source.id,
+      start: 0,
+      in: 0,
+      out: 2,
+      volume: 0,
+      transform: {
+        positionX: 12.34,
+        positionY: -5,
+        scaleX: 1.25,
+        scaleY: 0.75,
+        rotate: 30,
+      },
+      opacity: 0.5,
+    }]);
+    const onPreviewVisual = vi.fn();
+    const onCommitVisual = vi.fn();
+    const onCancelVisual = vi.fn();
+    const view = renderInspector({
+      data: timelineData([source], [track]),
+      selection: [{ trackId: track.id, clipId: "c1" }],
+      selectedTrackId: track.id,
+      onPreviewVisual,
+      onCommitVisual,
+      onCancelVisual,
+      ...overrides,
+    });
+    return { ...view, track, onPreviewVisual, onCommitVisual, onCancelVisual };
+  }
+
+  it("显示文档变换值，合法修改实时预览并在失焦提交", () => {
+    const { track, onPreviewVisual, onCommitVisual } = visualSetup();
+    const positionX = screen.getByRole("textbox", { name: "位置 X" }) as HTMLInputElement;
+    expect(positionX.value).toBe("12.34");
+    expect((screen.getByRole("textbox", { name: "缩放 X" }) as HTMLInputElement).value)
+      .toBe("1.25");
+    expect((screen.getByRole("textbox", { name: "旋转 (°)" }) as HTMLInputElement).value)
+      .toBe("30");
+    expect((screen.getByRole("textbox", { name: "不透明度 (%)" }) as HTMLInputElement).value)
+      .toBe("50");
+
+    fireEvent.change(positionX, { target: { value: "20" } });
+    expect(onPreviewVisual).toHaveBeenCalledWith(track.id, "c1", {
+      positionX: 20,
+      positionY: -5,
+      scaleX: 1.25,
+      scaleY: 0.75,
+      rotate: 30,
+    }, 0.5);
+
+    fireEvent.blur(positionX);
+    expect(onCommitVisual).toHaveBeenCalledTimes(1);
+    expect(onCommitVisual).toHaveBeenCalledWith(track.id, "c1", {
+      positionX: 20,
+      positionY: -5,
+      scaleX: 1.25,
+      scaleY: 0.75,
+      rotate: 30,
+    }, 0.5);
+  });
+
+  it("非法输入不预览，失焦恢复文档值并取消瞬态", () => {
+    const { onPreviewVisual, onCommitVisual, onCancelVisual } = visualSetup();
+    const scaleX = screen.getByRole("textbox", { name: "缩放 X" }) as HTMLInputElement;
+
+    fireEvent.change(scaleX, { target: { value: "0" } });
+    expect(scaleX).toHaveAttribute("aria-invalid", "true");
+    expect(onPreviewVisual).not.toHaveBeenCalled();
+
+    fireEvent.blur(scaleX);
+    expect(onCommitVisual).not.toHaveBeenCalled();
+    expect(onCancelVisual).toHaveBeenCalled();
+    expect(scaleX.value).toBe("1.25");
+  });
+
+  it("Escape 恢复文档值并取消瞬态", () => {
+    const { onCancelVisual } = visualSetup();
+    const positionY = screen.getByRole("textbox", { name: "位置 Y" }) as HTMLInputElement;
+
+    fireEvent.change(positionY, { target: { value: "99" } });
+    expect(positionY.value).toBe("99");
+    fireEvent.keyDown(positionY, { key: "Escape" });
+
+    expect(onCancelVisual).toHaveBeenCalled();
+    expect(positionY.value).toBe("-5");
+  });
+
+  it("只读时字段禁用并展示说明", () => {
+    visualSetup({ visualEditingEnabled: false });
+    expect(screen.getByRole("textbox", { name: "位置 X" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "不透明度 (%)" })).toBeDisabled();
+    expect(screen.getByText("播放中视觉属性只读，暂停后可编辑。")).toBeTruthy();
+  });
+});
+
 describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
   it("可视片段显示布局派生起点与派生时长，起点只读", () => {
     const source = videoSource();
@@ -399,7 +520,7 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
 
   it("换位后可视片段起点随数组顺序重排，不保留旧位置", () => {
     const source = videoSource();
-    const clips: TimelineVisualClip[] = [
+    const clips: VisualClipFixture[] = [
       { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 1 },
       { id: "c2", sourceId: source.id, start: 2, in: 1, out: 4, volume: 0.8 },
     ];

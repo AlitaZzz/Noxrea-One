@@ -27,9 +27,12 @@ import {
   TIMELINE_CLIP_VOLUME_DB_MAX,
   TIMELINE_CLIP_VOLUME_DB_MIN,
   TIMELINE_FPS,
+  type TimelineClip,
   type TimelineClipRef,
+  type TimelineClipTransform,
   type TimelineNodeData,
   type TimelineTrack,
+  type TimelineVisualClip,
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
 
@@ -57,6 +60,21 @@ export interface TimelineInspectorProps {
   /** 原声分离/恢复与工具栏、右键菜单共用同一命令判定 */
   getSourceAudioCommand: (trackId: string, clipId: string) => TimelineSourceAudioUiCommand | null;
   onSourceAudio: (trackId: string, clipId: string) => void;
+  /** 暂停且未导出、未处于预览手势时为 true；播放中视觉字段只读 */
+  visualEditingEnabled: boolean;
+  onPreviewVisual: (
+    trackId: string,
+    clipId: string,
+    transform: TimelineClipTransform,
+    opacity: number,
+  ) => void;
+  onCommitVisual: (
+    trackId: string,
+    clipId: string,
+    transform: TimelineClipTransform,
+    opacity: number,
+  ) => void;
+  onCancelVisual: () => void;
 }
 
 interface VolumeSliderProps {
@@ -138,6 +156,11 @@ function VolumeSlider({
   );
 }
 
+/** 视频轨片段在类型层仍是可视/音频联合，按持久化字段判定可视片段。 */
+function isVisualClip(clip: TimelineClip): clip is TimelineVisualClip {
+  return "transform" in clip;
+}
+
 function TrackNameEditor({
   trackId,
   name,
@@ -169,6 +192,210 @@ function TrackNameEditor({
       className="h-8"
       maxLength={40}
     />
+  );
+}
+
+type VisualFieldKey =
+  | "positionX"
+  | "positionY"
+  | "scaleX"
+  | "scaleY"
+  | "rotate"
+  | "opacityPercent";
+
+type VisualDrafts = Record<VisualFieldKey, string>;
+
+const VISUAL_FIELDS: readonly { key: VisualFieldKey; labelKey: string }[] = [
+  { key: "positionX", labelKey: "timeline.inspector.positionX" },
+  { key: "positionY", labelKey: "timeline.inspector.positionY" },
+  { key: "scaleX", labelKey: "timeline.inspector.scaleX" },
+  { key: "scaleY", labelKey: "timeline.inspector.scaleY" },
+  { key: "rotate", labelKey: "timeline.inspector.rotation" },
+  { key: "opacityPercent", labelKey: "timeline.inspector.opacity" },
+];
+
+function formatVisualNumber(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return String(rounded);
+}
+
+function visualDraftsOf(transform: TimelineClipTransform, opacity: number): VisualDrafts {
+  return {
+    positionX: formatVisualNumber(transform.positionX),
+    positionY: formatVisualNumber(transform.positionY),
+    scaleX: formatVisualNumber(transform.scaleX),
+    scaleY: formatVisualNumber(transform.scaleY),
+    rotate: formatVisualNumber(transform.rotate),
+    opacityPercent: formatVisualNumber(opacity * 100),
+  };
+}
+
+/** 字段级合法范围；非法或越界不更新预览，失焦恢复文档值。 */
+function parseVisualField(key: VisualFieldKey, raw: string): number | null {
+  if (raw.trim() === "") return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return null;
+  switch (key) {
+    case "positionX":
+    case "positionY":
+      return value >= -100_000 && value <= 100_000 ? value : null;
+    case "scaleX":
+    case "scaleY":
+      return value >= 0.01 && value <= 1000 ? value : null;
+    case "rotate":
+      return value > -180 && value <= 180 ? value : null;
+    case "opacityPercent":
+      return value >= 0 && value <= 100 ? value : null;
+  }
+}
+
+function composedVisual(
+  drafts: VisualDrafts,
+): { transform: TimelineClipTransform; opacity: number } | null {
+  const positionX = parseVisualField("positionX", drafts.positionX);
+  const positionY = parseVisualField("positionY", drafts.positionY);
+  const scaleX = parseVisualField("scaleX", drafts.scaleX);
+  const scaleY = parseVisualField("scaleY", drafts.scaleY);
+  const rotate = parseVisualField("rotate", drafts.rotate);
+  const opacityPercent = parseVisualField("opacityPercent", drafts.opacityPercent);
+  if (
+    positionX === null
+    || positionY === null
+    || scaleX === null
+    || scaleY === null
+    || rotate === null
+    || opacityPercent === null
+  ) {
+    return null;
+  }
+  return {
+    transform: { positionX, positionY, scaleX, scaleY, rotate },
+    opacity: opacityPercent / 100,
+  };
+}
+
+function sameVisual(
+  left: { transform: TimelineClipTransform; opacity: number },
+  transform: TimelineClipTransform,
+  opacity: number,
+): boolean {
+  return left.opacity === opacity
+    && left.transform.positionX === transform.positionX
+    && left.transform.positionY === transform.positionY
+    && left.transform.scaleX === transform.scaleX
+    && left.transform.scaleY === transform.scaleY
+    && left.transform.rotate === transform.rotate;
+}
+
+/**
+ * 视觉变换字段：合法输入实时预览，Enter/失焦提交一步历史，Escape 恢复；
+ * 单位与文档契约一致（位置为画布像素、缩放倍数、旋转度、不透明度百分比）。
+ */
+function VisualFields({
+  transform,
+  opacity,
+  editable,
+  onPreview,
+  onCommit,
+  onCancel,
+}: {
+  transform: TimelineClipTransform;
+  opacity: number;
+  editable: boolean;
+  onPreview: (transform: TimelineClipTransform, opacity: number) => void;
+  onCommit: (transform: TimelineClipTransform, opacity: number) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const [drafts, setDrafts] = useState<VisualDrafts>(() => visualDraftsOf(transform, opacity));
+  const [syncedFrom, setSyncedFrom] = useState({
+    transform,
+    opacity,
+  });
+  const [lastEditable, setLastEditable] = useState(editable);
+  const cancelledRef = useRef(false);
+  if (
+    syncedFrom.transform !== transform
+    || syncedFrom.opacity !== opacity
+  ) {
+    setSyncedFrom({ transform, opacity });
+    setDrafts(visualDraftsOf(transform, opacity));
+  }
+  // 播放/导出使字段只读时丢弃未提交草稿，恢复可编辑后显示文档值。
+  if (lastEditable !== editable) {
+    setLastEditable(editable);
+    setSyncedFrom({ transform, opacity });
+    setDrafts(visualDraftsOf(transform, opacity));
+  }
+
+  const commit = (): void => {
+    // 只读切换导致的失焦不提交；Escape 取消已由事件处理器标记。
+    if (!editable || cancelledRef.current) {
+      cancelledRef.current = false;
+      return;
+    }
+    const composed = composedVisual(drafts);
+    if (!composed) {
+      setDrafts(visualDraftsOf(transform, opacity));
+      onCancel();
+      return;
+    }
+    if (sameVisual(composed, transform, opacity)) {
+      onCancel();
+      return;
+    }
+    onCommit(composed.transform, composed.opacity);
+  };
+
+  const change = (key: VisualFieldKey, raw: string): void => {
+    cancelledRef.current = false;
+    const next = { ...drafts, [key]: raw };
+    setDrafts(next);
+    const composed = composedVisual(next);
+    if (composed) onPreview(composed.transform, composed.opacity);
+  };
+
+  return (
+    <section className="space-y-2 border-t border-border pt-3">
+      <p className="text-[11px] text-muted-foreground">{t("timeline.inspector.transform")}</p>
+      <div className="grid grid-cols-2 gap-2">
+        {VISUAL_FIELDS.map((field) => (
+          <div key={field.key} className="space-y-1">
+            <span className="block text-[11px] text-muted-foreground">{t(field.labelKey)}</span>
+            <Input
+              aria-label={t(field.labelKey)}
+              aria-invalid={parseVisualField(field.key, drafts[field.key]) === null || undefined}
+              inputMode="decimal"
+              value={drafts[field.key]}
+              disabled={!editable}
+              className="h-8 tabular-nums"
+              onChange={(event) => change(field.key, event.target.value)}
+              onBlur={commit}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commit();
+                  event.currentTarget.blur();
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelledRef.current = true;
+                  setDrafts(visualDraftsOf(transform, opacity));
+                  onCancel();
+                }
+              }}
+            />
+          </div>
+        ))}
+      </div>
+      {!editable && (
+        <p className="text-[11px] text-muted-foreground">
+          {t("timeline.inspector.visualReadonly")}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -301,6 +528,20 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                     </span>
                   </div>
                 </section>
+
+                {clipTrack.kind === "video" && isVisualClip(clip) && (
+                  <VisualFields
+                    key={clip.id}
+                    transform={clip.transform}
+                    opacity={clip.opacity}
+                    editable={props.visualEditingEnabled}
+                    onPreview={(transform, opacity) =>
+                      props.onPreviewVisual(clipTrack.id, clip.id, transform, opacity)}
+                    onCommit={(transform, opacity) =>
+                      props.onCommitVisual(clipTrack.id, clip.id, transform, opacity)}
+                    onCancel={props.onCancelVisual}
+                  />
+                )}
 
                 {clipSource?.kind !== "image" && clipSource && (
                   <section className="space-y-2 border-t border-border pt-3">

@@ -1,7 +1,9 @@
 /**
  * 统一 Compositor：WebGL2 → Canvas2D → Null 能力探测与降级。
+ * backing 由 `previewBackingSize` 按 DPR/长边/像素预算计算，render 不再重建 backing。
  */
 import type { MediaStats } from "../frame-service/media-stats";
+import { previewBackingSize } from "../preview/frame";
 import { Canvas2DBackend } from "./backends/canvas2d-backend";
 import { NullBackend } from "./backends/null-backend";
 import { WebGL2Backend } from "./backends/webgl2-backend";
@@ -17,16 +19,16 @@ import type {
 const EMPTY_STATS: RenderStats = { resolveMs: 0, syncMs: 0, renderMs: 0, submitMs: 0 };
 
 export class TimelineCompositor {
-  private readonly canvas: HTMLCanvasElement;
   private readonly stats: MediaStats | undefined;
+  private readonly canvas: HTMLCanvasElement;
   private backend: CompositorBackend;
   private lastKey = "";
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement, dpr?: number, stats?: MediaStats) {
-    this.canvas = canvas;
+  constructor(canvas: HTMLCanvasElement, stats?: MediaStats) {
     this.stats = stats;
-    const options: Canvas2DCompositorOptions = { canvas, dpr };
+    this.canvas = canvas;
+    const options: Canvas2DCompositorOptions = { canvas };
     this.backend = this.createBackend(options);
   }
 
@@ -43,7 +45,6 @@ export class TimelineCompositor {
     }
     this.stats?.increment("compositor.render");
     this.lastKey = key;
-    this.backend.resize(descriptor.width, descriptor.height);
     const started = performance.now();
     this.backend.render(descriptor);
     return { ...EMPTY_STATS, renderMs: performance.now() - started };
@@ -53,9 +54,14 @@ export class TimelineCompositor {
     this.lastKey = "";
   }
 
-  resize(width: number, height: number): void {
+  /**
+   * 按画框 CSS 尺寸重建 backing；DPR 变化由调用方传入。
+   * 预算内缩会降低采样分辨率，但不改变 descriptor 几何或 zoom 读数。
+   */
+  resize(width: number, height: number, dpr = globalThis.devicePixelRatio ?? 1): void {
     this.stats?.increment("compositor.resize");
-    this.backend.resize(width, height);
+    const backing = previewBackingSize(width, height, dpr);
+    this.backend.resize(backing.width, backing.height);
     this.invalidate();
   }
 

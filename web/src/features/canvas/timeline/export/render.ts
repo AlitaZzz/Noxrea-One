@@ -44,10 +44,11 @@ import {
   timelineLayout,
   type TimelineNodeData,
   type TimelineSource,
+  type TimelineVideoSource,
   type TimelineVideoTrackLayout,
   type TimelineVisualClipLayout,
 } from "@/features/canvas/timeline/model";
-import { containRect } from "@/features/canvas/timeline/preview/frame";
+import { containRect, visualSamplingSize } from "@/features/canvas/timeline/preview/frame";
 import { timelineMediaSourceOf } from "@/features/canvas/timeline/source-probe";
 import { resolveMediaUrlWithRetry, throwIfAborted } from "@/lib/file-access";
 import { loadMediaDimensions } from "@/lib/utils/image-utils";
@@ -113,7 +114,7 @@ interface OpenSource {
 interface VisualState {
   trackId: string;
   clipId: string;
-  source: TimelineSource;
+  source: TimelineImageSource | TimelineVideoSource;
   kind: "video" | "image";
   iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null;
   current: WrappedCanvas | null;
@@ -334,12 +335,44 @@ function imageTargetSize(
   source: TimelineImageSource,
   canvasWidth: number,
   canvasHeight: number,
+  transform: TimelineVisualClipLayout["clip"]["transform"],
 ): { width: number; height: number } {
   const rect = containRect(canvasWidth, canvasHeight, source.width, source.height);
-  return {
-    width: Math.max(1, Math.min(source.width, Math.round(rect.width))),
-    height: Math.max(1, Math.min(source.height, Math.round(rect.height))),
-  };
+  return visualSamplingSize(
+    rect,
+    source.width,
+    source.height,
+    transform.scaleX,
+    transform.scaleY,
+  );
+}
+
+/**
+ * 导出绘制：与预览同一几何——基础矩形 contain 到输出画布，按元素中心
+ * 应用缩放/旋转/平移与不透明度。位置按输出宽度/doc 宽度换算。
+ */
+function drawVisualLayer(
+  ctx: CanvasRenderingContext2D,
+  plan: TimelineExportPlan,
+  source: { readonly width: number; readonly height: number },
+  transform: TimelineVisualClipLayout["clip"]["transform"],
+  opacity: number,
+  image: CanvasImageSource,
+): void {
+  const sourceWidth = source.width;
+  const sourceHeight = source.height;
+  const base = containRect(plan.width, plan.height, sourceWidth, sourceHeight);
+  const spaceScale = plan.data.width > 0 ? plan.width / plan.data.width : 1;
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.translate(
+    base.x + base.width / 2 + transform.positionX * spaceScale,
+    base.y + base.height / 2 + transform.positionY * spaceScale,
+  );
+  ctx.rotate((transform.rotate * Math.PI) / 180);
+  ctx.scale(transform.scaleX, transform.scaleY);
+  ctx.drawImage(image, -base.width / 2, -base.height / 2, base.width, base.height);
+  ctx.restore();
 }
 
 async function renderVideo(
@@ -413,8 +446,14 @@ async function renderVideo(
 
         if (state.kind === "image") {
           if (state.bitmap) {
-            const box = containRect(plan.width, plan.height, state.bitmap.width, state.bitmap.height);
-            ctx.drawImage(state.bitmap, box.x, box.y, box.width, box.height);
+            drawVisualLayer(
+              ctx,
+              plan,
+              state.source,
+              clipLayout.clip.transform,
+              clipLayout.clip.opacity,
+              state.bitmap,
+            );
           }
           continue;
         }
@@ -437,7 +476,14 @@ async function renderVideo(
           state.current = next.value;
         }
         if (state.current) {
-          ctx.drawImage(state.current.canvas, 0, 0);
+          drawVisualLayer(
+            ctx,
+            plan,
+            state.source,
+            clipLayout.clip.transform,
+            clipLayout.clip.opacity,
+            state.current.canvas,
+          );
         }
       }
       ctx.restore();
@@ -474,7 +520,7 @@ async function createVisualState(
   const clip = clipLayout.clip;
   const source = clipLayout.source;
   if (source.kind === "image") {
-    const target = imageTargetSize(source, canvasWidth, canvasHeight);
+    const target = imageTargetSize(source, canvasWidth, canvasHeight, clip.transform);
     const bitmap = await imageCache.load(source.src, target.width, target.height, signal);
     throwIfAborted(signal);
     if (!bitmap) throw new TimelineExportError("source-decode", source.label);
@@ -493,9 +539,18 @@ async function createVisualState(
   const opened = inputs.get(source.id);
   if (!opened?.videoTrack) throw new TimelineExportError("source-decode", source.label);
   throwIfAborted(signal);
+  // sink 输出基础矩形等宽高比画面，不带 letterbox；变换在绘制阶段应用。
+  const base = containRect(canvasWidth, canvasHeight, source.width, source.height);
+  const sample = visualSamplingSize(
+    base,
+    source.width,
+    source.height,
+    clip.transform.scaleX,
+    clip.transform.scaleY,
+  );
   const sink = new CanvasSink(opened.videoTrack, {
-    width: canvasWidth,
-    height: canvasHeight,
+    width: sample.width,
+    height: sample.height,
     fit: "contain",
     alpha: true,
   });

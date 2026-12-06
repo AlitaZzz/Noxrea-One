@@ -1,25 +1,41 @@
 /**
- * WebGL2 后备后端：视频帧上传为纹理，contain/alpha/顺序由 shader + blend 处理。
+ * WebGL2 后备后端：视频帧上传为纹理，contain/transform/alpha/顺序由 shader + blend 处理。
  * 纹理按预乘 alpha 解释（`VideoLayer.bitmap` 契约），混合使用 ONE 而非 SRC_ALPHA。
  */
 import { frameKeyString } from "../../frame-service/frame-key";
 import { DEFAULT_MEMORY_BUDGET } from "../../frame-service/memory-governor";
 import type { Canvas2DCompositorOptions, CompositorBackend, RenderDescriptor } from "../types";
-import { resizeBacking } from "./backing";
+import { resizeBackingPixels } from "./backing";
 import { TextureLru } from "./texture-lru";
-import { layerViewportRect } from "./webgl2-viewport";
+import { layerQuad } from "./webgl2-viewport";
 
 interface TextureEntry {
   readonly texture: WebGLTexture;
   readonly signature: string;
 }
 
+const DEG = Math.PI / 180;
+
 const VERTEX = `#version 300 es
 in vec2 position;
 out vec2 uv;
+uniform vec2 descriptorSize;
+uniform vec2 center;
+uniform vec2 halfSize;
+uniform vec2 scale;
+uniform float rotate;
 void main() {
+  vec2 local = position * halfSize * scale;
+  float c = cos(rotate);
+  float s = sin(rotate);
+  vec2 rotated = vec2(local.x * c - local.y * s, local.x * s + local.y * c);
+  vec2 world = center + rotated;
+  vec2 clip = vec2(
+    world.x / descriptorSize.x * 2.0 - 1.0,
+    1.0 - world.y / descriptorSize.y * 2.0
+  );
+  gl_Position = vec4(clip, 0.0, 1.0);
   uv = position * 0.5 + 0.5;
-  gl_Position = vec4(position, 0.0, 1.0);
 }`;
 
 const FRAGMENT = `#version 300 es
@@ -29,7 +45,9 @@ uniform sampler2D frameTexture;
 uniform float alpha;
 out vec4 color;
 void main() {
-  vec4 texel = texture(frameTexture, vec2(uv.x, 1.0 - uv.y));
+  // 顶点着色器的 position.y=-1 对应画面顶部，与纹理 v=0（图像首行）同一朝向：
+  // 这里必须直接按 uv 采样，不能再翻转 v，否则图层上下颠倒。
+  vec4 texel = texture(frameTexture, uv);
   // 位图已是预乘 alpha：透明度必须同时缩放 rgb 与 a，不能再让混合阶段乘一次 alpha。
   color = vec4(texel.rgb * alpha, texel.a * alpha);
 }`;
@@ -55,6 +73,15 @@ export class WebGL2Backend implements CompositorBackend {
   private readonly buffer: WebGLBuffer;
   private readonly vao: WebGLVertexArrayObject;
   private readonly textures: TextureLru<TextureEntry>;
+  private readonly uniforms: {
+    alpha: WebGLUniformLocation | null;
+    frameTexture: WebGLUniformLocation | null;
+    descriptorSize: WebGLUniformLocation | null;
+    center: WebGLUniformLocation | null;
+    halfSize: WebGLUniformLocation | null;
+    scale: WebGLUniformLocation | null;
+    rotate: WebGLUniformLocation | null;
+  };
 
   constructor(options: Canvas2DCompositorOptions) {
     this.canvas = options.canvas;
@@ -103,6 +130,15 @@ export class WebGL2Backend implements CompositorBackend {
     gl.enable(gl.BLEND);
     // 预乘 alpha 合成：src 已含 alpha，混合因子不再乘 src.a。
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.uniforms = {
+      alpha: gl.getUniformLocation(program, "alpha"),
+      frameTexture: gl.getUniformLocation(program, "frameTexture"),
+      descriptorSize: gl.getUniformLocation(program, "descriptorSize"),
+      center: gl.getUniformLocation(program, "center"),
+      halfSize: gl.getUniformLocation(program, "halfSize"),
+      scale: gl.getUniformLocation(program, "scale"),
+      rotate: gl.getUniformLocation(program, "rotate"),
+    };
   }
 
   static isSupported(canvas: HTMLCanvasElement): boolean {
@@ -110,26 +146,21 @@ export class WebGL2Backend implements CompositorBackend {
   }
 
   resize(width: number, height: number): void {
-    const backing = resizeBacking(
-      this.canvas,
-      width,
-      height,
-      globalThis.devicePixelRatio ?? 1,
-    );
+    const backing = resizeBackingPixels(this.canvas, width, height);
     if (backing.changed) {
       this.gl.viewport(0, 0, backing.width, backing.height);
     }
   }
 
   render(descriptor: RenderDescriptor): void {
-    const { gl, canvas } = this;
+    const { gl, canvas, uniforms } = this;
+    gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
-    const alphaLocation = gl.getUniformLocation(this.program, "alpha");
-    const textureLocation = gl.getUniformLocation(this.program, "frameTexture");
-    gl.uniform1i(textureLocation, 0);
+    gl.uniform1i(uniforms.frameTexture, 0);
+    gl.uniform2f(uniforms.descriptorSize, descriptor.width, descriptor.height);
     for (const layer of descriptor.layers) {
       const signature = `${layer.bitmap.width}x${layer.bitmap.height}`;
       const id = `${frameKeyString(layer.frameKey)}|${signature}`;
@@ -150,19 +181,15 @@ export class WebGL2Backend implements CompositorBackend {
         this.textures.touch(id);
       }
       gl.bindTexture(gl.TEXTURE_2D, entry.texture);
-      gl.uniform1f(alphaLocation, layer.opacity);
-      const viewport = layerViewportRect(
-        layer.targetRect,
-        descriptor.width,
-        descriptor.height,
-        canvas.width,
-        canvas.height,
-      );
-      gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+      gl.uniform1f(uniforms.alpha, layer.opacity);
+      const quad = layerQuad(layer);
+      gl.uniform2f(uniforms.center, quad.centerX, quad.centerY);
+      gl.uniform2f(uniforms.halfSize, quad.halfWidth, quad.halfHeight);
+      gl.uniform2f(uniforms.scale, quad.scaleX, quad.scaleY);
+      gl.uniform1f(uniforms.rotate, quad.rotate * DEG);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     gl.bindVertexArray(null);
-    gl.viewport(0, 0, canvas.width, canvas.height);
   }
 
   dispose(): void {

@@ -18,6 +18,36 @@ export interface PreviewBackingSize {
   height: number;
 }
 
+/**
+ * 视频/图片采样尺寸：基础矩形 × max(1, scaleX, scaleY)，保持源宽高比，
+ * 不超过源显示分辨率；返回整数像素。基础矩形须与调用方输出空间一致
+ * （预览为 backing 像素，导出为输出像素）。
+ */
+export function visualSamplingSize(
+  baseRect: PreviewFrameRect,
+  sourceWidth: number,
+  sourceHeight: number,
+  scaleX: number,
+  scaleY: number,
+): PreviewBackingSize {
+  const source = isPositiveFinite(sourceWidth) && isPositiveFinite(sourceHeight)
+    ? { width: sourceWidth, height: sourceHeight }
+    : { width: 1, height: 1 };
+  const scale = Math.max(1, Number.isFinite(scaleX) ? scaleX : 1, Number.isFinite(scaleY) ? scaleY : 1);
+  const baseWidth = isPositiveFinite(baseRect.width) ? baseRect.width : source.width;
+  let width = Math.max(1, Math.round(baseWidth * scale));
+  let height = Math.max(1, Math.round((width * source.height) / source.width));
+  if (width > source.width) {
+    width = Math.round(source.width);
+    height = Math.max(1, Math.round((width * source.height) / source.width));
+  }
+  if (height > source.height) {
+    height = Math.round(source.height);
+    width = Math.max(1, Math.round((height * source.width) / source.height));
+  }
+  return { width, height };
+}
+
 export interface PreviewImageRequest {
   width: number;
   height: number;
@@ -27,6 +57,17 @@ export interface PreviewImageRequest {
 const PREVIEW_MAX_DPR = 2;
 export const PREVIEW_MAX_LONG_EDGE = 2560;
 export const PREVIEW_MAX_PIXELS = 4_000_000;
+export const PREVIEW_ZOOM_MIN = 0.25;
+export const PREVIEW_ZOOM_MAX = 16;
+export const PREVIEW_ZOOM_PRESETS = [0.25, 0.5, 0.75, 1, 1.5, 2] as const;
+
+export interface PreviewViewState {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+export const PREVIEW_FIT_VIEW: Readonly<PreviewViewState> = { zoom: 1, panX: 0, panY: 0 };
 
 function isPositiveFinite(value: number): boolean {
   return Number.isFinite(value) && value > 0;
@@ -64,6 +105,85 @@ export function previewFrameRect(
   compositeHeight: number,
 ): PreviewFrameRect {
   return containRect(stageWidth, stageHeight, compositeWidth, compositeHeight);
+}
+
+export function clampPreviewZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(PREVIEW_ZOOM_MAX, Math.max(PREVIEW_ZOOM_MIN, zoom));
+}
+
+/** 平移上限：缩放后的画布矩形必须始终覆盖视口中心。 */
+export function previewPanLimits(
+  stageWidth: number,
+  stageHeight: number,
+  frameWidth: number,
+  frameHeight: number,
+  zoom: number,
+): { x: number; y: number } {
+  const safeZoom = clampPreviewZoom(zoom);
+  return {
+    x: Math.max(0, (frameWidth * safeZoom - stageWidth) / 2),
+    y: Math.max(0, (frameHeight * safeZoom - stageHeight) / 2),
+  };
+}
+
+export function clampPreviewView(
+  stageWidth: number,
+  stageHeight: number,
+  fitWidth: number,
+  fitHeight: number,
+  view: PreviewViewState,
+): PreviewViewState {
+  const zoom = clampPreviewZoom(view.zoom);
+  const limits = previewPanLimits(stageWidth, stageHeight, fitWidth, fitHeight, zoom);
+  return {
+    zoom,
+    panX: Math.min(limits.x, Math.max(-limits.x, Number.isFinite(view.panX) ? view.panX : 0)),
+    panY: Math.min(limits.y, Math.max(-limits.y, Number.isFinite(view.panY) ? view.panY : 0)),
+  };
+}
+
+/**
+ * 缩放后的画布 CSS 矩形：以 Fit 画框为基础、视口中心为缩放原点，再叠加平移并夹取。
+ * 结果可能超出舞台，由舞台 `overflow-hidden` 裁剪。
+ */
+export function previewCanvasRect(
+  stageWidth: number,
+  stageHeight: number,
+  fitWidth: number,
+  fitHeight: number,
+  view: PreviewViewState,
+): PreviewFrameRect {
+  const clamped = clampPreviewView(stageWidth, stageHeight, fitWidth, fitHeight, view);
+  const width = fitWidth * clamped.zoom;
+  const height = fitHeight * clamped.zoom;
+  return {
+    x: (stageWidth - width) / 2 + clamped.panX,
+    y: (stageHeight - height) / 2 + clamped.panY,
+    width,
+    height,
+  };
+}
+
+/**
+ * 围绕视口中心缩放：保持视口中心对应的画布点不变。
+ * 由 `0.5 - pan / (fit × zoom)` 推导，平移按新旧缩放比缩放。
+ */
+export function previewZoomAtCenter(
+  stageWidth: number,
+  stageHeight: number,
+  fitWidth: number,
+  fitHeight: number,
+  view: PreviewViewState,
+  nextZoom: number,
+): PreviewViewState {
+  const zoom = clampPreviewZoom(nextZoom);
+  const ratio = zoom / clampPreviewZoom(view.zoom);
+  return clampPreviewView(stageWidth, stageHeight, fitWidth, fitHeight, {
+    zoom,
+    panX: view.panX * ratio,
+    panY: view.panY * ratio,
+  });
 }
 
 /**

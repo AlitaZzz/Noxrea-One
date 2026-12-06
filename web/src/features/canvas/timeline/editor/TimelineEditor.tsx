@@ -11,19 +11,29 @@
 "use client";
 
 import { useParams } from "next/navigation";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
+  CheckOutlined,
+  FullscreenOutlined,
   PauseIcon,
   PlayIcon,
   VolumeMuteIcon,
   VolumeUpIcon,
+  ZoomInOutlined,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -48,7 +58,10 @@ import {
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import { TimelineCompositor } from "@/features/canvas/timeline/compositor/compositor";
 import { useTimelineDraft } from "@/features/canvas/timeline/draft";
-import { buildPreviewDescriptor } from "@/features/canvas/timeline/editor/preview-descriptor";
+import {
+  buildPreviewDescriptor,
+  type PreviewVisualOverride,
+} from "@/features/canvas/timeline/editor/preview-descriptor";
 import type { TimelinePreviewErrorNotice } from "@/features/canvas/timeline/editor/preview-error-notice";
 import { commitTimelineOutputNode } from "@/features/canvas/timeline/export/output-node";
 import {
@@ -67,12 +80,14 @@ import { MediaSessionPool } from "@/features/canvas/timeline/media-session";
 import {
   compositeDuration,
   hasVisualClip,
+  isTrackHidden,
   parseTimelineData,
   quantizeFrame,
   sourceMap,
   TIMELINE_FPS,
   TIMELINE_MAX_CLIPS,
   type TimelineClipRef,
+  type TimelineClipTransform,
   timelineDataEquals,
   type TimelineNodeData,
   timelineTicks,
@@ -100,6 +115,7 @@ import {
   setTrackMuted,
   setTrackName,
   setTrackVolume,
+  setVisualClipProperties,
   sourceAudioCommand,
   splitClip,
   type TimelineCrossTrackPlacement,
@@ -107,9 +123,19 @@ import {
   type TimelineEditResult,
   type TimelineMoveGroupPlacement,
 } from "@/features/canvas/timeline/operations";
-import type { PlaybackEngineSink } from "@/features/canvas/timeline/playback-engine";
+import type { PlaybackEngineSink, PresentedFrame } from "@/features/canvas/timeline/playback-engine";
 import { PlaybackEngine, playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
-import { previewFrameRect } from "@/features/canvas/timeline/preview/frame";
+import {
+  clampPreviewView,
+  PREVIEW_FIT_VIEW,
+  PREVIEW_ZOOM_PRESETS,
+  previewBackingSize,
+  previewCanvasRect,
+  previewFrameRect,
+  type PreviewViewState,
+  previewZoomAtCenter,
+} from "@/features/canvas/timeline/preview/frame";
+import type { PreviewTarget } from "@/features/canvas/timeline/preview/preview-scheduler";
 import { CacheStorageSourceCache, SourceStore } from "@/features/canvas/timeline/source";
 import {
   type ProbedSource,
@@ -134,6 +160,31 @@ import {
   TIMELINE_SPLITTER_SIZE,
   timelineSpanSeconds,
 } from "./geometry";
+import {
+  hitTestHandle,
+  pointInQuad,
+  type PreviewRect,
+  previewSpaceScale,
+  screenPointToDocument,
+  type TransformHandle,
+  type TransformHandleKind,
+  transformHandles,
+  visualGeometryOf,
+} from "./preview-edit/geometry";
+import {
+  beginPreviewGesture,
+  type PreviewGestureSession,
+  previewUpdatesEqual,
+  startUpdatesOf,
+  updatePreviewGesture,
+} from "./preview-edit/gesture";
+import { PreviewEditOverlay } from "./preview-edit/PreviewEditOverlay";
+import { createPreviewOverlayStore } from "./preview-edit/store";
+import {
+  displayedVisualTargets,
+  type PreviewVisualTarget,
+  selectedVisualTargets,
+} from "./preview-edit/targets";
 import { resolveTimelineShortcut, shouldSuppressTimelineSelectAll } from "./shortcut-target";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 import { collectTimelineSourceCandidates, type TimelineSourceCandidate } from "./source-candidates";
@@ -209,6 +260,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
   // 预览控件可用性由画布是否挂载派生，不在引擎 effect 里同步回写状态
   const engineReady = previewCanvas !== null && !previewSuspended;
+  // 预览视图只属于当前编辑器挂载会话：缩放以 Fit 为 100%，平移与全屏不写文档。
+  const [previewView, setPreviewView] = useState<PreviewViewState>(PREVIEW_FIT_VIEW);
+  const [previewFit, setPreviewFit] = useState(true);
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  // 手势激活状态用于禁用传输条/时间线编辑入口；高频几何更新走 ref 与覆盖层 store。
+  const [previewGestureActive, setPreviewGestureActive] = useState(false);
   // 预览监听主音量/静音：仅会话内状态，不写草稿、历史或存储（规则 10.8.5）
   const [masterVolume, setMasterVolume] = useState(1);
   const [masterMuted, setMasterMuted] = useState(false);
@@ -229,11 +286,29 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const descriptorRevisionRef = useRef(0);
 
   const previewStageRef = useRef<HTMLDivElement | null>(null);
+  const previewColumnRef = useRef<HTMLDivElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewOverlayRef = useRef<SVGSVGElement | null>(null);
   const bindPreviewCanvas = useCallback((node: HTMLCanvasElement | null) => {
     previewCanvasRef.current = node;
     setPreviewCanvas(node);
   }, []);
+  /** 画布 CSS 矩形（舞台坐标）、视图与瞬态变换的权威来源，避免手势逐帧写 React 状态 */
+  const previewCanvasRectRef = useRef<PreviewRect>({ x: 0, y: 0, width: 0, height: 0 });
+  const previewViewRef = useRef<PreviewViewState>(PREVIEW_FIT_VIEW);
+  const previewOverridesRef = useRef<ReadonlyMap<string, PreviewVisualOverride> | null>(null);
+  const previewGestureRef = useRef<PreviewGestureSession | null>(null);
+  const previewPanRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  /** 调度器保留的暂停态帧：手势/检查器瞬态重绘复用，避免逐帧解码或 seek */
+  const retainedPreviewFramesRef = useRef<{
+    frames: readonly (PresentedFrame | null)[];
+    target: PreviewTarget;
+  } | null>(null);
+  const activeSelectionRef = useRef<readonly TimelineClipRef[]>([]);
+  const playingRef = useRef(false);
+  const exportingRef = useRef(false);
+  const syncPreviewOverlayRef = useRef<() => void>(() => undefined);
+  const previewEditingRef = useRef<{ cancel(): void } | null>(null);
   /** 引擎 effect 内定义的画框测量入口；预设切换 effect 通过 ref 立即重算 */
   const applyPreviewFrameRef = useRef<(immediate: boolean) => void>(() => undefined);
   const viewportRef = useRef<TimelineViewportController | null>(null);
@@ -264,6 +339,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const previousPresetKeyRef = useRef(`${initialData.width}x${initialData.height}`);
   // 音量线拖动预览：只驱动播放引擎轻量增益与检查器显示，按 rAF 合并，不写历史
   const [volumePreviewStore] = useState(createClipVolumePreviewStore);
+  // 覆盖层状态独立订阅，手势期间只重绘 SVG，不触发编辑器整树重渲染。
+  const [previewOverlayStore] = useState(createPreviewOverlayStore);
   const volumePreviewRafRef = useRef<number | null>(null);
   const pendingVolumePreviewRef = useRef<{
     trackId: string;
@@ -404,6 +481,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (timeLabelRef.current) {
       timeLabelRef.current.textContent = formatTimelineTime(seconds);
     }
+    // 暂停/拖动播放头会改变「片段是否正在显示」，手柄显隐随几何快照刷新。
+    syncPreviewOverlayRef.current();
   }, []);
 
   const getPlayheadTime = useCallback(() => playheadRef.current, []);
@@ -455,6 +534,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   const requestClose = useCallback(() => {
     if (closedRef.current || exporting) return;
+    // 关闭编辑器前丢弃未提交手势；指针捕获随舞台卸载释放。
+    previewEditingRef.current?.cancel();
     const sync = useCanvasStore.getState().timelineSyncState;
     if (sync.nodeId !== nodeId || sync.status !== "synced") {
       setConfirmDiscard(true);
@@ -603,6 +684,594 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     };
   }, [draft.data.height, draft.data.width, presetKey]);
 
+  // ---- 预览直接编辑与视图控制（Spec canvas-timeline-preview-editing） ----
+
+  /** 手势/检查器瞬态变换：按 clipId 覆盖 descriptor 与覆盖层，不进入文档。 */
+  const syncPreviewOverlay = useCallback(() => {
+    const data = latestDraftRef.current;
+    const rect = previewCanvasRectRef.current;
+    const gesture = previewGestureRef.current;
+    const overlaysEnabled = !playingRef.current && !exportingRef.current;
+    const targets = overlaysEnabled
+      ? gesture
+        ? gesture.targets
+        : selectedVisualTargets(data, activeSelectionRef.current)
+      : [];
+    const spaceScale = previewSpaceScale(rect.width, data.width);
+    const outlines = targets.map((target) => {
+      const override = previewOverridesRef.current?.get(target.clipId);
+      const transform = override?.transform ?? target.transform;
+      const geometry = visualGeometryOf(
+        data.width,
+        data.height,
+        target.displayWidth,
+        target.displayHeight,
+        transform,
+      );
+      return { trackId: target.trackId, clipId: target.clipId, quad: geometry.quad };
+    });
+    let handles: TransformHandle[] | null = null;
+    if (overlaysEnabled && targets.length === 1) {
+      const target = targets[0]!;
+      const override = previewOverridesRef.current?.get(target.clipId);
+      const transform = override?.transform ?? target.transform;
+      const displayed = gesture !== null || displayedVisualTargets(data, playheadRef.current)
+        .some((item) => item.trackId === target.trackId && item.clipId === target.clipId);
+      if (displayed) {
+        handles = transformHandles(
+          visualGeometryOf(
+            data.width,
+            data.height,
+            target.displayWidth,
+            target.displayHeight,
+            transform,
+          ),
+          transform,
+          spaceScale,
+        );
+      }
+    }
+    const guides = gesture?.guides ?? [];
+    // 播放/无选区时每帧同步不应触发覆盖层重渲染；内容一致则跳过 set。
+    const previous = previewOverlayStore.get();
+    const outlinesEqual = previous.outlines.length === outlines.length
+      && outlines.every((outline, index) => {
+        const before = previous.outlines[index]!;
+        return before.trackId === outline.trackId
+          && before.clipId === outline.clipId
+          && outline.quad.every((point, pointIndex) => (
+            point.x === before.quad[pointIndex]!.x && point.y === before.quad[pointIndex]!.y
+          ));
+      });
+    const handlesEqual = handles === previous.handles
+      || (handles !== null
+        && previous.handles !== null
+        && handles.length === previous.handles.length
+        && handles.every((handle, index) => {
+          const before = previous.handles![index]!;
+          return before.kind === handle.kind
+            && before.point.x === handle.point.x
+            && before.point.y === handle.point.y;
+        }));
+    const guidesEqual = guides.length === previous.guides.length
+      && guides.every((guide, index) => {
+        const before = previous.guides[index]!;
+        return before.axis === guide.axis && before.position === guide.position;
+      });
+    if (
+      previous.documentWidth === data.width
+      && previous.documentHeight === data.height
+      && previous.spaceScale === spaceScale
+      && outlinesEqual
+      && handlesEqual
+      && guidesEqual
+    ) {
+      return;
+    }
+    previewOverlayStore.set({
+      documentWidth: data.width,
+      documentHeight: data.height,
+      spaceScale,
+      outlines,
+      handles,
+      guides,
+    });
+  }, [previewOverlayStore]);
+
+  useLayoutEffect(() => {
+    syncPreviewOverlayRef.current = syncPreviewOverlay;
+  }, [syncPreviewOverlay]);
+
+  /** 用最近一次保留帧按当前瞬态变换重绘；无保留帧时由调用方决定是否请求重绘。 */
+  const renderPreviewFrames = useCallback((
+    frames: readonly (PresentedFrame | null)[],
+    target: PreviewTarget,
+  ) => {
+    if (!visibleRef.current) return;
+    compositorRef.current?.render(buildPreviewDescriptor({
+      frames,
+      target,
+      width: frameSizeRef.current.width,
+      height: frameSizeRef.current.height,
+      documentWidth: latestDraftRef.current.width,
+      revision: descriptorRevisionRef.current,
+      overrides: previewOverridesRef.current,
+    }));
+  }, []);
+
+  const refreshTransientPreview = useCallback((allowRedraw: boolean) => {
+    const retained = retainedPreviewFramesRef.current;
+    if (retained) {
+      renderPreviewFrames(retained.frames, retained.target);
+      return;
+    }
+    // 手势期间禁止 seek；仅检查器在缺少保留帧时请求一次当前帧重建。
+    if (allowRedraw && !previewGestureRef.current) controllerRef.current?.redraw();
+  }, [renderPreviewFrames]);
+
+  const clearPreviewOverrides = useCallback((allowRedraw: boolean) => {
+    if (!previewOverridesRef.current) return;
+    previewOverridesRef.current = null;
+    refreshTransientPreview(allowRedraw);
+    syncPreviewOverlay();
+  }, [refreshTransientPreview, syncPreviewOverlay]);
+
+  const cancelPreviewGesture = useCallback(() => {
+    const session = previewGestureRef.current;
+    if (!session) return;
+    previewGestureRef.current = null;
+    setPreviewGestureActive(false);
+    previewOverridesRef.current = null;
+    refreshTransientPreview(true);
+    syncPreviewOverlay();
+    const stage = previewStageRef.current;
+    if (stage?.hasPointerCapture(session.pointerId)) {
+      try {
+        stage.releasePointerCapture(session.pointerId);
+      } catch {
+        // 捕获可能已被浏览器释放。
+      }
+    }
+  }, [refreshTransientPreview, syncPreviewOverlay]);
+
+  useLayoutEffect(() => {
+    previewEditingRef.current = { cancel: cancelPreviewGesture };
+    return () => {
+      previewEditingRef.current = null;
+    };
+  }, [cancelPreviewGesture]);
+
+  /** 指针抬起：一次提交；瞬态值保留到文档更新，避免松手后回跳一帧。 */
+  const finishPreviewGesture = useCallback((commit: boolean) => {
+    const session = previewGestureRef.current;
+    if (!session) return;
+    previewGestureRef.current = null;
+    setPreviewGestureActive(false);
+    const stage = previewStageRef.current;
+    if (stage?.hasPointerCapture(session.pointerId)) {
+      try {
+        stage.releasePointerCapture(session.pointerId);
+      } catch {
+        // 捕获可能已被浏览器释放。
+      }
+    }
+    const changed = session.updates.length > 0
+      && !previewUpdatesEqual(session.updates, startUpdatesOf(session.targets));
+    if (commit && changed) {
+      const outcome = applyEdit((current) => setVisualClipProperties(current, session.updates));
+      if (!outcome.ok) {
+        previewOverridesRef.current = null;
+        refreshTransientPreview(true);
+      }
+    } else {
+      previewOverridesRef.current = null;
+      refreshTransientPreview(true);
+    }
+    syncPreviewOverlay();
+  }, [applyEdit, refreshTransientPreview, syncPreviewOverlay]);
+
+  /** 检查器输入：合法值实时更新瞬态预览，不进入文档/历史。 */
+  const previewVisualProperties = useCallback((
+    trackId: string,
+    clipId: string,
+    transform: TimelineClipTransform,
+    opacity: number,
+  ) => {
+    if (playingRef.current || exportingRef.current || previewGestureRef.current) return;
+    previewOverridesRef.current = new Map([[clipId, { transform, opacity }]]);
+    refreshTransientPreview(true);
+    syncPreviewOverlay();
+  }, [refreshTransientPreview, syncPreviewOverlay]);
+
+  /** 检查器 Enter/失焦：与手势共用同一批量写入与非结构性更新路径。 */
+  const commitVisualProperties = useCallback((
+    trackId: string,
+    clipId: string,
+    transform: TimelineClipTransform,
+    opacity: number,
+  ) => {
+    if (playingRef.current || exportingRef.current || previewGestureRef.current) return;
+    const outcome = applyEdit((current) => setVisualClipProperties(current, [
+      { trackId, clipId, transform, opacity },
+    ]));
+    if (!outcome.ok) {
+      previewOverridesRef.current = null;
+      refreshTransientPreview(true);
+      syncPreviewOverlay();
+    }
+  }, [applyEdit, refreshTransientPreview, syncPreviewOverlay]);
+
+  const cancelVisualPreview = useCallback(() => {
+    if (previewGestureRef.current) return;
+    clearPreviewOverrides(true);
+  }, [clearPreviewOverrides]);
+
+  const beginPreviewGestureAt = useCallback((
+    event: ReactPointerEvent<HTMLDivElement>,
+    handle: TransformHandleKind | null,
+    primary: PreviewVisualTarget,
+    targets: readonly PreviewVisualTarget[],
+  ) => {
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const data = getDraftData();
+    const rect = previewCanvasRectRef.current;
+    const stageRect = stage.getBoundingClientRect();
+    const point = screenPointToDocument(
+      { x: event.clientX - stageRect.left, y: event.clientY - stageRect.top },
+      rect,
+      data.width,
+    );
+    previewOverridesRef.current = null;
+    previewGestureRef.current = beginPreviewGesture({
+      pointerId: event.pointerId,
+      point,
+      spaceScale: previewSpaceScale(rect.width, data.width),
+      documentWidth: data.width,
+      documentHeight: data.height,
+      handle,
+      primary,
+      targets,
+    });
+    setPreviewGestureActive(true);
+    try {
+      stage.setPointerCapture(event.pointerId);
+    } catch {
+      // 某些输入设备不支持捕获；后续以 pointercancel 兜底。
+    }
+    syncPreviewOverlay();
+  }, [getDraftData, syncPreviewOverlay]);
+
+  const onPreviewPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (exportingRef.current) return;
+    // 中键平移：zoom>1 才生效，避免与浏览器自动滚动/React Flow 平移冲突。
+    if (event.button === 1) {
+      if (previewGestureRef.current || previewViewRef.current.zoom <= 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      previewPanRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        previewPanRef.current = null;
+      }
+      return;
+    }
+    if (event.button !== 0 || playingRef.current || previewGestureRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // 画布点击先结束检查器输入会话，提交/恢复顺序与失焦一致。
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && isEditableTarget(active)) active.blur();
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const data = getDraftData();
+    const rect = previewCanvasRectRef.current;
+    const stageRect = stage.getBoundingClientRect();
+    const point = screenPointToDocument(
+      { x: event.clientX - stageRect.left, y: event.clientY - stageRect.top },
+      rect,
+      data.width,
+    );
+    const spaceScale = previewSpaceScale(rect.width, data.width);
+    const overlay = previewOverlayStore.get();
+    const handle = overlay.handles
+      ? hitTestHandle(point, overlay.handles, spaceScale)
+      : null;
+    const selected = selectedVisualTargets(data, activeSelectionRef.current);
+    if (handle && selected.length === 1) {
+      beginPreviewGestureAt(event, handle.kind, selected[0]!, selected);
+      return;
+    }
+    const displayed = displayedVisualTargets(data, playheadRef.current);
+    const hits = displayed.filter((target) => pointInQuad(
+      point,
+      visualGeometryOf(
+        data.width,
+        data.height,
+        target.displayWidth,
+        target.displayHeight,
+        target.transform,
+      ).quad,
+    ));
+    const topmost = hits[hits.length - 1];
+    if (!topmost) {
+      clearPreviewOverrides(true);
+      setSelection([]);
+      return;
+    }
+    const keyOf = (target: PreviewVisualTarget): string => `${target.trackId}\u0000${target.clipId}`;
+    const selectedKeys = new Set(selected.map(keyOf));
+    const displayedSelected = selected.filter((target) => displayed.some(
+      (item) => item.trackId === target.trackId && item.clipId === target.clipId,
+    ));
+    // 命中集合包含任一已选片段时拖移整个选区；主片段取命中集合中最上的已选片段。
+    if (displayedSelected.length > 0 && hits.some((target) => selectedKeys.has(keyOf(target)))) {
+      const hitKeys = new Set(hits.map(keyOf));
+      const primary = [...displayedSelected].reverse().find((target) => hitKeys.has(keyOf(target)))
+        ?? topmost;
+      beginPreviewGestureAt(event, null, primary, displayedSelected);
+      return;
+    }
+    setSelection([{ trackId: topmost.trackId, clipId: topmost.clipId }]);
+    setSelectedTrackId(topmost.trackId);
+    beginPreviewGestureAt(event, null, topmost, [topmost]);
+  }, [beginPreviewGestureAt, clearPreviewOverrides, getDraftData, previewOverlayStore]);
+
+  const onPreviewPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const pan = previewPanRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      event.preventDefault();
+      event.stopPropagation();
+      const stage = previewStageRef.current;
+      if (!stage) return;
+      const data = latestDraftRef.current;
+      const fit = previewFrameRect(stage.clientWidth, stage.clientHeight, data.width, data.height);
+      const view = previewViewRef.current;
+      const next = clampPreviewView(stage.clientWidth, stage.clientHeight, fit.width, fit.height, {
+        zoom: view.zoom,
+        panX: view.panX + (event.clientX - pan.x),
+        panY: view.panY + (event.clientY - pan.y),
+      });
+      pan.x = event.clientX;
+      pan.y = event.clientY;
+      previewViewRef.current = next;
+      applyPreviewFrameRef.current(false);
+      return;
+    }
+    const session = previewGestureRef.current;
+    if (!session || session.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const stageRect = stage.getBoundingClientRect();
+    const point = screenPointToDocument(
+      { x: event.clientX - stageRect.left, y: event.clientY - stageRect.top },
+      previewCanvasRectRef.current,
+      session.documentWidth,
+    );
+    // Shift 关闭位置/缩放/旋转吸附；多指输入因 pointerId 不匹配被忽略。
+    if (!updatePreviewGesture(session, point, !event.shiftKey)) return;
+    const overrides = new Map<string, PreviewVisualOverride>();
+    for (const update of session.updates) {
+      overrides.set(update.clipId, { transform: update.transform, opacity: update.opacity });
+    }
+    previewOverridesRef.current = overrides.size > 0 ? overrides : null;
+    refreshTransientPreview(false);
+    syncPreviewOverlay();
+  }, [refreshTransientPreview, syncPreviewOverlay]);
+
+  const endPreviewPan = useCallback((pointerId: number) => {
+    const pan = previewPanRef.current;
+    if (!pan || pan.pointerId !== pointerId) return false;
+    previewPanRef.current = null;
+    const stage = previewStageRef.current;
+    if (stage?.hasPointerCapture(pointerId)) {
+      try {
+        stage.releasePointerCapture(pointerId);
+      } catch {
+        // 捕获可能已被浏览器释放。
+      }
+    }
+    return true;
+  }, []);
+
+  const onPreviewPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (endPreviewPan(event.pointerId)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const session = previewGestureRef.current;
+    if (!session || session.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (session.mode === "pending" && !session.moved) {
+      // 阈值内抬起按单击：选中绘制顺序最上的命中片段，不保留追加多选。
+      const data = getDraftData();
+      const displayed = displayedVisualTargets(data, playheadRef.current);
+      const topmost = [...displayed].reverse().find((target) => pointInQuad(
+        session.startPoint,
+        visualGeometryOf(
+          data.width,
+          data.height,
+          target.displayWidth,
+          target.displayHeight,
+          target.transform,
+        ).quad,
+      ));
+      if (topmost) {
+        setSelection([{ trackId: topmost.trackId, clipId: topmost.clipId }]);
+        setSelectedTrackId(topmost.trackId);
+      } else {
+        setSelection([]);
+      }
+    }
+    finishPreviewGesture(true);
+  }, [endPreviewPan, finishPreviewGesture, getDraftData]);
+
+  const onPreviewPointerCancel = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (endPreviewPan(event.pointerId)) return;
+    if (previewGestureRef.current?.pointerId === event.pointerId) cancelPreviewGesture();
+  }, [cancelPreviewGesture, endPreviewPan]);
+
+  const onPreviewLostPointerCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (endPreviewPan(event.pointerId)) return;
+    if (previewGestureRef.current?.pointerId === event.pointerId) cancelPreviewGesture();
+  }, [cancelPreviewGesture, endPreviewPan]);
+
+  const applyPreviewZoom = useCallback((zoom: number, fit: boolean) => {
+    if (exportingRef.current || previewGestureRef.current) return;
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const data = latestDraftRef.current;
+    const fitRect = previewFrameRect(stage.clientWidth, stage.clientHeight, data.width, data.height);
+    if (fitRect.width <= 0 || fitRect.height <= 0) return;
+    const next = fit
+      ? { zoom: 1, panX: 0, panY: 0 }
+      : previewZoomAtCenter(
+        stage.clientWidth,
+        stage.clientHeight,
+        fitRect.width,
+        fitRect.height,
+        previewViewRef.current,
+        zoom,
+      );
+    previewViewRef.current = next;
+    setPreviewView(next);
+    setPreviewFit(next.zoom === 1 && next.panX === 0 && next.panY === 0);
+    applyPreviewFrameRef.current(false);
+  }, []);
+
+  const togglePreviewFullscreen = useCallback(() => {
+    if (exportingRef.current) return;
+    const column = previewColumnRef.current;
+    if (!column) return;
+    void (async () => {
+      try {
+        if (document.fullscreenElement === column) {
+          await document.exitFullscreen();
+        } else {
+          await column.requestFullscreen();
+        }
+      } catch {
+        message.warning(tRef.current("timeline.preview.fullscreenFailed"));
+      }
+    })();
+  }, [message]);
+
+  // 滚轮必须阻止 React Flow / 页面缩放；仅在预览舞台生效且使用非 passive 监听。
+  useEffect(() => {
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const onWheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (exportingRef.current || previewGestureRef.current) return;
+      const data = latestDraftRef.current;
+      const stageWidth = stage.clientWidth;
+      const stageHeight = stage.clientHeight;
+      if (stageWidth <= 0 || stageHeight <= 0) return;
+      const fit = previewFrameRect(stageWidth, stageHeight, data.width, data.height);
+      if (fit.width <= 0 || fit.height <= 0) return;
+      const view = previewViewRef.current;
+      if (event.ctrlKey || event.metaKey) {
+        const next = previewZoomAtCenter(
+          stageWidth,
+          stageHeight,
+          fit.width,
+          fit.height,
+          view,
+          view.zoom * Math.exp(-event.deltaY * 0.0015),
+        );
+        previewViewRef.current = next;
+        setPreviewView(next);
+        setPreviewFit(next.zoom === 1 && next.panX === 0 && next.panY === 0);
+        applyPreviewFrameRef.current(false);
+        return;
+      }
+      if (view.zoom <= 1) return;
+      const next = clampPreviewView(stageWidth, stageHeight, fit.width, fit.height, {
+        zoom: view.zoom,
+        panX: view.panX - event.deltaX,
+        panY: view.panY - event.deltaY,
+      });
+      previewViewRef.current = next;
+      applyPreviewFrameRef.current(false);
+    };
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", onWheel);
+  }, [previewCanvas]);
+
+  // 全屏作用于预览列（舞台 + 传输条）；进入/退出后按新舞台尺寸重新测量。
+  useEffect(() => {
+    const onChange = (): void => {
+      setPreviewFullscreen(document.fullscreenElement === previewColumnRef.current);
+      requestAnimationFrame(() => applyPreviewFrameRef.current(true));
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    // 编辑器卸载时全屏元素随之移除，浏览器会自动退出 Fullscreen API。
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  // 窗口失焦、页面隐藏时取消手势且不提交（spec §4.5 / §8.4）。
+  useEffect(() => {
+    const onWindowBlur = (): void => cancelPreviewGesture();
+    const onVisibility = (): void => {
+      if (document.visibilityState === "hidden") cancelPreviewGesture();
+    };
+    window.addEventListener("blur", onWindowBlur);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", onWindowBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [cancelPreviewGesture]);
+
+  // 选择/播放/导出/文档变化后统一刷新覆盖层；文档追上瞬态值后释放覆盖。
+  const lastOverlaySelectionKeyRef = useRef("");
+  useLayoutEffect(() => {
+    activeSelectionRef.current = activeSelection;
+    playingRef.current = playing;
+    exportingRef.current = exporting;
+    latestDraftRef.current = draft.data;
+    const selectionKey = activeSelection
+      .map((ref) => `${ref.trackId}\u0000${ref.clipId}`)
+      .join("\u0001");
+    if (lastOverlaySelectionKeyRef.current !== selectionKey) {
+      lastOverlaySelectionKeyRef.current = selectionKey;
+      if (!previewGestureRef.current) previewOverridesRef.current = null;
+    }
+    if (previewGestureRef.current) {
+      const missing = previewGestureRef.current.targets.some((target) => {
+        const track = draft.data.tracks.find((candidate) => candidate.id === target.trackId);
+        if (!track || track.kind !== "video" || isTrackHidden(track)) return true;
+        return !track.clips.some((clip) => clip.id === target.clipId);
+      });
+      if (missing) cancelPreviewGesture();
+    }
+    if (playing || exporting) {
+      if (previewGestureRef.current) cancelPreviewGesture();
+      previewOverridesRef.current = null;
+    } else if (
+      previewOverridesRef.current
+      && !previewGestureRef.current
+      && previewOverridesMatchDocument(previewOverridesRef.current, draft.data)
+    ) {
+      // 提交后的文档追上了瞬态值：释放覆盖，后续以引擎/文档为准。
+      previewOverridesRef.current = null;
+    }
+    syncPreviewOverlay();
+  }, [activeSelection, cancelPreviewGesture, draft.data, exporting, playing, syncPreviewOverlay]);
+
+  const resetPreviewView = useCallback(() => {
+    cancelPreviewGesture();
+    previewViewRef.current = PREVIEW_FIT_VIEW;
+    setPreviewView({ zoom: 1, panX: 0, panY: 0 });
+    setPreviewFit(true);
+  }, [cancelPreviewGesture]);
+
   // 预览引擎：导出期间挂起并释放媒体元素/图片缓存（规则 6.11）
   useEffect(() => {
     const canvas = previewCanvasRef.current;
@@ -626,23 +1295,21 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const sourceStore = new SourceStore({ cache: new CacheStorageSourceCache(), stats });
     const pool = new MediaSessionPool({ stats });
 
-    compositorRef.current = new TimelineCompositor(canvas, window.devicePixelRatio || 1, stats);
+    compositorRef.current = new TimelineCompositor(canvas, stats);
     const sink: PlaybackEngineSink = {
-      present(frames, target) {
-        if (!visibleRef.current) return;
-        compositorRef.current?.render(buildPreviewDescriptor({
-          frames,
-          target,
-          width: frameSizeRef.current.width,
-          height: frameSizeRef.current.height,
-          revision: descriptorRevisionRef.current,
-        }));
+      present(frames, target, retained) {
+        // 只有调度器明确保留的暂停态帧才能在回调返回后继续借用；
+        // anchor/播放帧不保留，避免读取已关闭或归 AnchorStore 所有的位图。
+        retainedPreviewFramesRef.current = retained ? { frames, target } : null;
+        renderPreviewFrames(frames, target);
       },
       setPlayhead(time) {
         applyPlayheadUi(time);
       },
       onSessionChange(session) {
         if (session === "begin") {
+          // 外部 seek/拖动会话开始时手势不再有效（正常路径已禁用入口，此处兜底）。
+          previewEditingRef.current?.cancel();
           setDragSessionActive(true);
           filmstripRuntime.setScrubbingActive(true);
         }
@@ -660,10 +1327,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       now: () => performance.now() / 1000,
       sink,
       stats,
-      getPreviewSize: () => ({
-        width: Math.max(1, Math.round(frameSizeRef.current.width * frameSizeRef.current.dpr)),
-        height: Math.max(1, Math.round(frameSizeRef.current.height * frameSizeRef.current.dpr)),
-      }),
+      // 解码上限接入 DPR/长边/像素预算；视图放大时由预算降采样，不改变几何或 zoom 读数。
+      getPreviewSize: () => previewBackingSize(
+        frameSizeRef.current.width,
+        frameSizeRef.current.height,
+        frameSizeRef.current.dpr,
+      ),
+      retainPresentedFrames: true,
     });
     controllerRef.current = engine;
     audioMixerRef.current = { setMasterGain: (value) => engine.setMasterGain(value) };
@@ -689,7 +1359,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const next = pendingBacking;
       pendingBacking = null;
       frameSizeRef.current = next;
-      compositorRef.current?.resize(next.width, next.height);
+      compositorRef.current?.resize(next.width, next.height, next.dpr);
       engine.redraw();
     };
 
@@ -700,19 +1370,36 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const stageHeight = stage.clientHeight;
       if (stageWidth <= 0 || stageHeight <= 0) return;
       const data = latestDraftRef.current;
-      const frame = previewFrameRect(stageWidth, stageHeight, data.width, data.height);
+      const fit = previewFrameRect(stageWidth, stageHeight, data.width, data.height);
+      if (fit.width <= 0 || fit.height <= 0) return;
+      const frame = previewCanvasRect(
+        stageWidth,
+        stageHeight,
+        fit.width,
+        fit.height,
+        previewViewRef.current,
+      );
       if (frame.width <= 0 || frame.height <= 0) return;
+      previewCanvasRectRef.current = frame;
       canvas.style.left = `${frame.x}px`;
       canvas.style.top = `${frame.y}px`;
       canvas.style.width = `${frame.width}px`;
       canvas.style.height = `${frame.height}px`;
+      const overlay = previewOverlayRef.current;
+      if (overlay) {
+        overlay.style.left = `${frame.x}px`;
+        overlay.style.top = `${frame.y}px`;
+        overlay.style.width = `${frame.width}px`;
+        overlay.style.height = `${frame.height}px`;
+      }
+      syncPreviewOverlayRef.current();
       const dpr = window.devicePixelRatio || 1;
       if (immediate) {
         if (backingRaf !== null) cancelAnimationFrame(backingRaf);
         backingRaf = null;
         pendingBacking = null;
         frameSizeRef.current = { width: frame.width, height: frame.height, dpr };
-        compositorRef.current?.resize(frame.width, frame.height);
+        compositorRef.current?.resize(frame.width, frame.height, dpr);
         engine.redraw();
         return;
       }
@@ -761,6 +1448,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      cancelPreviewGesture();
+      retainedPreviewFramesRef.current = null;
       visibleRef.current = false;
       compositorRef.current?.dispose();
       compositorRef.current = null;
@@ -779,11 +1468,21 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       setPlaying(false);
     };
-  }, [applyPlayheadUi, filmstripRuntime, previewCanvas, previewSuspended, setDragSessionActive]);
+  }, [
+    applyPlayheadUi,
+    cancelPreviewGesture,
+    filmstripRuntime,
+    previewCanvas,
+    previewSuspended,
+    renderPreviewFrames,
+    setDragSessionActive,
+  ]);
 
   useEffect(() => {
     const controller = controllerRef.current;
     if (!controller) return;
+    // 文档变化可能使保留帧失效（结构性变更会关闭位图）；下一次 present 再建立保留。
+    retainedPreviewFramesRef.current = null;
     controller.setDocument(playbackEngineDocumentOf(draft.data));
     const nextDuration = controller.getDuration();
     if (playheadRef.current > nextDuration) {
@@ -924,7 +1623,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   const togglePlayback = useCallback(async () => {
     const controller = controllerRef.current;
-    if (!controller || exporting) return;
+    if (!controller || exporting || previewGestureRef.current) return;
     if (controller.isPlaying()) {
       // 暂停只停止跟随；用户滚走后不自动回拉，下一次显式 seek/播放才恢复（10.12.7.4）
       pausePlayback();
@@ -1085,6 +1784,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   // 撤销/重做优先于交互目标判断，其余修饰键组合不进入时间线命令；不穿透画布。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // 手势期间只允许 Escape 取消；其余全局快捷键一律不执行（spec §4.5 / §8.5）。
+      if (previewGestureRef.current) {
+        event.preventDefault();
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          cancelPreviewGesture();
+        }
+        return;
+      }
       const shortcutsBlocked = exporting || dragSessionActiveRef.current || confirmDiscard || confirmSourceRemoval;
       if (shortcutsBlocked) {
         if (shouldSuppressTimelineSelectAll(event)) event.preventDefault();
@@ -1203,6 +1911,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     applyEdit,
+    cancelPreviewGesture,
     confirmDiscard,
     confirmSourceRemoval,
     cutSelected,
@@ -1222,10 +1931,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   const handlePresetChange = useCallback(
     (width: number, height: number) => {
+      // 比例切换属于文档替换：取消手势并恢复 Fit（spec §7.6 / §8.4）。
+      resetPreviewView();
       // 同值提交由草稿的相等判定吞掉，不读渲染快照，避免漏掉已发布的比例变更。
       draft.commit((current) => setTimelinePreset(current, width, height));
     },
-    [draft],
+    [draft, resetPreviewView],
   );
 
   const handleSelectClip = useCallback((trackId: string, clipId: string, additive: boolean) => {
@@ -1676,9 +2387,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     () => buildTimelineExportPlan(snapshotData),
     [snapshotData],
   );
-  const canExport = !exporting && exportStatus === "supported" && exportPlan.ok;
+  const canExport = !exporting
+    && !previewGestureActive
+    && exportStatus === "supported"
+    && exportPlan.ok;
   // 禁用原因与启用条件同源：导出按钮当前不可点击时，用户必须能读到为什么
-  const exportDisabledReason = exportPlan.ok
+  const exportDisabledReason = previewGestureActive
+    ? t("timeline.preview.finishTransform")
+    : exportPlan.ok
     ? exportStatus === "unsupported"
       ? t("timeline.export.unsupported")
       : exportStatus === "probeFailed"
@@ -1696,6 +2412,16 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         showOverlay
         className="canvas-timeline-editor ui-select-none flex h-dvh max-h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none bg-background p-0 text-foreground ring-0 sm:max-w-none"
         onEscapeKeyDown={(event) => {
+          // 全屏时 Escape 交给浏览器退出 Fullscreen API，不关闭编辑器。
+          if (document.fullscreenElement) {
+            event.preventDefault();
+            return;
+          }
+          if (previewGestureRef.current) {
+            event.preventDefault();
+            cancelPreviewGesture();
+            return;
+          }
           if (exporting) {
             event.preventDefault();
             return;
@@ -1778,7 +2504,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                         probingKeys={probingKeys}
                         failedSourceIds={failedSourceIds}
                         uploading={uploading}
-                        interactionDisabled={exporting}
+                        interactionDisabled={exporting || previewGestureActive}
                         revealSignal={binRevealSignal}
                         onAddSource={handlePlaceSource}
                         onAddCandidate={handleAddCandidate}
@@ -1798,16 +2524,31 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       className="h-full min-h-0"
                       style={{ overflow: "hidden" }}
                     >
-                        <Card className="@container/preview-transport flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0">
+                        <Card
+                          ref={previewColumnRef}
+                          className="@container/preview-transport flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0"
+                        >
               <div
                 ref={previewStageRef}
-                className="relative min-h-0 flex-1 overflow-hidden bg-neutral-900"
+                className="relative min-h-0 flex-1 touch-none overflow-hidden bg-neutral-900"
+                onPointerDown={onPreviewPointerDown}
+                onPointerMove={onPreviewPointerMove}
+                onPointerUp={onPreviewPointerUp}
+                onPointerCancel={onPreviewPointerCancel}
+                onLostPointerCapture={onPreviewLostPointerCapture}
+                onMouseDown={(event) => {
+                  // 中键平移时阻止 Chromium 的自动滚动。
+                  if (event.button === 1) event.preventDefault();
+                }}
+                onAuxClick={(event) => event.preventDefault()}
+                onDragStart={(event) => event.preventDefault()}
               >
                 <canvas
                   ref={bindPreviewCanvas}
                   className="absolute block"
                   aria-label={t("timeline.preview.canvas")}
                 />
+                <PreviewEditOverlay ref={previewOverlayRef} store={previewOverlayStore} />
                 {exporting && (
                   <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
                     <span className="text-sm">{t("timeline.preview.exporting")}</span>
@@ -1839,7 +2580,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     variant="secondary"
                     size="icon-sm"
                     aria-label={playing ? t("timeline.preview.pause") : t("timeline.preview.play")}
-                    disabled={!engineReady || exporting || duration <= 0}
+                    disabled={!engineReady || exporting || previewGestureActive || duration <= 0}
                     onClick={() => { void togglePlayback(); }}
                   >
                     {playing ? <PauseIcon /> : <PlayIcon />}
@@ -1879,9 +2620,43 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     <TimelineRatioMenu
                       width={draft.data.width}
                       height={draft.data.height}
-                      disabled={exporting}
+                      disabled={exporting || previewGestureActive}
                       onPresetChange={handlePresetChange}
                     />
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="gap-1 px-1.5"
+                          aria-label={t("timeline.preview.zoom")}
+                          disabled={exporting || previewGestureActive}
+                        >
+                          <ZoomInOutlined />
+                          <span className="hidden tabular-nums @[560px]/preview-transport:inline">
+                            {Math.round(previewView.zoom * 100)}%
+                          </span>
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => applyPreviewZoom(1, true)}>
+                          <span className="flex-1">{t("timeline.preview.zoomFit")}</span>
+                          {previewFit && <CheckOutlined />}
+                        </DropdownMenuItem>
+                        {PREVIEW_ZOOM_PRESETS.map((zoom) => (
+                          <DropdownMenuItem
+                            key={zoom}
+                            onSelect={() => applyPreviewZoom(zoom, false)}
+                          >
+                            <span className="flex-1 tabular-nums">{Math.round(zoom * 100)}%</span>
+                            {!previewFit && Math.abs(previewView.zoom - zoom) < 1e-6 && (
+                              <CheckOutlined />
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
@@ -1914,6 +2689,28 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       disabled={audioGraphAvailable === false}
                       onValueChange={(values) => applyMasterVolume((values[0] ?? 0) / 100)}
                     />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-pressed={previewFullscreen}
+                          aria-label={previewFullscreen
+                            ? t("timeline.preview.exitFullscreen")
+                            : t("timeline.preview.enterFullscreen")}
+                          disabled={exporting || previewGestureActive}
+                          onClick={togglePreviewFullscreen}
+                        >
+                          <FullscreenOutlined />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">
+                        {previewFullscreen
+                          ? t("timeline.preview.exitFullscreen")
+                          : t("timeline.preview.enterFullscreen")}
+                      </TooltipContent>
+                    </Tooltip>
                   </div>
                 </div>
               </div>
@@ -1936,6 +2733,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     selection={activeSelection}
                     selectedTrackId={activeSelectedTrackId}
                     volumePreviewStore={volumePreviewStore}
+                    visualEditingEnabled={!playing && !exporting && !previewGestureActive}
+                    onPreviewVisual={previewVisualProperties}
+                    onCommitVisual={commitVisualProperties}
+                    onCancelVisual={cancelVisualPreview}
                     getSourceAudioCommand={getSourceAudioCommand}
                     onSourceAudio={handleSourceAudio}
                     onSetTrackName={(trackId, name) =>
@@ -1981,7 +2782,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   spanSeconds={spanSeconds}
                   onSeekableSpanChange={handleSeekableSpanChange}
                   snapEnabled={snapEnabled}
-                  interactionDisabled={exporting}
+                  interactionDisabled={exporting || previewGestureActive}
                   filmstripSuspended={previewSuspended}
                   scrollbarHeight={layout.scrollbarHeight}
                   onScrollbarHeightChange={layout.setScrollbarHeight}
@@ -2072,6 +2873,36 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * 瞬时覆盖是否已被文档追上：用于提交后释放覆盖，避免下一次无关编辑复用旧值。
+ * 被删除的片段不再具有视觉对象，视为已释放。
+ */
+function previewOverridesMatchDocument(
+  overrides: ReadonlyMap<string, PreviewVisualOverride>,
+  data: TimelineNodeData,
+): boolean {
+  for (const [clipId, override] of overrides) {
+    for (const track of data.tracks) {
+      if (track.kind !== "video") continue;
+      const clip = track.clips.find((candidate) => candidate.id === clipId);
+      if (!clip) continue;
+      const transform: TimelineClipTransform = clip.transform;
+      if (
+        transform.positionX !== override.transform.positionX
+        || transform.positionY !== override.transform.positionY
+        || transform.scaleX !== override.transform.scaleX
+        || transform.scaleY !== override.transform.scaleY
+        || transform.rotate !== override.transform.rotate
+        || clip.opacity !== override.opacity
+      ) {
+        return false;
+      }
+      break;
+    }
+  }
+  return true;
 }
 
 export default TimelineEditor;

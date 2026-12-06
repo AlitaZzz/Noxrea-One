@@ -1,48 +1,54 @@
 import { describe, expect, it } from "vitest";
 
-import { layerViewportRect } from "@/features/canvas/timeline/compositor/backends/webgl2-viewport";
+import { layerQuad } from "@/features/canvas/timeline/compositor/backends/webgl2-viewport";
+import type { VideoLayer } from "@/features/canvas/timeline/compositor/types";
 
-describe("layerViewportRect（10.31 / 媒体引擎 §6 第 7 条）", () => {
-  it("16:9 画框中的 9:16 层映射到 backing 中间，不铺满整框", () => {
-    const viewport = layerViewportRect(
+function layer(
+  targetRect: VideoLayer["targetRect"],
+  transform: Partial<VideoLayer["transform"]> = {},
+): VideoLayer {
+  return {
+    kind: "video",
+    frameKey: { mediaId: "media", tick: 0, quality: "exact" } as unknown as VideoLayer["frameKey"],
+    bitmap: { width: 1080, height: 1920 } as ImageBitmap,
+    sourceRect: { x: 0, y: 0, width: 1080, height: 1920 },
+    targetRect,
+    transform: { positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotate: 0, ...transform },
+    opacity: 1,
+    alpha: false,
+    clipId: "clip",
+    trackId: "track",
+  };
+}
+
+describe("layerQuad（预览编辑 Spec §2.7）", () => {
+  it("基础矩形中心加上位置偏移作为四边形中心", () => {
+    expect(layerQuad(layer(
       { x: 656.25, y: 0, width: 607.5, height: 1080 },
-      1920,
-      1080,
-      1920,
-      1080,
-    );
-    expect(viewport).toEqual({ x: 656, y: 0, width: 608, height: 1080 });
+      { positionX: 10, positionY: -20 },
+    ))).toEqual({
+      centerX: 970,
+      centerY: 520,
+      halfWidth: 303.75,
+      halfHeight: 540,
+      scaleX: 1,
+      scaleY: 1,
+      rotate: 0,
+    });
   });
 
-  it("9:16 画框中的 16:9 层在 backing 内上下留边", () => {
-    const viewport = layerViewportRect(
-      { x: 0, y: 656.25, width: 1080, height: 607.5 },
-      1080,
-      1920,
-      1080,
-      1920,
-    );
-    expect(viewport).toEqual({ x: 0, y: 656, width: 1080, height: 608 });
-  });
-
-  it("DPR 放大 backing 时按同一逻辑矩形映射", () => {
-    const viewport = layerViewportRect(
-      { x: 656.25, y: 0, width: 607.5, height: 1080 },
-      1920,
-      1080,
-      3840,
-      2160,
-    );
-    expect(viewport).toEqual({ x: 1313, y: 0, width: 1215, height: 2160 });
-  });
-
-  it("铺满画框的层映射到整个 backing", () => {
-    expect(layerViewportRect(
-      { x: 0, y: 0, width: 1080, height: 1920 },
-      1080,
-      1920,
-      2160,
-      3840,
-    )).toEqual({ x: 0, y: 0, width: 2160, height: 3840 });
+  it("缩放与旋转原样传递，半尺寸只取基础矩形", () => {
+    expect(layerQuad(layer(
+      { x: 100, y: 50, width: 800, height: 400 },
+      { scaleX: 2, scaleY: 0.5, rotate: 45 },
+    ))).toEqual({
+      centerX: 500,
+      centerY: 250,
+      halfWidth: 400,
+      halfHeight: 200,
+      scaleX: 2,
+      scaleY: 0.5,
+      rotate: 45,
+    });
   });
 });

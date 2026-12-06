@@ -33,6 +33,8 @@ function videoSource(overrides: Partial<TimelineVideoSource> = {}): TimelineVide
     duration: 10,
     hasAudio: true,
     channels: 2,
+    width: 1920,
+    height: 1080,
     ...overrides,
   };
 }

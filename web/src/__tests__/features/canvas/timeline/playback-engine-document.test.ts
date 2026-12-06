@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildTimelineExportPlan } from "@/features/canvas/timeline/export/plan";
 import {
+  createTimelineClipTransform,
   TIMELINE_FPS,
   TIMELINE_SCHEMA_VERSION,
   type TimelineAudioClip,
@@ -26,6 +27,8 @@ function videoSource(overrides: Partial<TimelineVideoSource> = {}): TimelineVide
     duration: 60,
     hasAudio: false,
     channels: 0,
+    width: 1920,
+    height: 1080,
     ...overrides,
   };
 }
@@ -81,7 +84,16 @@ function audioTrack(
 function visualClip(
   overrides: Partial<TimelineVisualClip> & Pick<TimelineVisualClip, "id">,
 ): TimelineVisualClip {
-  return { sourceId: "s-video", start: 0, in: 0, out: 5, volume: 0, ...overrides };
+  return {
+    sourceId: "s-video",
+    start: 0,
+    in: 0,
+    out: 5,
+    volume: 0,
+    transform: createTimelineClipTransform(),
+    opacity: 1,
+    ...overrides,
+  };
 }
 
 function audioClip(

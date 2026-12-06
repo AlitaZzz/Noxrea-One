@@ -184,7 +184,7 @@ function withSource(duration: number): {
     createEmptyTimelineData(),
     createTimelineSource(
       VIDEO_SRC,
-      { kind: "video", duration, hasAudio: false, channels: 0 },
+      { kind: "video", duration, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "素材",
     ),
   );
@@ -418,7 +418,7 @@ function twoVideoTwoAudioTracks(duration = 2): {
     base,
     createTimelineSource(
       VIDEO_SRC,
-      { kind: "video", duration, hasAudio: false, channels: 0 },
+      { kind: "video", duration, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "视频素材",
     ),
   );
@@ -2174,7 +2174,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
       createEmptyTimelineData(),
       createTimelineSource(
         displaySrc,
-        { kind: "video", duration: 6, hasAudio: false, channels: 0 },
+        { kind: "video", duration: 6, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         "显示尺寸素材",
       ),
     );
@@ -2228,7 +2228,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
       createEmptyTimelineData(),
       createTimelineSource(
         posterSrc,
-        { kind: "video", duration: 6, hasAudio: false, channels: 0 },
+        { kind: "video", duration: 6, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         "海报兜底素材",
       ),
     );
@@ -2296,7 +2296,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
       createEmptyTimelineData(),
       createTimelineSource(
         coldSrc,
-        { kind: "video", duration: 6, hasAudio: false, channels: 0 },
+        { kind: "video", duration: 6, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         "双缺素材",
       ),
     );
@@ -4198,14 +4198,14 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     const configured = twoVideoTwoAudioTracks(4);
     const small = createTimelineSource(
       `1/ad/${"44".repeat(32)}`,
-      { kind: "video", duration: 4, hasAudio: false, channels: 0 },
+      { kind: "video", duration: 4, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "短片段",
     );
     const withSmall = ensureTimelineSource(configured.data, small);
     if (!withSmall.ok) throw new Error("短素材入箱失败");
     const long = createTimelineSource(
       `1/ae/${"55".repeat(32)}`,
-      { kind: "video", duration: 8, hasAudio: false, channels: 0 },
+      { kind: "video", duration: 8, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "长片段",
     );
     const withLong = ensureTimelineSource(withSmall.data, long);
@@ -5979,7 +5979,7 @@ describe("TimelineTracks 原声分离入口与音频片段音量线", () => {
       createEmptyTimelineData(),
       createTimelineSource(
         VIDEO_SRC,
-        { kind: "video", duration: 2, hasAudio: true, channels: 2 },
+        { kind: "video", duration: 2, hasAudio: true, channels: 2, displayWidth: 1920, displayHeight: 1080 },
         "素材",
       ),
     );

@@ -38,6 +38,7 @@ import {
 } from "@/features/canvas/timeline/editor/geometry";
 import {
   createEmptyTimelineData,
+  createTimelineClipTransform,
   quantizeFrame,
   TIMELINE_FPS,
   type TimelineAudioSource,
@@ -70,6 +71,8 @@ function videoSource(duration = 10): TimelineVideoSource {
     duration,
     hasAudio: false,
     channels: 0,
+    width: 1920,
+    height: 1080,
   };
 }
 
@@ -96,8 +99,26 @@ function dataWithClips(): TimelineNodeData {
     volume: 1,
     muted: false,
     clips: [
-      { id: "c1", sourceId: "s-image", start: 0, in: 0, out: 2, volume: 1 },
-      { id: "c2", sourceId: "s-video", start: 2, in: 1, out: 4, volume: 0.8 },
+      {
+        id: "c1",
+        sourceId: "s-image",
+        start: 0,
+        in: 0,
+        out: 2,
+        volume: 1,
+        transform: createTimelineClipTransform(),
+        opacity: 1,
+      },
+      {
+        id: "c2",
+        sourceId: "s-video",
+        start: 2,
+        in: 1,
+        out: 4,
+        volume: 0.8,
+        transform: createTimelineClipTransform(),
+        opacity: 1,
+      },
     ],
   };
   const audioTrack: TimelineAudioTrack = {
@@ -127,7 +148,16 @@ describe("派生时间跨度与钳制", () => {
       hidden: false,
       volume: 1,
       muted: false,
-      clips: [{ id: "c-long", sourceId: "s-video", start: 0, in: 0, out: 400, volume: 1 }],
+      clips: [{
+        id: "c-long",
+        sourceId: "s-video",
+        start: 0,
+        in: 0,
+        out: 400,
+        volume: 1,
+        transform: createTimelineClipTransform(),
+        opacity: 1,
+      }],
     }];
     // 超过旧 180 秒上限不再被截断
     expect(timelineSpanSeconds(data)).toBe(400);

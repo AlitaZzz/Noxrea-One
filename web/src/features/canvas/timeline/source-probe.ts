@@ -40,6 +40,7 @@ export type TimelineSourceProbeErrorCode =
   | "undecodable"
   | "duration"
   | "channels"
+  | "video-size"
   | "image-size"
   | "image-decode";
 
@@ -57,9 +58,9 @@ export type ProbedVideoSource = Pick<
   TimelineVideoSource,
   "kind" | "duration" | "hasAudio" | "channels"
 > & {
-  /** 会话尺寸：仅用于画幅匹配/胶片，不进入 TimelineVideoSource（10.15.5.2） */
-  displayWidth?: number;
-  displayHeight?: number;
+  /** 持久化显示尺寸的来源；createTimelineSource 写入 TimelineVideoSource.width/height */
+  displayWidth: number;
+  displayHeight: number;
 };
 
 export type ProbedSource =
@@ -84,13 +85,11 @@ export function rememberTimelineVideoDisplaySize(src: string, width: number, hei
   videoDisplaySizeCache.set(src, { width: Math.round(width), height: Math.round(height) });
 }
 
-/** 源的可视显示宽高：图片取持久化尺寸，视频取探测到的会话尺寸 */
+/** 源的可视显示宽高：图片取持久化尺寸，视频取探测并持久化的 display 尺寸 */
 export function probedSourceVisualSize(probed: ProbedSource): TimelineVideoDisplaySize | null {
   if (probed.kind === "image") return { width: probed.width, height: probed.height };
   if (probed.kind !== "video") return null;
   if (
-    probed.displayWidth === undefined ||
-    probed.displayHeight === undefined ||
     !Number.isFinite(probed.displayWidth) ||
     !Number.isFinite(probed.displayHeight) ||
     probed.displayWidth <= 0 ||
@@ -116,26 +115,29 @@ async function probeVideo(src: string): Promise<ProbedSource> {
     if (!(await videoTrack.canDecode())) throw new TimelineSourceProbeError("undecodable");
     const duration = await videoTrack.computeDuration();
     if (!Number.isFinite(duration) || duration <= 0) throw new TimelineSourceProbeError("duration");
-    // 显示尺寸是可选渲染信息：读取失败不阻塞添加，只是不排胶片/不做画幅匹配
-    let display: TimelineVideoDisplaySize | null = null;
+    // 显示尺寸是持久化几何的必需字段：探测失败即拒绝加入，不用会话缓存或帧尺寸兜底
+    let display: TimelineVideoDisplaySize;
     try {
       const displayWidth = await videoTrack.getDisplayWidth();
       const displayHeight = await videoTrack.getDisplayHeight();
       if (
-        Number.isFinite(displayWidth) &&
-        Number.isFinite(displayHeight) &&
-        displayWidth > 0 &&
-        displayHeight > 0
+        !Number.isFinite(displayWidth) ||
+        !Number.isFinite(displayHeight) ||
+        displayWidth <= 0 ||
+        displayHeight <= 0
       ) {
-        display = { width: Math.round(displayWidth), height: Math.round(displayHeight) };
-        rememberTimelineVideoDisplaySize(src, display.width, display.height);
+        throw new TimelineSourceProbeError("video-size");
       }
-    } catch {
-      display = null;
+      display = { width: Math.round(displayWidth), height: Math.round(displayHeight) };
+      if (display.width <= 0 || display.height <= 0) {
+        throw new TimelineSourceProbeError("video-size");
+      }
+      rememberTimelineVideoDisplaySize(src, display.width, display.height);
+    } catch (error) {
+      if (error instanceof TimelineSourceProbeError) throw error;
+      throw new TimelineSourceProbeError("video-size");
     }
-    const displayFields = display
-      ? { displayWidth: display.width, displayHeight: display.height }
-      : {};
+    const displayFields = { displayWidth: display.width, displayHeight: display.height };
     const audioTrack = await input.getPrimaryAudioTrack();
     if (!audioTrack) {
       return { kind: "video", duration, hasAudio: false, channels: 0, ...displayFields };

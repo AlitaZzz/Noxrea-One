@@ -1155,6 +1155,7 @@
       "undecodable": "当前浏览器无法解码该媒体。",
       "duration": "无法获取媒体时长。",
       "channels": "不支持超过 2 声道的音频。",
+      "video-size": "无法获取视频显示尺寸。",
       "image-size": "图片超出支持的尺寸限制。",
       "image-decode": "图片无法解码。"
     },
@@ -1260,6 +1261,14 @@
       "restoreSourceAudio": "恢复原声",
       "videoSourceAudio": "视频原声",
       "trackName": "轨道名称",
+      "transform": "变换",
+      "positionX": "位置 X",
+      "positionY": "位置 Y",
+      "scaleX": "缩放 X",
+      "scaleY": "缩放 Y",
+      "rotation": "旋转 (°)",
+      "opacity": "不透明度 (%)",
+      "visualReadonly": "播放中视觉属性只读，暂停后可编辑。",
       "layerOrder": "图层顺序",
       "moveUp": "上移",
       "moveDown": "下移",
@@ -1277,7 +1286,24 @@
       "exporting": "正在导出",
       "mute": "静音预览监听",
       "unmute": "取消静音预览监听",
-      "volume": "预览监听音量"
+      "volume": "预览监听音量",
+      "zoom": "预览缩放",
+      "zoomFit": "Fit",
+      "enterFullscreen": "全屏预览",
+      "exitFullscreen": "退出全屏",
+      "fullscreenFailed": "无法切换全屏。",
+      "finishTransform": "请先结束预览编辑再导出。",
+      "overlay": "预览编辑覆盖层",
+      "handle": {
+        "nw": "左上角缩放",
+        "ne": "右上角缩放",
+        "se": "右下角缩放",
+        "sw": "左下角缩放",
+        "left": "左边缩放",
+        "right": "右边缩放",
+        "bottom": "底边缩放",
+        "rotate": "旋转"
+      }
     },
     "export": {
       "settingsTitle": "导出设置",

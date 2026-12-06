@@ -40,6 +40,16 @@ function audioFrameOf(layout: TimelineClipLayout, source: TimelineAudibleSource)
   };
 }
 
+/**
+ * 结构指纹：剔除可视片段的 transform/opacity，其余字段（含源尺寸、片段区间、
+ * 轨道顺序与音频/静音）全部参与。只改视觉属性的提交因此可走引擎快速路径。
+ */
+export function timelineStructureKey(data: TimelineNodeData): string {
+  return JSON.stringify(data, (key, value) => (
+    key === "transform" || key === "opacity" ? undefined : value
+  ));
+}
+
 export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngineDocument {
   const layout = timelineLayout(data);
   const sources = new Map(data.sources.map((source) => [source.id, source]));
@@ -47,6 +57,9 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
   return {
     duration,
     fps: TIMELINE_FPS,
+    width: data.width,
+    height: data.height,
+    structureKey: timelineStructureKey(data),
     visualAt(time: number): readonly VisualFrameRef[] {
       const refs: VisualFrameRef[] = [];
       for (const track of layout.tracks) {
@@ -61,6 +74,12 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
             src: source.src,
             sourceTime: source.kind === "image" ? 0 : Math.max(0, sourceTimeAt(clipLayout, time)),
             gain: clipDbToGain(clipLayout.clip.volume),
+            clipId: clipLayout.clip.id,
+            trackId: track.track.id,
+            displayWidth: source.width,
+            displayHeight: source.height,
+            transform: clipLayout.clip.transform,
+            opacity: clipLayout.clip.opacity,
           });
         }
       }

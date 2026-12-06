@@ -161,6 +161,9 @@ const ctxStub = {
   clearRect: vi.fn(),
   fillRect: vi.fn(),
   drawImage: vi.fn(),
+  translate: vi.fn(),
+  rotate: vi.fn(),
+  scale: vi.fn(),
 };
 
 class MockOfflineAudioContext {
@@ -218,7 +221,7 @@ function videoTimeline(duration: number): {
     createEmptyTimelineData(),
     createTimelineSource(
       VIDEO_SRC,
-      { kind: "video", duration, hasAudio: false, channels: 0 },
+      { kind: "video", duration, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "视频素材",
     ),
   );

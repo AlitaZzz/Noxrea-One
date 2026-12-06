@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   compositeDuration,
   createEmptyTimelineData,
+  createTimelineClipTransform,
   parseTimelineData,
   sourceMap,
   TIMELINE_FPS,
@@ -55,7 +56,7 @@ function setup(sourceKind: "video" | "image" | "audio" = "video", duration = 10)
 } {
   const base = createEmptyTimelineData();
   const probed: ProbedSource = sourceKind === "video"
-    ? { kind: "video", duration, hasAudio: true, channels: 2 }
+    ? { kind: "video", duration, hasAudio: true, channels: 2, displayWidth: 1920, displayHeight: 1080 }
     : sourceKind === "audio"
       ? { kind: "audio", duration, hasAudio: true, channels: 2 }
       : { kind: "image", width: 1920, height: 1080 };
@@ -133,7 +134,7 @@ describe("素材箱操作", () => {
     const { data, sourceId } = setup();
     const duplicate = createTimelineSource(
       keyOf(1),
-      { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+      { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "另一个",
     );
     const again = ensureTimelineSource(data, duplicate);
@@ -146,7 +147,7 @@ describe("素材箱操作", () => {
     for (let index = 0; index < 50; index += 1) {
       const source = createTimelineSource(
         keyOf(index + 100),
-        { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+        { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         `s${index}`,
       );
       const result = ensureTimelineSource(many, source);
@@ -157,7 +158,7 @@ describe("素材箱操作", () => {
       many,
       createTimelineSource(
         keyOf(999),
-        { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+        { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         "x",
       ),
     );
@@ -330,9 +331,18 @@ describe("可视片段换位", () => {
     const moved = expectOk(moveClipToIndex(muted.data, videoTrackId, ids[0], 2));
 
     expect(clipsOf(moved.data, videoTrackId)).toEqual([
-      { id: ids[1], sourceId, start: 0, in: 0, out: 10, volume: 0 },
-      { id: ids[2], sourceId, start: 10, in: 0, out: 10, volume: 0 },
-      { id: ids[0], sourceId, start: 20, in: 0, out: 10, volume: 0.4, muted: true },
+      {
+        id: ids[1], sourceId, start: 0, in: 0, out: 10, volume: 0,
+        transform: createTimelineClipTransform(), opacity: 1,
+      },
+      {
+        id: ids[2], sourceId, start: 10, in: 0, out: 10, volume: 0,
+        transform: createTimelineClipTransform(), opacity: 1,
+      },
+      {
+        id: ids[0], sourceId, start: 20, in: 0, out: 10, volume: 0.4, muted: true,
+        transform: createTimelineClipTransform(), opacity: 1,
+      },
     ]);
     expect(startSeconds(moved.data, videoTrackId)).toEqual([0, 10, 20]);
     expect(durationTicksOf(moved.data, videoTrackId)).toBe(900);
@@ -742,12 +752,12 @@ describe("分割与删除", () => {
     let data = createEmptyTimelineData();
     const videoA = createTimelineSource(
       keyOf(300),
-      { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+      { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "视频 A",
     );
     const videoB = createTimelineSource(
       keyOf(301),
-      { kind: "video", duration: 10, hasAudio: false, channels: 0 },
+      { kind: "video", duration: 10, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "视频 B",
     );
     const audioC = createTimelineSource(
@@ -1075,7 +1085,7 @@ describe("添加素材并放置片段", () => {
         base,
         createTimelineSource(
           keyOf(201),
-          { kind: "video", duration: 3, hasAudio: true, channels: 2 },
+          { kind: "video", duration: 3, hasAudio: true, channels: 2, displayWidth: 1920, displayHeight: 1080 },
           "视频",
         ),
         0,
@@ -1087,7 +1097,7 @@ describe("添加素材并放置片段", () => {
         first.data,
         createTimelineSource(
           keyOf(201),
-          { kind: "video", duration: 3, hasAudio: true, channels: 2 },
+          { kind: "video", duration: 3, hasAudio: true, channels: 2, displayWidth: 1920, displayHeight: 1080 },
           "视频副本",
         ),
         3,
@@ -1115,7 +1125,7 @@ describe("添加素材并放置片段", () => {
         data,
         createTimelineSource(
           keyOf(keyIndex),
-          { kind: "video", duration: 4, hasAudio: false, channels: 0 },
+          { kind: "video", duration: 4, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
           `视频 ${keyIndex}`,
         ),
         0,
@@ -1144,7 +1154,7 @@ describe("添加素材并放置片段", () => {
     const entries: TimelineSourceInsertion[] = [
       {
         src: keyOf(205),
-        probed: { kind: "video", duration: 4, hasAudio: false, channels: 0 },
+        probed: { kind: "video", duration: 4, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         label: "视频 1",
       },
       {
@@ -1154,7 +1164,7 @@ describe("添加素材并放置片段", () => {
       },
       {
         src: keyOf(207),
-        probed: { kind: "video", duration: 4, hasAudio: false, channels: 0 },
+        probed: { kind: "video", duration: 4, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         label: "视频 2",
       },
     ];
@@ -1177,7 +1187,10 @@ describe("添加素材并放置片段", () => {
       trackId: videoTrack.id,
       clipId: videoTrack.clips[1].id,
     });
-    expect(placed.visualSizes).toEqual([null, null]);
+    expect(placed.visualSizes).toEqual([
+      { width: 1920, height: 1080 },
+      { width: 1920, height: 1080 },
+    ]);
     expectValid(placed.data);
   });
 });
@@ -1194,7 +1207,7 @@ describe("首个视觉片段画幅匹配（10.15.4.2）", () => {
     return expectOk(addTimelineSourceClip(before, source, 0, null));
   }
 
-  it("createTimelineSource 只写持久化字段，不把会话显示尺寸写入源", () => {
+  it("createTimelineSource 持久化显示宽高，不把探测临时字段写入源", () => {
     const source = createTimelineSource(
       keyOf(1),
       {
@@ -1215,6 +1228,8 @@ describe("首个视觉片段画幅匹配（10.15.4.2）", () => {
       duration: 10,
       hasAudio: false,
       channels: 0,
+      width: 1080,
+      height: 1920,
     });
     expect("displayWidth" in source).toBe(false);
     expect("displayHeight" in source).toBe(false);
@@ -1347,6 +1362,8 @@ describe("已有片段跨轨移动", () => {
       out: 4,
       volume: 0.4,
       muted: true,
+      transform: createTimelineClipTransform(),
+      opacity: 1,
     });
     expect(startSeconds(moved.data, second.trackId)).toEqual([0, 44]);
     // 轨道音量/静音不随片段属性变化，源轨其余片段原样保留
@@ -1703,8 +1720,26 @@ describe("多选批量操作", () => {
         ? {
             ...track,
             clips: [
-              { id: firstId, sourceId: configured.sourceId, start: 20, in: 0, out: 2, volume: 1 },
-              { id: secondId, sourceId: configured.sourceId, start: 23, in: 0, out: 2, volume: 1 },
+              {
+                id: firstId,
+                sourceId: configured.sourceId,
+                start: 20,
+                in: 0,
+                out: 2,
+                volume: 1,
+                transform: createTimelineClipTransform(),
+                opacity: 1,
+              },
+              {
+                id: secondId,
+                sourceId: configured.sourceId,
+                start: 23,
+                in: 0,
+                out: 2,
+                volume: 1,
+                transform: createTimelineClipTransform(),
+                opacity: 1,
+              },
             ],
           }
         : track),
@@ -1894,7 +1929,7 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
         keyOf(index),
         kind === "audio"
           ? { kind: "audio", duration, hasAudio: true, channels: 2 }
-          : { kind: "video", duration, hasAudio: false, channels: 0 },
+          : { kind: "video", duration, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
         `素材 ${index}`,
       ),
     ));

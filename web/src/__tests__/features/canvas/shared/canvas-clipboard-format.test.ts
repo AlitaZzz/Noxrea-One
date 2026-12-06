@@ -21,6 +21,7 @@ import {
 } from "@/features/canvas/shared/canvas-clipboard-format";
 import {
   createEmptyTimelineData,
+  createTimelineClipTransform,
   createTimelineTrack,
   parseTimelineData,
   type TimelineNodeData,
@@ -116,6 +117,8 @@ function timelineData(): TimelineNodeData {
       duration: 10,
       hasAudio: true,
       channels: 2,
+      width: 1920,
+      height: 1080,
     },
     {
       id: "s2",
@@ -129,7 +132,16 @@ function timelineData(): TimelineNodeData {
   );
   const videoTrack = createTimelineTrack("video", undefined, "primary");
   videoTrack.hidden = true;
-  videoTrack.clips.push({ id: "c1", sourceId: "s1", start: 0, in: 0, out: 10, volume: 1 });
+  videoTrack.clips.push({
+    id: "c1",
+    sourceId: "s1",
+    start: 0,
+    in: 0,
+    out: 10,
+    volume: 1,
+    transform: createTimelineClipTransform(),
+    opacity: 1,
+  });
   const audioTrack = createTimelineTrack("audio");
   audioTrack.clips.push({ id: "c2", sourceId: "s2", in: 0, out: 5, start: 0, volume: 1 });
   data.tracks = [videoTrack, audioTrack];
@@ -418,7 +430,7 @@ describe("parseCanvasClipboard：往返", () => {
     ]);
   });
 
-  it("v3 时间线节点素材箱、轨道与片段完整往返，并丢弃未知字段", () => {
+  it("v5 时间线节点素材箱、轨道与片段完整往返，并丢弃未知字段", () => {
     const data = timelineData();
     const withExtra = {
       ...data,
@@ -439,7 +451,7 @@ describe("parseCanvasClipboard：往返", () => {
     expect(parsed.payload.nodes[0].type).toBe(NODE_TYPE.TIMELINE);
     expect(parsed.payload.nodes[0].data).toEqual(data);
     const nodeData = parsed.payload.nodes[0].data as unknown as TimelineNodeData;
-    expect(nodeData.schemaVersion).toBe(3);
+    expect(nodeData.schemaVersion).toBe(5);
     expect(nodeData.tracks[0].clips[0]).toHaveProperty("start", 0);
     expect(nodeData.tracks[1].clips[0]).toHaveProperty("start", 0);
   });

@@ -9,18 +9,27 @@ export interface BackingSize {
   readonly changed: boolean;
 }
 
-export function resizeBacking(
+/** 直接设置 backing 像素；预算换算由调用方（compositor）负责。 */
+export function resizeBackingPixels(
   canvas: HTMLCanvasElement,
   width: number,
   height: number,
-  dpr: number,
 ): BackingSize {
-  const nextWidth = Math.max(1, Math.round(width * dpr));
-  const nextHeight = Math.max(1, Math.round(height * dpr));
+  const nextWidth = Math.max(1, Math.round(width));
+  const nextHeight = Math.max(1, Math.round(height));
   const changed = canvas.width !== nextWidth || canvas.height !== nextHeight;
   if (changed) {
     canvas.width = nextWidth;
     canvas.height = nextHeight;
   }
   return { width: nextWidth, height: nextHeight, changed };
+}
+
+export function resizeBacking(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  dpr: number,
+): BackingSize {
+  return resizeBackingPixels(canvas, width * dpr, height * dpr);
 }

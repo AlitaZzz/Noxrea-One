@@ -94,6 +94,7 @@ import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {
   createEmptyTimelineData,
+  createTimelineClipTransform,
   TIMELINE_FPS,
   type TimelineNodeData,
   type TimelineVideoTrack,
@@ -127,6 +128,8 @@ function timelineData(): TimelineNodeData {
           in: 0,
           out: DURATION_SECONDS,
           volume: 1,
+          transform: createTimelineClipTransform(),
+          opacity: 1,
         }],
       }
       : item),
@@ -137,13 +140,15 @@ function timelineData(): TimelineNodeData {
 function trimmedPreview(data: TimelineNodeData): TimelineNodeData {
   return {
     ...data,
-    tracks: data.tracks.map((track) => ({
-      ...track,
-      clips: track.clips.map((clip) => ({
-        ...clip,
-        out: DURATION_SECONDS - 1 / TIMELINE_FPS,
-      })),
-    })),
+    tracks: data.tracks.map((track) => track.kind === "video"
+      ? {
+          ...track,
+          clips: track.clips.map((clip) => ({
+            ...clip,
+            out: DURATION_SECONDS - 1 / TIMELINE_FPS,
+          })),
+        }
+      : track),
   };
 }
 

@@ -65,7 +65,7 @@ function withVideo(duration: number): {
     createEmptyTimelineData(),
     createTimelineSource(
       VIDEO_SRC,
-      { kind: "video", duration, hasAudio: false, channels: 0 },
+      { kind: "video", duration, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "视频",
     ),
   );
