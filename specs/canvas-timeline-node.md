@@ -1,6 +1,6 @@
 # Canvas Timeline Node（画布时间线节点）
 
-状态：部分废弃（2026-12-04 起按 `specs/timeline-media-engine-architecture.md` 的目标架构替代本文 5.1–5.12 预览引擎、10.9.4 暂停态 seek 帧门控、10.14.1 重定位单飞、10.15 胶片条、10.20 播放态绘制等预览/轨道图/拖动/解码实现约束；该 Spec 已于 2026-12-06 由用户设为「已确认」，实现进度与验收缺口以其自身记录为准。数据模型、节点形态、导出产物、快捷键、指针会话等仍保留有效。）
+状态：部分废弃（2026-12-04 起按 `specs/timeline-media-engine-architecture.md` 的目标架构替代本文 5.1–5.12 预览引擎、10.9.4 暂停态 seek 帧门控、10.14.1 重定位单飞、10.15 胶片条、10.20 播放态绘制等预览/轨道图/拖动/解码实现约束；该 Spec 已于 2026-12-06 由用户设为「已确认」，实现进度与验收缺口以其自身记录为准。2026-12-06 起，预览直接编辑、片段视觉变换/不透明度、预览视图控制与 v5 数据契约以 `specs/canvas-timeline-preview-editing.md` 为唯一权威，本文冲突条款已按该 Spec 修订。数据模型、节点形态、导出产物、快捷键、指针会话等仍保留有效。）
 
 > 2026-11-27 用户要求：视频片段缺块时按块几何逐块重复显示同一张封面，而不是一张连续大图；先讨论 B 方案（单层 `repeat-x` 背景），随后用户选择 NLE 逐块。新增 10.15.12（状态「待确认」），并据此修订 10.15.1、10.15.2.7、10.15.3.2.3–4、10.15.3.3.3、10.15.3.3.5–6、10.15.3.4.3、10.15.5.4、10.15.6.1、10.15.6.4、10.15.7、10.15.8.1、10.15.8.3、10.15.9 第 51/52/57/59 条与 10.15.11 的相关表述，不采用单层背景。确认前不改业务代码。
 
@@ -26,11 +26,11 @@
 >
 > 2026-12-05 清理 180 秒遗留条款：按 `specs/canvas-timeline-model-revision.md` 第 1 节（取消固定编辑时长上限），删除/改写本文现行条款中残留的 180 秒校验、添加/移动/裁剪/粘贴钳制、吸附目标、导出前置校验与合成时长限制表。180 秒仅保留为长时测试/走查场景与历史状态记录，不再构成产品上限；代码本无 180 秒实现，本次不改业务代码。
 >
-> 2026-12-05 清理其他遗留条款：按 `specs/canvas-timeline-model-revision.md` 第 2、3 节与数据契约 v3/v4，删除本文现行条款中残留的 2+2 轨道上限、100 MB 输出产品上限与 schemaVersion 2 表述；轨道数改为无显式上限，导出改为 derived 授权且不设固定产品体积上限，文档版本按 v4（读取 v3 迁移、v2 及更早拒绝）。同时移除错误清单中的 `track-limit`/`duration-limit`/“超过时长/输出过大”等失效原因，并把合成预设同步为 8 个比例预设；同步按主轨/覆盖轨修订 10.11 的序列不变量、helper 描述与相关验收口径。历史决策与状态记录保留原样；本次只改文档，未改业务代码。
+> 2026-12-05 清理其他遗留条款：按 `specs/canvas-timeline-model-revision.md` 第 2、3 节与数据契约 v3/v4，删除本文现行条款中残留的 2+2 轨道上限、100 MB 输出产品上限与 schemaVersion 2 表述；轨道数改为无显式上限，导出改为 derived 授权且不设固定产品体积上限，文档版本按 v4（读取 v3 迁移、v2 及更早拒绝）。（2026-12-06 起为 v5，只接受 v5、v4 及更早拒绝，见 `specs/canvas-timeline-preview-editing.md` §1.8。）同时移除错误清单中的 `track-limit`/`duration-limit`/“超过时长/输出过大”等失效原因，并把合成预设同步为 8 个比例预设；同步按主轨/覆盖轨修订 10.11 的序列不变量、helper 描述与相关验收口径。历史决策与状态记录保留原样；本次只改文档，未改业务代码。
 >
 > 2026-12-05 明确自动建轨边界并按主轨/覆盖轨复核编辑文案：按用户确认，建轨入口仍只由拖动热区提供；素材箱“+”、上传、画布候选在无同类轨道时由放置事务创建一条同类承载轨，音频分离在无可用音频轨时追加一条音频轨，二者均不创建空轨。同步把 §2.1 的类型统一为 v4 判别联合、10.24.1 的“自动建轨”非目标改写为素材箱热区建轨（归 10.23），并把 4.1/4.3/4.5、10.11.2.1/2.3/2.5、10.11.3.7、10.11.9 的裁剪/删除/序列文案限定到主轨，覆盖轨按绝对 `start` 不涟漪。仅改文档并补一条操作层回归，未改业务代码。
 >
-> 2026-12-05 新增 10.31「预览图层 contain 与预览视口裁剪」（已实现；2026-12-05 用户验收通过。10.31 主体已提交并推送（dfdd16ae），浏览器走查与端到端导出对照完成；透明 PNG 层内 alpha 走查发现并修复 WebGL2 半透明像素双重预乘，Canvas2D 与 WebGL2 已复验一致，修复已随 6436f3be 提交并推送）：用户反馈 16:9 合成插入 9:16 素材被拉伸、时间线增加轨道行后播放按钮被预览画面遮挡；经对照 OpenCut classic / OpenReel，用户确认预览区以 OpenCut classic 为结构主参考，并于 2026-12-05 确认 10.31（采用画布绝对定位的推荐方案）。第一阶段只修每层 `targetRect` 在合成画框内 contain、预览舞台裁剪与传输条隔离，不新增缩放/平移/全屏；`RenderDescriptor` 坐标与每层 contain 的具体契约见 `specs/timeline-media-engine-architecture.md` §6 第 6–9 条。
+> 2026-12-05 新增 10.31「预览图层 contain 与预览视口裁剪」（已实现；2026-12-05 用户验收通过。10.31 主体已提交并推送（dfdd16ae），浏览器走查与端到端导出对照完成；透明 PNG 层内 alpha 走查发现并修复 WebGL2 半透明像素双重预乘，Canvas2D 与 WebGL2 已复验一致，修复已随 6436f3be 提交并推送）：用户反馈 16:9 合成插入 9:16 素材被拉伸、时间线增加轨道行后播放按钮被预览画面遮挡；经对照 OpenCut classic / OpenReel，用户确认预览区以 OpenCut classic 为结构主参考，并于 2026-12-05 确认 10.31（采用画布绝对定位的推荐方案）。第一阶段只修每层 `targetRect` 在合成画框内 contain、预览舞台裁剪与传输条隔离，不新增缩放/平移/全屏（第二阶段已由 `specs/canvas-timeline-preview-editing.md` §7 纳入）；`RenderDescriptor` 坐标与每层 contain 的具体契约见 `specs/timeline-media-engine-architecture.md` §6 第 6–9 条。
 >
 > 2026-12-05 胶片几何与采样口径调整（用户反馈“咱们的胶片图是不是和实际的时间线没有对齐？”后回复“都调整吧”）：采样块高度按 10.24.6 单节点改造后的实际内容盒由 53px 修正为 62px；采样栅格由源时间 0 锚定改为片段起点锚定，采样点由块左边缘改为块中心，块 0 从 `clip.in` 起排，不再显示 `in` 之前的源帧；可见块与预览的时间偏差上界收敛为半个块时间跨度（另加 1 帧向下取整）；右裁剪时完全位于裁剪后范围内的块保留 tick，跨越新右端的末块位置与块宽不变、tick 夹取到新 `outTick − 1`（2026-12-05 走查后用户确认接受）。受影响条款：10.15.2.2/2.5、10.15.3.2.1–3、10.15.3.3.6、10.15.3.5.2、10.15.9 第 51/52/58 条、10.15.11 裁剪映射、10.15.12.3。实现与验证记录见「当前状态」。
 >
@@ -66,7 +66,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ## 非目标
 
-- 转场、滤镜、调色、关键帧、画中画/位移/缩放/不透明度、变速、淡入淡出、字幕/文本轨。
+- 转场、滤镜、调色、关键帧、画中画、变速、淡入淡出、字幕/文本轨。片段级位置/缩放/旋转/不透明度已由 `specs/canvas-timeline-preview-editing.md` 纳入，不再属于本节非目标；画中画（独立小窗/多画面合成）仍为非目标。
 - 图片裁剪/旋转/翻转/Ken Burns、图片序列/逐帧动画、动态图播放（预览/导出按首帧静态处理；卡片与 Explorer 缩略沿用既有图片节点显示，不作为时间线播放）、图片专属转场。
 - 同轨片段重叠、多轨嵌套时间线、时间线模板。
 - 服务端多输入渲染、异步媒体任务、任务进度事件、BullMQ 媒体队列、新的数据库表或迁移。
@@ -117,10 +117,10 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ### 2. 时间线数据模型
 
-1. `TimelineNodeData`：
+1. `TimelineNodeData`（以下为 v5 结构摘要；字段契约、默认值、范围、序列化顺序与解析不变量以 `specs/canvas-timeline-preview-editing.md` §1 为唯一权威）：
    ```ts
    type TimelineNodeData = {
-     schemaVersion: 4;
+     schemaVersion: 5;
      label: string;
      width: number;
      height: number;
@@ -141,6 +141,8 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
      duration: number;         // 添加时探测得到的权威时长（秒）
      hasAudio: boolean;        // 是否有音轨
      channels: 0 | 1 | 2;      // 0（无音轨）或 1/2
+     width: number;            // 显示方向宽度（旋转/像素宽高比归一后取整）
+     height: number;           // 显示方向高度
    };
 
    type TimelineAudioSource = TimelineSourceBase & {
@@ -170,9 +172,19 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
      muted?: boolean;
    };
 
+   type TimelineClipTransform = {
+     positionX: number;        // 合成画布逻辑像素，相对画布中心；正方向右/下
+     positionY: number;
+     scaleX: number;           // 基础 contain 矩形上的乘数，默认 1
+     scaleY: number;
+     rotate: number;           // 角度制，顺时针为正，绕元素中心
+   };
+
    type TimelineVisualClip = TimelineClipBase & {
      start: number;            // 时间线绝对起点（秒）；主轨连续、覆盖轨允许空隙；自 v3 起持久化
      sourceAudioEnabled?: boolean; // 仅视频轨有声视频片段；缺省 true，false 表示原声不参与混音
+     transform: TimelineClipTransform;
+     opacity: number;          // 0–1，默认 1
    };
 
    type TimelineAudioClip = TimelineClipBase & {
@@ -203,16 +215,17 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
    type TimelineClip = TimelineVisualClip | TimelineAudioClip;
    ```
 2. 不变量，由 `parseTimelineData` 唯一校验。`parseTimelineData` 必须先做完整运行时 shape 校验（对象/数组/字段类型/`source.kind` 判别联合/必填字段），再校验以下不变量；非法数据整包拒绝，不做静默修正：
-   - `schemaVersion === 4`（读取时接受 v3 并按 `specs/canvas-timeline-model-revision.md` 迁移到 v4）；`fps === 30`；
+   - `schemaVersion === 5`；v4 及更早整包拒绝，不提供迁移（`specs/canvas-timeline-preview-editing.md` §1.8）；`fps === 30`；
    - `width/height` 必须属于预设集合（见 2.7），否则拒绝；
    - `sources` 为数组（视频/音频/图片合计，允许空；数量不设硬上限，见 10.28）；`tracks.length ≥ 1`，轨道数不设显式上限（模型修订第 3 节）；
    - source/clip/track 的 `id` 在文档内唯一（`crypto.randomUUID()`）；`sources` 的 `src` 在文档内唯一；`id` 与 `sourceNodeId` ≤ 64 字符；时间线标题与素材 `label` ≤ 240 UTF-8 字节（约 80 个中文字符），轨道名 ≤ 120 UTF-8 字节；
    - `src` 必须是严格存储 key（`isStorageKey`/`storageKeyOf`，形态 `{userId}/{hash[:2]}/{hash}{ext}`），不得使用允许外部 URL 的 `isAllowedMediaRef`，也不接受 `/api/files/` 派生 URL；归属由读取路由按 `specs/file-access-ownership.md` 校验，客户端不新增写入边界校验；外链、`blob:`、`data:`、非严格 key 的裸路径与空串一律拒绝；
-   - 视频/音频源的 `duration` 为有限正数；视频源 `hasAudio === (channels > 0)` 且 `channels ∈ {0,1,2}`；音频源 `hasAudio === true` 且 `channels ∈ {1,2}`；图片源的 `width/height` 为正整数，长边 ≤ 8192 且 `width * height ≤ 40,000,000`；探测值与文档值的一致性在添加素材时保证（见 3.5），`parseTimelineData` 不做异步探测；
+   - 视频/音频源的 `duration` 为有限正数；视频源 `hasAudio === (channels > 0)` 且 `channels ∈ {0,1,2}`，`width/height` 为正整数（显示方向尺寸，见 `specs/canvas-timeline-preview-editing.md` §1.7）；音频源 `hasAudio === true` 且 `channels ∈ {1,2}`；图片源的 `width/height` 为正整数，长边 ≤ 8192 且 `width * height ≤ 40,000,000`；探测值与文档值的一致性在添加素材时保证（见 3.5），`parseTimelineData` 不做异步探测；
    - `clip.sourceId` 必须存在于 `sources`；音频轨只能引用「可提供音频的源」（`kind === "audio"` 的音频源，或 `hasAudio === true`、`channels` 为 1/2 的视频源），视频轨只能引用视频或图片源；片段角色由轨道 `kind` 决定（2026-12-04 起；见 10.30 与 `specs/timeline-audio-separation.md` §1 第 3 条）；
    - `start ≥ 0`；视频/音频片段：`0 ≤ in < out ≤ source.duration`，`out - in ≥ 1 / fps`；图片片段：`in === 0`，`out ≥ 1 / fps`；
    - 同一轨道内片段区间 `[start, start + out - in)` 互不重叠；图片片段的区间为 `[start, start + out)`；
    - 轨道 `volume ∈ [0,1]`；视频/音频片段 `volume` 为 dB，范围 `[-60,20]`、默认 `0`；图片片段 `volume === 0`（0 dB，无音频）；`muted` 缺省或 false（2026-12-04 起片段音量改为 dB，见 10.30 与 `specs/timeline-audio-separation.md` §1 第 4/5 条）；
+   - 每个可视片段必须完整包含 `transform` 与 `opacity`，音频片段不得携带；字段类型、默认值、范围、旋转规范区间与缺失/越界整包拒绝见 `specs/canvas-timeline-preview-editing.md` §1.1–§1.4；
    - 片段总数 ≤ 400；合成时长不设固定上限，由片段实际终点派生；
    - `start`、`in`、`out` 对齐到 `1 / fps` 网格（图片片段 `in === 0`）；所有时间边界比较必须换算为整数帧 tick 或使用 ≤ `1e-9` 容差，禁止浮点等值比较；视频/音频源可用时长上限为 `floor(duration * fps) / fps`，添加/裁剪不得四舍五入越过源时长；
    - 序列化后的时间线文档不设固定 UTF-8 字节上限；`parseTimelineData` 继续校验结构、字段级长度、像素、时间与唯一性等不变量，不再以整文档 32 KB 拒绝数据（10.28）。
@@ -220,9 +233,9 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 4. 默认 1 视频 + 1 音频；轨道数不设显式上限（`specs/canvas-timeline-model-revision.md` 第 3 节）。视频轨可承载视频与图片片段，音频轨只承载音频片段；v1 不新增独立的图片轨。新增视频轨插入数组末尾（视频轨相对顺序的最上层）；视频轨菜单提供上移/下移，仅调整视频轨之间的相对顺序，一步本地历史；音频轨顺序不影响混音，v1 不提供音频轨重排。主轨不可删除且空轨保留；非主轨在最后一个片段被删除或移出后自动删除，UI 不提供删除轨道入口。
 5. 轨道/片段标题：时间线标题的唯一改名入口是节点卡片标题（编辑器头部只读，见 10.9.1），不进入编辑器本地历史；轨道名称可编辑；片段标签来自素材源，v1 不支持逐片段重命名。素材标签取源节点标签时最多保留 80 个字符，并按 UTF-8 字节截断到 ≤ 240 字节；时间线标题与轨道名编辑分别限长 80/40 个字符，同时按 UTF-8 字节上限（240/120）截断。编辑器可产生的标题/标签必须满足 2.2 的字节上限，不得出现「编辑成功但保存被 `parseTimelineData` 拒绝」。
 6. 素材箱与片段的删除语义：删除片段只移除引用，素材保留在素材箱；删除素材需确认并删除其全部片段；未被任何片段使用的素材仍计入台账，用户可手动「移出素材箱」释放引用。
-7. 合成设置：默认 1920×1080 / 30 fps；比例预设为 16:9 1920×1080、9:16 1080×1920、1:1 1080×1080、4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804（10.15.4.2 / 10.17；导出分辨率在导出设置中选择）。切换预设是一步本地历史；现有片段的 `in/out/start` 不变，预览/导出按新画布 `contain` 重排；切换后清空图片预览缓存并按新显示档位重取；层内黑边透明，最终画布底色为黑（见 5.1/6.4）。
+7. 合成设置：默认 1920×1080 / 30 fps；比例预设为 16:9 1920×1080、9:16 1080×1920、1:1 1080×1080、4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804（10.15.4.2 / 10.17；导出分辨率在导出设置中选择）。切换预设是一步本地历史；现有片段的 `in/out/start` 不变，预览/导出先按新画布 `contain` 得到基础矩形，再应用片段 `transform`/`opacity`（`specs/canvas-timeline-preview-editing.md` §2）；切换后清空图片预览缓存并按新显示档位重取；层内黑边透明，最终画布底色为黑（见 5.1/6.4）。
 8. `parseTimelineData` 用于加载、剪贴板、编辑器打开、保存、导出前；非法数据不得静默修正。画布加载遇到非法时间线数据时，卡片显示「时间线数据无效」并禁用编辑/导出；剪贴板中的非法时间线节点整包拒绝。
-9. `schemaVersion` 不属于 {3,4} 一律拒绝（同一「数据无效」路径）；v3 文档在读取时迁移到 v4，v2 及更早整包拒绝，不猜测解析。可视轨片段的 `start` 自 v3 起持久化（主轨连续、覆盖轨允许空隙），音频轨 `start` 同样必填（见 `specs/canvas-timeline-model-revision.md` 数据契约与第 4 节）。
+9. `schemaVersion` 只接受 5；v4 及更早一律拒绝（同一「数据无效」路径），不迁移、不猜测解析。可视轨片段的 `start` 自 v3 起持久化（主轨连续、覆盖轨允许空隙），音频轨 `start` 同样必填（见 `specs/canvas-timeline-model-revision.md` 数据契约与第 4 节）。
 10. 时间线文档不设固定 32 KB 体积上限；`parseTimelineData` 不再以整文档 UTF-8 字节数拒绝数据（10.28）。字段级 label/name 长度、像素尺寸、时间边界等既有校验不变；保存链路的历史快照、delta 与传输预算作为实现风险在 10.28 中单独约束，不伪装成时间线文档解析规则。
 
 ### 3. 素材来源与引用
@@ -259,7 +272,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ### 5. 预览与播放
 
-1. 编辑器预览监视器按合成宽高比显示，最终底色黑；视频/图片片段按 `contain` 绘制到透明层，层内黑边透明，因此上层不会遮住下层，最终黑底只在最底层可见；图片保留 alpha，透明区域透出下层。
+1. 编辑器预览监视器按合成宽高比显示，最终底色黑；视频/图片片段先按源显示尺寸 `contain` 得到基础矩形，再应用片段 `transform` 与 `opacity` 绘制到透明层；变换后可超出画框并被预览视口裁剪（`specs/canvas-timeline-preview-editing.md` §2）。层内黑边透明，因此上层不会遮住下层，最终黑底只在最底层可见；图片保留 alpha，透明区域透出下层。
 2. 主时钟优先为 `AudioContext.currentTime`；纯图片时间线（无视频/音频片段）不要求创建 AudioContext，直接使用 `performance.now()`；AudioContext/音频图不可用时也降级为 `performance.now()`（仅画面，无混音）。播放时：
    `timelineTime = anchorTimeline + (clock.now() - anchorClock)`；
    暂停/定位/从非 0 播放头开始/标签页恢复可见时重设 `anchorTimeline` 与 `anchorClock`。元素的源内时间换算为 `sourceTime = clip.in + (timelineTime - clip.start)`。降级时钟使用同一锚点公式，并与正常路径一样执行 5.6 的漂移检查与重定位；该模式没有音频可同步，漂移只约束视频/图片画面与播放头。`AudioContext` 在后续播放/定位时恢复可用则切回，不要求播放中热切换。播放中因音频图失效（如单个元素建源失败触发 5.10 静默降级）必须切换时基时，先按旧时基取当前 `timelineTime`，再在新时基重设锚点，保证时间连续；不得跳变，也不得因此判定播放结束。
@@ -289,8 +302,8 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 2. 输出规格：mp4，H.264 视频 + AAC 音频，30 fps，fastStart；分辨率取导出设置档位（1080p 按合成尺寸、720p 等比 2/3，见 10.17）；视频目标码率固定 1080p 3.5 Mbps、720p 2.5 Mbps；音频 128 kbps、48 kHz、双声道。时间线导出不复用源码率封顶策略，以固定目标码率保证体积可预估。
 3. AAC 编码路径：现有单节点管线使用 Mediabunny 的 `canEncodeAudio("aac")` + `AudioSampleSource({ codec: "aac" })`，不可用时回退服务端；时间线 v1 无服务端回退。目标桌面 Chrome/Edge 是否原生支持 WebCodecs AAC 编码未在仓库中验证，因此 v1 显式引入与当前安装的 Mediabunny 1.61.4 兼容（peer `mediabunny ^1.0.0`）的 `@mediabunny/aac-encoder`，按扩展文档用 `registerEncoder` 注册（实现 `CustomAudioEncoder`）；能力检查以注册后的 `canEncodeAudio("aac", { sampleRate: 48000, numberOfChannels: 2 })` 为唯一判定。该依赖是「不依赖浏览器原生 AAC」的保证，不是既有管线的必需条件；若实测目标矩阵原生可用，可在用户确认后降为可选（见「已确认决策」第 9 项）。视频按当前预设检查 `canEncodeVideo("avc", { width, height, frameRate: 30 })`。任一不可用则禁用导出并给出可本地化错误；v1 不做服务端兜底或 Opus/WebM 备选。注意：Mediabunny 的编码器注册是全局能力且无注销 API；导出模块应在首次加载时注册（建议由导出预检动态导入；若被编辑器静态引入，则打开编辑器即生效，需在回归中记录），注册后 `canEncodeAudio("aac")` 全局变为可用，原先回退服务端的非 AAC 转编/音频截取可能改走客户端；实施时必须回归这些既有用例并记录行为变化（见「技术影响」与「已确认决策」第 9 项）。
 4. 渲染在客户端完成：
-   - 画面：Mediabunny `Output` + `CanvasSource`；当前安装的 Mediabunny 1.61.4 `CanvasSource` 没有 duration 属性，输出时长由每帧 `add(timestamp, 1 / TIMELINE_FPS)` 的末帧时长决定，末尾不足一帧按一帧处理（见本节第 4 条末项）；视频片段每个活动片段使用一个 `VideoSampleSink`/`CanvasSink` 顺序迭代器，按输出帧时间推进，不得每帧重建 sink；绘制顺序为先取帧/绘制、再 advance，最后一个视频帧保持到片段结束；图片片段使用图片解码缓存，按 `contain` 绘制并保留 alpha；输出画布尺寸在初始化后固定，渲染中不得改变；不得跨层复用会被下一次绘制覆盖的池化画布；按轨道自底向上绘制，透明层 `contain`，最终画布填黑；无片段处为黑帧。
-   - 图片解码：按原图 key 经 `resolveMediaUrlWithRetry` 解析受管 URL，按 `credentialsForDelivery(delivery)` `fetch`，再用 `createImageBitmap(blob, { imageOrientation: "from-image", resizeWidth, resizeHeight, resizeQuality: "high" })` 直接解码到该片段在当前画布上的 `contain` 像素尺寸（取首帧、EXIF 已定向、保留 alpha），不经过 `?w=` 的 q75 WebP 中间派生，以保证导出画质；每个活动图片只保留一个位图，进入活动窗口时加载，离开/取消时 `close()`；不得为全部片段预加载原图。
+   - 画面：Mediabunny `Output` + `CanvasSource`；当前安装的 Mediabunny 1.61.4 `CanvasSource` 没有 duration 属性，输出时长由每帧 `add(timestamp, 1 / TIMELINE_FPS)` 的末帧时长决定，末尾不足一帧按一帧处理（见本节第 4 条末项）；视频片段每个活动片段使用一个 `VideoSampleSink`/`CanvasSink` 顺序迭代器，按输出帧时间推进，不得每帧重建 sink；绘制顺序为先取帧/绘制、再 advance，最后一个视频帧保持到片段结束；视频 sink 必须产出与基础矩形等宽高比的画面（或从带 letterbox 的输出中取实际画面矩形），再按 `transform`/`opacity` 绘制，不得把带黑边的整幅输出画布当作元素矩形；图片片段使用图片解码缓存，先按源显示尺寸 `contain` 得到基础矩形，再应用片段 `transform` 与 `opacity` 绘制并保留 alpha；输出画布尺寸在初始化后固定，渲染中不得改变；不得跨层复用会被下一次绘制覆盖的池化画布；按轨道自底向上绘制，透明层 `contain`，最终画布填黑；无片段处为黑帧。
+   - 图片解码：按原图 key 经 `resolveMediaUrlWithRetry` 解析受管 URL，按 `credentialsForDelivery(delivery)` `fetch`，再用 `createImageBitmap(blob, { imageOrientation: "from-image", resizeWidth, resizeHeight, resizeQuality: "high" })` 直接解码到基础 `contain` 矩形乘以 `max(1, scaleX, scaleY)` 的采样尺寸（保持基础矩形宽高比，受源分辨率与输出画布限制；取首帧、EXIF 已定向、保留 alpha），不经过 `?w=` 的 q75 WebP 中间派生，以保证导出画质；每个活动图片只保留一个位图，进入活动窗口时加载，离开/取消时 `close()`；不得为全部片段预加载原图。
    - 音频：`AudioBufferSink` 按视频/音频片段的 in/out 解码；图片片段、`hasAudio === false` 或 `channels === 0` 的视频片段不参与音频混合；按 5 秒上限切块，用 `OfflineAudioContext`（48 kHz、双声道）混合片段/轨道增益与静音；**每个块（包括全静音块）都必须渲染为长度恰好等于该块时长的 buffer 并按序 `AudioBufferSource.add`**；块长 = `min(5s, 合成时长 - 已渲染时长)`，最后一块长度等于剩余时长（不补到 5 秒）、不越过合成末尾；不得跳过空块。全部块时长之和必须等于合成时长；无任何可听音频时仍生成等长静音 AAC 轨。
    - 输出时长等于合成时长；末尾不足一帧按一帧处理；音频不足补静音。
 5. 音画同步：视频帧与时间线时钟对齐；导出音频起点允许因 AAC priming 产生约 40 ms 偏移，验收目标 ≤ 2 帧（30 fps），视频内部 ≤ 1 帧。
@@ -362,7 +375,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 1. 参照即梦可确认的能力（全屏编辑器、可调整高度的时间线编辑器、可调整宽度与可折叠的画布资产面板、播放/编辑工具栏）与通用 NLE 惯例，确定本项目的布局目标：预览优先、面板可调、资产栏可折叠、底部时间线随内容自适应；即梦的「已导入资产 / 画布资产」两个面板只作为能力证据，不采用为分组规则（见 10.4.1）。（10.8 已确认：采用「素材箱/画布资产」双标签，但标签语义是文档素材箱与画布候选，不等同于即梦的「已导入资产/画布资产」；见 10.8.2。）
 2. 不声称复刻即梦未验证的配色、轨道位置或检查器形态（证据边界见「证据与未验证项」）。
-3. 功能边界不变（见「非目标」）。本节不新增：文本/字幕轨、贴纸、特效、转场、AI 工具坞、导出到第三方剪辑软件、云端渲染、素材库管理、多选/波纹编辑/跨轨拖拽、预览全屏、节点卡片 Edit/View 双入口。
+3. 功能边界不变（见「非目标」）。本节不新增：文本/字幕轨、贴纸、特效、转场、AI 工具坞、导出到第三方剪辑软件、云端渲染、素材库管理、多选/波纹编辑/跨轨拖拽、节点卡片 Edit/View 双入口；预览缩放/平移/全屏已由 `specs/canvas-timeline-preview-editing.md` §7 纳入，不再属于本节非目标。
 4. 仍以桌面 Chrome/Edge 为目标，不新增移动断点或触屏布局。
 5. 直接替换现有固定 42vh 时间线、常驻三栏与固定轨道头实现，不保留开关、特性标志或兼容层。
 6. 控件实现遵循 web/AGENTS.md 八.4、九.2；不为对齐即梦改写组件皮肤或引入新配色体系。
@@ -444,7 +457,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ##### 10.8.1 范围与不变量
 
 1. 借鉴即梦的布局与入口：素材面板双标签、类型筛选、双列网格、已添加/时长角标；时间线左上编辑图标组；窄轨道头；片段时长角标；检查器常驻展开；预览监听音量/静音；播放头左右切。不借鉴配色、皮肤或控件外观；实现遵循 web/AGENTS.md 八.4、九.2，优先使用 `components/ui` 的 `tabs`、`toggle-group`、`slider`、`tooltip`、`collapsible`。
-2. 不新增：导出设置/下载到本地、预览全屏、键盘片段重排、跨轨拖拽、多选、片段末尾快捷添加、第三方/云端/批量导出、AI 水印、20 分钟时长、素材搜索/分组、片段多格胶片条、素材栏右缘折叠把手、标尺刻度规则调整。缩放滑杆按 2026-12-03 修订纳入 10.12.3。
+2. 不新增：导出设置/下载到本地、键盘片段重排、跨轨拖拽、多选、片段末尾快捷添加、第三方/云端/批量导出、AI 水印、20 分钟时长、素材搜索/分组、片段多格胶片条、素材栏右缘折叠把手、标尺刻度规则调整；预览缩放/平移/全屏已由 `specs/canvas-timeline-preview-editing.md` §7 纳入。缩放滑杆按 2026-12-03 修订纳入 10.12.3。
 3. 不改变第 1–9 节的数据模型、操作不变量、预览主时钟、导出计划与渲染、保存/草稿、台账、剪贴板与连线规则；4.10 的全局快捷键集合与 4.9 的单选/Esc 语义不变（仅修正快捷键的作用目标判定，见 10.8.3.7）。
 4. 本节新增的布局与监听状态只存在于本次编辑器挂载：当前素材标签、类型筛选、主音量、主静音；两侧面板宽度由 Resizable 面板持有（2026-12-03 修订）。10.12 的视野状态（`pxPerSecond`、适配产生的低于 20 px/s 值、横向滚动位置、跟随挂起与 expected-scroll token、lane 宽度）同属本次挂载的会话状态，按 10.12.9.2 执行。上述状态均不得写入节点、`draft`、撤销历史、剪贴板、保存载荷、`beforeunload`、localStorage/sessionStorage 或 `canvas-document-store`。
 5. 不保留旧入口兼容：撤销/重做从头部移出，分割/删除从检查器移出，两段式单列素材列表与 128px 轨道头不保留开关、别名或兼容分支；所有受影响调用方、测试与 i18n 同步更新。`data-timeline-layout-control` 标记与对应专门分支随统一快捷键目标判定一并删除（无其他调用方）。
@@ -495,13 +508,13 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ##### 10.8.5 预览监听音量/静音
 
-1. 预览传输条右端新增主静音按钮与主音量 `Slider`（0–100%，默认 100%）；播放/暂停、当前时间/总时长保持在左侧；音频图不可用与导出不支持的提示仍位于右侧。不新增画幅比例标签、全屏、画中画或独立预览窗口。
+1. 预览传输条右端新增主静音按钮与主音量 `Slider`（0–100%，默认 100%）；播放/暂停、当前时间/总时长保持在左侧；音频图不可用与导出不支持的提示仍位于右侧。不新增画中画或独立预览窗口；画幅比例标签已由 10.16/10.17 移入传输条，预览缩放/平移/全屏已由 `specs/canvas-timeline-preview-editing.md` §7 纳入。
 2. 主静音按钮切换监听静音，`aria-pressed` 与图标都以 `muted` 为准；音量 0 但未静音时不把图标显示为已静音，避免「点击后图标不变」的循环。音量拖动通过 `onValueChange` 实时更新主 GainNode；不写历史；指针/键盘操作不产生撤销步骤。
 3. 主音量/静音是会话内监听状态：不改变 `track.muted`、`clip.muted`、轨道/片段音量，不影响导出与保存；关闭/重开编辑器恢复 100%/未静音；不写 draft、历史、剪贴板、保存载荷、`beforeunload` 或浏览器存储。
 4. 「全轨监听静音」由主静音承担：不新增第二个全轨静音按钮，不批量修改各轨道 `muted`。若未来需要影响导出的全轨静音，另立修订。
 5. 引擎新增 `setMasterVolume(volume)` 与 `setMasterMuted(muted)`（或等价的单一接口）；`prepareAudio` 创建 `masterGain` 时应用当前会话值；音频图尚未创建或延迟创建时保留目标值；`dispose` 后重建（如导出挂起后恢复）必须重新应用。`audioGraphAvailable === false` 时禁用音量/静音控件并保留现有「音频不可用」提示；`audioGraphAvailable === null`（尚未播放）时控件可用。
 6. 主音量/静音状态由 `TimelineEditor` 持有；通过 ref/命令同步到引擎，**不得把主音量/静音放入创建预览引擎的 effect 依赖**，拖动滑杆不得重建引擎、不得重载媒体元素或改变播放头；引擎重建时从 ref 读取最新会话值。
-7. 预览列（传输条的父容器）设置 `@container/preview-transport`；窄容器隐藏主音量滑杆与警告截断的当前权威阈值按 10.17.5（<560px 隐藏音量滑杆；<420px 再隐藏总时长与比例箭头），原“约 <420px 隐藏音量滑杆、警告保留 `title`”口径已被 10.17.5/10.19.5 取代。播放、时间与主静音始终可用且不横向溢出；不得用视口断点判断，因为预览列宽由面板宽度决定。传输条使用 `components/ui/slider`。检查器音量控件（片段/轨道，提交时写历史）与传输条主音量（仅会话监听）仍保持不同写入语义、不共享组件实例，但底层统一使用 `components/ui/slider`：检查器以 `0–1 ↔ 0–100` 换算、`onValueChange` 维护本地 draft、`onValueCommit` 写一步历史，保留拖动中不提交历史与外部值同步语义。新增 `timeline.preview.mute`、`timeline.preview.unmute`、`timeline.preview.volume`（中英同步），Tooltip 标注为预览监听。（2026-11-25 用户要求统一 shadcn 后，取代原“检查器原生 range 不修改”口径。）
+7. 预览列（传输条的父容器）设置 `@container/preview-transport`；窄容器隐藏主音量滑杆与警告截断的当前权威阈值按 10.17.5（<560px 隐藏音量滑杆；<420px 再隐藏总时长与比例箭头），缩放/全屏入口在窄容器仍可用且不横向溢出（`specs/canvas-timeline-preview-editing.md` §7.8）；原“约 <420px 隐藏音量滑杆、警告保留 `title`”口径已被 10.17.5/10.19.5 取代。播放、时间与主静音始终可用且不横向溢出；不得用视口断点判断，因为预览列宽由面板宽度决定。传输条使用 `components/ui/slider`。检查器音量控件（片段/轨道，提交时写历史）与传输条主音量（仅会话监听）仍保持不同写入语义、不共享组件实例，但底层统一使用 `components/ui/slider`：检查器以 `0–1 ↔ 0–100` 换算、`onValueChange` 维护本地 draft、`onValueCommit` 写一步历史，保留拖动中不提交历史与外部值同步语义。新增 `timeline.preview.mute`、`timeline.preview.unmute`、`timeline.preview.volume`（中英同步），Tooltip 标注为预览监听。（2026-11-25 用户要求统一 shadcn 后，取代原“检查器原生 range 不修改”口径。）
 
 ##### 10.8.6 检查器常驻展开（2026-12-03 修订）
 
@@ -659,15 +672,15 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 >
 > 证据（2026-11-16，CDP 登录态读取即梦线上编辑器 `https://jimeng.jianying.com/ai-tool/ai-canvas/...` 的 React props 与线上 chunk）：可视片段数据字段为 `clipId/kind/source/sourceStartTick/durationTick/resolvedResourceId`，不含时间线起点；位置由数组顺序累加；同轨拖动使用 5px 水平阈值、邻段中点目标索引、`translateX` 浮动预览，提交 `moveTimelineClip(timelineId, clipId, targetIndex, "user", "timeline")`；音频片段保留 `startTick`；裁剪只改源内范围，后续片段因累加位置自然涟漪，本项目拖动中按 10.11.3.7 实时贴合；`Shift+←/→` 换位 ±1。线上 chunk 与 2026-11-13 缓存构建的相关模块源码一致。
 
-> 2026-12-05 后续修订说明：本节写于 v2 序列模型时期。`schemaVersion` 已由 10.11.6 的 2 经 v3/v4 修订升至 4；可视片段不再只按数组顺序定位——主轨保持序列重排，覆盖轨按持久化绝对 `start` 定位（`specs/canvas-timeline-model-revision.md` 第 4 节）；2+2 轨道上限与 100 MB 产品上限已分别由该文件第 3、2 节取消。本节 10.11.2/10.11.3 的插入下标、同轨换位等序列交互只适用于主轨，10.11.9 中对应的序列重排/涟漪验收同样只适用于主轨；覆盖轨放置、跨轨、新建轨与覆盖轨验收以 10.23/10.24、10.29 与模型修订为准。其余未被取代的拖动、涟漪、阈值与指针会话规则继续有效。
+> 2026-12-05 后续修订说明：本节写于 v2 序列模型时期。`schemaVersion` 已由 10.11.6 的 2 经 v3/v4 修订升至 5（2026-12-06；v5 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为唯一权威，v4 及更早拒绝、无迁移）；可视片段不再只按数组顺序定位——主轨保持序列重排，覆盖轨按持久化绝对 `start` 定位（`specs/canvas-timeline-model-revision.md` 第 4 节）；2+2 轨道上限与 100 MB 产品上限已分别由该文件第 3、2 节取消。本节 10.11.2/10.11.3 的插入下标、同轨换位等序列交互只适用于主轨，10.11.9 中对应的序列重排/涟漪验收同样只适用于主轨；覆盖轨放置、跨轨、新建轨与覆盖轨验收以 10.23/10.24、10.29 与模型修订为准。其余未被取代的拖动、涟漪、阈值与指针会话规则继续有效。
 >
 ##### 10.11.1 数据模型、布局与不变量
 
-1. 片段与轨道类型以 2.1 为唯一权威（`TimelineVideoTrack` / `TimelineAudioTrack` / `TimelineVisualClip` / `TimelineAudioClip` 的判别联合），本节不重复定义；禁止在共享类型上保留可选 `start`（可选字段会让旧读取编译通过并在运行时读到 `undefined`）。
+1. 片段与轨道类型以 2.1 为唯一权威（`TimelineVideoTrack` / `TimelineAudioTrack` / `TimelineVisualClip` / `TimelineAudioClip` 的判别联合），本节不重复定义；v5 新增字段的字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为唯一权威，2.1 只保留类型摘要。禁止在共享类型上保留可选 `start`（可选字段会让旧读取编译通过并在运行时读到 `undefined`）。
    `model.ts` 的投影类型为 `TimelineClipLayout`（片段 + 素材 + 轨道 + 下标），含 `startTick/endTick/durationTicks`；按轨道种类细分为 `TimelineVisualClipLayout`（source 为视频/图片、track 为视频轨）与 `TimelineAudioClipLayout`，`firstVisualClip` 返回可视布局。`TimelineVisualClip` 这个名字只表示可视片段数据。不得恢复旧别名或兼容导出。
 2. 主轨片段的时间位置由轨道内数组顺序与片段时长累加确定：`startTick(i) = Σ durationTick(j), j < i`；首片段起点为 0；同轨片段之间不存在空隙或重叠。覆盖轨片段按持久化绝对 `start` 定位，允许空隙，同轨不重叠，首片段不要求从 0 开始。可视轨总时长取各片段终点最大值；合成时长取所有可视片段与所有音频片段终点的最大值。末尾之后的空白允许存在，主轨内部空隙不允许。
 3. 所有需要时间位置的展示、预览、导出、检查器、吸附与校验统一通过 `timelineLayout(data)` / `trackClipLayouts(track, sources)` 返回的 `TimelineClipLayout[]` 派生；禁止把派生起点写回文档、缓存进片段对象或作为第二时间源。布局在文档引用变化时按轨道重建并缓存；禁止在 rAF、播放循环或导出逐帧循环内重复做 O(n) 前缀和扫描。拖动预览只在目标下标变化时重算布局。
-4. `TIMELINE_SCHEMA_VERSION` 为 `4`；`parseTimelineData` 接受 `schemaVersion === 3` 与 `4`，v3 读取时迁移到 v4，`createEmptyTimelineData` 与节点工厂写入 4。可视片段自 v3 起持久化 `start`，音频片段同样要求 `start`。`schemaVersion` 为 2 及更早一律拒绝（reason `version`），不提供 v2→v3 迁移路径，2.9 继续适用且版本号改为 {3,4}。
+4. `TIMELINE_SCHEMA_VERSION` 为 `5`；`parseTimelineData` 只接受 `schemaVersion === 5`，v4 及更早一律拒绝（reason `version`），不提供迁移路径；`createEmptyTimelineData` 与节点工厂写入 5。可视片段自 v3 起持久化 `start`，音频片段同样要求 `start`。2.9 继续适用且只接受版本 5；v5 字段与解析契约见 2.1、2.2 与 `specs/canvas-timeline-preview-editing.md` §1。
 5. 解析不变量：不再检查可视轨总时长 ≤ 180 秒或音频 `start + 时长 ≤ 180`；每个可视片段时长 ≥ 1 帧；视频/音频片段 `0 ≤ in < out ≤ source.duration`；图片片段 `in === 0`、`out ≥ 1 帧`；主轨片段从 0 开始且首尾相接，覆盖轨按 `start` 升序且同轨不重叠（允许空隙），音频轨继续检查 `start ≥ 0` 与同轨不重叠；素材、ID、标签、音量、字段级限制、源类型与 `track.kind`/`source.kind` 匹配约束不变；整文档 32 KB 上限按 10.28 取消。
 6. 解析器分别构造可视片段与音频片段；两者都持久化 `start`，共享函数可直接读取，但必须按轨道角色解释：主轨由序列派生、覆盖轨与音频轨按绝对 `start`。轨道判别以 `track.kind` 为准，视频轨再用 `role` 区分主轨/覆盖轨；`TimelineTrack` 改为判别联合后，所有按轨道处理片段的函数必须显式分支，禁止用类型断言掩盖。
 7. 共享 helper 按新模型收敛：`clipEnd`、`clipEndTicks`、`sourceTimeAt`、`clipContainsTime` 改为接收 `TimelineClipLayout` 或显式起点；`firstVisualClip` 取最上层非空视频轨中时间起点最早的片段（同起点按轨道内数组顺序）；`compositeDurationTicks` 取所有片段布局终点的最大值；`trackEndTicks` 取轨道内片段终点的最大值；`overlaps`、`previousEndTick`、`nextStartTick` 用于音频与覆盖轨，主轨按序列不适用；`collectSnapTargets` 使用布局并区分主轨/覆盖轨/音频。`clipDuration`/`clipDurationTicks`/`isImageClip`/`isVisualTrack` 等 helper 保留。
@@ -728,12 +741,12 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ##### 10.11.6 持久化、剪贴板与兼容
 
-1. 时间线文档 `schemaVersion` 为 4；新建/工厂/剪贴板粘贴后写入 4。v3 文档读取时迁移到 v4；v2 及更早不迁移，打开/粘贴/导出前按「时间线数据无效」拒绝（reason `version`），用户需重新创建时间线。该口径与 2.9「不保留旧版本迁移路径」一致；旧 v2 及更早节点仍可能随画布原样保存，但在卡片/编辑器/导出/剪贴板中均不可用。
-2. 画布保存、剪贴板、编辑器打开、导出前继续统一走 `parseTimelineData`；非法数据整包拒绝，不静默修正。解析重建片段时字段顺序固定：可视片段 `id, sourceId, start, in, out, volume, muted?, sourceAudioEnabled?`，音频片段 `id, sourceId, in, out, start, volume, muted?`，保证 `timelineDataEquals` 与保存 delta 稳定。
-3. 画布剪贴板外层格式 `CANVAS_CLIPBOARD_VERSION` 保持 1：外层 `{kind, version, nodes, edges}` 结构未变；时间线节点内部 `schemaVersion` 升为 4；v3 载荷在嵌套 `parseTimelineData` 处迁移到 v4，v2 及更早整包拒绝，不会静默改义。不提升外层版本，避免无差别拒绝非时间线节点；若后续外层结构本身变化，再按格式注释提升。
+1. 时间线文档 `schemaVersion` 为 5；新建/工厂/剪贴板粘贴后写入 5。v4 及更早不迁移，打开/粘贴/导出前按「时间线数据无效」拒绝（reason `version`），用户需重新创建时间线。该口径与 2.9「不保留旧版本迁移路径」一致；旧 v4 及更早节点仍可能随画布原样保存，但在卡片/编辑器/导出/剪贴板中均不可用。
+2. 画布保存、剪贴板、编辑器打开、导出前继续统一走 `parseTimelineData`；非法数据整包拒绝，不静默修正。解析重建时字段顺序固定：视频源在 `channels` 后追加 `width, height`；可视片段 `id, sourceId, start, in, out, volume, muted?, sourceAudioEnabled?, transform, opacity`，音频片段 `id, sourceId, in, out, start, volume, muted?`；`transform` 内按 `positionX, positionY, scaleX, scaleY, rotate`。保证 `timelineDataEquals` 与保存 delta 稳定；完整字段契约见 `specs/canvas-timeline-preview-editing.md` §1.3。
+3. 画布剪贴板外层格式 `CANVAS_CLIPBOARD_VERSION` 保持 1：外层 `{kind, version, nodes, edges}` 结构未变；时间线节点内部 `schemaVersion` 升为 5；v4 及更早载荷在嵌套 `parseTimelineData` 处整包拒绝，不迁移、不静默改义。不提升外层版本，避免无差别拒绝非时间线节点；若后续外层结构本身变化，再按格式注释提升。
 4. 素材与整文档体积上限按 10.28 取消；400 片段、素材台账与文件引用字段不变；不新增服务端字段、数据库迁移或台账字段。服务端仍按不透明 JSON 存储；文件引用台账只读 `data.sources[].src`，片段顺序/起点/版本变化不影响计数。
 5. 保存协议（全量 PUT + 卸载 PATCH delta）、revision/lease、草稿 `beforeunload` 与 `markSaved` 语义不变；升级后首次保存是一个整节点 upsert，不产生逐片段补丁。
-6. 节点工厂、`NODE_FACTORIES` 与默认时间线统一写 v4；Agent 工具不新增时间线编辑接口；不改服务端 schema/路由。
+6. 节点工厂、`NODE_FACTORIES` 与默认时间线统一写 v5；Agent 工具不新增时间线编辑接口；不改服务端 schema/路由。
 
 ##### 10.11.7 边界
 
@@ -746,19 +759,19 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 7. 时间跨度：添加/裁剪/分割不再按 180 秒钳制或拒绝；换位不改变总时长；拖动期间的有效跨度按 `specs/canvas-timeline-model-revision.md` 1.9 扩展，提交后由文档派生跨度接替。
 8. 裁剪到 1 帧：钳制到 1 帧；无法满足时返回 `too-short`；分割任一侧不足 1 帧返回 `too-short`。
 9. 分割边界：播放头在片段起点/终点或片段外时返回 `invalid-time`；片段数已达 400 时返回 `clip-limit`。
-10. 覆盖轨：按持久化绝对 `start` 定位，允许空隙，首片段不要求从 0 开始；主轨保持序列模型。当前非目标不支持画中画/位移/缩放/轨道整体偏移。
+10. 覆盖轨：按持久化绝对 `start` 定位，允许空隙，首片段不要求从 0 开始；主轨保持序列模型。画中画（独立小窗/多画面合成）与轨道整体偏移仍为非目标；片段级位置/缩放/旋转/不透明度已由 `specs/canvas-timeline-preview-editing.md` §1–§2 纳入。
 11. 音频轨存在/不存在、纯音频/纯图片时间线：沿用现有规则，音频自由定位不受可视轨改造影响；纯音频仍不能导出。
-12. v2 及更早文档：按无效处理；v3 文档读取时迁移到 v4；不猜测解析。
+12. v4 及更早文档：按无效处理；只接受 v5；不迁移、不猜测解析。
 13. 400 片段上限：换位不增加片段数；添加/分割仍受上限约束；批量添加中途失败时保留已成功项并只提交一次（沿用现有语义）。素材数量与整文档体积不再作为批量添加约束（10.28）。
 14. 导出中：禁用拖动、裁剪与换位；导出与预览读取同一布局，不因拖动中的临时预览改变导出结果。
 
 ##### 10.11.8 技术影响与测试组织
 
-1. 数据与操作：`timeline/model.ts`（类型拆分、版本 4、解析/不变量、布局 helper、首个视觉片段、合成时长）、`timeline/operations.ts`（`insertClip`、`moveClipToIndex`、可视轨 trim/split/cut/delete/removeSource 涟漪；音频分支保持原实现）、`timeline/editor/geometry.ts`（吸附目标改布局）、`timeline/editor/TimelineTracks.tsx`（阈值、浮层、预览、自动滚动、暂停回调）、`timeline/editor/TimelineEditor.tsx`（选中片段快捷键、分割/左右切启用判定、暂停路径）、`timeline/editor/TimelineInspector.tsx`（派生起点）、`timeline/editor/shortcut-target.ts`（Shift+Arrow 分流）、`timeline/preview/engine.ts`（可视轨按索引/布局取当前/下一片段，音频仍按 start）、`timeline/export/plan.ts` 与 `render.ts`（派生起点、视频源音频的绝对位置）、`nodes/TimelineNode.tsx`、`explorer/CanvasExplorer.tsx`、`node-defaults.ts`（v4 工厂）。`draft.ts` 的历史/保存语义不变。
-2. 不保留兼容层：不保留 v2 及更早解析分支（v3 迁移分支保留）、不保留 `TimelineVisualClip` 旧投影名；所有调用方、测试与 i18n 同步更新。可视片段 `start` 自 v3 起为正式持久化字段（现行 v4 模型见 10.11.1.1/1.2 与 `specs/canvas-timeline-model-revision.md` 第 4 节），不再按旧 v2 序列模型删除。`TimelineEditError` 联合不新增错误码；可视换位使用 `invalid-time`，可视裁剪/分割不足 1 帧使用 `too-short`，可视轨不再产生 `overlap`；`duration-limit` 已随固定时长上限取消，音频仍可能产生 `overlap`。
+1. 数据与操作：`timeline/model.ts`（类型拆分、版本 5、解析/不变量、布局 helper、首个视觉片段、合成时长）、`timeline/operations.ts`（`insertClip`、`moveClipToIndex`、可视轨 trim/split/cut/delete/removeSource 涟漪；音频分支保持原实现）、`timeline/editor/geometry.ts`（吸附目标改布局）、`timeline/editor/TimelineTracks.tsx`（阈值、浮层、预览、自动滚动、暂停回调）、`timeline/editor/TimelineEditor.tsx`（选中片段快捷键、分割/左右切启用判定、暂停路径）、`timeline/editor/TimelineInspector.tsx`（派生起点）、`timeline/editor/shortcut-target.ts`（Shift+Arrow 分流）、`timeline/preview/engine.ts`（可视轨按索引/布局取当前/下一片段，音频仍按 start）、`timeline/export/plan.ts` 与 `render.ts`（派生起点、视频源音频的绝对位置）、`nodes/TimelineNode.tsx`、`explorer/CanvasExplorer.tsx`、`node-defaults.ts`（v5 工厂）。`draft.ts` 的历史/保存语义不变。
+2. 不保留兼容层：不保留 v4 及更早解析分支与迁移、不保留 `TimelineVisualClip` 旧投影名；所有调用方、测试与 i18n 同步更新。可视片段 `start` 自 v3 起为正式持久化字段（现行 v5 模型见 10.11.1.1/1.2 与 `specs/canvas-timeline-preview-editing.md` §1），不再按旧 v2 序列模型删除。`TimelineEditError` 联合不新增错误码；可视换位使用 `invalid-time`，可视裁剪/分割不足 1 帧使用 `too-short`，可视轨不再产生 `overlap`；`duration-limit` 已随固定时长上限取消，音频仍可能产生 `overlap`。
 3. 性能：布局按文档引用缓存；预览 rAF 只做槽位/时间换算，不重建前缀和；导出的逐帧循环使用预先计算的布局/区间；`moveClipToIndex` 只在目标下标变化时调用。禁止在每帧对全部片段排序或重复 `sourceMap`。
 4. 指针会话：继续使用 `startWindowPointerSession`；阈值、暂停、浮层、自动滚动在本组件内实现，不新增第二套 window 监听；会话取消必须清理 rAF 自动滚动与浮层。
-5. 测试：`model.test.ts` 覆盖 v4 解析、v3→v4 迁移、v2 及更早拒绝、可视轨总和/无内部空隙、合成时长、首个视觉片段；`operations.test.ts` 覆盖可视插入下标（空轨/内部/边界/0/末尾/批量顺序）、`moveClipToIndex`（边界/同位/非法下标/总时长不变）、涟漪 trim/split/cut/delete/removeSource、时长边界与错误码，并保留音频自由定位/重叠/吸附用例；`geometry.test.ts` 覆盖派生吸附目标与可视裁剪不吸附；`TimelineTracks.test.tsx` 覆盖 5px 阈值、浮层唯一性、预览顺序、取消、暂停回调、光标；`engine-preview.test.ts` 用含 `start` 的片段夹具覆盖主轨序列偏移、覆盖轨绝对起点、重排与涟漪；新增导出计划/音频绝对位置单测（当前无导出渲染测试）；`canvas-clipboard-format.test.ts` 覆盖 v4 载荷、v3 迁移与 v2 及更早拒绝；`canvas-hashes.test.ts` 保持通过。web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过。
+5. 测试：`model.test.ts` 覆盖 v5 解析（含可视片段 `transform`/`opacity` 与视频源 `width/height`）、v4 及更早拒绝、可视轨总和/无内部空隙、合成时长、首个视觉片段；`operations.test.ts` 覆盖可视插入下标（空轨/内部/边界/0/末尾/批量顺序）、`moveClipToIndex`（边界/同位/非法下标/总时长不变）、涟漪 trim/split/cut/delete/removeSource、时长边界与错误码，并保留音频自由定位/重叠/吸附用例；`geometry.test.ts` 覆盖派生吸附目标与可视裁剪不吸附；`TimelineTracks.test.tsx` 覆盖 5px 阈值、浮层唯一性、预览顺序、取消、暂停回调、光标；`engine-preview.test.ts` 用含 `start` 的片段夹具覆盖主轨序列偏移、覆盖轨绝对起点、重排与涟漪；新增导出计划/音频绝对位置单测（当前无导出渲染测试）；`canvas-clipboard-format.test.ts` 覆盖 v5 载荷与 v4 及更早拒绝；`canvas-hashes.test.ts` 保持通过。web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过。
 6. i18n：本节不新增文案键；检查器沿用 `timeline.inspector.start`，音频重叠提示只可能由音频轨产生。若实现中新增拖动手势提示，必须中英同步并更新 `timeline-keys.test.ts` 的键集合断言。
 7. Spec 同步：本节按 10.11 开头列出的条款取代旧口径；`specs/canvas-file-ref-ledger-coverage.md`、`specs/canvas-save-status.md`、`specs/canvas-clipboard.md` 无需改正文（台账字段、草稿标志与外层格式未变），但实现后需核对引用关系。主 Spec 其余条款继续有效。
 
@@ -771,7 +784,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 40. 主轨左/右裁剪、左右切与分割为涟漪语义：后续主轨片段随总时长移动，片段起点由顺序派生；覆盖轨右裁剪只改源内 `out`、后续覆盖轨片段保持绝对 `start`，覆盖轨左裁剪按 10.29.3；分割总时长不变且后续片段时间不变；音频轨裁剪/分割/移动保持自由定位、8px 吸附与重叠拒绝；音频右裁剪在源时长与后一片段允许时越过已提交跨度末端，预览、内容宽、标尺与滚动上限按 `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度扩展，松手提交新终点、取消恢复，可视裁剪预览只扩展有效跨度且不启用片段边缘时间吸附。裁剪拖动过程中被拖片段边缘跟随指针，主轨后续片段与总时长按 `trimClip` 涟漪实时前后移动，覆盖轨不涟漪；被裁剪片段临时盖在同轨后续片段之上（仍低于播放头）；胶片覆盖当前预览窗口，已有缓存块原位显示、缺失槽位逐块回退，延长区不灰显，海报 URL 档位稳定；提交后保持同一布局、不再跳变，也不出现旧草稿中间帧（主轨左把手提交后片段回到顺序派生起点）。
 41. 选中可视片段时 `Shift+←/→` 换位 ±1，首/尾不循环，选区保持，一步历史；未选中或选中音频片段时为 ±1 秒定位；焦点在交互控件内时按 10.8.3.7 不处理（既不换位也不定位）；不触发文本选择或页面滚动。
 42. 水平视口边缘自动滚动在拖动/裁剪中生效，滚动补偿后的目标下标/落点正确；标尺随滚动同步；pointerup/cancel/blur 停止；参数在走查中校准并记录。
-43. `schemaVersion` 4 文档可保存/加载/复制/导出；v3 文档读取时迁移到 v4；v2 及更早文档在卡片、编辑器、剪贴板与导出前均按无效拒绝；剪贴板外层版本仍为 1，旧时间线载荷在嵌套校验处拒绝（v3 接受并迁移）。
+43. `schemaVersion` 5 文档可保存/加载/复制/导出；v4 及更早文档在卡片、编辑器、剪贴板与导出前均按无效拒绝；剪贴板外层版本仍为 1，旧时间线载荷在嵌套校验处整包拒绝，不迁移。
 44. 预览与导出对同一布局的时间换算、媒体池当前/下一片段、图片缓存与音频分块不回归；视频源音频在 `plan.audioClips` 中的绝对位置正确；合成时长仍包含音频尾部；卡片封面取最上层非空视频轨中时间起点最早的片段（10.11.5.4）。
 45. 自动化：上述 `model`/`operations`/`geometry`/`shortcut-target`/`TimelineTracks`/`preview`/导出计划与剪贴板测试更新并通过；web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过；真实浏览器走查覆盖换位、涟漪、阈值、取消、自动滚动、键盘、明暗主题与 1024/1557 宽度，并覆盖裁剪拖动预览（边缘跟随、主轨后续片段实时涟漪与总时长更新、延长时临时置顶、胶片按当前宽度补块且无灰显、海报 URL 档位稳定、预览画面显示拖动边缘帧、提交无二次跳变与旧草稿帧、取消恢复）。
 
@@ -779,8 +792,8 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 2026-11-16 用户回复「确认实施」，按 10.11 原文及以下四项推荐默认确认：
 
-1. 第二条视频轨也采用序列模型（首片段从 0 开始），接受不能用片段起点做叠放延迟；画中画/位移/轨道整体偏移仍为非目标。（2026-11-29 模型修订已改为覆盖轨持久化绝对 `start`、允许空隙；现行规则见模型修订第 4 节。）
-2. v1 时间线文档不迁移，按「数据无效」拒绝，需重新创建。
+1. 第二条视频轨也采用序列模型（首片段从 0 开始），接受不能用片段起点做叠放延迟；画中画/位移/轨道整体偏移仍为非目标。（2026-11-29 模型修订已改为覆盖轨持久化绝对 `start`、允许空隙；现行规则见模型修订第 4 节。2026-12-06 起片段级位置/缩放/旋转/不透明度由 `specs/canvas-timeline-preview-editing.md` §1–§2 纳入；本条「位移」不再约束片段级位置，画中画与轨道整体偏移仍为非目标。）
+2. v1 时间线文档不迁移，按「数据无效」拒绝，需重新创建。（2026-12-06 起按 v5 规则：v4 及更早一律拒绝，见 `specs/canvas-timeline-preview-editing.md` §1.8；本条历史决策保留。）
 3. 选中可视片段时 `Shift+←/→` 改为换位 ±1；未选中或选中音频片段时保持 ±1 秒定位。
 4. 边缘自动滚动按 24px 边缘、每帧最多 12px 实施，浏览器走查校准。
 
@@ -976,8 +989,8 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 1. 视频片段块新增客户端胶片缩略图：按源时间栅格采样、片段 `in/out` 决定可见范围、按可视区懒加载、可取消、带会话级缓存；视频片段缺块时按 10.15.12 在缺失槽位逐块回退（优先复用最近已解码块，其次片段海报），不是单张海报拉伸。图片片段块新增缩略图条：按同一块几何重复平铺既有海报缩略图，不采样、不解码（10.15.3.5）。两者都不新增服务端代理、雪碧图、路由、队列、ffmpeg 任务或新的 `?w=` 请求路径，不改变 5.3 的媒体元素预算（胶片不使用 `<video>` 元素）。
 2. 预览画框改为按预览区实际内容盒 `contain`：一条边贴满可用区域，另一条按合成比例；canvas backing 与 CSS 尺寸分离，按 DPR 与像素预算取分辨率；预览画布不再固定 960 长边。
 3. 画幅预设增加常用比例，并在首个视觉片段加入空时间线时按源画幅匹配一次（10.15.10 已确认）；不引入持久化的「自动画幅」模式。
-4. 不改变：图片片段海报的既有 `?w=` 档位与请求方式（缩略图条复用同一 URL，不按块宽另取档位）；音频保持轻量 peaks；卡片/Explorer/素材箱保持海报；预览全屏、画中画、独立预览窗口仍不在本轮范围。
-5. 胶片缩略图、图片缩略图条与预览 backing 分辨率均为渲染期派生：不写入时间线文档、`draft`、历史、剪贴板、保存载荷、`beforeunload` 或浏览器存储；不新增 schema 字段、数据库表或迁移（画幅 `width/height` 本身仍按既有文档字段持久化）。导出期间的胶片冻结同样只存在于编辑器挂载会话，不写文档或存储。
+4. 不改变：图片片段海报的既有 `?w=` 档位与请求方式（缩略图条复用同一 URL，不按块宽另取档位）；音频保持轻量 peaks；卡片/Explorer/素材箱保持海报；画中画、独立预览窗口仍不在本轮范围；预览缩放/平移/全屏已由 `specs/canvas-timeline-preview-editing.md` §7 纳入。
+5. 胶片缩略图、图片缩略图条与预览 backing 分辨率均为渲染期派生：不写入时间线文档、`draft`、历史、剪贴板、保存载荷、`beforeunload` 或浏览器存储；除 `specs/canvas-timeline-preview-editing.md` §1.7 规定的视频源显示宽高外，不新增 schema 字段、数据库表或迁移（画幅 `width/height` 本身仍按既有文档字段持久化）。导出期间的胶片冻结同样只存在于编辑器挂载会话，不写文档或存储。
 
 ##### 10.15.2 术语与常量
 
@@ -994,8 +1007,8 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ###### 10.15.3.1 数据与适用范围
 
 1. 视频片段生成按源时间采样的胶片（10.15.3.2–10.15.3.4）；图片片段生成重复海报条（10.15.3.5）；音频片段保持波形；素材箱/卡片/Explorer 不生成缩略条。图片条不读取视频显示尺寸，不适用本条 2–3 的探测与打开源流程。
-2. 不新增持久化字段：视频显示宽高只在打开源时由 `InputVideoTrack.getDisplayWidth()/getDisplayHeight()` 读取（已按旋转与像素宽高比归一，与视频元素显示尺寸一致），仅存在于当前页面会话的探测缓存（可跨编辑器挂载复用，不持久化）；不得写入 `TimelineVideoSource`，不升 `schemaVersion`。
-3. 视频尺寸未知、非有限正数或读取失败时不排块，保留现有海报；读取成功后按同一片段几何重排。已保存文档中的视频源不保证在打开编辑器时已有探测结果：胶片任务在片段首次可见时按源解析并打开 `Input`，读取显示尺寸后直接用同一 `Input` 排块解码，并把尺寸写入页面会话探测缓存；同一源只读一次。不得因尺寸未知拒绝已添加的片段（添加时的时长探测契约不变）。
+2. 视频显示宽高由 `InputVideoTrack.getDisplayWidth()/getDisplayHeight()` 读取（已按旋转与像素宽高比归一，与视频元素显示尺寸一致），加入时间线时必须写入 `TimelineVideoSource.width/height`（v5 必需字段，见 `specs/canvas-timeline-preview-editing.md` §1.7/§10）；当前页面会话的探测缓存可保留为胶片等非权威优化（可跨编辑器挂载复用），但不得作为预览几何、命中测试或导出的尺寸来源，也不得替代持久化字段。
+3. v5 视频源始终有持久化显示宽高，胶片直接使用该字段排块；会话缓存仅作非权威优化。加入时间线时探测无法取得有效显示尺寸的，按源不可用拒绝加入并给出可本地化错误（`video-size`，见 `specs/canvas-timeline-preview-editing.md` §10.2），不得以会话缓存或解码帧尺寸兜底写入文档。已保存的 v4 及更早文档按 v5 规则整包拒绝，不进入胶片路径。
 4. 片段块高度（64px）、片段最小宽度、时长角标、裁剪把手、选择/拖动命中、`aria-label` 与 DOM 命中结构保持不变；轨道行盒按 10.8.4.2 为 70px、片段在行内上下居中；胶片是装饰层，不新增可聚焦元素与可交互子元素。
 
 ###### 10.15.3.2 分块与采样
@@ -1025,7 +1038,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ###### 10.15.3.5 图片缩略图条
 
-1. 适用范围：图片片段（`source.kind === "image"`）在片段块内平铺同一张海报缩略图。图片片段 `in ≡ 0`、`out` 即时长（10.11.1 的 v4 模型），块从片段左边缘起按 `i = 0, 1, …` 排布，不做源时间映射。即梦图片块同样以同一张 poster 重复平铺（其内部模式为 `fallback`，见 10.15.11）；本方案对齐该呈现，但块宽按源宽高比（第 8 条列出其余差异）。
+1. 适用范围：图片片段（`source.kind === "image"`）在片段块内平铺同一张海报缩略图。图片片段 `in ≡ 0`、`out` 即时长（10.11.1 的 v5 模型），块从片段左边缘起按 `i = 0, 1, …` 排布，不做源时间映射。即梦图片块同样以同一张 poster 重复平铺（其内部模式为 `fallback`，见 10.15.11）；本方案对齐该呈现，但块宽按源宽高比（第 8 条列出其余差异）。
 2. 几何：`tileHeight` 取 10.15.2.2 的片段内容高度（当前 62px）；`tileWidth = tileHeight × source.width / source.height`（图片源持久化权威宽高，无需探测、不打开源）；`displayTileWidth = max(tileWidth, clipWidth / 63)`；第 `i` 块左边 = `i × displayTileWidth`；块数 = `ceil(clipWidth / displayTileWidth)`，由该下限保证 ≤ 63；每块宽恒为 `displayTileWidth`，两端由片段容器裁剪，末块不缩窄；块宽大于片段宽时只显示首块被裁剪的部分。块内容用 `object-cover`：块宽高比等于源宽高比时不裁切；长片段触发密度下限（`displayTileWidth > tileWidth`）时按 `cover` 居中裁切，不横向拉伸。片段宽 < 1px、源宽高非法或片段时长 < 1 帧时不排块，只显示海报。
 3. 图源与解码：复用片段块现有海报的 `ResolvedImage` 解析 URL 与其既有 `?w=` 档位（片段宽 `clamp(32, 160, round(clipWidth))`），所有块共享同一 `src`；不按块宽另取档位、不发起新的 sharp/`?w=` 请求、不新增服务端路由/任务/缓存，不使用 Mediabunny、不逐块解码、不生成 blob URL；浏览器对同一 URL 复用同一解码资源。片段宽小于块宽时缩略图由浏览器放大显示，属接受的行为。
 4. 状态：图片条无会话状态——没有解码任务、缓存、负缓存、观察器、引用计数或取消逻辑，不写入节点、`draft`、历史、剪贴板、保存载荷或浏览器存储；不参与 5.3 的媒体元素与解码预算。DPR 变化不触发重排（没有按 DPR 解码的产物）。
@@ -1038,13 +1051,13 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ###### 10.15.4.1 画框与 backing
 
-1. 预览画布 CSS 尺寸由合成比例与预览区实际内容盒计算：纯函数 `previewFrameRect(stageW, stageH, compW, compH)` 返回 `contain` 并居中的画框 `{ x, y, width, height }`（padding 0，不再固定 `p-4`），一条边等于预览区对应边，另一条按比例；画布 `style.width/height` 直接写画框尺寸，不使用 `max-h-full max-w-full object-contain` 让浏览器二次布局，也不再以 canvas 属性充当 intrinsic CSS 尺寸。「不被 CSS 二次缩放」指画布不再被父级布局/`object-contain` 改变显示框；backing 与 CSS 的 DPR 映射、以及 120ms 防抖窗口内旧 backing 的拉伸属于设计内行为，不在此禁令内。
-2. backing 尺寸 = 画框 CSS 尺寸 × `scale`，其中 `长边 = max(cssW, cssH)`（画框 CSS 长边），`scale = min(devicePixelRatio, 2, 2560 / 长边, sqrt(4,000,000 / (cssW × cssH)))`；backing 宽高取 `max(2, round(cssW × scale))` / `max(2, round(cssH × scale))`，预算按取整后的 `backingW × backingH ≤ 4,000,000` 判定，超限时下调较大边直到满足。CSS 尺寸可大于合成像素尺寸（大预览区按比例放大显示），backing 受预算限制，不追求超过预算的像素。
-3. 预览区尺寸变化由 `ResizeObserver` 测量内容盒并合并到 rAF；挂载时先同步测量一次内容盒再订阅，避免首帧无尺寸闪烁；只观察预览区内容盒，不观察画布自身，避免 CSS 尺寸回写触发循环。画框 CSS 尺寸直接写入 canvas 的 `style`/ref，不逐帧写 React 状态；backing 在面板/窗口连续拖动结束后按 rAF 时间戳防抖 120ms 重建，避免逐帧分配离屏快照；画幅预设切换与 DPR 变化立即重建，并取消尚未执行的防抖重建，按当前画框尺寸重算。任何画框或 backing 变化后必须按 10.15.4.1.7 重算图片显示矩形与 `?w=` 档位、替换 `pinned` 集合，并在暂停态调度一次重绘；播放态由播放循环接管。任何 backing 重建按 10.14.2 保留并 `contain` 上一帧，构造首帧不保留。
+1. 预览画布 CSS 尺寸由合成比例与预览区实际内容盒计算：纯函数 `previewFrameRect(stageW, stageH, compW, compH)` 返回 `contain` 并居中的画框 `{ x, y, width, height }`（padding 0，不再固定 `p-4`），一条边等于预览区对应边，另一条按比例；画布 `style.width/height` 直接写画框尺寸；缩放/平移时按 `previewFrameRect × zoom` 计算画布 CSS 矩形并受舞台裁剪（`specs/canvas-timeline-preview-editing.md` §7.2–§7.4），不使用 `max-h-full max-w-full object-contain` 让浏览器二次布局，也不再以 canvas 属性充当 intrinsic CSS 尺寸。「不被 CSS 二次缩放」指画布不再被父级布局/`object-contain` 改变显示框；backing 与 CSS 的 DPR 映射、以及 120ms 防抖窗口内旧 backing 的拉伸属于设计内行为，不在此禁令内。
+2. backing 尺寸 = 画框 CSS 尺寸 × `scale`，其中 `长边 = max(cssW, cssH)`（画框 CSS 长边），`scale = min(devicePixelRatio, 2, 2560 / 长边, sqrt(4,000,000 / (cssW × cssH)))`；backing 宽高取 `max(2, round(cssW × scale))` / `max(2, round(cssH × scale))`，预算按取整后的 `backingW × backingH ≤ 4,000,000` 判定，超限时下调较大边直到满足。CSS 尺寸可大于合成像素尺寸（大预览区按比例放大显示），backing 受预算限制，不追求超过预算的像素。该预算必须由生产 compositor/backend 通过 `previewBackingSize` 接入，不得只按 DPR 分配（`specs/canvas-timeline-preview-editing.md` §7.7；10.31.3 第 4 条的缺口由该 Spec 修复）。
+3. 预览区尺寸变化由 `ResizeObserver` 测量内容盒并合并到 rAF；挂载时先同步测量一次内容盒再订阅，避免首帧无尺寸闪烁；只观察预览区内容盒，不观察画布自身，避免 CSS 尺寸回写触发循环。画框 CSS 尺寸（含当前 zoom 与平移）直接写入 canvas 的 `style`/ref，不逐帧写 React 状态；backing 在面板/窗口连续拖动结束后按 rAF 时间戳防抖 120ms 重建，避免逐帧分配离屏快照；画幅预设切换与 DPR 变化立即重建，并取消尚未执行的防抖重建，按当前画框尺寸重算。任何画框或 backing 变化后必须按 10.15.4.1.7 重算图片显示矩形与 `?w=` 档位、替换 `pinned` 集合，并在暂停态调度一次重绘；播放态由播放循环接管。任何 backing 重建按 10.14.2 保留并 `contain` 上一帧，构造首帧不保留。
 4. 预览区隐藏/内容盒尺寸为 0 时跳过 CSS 写入与 backing 重建，保留上次画框/backing，不写 NaN/0；测量入口先 `if (cssW <= 0 || cssH <= 0) return`。编辑器重新挂载、标签页恢复可见、预览区重新显示或导出恢复后强制测量一次并按当前尺寸重算。DPR 通过 `matchMedia('(resolution: <dppx>dppx)')` 监听，并在每次 change 后按新 DPR 重新注册；ResizeObserver 不保证 DPR-only 变化触发，不能只依赖它。
-5. 删除 `previewCanvasSize` 的 960 长边硬上限；导出尺寸与编码能力检查仍按 `data.width/height`，不受预览 backing 影响。图片 `?w=` 档位：`target = min(source.width, round(图片在 backing 上的 contain 显示宽度))`；`tier = normalizeResizeWidth(target)`（`shared/media-tiers`，向上取档、2560 封顶）；`target >= source.width` 时请求原图或不大于源宽的档位，不请求放大档位；URL 与预览图片缓存键都使用该 `tier`，不随每个浮动的显示宽度产生新 URL/条目。
+5. 删除 `previewCanvasSize` 的 960 长边硬上限；导出尺寸与编码能力检查仍按 `data.width/height`，不受预览 backing 影响。图片 `?w=` 档位：`target = min(source.width, round(基础 contain 在 backing 上的显示宽度 × max(1, scaleX, scaleY)))`；`tier = normalizeResizeWidth(target)`（`shared/media-tiers`，向上取档、2560 封顶）；`target >= source.width` 时请求原图或不大于源宽的档位，不请求放大档位；URL 与预览图片缓存键都使用该 `tier`，不随每个浮动的显示宽度产生新 URL/条目。手势期间保持当前解码尺寸与档位，提交后可在不 seek、不重启音频的前提下按新尺寸取帧或换档（`specs/canvas-timeline-preview-editing.md` §2.10）。
 6. 画幅预设切换（含首片段自动匹配）时清空图片预览缓存（落实 2.7 既有要求；当前实现未清空，属本节一并修正的缺陷），避免旧档位在 LRU 前继续驻留。`TimelineImageCache.clear()` 必须是非终止性的：abort 在途请求、`close()` 位图、清空 `entries`/`failed`/`pinned`/`bytes`，但不置 `disposed`；清空后同一实例仍可继续加载。清空在 backing/画框重建前或同一步执行。
-7. 除第 6 条的预设切换清空外，任何 backing 重建（面板/窗口尺寸防抖、DPR、重挂载/导出恢复）都必须按新 backing 重新计算当前/下一图片的显示矩形与缓存键，并以新键集合替换 `pinned` 后再取图（或提供等价的「重钉并驱逐旧档位」入口）；旧档位条目必须变为可驱逐，使 5.3 的 ≤4 张/≤256 MB 预算在新 backing 下继续成立。不能只调用现有 `syncSlots()` 而不调整「先 get 后 setPinned」的顺序，否则 4 个旧 pinned 条目会让新条目超出 4 张。暂停态在重算后调度一次暂停帧绘制，按 10.14.2.2 以正常绘制替换保留帧；播放态由播放循环接管；不得重置播放时钟或 seek 目标。
+7. 除第 6 条的预设切换清空外，任何 backing 重建（面板/窗口尺寸防抖、DPR、重挂载/导出恢复）都必须按新 backing 重新计算当前/下一图片的显示矩形与缓存键（显示矩形与 `?w=` 采样宽度均含片段 `transform` 的缩放因子，见 10.15.4.1.5），并以新键集合替换 `pinned` 后再取图（或提供等价的「重钉并驱逐旧档位」入口）；旧档位条目必须变为可驱逐，使 5.3 的 ≤4 张/≤256 MB 预算在新 backing 下继续成立。不能只调用现有 `syncSlots()` 而不调整「先 get 后 setPinned」的顺序，否则 4 个旧 pinned 条目会让新条目超出 4 张。暂停态在重算后调度一次暂停帧绘制，按 10.14.2.2 以正常绘制替换保留帧；播放态由播放循环接管；不得重置播放时钟或 seek 目标。
 
 8. 图片字节请求的失败分类与重试（5.3/5.10 的实施细则；预览与导出共用同一缓存实现）：
 
@@ -1056,17 +1069,17 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ###### 10.15.4.2 预设与首片段匹配
 
-1. 预设集合在现有 16:9 1080p（1920×1080）、16:9 720p（1280×720）、9:16 1080p（1080×1920）、1:1 1080p（1080×1080）之外，增加 4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804（已确认基线，见 10.15.10.5；其中 16:9 720p 已由 10.17 删除，最终为 8 个比例预设）；中英标签同步；`parseTimelineData` 接受这些尺寸，既有 v3 文档不失效。旧客户端打开含新预设的文档会按非法尺寸拒绝；时间线特性当前未提交（生产部署与用户数据未核查，见 10.15.11），按 AGENTS.md 一.1 不保留兼容分支。
+1. 预设集合在现有 16:9 1080p（1920×1080）、16:9 720p（1280×720）、9:16 1080p（1080×1920）、1:1 1080p（1080×1080）之外，增加 4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804（已确认基线，见 10.15.10.5；其中 16:9 720p 已由 10.17 删除，最终为 8 个比例预设）；中英标签同步；`parseTimelineData` 接受这些尺寸；v4 及更早文档按 v5 规则整包拒绝（`specs/canvas-timeline-preview-editing.md` §1.8），不再声称 v3 可读。旧客户端打开含新预设的文档会按非法尺寸拒绝；时间线特性当前未提交（生产部署与用户数据未核查，见 10.15.11），按 AGENTS.md 一.1 不保留兼容分支。
 2. 新时间线仍默认 1920×1080。添加视觉片段（视频或图片）且当前草稿没有任何视觉片段、当前合成恰为 1920×1080、且该次提交只新增一个视觉片段时，按该源的显示宽高比选择比例距离最近的预设——距离定义为 `|ln(源宽高比 / 预设宽高比)|`，取最小；并列时依次按像素面积大者优先、再按 `TIMELINE_PRESETS` 声明顺序（已确认基线，见 10.15.10.4；720p 预设已由 10.17 删除，不再出现「1080p 优先于 720p」）。批量上传在一次提交中添加多个视觉片段时不自动匹配，保持当前画幅。匹配结果在同一次 `draft.commit`/历史步骤中写入 `width/height`；撤销一次同时移除片段并恢复原画幅。
-3. 当前已存在视觉片段、当前合成不是 1920×1080、源尺寸不可得（如从素材箱添加无会话尺寸的旧视频）或添加的是音频时不自动匹配；删除最后一个视觉片段不回退画幅；不持久化「自动模式」，不使用启发式在后续编辑中反复改写画幅。
-4. 手动选择预设仍是一步本地历史；可视片段 `in/out` 不变，可视/音频片段的 `start` 不变（10.11.1 的 v4 模型），预览/导出按新画布 `contain` 重排。
+3. 当前已存在视觉片段、当前合成不是 1920×1080 或添加的是音频时不自动匹配；v5 视频源在添加时已持久化显示宽高（探测失败即拒绝），不存在“无会话尺寸的旧视频”这一不自动匹配分支；删除最后一个视觉片段不回退画幅；不持久化「自动模式」，不使用启发式在后续编辑中反复改写画幅。
+4. 手动选择预设仍是一步本地历史；可视片段 `in/out` 不变，可视/音频片段的 `start` 不变（10.11.1 的 v5 模型），预览/导出先按新画布 `contain` 得到基础矩形，再应用片段 `transform`/`opacity`（`specs/canvas-timeline-preview-editing.md` §2）。
 5. 9:16 源作为首个视觉片段加入后，预览画框为竖向 9:16。按 10.15.4.1.1 的 `contain` 填充一条边，具体由预览区宽高比决定：当前横向预览区（宽高比大于 16:9）中 9:16 与 16:9 都贴满高度；16:9 只有在预览区宽高比小于 16:9 时才贴满宽度；1:1/4:3/3:2 通常由高度决定，2.39:1 由宽度决定。验收 53 的 2160×959 即 16:9 画框 1705×959（贴满高度）。预览区 padding 0、画布直角；不复制即梦的圆角/皮肤。
 6. 自动匹配是「首个视觉片段 + 默认画幅」的一次性便利，不是持久 auto 模式；若用户此前显式选择 1920×1080 而首个片段为竖向，仍会被匹配，这是不引入持久模式的已知代价，可由一次撤销恢复。不采用持久 auto 模式（见 10.15.10.4）。
 
 ##### 10.15.5 状态归属与持久化
 
-1. 胶片 blob/tile 映射、object URL、解码任务、可视区观察器与导出冻结标记均为编辑器挂载会话状态；缓存与调度器由 `TimelineEditor` 本次挂载创建并通过本 feature 内的 context/props 注入，不得使用模块级单例跨编辑器复用。视频显示尺寸可复用 `source-probe` 的页面会话缓存（跨挂载、不持久化）。上述状态均不写入节点、`draft`、历史、剪贴板、保存载荷、`beforeunload` 或 localStorage/sessionStorage。图片缩略图条不创建任何会话状态（10.15.3.5.4）。
-2. 时间线文档仍为 `schemaVersion: 4`；不新增字段、表或迁移。视频显示宽高不持久化；同一页面会话内可复用 `source-probe` 的会话缓存（跨编辑器挂载），页面刷新/新页面会话后重新读取。
+1. 胶片 blob/tile 映射、object URL、解码任务、可视区观察器与导出冻结标记均为编辑器挂载会话状态；缓存与调度器由 `TimelineEditor` 本次挂载创建并通过本 feature 内的 context/props 注入，不得使用模块级单例跨编辑器复用。视频显示尺寸以 `TimelineVideoSource.width/height` 为权威；`source-probe` 的页面会话缓存仅可保留为非权威优化（跨挂载），不得作为预览几何、命中测试或导出的尺寸来源。上述会话状态均不写入节点、`draft`、历史、剪贴板、保存载荷、`beforeunload` 或 localStorage/sessionStorage。图片缩略图条不创建任何会话状态（10.15.3.5.4）。
+2. 时间线文档为 `schemaVersion: 5`；视频源显示宽高按 `specs/canvas-timeline-preview-editing.md` §1.7 持久化；除该字段外不新增字段、表或迁移。胶片/预览的会话状态仍不持久化；同一页面会话内可复用 `source-probe` 缓存作为非权威优化，页面刷新后从文档字段读取。
 3. 画幅匹配只写普通 `width/height`，随保存、剪贴板与撤销按既有机制；没有「auto」字段。
 4. 关闭/放弃时停止胶片观察、卸载 tile 图片，缺失槽位显示 10.15.12 的逐块封面回退、取消在途与未开始的解码、释放 `Input`/迭代器并 revoke 所有缓存 URL；同时取消尚未执行的预览 backing 防抖重建。导出期间胶片只冻结：导出开始调用运行时 `setFrozen(true)`，与播放/隐藏共用 `isActive()` 中心门控，仅阻断新任务（新打开源、新计划、新批次）；已缓存 tile、blob URL、在途解码与会话 `Input` 全部保留，不卸载运行时 tile、不取消请求、不 revoke URL、不隐式重启工作；片段层按 `suspended` 停止观察、复位相交状态并退订，但保留已有 `<img>` 且继续显示，不得用 `invisible` 隐藏胶片层。导出完成/取消的 `finally` 调用 `setFrozen(false)`，运行时原样继续在途/待办工作，片段层恢复观察并等待新的相交回调，重新订阅后显示仍有效的 tile、按当前相交范围补解。冻结不写负缓存、不改变元数据与预算；清理与 revoke 只在编辑器真正卸载时由 `dispose()` 执行。此处「导出挂起」指导出开始至完成/取消的预览引擎挂起（6.11）；编辑器保持挂载（验收第 9 条「编辑器保持打开」）、`TimelineTracks` 不卸载（沿用 10.15.6.6「仍不得卸载预览画布/`TimelineTracks`」的不变量；布局语境另见 10.3.4、10.6.5），导出期间不启动新胶片解码。重开编辑器重新解码，不跨挂载复用。
 
@@ -1074,11 +1087,11 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 1. 5.8 中「视频片段块显示源海报/占位…不做多格胶片条」由 10.15.3.1–10.15.3.4 与 10.15.12 取代，「图片片段块显示源图缩略/占位…不做多格胶片条」由 10.15.3.5 取代（图片块仍使用源图缩略图，但按块几何重复平铺）；「不主动请求视频代理或雪碧图、不占用服务端 ffmpeg 重型池」继续有效，客户端胶片与图片条都不属于服务端代理/雪碧图。5.8 的「图片预览按合成尺寸解码」改为按 10.15.4.1 的最终 backing 显示宽度选择 `?w=` 档位（仍受服务端 2560 档位上限）；图片片段块的海报 `?w=` 档位不变（10.15.3.5.3）。
 2. 10.8.4.5「不在片段内生成多格胶片条/雪碧图」由 10.15.3 取代；10.8.4.4 的时长角标约束、10.8.4.5 的其余片段命中与可访问名称约束继续有效。
-3. 10.8.1.2 的非目标「片段多格胶片条」移出；预览全屏、导出设置、跨轨拖拽、多选等其它非目标不变。
+3. 10.8.1.2 的非目标「片段多格胶片条」移出；预览全屏已由 `specs/canvas-timeline-preview-editing.md` §7 纳入；导出设置、跨轨拖拽、多选等其它非目标不变。
 4. `## 非目标` 中「预览阶段为视频主动生成 480 px 代理或雪碧图…v1 视频预览直接使用源文件与海报」按「预览监视器直接使用源文件；片段块按槽位显示逐块封面回退 + 客户端胶片」解释；「不生成 480 px 代理或雪碧图、不因预览占用服务端 ffmpeg 重型池」不变，客户端胶片不属于代理或雪碧图。
-5. 2.7 的固定四预设与验收第 4 条的「合成预设 4 选 1」由 10.15.4.2 的预设集合取代；验收第 4 条的字段口径按 10.11.1 的 v4 模型解释（可视片段自 v3 起持久化 `start`，`in/out` 仍为源区间），本条只取代其「预设 4 选 1」部分。2.2 的「`width/height` 必须属于预设集合」继续有效，集合以 10.15.4.2 为准。第 9 节限制表「输出分辨率」已由本节同步改为 9 个预设（该历史口径随后由 10.17 改为 8 个预设），所有预设仍满足「长边 ≤ 1920、短边 ≤ 1080」，6.2 的「≤ 1080p」按此既有口径解释。新增尺寸是可解析值，不是向后兼容层。
+5. 2.7 的固定四预设与验收第 4 条的「合成预设 4 选 1」由 10.15.4.2 的预设集合取代；验收第 4 条的字段口径按 10.11.1 的 v5 模型解释（可视片段自 v3 起持久化 `start`，`in/out` 仍为源区间），本条只取代其「预设 4 选 1」部分。2.2 的「`width/height` 必须属于预设集合」继续有效，集合以 10.15.4.2 为准。第 9 节限制表「输出分辨率」已由本节同步改为 9 个预设（该历史口径随后由 10.17 改为 8 个预设），所有预设仍满足「长边 ≤ 1920、短边 ≤ 1080」，6.2 的「≤ 1080p」按此既有口径解释。新增尺寸是可解析值，不是向后兼容层。
 6. 10.3.6「面板尺寸调整不得改变预览画布内部像素尺寸」由 10.15.4.1 修订为：允许 backing 随预览区尺寸/DPR 变化；仍不得卸载预览画布/`TimelineTracks`、改变播放头/选择/播放状态，CSS 按画框重排。
-7. 10.8.5.1 的「不新增画幅比例标签、全屏」保持：本轮不移动预设控件、不新增全屏；若后续把控件移入预览传输条，另行修订。10.8.5.7 的 `@container/preview-transport` 传输条规则继续有效；预览画框的 `ResizeObserver` 观察预览区内容盒，不得改为视口断点。
+7. 10.8.5.1 的「不新增画幅比例标签、全屏」已由 10.16/10.17（比例控件入传输条）与 `specs/canvas-timeline-preview-editing.md` §7（预览缩放/平移/全屏）取代；本条原「本轮不移动预设控件、不新增全屏」不再有效。10.8.5.7 的 `@container/preview-transport` 传输条规则继续有效；预览画框的 `ResizeObserver` 观察预览区内容盒，不得改为视口断点。
 8. 验收第 17 条中预览 canvas CSS 高度 421/405/335/265 由 10.15.4.1 的画框填充取代：不再断言固定高度，改为画框高度由 `contain` 决定（在 1557×745、1 轨、预览区宽高比大于 16:9 的既有布局中，16:9 画框高度等于预览区内容盒高度，约 453px）；第 23 条的 16:9/9:16/1:1 预览完整与 1024/1557 矩阵继续有效。第 19 条是滚动同步，不涉及预览完整矩阵。
 9. 10.14.2 的保留帧规则适用于 10.15.4.1 的面板尺寸、DPR 与画幅变化；10.14.3 的预设切换测试与新增的面板/DPR 测试共同覆盖。10.12 的缩放/适配/播放跟随、10.13 的播放态绘制帧门控与 10.14.1 的暂停态重定位单飞继续有效；10.8.1.3、10.12.12.1、10.13.1.5、10.14.2.3 中「不改 `preview/`」等范围声明只描述各自修订的边界，不阻止 10.15 修改 surface sizing；其数据模型、主时钟、seek 目标、音频定位、导出计划与播放头 UI 等实质不变量继续有效。
 10. 技术影响中「不引入 `use-video-proxy`/`use-frame-sprite` 的预览生成路径；v1 不因时间线触发新的 ffmpeg 重型池任务」继续有效；胶片只增加客户端 Mediabunny 解码。验收第 13 条「不请求 `/api/files/video-proxy` 或 `/api/files/frame-sprite`」继续有效，并覆盖胶片；验收第 24 条「第 1–16 条全部保持通过」按此口径继续有效。
@@ -1109,21 +1122,21 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
    - 新增 `web/src/features/canvas/timeline/editor/filmstrip.ts`（纯函数：块几何、采样时间、最近预设可放 `model.ts`）与 `editor/TimelineClipFilmstrip.tsx`（或等价组件/hook），负责可见性、解码调度、缓存与 URL 生命周期；复用 `source-probe.ts` 的 `timelineMediaSourceOf`，`CanvasSink` 每块当次编码、`Input.dispose()` 取消；`TimelineTracks.tsx` 在 `ClipBlock` 内挂载胶片，浮动副本只读复用已缓存块、不重复调度。
    - 图片片段新增 `editor/TimelineClipImagePoster.tsx`（海报与重复条合并为同一组件），只消费 `filmstrip.ts` 抽出的共享块几何纯函数（`planPosterStrip`），由同一 `useResolvedMedia` 实例持有片段块海报的解析 URL 并渲染重复块；块为纯装饰副本、不挂加载失败回调；不引入 Mediabunny、解码调度或缓存，浮动副本同样渲染。
    - 视频片段缺块回退按 10.15.12 在胶片层内逐块实现：`TimelineClipFilmstrip` 接收片段块已解析的海报 URL 与重试探针，并按 10.15.13 分别维护显示计划与解码计划；`FilmstripTiles` 对 `displayPlan.tiles` 中每个没有解码 URL 的槽位渲染同几何的 `<img>`，回退来源优先该胶片当前解码计划中最近已解码块的 URL，没有时才用海报 URL，二者都不可用时该槽位不渲染；有 URL 时只渲染真实 tile，槽位共用同一 `displayPlan.tiles`，不另算几何；片段块只保留一个不可见探针 `<img>` 负责海报加载、失败与签名重试，回退块不挂 `onError`；不得保留可见单张海报底图或单层背景；图片片段仍使用 `TimelineClipImagePoster`。
-   - `source-probe.ts` 的会话探测结果增加视频 `displayWidth/displayHeight`；探测结果必须拆成「持久化源字段」与「会话尺寸」两部分，或由 `createTimelineSource` 显式挑选持久化字段构造，禁止整体展开把会话尺寸写入 `TimelineVideoSource`。
+   - `source-probe.ts` 的探测结果增加视频 `displayWidth/displayHeight`；`createTimelineSource` 必须把显示宽高写入 `TimelineVideoSource.width/height`（v5 必需字段），探测失败按 `video-size` 拒绝加入并给出可本地化错误；会话缓存只作胶片等非权威优化，不得作为预览几何、命中测试或导出尺寸来源。
    - `model.ts` 扩展 `TIMELINE_PRESETS`、`nearestTimelinePreset` 与预设校验；`TimelineEditor.tsx` 在首次视觉片段添加的同一 `draft.commit` 中调用匹配。
    - 新增纯函数 `previewFrameRect(stageW, stageH, compW, compH)`（画框）与 `previewBackingSize(frameW, frameH, dpr)`（backing）；`preview/engine.ts` 增加 `setFrameSize(frameCssW, frameCssH, dpr)` 或等价入口，替换 `previewCanvasSize` 的 960 上限，并在画框/backing/DPR 变化后重算图片矩形与 `?w=` 档位、以新 `pinned` 集合替换旧集合并调度暂停态重绘（不得只 get 后 pin）；`TimelineEditor.tsx` 预览舞台增加 `ResizeObserver`、`matchMedia` 分辨率监听与画框 CSS 尺寸写入；删除舞台 `p-4`、画布 `max-h-full max-w-full object-contain` 与片段海报的 `opacity-60`。
    - `model.ts`/`TimelineHeader`/i18n 增加 5 个比例预设标签；`export/plan.ts` 的码率改为预设/尺寸显式映射并更新 `export-plan.test.ts`；`engine-preview.test.ts` 更新 960×540/540×960 断言与 10.14.2 用例，新增画框/backing/DPR/0 尺寸/预算/图片档位与缓存清空用例；`TimelineImageCache` 增加非终止性 `clear()`。
 2. 服务端不新增路由、队列、任务、表、迁移、媒体池参数或依赖；胶片不请求 `?w=`/海报生成，预览 `?w=` 仍走既有 sharp 缓存。
-3. 测试：胶片纯函数（块数上限、9:16/16:9 块宽、长/短片段、帧量化与钳制、首个可解码帧、tick 去重、解码尺寸整数与宽高比（宽高比按验收 51 的取整容差断言，不断言精确相等）、缓存键、在途单飞、负缓存、LRU/引用保护、取消晚到结果）、组件（tiles 非交互/aria-hidden、浮动副本只读缓存命中/缺失显示逐块封面回退/不新建请求、无观察器不订阅、离屏释放引用并回退逐块封面回退、共享键双片段一片段滚出仍继续、首次任务取消后重新可见仍会解码、播放/页面隐藏保留与导出片级保留可见 `<img>` 但退订、缩放/DPR 换代、关闭释放）、运行时（导出冻结停在中心门控、保留缓存 URL/订阅/在途任务、解冻后继续且不新解码已缓存块）、预览纯函数（contain 画框、DPR/预算取整、0 尺寸、大画框 CSS 放大但 backing 受限）、引擎（面板/DPR/预设变化保留帧、无黑帧、画框变化重算图片键与暂停态重绘、图片档位/源宽封顶/缓存清空后继续加载）、首片段匹配（最近比例含并列总序、批量添加不匹配、视频/图片/音频、已有视觉片段、非默认画幅、撤销/重做、既有 v3 文档）、预设解析与标签、导出码率（1920×804→3.5 Mbps）、持久化泄漏断言（TimelineSource/draft/保存载荷/剪贴板 JSON 不含 displayWidth/displayHeight）、图片条纯函数（块几何、63 上限、块宽大于片段宽、<1px 不排块、无采样与解码）、图片条组件（同一 URL 重复平铺、非交互/aria-hidden、裁剪与缩放重排、浮动副本不请求新 URL）、视频缺块回退（来源优先级：最近已解码块 → 海报 → 不渲染；回退块与 tile 同 `left/width`、仅缺失槽位渲染、无新请求、裁剪外延/提交重订/离屏/失败/缩放换代、tile 就绪原位替换、元数据未知临时计划、图片条不回归）、缩放连续性（显示计划按实时宽度、解码订阅 150ms 防抖、宽度变化且解码尺寸不变时不重挂/不卸载已有 `<img>`、新增尾部槽位回退、密度下限/DPR/裁剪切点新代次）。
+3. 测试：胶片纯函数（块数上限、9:16/16:9 块宽、长/短片段、帧量化与钳制、首个可解码帧、tick 去重、解码尺寸整数与宽高比（宽高比按验收 51 的取整容差断言，不断言精确相等）、缓存键、在途单飞、负缓存、LRU/引用保护、取消晚到结果）、组件（tiles 非交互/aria-hidden、浮动副本只读缓存命中/缺失显示逐块封面回退/不新建请求、无观察器不订阅、离屏释放引用并回退逐块封面回退、共享键双片段一片段滚出仍继续、首次任务取消后重新可见仍会解码、播放/页面隐藏保留与导出片级保留可见 `<img>` 但退订、缩放/DPR 换代、关闭释放）、运行时（导出冻结停在中心门控、保留缓存 URL/订阅/在途任务、解冻后继续且不新解码已缓存块）、预览纯函数（contain 画框、DPR/预算取整、0 尺寸、大画框 CSS 放大但 backing 受限）、引擎（面板/DPR/预设变化保留帧、无黑帧、画框变化重算图片键与暂停态重绘、图片档位/源宽封顶/缓存清空后继续加载）、首片段匹配（最近比例含并列总序、批量添加不匹配、视频/图片/音频、已有视觉片段、非默认画幅、撤销/重做、v5 文档解析与 v4 及更早拒绝）、预设解析与标签、导出码率（1920×804→3.5 Mbps）、视频源尺寸持久化断言（TimelineSource/draft/保存载荷/剪贴板 JSON 包含 `width/height`，且不含 `displayWidth/displayHeight`）、图片条纯函数（块几何、63 上限、块宽大于片段宽、<1px 不排块、无采样与解码）、图片条组件（同一 URL 重复平铺、非交互/aria-hidden、裁剪与缩放重排、浮动副本不请求新 URL）、视频缺块回退（来源优先级：最近已解码块 → 海报 → 不渲染；回退块与 tile 同 `left/width`、仅缺失槽位渲染、无新请求、裁剪外延/提交重订/离屏/失败/缩放换代、tile 就绪原位替换、元数据未知临时计划、图片条不回归）、缩放连续性（显示计划按实时宽度、解码订阅 150ms 防抖、宽度变化且解码尺寸不变时不重挂/不卸载已有 `<img>`、新增尾部槽位回退、密度下限/DPR/裁剪切点新代次）。
 4. 真实浏览器走查：16:9/9:16/1:1/4:3/2.39:1 源；窗口 1557×745/1024×768（实测其预览区内容盒）与预览区内容盒 2160×959（测试夹具）；DPR 1/2（含 DPR-only 切换）；180 秒长片段；缩放/裁剪/播放/导出/关闭；缩放滑块 20–200 px/s 全程拖动（无灰带/整层闪动，松手后补解）；跨源签名源与 CORS；图片片段（横向/竖向源、极短与长片段、裁剪与缩放）的块几何、同一 URL 复用与无新请求；记录长任务、缓存命中、取消与内存；Chrome/Edge 至少一套。
 
 ##### 10.15.9 验收标准（接第 50 条）
 
 51. 视频片段块显示按片段源时间采样的多块胶片，块 0 从 `clip.in` 起排、每块采样其中心时刻（`clip.in + (i + 0.5) × displayTileWidth / pixelsPerSecond`），不是单张海报拉伸；音频片段保持波形；图片片段按第 58 条显示重复海报条；采样块数 ≤63；在片段宽 ≥ 显示块宽（tile 未被片段裁剪）的夹具下，未触发显示块宽拉伸（`clipWidth / 63 ≤ tileWidth`）时，tile `<img>` 元素宽/高比 16:9 源约 1.78、9:16 源约 0.56；触发拉伸时 tile 更宽、按 `cover` 居中裁切而不横向拉伸；解码画布宽高比与显示块宽高比在整数取整误差内一致（断言容差按 `|decodeWidth − displayTileWidth × decodeHeight / tileHeight| ≤ 0.5 × (1 + displayTileWidth / tileHeight)` 个解码像素；16:9 夹具在 DPR 1–2 下实际偏差约 0.11–0.44px），非拉伸块无可见裁切（仅允许该取整误差内的微小裁切），拉伸块只在解码端有一次有效裁切、CSS 端无可见的第二次裁切；极短片段只排 1 块：块宽恒为 `displayTileWidth`，块宽大于片段宽时容器裁剪到 `clipWidth`，块宽小于片段宽时其余槽位显示 10.15.12 的逐块封面回退；180 秒长片段块数 ≤63 且显示块宽按 `clipWidth/63` 下限；胶片不遮挡时长角标、名称、裁剪把手与选中边框；胶片 tile、容器与显示的逐块回退块均无 60% 暗化（计算样式 `opacity` 为 1），回退块不得叠加模糊/灰度/半透明。
 52. 裁剪提交、分割、左右切、缩放与重开后胶片按新 `in/out/宽度` 重排；普通片段（未触发 63 块密度下限）右侧裁剪时完全位于裁剪后范围内的块保留 tick、位置与块宽不变；跨越新右端的末块位置与块宽不变、`tick` 夹取到新 `outTick − 1`（相对裁剪前会变化），完全超出右端的尾部块隐藏；末块保持 `displayTileWidth` 由片段容器裁剪；左侧裁剪按新 `clip.in` 重排栅格并重新采样；极长片段触发密度下限时按 10.15.7 重排；1 帧片段只排 1 块、采样该帧且不拉伸；裁剪提交后不再显示裁剪范围外的像素；纯缩放拖动期间显示计划按实时宽度排块、解码订阅仍 150ms 防抖；宽度变化且解码尺寸不变时不重挂整层、不卸载已有 `<img>`，新增槽位按 10.15.12 优先由最近已解码块回退，松手后按新宽度订阅并补解，tile 就绪后原位替换；密度下限导致解码尺寸变化、有效 DPR 或裁剪切点变化时仍按新代次重排，旧代块不跨代复用；可视轨换位不重采样；片段离开相交范围后释放 tile 引用，缺失槽位显示逐块封面回退，滚回时命中缓存或重新解码；共享缓存键的两个片段，一个滚出后另一个仍继续解码；播放、导出、裁剪拖动不启动新胶片解码或影响播放；换位浮层只绑定已缓存块、缺失槽位显示逐块封面回退，不打开源、不新建或并入解码请求；可视轨裁剪拖动中被裁剪片段按当前预览 `in/out` 与片段宽度渲染完整预览窗口；拖动期间胶片运行时使用只读缓存模式，命中已缓存块立即显示，缺失槽位按 10.15.12 显示逐块封面回退，不打开源、不新建或并入解码请求，海报 URL 档位不随逐像素宽度变化，提交后按最终 `in/out/宽度` 重新订阅并补解，提交首帧不回退旧草稿或空胶片；拖动中预览画面显示被拖边缘帧（左=新 `in` 帧、右=新 `out` 前一帧），播放头不移动，取消/提交后恢复播放头帧；导出开始时运行时冻结新解码，片级 tile 图层与 `<img>` 保持可见，blob URL 与在途任务不卸载、不 revoke，片级退订但缓存块仍保留；导出结束后等新的观察器相交回调重新订阅、显示有效块并按需补解，无悬空 blob URL；清理仅发生在编辑器卸载，关闭/放弃后无遗留任务、blob URL 或媒体元素。
-53. 预览区内容盒为 2160×959（测试夹具；窗口尺寸另记）时，16:9 画框约 1705×959、9:16 约 540×959（±2px，padding 0）；4:3/3:2/2.39:1 画框宽高比误差 ≤1%；画布 CSS 盒等于 `previewFrameRect` 的 contain 矩形（±1px），最终 backing/CSS 比值为 `scale`（取整误差内），无 `max-h-full`/`max-w-full`/`object-contain` 布局缩放（120ms 防抖窗口内保留的上一帧拉伸除外）；不再固定 960×540；DPR 2 下 backing 提升且取整后 ≤2560 长边/4,000,000 像素；0 尺寸不产生 NaN/异常。
-54. 预设包含新增的 4:3/3:4/3:2/2:3/2.39:1；9:16 源作为首个视觉片段加入空 16:9 默认时间线后自动切为 9:16（同一历史步骤，一次撤销同时移除片段并恢复画幅）；批量上传多个视觉片段不自动匹配；已有视觉片段或非默认画幅不自动改；比例并列按像素面积/声明顺序确定性选择；既有 v3 文档可读，非法尺寸仍拒绝；导出码率 1280×720→2.5 Mbps、1920×804 等 1080 档→3.5 Mbps；TimelineSource/draft/保存/剪贴板不含视频显示宽高。
-55. 预览区尺寸/预设/DPR 变化时保留上一帧（10.14.2），无黑帧；面板宽度调整、窗口缩放不卸载画布或 `TimelineTracks`、不中断播放；0 尺寸不产生 NaN/异常；画框/backing 变化后图片显示矩形与 `?w=` 档位按新尺寸重算，`pinned` 集合被替换、缓存仍 ≤4 张/≤256 MB，暂停态完成一次重绘且无黑帧；画幅切换（含自动匹配）清空图片预览缓存，清空后同一实例仍能继续加载。
+53. 预览区内容盒为 2160×959（测试夹具；窗口尺寸另记）时，16:9 画框约 1705×959、9:16 约 540×959（±2px，padding 0）；4:3/3:2/2.39:1 画框宽高比误差 ≤1%；Fit 默认视图下画布 CSS 盒等于 `previewFrameRect` 的 contain 矩形（±1px），缩放/平移后按 `previewFrameRect × zoom` 与平移计算并受舞台裁剪（`specs/canvas-timeline-preview-editing.md` §7.2–§7.4）；最终 backing/CSS 比值为 `scale`（取整误差内），无 `max-h-full`/`max-w-full`/`object-contain` 布局缩放（120ms 防抖窗口内保留的上一帧拉伸除外）；不再固定 960×540；DPR 2 下 backing 提升且取整后 ≤2560 长边/4,000,000 像素；0 尺寸不产生 NaN/异常。
+54. 预设包含新增的 4:3/3:4/3:2/2:3/2.39:1；9:16 源作为首个视觉片段加入空 16:9 默认时间线后自动切为 9:16（同一历史步骤，一次撤销同时移除片段并恢复画幅）；批量上传多个视觉片段不自动匹配；已有视觉片段或非默认画幅不自动改；比例并列按像素面积/声明顺序确定性选择；v5 文档可读，v4 及更早按 v5 规则拒绝，非法尺寸仍拒绝；导出码率 1280×720→2.5 Mbps、1920×804 等 1080 档→3.5 Mbps；TimelineSource/draft/保存/剪贴板包含视频源 `width/height`（显示宽高持久化）。
+55. 预览区尺寸/预设/DPR 变化时保留上一帧（10.14.2），无黑帧；面板宽度调整、窗口缩放不卸载画布或 `TimelineTracks`、不中断播放；0 尺寸不产生 NaN/异常；画框/backing 变化后图片显示矩形与 `?w=` 采样档位（含片段 `transform` 缩放因子）按新尺寸重算，`pinned` 集合被替换、缓存仍 ≤4 张/≤256 MB，暂停态完成一次重绘且无黑帧；画幅切换（含自动匹配）清空图片预览缓存，清空后同一实例仍能继续加载。
 56. 不新增 `/api/files/frame-sprite`/`video-proxy` 请求、服务端路由、任务、迁移或依赖；胶片解码并发 1、只有相交片段才解码；10 秒播放窗口内胶片/预览范围无 >200 ms 长任务（>50 ms 次数记录在案）。
 57. 类型检查、lint、web 相关测试串行通过（Vitest 单 worker）；真实浏览器走查覆盖 10.15.8.4 的矩阵（含缩放滑块 20–200 px/s 全程拖动无灰带/整层闪动），并记录 180 秒片段、DPR 2、CORS 源、明暗主题下胶片与逐块回退块无 60% 暗化及关闭释放结果。
 58. 图片片段块显示同一张既有海报缩略图按块几何重复平铺：每块 `src` 相同、块高 62px、`tileWidth = 62 × 源宽高比`、`displayTileWidth = max(tileWidth, clipWidth/63)`、块数 ≤63、末块不缩窄；不发起新的 `?w=`/sharp 请求，不创建 Mediabunny、解码任务或缓存；左右裁剪（只改 `out`）、分割与缩放后按新宽度重排且块内容不变；片段宽 < 1px 或源宽高非法时只显示海报；条为装饰层、`aria-hidden`、满亮度，不遮挡角标/名称/把手；动态图条与海报同源，播放/导出仍按首帧静态。
@@ -1133,12 +1146,12 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 2026-11-18 用户确认：胶片采用客户端逐块解码、无服务端代理/雪碧图；其余按推荐值确认（含 10.15.2.4 的全部常量）。2026-11-19 用户确认图片片段缩略图条（决策 9）；实现已完成（工作区未提交，见「当前状态」）。以下为确认后的决策记录。
 
-1. **范围**：本轮只改视频片段胶片、图片片段缩略图条与预览画幅/预设；不改卡片/素材箱/预览全屏，不改导出流程与编码实现（导出仅随当时的 9 预设扩展码率档位；当前预设集合与码率口径以 10.17 为准）。
+1. **范围**：本轮只改视频片段胶片、图片片段缩略图条与预览画幅/预设；不改卡片/素材箱，不改导出流程与编码实现（导出仅随当时的 9 预设扩展码率档位；当前预设集合与码率口径以 10.17 为准）。（2026-12-06 起「预览全屏」非目标由 `specs/canvas-timeline-preview-editing.md` §7 取代；其余不变。）
 2. **胶片解码**：客户端 Mediabunny `CanvasSink`，63 块、64px 解码高、JPEG 0.72、64 MiB 缓存、并发 1、可见才解码；不使用服务端雪碧图/代理（用户明确确认）。
 3. **预览预算**：2560 长边 / 4 MP / DPR 2；不采用 4K 原生显示的 3840 长边 / 8.3 MP。
-4. **画幅策略**：一次性「首视觉片段匹配」，不持久 auto、无 schema 变更；并列时按像素面积大者优先（1080p 优先于 720p），再按 `TIMELINE_PRESETS` 声明顺序；不采用即梦的持久 auto 模式。
+4. **画幅策略**：一次性「首视觉片段匹配」，不持久 auto；并列时按像素面积大者优先（1080p 优先于 720p），再按 `TIMELINE_PRESETS` 声明顺序；不采用即梦的持久 auto 模式。（2026-12-06 起 schema 已由 `specs/canvas-timeline-preview-editing.md` §1.8 升至 v5，本条原「无 schema 变更」不再有效；画幅策略其余不变。）
 5. **预设集合**：新增 4:3/3:4/3:2/2:3/2.39:1，保留 16:9 720p 作为显式低分辨率选项；不删除 720p、不增加 4:5。（已被 10.17 取代：删除 16:9 720p，分辨率改为导出档位。）
-6. **控件位置**：保留头部预设选择，不移动到预览传输条、不新增预览全屏。
+6. **控件位置**：保留头部预设选择，不移动到预览传输条、不新增预览全屏。（2026-12-06 起本条被 10.16/10.17 与 `specs/canvas-timeline-preview-editing.md` §7 取代：预设已移入传输条，预览缩放/平移/全屏纳入。）
 7. **视觉**：预览 padding 0、画布直角、胶片满亮度（移除 `p-4` 与 60% 暗化）；海报底图保留（10.15.3.4）。
 8. **性能参数**：63 块/64 MiB/并发 1/120ms 预览防抖按上述值实现；长片段采样体验在实现后按 10.15.8.4 实测并记录长任务，调整另立修订。
 9. **图片片段缩略图条**（2026-11-19）：图片片段块按与视频相同的块几何重复平铺同一张既有海报缩略图（即梦图片块 `fallback` 同构）；不按源时间采样、不逐块解码、不请求服务端方图或新 `?w=` 档位；块宽按源宽高比，不复制即梦的 360:360 方图裁切与留白（刻意差异）。依据见 10.15.11。
@@ -1165,11 +1178,11 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 已验证（本仓库代码/只读调研，2026-11-18）：
 
 - 片段内容高 56px（64px 行高 + 上下 4px 内缩），块内单张 `ResolvedImage` 海报、`?w=` 32–160、`object-cover opacity-60`（2026-11-27 起视频片段按 10.15.12 改为逐块封面回退；此处为当时实现证据）；视频 `?w=` 是服务端 ffmpeg 首帧 WebP（`-ss 0`），不是任意片段时间的帧（`TimelineTracks.tsx`、`resize-cache.ts`）。
-- 视频源不持久化宽高，探测不读显示尺寸；`createTimelineSource` 直接展开探测结果；图片源持久化宽高（`model.ts`、`source-probe.ts`、`operations.ts`）。
+- 视频源不持久化宽高，探测不读显示尺寸；`createTimelineSource` 直接展开探测结果；图片源持久化宽高（`model.ts`、`source-probe.ts`、`operations.ts`）。（历史证据；2026-12-06 起由 `specs/canvas-timeline-preview-editing.md` §1.7/§10 取代：视频源持久化显示宽高，探测读取 display 尺寸。）
 - 预览 backing 由 `previewCanvasSize` 固定 960 长边且不放大，canvas 属性同时充当 CSS intrinsic 尺寸；舞台 `p-4`、画布 `max-h-full max-w-full object-contain`；无 DPR 读取；图片 `?w=` 档位由 backing contain 宽度决定，当前最高 960。
 - 10.14.2 的保留帧已实现于 `resizeCanvas`，但只覆盖合成尺寸变化；10.3.6 目前禁止面板开合改变画布内部像素尺寸；2.7 要求预设切换清空图片预览缓存，当前实现未执行。
 - Mediabunny 1.61.4 提供 `CanvasSink.canvasesAtTimestamps`（`node_modules/mediabunny/dist/mediabunny.d.ts:811`，返回 `WrappedCanvas | null` 的异步迭代器）、`CanvasSinkOptions`（`:819-869`，width/height 必须为正整数，同时给 width/height 时必须给 fit，`poolSize` 为复用环形缓冲）、`InputVideoTrack.getDisplayWidth()/getDisplayHeight()`（`:2938-2950`，旋转/像素比归一）与 `Input.dispose()`（`:2487-2495`，取消在途读取/解码的唯一原语）；`WrappedCanvas` 定义在 `:5586-5593`，canvas 可能是 `HTMLCanvasElement` 或 `OffscreenCanvas`。导出已使用 `CanvasSink`（`export/render.ts:444`）。
-- 时间线特性当前未提交（`git ls-files web/src/features/canvas/timeline` 为空，工作区为 `??`）。据此**推断**未部署到生产、不存在生产用户数据；这是 git 状态推断，未核查部署环境，列为未验证项。10.15 不升 `schemaVersion`，不会使当时已保存的时间线文档失效；仅本地走查项目可能含旧版本文档。
+- 时间线特性当前未提交（`git ls-files web/src/features/canvas/timeline` 为空，工作区为 `??`）。据此**推断**未部署到生产、不存在生产用户数据；这是 git 状态推断，未核查部署环境，列为未验证项。10.15 不升 `schemaVersion`，不会使当时已保存的时间线文档失效；仅本地走查项目可能含旧版本文档。（历史证据；2026-12-06 起文档版本由 `specs/canvas-timeline-preview-editing.md` §1.8 升至 v5，v4 及更早整包拒绝。）
 
 未验证/需实现前验证：
 
@@ -1212,24 +1225,24 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ##### 10.16 预览比例控件、画框边界与传输条（2026-11-19）
 
-> 2026-11-19 用户对照即梦全屏时间线截图确认三项调整：① 画幅比例控件从顶栏移到预览右下角；② 预览画框在舞台中必须有可见边界（能明显看出 9:16/16:9）；③ 传输条改为居中播放/时间、右侧音量的三段式。2026-12-03 用户要求预览列（舞台 + 传输条）整体使用 `components/ui/card` 的 `Card` 外层容器，沿用官方 Card 表层样式，仅覆盖全屏编辑器布局所需尺寸、padding 与 gap。本节取代 10.8.5.1 的「不新增画幅比例标签」、10.15.4.2.7 的「本轮不移动预设控件」与 10.15.10.6 的「保留头部预设选择，不移动到预览传输条」；预设集合、自动匹配、画框/backing 计算、图片缓存清空、播放时钟与导出流程不变。状态「已确认」（用户 2026-11-19 选择「全部调整」，2026-12-03 追加预览列 Card；实现与验证记录见「当前状态」）。
+> 2026-11-19 用户对照即梦全屏时间线截图确认三项调整：① 画幅比例控件从顶栏移到预览右下角；② 预览画框在舞台中必须有可见边界（能明显看出 9:16/16:9）；③ 传输条改为居中播放/时间、右侧音量的三段式。2026-12-03 用户要求预览列（舞台 + 传输条）整体使用 `components/ui/card` 的 `Card` 外层容器，沿用官方 Card 表层样式，仅覆盖全屏编辑器布局所需尺寸、padding 与 gap。本节取代 10.8.5.1 的「不新增画幅比例标签」、10.15.6 第 7 条的「本轮不移动预设控件」与 10.15.10.6 的「保留头部预设选择，不移动到预览传输条」；预设集合、自动匹配、画框/backing 计算、图片缓存清空、播放时钟与导出流程不变。预览缩放/平移/全屏由 `specs/canvas-timeline-preview-editing.md` §7 定义，不在本节范围。状态「已确认」（用户 2026-11-19 选择「全部调整」，2026-12-03 追加预览列 Card；实现与验证记录见「当前状态」）。
 
 1. 顶栏：`TimelineHeader` 只保留关闭、只读标题、导出/取消导出与保存；删除预设选择及其 `width`/`height`/`onPresetChange` props。顶栏不显示底部边框，背景色使用 `bg-background` 与 Resizable 工作区背景一致；关闭按钮用 shadcn `Button variant="ghost" size="icon-sm"` 放在右侧动作区末端（导出/取消导出按钮之后）。标题、保存、导出与导出期锁定行为不变。
-2. 比例控件：位于预览舞台右下角（`absolute bottom-3 right-3`，层级低于顶部错误横幅与导出进度，z-10），按钮显示当前预设标签；点击打开向上展开（`side="top"`、`align="end"`）的单选菜单，列出当时的全部 9 个预设并在当前项显示勾选（当前为 10.17 的 8 项纯比例菜单）。切换仍调用 `setTimelinePreset`：一步本地历史，保持 10.15.4.2 的首次视觉片段自动匹配与预设切换清空图片预览缓存语义；导出中控件禁用。控件是预览覆盖层，使用固定黑色半透明底与白色前景（`web/AGENTS.md` 九.2），不新增全屏、圆角皮肤或「自动」模式。（位置与样式已由 10.17 取代：控件移入传输条，改用 shadcn 主题控件。）
+2. 比例控件：位于预览舞台右下角（`absolute bottom-3 right-3`，层级低于顶部错误横幅与导出进度，z-10），按钮显示当前预设标签；点击打开向上展开（`side="top"`、`align="end"`）的单选菜单，列出当时的全部 9 个预设并在当前项显示勾选（当前为 10.17 的 8 项纯比例菜单）。切换仍调用 `setTimelinePreset`：一步本地历史，保持 10.15.4.2 的首次视觉片段自动匹配与预设切换清空图片预览缓存语义；导出中控件禁用。控件是预览覆盖层，使用固定黑色半透明底与白色前景（`web/AGENTS.md` 九.2），不新增圆角皮肤或「自动」模式；预览缩放/平移/全屏由 `specs/canvas-timeline-preview-editing.md` §7 纳入，不在本节范围。（位置与样式已由 10.17 取代：控件移入传输条，改用 shadcn 主题控件。）
 3. 预览列外层：预览列（含舞台与传输条）使用 `components/ui/card` 的 `Card` 作为根容器；沿用官方 Card 的 `bg-card`、`text-card-foreground`、`flex flex-col`、`border`、`rounded-xl` 与 `shadow-sm` 样式，仅因全屏编辑器布局需要覆盖 `gap-0`、`py-0`，并补充 `h-full min-h-0 w-full overflow-hidden`。`@container/preview-transport` 保持在 Card 根节点，传输条三段式容器规则不变；传输条不再使用顶部 `border-t`，预览舞台与传输条之间不显示内部分隔线。
 4. 画框边界：预览舞台底色改为与画布黑底可区分的深色（`bg-neutral-900`），画布保持黑色并增加 1px 半透明白色描边（`ring-1 ring-white/15`）。不改变 `previewFrameRect` 的 contain 尺寸、padding 0 与直角规则（10.15.4.1 / 10.15.4.2.5）；描边不参与布局、backing、图片档位或导出计算。
-5. 传输条：改为三段式网格 `[1fr auto 1fr]`。左格留空以保证中格真正居中；中格为播放/暂停按钮 + 当前时间（`text-sm` 前景色）+ `/ 总时长`；右格保留音频不可用/导出不支持警告与主静音/音量。`@container/preview-transport` 窄容器规则按 10.17.5 执行（<560px 隐藏音量滑杆、<420px 再隐藏总时长与比例箭头、警告隐藏或截断），播放/时间的可用性判定与 10.8.5.7 不变，不得横向溢出。
+5. 传输条：改为三段式网格 `[1fr auto 1fr]`。左格留空以保证中格真正居中；中格为播放/暂停按钮 + 当前时间（`text-sm` 前景色）+ `/ 总时长`；右格保留音频不可用/导出不支持警告与主静音/音量；缩放菜单与全屏按钮按 `specs/canvas-timeline-preview-editing.md` §7.8 追加（全屏位于右格末端，比例/静音/音量相对顺序不变）。`@container/preview-transport` 窄容器规则按 10.17.5 执行（<560px 隐藏音量滑杆、<420px 再隐藏总时长与比例箭头、警告隐藏或截断），播放/时间的可用性判定与 10.8.5.7 不变，不得横向溢出。
 6. 测试与验收：顶栏不再渲染预设选择；比例菜单位于预览舞台内、列出当时的 9 项、当前项选中、选择后触发一次预设变更、导出中禁用（当前 8 项口径见 10.17）；预览列根节点为 Card；画布存在描边且 CSS 尺寸仍等于 contain 画框；传输条播放/时间居中、右格音量存在；1024×768 与容器 <420px 不溢出；相关单测、类型检查、lint 与真实浏览器走查通过。
 
 ##### 10.17 比例控件入传输条与导出分辨率档位（2026-11-19）
 
 > 2026-11-19 用户对照即梦编辑器截图（比例控件位于传输条音量左侧、控件只显示比例；分辨率在导出设置中选择，截图默认 720P）确认：① 画幅比例控件从预览舞台右下角移入传输条右格、紧邻静音/音量左侧；② 控件与菜单只显示比例，不含 720p/1080p 文案；③ 删除「16:9 720p」预设，分辨率改为导出时的会话选项（1080p 默认 / 720p）；④ 控件使用 shadcn `DropdownMenu`/`Button` 与主题 token，不再使用固定黑底覆盖层样式。本节取代 10.16.2（控件位置、覆盖层样式）与 10.16.5（相应验收）、10.15.10.5（保留 720p 预设）以及 10.15.6.11 与 6.2 的「按预设尺寸映射码率」；10.16.1（顶栏组成）、10.16.3（画框边界）与 10.16.4 的传输条三段式网格继续有效，右格组成按下述调整。状态「已确认」（用户 2026-11-19 选择「导出时选择分辨率」并要求比例控件使用 shadcn 控件）。
 
-1. 比例控件：位于传输条右格、静音/音量组左侧；触发按钮使用 shadcn `Button`（`variant="ghost"`、`size="sm"`、主题 token），文本为当前比例（如「9:16」）并带下拉指示图标；点击打开向上、右对齐的 shadcn `DropdownMenu` 单选菜单，列出 8 个比例并勾选当前项；导出中禁用。切换仍走 `setTimelinePreset`（一步本地历史、首视觉片段自动匹配、预设切换清空图片缓存语义不变）。
+1. 比例控件：位于传输条右格、静音/音量组左侧；触发按钮使用 shadcn `Button`（`variant="ghost"`、`size="sm"`、主题 token），文本为当前比例（如「9:16」）并带下拉指示图标；点击打开向上、右对齐的 shadcn `DropdownMenu` 单选菜单，列出 8 个比例并勾选当前项；导出中禁用。切换仍走 `setTimelinePreset`（一步本地历史、首视觉片段自动匹配、预设切换清空图片缓存语义不变）。缩放菜单与全屏按钮按 `specs/canvas-timeline-preview-editing.md` §7.8 追加：缩放菜单位于比例控件之后、全屏按钮之前，不改变比例→静音→音量的相对顺序；全屏位于右格末端。
 2. 预设集合：删除 16:9 720p；保留 8 个比例预设 16:9 1920×1080、9:16 1080×1920、1:1 1080×1080、4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804；中英标签只含比例。文档仍以 `width/height`（1080 档）保存合成尺寸；`parseTimelineData` 只接受这 8 个尺寸；不保留 1280×720 兼容（时间线特性未发布），含该尺寸的旧文档按非法尺寸拒绝。自动匹配与并列裁决不变（并列按像素面积、再按声明顺序；不再涉及 720p）。
 3. 导出分辨率：点击「导出」先打开「导出设置」popover（shadcn `Popover` + `Select`，锚定导出按钮），在当前预设可编码的档位中选择分辨率：1080p 可用时为默认，否则回落到首个可编码档位（档位探测见第 4 条）；「确认」后关闭并开始导出，「取消」不导出。分辨率是导出时的会话选项，不写入时间线文档、本地历史、浏览器存储或剪贴板。
 4. 输出档位：1080p 按合成尺寸原样输出；720p 等比缩放为 2/3（宽高取偶数；1920×1080→1280×720、1080×1920→720×1280、1920×804→1280×536、1440×1080→960×720、1620×1080→1080×720）。视频目标码率 1080p 3.5 Mbps、720p 2.5 Mbps，音频 128 kbps 不变。体积预检、编码能力检查、导出计划宽高、导出后二次体积校验与输出节点宽高均使用缩放后尺寸与档位码率。视频编码不强制硬件加速：能力探测（`canEncodeVideo`）与 `CanvasSource` 编码配置统一使用 `hardwareAcceleration: "no-preference"`，由浏览器在有硬件 H.264 编码器时选用硬件、无硬件时回退软件；禁止 `prefer-hardware`（Chromium 在无硬件编码器时将其判为不支持，且 mediabunny 不做内部回退）。探测使用与编码档位相同的宽高、帧率与码率质量，探测与编码参数不得分叉。编辑器打开时的面板闸门按各导出档位逐一探测（缩放后宽高 + 档位码率），返回当前预设可编码的档位列表：导出设置只列可编码档位，任一档可编码即允许导出；「确认」导出时 `prepareTimelineExport` 按所选档位重新探测，不支持则按 `unsupported` 拒绝。编码配置只能经 `export/encoding.ts` 的 `createTimelineVideoSource` 构造，能力探测参数只能经 `timelineVideoCapabilityOptions` 产生，由架构约束测试锁定调用点。
-5. 传输条窄容器：中格保持真正居中；容器 <560px 时隐藏音量滑杆（保留静音按钮）；<420px 时再隐藏「/ 总时长」与比例按钮的下拉箭头，警告区隐藏或截断，比例控件与静音按钮保留；1024×768 与 640×768 下无横向溢出。10.8.5.7 的「约 <420px 隐藏主音量滑杆」由本条取代（右格加入比例控件后所需宽度增大）。
+5. 传输条窄容器：中格保持真正居中；容器 <560px 时隐藏音量滑杆（保留静音按钮）；<420px 时再隐藏「/ 总时长」与比例按钮的下拉箭头，警告区隐藏或截断，比例控件与静音按钮保留；缩放菜单可收为图标按钮或只显示百分比，缩放/全屏入口在窄容器仍可用且不横向溢出（全屏位于右格末端）；1024×768 与 640×768 下无横向溢出。10.8.5.7 的「约 <420px 隐藏主音量滑杆」由本条取代（右格加入比例控件后所需宽度增大）。
 6. 测试与验收：模型为 8 个比例预设且 1280×720 被拒绝；720p 各比例缩放尺寸、码率与体积预估正确；比例菜单只列比例、8 项、当前项勾选、选择后触发一次预设变更、导出中禁用；比例控件位于传输条音量左侧；导出 popover 默认 1080p、可切 720p、确认才导出、取消不导出（档位列表来自按档位能力探测，只列可编码档位）；窄容器不溢出；编码配置回归单测断言探测与编码共用 `no-preference`，架构约束测试断言 `CanvasSource` 只在编码模块构造、探测只经共享 helper 且不存在 `prefer-hardware` 字面量；无硬件编码器环境（headless Chrome）与有硬件环境（headful Chrome）的真实导出均成功；相关单测、类型检查、lint 与真实浏览器走查通过。
 
 ##### 10.18 素材卡片提示与预览画框描边调整（2026-11-20）
@@ -1319,7 +1332,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ##### 10.23.2 不变量
 
-1. 不改 `TimelineNodeData` / `TimelineSource` / `TimelineTrack` / `TimelineClip` 类型与字段，不升 `schemaVersion`，不加持久化字段、服务端字段、数据库迁移或台账字段；保存、撤销/重做、剪贴板、导出计划与文件引用台账契约不变。
+1. 10.23 本身不改 `TimelineNodeData` / `TimelineSource` / `TimelineTrack` / `TimelineClip` 的类型与字段；时间线文档版本由 `specs/canvas-timeline-preview-editing.md` §1.8 升至 v5，可视片段 `transform`/`opacity` 与视频源 `width/height` 的字段契约以该 Spec §1 为准。拖放不新增服务端字段、数据库迁移或台账字段；保存、撤销/重做、剪贴板、导出计划与文件引用台账契约不变。
 2. 不改 10.11 的主轨序列模型、覆盖轨绝对 `start` 模型与音频轨自由 `start` 模型；不改素材去重、片段上限（现行 400）、1 帧下限与 `reportEditError` 错误文案；时间跨度按 `specs/canvas-timeline-model-revision.md` 第 1 节与 1.9，不设 180 秒预算。
 3. 不改 10.21 的 `MediaHoverPreview` 触发边界与 10.22 的操作区兄弟节点结构、按钮可见性/焦点/点击语义；键盘用户继续使用 `+` 按钮，不宣称拖放具备纯键盘路径。
 4. 一次成功的 drop 只产生一次本地历史，即一次 `draft.commit`；片段插入、首个视觉片段画幅自动匹配与新片段选中都在同一提交中完成。悬停、`dragover`、`dragend`、取消与失败路径零提交；拖放不创建轨道。
@@ -1364,7 +1377,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 60. 一次 drop 中画幅自动匹配与选区更新合并为一次 `draft.commit`，不创建轨道；悬停/`dragover`/`dragend`/取消不提交；失败路径零提交且草稿、选区、播放头与保存状态不变。
 61. 拖源只来自素材箱有效源；「画布资产」、失效源、添加/移除按钮与非时间线拖拽不起拖或被忽略；`ASSET_DRAG_TYPE`、文件与 URI 拖拽不被消费，不新增上传行为。
 62. 导出中禁用拖放；标尺/轨道头/轨道行盒外的空白/面板/预览区不接受 drop；异类轨显示禁止放置光标且不提交；离开轨道与编辑器后标线清理，无残留高亮或监听。
-63. 产物文档仍为既有 `schemaVersion` 与字段集合；保存、撤销/重做、剪贴板、导出计划与台账计数的既有契约不变；相关自动化检查串行通过。
+63. 产物文档为 v5；拖放新增片段写入默认 `transform`/`opacity`，不修改其他片段的视觉属性；视频源显示宽高由添加路径持久化；保存、撤销/重做、剪贴板、导出计划与台账计数的既有契约不变；相关自动化检查串行通过。
 64. 真实浏览器走查覆盖滚动/缩放、24 px/s 与 200 px/s、400 片段上限错误提示与越过当前末端的绝对起点放置、音频重叠追加、异类轨禁止光标、明暗主题及 240/280/360px 面板宽度；落点与标尺一致且无横向溢出；未验证项在「当前状态」列明。
 
 ##### 10.23.7 已确认决策（2026-11-24）
@@ -1588,7 +1601,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 6. 隐藏视频轨仍计入素材条目、片段上限与台账；不因取消素材上限而裁剪、合并或回收隐藏轨素材。
 
 10.28.3 数据与持久化边界
-1. 时间线仍以单个不透明 JSON 节点存于画布 `canvasData`，不新增 schemaVersion、数据库字段、迁移或台账字段；服务端仍按不透明 JSON 存储与引用提取。
+1. 时间线仍以单个不透明 JSON 节点存于画布 `canvasData`，本节不新增数据库字段、迁移或台账字段；时间线文档版本由 `specs/canvas-timeline-preview-editing.md` §1.8 升至 v5，本节不改变该版本决策与服务端存储方式。
 2. 取消 32 KB 后，大于原上限的合法文档必须能完成解析、编辑提交、常规 upsert 增量保存与卸载整节点快照保存，不得出现“编辑成功但下一次解析拒绝”的内部矛盾。
 3. `KEEPALIVE_BODY_LIMIT = 64 KB` 是保存链路的传输预算，不是时间线文档上限；实现时以现有分片/降级路径承载大数据量，不通过恢复 32 KB 上限规避。若现有链路无法可靠承载目标测试数据，应先报告根因和方案，不叠加特判。
 4. 本地撤销/重做最多 50 个快照（10.x 既有实现），取消文档上限后内存占用按最坏情况线性增长；实现应保持快照数量上限不变，不引入永久缓存；验收需覆盖大文档的连续编辑/撤销不崩溃。
@@ -1693,7 +1706,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 #### 10.30 时间线原声分离与 dB 片段音量（2026-12-04 随 `specs/timeline-audio-separation.md` 已确认；2026-12-05 已实现）
 
-1. 分离/恢复业务规则以 `specs/timeline-audio-separation.md` 为单一权威，本节只记录对既有条款的取代与引用，不复制其正文。该 Spec 已确认并已实现：虚拟分离（复用同一 `sourceId`，不新增文件/素材/服务端请求）、同源冲突阻断、分离音频独立、无可用轨自动建轨、目标轨增益、工具栏/右键菜单/检查器三处入口、字段 `sourceAudioEnabled`、schema v4。
+1. 分离/恢复业务规则以 `specs/timeline-audio-separation.md` 为单一权威，本节只记录对既有条款的取代与引用，不复制其正文。该 Spec 已确认并已实现：虚拟分离（复用同一 `sourceId`，不新增文件/素材/服务端请求）、同源冲突阻断、分离音频独立、无可用轨自动建轨、目标轨增益、工具栏/右键菜单/检查器三处入口、字段 `sourceAudioEnabled`、schema v5（v4 及更早拒绝、无迁移，见 `specs/canvas-timeline-preview-editing.md` §1.8）。
 2. 音频轨源能力：音频轨片段可引用 `TimelineAudibleSource`（`kind === "audio"` 的音频源，或 `hasAudio === true`、`channels` 为 1/2 的视频源）；片段角色由轨道 `kind` 决定，`AudioFrameRef.kind` 取 `source.kind`。取代 2.2 第 7 项与 4.1 的「音频轨只接受音频源」。
 3. 片段音量：视频/音频片段 `volume` 为 dB `[-60,20]`、默认 0；轨道 `volume` 仍为 0–1；图片片段 `volume === 0`。混音增益为 `track.volume * 10^(clip.volume/20)`，允许 `+20 dB` 与削波。取代 2.1 的片段 0–1 注释、2.2 的 `volume ∈ [0,1]`、4.8 与 5.7 的旧增益口径。
 4. 预览与导出筛选：视频轨片段仅在 `isAudibleVideoSource(source)` 且 `sourceAudioEnabled !== false` 时进入音频投影/导出音频列表；音频轨片段全部进入；导出计划与预览投影集合一致。实现口径见 `specs/timeline-media-engine-architecture.md` §5 第 7/8/10/11 条。
@@ -1706,16 +1719,16 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 #### 10.31 预览图层 contain 与预览视口裁剪（OpenCut 对齐，2026-12-05，已实现）
 
-> 2026-12-05 用户反馈：16:9 合成插入 9:16 素材时画面被拉成 16:9；下方时间线增加轨道行后，预览画面会盖住传输条的播放按钮。经对照 OpenCut classic / OpenReel，用户确认预览区以 OpenCut classic 为结构主参考。本节为第一阶段（正确性）：只修每层 contain、预览视口裁剪与传输条隔离，不新增预览缩放/平移/全屏。状态「已实现」（2026-12-05 用户确认并验收，采用画布绝对定位的推荐方案）；已按本节实现，主体随 dfdd16ae、alpha 修复随 6436f3be 提交并推送，验证结果见 10.31.3。
+> 2026-12-05 用户反馈：16:9 合成插入 9:16 素材时画面被拉成 16:9；下方时间线增加轨道行后，预览画面会盖住传输条的播放按钮。经对照 OpenCut classic / OpenReel，用户确认预览区以 OpenCut classic 为结构主参考。本节为第一阶段（正确性）：只修每层 contain、预览视口裁剪与传输条隔离，不新增预览缩放/平移/全屏（第二阶段已由 `specs/canvas-timeline-preview-editing.md` §7 纳入）。状态「已实现」（2026-12-05 用户确认并验收，采用画布绝对定位的推荐方案）；已按本节实现，主体随 dfdd16ae、alpha 修复随 6436f3be 提交并推送，验证结果见 10.31.3。
 
 1. **问题与根因（已验证事实）**：当前 `present()` 把每个图层的 `targetRect` 设为整个画框；WebGL2 后端按该矩形设置 viewport 并把纹理铺满，导致非画框比例的源被拉伸。Canvas2D 后端在 `targetRect` 内再次 `contain`，因此降级路径未暴露该缺陷；导出使用 contain，也正确。预览舞台没有 `overflow-hidden`，画布尺寸由 `ResizeObserver` + rAF 异步更新；时间线增加轨道行使舞台变矮时，画布可在更新前以旧尺寸越界，覆盖同一 Card 内的传输条。
 2. **坐标分层**：预览区固定三层语义——合成画框（`previewFrameRect` 在舞台内容盒内按合成比例 contain 得到的逻辑矩形，尺寸为 `frame.width × frame.height`，宽高比等于合成宽高比）、渲染表面（backing，由 compositor 按画布逻辑尺寸与 DPR 管理；分辨率上限/预算的目标规则见 10.15.4.1.2，接入状态见 10.31.3 第 4 条）、预览视口（舞台内容盒，负责裁剪与背景）。图层适配只在合成画框内进行；不得用舞台尺寸、backing 像素或 Card 尺寸推导图层矩形。`previewFrameRect`、padding 0、画布直角、backing/DPR/图片档位规则不变（10.15.4.1）。
-3. **每层 contain（业务结果）**：每个可见视频/图片层都必须在合成画框内按 `contain` 绘制；16:9 画框中的 9:16 源左右留透明黑边，9:16 画框中的 16:9 源上下留透明黑边，不得拉伸。层内黑边透明，下层可见，最终黑底只在最底层可见（5.1）。具体 `RenderDescriptor` 坐标、`sourceRect`/`targetRect` 构造、后端绘制与预览/导出一致性以 `specs/timeline-media-engine-architecture.md` §6 第 6–9 条为单一权威，本节不复制其正文。
+3. **每层 contain（业务结果）**：每个可见视频/图片层都必须先按源显示尺寸在合成画框内 `contain` 得到基础矩形，再应用片段 `transform`/`opacity`；变换后可超出画框并被预览视口裁剪。16:9 画框中的 9:16 源在未变换时左右留透明黑边，9:16 画框中的 16:9 源上下留透明黑边，不得拉伸。层内黑边透明，下层可见，最终黑底只在最底层可见（5.1）。具体 `RenderDescriptor` 坐标、`sourceRect`/`targetRect` 构造、后端绘制与预览/导出一致性以 `specs/timeline-media-engine-architecture.md` §6 第 6–9 条为单一权威，本节不复制其正文。
 4. **绘制一致性（验收口径）**：WebGL2、Canvas2D 与导出对同一层的相对构图必须一致；不得出现「预览降级路径正确、主路径拉伸」或反向差异。具体后端契约见 `specs/timeline-media-engine-architecture.md` §6 第 6–9 条，本节只验收用户可见结果。
-5. **预览视口裁剪**：预览舞台必须是裁剪视口：`relative`、`overflow-hidden`、`min-h-0`、`flex-1`，保持 `bg-neutral-900` 与 padding 0；画布采用 OpenCut 式显式定位——以舞台内容盒为包含块，按 `previewFrameRect` 的 `x/y/width/height` 绝对定位（`left/top/width/height`），不再依赖 flex 居中或内容溢出。画布的可见区域不得超出舞台内容盒；舞台裁剪在尺寸测量前即生效，`ResizeObserver` 尚未回调时也不得让画布越过舞台边界。Card 根节点的 `overflow-hidden` 不能替代舞台裁剪。
+5. **预览视口裁剪**：预览舞台必须是裁剪视口：`relative`、`overflow-hidden`、`min-h-0`、`flex-1`，保持 `bg-neutral-900` 与 padding 0；画布采用 OpenCut 式显式定位——以舞台内容盒为包含块，按 `previewFrameRect` 与当前 zoom/平移得到的画布矩形绝对定位（`left/top/width/height`；默认 Fit 时即 `previewFrameRect` 的 `x/y/width/height`，见 `specs/canvas-timeline-preview-editing.md` §7），不再依赖 flex 居中或内容溢出。画布的可见区域不得超出舞台内容盒；舞台裁剪在尺寸测量前即生效，`ResizeObserver` 尚未回调时也不得让画布越过舞台边界。Card 根节点的 `overflow-hidden` 不能替代舞台裁剪。
 6. **传输条隔离**：传输条（播放/时间、比例、静音/音量、警告）是舞台的兄弟节点，位于裁剪视口之外，保持 `shrink-0` 与不透明 `bg-card` 背景；不得用绝对定位压在舞台上，也不得依赖画布 z-index 低于传输条来避免遮挡。添加/删除轨道、拖动时间线面板或窗口缩放只改变舞台高度；传输条始终完整可见、可点击，画布不得覆盖播放按钮、时间、比例或音量控件。
-7. **尺寸更新与保留帧**：舞台尺寸变化仍按 10.15.4.1.3 的 `ResizeObserver` + rAF 合并更新画框，backing 防抖 120ms 与 10.14.2 保留帧不变；舞台为 0/隐藏时按 10.15.4.1.4 保留上次画框/backing，恢复显示时强制测量。画布 CSS 几何（`left/top/width/height`）只由画框测量写入；compositor/backend 的 `resize()` 只重建 backing 与 viewport，不得写 canvas CSS 尺寸，避免防抖中的旧 backing 重建覆盖新画布尺寸。裁剪是布局兜底，不是尺寸更新的替代；验收必须在可见标签页确认画框随舞台缩小。
-8. **范围**：本节不新增预览缩放、平移、全屏、画中画、独立预览窗口或工具栏重排；比例控件仍在传输条右格（10.17），传输条三段式组成与右格控件顺序不变（10.16.5、10.17.1）。第二阶段如对齐 OpenCut 的缩放/平移/全屏，须另行修订 10.8.5.1 与 10.15.4.2.7 并经用户确认，不在本节范围。数据模型、播放时钟、音频、导出流程、持久化与服务端不变。
+7. **尺寸更新与保留帧**：舞台尺寸变化仍按 10.15.4.1.3 的 `ResizeObserver` + rAF 合并更新画框，backing 防抖 120ms 与 10.14.2 保留帧不变；舞台为 0/隐藏时按 10.15.4.1.4 保留上次画框/backing，恢复显示时强制测量。画布 CSS 几何（`left/top/width/height`）由画框测量、当前 zoom 与平移共同写入（`specs/canvas-timeline-preview-editing.md` §7）；compositor/backend 的 `resize()` 只重建 backing 与 viewport，不得写 canvas CSS 尺寸，避免防抖中的旧 backing 重建覆盖新画布尺寸。裁剪是布局兜底，不是尺寸更新的替代；验收必须在可见标签页确认画框随舞台缩小。
+8. **范围**：本节不新增画中画、独立预览窗口或工具栏重排；比例控件仍在传输条右格（10.17），传输条三段式组成不变，右格缩放/全屏入口按 `specs/canvas-timeline-preview-editing.md` §7.8 扩展。预览缩放/平移/全屏已由该 Spec §7 纳入（第二阶段）；原失效引用 10.15.4.2.7 的现行相关条款为 10.15.6 第 7 条与 10.8.5.1（前者「不移动预设控件」已由 10.16/10.17 取代，后者「不新增全屏」由该 Spec 修订）。数据模型、播放时钟、音频、导出流程、持久化与服务端不变。
 
 ##### 10.31.1 验收标准
 
@@ -1723,7 +1736,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 2. 同一 descriptor 下 WebGL2 与 Canvas2D 的目标矩形一致（取整误差内）；强制 Canvas2D 时上述画面结果与 WebGL2 一致；导出中同一层的相对矩形（占画框比例）与预览一致。图片保留 alpha，层内黑边透明，下层内容可见。
 3. 在 1557×745 与 1024×768 的可见标签页中，时间线从 1 轨增加到 2/3/4 轨（或拖高时间线面板、拖拽分隔条）：预览舞台变矮，画布的可见区域被舞台裁剪、底边不进入传输条；播放按钮、当前时间、比例、静音/音量控件的中心点 `elementFromPoint` 命中各自控件而非 canvas；无横向/纵向溢出，传输条始终可见可点击。
 4. 快速连续添加/删除轨道、拖拽分隔条、窗口缩放时，即使画框更新滞后一帧，画布也不得覆盖传输条；无整幅黑帧（10.14.2 保留帧仍有效）。
-5. WebGL2 不可用、强制 Canvas2D 或降级到 Null 时不崩溃；既有 10.15.4.1 的画框、10.15.4.2 的预设与 10.15.9 第 55 条的图片档位部分继续通过；backing 分辨率上限/预算缺口见 10.31.3 第 4 条，不在本节通过条件内；不新增预览控件或全屏入口。
+5. WebGL2 不可用、强制 Canvas2D 或降级到 Null 时不崩溃；既有 10.15.4.1 的画框、10.15.4.2 的预设与 10.15.9 第 55 条的图片档位部分继续通过；backing 分辨率上限/预算缺口见 10.31.3 第 4 条，其接入生产由 `specs/canvas-timeline-preview-editing.md` §7.7 要求；缩放/全屏入口由该 Spec §7.8 追加，不在本节验收范围。
 6. 自动化：纯函数/描述符测试覆盖 16:9 画框 + 9:16 位图、16:9 + 16:9、9:16 画框 + 16:9 位图的 `targetRect` 比例与居中；WebGL2/Canvas2D 对同一 descriptor 的绘制矩形一致（取整误差内；Canvas2D 以纯函数/绘制 spy 断言，WebGL2 以 viewport 计算或共享矩形 helper 断言）；组件测试断言舞台为裁剪容器、传输条是舞台兄弟且不在裁剪容器内。
 7. 真实浏览器走查：16:9 合成 + 9:16 视频与图片、9:16 合成 + 16:9 视频、1:1/4:3/2.39:1 源；1→4 轨；DPR 1/2；明暗主题；WebGL2 与强制 Canvas2D；控制台无新增错误。走查记录写入「当前状态」。
 
@@ -1742,7 +1755,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 1. 状态「已实现」（2026-12-05 用户确认 10.31，同日用户验收通过）；实现与验证结果记录在「当前状态」。
 2. 已确认决策：画布 mount 采用 OpenCut 式「舞台裁剪 + 画布按 `previewFrameRect` 绝对定位」（本节验收按此编写）。不采用保留现有 flex 居中的备选方案。
 3. 实现、自动化检查、可见浏览器走查与端到端导出对照已完成，用户验收已于 2026-12-05 确认通过；状态按 AGENTS 第十二章更新为「已实现」。提交与推送已另行确认完成（主体 dfdd16ae，alpha 修复 6436f3be）。
-4. **范围外发现（不纳入本节）**：媒体引擎迁移后 `previewBackingSize` 仅被测试引用，生产 compositor（WebGL2/Canvas2D）按原始 DPR 分配 backing，10.15.4.1.2 的 2560 长边/4,000,000 像素预算未接入。该问题与本节同属预览 backing/坐标区域，但不是用户本次反馈的两个问题；是否单独立项修复由用户确认，本节不把它作为通过条件。
+4. **范围外发现（已由后续 Spec 修复）**：媒体引擎迁移后 `previewBackingSize` 仅被测试引用，生产 compositor（WebGL2/Canvas2D）按原始 DPR 分配 backing，10.15.4.1.2 的 2560 长边/4,000,000 像素预算未接入。该问题与本节同属预览 backing/坐标区域，但不是用户本次反馈的两个问题；其接入生产现由 `specs/canvas-timeline-preview-editing.md` §7.7 要求（2× DPR、2560 长边、4 MP），现行要求以该 Spec 为准。
 5. **实现与验证（2026-12-05，已提交并推送 dfdd16ae）**：已实现每层 `targetRect` contain（`buildPreviewDescriptor`）、舞台 `overflow-hidden` + 画布绝对定位、Canvas2D 去二次 contain；同时修复两处尺寸竞态——后端 `resize()` 只重建 backing、不写 CSS；`runBacking` 应用新 backing 时更新 `frameSizeRef`。自动化：新增 5 个测试文件共 15 用例通过；web `tsc --noEmit`、变更文件 ESLint 通过；web 全量 Vitest 仅 1 个既有失败（`canvas-clipboard-format.test.ts` 期望 `schemaVersion` 3，提交的 model 为 4，与本节无关；HEAD 已复现）。
    - **画框与源比例（已验证）**：隔离项目 `/canvas/mx9v7fosnztfel`「验收-媒体引擎-20261205」。16:9 合成 + 9:16 图片（864×1536）与 9:16 视频（720×1280）在 WebGL2 下画框 904×508.5，竖向画面完整、左右黑边、不拉伸；9:16 合成 + 16:9 视频（1280×720）在 WebGL2 下画布 336×598，上下黑边；强制 Canvas2D 时同一画布中心列黑区上边界 204px，与期望 `(598−336×9/16)/2≈204.5px` 一致，顶部/中心/底部采样为黑/画面/黑。WebGL2 另以 9:16 图片在 1:1（画布 748×748）与 2.39:1（904×378.5）画框下走查，均等比居中、两侧黑边，无拉伸。
    - **其它源比例（已验证，Canvas2D 像素级）**：16:9 合成、backing 904×509 下，1:1（600×600）目标矩形 510×509 @ x=197；4:3（800×600）678×509 @ x=113；3:2（900×600）764×509 @ x=70；2.39:1（956×400）904×379 @ y=65；与 `containRect` 期望误差 ≤1px。WebGL2 未逐比例截图，由 `layerViewportRect` 单测覆盖同一 `targetRect` 映射。临时 PNG 上传后已通过「移除素材」删除全部片段与源，走查后节点恢复为原 5 个源、主轨片段 `start=0/4`；个人素材库计数仍为 230。
@@ -1763,6 +1776,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
      - t=4.5s（16:9 视频主轨）：全帧抽样内容覆盖 x=0..1919，铺满帧宽，无 pillarbox。
      - 预览对照：同一节点 t=0 的 904×508.5 画布截图中，9:16 图片内容 CSS x≈307.9..594.3（宽 286–288），期望 308.98..595.02（宽 286.03）；换算占画框比例 left≈0.341、right≈0.657，与导出帧的 0.3417..0.6578 差异 <0.002（预览侧含截图缩放/JPEG 误差约 1–2px）。
      - 结论：图片层与视频层在导出成片中的相对矩形与预览、与 `containRect` 期望一致；端到端导出对照通过。导出产物节点已通过撤销移除，派生 MP4 仍保留在对象存储。
+     - 历史说明（2026-12-06）：以上为默认变换（`transform` 为零值、`opacity` 为 1）下的导出证据；现行导出要求在基础矩形等宽高比画面之后再应用片段 `transform`/`opacity`，见 `specs/canvas-timeline-preview-editing.md` §9。
    用户验收（2026-12-05）：已确认通过，本节状态更新为「已实现」。
 
 ## 技术影响
@@ -1811,13 +1825,13 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ### 数据与持久化
 
-- 时间线文档存于 `canvasData` JSON，无 Prisma schema 变更、无迁移；当前文档版本为 `schemaVersion: 4`，读取接受 v3/v4（v3 迁移到 v4），v2 及更早与其它版本一律按无效拒绝（10.11.6.1）。
+- 时间线文档存于 `canvasData` JSON，无 Prisma schema 变更、无迁移；当前文档版本为 `schemaVersion: 5`，只接受 v5，v4 及更早与其它版本一律按无效拒绝（10.11.6.1；字段契约见 `specs/canvas-timeline-preview-editing.md` §1）。可视片段持久化 `transform`/`opacity`，视频源持久化 `width/height`。
 - 常规画布保存使用增量（变更节点/边 upsert + 删除），卸载兜底另有整节点快照路径；时间线文档随所在节点 upsert，不新增保存协议。素材数量与整文档体积不再由 50 条/32 KB 约束；数据量增长对保存 delta、50 步历史快照与 64 KB keepalive 的风险转入 10.28 的实现约束与验收，不通过恢复文档硬上限解决。
 - 导出产物是普通 `file_objects` 行（`source: "derived"`），沿用内容寻址、配额、台账与 GC。
 
 ### 测试
 
-- 纯逻辑单测：`parseTimelineData`/不变量（含视频/音频/图片判别联合、图片 `in === 0`、`hasAudio === (channels > 0)`、严格 key 负例：外链/blob/data//api/files/ URL/非严格裸路径/空串）、素材箱去重、添加/移动/裁剪/删除、分割（含 `in > 0`/`start > 0`、切点贴边、1 帧边界）、图片默认 5 秒与左右裁剪、重叠判定、400 片段/1 帧边界、帧量化边界（0.1、1/3、30.123456、179.9667）与源时长向下取整、吸附、合成预设、轨道顺序、首个视觉片段选取、纯图片/混合导出计划与大小预估、无音轨视频不参与混音、图片源台账（含仅图片素材、无 directorState）、剪贴板两条路径校验、`schemaVersion` v2 及更早拒绝与 v3→v4 迁移、label/name 字段级长度上限、图片像素上限、`connection-rules` 的时间线输入/输出能力与历史边清洗；10.28 确认后新增素材数超过 50 与文档超过 32 KB 的合法文档解析/保存回归用例。
+- 纯逻辑单测：`parseTimelineData`/不变量（含视频/音频/图片判别联合、图片 `in === 0`、`hasAudio === (channels > 0)`、严格 key 负例：外链/blob/data//api/files/ URL/非严格裸路径/空串）、素材箱去重、添加/移动/裁剪/删除、分割（含 `in > 0`/`start > 0`、切点贴边、1 帧边界）、图片默认 5 秒与左右裁剪、重叠判定、400 片段/1 帧边界、帧量化边界（0.1、1/3、30.123456、179.9667）与源时长向下取整、吸附、合成预设、轨道顺序、首个视觉片段选取、纯图片/混合导出计划与大小预估、无音轨视频不参与混音、图片源台账（含仅图片素材、无 directorState）、剪贴板两条路径校验、`schemaVersion` v5 解析与 v4 及更早拒绝、可视片段 `transform`/`opacity` 与视频源 `width/height` 校验、label/name 字段级长度上限、图片像素上限、`connection-rules` 的时间线输入/输出能力与历史边清洗；10.28 确认后新增素材数超过 50 与文档超过 32 KB 的合法文档解析/保存回归用例。
 - 组件/交互测试：节点渲染（视频/图片首帧海报、首个视觉片段排序）、编辑器打开/保存/放弃/导出前提交、指针会话取消/提交、键盘隔离、系统剪贴板与内部剪贴板两条路径、未保存草稿 beforeunload、节点注册键一致性、`CanvasExplorer` 时间线行的海报/时长/片段数与无效数据降级、图片片段检查器不显示音量/静音、图片缓存 ≤4 张/≤256 MB 的驱逐、取消后晚到 `ImageBitmap` 的 `close()`。
 - 布局修订（第 10 节，已确认）的测试：`geometry` 纯函数单测覆盖高度公式、`min(200px,40vh)`/`max(下限,60vh)` 钳制与当前轨道头常量；`components/ui/resizable` 包装组件单测覆盖结构、separator 角色、6px 布局轨道/1px 视觉线与命中区约束；编辑器布局与焦点行为按当前 10.3/10.8 规则及验收第 17–23 条走查（Resizable 的拖拽/键盘/取消语义由库自身保证，业务侧只验证接线与提交）（含 1/2/3/4 轨、16:9/9:16/1:1、1557×745 与 1024×768、明暗主题、4 轨纵向滚动同步与 Dialog Escape 分流）；两侧面板无折叠态与焦点回移。第二轮布局与操作对齐（10.8，已确认）的测试见 10.8.11.5–10.8.11.7：左右切纯函数、64px 轨道头、快捷键目标判定、素材面板标签/筛选/已添加、工具栏顺序与禁用原因、传输条主音量/静音会话隔离与不重建引擎、检查器常驻展开；真实浏览器走查覆盖 240/280/360px 两侧面板与 1024×768 窄预览列。标题只读与交互修订（10.9，已确认）的测试：引擎暂停 seek 门控（rAF 合并、单飞去重、预取槽不随播放头 seek、先释放后创建、视频解析失败与图片解码失败不再无限重试）、`shouldSuppressTimelineSelectAll` 目标判定（含 range/checkbox 仍消费）、`TimelineHeader` 只读标题与空标题回退、`Dialog` 的 `data-autofocus` 优先于可编辑控件、`useEditableTitle` 规范化写入；真实浏览器走查覆盖拖动播放头不闪黑与 `Ctrl/Cmd+A`。
 - 真实浏览器走查（人工）：Chrome/Edge 下 2 视频 + 2 音频、视频+图片混合时间线、纯图片幻灯片、跨源 CORS 有声预览与图片绘制、APNG/动态 GIF/WebP/AVIF 首帧、EXIF 方向、4K/40 MP 图片的下载与解码内存、预览音画同步、定位/播放/暂停、图片左右裁剪/分割/吸附、1080p/720p 导出、180 秒纯图片导出体积与静音 AAC 块长、仅音频导出禁用、取消（含晚到 bitmap）、上传失败、运行时上限调低、标签页关闭、AAC/H.264 不可用环境；另需回归 AAC 扩展注册后既有单节点客户端媒体编辑（片段截取、音频截取、分离音轨）的行为变化。
@@ -1886,17 +1900,17 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ## 验收标准
 
-> 现行权威提示（2026-11-29，2026-12-05 清理）：本文件中固定 180 秒编辑/目标轨上限、2+2 轨上限、100 MB 输出产品上限、schemaVersion 2 与固定 `180 × pxPerSecond` 内容宽/滚动公式等旧口径，已由 `specs/canvas-timeline-model-revision.md` 第 1–4 节与数据契约 v3/v4 取代；其中 180 秒、2+2、100 MB 与 schemaVersion 2 相关现行条款已于 2026-12-05 删除或改写，历史状态记录保留原样。第五次修订的拖动有效跨度与吸附验收见 10.11.3.10、10.24.4.4 与 10.24.5。其余条款在未被后续章节取代的范围内继续有效。
+> 现行权威提示（2026-11-29，2026-12-05 清理）：本文件中固定 180 秒编辑/目标轨上限、2+2 轨上限、100 MB 输出产品上限、schemaVersion 2 与固定 `180 × pxPerSecond` 内容宽/滚动公式等旧口径，已由 `specs/canvas-timeline-model-revision.md` 第 1–4 节与数据契约 v3/v4 取代；其中 180 秒、2+2、100 MB 与 schemaVersion 2 相关现行条款已于 2026-12-05 删除或改写，历史状态记录保留原样。第五次修订的拖动有效跨度与吸附验收见 10.11.3.10、10.24.4.4 与 10.24.5。其余条款在未被后续章节取代的范围内继续有效。2026-12-06 起文档版本为 v5，数据契约以 `specs/canvas-timeline-preview-editing.md` §1 为唯一权威。
 
 1. 能从右键菜单/添加节点创建 `timeline-node`；卡片显示首个视觉片段的海报/标题/时长/片段数（图片作为首个视觉片段时同样显示海报）；静态卡片不挂载 `<video>`；双击打开全屏编辑器；时间线节点无法拉线/被连线。
 2. 能从画布视频/音频/图片节点与上传添加素材与片段；图片默认 5 秒、按 `in=0`/`out=时长` 表示；图片宽高只取服务端上传结果或原图探测（不采用节点 600×默认内容高度等占位值），尺寸探测后再完成一次像素解码，解码失败或超过长边 8192/总像素 40 MP 拒绝添加；多图节点只添加主图，`rotation/flipH/flipV` 不进入时间线；动态图按首帧静态处理；素材箱去重；保存后删除片段，素材仍在素材箱，可重新添加且不重传；未保存草稿放弃时，上传文件按既有 GC 规则处理；外链、blob/data、`/api/files/` URL 与非严格裸路径被拒绝；源探测失败时拒绝添加并提示；视频/音频时长、音轨以探测结果为准，`data.duration` 只作展示兜底。
 3. 任意数量轨道内可添加、移动、裁剪、分割、删除片段；视频轨可添加视频与图片片段；图片左右裁剪、分割、移动后的时长/起点正确；视频/音频在 `in > 0`/`start > 0` 时分割后的源内切点正确；帧量化边界（0.1、1/3、30.123456）无浮点误判；同轨不重叠；吸附播放头/片段边缘/0 点；400 片段、1 帧限制在编辑操作中即时生效；超过 180 秒的时间线可正常编辑与保存（导出口径见 `specs/canvas-timeline-model-revision.md` 验收 1）；素材数量与整文档体积不设硬上限（10.28），不出现「编辑成功但保存被解析拒绝」。
-4. 可通过拖动热区新建轨道；轨道数不设显式上限，主轨不可删除，非主轨空轨自动删除；合成预设从 8 个比例预设中选择；切换后视频/图片片段的 in/out/start 不变，预览/导出按新画布 contain 重排；图片 alpha 与 contain 黑边透明；轨道上移/下移改变视觉叠放；以上各为一步本地历史。标题改名走节点卡片（按 80 字符/240 字节规范化），编辑器头部只读，不进入编辑器本地历史（见 10.9.1）。
-5. 预览可播放/暂停/定位；2 视频 + 2 音频同时播放时稳态音画偏差 ≤ 1 帧，定位/切点后 250 ms 内收敛；视频+图片混合与纯图片时间线可播放；图片按 contain 绘制、alpha 保留，动态图（GIF/APNG/动态 WebP/动态 AVIF）预览为静态首帧，不占 8 个视频/音频媒体元素；图片缓存 ≤4 张且总字节 ≤256 MB，超预算先驱逐非当前片段；静音/音量（轨道 + 视频/音频片段）生效；视频元素经 GainNode 静音而非 `element.muted`；播放头更新不做逐帧 React 写入。
+4. 可通过拖动热区新建轨道；轨道数不设显式上限，主轨不可删除，非主轨空轨自动删除；合成预设从 8 个比例预设中选择；切换后视频/图片片段的 in/out/start 不变，预览/导出先按新画布 contain 得到基础矩形，再应用片段 transform/opacity；图片 alpha 与 contain 黑边透明；轨道上移/下移改变视觉叠放；以上各为一步本地历史。标题改名走节点卡片（按 80 字符/240 字节规范化），编辑器头部只读，不进入编辑器本地历史（见 10.9.1）。
+5. 预览可播放/暂停/定位；2 视频 + 2 音频同时播放时稳态音画偏差 ≤ 1 帧，定位/切点后 250 ms 内收敛；视频+图片混合与纯图片时间线可播放；图片先按源显示尺寸 contain 得到基础矩形，再应用片段 transform/opacity，alpha 保留，动态图（GIF/APNG/动态 WebP/动态 AVIF）预览为静态首帧，不占 8 个视频/音频媒体元素；图片缓存 ≤4 张且总字节 ≤256 MB，超预算先驱逐非当前片段；静音/音量（轨道 + 视频/音频片段）生效；视频元素经 GainNode 静音而非 `element.muted`；播放头更新不做逐帧 React 写入。
 6. 跨源 S3/MinIO 预览有声：视频/音频媒体元素设置 `crossOrigin="anonymous"`，图片经带 CORS 与 `credentialsForDelivery` 的 `fetch` 解码，且桶返回 ACAO；图片跨源绘制不污染 canvas；CORS 失败时给出可关闭提示，该片段按不可用处理（元素可加载但音频图不可用时视频可静默预览）。
 7. 编辑器保存后节点数据更新，画布撤销一次回到保存前；服务器保存失败不阻塞关闭，画布显示未保存；取消/未保存关闭有确认；画布撤销在编辑器打开期间被阻断；本地撤销/重做可用；编辑期间节点 data 与历史快照内容不变。
 8. 复制/粘贴时间线节点保留素材箱、轨道、片段与合成设置；图片源/图片片段同样通过校验；系统剪贴板与内部剪贴板两条路径的非法载荷都整包拒绝；`schemaVersion` 不支持时卡片显示数据无效；节点注册键一致性测试通过。
-9. 导出前自动提交未保存草稿（不关闭编辑器）；导出 1080p/720p mp4：视频+图片混合与纯图片时间线都可用；时长等于合成时长、H.264/AAC、fastStart；图片按 contain/alpha 绘制，按原图解码到输出尺寸（不经有损 `?w=` 中间图），动态图导出为静态首帧；导出开始即暂停预览；全静音段与最后一块音频时长正确；视频内部 ≤1 帧、含 AAC priming 的音画偏差 ≤2 帧；导出产物不套用普通素材上传限额，受用户存储配额约束；生成新的视频节点，**不建立连线**、不改变选择；编辑器保持打开，通知可定位输出节点。
+9. 导出前自动提交未保存草稿（不关闭编辑器）；导出 1080p/720p mp4：视频+图片混合与纯图片时间线都可用；时长等于合成时长、H.264/AAC、fastStart；图片先按源显示尺寸 contain 得到基础矩形，再应用片段 transform/opacity，按原图解码到采样尺寸（基础矩形 × max(1, scaleX, scaleY)，不经有损 `?w=` 中间图）并保留 alpha；视频 sink 产出基础矩形等宽高比画面后再应用同一变换；动态图导出为静态首帧；导出开始即暂停预览；全静音段与最后一块音频时长正确；视频内部 ≤1 帧、含 AAC priming 的音画偏差 ≤2 帧；导出产物不套用普通素材上传限额，受用户存储配额约束；生成新的视频节点，**不建立连线**、不改变选择；编辑器保持打开，通知可定位输出节点。
 10. 仅音频时间线导出禁用；空时间线导出禁用；纯图片时间线可导出（静音 AAC 轨）；导出取消、标签页关闭、上传失败均不产生半成品节点，取消时释放迭代器/`Input`/`Output` 并 `close()` 晚到 `ImageBitmap`；AAC/H.264 不可用环境导出禁用并说明。
 11. 普通素材上传仍按运行时 `upload.max_file_mb` 限额；时间线导出产物走 derived 授权，不以该限额预检、不在渲染后按固定体积丢弃；授权失败、配额不足或上传中断时中止并提示具体原因，不整段渲染后才失败。
 12. 时间线素材箱源被台账计数：保存后 `file_refs` 包含各 `sources[].src`（视频/音频/图片），仅含图片素材且无 `directorState` 的时间线同样计数；GC 不回收被引用源；移出素材箱/删除节点后引用释放；导出产物计入配额；素材与整文档体积不再设 50 条/32 KB 上限（10.28），按 10.28 的保存链路验收检查大数据量行为。
@@ -1919,12 +1933,12 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 2. **图片默认时长**：2026-11-15 按推荐值确认，图片片段默认 5 秒，可裁剪/延长；添加时钳制到剩余时长，不足 1 帧拒绝。
 3. **图片尺寸上限**：2026-11-15 按推荐值确认，图片源长边 ≤ 8192 且总像素 ≤ 40 MP，超限拒绝添加/粘贴/解析。
 4. **动态图策略**：2026-11-15 按推荐值确认，GIF/APNG/动态 WebP/动态 AVIF 在预览与导出中按首帧静态处理；卡片/Explorer 缩略沿用既有图片节点 `<img>` 行为（可能动画），不作为时间线播放。
-5. **轨道范围**：2026-11-15 按推荐值确认，当时 v1 支持最多 2 视频轨 + 2 音频轨（新建时间线仍默认 1 视频 + 1 音频）；2026-11-29 模型修订已取消显式 2+2 上限，轨道创建与空轨清理以模型修订第 3 节为准。视频轨承载视频与图片片段，音频轨只承载音频片段；图片放在视频轨，不新增独立图片轨；全画面 `contain` 叠放，不做位移/透明度。
+5. **轨道范围**：2026-11-15 按推荐值确认，当时 v1 支持最多 2 视频轨 + 2 音频轨（新建时间线仍默认 1 视频 + 1 音频）；2026-11-29 模型修订已取消显式 2+2 上限，轨道创建与空轨清理以模型修订第 3 节为准。视频轨承载视频与图片片段，音频轨只承载音频片段；图片放在视频轨，不新增独立图片轨；全画面 `contain` 叠放作为未变换基础矩形继续有效；片段级位移/缩放/旋转/不透明度已由 `specs/canvas-timeline-preview-editing.md` §1–§2 纳入，本决策中「不做位移/透明度」被取代。
 6. **导出口径**：2026-11-15 按推荐值确认，v1 客户端导出，最高 1080p，时长由合成时长决定（2026-11-29 模型修订取消 180 秒上限）；2026-11-29 模型修订取消 100 MB 产品上限，导出产物走 derived 授权，不设固定单文件上限，受用户存储配额约束；纯图片时间线允许导出，生成等长静音 AAC 轨；不做无音轨 MP4 备选或服务端异步渲染。
 7. **保存模型**：2026-11-15 按推荐值确认，采用「本地草稿 + 显式保存」；一次保存为一个撤销步骤，关闭时确认放弃未保存修改；不采用实时写入节点数据。
 8. **预览预取**：2026-11-15 按推荐值确认，每个活动轨保留「当前 + 下一片段」两个视频/音频媒体元素（最多 4 视频 + 4 音频，共 8 个），图片另设最多 4 张解码缓存；预算不足时放弃预取并接受切点空档。
 9. **AAC 编码路径**：2026-11-15 按推荐值确认，引入 `@mediabunny/aac-encoder` 并注册，使 H.264+AAC 导出不依赖浏览器原生 AAC；接受注册为全局能力、会改变既有单节点管线在无原生 AAC 环境下的回退行为，并在实现时回归。
-10. **v1 边界**：2026-11-15 按推荐值确认，转场、变速、画中画/位移、字幕/文本轨、图片裁剪/旋转/翻转/Ken Burns、图片序列、动态图播放、资产库直接添加、源重新链接、草稿恢复均放到后续阶段。
+10. **v1 边界**：2026-11-15 按推荐值确认，转场、变速、画中画/位移、字幕/文本轨、图片裁剪/旋转/翻转/Ken Burns、图片序列、动态图播放、资产库直接添加、源重新链接、草稿恢复均放到后续阶段。其中「画中画」继续为非目标；「位移」及片段级缩放/旋转/不透明度已由 `specs/canvas-timeline-preview-editing.md` §1–§2 纳入，本决策该部分被取代。
 11. **连线与导出产物**：2026-11-15 按推荐值确认，时间线节点不参与连线；导出产物只按位置放置、不建边；导出后保持编辑器打开、不改变选择，通知提供「定位输出节点」。
 12. **素材归属**：2026-11-15 按推荐值确认，沿用 `specs/file-access-ownership.md` 的读时 404 策略，客户端只校验严格 key 形态，不新增写入边界校验。
 13. **编辑器布局对齐**：2026-11-15 用户确认第 10 节布局对齐修订，包括 48px 头部、自适应/可拖拽时间线、可折叠资产栏与检查器、纵向滚动同步、阶段 B 素材区维持两段式列表与资产栏宽度/轨道头/图标工具栏、阶段 C 视觉收敛；不对齐即梦配色、优先 shadcn 组件与主题 token、跟随应用明暗主题；阶段 B 在阶段 A 验收后实施，阶段 C 实施需单独确认。
@@ -2042,7 +2056,7 @@ v1 范围无待确认事项，所有决策已于 2026-11-15 按推荐值确认�
 
 > 本节按时间倒序记录（最新在前）。当前：2026-11-30 第三次修订（跨轨目标行间隙滞回与视频热区收窄）已确认、实现与自动化验证已完成（见本节开头）；10.24 已于 2026-11-26 由用户确认推荐口径并放行实现，状态「已确认」，实现已完成（工作区未提交，见本节 2026-11-26 段）；10.23 已于 2026-11-24 确认规则并放行实现，业务代码已完成；同日未提交代码审查发现的会话误清、浮层遮挡、放置管线重复、标线跨泳道与导出入口未禁用均已根因修复，定向测试/类型检查/lint 与全量测试（269 文件 / 2460 用例）通过（见上段）；同日追加的指针会话所有权与取消过滤、片段接管底稿解析、离散编辑原子提交、保存/导出同步快照均已根因修复（见上段），真实原生拖放复验已执行与剩余走查缺口见上段；v1 实现完成且工作区未提交，状态保持「已确认」；第 10 节布局修订为「已确认」，阶段 A、B 均已实现并通过浏览器走查（工作区未提交），10.8、10.9、10.10 均已确认并实现（工作区未提交，10.10 已通过本轮自动化检查与浏览器走查）；10.11 已确认并完成实现、自动化检查与真实浏览器走查（工作区未提交），2026-11-17 用户反馈的裁剪拖动预览与预览失败误报已按根因修复并通过真实浏览器复验（工作区未提交），用户验收待进行；10.12 已确认并完成实现、自动化检查与浏览器走查（工作区未提交），用户验收待进行；10.13 已确认并完成实现、自动化检查与真实浏览器播放态 seek 复验（工作区未提交；后台页 seek 恢复未验证），用户验收待进行；10.14 已确认并完成实现、自动化检查与真实浏览器复验（工作区未提交），用户验收待进行；10.14 对抗审查确认的时钟域缺陷已修复并通过自动化检查（工作区未提交），用户验收待进行；阶段 C 尚未开始；用户验收与 commit/push 尚未进行；2026-11-18 起草并确认 10.15，已实现并通过自动化检查与浏览器走查（工作区未提交；缺口见末段）；2026-11-18 用户反馈裁剪后缩略图重采样，已按源时间栅格修复并通过自动化检查（工作区未提交），用户验收与 commit/push 待进行；2026-11-18 对抗复核确认相交回调批次缺陷，已修复并补回归用例（工作区未提交），用户验收与 commit/push 待进行；2026-11-18 复核残留（单块预算合并、300 秒结算复核、多余导出）已修复（工作区未提交），用户验收与 commit/push 待进行；2026-11-19 用户反馈的裁剪拖动胶片退化与预览不跟随边缘帧已修复并通过自动化检查与真实浏览器复验（工作区未提交），用户验收与 commit/push 待进行；2026-11-19 用户确认图片片段缩略图条（同一海报按视频块几何重复平铺，即梦 `fallback` 同构），Spec 已回写（10.15.1/10.15.2.6/10.15.3.5/10.15.9 第 58 条/10.15.10.9/10.15.11）；同日按 10.15.3.5 实现（`TimelineClipImagePoster` 单实例持有海报解析地址并同时渲染海报与装饰条，块不挂 `onError`；`planPosterStrip` 纯函数；`TimelineTracks` 图片分支替换 `ResolvedImage`），自动化检查（web tsc、ESLint、全量 web 测试单 worker）与真实浏览器复验（平铺几何、缩放/两侧裁剪实时重排、块错误不触发重试、浮层同源同档位）通过（工作区未提交）；对抗审查确认初版「条独立持有第二个 `useResolvedMedia` 且每块挂 `onError`」会在同一签名窗口把成功重签误记为失败并清空条，已按单实例根因重构并通过复验，并补齐缩放重排回归用例（10.15.8.3）；用户验收与 commit/push 待进行；2026-11-19 用户对照即梦截图确认三项界面调整并起草 10.16（顶栏移除画幅预设、预设控件移至预览右下角、画框边界可见、传输条居中），同日完成实现：删除 `TimelineHeader` 的预设选择与 `width`/`height`/`onPresetChange` props，新增 `TimelinePreviewPresetMenu`（舞台右下角内缩 12px、向上右对齐、9 项单选并勾选当前项、导出中禁用），预览舞台改 `bg-neutral-900`、画布加 `ring-1 ring-white/15`（contain 尺寸、backing 与导出不变），传输条改为 `[1fr auto 1fr]` 三段式网格（左格留空、中格播放/时间、右格警告与音量）；自动化检查（web tsc、ESLint、全量 web 测试单 worker：259 文件 / 2258 用例全部通过）与真实浏览器走查（新建一次性画布节点进入编辑器；1557×745、1024×768、640×768 下菜单 9 项且当前项勾选、切换 9:16 后画框 190×338 与 257×456 均为 0.5625、控件距舞台右/下各 12px、传输中格中心与网格中心逐像素一致、容器 306px 时隐藏音量滑杆、文档与对话框均无横向溢出；放大截图确认画布描边与舞台底色可区分）通过（工作区未提交）；用户验收与 commit/push 待进行。2026-11-19 用户对照即梦编辑器截图确认并起草 10.17（比例控件移入传输条音量左侧且只显示比例；删除 16:9 720p 预设；分辨率改为导出设置中的会话选项；控件改用 shadcn 控件），同日完成实现：`model.ts` 改为 8 个纯比例预设（1080 档）并拒绝 1280×720；`export/plan.ts` 新增 `TimelineExportResolution`、`timelineExportBitrate`、`timelineExportDimensions`（720p 等比 2/3、宽高取偶）与按档位体积预估，导出计划带 `resolution` 与缩放后宽高；`export/render.ts` 的 `prepareTimelineExport(data, resolution)` 按档位建计划、上传后二次校验；新增 `TimelineRatioMenu`（传输条右格、静音/音量左侧，ghost `Button` + 8 项 `DropdownMenu` 单选、向上右对齐、当前项勾选、导出中禁用）与 `TimelineExportControl`（导出按钮锚定 `Popover` + `Select`，默认 1080p，确认才导出、取消不导出，分辨率只存组件状态）；删除 `TimelinePreviewPresetMenu` 及其测试；i18n 预设键改为纯比例并新增导出设置键；窄容器改为 <560 隐藏音量滑杆、<420 隐藏「/ 总时长」与比例下拉箭头。自动化检查：web `tsc --noEmit` 通过、ESLint 0 error（7 条既有 `<img>` warning）、全量 web 测试单 worker 260 文件 / 2263 用例全部通过。真实浏览器走查（headful Chrome + 开发库一次性项目，走查后已删除）：1440×900 容器 1051px 时比例控件紧邻主静音左侧（标签「9:16」、宽 51px，右侧依次为主静音与音量滑杆），菜单向上展开、8 项纯比例、9:16 勾选；1024×768 容器 656px 滑杆/箭头/总时长均显示，800×768 容器 443px 滑杆隐藏而箭头与总时长显示，640×768 容器 291px 滑杆/箭头/总时长均隐藏，各级均无横向溢出（grid scrollWidth = clientWidth）；640 下切换 2.39:1（按钮宽 46px）仍无溢出；导出设置 popover 默认 1080p、可切 720p、取消不触发导出、确认后开始导出；9:16 分别以 720p 与 1080p 导出成功，输出节点为 720×1280 与 1080×1920（经真实 S3 上传）。未覆盖：导出中比例菜单禁用仅由组件测试覆盖（真机导出耗时过短未捕获禁用态）；headless Chrome（`--disable-gpu`）无硬件 H.264 编码器，mediabunny 以 `prefer-hardware` 请求 `avc1.64001f` 失败并提示「导出渲染失败」，headful 真机通过——该行为属既有导出管线（`prefer-hardware` 无软件回退），非 10.17 改动，是否调整需用户决策。用户验收与 commit/push 待进行。2026-11-19 用户确认「修复编码回退」后修复该导出编码缺陷：根因为 `CanvasSource` 硬编码 `hardwareAcceleration: "prefer-hardware"` 而能力探测使用默认值——Chromium 将 `prefer-hardware` 视为硬性要求，无硬件 H.264 编码器时探测通过、首帧编码失败（mediabunny 1.61.4 实测无内部回退，失败发生在 `Output.start()` 之后）。新增 `export/encoding.ts`（`TIMELINE_VIDEO_HARDWARE_ACCELERATION = "no-preference"`、`timelineVideoCapabilityOptions` 可带档位码率质量、`timelineVideoEncodingOptions`），`render.ts` 的 `checkTimelineExportSupport`、`prepareTimelineExport` 探测与 `CanvasSource` 编码配置统一改用该模块；新增 `export-encoding.test.ts`（4 用例，断言统一 `no-preference` 且探测/编码同源）。真实浏览器复验：headless Chrome（`--disable-gpu`，仅软件编码器，此前必然报「导出渲染失败」）1:1 时间线下 720p 与 1080p 导出均成功（输出节点 720×720、1080×1080），headful Chrome 720p 导出成功（720×720），均经真实 S3 上传；自动化检查（web tsc、ESLint、全量 web 测试单 worker：261 文件 / 2267 用例）通过（工作区未提交）。`client-video.ts` 的片段截取（`:354`）与裁剪（`:433`）同样硬编码 `prefer-hardware`（其探测亦省略该选项），但该路径失败会回退服务端、不影响用户可用性，未纳入本次修改，需单独确认是否改为 `no-preference`。用户验收与 commit/push 待进行。
 
-2026-11-15 起草，按用户补充要求纳入图片节点，并根据多轮对抗审查、可行性复核与图片支持专项审计（3 个并行只读审计）修订，状态「已确认」。审计后已修正：音视频分割公式（非零 in/start）、32 KB 文档硬上限与 label/name 限长（32 KB 整文档上限由 2026-12-02 的 10.28 提案取消，仍待用户确认；此处为历史记录）、帧 tick 量化与源时长向下取整、图片尺寸权威来源与解码预检、40 MP/8192 像素上限、图片缓存字节预算、台账 `collectNodeRefs` 提前 return、导出画布/迭代器/晚到 bitmap 清理与预览缓存隔离、首个视觉片段排序、严格受管 key 校验。已完成只读调研：画布节点注册/持久化/剪贴板/撤销、图片节点与图片上传/解码、媒体节点播放与单节点编辑、客户端/服务端媒体处理与导出、相关 Spec 约束；未修改业务代码、未新增数据库表/迁移、未启动服务端或测试。2026-11-15 用户先按推荐值确认图片默认 5 秒、图片源长边 8192/总像素 40 MP、动态图在预览/导出按首帧静态（卡片/Explorer 缩略维持既有显示）与轨道范围（最多 2 视频轨 + 2 音频轨，图片放视频轨，不做位移/透明度），随后表示「全部按推荐确认」，确认导出口径、保存模型、预览预取、AAC 编码路径、v1 边界、连线与导出产物、素材归属；全部待确认事项已确认。实现前置条件：本 Spec 已确认，实现时先同步更新受影响的台账/保存 Spec；尚未开始实现，commit/push/部署仍须单独确认。实现顺序建议：图片/视频/音频源模型与节点骨架 → 数据模型/校验/剪贴板/台账 → 预览时钟与媒体/图片缓存 → 片段编辑 → 导出渲染（含图片分层、AAC 编码路径与运行时限额）→ 浏览器走查与收口。
+2026-11-15 起草，按用户补充要求纳入图片节点，并根据多轮对抗审查、可行性复核与图片支持专项审计（3 个并行只读审计）修订，状态「已确认」。审计后已修正：音视频分割公式（非零 in/start）、32 KB 文档硬上限与 label/name 限长（32 KB 整文档上限由 2026-12-02 的 10.28 提案取消，仍待用户确认；此处为历史记录）、帧 tick 量化与源时长向下取整、图片尺寸权威来源与解码预检、40 MP/8192 像素上限、图片缓存字节预算、台账 `collectNodeRefs` 提前 return、导出画布/迭代器/晚到 bitmap 清理与预览缓存隔离、首个视觉片段排序、严格受管 key 校验。已完成只读调研：画布节点注册/持久化/剪贴板/撤销、图片节点与图片上传/解码、媒体节点播放与单节点编辑、客户端/服务端媒体处理与导出、相关 Spec 约束；未修改业务代码、未新增数据库表/迁移、未启动服务端或测试。2026-11-15 用户先按推荐值确认图片默认 5 秒、图片源长边 8192/总像素 40 MP、动态图在预览/导出按首帧静态（卡片/Explorer 缩略维持既有显示）与轨道范围（最多 2 视频轨 + 2 音频轨，图片放视频轨，不做位移/透明度；其中「不做位移/透明度」已由 `specs/canvas-timeline-preview-editing.md` 取代，本条为历史记录），随后表示「全部按推荐确认」，确认导出口径、保存模型、预览预取、AAC 编码路径、v1 边界、连线与导出产物、素材归属；全部待确认事项已确认。实现前置条件：本 Spec 已确认，实现时先同步更新受影响的台账/保存 Spec；尚未开始实现，commit/push/部署仍须单独确认。实现顺序建议：图片/视频/音频源模型与节点骨架 → 数据模型/校验/剪贴板/台账 → 预览时钟与媒体/图片缓存 → 片段编辑 → 导出渲染（含图片分层、AAC 编码路径与运行时限额）→ 浏览器走查与收口。
 
 2026-11-15 实现完成（工作区未提交）。新增 `web/src/features/canvas/timeline/`（`model`/`operations`/`draft`/`source-probe`/`source-candidates`，`editor/` 的宿主、头部、素材箱、轨道、检查器与波形，`preview/` 主时钟引擎与图片缓存，`export/` 计划、Mediabunny 渲染与产物节点）与 `TimelineNode` 卡片；接入节点注册/默认值/类型展示、工具条、全屏宿主、右键菜单与添加节点、连接规则（不可连线）、画布剪贴板、保存状态（transient unsaved）、Explorer 行与 i18n。服务端仅 `server/utils/canvas-hashes.ts` 增加 `data.sources[].src` 台账字段并补测试；`specs/canvas-file-ref-ledger-coverage.md` 与 `specs/canvas-save-status.md` 已同步。素材上传入口 `entities/asset/upload.ts` 扩展 `signal`，用于编辑器关闭时中止在途批次。AAC 扩展通过能力探测动态注册：编辑器打开即调用 `checkTimelineExportSupport()` → `ensureAacEncoder()`，因此 `@mediabunny/aac-encoder` 在打开时间线编辑器后全局生效，既有单节点媒体编辑在无原生 AAC 环境下的回退行为可能改变，尚未做浏览器回归。自动化检查已通过：web `tsc --noEmit`、根 `tsc --noEmit`、变更文件 ESLint（0 error；`TimelineNode` 的 `no-img-element` 为按 Spec 使用原生 `<img>` 的已知 warning）、web 全量 Vitest 单 worker（240 文件 / 2010 用例；2026-11-15 修复后复跑 240 文件 / 2012 用例全部通过）、服务端 `canvas-hashes`（13 用例）与架构边界测试。未完成：真实 Chrome/Edge 走查（跨源 CORS、导出、音画同步、性能长任务）、模拟不支持 H.264/AAC 环境、既有单节点媒体编辑回归、用户验收；验收标准 15 尚未全部满足。
 
@@ -2202,11 +2216,11 @@ v1 范围无待确认事项，所有决策已于 2026-11-15 按推荐值确认�
 
 ### 第二轮布局与操作对齐证据（2026-11-15）
 
-- 已验证（用户提供截图，2000×978 与局部裁剪）：时间线工具栏左侧 6 个图标（撤销、重做、分割、左切、右切、删除）；素材面板两个标签、类型筛选（全部/图片/视频/音频）、双列 16:9 卡片、「已添加」与时长角标、上传入口；预览传输条右侧扬声器与全屏（全屏未纳入）；轨道槽较窄且仅静音；片段显示时长与左右裁剪把手；标尺约 5 秒标签。
+- 已验证（用户提供截图，2000×978 与局部裁剪）：时间线工具栏左侧 6 个图标（撤销、重做、分割、左切、右切、删除）；素材面板两个标签、类型筛选（全部/图片/视频/音频）、双列 16:9 卡片、「已添加」与时长角标、上传入口；预览传输条右侧扬声器与全屏（当时未纳入；2026-12-06 起由 `specs/canvas-timeline-preview-editing.md` §7 纳入）；轨道槽较窄且仅静音；片段显示时长与左右裁剪把手；标尺约 5 秒标签。
 - 已验证（缓存主包字符串，2026-11-13 主包）：存在时间线/资产/预览相关 `octo_canvas_timeline_*` 键，可证实能力集合；字符串不能证明交互细节。
 - 未验证（实时）：2026-11-15 通过 CDP 打开缓存即梦画布，显示登录墙「登录以打开您的画布 / 登录 Dreamina」，无法进行实时交互；截图像素比例、具体控件尺寸、焦点行为与折叠动画未实测。
 - 已验证（本仓库代码，只读）：当前撤销/重做在头部、分割/删除在检查器、轨道头 128px、检查器默认展开、`S` 未检查播放态、全局快捷键未排除按钮/Tabs/Slider、`trimClip`/`splitClip` 公式可复用、候选无时长、`masterGain` 固定 1、`audioGraphAvailable` 初始 null、检查器音量仅在提交时写历史。
-- 设计取舍（2026-12-03 修订）：轨道头取 64px（非即梦截图中的约 40–44px）以保留类型图标与 24px 静音目标；标签从「素材箱」改为「已导入」以匹配用户口径，仍保留「画布资产」；资产库作为独立待确认入口（10.8.13）；不纳入 5s 标尺、多格胶片条、预览全屏、导出设置、键盘片段重排、跨轨拖拽与多选。
+- 设计取舍（2026-12-03 修订）：轨道头取 64px（非即梦截图中的约 40–44px）以保留类型图标与 24px 静音目标；标签从「素材箱」改为「已导入」以匹配用户口径，仍保留「画布资产」；资产库作为独立待确认入口（10.8.13）；不纳入 5s 标尺、多格胶片条、导出设置、键盘片段重排、跨轨拖拽与多选。（2026-12-06 起「预览全屏」已由 `specs/canvas-timeline-preview-editing.md` §7 纳入，不再是排除项；其余取舍不变。）
 
 ### 时间线视野证据（2026-11-17）
 
