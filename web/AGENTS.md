@@ -1,6 +1,6 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -307,3 +307,11 @@ Radix UI 是 `components/ui` 的基础实现，shadcn/ui 是项目维护的组�
 - 节点之间连线的动态流光统一使用 `EDGE_FLOW_COLOR`（`#c7f43d`）；已建立连线、拖拽连线预览和待创建连线预览共用该常量。
 - 连线管道本体：已建立连线、拖拽连线预览与待创建连线预览统一使用 `EDGE_BASE_COLOR`（主题前景色）并保持 16% 不透明度；强调（hover / 选中 / 关联节点选中）与「正在连线」只通过 `EDGE_FLOW_COLOR` 流光表达，不改变本体。不能用流光色覆盖本体，以保留流动方向和强调层次。
 - 节点边缘连接轨道（ConnectionSideRail）的层叠由组件内固定常量 `RAIL_Z_INDEX` 统一提供（高于节点内一切覆盖层，与浮层 layer-context 体系无关）；调用方不得按节点类型传递其他 zIndex。
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
