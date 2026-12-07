@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import { TIMELINE_HISTORY_LIMIT, useTimelineDraft } from "@/features/canvas/timeline/draft";
 import {
   createEmptyTimelineData,
@@ -17,6 +18,7 @@ import {
 import {
   moveClipToIndex,
   moveClipToTrack,
+  setVisualClipProperties,
   type TimelineEditResult,
 } from "@/features/canvas/timeline/operations";
 
@@ -132,6 +134,28 @@ function visualClipStarts(data: TimelineNodeData): number[] {
   return visualClips(data).map((clip) => clip.start);
 }
 
+/** 只改片段混合模式，其余视觉字段回填当前值 */
+function setClipBlendMode(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  blendMode: TimelineBlendMode,
+): TimelineNodeData {
+  const track = data.tracks.find((candidate) => candidate.id === trackId);
+  if (!track || track.kind !== "video") throw new Error("video track missing");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) throw new Error("clip missing");
+  const edit = setVisualClipProperties(data, [{
+    trackId,
+    clipId,
+    transform: clip.transform,
+    opacity: clip.opacity,
+    blendMode,
+  }]);
+  if (!edit.ok) throw new Error(`blend edit failed: ${edit.reason}`);
+  return edit.data;
+}
+
 describe("useTimelineDraft", () => {
   it("初始草稿为深拷贝，与节点数据不共享引用", () => {
     const nodeData = makeTimeline("初始");
@@ -210,6 +234,35 @@ describe("useTimelineDraft", () => {
     act(() => result.current.commit((current) => structuredClone(current)));
     expect(result.current.data).toBe(before);
     expect(result.current.canUndo).toBe(false);
+  });
+
+  it("混合模式选择只产生一步历史：重复同值不入栈，撤销/重做保留模式", () => {
+    const initial = makeTimeline("混合模式");
+    const trackId = initial.tracks[0].id;
+    const { result } = renderHook(() => useTimelineDraft(initial));
+
+    act(() => result.current.commit(
+      (current) => setClipBlendMode(current, trackId, "c1", "screen"),
+    ));
+    expect(visualClips(result.current.data)[0]!.blendMode).toBe("screen");
+    expect(result.current.canUndo).toBe(true);
+    const afterFirst = result.current.data;
+
+    // 相同模式重复选择：更新后的文档与当前草稿深比较相等，不新增历史步骤。
+    act(() => result.current.commit(
+      (current) => setClipBlendMode(current, trackId, "c1", "screen"),
+    ));
+    expect(result.current.data).toBe(afterFirst);
+    expect(result.current.canUndo).toBe(true);
+
+    // 若重复提交错误地入栈，第一次撤销会回到 screen 而不是 normal。
+    act(() => result.current.undo());
+    expect(visualClips(result.current.data)[0]!.blendMode).toBe("normal");
+    expect(result.current.canUndo).toBe(false);
+
+    act(() => result.current.redo());
+    expect(visualClips(result.current.data)[0]!.blendMode).toBe("screen");
+    expect(result.current.canRedo).toBe(false);
   });
 
   it("同一 tick 内连续 commitWithResult：后一次读取前一次的提交结果并各自进入历史", () => {

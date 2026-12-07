@@ -25,11 +25,13 @@ import {
   createEmptyTimelineData,
   TIMELINE_FPS,
   type TimelineNodeData,
+  type TimelineVisualClip,
 } from "@/features/canvas/timeline/model";
 import {
   addClip,
   createTimelineSource,
   ensureTimelineSource,
+  setVisualClipProperties,
 } from "@/features/canvas/timeline/operations";
 
 const VIDEO_SRC = `1/aa/${"1".repeat(64)}`;
@@ -169,13 +171,31 @@ vi.mock("@/lib/file-access", async (importOriginal) => {
   return { ...actual, resolveMediaUrlWithRetry: fileAccess.resolveMediaUrlWithRetry };
 });
 
-/** jsdom 无 2D 上下文：给出绘制替身，绘制调用全部落空 */
+/**
+ * jsdom 无 2D 上下文：给出绘制替身，绘制调用全部落空。
+ * save/restore 维护 globalCompositeOperation 栈，导出测试据此验证
+ * 每帧背景重置 source-over、图层模式不泄漏到后续图层。
+ */
 const ctxStub = {
-  save: vi.fn(),
-  restore: vi.fn(),
-  clearRect: vi.fn(),
-  fillRect: vi.fn(),
-  drawImage: vi.fn(),
+  globalCompositeOperation: "source-over",
+  compositeStack: [] as string[],
+  backgroundCompositeOps: [] as string[],
+  drawCompositeOps: [] as string[],
+  save: vi.fn(() => {
+    ctxStub.compositeStack.push(ctxStub.globalCompositeOperation);
+  }),
+  restore: vi.fn(() => {
+    ctxStub.globalCompositeOperation = ctxStub.compositeStack.pop() ?? "source-over";
+  }),
+  clearRect: vi.fn(() => {
+    ctxStub.backgroundCompositeOps.push(ctxStub.globalCompositeOperation);
+  }),
+  fillRect: vi.fn(() => {
+    ctxStub.backgroundCompositeOps.push(ctxStub.globalCompositeOperation);
+  }),
+  drawImage: vi.fn(() => {
+    ctxStub.drawCompositeOps.push(ctxStub.globalCompositeOperation);
+  }),
   translate: vi.fn(),
   rotate: vi.fn(),
   scale: vi.fn(),
@@ -222,6 +242,7 @@ class MockOfflineAudioContext {
 class MockAudioBuffer {}
 
 let restoreCanvasContext: (() => void) | null = null;
+let setCanvasContext: ((context: CanvasRenderingContext2D) => void) | null = null;
 
 beforeEach(() => {
   harness.kinds = [];
@@ -235,10 +256,17 @@ beforeEach(() => {
     delivery: undefined,
   }));
   asset.uploadMany.mockClear();
+  ctxStub.globalCompositeOperation = "source-over";
+  ctxStub.compositeStack.length = 0;
+  ctxStub.backgroundCompositeOps.length = 0;
+  ctxStub.drawCompositeOps.length = 0;
   restoreCanvasContext = (() => {
     const spy = vi
       .spyOn(HTMLCanvasElement.prototype, "getContext")
       .mockReturnValue(ctxStub as unknown as CanvasRenderingContext2D);
+    setCanvasContext = (context) => {
+      spy.mockReturnValue(context);
+    };
     return () => spy.mockRestore();
   })();
   vi.stubGlobal("OfflineAudioContext", MockOfflineAudioContext);
@@ -248,6 +276,7 @@ beforeEach(() => {
 afterEach(() => {
   restoreCanvasContext?.();
   restoreCanvasContext = null;
+  setCanvasContext = null;
   vi.unstubAllGlobals();
 });
 
@@ -283,6 +312,27 @@ function addAudioClipAt(data: TimelineNodeData, sourceId: string): {
   const result = addClip(data, sourceId, audioTrack.id, 0);
   if (!result.ok) throw new Error(`add failed: ${result.reason}`);
   return { data: result.data, clipId: result.clipId };
+}
+
+/** 只改片段混合模式，其余视觉字段回填当前值 */
+function setClipBlendMode(
+  data: TimelineNodeData,
+  clipId: string,
+  blendMode: TimelineVisualClip["blendMode"],
+): TimelineNodeData {
+  const track = data.tracks.find((candidate) => candidate.kind === "video");
+  if (!track || track.kind !== "video") throw new Error("视频轨缺失");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) throw new Error("片段缺失");
+  const result = setVisualClipProperties(data, [{
+    trackId: track.id,
+    clipId,
+    transform: clip.transform,
+    opacity: clip.opacity,
+    blendMode,
+  }]);
+  if (!result.ok) throw new Error(`blend set failed: ${result.reason}`);
+  return result.data;
 }
 
 /** 覆盖 [0, count) 帧的完整解码序列（30 fps，每帧 1/30 秒） */
@@ -439,5 +489,53 @@ describe("时间线导出音频分块预卷", () => {
       { start: 0, end: 5 },
       { start: 5 - TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS, end: 6 },
     ]);
+  });
+});
+
+describe("时间线导出混合模式（验收 6）", () => {
+  it("视频图层按片段模式绘制，每帧背景重置 source-over 且模式不泄漏", async () => {
+    const video = videoTimeline(2);
+    const added = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const masked = setClipBlendMode(added.data, added.clipId, "screen");
+    harness.kinds = ["video"];
+    harness.canvasFrames = videoFrames(60);
+
+    const plan = buildPlan(masked);
+    await renderTimelineExport(plan, EXPORT_OPTS);
+
+    expect(ctxStub.drawCompositeOps).toEqual(Array.from({ length: 60 }, () => "screen"));
+    expect(ctxStub.backgroundCompositeOps.length).toBeGreaterThan(0);
+    expect(
+      ctxStub.backgroundCompositeOps.every((operation) => operation === "source-over"),
+    ).toBe(true);
+    // 每层 restore 必须回到 source-over，下一图层/下一帧不继承上一层的模式。
+    expect(ctxStub.globalCompositeOperation).toBe("source-over");
+  });
+
+  it("浏览器不接受片段模式时导出显式失败，不静默按 normal 输出", async () => {
+    const video = videoTimeline(2);
+    const added = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const masked = setClipBlendMode(added.data, added.clipId, "hue");
+    harness.kinds = ["video"];
+    harness.canvasFrames = videoFrames(60);
+
+    // 模拟浏览器静默忽略未知 globalCompositeOperation 的行为。
+    const ignoring = {
+      ...ctxStub,
+      composite: "source-over",
+      get globalCompositeOperation(): string {
+        return this.composite;
+      },
+      set globalCompositeOperation(value: string) {
+        if (value === "source-over") this.composite = value;
+      },
+    };
+    setCanvasContext?.(ignoring as unknown as CanvasRenderingContext2D);
+
+    const plan = buildPlan(masked);
+    const error = await renderTimelineExport(plan, EXPORT_OPTS).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TimelineExportError);
+    expect((error as TimelineExportError).code).toBe("unsupported");
+    expect((error as TimelineExportError).detail).toBe("hue");
   });
 });

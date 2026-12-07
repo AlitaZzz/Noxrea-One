@@ -195,12 +195,13 @@
 
 - 2026-12-07 起草：完成 OpenCut classic `cf5e79e` 的静态调用链核实（UI 参数 → scene builder → frame descriptor → WASM serde → Rust enum → WGSL blend pass），并盘点本项目模型、预览、compositor、导出与测试影响面。
 - 2026-12-07 用户确认 1A、2A、Canvas2D 基准；本文状态设为「已确认」，相关 Spec 的版本条款同步为 v6。
-- 2026-12-07 实现完成（工作区未提交）：schema v6、模型/操作/剪贴板、预览传播、检查器混合页、Canvas2D/WebGL2 compositor、导出绘制与 i18n 均已接入；单元测试、`tsc --noEmit`、ESLint 通过。
+- 2026-12-07 实现完成并提交（`413d285f`）：schema v6、模型/操作/剪贴板、预览传播、检查器混合页、Canvas2D/WebGL2 compositor、导出绘制与 i18n 均已接入；单元测试、`tsc --noEmit`、ESLint 通过。
 - 2026-12-07 浏览器像素对照（Chromium 156 / Electron 45，真实 `Canvas2DBackend` 与 `WebGL2Backend`）：
   - 17 种模式 × 4 类场景（不透明源 opacity 1/0.6、半透明源、三层叠放含两次 ping-pong 混合），每例 4 个象限采样点，共 68 例；Canvas2D 与 WebGL2 每通道最大误差 1/255，无 WebGL 错误，未发现翻转或模式静默降级。
   - 纯 `normal` 仍直接绘制到默认 framebuffer，不分配离屏纹理；非 `normal` 帧整帧离屏合成后经全屏 copy pass 回写。
   - 已验证 Canvas2D 的 `plus-lighter` 不受支持（回读为 `source-over`）；映射为 `lighter` 后与 WebGL2 的钳制预乘求和逐像素一致。
 - 2026-12-07 独立公式对照：在浏览器内用 W3C Compositing and Blending 的可分离/非可分离公式与 `plus-lighter` 合成公式独立计算期望值，覆盖 17 种模式 × 5 组颜色（含全白/全黑边界）× opacity 1/0.5，共 170 例；Canvas2D 与 WebGL2 对期望值的每通道最大误差均为 1/255，无 WebGL 错误。
 - 上述对照发现并修复 `color-burn`/`color-dodge` 边界分支优先级错误：规范要求 `color-burn` 的 `Cb = 1` 先于 `Cs = 0`、`color-dodge` 的 `Cb = 0` 先于 `Cs = 1`；原 shader 将后一分支最后写入，导致全白底/全黑底边界结果错误。已修正顺序并补充 shader 分支顺序回归断言。
-- 尚未验证：OpenCut 混合结果的运行时像素表现；真实编辑器中图片/视频片段与导出的端到端走查；不同浏览器/显卡下的 WebGL2 表现；400 片段混合场景的性能与资源预算；明暗主题下的检查器交互走查。
+- 2026-12-07 补充自动化回归（6 个用例）：时间线节点复制/粘贴与创建副本保留非 `normal` 模式；单段与整组跨轨移动保留模式；重复选择同一模式不新增历史，撤销/重做保留模式；导出按片段模式绘制、逐帧背景重置为 `source-over` 且模式不泄漏；浏览器不接受模式时导出显式失败。目标测试、时间线/共享画布全量测试、`tsc --noEmit` 与 ESLint 通过。
+- 尚未验证：OpenCut 混合结果的运行时像素表现；真实编辑器中图片/视频片段与导出的端到端走查（含导出期间检查器禁用的界面确认、导出结果与预览对照）；不同浏览器/显卡下的 WebGL2 表现；400 片段混合场景的性能与资源预算；明暗主题下的检查器交互走查。导出期间检查器禁用与播放共用 `visualEditingEnabled` 门控，检查器禁用态已有自动化测试，编辑器侧的 `!playing && !exporting && !previewGestureActive` 绑定尚未做集成测试。
 - 状态保持「已确认」；需完成上述未验证项、通过验收并由用户确认后，才能改为「已实现」。

@@ -70,6 +70,13 @@ import type { CanvasClipboardWriteResult } from "@/features/canvas/shared/canvas
 import { getLiveViewport, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
+import {
+  createEmptyTimelineData,
+  createTimelineClipTransform,
+  type TimelineNodeData,
+  type TimelineVideoTrack,
+  type TimelineVisualClip,
+} from "@/features/canvas/timeline/model";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
@@ -159,6 +166,57 @@ const validDirector = (id: string, position = { x: 0, y: 0 }) =>
   validNode(directorNode, id, position);
 const validGroup = (id: string, position = { x: 0, y: 0 }) =>
   validNode((p) => createGroupNode(p, { width: 400, height: 300 }), id, position);
+
+/** 合法 v6 时间线节点：单条视频轨含一个指定混合模式的片段 */
+function timelineNodeWithBlendMode(
+  id: string,
+  blendMode: TimelineVisualClip["blendMode"],
+): AnyNode {
+  const empty = createEmptyTimelineData("混合模式时间线");
+  const videoTrack = empty.tracks.find(
+    (track): track is TimelineVideoTrack => track.kind === "video",
+  );
+  if (!videoTrack) throw new Error("video track missing");
+  const data: TimelineNodeData = {
+    ...empty,
+    sources: [{
+      id: "tl-source",
+      src: `1/aa/${"a".repeat(64)}.mp4`,
+      label: "素材",
+      kind: "video",
+      duration: 2,
+      hasAudio: false,
+      channels: 0,
+      width: 1920,
+      height: 1080,
+    }],
+    tracks: empty.tracks.map((track) => track === videoTrack
+      ? {
+          ...videoTrack,
+          clips: [{
+            id: "tl-clip",
+            sourceId: "tl-source",
+            start: 0,
+            in: 0,
+            out: 2,
+            volume: 1,
+            transform: createTimelineClipTransform(),
+            opacity: 1,
+            blendMode,
+          }],
+        }
+      : track),
+  };
+  return { id, type: NODE_TYPE.TIMELINE, position: { x: 0, y: 0 }, data } as AnyNode;
+}
+
+/** 从时间线节点数据中读取首个可视片段的混合模式 */
+function timelineBlendModeOf(node: AnyNode): TimelineVisualClip["blendMode"] {
+  const data = node.data as TimelineNodeData;
+  const clip = data.tracks.flatMap((track) => (track.kind === "video" ? track.clips : []))[0];
+  if (!clip) throw new Error("visual clip missing");
+  return clip.blendMode;
+}
 
 /** 画布初始状态：图片A(0,0) → 图片B(200,0)；图片A → 视频A(0,200) → 文本C(200,200) */
 function seedCanvas(): void {
@@ -266,6 +324,43 @@ describe("复制：捕获任一端在选中集内的连线", () => {
     (clip.nodes[0].data as { genSettings: { refOrder: string[] } }).genSettings.refOrder.push("x");
     const live = useCanvasStore.getState().nodes[0].data as { genSettings: { refOrder: string[] } };
     expect(live.genSettings.refOrder).not.toContain("x");
+  });
+});
+
+describe("时间线节点复制粘贴保留片段混合模式", () => {
+  it("复制写入的内部快照与系统载荷都保留模式，粘贴后副本保持", () => {
+    const original = timelineNodeWithBlendMode("tl", "screen");
+    useCanvasStore.setState({ nodes: [original], edges: [] });
+    select("tl");
+    const { write } = stubSystemClipboard();
+
+    expect(createAndCopySelection()).toBe(true);
+    // 内部剪贴板：粘贴副本使用规范快照。
+    expect(timelineBlendModeOf(useSelectionStore.getState().clipboard!.nodes[0] as AnyNode))
+      .toBe("screen");
+    // 系统载荷：跨标签页粘贴同样保留模式。
+    const payload = systemPayloadOf(writtenItem(write));
+    expect(timelineBlendModeOf(payload.nodes[0] as unknown as AnyNode)).toBe("screen");
+
+    expect(pasteClipboard({ x: 100, y: 100 })).toBe(true);
+    const pasted = useCanvasStore.getState().nodes.find(
+      (node) => node.id !== "tl" && node.type === NODE_TYPE.TIMELINE,
+    );
+    if (!pasted) throw new Error("pasted timeline missing");
+    expect(timelineBlendModeOf(pasted)).toBe("screen");
+  });
+
+  it("创建副本保留非 normal 模式", () => {
+    useCanvasStore.setState({ nodes: [timelineNodeWithBlendMode("tl", "luminosity")], edges: [] });
+    select("tl");
+
+    expect(duplicateSelection()).toBe(true);
+
+    const copy = useCanvasStore.getState().nodes.findLast(
+      (node) => node.id !== "tl" && node.type === NODE_TYPE.TIMELINE,
+    );
+    if (!copy) throw new Error("duplicated timeline missing");
+    expect(timelineBlendModeOf(copy)).toBe("luminosity");
   });
 });
 

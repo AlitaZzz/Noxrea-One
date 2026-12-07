@@ -2383,4 +2383,66 @@ describe("可视片段混合模式", () => {
       },
     ])).toEqual({ ok: false, reason: "track-missing" });
   });
+
+  it("跨轨移动保留混合模式（素材放置与整组拖动路径）", () => {
+    const { data, videoTrackId, ids } = withVisualClips(2, 10);
+    const [first, second] = visualClipsOf(data, videoTrackId);
+    const masked = expectOk(setVisualClipProperties(data, [
+      {
+        trackId: videoTrackId,
+        clipId: ids[0],
+        transform: first!.transform,
+        opacity: first!.opacity,
+        blendMode: "color-burn",
+      },
+      {
+        trackId: videoTrackId,
+        clipId: ids[1],
+        transform: second!.transform,
+        opacity: second!.opacity,
+        blendMode: "hue",
+      },
+    ]));
+
+    const overlay = expectOk(addTimelineTrack(masked.data, "video"));
+    const overlayTrack = overlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    );
+    if (!overlayTrack) throw new Error("overlay track missing");
+
+    // 素材放置路径：单段跨轨。
+    const movedSingle = expectOk(moveClipToTrack(
+      overlay.data,
+      videoTrackId,
+      ids[0],
+      overlayTrack.id,
+      { kind: "video", targetIndex: 0, start: 0 },
+    ));
+    expect(
+      visualClipsOf(movedSingle.data, overlayTrack.id)
+        .find((clip) => clip.id === ids[0])?.blendMode,
+    ).toBe("color-burn");
+
+    // 整组拖动路径：另一段跨到新覆盖轨，两个片段各自保留模式。
+    const secondOverlay = expectOk(addTimelineTrack(movedSingle.data, "video"));
+    const secondOverlayTrack = secondOverlay.data.tracks
+      .filter((track) => track.kind === "video" && track.role === "overlay")
+      .at(-1);
+    if (!secondOverlayTrack) throw new Error("second overlay track missing");
+    const movedGroup = expectOk(moveClipsToTrack(
+      secondOverlay.data,
+      [{ trackId: videoTrackId, clipId: ids[1] }],
+      secondOverlayTrack.id,
+      { kind: "video", targetIndex: 0, start: 0 },
+    ));
+    expect(
+      visualClipsOf(movedGroup.data, secondOverlayTrack.id)
+        .find((clip) => clip.id === ids[1])?.blendMode,
+    ).toBe("hue");
+    expect(
+      visualClipsOf(movedGroup.data, overlayTrack.id)
+        .find((clip) => clip.id === ids[0])?.blendMode,
+    ).toBe("color-burn");
+    expectValid(movedGroup.data);
+  });
 });
