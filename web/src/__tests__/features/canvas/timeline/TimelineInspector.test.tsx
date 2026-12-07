@@ -110,7 +110,7 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     },
     getSourceAudioCommand: () => null,
     onSourceAudio: vi.fn(),
-    visualEditingEnabled: true,
+    visualEditing: "enabled",
     onPreviewVisual: vi.fn(),
     onCommitVisual: vi.fn(),
     onCancelVisual: vi.fn(),
@@ -606,7 +606,7 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
   });
 
   it("播放中混合模式选择禁用", () => {
-    visualSetup({ visualEditingEnabled: false });
+    visualSetup({ visualEditing: "playing" });
     openTab("混合");
     expect(screen.getByRole("combobox", { name: "混合模式" })).toBeDisabled();
   });
@@ -661,14 +661,26 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     expect(positionY.value).toBe("-5");
   });
 
-  it("只读时字段禁用并在两个视觉页签展示说明", () => {
-    visualSetup({ visualEditingEnabled: false });
+  it("只读时字段禁用，并按禁用原因展示对应说明", () => {
+    const { rerenderInspector } = visualSetup({ visualEditing: "playing" });
     expect(screen.getByRole("spinbutton", { name: "位置 X" })).toBeDisabled();
     expect(screen.getByText("播放中视觉属性只读，暂停后可编辑。")).toBeTruthy();
 
     openTab("混合");
     expect(screen.getByRole("spinbutton", { name: "不透明度 (%)" })).toBeDisabled();
     expect(screen.getByText("播放中视觉属性只读，暂停后可编辑。")).toBeTruthy();
+
+    rerenderInspector({ visualEditing: "exporting" });
+    expect(screen.getByText("导出中视觉属性只读，导出完成后可编辑。")).toBeTruthy();
+    expect(screen.queryByText("播放中视觉属性只读，暂停后可编辑。")).toBeNull();
+
+    rerenderInspector({ visualEditing: "gesture" });
+    expect(screen.getByText("预览调整中视觉属性只读。")).toBeTruthy();
+    expect(screen.queryByText("导出中视觉属性只读，导出完成后可编辑。")).toBeNull();
+
+    rerenderInspector({ visualEditing: "enabled" });
+    expect(screen.getByRole("spinbutton", { name: "不透明度 (%)" })).not.toBeDisabled();
+    expect(screen.queryByText("预览调整中视觉属性只读。")).toBeNull();
   });
 
   it("非默认值显示重置按钮，点击提交默认值", () => {
@@ -755,7 +767,7 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
 
     positionX.focus();
     fireEvent.change(positionX, { target: { value: "20" } });
-    rerenderInspector({ visualEditingEnabled: false });
+    rerenderInspector({ visualEditing: "playing" });
 
     expect(onCancelVisual).toHaveBeenCalled();
     expect(onCommitVisual).not.toHaveBeenCalled();

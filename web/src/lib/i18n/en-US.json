@@ -1294,7 +1294,9 @@
         "color": "Color",
         "luminosity": "Luminosity"
       },
-      "visualReadonly": "Visual properties are read-only during playback.",
+      "visualReadonlyPlaying": "Visual properties are read-only during playback. Pause to edit.",
+      "visualReadonlyExporting": "Visual properties are read-only during export. They become editable once the export finishes.",
+      "visualReadonlyGesture": "Visual properties are read-only while adjusting the preview.",
       "resetField": "Reset {{label}}",
       "scrubField": "Drag to adjust {{label}}",
       "layerOrder": "Layer order",

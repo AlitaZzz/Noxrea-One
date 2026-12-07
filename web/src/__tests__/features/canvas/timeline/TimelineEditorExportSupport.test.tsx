@@ -213,7 +213,8 @@ describe("编辑器只读绑定（导出期间）", () => {
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByText("common.confirm"));
     await waitFor(() => expect(blend).toBeDisabled());
-    expect(screen.getByText("timeline.inspector.visualReadonly")).toBeTruthy();
+    expect(screen.getByText("timeline.inspector.visualReadonlyExporting")).toBeTruthy();
+    expect(screen.queryByText("timeline.inspector.visualReadonlyPlaying")).toBeNull();
 
     // 导出完成后恢复可编辑
     resolvePrepare({
@@ -223,5 +224,6 @@ describe("编辑器只读绑定（导出期间）", () => {
       duration: 2,
     });
     await waitFor(() => expect(blend).not.toBeDisabled());
+    expect(screen.queryByText("timeline.inspector.visualReadonlyExporting")).toBeNull();
   });
 });

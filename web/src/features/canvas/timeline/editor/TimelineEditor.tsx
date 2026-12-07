@@ -200,7 +200,7 @@ import {
   type SourceSelection,
 } from "./source-placement";
 import { TimelineHeader } from "./TimelineHeader";
-import { TimelineInspector } from "./TimelineInspector";
+import { TimelineInspector, type TimelineVisualEditingState } from "./TimelineInspector";
 import { TimelineRatioMenu } from "./TimelineRatioMenu";
 import { TimelineSourceBin } from "./TimelineSourceBin";
 import { TimelineTracks, type TimelineViewportController } from "./TimelineTracks";
@@ -2562,6 +2562,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     && !previewGestureActive
     && exportStatus === "supported"
     && exportPlan.ok;
+  // 只读提示按禁用原因区分：导出期间暂停或结束手势都不能恢复编辑，优先报告导出。
+  const visualEditingState: TimelineVisualEditingState = exporting
+    ? "exporting"
+    : playing
+      ? "playing"
+      : previewGestureActive
+        ? "gesture"
+        : "enabled";
   // 禁用原因与启用条件同源：导出按钮当前不可点击时，用户必须能读到为什么
   const exportDisabledReason = previewGestureActive
     ? t("timeline.preview.finishTransform")
@@ -2905,7 +2913,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     selection={activeSelection}
                     selectedTrackId={activeSelectedTrackId}
                     volumePreviewStore={volumePreviewStore}
-                    visualEditingEnabled={!playing && !exporting && !previewGestureActive}
+                    visualEditing={visualEditingState}
                     onPreviewVisual={previewVisualProperties}
                     onCommitVisual={commitVisualProperties}
                     onCancelVisual={cancelVisualPreview}

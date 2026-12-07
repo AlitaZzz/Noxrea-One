@@ -1294,7 +1294,9 @@
         "color": "颜色",
         "luminosity": "明度"
       },
-      "visualReadonly": "播放中视觉属性只读，暂停后可编辑。",
+      "visualReadonlyPlaying": "播放中视觉属性只读，暂停后可编辑。",
+      "visualReadonlyExporting": "导出中视觉属性只读，导出完成后可编辑。",
+      "visualReadonlyGesture": "预览调整中视觉属性只读。",
       "resetField": "重置{{label}}",
       "scrubField": "拖动调整{{label}}",
       "layerOrder": "图层顺序",

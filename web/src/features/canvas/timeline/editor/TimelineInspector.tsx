@@ -56,6 +56,15 @@ import { InspectorSection } from "./inspector/InspectorSection";
 import { BlendModeField, OpacityField, TransformFields } from "./inspector/VisualFields";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 
+/** 视觉字段编辑状态：enabled 可编辑；其余值表示禁用原因 */
+export type TimelineVisualEditingState = "enabled" | "playing" | "exporting" | "gesture";
+
+const VISUAL_READONLY_HINT_KEYS: Record<Exclude<TimelineVisualEditingState, "enabled">, string> = {
+  playing: "timeline.inspector.visualReadonlyPlaying",
+  exporting: "timeline.inspector.visualReadonlyExporting",
+  gesture: "timeline.inspector.visualReadonlyGesture",
+};
+
 export interface TimelineInspectorProps {
   data: TimelineNodeData;
   selection: readonly TimelineClipRef[];
@@ -71,8 +80,8 @@ export interface TimelineInspectorProps {
   /** 原声分离/恢复与工具栏、右键菜单共用同一命令判定 */
   getSourceAudioCommand: (trackId: string, clipId: string) => TimelineSourceAudioUiCommand | null;
   onSourceAudio: (trackId: string, clipId: string) => void;
-  /** 暂停且未导出、未处于预览手势时为 true；播放中视觉字段只读 */
-  visualEditingEnabled: boolean;
+  /** 视觉字段编辑状态；非 enabled 时按原因显示对应只读提示 */
+  visualEditing: TimelineVisualEditingState;
   onPreviewVisual: (
     trackId: string,
     clipId: string,
@@ -570,9 +579,11 @@ export function TimelineInspector(props: TimelineInspectorProps) {
   const tabs = TAB_ORDER[clipKind];
   const storedTab = activeTabs[clipKind];
   const activeTab = tabs.includes(storedTab) ? storedTab : DEFAULT_TABS[clipKind];
-  const readonlyHint = props.visualEditingEnabled ? null : (
+  const editingState = props.visualEditing;
+  const visualEditingEnabled = editingState === "enabled";
+  const readonlyHint = editingState === "enabled" ? null : (
     <p className="text-xs text-muted-foreground">
-      {t("timeline.inspector.visualReadonly")}
+      {t(VISUAL_READONLY_HINT_KEYS[editingState])}
     </p>
   );
   const visualFields = isVisualClip(clip)
@@ -580,7 +591,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
         transform: clip.transform,
         opacity: clip.opacity,
         blendMode: clip.blendMode,
-        editable: props.visualEditingEnabled,
+        editable: visualEditingEnabled,
         onPreview: (
           transform: TimelineClipTransform,
           opacity: number,
