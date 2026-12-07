@@ -405,6 +405,8 @@ export function TimelineInspector(props: TimelineInspectorProps) {
   const { t } = useTranslation();
   const { data, selection } = props;
   const [activeTabs, setActiveTabs] = useState<Record<InspectorKind, InspectorTabId>>(DEFAULT_TABS);
+  // 等比联动为编辑器会话内的 UI 状态，不按片段记忆，也不写入文档/历史/存储。
+  const [scaleLinked, setScaleLinked] = useState(true);
   const sourceById = sourceMap(data.sources);
   // 主片段是集合末项；失效引用由父级过滤，这里只做一次防御性解析。
   const primaryRef = selection.length > 0 ? selection[selection.length - 1] : undefined;
@@ -611,7 +613,13 @@ export function TimelineInspector(props: TimelineInspectorProps) {
       case "transform":
         return (
           <InspectorSection title={t("timeline.inspector.transform")}>
-            {visualFields && <TransformFields {...visualFields} />}
+            {visualFields && (
+              <TransformFields
+                {...visualFields}
+                scaleLinked={scaleLinked}
+                onScaleLinkedChange={setScaleLinked}
+              />
+            )}
             {readonlyHint}
           </InspectorSection>
         );

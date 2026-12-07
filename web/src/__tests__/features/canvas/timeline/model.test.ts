@@ -280,13 +280,19 @@ describe("parseTimelineData", () => {
       blendMode: "normal",
     };
     expect(parseTimelineData(build(valid)).ok).toBe(true);
+    for (const scale of [0.01, 5]) {
+      expect(parseTimelineData(build({
+        ...valid,
+        transform: { ...createTimelineClipTransform(), scaleX: scale, scaleY: scale },
+      })).ok).toBe(true);
+    }
 
     for (const transform of [
       undefined,
       { ...createTimelineClipTransform(), positionX: 100_001 },
       { ...createTimelineClipTransform(), positionY: -100_001 },
       { ...createTimelineClipTransform(), scaleX: 0 },
-      { ...createTimelineClipTransform(), scaleY: 1001 },
+      { ...createTimelineClipTransform(), scaleY: 5.01 },
       { ...createTimelineClipTransform(), rotate: -180 },
       { ...createTimelineClipTransform(), rotate: 181 },
       { ...createTimelineClipTransform(), scaleX: Number.NaN },

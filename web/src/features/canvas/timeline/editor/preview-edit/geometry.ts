@@ -6,7 +6,11 @@
  * - 元素以基础矩形中心 + position 为中心，绕自身中心缩放/旋转；
  * - 屏幕坐标是画布 CSS 矩形内的像素，`spaceScale = css 宽 / 文档宽`。
  */
-import type { TimelineClipTransform } from "@/features/canvas/timeline/model";
+import {
+  TIMELINE_TRANSFORM_SCALE_MAX,
+  TIMELINE_TRANSFORM_SCALE_MIN,
+  type TimelineClipTransform,
+} from "@/features/canvas/timeline/model";
 import { containRect, type PreviewFrameRect } from "@/features/canvas/timeline/preview/frame";
 
 export interface PreviewPoint {
@@ -366,7 +370,8 @@ export function scaleTransform(
   factorX: number,
   factorY: number,
 ): TimelineClipTransform {
-  const clampScale = (value: number): number => Math.min(1000, Math.max(0.01, value));
+  const clampScale = (value: number): number =>
+    Math.min(TIMELINE_TRANSFORM_SCALE_MAX, Math.max(TIMELINE_TRANSFORM_SCALE_MIN, value));
   return {
     ...start,
     scaleX: clampScale(start.scaleX * factorX),

@@ -153,11 +153,12 @@ import { FilmstripRuntimeProvider, useFilmstripRuntimeInstance } from "./filmstr
 import {
   clampSeconds,
   formatTimelineTime,
+  TIMELINE_ASSET_PANEL_MIN_SIZE,
   TIMELINE_DEFAULT_PX_PER_SECOND,
   TIMELINE_GUTTER_PX,
+  TIMELINE_INSPECTOR_MIN_SIZE,
   TIMELINE_SIDE_PANEL_DEFAULT_SIZE,
   TIMELINE_SIDE_PANEL_MAX_SIZE,
-  TIMELINE_SIDE_PANEL_MIN_SIZE,
   TIMELINE_SPLITTER_SIZE,
   timelineSpanSeconds,
 } from "./geometry";
@@ -2671,7 +2672,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     <ResizablePanel
                       id="timeline-assets"
                       defaultSize={TIMELINE_SIDE_PANEL_DEFAULT_SIZE}
-                      minSize={TIMELINE_SIDE_PANEL_MIN_SIZE}
+                      minSize={TIMELINE_ASSET_PANEL_MIN_SIZE}
                       maxSize={TIMELINE_SIDE_PANEL_MAX_SIZE}
                           groupResizeBehavior="preserve-pixel-size"
                       className="h-full min-h-0"
@@ -2903,7 +2904,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                 <ResizablePanel
                   id="timeline-inspector"
                   defaultSize={TIMELINE_SIDE_PANEL_DEFAULT_SIZE}
-                  minSize={TIMELINE_SIDE_PANEL_MIN_SIZE}
+                  minSize={TIMELINE_INSPECTOR_MIN_SIZE}
                   maxSize={TIMELINE_SIDE_PANEL_MAX_SIZE}
                   className="h-full min-h-0"
                   style={{ overflow: "hidden" }}

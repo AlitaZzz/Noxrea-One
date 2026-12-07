@@ -40,6 +40,7 @@ import {
   Image as LucideImage,
   Info as LucideInfo,
   Italic as LucideItalic,
+  Link2 as LucideLink2,
   List as LucideList,
   ListOrdered as LucideListOrdered,
   LoaderCircle,
@@ -266,6 +267,7 @@ const FontSizeOutlined = adaptIcon(LucideType);
 const FullscreenOutlined = adaptIcon(LucideMaximize);
 const InfoCircleOutlined = adaptIcon(LucideInfo);
 const LeftOutlined = adaptIcon(LucideChevronLeft);
+const LinkOutlined = adaptIcon(LucideLink2);
 const LockOutlined = adaptIcon(LucideLock);
 const MinusOutlined = adaptIcon(LucideMinus);
 const PartitionOutlined = adaptIcon(LucideWaypoints);
@@ -321,7 +323,7 @@ export {
   DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
-  Heading3, InfoCircleOutlined, Italic, LeftOutlined, List, ListOrdered, LockOutlined, Minus,
+  Heading3, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
   MinusOutlined, PartitionOutlined, PauseCircleFilled, PauseOutlined, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,

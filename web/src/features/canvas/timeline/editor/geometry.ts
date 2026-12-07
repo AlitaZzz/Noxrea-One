@@ -47,9 +47,12 @@ export const TIMELINE_HEADER_HEIGHT = 48;
 export const TIMELINE_SPLITTER_SIZE = 6;
 export const TIMELINE_TOOLBAR_HEIGHT = 36;
 export const TIMELINE_TRACK_HEADER_WIDTH = 100;
-/** 两侧面板共用同一套 Resizable 像素约束；字符串避免 v4 把数字按百分比处理。 */
+/** 两侧面板共用默认/最大宽度；字符串避免 v4 把数字按百分比处理。 */
 export const TIMELINE_SIDE_PANEL_DEFAULT_SIZE = "280px";
-export const TIMELINE_SIDE_PANEL_MIN_SIZE = "240px";
+/** 资产栏最小宽度。 */
+export const TIMELINE_ASSET_PANEL_MIN_SIZE = "240px";
+/** 检查器最小宽度：字段内重置需要给数值留出空间，不能沿用资产栏的 240px。 */
+export const TIMELINE_INSPECTOR_MIN_SIZE = "280px";
 export const TIMELINE_SIDE_PANEL_MAX_SIZE = "360px";
 export const TIMELINE_SCROLLBAR_FALLBACK_HEIGHT = 6;
 const TIMELINE_MIN_HEIGHT = 200;

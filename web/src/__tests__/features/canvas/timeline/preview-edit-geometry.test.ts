@@ -206,7 +206,7 @@ describe("预览编辑几何：缩放与旋转", () => {
     expect(scaleTransform(start, 0.001, 2000)).toEqual({
       ...start,
       scaleX: 0.01,
-      scaleY: 1000,
+      scaleY: 5,
     });
   });
 

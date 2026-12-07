@@ -18,14 +18,15 @@ import {
   scrollLeftToReveal,
   secondsFromClientX,
   snapPlacementSeconds,
+  TIMELINE_ASSET_PANEL_MIN_SIZE,
   TIMELINE_DEFAULT_PX_PER_SECOND,
   TIMELINE_FIT_MIN_PX_PER_SECOND,
   TIMELINE_GUTTER_PX,
+  TIMELINE_INSPECTOR_MIN_SIZE,
   TIMELINE_MAX_PX_PER_SECOND,
   TIMELINE_MIN_PX_PER_SECOND,
   TIMELINE_SIDE_PANEL_DEFAULT_SIZE,
   TIMELINE_SIDE_PANEL_MAX_SIZE,
-  TIMELINE_SIDE_PANEL_MIN_SIZE,
   TIMELINE_TRACK_HEADER_WIDTH,
   TIMELINE_TRIM_HANDLE_HIT_WIDTH,
   timelineContentWidth,
@@ -604,10 +605,11 @@ describe("编辑器布局尺寸", () => {
     expect(clampTimelineHeight(600, 400)).toBe(240);
   });
 
-  it("轨道头宽度与两侧面板共用同一套像素约束", () => {
+  it("轨道头与两侧面板宽度约束：资产栏最小 240px，检查器最小 280px", () => {
     expect(TIMELINE_TRACK_HEADER_WIDTH).toBe(100);
     expect(TIMELINE_SIDE_PANEL_DEFAULT_SIZE).toBe("280px");
-    expect(TIMELINE_SIDE_PANEL_MIN_SIZE).toBe("240px");
+    expect(TIMELINE_ASSET_PANEL_MIN_SIZE).toBe("240px");
+    expect(TIMELINE_INSPECTOR_MIN_SIZE).toBe("280px");
     expect(TIMELINE_SIDE_PANEL_MAX_SIZE).toBe("360px");
   });
 });
