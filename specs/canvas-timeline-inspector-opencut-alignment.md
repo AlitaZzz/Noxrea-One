@@ -19,7 +19,7 @@
 ## 非目标
 
 - 不实现关键帧/动画、文本/贴纸/图形/特效元素、变速、蒙版、色彩调整等 OpenCut 能力；这些需要数据模型与渲染管线另行立项。
-- 混合模式（blend mode）的完整业务能力不在本次检查器 UI 对齐的范围内：OpenCut 的 blendMode 已静态核实为端到端可用；本项目扩展由独立 Spec `specs/canvas-timeline-blend-mode.md` 承接（状态「已确认」），覆盖数据模型、预览合成与导出。
+- 混合模式（blend mode）的完整业务能力不在本次检查器 UI 对齐的范围内：OpenCut 的 blendMode 已静态核实为端到端可用；本项目扩展由独立 Spec `specs/canvas-timeline-blend-mode.md` 承接（状态「已实现」，2026-12-07），覆盖数据模型、预览合成与导出。
 - 不修改时间线文档模型、schema、操作函数、导出、预览合成、音频排程、服务端与持久化。
 - 不改变检查器面板宽度与折叠规则：仍为默认 280px、240–360px、常驻挂载、无折叠按钮（`canvas-timeline-node.md` 10.8.6）。
 - 不改变预览手势、键盘快捷键、工具栏或轨道区交互。
@@ -137,7 +137,7 @@
 5. 若仅新增下拉框而不改模型与渲染，会产生「可选择但预览/导出无效」的假功能，违反本 Spec 的目标与项目根因修复原则。
 6. 影响面盘点显示这不是单一 UI 字段：`operations.ts` 的写入/新增/拆分、`playback-engine/*` 的结构指纹与目标、`compositor/types.ts` + 两个 backend + 去重键、`editor/preview-descriptor.ts` 与预览覆盖层、`export/render.ts`、i18n 以及对应测试都必须同步；共享映射应只定义一次，避免预览/导出分叉。
 
-已确认方案：**单独扩展时间线 blendMode 能力**，独立 Spec [`specs/canvas-timeline-blend-mode.md`](canvas-timeline-blend-mode.md)（状态「已确认」，用户 2026-12-07 按 1A、2A、Canvas2D 基准确认）；不在此 Spec 内直接实现。范围为可视片段（视频/图片）新增持久化 `blendMode`（默认 `normal`），覆盖模型/schema、解析校验、操作/历史/剪贴板、预览目标与描述符（含结构指纹、预览覆盖层、compositor 去重键）、Canvas2D 与 WebGL2 backend、导出绘制、检查器 select、i18n 与测试。由于本项目预览 compositor 与导出 `drawVisualLayer` 是两条独立绘制路径，先把模式数值与混合语义抽成单一共享契约，再由两端消费，避免预览/导出口径漂移；WebGL2 保持现有预乘 alpha 位图契约。schema 采用 v6 严格拒绝 v5 及更早；WebGL2 采用 shader + ping-pong 离屏纹理，`normal` 保持快速路径。此方案超出当前「检查器 UI 对齐」范围，由独立 Spec 的验收标准约束。
+已确认方案：**单独扩展时间线 blendMode 能力**，独立 Spec [`specs/canvas-timeline-blend-mode.md`](canvas-timeline-blend-mode.md)（状态「已实现」；用户 2026-12-07 按 1A、2A、Canvas2D 基准确认，并确认验收设为「已实现」）；不在此 Spec 内直接实现。范围为可视片段（视频/图片）新增持久化 `blendMode`（默认 `normal`），覆盖模型/schema、解析校验、操作/历史/剪贴板、预览目标与描述符（含结构指纹、预览覆盖层、compositor 去重键）、Canvas2D 与 WebGL2 backend、导出绘制、检查器 select、i18n 与测试。由于本项目预览 compositor 与导出 `drawVisualLayer` 是两条独立绘制路径，先把模式数值与混合语义抽成单一共享契约，再由两端消费，避免预览/导出口径漂移；WebGL2 保持现有预乘 alpha 位图契约。schema 采用 v6 严格拒绝 v5 及更早；WebGL2 采用 shader + ping-pong 离屏纹理，`normal` 保持快速路径。此方案超出当前「检查器 UI 对齐」范围，由独立 Spec 的验收标准约束。
 
 ## 已确认决策（2026-12-06 用户确认，按推荐）
 

@@ -2,13 +2,15 @@
 /** 导出能力探测三态：10.25 待确认前的唯一自动化约束（探测失败不得并入 unsupported） */
 import "@/lib/i18n/config";
 
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const { checkTimelineExportSupport } = vi.hoisted(() => ({
+const { checkTimelineExportSupport, prepareTimelineExport, renderTimelineExport } = vi.hoisted(() => ({
   checkTimelineExportSupport: vi.fn(),
+  prepareTimelineExport: vi.fn(),
+  renderTimelineExport: vi.fn(),
 }));
 
 vi.mock("react-i18next", async (importOriginal) => ({
@@ -38,6 +40,8 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
 vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),
   checkTimelineExportSupport,
+  prepareTimelineExport,
+  renderTimelineExport,
 }));
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
@@ -117,6 +121,8 @@ async function exportButton(): Promise<HTMLElement> {
 beforeEach(() => {
   checkTimelineExportSupport.mockReset();
   checkTimelineExportSupport.mockResolvedValue(false);
+  prepareTimelineExport.mockReset();
+  renderTimelineExport.mockReset();
   useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
   useCanvasStore.setState({ nodes: [] });
 });
@@ -178,5 +184,44 @@ describe("TimelineEditor 导出能力探测三态（10.25，实现先行待用�
     await waitFor(() => expect(button).not.toBeDisabled());
     expect(screen.queryByText("timeline.export.probeFailed")).toBeNull();
     expect(screen.queryByText("timeline.export.unsupported")).toBeNull();
+  });
+});
+
+describe("编辑器只读绑定（导出期间）", () => {
+  it("导出进行中检查器视觉属性禁用，导出完成后恢复可编辑", async () => {
+    checkTimelineExportSupport.mockResolvedValue(["1080p"]);
+    let resolvePrepare!: (plan: unknown) => void;
+    prepareTimelineExport.mockImplementation(
+      () => new Promise((resolve) => { resolvePrepare = resolve; }),
+    );
+    renderTimelineExport.mockResolvedValue({ key: "export-key", size: 1 });
+    mountEditor();
+
+    // 素材箱「+」添加的片段成为当前选中项，检查器进入片段编辑态
+    const add = screen.getAllByRole("button")
+      .find((candidate) => candidate.getAttribute("aria-label") === "timeline.bin.add");
+    expect(add).toBeTruthy();
+    fireEvent.click(add as HTMLElement, { detail: 1 });
+    await waitFor(() => expect(document.querySelectorAll("[data-clip-id]").length).toBeGreaterThan(0));
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "timeline.inspector.blending" }), { button: 0 });
+    const blend = await screen.findByRole("combobox", { name: "timeline.inspector.blendModeLabel" });
+    expect(blend).not.toBeDisabled();
+
+    // 导出准备挂起：exporting 保持为 true，只读绑定必须立即生效
+    const trigger = await exportButton();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByText("common.confirm"));
+    await waitFor(() => expect(blend).toBeDisabled());
+    expect(screen.getByText("timeline.inspector.visualReadonly")).toBeTruthy();
+
+    // 导出完成后恢复可编辑
+    resolvePrepare({
+      data: timelineData(),
+      width: 1080,
+      height: 1920,
+      duration: 2,
+    });
+    await waitFor(() => expect(blend).not.toBeDisabled());
   });
 });
