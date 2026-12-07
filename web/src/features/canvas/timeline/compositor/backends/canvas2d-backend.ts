@@ -2,6 +2,7 @@
  * Canvas2D 降级后端：与 WebGL2 backend 共享 descriptor 和语义。
  * descriptor 逻辑坐标 → backing 像素按 canvas/descriptor 比例映射，不假定 DPR。
  */
+import { setCanvasCompositeOperation } from "../../blend-mode";
 import type { Canvas2DCompositorOptions, CompositorBackend, RenderDescriptor } from "../types";
 import { resizeBackingPixels } from "./backing";
 
@@ -28,12 +29,14 @@ export class Canvas2DBackend implements CompositorBackend {
     const scaleX = descriptor.width > 0 ? canvas.width / descriptor.width : 1;
     const scaleY = descriptor.height > 0 ? canvas.height / descriptor.height : 1;
     context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    context.globalCompositeOperation = "source-over";
     context.clearRect(0, 0, descriptor.width, descriptor.height);
     context.fillStyle = descriptor.background;
     context.fillRect(0, 0, descriptor.width, descriptor.height);
     for (const layer of descriptor.layers) {
       const { targetRect, transform } = layer;
       context.save();
+      setCanvasCompositeOperation(context, layer.blendMode);
       context.globalAlpha = layer.opacity;
       context.translate(
         targetRect.x + targetRect.width / 2 + transform.positionX,

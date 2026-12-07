@@ -77,6 +77,9 @@ import {
 } from "lucide-react";
 import type { ComponentProps, ComponentType } from "react";
 
+import { ArrowExpandIcon } from "./icons/common/ArrowExpandIcon";
+import { RainDropIcon } from "./icons/common/RainDropIcon";
+import { Settings05Icon } from "./icons/common/Settings05Icon";
 import { TrashIcon } from "./icons/common/TrashIcon";
 
 export * from './icons/agent/ArrangeIcon';
@@ -146,11 +149,14 @@ export * from './icons/canvas/UngroupIcon';
 export * from './icons/canvas/VerticalLayoutIcon';
 export * from './icons/canvas/VideoToPromptIcon';
 export * from './icons/canvas/ZoomIcon';
+export * from './icons/common/ArrowExpandIcon';
 export * from './icons/common/ChevronDownIcon';
 export * from './icons/common/EyeIcon';
 export * from './icons/common/EyeOffIcon';
 export * from './icons/common/FilterIcon';
 export * from './icons/common/ManageIcon';
+export * from './icons/common/RainDropIcon';
+export * from './icons/common/Settings05Icon';
 export * from './icons/common/SpinnerIcon';
 export * from './icons/director/DirCameraIcon';
 export * from './icons/director/DirCaretIcon';
@@ -234,12 +240,25 @@ const DeleteNodeIcon = adaptIcon(LucideSquareX);
 function DeleteOutlined({ size = "1em", ...props }: ComponentProps<typeof TrashIcon> & { size?: string | number }) {
   return <TrashIcon width={size} height={size} {...props} />;
 }
+
+// OpenCut 属性面板图标：此处只保留项目自己的 SVG 实现，业务层仍从 AppIcon 获取。
+function InspectorExpandIcon({ size = "1em", ...props }: ComponentProps<typeof ArrowExpandIcon> & { size?: string | number }) {
+  return <ArrowExpandIcon width={size} height={size} {...props} />;
+}
+
+function InspectorBlendIcon({ size = "1em", ...props }: ComponentProps<typeof RainDropIcon> & { size?: string | number }) {
+  return <RainDropIcon width={size} height={size} {...props} />;
+}
+
+function InspectorEmptyIcon({ size = "1em", ...props }: ComponentProps<typeof Settings05Icon> & { size?: string | number }) {
+  return <Settings05Icon width={size} height={size} {...props} />;
+}
 const DownloadOutlined = adaptIcon(LucideDownload);
 const DownOutlined = adaptIcon(LucideChevronDown);
 const EditOutlined = adaptIcon(LucidePencil);
 const EllipsisOutlined = adaptIcon(LucideMoreHorizontal);
 const ExclamationCircleOutlined = adaptIcon(LucideCircleAlert);
-const ExpandOutlined = adaptIcon(LucideMaximize);
+const ExpandOutlined = InspectorExpandIcon;
 const FolderAddOutlined = adaptIcon(LucideFolderPlus);
 const FolderOpenOutlined = adaptIcon(LucideFolderOpen);
 const FolderOutlined = adaptIcon(LucideFolder);
@@ -264,6 +283,7 @@ const RotateRightOutlined = adaptIcon(LucideRotateCw);
 const ScissorOutlined = adaptIcon(LucideScissors);
 const SearchOutlined = adaptIcon(LucideSearch);
 const SelectOutlined = adaptIcon(LucideMousePointer2);
+const SettingOutlined = InspectorEmptyIcon;
 const SnippetsOutlined = adaptIcon(LucideClipboard);
 const StarFilled = adaptIcon(LucideStar);
 const StarOutlined = adaptIcon(LucideStar);
@@ -277,6 +297,7 @@ const VideoCameraOutlined = adaptIcon(LucideVideo);
 const WarningOutlined = adaptIcon(LucideTriangleAlert);
 const ZoomInOutlined = adaptIcon(LucideZoomIn);
 const ZoomOutOutlined = adaptIcon(LucideZoomOut);
+const BlendOutlined = InspectorBlendIcon;
 const Bold = adaptIcon(LucideBold);
 const Copy = adaptIcon(LucideCopy);
 const Crop = adaptIcon(LucideCrop);
@@ -294,7 +315,7 @@ const Type = adaptIcon(LucideType);
 const Wand2 = adaptIcon(LucideWand2);
 
 export {
-  ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, Bold,
+  ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, BlendOutlined, Bold,
   BorderInnerOutlined, BorderOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,
   DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
@@ -304,7 +325,7 @@ export {
   MinusOutlined, PartitionOutlined, PauseCircleFilled, PauseOutlined, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
-  SearchOutlined, SelectOutlined, SnippetsOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
+  SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
   StepForwardOutlined, SwapOutlined, Type, UndoOutlined, UploadOutlined, UserOutlined,
   VideoCameraOutlined, Wand2, WarningOutlined, ZoomInOutlined, ZoomOutOutlined,
 };

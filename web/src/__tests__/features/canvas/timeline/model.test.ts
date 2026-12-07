@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { TIMELINE_BLEND_MODES } from "@/features/canvas/timeline/blend-mode";
 import {
   clipContainsTime,
   clipDuration,
@@ -93,6 +94,7 @@ function videoClip(overrides: Partial<TimelineVisualClip> = {}): TimelineVisualC
     volume: 0,
     transform: createTimelineClipTransform(),
     opacity: 1,
+    blendMode: "normal",
     ...overrides,
   };
 }
@@ -230,25 +232,25 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason(withAudioHidden, "tracks");
   });
 
-  it("新建文档写 schemaVersion 5，只接受 v5，v4 及更早版本整包拒绝", () => {
+  it("新建文档写 schemaVersion 6，只接受 v6，v5 及更早版本整包拒绝", () => {
     const data = createEmptyTimelineData("我的时间线");
-    expect(TIMELINE_SCHEMA_VERSION).toBe(5);
-    expect(data.schemaVersion).toBe(5);
+    expect(TIMELINE_SCHEMA_VERSION).toBe(6);
+    expect(data.schemaVersion).toBe(6);
 
     const parsed = parseTimelineData(data);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.data.schemaVersion).toBe(5);
+    expect(parsed.data.schemaVersion).toBe(6);
     expect(parsed.data.tracks.map((track) => track.kind)).toEqual(["video", "audio"]);
     expect(parsed.data.tracks[0]).toMatchObject({ kind: "video", role: "primary" });
     expect(parsed.data.label).toBe("我的时间线");
 
-    for (const version of [4, 3, 1, 0, "5", null]) {
+    for (const version of [5, 4, 3, 1, 0, "6", null]) {
       expectRejectedWithReason({ ...data, schemaVersion: version }, "version");
     }
   });
 
-  it("v5 视频源必须持久化正整数显示宽高", () => {
+  it("视频源必须持久化正整数显示宽高", () => {
     expect(parseTimelineData(makeData([videoSource({ width: 1080, height: 1920 })])).ok).toBe(true);
     for (const overrides of [
       { width: 0 },
@@ -262,7 +264,7 @@ describe("parseTimelineData", () => {
     }
   });
 
-  it("v5 可视片段必须持久化合法 transform 与 opacity", () => {
+  it("v6 可视片段必须持久化合法 transform、opacity 与 blendMode", () => {
     const video = videoSource();
     const build = (clip: Record<string, unknown>) =>
       makeData([video], [videoTrack([clip as unknown as TimelineVisualClip])]);
@@ -275,6 +277,7 @@ describe("parseTimelineData", () => {
       volume: 0,
       transform: createTimelineClipTransform(),
       opacity: 1,
+      blendMode: "normal",
     };
     expect(parseTimelineData(build(valid)).ok).toBe(true);
 
@@ -293,13 +296,31 @@ describe("parseTimelineData", () => {
     for (const opacity of [undefined, -0.01, 1.01, Number.NaN]) {
       expectRejectedWithReason(build({ ...valid, opacity }), "tracks");
     }
+    for (const blendMode of [undefined, null, "Normal", "plus_lighter", ""]) {
+      expectRejectedWithReason(build({ ...valid, blendMode }), "tracks");
+    }
   });
 
-  it("音频片段不得携带 transform 或 opacity", () => {
+  it("接受全部 17 种混合模式并原样持久化", () => {
+    const video = videoSource();
+    for (const blendMode of TIMELINE_BLEND_MODES) {
+      const parsed = parseTimelineData(
+        makeData([video], [videoTrack([videoClip({ blendMode })])]),
+      );
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) continue;
+      const track = parsed.data.tracks[0];
+      expect(track.kind).toBe("video");
+      if (track.kind === "video") expect(track.clips[0]!.blendMode).toBe(blendMode);
+    }
+  });
+
+  it("音频片段不得携带 transform、opacity 或 blendMode", () => {
     const audio = audioSource();
     for (const extra of [
       { transform: createTimelineClipTransform() },
       { opacity: 1 },
+      { blendMode: "normal" },
     ]) {
       expectRejectedWithReason(
         makeData([audio], [audioTrack([{
@@ -365,7 +386,7 @@ describe("parseTimelineData", () => {
     const defaultTransform = createTimelineClipTransform();
     const [firstClip, secondClip] = visualTrack.clips;
     expect(Object.keys(firstClip)).toEqual([
-      "id", "sourceId", "start", "in", "out", "volume", "muted", "transform", "opacity",
+      "id", "sourceId", "start", "in", "out", "volume", "muted", "transform", "opacity", "blendMode",
     ]);
     expect(firstClip).toEqual({
       id: "v1",
@@ -377,9 +398,10 @@ describe("parseTimelineData", () => {
       muted: true,
       transform: defaultTransform,
       opacity: 1,
+      blendMode: "normal",
     });
     expect(Object.keys(secondClip)).toEqual([
-      "id", "sourceId", "start", "in", "out", "volume", "transform", "opacity",
+      "id", "sourceId", "start", "in", "out", "volume", "transform", "opacity", "blendMode",
     ]);
     expect(secondClip).toEqual({
       id: "i1",
@@ -390,6 +412,7 @@ describe("parseTimelineData", () => {
       volume: 0,
       transform: defaultTransform,
       opacity: 1,
+      blendMode: "normal",
     });
 
     const parsedAudioClip = parsedAudioTrack.clips[0];
@@ -549,6 +572,7 @@ describe("parseTimelineData", () => {
       makeData([video], [videoTrack([{
         transform: createTimelineClipTransform(),
         opacity: 1,
+        blendMode: "normal",
         ...clip,
       } as unknown as TimelineVisualClip])]);
     expectRejectedWithReason(build({ id: "c1", sourceId: video.id, start: 0, in: 0.01, out: 1, volume: 1 }), "tracks");
@@ -605,6 +629,7 @@ describe("parseTimelineData", () => {
       makeData([image], [videoTrack([{
         transform: createTimelineClipTransform(),
         opacity: 1,
+        blendMode: "normal",
         ...clip,
       } as unknown as TimelineVisualClip])]);
     expect(parseTimelineData(build({ id: "c1", sourceId: image.id, start: 0, in: 0, out: 5, volume: 0 })).ok).toBe(true);
@@ -635,6 +660,7 @@ describe("parseTimelineData", () => {
       expect(track.clips[0].sourceAudioEnabled).toBe(false);
       expect(Object.keys(track.clips[0])).toEqual([
         "id", "sourceId", "start", "in", "out", "volume", "sourceAudioEnabled", "transform", "opacity",
+        "blendMode",
       ]);
     }
 

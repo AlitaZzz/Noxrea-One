@@ -18,6 +18,7 @@ const DEFAULT_TRANSFORM: LayerTransform = {
 function createContext() {
   return {
     globalAlpha: 1,
+    globalCompositeOperation: "source-over",
     fillStyle: "",
     setTransform: vi.fn(),
     clearRect: vi.fn(),
@@ -48,6 +49,7 @@ function descriptor(
   targetRect: VideoLayer["targetRect"],
   transform: LayerTransform = DEFAULT_TRANSFORM,
   opacity = 1,
+  blendMode: VideoLayer["blendMode"] = "normal",
 ): RenderDescriptor {
   return {
     tick: 0,
@@ -63,6 +65,7 @@ function descriptor(
       targetRect,
       transform,
       opacity,
+      blendMode,
       alpha: opacity < 1,
       clipId: "clip",
       trackId: "track",
@@ -111,6 +114,29 @@ describe("Canvas2DBackend 图层绘制（预览编辑 Spec §2.7）", () => {
     );
     expect(context.save).toHaveBeenCalledTimes(1);
     expect(context.restore).toHaveBeenCalledTimes(1);
+  });
+
+  it("每个图层在 save/restore 内应用自己的混合模式", () => {
+    const context = createContext();
+    const applied: string[] = [];
+    context.drawImage.mockImplementation(() => {
+      applied.push(context.globalCompositeOperation);
+    });
+    const backend = new Canvas2DBackend({ canvas: createCanvas(context) });
+    const base = descriptor({ x: 0, y: 0, width: 1920, height: 1080 }, DEFAULT_TRANSFORM, 1, "multiply");
+    const layer = base.layers[0]!;
+
+    backend.render({
+      ...base,
+      layers: [
+        { ...layer, clipId: "bottom", blendMode: "screen" },
+        { ...layer, clipId: "top", blendMode: "normal" },
+      ],
+    });
+
+    expect(applied).toEqual(["screen", "source-over"]);
+    expect(context.save).toHaveBeenCalledTimes(2);
+    expect(context.restore).toHaveBeenCalledTimes(2);
   });
 
   it("调用方给出的 9:16 contain 矩形原样作为元素基础尺寸", () => {

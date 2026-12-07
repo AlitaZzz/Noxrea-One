@@ -1,16 +1,21 @@
 /**
- * 时间线检查器：选中片段时编辑片段音量/静音；选中轨道时编辑轨名、音量/静音
- * 与覆盖轨叠放顺序。主轨固定在底部、不可排序、不可删除；非主轨由模型层在
- * 清空时自动删除，UI 不再提供删除轨道入口。所有提交由父级写入一步本地历史。
+ * 时间线检查器：选中片段时按对象类型提供「变换 / 混合 / 音频 / 信息」页签；
+ * 选中轨道时提供单一「轨道」页签。页签栏固定 40px，内容区独立滚动。
+ * 所有提交由父级写入一步本地历史；播放/导出期间视觉字段只读。
  */
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   ArrowUpOutlined,
+  BlendOutlined,
   DownOutlined,
+  ExpandOutlined,
+  InfoCircleOutlined,
+  PartitionOutlined,
+  SettingOutlined,
   SwapOutlined,
   VolumeMuteIcon,
   VolumeUpIcon,
@@ -20,7 +25,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
   isVisualTrack,
   sourceMap,
@@ -28,9 +35,11 @@ import {
   TIMELINE_CLIP_VOLUME_DB_MIN,
   TIMELINE_FPS,
   type TimelineClip,
+  type TimelineClipLayout,
   type TimelineClipRef,
   type TimelineClipTransform,
   type TimelineNodeData,
+  type TimelineSource,
   type TimelineTrack,
   type TimelineVisualClip,
   trackClipLayouts,
@@ -43,6 +52,8 @@ import {
 } from "../audio/volume";
 import { type ClipVolumePreviewStore, useClipVolumePreview } from "./clip-volume-preview";
 import { formatTimelineTime } from "./geometry";
+import { InspectorSection } from "./inspector/InspectorSection";
+import { BlendModeField, OpacityField, TransformFields } from "./inspector/VisualFields";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 
 export interface TimelineInspectorProps {
@@ -67,12 +78,14 @@ export interface TimelineInspectorProps {
     clipId: string,
     transform: TimelineClipTransform,
     opacity: number,
+    blendMode: TimelineBlendMode,
   ) => void;
   onCommitVisual: (
     trackId: string,
     clipId: string,
     transform: TimelineClipTransform,
     opacity: number,
+    blendMode: TimelineBlendMode,
   ) => void;
   onCancelVisual: () => void;
 }
@@ -195,213 +208,194 @@ function TrackNameEditor({
   );
 }
 
-type VisualFieldKey =
-  | "positionX"
-  | "positionY"
-  | "scaleX"
-  | "scaleY"
-  | "rotate"
-  | "opacityPercent";
+type InspectorKind = "video" | "image" | "audio" | "track";
 
-type VisualDrafts = Record<VisualFieldKey, string>;
+type InspectorTabId = "transform" | "blending" | "audio" | "info" | "track";
 
-const VISUAL_FIELDS: readonly { key: VisualFieldKey; labelKey: string }[] = [
-  { key: "positionX", labelKey: "timeline.inspector.positionX" },
-  { key: "positionY", labelKey: "timeline.inspector.positionY" },
-  { key: "scaleX", labelKey: "timeline.inspector.scaleX" },
-  { key: "scaleY", labelKey: "timeline.inspector.scaleY" },
-  { key: "rotate", labelKey: "timeline.inspector.rotation" },
-  { key: "opacityPercent", labelKey: "timeline.inspector.opacity" },
-];
+const TAB_ORDER: Record<InspectorKind, readonly InspectorTabId[]> = {
+  video: ["transform", "blending", "audio", "info"],
+  image: ["transform", "blending", "info"],
+  audio: ["audio", "info"],
+  track: ["track"],
+};
 
-function formatVisualNumber(value: number): string {
-  const rounded = Math.round(value * 100) / 100;
-  return String(rounded);
+const DEFAULT_TABS: Record<InspectorKind, InspectorTabId> = {
+  video: "transform",
+  image: "transform",
+  audio: "audio",
+  track: "track",
+};
+
+const TAB_LABEL_KEYS: Record<InspectorTabId, string> = {
+  transform: "timeline.inspector.transform",
+  blending: "timeline.inspector.blending",
+  audio: "timeline.inspector.audio",
+  info: "timeline.inspector.info",
+  track: "timeline.inspector.track",
+};
+
+const TAB_ICONS: Record<InspectorTabId, ReactNode> = {
+  transform: <ExpandOutlined className="size-4" />,
+  blending: <BlendOutlined className="size-4" />,
+  audio: <WaveIcon className="size-4" />,
+  info: <InfoCircleOutlined className="size-4" />,
+  track: <PartitionOutlined className="size-4" />,
+};
+
+function InspectorShell({ children, centered = false }: { children: ReactNode; centered?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <Card
+      role="region"
+      aria-label={t("timeline.inspector.title")}
+      className={`flex h-full min-h-0 w-full flex-col overflow-hidden py-0 ${
+        centered ? "items-center justify-center gap-2 px-4 text-center" : "gap-0"
+      }`}
+    >
+      {children}
+    </Card>
+  );
 }
 
-function visualDraftsOf(transform: TimelineClipTransform, opacity: number): VisualDrafts {
-  return {
-    positionX: formatVisualNumber(transform.positionX),
-    positionY: formatVisualNumber(transform.positionY),
-    scaleX: formatVisualNumber(transform.scaleX),
-    scaleY: formatVisualNumber(transform.scaleY),
-    rotate: formatVisualNumber(transform.rotate),
-    opacityPercent: formatVisualNumber(opacity * 100),
-  };
+function InfoRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-start justify-between gap-3 text-xs">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate text-right tabular-nums text-foreground">{value}</span>
+    </div>
+  );
 }
 
-/** 字段级合法范围；非法或越界不更新预览，失焦恢复文档值。 */
-function parseVisualField(key: VisualFieldKey, raw: string): number | null {
-  if (raw.trim() === "") return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return null;
-  switch (key) {
-    case "positionX":
-    case "positionY":
-      return value >= -100_000 && value <= 100_000 ? value : null;
-    case "scaleX":
-    case "scaleY":
-      return value >= 0.01 && value <= 1000 ? value : null;
-    case "rotate":
-      return value > -180 && value <= 180 ? value : null;
-    case "opacityPercent":
-      return value >= 0 && value <= 100 ? value : null;
-  }
-}
-
-function composedVisual(
-  drafts: VisualDrafts,
-): { transform: TimelineClipTransform; opacity: number } | null {
-  const positionX = parseVisualField("positionX", drafts.positionX);
-  const positionY = parseVisualField("positionY", drafts.positionY);
-  const scaleX = parseVisualField("scaleX", drafts.scaleX);
-  const scaleY = parseVisualField("scaleY", drafts.scaleY);
-  const rotate = parseVisualField("rotate", drafts.rotate);
-  const opacityPercent = parseVisualField("opacityPercent", drafts.opacityPercent);
-  if (
-    positionX === null
-    || positionY === null
-    || scaleX === null
-    || scaleY === null
-    || rotate === null
-    || opacityPercent === null
-  ) {
-    return null;
-  }
-  return {
-    transform: { positionX, positionY, scaleX, scaleY, rotate },
-    opacity: opacityPercent / 100,
-  };
-}
-
-function sameVisual(
-  left: { transform: TimelineClipTransform; opacity: number },
-  transform: TimelineClipTransform,
-  opacity: number,
-): boolean {
-  return left.opacity === opacity
-    && left.transform.positionX === transform.positionX
-    && left.transform.positionY === transform.positionY
-    && left.transform.scaleX === transform.scaleX
-    && left.transform.scaleY === transform.scaleY
-    && left.transform.rotate === transform.rotate;
-}
-
-/**
- * 视觉变换字段：合法输入实时预览，Enter/失焦提交一步历史，Escape 恢复；
- * 单位与文档契约一致（位置为画布像素、缩放倍数、旋转度、不透明度百分比）。
- */
-function VisualFields({
-  transform,
-  opacity,
-  editable,
-  onPreview,
-  onCommit,
-  onCancel,
+function ClipInfoSection({
+  clip,
+  clipTrack,
+  clipSource,
+  clipLayout,
 }: {
-  transform: TimelineClipTransform;
-  opacity: number;
-  editable: boolean;
-  onPreview: (transform: TimelineClipTransform, opacity: number) => void;
-  onCommit: (transform: TimelineClipTransform, opacity: number) => void;
-  onCancel: () => void;
+  clip: TimelineClip;
+  clipTrack: TimelineTrack;
+  clipSource: TimelineSource | undefined;
+  clipLayout: TimelineClipLayout | null;
 }) {
   const { t } = useTranslation();
-  const [drafts, setDrafts] = useState<VisualDrafts>(() => visualDraftsOf(transform, opacity));
-  const [syncedFrom, setSyncedFrom] = useState({
-    transform,
-    opacity,
-  });
-  const [lastEditable, setLastEditable] = useState(editable);
-  const cancelledRef = useRef(false);
-  if (
-    syncedFrom.transform !== transform
-    || syncedFrom.opacity !== opacity
-  ) {
-    setSyncedFrom({ transform, opacity });
-    setDrafts(visualDraftsOf(transform, opacity));
-  }
-  // 播放/导出使字段只读时丢弃未提交草稿，恢复可编辑后显示文档值。
-  if (lastEditable !== editable) {
-    setLastEditable(editable);
-    setSyncedFrom({ transform, opacity });
-    setDrafts(visualDraftsOf(transform, opacity));
-  }
+  const typeLabel = clipSource
+    ? clipTrack.kind === "audio" && clipSource.kind === "video"
+      // 音频轨上的视频源片段按轨道角色展示，不显示成普通视频片段
+      ? t("timeline.inspector.videoSourceAudio")
+      : t(`timeline.sourceKind.${clipSource.kind}`)
+    : t("timeline.inspector.missingSource");
 
-  const commit = (): void => {
-    // 只读切换导致的失焦不提交；Escape 取消已由事件处理器标记。
-    if (!editable || cancelledRef.current) {
-      cancelledRef.current = false;
-      return;
-    }
-    const composed = composedVisual(drafts);
-    if (!composed) {
-      setDrafts(visualDraftsOf(transform, opacity));
-      onCancel();
-      return;
-    }
-    if (sameVisual(composed, transform, opacity)) {
-      onCancel();
-      return;
-    }
-    onCommit(composed.transform, composed.opacity);
-  };
+  return (
+    <InspectorSection title={t("timeline.inspector.info")}>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">{t("timeline.inspector.source")}</span>
+          {clipSource ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <p className="truncate text-sm text-foreground">{clipSource.label}</p>
+              </TooltipTrigger>
+              <TooltipContent side="left">{clipSource.label}</TooltipContent>
+            </Tooltip>
+          ) : (
+            <p className="truncate text-sm text-foreground">
+              {t("timeline.inspector.missingSource")}
+            </p>
+          )}
+        </div>
+        <InfoRow label={t("timeline.inspector.type")} value={typeLabel} />
+        <InfoRow
+          label={t("timeline.inspector.start")}
+          value={clipLayout ? formatTimelineTime(clipLayout.startTick / TIMELINE_FPS) : "—"}
+        />
+        {clipSource?.kind !== "image" && (
+          <>
+            <InfoRow label={t("timeline.inspector.in")} value={formatTimelineTime(clip.in)} />
+            <InfoRow label={t("timeline.inspector.out")} value={formatTimelineTime(clip.out)} />
+          </>
+        )}
+        <InfoRow
+          label={t("timeline.inspector.duration")}
+          value={clipLayout ? formatTimelineTime(clipLayout.durationTicks / TIMELINE_FPS) : "—"}
+        />
+      </div>
+    </InspectorSection>
+  );
+}
 
-  const change = (key: VisualFieldKey, raw: string): void => {
-    cancelledRef.current = false;
-    const next = { ...drafts, [key]: raw };
-    setDrafts(next);
-    const composed = composedVisual(next);
-    if (composed) onPreview(composed.transform, composed.opacity);
+function InspectorTabs({
+  tabs,
+  activeTab,
+  onTabChange,
+  renderTab,
+}: {
+  tabs: readonly InspectorTabId[];
+  activeTab: InspectorTabId;
+  onTabChange: (tab: InspectorTabId) => void;
+  renderTab: (tab: InspectorTabId) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const handleValueChange = (value: string): void => {
+    const next = value as InspectorTabId;
+    if (!tabs.includes(next)) return;
+    // 切换页签按失焦语义先提交：焦点仍在数值输入框时先 blur，再卸载页签内容。
+    const activeElement = document.activeElement;
+    if (activeElement instanceof HTMLElement && contentRef.current?.contains(activeElement)) {
+      activeElement.blur();
+    }
+    onTabChange(next);
   };
 
   return (
-    <section className="space-y-2 border-t border-border pt-3">
-      <p className="text-[11px] text-muted-foreground">{t("timeline.inspector.transform")}</p>
-      <div className="grid grid-cols-2 gap-2">
-        {VISUAL_FIELDS.map((field) => (
-          <div key={field.key} className="space-y-1">
-            <span className="block text-[11px] text-muted-foreground">{t(field.labelKey)}</span>
-            <Input
-              aria-label={t(field.labelKey)}
-              aria-invalid={parseVisualField(field.key, drafts[field.key]) === null || undefined}
-              inputMode="decimal"
-              value={drafts[field.key]}
-              disabled={!editable}
-              className="h-8 tabular-nums"
-              onChange={(event) => change(field.key, event.target.value)}
-              onBlur={commit}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commit();
-                  event.currentTarget.blur();
-                  return;
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  cancelledRef.current = true;
-                  setDrafts(visualDraftsOf(transform, opacity));
-                  onCancel();
-                }
-              }}
-            />
-          </div>
+    <Tabs
+      orientation="vertical"
+      value={activeTab}
+      onValueChange={handleValueChange}
+      className="flex h-full min-h-0 w-full gap-0"
+    >
+      <TabsList
+        aria-label={t("timeline.inspector.tabs")}
+        className="h-full w-10 shrink-0 flex-col items-center justify-start gap-1 rounded-none border-r border-border bg-transparent p-1 group-data-vertical/tabs:h-full"
+      >
+        {tabs.map((tab) => {
+          const label = t(TAB_LABEL_KEYS[tab]);
+          return (
+            <Tooltip key={tab}>
+              {/* TooltipTrigger 与 TabsTrigger 都以 data-state 表达状态，直接 asChild
+                  会覆盖页签的 active 状态；用不参与页签语义的 span 承载 Tooltip。 */}
+              <TooltipTrigger asChild>
+                <span className="inline-flex">
+                  <TabsTrigger
+                    value={tab}
+                    aria-label={label}
+                    className="h-8 w-8 flex-none justify-center rounded-md px-0 data-active:bg-secondary data-active:text-foreground group-data-vertical/tabs:w-8 group-data-vertical/tabs:justify-center dark:data-active:bg-secondary dark:data-active:text-foreground"
+                  >
+                    {TAB_ICONS[tab]}
+                  </TabsTrigger>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="right">{label}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </TabsList>
+      <div ref={contentRef} className="min-h-0 min-w-0 flex-1">
+        {tabs.map((tab) => (
+          <TabsContent key={tab} value={tab} className="scrollbar-ui h-full overflow-y-auto">
+            {renderTab(tab)}
+          </TabsContent>
         ))}
       </div>
-      {!editable && (
-        <p className="text-[11px] text-muted-foreground">
-          {t("timeline.inspector.visualReadonly")}
-        </p>
-      )}
-    </section>
+    </Tabs>
   );
 }
 
 export function TimelineInspector(props: TimelineInspectorProps) {
   const { t } = useTranslation();
   const { data, selection } = props;
+  const [activeTabs, setActiveTabs] = useState<Record<InspectorKind, InspectorTabId>>(DEFAULT_TABS);
   const sourceById = sourceMap(data.sources);
   // 主片段是集合末项；失效引用由父级过滤，这里只做一次防御性解析。
   const primaryRef = selection.length > 0 ? selection[selection.length - 1] : undefined;
@@ -441,226 +435,89 @@ export function TimelineInspector(props: TimelineInspectorProps) {
     ? videoTracks.findIndex((candidate) => candidate.id === track.id)
     : -1;
 
-  return (
-  <Card className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0">
-    <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-3 text-xs font-medium text-foreground">
-      <span className="min-w-0 flex-1 truncate">
-        {multiSelect
-          ? t("timeline.inspector.multiSelected", { count: selection.length })
-          : clip
-            ? t("timeline.inspector.clip")
-            : track
-              ? t("timeline.inspector.track")
-              : t("timeline.inspector.title")}
-      </span>
-    </div>
-      <div className="scrollbar-ui min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-3">
-            {!clip && !track && (
-              <p className="pt-6 text-center text-xs text-muted-foreground">
-                {t("timeline.inspector.empty")}
-              </p>
-            )}
+  const selectTab = (kind: InspectorKind, tab: InspectorTabId): void => {
+    setActiveTabs((previous) => (
+      previous[kind] === tab ? previous : { ...previous, [kind]: tab }
+    ));
+  };
 
-            {multiSelect && (
-              <section className="space-y-2">
-                <p className="text-sm text-foreground">
-                  {t("timeline.inspector.multiSelected", { count: selection.length })}
-                </p>
-                {clip && (
-                  <p className="truncate text-xs text-muted-foreground">
-                    {clipSource?.label ?? t("timeline.inspector.missingSource")}
-                  </p>
-                )}
-                <p className="text-[11px] text-muted-foreground">
-                  {t("timeline.inspector.multiSelectHint")}
-                </p>
-              </section>
-            )}
+  if (multiSelect) {
+    return (
+      <InspectorShell centered>
+        <p className="text-sm font-medium text-foreground">
+          {t("timeline.inspector.multiSelected", { count: selection.length })}
+        </p>
+        {clip && (
+          <p className="max-w-full truncate text-xs text-muted-foreground">
+            {clipSource?.label ?? t("timeline.inspector.missingSource")}
+          </p>
+        )}
+        <p className="max-w-[220px] text-xs text-muted-foreground">
+          {t("timeline.inspector.multiSelectHint")}
+        </p>
+      </InspectorShell>
+    );
+  }
 
-            {clip && clipTrack && !multiSelect && (
+  if (!clip || !clipTrack) {
+    if (track) {
+      return (
+        <InspectorShell>
+          <InspectorTabs
+            key={track.id}
+            tabs={TAB_ORDER.track}
+            activeTab={activeTabs.track}
+            onTabChange={(tab) => selectTab("track", tab)}
+            renderTab={() => (
               <>
-                <section className="space-y-1.5">
-                  {clipSource ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <p className="truncate text-sm text-foreground">{clipSource.label}</p>
-                      </TooltipTrigger>
-                      <TooltipContent side="left">{clipSource.label}</TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    <p className="truncate text-sm text-foreground">
-                      {t("timeline.inspector.missingSource")}
-                    </p>
-                  )}
-                  <p className="text-[11px] text-muted-foreground">
-                    {clipSource
-                      ? clipTrack.kind === "audio" && clipSource.kind === "video"
-                        // 音频轨上的视频源片段按轨道角色展示，不显示成普通视频片段
-                        ? t("timeline.inspector.videoSourceAudio")
-                        : t(`timeline.sourceKind.${clipSource.kind}`)
-                      : t("timeline.inspector.missingSource")}
-                  </p>
-                </section>
-
-                <section className="space-y-1 text-xs text-muted-foreground">
-                  <div className="flex justify-between">
-                    <span>{t("timeline.inspector.start")}</span>
-                    <span className="tabular-nums text-foreground">
-                      {clipLayout ? formatTimelineTime(clipLayout.startTick / TIMELINE_FPS) : "—"}
+                <InspectorSection title={t("timeline.inspector.track")}>
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {t("timeline.inspector.trackName")}
                     </span>
+                    <TrackNameEditor
+                      key={track.id}
+                      trackId={track.id}
+                      name={track.name ?? ""}
+                      label={t("timeline.inspector.trackName")}
+                      onCommit={(value) => props.onSetTrackName(track.id, value)}
+                    />
                   </div>
-                  {clipSource?.kind !== "image" && (
-                    <>
-                      <div className="flex justify-between">
-                        <span>{t("timeline.inspector.in")}</span>
-                        <span className="tabular-nums text-foreground">{formatTimelineTime(clip.in)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>{t("timeline.inspector.out")}</span>
-                        <span className="tabular-nums text-foreground">{formatTimelineTime(clip.out)}</span>
-                      </div>
-                    </>
-                  )}
-                  <div className="flex justify-between">
-                    <span>{t("timeline.inspector.duration")}</span>
-                    <span className="tabular-nums text-foreground">
-                      {clipLayout ? formatTimelineTime(clipLayout.durationTicks / TIMELINE_FPS) : "—"}
-                    </span>
-                  </div>
-                </section>
-
-                {clipTrack.kind === "video" && isVisualClip(clip) && (
-                  <VisualFields
-                    key={clip.id}
-                    transform={clip.transform}
-                    opacity={clip.opacity}
-                    editable={props.visualEditingEnabled}
-                    onPreview={(transform, opacity) =>
-                      props.onPreviewVisual(clipTrack.id, clip.id, transform, opacity)}
-                    onCommit={(transform, opacity) =>
-                      props.onCommitVisual(clipTrack.id, clip.id, transform, opacity)}
-                    onCancel={props.onCancelVisual}
-                  />
-                )}
-
-                {clipSource?.kind !== "image" && clipSource && (
-                  <section className="space-y-2 border-t border-border pt-3">
+                  <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">{t("timeline.inspector.volume")}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {t("timeline.inspector.volume")}
+                      </span>
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        aria-pressed={clip.muted === true}
+                        aria-pressed={track.muted}
                         aria-label={t("timeline.inspector.mute")}
-                        onClick={() =>
-                          props.onSetClipMuted(clipTrack.id, clip.id, !(clip.muted === true))
-                        }
+                        onClick={() => props.onSetTrackMuted(track.id, !track.muted)}
                       >
-                        {clip.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
+                        {track.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
                       </Button>
                     </div>
                     <VolumeSlider
-                      value={clip.volume}
-                      min={TIMELINE_CLIP_VOLUME_DB_MIN}
-                      max={TIMELINE_CLIP_VOLUME_DB_MAX}
-                      step={VOLUME_DB_STEP}
-                      label={t("timeline.inspector.clipVolume")}
-                      format={formatClipVolumeDb}
-                      previewValue={clipVolumePreviewDb}
-                      onCommit={(value) =>
-                        props.onSetClipVolume(clipTrack.id, clip.id, quantizeClipVolumeDb(value))}
+                      value={Math.round(track.volume * 100)}
+                      min={0}
+                      max={100}
+                      step={1}
+                      label={t("timeline.inspector.trackVolume")}
+                      format={(value) => `${Math.round(value)}%`}
+                      onCommit={(value) => props.onSetTrackVolume(track.id, value / 100)}
                     />
-                  </section>
-                )}
-
-                {clipTrack.kind === "video" && clipSource?.kind === "video" && (
-                  <section className="space-y-2 border-t border-border pt-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-muted-foreground">
-                        {t("timeline.inspector.sourceAudio")}
-                      </span>
-                      {sourceAudioDetached && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          {t("timeline.inspector.sourceAudioDetached")}
-                        </span>
-                      )}
-                    </div>
-                    {sourceAudio ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="w-full"
-                        disabled={sourceAudio.disabledReason !== null}
-                        onClick={() => props.onSourceAudio(clipTrack.id, clip.id)}
-                      >
-                        {sourceAudio.kind === "detach" ? <WaveIcon /> : <SwapOutlined />}
-                        {sourceAudio.kind === "detach"
-                          ? t("timeline.inspector.detachAudio")
-                          : t("timeline.inspector.restoreSourceAudio")}
-                      </Button>
-                    ) : !clipSource.hasAudio ? (
-                      <p className="text-[11px] text-muted-foreground">
-                        {t("timeline.inspector.sourceAudioUnavailable")}
-                      </p>
-                    ) : null}
-                    {sourceAudio?.disabledReason && (
-                      <p className="text-[11px] text-muted-foreground">{sourceAudio.disabledReason}</p>
-                    )}
-                  </section>
-                )}
-
-              </>
-            )}
-
-            {!clip && track && !multiSelect && (
-              <>
-                <section className="space-y-1.5">
-                  <p className="text-[11px] text-muted-foreground">{t("timeline.inspector.trackName")}</p>
-                  <TrackNameEditor
-                    key={track.id}
-                    trackId={track.id}
-                    name={track.name ?? ""}
-                    label={t("timeline.inspector.trackName")}
-                    onCommit={(value) => props.onSetTrackName(track.id, value)}
-                  />
-                </section>
-
-                <section className="space-y-2 border-t border-border pt-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-muted-foreground">{t("timeline.inspector.volume")}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-pressed={track.muted}
-                      aria-label={t("timeline.inspector.mute")}
-                      onClick={() => props.onSetTrackMuted(track.id, !track.muted)}
-                    >
-                      {track.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
-                    </Button>
                   </div>
-                  <VolumeSlider
-                    value={Math.round(track.volume * 100)}
-                    min={0}
-                    max={100}
-                    step={1}
-                    label={t("timeline.inspector.trackVolume")}
-                    format={(value) => `${Math.round(value)}%`}
-                    onCommit={(value) => props.onSetTrackVolume(track.id, value / 100)}
-                  />
-                </section>
-
-                {isPrimaryTrack && (
-                  <p className="border-t border-border pt-3 text-[11px] text-muted-foreground">
-                    {t("timeline.inspector.primaryTrackHint")}
-                  </p>
-                )}
+                  {isPrimaryTrack && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("timeline.inspector.primaryTrackHint")}
+                    </p>
+                  )}
+                </InspectorSection>
 
                 {track.kind === "video" && !isPrimaryTrack && (
-                  <section className="space-y-2 border-t border-border pt-3">
-                    <p className="text-[11px] text-muted-foreground">{t("timeline.inspector.layerOrder")}</p>
+                  <InspectorSection title={t("timeline.inspector.layerOrder")}>
                     <div className="flex gap-2">
                       <Button
                         type="button"
@@ -685,11 +542,172 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                         {t("timeline.inspector.moveDown")}
                       </Button>
                     </div>
-                  </section>
+                  </InspectorSection>
                 )}
               </>
             )}
-      </div>
-    </Card>
+          />
+        </InspectorShell>
+      );
+    }
+
+    return (
+      <InspectorShell centered>
+        <SettingOutlined className="size-10 text-muted-foreground/60" />
+        <p className="text-sm font-medium text-foreground">{t("timeline.inspector.emptyTitle")}</p>
+        <p className="max-w-[220px] text-xs text-muted-foreground">
+          {t("timeline.inspector.empty")}
+        </p>
+      </InspectorShell>
+    );
+  }
+
+  const clipKind: InspectorKind = clipTrack.kind === "audio" || !isVisualClip(clip)
+    ? "audio"
+    : clipSource?.kind === "image"
+      ? "image"
+      : "video";
+  const tabs = TAB_ORDER[clipKind];
+  const storedTab = activeTabs[clipKind];
+  const activeTab = tabs.includes(storedTab) ? storedTab : DEFAULT_TABS[clipKind];
+  const readonlyHint = props.visualEditingEnabled ? null : (
+    <p className="text-xs text-muted-foreground">
+      {t("timeline.inspector.visualReadonly")}
+    </p>
+  );
+  const visualFields = isVisualClip(clip)
+    ? {
+        transform: clip.transform,
+        opacity: clip.opacity,
+        blendMode: clip.blendMode,
+        editable: props.visualEditingEnabled,
+        onPreview: (
+          transform: TimelineClipTransform,
+          opacity: number,
+          blendMode: TimelineBlendMode,
+        ) => props.onPreviewVisual(clipTrack.id, clip.id, transform, opacity, blendMode),
+        onCommit: (
+          transform: TimelineClipTransform,
+          opacity: number,
+          blendMode: TimelineBlendMode,
+        ) => props.onCommitVisual(clipTrack.id, clip.id, transform, opacity, blendMode),
+        onCancel: props.onCancelVisual,
+      }
+    : null;
+
+  const renderTab = (tab: InspectorTabId): ReactNode => {
+    switch (tab) {
+      case "transform":
+        return (
+          <InspectorSection title={t("timeline.inspector.transform")}>
+            {visualFields && <TransformFields {...visualFields} />}
+            {readonlyHint}
+          </InspectorSection>
+        );
+      case "blending":
+        return (
+          <InspectorSection title={t("timeline.inspector.blending")}>
+            {visualFields && (
+              <>
+                <BlendModeField {...visualFields} />
+                <OpacityField {...visualFields} />
+              </>
+            )}
+            {readonlyHint}
+          </InspectorSection>
+        );
+      case "audio":
+        return (
+          <>
+            <InspectorSection title={t("timeline.inspector.volume")}>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">
+                  {t("timeline.inspector.clipVolume")}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-pressed={clip.muted === true}
+                  aria-label={t("timeline.inspector.mute")}
+                  onClick={() =>
+                    props.onSetClipMuted(clipTrack.id, clip.id, !(clip.muted === true))
+                  }
+                >
+                  {clip.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
+                </Button>
+              </div>
+              <VolumeSlider
+                value={clip.volume}
+                min={TIMELINE_CLIP_VOLUME_DB_MIN}
+                max={TIMELINE_CLIP_VOLUME_DB_MAX}
+                step={VOLUME_DB_STEP}
+                label={t("timeline.inspector.clipVolume")}
+                format={formatClipVolumeDb}
+                previewValue={clipVolumePreviewDb}
+                onCommit={(value) =>
+                  props.onSetClipVolume(clipTrack.id, clip.id, quantizeClipVolumeDb(value))}
+              />
+            </InspectorSection>
+
+            {clipTrack.kind === "video" && clipSource?.kind === "video" && (
+              <InspectorSection title={t("timeline.inspector.sourceAudio")}>
+                {sourceAudioDetached && (
+                  <div className="flex justify-end">
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("timeline.inspector.sourceAudioDetached")}
+                    </span>
+                  </div>
+                )}
+                {sourceAudio ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    disabled={sourceAudio.disabledReason !== null}
+                    onClick={() => props.onSourceAudio(clipTrack.id, clip.id)}
+                  >
+                    {sourceAudio.kind === "detach" ? <WaveIcon /> : <SwapOutlined />}
+                    {sourceAudio.kind === "detach"
+                      ? t("timeline.inspector.detachAudio")
+                      : t("timeline.inspector.restoreSourceAudio")}
+                  </Button>
+                ) : !clipSource.hasAudio ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t("timeline.inspector.sourceAudioUnavailable")}
+                  </p>
+                ) : null}
+                {sourceAudio?.disabledReason && (
+                  <p className="text-xs text-muted-foreground">{sourceAudio.disabledReason}</p>
+                )}
+              </InspectorSection>
+            )}
+          </>
+        );
+      case "info":
+        return (
+          <ClipInfoSection
+            clip={clip}
+            clipTrack={clipTrack}
+            clipSource={clipSource}
+            clipLayout={clipLayout}
+          />
+        );
+      case "track":
+        return null;
+    }
+  };
+
+  return (
+    <InspectorShell>
+      <InspectorTabs
+        key={clip.id}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={(tab) => selectTab(clipKind, tab)}
+        renderTab={renderTab}
+      />
+    </InspectorShell>
   );
 }

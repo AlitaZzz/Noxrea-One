@@ -9,7 +9,7 @@ interface TextureLruEntry<T> {
 
 export class TextureLru<T> {
   private readonly entries = new Map<string, TextureLruEntry<T>>();
-  private readonly maxBytes: number;
+  private maxBytes: number;
   private bytes = 0;
   private clock = 0;
   private readonly onEvict: (value: T) => void;
@@ -38,6 +38,21 @@ export class TextureLru<T> {
     const entry = this.entries.get(key);
     if (!entry) return;
     entry.lastUsedAt = ++this.clock;
+  }
+
+  setMaxBytes(maxBytes: number): void {
+    if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
+      throw new Error("texture LRU budget must be positive");
+    }
+    this.maxBytes = maxBytes;
+    while (this.bytes > this.maxBytes) {
+      const oldest = [...this.entries.entries()]
+        .sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt)[0];
+      if (!oldest) break;
+      this.entries.delete(oldest[0]);
+      this.bytes -= oldest[1].bytes;
+      this.onEvict(oldest[1].value);
+    }
   }
 
   set(key: string, value: T, bytes: number): void {

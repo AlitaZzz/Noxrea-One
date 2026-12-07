@@ -39,6 +39,7 @@ import {
   setTrackHidden,
   setTrackMuted,
   setTrackVolume,
+  setVisualClipProperties,
   splitClip,
   type TimelineEditResult,
   type TimelineSourceInsertion,
@@ -94,6 +95,12 @@ function trackOf(data: TimelineNodeData, trackId: string) {
 
 function clipsOf(data: TimelineNodeData, trackId: string) {
   return trackOf(data, trackId).clips;
+}
+
+function visualClipsOf(data: TimelineNodeData, trackId: string) {
+  const track = trackOf(data, trackId);
+  if (track.kind !== "video") throw new Error("video track missing");
+  return track.clips;
 }
 
 function audioClipsOf(data: TimelineNodeData, trackId: string) {
@@ -333,15 +340,15 @@ describe("可视片段换位", () => {
     expect(clipsOf(moved.data, videoTrackId)).toEqual([
       {
         id: ids[1], sourceId, start: 0, in: 0, out: 10, volume: 0,
-        transform: createTimelineClipTransform(), opacity: 1,
+        transform: createTimelineClipTransform(), opacity: 1, blendMode: "normal",
       },
       {
         id: ids[2], sourceId, start: 10, in: 0, out: 10, volume: 0,
-        transform: createTimelineClipTransform(), opacity: 1,
+        transform: createTimelineClipTransform(), opacity: 1, blendMode: "normal",
       },
       {
         id: ids[0], sourceId, start: 20, in: 0, out: 10, volume: 0.4, muted: true,
-        transform: createTimelineClipTransform(), opacity: 1,
+        transform: createTimelineClipTransform(), opacity: 1, blendMode: "normal",
       },
     ]);
     expect(startSeconds(moved.data, videoTrackId)).toEqual([0, 10, 20]);
@@ -1364,6 +1371,7 @@ describe("已有片段跨轨移动", () => {
       muted: true,
       transform: createTimelineClipTransform(),
       opacity: 1,
+      blendMode: "normal",
     });
     expect(startSeconds(moved.data, second.trackId)).toEqual([0, 44]);
     // 轨道音量/静音不随片段属性变化，源轨其余片段原样保留
@@ -1729,6 +1737,7 @@ describe("多选批量操作", () => {
                 volume: 1,
                 transform: createTimelineClipTransform(),
                 opacity: 1,
+                blendMode: "normal",
               },
               {
                 id: secondId,
@@ -1739,6 +1748,7 @@ describe("多选批量操作", () => {
                 volume: 1,
                 transform: createTimelineClipTransform(),
                 opacity: 1,
+                blendMode: "normal",
               },
             ],
           }
@@ -2307,5 +2317,70 @@ describe("视频轨可见性编辑", () => {
       ok: false,
       reason: "track-missing",
     });
+  });
+});
+
+describe("可视片段混合模式", () => {
+  it("新片段默认 normal，setVisualClipProperties 写入混合模式并保留其它字段", () => {
+    const { data, videoTrackId, ids } = withVisualClips(2, 10);
+    const before = visualClipsOf(data, videoTrackId)[0]!;
+    expect(before.blendMode).toBe("normal");
+
+    const updated = expectOk(setVisualClipProperties(data, [{
+      trackId: videoTrackId,
+      clipId: ids[0],
+      transform: { ...before.transform, positionX: 12 },
+      opacity: 0.35,
+      blendMode: "screen",
+    }]));
+    const [first, second] = visualClipsOf(updated.data, videoTrackId);
+    expect(first).toMatchObject({
+      id: ids[0],
+      blendMode: "screen",
+      opacity: 0.35,
+    });
+    expect(first!.transform.positionX).toBe(12);
+    // 未命中的片段与输入文档不被改写。
+    expect(second).toBe(visualClipsOf(data, videoTrackId)[1]);
+    expect(visualClipsOf(data, videoTrackId)[0]!.blendMode).toBe("normal");
+    expectValid(updated.data);
+  });
+
+  it("分割后两段都继承原片段的混合模式", () => {
+    const { data, videoTrackId, ids } = withVisualClips(1, 10);
+    const before = visualClipsOf(data, videoTrackId)[0]!;
+    const masked = expectOk(setVisualClipProperties(data, [{
+      trackId: videoTrackId,
+      clipId: ids[0],
+      transform: before.transform,
+      opacity: 1,
+      blendMode: "luminosity",
+    }]));
+    const split = expectOk(splitClip(masked.data, videoTrackId, ids[0], 4));
+    const clips = visualClipsOf(split.data, videoTrackId);
+    expect(clips).toHaveLength(2);
+    expect(clips.map((clip) => clip.blendMode)).toEqual(["luminosity", "luminosity"]);
+    expectValid(split.data);
+  });
+
+  it("setVisualClipProperties 任一引用失效时整批失败", () => {
+    const { data, videoTrackId, ids } = withVisualClips(1, 10);
+    const before = visualClipsOf(data, videoTrackId)[0]!;
+    expect(setVisualClipProperties(data, [
+      {
+        trackId: videoTrackId,
+        clipId: ids[0],
+        transform: before.transform,
+        opacity: 1,
+        blendMode: "lighten",
+      },
+      {
+        trackId: videoTrackId,
+        clipId: "missing",
+        transform: before.transform,
+        opacity: 1,
+        blendMode: "darken",
+      },
+    ])).toEqual({ ok: false, reason: "track-missing" });
   });
 });

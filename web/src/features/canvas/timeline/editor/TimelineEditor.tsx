@@ -56,6 +56,7 @@ import {
   useCanvasStore,
 } from "@/features/canvas/stores/canvas-store";
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
+import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import { TimelineCompositor } from "@/features/canvas/timeline/compositor/compositor";
 import { useTimelineDraft } from "@/features/canvas/timeline/draft";
 import {
@@ -943,9 +944,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     clipId: string,
     transform: TimelineClipTransform,
     opacity: number,
+    blendMode: TimelineBlendMode,
   ) => {
     if (playingRef.current || exportingRef.current || previewGestureRef.current) return;
-    previewOverridesRef.current = new Map([[clipId, { transform, opacity }]]);
+    previewOverridesRef.current = new Map([[clipId, { transform, opacity, blendMode }]]);
     refreshTransientPreview(true);
     syncPreviewOverlay();
   }, [refreshTransientPreview, syncPreviewOverlay]);
@@ -956,10 +958,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     clipId: string,
     transform: TimelineClipTransform,
     opacity: number,
+    blendMode: TimelineBlendMode,
   ) => {
     if (playingRef.current || exportingRef.current || previewGestureRef.current) return;
     const outcome = applyEdit((current) => setVisualClipProperties(current, [
-      { trackId, clipId, transform, opacity },
+      { trackId, clipId, transform, opacity, blendMode },
     ]));
     if (!outcome.ok) {
       previewOverridesRef.current = null;
@@ -1148,7 +1151,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (!updatePreviewGesture(session, point, !event.shiftKey)) return;
     const overrides = new Map<string, PreviewVisualOverride>();
     for (const update of session.updates) {
-      overrides.set(update.clipId, { transform: update.transform, opacity: update.opacity });
+      overrides.set(update.clipId, {
+        transform: update.transform,
+        opacity: update.opacity,
+        blendMode: update.blendMode,
+      });
     }
     previewOverridesRef.current = overrides.size > 0 ? overrides : null;
     refreshTransientPreview(false);
@@ -3061,6 +3068,7 @@ function previewOverridesMatchDocument(
         || transform.scaleY !== override.transform.scaleY
         || transform.rotate !== override.transform.rotate
         || clip.opacity !== override.opacity
+        || clip.blendMode !== override.blendMode
       ) {
         return false;
       }

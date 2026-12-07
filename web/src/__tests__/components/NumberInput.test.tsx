@@ -7,6 +7,21 @@ import { NumberInput } from "@/components/ui/number-input";
 
 afterEach(cleanup);
 
+// jsdom 未实现 PointerEvent；Testing Library 回退到 Event 会丢失 clientX/button。
+// 用同名 MouseEvent 派发 pointer 事件，让指针拖拽用例携带真实坐标。
+function firePointer(
+  target: Document | Element,
+  type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+  init: { clientX?: number; button?: number } = {},
+) {
+  fireEvent(target, new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: init.clientX ?? 0,
+    button: init.button ?? 0,
+  }));
+}
+
 describe("NumberInput", () => {
   it("emits numbers while preserving an empty editing state", () => {
     const onChange = vi.fn();
@@ -150,6 +165,22 @@ describe("NumberInput", () => {
     expect(input.value).toBe("2.5");
   });
 
+  it("selects the whole value on focus when requested", () => {
+    render(
+      <NumberInput
+        aria-label="Amount"
+        value={12}
+        controls={false}
+        selectOnFocus
+      />,
+    );
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+
+    input.focus();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(input.value.length);
+  });
+
   it("steps with ArrowUp / ArrowDown, clamped to the configured range", () => {
     const onChange = vi.fn();
     function Harness() {
@@ -236,5 +267,155 @@ describe("NumberInput", () => {
     fireEvent.change(input, { target: { value: "13." } });
     expect(input.value).toBe("13.");
     expect(onChange).toHaveBeenLastCalledWith(13);
+  });
+
+  it("drags from the left handle and emits one commit on release", () => {
+    const onScrub = vi.fn();
+    const onScrubEnd = vi.fn();
+    const onScrubCancel = vi.fn();
+    function Harness() {
+      const [value, setValue] = useState<number | null>(10);
+      return (
+        <NumberInput
+          aria-label="Amount"
+          value={value}
+          min={0}
+          max={100}
+          step={1}
+          controls={false}
+          scrubHandle={<span>X</span>}
+          scrubLabel="Scrub amount"
+          onScrub={onScrub}
+          onScrubEnd={(next) => { onScrubEnd(next); setValue(next); }}
+          onScrubCancel={onScrubCancel}
+          onChange={setValue}
+        />
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    const handle = screen.getByRole("button", { name: "Scrub amount" });
+
+    firePointer(handle, "pointerdown", { button: 0, clientX: 50 });
+    firePointer(document, "pointermove", { clientX: 55 });
+    expect(onScrub).toHaveBeenLastCalledWith(15);
+    expect(input.value).toBe("15");
+
+    firePointer(document, "pointermove", { clientX: 60 });
+    expect(onScrub).toHaveBeenLastCalledWith(20);
+    firePointer(document, "pointerup");
+
+    expect(onScrubEnd).toHaveBeenCalledOnce();
+    expect(onScrubEnd).toHaveBeenCalledWith(20);
+    expect(onScrubCancel).not.toHaveBeenCalled();
+  });
+
+  it("cancels a drag without committing", () => {
+    const onScrub = vi.fn();
+    const onScrubEnd = vi.fn();
+    const onScrubCancel = vi.fn();
+    render(
+      <NumberInput
+        aria-label="Amount"
+        value={10}
+        controls={false}
+        scrubHandle="X"
+        scrubLabel="Scrub amount"
+        onScrub={onScrub}
+        onScrubEnd={onScrubEnd}
+        onScrubCancel={onScrubCancel}
+      />,
+    );
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    const handle = screen.getByRole("button", { name: "Scrub amount" });
+
+    firePointer(handle, "pointerdown", { button: 0, clientX: 50 });
+    firePointer(document, "pointermove", { clientX: 65 });
+    expect(input.value).toBe("25");
+    firePointer(document, "pointercancel");
+
+    expect(onScrubCancel).toHaveBeenCalledOnce();
+    expect(onScrubEnd).not.toHaveBeenCalled();
+    expect(input.value).toBe("10");
+  });
+
+  it("shows a reset button for non-default values and hides it at the default", () => {
+    const onResetValue = vi.fn();
+    function Harness() {
+      const [value, setValue] = useState(5);
+      return (
+        <NumberInput
+          aria-label="Amount"
+          value={value}
+          controls={false}
+          isDefault={value === 0}
+          onResetValue={() => { onResetValue(); setValue(0); }}
+          resetLabel="Reset amount"
+        />
+      );
+    }
+    render(<Harness />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset amount" }));
+    expect(onResetValue).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Reset amount" })).toBeNull();
+  });
+
+  it("commits on blur and Escape cancels without committing", () => {
+    const onCommit = vi.fn();
+    const onDraftCancel = vi.fn();
+    function Harness() {
+      return (
+        <NumberInput
+          aria-label="Amount"
+          value={5}
+          controls={false}
+          onChange={() => undefined}
+          onCommit={onCommit}
+          onDraftCancel={onDraftCancel}
+        />
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: "9" } });
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenLastCalledWith(9);
+
+    input.focus();
+    fireEvent.change(input, { target: { value: "12" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onDraftCancel).toHaveBeenCalledOnce();
+    expect(onCommit).toHaveBeenCalledOnce();
+    expect(input.value).toBe("5");
+  });
+
+  it("cancels an uncommitted draft when the control becomes disabled", () => {
+    const onCommit = vi.fn();
+    const onDraftCancel = vi.fn();
+    function Harness({ disabled }: { disabled: boolean }) {
+      return (
+        <NumberInput
+          aria-label="Amount"
+          value={5}
+          controls={false}
+          disabled={disabled}
+          onChange={() => undefined}
+          onCommit={onCommit}
+          onDraftCancel={onDraftCancel}
+        />
+      );
+    }
+    const view = render(<Harness disabled={false} />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+
+    input.focus();
+    fireEvent.change(input, { target: { value: "7" } });
+    view.rerender(<Harness disabled />);
+
+    expect(onDraftCancel).toHaveBeenCalledOnce();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(input.value).toBe("5");
   });
 });

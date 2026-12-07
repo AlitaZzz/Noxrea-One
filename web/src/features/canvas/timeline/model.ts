@@ -1,7 +1,8 @@
 /**
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
- * 设计口径见 `specs/canvas-timeline-preview-editing.md`（v5）：
+ * 设计口径见 `specs/canvas-timeline-preview-editing.md`（v6）与
+ * `specs/canvas-timeline-blend-mode.md`：
  * - 所有时间值对齐到 1/fps 网格，跨边界比较一律换算为整数帧 tick；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
@@ -10,13 +11,15 @@
  * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start 与源内时长派生布局，
  *   不产生第二时间源；合成时长为所有片段终点的最大值；
  * - 片段 `volume` 以 dB 存储（[-60, 20]，默认 0），轨道 `volume` 仍为 0–1 线性；
- * - 可视片段持久化 `transform` 与 `opacity`，视频源持久化显示宽高。
+ * - 可视片段持久化 `transform`、`opacity` 与 `blendMode`，视频源持久化显示宽高。
  */
 import { isStorageKey } from "@noxrea/shared/url";
 
 import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
-export const TIMELINE_SCHEMA_VERSION = 5 as const;
+import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
+
+export const TIMELINE_SCHEMA_VERSION = 6 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MIN = -60 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MAX = 20 as const;
 export const TIMELINE_DEFAULT_CLIP_VOLUME_DB = 0 as const;
@@ -140,6 +143,8 @@ export type TimelineVisualClip = TimelineClipBase & {
   sourceAudioEnabled?: boolean;
   transform: TimelineClipTransform;
   opacity: number;
+  /** 片段级混合模式；见 `blend-mode.ts` 与混合模式 Spec */
+  blendMode: TimelineBlendMode;
 };
 /** 音频片段：保留自由时间线起点 `start` */
 export type TimelineAudioClip = TimelineClipBase & { start: number };
@@ -623,7 +628,8 @@ function parseVisualClip(
     if (value.sourceAudioEnabled !== undefined) return null;
     const transform = parseTransform(value.transform);
     const opacity = value.opacity;
-    if (!transform || !isUnitInterval(opacity)) return null;
+    const blendMode = value.blendMode;
+    if (!transform || !isUnitInterval(opacity) || !isTimelineBlendMode(blendMode)) return null;
     ctx.ids.add(id);
     return {
       id,
@@ -635,6 +641,7 @@ function parseVisualClip(
       ...(value.muted === false ? { muted: false } : {}),
       transform,
       opacity,
+      blendMode,
     };
   }
 
@@ -653,7 +660,8 @@ function parseVisualClip(
   }
   const transform = parseTransform(value.transform);
   const opacity = value.opacity;
-  if (!transform || !isUnitInterval(opacity)) return null;
+  const blendMode = value.blendMode;
+  if (!transform || !isUnitInterval(opacity) || !isTimelineBlendMode(blendMode)) return null;
   ctx.ids.add(id);
   return {
     id,
@@ -666,6 +674,7 @@ function parseVisualClip(
     ...(sourceAudioEnabled === false ? { sourceAudioEnabled: false } : {}),
     transform,
     opacity,
+    blendMode,
   };
 }
 
@@ -708,8 +717,14 @@ function parseAudioClip(
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
   if (value.sourceAudioEnabled !== undefined) return null;
-  // 音频片段没有视觉属性：显式携带 transform/opacity 视为非法文档
-  if (value.transform !== undefined || value.opacity !== undefined) return null;
+  // 音频片段没有视觉属性：显式携带 transform/opacity/blendMode 视为非法文档
+  if (
+    value.transform !== undefined ||
+    value.opacity !== undefined ||
+    value.blendMode !== undefined
+  ) {
+    return null;
+  }
   const muted = value.muted;
   if (muted !== undefined && typeof muted !== "boolean") return null;
   ctx.ids.add(id);
@@ -821,7 +836,7 @@ function parseTrack(
 /**
  * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
  * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
- * v5 是唯一接受版本；v4 及更早文档整包拒绝，不做迁移。
+ * v6 是唯一接受版本；v5 及更早文档整包拒绝，不做迁移。
  */
 export function parseTimelineData(value: unknown): TimelineParseResult {
   if (!isRecord(value)) return { ok: false, reason: "shape" };

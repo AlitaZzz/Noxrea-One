@@ -1,4 +1,5 @@
 /** 新播放引擎的只读时间线投影。 */
+import type { TimelineBlendMode } from "../blend-mode";
 import type { TimelineClipTransform } from "../model";
 import type { PreviewTarget } from "../preview/preview-scheduler";
 
@@ -16,6 +17,7 @@ export interface VisualFrameRef {
   readonly displayHeight: number;
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
+  readonly blendMode: TimelineBlendMode;
 }
 
 export interface AudioFrameRef {
@@ -47,7 +49,7 @@ export interface PlaybackEngineDocument {
   readonly width?: number;
   readonly height?: number;
   /**
-   * 非视觉结构指纹（排除 transform/opacity）。指纹相同表示新文档只改了
+   * 非视觉结构指纹（排除 transform/opacity/blendMode）。指纹相同表示新文档只改了
    * 片段视觉属性，引擎走可视层快速更新，不重建源、不 seek、不重启音频。
    */
   readonly structureKey?: string;

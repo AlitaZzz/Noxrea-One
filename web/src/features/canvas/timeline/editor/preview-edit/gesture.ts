@@ -5,6 +5,7 @@
  * `spaceScale`；吸附与手柄命中阈值按屏幕像素 / spaceScale 换算。
  * 手势只产出瞬态更新，提交与取消由编辑器负责。
  */
+import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
   clampTimelineClipTransform,
   type TimelineClipTransform,
@@ -37,6 +38,7 @@ export interface PreviewEditUpdate {
   readonly clipId: string;
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
+  readonly blendMode: TimelineBlendMode;
 }
 
 export interface PreviewGestureSession {
@@ -178,6 +180,7 @@ export function updatePreviewGesture(
       trackId: target.trackId,
       clipId: target.clipId,
       opacity: target.opacity,
+      blendMode: target.blendMode,
       transform: clampTimelineClipTransform({
         ...target.transform,
         positionX: target.transform.positionX + appliedX,
@@ -196,6 +199,7 @@ export function updatePreviewGesture(
       trackId: session.primary.trackId,
       clipId: session.primary.clipId,
       opacity: session.startOpacity,
+      blendMode: session.primary.blendMode,
       transform: rotateTransform(
         session.startTransform,
         session.startAngle,
@@ -240,6 +244,7 @@ export function updatePreviewGesture(
     trackId: session.primary.trackId,
     clipId: session.primary.clipId,
     opacity: session.startOpacity,
+    blendMode: session.primary.blendMode,
     transform: transformWithFactor(handle, session.startTransform, snapped.factor),
   }];
   session.guides = [
@@ -258,7 +263,7 @@ export function previewUpdatesEqual(
     const a = left[index]!;
     const b = right[index]!;
     if (a.trackId !== b.trackId || a.clipId !== b.clipId) return false;
-    if (a.opacity !== b.opacity) return false;
+    if (a.opacity !== b.opacity || a.blendMode !== b.blendMode) return false;
     const ta = a.transform;
     const tb = b.transform;
     if (
@@ -282,5 +287,6 @@ export function startUpdatesOf(
     clipId: target.clipId,
     transform: { ...target.transform },
     opacity: target.opacity,
+    blendMode: target.blendMode,
   }));
 }

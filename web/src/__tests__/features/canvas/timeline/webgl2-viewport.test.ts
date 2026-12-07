@@ -15,6 +15,7 @@ function layer(
     targetRect,
     transform: { positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotate: 0, ...transform },
     opacity: 1,
+    blendMode: "normal",
     alpha: false,
     clipId: "clip",
     trackId: "track",

@@ -1,6 +1,6 @@
 # Canvas Timeline Node（画布时间线节点）
 
-状态：部分废弃（2026-12-04 起按 `specs/timeline-media-engine-architecture.md` 的目标架构替代本文 5.1–5.12 预览引擎、10.9.4 暂停态 seek 帧门控、10.14.1 重定位单飞、10.15 胶片条、10.20 播放态绘制等预览/轨道图/拖动/解码实现约束；该 Spec 已于 2026-12-06 全部验收通过后由用户设为「已实现」，实现进度、验收结果与遗留事项以其自身记录为准。2026-12-06 起，预览直接编辑、片段视觉变换/不透明度、预览视图控制与 v5 数据契约以 `specs/canvas-timeline-preview-editing.md` 为唯一权威，本文冲突条款已按该 Spec 修订。数据模型、节点形态、导出产物、快捷键、指针会话等仍保留有效。）
+状态：部分废弃（2026-12-04 起按 `specs/timeline-media-engine-architecture.md` 的目标架构替代本文 5.1–5.12 预览引擎、10.9.4 暂停态 seek 帧门控、10.14.1 重定位单飞、10.15 胶片条、10.20 播放态绘制等预览/轨道图/拖动/解码实现约束；该 Spec 已于 2026-12-06 全部验收通过后由用户设为「已实现」，实现进度、验收结果与遗留事项以其自身记录为准。2026-12-06 起，预览直接编辑、片段视觉变换/不透明度、预览视图控制与数据契约以 `specs/canvas-timeline-preview-editing.md` 为唯一权威；2026-12-07 起数据契约升为 v6，只接受 v6、v5 及更早整包拒绝，片段 `blendMode` 与版本策略以 `specs/canvas-timeline-blend-mode.md` 为权威。本文冲突条款已按上述 Spec 修订；历史记录中的 v5 表述保留。数据模型、节点形态、导出产物、快捷键、指针会话等仍保留有效。）
 
 > 2026-11-27 用户要求：视频片段缺块时按块几何逐块重复显示同一张封面，而不是一张连续大图；先讨论 B 方案（单层 `repeat-x` 背景），随后用户选择 NLE 逐块。新增 10.15.12（状态「待确认」），并据此修订 10.15.1、10.15.2.7、10.15.3.2.3–4、10.15.3.3.3、10.15.3.3.5–6、10.15.3.4.3、10.15.5.4、10.15.6.1、10.15.6.4、10.15.7、10.15.8.1、10.15.8.3、10.15.9 第 51/52/57/59 条与 10.15.11 的相关表述，不采用单层背景。确认前不改业务代码。
 
@@ -117,10 +117,10 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ### 2. 时间线数据模型
 
-1. `TimelineNodeData`（以下为 v5 结构摘要；字段契约、默认值、范围、序列化顺序与解析不变量以 `specs/canvas-timeline-preview-editing.md` §1 为唯一权威）：
+1. `TimelineNodeData`（以下为 v6 结构摘要；字段契约、默认值、范围、序列化顺序与解析不变量以 `specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1 为权威）：
    ```ts
    type TimelineNodeData = {
-     schemaVersion: 5;
+     schemaVersion: 6;
      label: string;
      width: number;
      height: number;
@@ -185,6 +185,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
      sourceAudioEnabled?: boolean; // 仅视频轨有声视频片段；缺省 true，false 表示原声不参与混音
      transform: TimelineClipTransform;
      opacity: number;          // 0–1，默认 1
+     blendMode: TimelineBlendMode; // 17 种模式，默认 "normal"；见混合模式 Spec
    };
 
    type TimelineAudioClip = TimelineClipBase & {
@@ -215,7 +216,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
    type TimelineClip = TimelineVisualClip | TimelineAudioClip;
    ```
 2. 不变量，由 `parseTimelineData` 唯一校验。`parseTimelineData` 必须先做完整运行时 shape 校验（对象/数组/字段类型/`source.kind` 判别联合/必填字段），再校验以下不变量；非法数据整包拒绝，不做静默修正：
-   - `schemaVersion === 5`；v4 及更早整包拒绝，不提供迁移（`specs/canvas-timeline-preview-editing.md` §1.8）；`fps === 30`；
+   - `schemaVersion === 6`；v5 及更早整包拒绝，不提供迁移（`specs/canvas-timeline-blend-mode.md`「已确认决策」）；`fps === 30`；
    - `width/height` 必须属于预设集合（见 2.7），否则拒绝；
    - `sources` 为数组（视频/音频/图片合计，允许空；数量不设硬上限，见 10.28）；`tracks.length ≥ 1`，轨道数不设显式上限（模型修订第 3 节）；
    - source/clip/track 的 `id` 在文档内唯一（`crypto.randomUUID()`）；`sources` 的 `src` 在文档内唯一；`id` 与 `sourceNodeId` ≤ 64 字符；时间线标题与素材 `label` ≤ 240 UTF-8 字节（约 80 个中文字符），轨道名 ≤ 120 UTF-8 字节；
@@ -225,7 +226,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
    - `start ≥ 0`；视频/音频片段：`0 ≤ in < out ≤ source.duration`，`out - in ≥ 1 / fps`；图片片段：`in === 0`，`out ≥ 1 / fps`；
    - 同一轨道内片段区间 `[start, start + out - in)` 互不重叠；图片片段的区间为 `[start, start + out)`；
    - 轨道 `volume ∈ [0,1]`；视频/音频片段 `volume` 为 dB，范围 `[-60,20]`、默认 `0`；图片片段 `volume === 0`（0 dB，无音频）；`muted` 缺省或 false（2026-12-04 起片段音量改为 dB，见 10.30 与 `specs/timeline-audio-separation.md` §1 第 4/5 条）；
-   - 每个可视片段必须完整包含 `transform` 与 `opacity`，音频片段不得携带；字段类型、默认值、范围、旋转规范区间与缺失/越界整包拒绝见 `specs/canvas-timeline-preview-editing.md` §1.1–§1.4；
+   - 每个可视片段必须完整包含 `transform`、`opacity` 与 `blendMode`，音频片段不得携带；`transform`/`opacity` 的字段类型、默认值、范围与旋转规范区间见 `specs/canvas-timeline-preview-editing.md` §1.1–§1.4，`blendMode` 的模式集合与拒绝规则见 `specs/canvas-timeline-blend-mode.md` §1；
    - 片段总数 ≤ 400；合成时长不设固定上限，由片段实际终点派生；
    - `start`、`in`、`out` 对齐到 `1 / fps` 网格（图片片段 `in === 0`）；所有时间边界比较必须换算为整数帧 tick 或使用 ≤ `1e-9` 容差，禁止浮点等值比较；视频/音频源可用时长上限为 `floor(duration * fps) / fps`，添加/裁剪不得四舍五入越过源时长；
    - 序列化后的时间线文档不设固定 UTF-8 字节上限；`parseTimelineData` 继续校验结构、字段级长度、像素、时间与唯一性等不变量，不再以整文档 32 KB 拒绝数据（10.28）。
@@ -235,7 +236,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 6. 素材箱与片段的删除语义：删除片段只移除引用，素材保留在素材箱；删除素材需确认并删除其全部片段；未被任何片段使用的素材仍计入台账，用户可手动「移出素材箱」释放引用。
 7. 合成设置：默认 1920×1080 / 30 fps；比例预设为 16:9 1920×1080、9:16 1080×1920、1:1 1080×1080、4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804（10.15.4.2 / 10.17；导出分辨率在导出设置中选择）。切换预设是一步本地历史；现有片段的 `in/out/start` 不变，预览/导出先按新画布 `contain` 得到基础矩形，再应用片段 `transform`/`opacity`（`specs/canvas-timeline-preview-editing.md` §2）；切换后清空图片预览缓存并按新显示档位重取；层内黑边透明，最终画布底色为黑（见 5.1/6.4）。
 8. `parseTimelineData` 用于加载、剪贴板、编辑器打开、保存、导出前；非法数据不得静默修正。画布加载遇到非法时间线数据时，卡片显示「时间线数据无效」并禁用编辑/导出；剪贴板中的非法时间线节点整包拒绝。
-9. `schemaVersion` 只接受 5；v4 及更早一律拒绝（同一「数据无效」路径），不迁移、不猜测解析。可视轨片段的 `start` 自 v3 起持久化（主轨连续、覆盖轨允许空隙），音频轨 `start` 同样必填（见 `specs/canvas-timeline-model-revision.md` 数据契约与第 4 节）。
+9. `schemaVersion` 只接受 6；v5 及更早一律拒绝（同一「数据无效」路径），不迁移、不猜测解析。可视轨片段的 `start` 自 v3 起持久化（主轨连续、覆盖轨允许空隙），音频轨 `start` 同样必填（见 `specs/canvas-timeline-model-revision.md` 数据契约与第 4 节）。
 10. 时间线文档不设固定 32 KB 体积上限；`parseTimelineData` 不再以整文档 UTF-8 字节数拒绝数据（10.28）。字段级 label/name 长度、像素尺寸、时间边界等既有校验不变；保存链路的历史快照、delta 与传输预算作为实现风险在 10.28 中单独约束，不伪装成时间线文档解析规则。
 
 ### 3. 素材来源与引用
@@ -676,11 +677,11 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 >
 ##### 10.11.1 数据模型、布局与不变量
 
-1. 片段与轨道类型以 2.1 为唯一权威（`TimelineVideoTrack` / `TimelineAudioTrack` / `TimelineVisualClip` / `TimelineAudioClip` 的判别联合），本节不重复定义；v5 新增字段的字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为唯一权威，2.1 只保留类型摘要。禁止在共享类型上保留可选 `start`（可选字段会让旧读取编译通过并在运行时读到 `undefined`）。
+1. 片段与轨道类型以 2.1 为唯一权威（`TimelineVideoTrack` / `TimelineAudioTrack` / `TimelineVisualClip` / `TimelineAudioClip` 的判别联合），本节不重复定义；v6 的 `transform`/`opacity` 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为权威，`blendMode` 以 `specs/canvas-timeline-blend-mode.md` §1 为权威，2.1 只保留类型摘要。禁止在共享类型上保留可选 `start`（可选字段会让旧读取编译通过并在运行时读到 `undefined`）。
    `model.ts` 的投影类型为 `TimelineClipLayout`（片段 + 素材 + 轨道 + 下标），含 `startTick/endTick/durationTicks`；按轨道种类细分为 `TimelineVisualClipLayout`（source 为视频/图片、track 为视频轨）与 `TimelineAudioClipLayout`，`firstVisualClip` 返回可视布局。`TimelineVisualClip` 这个名字只表示可视片段数据。不得恢复旧别名或兼容导出。
 2. 主轨片段的时间位置由轨道内数组顺序与片段时长累加确定：`startTick(i) = Σ durationTick(j), j < i`；首片段起点为 0；同轨片段之间不存在空隙或重叠。覆盖轨片段按持久化绝对 `start` 定位，允许空隙，同轨不重叠，首片段不要求从 0 开始。可视轨总时长取各片段终点最大值；合成时长取所有可视片段与所有音频片段终点的最大值。末尾之后的空白允许存在，主轨内部空隙不允许。
 3. 所有需要时间位置的展示、预览、导出、检查器、吸附与校验统一通过 `timelineLayout(data)` / `trackClipLayouts(track, sources)` 返回的 `TimelineClipLayout[]` 派生；禁止把派生起点写回文档、缓存进片段对象或作为第二时间源。布局在文档引用变化时按轨道重建并缓存；禁止在 rAF、播放循环或导出逐帧循环内重复做 O(n) 前缀和扫描。拖动预览只在目标下标变化时重算布局。
-4. `TIMELINE_SCHEMA_VERSION` 为 `5`；`parseTimelineData` 只接受 `schemaVersion === 5`，v4 及更早一律拒绝（reason `version`），不提供迁移路径；`createEmptyTimelineData` 与节点工厂写入 5。可视片段自 v3 起持久化 `start`，音频片段同样要求 `start`。2.9 继续适用且只接受版本 5；v5 字段与解析契约见 2.1、2.2 与 `specs/canvas-timeline-preview-editing.md` §1。
+4. `TIMELINE_SCHEMA_VERSION` 为 `6`；`parseTimelineData` 只接受 `schemaVersion === 6`，v5 及更早一律拒绝（reason `version`），不提供迁移路径；`createEmptyTimelineData` 与节点工厂写入 6。可视片段自 v3 起持久化 `start`，音频片段同样要求 `start`。2.9 继续适用且只接受版本 6；字段与解析契约见 2.1、2.2、`specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1。
 5. 解析不变量：不再检查可视轨总时长 ≤ 180 秒或音频 `start + 时长 ≤ 180`；每个可视片段时长 ≥ 1 帧；视频/音频片段 `0 ≤ in < out ≤ source.duration`；图片片段 `in === 0`、`out ≥ 1 帧`；主轨片段从 0 开始且首尾相接，覆盖轨按 `start` 升序且同轨不重叠（允许空隙），音频轨继续检查 `start ≥ 0` 与同轨不重叠；素材、ID、标签、音量、字段级限制、源类型与 `track.kind`/`source.kind` 匹配约束不变；整文档 32 KB 上限按 10.28 取消。
 6. 解析器分别构造可视片段与音频片段；两者都持久化 `start`，共享函数可直接读取，但必须按轨道角色解释：主轨由序列派生、覆盖轨与音频轨按绝对 `start`。轨道判别以 `track.kind` 为准，视频轨再用 `role` 区分主轨/覆盖轨；`TimelineTrack` 改为判别联合后，所有按轨道处理片段的函数必须显式分支，禁止用类型断言掩盖。
 7. 共享 helper 按新模型收敛：`clipEnd`、`clipEndTicks`、`sourceTimeAt`、`clipContainsTime` 改为接收 `TimelineClipLayout` 或显式起点；`firstVisualClip` 取最上层非空视频轨中时间起点最早的片段（同起点按轨道内数组顺序）；`compositeDurationTicks` 取所有片段布局终点的最大值；`trackEndTicks` 取轨道内片段终点的最大值；`overlaps`、`previousEndTick`、`nextStartTick` 用于音频与覆盖轨，主轨按序列不适用；`collectSnapTargets` 使用布局并区分主轨/覆盖轨/音频。`clipDuration`/`clipDurationTicks`/`isImageClip`/`isVisualTrack` 等 helper 保留。
@@ -741,9 +742,9 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ##### 10.11.6 持久化、剪贴板与兼容
 
-1. 时间线文档 `schemaVersion` 为 5；新建/工厂/剪贴板粘贴后写入 5。v4 及更早不迁移，打开/粘贴/导出前按「时间线数据无效」拒绝（reason `version`），用户需重新创建时间线。该口径与 2.9「不保留旧版本迁移路径」一致；旧 v4 及更早节点仍可能随画布原样保存，但在卡片/编辑器/导出/剪贴板中均不可用。
-2. 画布保存、剪贴板、编辑器打开、导出前继续统一走 `parseTimelineData`；非法数据整包拒绝，不静默修正。解析重建时字段顺序固定：视频源在 `channels` 后追加 `width, height`；可视片段 `id, sourceId, start, in, out, volume, muted?, sourceAudioEnabled?, transform, opacity`，音频片段 `id, sourceId, in, out, start, volume, muted?`；`transform` 内按 `positionX, positionY, scaleX, scaleY, rotate`。保证 `timelineDataEquals` 与保存 delta 稳定；完整字段契约见 `specs/canvas-timeline-preview-editing.md` §1.3。
-3. 画布剪贴板外层格式 `CANVAS_CLIPBOARD_VERSION` 保持 1：外层 `{kind, version, nodes, edges}` 结构未变；时间线节点内部 `schemaVersion` 升为 5；v4 及更早载荷在嵌套 `parseTimelineData` 处整包拒绝，不迁移、不静默改义。不提升外层版本，避免无差别拒绝非时间线节点；若后续外层结构本身变化，再按格式注释提升。
+1. 时间线文档 `schemaVersion` 为 6；新建/工厂/剪贴板粘贴后写入 6。v5 及更早不迁移，打开/粘贴/导出前按「时间线数据无效」拒绝（reason `version`），用户需重新创建时间线。该口径与 2.9「不保留旧版本迁移路径」一致；旧 v5 及更早节点仍可能随画布原样保存，但在卡片/编辑器/导出/剪贴板中均不可用。
+2. 画布保存、剪贴板、编辑器打开、导出前继续统一走 `parseTimelineData`；非法数据整包拒绝，不静默修正。解析重建时字段顺序固定：视频源在 `channels` 后追加 `width, height`；可视片段 `id, sourceId, start, in, out, volume, muted?, sourceAudioEnabled?, transform, opacity, blendMode`，音频片段 `id, sourceId, in, out, start, volume, muted?`；`transform` 内按 `positionX, positionY, scaleX, scaleY, rotate`。保证 `timelineDataEquals` 与保存 delta 稳定；完整字段契约见 `specs/canvas-timeline-preview-editing.md` §1.3 与 `specs/canvas-timeline-blend-mode.md` §1。
+3. 画布剪贴板外层格式 `CANVAS_CLIPBOARD_VERSION` 保持 1：外层 `{kind, version, nodes, edges}` 结构未变；时间线节点内部 `schemaVersion` 升为 6；v5 及更早载荷在嵌套 `parseTimelineData` 处整包拒绝，不迁移、不静默改义。不提升外层版本，避免无差别拒绝非时间线节点；若后续外层结构本身变化，再按格式注释提升。
 4. 素材与整文档体积上限按 10.28 取消；400 片段、素材台账与文件引用字段不变；不新增服务端字段、数据库迁移或台账字段。服务端仍按不透明 JSON 存储；文件引用台账只读 `data.sources[].src`，片段顺序/起点/版本变化不影响计数。
 5. 保存协议（全量 PUT + 卸载 PATCH delta）、revision/lease、草稿 `beforeunload` 与 `markSaved` 语义不变；升级后首次保存是一个整节点 upsert，不产生逐片段补丁。
 6. 节点工厂、`NODE_FACTORIES` 与默认时间线统一写 v5；Agent 工具不新增时间线编辑接口；不改服务端 schema/路由。
@@ -761,17 +762,17 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 9. 分割边界：播放头在片段起点/终点或片段外时返回 `invalid-time`；片段数已达 400 时返回 `clip-limit`。
 10. 覆盖轨：按持久化绝对 `start` 定位，允许空隙，首片段不要求从 0 开始；主轨保持序列模型。画中画（独立小窗/多画面合成）与轨道整体偏移仍为非目标；片段级位置/缩放/旋转/不透明度已由 `specs/canvas-timeline-preview-editing.md` §1–§2 纳入。
 11. 音频轨存在/不存在、纯音频/纯图片时间线：沿用现有规则，音频自由定位不受可视轨改造影响；纯音频仍不能导出。
-12. v4 及更早文档：按无效处理；只接受 v5；不迁移、不猜测解析。
+12. v5 及更早文档：按无效处理；只接受 v6；不迁移、不猜测解析。
 13. 400 片段上限：换位不增加片段数；添加/分割仍受上限约束；批量添加中途失败时保留已成功项并只提交一次（沿用现有语义）。素材数量与整文档体积不再作为批量添加约束（10.28）。
 14. 导出中：禁用拖动、裁剪与换位；导出与预览读取同一布局，不因拖动中的临时预览改变导出结果。
 
 ##### 10.11.8 技术影响与测试组织
 
-1. 数据与操作：`timeline/model.ts`（类型拆分、版本 5、解析/不变量、布局 helper、首个视觉片段、合成时长）、`timeline/operations.ts`（`insertClip`、`moveClipToIndex`、可视轨 trim/split/cut/delete/removeSource 涟漪；音频分支保持原实现）、`timeline/editor/geometry.ts`（吸附目标改布局）、`timeline/editor/TimelineTracks.tsx`（阈值、浮层、预览、自动滚动、暂停回调）、`timeline/editor/TimelineEditor.tsx`（选中片段快捷键、分割/左右切启用判定、暂停路径）、`timeline/editor/TimelineInspector.tsx`（派生起点）、`timeline/editor/shortcut-target.ts`（Shift+Arrow 分流）、`timeline/preview/engine.ts`（可视轨按索引/布局取当前/下一片段，音频仍按 start）、`timeline/export/plan.ts` 与 `render.ts`（派生起点、视频源音频的绝对位置）、`nodes/TimelineNode.tsx`、`explorer/CanvasExplorer.tsx`、`node-defaults.ts`（v5 工厂）。`draft.ts` 的历史/保存语义不变。
-2. 不保留兼容层：不保留 v4 及更早解析分支与迁移、不保留 `TimelineVisualClip` 旧投影名；所有调用方、测试与 i18n 同步更新。可视片段 `start` 自 v3 起为正式持久化字段（现行 v5 模型见 10.11.1.1/1.2 与 `specs/canvas-timeline-preview-editing.md` §1），不再按旧 v2 序列模型删除。`TimelineEditError` 联合不新增错误码；可视换位使用 `invalid-time`，可视裁剪/分割不足 1 帧使用 `too-short`，可视轨不再产生 `overlap`；`duration-limit` 已随固定时长上限取消，音频仍可能产生 `overlap`。
+1. 数据与操作：`timeline/model.ts`（类型拆分、版本 6、解析/不变量、布局 helper、首个视觉片段、合成时长）、`timeline/operations.ts`（`insertClip`、`moveClipToIndex`、可视轨 trim/split/cut/delete/removeSource 涟漪；音频分支保持原实现）、`timeline/editor/geometry.ts`（吸附目标改布局）、`timeline/editor/TimelineTracks.tsx`（阈值、浮层、预览、自动滚动、暂停回调）、`timeline/editor/TimelineEditor.tsx`（选中片段快捷键、分割/左右切启用判定、暂停路径）、`timeline/editor/TimelineInspector.tsx`（派生起点）、`timeline/editor/shortcut-target.ts`（Shift+Arrow 分流）、`timeline/preview/engine.ts`（可视轨按索引/布局取当前/下一片段，音频仍按 start）、`timeline/export/plan.ts` 与 `render.ts`（派生起点、视频源音频的绝对位置）、`nodes/TimelineNode.tsx`、`explorer/CanvasExplorer.tsx`、`node-defaults.ts`（v6 工厂）。`draft.ts` 的历史/保存语义不变。
+2. 不保留兼容层：不保留 v5 及更早解析分支与迁移、不保留 `TimelineVisualClip` 旧投影名；所有调用方、测试与 i18n 同步更新。可视片段 `start` 自 v3 起为正式持久化字段（现行 v6 模型见 10.11.1.1/1.2、`specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1），不再按旧 v2 序列模型删除。`TimelineEditError` 联合不新增错误码；可视换位使用 `invalid-time`，可视裁剪/分割不足 1 帧使用 `too-short`，可视轨不再产生 `overlap`；`duration-limit` 已随固定时长上限取消，音频仍可能产生 `overlap`。
 3. 性能：布局按文档引用缓存；预览 rAF 只做槽位/时间换算，不重建前缀和；导出的逐帧循环使用预先计算的布局/区间；`moveClipToIndex` 只在目标下标变化时调用。禁止在每帧对全部片段排序或重复 `sourceMap`。
 4. 指针会话：继续使用 `startWindowPointerSession`；阈值、暂停、浮层、自动滚动在本组件内实现，不新增第二套 window 监听；会话取消必须清理 rAF 自动滚动与浮层。
-5. 测试：`model.test.ts` 覆盖 v5 解析（含可视片段 `transform`/`opacity` 与视频源 `width/height`）、v4 及更早拒绝、可视轨总和/无内部空隙、合成时长、首个视觉片段；`operations.test.ts` 覆盖可视插入下标（空轨/内部/边界/0/末尾/批量顺序）、`moveClipToIndex`（边界/同位/非法下标/总时长不变）、涟漪 trim/split/cut/delete/removeSource、时长边界与错误码，并保留音频自由定位/重叠/吸附用例；`geometry.test.ts` 覆盖派生吸附目标与可视裁剪不吸附；`TimelineTracks.test.tsx` 覆盖 5px 阈值、浮层唯一性、预览顺序、取消、暂停回调、光标；`engine-preview.test.ts` 用含 `start` 的片段夹具覆盖主轨序列偏移、覆盖轨绝对起点、重排与涟漪；新增导出计划/音频绝对位置单测（当前无导出渲染测试）；`canvas-clipboard-format.test.ts` 覆盖 v5 载荷与 v4 及更早拒绝；`canvas-hashes.test.ts` 保持通过。web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过。
+5. 测试：`model.test.ts` 覆盖 v6 解析（含可视片段 `transform`/`opacity`/`blendMode` 与视频源 `width/height`）、v5 及更早拒绝、可视轨总和/无内部空隙、合成时长、首个视觉片段；`operations.test.ts` 覆盖可视插入下标（空轨/内部/边界/0/末尾/批量顺序）、`moveClipToIndex`（边界/同位/非法下标/总时长不变）、涟漪 trim/split/cut/delete/removeSource、时长边界与错误码，并保留音频自由定位/重叠/吸附用例；`geometry.test.ts` 覆盖派生吸附目标与可视裁剪不吸附；`TimelineTracks.test.tsx` 覆盖 5px 阈值、浮层唯一性、预览顺序、取消、暂停回调、光标；`engine-preview.test.ts` 用含 `start` 的片段夹具覆盖主轨序列偏移、覆盖轨绝对起点、重排与涟漪；新增导出计划/音频绝对位置单测（当前无导出渲染测试）；`canvas-clipboard-format.test.ts` 覆盖 v6 载荷与 v5 及更早拒绝；`canvas-hashes.test.ts` 保持通过。web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过。
 6. i18n：本节不新增文案键；检查器沿用 `timeline.inspector.start`，音频重叠提示只可能由音频轨产生。若实现中新增拖动手势提示，必须中英同步并更新 `timeline-keys.test.ts` 的键集合断言。
 7. Spec 同步：本节按 10.11 开头列出的条款取代旧口径；`specs/canvas-file-ref-ledger-coverage.md`、`specs/canvas-save-status.md`、`specs/canvas-clipboard.md` 无需改正文（台账字段、草稿标志与外层格式未变），但实现后需核对引用关系。主 Spec 其余条款继续有效。
 

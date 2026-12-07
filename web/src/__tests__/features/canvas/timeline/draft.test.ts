@@ -72,6 +72,7 @@ function makeTimeline(label: string): TimelineNodeData {
         volume: 1,
         transform: createTimelineClipTransform(),
         opacity: 1,
+        blendMode: "normal",
       },
       {
         id: "c2",
@@ -83,6 +84,7 @@ function makeTimeline(label: string): TimelineNodeData {
         muted: true,
         transform: createTimelineClipTransform(),
         opacity: 1,
+        blendMode: "normal",
       },
     ],
   };

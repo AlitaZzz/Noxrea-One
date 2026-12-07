@@ -78,6 +78,7 @@ function timelineData(): TimelineNodeData {
           volume: 0,
           transform: createTimelineClipTransform(),
           opacity: 1,
+          blendMode: "normal",
         }],
       }
       : item),

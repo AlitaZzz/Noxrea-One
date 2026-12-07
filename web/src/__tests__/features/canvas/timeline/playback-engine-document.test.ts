@@ -92,6 +92,7 @@ function visualClip(
     volume: 0,
     transform: createTimelineClipTransform(),
     opacity: 1,
+    blendMode: "normal",
     ...overrides,
   };
 }
@@ -116,6 +117,37 @@ function makeData(
     tracks,
   };
 }
+
+describe("playbackEngineDocumentOf 结构指纹与视觉投影", () => {
+  it("结构指纹忽略 blendMode，视觉投影原样透传", () => {
+    const video = videoSource();
+    const data = makeData(
+      [video],
+      [videoTrack([visualClip({ id: "v1", sourceId: video.id, blendMode: "normal" })])],
+    );
+    const blended: TimelineNodeData = {
+      ...data,
+      tracks: [{
+        ...data.tracks[0]!,
+        clips: [{ ...((data.tracks[0] as TimelineVideoTrack).clips[0]!), blendMode: "screen" }],
+      } as TimelineVideoTrack],
+    };
+
+    expect(playbackEngineDocumentOf(blended).structureKey)
+      .toBe(playbackEngineDocumentOf(data).structureKey);
+    expect(playbackEngineDocumentOf(blended).visualAt(0)[0]!.blendMode).toBe("screen");
+
+    const retimed: TimelineNodeData = {
+      ...data,
+      tracks: [{
+        ...data.tracks[0]!,
+        clips: [{ ...((data.tracks[0] as TimelineVideoTrack).clips[0]!), start: 1 }],
+      } as TimelineVideoTrack],
+    };
+    expect(playbackEngineDocumentOf(retimed).structureKey)
+      .not.toBe(playbackEngineDocumentOf(data).structureKey);
+  });
+});
 
 describe("playbackEngineDocumentOf 音频投影", () => {
   it("音频轨片段按布局进入投影并组合轨道/片段增益与静音", () => {

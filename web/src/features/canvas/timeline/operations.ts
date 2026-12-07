@@ -6,6 +6,10 @@
  * 由编辑器提示，不做静默修正（model-revision v3：主轨首尾相接，覆盖轨与音频轨按绝对起点）。
  */
 import {
+  DEFAULT_TIMELINE_BLEND_MODE,
+  type TimelineBlendMode,
+} from "./blend-mode";
+import {
   clampClipVolumeDb,
   clampTimelineClipTransform,
   clipDurationTicks,
@@ -622,10 +626,11 @@ export interface TimelineVisualClipUpdate {
   clipId: string;
   transform: TimelineClipTransform;
   opacity: number;
+  blendMode: TimelineBlendMode;
 }
 
 /**
- * 批量写入可视片段的变换与不透明度（预览手势、多选拖移与检查器共用）。
+ * 批量写入可视片段的变换、不透明度与混合模式（预览手势、多选拖移与检查器共用）。
  * 任一引用失效即整批失败；写入前统一钳制/归一化，确保草稿永远满足解析器约束。
  */
 export function setVisualClipProperties(
@@ -659,6 +664,7 @@ export function setVisualClipProperties(
               ...clip,
               transform: clampTimelineClipTransform(update.transform),
               opacity: clamp(update.opacity, 0, 1),
+              blendMode: update.blendMode,
             };
           }),
         };
@@ -862,6 +868,7 @@ export function addClip(
       volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB,
       transform: createTimelineClipTransform(),
       opacity: 1,
+      blendMode: DEFAULT_TIMELINE_BLEND_MODE,
     };
     if (track.role === "primary") {
       const layouts = trackClipLayouts(track, byId);

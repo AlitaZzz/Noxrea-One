@@ -99,6 +99,7 @@ import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {
   createEmptyTimelineData,
   createTimelineClipTransform,
+  type TimelineNodeData,
   type TimelineVideoTrack,
 } from "@/features/canvas/timeline/model";
 import { NODE_TYPE } from "@/lib/constants";
@@ -155,7 +156,7 @@ function mountEditor(data = createEmptyTimelineData("预览缩放重绘测试"))
 }
 
 /** 带一个竖版图片片段的文档：画布中心命中该片段。 */
-function visualTimelineData() {
+function visualTimelineData(): TimelineNodeData {
   const empty = createEmptyTimelineData("预览尺寸取消手势测试");
   const track = empty.tracks.find((item) => item.kind === "video") as TimelineVideoTrack;
   return {
@@ -180,6 +181,7 @@ function visualTimelineData() {
           volume: 1,
           transform: createTimelineClipTransform(),
           opacity: 1,
+          blendMode: "normal",
         }],
       }
       : item),
@@ -200,6 +202,7 @@ function retainedPresent(): void {
       displayHeight: 1920,
       transform: createTimelineClipTransform(),
       opacity: 1,
+      blendMode: "normal",
       sampleWidth: 880,
       sampleHeight: 495,
     }],

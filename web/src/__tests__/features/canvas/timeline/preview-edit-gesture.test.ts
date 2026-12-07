@@ -28,6 +28,7 @@ function target(overrides: Partial<PreviewVisualTarget> = {}): PreviewVisualTarg
     displayHeight: 1080,
     transform: createTimelineClipTransform(),
     opacity: 1,
+    blendMode: "normal",
     ...overrides,
   };
 }
@@ -84,12 +85,14 @@ describe("预览编辑手势：拖移阈值与整组位移", () => {
         clipId: "c1",
         transform: transformOf({ positionX: 50, positionY: 50 }),
         opacity: 1,
+        blendMode: "normal",
       },
       {
         trackId: "t-overlay",
         clipId: "c2",
         transform: transformOf({ positionX: 90, positionY: 60 }),
         opacity: 0.4,
+        blendMode: "normal",
       },
     ]);
   });
@@ -190,11 +193,13 @@ describe("预览编辑更新比较与起始快照", () => {
     clipId: "c",
     transform: createTimelineClipTransform(),
     opacity: 1,
+    blendMode: "normal",
   };
 
   it("按字段比较瞬态更新，用于避免重复重绘", () => {
     expect(previewUpdatesEqual([update], [{ ...update, transform: { ...update.transform } }])).toBe(true);
     expect(previewUpdatesEqual([update], [{ ...update, opacity: 0.5 }])).toBe(false);
+    expect(previewUpdatesEqual([update], [{ ...update, blendMode: "multiply" }])).toBe(false);
     expect(previewUpdatesEqual([update], [{
       ...update,
       transform: transformOf({ rotate: 10 }),
@@ -211,7 +216,16 @@ describe("预览编辑更新比较与起始快照", () => {
       clipId: visual.clipId,
       transform: transformOf({ positionX: 30 }),
       opacity: 0.6,
+      blendMode: "normal",
     }]);
     expect(updates[0]!.transform).not.toBe(visual.transform);
+  });
+
+  it("手势更新保留片段自己的混合模式", () => {
+    const primary = target({ blendMode: "screen" });
+    const session = begin({ primary });
+    updatePreviewGesture(session, { x: 1000, y: 570 }, false);
+    expect(session.updates[0]!.blendMode).toBe("screen");
+    expect(startUpdatesOf([primary])[0]!.blendMode).toBe("screen");
   });
 });

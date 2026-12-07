@@ -31,6 +31,10 @@ import { uploadMany } from "@/entities/asset";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "@/features/canvas/timeline/audio/audio-resampler";
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
+  setCanvasCompositeOperation,
+  type TimelineBlendMode,
+} from "@/features/canvas/timeline/blend-mode";
+import {
   DEFAULT_IMAGE_CACHE_BYTES,
   DEFAULT_IMAGE_CACHE_ENTRIES,
   ExportImageCache,
@@ -364,7 +368,7 @@ function imageTargetSize(
 
 /**
  * 导出绘制：与预览同一几何——基础矩形 contain 到输出画布，按元素中心
- * 应用缩放/旋转/平移与不透明度。位置按输出宽度/doc 宽度换算。
+ * 应用缩放/旋转/平移、不透明度与混合模式。位置按输出宽度/doc 宽度换算。
  */
 function drawVisualLayer(
   ctx: CanvasRenderingContext2D,
@@ -372,6 +376,7 @@ function drawVisualLayer(
   source: { readonly width: number; readonly height: number },
   transform: TimelineVisualClipLayout["clip"]["transform"],
   opacity: number,
+  blendMode: TimelineBlendMode,
   image: CanvasImageSource,
 ): void {
   const sourceWidth = source.width;
@@ -379,15 +384,23 @@ function drawVisualLayer(
   const base = containRect(plan.width, plan.height, sourceWidth, sourceHeight);
   const spaceScale = plan.data.width > 0 ? plan.width / plan.data.width : 1;
   ctx.save();
-  ctx.globalAlpha = opacity;
-  ctx.translate(
-    base.x + base.width / 2 + transform.positionX * spaceScale,
-    base.y + base.height / 2 + transform.positionY * spaceScale,
-  );
-  ctx.rotate((transform.rotate * Math.PI) / 180);
-  ctx.scale(transform.scaleX, transform.scaleY);
-  ctx.drawImage(image, -base.width / 2, -base.height / 2, base.width, base.height);
-  ctx.restore();
+  try {
+    try {
+      setCanvasCompositeOperation(ctx, blendMode);
+    } catch {
+      throw new TimelineExportError("unsupported", blendMode);
+    }
+    ctx.globalAlpha = opacity;
+    ctx.translate(
+      base.x + base.width / 2 + transform.positionX * spaceScale,
+      base.y + base.height / 2 + transform.positionY * spaceScale,
+    );
+    ctx.rotate((transform.rotate * Math.PI) / 180);
+    ctx.scale(transform.scaleX, transform.scaleY);
+    ctx.drawImage(image, -base.width / 2, -base.height / 2, base.width, base.height);
+  } finally {
+    ctx.restore();
+  }
 }
 
 async function renderVideo(
@@ -467,6 +480,7 @@ async function renderVideo(
               state.source,
               clipLayout.clip.transform,
               clipLayout.clip.opacity,
+              clipLayout.clip.blendMode,
               state.bitmap,
             );
           }
@@ -497,6 +511,7 @@ async function renderVideo(
             state.source,
             clipLayout.clip.transform,
             clipLayout.clip.opacity,
+            clipLayout.clip.blendMode,
             state.current.canvas,
           );
         }

@@ -4,6 +4,7 @@
  * 每层先按源显示尺寸在合成画框内 `contain` 得到基础矩形，再应用片段变换；
  * descriptor 空间换算与后端一致性见 `timeline-media-engine-architecture` §6。
  */
+import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import type { RenderDescriptor, VideoLayer } from "@/features/canvas/timeline/compositor/types";
 import {
   TIMELINE_FPS,
@@ -17,6 +18,7 @@ import type { PreviewTarget } from "@/features/canvas/timeline/preview/preview-s
 export interface PreviewVisualOverride {
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
+  readonly blendMode: TimelineBlendMode;
 }
 
 export interface PreviewDescriptorInput {
@@ -41,6 +43,7 @@ export function buildPreviewDescriptor(input: PreviewDescriptorInput): RenderDes
     const override = input.overrides?.get(layerTarget.clipId);
     const transform = override?.transform ?? layerTarget.transform;
     const opacity = override?.opacity ?? layerTarget.opacity;
+    const blendMode = override?.blendMode ?? layerTarget.blendMode;
     layers.push({
       kind: layerTarget.source.kind === "image" ? "image" : "video",
       // 使用实际帧时间：anchor 帧与请求目标时间不同，不能共用纹理键。
@@ -62,6 +65,7 @@ export function buildPreviewDescriptor(input: PreviewDescriptorInput): RenderDes
         rotate: transform.rotate,
       },
       opacity,
+      blendMode,
       alpha: opacity < 1,
       clipId: layerTarget.clipId,
       trackId: layerTarget.trackId,

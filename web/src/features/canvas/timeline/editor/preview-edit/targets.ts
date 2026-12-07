@@ -20,6 +20,7 @@ export interface PreviewVisualTarget {
   readonly displayHeight: number;
   readonly transform: TimelineVisualClipLayout["clip"]["transform"];
   readonly opacity: number;
+  readonly blendMode: TimelineVisualClipLayout["clip"]["blendMode"];
 }
 
 function targetOf(layout: TimelineVisualClipLayout): PreviewVisualTarget {
@@ -32,6 +33,7 @@ function targetOf(layout: TimelineVisualClipLayout): PreviewVisualTarget {
     displayHeight: layout.source.height,
     transform: layout.clip.transform,
     opacity: layout.clip.opacity,
+    blendMode: layout.clip.blendMode,
   };
 }
 

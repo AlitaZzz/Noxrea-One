@@ -187,7 +187,7 @@ export class PlaybackEngine {
     if (this.disposed) return;
     const previous = this.document;
     this.document = document;
-    // 只有 transform/opacity 变化：更新文档快照并重绘当前帧，不清理源、
+    // 只有 transform/opacity/blendMode 变化：更新文档快照并重绘当前帧，不清理源、
     // 不 seek 传输、不重启音频（spec `canvas-timeline-preview-editing` §8.3）。
     if (
       previous
@@ -676,6 +676,7 @@ export class PlaybackEngine {
         displayHeight: ref.displayHeight,
         transform: ref.transform,
         opacity: ref.opacity,
+        blendMode: ref.blendMode,
         sampleWidth: sample?.width,
         sampleHeight: sample?.height,
       });

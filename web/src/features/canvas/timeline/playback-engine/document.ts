@@ -41,12 +41,12 @@ function audioFrameOf(layout: TimelineClipLayout, source: TimelineAudibleSource)
 }
 
 /**
- * 结构指纹：剔除可视片段的 transform/opacity，其余字段（含源尺寸、片段区间、
- * 轨道顺序与音频/静音）全部参与。只改视觉属性的提交因此可走引擎快速路径。
+ * 结构指纹：剔除可视片段的 transform/opacity/blendMode，其余字段（含源尺寸、
+ * 片段区间、轨道顺序与音频/静音）全部参与。只改视觉属性的提交因此可走引擎快速路径。
  */
 export function timelineStructureKey(data: TimelineNodeData): string {
   return JSON.stringify(data, (key, value) => (
-    key === "transform" || key === "opacity" ? undefined : value
+    key === "transform" || key === "opacity" || key === "blendMode" ? undefined : value
   ));
 }
 
@@ -101,6 +101,7 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
             displayHeight: source.height,
             transform: clipLayout.clip.transform,
             opacity: clipLayout.clip.opacity,
+            blendMode: clipLayout.clip.blendMode,
           });
         }
       }

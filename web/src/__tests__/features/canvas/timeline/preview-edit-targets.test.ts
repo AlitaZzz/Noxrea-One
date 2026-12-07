@@ -68,6 +68,7 @@ function visualClip(overrides: Partial<TimelineVisualClip> & Pick<TimelineVisual
     volume: 0,
     transform: createTimelineClipTransform(),
     opacity: 1,
+    blendMode: "normal",
     ...overrides,
   };
 }

@@ -10,6 +10,7 @@ export function descriptorKey(descriptor: RenderDescriptor): string {
     Object.values(layer.targetRect).join(","),
     Object.values(layer.transform).join(","),
     layer.opacity,
+    layer.blendMode,
     layer.alpha ? 1 : 0,
   ].join(":")).join(";");
   return `${descriptor.tick}|${descriptor.revision}|${descriptor.width}x${descriptor.height}|${descriptor.background}|${layers}`;

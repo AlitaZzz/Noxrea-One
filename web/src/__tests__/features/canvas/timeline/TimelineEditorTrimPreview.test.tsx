@@ -130,6 +130,7 @@ function timelineData(): TimelineNodeData {
           volume: 1,
           transform: createTimelineClipTransform(),
           opacity: 1,
+          blendMode: "normal",
         }],
       }
       : item),

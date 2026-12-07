@@ -1,6 +1,6 @@
 "use client"
 
-import { ChevronDown, ChevronUp } from "lucide-react"
+import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react"
 import * as React from "react"
 
 import {
@@ -26,6 +26,28 @@ export interface NumberInputProps
   onPressEnter?: (event: React.KeyboardEvent<HTMLInputElement>) => void
   controls?: boolean
   suffix?: React.ReactNode
+  /** 左侧拖拽手柄内容，通常为字段短标签（X / Y / ° / %） */
+  scrubHandle?: React.ReactNode
+  /** 拖拽手柄的可访问名称 */
+  scrubLabel?: string
+  /** 拖拽灵敏度：每像素变化的数值，默认 1 */
+  scrubSensitivity?: number
+  /** 拖动期间上报预览值；松手时由 onScrubEnd 上报最终值 */
+  onScrub?: (value: number) => void
+  onScrubEnd?: (value: number) => void
+  onScrubCancel?: () => void
+  /** 自定义合法性判定；未提供时按 min/max 判断。null（空/非数值）始终视为非法 */
+  validate?: (value: number | null) => boolean
+  /** 失焦或 Enter 后提交；非法值上报 null */
+  onCommit?: (value: number | null) => void
+  /** Escape 取消编辑；调用后不会再触发 onCommit */
+  onDraftCancel?: () => void
+  /** 重置为默认值；仅在 isDefault 为 false 时显示 */
+  onResetValue?: () => void
+  isDefault?: boolean
+  resetLabel?: string
+  /** 聚焦时全选，便于直接键入覆盖当前值 */
+  selectOnFocus?: boolean
 }
 
 function formatValue(value: number | null | undefined): string {
@@ -36,6 +58,10 @@ function clamp(value: number, min?: number, max?: number): number {
   return Math.min(max ?? value, Math.max(min ?? value, value))
 }
 
+function stepPrecision(step: number): number {
+  return Math.max(0, (String(step).split(".")[1] ?? "").length)
+}
+
 function stepValue(
   value: number | null | undefined,
   direction: 1 | -1,
@@ -44,8 +70,16 @@ function stepValue(
   max?: number,
 ): number {
   const next = (value ?? min ?? 0) + direction * step
-  const precision = Math.max(0, (String(step).split(".")[1] ?? "").length)
-  return clamp(Number(next.toFixed(precision)), min, max)
+  return clamp(Number(next.toFixed(stepPrecision(step))), min, max)
+}
+
+function snapValue(value: number, step: number): number {
+  const snapped = Math.round(value / step) * step
+  return Number(snapped.toFixed(stepPrecision(step)))
+}
+
+function isOutOfRange(value: number | null, min?: number, max?: number): boolean {
+  return value === null || (min != null && value < min) || (max != null && value > max)
 }
 
 /**
@@ -82,7 +116,21 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     onChange,
     onPressEnter,
     onKeyDown,
+    onFocus,
     onBlur,
+    selectOnFocus = false,
+    scrubHandle,
+    scrubLabel = "Drag to adjust value",
+    scrubSensitivity = 1,
+    onScrub,
+    onScrubEnd,
+    onScrubCancel,
+    validate,
+    onCommit,
+    onDraftCancel,
+    onResetValue,
+    isDefault = false,
+    resetLabel = "Reset to default",
     ...props
   },
   ref,
@@ -93,13 +141,43 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
   const [draft, setDraft] = React.useState<string | null>(null)
   // 受控属主当前持有的值：区分「属主采纳了草稿上报值」与「外部改值（如联动滑杆）」
   const emittedRef = React.useRef<number | null>(value ?? null)
+  // 只有发生过键入、步进或拖动才在失焦时提交，避免纯焦点切换产生空提交。
+  const editedRef = React.useRef(false)
+  // Escape 已取消本次编辑；随后的 blur 不得再提交。
+  const suppressCommitRef = React.useRef(false)
+  const stopScrubRef = React.useRef<(() => void) | null>(null)
+  const disabledRef = React.useRef(disabled)
+  disabledRef.current = disabled
+
+  const isInvalidValue = (next: number | null): boolean => (
+    validate ? !validate(next) : isOutOfRange(next, min, max)
+  )
 
   // 外部改值（≠ 草稿上报值）→ 放弃草稿，跟随外部值
   React.useEffect(() => {
     if (value === emittedRef.current) return
     emittedRef.current = value ?? null
+    editedRef.current = false
     setDraft(null)
   }, [value])
+
+  // 组件卸载时终止在途拖动，并通知属主取消瞬态预览。
+  React.useEffect(() => () => {
+    stopScrubRef.current?.()
+  }, [])
+
+  // 播放/导出等外部状态禁用控件时，立即终止在途拖动并取消未提交草稿。
+  // 只读切换不得触发提交：禁用导致的 blur 也必须按取消处理。
+  React.useEffect(() => {
+    if (!disabled) return
+    stopScrubRef.current?.()
+    if (editedRef.current) {
+      setDraft(null)
+      emittedRef.current = value ?? null
+      editedRef.current = false
+      onDraftCancel?.()
+    }
+  }, [disabled, value, onDraftCancel])
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const raw = precision == null
@@ -108,12 +186,38 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     setDraft(raw)
     const parsed = parseDraft(raw)
     emittedRef.current = parsed
+    editedRef.current = true
     onChange?.(parsed)
   }
 
+  const handleFocus = (event: React.FocusEvent<HTMLInputElement>) => {
+    onFocus?.(event)
+    if (selectOnFocus && !disabledRef.current) event.currentTarget.select()
+  }
+
   const handleBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+    const hadDraft = draft !== null
+    const parsed = draft === null ? (value ?? null) : parseDraft(draft)
     setDraft(null)
+    if (disabledRef.current) {
+      // 禁用前浏览器先派发 blur 时，取消编辑而不是把草稿写入历史。
+      suppressCommitRef.current = false
+      if (editedRef.current) {
+        editedRef.current = false
+        emittedRef.current = value ?? null
+        onDraftCancel?.()
+      }
+      return
+    }
     onBlur?.(event)
+    if (suppressCommitRef.current) {
+      suppressCommitRef.current = false
+      editedRef.current = false
+      return
+    }
+    if (!editedRef.current && !hadDraft) return
+    editedRef.current = false
+    onCommit?.(isInvalidValue(parsed) ? null : parsed)
   }
 
   // type="number" 的原生 ↑/↓ 步进随 text 类型消失，改为等价实现（min/max 钳位由 stepValue 保证）
@@ -122,6 +226,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     const current = value != null && Number.isFinite(value) ? value : null
     const next = stepValue(current, direction, step, min, max)
     emittedRef.current = next
+    editedRef.current = true
     // 按钮与 ↑/↓ 键不经过 handleChange，直接把步进结果作为草稿立即显示
     setDraft(String(next))
     onChange?.(next)
@@ -138,12 +243,152 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       adjust(-1)
       return
     }
+    if (event.key === "Escape") {
+      event.preventDefault()
+      setDraft(null)
+      emittedRef.current = value ?? null
+      editedRef.current = false
+      suppressCommitRef.current = true
+      onDraftCancel?.()
+      event.currentTarget.blur()
+      return
+    }
     if (event.key === "Enter") onPressEnter?.(event)
     onKeyDown?.(event)
   }
 
+  const handleScrubPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button > 0 || disabled || !onScrub) return
+    event.preventDefault()
+    stopScrubRef.current?.()
+
+    const handle = event.currentTarget
+    const startValue = typeof value === "number" && Number.isFinite(value) ? value : 0
+    let lastClientX = event.clientX
+    let cumulativeDelta = 0
+    let lastValue = startValue
+    let moved = false
+    let firstLockedMove = true
+    let capturedPointerId: number | null = null
+    const previousCursor = document.body.style.cursor
+    document.body.style.cursor = "ew-resize"
+
+    // 指针锁不可用/被拒绝时的回退：在把手上捕获指针，拖出控件甚至拖出窗口仍持续收到事件。
+    try {
+      handle.setPointerCapture(event.pointerId)
+      capturedPointerId = event.pointerId
+    } catch {
+      // 旧浏览器未实现 pointer capture；document 监听仍可覆盖窗口内拖动。
+    }
+
+    const requestPointerLock = handle.requestPointerLock
+    if (typeof requestPointerLock === "function") {
+      try {
+        const result = requestPointerLock.call(handle) as unknown
+        if (result && typeof (result as Promise<void>).catch === "function") {
+          void (result as Promise<void>).catch(() => undefined)
+        }
+      } catch {
+        // 不支持或权限拒绝时回退到普通指针事件。
+      }
+    }
+
+    const cleanup = () => {
+      document.removeEventListener("pointermove", handlePointerMove)
+      document.removeEventListener("pointerup", handlePointerUp)
+      document.removeEventListener("pointercancel", handlePointerCancel)
+      window.removeEventListener("blur", handlePointerCancel)
+      if (document.pointerLockElement === handle) {
+        try {
+          document.exitPointerLock()
+        } catch {
+          // 指针锁已释放时忽略。
+        }
+      }
+      if (capturedPointerId != null && handle.hasPointerCapture(capturedPointerId)) {
+        try {
+          handle.releasePointerCapture(capturedPointerId)
+        } catch {
+          // 指针捕获已被浏览器释放时忽略。
+        }
+      }
+      document.body.style.cursor = previousCursor
+      stopScrubRef.current = null
+    }
+
+    const finish = (commit: boolean) => {
+      cleanup()
+      if (!commit) {
+        setDraft(null)
+        emittedRef.current = value ?? null
+        editedRef.current = false
+        onScrubCancel?.()
+        return
+      }
+      if (!moved) {
+        setDraft(null)
+        editedRef.current = false
+        return
+      }
+      setDraft(null)
+      editedRef.current = false
+      onScrubEnd?.(lastValue)
+    }
+
+    function handlePointerMove(moveEvent: PointerEvent) {
+      const locked = document.pointerLockElement === handle
+      if (locked && firstLockedMove) {
+        // 指针锁建立后的首个 movementX 可能是浏览器回中产生的伪位移。
+        firstLockedMove = false
+        return
+      }
+      const delta = locked ? moveEvent.movementX : moveEvent.clientX - lastClientX
+      if (!locked) lastClientX = moveEvent.clientX
+      if (delta === 0) return
+      moved = true
+      cumulativeDelta += delta * scrubSensitivity
+      const next = clamp(snapValue(startValue + cumulativeDelta, step), min, max)
+      lastValue = next
+      emittedRef.current = next
+      editedRef.current = true
+      setDraft(String(next))
+      onScrub?.(next)
+    }
+
+    function handlePointerUp() {
+      finish(true)
+    }
+
+    function handlePointerCancel() {
+      finish(false)
+    }
+
+    stopScrubRef.current = () => finish(false)
+    document.addEventListener("pointermove", handlePointerMove)
+    document.addEventListener("pointerup", handlePointerUp)
+    document.addEventListener("pointercancel", handlePointerCancel)
+    window.addEventListener("blur", handlePointerCancel)
+  }
+
+  const draftParsed = draft === null ? null : parseDraft(draft)
+  const draftInvalid = draft !== null && isInvalidValue(draftParsed)
+
   return (
     <InputGroup className={className} style={style}>
+      {scrubHandle != null && (
+        <InputGroupAddon align="inline-start" className="h-full py-0 pl-1.5 pr-0">
+          <button
+            type="button"
+            aria-label={scrubLabel}
+            disabled={disabled || !onScrub}
+            onMouseDown={(event) => event.preventDefault()}
+            onPointerDown={handleScrubPointerDown}
+            className="flex h-6 w-6 shrink-0 cursor-ew-resize select-none items-center justify-center rounded-[calc(var(--radius)-5px)] text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {scrubHandle}
+          </button>
+        </InputGroupAddon>
+      )}
       <InputGroupInput
         {...props}
         ref={ref}
@@ -153,15 +398,32 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
         aria-valuenow={value ?? undefined}
         aria-valuemin={min}
         aria-valuemax={max}
+        aria-invalid={draftInvalid ? true : props["aria-invalid"]}
         value={draft ?? formatValue(value)}
         disabled={disabled}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
+        onFocus={handleFocus}
         onBlur={handleBlur}
       />
       {suffix != null && (
-        <InputGroupAddon align="inline-end" className="pr-2">
+        <InputGroupAddon align="inline-end" className="h-full py-0 pr-2">
           <InputGroupText>{suffix}</InputGroupText>
+        </InputGroupAddon>
+      )}
+      {onResetValue && !isDefault && (
+        <InputGroupAddon align="inline-end" className="h-full py-0 pr-1">
+          <InputGroupButton
+            type="button"
+            size="icon-xs"
+            aria-label={resetLabel}
+            disabled={disabled}
+            className="text-muted-foreground"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onResetValue}
+          >
+            <RotateCcw aria-hidden="true" />
+          </InputGroupButton>
         </InputGroupAddon>
       )}
       {controls && (

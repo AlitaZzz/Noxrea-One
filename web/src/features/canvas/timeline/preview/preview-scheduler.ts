@@ -7,6 +7,7 @@
  * - 播放帧不因每个 rAF 的目标变化而作废，只受显式 seek / 文档变更的 session 影响；
  * - 帧的展示由 scheduler 在请求完成时统一执行，调用方不再直接持有 bitmap。
  */
+import type { TimelineBlendMode } from "../blend-mode";
 import type { MediaStats } from "../frame-service/media-stats";
 import type { MediaFrameHandle, MediaSessionPool, MediaSourceHandle } from "../media-session";
 import type { TimelineClipTransform } from "../model";
@@ -21,6 +22,7 @@ export interface PreviewLayerTarget {
   readonly displayHeight: number;
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
+  readonly blendMode: TimelineBlendMode;
   /** 按基础矩形 × max(1, scaleX, scaleY) 计算的解码采样尺寸（backing 像素）。 */
   readonly sampleWidth?: number;
   readonly sampleHeight?: number;

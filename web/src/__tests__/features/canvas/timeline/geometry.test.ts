@@ -108,6 +108,7 @@ function dataWithClips(): TimelineNodeData {
         volume: 1,
         transform: createTimelineClipTransform(),
         opacity: 1,
+        blendMode: "normal",
       },
       {
         id: "c2",
@@ -118,6 +119,7 @@ function dataWithClips(): TimelineNodeData {
         volume: 0.8,
         transform: createTimelineClipTransform(),
         opacity: 1,
+        blendMode: "normal",
       },
     ],
   };
@@ -157,6 +159,7 @@ describe("派生时间跨度与钳制", () => {
         volume: 1,
         transform: createTimelineClipTransform(),
         opacity: 1,
+        blendMode: "normal",
       }],
     }];
     // 超过旧 180 秒上限不再被截断

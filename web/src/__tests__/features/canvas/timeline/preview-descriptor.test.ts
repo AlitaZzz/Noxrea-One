@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { descriptorKey } from "@/features/canvas/timeline/compositor/descriptor";
 import { buildPreviewDescriptor } from "@/features/canvas/timeline/editor/preview-descriptor";
 import type { MediaSourceHandle } from "@/features/canvas/timeline/media-session";
 import { TIMELINE_FPS, type TimelineClipTransform } from "@/features/canvas/timeline/model";
@@ -31,6 +32,7 @@ function layer(
   displayHeight: number,
   transform: TimelineClipTransform = DEFAULT_TRANSFORM,
   opacity = 1,
+  blendMode: PreviewLayerTarget["blendMode"] = "normal",
 ): PreviewLayerTarget {
   return {
     sourceTime: 0,
@@ -41,6 +43,7 @@ function layer(
     displayHeight,
     transform,
     opacity,
+    blendMode,
   };
 }
 
@@ -129,6 +132,43 @@ describe("buildPreviewDescriptor（预览编辑 Spec §2）", () => {
     expect(descriptor.layers[0]!.alpha).toBe(true);
   });
 
+  it("混合模式从目标快照透传，瞬态覆盖可单独替换", () => {
+    const source = handle("top");
+    const layerTarget = layer(source, 1920, 1080, DEFAULT_TRANSFORM, 1, "multiply");
+    const descriptor = buildPreviewDescriptor({
+      frames: [presented(1920, 1080)],
+      target: target(0, [layerTarget]),
+      width: 1920,
+      height: 1080,
+      documentWidth: 1920,
+      revision: 0,
+    });
+    expect(descriptor.layers[0]!.blendMode).toBe("multiply");
+
+    const overridden = buildPreviewDescriptor({
+      frames: [presented(1920, 1080)],
+      target: target(0, [layerTarget]),
+      width: 1920,
+      height: 1080,
+      documentWidth: 1920,
+      revision: 0,
+      overrides: new Map([["top-clip", {
+        transform: DEFAULT_TRANSFORM,
+        opacity: 1,
+        blendMode: "hue",
+      }]]),
+    });
+    expect(overridden.layers[0]!.blendMode).toBe("hue");
+    expect(layerTarget.blendMode).toBe("multiply");
+
+    // 只改混合模式也必须生成新的 descriptor key，避免合成器去重。
+    const changed = {
+      ...descriptor,
+      layers: [{ ...descriptor.layers[0]!, blendMode: "hue" as const }],
+    };
+    expect(descriptorKey(changed)).not.toBe(descriptorKey(descriptor));
+  });
+
   it("瞬态覆盖按 clipId 替换变换与不透明度，不修改目标快照", () => {
     const source = handle("top");
     const layerTarget = layer(source, 1920, 1080);
@@ -142,6 +182,7 @@ describe("buildPreviewDescriptor（预览编辑 Spec §2）", () => {
       overrides: new Map([["top-clip", {
         transform: { ...DEFAULT_TRANSFORM, positionX: 222, rotate: 90 },
         opacity: 0.25,
+        blendMode: "normal",
       }]]),
     });
 

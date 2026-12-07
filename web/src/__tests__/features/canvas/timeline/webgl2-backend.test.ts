@@ -27,6 +27,12 @@ function createGl() {
     UNPACK_FLIP_Y_WEBGL: 0x9240,
     COLOR_BUFFER_BIT: 0x4000,
     TRIANGLE_STRIP: 0x0005,
+    FRAMEBUFFER: 0x8d40,
+    COLOR_ATTACHMENT0: 0x8ce0,
+    FRAMEBUFFER_COMPLETE: 0x8cd5,
+    RGBA8: 0x8058,
+    TEXTURE0: 0x84c0,
+    TEXTURE1: 0x84c1,
     createShader: vi.fn(() => ({})),
     shaderSource: vi.fn(),
     compileShader: vi.fn(),
@@ -51,6 +57,14 @@ function createGl() {
     blendFuncSeparate: vi.fn(),
     createTexture: vi.fn(() => ({})),
     bindTexture: vi.fn(),
+    activeTexture: vi.fn(),
+    disable: vi.fn(),
+    bindFramebuffer: vi.fn(),
+    createFramebuffer: vi.fn(() => ({})),
+    framebufferTexture2D: vi.fn(),
+    checkFramebufferStatus: vi.fn(() => 0x8cd5),
+    texStorage2D: vi.fn(),
+    deleteFramebuffer: vi.fn(),
     pixelStorei: vi.fn(),
     texParameteri: vi.fn(),
     texImage2D: vi.fn(),
@@ -78,7 +92,10 @@ function createCanvas(gl: ReturnType<typeof createGl>): HTMLCanvasElement {
   } as unknown as HTMLCanvasElement;
 }
 
-function descriptor(opacity: number): RenderDescriptor {
+function descriptor(
+  opacity: number,
+  blendMode: VideoLayer["blendMode"] = "normal",
+): RenderDescriptor {
   const layer: VideoLayer = {
     kind: "image",
     frameKey: { mediaId: "alpha", tick: 0, quality: "exact" } as unknown as VideoLayer["frameKey"],
@@ -87,6 +104,7 @@ function descriptor(opacity: number): RenderDescriptor {
     targetRect: { x: 0, y: 0, width: 904, height: 508.5 },
     transform: { positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotate: 0 },
     opacity,
+    blendMode,
     alpha: true,
     clipId: "clip",
     trackId: "track",
@@ -167,5 +185,112 @@ describe("WebGL2Backend 预乘 alpha 合成（媒体引擎 §6）", () => {
     expect(gl.uniform2f).toHaveBeenCalledWith(expect.anything(), 400, 200);
     expect(gl.uniform2f).toHaveBeenCalledWith(expect.anything(), 2, 0.5);
     expect(gl.uniform1f).toHaveBeenCalledWith(expect.anything(), Math.PI / 2);
+  });
+
+  it("blend 着色器覆盖 17 种模式，plus-lighter 按预乘通道相加", () => {
+    const gl = createGl();
+    new WebGL2Backend({ canvas: createCanvas(gl) });
+
+    const fragment = gl.shaderSource.mock.calls
+      .map((call) => call[1] as string)
+      .find((source) => source.includes("blendMode == 6"));
+    if (!fragment) throw new Error("blend shader missing");
+
+    expect(fragment).toContain("uniform int blendMode;");
+    expect(fragment).toContain("outColor = clamp(base + layer, 0.0, 1.0);");
+    expect(fragment).toContain("setLum(setSat(cs, sat(cb)), lum(cb))");
+    expect(fragment).toContain("setLum(setSat(cb, sat(cs)), lum(cb))");
+    expect(fragment).toContain("setLum(cs, lum(cb))");
+    expect(fragment).toContain("setLum(cb, lum(cs))");
+    expect(fragment).toContain("layer.a * (1.0 - base.a) * cs");
+    // 分支优先级：color-dodge 的 Cb==0 必须先于 Cs==1，color-burn 的
+    // Cb==1 必须先于 Cs==0；后应用的分支在 shader 中必须排在后面。
+    const dodge = fragment.slice(
+      fragment.indexOf("vec3 blendColorDodge"),
+      fragment.indexOf("vec3 blendColorBurn"),
+    );
+    expect(dodge.indexOf("step(vec3(1.0), cs)")).toBeLessThan(
+      dodge.indexOf("step(cb, vec3(0.0))"),
+    );
+    const burn = fragment.slice(
+      fragment.indexOf("vec3 blendColorBurn"),
+      fragment.indexOf("vec3 blendColor("),
+    );
+    expect(burn.indexOf("step(cs, vec3(0.0))")).toBeLessThan(
+      burn.indexOf("step(vec3(1.0), cb)"),
+    );
+  });
+
+  it("纯 normal 图层直接绘制到 default framebuffer，不分配离屏纹理", () => {
+    const gl = createGl();
+    const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+
+    backend.render(descriptor(1));
+
+    expect(gl.createFramebuffer).not.toHaveBeenCalled();
+    expect(gl.texStorage2D).not.toHaveBeenCalled();
+    expect(gl.drawArrays).toHaveBeenCalledTimes(1);
+  });
+
+  it("非 normal 图层整帧离屏合成并回写 default framebuffer", () => {
+    const gl = createGl();
+    const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+
+    backend.render(descriptor(1, "multiply"));
+
+    // 两张 scene ping-pong 纹理 + 一张透明 layer 纹理，各自一个 FBO。
+    expect(gl.texStorage2D).toHaveBeenCalledTimes(3);
+    expect(gl.createFramebuffer).toHaveBeenCalledTimes(3);
+    // 图层 pass + 全屏混合 pass + 回写 default framebuffer 的 copy pass。
+    expect(gl.drawArrays).toHaveBeenCalledTimes(3);
+    const copyFragment = gl.shaderSource.mock.calls
+      .map((call) => call[1] as string)
+      .find((source) => source.includes("uniform sampler2D sceneTexture"));
+    expect(copyFragment).toContain("color = texture(sceneTexture, uv);");
+  });
+
+  it("含非 normal 图层时前置 normal 图层也直接绘入 scene，不读取默认 framebuffer", () => {
+    const gl = createGl();
+    const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+    const base = descriptor(1, "normal");
+    const layer = base.layers[0]!;
+
+    backend.render({
+      ...base,
+      layers: [
+        { ...layer, clipId: "normal-first", blendMode: "normal" },
+        { ...layer, clipId: "blend-second", blendMode: "multiply" },
+      ],
+    });
+
+    // normal 图层 + 离屏图层 + 混合 pass + 回写 copy pass。
+    expect(gl.drawArrays).toHaveBeenCalledTimes(4);
+    // 默认 framebuffer 只作为最终 copy pass 的目标；mock 不提供
+    // copyTexSubImage2D/blitFramebuffer，从默认画布读回的回归会直接失败。
+    expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, null);
+  });
+
+  it("连续混合在 ping-pong 间交替，后续 normal 图层绘制进当前场景", () => {
+    const gl = createGl();
+    const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+    const base = descriptor(1, "screen");
+    const layer = base.layers[0]!;
+
+    backend.render({
+      ...base,
+      layers: [
+        { ...layer, clipId: "a", blendMode: "screen" },
+        { ...layer, clipId: "b", blendMode: "hue" },
+        { ...layer, clipId: "c", blendMode: "normal" },
+      ],
+    });
+
+    expect(gl.texStorage2D).toHaveBeenCalledTimes(3);
+    // 两次图层绘制 + 两次混合 + 一次 normal 图层 + 一次回写 copy pass。
+    expect(gl.drawArrays).toHaveBeenCalledTimes(6);
+    expect(gl.uniform1i).toHaveBeenCalledWith(expect.anything(), 13);
+    expect(gl.uniform1i).toHaveBeenCalledWith(expect.anything(), 5);
+    // 首个非 normal 之后的 normal 图层必须绑定场景 FBO，而不是 default framebuffer。
+    expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, expect.anything());
   });
 });

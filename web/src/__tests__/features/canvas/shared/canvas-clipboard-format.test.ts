@@ -141,6 +141,7 @@ function timelineData(): TimelineNodeData {
     volume: 1,
     transform: createTimelineClipTransform(),
     opacity: 1,
+    blendMode: "normal",
   });
   const audioTrack = createTimelineTrack("audio");
   audioTrack.clips.push({ id: "c2", sourceId: "s2", in: 0, out: 5, start: 0, volume: 1 });
@@ -430,7 +431,7 @@ describe("parseCanvasClipboard：往返", () => {
     ]);
   });
 
-  it("v5 时间线节点素材箱、轨道与片段完整往返，并丢弃未知字段", () => {
+  it("v6 时间线节点素材箱、轨道与片段完整往返，并丢弃未知字段", () => {
     const data = timelineData();
     const withExtra = {
       ...data,
@@ -451,7 +452,7 @@ describe("parseCanvasClipboard：往返", () => {
     expect(parsed.payload.nodes[0].type).toBe(NODE_TYPE.TIMELINE);
     expect(parsed.payload.nodes[0].data).toEqual(data);
     const nodeData = parsed.payload.nodes[0].data as unknown as TimelineNodeData;
-    expect(nodeData.schemaVersion).toBe(5);
+    expect(nodeData.schemaVersion).toBe(6);
     expect(nodeData.tracks[0].clips[0]).toHaveProperty("start", 0);
     expect(nodeData.tracks[1].clips[0]).toHaveProperty("start", 0);
   });

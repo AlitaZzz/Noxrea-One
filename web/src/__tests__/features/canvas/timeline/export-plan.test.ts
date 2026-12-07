@@ -107,6 +107,7 @@ function visualClip(
     volume: 1,
     transform: createTimelineClipTransform(),
     opacity: 1,
+    blendMode: "normal",
     ...overrides,
   };
 }
