@@ -33,12 +33,13 @@ import {
   sourceMap,
   TIMELINE_CLIP_VOLUME_DB_MAX,
   TIMELINE_CLIP_VOLUME_DB_MIN,
-  TIMELINE_FPS,
   type TimelineClip,
   type TimelineClipLayout,
   type TimelineClipRef,
   type TimelineClipTransform,
+  type TimelineFrameRate,
   type TimelineNodeData,
+  timelineSeconds,
   type TimelineSource,
   type TimelineTrack,
   type TimelineVisualClip,
@@ -280,11 +281,13 @@ function ClipInfoSection({
   clipTrack,
   clipSource,
   clipLayout,
+  fps,
 }: {
   clip: TimelineClip;
   clipTrack: TimelineTrack;
   clipSource: TimelineSource | undefined;
   clipLayout: TimelineClipLayout | null;
+  fps: TimelineFrameRate;
 }) {
   const { t } = useTranslation();
   const typeLabel = clipSource
@@ -315,17 +318,17 @@ function ClipInfoSection({
         <InfoRow label={t("timeline.inspector.type")} value={typeLabel} />
         <InfoRow
           label={t("timeline.inspector.start")}
-          value={clipLayout ? formatTimelineTime(clipLayout.startTick / TIMELINE_FPS) : "—"}
+          value={clipLayout ? formatTimelineTime(timelineSeconds(clipLayout.startTick), fps) : "—"}
         />
         {clipSource?.kind !== "image" && (
           <>
-            <InfoRow label={t("timeline.inspector.in")} value={formatTimelineTime(clip.in)} />
-            <InfoRow label={t("timeline.inspector.out")} value={formatTimelineTime(clip.out)} />
+            <InfoRow label={t("timeline.inspector.in")} value={formatTimelineTime(clip.in, fps)} />
+            <InfoRow label={t("timeline.inspector.out")} value={formatTimelineTime(clip.out, fps)} />
           </>
         )}
         <InfoRow
           label={t("timeline.inspector.duration")}
-          value={clipLayout ? formatTimelineTime(clipLayout.durationTicks / TIMELINE_FPS) : "—"}
+          value={clipLayout ? formatTimelineTime(timelineSeconds(clipLayout.durationTicks), fps) : "—"}
         />
       </div>
     </InspectorSection>
@@ -711,6 +714,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
             clipTrack={clipTrack}
             clipSource={clipSource}
             clipLayout={clipLayout}
+            fps={data.fps}
           />
         );
       case "track":

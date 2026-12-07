@@ -90,9 +90,10 @@ const SCRUB_REVERSAL_MIN_FRAMES = 2;
 /** anchor 源时间比较容差：差值小于该值视为与当前画面同样接近。 */
 const ANCHOR_IMPROVEMENT_EPSILON = 1e-6;
 
-/** 主线程远距离阈值：60 个项目帧（30fps 下 2s，已确认）。 */
-const FAR_TARGET_FRAMES = 60;
+/** 主线程远距离阈值：固定 2 秒（规则 5.3），与项目帧率无关。 */
+const FAR_TARGET_SECONDS = 2;
 const COARSE_EPSILON = 1e-6;
+/** 源帧时长未知时的保守估算；不是项目帧率口径（规则 5.4）。 */
 const FALLBACK_FRAME_SECONDS = 1 / 30;
 
 interface PresentedLayer {
@@ -104,6 +105,8 @@ interface PresentedLayer {
 
 interface PresentedState {
   readonly frame: number;
+  /** 已上屏目标的文档时间（秒）；远跳阈值按时间比较，不依赖项目帧率。 */
+  readonly time: number;
   readonly layers: readonly PresentedLayer[];
 }
 
@@ -259,7 +262,7 @@ export class PreviewScheduler {
         this.preemptActive("preview.preempt.composition");
         preempted = true;
       } else if (
-        Math.abs(target.frame - this.active.target.frame) > FAR_TARGET_FRAMES
+        Math.abs(target.time - this.active.target.time) > FAR_TARGET_SECONDS
       ) {
         this.preemptActive("preview.preempt.farTarget");
         preempted = true;
@@ -525,7 +528,7 @@ export class PreviewScheduler {
   private shouldSuppressAnchor(job: Job): boolean {
     const presented = this.presented;
     if (!presented || job.target.layers.length === 0) return false;
-    if (job.target.frame - presented.frame <= FAR_TARGET_FRAMES) return false;
+    if (job.target.time - presented.time <= FAR_TARGET_SECONDS) return false;
     let sawVideo = false;
     for (const layer of job.target.layers) {
       if (layer.source.kind !== "video") continue;
@@ -632,7 +635,7 @@ export class PreviewScheduler {
         duration: frame.duration,
       });
     }
-    this.presented = { frame: target.frame, layers };
+    this.presented = { frame: target.frame, time: target.time, layers };
   }
 
   /**

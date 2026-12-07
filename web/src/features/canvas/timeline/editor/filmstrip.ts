@@ -5,11 +5,12 @@
  * 采样块不是雪碧图：每块对应片段源时间轴上的一个时间区间，块宽由块高 × 源显示宽高比派生。
  * 栅格以片段起点 clip.in 为锚、由片段的像素/秒比例映射；第 i 块左边缘对应片段内
  * i × displayTileWidth / pixelsPerSecond，采样取块中心；块 0 从 clip.in 起排，
- * 不采样 in 之前的源帧；右端超出片段的部分由片段容器裁剪。
+ * 不采样 in 之前的源时间；右端超出片段的部分由片段容器裁剪。
+ * 采样点按固定 1/120000 秒 tick 表达，不使用项目帧率冒充源帧率（规则 5.6）。
  * 图片片段复用同一块几何，但按 `planPosterStrip` 重复平铺同一张海报：没有采样、
  * 解码或缓存，块内容只由片段宽度与源宽高决定。
  */
-import { TIMELINE_FPS, timelineTicks } from "@/features/canvas/timeline/model";
+import { TIMELINE_TICKS_PER_SECOND, timelineTicks } from "@/features/canvas/timeline/model";
 
 import { TIMELINE_TRACK_HEIGHT } from "./geometry";
 
@@ -67,7 +68,7 @@ export interface FilmstripTile {
   index: number;
   left: number;
   width: number;
-  /** 解码/缓存使用的整数帧 tick（同一 tick 的多个块复用一张图） */
+  /** 解码/缓存使用的源时间整数 tick（1/120000 秒，同一 tick 的多个块复用一张图） */
   tick: number;
 }
 
@@ -163,7 +164,7 @@ export interface PosterStripPlanInput {
  * 图片没有源时间采样：所有块内容相同，从片段左边缘按显示块宽平铺，
  * 块数 `ceil(clipWidth / displayTileWidth)`，由密度下限保证不超过 63；
  * 两端超出片段的部分由片段容器裁剪，末块不缩窄。
- * 片段宽 <1px、时长 <1 帧或源宽高非法时返回 null（只显示海报）。
+ * 片段宽 <1px、时长 <1 tick 或源宽高非法时返回 null（只显示海报）。
  */
 export function planPosterStrip(input: PosterStripPlanInput): PosterStripPlan | null {
   const { clipWidth, clipOut, sourceWidth, sourceHeight } = input;
@@ -192,11 +193,12 @@ export function planPosterStrip(input: PosterStripPlanInput): PosterStripPlan | 
 }
 
 /**
- * 计算一个片段的胶片计划；宽 <1px、时长 <1 帧、尺寸非法或没有可采样帧时返回 null。
+ * 计算一个片段的胶片计划；宽 <1px、时长 <1 tick、尺寸非法或没有可采样时间时返回 null。
  *
  * 第 `index` 块左边缘对应片段内时间 `index × displayTileWidth / pixelsPerSecond`，
  * 采样取块中心 `(index + 0.5) × displayTileWidth / pixelsPerSecond`（相对 `clip.in`）；
- * 块 0 从片段起点起排，不采样 `clip.in` 之前的源帧。块数受源帧数与 63 上限约束；
+ * 块 0 从片段起点起排，不采样 `clip.in` 之前的源时间。采样点按源时间 tick 表达，
+ * 与项目帧率无关；块数受片段 tick 数与 63 上限约束；
  * `displayTileWidth` 下限保证块数不超过 63；放大的块由 `object-cover` 居中裁切。
  */
 export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
@@ -228,12 +230,10 @@ export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
   const { tileHeight, displayTileWidth } = geometry;
   const pixelsPerSecond = clipWidth / duration;
   const gridCount = Math.ceil(clipWidth / displayTileWidth - 1e-9);
-  const availableFrames = outTick - inTick;
-  // 块数受源帧数与 63 上限约束；1 帧片段只排 1 块，不重复铺同一帧
-  const tileCount = Math.min(gridCount, FILMSTRIP_MAX_TILES, availableFrames);
+  const availableTicks = outTick - inTick;
+  // 块数受片段源时间 tick 数与 63 上限约束；不足 1 tick 的片段已在上面拒绝
+  const tileCount = Math.min(gridCount, FILMSTRIP_MAX_TILES, availableTicks);
   if (tileCount < 1) return null;
-  // 片段只有 1 帧时块中心可能落到片段外；此时直接采样片段帧
-  const singleFrameTick = availableFrames === 1 ? Math.max(inTick, firstPlayableTick) : null;
 
   const dpr = normalizeFilmstripDpr(input.dpr);
   const decodeHeight = Math.max(1, Math.round(FILMSTRIP_LOGICAL_DECODE_HEIGHT * dpr));
@@ -249,13 +249,14 @@ export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
     const left = index * displayTileWidth;
     const sampleSeconds =
       clipIn + ((index + 0.5) * displayTileWidth) / pixelsPerSecond;
-    // 取块中心所在帧（向下取整），钳制到片段内最后一帧，保证 tick / fps < clip.out
-    const tick =
-      singleFrameTick ??
-      Math.min(
-        Math.max(firstPlayableTick, Math.floor(sampleSeconds * TIMELINE_FPS + 1e-9)),
-        outTick - 1,
-      );
+    // 取块中心所在源时间 tick（向下取整），钳制到片段内最后一个 tick，保证 tick 时间 < clip.out
+    const tick = Math.min(
+      Math.max(
+        firstPlayableTick,
+        Math.floor(sampleSeconds * TIMELINE_TICKS_PER_SECOND + 1e-9),
+      ),
+      outTick - 1,
+    );
     tiles.push({ index, left, width: displayTileWidth, tick });
     tickSet.add(tick);
   }

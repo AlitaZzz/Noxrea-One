@@ -14,7 +14,7 @@
 - 预览合成：播放引擎视觉参考、预览目标、预览覆盖层、descriptor 去重键、WebGL2 与 Canvas2D backend。
 - 导出绘制：`export/render.ts` 中图片与视频图层的合成。
 - 检查器「混合」页签中的模式选择控件、i18n、可访问性与测试。
-- schema 升至 v6；v5 及更早整包拒绝，不迁移。
+- schema 升至 v6；2026-12-07 帧率对齐后进一步升至 v7：v6 读取时迁移为 v7，v5 及更早整包拒绝（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。
 
 ## 非目标
 
@@ -97,7 +97,7 @@
 2. `setVisualClipProperties` 的视觉更新载荷扩展为 `{ transform, opacity, blendMode }`；所有调用方（检查器、预览手势、多选/拖移、其他写入路径）必须传入完整视觉状态，避免某一写入路径保留旧模式。
 3. 一次模式选择只产生一个历史步骤；相同模式重复提交不产生历史。选择模式不属于拖动/连续预览，不产生多个预览步骤。
 4. 拆分、复制/粘贴、跨轨移动、撤销/重做、保存与重新加载都保留模式；任何路径不得把模式重置为 `normal`，除非用户明确选择 `normal` 或新建片段。
-5. 旧文档按已确认的 schema 决策处理：v5 及更早整包拒绝，不迁移；任何非法模式字符串都不能被当作 `normal` 静默接受（见「已确认决策」与「异常与边界」）。
+5. 旧文档按已确认的 schema 决策处理：v5 及更早整包拒绝；v6 文档在 v7 解析入口迁移，`blendMode` 按本节严格校验（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。任何非法模式字符串都不能被当作 `normal` 静默接受（见「已确认决策」与「异常与边界」）。
 
 ### 4. 预览传播
 
@@ -154,7 +154,7 @@
 
 ## 异常与边界
 
-1. 缺失或非法 `blendMode`：v6 严格策略整包拒绝；任何未知字符串都不得静默回退为 `normal`。
+1. 缺失或非法 `blendMode`：v7 延续 v6 的严格策略，整包拒绝；任何未知字符串都不得静默回退为 `normal`。
 2. 音频片段携带 `blendMode`：整包拒绝，和现有视觉字段规则一致。
 3. `opacity = 0`：源层不改变画面，但仍可命中/选择；不得因混合模式改变命中测试。
 4. 透明/半透明源：透明区域不改变下方画面；半透明区域按 Canvas2D 对照结果实现，不得出现黑边、重复预乘或色偏。
@@ -167,7 +167,7 @@
 
 ## 验收标准
 
-1. **模型**：17 个合法模式均可解析；默认 `normal`；缺失/非法值使 v6 文档整包拒绝；音频片段带模式被拒绝；字段序列化顺序稳定。
+1. **模型**：17 个合法模式均可解析；默认 `normal`；缺失/非法值使 v7 文档整包拒绝；音频片段带模式被拒绝；字段序列化顺序稳定。
 2. **操作**：新建片段默认 `normal`；拆分两段、复制粘贴、跨轨移动、撤销/重做均保留模式；重复选择同一模式不产生历史。
 3. **检查器**：视频/图片「混合」页显示模式 select，17 项标签正确；默认 `normal`；选择后立即提交一个历史步骤；播放/导出/不可编辑状态禁用；中英文键完整；键盘与读屏可用。
 4. **Canvas2D 预览**：每层设置正确的 `globalCompositeOperation`；`normal` 与现有输出一致；透明/半透明源和 `opacity` 组合无黑边；模式不泄漏到后续图层。
@@ -180,14 +180,14 @@
 
 ## 已确认决策（2026-12-07 用户确认）
 
-1. **schema 策略：1A**。`TIMELINE_SCHEMA_VERSION = 6`；只接受 v6，v5 及更早整包拒绝且不迁移。现有 v5 时间线文档不可打开。v5→v6 迁移、v5 可选字段方案不采用。
+1. **schema 策略：1A**。`TIMELINE_SCHEMA_VERSION = 6`；只接受 v6，v5 及更早整包拒绝且不迁移。现有 v5 时间线文档不可打开。v5→v6 迁移、v5 可选字段方案不采用。（2026-12-07 帧率对齐后：版本号与迁移策略由 `specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9 取代为 v7、v6 读取迁移、v5 及更早拒绝；本决策的 `blendMode` 严格校验语义不变。）
 2. **WebGL2 方案：2A**。为 17 种模式引入 shader 混合与 ping-pong 离屏纹理；`normal` 保持现有直接绘制快速路径，非 `normal` 使用离屏 layer + 全屏 blend pass。仅对非 `normal` 整体降级 Canvas2D 的方案不采用。
 3. **语义基准：Canvas2D**。模式集合、命名和 UI 对齐 OpenCut；像素合成以 Canvas2D `globalCompositeOperation` 为基准，WebGL2 复现同一语义。`plus-lighter` 与半透明边界不逐像素复刻 OpenCut 的 WGSL 结果。
 
 ## 与现有 Spec 的关系
 
 - `specs/canvas-timeline-preview-editing.md` §1「数据模型与默认值」、§2「变换几何与合成顺序」继续定义 transform、opacity、预乘 alpha 与预览/导出几何；本文只新增 `blendMode`，不复制或改写这些规则。该 Spec 非目标中的「混合模式」已移除，并由本文承接。
-- `specs/canvas-timeline-model-revision.md` 的「数据契约 v5 修订」保留为历史记录；2026-12-07 起现行版本条款为 v6，版本拒绝策略以本文「已确认决策」与「异常与边界」为权威，模型修订只同步引用。
+- `specs/canvas-timeline-model-revision.md` 的「数据契约 v5 修订」保留为历史记录；2026-12-07 起现行版本条款为 v7（v6 读取迁移、v5 及更早拒绝），版本与迁移策略以 `specs/canvas-timeline-frame-rate.md` 规则 1 为权威，`blendMode` 严格校验语义以本文「已确认决策」与「异常与边界」为权威，模型修订只同步引用。
 - `specs/canvas-timeline-inspector-opencut-alignment.md` 定义「混合」页签的结构与现有 opacity 字段；本文增加该页签内的模式控件。该 Spec 的待确认事项已改为引用本文及其状态。
 - `specs/timeline-media-engine-architecture.md` 的 descriptor/backing、预乘 alpha 与 Worker 边界继续有效；本文不改变其坐标、采样与帧所有权规则。
 

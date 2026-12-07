@@ -33,7 +33,7 @@ class FakeFrameSource implements FilmstripFrameSource {
 
   async request(request: FilmstripFrameRequest): Promise<FilmstripFrame | null> {
     this.requests.push(request);
-    const tick = Math.round(request.sourceTime * 30);
+    const tick = Math.round(request.sourceTime * 120_000);
     if (this.failTicks.has(tick)) return null;
     let released = false;
     return {
@@ -77,7 +77,7 @@ describe("filmstrip-worker-decoder", () => {
       width: 120,
       height: 64,
     });
-    expect(source.requests.map((request) => Math.round(request.sourceTime * 30)))
+    expect(source.requests.map((request) => Math.round(request.sourceTime * 120_000)))
       .toEqual([0, 15, 30]);
     expect(vi.mocked(HTMLCanvasElement.prototype.toBlob)).toHaveBeenCalledWith(
       expect.any(Function),
@@ -99,7 +99,7 @@ describe("filmstrip-worker-decoder", () => {
       cachedKeys: new Set([0]),
       frameSource: source,
     });
-    expect(source.requests.map((request) => Math.round(request.sourceTime * 30))).toEqual([15, 30]);
+    expect(source.requests.map((request) => Math.round(request.sourceTime * 120_000))).toEqual([15, 30]);
     expect(result.tiles.map((tile) => tile.tick)).toEqual([30]);
     for (const tile of result.tiles) tile.close();
   });

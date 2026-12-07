@@ -279,9 +279,12 @@ function AssetCard({
   );
 }
 
-function durationTextOf(source: TimelineSource | undefined): string | null {
+function durationTextOf(
+  source: TimelineSource | undefined,
+  fps: TimelineNodeData["fps"],
+): string | null {
   if (!source || source.kind === "image") return null;
-  return formatTimelineTime(source.duration, false);
+  return formatTimelineTime(source.duration, fps, false);
 }
 
 export function TimelineSourceBin({
@@ -468,7 +471,7 @@ export function TimelineSourceBin({
                               ? t("timeline.inspector.missingSource")
                               : undefined
                           }
-                          durationText={durationTextOf(source)}
+                          durationText={durationTextOf(source, data.fps)}
                           meta={
                             usage > 0
                               ? t("timeline.bin.inUse", { count: usage })
@@ -573,7 +576,7 @@ export function TimelineSourceBin({
                             ? t("timeline.inspector.missingSource")
                             : undefined
                         }
-                        durationText={durationTextOf(matched)}
+                        durationText={durationTextOf(matched, data.fps)}
                         meta={t(`timeline.sourceKind.${candidate.kind}`)}
                         actions={
                           <CardActionButton

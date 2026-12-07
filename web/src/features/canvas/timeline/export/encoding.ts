@@ -9,8 +9,6 @@
  */
 import { CanvasSource, Quality, type VideoEncodingConfig } from "mediabunny";
 
-import { TIMELINE_FPS } from "@/features/canvas/timeline/model";
-
 export const TIMELINE_VIDEO_HARDWARE_ACCELERATION = "no-preference" as const;
 
 export interface TimelineVideoCapabilityOptions {
@@ -34,12 +32,13 @@ function videoQuality(videoBitrate: number): Quality {
 export function timelineVideoCapabilityOptions(
   width: number,
   height: number,
+  frameRate: number,
   videoBitrate: number,
 ): TimelineVideoCapabilityOptions {
   return {
     width,
     height,
-    frameRate: TIMELINE_FPS,
+    frameRate,
     hardwareAcceleration: TIMELINE_VIDEO_HARDWARE_ACCELERATION,
     quality: videoQuality(videoBitrate),
   };

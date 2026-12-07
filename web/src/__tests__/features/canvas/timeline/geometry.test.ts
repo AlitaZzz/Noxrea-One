@@ -41,7 +41,7 @@ import {
   createEmptyTimelineData,
   createTimelineClipTransform,
   quantizeFrame,
-  TIMELINE_FPS,
+  TIMELINE_DEFAULT_FRAME_RATE,
   type TimelineAudioSource,
   type TimelineAudioTrack,
   type TimelineImageSource,
@@ -196,73 +196,92 @@ describe("gutter 与指针横坐标换算", () => {
   });
 
   it("时间 0 映射到左 gutter，落点量化到 1/fps", () => {
-    expect(secondsFromClientX(112, 100, 30, 60)).toBe(0);
-    expect(secondsFromClientX(262, 100, 30, 60)).toBe(5);
-    expect(secondsFromClientX(262, 100, 60, 60)).toBe(2.5);
+    expect(secondsFromClientX(112, 100, 30, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBe(0);
+    expect(secondsFromClientX(262, 100, 30, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBe(5);
+    expect(secondsFromClientX(262, 100, 60, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBe(2.5);
     // 0.5 帧向上取整到 1 帧
-    expect(secondsFromClientX(113, 100, 60, 60)).toBeCloseTo(1 / TIMELINE_FPS, 10);
+    expect(secondsFromClientX(113, 100, 60, 60, TIMELINE_DEFAULT_FRAME_RATE))
+      .toBeCloseTo(1 / 30, 10);
   });
 
   it("gutter 内与跨度之后的落点钳制，不产生负时间或越界时间", () => {
-    expect(secondsFromClientX(0, 100, 30, 60)).toBe(0);
-    expect(secondsFromClientX(100 + 12 + 60 * 30 + 300, 100, 30, 60)).toBe(60);
+    expect(secondsFromClientX(0, 100, 30, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBe(0);
+    expect(secondsFromClientX(
+      100 + 12 + 60 * 30 + 300,
+      100,
+      30,
+      60,
+      TIMELINE_DEFAULT_FRAME_RATE,
+    )).toBe(60);
   });
 
   it("绝对起点目标使用不钳制已提交跨度的换算，只应用 0 下界与帧量化", () => {
-    expect(unclampedSecondsFromClientX(0, 100, 30)).toBe(0);
-    expect(unclampedSecondsFromClientX(100 + 12 + 60 * 30 + 300, 100, 30)).toBe(70);
-    expect(unclampedSecondsFromClientX(113, 100, 60)).toBeCloseTo(1 / TIMELINE_FPS, 10);
-    expect(unclampedSecondsFromClientX(250, null, 30)).toBeNull();
-    expect(unclampedSecondsFromClientX(250, 100, 0)).toBeNull();
+    expect(unclampedSecondsFromClientX(0, 100, 30, TIMELINE_DEFAULT_FRAME_RATE)).toBe(0);
+    expect(unclampedSecondsFromClientX(
+      100 + 12 + 60 * 30 + 300,
+      100,
+      30,
+      TIMELINE_DEFAULT_FRAME_RATE,
+    )).toBe(70);
+    expect(unclampedSecondsFromClientX(113, 100, 60, TIMELINE_DEFAULT_FRAME_RATE))
+      .toBeCloseTo(1 / 30, 10);
+    expect(unclampedSecondsFromClientX(250, null, 30, TIMELINE_DEFAULT_FRAME_RATE)).toBeNull();
+    expect(unclampedSecondsFromClientX(250, 100, 0, TIMELINE_DEFAULT_FRAME_RATE)).toBeNull();
   });
 
   it("缺少有效左边界、缩放或指针坐标时返回 null", () => {
-    expect(secondsFromClientX(250, null, 30, 60)).toBeNull();
-    expect(secondsFromClientX(250, 100, 0, 60)).toBeNull();
-    expect(secondsFromClientX(250, 100, -1, 60)).toBeNull();
-    expect(secondsFromClientX(Number.NaN, 100, 30, 60)).toBeNull();
-    expect(secondsFromClientX(Number.POSITIVE_INFINITY, 100, 30, 60)).toBeNull();
+    expect(secondsFromClientX(250, null, 30, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBeNull();
+    expect(secondsFromClientX(250, 100, 0, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBeNull();
+    expect(secondsFromClientX(250, 100, -1, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBeNull();
+    expect(secondsFromClientX(Number.NaN, 100, 30, 60, TIMELINE_DEFAULT_FRAME_RATE)).toBeNull();
+    expect(secondsFromClientX(
+      Number.POSITIVE_INFINITY,
+      100,
+      30,
+      60,
+      TIMELINE_DEFAULT_FRAME_RATE,
+    )).toBeNull();
   });
 });
 
 describe("量化与吸附", () => {
   it("始终量化到 1/fps 网格并应用 0 下界，不钳制已提交跨度", () => {
-    expect(snapPlacementSeconds(1.016, 0, [], 100, false)).toEqual({
-      seconds: quantizeFrame(1.016),
+    expect(snapPlacementSeconds(1.016, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+      seconds: quantizeFrame(1.016, TIMELINE_DEFAULT_FRAME_RATE),
       guideSeconds: null,
     });
-    expect(snapPlacementSeconds(1.016, 0, [], 100, false).seconds).toBe(1);
-    expect(snapPlacementSeconds(90, 0, [], 100, false).seconds).toBe(90);
-    expect(snapPlacementSeconds(-3, 0, [], 100, false).seconds).toBe(0);
+    expect(snapPlacementSeconds(1.016, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE).seconds).toBe(1);
+    expect(snapPlacementSeconds(90, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE).seconds).toBe(90);
+    expect(snapPlacementSeconds(-3, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE).seconds).toBe(0);
   });
 
   it("阈值内吸附起点或终点，并返回参考线目标", () => {
-    expect(snapPlacementSeconds(1.02, 2, [1], 100, true)).toEqual({
+    expect(snapPlacementSeconds(1.02, 2, [1], 100, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
       seconds: 1,
       guideSeconds: 1,
     });
     // 终点 9.9s 距目标 10s 为 3px（30px/s），起点平移到 8s
-    expect(snapPlacementSeconds(7.9, 2, [10], 30, true)).toEqual({
+    expect(snapPlacementSeconds(7.9, 2, [10], 30, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
       seconds: 8,
       guideSeconds: 10,
     });
     // 起点为负的终点目标忽略
-    expect(snapPlacementSeconds(0, 1, [0.95], 100, true)).toEqual({
+    expect(snapPlacementSeconds(0, 1, [0.95], 100, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
       seconds: 0,
       guideSeconds: null,
     });
   });
 
   it("超出阈值保持量化结果且无参考线", () => {
-    expect(snapPlacementSeconds(1.2, 2, [1], 100, true)).toEqual({
-      seconds: quantizeFrame(1.2),
+    expect(snapPlacementSeconds(1.2, 2, [1], 100, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+      seconds: quantizeFrame(1.2, TIMELINE_DEFAULT_FRAME_RATE),
       guideSeconds: null,
     });
   });
 
   it("关闭吸附时忽略目标与参考线", () => {
-    expect(snapPlacementSeconds(1.02, 2, [1], 100, false)).toEqual({
-      seconds: quantizeFrame(1.02),
+    expect(snapPlacementSeconds(1.02, 2, [1], 100, false, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+      seconds: quantizeFrame(1.02, TIMELINE_DEFAULT_FRAME_RATE),
       guideSeconds: null,
     });
   });
@@ -279,7 +298,7 @@ describe("量化与吸附", () => {
     expect(targets).toContain(0);
     expect(targets).not.toContain(180);
     // 播放头保留原值（可超过内容跨度），不被内容跨度截断
-    expect(targets).toContain(quantizeFrame(15.25));
+    expect(targets).toContain(quantizeFrame(15.25, data.fps));
     // 跨度末端 14 由其片段边缘提供
     expect(targets).toContain(2);
     expect(targets).toContain(5);
@@ -376,17 +395,21 @@ describe("量化与吸附", () => {
 
 describe("标尺", () => {
   it("按缩放选择使标签间距不小于 60px 的档位", () => {
-    expect(chooseRulerStep(20)).toEqual({ seconds: 5, frameBased: false });
-    expect(chooseRulerStep(60)).toEqual({ seconds: 1, frameBased: false });
-    expect(chooseRulerStep(200)).toEqual({ seconds: 10 / TIMELINE_FPS, frameBased: true });
-    expect(chooseRulerStep(5)).toEqual({ seconds: 15, frameBased: false });
+    expect(chooseRulerStep(20, TIMELINE_DEFAULT_FRAME_RATE))
+      .toEqual({ seconds: 5, frameBased: false });
+    expect(chooseRulerStep(60, TIMELINE_DEFAULT_FRAME_RATE))
+      .toEqual({ seconds: 1, frameBased: false });
+    expect(chooseRulerStep(200, TIMELINE_DEFAULT_FRAME_RATE))
+      .toEqual({ seconds: 10 / 30, frameBased: true });
+    expect(chooseRulerStep(5, TIMELINE_DEFAULT_FRAME_RATE))
+      .toEqual({ seconds: 15, frameBased: false });
   });
 
   it("帧级时间码与整秒时间码", () => {
-    expect(formatTimelineTime(0)).toBe("00:00:00");
-    expect(formatTimelineTime(61.5)).toBe("01:01:15");
-    expect(formatTimelineTime(61.5, false)).toBe("01:01");
-    expect(formatTimelineTime(-1)).toBe("00:00:00");
+    expect(formatTimelineTime(0, TIMELINE_DEFAULT_FRAME_RATE)).toBe("00:00:00");
+    expect(formatTimelineTime(61.5, TIMELINE_DEFAULT_FRAME_RATE)).toBe("01:01:15");
+    expect(formatTimelineTime(61.5, TIMELINE_DEFAULT_FRAME_RATE, false)).toBe("01:01");
+    expect(formatTimelineTime(-1, TIMELINE_DEFAULT_FRAME_RATE)).toBe("00:00:00");
   });
 });
 

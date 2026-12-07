@@ -2,8 +2,8 @@
  * 时间线离散编辑操作（纯函数）。
  *
  * 所有操作返回新的 `TimelineNodeData`（sources/tracks/clips 均为新引用），
- * 不改动入参。时间边界统一按整数帧 tick 比较；无法满足规则时返回错误，
- * 由编辑器提示，不做静默修正（model-revision v3：主轨首尾相接，覆盖轨与音频轨按绝对起点）。
+ * 不改动入参。时间边界统一按整数 tick 比较；无法满足规则时返回错误，
+ * 由编辑器提示，不做静默修正（model-revision v4：主轨首尾相接，覆盖轨与音频轨按绝对起点）。
  */
 import {
   DEFAULT_TIMELINE_BLEND_MODE,
@@ -16,26 +16,32 @@ import {
   createTimelineClipTransform,
   createTimelineId,
   createTimelineTrack,
-  floorToFrame,
+  frameRateToNumber,
   hasVisualClip,
   isAudibleSource,
   isAudibleVideoSource,
+  isTimelineFrameRate,
   nearestTimelinePreset,
+  quantizeFrame,
   sourceMap,
   sourceUsableDuration,
   TIMELINE_DEFAULT_CLIP_VOLUME_DB,
   TIMELINE_DEFAULT_IMAGE_DURATION,
-  TIMELINE_FPS,
   TIMELINE_MAX_CLIPS,
+  TIMELINE_TICKS_PER_SECOND,
   type TimelineAudioClip,
   type TimelineAudioTrack,
   type TimelineClip,
   type TimelineClipRef,
   type TimelineClipTransform,
+  type TimelineFrameRate,
+  timelineFrameRateEquals,
   timelineLabelFrom,
   type TimelineNodeData,
+  timelineSeconds,
   type TimelineSource,
   timelineTicks,
+  timelineTicksPerFrame,
   type TimelineTrack,
   type TimelineTrackKind,
   timelineTrackNameFrom,
@@ -52,6 +58,7 @@ export type TimelineEditError =
   | "track-kind"
   | "clip-limit"
   | "invalid-time"
+  | "invalid-fps"
   | "too-short"
   | "overlap"
   | "source-audio-missing"
@@ -118,6 +125,21 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+/** 界面秒值按当前项目帧率量化到最近的 `1/fps`，再换算为整数 tick（规则 3.1）。 */
+function quantizedTick(seconds: number, fps: TimelineFrameRate): number {
+  return timelineTicks(quantizeFrame(seconds, fps));
+}
+
+/** 编辑 delta 先取整帧数再换算 tick，禁止按秒直接四舍五入（规则 3.5）。 */
+function quantizedDeltaTicks(deltaSeconds: number, fps: TimelineFrameRate): number {
+  return Math.round(deltaSeconds * frameRateToNumber(fps)) * timelineTicksPerFrame(fps);
+}
+
+/** 编辑产生的新片段最短为 1 个项目帧；解析器仍只要求 1 tick（规则 3.3）。 */
+function minClipTicks(fps: TimelineFrameRate): number {
+  return timelineTicksPerFrame(fps);
+}
+
 function trackById(data: TimelineNodeData, trackId: string): TimelineTrack | undefined {
   return data.tracks.find((track) => track.id === trackId);
 }
@@ -138,7 +160,7 @@ function isPrimaryTrack(track: TimelineTrack): boolean {
 function reflowPrimaryTrack(track: TimelineVideoTrack, sources: ReadonlyMap<string, TimelineSource>): TimelineVideoTrack {
   let cursor = 0;
   const clips = track.clips.map((clip) => {
-    const next = { ...clip, start: cursor / TIMELINE_FPS };
+    const next = { ...clip, start: timelineSeconds(cursor) };
     const source = sources.get(clip.sourceId);
     if (source) cursor += clipDurationTicks(clip, source);
     return next;
@@ -171,10 +193,10 @@ function insertOverlayClip(
   const clips = track.clips.map((candidate) => {
     const layout = layouts.find((item) => item.clip.id === candidate.id);
     if (!layout || layout.startTick < startTick) return candidate;
-    return { ...candidate, start: (layout.startTick + durationTicks) / TIMELINE_FPS };
+    return { ...candidate, start: timelineSeconds(layout.startTick + durationTicks) };
   });
   const insertAt = layouts.findIndex((layout) => layout.startTick >= startTick);
-  const inserted = { ...clip, start: startTick / TIMELINE_FPS };
+  const inserted = { ...clip, start: timelineSeconds(startTick) };
   if (insertAt < 0) clips.push(inserted);
   else clips.splice(insertAt, 0, inserted);
   return clips;
@@ -778,7 +800,7 @@ export function detachClipAudio(
     sourceId: clip.sourceId,
     in: clip.in,
     out: clip.out,
-    start: state.startTick / TIMELINE_FPS,
+    start: timelineSeconds(state.startTick),
     volume: clip.volume,
     ...(clip.muted !== undefined ? { muted: clip.muted } : {}),
   };
@@ -830,11 +852,25 @@ export function setTimelinePreset(data: TimelineNodeData, width: number, height:
 }
 
 /**
+ * 修改项目帧率：只写 `fps`，不改写、不重排、不量化任何片段（规则 2.4）。
+ * 相同帧率返回原文档，调用方据此跳过历史步骤（规则 2.3）；
+ * 非法帧率按解析同口径拒绝（规则 1.2）。
+ */
+export function setTimelineFps(data: TimelineNodeData, fps: TimelineFrameRate): TimelineEditResult {
+  if (!isTimelineFrameRate(fps)) return fail("invalid-fps");
+  if (timelineFrameRateEquals(data.fps, fps)) return { ok: true, data };
+  return {
+    ok: true,
+    data: { ...data, fps: { numerator: fps.numerator, denominator: fps.denominator } },
+  };
+}
+
+/**
  * 添加片段。
  * - 主轨：按播放头下标插入，后续片段自动从 0 重排补空；
  * - 覆盖轨：起点取量化后的落点按落点插入，后续片段右移让位，保留空隙且不重叠；
  * - 音频轨：播放头优先，重叠时追加到轨道末尾。
- * 图片默认 5 秒；不足 1 帧拒绝；音频 `afterClipId` 不参与。
+ * 图片默认 5 秒；不足 1 个项目帧拒绝；音频 `afterClipId` 不参与。
  */
 export function addClip(
   data: TimelineNodeData,
@@ -848,14 +884,14 @@ export function addClip(
   const source = sourceById(data, sourceId);
   if (!source) return fail("source-missing");
   if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
-  const requestedTick = timelineTicks(playhead);
+  const requestedTick = quantizedTick(playhead, data.fps);
   if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
   const byId = sourceMap(data.sources);
   const desiredTicks = source.kind === "image"
-    ? Math.round(TIMELINE_DEFAULT_IMAGE_DURATION * TIMELINE_FPS)
+    ? Math.round(TIMELINE_DEFAULT_IMAGE_DURATION * TIMELINE_TICKS_PER_SECOND)
     : timelineTicks(sourceUsableDuration(source));
-  if (desiredTicks < 1) return fail("too-short");
-  const out = desiredTicks / TIMELINE_FPS;
+  if (desiredTicks < minClipTicks(data.fps)) return fail("too-short");
+  const out = timelineSeconds(desiredTicks);
 
   if (track.kind === "video") {
     if (source.kind === "audio") return fail("track-kind");
@@ -908,7 +944,7 @@ export function addClip(
     sourceId,
     in: 0,
     out,
-    start: startTick / TIMELINE_FPS,
+    start: timelineSeconds(startTick),
     volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB,
   };
   return {
@@ -960,8 +996,9 @@ export function moveClipToTrack(
     } else {
       // 覆盖轨没有序列语义：显式落点优先，缺省沿用源片段原起点（规则 4.5），
       // 两种入口的默认值一致；targetIndex 只为兼容主轨插入语义而保留。
+      // 显式落点按当前项目帧率量化；缺省沿用片段原 tick，避免无落点的跨轨移动改写起点。
       const requested = placement.start !== undefined
-        ? timelineTicks(placement.start)
+        ? quantizedTick(placement.start, data.fps)
         : timelineTicks(visualClip.start);
       if (!Number.isFinite(requested) || requested < 0) return fail("invalid-time");
       const clips = insertOverlayClip(targetTrack, visualClip, durationTicks, requested, byId);
@@ -979,13 +1016,13 @@ export function moveClipToTrack(
     const source = sourceById(data, audioClip.sourceId);
     if (!source || !isAudibleSource(source)) return fail("source-missing");
     const durationTicks = clipDurationTicks(audioClip, source);
-    const startTick = timelineTicks(placement.start);
+    const startTick = quantizedTick(placement.start, data.fps);
     if (startTick < 0) return fail("invalid-time");
     if (clipsOverlap(targetTrack.clips, sourceMap(data.sources), startTick, startTick + durationTicks)) {
       return fail("overlap");
     }
     const nextSource = filterTrackClips(sourceTrack, (candidate) => candidate.id !== clipId);
-    const moved: TimelineAudioClip = { ...audioClip, start: startTick / TIMELINE_FPS };
+    const moved: TimelineAudioClip = { ...audioClip, start: timelineSeconds(startTick) };
     const nextTarget: TimelineAudioTrack = { ...targetTrack, clips: [...targetTrack.clips, moved] };
     // 与视频跨轨一致：移出后源音频轨若清空，按空轨规则在同一提交内删除。
     return {
@@ -1054,7 +1091,7 @@ export function moveClipsToTrack(
     }
     if (placement.start === undefined) return fail("invalid-time");
     const anchorTicks = timelineTicks(anchor.clip.start);
-    const targetTicks = timelineTicks(placement.start);
+    const targetTicks = quantizedTick(placement.start, data.fps);
     return moveClips(data, members.map((member) => member.ref), targetTicks - anchorTicks);
   }
 
@@ -1074,7 +1111,7 @@ export function moveClipsToTrack(
   } else {
     const requested = placement.start;
     if (requested === undefined || !Number.isFinite(requested)) return fail("invalid-time");
-    const requestedTick = timelineTicks(requested);
+    const requestedTick = quantizedTick(requested, data.fps);
     if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
     const finalTicks = offsets.map((offset) => requestedTick + offset);
     if (finalTicks.some((tick) => tick < 0)) return fail("invalid-time");
@@ -1145,7 +1182,7 @@ export function moveClipsToTrack(
       //（10.24.2.2 / 10.24.6.4.1），只把移动成员按起点排序写入。
       const inserted = visualMembers.map((member, index) => ({
         ...member.clip,
-        start: targetTicks[index] / TIMELINE_FPS,
+        start: timelineSeconds(targetTicks[index]),
       }));
       const clips = [...currentTarget.clips, ...inserted].sort(
         (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
@@ -1156,7 +1193,7 @@ export function moveClipsToTrack(
     if (placement.kind !== "audio") return fail("track-kind");
     const moved = members.map((member, index) => ({
       ...(member.clip as TimelineAudioClip),
-      start: targetTicks[index] / TIMELINE_FPS,
+      start: timelineSeconds(targetTicks[index]),
     }));
     const clips = [...currentTarget.clips, ...moved].sort(
       (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
@@ -1244,7 +1281,7 @@ export function moveMoveGroup(
   const anchor = members[anchorIndex];
   const offsets = members.map((member) => member.startTick - anchor.startTick);
   if (offsets.some((offset) => !Number.isFinite(offset))) return fail("invalid-time");
-  const anchorTick = timelineTicks(placement.start);
+  const anchorTick = quantizedTick(placement.start, data.fps);
   if (!Number.isFinite(anchorTick) || anchorTick < 0) return fail("invalid-time");
   if (offsets.some((offset) => anchorTick + offset < 0)) return fail("invalid-time");
 
@@ -1454,14 +1491,14 @@ export function moveMoveGroup(
         const clips = candidates.map((candidate) => {
           const startTick = Math.max(cursor, candidate.startTick);
           cursor = startTick + candidate.endTick - candidate.startTick;
-          return { ...candidate.clip, start: startTick / TIMELINE_FPS };
+          return { ...candidate.clip, start: timelineSeconds(startTick) };
         });
         document = replaceTrack(document, trackId, { ...videoTrack, clips });
       }
     } else {
       const clips = [
         ...(track.clips as TimelineAudioClip[]),
-        ...list.map(({ clip, start }) => ({ ...(clip as TimelineAudioClip), start: start / TIMELINE_FPS })),
+        ...list.map(({ clip, start }) => ({ ...(clip as TimelineAudioClip), start: timelineSeconds(start) })),
       ].sort((a, b) => timelineTicks(a.start) - timelineTicks(b.start));
       document = replaceTrack(document, trackId, { ...track, clips });
     }
@@ -1503,7 +1540,7 @@ export function moveClip(
     return fail("source-missing");
   }
   const durationTicks = clipDurationTicks(clip, source);
-  const requested = timelineTicks(nextStart);
+  const requested = quantizedTick(nextStart, data.fps);
   if (!Number.isFinite(requested) || requested < 0) return fail("invalid-time");
   if (clipsOverlap(track.clips, sourceMap(data.sources), requested, requested + durationTicks, clipId)) {
     return fail("overlap");
@@ -1511,11 +1548,11 @@ export function moveClip(
   const next = track.kind === "audio"
     ? mapAudioClip(data, trackId, clipId, (current) => ({
         ...current,
-        start: requested / TIMELINE_FPS,
+        start: timelineSeconds(requested),
       }))
     : mapVisualClip(data, trackId, clipId, (current) => ({
         ...current,
-        start: requested / TIMELINE_FPS,
+        start: timelineSeconds(requested),
       }));
   if (!next) return fail("track-missing");
   if (track.kind === "video") {
@@ -1575,6 +1612,7 @@ export function trimClip(
   const track = trackById(data, trackId);
   if (!track) return fail("track-missing");
   const byId = sourceMap(data.sources);
+  const minTicks = minClipTicks(data.fps);
 
   if (track.kind === "video") {
     const clip = track.clips.find((candidate) => candidate.id === clipId);
@@ -1585,7 +1623,7 @@ export function trimClip(
     const layout = layouts.find((candidate) => candidate.clip.id === clipId);
     if (!layout) return fail("source-missing");
     const curTicks = layout.durationTicks;
-    const deltaTicks = Math.round(delta * TIMELINE_FPS);
+    const deltaTicks = quantizedDeltaTicks(delta, data.fps);
     const inTick = timelineTicks(clip.in);
     const outTick = timelineTicks(clip.out);
     const startTick = timelineTicks(clip.start);
@@ -1593,7 +1631,7 @@ export function trimClip(
     const endTick = startTick + curTicks;
     const sourceOutTick = source.kind === "image"
       ? Number.MAX_SAFE_INTEGER
-      : timelineTicks(floorToFrame(source.duration));
+      : timelineTicks(sourceUsableDuration(source));
     /** 统一写回被裁剪的可视片段：映射失败返回 track-missing，主轨写回后按顺序重排。 */
     const writeVisualClip = (
       update: (current: TimelineVisualClip) => TimelineVisualClip,
@@ -1610,37 +1648,42 @@ export function trimClip(
         // 向左拖动保持无操作，禁止把时长加在尾部（10.29.3）。
         if (deltaTicks <= 0) return { ok: true, data };
         if (source.kind === "image") {
-          const nextOut = clamp(outTick - deltaTicks, 1, outTick);
+          const nextOut = clamp(outTick - deltaTicks, minTicks, outTick);
           if (nextOut === outTick) return { ok: true, data };
-          return writeVisualClip((current) => ({ ...current, out: nextOut / TIMELINE_FPS }), true);
+          return writeVisualClip((current) => ({ ...current, out: timelineSeconds(nextOut) }), true);
         }
-        const nextIn = clamp(inTick + deltaTicks, inTick, outTick - 1);
+        const nextIn = clamp(inTick + deltaTicks, inTick, outTick - minTicks);
         if (nextIn === inTick) return { ok: true, data };
-        return writeVisualClip((current) => ({ ...current, in: nextIn / TIMELINE_FPS }), true);
+        return writeVisualClip((current) => ({ ...current, in: timelineSeconds(nextIn) }), true);
       }
 
       // 覆盖轨左裁剪：右边缘固定，起点跟随指针；图片改 out，视频同步改 in（10.29.3）。
+      // 既有片段可能短于当前项目帧（改帧率后），左右边界交叉时拒绝而不是越过前一片段。
       const prevEnd = previousEndTick(track, byId, startTick);
+      const lowerStart = Math.max(0, prevEnd);
+      if (endTick - minTicks < lowerStart) return fail("too-short");
       if (source.kind === "image") {
-        const nextStart = clamp(startTick + deltaTicks, Math.max(0, prevEnd), endTick - 1);
+        const nextStart = clamp(startTick + deltaTicks, lowerStart, endTick - minTicks);
         if (nextStart === startTick) return { ok: true, data };
         return writeVisualClip((current) => ({
           ...current,
-          start: nextStart / TIMELINE_FPS,
-          out: (endTick - nextStart) / TIMELINE_FPS,
+          start: timelineSeconds(nextStart),
+          out: timelineSeconds(endTick - nextStart),
         }), false);
       }
       // 下界：不早于轨道 0、前一片段终点，也不超过源内 in 回退到 0 的位置。
+      const inLimitStart = Math.max(lowerStart, startTick - inTick);
+      if (endTick - minTicks < inLimitStart) return fail("too-short");
       const nextStart = clamp(
         startTick + deltaTicks,
-        Math.max(0, prevEnd, startTick - inTick),
-        endTick - 1,
+        inLimitStart,
+        endTick - minTicks,
       );
       if (nextStart === startTick) return { ok: true, data };
       return writeVisualClip((current) => ({
         ...current,
-        start: nextStart / TIMELINE_FPS,
-        in: (inTick + nextStart - startTick) / TIMELINE_FPS,
+        start: timelineSeconds(nextStart),
+        in: timelineSeconds(inTick + nextStart - startTick),
       }), false);
     }
 
@@ -1648,17 +1691,21 @@ export function trimClip(
     const nextClipStart = primary
       ? Number.POSITIVE_INFINITY
       : nextClipStartTick(track.clips, endTick, clipId);
-    const budget = primary ? Number.POSITIVE_INFINITY : Math.max(1, nextClipStart - startTick);
+    const budget = primary ? Number.POSITIVE_INFINITY : Math.max(minTicks, nextClipStart - startTick);
 
     if (source.kind === "image") {
-      const nextOut = clamp(outTick + deltaTicks, 1, Math.min(Math.max(budget, curTicks), sourceOutTick));
-      return writeVisualClip((current) => ({ ...current, out: nextOut / TIMELINE_FPS }), primary);
+      const nextOut = clamp(
+        outTick + deltaTicks,
+        minTicks,
+        Math.min(Math.max(budget, curTicks), sourceOutTick),
+      );
+      return writeVisualClip((current) => ({ ...current, out: timelineSeconds(nextOut) }), primary);
     }
 
     const maxOut = Math.min(sourceOutTick, inTick + budget);
-    const nextOut = clamp(outTick + deltaTicks, inTick + 1, maxOut);
-    if (nextOut - inTick < 1) return fail("too-short");
-    return writeVisualClip((current) => ({ ...current, out: nextOut / TIMELINE_FPS }), primary);
+    const nextOut = clamp(outTick + deltaTicks, inTick + minTicks, maxOut);
+    if (nextOut - inTick < minTicks) return fail("too-short");
+    return writeVisualClip((current) => ({ ...current, out: timelineSeconds(nextOut) }), primary);
   }
 
   const clip = track.clips.find((candidate) => candidate.id === clipId);
@@ -1666,7 +1713,7 @@ export function trimClip(
   const source = sourceById(data, clip.sourceId);
   if (!source || !isAudibleSource(source)) return fail("source-missing");
 
-  const deltaTicks = Math.round(delta * TIMELINE_FPS);
+  const deltaTicks = quantizedDeltaTicks(delta, data.fps);
   const inTick = timelineTicks(clip.in);
   const outTick = timelineTicks(clip.out);
   const startTick = timelineTicks(clip.start);
@@ -1675,32 +1722,34 @@ export function trimClip(
   const nextStart = audioNextStartTick(track, byId, endTick);
 
   if (edge === "left") {
-    const maxIn = outTick - 1;
+    // 既有片段可能短于当前项目帧（改帧率后）：无法在 in ≥ 0 下补足最短帧时拒绝。
+    if (outTick < minTicks) return fail("too-short");
+    const maxIn = outTick - minTicks;
     const nextIn = clamp(inTick + deltaTicks, 0, maxIn);
     const nextStartValue = startTick + (nextIn - inTick);
     if (nextStartValue < 0 || nextStartValue < prevEnd) return fail("overlap");
     const next = mapAudioClip(data, trackId, clipId, (current) => ({
       ...current,
-      in: nextIn / TIMELINE_FPS,
-      start: nextStartValue / TIMELINE_FPS,
+      in: timelineSeconds(nextIn),
+      start: timelineSeconds(nextStartValue),
     }));
     return next ? { ok: true, data: next } : fail("track-missing");
   }
 
   // out 是源内时间，右边界按源时长钳制后再换算回时间线终点与后一片段比较；
   // 只比较 out 会漏掉 start > 0 时把终点推过 nextStart 的情况。
-  const maxSourceOut = timelineTicks(floorToFrame(source.duration));
-  const nextOut = clamp(outTick + deltaTicks, inTick + 1, maxSourceOut);
-  if (nextOut - inTick < 1) return fail("too-short");
+  const maxSourceOut = timelineTicks(sourceUsableDuration(source));
+  const nextOut = clamp(outTick + deltaTicks, inTick + minTicks, maxSourceOut);
+  if (nextOut - inTick < minTicks) return fail("too-short");
   if (startTick + (nextOut - inTick) > nextStart) return fail("overlap");
   const next = mapAudioClip(data, trackId, clipId, (current) => ({
     ...current,
-    out: nextOut / TIMELINE_FPS,
+    out: timelineSeconds(nextOut),
   }));
   return next ? { ok: true, data: next } : fail("track-missing");
 }
 
-/** 在播放头处分割片段；两侧均不足 1 帧或片段数已满时拒绝 */
+/** 在播放头处分割片段；任一侧不足 1 个项目帧或片段数已满时拒绝（规则 3.6） */
 export function splitClip(
   data: TimelineNodeData,
   trackId: string,
@@ -1712,6 +1761,8 @@ export function splitClip(
   const index = track.clips.findIndex((clip) => clip.id === clipId);
   if (index < 0) return fail("track-missing");
   if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
+  const minTicks = minClipTicks(data.fps);
+  const splitTick = quantizedTick(playhead, data.fps);
 
   if (track.kind === "video") {
     const clip = track.clips[index];
@@ -1721,36 +1772,37 @@ export function splitClip(
       (candidate) => candidate.clip.id === clipId,
     );
     if (!layout) return fail("source-missing");
-    const splitTick = timelineTicks(playhead);
     if (splitTick <= layout.startTick || splitTick >= layout.endTick) return fail("invalid-time");
 
     if (source.kind === "image") {
       const frontTicks = splitTick - layout.startTick;
       const rearTicks = layout.endTick - splitTick;
-      if (frontTicks < 1 || rearTicks < 1) return fail("too-short");
-      const front: TimelineVisualClip = { ...clip, out: frontTicks / TIMELINE_FPS };
+      if (frontTicks < minTicks || rearTicks < minTicks) return fail("too-short");
+      const front: TimelineVisualClip = { ...clip, out: timelineSeconds(frontTicks) };
       const rear: TimelineVisualClip = {
         ...clip,
         id: createTimelineId(),
-        start: splitTick / TIMELINE_FPS,
+        start: timelineSeconds(splitTick),
         in: 0,
-        out: rearTicks / TIMELINE_FPS,
+        out: timelineSeconds(rearTicks),
       };
       const clips = [...track.clips];
       clips.splice(index, 1, front, rear);
       return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
     }
 
-    const cutTick = timelineTicks(clip.in) + (splitTick - layout.startTick);
-    if (cutTick - timelineTicks(clip.in) < 1 || timelineTicks(clip.out) - cutTick < 1) {
+    const inTick = timelineTicks(clip.in);
+    const outTick = timelineTicks(clip.out);
+    const cutTick = inTick + (splitTick - layout.startTick);
+    if (cutTick - inTick < minTicks || outTick - cutTick < minTicks) {
       return fail("too-short");
     }
-    const front: TimelineVisualClip = { ...clip, out: cutTick / TIMELINE_FPS };
+    const front: TimelineVisualClip = { ...clip, out: timelineSeconds(cutTick) };
     const rear: TimelineVisualClip = {
       ...clip,
       id: createTimelineId(),
-      start: splitTick / TIMELINE_FPS,
-      in: cutTick / TIMELINE_FPS,
+      start: timelineSeconds(splitTick),
+      in: timelineSeconds(cutTick),
     };
     const clips = [...track.clips];
     clips.splice(index, 1, front, rear);
@@ -1761,20 +1813,21 @@ export function splitClip(
   const source = sourceById(data, clip.sourceId);
   if (!source || !isAudibleSource(source)) return fail("source-missing");
 
-  const splitTick = timelineTicks(playhead);
   const startTick = timelineTicks(clip.start);
   const endTick = startTick + clipDurationTicks(clip, source);
   if (splitTick <= startTick || splitTick >= endTick) return fail("invalid-time");
-  const cutTick = timelineTicks(clip.in) + (splitTick - startTick);
-  if (cutTick - timelineTicks(clip.in) < 1 || timelineTicks(clip.out) - cutTick < 1) {
+  const inTick = timelineTicks(clip.in);
+  const outTick = timelineTicks(clip.out);
+  const cutTick = inTick + (splitTick - startTick);
+  if (cutTick - inTick < minTicks || outTick - cutTick < minTicks) {
     return fail("too-short");
   }
-  const front: TimelineAudioClip = { ...clip, out: cutTick / TIMELINE_FPS };
+  const front: TimelineAudioClip = { ...clip, out: timelineSeconds(cutTick) };
   const rear: TimelineAudioClip = {
     ...clip,
     id: createTimelineId(),
-    in: cutTick / TIMELINE_FPS,
-    start: splitTick / TIMELINE_FPS,
+    in: timelineSeconds(cutTick),
+    start: timelineSeconds(splitTick),
   };
   const clips = [...track.clips];
   clips.splice(index, 1, front, rear);
@@ -1818,12 +1871,14 @@ function cutClipToPlayhead(
     endTick = startTick + clipDurationTicks(clip, source);
   }
 
-  const cutTick = timelineTicks(playhead);
+  const cutTick = quantizedTick(playhead, data.fps);
   if (cutTick <= startTick || cutTick >= endTick) return fail("invalid-time");
   const retainedTicks = side === "left" ? endTick - cutTick : cutTick - startTick;
-  if (retainedTicks < 1) return fail("too-short");
+  if (retainedTicks < minClipTicks(data.fps)) return fail("too-short");
 
-  const delta = (side === "left" ? cutTick - startTick : cutTick - endTick) / TIMELINE_FPS;
+  const delta = timelineSeconds(
+    side === "left" ? cutTick - startTick : cutTick - endTick,
+  );
   return trimClip(data, trackId, clipId, side, delta);
 }
 
@@ -1965,7 +2020,7 @@ export function moveClips(
   }
   const shifted = <T extends TimelineClip>(clip: T): T => {
     const nextStart = starts.get(clip.id);
-    return nextStart === undefined ? clip : { ...clip, start: nextStart / TIMELINE_FPS };
+    return nextStart === undefined ? clip : { ...clip, start: timelineSeconds(nextStart) };
   };
   if (track.kind === "video") {
     const clips = track.clips.map(shifted);

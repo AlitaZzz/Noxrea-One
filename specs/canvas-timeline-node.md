@@ -1,6 +1,6 @@
 # Canvas Timeline Node（画布时间线节点）
 
-状态：部分废弃（2026-12-04 起按 `specs/timeline-media-engine-architecture.md` 的目标架构替代本文 5.1–5.12 预览引擎、10.9.4 暂停态 seek 帧门控、10.14.1 重定位单飞、10.15 胶片条、10.20 播放态绘制等预览/轨道图/拖动/解码实现约束；该 Spec 已于 2026-12-06 全部验收通过后由用户设为「已实现」，实现进度、验收结果与遗留事项以其自身记录为准。2026-12-06 起，预览直接编辑、片段视觉变换/不透明度、预览视图控制与数据契约以 `specs/canvas-timeline-preview-editing.md` 为唯一权威；2026-12-07 起数据契约升为 v6，只接受 v6、v5 及更早整包拒绝，片段 `blendMode` 与版本策略以 `specs/canvas-timeline-blend-mode.md` 为权威。本文冲突条款已按上述 Spec 修订；历史记录中的 v5 表述保留。数据模型、节点形态、导出产物、快捷键、指针会话等仍保留有效。）
+状态：部分废弃（2026-12-04 起按 `specs/timeline-media-engine-architecture.md` 的目标架构替代本文 5.1–5.12 预览引擎、10.9.4 暂停态 seek 帧门控、10.14.1 重定位单飞、10.15 胶片条、10.20 播放态绘制等预览/轨道图/拖动/解码实现约束；该 Spec 已于 2026-12-06 全部验收通过后由用户设为「已实现」，实现进度、验收结果与遗留事项以其自身记录为准。2026-12-06 起，预览直接编辑、片段视觉变换/不透明度、预览视图控制与数据契约以 `specs/canvas-timeline-preview-editing.md` 为唯一权威；2026-12-07 起数据契约升为 v6，只接受 v6、v5 及更早整包拒绝，片段 `blendMode` 与版本策略以 `specs/canvas-timeline-blend-mode.md` 为权威。本文冲突条款已按上述 Spec 修订；历史记录中的 v5 表述保留。数据模型、节点形态、导出产物、快捷键、指针会话等仍保留有效。2026-12-07 帧率对齐后：本文所有以固定 30 fps、`1/fps`、`1/30` 或 `TIMELINE_FPS` 表达的现行时间量化、最短片段、时间码、标尺、预览帧索引与导出帧率条款，均由 `specs/canvas-timeline-frame-rate.md` 规则 1、3、4、5、7 取代；`fps` 一律指文档 `data.fps`，时间基为 120000 ticks/秒，文档版本为 v7（v6 读取迁移，v5 及更早拒绝）。历史记录中的固定 30 fps 表述保留，不再作为实现依据。）
 
 > 2026-11-27 用户要求：视频片段缺块时按块几何逐块重复显示同一张封面，而不是一张连续大图；先讨论 B 方案（单层 `repeat-x` 背景），随后用户选择 NLE 逐块。新增 10.15.12（状态「待确认」），并据此修订 10.15.1、10.15.2.7、10.15.3.2.3–4、10.15.3.3.3、10.15.3.3.5–6、10.15.3.4.3、10.15.5.4、10.15.6.1、10.15.6.4、10.15.7、10.15.8.1、10.15.8.3、10.15.9 第 51/52/57/59 条与 10.15.11 的相关表述，不采用单层背景。确认前不改业务代码。
 
@@ -117,14 +117,14 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ### 2. 时间线数据模型
 
-1. `TimelineNodeData`（以下为 v6 结构摘要；字段契约、默认值、范围、序列化顺序与解析不变量以 `specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1 为权威）：
+1. `TimelineNodeData`（以下为 v7 结构摘要；版本、时间基与 `fps` 以 `specs/canvas-timeline-frame-rate.md` 规则 1 为权威，字段契约、默认值、范围、序列化顺序与解析不变量以 `specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1 为权威）：
    ```ts
    type TimelineNodeData = {
-     schemaVersion: 6;
+     schemaVersion: 7;
      label: string;
      width: number;
      height: number;
-     fps: 30;
+     fps: { numerator: number; denominator: number };
      sources: TimelineSource[];
      tracks: TimelineTrack[];
    };
@@ -216,27 +216,27 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
    type TimelineClip = TimelineVisualClip | TimelineAudioClip;
    ```
 2. 不变量，由 `parseTimelineData` 唯一校验。`parseTimelineData` 必须先做完整运行时 shape 校验（对象/数组/字段类型/`source.kind` 判别联合/必填字段），再校验以下不变量；非法数据整包拒绝，不做静默修正：
-   - `schemaVersion === 6`；v5 及更早整包拒绝，不提供迁移（`specs/canvas-timeline-blend-mode.md`「已确认决策」）；`fps === 30`；
+   - `schemaVersion === 7`；读取 v6 时无损迁移为 v7，v5 及更早整包拒绝；`fps` 为规范化有理数且属于首版支持集合（`specs/canvas-timeline-frame-rate.md` 规则 1.2–1.8）；
    - `width/height` 必须属于预设集合（见 2.7），否则拒绝；
    - `sources` 为数组（视频/音频/图片合计，允许空；数量不设硬上限，见 10.28）；`tracks.length ≥ 1`，轨道数不设显式上限（模型修订第 3 节）；
    - source/clip/track 的 `id` 在文档内唯一（`crypto.randomUUID()`）；`sources` 的 `src` 在文档内唯一；`id` 与 `sourceNodeId` ≤ 64 字符；时间线标题与素材 `label` ≤ 240 UTF-8 字节（约 80 个中文字符），轨道名 ≤ 120 UTF-8 字节；
    - `src` 必须是严格存储 key（`isStorageKey`/`storageKeyOf`，形态 `{userId}/{hash[:2]}/{hash}{ext}`），不得使用允许外部 URL 的 `isAllowedMediaRef`，也不接受 `/api/files/` 派生 URL；归属由读取路由按 `specs/file-access-ownership.md` 校验，客户端不新增写入边界校验；外链、`blob:`、`data:`、非严格 key 的裸路径与空串一律拒绝；
    - 视频/音频源的 `duration` 为有限正数；视频源 `hasAudio === (channels > 0)` 且 `channels ∈ {0,1,2}`，`width/height` 为正整数（显示方向尺寸，见 `specs/canvas-timeline-preview-editing.md` §1.7）；音频源 `hasAudio === true` 且 `channels ∈ {1,2}`；图片源的 `width/height` 为正整数，长边 ≤ 8192 且 `width * height ≤ 40,000,000`；探测值与文档值的一致性在添加素材时保证（见 3.5），`parseTimelineData` 不做异步探测；
    - `clip.sourceId` 必须存在于 `sources`；音频轨只能引用「可提供音频的源」（`kind === "audio"` 的音频源，或 `hasAudio === true`、`channels` 为 1/2 的视频源），视频轨只能引用视频或图片源；片段角色由轨道 `kind` 决定（2026-12-04 起；见 10.30 与 `specs/timeline-audio-separation.md` §1 第 3 条）；
-   - `start ≥ 0`；视频/音频片段：`0 ≤ in < out ≤ source.duration`，`out - in ≥ 1 / fps`；图片片段：`in === 0`，`out ≥ 1 / fps`；
+   - `start ≥ 0`；视频/音频片段：`0 ≤ in < out ≤ source.duration`，`out - in ≥ 1 tick`；图片片段：`in === 0`，`out ≥ 1 tick`（解析下限；编辑最短片段为 1 个项目帧，见 `specs/canvas-timeline-frame-rate.md` 规则 3.3）；
    - 同一轨道内片段区间 `[start, start + out - in)` 互不重叠；图片片段的区间为 `[start, start + out)`；
    - 轨道 `volume ∈ [0,1]`；视频/音频片段 `volume` 为 dB，范围 `[-60,20]`、默认 `0`；图片片段 `volume === 0`（0 dB，无音频）；`muted` 缺省或 false（2026-12-04 起片段音量改为 dB，见 10.30 与 `specs/timeline-audio-separation.md` §1 第 4/5 条）；
    - 每个可视片段必须完整包含 `transform`、`opacity` 与 `blendMode`，音频片段不得携带；`transform`/`opacity` 的字段类型、默认值、范围与旋转规范区间见 `specs/canvas-timeline-preview-editing.md` §1.1–§1.4，`blendMode` 的模式集合与拒绝规则见 `specs/canvas-timeline-blend-mode.md` §1；
    - 片段总数 ≤ 400；合成时长不设固定上限，由片段实际终点派生；
-   - `start`、`in`、`out` 对齐到 `1 / fps` 网格（图片片段 `in === 0`）；所有时间边界比较必须换算为整数帧 tick 或使用 ≤ `1e-9` 容差，禁止浮点等值比较；视频/音频源可用时长上限为 `floor(duration * fps) / fps`，添加/裁剪不得四舍五入越过源时长；
+   - `start`、`in`、`out` 对齐到 `1 / 120000` 秒的整数 tick（图片片段 `in === 0`）；所有时间边界比较必须换算为整数 tick，禁止浮点等值比较；视频/音频源可用时长上限为 `floorToTick(source.duration)`，添加/裁剪不得越过源时长（`specs/canvas-timeline-frame-rate.md` 规则 1.1、3.2、3.5）；
    - 序列化后的时间线文档不设固定 UTF-8 字节上限；`parseTimelineData` 继续校验结构、字段级长度、像素、时间与唯一性等不变量，不再以整文档 32 KB 拒绝数据（10.28）。
 3. 视频叠放顺序取视频轨在 `tracks` 数组中的相对顺序：靠前的视频轨在最底层，靠后的在最上层；视频片段与图片片段同属视觉层，按所在视频轨的顺序叠放；音频轨不参与视频叠放。导出与预览都按此相对顺序绘制。音频轨按数组顺序混音，顺序不影响结果。编辑器 UI 中视频轨按顶层到最底层展示（视频轨相对顺序逆序），音频轨在视频轨下方按数组顺序展示。
 4. 默认 1 视频 + 1 音频；轨道数不设显式上限（`specs/canvas-timeline-model-revision.md` 第 3 节）。视频轨可承载视频与图片片段，音频轨只承载音频片段；v1 不新增独立的图片轨。新增视频轨插入数组末尾（视频轨相对顺序的最上层）；视频轨菜单提供上移/下移，仅调整视频轨之间的相对顺序，一步本地历史；音频轨顺序不影响混音，v1 不提供音频轨重排。主轨不可删除且空轨保留；非主轨在最后一个片段被删除或移出后自动删除，UI 不提供删除轨道入口。
 5. 轨道/片段标题：时间线标题的唯一改名入口是节点卡片标题（编辑器头部只读，见 10.9.1），不进入编辑器本地历史；轨道名称可编辑；片段标签来自素材源，v1 不支持逐片段重命名。素材标签取源节点标签时最多保留 80 个字符，并按 UTF-8 字节截断到 ≤ 240 字节；时间线标题与轨道名编辑分别限长 80/40 个字符，同时按 UTF-8 字节上限（240/120）截断。编辑器可产生的标题/标签必须满足 2.2 的字节上限，不得出现「编辑成功但保存被 `parseTimelineData` 拒绝」。
 6. 素材箱与片段的删除语义：删除片段只移除引用，素材保留在素材箱；删除素材需确认并删除其全部片段；未被任何片段使用的素材仍计入台账，用户可手动「移出素材箱」释放引用。
-7. 合成设置：默认 1920×1080 / 30 fps；比例预设为 16:9 1920×1080、9:16 1080×1920、1:1 1080×1080、4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804（10.15.4.2 / 10.17；导出分辨率在导出设置中选择）。切换预设是一步本地历史；现有片段的 `in/out/start` 不变，预览/导出先按新画布 `contain` 得到基础矩形，再应用片段 `transform`/`opacity`（`specs/canvas-timeline-preview-editing.md` §2）；切换后清空图片预览缓存并按新显示档位重取；层内黑边透明，最终画布底色为黑（见 5.1/6.4）。
+7. 合成设置：默认 1920×1080 / 30 fps，帧率可按文档切换为 24/25/30/60/120（`specs/canvas-timeline-frame-rate.md` 规则 2）；比例预设为 16:9 1920×1080、9:16 1080×1920、1:1 1080×1080、4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804（10.15.4.2 / 10.17；导出分辨率在导出设置中选择）。切换预设是一步本地历史；现有片段的 `in/out/start` 不变，预览/导出先按新画布 `contain` 得到基础矩形，再应用片段 `transform`/`opacity`（`specs/canvas-timeline-preview-editing.md` §2）；切换后清空图片预览缓存并按新显示档位重取；层内黑边透明，最终画布底色为黑（见 5.1/6.4）。
 8. `parseTimelineData` 用于加载、剪贴板、编辑器打开、保存、导出前；非法数据不得静默修正。画布加载遇到非法时间线数据时，卡片显示「时间线数据无效」并禁用编辑/导出；剪贴板中的非法时间线节点整包拒绝。
-9. `schemaVersion` 只接受 6；v5 及更早一律拒绝（同一「数据无效」路径），不迁移、不猜测解析。可视轨片段的 `start` 自 v3 起持久化（主轨连续、覆盖轨允许空隙），音频轨 `start` 同样必填（见 `specs/canvas-timeline-model-revision.md` 数据契约与第 4 节）。
+9. `schemaVersion` 为 7；读取 v6 时迁移为 v7，v5 及更早一律拒绝（同一「数据无效」路径），不猜测解析（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。可视轨片段的 `start` 自 v3 起持久化（主轨连续、覆盖轨允许空隙），音频轨 `start` 同样必填（见 `specs/canvas-timeline-model-revision.md` 数据契约与第 4 节）。
 10. 时间线文档不设固定 32 KB 体积上限；`parseTimelineData` 不再以整文档 UTF-8 字节数拒绝数据（10.28）。字段级 label/name 长度、像素尺寸、时间边界等既有校验不变；保存链路的历史快照、delta 与传输预算作为实现风险在 10.28 中单独约束，不伪装成时间线文档解析规则。
 
 ### 3. 素材来源与引用
@@ -254,22 +254,22 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ### 4. 轨道与片段编辑
 
-1. 添加片段：加入当前选中的同类轨道（视频轨接受视频/图片，音频轨接受可提供音频的源，含可提供音频的视频源；见 10.30）；优先放在播放头；若与已有片段重叠，则放在该轨道最后一个片段之后；片段总数已达 400 时拒绝添加。视频/音频片段使用源可用时长（`in = 0`、`out = floorToFrame(source.duration)`）；图片片段默认时长 5 秒，`in = 0`、`out = 5`。若片段时长 `< 1/fps` 则拒绝并提示。无同类轨道时由放置事务创建一条同类承载轨后再插入，不创建空轨。
-2. 移动：水平拖动，落点对齐 `1/fps`；吸附播放头、片段边缘与时间线 0 点，阈值 8 CSS px（相对于时间线内容，不受画布缩放影响）；可在同类轨道之间移动（跨轨规则见 10.24；主轨按插入下标、覆盖轨/音频按绝对起点）。`duration = out - in`（图片片段为 `out`）；落点上界按 `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度，不按固定时长钳制；与相邻片段重叠的位置不允许落点，拖动中显示无效状态。
+1. 添加片段：加入当前选中的同类轨道（视频轨接受视频/图片，音频轨接受可提供音频的源，含可提供音频的视频源；见 10.30）；优先放在播放头；若与已有片段重叠，则放在该轨道最后一个片段之后；片段总数已达 400 时拒绝添加。视频/音频片段使用源可用时长（`in = 0`、`out = floorToTick(source.duration)`）；图片片段默认时长 5 秒，`in = 0`、`out = 5`。若片段时长 `< 1 个项目帧` 则拒绝并提示（`specs/canvas-timeline-frame-rate.md` 规则 3.2–3.3）。无同类轨道时由放置事务创建一条同类承载轨后再插入，不创建空轨。
+2. 移动：水平拖动，落点按当前项目帧率对齐到最近 `1/fps`；吸附播放头、片段边缘与时间线 0 点，阈值 8 CSS px（相对于时间线内容，不受画布缩放影响）；可在同类轨道之间移动（跨轨规则见 10.24；主轨按插入下标、覆盖轨/音频按绝对起点）。`duration = out - in`（图片片段为 `out`）；落点上界按 `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度，不按固定时长钳制；与相邻片段重叠的位置不允许落点，拖动中显示无效状态。
 3. 裁剪：左/右把手；音频左侧调整 `in` 与 `start`，右侧调整 `out`；主轨（视频/图片）右把手按 10.11.2.3 的序列涟漪裁剪，覆盖轨右把手只改源内 `out`、不移动后续片段；左把手按 10.29.3；主轨片段起点由顺序派生，覆盖轨左把手调整绝对起点。
-   - 音频：左侧 `in' = clamp(in + delta, 0, out - 1/fps)`、`start' = start + (in' - in)`，若 `start' < 0` 或小于前一相邻片段结束则拒绝；右侧 `out' = clamp(out + delta, in + 1/fps, floorToFrame(source.duration))`，若 `out'` 大于后一相邻片段起点则拒绝；不设 180 秒预算，拖动预览与提交的内容宽/标尺/滚动按 `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度扩展。
+   - 音频：左侧 `in' = clamp(in + delta, 0, out - 1 个项目帧)`、`start' = start + (in' - in)`，若 `start' < 0` 或小于前一相邻片段结束则拒绝；右侧 `out' = clamp(out + delta, in + 1 个项目帧, floorToTick(source.duration))`，若 `out'` 大于后一相邻片段起点则拒绝；不设 180 秒预算，拖动预览与提交的内容宽/标尺/滚动按 `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度扩展。
    - 图片：主轨右把手按 10.11.2.3 的图片裁剪公式（`outTick' = max(1, outTick + deltaTicks)`，起点不变，不设 180 秒上界），主轨后续片段由序列涟漪；覆盖轨右把手只改 `out`、不移动后续片段；左把手按 10.29.3；不足 1 帧拒绝。
    主轨按 10.11.2.3 / 10.11.3.7 实时涟漪；覆盖轨只改源内 `out`，后续片段保持绝对 `start`；本节同轨重叠检查只约束音频轨。指针取消时恢复裁剪前状态。
-4. 分割：在播放头处把选中片段切成两段，间隙为 0。视频/音频令 `cut = in + (split - start)` 为源内切点：前段保持 `in` 不变、`out = cut`，后段 `in = cut`、`out` 不变、`start = split`。图片前段 `out = split - start`、后段 `out = start + out - split`、`in = 0`、`start = split`。播放头不在片段内部、任一侧不足 1 帧，或片段总数已达 400 时禁用；分割产生新的 clip id，进入一步本地历史。
+4. 分割：在播放头处把选中片段切成两段，间隙为 0。视频/音频令 `cut = in + (split - start)` 为源内切点：前段保持 `in` 不变、`out = cut`，后段 `in = cut`、`out` 不变、`start = split`。图片前段 `out = split - start`、后段 `out = start + out - split`、`in = 0`、`start = split`。播放头不在片段内部、任一侧不足 1 个项目帧，或片段总数已达 400 时禁用；分割产生新的 clip id，进入一步本地历史。
 5. 删除：移除选中片段；主轨后续片段左移补位，覆盖轨与音频轨留下空隙；轨道与素材保留。
 6. 吸附开关默认开启；v1 不提供网格吸附、磁性轨道、涟漪编辑或覆盖模式。
-7. 时间轴缩放：手动 20–200 px/s，默认 24 px/s；适配按合成时长计算，可低于手动下限（4–200 px/s）。适配与手动缩放的滚动锚点、播放跟随、暂停态定位可见性与内容宽度按 10.12 执行。标尺随缩放切换秒/帧刻度；播放头可拖动定位；所有时间值按 `1/fps` 量化。
+7. 时间轴缩放：手动 20–200 px/s，默认 24 px/s；适配按合成时长计算，可低于手动下限（4–200 px/s）。适配与手动缩放的滚动锚点、播放跟随、暂停态定位可见性与内容宽度按 10.12 执行。标尺随缩放切换秒/帧刻度；播放头可拖动定位；所有界面时间值按当前项目帧率 `1/fps` 量化（`specs/canvas-timeline-frame-rate.md` 规则 3.1、4.2）。
 8. 轨道控制：静音、音量（0–1）；片段检查器提供片段音量与静音。视频/音频片段音量自 2026-12-04 起为 dB（`[-60,20]`，默认 0），轨道音量仍为 0–1（见 10.30）；视频轨的静音/音量只作用于该轨视频源的声音；图片片段没有音频，检查器不显示音量/静音。v1 不提供独奏、锁定。
 9. 选中为单选；点击片段选中，Esc 清除；Delete/Backspace 删除；不做框选多选。
 10. 快捷键（编辑器内）：Space 播放/暂停；←/→ 逐帧；Shift+←/→ 1 秒；Home/End 跳到 0/末尾；Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做；S 在播放头分割。快捷键只在编辑器焦点内生效，文本输入框聚焦时不触发，不穿透画布。
 11. 所有拖动/裁剪会话必须通过共享的 `startWindowPointerSession` 建立窗口级指针会话：仅主键启动、按 `pointerId` 过滤、`pointerup` 提交、`pointercancel`/`blur` 取消并恢复，卸载清理通过统一 cleanup；不得手写事件监听子集。
 12. 每次离散编辑（添加、删除、移动提交、裁剪提交、分割、轨道增删/重排、静音/音量提交、合成设置）进入编辑器本地历史，一次用户动作对应一步；拖动中的连续位置不进入历史。标题改名只经节点卡片入口，不进入编辑器本地历史（见 10.9.1）。
-13. 粘贴时间线节点：保留素材箱、轨道、片段与合成设置；图片片段同样受 1 帧、同轨不重叠与总数限制；若粘贴后片段总数 > 400，整包拒绝；非法载荷整包拒绝。粘贴不复制编辑器草稿或播放状态。
+13. 粘贴时间线节点：保留素材箱、轨道、片段与合成设置；图片片段同样受 1 个项目帧、同轨不重叠与总数限制（`specs/canvas-timeline-frame-rate.md` 规则 3.7）；若粘贴后片段总数 > 400，整包拒绝；非法载荷整包拒绝。粘贴不复制编辑器草稿或播放状态。
 
 ### 5. 预览与播放
 
@@ -297,17 +297,17 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 1. 导出是显式动作。前置步骤：
    - 若草稿有未保存变更，先执行一次「提交草稿」：本地校验并写回节点 `data`（一个 `withHistoryBatch`），不关闭编辑器；本地校验失败则中止，节点删除按 7.7 关闭并丢弃草稿；
-   - 校验非空、至少 1 个视觉片段（视频或图片）、所有素材源可用（视频/音频可解码，图片可解码且宽高有效）、片段数在上限内（素材数与轨道数无上限，10.28）、浏览器支持所需编解码能力：按当前预设尺寸检查 `canEncodeVideo("avc", { width, height, frameRate: 30 })`，按 48 kHz/双声道检查 `canEncodeAudio("aac", { sampleRate: 48000, numberOfChannels: 2 })`；能力与尺寸/声道相关，不得只检查编解码器名称；逐源做一次解码预检（复用图片缓存或小尺寸派生），让 CORS/解码/尺寸错误在渲染前暴露；
+   - 校验非空、至少 1 个视觉片段（视频或图片）、所有素材源可用（视频/音频可解码，图片可解码且宽高有效）、片段数在上限内（素材数与轨道数无上限，10.28）、浏览器支持所需编解码能力：按当前预设尺寸与文档帧率检查 `canEncodeVideo("avc", { width, height, frameRate: frameRateToNumber(data.fps) })`，按 48 kHz/双声道检查 `canEncodeAudio("aac", { sampleRate: 48000, numberOfChannels: 2 })`；能力与尺寸/声道相关，不得只检查编解码器名称；逐源做一次解码预检（复用图片缓存或小尺寸派生），让 CORS/解码/尺寸错误在渲染前暴露；
    - 导出产物使用服务端签发的 derived 上传授权：以 `{ projectId, timelineNodeId, intentId }` 申请 `timeline-export` 用途授权，不套用普通素材上传的 `maxSizeMb`/`maxBatchBytes` 预检；授权失败、配额不足或上传中断时中止并保留具体原因。按「码率 × 合成时长 + 容器/AAC priming 开销」预估的输出大小只用于界面提示，不作为阻断条件；
    - 若存在配额查询接口，可在渲染前提示配额风险，但不阻断；complete 阶段仍以服务端配额为权威。
-2. 输出规格：mp4，H.264 视频 + AAC 音频，30 fps，fastStart；分辨率取导出设置档位（1080p 按合成尺寸、720p 等比 2/3，见 10.17）；视频目标码率固定 1080p 3.5 Mbps、720p 2.5 Mbps；音频 128 kbps、48 kHz、双声道。时间线导出不复用源码率封顶策略，以固定目标码率保证体积可预估。
-3. AAC 编码路径：现有单节点管线使用 Mediabunny 的 `canEncodeAudio("aac")` + `AudioSampleSource({ codec: "aac" })`，不可用时回退服务端；时间线 v1 无服务端回退。目标桌面 Chrome/Edge 是否原生支持 WebCodecs AAC 编码未在仓库中验证，因此 v1 显式引入与当前安装的 Mediabunny 1.61.4 兼容（peer `mediabunny ^1.0.0`）的 `@mediabunny/aac-encoder`，按扩展文档用 `registerEncoder` 注册（实现 `CustomAudioEncoder`）；能力检查以注册后的 `canEncodeAudio("aac", { sampleRate: 48000, numberOfChannels: 2 })` 为唯一判定。该依赖是「不依赖浏览器原生 AAC」的保证，不是既有管线的必需条件；若实测目标矩阵原生可用，可在用户确认后降为可选（见「已确认决策」第 9 项）。视频按当前预设检查 `canEncodeVideo("avc", { width, height, frameRate: 30 })`。任一不可用则禁用导出并给出可本地化错误；v1 不做服务端兜底或 Opus/WebM 备选。注意：Mediabunny 的编码器注册是全局能力且无注销 API；导出模块应在首次加载时注册（建议由导出预检动态导入；若被编辑器静态引入，则打开编辑器即生效，需在回归中记录），注册后 `canEncodeAudio("aac")` 全局变为可用，原先回退服务端的非 AAC 转编/音频截取可能改走客户端；实施时必须回归这些既有用例并记录行为变化（见「技术影响」与「已确认决策」第 9 项）。
+2. 输出规格：mp4，H.264 视频 + AAC 音频，视频帧率等于文档 `fps`（`specs/canvas-timeline-frame-rate.md` 规则 7.1–7.5），fastStart；分辨率取导出设置档位（1080p 按合成尺寸、720p 等比 2/3，见 10.17）；视频目标码率固定 1080p 3.5 Mbps、720p 2.5 Mbps；音频 128 kbps、48 kHz、双声道。时间线导出不复用源码率封顶策略，以固定目标码率保证体积可预估。
+3. AAC 编码路径：现有单节点管线使用 Mediabunny 的 `canEncodeAudio("aac")` + `AudioSampleSource({ codec: "aac" })`，不可用时回退服务端；时间线 v1 无服务端回退。目标桌面 Chrome/Edge 是否原生支持 WebCodecs AAC 编码未在仓库中验证，因此 v1 显式引入与当前安装的 Mediabunny 1.61.4 兼容（peer `mediabunny ^1.0.0`）的 `@mediabunny/aac-encoder`，按扩展文档用 `registerEncoder` 注册（实现 `CustomAudioEncoder`）；能力检查以注册后的 `canEncodeAudio("aac", { sampleRate: 48000, numberOfChannels: 2 })` 为唯一判定。该依赖是「不依赖浏览器原生 AAC」的保证，不是既有管线的必需条件；若实测目标矩阵原生可用，可在用户确认后降为可选（见「已确认决策」第 9 项）。视频按当前预设与文档帧率检查 `canEncodeVideo("avc", { width, height, frameRate: frameRateToNumber(data.fps) })`（`specs/canvas-timeline-frame-rate.md` 规则 7.3）。任一不可用则禁用导出并给出可本地化错误；v1 不做服务端兜底或 Opus/WebM 备选。注意：Mediabunny 的编码器注册是全局能力且无注销 API；导出模块应在首次加载时注册（建议由导出预检动态导入；若被编辑器静态引入，则打开编辑器即生效，需在回归中记录），注册后 `canEncodeAudio("aac")` 全局变为可用，原先回退服务端的非 AAC 转编/音频截取可能改走客户端；实施时必须回归这些既有用例并记录行为变化（见「技术影响」与「已确认决策」第 9 项）。
 4. 渲染在客户端完成：
-   - 画面：Mediabunny `Output` + `CanvasSource`；当前安装的 Mediabunny 1.61.4 `CanvasSource` 没有 duration 属性，输出时长由每帧 `add(timestamp, 1 / TIMELINE_FPS)` 的末帧时长决定，末尾不足一帧按一帧处理（见本节第 4 条末项）；视频片段每个活动片段使用一个 `VideoSampleSink`/`CanvasSink` 顺序迭代器，按输出帧时间推进，不得每帧重建 sink；绘制顺序为先取帧/绘制、再 advance，最后一个视频帧保持到片段结束；视频 sink 必须产出与基础矩形等宽高比的画面（或从带 letterbox 的输出中取实际画面矩形），再按 `transform`/`opacity` 绘制，不得把带黑边的整幅输出画布当作元素矩形；图片片段使用图片解码缓存，先按源显示尺寸 `contain` 得到基础矩形，再应用片段 `transform` 与 `opacity` 绘制并保留 alpha；输出画布尺寸在初始化后固定，渲染中不得改变；不得跨层复用会被下一次绘制覆盖的池化画布；按轨道自底向上绘制，透明层 `contain`，最终画布填黑；无片段处为黑帧。
+   - 画面：Mediabunny `Output` + `CanvasSource`；当前安装的 Mediabunny 1.61.4 `CanvasSource` 没有 duration 属性，输出时长由每帧 `add(frame / frameRateToNumber(fps), 1 / frameRateToNumber(fps))` 的末帧时长决定，末尾不足一帧按一帧处理（见本节第 4 条末项）；视频片段每个活动片段使用一个 `VideoSampleSink`/`CanvasSink` 顺序迭代器，按输出帧时间推进，不得每帧重建 sink；绘制顺序为先取帧/绘制、再 advance，最后一个视频帧保持到片段结束；视频 sink 必须产出与基础矩形等宽高比的画面（或从带 letterbox 的输出中取实际画面矩形），再按 `transform`/`opacity` 绘制，不得把带黑边的整幅输出画布当作元素矩形；图片片段使用图片解码缓存，先按源显示尺寸 `contain` 得到基础矩形，再应用片段 `transform` 与 `opacity` 绘制并保留 alpha；输出画布尺寸在初始化后固定，渲染中不得改变；不得跨层复用会被下一次绘制覆盖的池化画布；按轨道自底向上绘制，透明层 `contain`，最终画布填黑；无片段处为黑帧。
    - 图片解码：按原图 key 经 `resolveMediaUrlWithRetry` 解析受管 URL，按 `credentialsForDelivery(delivery)` `fetch`，再用 `createImageBitmap(blob, { imageOrientation: "from-image", resizeWidth, resizeHeight, resizeQuality: "high" })` 直接解码到基础 `contain` 矩形乘以 `max(1, scaleX, scaleY)` 的采样尺寸（保持基础矩形宽高比，受源分辨率与输出画布限制；取首帧、EXIF 已定向、保留 alpha），不经过 `?w=` 的 q75 WebP 中间派生，以保证导出画质；每个活动图片只保留一个位图，进入活动窗口时加载，离开/取消时 `close()`；不得为全部片段预加载原图。
    - 音频：`AudioBufferSink` 按视频/音频片段的 in/out 解码；图片片段、`hasAudio === false` 或 `channels === 0` 的视频片段不参与音频混合；按 5 秒上限切块，用 `OfflineAudioContext`（48 kHz、双声道）混合片段/轨道增益与静音；**每个块（包括全静音块）都必须渲染为长度恰好等于该块时长的 buffer 并按序 `AudioBufferSource.add`**；块长 = `min(5s, 合成时长 - 已渲染时长)`，最后一块长度等于剩余时长（不补到 5 秒）、不越过合成末尾；不得跳过空块。全部块时长之和必须等于合成时长；无任何可听音频时仍生成等长静音 AAC 轨。
    - 输出时长等于合成时长；末尾不足一帧按一帧处理；音频不足补静音。
-5. 音画同步：视频帧与时间线时钟对齐；导出音频起点允许因 AAC priming 产生约 40 ms 偏移，验收目标 ≤ 2 帧（30 fps），视频内部 ≤ 1 帧。
+5. 音画同步：视频帧与时间线时钟对齐；导出音频起点允许因 AAC priming 产生约 40 ms 偏移，容差按绝对时间 `max(66.7 ms, 2 / fpsNumber)`，视频内部 `max(33.3 ms, 1 / fpsNumber)`（`specs/canvas-timeline-frame-rate.md` 规则 7.8）。
 6. 进度：渲染 0–90%，上传 90–100%；进度口径复用 `mapFraction` 语义。支持取消；取消、节点删除/宿主失效、卸载、关闭标签页均中止渲染、释放解码器/编码器/图片解码缓存、丢弃产物，不提示成功、不回退服务端。清理必须显式调用迭代器 `return()`、Mediabunny `Input.dispose()` 与 `Output.cancel()`；取消后晚到的 `createImageBitmap` 结果必须立即 `close()`，不得挂入缓存。
 7. 上传：`POST /api/files/upload?source=derived`；只把响应 `key` 写入节点数据，`url` 不持久化。上传失败（含授权失效、配额不足、中断或 complete 失败）不回退、不自动重试；保留具体原因，用户手动重试。渲染后不再按固定体积上限丢弃产物。
 8. 成功：
@@ -356,12 +356,12 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 | 图片片段默认时长 | 5 秒（可裁剪/延长） | 添加时使用 5 秒；不足 1 帧拒绝 |
 | 导出的视觉片段 | 至少 1 个视频或图片 | 仅音频/空时间线禁用导出 |
 | 输出分辨率 | 8 个预设，长边 ≤ 1920、短边 ≤ 1080（含竖屏/方形/宽银幕） | 预设外不可选 |
-| 输出帧率 | 30 fps | 固定 |
+| 输出帧率 | 文档 `fps`（24/25/30/60/120） | 与文档一致；不支持时禁用导出，不回退 30 fps（`specs/canvas-timeline-frame-rate.md` 规则 7） |
 | 输出大小 | 无固定产品上限 | 由 derived 授权与用户存储配额约束；体积预估仅提示，不阻断 |
 | 普通素材单文件上传 | 运行时 `upload.max_file_mb`（默认 100） | 既有上传限制；不适用于 derived 导出产物 |
 | 源音频声道 | ≤ 2（图片无音轨） | 添加时拒绝 |
 | 图片源像素 | 长边 ≤ 8192 且总像素 ≤ 40 MP | 添加/粘贴/解析拒绝 |
-| 最短片段 | 1 帧 | 裁剪/分割钳制/拒绝 |
+| 最短片段 | 1 个项目帧（`ticksPerFrame`） | 裁剪/分割/添加/粘贴钳制或拒绝；解析下限为 1 tick（`specs/canvas-timeline-frame-rate.md` 规则 3.3） |
 | 预览媒体元素 | ≤ 8 个视频/音频元素（每活动轨当前 + 预取） | 只加载活动/相邻片段；预算不足放弃预取 |
 | 图片解码缓存 | ≤ 4 张（每活动视频轨当前 + 预取），总字节 ≤ 256 MB | 只加载活动/相邻图片；离开释放；超预算先驱逐非当前 |
 | 时间线文档体积 | 无固定字节上限 | 10.28 确认后 `parseTimelineData` 不再按整文档 32 KB 拒绝；字段级限制不变 |
@@ -649,7 +649,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ##### 10.10.3 轨道素材拖动（已确认：保持自由拖动）
 
-1. 现状与本次修订：片段在同一轨道内水平自由拖动，落点按 1/30 秒量化，8px 阈值吸附播放头、片段边缘与 0 点；左右把手裁剪；同轨重叠返回 `overlap` 并显示无效态；允许片段间空隙；提交一步本地历史。实现位于 `TimelineTracks.beginClipDrag` 与 `operations.moveClip/trimClip`。片段主体默认显示 `cursor-grab`，拖动会话中显示 `cursor-grabbing`；裁剪把手保持 `cursor-ew-resize`，不因光标改动改变命中或拖动语义。
+1. 现状与本次修订：片段在同一轨道内水平自由拖动，落点按当前项目帧率量化到最近 `1/fps`（`specs/canvas-timeline-frame-rate.md` 规则 3.1），8px 阈值吸附播放头、片段边缘与 0 点；左右把手裁剪；同轨重叠返回 `overlap` 并显示无效态；允许片段间空隙；提交一步本地历史。实现位于 `TimelineTracks.beginClipDrag` 与 `operations.moveClip/trimClip`。片段主体默认显示 `cursor-grab`，拖动会话中显示 `cursor-grabbing`；裁剪把手保持 `cursor-ew-resize`，不因光标改动改变命中或拖动语义。
 2. 即梦缓存代码（2026-11-13 静态核对）：可视轨按 `clipIndex` 重排（`MoveTimelineClip` target `{kind:"visual", index}`）；音频片段按 `existing-audio-track` + `requestedStartTick` 定位；节点时间线拖动有 5px 起拖阈值、浮动片段、边缘自动滚动和 Shift+Left/Right 重排；未发现跨轨拖动。全屏编辑器拖动 bindings 所在 chunk 未缓存，不能把节点时间线细节当作全屏实现的逐帧证据。
 3. 素材面板：缓存中素材卡 `dragstart` 写入 `application/x-octo-timeline-canvas-asset` 并启动 drag preview；已缓存 chunk 中未找到轨道接收端（无对应 `getData`/drop 处理），无法证实“素材面板→轨道”完整链路。本项目当前无素材面板拖放，只有 `+` 按钮添加。
 4. 已确认选项 A（2026-11-16）：保持自由定位，仅补 `cursor-grab`/`cursor-grabbing` 拖动光标。B（5px 阈值与边缘自动滚动）、C（素材面板拖入轨道）、D（即梦式同轨重排）本次均不实施；C/D 需要另立规则、验收与快捷键评估。2026-11-16 用户提出「按即梦改造」：10.11（已确认）取代本项，实施 B/D 的可视轨部分。
@@ -673,15 +673,15 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 >
 > 证据（2026-11-16，CDP 登录态读取即梦线上编辑器 `https://jimeng.jianying.com/ai-tool/ai-canvas/...` 的 React props 与线上 chunk）：可视片段数据字段为 `clipId/kind/source/sourceStartTick/durationTick/resolvedResourceId`，不含时间线起点；位置由数组顺序累加；同轨拖动使用 5px 水平阈值、邻段中点目标索引、`translateX` 浮动预览，提交 `moveTimelineClip(timelineId, clipId, targetIndex, "user", "timeline")`；音频片段保留 `startTick`；裁剪只改源内范围，后续片段因累加位置自然涟漪，本项目拖动中按 10.11.3.7 实时贴合；`Shift+←/→` 换位 ±1。线上 chunk 与 2026-11-13 缓存构建的相关模块源码一致。
 
-> 2026-12-05 后续修订说明：本节写于 v2 序列模型时期。`schemaVersion` 已由 10.11.6 的 2 经 v3/v4 修订升至 5（2026-12-06；v5 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为唯一权威，v4 及更早拒绝、无迁移）；可视片段不再只按数组顺序定位——主轨保持序列重排，覆盖轨按持久化绝对 `start` 定位（`specs/canvas-timeline-model-revision.md` 第 4 节）；2+2 轨道上限与 100 MB 产品上限已分别由该文件第 3、2 节取消。本节 10.11.2/10.11.3 的插入下标、同轨换位等序列交互只适用于主轨，10.11.9 中对应的序列重排/涟漪验收同样只适用于主轨；覆盖轨放置、跨轨、新建轨与覆盖轨验收以 10.23/10.24、10.29 与模型修订为准。其余未被取代的拖动、涟漪、阈值与指针会话规则继续有效。
+> 2026-12-05 后续修订说明：本节写于 v2 序列模型时期。`schemaVersion` 已由 10.11.6 的 2 经 v3/v4/v5/v6 修订升至 7（2026-12-07；v7 与 v6→v7 迁移以 `specs/canvas-timeline-frame-rate.md` 规则 1.3、1.7–1.9 为权威，v6 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为准，v5 及更早拒绝）；可视片段不再只按数组顺序定位——主轨保持序列重排，覆盖轨按持久化绝对 `start` 定位（`specs/canvas-timeline-model-revision.md` 第 4 节）；2+2 轨道上限与 100 MB 产品上限已分别由该文件第 3、2 节取消。本节 10.11.2/10.11.3 的插入下标、同轨换位等序列交互只适用于主轨，10.11.9 中对应的序列重排/涟漪验收同样只适用于主轨；覆盖轨放置、跨轨、新建轨与覆盖轨验收以 10.23/10.24、10.29 与模型修订为准。其余未被取代的拖动、涟漪、阈值与指针会话规则继续有效。
 >
 ##### 10.11.1 数据模型、布局与不变量
 
-1. 片段与轨道类型以 2.1 为唯一权威（`TimelineVideoTrack` / `TimelineAudioTrack` / `TimelineVisualClip` / `TimelineAudioClip` 的判别联合），本节不重复定义；v6 的 `transform`/`opacity` 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为权威，`blendMode` 以 `specs/canvas-timeline-blend-mode.md` §1 为权威，2.1 只保留类型摘要。禁止在共享类型上保留可选 `start`（可选字段会让旧读取编译通过并在运行时读到 `undefined`）。
+1. 片段与轨道类型以 2.1 为唯一权威（`TimelineVideoTrack` / `TimelineAudioTrack` / `TimelineVisualClip` / `TimelineAudioClip` 的判别联合），本节不重复定义；v7 的 `fps` 字段以 `specs/canvas-timeline-frame-rate.md` 规则 1 为权威，`transform`/`opacity` 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为权威，`blendMode` 以 `specs/canvas-timeline-blend-mode.md` §1 为权威，2.1 只保留类型摘要。禁止在共享类型上保留可选 `start`（可选字段会让旧读取编译通过并在运行时读到 `undefined`）。
    `model.ts` 的投影类型为 `TimelineClipLayout`（片段 + 素材 + 轨道 + 下标），含 `startTick/endTick/durationTicks`；按轨道种类细分为 `TimelineVisualClipLayout`（source 为视频/图片、track 为视频轨）与 `TimelineAudioClipLayout`，`firstVisualClip` 返回可视布局。`TimelineVisualClip` 这个名字只表示可视片段数据。不得恢复旧别名或兼容导出。
 2. 主轨片段的时间位置由轨道内数组顺序与片段时长累加确定：`startTick(i) = Σ durationTick(j), j < i`；首片段起点为 0；同轨片段之间不存在空隙或重叠。覆盖轨片段按持久化绝对 `start` 定位，允许空隙，同轨不重叠，首片段不要求从 0 开始。可视轨总时长取各片段终点最大值；合成时长取所有可视片段与所有音频片段终点的最大值。末尾之后的空白允许存在，主轨内部空隙不允许。
 3. 所有需要时间位置的展示、预览、导出、检查器、吸附与校验统一通过 `timelineLayout(data)` / `trackClipLayouts(track, sources)` 返回的 `TimelineClipLayout[]` 派生；禁止把派生起点写回文档、缓存进片段对象或作为第二时间源。布局在文档引用变化时按轨道重建并缓存；禁止在 rAF、播放循环或导出逐帧循环内重复做 O(n) 前缀和扫描。拖动预览只在目标下标变化时重算布局。
-4. `TIMELINE_SCHEMA_VERSION` 为 `6`；`parseTimelineData` 只接受 `schemaVersion === 6`，v5 及更早一律拒绝（reason `version`），不提供迁移路径；`createEmptyTimelineData` 与节点工厂写入 6。可视片段自 v3 起持久化 `start`，音频片段同样要求 `start`。2.9 继续适用且只接受版本 6；字段与解析契约见 2.1、2.2、`specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1。
+4. `TIMELINE_SCHEMA_VERSION` 为 `7`；`parseTimelineData` 接受 `schemaVersion === 7`，读取 `schemaVersion === 6` 时无损迁移为 v7，v5 及更早一律拒绝（reason `version`）；`createEmptyTimelineData` 与节点工厂写入 7。版本、时间基与 `fps` 见 `specs/canvas-timeline-frame-rate.md` 规则 1；字段与解析契约见 2.1、2.2、`specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1。
 5. 解析不变量：不再检查可视轨总时长 ≤ 180 秒或音频 `start + 时长 ≤ 180`；每个可视片段时长 ≥ 1 帧；视频/音频片段 `0 ≤ in < out ≤ source.duration`；图片片段 `in === 0`、`out ≥ 1 帧`；主轨片段从 0 开始且首尾相接，覆盖轨按 `start` 升序且同轨不重叠（允许空隙），音频轨继续检查 `start ≥ 0` 与同轨不重叠；素材、ID、标签、音量、字段级限制、源类型与 `track.kind`/`source.kind` 匹配约束不变；整文档 32 KB 上限按 10.28 取消。
 6. 解析器分别构造可视片段与音频片段；两者都持久化 `start`，共享函数可直接读取，但必须按轨道角色解释：主轨由序列派生、覆盖轨与音频轨按绝对 `start`。轨道判别以 `track.kind` 为准，视频轨再用 `role` 区分主轨/覆盖轨；`TimelineTrack` 改为判别联合后，所有按轨道处理片段的函数必须显式分支，禁止用类型断言掩盖。
 7. 共享 helper 按新模型收敛：`clipEnd`、`clipEndTicks`、`sourceTimeAt`、`clipContainsTime` 改为接收 `TimelineClipLayout` 或显式起点；`firstVisualClip` 取最上层非空视频轨中时间起点最早的片段（同起点按轨道内数组顺序）；`compositeDurationTicks` 取所有片段布局终点的最大值；`trackEndTicks` 取轨道内片段终点的最大值；`overlaps`、`previousEndTick`、`nextStartTick` 用于音频与覆盖轨，主轨按序列不适用；`collectSnapTargets` 使用布局并区分主轨/覆盖轨/音频。`clipDuration`/`clipDurationTicks`/`isImageClip`/`isVisualTrack` 等 helper 保留。
@@ -689,7 +689,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ##### 10.11.2 编辑语义
 
 1. **添加（可视轨）**：插入下标 = 第一个满足 `startTick(i) >= playheadTick` 的 `i`，否则 `clips.length`；在 `i` 处插入，后续片段右移。语义：播放头在片段内部时插到该片段之后；恰在片段起点时插到该片段之前；播放头 0 时插到最前；播放头在轨道末尾之后时追加；空轨首片段从 0 开始，不保留播放头之前的空白（无缝序列模型的直接结果，当前非目标不提供延迟画面）。
-   - 时长：视频/音频片段 `in = 0`、`out = floorToFrame(source.duration)`；图片默认 5 秒；不设 180 秒总时长预算；结果不足 1 帧返回 `too-short`；片段总数已达 400 返回 `clip-limit`；无同类轨道时由放置事务创建一条同类承载轨后再插入；不创建空轨，失败零提交。
+   - 时长：视频/音频片段 `in = 0`、`out = floorToTick(source.duration)`；图片默认 5 秒；不设 180 秒总时长预算；结果不足 1 个项目帧返回 `too-short`（`specs/canvas-timeline-frame-rate.md` 规则 3.2–3.3）；片段总数已达 400 返回 `clip-limit`；无同类轨道时由放置事务创建一条同类承载轨后再插入；不创建空轨，失败零提交。
    - 批量添加（上传/多选添加在同一动作内）固定使用首项选中的轨道，按输入顺序依次插入到上一项之后；禁止每项都用同一播放头重新计算下标导致顺序反转。实现可传入显式插入下标、上一片段 ID 或轨道 ID，但只提交一次历史。
    - 音频轨保持 4.1 的播放头优先、重叠时追加到末尾与 1 帧限制；不设 180 秒上限；本节不改变音频添加。
    - 说明：即梦线上实现按「播放头 < 片段累计终点则插到该片段之后」确定下标，恰在片段边界时会插到下一片段之后；本规则采用「边界前插入」的确定性语义，不逐字复制该边界特例。
@@ -698,10 +698,10 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
    - 视频/音频右把手：`outTick' = clamp(outTick + deltaTicks, inTick + 1, sourceOutTick)`；覆盖轨还不得超过后一片段起点，主轨无此限制。
    - 可视轨左把手按 10.29.3：覆盖轨右边缘固定、起点跟随指针（视频同步改 `in`，图片改 `out`）；主轨仅支持向右拖动缩短并涟漪，向左拖动无操作。音频左把手按 4.3。
    - 图片右把手：`outTick' = max(1, outTick + deltaTicks)`；图片可延长显示时长，起点不变；主轨上界仅受文档体积/片段数等既有约束，覆盖轨还不得超过后一片段起点；图片左把手按 10.29.3。
-   - `deltaTicks` 为指针位移换算的整数帧（向右为正）；越界按公式钳制；结果不足 1 帧返回 `too-short`。可视裁剪不启用片段边缘时间吸附，仅保留帧量化；指针取消恢复裁剪前状态。
+   - `deltaTicks` 为指针位移先按当前项目帧率换算为整数帧、再换算为 tick（向右为正，`specs/canvas-timeline-frame-rate.md` 规则 3.5）；越界按公式钳制；结果不足 1 个项目帧返回 `too-short`。可视裁剪不启用片段边缘时间吸附，仅保留帧量化；指针取消恢复裁剪前状态。
    - 拖动预览也必须使用本节 `trimClip` 的同一公式生成完整预览文档：主轨拖动中按新时长实时涟漪后续片段，覆盖轨只改源内 `out`、后续片段保持绝对 `start`；预览文档与提交文档同源，松手只提交已在拖动中显示的同一结果，不得先恢复旧草稿再提交；取消恢复起拖前文档。音频轨仍按 4.3 保持自由裁剪与重叠拒绝。松手只在越过阈值且结果变化时提交一次。可视裁剪的拖动预览同样适用 `specs/canvas-timeline-model-revision.md` 1.9 的有效拖动跨度：预览文档终点超出已提交跨度时，内容宽、标尺与滚动上限随预览扩展；松手提交同一结果，取消/失败恢复。可视裁剪仍不启用片段边缘时间吸附。
    - 音频轨保持 4.3 的自由裁剪、前后相邻片段限制、8px 吸附与重叠拒绝。
-4. **分割（可视轨）**：在播放头处把片段切成两段，前段保持起点与 `in`，后段紧接前段；总时长不变，后续片段时间位置不变（仅数组下标后移）。视频/音频 `cut = in + (split - start)`，前段 `out = cut`、后段 `in = cut`；图片前段 `out = split - start`、后段 `out = end - split`、`in = 0`。播放头不在片段内部、任一侧不足 1 帧或片段总数已达 400 时拒绝/禁用。音频分割保持 4.4 的 `start = split` 语义。
+4. **分割（可视轨）**：在播放头处把片段切成两段，前段保持起点与 `in`，后段紧接前段；总时长不变，后续片段时间位置不变（仅数组下标后移）。视频/音频 `cut = in + (split - start)`，前段 `out = cut`、后段 `in = cut`；图片前段 `out = split - start`、后段 `out = end - split`、`in = 0`。播放头不在片段内部、任一侧不足 1 个项目帧或片段总数已达 400 时拒绝/禁用（`specs/canvas-timeline-frame-rate.md` 规则 3.6）。音频分割保持 4.4 的 `start = split` 语义。
 5. **删除与移除素材（按轨道角色）**：删除主轨片段后，后续主轨片段左移补位；删除覆盖轨片段保留空隙，其余覆盖轨片段保持原 `start`；删除音频片段后保留空隙。`removeSource` 删除所有引用该源的片段时，主轨按序列补空，覆盖轨与音频轨保留其余片段起点。轨道与素材条目保留规则不变。
 6. **播放头左右切（可视轨）**：右切复用 10.11.2.3 的裁剪公式，保留 `[start, playhead]`（视频/音频 `out` 前移，图片截断 `out`）；左切按 10.29.4，覆盖轨起点落到播放头、右边缘固定，主轨保留 `[playhead, end)` 的源内范围并涟漪后续片段。音频左右切保持 10.8.7 现状。
 7. **轨道排序**：视频轨上移/下移只调整轨道相对顺序，不改变各轨内序列；音频轨顺序与混音不变。片段下标按轨道自身 `clips` 数组计算，与视频轨在界面上的逆序展示无关。
@@ -734,7 +734,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ##### 10.11.5 预览、导出与卡片
 
 1. 预览、导出、卡片封面、Explorer 摘要、检查器、吸附目标与所有时间计算统一使用 `timelineLayout`/`trackClipLayouts`；主轨按序列布局，覆盖轨按持久化 `start`（`specs/canvas-timeline-model-revision.md` 第 4 节）。
-2. 预览/导出的源内时间换算保持 `sourceTime = in + (timelineTime - startTick / fps)`，其中 `startTick` 为布局派生起点；画面/音频窗口、媒体池当前/下一片段、图片缓存活动窗口与导出分块逻辑不变。预览槽位的「当前」按布局区间命中，「下一」对可视轨取 `currentIndex + 1`、对音频轨取第一个 `start > time` 的片段；去掉可视轨按 `start` 排序。
+2. 预览/导出的源内时间换算保持 `sourceTime = in + (timelineTime - startTick / TIMELINE_TICKS_PER_SECOND)`，其中 `startTick` 为布局派生起点、时间基为 120000 ticks/秒（`specs/canvas-timeline-frame-rate.md` 规则 1.1）；画面/音频窗口、媒体池当前/下一片段、图片缓存活动窗口与导出分块逻辑不变。预览槽位的「当前」按布局区间命中，「下一」对可视轨取 `currentIndex + 1`、对音频轨取第一个 `start > time` 的片段；去掉可视轨按 `start` 排序。
 3. 导出计划、渲染、AAC 分块、上传、产物节点与 6.1–6.12 的其余规则不变。合成时长仍为 `max(各可视轨总时长, 各音频片段 start + 时长)`，不得只用可视轨总时长，否则会截断音频并改变帧数/分块/体积预估。`plan.audioClips` 中来自视频片段音轨的条目也必须用派生起点计算绝对位置（`render.ts` 的音频窗口、`AudioContext` 调度与分块边界）。
 4. 卡片封面 `firstVisualClip`：按 1.2 取所有视频轨中时间起点最早的视觉片段；同起点取最上层视频轨（`tracks` 数组靠后），再按轨道内 `clips` 数组顺序。合成时长按 10.11.1.2 计算；卡片/Explorer 的片段数、海报、时长与既有显示口径不变。
 5. 检查器「起点」对可视片段显示布局派生起点（只读），对音频片段显示存储 `start`；不新增字段编辑入口。吸附开关继续全局存在：主轨序列重排与可视裁剪不使用时间吸附；覆盖轨/音频/新建轨的移动按 10.11.3.10 起点/终点双边吸附，音频裁剪继续吸附播放头、0、已提交跨度末端、音频片段边缘与可视片段派生边界；拖动期间的有效跨度按 `specs/canvas-timeline-model-revision.md` 1.9，音频裁剪预览同样按该跨度扩展内容宽/标尺/滚动，取消或失败恢复。
@@ -742,12 +742,12 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ##### 10.11.6 持久化、剪贴板与兼容
 
-1. 时间线文档 `schemaVersion` 为 6；新建/工厂/剪贴板粘贴后写入 6。v5 及更早不迁移，打开/粘贴/导出前按「时间线数据无效」拒绝（reason `version`），用户需重新创建时间线。该口径与 2.9「不保留旧版本迁移路径」一致；旧 v5 及更早节点仍可能随画布原样保存，但在卡片/编辑器/导出/剪贴板中均不可用。
+1. 时间线文档 `schemaVersion` 为 7；新建/工厂/剪贴板粘贴后写入 7。读取 v6 时无损迁移为 v7；v5 及更早不迁移，打开/粘贴/导出前按「时间线数据无效」拒绝（reason `version`），用户需重新创建时间线（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。旧 v5 及更早节点仍可能随画布原样保存，但在卡片/编辑器/导出/剪贴板中均不可用。
 2. 画布保存、剪贴板、编辑器打开、导出前继续统一走 `parseTimelineData`；非法数据整包拒绝，不静默修正。解析重建时字段顺序固定：视频源在 `channels` 后追加 `width, height`；可视片段 `id, sourceId, start, in, out, volume, muted?, sourceAudioEnabled?, transform, opacity, blendMode`，音频片段 `id, sourceId, in, out, start, volume, muted?`；`transform` 内按 `positionX, positionY, scaleX, scaleY, rotate`。保证 `timelineDataEquals` 与保存 delta 稳定；完整字段契约见 `specs/canvas-timeline-preview-editing.md` §1.3 与 `specs/canvas-timeline-blend-mode.md` §1。
-3. 画布剪贴板外层格式 `CANVAS_CLIPBOARD_VERSION` 保持 1：外层 `{kind, version, nodes, edges}` 结构未变；时间线节点内部 `schemaVersion` 升为 6；v5 及更早载荷在嵌套 `parseTimelineData` 处整包拒绝，不迁移、不静默改义。不提升外层版本，避免无差别拒绝非时间线节点；若后续外层结构本身变化，再按格式注释提升。
+3. 画布剪贴板外层格式 `CANVAS_CLIPBOARD_VERSION` 保持 1：外层 `{kind, version, nodes, edges}` 结构未变；时间线节点内部 `schemaVersion` 升为 7；v6 载荷在嵌套 `parseTimelineData` 处迁移为 v7，v5 及更早载荷整包拒绝，不静默改义（`specs/canvas-timeline-frame-rate.md` 规则 1.9）。不提升外层版本，避免无差别拒绝非时间线节点；若后续外层结构本身变化，再按格式注释提升。
 4. 素材与整文档体积上限按 10.28 取消；400 片段、素材台账与文件引用字段不变；不新增服务端字段、数据库迁移或台账字段。服务端仍按不透明 JSON 存储；文件引用台账只读 `data.sources[].src`，片段顺序/起点/版本变化不影响计数。
 5. 保存协议（全量 PUT + 卸载 PATCH delta）、revision/lease、草稿 `beforeunload` 与 `markSaved` 语义不变；升级后首次保存是一个整节点 upsert，不产生逐片段补丁。
-6. 节点工厂、`NODE_FACTORIES` 与默认时间线统一写 v5；Agent 工具不新增时间线编辑接口；不改服务端 schema/路由。
+6. 节点工厂、`NODE_FACTORIES` 与默认时间线统一写 v7；Agent 工具不新增时间线编辑接口；不改服务端 schema/路由。
 
 ##### 10.11.7 边界
 
@@ -762,17 +762,17 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 9. 分割边界：播放头在片段起点/终点或片段外时返回 `invalid-time`；片段数已达 400 时返回 `clip-limit`。
 10. 覆盖轨：按持久化绝对 `start` 定位，允许空隙，首片段不要求从 0 开始；主轨保持序列模型。画中画（独立小窗/多画面合成）与轨道整体偏移仍为非目标；片段级位置/缩放/旋转/不透明度已由 `specs/canvas-timeline-preview-editing.md` §1–§2 纳入。
 11. 音频轨存在/不存在、纯音频/纯图片时间线：沿用现有规则，音频自由定位不受可视轨改造影响；纯音频仍不能导出。
-12. v5 及更早文档：按无效处理；只接受 v6；不迁移、不猜测解析。
+12. v5 及更早文档：按无效处理；接受 v7，读取 v6 时迁移为 v7；不猜测解析（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。
 13. 400 片段上限：换位不增加片段数；添加/分割仍受上限约束；批量添加中途失败时保留已成功项并只提交一次（沿用现有语义）。素材数量与整文档体积不再作为批量添加约束（10.28）。
 14. 导出中：禁用拖动、裁剪与换位；导出与预览读取同一布局，不因拖动中的临时预览改变导出结果。
 
 ##### 10.11.8 技术影响与测试组织
 
-1. 数据与操作：`timeline/model.ts`（类型拆分、版本 6、解析/不变量、布局 helper、首个视觉片段、合成时长）、`timeline/operations.ts`（`insertClip`、`moveClipToIndex`、可视轨 trim/split/cut/delete/removeSource 涟漪；音频分支保持原实现）、`timeline/editor/geometry.ts`（吸附目标改布局）、`timeline/editor/TimelineTracks.tsx`（阈值、浮层、预览、自动滚动、暂停回调）、`timeline/editor/TimelineEditor.tsx`（选中片段快捷键、分割/左右切启用判定、暂停路径）、`timeline/editor/TimelineInspector.tsx`（派生起点）、`timeline/editor/shortcut-target.ts`（Shift+Arrow 分流）、`timeline/preview/engine.ts`（可视轨按索引/布局取当前/下一片段，音频仍按 start）、`timeline/export/plan.ts` 与 `render.ts`（派生起点、视频源音频的绝对位置）、`nodes/TimelineNode.tsx`、`explorer/CanvasExplorer.tsx`、`node-defaults.ts`（v6 工厂）。`draft.ts` 的历史/保存语义不变。
-2. 不保留兼容层：不保留 v5 及更早解析分支与迁移、不保留 `TimelineVisualClip` 旧投影名；所有调用方、测试与 i18n 同步更新。可视片段 `start` 自 v3 起为正式持久化字段（现行 v6 模型见 10.11.1.1/1.2、`specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1），不再按旧 v2 序列模型删除。`TimelineEditError` 联合不新增错误码；可视换位使用 `invalid-time`，可视裁剪/分割不足 1 帧使用 `too-short`，可视轨不再产生 `overlap`；`duration-limit` 已随固定时长上限取消，音频仍可能产生 `overlap`。
+1. 数据与操作：`timeline/model.ts`（类型拆分、版本 7、v6 迁移、解析/不变量、布局 helper、首个视觉片段、合成时长）、`timeline/operations.ts`（`insertClip`、`moveClipToIndex`、可视轨 trim/split/cut/delete/removeSource 涟漪；音频分支保持原实现）、`timeline/editor/geometry.ts`（吸附目标改布局）、`timeline/editor/TimelineTracks.tsx`（阈值、浮层、预览、自动滚动、暂停回调）、`timeline/editor/TimelineEditor.tsx`（选中片段快捷键、分割/左右切启用判定、暂停路径）、`timeline/editor/TimelineInspector.tsx`（派生起点）、`timeline/editor/shortcut-target.ts`（Shift+Arrow 分流）、`timeline/preview/engine.ts`（可视轨按索引/布局取当前/下一片段，音频仍按 start）、`timeline/export/plan.ts` 与 `render.ts`（派生起点、视频源音频的绝对位置）、`nodes/TimelineNode.tsx`、`explorer/CanvasExplorer.tsx`、`node-defaults.ts`（v6 工厂）。`draft.ts` 的历史/保存语义不变。
+2. 不保留兼容层：不保留 v5 及更早解析分支与迁移，唯一迁移为 v6→v7（`specs/canvas-timeline-frame-rate.md` 规则 1.7–1.9）；不保留 `TimelineVisualClip` 旧投影名；所有调用方、测试与 i18n 同步更新。可视片段 `start` 自 v3 起为正式持久化字段（现行 v7 模型见 10.11.1.1/1.2、`specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-blend-mode.md` §1），不再按旧 v2 序列模型删除。`TimelineEditError` 联合不新增错误码；可视换位使用 `invalid-time`，可视裁剪/分割不足 1 帧使用 `too-short`，可视轨不再产生 `overlap`；`duration-limit` 已随固定时长上限取消，音频仍可能产生 `overlap`。
 3. 性能：布局按文档引用缓存；预览 rAF 只做槽位/时间换算，不重建前缀和；导出的逐帧循环使用预先计算的布局/区间；`moveClipToIndex` 只在目标下标变化时调用。禁止在每帧对全部片段排序或重复 `sourceMap`。
 4. 指针会话：继续使用 `startWindowPointerSession`；阈值、暂停、浮层、自动滚动在本组件内实现，不新增第二套 window 监听；会话取消必须清理 rAF 自动滚动与浮层。
-5. 测试：`model.test.ts` 覆盖 v6 解析（含可视片段 `transform`/`opacity`/`blendMode` 与视频源 `width/height`）、v5 及更早拒绝、可视轨总和/无内部空隙、合成时长、首个视觉片段；`operations.test.ts` 覆盖可视插入下标（空轨/内部/边界/0/末尾/批量顺序）、`moveClipToIndex`（边界/同位/非法下标/总时长不变）、涟漪 trim/split/cut/delete/removeSource、时长边界与错误码，并保留音频自由定位/重叠/吸附用例；`geometry.test.ts` 覆盖派生吸附目标与可视裁剪不吸附；`TimelineTracks.test.tsx` 覆盖 5px 阈值、浮层唯一性、预览顺序、取消、暂停回调、光标；`engine-preview.test.ts` 用含 `start` 的片段夹具覆盖主轨序列偏移、覆盖轨绝对起点、重排与涟漪；新增导出计划/音频绝对位置单测（当前无导出渲染测试）；`canvas-clipboard-format.test.ts` 覆盖 v6 载荷与 v5 及更早拒绝；`canvas-hashes.test.ts` 保持通过。web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过。
+5. 测试：`model.test.ts` 覆盖 v7 解析（含可视片段 `transform`/`opacity`/`blendMode` 与视频源 `width/height`）、v6 迁移、v5 及更早拒绝、可视轨总和/无内部空隙、合成时长、首个视觉片段；`operations.test.ts` 覆盖可视插入下标（空轨/内部/边界/0/末尾/批量顺序）、`moveClipToIndex`（边界/同位/非法下标/总时长不变）、涟漪 trim/split/cut/delete/removeSource、时长边界与错误码，并保留音频自由定位/重叠/吸附用例；`geometry.test.ts` 覆盖派生吸附目标与可视裁剪不吸附；`TimelineTracks.test.tsx` 覆盖 5px 阈值、浮层唯一性、预览顺序、取消、暂停回调、光标；`engine-preview.test.ts` 用含 `start` 的片段夹具覆盖主轨序列偏移、覆盖轨绝对起点、重排与涟漪；新增导出计划/音频绝对位置单测（当前无导出渲染测试）；`canvas-clipboard-format.test.ts` 覆盖 v6 载荷与 v5 及更早拒绝；`canvas-hashes.test.ts` 保持通过。web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过。
 6. i18n：本节不新增文案键；检查器沿用 `timeline.inspector.start`，音频重叠提示只可能由音频轨产生。若实现中新增拖动手势提示，必须中英同步并更新 `timeline-keys.test.ts` 的键集合断言。
 7. Spec 同步：本节按 10.11 开头列出的条款取代旧口径；`specs/canvas-file-ref-ledger-coverage.md`、`specs/canvas-save-status.md`、`specs/canvas-clipboard.md` 无需改正文（台账字段、草稿标志与外层格式未变），但实现后需核对引用关系。主 Spec 其余条款继续有效。
 
@@ -785,7 +785,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 40. 主轨左/右裁剪、左右切与分割为涟漪语义：后续主轨片段随总时长移动，片段起点由顺序派生；覆盖轨右裁剪只改源内 `out`、后续覆盖轨片段保持绝对 `start`，覆盖轨左裁剪按 10.29.3；分割总时长不变且后续片段时间不变；音频轨裁剪/分割/移动保持自由定位、8px 吸附与重叠拒绝；音频右裁剪在源时长与后一片段允许时越过已提交跨度末端，预览、内容宽、标尺与滚动上限按 `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度扩展，松手提交新终点、取消恢复，可视裁剪预览只扩展有效跨度且不启用片段边缘时间吸附。裁剪拖动过程中被拖片段边缘跟随指针，主轨后续片段与总时长按 `trimClip` 涟漪实时前后移动，覆盖轨不涟漪；被裁剪片段临时盖在同轨后续片段之上（仍低于播放头）；胶片覆盖当前预览窗口，已有缓存块原位显示、缺失槽位逐块回退，延长区不灰显，海报 URL 档位稳定；提交后保持同一布局、不再跳变，也不出现旧草稿中间帧（主轨左把手提交后片段回到顺序派生起点）。
 41. 选中可视片段时 `Shift+←/→` 换位 ±1，首/尾不循环，选区保持，一步历史；未选中或选中音频片段时为 ±1 秒定位；焦点在交互控件内时按 10.8.3.7 不处理（既不换位也不定位）；不触发文本选择或页面滚动。
 42. 水平视口边缘自动滚动在拖动/裁剪中生效，滚动补偿后的目标下标/落点正确；标尺随滚动同步；pointerup/cancel/blur 停止；参数在走查中校准并记录。
-43. `schemaVersion` 5 文档可保存/加载/复制/导出；v4 及更早文档在卡片、编辑器、剪贴板与导出前均按无效拒绝；剪贴板外层版本仍为 1，旧时间线载荷在嵌套校验处整包拒绝，不迁移。
+43. v7 文档可保存/加载/复制/导出；v6 文档在卡片、编辑器、剪贴板与导出前迁移为 v7；v5 及更早文档整包拒绝；剪贴板外层版本仍为 1，v6 时间线载荷在嵌套校验处迁移、v5 及更早整包拒绝（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。
 44. 预览与导出对同一布局的时间换算、媒体池当前/下一片段、图片缓存与音频分块不回归；视频源音频在 `plan.audioClips` 中的绝对位置正确；合成时长仍包含音频尾部；卡片封面取最上层非空视频轨中时间起点最早的片段（10.11.5.4）。
 45. 自动化：上述 `model`/`operations`/`geometry`/`shortcut-target`/`TimelineTracks`/`preview`/导出计划与剪贴板测试更新并通过；web `tsc --noEmit`、变更文件 ESLint、web Vitest 单 worker 串行通过；真实浏览器走查覆盖换位、涟漪、阈值、取消、自动滚动、键盘、明暗主题与 1024/1557 宽度，并覆盖裁剪拖动预览（边缘跟随、主轨后续片段实时涟漪与总时长更新、延长时临时置顶、胶片按当前宽度补块且无灰显、海报 URL 档位稳定、预览画面显示拖动边缘帧、提交无二次跳变与旧草稿帧、取消恢复）。
 
@@ -1015,7 +1015,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ###### 10.15.3.2 分块与采样
 
 1. `tileHeight = 片段内容高度`（当前 62px）；`tileWidth = tileHeight × displayWidth / displayHeight`；`displayTileWidth = max(tileWidth, clipWidth / 63)`；`pixelsPerSecond = clipWidth / (clip.out - clip.in)`；`tileCount = min(63, clip.outTick - clip.inTick, ceil(clipWidth / displayTileWidth - 1e-9))`；第 `i` 块左边 = `i × displayTileWidth`（片段起点锚定）；每块宽度恒为 `displayTileWidth`。
-2. 第 `i` 块（`i` 从 0 起）的左边为 `i × displayTileWidth`；采样片段内时间 `(i + 0.5) × displayTileWidth / pixelsPerSecond`（块中心），换算到源时间为 `clip.in + 该值`，取所在帧向下取整，并钳制到 `[首个可解码帧, clip.outTick − 1]`；块宽恒为 `displayTileWidth`，右端超出片段的部分由容器裁剪。传给 `CanvasSink.canvasesAtTimestamps` 前统一换算为秒（`tick / fps`）；不采样到 `clip.out` 之外，也不采样 `clip.in` 之前的源帧。
+2. 第 `i` 块（`i` 从 0 起）的左边为 `i × displayTileWidth`；采样片段内时间 `(i + 0.5) × displayTileWidth / pixelsPerSecond`（块中心），换算到源时间为 `clip.in + 该值`，按源时间采样并钳制到 `[首个可解码帧, clip.outTick − 1]`；块宽恒为 `displayTileWidth`，右端超出片段的部分由容器裁剪。传给 `CanvasSink.canvasesAtTimestamps` 前统一换算为秒（`tick / TIMELINE_TICKS_PER_SECOND`），项目帧率不参与源帧采样（`specs/canvas-timeline-frame-rate.md` 规则 5.6）；不采样到 `clip.out` 之外，也不采样 `clip.in` 之前的源帧。
 3. 片段裁剪提交、分割、左右切、添加/删除片段后按新 `in/out/宽度` 重排。块栅格以片段起点为锚：左侧裁剪改变 `clip.in` 后整条胶片按新起点重排并重新采样，不得沿用旧栅格的采样时间；右侧裁剪不改变 `clip.in`，在 `displayTileWidth` 未触发 63 块密度下限（等于 `tileWidth`）时，完全位于裁剪后范围内的块保留 `tick`、位置与块宽不变；跨越新右端的末块位置与块宽不变，但块中心超出 `clip.out` 时按第 2 条钳制到 `outTick − 1`，其 `tick` 随 `out` 变化（拖动中该槽位按只读缓存显示逐块封面回退）；完全超出右端的尾部块隐藏；触发密度下限的极长片段两侧裁剪都按 10.15.7 重排。`in/out` 变化时立即按新几何排块，缺失槽位显示 10.15.12 的逐块封面回退，重新订阅后从缓存同步取回仍有效的块；容器裁剪保证不显示片段范围外的像素；采样时间不早于 `clip.in`，末块采样不晚于 `clip.out`。纯缩放时显示计划按实时 `clipWidth` 立即重排（10.15.13.1），解码订阅仍按 150ms 防抖后重排并补解；宽度变化但解码尺寸（`displayTileWidth`/`decodeWidth`/`decodeHeight`）不变时不得重挂整层、不得清空已显示 URL 或卸载已有 `<img>`，新增槽位按 10.15.12 回退、解码计划到达后原位替换（10.15.13.3）。密度下限导致解码尺寸变化、有效 DPR 变化（按 10.15.3.3.2 钳制后的 `devicePixelRatio`，立即）或裁剪切点变化时仍按新代次重排：旧代 tile 不跨代复用，缺失槽位逐块回退并解码新块（避免旧代 tile 长期占用缓存引用）；`in/out` 未变且解码尺寸不变时，重排期间已有块保持显示，不得先卸载再回退；原始 `devicePixelRatio` 变化但有效 DPR 不变时不得重排、重挂载或重新订阅。可视轨换位不改变片段宽度与源内时间，不重新采样。
 4. 拖拽裁剪的预览阶段不触发采样、不新建解码订阅；提交后才按新 `in/out/宽度` 正式重排（第 3 条）。可视裁剪拖动中的被裁剪片段按当前预览 `in/out` 与片段宽度重算槽位数及每槽 `left/width`，渲染完整预览窗口：命中同一缓存键的块原位显示并保持该键的 `tick` 与块宽，缺失槽位按 10.15.12 显示逐块封面回退；槽位几何不得冻结在起拖基线，也不得保留裁剪前基线订阅或平移整层，左右把手向外延长的新增区域都必须在拖动中显示连续胶片。预览胶片运行时使用只读缓存模式，不打开源、生成新的采样任务、登记/并入解码请求或延长会话生命周期；海报解析 URL 的 `?w=` 档位按当前稳定片段宽确定，不随每个指针像素变化；提交后按最终几何重新订阅并补解，且提交首帧不得丢掉已显示的块或露出旧草稿。换位浮层副本同样只读缓存：按同一缓存键命中已解码块并直接显示，缺失键槽位显示 10.15.12 的逐块封面回退；不得为浮层打开源、生成新的采样任务或登记/并入解码请求；源显示尺寸未知时同样不准备采样，按海报自身宽高比生成临时逐块封面回退（10.15.12 / 10.15.3.3.5）。
 5. 极短片段（1 帧）只排 1 块并采样该帧（`clip.inTick` 与首个可解码帧取大），块宽仍为 `displayTileWidth`，不拉伸填满片段；宽度 < 1px 或时长为 0 不排块；片段宽度由现有公式计算，不因胶片改变。
@@ -1080,7 +1080,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ##### 10.15.5 状态归属与持久化
 
 1. 胶片 blob/tile 映射、object URL、解码任务、可视区观察器与导出冻结标记均为编辑器挂载会话状态；缓存与调度器由 `TimelineEditor` 本次挂载创建并通过本 feature 内的 context/props 注入，不得使用模块级单例跨编辑器复用。视频显示尺寸以 `TimelineVideoSource.width/height` 为权威；`source-probe` 的页面会话缓存仅可保留为非权威优化（跨挂载），不得作为预览几何、命中测试或导出的尺寸来源。上述会话状态均不写入节点、`draft`、历史、剪贴板、保存载荷、`beforeunload` 或 localStorage/sessionStorage。图片缩略图条不创建任何会话状态（10.15.3.5.4）。
-2. 时间线文档为 `schemaVersion: 5`；视频源显示宽高按 `specs/canvas-timeline-preview-editing.md` §1.7 持久化；除该字段外不新增字段、表或迁移。胶片/预览的会话状态仍不持久化；同一页面会话内可复用 `source-probe` 缓存作为非权威优化，页面刷新后从文档字段读取。
+2. 时间线文档为 `schemaVersion: 7`（v6 读取迁移、v5 及更早拒绝，`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）；视频源显示宽高按 `specs/canvas-timeline-preview-editing.md` §1.7 持久化；本节不新增字段、表或迁移。胶片/预览的会话状态仍不持久化；同一页面会话内可复用 `source-probe` 缓存作为非权威优化，页面刷新后从文档字段读取。
 3. 画幅匹配只写普通 `width/height`，随保存、剪贴板与撤销按既有机制；没有「auto」字段。
 4. 关闭/放弃时停止胶片观察、卸载 tile 图片，缺失槽位显示 10.15.12 的逐块封面回退、取消在途与未开始的解码、释放 `Input`/迭代器并 revoke 所有缓存 URL；同时取消尚未执行的预览 backing 防抖重建。导出期间胶片只冻结：导出开始调用运行时 `setFrozen(true)`，与播放/隐藏共用 `isActive()` 中心门控，仅阻断新任务（新打开源、新计划、新批次）；已缓存 tile、blob URL、在途解码与会话 `Input` 全部保留，不卸载运行时 tile、不取消请求、不 revoke URL、不隐式重启工作；片段层按 `suspended` 停止观察、复位相交状态并退订，但保留已有 `<img>` 且继续显示，不得用 `invisible` 隐藏胶片层。导出完成/取消的 `finally` 调用 `setFrozen(false)`，运行时原样继续在途/待办工作，片段层恢复观察并等待新的相交回调，重新订阅后显示仍有效的 tile、按当前相交范围补解。冻结不写负缓存、不改变元数据与预算；清理与 revoke 只在编辑器真正卸载时由 `dispose()` 执行。此处「导出挂起」指导出开始至完成/取消的预览引擎挂起（6.11）；编辑器保持挂载（验收第 9 条「编辑器保持打开」）、`TimelineTracks` 不卸载（沿用 10.15.6.6「仍不得卸载预览画布/`TimelineTracks`」的不变量；布局语境另见 10.3.4、10.6.5），导出期间不启动新胶片解码。重开编辑器重新解码，不跨挂载复用。
 
@@ -1096,7 +1096,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 8. 验收第 17 条中预览 canvas CSS 高度 421/405/335/265 由 10.15.4.1 的画框填充取代：不再断言固定高度，改为画框高度由 `contain` 决定（在 1557×745、1 轨、预览区宽高比大于 16:9 的既有布局中，16:9 画框高度等于预览区内容盒高度，约 453px）；第 23 条的 16:9/9:16/1:1 预览完整与 1024/1557 矩阵继续有效。第 19 条是滚动同步，不涉及预览完整矩阵。
 9. 10.14.2 的保留帧规则适用于 10.15.4.1 的面板尺寸、DPR 与画幅变化；10.14.3 的预设切换测试与新增的面板/DPR 测试共同覆盖。10.12 的缩放/适配/播放跟随、10.13 的播放态绘制帧门控与 10.14.1 的暂停态重定位单飞继续有效；10.8.1.3、10.12.12.1、10.13.1.5、10.14.2.3 中「不改 `preview/`」等范围声明只描述各自修订的边界，不阻止 10.15 修改 surface sizing；其数据模型、主时钟、seek 目标、音频定位、导出计划与播放头 UI 等实质不变量继续有效。
 10. 技术影响中「不引入 `use-video-proxy`/`use-frame-sprite` 的预览生成路径；v1 不因时间线触发新的 ffmpeg 重型池任务」继续有效；胶片只增加客户端 Mediabunny 解码。验收第 13 条「不请求 `/api/files/video-proxy` 或 `/api/files/frame-sprite`」继续有效，并覆盖胶片；验收第 24 条「第 1–16 条全部保持通过」按此口径继续有效。
-11. 6.2 的导出码率档位随预设扩展：`timelineExportBitrate` 改为按预设/尺寸显式映射——16:9 720p（1280×720）2.5 Mbps，其余 8 个 1080 档预设（含 1920×804 的 2.39:1）3.5 Mbps（已被 10.17 取代：码率按导出分辨率档位映射，不再按预设尺寸）；同步 `export/plan.ts`、`export-plan.test.ts` 与 6.2 的档位描述；基础验收第 9 条的「1080p/720p 导出」按当时的 9 个预设解释（随后由 10.17 改为 8 个预设），至少覆盖 16:9 1080p、720p 与一个竖向/宽银幕预设。导出能力检查按实际 `width/height` 与 30 fps 执行，尺寸/像素预检仍按 6.1、6.2 的 ≤1080p 口径。
+11. 6.2 的导出码率档位随预设扩展：`timelineExportBitrate` 改为按预设/尺寸显式映射——16:9 720p（1280×720）2.5 Mbps，其余 8 个 1080 档预设（含 1920×804 的 2.39:1）3.5 Mbps（已被 10.17 取代：码率按导出分辨率档位映射，不再按预设尺寸）；同步 `export/plan.ts`、`export-plan.test.ts` 与 6.2 的档位描述；基础验收第 9 条的「1080p/720p 导出」按当时的 9 个预设解释（随后由 10.17 改为 8 个预设），至少覆盖 16:9 1080p、720p 与一个竖向/宽银幕预设。导出能力检查按实际 `width/height` 与文档 `fps` 执行（`specs/canvas-timeline-frame-rate.md` 规则 7.3），尺寸/像素预检仍按 6.1、6.2 的 ≤1080p 口径。
 12. 5.1 的「按合成宽高比显示、`contain` 到透明层、最终黑底」、5.3 的媒体元素与图片解码预算、10.5.3 的固定黑色舞台/白字信息条/控件位置继续有效；就舞台与预览控件而言，10.15 只改画框 CSS 尺寸与 backing 分辨率（以及 10.15.4.1.5 的图片档位），不改舞台颜色、信息条或新增预览控件。
 13. 8.5 与台账规则 1 不变：胶片与预览 backing 不产生 `_sprite`/`_proxy` 派生产物、不新增持久化 key 或文件引用字段；导出按 6.4 在初始化后固定输出画布尺寸，不受预览 backing、面板尺寸或 DPR 影响。
 
@@ -1242,7 +1242,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 1. 比例控件：位于传输条右格、静音/音量组左侧；触发按钮使用 shadcn `Button`（`variant="ghost"`、`size="sm"`、主题 token），文本为当前比例（如「9:16」）并带下拉指示图标；点击打开向上、右对齐的 shadcn `DropdownMenu` 单选菜单，列出 8 个比例并勾选当前项；导出中禁用。切换仍走 `setTimelinePreset`（一步本地历史、首视觉片段自动匹配、预设切换清空图片缓存语义不变）。缩放菜单与全屏按钮按 `specs/canvas-timeline-preview-editing.md` §7.8 追加：缩放菜单位于比例控件之后、全屏按钮之前，不改变比例→静音→音量的相对顺序；全屏位于右格末端。
 2. 预设集合：删除 16:9 720p；保留 8 个比例预设 16:9 1920×1080、9:16 1080×1920、1:1 1080×1080、4:3 1440×1080、3:4 1080×1440、3:2 1620×1080、2:3 1080×1620、2.39:1 1920×804；中英标签只含比例。文档仍以 `width/height`（1080 档）保存合成尺寸；`parseTimelineData` 只接受这 8 个尺寸；不保留 1280×720 兼容（时间线特性未发布），含该尺寸的旧文档按非法尺寸拒绝。自动匹配与并列裁决不变（并列按像素面积、再按声明顺序；不再涉及 720p）。
 3. 导出分辨率：点击「导出」先打开「导出设置」popover（shadcn `Popover` + `Select`，锚定导出按钮），在当前预设可编码的档位中选择分辨率：1080p 可用时为默认，否则回落到首个可编码档位（档位探测见第 4 条）；「确认」后关闭并开始导出，「取消」不导出。分辨率是导出时的会话选项，不写入时间线文档、本地历史、浏览器存储或剪贴板。
-4. 输出档位：1080p 按合成尺寸原样输出；720p 等比缩放为 2/3（宽高取偶数；1920×1080→1280×720、1080×1920→720×1280、1920×804→1280×536、1440×1080→960×720、1620×1080→1080×720）。视频目标码率 1080p 3.5 Mbps、720p 2.5 Mbps，音频 128 kbps 不变。体积预检、编码能力检查、导出计划宽高、导出后二次体积校验与输出节点宽高均使用缩放后尺寸与档位码率。视频编码不强制硬件加速：能力探测（`canEncodeVideo`）与 `CanvasSource` 编码配置统一使用 `hardwareAcceleration: "no-preference"`，由浏览器在有硬件 H.264 编码器时选用硬件、无硬件时回退软件；禁止 `prefer-hardware`（Chromium 在无硬件编码器时将其判为不支持，且 mediabunny 不做内部回退）。探测使用与编码档位相同的宽高、帧率与码率质量，探测与编码参数不得分叉。编辑器打开时的面板闸门按各导出档位逐一探测（缩放后宽高 + 档位码率），返回当前预设可编码的档位列表：导出设置只列可编码档位，任一档可编码即允许导出；「确认」导出时 `prepareTimelineExport` 按所选档位重新探测，不支持则按 `unsupported` 拒绝。编码配置只能经 `export/encoding.ts` 的 `createTimelineVideoSource` 构造，能力探测参数只能经 `timelineVideoCapabilityOptions` 产生，由架构约束测试锁定调用点。
+4. 输出档位：1080p 按合成尺寸原样输出；720p 等比缩放为 2/3（宽高取偶数；1920×1080→1280×720、1080×1920→720×1280、1920×804→1280×536、1440×1080→960×720、1620×1080→1080×720）。视频目标码率 1080p 3.5 Mbps、720p 2.5 Mbps，音频 128 kbps 不变。体积预检、编码能力检查、导出计划宽高、导出后二次体积校验与输出节点宽高均使用缩放后尺寸与档位码率。视频编码不强制硬件加速：能力探测（`canEncodeVideo`）与 `CanvasSource` 编码配置统一使用 `hardwareAcceleration: "no-preference"`，由浏览器在有硬件 H.264 编码器时选用硬件、无硬件时回退软件；禁止 `prefer-hardware`（Chromium 在无硬件编码器时将其判为不支持，且 mediabunny 不做内部回退）。探测使用与编码档位相同的宽高、文档 `fps` 与码率质量，探测与编码参数不得分叉（帧率口径见 `specs/canvas-timeline-frame-rate.md` 规则 7.3）。编辑器打开时的面板闸门按各导出档位逐一探测（缩放后宽高 + 档位码率），返回当前预设可编码的档位列表：导出设置只列可编码档位，任一档可编码即允许导出；「确认」导出时 `prepareTimelineExport` 按所选档位重新探测，不支持则按 `unsupported` 拒绝。编码配置只能经 `export/encoding.ts` 的 `createTimelineVideoSource` 构造，能力探测参数只能经 `timelineVideoCapabilityOptions` 产生，由架构约束测试锁定调用点。
 5. 传输条窄容器：中格保持真正居中；容器 <560px 时隐藏音量滑杆（保留静音按钮）；<420px 时再隐藏「/ 总时长」与比例按钮的下拉箭头，警告区隐藏或截断，比例控件与静音按钮保留；缩放菜单可收为图标按钮或只显示百分比，缩放/全屏入口在窄容器仍可用且不横向溢出（全屏位于右格末端）；1024×768 与 640×768 下无横向溢出。10.8.5.7 的「约 <420px 隐藏主音量滑杆」由本条取代（右格加入比例控件后所需宽度增大）。
 6. 测试与验收：模型为 8 个比例预设且 1280×720 被拒绝；720p 各比例缩放尺寸、码率与体积预估正确；比例菜单只列比例、8 项、当前项勾选、选择后触发一次预设变更、导出中禁用；比例控件位于传输条音量左侧；导出 popover 默认 1080p、可切 720p、确认才导出、取消不导出（档位列表来自按档位能力探测，只列可编码档位）；窄容器不溢出；编码配置回归单测断言探测与编码共用 `no-preference`，架构约束测试断言 `CanvasSource` 只在编码模块构造、探测只经共享 helper 且不存在 `prefer-hardware` 字面量；无硬件编码器环境（headless Chrome）与有硬件环境（headful Chrome）的真实导出均成功；相关单测、类型检查、lint 与真实浏览器走查通过。
 
@@ -1649,9 +1649,9 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 10.29.2 目标与范围
 1. 目标：可视轨左把手改为「拖哪条边缘就动哪条边缘」——覆盖轨左边缘跟随指针、右边缘固定；主轨为无空隙序列，左拖不得再从尾部增长时长；播放头左切在覆盖轨上使起点落到播放头并保留 `[playhead, end)`。
 2. 范围：`trimClip` 可视轨左分支、复用它的 `cutClipToPlayhead` 左切、拖动预览与提交链路、相关单元/组件测试与浏览器走查。把手与预览由布局纯函数推导，不需要改 UI 组件。
-3. 非目标：不改右把手语义；不改音频轨左裁剪（已正确）；不把主轨改为自由起点或允许空隙；不改分割、换位、删除涟漪、右把手预算、30fps 量化、1 帧最短、可视轨不启用时间吸附、空操作不产生历史等既有约定。
+3. 非目标：不改右把手语义；不改音频轨左裁剪（已正确）；不把主轨改为自由起点或允许空隙；不改分割、换位、删除涟漪、右把手预算、项目帧率量化、1 个项目帧最短、可视轨不启用时间吸附、空操作不产生历史等既有约定。
 
-10.29.3 业务规则（左把手；`d` 为指针水平位移换算的秒数，向右为正，按 30fps 量化；`end = start + 时长` 为固定右边缘）
+10.29.3 业务规则（左把手；`d` 为指针水平位移换算的秒数，向右为正，按当前项目帧率量化；`end = start + 时长` 为固定右边缘；帧率口径见 `specs/canvas-timeline-frame-rate.md` 规则 3）
 1. 覆盖轨图片：`start' = clamp(start + d, max(0, 同轨前一片段终点), end - 1 帧)`；`in` 恒为 0，`out' = end - start'`。右边缘不变，左边缘跟随指针；图片无源内上界，可向左延长至前一片段终点或 0 为止。
 2. 覆盖轨视频：`start' = clamp(start + d, max(0, 同轨前一片段终点, start - in), end - 1 帧)`；`in' = in + (start' - start)`，`out` 不变。右边缘不变；`start - in` 下界保证 `in' >= 0`，`in = 0` 时继续左拖为无操作（不能凭空延长素材头）。
 3. 主轨图片：主轨无空隙、起点由顺序与累计时长决定，左边缘不能脱离序列自由移动。只支持缩短：`d > 0` 时 `out' = clamp(out - d, 1 帧, out)`，后续片段左移补空（涟漪）；`d <= 0` 钳制为无操作，禁止从尾部加长（本次反馈的根因症状）。
@@ -1707,7 +1707,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 #### 10.30 时间线原声分离与 dB 片段音量（2026-12-04 随 `specs/timeline-audio-separation.md` 已确认；2026-12-05 已实现）
 
-1. 分离/恢复业务规则以 `specs/timeline-audio-separation.md` 为单一权威，本节只记录对既有条款的取代与引用，不复制其正文。该 Spec 已确认并已实现：虚拟分离（复用同一 `sourceId`，不新增文件/素材/服务端请求）、同源冲突阻断、分离音频独立、无可用轨自动建轨、目标轨增益、工具栏/右键菜单/检查器三处入口、字段 `sourceAudioEnabled`、schema v5（v4 及更早拒绝、无迁移，见 `specs/canvas-timeline-preview-editing.md` §1.8）。
+1. 分离/恢复业务规则以 `specs/timeline-audio-separation.md` 为单一权威，本节只记录对既有条款的取代与引用，不复制其正文。该 Spec 已确认并已实现：虚拟分离（复用同一 `sourceId`，不新增文件/素材/服务端请求）、同源冲突阻断、分离音频独立、无可用轨自动建轨、目标轨增益、工具栏/右键菜单/检查器三处入口、字段 `sourceAudioEnabled`、schema v7（v6 读取迁移、v5 及更早拒绝，见 `specs/canvas-timeline-frame-rate.md` 规则 1）。
 2. 音频轨源能力：音频轨片段可引用 `TimelineAudibleSource`（`kind === "audio"` 的音频源，或 `hasAudio === true`、`channels` 为 1/2 的视频源）；片段角色由轨道 `kind` 决定，`AudioFrameRef.kind` 取 `source.kind`。取代 2.2 第 7 项与 4.1 的「音频轨只接受音频源」。
 3. 片段音量：视频/音频片段 `volume` 为 dB `[-60,20]`、默认 0；轨道 `volume` 仍为 0–1；图片片段 `volume === 0`。混音增益为 `track.volume * 10^(clip.volume/20)`，允许 `+20 dB` 与削波。取代 2.1 的片段 0–1 注释、2.2 的 `volume ∈ [0,1]`、4.8 与 5.7 的旧增益口径。
 4. 预览与导出筛选：视频轨片段仅在 `isAudibleVideoSource(source)` 且 `sourceAudioEnabled !== false` 时进入音频投影/导出音频列表；音频轨片段全部进入；导出计划与预览投影集合一致。实现口径见 `specs/timeline-media-engine-architecture.md` §5 第 7/8/10/11 条。
@@ -1826,7 +1826,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ### 数据与持久化
 
-- 时间线文档存于 `canvasData` JSON，无 Prisma schema 变更、无迁移；当前文档版本为 `schemaVersion: 5`，只接受 v5，v4 及更早与其它版本一律按无效拒绝（10.11.6.1；字段契约见 `specs/canvas-timeline-preview-editing.md` §1）。可视片段持久化 `transform`/`opacity`，视频源持久化 `width/height`。
+- 时间线文档存于 `canvasData` JSON，无 Prisma schema 变更、无数据库迁移；当前文档版本为 `schemaVersion: 7`，读取 v6 时迁移为 v7，v5 及更早与其它版本一律按无效拒绝（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9；字段契约见 `specs/canvas-timeline-preview-editing.md` §1）。可视片段持久化 `transform`/`opacity`，视频源持久化 `width/height`。
 - 常规画布保存使用增量（变更节点/边 upsert + 删除），卸载兜底另有整节点快照路径；时间线文档随所在节点 upsert，不新增保存协议。素材数量与整文档体积不再由 50 条/32 KB 约束；数据量增长对保存 delta、50 步历史快照与 64 KB keepalive 的风险转入 10.28 的实现约束与验收，不通过恢复文档硬上限解决。
 - 导出产物是普通 `file_objects` 行（`source: "derived"`），沿用内容寻址、配额、台账与 GC。
 

@@ -14,12 +14,14 @@
  */
 import {
   clipDuration,
+  frameRateToNumber,
   quantizeFrame,
-  TIMELINE_FPS,
   type TimelineClip,
   type TimelineClipRef,
+  type TimelineFrameRate,
   timelineLayout,
   type TimelineNodeData,
+  timelineSeconds,
   type TimelineSource,
 } from "@/features/canvas/timeline/model";
 
@@ -89,7 +91,7 @@ export function clampTimelineHeight(height: number, viewportHeight: number): num
 
 /** 派生时间跨度：文档内片段的实际终点；空文档为 0，不使用固定最小秒数（model-revision 1.5）。 */
 export function timelineSpanSeconds(data: TimelineNodeData): number {
-  return Math.max(0, timelineLayout(data).durationTicks / TIMELINE_FPS);
+  return Math.max(0, timelineSeconds(timelineLayout(data).durationTicks));
 }
 
 /**
@@ -144,9 +146,13 @@ export function unclampedSecondsFromClientX(
   clientX: number,
   contentLeft: number | null,
   pxPerSecond: number,
+  fps: TimelineFrameRate,
 ): number | null {
   if (contentLeft === null || pxPerSecond <= 0 || !Number.isFinite(clientX)) return null;
-  return quantizeFrame(Math.max(0, (clientX - contentLeft - TIMELINE_GUTTER_PX) / pxPerSecond));
+  return quantizeFrame(
+    Math.max(0, (clientX - contentLeft - TIMELINE_GUTTER_PX) / pxPerSecond),
+    fps,
+  );
 }
 
 /**
@@ -158,8 +164,9 @@ export function secondsFromClientX(
   contentLeft: number | null,
   pxPerSecond: number,
   spanSeconds: number,
+  fps: TimelineFrameRate,
 ): number | null {
-  const seconds = unclampedSecondsFromClientX(clientX, contentLeft, pxPerSecond);
+  const seconds = unclampedSecondsFromClientX(clientX, contentLeft, pxPerSecond, fps);
   return seconds === null ? null : clampSeconds(seconds, spanSeconds);
 }
 
@@ -250,15 +257,16 @@ export function snapPlacementSeconds(
   targets: readonly number[],
   pxPerSecond: number,
   enabled: boolean,
+  fps: TimelineFrameRate,
 ): SnapPlacement {
-  const quantized = quantizeFrame(Math.max(0, Number.isFinite(seconds) ? seconds : 0));
-  const duration = quantizeFrame(Math.max(0, Number.isFinite(durationSeconds) ? durationSeconds : 0));
+  const quantized = quantizeFrame(Math.max(0, Number.isFinite(seconds) ? seconds : 0), fps);
+  const duration = quantizeFrame(Math.max(0, Number.isFinite(durationSeconds) ? durationSeconds : 0), fps);
   if (!enabled || pxPerSecond <= 0) return { seconds: quantized, guideSeconds: null };
   let best = quantized;
   let guide: number | null = null;
   let bestDistance = TIMELINE_SNAP_THRESHOLD_PX / pxPerSecond;
   for (const target of targets) {
-    const aligned = quantizeFrame(target);
+    const aligned = quantizeFrame(target, fps);
     const startDistance = Math.abs(aligned - quantized);
     if (startDistance <= bestDistance) {
       best = aligned;
@@ -267,7 +275,7 @@ export function snapPlacementSeconds(
     }
     const endDistance = Math.abs(aligned - (quantized + duration));
     if (endDistance < bestDistance) {
-      const endStart = quantizeFrame(aligned - duration);
+      const endStart = quantizeFrame(aligned - duration, fps);
       if (endStart >= 0) {
         best = endStart;
         guide = aligned;
@@ -275,7 +283,7 @@ export function snapPlacementSeconds(
       }
     }
   }
-  return { seconds: quantizeFrame(Math.max(0, best)), guideSeconds: guide };
+  return { seconds: quantizeFrame(Math.max(0, best), fps), guideSeconds: guide };
 }
 
 /**
@@ -296,13 +304,14 @@ export function collectSnapTargets(
 ): number[] {
   const excluded = new Set(excludeRefs.map((ref) => `${ref.trackId}\u0000${ref.clipId}`));
   const layout = timelineLayout(data);
-  const playheadTarget = quantizeFrame(Math.max(0, Number.isFinite(playhead) ? playhead : 0));
+  const fps = data.fps;
+  const playheadTarget = quantizeFrame(Math.max(0, Number.isFinite(playhead) ? playhead : 0), fps);
   const targets = new Set<number>([0, playheadTarget]);
   for (const trackLayout of layout.tracks) {
     for (const clipLayout of trackLayout.clips) {
       if (excluded.has(`${clipLayout.track.id}\u0000${clipLayout.clip.id}`)) continue;
-      targets.add(quantizeFrame(clipLayout.startTick / TIMELINE_FPS));
-      targets.add(quantizeFrame(clipLayout.endTick / TIMELINE_FPS));
+      targets.add(quantizeFrame(timelineSeconds(clipLayout.startTick), fps));
+      targets.add(quantizeFrame(timelineSeconds(clipLayout.endTick), fps));
     }
   }
   return [...targets];
@@ -313,20 +322,11 @@ export interface RulerStep {
   frameBased: boolean;
 }
 
-const RULER_STEPS = [
-  1 / TIMELINE_FPS,
-  2 / TIMELINE_FPS,
-  5 / TIMELINE_FPS,
-  10 / TIMELINE_FPS,
-  15 / TIMELINE_FPS,
-  1,
-  2,
-  5,
-  10,
-  15,
-  30,
-  60,
-] as const;
+/** 标尺档位：帧级档位按当前项目帧率生成，秒级档位固定。 */
+function rulerSteps(fps: TimelineFrameRate): number[] {
+  const frame = 1 / frameRateToNumber(fps);
+  return [frame, 2 * frame, 5 * frame, 10 * frame, 15 * frame, 1, 2, 5, 10, 15, 30, 60];
+}
 
 /** 标尺刻度：只生成不超过有效跨度的位置，不用 ceil 在跨度外多画一格（model-revision 1.11）。 */
 export function rulerTickSeconds(spanSeconds: number, stepSeconds: number): number[] {
@@ -338,30 +338,39 @@ export function rulerTickSeconds(spanSeconds: number, stepSeconds: number): numb
 }
 
 /** 标尺步长：取使标签间距 ≥ 60px 的最小档位；小于 1 秒时按帧标注 */
-export function chooseRulerStep(pxPerSecond: number): RulerStep {
-  for (const step of RULER_STEPS) {
+export function chooseRulerStep(pxPerSecond: number, fps: TimelineFrameRate): RulerStep {
+  const steps = rulerSteps(fps);
+  for (const step of steps) {
     if (step * pxPerSecond >= 60) {
       return { seconds: step, frameBased: step < 1 };
     }
   }
-  const last = RULER_STEPS[RULER_STEPS.length - 1];
+  const last = steps[steps.length - 1];
   return { seconds: last, frameBased: false };
 }
 
-function pad2(value: number): string {
-  return String(Math.floor(value)).padStart(2, "0");
+function pad(value: number, width = 2): string {
+  return String(Math.floor(value)).padStart(width, "0");
 }
 
-/** 时间码：整秒显示 mm:ss，帧级显示 mm:ss:ff */
-export function formatTimelineTime(seconds: number, showFrames = true): string {
+/**
+ * 时间码：整秒显示 mm:ss，帧级显示 mm:ss:ff。
+ * `ff = floor(seconds × fps + 1e-9) % fps`；帧字段至少两位，帧率 ≥ 100 时为三位（规则 4.1）。
+ */
+export function formatTimelineTime(
+  seconds: number,
+  fps: TimelineFrameRate,
+  showFrames = true,
+): string {
+  const fpsNumber = frameRateToNumber(fps);
   const clamped = Math.max(0, seconds);
-  const totalFrames = Math.round(clamped * TIMELINE_FPS);
-  const minutes = Math.floor(totalFrames / (TIMELINE_FPS * 60));
-  const secs = Math.floor(totalFrames / TIMELINE_FPS) % 60;
-  const frames = totalFrames % TIMELINE_FPS;
+  const totalFrames = Math.floor(clamped * fpsNumber + 1e-9);
+  const minutes = Math.floor(totalFrames / (fpsNumber * 60));
+  const secs = Math.floor(totalFrames / fpsNumber) % 60;
+  const frames = totalFrames % fpsNumber;
   return showFrames
-    ? `${pad2(minutes)}:${pad2(secs)}:${pad2(frames)}`
-    : `${pad2(minutes)}:${pad2(secs)}`;
+    ? `${pad(minutes)}:${pad(secs)}:${pad(frames, fpsNumber >= 100 ? 3 : 2)}`
+    : `${pad(minutes)}:${pad(secs)}`;
 }
 
 /**

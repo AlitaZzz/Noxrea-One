@@ -2,20 +2,22 @@
  * 时间线导出计划与体积估算（纯函数）。
  *
  * 导出渲染、上传与界面预检共用同一份计划：视/音频片段按轨道与源类型分组，
- * 输出规格固定 30 fps、H.264 目标码率与 AAC 128 kbps/48 kHz/双声道。
+ * 输出视频帧率等于文档帧率，编码为 H.264 目标码率与 AAC 128 kbps/48 kHz/双声道。
  * 导出分辨率是导出时的档位（10.17）：1080p 按合成尺寸，720p 等比 2/3；
  * 体积估算按「目标码率 × 合成时长 + 容器/编码开销」给出，仅作提示，不阻断导出。
  */
 import {
+  frameRateToNumber,
   hasVisualClip,
   isAudibleVideoSource,
   isTrackHidden,
   parseTimelineData,
-  TIMELINE_FPS,
   type TimelineClip,
   type TimelineClipLayout,
+  type TimelineFrameRate,
   timelineLayout,
   type TimelineNodeData,
+  timelineSeconds,
   type TimelineSource,
   type TimelineTrack,
 } from "@/features/canvas/timeline/model";
@@ -51,6 +53,10 @@ export interface TimelineExportClip {
 export interface TimelineExportPlan {
   data: TimelineNodeData;
   duration: number;
+  /** 文档帧率（规范形式），预览与导出共用同一来源（规则 7.7） */
+  fps: TimelineFrameRate;
+  /** 文档帧率数值形式，供编码与能力探测 */
+  frameRate: number;
   frameCount: number;
   width: number;
   height: number;
@@ -85,8 +91,12 @@ export function timelineExportDimensions(
   return { width: scale(width), height: scale(height) };
 }
 
-export function timelineExportFrameCount(duration: number): number {
-  return Math.max(1, Math.ceil(duration * TIMELINE_FPS - 1e-9));
+/** 导出帧数：`ceil(时长 × fps - 1e-9)`，末尾不足一帧按一帧处理（规则 7.1）。 */
+export function timelineExportFrameCount(
+  duration: number,
+  fps: TimelineFrameRate,
+): number {
+  return Math.max(1, Math.ceil(duration * frameRateToNumber(fps) - 1e-9));
 }
 
 /** 预估输出字节数（不含实际编码波动） */
@@ -137,12 +147,15 @@ export function buildTimelineExportPlan(
   }
 
   const output = timelineExportDimensions(clean.width, clean.height, resolution);
+  const duration = timelineSeconds(durationTicks);
   return {
     ok: true,
     plan: {
       data: clean,
-      duration: durationTicks / TIMELINE_FPS,
-      frameCount: timelineExportFrameCount(durationTicks / TIMELINE_FPS),
+      duration,
+      fps: clean.fps,
+      frameRate: frameRateToNumber(clean.fps),
+      frameCount: timelineExportFrameCount(duration, clean.fps),
       width: output.width,
       height: output.height,
       resolution,

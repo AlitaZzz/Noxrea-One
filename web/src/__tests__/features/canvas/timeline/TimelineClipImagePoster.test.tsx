@@ -133,7 +133,8 @@ describe("TimelineClipImagePoster（10.15.3.5）", () => {
   it("宽度、时长或源尺寸非法时不排块，只显示海报", () => {
     const cases = [
       { clipWidth: 0.5 },
-      { clipOut: 0.01 },
+      // 不足 1 tick（亚项目帧但 ≥1 tick 仍可排块）
+      { clipOut: 1 / 480000 },
       { sourceWidth: 0 },
       { sourceHeight: Number.NaN },
     ];

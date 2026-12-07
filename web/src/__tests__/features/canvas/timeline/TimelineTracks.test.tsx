@@ -1844,7 +1844,8 @@ describe("TimelineTracks 10.11.3.7 / 10.15.3.2.4 裁剪拖动预览", () => {
     const [previewData, seconds] = last as [TimelineNodeData, number];
     // 最后一次拖动预览回到基线：out 与边缘帧均回到起拖值
     expect(videoTrackOf(previewData, trackId).clips[0].out).toBeCloseTo(2, 10);
-    expect(seconds).toBeCloseTo(59 / 30, 10);
+    // 边缘帧为 out 前最后一个 tick：2s − 1/120000
+    expect(seconds).toBeCloseTo((2 * 120_000 - 1) / 120_000, 10);
 
     // pointerup 在 95：先把缩短后的最终文档发布到草稿，再由父级结束预览；
     // 不再先恢复旧草稿几何，因此不会插入一帧旧胶片。
@@ -4299,10 +4300,10 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     fireWindowPointerUp(100, 1, y);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
-    expect(operationSpies.moveClips.mock.calls.at(-1)?.[2]).toBe(60);
+    expect(operationSpies.moveClips.mock.calls.at(-1)?.[2]).toBe(240_000);
     const committed = videoTrackOf(committedData(onCommit, second.data), configured.videoTrackIds[1]);
     expect(committed.clips.map((clip) => clip.id)).toEqual([first.clipId, second.clipId]);
-    expect(committed.clips.map((clip) => timelineTicks(clip.start))).toEqual([60, 180]);
+    expect(committed.clips.map((clip) => timelineTicks(clip.start))).toEqual([240_000, 720_000]);
   });
 
   it("覆盖轨多选跨轨后回到源轨：清除陈旧跨轨目标并按同轨落点提交", () => {

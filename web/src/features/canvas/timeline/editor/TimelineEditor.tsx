@@ -80,18 +80,20 @@ import { MediaStats } from "@/features/canvas/timeline/frame-service/media-stats
 import { MediaSessionPool } from "@/features/canvas/timeline/media-session";
 import {
   compositeDuration,
+  frameRateToNumber,
   hasVisualClip,
   isTrackHidden,
   parseTimelineData,
   quantizeFrame,
   sourceMap,
-  TIMELINE_FPS,
   TIMELINE_MAX_CLIPS,
   type TimelineClipRef,
   type TimelineClipTransform,
   timelineDataEquals,
+  type TimelineFrameRate,
   type TimelineNodeData,
   timelineTicks,
+  timelineTicksPerFrame,
   totalClipCount,
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
@@ -111,6 +113,7 @@ import {
   restoreClipSourceAudio,
   setClipMuted,
   setClipVolume,
+  setTimelineFps,
   setTimelinePreset,
   setTrackHidden,
   setTrackMuted,
@@ -200,6 +203,7 @@ import {
   sourcePlacementRequest,
   type SourceSelection,
 } from "./source-placement";
+import { TimelineFrameRateMenu } from "./TimelineFrameRateMenu";
 import { TimelineHeader } from "./TimelineHeader";
 import { TimelineInspector, type TimelineVisualEditingState } from "./TimelineInspector";
 import { TimelineRatioMenu } from "./TimelineRatioMenu";
@@ -247,7 +251,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportSupport, setExportSupport] = useState<{
-    preset: string;
+    /** 能力缓存键：`宽x高x帧率`，三者任一变化都重新探测（规则 7.3） */
+    key: string;
     /** null 表示探测本身失败（模块加载/探测异常），与「探测成功但能力不支持」严格区分 */
     supported: TimelineExportResolution[] | null;
   } | null>(null);
@@ -372,6 +377,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     seekableSpanRef.current = seconds;
   }, []);
   const presetKey = `${draft.data.width}x${draft.data.height}`;
+  const fpsNumber = frameRateToNumber(draft.data.fps);
+  const exportSupportKey = `${presetKey}x${fpsNumber}`;
   const candidates = useMemo(() => collectTimelineSourceCandidates(nodes), [nodes]);
   const activeSelection = useMemo(() => {
     const seen = new Set<string>();
@@ -408,8 +415,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     && draft.data.tracks.some((track) => track.id === selectedTrackId)
     ? selectedTrackId
     : draft.data.tracks[0]?.id ?? null;
-  const exportResolutions = exportSupport?.preset === presetKey ? (exportSupport.supported ?? []) : [];
-  const exportStatus = exportSupport?.preset !== presetKey
+  const exportResolutions = exportSupport?.key === exportSupportKey ? (exportSupport.supported ?? []) : [];
+  const exportStatus = exportSupport?.key !== exportSupportKey
     ? "checking" as const
     : exportSupport.supported === null
       ? "probeFailed" as const
@@ -429,9 +436,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       return t("timeline.editError.clip-limit");
     }
     if (!selectionClipLayout) return t("timeline.editError.invalid-time");
-    const splitTick = timelineTicks(playheadState);
-    if (splitTick - selectionClipLayout.startTick < 1
-      || selectionClipLayout.endTick - splitTick < 1) {
+    // 分割点按项目帧量化，两段都不得短于 1 个项目帧（规则 3.6）
+    const splitTick = timelineTicks(quantizeFrame(playheadState, draft.data.fps));
+    const minTicks = timelineTicksPerFrame(draft.data.fps);
+    if (splitTick - selectionClipLayout.startTick < minTicks
+      || selectionClipLayout.endTick - splitTick < minTicks) {
       return t("timeline.editError.invalid-time");
     }
     return null;
@@ -447,22 +456,44 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     selectionTrack,
     t,
   ]);
-  // 左右切的前置条件一致：播放头严格在选中片段内部（规则 10.8.7.3）
-  const cutDisabledReason = useMemo(() => {
+  // 左右切：播放头严格在选中片段内部，且保留侧不得短于 1 个项目帧（规则 10.8.7.3）
+  const cutDisabledReasons = useMemo(() => {
     if (!primarySelection || !selectionClip || !selectionTrack) {
-      return t("timeline.tracks.selectClip");
+      const reason = t("timeline.tracks.selectClip");
+      return { left: reason, right: reason };
     }
-    if (!selectionSource) return t("timeline.editError.source-missing");
-    if (exporting) return t("timeline.tracks.exporting");
-    if (playing) return t("timeline.tracks.playing");
-    if (!selectionClipLayout) return t("timeline.editError.invalid-time");
-    const cutTick = timelineTicks(playheadState);
+    if (!selectionSource) {
+      const reason = t("timeline.editError.source-missing");
+      return { left: reason, right: reason };
+    }
+    if (exporting) {
+      const reason = t("timeline.tracks.exporting");
+      return { left: reason, right: reason };
+    }
+    if (playing) {
+      const reason = t("timeline.tracks.playing");
+      return { left: reason, right: reason };
+    }
+    if (!selectionClipLayout) {
+      const reason = t("timeline.editError.invalid-time");
+      return { left: reason, right: reason };
+    }
+    // 与 cutClipToPlayhead 一致：剪切点按项目帧量化
+    const cutTick = timelineTicks(quantizeFrame(playheadState, draft.data.fps));
     if (cutTick <= selectionClipLayout.startTick || cutTick >= selectionClipLayout.endTick) {
-      return t("timeline.editError.invalid-time");
+      const reason = t("timeline.editError.invalid-time");
+      return { left: reason, right: reason };
     }
-    return null;
+    const minTicks = timelineTicksPerFrame(draft.data.fps);
+    // 左切保留 [playhead, end]，右切保留 [start, playhead]
+    const tooShort = t("timeline.editError.too-short");
+    return {
+      left: selectionClipLayout.endTick - cutTick < minTicks ? tooShort : null,
+      right: cutTick - selectionClipLayout.startTick < minTicks ? tooShort : null,
+    };
   }, [
     primarySelection,
+    draft.data.fps,
     exporting,
     playheadState,
     playing,
@@ -472,6 +503,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     selectionTrack,
     t,
   ]);
+  const cutLeftDisabledReason = cutDisabledReasons.left;
+  const cutRightDisabledReason = cutDisabledReasons.right;
   const deleteDisabledReason = useMemo(() => {
     if (!primarySelection || !selectionClip || !selectionTrack) {
       return t("timeline.tracks.selectClip");
@@ -490,7 +523,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       playheadHandleRef.current.style.transform = transform;
     }
     if (timeLabelRef.current) {
-      timeLabelRef.current.textContent = formatTimelineTime(seconds);
+      timeLabelRef.current.textContent = formatTimelineTime(seconds, latestDraftRef.current.fps);
     }
     // 暂停/拖动播放头会改变「片段是否正在显示」，手柄显隐随几何快照刷新。
     syncPreviewOverlayRef.current();
@@ -682,18 +715,18 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   // 探测结果按预设记录；预设变化时由派生状态回到 checking，不在 effect 里同步置位。
   useEffect(() => {
     let cancelled = false;
-    void checkTimelineExportSupport(draft.data.width, draft.data.height)
+    void checkTimelineExportSupport(draft.data.width, draft.data.height, fpsNumber)
       .then((supported) => {
-        if (!cancelled) setExportSupport({ preset: presetKey, supported });
+        if (!cancelled) setExportSupport({ key: exportSupportKey, supported });
       })
       .catch(() => {
         // 探测失败不等于能力不支持：保留可区分状态，避免把基础设施问题误报给用户。
-        if (!cancelled) setExportSupport({ preset: presetKey, supported: null });
+        if (!cancelled) setExportSupport({ key: exportSupportKey, supported: null });
       });
     return () => {
       cancelled = true;
     };
-  }, [draft.data.height, draft.data.width, presetKey]);
+  }, [draft.data.height, draft.data.width, exportSupportKey, fpsNumber]);
 
   // ---- 预览直接编辑与视图控制（Spec canvas-timeline-preview-editing） ----
 
@@ -1684,7 +1717,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const beginSeek = useCallback(
     (seconds: number) => {
       if (exporting) return;
-      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
+      const next = quantizeFrame(
+        clampSeconds(seconds, seekableSpanRef.current),
+        latestDraftRef.current.fps,
+      );
       scrubSessionRef.current = true;
       controllerRef.current?.beginScrub(next);
       setPlaying(false);
@@ -1699,7 +1735,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     (seconds: number) => {
       if (exporting) return;
       scrubSessionRef.current = false;
-      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
+      const next = quantizeFrame(
+        clampSeconds(seconds, seekableSpanRef.current),
+        latestDraftRef.current.fps,
+      );
       void controllerRef.current?.endScrub(next).catch(() => undefined);
       setPlaying(false);
       updatePlayheadUi(next, true);
@@ -1719,7 +1758,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     (seconds: number) => {
       if (exporting) return;
       scrubSessionRef.current = false;
-      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
+      const next = quantizeFrame(
+        clampSeconds(seconds, seekableSpanRef.current),
+        latestDraftRef.current.fps,
+      );
       void controllerRef.current?.step(next).catch(() => undefined);
       setPlaying(false);
       updatePlayheadUi(next, true);
@@ -1734,7 +1776,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         commitSeek(seconds);
         return;
       }
-      const next = quantizeFrame(clampSeconds(seconds, seekableSpanRef.current));
+      const next = quantizeFrame(
+        clampSeconds(seconds, seekableSpanRef.current),
+        latestDraftRef.current.fps,
+      );
       // 拖动期间只更新播放头 DOM 与预览请求，不写 React 状态：
       // 每次 pointermove 触发整棵时间线重渲染会直接抬高拖动时的 CPU 占用。
       // 播放头时间标签由 applyPlayheadUi 直接写 textContent，提交时再同步状态。
@@ -1802,7 +1847,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       return;
     }
     if (controller.getDuration() <= 0) return;
-    if (playheadRef.current >= controller.getDuration() - 1 / TIMELINE_FPS / 2) {
+    // 末尾判定按项目帧：距终点不足半帧时从头播放（规则 4.6）
+    if (playheadRef.current >= controller.getDuration() - 1 / frameRateToNumber(latestDraftRef.current.fps) / 2) {
       void controller.seek(0);
       setPlayheadState(0);
       applyPlayheadUi(0);
@@ -1938,12 +1984,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   // 左右切：保留播放头一侧，clip id 与选区不变，一次命令一步历史（规则 10.8.7）
   const cutSelected = useCallback(
     (side: "left" | "right") => {
-      if (!primarySelection || cutDisabledReason !== null) return;
+      const reason = side === "left" ? cutLeftDisabledReason : cutRightDisabledReason;
+      if (!primarySelection || reason !== null) return;
       const operation = side === "left" ? cutClipLeft : cutClipRight;
       applyEdit((current) =>
         operation(current, primarySelection.trackId, primarySelection.clipId, playheadRef.current));
     },
-    [primarySelection, applyEdit, cutDisabledReason],
+    [primarySelection, applyEdit, cutLeftDisabledReason, cutRightDisabledReason],
   );
 
   const deleteSelected = useCallback(() => {
@@ -1992,11 +2039,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           break;
         case "seek-back":
           event.preventDefault();
-          stepSeek(playheadRef.current - 1 / TIMELINE_FPS);
+          stepSeek(playheadRef.current - 1 / frameRateToNumber(latestDraftRef.current.fps));
           break;
         case "seek-forward":
           event.preventDefault();
-          stepSeek(playheadRef.current + 1 / TIMELINE_FPS);
+          stepSeek(playheadRef.current + 1 / frameRateToNumber(latestDraftRef.current.fps));
           break;
         case "seek-back-second":
           event.preventDefault();
@@ -2109,6 +2156,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       draft.commit((current) => setTimelinePreset(current, width, height));
     },
     [draft, resetPreviewView],
+  );
+
+  const handleFrameRateChange = useCallback(
+    (fps: TimelineFrameRate) => {
+      // 修改帧率只替换 fps，不改写任何片段；同值由 setTimelineFps 返回原引用，
+      // 草稿的相等判定吞掉提交，不产生历史步骤（规则 2.3–2.4）。
+      applyEdit((current) => setTimelineFps(current, fps));
+    },
+    [applyEdit],
   );
 
   const handleSelectClip = useCallback((trackId: string, clipId: string, additive: boolean) => {
@@ -2770,10 +2826,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     ref={timeLabelRef}
                     className="text-sm font-medium tabular-nums text-foreground"
                   >
-                    {formatTimelineTime(playheadState)}
+                    {formatTimelineTime(playheadState, draft.data.fps)}
                   </span>
                   <span className="hidden text-xs tabular-nums text-muted-foreground @[420px]/preview-transport:inline">
-                    / {formatTimelineTime(duration)}
+                    / {formatTimelineTime(duration, draft.data.fps)}
                   </span>
                 </div>
                 <div className="flex min-w-0 items-center justify-end gap-2 text-[11px] text-muted-foreground">
@@ -2803,6 +2859,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       height={draft.data.height}
                       disabled={exporting || previewGestureActive}
                       onPresetChange={handlePresetChange}
+                    />
+                    <TimelineFrameRateMenu
+                      fps={draft.data.fps}
+                      disabled={exporting || previewGestureActive}
+                      onFpsChange={handleFrameRateChange}
                     />
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -3002,11 +3063,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   canSplit={splitDisabledReason === null}
                   splitDisabledReason={splitDisabledReason}
                   onSplit={splitSelected}
-                  canCutLeft={cutDisabledReason === null}
-                  cutLeftDisabledReason={cutDisabledReason}
+                  canCutLeft={cutLeftDisabledReason === null}
+                  cutLeftDisabledReason={cutLeftDisabledReason}
                   onCutLeft={() => cutSelected("left")}
-                  canCutRight={cutDisabledReason === null}
-                  cutRightDisabledReason={cutDisabledReason}
+                  canCutRight={cutRightDisabledReason === null}
+                  cutRightDisabledReason={cutRightDisabledReason}
                   onCutRight={() => cutSelected("right")}
                   canDelete={deleteDisabledReason === null}
                   deleteDisabledReason={deleteDisabledReason}

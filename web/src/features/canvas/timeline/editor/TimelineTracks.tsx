@@ -63,11 +63,12 @@ import {
   sourceMap,
   sourceUsableDuration,
   TIMELINE_DEFAULT_IMAGE_DURATION,
-  TIMELINE_FPS,
   type TimelineClip,
   type TimelineClipRef,
+  type TimelineFrameRate,
   timelineLayout,
   type TimelineNodeData,
+  timelineSeconds,
   type TimelineSource,
   timelineTicks,
   type TimelineTrack,
@@ -641,6 +642,7 @@ function ClipBlock({
   trackKind,
   source,
   pxPerSecond,
+  fps,
   left,
   selected,
   invalid,
@@ -678,6 +680,8 @@ function ClipBlock({
   trackKind: "video" | "audio";
   source: TimelineSource | undefined;
   pxPerSecond: number;
+  /** 文档帧率：片段时长角标与时间码口径 */
+  fps: TimelineFrameRate;
   left: number;
   selected: boolean;
   invalid: boolean;
@@ -769,7 +773,7 @@ function ClipBlock({
     const seconds = clipDuration(clip, source);
     const showFrames = seconds < 1;
     if (width < (showFrames ? 80 : 56)) return null;
-    return formatTimelineTime(seconds, showFrames);
+    return formatTimelineTime(seconds, fps, showFrames);
   })();
 
   return (
@@ -1235,7 +1239,7 @@ export function TimelineTracks({
   const layout = timelineLayout(displayData);
   const sourceById = sourceMap(displayData.sources);
   const dropSources = displayData.sources;
-  const previewSpanSeconds = Math.max(0, layout.durationTicks / TIMELINE_FPS);
+  const previewSpanSeconds = Math.max(0, timelineSeconds(layout.durationTicks));
   /**
    * 素材箱拖入的绝对起点目标同样按候选终点扩展有效跨度。
    * 主轨素材箱插入仍按下标语义，不因指针越过末端产生空隙（model-revision 1.10）。
@@ -1274,6 +1278,11 @@ export function TimelineTracks({
     effectiveSpanRef.current = effectiveSpanSeconds;
     onSeekableSpanChange(effectiveSpanSeconds);
   }, [effectiveSpanSeconds, onSeekableSpanChange]);
+  // 指针会话在创建时冻结几何参数；帧率变化不能重建在途会话，故用 ref 读取当前值。
+  const fpsRef = useRef(displayData.fps);
+  useEffect(() => {
+    fpsRef.current = displayData.fps;
+  }, [displayData.fps]);
   // 关闭吸附立即清除参考线：渲染期只重置本地状态，避免额外 effect 级联渲染。
   if (!snapEnabled && snapGuideSeconds !== null) setSnapGuideSeconds(null);
 
@@ -1580,7 +1589,12 @@ export function TimelineTracks({
       return null;
     }
     const rect = contentRef.current?.getBoundingClientRect();
-    const rawSeconds = unclampedSecondsFromClientX(clientX, rect?.left ?? null, pxPerSecond);
+    const rawSeconds = unclampedSecondsFromClientX(
+      clientX,
+      rect?.left ?? null,
+      pxPerSecond,
+      displayData.fps,
+    );
     if (rawSeconds === null) return null;
     // 覆盖轨/音频轨/新建轨按绝对起点落点，可越过已提交跨度；
     // 主轨素材箱插入仍是下标语义，钳制到已提交跨度以避免末端空隙（model-revision 1.10）。
@@ -1592,7 +1606,7 @@ export function TimelineTracks({
       newTrackKind,
       seconds,
     };
-  }, [dropSources, interactionDisabled, pxPerSecond, spanSeconds]);
+  }, [displayData.fps, dropSources, interactionDisabled, pxPerSecond, spanSeconds]);
 
   const handleSourceDragOver = useCallback((
     event: ReactDragEvent<HTMLElement>,
@@ -1762,7 +1776,7 @@ export function TimelineTracks({
     width: contentWidth,
     minWidth: "var(--timeline-lane-width, 0px)",
   };
-  const rulerStep = chooseRulerStep(pxPerSecond);
+  const rulerStep = chooseRulerStep(pxPerSecond, displayData.fps);
   const renderWindow = timelineRenderWindowOf({
     scrollLeft: renderWindowState.scrollLeft,
     laneWidth: renderWindowState.laneWidth,
@@ -1823,7 +1837,7 @@ export function TimelineTracks({
       trackId: primary.trackId,
       clipId: primary.clipId,
       top: timelineClipTop(rowIndex),
-      left: TIMELINE_GUTTER_PX + (clipLayout.startTick / TIMELINE_FPS) * pxPerSecond,
+      left: TIMELINE_GUTTER_PX + timelineSeconds(clipLayout.startTick) * pxPerSecond,
       width: clipWidthPx(clipLayout.clip, source, pxPerSecond),
     };
   })();
@@ -1863,7 +1877,7 @@ export function TimelineTracks({
     } else if (targetLayout) {
       const startPx = crossTrackTarget.leftPx;
       const index = targetLayout.clips.findIndex((item) => (
-        TIMELINE_GUTTER_PX + item.startTick / TIMELINE_FPS * pxPerSecond >= startPx
+        TIMELINE_GUTTER_PX + timelineSeconds(item.startTick) * pxPerSecond >= startPx
       ));
       targetIndex = index < 0 ? targetLayout.clips.length : index;
     }
@@ -1877,8 +1891,8 @@ export function TimelineTracks({
       // null 显式表示“不位移”，渲染处必须守卫后再参与下标比较。
       targetIndex: targetTrack.role === "primary" ? targetIndex : null,
       shiftPx: (crossTrackTarget.durationTicks !== undefined
-        ? crossTrackTarget.durationTicks / TIMELINE_FPS
-        : draggedTicks / TIMELINE_FPS) * pxPerSecond,
+        ? timelineSeconds(crossTrackTarget.durationTicks)
+        : timelineSeconds(draggedTicks)) * pxPerSecond,
     };
   })();
 
@@ -1896,6 +1910,7 @@ export function TimelineTracks({
           rect?.left ?? null,
           pxPerSecondRef.current,
           effectiveSpanRef.current,
+          fpsRef.current,
         ) ?? undefined;
       };
       // 拖动预览直接下发：预览调度器按“单飞 + 最新目标”合并，
@@ -2044,8 +2059,8 @@ export function TimelineTracks({
         index: clipLayout.clipIndex,
         startTick: clipLayout.startTick,
         durationTicks: clipLayout.durationTicks,
-        startSeconds: clipLayout.startTick / TIMELINE_FPS,
-        durationSeconds: clipLayout.durationTicks / TIMELINE_FPS,
+        startSeconds: timelineSeconds(clipLayout.startTick),
+        durationSeconds: timelineSeconds(clipLayout.durationTicks),
         baseLayouts,
         thresholdMet: false,
         crossTrack: null,
@@ -2105,14 +2120,14 @@ export function TimelineTracks({
           trackId: session.trackId,
           clipId: session.clipId,
           edge: session.mode === "trim-left" ? "left" : "right",
-          posterWidthPx: session.durationTicks / TIMELINE_FPS * pxPerSecondRef.current,
+          posterWidthPx: timelineSeconds(session.durationTicks) * pxPerSecondRef.current,
         });
         // 预览画面显示拖动边缘帧：左把手为新 in 帧，右把手为新 out 的前一帧
         onTrimPreview(
           next,
           session.mode === "trim-left"
-            ? previewLayout.startTick / TIMELINE_FPS
-            : (previewLayout.endTick - 1) / TIMELINE_FPS,
+            ? timelineSeconds(previewLayout.startTick)
+            : timelineSeconds(previewLayout.endTick - 1),
         );
         setDragInvalid(false);
       };
@@ -2169,6 +2184,7 @@ export function TimelineTracks({
         ),
         session.scale,
         snapEnabled,
+        session.baseData.fps,
       );
 
       /**
@@ -2303,8 +2319,9 @@ export function TimelineTracks({
             clipId: ref.clipId,
             offsetTicks,
             // 浮层 DOM 的 left 固定为片段原始起点；实际落点由 followFloating 的 transform 承担。
-            leftPx: TIMELINE_GUTTER_PX + (session.groupMembers[index]?.startTick ?? session.startTick)
-              / TIMELINE_FPS * session.scale,
+            leftPx: TIMELINE_GUTTER_PX + timelineSeconds(
+              session.groupMembers[index]?.startTick ?? session.startTick,
+            ) * session.scale,
           }];
         });
         setDragFloating((current) => (
@@ -2623,7 +2640,7 @@ export function TimelineTracks({
               setDragInvalid(false);
               setCrossTrackTarget({
                 trackId: resolution.trackId,
-                leftPx: TIMELINE_GUTTER_PX + previewLayout.startTick / TIMELINE_FPS * scale,
+                leftPx: TIMELINE_GUTTER_PX + timelineSeconds(previewLayout.startTick) * scale,
               });
               // 目标轨预览布局（含覆盖轨重叠顺延、主轨插入后的序列终点）与请求落点
               // 共同给出候选终点，保证内容宽/标尺/滚动覆盖最终放置结果（model-revision 1.9）。
@@ -2631,7 +2648,7 @@ export function TimelineTracks({
                 ? null
                 : placement.start + session.durationSeconds;
               updateCandidateEnd(Math.max(
-                previewLayout.endTick / TIMELINE_FPS,
+                timelineSeconds(previewLayout.endTick),
                 requestedEndSeconds ?? 0,
               ));
               updateSnapGuide(resolutionGuide);
@@ -2713,9 +2730,12 @@ export function TimelineTracks({
               const firstIndex = groupLayouts[0]?.index ?? session.index;
               const lastIndex = groupLayouts[groupLayouts.length - 1]?.index ?? session.index;
               const midpointPx = (item: { startTick: number; endTick: number }) =>
-                ((item.startTick + item.endTick) / 2) / TIMELINE_FPS * scale;
-              const firstPx = TIMELINE_GUTTER_PX + groupLayouts[0].layout.startTick / TIMELINE_FPS * scale;
-              const lastPx = TIMELINE_GUTTER_PX + groupLayouts[groupLayouts.length - 1].layout.endTick / TIMELINE_FPS * scale;
+                timelineSeconds((item.startTick + item.endTick) / 2) * scale;
+              const firstPx =
+                TIMELINE_GUTTER_PX + timelineSeconds(groupLayouts[0].layout.startTick) * scale;
+              const lastPx =
+                TIMELINE_GUTTER_PX
+                + timelineSeconds(groupLayouts[groupLayouts.length - 1].layout.endTick) * scale;
               let target = firstIndex;
               if (deltaPixels >= 0) {
                 const anchorPx = lastPx + deltaPixels;
@@ -2757,7 +2777,7 @@ export function TimelineTracks({
                   ?? 0;
                 setGroupReorderTarget({
                   trackId: track?.id ?? session.trackId,
-                  leftPx: TIMELINE_GUTTER_PX + markerTick / TIMELINE_FPS * scale,
+                  leftPx: TIMELINE_GUTTER_PX + timelineSeconds(markerTick) * scale,
                 });
               }
             } else {
@@ -2812,10 +2832,12 @@ export function TimelineTracks({
             updateSnapGuide(null);
             const layouts = session.baseLayouts;
             const original = session.index;
-            const startPx = TIMELINE_GUTTER_PX + session.startTick / TIMELINE_FPS * scale;
-            const endPx = TIMELINE_GUTTER_PX + (session.startTick + session.durationTicks) / TIMELINE_FPS * scale;
+            const startPx = TIMELINE_GUTTER_PX + timelineSeconds(session.startTick) * scale;
+            const endPx =
+              TIMELINE_GUTTER_PX
+              + timelineSeconds(session.startTick + session.durationTicks) * scale;
             const midpointPx = (item: { startTick: number; endTick: number }) =>
-              ((item.startTick + item.endTick) / 2) / TIMELINE_FPS * scale;
+              timelineSeconds((item.startTick + item.endTick) / 2) * scale;
             let target = original;
             if (deltaPixels >= 0) {
               const anchor = endPx + deltaPixels;
@@ -2853,7 +2875,10 @@ export function TimelineTracks({
             );
             if (result.ok) {
               const baseLeftByClipId = new Map(
-                layouts.map((layout) => [layout.clip.id, TIMELINE_GUTTER_PX + layout.startTick / TIMELINE_FPS * scale]),
+                layouts.map((layout) => [
+                  layout.clip.id,
+                  TIMELINE_GUTTER_PX + timelineSeconds(layout.startTick) * scale,
+                ]),
               );
               const previewTrack = result.data.tracks.find(
                 (candidate) => candidate.id === session.trackId,
@@ -2865,7 +2890,9 @@ export function TimelineTracks({
                         const baseLeft = baseLeftByClipId.get(layout.clip.id);
                         return layout.clip.id !== session.clipId
                           && baseLeft !== undefined
-                          && Math.abs(TIMELINE_GUTTER_PX + layout.startTick / TIMELINE_FPS * scale - baseLeft) > 0.5;
+                          && Math.abs(
+                            TIMELINE_GUTTER_PX + timelineSeconds(layout.startTick) * scale - baseLeft,
+                          ) > 0.5;
                       })
                       .map((layout) => layout.clip.id),
                   )
@@ -2891,6 +2918,7 @@ export function TimelineTracks({
             targets,
             scale,
             snapEnabled,
+            session.baseData.fps,
           );
           updateSnapGuide(placement.guideSeconds);
           // 同轨移动也可能越过已提交跨度：候选终点先于预览结果扩展内容宽，
@@ -2926,7 +2954,14 @@ export function TimelineTracks({
           const rawEdge = session.mode === "trim-left"
             ? session.startSeconds + deltaSeconds
             : session.startSeconds + session.durationSeconds + deltaSeconds;
-          const placement = snapPlacementSeconds(rawEdge, 0, targets, scale, snapEnabled);
+          const placement = snapPlacementSeconds(
+            rawEdge,
+            0,
+            targets,
+            scale,
+            snapEnabled,
+            session.baseData.fps,
+          );
           updateSnapGuide(placement.guideSeconds);
           effectiveDelta = placement.seconds - (session.mode === "trim-left"
             ? session.startSeconds
@@ -3464,7 +3499,7 @@ export function TimelineTracks({
                   style={{ left: TIMELINE_GUTTER_PX + seconds * pxPerSecond }}
                 >
                   <span className="absolute left-1 top-1 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground">
-                    {formatTimelineTime(seconds, rulerStep.frameBased)}
+                    {formatTimelineTime(seconds, displayData.fps, rulerStep.frameBased)}
                   </span>
                 </div>
               ))}
@@ -3578,6 +3613,7 @@ export function TimelineTracks({
                           trackKind={sourceTrack?.kind ?? "video"}
                           source={source}
                           pxPerSecond={pxPerSecond}
+                          fps={displayData.fps}
                           left={member.leftPx}
                           selected
                           invalid={dragInvalid}
@@ -3627,7 +3663,7 @@ export function TimelineTracks({
                     const selected = selection.some(
                       (ref) => ref.trackId === track.id && ref.clipId === clip.id,
                     );
-                    let left = TIMELINE_GUTTER_PX + clipLayout.startTick / TIMELINE_FPS * pxPerSecond;
+                    let left = TIMELINE_GUTTER_PX + timelineSeconds(clipLayout.startTick) * pxPerSecond;
                     if (crossTrackRipple) {
                       // sourceIndex 为 null 表示覆盖轨源轨不参与补位，绝不能用 -1 兜底：
                       // 任何真实下标都大于 -1，会把整条源轨错误左移一个片段宽度。
@@ -3642,7 +3678,9 @@ export function TimelineTracks({
                         left += crossTrackRipple.shiftPx;
                       }
                     }
-                    const filmstripWidth = trimLayout ? trimLayout.durationTicks / TIMELINE_FPS * pxPerSecond : undefined;
+                    const filmstripWidth = trimLayout
+                      ? timelineSeconds(trimLayout.durationTicks) * pxPerSecond
+                      : undefined;
                     const filmstripView = trim && source && filmstripWidth !== undefined
                       ? {
                           clip: renderedClip,
@@ -3660,6 +3698,7 @@ export function TimelineTracks({
                         clip={renderedClip}
                         source={source}
                         pxPerSecond={pxPerSecond}
+                        fps={displayData.fps}
                         left={left}
                         selected={selected}
                         invalid={dragClipId === clip.id && dragInvalid}

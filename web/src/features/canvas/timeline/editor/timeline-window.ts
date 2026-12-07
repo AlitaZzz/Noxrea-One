@@ -2,7 +2,7 @@
  * 时间线可视窗口计算：标尺 tick 与常驻片段按当前滚动位置裁剪，避免长项目
  * 生成整段时间刻度和全量片段 DOM（Spec: timeline-media-engine-architecture 6.1/6.2）。
  */
-import { TIMELINE_FPS } from "@/features/canvas/timeline/model";
+import { timelineSeconds } from "@/features/canvas/timeline/model";
 
 import { TIMELINE_GUTTER_PX } from "./geometry";
 
@@ -77,7 +77,7 @@ export function clipInRenderWindow(input: {
   const safeWindow = window.endPx > window.startPx
     ? window
     : { startPx: 0, endPx: Number.POSITIVE_INFINITY };
-  const left = TIMELINE_GUTTER_PX + (startTick / TIMELINE_FPS) * pxPerSecond;
-  const right = TIMELINE_GUTTER_PX + (endTick / TIMELINE_FPS) * pxPerSecond;
+  const left = TIMELINE_GUTTER_PX + timelineSeconds(startTick) * pxPerSecond;
+  const right = TIMELINE_GUTTER_PX + timelineSeconds(endTick) * pxPerSecond;
   return right >= safeWindow.startPx && left <= safeWindow.endPx;
 }

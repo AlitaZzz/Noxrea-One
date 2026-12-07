@@ -1,12 +1,14 @@
 /**
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
- * 设计口径见 `specs/canvas-timeline-preview-editing.md`（v6）与
+ * 设计口径见 `specs/canvas-timeline-frame-rate.md`、`specs/canvas-timeline-preview-editing.md`（v7）与
  * `specs/canvas-timeline-blend-mode.md`：
- * - 所有时间值对齐到 1/fps 网格，跨边界比较一律换算为整数帧 tick；
+ * - 文档版本为 v7；时间基固定为 120000 ticks/秒，`start/in/out` 必须是整数 tick；
+ * - 项目帧率 `fps` 只决定界面/编辑量化、时间码、预览取帧与导出帧率，不是文档时间网格；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
  * - `parseTimelineData` 先做完整 shape 校验，再校验不变量，非法数据整包拒绝；
+ *   v6 文档在解析入口无损迁移为 v7，v5 及更早拒绝；
  * - 图片片段以 `in = 0`、`out = 片段时长` 表示；
  * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start 与源内时长派生布局，
  *   不产生第二时间源；合成时长为所有片段终点的最大值；
@@ -19,15 +21,18 @@ import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
 
-export const TIMELINE_SCHEMA_VERSION = 6 as const;
+export const TIMELINE_SCHEMA_VERSION = 7 as const;
+/** 只用于读取旧文档；v6 迁移后所有调用方只处理 v7。 */
+const TIMELINE_SCHEMA_VERSION_V6 = 6 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MIN = -60 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MAX = 20 as const;
 export const TIMELINE_DEFAULT_CLIP_VOLUME_DB = 0 as const;
 export const TIMELINE_TRANSFORM_POSITION_MAX = 100_000 as const;
 export const TIMELINE_TRANSFORM_SCALE_MIN = 0.01 as const;
 export const TIMELINE_TRANSFORM_SCALE_MAX = 5 as const;
-export const TIMELINE_FPS = 30 as const;
-export const TIMELINE_FRAME = 1 / TIMELINE_FPS;
+/** 固定时间基：所有持久化片段边界必须是 1/120000 秒的整数倍。 */
+export const TIMELINE_TICKS_PER_SECOND = 120_000 as const;
+export const TIMELINE_TICK_SECONDS = 1 / TIMELINE_TICKS_PER_SECOND;
 export const TIMELINE_MAX_CLIPS = 400;
 const TIMELINE_MAX_LABEL_BYTES = 240;
 const TIMELINE_MAX_LABEL_CHARS = 80;
@@ -38,8 +43,85 @@ export const TIMELINE_MAX_IMAGE_EDGE = 8192;
 export const TIMELINE_MAX_IMAGE_PIXELS = 40_000_000;
 export const TIMELINE_DEFAULT_IMAGE_DURATION = 5;
 
-/** 时间边界比较容差：浮点换算帧 tick 时的安全余量 */
+/** 时间边界比较容差（秒）：浮点换算 tick 时的安全余量 */
 const TICK_EPSILON = 1e-9;
+
+/**
+ * 项目帧率。首版只接受 24/25/30/60/120（分母 1）；数据形态为规范化有理数，
+ * 为后续 1001 系帧率保留扩展空间（`specs/canvas-timeline-frame-rate.md` 规则 1.2）。
+ */
+export type TimelineFrameRate = {
+  numerator: number;
+  denominator: number;
+};
+
+export interface TimelineFrameRatePreset extends TimelineFrameRate {
+  readonly labelKey: string;
+}
+
+export const TIMELINE_FRAME_RATE_PRESETS: readonly TimelineFrameRatePreset[] = [
+  { numerator: 24, denominator: 1, labelKey: "timeline.frameRate.fps24" },
+  { numerator: 25, denominator: 1, labelKey: "timeline.frameRate.fps25" },
+  { numerator: 30, denominator: 1, labelKey: "timeline.frameRate.fps30" },
+  { numerator: 60, denominator: 1, labelKey: "timeline.frameRate.fps60" },
+  { numerator: 120, denominator: 1, labelKey: "timeline.frameRate.fps120" },
+] as const;
+
+export const TIMELINE_DEFAULT_FRAME_RATE: Readonly<TimelineFrameRate> = {
+  numerator: 30,
+  denominator: 1,
+} as const;
+
+function greatestCommonDivisor(a: number, b: number): number {
+  let left = a;
+  let right = b;
+  while (right !== 0) {
+    const remainder = left % right;
+    left = right;
+    right = remainder;
+  }
+  return left;
+}
+
+export function frameRateToNumber(fps: TimelineFrameRate): number {
+  return fps.numerator / fps.denominator;
+}
+
+/** 一个项目帧对应的整数 tick 数；首版预设分别为 5000/4800/4000/2000/1000。 */
+export function timelineTicksPerFrame(fps: TimelineFrameRate): number {
+  return (TIMELINE_TICKS_PER_SECOND * fps.denominator) / fps.numerator;
+}
+
+export function timelineFrameRateEquals(a: TimelineFrameRate, b: TimelineFrameRate): boolean {
+  return a.numerator === b.numerator && a.denominator === b.denominator;
+}
+
+/** 校验 v7 的 `fps`：正整数、已规范化（gcd 为 1）且属于首版支持集合。 */
+export function isTimelineFrameRate(value: unknown): value is TimelineFrameRate {
+  if (!isRecord(value)) return false;
+  const { numerator, denominator } = value;
+  if (
+    typeof numerator !== "number" ||
+    typeof denominator !== "number" ||
+    !Number.isInteger(numerator) ||
+    !Number.isInteger(denominator) ||
+    numerator <= 0 ||
+    denominator <= 0
+  ) {
+    return false;
+  }
+  if (greatestCommonDivisor(numerator, denominator) !== 1) return false;
+  return TIMELINE_FRAME_RATE_PRESETS.some(
+    (preset) => preset.numerator === numerator && preset.denominator === denominator,
+  );
+}
+
+export function createDefaultTimelineFrameRate(): TimelineFrameRate {
+  return {
+    numerator: TIMELINE_DEFAULT_FRAME_RATE.numerator,
+    denominator: TIMELINE_DEFAULT_FRAME_RATE.denominator,
+  };
+}
 
 export interface TimelinePreset {
   readonly id: string;
@@ -182,7 +264,7 @@ export type TimelineNodeData = {
   label: string;
   width: number;
   height: number;
-  fps: typeof TIMELINE_FPS;
+  fps: TimelineFrameRate;
   sources: TimelineSource[];
   tracks: TimelineTrack[];
 };
@@ -293,28 +375,38 @@ function isByteLimitedText(value: unknown, maxBytes: number): value is string {
   return typeof value === "string" && getUtf8ByteLength(value) <= maxBytes;
 }
 
-function isAlignedToFrame(value: number): boolean {
-  return Math.abs(value * TIMELINE_FPS - Math.round(value * TIMELINE_FPS)) <= TICK_EPSILON;
+/** 持久化时间值是否对齐到 1/120000 秒；按秒比较，避免长时间线的浮点换算误判。 */
+export function isAlignedToTick(value: number): boolean {
+  return Math.abs(value - timelineTicks(value) / TIMELINE_TICKS_PER_SECOND) <= TICK_EPSILON;
 }
 
-/** 秒 -> 整数帧 tick（仅用于已对齐的时间值；不对齐时调用方必须先拒绝） */
+/** 秒 -> 整数 tick（四舍五入）。解析器另要求输入已对齐，见 `isAlignedToTick`。 */
 export function timelineTicks(seconds: number): number {
-  return Math.round(seconds * TIMELINE_FPS);
+  return Math.round(seconds * TIMELINE_TICKS_PER_SECOND);
 }
 
-/** 对齐到最近的 1/fps 网格 */
-export function quantizeFrame(seconds: number): number {
-  return Math.round(seconds * TIMELINE_FPS) / TIMELINE_FPS;
+/** 整数 tick -> 秒 */
+export function timelineSeconds(tick: number): number {
+  return tick / TIMELINE_TICKS_PER_SECOND;
 }
 
-/** 向下对齐到 1/fps 网格（用于源可用时长上限，禁止越过源时长） */
-export function floorToFrame(seconds: number): number {
-  return Math.floor(seconds * TIMELINE_FPS + TICK_EPSILON) / TIMELINE_FPS;
+/**
+ * 按当前项目帧率量化到最近的 `1/fps`，再换算为 tick 秒值。
+ * 先得到整数帧号再乘 `ticksPerFrame`，避免逐次相加的累计漂移。
+ */
+export function quantizeFrame(seconds: number, fps: TimelineFrameRate): number {
+  const frame = Math.round(seconds * frameRateToNumber(fps));
+  return timelineSeconds(frame * timelineTicksPerFrame(fps));
 }
 
-/** 源可用时长上限（帧对齐后的秒数） */
+/** 向下取整到 1/120000 秒，带 1e-9 秒容差；用于源可用时长上限，禁止越过源时长。 */
+export function floorToTick(seconds: number): number {
+  return timelineSeconds(Math.floor(seconds * TIMELINE_TICKS_PER_SECOND + TICK_EPSILON * TIMELINE_TICKS_PER_SECOND));
+}
+
+/** 源可用时长上限（tick 对齐后的秒数） */
 export function sourceUsableDuration(source: TimelineVideoSource | TimelineAudioSource): number {
-  return floorToFrame(source.duration);
+  return floorToTick(source.duration);
 }
 
 /**
@@ -571,13 +663,13 @@ export function timelineLayout(data: TimelineNodeData): TimelineLayout {
 }
 
 export function clipEnd(layout: TimelineClipLayout): number {
-  return layout.endTick / TIMELINE_FPS;
+  return timelineSeconds(layout.endTick);
 }
 
 /** 时间线时刻对应的源内时间；图片片段恒为 0（调用方负责钳制到片段范围） */
 export function sourceTimeAt(layout: TimelineClipLayout, timelineTime: number): number {
   if (layout.source.kind === "image") return 0;
-  return layout.clip.in + (timelineTime - layout.startTick / TIMELINE_FPS);
+  return layout.clip.in + (timelineTime - timelineSeconds(layout.startTick));
 }
 
 /** 播放头是否落在片段区间内（按帧量化比较，右端开区间） */
@@ -587,9 +679,38 @@ export function clipContainsTime(layout: TimelineClipLayout, timelineTime: numbe
   return tick >= layout.startTick && tick < layout.endTick;
 }
 
+interface TimelineParseTimeRules {
+  /** 合法时间值 -> 120000 时间基上的整数 tick；未对齐返回 null */
+  tickOf(seconds: number): number | null;
+  /** 片段最短时长（tick） */
+  minDurationTicks: number;
+  /** 源可用时长上限（tick） */
+  sourceOutTick(duration: number): number;
+}
+
+const V6_TICKS_PER_FRAME = TIMELINE_TICKS_PER_SECOND / 30;
+
+const TIMELINE_V7_TIME_RULES: TimelineParseTimeRules = {
+  tickOf: (seconds) => (isAlignedToTick(seconds) ? timelineTicks(seconds) : null),
+  minDurationTicks: 1,
+  sourceOutTick: (duration) =>
+    Math.floor(duration * TIMELINE_TICKS_PER_SECOND + TICK_EPSILON * TIMELINE_TICKS_PER_SECOND),
+};
+
+const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
+  tickOf: (seconds) => {
+    const frames = seconds * 30;
+    if (Math.abs(frames - Math.round(frames)) > TICK_EPSILON) return null;
+    return Math.round(frames) * V6_TICKS_PER_FRAME;
+  },
+  minDurationTicks: V6_TICKS_PER_FRAME,
+  sourceOutTick: (duration) => Math.floor(duration * 30 + TICK_EPSILON) * V6_TICKS_PER_FRAME,
+};
+
 function parseVisualClip(
   value: unknown,
   ctx: { ids: Set<string>; sourceById: Map<string, TimelineSource> },
+  rules: TimelineParseTimeRules,
 ): TimelineVisualClip | null {
   if (!isRecord(value)) return null;
   const id = value.id;
@@ -612,17 +733,15 @@ function parseVisualClip(
   ) {
     return null;
   }
-  if (!isAlignedToFrame(inValue) || !isAlignedToFrame(outValue) || !isAlignedToFrame(startValue)) {
-    return null;
-  }
-  if (startValue < 0) return null;
-
-  const inTick = timelineTicks(inValue);
-  const outTick = timelineTicks(outValue);
+  const inTick = rules.tickOf(inValue);
+  const outTick = rules.tickOf(outValue);
+  const startTick = rules.tickOf(startValue);
+  if (inTick === null || outTick === null || startTick === null) return null;
+  if (startTick < 0) return null;
 
   if (source.kind === "image") {
     if (inTick !== 0) return null;
-    if (outTick < 1) return null;
+    if (outTick < rules.minDurationTicks) return null;
     if (value.volume !== TIMELINE_DEFAULT_CLIP_VOLUME_DB) return null;
     if (value.muted !== undefined && value.muted !== false) return null;
     if (value.sourceAudioEnabled !== undefined) return null;
@@ -645,9 +764,8 @@ function parseVisualClip(
     };
   }
 
-  if (inTick < 0 || outTick - inTick < 1) return null;
-  const sourceTicks = Math.floor(source.duration * TIMELINE_FPS + TICK_EPSILON);
-  if (outTick > sourceTicks) return null;
+  if (inTick < 0 || outTick - inTick < rules.minDurationTicks) return null;
+  if (outTick > rules.sourceOutTick(source.duration)) return null;
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
   const muted = value.muted;
@@ -681,6 +799,7 @@ function parseVisualClip(
 function parseAudioClip(
   value: unknown,
   ctx: { ids: Set<string>; sourceById: Map<string, TimelineSource> },
+  rules: TimelineParseTimeRules,
 ): TimelineAudioClip | null {
   if (!isRecord(value)) return null;
   const id = value.id;
@@ -703,16 +822,14 @@ function parseAudioClip(
   ) {
     return null;
   }
-  if (!isAlignedToFrame(inValue) || !isAlignedToFrame(outValue) || !isAlignedToFrame(startValue)) {
-    return null;
-  }
-  if (startValue < 0) return null;
+  const inTick = rules.tickOf(inValue);
+  const outTick = rules.tickOf(outValue);
+  const startTick = rules.tickOf(startValue);
+  if (inTick === null || outTick === null || startTick === null) return null;
+  if (startTick < 0) return null;
 
-  const inTick = timelineTicks(inValue);
-  const outTick = timelineTicks(outValue);
-  if (inTick < 0 || outTick - inTick < 1) return null;
-  const sourceTicks = Math.floor(source.duration * TIMELINE_FPS + TICK_EPSILON);
-  if (outTick > sourceTicks) return null;
+  if (inTick < 0 || outTick - inTick < rules.minDurationTicks) return null;
+  if (outTick > rules.sourceOutTick(source.duration)) return null;
 
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
@@ -780,6 +897,7 @@ function audioClipsDoNotOverlap(
 function parseTrack(
   value: unknown,
   ctx: { ids: Set<string>; sourceById: Map<string, TimelineSource> },
+  rules: TimelineParseTimeRules,
 ): TimelineTrack | null {
   if (!isRecord(value)) return null;
   const id = value.id;
@@ -814,7 +932,7 @@ function parseTrack(
   if (value.kind === "video") {
     const clips: TimelineVisualClip[] = [];
     for (const rawClip of value.clips) {
-      const clip = parseVisualClip(rawClip, ctx);
+      const clip = parseVisualClip(rawClip, ctx, rules);
       if (!clip) return null;
       clips.push(clip);
     }
@@ -825,7 +943,7 @@ function parseTrack(
 
   const clips: TimelineAudioClip[] = [];
   for (const rawClip of value.clips) {
-    const clip = parseAudioClip(rawClip, ctx);
+    const clip = parseAudioClip(rawClip, ctx, rules);
     if (!clip) return null;
     clips.push(clip);
   }
@@ -833,16 +951,11 @@ function parseTrack(
   return { ...common, kind: "audio", clips };
 }
 
-/**
- * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
- * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
- * v6 是唯一接受版本；v5 及更早文档整包拒绝，不做迁移。
- */
-export function parseTimelineData(value: unknown): TimelineParseResult {
-  if (!isRecord(value)) return { ok: false, reason: "shape" };
-  if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
-  const input = value;
-  if (input.fps !== TIMELINE_FPS) return { ok: false, reason: "fps" };
+function parseTimelineDocument(
+  input: Record<string, unknown>,
+  rules: TimelineParseTimeRules,
+  fps: TimelineFrameRate,
+): TimelineParseResult {
   if (!isTimelinePresetSize(input.width, input.height)) return { ok: false, reason: "preset" };
   if (!isByteLimitedText(input.label, TIMELINE_MAX_LABEL_BYTES)) return { ok: false, reason: "label" };
   if (!Array.isArray(input.sources)) {
@@ -865,7 +978,7 @@ export function parseTimelineData(value: unknown): TimelineParseResult {
   let primaryCount = 0;
   let clipCount = 0;
   for (const rawTrack of input.tracks) {
-    const track = parseTrack(rawTrack, ctx);
+    const track = parseTrack(rawTrack, ctx, rules);
     if (!track) return { ok: false, reason: "tracks" };
     if (track.kind === "video" && track.role === "primary") primaryCount += 1;
     clipCount += track.clips.length;
@@ -884,11 +997,41 @@ export function parseTimelineData(value: unknown): TimelineParseResult {
     label: input.label,
     width: input.width as number,
     height: input.height as number,
-    fps: TIMELINE_FPS,
+    fps: { numerator: fps.numerator, denominator: fps.denominator },
     sources,
     tracks,
   };
   return { ok: true, data };
+}
+
+/**
+ * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
+ * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
+ * v7 是唯一写出版本；v6 文档无损迁移为 v7，v5 及更早整包拒绝。
+ */
+export function parseTimelineData(value: unknown): TimelineParseResult {
+  if (!isRecord(value)) return { ok: false, reason: "shape" };
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V6) return migrateTimelineDataV6(value);
+  if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  return parseTimelineDocument(value, TIMELINE_V7_TIME_RULES, fps);
+}
+
+/**
+ * v6 -> v7：先按 v6 的 30fps 帧网格校验（含源时长上界），再把版本与 `fps`
+ * 改为 v7 形态并重走完整 v7 解析。迁移不改写任何时间数值。
+ */
+function migrateTimelineDataV6(value: Record<string, unknown>): TimelineParseResult {
+  if (value.fps !== 30) return { ok: false, reason: "fps" };
+  const v6Result = parseTimelineDocument(value, TIMELINE_V6_TIME_RULES, TIMELINE_DEFAULT_FRAME_RATE);
+  if (!v6Result.ok) return v6Result;
+  const migrated: Record<string, unknown> = {
+    ...value,
+    schemaVersion: TIMELINE_SCHEMA_VERSION,
+    fps: { numerator: TIMELINE_DEFAULT_FRAME_RATE.numerator, denominator: TIMELINE_DEFAULT_FRAME_RATE.denominator },
+  };
+  return parseTimelineData(migrated);
 }
 
 /** 新建时间线 id（source / track / clip 共用，文档内唯一由 parseTimelineData 保证） */
@@ -926,7 +1069,7 @@ export function createEmptyTimelineData(label = ""): TimelineNodeData {
     label,
     width: 1920,
     height: 1080,
-    fps: TIMELINE_FPS,
+    fps: createDefaultTimelineFrameRate(),
     sources: [],
     tracks: [createTimelineTrack("video", undefined, "primary"), createTimelineTrack("audio")],
   };
@@ -990,7 +1133,7 @@ export function compositeDurationTicks(data: TimelineNodeData): number {
 }
 
 export function compositeDuration(data: TimelineNodeData): number {
-  return compositeDurationTicks(data) / TIMELINE_FPS;
+  return timelineSeconds(compositeDurationTicks(data));
 }
 
 /** 时间线卡片/Explorer 行共用的只读摘要（只接受已解析文档） */

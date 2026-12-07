@@ -6,7 +6,7 @@
  *   解码到当前 `contain` 尺寸；轨道自底向上绘制，透明层叠加，最终黑底；
  * - 音频按 5 秒采样块用 `OfflineAudioContext` 混音，每个块（含全静音块）都
  *   渲染为恰好该块长度的 buffer；纯图片时间线生成等长静音 AAC 轨；
- * - 输出固定 H.264 + AAC、30 fps、fastStart，体积预估只作提示、不阻断；
+ * - 输出固定 H.264 + AAC、fastStart，视频帧率取文档帧率，体积预估只作提示、不阻断；
  *   取消/失败显式释放迭代器、Input、Output 与图片缓存。
  */
 import {
@@ -44,11 +44,12 @@ import {
   clipEnd,
   isTrackHidden,
   sourceTimeAt,
-  TIMELINE_FPS,
   type TimelineImageSource,
   timelineLayout,
   type TimelineNodeData,
+  timelineSeconds,
   type TimelineSource,
+  timelineTicks,
   type TimelineVideoSource,
   type TimelineVideoTrackLayout,
   type TimelineVisualClipLayout,
@@ -170,6 +171,7 @@ function ensureAacEncoder(): Promise<void> {
 export async function checkTimelineExportSupport(
   width: number,
   height: number,
+  frameRate: number,
 ): Promise<TimelineExportResolution[]> {
   await ensureAacEncoder();
   const [audioOk, videoTiers] = await Promise.all([
@@ -182,7 +184,12 @@ export async function checkTimelineExportSupport(
         const dims = timelineExportDimensions(width, height, resolution);
         const ok = await canEncodeVideo(
           "avc",
-          timelineVideoCapabilityOptions(dims.width, dims.height, timelineExportBitrate(resolution)),
+          timelineVideoCapabilityOptions(
+            dims.width,
+            dims.height,
+            frameRate,
+            timelineExportBitrate(resolution),
+          ),
         );
         return ok ? resolution : null;
       }),
@@ -206,7 +213,7 @@ export async function prepareTimelineExport(
   const [videoOk, audioOk] = await Promise.all([
     canEncodeVideo(
       "avc",
-      timelineVideoCapabilityOptions(plan.width, plan.height, plan.videoBitrate),
+      timelineVideoCapabilityOptions(plan.width, plan.height, plan.frameRate, plan.videoBitrate),
     ),
     canEncodeAudio("aac", {
       sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
@@ -431,21 +438,23 @@ async function renderVideo(
   try {
     for (let frame = 0; frame < plan.frameCount; frame += 1) {
       throwIfAborted(opts.signal);
-      const time = frame / TIMELINE_FPS;
+      const time = frame / plan.frameRate;
+      // 片段区间以 1/120000 秒 tick 表达；逐帧推进游标前把帧号换成同一个时间基。
+      const frameTick = timelineTicks(time);
       ctx.save();
       ctx.globalCompositeOperation = "source-over";
       ctx.clearRect(0, 0, plan.width, plan.height);
       ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, plan.width, plan.height);
 
-      // 帧号即 30 fps 下的 tick；片段时间区间预先算好，逐帧只推进每轨游标
+      // 片段时间区间预先算好，逐帧只推进每轨游标
       for (const trackLayout of videoTracks) {
         const track = trackLayout.track;
         const clips = trackLayout.clips;
         let index = cursors.get(track.id) ?? 0;
-        while (index < clips.length && frame >= clips[index].endTick) index += 1;
+        while (index < clips.length && frameTick >= clips[index].endTick) index += 1;
         cursors.set(track.id, index);
-        const clipLayout = index < clips.length && frame >= clips[index].startTick
+        const clipLayout = index < clips.length && frameTick >= clips[index].startTick
           ? clips[index]
           : null;
         if (!clipLayout) {
@@ -496,7 +505,7 @@ async function renderVideo(
           if (next.done) {
             // 迭代在片段区间结束前耗尽：容器标称时长大于实际可解码时长，
             // 按源截断阻断，不得静默渲染黑帧（10.13.1）。
-            if (time < clipLayout.endTick / TIMELINE_FPS) {
+            if (time < timelineSeconds(clipLayout.endTick)) {
               throw new TimelineExportError("source-truncated", state.source.label);
             }
             state.current = null;
@@ -526,7 +535,7 @@ async function renderVideo(
       imageCache.setPinned(activeImageKeys);
       imageCache.pruneUnpinned();
 
-      await videoSource.add(frame / TIMELINE_FPS, 1 / TIMELINE_FPS);
+      await videoSource.add(frame / plan.frameRate, 1 / plan.frameRate);
       opts.onProgress?.(((frame + 1) / plan.frameCount) * 80);
     }
     videoSource.close();
@@ -644,8 +653,8 @@ async function renderAudioChunk(
   const audible = plan.audioClips.filter((entry) => {
     // 片段音量是 dB，负值是正常衰减不是静音；静音只看轨道/片段 muted。
     if (entry.track.muted || entry.clip.muted === true) return false;
-    const start = entry.layout.startTick / TIMELINE_FPS;
-    const end = start + entry.layout.durationTicks / TIMELINE_FPS;
+    const start = timelineSeconds(entry.layout.startTick);
+    const end = start + timelineSeconds(entry.layout.durationTicks);
     return start < chunkEnd && end > chunkStart;
   });
 
@@ -669,7 +678,7 @@ async function renderAudioChunk(
     const sink = sinkOf(entry);
     if (!sink) throw new TimelineExportError("source-decode", source.label);
     // 视频源片段的音频也按派生起点绝对定位（可视轨没有存储 start）
-    const clipStart = entry.layout.startTick / TIMELINE_FPS;
+    const clipStart = timelineSeconds(entry.layout.startTick);
     const clipEndTime = clipEnd(entry.layout);
     const windowStart = Math.max(chunkStart, clipStart);
     const windowEnd = Math.min(chunkEnd, clipEndTime);
@@ -798,7 +807,7 @@ export async function renderTimelineExport(
       format: new Mp4OutputFormat({ fastStart: "in-memory" }),
       target,
     });
-    output.addVideoTrack(videoSource, { frameRate: TIMELINE_FPS });
+    output.addVideoTrack(videoSource, { frameRate: plan.frameRate });
     output.addAudioTrack(audioSource);
     await output.start();
 

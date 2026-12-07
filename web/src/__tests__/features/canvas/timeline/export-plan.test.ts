@@ -11,12 +11,13 @@ import {
   timelineExportFrameCount,
 } from "@/features/canvas/timeline/export/plan";
 import {
+  createDefaultTimelineFrameRate,
   createEmptyTimelineData,
   createTimelineClipTransform,
   hasVisualClip,
   parseTimelineData,
-  TIMELINE_FPS,
   TIMELINE_SCHEMA_VERSION,
+  TIMELINE_TICKS_PER_SECOND,
   type TimelineAudioClip,
   type TimelineAudioSource,
   type TimelineAudioTrack,
@@ -89,7 +90,7 @@ function makeData(
     label: "",
     width: 1920,
     height: 1080,
-    fps: TIMELINE_FPS,
+    fps: createDefaultTimelineFrameRate(),
     sources,
     tracks,
   };
@@ -140,7 +141,9 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
     const plan = planOf(data);
     // 可视轨总时长 10s，音频终点 12 + 5 = 17s
     expect(plan.duration).toBe(17);
-    expect(plan.frameCount).toBe(17 * TIMELINE_FPS);
+    expect(plan.frameCount).toBe(17 * 30);
+    expect(plan.fps).toEqual({ numerator: 30, denominator: 1 });
+    expect(plan.frameRate).toBe(30);
   });
 
   it("visualClips 使用持久化 start，audioClips 使用存储 start", () => {
@@ -161,13 +164,13 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
     expect(plan.visualClips.map((entry) => [entry.clip.id, entry.layout.startTick])).toEqual([
       ["v1", 0],
       // v3 可视片段使用持久化绝对起点，与源内入点 in=2 无关
-      ["v2", 4 * TIMELINE_FPS],
+      ["v2", 4 * TIMELINE_TICKS_PER_SECOND],
     ]);
     expect(plan.visualClips[0].clip.start).toBe(0);
 
     expect(plan.audioClips).toHaveLength(1);
     expect(plan.audioClips[0].clip.id).toBe("a1");
-    expect(plan.audioClips[0].layout.startTick).toBe(10 * TIMELINE_FPS);
+    expect(plan.audioClips[0].layout.startTick).toBe(10 * TIMELINE_TICKS_PER_SECOND);
     expect(plan.duration).toBe(13);
   });
 
@@ -189,8 +192,8 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
     expect(second?.track.kind).toBe("video");
     expect(second?.source).toMatchObject({ kind: "video", hasAudio: true });
     // 第二段派生起点 5s，而不是任何存储字段
-    expect(second?.layout.startTick).toBe(5 * TIMELINE_FPS);
-    expect(second?.layout.endTick).toBe(13 * TIMELINE_FPS);
+    expect(second?.layout.startTick).toBe(5 * TIMELINE_TICKS_PER_SECOND);
+    expect(second?.layout.endTick).toBe(13 * TIMELINE_TICKS_PER_SECOND);
     expect(plan.duration).toBe(13);
   });
 
@@ -208,7 +211,7 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
     const before = planOf(data);
     expect(before.audioClips.map((entry) => [entry.clip.id, entry.layout.startTick])).toEqual([
       ["v1", 0],
-      ["v2", 4 * TIMELINE_FPS],
+      ["v2", 4 * TIMELINE_TICKS_PER_SECOND],
     ]);
     expect(before.duration).toBe(10);
 
@@ -220,7 +223,7 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
     const after = planOf(moved.data);
     expect(after.audioClips.map((entry) => [entry.clip.id, entry.layout.startTick])).toEqual([
       ["v2", 0],
-      ["v1", 6 * TIMELINE_FPS],
+      ["v1", 6 * TIMELINE_TICKS_PER_SECOND],
     ]);
     expect(after.duration).toBe(before.duration);
     expect(after.frameCount).toBe(before.frameCount);
@@ -271,10 +274,16 @@ describe("导出计划失败原因与体积/分块 helper", () => {
     expect(timelineExportDimensions(1440, 1080, "720p")).toEqual({ width: 960, height: 720 });
     expect(timelineExportDimensions(1620, 1080, "720p")).toEqual({ width: 1080, height: 720 });
 
-    expect(timelineExportFrameCount(0)).toBe(1);
-    expect(timelineExportFrameCount(10)).toBe(300);
-    expect(timelineExportFrameCount(1 / TIMELINE_FPS)).toBe(1);
-    expect(timelineExportFrameCount(10.001)).toBe(301);
+    const fps30 = createDefaultTimelineFrameRate();
+    const fps24 = { numerator: 24, denominator: 1 } as const;
+    const fps60 = { numerator: 60, denominator: 1 } as const;
+    expect(timelineExportFrameCount(0, fps30)).toBe(1);
+    expect(timelineExportFrameCount(10, fps30)).toBe(300);
+    expect(timelineExportFrameCount(1 / 30, fps30)).toBe(1);
+    expect(timelineExportFrameCount(10.001, fps30)).toBe(301);
+    expect(timelineExportFrameCount(10, fps24)).toBe(240);
+    expect(timelineExportFrameCount(10.001, fps24)).toBe(241);
+    expect(timelineExportFrameCount(10, fps60)).toBe(600);
 
     // 10 秒：1080p 视频 3.5 Mbps、720p 2.5 Mbps，另加音频与 2 MB 容器/编码余量
     expect(estimateTimelineExportBytes(10, "1080p")).toBe(6_632_152);

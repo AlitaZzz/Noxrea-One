@@ -9,18 +9,19 @@ import {
   cloneTimelineData,
   compositeDuration,
   compositeDurationTicks,
+  createDefaultTimelineFrameRate,
   createEmptyTimelineData,
   createTimelineClipTransform,
   firstVisualClip,
-  floorToFrame,
+  floorToTick,
+  frameRateToNumber,
   hasVisualClip,
   nearestTimelinePreset,
   parseTimelineData,
   quantizeFrame,
   sourceMap,
   sourceTimeAt,
-  TIMELINE_FPS,
-  TIMELINE_FRAME,
+  TIMELINE_DEFAULT_FRAME_RATE,
   TIMELINE_MAX_CLIPS,
   TIMELINE_PRESETS,
   TIMELINE_SCHEMA_VERSION,
@@ -32,6 +33,7 @@ import {
   timelineLayout,
   type TimelineNodeData,
   type TimelineParseFailure,
+  timelineTicksPerFrame,
   type TimelineTrack,
   timelineTrackNameFrom,
   type TimelineVideoSource,
@@ -137,7 +139,7 @@ function makeData(
     label: "",
     width: 1920,
     height: 1080,
-    fps: 30,
+    fps: createDefaultTimelineFrameRate(),
     sources,
     tracks: normalized,
     ...overrides,
@@ -232,22 +234,55 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason(withAudioHidden, "tracks");
   });
 
-  it("新建文档写 schemaVersion 6，只接受 v6，v5 及更早版本整包拒绝", () => {
+  it("新建文档写 schemaVersion 7，接受 v7，v5 及更早版本整包拒绝", () => {
     const data = createEmptyTimelineData("我的时间线");
-    expect(TIMELINE_SCHEMA_VERSION).toBe(6);
-    expect(data.schemaVersion).toBe(6);
+    expect(TIMELINE_SCHEMA_VERSION).toBe(7);
+    expect(data.schemaVersion).toBe(7);
+    expect(data.fps).toEqual({ numerator: 30, denominator: 1 });
 
     const parsed = parseTimelineData(data);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.data.schemaVersion).toBe(6);
+    expect(parsed.data.schemaVersion).toBe(7);
     expect(parsed.data.tracks.map((track) => track.kind)).toEqual(["video", "audio"]);
     expect(parsed.data.tracks[0]).toMatchObject({ kind: "video", role: "primary" });
     expect(parsed.data.label).toBe("我的时间线");
 
-    for (const version of [5, 4, 3, 1, 0, "6", null]) {
+    for (const version of [8, 5, 4, 3, 1, 0, "7", null]) {
       expectRejectedWithReason({ ...data, schemaVersion: version }, "version");
     }
+  });
+
+  it("v6 文档读取时无损迁移为 v7，片段时间与布局保持", () => {
+    const v7 = makeData([videoSource()], [videoTrack([videoClip({ out: 1 / 30 })])]);
+    const v6 = { ...v7, schemaVersion: 6, fps: 30 } as unknown as TimelineNodeData;
+    const parsed = parseTimelineData(v6);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.schemaVersion).toBe(7);
+    expect(parsed.data.fps).toEqual({ numerator: 30, denominator: 1 });
+    const clip = parsed.data.tracks[0];
+    if (clip.kind !== "video") throw new Error("track kind");
+    expect(clip.clips[0]).toMatchObject({ start: 0, in: 0, out: 1 / 30 });
+    expect(trackClipLayouts(clip, sourceMap(parsed.data.sources))).toMatchObject([
+      { startTick: 0, endTick: 4000 },
+    ]);
+
+    // 迁移结果重新解析仍为 v7，数值不再变化
+    const reparsed = parseTimelineData(parsed.data);
+    expect(reparsed.ok).toBe(true);
+    if (!reparsed.ok) return;
+    expect(reparsed.data.schemaVersion).toBe(7);
+    expect(reparsed.data.fps).toEqual({ numerator: 30, denominator: 1 });
+
+    // v6 仍按 1/30 秒帧网格校验；非帧对齐时间拒绝
+    const misaligned = {
+      ...v7,
+      schemaVersion: 6,
+      fps: 30,
+      tracks: [videoTrack([videoClip({ start: 0.01, out: 1 / 30 })])],
+    } as unknown as TimelineNodeData;
+    expectRejectedWithReason(misaligned, "tracks");
   });
 
   it("视频源必须持久化正整数显示宽高", () => {
@@ -432,8 +467,8 @@ describe("parseTimelineData", () => {
         layout.endTick,
       ]),
     ).toEqual([
-      [0, 90],
-      [90, 240],
+      [0, 360000],
+      [360000, 960000],
     ]);
   });
 
@@ -572,7 +607,7 @@ describe("parseTimelineData", () => {
     );
   });
 
-  it("拒绝未对齐时间、越界与过短片段", () => {
+  it("拒绝非 tick 对齐时间、越界与零长度片段；v7 解析不要求项目帧对齐", () => {
     const video = videoSource();
     const build = (clip: Record<string, unknown>) =>
       makeData([video], [videoTrack([{
@@ -581,21 +616,30 @@ describe("parseTimelineData", () => {
         blendMode: "normal",
         ...clip,
       } as unknown as TimelineVisualClip])]);
-    expectRejectedWithReason(build({ id: "c1", sourceId: video.id, start: 0, in: 0.01, out: 1, volume: 1 }), "tracks");
+    expectRejectedWithReason(
+      build({ id: "c1", sourceId: video.id, start: 0, in: 1 / 7000, out: 1, volume: 1 }),
+      "tracks",
+    );
     expectRejectedWithReason(build({ id: "c1", sourceId: video.id, start: 0, in: 0, out: 10.1, volume: 1 }), "tracks");
     expectRejectedWithReason(
-      build({ id: "c1", sourceId: video.id, start: 0, in: 0, out: TIMELINE_FRAME / 2, volume: 1 }),
+      build({ id: "c1", sourceId: video.id, start: 0, in: 0, out: 0, volume: 1 }),
       "tracks",
     );
     expectRejectedWithReason(
-      build({ id: "c1", sourceId: video.id, in: 0, out: TIMELINE_FRAME, volume: 1 }),
+      build({ id: "c1", sourceId: video.id, in: 0, out: 1 / 30, volume: 1 }),
       "tracks",
     );
     expectRejectedWithReason(
-      build({ id: "c1", sourceId: video.id, start: -1, in: 0, out: TIMELINE_FRAME, volume: 1 }),
+      build({ id: "c1", sourceId: video.id, start: -1, in: 0, out: 1 / 30, volume: 1 }),
       "tracks",
     );
-    expect(parseTimelineData(build({ id: "c1", sourceId: video.id, start: 0, in: 0, out: TIMELINE_FRAME, volume: 1 })).ok).toBe(true);
+    // 短于 1 个项目帧（1/30 秒）但 ≥ 1 tick 的片段在 v7 合法（规则 3.3）
+    expect(parseTimelineData(
+      build({ id: "c1", sourceId: video.id, start: 0, in: 0, out: 1 / 60, volume: 1 }),
+    ).ok).toBe(true);
+    expect(parseTimelineData(
+      build({ id: "c1", sourceId: video.id, start: 0, in: 0, out: 1 / 30, volume: 1 }),
+    ).ok).toBe(true);
   });
 
   it("覆盖轨允许空隙但拒绝重叠，主轨必须连续", () => {
@@ -626,7 +670,7 @@ describe("parseTimelineData", () => {
     expect(trackClipLayouts(overlay, sourceMap(parsed.data.sources)).map((layout) => [
       layout.startTick,
       layout.endTick,
-    ])).toEqual([[120, 180]]);
+    ])).toEqual([[480000, 720000]]);
   });
 
   it("图片片段要求 in=0、out≥1 帧、volume=0 dB 且不能静音", () => {
@@ -878,6 +922,10 @@ describe("parseTimelineData", () => {
   it("拒绝非法 fps 与预设", () => {
     const base = createEmptyTimelineData();
     expectRejectedWithReason({ ...base, fps: 25 }, "fps");
+    expectRejectedWithReason({ ...base, fps: { numerator: 50, denominator: 1 } }, "fps");
+    expectRejectedWithReason({ ...base, fps: { numerator: 60, denominator: 2 } }, "fps");
+    expect(parseTimelineData({ ...base, fps: { numerator: 25, denominator: 1 } }).ok).toBe(true);
+    expectRejectedWithReason({ ...base, fps: { numerator: 0, denominator: 1 } }, "fps");
     expectRejectedWithReason({ ...base, width: 1000, height: 1000 }, "preset");
   });
 
@@ -901,7 +949,7 @@ describe("parseTimelineData", () => {
         build([
           videoClip({ id: "c1", in: 0, out: 90 }),
           videoClip({ id: "c2", start: 90, in: 0, out: 90 }),
-          videoClip({ id: "c3", start: 180, in: 0, out: TIMELINE_FRAME }),
+          videoClip({ id: "c3", start: 180, in: 0, out: 1 / 30 }),
         ]),
       ).ok,
     ).toBe(true);
@@ -914,7 +962,7 @@ describe("parseTimelineData", () => {
     );
   });
 
-  it("音频片段 start 需帧对齐、非负且源内区间合法，无 180 秒上限", () => {
+  it("音频片段 start 需 tick 对齐、非负且源内区间合法，无 180 秒上限", () => {
     const audio = audioSource({ duration: 200 });
     const build = (clips: TimelineAudioClip[]) => makeData([audio], [audioTrack(clips)]);
     expect(
@@ -923,12 +971,16 @@ describe("parseTimelineData", () => {
     expect(
       parseTimelineData(build([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 1, start: 179 })])).ok,
     ).toBe(true);
+    // v7 解析只要求 tick 对齐，不要求项目帧对齐（规则 3.3）
+    expect(
+      parseTimelineData(build([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 1, start: 0.01 })])).ok,
+    ).toBe(true);
     expectRejectedWithReason(
       build([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 1, start: -1 })]),
       "tracks",
     );
     expectRejectedWithReason(
-      build([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 1, start: 0.01 })]),
+      build([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 1, start: 1 / 7000 })]),
       "tracks",
     );
     expectRejectedWithReason(
@@ -997,14 +1049,14 @@ describe("布局与时间换算 helper", () => {
     if (track.kind !== "video") throw new Error("fixture track kind");
     const [firstClip, imageClip] = track.clips;
     expect(clipDuration(firstClip, layoutVideo)).toBe(4);
-    expect(clipDurationTicks(firstClip, layoutVideo)).toBe(120);
+    expect(clipDurationTicks(firstClip, layoutVideo)).toBe(480000);
     expect(clipDuration(imageClip, layoutImage)).toBe(4);
-    expect(clipDurationTicks(imageClip, layoutImage)).toBe(120);
+    expect(clipDurationTicks(imageClip, layoutImage)).toBe(480000);
 
     const audioTrackData = data.tracks[2];
     if (audioTrackData.kind !== "audio") throw new Error("fixture track kind");
     expect(clipDuration(audioTrackData.clips[0], layoutAudio)).toBe(3);
-    expect(clipDurationTicks(audioTrackData.clips[0], layoutAudio)).toBe(90);
+    expect(clipDurationTicks(audioTrackData.clips[0], layoutAudio)).toBe(360000);
   });
 
   it("主轨从 0 开始首尾相接，覆盖轨按持久化 start 允许空隙", () => {
@@ -1015,21 +1067,22 @@ describe("布局与时间换算 helper", () => {
     }
 
     expect(primaryTrack.track.role).toBe("primary");
-    expect(primaryTrack.clips.map((clip) => clip.startTick)).toEqual([0, 120, 240]);
-    expect(primaryTrack.clips.map((clip) => clip.endTick)).toEqual([120, 240, 300]);
-    expect(primaryTrack.durationTicks).toBe(300);
+    expect(primaryTrack.clips.map((clip) => clip.startTick)).toEqual([0, 480000, 960000]);
+    expect(primaryTrack.clips.map((clip) => clip.endTick)).toEqual([480000, 960000, 1200000]);
+    expect(primaryTrack.durationTicks).toBe(1200000);
     for (let index = 1; index < primaryTrack.clips.length; index += 1) {
       expect(primaryTrack.clips[index].startTick).toBe(primaryTrack.clips[index - 1].endTick);
     }
 
     // 覆盖轨保留 2 秒前置空隙与 2 秒内部空隙
     expect(overlayTrack.track.role).toBe("overlay");
-    expect(overlayTrack.clips[0].startTick).toBe(180);
-    expect(overlayTrack.durationTicks).toBe(240);
+    expect(overlayTrack.clips[0].startTick).toBe(720000);
+    // durationTicks 为轨内最大 endTick：覆盖轨片段 6s 起、2s 长 → 8s
+    expect(overlayTrack.durationTicks).toBe(960000);
 
     const direct = trackClipLayouts(primaryTrack.track, sourceMap(data.sources));
-    expect(direct.map((clip) => clip.startTick)).toEqual([0, 120, 240]);
-    expect(direct.map((clip) => clip.endTick)).toEqual([120, 240, 300]);
+    expect(direct.map((clip) => clip.startTick)).toEqual([0, 480000, 960000]);
+    expect(direct.map((clip) => clip.endTick)).toEqual([480000, 960000, 1200000]);
   });
 
   it("音频片段布局使用存储 start", () => {
@@ -1038,14 +1091,14 @@ describe("布局与时间换算 helper", () => {
     if (audioLayout.kind !== "audio") throw new Error("fixture track kind");
 
     expect(audioLayout.clips.map((clip) => [clip.startTick, clip.endTick])).toEqual([
-      [300, 390],
-      [60, 90],
+      [1200000, 1560000],
+      [240000, 360000],
     ]);
-    expect(audioLayout.durationTicks).toBe(390);
+    expect(audioLayout.durationTicks).toBe(1560000);
 
     const [firstAudio, secondAudio] = audioLayout.clips;
     expect(clipEnd(firstAudio)).toBe(13);
-    expect(firstAudio.endTick).toBe(390);
+    expect(firstAudio.endTick).toBe(1560000);
     expect(sourceTimeAt(firstAudio, 11)).toBe(1);
     expect(clipContainsTime(firstAudio, 10)).toBe(true);
     expect(clipContainsTime(firstAudio, 13)).toBe(false);
@@ -1055,7 +1108,7 @@ describe("布局与时间换算 helper", () => {
 
   it("合成时长取所有视频/音频片段 start + duration 的最大值", () => {
     // 主轨终点 10 秒，覆盖轨终点 8 秒，音频 a1 终点 13 秒
-    expect(compositeDurationTicks(data)).toBe(390);
+    expect(compositeDurationTicks(data)).toBe(1560000);
     expect(compositeDuration(data)).toBe(13);
 
     // 覆盖轨尾部空隙计入合成时长
@@ -1089,8 +1142,8 @@ describe("布局与时间换算 helper", () => {
     expect(cover?.clip.id).toBe("c4");
     expect(cover?.trackIndex).toBe(1);
     expect(cover?.clipIndex).toBe(0);
-    expect(cover?.startTick).toBe(180);
-    expect(cover?.durationTicks).toBe(60);
+    expect(cover?.startTick).toBe(720000);
+    expect(cover?.durationTicks).toBe(240000);
     expect(hasVisualClip(data)).toBe(true);
 
     const twoOverlays = makeData(
@@ -1134,7 +1187,7 @@ describe("布局与时间换算 helper", () => {
     const [firstClip, imageClip, thirdClip] = track.clips;
 
     expect(clipEnd(firstClip)).toBe(4);
-    expect(firstClip.endTick).toBe(120);
+    expect(firstClip.endTick).toBe(480000);
     expect(clipEnd(thirdClip)).toBe(10);
 
     expect(sourceTimeAt(firstClip, 1.5)).toBe(3.5);
@@ -1152,12 +1205,14 @@ describe("布局与时间换算 helper", () => {
     expect(clipContainsTime(thirdClip, 10)).toBe(false);
   });
 
-  it("quantizeFrame / floorToFrame 对齐 1/fps", () => {
-    expect(TIMELINE_FPS).toBe(30);
-    expect(TIMELINE_FRAME).toBeCloseTo(1 / 30, 10);
-    expect(quantizeFrame(1.02)).toBeCloseTo(31 / 30, 10);
-    expect(floorToFrame(1.02)).toBeCloseTo(1, 10);
-    expect(floorToFrame(1 / 30)).toBeCloseTo(1 / 30, 10);
+  it("quantizeFrame / floorToTick 对齐项目帧与 1/120000 秒 tick", () => {
+    expect(frameRateToNumber(TIMELINE_DEFAULT_FRAME_RATE)).toBe(30);
+    expect(timelineTicksPerFrame(TIMELINE_DEFAULT_FRAME_RATE)).toBe(4000);
+    expect(quantizeFrame(1.02, TIMELINE_DEFAULT_FRAME_RATE)).toBeCloseTo(31 / 30, 10);
+    expect(floorToTick(1.02)).toBeCloseTo(1.02, 10);
+    expect(floorToTick(1 / 30)).toBeCloseTo(1 / 30, 10);
+    expect(floorToTick(1.0200001)).toBeCloseTo(1.02, 10);
+    expect(quantizeFrame(0.02, { numerator: 24, denominator: 1 })).toBeCloseTo(0, 10);
   });
 
   it("label/轨道名按字符与字节双重截断", () => {

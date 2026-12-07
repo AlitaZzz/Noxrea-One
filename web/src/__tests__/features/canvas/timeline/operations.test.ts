@@ -6,8 +6,8 @@ import {
   createTimelineClipTransform,
   parseTimelineData,
   sourceMap,
-  TIMELINE_FPS,
   TIMELINE_MAX_CLIPS,
+  TIMELINE_TICKS_PER_SECOND,
   type TimelineClipLayout,
   type TimelineNodeData,
   trackClipLayouts,
@@ -114,7 +114,7 @@ function layoutsOf(data: TimelineNodeData, trackId: string): TimelineClipLayout[
 }
 
 function startSeconds(data: TimelineNodeData, trackId: string): number[] {
-  return layoutsOf(data, trackId).map((layout) => layout.startTick / TIMELINE_FPS);
+  return layoutsOf(data, trackId).map((layout) => layout.startTick / TIMELINE_TICKS_PER_SECOND);
 }
 
 function durationTicksOf(data: TimelineNodeData, trackId: string): number {
@@ -352,7 +352,7 @@ describe("可视片段换位", () => {
       },
     ]);
     expect(startSeconds(moved.data, videoTrackId)).toEqual([0, 10, 20]);
-    expect(durationTicksOf(moved.data, videoTrackId)).toBe(900);
+    expect(durationTicksOf(moved.data, videoTrackId)).toBe(30 * TIMELINE_TICKS_PER_SECOND);
     expect(compositeDuration(moved.data)).toBe(30);
     // 返回新文档与新数组，不改写入参或共享快照（10.11.2.8）
     expect(muted.data).toEqual(before);
@@ -429,7 +429,7 @@ describe("可视轨涟漪裁剪", () => {
     expect(clipsOf(left.data, videoTrackId)[0]).toMatchObject({ in: 2, out: 10 });
     expect(clipsOf(left.data, videoTrackId)[0].start).toBe(0);
     expect(startSeconds(left.data, videoTrackId)).toEqual([0, 8, 18]);
-    expect(durationTicksOf(left.data, videoTrackId)).toBe(840);
+    expect(durationTicksOf(left.data, videoTrackId)).toBe(28 * TIMELINE_TICKS_PER_SECOND);
     expectValid(left.data);
   });
 
@@ -493,7 +493,10 @@ describe("可视轨涟漪裁剪", () => {
     });
     expect(
       layoutsOf(extended.data, overlayId).find((layout) => layout.clip.id === second.clipId),
-    ).toMatchObject({ startTick: 180, endTick: 390 });
+    ).toMatchObject({
+      startTick: 6 * TIMELINE_TICKS_PER_SECOND,
+      endTick: 13 * TIMELINE_TICKS_PER_SECOND,
+    });
 
     // 前一片段终点为 5 秒：继续左拖钳制到 5 秒，再拖为无操作
     const blocked = expectOk(trimClip(second.data, overlayId, second.clipId, "left", -5));
@@ -507,12 +510,18 @@ describe("可视轨涟漪裁剪", () => {
     const shortened = expectOk(trimClip(second.data, overlayId, second.clipId, "left", 2));
     expect(
       layoutsOf(shortened.data, overlayId).find((layout) => layout.clip.id === second.clipId),
-    ).toMatchObject({ startTick: 300, endTick: 390 });
+    ).toMatchObject({
+      startTick: 10 * TIMELINE_TICKS_PER_SECOND,
+      endTick: 13 * TIMELINE_TICKS_PER_SECOND,
+    });
 
     const collapsed = expectOk(trimClip(second.data, overlayId, second.clipId, "left", 100));
     expect(
       layoutsOf(collapsed.data, overlayId).find((layout) => layout.clip.id === second.clipId),
-    ).toMatchObject({ startTick: 389, endTick: 390 });
+    ).toMatchObject({
+      startTick: 13 * TIMELINE_TICKS_PER_SECOND - 4000,
+      endTick: 13 * TIMELINE_TICKS_PER_SECOND,
+    });
     expectValid(extended.data);
     expectValid(shortened.data);
     expectValid(collapsed.data);
@@ -528,7 +537,10 @@ describe("可视轨涟漪裁剪", () => {
 
     const shortened = expectOk(trimClip(placed.data, overlayId, placed.clipId, "left", 2));
     expect(clipsOf(shortened.data, overlayId)[0]).toMatchObject({ start: 7, in: 2, out: 10 });
-    expect(layoutsOf(shortened.data, overlayId)[0]).toMatchObject({ startTick: 210, endTick: 450 });
+    expect(layoutsOf(shortened.data, overlayId)[0]).toMatchObject({
+      startTick: 7 * TIMELINE_TICKS_PER_SECOND,
+      endTick: 15 * TIMELINE_TICKS_PER_SECOND,
+    });
 
     const restored = expectOk(trimClip(shortened.data, overlayId, placed.clipId, "left", -2));
     expect(clipsOf(restored.data, overlayId)[0]).toMatchObject({ start: 5, in: 0, out: 10 });
@@ -601,7 +613,7 @@ describe("可视轨涟漪裁剪", () => {
     );
     expect(clipsOf(stretched.data, configured.videoTrackId)[0].out).toBe(10);
     expect(startSeconds(stretched.data, configured.videoTrackId)).toEqual([0, 10]);
-    expect(durationTicksOf(stretched.data, configured.videoTrackId)).toBe(20 * TIMELINE_FPS);
+    expect(durationTicksOf(stretched.data, configured.videoTrackId)).toBe(20 * TIMELINE_TICKS_PER_SECOND);
     expectValid(stretched.data);
   });
 
@@ -876,8 +888,8 @@ describe("播放头左右切（可视轨涟漪）", () => {
     const videoCut = expectOk(cutClipLeft(videoClip.data, videoOverlayId, videoClip.clipId, 9));
     expect(clipsOf(videoCut.data, videoOverlayId)[0]).toMatchObject({ start: 9, in: 4, out: 10 });
     expect(layoutsOf(videoCut.data, videoOverlayId)[0]).toMatchObject({
-      startTick: 270,
-      endTick: 450,
+      startTick: 9 * TIMELINE_TICKS_PER_SECOND,
+      endTick: 15 * TIMELINE_TICKS_PER_SECOND,
     });
     expectValid(videoCut.data);
 
@@ -890,8 +902,8 @@ describe("播放头左右切（可视轨涟漪）", () => {
     const imageCut = expectOk(cutClipLeft(imageClip.data, imageOverlayId, imageClip.clipId, 7));
     expect(clipsOf(imageCut.data, imageOverlayId)[0]).toMatchObject({ start: 7, in: 0, out: 3 });
     expect(layoutsOf(imageCut.data, imageOverlayId)[0]).toMatchObject({
-      startTick: 210,
-      endTick: 300,
+      startTick: 7 * TIMELINE_TICKS_PER_SECOND,
+      endTick: 10 * TIMELINE_TICKS_PER_SECOND,
     });
     expectValid(imageCut.data);
   });
@@ -1408,7 +1420,7 @@ describe("已有片段跨轨移动", () => {
       configured.videoTrackId,
       addedA.clipId,
       second.trackId,
-      { kind: "video", targetIndex: 0, start: addedALayout.startTick / TIMELINE_FPS },
+      { kind: "video", targetIndex: 0, start: addedALayout.startTick / TIMELINE_TICKS_PER_SECOND },
     ));
     expect(clipsOf(atStart.data, second.trackId).map((clip) => clip.id)).toEqual([
       addedA.clipId,
@@ -1662,16 +1674,16 @@ describe("多选批量操作", () => {
     const second = expectOk(addClip(first.data, configured.sourceId, overlayId, 4));
     const third = expectOk(addClip(second.data, configured.sourceId, overlayId, 12));
     const refs = [first.clipId, second.clipId].map((clipId) => ({ trackId: overlayId, clipId }));
-    const moved = expectOk(moveClips(third.data, refs, TIMELINE_FPS));
+    const moved = expectOk(moveClips(third.data, refs, TIMELINE_TICKS_PER_SECOND));
     expect(layoutsOf(moved.data, overlayId).map((layout) => [
       layout.clip.id,
-      layout.startTick / TIMELINE_FPS,
+      layout.startTick / TIMELINE_TICKS_PER_SECOND,
     ])).toEqual([
       [first.clipId, 1],
       [second.clipId, 5],
       [third.clipId, 12],
     ]);
-    expect(moveClips(third.data, refs, 11 * TIMELINE_FPS)).toEqual({ ok: false, reason: "overlap" });
+    expect(moveClips(third.data, refs, 11 * TIMELINE_TICKS_PER_SECOND)).toEqual({ ok: false, reason: "overlap" });
     expectValid(moved.data);
   });
 
@@ -1680,7 +1692,7 @@ describe("多选批量操作", () => {
     expect(moveClips(data, [
       { trackId: videoTrackId, clipId: ids[0] },
       { trackId: audioTrackId, clipId: ids[1] },
-    ], TIMELINE_FPS)).toEqual({ ok: false, reason: "track-missing" });
+    ], TIMELINE_TICKS_PER_SECOND)).toEqual({ ok: false, reason: "track-missing" });
     expect(moveClips(data, [{ trackId: videoTrackId, clipId: ids[0] }], 0.5)).toEqual({
       ok: false,
       reason: "invalid-time",
@@ -1766,9 +1778,9 @@ describe("多选批量操作", () => {
     }));
     const layouts = layoutsOf(moved.data, targetOverlayId);
     expect(layouts.find((layout) => layout.clip.id === firstId)?.startTick)
-      .toBe(40 * TIMELINE_FPS);
+      .toBe(40 * TIMELINE_TICKS_PER_SECOND);
     expect(layouts.find((layout) => layout.clip.id === secondId)?.startTick)
-      .toBe(43 * TIMELINE_FPS);
+      .toBe(43 * TIMELINE_TICKS_PER_SECOND);
     expectValid(moved.data);
   });
 
@@ -1804,7 +1816,7 @@ describe("多选批量操作", () => {
     expect(startSeconds(moved.data, targetOverlayId)).toEqual([0, 4]);
     expect(layoutsOf(moved.data, targetOverlayId).find(
       (layout) => layout.clip.id === blocker.clipId,
-    )?.startTick).toBe(4 * TIMELINE_FPS);
+    )?.startTick).toBe(4 * TIMELINE_TICKS_PER_SECOND);
     expectValid(moved.data);
   });
 

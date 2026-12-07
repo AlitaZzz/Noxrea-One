@@ -48,7 +48,6 @@ import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {
   createEmptyTimelineData,
   createTimelineClipTransform,
-  TIMELINE_FPS,
   type TimelineNodeData,
   type TimelineVideoTrack,
 } from "@/features/canvas/timeline/model";
@@ -78,7 +77,7 @@ function timelineData(): TimelineNodeData {
           sourceId: "source-image",
           start: 0,
           in: 0,
-          out: 2 * TIMELINE_FPS,
+          out: 60,
           volume: 0,
           transform: createTimelineClipTransform(),
           opacity: 1,

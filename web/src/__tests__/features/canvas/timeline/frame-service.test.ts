@@ -21,10 +21,11 @@ function budget(overrides: Partial<MemoryBudget> = {}): MemoryBudget {
 }
 
 describe("frame identity", () => {
-  it("quantizes source time to timeline frames and separates qualities", () => {
+  it("identifies frames by 1/120000 source-time tick and separates qualities", () => {
     const mediaId = "video:abc" as MediaId;
-    expect(frameTickOf(1.02)).toBe(31);
-    expect(frameKeyOf(mediaId, 1, "scrub").tick).toBe(30);
+    // 源时间键与项目帧率无关：1.02s 对应 122400 tick（规则 5.8）
+    expect(frameTickOf(1.02)).toBe(122400);
+    expect(frameKeyOf(mediaId, 1, "scrub").tick).toBe(120000);
     expect(frameKeyOf(mediaId, 1, "scrub")).not.toEqual(frameKeyOf(mediaId, 1, "exact"));
   });
 });

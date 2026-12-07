@@ -584,7 +584,7 @@ export class PlaybackEngine {
   }
 
   private frameIndexOf(time: number): number {
-    return Math.floor(time * this.fps() + 1e-6);
+    return Math.floor(time * this.fps() + 1e-9);
   }
 
   private tick(): void {

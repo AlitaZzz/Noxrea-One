@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { buildTimelineExportPlan } from "@/features/canvas/timeline/export/plan";
 import {
+  createDefaultTimelineFrameRate,
   createTimelineClipTransform,
-  TIMELINE_FPS,
   TIMELINE_SCHEMA_VERSION,
   type TimelineAudioClip,
   type TimelineAudioSource,
@@ -112,7 +112,7 @@ function makeData(
     label: "",
     width: 1920,
     height: 1080,
-    fps: TIMELINE_FPS,
+    fps: createDefaultTimelineFrameRate(),
     sources,
     tracks,
   };
@@ -146,6 +146,29 @@ describe("playbackEngineDocumentOf 结构指纹与视觉投影", () => {
     };
     expect(playbackEngineDocumentOf(retimed).structureKey)
       .not.toBe(playbackEngineDocumentOf(data).structureKey);
+  });
+
+  it("文档帧率写入投影，时长按 tick 换算，改帧率只改变结构指纹", () => {
+    const video = videoSource();
+    const data = makeData(
+      [video],
+      [videoTrack([visualClip({ id: "v1", sourceId: video.id, out: 5 })])],
+    );
+    const base = playbackEngineDocumentOf(data);
+    expect(base.fps).toBe(30);
+    expect(base.duration).toBe(5);
+
+    for (const fps of [
+      { numerator: 24, denominator: 1 },
+      { numerator: 25, denominator: 1 },
+      { numerator: 60, denominator: 1 },
+      { numerator: 120, denominator: 1 },
+    ] as const) {
+      const changed = playbackEngineDocumentOf({ ...data, fps: { ...fps } });
+      expect(changed.fps).toBe(fps.numerator / fps.denominator);
+      expect(changed.duration).toBe(base.duration);
+      expect(changed.structureKey).not.toBe(base.structureKey);
+    }
   });
 });
 

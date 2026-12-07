@@ -1,6 +1,6 @@
 # Canvas Timeline Preview Editing（时间线预览直接编辑与视图控制）
 
-状态：已实现（2026-12-06 起草；9 项待确认事项经用户逐项确认后，用户于 2026-12-06 明确设为「已确认」；实现完成、走查验收并提交推送后，用户于 2026-12-06 确认验收并设为「已实现」。用户已指示：不考虑工作量、授权重构、不向后兼容；实现前先按「与现有 Spec 的关系」修订现有 Spec 的冲突条款。2026-12-07 起数据契约升为 v6：只接受 v6，v5 及更早整包拒绝且不迁移；本文 v5 实现记录保留为历史，现行版本与 `blendMode` 契约以 `specs/canvas-timeline-blend-mode.md` 为权威。）
+状态：已实现（2026-12-06 起草；9 项待确认事项经用户逐项确认后，用户于 2026-12-06 明确设为「已确认」；实现完成、走查验收并提交推送后，用户于 2026-12-06 确认验收并设为「已实现」。用户已指示：不考虑工作量、授权重构、不向后兼容；实现前先按「与现有 Spec 的关系」修订现有 Spec 的冲突条款。2026-12-07 数据契约先后升为 v6、v7：现行 v7 只写 v7，读取 v6 时迁移为 v7，v5 及更早整包拒绝；v7 时间基、`fps` 字段与版本迁移以 `specs/canvas-timeline-frame-rate.md` 规则 1 为权威。本文 v5 实现记录保留为历史，`blendMode` 契约以 `specs/canvas-timeline-blend-mode.md` 为权威。）
 
 > 对齐基线：OpenCut classic `main@cf5e79e`（本地只读参考 `G:\Development\.tmp-opencut-research\opencut-classic`）。本 Spec 只采用其已核对的行为语义，不复制其数据结构或实现代码。OpenCut 的 `main` 重写分支不是参考对象。
 
@@ -33,7 +33,7 @@
 - 剧场模式、画中画、独立预览窗口；全屏仅指浏览器 Fullscreen API 作用于预览列。
 - 触屏双指缩放、移动端布局改造。
 - 服务端接口、数据库、对象存储、上传或导出规格（码率/分辨率档位）变更。
-- schema v5 及更早文档的兼容或迁移（2026-12-07 起现行版本为 v6；用户明确不向后兼容）。
+- v5 及更早文档的兼容或迁移（2026-12-07 起现行版本为 v7，v6 读取迁移；用户明确不向后兼容）。
 
 ## 现状与已验证事实
 
@@ -71,9 +71,9 @@
 5. 变换原点固定为元素基础矩形中心；不提供可调 anchor/transform origin。
 6. 不透明度只影响图层画面，不影响音频、播放时钟、命中测试或选择资格。
 7. 视频源新增持久化显示宽高（`width/height`，由探测的 display 尺寸取整）。解析器要求视频源宽高为正整数；图片源沿用既有 `width/height`。两者共同构成「源显示尺寸」。
-8. schema 现行版本为 v6：`TIMELINE_SCHEMA_VERSION = 6`；只接受 v6，v5 及更早文档整包拒绝且不迁移（用户 2026-12-07 确认 1A；版本与 `blendMode` 规则见 `specs/canvas-timeline-blend-mode.md`）。本文实现时曾为 v5，相关记录保留为历史。旧客户端/旧文档不在兼容范围。
+8. schema 现行版本为 v7：`TIMELINE_SCHEMA_VERSION = 7`；只写 v7，读取 v6 时无损迁移为 v7，v5 及更早文档整包拒绝且不迁移。v7 时间基、`fps` 字段、版本校验与 v6→v7 迁移以 `specs/canvas-timeline-frame-rate.md` 规则 1.2–1.9 为权威；本文实现时曾为 v5，相关记录保留为历史。旧客户端/旧文档不在兼容范围。
 9. 写片段路径的视觉属性来源：从源新建片段写默认值；分割后的两段都继承原片段的 `transform` 与 `opacity`（v6 起同时继承 `blendMode`，见 `specs/canvas-timeline-blend-mode.md` §3）；复制/粘贴保留载荷中的值；源音频分离只新增音频片段，视觉片段及其属性不变。
-10. 画布剪贴板外层 `CANVAS_CLIPBOARD_VERSION` 保持 1；嵌套时间线载荷按 v6 解析，v5 及更早整包拒绝，粘贴保留视觉属性与 `blendMode`。
+10. 画布剪贴板外层 `CANVAS_CLIPBOARD_VERSION` 保持 1；嵌套时间线载荷走同一 v7 解析/迁移入口，v6 载荷迁移为 v7，v5 及更早整包拒绝；粘贴保留视觉属性与 `blendMode`（以 `specs/canvas-timeline-frame-rate.md` 规则 1.9 为权威）。
 
 ### 2. 变换几何与合成顺序
 
@@ -192,7 +192,7 @@
 ## 技术影响
 
 - `web/src/features/canvas/timeline/model.ts`
-  - `TIMELINE_SCHEMA_VERSION` 升至 6，删除 v3→v4 迁移与可迁移版本常量（本文实现时为 v5，v6 增量见 `specs/canvas-timeline-blend-mode.md`）。
+  - `TIMELINE_SCHEMA_VERSION` 升至 6，删除 v3→v4 迁移与可迁移版本常量（本文实现时为 v5，v6 增量见 `specs/canvas-timeline-blend-mode.md`；2026-12-07 帧率对齐后升至 v7，v6 读取迁移，见 `specs/canvas-timeline-frame-rate.md` 规则 1）。
   - `TimelineVideoSource` 增加持久化 `width/height`；新增 `TimelineClipTransform` 与可视片段 `transform`、`opacity` 类型。
   - `parseTimelineData`/`parseSource`/`parseTrack` 增加完整字段校验、范围校验与旋转归一化；新增失败原因或复用现有 `sources`/`tracks`。
   - 新片段构造写默认值；分割两段继承原片段；复制/粘贴保留载荷值；源音频分离只新增音频片段、视觉片段属性不变；所有写片段路径与剪贴板测试覆盖。
@@ -228,7 +228,7 @@
   - 计划继续携带文档与片段；渲染按源显示尺寸 contain、按 spaceScale 换算位置、应用缩放/旋转/不透明度；图片与视频两条路径共用变换纯函数。
   - 导出像素预检、图片缓存键、视频 `CanvasSink` 配置需按新绘制路径复核：图片与视频按基础矩形乘以 `max(1, scaleX, scaleY)` 的采样尺寸解码（保持宽高比，受源分辨率限制），视频按基础矩形等宽高比输出（或裁出实际画面）后再应用变换；导出体积/码率不变。
 - 测试
-  - 模型：v6 解析、字段缺失/越界/旋转归一化、视频源尺寸、v5 及更早拒绝、默认值写入。
+  - 模型：v7 解析、v6 迁移、字段缺失/越界/旋转归一化、视频源尺寸、v5 及更早拒绝、默认值写入。
   - 纯函数：contain+transform 公式、spaceScale、命中/包围盒、吸附、手柄、缩放/旋转、zoom/pan/夹取。
   - compositor：两种 backend 的 transform/opacity、descriptor→backing 映射、resize 重绘、去重键。
   - 引擎：暂停编辑提交的仅可视层更新不重启音频/不 seek；手势期间 `engine.document` 不增加，提交后仅一次。
@@ -259,7 +259,7 @@
 
 ## 验收标准
 
-1. **模型与持久化**：v6 文档保存/重开后，片段 `transform`、`opacity` 与 `blendMode` 精确保留；同一源的两个片段互不影响；缺失/越界/负缩放字段被拒绝；v5 及更早文档被拒绝；新片段写入默认值。
+1. **模型与持久化**：v6 文档打开时迁移为 v7，保存/重开后片段 `transform`、`opacity` 与 `blendMode` 精确保留；同一源的两个片段互不影响；缺失/越界/负缩放字段被拒绝；v5 及更早文档被拒绝；新片段写入默认值。
 2. **视频源尺寸**：新加入视频的 `TimelineVideoSource.width/height` 等于探测 display 尺寸；探测不到尺寸的源被拒绝且不产生文档；预览/命中/导出均不使用会话缓存作为尺寸来源。
 3. **变换几何**：对已知 `position/scale/rotate`，预览画布上元素四边形的中心、尺寸与旋转角满足第 2 节公式；WebGL2 与 Canvas2D 两条路径的相对构图一致。
 4. **拖移**：在 100%、200% 与 25% 缩放下，指针移动对应文档像素位移；超过阈值才移动；松手一次历史步骤；撤销恢复；Escape/pointercancel 恢复且不产生历史。
@@ -278,7 +278,7 @@
 
 ## 与现有 Spec 的关系
 
-1. 本 Spec 是「时间线预览直接编辑、片段视觉变换、预览视图控制及其 v6 数据契约」的唯一权威；`blendMode` 的字段与合成规则由 `specs/canvas-timeline-blend-mode.md` 单独定义，其他 Spec 只引用，不复制本文规则。
+1. 本 Spec 是「时间线预览直接编辑、片段视觉变换、预览视图控制及其 v7 数据契约」的唯一权威；版本号、时间基与 `fps` 字段由 `specs/canvas-timeline-frame-rate.md` 规则 1 定义，`blendMode` 的字段与合成规则由 `specs/canvas-timeline-blend-mode.md` 单独定义，其他 Spec 只引用，不复制本文规则。
 2. 确认后修订（只改现行规则；历史状态记录与已确认决策保留原文，加「被本 Spec 取代」说明）：
    - **数据契约与版本**：`specs/canvas-timeline-node.md` §2.1/§2.2（数据模型与解析不变量）、10.11.1 第 1/4 条、10.11.6 第 1/2/3 条、10.11.7 第 12 条、10.11.8 第 1/2/5 条、10.11.9 第 43 条、10.15.4.2 第 1 条、10.15.10 第 4 条、10.23.2 第 1 条、10.23.6 第 63 条、10.28.3 第 1 条、技术影响「数据与持久化」，以及 `specs/canvas-timeline-model-revision.md`「数据契约 v4 修订」第 1–3 条：文档版本先改为 v5、拒绝 v4 及更早、删除 v3→v4 迁移（2026-12-07 起升为 v6，拒绝 v5 及更早，见 `specs/canvas-timeline-blend-mode.md`）；新增可视片段 `transform`/`opacity` 与视频源 `width/height` 字段契约；现行验收与说明中的「v3 文档可读/可迁移」表述同步改为 v5。音量 dB、主轨/覆盖轨、轨道数、时长与导出等非版本规则继续有效。
    - **视频显示尺寸**：`canvas-timeline-node.md` 10.15.1 第 4/5 条、10.15.5 第 1/2 条、10.15.8 第 1 条、10.15.9 第 54 条：显示尺寸由「仅会话缓存、禁止持久化」改为持久化源字段；会话缓存只保留为胶片等非权威优化。`specs/timeline-audio-separation.md` 中的 schema v4 / v3→v4 迁移表述同步改为 v5；其 dB 音量、分离/恢复与 `sourceAudioEnabled` 规则不变。
@@ -300,9 +300,9 @@
 4. 多选拖移只作用于手势开始时正在显示的可视片段；隐藏轨、未显示片段、音频片段不移动。**已确认**。
 5. 变换范围与归一化：位置 ±100000、缩放 0.01–5（2026-12-07 用户将上限由 1000 调整为 5，即 500%）、旋转 (-180, 180]、不透明度 0–1；负缩放非法（不做翻转）。**已确认**。
 6. 传输条右格增加缩放菜单与全屏按钮，位于既有警告/比例之后、全屏在右格末端；窄容器策略沿用 10.17.5。**已确认**。
-7. schema v5 直接拒绝 v4 及更早文档并删除 v3→v4 迁移。**已确认**（2026-12-07 起由 v6 取代：只接受 v6，v5 及更早拒绝，见 `specs/canvas-timeline-blend-mode.md`）。
+7. schema v5 直接拒绝 v4 及更早文档并删除 v3→v4 迁移。**已确认**（2026-12-07 起由 v7 取代：读取 v6 时迁移为 v7，v5 及更早拒绝，见 `specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。
 8. 预览缩放相对 Fit 25%–1600%、预设 25/50/75/100/150/200%；全屏仅使用浏览器 Fullscreen API 并作用于预览列。**已确认**。
-9. 数据契约归属：v6 的 `transform`/`opacity` 字段与解析契约写在本 Spec 第 1 节并作为唯一权威；`blendMode` 字段与合成规则由 `specs/canvas-timeline-blend-mode.md` 定义；`canvas-timeline-node.md` 10.11 与 `canvas-timeline-model-revision.md` 只引用、不复制。**已确认**。
+9. 数据契约归属：v7 的 `transform`/`opacity` 字段与解析契约写在本 Spec 第 1 节并作为唯一权威；`blendMode` 字段与合成规则由 `specs/canvas-timeline-blend-mode.md` 定义；`canvas-timeline-node.md` 10.11 与 `canvas-timeline-model-revision.md` 只引用、不复制。**已确认**。
 
 待确认事项：无。2026-12-06 用户明确将 Spec 状态设为「已确认」，后于同日确认验收并设为「已实现」。
 
@@ -322,7 +322,7 @@
 - 2026-12-06 完成剩余验收项浏览器走查（已验证，隔离临时项目，画布数据走查后已恢复）：(1) 多选拖移：主轨两个片段（第二段不在播放头）、覆盖轨可视片段、隐藏轨片段、音频片段共 5 个，Ctrl+A 全选后在预览拖动 +87.27 文档像素；落库结果仅两个正在显示的可视片段 positionX 0→87.27，未显示片段、隐藏轨片段、音频片段的变换与起点均不变；覆盖层只有 3 条选择轮廓（两个可视片段 + 可见轨未显示片段，隐藏轨/音频轨无轮廓）；一次 Ctrl+Z 即恢复两个可视片段原值，确认一次手势只产生一条历史。(2) 720p 导出：图片片段（缩放 0.5、旋转 20°、不透明度 0.5、位移 −300/−120）导出为 1280×720；以预览覆盖层四边形（文档坐标 960×540、中心 660/420、20°）为基准测量导出帧，中心偏差 0.5 px、尺寸偏差 0.94 px、角度偏差 0.007°（均 ≤1 输出像素 / ≤0.5°）。(3) Canvas2D 降级：屏蔽 `webgl2` 上下文后编辑器仍完成渲染，像素测量与预览覆盖层几何中心偏差 0.5 px、尺寸偏差 0.91 px、角度偏差 0.003°；5 个元素内部采样点颜色与 0.5×源图颜色逐通道完全一致，确认不透明度合成正确。(4) 视频源旋转元数据：上传 1920×1080 流、Display Matrix 90° 的 MP4，探测并持久化 `width=1080`、`height=1920`（等于 display 尺寸），文档自动切为 9:16；预览覆盖层贴合 full-frame，点击文档顶部区域命中、点击画外清除选择；720p 导出为 720×1280，内容铺满整帧（非横向 letterbox），其 4×4 亮度网格与源视频显示帧完全一致（旋转方向一致）。
 - 未覆盖/未验证：当前浏览器自动化环境拒绝 Fullscreen API（`Permissions check failed`），全屏进入/退出未能由自动化实弹验证；该项已列入人工走查范围，用户于 2026-12-06 确认整体验收。其余此前未走查项（多选拖移、720p 导出、Canvas2D 降级、视频源旋转元数据）已完成浏览器走查（见上）。
 - 2026-12-06 状态更新：实现代码与 Spec 走查记录已提交并推送（`d3280f7d`、`7509ad16`、`48bbe6ce`、`ded347a8`）；用户确认验收，将状态设为「已实现」。
-- 2026-12-07 数据契约随混合模式升为 v6：只接受 v6，v5 及更早整包拒绝且不迁移；新增可视片段 `blendMode`。本文的 v5 实现记录保留为历史，现行 `blendMode` 契约与验收以 `specs/canvas-timeline-blend-mode.md` 为准。业务代码已按 v6 实现（2026-12-07，见该 Spec「当前状态」）。
+- 2026-12-07 数据契约随混合模式升为 v6：只接受 v6，v5 及更早整包拒绝且不迁移；新增可视片段 `blendMode`。同日随帧率对齐升为 v7：读取 v6 时迁移为 v7，新增 `fps`，v5 及更早仍拒绝（`specs/canvas-timeline-frame-rate.md` 规则 1）。本文的 v5/v6 实现记录保留为历史，现行 `blendMode` 契约与验收以 `specs/canvas-timeline-blend-mode.md` 为准。
 - 2026-12-07 检查器视觉字段只读提示按禁用原因区分（播放中 / 导出中 / 预览手势），导出不再复用播放文案；i18n 拆分为 `visualReadonlyPlaying` / `visualReadonlyExporting` / `visualReadonlyGesture` 并移除旧 `visualReadonly`，中英文同步。该问题由混合模式走查发现，用户指示处理；检查器文案映射用例与导出只读门控集成测试覆盖。
 - 2026-12-07 缩放显示单位修订（用户确认）：检查器缩放字段由「倍数（两位小数）」改为「整数百分比」显示（100 = 文档倍数 1，步进 1%；手势产生的非整数百分比仅显示时四舍五入，文档值不变）；文档存储仍为倍数 0.01–1000，联动运算与预览/导出语义不变。显示层实现与浏览器走查由 `specs/canvas-timeline-inspector-opencut-alignment.md` 记录。
 - 2026-12-07 缩放上限修订（用户确认，文档硬上限）：`scaleX/scaleY` 合法范围由 [0.01, 1000] 调整为 [0.01, 5]（500%）；解析、预览缩放手势钳制、检查器显示（1–500%）与导出统一使用该范围。旧文档或剪贴板中缩放 >5 按严格解析契约拒绝。实现与浏览器走查由 `specs/canvas-timeline-inspector-opencut-alignment.md` 记录。

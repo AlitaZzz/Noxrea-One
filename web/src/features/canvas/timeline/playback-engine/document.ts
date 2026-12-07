@@ -2,15 +2,16 @@
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
   clipContainsTime,
+  frameRateToNumber,
   isAudibleSource,
   isAudibleVideoSource,
   isTrackHidden,
   sourceTimeAt,
-  TIMELINE_FPS,
   type TimelineAudibleSource,
   type TimelineClipLayout,
   timelineLayout,
   type TimelineNodeData,
+  timelineSeconds,
 } from "@/features/canvas/timeline/model";
 
 import type {
@@ -32,8 +33,8 @@ function audioFrameOf(layout: TimelineClipLayout, source: TimelineAudibleSource)
     // 源种类取 source.kind：音频轨上的视频源音频片段按 video 复用视频源解码器。
     kind: source.kind,
     src: source.src,
-    timelineStart: layout.startTick / TIMELINE_FPS,
-    timelineEnd: layout.endTick / TIMELINE_FPS,
+    timelineStart: timelineSeconds(layout.startTick),
+    timelineEnd: timelineSeconds(layout.endTick),
     sourceStart: layout.clip.in,
     gain: layout.track.volume * clipDbToGain(layout.clip.volume),
     muted: layout.track.muted || layout.clip.muted === true,
@@ -74,10 +75,11 @@ export function audioGainKeyOf(clips: readonly AudioFrameRef[]): string {
 export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngineDocument {
   const layout = timelineLayout(data);
   const sources = new Map(data.sources.map((source) => [source.id, source]));
-  const duration = layout.durationTicks / TIMELINE_FPS;
+  const duration = timelineSeconds(layout.durationTicks);
   return {
     duration,
-    fps: TIMELINE_FPS,
+    // 播放帧索引、帧时长与去重口径都由文档帧率驱动（规则 5.1）。
+    fps: frameRateToNumber(data.fps),
     width: data.width,
     height: data.height,
     structureKey: timelineStructureKey(data),
@@ -113,8 +115,8 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
       const refs = new Map<string, SourcePinRef>();
       for (const trackLayout of layout.tracks) {
         for (const clipLayout of trackLayout.clips) {
-          const clipStart = clipLayout.startTick / TIMELINE_FPS;
-          const clipEnd = clipLayout.endTick / TIMELINE_FPS;
+          const clipStart = timelineSeconds(clipLayout.startTick);
+          const clipEnd = timelineSeconds(clipLayout.endTick);
           if (clipEnd < start - 1e-6 || clipStart > end + 1e-6) continue;
           const source = clipLayout.source;
           refs.set(source.id, { sourceId: source.id, kind: source.kind, src: source.src });

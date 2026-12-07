@@ -1135,12 +1135,21 @@
       "video": "Video track {{index}}",
       "audio": "Audio track {{index}}"
     },
+    "frameRate": {
+      "label": "Frame rate",
+      "fps24": "24 fps",
+      "fps25": "25 fps",
+      "fps30": "30 fps",
+      "fps60": "60 fps",
+      "fps120": "120 fps"
+    },
     "editError": {
       "source-missing": "The source no longer exists.",
       "track-missing": "The target track or clip no longer exists.",
       "track-kind": "This source cannot be placed on that track.",
       "clip-limit": "Clip limit reached ({{limit}}).",
       "invalid-time": "The playhead is not inside the selected clip.",
+      "invalid-fps": "The project frame rate is invalid.",
       "too-short": "Clips must be at least one frame long.",
       "overlap": "Clips cannot overlap on the same track.",
       "source-audio-missing": "This clip has no source audio to separate.",

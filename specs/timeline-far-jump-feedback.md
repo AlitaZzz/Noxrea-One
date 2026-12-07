@@ -62,7 +62,7 @@
 2. **过期目标**：已被更新目标取代、不再是 `latest` 的 scrub / exact 请求。
 3. **渐进粗帧（coarse）**：远跳正向解码过程中，按节流规则选出的、位于当前已上屏源时间与目标之间的完整解码帧；先于目标帧上报，质量标识为 `coarse`，不属于 exact / anchor / scrub 的精确结果。
 4. **单调门控**：粗帧必须满足 `presented < coarse.timestamp` 且 `coarse.timestamp + coarse.duration <= target + ε`（整个帧区间位于目标之前），前向才允许上屏；后向不产生粗帧。若当前没有已上屏帧，下界视为无（可从源首帧开始）。比较使用当前已上屏帧的**实际源时间**，不得用上一次请求的目标 frame 代替；不得把包含目标时间的帧当作粗帧。
-5. **远距离阈值**：主线程抢占判断使用的目标距离，以项目帧计，已确认 60 帧（30fps 下 2s），与 Worker 2s 顺序窗口同量级。该阈值只用于主线程抢占决策，不用于判定 Worker 路径；两者不一致时以 `frame.path` 统计为准。
+5. **远距离阈值**：主线程抢占判断使用的目标距离固定为 **2 秒**（2026-12-07 帧率对齐起由「60 个项目帧」改为时间常量，与 Worker 2s 顺序窗口同量级，`specs/canvas-timeline-frame-rate.md` 规则 5.3），不再随项目帧率折算为帧数。该阈值只用于主线程抢占决策，不用于判定 Worker 路径；两者不一致时以 `frame.path` 统计为准。
 6. **采样流**：`VideoSampleSink.samples(start, end)` 产出的呈现顺序样本序列；本 Spec 的交互远跳路径以它为唯一解码来源。
 
 ### 2. 客户端渐进解码
@@ -92,7 +92,7 @@
 2. **同目标复用例外**：若在途 job 的目标与 exact settle 的 `targetKey` 完全相同（同一时间、同一图层组成、同一采样尺寸），不中止在途 job；允许其完成并上屏（此时 `settlingSession` 仅用于放行这一个同目标在途帧），exact 随后按 `current` / `ring` 命中结算，不重复解码。
 3. `updateScrub` 遇到以下任一情况必须抢占在途 scrub（作废 session、abort、清空 pending，以最新目标重新入队）：
    - 图层组成与在途目标不同（`layerComposition` 不等）；
-   - 项目帧距离 `|latest.frame - active.target.frame| > 60`（已确认 60 帧）；
+   - 目标时间距离 `|latest.time - active.target.time| > 2 秒`（固定时间阈值，`specs/canvas-timeline-frame-rate.md` 规则 5.3）；
    - 方向反转（沿用现有 ≥2 个项目帧判定）。
    否则保留 allowStale：同一组成、距离不超过阈值的同方向拖动允许旧帧完成并上屏。allowStale 只放行最终精确帧，不放行粗帧；粗帧只允许来自仍为 `latest` 的 job，并逐帧门控。
 4. 被抢占 job 的粗帧、精确帧与错误不得上屏，位图必须关闭；粗帧不得写入播放头缓存。Worker 若已在取消竞态中写入包含其请求目标时间的完整精确 / 拖动帧，可保留在 ring（该帧对其自身时间戳仍有效），但不得被当作新目标的错误命中或 exact 完成依据。
@@ -116,7 +116,7 @@
 3. 非 seek 层（cache / ring 命中、图片、已完成 exact 的层）的精确目标帧可以与 seek 层的粗帧共同呈现；这是允许的近似合成，因为每个层要么是目标精确帧，要么是单调粗帧。**正在 seek 的层**一旦得到最终精确响应，即按第 3 节第 6 条停止粗帧，不得与其它 seek 层的粗帧继续混合。
 4. 一旦任一**正在 seek 的**图层的最终精确响应到达，按第 3 节第 6 条停止粗帧；最终合成只在全部图层精确响应后呈现。
 5. 粗帧不进入 retained 帧；粗帧上屏时按 anchor 的既有做法释放 retained，避免瞬态变换重绘把更旧的保留帧画回。
-6. 目标与当前已上屏画面相差 ≤1 帧时不呈现任何粗帧。该判定必须按当前已上屏帧的实际源时间计算。
+6. 目标与当前已上屏画面相差 ≤1 个项目帧（文档 `fps` 的 `1/fps`，`specs/canvas-timeline-frame-rate.md` 规则 4–5）时不呈现任何粗帧。该判定必须按当前已上屏帧的实际源时间计算。
 
 ### 6. 与精确性、缓存和现有规则的关系
 
@@ -160,7 +160,7 @@
 1. **单 GOP 渐进（浏览器）**：在 `mxbsq2v7ic2bos` 的单 GOP 720p 夹具上，从 0 远跳到 7.6s；至少 2 个粗帧先于最终帧上屏；首个粗帧在请求后 ≤250ms 出现；粗帧源时间严格单调、均位于当前画面与目标之间；最终 exact 上屏时间相对基线（431–434ms，同条件）增加不超过 10% 或 20ms（取较大者）；不得出现越过目标或逆方向的帧。
 2. **多 GOP 渐进（浏览器）**：存在多个关键帧的夹具上，若当前画面与目标之间存在关键帧，首个粗帧为该关键帧；否则首个粗帧为 `p + COARSE_STEP_SECONDS` 附近的渐进帧。随后按节流出现中间粗帧；最终 exact 正常上屏；目标位于关键帧上时不产生粗帧。
 3. **后退**：后退拖动 / 后退 exact 不产生粗帧；保持当前画面直到目标帧；不得出现目标之后的近似帧；exact 时间相对基线不增加超过 10% 或 20ms。
-4. **抢占（自动化）**：模拟 400ms 的 scrub acquire，在途时调用 `endScrub`；断言 exact acquire 不等待被抢占 scrub 完成、exact 上屏，迟到 scrub 帧与粗帧不上屏，`preview.stale.dropped` 增加。同目标复用：在途 scrub 目标与 exact 的 `targetKey` 相同时不 abort，exact 不重复解码。另断言 `updateScrub` 在图层组成变化或帧距离 > 阈值时抢占，近距离同组成时保留 allowStale。
+4. **抢占（自动化）**：模拟 400ms 的 scrub acquire，在途时调用 `endScrub`；断言 exact acquire 不等待被抢占 scrub 完成、exact 上屏，迟到 scrub 帧与粗帧不上屏，`preview.stale.dropped` 增加。同目标复用：在途 scrub 目标与 exact 的 `targetKey` 相同时不 abort，exact 不重复解码。另断言 `updateScrub` 在图层组成变化或目标时间距离 > 2 秒时抢占，近距离同组成时保留 allowStale。
 5. **Worker 取消（自动化或浏览器证据）**：远跳 seek 在途时发送 `cancel-requests`；挂起的 `next()` 尽快结束，同源下一 exact 在该 seek 的基线完成时间之前开始；被取消的 seek 不 post 帧 / 粗帧、不写 ring，source lock 已释放。若没有可用的自动化 Worker 缝，用可测 helper + 浏览器 instrumentation 提供等价证据。
 6. **多图层**：两层远跳时，粗帧合成只在两层都有候选后原子上屏；任一层缺失时保持当前画面；非 seek 层的精确目标帧可与 seek 层粗帧合成；任一正在 seek 的层最终帧到达后停止粗帧；最终精确合成不混用精确帧与粗帧。
 7. **输出一致性**：按需绘制与现有 `CanvasSink` 在 fit / 旋转 / 翻转 / 非等比压缩 / 含 letterbox 的场景下输出几何一致；精确帧不得出现拉伸、裁切或 letterbox 差异；与现有播放 / 导出 / 胶片条路径的回归测试通过。
@@ -174,7 +174,7 @@
 
 1. **架构**：采用 A——交互路径迁移到 `VideoSampleSink.samples` 采样流 + 按需绘制；粗帧与最终帧共用一次解码，iterator 可继续前向。B（`canvasesAtTimestamps` + 重新 seek）与 C（只做抢占 + 取消）不采用。
 2. **D 后备**：D（自定义 WebCodecs 解码循环）仅作为 `VideoSampleSink.samples()` 取消实测不达标时的后备；启用前必须暂停实现、更新 Spec 并取得用户确认。
-3. **渐进观感与参数**：接受正向远跳的快进式粗帧（单 GOP 也有）；`COARSE_STEP_SECONDS = 0.5s`、`COARSE_MIN_INTERVAL_MS = 60ms`；远距离阈值 60 项目帧（30fps 下 2s）。
+3. **渐进观感与参数**：接受正向远跳的快进式粗帧（单 GOP 也有）；`COARSE_STEP_SECONDS = 0.5s`、`COARSE_MIN_INTERVAL_MS = 60ms`；远距离阈值为固定 2 秒（2026-12-07 帧率对齐起取代原 60 项目帧，`specs/canvas-timeline-frame-rate.md` 规则 5.3）。
 4. **多图层**：接受「非 seek 层的精确目标帧 + seek 层的粗帧」合成；任一正在 seek 的层最终帧到达即停止粗帧；最终精确合成不混用精确帧与粗帧。
 5. **anchor**：正向远跳渐进期间不 arm anchor fallback；无渐进路径时 anchor 规则不变。
 6. **抢占范围**：`endScrub` 除同目标复用外一律抢占；`settlingSession` 仅保留给同目标复用，不再放行过期 scrub 帧；`updateScrub` 保留同组成、近距离的同方向 allowStale。
@@ -212,7 +212,7 @@
 - 粗帧：`interactive-plan.ts` 承载关键帧 / 渐进起点与单调门控；0.5s 源步长 + 60ms 墙钟；独立 `coarse` 响应与 `onCoarse` 回调；主线程按层收集、全部可见层有候选后原子上屏，任一 seek 层最终帧到达即停止粗帧。
 - 粗帧渲染按长边 ≤480px 绘制（独立画布池）。实现中发现全尺寸粗帧绘制会把单 GOP 0→7.6s 的 exact 上屏推迟到约 1950ms，违反验收 1；限制粗帧分辨率后回落到基线以内。该参数只影响近似帧清晰度，exact 几何与质量不变。
 - 取消：在途 seek 的 iterator 在 `next()` 挂起前登记，`cancel-requests` 调用 `return()`；取消后不 adopt、不写 ring、不 post 帧或粗帧。
-- 调度器：`endScrub` 抢占（同 `targetKey` 复用例外）、`updateScrub` 组成 / >60 帧 / 换向抢占、anchor 抑制、`preview.preempt.*` / `preview.coarse.*` / `preview.stale.dropped` / `preview.anchorSuppressed` 统计。
+- 调度器：`endScrub` 抢占（同 `targetKey` 复用例外）、`updateScrub` 组成 / >2 秒（帧率对齐前的实现为 >60 个 30fps 项目帧）/ 换向抢占、anchor 抑制、`preview.preempt.*` / `preview.coarse.*` / `preview.stale.dropped` / `preview.anchorSuppressed` 统计。
 - 测试：`preview-scheduler.test.ts` 35、`media-session-pool.test.ts` 11、`interactive-plan.test.ts` 9 通过；timeline 定向 834 通过；web 全量 316 文件 / 2915 用例通过；`tsc --noEmit` 通过；变更文件 ESLint 通过。
 - 浏览器验收（用户开发服务器 + 真实 Chrome CDP；临时 instrumentation、探针页与夹具已删除）：
   - 单 GOP 双层 0→7.6s：首个粗帧 26ms，5 个粗帧（0.5→6.9s，严格单调且均早于目标），scrub 最终帧 304.8ms、exact 305.3ms。冷源（删除 `noxrea-timeline-source-v1`）首个粗帧 26.2ms、5 个粗帧、exact 313.7ms；热源 exact 305.3ms。同条件关闭粗帧的 A/B 基线 485–492ms；相对本文记录基线 431–434ms 的 10% 上限（≤474ms）同样通过。

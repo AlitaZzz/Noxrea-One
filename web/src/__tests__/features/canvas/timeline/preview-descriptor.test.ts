@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { descriptorKey } from "@/features/canvas/timeline/compositor/descriptor";
 import { buildPreviewDescriptor } from "@/features/canvas/timeline/editor/preview-descriptor";
 import type { MediaSourceHandle } from "@/features/canvas/timeline/media-session";
-import { TIMELINE_FPS, type TimelineClipTransform } from "@/features/canvas/timeline/model";
+import {
+  TIMELINE_TICKS_PER_SECOND,
+  type TimelineClipTransform,
+} from "@/features/canvas/timeline/model";
 import type { PresentedFrame } from "@/features/canvas/timeline/playback-engine/types";
 import type {
   PreviewLayerTarget,
@@ -50,7 +53,7 @@ function layer(
 function target(time: number, layers: readonly PreviewLayerTarget[]): PreviewTarget {
   return {
     time,
-    frame: Math.round(time * TIMELINE_FPS),
+    frame: Math.round(time * 30),
     quality: "exact",
     layers,
   };
@@ -68,7 +71,7 @@ describe("buildPreviewDescriptor（预览编辑 Spec §2）", () => {
     });
 
     expect(descriptor).toMatchObject({
-      tick: Math.round(1 * TIMELINE_FPS),
+      tick: TIMELINE_TICKS_PER_SECOND,
       revision: 7,
       width: 1920,
       height: 1080,
@@ -210,6 +213,6 @@ describe("buildPreviewDescriptor（预览编辑 Spec §2）", () => {
       tick: 500,
       quality: "exact",
     });
-    expect(descriptor.tick).toBe(Math.round(2 * TIMELINE_FPS));
+    expect(descriptor.tick).toBe(2 * TIMELINE_TICKS_PER_SECOND);
   });
 });

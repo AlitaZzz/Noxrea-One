@@ -23,7 +23,6 @@ import {
 } from "@/features/canvas/timeline/export/render";
 import {
   createEmptyTimelineData,
-  TIMELINE_FPS,
   type TimelineNodeData,
   type TimelineVisualClip,
 } from "@/features/canvas/timeline/model";
@@ -338,8 +337,8 @@ function setClipBlendMode(
 /** 覆盖 [0, count) 帧的完整解码序列（30 fps，每帧 1/30 秒） */
 function videoFrames(count: number) {
   return Array.from({ length: count }, (_, index) => ({
-    timestamp: index / TIMELINE_FPS,
-    duration: 1 / TIMELINE_FPS,
+    timestamp: index / 30,
+    duration: 1 / 30,
     canvas: {},
   }));
 }

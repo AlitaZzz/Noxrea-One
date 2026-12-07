@@ -5,7 +5,7 @@
  * 胶片条专用的 MediaSessionPool/Worker 完成，源地址由主线程解析后以绝对 URL
  * 交给 Worker 按 HTTP Range 读取（Spec timeline-media-engine-architecture 3.7 / 3.8）。
  */
-import { TIMELINE_FPS } from "@/features/canvas/timeline/model";
+import { timelineSeconds } from "@/features/canvas/timeline/model";
 
 import { FILMSTRIP_JPEG_QUALITY, type FilmstripPlan } from "./filmstrip";
 import type { FilmstripFrame, FilmstripFrameSource } from "./filmstrip-frame-source";
@@ -91,7 +91,7 @@ export async function decodeFilmstripTiles(
     if (signal?.aborted) return;
     const frame = await options.frameSource.request({
       src: options.src,
-      sourceTime: tick / TIMELINE_FPS,
+      sourceTime: timelineSeconds(tick),
       width: decodeWidth,
       height: decodeHeight,
       signal,

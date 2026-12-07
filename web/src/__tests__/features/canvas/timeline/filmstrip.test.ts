@@ -11,6 +11,12 @@ import {
 } from "@/features/canvas/timeline/editor/filmstrip";
 
 const TILE_16_9 = (FILMSTRIP_TILE_HEIGHT * 16) / 9;
+const TICKS_PER_SECOND = 120_000;
+
+/** 与 filmstrip.ts 相同的源时间采样口径：块中心秒数向下取整到 1/120000 秒 */
+function sampleTick(seconds: number): number {
+  return Math.floor(seconds * TICKS_PER_SECOND + 1e-9);
+}
 
 describe("planFilmstrip（10.15.3.2）", () => {
   it("16:9 片段：块宽按源比例、末块保持块宽由容器裁剪、采样升序去重", () => {
@@ -30,14 +36,18 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(plan.decodeHeight).toBe(64);
     expect(plan.decodeWidth).toBe(114);
     expect(plan.tiles).toHaveLength(10);
-    expect(plan.tiles[0]).toMatchObject({ index: 0, left: 0, tick: 16 });
+    expect(plan.tiles[0]).toMatchObject({
+      index: 0,
+      left: 0,
+      tick: sampleTick((0.5 * TILE_16_9) / 100),
+    });
     expect(plan.tiles[9].left).toBeCloseTo(9 * TILE_16_9, 9);
     expect(plan.tiles[9].width).toBeCloseTo(TILE_16_9, 9);
     expect(plan.tiles[9].left + plan.tiles[9].width).toBeGreaterThan(1000);
-    expect(plan.ticks[0]).toBe(16);
+    expect(plan.ticks[0]).toBe(plan.tiles[0].tick);
     expect(plan.ticks).toEqual([...plan.ticks].sort((a, b) => a - b));
     expect(new Set(plan.ticks).size).toBe(plan.ticks.length);
-    expect(plan.ticks.every((tick) => tick >= 0 && tick <= 299)).toBe(true);
+    expect(plan.ticks.every((tick) => tick >= 0 && tick < 10 * TICKS_PER_SECOND)).toBe(true);
   });
 
   it("9:16 片段：块宽小于片段宽时按源比例排块，末块不缩窄", () => {
@@ -75,25 +85,34 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(plan.tiles[62].left + plan.tiles[62].width).toBeCloseTo(7000, 6);
   });
 
-  it("1 帧片段只排 1 块，块宽不随片段宽度拉伸", () => {
+  it("短于 1 个项目帧的片段仍按源时间栅格排块，块宽不随片段宽度拉伸", () => {
+    const clipIn = 0.1;
+    const clipOut = 0.1 + 1 / 30;
+    const clipWidth = 300;
     const plan = planFilmstrip({
-      clipIn: 0.1,
-      clipOut: 0.1 + 1 / 30,
-      clipWidth: 300,
+      clipIn,
+      clipOut,
+      clipWidth,
       displayWidth: 1920,
       displayHeight: 1080,
       dpr: 1,
     });
     expect(plan).not.toBeNull();
     if (!plan) return;
-    expect(plan.tiles).toHaveLength(1);
-    expect(plan.tiles[0].tick).toBe(3);
+    // 300px / (1/30)s、块宽 110.22px → 3 块；采样点按源时间 tick 表达
+    const pixelsPerSecond = clipWidth / (clipOut - clipIn);
+    const expectedTicks = [0, 1, 2].map((index) =>
+      sampleTick(clipIn + ((index + 0.5) * TILE_16_9) / pixelsPerSecond));
+    expect(plan.tiles).toHaveLength(3);
+    expect(plan.tiles.map((tile) => tile.tick)).toEqual(expectedTicks);
     expect(plan.tiles[0].width).toBeCloseTo(TILE_16_9, 9);
     expect(plan.tiles[0].left).toBe(0);
-    expect(plan.ticks).toEqual([3]);
+    expect(plan.ticks).toEqual(expectedTicks);
   });
 
-  it("采样以源栅格量化后只做首个可解码帧下钳制，且始终早于 out", () => {
+  it("采样按 1/120000 秒量化，只做首个可解码帧下钳制，且始终早于 out", () => {
+    const firstPlayableTick = 40_000;
+    const outTick = sampleTick(0.5);
     const plan = planFilmstrip({
       clipIn: 0,
       clipOut: 0.5,
@@ -101,13 +120,22 @@ describe("planFilmstrip（10.15.3.2）", () => {
       displayWidth: 1920,
       displayHeight: 1080,
       dpr: 1,
-      firstPlayableTick: 10,
+      firstPlayableTick,
     });
     expect(plan).not.toBeNull();
     if (!plan) return;
+    const pixelsPerSecond = 560 / 0.5;
+    const expected = [...new Set(
+      [0, 1, 2, 3, 4, 5].map((index) => Math.min(
+        Math.max(firstPlayableTick, sampleTick(((index + 0.5) * TILE_16_9) / pixelsPerSecond)),
+        outTick - 1,
+      )),
+    )].sort((a, b) => a - b);
     expect(plan.tiles).toHaveLength(6);
-    expect(plan.ticks).toEqual([10, 13, 14]);
-    expect(plan.tiles.every((tile) => tile.tick >= 10 && tile.tick < 15)).toBe(true);
+    expect(plan.ticks).toEqual(expected);
+    expect(plan.tiles.every(
+      (tile) => tile.tick >= firstPlayableTick && tile.tick < outTick,
+    )).toBe(true);
   });
 
   it("右侧裁剪不重新采样：保留块的 tick、位置与宽度不变", () => {
@@ -161,8 +189,8 @@ describe("planFilmstrip（10.15.3.2）", () => {
     const originalBoundary = beforeByIndex.get(4);
     expect(originalBoundary).toBeDefined();
     if (!originalBoundary) return;
-    // outTick=144，末块中心 148.8 夹取到 143；位置与块宽不变
-    expect(boundary.tick).toBe(143);
+    // outTick=576000，末块中心 595200 夹取到 575999；位置与块宽不变
+    expect(boundary.tick).toBe(575_999);
     expect(boundary.tick).not.toBe(originalBoundary.tick);
     expect(boundary.left).toBeCloseTo(originalBoundary.left, 9);
     expect(boundary.width).toBeCloseTo(originalBoundary.width, 9);
@@ -182,8 +210,12 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(tail.tiles).toHaveLength(5);
     expect(tail.tiles[0].left).toBe(0);
     // 新起点 + 块中心：5s 入点、1.102s 块宽 → 首块中心约 5.55s
-    expect(tail.tiles.map((tile) => tile.tick)).toEqual([166, 199, 232, 265, 298]);
-    expect(tail.tiles.every((tile) => tile.tick >= 150)).toBe(true);
+    const pixelsPerSecond = 500 / 5;
+    expect(tail.tiles.map((tile) => tile.tick)).toEqual(
+      [0, 1, 2, 3, 4].map((index) =>
+        sampleTick(5 + ((index + 0.5) * TILE_16_9) / pixelsPerSecond)),
+    );
+    expect(tail.tiles.every((tile) => tile.tick >= 5 * TICKS_PER_SECOND)).toBe(true);
     expect(tail.tiles[0].tick).not.toBe(full.tiles[0].tick);
     for (const tile of tail.tiles) {
       expect(tile.left).toBeCloseTo(tile.index * TILE_16_9, 9);
@@ -245,7 +277,7 @@ describe("planFilmstrip（10.15.3.2）", () => {
     }
   });
 
-  it("不排块的边界：0 宽、0 时长、亚帧时长、尺寸非法、首帧晚于 out", () => {
+  it("不排块的边界：0 宽、不足 1 tick、尺寸非法、首帧晚于 out", () => {
     const base = {
       clipIn: 0,
       clipOut: 1,
@@ -257,10 +289,11 @@ describe("planFilmstrip（10.15.3.2）", () => {
     expect(planFilmstrip({ ...base, clipWidth: 0.5 })).toBeNull();
     expect(planFilmstrip({ ...base, clipWidth: 0 })).toBeNull();
     expect(planFilmstrip({ ...base, clipOut: 0 })).toBeNull();
-    expect(planFilmstrip({ ...base, clipOut: 0.01 })).toBeNull();
+    // 0.25 tick 在 tick 网格上等于 0，不足 1 tick（亚项目帧但 ≥1 tick 仍可排块）
+    expect(planFilmstrip({ ...base, clipOut: 1 / 480000 })).toBeNull();
     expect(planFilmstrip({ ...base, displayWidth: 0 })).toBeNull();
     expect(planFilmstrip({ ...base, displayHeight: Number.NaN })).toBeNull();
-    expect(planFilmstrip({ ...base, firstPlayableTick: 60 })).toBeNull();
+    expect(planFilmstrip({ ...base, firstPlayableTick: 2 * TICKS_PER_SECOND })).toBeNull();
   });
 
   it("缓存键包含源、帧 tick 与整数解码尺寸", () => {
@@ -416,7 +449,7 @@ describe("planPosterStrip（10.15.3.5）", () => {
     expect(planPosterStrip({ ...base, clipWidth: 0.5 })).toBeNull();
     expect(planPosterStrip({ ...base, clipWidth: 0 })).toBeNull();
     expect(planPosterStrip({ ...base, clipOut: 0 })).toBeNull();
-    expect(planPosterStrip({ ...base, clipOut: 0.01 })).toBeNull();
+    expect(planPosterStrip({ ...base, clipOut: 1 / 480000 })).toBeNull();
     expect(planPosterStrip({ ...base, clipOut: Number.NaN })).toBeNull();
     expect(planPosterStrip({ ...base, sourceWidth: 0 })).toBeNull();
     expect(planPosterStrip({ ...base, sourceHeight: Number.NaN })).toBeNull();

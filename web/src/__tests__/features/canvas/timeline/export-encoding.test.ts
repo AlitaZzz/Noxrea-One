@@ -7,7 +7,7 @@ import {
   timelineVideoCapabilityOptions,
   timelineVideoEncodingOptions,
 } from "@/features/canvas/timeline/export/encoding";
-import { TIMELINE_FPS } from "@/features/canvas/timeline/model";
+import { frameRateToNumber, TIMELINE_DEFAULT_FRAME_RATE } from "@/features/canvas/timeline/model";
 
 // 只替换 CanvasSource（拦截构造参数），Quality 等其余导出保持真实实现
 const { canvasSourceCtor } = vi.hoisted(() => ({ canvasSourceCtor: vi.fn() }));
@@ -32,7 +32,7 @@ describe("时间线导出编码配置", () => {
   });
 
   it("能力探测与编码配置共用同一硬件加速取值", () => {
-    const capability = timelineVideoCapabilityOptions(1920, 1080, 3_500_000);
+    const capability = timelineVideoCapabilityOptions(1920, 1080, 30, 3_500_000);
     const encoding = timelineVideoEncodingOptions(3_500_000);
 
     expect(capability.hardwareAcceleration).toBe(TIMELINE_VIDEO_HARDWARE_ACCELERATION);
@@ -42,15 +42,28 @@ describe("时间线导出编码配置", () => {
   });
 
   it("探测参数与导出档位的宽高、帧率、码率质量一致", () => {
-    const capability = timelineVideoCapabilityOptions(1280, 720, 2_500_000);
+    const capability = timelineVideoCapabilityOptions(1280, 720, 24, 2_500_000);
     expect(capability).toMatchObject({
       width: 1280,
       height: 720,
-      frameRate: TIMELINE_FPS,
+      frameRate: 24,
     });
     // 码率决定 AVC level，探测必须与编码配置使用同档位质量，不能退化为默认质量
     expect(capability.quality).toBeInstanceOf(Quality);
     expect(capability.quality).toEqual(timelineVideoEncodingOptions(2_500_000).quality);
+  });
+
+  it("能力探测帧率直接取文档帧率，不固定 30", () => {
+    for (const fps of [
+      { numerator: 24, denominator: 1 },
+      { numerator: 25, denominator: 1 },
+      TIMELINE_DEFAULT_FRAME_RATE,
+      { numerator: 60, denominator: 1 },
+      { numerator: 120, denominator: 1 },
+    ] as const) {
+      expect(timelineVideoCapabilityOptions(1920, 1080, frameRateToNumber(fps), 3_500_000))
+        .toMatchObject({ frameRate: frameRateToNumber(fps) });
+    }
   });
 
   it("编码配置固定 H.264、2 秒关键帧与档位码率质量", () => {

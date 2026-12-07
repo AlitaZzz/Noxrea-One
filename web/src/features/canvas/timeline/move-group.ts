@@ -6,9 +6,9 @@
  */
 import {
   clipDurationTicks,
-  TIMELINE_FPS,
   type TimelineClipRef,
   type TimelineNodeData,
+  timelineSeconds,
   timelineTicks,
   type TimelineVideoTrack,
   trackClipLayouts,
@@ -93,20 +93,21 @@ export function resolveSameTrackGroupMove(
   const groupSpanTicks = Math.max(
     ...members.map((member) => member.offsetTicks + member.durationTicks),
   ) - minOffsetTicks;
-  const minAnchorSeconds = -minOffsetTicks / TIMELINE_FPS;
-  const targetSeconds = Math.max(minAnchorSeconds, anchorStartTicks / TIMELINE_FPS + deltaSeconds);
+  const minAnchorSeconds = timelineSeconds(-minOffsetTicks);
+  const targetSeconds = Math.max(minAnchorSeconds, timelineSeconds(anchorStartTicks) + deltaSeconds);
   const targets = [
     ...collectSnapTargets(data, playheadSeconds, ...refs),
     minAnchorSeconds,
   ];
   const placement = snapPlacementSeconds(
-    targetSeconds + minOffsetTicks / TIMELINE_FPS,
-    groupSpanTicks / TIMELINE_FPS,
+    targetSeconds + timelineSeconds(minOffsetTicks),
+    timelineSeconds(groupSpanTicks),
     targets,
     pxPerSecond,
     snapEnabled,
+    data.fps,
   );
-  const anchorSeconds = placement.seconds - minOffsetTicks / TIMELINE_FPS;
+  const anchorSeconds = placement.seconds - timelineSeconds(minOffsetTicks);
   const deltaTicks = timelineTicks(anchorSeconds) - anchorStartTicks;
   // moveClips 的校验会排除整组原片段，无法发现“移动后组内片段互相重叠”；
   // 落点阶段先按组时间偏移检查组成员区间，失败时整组显示非法态。
@@ -129,7 +130,7 @@ export function resolveSameTrackGroupMove(
     ok: true,
     deltaTicks,
     guideSeconds: placement.guideSeconds,
-    candidateEndSeconds: placement.seconds + groupSpanTicks / TIMELINE_FPS,
+    candidateEndSeconds: placement.seconds + timelineSeconds(groupSpanTicks),
   };
 }
 
@@ -151,7 +152,7 @@ export function moveGroupEndSeconds(
       ? trackClipLayouts(track as TimelineVideoTrack, byId).find((layout) => layout.clip.id === clip.id)?.startTick ?? timelineTicks(clip.start)
       : timelineTicks(clip.start);
     const endTicks = startTicks + clipDurationTicks(clip, source);
-    return Math.max(max, endTicks / TIMELINE_FPS);
+    return Math.max(max, timelineSeconds(endTicks));
   }, 0);
 }
 

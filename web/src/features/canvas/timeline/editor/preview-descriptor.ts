@@ -7,8 +7,8 @@
 import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import type { RenderDescriptor, VideoLayer } from "@/features/canvas/timeline/compositor/types";
 import {
-  TIMELINE_FPS,
   type TimelineClipTransform,
+  timelineTicks,
 } from "@/features/canvas/timeline/model";
 import { playheadVideoFrame } from "@/features/canvas/timeline/playback-engine/playhead-video-frame";
 import type { PresentedFrame } from "@/features/canvas/timeline/playback-engine/types";
@@ -72,7 +72,8 @@ export function buildPreviewDescriptor(input: PreviewDescriptorInput): RenderDes
     });
   });
   return {
-    tick: Math.round(input.target.time * TIMELINE_FPS),
+    // 合成器帧标识使用固定 1/120000 秒 tick，与项目帧率无关（规则 5.8）。
+    tick: timelineTicks(input.target.time),
     revision: input.revision,
     width: input.width,
     height: input.height,

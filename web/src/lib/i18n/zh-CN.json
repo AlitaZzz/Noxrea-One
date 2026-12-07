@@ -1135,12 +1135,21 @@
       "video": "视频轨 {{index}}",
       "audio": "音频轨 {{index}}"
     },
+    "frameRate": {
+      "label": "帧率",
+      "fps24": "24 fps",
+      "fps25": "25 fps",
+      "fps30": "30 fps",
+      "fps60": "60 fps",
+      "fps120": "120 fps"
+    },
     "editError": {
       "source-missing": "素材已不存在。",
       "track-missing": "目标轨道或片段已不存在。",
       "track-kind": "该素材不能放到这条轨道上。",
       "clip-limit": "片段数量已达上限（{{limit}}）。",
       "invalid-time": "播放头不在所选片段范围内。",
+      "invalid-fps": "项目帧率无效。",
       "too-short": "片段至少需要一帧长度。",
       "overlap": "同一轨道上的片段不能重叠。",
       "source-audio-missing": "该片段没有可分离的原声。",

@@ -95,7 +95,6 @@ import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {
   createEmptyTimelineData,
   createTimelineClipTransform,
-  TIMELINE_FPS,
   type TimelineNodeData,
   type TimelineVideoTrack,
 } from "@/features/canvas/timeline/model";
@@ -146,7 +145,7 @@ function trimmedPreview(data: TimelineNodeData): TimelineNodeData {
           ...track,
           clips: track.clips.map((clip) => ({
             ...clip,
-            out: DURATION_SECONDS - 1 / TIMELINE_FPS,
+            out: DURATION_SECONDS - 1 / 30,
           })),
         }
       : track),
@@ -203,7 +202,7 @@ describe("TimelineEditor 可视裁剪松手后的预览定位", () => {
 
     act(() => { ports.trimPreview?.(preview, null, true); });
     expect(player.state.time).toBe(1.2);
-    expect(player.state.data).toMatchObject({ duration: DURATION_SECONDS - 1 / TIMELINE_FPS });
+    expect(player.state.data).toMatchObject({ duration: DURATION_SECONDS - 1 / 30 });
   });
 
   it("取消后回到播放头帧", () => {
