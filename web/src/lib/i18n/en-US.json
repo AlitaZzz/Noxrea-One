@@ -1133,7 +1133,8 @@
     },
     "track": {
       "video": "Video track {{index}}",
-      "audio": "Audio track {{index}}"
+      "audio": "Audio track {{index}}",
+      "text": "Text track {{index}}"
     },
     "frameRate": {
       "label": "Frame rate",
@@ -1205,7 +1206,8 @@
       "tabs": {
         "label": "Source tabs",
         "bin": "Imported",
-        "canvas": "Canvas assets"
+        "canvas": "Canvas assets",
+        "text": "Text"
       },
       "filter": {
         "label": "Filter by type",
@@ -1217,7 +1219,13 @@
       "remove": "Remove {{label}}",
       "inUse": "{{count}} clips",
       "unused": "Unused",
-      "uploadFailed": "Upload failed."
+      "uploadFailed": "Upload failed.",
+      "text": {
+        "add": "Add default text",
+        "addTrack": "New text track",
+        "defaultTitle": "Default text",
+        "hint": "Click to add at the playhead, or drag onto a text track."
+      }
     },
     "actions": {
       "disabledReason": "{{action}}: {{reason}}"
@@ -1318,7 +1326,13 @@
       "layerOrder": "Layer order",
       "moveUp": "Move up",
       "moveDown": "Move down",
-      "primaryTrackHint": "The primary track stays at the bottom and cannot be deleted; it remains even when empty."
+      "primaryTrackHint": "The primary track stays at the bottom and cannot be deleted; it remains even when empty.",
+      "text": "Text",
+      "textHiddenHint": "This text track is hidden; show it to keep editing.",
+      "dangerZone": "Danger zone",
+      "deleteTrack": "Delete text track",
+      "deleteTrackTitle": "Delete text track?",
+      "deleteTrackContent": "All text clips on this track will be removed. You can undo this action."
     },
     "preview": {
       "canvas": "Timeline preview",
@@ -1349,7 +1363,8 @@
         "right": "Scale from right edge",
         "bottom": "Scale from bottom edge",
         "rotate": "Rotate"
-      }
+      },
+      "textEditor": "Edit text"
     },
     "export": {
       "settingsTitle": "Export settings",
@@ -1428,7 +1443,106 @@
         "redo": "{{mod}}+Shift+Z / {{mod}}+Y",
         "modClick": "{{mod}} / Shift+Click"
       }
+    },
+    "text": {
+      "defaultContent": "Text",
+      "mixed": "Mixed values",
+      "content": "Content",
+      "fontFamily": "Font",
+      "fontSize": "Size",
+      "fontWeight": "Weight",
+      "italic": "Italic",
+      "color": "Color",
+      "alignLabel": "Horizontal align",
+      "verticalAlignLabel": "Vertical align",
+      "lineHeight": "Line height",
+      "letterSpacing": "Letter spacing",
+      "background": "Background",
+      "backgroundColor": "Background color",
+      "backgroundRadius": "Radius",
+      "backgroundPaddingX": "Padding X",
+      "backgroundPaddingY": "Padding Y",
+      "backgroundOffsetX": "Offset X",
+      "backgroundOffsetY": "Offset Y",
+      "stroke": "Stroke",
+      "strokeWidth": "Stroke width",
+      "shadow": "Shadow",
+      "shadowBlur": "Blur",
+      "shadowOffsetX": "Offset X",
+      "shadowOffsetY": "Offset Y",
+      "reset": "Reset style",
+      "align": {
+        "left": "Align left",
+        "center": "Align center",
+        "right": "Align right",
+        "justify": "Justify"
+      },
+      "verticalAlign": {
+        "top": "Top",
+        "middle": "Middle",
+        "bottom": "Bottom"
+      },
+      "decoration": {
+        "none": "No decoration",
+        "underline": "Underline",
+        "lineThrough": "Strikethrough"
+      },
+      "font": {
+        "notoSansSc": "Noto Sans SC",
+        "wdxlLubrifontSc": "WDXL Lubrifont SC",
+        "smileySans": "Smiley Sans",
+        "notoSerifSc": "Noto Serif SC",
+        "zcoolXiaowei": "ZCOOL XiaoWei",
+        "zcoolKuaile": "ZCOOL KuaiLe",
+        "zcoolQingkeHuangyou": "ZCOOL QingKe HuangYou",
+        "lxgwWenkai": "LXGW WenKai",
+        "maShanZheng": "Ma Shan Zheng",
+        "zhiMangXing": "Zhi Mang Xing",
+        "longCang": "Long Cang",
+        "liuJianMaoCao": "Liu Jian Mao Cao",
+        "inter": "Inter",
+        "dmSans": "DM Sans",
+        "montserrat": "Montserrat",
+        "poppins": "Poppins",
+        "lato": "Lato",
+        "roboto": "Roboto",
+        "openSans": "Open Sans",
+        "workSans": "Work Sans",
+        "spaceGrotesk": "Space Grotesk",
+        "playfairDisplay": "Playfair Display",
+        "lora": "Lora",
+        "merriweather": "Merriweather",
+        "dmSerifDisplay": "DM Serif Display",
+        "fraunces": "Fraunces",
+        "abrilFatface": "Abril Fatface",
+        "bebasNeue": "Bebas Neue",
+        "anton": "Anton",
+        "oswald": "Oswald",
+        "archivoBlack": "Archivo Black",
+        "alfaSlabOne": "Alfa Slab One",
+        "staatliches": "Staatliches",
+        "caveat": "Caveat",
+        "dancingScript": "Dancing Script",
+        "pacifico": "Pacifico",
+        "lobster": "Lobster",
+        "jetbrainsMono": "JetBrains Mono",
+        "robotoMono": "Roboto Mono",
+        "spaceMono": "Space Mono"
+      },
+      "fontGroup": {
+        "chineseSans": "Chinese Sans",
+        "chineseSerif": "Chinese Serif",
+        "chineseHandwriting": "Chinese Handwriting",
+        "chineseDisplay": "Chinese Display",
+        "sansSerif": "Sans Serif",
+        "serif": "Serif",
+        "display": "Display",
+        "handwriting": "Handwriting",
+        "monospace": "Monospace"
+      }
+    },
+    "textClip": {
+      "untitled": "Untitled text"
     }
   }
 }
-
