@@ -8,10 +8,12 @@
  */
 import {
   frameRateToNumber,
+  hasTextClip,
   hasVisualClip,
   isAudibleVideoSource,
   isTrackHidden,
   parseTimelineData,
+  type TimelineAudioTrack,
   type TimelineClip,
   type TimelineClipLayout,
   type TimelineFrameRate,
@@ -19,7 +21,10 @@ import {
   type TimelineNodeData,
   timelineSeconds,
   type TimelineSource,
-  type TimelineTrack,
+  type TimelineTextClip,
+  type TimelineTextClipLayout,
+  type TimelineTextTrack,
+  type TimelineVideoTrack,
 } from "@/features/canvas/timeline/model";
 
 export const TIMELINE_EXPORT_AUDIO_BITRATE = 128_000;
@@ -43,11 +48,18 @@ export type TimelineExportPlanFailure =
   | "no-visual";
 
 export interface TimelineExportClip {
-  track: TimelineTrack;
+  track: TimelineVideoTrack | TimelineAudioTrack;
   clip: TimelineClip;
   source: TimelineSource;
   /** 片段布局：可视片段起点由序列派生，音频片段为存储 start */
   layout: TimelineClipLayout;
+}
+
+/** 文本片段没有素材源，导出绘制直接使用文档坐标排版。 */
+export interface TimelineExportTextClip {
+  track: TimelineTextTrack;
+  clip: TimelineTextClip;
+  layout: TimelineTextClipLayout;
 }
 
 export interface TimelineExportPlan {
@@ -63,6 +75,7 @@ export interface TimelineExportPlan {
   resolution: TimelineExportResolution;
   videoBitrate: number;
   visualClips: TimelineExportClip[];
+  textClips: TimelineExportTextClip[];
   audioClips: TimelineExportClip[];
   /** 导出前需要复核的源（素材箱全部条目，含未被片段使用的） */
   sources: TimelineSource[];
@@ -119,17 +132,31 @@ export function buildTimelineExportPlan(
   const layout = timelineLayout(clean);
   const durationTicks = layout.durationTicks;
   if (durationTicks <= 0) return { ok: false, reason: "empty" };
-  if (!hasVisualClip(clean)) return { ok: false, reason: "no-visual" };
 
   const visualClips: TimelineExportClip[] = [];
+  const textClips: TimelineExportTextClip[] = [];
   const audioClips: TimelineExportClip[] = [];
-  const exportClipOf = (track: TimelineTrack, layout: TimelineClipLayout): TimelineExportClip => ({
+  const exportClipOf = (
+    track: TimelineVideoTrack | TimelineAudioTrack,
+    layout: TimelineClipLayout,
+  ): TimelineExportClip => ({
     track,
     clip: layout.clip,
     source: layout.source,
     layout,
   });
   for (const trackLayout of layout.tracks) {
+    if (trackLayout.kind === "text") {
+      if (isTrackHidden(trackLayout.track)) continue;
+      for (const clipLayout of trackLayout.clips) {
+        textClips.push({
+          track: trackLayout.track,
+          clip: clipLayout.clip,
+          layout: clipLayout,
+        });
+      }
+      continue;
+    }
     if (trackLayout.kind === "video") {
       for (const clipLayout of trackLayout.clips) {
         const entry = exportClipOf(trackLayout.track, clipLayout);
@@ -144,6 +171,11 @@ export function buildTimelineExportPlan(
     for (const clipLayout of trackLayout.clips) {
       audioClips.push(exportClipOf(trackLayout.track, clipLayout));
     }
+  }
+
+  // 纯文本时间线同样可以导出：视频/文本内容的存在口径与隐藏轨一致。
+  if (!hasVisualClip(clean) && !hasTextClip(clean)) {
+    return { ok: false, reason: "no-visual" };
   }
 
   const output = timelineExportDimensions(clean.width, clean.height, resolution);
@@ -161,6 +193,7 @@ export function buildTimelineExportPlan(
       resolution,
       videoBitrate: timelineExportBitrate(resolution),
       visualClips,
+      textClips,
       audioClips,
       sources: clean.sources,
     },

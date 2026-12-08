@@ -58,6 +58,8 @@ import {
   type TimelineNodeData,
   timelineSeconds,
   type TimelineSource,
+  type TimelineTextClipLayout,
+  type TimelineTextTrackLayout,
   timelineTicks,
   type TimelineVideoSource,
   type TimelineVideoTrackLayout,
@@ -65,6 +67,9 @@ import {
 } from "@/features/canvas/timeline/model";
 import { containRect, visualSamplingSize } from "@/features/canvas/timeline/preview/frame";
 import { timelineMediaSourceOf } from "@/features/canvas/timeline/source-probe";
+import { ensureTimelineTextFonts, timelineTextFontRequestsOf } from "@/features/canvas/timeline/text/font-loader";
+import { cachedTimelineTextLayout } from "@/features/canvas/timeline/text/text-layout";
+import { renderTimelineTextLayout } from "@/features/canvas/timeline/text/text-renderer";
 import { resolveMediaUrlWithRetry, throwIfAborted } from "@/lib/file-access";
 import { loadMediaDimensions } from "@/lib/utils/image-utils";
 
@@ -301,6 +306,7 @@ function assertClipsFitSource(
     throw new TimelineExportError("source-decode", source.label);
   }
   for (const track of plan.data.tracks) {
+    if (track.kind === "text") continue;
     for (const clip of track.clips) {
       if (clip.sourceId !== source.id) continue;
       if (clip.out > actualDuration + SOURCE_TRUNCATION_EPSILON_S) {
@@ -419,6 +425,51 @@ function drawVisualLayer(
   }
 }
 
+/** 文本层：按文档坐标排版后直接绘制到输出画布，与预览共用排版/绘制实现。 */
+function drawTextLayer(
+  ctx: CanvasRenderingContext2D,
+  plan: TimelineExportPlan,
+  clipLayout: TimelineTextClipLayout,
+): void {
+  const clip = clipLayout.clip;
+  const layout = cachedTimelineTextLayout({
+    text: clip.text,
+    style: clip.style,
+    ...(clip.ranges ? { ranges: clip.ranges } : {}),
+    documentWidth: plan.data.width,
+    documentHeight: plan.data.height,
+  });
+  const spaceScale = plan.data.width > 0 ? plan.width / plan.data.width : 1;
+  const bitmap = layout.bitmap;
+  ctx.save();
+  try {
+    try {
+      setCanvasCompositeOperation(ctx, clip.blendMode);
+    } catch {
+      throw new TimelineExportError("unsupported", clip.blendMode);
+    }
+    ctx.globalAlpha = clip.opacity;
+    ctx.translate(
+      (bitmap.x + bitmap.width / 2) * spaceScale
+        + clip.transform.positionX * spaceScale,
+      (bitmap.y + bitmap.height / 2) * spaceScale
+        + clip.transform.positionY * spaceScale,
+    );
+    ctx.rotate((clip.transform.rotate * Math.PI) / 180);
+    ctx.scale(clip.transform.scaleX, clip.transform.scaleY);
+    // 回到文档坐标绘制，整体再按输出/文档比例缩放。
+    ctx.scale(spaceScale, spaceScale);
+    ctx.translate(-(bitmap.x + bitmap.width / 2), -(bitmap.y + bitmap.height / 2));
+    // 变换抵消后回到文档坐标：位图左上角在文档中的位置即绘制原点。
+    renderTimelineTextLayout(ctx, layout, {
+      originX: layout.originX + bitmap.x,
+      originY: layout.originY + bitmap.y,
+    });
+  } finally {
+    ctx.restore();
+  }
+}
+
 async function renderVideo(
   plan: TimelineExportPlan,
   canvas: HTMLCanvasElement,
@@ -431,10 +482,23 @@ async function renderVideo(
   if (!ctx) throw new TimelineExportError("render");
 
   const layout = timelineLayout(plan.data);
-  const videoTracks = layout.tracks.filter(
-    (trackLayout): trackLayout is TimelineVideoTrackLayout =>
-      trackLayout.kind === "video" && !isTrackHidden(trackLayout.track),
+  const visualTracks = layout.tracks.filter(
+    (trackLayout): trackLayout is TimelineVideoTrackLayout | TimelineTextTrackLayout =>
+      trackLayout.kind !== "audio" && !isTrackHidden(trackLayout.track),
   );
+  const textRequests = visualTracks.flatMap((trackLayout) => (
+    trackLayout.kind === "text"
+      ? trackLayout.clips.flatMap((clipLayout) => timelineTextFontRequestsOf({
+          text: clipLayout.clip.text,
+          style: clipLayout.clip.style,
+          ...(clipLayout.clip.ranges ? { ranges: clipLayout.clip.ranges } : {}),
+        }))
+      : []
+  ));
+  if (textRequests.length > 0) {
+    await ensureTimelineTextFonts(textRequests);
+    throwIfAborted(opts.signal);
+  }
   const cursors = new Map<string, number>();
   const states = new Map<string, VisualState>();
 
@@ -457,8 +521,19 @@ async function renderVideo(
       ctx.fillRect(0, 0, plan.width, plan.height);
 
       // 片段时间区间预先算好，逐帧只推进每轨游标
-      for (const trackLayout of videoTracks) {
+      for (const trackLayout of visualTracks) {
         const track = trackLayout.track;
+        if (trackLayout.kind === "text") {
+          const clips = trackLayout.clips;
+          let index = cursors.get(track.id) ?? 0;
+          while (index < clips.length && frameTick >= clips[index].endTick) index += 1;
+          cursors.set(track.id, index);
+          const clipLayout = index < clips.length && frameTick >= clips[index].startTick
+            ? clips[index]
+            : null;
+          if (clipLayout) drawTextLayer(ctx, plan, clipLayout);
+          continue;
+        }
         const clips = trackLayout.clips;
         let index = cursors.get(track.id) ?? 0;
         while (index < clips.length && frameTick >= clips[index].endTick) index += 1;
