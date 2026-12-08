@@ -117,7 +117,6 @@ function baseProps(overrides: Partial<TimelineSourceBinProps> = {}): TimelineSou
     onAddSource: vi.fn(() => false),
     onAddCandidate: vi.fn(async () => false),
     onAddText: vi.fn(() => false),
-    onAddTextTrack: vi.fn(() => false),
     onRequestRemoveSource: vi.fn(),
     onUploadFiles: vi.fn(),
     onFocusTimeline: vi.fn(),
@@ -159,6 +158,31 @@ describe("TimelineSourceBin 标签与筛选", () => {
     expect(card?.className).toContain("gap-0");
     expect(card?.className).toContain("py-0");
     expect(card?.className).toContain("overflow-hidden");
+  });
+
+  it("左侧竖向页签在媒体与文本间切换，文本页不提供新建文本轨", () => {
+    renderBin();
+
+    const rail = screen.getByRole("tablist", { name: "素材面板页签" });
+    const mediaTab = screen.getByRole("tab", { name: "媒体" });
+    const textTab = screen.getByRole("tab", { name: "文本" });
+    expect(rail.contains(mediaTab)).toBe(true);
+    expect(rail.contains(textTab)).toBe(true);
+    expect(mediaTab.getAttribute("aria-selected")).toBe("true");
+    // 图标在上、文字在下：两个独立子元素，文字不在图标内。
+    expect(mediaTab.querySelectorAll("svg")).toHaveLength(1);
+    expect(mediaTab.textContent).toBe("媒体");
+    // 媒体页签下才是二级「已导入 / 画布资产」页签。
+    expect(screen.getByRole("tab", { name: "已导入" })).toBeTruthy();
+
+    switchTab("文本");
+    expect(textTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("tab", { name: "已导入" })).toBeNull();
+    expect(screen.getByRole("button", { name: "添加默认文本" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "新建文本轨" })).toBeNull();
+
+    switchTab("媒体");
+    expect(screen.getByRole("tab", { name: "已导入", selected: true })).toBeTruthy();
   });
 
   it("上传按钮位于标签行右侧", () => {

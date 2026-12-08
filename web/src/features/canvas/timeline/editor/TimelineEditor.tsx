@@ -103,7 +103,6 @@ import {
 import {
   addTextClip,
   addTimelineSourceBatch,
-  addTimelineTrack,
   autoMatchFirstVisualClipPreset,
   createTimelineSource,
   cutClipLeft,
@@ -2408,18 +2407,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     setSelectedTrackId(null);
   }, [applyEdit, confirmRemoveTrack]);
 
-  /** 新建空文本轨并选中轨道；文本片段仍由素材面板「默认文本」添加。 */
-  const handleAddTextTrack = useCallback((): boolean => {
-    if (exporting) return false;
-    const result = applyEdit((current) => addTimelineTrack(current, "text"));
-    if (!result.ok) return false;
-    const track = result.data.tracks.findLast((candidate) => candidate.kind === "text");
-    if (!track) return false;
-    setSelection([]);
-    setSelectedTrackId(track.id);
-    return true;
-  }, [applyEdit, exporting]);
-
   const addProbedSource = useCallback(
     (
       src: string,
@@ -2939,7 +2926,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                         onAddSource={handlePlaceSource}
                         onAddCandidate={handleAddCandidate}
                         onAddText={handleAddText}
-                        onAddTextTrack={handleAddTextTrack}
                         onRequestRemoveSource={setConfirmSourceRemoval}
                         onUploadFiles={(files) => { void handleUploadFiles(files); }}
                         onFocusTimeline={focusTimelineRegion}

@@ -1203,11 +1203,15 @@
       "uploading": "上传中",
       "empty": "暂无素材。上传文件，或添加画布上的媒体节点。",
       "noCanvasNodes": "当前画布没有可用的媒体节点。",
+      "rail": {
+        "label": "素材面板页签",
+        "media": "媒体",
+        "text": "文本"
+      },
       "tabs": {
         "label": "素材来源",
         "bin": "已导入",
-        "canvas": "画布资产",
-        "text": "文本"
+        "canvas": "画布资产"
       },
       "filter": {
         "label": "按类型筛选",
@@ -1222,7 +1226,6 @@
       "uploadFailed": "上传失败。",
       "text": {
         "add": "添加默认文本",
-        "addTrack": "新建文本轨",
         "defaultTitle": "默认文本",
         "hint": "点击在播放头处添加；拖到文本轨可指定起点。"
       }

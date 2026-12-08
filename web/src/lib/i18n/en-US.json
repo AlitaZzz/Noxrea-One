@@ -1203,11 +1203,15 @@
       "uploading": "Uploading",
       "empty": "No sources yet. Upload a file or add a media node from the canvas.",
       "noCanvasNodes": "This canvas has no media nodes available.",
+      "rail": {
+        "label": "Source panel tabs",
+        "media": "Media",
+        "text": "Text"
+      },
       "tabs": {
         "label": "Source tabs",
         "bin": "Imported",
-        "canvas": "Canvas assets",
-        "text": "Text"
+        "canvas": "Canvas assets"
       },
       "filter": {
         "label": "Filter by type",
@@ -1222,7 +1226,6 @@
       "uploadFailed": "Upload failed.",
       "text": {
         "add": "Add default text",
-        "addTrack": "New text track",
         "defaultTitle": "Default text",
         "hint": "Click to add at the playhead, or drag onto a text track."
       }

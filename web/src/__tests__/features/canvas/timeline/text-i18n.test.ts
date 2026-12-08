@@ -89,7 +89,10 @@ describe("时间线文本 i18n", () => {
       "timeline.inspector.deleteTrack",
       "timeline.inspector.deleteTrackTitle",
       "timeline.inspector.deleteTrackContent",
-      "timeline.bin.text.addTrack",
+      "timeline.bin.rail.label",
+      "timeline.bin.rail.media",
+      "timeline.bin.rail.text",
+      "timeline.bin.text.add",
       "timeline.preview.textEditor",
       "timeline.textClip.untitled",
     ];
