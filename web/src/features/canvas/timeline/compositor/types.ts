@@ -19,15 +19,19 @@ export interface LayerTransform {
   readonly rotate: number;
 }
 
+export type LayerBitmap = ImageBitmap | HTMLCanvasElement | OffscreenCanvas;
+
 export interface VideoLayer {
-  readonly kind: "video" | "image";
+  readonly kind: "video" | "image" | "text";
   readonly frameKey: FrameKey;
+  /** 轨道在文档中的绘制顺序（底 → 顶）；预览把视频层与文本层合并后按此稳定排序。 */
+  readonly trackIndex?: number;
   /**
    * 预乘 alpha 位图：rgb 已按 alpha 预乘，backend 不得再次预乘。
    * `normal` 使用现有 `ONE, ONE_MINUS_SRC_ALPHA`/`source-over`；其他模式按
    * `blend-mode.ts` 的共享映射合成，非 normal 的 WebGL2 路径需先还原 straight RGB。
    */
-  readonly bitmap: ImageBitmap;
+  readonly bitmap: LayerBitmap;
   readonly sourceRect: { x: number; y: number; width: number; height: number };
   /** 源显示尺寸 contain 后的基础矩形；缩放/旋转围绕其中心。 */
   readonly targetRect: { x: number; y: number; width: number; height: number };

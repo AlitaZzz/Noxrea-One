@@ -11,12 +11,15 @@ import type { TimelineBlendMode } from "../blend-mode";
 import type { MediaStats } from "../frame-service/media-stats";
 import type { MediaFrameHandle, MediaSessionPool, MediaSourceHandle } from "../media-session";
 import type { TimelineClipTransform } from "../model";
+import type { TimelineTextRaster } from "../text/text-rasterizer";
 
 export interface PreviewLayerTarget {
   readonly sourceTime: number;
   readonly source: MediaSourceHandle;
   readonly clipId: string;
   readonly trackId: string;
+  /** 文档绘制顺序；预览把文本层与视频层合并时按此排序。 */
+  readonly trackIndex?: number;
   /** 源显示尺寸（预览几何、命中与导出的唯一尺寸来源） */
   readonly displayWidth: number;
   readonly displayHeight: number;
@@ -40,11 +43,24 @@ export type PreviewAnchorResolver = (layer: PreviewLayerTarget) => PreviewAnchor
  * 一次视觉请求：同一时间点上的所有视频轨图层，按绘制顺序（底 → 顶）排列。
  * 空 layers 表示该时间点没有可见画面，present 以黑底清屏。
  */
+/** 文本层：位图已按文档分辨率栅格化；scheduler 不参与其解码与生命周期。 */
+export interface PreviewTextLayerTarget {
+  readonly clipId: string;
+  readonly trackId: string;
+  readonly trackIndex: number;
+  readonly raster: TimelineTextRaster;
+  readonly transform: TimelineClipTransform;
+  readonly opacity: number;
+  readonly blendMode: TimelineBlendMode;
+}
+
 export interface PreviewTarget {
   readonly time: number;
   /** 项目帧序号：拖动去重的依据（对齐 OpenCut 预览循环的 frame 去重）。 */
   readonly frame: number;
   readonly layers: readonly PreviewLayerTarget[];
+  /** 与 video 层一起按 trackIndex 合并绘制；不参与解码调度。 */
+  readonly textLayers?: readonly PreviewTextLayerTarget[];
   readonly quality: "anchor" | "scrub" | "exact" | "coarse";
   /** 预览输出 backing 尺寸上限；解码按源比例缩放到不超过该尺寸。 */
   readonly previewMaxWidth?: number;
@@ -965,8 +981,14 @@ function targetKey(target: PreviewTarget): string {
   const layers = target.layers.map((layer) => (
     `${layer.source.id}@${layer.sourceTime.toFixed(4)}#${layer.sampleWidth ?? 0}x${layer.sampleHeight ?? 0}`
   ));
+  const textLayers = (target.textLayers ?? []).map((layer) => (
+    `${layer.clipId}@${layer.raster.key.length}:${layer.raster.key.slice(0, 24)}`
+    + `#${layer.transform.positionX.toFixed(1)},${layer.transform.positionY.toFixed(1)}`
+    + `,${layer.transform.rotate.toFixed(2)},${layer.opacity.toFixed(3)}`
+    + `,${layer.blendMode}`
+  ));
   const size = `${target.previewMaxWidth ?? 0}x${target.previewMaxHeight ?? 0}`;
-  return `${target.frame}|${size}|${layers.join(",")}`;
+  return `${target.frame}|${size}|${layers.join(",")}|${textLayers.join(",")}`;
 }
 
 /** 同一源在多层使用时的采样上限（宽高独立取最大，宽高比由源决定，不会失真）。 */

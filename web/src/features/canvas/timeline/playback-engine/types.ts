@@ -1,6 +1,10 @@
 /** 新播放引擎的只读时间线投影。 */
 import type { TimelineBlendMode } from "../blend-mode";
-import type { TimelineClipTransform } from "../model";
+import type {
+  TimelineClipTransform,
+  TimelineTextRangeStyle,
+  TimelineTextStyle,
+} from "../model";
 import type { PreviewTarget } from "../preview/preview-scheduler";
 
 export type VisualKind = "video" | "image";
@@ -13,11 +17,28 @@ export interface VisualFrameRef {
   readonly gain: number;
   readonly clipId: string;
   readonly trackId: string;
+  /** 轨道在 `data.tracks` 中的绘制顺序；预览与文本层合并时使用。 */
+  readonly trackIndex: number;
   readonly displayWidth: number;
   readonly displayHeight: number;
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
   readonly blendMode: TimelineBlendMode;
+}
+
+/** 文本层引用：没有素材源与解码，栅格化在播放引擎的 toTargetsAt 内完成。 */
+export interface TextFrameRef {
+  readonly clipId: string;
+  readonly trackId: string;
+  readonly trackIndex: number;
+  readonly text: string;
+  readonly style: TimelineTextStyle;
+  readonly ranges?: readonly TimelineTextRangeStyle[];
+  readonly transform: TimelineClipTransform;
+  readonly opacity: number;
+  readonly blendMode: TimelineBlendMode;
+  readonly documentWidth: number;
+  readonly documentHeight: number;
 }
 
 export interface AudioFrameRef {
@@ -58,6 +79,8 @@ export interface PlaybackEngineDocument {
    */
   readonly structureKey?: string;
   visualAt(time: number): readonly VisualFrameRef[];
+  /** 文本层：按 `data.tracks` 绘制顺序返回可见文本片段。 */
+  textAt?(time: number): readonly TextFrameRef[];
   audioClips(): readonly AudioFrameRef[];
   /** 与 [time-window, time+window] 相交片段的源；用于 SourceStore 近播放头 pin。 */
   sourceRefsNear?(time: number, windowSeconds: number): readonly SourcePinRef[];

@@ -20,6 +20,7 @@ import type {
   AudioFrameRef,
   PlaybackEngineDocument,
   SourcePinRef,
+  TextFrameRef,
   VisualFrameRef,
 } from "./types";
 
@@ -105,6 +106,7 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
             gain: clipDbToGain(clipLayout.clip.volume),
             clipId: clipLayout.clip.id,
             trackId: track.track.id,
+            trackIndex: track.trackIndex,
             displayWidth: source.width,
             displayHeight: source.height,
             transform: clipLayout.clip.transform,
@@ -115,11 +117,36 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
       }
       return refs;
     },
+    textAt(time: number): readonly TextFrameRef[] {
+      const refs: TextFrameRef[] = [];
+      for (const trackLayout of layout.tracks) {
+        if (trackLayout.kind !== "text" || isTrackHidden(trackLayout.track)) continue;
+        for (const clipLayout of trackLayout.clips) {
+          if (!clipContainsTime(clipLayout, time)) continue;
+          const clip = clipLayout.clip;
+          refs.push({
+            clipId: clip.id,
+            trackId: trackLayout.track.id,
+            trackIndex: trackLayout.trackIndex,
+            text: clip.text,
+            style: clip.style,
+            ...(clip.ranges ? { ranges: clip.ranges } : {}),
+            transform: clip.transform,
+            opacity: clip.opacity,
+            blendMode: clip.blendMode,
+            documentWidth: data.width,
+            documentHeight: data.height,
+          });
+        }
+      }
+      return refs;
+    },
     sourceRefsNear(time: number, windowSeconds: number): readonly SourcePinRef[] {
       const start = Math.max(0, time - windowSeconds);
       const end = time + windowSeconds;
       const refs = new Map<string, SourcePinRef>();
       for (const trackLayout of layout.tracks) {
+        if (trackLayout.kind === "text") continue;
         for (const clipLayout of trackLayout.clips) {
           const clipStart = timelineSeconds(clipLayout.startTick);
           const clipEnd = timelineSeconds(clipLayout.endTick);
@@ -142,6 +169,7 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
           }
           continue;
         }
+        if (trackLayout.kind === "text") continue;
         for (const clipLayout of trackLayout.clips) {
           if (!isAudibleSource(clipLayout.source)) continue;
           refs.push(audioFrameOf(clipLayout, clipLayout.source));

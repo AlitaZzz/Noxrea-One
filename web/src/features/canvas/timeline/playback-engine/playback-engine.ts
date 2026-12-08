@@ -22,9 +22,11 @@ import {
   type PreviewLayerTarget,
   PreviewScheduler,
   type PreviewTarget,
+  type PreviewTextLayerTarget,
 } from "../preview/preview-scheduler";
 import type { ResolvedTimelineSource } from "../source";
 import { sourceKeyOf,SourceStore } from "../source";
+import { rasterizeTimelineText } from "../text/text-rasterizer";
 import { audioEventId, audioGainKeyOf, audioTimelineKeyOf } from "./document";
 import type {
   AudioFrameRef,
@@ -710,6 +712,7 @@ export class PlaybackEngine {
         sourceTime: ref.kind === "image" ? 0 : ref.sourceTime,
         clipId: ref.clipId,
         trackId: ref.trackId,
+        trackIndex: ref.trackIndex,
         displayWidth: ref.displayWidth,
         displayHeight: ref.displayHeight,
         transform: ref.transform,
@@ -719,11 +722,32 @@ export class PlaybackEngine {
         sampleHeight: sample?.height,
       });
     }
+    const textRefs = this.document?.textAt?.(time) ?? [];
+    const textLayers = (await Promise.all(textRefs.map(async (ref): Promise<PreviewTextLayerTarget | null> => {
+      const raster = await rasterizeTimelineText({
+        text: ref.text,
+        style: ref.style,
+        ...(ref.ranges ? { ranges: ref.ranges } : {}),
+        documentWidth: ref.documentWidth,
+        documentHeight: ref.documentHeight,
+      });
+      if (!raster) return null;
+      return {
+        clipId: ref.clipId,
+        trackId: ref.trackId,
+        trackIndex: ref.trackIndex,
+        raster,
+        transform: ref.transform,
+        opacity: ref.opacity,
+        blendMode: ref.blendMode,
+      };
+    }))).filter((layer): layer is PreviewTextLayerTarget => layer !== null);
     return {
       time,
-      // 图片内容与时间无关，拖动期间同一素材只解码一次。
+      // 图片/文本内容与时间无关，拖动期间同一素材只解码一次。
       frame: refs.every((ref) => ref.kind === "image") ? 0 : this.frameIndexOf(time),
       layers,
+      textLayers,
       quality,
       previewMaxWidth: preview.width,
       previewMaxHeight: preview.height,
