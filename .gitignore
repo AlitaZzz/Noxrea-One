@@ -38,6 +38,9 @@ web/out/
 # Next.js generated
 web/next-env.d.ts
 
+# 随 signalsmith-stretch-js 版本同步的 AudioWorklet 模块（predev/prebuild 生成）
+web/public/vendor/signalsmith-stretch/
+
 
 
 # =====================================================

@@ -1,6 +1,6 @@
 # Client Video Editing（媒体编辑操作客户端化）
 
-状态：已实现（用户 2026-10-14 确认；实现按「管线 + 裁剪 → 截取 → 分离音轨 → 变速」顺序进行；2026-11-03 代理就绪度增量经用户确认；2026-11-14 按用户走查前指示完成真实浏览器走查并收口，分离音轨 / 音频变速 / `UrlSource` Range 证据见「当前状态」；32 kHz 源能力探测粒度作为遗留优化记录，不影响验收）
+状态：已实现（用户 2026-10-14 确认；实现按「管线 + 裁剪 → 截取 → 分离音轨 → 变速」顺序进行；2026-11-03 代理就绪度增量经用户确认；2026-11-14 按用户走查前指示完成真实浏览器走查并收口，分离音轨 / 音频变速 / `UrlSource` Range 证据见「当前状态」；32 kHz 源能力探测粒度作为遗留优化记录，不影响验收；2026-12-08 按 B2 决策移除 `soundtouchjs`，客户端音频变速改用 `signalsmith-stretch-js` Worker，见「技术影响」与「当前状态」）
 
 ## 目标
 
@@ -19,7 +19,7 @@
 ## 非目标
 
 - 雪碧图、预览代理、海报母版的客户端化（另行评估；雪碧图的 canvas 逐 seek 方案已单独讨论，未纳入本 Spec）。
-- 自研音频时间拉伸算法（音频变速用 soundtouchjs）。
+- 自研音频时间拉伸算法（音频变速使用 `signalsmith-stretch-js` Worker）。
 - Smart cut 三段拼接（中段流拷贝 + 首尾边界段重编码）——音画对齐与拼接复杂度高，作为后续优化项。
 - Web Worker 化管线（v1 主线程异步解码；卡顿明显时再升级）。
 - 更换 / 删除服务端兜底路由；不改媒体池与限流。
@@ -63,7 +63,7 @@
 2. **视频解码**：视频轨的 `getDecoderConfig()` 喂 `VideoDecoder`（dts 序），逐帧产出 `VideoFrame`；截取的帧精确性由「解码丢弃起点前帧」天然成立。
 3. **处理**：裁剪 = `drawImage` 源矩形到编码尺寸；截取 = 从起点帧开始编码；分离音轨不解码视频；变速只作用于音频轨（见第 5 条），视频不参与。
 4. **视频编码**：`VideoEncoder`（avc1，码率策略见「输出规格」——源码率封顶，缺失时 quantizer 自决），硬件编码器优先，`hardwareAcceleration: "prefer-hardware"` 提示。
-5. **音频**：裁剪 / 分离音轨 = 音频包级拷贝（不解码；AAC 帧边界误差约 21ms，无感）；变速 = `AudioDecoder` 解码 → soundtouchjs 时间拉伸（保持音调）→ `AudioEncoder` 编码（AAC，平台支持时）。
+5. **音频**：裁剪 / 分离音轨 = 音频包级拷贝（不解码；AAC 帧边界误差约 21ms，无感）；变速 = `AudioDecoder` 解码 → `signalsmith-stretch-js` Worker 时间拉伸（保持音调，`balanced`）→ `AudioEncoder` 编码（AAC，平台支持时）。
 6. **封装**：Mediabunny `Output`（Mp4OutputFormat，fastStart），产物为 `File` 对象。
 7. **音频编码不可用**（无 AAC 编码器等）→ 该操作回退服务端；纯拷贝类操作不受影响。
 8. **取消与资源释放**：管线全程接受 `AbortSignal`——busy 浮层的「取消」按钮、节点换源与卸载均可触发（任务在面板确认后才启动，面板关闭 / Esc 并非运行中的取消杠杆）；中止时 `VideoDecoder` / `VideoEncoder` 即刻 `close()`、上传请求中止、产物丢弃、UI 复位。
@@ -88,7 +88,7 @@
 | 画面裁剪 | 重编码 avc1 | 包级拷贝 | 全量 |
 | 片段截取 | 重编码 avc1（帧精确） | AAC 包级拷贝（非 AAC 转编，无 AAC 编码器 → 回退服务端） | 全量（v1） |
 | 分离音轨 | 静音视频 = 视频包拷贝 + faststart | 音轨包拷贝 → m4a（非 AAC 回退服务端） | 全量 |
-| 音频变速 | —（纯音频操作，无视频轨） | 解码 + soundtouchjs 时间拉伸（保持音调）+ AAC 编码 | 全量 |
+| 音频变速 | —（纯音频操作，无视频轨） | 解码 + `signalsmith-stretch-js` Worker 时间拉伸（保持音调）+ AAC 编码 | 全量 |
 
 码率策略：重编码无法增加信息，输出码率**以源视频码率为上限**（Mediabunny 解封装时从样本表读出，无需额外探测）；画面因裁剪等操作缩小时按有效像素占比折减（保持每像素质量不变，非压画质），并设 1 Mbps 下限防退化。源码率信息缺失时**不指定码率、不设分辨率分档**：重编码无法增加信息，按分辨率猜码率猜高白涨体积、猜低压画质，两头都不对——正确做法是仅传 quantizer 20 交编码器按画面复杂度自决（用户 2026-10-14 确认，取代原「分辨率分档兜底」方案）。遗留风险：若编码器不支持 quantizer 模式且源码率缺失，无任何码率约束，落到库 / 浏览器默认值（未在真实浏览器验证）。
 
@@ -110,8 +110,8 @@
 
 ## 技术影响
 
-- **依赖**（web）：`mediabunny`（MPL-2.0，纯 TypeScript 零依赖，统一承担解封装 / 封装 / 按需读取 / WebCodecs 衔接；npm 已核实 v1.61）与 `soundtouchjs@0.3`。
-- **依赖许可证**（2026-10-15 决策，用户授权 Agent 判定）：`soundtouchjs` 为 LGPL-2.1（npm 注册表与随包 LICENSE 已核实），`mediabunny` 为 MPL-2.0；二者均以未修改的 npm 依赖进入前端打包产物，不入库、不改源码，决策 4 的选型保留。替换面很窄：仅 `client-video.ts` 变速管线的拉伸段（全仓唯一的 `import`）与 `web/src/types/soundtouchjs.d.ts`；宽松许可的候选为 `signalsmith-stretch`（MIT，npm 已核实 v1.3.2），替换属选型变更，须修订决策 4 并重新确认，且变速音质需人工听感验证。**对外分发 / 商业化 / 向第三方开放服务之前必须完成**：①为仓库选定 LICENSE（仓库已公开但当前无 LICENSE；LGPL-2.1 §6 要求组合产物的条款允许使用者为自用而修改、并为调试该修改而逆向）；②随产物附 LGPL-2.1 与 MPL-2.0 许可证全文及源码获取方式；③将 `soundtouchjs` 隔离为独立的按需加载 chunk，或完成上述替换。
+- **依赖**（web）：`mediabunny`（MPL-2.0，纯 TypeScript 零依赖，统一承担解封装 / 封装 / 按需读取 / WebCodecs 衔接；npm 已核实 v1.61）与 `signalsmith-stretch-js@0.2.0`（MIT，WASM 时间伸缩；客户端音频变速在专用 Web Worker 中运行流式处理器）。
+- **依赖许可证**（2026-10-15 决策，2026-12-08 按 B2 更新）：初版使用的 `soundtouchjs`（LGPL-2.1）已移除，客户端音频变速改用 `signalsmith-stretch-js`（MIT，随包 LICENSE 与 package 元数据已核实）；`mediabunny` 仍为 MPL-2.0。二者均以未修改的 npm 依赖进入前端打包产物，不入库、不改源码；`web/src/types/soundtouchjs.d.ts` 随依赖删除。LGPL-2.1 §6 的修改/逆向调试与源码获取义务随 `soundtouchjs` 移除而不再适用于本管线。**对外分发 / 商业化 / 向第三方开放服务之前必须完成**：①为仓库选定 LICENSE（仓库已公开但当前无 LICENSE）；②随产物附 MPL-2.0 等第三方许可证全文，并保留 `signalsmith-stretch-js` 的 MIT 版权与许可声明。
 - **前端新模块**：`web/src/features/canvas/editing/client-media/`——`client-video.ts`（能力探测、四个操作与音频片段截取、产物上传入库的单文件实现）与 `support.ts`（探测失败负缓存、进度区间映射、输出码率决策，均为纯逻辑可单测）；另有编排 Hook `use-media-edit-task.ts`（busy 守卫 / 取消 / 回退语义，VideoNode / AudioNode 共用）。节点 handler（`VideoNode` / `AudioNode`）把「直接调服务端 API」改为「探测 → 客户端管线 → 失败回退服务端」，节点创建代码共用。
 - **服务端**：逻辑零变更（兜底路由、上传链路、媒体池全部沿用；仅裁剪矩形钳位契约 `CropRectPx` / `clampRect` 下沉 `@noxrea/shared/crop-rect`，服务端改为从 shared 导入）。客户端产物进入上传链路后，其播放/缩略图/体检走既有服务端路径。
 - **并发池影响**：客户端化后服务端重型池负载显著下降；池参数不变（兜底与预览代理仍在池内）。
@@ -132,8 +132,8 @@
 - 裁剪 / 变速覆盖整条时间轴，需读取全量源数据；只有片段截取享受按需下载（局域网几乎无感，广域网取决于带宽）。
 - 主线程管线：解封装大文件解析可能短暂阻塞 UI（后续 Worker 化优化）。
 - AAC 包级拷贝重置时间基准后，片段开头可能引入约 40ms 的静音（AAC priming）；派生预览节点无感，实现时经 Mediabunny 时间戳重基核对音画起点。
-- 变速的音频时间拉伸用 soundtouchjs，与 ffmpeg atempo 的音质存在差异；不满意可对该操作单独回退服务端。
-- 音频变速**输出保持源声道数**（mono → mono、stereo → stereo；行业通行做法：上混双声道输出无增益只翻倍体积，降混则丢信息。soundtouchjs 的 FIFO 硬编码双声道交错，故 mono 源在 DSP 内部以 L=R 拉伸、输出前取回单声道。用户 2026-10-14 确认，取代原「输出恒为双声道」）；超长音频（小时级）解码与拉伸全量驻留内存。
+- 变速的音频时间拉伸用 `signalsmith-stretch-js`，与 ffmpeg atempo 的音质存在差异；不满意可对该操作单独回退服务端。
+- 音频变速**输出保持源声道数**（mono → mono、stereo → stereo；行业通行做法：上混双声道输出无增益只翻倍体积，降混则丢信息。`signalsmith-stretch-js` Worker 按源声道数处理，不再需要 soundtouchjs 时代的 mono 上混/还原。用户 2026-10-14 确认，取代原「输出恒为双声道」）；超长音频（小时级）解码与拉伸全量驻留内存。
 
 ## 验收标准
 
@@ -163,7 +163,7 @@
 
 用户 2026-10-14 确认（「OK，开始实现」）：
 
-4. **音频变速的客户端实现采用 soundtouchjs** 时间拉伸（音调保持）；音质不满意时该操作可单独回退服务端。
+4. **音频变速的客户端实现采用 `signalsmith-stretch-js` Worker** 时间拉伸（音调保持；2026-12-08 按 B2 从 soundtouchjs 迁移，原决策的「客户端时间拉伸 + 可回退服务端」语义不变）；音质不满意时该操作可单独回退服务端。
 5. **实现顺序**：管线 + 裁剪 → 片段截取 → 分离音轨 → 音频变速，每步交付可用功能。
 6. **依赖采用 Mediabunny**（用户提议，替代原 mp4box.js + mp4-muxer 组合；见当前状态）。
 
@@ -173,7 +173,7 @@
 
 ## 当前状态
 
-已确认。实现进行中（2026-10-14）：**阶段 1–4 全部完成**（含音频片段截取，用户浏览器实测后补入）——依赖（mediabunny 1.61 + soundtouchjs 0.3）、能力探测（视频 `openVideoSource` / 音频 `openAudioSourceOrThrow`，失败按「探测档位 + URL」会话缓存，档位格实现于 `support.ts`）、裁剪（`tryCropOnClient`：transform 裁剪 + AAC 包级拷贝）、片段截取（`tryClipOnClient`：Conversion `trim` 原生处理关键帧对齐 / 丢帧 / 时间戳重基 / 音画对齐，视频 quantizer 20 / 源码率封顶重编码，音频 AAC 拷贝 / 转编）、分离音轨（`tryDetachAudioOnClient`：双路 Conversion 纯重封装——音轨 m4a + 静音 mp4，零解码，仅 ISO-BMFF 容器 + AAC 音轨）、音频变速（`tryApplyAudioSpeedOnClient`：AudioSampleSink 全量解码 → soundtouchjs 拉伸 → AudioSampleSource AAC 编码，输出保持源声道数）、音频片段截取（`tryExtractAudioClipOnClient`：音频轨 Conversion 裁剪，aac 源拷贝 / 其余转编）、四者的 `VideoNode` / `AudioNode` 集成（统一编排 Hook `useMediaEditTask`：busy 守卫 / 取消 / 客户端失败切服务端兜底，节点侧零重复骨架）与纯逻辑单测均已落地；类型检查、lint、web 全量测试（126 文件 / 930 用例，2026-10-15 复测）通过，浏览器实测裁剪与片段截取（含 mkv 源）通过。编解码胶水层的真实浏览器走查（分离音轨 / 变速路径、UrlSource Range 行为）待人工执行。实现代码已提交入库（编辑管线当前代码见 `023f6489` 等提交，此前记录中的「未提交代码审查」仅指各轮审查当时的暂存状态）。转为「已实现」尚缺两项（AGENTS.md 十二.4.4）：上述编解码胶水层浏览器走查完成；用户验收确认。
+已确认。实现进行中（2026-10-14）：**阶段 1–4 全部完成**（含音频片段截取，用户浏览器实测后补入）——依赖（mediabunny 1.61；音频变速初始为 soundtouchjs 0.3，2026-12-08 按 B2 迁移到 signalsmith-stretch-js 0.2 Worker）、能力探测（视频 `openVideoSource` / 音频 `openAudioSourceOrThrow`，失败按「探测档位 + URL」会话缓存，档位格实现于 `support.ts`）、裁剪（`tryCropOnClient`：transform 裁剪 + AAC 包级拷贝）、片段截取（`tryClipOnClient`：Conversion `trim` 原生处理关键帧对齐 / 丢帧 / 时间戳重基 / 音画对齐，视频 quantizer 20 / 源码率封顶重编码，音频 AAC 拷贝 / 转编）、分离音轨（`tryDetachAudioOnClient`：双路 Conversion 纯重封装——音轨 m4a + 静音 mp4，零解码，仅 ISO-BMFF 容器 + AAC 音轨）、音频变速（`tryApplyAudioSpeedOnClient`：AudioSampleSink 全量解码 → `signalsmith-stretch-js` Worker 拉伸 → AudioSampleSource AAC 编码，输出保持源声道数）、音频片段截取（`tryExtractAudioClipOnClient`：音频轨 Conversion 裁剪，aac 源拷贝 / 其余转编）、四者的 `VideoNode` / `AudioNode` 集成（统一编排 Hook `useMediaEditTask`：busy 守卫 / 取消 / 客户端失败切服务端兜底，节点侧零重复骨架）与纯逻辑单测均已落地；类型检查、lint、web 全量测试（126 文件 / 930 用例，2026-10-15 复测）通过，浏览器实测裁剪与片段截取（含 mkv 源）通过。编解码胶水层的真实浏览器走查（分离音轨 / 变速路径、UrlSource Range 行为）待人工执行。实现代码已提交入库（编辑管线当前代码见 `023f6489` 等提交，此前记录中的「未提交代码审查」仅指各轮审查当时的暂存状态）。转为「已实现」尚缺两项（AGENTS.md 十二.4.4）：上述编解码胶水层浏览器走查完成；用户验收确认。
 
 审查修复轮（2026-10-14，代码审查后用户确认全量根因修复）：①**取消契约补全**——上传贯通逐操作 AbortSignal（`apiUploadWithProgress` 新增 signal 参数，XHR 级中止），`Conversion.init` 窗口补显式中止检查，服务端兜底请求同样带 signal；②音频变速边界收口（超双声道、空音频轨拒绝并回退服务端）与**输出声道策略改回保持源声道数**（初版「恒为双声道」的 Spec 决策经行业对标否决，2026-10-14 用户确认翻转）；浏览器实测发现**静音 bug**：给 mediabunny `AudioSample` 传 `subarray` 视图时其 `toAudioData()` 丢弃 byteOffset（1.61.4），每个编码分块都从大缓冲头部读取——产物为开头片段按全长重复，波形呈平线。修复：`data` 一律传独立缓冲（`slice`），该约束已注释在编码段；③中止 / 编码异常路径补样本显式 close；④**裁剪矩形钳位下沉 `@noxrea/shared/crop-rect`**（`CropRectPx` 契约 + `clampRect` 前后端单一实现，面板确认复用同一实现，删除三处重复定义）；⑤回退编排骨架收敛为 `useMediaEditTask`（原 VideoNode / AudioNode 五处重复形状）；AudioNode 变速忙文案按 kind 区分（新增 `speed.processing`）；⑥换源替换中止扩展到全部本地处理任务（原仅抽帧）——旧源的产物不得写入已换源的节点；⑦入档：海报垫底重构为跨模式常驻元素、删除 cropOpen 加载浮层（上一轮裁剪面板简化的配套，Spec 此前未记录）。
 
@@ -302,7 +302,7 @@
 **仍然验不了（本次）**
 
 - 客户端裁剪 / 片段截取的帧精确性（需逐帧比对播放器所选帧与产物首帧）。
-- 客户端音频变速（soundtouch 路径）与音频片段截取：本机 Chrome 的 AAC 编码器不支持该输出配置（见上），本环境无法执行客户端路径。
+- 客户端音频变速（`signalsmith-stretch-js` Worker 路径）与音频片段截取：本机 Chrome 的 AAC 编码器不支持该输出配置（见上），本环境无法执行客户端路径。
 - 探测负缓存的跨会话行为（同一源在后续会话是否重复探测失败）。
 - `Range` 请求头本身：跨域资源计时不含请求头，只能证明分次 `fetch`，不能逐条确认 `Range`。
 
@@ -327,3 +327,5 @@
 - 探测负缓存跨会话、真实网络断开、服务端兜底失败提示未构造。
 
 验收结论：分离音轨、音频变速的客户端路径与回退、`UrlSource` Range 均已获得真实浏览器证据；裁剪与片段截取沿用此前已完成的浏览器走查。按用户 2026-11-14 走查前指示，本 Spec 状态更新为「已实现」；上述未覆盖项与 32 kHz 探测粒度为遗留优化，不构成验收缺口。
+
+- 2026-12-08 按 B2 决策移除 `soundtouchjs`：客户端音频变速改用 `signalsmith-stretch-js@0.2.0` Worker（`SignalsmithStretchWorkerClient.create()`、`quality: balanced`、`timeRatio = 1 / speed`，保留官方 `[0.02, 50]` 范围校验），输出保持源声道数；`package.json` 依赖替换，`web/src/types/soundtouchjs.d.ts` 删除。该改动与时间线 B2 属同一工作区变更，未提交；客户端变速路径需在支持该 AAC 输出配置的浏览器复测。

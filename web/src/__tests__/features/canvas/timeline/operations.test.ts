@@ -23,6 +23,7 @@ import {
   cutClipRight,
   deleteClip,
   deleteClips,
+  detachClipAudio,
   ensureTimelineSource,
   moveClip,
   moveClips,
@@ -35,6 +36,7 @@ import {
   primaryTrackTargetIndex,
   removeSource,
   setClipMuted,
+  setClipRetime,
   setClipVolume,
   setTrackHidden,
   setTrackMuted,
@@ -2456,5 +2458,272 @@ describe("可视片段混合模式", () => {
         .find((clip) => clip.id === ids[0])?.blendMode,
     ).toBe("color-burn");
     expectValid(movedGroup.data);
+  });
+});
+
+describe("片段变速（canvas-timeline-clip-speed）", () => {
+  it("setClipRetime 只改 rate 并派生时长，主轨按新时长涟漪", () => {
+    const { data, videoTrackId, ids } = withVisualClips(3, 10);
+    const first = visualClipsOf(data, videoTrackId)[0];
+
+    const doubled = expectOk(setClipRetime(data, videoTrackId, ids[0], 2));
+    expect(visualClipsOf(doubled.data, videoTrackId)[0]).toMatchObject({
+      id: ids[0],
+      in: first.in,
+      out: first.out,
+      retime: { rate: 2 },
+    });
+    expect(layoutsOf(doubled.data, videoTrackId).map((layout) => [
+      layout.startTick,
+      layout.durationTicks,
+    ])).toEqual([
+      [0, 600_000],
+      [600_000, 1_200_000],
+      [1_800_000, 1_200_000],
+    ]);
+    expectValid(doubled.data);
+
+    const halved = expectOk(setClipRetime(data, videoTrackId, ids[0], 0.5));
+    expect(layoutsOf(halved.data, videoTrackId).map((layout) => layout.startTick)).toEqual([
+      0,
+      2_400_000,
+      3_600_000,
+    ]);
+
+    const restored = expectOk(setClipRetime(doubled.data, videoTrackId, ids[0], 1));
+    expect(visualClipsOf(restored.data, videoTrackId)[0]).not.toHaveProperty("retime");
+    expect(layoutsOf(restored.data, videoTrackId).map((layout) => layout.startTick)).toEqual([
+      0,
+      1_200_000,
+      2_400_000,
+    ]);
+  });
+
+  it("仅切换 maintainPitch 不改变时长/布局/涟漪，rate 1 也持久化开关", () => {
+    const { data, videoTrackId, ids } = withVisualClips(2, 10);
+    const before = layoutsOf(data, videoTrackId).map((layout) => [
+      layout.startTick,
+      layout.durationTicks,
+    ]);
+
+    const changed = expectOk(setClipRetime(data, videoTrackId, ids[0], 1, false));
+    expect(visualClipsOf(changed.data, videoTrackId)[0]).toMatchObject({
+      retime: { rate: 1, maintainPitch: false },
+    });
+    expect(layoutsOf(changed.data, videoTrackId).map((layout) => [
+      layout.startTick,
+      layout.durationTicks,
+    ])).toEqual(before);
+    expectValid(changed.data);
+
+    // 有效值不变且表示规范：不产生新文档
+    const again = setClipRetime(changed.data, videoTrackId, ids[0], 1, false);
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.data).toBe(changed.data);
+
+    // 切回保持音高删除 retime，布局仍不变
+    const restored = expectOk(setClipRetime(changed.data, videoTrackId, ids[0], 1, true));
+    expect(visualClipsOf(restored.data, videoTrackId)[0]).not.toHaveProperty("retime");
+    expect(layoutsOf(restored.data, videoTrackId).map((layout) => [
+      layout.startTick,
+      layout.durationTicks,
+    ])).toEqual(before);
+  });
+
+  it("rate 与 maintainPitch 同时变化时派生一次时长并涟漪", () => {
+    const { data, videoTrackId, ids } = withVisualClips(2, 10);
+    const changed = expectOk(setClipRetime(data, videoTrackId, ids[0], 2, false));
+    expect(visualClipsOf(changed.data, videoTrackId)[0]).toMatchObject({
+      retime: { rate: 2, maintainPitch: false },
+    });
+    expect(layoutsOf(changed.data, videoTrackId).map((layout) => [
+      layout.startTick,
+      layout.durationTicks,
+    ])[0]).toEqual([0, 600_000]);
+    expectValid(changed.data);
+  });
+
+  it("相同有效速率不产生新文档；非法速率、图片与过短结果被拒绝", () => {
+    const { data, videoTrackId, ids } = withVisualClips(1, 10);
+    expect(setClipRetime(data, videoTrackId, ids[0], 1).ok).toBe(true);
+    if (setClipRetime(data, videoTrackId, ids[0], 1).ok) {
+      expect((setClipRetime(data, videoTrackId, ids[0], 1) as { data: TimelineNodeData }).data)
+        .toBe(data);
+    }
+    const doubled = expectOk(setClipRetime(data, videoTrackId, ids[0], 2));
+    const again = setClipRetime(doubled.data, videoTrackId, ids[0], 2);
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.data).toBe(doubled.data);
+
+    for (const rate of [0, 0.009, 5.001, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(setClipRetime(data, videoTrackId, ids[0], rate)).toMatchObject({
+        ok: false,
+        reason: "invalid-rate",
+      });
+    }
+
+    const image = setup("image");
+    const imageClip = expectOk(addClip(image.data, image.sourceId, image.videoTrackId, 0));
+    expect(setClipRetime(imageClip.data, image.videoTrackId, imageClip.clipId, 2)).toMatchObject({
+      ok: false,
+      reason: "invalid-time",
+    });
+
+    // 0.1s 源跨度 × 5 = 2400 tick，小于 30fps 的一个项目帧（4000 tick）
+    const short = setup("video", 0.1);
+    const shortClip = expectOk(addClip(short.data, short.sourceId, short.videoTrackId, 0));
+    expect(setClipRetime(shortClip.data, short.videoTrackId, shortClip.clipId, 5)).toMatchObject({
+      ok: false,
+      reason: "too-short",
+    });
+  });
+
+  it("音频轨缩短留空隙、增长撞到后一片段时拒绝，末尾增长允许", () => {
+    const { data, sourceId, audioTrackId } = setup("audio", 10);
+    const first = expectOk(addClip(data, sourceId, audioTrackId, 0));
+    const second = expectOk(addClip(first.data, sourceId, audioTrackId, 10));
+
+    const grow = setClipRetime(second.data, audioTrackId, first.clipId, 0.5);
+    expect(grow).toMatchObject({ ok: false, reason: "overlap" });
+
+    const shrink = expectOk(setClipRetime(second.data, audioTrackId, first.clipId, 2));
+    expect(layoutsOf(shrink.data, audioTrackId).map((layout) => [
+      layout.startTick,
+      layout.durationTicks,
+    ])).toEqual([
+      [0, 600_000],
+      [1_200_000, 1_200_000],
+    ]);
+    expectValid(shrink.data);
+
+    const onlyFirst = expectOk(setClipRetime(first.data, audioTrackId, first.clipId, 0.5));
+    expect(compositeDuration(onlyFirst.data)).toBe(20);
+  });
+
+  it("覆盖轨缩短留空隙、增长与后一片段重叠时拒绝", () => {
+    const base = setup("video", 10);
+    const withOverlay = expectOk(addTimelineTrack(base.data, "video"));
+    const overlay = withOverlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    );
+    if (!overlay) throw new Error("overlay track missing");
+    const first = expectOk(addClip(withOverlay.data, base.sourceId, overlay.id, 0));
+    const second = expectOk(addClip(first.data, base.sourceId, overlay.id, 10));
+
+    expect(setClipRetime(second.data, overlay.id, first.clipId, 0.5)).toMatchObject({
+      ok: false,
+      reason: "overlap",
+    });
+    const shrink = expectOk(setClipRetime(second.data, overlay.id, first.clipId, 2));
+    expect(layoutsOf(shrink.data, overlay.id).map((layout) => [
+      layout.startTick,
+      layout.endTick,
+    ])).toEqual([
+      [0, 600_000],
+      [1_200_000, 2_400_000],
+    ]);
+    expectValid(shrink.data);
+  });
+
+  it("rate ≠ 1 的裁剪固定未移动源边界并只取整一次", () => {
+    const { data, sourceId, videoTrackId } = setup("video", 10);
+    const added = expectOk(addClip(data, sourceId, videoTrackId, 0));
+    const trimmed = expectOk(trimClip(added.data, videoTrackId, added.clipId, "right", -2));
+    const doubled = expectOk(setClipRetime(trimmed.data, videoTrackId, added.clipId, 2));
+    expect(layoutsOf(doubled.data, videoTrackId)[0].durationTicks).toBe(480_000);
+
+    // 右裁剪 +1s：in 固定 0，out = 0 + round(5s × 2) = 10s
+    const extended = expectOk(trimClip(doubled.data, videoTrackId, added.clipId, "right", 1));
+    const extendedClip = visualClipsOf(extended.data, videoTrackId)[0];
+    expect(extendedClip).toMatchObject({ in: 0, out: 10, retime: { rate: 2 } });
+    expect(layoutsOf(extended.data, videoTrackId)[0].durationTicks).toBe(600_000);
+
+    // 主轨左裁剪 +0.5s：out 固定 10，in = 10 - round(4.5s × 2) = 1s
+    const leftTrimmed = expectOk(trimClip(extended.data, videoTrackId, added.clipId, "left", 0.5));
+    expect(visualClipsOf(leftTrimmed.data, videoTrackId)[0]).toMatchObject({
+      in: 1,
+      out: 10,
+      retime: { rate: 2 },
+    });
+    expect(layoutsOf(leftTrimmed.data, videoTrackId)[0].durationTicks).toBe(540_000);
+    expectValid(leftTrimmed.data);
+  });
+
+  it("rate ≠ 1 的分割保持源跨度守恒，后段起点取前段派生终点", () => {
+    const { data, sourceId, videoTrackId } = setup("video", 10);
+    const added = expectOk(addClip(data, sourceId, videoTrackId, 0));
+    const doubled = expectOk(setClipRetime(added.data, videoTrackId, added.clipId, 2));
+
+    const split = expectOk(splitClip(doubled.data, videoTrackId, added.clipId, 2));
+    const clips = visualClipsOf(split.data, videoTrackId);
+    expect(clips).toHaveLength(2);
+    expect(clips[0]).toMatchObject({ in: 0, out: 4, start: 0, retime: { rate: 2 } });
+    expect(clips[1]).toMatchObject({ in: 4, out: 10, start: 2, retime: { rate: 2 } });
+    expect(layoutsOf(split.data, videoTrackId).map((layout) => [
+      layout.startTick,
+      layout.durationTicks,
+    ])).toEqual([
+      [0, 240_000],
+      [240_000, 360_000],
+    ]);
+    expectValid(split.data);
+  });
+
+  it("rate ≠ 1 的播放头左右切复用裁剪公式", () => {
+    const { data, sourceId, videoTrackId } = setup("video", 10);
+    const added = expectOk(addClip(data, sourceId, videoTrackId, 0));
+    const doubled = expectOk(setClipRetime(added.data, videoTrackId, added.clipId, 2));
+
+    const left = expectOk(cutClipLeft(doubled.data, videoTrackId, added.clipId, 2));
+    expect(visualClipsOf(left.data, videoTrackId)[0]).toMatchObject({
+      in: 4,
+      out: 10,
+      start: 0,
+    });
+    expect(layoutsOf(left.data, videoTrackId)[0].durationTicks).toBe(360_000);
+
+    const right = expectOk(cutClipRight(doubled.data, videoTrackId, added.clipId, 2));
+    expect(visualClipsOf(right.data, videoTrackId)[0]).toMatchObject({
+      in: 0,
+      out: 4,
+      start: 0,
+    });
+    expect(layoutsOf(right.data, videoTrackId)[0].durationTicks).toBe(240_000);
+  });
+
+  it("原声分离复制 retime，分离后两侧独立改速率", () => {
+    const { data, sourceId, videoTrackId } = setup("video", 10);
+    const added = expectOk(addClip(data, sourceId, videoTrackId, 0));
+    const doubled = expectOk(setClipRetime(added.data, videoTrackId, added.clipId, 2, false));
+    const detached = expectOk(detachClipAudio(doubled.data, videoTrackId, added.clipId));
+    const audioTrack = detached.data.tracks.find(
+      (track) => track.kind === "audio" && track.clips.length > 0,
+    );
+    if (!audioTrack || audioTrack.kind !== "audio") throw new Error("detached audio missing");
+    expect(audioTrack.clips[0]).toMatchObject({
+      sourceId,
+      in: 0,
+      out: 10,
+      start: 0,
+      retime: { rate: 2, maintainPitch: false },
+    });
+    expect(layoutsOf(detached.data, audioTrack.id)[0].durationTicks).toBe(600_000);
+
+    const videoChanged = expectOk(setClipRetime(
+      detached.data,
+      videoTrackId,
+      added.clipId,
+      3,
+      true,
+    ));
+    expect(visualClipsOf(videoChanged.data, videoTrackId)[0]).toMatchObject({
+      retime: { rate: 3 },
+    });
+    const audioTrackAfter = videoChanged.data.tracks.find((track) => track.id === audioTrack.id);
+    if (!audioTrackAfter || audioTrackAfter.kind !== "audio") throw new Error("audio missing");
+    expect(audioTrackAfter.clips[0]).toMatchObject({
+      retime: { rate: 2, maintainPitch: false },
+    });
+    expectValid(videoChanged.data);
   });
 });

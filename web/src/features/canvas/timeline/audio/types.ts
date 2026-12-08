@@ -8,6 +8,10 @@ export interface ScheduledAudioClip {
   readonly timelineStart: number;
   readonly timelineEnd: number;
   readonly sourceStart: number;
+  /** 片段播放速率；决定源缓冲偏移映射与时间线时长。 */
+  readonly rate: number;
+  /** 有效音高策略；true 时音频先经流式伸缩，节点 playbackRate=1。 */
+  readonly preservePitch: boolean;
   readonly gain: number;
   readonly muted: boolean;
 }
@@ -21,6 +25,8 @@ export interface AudioSchedulerOptions {
 
 export interface AudioScheduler {
   prepare(clips: readonly ScheduledAudioClip[], signal?: AbortSignal): Promise<void>;
+  /** 空闲预加载保持音高的 Worklet/WASM；未实现时引擎跳过。 */
+  preload?(): Promise<void>;
   start(time: number, sessionId: number): Promise<void>;
   /** 是否已进入播放排程；用于文档刷新区分“已在播放”和“尚未起播”。 */
   isPlaying(): boolean;

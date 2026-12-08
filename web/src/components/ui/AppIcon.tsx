@@ -33,6 +33,7 @@ import {
   Folder as LucideFolder,
   FolderOpen as LucideFolderOpen,
   FolderPlus as LucideFolderPlus,
+  Gauge as LucideGauge,
   Grid2X2 as LucideGrid2X2,
   Heading1 as LucideHeading1,
   Heading2 as LucideHeading2,
@@ -232,6 +233,7 @@ const CaretRightOutlined = adaptIcon(LucideChevronRight);
 const CaretUpOutlined = adaptIcon(LucideChevronUp);
 const CheckOutlined = adaptIcon(LucideCheck);
 const ClockCircleOutlined = adaptIcon(LucideClock3);
+const SpeedOutlined = adaptIcon(LucideGauge);
 const CloseOutlined = adaptIcon(LucideX);
 const CopyOutlined = adaptIcon(LucideCopy);
 const CrownOutlined = adaptIcon(LucideCrown);
@@ -327,7 +329,7 @@ export {
   MinusOutlined, PartitionOutlined, PauseCircleFilled, PauseOutlined, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
-  SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
+  SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, SpeedOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
   StepForwardOutlined, SwapOutlined, Type, UndoOutlined, UploadOutlined, UserOutlined,
   VideoCameraOutlined, Wand2, WarningOutlined, ZoomInOutlined, ZoomOutOutlined,
 };

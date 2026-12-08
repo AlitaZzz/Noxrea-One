@@ -30,6 +30,7 @@ import {
   addClip,
   createTimelineSource,
   ensureTimelineSource,
+  setClipRetime,
   setVisualClipProperties,
 } from "@/features/canvas/timeline/operations";
 
@@ -51,6 +52,7 @@ const harness = vi.hoisted(() => ({
   canvasFrames: [] as Array<{ timestamp: number; duration: number; canvas: unknown }>,
   audioBuffers: [] as Array<{ timestamp: number; buffer: HarnessAudioBuffer }>,
   audioRanges: [] as Array<{ start?: number; end?: number }>,
+  audioStarts: [] as Array<{ when: number; offset: number; duration: number; rate: number }>,
 }));
 
 const fileAccess = vi.hoisted(() => ({
@@ -171,6 +173,66 @@ vi.mock("@/lib/file-access", async (importOriginal) => {
 });
 
 /**
+ * 导出保持音高走 Worker 中的真实伸缩器；jsdom 没有 Worker，这里用按倍率整除
+ * 的直通流替身，验证跨分块状态复用、排程与覆盖，不重复测试 DSP 本身。
+ */
+vi.mock("@/features/canvas/timeline/audio/pitch-stretch-engine", () => {
+  class FakePitchStream {
+    readonly feedFrames = 4096;
+    producedFrames = 0;
+    private readonly rate: number;
+    private readonly sampleRate: number;
+
+    constructor(rate: number, sampleRate: number) {
+      this.rate = rate;
+      this.sampleRate = sampleRate;
+    }
+
+    private emit(buffer: AudioBuffer) {
+      const length = Math.round(buffer.length / this.rate);
+      if (length <= 0) return [];
+      const output = new AudioBuffer({
+        length,
+        numberOfChannels: buffer.numberOfChannels,
+        sampleRate: this.sampleRate,
+      });
+      const chunk = {
+        buffer: output,
+        frameOffset: this.producedFrames,
+        duration: length / this.sampleRate,
+      };
+      this.producedFrames += length;
+      return [chunk];
+    }
+
+    async push(buffer: AudioBuffer) {
+      return this.emit(buffer);
+    }
+
+    async pushSilence(frames: number) {
+      return this.emit(new AudioBuffer({
+        length: frames,
+        numberOfChannels: 2,
+        sampleRate: this.sampleRate,
+      }));
+    }
+
+    async finish() {
+      return [];
+    }
+
+    dispose(): void {}
+  }
+
+  return {
+    createPitchStretchEngine: (sampleRate: number) => ({
+      createStream: async (rate: number) => new FakePitchStream(rate, sampleRate),
+      dispose: () => undefined,
+    }),
+  };
+});
+
+/**
  * jsdom 无 2D 上下文：给出绘制替身，绘制调用全部落空。
  * save/restore 维护 globalCompositeOperation 栈，导出测试据此验证
  * 每帧背景重置 source-over、图层模式不泄漏到后续图层。
@@ -230,7 +292,15 @@ class MockOfflineAudioContext {
   }
 
   createBufferSource() {
-    return { buffer: null, connect: vi.fn(), start: vi.fn() };
+    const node = {
+      buffer: null as unknown,
+      playbackRate: { value: 1 },
+      connect: vi.fn(),
+      start: vi.fn((when: number, offset: number, duration: number) => {
+        harness.audioStarts.push({ when, offset, duration, rate: node.playbackRate.value });
+      }),
+    };
+    return node;
   }
 
   async startRendering() {
@@ -238,7 +308,28 @@ class MockOfflineAudioContext {
   }
 }
 
-class MockAudioBuffer {}
+class MockAudioBuffer {
+  readonly numberOfChannels: number;
+  readonly length: number;
+  readonly sampleRate: number;
+  readonly duration: number;
+  private readonly channels: Float32Array[];
+
+  constructor(options: { numberOfChannels?: number; length: number; sampleRate: number }) {
+    this.numberOfChannels = options.numberOfChannels ?? 1;
+    this.length = options.length;
+    this.sampleRate = options.sampleRate;
+    this.duration = this.length / this.sampleRate;
+    this.channels = Array.from(
+      { length: this.numberOfChannels },
+      () => new Float32Array(this.length),
+    );
+  }
+
+  getChannelData(channel: number): Float32Array {
+    return this.channels[channel]!;
+  }
+}
 
 let restoreCanvasContext: (() => void) | null = null;
 let setCanvasContext: ((context: CanvasRenderingContext2D) => void) | null = null;
@@ -249,6 +340,7 @@ beforeEach(() => {
   harness.canvasFrames = [];
   harness.audioBuffers = [];
   harness.audioRanges = [];
+  harness.audioStarts = [];
   fileAccess.resolveMediaUrlWithRetry.mockReset();
   fileAccess.resolveMediaUrlWithRetry.mockImplementation(async (src: string) => ({
     url: src,
@@ -270,6 +362,8 @@ beforeEach(() => {
   })();
   vi.stubGlobal("OfflineAudioContext", MockOfflineAudioContext);
   vi.stubGlobal("AudioBuffer", MockAudioBuffer);
+  // 伸缩引擎已被替身接管；保留 Worker 全局只为通过「支持保持音高」的能力门控。
+  vi.stubGlobal("Worker", class {});
 });
 
 afterEach(() => {
@@ -488,6 +582,91 @@ describe("时间线导出音频分块预卷", () => {
       { start: 0, end: 5 },
       { start: 5 - TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS, end: 6 },
     ]);
+  });
+});
+
+describe("时间线导出变速音频", () => {
+  it("按 rate 换算源窗口，节点以 playbackRate 播放并截到片段派生终点", async () => {
+    const video = videoTimeline(6);
+    const videoAdded = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const combined = ensureTimelineSource(
+      videoAdded.data,
+      createTimelineSource(
+        AUDIO_SRC,
+        { kind: "audio", duration: 6, hasAudio: true, channels: 2 },
+        "音频素材",
+      ),
+    );
+    if (!combined.ok) throw new Error("音频素材入箱失败");
+    const audioAdded = addAudioClipAt(combined.data, combined.sourceId);
+    const audioTrack = audioAdded.data.tracks.find((track) => track.kind === "audio");
+    if (!audioTrack) throw new Error("音频轨缺失");
+    // 显式「改变音高」：沿用 playbackRate 路径。
+    const retimed = setClipRetime(audioAdded.data, audioTrack.id, audioAdded.clipId, 2, false);
+    if (!retimed.ok) throw new Error(`retime failed: ${retimed.reason}`);
+
+    harness.trackDuration = 6;
+    harness.kinds = ["video", "audio"];
+    harness.canvasFrames = videoFrames(180);
+    harness.audioBuffers = [{ timestamp: 0, buffer: fakeAudioBuffer(6) }];
+
+    const plan = buildTimelineExportPlan(retimed.data, "1080p");
+    if (!plan.ok) throw new Error(`plan failed: ${plan.reason}`);
+    expect(plan.plan.duration).toBe(6);
+    expect(plan.plan.audioClips[0]!.layout.startTick).toBe(0);
+    expect(plan.plan.audioClips[0]!.layout.endTick).toBe(3 * 120_000);
+
+    await renderTimelineExport(plan.plan, EXPORT_OPTS);
+
+    // 音频片段 [0,3s] 内只有第一个 5s 分块有声；6s 源缓冲在 rate 2 下只取前 6s 源。
+    expect(harness.audioRanges).toEqual([{ start: 0, end: 6 }]);
+    expect(harness.audioStarts[0]).toMatchObject({ when: 0, offset: 0, rate: 2 });
+    expect(
+      harness.audioStarts.reduce((sum, start) => sum + start.duration, 0),
+    ).toBeCloseTo(6, 3);
+    for (const start of harness.audioStarts) {
+      expect(start.rate).toBe(2);
+      expect(start.when).toBeLessThan(3);
+    }
+  });
+
+  it("默认保持音高：跨 5s 分块复用同一解码/伸缩状态，节点 playbackRate=1", async () => {
+    const video = videoTimeline(12);
+    const videoAdded = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const combined = ensureTimelineSource(
+      videoAdded.data,
+      createTimelineSource(
+        AUDIO_SRC,
+        { kind: "audio", duration: 12, hasAudio: true, channels: 2 },
+        "音频素材",
+      ),
+    );
+    if (!combined.ok) throw new Error("音频素材入箱失败");
+    const audioAdded = addAudioClipAt(combined.data, combined.sourceId);
+    const audioTrack = audioAdded.data.tracks.find((track) => track.kind === "audio");
+    if (!audioTrack) throw new Error("音频轨缺失");
+    const retimed = setClipRetime(audioAdded.data, audioTrack.id, audioAdded.clipId, 2);
+    if (!retimed.ok) throw new Error(`retime failed: ${retimed.reason}`);
+
+    harness.trackDuration = 12;
+    harness.kinds = ["video", "audio"];
+    harness.canvasFrames = videoFrames(360);
+    harness.audioBuffers = [{ timestamp: 0, buffer: fakeAudioBuffer(12) }];
+
+    const plan = buildPlan(retimed.data);
+    expect(plan.audioClips[0]!.layout.endTick).toBe(6 * 120_000);
+    await renderTimelineExport(plan, EXPORT_OPTS);
+
+    // 片段跨前两个 5s 分块：只建立一个解码迭代器（range 0–12），不按分块重启。
+    expect(harness.audioRanges).toEqual([{ start: 0, end: 12 }]);
+    expect(harness.audioStarts.length).toBeGreaterThan(0);
+    for (const start of harness.audioStarts) {
+      expect(start.rate).toBe(1);
+      expect(start.when).toBeLessThan(6);
+    }
+    expect(
+      harness.audioStarts.reduce((sum, start) => sum + start.duration, 0),
+    ).toBeCloseTo(6, 2);
   });
 });
 

@@ -1,4 +1,4 @@
-export { playbackEngineDocumentOf } from "./document";
+export { audioTimelineKeyOf, playbackEngineDocumentOf } from "./document";
 export type { PlaybackEngineOptions } from "./playback-engine";
 export { PlaybackEngine } from "./playback-engine";
 export type {

@@ -24,11 +24,18 @@ import {
   Mp4OutputFormat,
   Output,
   Quality,
+  type WrappedAudioBuffer,
   type WrappedCanvas,
 } from "mediabunny";
 
 import { uploadMany } from "@/entities/asset";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "@/features/canvas/timeline/audio/audio-resampler";
+import {
+  createPitchStretchEngine,
+  type PitchStretchedChunk,
+  type PitchStretchEngine,
+  type PitchStretchStream,
+} from "@/features/canvas/timeline/audio/pitch-stretch-engine";
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
   setCanvasCompositeOperation,
@@ -42,6 +49,8 @@ import {
 } from "@/features/canvas/timeline/export/image-cache";
 import {
   clipEnd,
+  clipPreservePitch,
+  clipRate,
   isTrackHidden,
   sourceTimeAt,
   type TimelineImageSource,
@@ -612,6 +621,7 @@ async function renderAudio(
   plan: TimelineExportPlan,
   inputs: Map<string, OpenSource>,
   audioSource: AudioBufferSource,
+  pitchEngine: PitchStretchEngine | null,
   opts: TimelineExportOptions,
 ): Promise<void> {
   const sinks = new Map<string, AudioBufferSink>();
@@ -627,16 +637,30 @@ async function renderAudio(
   };
 
   const chunks = planTimelineAudioChunks(plan.duration);
+  const pitchStates = new Map<string, ExportPitchState>();
   try {
     for (let index = 0; index < chunks.length; index += 1) {
       throwIfAborted(opts.signal);
       const chunk = chunks[index];
-      const rendered = await renderAudioChunk(plan, chunk.start, chunk.end, chunk.samples, sinkOf, opts.signal);
+      const rendered = await renderAudioChunk(
+        plan,
+        chunk.start,
+        chunk.end,
+        chunk.samples,
+        sinkOf,
+        pitchStates,
+        pitchEngine,
+        opts.signal,
+      );
       await audioSource.add(rendered);
       opts.onProgress?.(80 + ((index + 1) / chunks.length) * 10);
     }
+    for (const state of pitchStates.values()) disposePitchState(state);
+    pitchStates.clear();
     audioSource.close();
   } catch (error) {
+    for (const state of pitchStates.values()) disposePitchState(state);
+    pitchStates.clear();
     audioSource.close();
     throw error;
   }
@@ -648,6 +672,8 @@ async function renderAudioChunk(
   chunkEnd: number,
   samples: number,
   sinkOf: (clip: TimelineExportClip) => AudioBufferSink | null,
+  pitchStates: Map<string, ExportPitchState>,
+  pitchEngine: PitchStretchEngine | null,
   signal: AbortSignal | undefined,
 ): Promise<AudioBuffer> {
   const audible = plan.audioClips.filter((entry) => {
@@ -675,16 +701,37 @@ async function renderAudioChunk(
   for (const entry of audible) {
     throwIfAborted(signal);
     const { clip, source, track } = entry;
-    const sink = sinkOf(entry);
-    if (!sink) throw new TimelineExportError("source-decode", source.label);
     // 视频源片段的音频也按派生起点绝对定位（可视轨没有存储 start）
     const clipStart = timelineSeconds(entry.layout.startTick);
     const clipEndTime = clipEnd(entry.layout);
     const windowStart = Math.max(chunkStart, clipStart);
     const windowEnd = Math.min(chunkEnd, clipEndTime);
     if (windowEnd <= windowStart) continue;
-    const sourceStart = clip.in + (windowStart - clipStart);
-    const sourceEnd = clip.in + (windowEnd - clipStart);
+    if (clipPreservePitch(clip)) {
+      if (!pitchEngine) throw new TimelineExportError("render", "pitch-stretch");
+      try {
+        await renderPitchClipWindow(
+          entry,
+          pitchStates,
+          sinkOf,
+          pitchEngine,
+          offline,
+          chunkStart,
+          windowStart,
+          windowEnd,
+          signal,
+        );
+      } catch (error) {
+        if (error instanceof TimelineExportError) throw error;
+        throw new TimelineExportError("render", "pitch-stretch");
+      }
+      continue;
+    }
+    const sink = sinkOf(entry);
+    if (!sink) throw new TimelineExportError("source-decode", source.label);
+    const rate = clipRate(clip);
+    const sourceStart = clip.in + (windowStart - clipStart) * rate;
+    const sourceEnd = clip.in + (windowEnd - clipStart) * rate;
     // 从分块起点之前多解一段预卷，避免解码器首包 ramp 落在块首；重采样器
     // origin 仍是分块起点的绝对时间，预卷只提供上下文、不会进入输出。
     const decodeStart = Math.max(0, sourceStart - TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS);
@@ -699,15 +746,16 @@ async function renderAudioChunk(
       // 拼接处不会因重采样相位偏移产生台阶。源采样率与导出采样率不同时，必须
       // 先连续重采样再排程，否则每个解码块的节点级重采样会在边界产生爆音。
       const resampler = new StreamingAudioResampler(offline, {
-        origin: clip.in + (chunkStart - clipStart),
+        origin: clip.in + (chunkStart - clipStart) * rate,
       });
       const scheduleChunks = (chunks: readonly ResampledAudioChunk[]): void => {
         for (const chunk of chunks) {
-          const timelineStart = clipStart + (chunk.timestamp - clip.in);
-          // 解码块可能跨出片段/分块边界，按公共窗口裁剪后再起播
+          const timelineStart = clipStart + (chunk.timestamp - clip.in) / rate;
+          // 解码块可能跨出片段/分块边界，按公共窗口裁剪后再起播；
+          // 裁剪结果以时间线秒计，起播偏移与时长再换算回源缓冲秒。
           const segment = timelineAudioSegment(
             timelineStart,
-            chunk.duration,
+            chunk.duration / rate,
             windowStart,
             windowEnd,
             chunkStart,
@@ -715,8 +763,9 @@ async function renderAudioChunk(
           if (!segment) continue;
           const node = offline.createBufferSource();
           node.buffer = chunk.buffer;
+          node.playbackRate.value = rate;
           node.connect(gain);
-          node.start(segment.when, segment.offset, segment.duration);
+          node.start(segment.when, segment.offset * rate, segment.duration * rate);
         }
       };
       let coveredEnd = sourceStart;
@@ -738,6 +787,228 @@ async function renderAudioChunk(
   }
 
   return offline.startRendering();
+}
+
+/**
+ * 保持音高导出的跨分块状态：单一片段在全部 5s 分块间复用同一解码迭代器、
+ * 重采样器、伸缩器与待排输出队列，块边界不冷启动、不重复解码。
+ * 缓冲用 `AudioBuffer` 构造（与当前分块 `OfflineAudioContext` 解耦），节点仍建在分块 context 上。
+ */
+interface ExportPitchState {
+  readonly entry: TimelineExportClip;
+  readonly iterator: AsyncGenerator<WrappedAudioBuffer, void, unknown>;
+  readonly resampler: StreamingAudioResampler;
+  readonly stretcher: PitchStretchStream;
+  readonly pending: PitchStretchedChunk[];
+  readonly sampleRate: number;
+  readonly channels: number;
+  readonly clipStart: number;
+  readonly clipEnd: number;
+  readonly rate: number;
+  readonly sourceEnd: number;
+  coveredEnd: number;
+  done: boolean;
+  resamplerFlushed: boolean;
+  stretcherFinished: boolean;
+  coverageChecked: boolean;
+}
+
+const PITCH_COVERAGE_EPSILON_S = 1e-3;
+
+function pitchStateKey(entry: TimelineExportClip): string {
+  return `${entry.track.id}\u0000${entry.clip.id}`;
+}
+
+async function createPitchState(
+  entry: TimelineExportClip,
+  sinkOf: (clip: TimelineExportClip) => AudioBufferSink | null,
+  engine: PitchStretchEngine,
+): Promise<ExportPitchState> {
+  const sink = sinkOf(entry);
+  if (!sink) throw new TimelineExportError("source-decode", entry.source.label);
+  const sampleRate = TIMELINE_EXPORT_AUDIO_SAMPLE_RATE;
+  const clipStart = timelineSeconds(entry.layout.startTick);
+  const clipEndTime = clipEnd(entry.layout);
+  const rate = clipRate(entry.clip);
+  const channels = entry.source.kind === "image" ? 0 : entry.source.channels;
+  if (channels < 1 || channels > 2) {
+    throw new TimelineExportError("unsupported", entry.source.label);
+  }
+  const sourceEnd = entry.clip.in + (clipEndTime - clipStart) * rate;
+  // 预卷只为给解码器上下文；重采样 origin 仍是片段入点，预卷不会进入输出。
+  const decodeStart = Math.max(0, entry.clip.in - TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS);
+  const factory = {
+    sampleRate,
+    createBuffer: (numberOfChannels: number, length: number, bufferRate: number) =>
+      new AudioBuffer({ length, numberOfChannels, sampleRate: bufferRate }),
+  };
+  return {
+    entry,
+    iterator: sink.buffers(decodeStart, sourceEnd),
+    resampler: new StreamingAudioResampler(factory, { origin: entry.clip.in }),
+    stretcher: await engine.createStream(rate, channels),
+    pending: [],
+    sampleRate,
+    channels,
+    clipStart,
+    clipEnd: clipEndTime,
+    rate,
+    sourceEnd,
+    coveredEnd: 0,
+    done: false,
+    resamplerFlushed: false,
+    stretcherFinished: false,
+    coverageChecked: false,
+  };
+}
+
+function pitchOutputEnd(state: ExportPitchState): number {
+  return state.clipStart + state.stretcher.producedFrames / state.sampleRate;
+}
+
+function appendStretched(state: ExportPitchState, chunks: readonly PitchStretchedChunk[]): void {
+  for (const chunk of chunks) state.pending.push(chunk);
+}
+
+async function feedPitchBuffer(
+  state: ExportPitchState,
+  wrapped: WrappedAudioBuffer,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  state.coveredEnd = Math.max(state.coveredEnd, wrapped.timestamp + wrapped.buffer.duration);
+  for (const chunk of state.resampler.push(wrapped.buffer, wrapped.timestamp)) {
+    throwIfAborted(signal);
+    appendStretched(state, await state.stretcher.push(chunk.buffer));
+  }
+}
+
+/** 推进到目标时间线时刻；源耗尽后冲到伸缩器尾部，使输出覆盖派生终点。 */
+async function ensurePitchOutput(
+  state: ExportPitchState,
+  target: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  while (!state.done && pitchOutputEnd(state) < target - PITCH_COVERAGE_EPSILON_S) {
+    throwIfAborted(signal);
+    const next = await state.iterator.next();
+    if (next.done) {
+      state.done = true;
+      break;
+    }
+    await feedPitchBuffer(state, next.value, signal);
+  }
+  if (!state.done) return;
+  if (!state.resamplerFlushed) {
+    state.resamplerFlushed = true;
+    for (const chunk of state.resampler.flush()) {
+      throwIfAborted(signal);
+      appendStretched(state, await state.stretcher.push(chunk.buffer));
+    }
+  }
+  if (!state.stretcherFinished) {
+    appendStretched(state, await state.stretcher.finish());
+    state.stretcherFinished = true;
+  }
+  if (!state.coverageChecked) {
+    state.coverageChecked = true;
+    if (state.coveredEnd < state.sourceEnd - SOURCE_TRUNCATION_EPSILON_S) {
+      throw new TimelineExportError("source-truncated", state.entry.source.label);
+    }
+  }
+}
+
+async function renderPitchClipWindow(
+  entry: TimelineExportClip,
+  states: Map<string, ExportPitchState>,
+  sinkOf: (clip: TimelineExportClip) => AudioBufferSink | null,
+  engine: PitchStretchEngine,
+  offline: OfflineAudioContext,
+  chunkStart: number,
+  windowStart: number,
+  windowEnd: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const key = pitchStateKey(entry);
+  let state = states.get(key);
+  if (!state) {
+    state = await createPitchState(entry, sinkOf, engine);
+    states.set(key, state);
+  }
+  await ensurePitchOutput(state, windowEnd, signal);
+
+  const gain = offline.createGain();
+  gain.gain.value = entry.track.volume * clipDbToGain(entry.clip.volume);
+  gain.connect(offline.destination);
+  schedulePitchWindow(state, offline, gain, chunkStart, windowStart, windowEnd);
+
+  if (state.clipEnd <= windowEnd + PITCH_COVERAGE_EPSILON_S) {
+    await finalizePitchState(state, signal);
+    disposePitchState(state);
+    states.delete(key);
+  }
+}
+
+/**
+ * 片段在本次分块结束：把解码迭代器走完以核对源覆盖（不喂入，多出的输出已不需要），
+ * 并确认伸缩输出覆盖片段派生终点。
+ */
+async function finalizePitchState(
+  state: ExportPitchState,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  while (!state.done) {
+    throwIfAborted(signal);
+    const next = await state.iterator.next();
+    if (next.done) {
+      state.done = true;
+      break;
+    }
+    state.coveredEnd = Math.max(
+      state.coveredEnd,
+      next.value.timestamp + next.value.buffer.duration,
+    );
+  }
+  if (state.coveredEnd < state.sourceEnd - SOURCE_TRUNCATION_EPSILON_S) {
+    throw new TimelineExportError("source-truncated", state.entry.source.label);
+  }
+  if (pitchOutputEnd(state) < state.clipEnd - PITCH_COVERAGE_EPSILON_S) {
+    throw new TimelineExportError("source-decode", state.entry.source.label);
+  }
+}
+
+function schedulePitchWindow(
+  state: ExportPitchState,
+  offline: OfflineAudioContext,
+  gain: GainNode,
+  chunkStart: number,
+  windowStart: number,
+  windowEnd: number,
+): void {
+  const pending = state.pending;
+  let index = 0;
+  for (; index < pending.length; index += 1) {
+    const chunk = pending[index]!;
+    const chunkTimelineStart = state.clipStart + chunk.frameOffset / state.sampleRate;
+    const chunkTimelineEnd = chunkTimelineStart + chunk.buffer.length / state.sampleRate;
+    if (chunkTimelineEnd <= windowStart + PITCH_COVERAGE_EPSILON_S) continue;
+    const start = Math.max(windowStart, chunkTimelineStart);
+    const end = Math.min(windowEnd, chunkTimelineEnd);
+    if (end > start + PITCH_COVERAGE_EPSILON_S) {
+      const node = offline.createBufferSource();
+      node.buffer = chunk.buffer;
+      node.playbackRate.value = 1;
+      node.connect(gain);
+      node.start(start - chunkStart, start - chunkTimelineStart, end - start);
+    }
+    if (chunkTimelineEnd > windowEnd + PITCH_COVERAGE_EPSILON_S) break;
+  }
+  pending.splice(0, index);
+}
+
+function disposePitchState(state: ExportPitchState): void {
+  void state.iterator.return(undefined).catch(() => undefined);
+  state.pending.length = 0;
+  state.stretcher.dispose();
 }
 
 async function uploadExport(
@@ -781,10 +1052,19 @@ export async function renderTimelineExport(
     maxBytes: DEFAULT_IMAGE_CACHE_BYTES,
   });
   let output: Output<Mp4OutputFormat, BufferTarget> | null = null;
+  let pitchEngine: PitchStretchEngine | null = null;
   let finalized = false;
 
   try {
     await verifyAllSources(plan, inputs, imageCache, opts.signal);
+
+    if (plan.audioClips.some((entry) => clipPreservePitch(entry.clip))) {
+      if (typeof Worker === "undefined") {
+        throw new TimelineExportError("unsupported", "pitch-stretch");
+      }
+      // Worker 在视频渲染期间加载 WASM；首块音频前再等待就绪。
+      pitchEngine = createPitchStretchEngine(TIMELINE_EXPORT_AUDIO_SAMPLE_RATE);
+    }
 
     const canvas = document.createElement("canvas");
     canvas.width = plan.width;
@@ -812,7 +1092,7 @@ export async function renderTimelineExport(
     await output.start();
 
     await renderVideo(plan, canvas, inputs, imageCache, videoSource, opts);
-    await renderAudio(plan, inputs, audioSource, opts);
+    await renderAudio(plan, inputs, audioSource, pitchEngine, opts);
     await output.finalize();
     finalized = true;
     if (!target.buffer) throw new TimelineExportError("render");
@@ -823,6 +1103,7 @@ export async function renderTimelineExport(
     if (opts.signal?.aborted) throw new TimelineExportError("aborted");
     throw error;
   } finally {
+    pitchEngine?.dispose();
     imageCache.dispose();
     for (const opened of inputs.values()) opened.input.dispose();
     inputs.clear();

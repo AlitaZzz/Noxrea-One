@@ -1,7 +1,7 @@
 /**
- * 时间线检查器：选中片段时按对象类型提供「变换 / 混合 / 音频 / 信息」页签；
+ * 时间线检查器：选中片段时按对象类型提供「变换 / 混合 / 变速 / 音频 / 信息」页签；
  * 选中轨道时提供单一「轨道」页签。页签栏固定 40px，内容区独立滚动。
- * 所有提交由父级写入一步本地历史；播放/导出期间视觉字段只读。
+ * 所有提交由父级写入一步本地历史；播放/导出期间片段属性只读。
  */
 "use client";
 
@@ -16,6 +16,7 @@ import {
   InfoCircleOutlined,
   PartitionOutlined,
   SettingOutlined,
+  SpeedOutlined,
   SwapOutlined,
   VolumeMuteIcon,
   VolumeUpIcon,
@@ -29,6 +30,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
+  clipMaintainPitch,
+  clipRate,
   isVisualTrack,
   sourceMap,
   TIMELINE_CLIP_VOLUME_DB_MAX,
@@ -53,7 +56,9 @@ import {
 } from "../audio/volume";
 import { type ClipVolumePreviewStore, useClipVolumePreview } from "./clip-volume-preview";
 import { formatTimelineTime } from "./geometry";
+import { ChangePitchField } from "./inspector/ChangePitchField";
 import { InspectorSection } from "./inspector/InspectorSection";
+import { SpeedField } from "./inspector/SpeedField";
 import { BlendModeField, OpacityField, TransformFields } from "./inspector/VisualFields";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 
@@ -78,6 +83,12 @@ export interface TimelineInspectorProps {
   onMoveTrack: (trackId: string, direction: -1 | 1) => void;
   onSetClipVolume: (trackId: string, clipId: string, volume: number) => void;
   onSetClipMuted: (trackId: string, clipId: string, muted: boolean) => void;
+  onSetClipRetime: (
+    trackId: string,
+    clipId: string,
+    rate: number,
+    maintainPitch: boolean,
+  ) => void;
   /** 原声分离/恢复与工具栏、右键菜单共用同一命令判定 */
   getSourceAudioCommand: (trackId: string, clipId: string) => TimelineSourceAudioUiCommand | null;
   onSourceAudio: (trackId: string, clipId: string) => void;
@@ -220,12 +231,12 @@ function TrackNameEditor({
 
 type InspectorKind = "video" | "image" | "audio" | "track";
 
-type InspectorTabId = "transform" | "blending" | "audio" | "info" | "track";
+type InspectorTabId = "transform" | "blending" | "speed" | "audio" | "info" | "track";
 
 const TAB_ORDER: Record<InspectorKind, readonly InspectorTabId[]> = {
-  video: ["transform", "blending", "audio", "info"],
+  video: ["transform", "blending", "speed", "audio", "info"],
   image: ["transform", "blending", "info"],
-  audio: ["audio", "info"],
+  audio: ["speed", "audio", "info"],
   track: ["track"],
 };
 
@@ -239,6 +250,7 @@ const DEFAULT_TABS: Record<InspectorKind, InspectorTabId> = {
 const TAB_LABEL_KEYS: Record<InspectorTabId, string> = {
   transform: "timeline.inspector.transform",
   blending: "timeline.inspector.blending",
+  speed: "timeline.inspector.retime",
   audio: "timeline.inspector.audio",
   info: "timeline.inspector.info",
   track: "timeline.inspector.track",
@@ -247,6 +259,7 @@ const TAB_LABEL_KEYS: Record<InspectorTabId, string> = {
 const TAB_ICONS: Record<InspectorTabId, ReactNode> = {
   transform: <ExpandOutlined className="size-4" />,
   blending: <BlendOutlined className="size-4" />,
+  speed: <SpeedOutlined className="size-4" />,
   audio: <WaveIcon className="size-4" />,
   info: <InfoCircleOutlined className="size-4" />,
   track: <PartitionOutlined className="size-4" />,
@@ -635,6 +648,24 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                 <OpacityField {...visualFields} />
               </>
             )}
+            {readonlyHint}
+          </InspectorSection>
+        );
+      case "speed":
+        return (
+          <InspectorSection title={t("timeline.inspector.speed")}>
+            <SpeedField
+              rate={clipRate(clip)}
+              editable={visualEditingEnabled}
+              onCommit={(rate) =>
+                props.onSetClipRetime(clipTrack.id, clip.id, rate, clipMaintainPitch(clip))}
+            />
+            <ChangePitchField
+              maintainPitch={clipMaintainPitch(clip)}
+              editable={visualEditingEnabled}
+              onChange={(maintainPitch) =>
+                props.onSetClipRetime(clipTrack.id, clip.id, clipRate(clip), maintainPitch)}
+            />
             {readonlyHint}
           </InspectorSection>
         );

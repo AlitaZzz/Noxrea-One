@@ -4,6 +4,8 @@
 
 > 对齐基线：OpenCut classic `main@cf5e79e`（本地只读参考）。本文只采用已核对的行为语义，不复制其数据结构或实现代码。
 > 契约归属：本文定义「每时间线帧率、v7 时间基、`fps` 字段、改帧率语义、时间码/标尺/逐帧步进、预览与导出的帧率传播」。数据模型的其余字段仍以 `specs/canvas-timeline-preview-editing.md` §1 为权威；本文确认后，该 Spec 的版本号条款与 `specs/canvas-timeline-node.md` 的 `fps === 30`、固定 30 fps 输出条款改为引用本文对应规则编号，不复制正文。
+>
+> 2026-12-07 数据契约升为 v8（新增片段 `retime`）：版本号、v7→v8 与 v6→v7→v8 迁移、`retime` 字段契约以 `specs/canvas-timeline-clip-speed.md` 规则 1 为权威；本文继续定义时间基、`fps`、编辑量化与最短项目帧，rate 相关的时长派生/源时间映射/裁剪分割公式按该 Spec 规则 2、4 执行。以下涉及「只接受 v7」的现行条款均以该 Spec 的 v8 迁移规则为准；历史记录保留。
 
 ## 目标
 
@@ -25,7 +27,7 @@
 
 ## 非目标
 
-- 变速/重定时（`rate`、保持音高、音画时长换算）不在本文范围，另立 Spec；本文只解除其时间基障碍。
+- 变速/重定时（`rate`、保持音高、音画时长换算）不在本文范围，见 `specs/canvas-timeline-clip-speed.md`（`retime`、预览/导出音频策略与保持音高方案以其规则 1、6、7 为权威）；本文只解除其时间基障碍。
 - 导入视频时按源帧率自动升帧（OpenCut 的 auto-ratchet）不纳入首版。
 - 23.976 / 29.97 / 59.94 等 1001 系帧率、drop-frame 时间码、任意有理数帧率不纳入首版；是否纳入由「已确认决策 3」限定，数据形态需为其留出扩展空间。
 - 输出帧率之外的分辨率/码率档位调整；本文不改变现有 1080p/720p 输出档位。
@@ -85,18 +87,18 @@
    };
    ```
    `fps` 必须已规范化（最大公约数为 1），且值在首版支持集合内。首版支持 `{24,1}`、`{25,1}`、`{30,1}`、`{60,1}`、`{120,1}`；默认 `{30,1}`。
-3. v7 文档结构在 v6 基础上仅改变两处：`schemaVersion: 7`，`fps: TimelineFrameRate`。其余字段、默认值、序列化顺序与不变量保持 v6 契约，除非本文另有规则。
+3. v7 文档结构在 v6 基础上仅改变两处：`schemaVersion: 7`，`fps: TimelineFrameRate`。其余字段、默认值、序列化顺序与不变量保持 v6 契约，除非本文另有规则。现行 v8 在 v7 基础上仅新增片段可选 `retime`，见 `specs/canvas-timeline-clip-speed.md` 规则 1.4。
 4. 帧 tick 数：`ticksPerFrame = TIMELINE_TICKS_PER_SECOND * denominator / numerator`，必须为整数；首版五个预设分别为 5000、4800、4000、2000、1000 ticks。若未来引入 1001 系帧率，其帧 tick 同样为整数（如 29.97 为 4004 ticks），但首版不接受。
 5. 项目帧对齐判断只用于界面/编辑量化，不是文档不变量：`in/out` 可以不是项目帧的整数倍（例如源时长按 tick 向下取整后）。文档不变量是「片段边界 `start/in/out` 为整数 tick」，不是「所有时间值对齐 `1/fps`」，也不是「源元数据时长必须对齐 tick」。
-6. 解析入口先按 `schemaVersion` 分派：6 走规则 1.7 迁移，7 直接进入 v7 校验，其余版本返回 `"version"`。v7 校验依次检查 shape、时间 tick 对齐、`fps` 规范性与支持集合；`fps` 非法返回既有原因 `"fps"`。不做静默修正或猜测。
+6. 解析入口先按 `schemaVersion` 分派：8 直接进入 v8 校验，7 走 `specs/canvas-timeline-clip-speed.md` 规则 1.5 的 v7→v8 迁移，6 走本文规则 1.7 的 v6→v7 迁移后再经 v7→v8，其余版本返回 `"version"`。v8 校验依次检查 shape、时间 tick 对齐、`fps` 规范性与支持集合、`retime` 合法性；`fps` 非法返回既有原因 `"fps"`。不做静默修正或猜测。
 7. v6→v7 迁移：
    - 只接受 `schemaVersion: 6` 且其余 v6 不变量通过的文档；
    - 迁移仅把 `schemaVersion` 改为 7、`fps` 改为 `{ numerator: 30, denominator: 1 }`，所有时间数值原样保留；
    - v6 的片段 `start/in/out` 都是 `1/30` 秒（4000 ticks）的整数倍，迁移在 120000 时间基上无损；`source.duration` 等非片段边界时间原样保留，不要求对齐 tick；
-   - 迁移结果必须再走完整的 v7 校验；失败按 v6 的错误原因拒绝，不写回；
-   - 读取路径返回 v7 文档，保存路径只写 v7；不存在 v7 与 v6 双写。
-8. v5 及更早仍整包拒绝，不新增 v5→v6 或 v5→v7 迁移链。迁移是已存在 v6 数据的必要升级，不是旧实现的兼容层。
-9. 剪贴板嵌套时间线载荷、编辑器打开、画布加载、保存前校验、导出前校验都走同一 `parseTimelineData`；v6 载荷同样迁移。外层 `CANVAS_CLIPBOARD_VERSION` 不变。编辑器打开 v6 文档时，迁移后的 v7 作为草稿基线与历史起点；迁移本身不得产生未保存修改或历史步骤。
+   - 迁移结果必须再走完整的 v7 校验，随后按 `specs/canvas-timeline-clip-speed.md` 规则 1.5 迁移为 v8；失败按 v6 的错误原因拒绝，不写回；
+   - 读取路径返回 v8 文档，保存路径只写 v8；不存在多版本双写。
+8. v5 及更早仍整包拒绝，不新增 v5→v6 或 v5→v7 迁移链。迁移是已存在 v6/v7 数据的必要升级，不是旧实现的兼容层。
+9. 剪贴板嵌套时间线载荷、编辑器打开、画布加载、保存前校验、导出前校验都走同一 `parseTimelineData`；v6/v7 载荷链式迁移为 v8。外层 `CANVAS_CLIPBOARD_VERSION` 不变。编辑器打开 v6/v7 文档时，迁移后的 v8 作为草稿基线与历史起点；迁移本身不得产生未保存修改或历史步骤。
 
 ### 2. 帧率设置与持久化
 
@@ -118,8 +120,8 @@
 2. 添加视频/音频片段：`in = 0`，`out = floorToTick(source.duration)`，其中 `floorToTick` 带 `1e-9` 秒容差向下取整到 `1/120000` 秒，不再按 30 fps 向下取整；这保证任意源时长都能精确表达，不越过源时长。若 `out - in < 1 个项目帧`，拒绝添加并提示。图片片段仍默认 5 秒、`in = 0`，不受帧率影响。
 3. 最短片段为 1 个项目帧（`ticksPerFrame`），不是固定 1/30 秒；该约束适用于添加、裁剪、分割、粘贴后产生的新片段。解析器只要求 `out - in ≥ 1 tick`，不要求 ≥ 1 项目帧。
 4. 修改帧率不追溯校验既有片段：从高帧率降到低帧率后，已存在的短于新项目帧的片段仍合法，可继续显示/导出；后续编辑该片段时按新帧率的最短帧约束钳制或拒绝。解析不得因帧率变化而拒绝原文档。
-5. 移动/裁剪的 delta 先按 `round(deltaSeconds * fps)` 得到整数帧，再换算回秒；音频片段与视频片段使用同一规则。源可用时长上限统一为 `floorToTick(source.duration)`，添加、裁剪与解析的 `out` 上界使用同一值。主轨涟漪裁剪、覆盖轨绝对起点、音频不重叠等业务规则不变，只是边界值落在 tick 上。
-6. 分割：分割点按当前项目帧量化；任一段 `< 1 个项目帧` 时拒绝。分割后的 `in/out` 由 tick 计算，允许不是项目帧整数倍（源自非帧对齐的 `out`）。
+5. 移动/裁剪的 delta 先按 `round(deltaSeconds * fps)` 得到整数帧，再换算回秒；音频片段与视频片段使用同一规则。源可用时长上限统一为 `floorToTick(source.duration)`，添加、裁剪与解析的 `out` 上界使用同一值。主轨涟漪裁剪、覆盖轨绝对起点、音频不重叠等业务规则不变，只是边界值落在 tick 上。片段 `rate ≠ 1` 时，时间线 delta 仍按本条量化，但源边界换算与一次取整按 `specs/canvas-timeline-clip-speed.md` 规则 4.2 执行；不得把时间线 delta 直接加到源 `in/out`。
+6. 分割：分割点按当前项目帧量化；任一段 `< 1 个项目帧` 时拒绝。分割后的 `in/out` 由 tick 计算，允许不是项目帧整数倍（源自非帧对齐的 `out`）。`rate ≠ 1` 时切点源 tick、两段派生时长与后段起点按 `specs/canvas-timeline-clip-speed.md` 规则 4.3 计算。
 7. 粘贴：载荷解析通过后保留其 tick 值；若任一粘贴片段 `< 1 个项目帧`，整包拒绝并提示最短片段，不静默拉伸、不逐片段丢弃。错误路径沿用现有粘贴实现，不新增特殊分支。
 8. 图片片段时长不受帧率约束；`start` 仍按当前帧率量化，`out` 可以不是项目帧整数倍。
 
@@ -133,7 +135,7 @@
 
 ### 5. 预览
 
-1. `playbackEngineDocumentOf` 使用 `frameRateToNumber(data.fps)` 写入 `PlaybackEngineDocument.fps`，并令 `duration = layout.durationTicks / TIMELINE_TICKS_PER_SECOND`；播放泵的 `frameIndexOf(time) = floor(time * fps + 1e-9)` 与 `frameDuration = 1 / fps` 由文档帧率驱动。首版预设均为整数帧率，数值形式精确；若未来引入 1001 系帧率，再单独评估播放引擎改用有理数帧索引。全局 `TIMELINE_FPS` 不得再作为播放帧索引来源。
+1. `playbackEngineDocumentOf` 使用 `frameRateToNumber(data.fps)` 写入 `PlaybackEngineDocument.fps`，并令 `duration = layout.durationTicks / TIMELINE_TICKS_PER_SECOND`；播放泵的 `frameIndexOf(time) = floor(time * fps + 1e-9)` 与 `frameDuration = 1 / fps` 由文档帧率驱动。`layout.durationTicks` 已包含片段 `rate` 的派生时长（`specs/canvas-timeline-clip-speed.md` 规则 2.2），播放时钟/时间码/帧索引不乘 rate。首版预设均为整数帧率，数值形式精确；若未来引入 1001 系帧率，再单独评估播放引擎改用有理数帧索引。全局 `TIMELINE_FPS` 不得再作为播放帧索引来源。
 2. 播放泵仍由 rAF 驱动并按帧索引去重：高帧率下同一刷新周期只请求一次最新帧，低帧率下同一帧索引不重复请求。帧率高于显示器刷新率时允许跳过帧索引，但播放时钟、时间码与音频不得跳变。
 3. `PreviewScheduler` 的远目标阈值改为时间常量 2 秒（现注释即「2s at 30fps」），不再写死 60 帧；其余单飞、抢占、anchor 抑制与 settle 规则不变。回退帧时长按文档帧率计算，不再固定 `1/30`。
 4. Worker 预取块预算不得用项目帧率冒充源帧率：源帧容量与字节预算仍按源帧估算；若无法获得源帧率，使用保守的固定估算或按字节/帧预算，不因项目帧率变化而改变预取正确性。项目帧率只用于播放头帧缓存与展示语义。
@@ -144,8 +146,8 @@
 
 ### 6. 音频
 
-1. 音频事件仍以秒排程；`timelineStart = layout.startTick / TIMELINE_TICKS_PER_SECOND`，`timelineEnd = layout.endTick / TIMELINE_TICKS_PER_SECOND`，`sourceStart = clip.in`。帧率不进入音频公式。
-2. `AudioFrameRef` 的 `timelineStart/timelineEnd` 以秒表达（由 tick 换算），`sourceStart` 为源内秒数；`audioTimelineKeyOf` 保持不含 `fps`。修改帧率时音频继续播放，不重新 `prepare`、不重启 `AudioBufferSourceNode`。
+1. 音频事件仍以秒排程；`timelineStart = layout.startTick / TIMELINE_TICKS_PER_SECOND`，`timelineEnd = layout.endTick / TIMELINE_TICKS_PER_SECOND`，`sourceStart = clip.in`。帧率不进入音频公式。`rate ≠ 1` 时源窗口终点、块时间戳映射与节点 `playbackRate` 按 `specs/canvas-timeline-clip-speed.md` 规则 6.1/6.3 执行。
+2. `AudioFrameRef` 的 `timelineStart/timelineEnd` 以秒表达（由 tick 换算），`sourceStart` 为源内秒数；`audioTimelineKeyOf` 保持不含 `fps`，但包含 `rate`（`specs/canvas-timeline-clip-speed.md` 规则 6.2）。修改帧率时音频继续播放，不重新 `prepare`、不重启 `AudioBufferSourceNode`。
 3. 导出音频混音窗口、`OfflineAudioContext` 块长、AAC 轨生成与帧率无关；只受合成时长和 tick 边界影响。
 4. `timeline-media-engine-architecture.md` §5.8 的 `TIMELINE_FPS` 分母改为 `TIMELINE_TICKS_PER_SECOND`；该条款确认后由本文引用，不保留两份公式。
 
@@ -168,7 +170,7 @@
    - `specs/canvas-timeline-node.md` 中所有以固定 30 fps、`1/fps` 或 `TIMELINE_FPS` 表达的现行条款（包括 §2.2、§4.1–§4.3、§5.6、§6.2、§6.5、§9、10.9.4.2、10.12、10.15、10.17、10.25 的能力探测参数、10.29.3）→ 本文规则 1、3、4、5、7；胶片条按规则 5.6，帧率不再作为源帧采样网格；
    - `specs/timeline-media-engine-architecture.md` §4 中以帧数表达的调度阈值、§5.8（音频事件 `TIMELINE_FPS` 公式）与验收 2（30 fps 播放口径）→ 本文规则 5、6；
    - `specs/timeline-far-jump-feedback.md` 与 `specs/timeline-backward-prefill.md` 中以帧数表达的参数：实现时按文档帧率解释，不改变其抢占/缓存规则，本文不复制；
-   - `specs/canvas-timeline-blend-mode.md` 与 `specs/canvas-timeline-model-revision.md` 中「现行 v6、只接受 v6」的版本表述 → 本文规则 1.7–1.8（v7；v6 读取迁移）。
+   - `specs/canvas-timeline-blend-mode.md` 与 `specs/canvas-timeline-model-revision.md` 中「现行 v6、只接受 v6」的版本表述 → 本文规则 1.7–1.8；现行 v8、v7/v6 读取迁移、v5 及更早拒绝按 `specs/canvas-timeline-clip-speed.md` 规则 1。
 3. 上述修订在实现前一次性完成；修订完成前，旧条款仍按现行 v6 规则执行，不得实现与旧条款冲突的部分。
 4. 本文不改变轨道/片段业务规则、变换/混合模式、音频分离、导出产物、文件引用台账与保存语义；这些规则继续由各自 Spec 拥有。
 
@@ -195,7 +197,7 @@
 
 1. 默认 30 fps 下，现有片段的 `start/in/out`、时长、画面、音频与 30 fps 导出保持等价；时间码、标尺、逐帧步进与吸附网格不变。
 2. 新增视频/音频片段的 `out` 改为按 1/120000 秒向下取整，不再按 1/30 向下取整，因此片段尾部可能比旧实现多出不足 1/30 秒。这是为任意源时长精确表达的有意变化，不是回归。
-3. v6 文档打开时迁移为 v7，保存写 v7；v5 及更早仍拒绝。迁移本身不产生历史步骤或未保存修改。
+3. v7/v6 文档打开时链式迁移为 v8，保存写 v8；v5 及更早仍拒绝。迁移本身不产生历史步骤或未保存修改。
 4. 只有用户切换到 24/25/60/120 时，时间码、逐帧步进、最短片段、预览取帧节奏与导出帧率才变化；片段本身不被改写，音频不重启。
 5. 现有以 30 fps 写死的测试、门控与文案必须同步改为文档帧率，不得保留双口径。120 fps 预览受显示器刷新率限制，120 fps 导出受设备编码能力限制。
 
@@ -209,8 +211,8 @@
 ## 异常与边界
 
 1. 非法 `fps`（非正数、分母 0、未规范化、首版集合外）→ 解析失败，原因 `"fps"`；不自动取最接近的预设。
-2. `schemaVersion` 为 5 或更早 → 原因 `"version"`；为 6 → 迁移；为 7 → 正常解析；大于 7 → `"version"`。
-3. v6 迁移后若片段边界出现非 tick 对齐值（理论上不应发生），按 v7 解析错误拒绝，不静默取整；日志需带迁移阶段标识以便定位。`source.duration` 不受此限制。
+2. `schemaVersion` 为 5 或更早 → 原因 `"version"`；为 6 或 7 → 迁移；为 8 → 正常解析；大于 8 → `"version"`。
+3. v6/v7 迁移后若片段边界出现非 tick 对齐值（理论上不应发生），按 v8 解析错误拒绝，不静默取整；日志需带迁移阶段标识以便定位。`source.duration` 不受此限制。
 4. 修改帧率时存在短于新项目帧的片段 → 允许；仅在该片段后续被编辑时按最短帧规则处理。不得在改帧率时删除、拉伸或拒绝文档。
 5. 120 fps 项目在 60 Hz 屏幕上播放 → 时间码/时钟按 120 fps 前进，画面按刷新率取最新帧；不得为了「凑满 120 帧」重复请求同一源帧。
 6. 导出不支持所选帧率 → 导出禁用并说明原因；不得回退 30 fps 或输出与设置不一致的帧率。
@@ -219,12 +221,12 @@
 9. 合成时长不是 `1/fps` 整数倍 → 导出帧数向上取整，末帧按一帧处理；不修改文档时长。
 10. 时间码 `ff` 超过两位（120 fps）→ 使用三位或动态宽度，必须与秒字段分隔清晰；不得截断或显示 `:120` 这类越界帧号。
 11. 胶片条源时长与项目帧率不一致（如 24 fps 源、60 fps 项目）→ 按源时间采样，不把 60 fps 当作源帧率；采样点重复时按现有去重规则处理。
-12. 粘贴 v6 载荷到 v7 编辑器 → 迁移后校验；失败整包拒绝，不部分粘贴。
+12. 粘贴 v7/v6 载荷到 v8 编辑器 → 迁移后校验；失败整包拒绝，不部分粘贴。
 13. 时间线为空时改帧率 → 允许，`fps` 持久化；不因空文档而拒绝。
 
 ## 验收标准
 
-1. v6 文档（含可视/音频/图片片段、变换与混合模式）可打开并迁移为 v7；所有 `start/in/out` 数值、布局、预览画面与导出结果与迁移前一致；保存后重新加载仍为 v7；v5 文档仍被拒绝。
+1. v7/v6 文档（含可视/音频/图片片段、变换、混合模式与 `retime`）可打开并链式迁移为 v8；所有 `start/in/out` 数值、布局、预览画面与导出结果与迁移前一致；保存后重新加载仍为 v8；v5 文档仍被拒绝。
 2. 新建时间线默认 30 fps；帧率下拉提供 24/25/30/60/120；选择后立即生效并持久化，重开编辑器/重新加载画布后保持；选择相同值不产生历史，选择不同值一步撤销恢复。
 3. 在已有片段（含视频、图片、音频、多轨）的时间线上切换 24→60→24，所有片段 `start/in/out`、时长、轨道顺序与重叠关系逐字段不变；撤销只恢复帧率，不产生片段差异。
 4. 24 fps 项目：时间码、标尺帧刻度、←/→ 步进、末尾判定均按 1/24 秒；120 fps 项目时间码帧字段显示 0–119 且不与秒混淆；片段时长与检查器显示使用文档帧率。

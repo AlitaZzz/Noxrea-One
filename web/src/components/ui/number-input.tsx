@@ -48,6 +48,8 @@ export interface NumberInputProps
   resetLabel?: string
   /** 聚焦时全选，便于直接键入覆盖当前值 */
   selectOnFocus?: boolean
+  /** 非编辑态显示格式化；默认 `String(value)`。编辑中的草稿文本不受影响 */
+  formatValue?: (value: number) => string
 }
 
 function formatValue(value: number | null | undefined): string {
@@ -131,6 +133,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     onResetValue,
     isDefault = false,
     resetLabel = "Reset to default",
+    formatValue: formatValueProp,
     ...props
   },
   ref,
@@ -372,6 +375,8 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
 
   const draftParsed = draft === null ? null : parseDraft(draft)
   const draftInvalid = draft !== null && isInvalidValue(draftParsed)
+  const displayValue = draft
+    ?? (value == null ? "" : formatValueProp ? formatValueProp(value) : formatValue(value))
 
   return (
     <InputGroup className={className} style={style}>
@@ -399,7 +404,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
         aria-valuemin={min}
         aria-valuemax={max}
         aria-invalid={draftInvalid ? true : props["aria-invalid"]}
-        value={draft ?? formatValue(value)}
+        value={displayValue}
         disabled={disabled}
         onChange={handleChange}
         onKeyDown={handleKeyDown}

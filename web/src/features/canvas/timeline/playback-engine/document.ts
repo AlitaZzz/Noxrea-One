@@ -2,6 +2,8 @@
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
   clipContainsTime,
+  clipPreservePitch,
+  clipRate,
   frameRateToNumber,
   isAudibleSource,
   isAudibleVideoSource,
@@ -36,6 +38,8 @@ function audioFrameOf(layout: TimelineClipLayout, source: TimelineAudibleSource)
     timelineStart: timelineSeconds(layout.startTick),
     timelineEnd: timelineSeconds(layout.endTick),
     sourceStart: layout.clip.in,
+    rate: clipRate(layout.clip),
+    preservePitch: clipPreservePitch(layout.clip),
     gain: layout.track.volume * clipDbToGain(layout.clip.volume),
     muted: layout.track.muted || layout.clip.muted === true,
   };
@@ -64,6 +68,8 @@ export function audioTimelineKeyOf(clips: readonly AudioFrameRef[]): string {
     clip.timelineStart,
     clip.timelineEnd,
     clip.sourceStart,
+    clip.rate,
+    clip.preservePitch,
   ]));
 }
 

@@ -150,7 +150,7 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
     [src, id, notification, t, runEditTask, expectSource],
   );
 
-  /** 变速：优先走客户端管线（解码 + soundtouchjs 时间拉伸 + AAC 编码，
+  /** 变速：优先走客户端管线（解码 + Signalsmith Stretch 时间拉伸 + AAC 编码，
       specs/client-video-editing.md），探测不支持或管线失败自动回退服务端；
       派生音频节点连回源节点 */
   const handleApplyAudioSpeed = useCallback(

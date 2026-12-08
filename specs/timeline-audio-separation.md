@@ -1,8 +1,8 @@
 # Timeline Audio Separation（时间线原声分离）
 
-状态：已实现（2026-12-05；2026-12-04 用户确认的 OpenCut 对齐修订，含片段内 dB 音量线，虚拟分离，分离音频独立，音频轨可引用有声视频源，无可用轨时自动建轨，增益按目标轨，入口为工具栏/右键菜单/检查器三处，字段名 `sourceAudioEnabled`，同源冲突阻断，schema v4，v3→v4 读取迁移，行高保持 64px，波形随片段音量与音量线拖动实时对齐；实现、自动化检查、真实浏览器走查、真实导出与实机听感均通过，代码随 `ddfd49af` 提交；2026-12-06 起时间线文档版本为 v5；2026-12-07 起先后升为 v6、v7：现行只写 v7，读取 v6 时迁移为 v7，v5 及更早拒绝（见 `specs/canvas-timeline-frame-rate.md` 规则 1）。本 Spec 的 dB 音量、分离/恢复与 `sourceAudioEnabled` 规则继续有效）。
+状态：已实现（2026-12-05；2026-12-04 用户确认的 OpenCut 对齐修订，含片段内 dB 音量线，虚拟分离，分离音频独立，音频轨可引用有声视频源，无可用轨时自动建轨，增益按目标轨，入口为工具栏/右键菜单/检查器三处，字段名 `sourceAudioEnabled`，同源冲突阻断，schema v4，v3→v4 读取迁移，行高保持 64px，波形随片段音量与音量线拖动实时对齐；实现、自动化检查、真实浏览器走查、真实导出与实机听感均通过，代码随 `ddfd49af` 提交；2026-12-06 起时间线文档版本为 v5；2026-12-07 起先后升为 v6、v7、v8：现行只写 v8，读取 v7 时迁移为 v8、v6 链式迁移，v5 及更早拒绝（见 `specs/canvas-timeline-clip-speed.md` 规则 1.4–1.5 与 `specs/canvas-timeline-frame-rate.md` 规则 1）。本 Spec 的 dB 音量、分离/恢复与 `sourceAudioEnabled` 规则继续有效；分离音频复制 `retime` 的口径以 `specs/canvas-timeline-clip-speed.md` 规则 4.7 为权威）。
 
-> 2026-12-04 用户要求编写本 Spec，并要求向 OpenCut classic 对齐、音频片段样式向 OpenCut 对齐，随后要求引入片段内可拖拽音量线，并选择 OpenCut 的 dB 音量模型；进一步确定片段音量改为 dB 持久化并升级 schema v4。2026-12-05 用户确认听感无误，并要求完整对齐 OpenCut 音量线拖动时的波形反馈（见决策 15）。初始要求仅授权起草与修订；后续逐项确认见「已确认决策」，未列入的规则仍不代表已确认。2026-12-04 用户明确将本文状态设为「已确认」，方案获批、可以开始实现；该确认不授权数据库变更、生产部署、提交或推送。按 `AGENTS.md` 十二.3.2 / 十二.4.1，Agent 不得自行标记状态；实现前仍需同步更新受影响的现有 Spec。2026-12-06 起时间线文档版本升为 v5；2026-12-07 起先后升为 v6、v7（现行写 v7，读取 v6 时迁移为 v7，v5 及更早拒绝），见 `specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-frame-rate.md` 规则 1；本 Spec 的 dB 音量与分离/恢复规则不变。
+> 2026-12-04 用户要求编写本 Spec，并要求向 OpenCut classic 对齐、音频片段样式向 OpenCut 对齐，随后要求引入片段内可拖拽音量线，并选择 OpenCut 的 dB 音量模型；进一步确定片段音量改为 dB 持久化并升级 schema v4。2026-12-05 用户确认听感无误，并要求完整对齐 OpenCut 音量线拖动时的波形反馈（见决策 15）。初始要求仅授权起草与修订；后续逐项确认见「已确认决策」，未列入的规则仍不代表已确认。2026-12-04 用户明确将本文状态设为「已确认」，方案获批、可以开始实现；该确认不授权数据库变更、生产部署、提交或推送。按 `AGENTS.md` 十二.3.2 / 十二.4.1，Agent 不得自行标记状态；实现前仍需同步更新受影响的现有 Spec。2026-12-06 起时间线文档版本升为 v5；2026-12-07 起先后升为 v6、v7、v8（现行写 v8，读取 v7 时迁移为 v8、v6 链式迁移，v5 及更早拒绝），见 `specs/canvas-timeline-preview-editing.md` §1、`specs/canvas-timeline-clip-speed.md` 规则 1.4–1.5 与 `specs/canvas-timeline-frame-rate.md` 规则 1；本 Spec 的 dB 音量与分离/恢复规则不变，分离音频复制 `retime` 见规则 3.3。
 >
 > 2026-12-05 片段总数上限由 50 调整为 400（用户就媒体引擎验收 10 的 400 片段冲突选择「提高上限」）；本文件分离入口的片段数判定按 400 执行，历史状态记录中的 50 为当时上限。
 >
@@ -33,7 +33,7 @@
 
 - 不复用 `specs/client-video-editing.md` 的文件级分离音轨（生成 m4a + 静音 mp4、双派生节点）；该方案会产生新素材，不满足虚拟分离目标。
 - 不实现链接片段：分离后的音频不随视频移动、裁剪、分割、删除而自动联动，也不提供「删除视频自动删除音频」。
-- 不做音量关键帧/音量动画、retime、淡入淡出、声道选择、降噪、变调、音频特效或波形编辑。
+- 不做音量关键帧/音量动画、淡入淡出、声道选择、降噪、变调、音频特效或波形编辑。变速编辑本身不在本 Spec 范围；分离时复制 `retime` 及分离后的独立性以 `specs/canvas-timeline-clip-speed.md` 规则 4.7 为权威。
 - 不改变轨道音量模型：轨道音量仍为 0–1 线性、检查器轨道滑杆仍为 0–100%；本次数据契约修订只把片段 `volume` 改为 dB 持久化，不把轨道音量改为 dB，也不新增第二套音量字段。
 - 不实现 v4 及更早文档的迁移；v4 及更早按 v5 规则整包拒绝。
 - 不新增服务端转码、数据库字段、迁移或后台任务。
@@ -49,7 +49,7 @@
 | 原声 / embedded audio | 视频源文件自带、当前由视频轨片段参与混音的音轨 |
 | 原声启用状态 | 视频片段上的 `sourceAudioEnabled`；缺省 `true`，`false` 表示该片段自带音频不进入预览/导出混音 |
 | 分离音频 | 把视频片段的原声表示为一条独立音频轨片段，并关闭该视频片段原声的动作 |
-| 分离音频片段 | 分离产生的音频轨片段；引用原视频源，拥有独立片段 id、起点、in/out、音量与静音 |
+| 分离音频片段 | 分离产生的音频轨片段；引用原视频源，拥有独立片段 id、起点、in/out、`retime`、音量与静音 |
 | 片段内音量线 | 音频轨片段波形区内的水平线，按 OpenCut dB 曲线显示并拖动设置片段 `volume`（-60..+20 dB）；不改变轨道音量 |
 | 片段音量（dB） | `TimelineClipBase.volume`，单位 dB，范围 `[-60, 20]`，默认 `0`；混音时换算为线性增益 `10^(volume/20)`；轨道 `volume` 仍为 0–1 线性 |
 | 可提供音频的源 | `kind === "audio"` 的音频源，或 `kind === "video"` 且 `hasAudio === true`、`channels` 为 1/2 的视频源 |
@@ -77,8 +77,8 @@
    - `sourceAudioEnabled` 必须为布尔值（若出现），且只允许出现在符合条件的视频轨片段上；
    - 视频/音频片段 `volume` 为 dB，范围 `[-60, 20]`，默认 `0`；图片片段 `volume === 0`（0 dB，无音频）；轨道 `volume` 仍为 `[0, 1]` 线性；
    - 既有片段 id/source/track 文档内唯一、`in/out/start`、静音、片段数 50、同轨不重叠等不变量不变。
-5. 数据版本：`TIMELINE_SCHEMA_VERSION = 7`；接受 `schemaVersion === 7`，读取 v6 时迁移为 v7，v5 及更早按 `version` 整包拒绝（`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。本 Spec 的 dB 音量、分离/恢复与 `sourceAudioEnabled` 规则不因版本升级改变。
-   - v7（v6 相同）视频/音频片段 `volume` 直接以 dB 存储；`sourceAudioEnabled?` 在 `muted?` 之后、`transform`/`opacity` 之前，仅 `false` 时写出；图片片段 `volume === 0`；完整序列化顺序以 `specs/canvas-timeline-preview-editing.md` §1.3 与 `specs/canvas-timeline-blend-mode.md` §1 为准。
+5. 数据版本：`TIMELINE_SCHEMA_VERSION = 8`；接受 `schemaVersion === 8`，读取 v7 时迁移为 v8、v6 链式迁移，v5 及更早按 `version` 整包拒绝（`specs/canvas-timeline-clip-speed.md` 规则 1.4–1.5；`specs/canvas-timeline-frame-rate.md` 规则 1.6–1.9）。本 Spec 的 dB 音量、分离/恢复与 `sourceAudioEnabled` 规则不因版本升级改变。
+   - v8（v7/v6 相同）视频/音频片段 `volume` 直接以 dB 存储，可选 `retime` 按变速 Spec 规则 1 序列化；`sourceAudioEnabled?` 在 `retime?` 之后、`transform`/`opacity` 之前，仅 `false` 时写出；图片片段 `volume === 0` 且禁止 `retime`；完整序列化顺序以 `specs/canvas-timeline-preview-editing.md` §1.3 与 `specs/canvas-timeline-blend-mode.md` §1 为准。
    - `sourceAudioEnabled` 缺省为 `true`（不写出）。
    - v3 → v4 读取迁移已随 v5 删除，不再执行；旧 v5 及更早节点在读取/保存/粘贴/导出前即按无效拒绝，不写回。
 6. 不新增 `sources` 条目、不改变 `src`、不改变素材箱去重规则；文件引用台账仍只读取 `data.sources[].src`，因此分离不会产生新的文件引用。
@@ -95,6 +95,7 @@
    - 在音频轨创建一条片段，`sourceId` 等于视频片段 `sourceId`；
    - `in`、`out` 复制视频片段；
    - `start` 取视频片段在 `timelineLayout()` 中的 `startTick / TIMELINE_TICKS_PER_SECOND`，不得用视频片段的存储字段自行推导（`specs/canvas-timeline-frame-rate.md` 规则 6.1）；
+   - `retime` 复制视频片段（存在则原样复制，缺失则不写），保证分离瞬间两者同速同长；分离后两者独立，任一方改 rate 不联动另一方（`specs/canvas-timeline-clip-speed.md` 规则 4.7）；
    - `volume`（dB）、`muted` 复制视频片段；新片段使用新的文档内唯一 id；
    - 视频片段 `sourceAudioEnabled` 置为 `false`；视频片段其它字段不变。
 4. 目标音频轨选择：
@@ -201,7 +202,7 @@
 ### 前端模块与函数
 
 - `web/src/features/canvas/timeline/model.ts`
-  - `TIMELINE_SCHEMA_VERSION = 7`（2026-12-07 帧率对齐；v6 读取迁移、v5 及更早拒绝）；
+  - `TIMELINE_SCHEMA_VERSION = 8`（2026-12-07 帧率对齐后升为 v8；v7 读取迁移、v6 链式迁移、v5 及更早拒绝）；
   - `TimelineVisualClip` 增加 `sourceAudioEnabled?`；
   - 新增 `TimelineAudibleSource`、`isAudibleSource()`（保留 `isAudibleVideoSource()`）；
   - `TimelineAudioClipLayout.source` 改为 `TimelineAudibleSource`；
@@ -340,7 +341,7 @@
 | 维度 | OpenCut classic | 本 Spec | 结论 |
 | --- | --- | --- | --- |
 | 数据字段 | `VideoElement.isSourceAudioEnabled?`，缺省 `true` | `TimelineVisualClip.sourceAudioEnabled?`，缺省 `true` | 语义对齐；字段名按本项目模型命名，不采用 `is` 前缀（2026-12-04 已确认） |
-| 分离 | 同一 `mediaId` 新建音频 element；复制 `duration/startTime/trimStart/trimEnd/sourceDuration/volume/muted/retime` 与 `volume` 动画；`firstAvailable` 音频轨，无可用轨自动建轨 | 同一 `sourceId` 新建音频片段；复制 `in/out`、布局起点、`volume/muted`；第一条空闲音频轨，无可用轨自动建轨 | 核心对齐；OpenCut 同样复用同一 `mediaId`，不生成新文件或素材条目；retime 与音量动画不在本时间线模型内 |
+| 分离 | 同一 `mediaId` 新建音频 element；复制 `duration/startTime/trimStart/trimEnd/sourceDuration/volume/muted/retime` 与 `volume` 动画；`firstAvailable` 音频轨，无可用轨自动建轨 | 同一 `sourceId` 新建音频片段；复制 `in/out`、布局起点、`volume/muted`、`retime`；第一条空闲音频轨，无可用轨自动建轨 | 核心对齐；OpenCut 同样复用同一 `mediaId`，不生成新文件或素材条目；rate 复制后两边独立（变速 Spec 4.7），音量动画不在本时间线模型内 |
 | 恢复 | 只把 `isSourceAudioEnabled` 置回 `true`，保留已分离音频 | 存在同源重叠音频时阻断；否则移除字段 | 有意差异：恢复前阻断同源重叠，避免双声；不自动删除音频 |
 | 同源冲突 | 分离与恢复都不检查同源重叠音频；恢复只翻转开关，可能产生双声 | 分离和恢复都扫描同源重叠音频片段，存在时返回 `source-audio-conflict`，不自动删除/静音/复用 | 有意差异：为避免双声，不复制 OpenCut 的无冲突处理 |
 | 编辑联动 | 分离音频是独立 audio element，`apps/web/src` 未见链接片段机制；移动/裁剪/删除不联动 | 分离音频是独立音频片段，不随视频移动/裁剪/分割/删除联动 | 对齐；链接片段不在本期范围，需要联动时另立 Spec |
@@ -354,7 +355,7 @@
 
 | 现有 Spec | 关系 |
 | --- | --- |
-| `specs/canvas-timeline-node.md` §2 第 2 条「不变量」第 7 项（源与轨道类型匹配） | 已于 2026-12-04 更新为「可提供音频的源」（该 Spec 10.30），不在两处各维护一份。该不变量列表中 `schemaVersion === 2`、同类轨道 ≤ 2、100 MB 产品上限、180 秒等旧条款已由 `specs/canvas-timeline-model-revision.md` 取代，并于 2026-12-05 从 node Spec 现行条款清理；本 Spec 不引用这些旧口径；§2.1/§2.2 的 `volume` 0–1 类型注释同样以模型修订的数据契约为准；v5 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 为准。 |
+| `specs/canvas-timeline-node.md` §2 第 2 条「不变量」第 7 项（源与轨道类型匹配） | 已于 2026-12-04 更新为「可提供音频的源」（该 Spec 10.30），不在两处各维护一份。该不变量列表中 `schemaVersion === 2`、同类轨道 ≤ 2、100 MB 产品上限、180 秒等旧条款已由 `specs/canvas-timeline-model-revision.md` 取代，并于 2026-12-05 从 node Spec 现行条款清理；本 Spec 不引用这些旧口径；§2.1/§2.2 的 `volume` 0–1 类型注释同样以模型修订的数据契约为准；现行 v8 字段契约以 `specs/canvas-timeline-preview-editing.md` §1 与 `specs/canvas-timeline-clip-speed.md` 规则 1 为准。 |
 | `specs/canvas-timeline-node.md` §2 第 4 条（默认轨道与片段承载） | 现规则音频轨只承载音频片段；本 Spec 补充音频轨片段可引用视频源，但片段角色仍由轨道决定。轨道数量与建轨方式以 `specs/canvas-timeline-model-revision.md` §3 为准。 |
 | `specs/canvas-timeline-node.md` §4 第 1 条「添加片段」 | 现规则音频轨接受音频；本 Spec 将其扩展为可提供音频的源，并明确分离是独立命令。轨道数量/建轨方式以 `specs/canvas-timeline-model-revision.md` §3 为准。 |
 | `specs/canvas-timeline-node.md` §4 第 2/3/4 条「移动/裁剪/分割」 | 分割/移动/裁剪的既有时间语义继续有效；本 Spec 只补充 `sourceAudioEnabled` 的传播和音频片段独立性。 |

@@ -287,6 +287,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 预构建生成物：官方 Signalsmith AudioWorklet 模块由
+    // scripts/sync-signalsmith-worklet.mjs 从依赖原样同步（含内嵌 WASM），
+    // 不参与项目 lint；生成目录已在 .gitignore 忽略。
+    "public/vendor/**",
   ]),
 ]);
 

@@ -146,6 +146,36 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
     expect(plan.frameRate).toBe(30);
   });
 
+  it("变速片段按派生时长参与合成时长、帧数与音频布局", () => {
+    const video = videoSource();
+    const audio = audioSource();
+    const data = makeData(
+      [video, audio],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 10, retime: { rate: 2 } }),
+        ]),
+        audioTrack([
+          audioClip({
+            id: "a1",
+            sourceId: audio.id,
+            in: 0,
+            out: 10,
+            start: 0,
+            retime: { rate: 2 },
+          }),
+        ]),
+      ],
+    );
+
+    const plan = planOf(data);
+    expect(plan.duration).toBe(5);
+    expect(plan.frameCount).toBe(5 * 30);
+    expect(plan.visualClips[0].layout.durationTicks).toBe(5 * TIMELINE_TICKS_PER_SECOND);
+    expect(plan.audioClips[0].layout.endTick).toBe(5 * TIMELINE_TICKS_PER_SECOND);
+    expect(plan.audioClips[0].clip.retime).toEqual({ rate: 2 });
+  });
+
   it("visualClips 使用持久化 start，audioClips 使用存储 start", () => {
     const video = videoSource();
     const audio = audioSource();

@@ -120,6 +120,8 @@ export class PlaybackEngine {
   /** 容量不足或失败过的源：本次方向会话内不再重试，避免重试风暴。 */
   private readonly prefillBlocked = new Set<string>();
   private scrubbing = false;
+  private audioPreloadRequested = false;
+  private audioPreloadRunning = false;
   private pinnedAt = Number.NEGATIVE_INFINITY;
   private document: PlaybackEngineDocument | null = null;
   private sources = new Map<string, MediaSourceHandle>();
@@ -462,6 +464,7 @@ export class PlaybackEngine {
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
     this.schedulePreRoll();
+    void this.runAudioPreload();
     this.sink.onSessionChange?.("commit");
   }
 
@@ -473,6 +476,7 @@ export class PlaybackEngine {
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
     this.schedulePreRoll();
+    void this.runAudioPreload();
     this.sink.onSessionChange?.("cancel");
     this.sink.setPlayhead(this.latest);
   }
@@ -491,6 +495,40 @@ export class PlaybackEngine {
 
   clearClipGainPreview(trackId: string, clipId: string): void {
     this.audio.clearGainPreview(audioEventId(trackId, clipId));
+  }
+
+  /**
+   * 空闲预加载音频 DSP（Worklet/WASM）。拖动期间推迟：拖动路径本身不触发
+   * 解码、DSP 或模块加载，预加载在松手后再执行。
+   */
+  requestAudioPreload(): void {
+    if (this.disposed) return;
+    this.audioPreloadRequested = true;
+    void this.runAudioPreload();
+  }
+
+  private async runAudioPreload(): Promise<void> {
+    if (
+      !this.audioPreloadRequested
+      || this.audioPreloadRunning
+      || this.scrubbing
+      || this.disposed
+    ) {
+      return;
+    }
+    if (!this.audio.preload) {
+      this.audioPreloadRequested = false;
+      return;
+    }
+    this.audioPreloadRunning = true;
+    try {
+      await this.audio.preload();
+    } catch {
+      this.stats.increment("engine.audioPreloadFailed");
+    } finally {
+      this.audioPreloadRunning = false;
+      this.audioPreloadRequested = false;
+    }
   }
 
   /** 画布 backing 重建后重绘当前帧；不改变 transport 状态。 */
@@ -1138,6 +1176,8 @@ export class PlaybackEngine {
         timelineStart: clip.timelineStart,
         timelineEnd: clip.timelineEnd,
         sourceStart: clip.sourceStart,
+        rate: clip.rate,
+        preservePitch: clip.preservePitch,
         gain: clip.gain,
         muted: clip.muted,
       });

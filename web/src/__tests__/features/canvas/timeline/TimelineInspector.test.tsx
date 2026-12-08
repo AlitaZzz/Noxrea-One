@@ -121,6 +121,7 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     onMoveTrack: vi.fn(),
     onSetClipVolume: vi.fn(),
     onSetClipMuted: vi.fn(),
+    onSetClipRetime: vi.fn(),
     ...overrides,
   };
 }
@@ -202,7 +203,7 @@ describe("TimelineInspector 页签结构与记忆", () => {
       selectedTrackId: vTrack.id,
     });
 
-    expect(tabNames()).toEqual(["变换", "混合", "音频", "信息"]);
+    expect(tabNames()).toEqual(["变换", "混合", "变速", "音频", "信息"]);
     expect(screen.getByRole("tab", { name: "变换" })).toHaveAttribute("aria-selected", "true");
 
     rerenderInspector({ selection: [{ trackId: vTrack.id, clipId: "i1" }] });
@@ -213,7 +214,7 @@ describe("TimelineInspector 页签结构与记忆", () => {
       selection: [{ trackId: "t-audio", clipId: "a1" }],
       selectedTrackId: "t-audio",
     });
-    expect(tabNames()).toEqual(["音频", "信息"]);
+    expect(tabNames()).toEqual(["变速", "音频", "信息"]);
     expect(screen.getByRole("tab", { name: "音频" })).toHaveAttribute("aria-selected", "true");
 
     rerenderInspector({ selection: [], selectedTrackId: vTrack.id });
@@ -911,23 +912,23 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
   it("只读时字段禁用，并按禁用原因展示对应说明", () => {
     const { rerenderInspector } = visualSetup({ visualEditing: "playing" });
     expect(screen.getByRole("spinbutton", { name: "位置 X" })).toBeDisabled();
-    expect(screen.getByText("播放中视觉属性只读，暂停后可编辑。")).toBeTruthy();
+    expect(screen.getByText("播放中片段属性只读，暂停后可编辑。")).toBeTruthy();
 
     openTab("混合");
     expect(screen.getByRole("spinbutton", { name: "不透明度 (%)" })).toBeDisabled();
-    expect(screen.getByText("播放中视觉属性只读，暂停后可编辑。")).toBeTruthy();
+    expect(screen.getByText("播放中片段属性只读，暂停后可编辑。")).toBeTruthy();
 
     rerenderInspector({ visualEditing: "exporting" });
-    expect(screen.getByText("导出中视觉属性只读，导出完成后可编辑。")).toBeTruthy();
-    expect(screen.queryByText("播放中视觉属性只读，暂停后可编辑。")).toBeNull();
+    expect(screen.getByText("导出中片段属性只读，导出完成后可编辑。")).toBeTruthy();
+    expect(screen.queryByText("播放中片段属性只读，暂停后可编辑。")).toBeNull();
 
     rerenderInspector({ visualEditing: "gesture" });
-    expect(screen.getByText("预览调整中视觉属性只读。")).toBeTruthy();
-    expect(screen.queryByText("导出中视觉属性只读，导出完成后可编辑。")).toBeNull();
+    expect(screen.getByText("预览调整中片段属性只读。")).toBeTruthy();
+    expect(screen.queryByText("导出中片段属性只读，导出完成后可编辑。")).toBeNull();
 
     rerenderInspector({ visualEditing: "enabled" });
     expect(screen.getByRole("spinbutton", { name: "不透明度 (%)" })).not.toBeDisabled();
-    expect(screen.queryByText("预览调整中视觉属性只读。")).toBeNull();
+    expect(screen.queryByText("预览调整中片段属性只读。")).toBeNull();
   });
 
   it("旋转整行字段的字段内重置只提交自身默认值", () => {
@@ -1031,6 +1032,139 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     rerenderInspector({ selection: [], selectedTrackId: track.id });
     expect(onCancelVisual).toHaveBeenCalled();
     expect(onCommitVisual).not.toHaveBeenCalled();
+  });
+});
+
+describe("TimelineInspector 变速页（canvas-timeline-clip-speed）", () => {
+  function speedSetup(
+    rate?: number,
+    visualEditing: TimelineInspectorProps["visualEditing"] = "enabled",
+    maintainPitch?: boolean,
+  ) {
+    const source = videoSource();
+    const track = videoTrack([{
+      id: "c1",
+      sourceId: source.id,
+      start: 0,
+      in: 0,
+      out: 10,
+      volume: 0,
+      ...(rate !== undefined
+        ? { retime: { rate, ...(maintainPitch === false ? { maintainPitch: false } : {}) } }
+        : {}),
+    }]);
+    const onSetClipRetime = vi.fn();
+    const view = renderInspector({
+      data: timelineData([source], [track]),
+      selection: [{ trackId: track.id, clipId: "c1" }],
+      selectedTrackId: track.id,
+      visualEditing,
+      onSetClipRetime,
+    });
+    openTab("变速");
+    return { ...view, track, onSetClipRetime };
+  }
+
+  it("显示两位小数、0.01–5.00 范围，失焦提交一次", () => {
+    const { track, onSetClipRetime } = speedSetup(2);
+    const input = screen.getByRole("spinbutton", { name: "速度" }) as HTMLInputElement;
+    expect(input.value).toBe("2.00");
+    expect(input).toHaveAttribute("aria-valuemin", "0.01");
+    expect(input).toHaveAttribute("aria-valuemax", "5");
+
+    fireEvent.change(input, { target: { value: "2.5" } });
+    expect(onSetClipRetime).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(onSetClipRetime).toHaveBeenCalledTimes(1);
+    expect(onSetClipRetime).toHaveBeenCalledWith(track.id, "c1", 2.5, true);
+  });
+
+  it("非默认速率提供字段内重置，点击提交 1；默认速率不显示重置", () => {
+    const { track, onSetClipRetime, rerenderInspector } = speedSetup(2);
+    fireEvent.click(screen.getByRole("button", { name: "重置速度" }));
+    expect(onSetClipRetime).toHaveBeenCalledTimes(1);
+    expect(onSetClipRetime).toHaveBeenCalledWith(track.id, "c1", 1, true);
+
+    const source = videoSource();
+    rerenderInspector({
+      data: timelineData([source], [videoTrack([{
+        id: "c1",
+        sourceId: source.id,
+        start: 0,
+        in: 0,
+        out: 10,
+        volume: 0,
+      }])]),
+    });
+    expect((screen.getByRole("spinbutton", { name: "速度" }) as HTMLInputElement).value)
+      .toBe("1.00");
+    expect(screen.queryByRole("button", { name: "重置速度" })).toBeNull();
+  });
+
+  it("音频片段同样有变速页，提交携带音频轨 id", () => {
+    const source = audioSource();
+    const track = audioTrack([
+      { id: "a1", sourceId: source.id, in: 0, out: 10, start: 0, volume: 0, retime: { rate: 0.5 } },
+    ]);
+    const onSetClipRetime = vi.fn();
+    renderInspector({
+      data: timelineData([source], [track]),
+      selection: [{ trackId: track.id, clipId: "a1" }],
+      selectedTrackId: track.id,
+      onSetClipRetime,
+    });
+    openTab("变速");
+
+    const input = screen.getByRole("spinbutton", { name: "速度" }) as HTMLInputElement;
+    expect(input.value).toBe("0.50");
+    fireEvent.change(input, { target: { value: "0.25" } });
+    fireEvent.blur(input);
+    expect(onSetClipRetime).toHaveBeenCalledWith(track.id, "a1", 0.25, true);
+  });
+
+  it("拖动手柄按 0.01 灵敏度预览，松手只提交一次", () => {
+    const { track, onSetClipRetime } = speedSetup(2);
+    const handle = screen.getByRole("button", { name: "拖动调整速度" });
+
+    firePointer(handle, "pointerdown", { button: 0, clientX: 100 });
+    firePointer(document, "pointermove", { clientX: 150 });
+    expect(onSetClipRetime).not.toHaveBeenCalled();
+    firePointer(document, "pointerup");
+
+    expect(onSetClipRetime).toHaveBeenCalledTimes(1);
+    expect(onSetClipRetime).toHaveBeenCalledWith(track.id, "c1", 2.5, true);
+  });
+
+  it("声音变调开关默认关闭，切换提交 maintainPitch=false 并保留当前速率", () => {
+    const { track, onSetClipRetime } = speedSetup(2);
+    const toggle = screen.getByRole("switch", { name: "声音变调" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(toggle);
+    expect(onSetClipRetime).toHaveBeenCalledTimes(1);
+    expect(onSetClipRetime).toHaveBeenCalledWith(track.id, "c1", 2, false);
+  });
+
+  it("声音变调已开启时开关为选中，关闭提交 maintainPitch=true", () => {
+    const { track, onSetClipRetime } = speedSetup(2, "enabled", false);
+    const toggle = screen.getByRole("switch", { name: "声音变调" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(toggle);
+    expect(onSetClipRetime).toHaveBeenCalledWith(track.id, "c1", 2, true);
+  });
+
+  it("播放/导出时字段、重置与声音变调开关禁用，并显示片段属性只读提示", () => {
+    const { rerenderInspector } = speedSetup(2, "playing");
+    expect(screen.getByRole("spinbutton", { name: "速度" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "拖动调整速度" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重置速度" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "声音变调" })).toBeDisabled();
+    expect(screen.getByText("播放中片段属性只读，暂停后可编辑。")).toBeTruthy();
+
+    rerenderInspector({ visualEditing: "enabled" });
+    expect(screen.getByRole("spinbutton", { name: "速度" })).not.toBeDisabled();
+    expect(screen.getByRole("switch", { name: "声音变调" })).not.toBeDisabled();
   });
 });
 

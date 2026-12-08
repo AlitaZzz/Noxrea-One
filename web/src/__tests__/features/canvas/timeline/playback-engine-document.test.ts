@@ -14,7 +14,10 @@ import {
   type TimelineVideoTrack,
   type TimelineVisualClip,
 } from "@/features/canvas/timeline/model";
-import { playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
+import {
+  audioTimelineKeyOf,
+  playbackEngineDocumentOf,
+} from "@/features/canvas/timeline/playback-engine";
 
 const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
 
@@ -204,6 +207,8 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         timelineStart: 10,
         timelineEnd: 13,
         sourceStart: 2,
+        rate: 1,
+        preservePitch: false,
         gain: 0.5 * 10 ** (0.8 / 20),
         muted: true,
       },
@@ -242,6 +247,8 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         timelineStart: 0,
         timelineEnd: 5,
         sourceStart: 0,
+        rate: 1,
+        preservePitch: false,
         gain: 0.5 * 10 ** (0.8 / 20),
         muted: true,
       },
@@ -267,6 +274,62 @@ describe("playbackEngineDocumentOf 音频投影", () => {
       ["video", video.id],
       ["audio", audio.id],
     ]);
+  });
+
+  it("retime 投影透传 rate，并按派生时长与源时间映射", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([
+          visualClip({ id: "v1", sourceId: video.id, in: 0, out: 10, retime: { rate: 2 } }),
+        ]),
+      ],
+    );
+
+    const projection = playbackEngineDocumentOf(data);
+    expect(projection.duration).toBe(5);
+    expect(projection.visualAt(0)[0]!.sourceTime).toBe(0);
+    expect(projection.visualAt(2)[0]!.sourceTime).toBe(4);
+    expect(projection.visualAt(5)).toEqual([]);
+    expect(projection.audioClips()).toEqual([
+      {
+        id: JSON.stringify(["t-video", "v1"]),
+        sourceId: video.id,
+        kind: "video",
+        src: video.src,
+        timelineStart: 0,
+        timelineEnd: 5,
+        sourceStart: 0,
+        rate: 2,
+        preservePitch: true,
+        gain: 1,
+        muted: false,
+      },
+    ]);
+  });
+
+  it("maintainPitch=false 时不走保持音高路径，preservePitch 进入音频时间身份", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const data = makeData(
+      [video],
+      [
+        videoTrack([
+          visualClip({
+            id: "v1",
+            sourceId: video.id,
+            in: 0,
+            out: 10,
+            retime: { rate: 2, maintainPitch: false },
+          }),
+        ]),
+      ],
+    );
+
+    const refs = playbackEngineDocumentOf(data).audioClips();
+    expect(refs[0]).toMatchObject({ rate: 2, preservePitch: false });
+    const kept = [{ ...refs[0]!, preservePitch: true }];
+    expect(audioTimelineKeyOf(refs)).not.toBe(audioTimelineKeyOf(kept));
   });
 
   it("无音轨视频与图片不进入音频投影", () => {

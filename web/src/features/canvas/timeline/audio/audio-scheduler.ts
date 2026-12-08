@@ -15,11 +15,24 @@ import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, type WrappedAudioBuffe
 
 import type { MediaStats } from "../frame-service/media-stats";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "./audio-resampler";
+import {
+  createPitchWorkletNode,
+  type PitchWorkletNode,
+  preloadPitchWorklet,
+} from "./pitch-worklet";
 import type { AudioScheduler, AudioSchedulerOptions, ScheduledAudioClip } from "./types";
 
 interface SourceSink {
   readonly input: Input;
   readonly sink: AudioBufferSink;
+  readonly channels: number;
+}
+
+interface PitchVoice {
+  readonly clipId: string;
+  readonly node: PitchWorkletNode;
+  readonly gain: GainNode;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 interface QueuedSource {
@@ -50,10 +63,13 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private readonly clipById = new Map<string, ScheduledAudioClip>();
   private readonly fadeInClipIds = new Set<string>();
   private readonly sinks = new Map<string, SourceSink>();
-  private readonly sinkPromises = new Map<string, Promise<AudioBufferSink | null>>();
+  private readonly sinkPromises = new Map<string, Promise<SourceSink | null>>();
   private readonly iterators = new Map<string, AsyncGenerator<WrappedAudioBuffer, void, unknown>>();
   private readonly activeClipIds = new Set<string>();
   private readonly queued = new Set<QueuedSource>();
+  private readonly pitchVoices = new Set<PitchVoice>();
+  private readonly pitchTimers = new Set<ReturnType<typeof setTimeout>>();
+  private preloadPromise: Promise<void> | null = null;
   private readonly previewGains = new Map<string, number>();
   private readonly waitTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly waitResolvers = new Set<() => void>();
@@ -125,6 +141,26 @@ export class TimelineAudioScheduler implements AudioScheduler {
     }
   }
 
+  /**
+   * 空闲预加载：注册 Worklet 模块并编译内嵌 WASM。
+   * 失败不阻断播放（首次播放会再次尝试）；只记录统计，不静默改变音高策略。
+   */
+  preload(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    const context = this.ensureContext();
+    if (!context) return Promise.resolve();
+    if (!this.preloadPromise) {
+      this.preloadPromise = preloadPitchWorklet(context)
+        .catch(() => {
+          this.stats?.increment("audio.pitchStretchPreloadFailure");
+        })
+        .finally(() => {
+          this.preloadPromise = null;
+        });
+    }
+    return this.preloadPromise;
+  }
+
   seek(time: number, sessionId: number): void {
     if (this.disposed) return;
     const context = this.context;
@@ -179,6 +215,9 @@ export class TimelineAudioScheduler implements AudioScheduler {
     this.playing = false;
     this.stopSources();
     this.clearTimer();
+    for (const timer of this.pitchTimers) clearTimeout(timer);
+    this.pitchTimers.clear();
+    this.pitchVoices.clear();
     for (const sourceId of [...this.sinks.keys()]) this.disposeSink(sourceId);
     this.sinks.clear();
     this.master?.disconnect();
@@ -233,14 +272,21 @@ export class TimelineAudioScheduler implements AudioScheduler {
   }
 
   private async runClip(clip: ScheduledAudioClip, sessionId: number): Promise<void> {
-    const sink = await this.getSink(clip);
-    if (!sink) return;
+    const source = await this.getSink(clip);
+    if (!source) return;
     if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
     const context = this.context;
     if (!context) return;
+    if (clip.preservePitch) {
+      await this.runPitchClip(clip, source, sessionId, context);
+      return;
+    }
+    const sink = source.sink;
 
-    const sourceStartTime = clip.sourceStart + Math.max(0, this.clockTime(context) - clip.timelineStart);
-    const sourceEndTime = clip.sourceStart + Math.max(0, clip.timelineEnd - clip.timelineStart);
+    const sourceStartTime =
+      clip.sourceStart + Math.max(0, this.clockTime(context) - clip.timelineStart) * clip.rate;
+    const sourceEndTime =
+      clip.sourceStart + Math.max(0, clip.timelineEnd - clip.timelineStart) * clip.rate;
     if (sourceEndTime <= sourceStartTime) return;
 
     const iterator = sink.buffers(sourceStartTime, sourceEndTime);
@@ -250,7 +296,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     try {
       for await (const { buffer, timestamp } of iterator) {
         if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
-        const timelineTime = clip.timelineStart + (timestamp - clip.sourceStart);
+        const timelineTime = clip.timelineStart + (timestamp - clip.sourceStart) / clip.rate;
         if (timelineTime >= clip.timelineEnd - 1e-6) break;
         const outcome = await this.scheduleChunks(
           clip,
@@ -268,22 +314,161 @@ export class TimelineAudioScheduler implements AudioScheduler {
   }
 
   /**
-   * 按序排程重采样块；块时间戳仍属源时间域，沿用片段的时间映射。
-   * 连续多个块迟到说明主线程长时间阻塞，按当前时钟重新起排。
+   * 保持音高路径：解码 → 连续重采样 → 送入 AudioWorklet，DSP 在音频线程执行。
+   *
+   * - 节点按上下文时钟在 `when` 起播，节点内 `rate` 与片段速率一致；输出时长按
+   *   源窗口换算，不依赖主线程产出帧计数。
+   * - 主线程只做解码/重采样/`addBuffers`，并以 1 s 输出预排程为上限节流喂入；
+   *   已消费的缓冲通过 `dropBuffers` 回收，避免整段 PCM 常驻。
+   * - seek/暂停销毁节点并重建；DSP 或 Worklet 异常只停止该片段并记录统计，
+   *   不回退为改变音高。
    */
-  private async scheduleChunks(
+  private async runPitchClip(
+    clip: ScheduledAudioClip,
+    source: SourceSink,
+    sessionId: number,
+    context: AudioContext,
+  ): Promise<void> {
+    const sampleRate = context.sampleRate;
+    const desiredTimeline = Math.max(clip.timelineStart, this.clockTime(context));
+    const desiredWhen = this.startedAt + (desiredTimeline - this.anchorTime);
+    const when = Math.max(desiredWhen, context.currentTime + 0.02);
+    const runStartTimeline = desiredTimeline + (when - desiredWhen);
+    const sourceStartTime =
+      clip.sourceStart + Math.max(0, runStartTimeline - clip.timelineStart) * clip.rate;
+    const sourceEndTime =
+      clip.sourceStart + Math.max(0, clip.timelineEnd - clip.timelineStart) * clip.rate;
+    if (sourceEndTime <= sourceStartTime + 1e-6) return;
+    const outputDuration = (sourceEndTime - sourceStartTime) / clip.rate;
+    if (outputDuration <= 0) return;
+
+    const iterator = source.sink.buffers(sourceStartTime, sourceEndTime);
+    this.iterators.set(clip.id, iterator);
+    const resampler = new StreamingAudioResampler(context, { origin: sourceStartTime });
+    let voice: PitchVoice | null = null;
+    let fedFrames = 0;
+    let droppedTo = 0;
+    try {
+      const node = await createPitchWorkletNode(context, source.channels);
+      if (!this.playing || sessionId !== this.sessionId || this.disposed || !this.master) {
+        node.disconnect();
+        return;
+      }
+      const gain = context.createGain();
+      gain.gain.value = this.effectiveGainOf(this.clipById.get(clip.id) ?? clip);
+      node.connect(gain);
+      gain.connect(this.master);
+      voice = { clipId: clip.id, node, gain, timer: null };
+      this.pitchVoices.add(voice);
+      const activeVoice = voice;
+      const cleanupDelay = Math.min(
+        Math.max(0, when + outputDuration - context.currentTime) * 1000 + 500,
+        2_147_483_647,
+      );
+      activeVoice.timer = setTimeout(
+        () => this.releasePitchVoice(activeVoice),
+        cleanupDelay,
+      );
+      this.pitchTimers.add(activeVoice.timer);
+
+      // 不能把输出时长交给 `start` 的 duration 参数：0.2.0 的 Worklet 在预排程
+      // stop 段时会立即移除当前活动段，导致整段静音。播放结束由 voice 定时器
+      // 断连，输入耗尽后 Worklet 自然输出静音。
+      await node.start(when, 0, undefined, clip.rate);
+
+      const feed = async (buffer: AudioBuffer): Promise<boolean> => {
+        if (!this.playing || sessionId !== this.sessionId || this.disposed) return false;
+        if (buffer.length <= 0) return true;
+        if (buffer.numberOfChannels !== source.channels) {
+          throw new Error("audio channel count changed during pitch stretch");
+        }
+        const channels = Array.from(
+          { length: buffer.numberOfChannels },
+          (_, channel) => buffer.getChannelData(channel),
+        );
+        fedFrames += buffer.length;
+        await node.addBuffers(channels);
+        // 只保留工作节点重新定位窗口所需的近期输入；历史 PCM 及时释放。
+        const consumed = Math.max(0, this.clockTime(context) - runStartTimeline) * clip.rate;
+        if (consumed - droppedTo > 1) {
+          droppedTo = consumed;
+          void node.dropBuffers(Math.max(0, consumed - 0.5)).catch(() => undefined);
+        }
+        await this.waitUntilCaughtUp(
+          sessionId,
+          runStartTimeline + fedFrames / sampleRate / clip.rate,
+        );
+        return this.playing && sessionId === this.sessionId && !this.disposed;
+      };
+
+      for await (const { buffer, timestamp } of iterator) {
+        if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
+        for (const chunk of resampler.push(buffer, timestamp)) {
+          if (!(await feed(chunk.buffer))) return;
+        }
+        if (runStartTimeline + fedFrames / sampleRate / clip.rate >= clip.timelineEnd - 1e-6) {
+          break;
+        }
+      }
+      if (this.playing && sessionId === this.sessionId && !this.disposed) {
+        for (const chunk of resampler.flush()) {
+          if (!(await feed(chunk.buffer))) return;
+        }
+      }
+    } catch {
+      if (!this.disposed && sessionId === this.sessionId) {
+        this.stats?.increment("audio.pitchStretchError");
+        if (voice) this.releasePitchVoice(voice);
+      }
+    } finally {
+      if (this.iterators.get(clip.id) === iterator) this.iterators.delete(clip.id);
+    }
+  }
+
+  /** 旧路径：按源时间戳映射；块时间戳仍属源时间域。 */
+  private scheduleChunks(
     clip: ScheduledAudioClip,
     chunks: readonly ResampledAudioChunk[],
     context: AudioContext,
     sessionId: number,
     late: { count: number },
   ): Promise<"continue" | "end" | "cancelled" | "resync"> {
+    return this.scheduleSequence(
+      clip,
+      chunks.map((chunk) => ({
+        buffer: chunk.buffer,
+        timelineTime: clip.timelineStart + (chunk.timestamp - clip.sourceStart) / clip.rate,
+      })),
+      context,
+      sessionId,
+      late,
+      clip.rate,
+    );
+  }
+
+  /**
+   * 按序排程缓冲块；连续多个块迟到说明主线程长时间阻塞，按当前时钟重新起排。
+   * `playbackRate` 只影响节点播放速率与源缓冲偏移换算（保持音高路径恒为 1）。
+   */
+  private async scheduleSequence(
+    clip: ScheduledAudioClip,
+    chunks: readonly { buffer: AudioBuffer; timelineTime: number }[],
+    context: AudioContext,
+    sessionId: number,
+    late: { count: number },
+    playbackRate: number,
+  ): Promise<"continue" | "end" | "cancelled" | "resync"> {
     let lastTimelineTime: number | null = null;
     for (const chunk of chunks) {
       if (!this.playing || sessionId !== this.sessionId || this.disposed) return "cancelled";
-      const timelineTime = clip.timelineStart + (chunk.timestamp - clip.sourceStart);
-      if (timelineTime >= clip.timelineEnd - 1e-6) return "end";
-      const scheduled = this.startBuffer(clip, chunk.buffer, timelineTime, context);
+      if (chunk.timelineTime >= clip.timelineEnd - 1e-6) return "end";
+      const scheduled = this.startBuffer(
+        clip,
+        chunk.buffer,
+        chunk.timelineTime,
+        context,
+        playbackRate,
+      );
       if (scheduled === "late") {
         late.count += 1;
         if (late.count >= RESYNC_LATE_BUFFER_COUNT) {
@@ -297,7 +482,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
         continue;
       }
       late.count = 0;
-      lastTimelineTime = timelineTime;
+      lastTimelineTime = chunk.timelineTime;
     }
     if (lastTimelineTime !== null) {
       const ahead = lastTimelineTime - this.clockTime(context);
@@ -314,6 +499,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     buffer: AudioBuffer,
     timelineTime: number,
     context: AudioContext,
+    playbackRate: number,
   ): "scheduled" | "late" {
     if (!this.master) return "late";
     // 缓冲起点可能早于片段入点（sink 返回包含目标时间的缓冲），
@@ -322,8 +508,9 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const clipStart = this.startedAt + (clip.timelineStart - this.anchorTime);
     const clipEnd = this.startedAt + (clip.timelineEnd - this.anchorTime);
     const when = Math.max(desired, clipStart, context.currentTime);
-    const offset = when - desired;
-    const duration = Math.min(buffer.duration - offset, clipEnd - when);
+    // 时间线迟到量换算到源缓冲秒；节点按 playbackRate 播放，剩余时间线窗口同样按该速率缩放。
+    const offset = (when - desired) * playbackRate;
+    const duration = Math.min(buffer.duration - offset, (clipEnd - when) * playbackRate);
     if (offset >= buffer.duration || duration <= 0.001) return "late";
 
     // runClip 持有的是启动时的片段快照；增益/静音必须以当前文档为准，
@@ -332,6 +519,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const gainValue = this.effectiveGainOf(current);
     const source = context.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = playbackRate;
     const gain = context.createGain();
     source.connect(gain);
     gain.connect(this.master);
@@ -354,6 +542,22 @@ export class TimelineAudioScheduler implements AudioScheduler {
     return "scheduled";
   }
 
+  private releasePitchVoice(voice: PitchVoice): void {
+    if (voice.timer !== null) {
+      clearTimeout(voice.timer);
+      this.pitchTimers.delete(voice.timer);
+      voice.timer = null;
+    }
+    this.pitchVoices.delete(voice);
+    try {
+      void voice.node.stop().catch(() => undefined);
+    } catch {
+      // 节点已停止。
+    }
+    voice.node.disconnect();
+    voice.gain.disconnect();
+  }
+
   private baseGainOf(clip: ScheduledAudioClip): number {
     return clamp(this.previewGains.get(clip.id) ?? clip.gain, 0, MAX_CLIP_GAIN);
   }
@@ -367,11 +571,18 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const context = this.context;
     if (!context) return;
     const now = context.currentTime;
+    const apply = (gain: GainNode): void => {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(value, now + GAIN_RAMP_SECONDS);
+    };
     for (const queued of this.queued) {
       if (queued.clipId !== clipId) continue;
-      queued.gain.gain.cancelScheduledValues(now);
-      queued.gain.gain.setValueAtTime(queued.gain.gain.value, now);
-      queued.gain.gain.linearRampToValueAtTime(value, now + GAIN_RAMP_SECONDS);
+      apply(queued.gain);
+    }
+    for (const voice of this.pitchVoices) {
+      if (voice.clipId !== clipId) continue;
+      apply(voice.gain);
     }
   }
 
@@ -403,16 +614,19 @@ export class TimelineAudioScheduler implements AudioScheduler {
         }, 100);
         this.waitTimers.add(timer);
       };
-      schedule();
+      // 先同步判定：未达到预排程上限时立即继续，避免每次喂入都固定等待一个
+      // 轮询周期。保持音高路径的 Worklet 输入必须始终领先播放头，100ms/块的
+      // 节流会把喂入速率压到约 0.4× 实时并导致整段静音。
+      check();
     });
   }
 
-  private async getSink(clip: ScheduledAudioClip): Promise<AudioBufferSink | null> {
+  private async getSink(clip: ScheduledAudioClip): Promise<SourceSink | null> {
     const existing = this.sinks.get(clip.sourceId);
-    if (existing) return existing.sink;
+    if (existing) return existing;
     const opening = this.sinkPromises.get(clip.sourceId);
     if (opening) return opening;
-    const promise = (async (): Promise<AudioBufferSink | null> => {
+    const promise = (async (): Promise<SourceSink | null> => {
       const input = new Input({ source: new BlobSource(clip.blob), formats: ALL_FORMATS });
       try {
         const track = await input.getPrimaryAudioTrack();
@@ -425,8 +639,13 @@ export class TimelineAudioScheduler implements AudioScheduler {
           input.dispose();
           return null;
         }
-        this.sinks.set(clip.sourceId, { input, sink });
-        return sink;
+        const source = {
+          input,
+          sink,
+          channels: Math.max(1, track.numberOfChannels),
+        };
+        this.sinks.set(clip.sourceId, source);
+        return source;
       } catch {
         input.dispose();
         return null;
@@ -467,6 +686,30 @@ export class TimelineAudioScheduler implements AudioScheduler {
       }
       this.stats?.increment("audio.stopFade");
       this.queued.delete(queued);
+    }
+    for (const voice of [...this.pitchVoices]) {
+      if (voice.timer !== null) {
+        clearTimeout(voice.timer);
+        this.pitchTimers.delete(voice.timer);
+        voice.timer = null;
+      }
+      try {
+        voice.gain.gain.cancelScheduledValues(now);
+        voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
+        voice.gain.gain.linearRampToValueAtTime(0, now + STOP_FADE_SECONDS);
+        // 不向 Worklet 预排程 stop：0.2.0 会在排程时移除当前活动段并立即静音。
+        // 淡出由增益包络完成，随后由下面的定时器断开节点。
+      } catch {
+        // 已经结束。
+      }
+      this.stats?.increment("audio.stopFade");
+      this.pitchVoices.delete(voice);
+      const timer = setTimeout(() => {
+        this.pitchTimers.delete(timer);
+        voice.node.disconnect();
+        voice.gain.disconnect();
+      }, (STOP_FADE_SECONDS + 0.05) * 1000);
+      this.pitchTimers.add(timer);
     }
   }
 

@@ -30,6 +30,10 @@ export interface AudioFrameRef {
   readonly timelineStart: number;
   readonly timelineEnd: number;
   readonly sourceStart: number;
+  /** 片段播放速率；源时间偏移 = 时间线偏移 × rate。 */
+  readonly rate: number;
+  /** 有效音高策略：true 走流式伸缩（playbackRate=1），false 用原生 playbackRate。 */
+  readonly preservePitch: boolean;
   readonly gain: number;
   readonly muted: boolean;
 }

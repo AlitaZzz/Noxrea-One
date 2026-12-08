@@ -1,16 +1,18 @@
 /**
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
- * 设计口径见 `specs/canvas-timeline-frame-rate.md`、`specs/canvas-timeline-preview-editing.md`（v7）与
- * `specs/canvas-timeline-blend-mode.md`：
- * - 文档版本为 v7；时间基固定为 120000 ticks/秒，`start/in/out` 必须是整数 tick；
+ * 设计口径见 `specs/canvas-timeline-frame-rate.md`、`specs/canvas-timeline-preview-editing.md`、
+ * `specs/canvas-timeline-clip-speed.md`（v8）与 `specs/canvas-timeline-blend-mode.md`：
+ * - 文档版本为 v8；时间基固定为 120000 ticks/秒，`start/in/out` 必须是整数 tick；
  * - 项目帧率 `fps` 只决定界面/编辑量化、时间码、预览取帧与导出帧率，不是文档时间网格；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
+ * - 非图片片段可携带 `retime.rate`（[0.01, 5]，缺省 1）；`in/out` 是源内权威边界，
+ *   时间线时长由 `round((out-in)/rate)` 派生，变速不改写 `in/out`；
  * - `parseTimelineData` 先做完整 shape 校验，再校验不变量，非法数据整包拒绝；
- *   v6 文档在解析入口无损迁移为 v7，v5 及更早拒绝；
- * - 图片片段以 `in = 0`、`out = 片段时长` 表示；
- * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start 与源内时长派生布局，
+ *   v7/v6 文档在解析入口迁移为 v8，v5 及更早拒绝；
+ * - 图片片段以 `in = 0`、`out = 片段时长` 表示，禁止 `retime`；
+ * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start、源内边界与 rate 派生布局，
  *   不产生第二时间源；合成时长为所有片段终点的最大值；
  * - 片段 `volume` 以 dB 存储（[-60, 20]，默认 0），轨道 `volume` 仍为 0–1 线性；
  * - 可视片段持久化 `transform`、`opacity` 与 `blendMode`，视频源持久化显示宽高。
@@ -21,12 +23,15 @@ import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
 
-export const TIMELINE_SCHEMA_VERSION = 7 as const;
-/** 只用于读取旧文档；v6 迁移后所有调用方只处理 v7。 */
+export const TIMELINE_SCHEMA_VERSION = 8 as const;
+/** 只用于读取旧文档；v7/v6 迁移后所有调用方只处理 v8。 */
+const TIMELINE_SCHEMA_VERSION_V7 = 7 as const;
 const TIMELINE_SCHEMA_VERSION_V6 = 6 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MIN = -60 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MAX = 20 as const;
 export const TIMELINE_DEFAULT_CLIP_VOLUME_DB = 0 as const;
+export const TIMELINE_CLIP_RATE_MIN = 0.01 as const;
+export const TIMELINE_CLIP_RATE_MAX = 5 as const;
 export const TIMELINE_TRANSFORM_POSITION_MAX = 100_000 as const;
 export const TIMELINE_TRANSFORM_SCALE_MIN = 0.01 as const;
 export const TIMELINE_TRANSFORM_SCALE_MAX = 5 as const;
@@ -185,6 +190,13 @@ export type TimelineSource = TimelineVideoSource | TimelineAudioSource | Timelin
 export type TimelineAudibleVideoSource = TimelineVideoSource & { hasAudio: true; channels: 1 | 2 };
 export type TimelineAudibleSource = TimelineAudioSource | TimelineAudibleVideoSource;
 
+/**
+ * 片段变速：`rate` 只决定时间线时长与源时间映射，不改写源内 `in/out`。
+ * 缺失等价于 rate 1、保持音高；图片片段禁止携带。
+ * `maintainPitch` 缺省 true（保持音高），只有 false 需要持久化。
+ */
+export type TimelineRetime = { rate: number; maintainPitch?: boolean };
+
 export type TimelineClipBase = {
   id: string;
   sourceId: string;
@@ -195,7 +207,45 @@ export type TimelineClipBase = {
   /** 片段音量（dB，[-60, 20]，默认 0）；轨道 volume 仍为 0–1 线性 */
   volume: number;
   muted?: boolean;
+  /** 播放速率 [0.01, 5]；缺省等价 1，rate 1 不持久化 */
+  retime?: TimelineRetime;
 };
+
+/** 片段有效速率；缺省 `retime` 等价 1 */
+export function clipRate(clip: Pick<TimelineClipBase, "retime">): number {
+  return clip.retime?.rate ?? 1;
+}
+
+/** 片段有效音高策略；缺省 / true 表示变速时保持音高 */
+export function clipMaintainPitch(clip: Pick<TimelineClipBase, "retime">): boolean {
+  return clip.retime?.maintainPitch !== false;
+}
+
+/** 是否实际触发保持音高 DSP：保持音高且速率不为 1 */
+export function clipPreservePitch(clip: Pick<TimelineClipBase, "retime">): boolean {
+  return clipMaintainPitch(clip) && clipRate(clip) !== 1;
+}
+
+/**
+ * 归一化 `retime` 表示（规则 1.6）：rate 1 且保持音高时缺省；
+ * 保持音高不写 `maintainPitch`，改变音高只在 `maintainPitch: false` 时持久化。
+ */
+export function normalizedRetime(
+  rate: number,
+  maintainPitch: boolean,
+): TimelineRetime | undefined {
+  if (rate === 1 && maintainPitch) return undefined;
+  return maintainPitch ? { rate } : { rate, maintainPitch: false };
+}
+
+export function isTimelineClipRate(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= TIMELINE_CLIP_RATE_MIN &&
+    value <= TIMELINE_CLIP_RATE_MAX
+  );
+}
 
 /** 片段视觉变换：位置为合成画布像素，缩放为 contain 基础矩形上的乘数，旋转为角度制。 */
 export interface TimelineClipTransform {
@@ -498,14 +548,22 @@ function parseSource(value: unknown, ctx: { ids: Set<string>; srcs: Set<string> 
   }
 }
 
-export function clipDuration(clip: TimelineClip, source: TimelineSource): number {
-  return source.kind === "image" ? clip.out : clip.out - clip.in;
+/** 源内跨度（tick）；图片片段为 0 */
+export function clipSourceSpanTicks(clip: TimelineClip): number {
+  return timelineTicks(clip.out) - timelineTicks(clip.in);
 }
 
+/**
+ * 时间线时长（tick）：由源内跨度与 rate 派生，只取整一次。
+ * 图片片段不受变速影响，时长为 `out`。
+ */
 export function clipDurationTicks(clip: TimelineClip, source: TimelineSource): number {
-  return source.kind === "image"
-    ? timelineTicks(clip.out)
-    : timelineTicks(clip.out) - timelineTicks(clip.in);
+  if (source.kind === "image") return timelineTicks(clip.out);
+  return Math.round(clipSourceSpanTicks(clip) / clipRate(clip));
+}
+
+export function clipDuration(clip: TimelineClip, source: TimelineSource): number {
+  return timelineSeconds(clipDurationTicks(clip, source));
 }
 
 export function isVisualTrack(track: TimelineTrack): track is TimelineVideoTrack {
@@ -669,7 +727,14 @@ export function clipEnd(layout: TimelineClipLayout): number {
 /** 时间线时刻对应的源内时间；图片片段恒为 0（调用方负责钳制到片段范围） */
 export function sourceTimeAt(layout: TimelineClipLayout, timelineTime: number): number {
   if (layout.source.kind === "image") return 0;
-  return layout.clip.in + (timelineTime - timelineSeconds(layout.startTick));
+  return (
+    layout.clip.in + (timelineTime - timelineSeconds(layout.startTick)) * clipRate(layout.clip)
+  );
+}
+
+/** 源内时间 -> 时间线时刻（`sourceTimeAt` 的逆映射）；调用方负责把源时间钳制到 `[in, out]` */
+export function timelineTimeAtSource(layout: TimelineClipLayout, sourceTime: number): number {
+  return timelineSeconds(layout.startTick) + (sourceTime - layout.clip.in) / clipRate(layout.clip);
 }
 
 /** 播放头是否落在片段区间内（按帧量化比较，右端开区间） */
@@ -686,6 +751,8 @@ interface TimelineParseTimeRules {
   minDurationTicks: number;
   /** 源可用时长上限（tick） */
   sourceOutTick(duration: number): number;
+  /** 该版本文档是否允许片段 `retime`；v7/v6 的未知字段按既有口径丢弃 */
+  allowRetime: boolean;
 }
 
 const V6_TICKS_PER_FRAME = TIMELINE_TICKS_PER_SECOND / 30;
@@ -695,6 +762,12 @@ const TIMELINE_V7_TIME_RULES: TimelineParseTimeRules = {
   minDurationTicks: 1,
   sourceOutTick: (duration) =>
     Math.floor(duration * TIMELINE_TICKS_PER_SECOND + TICK_EPSILON * TIMELINE_TICKS_PER_SECOND),
+  allowRetime: false,
+};
+
+const TIMELINE_V8_TIME_RULES: TimelineParseTimeRules = {
+  ...TIMELINE_V7_TIME_RULES,
+  allowRetime: true,
 };
 
 const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
@@ -705,7 +778,20 @@ const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
   },
   minDurationTicks: V6_TICKS_PER_FRAME,
   sourceOutTick: (duration) => Math.floor(duration * 30 + TICK_EPSILON) * V6_TICKS_PER_FRAME,
+  allowRetime: false,
 };
+
+/** 解析 v8 `retime`：存在则必须是对象，rate 合法且 maintainPitch 若存在必须是布尔；
+ * 返回 null 表示非法，undefined 表示缺省（含 rate 1 + 保持音高的规范化结果）。 */
+function parseRetime(value: unknown): TimelineRetime | null | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const rate = value.rate;
+  if (!isTimelineClipRate(rate)) return null;
+  const maintainPitch = value.maintainPitch;
+  if (maintainPitch !== undefined && typeof maintainPitch !== "boolean") return null;
+  return normalizedRetime(rate, maintainPitch !== false);
+}
 
 function parseVisualClip(
   value: unknown,
@@ -740,6 +826,7 @@ function parseVisualClip(
   if (startTick < 0) return null;
 
   if (source.kind === "image") {
+    if (rules.allowRetime && value.retime !== undefined) return null;
     if (inTick !== 0) return null;
     if (outTick < rules.minDurationTicks) return null;
     if (value.volume !== TIMELINE_DEFAULT_CLIP_VOLUME_DB) return null;
@@ -766,6 +853,10 @@ function parseVisualClip(
 
   if (inTick < 0 || outTick - inTick < rules.minDurationTicks) return null;
   if (outTick > rules.sourceOutTick(source.duration)) return null;
+  const retime = rules.allowRetime ? parseRetime(value.retime) : undefined;
+  if (retime === null) return null;
+  const sourceSpanTicks = outTick - inTick;
+  if (Math.round(sourceSpanTicks / (retime?.rate ?? 1)) < 1) return null;
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
   const muted = value.muted;
@@ -789,6 +880,7 @@ function parseVisualClip(
     out: outValue,
     volume,
     ...(muted !== undefined ? { muted } : {}),
+    ...(retime !== undefined ? { retime } : {}),
     ...(sourceAudioEnabled === false ? { sourceAudioEnabled: false } : {}),
     transform,
     opacity,
@@ -830,6 +922,10 @@ function parseAudioClip(
 
   if (inTick < 0 || outTick - inTick < rules.minDurationTicks) return null;
   if (outTick > rules.sourceOutTick(source.duration)) return null;
+  const retime = rules.allowRetime ? parseRetime(value.retime) : undefined;
+  if (retime === null) return null;
+  const sourceSpanTicks = outTick - inTick;
+  if (Math.round(sourceSpanTicks / (retime?.rate ?? 1)) < 1) return null;
 
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
@@ -853,6 +949,7 @@ function parseAudioClip(
     start: startValue,
     volume,
     ...(muted !== undefined ? { muted } : {}),
+    ...(retime !== undefined ? { retime } : {}),
   };
 }
 
@@ -1007,31 +1104,46 @@ function parseTimelineDocument(
 /**
  * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
  * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
- * v7 是唯一写出版本；v6 文档无损迁移为 v7，v5 及更早整包拒绝。
+ * v8 是唯一写出版本；v7/v6 文档迁移为 v8，v5 及更早整包拒绝。
  */
 export function parseTimelineData(value: unknown): TimelineParseResult {
   if (!isRecord(value)) return { ok: false, reason: "shape" };
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V6) return migrateTimelineDataV6(value);
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V7) return migrateTimelineDataV7(value);
   if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
-  return parseTimelineDocument(value, TIMELINE_V7_TIME_RULES, fps);
+  return parseTimelineDocument(value, TIMELINE_V8_TIME_RULES, fps);
 }
 
 /**
- * v6 -> v7：先按 v6 的 30fps 帧网格校验（含源时长上界），再把版本与 `fps`
- * 改为 v7 形态并重走完整 v7 解析。迁移不改写任何时间数值。
+ * v7 -> v8：先按 v7 规则校验（丢弃 v7 未定义的 `retime` 未知字段），
+ * 再把版本改为 v8 并重走完整 v8 校验。迁移不改写任何时间数值。
+ */
+function migrateTimelineDataV7(value: Record<string, unknown>): TimelineParseResult {
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  const v7Result = parseTimelineDocument(value, TIMELINE_V7_TIME_RULES, fps);
+  if (!v7Result.ok) return v7Result;
+  return parseTimelineData({ ...v7Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
+}
+
+/**
+ * v6 -> v7 -> v8：先按 v6 的 30fps 帧网格校验（含源时长上界），再把版本与 `fps`
+ * 改为 v8 形态并重走完整 v8 解析。迁移不改写任何时间数值。
  */
 function migrateTimelineDataV6(value: Record<string, unknown>): TimelineParseResult {
   if (value.fps !== 30) return { ok: false, reason: "fps" };
   const v6Result = parseTimelineDocument(value, TIMELINE_V6_TIME_RULES, TIMELINE_DEFAULT_FRAME_RATE);
   if (!v6Result.ok) return v6Result;
-  const migrated: Record<string, unknown> = {
-    ...value,
+  return parseTimelineData({
+    ...v6Result.data,
     schemaVersion: TIMELINE_SCHEMA_VERSION,
-    fps: { numerator: TIMELINE_DEFAULT_FRAME_RATE.numerator, denominator: TIMELINE_DEFAULT_FRAME_RATE.denominator },
-  };
-  return parseTimelineData(migrated);
+    fps: {
+      numerator: TIMELINE_DEFAULT_FRAME_RATE.numerator,
+      denominator: TIMELINE_DEFAULT_FRAME_RATE.denominator,
+    },
+  });
 }
 
 /** 新建时间线 id（source / track / clip 共用，文档内唯一由 parseTimelineData 保证） */
@@ -1081,7 +1193,15 @@ export function cloneTimelineData(data: TimelineNodeData): TimelineNodeData {
 }
 
 function canonicalClip<T extends TimelineClip>(clip: T): T {
-  return clip.muted === false ? { ...clip, muted: undefined } : clip;
+  const normalized = clip.muted === false ? { ...clip, muted: undefined } : clip;
+  const retime = normalized.retime;
+  if (!retime) return normalized;
+  const canonical = normalizedRetime(retime.rate, retime.maintainPitch !== false);
+  if (!canonical) {
+    const { retime: _retime, ...rest } = normalized;
+    return rest as T;
+  }
+  return { ...normalized, retime: canonical };
 }
 
 /** 视频/音频轨道的片段数组类型不同，收窄只在这里做一次 */

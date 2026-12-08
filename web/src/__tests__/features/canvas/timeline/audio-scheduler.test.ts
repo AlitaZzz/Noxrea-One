@@ -16,7 +16,7 @@ const mediabunny = vi.hoisted(() => {
   };
   class Input {
     constructor() { state.inputs += 1; }
-    async getPrimaryAudioTrack() { return {}; }
+    async getPrimaryAudioTrack() { return { numberOfChannels: 2 }; }
     dispose() { state.disposedInputs += 1; }
   }
   class AudioBufferSink {
@@ -43,11 +43,48 @@ vi.mock("mediabunny", () => ({
   AudioBufferSink: mediabunny.AudioBufferSink,
 }));
 
+interface FakePitchNode {
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+  addBuffers: ReturnType<typeof vi.fn>;
+  dropBuffers: ReturnType<typeof vi.fn>;
+  addedFrames: number[];
+}
+
+const pitchWorklet = vi.hoisted(() => ({
+  nodes: [] as unknown[],
+  preloads: 0,
+}));
+
+vi.mock("@/features/canvas/timeline/audio/pitch-worklet", () => ({
+  createPitchWorkletNode: vi.fn(async () => {
+    const node: FakePitchNode = {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
+      addBuffers: vi.fn(async (channels: Float32Array[]) => {
+        node.addedFrames.push(channels[0]?.length ?? 0);
+      }),
+      dropBuffers: vi.fn(async () => undefined),
+      addedFrames: [],
+    };
+    pitchWorklet.nodes.push(node);
+    return node;
+  }),
+  preloadPitchWorklet: vi.fn(async () => {
+    pitchWorklet.preloads += 1;
+  }),
+}));
+
 import { TimelineAudioScheduler } from "@/features/canvas/timeline/audio/audio-scheduler";
 
 interface FakeSource {
   buffer: FakeBuffer | null;
   onended: (() => void) | null;
+  playbackRate: { value: number };
   connect: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
@@ -126,6 +163,7 @@ function audioContext(): { context: AudioContext; sources: FakeSource[]; gains: 
       const source: FakeSource = {
         buffer: null,
         onended: null,
+        playbackRate: { value: 1 },
         connect: vi.fn(),
         disconnect: vi.fn(),
         start: vi.fn(),
@@ -146,6 +184,8 @@ function clip(): Parameters<TimelineAudioScheduler["prepare"]>[0][number] {
     timelineStart: 0,
     timelineEnd: 1.2,
     sourceStart: 0,
+    rate: 1,
+    preservePitch: false,
     gain: 0.8,
     muted: false,
   };
@@ -153,6 +193,16 @@ function clip(): Parameters<TimelineAudioScheduler["prepare"]>[0][number] {
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function mediaBunnyBuffersTo(duration: number): void {
+  mediabunny.state.buffers = [];
+  for (let timestamp = 0; timestamp < duration - 1e-9; timestamp += 0.4) {
+    mediabunny.state.buffers.push({
+      buffer: bufferOf(32_000, Math.min(0.4, duration - timestamp)),
+      timestamp,
+    });
+  }
 }
 
 describe("TimelineAudioScheduler", () => {
@@ -164,6 +214,8 @@ describe("TimelineAudioScheduler", () => {
     }));
     mediabunny.state.inputs = 0;
     mediabunny.state.disposedInputs = 0;
+    pitchWorklet.nodes = [];
+    pitchWorklet.preloads = 0;
   });
 
   it("把解码块连续重采样到上下文采样率后按顺序排程", async () => {
@@ -323,6 +375,90 @@ describe("TimelineAudioScheduler", () => {
     const lastStart = sources.at(-1)!.start.mock.calls[0]!;
     expect(lastStart[0]).toBeCloseTo(0.5, 5);
     expect(lastStart[1]).toBeGreaterThanOrEqual(0);
+    scheduler.dispose();
+  });
+
+  it("按 rate 映射源窗口、排程时间与节点播放速率", async () => {
+    const { context, sources } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([{
+      ...clip(),
+      timelineEnd: 2.4,
+      sourceStart: 0.4,
+      rate: 2,
+    }]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    const starts = sources.map((source) => source.start.mock.calls[0]!.slice(0, 3) as number[]);
+    // 源时间 0.4s 对应时间线 0：首块立即播放；下一源块 0.8s 对应时间线 0.2s。
+    expect(starts[0]![0]).toBeCloseTo(0, 6);
+    expect(starts[0]![1]).toBeCloseTo(0, 6);
+    expect(starts[0]![2]).toBeCloseTo(0.4, 2);
+    expect(starts[1]![0]).toBeCloseTo(0.2, 3);
+    expect(starts[1]![1]).toBeCloseTo(0, 6);
+    for (const source of sources) {
+      expect(source.playbackRate.value).toBe(2);
+    }
+    scheduler.dispose();
+  });
+
+  it("保持音高时把重采样 PCM 送入 AudioWorklet，按片段时间与倍率启动", async () => {
+    mediaBunnyBuffersTo(2.4);
+    const { context, sources, gains } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([{
+      ...clip(),
+      timelineEnd: 1.2,
+      sourceStart: 0,
+      rate: 2,
+      preservePitch: true,
+    }]);
+    await scheduler.start(0, 1);
+    // 先让片段在时钟 0 处起排。
+    await flush();
+    // 输出逼近 1s 预排程上限时调度器按 100ms 轮询等待时钟前进；假时钟停住会卡在收尾前。
+    for (let step = 1; step <= 12; step += 1) {
+      (context as unknown as { currentTime: number }).currentTime = step * 0.05;
+      await new Promise((resolve) => setTimeout(resolve, 110));
+    }
+
+    // 保持音高路径不创建 AudioBufferSourceNode，全部由 Worklet 节点出声。
+    expect(sources).toHaveLength(0);
+    expect(pitchWorklet.nodes).toHaveLength(1);
+    const node = pitchWorklet.nodes[0] as FakePitchNode;
+    expect(node.start).toHaveBeenCalledTimes(1);
+    const [when, offset, duration, rate] = node.start.mock.calls[0] as [
+      number,
+      number,
+      number | undefined,
+      number,
+    ];
+    // 片段在时间线 0 起播，但节点按上下文时钟至少延后 20ms 启动。
+    expect(when).toBeCloseTo(0.02, 6);
+    expect(offset).toBe(0);
+    // 0.2.0 的 duration 参数会移除当前活动段导致静音；结束时由 voice 定时器断连。
+    expect(duration).toBeUndefined();
+    expect(rate).toBe(2);
+    expect(node.addedFrames.length).toBeGreaterThan(0);
+    const fedFrames = node.addedFrames.reduce((sum, frames) => sum + frames, 0);
+    // 起播延后 0.02s 使源窗口从 0.04s 开始；源剩余 2.36s 重采样到 44.1kHz 后喂入。
+    expect(fedFrames).toBeGreaterThan(2.36 * 44_100 * 0.97);
+    expect(fedFrames).toBeLessThan(2.36 * 44_100 * 1.03);
+    const clipGain = gains.find((gain) => gain !== gains[0]);
+    expect(clipGain?.gain.value).toBeCloseTo(0.8, 5);
+    scheduler.dispose();
+  });
+
+  it("预加载创建并释放一个 Worklet 节点，不阻塞后续播放", async () => {
+    const { context, sources } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.preload();
+    expect(pitchWorklet.preloads).toBe(1);
+    await scheduler.prepare([clip()]);
+    await scheduler.start(0, 1);
+    await flush();
+    expect(sources.length).toBeGreaterThan(0);
     scheduler.dispose();
   });
 

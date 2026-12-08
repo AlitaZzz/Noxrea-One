@@ -31,7 +31,7 @@ import {
   VideoSampleSink,
   VideoSampleSource,
 } from "mediabunny";
-import { SoundTouch } from "soundtouchjs";
+import { SignalsmithStretchWorkerClient } from "signalsmith-stretch-js/worker";
 
 import { apiUploadWithProgress } from "@/lib/api/client";
 import {
@@ -605,13 +605,12 @@ export async function tryDetachAudioOnClient(
 }
 
 /**
- * 客户端音频变速：解码全量 PCM → soundtouchjs 时间拉伸（保持音调）→ AAC 编码
- * → m4a 上传入库。纯音频操作（无视频轨）。管线失败抛 ClientUnsupportedError
+ * 客户端音频变速：解码全量 PCM → Signalsmith Stretch（保持音调，Worker）→ AAC
+ * 编码 → m4a 上传入库。纯音频操作（无视频轨）。管线失败抛 ClientUnsupportedError
  * ——调用方回退服务端；上传失败抛 ClientUploadError——不回退（见文件头契约）。
  *
- * 已知限制：soundtouchjs 的 DSP 硬编码双声道交错——mono 源以 L=R 拉伸、
- * 输出还原源声道数（Spec 输出规格：保持源声道数）；超长音频（小时级）
- * 解码与拉伸全量驻留内存。
+ * 伸缩 DSP 与 WASM 在专用 Worker 中执行，主线程只做 PCM 拼接与编码封装；
+ * 超长音频（小时级）解码与拉伸全量驻留内存。
  */
 export async function tryApplyAudioSpeedOnClient(
   audioKey: string,
@@ -667,8 +666,7 @@ export async function tryApplyAudioSpeedOnClient(
       throw new ClientUnsupportedError("音频轨无有效样本");
     }
 
-    // 2. 拼接平面 PCM（soundtouchjs 的 DSP 硬编码交错双声道：mono 源上混仅为
-    //    DSP 内部形态，输出段还原源声道数）
+    // 2. 拼接平面 PCM
     const plane0 = new Float32Array(inFrames);
     const plane1 = new Float32Array(channelCount > 1 ? inFrames : 0);
     for (let ch = 0; ch < channelCount; ch++) {
@@ -681,58 +679,44 @@ export async function tryApplyAudioSpeedOnClient(
     }
     const mono = channelCount === 1;
 
-    // 3. 时间拉伸：直接驱动 SoundTouch 的 FIFO 管线（putSamples → process →
-    //    outputBuffer 排空），输出时长 ≈ 输入 / speed。绕过 SimpleFilter——
-    //    其 history-buffer 流式位置语义与离线全量处理冲突（读取位置会钳在
-    //    history 窗口上重复消费同一段，产生爆音）
-    const st = new SoundTouch();
-    // WSOLA 窗口（sequence / seek / overlap）按采样率自调谐，Stretch 构造默认
-    // 按 44100 计算：按源真实采样率重设（0 值参数保持库内自动档），48kHz 源的
-    // 窗口时长不再偏短约 8%（仅音质；时长换算本不依赖窗口）
-    st.stretch.setParameters(sampleRate, 0, 0, 0);
-    st.tempo = speed;
-    const expectedFrames = Math.ceil(inFrames / speed) + Math.ceil(sampleRate * 0.05);
-    const outCap = expectedFrames; // flush 静音推动尾部出产后，多余部分在排水时按上限截断
-    const stretched = new Float32Array(outCap * 2); // 交错双声道
-    let outFrames = 0;
-
-    const drain = () => {
-      for (;;) {
-        const available = st.outputBuffer.frameCount;
-        if (available <= 0) break;
-        const out = new Float32Array(available * 2);
-        st.outputBuffer.receiveSamples(out, available);
-        const cap = Math.min(available, outCap - outFrames);
-        if (cap > 0) stretched.set(out.subarray(0, cap * 2), outFrames * 2);
-        outFrames += cap;
-        if (outFrames >= outCap) break;
-      }
-    };
-
-    const feedChunkFrames = 8192;
-    for (let offset = 0; offset < inFrames; offset += feedChunkFrames) {
-      throwIfAborted(opts.signal);
-      const frames = Math.min(feedChunkFrames, inFrames - offset);
-      const chunk = new Float32Array(frames * 2);
-      for (let i = 0; i < frames; i++) {
-        chunk[i * 2] = plane0[offset + i];
-        chunk[i * 2 + 1] = mono ? plane0[offset + i] : plane1[offset + i];
-      }
-      st.inputBuffer.putSamples(chunk, 0, frames);
-      st.process();
-      drain();
+    // 3. 时间拉伸：完整 PCM 交给专用 Worker，输出时长 = round(输入帧数 / speed)。
+    //    伸缩算法、WASM 加载与内存都不在主线程；worker 自己复制输入通道，调用方
+    //    仍持有平面数据用于后续封装。
+    if (!Number.isFinite(speed) || speed <= 0) {
+      throw new ClientUnsupportedError(`无效的变速倍率：${speed}`);
     }
-    // 源耗尽后喂半秒静音，把 Stretch 内部缓冲的尾段推出来（产物按预期时长截断）
-    const flushFrames = Math.ceil(sampleRate / 2);
-    st.inputBuffer.putSamples(new Float32Array(flushFrames * 2), 0, flushFrames);
-    st.process();
-    drain();
+    const timeRatio = 1 / speed;
+    if (timeRatio < 0.02 || timeRatio > 50) {
+      throw new ClientUnsupportedError(`不支持的变速倍率：${speed}`);
+    }
+    let worker: SignalsmithStretchWorkerClient;
+    try {
+      worker = await SignalsmithStretchWorkerClient.create();
+    } catch {
+      throw new ClientUnsupportedError("Signalsmith Stretch Worker 不可用");
+    }
+    let stretchedChannels: Float32Array[];
+    try {
+      const result = await worker.process({
+        sampleRate,
+        channels: mono ? [plane0] : [plane0, plane1],
+        timeRatio,
+        quality: "balanced",
+      });
+      stretchedChannels = result.channels;
+    } catch {
+      throw new ClientUnsupportedError("音频变速处理失败");
+    } finally {
+      worker.dispose();
+    }
+    throwIfAborted(opts.signal);
+    const outFrames = stretchedChannels[0]?.length ?? 0;
+    if (outFrames === 0) throw new ClientUnsupportedError("音频变速产物为空");
 
     // 4. 分块封装为 AudioSample 交给 AAC 编码器（时间戳按输出帧序推进）；
-    //    输出保持源声道数（Spec 输出规格，DSP 段的 L=R 上混在此还原）。
-    //    data 一律传独立缓冲（新分配 / slice）：mediabunny 1.61.4 的
-    //    AudioSample.toAudioData() 会丢弃视图 byteOffset，传 subarray 会让
-    //    每个分块都从大缓冲头部读取（产物为开头片段重复，波形呈静音）
+    //    输出保持源声道数。data 一律传独立缓冲（新分配 / slice）：mediabunny
+    //    1.61.4 的 AudioSample.toAudioData() 会丢弃视图 byteOffset，传 subarray
+    //    会让每个分块都从大缓冲头部读取（产物为开头片段重复，波形呈静音）。
     const target = new BufferTarget();
     output = new Output({
       format: new Mp4OutputFormat({ fastStart: "in-memory" }),
@@ -751,11 +735,15 @@ export async function tryApplyAudioSpeedOnClient(
       const frames = Math.min(chunkFrames, outFrames - offset);
       let data: Float32Array;
       if (mono) {
-        // 还原单声道：拉伸 DSP 期间 L=R，取交错左声道即可（新缓冲，byteOffset 恒 0）
-        data = new Float32Array(frames);
-        for (let i = 0; i < frames; i++) data[i] = stretched[(offset + i) * 2];
+        data = stretchedChannels[0]!.slice(offset, offset + frames);
       } else {
-        data = stretched.slice(offset * 2, (offset + frames) * 2);
+        const left = stretchedChannels[0]!;
+        const right = stretchedChannels[1]!;
+        data = new Float32Array(frames * 2);
+        for (let i = 0; i < frames; i++) {
+          data[i * 2] = left[offset + i]!;
+          data[i * 2 + 1] = right[offset + i]!;
+        }
       }
       const sample = new AudioSample({
         format: mono ? "f32-planar" : "f32",

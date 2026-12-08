@@ -112,6 +112,7 @@ import {
   removeSource,
   restoreClipSourceAudio,
   setClipMuted,
+  setClipRetime,
   setClipVolume,
   setTimelineFps,
   setTimelinePreset,
@@ -1519,6 +1520,20 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     engine.setDocument(playbackEngineDocumentOf(latestDraftRef.current));
     void engine.seek(playheadRef.current);
     applyPlayheadUi(playheadRef.current);
+    // 空闲预加载音频 Worklet/WASM；拖动期间由引擎推迟，播放路径不再承担模块编译。
+    let preloadIdle: number | null = null;
+    let preloadTimer: ReturnType<typeof setTimeout> | null = null;
+    if (typeof requestIdleCallback === "function") {
+      preloadIdle = requestIdleCallback(() => {
+        preloadIdle = null;
+        engine.requestAudioPreload();
+      }, { timeout: 3000 });
+    } else {
+      preloadTimer = setTimeout(() => {
+        preloadTimer = null;
+        engine.requestAudioPreload();
+      }, 1500);
+    }
 
     // 预览画框：CSS 尺寸立即写入，backing 在面板/窗口连续变化后按 rAF 时间戳
     // 防抖 120ms 重建；预设与 DPR 变化由调用方立即重建（10.15.4.1）。
@@ -1668,6 +1683,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       window.removeEventListener("resize", onStageResize);
       if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
       if (backingRaf !== null) cancelAnimationFrame(backingRaf);
+      if (preloadIdle !== null) cancelIdleCallback(preloadIdle);
+      if (preloadTimer !== null) clearTimeout(preloadTimer);
       pendingBacking = null;
       dprQuery?.removeEventListener("change", onDprChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -2993,6 +3010,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       applyEdit((current) => setClipVolume(current, trackId, clipId, volume))}
                     onSetClipMuted={(trackId, clipId, muted) =>
                       applyEdit((current) => setClipMuted(current, trackId, clipId, muted))}
+                    onSetClipRetime={(trackId, clipId, rate, maintainPitch) =>
+                      applyEdit((current) =>
+                        setClipRetime(current, trackId, clipId, rate, maintainPitch))}
                   />
                 </ResizablePanel>
               </ResizablePanelGroup>
