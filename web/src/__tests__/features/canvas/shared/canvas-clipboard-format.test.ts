@@ -24,6 +24,7 @@ import {
   createTimelineClipTransform,
   createTimelineTrack,
   parseTimelineData,
+  TIMELINE_SCHEMA_VERSION,
   type TimelineNodeData,
 } from "@/features/canvas/timeline/model";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
@@ -431,7 +432,7 @@ describe("parseCanvasClipboard：往返", () => {
     ]);
   });
 
-  it("v7 时间线节点素材箱、轨道与片段完整往返，并丢弃未知字段", () => {
+  it("当前版本时间线节点素材箱、轨道与片段完整往返，并丢弃未知字段", () => {
     const data = timelineData();
     const withExtra = {
       ...data,
@@ -452,7 +453,7 @@ describe("parseCanvasClipboard：往返", () => {
     expect(parsed.payload.nodes[0].type).toBe(NODE_TYPE.TIMELINE);
     expect(parsed.payload.nodes[0].data).toEqual(data);
     const nodeData = parsed.payload.nodes[0].data as unknown as TimelineNodeData;
-    expect(nodeData.schemaVersion).toBe(7);
+    expect(nodeData.schemaVersion).toBe(TIMELINE_SCHEMA_VERSION);
     expect(nodeData.fps).toEqual({ numerator: 30, denominator: 1 });
     expect(nodeData.tracks[0].clips[0]).toHaveProperty("start", 0);
     expect(nodeData.tracks[1].clips[0]).toHaveProperty("start", 0);
@@ -488,7 +489,7 @@ describe("parseCanvasClipboard：时间线版本与片段", () => {
     }
   });
 
-  it("v6 剪贴板时间线载荷迁移为 v7 后可进入载荷", () => {
+  it("v6 剪贴板时间线载荷迁移为当前版本后可进入载荷", () => {
     const v6 = {
       ...timelineData(),
       schemaVersion: 6,
@@ -497,7 +498,7 @@ describe("parseCanvasClipboard：时间线版本与片段", () => {
     const sanitized = sanitizeNodeForClipboard(timelineNode("timeline", v6));
     expect(sanitized).not.toBeNull();
     const data = sanitized?.data as unknown as TimelineNodeData;
-    expect(data.schemaVersion).toBe(7);
+    expect(data.schemaVersion).toBe(TIMELINE_SCHEMA_VERSION);
     expect(data.fps).toEqual({ numerator: 30, denominator: 1 });
   });
 

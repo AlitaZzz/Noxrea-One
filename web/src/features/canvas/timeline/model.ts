@@ -2,8 +2,9 @@
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
  * 设计口径见 `specs/canvas-timeline-frame-rate.md`、`specs/canvas-timeline-preview-editing.md`、
- * `specs/canvas-timeline-clip-speed.md`（v8）与 `specs/canvas-timeline-blend-mode.md`：
- * - 文档版本为 v8；时间基固定为 120000 ticks/秒，`start/in/out` 必须是整数 tick；
+ * `specs/canvas-timeline-clip-speed.md`（v8）、`specs/canvas-timeline-text-track.md`（v9）
+ * 与 `specs/canvas-timeline-blend-mode.md`：
+ * - 文档版本为 v9；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
  * - 项目帧率 `fps` 只决定界面/编辑量化、时间码、预览取帧与导出帧率，不是文档时间网格；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
@@ -12,6 +13,8 @@
  * - `parseTimelineData` 先做完整 shape 校验，再校验不变量，非法数据整包拒绝；
  *   v7/v6 文档在解析入口迁移为 v8，v5 及更早拒绝；
  * - 图片片段以 `in = 0`、`out = 片段时长` 表示，禁止 `retime`；
+ * - 文本轨（`kind: "text"`）是没有素材源的绝对时间覆盖轨：文本片段直接持久化
+ *   `start/duration/text/style/ranges/transform/opacity/blendMode`，不参与音频、变速与涟漪；
  * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start、源内边界与 rate 派生布局，
  *   不产生第二时间源；合成时长为所有片段终点的最大值；
  * - 片段 `volume` 以 dB 存储（[-60, 20]，默认 0），轨道 `volume` 仍为 0–1 线性；
@@ -22,9 +25,16 @@ import { isStorageKey } from "@noxrea/shared/url";
 import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
+import {
+  DEFAULT_TIMELINE_TEXT_FONT_FAMILY,
+  isTimelineTextFontFamily,
+  type TimelineTextFontFamily,
+  type TimelineTextFontWeight,
+} from "./text/font-catalog";
 
-export const TIMELINE_SCHEMA_VERSION = 8 as const;
-/** 只用于读取旧文档；v7/v6 迁移后所有调用方只处理 v8。 */
+export const TIMELINE_SCHEMA_VERSION = 9 as const;
+/** 只用于读取旧文档；v8/v7/v6 迁移后所有调用方只处理 v9。 */
+const TIMELINE_SCHEMA_VERSION_V8 = 8 as const;
 const TIMELINE_SCHEMA_VERSION_V7 = 7 as const;
 const TIMELINE_SCHEMA_VERSION_V6 = 6 as const;
 export const TIMELINE_CLIP_VOLUME_DB_MIN = -60 as const;
@@ -47,6 +57,23 @@ const TIMELINE_MAX_ID_LENGTH = 64;
 export const TIMELINE_MAX_IMAGE_EDGE = 8192;
 export const TIMELINE_MAX_IMAGE_PIXELS = 40_000_000;
 export const TIMELINE_DEFAULT_IMAGE_DURATION = 5;
+export const TIMELINE_DEFAULT_TEXT_DURATION = 5;
+
+/** 文本片段上限：10,000 码点或 64 KiB UTF-8，先到者为准。 */
+export const TIMELINE_TEXT_MAX_CODE_POINTS = 10_000;
+export const TIMELINE_TEXT_MAX_BYTES = 64 * 1024;
+export const TIMELINE_TEXT_FONT_SIZE_MIN = 8;
+export const TIMELINE_TEXT_FONT_SIZE_MAX = 1024;
+export const TIMELINE_TEXT_LINE_HEIGHT_MIN = 0.5;
+export const TIMELINE_TEXT_LINE_HEIGHT_MAX = 5;
+export const TIMELINE_TEXT_LETTER_SPACING_MIN = -100;
+export const TIMELINE_TEXT_LETTER_SPACING_MAX = 100;
+export const TIMELINE_TEXT_BACKGROUND_PADDING_MAX = 500;
+export const TIMELINE_TEXT_BACKGROUND_RADIUS_MAX = 500;
+export const TIMELINE_TEXT_BACKGROUND_OFFSET_MAX = 10_000;
+export const TIMELINE_TEXT_STROKE_WIDTH_MAX = 64;
+export const TIMELINE_TEXT_SHADOW_BLUR_MAX = 500;
+export const TIMELINE_TEXT_SHADOW_OFFSET_MAX = 10_000;
 
 /** 时间边界比较容差（秒）：浮点换算 tick 时的安全余量 */
 const TICK_EPSILON = 1e-9;
@@ -150,7 +177,7 @@ export const TIMELINE_PRESETS: readonly TimelinePreset[] = [
   { id: "2.39:1", labelKey: "timeline.preset.ratio239", width: 1920, height: 804 },
 ] as const;
 
-export type TimelineTrackKind = "video" | "audio";
+export type TimelineTrackKind = "video" | "audio" | "text";
 
 export type TimelineSourceBase = {
   id: string;
@@ -280,7 +307,61 @@ export type TimelineVisualClip = TimelineClipBase & {
 };
 /** 音频片段：保留自由时间线起点 `start` */
 export type TimelineAudioClip = TimelineClipBase & { start: number };
+/** 有素材源的片段（视频/图片/音频）；文本片段不在这条时间映射里。 */
 export type TimelineClip = TimelineVisualClip | TimelineAudioClip;
+
+export type TimelineTextAlign = "left" | "center" | "right" | "justify";
+export type TimelineTextVerticalAlign = "top" | "middle" | "bottom";
+export type TimelineTextDecoration = "none" | "underline" | "line-through";
+
+/** 文本块级样式；文档像素基于时间线文档 height。 */
+export type TimelineTextStyle = {
+  fontFamily: TimelineTextFontFamily;
+  fontSize: number;
+  fontWeight: TimelineTextFontWeight;
+  fontStyle: "normal" | "italic";
+  color: string;
+  textAlign: TimelineTextAlign;
+  verticalAlign: TimelineTextVerticalAlign;
+  lineHeight: number;
+  letterSpacing: number;
+  textDecoration: TimelineTextDecoration;
+  backgroundColor: string;
+  backgroundPaddingX: number;
+  backgroundPaddingY: number;
+  backgroundRadius: number;
+  backgroundOffsetX: number;
+  backgroundOffsetY: number;
+  strokeColor: string;
+  strokeWidth: number;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetX: number;
+  shadowOffsetY: number;
+};
+
+/** 选区级样式覆盖：只允许样式字段，偏移为 UTF-16 码元。 */
+export type TimelineTextRangeStyle = {
+  start: number;
+  end: number;
+  style: Partial<TimelineTextStyle>;
+};
+
+/** 文本片段：没有素材源、变速与音量；时长直接持久化。 */
+export type TimelineTextClip = {
+  id: string;
+  start: number;
+  duration: number;
+  text: string;
+  style: TimelineTextStyle;
+  ranges?: TimelineTextRangeStyle[];
+  transform: TimelineClipTransform;
+  opacity: number;
+  blendMode: TimelineBlendMode;
+};
+
+/** 时间线片段的全集（选区、剪贴板与通用 UI 使用）。 */
+export type TimelineAnyClip = TimelineClip | TimelineTextClip;
 
 /** 片段身份使用轨道 id + 片段 id 的复合引用；解析器另要求 source/clip/track 的 id 在文档内唯一。 */
 export interface TimelineClipRef {
@@ -307,7 +388,16 @@ export type TimelineAudioTrack = TimelineTrackBase & {
   clips: TimelineAudioClip[];
 };
 
-export type TimelineTrack = TimelineVideoTrack | TimelineAudioTrack;
+/** 文本轨没有音量/静音/role；只有 hidden 与绝对时间片段。 */
+export type TimelineTextTrack = {
+  id: string;
+  name?: string;
+  kind: "text";
+  hidden: boolean;
+  clips: TimelineTextClip[];
+};
+
+export type TimelineTrack = TimelineVideoTrack | TimelineAudioTrack | TimelineTextTrack;
 
 export type TimelineNodeData = {
   schemaVersion: typeof TIMELINE_SCHEMA_VERSION;
@@ -395,6 +485,242 @@ export function clampTimelineClipTransform(transform: TimelineClipTransform): Ti
     scaleY: clamp(transform.scaleY, TIMELINE_TRANSFORM_SCALE_MIN, TIMELINE_TRANSFORM_SCALE_MAX),
     rotate: normalizeTimelineRotation(transform.rotate),
   };
+}
+
+const HEX_COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/** 文档颜色：`#rgb` 归一化为 `#rrggbb`；`#rrggbbaa` 小写保留。 */
+export function normalizeTimelineTextColor(value: unknown, allowTransparent = false): string | null {
+  if (typeof value !== "string") return null;
+  if (allowTransparent && value === "transparent") return value;
+  if (!HEX_COLOR_PATTERN.test(value)) return null;
+  const lower = value.toLowerCase();
+  if (lower.length === 4) {
+    return `#${lower[1]}${lower[1]}${lower[2]}${lower[2]}${lower[3]}${lower[3]}`;
+  }
+  return lower;
+}
+
+export function createTimelineTextStyle(documentHeight = 1080): TimelineTextStyle {
+  const fontSize = Math.min(
+    TIMELINE_TEXT_FONT_SIZE_MAX,
+    Math.max(TIMELINE_TEXT_FONT_SIZE_MIN, Math.round(documentHeight * 0.08)),
+  );
+  return {
+    fontFamily: DEFAULT_TIMELINE_TEXT_FONT_FAMILY,
+    fontSize,
+    fontWeight: 400,
+    fontStyle: "normal",
+    color: "#ffffff",
+    textAlign: "center",
+    verticalAlign: "middle",
+    lineHeight: 1.2,
+    letterSpacing: 0,
+    textDecoration: "none",
+    backgroundColor: "transparent",
+    backgroundPaddingX: 0,
+    backgroundPaddingY: 0,
+    backgroundRadius: 0,
+    backgroundOffsetX: 0,
+    backgroundOffsetY: 0,
+    strokeColor: "#000000",
+    strokeWidth: 0,
+    shadowColor: "#000000",
+    shadowBlur: 0,
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+  };
+}
+
+function clampNumber(value: number, min: number, max: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+/** 把编辑输入钳制到合法文本样式范围；字体 token 非法时回退默认字体。 */
+export function clampTimelineTextStyle(style: TimelineTextStyle): TimelineTextStyle {
+  const defaults = createTimelineTextStyle();
+  const fontWeight = Math.min(900, Math.max(100, Math.round(style.fontWeight / 100) * 100)) as TimelineTextFontWeight;
+  return {
+    fontFamily: isTimelineTextFontFamily(style.fontFamily) ? style.fontFamily : defaults.fontFamily,
+    fontSize: clampNumber(style.fontSize, TIMELINE_TEXT_FONT_SIZE_MIN, TIMELINE_TEXT_FONT_SIZE_MAX, defaults.fontSize),
+    fontWeight,
+    fontStyle: style.fontStyle === "italic" ? "italic" : "normal",
+    color: normalizeTimelineTextColor(style.color) ?? defaults.color,
+    textAlign:
+      style.textAlign === "left" || style.textAlign === "right" || style.textAlign === "justify"
+        ? style.textAlign
+        : "center",
+    verticalAlign:
+      style.verticalAlign === "top" || style.verticalAlign === "bottom" ? style.verticalAlign : "middle",
+    lineHeight: clampNumber(style.lineHeight, TIMELINE_TEXT_LINE_HEIGHT_MIN, TIMELINE_TEXT_LINE_HEIGHT_MAX, defaults.lineHeight),
+    letterSpacing: clampNumber(
+      style.letterSpacing,
+      TIMELINE_TEXT_LETTER_SPACING_MIN,
+      TIMELINE_TEXT_LETTER_SPACING_MAX,
+      0,
+    ),
+    textDecoration: style.textDecoration === "underline" || style.textDecoration === "line-through"
+      ? style.textDecoration
+      : "none",
+    backgroundColor: normalizeTimelineTextColor(style.backgroundColor, true) ?? "transparent",
+    backgroundPaddingX: clampNumber(
+      style.backgroundPaddingX,
+      0,
+      TIMELINE_TEXT_BACKGROUND_PADDING_MAX,
+      0,
+    ),
+    backgroundPaddingY: clampNumber(
+      style.backgroundPaddingY,
+      0,
+      TIMELINE_TEXT_BACKGROUND_PADDING_MAX,
+      0,
+    ),
+    backgroundRadius: clampNumber(
+      style.backgroundRadius,
+      0,
+      TIMELINE_TEXT_BACKGROUND_RADIUS_MAX,
+      0,
+    ),
+    backgroundOffsetX: clampNumber(
+      style.backgroundOffsetX,
+      -TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
+      TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
+      0,
+    ),
+    backgroundOffsetY: clampNumber(
+      style.backgroundOffsetY,
+      -TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
+      TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
+      0,
+    ),
+    strokeColor: normalizeTimelineTextColor(style.strokeColor) ?? defaults.strokeColor,
+    strokeWidth: clampNumber(style.strokeWidth, 0, TIMELINE_TEXT_STROKE_WIDTH_MAX, 0),
+    shadowColor: normalizeTimelineTextColor(style.shadowColor) ?? defaults.shadowColor,
+    shadowBlur: clampNumber(style.shadowBlur, 0, TIMELINE_TEXT_SHADOW_BLUR_MAX, 0),
+    shadowOffsetX: clampNumber(
+      style.shadowOffsetX,
+      -TIMELINE_TEXT_SHADOW_OFFSET_MAX,
+      TIMELINE_TEXT_SHADOW_OFFSET_MAX,
+      0,
+    ),
+    shadowOffsetY: clampNumber(
+      style.shadowOffsetY,
+      -TIMELINE_TEXT_SHADOW_OFFSET_MAX,
+      TIMELINE_TEXT_SHADOW_OFFSET_MAX,
+      0,
+    ),
+  };
+}
+
+/** 存储文本规范化：CRLF/CR -> LF、NBSP -> 空格、去掉尾部换行。幂等。 */
+export function normalizeTimelineText(value: string): string {
+  return value.replace(/\r\n?/g, "\n").replace(/ /g, " ").replace(/\n+$/u, "");
+}
+
+export function timelineTextWithinLimit(value: string): boolean {
+  return (
+    Array.from(value).length <= TIMELINE_TEXT_MAX_CODE_POINTS &&
+    getUtf8ByteLength(value) <= TIMELINE_TEXT_MAX_BYTES
+  );
+}
+
+/** 提交口径：规范化后非空白、不超限。 */
+export function isSubmittableTimelineText(value: string): boolean {
+  const normalized = normalizeTimelineText(value);
+  return normalized.trim().length > 0 && timelineTextWithinLimit(normalized);
+}
+
+function isSurrogateBoundary(value: string, index: number): boolean {
+  if (index <= 0 || index >= value.length) return true;
+  const before = value.charCodeAt(index - 1);
+  const after = value.charCodeAt(index);
+  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
+}
+
+/** 把区间边界向内收到码点边界（start 后移、end 前移），避免切进代理对。 */
+function snapRangeToCodePoints(text: string, start: number, end: number): { start: number; end: number } {
+  let nextStart = start;
+  let nextEnd = end;
+  while (nextStart < nextEnd && !isSurrogateBoundary(text, nextStart)) nextStart += 1;
+  while (nextEnd > nextStart && !isSurrogateBoundary(text, nextEnd)) nextEnd -= 1;
+  return { start: nextStart, end: nextEnd };
+}
+
+function textStylePatchEqual(a: Partial<TimelineTextStyle>, b: Partial<TimelineTextStyle>): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof TimelineTextStyle)[]);
+  for (const key of keys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+/** 删除与块级样式相同的字段；返回 null 表示该覆盖已无意义。 */
+function trimRangeStyle(
+  style: TimelineTextStyle,
+  patch: Partial<TimelineTextStyle>,
+): Partial<TimelineTextStyle> | null {
+  const result: Partial<TimelineTextStyle> = {};
+  for (const key of Object.keys(patch) as (keyof TimelineTextStyle)[]) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    if (style[key] !== value) {
+      Object.assign(result, { [key]: value });
+    }
+  }
+  return Object.keys(result).length > 0 ? result : null;
+}
+
+/**
+ * 归一化选区样式：裁剪到文本范围、码点边界内收、排序、合并重叠/相邻同值区间，
+ * 删除空区间与与块级样式相同的字段。幂等。
+ */
+export function normalizeTimelineTextRanges(
+  text: string,
+  style: TimelineTextStyle,
+  ranges: readonly TimelineTextRangeStyle[] | undefined,
+): TimelineTextRangeStyle[] {
+  if (!ranges || ranges.length === 0) return [];
+  const prepared = ranges
+    .map((range) => {
+      const snapped = snapRangeToCodePoints(
+        text,
+        Math.max(0, Math.min(text.length, Math.round(range.start))),
+        Math.max(0, Math.min(text.length, Math.round(range.end))),
+      );
+      const patch = trimRangeStyle(style, range.style);
+      if (!patch || snapped.end <= snapped.start) return null;
+      return { start: snapped.start, end: snapped.end, style: patch };
+    })
+    .filter((range): range is TimelineTextRangeStyle => range !== null)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const merged: TimelineTextRangeStyle[] = [];
+  for (const range of prepared) {
+    const previous = merged[merged.length - 1];
+    if (previous && range.start <= previous.end && textStylePatchEqual(previous.style, range.style)) {
+      previous.end = Math.max(previous.end, range.end);
+      continue;
+    }
+    if (previous && range.start < previous.end) {
+      // 不同样式重叠：后写入的区间保留重叠部分，前一个区间在此处截断。
+      previous.end = range.start;
+      if (previous.end <= previous.start) merged.pop();
+    }
+    merged.push({ ...range, style: { ...range.style } });
+  }
+  return merged.filter((range) => range.end > range.start);
+}
+
+/** 区间样式在指定码元位置的有效 patch（仅该位置所在的单个区间）。 */
+export function timelineTextRangeAt(
+  ranges: readonly TimelineTextRangeStyle[] | undefined,
+  offset: number,
+): TimelineTextRangeStyle | null {
+  if (!ranges) return null;
+  for (const range of ranges) {
+    if (offset >= range.start && offset < range.end) return range;
+  }
+  return null;
 }
 
 function parseTransform(value: unknown): TimelineClipTransform | null {
@@ -566,13 +892,43 @@ export function clipDuration(clip: TimelineClip, source: TimelineSource): number
   return timelineSeconds(clipDurationTicks(clip, source));
 }
 
+/** 文本片段与源片段的判别：文本没有 sourceId。 */
+export function isTextClip(clip: TimelineAnyClip): clip is TimelineTextClip {
+  return !("sourceId" in clip);
+}
+
+/** 任意片段时长（秒）：文本取持久化 duration，源片段按源与 retime 派生。 */
+export function anyClipDuration(clip: TimelineAnyClip, source?: TimelineSource): number {
+  return isTextClip(clip)
+    ? clip.duration
+    : source
+      ? clipDuration(clip, source)
+      : 0;
+}
+
+export function anyClipDurationTicks(clip: TimelineAnyClip, source?: TimelineSource): number {
+  return isTextClip(clip)
+    ? timelineTicks(clip.duration)
+    : source
+      ? clipDurationTicks(clip, source)
+      : 0;
+}
+
 export function isVisualTrack(track: TimelineTrack): track is TimelineVideoTrack {
   return track.kind === "video";
 }
 
-/** 视频轨是否隐藏；音频轨没有 hidden 字段，恒为可见 */
+export function isAudioTrack(track: TimelineTrack): track is TimelineAudioTrack {
+  return track.kind === "audio";
+}
+
+export function isTextTrack(track: TimelineTrack): track is TimelineTextTrack {
+  return track.kind === "text";
+}
+
+/** 可视轨（视频/文本）的 hidden；音频轨没有 hidden 字段，恒为可见。 */
 export function isTrackHidden(track: TimelineTrack): boolean {
-  return track.kind === "video" && track.hidden;
+  return (track.kind === "video" || track.kind === "text") && track.hidden;
 }
 
 /** 视频源是否携带可混音音轨；预览音频投影、导出与音频轨放置共用 */
@@ -594,11 +950,23 @@ export function sourceMap(sources: readonly TimelineSource[]): Map<string, Timel
   return new Map(sources.map((source) => [source.id, source]));
 }
 
+/** 文档内跨轨道按 id 查找片段：文本片段与源片段共用片段 id 空间。 */
+export function clipById(data: TimelineNodeData, clipId: string): TimelineAnyClip | undefined {
+  for (const track of data.tracks) {
+    const clip: TimelineAnyClip | undefined = track.clips.find(
+      (candidate) => candidate.id === clipId,
+    );
+    if (clip) return clip;
+  }
+  return undefined;
+}
+
 /** 片段在时间线上的派生布局（片段 + 素材 + 轨道 + 起点/终点/时长 tick） */
 export interface TimelineClipLayout {
   clip: TimelineClip;
   source: TimelineSource;
-  track: TimelineTrack;
+  /** 源片段布局只属于可视/音频轨；文本片段使用 `TimelineTextClipLayout`。 */
+  track: TimelineVideoTrack | TimelineAudioTrack;
   trackIndex: number;
   clipIndex: number;
   startTick: number;
@@ -618,6 +986,17 @@ export interface TimelineAudioClipLayout extends TimelineClipLayout {
   track: TimelineAudioTrack;
 }
 
+/** 文本片段布局：没有素材源；时长直接来自持久化的 `duration`。 */
+export interface TimelineTextClipLayout {
+  clip: TimelineTextClip;
+  track: TimelineTextTrack;
+  trackIndex: number;
+  clipIndex: number;
+  startTick: number;
+  endTick: number;
+  durationTicks: number;
+}
+
 export type TimelineTrackLayout =
   | {
       kind: "video";
@@ -632,14 +1011,22 @@ export type TimelineTrackLayout =
       trackIndex: number;
       clips: TimelineAudioClipLayout[];
       durationTicks: number;
+    }
+  | {
+      kind: "text";
+      track: TimelineTextTrack;
+      trackIndex: number;
+      clips: TimelineTextClipLayout[];
+      durationTicks: number;
     };
 
 export type TimelineVideoTrackLayout = Extract<TimelineTrackLayout, { kind: "video" }>;
+export type TimelineTextTrackLayout = Extract<TimelineTrackLayout, { kind: "text" }>;
 
 export interface TimelineLayout {
   data: TimelineNodeData;
   tracks: TimelineTrackLayout[];
-  /** 合成时长：所有片段（视频/音频）起点与时长之和的最大值 */
+  /** 合成时长：所有片段（视频/音频/文本）终点的最大值 */
   durationTicks: number;
 }
 
@@ -654,15 +1041,35 @@ export function trackClipLayouts(
   trackIndex?: number,
 ): TimelineAudioClipLayout[];
 export function trackClipLayouts(
+  track: TimelineTextTrack,
+  sources: ReadonlyMap<string, TimelineSource>,
+  trackIndex?: number,
+): TimelineTextClipLayout[];
+export function trackClipLayouts(
   track: TimelineTrack,
   sources: ReadonlyMap<string, TimelineSource>,
   trackIndex?: number,
-): TimelineClipLayout[];
+): (TimelineClipLayout | TimelineTextClipLayout)[];
 export function trackClipLayouts(
   track: TimelineTrack,
   sources: ReadonlyMap<string, TimelineSource>,
   trackIndex = 0,
-): TimelineClipLayout[] {
+): (TimelineClipLayout | TimelineTextClipLayout)[] {
+  if (track.kind === "text") {
+    return track.clips.map((clip, clipIndex) => {
+      const startTick = timelineTicks(clip.start);
+      const durationTicks = timelineTicks(clip.duration);
+      return {
+        clip,
+        track,
+        trackIndex,
+        clipIndex,
+        startTick,
+        endTick: startTick + durationTicks,
+        durationTicks,
+      };
+    });
+  }
   const layouts: TimelineClipLayout[] = [];
   track.clips.forEach((clip, clipIndex) => {
     const source = sources.get(clip.sourceId);
@@ -707,6 +1114,15 @@ export function timelineLayout(data: TimelineNodeData): TimelineLayout {
         durationTicks: clips.reduce((max, layout) => Math.max(max, layout.endTick), 0),
       };
     }
+    if (track.kind === "text") {
+      return {
+        kind: "text",
+        track,
+        trackIndex,
+        clips: clips as TimelineTextClipLayout[],
+        durationTicks: clips.reduce((max, layout) => Math.max(max, layout.endTick), 0),
+      };
+    }
     return {
       kind: "audio",
       track,
@@ -738,7 +1154,10 @@ export function timelineTimeAtSource(layout: TimelineClipLayout, sourceTime: num
 }
 
 /** 播放头是否落在片段区间内（按帧量化比较，右端开区间） */
-export function clipContainsTime(layout: TimelineClipLayout, timelineTime: number): boolean {
+export function clipContainsTime(
+  layout: Pick<TimelineClipLayout, "startTick" | "endTick">,
+  timelineTime: number,
+): boolean {
   if (timelineTime < 0) return false;
   const tick = timelineTicks(timelineTime);
   return tick >= layout.startTick && tick < layout.endTick;
@@ -753,6 +1172,8 @@ interface TimelineParseTimeRules {
   sourceOutTick(duration: number): number;
   /** 该版本文档是否允许片段 `retime`；v7/v6 的未知字段按既有口径丢弃 */
   allowRetime: boolean;
+  /** 该版本文档是否允许文本轨；v8 及更早不识别 `kind: "text"` */
+  allowText: boolean;
 }
 
 const V6_TICKS_PER_FRAME = TIMELINE_TICKS_PER_SECOND / 30;
@@ -763,11 +1184,17 @@ const TIMELINE_V7_TIME_RULES: TimelineParseTimeRules = {
   sourceOutTick: (duration) =>
     Math.floor(duration * TIMELINE_TICKS_PER_SECOND + TICK_EPSILON * TIMELINE_TICKS_PER_SECOND),
   allowRetime: false,
+  allowText: false,
 };
 
 const TIMELINE_V8_TIME_RULES: TimelineParseTimeRules = {
   ...TIMELINE_V7_TIME_RULES,
   allowRetime: true,
+};
+
+const TIMELINE_V9_TIME_RULES: TimelineParseTimeRules = {
+  ...TIMELINE_V8_TIME_RULES,
+  allowText: true,
 };
 
 const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
@@ -779,6 +1206,7 @@ const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
   minDurationTicks: V6_TICKS_PER_FRAME,
   sourceOutTick: (duration) => Math.floor(duration * 30 + TICK_EPSILON) * V6_TICKS_PER_FRAME,
   allowRetime: false,
+  allowText: false,
 };
 
 /** 解析 v8 `retime`：存在则必须是对象，rate 合法且 maintainPitch 若存在必须是布尔；
@@ -991,15 +1419,318 @@ function audioClipsDoNotOverlap(
   return true;
 }
 
+const TEXT_STYLE_KEYS = [
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "fontStyle",
+  "color",
+  "textAlign",
+  "verticalAlign",
+  "lineHeight",
+  "letterSpacing",
+  "textDecoration",
+  "backgroundColor",
+  "backgroundPaddingX",
+  "backgroundPaddingY",
+  "backgroundRadius",
+  "backgroundOffsetX",
+  "backgroundOffsetY",
+  "strokeColor",
+  "strokeWidth",
+  "shadowColor",
+  "shadowBlur",
+  "shadowOffsetX",
+  "shadowOffsetY",
+] as const satisfies readonly (keyof TimelineTextStyle)[];
+
+const TEXT_CLIP_KEYS = new Set([
+  "id",
+  "start",
+  "duration",
+  "text",
+  "style",
+  "ranges",
+  "transform",
+  "opacity",
+  "blendMode",
+]);
+
+function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+  const set = new Set(allowed);
+  return Object.keys(value).every((key) => set.has(key));
+}
+
+function isFontWeight(value: unknown): value is TimelineTextFontWeight {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 100 &&
+    value <= 900 &&
+    value % 100 === 0
+  );
+}
+
+/** 文本样式字段的唯一校验入口；返回 null 表示非法，undefined 继续用哨兵包装。 */
+function parseTextStyleField(
+  key: keyof TimelineTextStyle,
+  value: unknown,
+): { ok: true; value: unknown } | { ok: false } {
+  switch (key) {
+    case "fontFamily":
+      return isTimelineTextFontFamily(value) ? { ok: true, value } : { ok: false };
+    case "fontSize":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= TIMELINE_TEXT_FONT_SIZE_MIN &&
+        value <= TIMELINE_TEXT_FONT_SIZE_MAX
+        ? { ok: true, value }
+        : { ok: false };
+    case "fontWeight":
+      return isFontWeight(value) ? { ok: true, value } : { ok: false };
+    case "fontStyle":
+      return value === "normal" || value === "italic" ? { ok: true, value } : { ok: false };
+    case "color":
+    case "strokeColor":
+    case "shadowColor": {
+      const color = normalizeTimelineTextColor(value);
+      return color ? { ok: true, value: color } : { ok: false };
+    }
+    case "backgroundColor": {
+      const color = normalizeTimelineTextColor(value, true);
+      return color ? { ok: true, value: color } : { ok: false };
+    }
+    case "textAlign":
+      return value === "left" || value === "center" || value === "right" || value === "justify"
+        ? { ok: true, value }
+        : { ok: false };
+    case "verticalAlign":
+      return value === "top" || value === "middle" || value === "bottom"
+        ? { ok: true, value }
+        : { ok: false };
+    case "lineHeight":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= TIMELINE_TEXT_LINE_HEIGHT_MIN &&
+        value <= TIMELINE_TEXT_LINE_HEIGHT_MAX
+        ? { ok: true, value }
+        : { ok: false };
+    case "letterSpacing":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= TIMELINE_TEXT_LETTER_SPACING_MIN &&
+        value <= TIMELINE_TEXT_LETTER_SPACING_MAX
+        ? { ok: true, value }
+        : { ok: false };
+    case "textDecoration":
+      return value === "none" || value === "underline" || value === "line-through"
+        ? { ok: true, value }
+        : { ok: false };
+    case "backgroundPaddingX":
+    case "backgroundPaddingY":
+    case "backgroundRadius":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= TIMELINE_TEXT_BACKGROUND_PADDING_MAX
+        ? { ok: true, value }
+        : { ok: false };
+    case "backgroundOffsetX":
+    case "backgroundOffsetY":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= -TIMELINE_TEXT_BACKGROUND_OFFSET_MAX &&
+        value <= TIMELINE_TEXT_BACKGROUND_OFFSET_MAX
+        ? { ok: true, value }
+        : { ok: false };
+    case "strokeWidth":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= TIMELINE_TEXT_STROKE_WIDTH_MAX
+        ? { ok: true, value }
+        : { ok: false };
+    case "shadowBlur":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= TIMELINE_TEXT_SHADOW_BLUR_MAX
+        ? { ok: true, value }
+        : { ok: false };
+    case "shadowOffsetX":
+    case "shadowOffsetY":
+      return typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= -TIMELINE_TEXT_SHADOW_OFFSET_MAX &&
+        value <= TIMELINE_TEXT_SHADOW_OFFSET_MAX
+        ? { ok: true, value }
+        : { ok: false };
+  }
+}
+
+function parseTextStyle(value: unknown): TimelineTextStyle | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, TEXT_STYLE_KEYS)) return null;
+  const style = {} as TimelineTextStyle;
+  for (const key of TEXT_STYLE_KEYS) {
+    if (value[key] === undefined) return null;
+    const parsed = parseTextStyleField(key, value[key]);
+    if (!parsed.ok) return null;
+    Object.assign(style, { [key]: parsed.value });
+  }
+  return style;
+}
+
+function parseTextRangeStyle(value: unknown): Partial<TimelineTextStyle> | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, TEXT_STYLE_KEYS)) return null;
+  const keys = Object.keys(value) as (keyof TimelineTextStyle)[];
+  if (keys.length === 0) return null;
+  const style: Partial<TimelineTextStyle> = {};
+  for (const key of keys) {
+    const parsed = parseTextStyleField(key, value[key]);
+    if (!parsed.ok) return null;
+    Object.assign(style, { [key]: parsed.value });
+  }
+  return style;
+}
+
+function parseTextRanges(value: unknown, text: string): TimelineTextRangeStyle[] | null | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const ranges: TimelineTextRangeStyle[] = [];
+  let previousEnd = 0;
+  for (const rawRange of value) {
+    if (!isRecord(rawRange) || !hasOnlyKeys(rawRange, ["start", "end", "style"])) return null;
+    const start = rawRange.start;
+    const end = rawRange.end;
+    if (
+      typeof start !== "number" ||
+      typeof end !== "number" ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end <= start ||
+      end > text.length
+    ) {
+      return null;
+    }
+    if (start < previousEnd) return null;
+    if (!isSurrogateBoundary(text, start) || !isSurrogateBoundary(text, end)) return null;
+    const style = parseTextRangeStyle(rawRange.style);
+    if (!style) return null;
+    ranges.push({ start, end, style });
+    previousEnd = end;
+  }
+  return ranges;
+}
+
+function parseTextClip(
+  value: unknown,
+  ctx: { ids: Set<string> },
+  minDurationTicks: number,
+): TimelineTextClip | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, [...TEXT_CLIP_KEYS])) return null;
+  const id = value.id;
+  if (!isId(id) || ctx.ids.has(id)) return null;
+
+  const start = value.start;
+  const duration = value.duration;
+  if (
+    typeof start !== "number" ||
+    typeof duration !== "number" ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(duration) ||
+    !isAlignedToTick(start) ||
+    !isAlignedToTick(duration)
+  ) {
+    return null;
+  }
+  const startTick = timelineTicks(start);
+  const durationTick = timelineTicks(duration);
+  if (startTick < 0 || durationTick < minDurationTicks) return null;
+
+  const text = value.text;
+  if (typeof text !== "string" || normalizeTimelineText(text) !== text) return null;
+  if (text.trim().length === 0 || !timelineTextWithinLimit(text)) return null;
+
+  const style = parseTextStyle(value.style);
+  if (!style) return null;
+  const ranges = parseTextRanges(value.ranges, text);
+  if (ranges === null) return null;
+  const transform = parseTransform(value.transform);
+  const opacity = value.opacity;
+  const blendMode = value.blendMode;
+  if (!transform || !isUnitInterval(opacity) || !isTimelineBlendMode(blendMode)) return null;
+
+  ctx.ids.add(id);
+  return {
+    id,
+    start,
+    duration,
+    text,
+    style,
+    ...(ranges && ranges.length > 0 ? { ranges } : {}),
+    transform,
+    opacity,
+    blendMode,
+  };
+}
+
+function textClipsDoNotOverlap(clips: readonly TimelineTextClip[]): boolean {
+  let previousEnd = -1;
+  for (const clip of clips) {
+    const start = timelineTicks(clip.start);
+    if (start < previousEnd) return false;
+    previousEnd = start + timelineTicks(clip.duration);
+  }
+  return true;
+}
+
+function parseTextTrack(
+  value: Record<string, unknown>,
+  id: string,
+  name: string | undefined,
+  ctx: { ids: Set<string> },
+  minDurationTicks: number,
+): TimelineTextTrack | null {
+  if (!hasOnlyKeys(value, ["id", "name", "kind", "hidden", "clips"])) return null;
+  if (typeof value.hidden !== "boolean") return null;
+  if (!Array.isArray(value.clips)) return null;
+  const clips: TimelineTextClip[] = [];
+  for (const rawClip of value.clips) {
+    const clip = parseTextClip(rawClip, ctx, minDurationTicks);
+    if (!clip) return null;
+    clips.push(clip);
+  }
+  if (!textClipsDoNotOverlap(clips)) return null;
+  return {
+    id,
+    ...(name !== undefined ? { name } : {}),
+    kind: "text",
+    hidden: value.hidden,
+    clips,
+  };
+}
+
 function parseTrack(
   value: unknown,
   ctx: { ids: Set<string>; sourceById: Map<string, TimelineSource> },
   rules: TimelineParseTimeRules,
+  minTextDurationTicks: number,
 ): TimelineTrack | null {
   if (!isRecord(value)) return null;
   const id = value.id;
   if (!isId(id) || ctx.ids.has(id)) return null;
-  if (value.kind !== "video" && value.kind !== "audio") return null;
+  if (value.kind !== "video" && value.kind !== "audio" && value.kind !== "text") return null;
+  if (value.kind === "text" && !rules.allowText) return null;
+  const name = value.name;
+  if (name !== undefined && !isByteLimitedText(name, TIMELINE_MAX_TRACK_NAME_BYTES)) return null;
+  // 轨道 ID 必须在解析片段前占用：片段解析会把自身 ID 加入同一集合，
+  // 若轨道 ID 到片段解析后才加入，片段就能复用自己轨道的 ID（规则 2.2）。
+  ctx.ids.add(id);
+  if (value.kind === "text") {
+    return parseTextTrack(value, id, name, ctx, minTextDurationTicks);
+  }
+
   const role: "primary" | "overlay" | undefined =
     value.kind === "video" && (value.role === "primary" || value.role === "overlay")
       ? value.role
@@ -1013,12 +1744,7 @@ function parseTrack(
   }
   if (!isUnitInterval(value.volume)) return null;
   if (typeof value.muted !== "boolean") return null;
-  const name = value.name;
-  if (name !== undefined && !isByteLimitedText(name, TIMELINE_MAX_TRACK_NAME_BYTES)) return null;
   if (!Array.isArray(value.clips)) return null;
-  // 轨道 ID 必须在解析片段前占用：片段解析会把自身 ID 加入同一集合，
-  // 若轨道 ID 到片段解析后才加入，片段就能复用自己轨道的 ID（规则 2.2）。
-  ctx.ids.add(id);
   const common = {
     id,
     ...(name !== undefined ? { name } : {}),
@@ -1074,8 +1800,9 @@ function parseTimelineDocument(
   const tracks: TimelineTrack[] = [];
   let primaryCount = 0;
   let clipCount = 0;
+  const minTextDurationTicks = timelineTicksPerFrame(fps);
   for (const rawTrack of input.tracks) {
-    const track = parseTrack(rawTrack, ctx, rules);
+    const track = parseTrack(rawTrack, ctx, rules, minTextDurationTicks);
     if (!track) return { ok: false, reason: "tracks" };
     if (track.kind === "video" && track.role === "primary") primaryCount += 1;
     clipCount += track.clips.length;
@@ -1083,8 +1810,9 @@ function parseTimelineDocument(
   }
   if (primaryCount !== 1) return { ok: false, reason: "tracks" };
   const primaryIndex = tracks.findIndex((track) => track.kind === "video" && track.role === "primary");
-  const videoTracks = tracks.filter((track) => track.kind === "video");
-  if (videoTracks[0]?.id !== tracks[primaryIndex].id) {
+  // 主轨必须是可视堆栈最底层：文本轨与视频覆盖轨都排在主轨之后。
+  const visualTracks = tracks.filter((track) => track.kind !== "audio");
+  if (visualTracks[0]?.id !== tracks[primaryIndex].id) {
     return { ok: false, reason: "tracks" };
   }
   if (clipCount > TIMELINE_MAX_CLIPS) return { ok: false, reason: "limits" };
@@ -1104,16 +1832,26 @@ function parseTimelineDocument(
 /**
  * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
  * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
- * v8 是唯一写出版本；v7/v6 文档迁移为 v8，v5 及更早整包拒绝。
+ * v9 是唯一写出版本；v8/v7/v6 文档迁移为 v9，v5 及更早整包拒绝。
  */
 export function parseTimelineData(value: unknown): TimelineParseResult {
   if (!isRecord(value)) return { ok: false, reason: "shape" };
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V6) return migrateTimelineDataV6(value);
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V7) return migrateTimelineDataV7(value);
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V8) return migrateTimelineDataV8(value);
   if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
-  return parseTimelineDocument(value, TIMELINE_V8_TIME_RULES, fps);
+  return parseTimelineDocument(value, TIMELINE_V9_TIME_RULES, fps);
+}
+
+/** v8 -> v9：先按 v8 规则校验（不识别文本轨），再升版本重走完整 v9 校验。 */
+function migrateTimelineDataV8(value: Record<string, unknown>): TimelineParseResult {
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  const v8Result = parseTimelineDocument(value, TIMELINE_V8_TIME_RULES, fps);
+  if (!v8Result.ok) return v8Result;
+  return parseTimelineData({ ...v8Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
 }
 
 /**
@@ -1153,6 +1891,7 @@ export function createTimelineId(): string {
 
 export function createTimelineTrack(kind: "video", name?: string, role?: "primary" | "overlay"): TimelineVideoTrack;
 export function createTimelineTrack(kind: "audio", name?: string): TimelineAudioTrack;
+export function createTimelineTrack(kind: "text", name?: string): TimelineTextTrack;
 export function createTimelineTrack(
   kind: TimelineTrackKind,
   name?: string,
@@ -1169,6 +1908,9 @@ export function createTimelineTrack(
     volume: 1,
     muted: false,
   };
+  if (kind === "text") {
+    return { id: base.id, ...(name ? { name } : {}), kind: "text", hidden: false, clips: [] };
+  }
   return kind === "video"
     ? { ...base, kind: "video", role, hidden: false, clips: [] }
     : { ...base, kind: "audio", clips: [] };
@@ -1204,8 +1946,9 @@ function canonicalClip<T extends TimelineClip>(clip: T): T {
   return { ...normalized, retime: canonical };
 }
 
-/** 视频/音频轨道的片段数组类型不同，收窄只在这里做一次 */
+/** 视频/音频轨道的片段数组类型不同，收窄只在这里做一次；文本片段没有可省字段。 */
 function canonicalTrack(track: TimelineTrack): TimelineTrack {
+  if (track.kind === "text") return track;
   return track.kind === "video"
     ? { ...track, clips: track.clips.map(canonicalClip) }
     : { ...track, clips: track.clips.map(canonicalClip) };
@@ -1232,6 +1975,11 @@ export function timelineDataEquals(a: TimelineNodeData, b: TimelineNodeData): bo
  * 卡片封面与 Explorer 缩略信息：取绘制顺序最上层非空视频轨中时间起点最早的片段。
  * 主轨固定在数组末尾且绘制在最下层，因此从后向前找第一条非空视频轨。
  */
+/** 文档内是否存在文本片段（含隐藏轨）；纯文本时间线导出闸门使用。 */
+export function hasTextClip(data: TimelineNodeData): boolean {
+  return data.tracks.some((track) => track.kind === "text" && track.clips.length > 0);
+}
+
 export function firstVisualClip(data: TimelineNodeData): TimelineVisualClipLayout | null {
   const layout = timelineLayout(data);
   for (let index = layout.tracks.length - 1; index >= 0; index -= 1) {

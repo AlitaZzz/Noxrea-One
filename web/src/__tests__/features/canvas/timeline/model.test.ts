@@ -14,6 +14,7 @@ import {
   createDefaultTimelineFrameRate,
   createEmptyTimelineData,
   createTimelineClipTransform,
+  createTimelineTextStyle,
   firstVisualClip,
   floorToTick,
   frameRateToNumber,
@@ -238,32 +239,67 @@ describe("parseTimelineData", () => {
     expectRejectedWithReason(withAudioHidden, "tracks");
   });
 
-  it("新建文档写 schemaVersion 8，接受 v8，v5 及更早版本整包拒绝", () => {
+  it("新建文档写 schemaVersion 9，接受 v9，v5 及更早版本整包拒绝", () => {
     const data = createEmptyTimelineData("我的时间线");
-    expect(TIMELINE_SCHEMA_VERSION).toBe(8);
-    expect(data.schemaVersion).toBe(8);
+    expect(TIMELINE_SCHEMA_VERSION).toBe(9);
+    expect(data.schemaVersion).toBe(9);
     expect(data.fps).toEqual({ numerator: 30, denominator: 1 });
 
     const parsed = parseTimelineData(data);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.data.schemaVersion).toBe(8);
+    expect(parsed.data.schemaVersion).toBe(9);
     expect(parsed.data.tracks.map((track) => track.kind)).toEqual(["video", "audio"]);
     expect(parsed.data.tracks[0]).toMatchObject({ kind: "video", role: "primary" });
     expect(parsed.data.label).toBe("我的时间线");
 
-    for (const version of [9, 5, 4, 3, 1, 0, "8", null]) {
+    for (const version of [10, 5, 4, 3, 1, 0, "9", null]) {
       expectRejectedWithReason({ ...data, schemaVersion: version }, "version");
     }
   });
 
-  it("v7 文档读取时只改版本迁移为 v8，片段字段与布局保持", () => {
+  it("v8 文档只升级版本迁移为 v9，既有轨道字段逐字段保持", () => {
+    const v9 = makeData(
+      [videoSource()],
+      [videoTrack([videoClip({ out: 1, retime: { rate: 2 } })])],
+    );
+    const v8 = { ...v9, schemaVersion: 8 } as unknown as TimelineNodeData;
+    const parsed = parseTimelineData(v8);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.schemaVersion).toBe(9);
+    expect(parsed.data.tracks).toEqual(v9.tracks);
+    expect(parsed.data.sources).toEqual(v9.sources);
+
+    // v8 规则不识别文本轨：带文本轨的 v8 文档整包拒绝，而不是静默丢弃。
+    const textTrack = {
+      id: "text-1",
+      kind: "text",
+      hidden: false,
+      clips: [{
+        id: "text-clip-1",
+        start: 0,
+        duration: 5,
+        text: "标题",
+        style: createTimelineTextStyle(1080),
+        transform: createTimelineClipTransform(),
+        opacity: 1,
+        blendMode: "normal",
+      }],
+    };
+    expectRejectedWithReason({
+      ...v8,
+      tracks: [...v8.tracks, textTrack],
+    }, "tracks");
+  });
+
+  it("v7 文档读取时只改版本迁移为 v9，片段字段与布局保持", () => {
     const v8 = makeData([videoSource()], [videoTrack([videoClip({ out: 1 })])]);
     const v7 = { ...v8, schemaVersion: 7 } as unknown as TimelineNodeData;
     const parsed = parseTimelineData(v7);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.data.schemaVersion).toBe(8);
+    expect(parsed.data.schemaVersion).toBe(9);
     expect(parsed.data.tracks[0]).toMatchObject({
       kind: "video",
       clips: [{ start: 0, in: 0, out: 1 }],
@@ -287,13 +323,13 @@ describe("parseTimelineData", () => {
     expect(track.clips[0]).not.toHaveProperty("retime");
   });
 
-  it("v6 文档读取时无损迁移为 v8，片段时间与布局保持", () => {
+  it("v6 文档读取时无损迁移为 v9，片段时间与布局保持", () => {
     const v7 = makeData([videoSource()], [videoTrack([videoClip({ out: 1 / 30 })])]);
     const v6 = { ...v7, schemaVersion: 6, fps: 30 } as unknown as TimelineNodeData;
     const parsed = parseTimelineData(v6);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.data.schemaVersion).toBe(8);
+    expect(parsed.data.schemaVersion).toBe(9);
     expect(parsed.data.fps).toEqual({ numerator: 30, denominator: 1 });
     const clip = parsed.data.tracks[0];
     if (clip.kind !== "video") throw new Error("track kind");
@@ -302,11 +338,11 @@ describe("parseTimelineData", () => {
       { startTick: 0, endTick: 4000 },
     ]);
 
-    // 迁移结果重新解析仍为 v8，数值不再变化
+    // 迁移结果重新解析仍为 v9，数值不再变化
     const reparsed = parseTimelineData(parsed.data);
     expect(reparsed.ok).toBe(true);
     if (!reparsed.ok) return;
-    expect(reparsed.data.schemaVersion).toBe(8);
+    expect(reparsed.data.schemaVersion).toBe(9);
     expect(reparsed.data.fps).toEqual({ numerator: 30, denominator: 1 });
 
     // v6 仍按 1/30 秒帧网格校验；非帧对齐时间拒绝

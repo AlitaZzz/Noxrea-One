@@ -18,22 +18,28 @@ import {
   clipSourceSpanTicks,
   createTimelineClipTransform,
   createTimelineId,
+  createTimelineTextStyle,
   createTimelineTrack,
   frameRateToNumber,
   hasVisualClip,
   isAudibleSource,
   isAudibleVideoSource,
+  isSubmittableTimelineText,
   isTimelineClipRate,
   isTimelineFrameRate,
   nearestTimelinePreset,
   normalizedRetime,
+  normalizeTimelineText,
+  normalizeTimelineTextRanges,
   quantizeFrame,
   sourceMap,
   sourceUsableDuration,
   TIMELINE_DEFAULT_CLIP_VOLUME_DB,
   TIMELINE_DEFAULT_IMAGE_DURATION,
+  TIMELINE_DEFAULT_TEXT_DURATION,
   TIMELINE_MAX_CLIPS,
   TIMELINE_TICKS_PER_SECOND,
+  type TimelineAnyClip,
   type TimelineAudioClip,
   type TimelineAudioTrack,
   type TimelineClip,
@@ -46,6 +52,9 @@ import {
   type TimelineRetime,
   timelineSeconds,
   type TimelineSource,
+  type TimelineTextClip,
+  type TimelineTextRangeStyle,
+  type TimelineTextStyle,
   timelineTicks,
   timelineTicksPerFrame,
   type TimelineTrack,
@@ -71,7 +80,10 @@ export type TimelineEditError =
   | "source-audio-missing"
   | "source-audio-detached"
   | "source-audio-enabled"
-  | "source-audio-conflict";
+  | "source-audio-conflict"
+  | "text-empty"
+  | "text-too-long"
+  | "invalid-ranges";
 
 export type TimelineEditResult<T = { data: TimelineNodeData }> =
   | ({ ok: true } & T)
@@ -95,7 +107,8 @@ export function primaryTrackTargetIndex(
  */
 export type TimelineCrossTrackPlacement =
   | { kind: "video"; targetIndex: number; start?: number }
-  | { kind: "audio"; start: number };
+  | { kind: "audio"; start: number }
+  | { kind: "text"; start: number };
 
 /**
  * 移动组落点：锚点已有目标轨时给出轨 id；热区时给出新建轨道区与帧对齐落点。
@@ -113,7 +126,7 @@ export type TimelineMoveGroupPlacement =
     }
   | {
       targetTrackId?: never;
-      newTrackKind: "video" | "audio";
+      newTrackKind: TimelineTrackKind;
       start: number;
       primaryTargetIndex?: never;
     };
@@ -176,11 +189,11 @@ function trackById(data: TimelineNodeData, trackId: string): TimelineTrack | und
   return data.tracks.find((track) => track.id === trackId);
 }
 
-/** UI 显示顺序：覆盖轨逆序显示在视频主轨上方，音频轨随后，与 TimelineTracks 的 trackRows 一致。 */
+/** UI 显示顺序：可视覆盖层（视频覆盖轨 + 文本轨）逆序在上方，主轨其次，音频轨随后。 */
 function orderedTracks(data: TimelineNodeData): TimelineTrack[] {
-  const video = data.tracks.filter((track) => track.kind === "video");
-  const primary = video.filter((track) => isPrimaryTrack(track));
-  const overlays = video.filter((track) => !isPrimaryTrack(track)).reverse();
+  const visual = data.tracks.filter((track) => track.kind !== "audio");
+  const primary = visual.filter((track) => isPrimaryTrack(track));
+  const overlays = visual.filter((track) => !isPrimaryTrack(track)).reverse();
   return [...overlays, ...primary, ...data.tracks.filter((track) => track.kind === "audio")];
 }
 
@@ -257,11 +270,12 @@ function trackKindOfSource(source: TimelineSource): TimelineTrackKind {
   return source.kind === "audio" ? "audio" : "video";
 }
 
-/** 按谓词删除片段；视频/音频轨道的片段数组类型不同，收窄只在这里做一次 */
+/** 按谓词删除片段；三类轨道的片段数组类型不同，收窄只在这里做一次 */
 function filterTrackClips(
   track: TimelineTrack,
-  predicate: (clip: TimelineClip) => boolean,
+  predicate: (clip: TimelineAnyClip) => boolean,
 ): TimelineTrack {
+  if (track.kind === "text") return { ...track, clips: track.clips.filter(predicate) };
   return track.kind === "video"
     ? { ...track, clips: track.clips.filter(predicate) }
     : { ...track, clips: track.clips.filter(predicate) };
@@ -308,6 +322,39 @@ function mapAudioClip(
   return found ? replaceTrack(data, trackId, { ...track, clips }) : null;
 }
 
+function mapTextClip(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  updater: (clip: TimelineTextClip) => TimelineTextClip,
+): TimelineNodeData | null {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "text") return null;
+  let found = false;
+  const clips = track.clips.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    found = true;
+    return updater(clip);
+  });
+  return found ? replaceTrack(data, trackId, { ...track, clips }) : null;
+}
+
+/** 文本片段同轨重叠检查（duration 直接持久化，不需要源映射）。 */
+function textClipsOverlap(
+  clips: readonly TimelineTextClip[],
+  startTick: number,
+  endTick: number,
+  excludeClipId?: string,
+  placedStarts?: ReadonlyMap<string, number>,
+): boolean {
+  return clips.some((clip) => {
+    if (clip.id === excludeClipId) return false;
+    const clipStart = placedStarts?.get(clip.id) ?? timelineTicks(clip.start);
+    const clipEnd = clipStart + timelineTicks(clip.duration);
+    return startTick < clipEnd && clipStart < endTick;
+  });
+}
+
 /** 轨道终点：所有片段起点与时长之和的最大值 */
 function trackEndTicks(track: TimelineTrack, sources: readonly TimelineSource[]): number {
   return trackClipLayouts(track, sourceMap(sources))
@@ -339,6 +386,7 @@ function previousEndTick(
   sources: ReadonlyMap<string, TimelineSource>,
   beforeTick: number,
 ): number {
+  if (track.kind === "text") return 0;
   let end = 0;
   for (const clip of track.clips) {
     const source = sources.get(clip.sourceId);
@@ -563,8 +611,9 @@ export function addTimelineSourceBatch(
 }
 
 /**
- * 新增轨道：视频轨追加为最上层覆盖轨（数组越靠后绘制越靠上），
- * 音频轨追加到音频轨数组末尾。主轨只能由 `createEmptyTimelineData` 创建。
+ * 新增轨道：视频覆盖轨插入到最后一条视频轨之后；文本轨插入到可视覆盖层顶部
+ * （最后一条可视轨之后，绘制在最上层）；音频轨追加到数组末尾。
+ * 主轨只能由 `createEmptyTimelineData` 创建。
  */
 export function addTimelineTrack(
   data: TimelineNodeData,
@@ -577,24 +626,48 @@ export function addTimelineTrack(
   }
   const primaryIndex = data.tracks.findIndex((candidate) => isPrimaryTrack(candidate));
   if (primaryIndex < 0) return fail("track-missing");
-  const lastVideoIndex = data.tracks.reduce(
-    (last, candidate, index) => (candidate.kind === "video" ? index : last),
+  const insertAfter = data.tracks.reduce(
+    (last, candidate, index) => (
+      kind === "text"
+        ? (candidate.kind === "video" || candidate.kind === "text" ? index : last)
+        : (candidate.kind === "video" ? index : last)
+    ),
     primaryIndex,
   );
   const tracks = [...data.tracks];
-  tracks.splice(lastVideoIndex + 1, 0, track);
+  tracks.splice(insertAfter + 1, 0, track);
   return { ok: true, data: { ...data, tracks } };
 }
 
-/** 只调整覆盖轨相对顺序；主轨固定在最底部且不参与排序 */
-export function moveVideoTrack(data: TimelineNodeData, trackId: string, direction: -1 | 1): TimelineEditResult {
-  const videoTracks = data.tracks.filter((track) => track.kind === "video" && track.role === "overlay");
-  const index = videoTracks.findIndex((track) => track.id === trackId);
+/**
+ * 删除文本轨及其片段。文本轨没有音频/主轨语义，删除后可由撤销恢复；
+ * 视频/音频轨的删除不在本操作范围（时间线只允许删除文本轨）。
+ */
+export function removeTextTrack(data: TimelineNodeData, trackId: string): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  if (track.kind !== "text") return fail("track-kind");
+  return {
+    ok: true,
+    data: { ...data, tracks: data.tracks.filter((candidate) => candidate.id !== trackId) },
+  };
+}
+
+/** 调整可视覆盖层（视频覆盖轨 + 文本轨）相对顺序；主轨固定最底且不参与排序。 */
+export function moveOverlayTrack(
+  data: TimelineNodeData,
+  trackId: string,
+  direction: -1 | 1,
+): TimelineEditResult {
+  const overlayTracks = data.tracks.filter(
+    (track) => track.kind !== "audio" && !isPrimaryTrack(track),
+  );
+  const index = overlayTracks.findIndex((track) => track.id === trackId);
   if (index < 0) return fail("track-missing");
   const target = index + direction;
-  if (target < 0 || target >= videoTracks.length) return fail("track-missing");
-  const sourceTrack = videoTracks[index];
-  const targetTrack = videoTracks[target];
+  if (target < 0 || target >= overlayTracks.length) return fail("track-missing");
+  const sourceTrack = overlayTracks[index];
+  const targetTrack = overlayTracks[target];
   return {
     ok: true,
     data: {
@@ -623,17 +696,29 @@ function updateTrack(
 }
 
 export function setTrackVolume(data: TimelineNodeData, trackId: string, volume: number): TimelineEditResult {
-  return updateTrack(data, trackId, (track) => ({ ...track, volume: clamp(volume, 0, 1) }));
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  if (track.kind === "text") return fail("track-kind");
+  return updateTrack(data, trackId, (current) => (
+    current.kind === "text" ? current : { ...current, volume: clamp(volume, 0, 1) }
+  ));
 }
 
 export function setTrackMuted(data: TimelineNodeData, trackId: string, muted: boolean): TimelineEditResult {
-  return updateTrack(data, trackId, (track) => ({ ...track, muted }));
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  if (track.kind === "text") return fail("track-kind");
+  return updateTrack(data, trackId, (current) => (
+    current.kind === "text" ? current : { ...current, muted }
+  ));
 }
 
 export function setTrackHidden(data: TimelineNodeData, trackId: string, hidden: boolean): TimelineEditResult {
   const track = trackById(data, trackId);
-  if (!track || track.kind !== "video") return fail("track-missing");
-  return updateTrack(data, trackId, (current) => ({ ...current, hidden }));
+  if (!track || (track.kind !== "video" && track.kind !== "text")) return fail("track-missing");
+  return updateTrack(data, trackId, (current) => (
+    current.kind === "video" || current.kind === "text" ? { ...current, hidden } : current
+  ));
 }
 
 export function setTrackName(data: TimelineNodeData, trackId: string, name: string): TimelineEditResult {
@@ -648,6 +733,7 @@ export function setClipVolume(
 ): TimelineEditResult {
   const track = trackById(data, trackId);
   if (!track) return fail("track-missing");
+  if (track.kind === "text") return fail("track-kind");
   const volumeDb = clampClipVolumeDb(volume);
   const next = track.kind === "video"
     ? mapVisualClip(data, trackId, clipId, (clip) => ({
@@ -669,6 +755,7 @@ export function setClipMuted(
 ): TimelineEditResult {
   const track = trackById(data, trackId);
   if (!track) return fail("track-missing");
+  if (track.kind === "text") return fail("track-kind");
   const next = track.kind === "video"
     ? mapVisualClip(data, trackId, clipId, (clip) => ({ ...clip, muted }))
     : mapAudioClip(data, trackId, clipId, (clip) => ({ ...clip, muted }));
@@ -700,6 +787,7 @@ export function setClipRetime(
   if (!isTimelineClipRate(rate)) return fail("invalid-rate");
   const track = trackById(data, trackId);
   if (!track) return fail("track-missing");
+  if (track.kind === "text") return fail("track-kind");
   const clip = track.clips.find((candidate) => candidate.id === clipId);
   if (!clip) return fail("track-missing");
   const byId = sourceMap(data.sources);
@@ -775,7 +863,7 @@ export function setVisualClipProperties(
   const byTrack = new Map<string, Map<string, TimelineVisualClipUpdate>>();
   for (const update of updates) {
     const track = trackById(data, update.trackId);
-    if (!track || track.kind !== "video") return fail("track-missing");
+    if (!track || (track.kind !== "video" && track.kind !== "text")) return fail("track-missing");
     if (!track.clips.some((clip) => clip.id === update.clipId)) return fail("track-missing");
     const clips = byTrack.get(update.trackId) ?? new Map<string, TimelineVisualClipUpdate>();
     clips.set(update.clipId, update);
@@ -786,22 +874,22 @@ export function setVisualClipProperties(
     data: {
       ...data,
       tracks: data.tracks.map((track) => {
-        if (track.kind !== "video") return track;
+        if (track.kind !== "video" && track.kind !== "text") return track;
         const clips = byTrack.get(track.id);
         if (!clips) return track;
-        return {
-          ...track,
-          clips: track.clips.map((clip) => {
-            const update = clips.get(clip.id);
-            if (!update) return clip;
-            return {
-              ...clip,
-              transform: clampTimelineClipTransform(update.transform),
-              opacity: clamp(update.opacity, 0, 1),
-              blendMode: update.blendMode,
-            };
-          }),
+        const updateClip = <T extends TimelineVisualClip | TimelineTextClip>(clip: T): T => {
+          const update = clips.get(clip.id);
+          if (!update) return clip;
+          return {
+            ...clip,
+            transform: clampTimelineClipTransform(update.transform),
+            opacity: clamp(update.opacity, 0, 1),
+            blendMode: update.blendMode,
+          };
         };
+        return track.kind === "text"
+          ? { ...track, clips: track.clips.map(updateClip) }
+          : { ...track, clips: track.clips.map(updateClip) };
       }),
     },
   };
@@ -997,6 +1085,7 @@ export function addClip(
 ): TimelineEditResult<{ data: TimelineNodeData; clipId: string }> {
   const track = trackById(data, trackId);
   if (!track) return fail("track-missing");
+  if (track.kind === "text") return fail("track-kind");
   const source = sourceById(data, sourceId);
   if (!source) return fail("source-missing");
   if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
@@ -1070,6 +1159,250 @@ export function addClip(
   };
 }
 
+/** 新建文本片段：起点/时长按 tick 持久化，内容必须可提交。 */
+export function createTimelineTextClip(
+  text: string,
+  start: number,
+  duration: number,
+  style: TimelineTextStyle = createTimelineTextStyle(),
+): TimelineTextClip | null {
+  const normalized = normalizeTimelineText(text);
+  if (!isSubmittableTimelineText(normalized)) return null;
+  return {
+    id: createTimelineId(),
+    start,
+    duration,
+    text: normalized,
+    style,
+    transform: createTimelineClipTransform(),
+    opacity: 1,
+    blendMode: DEFAULT_TIMELINE_BLEND_MODE,
+  };
+}
+
+/**
+ * 添加默认文本：目标文本轨为空闲时插入；未指定轨时新建一条文本轨（覆盖层顶部）。
+ * 同轨重叠拒绝，不做顺延或挤占；轨道类型不符返回 `track-kind`。
+ */
+export function addTextClip(
+  data: TimelineNodeData,
+  playhead: number,
+  trackId: string | null = null,
+  text = "Text",
+): TimelineEditResult<{ data: TimelineNodeData; trackId: string; clipId: string }> {
+  if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
+  const requestedTick = quantizedTick(playhead, data.fps);
+  if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
+  const durationTicks = Math.max(
+    minClipTicks(data.fps),
+    timelineTicks(TIMELINE_DEFAULT_TEXT_DURATION),
+  );
+  if (!isSubmittableTimelineText(text)) return fail("text-empty");
+
+  let working = data;
+  let targetTrackId = trackId;
+  if (targetTrackId === null) {
+    const existing = data.tracks.find((track) => track.kind === "text");
+    if (existing) {
+      targetTrackId = existing.id;
+    } else {
+      const added = addTimelineTrack(working, "text");
+      if (!added.ok) return added;
+      working = added.data;
+      targetTrackId = [...working.tracks].reverse().find((track) => track.kind === "text")?.id ?? null;
+      if (!targetTrackId) return fail("track-missing");
+    }
+  }
+  const track = trackById(working, targetTrackId);
+  if (!track) return fail("track-missing");
+  if (track.kind !== "text") return fail("track-kind");
+  if (textClipsOverlap(track.clips, requestedTick, requestedTick + durationTicks)) {
+    return fail("overlap");
+  }
+  const clip = createTimelineTextClip(
+    text,
+    timelineSeconds(requestedTick),
+    timelineSeconds(durationTicks),
+    createTimelineTextStyle(working.height),
+  );
+  if (!clip) return fail("text-empty");
+  const clips = [...track.clips, clip].sort(
+    (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
+  );
+  return {
+    ok: true,
+    data: replaceTrack(working, track.id, { ...track, clips }),
+    trackId: track.id,
+    clipId: clip.id,
+  };
+}
+
+/**
+ * 修改文本内容与可选 ranges：规范化后必须可提交；不传 ranges 时按原有区间
+ * 做替换重定位（插入扩展、删除裁剪），再交给统一归一化。
+ */
+export function setTextClipContent(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  content: string,
+  ranges?: readonly TimelineTextRangeStyle[],
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "text") return fail("track-missing");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return fail("track-missing");
+  const text = normalizeTimelineText(content);
+  if (text.trim().length === 0) return fail("text-empty");
+  if (!isSubmittableTimelineText(text)) return fail("text-too-long");
+  const nextRanges = normalizeTimelineTextRanges(
+    text,
+    clip.style,
+    ranges ?? rebaseTimelineTextRanges(clip.text, text, clip.ranges),
+  );
+  const next = mapTextClip(data, trackId, clipId, (current) => {
+    const updated: TimelineTextClip = { ...current, text };
+    if (nextRanges.length > 0) updated.ranges = nextRanges;
+    else delete updated.ranges;
+    return updated;
+  });
+  return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+/** 修改块级样式；选区中与块级样式相同的覆盖会被归一化删除。 */
+export function setTextClipStyle(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  style: TimelineTextStyle,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "text") return fail("track-missing");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return fail("track-missing");
+  const ranges = normalizeTimelineTextRanges(clip.text, style, clip.ranges);
+  const next = mapTextClip(data, trackId, clipId, (current) => {
+    const updated: TimelineTextClip = { ...current, style };
+    if (ranges.length > 0) updated.ranges = ranges;
+    else delete updated.ranges;
+    return updated;
+  });
+  return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+/**
+ * 对 UTF-16 区间 [start, end) 应用样式覆盖；新样式覆盖区间内既有覆盖。
+ * 无选区（start === end）由调用方写块级样式，这里拒绝。
+ */
+export function setTextRangeStyle(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  start: number,
+  end: number,
+  patch: Partial<TimelineTextStyle>,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "text") return fail("track-missing");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return fail("track-missing");
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return fail("invalid-ranges");
+  const rangeStart = Math.max(0, Math.min(clip.text.length, Math.round(start)));
+  const rangeEnd = Math.max(0, Math.min(clip.text.length, Math.round(end)));
+  if (rangeEnd <= rangeStart) return fail("invalid-ranges");
+  const nextRanges = normalizeTimelineTextRanges(
+    clip.text,
+    clip.style,
+    composeTextSelectionRanges(clip, rangeStart, rangeEnd, patch),
+  );
+  const next = mapTextClip(data, trackId, clipId, (current) => {
+    const updated: TimelineTextClip = { ...current };
+    if (nextRanges.length > 0) updated.ranges = nextRanges;
+    else delete updated.ranges;
+    return updated;
+  });
+  return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+/** 区间替换/删除后重定位 ranges：公共前缀外的替换区按边界规则平移或裁剪。 */
+function rebaseTimelineTextRanges(
+  previousText: string,
+  nextText: string,
+  ranges: readonly TimelineTextRangeStyle[] | undefined,
+): TimelineTextRangeStyle[] {
+  if (!ranges || ranges.length === 0) return [];
+  let prefix = 0;
+  const maxPrefix = Math.min(previousText.length, nextText.length);
+  while (prefix < maxPrefix && previousText[prefix] === nextText[prefix]) prefix += 1;
+  let suffix = 0;
+  const maxSuffix = Math.min(previousText.length - prefix, nextText.length - prefix);
+  while (
+    suffix < maxSuffix
+    && previousText[previousText.length - 1 - suffix] === nextText[nextText.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const replacedStart = prefix;
+  const replacedEnd = previousText.length - suffix;
+  const insertedEnd = nextText.length - suffix;
+  const delta = nextText.length - previousText.length;
+  // 纯插入：插入点紧贴区间右边界时，插入字符继承左侧（区间内）样式，区间随之扩展。
+  const pureInsertion = replacedStart === replacedEnd && insertedEnd > replacedStart;
+  return ranges.map((range) => {
+    if (range.end <= replacedStart) {
+      if (pureInsertion && range.end === replacedStart && range.start < range.end) {
+        return { ...range, end: range.end + (insertedEnd - replacedStart) };
+      }
+      return { ...range };
+    }
+    if (range.start >= replacedEnd) {
+      return { ...range, start: range.start + delta, end: range.end + delta };
+    }
+    const start = range.start <= replacedStart ? range.start : replacedStart;
+    const end = range.end >= replacedEnd ? range.end + delta : insertedEnd;
+    return { ...range, start, end };
+  });
+}
+
+/** 把选区新样式与既有覆盖合成为按边界切分的规范区间。 */
+function composeTextSelectionRanges(
+  clip: TimelineTextClip,
+  selectionStart: number,
+  selectionEnd: number,
+  patch: Partial<TimelineTextStyle>,
+): TimelineTextRangeStyle[] {
+  const boundaries = new Set<number>([0, clip.text.length, selectionStart, selectionEnd]);
+  for (const range of clip.ranges ?? []) {
+    boundaries.add(Math.max(0, Math.min(clip.text.length, range.start)));
+    boundaries.add(Math.max(0, Math.min(clip.text.length, range.end)));
+  }
+  const ordered = [...boundaries].sort((a, b) => a - b);
+  const result: TimelineTextRangeStyle[] = [];
+  for (let index = 1; index < ordered.length; index += 1) {
+    const start = ordered[index - 1];
+    const end = ordered[index];
+    if (end <= start) continue;
+    const existing = (clip.ranges ?? []).find((range) => start >= range.start && start < range.end)?.style ?? {};
+    const selected = start >= selectionStart && end <= selectionEnd;
+    const effective = { ...clip.style, ...existing, ...(selected ? patch : {}) };
+    const diff = textStyleDiff(clip.style, effective);
+    if (Object.keys(diff).length === 0) continue;
+    result.push({ start, end, style: diff });
+  }
+  return result;
+}
+
+function textStyleDiff(
+  base: TimelineTextStyle,
+  style: TimelineTextStyle,
+): Partial<TimelineTextStyle> {
+  const diff: Partial<TimelineTextStyle> = {};
+  for (const key of Object.keys(base) as (keyof TimelineTextStyle)[]) {
+    if (base[key] !== style[key]) Object.assign(diff, { [key]: style[key] });
+  }
+  return diff;
+}
+
 /**
  * 已有片段跨轨移动：只接受同类轨道。主轨按插入下标重排并补空；覆盖轨按绝对起点插入，
  * 未给显式落点时沿用片段原起点。音频按目标轨绝对起点移动并保留空隙。
@@ -1081,7 +1414,8 @@ export function moveClipToTrack(
   targetTrackId: string,
   placement:
     | { kind: "video"; targetIndex: number; start?: number }
-    | { kind: "audio"; start: number },
+    | { kind: "audio"; start: number }
+    | { kind: "text"; start: number },
 ): TimelineEditResult {
   const sourceTrack = trackById(data, sourceTrackId);
   const targetTrack = trackById(data, targetTrackId);
@@ -1121,6 +1455,34 @@ export function moveClipToTrack(
       next = replaceTrack(next, targetTrackId, { ...targetTrack, clips });
     }
     return { ok: true, data: pruneEmptyTracks(next) };
+  }
+
+  if (sourceTrack.kind === "text" && targetTrack.kind === "text") {
+    if (placement.kind !== "text") return fail("track-kind");
+    const textClip = sourceTrack.clips.find((candidate) => candidate.id === clipId);
+    if (!textClip) return fail("track-missing");
+    if (sourceTrack.id === targetTrack.id) return { ok: true, data };
+    if (!Number.isFinite(placement.start)) return fail("invalid-time");
+    const startTick = quantizedTick(placement.start, data.fps);
+    if (startTick < 0) return fail("invalid-time");
+    const durationTicks = timelineTicks(textClip.duration);
+    if (textClipsOverlap(targetTrack.clips, startTick, startTick + durationTicks)) {
+      return fail("overlap");
+    }
+    const nextSource = filterTrackClips(sourceTrack, (candidate) => candidate.id !== clipId);
+    const moved: TimelineTextClip = { ...textClip, start: timelineSeconds(startTick) };
+    const clips = [...targetTrack.clips, moved].sort(
+      (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
+    );
+    return {
+      ok: true,
+      data: pruneEmptyTracks(
+        replaceTrack(replaceTrack(data, sourceTrackId, nextSource), targetTrackId, {
+          ...targetTrack,
+          clips,
+        }),
+      ),
+    };
   }
 
   if (sourceTrack.kind === "audio" && targetTrack.kind === "audio") {
@@ -1167,7 +1529,7 @@ export function moveClipsToTrack(
 ): TimelineEditResult {
   if (refs.length === 0) return { ok: true, data };
   const seen = new Set<string>();
-  const members: Array<{ ref: TimelineClipRef; track: TimelineTrack; clip: TimelineClip }> = [];
+  const members: Array<{ ref: TimelineClipRef; track: TimelineTrack; clip: TimelineAnyClip }> = [];
   for (const ref of refs) {
     const key = `${ref.trackId}\u0000${ref.clipId}`;
     if (seen.has(key)) continue;
@@ -1184,18 +1546,49 @@ export function moveClipsToTrack(
   const firstTrack = members[0].track;
   const kind = firstTrack.kind;
   const isVideo = kind === "video";
+  const isText = kind === "text";
   if (targetTrack.kind !== kind) return fail("track-kind");
   if (members.some((member) => member.track.kind !== kind)) return fail("track-kind");
-  if (placement.kind !== (isVideo ? "video" : "audio")) return fail("track-kind");
+  if (placement.kind !== (isVideo ? "video" : isText ? "text" : "audio")) {
+    return fail("track-kind");
+  }
 
   const byId = sourceMap(data.sources);
   const anchor = members[0];
+  const durationOf = (clip: TimelineAnyClip): number | null => {
+    if (!("sourceId" in clip)) return timelineTicks(clip.duration);
+    const source = byId.get(clip.sourceId);
+    if (!source) return null;
+    if (isVideo ? source.kind === "audio" : !isAudibleSource(source)) return null;
+    return clipDurationTicks(clip, source);
+  };
   for (const member of members) {
-    const source = byId.get(member.clip.sourceId);
-    if (!source) return fail("source-missing");
-    if (isVideo ? source.kind === "audio" : !isAudibleSource(source)) return fail("source-missing");
-    if (clipDurationTicks(member.clip, source) < 1) return fail("too-short");
+    const duration = durationOf(member.clip);
+    if (duration === null) return fail("source-missing");
+    if (duration < 1) return fail("too-short");
   }
+  const overlapOf = (
+    clips: readonly TimelineAnyClip[],
+    startTick: number,
+    endTick: number,
+    excludeClipId?: string,
+    placedStarts?: ReadonlyMap<string, number>,
+  ): boolean => isText
+    ? textClipsOverlap(
+        clips as readonly TimelineTextClip[],
+        startTick,
+        endTick,
+        excludeClipId,
+        placedStarts,
+      )
+    : clipsOverlap(
+        clips as readonly TimelineClip[],
+        byId,
+        startTick,
+        endTick,
+        excludeClipId,
+        placedStarts,
+      );
 
   // 同轨移动保持既有单轨语义：主轨走索引换位，覆盖轨/音频走帧位移。
   if (members.every((member) => member.ref.trackId === targetTrackId)) {
@@ -1241,15 +1634,14 @@ export function moveClipsToTrack(
       members.map((member, index) => [member.ref.clipId, targetTicks[index]]),
     );
     for (const [index, member] of members.entries()) {
-      const durationTicks = clipDurationTicks(member.clip, byId.get(member.clip.sourceId)!);
+      const durationTicks = durationOf(member.clip)!;
       const otherMoving = members
         .filter((candidate) => candidate.ref.clipId !== member.ref.clipId)
         .map((candidate) => candidate.clip);
       const start = targetTicks[index];
-      if (clipsOverlap(existing, byId, start, start + durationTicks)) return fail("overlap");
-      if (clipsOverlap(
+      if (overlapOf(existing, start, start + durationTicks)) return fail("overlap");
+      if (overlapOf(
         otherMoving,
-        byId,
         start,
         start + durationTicks,
         undefined,
@@ -1315,6 +1707,16 @@ export function moveClipsToTrack(
       (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
     );
     next = replaceTrack(next, targetTrackId, { ...currentTarget, clips });
+  } else if (isText && currentTarget.kind === "text") {
+    if (placement.kind !== "text") return fail("track-kind");
+    const moved = members.map((member, index) => ({
+      ...(member.clip as TimelineTextClip),
+      start: timelineSeconds(targetTicks[index]),
+    }));
+    const clips = [...currentTarget.clips, ...moved].sort(
+      (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
+    );
+    next = replaceTrack(next, targetTrackId, { ...currentTarget, clips });
   } else {
     return fail("track-kind");
   }
@@ -1323,7 +1725,7 @@ export function moveClipsToTrack(
 
 interface MoveGroupMember {
   ref: TimelineClipRef;
-  clip: TimelineClip;
+  clip: TimelineAnyClip;
   durationTicks: number;
   startTick: number;
   section: TimelineTrackKind;
@@ -1368,12 +1770,17 @@ export function moveMoveGroup(
     const track = trackById(data, ref.trackId);
     const clip = track?.clips.find((candidate) => candidate.id === ref.clipId);
     if (!track || !clip) return fail("track-missing");
-    const source = byId.get(clip.sourceId);
-    if (!source) return fail("source-missing");
-    if (track.kind === "video" ? source.kind === "audio" : !isAudibleSource(source)) {
-      return fail("source-missing");
+    let durationTicks: number;
+    if (track.kind === "text") {
+      durationTicks = timelineTicks((clip as TimelineTextClip).duration);
+    } else {
+      const source = byId.get((clip as TimelineClip).sourceId);
+      if (!source) return fail("source-missing");
+      if (track.kind === "video" ? source.kind === "audio" : !isAudibleSource(source)) {
+        return fail("source-missing");
+      }
+      durationTicks = clipDurationTicks(clip as TimelineClip, source);
     }
-    const durationTicks = clipDurationTicks(clip, source);
     if (durationTicks < 1) return fail("too-short");
     const displayIndex = displayIndexOf.get(track.id);
     if (displayIndex === undefined) return fail("track-missing");
@@ -1555,12 +1962,35 @@ export function moveMoveGroup(
       const placedStarts = new Map(
         indices.map((candidate) => [members[candidate].ref.clipId, starts[candidate]]),
       );
-      if (clipsOverlap(
-        track.clips.filter((clip) => !indices.some((candidate) => members[candidate].ref.clipId === clip.id)),
-        byId, start, start + member.durationTicks,
-      )) return fail("overlap");
-      if (clipsOverlap(otherMembers.map((item) => item.clip), byId,
-        start, start + member.durationTicks, undefined, placedStarts)) return fail("overlap");
+      const remaining = track.clips.filter(
+        (clip) => !indices.some((candidate) => members[candidate].ref.clipId === clip.id),
+      );
+      const overlap = (clips: readonly TimelineAnyClip[]): boolean => member.section === "text"
+        ? textClipsOverlap(clips as readonly TimelineTextClip[], start, start + member.durationTicks)
+        : clipsOverlap(
+            clips as readonly TimelineClip[],
+            byId,
+            start,
+            start + member.durationTicks,
+          );
+      if (overlap(remaining)) return fail("overlap");
+      const movingOverlap = member.section === "text"
+        ? textClipsOverlap(
+            otherMembers.map((item) => item.clip) as readonly TimelineTextClip[],
+            start,
+            start + member.durationTicks,
+            undefined,
+            placedStarts,
+          )
+        : clipsOverlap(
+            otherMembers.map((item) => item.clip) as readonly TimelineClip[],
+            byId,
+            start,
+            start + member.durationTicks,
+            undefined,
+            placedStarts,
+          );
+      if (movingOverlap) return fail("overlap");
     }
   }
 
@@ -1576,7 +2006,7 @@ export function moveMoveGroup(
     if (!track) return fail("track-missing");
     document = replaceTrack(document, trackId, filterTrackClips(track, (clip) => !ids.has(clip.id)));
   }
-  const inserted = new Map<string, Array<{ clip: TimelineClip; start: number; durationTicks: number }>>();
+  const inserted = new Map<string, Array<{ clip: TimelineAnyClip; start: number; durationTicks: number }>>();
   for (const [index, member] of members.entries()) {
     const trackId = targetByMember[index]!;
     const list = inserted.get(trackId) ?? [];
@@ -1611,10 +2041,19 @@ export function moveMoveGroup(
         });
         document = replaceTrack(document, trackId, { ...videoTrack, clips });
       }
+    } else if (track.kind === "audio") {
+      const clips = [
+        ...track.clips,
+        ...list.map(({ clip, start }) => ({ ...(clip as TimelineAudioClip), start: timelineSeconds(start) })),
+      ].sort((a, b) => timelineTicks(a.start) - timelineTicks(b.start));
+      document = replaceTrack(document, trackId, { ...track, clips });
     } else {
       const clips = [
-        ...(track.clips as TimelineAudioClip[]),
-        ...list.map(({ clip, start }) => ({ ...(clip as TimelineAudioClip), start: timelineSeconds(start) })),
+        ...track.clips,
+        ...list.map(({ clip, start }) => ({
+          ...(clip as unknown as TimelineTextClip),
+          start: timelineSeconds(start),
+        })),
       ].sort((a, b) => timelineTicks(a.start) - timelineTicks(b.start));
       document = replaceTrack(document, trackId, { ...track, clips });
     }
@@ -1650,12 +2089,38 @@ export function moveClip(
   if (track.kind === "video" && isPrimaryTrack(track)) return fail("track-kind");
   const clip = track.clips.find((candidate) => candidate.id === clipId);
   if (!clip) return fail("track-missing");
-  const source = sourceById(data, clip.sourceId);
+
+  if (track.kind === "text") {
+    const textClip = clip as TimelineTextClip;
+    const durationTicks = timelineTicks(textClip.duration);
+    const requested = quantizedTick(nextStart, data.fps);
+    if (!Number.isFinite(requested) || requested < 0) return fail("invalid-time");
+    if (textClipsOverlap(track.clips, requested, requested + durationTicks, clipId)) {
+      return fail("overlap");
+    }
+    const next = mapTextClip(data, trackId, clipId, (current) => ({
+      ...current,
+      start: timelineSeconds(requested),
+    }));
+    if (!next) return fail("track-missing");
+    const moved = trackById(next, trackId);
+    if (moved?.kind === "text") {
+      const sorted = [...moved.clips].sort(
+        (a, b) => timelineTicks(a.start) - timelineTicks(b.start),
+      );
+      const reordered = sorted.some((candidate, index) => candidate !== moved.clips[index]);
+      if (reordered) return { ok: true, data: replaceTrack(next, trackId, { ...moved, clips: sorted }) };
+    }
+    return { ok: true, data: next };
+  }
+
+  const sourceClip = clip as TimelineClip;
+  const source = sourceById(data, sourceClip.sourceId);
   if (!source) return fail("source-missing");
   if (track.kind === "video" ? source.kind === "audio" : !isAudibleSource(source)) {
     return fail("source-missing");
   }
-  const durationTicks = clipDurationTicks(clip, source);
+  const durationTicks = clipDurationTicks(sourceClip, source);
   const requested = quantizedTick(nextStart, data.fps);
   if (!Number.isFinite(requested) || requested < 0) return fail("invalid-time");
   if (clipsOverlap(track.clips, sourceMap(data.sources), requested, requested + durationTicks, clipId)) {
@@ -1733,6 +2198,42 @@ export function trimClip(
   // 指针未移动时不重写源边界：rate ≠ 1 的派生时长与源跨度不是严格互逆，
   // 用「当前时长 × rate」回写可能产生 ±1 tick 的位移（规则 4.2 的容差只允许出现在真实拖动中）。
   if (deltaTicks === 0) return { ok: true, data };
+
+  if (track.kind === "text") {
+    const clip = track.clips.find((candidate) => candidate.id === clipId);
+    if (!clip) return fail("track-missing");
+    const startTick = timelineTicks(clip.start);
+    const endTick = startTick + timelineTicks(clip.duration);
+    if (edge === "left") {
+      const previousEnd = track.clips.reduce((end, candidate) => {
+        if (candidate.id === clipId) return end;
+        const candidateEnd = timelineTicks(candidate.start) + timelineTicks(candidate.duration);
+        return candidateEnd <= startTick ? Math.max(end, candidateEnd) : end;
+      }, 0);
+      if (endTick - minTicks < previousEnd) return fail("too-short");
+      const nextStart = clamp(startTick + deltaTicks, previousEnd, endTick - minTicks);
+      if (nextStart === startTick) return { ok: true, data };
+      const next = mapTextClip(data, trackId, clipId, (current) => ({
+        ...current,
+        start: timelineSeconds(nextStart),
+        duration: timelineSeconds(endTick - nextStart),
+      }));
+      return next ? { ok: true, data: next } : fail("track-missing");
+    }
+    const nextStart = track.clips.reduce((start, candidate) => {
+      if (candidate.id === clipId) return start;
+      const candidateStart = timelineTicks(candidate.start);
+      return candidateStart >= endTick ? Math.min(start, candidateStart) : start;
+    }, Number.POSITIVE_INFINITY);
+    const nextEnd = Math.min(endTick + deltaTicks, nextStart);
+    if (nextEnd === endTick) return { ok: true, data };
+    if (nextEnd - startTick < minTicks) return fail("too-short");
+    const next = mapTextClip(data, trackId, clipId, (current) => ({
+      ...current,
+      duration: timelineSeconds(nextEnd - startTick),
+    }));
+    return next ? { ok: true, data: next } : fail("track-missing");
+  }
 
   if (track.kind === "video") {
     const clip = track.clips.find((candidate) => candidate.id === clipId);
@@ -1914,6 +2415,26 @@ export function splitClip(
   const minTicks = minClipTicks(data.fps);
   const splitTick = quantizedTick(playhead, data.fps);
 
+  if (track.kind === "text") {
+    const clip = track.clips[index];
+    const startTick = timelineTicks(clip.start);
+    const endTick = startTick + timelineTicks(clip.duration);
+    if (splitTick <= startTick || splitTick >= endTick) return fail("invalid-time");
+    const frontTicks = splitTick - startTick;
+    const rearTicks = endTick - splitTick;
+    if (frontTicks < minTicks || rearTicks < minTicks) return fail("too-short");
+    const front: TimelineTextClip = { ...clip, duration: timelineSeconds(frontTicks) };
+    const rear: TimelineTextClip = {
+      ...clip,
+      id: createTimelineId(),
+      start: timelineSeconds(splitTick),
+      duration: timelineSeconds(rearTicks),
+    };
+    const clips = [...track.clips];
+    clips.splice(index, 1, front, rear);
+    return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
+  }
+
   if (track.kind === "video") {
     const clip = track.clips[index];
     const source = sourceById(data, clip.sourceId);
@@ -2029,6 +2550,11 @@ function cutClipToPlayhead(
     if (!layout) return fail("source-missing");
     startTick = layout.startTick;
     endTick = layout.endTick;
+  } else if (track.kind === "text") {
+    const clip = track.clips.find((candidate) => candidate.id === clipId);
+    if (!clip) return fail("track-missing");
+    startTick = timelineTicks(clip.start);
+    endTick = startTick + timelineTicks(clip.duration);
   } else {
     const clip = track.clips.find((candidate) => candidate.id === clipId);
     if (!clip) return fail("track-missing");
@@ -2168,6 +2694,29 @@ export function moveClips(
   if (!track) return fail("track-missing");
   const sources = sourceMap(data.sources);
   if (track.kind === "video" && isPrimaryTrack(track)) return fail("track-kind");
+
+  if (track.kind === "text") {
+    const moving = track.clips.filter((clip) => selectedIds.has(clip.id));
+    const movingIds = new Set(moving.map((clip) => clip.id));
+    const staticClips = track.clips.filter((clip) => !movingIds.has(clip.id));
+    const starts = new Map<string, number>();
+    for (const clip of moving) {
+      const nextStart = timelineTicks(clip.start) + deltaTicks;
+      if (nextStart < 0) return fail("invalid-time");
+      if (textClipsOverlap(
+        staticClips,
+        nextStart,
+        nextStart + timelineTicks(clip.duration),
+      )) return fail("overlap");
+      starts.set(clip.id, nextStart);
+    }
+    const clips = track.clips.map((clip) => {
+      const nextStart = starts.get(clip.id);
+      return nextStart === undefined ? clip : { ...clip, start: timelineSeconds(nextStart) };
+    }).sort((a, b) => timelineTicks(a.start) - timelineTicks(b.start));
+    return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
+  }
+
   const moving = track.clips.filter((clip) => selectedIds.has(clip.id));
   const starts = new Map<string, number>();
   for (const clip of moving) {
@@ -2200,11 +2749,79 @@ export function moveClips(
   };
 }
 
+/** 行内整组移动的提交参数：非主轨成员统一位移，主轨成员按插入下标换位。 */
+export interface TimelineRowGroupMove {
+  /** 非主轨成员的统一时间位移（tick）。 */
+  readonly deltaTicks: number;
+  /** 每个包含选中片段的主视频轨都必须给出目标插入下标。 */
+  readonly primaryTargets: readonly { trackId: string; targetIndex: number }[];
+}
+
+/**
+ * 行内整组移动（多选 Spec 2.3 / R7）：选区可以横跨文本、视频、音频轨道。
+ * - 非主轨成员按同一帧位移平移，逐轨复用 `moveClips` 的重叠/下界校验；
+ * - 主轨成员以调用方按邻段中点解析出的插入下标换位并 reflow，序列不变量不变；
+ * - 任一轨校验失败整组零提交，成功时只返回一份最终文档。
+ *
+ * 跨轨成员的相对时间偏移由统一位移保持一致；主轨成员的最终位置由序列
+ * 顺序决定，不能按时间平移。
+ */
+export function moveRowGroup(
+  data: TimelineNodeData,
+  refs: readonly TimelineClipRef[],
+  move: TimelineRowGroupMove,
+): TimelineEditResult {
+  if (refs.length === 0) return { ok: true, data };
+  if (!Number.isInteger(move.deltaTicks)) return fail("invalid-time");
+  const grouped = new Map<string, Set<string>>();
+  for (const ref of refs) {
+    const track = trackById(data, ref.trackId);
+    if (!track || !track.clips.some((clip) => clip.id === ref.clipId)) {
+      return fail("track-missing");
+    }
+    const ids = grouped.get(ref.trackId) ?? new Set<string>();
+    ids.add(ref.clipId);
+    grouped.set(ref.trackId, ids);
+  }
+  const targets = new Map<string, number>();
+  for (const target of move.primaryTargets) {
+    if (targets.has(target.trackId)) return fail("invalid-time");
+    targets.set(target.trackId, target.targetIndex);
+  }
+  for (const trackId of targets.keys()) {
+    if (!grouped.has(trackId)) return fail("track-missing");
+  }
+  let next = data;
+  for (const [trackId, ids] of grouped) {
+    const track = trackById(next, trackId);
+    if (!track) return fail("track-missing");
+    const trackRefs = [...ids].map((clipId) => ({ trackId, clipId }));
+    const targetIndex = targets.get(trackId);
+    if (track.kind === "video" && isPrimaryTrack(track)) {
+      // 主轨片段不能按时间平移，必须由调用方给出插入下标。
+      if (targetIndex === undefined) return fail("track-kind");
+      const result = moveClipsToIndex(next, trackRefs, targetIndex);
+      if (!result.ok) return result;
+      next = result.data;
+      continue;
+    }
+    if (targetIndex !== undefined) return fail("track-kind");
+    const result = moveClips(next, trackRefs, move.deltaTicks);
+    if (!result.ok) return result;
+    next = result.data;
+  }
+  return { ok: true, data: next };
+}
+
 /** 移出素材箱：同时删除所有引用该素材的片段；主轨自动补空，空覆盖轨自动删除 */
 export function removeSource(data: TimelineNodeData, sourceId: string): TimelineNodeData {
   const byId = sourceMap(data.sources);
   const tracks = data.tracks.map((track) => {
-    const filtered = filterTrackClips(track, (clip) => clip.sourceId !== sourceId);
+    if (track.kind === "text") return track;
+    const filtered = filterTrackClips(
+      track,
+      (clip) => (clip as TimelineClip).sourceId !== sourceId,
+    );
     return track.kind === "video" && isPrimaryTrack(track)
       ? reflowPrimaryTrack(filtered as TimelineVideoTrack, byId)
       : filtered;

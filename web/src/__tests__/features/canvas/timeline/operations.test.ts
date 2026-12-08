@@ -8,6 +8,7 @@ import {
   sourceMap,
   TIMELINE_MAX_CLIPS,
   TIMELINE_TICKS_PER_SECOND,
+  type TimelineClip,
   type TimelineClipLayout,
   type TimelineNodeData,
   trackClipLayouts,
@@ -32,7 +33,7 @@ import {
   moveClipToIndex,
   moveClipToTrack,
   moveMoveGroup,
-  moveVideoTrack,
+  moveOverlayTrack,
   primaryTrackTargetIndex,
   removeSource,
   setClipMuted,
@@ -95,8 +96,10 @@ function trackOf(data: TimelineNodeData, trackId: string) {
   return track;
 }
 
-function clipsOf(data: TimelineNodeData, trackId: string) {
-  return trackOf(data, trackId).clips;
+function clipsOf(data: TimelineNodeData, trackId: string): TimelineClip[] {
+  const track = trackOf(data, trackId);
+  if (track.kind === "text") throw new Error("source clip track missing");
+  return track.clips;
 }
 
 function visualClipsOf(data: TimelineNodeData, trackId: string) {
@@ -112,7 +115,10 @@ function audioClipsOf(data: TimelineNodeData, trackId: string) {
 }
 
 function layoutsOf(data: TimelineNodeData, trackId: string): TimelineClipLayout[] {
-  return trackClipLayouts(trackOf(data, trackId), sourceMap(data.sources));
+  const track = trackOf(data, trackId);
+  if (track.kind === "video") return trackClipLayouts(track, sourceMap(data.sources));
+  if (track.kind === "audio") return trackClipLayouts(track, sourceMap(data.sources));
+  throw new Error("source clip track missing");
 }
 
 function startSeconds(data: TimelineNodeData, trackId: string): number[] {
@@ -1046,8 +1052,8 @@ describe("轨道操作", () => {
     const second = expectOk(addTimelineTrack(base, "video"));
     const [first, third, audio] = second.data.tracks;
     expect(second.data.tracks.map((track) => track.id)).toEqual([first.id, third.id, audio.id]);
-    expect(moveVideoTrack(second.data, first.id, -1)).toEqual({ ok: false, reason: "track-missing" });
-    expect(moveVideoTrack(second.data, third.id, -1)).toEqual({ ok: false, reason: "track-missing" });
+    expect(moveOverlayTrack(second.data, first.id, -1)).toEqual({ ok: false, reason: "track-missing" });
+    expect(moveOverlayTrack(second.data, third.id, -1)).toEqual({ ok: false, reason: "track-missing" });
   });
 });
 
@@ -1065,10 +1071,11 @@ describe("添加素材并放置片段", () => {
     expect(placed.data.sources[0].id).toBe(placed.sourceId);
     const track = placed.data.tracks.find((candidate) => candidate.id === placed.trackId);
     expect(track?.kind).toBe("video");
-    expect(track?.clips).toHaveLength(1);
-    expect(track?.clips[0].id).toBe(placed.clipId);
-    expect(track?.clips[0].sourceId).toBe(placed.sourceId);
-    expect(track?.clips[0].start).toBe(0);
+    if (track?.kind !== "video") throw new Error("video track missing");
+    expect(track.clips).toHaveLength(1);
+    expect(track.clips[0].id).toBe(placed.clipId);
+    expect(track.clips[0].sourceId).toBe(placed.sourceId);
+    expect(track.clips[0].start).toBe(0);
     expectValid(placed.data);
   });
 
@@ -2311,7 +2318,8 @@ describe("视频轨可见性编辑", () => {
     const hidden = expectOk(setTrackHidden(configured.data, configured.videoTrackId, true));
     const track = hidden.data.tracks[0];
     expect(track.kind).toBe("video");
-    expect(track.kind === "video" && track.hidden).toBe(true);
+    if (track.kind !== "video") throw new Error("video track missing");
+    expect(track.hidden).toBe(true);
     expect(track.volume).toBe(1);
     expect(track.muted).toBe(false);
     expectValid(hidden.data);
