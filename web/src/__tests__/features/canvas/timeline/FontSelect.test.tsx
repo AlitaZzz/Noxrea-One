@@ -117,7 +117,7 @@ describe("时间线字体选择器预览", () => {
     openFontSelect();
 
     expect(screen.getAllByRole("option")).toHaveLength(40);
-    // 菜单贴着字段弹出，而不是 Radix 默认的 item-aligned（选中项对齐触发器）。
+    // SelectContent 默认 popper：菜单贴着字段弹出，而不是 item-aligned（选中项对齐触发器）。
     expect(document.querySelector('[data-slot="select-content"]')).toHaveAttribute(
       "data-align-trigger",
       "false",

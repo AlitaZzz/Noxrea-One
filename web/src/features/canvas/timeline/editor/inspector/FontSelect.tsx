@@ -180,11 +180,10 @@ export function TextFontSelect({ value, disabled, onChange }: TextFontSelectProp
         {/* 触发器只显示名称；不把选项里的目标字体样本带进值节点。 */}
         <SelectValue>{selectedLabel}</SelectValue>
       </SelectTrigger>
-      {/* position="popper" 让菜单贴着字体字段下方弹出，而不是 Radix 默认的
-          item-aligned（把选中项对齐到触发器、菜单覆盖触发器上下方）。
-          空间不足时由 Radix 自动翻转到上方。限高让首屏只出现少量选项，
-          避免一次触发过多可见行预览；Radix 的 max-height 是内联样式，必须用 style 覆盖。 */}
-      <SelectContent position="popper" style={{ maxHeight: "20rem" }}>
+      {/* 菜单沿用 SelectContent 默认的 popper 定位，贴着字段下方弹出。
+          限高让首屏只出现少量选项，避免一次触发过多可见行预览；
+          Radix 的 max-height 是内联样式，必须用 style 覆盖。 */}
+      <SelectContent style={{ maxHeight: "20rem" }}>
         <FontPreviewObserverProvider>
           {FONT_GROUPS.map((group) => (
             <SelectGroup key={group.category}>

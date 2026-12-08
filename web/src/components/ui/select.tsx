@@ -61,7 +61,9 @@ function SelectTrigger({
 function SelectContent({
   className,
   children,
-  position = "item-aligned",
+  // 默认贴着触发器下方弹出（与字体选择器一致），不再覆盖触发器；
+  // 空间不足时由 Radix 自动翻转到上方。
+  position = "popper",
   align = "center",
   style,
   ...props

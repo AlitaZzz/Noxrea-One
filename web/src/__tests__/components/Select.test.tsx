@@ -31,6 +31,24 @@ describe("Select", () => {
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("ark");
   });
 
+  it("defaults to popper placement so the menu opens below the trigger", () => {
+    render(
+      <Select defaultValue="openai">
+        <SelectTrigger aria-label="Protocol"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="openai">OpenAI</SelectItem></SelectContent>
+      </Select>,
+    );
+
+    const trigger = screen.getByRole("combobox");
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+    fireEvent.click(trigger);
+    expect(document.querySelector('[data-slot="select-content"]')).toHaveAttribute(
+      "data-align-trigger",
+      "false",
+    );
+    expect(document.querySelector("[data-position]")).toHaveAttribute("data-position", "popper");
+  });
+
   it("supports disabled options and a placeholder", () => {
     render(
       <Select>
