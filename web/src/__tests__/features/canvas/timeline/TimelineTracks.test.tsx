@@ -24,12 +24,11 @@ import {
   TIMELINE_TRACK_HEIGHT,
   TIMELINE_TRACK_INSET_Y,
   TIMELINE_TRACK_ROW_HEIGHT,
-  timelineClipTop,
 } from "@/features/canvas/timeline/editor/geometry";
 import {
-  endTimelineSourceDrag,
-  writeTimelineSourceDrag,
-} from "@/features/canvas/timeline/editor/source-drag";
+  endTimelineDrag,
+  writeTimelineDrag,
+} from "@/features/canvas/timeline/editor/timeline-drag";
 import {
   TimelineTracks,
   type TimelineTracksProps,
@@ -47,6 +46,7 @@ import {
 import type { TimelineEditResult } from "@/features/canvas/timeline/operations";
 import {
   addClip,
+  addTextClip,
   addTimelineTrack,
   createTimelineSource,
   ensureTimelineSource,
@@ -163,7 +163,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   // 只按本用例建立的 token 清理，验证会话清理始终归起拖方所有
-  for (const token of activeDragTokens) endTimelineSourceDrag(token);
+  for (const token of activeDragTokens) endTimelineDrag(token);
   activeDragTokens.length = 0;
   vi.unstubAllGlobals();
   resolvedMedia.useResolvedMedia.mockClear();
@@ -383,13 +383,18 @@ const LANE_VIEWPORT_RECT = { left: 0, top: 0, width: 1000, height: 400 } as cons
  * jsdom 无布局：按 DOM 视觉顺序给每个轨道行写入固定矩形（跨轨纵向命中用），
  * 并给泳道横向可视区与轨道区纵向可视区写入矩形（双轴命中用）。
  */
+function rowHeightPx(row: HTMLElement): number {
+  const height = Number.parseFloat(row.style.height);
+  return Number.isFinite(height) ? height : TIMELINE_TRACK_ROW_HEIGHT;
+}
+
 function stubTrackRows(container: HTMLElement): HTMLElement[] {
   const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-track-id]"));
-  rows.forEach((row, index) => {
-    stubElementRect(row, {
-      top: index * TIMELINE_TRACK_ROW_HEIGHT,
-      height: TIMELINE_TRACK_ROW_HEIGHT,
-    });
+  let top = 0;
+  rows.forEach((row) => {
+    const height = rowHeightPx(row);
+    stubElementRect(row, { top, height });
+    top += height;
   });
   const rowsViewport = container.querySelector<HTMLElement>(".overflow-y-auto");
   if (rowsViewport) stubElementRect(rowsViewport, ROWS_VIEWPORT_RECT);
@@ -402,7 +407,27 @@ function rowCenterY(container: HTMLElement, trackId: string): number {
   const rows = stubTrackRows(container);
   const index = rows.findIndex((row) => row.dataset.trackId === trackId);
   if (index < 0) throw new Error("目标轨道行未渲染");
-  return index * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_ROW_HEIGHT / 2;
+  let top = 0;
+  for (let rowIndex = 0; rowIndex < index; rowIndex += 1) {
+    top += rowHeightPx(rows[rowIndex]);
+  }
+  return top + rowHeightPx(rows[index]) / 2;
+}
+
+/** 按渲染行盒高累加的片段顶（jsdom 无布局，行高来自行内样式）。 */
+function renderedClipTop(container: HTMLElement, rowIndex: number): number {
+  const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-track-id]"));
+  let top = 0;
+  for (let index = 0; index < rowIndex; index += 1) {
+    top += rows[index] ? rowHeightPx(rows[index]) : 0;
+  }
+  return top + TIMELINE_TRACK_INSET_Y;
+}
+
+/** 全部轨道行盒高之和：新建轨插入线贴内容底部。 */
+function renderedRowsHeight(container: HTMLElement): number {
+  return Array.from(container.querySelectorAll<HTMLElement>("[data-track-id]"))
+    .reduce((sum, row) => sum + rowHeightPx(row), 0);
 }
 
 /** 两视频轨 + 两音频轨（数据顺序 video1/audio1/video2/audio2，视觉行 video2/video1/audio1/audio2） */
@@ -562,6 +587,7 @@ function renderTracks(
     onSelectClip: vi.fn(),
     onSelectClips: vi.fn(),
     onSelectTrack: vi.fn(),
+    onEditText: vi.fn(),
     onSeekBegin: vi.fn(),
     onSeekPreview: vi.fn(),
     onSeekCommit: vi.fn(),
@@ -584,6 +610,7 @@ function renderTracks(
     onSetTrackMuted: vi.fn(),
     onSetTrackHidden: vi.fn(),
     onDropSource: vi.fn(),
+    onDropText: vi.fn(),
     canUndo: false,
     canRedo: false,
     onUndo: vi.fn(),
@@ -696,22 +723,70 @@ describe("时间线模型修订：轨道 UI", () => {
     expect(overlayHead.querySelector("[data-primary-track-marker]")).toBeNull();
   });
 
-  it("轨道头单元格与轨道行同为 70px 等高行盒，常态为 Card 底色，无行间隙", () => {
+  it("视频/音频轨道头单元格与轨道行同为 70px 等高行盒，常态为 Card 底色，无行间隙", () => {
     const configured = twoVideoTwoAudioTracks(2);
     const view = renderTracks(configured.data);
     const headCells = Array.from(view.container.querySelectorAll<HTMLElement>("[data-track-head]"));
     const rows = Array.from(view.container.querySelectorAll<HTMLElement>("[data-track-id]"));
     expect(headCells.length).toBeGreaterThan(0);
     expect(headCells).toHaveLength(rows.length);
-    const height = `${TIMELINE_TRACK_ROW_HEIGHT}px`;
+    // 可视顺序 video2/video1/audio1/audio2：视频行 70px，音频行 56px（50px 片段 + 上下 3px）
+    expect(rows.map((row) => row.style.height)).toEqual([
+      `${TIMELINE_TRACK_ROW_HEIGHT}px`,
+      `${TIMELINE_TRACK_ROW_HEIGHT}px`,
+      "56px",
+      "56px",
+    ]);
     headCells.forEach((head, index) => {
-      expect(head.style.height).toBe(height);
+      expect(head.style.height).toBe(rows[index].style.height);
       expect(head.style.marginBottom).toBe("");
       expect(head.className).toContain("bg-card");
-      expect(rows[index].style.height).toBe(height);
       expect(rows[index].style.marginBottom).toBe("");
       expect(rows[index].className).toContain("bg-card");
     });
+  });
+
+  it("文本轨行盒为 31px（25px 片段 + 上下 3px），片段使用 OpenReel 文本配色", () => {
+    const base = withSource(4);
+    const text = addTextClip(base.data, 1, null, "标题");
+    if (!text.ok) throw new Error("文本片段创建失败");
+    const video = addClipOk(text.data, base.sourceId, base.trackId, 0);
+    const view = renderTracks(video.data);
+    const rows = Array.from(view.container.querySelectorAll<HTMLElement>("[data-track-id]"));
+    const heads = Array.from(view.container.querySelectorAll<HTMLElement>("[data-track-head]"));
+    const textIndex = rows.findIndex((row) => row.dataset.trackId === text.trackId);
+    const videoIndex = rows.findIndex((row) => row.dataset.trackId === base.trackId);
+    if (textIndex < 0 || videoIndex < 0) throw new Error("轨道行未渲染");
+
+    // 可视顺序：文本覆盖轨在视频主轨上方；文本行盒 25px + 上下各 3px = 31px
+    expect(textIndex).toBeLessThan(videoIndex);
+    expect(rows[textIndex].style.height).toBe("31px");
+    expect(heads[textIndex].style.height).toBe("31px");
+    expect(rows[videoIndex].style.height).toBe("70px");
+    // 31px 行盒内的操作按钮用 24px 的 icon-xs，不能溢出到相邻行
+    const textHeadButtons = heads[textIndex].querySelectorAll("button");
+    expect(textHeadButtons.length).toBeGreaterThan(0);
+    textHeadButtons.forEach((button) => expect(button.className).toContain("size-6"));
+
+    const textClip = clipElement(view.container, text.clipId);
+    expect(textClip.style.top).toBe("3px");
+    expect(textClip.style.height).toBe("25px");
+    expect(textClip.className).toContain("bg-[var(--timeline-text)]");
+    expect(textClip.className).toContain("rounded-[4px]");
+    expect(textClip.className).toContain("border-[var(--timeline-text-border)]");
+    expect(textClip.className).toContain("text-[var(--timeline-text-foreground)]");
+    expect(textClip.className).not.toContain("bg-primary/10");
+    // 文本行之后的视频片段顶按 31px 行盒累加，而不是固定 70px
+    expect(clipElement(view.container, video.clipId).style.top).toBe("34px");
+
+    const selected = renderTracks(video.data, {
+      selection: [{ trackId: text.trackId, clipId: text.clipId }],
+    });
+    const selectedClip = clipElement(selected.container, text.clipId);
+    expect(selectedClip.className).toContain("border-primary");
+    const handle = trimHandleElement(selected.container, text.clipId, "left");
+    expect(handle.style.top).toBe("3px");
+    expect(handle.style.height).toBe("25px");
   });
 });
 
@@ -791,16 +866,15 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     const added = addClipOk(configured.data, configured.audioSourceId, audioTrackId, 0);
     const spies = newTrackSpies();
     const view = renderTracks(added.data, { pxPerSecond: 30, ...spies });
-    const rowCount = view.container.querySelectorAll("[data-track-id]").length;
 
     firePointerDown(clipElement(view.container, added.clipId), { clientX: 50 });
-    // 末轨行盒下缘为 280（4×70）：越过即进入音频热区，不需要拖到视口底部
+    // 末轨行盒下缘为 252（70+70+56+56）：越过即进入音频热区，不需要拖到视口底部
     fireWindowPointerMove(102, 1, 285);
 
     const line = view.container.querySelector<HTMLElement>("[data-new-track-line]");
     expect(line?.dataset.newTrackLine).toBe("audio");
-    // 音频线贴最后一条轨道行盒下缘（内容底部）；线自身 2px，top 取 70N−2 留在内容内
-    expect(line?.style.top).toBe(`${rowCount * TIMELINE_TRACK_ROW_HEIGHT - 2}px`);
+    // 音频线贴最后一条轨道行盒下缘（内容底部）；线自身 2px，top 取行盒总高 − 2 留在内容内
+    expect(line?.style.top).toBe(`${renderedRowsHeight(view.container) - 2}px`);
     expect(line?.className).toContain("h-0.5");
     expect(line?.className).toContain("bg-primary");
     expect(line?.className).toContain("pointer-events-none");
@@ -823,11 +897,11 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     const view = renderTracks(added.data, { pxPerSecond: 30, ...spies });
 
     firePointerDown(clipElement(view.container, added.clipId), { clientX: 50 });
-    // 273 仍在末轨行盒（210–280）内：不得命中热区，避免抢走末轨底部的拖动/放置
-    fireWindowPointerMove(102, 1, 273);
+    // 240 仍在末轨行盒（196–252）内：不得命中热区，避免抢走末轨底部的拖动/放置
+    fireWindowPointerMove(102, 1, 240);
     expect(view.container.querySelector("[data-new-track-line]")).toBeNull();
 
-    fireWindowPointerUp(102, 1, 273);
+    fireWindowPointerUp(102, 1, 240);
     expect(spies.onCommitClipToNewTrack).not.toHaveBeenCalled();
   });
 
@@ -839,15 +913,16 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     const view = renderTracks(added.data, { pxPerSecond: 30, ...spies });
     const line = () => view.container.querySelector("[data-new-track-line]");
 
+    const lastRowBottom = renderedRowsHeight(view.container);
     firePointerDown(clipElement(view.container, added.clipId), { clientX: 50 });
-    fireWindowPointerMove(102, 1, 285);
+    fireWindowPointerMove(102, 1, lastRowBottom + 5);
     expect(line()).not.toBeNull();
 
-    // 末轨行盒下缘 280 − 36 = 244：246 仍在退出边界内
-    fireWindowPointerMove(102, 1, 246);
+    // 末轨行盒下缘 252 − 36 = 216：218 仍在退出边界内
+    fireWindowPointerMove(102, 1, lastRowBottom - 34);
     expect(line()).not.toBeNull();
 
-    fireWindowPointerMove(102, 1, 243);
+    fireWindowPointerMove(102, 1, lastRowBottom - 37);
     expect(line()).toBeNull();
 
     fireEvent.keyDown(window, { key: "Escape" });
@@ -855,7 +930,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
   });
 
   it.each([
-    ["末轨距视口底部不足 28px", 290],
+    ["末轨距视口底部不足 28px", 270],
     ["末轨已溢出视口底部", 200],
   ])("%s：音频热区回退到视口底部 28px 带", (_name, viewportHeight) => {
     const configured = twoVideoTwoAudioTracks(2);
@@ -979,24 +1054,24 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     firePointerDown(clipElement(view.container, added.clipId), { clientX: 50, clientY: sourceY });
     // 进入覆盖轨目标行（视觉行 0，0–70），浮层片段在行内顶 3px
     fireWindowPointerMove(102, 1, 50);
-    expect(floating()?.style.top).toBe(`${timelineClipTop(0)}px`);
+    expect(floating()?.style.top).toBe(`${renderedClipTop(view.container, 0)}px`);
     expect(marker()).not.toBeNull();
 
     // 移动到目标行盒底部 67px：整行仍属于覆盖轨，目标保持，浮层不退回源行
     fireWindowPointerMove(102, 1, 67);
-    expect(floating()?.style.top).toBe(`${timelineClipTop(0)}px`);
+    expect(floating()?.style.top).toBe(`${renderedClipTop(view.container, 0)}px`);
     expect(marker()).not.toBeNull();
     expect(floating()).not.toHaveClass("border-destructive");
 
     // 回到源轨：目标清除，浮层回源行，标线消失
     fireWindowPointerMove(102, 1, sourceY);
-    expect(floating()?.style.top).toBe(`${timelineClipTop(1)}px`);
+    expect(floating()?.style.top).toBe(`${renderedClipTop(view.container, 1)}px`);
     expect(marker()).toBeNull();
 
     // 再次进入目标行并停在行盒底部松手：按保持的目标行提交
     fireWindowPointerMove(102, 1, 50);
     fireWindowPointerMove(102, 1, 67);
-    expect(floating()?.style.top).toBe(`${timelineClipTop(0)}px`);
+    expect(floating()?.style.top).toBe(`${renderedClipTop(view.container, 0)}px`);
     fireWindowPointerUp(102, 1, 67);
     expect(spies.onCommitCrossTrackMove).toHaveBeenCalledExactlyOnceWith(
       [{ trackId: configured.videoTrackIds[0], clipId: added.clipId }],
@@ -2040,7 +2115,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
     expect(floating.className).not.toContain("duration-150");
     expect(floating).toHaveClass("pointer-events-none");
     expect(floating).not.toHaveClass("opacity-90");
-    expect(floating?.style.top).toBe(`${timelineClipTop(0)}px`);
+    expect(floating?.style.top).toBe(`${renderedClipTop(container, 0)}px`);
     expect(floating.style.height).toBe(`${TIMELINE_TRACK_HEIGHT}px`);
     expect(floating.style.width).toBe(presentationElement(container, firstId).style.width);
 
@@ -2907,7 +2982,10 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(clipElement(container, added.clipId)).toHaveClass("invisible");
     const floating = floatingElement(container);
     if (!floating) throw new Error("跨轨浮层未渲染");
-    const targetTop = `${[...container.querySelectorAll("[data-track-id]")].findIndex((row) => row === targetRow) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const targetTop = `${renderedClipTop(
+      container,
+      [...container.querySelectorAll("[data-track-id]")].findIndex((row) => row === targetRow),
+    )}px`;
     expect(floating?.style.top).toBe(targetTop);
     expect(leftPx(floating)).toBe(12);
     expect(translateXPx(floating)).toBe(30);
@@ -3100,9 +3178,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     const view = renderTracks(source.data, { onCommit, onCommitCrossTrackMove });
     const sourceY = rowCenterY(view.container, configured.videoTrackIds[0]);
     const targetY = rowCenterY(view.container, configured.videoTrackIds[1]);
-    const targetTop = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex(
-      (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[1],
-    ) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const targetTop = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[1],
+      ),
+    )}px`;
 
     firePointerDown(clipElement(view.container, source.clipId), { clientX: 10, clientY: sourceY });
     // +42px = 1.4s：2s 片段落在第一段内部，覆盖轨不补位 → 不可放置
@@ -3387,7 +3468,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
 
     const floating = floatingElement(view.container);
     if (!floating) throw new Error("跨轨浮层未渲染");
-    expect(floating.style.top).toBe(`${timelineClipTop(1)}px`);
+    expect(floating.style.top).toBe(`${renderedClipTop(view.container, 1)}px`);
     expect(translateYPx(floating)).toBe(0);
     expect(translateXPx(floating)).toBe(44);
     expect(leftPx(floating)).toBe(12);
@@ -3433,9 +3514,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     const view = renderTracks(sourceSecond.data, { onCommit, onCommitCrossTrackMove });
     const sourceY = rowCenterY(view.container, topTrackId);
     const targetY = rowCenterY(view.container, configured.videoTrackIds[1]);
-    const targetTop = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex(
-      (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[1],
-    ) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const targetTop = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[1],
+      ),
+    )}px`;
 
     firePointerDown(clipElement(view.container, sourceFirst.clipId), {
       clientX: 10,
@@ -3499,7 +3583,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(clipElement(view.container, sourceClip.clipId)).toHaveClass("invisible");
     const invalidFloating = floatingElement(view.container);
     if (!invalidFloating) throw new Error("音频跨轨无效浮层未渲染");
-    const invalidTop = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.audioTrackIds[1]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const invalidTop = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.audioTrackIds[1],
+      ),
+    )}px`;
     expect(invalidFloating.style.top).toBe(invalidTop);
     expect(translateYPx(invalidFloating)).toBe(0);
     expect(invalidFloating).toHaveClass("border-destructive");
@@ -3515,7 +3604,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(clipElement(view.container, sourceClip.clipId)).toHaveClass("invisible");
     const floating = floatingElement(view.container);
     if (!floating) throw new Error("音频跨轨浮层未渲染");
-    expect(floating?.style.top).toBe(`${timelineClipTop(3)}px`);
+    expect(floating?.style.top).toBe(`${renderedClipTop(view.container, 3)}px`);
     expect(leftPx(floating)).toBe(12);
     expect(translateXPx(floating)).toBe(84);
     const marker = crossTrackMarkerElement(view.container);
@@ -3565,7 +3654,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     fireWindowPointerMove(94, 1, targetY);
     let floating = floatingElement(view.container);
     if (!floating) throw new Error("音频跨轨浮层未渲染");
-    expect(floating?.style.top).toBe(`${timelineClipTop(3)}px`);
+    expect(floating?.style.top).toBe(`${renderedClipTop(view.container, 3)}px`);
     expect(translateYPx(floating)).toBe(0);
     expect(translateXPx(floating)).toBe(84);
     expect(crossTrackMarkerElement(view.container)).not.toBeNull();
@@ -3575,7 +3664,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(clipElement(view.container, clipId)).toHaveClass("invisible");
     floating = floatingElement(view.container);
     if (!floating) throw new Error("音频跨轨重叠时浮层未保留");
-    const expectedTop3 = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.audioTrackIds[1]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const expectedTop3 = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.audioTrackIds[1],
+      ),
+    )}px`;
     expect(floating?.style.top).toBe(expectedTop3);
     expect(translateYPx(floating)).toBe(0);
     expect(floating).toHaveClass("border-destructive");
@@ -3586,7 +3680,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     fireWindowPointerMove(52, 1, videoY);
     floating = floatingElement(view.container);
     if (!floating) throw new Error("音频跨轨异类轨时浮层未保留");
-    const expectedTop4 = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.audioTrackIds[0]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const expectedTop4 = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.audioTrackIds[0],
+      ),
+    )}px`;
     expect(floating?.style.top).toBe(expectedTop4);
     expect(floating).toHaveClass("border-destructive");
     expect(translateXPx(floating)).toBe(42);
@@ -3618,7 +3717,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     // 浮层留在源轨并显示不可放置反馈；目标异类轨没有预览
     const floating = floatingElement(view.container);
     expect(floating).not.toBeNull();
-    const expectedTop5 = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const expectedTop5 = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0],
+      ),
+    )}px`;
     expect(floating?.style.top).toBe(expectedTop5);
     expect(floating).toHaveClass("border-destructive");
     const content = scrollLane(view.container).firstElementChild;
@@ -3643,7 +3747,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     const onCommitCrossTrackMove = vi.fn();
     const view = renderTracks(added.data, { onCommit, onCommitCrossTrackMove });
     const sourceY = rowCenterY(view.container, configured.videoTrackIds[0]);
-    const sourceTop = `${timelineClipTop(1)}px`;
+    const sourceTop = `${renderedClipTop(view.container, 1)}px`;
 
     // 源轨是视觉行 1（行盒 70–140）；-1 在堆栈上方，280 在末行下缘之外
     for (const y of [-1, 280]) {
@@ -3735,7 +3839,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     fireWindowPointerMove(10, 1, sourceY);
     // 回到源轨：浮层回到源轨原位（片段由浮层代替），不保留跨轨目标
     const floating = floatingElement(view.container);
-    const expectedTop7 = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const expectedTop7 = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0],
+      ),
+    )}px`;
     expect(floating?.style.top).toBe(expectedTop7);
     expect(leftPx(floating as HTMLElement)).toBe(12);
     expect(crossTrackMarkerElement(view.container)).toBeNull();
@@ -3810,7 +3919,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
 
     const floating = floatingElement(view.container);
     expect(floating).not.toBeNull();
-    const expectedTop8 = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const expectedTop8 = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0],
+      ),
+    )}px`;
     expect(floating?.style.top).toBe(expectedTop8);
     expect(floating).not.toHaveClass("border-destructive");
     fireWindowPointerUp(42, 1, targetY);
@@ -3841,7 +3955,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
 
     const floating = floatingElement(view.container);
     expect(floating).not.toBeNull();
-    const expectedTop9 = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const expectedTop9 = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.videoTrackIds[0],
+      ),
+    )}px`;
     expect(floating?.style.top).toBe(expectedTop9);
     expect(floating).not.toHaveClass("border-destructive");
     fireWindowPointerUp(40, 1, targetY);
@@ -3877,7 +3996,12 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(clipElement(view.container, first.clipId)).toHaveClass("invisible");
     const floating = floatingElement(view.container);
     if (!floating) throw new Error("音频跨轨浮层未渲染");
-    const expectedTop10 = `${[...view.container.querySelectorAll("[data-track-id]")].findIndex((row) => row.getAttribute("data-track-id") === configured.audioTrackIds[1]) * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const expectedTop10 = `${renderedClipTop(
+      view.container,
+      [...view.container.querySelectorAll("[data-track-id]")].findIndex(
+        (row) => row.getAttribute("data-track-id") === configured.audioTrackIds[1],
+      ),
+    )}px`;
     expect(floating?.style.top).toBe(expectedTop10);
     expect(translateXPx(floating)).toBe(60);
     const marker = crossTrackMarkerElement(view.container);
@@ -4137,7 +4261,7 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     const sourceRowIndex = Array.from(
       view.container.querySelectorAll<HTMLElement>("[data-track-id]"),
     ).findIndex((row) => row.dataset.trackId === configured.videoTrackIds[1]);
-    const sourceTop = `${sourceRowIndex * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y}px`;
+    const sourceTop = `${renderedClipTop(view.container, sourceRowIndex)}px`;
     expect(view.container.querySelectorAll("[data-drag-floating-layer] [data-clip-id]")).toHaveLength(0);
     expect(view.container.querySelectorAll("[data-clip-floating]")).toHaveLength(2);
     expect(movingClips.every((node) => node.hasAttribute("data-clip-floating"))).toBe(true);
@@ -4467,6 +4591,38 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
     expect(reorderMarkerElement(view.container)).toBeNull();
     expect(translateXPx(firstClip())).toBe(0);
     expect(view.props.getData()).toBe(third.data);
+  });
+
+  it("文本与主轨视频混合多选：行内拖动同时平移文本并按邻段中点换位主轨片段", () => {
+    const base = withSource(2);
+    const first = addClipOk(base.data, base.sourceId, base.trackId, 0);
+    const second = addClipOk(first.data, base.sourceId, base.trackId, 2);
+    const third = addClipOk(second.data, base.sourceId, base.trackId, 4);
+    const text = addTextClip(third.data, 1, null, "标题");
+    if (!text.ok) throw new Error("add text failed");
+    const refs = [
+      { trackId: base.trackId, clipId: first.clipId },
+      { trackId: text.trackId, clipId: text.clipId },
+    ];
+    const onCommit = vi.fn();
+    const view = renderTracks(text.data, { selection: refs, onCommit });
+    const textY = rowCenterY(view.container, text.trackId);
+    const textClip = () => groupClipElement(view.container, text.clipId);
+
+    // 文本 +30px（1s）：文本 1s→2s；主轨首段越过第二段中点，换位到序列末尾。
+    firePointerDown(textClip(), { clientX: 10, clientY: textY });
+    fireWindowPointerMove(40, 1, textY);
+    expect(textClip().className).not.toContain("border-destructive");
+    expect(translateXPx(textClip())).toBe(30);
+    fireWindowPointerUp(40, 1, textY);
+
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    const committed = committedData(onCommit, text.data);
+    expect(videoTrackOf(committed, base.trackId).clips.map((clip) => clip.id))
+      .toEqual([second.clipId, third.clipId, first.clipId]);
+    const textTrack = committed.tracks.find((track) => track.id === text.trackId);
+    if (!textTrack || textTrack.kind !== "text") throw new Error("text track missing");
+    expect(textTrack.clips[0]!.start).toBe(2);
   });
 });
 
@@ -5048,7 +5204,7 @@ describe("TimelineTracks 片段时长角标", () => {
     const clip = clipElement(container, added.clipId);
     expect(container.querySelectorAll("[data-clip-id]")).toHaveLength(1);
     expect(clip.style.zIndex).toBe("1");
-    expect(clip.style.top).toBe(`${timelineClipTop(0)}px`);
+    expect(clip.style.top).toBe(`${renderedClipTop(container, 0)}px`);
     expect(clip.style.height).toBe(`${TIMELINE_TRACK_HEIGHT}px`);
     expect(clip.className).not.toContain("pointer-events-none");
     // 未选中：片段根不包含把手，内容根也没有把手覆盖层；悬停不得唤出（10.24.6.2.5）
@@ -5087,7 +5243,7 @@ describe("TimelineTracks 片段时长角标", () => {
     expect(leftPx(selectedLeft)).toBe(4);
     expect(leftPx(selectedRight)).toBe(72);
     expect(selectedLeft.style.width).toBe("8px");
-    expect(selectedLeft.style.top).toBe(`${timelineClipTop(0)}px`);
+    expect(selectedLeft.style.top).toBe(`${renderedClipTop(container, 0)}px`);
     expect(selectedLeft.style.height).toBe(`${TIMELINE_TRACK_HEIGHT}px`);
     // 即梦样式：可见条 4×20 全圆角居中，握把点 3 个、默认隐藏
     const selectedBar = selectedLeft.querySelector<HTMLElement>("[data-trim-bar]");
@@ -5553,7 +5709,7 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
 
   function startSourceDrag(transfer: DataTransfer, sourceId: string): symbol {
     const event = { dataTransfer: transfer } as unknown as React.DragEvent<HTMLDivElement>;
-    const token = writeTimelineSourceDrag(event, sourceId);
+    const token = writeTimelineDrag(event, { kind: "source", sourceId });
     activeDragTokens.push(token);
     return token;
   }
@@ -5609,6 +5765,46 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
       seconds: 4.6,
       trackId: videoTrack?.id,
     });
+    expect(document.querySelector("[data-source-drop-marker]")).toBeNull();
+  });
+
+  it("默认文本只落到文本轨，按落点触发父级添加", () => {
+    const video = withSource(10);
+    const added = addTimelineTrack(video.data, "text");
+    if (!added.ok) throw new Error("文本轨创建失败");
+    const textTrack = added.data.tracks.find((track) => track.kind === "text");
+    if (!textTrack) throw new Error("文本轨缺失");
+    const onDropText = vi.fn();
+    const view = renderTracks(added.data, { pxPerSecond: 30, onDropText });
+    const content = scrollLane(view.container).firstElementChild;
+    if (!(content instanceof HTMLElement)) throw new Error("内容层未渲染");
+    stubElementRect(content, { left: 100, width: 900, height: 100 });
+    const rows = Array.from(view.container.querySelectorAll<HTMLElement>("[data-track-id]"));
+    const videoRow = rows.find((element) => element.dataset.trackId === video.trackId);
+    const textRow = rows.find((element) => element.dataset.trackId === textTrack.id);
+    if (!videoRow || !textRow) throw new Error("轨道行未渲染");
+    const transfer = dataTransferWith(
+      ["application/x-noxrea-timeline-text"],
+      { "application/x-noxrea-timeline-text": "default" },
+      "text",
+    );
+    activeDragTokens.push(writeTimelineDrag(
+      { dataTransfer: transfer } as unknown as React.DragEvent<HTMLDivElement>,
+      { kind: "text" },
+    ));
+
+    const overVideo = fireDragEvent("dragover", videoRow, 250, transfer);
+    expect(overVideo.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-source-drop-marker]")).toBeNull();
+
+    const overText = fireDragEvent("dragover", textRow, 250, transfer);
+    expect(overText.defaultPrevented).toBe(true);
+    const marker = document.querySelector("[data-source-drop-marker]");
+    expect(marker?.closest("[data-track-id]")).toBe(textRow);
+
+    completeDrop(transfer);
+    fireDragEvent("drop", textRow, 250, transfer);
+    expect(onDropText).toHaveBeenCalledExactlyOnceWith(4.6, textTrack.id);
     expect(document.querySelector("[data-source-drop-marker]")).toBeNull();
   });
 
@@ -5815,7 +6011,7 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     expect(document.querySelector("[data-source-drop-marker]")).toBeTruthy();
 
     // 拖拽会话已结束（dragend/卸载），浏览器仍可能派发带类型的最后一次 dragover
-    endTimelineSourceDrag(token);
+    endTimelineDrag(token);
     fireDragEvent("dragover", row, 250, transfer);
     expect(document.querySelector("[data-source-drop-marker]")).toBeNull();
   });
@@ -5903,15 +6099,13 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
       { "application/x-noxrea-timeline-source": audioSource.id },
       audioSource.id,
     );
-    const rowCount = document.querySelectorAll("[data-track-id]").length;
-
     startSourceDrag(transfer, audioSource.id);
     fireDragEvent("dragover", row, 250, transfer, 390);
 
     const line = document.querySelector<HTMLElement>("[data-new-track-line]");
     expect(line?.dataset.newTrackLine).toBe("audio");
-    // 音频线贴最后一条轨道行盒下缘（内容底部）；线自身 2px，top 取 70N−2 留在内容内
-    expect(line?.style.top).toBe(`${rowCount * TIMELINE_TRACK_ROW_HEIGHT - 2}px`);
+    // 音频线贴最后一条轨道行盒下缘（内容底部）；线自身 2px，top 取行盒总高 − 2 留在内容内
+    expect(line?.style.top).toBe(`${renderedRowsHeight(document.body) - 2}px`);
     expect(line?.className).toContain("h-0.5");
 
     completeDrop(transfer);
@@ -6154,9 +6348,17 @@ describe("TimelineTracks 原声分离入口与音频片段音量线", () => {
     const audio = withAudioSource(2);
     const audioAdded = addClipOk(audio.data, audio.sourceId, audio.audioTrackId, 0);
     const audioView = renderTracks(audioAdded.data);
-    expect(
-      within(audioView.container).getByRole("slider", { name: "调整 音频素材 的片段音量" }),
-    ).toHaveAttribute("aria-valuenow", "0");
+    const volumeSlider = within(audioView.container).getByRole(
+      "slider",
+      { name: "调整 音频素材 的片段音量" },
+    );
+    expect(volumeSlider).toHaveAttribute("aria-valuenow", "0");
+    // 音频片段对齐 OpenCut 50px：20px 名称条 + 30px 波形/音量区
+    const audioClipEl = clipElement(audioView.container, audioAdded.clipId);
+    expect(audioClipEl.style.height).toBe("50px");
+    const volumeArea = volumeSlider.parentElement;
+    expect(volumeArea?.style.top).toBe("20px");
+    expect(volumeArea?.style.height).toBe("30px");
     audioView.unmount();
 
     const video = audibleVideoSetup();
@@ -6166,9 +6368,9 @@ describe("TimelineTracks 原声分离入口与音频片段音量线", () => {
       within(videoAudioView.container).getByRole("slider", { name: "调整 素材 的片段音量" }),
     ).toBeTruthy();
     // 音频轨上的视频源片段只使用音频样式，不渲染视频胶片/图片海报
-    const audioClipEl = clipElement(videoAudioView.container, placed.clipId);
-    expect(audioClipEl.querySelectorAll("[data-timeline-filmstrip]")).toHaveLength(0);
-    expect(audioClipEl.querySelector("[data-timeline-poster-strip]")).toBeNull();
+    const videoAudioClipEl = clipElement(videoAudioView.container, placed.clipId);
+    expect(videoAudioClipEl.querySelectorAll("[data-timeline-filmstrip]")).toHaveLength(0);
+    expect(videoAudioClipEl.querySelector("[data-timeline-poster-strip]")).toBeNull();
     videoAudioView.unmount();
 
     const visualView = renderTracks(video.data);

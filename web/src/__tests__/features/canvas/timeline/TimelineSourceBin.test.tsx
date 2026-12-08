@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { TimelineSourceCandidate } from "@/features/canvas/timeline/editor/source-candidates";
-import { getTimelineDragSourceId } from "@/features/canvas/timeline/editor/source-drag";
+import { getTimelineDragPayload } from "@/features/canvas/timeline/editor/timeline-drag";
 import {
   TimelineSourceBin,
   type TimelineSourceBinProps,
@@ -116,6 +116,8 @@ function baseProps(overrides: Partial<TimelineSourceBinProps> = {}): TimelineSou
     revealSignal: 0,
     onAddSource: vi.fn(() => false),
     onAddCandidate: vi.fn(async () => false),
+    onAddText: vi.fn(() => false),
+    onAddTextTrack: vi.fn(() => false),
     onRequestRemoveSource: vi.fn(),
     onUploadFiles: vi.fn(),
     onFocusTimeline: vi.fn(),
@@ -534,11 +536,13 @@ describe("TimelineSourceBin 已导入拖放源（10.23）", () => {
 
     expect(transfer.effectAllowed).toBe("copy");
     expect(values["application/x-noxrea-timeline-source"]).toBe(props.data.sources[0].id);
-    const token = getTimelineDragSourceId({ dataTransfer: transfer } as never);
-    expect(token).toBe(props.data.sources[0].id);
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toEqual({
+      kind: "source",
+      sourceId: props.data.sources[0].id,
+    });
 
     fireEvent.dragEnd(sourceThumb, { dataTransfer: transfer });
-    expect(getTimelineDragSourceId({ dataTransfer: transfer } as never)).toBeNull();
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toBeNull();
 
     switchTab("画布资产");
     const canvasThumbnails = Array.from(document.querySelectorAll<HTMLElement>(".relative.size-full"));
@@ -582,7 +586,7 @@ describe("TimelineSourceBin 已导入拖放源（10.23）", () => {
     fireEvent.dragStart(screen.getByRole("button", { name: "添加 已有素材" }), {
       dataTransfer: transfer,
     });
-    expect(getTimelineDragSourceId({ dataTransfer: transfer } as never)).toBeNull();
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toBeNull();
     expect(transfer.types).toEqual([]);
   });
 
@@ -593,18 +597,43 @@ describe("TimelineSourceBin 已导入拖放源（10.23）", () => {
     if (thumbs.length !== 2) throw new Error("两张卡片都应可拖拽");
     const { transfer } = dragTransfer();
     fireEvent.dragStart(thumbs[0], { dataTransfer: transfer });
-    expect(getTimelineDragSourceId({ dataTransfer: transfer } as never)).toBe(data.sources[0].id);
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toEqual({
+      kind: "source",
+      sourceId: data.sources[0].id,
+    });
 
     // 另一张卡片失效：其起拖能力被移除并执行 effect 清理
     rerenderBin({ failedSourceIds: new Set([data.sources[1].id]) });
-    expect(getTimelineDragSourceId({ dataTransfer: transfer } as never)).toBe(data.sources[0].id);
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toEqual({
+      kind: "source",
+      sourceId: data.sources[0].id,
+    });
 
     // 另一张卡片卸载：卸载清理同样不得清理他人会话
     rerenderBin({ data: { ...data, sources: [data.sources[0]] } });
-    expect(getTimelineDragSourceId({ dataTransfer: transfer } as never)).toBe(data.sources[0].id);
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toEqual({
+      kind: "source",
+      sourceId: data.sources[0].id,
+    });
 
     fireEvent.dragEnd(thumbs[0], { dataTransfer: transfer });
-    expect(getTimelineDragSourceId({ dataTransfer: transfer } as never)).toBeNull();
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toBeNull();
+  });
+
+  it("默认文本写入独立拖放载荷，拖拽结束清理会话", () => {
+    const { props } = renderBin();
+    switchTab("文本");
+    const { transfer, values } = dragTransfer();
+    const textTile = screen.getByRole("button", { name: "添加默认文本" });
+    expect(textTile.draggable).toBe(true);
+
+    fireEvent.dragStart(textTile, { dataTransfer: transfer });
+    expect(values["application/x-noxrea-timeline-text"]).toBe("default");
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toEqual({ kind: "text" });
+
+    fireEvent.dragEnd(textTile, { dataTransfer: transfer });
+    expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toBeNull();
+    expect(props.onAddText).not.toHaveBeenCalled();
   });
 });
 

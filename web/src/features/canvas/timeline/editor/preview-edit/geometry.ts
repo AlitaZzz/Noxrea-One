@@ -110,14 +110,11 @@ export function quadBoundingBox(quad: PreviewQuad): PreviewRect {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-export function visualGeometryOf(
-  canvasWidth: number,
-  canvasHeight: number,
-  sourceWidth: number,
-  sourceHeight: number,
+/** 以文档坐标基础矩形计算变换几何；视频用 contain 矩形，文本用排版位图矩形。 */
+export function geometryOfRect(
+  baseRect: PreviewRect,
   transform: TimelineClipTransform,
 ): VisualGeometry {
-  const baseRect = baseRectOf(canvasWidth, canvasHeight, sourceWidth, sourceHeight);
   const quad = transformedQuad(baseRect, transform);
   return {
     baseRect,
@@ -128,6 +125,16 @@ export function visualGeometryOf(
     quad,
     boundingBox: quadBoundingBox(quad),
   };
+}
+
+export function visualGeometryOf(
+  canvasWidth: number,
+  canvasHeight: number,
+  sourceWidth: number,
+  sourceHeight: number,
+  transform: TimelineClipTransform,
+): VisualGeometry {
+  return geometryOfRect(baseRectOf(canvasWidth, canvasHeight, sourceWidth, sourceHeight), transform);
 }
 
 /** 点是否在四边形内（含旋转）；不读取像素 alpha。 */

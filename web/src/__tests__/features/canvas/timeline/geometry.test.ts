@@ -27,11 +27,15 @@ import {
   TIMELINE_MIN_PX_PER_SECOND,
   TIMELINE_SIDE_PANEL_DEFAULT_SIZE,
   TIMELINE_SIDE_PANEL_MAX_SIZE,
+  TIMELINE_TEXT_TRACK_HEIGHT,
   TIMELINE_TRACK_HEADER_WIDTH,
   TIMELINE_TRIM_HANDLE_HIT_WIDTH,
+  timelineClipTop,
   timelineContentWidth,
   timelineHeightBounds,
   timelineSpanSeconds,
+  timelineTrackHeight,
+  timelineTrackRowHeight,
   timelineVisibleSpanSeconds,
   trimHandleLefts,
   unclampedSecondsFromClientX,
@@ -605,13 +609,34 @@ describe("视野锚点与跟随（含 gutter）", () => {
 
 describe("编辑器布局尺寸", () => {
   it("自动高度为分隔条 + 工具栏 + 标尺 + 轨道 + 实测滚动条", () => {
-    expect(autoTimelineHeight(1, 6)).toBe(146);
-    expect(autoTimelineHeight(2, 6)).toBe(216);
-    expect(autoTimelineHeight(3, 6)).toBe(286);
-    expect(autoTimelineHeight(4, 6)).toBe(356);
-    expect(autoTimelineHeight(3, 10)).toBe(290);
-    expect(autoTimelineHeight(-1, 6)).toBe(76);
-    expect(clampTimelineHeight(autoTimelineHeight(1, 6), 745)).toBe(200);
+    expect(autoTimelineHeight(["video"], 6)).toBe(146);
+    expect(autoTimelineHeight(["video", "video"], 6)).toBe(216);
+    expect(autoTimelineHeight(["video", "video", "video"], 6)).toBe(286);
+    expect(autoTimelineHeight(["video", "video", "video", "video"], 6)).toBe(356);
+    expect(autoTimelineHeight(["video", "video", "video"], 10)).toBe(290);
+    expect(autoTimelineHeight([], 6)).toBe(76);
+    // 文本轨行盒 31px（25px 片段 + 上下各 3px），不是统一的 70px
+    expect(autoTimelineHeight(["video", "text"], 6)).toBe(177);
+    // 音频轨行盒 56px（50px 片段 + 上下各 3px）
+    expect(autoTimelineHeight(["video", "audio"], 6)).toBe(202);
+    expect(clampTimelineHeight(autoTimelineHeight(["video"], 6), 745)).toBe(200);
+  });
+
+  it("文本/音频轨高度对齐 OpenCut，片段顶按前序轨道类型累加", () => {
+    expect(TIMELINE_TEXT_TRACK_HEIGHT).toBe(25);
+    expect(timelineTrackHeight("text")).toBe(25);
+    expect(timelineTrackHeight("video")).toBe(64);
+    expect(timelineTrackHeight("audio")).toBe(50);
+    expect(timelineTrackRowHeight("text")).toBe(31);
+    expect(timelineTrackRowHeight("video")).toBe(70);
+    expect(timelineTrackRowHeight("audio")).toBe(56);
+    expect(timelineClipTop(["text", "video"], 0)).toBe(3);
+    // 文本行盒 31px：后一行从 31px 起，而不是固定行盒 70px
+    expect(timelineClipTop(["text", "video"], 1)).toBe(34);
+    expect(timelineClipTop(["video", "audio"], 1)).toBe(73);
+    expect(timelineClipTop(["video", "text", "audio"], 2)).toBe(104);
+    expect(timelineClipTop([], 0)).toBe(3);
+    expect(timelineClipTop(["video"], -1)).toBe(3);
   });
 
   it("拖拽边界为 min(200px, 40vh) 与 max(下限, 60vh)", () => {

@@ -13,18 +13,17 @@ import {
 
 import {
   angleOf,
-  baseRectOf,
   cornerScaleFactor,
   edgeScaleFactor,
+  geometryOfRect,
   moveTransform,
   type PreviewPoint,
   type PreviewRect,
   rotateTransform,
   snapScaleFactor,
   type TransformHandleKind,
-  visualGeometryOf,
 } from "./geometry";
-import type { PreviewVisualTarget } from "./targets";
+import type { PreviewTransformTarget } from "./targets";
 
 export type PreviewGestureMode = "pending" | "move" | "scale" | "rotate";
 
@@ -46,8 +45,8 @@ export interface PreviewGestureSession {
   readonly spaceScale: number;
   readonly documentWidth: number;
   readonly documentHeight: number;
-  readonly primary: PreviewVisualTarget;
-  readonly targets: readonly PreviewVisualTarget[];
+  readonly primary: PreviewTransformTarget;
+  readonly targets: readonly PreviewTransformTarget[];
   readonly startPoint: PreviewPoint;
   readonly startTransform: TimelineClipTransform;
   readonly startOpacity: number;
@@ -68,27 +67,16 @@ export interface PreviewGestureInput {
   documentWidth: number;
   documentHeight: number;
   handle: TransformHandleKind | null;
-  primary: PreviewVisualTarget;
-  targets: readonly PreviewVisualTarget[];
+  primary: PreviewTransformTarget;
+  targets: readonly PreviewTransformTarget[];
 }
 
 /** 起拖阈值：任一轴位移超过 0.5 文档像素才进入拖移（spec §4.1）。 */
 export const PREVIEW_DRAG_THRESHOLD_DOCUMENT_PX = 0.5;
 
 export function beginPreviewGesture(input: PreviewGestureInput): PreviewGestureSession {
-  const baseRect = baseRectOf(
-    input.documentWidth,
-    input.documentHeight,
-    input.primary.displayWidth,
-    input.primary.displayHeight,
-  );
-  const geometry = visualGeometryOf(
-    input.documentWidth,
-    input.documentHeight,
-    input.primary.displayWidth,
-    input.primary.displayHeight,
-    input.primary.transform,
-  );
+  const baseRect = input.primary.baseRect;
+  const geometry = geometryOfRect(baseRect, input.primary.transform);
   return {
     pointerId: input.pointerId,
     spaceScale: input.spaceScale,
@@ -152,13 +140,7 @@ export function updatePreviewGesture(
   session.moved = true;
 
   if (session.mode === "move") {
-    const startGeometry = visualGeometryOf(
-      session.documentWidth,
-      session.documentHeight,
-      session.primary.displayWidth,
-      session.primary.displayHeight,
-      session.startTransform,
-    );
+    const startGeometry = geometryOfRect(session.primary.baseRect, session.startTransform);
     const movedBox = {
       ...startGeometry.boundingBox,
       x: startGeometry.boundingBox.x + dx,
@@ -227,11 +209,8 @@ export function updatePreviewGesture(
   const snapped = snap
     ? snapScaleFactor(
       handle,
-      (factor) => visualGeometryOf(
-        session.documentWidth,
-        session.documentHeight,
-        session.primary.displayWidth,
-        session.primary.displayHeight,
+      (factor) => geometryOfRect(
+        session.primary.baseRect,
         transformWithFactor(handle, session.startTransform, factor),
       ),
       rawFactor,
@@ -280,7 +259,7 @@ export function previewUpdatesEqual(
 }
 
 export function startUpdatesOf(
-  targets: readonly PreviewVisualTarget[],
+  targets: readonly PreviewTransformTarget[],
 ): PreviewEditUpdate[] {
   return targets.map((target) => ({
     trackId: target.trackId,

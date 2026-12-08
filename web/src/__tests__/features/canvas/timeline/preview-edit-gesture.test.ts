@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { baseRectOf } from "@/features/canvas/timeline/editor/preview-edit/geometry";
 import {
   beginPreviewGesture,
   type PreviewEditUpdate,
@@ -19,13 +20,16 @@ function transformOf(overrides: Partial<TimelineClipTransform>): TimelineClipTra
 }
 
 function target(overrides: Partial<PreviewVisualTarget> = {}): PreviewVisualTarget {
+  const displayWidth = overrides.displayWidth ?? 1920;
+  const displayHeight = overrides.displayHeight ?? 1080;
   return {
     trackId: "t-primary",
     clipId: "c1",
     trackIndex: 0,
     clipIndex: 0,
-    displayWidth: 1920,
-    displayHeight: 1080,
+    baseRect: baseRectOf(1920, 1080, displayWidth, displayHeight),
+    displayWidth,
+    displayHeight,
     transform: createTimelineClipTransform(),
     opacity: 1,
     blendMode: "normal",
@@ -119,6 +123,7 @@ describe("预览编辑手势：缩放与旋转", () => {
     const primary = target({
       displayWidth: 1000,
       displayHeight: 1000,
+      baseRect: baseRectOf(1000, 1000, 1000, 1000),
       transform: createTimelineClipTransform(),
     });
     const session = begin({
@@ -141,6 +146,7 @@ describe("预览编辑手势：缩放与旋转", () => {
     const primary = target({
       displayWidth: 1000,
       displayHeight: 1000,
+      baseRect: baseRectOf(1000, 1000, 1000, 1000),
       transform: createTimelineClipTransform(),
     });
     const session = begin({
@@ -160,6 +166,7 @@ describe("预览编辑手势：缩放与旋转", () => {
     const primary = target({
       displayWidth: 1000,
       displayHeight: 1000,
+      baseRect: baseRectOf(1000, 1000, 1000, 1000),
       opacity: 0.4,
     });
     const session = begin({

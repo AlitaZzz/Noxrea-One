@@ -6,17 +6,32 @@ import {
   selectedVisualTargets,
 } from "@/features/canvas/timeline/editor/preview-edit/targets";
 import {
+  displayedTextTargets,
+  findTextTarget,
+  isPreviewTextTarget,
+  selectedTextTargets,
+} from "@/features/canvas/timeline/editor/preview-edit/text-targets";
+import {
+  displayedTransformTargets,
+  selectedTransformTargets,
+  topmostTransformTargetAt,
+} from "@/features/canvas/timeline/editor/preview-edit/transform-targets";
+import {
   createEmptyTimelineData,
   createTimelineClipTransform,
+  createTimelineTextStyle,
   type TimelineAudioSource,
   type TimelineAudioTrack,
   type TimelineClipTransform,
   type TimelineImageSource,
   type TimelineNodeData,
+  type TimelineTextClip,
+  type TimelineTextTrack,
   type TimelineVideoSource,
   type TimelineVideoTrack,
   type TimelineVisualClip,
 } from "@/features/canvas/timeline/model";
+import { cachedTimelineTextLayout } from "@/features/canvas/timeline/text/text-layout";
 
 function transformOf(overrides: Partial<TimelineClipTransform>): TimelineClipTransform {
   return { ...createTimelineClipTransform(), ...overrides };
@@ -159,5 +174,89 @@ describe("预览可编辑目标", () => {
     expect(findVisualTarget(data, { trackId: "t-hidden", clipId: "c3" })).toBeNull();
     expect(findVisualTarget(data, { trackId: "t-primary", clipId: "missing" })).toBeNull();
     expect(findVisualTarget(data, { trackId: "missing", clipId: "c1" })).toBeNull();
+  });
+});
+
+function textClip(overrides: Partial<TimelineTextClip> = {}): TimelineTextClip {
+  return {
+    id: "text-1",
+    start: 0,
+    duration: 5,
+    text: "标题",
+    style: createTimelineTextStyle(1080),
+    transform: createTimelineClipTransform(),
+    opacity: 1,
+    blendMode: "normal",
+    ...overrides,
+  };
+}
+
+function textFixture(): TimelineNodeData {
+  const base = fixture();
+  const track: TimelineTextTrack = {
+    id: "t-text",
+    kind: "text",
+    hidden: false,
+    clips: [textClip()],
+  };
+  return { ...base, tracks: [...base.tracks.slice(0, 3), track, base.tracks[3]!] };
+}
+
+describe("预览文本目标", () => {
+  it("文本目标使用文档坐标排版位图，并与视频层按轨道顺序合并", () => {
+    const data = textFixture();
+    const layout = cachedTimelineTextLayout({
+      text: "标题",
+      style: createTimelineTextStyle(1080),
+      documentWidth: data.width,
+      documentHeight: data.height,
+    });
+    const textTargets = displayedTextTargets(data, 4);
+    expect(textTargets).toHaveLength(1);
+    expect(textTargets[0]).toMatchObject({
+      trackId: "t-text",
+      clipId: "text-1",
+      trackIndex: 3,
+      baseRect: layout.bitmap,
+      layout,
+    });
+    expect(isPreviewTextTarget(textTargets[0]!)).toBe(true);
+
+    const merged = displayedTransformTargets(data, 4);
+    expect(merged.map((target) => [target.trackId, target.clipId])).toEqual([
+      ["t-primary", "c1"],
+      ["t-overlay", "c2"],
+      ["t-text", "text-1"],
+    ]);
+    const topmost = topmostTransformTargetAt(merged, {
+      x: layout.bitmap.x + layout.bitmap.width / 2,
+      y: layout.bitmap.y + layout.bitmap.height / 2,
+    });
+    expect(topmost?.clipId).toBe("text-1");
+  });
+
+  it("隐藏文本轨不参与当前时间目标、选区目标与命中", () => {
+    const base = textFixture();
+    const hidden: TimelineNodeData = {
+      ...base,
+      tracks: base.tracks.map((track) => (
+        track.kind === "text" ? { ...track, hidden: true } : track
+      )),
+    };
+    expect(displayedTextTargets(hidden, 4)).toEqual([]);
+    expect(selectedTextTargets(hidden, [{ trackId: "t-text", clipId: "text-1" }])).toEqual([]);
+    expect(findTextTarget(hidden, { trackId: "t-text", clipId: "text-1" })).toBeNull();
+    expect(displayedTransformTargets(hidden, 4).some((target) => target.trackId === "t-text"))
+      .toBe(false);
+  });
+
+  it("多选可同时包含视频与文本片段，并按文档轨道顺序输出", () => {
+    const data = textFixture();
+    const targets = selectedTransformTargets(data, [
+      { trackId: "t-text", clipId: "text-1" },
+      { trackId: "t-overlay", clipId: "c2" },
+    ]);
+    expect(targets.map((target) => target.clipId)).toEqual(["c2", "text-1"]);
+    expect(selectedTextTargets(data, [{ trackId: "t-text", clipId: "text-1" }])).toHaveLength(1);
   });
 });

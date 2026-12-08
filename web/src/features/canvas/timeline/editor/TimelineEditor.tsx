@@ -11,7 +11,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -27,6 +27,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
+import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -81,7 +82,9 @@ import { MediaSessionPool } from "@/features/canvas/timeline/media-session";
 import {
   compositeDuration,
   frameRateToNumber,
+  hasTextClip,
   hasVisualClip,
+  isTextClip,
   isTrackHidden,
   parseTimelineData,
   quantizeFrame,
@@ -98,7 +101,9 @@ import {
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
 import {
+  addTextClip,
   addTimelineSourceBatch,
+  addTimelineTrack,
   autoMatchFirstVisualClipPreset,
   createTimelineSource,
   cutClipLeft,
@@ -108,12 +113,16 @@ import {
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
-  moveVideoTrack,
+  moveOverlayTrack,
   removeSource,
+  removeTextTrack,
   restoreClipSourceAudio,
   setClipMuted,
   setClipRetime,
   setClipVolume,
+  setTextClipContent,
+  setTextClipStyle,
+  setTextRangeStyle,
   setTimelineFps,
   setTimelinePreset,
   setTrackHidden,
@@ -147,6 +156,7 @@ import {
   probeTimelineSource,
   TimelineSourceProbeError,
 } from "@/features/canvas/timeline/source-probe";
+import { disposeTimelineTextRasters } from "@/features/canvas/timeline/text/text-rasterizer";
 import { NODE_TYPE } from "@/lib/constants";
 import { isAbortError } from "@/lib/file-access";
 import { kindOfBlob } from "@/lib/upload-formats";
@@ -168,6 +178,7 @@ import {
 } from "./geometry";
 import { previewCursorForHandle } from "./preview-edit/cursor";
 import {
+  geometryOfRect,
   hitTestHandle,
   pointInQuad,
   type PreviewPoint,
@@ -177,7 +188,6 @@ import {
   type TransformHandle,
   type TransformHandleKind,
   transformHandles,
-  visualGeometryOf,
 } from "./preview-edit/geometry";
 import {
   beginPreviewGesture,
@@ -188,11 +198,18 @@ import {
 } from "./preview-edit/gesture";
 import { PreviewEditOverlay } from "./preview-edit/PreviewEditOverlay";
 import { createPreviewOverlayStore } from "./preview-edit/store";
+import type { PreviewTransformTarget } from "./preview-edit/targets";
 import {
-  displayedVisualTargets,
-  type PreviewVisualTarget,
-  selectedVisualTargets,
-} from "./preview-edit/targets";
+  findTextTarget,
+  isPreviewTextTarget,
+  type PreviewTextTarget,
+} from "./preview-edit/text-targets";
+import { TextInlineEditor } from "./preview-edit/TextInlineEditor";
+import {
+  displayedTransformTargets,
+  selectedTransformTargets,
+  topmostTransformTargetAt,
+} from "./preview-edit/transform-targets";
 import { resolveTimelineShortcut, shouldSuppressTimelineSelectAll } from "./shortcut-target";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 import { collectTimelineSourceCandidates, type TimelineSourceCandidate } from "./source-candidates";
@@ -204,6 +221,7 @@ import {
   sourcePlacementRequest,
   type SourceSelection,
 } from "./source-placement";
+import type { TimelineTextSelection } from "./text-editing";
 import { TimelineFrameRateMenu } from "./TimelineFrameRateMenu";
 import { TimelineHeader } from "./TimelineHeader";
 import { TimelineInspector, type TimelineVisualEditingState } from "./TimelineInspector";
@@ -216,6 +234,18 @@ export interface TimelineEditorProps {
   nodeId: string;
   initialData: TimelineNodeData;
   onClose: () => void;
+}
+
+/** 就地文本编辑会话是否仍在可见文本轨上存在（隐藏轨、删除片段或删除轨道时结束）。 */
+function inlineTextEditExists(
+  data: TimelineNodeData,
+  edit: Pick<TimelineClipRef, "trackId" | "clipId">,
+): boolean {
+  const track = data.tracks.find((candidate) => candidate.id === edit.trackId);
+  return !!track
+    && track.kind === "text"
+    && !track.hidden
+    && track.clips.some((clip) => clip.id === edit.clipId);
 }
 
 function formatBytes(bytes: number): string {
@@ -232,7 +262,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const nodes = useCanvasStore((state) => state.nodes);
   const node = nodes.find((candidate) => candidate.id === nodeId);
   const nodeSelected = node?.selected === true;
-  const layout = useTimelineLayout(draft.data.tracks.length);
+  const layout = useTimelineLayout(draft.data.tracks.map((track) => track.kind));
 
   const [selection, setSelection] = useState<readonly TimelineClipRef[]>([]);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(
@@ -249,6 +279,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [uploading, setUploading] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmSourceRemoval, setConfirmSourceRemoval] = useState<string | null>(null);
+  const [confirmRemoveTrack, setConfirmRemoveTrack] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportSupport, setExportSupport] = useState<{
@@ -281,6 +312,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [masterMuted, setMasterMuted] = useState(false);
   // 上传成功并加入至少一个源后递增，驱动素材面板切回素材箱并回到顶部
   const [binRevealSignal, setBinRevealSignal] = useState(0);
+  // 预览就地文本编辑：会话记录片段引用与打开时的画布矩形（渲染期不得读取 ref），
+  // 草稿留在覆盖层 DOM；选区供检查器选区级样式使用。
+  const [inlineTextEdit, setInlineTextEdit] = useState<
+    (TimelineClipRef & { readonly frame: PreviewRect }) | null
+  >(null);
+  const [textSelection, setTextSelection] = useState<TimelineTextSelection | null>(null);
 
   // 胶片运行时随编辑器挂载创建：共享缓存/队列/源元数据随会话存活（10.15.5.1）
   const filmstripRuntime = useFilmstripRuntimeInstance();
@@ -314,8 +351,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const previewHoverTargetsRef = useRef<{
     data: TimelineNodeData;
     time: number;
-    targets: readonly PreviewVisualTarget[];
+    targets: readonly PreviewTransformTarget[];
   } | null>(null);
+  /** 正在就地编辑的文本层：合成描述符重建时跳过该层，避免与编辑框重影 */
+  const inlineTextClipIdRef = useRef<string | null>(null);
   /** 调度器保留的暂停态帧：手势/检查器瞬态重绘复用，避免逐帧解码或 seek */
   const retainedPreviewFramesRef = useRef<{
     frames: readonly (PresentedFrame | null)[];
@@ -403,7 +442,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const selectionClip = primarySelection && selectionTrack
     ? selectionTrack.clips.find((clip) => clip.id === primarySelection.clipId)
     : undefined;
-  const selectionSource = selectionClip
+  const selectionSource = selectionClip && "sourceId" in selectionClip
     ? draft.data.sources.find((source) => source.id === selectionClip.sourceId)
     : undefined;
   // 片段起点/终点取自序列布局：可视片段没有存储 start（10.11.1.2）
@@ -416,6 +455,18 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     && draft.data.tracks.some((track) => track.id === selectedTrackId)
     ? selectedTrackId
     : draft.data.tracks[0]?.id ?? null;
+  // 就地编辑目标：片段必须仍存在且所在文本轨可见（隐藏轨的文本层不渲染）。
+  const inlineTextClip = useMemo(() => {
+    if (!inlineTextEdit) return null;
+    const track = draft.data.tracks.find(
+      (candidate) => candidate.id === inlineTextEdit.trackId,
+    );
+    if (!track || track.kind !== "text") return null;
+    const clip = track.clips.find((candidate) => candidate.id === inlineTextEdit.clipId);
+    if (!clip) return null;
+    const target = findTextTarget(draft.data, inlineTextEdit);
+    return target ? { trackId: track.id, clip, target, frame: inlineTextEdit.frame } : null;
+  }, [draft.data, inlineTextEdit]);
   const exportResolutions = exportSupport?.key === exportSupportKey ? (exportSupport.supported ?? []) : [];
   const exportStatus = exportSupport?.key !== exportSupportKey
     ? "checking" as const
@@ -430,7 +481,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (!primarySelection || !selectionClip || !selectionTrack) {
       return t("timeline.tracks.selectClip");
     }
-    if (!selectionSource) return t("timeline.editError.source-missing");
+    if (!selectionSource && !isTextClip(selectionClip)) {
+      return t("timeline.editError.source-missing");
+    }
     if (exporting) return t("timeline.tracks.exporting");
     if (playing) return t("timeline.tracks.playing");
     if (totalClipCount(draft.data) >= TIMELINE_MAX_CLIPS) {
@@ -463,7 +516,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const reason = t("timeline.tracks.selectClip");
       return { left: reason, right: reason };
     }
-    if (!selectionSource) {
+    if (!selectionSource && !isTextClip(selectionClip)) {
       const reason = t("timeline.editError.source-missing");
       return { left: reason, right: reason };
     }
@@ -611,6 +664,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           : { data: current, result };
       });
       if (!outcome.ok) reportEditError(outcome.reason);
+      // 编辑会话指向的片段被删除或轨道被隐藏时同步结束，避免撤销恢复后残影复活。
+      if (outcome.ok) {
+        setInlineTextEdit(
+          (current) => current && !inlineTextEditExists(outcome.data, current) ? null : current,
+        );
+      }
       return outcome;
     },
     [draft, reportEditError],
@@ -687,6 +746,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       uploadAbortRef.current?.abort();
       exportAbortRef.current?.abort();
       saveManager.setTransientUnsaved(false);
+      // 文本布局/位图是模块级缓存：编辑器卸载时必须释放位图并清空布局缓存。
+      disposeTimelineTextRasters();
     };
   }, []);
 
@@ -740,19 +801,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const targets = overlaysEnabled
       ? gesture
         ? gesture.targets
-        : selectedVisualTargets(data, activeSelectionRef.current)
+        : selectedTransformTargets(data, activeSelectionRef.current)
+            // 就地编辑期间隐藏该文本片段的轮廓，编辑框本身即选区反馈。
+            .filter((target) => target.clipId !== inlineTextClipIdRef.current)
       : [];
     const spaceScale = previewSpaceScale(rect.width, data.width);
     const outlines = targets.map((target) => {
       const override = previewOverridesRef.current?.get(target.clipId);
       const transform = override?.transform ?? target.transform;
-      const geometry = visualGeometryOf(
-        data.width,
-        data.height,
-        target.displayWidth,
-        target.displayHeight,
-        transform,
-      );
+      const geometry = geometryOfRect(target.baseRect, transform);
       return { trackId: target.trackId, clipId: target.clipId, quad: geometry.quad };
     });
     let handles: TransformHandle[] | null = null;
@@ -760,17 +817,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const target = targets[0]!;
       const override = previewOverridesRef.current?.get(target.clipId);
       const transform = override?.transform ?? target.transform;
-      const displayed = gesture !== null || displayedVisualTargets(data, playheadRef.current)
+      const displayed = gesture !== null || displayedTransformTargets(data, playheadRef.current)
         .some((item) => item.trackId === target.trackId && item.clipId === target.clipId);
       if (displayed) {
         handles = transformHandles(
-          visualGeometryOf(
-            data.width,
-            data.height,
-            target.displayWidth,
-            target.displayHeight,
-            transform,
-          ),
+          geometryOfRect(target.baseRect, transform),
           transform,
           spaceScale,
         );
@@ -842,9 +893,25 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const hoverDisplayedTargets = useCallback((data: TimelineNodeData, time: number) => {
     const cached = previewHoverTargetsRef.current;
     if (cached && cached.data === data && cached.time === time) return cached.targets;
-    const targets = displayedVisualTargets(data, time);
+    const targets = displayedTransformTargets(data, time);
     previewHoverTargetsRef.current = { data, time, targets };
     return targets;
+  }, []);
+
+  /** 指针命中的最上层文本片段；视频层在上时不返回文本（命中顺序与绘制一致）。 */
+  const textTargetAt = useCallback((
+    data: TimelineNodeData,
+    time: number,
+    point: PreviewPoint,
+  ): PreviewTextTarget | null => {
+    const topmost = topmostTransformTargetAt(hoverDisplayedTargets(data, time), point);
+    return topmost && isPreviewTextTarget(topmost) ? topmost : null;
+  }, [hoverDisplayedTargets]);
+
+  const beginInlineTextEdit = useCallback((ref: TimelineClipRef) => {
+    if (exportingRef.current || playingRef.current || previewGestureRef.current) return;
+    setInlineTextEdit({ trackId: ref.trackId, clipId: ref.clipId, frame: previewCanvasRectRef.current });
+    setTextSelection(null);
   }, []);
 
   /** 当前指针位置对应的光标：手柄按旋转后的外法线方向，片段主体为移动。 */
@@ -856,7 +923,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (overlay.handles) {
       const handle = hitTestHandle(point, overlay.handles, spaceScale);
       if (handle) {
-        const selected = selectedVisualTargets(data, activeSelectionRef.current);
+        const selected = selectedTransformTargets(data, activeSelectionRef.current);
         if (selected.length === 1) {
           const target = selected[0]!;
           const rotate = previewOverridesRef.current?.get(target.clipId)?.transform.rotate
@@ -865,18 +932,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         }
       }
     }
-    const displayed = hoverDisplayedTargets(data, playheadRef.current);
-    const overVisual = displayed.some((target) => pointInQuad(
+    const topmost = topmostTransformTargetAt(
+      hoverDisplayedTargets(data, playheadRef.current),
       point,
-      visualGeometryOf(
-        data.width,
-        data.height,
-        target.displayWidth,
-        target.displayHeight,
-        target.transform,
-      ).quad,
-    ));
-    return overVisual ? "move" : "";
+    );
+    if (!topmost) return "";
+    return isPreviewTextTarget(topmost) ? "text" : "move";
   }, [hoverDisplayedTargets, previewOverlayStore]);
 
   const updatePreviewCursorAt = useCallback((point: PreviewPoint | null) => {
@@ -890,9 +951,17 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     target: PreviewTarget,
   ) => {
     if (!visibleRef.current) return;
+    const editingClipId = inlineTextClipIdRef.current;
+    const renderTarget = editingClipId !== null
+      && target.textLayers?.some((layer) => layer.clipId === editingClipId)
+      ? {
+          ...target,
+          textLayers: target.textLayers.filter((layer) => layer.clipId !== editingClipId),
+        }
+      : target;
     compositorRef.current?.render(buildPreviewDescriptor({
       frames,
-      target,
+      target: renderTarget,
       width: frameSizeRef.current.width,
       height: frameSizeRef.current.height,
       documentWidth: latestDraftRef.current.width,
@@ -910,6 +979,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     // 手势期间禁止 seek；仅检查器在缺少保留帧时请求一次当前帧重建。
     if (allowRedraw && !previewGestureRef.current) controllerRef.current?.redraw();
   }, [renderPreviewFrames]);
+
+  // 就地编辑开始/结束都重建一次暂停帧：编辑中的文本层从合成描述符移除，避免重影。
+  useEffect(() => {
+    const id = inlineTextClip?.clip.id ?? null;
+    if (inlineTextClipIdRef.current === id) return;
+    inlineTextClipIdRef.current = id;
+    refreshTransientPreview(true);
+    syncPreviewOverlay();
+  }, [inlineTextClip, refreshTransientPreview, syncPreviewOverlay]);
 
   const clearPreviewOverrides = useCallback((allowRedraw: boolean) => {
     if (!previewOverridesRef.current) return;
@@ -1014,8 +1092,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const beginPreviewGestureAt = useCallback((
     event: ReactPointerEvent<HTMLDivElement>,
     handle: TransformHandleKind | null,
-    primary: PreviewVisualTarget,
-    targets: readonly PreviewVisualTarget[],
+    primary: PreviewTransformTarget,
+    targets: readonly PreviewTransformTarget[],
   ) => {
     const stage = previewStageRef.current;
     if (!stage) return;
@@ -1091,21 +1169,16 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const handle = overlay.handles
       ? hitTestHandle(point, overlay.handles, spaceScale)
       : null;
-    const selected = selectedVisualTargets(data, activeSelectionRef.current);
+    const selected = selectedTransformTargets(data, activeSelectionRef.current);
     if (handle && selected.length === 1) {
       beginPreviewGestureAt(event, handle.kind, selected[0]!, selected);
       return;
     }
-    const displayed = displayedVisualTargets(data, playheadRef.current);
+    // 视频/图片与文本共用命中与拖移：文本层更靠上时优先命中文本。
+    const displayed = hoverDisplayedTargets(data, playheadRef.current);
     const hits = displayed.filter((target) => pointInQuad(
       point,
-      visualGeometryOf(
-        data.width,
-        data.height,
-        target.displayWidth,
-        target.displayHeight,
-        target.transform,
-      ).quad,
+      geometryOfRect(target.baseRect, target.transform).quad,
     ));
     const topmost = hits[hits.length - 1];
     if (!topmost) {
@@ -1114,12 +1187,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       setSelection([]);
       return;
     }
-    const keyOf = (target: PreviewVisualTarget): string => `${target.trackId}\u0000${target.clipId}`;
+    const keyOf = (target: PreviewTransformTarget): string => `${target.trackId}\u0000${target.clipId}`;
     const selectedKeys = new Set(selected.map(keyOf));
     const displayedSelected = selected.filter((target) => displayed.some(
       (item) => item.trackId === target.trackId && item.clipId === target.clipId,
     ));
-    // 命中集合包含任一已选片段时拖移整个选区；主片段取命中集合中最上的已选片段。
+    // 命中集合包含任一已选片段时拖移整个选区（可混合视频与文本）；
+    // 主片段取命中集合中最上的已选片段。
     if (displayedSelected.length > 0 && hits.some((target) => selectedKeys.has(keyOf(target)))) {
       const hitKeys = new Set(hits.map(keyOf));
       const primary = [...displayedSelected].reverse().find((target) => hitKeys.has(keyOf(target)))
@@ -1134,10 +1208,29 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     beginPreviewGestureAt,
     clearPreviewOverrides,
     getDraftData,
+    hoverDisplayedTargets,
     previewOverlayStore,
     setPreviewCursor,
     updatePreviewCursorAt,
   ]);
+
+  const onPreviewDoubleClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (exportingRef.current || playingRef.current) return;
+    const stage = previewStageRef.current;
+    if (!stage) return;
+    const stageRect = stage.getBoundingClientRect();
+    const data = getDraftData();
+    const point = screenPointToDocument(
+      { x: event.clientX - stageRect.left, y: event.clientY - stageRect.top },
+      previewCanvasRectRef.current,
+      data.width,
+    );
+    const target = textTargetAt(data, playheadRef.current, point);
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    beginInlineTextEdit({ trackId: target.trackId, clipId: target.clipId });
+  }, [beginInlineTextEdit, getDraftData, textTargetAt]);
 
   const onPreviewPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const pan = previewPanRef.current;
@@ -1236,17 +1329,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (session.mode === "pending" && !session.moved) {
       // 阈值内抬起按单击：选中绘制顺序最上的命中片段，不保留追加多选。
       const data = getDraftData();
-      const displayed = displayedVisualTargets(data, playheadRef.current);
-      const topmost = [...displayed].reverse().find((target) => pointInQuad(
+      const topmost = topmostTransformTargetAt(
+        hoverDisplayedTargets(data, playheadRef.current),
         session.startPoint,
-        visualGeometryOf(
-          data.width,
-          data.height,
-          target.displayWidth,
-          target.displayHeight,
-          target.transform,
-        ).quad,
-      ));
+      );
       if (topmost) {
         setSelection([{ trackId: topmost.trackId, clipId: topmost.clipId }]);
         setSelectedTrackId(topmost.trackId);
@@ -1256,7 +1342,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     }
     finishPreviewGesture(true);
     updatePreviewCursorAt(point);
-  }, [endPreviewPan, finishPreviewGesture, getDraftData, updatePreviewCursorAt]);
+  }, [
+    endPreviewPan,
+    finishPreviewGesture,
+    getDraftData,
+    hoverDisplayedTargets,
+    updatePreviewCursorAt,
+  ]);
 
   const onPreviewPointerCancel = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (endPreviewPan(event.pointerId)) {
@@ -1870,6 +1962,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       setPlayheadState(0);
       applyPlayheadUi(0);
     }
+    // 播放前结束就地编辑：失焦通常会先提交，键盘/外部触发时在此按取消丢弃草稿。
+    setInlineTextEdit(null);
     try {
       await controller.play();
       if (mountedRef.current) setPlaying(controller.isPlaying());
@@ -1945,7 +2039,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const track = latestDraftRef.current.tracks.find(
         (candidate) => candidate.id === next.trackId,
       );
-      if (!track) return;
+      if (!track || track.kind === "text") return;
       volumePreviewStore.set(next);
       controllerRef.current?.previewClipGain(
         next.trackId,
@@ -1964,9 +2058,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     volumePreviewStore.set(null);
     controllerRef.current?.clearClipGainPreview(trackId, clipId);
     const current = getDraftData();
-    const clip = current.tracks
-      .find((candidate) => candidate.id === trackId)
-      ?.clips.find((candidate) => candidate.id === clipId);
+    const track = current.tracks.find((candidate) => candidate.id === trackId);
+    if (!track || track.kind === "text") return;
+    const clip = track.clips.find((candidate) => candidate.id === clipId);
     // 与起始值相同不产生历史（单击命中区或键盘回到原值）
     if (!clip || clip.volume === db) return;
     applyEdit((data) => setClipVolume(data, trackId, clipId, db));
@@ -2029,9 +2123,27 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         }
         return;
       }
-      const shortcutsBlocked = exporting || dragSessionActiveRef.current || confirmDiscard || confirmSourceRemoval;
+      const shortcutsBlocked = exporting
+        || dragSessionActiveRef.current
+        || confirmDiscard
+        || confirmSourceRemoval
+        || confirmRemoveTrack;
       if (shortcutsBlocked) {
         if (shouldSuppressTimelineSelectAll(event)) event.preventDefault();
+        return;
+      }
+      // 选中文本片段按 Enter 进入就地编辑；输入框/文本域内的 Enter 保持原生语义。
+      if (
+        event.key === "Enter"
+        && !event.metaKey
+        && !event.ctrlKey
+        && !event.altKey
+        && primarySelection
+        && selectionTrack?.kind === "text"
+        && !isEditableTarget(event.target)
+      ) {
+        event.preventDefault();
+        beginInlineTextEdit(primarySelection);
         return;
       }
       const shortcut = resolveTimelineShortcut(event, {
@@ -2147,8 +2259,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     applyEdit,
+    beginInlineTextEdit,
     cancelPreviewGesture,
     confirmDiscard,
+    confirmRemoveTrack,
     confirmSourceRemoval,
     cutSelected,
     deleteSelected,
@@ -2271,7 +2385,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     draft.commit((current) => removeSource(current, sourceId));
     setSelection((current) => current.filter((ref) => {
       const track = getDraftData().tracks.find((candidate) => candidate.id === ref.trackId);
-      const clip = track?.clips.find((candidate) => candidate.id === ref.clipId);
+      if (!track) return false;
+      if (track.kind === "text") return true;
+      const clip = track.clips.find((candidate) => candidate.id === ref.clipId);
       return clip?.sourceId !== sourceId;
     }));
     const nextFailed = new Set(failedSourceIdsRef.current);
@@ -2279,6 +2395,30 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     failedSourceIdsRef.current = nextFailed;
     setFailedSourceIds(nextFailed);
   }, [confirmSourceRemoval, draft, getDraftData]);
+
+  /** 删除文本轨：确认后一步历史，清空指向该轨的选区。 */
+  const handleRemoveTrackConfirmed = useCallback(() => {
+    const trackId = confirmRemoveTrack;
+    setConfirmRemoveTrack(null);
+    if (!trackId) return;
+    const result = applyEdit((current) => removeTextTrack(current, trackId));
+    if (!result.ok) return;
+    disposeTimelineTextRasters();
+    setSelection([]);
+    setSelectedTrackId(null);
+  }, [applyEdit, confirmRemoveTrack]);
+
+  /** 新建空文本轨并选中轨道；文本片段仍由素材面板「默认文本」添加。 */
+  const handleAddTextTrack = useCallback((): boolean => {
+    if (exporting) return false;
+    const result = applyEdit((current) => addTimelineTrack(current, "text"));
+    if (!result.ok) return false;
+    const track = result.data.tracks.findLast((candidate) => candidate.kind === "text");
+    if (!track) return false;
+    setSelection([]);
+    setSelectedTrackId(track.id);
+    return true;
+  }, [applyEdit, exporting]);
 
   const addProbedSource = useCallback(
     (
@@ -2331,6 +2471,35 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     },
     [activeSelectedTrackId, primarySelection, draft, exporting, reportEditError],
   );
+
+  /** 素材面板「文本」页：在播放头处添加默认文本并选中新片段。 */
+  const handleAddText = useCallback((): boolean => {
+    if (exporting) return false;
+    const result = applyEdit((current) => addTextClip(
+      current,
+      playheadRef.current,
+      null,
+      t("timeline.text.defaultContent"),
+    ));
+    if (!result.ok) return false;
+    setSelection([{ trackId: result.trackId, clipId: result.clipId }]);
+    setSelectedTrackId(result.trackId);
+    return true;
+  }, [applyEdit, exporting, t]);
+
+  /** 素材面板「文本」页拖入文本轨：在落点起点添加默认文本并选中新片段。 */
+  const handleDropText = useCallback((seconds: number, trackId: string) => {
+    if (exporting || dragSessionActiveRef.current) return;
+    const result = applyEdit((current) => addTextClip(
+      current,
+      seconds,
+      trackId,
+      tRef.current("timeline.text.defaultContent"),
+    ));
+    if (!result.ok) return;
+    setSelection([{ trackId: result.trackId, clipId: result.clipId }]);
+    setSelectedTrackId(result.trackId);
+  }, [applyEdit, exporting]);
 
   const handleAddCandidate = useCallback(
     async (candidate: TimelineSourceCandidate): Promise<boolean> => {
@@ -2509,12 +2678,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (exporting || closedRef.current) return;
     // 导出取点击时的同步快照：渲染值可能漏掉刚发布、尚未渲染的提交（10.23.4.7）。
     const snapshot = draft.getSnapshot();
-    if (!hasVisualClip(snapshot.data)) {
+    if (!hasVisualClip(snapshot.data) && !hasTextClip(snapshot.data)) {
       message.warning(t("timeline.export.no-visual"));
       return;
     }
     if (!syncToNode(snapshot.data)) return;
     if (closedRef.current) return;
+    // 导出前结束就地编辑，未提交草稿按取消丢弃（与播放一致）。
+    setInlineTextEdit(null);
     setExporting(true);
     setExportProgress(0);
     lastExportPercentRef.current = -1;
@@ -2685,6 +2856,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
             event.preventDefault();
             return;
           }
+          // 就地文本编辑：Escape 必须由编辑框按「取消」处理。此处是 capture 阶段，
+          // 若按下方输入框逻辑 blur，会先触发失焦提交，覆盖取消语义。
+          if (inlineTextClip) {
+            event.preventDefault();
+            return;
+          }
           const active = document.activeElement as HTMLElement | null;
           if (active?.closest('input, textarea, select, [contenteditable="true"]')) {
             event.preventDefault();
@@ -2761,6 +2938,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                         revealSignal={binRevealSignal}
                         onAddSource={handlePlaceSource}
                         onAddCandidate={handleAddCandidate}
+                        onAddText={handleAddText}
+                        onAddTextTrack={handleAddTextTrack}
                         onRequestRemoveSource={setConfirmSourceRemoval}
                         onUploadFiles={(files) => { void handleUploadFiles(files); }}
                         onFocusTimeline={focusTimelineRegion}
@@ -2790,6 +2969,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                 onPointerCancel={onPreviewPointerCancel}
                 onPointerLeave={onPreviewPointerLeave}
                 onLostPointerCapture={onPreviewLostPointerCapture}
+                onDoubleClick={onPreviewDoubleClick}
                 onMouseDown={(event) => {
                   // 中键平移时阻止 Chromium 的自动滚动。
                   if (event.button === 1) event.preventDefault();
@@ -2803,6 +2983,42 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   aria-label={t("timeline.preview.canvas")}
                 />
                 <PreviewEditOverlay ref={previewOverlayRef} store={previewOverlayStore} />
+                {inlineTextClip && (
+                  <TextInlineEditor
+                    key={inlineTextClip.clip.id}
+                    text={inlineTextClip.clip.text}
+                    style={inlineTextClip.clip.style}
+                    layout={inlineTextClip.target.layout}
+                    transform={inlineTextClip.clip.transform}
+                    frame={inlineTextClip.frame}
+                    documentWidth={draft.data.width}
+                    onCommit={(text) => {
+                      applyEdit((current) => setTextClipContent(
+                        current,
+                        inlineTextClip.trackId,
+                        inlineTextClip.clip.id,
+                        text,
+                      ));
+                      setInlineTextEdit(null);
+                      setTextSelection(null);
+                    }}
+                    onCancel={() => {
+                      setInlineTextEdit(null);
+                      setTextSelection(null);
+                    }}
+                    onSelectionChange={(selection) => setTextSelection(
+                      selection
+                        ? {
+                            trackId: inlineTextClip.trackId,
+                            clipId: inlineTextClip.clip.id,
+                            start: selection.start,
+                            end: selection.end,
+                            draftText: selection.text,
+                          }
+                        : null,
+                    )}
+                  />
+                )}
                 {exporting && (
                   <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
                     <span className="text-sm">{t("timeline.preview.exporting")}</span>
@@ -3005,11 +3221,51 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     onSetTrackMuted={(trackId, muted) =>
                       applyEdit((current) => setTrackMuted(current, trackId, muted))}
                     onMoveTrack={(trackId, direction) =>
-                      applyEdit((current) => moveVideoTrack(current, trackId, direction))}
+                      applyEdit((current) => moveOverlayTrack(current, trackId, direction))}
+                    onRemoveTrack={setConfirmRemoveTrack}
                     onSetClipVolume={(trackId, clipId, volume) =>
                       applyEdit((current) => setClipVolume(current, trackId, clipId, volume))}
                     onSetClipMuted={(trackId, clipId, muted) =>
                       applyEdit((current) => setClipMuted(current, trackId, clipId, muted))}
+                    textSelection={inlineTextClip ? textSelection : null}
+                    onSetTextContent={(trackId, clipId, text) =>
+                      applyEdit((current) => setTextClipContent(current, trackId, clipId, text))}
+                    onSetTextStyle={(trackId, clipId, style) =>
+                      applyEdit((current) => setTextClipStyle(current, trackId, clipId, style))}
+                    onSetTextRangeStyle={(trackId, clipId, start, end, patch) =>
+                      applyEdit((current) => {
+                        // 选区偏移来自就地编辑器草稿：草稿与已提交文本不同时，
+                        // 先同步内容（ranges 随之重定位），再按同一选区写样式。
+                        const selection = textSelection
+                          && textSelection.trackId === trackId
+                          && textSelection.clipId === clipId
+                          ? textSelection
+                          : null;
+                        if (selection) {
+                          const track = current.tracks.find((item) => item.id === trackId);
+                          const clip = track?.kind === "text"
+                            ? track.clips.find((item) => item.id === clipId)
+                            : undefined;
+                          if (clip && selection.draftText !== clip.text) {
+                            const synced = setTextClipContent(
+                              current,
+                              trackId,
+                              clipId,
+                              selection.draftText,
+                            );
+                            if (!synced.ok) return synced;
+                            return setTextRangeStyle(
+                              synced.data,
+                              trackId,
+                              clipId,
+                              start,
+                              end,
+                              patch,
+                            );
+                          }
+                        }
+                        return setTextRangeStyle(current, trackId, clipId, start, end, patch);
+                      })}
                     onSetClipRetime={(trackId, clipId, rate, maintainPitch) =>
                       applyEdit((current) =>
                         setClipRetime(current, trackId, clipId, rate, maintainPitch))}
@@ -3057,6 +3313,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   onSelectClip={handleSelectClip}
                   onSelectClips={handleSelectClips}
                   onSelectTrack={handleSelectTrack}
+                  onEditText={(trackId, clipId) => beginInlineTextEdit({ trackId, clipId })}
                   onSeekBegin={beginSeek}
                   onSeekPreview={previewSeek}
                   onSeekCommit={commitSeek}
@@ -3076,6 +3333,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   onSetTrackHidden={(trackId, hidden) =>
                     applyEdit((current) => setTrackHidden(current, trackId, hidden))}
                   onDropSource={handlePlaceSource}
+                  onDropText={handleDropText}
                   canUndo={draft.canUndo && !exporting}
                   canRedo={draft.canRedo && !exporting}
                   onUndo={draft.undo}
@@ -3132,6 +3390,17 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           onOk={handleRemoveSourceConfirmed}
           onCancel={() => setConfirmSourceRemoval(null)}
         />
+        <DestructiveConfirmModal
+          open={confirmRemoveTrack !== null}
+          title={t("timeline.inspector.deleteTrackTitle")}
+          description={t("timeline.inspector.deleteTrackContent")}
+          confirmText={t("timeline.inspector.deleteTrack")}
+          onConfirm={() => {
+            handleRemoveTrackConfirmed();
+            return true;
+          }}
+          onCancel={() => setConfirmRemoveTrack(null)}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -3147,7 +3416,7 @@ function previewOverridesMatchDocument(
 ): boolean {
   for (const [clipId, override] of overrides) {
     for (const track of data.tracks) {
-      if (track.kind !== "video") continue;
+      if (track.kind !== "video" && track.kind !== "text") continue;
       const clip = track.clips.find((candidate) => candidate.id === clipId);
       if (!clip) continue;
       const transform: TimelineClipTransform = clip.transform;

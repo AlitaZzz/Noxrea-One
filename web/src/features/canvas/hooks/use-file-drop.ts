@@ -8,7 +8,10 @@
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { ASSET_DRAG_TYPE } from "@/entities/asset";
-import { TIMELINE_SOURCE_DRAG_TYPE } from "@/features/canvas/timeline/editor/source-drag";
+import {
+  TIMELINE_SOURCE_DRAG_TYPE,
+  TIMELINE_TEXT_DRAG_TYPE,
+} from "@/features/canvas/timeline/editor/timeline-drag";
 import { createNodesFromFiles } from "@/features/canvas/upload";
 
 /** 参考区缩略图拖拽的自定义标记：携带此类标记的拖拽一律不视为文件上传 */
@@ -19,8 +22,11 @@ function isRefDrag(dt: DataTransfer | null): boolean {
   return REF_DRAG_TYPES.some((k) => dt.types.includes(k));
 }
 
-function isTimelineSourceDrag(dt: DataTransfer | null): boolean {
-  return Boolean(dt?.types.includes(TIMELINE_SOURCE_DRAG_TYPE));
+function isTimelineDrag(dt: DataTransfer | null): boolean {
+  return Boolean(
+    dt?.types.includes(TIMELINE_SOURCE_DRAG_TYPE)
+    || dt?.types.includes(TIMELINE_TEXT_DRAG_TYPE),
+  );
 }
 
 /** 资产卡片拖拽的落点回调：data 为 ASSET_DRAG_TYPE 上的 JSON，pos 为画布坐标 */
@@ -150,7 +156,7 @@ export function useFileDrop(
     }
     // 时间线素材拖放由轨道落点处理：画布容器不抢 preventDefault，
     // 否则会把轨道的禁止放置语义改成画布可接受，drop 也不走上传管道。
-    if (isTimelineSourceDrag(e.dataTransfer)) return;
+    if (isTimelineDrag(e.dataTransfer)) return;
     // 其它非文件拖拽（含参考区排序）：不弹上传遮罩、也不建节点；
     // 仍必须 preventDefault，否则浏览器把「此处不可放置」显示为禁止光标。
     if (!e.dataTransfer.types.includes("Files")) {
@@ -168,7 +174,7 @@ export function useFileDrop(
       if (!isCanvasDropTarget(containerRef?.current, e.target as HTMLElement)) return;
       if (shouldIgnore?.(e.target as HTMLElement)) return;
       // 参考区缩略图排序、时间线素材拖放落到画布：不作为文件上传处理
-      if (isRefDrag(e.dataTransfer) || isTimelineSourceDrag(e.dataTransfer)) return;
+      if (isRefDrag(e.dataTransfer) || isTimelineDrag(e.dataTransfer)) return;
       // 资产卡片拖入：按拖拽携带的资产数据直接建节点，不走上传
       if (isAssetDrag(e.dataTransfer)) {
         e.preventDefault();
@@ -201,7 +207,7 @@ export function useFileDrop(
   const handleDragStart = useCallback((e: DragEvent) => {
     if (!isCanvasDropTarget(containerRef?.current, e.target as HTMLElement)) return;
     if (shouldIgnore?.(e.target as HTMLElement)) return;
-    if (isRefDrag(e.dataTransfer) || isTimelineSourceDrag(e.dataTransfer)) return;
+    if (isRefDrag(e.dataTransfer) || isTimelineDrag(e.dataTransfer)) return;
     // 资产卡片拖拽必须放行，否则刚启动的拖拽会被下面的 preventDefault 取消
     if (isAssetDrag(e.dataTransfer)) return;
     e.preventDefault();

@@ -2,35 +2,51 @@
  * 预览可编辑目标：当前时刻正在显示 / 可见视频轨上的可视片段。
  * 目标只携带预览命中、几何与提交所需的字段，不复制整份文稿。
  */
+import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
   clipContainsTime,
   isTrackHidden,
   type TimelineClipRef,
+  type TimelineClipTransform,
   timelineLayout,
   type TimelineNodeData,
   type TimelineVisualClipLayout,
 } from "@/features/canvas/timeline/model";
 
-export interface PreviewVisualTarget {
+import { baseRectOf, type PreviewRect } from "./geometry";
+
+/**
+ * 预览手势与覆盖层的通用目标：视频/图片来自 contain 基础矩形，
+ * 文本来自文档坐标的排版位图矩形；变换均围绕基础矩形中心。
+ */
+export interface PreviewTransformTarget {
   readonly trackId: string;
   readonly clipId: string;
   readonly trackIndex: number;
   readonly clipIndex: number;
-  readonly displayWidth: number;
-  readonly displayHeight: number;
-  readonly transform: TimelineVisualClipLayout["clip"]["transform"];
+  /** 未变换的文档坐标基础矩形 */
+  readonly baseRect: PreviewRect;
+  readonly transform: TimelineClipTransform;
   readonly opacity: number;
-  readonly blendMode: TimelineVisualClipLayout["clip"]["blendMode"];
+  readonly blendMode: TimelineBlendMode;
 }
 
-function targetOf(layout: TimelineVisualClipLayout): PreviewVisualTarget {
+export interface PreviewVisualTarget extends PreviewTransformTarget {
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+}
+
+function targetOf(data: TimelineNodeData, layout: TimelineVisualClipLayout): PreviewVisualTarget {
+  const displayWidth = layout.source.width;
+  const displayHeight = layout.source.height;
   return {
     trackId: layout.track.id,
     clipId: layout.clip.id,
     trackIndex: layout.trackIndex,
     clipIndex: layout.clipIndex,
-    displayWidth: layout.source.width,
-    displayHeight: layout.source.height,
+    baseRect: baseRectOf(data.width, data.height, displayWidth, displayHeight),
+    displayWidth,
+    displayHeight,
     transform: layout.clip.transform,
     opacity: layout.clip.opacity,
     blendMode: layout.clip.blendMode,
@@ -48,7 +64,7 @@ export function displayedVisualTargets(
     if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
     for (const clipLayout of trackLayout.clips) {
       if (!clipContainsTime(clipLayout, time)) continue;
-      targets.push(targetOf(clipLayout));
+      targets.push(targetOf(data, clipLayout));
     }
   }
   return targets;
@@ -70,7 +86,7 @@ export function selectedVisualTargets(
     if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
     for (const clipLayout of trackLayout.clips) {
       if (!wanted.has(`${clipLayout.track.id}\u0000${clipLayout.clip.id}`)) continue;
-      targets.push(targetOf(clipLayout));
+      targets.push(targetOf(data, clipLayout));
     }
   }
   return targets;
@@ -85,7 +101,7 @@ export function findVisualTarget(
     if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
     if (trackLayout.track.id !== ref.trackId) continue;
     const clipLayout = trackLayout.clips.find((candidate) => candidate.clip.id === ref.clipId);
-    if (clipLayout) return targetOf(clipLayout);
+    if (clipLayout) return targetOf(data, clipLayout);
   }
   return null;
 }

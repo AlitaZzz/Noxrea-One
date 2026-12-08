@@ -16,7 +16,10 @@ import {
   isCanvasDropTarget,
   useFileDrop,
 } from "@/features/canvas/hooks/use-file-drop";
-import { TIMELINE_SOURCE_DRAG_TYPE } from "@/features/canvas/timeline/editor/source-drag";
+import {
+  TIMELINE_SOURCE_DRAG_TYPE,
+  TIMELINE_TEXT_DRAG_TYPE,
+} from "@/features/canvas/timeline/editor/timeline-drag";
 
 const mocks = vi.hoisted(() => ({
   createNodesFromFiles: vi.fn(),
@@ -140,6 +143,21 @@ describe("useFileDrop（生产 hook）", () => {
     const start = makeEvent(transfer);
     act(() => { result.current.handleDragStart(start); });
     expect(start.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("时间线默认文本拖放：同样不抢画布放置，也不触发上传", async () => {
+    const { result } = renderHook(() => useFileDrop((p) => p));
+    const transfer = makeDataTransfer({ types: [TIMELINE_TEXT_DRAG_TYPE] });
+
+    const over = makeEvent(transfer);
+    act(() => { result.current.handleDragOver(over); });
+    expect(over.preventDefault).not.toHaveBeenCalled();
+    expect(transfer.dropEffect).toBe("none");
+
+    await act(async () => {
+      await result.current.handleDrop(makeEvent(transfer));
+    });
+    expect(mocks.createNodesFromFiles).not.toHaveBeenCalled();
   });
 
   it("参考区缩略图拖拽、空文件列表：不触发上传", async () => {

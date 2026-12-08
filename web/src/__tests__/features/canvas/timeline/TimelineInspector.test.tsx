@@ -119,8 +119,13 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     onSetTrackVolume: vi.fn(),
     onSetTrackMuted: vi.fn(),
     onMoveTrack: vi.fn(),
+    onRemoveTrack: vi.fn(),
     onSetClipVolume: vi.fn(),
     onSetClipMuted: vi.fn(),
+    textSelection: null,
+    onSetTextContent: vi.fn(),
+    onSetTextStyle: vi.fn(),
+    onSetTextRangeStyle: vi.fn(),
     onSetClipRetime: vi.fn(),
     ...overrides,
   };

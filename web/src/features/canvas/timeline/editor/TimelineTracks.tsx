@@ -30,6 +30,7 @@ import {
   ExpandOutlined,
   EyeIcon,
   EyeOffIcon,
+  FontSizeOutlined,
   MagnetIcon,
   MinusOutlined,
   PlusOutlined,
@@ -54,15 +55,18 @@ import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isPrimaryLeftPointerDown, startWindowPointerSession } from "@/features/canvas/editing/window-pointer-session";
 import {
+  anyClipDurationTicks,
+  clipById,
   clipDuration,
-  clipDurationTicks,
   compositeDuration,
   isAudibleSource,
+  isTextClip,
   isTrackHidden,
   isVisualTrack,
   sourceMap,
   sourceUsableDuration,
   TIMELINE_DEFAULT_IMAGE_DURATION,
+  TIMELINE_DEFAULT_TEXT_DURATION,
   type TimelineClip,
   type TimelineClipRef,
   type TimelineFrameRate,
@@ -70,6 +74,7 @@ import {
   type TimelineNodeData,
   timelineSeconds,
   type TimelineSource,
+  type TimelineTextClip,
   timelineTicks,
   type TimelineTrack,
   type TimelineVideoTrack,
@@ -77,6 +82,7 @@ import {
 } from "@/features/canvas/timeline/model";
 import {
   moveGroupEndSeconds,
+  resolvePrimaryGroupIndex,
   resolveSameTrackGroupMove,
   type SameTrackGroupCommit,
   sameTrackGroupEdit,
@@ -113,21 +119,28 @@ import {
   snapPlacementSeconds,
   TIMELINE_GUTTER_PX,
   TIMELINE_RULER_HEIGHT,
+  TIMELINE_TEXT_TRACK_HEIGHT,
   TIMELINE_TOOLBAR_HEIGHT,
   TIMELINE_TRACK_HEADER_WIDTH,
-  TIMELINE_TRACK_HEIGHT,
-  TIMELINE_TRACK_ROW_HEIGHT,
   TIMELINE_TRIM_HANDLE_HIT_WIDTH,
   timelineClipTop,
+  timelineClipWidthPx,
   timelineContentWidth,
+  timelineTrackHeight,
+  timelineTrackRowHeight,
+  timelineTrackTop,
   timelineVisibleSpanSeconds,
   trimHandleLefts,
   unclampedSecondsFromClientX,
   zoomSliderToPixelsPerSecond,
 } from "./geometry";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
-import { getTimelineDragSourceId, readTimelineSourceDrag } from "./source-drag";
 import type { SourceDropPlacement } from "./source-placement";
+import {
+  getTimelineDragPayload,
+  readTimelineDrag,
+  type TimelineDragPayload,
+} from "./timeline-drag";
 import {
   clipInRenderWindow,
   timelineRenderWindowOf,
@@ -144,7 +157,7 @@ const DRAG_THRESHOLD_PX = 5;
 const MARQUEE_THRESHOLD_PX = 5;
 /** 音频轨片段顶部名称条高度：波形与音量线从名称条下方开始（OpenCut 对齐） */
 const AUDIO_CLIP_NAME_BAR_HEIGHT = 20;
-const AUDIO_CLIP_WAVEFORM_HEIGHT = TIMELINE_TRACK_HEIGHT - AUDIO_CLIP_NAME_BAR_HEIGHT;
+const AUDIO_CLIP_WAVEFORM_HEIGHT = timelineTrackHeight("audio") - AUDIO_CLIP_NAME_BAR_HEIGHT;
 
 function additiveModifier(event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): boolean {
   return event.ctrlKey || event.metaKey || event.shiftKey;
@@ -261,6 +274,8 @@ export interface TimelineTracksProps {
   onSetTrackHidden: (trackId: string, hidden: boolean) => void;
   /** 素材箱拖放到同类轨道：落点由本组件换算，拼接/错误由父级统一处理（规则 10.23） */
   onDropSource: (sourceId: string, placement: SourceDropPlacement) => void;
+  /** 默认文本拖入文本轨：按落点起点添加并选中新片段 */
+  onDropText: (seconds: number, trackId: string) => void;
   /** 片段命令：启用条件与禁用原因由父级计算，Tracks 只渲染（规则 10.8.3） */
   canUndo: boolean;
   canRedo: boolean;
@@ -281,6 +296,8 @@ export interface TimelineTracksProps {
   /** 原声分离/恢复命令：三处入口共用编辑器的同一判定与本地化禁用原因 */
   getSourceAudioCommand: (trackId: string, clipId: string) => TimelineSourceAudioUiCommand | null;
   onSourceAudio: (trackId: string, clipId: string) => void;
+  /** 打开文本片段就地编辑（双击文本块） */
+  onEditText: (trackId: string, clipId: string) => void;
   /** 片段内音量线：拖动预览走播放引擎轻量增益通道，松手提交一步历史 */
   onClipVolumePreview: (trackId: string, clipId: string, db: number) => void;
   onClipVolumeCommit: (trackId: string, clipId: string, db: number) => void;
@@ -494,7 +511,9 @@ interface PointerSession {
 }
 
 interface SourceDropTarget {
-  sourceId: string;
+  kind: TimelineDragPayload["kind"];
+  /** 素材载荷的源 id；默认文本为 null */
+  sourceId: string | null;
   /** 现有轨道 id；新建轨热区目标为 null */
   trackId: string | null;
   /** 新建轨热区的轨道类型；命中文档轨道时为 null */
@@ -544,6 +563,8 @@ interface TrimHandleLayout {
   top: number;
   left: number;
   width: number;
+  /** 片段高度：文本轨比视频/音频轨矮，把手不得沿用固定高度。 */
+  height: number;
 }
 
 /**
@@ -587,7 +608,7 @@ function TrimHandleOverlay({
           left,
           top: layout.top,
           width: TIMELINE_TRIM_HANDLE_HIT_WIDTH,
-          height: TIMELINE_TRACK_HEIGHT,
+          height: layout.height,
         }}
         onPointerDown={(event) => onPointerDown(event, edge)}
         onDragEnter={onSourceDragEnter}
@@ -816,7 +837,7 @@ function ClipBlock({
         left,
         width,
         top: clipTop,
-        height: TIMELINE_TRACK_HEIGHT,
+        height: timelineTrackHeight(trackKind),
         ...(styleTransform === undefined ? {} : { transform: styleTransform }),
         zIndex: previewing ? TRIM_PREVIEW_Z_INDEX : floating ? undefined : CLIP_PRESENTATION_Z_INDEX,
       }}
@@ -942,6 +963,96 @@ function ClipBlock({
   );
 }
 
+/** 文本片段：没有素材、胶片与音量线，只呈现文本摘要与选择/拖动状态。 */
+function TextClipBlock({
+  clip,
+  trackId,
+  pxPerSecond,
+  left,
+  selected,
+  invalid,
+  dragging,
+  hidden = false,
+  previewing = false,
+  floating = false,
+  dragPlaceholder = false,
+  displaced = false,
+  clipTop,
+  styleTransform,
+  blockRef,
+  onPointerDown,
+  onEdit,
+}: {
+  clip: TimelineTextClip;
+  trackId: string;
+  pxPerSecond: number;
+  left: number;
+  selected: boolean;
+  invalid: boolean;
+  dragging: boolean;
+  hidden?: boolean;
+  previewing?: boolean;
+  floating?: boolean;
+  dragPlaceholder?: boolean;
+  displaced?: boolean;
+  clipTop: number;
+  styleTransform?: string;
+  blockRef?: Ref<HTMLDivElement>;
+  onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  onEdit?: () => void;
+}) {
+  const { t } = useTranslation();
+  const width = Math.max(2, clip.duration * pxPerSecond);
+  const summary = clip.text.replace(/\n/g, " ").trim();
+  return (
+    <div
+      ref={blockRef}
+      data-clip-id={clip.id}
+      data-clip-track-id={trackId}
+      data-clip-kind="text"
+      {...(previewing ? { "data-trim-preview": "true" } : {})}
+      {...(dragPlaceholder ? { "data-drag-placeholder": "" } : {})}
+      {...(floating ? { "data-clip-floating": "" } : {})}
+      data-hidden={hidden ? "true" : undefined}
+      className={`absolute rounded-[4px] border bg-[var(--timeline-text)] text-left text-[11px] font-medium text-[var(--timeline-text-foreground)] shadow-sm ${
+        invalid
+          ? "border-destructive"
+          : selected
+            ? "border-primary"
+            : "border-[var(--timeline-text-border)] hover:border-[var(--timeline-text-border-hover)]"
+      } ${hidden ? "opacity-40" : ""} ${
+        floating
+          ? "pointer-events-none z-20"
+          : dragPlaceholder
+            ? "invisible"
+            : previewing || dragging
+              ? "cursor-grabbing"
+              : "cursor-grab"
+      } ${displaced ? REORDER_DISPLACEMENT_CLASS : dragging || floating ? "" : "transition-colors"}`}
+      style={{
+        left,
+        width,
+        top: clipTop,
+        height: TIMELINE_TEXT_TRACK_HEIGHT,
+        ...(styleTransform === undefined ? {} : { transform: styleTransform }),
+        zIndex: previewing ? TRIM_PREVIEW_Z_INDEX : floating ? undefined : CLIP_PRESENTATION_Z_INDEX,
+      }}
+      onPointerDown={onPointerDown}
+      onDoubleClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onEdit?.();
+      }}
+      aria-label={summary || t("timeline.textClip.untitled")}
+    >
+      <div className="pointer-events-none absolute inset-0 flex items-center gap-1 overflow-hidden rounded-[inherit] px-1.5">
+        <FontSizeOutlined className="size-3 shrink-0" />
+        <span className="truncate">{summary || t("timeline.textClip.untitled")}</span>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 新建轨插入线：拖动进入轨道视口顶部（视频）/底部（音频）热区时，
  * 在新建轨与相邻现有轨道的插入边界显示 2px 横线。它是纯视觉覆盖层：
@@ -976,7 +1087,8 @@ function TrackHeadCell({
 }: {
   kind: TimelineTrack["kind"];
   selected: boolean;
-  muted: boolean;
+  /** 文本轨没有音量：null 表示不显示静音按钮。 */
+  muted: boolean | null;
   hidden: boolean;
   muteLabel: string;
   visibilityLabel: string | null;
@@ -985,15 +1097,17 @@ function TrackHeadCell({
   onToggleMute: () => void;
   onToggleVisibility: () => void;
 }) {
-  // 与轨道行同为 70px 行盒（片段 64px + 上下各 3px）：分隔线、选中底色与控件中心
-  // 和轨道行/片段中心对齐；行盒相邻、无外边距。
+  // 与轨道行共用按类型计算的行盒高（片段 + 上下各 3px）：分隔线、选中底色与控件中心
+  // 和轨道行/片段中心对齐；行盒相邻、无外边距。文本轨只有 31px 行盒，
+  // 操作按钮必须用 icon-xs（24px），否则 32px 的 icon-sm 会溢出到相邻行。
+  const compact = kind === "text";
   const cell = (
     <div
       data-track-head=""
       className={`flex items-center justify-center gap-0.5 border-b border-border/60 px-2 bg-card ${
         selected ? "bg-muted" : ""
       }`}
-      style={{ height: TIMELINE_TRACK_ROW_HEIGHT }}
+      style={{ height: timelineTrackRowHeight(kind) }}
       onPointerDown={(event) => {
         if (!isPrimaryLeftPointerDown(event.nativeEvent)) return;
         // 静音按钮是单元格内的独立操作：pointerdown 冒泡到单元格时不能顺带选中轨道，
@@ -1006,26 +1120,32 @@ function TrackHeadCell({
         className="inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground"
         aria-hidden="true"
       >
-        {kind === "video" ? <VideoCameraOutlined /> : <WaveIcon />}
+        {kind === "video"
+          ? <VideoCameraOutlined />
+          : kind === "text"
+            ? <FontSizeOutlined />
+            : <WaveIcon />}
       </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-pressed={muted}
-        aria-label={muteLabel}
-        onClick={(event) => {
-          event.stopPropagation();
-          onToggleMute();
-        }}
-      >
-        {muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
-      </Button>
+      {muted === null ? null : (
+        <Button
+          type="button"
+          variant="ghost"
+          size={compact ? "icon-xs" : "icon-sm"}
+          aria-pressed={muted}
+          aria-label={muteLabel}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleMute();
+          }}
+        >
+          {muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
+        </Button>
+      )}
       {visibilityLabel === null ? null : (
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size={compact ? "icon-xs" : "icon-sm"}
           aria-pressed={hidden}
           aria-label={visibilityLabel}
           onClick={(event) => {
@@ -1085,6 +1205,7 @@ export function TimelineTracks({
   onSetTrackMuted,
   onSetTrackHidden,
   onDropSource,
+  onDropText,
   canUndo,
   canRedo,
   onUndo,
@@ -1103,6 +1224,7 @@ export function TimelineTracks({
   onDelete,
   getSourceAudioCommand,
   onSourceAudio,
+  onEditText,
   onClipVolumePreview,
   onClipVolumeCommit,
   onClipVolumeCancel,
@@ -1254,6 +1376,9 @@ export function TimelineTracks({
       || targetTrack.kind !== "video"
       || targetTrack.role === "overlay";
     if (!absoluteStart) return null;
+    if (sourceDropTarget.kind === "text") {
+      return sourceDropTarget.seconds + TIMELINE_DEFAULT_TEXT_DURATION;
+    }
     const source = dropSources.find((candidate) => candidate.id === sourceDropTarget.sourceId);
     if (!source) return null;
     const duration = source.kind === "image"
@@ -1573,20 +1698,25 @@ export function TimelineTracks({
     return clientY >= rect.bottom - threshold ? "audio" : null;
   }, []);
 
-  const resolveSourceDropTarget = useCallback((
-    sourceId: string,
+  const resolveDragDropTarget = useCallback((
+    payload: TimelineDragPayload,
     clientX: number,
     track: TimelineTrack | null,
     newTrackKind: "video" | "audio" | null,
   ): SourceDropTarget | null => {
     if (interactionDisabled || pointerSessionRef.current) return null;
-    const source = dropSources.find((candidate) => candidate.id === sourceId);
-    if (!source) return null;
-    if (newTrackKind) {
-      const matches = source.kind === "audio" ? newTrackKind === "audio" : newTrackKind === "video";
-      if (!matches) return null;
-    } else if (track && !sourceKindMatchesTrack(source, track)) {
-      return null;
+    // 默认文本只能落到现有文本轨；新建文本轨由素材面板「添加默认文本」自动建轨。
+    if (payload.kind === "text") {
+      if (newTrackKind !== null || track?.kind !== "text") return null;
+    } else {
+      const source = dropSources.find((candidate) => candidate.id === payload.sourceId);
+      if (!source) return null;
+      if (newTrackKind) {
+        const matches = source.kind === "audio" ? newTrackKind === "audio" : newTrackKind === "video";
+        if (!matches) return null;
+      } else if (track && !sourceKindMatchesTrack(source, track)) {
+        return null;
+      }
     }
     const rect = contentRef.current?.getBoundingClientRect();
     const rawSeconds = unclampedSecondsFromClientX(
@@ -1601,7 +1731,8 @@ export function TimelineTracks({
     const primaryTarget = track?.kind === "video" && track.role === "primary";
     const seconds = primaryTarget ? clampSeconds(rawSeconds, spanSeconds) : rawSeconds;
     return {
-      sourceId,
+      kind: payload.kind,
+      sourceId: payload.kind === "source" ? payload.sourceId : null,
       trackId: track?.id ?? null,
       newTrackKind,
       seconds,
@@ -1613,13 +1744,13 @@ export function TimelineTracks({
     track: TimelineTrack,
   ) => {
     // dragover 处于 DataTransfer 保护模式：只读类型与活动会话，不读 getData。
-    const sourceId = getTimelineDragSourceId(event);
-    if (!sourceId) {
+    const payload = getTimelineDragPayload(event);
+    if (!payload) {
       // 会话已结束或非本协议拖拽：清理可能残留的标线。
       setSourceDropTarget(null);
       return;
     }
-    const target = resolveSourceDropTarget(sourceId, event.clientX, track, null);
+    const target = resolveDragDropTarget(payload, event.clientX, track, null);
     if (!target) {
       // 异类轨/不可交互：dragenter 已取消并设置 none；dragover 不取消，
       // 浏览器才不允许 drop 且继续保持禁止光标（取消会被视为可接收）。
@@ -1629,13 +1760,14 @@ export function TimelineTracks({
     }
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-    setSourceDropTarget((current) => current?.sourceId === target.sourceId
+    setSourceDropTarget((current) => current?.kind === target.kind
+      && current.sourceId === target.sourceId
       && current.trackId === target.trackId
       && current.newTrackKind === target.newTrackKind
       && current.seconds === target.seconds
       ? current
       : target);
-  }, [resolveSourceDropTarget]);
+  }, [resolveDragDropTarget]);
 
   const clearSourceDropTarget = useCallback(() => {
     sourceHotZoneRef.current = null;
@@ -1648,14 +1780,14 @@ export function TimelineTracks({
   ) => {
     // Chromium 只在被取消的 dragenter/dragover 上采用 dropEffect；先按
     // DataTransfer.types 标记拒绝态，确保浏览器显示禁止光标。
-    const sourceId = getTimelineDragSourceId(event);
-    if (!sourceId || resolveSourceDropTarget(sourceId, event.clientX, track, null)) {
+    const payload = getTimelineDragPayload(event);
+    if (!payload || resolveDragDropTarget(payload, event.clientX, track, null)) {
       setSourceDropTarget(null);
       return;
     }
     if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
     event.preventDefault();
-  }, [resolveSourceDropTarget]);
+  }, [resolveDragDropTarget]);
 
   /**
    * dragleave 只在离开该轨道时清理标线。片段单节点已不在轨道行内，
@@ -1681,42 +1813,47 @@ export function TimelineTracks({
     track: TimelineTrack,
   ) => {
     // drop 阶段才可读真实载荷；活动会话由源组件建立，校验不一致时静默拒绝。
-    const sourceId = readTimelineSourceDrag(event);
-    const target = sourceId ? resolveSourceDropTarget(sourceId, event.clientX, track, null) : null;
-    // 会话由起拖的素材卡在 dragend/卸载时按 token 清理；轨道只负责标线。
+    const payload = readTimelineDrag(event);
+    const target = payload ? resolveDragDropTarget(payload, event.clientX, track, null) : null;
+    // 会话由起拖的卡片在 dragend/卸载时按 token 清理；轨道只负责标线。
     setSourceDropTarget(null);
     sourceHotZoneRef.current = null;
-    if (!target || target.trackId === null) return;
+    if (!payload || !target || target.trackId === null) return;
     event.preventDefault();
-    onDropSource(target.sourceId, { seconds: target.seconds, trackId: target.trackId });
-  }, [onDropSource, resolveSourceDropTarget]);
+    if (payload.kind === "text") {
+      onDropText(target.seconds, target.trackId);
+      return;
+    }
+    onDropSource(payload.sourceId, { seconds: target.seconds, trackId: target.trackId });
+  }, [onDropSource, onDropText, resolveDragDropTarget]);
 
   /**
    * 热区目标解析：只接受与热区类型匹配的素材；横向必须位于泳道可视区，
    * 纵向命中由 `hotZoneKindAt` 按当前已激活类型做滞回。
    */
   const resolveSourceHotZoneTarget = useCallback((
-    sourceId: string,
+    payload: TimelineDragPayload,
     clientX: number,
     clientY: number,
   ): SourceDropTarget | null => {
-    const source = dropSources.find((candidate) => candidate.id === sourceId);
+    if (payload.kind !== "source") return null;
+    const source = dropSources.find((candidate) => candidate.id === payload.sourceId);
     if (!source) return null;
     const contentKind: "video" | "audio" = source.kind === "audio" ? "audio" : "video";
     const zone = hotZoneKindAt(clientY, contentKind, sourceHotZoneRef.current === contentKind);
     if (!zone) return null;
     const laneRect = scrollRef.current?.getBoundingClientRect();
     if (!laneRect || clientX < laneRect.left || clientX > laneRect.right) return null;
-    return resolveSourceDropTarget(sourceId, clientX, null, zone);
-  }, [dropSources, hotZoneKindAt, resolveSourceDropTarget]);
+    return resolveDragDropTarget(payload, clientX, null, zone);
+  }, [dropSources, hotZoneKindAt, resolveDragDropTarget]);
 
   // 捕获阶段先于轨道行/片段处理：指针位于热区时建轨意图优先，离开热区后恢复行命中。
   const handleRowsDragCapture = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (interactionDisabled) return;
-    const sourceId = getTimelineDragSourceId(event);
-    if (!sourceId) return;
+    const payload = getTimelineDragPayload(event);
+    if (!payload) return;
     scrollRowsByPointer(event.clientY);
-    const target = resolveSourceHotZoneTarget(sourceId, event.clientX, event.clientY);
+    const target = resolveSourceHotZoneTarget(payload, event.clientX, event.clientY);
     if (!target) {
       sourceHotZoneRef.current = null;
       setSourceDropTarget((current) => (current && current.trackId === null ? null : current));
@@ -1726,7 +1863,8 @@ export function TimelineTracks({
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     sourceHotZoneRef.current = target.newTrackKind;
-    setSourceDropTarget((current) => current?.sourceId === target.sourceId
+    setSourceDropTarget((current) => current?.kind === target.kind
+      && current.sourceId === target.sourceId
       && current.trackId === null
       && current.newTrackKind === target.newTrackKind
       && current.seconds === target.seconds
@@ -1743,15 +1881,15 @@ export function TimelineTracks({
   }, []);
 
   const handleRowsDropCapture = useCallback((event: ReactDragEvent<HTMLElement>) => {
-    const sourceId = readTimelineSourceDrag(event);
-    if (!sourceId) return;
-    const target = resolveSourceHotZoneTarget(sourceId, event.clientX, event.clientY);
+    const payload = readTimelineDrag(event);
+    if (payload?.kind !== "source") return;
+    const target = resolveSourceHotZoneTarget(payload, event.clientX, event.clientY);
     sourceHotZoneRef.current = null;
     if (!target || target.newTrackKind === null) return;
     event.preventDefault();
     event.stopPropagation();
     setSourceDropTarget(null);
-    onAddSourceToNewTrack(target.sourceId, target.seconds);
+    onAddSourceToNewTrack(payload.sourceId, target.seconds);
   }, [onAddSourceToNewTrack, resolveSourceHotZoneTarget]);
 
   useEffect(() => {
@@ -1789,16 +1927,23 @@ export function TimelineTracks({
     ? null
     : TIMELINE_GUTTER_PX + visibleSnapGuideSeconds * pxPerSecond;
 
-  // 主轨固定在视频轨最底部，不参与排序；覆盖轨逆序显示在其上方（rule 4.7/4.9）
-  const videoTracks = displayData.tracks.filter(isVisualTrack);
-  const primaryVideoTrack = videoTracks.find((track) => track.role === "primary") ?? null;
-  const overlayVideoTracks = videoTracks.filter((track) => track.role === "overlay").reverse();
-  const audioTracks = displayData.tracks.filter((track) => !isVisualTrack(track));
+  // 主视频轨固定在可视轨最底部，不参与排序；文本/视频覆盖轨逆序显示在其上方。
+  const visualTracks = displayData.tracks.filter((track) => track.kind !== "audio");
+  const primaryVideoTrack = visualTracks.find(
+    (track) => track.kind === "video" && track.role === "primary",
+  ) ?? null;
+  const overlayTracks = visualTracks
+    .filter((track) => track !== primaryVideoTrack)
+    .reverse();
+  const audioTracks = displayData.tracks.filter((track) => track.kind === "audio");
   const trackRows: TimelineTrack[] = [
-    ...overlayVideoTracks,
+    ...overlayTracks,
     ...(primaryVideoTrack ? [primaryVideoTrack] : []),
     ...audioTracks,
   ];
+  // 行盒高按轨道类型计算（文本轨 25px 片段 + 上下留白），
+  // 片段顶与自动高度都按该顺序累加，不能再用行下标 × 固定行盒高。
+  const trackKinds = trackRows.map((track) => track.kind);
   // 音频热区锚定最后一条轨道下缘；行顺序与 trackRows 一致
   const lastTrackId = trackRows[trackRows.length - 1]?.id ?? null;
   // 插入线与行布局解耦：指针拖动与素材箱 HTML5 拖动共用同一覆盖层
@@ -1829,16 +1974,19 @@ export function TimelineTracks({
     const clipLayout = trackLayout?.clips.find(
       (candidate) => candidate.clip.id === primary.clipId,
     );
-    const source = clipLayout ? sourceById.get(clipLayout.clip.sourceId) : undefined;
+    const clip = clipLayout?.clip;
+    const source = clip && !isTextClip(clip) ? sourceById.get(clip.sourceId) : undefined;
     const rowTrack = rowIndex >= 0 ? trackRows[rowIndex] : undefined;
-    if (!rowTrack || !clipLayout || !source) return null;
+    if (!rowTrack || !clipLayout || !clip) return null;
+    if (!isTextClip(clip) && !source) return null;
     return {
       track: rowTrack,
       trackId: primary.trackId,
       clipId: primary.clipId,
-      top: timelineClipTop(rowIndex),
+      top: timelineClipTop(trackKinds, rowIndex),
       left: TIMELINE_GUTTER_PX + timelineSeconds(clipLayout.startTick) * pxPerSecond,
-      width: clipWidthPx(clipLayout.clip, source, pxPerSecond),
+      width: timelineClipWidthPx(clip, source, pxPerSecond),
+      height: timelineTrackHeight(rowTrack.kind),
     };
   })();
 
@@ -1865,8 +2013,9 @@ export function TimelineTracks({
     if (sourceIndexes.length === 0) return null;
     const draggedTicks = sourceIndexes.reduce((sum, index) => {
       const clip = sourceLayout?.clips[index]?.clip;
-      const source = clip ? sourceById.get(clip.sourceId) : undefined;
-      return clip && source ? sum + clipDurationTicks(clip, source) : sum;
+      if (!clip) return sum;
+      const source = isTextClip(clip) ? undefined : sourceById.get(clip.sourceId);
+      return sum + anyClipDurationTicks(clip, source);
     }, 0);
     const sourceIndex = Math.min(...sourceIndexes);
     // 主轨目标没有显式起点：用当前浮层位移推导插入槽位（与单片段 DOM 命中口径一致）。
@@ -2001,10 +2150,11 @@ export function TimelineTracks({
       const baseData = getData();
       const track = baseData.tracks.find((candidate) => candidate.id === trackId);
       const clip = track?.clips.find((candidate) => candidate.id === clipId);
-      const source = clip
+      const source = clip && "sourceId" in clip
         ? baseData.sources.find((candidate) => candidate.id === clip.sourceId)
         : undefined;
-      if (!track || !clip || !source) return;
+      if (!track || !clip) return;
+      if (track.kind !== "text" && !source) return;
       const baseLayouts = trackClipLayouts(track, sourceMap(baseData.sources));
       const clipLayout = baseLayouts.find((candidate) => candidate.clip.id === clipId);
       if (!clipLayout) return;
@@ -2055,7 +2205,8 @@ export function TimelineTracks({
         trackId,
         clipId,
         mode,
-        visual: track.kind === "video",
+        // 文本与视频一样是可视覆盖轨：移动需要浮动预览，裁剪不涉及胶片。
+        visual: track.kind !== "audio",
         index: clipLayout.clipIndex,
         startTick: clipLayout.startTick,
         durationTicks: clipLayout.durationTicks,
@@ -2162,11 +2313,14 @@ export function TimelineTracks({
 
       /** 跨轨落点是否相同：目标轨 + 插入下标/量化起点 */
       const samePlacement = (
-        a: { kind: "video"; targetIndex: number; start?: number } | { kind: "audio"; start: number },
-        b: { kind: "video"; targetIndex: number; start?: number } | { kind: "audio"; start: number },
-      ): boolean => (a.kind === "video"
-        ? b.kind === "video" && a.targetIndex === b.targetIndex && a.start === b.start
-        : b.kind === "audio" && a.start === b.start);
+        a: TimelineCrossTrackPlacement,
+        b: TimelineCrossTrackPlacement,
+      ): boolean => {
+        if (a.kind === "video") {
+          return b.kind === "video" && a.targetIndex === b.targetIndex && a.start === b.start;
+        }
+        return b.kind === a.kind && a.start === b.start;
+      };
 
       /**
        * 移动落点（10.11.3.10）：以被拖片段原始起点为锚点，保留按下点的抓取偏移；
@@ -2212,6 +2366,15 @@ export function TimelineTracks({
             guideSeconds: placement.guideSeconds,
           };
         }
+        if (target.kind === "text") {
+          return {
+            kind: "cross",
+            trackId: target.id,
+            seconds,
+            placement: { kind: "text", start: seconds },
+            guideSeconds: placement.guideSeconds,
+          };
+        }
         return {
           kind: "cross",
           trackId: target.id,
@@ -2241,17 +2404,29 @@ export function TimelineTracks({
         // 视频热区固定在轨道视口顶部、音频热区锚定末轨下缘（空白不足时回退视口底部）：
         // 同类内容进入热区时建轨意图优先于已有行命中。
         // 异类内容不会命中对应热区，仍按行规则处理。
-        const contentKind: "video" | "audio" = groupMove
-          ? (session.groupMembers.some((member) => {
-              const track = session.baseData.tracks.find((candidate) => candidate.id === member.ref.trackId);
-              return track?.kind === "video";
-            }) ? "video" : "audio")
-          : sourceTrack.kind === "audio" ? "audio" : "video";
-        const hotZoneKind = hotZoneKindAt(
-          clientY,
-          contentKind,
-          session.newTrack?.trackKind === contentKind,
-        );
+        // 文本拖动不创建视频/音频新轨：只允许落到既有文本轨。
+        const contentKind: "video" | "audio" | null = groupMove
+          ? (() => {
+              const kinds = new Set(session.groupMembers.flatMap((member) => {
+                const track = session.baseData.tracks.find(
+                  (candidate) => candidate.id === member.ref.trackId,
+                );
+                return track ? [track.kind] : [];
+              }));
+              return kinds.has("video") ? "video" : kinds.has("audio") ? "audio" : null;
+            })()
+          : sourceTrack.kind === "audio"
+            ? "audio"
+            : sourceTrack.kind === "video"
+              ? "video"
+              : null;
+        const hotZoneKind = contentKind === null
+          ? null
+          : hotZoneKindAt(
+              clientY,
+              contentKind,
+              session.newTrack?.trackKind === contentKind,
+            );
         if (hotZoneKind) {
           // 新建轨是明确的模式切换：不保留已解析的跨轨目标行（10.24.3.1）。
           if (!inViewport) return { kind: "none" };
@@ -2264,7 +2439,7 @@ export function TimelineTracks({
           };
         }
         // 目标轨只按泳道实测矩形命中：DOM 顺序即视觉顺序，行盒相邻无间隙，
-        // 整行 70px（含片段外上下各 3px 留白）归该行；行盒外无目标。
+        // 整行（含片段外上下各 3px 留白）归该行；行盒外无目标。
         const rows = Array.from(content.querySelectorAll<HTMLElement>("[data-track-id]"))
           .flatMap((row) => {
             const trackId = row.dataset.trackId;
@@ -2308,11 +2483,8 @@ export function TimelineTracks({
         dragFloatingTrackIdRef.current = targetRefs[0]?.trackId ?? session.trackId;
         const members = targetRefs.flatMap((ref, index) => {
           const clipId = ref.clipId;
-          const clip = session.baseData.tracks
-            .flatMap((candidate) => candidate.clips)
-            .find((candidate) => candidate.id === clipId);
-          const source = clip ? sourceMap(session.baseData.sources).get(clip.sourceId) : undefined;
-          if (!source) return [];
+          const clip = clipById(session.baseData, clipId);
+          if (!clip) return [];
           const offsetTicks = session.groupMembers[index]?.offsetTicks ?? 0;
           return [{
             trackId: ref.trackId,
@@ -2708,7 +2880,8 @@ export function TimelineTracks({
         }
 
         const deltaSeconds = deltaPixels / scale;
-        // 同轨整组平移：主轨用邻段中点计算独立批量目标下标，覆盖轨/音频按帧整体位移。
+        // 行内整组移动：主轨成员按各自主轨的邻段中点换位，文本/覆盖轨/音频成员
+        // 按统一位移平移；混合选区把两类结果放进同一份纯操作原子提交。
         // 跨轨与新建轨会话已在上面收口，不会到达这里。
         if (groupMove && session.mode === "move" && !session.crossTrack && !session.groupPlacement && !session.groupCrossTrack) {
           const groupRefs = sourceRefs;
@@ -2717,71 +2890,14 @@ export function TimelineTracks({
               member.ref.trackId === session.trackId && member.ref.clipId === session.clipId);
             const anchorStart = anchorMember?.startTick;
             if (anchorStart === undefined) return;
-            const track = session.baseData.tracks.find((candidate) => candidate.id === session.trackId);
-            const isPrimary = track?.kind === "video" && track.role === "primary";
-            let result;
-            if (isPrimary) {
-              // 帧位移不是数组下标：按被拖组整体的首尾边界与邻段中点推导插入槽位。
-              const memberIds = new Set(sourceRefs
-                .filter((ref) => ref.trackId === track?.id)
-                .map((ref) => ref.clipId));
-              const groupLayouts = session.baseLayouts
-                .flatMap((layout, index) => memberIds.has(layout.clip.id) ? [{ layout, index }] : []);
-              const firstIndex = groupLayouts[0]?.index ?? session.index;
-              const lastIndex = groupLayouts[groupLayouts.length - 1]?.index ?? session.index;
-              const midpointPx = (item: { startTick: number; endTick: number }) =>
-                timelineSeconds((item.startTick + item.endTick) / 2) * scale;
-              const firstPx =
-                TIMELINE_GUTTER_PX + timelineSeconds(groupLayouts[0].layout.startTick) * scale;
-              const lastPx =
-                TIMELINE_GUTTER_PX
-                + timelineSeconds(groupLayouts[groupLayouts.length - 1].layout.endTick) * scale;
-              let target = firstIndex;
-              if (deltaPixels >= 0) {
-                const anchorPx = lastPx + deltaPixels;
-                // 未越过任何后置邻段中点时组仍在原槽位；从 firstIndex 起算，
-                // 避免微小右移被误判成落到整条主轨末尾。
-                target = firstIndex;
-                for (let index = lastIndex + 1; index < session.baseLayouts.length; index += 1) {
-                  if (midpointPx(session.baseLayouts[index]) <= anchorPx) target = index + 1;
-                  else break;
-                }
-              } else {
-                const anchorPx = firstPx + deltaPixels;
-                target = firstIndex;
-                for (let index = firstIndex - 1; index >= 0; index -= 1) {
-                  if (midpointPx(session.baseLayouts[index]) >= anchorPx) target = index;
-                  else break;
-                }
-              }
-              const maxTarget = session.baseLayouts.length - memberIds.size;
-              target = Math.min(Math.max(target, 0), maxTarget);
-              if (target === firstIndex) {
-                // G9：回到原位只清除待提交结果；常驻片段继续按指针位移跟手。
-                session.batchCommit = null;
-                setGroupReorderTarget(null);
-                setDragInvalid(false);
-                updateCandidateEnd(null);
-                updateSnapGuide(null);
-                return;
-              }
-              result = moveClipsToIndex(session.baseData, groupRefs, target);
-              if (result.ok) {
-                session.batchCommit = { kind: "insert", targetIndex: target };
-                // G9：换位结果只留给松手提交，不写 previewData，避免邻段提前 reflow。
-                const restLayouts = session.baseLayouts.filter(
-                  (layout) => !memberIds.has(layout.clip.id),
-                );
-                const markerTick = restLayouts[target]?.startTick
-                  ?? restLayouts[restLayouts.length - 1]?.endTick
-                  ?? 0;
-                setGroupReorderTarget({
-                  trackId: track?.id ?? session.trackId,
-                  leftPx: TIMELINE_GUTTER_PX + timelineSeconds(markerTick) * scale,
-                });
-              }
-            } else {
-              // 同轨覆盖轨/音频整组沿用单片段的落点锚定与吸附（10.11.3.10）：
+            const isPrimaryRef = (ref: TimelineClipRef): boolean => {
+              const track = session.baseData.tracks.find((candidate) => candidate.id === ref.trackId);
+              return track?.kind === "video" && track.role === "primary";
+            };
+            const primaryRefs = groupRefs.filter(isPrimaryRef);
+            const shiftRefs = groupRefs.filter((ref) => !isPrimaryRef(ref));
+            if (primaryRefs.length === 0) {
+              // 纯覆盖轨/音频/文本组沿用单片段的落点锚定与吸附（10.11.3.10）：
               // 以组锚点原始起点 + 内容位移求落点，再按所有成员的组时间偏移整体平移。
               // 结果只记录位移参数，松手时在最新草稿上重算提交；拖动中源片段保持原位，
               // 由 transform 单独跟手。若同时写 previewData，left 与 transform 会叠加。
@@ -2808,16 +2924,114 @@ export function TimelineTracks({
               setDragInvalid(false);
               return;
             }
-            if (result.ok) {
-              if (!isPrimary) applyPreview(result.data);
+            // 主轨成员逐条主轨解析插入下标：帧位移不是数组下标，按组首/组尾边界
+            // 与邻段中点推导；混合组里的主轨成员按自身边界独立移动。
+            const primaryTargets: Array<{ trackId: string; targetIndex: number }> = [];
+            let primaryReordered = false;
+            let primaryMarkerTick = 0;
+            let primaryTrackId = primaryRefs[0]!.trackId;
+            for (const trackId of new Set(primaryRefs.map((ref) => ref.trackId))) {
+              const track = session.baseData.tracks.find((candidate) => candidate.id === trackId);
+              if (!track) return;
+              const memberIds = new Set(primaryRefs
+                .filter((ref) => ref.trackId === trackId)
+                .map((ref) => ref.clipId));
+              const resolution = resolvePrimaryGroupIndex(
+                trackClipLayouts(track, sourceMap(session.baseData.sources)),
+                memberIds,
+                deltaSeconds,
+              );
+              if (!resolution) return;
+              primaryTargets.push({ trackId, targetIndex: resolution.targetIndex });
+              if (resolution.targetIndex !== resolution.firstIndex) {
+                primaryReordered = true;
+                primaryMarkerTick = resolution.markerTick;
+                primaryTrackId = trackId;
+              }
+            }
+            if (shiftRefs.length === 0) {
+              // 纯主轨组：保持既有换位提交与 G9 标线语义。
+              if (!primaryReordered) {
+                // G9：回到原位只清除待提交结果；常驻片段继续按指针位移跟手。
+                session.batchCommit = null;
+                setGroupReorderTarget(null);
+                setDragInvalid(false);
+                updateCandidateEnd(null);
+                updateSnapGuide(null);
+                return;
+              }
+              const result = moveClipsToIndex(
+                session.baseData,
+                groupRefs,
+                primaryTargets[0]!.targetIndex,
+              );
+              if (result.ok) {
+                session.batchCommit = { kind: "insert", targetIndex: primaryTargets[0]!.targetIndex };
+                // G9：换位结果只留给松手提交，不写 previewData，避免邻段提前 reflow。
+                setGroupReorderTarget({
+                  trackId: primaryTrackId,
+                  leftPx: TIMELINE_GUTTER_PX + timelineSeconds(primaryMarkerTick) * scale,
+                });
+                updateCandidateEnd(null);
+                updateSnapGuide(null);
+                setDragInvalid(false);
+              } else {
+                session.batchCommit = null;
+                setGroupReorderTarget(null);
+                markInvalid();
+              }
+              return;
+            }
+            // 混合组：文本/覆盖轨/音频成员统一平移，主轨成员换位。
+            const resolution = resolveSameTrackGroupMove(
+              session.baseData,
+              groupRefs,
+              anchorRef,
+              deltaSeconds,
+              getPlayheadTime(),
+              scale,
+              snapEnabled,
+            );
+            if (!resolution.ok) {
+              clearPreview();
               updateCandidateEnd(null);
               updateSnapGuide(null);
-              setDragInvalid(false);
-            } else {
+              markInvalid();
+              return;
+            }
+            const commit: SameTrackGroupCommit = {
+              kind: "row",
+              deltaTicks: resolution.deltaTicks,
+              primaryTargets,
+            };
+            if (resolution.deltaTicks === 0 && !primaryReordered) {
               session.batchCommit = null;
               setGroupReorderTarget(null);
-              markInvalid();
+              setDragInvalid(false);
+              updateCandidateEnd(null);
+              updateSnapGuide(null);
+              return;
             }
+            const validated = sameTrackGroupEdit(groupRefs, commit)(session.baseData);
+            if (!validated.ok) {
+              clearPreview();
+              updateCandidateEnd(null);
+              updateSnapGuide(null);
+              markInvalid();
+              return;
+            }
+            session.batchCommit = commit;
+            if (primaryReordered) {
+              setGroupReorderTarget({
+                trackId: primaryTrackId,
+                leftPx: TIMELINE_GUTTER_PX + timelineSeconds(primaryMarkerTick) * scale,
+              });
+            } else {
+              setGroupReorderTarget(null);
+            }
+            updateSnapGuide(resolution.guideSeconds);
+            updateCandidateEnd(resolution.candidateEndSeconds);
+            setDragInvalid(false);
             return;
           }
         }
@@ -3541,7 +3755,11 @@ export function TimelineTracks({
                   .filter((candidate) => candidate.kind === track.kind)
                   .indexOf(track) + 1;
                 const kindLabel = t(
-                  track.kind === "video" ? "timeline.track.video" : "timeline.track.audio",
+                  track.kind === "video"
+                    ? "timeline.track.video"
+                    : track.kind === "text"
+                      ? "timeline.track.text"
+                      : "timeline.track.audio",
                   { index: kindIndex },
                 );
                 const customName = track.name?.trim();
@@ -3551,19 +3769,23 @@ export function TimelineTracks({
                     key={track.id}
                     kind={track.kind}
                     selected={selected}
-                    muted={track.muted}
+                    muted={track.kind === "text" ? null : track.muted}
                     hidden={isTrackHidden(track)}
                     muteLabel={t(
-                      track.muted ? "timeline.tracks.unmuteTrack" : "timeline.tracks.muteTrack",
+                      track.kind !== "text" && track.muted
+                        ? "timeline.tracks.unmuteTrack"
+                        : "timeline.tracks.muteTrack",
                       { name: trackLabel },
                     )}
-                    visibilityLabel={track.kind !== "video" ? null : t(
+                    visibilityLabel={track.kind === "audio" ? null : t(
                       isTrackHidden(track) ? "timeline.tracks.showTrack" : "timeline.tracks.hideTrack",
                       { name: trackLabel },
                     )}
                     tooltip={customName ? trackLabel : null}
                     onSelect={() => onSelectTrack(track.id)}
-                    onToggleMute={() => onSetTrackMuted(track.id, !track.muted)}
+                    onToggleMute={() => {
+                      if (track.kind !== "text") onSetTrackMuted(track.id, !track.muted);
+                    }}
                     onToggleVisibility={() => onSetTrackHidden(track.id, !isTrackHidden(track))}
                   />
                 );
@@ -3595,7 +3817,7 @@ export function TimelineTracks({
                     className="pointer-events-none absolute inset-x-0 z-20"
                   >
                     {dragFloating.members.flatMap((member) => {
-                      const targetTop = timelineClipTop(trackRows.findIndex(
+                      const targetTop = timelineClipTop(trackKinds, trackRows.findIndex(
                         (track) => track.id === member.trackId,
                       ));
                       const sourceTrack = displayData.tracks.find((candidate) =>
@@ -3604,13 +3826,31 @@ export function TimelineTracks({
                         (candidate) => candidate.id === member.clipId,
                       );
                       if (!clip) return [];
+                      if (isTextClip(clip)) {
+                        return [
+                          <TextClipBlock
+                            key={`floating|${member.clipId}`}
+                            clip={clip}
+                            trackId={member.trackId}
+                            pxPerSecond={pxPerSecond}
+                            left={member.leftPx}
+                            selected
+                            invalid={dragInvalid}
+                            dragging={false}
+                            hidden={sourceTrack ? isTrackHidden(sourceTrack) : false}
+                            floating
+                            styleTransform={dragTranslate}
+                            clipTop={targetTop}
+                          />,
+                        ];
+                      }
                       const source = sourceById.get(clip.sourceId);
                       return [
                         <ClipBlock
                           key={`floating|${member.clipId}`}
                           clip={clip}
                           trackId={member.trackId}
-                          trackKind={sourceTrack?.kind ?? "video"}
+                          trackKind={sourceTrack?.kind === "audio" ? "audio" : "video"}
                           source={source}
                           pxPerSecond={pxPerSecond}
                           fps={displayData.fps}
@@ -3659,7 +3899,10 @@ export function TimelineTracks({
                           .find((candidate) => candidate.clip.id === clip.id)
                       : undefined;
                     const renderedClip = clip;
-                    const source = sourceById.get(renderedClip.sourceId);
+                    const textClip = isTextClip(renderedClip);
+                    const source = isTextClip(renderedClip)
+                      ? undefined
+                      : sourceById.get(renderedClip.sourceId);
                     const selected = selection.some(
                       (ref) => ref.trackId === track.id && ref.clipId === clip.id,
                     );
@@ -3681,7 +3924,8 @@ export function TimelineTracks({
                     const filmstripWidth = trimLayout
                       ? timelineSeconds(trimLayout.durationTicks) * pxPerSecond
                       : undefined;
-                    const filmstripView = trim && source && filmstripWidth !== undefined
+                    const filmstripView = trim && !textClip && source && filmstripWidth !== undefined
+                      && !isTextClip(renderedClip)
                       ? {
                           clip: renderedClip,
                           width: filmstripWidth,
@@ -3689,12 +3933,42 @@ export function TimelineTracks({
                           posterWidth: trim.posterWidthPx,
                         }
                       : undefined;
+                    if (isTextClip(renderedClip)) {
+                      return (
+                        <TextClipBlock
+                          key={clip.id}
+                          trackId={track.id}
+                          clipTop={timelineClipTop(trackKinds, rowIndex)}
+                          clip={renderedClip}
+                          pxPerSecond={pxPerSecond}
+                          left={left}
+                          selected={selected}
+                          invalid={dragClipId === clip.id && dragInvalid}
+                          dragging={dragMoving}
+                          hidden={isTrackHidden(track)}
+                          displaced={!draggedClipKeys.has(clip.id) &&
+                            (displacedClipIds.has(clip.id) || restoringClipIds.has(clip.id))}
+                          previewing={!!trim}
+                          dragPlaceholder={draggedClipKeys.has(clip.id) && !groupDragging}
+                          floating={groupDragging && draggedClipKeys.has(clip.id)}
+                          styleTransform={groupDragging && draggedClipKeys.has(clip.id)
+                            ? dragTranslate
+                            : undefined}
+                          onEdit={() => onEditText(track.id, clip.id)}
+                          onPointerDown={(event) => {
+                            beginClipDrag(event, track.id, clip.id, "move");
+                          }}
+                        />
+                      );
+                    }
+                    // 文本轨只承载文本片段（解析与操作不变量）；剩余分支的轨道必为视频/音频。
+                    if (track.kind === "text") return null;
                     return (
                       <ClipBlock
                         key={clip.id}
                         trackId={track.id}
                         trackKind={track.kind}
-                        clipTop={timelineClipTop(rowIndex)}
+                        clipTop={timelineClipTop(trackKinds, rowIndex)}
                         clip={renderedClip}
                         source={source}
                         pxPerSecond={pxPerSecond}
@@ -3757,7 +4031,7 @@ export function TimelineTracks({
                     className={`relative border-b border-border/60 ${
                       selectedTrackId === track.id ? "bg-muted/40" : "bg-card"
                     }`}
-                    style={{ height: TIMELINE_TRACK_ROW_HEIGHT }}
+                    style={{ height: timelineTrackRowHeight(track.kind) }}
                     onPointerDown={(event) => {
                       if (!isPrimaryLeftPointerDown(event.nativeEvent)) return;
                       const started = beginMarquee(event, () => onSelectTrack(track.id));
@@ -3841,11 +4115,11 @@ export function TimelineTracks({
               <NewTrackInsertLine
                 kind={newTrackLineKind}
                 // 音频线贴最后一条轨道行盒下缘（内容底部）；线自身高 2px，
-                // top 取 70N−2 以保证整条线留在滚动内容内，不越界产生额外滚动。
+                // top 取全部行盒高之和 − 2，保证整条线留在滚动内容内，不越界产生额外滚动。
                 top={
                   newTrackLineKind === "video"
                     ? 0
-                    : trackRows.length * TIMELINE_TRACK_ROW_HEIGHT - 2
+                    : timelineTrackTop(trackKinds, trackKinds.length) - 2
                 }
               />
             )}

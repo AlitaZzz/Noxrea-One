@@ -149,6 +149,11 @@
   --timeline-audio-waveform: rgba(255, 255, 255, 0.7);
   /* 波形输出过 0 dBFS 时的条顶燃烧色（OpenCut 对齐） */
   --timeline-audio-waveform-burn: rgba(255, 110, 20, 0.9);
+  /* 时间线文本轨片段：固定紫色底、紫边框与浅紫文字，不随明暗主题变化（OpenReel 对齐） */
+  --timeline-text: #5a3fa0;
+  --timeline-text-border: #7a5cc4;
+  --timeline-text-border-hover: rgb(216 180 254 / 0.7);
+  --timeline-text-foreground: #f2eeff;
   --brand-lime-flow-stops:
     color-mix(in srgb, var(--brand-lime) 25%, transparent) 0deg,
     color-mix(in srgb, var(--brand-lime) 25%, transparent) 150deg,

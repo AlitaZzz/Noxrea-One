@@ -1,5 +1,5 @@
 /**
- * 时间线检查器：选中片段时按对象类型提供「变换 / 混合 / 变速 / 音频 / 信息」页签；
+ * 时间线检查器：选中片段时按对象类型提供「文本 / 变换 / 混合 / 变速 / 音频 / 信息」页签；
  * 选中轨道时提供单一「轨道」页签。页签栏固定 40px，内容区独立滚动。
  * 所有提交由父级写入一步本地历史；播放/导出期间片段属性只读。
  */
@@ -13,6 +13,7 @@ import {
   BlendOutlined,
   DownOutlined,
   ExpandOutlined,
+  FontSizeOutlined,
   InfoCircleOutlined,
   PartitionOutlined,
   SettingOutlined,
@@ -32,10 +33,12 @@ import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
   clipMaintainPitch,
   clipRate,
-  isVisualTrack,
+  createTimelineTextStyle,
+  isTextClip,
   sourceMap,
   TIMELINE_CLIP_VOLUME_DB_MAX,
   TIMELINE_CLIP_VOLUME_DB_MIN,
+  type TimelineAnyClip,
   type TimelineClip,
   type TimelineClipLayout,
   type TimelineClipRef,
@@ -44,6 +47,9 @@ import {
   type TimelineNodeData,
   timelineSeconds,
   type TimelineSource,
+  type TimelineTextClip,
+  type TimelineTextClipLayout,
+  type TimelineTextStyle,
   type TimelineTrack,
   type TimelineVisualClip,
   trackClipLayouts,
@@ -59,8 +65,10 @@ import { formatTimelineTime } from "./geometry";
 import { ChangePitchField } from "./inspector/ChangePitchField";
 import { InspectorSection } from "./inspector/InspectorSection";
 import { SpeedField } from "./inspector/SpeedField";
+import { TextFields } from "./inspector/TextFields";
 import { BlendModeField, OpacityField, TransformFields } from "./inspector/VisualFields";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
+import type { TimelineTextSelection } from "./text-editing";
 
 /** 视觉字段编辑状态：enabled 可编辑；其余值表示禁用原因 */
 export type TimelineVisualEditingState = "enabled" | "playing" | "exporting" | "gesture";
@@ -81,8 +89,21 @@ export interface TimelineInspectorProps {
   onSetTrackVolume: (trackId: string, volume: number) => void;
   onSetTrackMuted: (trackId: string, muted: boolean) => void;
   onMoveTrack: (trackId: string, direction: -1 | 1) => void;
+  /** 删除文本轨；确认与撤销由父级管理 */
+  onRemoveTrack: (trackId: string) => void;
   onSetClipVolume: (trackId: string, clipId: string, volume: number) => void;
   onSetClipMuted: (trackId: string, clipId: string, muted: boolean) => void;
+  /** 预览就地编辑发布的选区；与选中文本片段不匹配时忽略 */
+  textSelection: TimelineTextSelection | null;
+  onSetTextContent: (trackId: string, clipId: string, text: string) => void;
+  onSetTextStyle: (trackId: string, clipId: string, style: TimelineTextStyle) => void;
+  onSetTextRangeStyle: (
+    trackId: string,
+    clipId: string,
+    start: number,
+    end: number,
+    patch: Partial<TimelineTextStyle>,
+  ) => void;
   onSetClipRetime: (
     trackId: string,
     clipId: string,
@@ -190,8 +211,10 @@ function VolumeSlider({
   );
 }
 
-/** 视频轨片段在类型层仍是可视/音频联合，按持久化字段判定可视片段。 */
-function isVisualClip(clip: TimelineClip): clip is TimelineVisualClip {
+/** 可视属性（变换/不透明度/混合）由视频片段与文本片段共同拥有。 */
+function hasVisualProperties(
+  clip: TimelineAnyClip,
+): clip is TimelineVisualClip | TimelineTextClip {
   return "transform" in clip;
 }
 
@@ -229,14 +252,23 @@ function TrackNameEditor({
   );
 }
 
-type InspectorKind = "video" | "image" | "audio" | "track";
+type InspectorKind = "video" | "image" | "audio" | "text" | "track";
 
-type InspectorTabId = "transform" | "blending" | "speed" | "audio" | "info" | "track";
+type InspectorTabId =
+  | "text"
+  | "transform"
+  | "blending"
+  | "speed"
+  | "audio"
+  | "info"
+  | "track";
 
 const TAB_ORDER: Record<InspectorKind, readonly InspectorTabId[]> = {
   video: ["transform", "blending", "speed", "audio", "info"],
   image: ["transform", "blending", "info"],
   audio: ["speed", "audio", "info"],
+  // 文本片段页签顺序按文本轨 Spec：文本 / 变换 / 混合
+  text: ["text", "transform", "blending"],
   track: ["track"],
 };
 
@@ -244,10 +276,12 @@ const DEFAULT_TABS: Record<InspectorKind, InspectorTabId> = {
   video: "transform",
   image: "transform",
   audio: "audio",
+  text: "text",
   track: "track",
 };
 
 const TAB_LABEL_KEYS: Record<InspectorTabId, string> = {
+  text: "timeline.inspector.text",
   transform: "timeline.inspector.transform",
   blending: "timeline.inspector.blending",
   speed: "timeline.inspector.retime",
@@ -257,6 +291,7 @@ const TAB_LABEL_KEYS: Record<InspectorTabId, string> = {
 };
 
 const TAB_ICONS: Record<InspectorTabId, ReactNode> = {
+  text: <FontSizeOutlined className="size-4" />,
   transform: <ExpandOutlined className="size-4" />,
   blending: <BlendOutlined className="size-4" />,
   speed: <SpeedOutlined className="size-4" />,
@@ -271,6 +306,7 @@ function InspectorShell({ children, centered = false }: { children: ReactNode; c
     <Card
       role="region"
       aria-label={t("timeline.inspector.title")}
+      data-timeline-inspector=""
       className={`flex h-full min-h-0 w-full flex-col overflow-hidden py-0 ${
         centered ? "items-center justify-center gap-2 px-4 text-center" : "gap-0"
       }`}
@@ -287,6 +323,12 @@ function InfoRow({ label, value }: { label: string; value: string }) {
       <span className="min-w-0 truncate text-right tabular-nums text-foreground">{value}</span>
     </div>
   );
+}
+
+function isSourceClipLayout(
+  layout: TimelineClipLayout | TimelineTextClipLayout | null,
+): layout is TimelineClipLayout {
+  return layout !== null && "source" in layout;
 }
 
 function ClipInfoSection({
@@ -434,13 +476,17 @@ export function TimelineInspector(props: TimelineInspectorProps) {
     : undefined;
   const multiSelect = selection.length > 1;
   // 可视片段的起点由序列派生，检查器只读展示；音频片段展示存储的 start
-  const clipLayout = clip && clipTrack
+  const clipLayout: TimelineClipLayout | TimelineTextClipLayout | null = clip && clipTrack
     ? trackClipLayouts(clipTrack, sourceById).find((candidate) => candidate.clip.id === clip.id) ?? null
     : null;
-  const clipSource = clipLayout?.source ?? (clip ? sourceById.get(clip.sourceId) : undefined);
+  const clipSource = clipLayout && "source" in clipLayout
+    ? clipLayout.source
+    : clip && "sourceId" in clip
+      ? sourceById.get(clip.sourceId)
+      : undefined;
   // 音量线拖动预览只影响显示；提交/取消后回到文档值
   const volumePreview = useClipVolumePreview(props.volumePreviewStore);
-  const clipVolumePreviewDb = clip && clipTrack && volumePreview
+  const clipVolumePreviewDb = clip && clipTrack && clipTrack.kind !== "text" && volumePreview
     && volumePreview.trackId === clipTrack.id
     && volumePreview.clipId === clip.id
     ? volumePreview.db
@@ -455,11 +501,15 @@ export function TimelineInspector(props: TimelineInspectorProps) {
 
   const track: TimelineTrack | undefined = clipTrack
     ?? data.tracks.find((candidate) => candidate.id === props.selectedTrackId);
-  const videoTracks = data.tracks.filter(isVisualTrack);
-  // 显式角色字段标识主轨；它固定在底部且不参与排序
+  // 显式角色字段标识主轨；它固定在底部且不参与排序。
+  // 覆盖层顺序由视频覆盖轨与文本轨共同组成，两层都参与排序。
   const isPrimaryTrack = track?.kind === "video" && track.role === "primary";
-  const videoIndex = track && !isPrimaryTrack
-    ? videoTracks.findIndex((candidate) => candidate.id === track.id)
+  const overlayTracks = data.tracks.filter(
+    (candidate) => candidate.kind !== "audio"
+      && !(candidate.kind === "video" && candidate.role === "primary"),
+  );
+  const overlayIndex = track && track.kind !== "audio" && !isPrimaryTrack
+    ? overlayTracks.findIndex((candidate) => candidate.id === track.id)
     : -1;
 
   const selectTab = (kind: InspectorKind, tab: InspectorTabId): void => {
@@ -510,32 +560,35 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                       onCommit={(value) => props.onSetTrackName(track.id, value)}
                     />
                   </div>
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">
-                        {t("timeline.inspector.volume")}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-pressed={track.muted}
-                        aria-label={t("timeline.inspector.mute")}
-                        onClick={() => props.onSetTrackMuted(track.id, !track.muted)}
-                      >
-                        {track.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
-                      </Button>
+                  {/* 文本轨没有音量与静音字段 */}
+                  {track.kind !== "text" && (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-muted-foreground">
+                          {t("timeline.inspector.volume")}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-pressed={track.muted}
+                          aria-label={t("timeline.inspector.mute")}
+                          onClick={() => props.onSetTrackMuted(track.id, !track.muted)}
+                        >
+                          {track.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
+                        </Button>
+                      </div>
+                      <VolumeSlider
+                        value={Math.round(track.volume * 100)}
+                        min={0}
+                        max={100}
+                        step={1}
+                        label={t("timeline.inspector.trackVolume")}
+                        format={(value) => `${Math.round(value)}%`}
+                        onCommit={(value) => props.onSetTrackVolume(track.id, value / 100)}
+                      />
                     </div>
-                    <VolumeSlider
-                      value={Math.round(track.volume * 100)}
-                      min={0}
-                      max={100}
-                      step={1}
-                      label={t("timeline.inspector.trackVolume")}
-                      format={(value) => `${Math.round(value)}%`}
-                      onCommit={(value) => props.onSetTrackVolume(track.id, value / 100)}
-                    />
-                  </div>
+                  )}
                   {isPrimaryTrack && (
                     <p className="text-xs text-muted-foreground">
                       {t("timeline.inspector.primaryTrackHint")}
@@ -543,7 +596,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                   )}
                 </InspectorSection>
 
-                {track.kind === "video" && !isPrimaryTrack && (
+                {overlayIndex >= 0 && (
                   <InspectorSection title={t("timeline.inspector.layerOrder")}>
                     <div className="flex gap-2">
                       <Button
@@ -551,7 +604,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                         variant="outline"
                         size="sm"
                         className="flex-1"
-                        disabled={videoIndex < 0 || videoIndex >= videoTracks.length - 1}
+                        disabled={overlayIndex >= overlayTracks.length - 1}
                         onClick={() => props.onMoveTrack(track.id, 1)}
                       >
                         <ArrowUpOutlined />
@@ -562,13 +615,26 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                         variant="outline"
                         size="sm"
                         className="flex-1"
-                        disabled={videoIndex <= 0}
+                        disabled={overlayIndex <= 0}
                         onClick={() => props.onMoveTrack(track.id, -1)}
                       >
                         <DownOutlined />
                         {t("timeline.inspector.moveDown")}
                       </Button>
                     </div>
+                  </InspectorSection>
+                )}
+                {track.kind === "text" && (
+                  <InspectorSection title={t("timeline.inspector.dangerZone")}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-full text-destructive"
+                      onClick={() => props.onRemoveTrack(track.id)}
+                    >
+                      {t("timeline.inspector.deleteTrack")}
+                    </Button>
                   </InspectorSection>
                 )}
               </>
@@ -589,11 +655,13 @@ export function TimelineInspector(props: TimelineInspectorProps) {
     );
   }
 
-  const clipKind: InspectorKind = clipTrack.kind === "audio" || !isVisualClip(clip)
-    ? "audio"
-    : clipSource?.kind === "image"
-      ? "image"
-      : "video";
+  const clipKind: InspectorKind = isTextClip(clip)
+    ? "text"
+    : clipTrack.kind === "audio" || !hasVisualProperties(clip)
+      ? "audio"
+      : clipSource?.kind === "image"
+        ? "image"
+        : "video";
   const tabs = TAB_ORDER[clipKind];
   const storedTab = activeTabs[clipKind];
   const activeTab = tabs.includes(storedTab) ? storedTab : DEFAULT_TABS[clipKind];
@@ -604,7 +672,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
       {t(VISUAL_READONLY_HINT_KEYS[editingState])}
     </p>
   );
-  const visualFields = isVisualClip(clip)
+  const visualFields = hasVisualProperties(clip)
     ? {
         transform: clip.transform,
         opacity: clip.opacity,
@@ -626,6 +694,38 @@ export function TimelineInspector(props: TimelineInspectorProps) {
 
   const renderTab = (tab: InspectorTabId): ReactNode => {
     switch (tab) {
+      case "text": {
+        if (!isTextClip(clip) || clipTrack.kind !== "text") return null;
+        const selection = props.textSelection
+          && props.textSelection.trackId === clipTrack.id
+          && props.textSelection.clipId === clip.id
+          ? props.textSelection
+          : null;
+        return (
+          <InspectorSection title={t("timeline.inspector.text")}>
+            <TextFields
+              text={clip.text}
+              style={clip.style}
+              defaultStyle={createTimelineTextStyle(data.height)}
+              ranges={clip.ranges}
+              selection={selection}
+              editable={visualEditingEnabled && !clipTrack.hidden}
+              onCommitText={(text) =>
+                props.onSetTextContent(clipTrack.id, clip.id, text)}
+              onCommitStyle={(style) =>
+                props.onSetTextStyle(clipTrack.id, clip.id, style)}
+              onCommitRangeStyle={(start, end, patch) =>
+                props.onSetTextRangeStyle(clipTrack.id, clip.id, start, end, patch)}
+            />
+            {clipTrack.hidden && (
+              <p className="text-xs text-muted-foreground">
+                {t("timeline.inspector.textHiddenHint")}
+              </p>
+            )}
+            {readonlyHint}
+          </InspectorSection>
+        );
+      }
       case "transform":
         return (
           <InspectorSection title={t("timeline.inspector.transform")}>
@@ -652,6 +752,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
           </InspectorSection>
         );
       case "speed":
+        if (isTextClip(clip)) return null;
         return (
           <InspectorSection title={t("timeline.inspector.speed")}>
             <SpeedField
@@ -670,6 +771,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
           </InspectorSection>
         );
       case "audio":
+        if (isTextClip(clip)) return null;
         return (
           <>
             <InspectorSection title={t("timeline.inspector.volume")}>
@@ -739,6 +841,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
           </>
         );
       case "info":
+        if (isTextClip(clip) || !isSourceClipLayout(clipLayout)) return null;
         return (
           <ClipInfoSection
             clip={clip}

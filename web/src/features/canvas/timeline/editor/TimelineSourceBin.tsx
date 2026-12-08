@@ -21,6 +21,7 @@ import { ResolvedImage } from "@/components/media/ResolvedMedia";
 import { StaticAudioWaveform } from "@/components/media/StaticAudioWaveform";
 import {
   DeleteOutlined,
+  FontSizeOutlined,
   LoadingOutlined,
   PlusOutlined,
   UploadOutlined,
@@ -45,7 +46,7 @@ import {
 
 import { formatTimelineTime } from "./geometry";
 import type { TimelineSourceCandidate } from "./source-candidates";
-import { endTimelineSourceDrag, writeTimelineSourceDrag } from "./source-drag";
+import { endTimelineDrag, writeTimelineDrag } from "./timeline-drag";
 
 export interface TimelineSourceBinProps {
   data: TimelineNodeData;
@@ -61,18 +62,23 @@ export interface TimelineSourceBinProps {
   onAddSource: (sourceId: string) => boolean;
   /** 返回是否提交成功；探测与提交为异步路径 */
   onAddCandidate: (candidate: TimelineSourceCandidate) => Promise<boolean>;
+  /** 在播放头处添加默认文本；返回是否提交成功 */
+  onAddText: () => boolean;
+  /** 新建空文本轨并选中；返回是否提交成功 */
+  onAddTextTrack: () => boolean;
   onRequestRemoveSource: (sourceId: string) => void;
   onUploadFiles: (files: File[]) => void;
   /** 指针激活的添加成功后把键盘焦点交回时间线编辑区（10.8.2.12） */
   onFocusTimeline: () => void;
 }
 
-type SourceTab = "bin" | "canvas";
+type SourceTab = "bin" | "canvas" | "text";
 type KindFilter = "all" | TimelineSource["kind"];
 
 function clipCountOf(data: TimelineNodeData, sourceId: string): number {
   let count = 0;
   for (const track of data.tracks) {
+    if (track.kind === "text") continue;
     for (const clip of track.clips) {
       if (clip.sourceId === sourceId) count += 1;
     }
@@ -177,7 +183,7 @@ function AssetCard({
     return () => {
       const token = dragTokenRef.current;
       dragTokenRef.current = undefined;
-      if (token) endTimelineSourceDrag(token);
+      if (token) endTimelineDrag(token);
     };
   }, [dragEnabled]);
 
@@ -297,6 +303,8 @@ export function TimelineSourceBin({
   revealSignal,
   onAddSource,
   onAddCandidate,
+  onAddText,
+  onAddTextTrack,
   onRequestRemoveSource,
   onUploadFiles,
   onFocusTimeline,
@@ -306,6 +314,13 @@ export function TimelineSourceBin({
   const listRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<SourceTab>("bin");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  // 文本条目同样持有 DnD 会话 token：禁用/卸载时只清理自己建立的会话。
+  const textDragTokenRef = useRef<symbol | null>(null);
+  useEffect(() => () => {
+    const token = textDragTokenRef.current;
+    textDragTokenRef.current = null;
+    if (token) endTimelineDrag(token);
+  }, [interactionDisabled]);
 
   const sourceBySrc = new Map(
     data.sources.map((source) => [source.src, source]),
@@ -376,6 +391,9 @@ export function TimelineSourceBin({
         <TabsTrigger value="canvas" className="min-w-0 text-xs">
           {t("timeline.bin.tabs.canvas")}
         </TabsTrigger>
+        <TabsTrigger value="text" className="min-w-0 text-xs">
+          {t("timeline.bin.tabs.text")}
+        </TabsTrigger>
       </TabsList>
       {uploadButton}
     </div>
@@ -434,7 +452,7 @@ export function TimelineSourceBin({
           className="flex min-h-0 flex-1 flex-col gap-0"
         >
           <div className="shrink-0">{tabList}</div>
-          <div className="mt-2 shrink-0">{filterRow}</div>
+          {tab !== "text" && <div className="mt-2 shrink-0">{filterRow}</div>}
 
           <TabsContent
             value="bin"
@@ -529,9 +547,11 @@ export function TimelineSourceBin({
                               ? undefined
                               : {
                                   onDragStart: (event) =>
-                                    writeTimelineSourceDrag(event, source.id),
-                                  onDragEnd: (token) =>
-                                    endTimelineSourceDrag(token),
+                                    writeTimelineDrag(event, {
+                                      kind: "source",
+                                      sourceId: source.id,
+                                    }),
+                                  onDragEnd: (token) => endTimelineDrag(token),
                                 }
                           }
                         />
@@ -629,6 +649,54 @@ export function TimelineSourceBin({
                   })}
                 </div>
               )}
+            </div>
+          </TabsContent>
+
+          <TabsContent
+            value="text"
+            className="mt-2 flex min-h-0 flex-1 flex-col"
+          >
+            <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto">
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="aspect-video h-auto flex-col gap-1 rounded-[10px]"
+                  aria-label={t("timeline.bin.text.addTrack")}
+                  disabled={interactionDisabled || clipLimitReached}
+                  onClick={() => onAddTextTrack()}
+                >
+                  <PlusOutlined className="text-xl" />
+                  <span className="text-xs">{t("timeline.bin.text.addTrack")}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="aspect-video h-auto flex-col gap-1 rounded-[10px] border-0 bg-muted text-muted-foreground hover:bg-muted/80"
+                  aria-label={t("timeline.bin.text.add")}
+                  disabled={interactionDisabled || clipLimitReached}
+                  draggable={!interactionDisabled && !clipLimitReached}
+                  onDragStart={(event) => {
+                    if (interactionDisabled || clipLimitReached) {
+                      event.preventDefault();
+                      return;
+                    }
+                    textDragTokenRef.current = writeTimelineDrag(event, { kind: "text" });
+                  }}
+                  onDragEnd={() => {
+                    const token = textDragTokenRef.current;
+                    textDragTokenRef.current = null;
+                    if (token) endTimelineDrag(token);
+                  }}
+                  onClick={() => onAddText()}
+                >
+                  <FontSizeOutlined className="text-xl" />
+                  <span className="text-xs">{t("timeline.bin.text.defaultTitle")}</span>
+                </Button>
+              </div>
+              <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                {t("timeline.bin.text.hint")}
+              </p>
             </div>
           </TabsContent>
         </Tabs>

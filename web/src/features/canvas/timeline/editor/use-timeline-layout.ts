@@ -9,6 +9,8 @@
 
 import { useCallback, useState, useSyncExternalStore } from "react";
 
+import type { TimelineTrackKind } from "@/features/canvas/timeline/model";
+
 import {
   autoTimelineHeight,
   clampTimelineHeight,
@@ -41,7 +43,7 @@ export interface TimelineLayout {
   resetHeightResize: () => void;
 }
 
-export function useTimelineLayout(trackCount: number): TimelineLayout {
+export function useTimelineLayout(trackKinds: readonly TimelineTrackKind[]): TimelineLayout {
   const viewportHeight = useSyncExternalStore(
     subscribeViewport,
     getViewportHeight,
@@ -54,9 +56,10 @@ export function useTimelineLayout(trackCount: number): TimelineLayout {
   );
 
   const bounds = timelineHeightBounds(viewportHeight);
-  // 新建轨热区是拖动期的视口覆盖层，不占常驻行：自动高度只按实际轨道数推导
+  // 新建轨热区是拖动期的视口覆盖层，不占常驻行：自动高度只按实际轨道推导，
+  // 文本轨行盒比视频/音频轨矮。
   const autoHeight = clampTimelineHeight(
-    autoTimelineHeight(trackCount, scrollbarHeight),
+    autoTimelineHeight(trackKinds, scrollbarHeight),
     viewportHeight,
   );
   const height = mode === "manual"

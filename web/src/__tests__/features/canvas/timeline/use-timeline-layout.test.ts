@@ -11,30 +11,45 @@ import { useTimelineLayout } from "@/features/canvas/timeline/editor/use-timelin
 afterEach(cleanup);
 
 describe("useTimelineLayout", () => {
-  it("自动高度只按实际轨道数推导，不再预留常驻新增泳道", () => {
-    const { result } = renderHook(() => useTimelineLayout(2));
+  it("自动高度只按实际轨道推导，不再预留常驻新增泳道", () => {
+    const { result } = renderHook(() => useTimelineLayout(["video", "audio"]));
 
     expect(result.current.height).toBe(
-      autoTimelineHeight(2, TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
+      autoTimelineHeight(["video", "audio"], TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
     );
   });
 
+  it("文本轨使用较矮的行盒，自动高度按轨道类型累加", () => {
+    const withText = renderHook(() =>
+      useTimelineLayout(["video", "video", "video", "text"]));
+    const withoutText = renderHook(() =>
+      useTimelineLayout(["video", "video", "video", "video"]));
+
+    expect(withText.result.current.height).toBe(
+      autoTimelineHeight(
+        ["video", "video", "video", "text"],
+        TIMELINE_SCROLLBAR_FALLBACK_HEIGHT,
+      ),
+    );
+    expect(withoutText.result.current.height - withText.result.current.height).toBe(39);
+  });
+
   it("提交高度进入 manual，重置回到 auto；重新挂载恢复默认", () => {
-    const first = renderHook(() => useTimelineLayout(2));
+    const first = renderHook(() => useTimelineLayout(["video", "audio"]));
 
     act(() => first.result.current.commitHeightResize(340));
     expect(first.result.current.height).toBe(340);
 
     act(() => first.result.current.resetHeightResize());
     expect(first.result.current.height).toBe(
-      autoTimelineHeight(2, TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
+      autoTimelineHeight(["video", "audio"], TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
     );
 
     first.unmount();
 
-    const second = renderHook(() => useTimelineLayout(2));
+    const second = renderHook(() => useTimelineLayout(["video", "audio"]));
     expect(second.result.current.height).toBe(
-      autoTimelineHeight(2, TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
+      autoTimelineHeight(["video", "audio"], TIMELINE_SCROLLBAR_FALLBACK_HEIGHT),
     );
   });
 });

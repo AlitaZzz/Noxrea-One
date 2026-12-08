@@ -13,9 +13,11 @@
  * gutter 容纳首尾裁剪把手，不参与时间量化（model-revision 第 5 节）。
  */
 import {
+  anyClipDuration,
   clipDuration,
   frameRateToNumber,
   quantizeFrame,
+  type TimelineAnyClip,
   type TimelineClip,
   type TimelineClipRef,
   type TimelineFrameRate,
@@ -23,6 +25,7 @@ import {
   type TimelineNodeData,
   timelineSeconds,
   type TimelineSource,
+  type TimelineTrackKind,
 } from "@/features/canvas/timeline/model";
 
 export const TIMELINE_MIN_PX_PER_SECOND = 20;
@@ -33,11 +36,30 @@ const TIMELINE_FIT_PADDING_PX = 24;
 const TIMELINE_FOLLOW_EDGE_PX = 24;
 const TIMELINE_SEEK_MARGIN_PX = 24;
 export const TIMELINE_TRACK_HEIGHT = 64;
+/**
+ * 文本轨片段高度对齐 OpenCut（25px）：文本片段是紧凑的单行标签，
+ * 不需要视频/音频轨的高度；行盒仍为片段高 + 6px 间距。
+ */
+export const TIMELINE_TEXT_TRACK_HEIGHT = 25;
+/** 音频轨片段高度对齐 OpenCut（50px）；名称条 20px + 波形/音量区 30px。 */
+export const TIMELINE_AUDIO_TRACK_HEIGHT = 50;
 export const TIMELINE_TRACK_GAP = 6;
-/** 轨道行盒高：片段 64px + 上下各 3px 留白（原 6px 行距吸入行盒，行盒相邻无外边距）。 */
+/** 视频轨道行盒高：片段 64px + 上下各 3px 留白（行盒相邻无外边距）。 */
 export const TIMELINE_TRACK_ROW_HEIGHT = TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP;
 /** 片段在行盒内的纵向内缩：上下各 3px，片段在行内上下居中。 */
 export const TIMELINE_TRACK_INSET_Y = TIMELINE_TRACK_GAP / 2;
+
+/** 轨道片段高度：文本 25px、音频 50px（均对齐 OpenCut），视频保持 64px。 */
+export function timelineTrackHeight(kind: TimelineTrackKind): number {
+  if (kind === "text") return TIMELINE_TEXT_TRACK_HEIGHT;
+  if (kind === "audio") return TIMELINE_AUDIO_TRACK_HEIGHT;
+  return TIMELINE_TRACK_HEIGHT;
+}
+
+/** 轨道行盒高：片段高 + 上下各 3px 留白。 */
+export function timelineTrackRowHeight(kind: TimelineTrackKind): number {
+  return timelineTrackHeight(kind) + TIMELINE_TRACK_GAP;
+}
 export const TIMELINE_RULER_HEIGHT = 28;
 const TIMELINE_SNAP_THRESHOLD_PX = 8;
 /** 左右时间轴 gutter：容纳首尾裁剪把手，不写入文档、不参与时间量化。 */
@@ -61,13 +83,16 @@ const TIMELINE_MIN_HEIGHT = 200;
 const TIMELINE_MIN_VIEWPORT_RATIO = 0.4;
 const TIMELINE_MAX_VIEWPORT_RATIO = 0.6;
 
-/** 自动高度：分隔条 + 轨道工具栏 + 标尺 + 全部轨道 + 实测横向滚动条 */
-export function autoTimelineHeight(trackCount: number, scrollbarHeight: number): number {
+/** 自动高度：分隔条 + 轨道工具栏 + 标尺 + 全部轨道行盒 + 实测横向滚动条 */
+export function autoTimelineHeight(
+  trackKinds: readonly TimelineTrackKind[],
+  scrollbarHeight: number,
+): number {
   return (
     TIMELINE_SPLITTER_SIZE +
     TIMELINE_TOOLBAR_HEIGHT +
     TIMELINE_RULER_HEIGHT +
-    Math.max(0, trackCount) * TIMELINE_TRACK_ROW_HEIGHT +
+    trackKinds.reduce((sum, kind) => sum + timelineTrackRowHeight(kind), 0) +
     Math.max(0, scrollbarHeight)
   );
 }
@@ -118,6 +143,16 @@ export function clipWidthPx(
 ): number {
   if (!source || !Number.isFinite(pxPerSecond)) return 2;
   return Math.max(2, clipDuration(clip, source) * pxPerSecond);
+}
+
+/** 任意片段（含文本）的渲染宽度；文本时长直接持久化在片段上。 */
+export function timelineClipWidthPx(
+  clip: TimelineAnyClip,
+  source: TimelineSource | undefined,
+  pxPerSecond: number,
+): number {
+  if (!Number.isFinite(pxPerSecond)) return 2;
+  return Math.max(2, anyClipDuration(clip, source) * pxPerSecond);
 }
 
 /** 选中把手命中条带宽度（px）：紧贴片段外侧，可见条在条带内居中（10.24.6.2.5）。 */
@@ -203,9 +238,28 @@ export function hitTestTimelineTrackRow(
   return { kind: "lane", trackId: hit.trackId };
 }
 
-/** 片段在行盒内的顶：视觉行下标 × 行盒高 + 上下均分留白（3px）。 */
-export function timelineClipTop(rowIndex: number): number {
-  return rowIndex * TIMELINE_TRACK_ROW_HEIGHT + TIMELINE_TRACK_INSET_Y;
+/**
+ * 轨道行盒顶：按前序轨道类型累加行盒高。文本轨比视频/音频轨矮，
+ * 不能再用行下标 × 固定行盒高。
+ */
+export function timelineTrackTop(
+  trackKinds: readonly TimelineTrackKind[],
+  rowIndex: number,
+): number {
+  const end = Math.min(Math.max(0, rowIndex), trackKinds.length);
+  let top = 0;
+  for (let index = 0; index < end; index += 1) {
+    top += timelineTrackRowHeight(trackKinds[index]);
+  }
+  return top;
+}
+
+/** 片段在行盒内的顶：行盒顶 + 上下均分留白（3px）。 */
+export function timelineClipTop(
+  trackKinds: readonly TimelineTrackKind[],
+  rowIndex: number,
+): number {
+  return timelineTrackTop(trackKinds, rowIndex) + TIMELINE_TRACK_INSET_Y;
 }
 
 export interface TimelineClipRect {

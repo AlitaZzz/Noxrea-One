@@ -8,6 +8,10 @@
 "use client";
 
 import {
+  AlignCenter as LucideAlignCenter,
+  AlignJustify as LucideAlignJustify,
+  AlignLeft as LucideAlignLeft,
+  AlignRight as LucideAlignRight,
   ArrowLeft as LucideArrowLeft,
   ArrowLeftRight as LucideArrowLeftRight,
   ArrowUp as LucideArrowUp,
@@ -65,8 +69,10 @@ import {
   Star as LucideStar,
   StepBack as LucideStepBack,
   StepForward as LucideStepForward,
+  Strikethrough as LucideStrikethrough,
   TriangleAlert as LucideTriangleAlert,
   Type as LucideType,
+  Underline as LucideUnderline,
   Undo2 as LucideUndo2,
   Upload as LucideUpload,
   User as LucideUser,
@@ -302,7 +308,13 @@ const WarningOutlined = adaptIcon(LucideTriangleAlert);
 const ZoomInOutlined = adaptIcon(LucideZoomIn);
 const ZoomOutOutlined = adaptIcon(LucideZoomOut);
 const BlendOutlined = InspectorBlendIcon;
+const AlignCenter = adaptIcon(LucideAlignCenter);
+const AlignJustify = adaptIcon(LucideAlignJustify);
+const AlignLeft = adaptIcon(LucideAlignLeft);
+const AlignRight = adaptIcon(LucideAlignRight);
 const Bold = adaptIcon(LucideBold);
+const Strikethrough = adaptIcon(LucideStrikethrough);
+const Underline = adaptIcon(LucideUnderline);
 const Copy = adaptIcon(LucideCopy);
 const Crop = adaptIcon(LucideCrop);
 const FlipHorizontal = adaptIcon(LucideFlipHorizontal);
@@ -319,6 +331,7 @@ const Type = adaptIcon(LucideType);
 const Wand2 = adaptIcon(LucideWand2);
 
 export {
+  AlignCenter, AlignJustify, AlignLeft, AlignRight,
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, BlendOutlined, Bold,
   BorderInnerOutlined, BorderOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,
@@ -330,7 +343,7 @@ export {
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
   SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, SpeedOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
-  StepForwardOutlined, SwapOutlined, Type, UndoOutlined, UploadOutlined, UserOutlined,
+  StepForwardOutlined, Strikethrough, SwapOutlined, Type, Underline, UndoOutlined, UploadOutlined, UserOutlined,
   VideoCameraOutlined, Wand2, WarningOutlined, ZoomInOutlined, ZoomOutOutlined,
 };
 
