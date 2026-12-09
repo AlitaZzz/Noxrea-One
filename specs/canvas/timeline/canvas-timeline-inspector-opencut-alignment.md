@@ -1,6 +1,6 @@
 # Canvas Timeline Inspector OpenCut Alignment（时间线右侧属性面板对齐）
 
-状态：已实现（2026-12-06 起草；同日用户确认按推荐方案实现：保留音量滑杆、片段信息独立页签、轨道单一页签、启用拖拽数值与重置、移除标题栏。目标是把时间线编辑器右侧检查器重构为 OpenCut classic 式属性面板：竖向图标页签 + 分区字段 + 可拖拽数值输入；只对齐现有能力范围内的结构与交互，不新增动画、文本、蒙版、特效等数据能力；片段变速能力由 `specs/canvas/timeline/canvas-timeline-clip-speed.md` 承接，本文只定义其页签位置与呈现（2026-12-07 新增「变速」页签：视频「变换/混合/变速/音频/信息」、音频「变速/音频/信息」，字段、范围、门控与错误文案以该 Spec 规则 8 为权威）。2026-12-07 用户选择「两列 + 等比联动」修订方向，细则见「已确认修订：变换字段两列与等比联动」；用户已指示开始实现。同日追加确认：联动默认开启；联动开启时任一所处缩放轴的重置同时恢复 SX/SY；重置按钮保留在字段内（与旋转一致），检查器最小宽度由 240px 提高到 280px，保证两列数值完整可见。用户进一步选择缩放以整数百分比显示（100 = 倍数 1），显示单位规则同步回写 `canvas-timeline-preview-editing.md` §6.2。2026-12-07 用户指示「你用预览走查验证吧，没问题改为已实现」；补充浏览器走查通过后按用户明确指示将状态设为「已实现」。实现代码随本次变更提交。）
+状态：已实现（2026-12-06 起草；同日用户确认按推荐方案实现：保留音量滑杆、片段信息独立页签、轨道单一页签、启用拖拽数值与重置、移除标题栏。目标是把时间线编辑器右侧检查器重构为 OpenCut classic 式属性面板：竖向图标页签 + 分区字段 + 可拖拽数值输入；只对齐现有能力范围内的结构与交互，不新增动画、文本、蒙版、特效等数据能力；片段变速能力由 `specs/canvas/timeline/canvas-timeline-clip-speed.md` 承接，本文只定义其页签位置与呈现（2026-12-07 新增「变速」页签：视频「变换/混合/变速/音频/信息」、音频「变速/音频/信息」，字段、范围、门控与错误文案以该 Spec 规则 8 为权威）。2026-12-07 用户选择「两列 + 等比联动」修订方向，细则见「已确认修订：变换字段两列与等比联动」；用户已指示开始实现。同日追加确认：联动默认开启；联动开启时任一所处缩放轴的重置同时恢复 SX/SY；重置按钮保留在字段内（与旋转一致），检查器最小宽度由 240px 提高到 280px，保证两列数值完整可见。用户进一步选择缩放以整数百分比显示（100 = 倍数 1），显示单位规则同步回写 `canvas-timeline-preview-editing.md` §6.2。2026-12-07 用户指示「你用预览走查验证吧，没问题改为已实现」；补充浏览器走查通过后按用户明确指示将状态设为「已实现」。实现代码随本次变更提交。2026-12-09 起草「检查器分区折叠与 Accordion（2026-12-09）」修订，用户当日回复「确认修订」，修订转为「已确认」并开始实现，细则见「已确认修订：检查器分区折叠与 Accordion（2026-12-09）」。）
 
 ## 目标
 
@@ -162,6 +162,20 @@
 7. **测试与验收**：更新变换字段布局断言；新增联动默认开启、关闭后单轴编辑、倍率联动、钳制、只读禁用、字段内重置（位置逐轴、缩放联动双轴/关闭单轴）、重置按钮按字段或整组默认值显隐、一步历史测试；缩放默认显示 `100`、非整数文档倍率四舍五入显示且不提交、显示范围 `1–500%` 与越界输入恢复；280px 最小宽度浏览器走查，检查字段内重置几何、数值完整可见、面板不可缩到 280px 以下与明暗主题；`tsc --noEmit` 与 ESLint 通过。
 8. **影响面**：`TimelineInspector.tsx`、`inspector/VisualFields.tsx`、`editor/geometry.ts`、`editor/TimelineEditor.tsx`（检查器最小宽度 280px；资产栏仍为 240px）、`components/ui/AppIcon.tsx`（新增 `LinkOutlined`）、i18n（新增 `position` / `scale` / `scaleLink`；`scale` 文案含百分比单位）与 `TimelineInspector.test.tsx`；数值显示单位与缩放上限同步修订 `specs/canvas/timeline/canvas-timeline-preview-editing.md` §6.2 与第 1、3 节。缩放上限作为文档硬上限，同步调整 `model.ts` 的 `TIMELINE_TRANSFORM_SCALE_MAX` 与预览缩放手势钳制；不改 `NumberInput`、schema 版本与数据结构、预览引擎其他语义、导出与历史语义。
 
+## 已确认修订：检查器分区折叠与 Accordion（2026-12-09）
+
+> 2026-12-09 用户提出右侧检查器的分区需要像参考图一样可折叠，并倾向使用 Accordion。只读核对：仓库已有 `components/ui/collapsible` 与 4 处单披露用法；`components/ui/accordion` 尚未引入；`radix-ui` 伞包已包含 Accordion primitive，无需新增依赖。本修订定义检查器内并列分区的折叠行为，单个披露与状态驱动显隐继续使用 `components/ui/collapsible`，现有 4 处用法不迁移。本修订调整 §3 第 1 条的分区结构（多分区页签由 Accordion 分组承载），并在 §5 第 1 条的可访问名称范围中补充折叠触发器；同时与 `web/AGENTS.md` §8.4 的折叠规则同步。状态：已确认（2026-12-09 用户回复「确认修订」）；实现中。
+
+1. **组件与语义**：同一页签内并列、可成组的分区使用 `components/ui/accordion`；单个披露或由状态驱动的显隐继续使用 `components/ui/collapsible`，不迁移现有用法、不改其 API。新增的 `Accordion` / `AccordionItem` / `AccordionTrigger` / `AccordionContent` 采用 shadcn 源码组织，底层使用仓库已有的 `radix-ui` 伞包。检查器固定 `type="multiple"`，允许多个分区同时展开，不采用单开语义。
+2. **结构与视觉**：`InspectorSection` 拆为静态分区与 Accordion 分组两类，静态分区保留现有 44px 标题、底边框与内容内边距；Accordion 分组的标题/内容视觉壳与静态分区共用同一套样式，避免两套。触发器占据整行 44px 标题区域，标题左、chevron 右（展开朝下、收起朝右）；不添加 hover 背景色或下划线等额外视觉（2026-12-09 用户指示），仅保留指针光标，`focus-visible` 保留焦点环；不得沿用 shadcn 默认的下划线、额外上下 padding 或圆角。标题行如需附加操作按钮，必须与触发器并列在同一行，不得嵌套进触发器的 button。每个 `AccordionItem` 保留底边框，最后一项去掉。
+3. **适用范围**：按实际渲染的分区数量决定——同一页签/面板渲染 ≥2 个分区时使用 Accordion；仅 1 个分区时使用静态 `InspectorSection`，不显示 chevron。文本页的分组与字段归属以 `specs/canvas/timeline/canvas-timeline-text-track.md`「文本页分组与折叠修订（2026-12-09，已确认）」第 1 条「分组与字段归属」为权威，本节不复制字段清单。音频页以片段音量（含静音）与视频片段原声分离为两个分区；轨道页以轨道（名称/音量/静音/主轨提示）、图层顺序、危险区为分区；条件不满足时对应分区不渲染。仅有一个分区的页签（变换、混合、变速、信息）保持静态。面板本身仍常驻展开，不新增面板级折叠按钮（`canvas-timeline-node.md` 10.8.6 不变）。
+4. **默认展开与会话记忆**：分组默认全部展开；业务 Spec 可指定默认折叠项，文本页的默认展开项以 `specs/canvas/timeline/canvas-timeline-text-track.md`「文本页分组与折叠修订（2026-12-09，已确认）」第 2 条「默认展开」为权威。展开状态是编辑器会话内的 UI 状态，按页签 `InspectorTabId` 记忆，切换页签、片段或轨道后保持；关闭并重新打开编辑器恢复默认。状态只存 React 状态，不写入文档、历史、剪贴板、localStorage 或 URL。条件分区不渲染时，其 id 不参与当前渲染，状态中残留的 id 不得导致空白项或报错。
+5. **动画**：读取 Radix Accordion 的 `--radix-accordion-content-height`，在 `globals.css` 增加 `accordion-down` / `accordion-up` keyframes 与对应 `animate-*` 工具类，时长 200ms、ease-out，与现有 collapsible 动画一致。禁止使用 `grid-template-rows`、`inert`、常驻隐藏节点或固定高度伪造折叠。
+6. **可访问性与交互**：触发器是原生 button（`AccordionTrigger`），保留 `aria-expanded` / `aria-controls`；标题文本即可访问名称，chevron 标记为装饰。键盘支持 Enter/Space 切换，Accordion 组内支持 ArrowUp/ArrowDown/Home/End 在分区头之间移动焦点；Tab 顺序只进入当前展开内容。收起内容由 Radix 卸载，不可聚焦、不参与读屏，不得使用 `forceMount` 保留。280px 最小宽度下标题、chevron 与附加操作不得横向溢出；明暗主题下焦点可见。
+7. **影响面与测试**：新增 `web/src/components/ui/accordion.tsx`；`inspector/InspectorSection.tsx` 拆出静态分区、Accordion 分组与共用视觉壳；`TimelineInspector.tsx` 为文本/音频/轨道页按实际分区数包 Accordion root 并管理展开状态；i18n 仅新增文本页分组标题。测试包括 Accordion 组件的多开/受控/键盘/aria/动画类断言，以及 `TimelineInspector.test.tsx` 的分组渲染、默认展开、切换、条件分区、单分区静态头、280px、只读态与页签/片段切换记忆；现有 `collapsible` 用法与测试不改。不改文档模型、schema、`operations.ts`、预览/导出、音频排程、面板宽度与常驻挂载规则。
+8. **验收标准**：Accordion 组件满足第 1、5、6 条（多开、`--radix-accordion-content-height` 动画、键盘与 aria、收起节点不在 DOM）；文本页分组与默认展开按 `specs/canvas/timeline/canvas-timeline-text-track.md`「文本页分组与折叠修订（2026-12-09，已确认）」第 1 条「分组与字段归属」、第 2 条「默认展开」验收；音频页与轨道页在 ≥2 个分区时可折叠，条件分区不渲染，单分区页签无 chevron；展开状态在页签/片段切换间保持、关闭重开恢复默认，且不写文档/历史/存储；280px 与明暗主题下无横向溢出、焦点可见；面板本身仍常驻展开；时间线相关测试、`tsc --noEmit`、变更文件 ESLint、`npm run check:spec-links` 通过。
+9. **状态**：已确认（2026-12-09 用户回复「确认修订」）。实现完成并经用户验收后再更新 Spec 状态。
+
 ## 与现有 Spec 的关系
 
 | 现有 Spec / 条款 | 处理 |
@@ -173,6 +187,7 @@
 | `specs/canvas/timeline/canvas-timeline-clip-speed.md` 规则 8「UI 与门控」 | 变速页签的显示条件与顺序、速度字段、「声音变调」开关、只读门控、「片段属性只读」文案与提交/错误语义以该 Spec 为唯一权威；本文只规定页签沿用现有 Tabs/分区/NumberInput/Switch 外壳，不复制字段规则。 |
 | `specs/canvas/timeline/timeline-audio-separation.md` | 原声命令与可执行判定继续有效；本文只调整入口所在页签。 |
 | `specs/canvas/timeline/canvas-timeline-model-revision.md` 第 2 节 | 片段时间显示与布局派生规则不变；信息页只更换呈现位置。 |
+| `web/AGENTS.md` §8.4「可折叠内容」 | 由「统一使用 collapsible」修订为按语义选择：并列分区组使用 Accordion、单个披露使用 Collapsible；已随本修订确认，生效后现有 Collapsible 用法不变。 |
 
 ## 当前状态
 
@@ -198,3 +213,9 @@
 - 真实浏览器走查（Test 项目，2026-12-07）：缩放字段 `aria-valuemin=1`、`aria-valuemax=500`，默认 `100/100`；输入 `600` 标记非法、失焦恢复 `100` 且不提交；输入 `500` 联动另一轴即时显示 `500`，Enter 提交后为 `500/500`，两轴重置出现；280px 下输入框 clientWidth 49px == scrollWidth、重置按钮距右缘 1px；重置恢复 `100/100`，两次 `Ctrl+Z` 依次恢复 `500/500`、`100/100`；关闭编辑器无未保存提示，Test 项目保持 `0/0`、`1/1`。此前记录的 `100000` 极值横向滚动项随上限收窄不再适用。
 - 补充走查（2026-12-07，预览缩放手势与 500% 硬上限）：将选中片段所在时刻 `00:02:00` 定位到播放头后，右下角手柄出现且悬停光标为 `nwse-resize`；沿中心—角对角线拖到起始距离 7 倍（预期超过 500%）并松手，文档提交为 `500/500`，覆盖层手柄按 5 倍位置绘制；一次 `Ctrl+Z` 恢复 `100/100`、手柄回到画布角点，确认预览手势与检查器共同受 `TIMELINE_TRANSFORM_SCALE_MAX = 5` 约束。走查后播放头回到 `00:00:00`，关闭编辑器无未保存提示，Test 项目保持 `0/0` 位置、`1/1` 缩放、联动开启。
 - 2026-12-07 用户指示「你用预览走查验证吧，没问题改为已实现」；补充走查（默认 `100/100`、`aria-valuemax=500`、`600` 越界恢复、`500` 联动提交、重置与两次撤销、关闭联动单轴、280px 无溢出、预览角手柄 7 倍拖拽钳制）全部通过，按用户明确指示将本文状态设为「已实现」。实现代码随本次变更提交。
+- 2026-12-09 用户提出检查器分区可折叠并倾向 Accordion；只读核对现有 `Collapsible` 用法与 `radix-ui` 依赖后，起草「已确认修订：检查器分区折叠与 Accordion（2026-12-09）」：多分区页签使用 Accordion，单分区页签保持静态，现有 Collapsible 用法不改；文本页四组与默认展开由文本 Spec 定义。用户回复「确认修订」后转为「已确认」并开始实现。
+- 2026-12-09 分区折叠实现完成（工作区未提交，未验收）：新增 `web/src/components/ui/accordion.tsx`（shadcn 源码组织，底层 `radix-ui` 伞包，含 `Accordion` / `AccordionHeader` / `AccordionItem` / `AccordionTrigger` / `AccordionContent`）；`inspector/InspectorSection.tsx` 拆为静态 `InspectorSection`、`InspectorAccordion` 与 `InspectorAccordionItem`，44px 标题与内容内边距共用同一套样式；`TimelineInspector.tsx` 新增按页签记忆的 `openSections` React 状态与 `InspectorSections` 容器选择——实际渲染 ≥2 个分区用 Accordion，1 个分区保持静态，0 个不渲染，条件分区不进入渲染；文本页四组由 `TextFields.tsx` 提供，默认仅内容展开，重置按钮移出分组后经 `TextStyleResetButton` 常驻显示；音频页为音量 + 原声（条件），轨道页为轨道 + 图层顺序（条件）+ 危险区（条件）；`globals.css` 增加读取 `--radix-accordion-content-height` 的 `accordion-down` / `accordion-up` keyframes。i18n 仅新增文本页分组标题。未改文档模型、schema、预览/导出、面板宽度与常驻挂载规则；现有 4 处 Collapsible 用法与测试未改。
+- 已验证（2026-12-09）：`web` 下 `npx tsc --noEmit` 通过；变更 TS/TSX 文件 ESLint 通过；`Accordion.test.tsx` 3 项、`TimelineInspector.test.tsx`（含新增 5 项分区折叠用例）与 `text-i18n.test.ts` 共 69 项通过；时间线全量 80 个文件 1089 项通过（单 worker，89.03 s，存在既有 jsdom canvas `getContext` stderr 噪声）；架构 + 组件目录 52 个文件 256 项通过；root `npm run check:spec-links` 通过（Markdown 链接 444 条、路径引用 1287 处）；`git diff --check` 无空白错误（仅 Git LF→CRLF 提示）。
+- 已走查浏览器（2026-12-09，复用 port 3000 既有 dev server，时间线编辑器已打开并含文本片段）：280px 检查器无横向溢出；文本页按「内容 / 排版 / 间距 / 背景」顺序渲染，默认仅「内容」展开，其余收起的字段不在 DOM；展开「排版」后字体字段出现；开合使用 `accordion-down` / `accordion-up`；分区头为原生 button，ArrowDown 焦点由「内容」移至「排版」；切到「变换」再回「文本」后展开状态保持。收起内容仅保留 Radix 的空隐藏 wrapper，子节点已卸载，无 `inert` / `forceMount`。
+- 2026-12-09 用户指示触发器不必添加 hover 颜色；已移除 `AccordionTrigger` 的 `hover:bg-muted/50` 与不再需要的 `transition-colors`，第 2、6 条同步改为只要求 `focus-visible` 焦点环、不要求 hover 视觉。
+- 尚未验证（2026-12-09）：音频页与轨道页的折叠行为仅由 jsdom 测试覆盖，未在真实浏览器逐项走查；明暗主题下焦点环、收起前字段失焦提交、280px 下标题与 chevron 的最终视觉未单独对照；用户验收与提交未完成，因此状态保持「已确认」而非「已实现」。

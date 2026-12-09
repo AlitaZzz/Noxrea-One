@@ -1452,6 +1452,12 @@
       "defaultContent": "Text",
       "mixed": "Mixed values",
       "content": "Content",
+      "group": {
+        "content": "Content",
+        "typography": "Typography",
+        "spacing": "Spacing",
+        "background": "Background"
+      },
       "boxWidth": "Text width",
       "boxWidthAuto": "Auto",
       "boxWidthReset": "Reset to auto width",

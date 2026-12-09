@@ -1365,3 +1365,162 @@ describe("TimelineInspector 文本盒宽", () => {
     expect(screen.getByText("播放中片段属性只读，暂停后可编辑。")).toBeTruthy();
   });
 });
+
+describe("TimelineInspector 分区折叠", () => {
+  const sectionTitles = () =>
+    [...document.querySelectorAll('[data-slot="accordion-trigger"]')]
+      .map((node) => node.textContent?.trim());
+
+  function renderTextSections(overrides: Partial<TimelineInspectorProps> = {}) {
+    const clip = textClipFixture();
+    const track = textTrack([clip]);
+    return renderInspector({
+      data: timelineData([], [track]),
+      selection: [{ trackId: track.id, clipId: clip.id }],
+      selectedTrackId: track.id,
+      ...overrides,
+    });
+  }
+
+  it("文本页四个分组按顺序渲染，默认仅内容展开", () => {
+    renderTextSections();
+
+    expect(sectionTitles()).toEqual(["内容", "排版", "间距", "背景"]);
+    expect(screen.getByRole("button", { name: "内容" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "排版" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("textbox", { name: "内容" })).toBeTruthy();
+    expect(screen.getByRole("spinbutton", { name: "文本宽度" })).toBeTruthy();
+    expect(screen.queryByText("字体")).toBeNull();
+    expect(screen.queryByText("行高")).toBeNull();
+    expect(screen.queryByText("描边")).toBeNull();
+  });
+
+  it("展开分组显示对应字段、收起后卸载，且不产生提交", async () => {
+    const onSetTextContent = vi.fn();
+    const onSetTextStyle = vi.fn();
+    const onSetTextRangeStyle = vi.fn();
+    const onSetTextBoxWidth = vi.fn();
+    renderTextSections({
+      onSetTextContent,
+      onSetTextStyle,
+      onSetTextRangeStyle,
+      onSetTextBoxWidth,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "排版" }));
+    await waitFor(() => expect(screen.getByText("字体")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "排版" })).toHaveAttribute("aria-expanded", "true");
+    expect(onSetTextContent).not.toHaveBeenCalled();
+    expect(onSetTextStyle).not.toHaveBeenCalled();
+    expect(onSetTextRangeStyle).not.toHaveBeenCalled();
+    expect(onSetTextBoxWidth).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "排版" }));
+    await waitFor(() => expect(screen.queryByText("字体")).toBeNull());
+    expect(screen.getByRole("button", { name: "排版" })).toHaveAttribute("aria-expanded", "false");
+    expect(onSetTextContent).not.toHaveBeenCalled();
+    expect(onSetTextStyle).not.toHaveBeenCalled();
+    expect(onSetTextRangeStyle).not.toHaveBeenCalled();
+    expect(onSetTextBoxWidth).not.toHaveBeenCalled();
+  });
+
+  it("重置样式与隐藏/只读提示始终可见", async () => {
+    const clip = textClipFixture();
+    const track = textTrack([clip]);
+    track.hidden = true;
+    renderInspector({
+      data: timelineData([], [track]),
+      selection: [{ trackId: track.id, clipId: clip.id }],
+      selectedTrackId: track.id,
+      visualEditing: "playing",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "内容" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "内容" })).toBeNull());
+    expect(screen.getByRole("button", { name: "重置样式" })).toBeTruthy();
+    expect(screen.getByText("文本轨已隐藏；显示轨道后可继续编辑。")).toBeTruthy();
+    expect(screen.getByText("播放中片段属性只读，暂停后可编辑。")).toBeTruthy();
+  });
+
+  it("展开状态按页签记忆，切换片段/页签保持，重挂载恢复默认", async () => {
+    const clip = textClipFixture();
+    const track = textTrack([clip, textClipFixture({ id: "tc2", start: 2, text: "第二" })]);
+    const { rerenderInspector, unmount } = renderInspector({
+      data: timelineData([], [track]),
+      selection: [{ trackId: track.id, clipId: clip.id }],
+      selectedTrackId: track.id,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "排版" }));
+    await waitFor(() => expect(screen.getByText("字体")).toBeTruthy());
+
+    openTab("变换");
+    expect(screen.queryByRole("button", { name: "排版" })).toBeNull();
+    openTab("文本");
+    await waitFor(() => expect(screen.getByRole("button", { name: "排版" }))
+      .toHaveAttribute("aria-expanded", "true"));
+
+    rerenderInspector({ selection: [{ trackId: track.id, clipId: "tc2" }] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "排版" }))
+      .toHaveAttribute("aria-expanded", "true"));
+    expect(screen.getByText("字体")).toBeTruthy();
+
+    unmount();
+    renderInspector({
+      data: timelineData([], [track]),
+      selection: [{ trackId: track.id, clipId: clip.id }],
+      selectedTrackId: track.id,
+    });
+    expect(screen.getByRole("button", { name: "排版" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("音频页与轨道页按渲染分区数选择 Accordion 或静态分区", () => {
+    const audio = audioSource();
+    const aTrack = audioTrack([
+      { id: "a1", sourceId: audio.id, in: 0, out: 2, start: 0, volume: 1 },
+    ]);
+    renderInspector({
+      data: timelineData([audio], [aTrack]),
+      selection: [{ trackId: aTrack.id, clipId: "a1" }],
+      selectedTrackId: aTrack.id,
+    });
+    expect(sectionTitles()).toEqual([]);
+    expect(document.querySelector('[data-slot="accordion"]')).toBeNull();
+    expect(screen.getByText("音量")).toBeTruthy();
+    cleanup();
+
+    const video = videoSource();
+    const vTrack = videoTrack([
+      { id: "v1", sourceId: video.id, start: 0, in: 0, out: 2, volume: 1 },
+    ]);
+    renderInspector({
+      data: timelineData([video], [vTrack]),
+      selection: [{ trackId: vTrack.id, clipId: "v1" }],
+      selectedTrackId: vTrack.id,
+    });
+    openTab("音频");
+    expect(sectionTitles()).toEqual(["音量", "原声"]);
+    expect(document.querySelector('[data-slot="accordion"]')).toBeTruthy();
+    cleanup();
+
+    const text = textTrack([textClipFixture()]);
+    renderInspector({
+      data: timelineData([], [text]),
+      selection: [],
+      selectedTrackId: text.id,
+    });
+    expect(sectionTitles()).toEqual(["轨道", "图层顺序", "危险操作"]);
+    expect(document.querySelector('[data-slot="accordion"]')).toBeTruthy();
+    cleanup();
+
+    const empty = createEmptyTimelineData();
+    renderInspector({
+      data: empty,
+      selection: [],
+      selectedTrackId: empty.tracks[0].id,
+    });
+    expect(sectionTitles()).toEqual([]);
+    expect(document.querySelector('[data-slot="accordion"]')).toBeNull();
+    expect(screen.getByText("轨道")).toBeTruthy();
+  });
+});

@@ -977,6 +977,15 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
   from { height: var(--radix-collapsible-content-height); }
   to { height: 0; }
 }
+/* Accordion 内容的通用高度动画，使用 Radix 提供的实际内容高度。 */
+@keyframes accordion-down {
+  from { height: 0; }
+  to { height: var(--radix-accordion-content-height); }
+}
+@keyframes accordion-up {
+  from { height: var(--radix-accordion-content-height); }
+  to { height: 0; }
+}
 /* ===== 登录页（(auth)/login）私有样式 =====
    必须放在打包进 head 的全局 CSS 里：曾放 body 内联 \3c style>，首帧绘制时
    尚未解析，输入框边框 0→1px 迟到导致表单区域刷新时上下抖动一次。
