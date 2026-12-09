@@ -187,6 +187,9 @@ const VIDEO_NEW_TRACK_HOT_ZONE_EXIT_PX = 20;
 /** 音频行顶部向上建轨热区：任一条音频轨行顶部 12/20px（10.32.2） */
 const AUDIO_TRACK_TOP_HOT_ZONE_PX = 12;
 const AUDIO_TRACK_TOP_HOT_ZONE_EXIT_PX = 20;
+/** 主轨行顶部向上建轨热区：主轨行盒顶部 12/20px（10.24.3.6） */
+const PRIMARY_TRACK_TOP_HOT_ZONE_PX = 12;
+const PRIMARY_TRACK_TOP_HOT_ZONE_EXIT_PX = 20;
 /**
  * 越过音频区上边界进入紧邻可视行后的建轨滞后带：未超过该距离且未处于
  * 已激活的音频新建轨手势时仍按同轨移动，避免横向拖动轻微上漂误建轨。
@@ -473,6 +476,8 @@ interface DragSession {
   newTrackSide: TimelineInsertionSideState | null;
   /** 音频行顶部向上建轨的滞回轨道 id；null 表示当前未命中 */
   audioTopZoneTrackId: string | null;
+  /** 主轨行顶部向上建轨的滞回状态；false 表示当前未命中（10.24.3.6） */
+  primaryTopZoneActive: boolean;
   /** 已按当前目标下标计算过预览 */
   resolved: boolean;
   targetIndex: number;
@@ -1353,6 +1358,8 @@ export function TimelineTracks({
   const sourceNewTrackSideRef = useRef<TimelineInsertionSideState | null>(null);
   // 素材箱 HTML5 音频拖动命中音频行顶部热区的轨道 id：12px 进入 / 20px 退出（10.32.2）
   const sourceAudioTopZoneTrackRef = useRef<string | null>(null);
+  // 素材箱 HTML5 视频拖动命中主轨行顶部热区的滞回状态：12px 进入 / 20px 退出（10.24.3.6）
+  const sourcePrimaryTopZoneRef = useRef(false);
   const [marqueeRect, setMarqueeRect] = useState<{
     left: number;
     top: number;
@@ -1482,6 +1489,7 @@ export function TimelineTracks({
     sourceHotZoneRef.current = null;
     sourceNewTrackSideRef.current = null;
     sourceAudioTopZoneTrackRef.current = null;
+    sourcePrimaryTopZoneRef.current = false;
     // 只有片段拖动持有 baseData 预览；播放头 seek 不依赖文档快照，外部提交不打断它。
     // 由片段会话自身收口，保证 detach、父级通知与预览清理一起完成。
     const session = pointerSessionRef.current;
@@ -1780,6 +1788,10 @@ export function TimelineTracks({
     // 音频行顶部热区只在本次解析重新命中时保留；离开行顶部后按 12px 重新进入。
     const activeAudioTopZoneTrackId = sourceAudioTopZoneTrackRef.current;
     sourceAudioTopZoneTrackRef.current = null;
+    // 主轨行顶部热区只在行命中解析中维护滞回：捕获阶段（track 为 null）的
+    // 视口热区命中会清除该状态，未命中时不触碰，交由随后的行解析判定（10.24.3.6）。
+    const activePrimaryTopZone = sourcePrimaryTopZoneRef.current;
+    if (track !== null || newTrackKind !== null) sourcePrimaryTopZoneRef.current = false;
     const source = payload.kind === "source"
       ? dropSources.find((candidate) => candidate.id === payload.sourceId)
       : undefined;
@@ -1793,11 +1805,9 @@ export function TimelineTracks({
     );
     if (rawSeconds === null) return null;
     // 覆盖轨/音频轨/新建轨按绝对起点落点，可越过已提交跨度；
-    // 主轨素材箱插入仍是下标语义，钳制到已提交跨度以避免末端空隙（model-revision 1.10）。
-    const primaryTarget = payload.kind === "source"
-      && track?.kind === "video"
-      && track.role === "primary";
-    const seconds = primaryTarget ? clampSeconds(rawSeconds, spanSeconds) : rawSeconds;
+    // 主轨素材箱序列插入仍是下标语义，在 existingTarget 内钳制到已提交跨度，
+    // 避免末端空隙（model-revision 1.10）；主轨行顶部新建覆盖轨不钳制。
+    const seconds = rawSeconds;
 
     const displayTracks = timelineDisplayTrackOrder(displayData);
     const primaryDisplayIndex = displayTracks.findIndex(isPrimaryVideoTrack);
@@ -1829,7 +1839,7 @@ export function TimelineTracks({
       newTrackKind: null,
       insertIndex: null,
       lineTop: null,
-      seconds,
+      seconds: isPrimaryVideoTrack(target) ? clampSeconds(rawSeconds, spanSeconds) : seconds,
       exact,
     });
     const dragStartY = getTimelineDragStartY();
@@ -1953,7 +1963,18 @@ export function TimelineTracks({
       const boundary = boundaryForRow(track, side);
       return boundary === null ? null : newTrackAtBoundary("video", boundary);
     }
-    if (isPrimaryVideoTrack(track)) return existingTarget(track);
+    if (isPrimaryVideoTrack(track)) {
+      // 主轨行顶部 12/20px：在主轨正上方（覆盖层底部）新建视频轨（10.24.3.6）。
+      // 素材箱拖入没有源轨约束；其余区域保持主轨序列插入。
+      const topThreshold = activePrimaryTopZone
+        ? PRIMARY_TRACK_TOP_HOT_ZONE_EXIT_PX
+        : PRIMARY_TRACK_TOP_HOT_ZONE_PX;
+      if (relativeY !== null && relativeY <= topThreshold) {
+        sourcePrimaryTopZoneRef.current = true;
+        return newTrackAtBoundary("video", overlayTracks.length);
+      }
+      return existingTarget(track);
+    }
     if (canPlaceSourceClipAt(displayData, source.id, track.id, seconds)) {
       return existingTarget(track, true);
     }
@@ -2007,6 +2028,7 @@ export function TimelineTracks({
     sourceHotZoneRef.current = null;
     sourceNewTrackSideRef.current = null;
     sourceAudioTopZoneTrackRef.current = null;
+    sourcePrimaryTopZoneRef.current = false;
     setSourceDropTarget(null);
   }, []);
 
@@ -2072,6 +2094,7 @@ export function TimelineTracks({
     sourceHotZoneRef.current = null;
     sourceNewTrackSideRef.current = null;
     sourceAudioTopZoneTrackRef.current = null;
+    sourcePrimaryTopZoneRef.current = false;
     if (!payload || !target) return;
     event.preventDefault();
     if (payload.kind === "text") {
@@ -2160,6 +2183,7 @@ export function TimelineTracks({
     sourceHotZoneRef.current = null;
     sourceNewTrackSideRef.current = null;
     sourceAudioTopZoneTrackRef.current = null;
+    sourcePrimaryTopZoneRef.current = false;
     setSourceDropTarget((current) => (current && current.trackId === null ? null : current));
   }, []);
 
@@ -2511,6 +2535,7 @@ export function TimelineTracks({
         newTrack: null,
         newTrackSide: null,
         audioTopZoneTrackId: null,
+        primaryTopZoneActive: false,
         resolved: false,
         targetIndex: clipLayout.clipIndex,
         latest: null,
@@ -2726,6 +2751,9 @@ export function TimelineTracks({
 
       const resolveDropTarget = (clientY: number): DropResolution => {
         if (session.mode !== "move" || !session.thresholdMet) return { kind: "same" };
+        // 主轨行顶部热区每次解析重新命中；未重新命中即退出滞回（10.24.3.6）。
+        const activePrimaryTopZone = session.primaryTopZoneActive;
+        session.primaryTopZoneActive = false;
         const content = contentRef.current;
         const lane = scrollRef.current;
         const rowsViewport = rowsViewportRef.current;
@@ -2841,6 +2869,29 @@ export function TimelineTracks({
                   hotZone: true,
                 };
               }
+            }
+          }
+          // 主轨片段在源轨自身行顶部继续向上拖动：在主轨正上方新建视频轨；
+          // 仅纵向向上达到起拖阈值才生效，纯横向移动保持同轨序列换位语义；
+          // 热区横向只认泳道可视区，纵向只认轨道视口（10.24.3.6）。
+          if (
+            inViewport
+            && contentKind === "video"
+            && isPrimaryVideoTrack(target)
+            && session.startY - clientY >= DRAG_THRESHOLD_PX
+          ) {
+            const topThreshold = activePrimaryTopZone
+              ? PRIMARY_TRACK_TOP_HOT_ZONE_EXIT_PX
+              : PRIMARY_TRACK_TOP_HOT_ZONE_PX;
+            if (hit.relativeY <= topThreshold) {
+              session.primaryTopZoneActive = true;
+              const placement = resolvePlacement();
+              return newTrackAtBoundary(
+                "video",
+                overlayDisplayTracks.length,
+                placement.seconds,
+                placement.guideSeconds,
+              );
             }
           }
           session.audioTopZoneTrackId = null;
@@ -3000,8 +3051,23 @@ export function TimelineTracks({
           return newTrackOfContentKind("text", "direction");
         }
 
-        // 视频内容（含视频覆盖轨、图片）：主轨按序列插入，覆盖轨同类先尝试既有轨。
-        if (targetIsPrimary) return resolveCrossTarget(target);
+        // 视频内容（含视频覆盖轨、图片）：悬停主轨行顶部 12/20px 时在主轨正上方
+        // 新建视频轨，其余区域按主轨序列插入；覆盖轨同类先尝试既有轨（10.24.3.6）。
+        if (targetIsPrimary) {
+          const topThreshold = activePrimaryTopZone
+            ? PRIMARY_TRACK_TOP_HOT_ZONE_EXIT_PX
+            : PRIMARY_TRACK_TOP_HOT_ZONE_PX;
+          if (hit.relativeY <= topThreshold) {
+            session.primaryTopZoneActive = true;
+            return newTrackAtBoundary(
+              "video",
+              overlayDisplayTracks.length,
+              seconds,
+              guideSeconds,
+            );
+          }
+          return resolveCrossTarget(target);
+        }
         if (target.kind === "video") {
           const side = insertionSide("half");
           return resolveCrossTarget(target, boundaryOf(side));
