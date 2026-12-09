@@ -1,5 +1,5 @@
 /**
- * 创建只做渲染的 wavesurfer 实例（specs/canvas-audio-peaks-cache.md 规则 4.1 / 2.4）。
+ * 创建只做渲染的 wavesurfer 实例（specs/canvas/canvas-audio-peaks-cache.md 规则 4.1 / 2.4）。
  *
  * 节点内波形与截取面板波形只有尺寸、柱参数和主题来源不同，实例契约必须一致：
  * 只传 `{ media, peaks, duration }`，永不传 `url`——绘制不产生任何字节请求，

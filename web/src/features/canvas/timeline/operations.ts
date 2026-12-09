@@ -875,7 +875,7 @@ function retimeIsCanonical(
 }
 
 /**
- * 设置片段播放速率与音高策略（`specs/canvas-timeline-clip-speed.md` 规则 3）。
+ * 设置片段播放速率与音高策略（`specs/canvas/timeline/canvas-timeline-clip-speed.md` 规则 3）。
  * 只写 `retime`，不改 `in/out`；仅 rate 变化时主轨按派生时长重排、覆盖轨/音频增长撞到
  * 后一片段时拒绝；仅 `maintainPitch` 变化不改时长、不重排、不校验重叠。
  * rate 1 且保持音高时删除 `retime`；表示已规范化且有效值不变时不产生新文档（不进入历史）。

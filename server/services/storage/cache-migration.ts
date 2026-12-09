@@ -1,5 +1,5 @@
 /**
- * 旧版无版本 `_cache/<tier>/` 的一次性清理（specs/canvas-media-resolution-lod.md
+ * 旧版无版本 `_cache/<tier>/` 的一次性清理（specs/canvas/canvas-media-resolution-lod.md
  * 规则 8.3 /「部署与迁移」第 2 条）。
  *
  * 这是迁移工具，不是运行期兼容层：当前派生键只识别 `_cache/v2/...`，旧键不会

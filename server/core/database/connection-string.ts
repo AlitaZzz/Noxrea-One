@@ -1,5 +1,5 @@
 /**
- * PostgreSQL 连接串校验（specs/pglite-removal.md）。
+ * PostgreSQL 连接串校验（specs/platform/pglite-removal.md）。
  * 应用只允许一种数据库运行时：外置 PostgreSQL。PGlite 本地模式已移除，
  * 不再接受 file: / 未设置 / 其他前缀，也不存在任何回退路径。
  */

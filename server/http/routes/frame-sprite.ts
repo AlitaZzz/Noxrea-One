@@ -10,7 +10,7 @@
  * /api/files/video-proxy 的 scrub 代理是两套独立产物，各司其职。
  *
  * 雪碧图文件名内嵌源键并携带帧数与参数版本（`_sprite/{源键去ext}_c{帧数}v{版本}.webp`），
- * 生成一次后长期复用；归属可按内嵌源键解析（specs/file-access-ownership.md）。
+ * 生成一次后长期复用；归属可按内嵌源键解析（specs/storage/file-access-ownership.md）。
  */
 import { Hono } from "hono";
 import { z } from "zod";
@@ -94,7 +94,7 @@ function planSprite(
 
   // 图名内嵌源键并携带帧数与参数版本（_c{count}v{N}）：调整任一参数自动生成
   // 新图，不命中旧规格缓存；构造与解析同址于 derived-keys，归属可解析
-  // （specs/file-access-ownership.md 规则 7）
+  // （specs/storage/file-access-ownership.md 规则 7）
   const spriteKey = spriteKeyOf(sourceKey, count, SPRITE_VERSION);
 
   return {

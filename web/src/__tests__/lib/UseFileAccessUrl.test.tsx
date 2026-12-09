@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * useFileAccessUrl（specs/storage-signed-direct-delivery.md 规则 3）：
+ * useFileAccessUrl（specs/storage/storage-signed-direct-delivery.md 规则 3）：
  * 异步解析、外部值直通、失败态与 refresh 重新描述、账号切换重置。
  */
 import { act, renderHook, waitFor } from "@testing-library/react";

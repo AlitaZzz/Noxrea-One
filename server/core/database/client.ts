@@ -1,5 +1,5 @@
 /**
- * 数据库客户端工厂（单一运行时：PostgreSQL，specs/pglite-removal.md）。
+ * 数据库客户端工厂（单一运行时：PostgreSQL，specs/platform/pglite-removal.md）。
  * DATABASE_URL 必填且必须是 postgres(ql)://；缺失或非法在首次数据库访问前大声失败。
  * 应用启动不执行迁移：schema 由部署侧 `prisma migrate deploy`（entrypoint / 流水线）负责。
  *

@@ -1,5 +1,5 @@
 /**
- * 旧版无版本 `_cache/<tier>/` 一次性清理（specs/canvas-media-resolution-lod.md
+ * 旧版无版本 `_cache/<tier>/` 一次性清理（specs/canvas/canvas-media-resolution-lod.md
  * 规则 8.3 /「部署与迁移」第 2 条）：本地后端与对象存储形态各覆盖一次。
  */
 import fs from "fs/promises";

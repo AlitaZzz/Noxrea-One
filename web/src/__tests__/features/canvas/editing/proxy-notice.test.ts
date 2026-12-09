@@ -1,5 +1,5 @@
 /**
- * 代理提示判定（specs/client-video-editing.md）：两个面板共用同一份状态映射，
+ * 代理提示判定（specs/media/client-video-editing.md）：两个面板共用同一份状态映射，
  * 不可播放时必须给出说明；只有带错误码的失败才有重试入口。
  */
 // @vitest-environment jsdom

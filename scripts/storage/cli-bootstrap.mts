@@ -1,5 +1,5 @@
 /**
- * 存储类一次性 CLI 的部分引导（specs/storage-s3-backend.md 规则 9/11 的三个命令共用）：
+ * 存储类一次性 CLI 的部分引导（specs/storage/storage-s3-backend.md 规则 9/11 的三个命令共用）：
  * 不复用 bootstrap()——那会清空 _tmp 临时区并挂载 GC 定时器，CLI 不得触碰在途临时文件。
  *
  * 分层：

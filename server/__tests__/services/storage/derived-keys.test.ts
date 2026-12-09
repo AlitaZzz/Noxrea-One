@@ -1,5 +1,5 @@
 /**
- * 派生 key 形态知识单点的往返锁定（specs/file-access-ownership.md 规则 7）。
+ * 派生 key 形态知识单点的往返锁定（specs/storage/file-access-ownership.md 规则 7）。
  * 构造端产物必须被同一模块解析回内嵌源键、被归属解析判得源属主——
  * 构造端格式漂移在此即刻失配，不会被读路由的 fail-closed 静默化为缓存未命中。
  */
@@ -49,7 +49,7 @@ describe("派生 key 构造 ↔ 解析往返", () => {
   });
 });
 
-describe("派生档位（指标 tier 标签，specs/observability-baseline.md 规则 3.4）", () => {
+describe("派生档位（指标 tier 标签，specs/platform/observability-baseline.md 规则 3.4）", () => {
   it("档位与命名空间同源：四个构造端各归其位", () => {
     expect(derivedTierOf(cacheKeyOf(SOURCE, 320))).toBe("cache");
     expect(derivedTierOf(posterMasterKey(SOURCE, 1))).toBe("poster");
@@ -70,7 +70,7 @@ describe("派生档位（指标 tier 标签，specs/observability-baseline.md �
   });
 });
 
-describe("派生删除联动枚举面（specs/derived-deletion-linkage.md 规则 1/2）", () => {
+describe("派生删除联动枚举面（specs/storage/derived-deletion-linkage.md 规则 1/2）", () => {
   /**
    * 经真实 listDerivedArtifactKeys 判定命中：mock backend 持有 universe，
    * 真实循环（isStorageKey 门控 + 候选前缀收窄 list + test 判定）给出命中集。

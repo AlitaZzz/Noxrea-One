@@ -37,7 +37,7 @@ export interface DownloadOutcome {
 }
 
 /**
- * 候选 → 产物身份集合（specs/generation-artifact-identity.md 规则 4–6）：
+ * 候选 → 产物身份集合（specs/media/generation-artifact-identity.md 规则 4–6）：
  * - L0：同一原串只发起一次取字节（廉价剪枝，零网络成本）；
  * - L1：data URL 解码后即得身份，不必走到落盘；
  * - L2：身份 = 内容 key，同字节不同表示在这里必然合并（跨 URL 也能兜住）。

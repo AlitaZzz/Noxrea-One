@@ -1,5 +1,5 @@
 /**
- * 启动探测对象残留清扫（specs/storage-provider-portability.md 规则 3.2）。
+ * 启动探测对象残留清扫（specs/storage/storage-provider-portability.md 规则 3.2）。
  *
  * 探测对象 `_probe/<uuid>.txt` 写后即尽力删除；删除失败时该对象不在可读键域、
  * 也不属派生四根，引用回收看不到它——没有本阶段就是永久残留。TTL 固定 24 小时：

@@ -143,7 +143,7 @@ c.connect().then(() => c.end()).then(() => process.exit(0)).catch(() => process.
 done
 
 # ------------------------------------------------------------
-# 等待 Redis 就绪（任务队列与分布式限流共用，specs/task-queue-bullmq.md 规则 7）
+# 等待 Redis 就绪（任务队列与分布式限流共用，specs/platform/task-queue-bullmq.md 规则 7）
 # ------------------------------------------------------------
 echo "== 等待 Redis 就绪 =="
 i=0

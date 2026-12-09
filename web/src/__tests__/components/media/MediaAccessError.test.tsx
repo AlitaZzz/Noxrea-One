@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 访问地址失败态（specs/storage-signed-direct-delivery.md 规则 3.6）：
+ * 访问地址失败态（specs/storage/storage-signed-direct-delivery.md 规则 3.6）：
  * 重试入口必须自带指针事件，且点击走 `onRetry`（`refresh`），不退化为空转。
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";

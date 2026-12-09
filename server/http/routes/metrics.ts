@@ -1,5 +1,5 @@
 /**
- * 指标端点（specs/observability-baseline.md 规则 2）。
+ * 指标端点（specs/platform/observability-baseline.md 规则 2）。
  *
  * Prometheus 拉模型，无需 collector 先就位。三重约束：
  * - 默认关闭：`METRICS_ENABLED` 未开启时 404，连端点的存在性都不暴露；

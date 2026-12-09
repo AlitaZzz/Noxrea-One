@@ -26,7 +26,7 @@ export interface PersistedMediaMeta {
 }
 
 /**
- * 视频落库时同步生成海报母版（ingest 阶段产出，specs/media-processing-concurrency.md 规则 8）。
+ * 视频落库时同步生成海报母版（ingest 阶段产出，specs/media/media-processing-concurrency.md 规则 8）。
  * 母版是全部档位的根，属必备步骤而非可选优化：上传、AI 下载、派生剪辑三条落盘路径
  * 一致受益，节点出现时各档位只剩 sharp 毫秒级派生。
  * 过载与生成失败都不阻塞落盘（视频文件本身有效、可播放）：池侧已记录拒绝详情，

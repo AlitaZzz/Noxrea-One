@@ -1,5 +1,5 @@
 /**
- * 画布写用例测试（specs/server-crud-service-boundary.md 第 2 节）。
+ * 画布写用例测试（specs/platform/server-crud-service-boundary.md 第 2 节）。
  * 用真实租约临界区与纯函数，锁定：元数据写免门禁、内容写租约/版本双闸、
  * 封面严格解析、内容与封面账本的条件写入，以及行读写只经 crud 原语。
  */

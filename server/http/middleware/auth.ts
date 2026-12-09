@@ -97,7 +97,7 @@ export async function authenticateRequest(
     return { error: failCode(401, "auth.token_invalid") };
   }
 
-  // 账号状态来自 Redis 快照（specs/auth-request-verification.md）：稳态零数据库查询，
+  // 账号状态来自 Redis 快照（specs/platform/auth-request-verification.md）：稳态零数据库查询，
   // 写路径在提交后覆盖快照，吊销对所有实例在下一个请求生效
   const snapshot = await readAuthSnapshot(userId);
   if (!snapshot || !snapshot.isActive) {

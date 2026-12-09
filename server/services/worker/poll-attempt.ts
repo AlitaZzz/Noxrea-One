@@ -1,5 +1,5 @@
 /**
- * 单次轮询尝试（specs/task-queue-bullmq.md 规则 1：轮询 tick 化）。
+ * 单次轮询尝试（specs/platform/task-queue-bullmq.md 规则 1：轮询 tick 化）。
  * 处理一个已受理（有 upstreamTaskId）任务的当次 tick：轮询上游一次，
  * 按结果收口终态 / 推进下一次 tick / 预算耗尽重入队。
  * 轮询段不持有租约（对上游只读 GET），tick job 即存活信号。

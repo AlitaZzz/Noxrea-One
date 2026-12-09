@@ -1,5 +1,5 @@
 /**
- * 队列适配层测试（specs/task-queue-bullmq.md 规则 2/7/8）：
+ * 队列适配层测试（specs/platform/task-queue-bullmq.md 规则 2/7/8）：
  * 重激活原语的状态分派（live job 跳过、终态残留先移除再入队）、
  * 取消路由的尽力移除、健康上报与启动探测。
  */

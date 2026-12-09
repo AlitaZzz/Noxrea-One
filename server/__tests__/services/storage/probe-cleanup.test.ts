@@ -1,5 +1,5 @@
 /**
- * 启动探测残留清扫直测（specs/storage-provider-portability.md 规则 3.2）：
+ * 启动探测残留清扫直测（specs/storage/storage-provider-portability.md 规则 3.2）：
  * 只扫 `_probe/`、固定 24h 判龄（lastModifiedMs 缺失视为未到期）、
  * gc_dry_run 只报不删、枚举失败上抛由 GC 记为阶段失败。
  */

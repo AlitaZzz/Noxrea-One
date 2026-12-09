@@ -33,7 +33,7 @@ export async function replaceSourceFileRefsTx(
   counts: FileHashCounts,
 ): Promise<void> {
   // 账本写会改动 file_refs / file_objects，与资产写共享行资源；画布、头像等
-  // 非资产入口经此处获取同一用户锁（specs/asset-write-serialization.md R4）。
+  // 非资产入口经此处获取同一用户锁（specs/media/asset-write-serialization.md R4）。
   // 资产路径的入口事务已持锁，pg_advisory_xact_lock 可重入。
   await lockUserWriteTx(tx, source.userId);
   const desired = normalizeCounts(counts);

@@ -1,5 +1,5 @@
 /**
- * 用户级写串行化（specs/asset-write-serialization.md R1–R7）。
+ * 用户级写串行化（specs/media/asset-write-serialization.md R1–R7）。
  *
  * 同一用户的资产/目录/账本写事务会同时锁定 asset_items、asset_folders、
  * file_refs、file_objects 等多个资源；不同入口的加锁顺序不一致（创建：

@@ -159,7 +159,7 @@ describe("创建任务入参校验", () => {
   });
 });
 
-describe("存储配额二元门槛（specs/storage-user-quota.md 规则 3）", () => {
+describe("存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）", () => {
   beforeEach(() => {
     mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
     mocks.getProvider.mockResolvedValue({

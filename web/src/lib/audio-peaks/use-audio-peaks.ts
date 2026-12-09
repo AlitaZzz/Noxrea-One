@@ -1,5 +1,5 @@
 /**
- * 音频峰值 Hook（specs/canvas-audio-peaks-cache.md 规则 1 / 4.6）。
+ * 音频峰值 Hook（specs/canvas/canvas-audio-peaks-cache.md 规则 1 / 4.6）。
  *
  * 首帧同步读内存缓存（已解过的文件不闪占位），未命中再异步取数；
  * 换源时旧结果立即失效，不会短暂显示上一条音频的波形。

@@ -1,5 +1,5 @@
 /**
- * 直传双模式（specs/storage-s3-backend.md 业务规则 6）。
+ * 直传双模式（specs/storage/storage-s3-backend.md 业务规则 6）。
  *
  * 支持预签名 PUT 的后端（S3 兼容对象存储）下，客户端绕开服务器中转：
  * ticket（秒传查询 + staging 票据）→ 客户端直 PUT 预签名 URL → complete（服务端提升）。
@@ -155,7 +155,7 @@ export async function createUploadTicket(
     return { duplicate: true, file: storedFileView(existing) };
   }
 
-  // 存储配额预检（specs/storage-user-quota.md 规则 3）：秒传判定之后、签发之前——
+  // 存储配额预检（specs/storage/storage-user-quota.md 规则 3）：秒传判定之后、签发之前——
   // 既有内容永远可访问（重复添加不做配额判定），新占用在客户端字节出发前拒绝
   const quotaViolation = await findQuotaViolation(userId, input.size);
   if (quotaViolation) {
@@ -219,7 +219,7 @@ export async function completeDirectUpload(
     throw new UploadDirectError(413, "upload.file_too_large", { limit: maxSizeMb });
   }
 
-  // 存储配额权威复检（specs/storage-user-quota.md 规则 3）：staging 真实字节数为唯一执行依据，
+  // 存储配额权威复检（specs/storage/storage-user-quota.md 规则 3）：staging 真实字节数为唯一执行依据，
   // 票面申报失真无法绕过 ticket 预检。超限拒绝并尽力清走 staging——拒绝路径的清理是收尾
   // 而非正确性步骤（cleanupStaging：失败留痕，超龄清扫兜底），不得让清理异常把 409 掩盖为 500
   const quotaViolation = await findQuotaViolation(userId, stat.size);

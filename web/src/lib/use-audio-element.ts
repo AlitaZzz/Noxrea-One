@@ -1,5 +1,5 @@
 /**
- * 托管音频的播放元素（specs/canvas-audio-peaks-cache.md 规则 4.2 / 4.3 / 4.7 / 4.8）。
+ * 托管音频的播放元素（specs/canvas/canvas-audio-peaks-cache.md 规则 4.2 / 4.3 / 4.7 / 4.8）。
  *
  * 元素由组件命令式创建并持有：不进入 React 渲染树、不挂进 DOM（`<audio>` 脱离文档
  * 仍可播放）。因此它放在 ref 而不是 state——元素属于外部系统，React 不拥有它的

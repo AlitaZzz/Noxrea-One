@@ -2,7 +2,7 @@
  * 时间线编辑器编排：全屏模态、草稿与本地历史、预览时钟、素材/轨道操作、
  * 保存/放弃关闭与客户端导出。
  *
- * 口径见 `specs/canvas-timeline-node.md` 规则 1.5–1.9、4–7：
+ * 口径见 `specs/canvas/timeline/canvas-timeline-node.md` 规则 1.5–1.9、4–7：
  * - 编辑器只改草稿；合法提交与内部撤销/重做立即写回节点，会话内写回共用一条画布历史；
  * - 播放头位置通过 rAF 直接写 DOM，不逐帧写 React 状态或画布 store；
  * - 未同步草稿接入 SaveManager 的 transient 谓词，关闭前二次确认；

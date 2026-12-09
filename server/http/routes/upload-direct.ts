@@ -1,5 +1,5 @@
 /**
- * 直传路由（specs/storage-s3-backend.md 业务规则 6）：
+ * 直传路由（specs/storage/storage-s3-backend.md 业务规则 6）：
  * ticket 签发预签名 PUT（含秒传短路），complete 服务端提升与复验。
  * 两端点均持用户并发租约：complete 承载提升 / 复验 / 探测的真实成本，
  * ticket 以排队上限约束 presign 滥用——与中转上传共用同一闸门。

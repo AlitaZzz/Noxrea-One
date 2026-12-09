@@ -3,11 +3,11 @@
  *
  * 时间轴手动缩放 20–200 px/s，默认 24 px/s；适配独立放宽到 4–200 px/s（10.12）。
  * 移动/裁剪落点按片段时间域量化：视频/图片/文本为 1/fps，音频为 1/120000 秒的整数 tick
- * （`specs/canvas-timeline-audio-time-precision.md`）。8 CSS px 吸附用于覆盖轨/音频/新建轨的移动落点与音频裁剪边
+ * （`specs/canvas/timeline/canvas-timeline-audio-time-precision.md`）。8 CSS px 吸附用于覆盖轨/音频/新建轨的移动落点与音频裁剪边
  * （吸附到 0、播放头与其它片段首尾）；移动同时比较片段起点和终点，
  * 命中时返回参考线目标（10.11.3.10）。主轨序列重排与可视裁剪不使用时间吸附。
  * 拖动期间的有效跨度不在这里计算：移动/裁剪落点只做 0 下界，上界由调用方按
- * `specs/canvas-timeline-model-revision.md` 1.9 的有效跨度与候选终点扩展。
+ * `specs/canvas/timeline/canvas-timeline-model-revision.md` 1.9 的有效跨度与候选终点扩展。
  * 标尺按缩放切换秒/帧刻度，保证标签间距不小于 60px，且只为不超过有效跨度的位置生成刻度。
  *
  * 内容坐标含左右各 12px gutter：时间 0 在 x=12，时间跨度终点在 x=12+跨度×px/s；
@@ -342,7 +342,7 @@ export function hitTestTimelineClipRects(
 
 /**
  * 编辑时间域：视频/图片/文本与播放头使用帧域，音频片段使用 tick 域。
- * 见 `specs/canvas-timeline-audio-time-precision.md` 规则 1。
+ * 见 `specs/canvas/timeline/canvas-timeline-audio-time-precision.md` 规则 1。
  */
 export type TimelineTimeDomain = "frame" | "tick";
 

@@ -1,5 +1,5 @@
 /**
- * 迁移核心单测（specs/storage-s3-backend.md 规则 11 / 验收「迁移脚本」）：
+ * 迁移核心单测（specs/storage/storage-s3-backend.md 规则 11 / 验收「迁移脚本」）：
  * 校验矩阵（ETag=MD5 / 降级回读 SHA256 / s3→local 边写边算）、dry-run 只读不写、
  * 断点续跑幂等、派生失败跳过不中止、本地数据不删（内容冲突不覆盖）。
  * 传输端口注入内存桩；本地侧用真实临时目录 + workspace.writeAtomic（零 vi.mock）。

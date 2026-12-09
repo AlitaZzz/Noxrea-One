@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 悬浮大图的懒解析包装（specs/storage-signed-direct-delivery.md 规则 3.5 / 3.6）。
+ * 悬浮大图的懒解析包装（specs/storage/storage-signed-direct-delivery.md 规则 3.5 / 3.6）。
  *
  * `HoverCardMediaContent` 只接收最终地址、不感知访问解析（UI 层契约），解析因此由
  * 本共享媒体组件完成。但解析**不能**随卡片挂载就发生：网格里每张卡都持有一个悬浮预览，

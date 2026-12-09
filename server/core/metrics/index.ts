@@ -1,5 +1,5 @@
 /**
- * 指标声明与写入 helper（specs/observability-baseline.md 规则 3）。
+ * 指标声明与写入 helper（specs/platform/observability-baseline.md 规则 3）。
  *
  * 两条纪律集中在这里：
  * - 标签集合声明为常量，调用方只能传联合类型内的值（规则 3.8）：用户 id、存储 key、

@@ -1,5 +1,5 @@
 /**
- * Per-user 存储配额单点单测（specs/storage-user-quota.md）：
+ * Per-user 存储配额单点单测（specs/storage/storage-user-quota.md）：
  * 聚合口径（SUM→Number、BigInt 列安全域换算）、MB→字节换算、
  * 大小已知通道预检（边界相等放行、不限量短路不触库）、
  * 二元门槛（0=不限量永不触发、恰好占满拒绝）、

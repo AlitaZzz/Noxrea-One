@@ -1,5 +1,5 @@
 /**
- * 部署 / 开发期迁移应用入口（specs/pglite-removal.md）。
+ * 部署 / 开发期迁移应用入口（specs/platform/pglite-removal.md）。
  *
  * `prisma migrate deploy` 只应用未执行的迁移（幂等、不做 drift 检测与重置），
  * 是生产 entrypoint / 部署流水线与开发机共用的唯一应用路径。

@@ -1,5 +1,5 @@
 /**
- * 预签名参数常量与派生（specs/storage-signed-direct-delivery.md 规则 4）。
+ * 预签名参数常量与派生（specs/storage/storage-signed-direct-delivery.md 规则 4）。
  *
  * 不放 system_settings：TTL 与窗口是签名/缓存协议的不变量，配错会直接破坏
  * 签名或缓存语义；代码变更是这类变更的正确仪式。唯一例外是将来出现明确的

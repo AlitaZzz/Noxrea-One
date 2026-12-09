@@ -1,5 +1,5 @@
 /**
- * 托管媒体访问解析（specs/storage-signed-direct-delivery.md 规则 3）。
+ * 托管媒体访问解析（specs/storage/storage-signed-direct-delivery.md 规则 3）。
  *
  * 浏览器不再把 `/api/files/{key}` 直接作为媒体元素的最终地址：先向
  * `POST /api/files/access` 换取访问描述——S3 后端是预签名直连 URL，local 后端是
@@ -115,7 +115,7 @@ export async function resolveMediaUrl(
  * 非过载状态；逐条失败中只有签发失败属于服务端瞬时故障。503 是媒体池过载信号
  * （带 `Retry-After`，立即重试只会加重过载），与 429 一并按 busy 提示处理；401 已
  * 触发全局登出、404 是对象已删，其余都是终态——重试只会把同一个请求再打一遍
- * （specs/storage-signed-direct-delivery.md 规则 3.6、3.8 与异常边界）。
+ * （specs/storage/storage-signed-direct-delivery.md 规则 3.6、3.8 与异常边界）。
  */
 export function isTransientDescriptorFailure(error: unknown): boolean {
   if (error instanceof ApiError) {

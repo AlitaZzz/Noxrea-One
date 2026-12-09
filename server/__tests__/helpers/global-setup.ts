@@ -1,5 +1,5 @@
 /**
- * Vitest 全局 setup（specs/pglite-removal.md）：
+ * Vitest 全局 setup（specs/platform/pglite-removal.md）：
  * - TEST_DATABASE_URL 未设置：非 CI 跳过真实库用例；CI 直接失败（禁止用跳过掩盖覆盖缺失）。
  * - 已设置：先做安全校验，再显式以 DATABASE_URL=TEST_DATABASE_URL 执行一次
  *   `prisma migrate deploy`（Prisma 7 CLI 不自动加载 .env）。

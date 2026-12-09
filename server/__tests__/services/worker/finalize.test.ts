@@ -2,7 +2,7 @@
  * 终态编排单源回归测试。
  * 锁定：下载成功/部分成功/全失败/空结果/已取消/终态守卫拒绝六条路径，
  * 以及 executor 与 poll-attempt 共用后的语义一致性。
- * 另锁定产物身份收口（specs/generation-artifact-identity.md 规则 4–6）：
+ * 另锁定产物身份收口（specs/media/generation-artifact-identity.md 规则 4–6）：
  * 重复候选与同字节多表示只产生一条结果，且只落盘一次。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";

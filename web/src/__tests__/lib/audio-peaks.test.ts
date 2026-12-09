@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 音频峰值服务（specs/canvas-audio-peaks-cache.md 规则 1–3）：
+ * 音频峰值服务（specs/canvas/canvas-audio-peaks-cache.md 规则 1–3）：
  * 解码规格、单飞、IndexedDB 命中不发请求、外部 URL 不落盘、403 重描述一次、
  * IndexedDB 故障降级。
  *

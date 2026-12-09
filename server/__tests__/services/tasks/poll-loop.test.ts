@@ -1,5 +1,5 @@
 /**
- * 单次轮询核心测试（specs/task-queue-bullmq.md 规则 1）：
+ * 单次轮询核心测试（specs/platform/task-queue-bullmq.md 规则 1）：
  * 永久性 4xx 透传响应体中的上游文案；408/425/429 与 5xx 不判死（pending 留给
  * 下一 tick）；2xx 交由协议层判定；响应体损坏与网络异常返回 error kind。
  * 轮询节奏、预算与终态写入已上移到 worker tick handler，不在本模块。

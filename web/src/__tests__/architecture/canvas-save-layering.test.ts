@@ -1,5 +1,5 @@
 /**
- * 画布保存分层的文件级不变量（specs/web-module-contracts.md 规则 2）。
+ * 画布保存分层的文件级不变量（specs/web/web-module-contracts.md 规则 2）。
  *
  * `canvas-document-store` 是叶子：它不导入保存器，且只允许适配层
  * (`stores/canvas-store.ts`) 与保存器 (`persistence/save-manager.ts`) 导入。

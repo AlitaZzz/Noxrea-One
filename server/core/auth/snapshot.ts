@@ -1,5 +1,5 @@
 /**
- * 鉴权快照（specs/auth-request-verification.md）。
+ * 鉴权快照（specs/platform/auth-request-verification.md）。
  *
  * 每个已登录请求都要校验「账号是否可用」与「凭据版本是否仍是当前版本」。这两项
  * 存在 Redis 快照里，稳态请求不再回源数据库；改密 / 禁用等写路径在提交后覆盖
@@ -168,7 +168,7 @@ export async function readAuthSnapshot(userId: number): Promise<AuthSnapshot | n
  *
  * 写入而非删除：下一个请求直接拿到新状态，不必回源；删除只会把成本推给读路径。
  * 写入失败时退化为删除（让读路径回源），仍失败则依赖 TTL 上界并记录错误与指标
- * （specs/auth-request-verification.md 规则 4.4）。
+ * （specs/platform/auth-request-verification.md 规则 4.4）。
  *
  * 无 Redis 连接时不记写路径结果：什么都没尝试，下一次读取自会记 `db_fallback`，
  * 在这里补一笔会让读路径的回源比例虚高。

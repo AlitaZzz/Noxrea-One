@@ -1,5 +1,5 @@
 /**
- * 视频预览代理加载契约（specs/client-video-editing.md 轮二十三）：
+ * 视频预览代理加载契约（specs/media/client-video-editing.md 轮二十三）：
  * 只对存储 key 发起请求；换源 / 重试时旧结果立即失效；失败可重试，
  * 消费方上报不可解码时进入无错误码的失败态。
  */

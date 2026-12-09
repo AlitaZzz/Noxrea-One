@@ -535,7 +535,7 @@ describe("POST /api/files/upload 体积校验", () => {
   });
 });
 
-describe("POST /api/files/upload 存储配额（specs/storage-user-quota.md 规则 3）", () => {
+describe("POST /api/files/upload 存储配额（specs/storage/storage-user-quota.md 规则 3）", () => {
   const quotaSettings = {
     "upload.max_file_mb": 1,
     "upload.batch_max_files": 20,

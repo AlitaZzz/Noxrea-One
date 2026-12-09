@@ -110,7 +110,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
   // 需要读取像素的命令式链路（旋转/翻转/切图）再经访问解析换成最终地址。
   const mediaUrl = fileRefUrl(src);
   const mainAspect = mediaAspect(data.naturalWidth, data.naturalHeight);
-  // 分辨率 LOD（specs/canvas-media-resolution-lod.md）：历史坏记录修复路径依赖
+  // 分辨率 LOD（specs/canvas/canvas-media-resolution-lod.md）：历史坏记录修复路径依赖
   // img.naturalWidth 回写节点尺寸，必须加载原图，因此该标记存在时关闭 LOD
   const lodEnabled = !data.pendingNaturalSize;
   // 自然宽度上限：已知时避免请求比源图更大的派生档位

@@ -1,5 +1,5 @@
 /**
- * 存储服务引导单测（specs/storage-s3-backend.md 规则 1/2）：
+ * 存储服务引导单测（specs/storage/storage-s3-backend.md 规则 1/2）：
  * local 默认构建、s3 缺必填键启动失败并指明键名、s3 全键构建成功、
  * 重复初始化 fail-fast。service 为进程级单例，逐测试 vi.resetModules 隔离；
  * 设置快照走 hoisted 共享状态，与替身模块的实例身份解耦（resetModules 安全）。

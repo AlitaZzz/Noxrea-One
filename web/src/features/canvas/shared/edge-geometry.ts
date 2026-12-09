@@ -4,10 +4,10 @@
  * 连线端点恒落在节点边缘垂直正中：xyflow 给出的坐标在轨道上，按方位收回轨道宽
  * 即达节点边缘（见 constants.ts 的注释）。`DeletableEdge` 渲染与拖动预览会话的
  * 路径重算必须共用本函数，保证拖动期预览与提交后的静态几何逐像素一致
- * （specs/canvas-drag-preview-session.md 规则 4.3）。
+ * （specs/canvas/canvas-drag-preview-session.md 规则 4.3）。
  *
  * 返回值同时给出三次贝塞尔控制点与弧长：画布流光层按控制点描边、按弧长归一化
- * 流光长度（specs/canvas-flow-layer.md 规则 1）。控制点计算与 @xyflow/system 的
+ * 流光长度（specs/canvas/canvas-flow-layer.md 规则 1）。控制点计算与 @xyflow/system 的
  * `getBezierPath` 同一公式（曲率默认 0.25），由单元测试逐字节对比路径字符串锁定。
  */
 import { getBezierEdgeCenter, Position } from "@xyflow/react";

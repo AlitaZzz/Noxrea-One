@@ -8,7 +8,7 @@
  * （specs/storage-reference-key-unification 入库值域规则）；外部 URL 不入引用账本。
  *
  * 账本覆盖面 = 画布数据中直接渲染或使用的托管文件引用字段（字段清单与排除理由见
- * specs/canvas-file-ref-ledger-coverage.md）：
+ * specs/canvas/canvas-file-ref-ledger-coverage.md）：
  * - 所有节点 `data.src`（图片 / 视频 / 音频的主媒体引用）；
  * - 图片多结果 `data.multiResultKeys[]`（堆叠卡与展开网格逐张渲染）；
  * - 时间线素材箱 `data.sources[].src`（未被片段使用的素材同样受引用保护）；

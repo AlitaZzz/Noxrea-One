@@ -1,5 +1,5 @@
 /**
- * Prisma 错误解读（PostgreSQL driver adapter，specs/pglite-removal.md）。
+ * Prisma 错误解读（PostgreSQL driver adapter，specs/platform/pglite-removal.md）。
  *
  * 已验证事实（@prisma/adapter-pg 7.10）：PostgreSQL 23505 的 `error.constraint`
  * 被映射为 meta.driverAdapterError.cause.constraint.index（约束/索引名）；当约束名

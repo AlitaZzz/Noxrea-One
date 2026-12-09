@@ -48,7 +48,7 @@ export function mapFraction(fraction: number, base: number, span: number): numbe
 }
 
 /**
- * 输出码率决策（specs/client-video-editing.md 输出规格）：
+ * 输出码率决策（specs/media/client-video-editing.md 输出规格）：
  * 重编码无法增加信息，输出码率以源视频码率为上限；画面缩小时按有效像素占比
  * 折减；1 Mbps 下限防止极简画面退化到不可看（下限不超过源上限）。
  * 源码率信息缺失、非有限值或取整后为 0（亚 0.5bps 的病态源）时返回

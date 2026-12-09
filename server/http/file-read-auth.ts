@@ -1,5 +1,5 @@
 /**
- * 文件读取凭据判定（specs/file-access-ownership.md 规则 2）。
+ * 文件读取凭据判定（specs/storage/file-access-ownership.md 规则 2）。
  *
  * 只回答「这个请求以什么凭据、代表谁读取」，不判定 key 归属：归属属于读管线
  * （`server/http/file-read.ts`）。描述路由整批只判定一次凭据（{@link requireSessionRead}），
@@ -28,7 +28,7 @@ export type FileReadCredential =
  * 描述路由的凭据判定：只接受会话。
  *
  * 描述请求由已登录页面发起，让能力参数参与鉴权等于允许「凭一条已签出的 URL
- * 换取新的签名 URL」，绕过寿命上限续签（specs/storage-signed-direct-delivery.md 规则 2.5）。
+ * 换取新的签名 URL」，绕过寿命上限续签（specs/storage/storage-signed-direct-delivery.md 规则 2.5）。
  */
 export async function requireSessionRead(request: Request): Promise<SessionReadCredential> {
   const auth = await authenticateRequest(request);

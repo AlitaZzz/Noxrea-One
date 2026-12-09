@@ -1,5 +1,5 @@
 /**
- * 派生媒体编辑任务的统一编排（specs/client-video-editing.md 能力降级契约）。
+ * 派生媒体编辑任务的统一编排（specs/media/client-video-editing.md 能力降级契约）。
  * VideoNode / AudioNode 的六个编辑动作（抽帧 / 分离音频 / 片段截取 / 画面裁剪 /
  * 音频截取 / 音频变速）共用同一骨架：
  * - busy 守卫：同节点任务互斥，拒绝时给 busy 反馈而不是静默吞掉（面板保持

@@ -1,5 +1,5 @@
 /**
- * 媒体元素事件订阅（specs/canvas-audio-peaks-cache.md 规则 4.5 / 5.2）。
+ * 媒体元素事件订阅（specs/canvas/canvas-audio-peaks-cache.md 规则 4.5 / 5.2）。
  *
  * 节点波形与截取面板的播放事件订阅（事件 → 状态的映射由
  * `useMediaPlaybackMirror` 共用）；两处的 add / remove 形状逐行相同，差别只在

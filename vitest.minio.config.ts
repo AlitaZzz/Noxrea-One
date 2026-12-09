@@ -3,7 +3,7 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 /**
- * MinIO 契约测试专用配置（specs/storage-provider-portability.md 规则 6.1）。
+ * MinIO 契约测试专用配置（specs/storage/storage-provider-portability.md 规则 6.1）。
  *
  * 与 vitest.config.ts 的差别只有两处：只跑 S3 真桶用例，并在主进程求值期注入
  * `TEST_S3_*`（worker 子进程继承）——与 docker-compose.test.yml 的 MinIO 取值一致。

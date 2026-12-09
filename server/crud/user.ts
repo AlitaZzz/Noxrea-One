@@ -82,7 +82,7 @@ export function toPublicUser(user: User) {
 /**
  * 事务内密码单表写入原语：写入新哈希并递增凭据版本号。
  * 只做单聚合写入；与画像字段的同事务编排、鉴权快照失效属于跨层编排，
- * 由 `services/user/change-password` 负责（specs/server-crud-service-boundary.md 规则 3）。
+ * 由 `services/user/change-password` 负责（specs/platform/server-crud-service-boundary.md 规则 3）。
  */
 export async function updateUserPasswordTx(
   tx: DbTx,

@@ -1,5 +1,5 @@
 /**
- * 生成设置归一化纯函数测试（specs/canvas-selection-chrome-scheduling.md 4.2）：
+ * 生成设置归一化纯函数测试（specs/canvas/canvas-selection-chrome-scheduling.md 4.2）：
  * 只纠正已持久化的非法值；未持久化字段不物化默认值；空节点占位比例仅在
  * 目录变化 / 生效模型变化时校正，且尺寸确有差异才返回。
  */

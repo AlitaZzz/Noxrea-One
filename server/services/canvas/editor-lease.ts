@@ -189,7 +189,7 @@ export function isCurrentLease(projectId: string, token: unknown): boolean {
  * 租约校验拒绝）。
  *
  * 与其他进程内闸门嵌套时顺序固定为「项目闸门 → 用户闸门」；反向获取会在
- * 进程内形成数据库看不到的等待环（specs/asset-write-serialization.md R5）。
+ * 进程内形成数据库看不到的等待环（specs/media/asset-write-serialization.md R5）。
  */
 const projectGates = createKeyedGate<string>();
 

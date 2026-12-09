@@ -1,6 +1,6 @@
 /**
  * 视频节点（video-node）渲染组件。
- * poster-first 架构（specs/canvas-video-poster-first.md）：静止态渲染首帧海报
+ * poster-first 架构（specs/canvas/canvas-video-poster-first.md）：静止态渲染首帧海报
  * （/api/files?w= 派生，无 <video> 元素），hover 挂载会话元素播放（原交互逻辑），
  * 播放/编辑面板/忙状态共用会话元素，会话结束即卸载释放解码器。
  */

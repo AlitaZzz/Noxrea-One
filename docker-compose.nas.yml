@@ -32,7 +32,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: noxrea-redis
-    # 本应用专用实例（任务队列 + 分布式限流；specs/task-queue-bullmq.md 规则 7）：
+    # 本应用专用实例（任务队列 + 分布式限流；specs/platform/task-queue-bullmq.md 规则 7）：
     # - requirepass 必填（REDIS_PASSWORD 由 compose 同目录 .env 提供）
     # - appendonly yes + everysec：队列派发状态崩溃后可恢复
     # - maxmemory 256MB + noeviction：队列键被驱逐 = 派发丢失，宁可写失败（由

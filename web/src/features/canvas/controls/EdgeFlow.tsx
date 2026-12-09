@@ -3,7 +3,7 @@
  * （`ConnectionFlowLine`、`PendingConnectionPreview`）。
  *
  * 节点间连线的流光由画布流光层绘制（`features/canvas/flow/`），不再走 SVG/SMIL
- * ——见 specs/canvas-flow-layer.md。流形参数是唯一实现：`buildFlowPattern`，
+ * ——见 specs/canvas/canvas-flow-layer.md。流形参数是唯一实现：`buildFlowPattern`，
  * 这里传 100 等价原来的 `pathLength={100}` 归一化。
  */
 import { useStore } from "@xyflow/react";

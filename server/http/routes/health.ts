@@ -1,5 +1,5 @@
 /**
- * 健康检查（specs/observability-baseline.md 规则 1）。
+ * 健康检查（specs/platform/observability-baseline.md 规则 1）。
  *
  * 存活与就绪是两种语义，分开暴露：
  * - `/api/health/live`：只证明进程在跑，无条件 200。事件循环被阻塞到无法响应时

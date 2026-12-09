@@ -1,5 +1,5 @@
 /**
- * 存储服务入口（specs/storage-s3-backend.md 规则 1）。
+ * 存储服务入口（specs/storage/storage-s3-backend.md 规则 1）。
  * 引导期（initSettings 之后）构建进程级存储 单例，业务侧经 getStorageBackend() 访问；
  * 不支持热切换——后端选择与连接参数变更一律重启生效。
  */
@@ -16,7 +16,7 @@ let backend: StorageBackend | null = null;
 let probeReport: StorageProbeReport | null = null;
 
 /**
- * 引导期构建存储单例（specs/storage-s3-backend.md 规则 1/2）。
+ * 引导期构建存储单例（specs/storage/storage-s3-backend.md 规则 1/2）。
  * selected 缺省时按 `storage.backend` 设置构建：local 直接构造；s3 先做必填键的
  * 跨项联合校验（缺失即抛错并指明键名，启动失败）再构造。
  * 不支持热切换：后端选择与连接参数变更一律重启生效；重复初始化 fail-fast。
@@ -94,7 +94,7 @@ export function missingS3Settings(): string[] {
 }
 
 /**
- * 启动探测（bootstrap 调用，specs/storage-provider-portability.md 规则 3.7）：
+ * 启动探测（bootstrap 调用，specs/storage/storage-provider-portability.md 规则 3.7）：
  * 结果留存供健康检查摘要使用。不支持探测的后端（local）返回 null。
  * 探测失败直接抛错终止启动——禁止带着不可用的签名路径进入服务态。
  */
@@ -106,7 +106,7 @@ export async function probeStorageBackend(): Promise<StorageProbeReport | null> 
 }
 
 /**
- * 就绪口径的存储状态（specs/observability-baseline.md 规则 1.2）：
+ * 就绪口径的存储状态（specs/platform/observability-baseline.md 规则 1.2）：
  * local 后端无探测项，恒为就绪；s3 后端要求启动探测已产出能力摘要。
  * 未初始化（引导未到存储步骤）按不就绪——此时服务确实不能提供文件能力。
  */

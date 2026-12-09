@@ -1,5 +1,5 @@
 /**
- * 直传双模式单测（specs/storage-s3-backend.md 业务规则 6）：
+ * 直传双模式单测（specs/storage/storage-s3-backend.md 业务规则 6）：
  * 票据校验与秒传短路、提升前复验（SHA256 / 尺寸 / XML 全量流式判定）、
  * 失败清理边界（复验失败不提升、复制中断清理、落库失败保留对象）、
  * 幂等重复完成与 staging 清扫。

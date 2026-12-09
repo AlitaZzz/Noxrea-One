@@ -74,7 +74,7 @@ export function useVideoNodeActions({
   const { notification } = useAppFeedback();
   // 本地处理忙状态：抽帧 / 分离音频 / 片段截取 / 画面裁剪互斥共用（同一节点
   // 同一时刻只跑一个）。busy 形状与任务编排（守卫 / 取消 / 客户端失败切服务端
-  // 兜底）统一由 useMediaEditTask 提供（specs/client-video-editing.md 降级契约）
+  // 兜底）统一由 useMediaEditTask 提供（specs/media/client-video-editing.md 降级契约）
   const { busy, runEditTask, cancelActive, expectSource } = useMediaEditTask(id);
 
   // 换源替换 / 卸载：中止进行中的本地处理任务（抽帧请求 / 客户端管线）——
@@ -145,7 +145,7 @@ export function useVideoNodeActions({
   }, [src, label, id, t, notification, runEditTask, expectSource]);
 
   /**
-   * 分离音频：优先走客户端管线（纯重封装，零解码，specs/client-video-editing.md），
+   * 分离音频：优先走客户端管线（纯重封装，零解码，specs/media/client-video-editing.md），
    * 探测不支持或管线失败自动回退服务端。两个产物都作为派生节点连回源节点。
    *
    * 连线策略：两个产物节点都直接连回原视频（原视频 → 静音视频、原视频 → 音频），
@@ -246,7 +246,7 @@ export function useVideoNodeActions({
   const handleUpload = useNodeUpload(id, { accept: "video/*", clearFields: ["hasAudio"] });
 
   /**
-   * 截取片段：优先走客户端管线（WebCodecs 硬件编码，specs/client-video-editing.md），
+   * 截取片段：优先走客户端管线（WebCodecs 硬件编码，specs/media/client-video-editing.md），
    * 探测不支持或管线失败自动回退服务端；产物作为派生视频节点连回源节点。
    *
    * 历史栈策略与分离音频一致：write:false 仅构建节点，再由 commitDerivedNodes
@@ -313,7 +313,7 @@ export function useVideoNodeActions({
   ]);
 
   /**
-   * 裁剪画面：优先走客户端管线（WebCodecs 硬件编码，specs/client-video-editing.md），
+   * 裁剪画面：优先走客户端管线（WebCodecs 硬件编码，specs/media/client-video-editing.md），
    * 探测不支持或管线失败自动回退服务端；产物作为派生视频节点连回源节点
    * （历史栈策略与片段截取一致）。
    */

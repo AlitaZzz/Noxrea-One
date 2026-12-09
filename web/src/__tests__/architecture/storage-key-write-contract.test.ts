@@ -1,5 +1,5 @@
 /**
- * Web 侧「持久化引用字段不落展示 URL」的源码断言（specs/storage-reference-key-unification.md 验收标准）。
+ * Web 侧「持久化引用字段不落展示 URL」的源码断言（specs/storage/storage-reference-key-unification.md 验收标准）。
  *
  * 持久化引用字段（节点 data.src、导演镜头 ref、multiResultKeys / fileKey / ref*
  * 等）的值域是存储 key 或外部 URL；托管展示 URL 只能在渲染期派生。本测试用
@@ -38,7 +38,7 @@ const URL_HELPERS = new Set([
   "withManagedFileWidth",
 ]);
 const MANAGED_FILE_PATH_LITERAL = "/api/files/";
-/** 持久化引用字段（specs/storage-reference-key-unification.md 值域约定） */
+/** 持久化引用字段（specs/storage/storage-reference-key-unification.md 值域约定） */
 const REF_FIELDS = new Set([
   "avatarKey",
   "coverKey",

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 播放元素 Hook（specs/canvas-audio-peaks-cache.md 规则 4.2 / 4.3 / 4.7 / 4.8）。
+ * 播放元素 Hook（specs/canvas/canvas-audio-peaks-cache.md 规则 4.2 / 4.3 / 4.7 / 4.8）。
  *
  * 波形与播放解耦后，节点与截取面板共用这份元素生命周期，锁定：
  * - 元素命令式创建、不进入 DOM，卸载暂停并清空 src（规则 4.8）；

@@ -3,7 +3,7 @@
  *
  * React Flow 的 `onNodeDragStart` 透传 d3 的 sourceEvent；拖动开始时已经按住的
  * Ctrl/Meta（旁路）或 Shift（轴限）必须在首帧即生效，后续变化由会话的键盘
- * 监听接管（specs/canvas-snap-alignment.md 规则 8.3）。触屏拖动没有修饰键，
+ * 监听接管（specs/canvas/canvas-snap-alignment.md 规则 8.3）。触屏拖动没有修饰键，
  * 会话不监听键盘，也不采用事件上的修饰键初值（规则 8.5），因此触屏判定与
  * 修饰键读取同属这一份事件输入。
  */

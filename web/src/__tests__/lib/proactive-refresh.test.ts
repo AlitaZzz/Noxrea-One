@@ -1,5 +1,5 @@
 /**
- * 主动刷新调度（specs/storage-signed-direct-delivery.md 规则 3.8）：
+ * 主动刷新调度（specs/storage/storage-signed-direct-delivery.md 规则 3.8）：
  * 抖动范围、兜底时刻、失效安全线与后台退避。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";

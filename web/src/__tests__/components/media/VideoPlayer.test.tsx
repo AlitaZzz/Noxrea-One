@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * VideoPlayer 自动播放与重挂状态同步（specs/storage-signed-direct-delivery.md 规则 3.6 的消费点）：
+ * VideoPlayer 自动播放与重挂状态同步（specs/storage/storage-signed-direct-delivery.md 规则 3.6 的消费点）：
  * 访问地址异步解析——地址未就绪时元素没有源，不能尝试 play()，更不能把
  * NotSupportedError 当成自动播放被策略拦截去静音；只有 NotAllowedError 才降级。
  * 重描述成功后元素按 reloadToken 重挂，音量偏好、播放态与进度必须跟着复位到新元素。

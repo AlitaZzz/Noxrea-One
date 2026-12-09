@@ -40,7 +40,7 @@ vi.mock("@server/http/middleware/auth", () => ({
   authenticateRequest: mocks.authenticate,
 }));
 
-// 归属拒绝审计日志（specs/file-access-ownership.md 业务规则 1/8）以 spy 断言；
+// 归属拒绝审计日志（specs/storage/file-access-ownership.md 业务规则 1/8）以 spy 断言；
 // 其余导出保持原实现（同模块的 errText 等被导入链其他模块使用）
 vi.mock("@server/core/logger/utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@server/core/logger/utils")>()),
@@ -72,7 +72,7 @@ function dispositionName(res: Response): string {
 /** local 语义 + 预签名能力（描述接口的 signed 分发路由级验证；签名产出为固定假 URL） */
 class PresignableLocalBackend extends LocalStorageBackend {
   readonly presignCalls: Array<{ key: string; opts?: Record<string, unknown> }> = [];
-  /** 能力位：读路径按它决定覆盖头与下载形态（specs/storage-provider-portability.md 规则 4.2） */
+  /** 能力位：读路径按它决定覆盖头与下载形态（specs/storage/storage-provider-portability.md 规则 4.2） */
   readonly caps = {
     addressing: "virtual" as const,
     responseOverrides: true,
@@ -89,7 +89,7 @@ class PresignableLocalBackend extends LocalStorageBackend {
     };
 }
 
-// 归属校验（specs/file-access-ownership.md）要求 key 为严格形态：用户 1 的规范 key
+// 归属校验（specs/storage/file-access-ownership.md）要求 key 为严格形态：用户 1 的规范 key
 const HASH_A = "ab".repeat(32);
 const HASH_B = "cd".repeat(32);
 const OWN_KEY = `1/ab/${HASH_A}.png`;
@@ -220,7 +220,7 @@ describe("GET /api/files/*", () => {
   });
 });
 
-describe("GET /api/files/* 归属校验（specs/file-access-ownership.md）", () => {
+describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md）", () => {
   const uuid = "123e4567-e89b-12d3-a456-426614174000";
   /** 他人（用户 2）全部命名空间的对象：beforeAll 落盘、用例遍历，单一清单防漂移 */
   const foreignKeys = [
@@ -470,7 +470,7 @@ describe("GET /api/files/* 双凭据（spec 规则 6）", () => {
   });
 });
 
-describe("POST /api/files/access 描述接口（specs/storage-signed-direct-delivery.md）", () => {
+describe("POST /api/files/access 描述接口（specs/storage/storage-signed-direct-delivery.md）", () => {
   type DescriptorItem = {
     key: string;
     url?: string;
@@ -838,7 +838,7 @@ describe("POST /api/files/access 请求体上限", () => {
   });
 });
 
-describe("GET /api/files/* 缓存语义（specs/storage-signed-direct-delivery.md）", () => {
+describe("GET /api/files/* 缓存语义（specs/storage/storage-signed-direct-delivery.md）", () => {
   beforeEach(async () => {
     await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");

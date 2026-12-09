@@ -1,5 +1,5 @@
 /**
- * 按龄清扫的共享力学（staging 清扫与派生清扫同口径，specs/derived-deletion-linkage.md 规则 4）：
+ * 按龄清扫的共享力学（staging 清扫与派生清扫同口径，specs/storage/derived-deletion-linkage.md 规则 4）：
  * 判龄（lastModifiedMs 缺失视为未到期，宁可多留一轮不误删在途对象）、
  * dry-run 只统计不删除（storage.gc_dry_run 护栏由调用方读入传入）、
  * 单条删除失败留痕不中断本根（下一周期自然重试）。

@@ -1,5 +1,5 @@
 /**
- * 存储 key 归属解析（specs/file-access-ownership.md 业务规则 3）：
+ * 存储 key 归属解析（specs/storage/file-access-ownership.md 业务规则 3）：
  * 全命名空间归属可解析 + 畸形/旧形态一律 null（fail-closed）。
  */
 import { describe, expect, it } from "vitest";

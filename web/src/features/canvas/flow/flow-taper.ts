@@ -8,7 +8,7 @@
  *
  * 长度一律按「路径长度的比例」表达：SVG 预览传 100（等价原来的 `pathLength={100}`
  * 归一化），画布流光层传实际弧长，两端得到同一视觉
- * （specs/canvas-flow-layer.md 规则 2）。
+ * （specs/canvas/canvas-flow-layer.md 规则 2）。
  */
 
 // ── 流光动画可调参数 ──

@@ -1,5 +1,5 @@
 /**
- * 峰值扫描 Worker（specs/canvas-audio-peaks-cache.md 规则 2A.1 / 2A.3 / 2A.5）。
+ * 峰值扫描 Worker（specs/canvas/canvas-audio-peaks-cache.md 规则 2A.1 / 2A.3 / 2A.5）。
  *
  * module Worker：主线程以 transferable `ArrayBuffer` 传入压缩字节与探测时长，
  * 这里用 mediabunny 的 `BufferSource` + `Input` + `AudioSampleSink` 以源采样率

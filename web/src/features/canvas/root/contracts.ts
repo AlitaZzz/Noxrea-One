@@ -1,5 +1,5 @@
 /**
- * 画布页面级公共契约（`specs/canvas-root-decomposition.md`）。
+ * 画布页面级公共契约（`specs/canvas/canvas-root-decomposition.md`）。
  *
  * 页面（app 层）只通过本契约与 `CanvasRoot` 交互：项目身份、对外端口与
  * 外部 UI 插槽全部显式注入，画布不反向依赖 settings / assets / auth / project。

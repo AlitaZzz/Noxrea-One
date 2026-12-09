@@ -1,5 +1,5 @@
 /**
- * signed 描述的主动刷新调度（specs/storage-signed-direct-delivery.md 规则 3.8）。
+ * signed 描述的主动刷新调度（specs/storage/storage-signed-direct-delivery.md 规则 3.8）。
  *
  * 所有 Hook 共用一个定时器与唤醒监听：同一到期时刻的媒体在一次任务里触发，
  * 解析层的同拍合并仍能把它们组成一个批量描述。每个 Hook 各自 `setTimeout`

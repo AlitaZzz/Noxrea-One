@@ -1,5 +1,5 @@
 /**
- * 参考素材解析单测（specs/storage-s3-backend.md 规则 12 双凭据）：
+ * 参考素材解析单测（specs/storage/storage-s3-backend.md 规则 12 双凭据）：
  * signed-url / base64 单一开关分发、S3 预签名直连、local 后端应用层签名 URL、
  * 签发不能成立明确失败（不静默回退）、1:1 同序契约与读取失败上抛。
  */

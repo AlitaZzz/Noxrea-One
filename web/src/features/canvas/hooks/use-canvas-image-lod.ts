@@ -63,7 +63,7 @@ type Options = {
 };
 
 /**
- * 画布图片分辨率 LOD（specs/canvas-media-resolution-lod.md）：
+ * 画布图片分辨率 LOD（specs/canvas/canvas-media-resolution-lod.md）：
  * 按「布局宽度 × 结算缩放 × DPR」选档，缩放/尺寸结算后换档，缩小时中止在途高档位。
  * 返回当前应请求的显示 URL 与 `suspend`（只中止在途 job，不影响已就绪的旧图）。
  *

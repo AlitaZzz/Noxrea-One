@@ -1,5 +1,5 @@
 /**
- * 真实 PostgreSQL 测试基座（specs/pglite-removal.md）。
+ * 真实 PostgreSQL 测试基座（specs/platform/pglite-removal.md）。
  *
  * - 门控：TEST_DATABASE_URL 未设置时非 CI 整体跳过；CI=true/1 时由 global-setup 直接失败。
  * - 安全：库名必须包含 test，且不得与 DATABASE_URL 指向同一个 host/port/database；

@@ -190,7 +190,7 @@ async function readPersistedEnvelope<T>(
  * 编辑产物的持久化值投影：单产物响应只取 `data.key`。
  *
  * 派生节点的 data.src 持久化值域是存储 key；响应里的 `url` 是渲染期派生物，
- * 不得写入节点（specs/storage-reference-key-unification.md）。单产物编辑动作
+ * 不得写入节点（specs/storage/storage-reference-key-unification.md）。单产物编辑动作
  * （音频截取/变速、视频截取/裁剪）统一经此投影，禁止各自再按 url 消费。
  */
 export async function readEditResultKey(

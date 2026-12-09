@@ -1,6 +1,6 @@
 /**
  * 媒体缩放缓存（`_cache/v<版本>/<w>/`）与视频海报母版（`_posters/`）。
- * specs/canvas-media-resolution-lod.md 业务规则 8：
+ * specs/canvas/canvas-media-resolution-lod.md 业务规则 8：
  * - 缩略图宽度档位单点在 `@noxrea/shared/media-tiers`（12 档，上限 2560），请求宽度向上取档，变体数有上限；
  * - 图片从原图直接缩放（sharp 池），原图即母版；
  * - 视频海报由每视频一份的高保真母版（ffmpeg 轻型池，落盘时生成）sharp 派生——
@@ -31,7 +31,7 @@ const FFMPEG_TIMEOUT_MS = 30_000;
 
 /**
  * APNG 判定哨兵：由 getResizedWebP 捕获并回退原图，不能按生成失败记日志/指标。
- * 继承 `ArtifactSkipError` 使 `ensureArtifact` 记为 `skipped`（specs/canvas-media-resolution-lod.md 规则 8.8）。
+ * 继承 `ArtifactSkipError` 使 `ensureArtifact` 记为 `skipped`（specs/canvas/canvas-media-resolution-lod.md 规则 8.8）。
  */
 class AnimatedPngError extends ArtifactSkipError {
   constructor(storageKey: string) {
@@ -45,7 +45,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const MAX_PNG_CHUNKS = 10_000;
 
 /**
- * APNG 识别（specs/canvas-media-resolution-lod.md 规则 8.8）：只读 PNG chunk 头，
+ * APNG 识别（specs/canvas/canvas-media-resolution-lod.md 规则 8.8）：只读 PNG chunk 头，
  * 在首个 `IDAT` 前遇到 `acTL` 即判定为多帧 APNG。不整图解码、不依赖 sharp/libvips
  * 的 `pages` 行为；长度越过文件边界或 chunk 数超限按非 APNG 处理，后续 sharp 失败
  * 仍走原图兜底，不会死循环。

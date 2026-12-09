@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 音频波形节点（specs/canvas-audio-peaks-cache.md 规则 4 / 5）。
+ * 音频波形节点（specs/canvas/canvas-audio-peaks-cache.md 规则 4 / 5）。
  *
  * 波形与播放解耦的核心契约在这里锁定：
  * - 实例只用 `{ media, peaks, duration }` 创建，永不传 `url` / `fetchParams`；

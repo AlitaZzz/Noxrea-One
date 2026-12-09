@@ -1,5 +1,5 @@
 /**
- * 音频峰值的设备本地缓存（specs/canvas-audio-peaks-cache.md 规则 3）。
+ * 音频峰值的设备本地缓存（specs/canvas/canvas-audio-peaks-cache.md 规则 3）。
  *
  * 主键是存储 key（`{userId}/{hash[:2]}/{hash}{ext}`，内容寻址）：同一 key 的内容恒定，
  * 因此不设 TTL，只按使用时间做条数上限淘汰。与 `noxrea-file-access` 分开建库——描述是

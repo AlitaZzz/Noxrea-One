@@ -10,7 +10,7 @@
  * - horizontal / vertical：单行 / 单列，读序排列，跨轴居中；
  * - smart：按依赖边分层（上游在左、下游在右），无依赖边时退化为宫格。
  *
- * 语义与常量见 specs/canvas-group-layout.md 4.2–4.5、4.8。
+ * 语义与常量见 specs/canvas/canvas-group-layout.md 4.2–4.5、4.8。
  */
 import {
   GROUP_LAYOUT_COLUMN_GAP,

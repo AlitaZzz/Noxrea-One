@@ -1,5 +1,5 @@
 /**
- * BullMQ 队列适配层（specs/task-queue-bullmq.md 规则 2/7）。
+ * BullMQ 队列适配层（specs/platform/task-queue-bullmq.md 规则 2/7）。
  *
  * DB 是任务状态的唯一真源，Redis 只承担派发与进程死亡检测：
  * - job 载荷仅 { taskId }，jobId = taskId（并发双重入队去重）
@@ -222,7 +222,7 @@ export interface QueueHealth {
 /**
  * 读数上限：Redis 半开（连接还在、命令不回）时等待会让 `/api/health/ready` 与
  * 指标抓取一起悬挂——这是健康读数，必须自带时限，超时等同不可用
- * （specs/observability-baseline.md 规则 1.2）。
+ * （specs/platform/observability-baseline.md 规则 1.2）。
  */
 const QUEUE_HEALTH_TIMEOUT_MS = 1_000;
 

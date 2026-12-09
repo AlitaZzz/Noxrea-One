@@ -1,5 +1,5 @@
 /**
- * 任务管理器（specs/task-queue-bullmq.md 规则 1/3）。
+ * 任务管理器（specs/platform/task-queue-bullmq.md 规则 1/3）。
  * 上游提交边界的单一入口：发送请求 → 同步结果 / 受理异步（落库 + 首 tick）/ 失败分类。
  * 异步轮询不再在进程内长驻——受理后由 BullMQ 延迟 tick 逐次驱动（见 worker/handler）。
  */
@@ -188,7 +188,7 @@ export async function submitAndWait(input: SubmitAndWaitInput): Promise<SubmitAn
 // 内部：异步受理
 
 /**
- * 固化上游受理（specs/task-queue-bullmq.md 规则 1）：upstreamTaskId + 首个轮询到期
+ * 固化上游受理（specs/platform/task-queue-bullmq.md 规则 1）：upstreamTaskId + 首个轮询到期
  * 时间落库（acceptUpstreamTask，startedAt 令牌守卫）。落库成功后本执行段结束，
  * 轮询交给延迟 tick。守卫拒绝 = 任务已离开本次认领（取消/重置/重新认领），结果丢弃。
  */

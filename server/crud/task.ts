@@ -268,7 +268,7 @@ export async function deferPollTick(
 }
 
 /**
- * 对账清扫候选查询（specs/task-queue-bullmq.md 规则 4）。
+ * 对账清扫候选查询（specs/platform/task-queue-bullmq.md 规则 4）。
  * 只选 ID 与分类所需最小列，处置全部由 handler 按状态分派完成：
  * - pendingStaleIds：停留超阈值的 pending 行（enqueue 丢失窗口，重激活兜底）
  * - executionExpiredIds：执行段租约过期的 processing 行（无 upstreamTaskId，
@@ -411,7 +411,7 @@ export async function getTaskTerminalByIds(
 }
 
 /**
- * 终态写库原语（specs/server-crud-service-boundary.md 规则 4）。
+ * 终态写库原语（specs/platform/server-crud-service-boundary.md 规则 4）。
  * 单条语句完成「守卫写入 + 返回同一行」：守卫命中返回本次写入的终态投影，
  * 未命中（行不存在或守卫字段不匹配）由 Prisma P2025 映射为 null。
  * 禁止 updateMany + 无条件重读——守卫命中后行可能已被并发改写，重读结果

@@ -1,5 +1,5 @@
 /**
- * 签名描述的设备本地副本（specs/storage-signed-direct-delivery.md 规则 3.2）。
+ * 签名描述的设备本地副本（specs/storage/storage-signed-direct-delivery.md 规则 3.2）。
  *
  * 会话开始时一次性载入本账号条目，解析路径查它时保持同步；载入完成前解析路径
  * 等待 `awaitHydration()`，避免刷新首屏与 IndexedDB 载入赛跑而整屏白跑描述请求。

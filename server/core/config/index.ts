@@ -15,13 +15,13 @@ const configSchema = z.object({
   JWT_SECRET_KEY: z.string().min(1, "JWT_SECRET_KEY is required"),
   JWT_ALGORITHM: z.string().default("HS256"),
 
-  // 任务队列（specs/task-queue-bullmq.md）与分布式限流共用 Redis 连接串，本应用专用实例。
+  // 任务队列（specs/platform/task-queue-bullmq.md）与分布式限流共用 Redis 连接串，本应用专用实例。
   // 启动探测 PING 失败即启动失败（无队列无法服务，规则 7）
   REDIS_URL: z.string().min(1, "REDIS_URL is required"),
 
   LOG_LEVEL: z.string().default("INFO"),
 
-  // 指标端点（specs/observability-baseline.md 规则 2）：默认关闭；开启即必须配 token，
+  // 指标端点（specs/platform/observability-baseline.md 规则 2）：默认关闭；开启即必须配 token，
   // 「开了指标但没鉴权」在启动期直接失败（公网部署下该端点不得匿名开放）
   METRICS_ENABLED: z
     .enum(["true", "false", "1", "0"])
@@ -94,7 +94,7 @@ export function loadConfig(): Config {
     }
   }
 
-  // 指标端点的鉴权前提（specs/observability-baseline.md 规则 2.3）：
+  // 指标端点的鉴权前提（specs/platform/observability-baseline.md 规则 2.3）：
   // 不允许「开启指标但没配 token」，否则公网部署下等于匿名暴露运行数据
   if (cfg.METRICS_ENABLED && cfg.METRICS_TOKEN.trim() === "") {
     throw new Error(

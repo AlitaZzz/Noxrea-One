@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 帧序列雪碧图加载（specs/storage-signed-direct-delivery.md 规则 3.5）：
+ * 帧序列雪碧图加载（specs/storage/storage-signed-direct-delivery.md 规则 3.5）：
  * 服务端返回的是逻辑托管 URL，暴露给轨道背景的必须是访问解析后的最终地址
  * （S3 为签名直连，字节不回流应用）。回归：曾把 `info.url` 直接透出，
  * 轨道的 background-image 因此请求应用路径，S3 部署下取不到字节。

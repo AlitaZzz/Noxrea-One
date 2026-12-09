@@ -1,5 +1,5 @@
 /**
- * 提交段执行器回归测试（specs/task-queue-bullmq.md 规则 1/3）。
+ * 提交段执行器回归测试（specs/platform/task-queue-bullmq.md 规则 1/3）。
  * 锁定：闸门拒绝（能力层抛出）静默收口、异步受理信号原位调度首 tick（DelayedError
  * 传播 / defer 失败自愈）、LLM 纯文本直完、URL 结果走下载编排、失败/取消的终态写入
  * 语义、引用每次执行即时重签且解析结果只进上游请求、不回写任务行。

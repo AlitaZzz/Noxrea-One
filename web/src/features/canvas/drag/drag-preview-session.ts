@@ -4,7 +4,7 @@
  * 拖动期间位置帧不写受控 store：会话把每帧拖动位置按 rAF 合并，直接写 DOM 的
  * `style.translate`（节点 wrapper、边、框选外框、节点编辑面板），
  * 松手时按吸附后的最终几何一次 `setNodes` 提交，待渲染层采用新位置后再清除
- * 预览偏移。完整规则见 specs/canvas-drag-preview-session.md。
+ * 预览偏移。完整规则见 specs/canvas/canvas-drag-preview-session.md。
  *
  * 非 React 模块：由 `CanvasSurface` 持有并注入 store / React Flow 访问器。
  * DOM 契约依赖本仓库固定的 React Flow 12.12 受控模式（`.react-flow__node[data-id]`、

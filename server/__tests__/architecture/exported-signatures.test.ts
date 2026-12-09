@@ -1,5 +1,5 @@
 /**
- * 导出声明公开契约可命名（specs/server-crud-service-boundary.md 验收 24）。
+ * 导出声明公开契约可命名（specs/platform/server-crud-service-boundary.md 验收 24）。
  *
  * 导出函数、接口、类型别名、类与变量单例的公开签名/成员/推断类型如果引用本文件
  * 定义的命名类型，该类型必须导出：否则调用方无法命名该契约，只能重写形状，导致

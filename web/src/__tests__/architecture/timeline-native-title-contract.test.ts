@@ -1,5 +1,5 @@
 /**
- * 时间线编辑器原生 title 提示契约（specs/canvas-timeline-node.md 10.19）。
+ * 时间线编辑器原生 title 提示契约（specs/canvas/timeline/canvas-timeline-node.md 10.19）。
  *
  * 默认生成标签（视频轨 N/音频轨 N、未命名时间线回退）不得以原生 title 出现；
  * 需要补充说明的自定义名称与截断文本统一使用 components/ui Tooltip。

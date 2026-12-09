@@ -3,7 +3,7 @@
  *
  * 所有 ffmpeg 调用共用同一套进程生命周期管理：超时兜底 SIGKILL（残留子进程
  * 会一直持有视频文件句柄，Windows 上表现为该文件后续无法被覆盖写入）、客户端
- * 中断（signal）回收、只结算一次。四个产出/探测入口按池固定（specs/media-processing-concurrency.md）：
+ * 中断（signal）回收、只结算一次。四个产出/探测入口按池固定（specs/media/media-processing-concurrency.md）：
  * - runFfmpegHeavy   ：严格语义，超时 / 中断 / 进程错误一律 reject，整段解码 / 重编码类使用，
  *   占 ffmpeg 重型池（两级准入，必须带属主 owner）；
  * - runFfmpegLight   ：严格语义同上，单帧、流拷贝类使用，占 ffmpeg 轻型池；

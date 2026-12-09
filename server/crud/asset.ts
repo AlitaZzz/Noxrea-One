@@ -207,7 +207,7 @@ async function mediaMetaMapFor(
  * 附加媒体元数据（源文件字节数与宽高时长；无 hash 或无对应文件记录时为 0）。
  *
  * 不预派生访问 URL：读路径由浏览器向描述接口换取签名直连地址（
- * specs/storage-signed-direct-delivery.md），DTO 只携带持久化值域的 `fileKey`
+ * specs/storage/storage-signed-direct-delivery.md），DTO 只携带持久化值域的 `fileKey`
  * （与 `toPublicUser` 不再下发 `avatarUrl` 同一规则）。
  */
 function withMediaMeta<T extends { fileKey?: string | null }>(

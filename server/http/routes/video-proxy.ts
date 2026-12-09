@@ -15,7 +15,7 @@
  * 一致，因此这里不做额外校验。
  *
  * 代理文件名内嵌源键并携带宽度与参数版本（`_proxy/{源键去ext}_w{宽度}v{版本}.mp4`），
- * 生成一次后长期复用；成片抽帧仍走原视频。归属可按内嵌源键解析（specs/file-access-ownership.md）。
+ * 生成一次后长期复用；成片抽帧仍走原视频。归属可按内嵌源键解析（specs/storage/file-access-ownership.md）。
  * v3：宽度从 720 降到 480——刻意压低代理画质，模糊即可肉眼分辨当前播放源。
  */
 import { Hono } from "hono";
@@ -63,7 +63,7 @@ function planProxy(sourceKey: string, meta: VideoMeta | null): ProxyPlan {
 
   // 代理名内嵌源键并携带宽度与参数版本（_w{width}v{N}）：同一视频反复打开面板
   // 直接命中缓存；宽度或版本变化自动生成新代理，不命中旧缓存；构造与解析同址
-  // 于 derived-keys，归属可解析（specs/file-access-ownership.md 规则 7）
+  // 于 derived-keys，归属可解析（specs/storage/file-access-ownership.md 规则 7）
   return {
     proxyKey: proxyKeyOf(sourceKey, width, PROXY_VERSION),
     width,
@@ -88,7 +88,7 @@ router.post(
     // 重型开销由媒体池的个人与全局限额约束
     persistsFileObject: false,
     // 产物、源元数据与代理元数据缓存都热时，在源租约前直接返回：不再下载整段源。
-    // precheck 契约（specs/media-processing-concurrency.md）禁止触发 ffprobe：
+    // precheck 契约（specs/media/media-processing-concurrency.md）禁止触发 ffprobe：
     // 代理元数据未缓存时退回常规链路，由 run 探测并填充缓存。产物 stat 放在最后：
     // 前面的缓存任一未热都不会真正复用，也就不该产生命中计数。
     async precheck({ c, sourceKey }) {

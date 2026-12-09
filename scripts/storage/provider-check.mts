@@ -1,5 +1,5 @@
 /**
- * provider 一致性检查（specs/storage-provider-portability.md 规则 6.2）。
+ * provider 一致性检查（specs/storage/storage-provider-portability.md 规则 6.2）。
  *
  * 接入 OSS / COS / R2 等新厂商前、或厂商升级后，用真实凭据手工跑一遍：
  * 依次执行启动探测六项（连通 / 写 / 读 / stat / 预签名回读 / 覆盖头 / CORS）+
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
 
   const opts = s3OptionsFromSettings();
   const backend = new S3Backend(opts);
-  console.log("== provider 一致性检查（specs/storage-provider-portability.md） ==");
+  console.log("== provider 一致性检查（specs/storage/storage-provider-portability.md） ==");
   console.log(`endpoint=${opts.endpoint} bucket=${opts.bucket} prefix=${opts.prefix || "(无)"} provider=${opts.provider}`);
 
   const startedAt = Date.now();

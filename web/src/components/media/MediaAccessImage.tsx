@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 已解析地址的覆盖型图片（标注 / 裁剪底图，specs/storage-signed-direct-delivery.md 规则 3.5/3.6）。
+ * 已解析地址的覆盖型图片（标注 / 裁剪底图，specs/storage/storage-signed-direct-delivery.md 规则 3.5/3.6）。
  *
  * 与 `ResolvedImage` 的分工：那一层负责「逻辑引用值 → 元素」；这里接收已经解析好的
  * 最终地址，供需要自己持有 `img` 引用做测量 / 绘制的覆盖型编辑器使用。两条共同约定

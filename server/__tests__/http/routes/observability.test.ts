@@ -1,5 +1,5 @@
 /**
- * 可观测性基线（specs/observability-baseline.md）路由与中间件验证：
+ * 可观测性基线（specs/platform/observability-baseline.md）路由与中间件验证：
  * - 健康检查分层：live 无条件 200；ready 按致命项给 200/503，checks 只含布尔与数值；
  * - 指标端点：默认 404，开启后 Bearer 校验，200 返回 Prometheus 文本；
  * - 访问日志 + HTTP 指标：路由模板与状态码，查询串不落日志，/metrics 自身不计数；

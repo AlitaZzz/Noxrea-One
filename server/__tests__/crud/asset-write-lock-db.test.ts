@@ -1,5 +1,5 @@
 /**
- * 用户级写串行化（真实 PostgreSQL 库，specs/asset-write-serialization.md）。
+ * 用户级写串行化（真实 PostgreSQL 库，specs/media/asset-write-serialization.md）。
  *
  * 同一用户的资产/目录/账本写事务会以不同顺序锁定多张表（创建：资产行 → 目录 →
  * 账本；删除：资产行 → 账本 → 目录；移动：资产行 → 旧目录 → 目标目录），交叉

@@ -1,7 +1,7 @@
 /**
  * 时间线文本排版（纯文档坐标，不依赖预览 backing 尺寸）。
  *
- * 规则来源：`specs/canvas-timeline-text-track.md` 第 5 节第 3–5 条、
+ * 规则来源：`specs/canvas/timeline/canvas-timeline-text-track.md` 第 5 节第 3–5 条、
  * 第 6 节第 1–3 条。预览栅格化与导出绘制必须共用本模块的断行与行盒结果。
  */
 import { getTextMeasureContext } from "@/features/canvas/shared/text-measure";

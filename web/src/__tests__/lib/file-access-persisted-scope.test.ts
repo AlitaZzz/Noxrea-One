@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 持久化命中的账号校验（specs/web-managed-media-hydration.md 2.1）：
+ * 持久化命中的账号校验（specs/media/web-managed-media-hydration.md 2.1）：
  * 会话切换先更新账号、再依次重置各模块；命中判定必须自带账号校验，
  * 不能把「copies 会被清空」当作正确性前提。
  *

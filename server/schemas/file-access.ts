@@ -1,5 +1,5 @@
 /**
- * 文件访问描述请求体（specs/storage-signed-direct-delivery.md 规则 2.1 / 2.8）。
+ * 文件访问描述请求体（specs/storage/storage-signed-direct-delivery.md 规则 2.1 / 2.8）。
  *
  * 只校验请求体契约（字段类型、取值范围、批量上限）。key 的可读键域属于共用读管线
  * （与「对象不存在」同响应 404），不在本模式内判定——两层错误语义必须分开。

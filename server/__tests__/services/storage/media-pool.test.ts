@@ -1,6 +1,6 @@
 /**
  * 媒体池并发门：三池隔离、重型池两级准入（个人名额 → 全局槽位）、过载拒绝与日志
- * （specs/media-processing-concurrency.md）。设置默认值取自真实注册表
+ * （specs/media/media-processing-concurrency.md）。设置默认值取自真实注册表
  * （heavy 2/4/60s + 每人 1/2，light 2/16/10s，sharp 2/64/10s）。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";

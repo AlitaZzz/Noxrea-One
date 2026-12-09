@@ -147,7 +147,7 @@ Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署�
 | 变量 | 说明 |
 | --- | --- |
 | `JWT_SECRET_KEY` | JWT 签名密钥，必填 |
-| `REDIS_URL` | 任务队列（BullMQ）与分布式限流共用的 Redis 连接串，必填；Redis 不可达时启动失败，队列瞬断由 stalled 重跑与对账清扫自愈（specs/task-queue-bullmq.md），限流命令失败 fail-open |
+| `REDIS_URL` | 任务队列（BullMQ）与分布式限流共用的 Redis 连接串，必填；Redis 不可达时启动失败，队列瞬断由 stalled 重跑与对账清扫自愈（specs/platform/task-queue-bullmq.md），限流命令失败 fail-open |
 | `DATABASE_URL` | 外置 PostgreSQL 连接串（必填，`postgres://` / `postgresql://`）；应用启动不自动迁移，需先执行 `npm run db:migrate:deploy` |
 | `DATABASE_POOL_MAX` | 每个进程的 PostgreSQL 连接池上限，默认 `10`；多副本按 `副本数 × 该值 + 余量 ≤ PostgreSQL max_connections` 规划 |
 | `RUN_MIGRATIONS` | Docker 容器启动时是否执行 `prisma migrate deploy`，默认 `1`，只接受 `0` / `1`；多副本部署设为 `0`，由独立迁移 Job 执行一次 |
@@ -239,7 +239,7 @@ docker build -t noxrea-one .
 
 ### 健康检查、指标与告警（Redis）
 
-存活与就绪分开暴露（specs/observability-baseline.md）：
+存活与就绪分开暴露（specs/platform/observability-baseline.md）：
 
 - `GET /api/health/live`：进程存活，无条件 200；编排的 **liveness** 探针指向这里。
 - `GET /api/health/ready`：依赖就绪，`checks` 含 `database` / `redis` / `worker` / `queueDepth` / `storage`；数据库、Redis 或存储探测任一失败返回 503（摘流，不重启）；编排的 **readiness** 探针指向这里。
@@ -347,15 +347,15 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 
 低频维护命令：`npm run storage:provider-check` 验证对象存储提供方连通性、写读一致性与 `response-*`/CORS 能力（只写 `_probe/` 并删除）；`npm run storage:audit` 对 bucket 与 `file_objects` 全量对账（孤儿 / 缺失 / 超龄 staging / 未知对象清单，只读不修改，发现异常退出码 1）；`npm run storage:gc` 手动触发一轮 GC（与进程内定时任务共用同一周期实现，受 `storage.gc_dry_run` 护栏约束）。
 
-`npm run storage:purge-legacy-cache` 是一次性迁移，不是日常维护：删除 `_cache/` 下旧的无版本档位目录（v1 的 8 档），只用于 [`specs/canvas-media-resolution-lod.md`](specs/canvas-media-resolution-lod.md) 的 `_cache v2` 升级。**破坏性操作**，执行前需确认服务端已全量升级到 v2；幂等可重试，不触碰 `_cache/v2/`、`_posters/`、`_sprite/`、`_proxy/`、`_tmp/` 与源文件。任一枚举失败或存在删除失败的键时退出码 1，可重试。
+`npm run storage:purge-legacy-cache` 是一次性迁移，不是日常维护：删除 `_cache/` 下旧的无版本档位目录（v1 的 8 档），只用于 [`specs/canvas/canvas-media-resolution-lod.md`](specs/canvas/canvas-media-resolution-lod.md) 的 `_cache v2` 升级。**破坏性操作**，执行前需确认服务端已全量升级到 v2；幂等可重试，不触碰 `_cache/v2/`、`_posters/`、`_sprite/`、`_proxy/`、`_tmp/` 与源文件。任一枚举失败或存在删除失败的键时退出码 1，可重试。
 
 ### 数据迁移（local ↔ s3）
 
-`npm run storage:migrate` 双向全量搬迁 + 校验：内容对象以 ETag==本地 MD5 为主校验（ETag 形态不符时自动降级为重读哈希比对并告警）、派生产物按字节数核对（可再生，失败跳过记清单）、支持 dry-run 盘点与断点续跑、**不删除任何一侧数据**。使用场景：存量 local 数据上 S3，或 S3 异常时反向补迁回滚（流程见 [`specs/storage-s3-backend.md`](specs/storage-s3-backend.md)「切换与回滚流程」）。
+`npm run storage:migrate` 双向全量搬迁 + 校验：内容对象以 ETag==本地 MD5 为主校验（ETag 形态不符时自动降级为重读哈希比对并告警）、派生产物按字节数核对（可再生，失败跳过记清单）、支持 dry-run 盘点与断点续跑、**不删除任何一侧数据**。使用场景：存量 local 数据上 S3，或 S3 异常时反向补迁回滚（流程见 [`specs/storage/storage-s3-backend.md`](specs/storage/storage-s3-backend.md)「切换与回滚流程」）。
 
-### 生产切换核对单（specs/storage-s3-production-cutover.md）
+### 生产切换核对单（specs/storage/storage-s3-production-cutover.md）
 
-生产部署流程规格见 [`specs/storage-s3-production-cutover.md`](specs/storage-s3-production-cutover.md)（已确认：自建 MinIO 同机部署、反向代理统一终止 TLS、生产空桶冷启动、72 小时观察期）。切换执行前逐项核对，任一缺省即不得切换：
+生产部署流程规格见 [`specs/storage/storage-s3-production-cutover.md`](specs/storage/storage-s3-production-cutover.md)（已确认：自建 MinIO 同机部署、反向代理统一终止 TLS、生产空桶冷启动、72 小时观察期）。切换执行前逐项核对，任一缺省即不得切换：
 
 **前置**
 

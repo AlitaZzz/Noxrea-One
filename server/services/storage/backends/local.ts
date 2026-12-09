@@ -1,6 +1,6 @@
 /**
  * 本地磁盘存储后端。
- * 基于文件系统实现 StorageBackend（specs/storage-s3-backend.md 业务规则 3）：
+ * 基于文件系统实现 StorageBackend（specs/storage/storage-s3-backend.md 业务规则 3）：
  * put/get/stat/delete/list，发布经工作区 writeAtomic 原子落盘；
  * 派生产物清理经共享枚举器精准 shard 枚举（与 S3 后端同一接口语义）。
  */
@@ -140,9 +140,9 @@ export class LocalStorageBackend implements StorageBackend {
   }
 
   /**
-   * 删除该源文件的派生产物（specs/storage-s3-backend.md 规则 9：delete 负责 key 的一切）。
+   * 删除该源文件的派生产物（specs/storage/storage-s3-backend.md 规则 9：delete 负责 key 的一切）。
    * 经 listDerivedArtifactKeys 按精准 shard 前缀枚举四命名空间派生
-   * （_cache/_posters/_sprite/_proxy，specs/derived-deletion-linkage.md），
+   * （_cache/_posters/_sprite/_proxy，specs/storage/derived-deletion-linkage.md），
    * 逐个删除并回收空目录（档位目录、版本目录等）。
    */
   private async deleteDerivedArtifacts(key: string): Promise<void> {
@@ -201,7 +201,7 @@ export class LocalStorageBackend implements StorageBackend {
   }
 
   /**
-   * 子前缀列举能力（specs/derived-deletion-linkage.md 规则 2）：prefix 下一层的目录型子前缀
+   * 子前缀列举能力（specs/storage/derived-deletion-linkage.md 规则 2）：prefix 下一层的目录型子前缀
    * （含查询前缀与尾随 /）。工作区临时区 `_tmp` 不在对象命名空间，照 list() 同口径排除。
    */
   async listCommonPrefixes(prefix: string): Promise<string[]> {

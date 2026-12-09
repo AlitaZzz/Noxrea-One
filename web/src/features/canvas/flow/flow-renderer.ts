@@ -1,5 +1,5 @@
 /**
- * 画布流光渲染循环（specs/canvas-flow-layer.md 规则 3 / 5 / 6）。
+ * 画布流光渲染循环（specs/canvas/canvas-flow-layer.md 规则 3 / 5 / 6）。
  *
  * 每帧读取视口变换：画布盒（CSS 尺寸 = 视口尺寸）用自身 transform 抵消视口变换，
  * 后备缓冲按 dpr 分配、缩放不重建；随后以流坐标描边注册表中的强调边。

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 图片节点接入分辨率 LOD 的接线契约（specs/canvas-media-resolution-lod.md 规则 2.2 / 9.3）：
+ * 图片节点接入分辨率 LOD 的接线契约（specs/canvas/canvas-media-resolution-lod.md 规则 2.2 / 9.3）：
  * 普通图片开启 LOD 并传入自然宽度上限；历史坏记录的 pendingNaturalSize 修复路径
  * 必须加载原图（用 img.naturalWidth 回写节点尺寸），因此关闭 LOD；上传预览不开启。
  */

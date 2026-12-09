@@ -1,7 +1,7 @@
 /**
  * 时间线客户端导出：逐源复核 → 画面分层渲染 → 分块混音 → mp4 封装 → 派生上传。
  *
- * 渲染口径（`specs/canvas-timeline-node.md` 6.1–6.8）：
+ * 渲染口径（`specs/canvas/timeline/canvas-timeline-node.md` 6.1–6.8）：
  * - 视频片段按活动窗口建立 `CanvasSink` 顺序迭代器（不逐帧重建），图片按原图
  *   解码到当前 `contain` 尺寸；轨道自底向上绘制，透明层叠加，最终黑底；
  * - 音频按 5 秒采样块用 `OfflineAudioContext` 混音，每个块（含全静音块）都

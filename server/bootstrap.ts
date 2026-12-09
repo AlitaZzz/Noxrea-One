@@ -56,7 +56,7 @@ export async function bootstrap(): Promise<void> {
   // 7. 存储层：按 `storage.backend` 设置构建进程级后端单例（不支持热切换，
   //    参数变更重启生效）。s3 后端启动即做六项能力探测（连通/写/读/回读/覆盖头/CORS），
   //    致命项失败直接抛错终止启动——禁止静默降级到 local，也禁止带病进入服务态
-  //    （specs/storage-provider-portability.md 规则 3）。
+  //    （specs/storage/storage-provider-portability.md 规则 3）。
   //    再清空本地工作区临时目录：只剩上个进程进行中写入的残骸，
   //    必须在 HTTP 服务与 Worker 开始写入之前完成；清理失败只多占磁盘、
   //    不影响正确性（临时文件名唯一），记录后继续启动

@@ -24,7 +24,7 @@ type Props = Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "loading"> & {
   placeholderIcon?: ComponentType<{ className?: string }>;
   /** 已知媒体宽高比（宽/高，>0 时生效）：骨架渲染为按比例定形的居中块，未知时满铺 */
   aspect?: number;
-  /** 启用分辨率 LOD（specs/canvas-media-resolution-lod.md）；默认关闭，视频海报等已带 `w` 的调用点保持原样 */
+  /** 启用分辨率 LOD（specs/canvas/canvas-media-resolution-lod.md）；默认关闭，视频海报等已带 `w` 的调用点保持原样 */
   lod?: boolean;
   /** 已知自然宽度：LOD 取档超过它时回退原图 */
   naturalWidth?: number;
@@ -55,7 +55,7 @@ function CanvasImageBody({ nodeId, src, displayUrl, suspend = false, placement =
   });
 
   // signed URL 403/404（过期、时钟或 bucket 策略）：跳过缓存重新描述一次再重试；
-  // 仍失败进入现有失败态，不无限重试（specs/storage-signed-direct-delivery.md 规则 3.6）。
+  // 仍失败进入现有失败态，不无限重试（specs/storage/storage-signed-direct-delivery.md 规则 3.6）。
   // stream / 外部 URL 重试同一地址不会改变结果，直接进入失败态。
   useEffect(() => {
     if (result?.status !== "failed" || !accessUrl) return;

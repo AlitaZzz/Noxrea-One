@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 峰值 Hook（specs/canvas-audio-peaks-cache.md 规则 1 / 4.6 / 5.3）。
+ * 峰值 Hook（specs/canvas/canvas-audio-peaks-cache.md 规则 1 / 4.6 / 5.3）。
  *
  * 锁定三条消费方依赖的契约：
  * - 内存缓存命中在渲染期直接生效：首帧即 ready，不闪占位、不重复取数；

@@ -4,7 +4,7 @@
  * 受控 store 的位置写入有两条路径：拖动预览会话的终态提交（规则 1.8），以及
  * 没有拖动会话时程序化位置帧的直接写入（规则 6.4）。两条路径共用本模块的
  * 帧/Map 转换与按 id 写入：未涉及或位置未变的节点保持原引用。规则见
- * specs/canvas-drag-preview-session.md。
+ * specs/canvas/canvas-drag-preview-session.md。
  */
 import type { AnyNode } from "@/features/canvas/types";
 

@@ -1,5 +1,5 @@
 /**
- * 上游异步任务单次轮询（specs/task-queue-bullmq.md 规则 1：轮询 tick 化）。
+ * 上游异步任务单次轮询（specs/platform/task-queue-bullmq.md 规则 1：轮询 tick 化）。
  *
  * 每次调用执行一次「HTTP GET → 协议解析」，返回单次结果；轮询节奏（延迟 tick）、
  * 预算、取消检查与终态写入全部上移到 worker 的 tick handler——本模块只覆盖

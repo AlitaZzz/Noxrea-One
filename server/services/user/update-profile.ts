@@ -1,5 +1,5 @@
 /**
- * 用户资料更新用例（specs/server-crud-service-boundary.md 第 3 节）。
+ * 用户资料更新用例（specs/platform/server-crud-service-boundary.md 第 3 节）。
  * 负责字段白名单、头像引用校验链、账本整替与提交后鉴权快照失效；
  * 单表写入与对象存在性查询分别委托 crud 的事务原语。
  * `updateUserTx` 同时供 `change-password` 复用，使画像与凭据在同一事务内提交。
@@ -57,7 +57,7 @@ export async function updateUserTx(
   // 先验后写：任一校验失败都在写库前抛出，事务内不产生半成品写入
   if (avatarKey !== undefined && avatarKey !== null) {
     const hash = hashFromStorageKey(avatarKey);
-    // 引用接受边界（specs/file-access-ownership.md 规则 5）：key 必须内嵌当前用户
+    // 引用接受边界（specs/storage/file-access-ownership.md 规则 5）：key 必须内嵌当前用户
     // （归属，isKeyOwner 与读路由同一判定），且对象行已存在（存在性）——否则账本/
     // 聚合要么写不进（无行可加）要么 upsert 出 GC 不可见的惰性聚合行。
     if (!hash || !isKeyOwner(avatarKey, id)) {
@@ -82,7 +82,7 @@ export async function updateUserTx(
 export async function updateUser(id: number, data: UpdatableUserFields) {
   const user = await withUserWriteTx(id, (tx) => updateUserTx(tx, id, data));
 
-  // 账号状态变更必须在提交后覆盖鉴权快照（specs/auth-request-verification.md 规则 4.2）；
+  // 账号状态变更必须在提交后覆盖鉴权快照（specs/platform/auth-request-verification.md 规则 4.2）；
   // 画像字段（头像 / 主题 / 语言）不参与鉴权判定，不触发失效
   if (data.isActive !== undefined) await invalidateAuthSnapshot(user);
 

@@ -1,5 +1,5 @@
 /**
- * 时间线导出视频编码配置的源码断言（specs/canvas-timeline-node.md 10.17.4）。
+ * 时间线导出视频编码配置的源码断言（specs/canvas/timeline/canvas-timeline-node.md 10.17.4）。
  *
  * 「探测通过、导出渲染失败」的根因是探测参数与 `CanvasSource` 编码配置分叉
  * （探测默认硬件加速、编码强制 `prefer-hardware`）。行为回归见

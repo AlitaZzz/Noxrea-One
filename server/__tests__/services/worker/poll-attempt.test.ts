@@ -1,5 +1,5 @@
 /**
- * 单次轮询尝试测试（specs/task-queue-bullmq.md 规则 1 tick 化）：
+ * 单次轮询尝试测试（specs/platform/task-queue-bullmq.md 规则 1 tick 化）：
  * completed/failed 走终态编排、pending/error 推进下一延迟 tick（含 60 轮后间隔翻倍）、
  * 预算耗尽重入队（原位重跑继续轮询，不重提上游）、重入队预算烧完才落 poll_timeout、
  * 构建轮询请求的确定性失败、停机中止不调度不判死、DelayedError 传播回 processor。

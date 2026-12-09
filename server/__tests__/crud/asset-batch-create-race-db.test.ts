@@ -9,7 +9,7 @@
  *
  * 确定性编排：blocker 先锁住「未分类」目录行；首批次插入资产后阻塞在 direct_count
  * increment 上，此时它的资产行尚未提交。等首批次阻塞后启动第二批次：用户级写闸门
- * （specs/asset-write-serialization.md）让它在首批次提交前于进程内排队，不开启
+ * （specs/media/asset-write-serialization.md）让它在首批次提交前于进程内排队，不开启
  * 事务；释放 blocker 后首批次提交，第二批次在库内查重时看到已存在来源并按
  * skipped 跳过，而不是整批 409。
  *

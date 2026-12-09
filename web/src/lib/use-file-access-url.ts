@@ -74,7 +74,7 @@ function getServerAccessSnapshot(): null {
 }
 
 /**
- * 托管媒体访问 Hook（specs/storage-signed-direct-delivery.md 规则 3）。
+ * 托管媒体访问 Hook（specs/storage/storage-signed-direct-delivery.md 规则 3）。
  *
  * 外部 http(s) / data: / blob: 原样返回；托管值经统一解析服务换取最终地址。
  * `value` 可以是存储 key，也可以是带 `?w=`/`download` 的逻辑托管 URL。

@@ -1,5 +1,5 @@
 /**
- * GC 手动触发（specs/storage-s3-backend.md 规则 9）：与进程内定时同一周期实现
+ * GC 手动触发（specs/storage/storage-s3-backend.md 规则 9）：与进程内定时同一周期实现
  * （引用回收 + staging/派生/探测残留按龄清扫，gc_dry_run 护栏同口径，runGcCycle 单一来源）。
  *
  * 部分引导经 bootstrapCliStorage（与 audit 同口径，不触碰在途临时文件、不挂定时器）。

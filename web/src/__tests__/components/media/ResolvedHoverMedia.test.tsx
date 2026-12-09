@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 悬浮大图的懒解析（specs/storage-signed-direct-delivery.md 规则 3.3 / 3.5 / 3.6）：
+ * 悬浮大图的懒解析（specs/storage/storage-signed-direct-delivery.md 规则 3.3 / 3.5 / 3.6）：
  * 浮层未打开前不解析、不发描述请求；打开后地址就绪才挂载媒体元素；描述失败就地重试。
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";

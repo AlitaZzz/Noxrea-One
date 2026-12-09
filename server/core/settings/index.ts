@@ -1,7 +1,7 @@
 /**
  * 系统设置：启动时把注册表中缺失的键以默认值写入 system_settings，
  * 随后读成进程内不可变快照，业务侧通过同步的 getSetting() 读取。
- * 运行期不回库、不读 env；修改库值后需重启生效（specs/system-settings-db.md）。
+ * 运行期不回库、不读 env；修改库值后需重启生效（specs/platform/system-settings-db.md）。
  */
 import { prisma } from "@server/core/database/client";
 import { logEvent } from "@server/core/logger/utils";

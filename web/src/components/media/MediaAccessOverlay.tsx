@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 访问地址失败的整幅遮罩（specs/storage-signed-direct-delivery.md 规则 3.6）。
+ * 访问地址失败的整幅遮罩（specs/storage/storage-signed-direct-delivery.md 规则 3.6）。
  *
  * 覆盖型编辑器（标注 / 裁剪 / 全景）在描述失败时没有底图可操作：遮罩的定位、
  * z-index 与底色属于同一视觉约定，集中在这里，面板只决定「失败时是否盖住自己」。

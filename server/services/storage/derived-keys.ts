@@ -1,5 +1,5 @@
 /**
- * 派生 key 形态知识单点（specs/file-access-ownership.md 业务规则 7、specs/derived-deletion-linkage.md 规则 1/2）。
+ * 派生 key 形态知识单点（specs/storage/file-access-ownership.md 业务规则 7、specs/storage/derived-deletion-linkage.md 规则 1/2）。
  *
  * 四个派生命名空间（`_cache`/`_posters`/`_sprite`/`_proxy`）的构造、解析、删除联动枚举三面同址：
  * 构造端（缩放缓存、海报母版、雪碧图、预览代理）、归属解析端（ownership.ts）与删除联动枚举端
@@ -30,7 +30,7 @@ export const DERIVED_ROOT_PREFIX_BY_TIER = {
 /**
  * 派生产物命名空间根清单（本地与对象存储同构；`_tmp` 是工作区临时区，不属对象命名空间，不在此列）。
  * 由 `DERIVED_ROOT_PREFIX_BY_TIER` 派生：新增档位自动纳入，不维护第二份清单。
- * 派生删除联动经 listDerivedArtifactKeys 覆盖全部根（specs/derived-deletion-linkage.md 规则 1）。
+ * 派生删除联动经 listDerivedArtifactKeys 覆盖全部根（specs/storage/derived-deletion-linkage.md 规则 1）。
  */
 export const DERIVED_ROOT_PREFIXES = Object.freeze(Object.values(DERIVED_ROOT_PREFIX_BY_TIER));
 
@@ -94,7 +94,7 @@ export function derivedSourceStemOf(key: string): string | null {
 }
 
 /**
- * 派生产物的指标档位（`specs/observability-baseline.md` 规则 3.4 的 `tier` 标签）：
+ * 派生产物的指标档位（`specs/platform/observability-baseline.md` 规则 3.4 的 `tier` 标签）：
  * 与 key 的命名空间同址推导，非派生 key 返回 null。
  *
  * 标签不由调用方声明：档位是 key 形态的函数，声明式标签在复制一次 generate 调用后
@@ -106,7 +106,7 @@ export function derivedTierOf(key: string): DerivedTier | null {
 }
 
 /**
- * 托管文件的**可读键域**（specs/storage-signed-direct-delivery.md 规则 2.1）：内容键
+ * 托管文件的**可读键域**（specs/storage/storage-signed-direct-delivery.md 规则 2.1）：内容键
  * （严格 `STORAGE_KEY_PATTERN`）或四个派生命名空间。
  *
  * staging 键被刻意排除：它是直传在途的临时缓冲，尚未 promote 成托管文件，随时会被
@@ -118,7 +118,7 @@ export function isReadableFileKey(key: string): boolean {
   return isStorageKey(key) || derivedSourceStemOf(key) !== null;
 }
 
-/** 删除联动枚举候选：精准 shard list 前缀 + 命中判定（specs/derived-deletion-linkage.md 规则 1/2） */
+/** 删除联动枚举候选：精准 shard list 前缀 + 命中判定（specs/storage/derived-deletion-linkage.md 规则 1/2） */
 export interface DerivedCandidate {
   /** 精准 shard list 前缀（含尾随 /），list 结果量级 = 该 shard 内的派生对象数 */
   prefix: string;

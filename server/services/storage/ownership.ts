@@ -1,5 +1,5 @@
 /**
- * 存储 key 归属解析（specs/file-access-ownership.md 业务规则 3）。
+ * 存储 key 归属解析（specs/storage/file-access-ownership.md 业务规则 3）。
  *
  * 按命名空间从 key 结构解析属主 userId；解析不出（非托管命名空间、畸形 key、
  * 旧单向哈希形态）返回 null，调用方一律按「无归属」拒绝（fail-closed，与对象

@@ -73,7 +73,7 @@ export function buildOpenAiPollUrl(
 }
 
 /**
- * 候选提取的两条表示各自独立成支（specs/generation-artifact-identity.md 规则 3）：
+ * 候选提取的两条表示各自独立成支（specs/media/generation-artifact-identity.md 规则 3）：
  * - http(s)：排除 `,` `;` 等分隔符，避免把逗号分隔的多个 URL 粘成一条；
  * - data：必须允许 `;`（mime 与 base64 标记）与 `,`（载荷分隔），否则
  *   `data:image/png;base64,AAAA` 会被截断成 `data:image/png`（历史缺陷：

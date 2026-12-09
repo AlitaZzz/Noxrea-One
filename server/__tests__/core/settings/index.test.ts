@@ -1,5 +1,5 @@
 /**
- * 系统设置（specs/system-settings-db.md）的真实库回归测试。
+ * 系统设置（specs/platform/system-settings-db.md）的真实库回归测试。
  * 锁定：缺失键以默认值播种、已有值不覆盖、重启后读到手工修改、非法值（含空串 / 空白 / Infinity、
  * 超过 1 天的定时器类时长）启动失败并指明键名、初始化前读取直接报错。
  * 库结构由 global-setup 的 prisma migrate deploy（与生产同一份 prisma/migrations）建立。
@@ -185,7 +185,7 @@ describe.skipIf(!databaseTestsEnabled)("系统设置播种与读取（真实 Pos
     expect(settings.getSetting("worker.max_retries")).toBe(0);
   });
 
-  it("媒体并发门 11 个设置项按注册表默认值写入（specs/media-processing-concurrency.md）", async () => {
+  it("媒体并发门 11 个设置项按注册表默认值写入（specs/media/media-processing-concurrency.md）", async () => {
     const settings = await restart();
 
     await settings.initSettings();

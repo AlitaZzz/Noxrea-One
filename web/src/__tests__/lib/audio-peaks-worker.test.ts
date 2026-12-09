@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 峰值扫描 Worker 协议（specs/canvas-audio-peaks-cache.md 规则 2A.3 / 2A.4 / 2A.5）：
+ * 峰值扫描 Worker 协议（specs/canvas/canvas-audio-peaks-cache.md 规则 2A.3 / 2A.4 / 2A.5）：
  * 字节以 transferable 传入、结果形状、能力分支回退、扫描失败、超时取消与终止重建、
  * Worker 崩溃按环境类失败处理。
  *

@@ -37,7 +37,7 @@ afterAll(async () => {
   await fs.rm(tmpDir, { recursive: true, force: true });
 });
 
-describe("缩略图宽度档位（specs/canvas-media-resolution-lod.md 规则 4）", () => {
+describe("缩略图宽度档位（specs/canvas/canvas-media-resolution-lod.md 规则 4）", () => {
   it("请求宽度向上取档，超过最大档一律最大档", () => {
     expect(normalizeResizeWidth(1)).toBe(64);
     expect(normalizeResizeWidth(64)).toBe(64);
@@ -81,7 +81,7 @@ describe("缩略图宽度档位（specs/canvas-media-resolution-lod.md 规则 4�
   });
 });
 
-describe("EXIF 方向（specs/canvas-media-resolution-lod.md 规则 8.2）", () => {
+describe("EXIF 方向（specs/canvas/canvas-media-resolution-lod.md 规则 8.2）", () => {
   it("autoOrient 在 resize 前执行：Orientation=6 输出按显示方向", async () => {
     const sharp = (await import("sharp")).default;
     const jpeg = await sharp({
@@ -103,7 +103,7 @@ describe("EXIF 方向（specs/canvas-media-resolution-lod.md 规则 8.2）", () 
   });
 });
 
-describe("APNG 识别（specs/canvas-media-resolution-lod.md 规则 8.8）", () => {
+describe("APNG 识别（specs/canvas/canvas-media-resolution-lod.md 规则 8.8）", () => {
   const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   function pngChunk(type: string, data: Buffer = Buffer.alloc(0)): Buffer {
     const length = Buffer.alloc(4);

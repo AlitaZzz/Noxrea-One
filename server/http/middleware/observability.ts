@@ -1,5 +1,5 @@
 /**
- * 访问日志 + HTTP 指标（specs/observability-baseline.md 规则 3.1 / 4）。
+ * 访问日志 + HTTP 指标（specs/platform/observability-baseline.md 规则 3.1 / 4）。
  *
  * 挂载位置：`requestId` 之后、所有路由之前——`next()` 之后才能读到最终状态码，
  * 也能读到 Hono 匹配到的路由模板。只记方法与路由模板：查询串（含签名参数、文件名）

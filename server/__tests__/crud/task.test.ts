@@ -1,5 +1,5 @@
 /**
- * 任务 CRUD 原语测试（specs/task-queue-bullmq.md）。
+ * 任务 CRUD 原语测试（specs/platform/task-queue-bullmq.md）。
  * 锁定各 CAS 原语的谓词与写入形态：单任务认领、受理落库（含首 tick）、
  * 提交闸门、中断接管（预算分类）、轮询 tick 落点、清扫候选窗口、
  * 心跳与轮询预算重入队。

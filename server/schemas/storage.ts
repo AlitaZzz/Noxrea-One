@@ -1,5 +1,5 @@
 /**
- * 存储直传请求校验模式（specs/storage-s3-backend.md 业务规则 6）。
+ * 存储直传请求校验模式（specs/storage/storage-s3-backend.md 业务规则 6）。
  * 哈希一律 64 位小写十六进制（SHA256），与 file_objects.hash 同一命名空间。
  */
 import { z } from "zod";

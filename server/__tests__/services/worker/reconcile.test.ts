@@ -1,5 +1,5 @@
 /**
- * 对账清扫测试（specs/task-queue-bullmq.md 规则 7 安全网）：
+ * 对账清扫测试（specs/platform/task-queue-bullmq.md 规则 7 安全网）：
  * 候选窗口参数传递、逐行重激活幂等容错（单行失败不阻断本轮）、防重入。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";

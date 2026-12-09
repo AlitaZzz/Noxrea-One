@@ -1,5 +1,5 @@
 /**
- * 对账清扫（specs/task-queue-bullmq.md 规则 7：最终一致的安全网）。
+ * 对账清扫（specs/platform/task-queue-bullmq.md 规则 7：最终一致的安全网）。
  * 周期扫描 DB 中的失联行并重激活：
  *   - pending 且心跳逾期（无人认领：enqueue 失败 / 派发丢失）
  *   - processing 执行段且租约过期（执行者死亡，无 upstreamTaskId）

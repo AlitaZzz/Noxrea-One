@@ -1,5 +1,5 @@
 /**
- * BullMQ Worker 运行器（specs/task-queue-bullmq.md 规则 1/9）。
+ * BullMQ Worker 运行器（specs/platform/task-queue-bullmq.md 规则 1/9）。
  *
  * - 并发槽：max_concurrency 全局生效，执行段与轮询 tick 同受约束（规则 1）
  * - stalled 检测：lockDuration 30s / stalledInterval 30s / maxStalledCount 2（规则 5 工程常量）

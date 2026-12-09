@@ -1,5 +1,5 @@
 /**
- * 音频峰值服务（specs/canvas-audio-peaks-cache.md 规则 1）。
+ * 音频峰值服务（specs/canvas/canvas-audio-peaks-cache.md 规则 1）。
  *
  * 取数顺序：内存缓存 → IndexedDB → 取数 → 解码。命中前两级时 peaks 路径不发起
  * 任何网络请求；未命中才走取数（取址、探测、下载，可与其它文件并发），随后解码

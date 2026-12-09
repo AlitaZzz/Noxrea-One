@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 访问解析服务（specs/storage-signed-direct-delivery.md 规则 3）：
+ * 访问解析服务（specs/storage/storage-signed-direct-delivery.md 规则 3）：
  * 值域分流、同拍批量合并与拆批、批并发上限、缓存、在途去重、形态学习、
  * 过期与 forceRefresh、逐条失败、账号作用域、签名描述持久化。
  */

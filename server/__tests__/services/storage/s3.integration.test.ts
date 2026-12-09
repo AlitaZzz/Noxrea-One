@@ -1,5 +1,5 @@
 /**
- * S3 后端真桶集成测试（specs/storage-provider-portability.md 规则 6.1）。
+ * S3 后端真桶集成测试（specs/storage/storage-provider-portability.md 规则 6.1）。
  *
  * 环境变量（全部就绪才执行，否则整组跳过；口径同 Redis 集成测试）：
  * - `TEST_S3_ENDPOINT` / `TEST_S3_BUCKET` / `TEST_S3_REGION`

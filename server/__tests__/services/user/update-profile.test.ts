@@ -1,5 +1,5 @@
 /**
- * 用户资料更新用例测试（specs/server-crud-service-boundary.md 第 3 节）。
+ * 用户资料更新用例测试（specs/platform/server-crud-service-boundary.md 第 3 节）。
  * 锁定：字段白名单、头像校验链（先验后写）、账本整替同事务、提交后鉴权快照失效，
  * 以及事务内只经 crud 原语触达单表。
  */

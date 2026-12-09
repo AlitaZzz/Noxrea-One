@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 峰值扫描 Worker 内部逻辑（specs/canvas-audio-peaks-cache.md 规则 2A.1 / 2A.4 / 2A.5）：
+ * 峰值扫描 Worker 内部逻辑（specs/canvas/canvas-audio-peaks-cache.md 规则 2A.1 / 2A.4 / 2A.5）：
  * AudioSampleSink 迭代、逐块 `copyTo` / `close`、64 ms 分桶、`Input.dispose()` 收尾、
  * 能力分支回退与取消。
  *

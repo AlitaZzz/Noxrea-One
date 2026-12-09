@@ -12,7 +12,7 @@
  *
  * 只做命中判定；坐标与尺寸换算复用 `shared/group-bounds.ts`、
  * `shared/tidy-layout.ts`，不复制规则。完整业务规则见
- * specs/canvas-marquee-gesture-session.md。
+ * specs/canvas/canvas-marquee-gesture-session.md。
  */
 import type { Rect } from "@/features/canvas/shared/geometry";
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";

@@ -22,7 +22,7 @@ export interface UploadLimits {
   maxBatchFiles: number;
   maxBatchBytes: number;
   formats: UploadFormats;
-  /** 上传链路模式（specs/storage-s3-backend.md 规则 6）：direct=预签名直传，relay=服务器中转 */
+  /** 上传链路模式（specs/storage/storage-s3-backend.md 规则 6）：direct=预签名直传，relay=服务器中转 */
   mode: "direct" | "relay";
 }
 

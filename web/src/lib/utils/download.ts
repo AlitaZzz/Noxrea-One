@@ -1,7 +1,7 @@
 /**
  * 浏览器下载触发工具。
  *
- * 托管引用先经访问解析层换取下载描述（specs/storage-signed-direct-delivery.md
+ * 托管引用先经访问解析层换取下载描述（specs/storage/storage-signed-direct-delivery.md
  * 规则 3.5）。下载不得以顶层文档导航触发（规则 3.9）：顶层导航会在附件响应头
  * 到达前派发页面 `beforeunload`，画布未保存时表现为「离开此网站?」确认框。
  *

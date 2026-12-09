@@ -48,7 +48,7 @@ import { LocalStorageBackend } from "@server/services/storage/backends/local";
 import { MediaPoolBusyError } from "@server/services/storage/media-pool";
 
 const USER_ID = 3;
-// 归属校验（specs/file-access-ownership.md）要求源键为严格形态
+// 归属校验（specs/storage/file-access-ownership.md）要求源键为严格形态
 const SOURCE_KEY = `3/ab/${"ab".repeat(32)}.mp4`;
 
 const routes = [
@@ -60,7 +60,7 @@ const routes = [
     outDir: "_sprite",
     tier: "sprite",
     failure: "frame_sprite.generation_failed",
-    // 新形态产物文件名（specs/file-access-ownership.md 规则 7）：内嵌源键 + 参数段
+    // 新形态产物文件名（specs/storage/file-access-ownership.md 规则 7）：内嵌源键 + 参数段
     artifactKeyRe: /^\/api\/files\/_sprite\/3\/ab\/[0-9a-f]{64}_c\d+v\d+\.webp$/,
   },
   {

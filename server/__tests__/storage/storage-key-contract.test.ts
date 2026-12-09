@@ -1,5 +1,5 @@
 /**
- * 存储 key 统一的源码断言（specs/storage-reference-key-unification.md 验收标准）。
+ * 存储 key 统一的源码断言（specs/storage/storage-reference-key-unification.md 验收标准）。
  *
  * DB 与画布数据中的托管文件引用一律为存储 key；`/api/files/` URL 只能出现在
  * DTO 派生与路由注册，不得成为入库契约。本测试做静态扫描锁定该不变量：

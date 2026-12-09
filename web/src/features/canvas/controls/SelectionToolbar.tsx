@@ -1,6 +1,6 @@
 /**
  * 多选聚合工具条：≥2 个节点选中且交互空闲时，替代每个选中节点各挂一条的
- * NodeToolbarUI。业务规则见 specs/canvas-multi-selection-toolbar.md。
+ * NodeToolbarUI。业务规则见 specs/canvas/canvas-multi-selection-toolbar.md。
  *
  * 分层：
  * - SelectionToolbar 只负责展示与回调，不订阅画布状态；

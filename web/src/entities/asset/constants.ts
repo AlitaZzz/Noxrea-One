@@ -10,6 +10,6 @@ export const ASSET_DRAG_TYPE = "application/x-asset";
 
 /**
  * 素材名称长度上限：定义在 `shared/asset` 供前后端共用，经 entity 公共 API 转发，
- * 调用方不从 shared 深导入（模块契约见 `specs/web-module-contracts.md`）。
+ * 调用方不从 shared 深导入（模块契约见 `specs/web/web-module-contracts.md`）。
  */
 export { ASSET_NAME_MAX_LENGTH } from "@noxrea/shared/asset";

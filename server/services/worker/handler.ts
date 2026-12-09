@@ -1,5 +1,5 @@
 /**
- * 任务 job 处理器（specs/task-queue-bullmq.md 规则 1：DB 状态分派）。
+ * 任务 job 处理器（specs/platform/task-queue-bullmq.md 规则 1：DB 状态分派）。
  * 每次 job 执行都从 DB 重新加载任务，按行状态分派：
  *   pending → CAS 认领 → 提交段 / 轮询尝试
  *   processing + upstreamTaskId → 单次轮询尝试（tick）

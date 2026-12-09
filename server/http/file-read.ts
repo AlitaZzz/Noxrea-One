@@ -1,5 +1,5 @@
 /**
- * 托管文件读管线（specs/storage-signed-direct-delivery.md 规则 2.2）。
+ * 托管文件读管线（specs/storage/storage-signed-direct-delivery.md 规则 2.2）。
  *
  * GET 字节路由与 POST 描述路由共用同一份实现：归属校验 → 路径穿越防护 →
  * 可读键域 → `w` 派生生成 → `stat`。凭据判定由调用方先做（{@link FileReadCredential}），
@@ -44,7 +44,7 @@ export type PreparedRead = {
 };
 
 /**
- * 读管线失败原因（语义即验收表，specs/storage-signed-direct-delivery.md 规则 2.4）。
+ * 读管线失败原因（语义即验收表，specs/storage/storage-signed-direct-delivery.md 规则 2.4）。
  * 不带 Response：调用方按自己的响应形态映射（整响应或逐条错误码）。
  */
 export type ReadFailure =

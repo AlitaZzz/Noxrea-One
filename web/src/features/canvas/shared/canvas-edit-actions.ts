@@ -9,7 +9,7 @@
  *   事件，事件看不到自定义格式时回退 read()；右键菜单主动 read()（需一次授权）。
  *
  * 节点 JSON 永不进入 text/plain：任何输入框、富文本与 Agent 输入区都只会
- * 收到可读文本或空内容（见 specs/canvas-clipboard.md）。
+ * 收到可读文本或空内容（见 specs/canvas/canvas-clipboard.md）。
  *
  * 抽成独立模块供键盘快捷键（use-canvas-keyboard）与画布菜单（CanvasContextMenu）共用，
  * 避免两处实现各自漂移；各动作返回是否实际执行，供调用方决定 preventDefault 等行为。
@@ -269,7 +269,7 @@ export function duplicateSelection(): boolean {
  *
  * 只写单元节点（组节点 / 顶层节点）的 position；成员相对坐标、组框尺寸、
  * data、parentId、edges 与选区都不变。一次布局一条历史记录；没有实际移动
- * 时不压栈、不标记 dirty。规则见 specs/canvas-multi-selection-layout.md 4.5–4.6。
+ * 时不压栈、不标记 dirty。规则见 specs/canvas/canvas-multi-selection-layout.md 4.5–4.6。
  * @returns 是否实际写入位置
  */
 export function arrangeSelection(mode: CanvasLayoutMode): boolean {

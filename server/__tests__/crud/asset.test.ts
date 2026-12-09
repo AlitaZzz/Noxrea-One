@@ -29,7 +29,7 @@ import {
 } from "@server/crud/asset";
 
 const HASH_A = "a".repeat(64);
-// 资产源引用入库形态 = 存储 key（specs/storage-reference-key-unification.md）
+// 资产源引用入库形态 = 存储 key（specs/storage/storage-reference-key-unification.md）
 const fileKey = (hash: string) => `1/${hash.slice(0, 2)}/${hash}.png`;
 
 function assetRow(overrides: Record<string, unknown> = {}) {

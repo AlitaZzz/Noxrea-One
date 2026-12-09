@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 访问解析的变更信号（specs/web-managed-media-hydration.md 2.1）：
+ * 访问解析的变更信号（specs/media/web-managed-media-hydration.md 2.1）：
  * 缓存写入 / 持久化载入 / 形态学习 / 会话重置必须通知订阅者。
  * 解析层只提供同步读取，快照的引用稳定性由消费方按源冻结
  * （见 UseFileAccessUrl.test.tsx「无关媒体的缓存写入不重渲染已挂载的 Hook」）。

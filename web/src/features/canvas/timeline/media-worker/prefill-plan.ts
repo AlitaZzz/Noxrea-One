@@ -1,5 +1,5 @@
 /**
- * 方向预填块规划（specs/timeline-backward-prefill.md 第 4 节第 2 条）。
+ * 方向预填块规划（specs/canvas/timeline/timeline-backward-prefill.md 第 4 节第 2 条）。
  *
  * W_block = clamp(floor(scrubBytes × blockBudgetRatio / bytesPerFrame) / fps, 0.25s, 1.0s)。
  * 调用方传入 ring 的实际上限与当前预览输出尺寸；帧率未知时仍按 30fps 回退。

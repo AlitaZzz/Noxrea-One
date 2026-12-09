@@ -1,5 +1,5 @@
 /**
- * 用户表升级（specs/user-table-upgrade.md）的真实库回归测试。
+ * 用户表升级（specs/platform/user-table-upgrade.md）的真实库回归测试。
  * 锁定：首个注册用户自动 admin、并发首注册只有一个 admin、重名唯一约束识别、
  * lastLoginAt 写入、email 唯一约束、多个 NULL email 共存、toPublicUser 的 displayName 展示回退。
  */

@@ -1,7 +1,7 @@
 /**
  * 音频波形播放器展示组件（基于 wavesurfer.js）。
  *
- * 波形与播放彻底解耦（specs/canvas-audio-peaks-cache.md 规则 4）：
+ * 波形与播放彻底解耦（specs/canvas/canvas-audio-peaks-cache.md 规则 4）：
  * - 波形只由峰值渲染：wavesurfer 以 `{ media, peaks, duration }` 创建，永不传 `url`，
  *   因此绘制波形不产生任何字节请求，签名地址轮换也不重建实例、不重绘；
  * - 播放由 `useAudioElement` 持有的 `<audio>` 元素直连访问地址，波形不可用时仍可播放。

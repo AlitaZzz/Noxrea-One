@@ -213,7 +213,7 @@ describe("runStorageGc 实删", () => {
   });
 });
 
-describe("runGcCycle 四阶段独立成败（specs/derived-deletion-linkage.md 规则 4、storage-provider-portability.md 规则 3.2）", () => {
+describe("runGcCycle 四阶段独立成败（specs/storage/derived-deletion-linkage.md 规则 4、storage-provider-portability.md 规则 3.2）", () => {
   let gcMetric: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {

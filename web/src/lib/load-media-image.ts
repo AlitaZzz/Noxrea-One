@@ -1,7 +1,7 @@
 import { resolveMediaUrl } from "@/lib/file-access";
 
 /**
- * 解析并加载托管媒体位图（specs/storage-signed-direct-delivery.md 规则 3.6 的非元素形态）。
+ * 解析并加载托管媒体位图（specs/storage/storage-signed-direct-delivery.md 规则 3.6 的非元素形态）。
  *
  * 命令式消费方（编辑烘焙、切图、全景截图、复制图片、机位落画布）需要的是「此刻」的
  * 像素，不是挂载时的地址：长驻节点的签名可能早已过期，所以地址在调用时现取。

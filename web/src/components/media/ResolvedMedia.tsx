@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 已解析媒体元素（specs/storage-signed-direct-delivery.md 规则 3.5 / 3.6）。
+ * 已解析媒体元素（specs/storage/storage-signed-direct-delivery.md 规则 3.5 / 3.6）。
  *
  * 托管引用值先经访问解析层换成最终地址，再渲染 `<img>` / `<video>`：
  * - 外部 http(s) / data: / blob: 原样使用；逻辑 URL 上的 `?w=` / `#t=` 原样保留；

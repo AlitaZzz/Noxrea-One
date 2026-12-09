@@ -4,7 +4,7 @@
  * 这里用替身存储锁定服务层契约，不依赖外部 Redis。
  *
  * 连接已由 `core/redis` 统一提供，本层只负责在已建连的客户端上挂载计数器
- * （specs/auth-request-verification.md 规则 5）。
+ * （specs/platform/auth-request-verification.md 规则 5）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

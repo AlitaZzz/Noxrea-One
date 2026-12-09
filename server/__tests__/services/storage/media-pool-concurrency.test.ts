@@ -1,6 +1,6 @@
 /**
  * 媒体池并发实测：用真实 ffmpeg 子进程验证「上限 / 排队 / 拒绝 / 等待超时 / 排队中止」
- * （specs/media-processing-concurrency.md）。每个任务用 -re 按实时速度编码，
+ * （specs/media/media-processing-concurrency.md）。每个任务用 -re 按实时速度编码，
  * 耗时与机器快慢无关，任务之间稳定重叠；时间断言以启动前实测的单任务耗时为基准。
  * ffmpeg 目录取 FFMPEG_TEST_DIR，缺省为仓库 bin/；找不到 ffmpeg 时整体跳过。
  */

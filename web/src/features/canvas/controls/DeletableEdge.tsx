@@ -213,7 +213,7 @@ export default function DeletableEdge(props: EdgeProps) {
   const buttonY = anchor ? anchor.y : labelY;
   const emphasized = isConnected || hovered || buttonHovered;
 
-  // 强调态登记到画布流光层（specs/canvas-flow-layer.md 规则 7）：流光由帧循环绘制，
+  // 强调态登记到画布流光层（specs/canvas/canvas-flow-layer.md 规则 7）：流光由帧循环绘制，
   // 起拖的选中提交只改注册表，不再挂载 6 条 path + 6 个 SMIL animate
   useEffect(() => {
     if (!emphasized) return;

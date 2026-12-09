@@ -1,5 +1,5 @@
 /**
- * 签名描述的设备本地缓存（specs/storage-signed-direct-delivery.md 规则 3.2）。
+ * 签名描述的设备本地缓存（specs/storage/storage-signed-direct-delivery.md 规则 3.2）。
  *
  * 只保存 `signed` 且无下载语义的描述：签名 URL 是能力凭据，落盘把可用面从内存
  * 扩大到磁盘（上限仍是 TTL），缓解手段是账号作用域隔离、登出清空与寿命封顶。

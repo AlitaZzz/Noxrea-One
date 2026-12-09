@@ -8,7 +8,7 @@ import { CanvasImageLoadingContext } from "@/features/canvas/shared/CanvasMediaL
 import type { ImagePlacement } from "@/features/canvas/shared/image-visibility";
 
 type Options = {
-  /** 解码任务重量（specs/canvas-media-resolution-lod.md 规则 7）；缺省 1 */
+  /** 解码任务重量（specs/canvas/canvas-media-resolution-lod.md 规则 7）；缺省 1 */
   weight?: number;
   /** 为真时把 lease 优先级置 null，中止在途 job（缩小时中止高档位）；已就绪结果不受影响 */
   suspend?: boolean;

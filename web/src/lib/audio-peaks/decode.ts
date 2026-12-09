@@ -1,5 +1,5 @@
 /**
- * 音频取数与解码（specs/canvas-audio-peaks-cache.md 规则 2 / 2A / 6）。
+ * 音频取数与解码（specs/canvas/canvas-audio-peaks-cache.md 规则 2 / 2A / 6）。
  *
  * 分成两段执行：`loadAudioSource` 取址、探测时长、下载压缩字节——在全局解码队列
  * 之外，可与其它文件并发；`decodeAudioPeaks` 执行一次峰值扫描——CPU/内存重操作，

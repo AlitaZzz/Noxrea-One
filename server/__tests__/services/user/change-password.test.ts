@@ -1,5 +1,5 @@
 /**
- * 修改密码用例的事务编排（specs/auth-request-verification.md 规则 4.2 / 4.5）。
+ * 修改密码用例的事务编排（specs/platform/auth-request-verification.md 规则 4.2 / 4.5）。
  * 锁定：画像与密码在同一事务内提交、密码写入后才失效鉴权快照，
  * 以及头像校验失败时密码不被单独写入、快照不失效。
  * 失效本身的行为由 `core/auth/snapshot.test.ts` 覆盖，这里只断言接线，因此 mock 掉

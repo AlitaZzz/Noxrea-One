@@ -1,5 +1,5 @@
 /**
- * 应用层签名 URL（specs/storage-s3-backend.md 业务规则 6/12 双凭据模型）。
+ * 应用层签名 URL（specs/storage/storage-s3-backend.md 业务规则 6/12 双凭据模型）。
  *
  * files 路由的凭据路径之一：`?expires=<unix秒>&signature=<hex>`。
  * 供上游 AI 等无会话消费方在 local 后端下直连拉取媒体（S3 后端走预签名

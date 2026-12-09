@@ -1,5 +1,5 @@
 /**
- * 任务管理器回归测试（specs/task-queue-bullmq.md 规则 1/3）。
+ * 任务管理器回归测试（specs/platform/task-queue-bullmq.md 规则 1/3）。
  * 锁定 submitAndWait 提交边界分支：提交闸门紧贴 fetch（拒绝即抛闸门错误不发上游）/
  * 同步完成 / 模糊失败归 submission_uncertain（绝不自动重发）/
  * safe-rejection（4xx 除 408/425）沿用现行分类 / 错误体提取 task_id 升级异步受理 /

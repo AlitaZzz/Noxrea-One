@@ -206,7 +206,7 @@ describe("LocalStorageBackend.delete 派生产物清理", () => {
     await expect(storage.delete(`9/ef/${hash}.bin`)).rejects.toBeTruthy();
   });
 
-  it("删除源文件联动清理新形态 _sprite/_proxy 派生（specs/derived-deletion-linkage.md 规则 1）", async () => {
+  it("删除源文件联动清理新形态 _sprite/_proxy 派生（specs/storage/derived-deletion-linkage.md 规则 1）", async () => {
     const hash = "c".repeat(64);
     const otherHash = "d".repeat(64);
     await fs.mkdir(path.join(root, "7/cc"), { recursive: true });

@@ -1,5 +1,5 @@
 /**
- * 错误响应的缓存语义（specs/storage-signed-direct-delivery.md 规则 6.2）：
+ * 错误响应的缓存语义（specs/storage/storage-signed-direct-delivery.md 规则 6.2）：
  * 非 2xx 一律 `no-store`，由 `failCode` 单点保证。
  *
  * 逐个调用点补头会漏——体积上限、全局 404、鉴权中间件都不经过业务路由，

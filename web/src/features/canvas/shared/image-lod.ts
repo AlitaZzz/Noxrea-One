@@ -1,5 +1,5 @@
 /**
- * 画布图片分辨率 LOD 的取档策略（specs/canvas-media-resolution-lod.md 规则 3/5）。
+ * 画布图片分辨率 LOD 的取档策略（specs/canvas/canvas-media-resolution-lod.md 规则 3/5）。
  *
  * 纯函数、无 React 依赖：档位选择与滞回是策略，`use-canvas-image-lod` 只负责
  * 订阅 store、结算时机与渲染编排。策略与编排分开后，规则本身可以脱离组件树验证。
@@ -13,7 +13,7 @@ export const ORIGINAL_LEVEL = 0;
 
 /**
  * 结算延迟（毫秒）：缩放手势与节点尺寸变化共用同一静置窗口，避免逐帧换档
- * （specs/canvas-media-resolution-lod.md 规则 5.1）。单一常量：两处各写一份 200
+ * （specs/canvas/canvas-media-resolution-lod.md 规则 5.1）。单一常量：两处各写一份 200
  * 会让「同一口径」只存在于注释里。
  */
 export const LOD_SETTLE_MS = 200;

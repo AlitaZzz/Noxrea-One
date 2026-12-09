@@ -1,5 +1,5 @@
 /**
- * 本地工作区（specs/storage-s3-backend.md 范围：本地工作区模块抽取）。
+ * 本地工作区（specs/storage/storage-s3-backend.md 范围：本地工作区模块抽取）。
  *
  * 任何后端下临时区都在本地盘：派生产物生成（ensureArtifact）、媒体编辑请求、
  * S3 下载缓存都先把字节落在 `<root>/_tmp`，成功后再发布到后端。

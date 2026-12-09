@@ -1,5 +1,5 @@
 /**
- * 预签名常量、参数守卫与窗口派生（specs/storage-signed-direct-delivery.md 规则 4）。
+ * 预签名常量、参数守卫与窗口派生（specs/storage/storage-signed-direct-delivery.md 规则 4）。
  */
 import {
   assertPresignedParameters,

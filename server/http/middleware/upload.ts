@@ -1,5 +1,5 @@
 /**
- * 上传路由共享中间件（specs/storage-s3-backend.md 业务规则 6）：
+ * 上传路由共享中间件（specs/storage/storage-s3-backend.md 业务规则 6）：
  * requireUploadUser 认证并挂载 uploadUser；uploadConcurrencyLease 为中转上传、
  * 直传 ticket 与 complete 共用的按用户并发闸门——complete 承载提升 / 复验 / 探测
  * 的真实服务器成本；ticket 以排队上限约束 presign 滥用（租约瞬时，排队满即 429）。

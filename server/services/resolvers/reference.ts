@@ -96,7 +96,7 @@ function signedUrlFailure(key: string, reason: unknown, hint: string): never {
  * 这是**能力型凭据**：签发即用，不传签名窗口（`windowSeconds`）——浏览器读路径的长窗口
  * 只服务于 URL 缓存稳定性，能力凭据没有复用诉求，不应继承缓存寿命方案；后端缺省的
  * TTL/4 对齐窗口保持原语义，`expiresIn` 恒为 TTL、窗口不延长有效期
- * （specs/storage-signed-direct-delivery.md 规则 4.6）。
+ * （specs/storage/storage-signed-direct-delivery.md 规则 4.6）。
  */
 async function upstreamSignedUrl(key: string): Promise<string> {
   const backend = getStorageBackend();

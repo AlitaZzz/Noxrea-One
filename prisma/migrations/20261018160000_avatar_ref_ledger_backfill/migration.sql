@@ -1,4 +1,4 @@
--- 头像引用账本回填（specs/storage-s3-backend.md 头像账本轮）：FileRefSourceType 新增
+-- 头像引用账本回填（specs/storage/storage-s3-backend.md 头像账本轮）：FileRefSourceType 新增
 -- avatar 来源后，为存量用户补齐账本行并同步聚合计数。守卫集合两条写操作完全一致：
 --   1) avatar 为 key 严格形态（STORAGE_KEY_PATTERN 同款正则：任意数字 userId 段 +
 --      可选扩展名，与运行时判别完全同口径，不按实际用户 id 收窄）；

@@ -1,5 +1,5 @@
 /**
- * 队列适配层真 Redis 集成测试（specs/task-queue-bullmq.md 规则 2/6）。
+ * 队列适配层真 Redis 集成测试（specs/platform/task-queue-bullmq.md 规则 2/6）。
  * 隔离策略（spec 范围 5）：TEST_REDIS_URL 指向专用 DB index（如 /15）实现键隔离，
  * 生产代码零改动；清理只删除本前缀键，禁止对共享实例 flushdb。
  * 未设置 TEST_REDIS_URL 时整组跳过（常规单测不依赖外部 Redis）。

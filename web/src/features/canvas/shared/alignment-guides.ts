@@ -3,7 +3,7 @@
  *
  * 辅助线是拖动期的瞬态数据：吸附引擎生成，`preview-guides` 按值短路后
  * 只驱动 `AlignmentGuides` 渲染。类型放在 shared 层，避免引擎与渲染层
- * 通过 hooks 目录互相依赖（specs/canvas-snap-alignment.md 技术影响 1）。
+ * 通过 hooks 目录互相依赖（specs/canvas/canvas-snap-alignment.md 技术影响 1）。
  */
 export interface AlignmentGuide {
   type: "horizontal" | "vertical";

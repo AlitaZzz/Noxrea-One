@@ -50,7 +50,7 @@ app.use("/api/models/*", jsonBodyLimit(1024 * 1024));
 app.use("/api/auth/*", jsonBodyLimit(64 * 1024));
 app.use("/api/files/access", jsonBodyLimit(64 * 1024));
 
-// 健康检查（specs/observability-baseline.md 规则 1）：存活与就绪分离，旧 /api/health 已删除
+// 健康检查（specs/platform/observability-baseline.md 规则 1）：存活与就绪分离，旧 /api/health 已删除
 app.route("/", healthRouter);
 // 指标端点（规则 2）：默认 404，开启后要求 Bearer token
 app.route("/", metricsRouter);
@@ -81,7 +81,7 @@ app.route("/", filesRouter);
 app.notFound(() => failCode(404, "common.not_found"));
 
 // 全局错误处理：异常详情只进日志，避免内部信息随响应下发。
-// 非 2xx 一律禁止缓存（specs/storage-signed-direct-delivery.md 规则 6.2）：
+// 非 2xx 一律禁止缓存（specs/storage/storage-signed-direct-delivery.md 规则 6.2）：
 // `failCode` 在错误响应上单点输出 no-store，此处不再逐个补头
 app.onError((err) => {
   logger.error({ err }, "Unhandled error");

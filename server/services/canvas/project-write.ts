@@ -1,5 +1,5 @@
 /**
- * 画布工程写用例（specs/server-crud-service-boundary.md 第 2 节）。
+ * 画布工程写用例（specs/platform/server-crud-service-boundary.md 第 2 节）。
  *
  * 编辑权租约、fencing、版本冲突与引用账本编排属于跨聚合用例：
  * - 行读写只经 `crud/canvas` 的事务内原语，不直接访问 `tx.canvasProject.*`；

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://app.example/"}
 /**
- * 统一下载触发（specs/storage-signed-direct-delivery.md 规则 3.9）：
+ * 统一下载触发（specs/storage/storage-signed-direct-delivery.md 规则 3.9）：
  * 下载不得以顶层文档导航触发。signed 走一次性隐藏 iframe（即使 URL 恰好同源），
  * 同源 / blob: / data: 走 `<a download>`（download 属性一律设置，空串也设置），
  * 外部跨域走新标签；危险 scheme 与解析失败按 3.7 给轻量消息且不触发下载。

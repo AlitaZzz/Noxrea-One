@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 共享流光描边的结构契约（specs/canvas-selection-chrome-scheduling.md 5.3）。
+ * 共享流光描边的结构契约（specs/canvas/canvas-selection-chrome-scheduling.md 5.3）。
  *
  * 性能约束是「静态遮罩环 + 只旋转内层 transform」；本测试只锁定组件结构
  * （外层唯一子元素是旋转层），动画是否确实落在内层由 globals.css 与独立

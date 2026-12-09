@@ -1,5 +1,5 @@
 /**
- * 鉴权快照（specs/auth-request-verification.md 规则 1–4）：
+ * 鉴权快照（specs/platform/auth-request-verification.md 规则 1–4）：
  * 命中零查询、未命中原�源并 NX 回填、NX 竞争以键内值为准、Redis 故障回源、
  * 不做负缓存、写路径覆盖而非删除。
  */

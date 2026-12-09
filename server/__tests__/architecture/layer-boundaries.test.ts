@@ -1,5 +1,5 @@
 /**
- * 服务端分层依赖边界（specs/server-crud-service-boundary.md）。
+ * 服务端分层依赖边界（specs/platform/server-crud-service-boundary.md）。
  *
  * 用 TypeScript Compiler API 扫描 `server/` 与 `shared/` 的模块引用，而不是正则：
  * 必须同时覆盖静态 `import`、`export ... from`、`import type`、`import x = require()`、
@@ -42,7 +42,7 @@ interface Violation {
   message: string;
 }
 
-/** 进程组装根：唯一允许跨层导入的文件（specs/server-crud-service-boundary.md 分层规则） */
+/** 进程组装根：唯一允许跨层导入的文件（specs/platform/server-crud-service-boundary.md 分层规则） */
 const ASSEMBLY_FILES = new Set(["server/index.ts", "server/bootstrap.ts"]);
 
 /**

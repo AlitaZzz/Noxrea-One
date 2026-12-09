@@ -1,7 +1,7 @@
 /**
  * 预览直接编辑的几何纯函数：基础矩形、变换四边形、命中、包围盒、手柄与吸附。
  *
- * 坐标口径（`specs/canvas-timeline-preview-editing.md` 第 2、3、4 节）：
+ * 坐标口径（`specs/canvas/timeline/canvas-timeline-preview-editing.md` 第 2、3、4 节）：
  * - 文档坐标即合成画布逻辑像素；源先按显示尺寸 contain 到画布得到基础矩形；
  * - 元素以基础矩形中心 + position 为中心，绕自身中心缩放/旋转；
  * - 屏幕坐标是画布 CSS 矩形内的像素，`spaceScale = css 宽 / 文档宽`。

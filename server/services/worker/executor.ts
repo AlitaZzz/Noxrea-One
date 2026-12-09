@@ -1,5 +1,5 @@
 /**
- * 单任务执行段（提交路径，specs/task-queue-bullmq.md 规则 1/3）。
+ * 单任务执行段（提交路径，specs/platform/task-queue-bullmq.md 规则 1/3）。
  * 仅处理无 upstreamTaskId 的任务：供应商解析 → 参考素材 → routeGenerate（提交闸门
  * 在能力层提交点内，见规则 3）→ 同步终态 / 异步受理（moveToDelayed 调度首 tick）。
  * 已有 upstreamTaskId 的任务由 handler 直接分派到轮询尝试路径，不经过本模块。

@@ -1,5 +1,5 @@
 /**
- * 存储迁移核心（specs/storage-s3-backend.md 业务规则 11 / 切换与回滚流程）。
+ * 存储迁移核心（specs/storage/storage-s3-backend.md 业务规则 11 / 切换与回滚流程）。
  * 职责：对象枚举 → 逐对象搬运与校验 → 断点续跑日志 → 失败清单。
  * 方向两侧的具体 IO 由调用方以传输端口注入（CLI 组装本地 fs 与 S3 SDK），
  * 本模块不依赖 prisma / aws-sdk——校验与续跑逻辑可直接单测。

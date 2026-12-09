@@ -1,4 +1,4 @@
-# 集成测试依赖的一次性服务（specs/storage-provider-portability.md 规则 6.1）。
+# 集成测试依赖的一次性服务（specs/storage/storage-provider-portability.md 规则 6.1）。
 #
 # 与 docker-compose.nas.yml 分开：那份是部署物，这份只给本地/CI 起测试依赖，
 # 数据不落宿主卷、端口只在回环上、凭据是固定测试值。

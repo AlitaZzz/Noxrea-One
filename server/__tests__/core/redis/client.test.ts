@@ -1,5 +1,5 @@
 /**
- * 请求路径 Redis 建连契约（specs/auth-request-verification.md 规则 5）：
+ * 请求路径 Redis 建连契约（specs/platform/auth-request-verification.md 规则 5）：
  * 启动期建连 / PING 失败必须主动断开客户端（否则 ioredis 在后台持续重连占句柄）；
  * 成功后可被限流与鉴权快照取用；停机断开后回到未初始化。
  */

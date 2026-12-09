@@ -1,5 +1,5 @@
 /**
- * 画布图片 LOD 取档策略（specs/canvas-media-resolution-lod.md 规则 3/4/5）。
+ * 画布图片 LOD 取档策略（specs/canvas/canvas-media-resolution-lod.md 规则 3/4/5）。
  * 纯函数验证：目标像素 → 档位、自然宽度上限、contain 宽度、滞回。
  */
 import { describe, expect, it } from "vitest";
@@ -15,7 +15,7 @@ import {
   ORIGINAL_LEVEL,
 } from "@/features/canvas/shared/image-lod";
 
-describe("档位纯函数（specs/canvas-media-resolution-lod.md 规则 3/4/5）", () => {
+describe("档位纯函数（specs/canvas/canvas-media-resolution-lod.md 规则 3/4/5）", () => {
   it("目标像素：600 px 节点在 0.1/1/2.5 缩放与 DPR 1/2/3 下取规范档位", () => {
     expect(chooseLodLevel(600 * 0.1 * 1)).toBe(64);
     expect(chooseLodLevel(600 * 0.1 * 2)).toBe(200);
@@ -72,7 +72,7 @@ describe("档位纯函数（specs/canvas-media-resolution-lod.md 规则 3/4/5）
   });
 });
 
-describe("LOD 资格与任务重量（specs/canvas-media-resolution-lod.md 规则 2/7）", () => {
+describe("LOD 资格与任务重量（specs/canvas/canvas-media-resolution-lod.md 规则 2/7）", () => {
   it("只有托管 PNG/JPEG 参与 LOD；GIF/WebP/未知扩展名与外部 URL 不参与", () => {
     expect(isLodEligibleImageUrl("/api/files/1/ab/x.png")).toBe(true);
     expect(isLodEligibleImageUrl("/api/files/1/ab/x.jpg")).toBe(true);

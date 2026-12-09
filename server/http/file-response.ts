@@ -18,7 +18,7 @@ export function attachmentDisposition(filename: string): string {
 }
 
 /**
- * 文件响应的缓存语义（specs/storage-signed-direct-delivery.md 规则 6.2）：
+ * 文件响应的缓存语义（specs/storage/storage-signed-direct-delivery.md 规则 6.2）：
  * - 会话/流式：`private`（浏览器私有缓存），不再存在共享缓存分支；
  * - 能力凭据（应用层签名 URL）：`public`，寿命封顶到签名剩余有效期；
  * - 文件响应永不输出 `Vary: Cookie` / `Set-Cookie`；

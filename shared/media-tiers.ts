@@ -1,5 +1,5 @@
 /**
- * 媒体派生宽度档位与缓存版本契约（specs/canvas-media-resolution-lod.md 规则 4）。
+ * 媒体派生宽度档位与缓存版本契约（specs/canvas/canvas-media-resolution-lod.md 规则 4）。
  *
  * 前后端唯一来源：客户端按屏幕目标像素选档，服务端按同一张表归一化 `?w=`；
  * 档位表或缩放像素语义变化时同步提升 `RESIZE_CACHE_VERSION`，服务端派生键
@@ -18,7 +18,7 @@ export const MAX_RESIZE_WIDTH: ResizeWidthTier =
   RESIZE_WIDTH_TIERS[RESIZE_WIDTH_TIERS.length - 1];
 
 /**
- * 大档位下界（含）：解码重量按它分段（specs/canvas-media-resolution-lod.md 规则 7.2）。
+ * 大档位下界（含）：解码重量按它分段（specs/canvas/canvas-media-resolution-lod.md 规则 7.2）。
  * 与档位表同处一地——调整档位时重量分界必须一起看，不允许在消费点写字面量。
  */
 export const HEAVY_RESIZE_WIDTH: ResizeWidthTier = 1920;

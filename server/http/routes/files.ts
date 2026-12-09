@@ -4,7 +4,7 @@
  * GET  /api/files/*       —— 字节路径：流式返回、Range、按需派生图（local 流式与能力凭据）
  * POST /api/files/access  —— 访问描述（批量）：会话鉴权后逐条返回签名直连 URL 或应用流式 URL
  *
- * 浏览器读路径的工作由描述接口承担（specs/storage-signed-direct-delivery.md）：
+ * 浏览器读路径的工作由描述接口承担（specs/storage/storage-signed-direct-delivery.md）：
  * 应用只做鉴权、派生与签址，字节由浏览器直连对象存储；GET 不再 302。
  * 读管线（归属、穿越、派生、stat）抽在 `server/http/file-read.ts`，两条路由共用。
  */
@@ -213,7 +213,7 @@ async function describeItem(
   }
 }
 
-/** 交付形态由「后端类型 + 能力位」决定（specs/storage-provider-portability.md 规则 4.3） */
+/** 交付形态由「后端类型 + 能力位」决定（specs/storage/storage-provider-portability.md 规则 4.3） */
 function deliveryDecisionOf(item: FileAccessItem): ReadDeliveryDecision {
   const backend = getStorageBackend();
   const wantsDownload = item.download === true;

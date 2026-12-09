@@ -1,7 +1,7 @@
 /**
  * 存储引用与编辑响应的共享测试夹具。
  *
- * 派生节点的 data.src 持久化值域是存储 key（specs/storage-reference-key-unification.md）：
+ * 派生节点的 data.src 持久化值域是存储 key（specs/storage/storage-reference-key-unification.md）：
  * 测试构造 key 必须走真实格式（{userId}/{hash[:2]}/{hash}{ext}），编辑接口响应替身
  * 同时携带 key 与展示 url——「节点创建只消费 key」的契约才有可测前提。
  */

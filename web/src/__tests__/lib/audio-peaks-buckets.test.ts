@@ -1,5 +1,5 @@
 /**
- * 峰值分桶纯函数（specs/canvas-audio-peaks-cache.md 规则 2A.2）：
+ * 峰值分桶纯函数（specs/canvas/canvas-audio-peaks-cache.md 规则 2A.2）：
  * 64 ms 桶宽、按样本播放时间归桶、跨块累计、缺失桶为 0、最多 2 声道。
  *
  * 分桶不依赖 DOM / WebCodecs，Worker 与回退路径共用同一实现，这里直接单测。

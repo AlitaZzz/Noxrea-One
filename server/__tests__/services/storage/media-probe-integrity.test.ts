@@ -1,6 +1,6 @@
 /**
  * 视频完整性体检：全量解码占 ffmpeg 重型池（按属主取个人名额），过载拒绝不得被
- * 当作「无法判定」写入缓存（specs/media-processing-concurrency.md 业务规则 4）。
+ * 当作「无法判定」写入缓存（specs/media/media-processing-concurrency.md 业务规则 4）。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

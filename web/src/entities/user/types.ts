@@ -12,7 +12,7 @@ export interface UserInfo {
   language: string;
 }
 
-/** 存储摘要（specs/storage-user-quota.md 规则 5）：quotaBytes 为 null 表示不限量 */
+/** 存储摘要（specs/storage/storage-user-quota.md 规则 5）：quotaBytes 为 null 表示不限量 */
 export interface StorageSummary {
   usedBytes: number;
   quotaBytes: number | null;

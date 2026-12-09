@@ -235,7 +235,7 @@ describe("登录写入最后登录时间", () => {
   });
 });
 
-describe("me 存储摘要（specs/storage-user-quota.md 规则 5）", () => {
+describe("me 存储摘要（specs/storage/storage-user-quota.md 规则 5）", () => {
   beforeEach(() => {
     mocks.authenticateRequest.mockResolvedValue({ user: { id: 7 } });
     mocks.getUserById.mockResolvedValue(makeUser());

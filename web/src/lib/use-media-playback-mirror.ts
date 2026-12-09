@@ -1,5 +1,5 @@
 /**
- * 媒体元素事件 → 播放镜像（specs/canvas-audio-peaks-cache.md 规则 4.5 / 4.6）。
+ * 媒体元素事件 → 播放镜像（specs/canvas/canvas-audio-peaks-cache.md 规则 4.5 / 4.6）。
  *
  * 节点波形与截取面板都要把 `<audio>` 的 play / pause / ended / timeupdate /
  * loadedmetadata 映射成同一组状态：是否在播放、当前位置、媒体时长。哪个事件改

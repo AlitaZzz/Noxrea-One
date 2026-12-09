@@ -170,10 +170,10 @@ export interface GcCycleResult {
   /** staging 清扫回收数；阶段抛错为 null */
   swept: number | null;
   sweepError: string | null;
-  /** 派生清扫回收数（四根统一 TTL，specs/derived-deletion-linkage.md 规则 4）；阶段抛错为 null */
+  /** 派生清扫回收数（四根统一 TTL，specs/storage/derived-deletion-linkage.md 规则 4）；阶段抛错为 null */
   derivedSwept: number | null;
   derivedSweepError: string | null;
-  /** 启动探测残留清扫回收数（_probe/ 固定 24h，specs/storage-provider-portability.md 规则 3.2） */
+  /** 启动探测残留清扫回收数（_probe/ 固定 24h，specs/storage/storage-provider-portability.md 规则 3.2） */
   probeSwept: number | null;
   probeSweepError: string | null;
 }
@@ -216,7 +216,7 @@ export async function runGcCycle(): Promise<GcCycleResult> {
     sweepError = String(err);
     logEvent("gc", { stage: "staging_sweep_failed", error: sweepError });
   }
-  // 派生按龄清扫（四根统一 TTL）：同一节奏独立成败，specs/derived-deletion-linkage.md 规则 4
+  // 派生按龄清扫（四根统一 TTL）：同一节奏独立成败，specs/storage/derived-deletion-linkage.md 规则 4
   try {
     derivedSwept = await sweepStaleDerivedObjects();
     logEvent("gc", { stage: "derived_swept", swept: derivedSwept, dryRun: getSetting("storage.gc_dry_run") });

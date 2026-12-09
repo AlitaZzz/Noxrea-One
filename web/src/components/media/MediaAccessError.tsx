@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 访问地址失败态（specs/storage-signed-direct-delivery.md 规则 3.6 / 异常边界）。
+ * 访问地址失败态（specs/storage/storage-signed-direct-delivery.md 规则 3.6 / 异常边界）。
  *
  * 两类消费方共用：命令式消费方（裁剪 / 标注 / 全景 / 打光 / 多角度 / 切图 / 音频
  * 截取）与「媒体即内容」的展示点。它们都要先拿到最终地址才能工作，描述本身失败时

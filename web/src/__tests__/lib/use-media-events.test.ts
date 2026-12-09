@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 媒体元素事件订阅（specs/canvas-audio-peaks-cache.md 规则 4.5 / 5.2）。
+ * 媒体元素事件订阅（specs/canvas/canvas-audio-peaks-cache.md 规则 4.5 / 5.2）。
  *
  * 节点波形与截取面板共用这份订阅，锁定：
  * - 订阅只建立一次，回调身份变化不重新挂载监听；

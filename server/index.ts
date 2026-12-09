@@ -1,5 +1,5 @@
 /**
- * Server 进程入口：HTTP 服务 + BullMQ Worker（同进程，specs/task-queue-bullmq.md）
+ * Server 进程入口：HTTP 服务 + BullMQ Worker（同进程，specs/platform/task-queue-bullmq.md）
  *
  * 替代旧架构中 web（Next.js API）+ worker（独立进程）的双进程模型。
  * - HTTP 由 Hono 提供，监听 API_PORT（默认 4000）

@@ -1,5 +1,5 @@
 /**
- * 访问解析的协议层（specs/storage-signed-direct-delivery.md 规则 2 / 3）。
+ * 访问解析的协议层（specs/storage/storage-signed-direct-delivery.md 规则 2 / 3）。
  *
  * 值域分流、请求归一、缓存键、stream 地址构造与描述边界校验都收敛在这里：
  * 全部是纯函数，不持有会话状态、不发请求、不读设备存储。协议变化（新增描述字段、

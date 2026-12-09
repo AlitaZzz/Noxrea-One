@@ -59,7 +59,7 @@ function subscribeDpr(onChange: () => void): () => void {
 }
 
 // 视频不再走调度器（poster-first：静止态是海报图片，播放/编辑用临时会话元素，
-// 见 specs/canvas-video-poster-first.md），此处承载图片加载调度与 LOD 视口结算。
+// 见 specs/canvas/canvas-video-poster-first.md），此处承载图片加载调度与 LOD 视口结算。
 export default function CanvasMediaLoadingProvider({ children }: { children: ReactNode }) {
   const [images] = useState(() => new ImageLoadScheduler());
   useEffect(() => () => { images.clear(); }, [images]);
@@ -90,7 +90,7 @@ export default function CanvasMediaLoadingProvider({ children }: { children: Rea
       // 规则 3.9 的在途中止据此生效。值未变化时 setState 直接跳过，不逐帧渲染。
       setZoomingOut(zoom < previous.transform[2]);
       if (timer) clearTimeout(timer);
-      // 缩放手势停止该时长后换档（specs/canvas-media-resolution-lod.md 规则 5.1）；
+      // 缩放手势停止该时长后换档（specs/canvas/canvas-media-resolution-lod.md 规则 5.1）；
       // 与节点尺寸结算共用同一常量（image-lod 的 LOD_SETTLE_MS）
       timer = setTimeout(settle, LOD_SETTLE_MS);
     });

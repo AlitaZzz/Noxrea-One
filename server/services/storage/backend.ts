@@ -1,5 +1,5 @@
 /**
- * 存储后端抽象（specs/storage-s3-backend.md 业务规则 3）。
+ * 存储后端抽象（specs/storage/storage-s3-backend.md 业务规则 3）。
  * 命名对齐对象存储主流动词（put/get/stat/delete/list）；
  * 「对象存储」与「本地工作区（临时文件、原子写）」职责分离——临时区统一在本地盘
  * （workspace.ts），任何后端下派生产物都先写工作区临时文件再发布。
@@ -24,7 +24,7 @@ export const STAGING_KEY_PATTERN = new RegExp(
 );
 
 /**
- * 启动探测对象命名空间（specs/storage-provider-portability.md 规则 3.2）：
+ * 启动探测对象命名空间（specs/storage/storage-provider-portability.md 规则 3.2）：
  * 不在可读键域内，也不属于派生四根；删除失败由 GC 的独立按龄清扫兜底。
  */
 export const PROBE_ROOT_PREFIX = "_probe/";
@@ -58,7 +58,7 @@ export interface StorageBackend {
   /**
    * 子前缀列举能力：prefix 下一层的「目录型子前缀」（含查询前缀本身与尾随 /，
    * 如 "_posters/" → ["_posters/v1/", "_posters/v2/"]）。派生删除联动的版本段发现
-   * 是其唯一消费方（specs/derived-deletion-linkage.md 规则 2）；不支持的后端不实现，
+   * 是其唯一消费方（specs/storage/derived-deletion-linkage.md 规则 2）；不支持的后端不实现，
    * 联动对 `_posters` 退化为全前缀 list 兜底（联动语义完整，成本回到全扫描）。
    */
   listCommonPrefixes?(prefix: string): Promise<string[]>;
@@ -69,7 +69,7 @@ export interface StorageBackend {
      * 签名时间窗（正整数秒）：窗口内同一 key 签出字节一致的 URL，长度即缓存寿命上限。缺省为
      * 后端既有的 TTL/4 对齐窗口——能力型凭据（上游拉取、媒体工具输入）用它保持
      * 「URL 可作进程内缓存键、有效期短」的语义；浏览器读路径显式传长窗口以延长缓存寿命
-     * （两者均见 specs/storage-signed-direct-delivery.md 规则 4.2 / 4.6）。
+     * （两者均见 specs/storage/storage-signed-direct-delivery.md 规则 4.2 / 4.6）。
      */
     windowSeconds?: number;
     /** 预签名响应应携带的 Content-Disposition 头值（调用方组装，单一来源 file-response.ts） */
@@ -133,7 +133,7 @@ export function supportsDirectUpload(
 
 /**
  * 签名直连读的成对能力：`presignGet` 与 `capabilities` 缺一不可——读路径要用能力位
- * 决定覆盖头与下载形态（specs/storage-provider-portability.md 规则 4.2 / 4.3），
+ * 决定覆盖头与下载形态（specs/storage/storage-provider-portability.md 规则 4.2 / 4.3），
  * 少任一项即按「不支持签名直达」走应用流，避免在能力未知时盲目签址。
  */
 export type SignedReadBackend = StorageBackend & {
@@ -172,7 +172,7 @@ export function isKeyWithinNamespace(key: string): boolean {
 
 /**
  * 业务规则 9 的枚举半边（接口级规则，各后端共享不变量：「派生产物只挂内容寻址 key」）：
- * 按 specs/derived-deletion-linkage.md 规则 1/2 以精准 shard 前缀枚举四命名空间派生产物
+ * 按 specs/storage/derived-deletion-linkage.md 规则 1/2 以精准 shard 前缀枚举四命名空间派生产物
  * （构造、解析、枚举三面知识同址 derived-keys.ts）。staging / 派生 / 畸形 key 短路返回 []——
  * staging 清扫等逐 key 删除不为每个 key 付 list 流量；staging 源的派生缓存由 TTL 清扫兜底。
  * 删除力学（含空目录回收）由各后端自理。

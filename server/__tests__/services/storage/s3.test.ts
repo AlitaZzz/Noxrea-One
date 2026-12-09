@@ -385,7 +385,7 @@ describe("copy / probe", () => {
 });
 
 /**
- * 六项能力探测（specs/storage-provider-portability.md 规则 3）：
+ * 六项能力探测（specs/storage/storage-provider-portability.md 规则 3）：
  * SDK 命令按 kind 模拟端点，HTTP 回读 / 覆盖头 / 预检由 fetch 桩应答。
  * 写入载荷由 put 捕获，回读与 stat 都以它为基准——探测断言的是「同一份字节」。
  */

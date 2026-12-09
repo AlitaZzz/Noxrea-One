@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 托管媒体水合一致性（specs/web-managed-media-hydration.md）：
+ * 托管媒体水合一致性（specs/media/web-managed-media-hydration.md）：
  * 持久化签名描述已载入时，SSR 与水合首帧仍必须同为「未解析」，
  * 水合完成后才能使用客户端缓存出图，并且不重新请求描述接口。
  */

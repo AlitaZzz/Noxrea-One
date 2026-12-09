@@ -1,5 +1,5 @@
 /**
- * 前端模块边界（specs/web-module-contracts.md）。
+ * 前端模块边界（specs/web/web-module-contracts.md）。
  *
  * 用 TypeScript Compiler API 扫描 `web/src` 的模块引用，而不是正则：
  * 必须同时覆盖静态 `import`、`export ... from`、`import type`、`import("...")` 类型引用、

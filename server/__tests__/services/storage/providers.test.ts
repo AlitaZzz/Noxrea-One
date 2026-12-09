@@ -1,5 +1,5 @@
 /**
- * 提供方可移植性单测（specs/storage-provider-portability.md 验收「静态检查与测试」）：
+ * 提供方可移植性单测（specs/storage/storage-provider-portability.md 验收「静态检查与测试」）：
  * 寻址风格表（真实 SDK 预设签，断言 URL 形态）、generic 的候选顺序、
  * 校验和策略固定、预签名 PUT 参数集不含 checksum 头。
  *

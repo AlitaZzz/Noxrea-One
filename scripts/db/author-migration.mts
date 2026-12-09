@@ -1,5 +1,5 @@
 /**
- * 开发期迁移授权入口（specs/pglite-removal.md）。
+ * 开发期迁移授权入口（specs/platform/pglite-removal.md）。
  * 改 prisma/schema.prisma 后运行：npm run db:migrate:new -- <migration-name>
  *
  * 使用 `prisma migrate diff --from-migrations --to-schema`：

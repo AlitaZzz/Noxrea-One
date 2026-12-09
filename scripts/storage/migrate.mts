@@ -1,5 +1,5 @@
 /**
- * 存储对象迁移（specs/storage-s3-backend.md 业务规则 11 / 切换与回滚流程专节）。
+ * 存储对象迁移（specs/storage/storage-s3-backend.md 业务规则 11 / 切换与回滚流程专节）。
  * 一次性工具，应用停止后执行（切换流程第 1 步）：迁移期间的任何写入都是迁移盲区。
  *
  * 用法：
@@ -84,7 +84,7 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  console.log("== 存储对象迁移（specs/storage-s3-backend.md 规则 11）==");
+  console.log("== 存储对象迁移（specs/storage/storage-s3-backend.md 规则 11）==");
   console.log(`direction=${args.direction} dryRun=${args.dryRun}`);
   console.warn("[前置确认] 应用已停止（切换流程第 1 步）——迁移期间的任何写入都是迁移盲区。");
 

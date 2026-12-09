@@ -104,7 +104,7 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
     void downloadManagedFile(src, data.label);
   }, [src, data.label]);
 
-  /** 片段截取：优先走客户端管线（纯重封装，零解码，specs/client-video-editing.md），
+  /** 片段截取：优先走客户端管线（纯重封装，零解码，specs/media/client-video-editing.md），
       探测不支持或管线失败自动回退服务端；产物作为派生音频节点连回源节点
       （历史栈策略与视频片段截取一致：addNodes 压一条截取前快照） */
   const handleExtractAudioClip = useCallback(
@@ -151,7 +151,7 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
   );
 
   /** 变速：优先走客户端管线（解码 + Signalsmith Stretch 时间拉伸 + AAC 编码，
-      specs/client-video-editing.md），探测不支持或管线失败自动回退服务端；
+      specs/media/client-video-editing.md），探测不支持或管线失败自动回退服务端；
       派生音频节点连回源节点 */
   const handleApplyAudioSpeed = useCallback(
     async (speed: number) => {

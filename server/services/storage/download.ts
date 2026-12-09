@@ -1,7 +1,7 @@
 /**
  * 远端生成结果取字节与落盘。
  *
- * 三段分离（specs/generation-artifact-identity.md 规则 5/6）：
+ * 三段分离（specs/media/generation-artifact-identity.md 规则 5/6）：
  * 1. fetchMediaBytes：候选地址 → 字节（data URL 本地解码 / 远端 SSRF 校验后下载）；
  * 2. identifyMediaBytes：字节 → 内容身份（SHA256 + magic bytes 嗅探 → 存储 key）；
  * 3. persistMediaBytes：身份 → 落盘 + file_objects 登记。

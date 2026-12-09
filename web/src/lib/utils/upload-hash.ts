@@ -1,5 +1,5 @@
 /**
- * 客户端流式哈希（specs/storage-s3-backend.md 业务规则 6）。
+ * 客户端流式哈希（specs/storage/storage-s3-backend.md 业务规则 6）。
  * hash-wasm 增量实现：file.stream() 逐块读取，内容不整份驻留内存——
  * 大文件（上限 100MB+）不能走 crypto.subtle.digest（要求整 Buffer）。
  */

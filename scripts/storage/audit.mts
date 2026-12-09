@@ -1,5 +1,5 @@
 /**
- * 全 bucket 审计（specs/storage-s3-backend.md 业务规则 9，低频人工触发）：
+ * 全 bucket 审计（specs/storage/storage-s3-backend.md 业务规则 9，低频人工触发）：
  * 存储后端与 file_objects 全量对账，兜底 GC「先删 DB 行后删对象」窗口的
  * 崩溃残留与异常路径孤儿。不作为定时任务（大 bucket 全量 List 昂贵）。
  *

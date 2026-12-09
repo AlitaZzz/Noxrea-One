@@ -136,7 +136,7 @@ router.post("/api/auth/logout", (c) => {
   return c.json(ok(null, "Logged out"));
 });
 
-/** me 资源表示单点：GET/PUT 同组合（specs/storage-user-quota.md 规则 5）——同资源表示一致由结构保证，而非两处理器各自书写 */
+/** me 资源表示单点：GET/PUT 同组合（specs/storage/storage-user-quota.md 规则 5）——同资源表示一致由结构保证，而非两处理器各自书写 */
 async function meRepresentation(user: User) {
   return { ...toPublicUser(user), storage: await getStorageSummary(user.id) };
 }

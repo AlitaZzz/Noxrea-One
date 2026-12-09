@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 媒体事件 → 播放镜像（specs/canvas-audio-peaks-cache.md 规则 4.5 / 4.6）。
+ * 媒体事件 → 播放镜像（specs/canvas/canvas-audio-peaks-cache.md 规则 4.5 / 4.6）。
  *
  * 节点波形与截取面板共用这份映射，锁定：
  * - play / pause / ended / timeupdate / loadedmetadata 各改哪个字段；

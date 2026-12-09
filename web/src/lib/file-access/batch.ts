@@ -1,5 +1,5 @@
 /**
- * 描述请求的批次调度（specs/storage-signed-direct-delivery.md 规则 3.3 / 3.4 / 3.6）。
+ * 描述请求的批次调度（specs/storage/storage-signed-direct-delivery.md 规则 3.3 / 3.4 / 3.6）。
  *
  * 一次解析的三件事在这里完成：同一事件循环内的请求合并成批量（每批 ≤ 50 条）、
  * 在途批次有界并发（2 个席位）、同一键的去重与取消；响应按条结算时统一走

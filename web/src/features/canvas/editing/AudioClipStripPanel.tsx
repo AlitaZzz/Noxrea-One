@@ -10,7 +10,7 @@
  * 浮在节点下方居中，且不随画布缩放。面板持有独立的 wavesurfer 实例
  * （节点内的实例跨组件共享不可行），打开即用、关闭即销毁。
  *
- * 波形与播放解耦（specs/canvas-audio-peaks-cache.md 规则 5.2）：波形只由 peaks
+ * 波形与播放解耦（specs/canvas/canvas-audio-peaks-cache.md 规则 5.2）：波形只由 peaks
  * 渲染（wavesurfer 只当渲染器，不传 url），播放由面板自己的 `<audio>` 元素直连；
  * peaks 不可用时面板不可操作——全部交互都建立在波形时长与选区之上（规则 5.4）。
  */

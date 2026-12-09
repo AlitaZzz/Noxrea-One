@@ -1,6 +1,6 @@
 /**
  * 文件持久化的海报母版回归测试。
- * 锁定：视频落库时同步生成母版（specs/media-processing-concurrency.md 规则 8）；
+ * 锁定：视频落库时同步生成母版（specs/media/media-processing-concurrency.md 规则 8）；
  * 失败 / 媒体池过载不阻塞落盘；非视频文件不触发。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";

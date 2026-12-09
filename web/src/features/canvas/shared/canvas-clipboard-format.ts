@@ -7,7 +7,7 @@
  * 都不会进入载荷。浏览器传输（ClipboardItem / paste 事件 / read()）见
  * canvas-system-clipboard.ts。
  *
- * 页面内入口见 specs/canvas-clipboard.md。
+ * 页面内入口见 specs/canvas/canvas-clipboard.md。
  */
 import { acceptsInput } from "@/features/canvas/shared/connection-rules";
 import { parseTimelineData } from "@/features/canvas/timeline/model";

@@ -8,7 +8,7 @@
  *
  * 契约是最小播放句柄而不是 wavesurfer 实例：波形只是渲染器，播放由媒体元素
  * 直接支撑，波形不可用时注册与暂停同样有效
- * （specs/canvas-audio-peaks-cache.md 规则 5.2）。
+ * （specs/canvas/canvas-audio-peaks-cache.md 规则 5.2）。
  */
 import type { AudioPlayerHandle } from "@/components/media/AudioWaveform";
 

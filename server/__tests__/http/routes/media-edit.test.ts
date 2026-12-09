@@ -64,7 +64,7 @@ const MEDIA_EDIT_LIMIT = SETTING_DEFS["rate_limit.media_edit_user_max_requests"]
 const MEDIA_EDIT_WINDOW_SECONDS = SETTING_DEFS["rate_limit.media_edit_window_seconds"].default;
 
 const USER_ID = 3;
-// 归属校验（specs/file-access-ownership.md）要求源键为严格形态：规范内容 key
+// 归属校验（specs/storage/file-access-ownership.md）要求源键为严格形态：规范内容 key
 const HASH = "ab".repeat(32);
 const HASH_MISSING = "cd".repeat(32);
 const contentKey = (userId: number, hash = HASH) => `${userId}/${hash.slice(0, 2)}/${hash}.png`;
@@ -251,7 +251,7 @@ describe("createMediaEditRoute 租约前产物预检查", () => {
   });
 });
 
-describe("createMediaEditRoute 请求次数限流（specs/media-processing-concurrency.md 规则 5）", () => {
+describe("createMediaEditRoute 请求次数限流（specs/media/media-processing-concurrency.md 规则 5）", () => {
   // 独立用户与源文件：与前面用例的 user 3 共享同一限流键会互相消耗额度，
   // 源键归属也必须与请求者一致（否则 403 先于限流触发）
   const RATE_LIMIT_USER = 42;
@@ -289,7 +289,7 @@ describe("createMediaEditRoute 请求次数限流（specs/media-processing-concu
   });
 });
 
-describe("createMediaEditRoute 存储配额二元门槛（specs/storage-user-quota.md 规则 3）", () => {
+describe("createMediaEditRoute 存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）", () => {
   // 独立用户：与前述 describe 共享限流键会互相消耗额度；源键归属须与请求者一致
   const QUOTA_USER = 44;
 

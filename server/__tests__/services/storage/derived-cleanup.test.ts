@@ -1,5 +1,5 @@
 /**
- * 派生按龄清扫直测（specs/derived-deletion-linkage.md 规则 4）：
+ * 派生按龄清扫直测（specs/storage/derived-deletion-linkage.md 规则 4）：
  * 四根统一 TTL、gc_dry_run 只报不删、判龄口径（lastModifiedMs 缺失视为未到期）、
  * 失败隔离（单条删除失败留痕续行、根枚举失败不中断其余根后聚合上抛）。
  */

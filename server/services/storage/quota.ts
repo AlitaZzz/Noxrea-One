@@ -1,5 +1,5 @@
 /**
- * Per-user 存储配额单点（specs/storage-user-quota.md）。
+ * Per-user 存储配额单点（specs/storage/storage-user-quota.md）。
  *
  * 计量口径：用量 = file_objects 按用户 SUM(size) 聚合（PK 前缀索引，不落计数器）；
  * 派生产物与 staging 不在 file_objects 中，天然不计。删除与 GC 回收行后用量自愈回落。
@@ -48,7 +48,7 @@ export function getQuotaBytes(): number {
  * 大小已知通道的配额判定：已用量 + 增量 > 配额即违规。
  * 返回 null 表示放行（含不限量配置、幂等重添加与边界相等）；违规时返回用量上下文。
  *
- * 幂等重添加豁免（specs/storage-user-quota.md 规则 3 末条，直传与中转同口径）：dedupeHash
+ * 幂等重添加豁免（specs/storage/storage-user-quota.md 规则 3 末条，直传与中转同口径）：dedupeHash
  * 命中既有行即代表内容已存在，添加不产生净增占用（SUM 口径不变），跳过判定；
  * 未传或未命中按净增内容正常判定。中转通道无客户端申报 hash，在内容哈希算出
  * （computeBufferHash）后携带于此（见 upload.ts processFile）。

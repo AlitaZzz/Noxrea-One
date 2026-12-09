@@ -1,5 +1,5 @@
 /**
- * 媒体源解析（specs/storage-s3-backend.md 业务规则 8）。
+ * 媒体源解析（specs/storage/storage-s3-backend.md 业务规则 8）。
  *
  * 路径型消费方（sharp / ffmpeg / ffprobe）统一经此取输入，不再直连后端实现：
  * - local 后端给文件路径（零成本）；

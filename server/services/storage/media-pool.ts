@@ -1,5 +1,5 @@
 /**
- * 媒体处理并发池：ffmpeg 重型 / ffmpeg 轻型 / sharp 三个全局池（specs/media-processing-concurrency.md）。
+ * 媒体处理并发池：ffmpeg 重型 / ffmpeg 轻型 / sharp 三个全局池（specs/media/media-processing-concurrency.md）。
  * 上限、队列深度、等待时限来自运行期设置（media.*），改库重启生效。
  *
  * 重型池（整段解码 / 重编码）两级准入：先取属主用户的个人名额，再取全局槽位，

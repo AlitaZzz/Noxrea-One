@@ -1,5 +1,5 @@
 /**
- * 传输条中的项目帧率菜单（`specs/canvas-timeline-frame-rate.md` 规则 2.2）。
+ * 传输条中的项目帧率菜单（`specs/canvas/timeline/canvas-timeline-frame-rate.md` 规则 2.2）。
  *
  * 与比例菜单并列放在预览列底部传输条右侧；按钮只显示当前帧率（如 `30 fps`），
  * 菜单向上展开并勾选当前项。切换仍走调用方的 `setTimelineFps`（一步本地历史，

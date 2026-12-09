@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 音频截取面板（specs/canvas-audio-peaks-cache.md 规则 5.2 / 5.4）。
+ * 音频截取面板（specs/canvas/canvas-audio-peaks-cache.md 规则 5.2 / 5.4）。
  *
  * 面板与节点同样解耦：波形实例只用 `{ media, peaks, duration }` 创建、永不传
  * `url`；峰值按逻辑引用值取；峰值不可用时面板不可操作。

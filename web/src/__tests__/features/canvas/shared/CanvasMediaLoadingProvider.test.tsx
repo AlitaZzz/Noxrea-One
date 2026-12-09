@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 画布媒体视口结算（specs/canvas-media-resolution-lod.md 规则 5.1 / 5.7）：
+ * 画布媒体视口结算（specs/canvas/canvas-media-resolution-lod.md 规则 5.1 / 5.7）：
  * 缩放连续变化期间不为已加载图片换档；停止 200 ms 后才结算一次；
  * `zoomingOut` 只在方向变化时翻转，结算后归 false；DPR 走外部源订阅。
  */

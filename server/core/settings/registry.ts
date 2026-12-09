@@ -1,5 +1,5 @@
 /**
- * 系统设置注册表：键集合、校验规则与默认值的唯一定义（specs/system-settings-db.md）。
+ * 系统设置注册表：键集合、校验规则与默认值的唯一定义（specs/platform/system-settings-db.md）。
  * 启动时按此表把缺失的键以默认值写入 system_settings；值统一以规范化文本存储。
  */
 import { z } from "zod";
@@ -15,7 +15,7 @@ import { isValidTrustedProxyCidrs } from "@server/core/ratelimit/client-ip";
 
 /**
  * 单个设置的 schema 与默认值。`SETTING_DEFS` 的导出值类型引用它，因此随注册表一起导出：
- * 公开契约中的命名类型必须可命名（specs/server-crud-service-boundary.md）。
+ * 公开契约中的命名类型必须可命名（specs/platform/server-crud-service-boundary.md）。
  */
 export interface SettingDef<T> {
   readonly schema: z.ZodType<T, z.ZodTypeDef, unknown>;
@@ -159,7 +159,7 @@ export const SETTING_DEFS = {
   "upload.batch_max_concurrent": int(1),
   /** 单个用户上传批次等待队列深度上限；超额立即 429 */
   "upload.batch_max_pending": int(10),
-  // 媒体处理并发门（specs/media-processing-concurrency.md）：
+  // 媒体处理并发门（specs/media/media-processing-concurrency.md）：
   // ffmpeg 重型 / ffmpeg 轻型 / sharp 三个独立池，重型池两级准入（个人名额 → 全局槽位）
   /** 全站同时运行的重型 ffmpeg 任务数（整段解码 / 重编码，所有用户合计） */
   "media.ffmpeg_heavy_max_concurrency": int(2),
@@ -184,7 +184,7 @@ export const SETTING_DEFS = {
   /** sharp 缩放的最长排队时间（秒） */
   "media.sharp_max_wait_seconds": timerSeconds(10),
 
-  // Worker（specs/task-queue-bullmq.md：派发由 BullMQ 驱动，无进程内轮询间隔键）
+  // Worker（specs/platform/task-queue-bullmq.md：派发由 BullMQ 驱动，无进程内轮询间隔键）
   "worker.max_concurrency": int(10),
   "worker.api_timeout_seconds": timerSeconds(240, { integer: true }),
   /** 租约判定阈值（分钟）：执行段经心跳/闸门/下载持续推进 updatedAt，
@@ -222,7 +222,7 @@ export const SETTING_DEFS = {
   /** 直传 staging 超龄清扫阈值；完成流程很短，默认 24h 覆盖中断场景 */
   "storage.staging_max_age_hours": int(24, 1, MAX_HOURS_WITHIN_SAFE_MS),
 
-  // 存储后端选择与 S3 连接（specs/storage-s3-backend.md 规则 1/2）。
+  // 存储后端选择与 S3 连接（specs/storage/storage-s3-backend.md 规则 1/2）。
   // 重启生效，永不参与快照热刷新；backend=s3 时必填键的跨项联合校验
   // 放在存储初始化点（service.ts），注册表维持各项独立校验的现状
   /** 存储后端：local（默认）| s3；切换须停写 + 迁移脚本 */
@@ -234,7 +234,7 @@ export const SETTING_DEFS = {
   "storage.s3.access_key_id": text(),
   "storage.s3.secret_access_key": text(),
   /**
-   * 提供方 profile（specs/storage-provider-portability.md 规则 1）：决定寻址风格
+   * 提供方 profile（specs/storage/storage-provider-portability.md 规则 1）：决定寻址风格
    * 候选与能力基线，`generic` 由启动探测决定寻址。业务代码只读能力位，不读本键。
    */
   "storage.s3.provider": enumText(
@@ -245,7 +245,7 @@ export const SETTING_DEFS = {
   "storage.s3.prefix": text(),
   /** 上游 AI 引用下发形态（唯一开关）：signed-url（默认，签发不能成立时明确失败）| base64 */
   "storage.upstream_ref_delivery": enumText(["signed-url", "base64"] as const, "signed-url"),
-  // 存储配额（specs/storage-user-quota.md）：MB 与同族 upload.max_file_mb 同口径，读取时换算字节
+  // 存储配额（specs/storage/storage-user-quota.md）：MB 与同族 upload.max_file_mb 同口径，读取时换算字节
   /** 每用户存储配额（MB）；0 = 不限量。上限保证换算字节后仍在 Number 安全域 */
   "storage.quota.default_mb": int(0, 0, MAX_QUOTA_MB),
 };

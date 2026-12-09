@@ -75,7 +75,7 @@ export function prepareImage(src: string, signal: AbortSignal): Promise<Prepared
 /**
  * One canvas owns its queue. URL sharing lasts only as long as its consumers.
  *
- * 并发按「重量单位」计费（specs/canvas-media-resolution-lod.md 规则 7）：
+ * 并发按「重量单位」计费（specs/canvas/canvas-media-resolution-lod.md 规则 7）：
  * 低档位/外链 1、大档位 2（下界见 `HEAVY_RESIZE_WIDTH`）、原图 3，容量 4。调度循环只启动「优先级最高且
  * 装得下」的 job，因此活跃 3 时重量 1 的 job 仍能启动，不会被重量 2 的排队
  * job 阻塞；运行中 job 因新 consumer 变重时只更新计费重量、不重启解码，

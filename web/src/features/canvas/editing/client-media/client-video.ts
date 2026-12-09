@@ -1,6 +1,6 @@
 /**
  * 客户端媒体管线：Mediabunny 解封装 + WebCodecs 编解码，产物经既有上传链路入库
- * （specs/client-video-editing.md）。
+ * （specs/media/client-video-editing.md）。
  *
  * 契约（Spec 规则 1.6 回退边界）：能力探测失败、源读取失败（含网络断开）或
  * 管线中途异常抛 {@link ClientUnsupportedError}，调用方自动回退服务端同能力

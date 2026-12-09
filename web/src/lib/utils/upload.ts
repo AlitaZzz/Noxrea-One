@@ -2,7 +2,7 @@
  * 文件上传公共工具：并发限制 + 失败重试 + 双模式分派。
  * 供画布拖入上传（use-file-drop）与资产管理上传（AssetCreateDialog）共用。
  *
- * 链路按后端能力二选一（specs/storage-s3-backend.md 业务规则 6，mode 来自
+ * 链路按后端能力二选一（specs/storage/storage-s3-backend.md 业务规则 6，mode 来自
  * upload-limits 启动预热缓存）：
  * - relay（local 后端 / 缓存未就绪）：multipart 中转批次（原始路径）；
  * - direct（S3 后端）：逐文件 增量 SHA256 → upload-ticket（秒传短路）→

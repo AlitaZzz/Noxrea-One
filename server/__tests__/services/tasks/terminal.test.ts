@@ -1,5 +1,5 @@
 /**
- * 任务终态用例测试（specs/server-crud-service-boundary.md 规则 4）。
+ * 任务终态用例测试（specs/platform/server-crud-service-boundary.md 规则 4）。
  * 锁定：写库成功后才广播、守卫未命中不广播、写库异常由 safe 变体兜底，
  * 以及事件 payload 直接来自本次写入返回行（不做二次重读）。
  */

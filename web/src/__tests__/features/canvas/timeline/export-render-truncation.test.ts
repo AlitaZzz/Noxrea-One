@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 时间线导出渲染的源截断与音频分块回归（specs/canvas-timeline-node.md 10.13.1）。
+ * 时间线导出渲染的源截断与音频分块回归（specs/canvas/timeline/canvas-timeline-node.md 10.13.1）。
  *
  * 容器标称时长可能大于实际可解码时长：视频迭代器在片段区间结束前耗尽、或音频
  * 解码未覆盖片段出点时，必须按「源截断」阻断，不得静默渲染黑帧或产出缺尾静音。

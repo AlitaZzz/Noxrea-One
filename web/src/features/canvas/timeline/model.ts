@@ -1,9 +1,9 @@
 /**
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
- * 设计口径见 `specs/canvas-timeline-frame-rate.md`、`specs/canvas-timeline-preview-editing.md`、
- * `specs/canvas-timeline-clip-speed.md`（v8）、`specs/canvas-timeline-text-track.md`（v9）
- * 与 `specs/canvas-timeline-blend-mode.md`：
+ * 设计口径见 `specs/canvas/timeline/canvas-timeline-frame-rate.md`、`specs/canvas/timeline/canvas-timeline-preview-editing.md`、
+ * `specs/canvas/timeline/canvas-timeline-clip-speed.md`（v8）、`specs/canvas/timeline/canvas-timeline-text-track.md`（v9）
+ * 与 `specs/canvas/timeline/canvas-timeline-blend-mode.md`：
  * - 文档版本为 v9；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
  * - 项目帧率 `fps` 只决定界面/编辑量化、时间码、预览取帧与导出帧率，不是文档时间网格；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
@@ -80,7 +80,7 @@ const TICK_EPSILON = 1e-9;
 
 /**
  * 项目帧率。首版只接受 24/25/30/60/120（分母 1）；数据形态为规范化有理数，
- * 为后续 1001 系帧率保留扩展空间（`specs/canvas-timeline-frame-rate.md` 规则 1.2）。
+ * 为后续 1001 系帧率保留扩展空间（`specs/canvas/timeline/canvas-timeline-frame-rate.md` 规则 1.2）。
  */
 export type TimelineFrameRate = {
   numerator: number;

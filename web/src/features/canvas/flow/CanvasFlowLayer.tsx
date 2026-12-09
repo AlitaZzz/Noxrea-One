@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 画布流光层（specs/canvas-flow-layer.md 规则 4）。
+ * 画布流光层（specs/canvas/canvas-flow-layer.md 规则 4）。
  *
  * 在 React Flow 视口里插入一个自管 DOM 容器（节点层之前 → 连线之上、节点之下），
  * 容器内挂 canvas 与渲染循环。容器和 canvas 都由本组件直接创建、不交给 React 渲染：

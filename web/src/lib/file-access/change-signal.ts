@@ -1,5 +1,5 @@
 /**
- * 解析结果变更信号（specs/web-managed-media-hydration.md 2.1）。
+ * 解析结果变更信号（specs/media/web-managed-media-hydration.md 2.1）。
  *
  * 外部快照的订阅源：内存缓存写入/重置、持久化载入/重置、stream 形态学习与会话
  * 作用域的变化都经这里通知 React。持久化写入不单独通知——它是缓存条目的设备镜像，

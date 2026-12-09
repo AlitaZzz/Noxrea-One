@@ -1,5 +1,5 @@
 /**
- * 同步读取（specs/web-managed-media-hydration.md 2.1）。
+ * 同步读取（specs/media/web-managed-media-hydration.md 2.1）。
  *
  * `peekMediaAccess` 是不触发网络的同步读入口。本模块不保存派生结果：签名地址只
  * 存在于缓存与持久化副本这两份真相里，随各自的会话重置一起失效；快照的引用稳定性

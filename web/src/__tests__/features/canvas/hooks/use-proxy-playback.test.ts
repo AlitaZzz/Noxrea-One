@@ -1,5 +1,5 @@
 /**
- * 代理播放就绪度（specs/client-video-editing.md）：
+ * 代理播放就绪度（specs/media/client-video-editing.md）：
  * ready 只代表产物可下载，换入节点播放器并 canplay 后才解锁 scrub；
  * 浏览器解不出来时上报失败并撤回换源；同一地址重试成功要重新换源。
  */

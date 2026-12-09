@@ -4,7 +4,7 @@
  * 缩放期间尺寸帧不写受控 store：会话把每帧尺寸按 rAF 合并，直接写节点 wrapper 的
  * 行内 `width` / `height`；松手时按最终几何一次 `setNodes` 提交（同时写 `style` 与
  * `measured`），待渲染层采用新 `nodes` 后释放。活动期消费本节点的尺寸回传，
- * 避免 ResizeObserver 再写一次 store。完整规则见 specs/canvas-resize-gesture-session.md。
+ * 避免 ResizeObserver 再写一次 store。完整规则见 specs/canvas/canvas-resize-gesture-session.md。
  *
  * 非 React 模块：由 `CanvasSurface` 持有并注入 store / 历史访问器。
  * DOM 契约依赖本仓库固定的 React Flow 12.12 受控模式

@@ -1,5 +1,5 @@
 /**
- * S3 兼容提供方 profile（specs/storage-provider-portability.md 规则 1 / 4）。
+ * S3 兼容提供方 profile（specs/storage/storage-provider-portability.md 规则 1 / 4）。
  *
  * 厂商差异只在这里表达一次：profile 决定「寻址风格候选」与「已知能力基线」，
  * 启动探测再以真实结果覆盖能力位。此后业务代码只读能力位，不读 profile 名
@@ -12,7 +12,7 @@ import type { AddressingStyle } from "@server/core/metrics";
 export type StorageProvider = "minio" | "aws" | "r2" | "oss" | "cos" | "generic";
 
 /**
- * 存储能力记录（specs/storage-provider-portability.md 规则 4.1）。
+ * 存储能力记录（specs/storage/storage-provider-portability.md 规则 4.1）。
  *
  * profile 提供基线、启动探测覆盖真实值，业务只读能力位。该记录属于存储装配域；
  * metrics 侧只声明扁平的标签入参 `StorageProbeMetrics`，由 bootstrap 显式投影，

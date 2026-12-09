@@ -110,7 +110,7 @@ describe.skipIf(!ffmpegAvailable)("real FFmpeg frame capture", () => {
     await expect(runFfprobe(["-v", "error", "-select_streams", "v:0", "-of", "json", "-show_packets", "-show_entries", "packet=pts,flags", source], 30_000)).rejects.toThrow("metadata budget");
     // B-frame reordering can put presentation timestamps past the copy command's -t cutoff.
     // ffprobe 对「seek 后读至 EOF」的调用存在瞬时空结果缺陷（exit 0、空 section、无
-    // stderr，~0.3%/次，紧接重试即恢复；证据见 specs/media-processing-concurrency.md）。
+    // stderr，~0.3%/次，紧接重试即恢复；证据见 specs/media/media-processing-concurrency.md）。
     // 与生产 lastVideoFrame 的干净空结果重试同为此缺陷的兜底：判空不看 stderr，空结果重试一次。
     const refArgs = ["-v", "error", "-select_streams", "v:0", "-read_intervals", "10799%", "-show_frames", "-show_entries", "frame=best_effort_timestamp_time:format=start_time", "-of", "json", source];
     const referenceOut = (() => {

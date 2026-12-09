@@ -1,6 +1,6 @@
 /**
  * 同键请求合并：单次生成、引用计数中止、过载/失败共享与条目移除
- * （specs/media-processing-concurrency.md 业务规则 5）。
+ * （specs/media/media-processing-concurrency.md 业务规则 5）。
  */
 import { describe, expect, it, vi } from "vitest";
 

@@ -1,5 +1,5 @@
 /**
- * updateUser 头像引用账本同步（specs/storage-s3-backend.md GC 引用闭环）的真实库回归测试。
+ * updateUser 头像引用账本同步（specs/storage/storage-s3-backend.md GC 引用闭环）的真实库回归测试。
  * 锁定：设置头像入账本（avatar 来源，ref_count 同步递增）、换头像旧减新增、
  * 置空清行减引用、白名单外字段丢弃、非 avatarKey 更新不触碰账本。
  */

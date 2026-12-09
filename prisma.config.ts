@@ -1,5 +1,5 @@
 /**
- * Prisma 7 CLI 配置（specs/pglite-removal.md）。
+ * Prisma 7 CLI 配置（specs/platform/pglite-removal.md）。
  * v7 起 schema 内不再允许 datasource url，CLI（migrate dev / migrate deploy / migrate diff 等）
  * 的数据库连接统一取自此处的 datasource.url。
  *

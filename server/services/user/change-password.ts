@@ -1,8 +1,8 @@
 /**
- * 修改密码用例（specs/server-crud-service-boundary.md 第 3 节）。
+ * 修改密码用例（specs/platform/server-crud-service-boundary.md 第 3 节）。
  * 画像字段与密码在同一事务内提交：任一步失败整体回滚，避免密码已改而资料写入失败
  * 造成会话失效却返回错误；提交后覆盖鉴权快照，使新 tokenVersion 对所有请求立即生效
- * （specs/auth-request-verification.md 规则 4）。旧密码校验与哈希由 HTTP 层完成。
+ * （specs/platform/auth-request-verification.md 规则 4）。旧密码校验与哈希由 HTTP 层完成。
  */
 import { invalidateAuthSnapshot } from "@server/core/auth/snapshot";
 import { withUserWriteTx } from "@server/crud/user-write-lock";

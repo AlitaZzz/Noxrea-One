@@ -1,12 +1,12 @@
 /**
- * S3 兼容对象存储后端（specs/storage-s3-backend.md 业务规则 2/3/4/9/10；
- * 提供方差异见 specs/storage-provider-portability.md）。
+ * S3 兼容对象存储后端（specs/storage/storage-s3-backend.md 业务规则 2/3/4/9/10；
+ * 提供方差异见 specs/storage/storage-provider-portability.md）。
  * 基于 @aws-sdk/client-s3，适配 MinIO / Cloudflare R2 / 各云 S3 网关：
  * - put/get/stat/delete/list 对齐 StorageBackend 接口语义，delete 含规则 9 派生联动；
  * - 预签名 GET/PUT 支撑浏览器直连、直传与媒体工具输入；GET 的签名时间对齐到
  *   逐调用窗口（缺省 TTL/4，浏览器读路径用 `PRESIGNED_READ_WINDOW_SECONDS`）
  *   的 epoch 绝对边界，同窗口签出字节一致的 URL；URL 寿命 = TTL，窗口只决定
- *   稳定期（specs/storage-signed-direct-delivery.md 规则 4.2）；
+ *   稳定期（specs/storage/storage-signed-direct-delivery.md 规则 4.2）；
  * - 校验和策略固定 `WHEN_REQUIRED`、寻址风格由 provider profile 决定并显式传入
  *   `forcePathStyle`（不做 SDK 推断），厂商差异止于 profile 与启动探测；
  * - `storage.s3.prefix` 作为对象 key 统一前缀在内部映射，接口层 key 不含前缀。
@@ -337,7 +337,7 @@ export class S3Backend implements StorageBackend {
 
   async delete(key: string): Promise<void> {
     await this.deleteObject(key);
-    // 规则 9：派生联动覆盖四命名空间（枚举半边为接口级共享实现，specs/derived-deletion-linkage.md；
+    // 规则 9：派生联动覆盖四命名空间（枚举半边为接口级共享实现，specs/storage/derived-deletion-linkage.md；
     // 对象存储无空目录概念，逐对象删除即可）
     for (const derived of await listDerivedArtifactKeys(this, key)) {
       await this.deleteObject(derived);
@@ -387,7 +387,7 @@ export class S3Backend implements StorageBackend {
   }
 
   /**
-   * 子前缀列举能力（specs/derived-deletion-linkage.md 规则 2）：Delimiter 一层列举
+   * 子前缀列举能力（specs/storage/derived-deletion-linkage.md 规则 2）：Delimiter 一层列举
    * （CommonPrefixes，含查询前缀与尾随 /），派生删除联动的版本段发现是其唯一消费方。
    */
   async listCommonPrefixes(prefix: string): Promise<string[]> {
@@ -396,7 +396,7 @@ export class S3Backend implements StorageBackend {
 
   /**
    * 预签名 GET（浏览器读路径的长窗口与能力凭据的缺省窗口见
-   * specs/storage-signed-direct-delivery.md 规则 4.2 / 4.6）：
+   * specs/storage/storage-signed-direct-delivery.md 规则 4.2 / 4.6）：
    * 签名时间对齐到 `windowSeconds` 的 **epoch 绝对边界**——同窗口内所有实例、所有请求签出
    * 字节一致的 URL，缓存键因此稳定（浏览器 `immutable` 缓存、进程内以 URL 为键的探测缓存
    * 都依赖这一点）。`expiresIn = ttl`：URL 寿命即 TTL，实际剩余有效期落在 `[ttl - window, ttl]`。
@@ -405,7 +405,7 @@ export class S3Backend implements StorageBackend {
    * 既保持 URL 在进程内可作缓存键，又不把有效期抬到浏览器读路径的量级。
    * 浏览器读路径（描述接口）显式传 `PRESIGNED_READ_WINDOW_SECONDS`（长窗口 = 长稳定期）。
    *
-   * `response-*` 覆盖按能力位使用（specs/storage-provider-portability.md 规则 4.2）：
+   * `response-*` 覆盖按能力位使用（specs/storage/storage-provider-portability.md 规则 4.2）：
    * 端点不遵守覆盖时不带这些参数——对象自身的 Content-Type 在 PutObject 时已写入，
    * 展示无需覆盖；需要自定义附件名/缓存语义的场景由调用方改走 `stream`。
    */
@@ -487,7 +487,7 @@ export class S3Backend implements StorageBackend {
   }
 
   /**
-   * 启动探测（specs/storage-provider-portability.md 规则 3）：连通（HeadBucket）→
+   * 启动探测（specs/storage/storage-provider-portability.md 规则 3）：连通（HeadBucket）→
    * 写 → 回读字节一致 → stat → 预签名 GET 回读 → 覆盖头 → 删除探测对象。
    * 任一致命项失败即启动失败；CORS 与时钟警告只记录。
    */

@@ -68,7 +68,7 @@ async function processFile(
     }
     const hash = await computeBufferHash(buffer);
 
-    // 存储配额预检（specs/storage-user-quota.md 规则 3）：去重感知判定——内容哈希算出后携带
+    // 存储配额预检（specs/storage/storage-user-quota.md 规则 3）：去重感知判定——内容哈希算出后携带
     // dedupeHash，同 hash 既有行即幂等重添加（不产生净增占用）跳过判定，与直传秒传豁免同口径；
     // 净增内容按 file.size（multipart 真实接收字节数）判定，超限 itemError 隔离，批次不受牵连
     const quotaViolation = await findQuotaViolation(userId, file.size, { dedupeHash: hash });

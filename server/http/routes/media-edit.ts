@@ -6,7 +6,7 @@
  * 与同一套临时目录生命周期、错误映射，历史上各自复制粘贴，校验细节逐渐漂移。
  * 本工厂把这条链路收敛为单一实现，路由只声明 schema、源键取法与业务执行体。
  *
- * 归属校验：与 files 读路由共用同一解析器（ownership.ts，specs/file-access-ownership.md
+ * 归属校验：与 files 读路由共用同一解析器（ownership.ts，specs/storage/file-access-ownership.md
  * 规则 3）——源键解析不出属主（畸形/非托管命名空间）或属主非当前用户一律 403；
  * 本人派生/暂存键内嵌自身属主，放行。
  *
@@ -74,11 +74,11 @@ export interface MediaEditRouteOptions<T> {
    * 路由是否落库新的文件对象（产出类编辑）。默认 true：受「每人 20 次/分钟」的
    * 按用户限流约束——它限制的是单个用户每分钟产生的派生文件数量（存储增长），
    * CPU 保护由媒体池负责。雪碧图 / 预览代理等只产出可缓存派生产物的路由为 false，
-   * 不计数（CPU 由重型池的个人与全局限额约束，specs/media-processing-concurrency.md 规则 5）。
+   * 不计数（CPU 由重型池的个人与全局限额约束，specs/media/media-processing-concurrency.md 规则 5）。
    */
   persistsFileObject?: boolean;
   /**
-   * 源交付方式（specs/storage-s3-backend.md 规则 8 短/重操作分类）：
+   * 源交付方式（specs/storage/storage-s3-backend.md 规则 8 短/重操作分类）：
    * - "lease"(默认)：租约出本地路径——重操作（全量解码 / 转码 / 重剪辑），
    *   S3 下先整体下载到工作区，规避预签名 URL 中途过期与 HTTP seek 往返；
    * - "direct"：短操作（单帧抽帧）经源解析直接取输入，不下载不租约，
@@ -171,7 +171,7 @@ export function createMediaEditRoute<T>(opts: MediaEditRouteOptions<T>): Handler
         return failRateLimited("common.rate_limited", limitCheck.retryAfterSeconds);
       }
 
-      // 存储配额二元门槛（specs/storage-user-quota.md 规则 3）：产出类编辑将落库新对象，
+      // 存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）：产出类编辑将落库新对象，
       // 已达/超限拒绝发起新编辑；不限量配置下永不触发。派生产物类路由（false）不设门槛，
       // 超限用户的既有内容代理 / 雪碧图生成不受影响
       const quotaGate = await findQuotaGateViolation(auth.user.id);
@@ -192,7 +192,7 @@ export function createMediaEditRoute<T>(opts: MediaEditRouteOptions<T>): Handler
 
     const sourceKey = opts.resolveKey(parsed.data);
 
-    // 归属防护（specs/file-access-ownership.md 规则 3，与 files 读路由、avatarKey
+    // 归属防护（specs/storage/file-access-ownership.md 规则 3，与 files 读路由、avatarKey
     // 接受边界共用同一判定）：源键无归属（畸形/非托管命名空间，fail-closed）或
     // 属主非当前用户 → 403。本人的派生/暂存键内嵌自身属主，放行（操作自己的数据）
     if (!isKeyOwner(sourceKey, auth.user.id)) {

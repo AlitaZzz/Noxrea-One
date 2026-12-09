@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 已解析媒体元素（specs/storage-signed-direct-delivery.md 规则 3.6）：
+ * 已解析媒体元素（specs/storage/storage-signed-direct-delivery.md 规则 3.6）：
  * 解析前不渲染元素、失败时重描述一次、重试用尽进入调用方 fallback。
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";

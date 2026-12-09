@@ -1,5 +1,5 @@
 /**
- * 引导配置校验（specs/observability-baseline.md 规则 2.3）：
+ * 引导配置校验（specs/platform/observability-baseline.md 规则 2.3）：
  * 指标端点开启即必须配置 token——不允许「开了指标但没鉴权」。
  * config 模块缓存单例，逐用例 resetModules 后重新加载。
  */

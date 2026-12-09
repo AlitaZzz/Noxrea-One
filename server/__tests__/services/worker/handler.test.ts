@@ -1,5 +1,5 @@
 /**
- * 任务 job 处理器测试（specs/task-queue-bullmq.md 规则 1 分派矩阵）：
+ * 任务 job 处理器测试（specs/platform/task-queue-bullmq.md 规则 1 分派矩阵）：
  * pending 认领后按 upstreamTaskId 分派、processing+upstreamTaskId 直入轮询段、
  * processing+未受理的租约新鲜跳过 / in_flight 过期判 submission_uncertain /
  * not_sent 过期接管重提 / 预算耗尽判失败、终态 no-op。

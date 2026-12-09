@@ -3,7 +3,7 @@
  * `audio.key` / `video.key` 且缺一即失败。
  *
  * 派生节点 data.src 的持久化值域是存储 key，响应中的 `url` 是渲染期派生
- * （specs/storage-reference-key-unification.md）；投影层是五条编辑路径
+ * （specs/storage/storage-reference-key-unification.md）；投影层是五条编辑路径
  * （音频截取/变速、视频截取/裁剪、分离音轨）的唯一分叉点，回归必须锁在这里。
  */
 import type { TFunction } from "i18next";

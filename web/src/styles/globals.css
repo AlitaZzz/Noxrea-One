@@ -654,7 +654,7 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
    容器由 CanvasFlowLayer 插入 .react-flow__viewport 内、.react-flow__nodes 之前
    （连线之上、节点之下；删除按钮自带 z-10，仍在流光之上）。canvas 的 CSS 尺寸
    等于视口尺寸，自身 transform 由渲染器逐帧抵消视口变换（视口 transform-origin
-   为 0 0）；后备缓冲按 dpr 分配，缩放不重建。见 specs/canvas-flow-layer.md */
+   为 0 0）；后备缓冲按 dpr 分配，缩放不重建。见 specs/canvas/canvas-flow-layer.md */
 .canvas-flow-layer {
   position: absolute;
   left: 0;

@@ -1,7 +1,7 @@
 /**
  * 选区级布局（纯函数，无 React / store 依赖）。
  *
- * 规则见 specs/canvas-multi-selection-layout.md 4.2–4.5：
+ * 规则见 specs/canvas/canvas-multi-selection-layout.md 4.2–4.5：
  * - 布局单元：选中的组（原子单元，成员随组移动）与选中的顶层非组节点；
  * - 成员的父组未被选中时，成员不参与布局、不计入单元；父组也被选中时去重；
  * - 单元间连线映射到所属单元，组内连线 / 自环 / 悬空端点由 collectLinks 过滤；

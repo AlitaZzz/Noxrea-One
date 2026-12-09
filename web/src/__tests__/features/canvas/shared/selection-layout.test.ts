@@ -1,6 +1,6 @@
 /**
  * 选区级布局纯函数：单元收集、单元间边映射、四种模式、中心锚定与幂等。
- * 规则见 specs/canvas-multi-selection-layout.md 4.2–4.5。
+ * 规则见 specs/canvas/canvas-multi-selection-layout.md 4.2–4.5。
  */
 import type { Edge } from "@xyflow/react";
 import { describe, expect, it } from "vitest";

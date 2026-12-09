@@ -1,5 +1,5 @@
 /**
- * 轨道时长口径（specs/client-video-editing.md）：雪碧图时长优先；雪碧图失败时
+ * 轨道时长口径（specs/media/client-video-editing.md）：雪碧图时长优先；雪碧图失败时
  * 原视频标称值不可信，必须改用代理时长；代理未知时按 0 保持面板禁用。
  */
 import { describe, expect, it } from "vitest";

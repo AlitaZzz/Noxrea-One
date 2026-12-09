@@ -1,5 +1,5 @@
 /**
- * IndexedDB 缓存的公共骨架（specs/canvas-audio-peaks-cache.md 规则 3.6）。
+ * IndexedDB 缓存的公共骨架（specs/canvas/canvas-audio-peaks-cache.md 规则 3.6）。
  *
  * 各缓存库只关心自己的库名、版本、store / index 定义与条数上限；「IndexedDB
  * 不可用或打开失败退化为无持久化」与「按索引升序淘汰最旧条目」是同一条规则，

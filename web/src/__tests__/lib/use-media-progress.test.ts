@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 播放进度逐帧跟随（specs/canvas-audio-peaks-cache.md 规则 4.5 / 5.2）。
+ * 播放进度逐帧跟随（specs/canvas/canvas-audio-peaks-cache.md 规则 4.5 / 5.2）。
  *
  * 节点波形、音频截取面板与视频编辑面板共用这份循环，锁定：
  * - 未激活或时间源未就绪（读取返回 null）不启动循环，卸载取消在途帧；

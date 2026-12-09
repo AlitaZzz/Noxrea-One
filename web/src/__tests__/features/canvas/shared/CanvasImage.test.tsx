@@ -340,7 +340,7 @@ describe("CanvasImage", () => {
   });
 });
 
-describe("CanvasImage LOD（specs/canvas-media-resolution-lod.md 规则 6）", () => {
+describe("CanvasImage LOD（specs/canvas/canvas-media-resolution-lod.md 规则 6）", () => {
   async function settled() {
     await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
   }

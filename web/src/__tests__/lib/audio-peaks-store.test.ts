@@ -1,5 +1,5 @@
 /**
- * 峰值持久层（specs/canvas-audio-peaks-cache.md 规则 3）。
+ * 峰值持久层（specs/canvas/canvas-audio-peaks-cache.md 规则 3）。
  *
  * `audio-peaks.test.ts` 把 store 整体替身化以验证服务编排；这里用 mock 的 `idb`
  * 验证 store 自身的降级边界：IDB 不可用、读写异常与形状不符的记录都必须退化为

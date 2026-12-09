@@ -1,5 +1,5 @@
 /**
- * 用户写事务入口的单进程闸门（specs/asset-write-serialization.md R1/R7）。
+ * 用户写事务入口的单进程闸门（specs/media/asset-write-serialization.md R1/R7）。
  * 锁定：同一用户的第二个写不会在第一个完成前开启事务（排队发生在连接池之外），
  * 不同用户互不排队，事务失败会释放闸门，且用户锁先于业务写获取。
  */

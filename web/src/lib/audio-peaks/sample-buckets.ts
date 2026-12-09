@@ -1,5 +1,5 @@
 /**
- * 峰值分桶（specs/canvas-audio-peaks-cache.md 规则 2A.2）。
+ * 峰值分桶（specs/canvas/canvas-audio-peaks-cache.md 规则 2A.2）。
  *
  * 桶宽固定 64 ms——与原「512 采样 @ 8kHz」等价，波形密度不变；按样本播放时间
  * 归桶而不是按采样计数，主路径可以直接在源采样率上累计（不重采样、不物化

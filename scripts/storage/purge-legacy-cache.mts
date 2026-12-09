@@ -1,6 +1,6 @@
 /**
  * 一次性清理旧版无版本 `_cache/<tier>/` 派生缓存
- * （specs/canvas-media-resolution-lod.md「部署与迁移」第 2 条）。
+ * （specs/canvas/canvas-media-resolution-lod.md「部署与迁移」第 2 条）。
  *
  * 前置条件：所有服务端实例已升级到 `_cache/v2`。本脚本只删除旧 8 档目录，
  * 不触碰 v2、海报、雪碧图、代理、临时区与源文件；幂等，可重复执行。

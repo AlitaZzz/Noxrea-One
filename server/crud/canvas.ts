@@ -70,7 +70,7 @@ export async function getProject(id: string, userId: number) {
 }
 
 /**
- * 创建空画布工程（specs/web-module-contracts.md）：只接收名称，不接收初始画布内容。
+ * 创建空画布工程（specs/web/web-module-contracts.md）：只接收名称，不接收初始画布内容。
  * 返回值不含 canvasData：创建接口只下发项目摘要所需列，画布内容由会话握手读取。
  * 空画布没有文件引用，因此不产生 file_refs 行；账本行由后续保存按 hash 按需创建。
  */
