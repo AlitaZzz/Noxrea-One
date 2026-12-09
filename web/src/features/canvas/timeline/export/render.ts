@@ -31,6 +31,10 @@ import {
 import { uploadMany } from "@/entities/asset";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "@/features/canvas/timeline/audio/audio-resampler";
 import {
+  createTimelineLimiterBuffer,
+  TimelineMasterLimiter,
+} from "@/features/canvas/timeline/audio/mastering";
+import {
   createPitchStretchEngine,
   type PitchStretchedChunk,
   type PitchStretchEngine,
@@ -713,6 +717,11 @@ async function renderAudio(
 
   const chunks = planTimelineAudioChunks(plan.duration);
   const pitchStates = new Map<string, ExportPitchState>();
+  // 主输出限幅必须跨 5s 分块保持包络状态；每块单独建压缩器会在块边界泵动。
+  const limiter = new TimelineMasterLimiter(
+    TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+    TIMELINE_EXPORT_AUDIO_CHANNELS,
+  );
   try {
     for (let index = 0; index < chunks.length; index += 1) {
       throwIfAborted(opts.signal);
@@ -727,8 +736,23 @@ async function renderAudio(
         pitchEngine,
         opts.signal,
       );
-      await audioSource.add(rendered);
+      const channels = Array.from(
+        { length: rendered.numberOfChannels },
+        (_, channel) => rendered.getChannelData(channel),
+      );
+      const limited = limiter.process(channels, rendered.length);
+      if (limited.frames > 0) {
+        await audioSource.add(
+          createTimelineLimiterBuffer(limited, TIMELINE_EXPORT_AUDIO_SAMPLE_RATE),
+        );
+      }
       opts.onProgress?.(80 + ((index + 1) / chunks.length) * 10);
+    }
+    const tail = limiter.flush();
+    if (tail.frames > 0) {
+      await audioSource.add(
+        createTimelineLimiterBuffer(tail, TIMELINE_EXPORT_AUDIO_SAMPLE_RATE),
+      );
     }
     for (const state of pitchStates.values()) disposePitchState(state);
     pitchStates.clear();

@@ -175,7 +175,7 @@
    - 图片片段 v3 `volume = 1` 迁移为 `0 dB`；
    - 轨道 `volume` 保持 0–1 不变；
    - `sourceAudioEnabled` 缺省为 `true`（不写出）；旧 v3 节点首次保存后写回 v4。
-4. 片段音量语义：视频/音频片段 `volume` 为 dB `[-60,20]`、默认 0；轨道 `volume` 仍为 `[0,1]` 线性；图片片段 `volume === 0`。混音与导出增益按 `track.volume * 10^(clip.volume/20)`，允许 `+20 dB` 与削波；轨道音量不改为 dB。
+4. 片段音量语义：视频/音频片段 `volume` 为 dB `[-60,20]`、默认 0；轨道 `volume` 仍为 `[0,1]` 线性；图片片段 `volume === 0`。混音与导出增益按 `track.volume * 10^(clip.volume/20)`，允许 `+20 dB`；主输出限幅以 `specs/timeline-audio-separation.md` §5 第 8 条为准；轨道音量不改为 dB。
 5. `sourceAudioEnabled?: boolean` 仅允许出现在「视频轨片段 + `kind === "video"` 且 `hasAudio === true`」的片段；图片片段、无音轨视频片段或音频片段携带该字段时整包拒绝。该字段是片段级状态，不改变 `sources` 或素材去重。
 6. 音频轨片段可引用 `TimelineAudibleSource`（音频源，或 `hasAudio === true`、`channels` 为 1/2 的视频源）；解析不改 `TimelineAudioSource` / `TimelineVideoSource` 本身。该能力与分离/恢复业务规则由 `specs/timeline-audio-separation.md` 定义，本节只同步数据契约。
 7. 自动建轨例外：素材箱“+”、上传与画布候选在没有同类轨道时由放置事务创建一条同类承载轨；音频分离在没有可用音频轨时追加一条音频轨。二者都只在有内容放入时创建，不创建空轨，见 §3 第 9 条；除此之外，建轨入口仍只由拖动放置提供（含可视顶部/音频行顶部/音频底部热区与 10.24 第五次修订的可视覆盖层定位插入）。

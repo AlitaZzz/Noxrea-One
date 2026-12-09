@@ -15,6 +15,7 @@ import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, type WrappedAudioBuffe
 
 import type { MediaStats } from "../frame-service/media-stats";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "./audio-resampler";
+import { createTimelineMasteringChain, type TimelineMasteringChain } from "./mastering";
 import {
   createPitchWorkletNode,
   type PitchWorkletNode,
@@ -74,6 +75,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private readonly waitTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly waitResolvers = new Set<() => void>();
   private master: GainNode | null = null;
+  private mastering: TimelineMasteringChain | null = null;
   private context: AudioContext | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private sessionId = 0;
@@ -222,6 +224,8 @@ export class TimelineAudioScheduler implements AudioScheduler {
     this.sinks.clear();
     this.master?.disconnect();
     this.master = null;
+    this.mastering?.disconnect();
+    this.mastering = null;
     this.clips = [];
     this.clipById.clear();
     this.fadeInClipIds.clear();
@@ -241,10 +245,17 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const context = this.getContext();
     if (!context) return null;
     if (this.context === context) return context;
+    // 旧 AudioContext 的图随 context 一起废弃；换 context 时先断开旧链，避免
+    // 旧 master/压缩器继续挂在已弃用的 destination 上。
+    this.master?.disconnect();
+    this.master = null;
+    this.mastering?.disconnect();
+    this.mastering = null;
     this.context = context;
+    this.mastering = createTimelineMasteringChain(context, context.destination);
     this.master = context.createGain();
     this.master.gain.value = this.masterGain;
-    this.master.connect(context.destination);
+    this.master.connect(this.mastering.input);
     return context;
   }
 

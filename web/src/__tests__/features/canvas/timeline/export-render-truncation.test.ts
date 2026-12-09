@@ -275,7 +275,13 @@ function fakeAudioBuffer(duration: number, sampleRate = 48_000, numberOfChannels
 
 class MockOfflineAudioContext {
   destination = {};
-  sampleRate = 48_000;
+  sampleRate: number;
+  private readonly bufferLength: number;
+
+  constructor(_numberOfChannels: number, length: number, sampleRate: number) {
+    this.bufferLength = length;
+    this.sampleRate = sampleRate;
+  }
 
   createGain() {
     return { gain: { value: 1 }, connect: vi.fn() };
@@ -304,7 +310,12 @@ class MockOfflineAudioContext {
   }
 
   async startRendering() {
-    return { length: 1, sampleRate: 48000, numberOfChannels: 2 };
+    // 主输出限幅会读取渲染结果，必须返回带通道数据的完整分块缓冲。
+    return new MockAudioBuffer({
+      length: this.bufferLength,
+      sampleRate: this.sampleRate,
+      numberOfChannels: 2,
+    });
   }
 }
 

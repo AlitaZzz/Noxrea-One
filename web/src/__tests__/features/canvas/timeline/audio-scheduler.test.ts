@@ -102,6 +102,16 @@ interface FakeGain {
   disconnect: ReturnType<typeof vi.fn>;
 }
 
+interface FakeCompressor {
+  threshold: { value: number };
+  knee: { value: number };
+  ratio: { value: number };
+  attack: { value: number };
+  release: { value: number };
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+}
+
 function bufferOf(rate: number, duration: number, channels = 2): FakeBuffer {
   const length = Math.round(rate * duration);
   const data = Array.from({ length: channels }, (_, channel) => {
@@ -133,9 +143,16 @@ function bufferWithLength(numberOfChannels: number, length: number, sampleRate: 
   };
 }
 
-function audioContext(): { context: AudioContext; sources: FakeSource[]; gains: FakeGain[] } {
+function audioContext(): {
+  context: AudioContext;
+  sources: FakeSource[];
+  gains: FakeGain[];
+  compressors: FakeCompressor[];
+} {
   const sources: FakeSource[] = [];
   const gains: FakeGain[] = [];
+  const compressors: FakeCompressor[] = [];
+  let masteringHeadroomCreated = false;
   const context = {
     state: "running" as AudioContextState,
     currentTime: 0,
@@ -145,6 +162,19 @@ function audioContext(): { context: AudioContext; sources: FakeSource[]; gains: 
     createBuffer: vi.fn((numberOfChannels: number, length: number, sampleRate: number) => (
       bufferWithLength(numberOfChannels, length, sampleRate)
     )),
+    createDynamicsCompressor: vi.fn(() => {
+      const compressor: FakeCompressor = {
+        threshold: { value: 0 },
+        knee: { value: 0 },
+        ratio: { value: 1 },
+        attack: { value: 0 },
+        release: { value: 0 },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      compressors.push(compressor);
+      return compressor;
+    }),
     createGain: vi.fn(() => {
       const gain = {
         gain: {
@@ -156,7 +186,13 @@ function audioContext(): { context: AudioContext; sources: FakeSource[]; gains: 
         connect: vi.fn(),
         disconnect: vi.fn(),
       };
-      gains.push(gain);
+      // master 之后、压缩器之后的第一个 GainNode 是 mastering headroom，
+      // 不属于片段增益；其余 GainNode 按片段增益断言。
+      if (compressors.length > 0 && !masteringHeadroomCreated) {
+        masteringHeadroomCreated = true;
+      } else {
+        gains.push(gain);
+      }
       return gain;
     }),
     createBufferSource: vi.fn(() => {
@@ -173,7 +209,7 @@ function audioContext(): { context: AudioContext; sources: FakeSource[]; gains: 
       return source;
     }),
   } as unknown as AudioContext;
-  return { context, sources, gains };
+  return { context, sources, gains, compressors };
 }
 
 function clip(): Parameters<TimelineAudioScheduler["prepare"]>[0][number] {
@@ -249,6 +285,28 @@ describe("TimelineAudioScheduler", () => {
       expect(gain.gain.value).toBeCloseTo(0.8, 5);
     }
     scheduler.dispose();
+  });
+
+  it("主输出串入限幅链：压缩器参数对齐 OpenCut，释放时断开", async () => {
+    const { context, gains, compressors } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([clip()]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    expect(compressors).toHaveLength(1);
+    const compressor = compressors[0]!;
+    expect(compressor.threshold.value).toBe(-1);
+    expect(compressor.knee.value).toBe(0);
+    expect(compressor.ratio.value).toBe(20);
+    expect(compressor.attack.value).toBe(0.001);
+    expect(compressor.release.value).toBe(0.12);
+    // master（gains[0]）接入压缩器，压缩器接出 headroom
+    expect(compressor.connect).toHaveBeenCalledTimes(1);
+    expect(gains[0]!.connect).toHaveBeenCalledWith(compressor);
+
+    scheduler.dispose();
+    expect(compressor.disconnect).toHaveBeenCalledTimes(1);
   });
 
   it("静音/音量变化只更新在途节点，不重建或停止排程", async () => {
