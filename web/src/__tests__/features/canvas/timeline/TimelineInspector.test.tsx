@@ -12,12 +12,15 @@ import {
 import {
   createEmptyTimelineData,
   createTimelineClipTransform,
+  createTimelineTextStyle,
   type TimelineAudioClip,
   type TimelineAudioSource,
   type TimelineAudioTrack,
   type TimelineClipTransform,
   type TimelineImageSource,
   type TimelineNodeData,
+  type TimelineTextClip,
+  type TimelineTextTrack,
   type TimelineVideoSource,
   type TimelineVideoTrack,
   type TimelineVisualClip,
@@ -91,6 +94,24 @@ function audioTrack(clips: TimelineAudioClip[], id = "t-audio"): TimelineAudioTr
   return { id, kind: "audio", volume: 1, muted: false, clips };
 }
 
+function textTrack(clips: TimelineTextClip[], id = "t-text"): TimelineTextTrack {
+  return { id, kind: "text", hidden: false, clips };
+}
+
+function textClipFixture(overrides: Partial<TimelineTextClip> = {}): TimelineTextClip {
+  return {
+    id: "tc1",
+    start: 0,
+    duration: 2,
+    text: "标题",
+    style: createTimelineTextStyle(1080),
+    transform: createTimelineClipTransform(),
+    opacity: 1,
+    blendMode: "normal",
+    ...overrides,
+  };
+}
+
 function timelineData(
   sources: TimelineNodeData["sources"],
   tracks: TimelineNodeData["tracks"],
@@ -126,6 +147,7 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     onSetTextContent: vi.fn(),
     onSetTextStyle: vi.fn(),
     onSetTextRangeStyle: vi.fn(),
+    onSetTextBoxWidth: vi.fn(),
     onSetClipRetime: vi.fn(),
     ...overrides,
   };
@@ -1283,5 +1305,63 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
     expect(screen.queryByRole("slider", { name: "片段音量" })).toBeNull();
     expect(screen.queryByText("入点")).toBeNull();
     expect(screen.queryByText("出点")).toBeNull();
+  });
+});
+
+describe("TimelineInspector 文本盒宽", () => {
+  function renderTextClip(
+    clip: TimelineTextClip,
+    overrides: Partial<TimelineInspectorProps> = {},
+  ) {
+    const track = textTrack([clip]);
+    const onSetTextBoxWidth = vi.fn();
+    const view = renderInspector({
+      data: timelineData([], [track]),
+      selection: [{ trackId: track.id, clipId: clip.id }],
+      selectedTrackId: track.id,
+      onSetTextBoxWidth,
+      ...overrides,
+    });
+    return { ...view, track, onSetTextBoxWidth };
+  }
+
+  it("自动宽度显示占位后缀、无重置按钮，输入数值失焦提交一次", () => {
+    const { track, onSetTextBoxWidth } = renderTextClip(textClipFixture());
+
+    const input = screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(screen.getByText("自动")).toBeTruthy();
+    expect(input).toHaveAttribute("aria-valuemin", "1");
+    expect(input).toHaveAttribute("aria-valuemax", "1920");
+    expect(screen.queryByRole("button", { name: "恢复自动宽度" })).toBeNull();
+
+    fireEvent.change(input, { target: { value: "640" } });
+    expect(onSetTextBoxWidth).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(onSetTextBoxWidth).toHaveBeenCalledTimes(1);
+    expect(onSetTextBoxWidth).toHaveBeenCalledWith(track.id, "tc1", 640);
+  });
+
+  it("显式宽度显示数值与 px，重置按钮提交 null；超过文档宽时按文档宽显示", () => {
+    const { track, onSetTextBoxWidth } = renderTextClip(textClipFixture({ boxWidth: 640 }));
+    const input = screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement;
+    expect(input.value).toBe("640");
+    expect(screen.getByText("px")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复自动宽度" }));
+    expect(onSetTextBoxWidth).toHaveBeenCalledTimes(1);
+    expect(onSetTextBoxWidth).toHaveBeenCalledWith(track.id, "tc1", null);
+
+    cleanup();
+    renderTextClip(textClipFixture({ boxWidth: 5000 }));
+    expect((screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement).value)
+      .toBe("1920");
+  });
+
+  it("只读时宽度输入与重置按钮禁用", () => {
+    renderTextClip(textClipFixture({ boxWidth: 640 }), { visualEditing: "playing" });
+    expect(screen.getByRole("spinbutton", { name: "文本宽度" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "恢复自动宽度" })).toBeDisabled();
+    expect(screen.getByText("播放中片段属性只读，暂停后可编辑。")).toBeTruthy();
   });
 });

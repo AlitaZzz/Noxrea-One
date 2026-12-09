@@ -1157,7 +1157,8 @@
       "source-audio-missing": "This clip has no source audio to separate.",
       "source-audio-detached": "Source audio is already detached.",
       "source-audio-enabled": "Source audio is not detached.",
-      "source-audio-conflict": "An audio clip from the same source overlaps. Delete or move it first."
+      "source-audio-conflict": "An audio clip from the same source overlaps. Delete or move it first.",
+      "invalid-box-width": "The text box width is invalid."
     },
     "probe": {
       "descriptor": "Unable to read the media descriptor.",
@@ -1451,6 +1452,9 @@
       "defaultContent": "Text",
       "mixed": "Mixed values",
       "content": "Content",
+      "boxWidth": "Text width",
+      "boxWidthAuto": "Auto",
+      "boxWidthReset": "Reset to auto width",
       "fontFamily": "Font",
       "fontSize": "Size",
       "fontWeight": "Weight",

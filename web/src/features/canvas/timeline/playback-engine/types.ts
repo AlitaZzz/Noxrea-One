@@ -34,6 +34,8 @@ export interface TextFrameRef {
   readonly text: string;
   readonly style: TimelineTextStyle;
   readonly ranges?: readonly TimelineTextRangeStyle[];
+  /** 显式文本盒宽；缺省 = 自动。 */
+  readonly boxWidth?: number;
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
   readonly blendMode: TimelineBlendMode;

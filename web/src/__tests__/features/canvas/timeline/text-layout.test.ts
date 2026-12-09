@@ -105,11 +105,89 @@ describe("时间线文本排版", () => {
     expect(line.x).toBe((900 - 110) / 2);
   });
 
-  it("布局缓存按输入复用，清空后重新构建", () => {
+  it("显式盒宽固定居中文档的块宽并更早断行，加宽不重排", () => {
+    const style = styleOf({ fontSize: 100, lineHeight: 1 });
+    const text = "中".repeat(10);
+    const narrow = layoutTimelineText({ text, style, ...DOC, boxWidth: 600 });
+    const wider = layoutTimelineText({ text, style, ...DOC, boxWidth: 650 });
+    const narrower = layoutTimelineText({ text, style, ...DOC, boxWidth: 500 });
+
+    expect(narrow.columnWidth).toBe(600);
+    expect(narrow.lines[0]!.runs.map((run) => run.text).join("")).toBe("中".repeat(6));
+    expect(wider.columnWidth).toBe(650);
+    expect(wider.lines[0]!.runs.map((run) => run.text).join("")).toBe("中".repeat(6));
+    expect(narrower.lines[0]!.runs.map((run) => run.text).join("")).toBe("中".repeat(5));
+
+    expect(narrow.blockWidth).toBe(600);
+    expect(narrow.left).toBe(200);
+    expect(wider.blockWidth).toBe(650);
+    expect(wider.left).toBe(175);
+    expect(narrower.blockWidth).toBe(500);
+    expect(narrower.left).toBe(250);
+  });
+
+  it("自动模式贴合内容，显式盒宽不随内容收缩且内对齐在盒内计算", () => {
+    const base = styleOf({ fontSize: 100, lineHeight: 1, textAlign: "left" });
+    const auto = layoutTimelineText({ text: "abc", style: base, ...DOC });
+    const explicit = layoutTimelineText({ text: "abc", style: base, ...DOC, boxWidth: 600 });
+    expect(auto.columnWidth).toBe(900);
+    expect(auto.blockWidth).toBeCloseTo(165, 9);
+    expect(auto.left).toBeCloseTo(50, 9);
+    expect(explicit.blockWidth).toBe(600);
+    expect(explicit.left).toBe(200);
+    expect(explicit.bitmap.width).toBeGreaterThan(auto.bitmap.width);
+
+    const center = layoutTimelineText({
+      text: "abc",
+      style: { ...base, textAlign: "center" },
+      ...DOC,
+      boxWidth: 600,
+    });
+    const right = layoutTimelineText({
+      text: "abc",
+      style: { ...base, textAlign: "right" },
+      ...DOC,
+      boxWidth: 600,
+    });
+    expect(explicit.lines[0]!.x).toBe(0);
+    expect(center.lines[0]!.x).toBeCloseTo((600 - 165) / 2, 9);
+    expect(right.lines[0]!.x).toBeCloseTo(600 - 165, 9);
+  });
+
+  it("盒宽缩到字形以下时仍按盒断行，单字形溢出扩大位图而不被裁剪", () => {
+    const style = styleOf({ fontSize: 100, lineHeight: 1, textAlign: "left" });
+    const wrapped = layoutTimelineText({ text: "a".repeat(6), style, ...DOC, boxWidth: 300 });
+    expect(wrapped.lines).toHaveLength(2);
+    expect(wrapped.lines[0]!.runs.map((run) => run.text).join("")).toBe("a".repeat(5));
+    expect(wrapped.blockWidth).toBe(300);
+
+    const overflowStyle = styleOf({ fontSize: 400, lineHeight: 1, textAlign: "left" });
+    const overflow = layoutTimelineText({ text: "aa", style: overflowStyle, ...DOC, boxWidth: 100 });
+    expect(overflow.columnWidth).toBe(100);
+    // 单个字形 220px 超出 100px 盒宽：块宽扩到字形宽度，位图同步扩大。
+    expect(overflow.blockWidth).toBe(220);
+    expect(overflow.bitmap.width).toBeGreaterThanOrEqual(overflow.blockWidth);
+  });
+
+  it("有效盒宽不超过文档宽度", () => {
+    const style = styleOf({ fontSize: 100, lineHeight: 1 });
+    const layout = layoutTimelineText({ text: "abc", style, ...DOC, boxWidth: 1500 });
+    expect(layout.columnWidth).toBe(1000);
+    expect(layout.blockWidth).toBe(1000);
+    expect(layout.left).toBe(0);
+  });
+
+  it("布局缓存按输入复用，boxWidth 参与缓存键", () => {
     clearTimelineTextLayoutCache();
     const input = { text: "缓存", style: styleOf(), ...DOC };
     const first = cachedTimelineTextLayout(input);
     expect(cachedTimelineTextLayout(input)).toBe(first);
+
+    const explicit = cachedTimelineTextLayout({ ...input, boxWidth: 600 });
+    expect(explicit).not.toBe(first);
+    expect(cachedTimelineTextLayout({ ...input, boxWidth: 600 })).toBe(explicit);
+    expect(explicit.columnWidth).toBe(600);
+
     clearTimelineTextLayoutCache();
     expect(cachedTimelineTextLayout(input)).not.toBe(first);
   });

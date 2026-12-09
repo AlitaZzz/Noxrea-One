@@ -28,6 +28,8 @@ export interface TimelineTextRasterInput {
   readonly ranges?: readonly TimelineTextRangeStyle[];
   readonly documentWidth: number;
   readonly documentHeight: number;
+  /** 显式文本盒宽（文档像素）；缺省 = 自动 */
+  readonly boxWidth?: number;
 }
 
 const MAX_BITMAP_AREA = 4_000_000;
@@ -48,6 +50,7 @@ function inputKeyOf(input: TimelineTextRasterInput): string {
     input.text,
     input.style,
     input.ranges ?? [],
+    input.boxWidth ?? null,
     input.documentWidth,
     input.documentHeight,
   ]);
@@ -59,6 +62,7 @@ function cacheKeyOf(input: TimelineTextRasterInput, scale: number): string {
     input.text,
     input.style,
     input.ranges ?? [],
+    input.boxWidth ?? null,
     input.documentWidth,
     input.documentHeight,
     scale.toFixed(4),
@@ -89,6 +93,54 @@ export function disposeTimelineTextRasters(): void {
   clearTimelineTextLayoutCache();
 }
 
+function renderToCanvas(
+  layout: TimelineTextLayout,
+  scale: number,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.ceil(layout.bitmap.width * scale));
+  canvas.height = Math.max(1, Math.ceil(layout.bitmap.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.scale(scale, scale);
+  renderTimelineTextLayout(context, layout);
+  return canvas;
+}
+
+/**
+ * 盒宽拖动期间的同步位图：字体已在编辑器中加载，按当前布局立即重排并绘制。
+ * 结果进入同一位图缓存，提交后播放引擎可直接复用，避免松手回跳旧排版。
+ */
+export function rasterizeTimelineTextTransient(
+  input: TimelineTextRasterInput,
+): TimelineTextRaster | null {
+  const layout = cachedTimelineTextLayout(input);
+  const scale = rasterScaleOf(layout.bitmap.width, layout.bitmap.height);
+  const key = cacheKeyOf(input, scale);
+  const cached = cache.get(key);
+  if (cached) {
+    cache.delete(key);
+    cache.set(key, cached);
+    return cached;
+  }
+  const canvas = renderToCanvas(layout, scale);
+  if (!canvas) return null;
+  const raster: TimelineTextRaster = {
+    key,
+    bitmap: canvas,
+    rect: {
+      x: layout.bitmap.x,
+      y: layout.bitmap.y,
+      width: layout.bitmap.width,
+      height: layout.bitmap.height,
+    },
+    layout,
+  };
+  store(key, raster);
+  return raster;
+}
+
 export async function rasterizeTimelineText(
   input: TimelineTextRasterInput,
 ): Promise<TimelineTextRaster | null> {
@@ -108,14 +160,8 @@ export async function rasterizeTimelineText(
       cache.set(key, cached);
       return cached;
     }
-    if (typeof document === "undefined") return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.ceil(layout.bitmap.width * scale));
-    canvas.height = Math.max(1, Math.ceil(layout.bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.scale(scale, scale);
-    renderTimelineTextLayout(context, layout);
+    const canvas = renderToCanvas(layout, scale);
+    if (!canvas) return null;
     let bitmap: TimelineTextBitmap = canvas;
     if (typeof createImageBitmap === "function") {
       try {

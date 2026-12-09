@@ -1157,7 +1157,8 @@
       "source-audio-missing": "该片段没有可分离的原声。",
       "source-audio-detached": "该片段原声已分离。",
       "source-audio-enabled": "该片段原声未分离。",
-      "source-audio-conflict": "存在同源重叠音频片段，请先删除或移开。"
+      "source-audio-conflict": "存在同源重叠音频片段，请先删除或移开。",
+      "invalid-box-width": "文本宽度无效。"
     },
     "probe": {
       "descriptor": "无法读取媒体描述信息。",
@@ -1451,6 +1452,9 @@
       "defaultContent": "文本",
       "mixed": "混合值",
       "content": "内容",
+      "boxWidth": "文本宽度",
+      "boxWidthAuto": "自动",
+      "boxWidthReset": "恢复自动宽度",
       "fontFamily": "字体",
       "fontSize": "字号",
       "fontWeight": "字重",

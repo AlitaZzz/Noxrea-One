@@ -2813,6 +2813,19 @@ describe("可视片段混合模式", () => {
     expectValid(updated.data);
   });
 
+  it("setVisualClipProperties 拒绝给视频片段写 boxWidth", () => {
+    const { data, videoTrackId, ids } = withVisualClips(1, 10);
+    const before = visualClipsOf(data, videoTrackId)[0]!;
+    expect(setVisualClipProperties(data, [{
+      trackId: videoTrackId,
+      clipId: ids[0],
+      transform: before.transform,
+      opacity: 1,
+      blendMode: "normal",
+      boxWidth: 100,
+    }])).toEqual({ ok: false, reason: "track-kind" });
+  });
+
   it("分割后两段都继承原片段的混合模式", () => {
     const { data, videoTrackId, ids } = withVisualClips(1, 10);
     const before = visualClipsOf(data, videoTrackId)[0]!;

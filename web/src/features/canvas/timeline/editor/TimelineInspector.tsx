@@ -104,6 +104,8 @@ export interface TimelineInspectorProps {
     end: number,
     patch: Partial<TimelineTextStyle>,
   ) => void;
+  /** 设置显式文本盒宽；null 恢复自动 */
+  onSetTextBoxWidth: (trackId: string, clipId: string, boxWidth: number | null) => void;
   onSetClipRetime: (
     trackId: string,
     clipId: string,
@@ -709,6 +711,8 @@ export function TimelineInspector(props: TimelineInspectorProps) {
               defaultStyle={createTimelineTextStyle(data.height)}
               ranges={clip.ranges}
               selection={selection}
+              boxWidth={clip.boxWidth}
+              documentWidth={data.width}
               editable={visualEditingEnabled && !clipTrack.hidden}
               onCommitText={(text) =>
                 props.onSetTextContent(clipTrack.id, clip.id, text)}
@@ -716,6 +720,8 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                 props.onSetTextStyle(clipTrack.id, clip.id, style)}
               onCommitRangeStyle={(start, end, patch) =>
                 props.onSetTextRangeStyle(clipTrack.id, clip.id, start, end, patch)}
+              onCommitBoxWidth={(boxWidth) =>
+                props.onSetTextBoxWidth(clipTrack.id, clip.id, boxWidth)}
             />
             {clipTrack.hidden && (
               <p className="text-xs text-muted-foreground">

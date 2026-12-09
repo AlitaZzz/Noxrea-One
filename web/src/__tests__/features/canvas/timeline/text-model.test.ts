@@ -55,8 +55,8 @@ function parseOk(data: TimelineNodeData): TimelineNodeData {
   return parsed.data;
 }
 
-describe("时间线文本数据契约（v9）", () => {
-  it("v9 文档接受文本轨与文本片段，布局与总时长包含文本", () => {
+describe("时间线文本数据契约（v10）", () => {
+  it("v10 文档接受文本轨与文本片段，布局与总时长包含文本", () => {
     const clip = textClip({ start: 2, duration: 5 });
     const data = documentWith([
       ...createEmptyTimelineData().tracks,
@@ -80,6 +80,50 @@ describe("时间线文本数据契约（v9）", () => {
       endTick: 7 * 120_000,
     });
     expect(layout.durationTicks).toBe(7 * 120_000);
+  });
+
+  it("boxWidth 接受正有限数并原样保留，缺省不写入", () => {
+    const base = createEmptyTimelineData();
+    const withWidth = documentWith([
+      ...base.tracks,
+      textTrack([textClip({ boxWidth: 640.4 })]),
+    ]);
+    const parsed = parseOk(withWidth);
+    const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    expect(isTextClip(clip) && clip.boxWidth).toBe(640.4);
+
+    const auto = parseOk(documentWith([...base.tracks, textTrack([textClip()])]));
+    const autoClip = auto.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    expect(isTextClip(autoClip) && autoClip.boxWidth).toBeUndefined();
+  });
+
+  it("拒绝非正、非有限或非数字的 boxWidth", () => {
+    const base = createEmptyTimelineData();
+    for (const boxWidth of [0, -1, Number.POSITIVE_INFINITY, Number.NaN, "640"]) {
+      const data = documentWith([
+        ...base.tracks,
+        textTrack([{ ...textClip(), boxWidth } as unknown as TimelineTextClip]),
+      ]);
+      expect(parseTimelineData(data).ok).toBe(false);
+    }
+  });
+
+  it("v9 文档迁移为 v10，文本片段无 boxWidth；v9 携带 boxWidth 整包拒绝", () => {
+    const base = createEmptyTimelineData();
+    const v9 = {
+      ...documentWith([...base.tracks, textTrack([textClip()])]),
+      schemaVersion: 9,
+    } as unknown as TimelineNodeData;
+    const parsed = parseOk(v9);
+    expect(parsed.schemaVersion).toBe(10);
+    const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    expect(isTextClip(clip) && clip.boxWidth).toBeUndefined();
+
+    const v9WithWidth = {
+      ...documentWith([...base.tracks, textTrack([textClip({ boxWidth: 480 })])]),
+      schemaVersion: 9,
+    } as unknown as TimelineNodeData;
+    expect(parseTimelineData(v9WithWidth).ok).toBe(false);
   });
 
   it("文本轨隐藏状态参与解析与隐藏判断", () => {

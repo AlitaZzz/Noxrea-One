@@ -10,8 +10,13 @@ import {
   timelineLayout,
   type TimelineNodeData,
   type TimelineTextClipLayout,
+  type TimelineTextRangeStyle,
+  type TimelineTextStyle,
 } from "@/features/canvas/timeline/model";
-import { cachedTimelineTextLayout } from "@/features/canvas/timeline/text/text-layout";
+import {
+  cachedTimelineTextLayout,
+  timelineTextHorizontalInset,
+} from "@/features/canvas/timeline/text/text-layout";
 
 import { type PreviewQuad,transformedQuad } from "./geometry";
 import type { PreviewTransformTarget } from "./targets";
@@ -20,6 +25,14 @@ export interface PreviewTextTarget extends PreviewTransformTarget {
   readonly layout: ReturnType<typeof cachedTimelineTextLayout>;
   /** 位图矩形经变换后的文档坐标四边形 */
   readonly quad: PreviewQuad;
+  /** 当前显式盒宽；undefined = 自动。 */
+  readonly boxWidth?: number;
+  /** 自动 → 显式时使用的初始盒宽：最长行 + 两侧背景/描边安全量。 */
+  readonly autoBoxWidth: number;
+  /** 盒宽拖动时按新宽度同步重排/栅格化所需的原始输入。 */
+  readonly text: string;
+  readonly style: TimelineTextStyle;
+  readonly ranges?: readonly TimelineTextRangeStyle[];
 }
 
 /** 文本目标与视频目标共用变换手势；类型守卫用于命中后区分双击编辑目标。 */
@@ -35,6 +48,7 @@ function targetOf(data: TimelineNodeData, layout: TimelineTextClipLayout): Previ
     text: clip.text,
     style: clip.style,
     ...(clip.ranges ? { ranges: clip.ranges } : {}),
+    ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
     documentWidth: data.width,
     documentHeight: data.height,
   });
@@ -49,6 +63,12 @@ function targetOf(data: TimelineNodeData, layout: TimelineTextClipLayout): Previ
     blendMode: clip.blendMode,
     layout: textLayout,
     quad: transformedQuad(textLayout.bitmap, clip.transform),
+    ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
+    autoBoxWidth:
+      textLayout.contentWidth + timelineTextHorizontalInset(clip.style) * 2,
+    text: clip.text,
+    style: clip.style,
+    ...(clip.ranges ? { ranges: clip.ranges } : {}),
   };
 }
 

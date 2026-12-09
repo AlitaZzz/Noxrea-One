@@ -2,9 +2,9 @@
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
  * 设计口径见 `specs/canvas/timeline/canvas-timeline-frame-rate.md`、`specs/canvas/timeline/canvas-timeline-preview-editing.md`、
- * `specs/canvas/timeline/canvas-timeline-clip-speed.md`（v8）、`specs/canvas/timeline/canvas-timeline-text-track.md`（v9）
+ * `specs/canvas/timeline/canvas-timeline-clip-speed.md`（v8）、`specs/canvas/timeline/canvas-timeline-text-track.md`（v10）
  * 与 `specs/canvas/timeline/canvas-timeline-blend-mode.md`：
- * - 文档版本为 v9；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
+ * - 文档版本为 v10；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
  * - 项目帧率 `fps` 只决定界面/编辑量化、时间码、预览取帧与导出帧率，不是文档时间网格；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
@@ -27,8 +27,9 @@ import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
 
-export const TIMELINE_SCHEMA_VERSION = 9 as const;
-/** 只用于读取旧文档；v8/v7/v6 迁移后所有调用方只处理 v9。 */
+export const TIMELINE_SCHEMA_VERSION = 10 as const;
+/** 只用于读取旧文档；v9/v8/v7/v6 迁移后所有调用方只处理 v10。 */
+const TIMELINE_SCHEMA_VERSION_V9 = 9 as const;
 const TIMELINE_SCHEMA_VERSION_V8 = 8 as const;
 const TIMELINE_SCHEMA_VERSION_V7 = 7 as const;
 const TIMELINE_SCHEMA_VERSION_V6 = 6 as const;
@@ -59,6 +60,7 @@ export const TIMELINE_TEXT_MAX_CODE_POINTS = 10_000;
 export const TIMELINE_TEXT_MAX_BYTES = 64 * 1024;
 /** 时间线默认字体：固定为非中文无衬线 `inter`（时间线文本 Spec 第 4 节第 8 条）。 */
 export const DEFAULT_TIMELINE_TEXT_FONT_FAMILY: FontFamily = "inter";
+export const TIMELINE_TEXT_BOX_WIDTH_MIN = 1;
 export const TIMELINE_TEXT_FONT_SIZE_MIN = 8;
 export const TIMELINE_TEXT_FONT_SIZE_MAX = 1024;
 export const TIMELINE_TEXT_LINE_HEIGHT_MIN = 0.5;
@@ -352,6 +354,8 @@ export type TimelineTextClip = {
   text: string;
   style: TimelineTextStyle;
   ranges?: TimelineTextRangeStyle[];
+  /** 显式文本盒宽度（文档像素）；缺省 = 自动（文档宽 90% + 贴合内容）。 */
+  boxWidth?: number;
   transform: TimelineClipTransform;
   opacity: number;
   blendMode: TimelineBlendMode;
@@ -1189,6 +1193,8 @@ interface TimelineParseTimeRules {
   allowRetime: boolean;
   /** 该版本文档是否允许文本轨；v8 及更早不识别 `kind: "text"` */
   allowText: boolean;
+  /** 该版本文档是否允许文本片段 `boxWidth`；v9 及更早不识别该字段 */
+  allowTextBoxWidth: boolean;
 }
 
 const V6_TICKS_PER_FRAME = TIMELINE_TICKS_PER_SECOND / 30;
@@ -1200,6 +1206,7 @@ const TIMELINE_V7_TIME_RULES: TimelineParseTimeRules = {
     Math.floor(duration * TIMELINE_TICKS_PER_SECOND + TICK_EPSILON * TIMELINE_TICKS_PER_SECOND),
   allowRetime: false,
   allowText: false,
+  allowTextBoxWidth: false,
 };
 
 const TIMELINE_V8_TIME_RULES: TimelineParseTimeRules = {
@@ -1212,6 +1219,11 @@ const TIMELINE_V9_TIME_RULES: TimelineParseTimeRules = {
   allowText: true,
 };
 
+const TIMELINE_V10_TIME_RULES: TimelineParseTimeRules = {
+  ...TIMELINE_V9_TIME_RULES,
+  allowTextBoxWidth: true,
+};
+
 const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
   tickOf: (seconds) => {
     const frames = seconds * 30;
@@ -1222,6 +1234,7 @@ const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
   sourceOutTick: (duration) => Math.floor(duration * 30 + TICK_EPSILON) * V6_TICKS_PER_FRAME,
   allowRetime: false,
   allowText: false,
+  allowTextBoxWidth: false,
 };
 
 /** 解析 v8 `retime`：存在则必须是对象，rate 合法且 maintainPitch 若存在必须是布尔；
@@ -1466,6 +1479,7 @@ const TEXT_CLIP_KEYS = new Set([
   "text",
   "style",
   "ranges",
+  "boxWidth",
   "transform",
   "opacity",
   "blendMode",
@@ -1642,8 +1656,14 @@ function parseTextClip(
   value: unknown,
   ctx: { ids: Set<string> },
   minDurationTicks: number,
+  rules: TimelineParseTimeRules,
 ): TimelineTextClip | null {
   if (!isRecord(value) || !hasOnlyKeys(value, [...TEXT_CLIP_KEYS])) return null;
+  const boxWidth = value.boxWidth;
+  if (boxWidth !== undefined) {
+    if (!rules.allowTextBoxWidth) return null;
+    if (typeof boxWidth !== "number" || !Number.isFinite(boxWidth) || boxWidth <= 0) return null;
+  }
   const id = value.id;
   if (!isId(id) || ctx.ids.has(id)) return null;
 
@@ -1684,6 +1704,7 @@ function parseTextClip(
     text,
     style,
     ...(ranges && ranges.length > 0 ? { ranges } : {}),
+    ...(boxWidth !== undefined ? { boxWidth: boxWidth as number } : {}),
     transform,
     opacity,
     blendMode,
@@ -1706,13 +1727,14 @@ function parseTextTrack(
   name: string | undefined,
   ctx: { ids: Set<string> },
   minDurationTicks: number,
+  rules: TimelineParseTimeRules,
 ): TimelineTextTrack | null {
   if (!hasOnlyKeys(value, ["id", "name", "kind", "hidden", "clips"])) return null;
   if (typeof value.hidden !== "boolean") return null;
   if (!Array.isArray(value.clips)) return null;
   const clips: TimelineTextClip[] = [];
   for (const rawClip of value.clips) {
-    const clip = parseTextClip(rawClip, ctx, minDurationTicks);
+    const clip = parseTextClip(rawClip, ctx, minDurationTicks, rules);
     if (!clip) return null;
     clips.push(clip);
   }
@@ -1743,7 +1765,7 @@ function parseTrack(
   // 若轨道 ID 到片段解析后才加入，片段就能复用自己轨道的 ID（规则 2.2）。
   ctx.ids.add(id);
   if (value.kind === "text") {
-    return parseTextTrack(value, id, name, ctx, minTextDurationTicks);
+    return parseTextTrack(value, id, name, ctx, minTextDurationTicks, rules);
   }
 
   const role: "primary" | "overlay" | undefined =
@@ -1847,20 +1869,30 @@ function parseTimelineDocument(
 /**
  * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
  * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
- * v9 是唯一写出版本；v8/v7/v6 文档迁移为 v9，v5 及更早整包拒绝。
+ * v10 是唯一写出版本；v9/v8/v7/v6 文档迁移为 v10，v5 及更早整包拒绝。
  */
 export function parseTimelineData(value: unknown): TimelineParseResult {
   if (!isRecord(value)) return { ok: false, reason: "shape" };
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V6) return migrateTimelineDataV6(value);
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V7) return migrateTimelineDataV7(value);
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V8) return migrateTimelineDataV8(value);
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V9) return migrateTimelineDataV9(value);
   if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
-  return parseTimelineDocument(value, TIMELINE_V9_TIME_RULES, fps);
+  return parseTimelineDocument(value, TIMELINE_V10_TIME_RULES, fps);
 }
 
-/** v8 -> v9：先按 v8 规则校验（不识别文本轨），再升版本重走完整 v9 校验。 */
+/** v9 -> v10：先按 v9 规则校验（不识别 boxWidth），再升版本重走完整 v10 校验。 */
+function migrateTimelineDataV9(value: Record<string, unknown>): TimelineParseResult {
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  const v9Result = parseTimelineDocument(value, TIMELINE_V9_TIME_RULES, fps);
+  if (!v9Result.ok) return v9Result;
+  return parseTimelineData({ ...v9Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
+}
+
+/** v8 -> v9 -> v10：先按 v8 规则校验（不识别文本轨），再升版本重走完整 v10 校验。 */
 function migrateTimelineDataV8(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };

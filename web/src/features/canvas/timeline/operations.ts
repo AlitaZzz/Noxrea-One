@@ -38,6 +38,7 @@ import {
   TIMELINE_DEFAULT_IMAGE_DURATION,
   TIMELINE_DEFAULT_TEXT_DURATION,
   TIMELINE_MAX_CLIPS,
+  TIMELINE_TEXT_BOX_WIDTH_MIN,
   TIMELINE_TICKS_PER_SECOND,
   type TimelineAnyClip,
   type TimelineAudioClip,
@@ -68,6 +69,7 @@ import {
   trackClipLayouts,
 } from "./model";
 import { type ProbedSource, probedSourceVisualSize } from "./source-probe";
+import { cachedTimelineTextLayout } from "./text/text-layout";
 
 export type TimelineEditError =
   | "source-missing"
@@ -85,7 +87,8 @@ export type TimelineEditError =
   | "source-audio-conflict"
   | "text-empty"
   | "text-too-long"
-  | "invalid-ranges";
+  | "invalid-ranges"
+  | "invalid-box-width";
 
 export type TimelineEditResult<T = { data: TimelineNodeData }> =
   | ({ ok: true } & T)
@@ -952,11 +955,14 @@ export interface TimelineVisualClipUpdate {
   transform: TimelineClipTransform;
   opacity: number;
   blendMode: TimelineBlendMode;
+  /** 文本片段盒宽：number 写显式值，null 恢复自动，undefined 不修改。 */
+  boxWidth?: number | null;
 }
 
 /**
- * 批量写入可视片段的变换、不透明度与混合模式（预览手势、多选拖移与检查器共用）。
- * 任一引用失效即整批失败；写入前统一钳制/归一化，确保草稿永远满足解析器约束。
+ * 批量写入可视片段的变换、不透明度与混合模式（预览手势、多选拖移与检查器共用）；
+ * 文本片段还可同时写入/移除显式盒宽。任一引用失效即整批失败；写入前统一
+ * 钳制/归一化，确保草稿永远满足解析器约束。
  */
 export function setVisualClipProperties(
   data: TimelineNodeData,
@@ -968,6 +974,15 @@ export function setVisualClipProperties(
     const track = trackById(data, update.trackId);
     if (!track || (track.kind !== "video" && track.kind !== "text")) return fail("track-missing");
     if (!track.clips.some((clip) => clip.id === update.clipId)) return fail("track-missing");
+    if (update.boxWidth !== undefined) {
+      if (track.kind !== "text") return fail("track-kind");
+      if (
+        update.boxWidth !== null &&
+        (!Number.isFinite(update.boxWidth) || update.boxWidth <= 0)
+      ) {
+        return fail("invalid-box-width");
+      }
+    }
     const clips = byTrack.get(update.trackId) ?? new Map<string, TimelineVisualClipUpdate>();
     clips.set(update.clipId, update);
     byTrack.set(update.trackId, clips);
@@ -980,7 +995,7 @@ export function setVisualClipProperties(
         if (track.kind !== "video" && track.kind !== "text") return track;
         const clips = byTrack.get(track.id);
         if (!clips) return track;
-        const updateClip = <T extends TimelineVisualClip | TimelineTextClip>(clip: T): T => {
+        const updateVisualClip = (clip: TimelineVisualClip): TimelineVisualClip => {
           const update = clips.get(clip.id);
           if (!update) return clip;
           return {
@@ -990,9 +1005,29 @@ export function setVisualClipProperties(
             blendMode: update.blendMode,
           };
         };
+        const updateTextClip = (clip: TimelineTextClip): TimelineTextClip => {
+          const update = clips.get(clip.id);
+          if (!update) return clip;
+          const next: TimelineTextClip = {
+            ...clip,
+            transform: clampTimelineClipTransform(update.transform),
+            opacity: clamp(update.opacity, 0, 1),
+            blendMode: update.blendMode,
+          };
+          if (update.boxWidth === null) {
+            delete next.boxWidth;
+          } else if (update.boxWidth !== undefined) {
+            next.boxWidth = clamp(
+              Math.round(update.boxWidth),
+              TIMELINE_TEXT_BOX_WIDTH_MIN,
+              data.width,
+            );
+          }
+          return next;
+        };
         return track.kind === "text"
-          ? { ...track, clips: track.clips.map(updateClip) }
-          : { ...track, clips: track.clips.map(updateClip) };
+          ? { ...track, clips: track.clips.map(updateTextClip) }
+          : { ...track, clips: track.clips.map(updateVisualClip) };
       }),
     },
   };
@@ -1538,6 +1573,50 @@ export function setTextRangeStyle(
     return updated;
   });
   return next ? { ok: true, data: next } : fail("track-missing");
+}
+
+/**
+ * 设置或清除文本片段的显式盒宽（检查器与预览手柄共用同一字段/历史语义）。
+ * 自动 ↔ 显式切换以切换前的文本块中心为盒中心，必要时补偿 `transform.positionX`；
+ * 盒宽写入与补偿在同一次提交中完成。
+ */
+export function setTextBoxWidth(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  boxWidth: number | null,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "text") return fail("track-missing");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return fail("track-missing");
+  if (boxWidth !== null && (!Number.isFinite(boxWidth) || boxWidth <= 0)) {
+    return fail("invalid-box-width");
+  }
+  const nextBoxWidth = boxWidth === null
+    ? null
+    : clamp(Math.round(boxWidth), TIMELINE_TEXT_BOX_WIDTH_MIN, data.width);
+  const layoutOf = (width: number | undefined) => cachedTimelineTextLayout({
+    text: clip.text,
+    style: clip.style,
+    ...(clip.ranges ? { ranges: clip.ranges } : {}),
+    ...(width !== undefined ? { boxWidth: width } : {}),
+    documentWidth: data.width,
+    documentHeight: data.height,
+  });
+  const current = layoutOf(clip.boxWidth);
+  const next = layoutOf(nextBoxWidth ?? undefined);
+  const positionX = clip.transform.positionX
+    + (current.bitmap.x + current.bitmap.width / 2)
+    - (next.bitmap.x + next.bitmap.width / 2);
+  return setVisualClipProperties(data, [{
+    trackId,
+    clipId,
+    transform: { ...clip.transform, positionX },
+    opacity: clip.opacity,
+    blendMode: clip.blendMode,
+    boxWidth: nextBoxWidth,
+  }]);
 }
 
 /** 区间替换/删除后重定位 ranges：公共前缀外的替换区按边界规则平移或裁剪。 */

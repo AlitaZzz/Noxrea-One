@@ -440,6 +440,7 @@ function drawTextLayer(
     text: clip.text,
     style: clip.style,
     ...(clip.ranges ? { ranges: clip.ranges } : {}),
+    ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
     documentWidth: plan.data.width,
     documentHeight: plan.data.height,
   });

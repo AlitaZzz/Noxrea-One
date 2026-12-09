@@ -67,6 +67,9 @@ export interface TextFieldsProps {
   ranges?: readonly TimelineTextRangeStyle[];
   /** 当前片段内的选区；null 表示无选区，提交块级样式 */
   selection: { readonly start: number; readonly end: number } | null;
+  /** 显式文本盒宽；undefined = 自动 */
+  boxWidth?: number;
+  documentWidth: number;
   editable: boolean;
   onCommitText: (text: string) => void;
   onCommitStyle: (style: TimelineTextStyle) => void;
@@ -75,6 +78,8 @@ export interface TextFieldsProps {
     end: number,
     patch: Partial<TimelineTextStyle>,
   ) => void;
+  /** number 写显式盒宽，null 恢复自动 */
+  onCommitBoxWidth: (boxWidth: number | null) => void;
 }
 
 const ALIGNS: readonly { value: TimelineTextAlign; icon: React.ReactNode }[] = [
@@ -151,10 +156,13 @@ export function TextFields({
   defaultStyle,
   ranges = [],
   selection,
+  boxWidth,
+  documentWidth,
   editable,
   onCommitText,
   onCommitStyle,
   onCommitRangeStyle,
+  onCommitBoxWidth,
 }: TextFieldsProps) {
   const { t } = useTranslation();
   const selectionStyles = selectionStylesOf(style, ranges, selection);
@@ -238,6 +246,36 @@ export function TextFields({
               event.currentTarget.blur();
             }
           }}
+        />
+      </Row>
+
+      <Row label={t("timeline.text.boxWidth")}>
+        <NumberInput
+          aria-label={t("timeline.text.boxWidth")}
+          value={boxWidth === undefined ? null : Math.min(boxWidth, documentWidth)}
+          min={1}
+          max={documentWidth}
+          step={1}
+          precision={0}
+          disabled={!editable}
+          controls={false}
+          className="h-8 [&>input]:h-8"
+          suffix={
+            boxWidth === undefined
+              ? t("timeline.text.boxWidthAuto")
+              : "px"
+          }
+          // 越界值交给提交层钳制；空值/非数值不提交，恢复自动只走重置按钮。
+          validate={() => true}
+          onCommit={(value) => {
+            if (value !== null && editable) onCommitBoxWidth(value);
+          }}
+          onResetValue={() => {
+            if (editable) onCommitBoxWidth(null);
+          }}
+          isDefault={boxWidth === undefined}
+          resetLabel={t("timeline.text.boxWidthReset")}
+          onPressEnter={(event) => event.currentTarget.blur()}
         />
       </Row>
 

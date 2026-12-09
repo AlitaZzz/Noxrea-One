@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { baseRectOf } from "@/features/canvas/timeline/editor/preview-edit/geometry";
+import {
+  baseRectOf,
+  transformedQuad,
+} from "@/features/canvas/timeline/editor/preview-edit/geometry";
 import {
   beginPreviewGesture,
   type PreviewEditUpdate,
@@ -9,11 +12,20 @@ import {
   startUpdatesOf,
   updatePreviewGesture,
 } from "@/features/canvas/timeline/editor/preview-edit/gesture";
-import type { PreviewVisualTarget } from "@/features/canvas/timeline/editor/preview-edit/targets";
+import type {
+  PreviewTransformTarget,
+  PreviewVisualTarget,
+} from "@/features/canvas/timeline/editor/preview-edit/targets";
+import type { PreviewTextTarget } from "@/features/canvas/timeline/editor/preview-edit/text-targets";
 import {
   createTimelineClipTransform,
+  createTimelineTextStyle,
   type TimelineClipTransform,
 } from "@/features/canvas/timeline/model";
+import {
+  cachedTimelineTextLayout,
+  timelineTextHorizontalInset,
+} from "@/features/canvas/timeline/text/text-layout";
 
 function transformOf(overrides: Partial<TimelineClipTransform>): TimelineClipTransform {
   return { ...createTimelineClipTransform(), ...overrides };
@@ -37,9 +49,40 @@ function target(overrides: Partial<PreviewVisualTarget> = {}): PreviewVisualTarg
   };
 }
 
+function textTarget(overrides: Partial<PreviewTextTarget> = {}): PreviewTextTarget {
+  const style = overrides.style ?? { ...createTimelineTextStyle(1000), fontSize: 100, lineHeight: 1, textAlign: "left" };
+  const text = overrides.text ?? "abc";
+  const boxWidth = overrides.boxWidth;
+  const transform = overrides.transform ?? createTimelineClipTransform();
+  const layout = cachedTimelineTextLayout({
+    text,
+    style,
+    ...(boxWidth !== undefined ? { boxWidth } : {}),
+    documentWidth: 1920,
+    documentHeight: 1080,
+  });
+  return {
+    trackId: "t-text",
+    clipId: "tc-1",
+    trackIndex: 1,
+    clipIndex: 0,
+    baseRect: layout.bitmap,
+    transform,
+    opacity: 1,
+    blendMode: "normal",
+    layout,
+    quad: transformedQuad(layout.bitmap, transform),
+    ...(boxWidth !== undefined ? { boxWidth } : {}),
+    autoBoxWidth: layout.contentWidth + timelineTextHorizontalInset(style) * 2,
+    text,
+    style,
+    ...overrides,
+  };
+}
+
 function begin(overrides: {
-  primary?: PreviewVisualTarget;
-  targets?: readonly PreviewVisualTarget[];
+  primary?: PreviewTransformTarget;
+  targets?: readonly PreviewTransformTarget[];
   handle?: PreviewGestureSession["handle"];
   point?: { x: number; y: number };
   documentWidth?: number;
@@ -194,6 +237,72 @@ describe("预览编辑手势：缩放与旋转", () => {
   });
 });
 
+describe("预览编辑手势：文本盒宽", () => {
+  it("自动文本的左右手柄按中心对称调整盒宽，并以切换前块中心做一次性补偿", () => {
+    const primary = textTarget();
+    const session = begin({ primary, handle: "edge-right", point: { x: 178, y: 540 } });
+    expect(session.mode).toBe("box-width");
+    expect(session.boxStartWidth).toBe(165);
+
+    expect(updatePreviewGesture(session, { x: 228, y: 540 }, false)).toBe(true);
+    const update = session.updates[0]!;
+    expect(update.boxWidth).toBe(265);
+    const compensation = primary.baseRect.x + primary.baseRect.width / 2 - 960;
+    expect(update.transform.positionX).toBeCloseTo(compensation, 9);
+    expect(update.transform.scaleX).toBe(1);
+
+    const leftSession = begin({ primary, handle: "edge-left", point: { x: 178, y: 540 } });
+    updatePreviewGesture(leftSession, { x: 228, y: 540 }, false);
+    expect(leftSession.updates[0]!.boxWidth).toBe(65);
+  });
+
+  it("盒宽限制在 [1, 文档宽]，显式起点不做位置补偿，拖回起点撤销瞬态", () => {
+    const explicit = textTarget({ boxWidth: 600, transform: transformOf({ positionX: 30 }) });
+    const session = begin({ primary: explicit, handle: "edge-right", point: { x: 0, y: 0 } });
+    expect(session.mode).toBe("box-width");
+    expect(session.boxStartWidth).toBe(600);
+
+    updatePreviewGesture(session, { x: 25, y: 0 }, false);
+    expect(session.updates[0]!.boxWidth).toBe(650);
+    expect(session.updates[0]!.transform.positionX).toBe(30);
+
+    updatePreviewGesture(session, { x: 0, y: 0 }, false);
+    expect(session.updates).toEqual([]);
+
+    updatePreviewGesture(session, { x: -1000, y: 0 }, false);
+    expect(session.updates[0]!.boxWidth).toBe(1);
+    updatePreviewGesture(session, { x: 2000, y: 0 }, false);
+    expect(session.updates[0]!.boxWidth).toBe(1920);
+  });
+
+  it("旋转与缩放参与盒宽局部增量投影", () => {
+    const primary = textTarget({ transform: transformOf({ rotate: 90, scaleX: 2 }) });
+    const session = begin({ primary, handle: "edge-right", point: { x: 0, y: 0 } });
+    updatePreviewGesture(session, { x: 0, y: 100 }, false);
+    expect(session.updates[0]!.boxWidth).toBe(265);
+  });
+
+  it("角手柄、底边手柄与多选保持缩放语义", () => {
+    const primary = textTarget();
+    const corner = begin({ primary, handle: "corner-se", point: { x: 100, y: 100 } });
+    expect(corner.mode).toBe("scale");
+    const bottom = begin({ primary, handle: "edge-bottom", point: { x: 100, y: 100 } });
+    expect(bottom.mode).toBe("scale");
+
+    const other = target({ trackId: "t-primary", clipId: "c2", clipIndex: 1 });
+    const multi = begin({
+      primary,
+      targets: [primary, other],
+      handle: "edge-right",
+      point: { x: 100, y: 100 },
+    });
+    expect(multi.mode).toBe("scale");
+    updatePreviewGesture(multi, { x: 200, y: 100 }, false);
+    expect(multi.updates).toHaveLength(1);
+    expect("boxWidth" in multi.updates[0]!).toBe(false);
+  });
+});
+
 describe("预览编辑更新比较与起始快照", () => {
   const update: PreviewEditUpdate = {
     trackId: "t",
@@ -213,6 +322,19 @@ describe("预览编辑更新比较与起始快照", () => {
     }])).toBe(false);
     expect(previewUpdatesEqual([update], [])).toBe(false);
     expect(previewUpdatesEqual([], [])).toBe(true);
+  });
+
+  it("boxWidth 仅在定义侧参与比较，null 与缺省视为相同", () => {
+    expect(previewUpdatesEqual([{ ...update, boxWidth: 600 }], [{ ...update, boxWidth: 600 }])).toBe(true);
+    expect(previewUpdatesEqual([{ ...update, boxWidth: 600 }], [{ ...update, boxWidth: 601 }])).toBe(false);
+    expect(previewUpdatesEqual([{ ...update, boxWidth: null }], [update])).toBe(true);
+    expect(previewUpdatesEqual([update], [{ ...update, boxWidth: 600 }])).toBe(true);
+  });
+
+  it("文本目标的起始快照携带 boxWidth：自动为 null，显式为数值；视觉目标不带该字段", () => {
+    expect(startUpdatesOf([textTarget()])[0]!.boxWidth).toBeNull();
+    expect(startUpdatesOf([textTarget({ boxWidth: 600 })])[0]!.boxWidth).toBe(600);
+    expect("boxWidth" in startUpdatesOf([target()])[0]!).toBe(false);
   });
 
   it("起始快照复制变换对象，手势修改不会污染文档值", () => {

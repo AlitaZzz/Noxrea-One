@@ -80,6 +80,7 @@ import {
 import { MediaStats } from "@/features/canvas/timeline/frame-service/media-stats";
 import { MediaSessionPool } from "@/features/canvas/timeline/media-session";
 import {
+  clipById,
   compositeDuration,
   frameRateToNumber,
   hasTextClip,
@@ -120,6 +121,7 @@ import {
   setClipMuted,
   setClipRetime,
   setClipVolume,
+  setTextBoxWidth,
   setTextClipContent,
   setTextClipStyle,
   setTextRangeStyle,
@@ -156,7 +158,10 @@ import {
   probeTimelineSource,
   TimelineSourceProbeError,
 } from "@/features/canvas/timeline/source-probe";
-import { disposeTimelineTextRasters } from "@/features/canvas/timeline/text/text-rasterizer";
+import {
+  disposeTimelineTextRasters,
+  rasterizeTimelineTextTransient,
+} from "@/features/canvas/timeline/text/text-rasterizer";
 import { NODE_TYPE } from "@/lib/constants";
 import { isAbortError } from "@/lib/file-access";
 import { kindOfBlob } from "@/lib/upload-formats";
@@ -809,22 +814,26 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
             .filter((target) => target.clipId !== inlineTextClipIdRef.current)
       : [];
     const spaceScale = previewSpaceScale(rect.width, data.width);
-    const outlines = targets.map((target) => {
+    const outlineOf = (target: PreviewTransformTarget) => {
       const override = previewOverridesRef.current?.get(target.clipId);
       const transform = override?.transform ?? target.transform;
-      const geometry = geometryOfRect(target.baseRect, transform);
+      // 盒宽拖动期间使用瞬态排版位图，轮廓与手柄跟随重排后的文本块。
+      const baseRect = override?.textBox?.raster.layout.bitmap ?? target.baseRect;
+      const geometry = geometryOfRect(baseRect, transform);
       return { trackId: target.trackId, clipId: target.clipId, quad: geometry.quad };
-    });
+    };
+    const outlines = targets.map(outlineOf);
     let handles: TransformHandle[] | null = null;
     if (overlaysEnabled && targets.length === 1) {
       const target = targets[0]!;
       const override = previewOverridesRef.current?.get(target.clipId);
       const transform = override?.transform ?? target.transform;
+      const baseRect = override?.textBox?.raster.layout.bitmap ?? target.baseRect;
       const displayed = gesture !== null || displayedTransformTargets(data, playheadRef.current)
         .some((item) => item.trackId === target.trackId && item.clipId === target.clipId);
       if (displayed) {
         handles = transformHandles(
-          geometryOfRect(target.baseRect, transform),
+          geometryOfRect(baseRect, transform),
           transform,
           spaceScale,
         );
@@ -1282,10 +1291,26 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (!updatePreviewGesture(session, point, !event.shiftKey)) return;
     const overrides = new Map<string, PreviewVisualOverride>();
     for (const update of session.updates) {
+      let textBox: PreviewVisualOverride["textBox"];
+      if (update.boxWidth !== undefined && update.boxWidth !== null) {
+        const target = session.targets.find((candidate) => candidate.clipId === update.clipId);
+        if (target && isPreviewTextTarget(target)) {
+          const raster = rasterizeTimelineTextTransient({
+            text: target.text,
+            style: target.style,
+            ...(target.ranges ? { ranges: target.ranges } : {}),
+            boxWidth: update.boxWidth,
+            documentWidth: session.documentWidth,
+            documentHeight: session.documentHeight,
+          });
+          if (raster) textBox = { boxWidth: update.boxWidth, raster };
+        }
+      }
       overrides.set(update.clipId, {
         transform: update.transform,
         opacity: update.opacity,
         blendMode: update.blendMode,
+        ...(textBox ? { textBox } : {}),
       });
     }
     previewOverridesRef.current = overrides.size > 0 ? overrides : null;
@@ -3241,6 +3266,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       applyEdit((current) => setTextClipContent(current, trackId, clipId, text))}
                     onSetTextStyle={(trackId, clipId, style) =>
                       applyEdit((current) => setTextClipStyle(current, trackId, clipId, style))}
+                    onSetTextBoxWidth={(trackId, clipId, boxWidth) =>
+                      applyEdit((current) =>
+                        setTextBoxWidth(current, trackId, clipId, boxWidth))}
                     onSetTextRangeStyle={(trackId, clipId, start, end, patch) =>
                       applyEdit((current) => {
                         // 选区偏移来自就地编辑器草稿：草稿与已提交文本不同时，
@@ -3424,23 +3452,22 @@ function previewOverridesMatchDocument(
   data: TimelineNodeData,
 ): boolean {
   for (const [clipId, override] of overrides) {
-    for (const track of data.tracks) {
-      if (track.kind !== "video" && track.kind !== "text") continue;
-      const clip = track.clips.find((candidate) => candidate.id === clipId);
-      if (!clip) continue;
-      const transform: TimelineClipTransform = clip.transform;
-      if (
-        transform.positionX !== override.transform.positionX
-        || transform.positionY !== override.transform.positionY
-        || transform.scaleX !== override.transform.scaleX
-        || transform.scaleY !== override.transform.scaleY
-        || transform.rotate !== override.transform.rotate
-        || clip.opacity !== override.opacity
-        || clip.blendMode !== override.blendMode
-      ) {
-        return false;
-      }
-      break;
+    const clip = clipById(data, clipId);
+    if (!clip || !("transform" in clip)) continue;
+    const transform: TimelineClipTransform = clip.transform;
+    if (
+      transform.positionX !== override.transform.positionX
+      || transform.positionY !== override.transform.positionY
+      || transform.scaleX !== override.transform.scaleX
+      || transform.scaleY !== override.transform.scaleY
+      || transform.rotate !== override.transform.rotate
+      || clip.opacity !== override.opacity
+      || clip.blendMode !== override.blendMode
+    ) {
+      return false;
+    }
+    if (override.textBox !== undefined) {
+      if (!isTextClip(clip) || clip.boxWidth !== override.textBox.boxWidth) return false;
     }
   }
   return true;

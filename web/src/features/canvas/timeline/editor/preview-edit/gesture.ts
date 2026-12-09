@@ -24,8 +24,10 @@ import {
   type TransformHandleKind,
 } from "./geometry";
 import type { PreviewTransformTarget } from "./targets";
+import { isPreviewTextTarget } from "./text-targets";
 
-export type PreviewGestureMode = "pending" | "move" | "scale" | "rotate";
+export type PreviewGestureMode = "pending" | "move" | "scale" | "rotate" | "box-width";
+const DEG = Math.PI / 180;
 
 export interface PreviewGuide {
   readonly axis: "x" | "y";
@@ -38,6 +40,8 @@ export interface PreviewEditUpdate {
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
   readonly blendMode: TimelineBlendMode;
+  /** 文本盒宽：number 写显式值，null 恢复自动，undefined 不修改。 */
+  readonly boxWidth?: number | null;
 }
 
 export interface PreviewGestureSession {
@@ -54,6 +58,10 @@ export interface PreviewGestureSession {
   readonly center: PreviewPoint;
   readonly startAngle: number;
   readonly handle: TransformHandleKind | null;
+  /** 盒宽手势：起拖时的显式盒宽、自动↔显式的锚点补偿与最近一次宽度。 */
+  readonly boxStartWidth: number;
+  readonly boxCompensationX: number;
+  boxWidth: number;
   mode: PreviewGestureMode;
   moved: boolean;
   updates: readonly PreviewEditUpdate[];
@@ -77,6 +85,17 @@ export const PREVIEW_DRAG_THRESHOLD_DOCUMENT_PX = 0.5;
 export function beginPreviewGesture(input: PreviewGestureInput): PreviewGestureSession {
   const baseRect = input.primary.baseRect;
   const geometry = geometryOfRect(baseRect, input.primary.transform);
+  const textBox = input.targets.length === 1 && isPreviewTextTarget(input.primary)
+    ? input.primary
+    : null;
+  const boxMode = textBox !== null
+    && (input.handle === "edge-left" || input.handle === "edge-right");
+  const boxStartWidth = boxMode && textBox
+    ? Math.min(
+      input.documentWidth,
+      Math.max(1, Math.round(textBox.boxWidth ?? textBox.autoBoxWidth)),
+    )
+    : 0;
   return {
     pointerId: input.pointerId,
     spaceScale: input.spaceScale,
@@ -91,9 +110,17 @@ export function beginPreviewGesture(input: PreviewGestureInput): PreviewGestureS
     center: geometry.center,
     startAngle: angleOf(input.point, geometry.center),
     handle: input.handle,
-    mode: input.handle === null
-      ? "pending"
-      : input.handle === "rotate" ? "rotate" : "scale",
+    boxStartWidth,
+    // 自动 → 显式：以切换前的文本块中心为盒中心；显式状态中心已在文档中心。
+    boxCompensationX: boxMode && textBox && textBox.boxWidth === undefined
+      ? baseRect.x + baseRect.width / 2 - input.documentWidth / 2
+      : 0,
+    boxWidth: boxStartWidth,
+    mode: boxMode
+      ? "box-width"
+      : input.handle === null
+        ? "pending"
+        : input.handle === "rotate" ? "rotate" : "scale",
     moved: false,
     updates: [],
     guides: [],
@@ -176,6 +203,40 @@ export function updatePreviewGesture(
     return true;
   }
 
+  if (session.mode === "box-width") {
+    const radians = session.startTransform.rotate * DEG;
+    const dx = point.x - session.startPoint.x;
+    const dy = point.y - session.startPoint.y;
+    const localDelta = (dx * Math.cos(radians) + dy * Math.sin(radians))
+      / Math.max(session.startTransform.scaleX, 1e-9);
+    const direction = session.handle === "edge-right" ? 1 : -1;
+    const width = Math.min(
+      session.documentWidth,
+      Math.max(1, Math.round(session.boxStartWidth + direction * 2 * localDelta)),
+    );
+    if (width === session.boxWidth) return false;
+    session.boxWidth = width;
+    if (width === session.boxStartWidth) {
+      // 拖回起始宽度：撤销瞬态盒宽，松手不产生历史。
+      session.updates = [];
+      session.guides = [];
+      return true;
+    }
+    session.updates = [{
+      trackId: session.primary.trackId,
+      clipId: session.primary.clipId,
+      opacity: session.startOpacity,
+      blendMode: session.primary.blendMode,
+      transform: clampTimelineClipTransform({
+        ...session.startTransform,
+        positionX: session.startTransform.positionX + session.boxCompensationX,
+      }),
+      boxWidth: width,
+    }];
+    session.guides = [];
+    return true;
+  }
+
   if (session.mode === "rotate") {
     session.updates = [{
       trackId: session.primary.trackId,
@@ -243,6 +304,9 @@ export function previewUpdatesEqual(
     const b = right[index]!;
     if (a.trackId !== b.trackId || a.clipId !== b.clipId) return false;
     if (a.opacity !== b.opacity || a.blendMode !== b.blendMode) return false;
+    if (a.boxWidth !== undefined && (a.boxWidth ?? null) !== (b.boxWidth ?? null)) {
+      return false;
+    }
     const ta = a.transform;
     const tb = b.transform;
     if (
@@ -267,5 +331,6 @@ export function startUpdatesOf(
     transform: { ...target.transform },
     opacity: target.opacity,
     blendMode: target.blendMode,
+    ...(isPreviewTextTarget(target) ? { boxWidth: target.boxWidth ?? null } : {}),
   }));
 }

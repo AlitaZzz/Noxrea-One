@@ -728,6 +728,7 @@ export class PlaybackEngine {
         text: ref.text,
         style: ref.style,
         ...(ref.ranges ? { ranges: ref.ranges } : {}),
+        ...(ref.boxWidth !== undefined ? { boxWidth: ref.boxWidth } : {}),
         documentWidth: ref.documentWidth,
         documentHeight: ref.documentHeight,
       });

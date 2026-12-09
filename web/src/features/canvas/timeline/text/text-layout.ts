@@ -29,9 +29,11 @@ export interface TimelineTextLine {
 }
 
 export interface TimelineTextLayout {
-  /** 可用列宽（文档宽 90%） */
+  /** 有效盒宽：自动 = 文档宽 90%；显式 = min(boxWidth, 文档宽) */
   readonly columnWidth: number;
-  /** 文本块内容宽度（最长行） */
+  /** 最长行内容宽度（不含盒宽外侧留白） */
+  readonly contentWidth: number;
+  /** 文本块宽度：自动 = 贴合内容；显式 = 有效盒宽（内容溢出时取内容宽度） */
   readonly blockWidth: number;
   readonly contentHeight: number;
   /** 位图四周留白（背景/描边/阴影） */
@@ -53,6 +55,23 @@ export interface TimelineTextLayoutInput {
   readonly ranges?: readonly TimelineTextRangeStyle[];
   readonly documentWidth: number;
   readonly documentHeight: number;
+  /** 显式文本盒宽（文档像素）；缺省 = 自动 */
+  readonly boxWidth?: number;
+}
+
+/** 背景内边距与描边在盒宽内占用的单侧安全量。 */
+export function timelineTextHorizontalInset(style: TimelineTextStyle): number {
+  return Math.max(0, style.backgroundPaddingX + style.strokeWidth * 2);
+}
+
+/** 有效盒宽：显式值不超过文档宽度，缺省为文档宽度 90%。 */
+export function timelineTextEffectiveBoxWidth(
+  documentWidth: number,
+  boxWidth: number | undefined,
+): number {
+  return boxWidth === undefined
+    ? Math.max(1, documentWidth * 0.9)
+    : Math.max(1, Math.min(boxWidth, documentWidth));
 }
 
 const CJK_RANGES: readonly (readonly [number, number])[] = [
@@ -304,13 +323,11 @@ function emptyLineHeight(style: TimelineTextStyle): number {
  */
 export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineTextLayout {
   const measurer = createMeasurer();
-  const { text, style, documentWidth, documentHeight } = input;
+  const { text, style, documentWidth, documentHeight, boxWidth } = input;
   const ranges = input.ranges ?? [];
-  const columnWidth = Math.max(1, documentWidth * 0.9);
-  const horizontalInset = Math.max(
-    0,
-    style.backgroundPaddingX + style.strokeWidth * 2,
-  );
+  const explicit = boxWidth !== undefined;
+  const columnWidth = timelineTextEffectiveBoxWidth(documentWidth, boxWidth);
+  const horizontalInset = timelineTextHorizontalInset(style);
   const maxLineWidth = Math.max(1, columnWidth - horizontalInset * 2);
 
   const lines: TimelineTextLine[] = [];
@@ -397,7 +414,7 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
   const visible = lines.filter((line) => line.width > 0);
   const minX = visible.length > 0 ? Math.min(...visible.map((line) => line.x)) : 0;
   const maxX = visible.length > 0 ? Math.max(...visible.map((line) => line.x + line.width)) : 0;
-  const blockWidth = Math.max(0, maxX - minX);
+  const contentWidth = Math.max(0, maxX - minX);
   // 位图留白必须同时容纳背景内边距与其偏移、描边外扩与阴影；
   // 只取两项的较大值会让「内边距 + 同向偏移」的背景被位图裁掉。
   const margin = Math.max(
@@ -410,29 +427,43 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
   );
   // 安全内缩后的文本列仍以文档中心对齐；左/右对齐与就地编辑框共用这一列。
   const columnLeft = (documentWidth - maxLineWidth) / 2;
+  let blockLeft: number;
+  let blockWidth: number;
+  if (explicit) {
+    // 显式盒宽：文本块与位图固定为盒宽，不随最长行收缩；只有单字形溢出时
+    // 才扩大位图边界，保证不按盒裁剪（Spec 异常与边界 13）。
+    const boxLeft = (documentWidth - columnWidth) / 2;
+    const contentLeft = columnLeft + minX;
+    const contentRight = columnLeft + maxX;
+    blockLeft = Math.min(boxLeft, contentLeft);
+    blockWidth = Math.max(1, Math.max(boxLeft + columnWidth, contentRight) - blockLeft);
+  } else {
+    blockLeft = columnLeft + minX;
+    blockWidth = contentWidth;
+  }
   const verticalOffset = style.verticalAlign === "top"
     ? 0
     : style.verticalAlign === "bottom"
       ? contentHeight
       : contentHeight / 2;
   const blockTop = documentHeight / 2 - verticalOffset;
-  const left = columnLeft + minX;
   const bitmapWidth = Math.max(1, Math.ceil(blockWidth + margin * 2));
   const bitmapHeight = Math.max(1, Math.ceil(contentHeight + margin * 2));
   return {
     columnWidth,
+    contentWidth,
     blockWidth,
     contentHeight,
     margin,
-    left,
+    left: blockLeft,
     top: blockTop,
     bitmap: {
-      x: left - margin,
+      x: blockLeft - margin,
       y: blockTop - margin,
       width: bitmapWidth,
       height: bitmapHeight,
     },
-    originX: margin - minX,
+    originX: columnLeft - blockLeft + margin,
     originY: margin,
     lines,
   };
@@ -447,6 +478,7 @@ function layoutCacheKey(input: TimelineTextLayoutInput): string {
     input.text,
     input.style,
     input.ranges ?? [],
+    input.boxWidth ?? null,
     input.documentWidth,
     input.documentHeight,
   ]);

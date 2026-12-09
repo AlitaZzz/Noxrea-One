@@ -16,11 +16,17 @@ import { playheadVideoFrame } from "@/features/canvas/timeline/playback-engine/p
 import type { PresentedFrame } from "@/features/canvas/timeline/playback-engine/types";
 import { containRect } from "@/features/canvas/timeline/preview/frame";
 import type { PreviewTarget } from "@/features/canvas/timeline/preview/preview-scheduler";
+import type { TimelineTextRaster } from "@/features/canvas/timeline/text/text-rasterizer";
 
 export interface PreviewVisualOverride {
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
   readonly blendMode: TimelineBlendMode;
+  /** 文本盒宽手势的瞬态排版位图；提交前替代引擎生成的静态位图。 */
+  readonly textBox?: {
+    readonly boxWidth: number;
+    readonly raster: TimelineTextRaster;
+  };
 }
 
 export interface PreviewDescriptorInput {
@@ -109,7 +115,7 @@ export function buildPreviewDescriptor(input: PreviewDescriptorInput): RenderDes
     const transform = override?.transform ?? textLayer.transform;
     const opacity = override?.opacity ?? textLayer.opacity;
     const blendMode = override?.blendMode ?? textLayer.blendMode;
-    const { raster } = textLayer;
+    const raster = override?.textBox?.raster ?? textLayer.raster;
     entries.push({
       trackIndex: textLayer.trackIndex,
       order: input.frames.length + index,
