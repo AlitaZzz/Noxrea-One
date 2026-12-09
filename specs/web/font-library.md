@@ -1,6 +1,6 @@
 # Web 共享字体库（Font Library）
 
-状态：已确认（2026-12-09 用户确认「确认方案」；方案获批并开始实现，实现进度见「当前状态」。）
+状态：已实现（2026-12-09 用户验收并确认改为「已实现」；实现与验证结果见「当前状态」。）
 
 > 本文是 Web 共享字体库的权威 Spec：字体目录、授权核验、共享加载/构建与目录维护规则由本文定义；时间线文本 Spec 仅保留默认字体、文本样式请求、回退诊断/generation、导出就绪与选择器预览等时间线专有规则，并引用本文。2026-12-09 用户确认后，原 [canvas-timeline-text-track.md](../canvas/timeline/canvas-timeline-text-track.md) 业务规则 §5 中的通用字体规则已迁入本文。
 
@@ -320,18 +320,18 @@ export function resetTimelineTextFontStateForTests(): void;
 
 - 2026-12-09 用户确认「确认方案」，状态改为「已确认」；开始实现。
 - 迁移前实现：40 个字体目录、CSS 注入、加载与预览位于 `web/src/features/canvas/timeline/text/`；构建脚本为 `web/scripts/sync-timeline-fonts.mts`，输出 `web/public/fonts/timeline/<token>/`；i18n 为 `timeline.text.font.*` / `timeline.text.fontGroup.*`。
-- 2026-12-09 实现完成（工作区未提交）：新增 `web/src/lib/fonts/`（`catalog.ts` / `assets.ts` / `loader.ts` / `preview.ts` / `index.ts`）；删除时间线通用字体模块 `font-assets.ts` / `font-catalog.ts` / `font-preview.ts`；时间线保留 `text/font-loader.ts` 包装层、默认字体 `inter` 与 `FontSelect`；`FontSelect`、`TextFields`、`TextInlineEditor`、`text-layout.ts`、`text-renderer.ts`、`model.ts` 全部改用共享入口；`sync-fonts.mts` 输出 `public/fonts/<token>/`；40 个字体标签 + 9 个分组标签迁入 `fonts.*`；旧导出、旧路径、旧脚本、旧日志与旧 DOM 标记无残留。
+- 2026-12-09 实现完成并已提交（eb48c6b1）：新增 `web/src/lib/fonts/`（`catalog.ts` / `assets.ts` / `loader.ts` / `preview.ts` / `index.ts`）；删除时间线通用字体模块 `font-assets.ts` / `font-catalog.ts` / `font-preview.ts`；时间线保留 `text/font-loader.ts` 包装层、默认字体 `inter` 与 `FontSelect`；`FontSelect`、`TextFields`、`TextInlineEditor`、`text-layout.ts`、`text-renderer.ts`、`model.ts` 全部改用共享入口；`sync-fonts.mts` 输出 `public/fonts/<token>/`；40 个字体标签 + 9 个分组标签迁入 `fonts.*`；旧导出、旧路径、旧脚本、旧日志与旧 DOM 标记无残留。
 - 已验证事实（2026-12-09）：
   - `id` / `token` 保持既有 kebab-case 值（如 `noto-sans-sc`、`inter`），未做数据迁移。
   - `npx tsx scripts/sync-fonts.mts` 生成 40 个字体、1,584 个文件、52.1 MiB；重复执行 0 写入。
-  - 自动化：web Vitest 333 个文件 / 3,175 个用例通过（`--maxWorkers=1`）；`tsc --noEmit` 通过；web ESLint 0 error（6 个既有 `<img>` warning）；root server Vitest 串行 118 个文件 / 1,343 个用例通过（另有 3 个文件 / 14 个用例 skipped）；`check:spec-links` 通过（444 条链接 / 1,267 处路径引用）。
+  - 自动化：web Vitest 333 个文件 / 3,175 个用例通过（`--maxWorkers=1`）；`tsc --noEmit` 通过；web ESLint 0 error（6 个既有 `<img>` warning）；root server Vitest 串行 118 个文件 / 1,343 个用例通过（另有 3 个文件 / 14 个用例 skipped）；`check:spec-links` 通过（439 条链接 / 1,267 处路径引用）。
   - 浏览器走查（dev 项目 `mtxij9lscl5m0a`）：文本面板添加默认文本并打开字体选择器，得到 40 个选项 / 9 个分组；中文样本「永」、非中文样本「Aa」；打开时只对可见行注入预览 CSS（9 个 `<link>`，不是 40）；选择「思源黑体」后 combobox 显示「思源黑体」，注入 `/fonts/noto-sans-sc/index.css`，`document.fonts.check('16px "Noto Sans SC Variable"', '永')` 为 `true`、`document.fonts.status` 为 `loaded`。走查后删除文本轨，项目恢复为 1 视频轨 + 1 音频轨。
   - 迁移中间态的 HMR 曾在旧页面报 `isTimelineTextFontFamily is not defined`；刷新后不再出现，源码中已无该标识。
 - 未验证 / 缺口：
   - 导出字体就绪与回退注入未做浏览器实弹复验，由单测覆盖（批量就绪、回退只诊断一次、generation）。
   - 未执行生产构建与部署；`/fonts/*` 的 revalidate 缓存头、Docker 镜像包含生成目录、`next start` 返回 CSS/WOFF2 均未验证。`sync-fonts.mts` 已手动运行，`predev` / `prebuild` 仅确认脚本接线。
   - root 全量测试第一次并行运行时 `server/__tests__/crud/user.test.ts` 的「并发首注册」失败 1 次；隔离运行与 `--maxWorkers=1` 全量运行均通过，判定为负载相关抖动，未定位到代码缺陷。
-  - 状态保持「已确认」；待用户验收并在明确同意后提交，提交后才可由用户设为「已实现」。
+  - 2026-12-09 用户验收并确认改为「已实现」；实现代码已随 eb48c6b1 提交并推送至 main；未验证条目保留为已知缺口，不阻塞「已实现」。
 
 ## 相关文档与 Spec
 
