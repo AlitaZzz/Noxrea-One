@@ -44,8 +44,9 @@ function renderLine(overrides: Partial<TimelineClipVolumeLineProps> = {}) {
   return { ...view, props, slider, area };
 }
 
-function pointerDownAtLineTop(slider: HTMLElement, db: number): void {
+function pointerDownAtLineTop(slider: HTMLElement, db: number, clientX = 0): void {
   firePointerDown(slider, {
+    clientX,
     clientY: clipDbToLineTop(db, AREA_HEIGHT),
     pointerId: 1,
     button: 0,
@@ -101,6 +102,46 @@ describe("TimelineClipVolumeLine 指针交互", () => {
     // 命中区保留焦点（父级提交后由 aria-valuetext 提供键盘反馈）
     expect(document.activeElement).toBe(slider);
     expect(screen.getByText("-6.0 dB")).toHaveClass("opacity-0");
+  });
+
+  it("dB 标签跟随指针右上方，右缘翻到指针左侧，松手原地淡出不回中心", () => {
+    const { slider } = renderLine({ volume: -6 });
+    const label = screen.getByText("-6.0 dB");
+    // 未拖动时隐藏并保持居中占位
+    expect(label.style.left).toBe("50%");
+
+    pointerDownAtLineTop(slider, -6, 48);
+    const afterDown = Number.parseFloat(screen.getByText("-6.0 dB").style.left);
+    // 位于指针右侧，鼠标图标不遮挡标签
+    expect(afterDown).toBeGreaterThan(48);
+
+    // dB 不变，纯横向移动也要跟随
+    fireWindowPointerMove(132, 1, clipDbToLineTop(-6, AREA_HEIGHT));
+    const afterHorizontalOnly = Number.parseFloat(screen.getByText("-6.0 dB").style.left);
+    expect(afterHorizontalOnly).toBeGreaterThan(afterDown);
+
+    // 模拟 40px 宽标签后改变 dB 触发重新测量
+    Object.defineProperty(label, "offsetWidth", { configurable: true, value: 40 });
+    fireWindowPointerMove(150, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    const afterWide = Number.parseFloat(screen.getByText("0.0 dB").style.left);
+    expect(afterWide).toBeGreaterThan(150);
+
+    // 右缘放不下时翻到指针左侧，且标签完整留在片段内
+    fireWindowPointerMove(198, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    const afterFlip = Number.parseFloat(screen.getByText("0.0 dB").style.left);
+    expect(afterFlip).toBeLessThan(198);
+    expect(afterFlip + 40).toBeLessThanOrEqual(200);
+
+    // 指针移出片段：夹到片段边界；左缘同理
+    fireWindowPointerMove(500, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    expect(screen.getByText("0.0 dB").style.left).toBe("160px");
+    fireWindowPointerMove(-40, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    expect(screen.getByText("0.0 dB").style.left).toBe("0px");
+
+    // 松手后标签在最后一次指针位置淡出，不跳回中间闪一下
+    fireWindowPointerUp(-40, 1, clipDbToLineTop(0, AREA_HEIGHT));
+    expect(screen.getByText("-6.0 dB")).toHaveClass("opacity-0");
+    expect(screen.getByText("-6.0 dB").style.left).toBe("0px");
   });
 
   it("Escape、pointercancel 与窗口失焦按取消收尾，不提交历史", () => {

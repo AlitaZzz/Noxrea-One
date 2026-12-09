@@ -8,7 +8,7 @@
 "use client";
 
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -28,6 +28,10 @@ import {
   VOLUME_DB_STEP,
   VOLUME_LINE_HIT_AREA_PX,
 } from "../audio/volume";
+
+/** dB 标签相对指针的右上偏移：避免鼠标图标遮住标签/音量线交点 */
+const LABEL_POINTER_OFFSET_X_PX = 10;
+const LABEL_POINTER_OFFSET_Y_PX = 10;
 
 export interface TimelineClipVolumeLineProps {
   trackId: string;
@@ -65,9 +69,18 @@ export function TimelineClipVolumeLine({
   const { t } = useTranslation();
   const areaRef = useRef<HTMLDivElement>(null);
   const hitRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLSpanElement>(null);
   const detachRef = useRef<(() => void) | null>(null);
-  const dragRef = useRef<{ pointerId: number; db: number } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    db: number;
+    /** 波形区左边界：拖动期间随窗口指针换算标签横坐标 */
+    left: number;
+    /** 波形区宽度：用于把标签夹在片段内 */
+    width: number;
+  } | null>(null);
   const [dragDb, setDragDb] = useState<number | null>(null);
+  const [labelX, setLabelX] = useState<number | null>(null);
 
   // 卸载时结束仍然存在的窗口指针会话（编辑器关闭/片段被删除）
   useEffect(() => () => {
@@ -82,12 +95,20 @@ export function TimelineClipVolumeLine({
   // 不随命中区余留的焦点或悬停继续保持可见。键盘反馈由 aria-valuetext 提供。
   const labelVisible = dragDb !== null;
 
+  // 标签始终挂载（透明度控制显隐），可在拖动前测出宽度用于边缘翻转与夹取；
+  // 在渲染提交后更新，避免 pointermove 里读取 offsetWidth 触发同步布局。
+  const labelWidthRef = useRef(0);
+  useLayoutEffect(() => {
+    labelWidthRef.current = labelRef.current?.offsetWidth ?? 0;
+  }, [db]);
+
   const finish = useCallback((cancelled: boolean) => {
     const drag = dragRef.current;
     detachRef.current?.();
     detachRef.current = null;
     dragRef.current = null;
     setDragDb(null);
+    // 不重置 labelX：标签在最后一次指针位置原地淡出；重置会跳回中间闪一下。
     if (!drag) return;
     if (cancelled) onCancel(trackId, clipId);
     else onCommit(trackId, clipId, drag.db);
@@ -105,11 +126,25 @@ export function TimelineClipVolumeLine({
     const pointerId = event.pointerId;
     const dbAt = (clientY: number) => lineYToClipDb(clientY - rect.top, areaHeight);
     // 按下只进入会话；首次移动才改变音量，单击不会产生历史
-    dragRef.current = { pointerId, db: volume };
+    dragRef.current = { pointerId, db: volume, left: rect.left, width: rect.width };
     setDragDb(volume);
+    // 标签放在指针右上方（鼠标图标不遮挡）；右边缘放不下时翻到指针左侧，
+    // 再夹在片段内。与 dB 是否变化无关，纯横向移动也要更新。
+    const updateLabelX = (clientX: number) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const pointerX = clientX - drag.left;
+      const labelWidth = labelWidthRef.current;
+      let left = pointerX + LABEL_POINTER_OFFSET_X_PX;
+      if (left + labelWidth > drag.width) left = pointerX - LABEL_POINTER_OFFSET_X_PX - labelWidth;
+      const maxLeft = Math.max(0, drag.width - labelWidth);
+      setLabelX(Math.min(Math.max(left, 0), maxLeft));
+    };
+    updateLabelX(event.clientX);
     detachRef.current = startWindowPointerSession({
       onMove: (pointerEvent) => {
         if (pointerEvent.pointerId !== pointerId || !dragRef.current) return;
+        updateLabelX(pointerEvent.clientX);
         const next = dbAt(pointerEvent.clientY);
         if (next === dragRef.current.db) return;
         dragRef.current.db = next;
@@ -192,11 +227,15 @@ export function TimelineClipVolumeLine({
         />
       </div>
       <span
+        ref={labelRef}
         aria-hidden="true"
-        className={`pointer-events-none absolute left-1/2 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded bg-black/70 px-1 py-0.5 text-[10px] tabular-nums text-white transition-opacity motion-reduce:transition-none ${
+        className={`pointer-events-none absolute z-10 -translate-y-full whitespace-nowrap rounded bg-black/70 px-1 py-0.5 text-[10px] tabular-nums text-white transition-opacity motion-reduce:transition-none ${
           labelVisible ? "opacity-100" : "opacity-0"
         }`}
-        style={{ top: Math.max(lineTop - 4, 12) }}
+        style={{
+          top: Math.max(lineTop - LABEL_POINTER_OFFSET_Y_PX, 0),
+          left: labelX ?? "50%",
+        }}
       >
         {formatClipVolumeDb(db)}
       </span>
