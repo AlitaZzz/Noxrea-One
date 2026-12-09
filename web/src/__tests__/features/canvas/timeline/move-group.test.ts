@@ -6,6 +6,7 @@ import {
   sourceMap,
   TIMELINE_TICKS_PER_SECOND,
   type TimelineNodeData,
+  timelineSeconds,
   timelineTicks,
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
@@ -174,6 +175,45 @@ describe("时间线行内整组移动", () => {
         primaryTargets: [{ trackId: f.textTrackId, targetIndex: 0 }],
       },
     )).toEqual({ ok: false, reason: "track-kind" });
+  });
+
+  it("纯音频组按 tick 位移，终点吸附使用真实时长且不重叠", () => {
+    const probed: ProbedSource = { kind: "audio", duration: 2, hasAudio: true, channels: 2 };
+    const ensured = ensureTimelineSource(
+      createEmptyTimelineData(),
+      createTimelineSource(keyOf(3), probed, "音频"),
+    );
+    if (!ensured.ok) throw new Error("setup failed");
+    const audioTrackId = ensured.data.tracks.find((track) => track.kind === "audio")!.id;
+    const first = addClip(ensured.data, ensured.sourceId, audioTrackId, 0);
+    if (!first.ok) throw new Error("add clip failed");
+    const second = addClip(first.data, ensured.sourceId, audioTrackId, 6);
+    if (!second.ok) throw new Error("add clip failed");
+    // 第三个片段定义非帧起点，作为组终点的吸附目标。
+    const targetStartTick = 20 * TIMELINE_TICKS_PER_SECOND + 1;
+    const third = addClip(
+      second.data,
+      ensured.sourceId,
+      audioTrackId,
+      timelineSeconds(targetStartTick),
+    );
+    if (!third.ok) throw new Error("add clip failed");
+    const refs = [
+      { trackId: audioTrackId, clipId: first.clipId },
+      { trackId: audioTrackId, clipId: second.clipId },
+    ];
+    // 组跨度 8s；组终点吸附到第三个片段的精确 tick 起点。
+    const resolution = expectOk(resolveSameTrackGroupMove(
+      third.data,
+      refs,
+      refs[0],
+      timelineSeconds(targetStartTick - 8 * TIMELINE_TICKS_PER_SECOND),
+      0,
+      24,
+      true,
+    ));
+    expect(resolution.guideSeconds).toBe(timelineSeconds(targetStartTick));
+    expect(resolution.deltaTicks).toBe(targetStartTick - 8 * TIMELINE_TICKS_PER_SECOND);
   });
 
   it("moveRowGroup 任一轨校验失败时不返回部分移动结果", () => {

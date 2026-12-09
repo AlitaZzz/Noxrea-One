@@ -67,8 +67,10 @@ import {
   sourceUsableDuration,
   TIMELINE_DEFAULT_IMAGE_DURATION,
   TIMELINE_DEFAULT_TEXT_DURATION,
+  TIMELINE_TICKS_PER_SECOND,
   type TimelineClip,
   type TimelineClipRef,
+  timelineDisplayTrackOrder,
   type TimelineFrameRate,
   timelineLayout,
   type TimelineNodeData,
@@ -77,6 +79,7 @@ import {
   type TimelineTextClip,
   timelineTicks,
   type TimelineTrack,
+  type TimelineTrackKind,
   type TimelineVideoTrack,
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
@@ -88,15 +91,19 @@ import {
   sameTrackGroupEdit,
 } from "@/features/canvas/timeline/move-group";
 import {
+  canPlaceSourceClipAt,
+  canPlaceTextClipAt,
   moveClip,
   moveClipsToIndex,
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
   primaryTrackTargetIndex,
+  timelineAudioInsertIndexAtDisplayBoundary,
   type TimelineCrossTrackPlacement,
   type TimelineEditResult,
   type TimelineMoveGroupPlacement,
+  timelineVisualInsertIndexAtDisplayBoundary,
   trimClip,
 } from "@/features/canvas/timeline/operations";
 import { timelineVideoDisplaySize } from "@/features/canvas/timeline/source-probe";
@@ -107,11 +114,13 @@ import {
   clampSeconds,
   clipWidthPx,
   collectSnapTargets,
+  collectTrimSnapTargets,
   fitPixelsPerSecond,
   formatTimelineTime,
   hitTestTimelineClipRects,
   hitTestTimelineTrackRow,
   pixelsPerSecondToZoomSlider,
+  resolveTimelineInsertionSide,
   scrollLeftForZoom,
   scrollLeftToFollow,
   scrollLeftToReveal,
@@ -126,6 +135,9 @@ import {
   timelineClipTop,
   timelineClipWidthPx,
   timelineContentWidth,
+  type TimelineInsertionSide,
+  type TimelineInsertionSideState,
+  type TimelineTimeDomain,
   timelineTrackHeight,
   timelineTrackRowHeight,
   timelineTrackTop,
@@ -135,9 +147,10 @@ import {
   zoomSliderToPixelsPerSecond,
 } from "./geometry";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
-import type { SourceDropPlacement } from "./source-placement";
+import type { ClipNewTrackTarget, SourceDropPlacement } from "./source-placement";
 import {
   getTimelineDragPayload,
+  getTimelineDragStartY,
   readTimelineDrag,
   type TimelineDragPayload,
 } from "./timeline-drag";
@@ -171,6 +184,14 @@ const AUTO_SCROLL_MAX_PX_PER_FRAME = 12;
  */
 const VIDEO_NEW_TRACK_HOT_ZONE_PX = 12;
 const VIDEO_NEW_TRACK_HOT_ZONE_EXIT_PX = 20;
+/** 音频行顶部向上建轨热区：任一条音频轨行顶部 12/20px（10.32.2） */
+const AUDIO_TRACK_TOP_HOT_ZONE_PX = 12;
+const AUDIO_TRACK_TOP_HOT_ZONE_EXIT_PX = 20;
+/**
+ * 越过音频区上边界进入紧邻可视行后的建轨滞后带：未超过该距离且未处于
+ * 已激活的音频新建轨手势时仍按同轨移动，避免横向拖动轻微上漂误建轨。
+ */
+const AUDIO_AREA_ABOVE_ROW_HYSTERESIS_PX = AUDIO_TRACK_TOP_HOT_ZONE_EXIT_PX;
 const AUDIO_NEW_TRACK_HOT_ZONE_PX = 28;
 /** 离开热区的滞回边界：越过热区外该距离才隐藏插入线，避免边界抖动 */
 const AUDIO_NEW_TRACK_HOT_ZONE_EXIT_PX = AUDIO_NEW_TRACK_HOT_ZONE_PX + 8;
@@ -233,11 +254,16 @@ export interface TimelineTracksProps {
   /** 会话取消（pointercancel / blur / Escape）：保留最后轻预览画面，不提交额外 seek */
   onSeekCancel: () => void;
   /**
-   * 可视裁剪拖动：以预览文档与拖动边缘帧时间驱动预览画面；`null` 表示恢复
-   * 草稿文档与播放头所在帧（10.11.3.7）。
+   * 可视裁剪拖动：以预览文档驱动预览画面；`seekToEdge` 为 true 时同时把画面
+   * 定位到拖动边缘帧（视频/图片），为 false 时引擎保持在播放头帧（文本，10.11.3.7）。
+   * `null` 表示恢复草稿文档与播放头所在帧；松手时传最终文档，由父级一次写入草稿并结束预览。
    */
-  /** 拖动中传预览文档与边缘帧；松手时传最终文档，由父级一次写入草稿并结束预览 */
-  onTrimPreview: (data: TimelineNodeData | null, seconds: number | null, commit?: boolean) => void;
+  onTrimPreview: (
+    data: TimelineNodeData | null,
+    seconds: number | null,
+    commit?: boolean,
+    seekToEdge?: boolean,
+  ) => void;
   /** 拖动提交：回调在父级事务内按最新草稿重算，不接收预先快照。 */
   onCommit: (edit: (current: TimelineNodeData) => TimelineEditResult) => void;
   /** 跨轨移动提交：id/sourceId/in/out/volume/muted 原样迁移，父级原子提交并写回选区 */
@@ -252,11 +278,11 @@ export interface TimelineTracksProps {
     anchorRef: TimelineClipRef,
     placement: TimelineMoveGroupPlacement,
   ) => void;
-  /** 已有片段拖入新建轨热区：建轨、迁移与选区由父级同一提交完成 */
+  /** 已有片段拖入新建轨：建轨、迁移与选区由父级同一提交完成 */
   onCommitClipToNewTrack: (
     sourceTrackId: string,
     clipId: string,
-    kind: "video" | "audio",
+    target: ClipNewTrackTarget,
     seconds: number,
   ) => void;
   /** 越过内容空间起拖阈值：父级暂停播放（简单点击不暂停） */
@@ -265,17 +291,14 @@ export interface TimelineTracksProps {
   onDragActiveChange: (active: boolean) => void;
   onZoomChange: (pxPerSecond: number) => void;
   onToggleSnap: () => void;
-  /**
-   * 素材箱素材拖入新建轨热区：父级在同一提交内建轨、放置、画幅匹配与选区。
-   * 落点秒数由本组件按内容空间换算。
-   */
-  onAddSourceToNewTrack: (sourceId: string, seconds: number) => void;
   onSetTrackMuted: (trackId: string, muted: boolean) => void;
   onSetTrackHidden: (trackId: string, hidden: boolean) => void;
   /** 素材箱拖放到同类轨道：落点由本组件换算，拼接/错误由父级统一处理（规则 10.23） */
   onDropSource: (sourceId: string, placement: SourceDropPlacement) => void;
   /** 默认文本拖入文本轨：按落点起点添加并选中新片段 */
   onDropText: (seconds: number, trackId: string) => void;
+  /** 默认文本拖入可视覆盖层定位边界：同一步建轨并添加片段 */
+  onDropTextNewTrack: (seconds: number, insertIndex: number) => void;
   /** 片段命令：启用条件与禁用原因由父级计算，Tracks 只渲染（规则 10.8.3） */
   canUndo: boolean;
   canRedo: boolean;
@@ -416,6 +439,8 @@ interface DragSession {
   clipId: string;
   mode: "move" | "trim-left" | "trim-right";
   visual: boolean;
+  /** 音频轨使用 tick 域；视频/图片/文本使用帧域（audio-time-precision 规则 1）。 */
+  timeDomain: TimelineTimeDomain;
   /** 轨道内原下标（可视换位目标计算基准） */
   index: number;
   startTick: number;
@@ -433,14 +458,29 @@ interface DragSession {
   } | null;
   /** 移动组当前有效落点；合法性由 moveMoveGroup 唯一判定。 */
   groupPlacement: TimelineMoveGroupPlacement | null;
-  /** 已有片段拖入新建轨热区：松手时一次提交建轨并迁移 */
-  newTrack: { trackKind: "video" | "audio"; seconds: number } | null;
+  /** 已有片段拖入新建轨：松手时一次提交建轨并迁移；热区与定位插入共用。 */
+  newTrack: {
+    trackKind: TimelineTrackKind;
+    seconds: number;
+    /** 新轨数组插入下标（音频区显示边界已换算为数组下标） */
+    insertIndex: number;
+    /** 热区目标（纵向滞回用）；定位插入为 false */
+    hotZone: boolean;
+    /** 插入线内容坐标；null 表示按类型取默认（音频内容底部） */
+    lineTop: number | null;
+  } | null;
+  /** 同类覆盖轨定位插入的行内半区滞回状态 */
+  newTrackSide: TimelineInsertionSideState | null;
+  /** 音频行顶部向上建轨的滞回轨道 id；null 表示当前未命中 */
+  audioTopZoneTrackId: string | null;
   /** 已按当前目标下标计算过预览 */
   resolved: boolean;
   targetIndex: number;
   latest: TimelineNodeData | null;
   lastClientX: number;
   lastY: number;
+  /** 最近一次指针事件的 Shift 状态；按住时临时关闭吸附（10.11.3.10） */
+  lastShiftKey: boolean;
   /** 会话几何所用的像素比例；缩放/适配提交后与 `pxPerSecondRef` 对账 */
   scale: number;
   /** 最近一次按内容空间换算的水平拖动位移（水平阈值、拖动、浮层共用；缩放时按比例保留） */
@@ -485,9 +525,15 @@ type DropResolution =
   | { kind: "blocked" }
   | {
       kind: "new-track";
-      trackKind: "video" | "audio";
+      trackKind: TimelineTrackKind;
       seconds: number;
       guideSeconds: number | null;
+      /** 新轨数组插入下标（音频区显示边界已换算为数组下标） */
+      insertIndex: number;
+      /** 插入线内容坐标；null 表示按类型取默认（音频内容底部） */
+      lineTop: number | null;
+      /** 来自顶部/底部热区；定位插入为 false */
+      hotZone: boolean;
     }
   | {
       kind: "cross";
@@ -497,6 +543,8 @@ type DropResolution =
       seconds: number;
       /** 起点/终点双边吸附命中的目标；关闭吸附或未命中为 null */
       guideSeconds: number | null;
+      /** 同类覆盖轨放不下时可改用新轨的显示边界；主轨/音频为 null */
+      newTrackBoundary: number | null;
     };
 
 /**
@@ -516,16 +564,19 @@ interface SourceDropTarget {
   sourceId: string | null;
   /** 现有轨道 id；新建轨热区目标为 null */
   trackId: string | null;
-  /** 新建轨热区的轨道类型；命中文档轨道时为 null */
-  newTrackKind: "video" | "audio" | null;
+  /** 新建轨的轨道类型；命中文档轨道时为 null */
+  newTrackKind: TimelineTrackKind | null;
+  /** 新轨定位插入数组下标；既有轨为 null */
+  insertIndex: number | null;
+  /** 插入线内容坐标；null 表示按类型取默认（视频/文本 0，音频内容底部） */
+  lineTop: number | null;
   seconds: number;
+  /** 既有视频覆盖轨按落点精确放置；主轨/音频/新建轨为 false */
+  exact: boolean;
 }
 
-function sourceKindMatchesTrack(source: TimelineSource | undefined, track: TimelineTrack): boolean {
-  if (!source) return false;
-  return source.kind === "audio"
-    ? !isVisualTrack(track)
-    : isVisualTrack(track);
+function isPrimaryVideoTrack(track: TimelineTrack): boolean {
+  return track.kind === "video" && track.role === "primary";
 }
 
 /**
@@ -1054,11 +1105,11 @@ function TextClipBlock({
 }
 
 /**
- * 新建轨插入线：拖动进入轨道视口顶部（视频）/底部（音频）热区时，
- * 在新建轨与相邻现有轨道的插入边界显示 2px 横线。它是纯视觉覆盖层：
- * 不插入行布局、不显示轨道预览或文字；松手才创建真实轨道（规则 3.3/3.4）。
+ * 新建轨插入线：拖动进入热区或可视覆盖层定位插入边界时，在新建轨与相邻
+ * 现有轨道的插入边界显示 2px 横线。它是纯视觉覆盖层：不插入行布局、
+ * 不显示轨道预览或文字；松手才创建真实轨道（规则 3.3/3.4）。
  */
-function NewTrackInsertLine({ kind, top }: { kind: "video" | "audio"; top: number }) {
+function NewTrackInsertLine({ kind, top }: { kind: TimelineTrackKind; top: number }) {
   return (
     <div
       data-new-track-line={kind}
@@ -1201,11 +1252,11 @@ export function TimelineTracks({
   onDragActiveChange,
   onZoomChange,
   onToggleSnap,
-  onAddSourceToNewTrack,
   onSetTrackMuted,
   onSetTrackHidden,
   onDropSource,
   onDropText,
+  onDropTextNewTrack,
   canUndo,
   canRedo,
   onUndo,
@@ -1290,10 +1341,18 @@ export function TimelineTracks({
   const [dragCandidateEndSeconds, setDragCandidateEndSeconds] = useState<number | null>(null);
   // 起点/终点双边吸附命中的目标；关闭吸附、离开目标或结束会话时清空
   const [snapGuideSeconds, setSnapGuideSeconds] = useState<number | null>(null);
-  // 指针拖动的新建轨热区意图：插入线由 ref 中的会话状态驱动，只在类型切换时更新渲染
-  const [newTrackZoneKind, setNewTrackZoneKind] = useState<"video" | "audio" | null>(null);
+  // 指针拖动的新建轨意图（热区或定位插入）：插入线内容坐标；
+  // top 为 null 时按轨道类型取默认边界（视频/文本 0，音频内容底部）。
+  const [newTrackLine, setNewTrackLine] = useState<{
+    kind: TimelineTrackKind;
+    top: number | null;
+  } | null>(null);
   // 素材箱 HTML5 拖动当前命中的热区类型：用于离开热区时的滞回判定
-  const sourceHotZoneRef = useRef<"video" | "audio" | null>(null);
+  const sourceHotZoneRef = useRef<TimelineTrackKind | null>(null);
+  // 素材箱 HTML5 文本拖动在覆盖轨行内半区的换侧滞回状态
+  const sourceNewTrackSideRef = useRef<TimelineInsertionSideState | null>(null);
+  // 素材箱 HTML5 音频拖动命中音频行顶部热区的轨道 id：12px 进入 / 20px 退出（10.32.2）
+  const sourceAudioTopZoneTrackRef = useRef<string | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<{
     left: number;
     top: number;
@@ -1346,7 +1405,7 @@ export function TimelineTracks({
     setSourceDropTarget(null);
     setDragCandidateEndSeconds(null);
     setSnapGuideSeconds(null);
-    setNewTrackZoneKind(null);
+    setNewTrackLine(null);
     setDragResetToken((token) => token + 1);
   }
 
@@ -1419,8 +1478,10 @@ export function TimelineTracks({
 
   useEffect(() => {
     if (dragResetToken === 0) return;
-    // 外部提交/撤销作废素材箱拖动的热区滞回状态（ref 只在 effect 中写）。
+    // 外部提交/撤销作废素材箱拖动的热区与行内半区滞回状态（ref 只在 effect 中写）。
     sourceHotZoneRef.current = null;
+    sourceNewTrackSideRef.current = null;
+    sourceAudioTopZoneTrackRef.current = null;
     // 只有片段拖动持有 baseData 预览；播放头 seek 不依赖文档快照，外部提交不打断它。
     // 由片段会话自身收口，保证 detach、父级通知与预览清理一起完成。
     const session = pointerSessionRef.current;
@@ -1670,18 +1731,18 @@ export function TimelineTracks({
    */
   const hotZoneKindAt = useCallback((
     clientY: number,
-    contentKind: "video" | "audio",
+    contentKind: TimelineTrackKind,
     active: boolean,
-  ): "video" | "audio" | null => {
+  ): TimelineTrackKind | null => {
     const viewport = rowsViewportRef.current;
     if (!viewport || !Number.isFinite(clientY)) return null;
     const rect = viewport.getBoundingClientRect();
     if (clientY < rect.top || clientY > rect.bottom) return null;
-    if (contentKind === "video") {
+    if (contentKind === "video" || contentKind === "text") {
       const threshold = active
         ? VIDEO_NEW_TRACK_HOT_ZONE_EXIT_PX
         : VIDEO_NEW_TRACK_HOT_ZONE_PX;
-      return clientY <= rect.top + threshold ? "video" : null;
+      return clientY <= rect.top + threshold ? contentKind : null;
     }
     const threshold = active
       ? AUDIO_NEW_TRACK_HOT_ZONE_EXIT_PX
@@ -1698,26 +1759,31 @@ export function TimelineTracks({
     return clientY >= rect.bottom - threshold ? "audio" : null;
   }, []);
 
+  /** 轨道行内相对纵坐标：按行元素实测，不依赖事件当前目标（片段/把手也在行内）。 */
+  const relativeYForTrack = useCallback((trackId: string, clientY: number): number | null => {
+    const row = contentRef.current?.querySelector<HTMLElement>(
+      `[data-track-id="${trackId}"]`,
+    );
+    if (!row) return null;
+    return clientY - row.getBoundingClientRect().top;
+  }, []);
+
   const resolveDragDropTarget = useCallback((
     payload: TimelineDragPayload,
     clientX: number,
+    clientY: number,
     track: TimelineTrack | null,
-    newTrackKind: "video" | "audio" | null,
+    newTrackKind: TimelineTrackKind | null,
+    relativeY: number | null,
   ): SourceDropTarget | null => {
     if (interactionDisabled || pointerSessionRef.current) return null;
-    // 默认文本只能落到现有文本轨；新建文本轨由素材面板「添加默认文本」自动建轨。
-    if (payload.kind === "text") {
-      if (newTrackKind !== null || track?.kind !== "text") return null;
-    } else {
-      const source = dropSources.find((candidate) => candidate.id === payload.sourceId);
-      if (!source) return null;
-      if (newTrackKind) {
-        const matches = source.kind === "audio" ? newTrackKind === "audio" : newTrackKind === "video";
-        if (!matches) return null;
-      } else if (track && !sourceKindMatchesTrack(source, track)) {
-        return null;
-      }
-    }
+    // 音频行顶部热区只在本次解析重新命中时保留；离开行顶部后按 12px 重新进入。
+    const activeAudioTopZoneTrackId = sourceAudioTopZoneTrackRef.current;
+    sourceAudioTopZoneTrackRef.current = null;
+    const source = payload.kind === "source"
+      ? dropSources.find((candidate) => candidate.id === payload.sourceId)
+      : undefined;
+    if (payload.kind === "source" && !source) return null;
     const rect = contentRef.current?.getBoundingClientRect();
     const rawSeconds = unclampedSecondsFromClientX(
       clientX,
@@ -1728,16 +1794,174 @@ export function TimelineTracks({
     if (rawSeconds === null) return null;
     // 覆盖轨/音频轨/新建轨按绝对起点落点，可越过已提交跨度；
     // 主轨素材箱插入仍是下标语义，钳制到已提交跨度以避免末端空隙（model-revision 1.10）。
-    const primaryTarget = track?.kind === "video" && track.role === "primary";
+    const primaryTarget = payload.kind === "source"
+      && track?.kind === "video"
+      && track.role === "primary";
     const seconds = primaryTarget ? clampSeconds(rawSeconds, spanSeconds) : rawSeconds;
-    return {
+
+    const displayTracks = timelineDisplayTrackOrder(displayData);
+    const primaryDisplayIndex = displayTracks.findIndex(isPrimaryVideoTrack);
+    const overlayTracks = primaryDisplayIndex < 0
+      ? displayTracks
+      : displayTracks.slice(0, primaryDisplayIndex);
+    const displayKinds = displayTracks.map((candidate) => candidate.kind);
+    const newTrackAtBoundary = (
+      trackKind: "video" | "text",
+      boundary: number,
+    ): SourceDropTarget | null => {
+      const insertIndex = timelineVisualInsertIndexAtDisplayBoundary(displayData, boundary);
+      if (insertIndex === null) return null;
+      return {
+        kind: payload.kind,
+        sourceId: payload.kind === "source" ? payload.sourceId : null,
+        trackId: null,
+        newTrackKind: trackKind,
+        insertIndex,
+        lineTop: timelineTrackTop(displayKinds, boundary),
+        seconds,
+        exact: false,
+      };
+    };
+    const existingTarget = (target: TimelineTrack, exact = false): SourceDropTarget => ({
       kind: payload.kind,
       sourceId: payload.kind === "source" ? payload.sourceId : null,
-      trackId: track?.id ?? null,
-      newTrackKind,
+      trackId: target.id,
+      newTrackKind: null,
+      insertIndex: null,
+      lineTop: null,
       seconds,
+      exact,
+    });
+    const dragStartY = getTimelineDragStartY();
+    const verticalDelta = dragStartY === null ? 0 : clientY - dragStartY;
+    const direction: TimelineInsertionSide | null = verticalDelta <= -DRAG_THRESHOLD_PX
+      ? "above"
+      : verticalDelta >= DRAG_THRESHOLD_PX
+        ? "below"
+        : null;
+    const insertionSide = (
+      target: TimelineTrack,
+      mode: "direction" | "half",
+    ): TimelineInsertionSide | null => {
+      if (relativeY === null) return null;
+      const resolved = resolveTimelineInsertionSide({
+        trackId: target.id,
+        relativeY,
+        rowHeight: timelineTrackRowHeight(target.kind),
+        mode,
+        direction,
+        previous: sourceNewTrackSideRef.current,
+      });
+      sourceNewTrackSideRef.current = resolved.next;
+      return resolved.side;
     };
-  }, [displayData.fps, dropSources, interactionDisabled, pxPerSecond, spanSeconds]);
+    const boundaryForRow = (
+      target: TimelineTrack,
+      side: TimelineInsertionSide | null,
+    ): number | null => {
+      const rowIndex = overlayTracks.findIndex((candidate) => candidate.id === target.id);
+      if (rowIndex < 0 || side === null) return null;
+      return rowIndex + (side === "below" ? 1 : 0);
+    };
+
+    if (payload.kind === "text") {
+      // 顶部热区 → 新建文本轨置顶。
+      if (newTrackKind !== null) {
+        if (newTrackKind !== "text") return null;
+        sourceNewTrackSideRef.current = null;
+        return newTrackAtBoundary("text", 0);
+      }
+      if (!track || track.kind === "audio") {
+        sourceNewTrackSideRef.current = null;
+        return null;
+      }
+      if (track.kind === "text") {
+        // 既有文本轨放得下就落轨；放不下按行内半区新建文本轨。
+        if (canPlaceTextClipAt(track, seconds, displayData.fps)) {
+          sourceNewTrackSideRef.current = null;
+          return existingTarget(track);
+        }
+        const side = insertionSide(track, "half");
+        const boundary = boundaryForRow(track, side);
+        return boundary === null ? null : newTrackAtBoundary("text", boundary);
+      }
+      // 主轨上方是覆盖层底部；视频覆盖轨按纵向拖动方向/半区新建文本轨。
+      if (isPrimaryVideoTrack(track)) {
+        sourceNewTrackSideRef.current = null;
+        return newTrackAtBoundary("text", overlayTracks.length);
+      }
+      const side = insertionSide(track, "direction");
+      const boundary = boundaryForRow(track, side);
+      return boundary === null ? null : newTrackAtBoundary("text", boundary);
+    }
+
+    if (!source) return null;
+    const contentKind: "video" | "audio" = source.kind === "audio" ? "audio" : "video";
+    if (newTrackKind !== null) {
+      if (newTrackKind !== contentKind) return null;
+      sourceNewTrackSideRef.current = null;
+      if (contentKind === "audio") {
+        const audioCount = displayTracks.filter((candidate) => candidate.kind === "audio").length;
+        const insertIndex = timelineAudioInsertIndexAtDisplayBoundary(displayData, audioCount);
+        if (insertIndex === null) return null;
+        return {
+          kind: payload.kind,
+          sourceId: payload.sourceId,
+          trackId: null,
+          newTrackKind: "audio",
+          insertIndex,
+          lineTop: null,
+          seconds,
+          exact: false,
+        };
+      }
+      return newTrackAtBoundary("video", 0);
+    }
+    if (!track) return null;
+    if (contentKind === "audio") {
+      if (track.kind !== "audio") return null;
+      // 任一条音频轨行顶部 12/20px：在该行上方新建音频轨（10.32.2）。
+      const audioRowIndex = displayTracks
+        .filter((candidate) => candidate.kind === "audio")
+        .findIndex((candidate) => candidate.id === track.id);
+      const threshold = activeAudioTopZoneTrackId === track.id
+        ? AUDIO_TRACK_TOP_HOT_ZONE_EXIT_PX
+        : AUDIO_TRACK_TOP_HOT_ZONE_PX;
+      if (audioRowIndex >= 0 && relativeY !== null && relativeY <= threshold) {
+        const insertIndex = timelineAudioInsertIndexAtDisplayBoundary(displayData, audioRowIndex);
+        const displayIndex = displayTracks.findIndex((candidate) => candidate.id === track.id);
+        if (insertIndex !== null && displayIndex >= 0) {
+          sourceAudioTopZoneTrackRef.current = track.id;
+          return {
+            kind: payload.kind,
+            sourceId: payload.sourceId,
+            trackId: null,
+            newTrackKind: "audio",
+            insertIndex,
+            lineTop: timelineTrackTop(displayKinds, displayIndex),
+            seconds,
+            exact: false,
+          };
+        }
+      }
+      return existingTarget(track);
+    }
+    if (track.kind === "audio") return null;
+    if (track.kind === "text") {
+      // 可视源悬停文本覆盖轨行：不写入文本轨，按悬停行半区新建视频轨。
+      const side = insertionSide(track, "half");
+      const boundary = boundaryForRow(track, side);
+      return boundary === null ? null : newTrackAtBoundary("video", boundary);
+    }
+    if (isPrimaryVideoTrack(track)) return existingTarget(track);
+    if (canPlaceSourceClipAt(displayData, source.id, track.id, seconds)) {
+      return existingTarget(track, true);
+    }
+    // 既有视频覆盖轨放不下：不推挤/不顺延，按悬停行半区新建视频轨。
+    const side = insertionSide(track, "half");
+    const boundary = boundaryForRow(track, side);
+    return boundary === null ? null : newTrackAtBoundary("video", boundary);
+  }, [displayData, dropSources, interactionDisabled, pxPerSecond, spanSeconds]);
 
   const handleSourceDragOver = useCallback((
     event: ReactDragEvent<HTMLElement>,
@@ -1750,7 +1974,14 @@ export function TimelineTracks({
       setSourceDropTarget(null);
       return;
     }
-    const target = resolveDragDropTarget(payload, event.clientX, track, null);
+    const target = resolveDragDropTarget(
+      payload,
+      event.clientX,
+      event.clientY,
+      track,
+      null,
+      relativeYForTrack(track.id, event.clientY),
+    );
     if (!target) {
       // 异类轨/不可交互：dragenter 已取消并设置 none；dragover 不取消，
       // 浏览器才不允许 drop 且继续保持禁止光标（取消会被视为可接收）。
@@ -1764,13 +1995,18 @@ export function TimelineTracks({
       && current.sourceId === target.sourceId
       && current.trackId === target.trackId
       && current.newTrackKind === target.newTrackKind
+      && current.insertIndex === target.insertIndex
+      && current.lineTop === target.lineTop
       && current.seconds === target.seconds
+      && current.exact === target.exact
       ? current
       : target);
-  }, [resolveDragDropTarget]);
+  }, [relativeYForTrack, resolveDragDropTarget]);
 
   const clearSourceDropTarget = useCallback(() => {
     sourceHotZoneRef.current = null;
+    sourceNewTrackSideRef.current = null;
+    sourceAudioTopZoneTrackRef.current = null;
     setSourceDropTarget(null);
   }, []);
 
@@ -1781,13 +2017,20 @@ export function TimelineTracks({
     // Chromium 只在被取消的 dragenter/dragover 上采用 dropEffect；先按
     // DataTransfer.types 标记拒绝态，确保浏览器显示禁止光标。
     const payload = getTimelineDragPayload(event);
-    if (!payload || resolveDragDropTarget(payload, event.clientX, track, null)) {
+    if (!payload || resolveDragDropTarget(
+      payload,
+      event.clientX,
+      event.clientY,
+      track,
+      null,
+      relativeYForTrack(track.id, event.clientY),
+    )) {
       setSourceDropTarget(null);
       return;
     }
     if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
     event.preventDefault();
-  }, [resolveDragDropTarget]);
+  }, [relativeYForTrack, resolveDragDropTarget]);
 
   /**
    * dragleave 只在离开该轨道时清理标线。片段单节点已不在轨道行内，
@@ -1814,18 +2057,50 @@ export function TimelineTracks({
   ) => {
     // drop 阶段才可读真实载荷；活动会话由源组件建立，校验不一致时静默拒绝。
     const payload = readTimelineDrag(event);
-    const target = payload ? resolveDragDropTarget(payload, event.clientX, track, null) : null;
+    const target = payload
+      ? resolveDragDropTarget(
+          payload,
+          event.clientX,
+          event.clientY,
+          track,
+          null,
+          relativeYForTrack(track.id, event.clientY),
+        )
+      : null;
     // 会话由起拖的卡片在 dragend/卸载时按 token 清理；轨道只负责标线。
     setSourceDropTarget(null);
     sourceHotZoneRef.current = null;
-    if (!payload || !target || target.trackId === null) return;
+    sourceNewTrackSideRef.current = null;
+    sourceAudioTopZoneTrackRef.current = null;
+    if (!payload || !target) return;
     event.preventDefault();
     if (payload.kind === "text") {
-      onDropText(target.seconds, target.trackId);
+      if (target.trackId !== null) onDropText(target.seconds, target.trackId);
+      else if (target.insertIndex !== null) onDropTextNewTrack(target.seconds, target.insertIndex);
       return;
     }
-    onDropSource(payload.sourceId, { seconds: target.seconds, trackId: target.trackId });
-  }, [onDropSource, onDropText, resolveDragDropTarget]);
+    if (target.trackId !== null) {
+      onDropSource(payload.sourceId, {
+        seconds: target.seconds,
+        trackId: target.trackId,
+        ...(target.exact ? { exact: true } : {}),
+      });
+      return;
+    }
+    if (target.newTrackKind !== null) {
+      onDropSource(payload.sourceId, {
+        seconds: target.seconds,
+        trackId: null,
+        insertIndex: target.insertIndex,
+      });
+    }
+  }, [
+    onDropSource,
+    onDropText,
+    onDropTextNewTrack,
+    relativeYForTrack,
+    resolveDragDropTarget,
+  ]);
 
   /**
    * 热区目标解析：只接受与热区类型匹配的素材；横向必须位于泳道可视区，
@@ -1836,15 +2111,18 @@ export function TimelineTracks({
     clientX: number,
     clientY: number,
   ): SourceDropTarget | null => {
-    if (payload.kind !== "source") return null;
-    const source = dropSources.find((candidate) => candidate.id === payload.sourceId);
-    if (!source) return null;
-    const contentKind: "video" | "audio" = source.kind === "audio" ? "audio" : "video";
+    const contentKind: TimelineTrackKind | null = payload.kind === "text"
+      ? "text"
+      : (() => {
+          const source = dropSources.find((candidate) => candidate.id === payload.sourceId);
+          return source ? (source.kind === "audio" ? "audio" : "video") : null;
+        })();
+    if (!contentKind) return null;
     const zone = hotZoneKindAt(clientY, contentKind, sourceHotZoneRef.current === contentKind);
     if (!zone) return null;
     const laneRect = scrollRef.current?.getBoundingClientRect();
     if (!laneRect || clientX < laneRect.left || clientX > laneRect.right) return null;
-    return resolveDragDropTarget(payload, clientX, null, zone);
+    return resolveDragDropTarget(payload, clientX, clientY, null, zone, null);
   }, [dropSources, hotZoneKindAt, resolveDragDropTarget]);
 
   // 捕获阶段先于轨道行/片段处理：指针位于热区时建轨意图优先，离开热区后恢复行命中。
@@ -1867,7 +2145,10 @@ export function TimelineTracks({
       && current.sourceId === target.sourceId
       && current.trackId === null
       && current.newTrackKind === target.newTrackKind
+      && current.insertIndex === target.insertIndex
+      && current.lineTop === target.lineTop
       && current.seconds === target.seconds
+      && current.exact === target.exact
       ? current
       : target);
   }, [interactionDisabled, resolveSourceHotZoneTarget, scrollRowsByPointer]);
@@ -1877,20 +2158,35 @@ export function TimelineTracks({
     const related = event.relatedTarget;
     if (viewport && related instanceof Node && viewport.contains(related)) return;
     sourceHotZoneRef.current = null;
+    sourceNewTrackSideRef.current = null;
+    sourceAudioTopZoneTrackRef.current = null;
     setSourceDropTarget((current) => (current && current.trackId === null ? null : current));
   }, []);
 
   const handleRowsDropCapture = useCallback((event: ReactDragEvent<HTMLElement>) => {
     const payload = readTimelineDrag(event);
-    if (payload?.kind !== "source") return;
+    if (!payload) return;
     const target = resolveSourceHotZoneTarget(payload, event.clientX, event.clientY);
     sourceHotZoneRef.current = null;
-    if (!target || target.newTrackKind === null) return;
+    if (!target || target.newTrackKind === null) {
+      // 行内落点由轨道行在冒泡阶段解析：保留最后一次 dragover 的半区侧，
+      // 否则松手会按落点重新取半区，与滞回期间的插入线不一致。
+      return;
+    }
+    sourceNewTrackSideRef.current = null;
     event.preventDefault();
     event.stopPropagation();
     setSourceDropTarget(null);
-    onAddSourceToNewTrack(payload.sourceId, target.seconds);
-  }, [onAddSourceToNewTrack, resolveSourceHotZoneTarget]);
+    if (payload.kind === "text") {
+      if (target.insertIndex !== null) onDropTextNewTrack(target.seconds, target.insertIndex);
+      return;
+    }
+    onDropSource(payload.sourceId, {
+      seconds: target.seconds,
+      trackId: null,
+      insertIndex: target.insertIndex,
+    });
+  }, [onDropSource, onDropTextNewTrack, resolveSourceHotZoneTarget]);
 
   useEffect(() => {
     // 只清理标线；会话生命周期归起拖的素材卡（token 在其 dragend/卸载时清理），
@@ -1927,28 +2223,23 @@ export function TimelineTracks({
     ? null
     : TIMELINE_GUTTER_PX + visibleSnapGuideSeconds * pxPerSecond;
 
-  // 主视频轨固定在可视轨最底部，不参与排序；文本/视频覆盖轨逆序显示在其上方。
-  const visualTracks = displayData.tracks.filter((track) => track.kind !== "audio");
-  const primaryVideoTrack = visualTracks.find(
+  // 主视频轨固定在可视轨最底部，文本/视频覆盖轨按数组逆序显示在其上方；
+  // 行顺序与 operations/拖动解析共用 `timelineDisplayTrackOrder`。
+  const primaryVideoTrack = displayData.tracks.find(
     (track) => track.kind === "video" && track.role === "primary",
   ) ?? null;
-  const overlayTracks = visualTracks
-    .filter((track) => track !== primaryVideoTrack)
-    .reverse();
-  const audioTracks = displayData.tracks.filter((track) => track.kind === "audio");
-  const trackRows: TimelineTrack[] = [
-    ...overlayTracks,
-    ...(primaryVideoTrack ? [primaryVideoTrack] : []),
-    ...audioTracks,
-  ];
+  const trackRows: TimelineTrack[] = timelineDisplayTrackOrder(displayData);
   // 行盒高按轨道类型计算（文本轨 25px 片段 + 上下留白），
   // 片段顶与自动高度都按该顺序累加，不能再用行下标 × 固定行盒高。
   const trackKinds = trackRows.map((track) => track.kind);
   // 音频热区锚定最后一条轨道下缘；行顺序与 trackRows 一致
   const lastTrackId = trackRows[trackRows.length - 1]?.id ?? null;
-  // 插入线与行布局解耦：指针拖动与素材箱 HTML5 拖动共用同一覆盖层
-  const newTrackLineKind = newTrackZoneKind
-    ?? (sourceDropTarget?.trackId === null ? sourceDropTarget.newTrackKind : null);
+  // 插入线与行布局解耦：指针拖动与素材箱 HTML5 拖动共用同一覆盖层；
+  // top 为 null 时按类型取默认边界（视频/文本 0，音频内容底部）。
+  const visibleNewTrackLine = newTrackLine
+    ?? (sourceDropTarget?.trackId === null && sourceDropTarget.newTrackKind
+      ? { kind: sourceDropTarget.newTrackKind, top: sourceDropTarget.lineTop }
+      : null);
   // 移动中显示 grabbing 并隐藏裁剪把手；裁剪中保留 ew-resize 把手（10.11.3.1）
   const dragMoving = dragActive && dragMode === "move";
   // 拖动中的裁剪侧保持把手放大/握把点（与即梦一致）；仅悬停时由 CSS 放大。
@@ -2207,6 +2498,7 @@ export function TimelineTracks({
         mode,
         // 文本与视频一样是可视覆盖轨：移动需要浮动预览，裁剪不涉及胶片。
         visual: track.kind !== "audio",
+        timeDomain: track.kind === "audio" ? "tick" : "frame",
         index: clipLayout.clipIndex,
         startTick: clipLayout.startTick,
         durationTicks: clipLayout.durationTicks,
@@ -2217,11 +2509,14 @@ export function TimelineTracks({
         crossTrack: null,
         groupPlacement: null,
         newTrack: null,
+        newTrackSide: null,
+        audioTopZoneTrackId: null,
         resolved: false,
         targetIndex: clipLayout.clipIndex,
         latest: null,
         lastClientX: event.clientX,
         lastY: event.clientY,
+        lastShiftKey: event.shiftKey,
         scale: pxPerSecondRef.current,
         deltaPixels: 0,
         displacedClipIds: new Set<string>(),
@@ -2273,12 +2568,15 @@ export function TimelineTracks({
           edge: session.mode === "trim-left" ? "left" : "right",
           posterWidthPx: timelineSeconds(session.durationTicks) * pxPerSecondRef.current,
         });
-        // 预览画面显示拖动边缘帧：左把手为新 in 帧，右把手为新 out 的前一帧
+        // 视频/图片预览画面跟随拖动边缘帧（左把手为新 in，右把手为新 out 的前一帧）；
+        // 文本裁剪只更新预览文档，画面由引擎按当前播放头重绘，不 seek 到边缘（10.11.3.7）
         onTrimPreview(
           next,
           session.mode === "trim-left"
             ? timelineSeconds(previewLayout.startTick)
             : timelineSeconds(previewLayout.endTick - 1),
+          undefined,
+          previewTrack.kind !== "text",
         );
         setDragInvalid(false);
       };
@@ -2289,7 +2587,8 @@ export function TimelineTracks({
         if (!keepGroupCrossTrack) session.groupCrossTrack = null;
         session.batchCommit = null;
         session.newTrack = null;
-        setNewTrackZoneKind(null);
+        session.newTrackSide = null;
+        setNewTrackLine(null);
         session.latest = null;
         // 回到原落点时保留过渡类，让被挤开片段从当前位置动画恢复；
         // 过渡类由 restoringClipIds 定时器在同一时长后回收。
@@ -2325,8 +2624,9 @@ export function TimelineTracks({
       /**
        * 移动落点（10.11.3.10）：以被拖片段原始起点为锚点，保留按下点的抓取偏移；
        * `deltaPixels` 已含滚动补偿与缩放换算，因此不得改为取指针内容位置。
-       * 帧量化并按当前吸附设置比较起点/终点，供跨轨/新建轨的下标、标线、浮层与提交共用；
-       * 上界由候选终点扩展的有效跨度承担，不钳制到已提交跨度（model-revision 1.9）。
+       * 按片段时间域量化（音频 tick、其余帧）并按当前吸附设置比较起点/终点，
+       * 供跨轨/新建轨的下标、标线、浮层与提交共用；上界由候选终点扩展的有效跨度
+       * 承担，不钳制到已提交跨度（model-revision 1.9）。
        */
       const resolvePlacement = () => snapPlacementSeconds(
         session.startSeconds + session.deltaPixels / session.scale,
@@ -2337,15 +2637,52 @@ export function TimelineTracks({
           { trackId: session.trackId, clipId: session.clipId },
         ),
         session.scale,
-        snapEnabled,
+        snapEnabled && !session.lastShiftKey,
         session.baseData.fps,
+        session.timeDomain,
       );
 
+      // 会话基准文档的显示顺序固定：新轨定位插入的边界与插入线高度一次算出，
+      // 拖动中只按指针所在行与落点侧选择边界（与 operations 的数组下标换算同源）。
+      const displayTracks = timelineDisplayTrackOrder(session.baseData);
+      const displayKinds = displayTracks.map((track) => track.kind);
+      const primaryDisplayIndex = displayTracks.findIndex(isPrimaryVideoTrack);
+      const overlayDisplayTracks = primaryDisplayIndex < 0
+        ? displayTracks
+        : displayTracks.slice(0, primaryDisplayIndex);
+
+      const newTrackAtBoundary = (
+        trackKind: "video" | "text",
+        boundary: number,
+        seconds: number,
+        guideSeconds: number | null,
+        hotZone = false,
+      ): DropResolution => {
+        const insertIndex = timelineVisualInsertIndexAtDisplayBoundary(
+          session.baseData,
+          boundary,
+        );
+        if (insertIndex === null) return { kind: "blocked" };
+        return {
+          kind: "new-track",
+          trackKind,
+          seconds,
+          guideSeconds,
+          insertIndex,
+          lineTop: timelineTrackTop(displayKinds, boundary),
+          hotZone,
+        };
+      };
+
       /**
-       * 同类目标行的落点解析：标线、浮层与松手提交共用同一份插入下标/起点计算，
-       * 保证三者同源（10.11.3.10 / 10.24.3.1）。
+       * 目标行的落点解析：标线、浮层与松手提交共用同一份插入下标/起点计算，
+       * 保证三者同源（10.11.3.10 / 10.24.3.1）。`newTrackBoundary` 只在
+       * 同类覆盖轨放不下时用于新轨目标，主轨与音频轨为 null。
        */
-      const resolveCrossTarget = (target: TimelineTrack): DropResolution => {
+      const resolveCrossTarget = (
+        target: TimelineTrack,
+        newTrackBoundary: number | null = null,
+      ): DropResolution => {
         // 落点以被拖片段原始起点为锚点并保留抓取偏移；不得直接取指针位置，
         // 否则松手时片段会从浮层位置横向跳到指针起点（10.11.3.10 / 10.24.3.1）。
         const placement = resolvePlacement();
@@ -2362,8 +2699,9 @@ export function TimelineTracks({
             seconds,
             placement: target.role === "primary"
               ? { kind: "video", targetIndex }
-              : { kind: "video", targetIndex, start: seconds },
+              : { kind: "video", start: seconds },
             guideSeconds: placement.guideSeconds,
+            newTrackBoundary: target.role === "primary" ? null : newTrackBoundary,
           };
         }
         if (target.kind === "text") {
@@ -2373,6 +2711,7 @@ export function TimelineTracks({
             seconds,
             placement: { kind: "text", start: seconds },
             guideSeconds: placement.guideSeconds,
+            newTrackBoundary,
           };
         }
         return {
@@ -2381,10 +2720,11 @@ export function TimelineTracks({
           seconds,
           placement: { kind: "audio", start: seconds },
           guideSeconds: placement.guideSeconds,
+          newTrackBoundary: null,
         };
       };
 
-      const resolveDropTarget = (clientY: number, groupMove: boolean): DropResolution => {
+      const resolveDropTarget = (clientY: number): DropResolution => {
         if (session.mode !== "move" || !session.thresholdMet) return { kind: "same" };
         const content = contentRef.current;
         const lane = scrollRef.current;
@@ -2401,42 +2741,50 @@ export function TimelineTracks({
           && session.lastClientX <= laneRect.right
           && clientY >= viewportRect.top
           && clientY <= viewportRect.bottom;
-        // 视频热区固定在轨道视口顶部、音频热区锚定末轨下缘（空白不足时回退视口底部）：
-        // 同类内容进入热区时建轨意图优先于已有行命中。
-        // 异类内容不会命中对应热区，仍按行规则处理。
-        // 文本拖动不创建视频/音频新轨：只允许落到既有文本轨。
-        const contentKind: "video" | "audio" | null = groupMove
-          ? (() => {
-              const kinds = new Set(session.groupMembers.flatMap((member) => {
-                const track = session.baseData.tracks.find(
-                  (candidate) => candidate.id === member.ref.trackId,
-                );
-                return track ? [track.kind] : [];
-              }));
-              return kinds.has("video") ? "video" : kinds.has("audio") ? "audio" : null;
-            })()
-          : sourceTrack.kind === "audio"
-            ? "audio"
-            : sourceTrack.kind === "video"
-              ? "video"
-              : null;
-        const hotZoneKind = contentKind === null
-          ? null
-          : hotZoneKindAt(
-              clientY,
-              contentKind,
-              session.newTrack?.trackKind === contentKind,
-            );
+        // 视频/文本热区固定在轨道视口顶部、音频热区锚定末轨下缘（空白不足时回退视口底部）：
+        // 同类内容进入热区时建轨意图优先于已有行命中；异类内容不会命中对应热区。
+        // 组移动按锚点片段所在轨道区解析，组内其他轨道区由操作层分配。
+        const contentKind: TimelineTrackKind = sourceTrack.kind;
+        // 音频行顶部热区与音频底部热区互斥：命中顶部后不得用底部 36px 退出带
+        // 继续解析底部追加目标（后者只在指针真正越过末轨下缘时重新命中）。
+        const audioTopZoneActive = session.audioTopZoneTrackId !== null;
+        const hotZoneKind = hotZoneKindAt(
+          clientY,
+          contentKind,
+          session.newTrack?.hotZone === true
+            && session.newTrack.trackKind === contentKind
+            && !(contentKind === "audio" && audioTopZoneActive),
+        );
         if (hotZoneKind) {
           // 新建轨是明确的模式切换：不保留已解析的跨轨目标行（10.24.3.1）。
           if (!inViewport) return { kind: "none" };
+          session.audioTopZoneTrackId = null;
           const placement = resolvePlacement();
-          return {
-            kind: "new-track",
-            trackKind: hotZoneKind,
-            seconds: placement.seconds,
-            guideSeconds: placement.guideSeconds,
-          };
+          if (hotZoneKind === "audio") {
+            const audioCount = displayTracks
+              .filter((candidate) => candidate.kind === "audio").length;
+            const insertIndex = timelineAudioInsertIndexAtDisplayBoundary(
+              session.baseData,
+              audioCount,
+            );
+            if (insertIndex === null) return { kind: "none" };
+            return {
+              kind: "new-track",
+              trackKind: "audio",
+              seconds: placement.seconds,
+              guideSeconds: placement.guideSeconds,
+              insertIndex,
+              lineTop: null,
+              hotZone: true,
+            };
+          }
+          return newTrackAtBoundary(
+            hotZoneKind,
+            0,
+            placement.seconds,
+            placement.guideSeconds,
+            true,
+          );
         }
         // 目标轨只按泳道实测矩形命中：DOM 顺序即视觉顺序，行盒相邻无间隙，
         // 整行（含片段外上下各 3px 留白）归该行；行盒外无目标。
@@ -2448,16 +2796,218 @@ export function TimelineTracks({
             return [{ trackId, top: rect.top, bottom: rect.bottom }];
           });
         const hit = hitTestTimelineTrackRow(clientY, rows);
-        if (hit.kind !== "lane") return { kind: "none" };
+        if (hit.kind !== "lane") {
+          session.audioTopZoneTrackId = null;
+          return { kind: "none" };
+        }
         const target = session.baseData.tracks.find((candidate) => candidate.id === hit.trackId);
-        if (!target) return { kind: "none" };
-        // 同轨换位/移动只按行命中判定，横向位移允许越出泳道（边缘自动滚动继续跟随）
-        if (target.id === sourceTrack.id) return { kind: "same" };
+        if (!target) {
+          session.audioTopZoneTrackId = null;
+          return { kind: "none" };
+        }
+        // 同轨换位/移动只按行命中判定，横向位移允许越出泳道（边缘自动滚动继续跟随）。
+        // 音频片段在源轨自身行顶部继续向上拖动时，同样按“该行上方建轨”处理；
+        // 仅纵向向上达到起拖阈值才生效，纯横向移动仍保持同轨语义（10.32.2）。
+        if (target.id === sourceTrack.id) {
+          if (contentKind === "audio" && session.startY - clientY >= DRAG_THRESHOLD_PX) {
+            const audioRowIndex = displayTracks
+              .filter((candidate) => candidate.kind === "audio")
+              .findIndex((candidate) => candidate.id === target.id);
+            const displayIndex = displayTracks.findIndex(
+              (candidate) => candidate.id === target.id,
+            );
+            const topThreshold = session.audioTopZoneTrackId === target.id
+              ? AUDIO_TRACK_TOP_HOT_ZONE_EXIT_PX
+              : AUDIO_TRACK_TOP_HOT_ZONE_PX;
+            if (
+              audioRowIndex >= 0
+              && displayIndex >= 0
+              && hit.relativeY <= topThreshold
+            ) {
+              const insertIndex = timelineAudioInsertIndexAtDisplayBoundary(
+                session.baseData,
+                audioRowIndex,
+              );
+              if (insertIndex !== null) {
+                session.audioTopZoneTrackId = target.id;
+                const placement = resolvePlacement();
+                return {
+                  kind: "new-track",
+                  trackKind: "audio",
+                  seconds: placement.seconds,
+                  guideSeconds: placement.guideSeconds,
+                  insertIndex,
+                  lineTop: timelineTrackTop(displayKinds, displayIndex),
+                  hotZone: true,
+                };
+              }
+            }
+          }
+          session.audioTopZoneTrackId = null;
+          return { kind: "same" };
+        }
         // 跨轨目标必须同时位于泳道横向可视区与轨道区纵向可视区：轨道头、标尺、
         // 工具栏和滚出视口的行都不是目标（10.24.3.1）。
-        if (!inViewport) return { kind: "none" };
-        if (!groupMove && target.kind !== sourceTrack.kind) return { kind: "blocked" };
-        return resolveCrossTarget(target);
+        if (!inViewport) {
+          session.audioTopZoneTrackId = null;
+          return { kind: "none" };
+        }
+
+        const overlayRowIndex = overlayDisplayTracks.findIndex(
+          (candidate) => candidate.id === target.id,
+        );
+        const targetIsPrimary = isPrimaryVideoTrack(target);
+        // 任一条音频轨行顶部 12/20px：在该行上方新建音频轨（10.32.2）。
+        if (contentKind === "audio" && target.kind === "audio") {
+          const audioRowIndex = displayTracks
+            .filter((candidate) => candidate.kind === "audio")
+            .findIndex((candidate) => candidate.id === target.id);
+          const topThreshold = session.audioTopZoneTrackId === target.id
+            ? AUDIO_TRACK_TOP_HOT_ZONE_EXIT_PX
+            : AUDIO_TRACK_TOP_HOT_ZONE_PX;
+          if (audioRowIndex >= 0 && hit.relativeY <= topThreshold) {
+            const insertIndex = timelineAudioInsertIndexAtDisplayBoundary(
+              session.baseData,
+              audioRowIndex,
+            );
+            const displayIndex = displayTracks.findIndex(
+              (candidate) => candidate.id === target.id,
+            );
+            if (insertIndex !== null && displayIndex >= 0) {
+              session.audioTopZoneTrackId = target.id;
+              const hotPlacement = resolvePlacement();
+              return {
+                kind: "new-track",
+                trackKind: "audio",
+                seconds: hotPlacement.seconds,
+                guideSeconds: hotPlacement.guideSeconds,
+                insertIndex,
+                lineTop: timelineTrackTop(displayKinds, displayIndex),
+                hotZone: true,
+              };
+            }
+          }
+        }
+        if (session.audioTopZoneTrackId !== null) session.audioTopZoneTrackId = null;
+        const verticalDelta = clientY - session.startY;
+        const direction: TimelineInsertionSide | null = verticalDelta <= -DRAG_THRESHOLD_PX
+          ? "above"
+          : verticalDelta >= DRAG_THRESHOLD_PX
+            ? "below"
+            : null;
+        const insertionSide = (mode: "direction" | "half"): TimelineInsertionSide => {
+          const resolved = resolveTimelineInsertionSide({
+            trackId: target.id,
+            relativeY: hit.relativeY,
+            rowHeight: timelineTrackRowHeight(target.kind),
+            mode,
+            direction,
+            previous: session.newTrackSide,
+          });
+          session.newTrackSide = resolved.next;
+          return resolved.side;
+        };
+        const boundaryOf = (side: TimelineInsertionSide): number =>
+          overlayRowIndex + (side === "below" ? 1 : 0);
+        const placement = resolvePlacement();
+        const seconds = placement.seconds;
+        const guideSeconds = placement.guideSeconds;
+        const newTrackOfContentKind = (
+          trackKind: "video" | "text",
+          sideMode: "direction" | "half",
+        ): DropResolution => {
+          const side = insertionSide(sideMode);
+          return newTrackAtBoundary(trackKind, boundaryOf(side), seconds, guideSeconds);
+        };
+
+        // 音频内容只落既有音频轨；可视内容悬停音频区不可放置。
+        if (contentKind === "audio") {
+          if (target.kind === "audio") return resolveCrossTarget(target);
+          // 音频区位于所有可视轨行之下：音频内容越过音频区上边界、进入紧邻
+          // 音频区的可视行时，该行本身不可承载音频，按“在首条音频轨上方建轨”
+          // 处理（10.32.2）。更上方的可视行仍按原行规则保持禁止反馈，顶部热区
+          // 也不响应音频内容；混合组包含非音频成员时不可放置，避免整组新轨
+          // 分配失败。
+          const audioOnlyGroup = session.groupMembers.length <= 1
+            || session.groupMembers.every((member) => {
+              const memberTrack = session.baseData.tracks.find(
+                (candidate) => candidate.id === member.ref.trackId,
+              );
+              return memberTrack?.kind === "audio";
+            });
+          if (audioOnlyGroup) {
+            const firstAudioIndex = displayTracks.findIndex(
+              (candidate) => candidate.kind === "audio",
+            );
+            const targetDisplayIndex = displayTracks.findIndex(
+              (candidate) => candidate.id === target.id,
+            );
+            const targetRow = rows.find((candidate) => candidate.trackId === target.id);
+            // 音频区上边界即紧邻可视行的下边界；行盒相邻无间隙。
+            const aboveAudioAreaPx = targetRow ? targetRow.bottom - clientY : 0;
+            // 已在音频行顶部热区或已越过滞后带建立新建轨目标时保持建轨手势，
+            // 避免向上拖动越过行边界瞬间回退成同轨移动。
+            const audioTopNewTrackActive = session.newTrack?.trackKind === "audio"
+              && session.newTrack.lineTop !== null;
+            const insertIndex = timelineAudioInsertIndexAtDisplayBoundary(session.baseData, 0);
+            if (
+              firstAudioIndex >= 1
+              && targetDisplayIndex === firstAudioIndex - 1
+              && insertIndex !== null
+              && (audioTopNewTrackActive
+                || aboveAudioAreaPx >= AUDIO_AREA_ABOVE_ROW_HYSTERESIS_PX)
+            ) {
+              return {
+                kind: "new-track",
+                trackKind: "audio",
+                seconds,
+                guideSeconds,
+                insertIndex,
+                lineTop: timelineTrackTop(displayKinds, firstAudioIndex),
+                hotZone: false,
+              };
+            }
+            // 音频区上边界滞后带内：保持同轨移动，横向拖动可继续进入
+            // 前方空隙；越过滞后带或已处于建轨手势后才转换为上方建轨目标。
+            if (
+              firstAudioIndex >= 1
+              && targetDisplayIndex === firstAudioIndex - 1
+              && insertIndex !== null
+            ) {
+              return { kind: "same" };
+            }
+          }
+          return { kind: "blocked" };
+        }
+        if (target.kind === "audio") return { kind: "blocked" };
+
+        if (contentKind === "text") {
+          // 文本悬停主轨：新建文本轨紧贴主轨上方（覆盖层底部）。
+          if (targetIsPrimary) {
+            return newTrackAtBoundary(
+              "text",
+              overlayDisplayTracks.length,
+              seconds,
+              guideSeconds,
+            );
+          }
+          // 文本轨同类：先尝试既有轨；放不下时按行内半区新建文本轨。
+          if (target.kind === "text") {
+            const side = insertionSide("half");
+            return resolveCrossTarget(target, boundaryOf(side));
+          }
+          // 视频覆盖轨异类：按纵向拖动方向（不足 5px 回退半区）新建文本轨。
+          return newTrackOfContentKind("text", "direction");
+        }
+
+        // 视频内容（含视频覆盖轨、图片）：主轨按序列插入，覆盖轨同类先尝试既有轨。
+        if (targetIsPrimary) return resolveCrossTarget(target);
+        if (target.kind === "video") {
+          const side = insertionSide("half");
+          return resolveCrossTarget(target, boundaryOf(side));
+        }
+        // 文本轨异类：按纵向拖动方向（不足 5px 回退半区）新建视频轨。
+        return newTrackOfContentKind("video", "direction");
       };
 
       /**
@@ -2542,7 +3092,7 @@ export function TimelineTracks({
         ));
       };
 
-      const applyMove = (clientY = session.lastY) => {
+      const applyMove = (clientY = session.lastY, shiftKey = session.lastShiftKey) => {
         if (dragRef.current !== session || getData() !== session.baseData) return;
         const lane = scrollRef.current;
         const scale = pxPerSecondRef.current;
@@ -2596,6 +3146,74 @@ export function TimelineTracks({
           followFloating(deltaPixels);
           markInvalid();
         };
+        /**
+         * 新建轨目标（热区或可视覆盖层定位插入）：组走 moveMoveGroup 的整组
+         * 新轨分配，单片段记录建轨类型/数组下标并在松手时一次提交。
+         */
+        const applyNewTrack = (resolution: Extract<DropResolution, { kind: "new-track" }>) => {
+          const lineTop = resolution.lineTop
+            ?? (resolution.trackKind === "audio" ? null : 0);
+          if (groupMove) {
+            const placement: TimelineMoveGroupPlacement = {
+              newTrackKind: resolution.trackKind,
+              newTrackInsertIndex: resolution.insertIndex,
+              start: resolution.seconds,
+            };
+            const result = moveMoveGroup(
+              session.baseData,
+              sourceRefs,
+              anchorRef,
+              placement,
+            );
+            if (!result.ok) {
+              markGroupInvalid(resolution.seconds);
+              updateCandidateEnd(resolution.seconds + (moveEndSeconds - session.startSeconds));
+              return;
+            }
+            session.crossTrack = null;
+            session.batchCommit = null;
+            session.resolved = false;
+            clearPreview();
+            session.groupPlacement = placement;
+            setNewTrackLine({ kind: resolution.trackKind, top: lineTop });
+            const anchorTarget = result.targetRefs[sourceRefs.findIndex((ref) =>
+              ref.trackId === anchorRef.trackId && ref.clipId === anchorRef.clipId)];
+            if (anchorTarget) {
+              setCrossTrackTarget({
+                trackId: anchorTarget.trackId,
+                leftPx: TIMELINE_GUTTER_PX + resolution.seconds * scale,
+              });
+            }
+            syncFloating(resolution.seconds, result.targetRefs, true);
+            updateCandidateEnd(resolution.seconds + (moveEndSeconds - session.startSeconds));
+            followPlacedFloating(resolution.seconds, deltaPixels);
+            return;
+          }
+          const sameTarget = session.newTrack !== null
+            && session.newTrack.trackKind === resolution.trackKind
+            && session.newTrack.insertIndex === resolution.insertIndex
+            && session.newTrack.lineTop === lineTop
+            && session.newTrack.hotZone === resolution.hotZone;
+          if (!sameTarget) {
+            clearPreview();
+            setNewTrackLine({ kind: resolution.trackKind, top: lineTop });
+          }
+          session.newTrack = {
+            trackKind: resolution.trackKind,
+            seconds: resolution.seconds,
+            insertIndex: resolution.insertIndex,
+            hotZone: resolution.hotZone,
+            lineTop,
+          };
+          session.resolved = false;
+          setCrossTrackTarget(null);
+          setDragInvalid(false);
+          // 新建轨没有既有片段，候选终点即落点 + 片段时长；内容宽/标尺/滚动随之扩展。
+          updateCandidateEnd(resolution.seconds + session.durationSeconds);
+          updateSnapGuide(resolution.guideSeconds);
+          syncFloating(resolution.seconds, [anchorRef], true);
+          followPlacedFloating(resolution.seconds, deltaPixels);
+        };
         if (!session.thresholdMet) {
           // 移动模式按二维阈值起拖：水平内容位移或纵向指针位移达到 5px 即进入；
           // 纵向位移只用于起拖与目标/热区命中，不参与水平落点（10.11.3.1）。
@@ -2619,66 +3237,20 @@ export function TimelineTracks({
         }
 
         if (session.mode === "move") {
-          const resolution = resolveDropTarget(clientY, groupMove);
+          const resolution = resolveDropTarget(clientY);
           const resolutionGuide = resolution.kind === "new-track" || resolution.kind === "cross"
             ? resolution.guideSeconds
             : null;
           updateSnapGuide(resolutionGuide);
           if (resolution.kind === "new-track") {
-            if (groupMove) {
-              const placement: TimelineMoveGroupPlacement = {
-                newTrackKind: resolution.trackKind,
-                start: resolution.seconds,
-              };
-              const result = moveMoveGroup(
-                session.baseData,
-                sourceRefs,
-                anchorRef,
-                placement,
-              );
-              if (!result.ok) {
-                markGroupInvalid(resolution.seconds);
-                updateCandidateEnd(resolution.seconds + (moveEndSeconds - session.startSeconds));
-                return;
-              }
-              session.crossTrack = null;
-              session.batchCommit = null;
-              session.resolved = false;
-              clearPreview();
-              session.groupPlacement = placement;
-              setNewTrackZoneKind(resolution.trackKind);
-              const anchorTarget = result.targetRefs[sourceRefs.findIndex((ref) =>
-                ref.trackId === anchorRef.trackId && ref.clipId === anchorRef.clipId)];
-              if (anchorTarget) {
-                setCrossTrackTarget({
-                  trackId: anchorTarget.trackId,
-                  leftPx: TIMELINE_GUTTER_PX + resolution.seconds * scale,
-                });
-              }
-              syncFloating(resolution.seconds, result.targetRefs, true);
-              updateCandidateEnd(resolution.seconds + (moveEndSeconds - session.startSeconds));
-              followPlacedFloating(resolution.seconds, deltaPixels);
-              return;
-            }
-            if (session.newTrack?.trackKind !== resolution.trackKind) {
-              clearPreview();
-              setNewTrackZoneKind(resolution.trackKind);
-            }
-            session.newTrack = { trackKind: resolution.trackKind, seconds: resolution.seconds };
-            session.resolved = false;
-            setCrossTrackTarget(null);
-            setDragInvalid(false);
-            // 新建轨没有既有片段，候选终点即落点 + 片段时长；内容宽/标尺/滚动随之扩展。
-            updateCandidateEnd(resolution.seconds + session.durationSeconds);
-            updateSnapGuide(resolutionGuide);
-            syncFloating(resolution.seconds, [anchorRef], true);
-            followPlacedFloating(resolution.seconds, deltaPixels);
+            applyNewTrack(resolution);
             return;
           }
           if (session.newTrack) {
-            // 离开热区：隐藏插入线，后续分支按已有行命中重算目标。
+            // 离开新建轨目标：隐藏插入线，后续分支按已有行命中重算目标。
             session.newTrack = null;
-            setNewTrackZoneKind(null);
+            session.newTrackSide = null;
+            setNewTrackLine(null);
           }
           if (resolution.kind === "cross") {
             if (groupMove) {
@@ -2695,7 +3267,7 @@ export function TimelineTracks({
                 ...(resolution.placement.kind === "video"
                   && targetTrackForGroup?.kind === "video"
                   && targetTrackForGroup.role === "primary"
-                  ? { primaryTargetIndex: resolution.placement.targetIndex }
+                  ? { primaryTargetIndex: resolution.placement.targetIndex! }
                   : {}),
               };
               const result = moveMoveGroup(
@@ -2705,6 +3277,34 @@ export function TimelineTracks({
                 groupPlacement,
               );
               if (!result.ok) {
+                const anchorTrack = session.baseData.tracks.find(
+                  (track) => track.id === session.trackId,
+                );
+                // 锚点所在同类覆盖轨放不下时才转新轨；其它成员失败仍整组非法。
+                if (
+                  result.reason === "overlap"
+                  && resolution.newTrackBoundary !== null
+                  && (anchorTrack?.kind === "video" || anchorTrack?.kind === "text")
+                ) {
+                  const anchorOnly = moveClipsToTrack(
+                    session.baseData,
+                    [anchorRef],
+                    resolution.trackId,
+                    resolution.placement,
+                  );
+                  if (!anchorOnly.ok && anchorOnly.reason === "overlap") {
+                    const converted = newTrackAtBoundary(
+                      anchorTrack.kind,
+                      resolution.newTrackBoundary,
+                      resolution.seconds,
+                      resolution.guideSeconds,
+                    );
+                    if (converted.kind === "new-track") {
+                      applyNewTrack(converted);
+                      return;
+                    }
+                  }
+                }
                 markGroupInvalid(groupStartSeconds);
                 updateCandidateEnd(groupEndSeconds);
                 return;
@@ -2768,6 +3368,28 @@ export function TimelineTracks({
                   .find((layout) => layout.clip.id === session.clipId)
                 : undefined;
             })();
+            // 同类覆盖轨放不下：同一落点侧改用定位插入的新轨目标。
+            if (
+              !result.ok
+              && result.reason === "overlap"
+              && resolution.newTrackBoundary !== null
+            ) {
+              const sourceTrack = session.baseData.tracks.find(
+                (track) => track.id === session.trackId,
+              );
+              if (sourceTrack && (sourceTrack.kind === "video" || sourceTrack.kind === "text")) {
+                const converted = newTrackAtBoundary(
+                  sourceTrack.kind,
+                  resolution.newTrackBoundary,
+                  resolution.seconds,
+                  resolution.guideSeconds,
+                );
+                if (converted.kind === "new-track") {
+                  applyNewTrack(converted);
+                  return;
+                }
+              }
+            }
             if (result.ok && previewLayout) {
               const placement = resolution.placement;
               // 跨轨让位与源轨补位只是渲染偏移：文档与草稿在松手前不变，片段本身不写入
@@ -2791,10 +3413,13 @@ export function TimelineTracks({
                 );
                 if (targetTrack && isVisualTrack(targetTrack)
                   && targetTrack.role === "primary" && placement.kind === "video") {
-                  trackClipLayouts(targetTrack, sourceMap(session.baseData.sources))
-                    .forEach((item, index) => {
-                      if (index >= placement.targetIndex) displaced.add(item.clip.id);
-                    });
+                  const targetIndex = placement.targetIndex;
+                  if (targetIndex !== undefined) {
+                    trackClipLayouts(targetTrack, sourceMap(session.baseData.sources))
+                      .forEach((item, index) => {
+                        if (index >= targetIndex) displaced.add(item.clip.id);
+                      });
+                  }
                 }
               }
               const restoring = [...session.displacedClipIds]
@@ -2875,7 +3500,9 @@ export function TimelineTracks({
           session.groupPlacement = null;
           session.groupCrossTrack = null;
           session.batchCommit = null;
-          syncFloating(session.startSeconds, sourceRefs);
+          // 整组回到源轨时也要启用浮层：音频锚点的 session.visual 为 false，
+          // 若不按组启用，纯音频多选同轨拖动将没有任何跟手反馈（G5/10.11.3.10）。
+          syncFloating(session.startSeconds, sourceRefs, session.visual || groupMove);
           followFloating(deltaPixels);
         }
 
@@ -3131,8 +3758,9 @@ export function TimelineTracks({
             session.durationSeconds,
             targets,
             scale,
-            snapEnabled,
+            snapEnabled && !shiftKey,
             session.baseData.fps,
+            session.timeDomain,
           );
           updateSnapGuide(placement.guideSeconds);
           // 同轨移动也可能越过已提交跨度：候选终点先于预览结果扩展内容宽，
@@ -3152,35 +3780,45 @@ export function TimelineTracks({
         }
 
         const edge = session.mode === "trim-left" ? "left" : "right";
-        let effectiveDelta: number;
-        if (session.visual) {
-          // 可视轨涟漪裁剪只用帧量化，不启用时间吸附（10.11.2.3）；
-          // 预览文档自身的终点扩展有效跨度。
-          updateSnapGuide(null);
-          updateCandidateEnd(null);
-          effectiveDelta = deltaSeconds;
-        } else {
-          const targets = collectSnapTargets(
-            session.baseData,
-            getPlayheadTime(),
-            { trackId: session.trackId, clipId: session.clipId },
-          );
-          const rawEdge = session.mode === "trim-left"
-            ? session.startSeconds + deltaSeconds
-            : session.startSeconds + session.durationSeconds + deltaSeconds;
-          const placement = snapPlacementSeconds(
-            rawEdge,
-            0,
-            targets,
-            scale,
-            snapEnabled,
-            session.baseData.fps,
-          );
-          updateSnapGuide(placement.guideSeconds);
-          effectiveDelta = placement.seconds - (session.mode === "trim-left"
-            ? session.startSeconds
-            : session.startSeconds + session.durationSeconds);
-        }
+        // 可视裁剪只扩展预览文档自身的有效跨度，不使用候选终点。
+        if (session.visual) updateCandidateEnd(null);
+        const sessionTrack = session.baseData.tracks.find((track) => track.id === session.trackId);
+        const excludeWholeTrack = session.visual
+          && sessionTrack?.kind === "video"
+          && sessionTrack.role === "primary";
+        const targets = session.visual
+          ? collectTrimSnapTargets(
+              session.baseData,
+              getPlayheadTime(),
+              session.trackId,
+              session.clipId,
+              excludeWholeTrack,
+            )
+          : collectSnapTargets(
+              session.baseData,
+              getPlayheadTime(),
+              { trackId: session.trackId, clipId: session.clipId },
+            );
+        const originalEdge = session.startSeconds
+          + (session.mode === "trim-left" ? 0 : session.durationSeconds);
+        const placement = snapPlacementSeconds(
+          originalEdge + deltaSeconds,
+          0,
+          targets,
+          scale,
+          snapEnabled && !shiftKey,
+          session.baseData.fps,
+          session.timeDomain,
+        );
+        updateSnapGuide(placement.guideSeconds);
+        // 主轨左把手向左拖动是无操作；吸附不得把方向反转成缩短（10.11.2.3）。
+        const primaryLeftNoop = excludeWholeTrack
+          && session.mode === "trim-left"
+          && deltaSeconds <= 0;
+        if (primaryLeftNoop) updateSnapGuide(null);
+        const effectiveDelta = primaryLeftNoop
+          ? deltaSeconds
+          : placement.seconds - originalEdge;
         const result = trimClip(
           session.baseData,
           session.trackId,
@@ -3189,14 +3827,29 @@ export function TimelineTracks({
           effectiveDelta,
         );
         if (result.ok) {
+          // 吸附候选可能被源内/相邻片段钳制；只有最终边缘仍命中目标才保留参考线。
+          if (placement.guideSeconds !== null) {
+            const trackLayout = result.data.tracks.find((track) => track.id === session.trackId);
+            const clipLayout = trackLayout
+              ? trackClipLayouts(trackLayout, sourceMap(result.data.sources))
+                  .find((layout) => layout.clip.id === session.clipId)
+              : undefined;
+            const actualTick = clipLayout
+              ? (edge === "left" ? clipLayout.startTick : clipLayout.endTick)
+              : null;
+            if (actualTick !== Math.round(placement.guideSeconds * TIMELINE_TICKS_PER_SECOND)) {
+              updateSnapGuide(null);
+            }
+          }
           if (session.visual) applyVisualTrimPreview(result.data);
           else applyPreview(result.data);
         } else {
+          updateSnapGuide(null);
           markInvalid();
         }
       };
 
-      session.syncScale = () => applyMove(session.lastY);
+      session.syncScale = () => applyMove(session.lastY, session.lastShiftKey);
 
       const finish = (commit: boolean) => {
         // 只有持有所属片段会话时才能收口；其它会话/重复调用直接忽略。
@@ -3221,7 +3874,7 @@ export function TimelineTracks({
             setGroupReorderTarget(null);
         setDragCandidateEndSeconds(null);
         setSnapGuideSeconds(null);
-        setNewTrackZoneKind(null);
+        setNewTrackLine(null);
         // 松手后过渡类多保留一个动画周期：提交时位置不变所以无副作用，
         // 取消时 left 同帧回原位并沿同一过渡动画恢复。
         // 这里必须在 clear() 前复制：函数式 updater 到 render 时才执行，
@@ -3250,7 +3903,10 @@ export function TimelineTracks({
           onCommitClipToNewTrack(
             session.trackId,
             session.clipId,
-            session.newTrack.trackKind,
+            {
+              trackType: session.newTrack.trackKind,
+              insertIndex: session.newTrack.insertIndex,
+            },
             session.newTrack.seconds,
           );
           return;
@@ -3360,14 +4016,16 @@ export function TimelineTracks({
           if (pointerEvent.pointerId !== session.pointerId) return;
           session.lastClientX = pointerEvent.clientX;
           session.lastY = pointerEvent.clientY;
-          applyMove(pointerEvent.clientY);
+          session.lastShiftKey = pointerEvent.shiftKey;
+          applyMove(pointerEvent.clientY, pointerEvent.shiftKey);
           if (session.thresholdMet) startAutoScroll();
         },
         onUp: (pointerEvent) => {
           if (pointerEvent.pointerId !== session.pointerId) return;
           session.lastClientX = pointerEvent.clientX;
           session.lastY = pointerEvent.clientY;
-          applyMove(pointerEvent.clientY);
+          session.lastShiftKey = pointerEvent.shiftKey;
+          applyMove(pointerEvent.clientY, pointerEvent.shiftKey);
           finish(true);
         },
         onCancel: (pointerEvent) => {
@@ -4111,16 +4769,16 @@ export function TimelineTracks({
                 />
               </div>
             </div>
-            {newTrackLineKind && (
+            {visibleNewTrackLine && (
               <NewTrackInsertLine
-                kind={newTrackLineKind}
+                kind={visibleNewTrackLine.kind}
                 // 音频线贴最后一条轨道行盒下缘（内容底部）；线自身高 2px，
                 // top 取全部行盒高之和 − 2，保证整条线留在滚动内容内，不越界产生额外滚动。
-                top={
-                  newTrackLineKind === "video"
-                    ? 0
-                    : timelineTrackTop(trackKinds, trackKinds.length) - 2
-                }
+                top={visibleNewTrackLine.top ?? (
+                  visibleNewTrackLine.kind === "audio"
+                    ? timelineTrackTop(trackKinds, trackKinds.length) - 2
+                    : 0
+                )}
               />
             )}
           </div>

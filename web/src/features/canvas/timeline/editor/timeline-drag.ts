@@ -22,6 +22,8 @@ const DRAG_TYPE: Record<TimelineDragPayload["kind"], string> = {
 interface TimelineDragSession {
   token: symbol;
   payload: TimelineDragPayload;
+  /** 起拖指针纵坐标：HTML5 文本拖放按纵向位移解析异类覆盖轨的插入侧。 */
+  startY: number;
 }
 
 /**
@@ -40,8 +42,13 @@ export function writeTimelineDrag(event: DragEvent, payload: TimelineDragPayload
   if (!transfer) return token;
   transfer.effectAllowed = "copy";
   transfer.setData(DRAG_TYPE[payload.kind], payloadDataOf(payload));
-  activeSession = { token, payload };
+  activeSession = { token, payload, startY: event.clientY };
   return token;
+}
+
+/** dragover 阶段读取起拖纵坐标；无活动会话时返回 null。 */
+export function getTimelineDragStartY(): number | null {
+  return activeSession?.startY ?? null;
 }
 
 export function endTimelineDrag(token: symbol): void {

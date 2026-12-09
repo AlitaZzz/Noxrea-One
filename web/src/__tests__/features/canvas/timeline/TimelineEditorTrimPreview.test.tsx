@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * 可视裁剪松手后的预览定位：拖动中临时显示被拖边缘帧，提交/取消后必须回到
- * 播放头帧，不得停留在边缘帧（10.11.3.7 / 10.15.9 第 52 条）。
+ * 可视裁剪松手后的预览定位：视频/图片拖动中临时显示被拖边缘帧，提交/取消后
+ * 必须回到播放头帧，不得停留在边缘帧；文本裁剪只更新预览文档，画面始终停在
+ * 播放头帧（10.11.3.7 / 10.15.9 第 52 条）。
  */
 import "@/lib/i18n/config";
 
@@ -11,13 +12,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 const player = vi.hoisted(() => {
-  const state: { time: number; data: unknown } = { time: 0, data: null };
+  const state: {
+    time: number;
+    data: unknown;
+    sink: { setPlayhead(time: number): void } | null;
+  } = { time: 0, data: null, sink: null };
   class PlaybackEngine {
+    constructor(options?: { sink?: { setPlayhead(time: number): void } }) {
+      state.sink = options?.sink ?? null;
+    }
     setDocument(data: unknown) { state.data = data; }
     getTime() { return state.time; }
     getDuration() { return 2; }
-    seek(time: number) { state.time = time; return Promise.resolve(); }
-    step(time: number) { state.time = time; return Promise.resolve(); }
+    // 与真实引擎一致：seek/step 在开始时同步回写播放头，裁剪预览必须能抑制它。
+    seek(time: number) {
+      state.time = time;
+      state.sink?.setPlayhead(time);
+      return Promise.resolve();
+    }
+    step(time: number) {
+      state.time = time;
+      state.sink?.setPlayhead(time);
+      return Promise.resolve();
+    }
     cancelPreRoll() {}
     beginScrub(time: number) { state.time = time; return Promise.resolve(); }
     updateScrub(time: number) { state.time = time; return Promise.resolve(); }
@@ -49,12 +66,22 @@ vi.mock("@/features/canvas/timeline/source", () => ({
 }));
 
 const ports = vi.hoisted(() => ({
-  trimPreview: null as null | ((data: unknown, seconds: number | null, commit?: boolean) => void),
+  trimPreview: null as null | ((
+    data: unknown,
+    seconds: number | null,
+    commit?: boolean,
+    seekToEdge?: boolean,
+  ) => void),
   seekCommit: null as null | ((seconds: number) => void),
 }));
 vi.mock("@/features/canvas/timeline/editor/TimelineTracks", () => ({
   TimelineTracks: (props: {
-    onTrimPreview: (data: unknown, seconds: number | null, commit?: boolean) => void;
+    onTrimPreview: (
+      data: unknown,
+      seconds: number | null,
+      commit?: boolean,
+      seekToEdge?: boolean,
+    ) => void;
     onSeekCommit: (seconds: number) => void;
   }) => {
     ports.trimPreview = props.onTrimPreview;
@@ -214,5 +241,21 @@ describe("TimelineEditor 可视裁剪松手后的预览定位", () => {
 
     act(() => { ports.trimPreview?.(null, null); });
     expect(player.state.time).toBe(1.2);
+  });
+
+  it("文本裁剪只更新预览文档，画面保持在播放头帧", () => {
+    mountEditor();
+    act(() => { ports.seekCommit?.(1.2); });
+    expect(player.state.time).toBe(1.2);
+
+    const preview = trimmedPreview(timelineData());
+    act(() => { ports.trimPreview?.(preview, 1.5, undefined, false); });
+    // 不 seek 到拖动边缘：引擎时间仍为播放头，预览文档已换成待提交裁剪结果
+    expect(player.state.time).toBe(1.2);
+    expect(player.state.data).toMatchObject({ duration: DURATION_SECONDS - 1 / 30 });
+
+    act(() => { ports.trimPreview?.(preview, null, true, false); });
+    expect(player.state.time).toBe(1.2);
+    expect(player.state.data).toMatchObject({ duration: DURATION_SECONDS - 1 / 30 });
   });
 });

@@ -51,12 +51,24 @@ export function firePointerDown(target: Element, init: PointerInit = {}): MouseE
   return event;
 }
 
-export function fireWindowPointerMove(clientX: number, pointerId = 1, clientY = 0, ctrlKey = false): void {
-  fireEvent(window, pointerEvent("pointermove", { clientX, clientY, pointerId, ctrlKey }));
+export function fireWindowPointerMove(
+  clientX: number,
+  pointerId = 1,
+  clientY = 0,
+  ctrlKey = false,
+  shiftKey = false,
+): void {
+  fireEvent(window, pointerEvent("pointermove", { clientX, clientY, pointerId, ctrlKey, shiftKey }));
 }
 
-export function fireWindowPointerUp(clientX: number, pointerId = 1, clientY = 0, ctrlKey = false): void {
-  fireEvent(window, pointerEvent("pointerup", { clientX, clientY, pointerId, ctrlKey }));
+export function fireWindowPointerUp(
+  clientX: number,
+  pointerId = 1,
+  clientY = 0,
+  ctrlKey = false,
+  shiftKey = false,
+): void {
+  fireEvent(window, pointerEvent("pointerup", { clientX, clientY, pointerId, ctrlKey, shiftKey }));
 }
 
 export function fireWindowPointerCancel(pointerId = 1): void {

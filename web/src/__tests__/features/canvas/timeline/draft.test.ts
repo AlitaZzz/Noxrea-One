@@ -401,9 +401,13 @@ describe("跨轨移动的一步历史（10.24.4）", () => {
     let outcome: TimelineEditResult | null = null;
     act(() => {
       outcome = result.current.commitWithResult<TimelineEditResult>((current) => {
-        const edit = moveClipToTrack(current, sourceTrackId, "c1", "v2", {
-          kind: "video",
-          targetIndex: 0,
+        const edit = moveClipToTrack(current, sourceTrackId, "c1", {
+          kind: "existing",
+          trackId: "v2",
+          placement: {
+            kind: "video",
+            targetIndex: 0,
+          },
         });
         return { data: edit.ok ? edit.data : current, result: edit };
       });
@@ -430,9 +434,13 @@ describe("跨轨移动的一步历史（10.24.4）", () => {
     act(() => {
       outcome = result.current.commitWithResult<TimelineEditResult>((current) => {
         // 非法落点：placement 类型与视频轨不符，moveClipToTrack 拒绝，草稿保持不变
-        const edit = moveClipToTrack(current, sourceTrackId, "c1", "v2", {
-          kind: "audio",
-          start: 0,
+        const edit = moveClipToTrack(current, sourceTrackId, "c1", {
+          kind: "existing",
+          trackId: "v2",
+          placement: {
+            kind: "audio",
+            start: 0,
+          },
         });
         return { data: edit.ok ? edit.data : current, result: edit };
       });

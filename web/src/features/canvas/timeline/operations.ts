@@ -45,6 +45,7 @@ import {
   type TimelineClip,
   type TimelineClipRef,
   type TimelineClipTransform,
+  timelineDisplayTrackOrder,
   type TimelineFrameRate,
   timelineFrameRateEquals,
   timelineLabelFrom,
@@ -55,6 +56,7 @@ import {
   type TimelineTextClip,
   type TimelineTextRangeStyle,
   type TimelineTextStyle,
+  type TimelineTextTrack,
   timelineTicks,
   timelineTicksPerFrame,
   type TimelineTrack,
@@ -102,31 +104,55 @@ export function primaryTrackTargetIndex(
 }
 
 /**
- * 跨轨落点：主轨只携带插入下标；覆盖轨携带插入下标（标线用）与绝对起点（提交用）；
- * 音频携带量化绝对起点。主轨和覆盖轨不得用插入下标反推绝对起点。
+ * 跨轨落点：主轨只携带插入下标；覆盖轨携带绝对起点（提交用），
+ * 标线所用的插入下标可选；音频携带 tick 精确绝对起点。
+ * 主轨和覆盖轨不得用插入下标反推绝对起点。
  */
 export type TimelineCrossTrackPlacement =
-  | { kind: "video"; targetIndex: number; start?: number }
+  | { kind: "video"; targetIndex?: number; start?: number }
   | { kind: "audio"; start: number }
   | { kind: "text"; start: number };
 
 /**
- * 移动组落点：锚点已有目标轨时给出轨 id；热区时给出新建轨道区与帧对齐落点。
+ * 单片段跨轨目标：既有轨或定位插入的新轨（可视轨或音频轨）。
+ * 新轨目标由操作层在同一提交内建轨、迁移并在源轨清空时一并删除源轨。
+ */
+export type TimelineClipMoveTarget =
+  | { kind: "existing"; trackId: string; placement: TimelineCrossTrackPlacement }
+  | {
+      kind: "new";
+      trackType: TimelineTrackKind;
+      insertIndex: number;
+      placement: TimelineCrossTrackPlacement;
+    };
+
+/**
+ * 移动组落点：锚点已有目标轨时给出轨 id；新建轨时给出轨道区与帧对齐落点。
  * `targetTrackId` 与 `newTrackKind` 互斥且必须恰有一个。
  * `start` 是绝对落点；`primaryTargetIndex` 是落点时间换算出的主轨统一插入槽位，
  * 由 UI 与操作共用，避免主轨槽位在不同链路中被重复解析。
  * `targetTrackId` 与 `primaryTargetIndex` 同时存在时表示主轨目标。
+ * 新轨按显示边界解析出的数组下标插入：可视轨按覆盖层显示边界，音频轨按音频区显示边界。
  */
 export type TimelineMoveGroupPlacement =
   | {
       targetTrackId: string;
       newTrackKind?: never;
+      newTrackInsertIndex?: never;
       start: number;
       primaryTargetIndex?: number;
     }
   | {
       targetTrackId?: never;
-      newTrackKind: TimelineTrackKind;
+      newTrackKind: "audio";
+      newTrackInsertIndex: number;
+      start: number;
+      primaryTargetIndex?: never;
+    }
+  | {
+      targetTrackId?: never;
+      newTrackKind: "video" | "text";
+      newTrackInsertIndex: number;
       start: number;
       primaryTargetIndex?: never;
     };
@@ -191,10 +217,7 @@ function trackById(data: TimelineNodeData, trackId: string): TimelineTrack | und
 
 /** UI 显示顺序：可视覆盖层（视频覆盖轨 + 文本轨）逆序在上方，主轨其次，音频轨随后。 */
 function orderedTracks(data: TimelineNodeData): TimelineTrack[] {
-  const visual = data.tracks.filter((track) => track.kind !== "audio");
-  const primary = visual.filter((track) => isPrimaryTrack(track));
-  const overlays = visual.filter((track) => !isPrimaryTrack(track)).reverse();
-  return [...overlays, ...primary, ...data.tracks.filter((track) => track.kind === "audio")];
+  return timelineDisplayTrackOrder(data);
 }
 
 function isPrimaryTrack(track: TimelineTrack): boolean {
@@ -637,6 +660,86 @@ export function addTimelineTrack(
   const tracks = [...data.tracks];
   tracks.splice(insertAfter + 1, 0, track);
   return { ok: true, data: { ...data, tracks } };
+}
+
+/**
+ * 在指定数组下标新增轨道。
+ * - 可视轨（视频/文本）：主轨必须保持为最底层可视轨，插入下标必须位于主轨之后。
+ * - 音频轨（10.32）：插入下标必须落在音频区，保持音频轨在数组尾部连续。
+ */
+export function addTimelineTrackAt(
+  data: TimelineNodeData,
+  kind: TimelineTrackKind,
+  insertIndex: number,
+  name?: string,
+): TimelineEditResult<{ data: TimelineNodeData; trackId: string }> {
+  if (!Number.isInteger(insertIndex) || insertIndex < 0 || insertIndex > data.tracks.length) {
+    return fail("invalid-time");
+  }
+  if (kind === "audio") {
+    if (data.tracks.slice(insertIndex).some((track) => track.kind !== "audio")) {
+      return fail("invalid-time");
+    }
+  } else {
+    const primaryIndex = data.tracks.findIndex((track) => isPrimaryTrack(track));
+    if (primaryIndex < 0) return fail("track-missing");
+    if (insertIndex <= primaryIndex) return fail("invalid-time");
+  }
+  const track = createTimelineTrack(kind, name);
+  const tracks = [...data.tracks];
+  tracks.splice(insertIndex, 0, track);
+  return { ok: true, data: { ...data, tracks }, trackId: track.id };
+}
+
+/**
+ * 可视覆盖层显示边界转换为 `data.tracks` 数组插入下标。
+ * boundary 取 0（可视最上方）到覆盖轨数量（紧贴主轨上方的覆盖层底部）；
+ * 仅用于视频覆盖轨与文本轨，音频轨不参与定位插入。
+ */
+export function timelineVisualInsertIndexAtDisplayBoundary(
+  data: TimelineNodeData,
+  boundary: number,
+): number | null {
+  const primaryIndex = data.tracks.findIndex((track) => isPrimaryTrack(track));
+  if (primaryIndex < 0 || !Number.isInteger(boundary) || boundary < 0) return null;
+  const display = timelineDisplayTrackOrder(data);
+  const primaryDisplayIndex = display.findIndex((track) => isPrimaryTrack(track));
+  if (primaryDisplayIndex < 0) return null;
+  const overlayTracks = display.slice(0, primaryDisplayIndex);
+  if (boundary > overlayTracks.length) return null;
+  if (boundary === overlayTracks.length) {
+    const firstOverlayIndex = data.tracks.findIndex(
+      (track) => track.kind !== "audio" && !isPrimaryTrack(track),
+    );
+    return firstOverlayIndex < 0
+      ? primaryIndex + 1
+      : Math.max(primaryIndex + 1, firstOverlayIndex);
+  }
+  const anchorIndex = data.tracks.findIndex(
+    (track) => track.id === overlayTracks[boundary]!.id,
+  );
+  return anchorIndex < 0 ? null : anchorIndex + 1;
+}
+
+/**
+ * 音频区显示边界转换为 `data.tracks` 数组插入下标（10.32.2）。
+ * boundary 取 0（主轨下方，音频区顶部）到音频轨数量（音频区末尾）；
+ * boundary 为音频轨数量时插入到最后一条音频轨之后（无音频轨时为数组末尾）。
+ * 仅用于音频片段/素材与多选音频成员的新建音频轨。
+ */
+export function timelineAudioInsertIndexAtDisplayBoundary(
+  data: TimelineNodeData,
+  boundary: number,
+): number | null {
+  if (!Number.isInteger(boundary) || boundary < 0) return null;
+  const audioTracks = data.tracks.filter((track) => track.kind === "audio");
+  if (boundary > audioTracks.length) return null;
+  if (boundary === audioTracks.length) {
+    const lastAudio = audioTracks[audioTracks.length - 1];
+    if (!lastAudio) return data.tracks.length;
+    return data.tracks.findIndex((track) => track.id === lastAudio.id) + 1;
+  }
+  return data.tracks.findIndex((track) => track.id === audioTracks[boundary]!.id);
 }
 
 /**
@@ -1089,7 +1192,10 @@ export function addClip(
   const source = sourceById(data, sourceId);
   if (!source) return fail("source-missing");
   if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
-  const requestedTick = quantizedTick(playhead, data.fps);
+  // 落点按目标轨时间域量化：音频为整数 tick，视频为项目帧。
+  const requestedTick = track.kind === "audio"
+    ? timelineTicks(playhead)
+    : quantizedTick(playhead, data.fps);
   if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
   const byId = sourceMap(data.sources);
   const desiredTicks = source.kind === "image"
@@ -1159,6 +1265,99 @@ export function addClip(
   };
 }
 
+/**
+ * 覆盖轨素材的绝对落点与时长（10.23.3.5）。
+ * 与 `addClip` 使用同一帧量化与最短 1 帧口径，并保留具体错误码。
+ */
+type SourceClipPlacement =
+  | { ok: true; startTick: number; durationTicks: number }
+  | { ok: false; reason: "invalid-time" | "too-short" };
+
+function sourceClipPlacementTicks(
+  data: TimelineNodeData,
+  source: TimelineSource,
+  startSeconds: number,
+): SourceClipPlacement {
+  const startTick = quantizedTick(startSeconds, data.fps);
+  if (!Number.isFinite(startSeconds) || !Number.isFinite(startTick) || startTick < 0) {
+    return { ok: false, reason: "invalid-time" };
+  }
+  const durationTicks = source.kind === "image"
+    ? Math.round(TIMELINE_DEFAULT_IMAGE_DURATION * TIMELINE_TICKS_PER_SECOND)
+    : timelineTicks(sourceUsableDuration(source));
+  if (durationTicks < minClipTicks(data.fps)) return { ok: false, reason: "too-short" };
+  return { ok: true, startTick, durationTicks };
+}
+
+/**
+ * 覆盖轨素材能否按绝对起点精确放置：只有视频覆盖轨接受可视源，
+ * 且落点区间不得与同轨任一既有片段重叠。主轨与音频轨不使用本查询。
+ */
+export function canPlaceSourceClipAt(
+  data: TimelineNodeData,
+  sourceId: string,
+  trackId: string,
+  startSeconds: number,
+): boolean {
+  const track = trackById(data, trackId);
+  if (!track || track.kind !== "video" || track.role !== "overlay") return false;
+  const source = sourceById(data, sourceId);
+  if (!source || source.kind === "audio") return false;
+  const placement = sourceClipPlacementTicks(data, source, startSeconds);
+  if (!placement.ok) return false;
+  return !clipsOverlap(
+    track.clips,
+    sourceMap(data.sources),
+    placement.startTick,
+    placement.startTick + placement.durationTicks,
+  );
+}
+
+/**
+ * 覆盖轨素材精确放置：按落点写入绝对起点，不推挤、不顺延同轨其它片段；
+ * 与 `addClip` 的覆盖轨插入顺延语义分开（10.23.3.5）。重叠返回 `overlap`。
+ * 主轨仍使用 `addClip` 的序列插入，音频仍使用其重叠追加规则。
+ */
+export function addClipAt(
+  data: TimelineNodeData,
+  sourceId: string,
+  trackId: string,
+  startSeconds: number,
+): TimelineEditResult<{ data: TimelineNodeData; clipId: string }> {
+  const track = trackById(data, trackId);
+  if (!track) return fail("track-missing");
+  if (track.kind !== "video" || track.role !== "overlay") return fail("track-kind");
+  const source = sourceById(data, sourceId);
+  if (!source) return fail("source-missing");
+  if (source.kind === "audio") return fail("track-kind");
+  if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
+  const placement = sourceClipPlacementTicks(data, source, startSeconds);
+  if (!placement.ok) return fail(placement.reason);
+  const byId = sourceMap(data.sources);
+  if (clipsOverlap(
+    track.clips,
+    byId,
+    placement.startTick,
+    placement.startTick + placement.durationTicks,
+  )) return fail("overlap");
+  const clip: TimelineVisualClip = {
+    id: createTimelineId(),
+    sourceId,
+    start: timelineSeconds(placement.startTick),
+    in: 0,
+    out: timelineSeconds(placement.durationTicks),
+    volume: TIMELINE_DEFAULT_CLIP_VOLUME_DB,
+    transform: createTimelineClipTransform(),
+    opacity: 1,
+    blendMode: DEFAULT_TIMELINE_BLEND_MODE,
+  };
+  const layouts = trackClipLayouts(track, byId);
+  const insertAt = layouts.findIndex((layout) => layout.startTick > placement.startTick);
+  const clips = [...track.clips];
+  clips.splice(insertAt < 0 ? clips.length : insertAt, 0, clip);
+  return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }), clipId: clip.id };
+}
+
 /** 新建文本片段：起点/时长按 tick 持久化，内容必须可提交。 */
 export function createTimelineTextClip(
   text: string,
@@ -1180,6 +1379,11 @@ export function createTimelineTextClip(
   };
 }
 
+/** 默认文本片段的时长（tick）：添加与拖放落点判定共用同一条规则。 */
+function defaultTextDurationTicks(fps: TimelineFrameRate): number {
+  return Math.max(minClipTicks(fps), timelineTicks(TIMELINE_DEFAULT_TEXT_DURATION));
+}
+
 /**
  * 添加默认文本：目标文本轨为空闲时插入；未指定轨时新建一条文本轨（覆盖层顶部）。
  * 同轨重叠拒绝，不做顺延或挤占；轨道类型不符返回 `track-kind`。
@@ -1193,10 +1397,7 @@ export function addTextClip(
   if (totalClipCount(data) >= TIMELINE_MAX_CLIPS) return fail("clip-limit");
   const requestedTick = quantizedTick(playhead, data.fps);
   if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
-  const durationTicks = Math.max(
-    minClipTicks(data.fps),
-    timelineTicks(TIMELINE_DEFAULT_TEXT_DURATION),
-  );
+  const durationTicks = defaultTextDurationTicks(data.fps);
   if (!isSubmittableTimelineText(text)) return fail("text-empty");
 
   let working = data;
@@ -1235,6 +1436,21 @@ export function addTextClip(
     trackId: track.id,
     clipId: clip.id,
   };
+}
+
+/**
+ * 默认文本能否放到指定文本轨的落点：HTML5 拖放悬停时用它判断落到既有文本轨
+ * 还是改用定位插入的新文本轨，与 `addTextClip` 共用同一时长与重叠规则。
+ */
+export function canPlaceTextClipAt(
+  track: TimelineTextTrack,
+  seconds: number,
+  fps: TimelineFrameRate,
+): boolean {
+  const startTick = quantizedTick(seconds, fps);
+  if (!Number.isFinite(startTick) || startTick < 0) return false;
+  const durationTicks = defaultTextDurationTicks(fps);
+  return !textClipsOverlap(track.clips, startTick, startTick + durationTicks);
 }
 
 /**
@@ -1404,27 +1620,52 @@ function textStyleDiff(
 }
 
 /**
- * 已有片段跨轨移动：只接受同类轨道。主轨按插入下标重排并补空；覆盖轨按绝对起点插入，
- * 未给显式落点时沿用片段原起点。音频按目标轨绝对起点移动并保留空隙。
+ * 单片段跨轨移动：既有轨走精确放置校验；新可视轨在同一提交内建轨并迁移，
+ * 源轨清空时按空轨规则一并删除（10.24.3.5 / 10.24.4.1）。
  */
 export function moveClipToTrack(
   data: TimelineNodeData,
   sourceTrackId: string,
   clipId: string,
+  target: TimelineClipMoveTarget,
+): TimelineEditResult {
+  if (target.kind === "existing") {
+    return moveClipToExistingTrack(data, sourceTrackId, clipId, target.trackId, target.placement);
+  }
+  const sourceTrack = trackById(data, sourceTrackId);
+  if (!sourceTrack) return fail("track-missing");
+  if (sourceTrack.kind !== target.trackType) return fail("track-kind");
+  const added = addTimelineTrackAt(data, target.trackType, target.insertIndex);
+  if (!added.ok) return added;
+  return moveClipToExistingTrack(
+    added.data,
+    sourceTrackId,
+    clipId,
+    added.trackId,
+    target.placement,
+  );
+}
+
+/** 既有目标轨的单片段迁移；调用方负责目标轨存在性与新轨创建。 */
+function moveClipToExistingTrack(
+  data: TimelineNodeData,
+  sourceTrackId: string,
+  clipId: string,
   targetTrackId: string,
-  placement:
-    | { kind: "video"; targetIndex: number; start?: number }
-    | { kind: "audio"; start: number }
-    | { kind: "text"; start: number },
+  placement: TimelineCrossTrackPlacement,
 ): TimelineEditResult {
   const sourceTrack = trackById(data, sourceTrackId);
   const targetTrack = trackById(data, targetTrackId);
   if (!sourceTrack || !targetTrack) return fail("track-missing");
 
   if (sourceTrack.kind === "video" && targetTrack.kind === "video") {
-    if (placement.kind !== "video"
-      || !Number.isInteger(placement.targetIndex)
-      || placement.targetIndex < 0) return fail("invalid-time");
+    if (placement.kind !== "video") return fail("invalid-time");
+    // 主轨目标必须给插入下标；覆盖轨目标只按绝对起点放置，忽略缺省下标。
+    // 显式传入的下标仍须合法，避免调用方携带越界值造成无声误用。
+    const targetIndex = placement.targetIndex;
+    if (targetIndex !== undefined && (!Number.isInteger(targetIndex) || targetIndex < 0)) {
+      return fail("invalid-time");
+    }
     const visualClip = sourceTrack.clips.find((candidate) => candidate.id === clipId);
     if (!visualClip) return fail("track-missing");
     if (sourceTrack.id === targetTrack.id) return { ok: true, data };
@@ -1439,14 +1680,15 @@ export function moveClipToTrack(
     let next = replaceTrack(data, sourceTrackId, nextSource);
 
     if (targetTrack.role === "primary") {
-      if (placement.targetIndex > targetTrack.clips.length) return fail("invalid-time");
+      if (targetIndex === undefined || targetIndex > targetTrack.clips.length) {
+        return fail("invalid-time");
+      }
       const clips: TimelineVisualClip[] = [...targetTrack.clips];
-      clips.splice(placement.targetIndex, 0, { ...visualClip, start: 0 });
+      clips.splice(targetIndex, 0, { ...visualClip, start: 0 });
       next = replaceTrack(next, targetTrackId, reflowPrimaryTrack({ ...targetTrack, clips }, byId));
     } else {
-      // 覆盖轨没有序列语义：显式落点优先，缺省沿用源片段原起点（规则 4.5），
-      // 两种入口的默认值一致；targetIndex 只为兼容主轨插入语义而保留。
-      // 显式落点按当前项目帧率量化；缺省沿用片段原 tick，避免无落点的跨轨移动改写起点。
+      // 覆盖轨没有序列语义：按显式绝对起点放置，缺省沿用源片段原起点（规则 4.5）；
+      // 显式落点按当前项目帧率量化，缺省沿用片段原 tick，避免无落点的跨轨移动改写起点。
       const requested = placement.start !== undefined
         ? quantizedTick(placement.start, data.fps)
         : timelineTicks(visualClip.start);
@@ -1494,7 +1736,8 @@ export function moveClipToTrack(
     const source = sourceById(data, audioClip.sourceId);
     if (!source || !isAudibleSource(source)) return fail("source-missing");
     const durationTicks = clipDurationTicks(audioClip, source);
-    const startTick = quantizedTick(placement.start, data.fps);
+    // 音频跨轨落点保持精确 tick，不按项目帧量化。
+    const startTick = timelineTicks(placement.start);
     if (startTick < 0) return fail("invalid-time");
     if (clipsOverlap(targetTrack.clips, sourceMap(data.sources), startTick, startTick + durationTicks)) {
       return fail("overlap");
@@ -1517,8 +1760,8 @@ export function moveClipToTrack(
 /**
  * 整组跨轨/同轨移动（方案 A）：
  * - 先全量校验引用、同类轨、片段类型、组内偏移与落点；
- * - 主轨按统一插入下标连续写入并 reflow；覆盖轨按绝对起点 + 组内偏移精确放置，
- *   音频按量化绝对起点 + 组内偏移写入，两者任一项重叠整组拒绝且不顺延既有片段；
+ * - 主轨按统一插入下标连续写入并 reflow；覆盖轨按帧域绝对起点 + 组内偏移精确放置，
+ *   音频按 tick 精确绝对起点 + 组内偏移写入，两者任一项重叠整组拒绝且不顺延既有片段；
  * - 一次返回新文档，空源轨只在成功后清理一次。
  */
 export function moveClipsToTrack(
@@ -1547,6 +1790,7 @@ export function moveClipsToTrack(
   const kind = firstTrack.kind;
   const isVideo = kind === "video";
   const isText = kind === "text";
+  const isAudio = kind === "audio";
   if (targetTrack.kind !== kind) return fail("track-kind");
   if (members.some((member) => member.track.kind !== kind)) return fail("track-kind");
   if (placement.kind !== (isVideo ? "video" : isText ? "text" : "audio")) {
@@ -1593,14 +1837,18 @@ export function moveClipsToTrack(
   // 同轨移动保持既有单轨语义：主轨走索引换位，覆盖轨/音频走帧位移。
   if (members.every((member) => member.ref.trackId === targetTrackId)) {
     if (isVideo && targetTrack.kind === "video" && isPrimaryTrack(targetTrack)) {
-      if (placement.kind !== "video" || !Number.isInteger(placement.targetIndex)) {
+      if (placement.kind !== "video") return fail("invalid-time");
+      const targetIndex = placement.targetIndex;
+      if (targetIndex === undefined || !Number.isInteger(targetIndex)) {
         return fail("invalid-time");
       }
-      return moveClipsToIndex(data, members.map((member) => member.ref), placement.targetIndex);
+      return moveClipsToIndex(data, members.map((member) => member.ref), targetIndex);
     }
     if (placement.start === undefined) return fail("invalid-time");
     const anchorTicks = timelineTicks(anchor.clip.start);
-    const targetTicks = quantizedTick(placement.start, data.fps);
+    const targetTicks = isAudio
+      ? timelineTicks(placement.start)
+      : quantizedTick(placement.start, data.fps);
     return moveClips(data, members.map((member) => member.ref), targetTicks - anchorTicks);
   }
 
@@ -1611,16 +1859,20 @@ export function moveClipsToTrack(
   // 先校验所有落点与重叠，全部合法后才构造结果文档。
   let targetTicks: number[];
   if (isVideo && targetTrack.kind === "video" && targetTrack.role === "primary") {
-    if (placement.kind !== "video"
-      || !Number.isInteger(placement.targetIndex)
-      || placement.targetIndex < 0
-      || placement.targetIndex > targetTrack.clips.length) return fail("invalid-time");
+    if (placement.kind !== "video") return fail("invalid-time");
+    const targetIndex = placement.targetIndex;
+    if (targetIndex === undefined
+      || !Number.isInteger(targetIndex)
+      || targetIndex < 0
+      || targetIndex > targetTrack.clips.length) return fail("invalid-time");
     // 主轨按序列插入，不检查绝对起点；reflow 后保持组内相对顺序与首尾相接。
     targetTicks = [];
   } else {
     const requested = placement.start;
     if (requested === undefined || !Number.isFinite(requested)) return fail("invalid-time");
-    const requestedTick = quantizedTick(requested, data.fps);
+    const requestedTick = isAudio
+      ? timelineTicks(requested)
+      : quantizedTick(requested, data.fps);
     if (!Number.isFinite(requestedTick) || requestedTick < 0) return fail("invalid-time");
     const finalTicks = offsets.map((offset) => requestedTick + offset);
     if (finalTicks.some((tick) => tick < 0)) return fail("invalid-time");
@@ -1676,8 +1928,12 @@ export function moveClipsToTrack(
     }>;
     if (currentTarget.role === "primary") {
       if (placement.kind !== "video") return fail("track-kind");
+      const targetIndex = placement.targetIndex;
+      if (targetIndex === undefined || !Number.isInteger(targetIndex)) {
+        return fail("track-kind");
+      }
       const clips = [...currentTarget.clips];
-      clips.splice(placement.targetIndex, 0, ...visualMembers.map((member) => ({
+      clips.splice(targetIndex, 0, ...visualMembers.map((member) => ({
         ...member.clip,
         start: 0,
       })));
@@ -1756,6 +2012,7 @@ export function moveMoveGroup(
   if (!Number.isFinite(placement.start)) return fail("invalid-time");
   const targetTrackId = placement.targetTrackId;
   const newTrackKind = placement.newTrackKind;
+  const newTrackInsertIndex = placement.newTrackInsertIndex;
   if ((targetTrackId === undefined) === (newTrackKind === undefined)) return fail("track-kind");
 
   const ordered = orderedTracks(data);
@@ -1804,7 +2061,11 @@ export function moveMoveGroup(
   const anchor = members[anchorIndex];
   const offsets = members.map((member) => member.startTick - anchor.startTick);
   if (offsets.some((offset) => !Number.isFinite(offset))) return fail("invalid-time");
-  const anchorTick = quantizedTick(placement.start, data.fps);
+  // 纯音频组使用 tick 域；含任一视频/文本成员的混合组整组按帧位移。
+  const allAudio = members.every((member) => member.section === "audio");
+  const anchorTick = allAudio
+    ? timelineTicks(placement.start)
+    : quantizedTick(placement.start, data.fps);
   if (!Number.isFinite(anchorTick) || anchorTick < 0) return fail("invalid-time");
   if (offsets.some((offset) => anchorTick + offset < 0)) return fail("invalid-time");
 
@@ -1875,33 +2136,75 @@ export function moveMoveGroup(
     const failure = assignDirection(above, -1) ?? assignDirection(below, 1);
     if (failure) return failure;
   } else {
-    // 新轨热区：锚点区每个需要新位置的来源层级单元各建一条同类轨；
-    // 同一单元内成员共用该轨，异区单元落在既有同类轨。
+    // 新建轨：按锚点解析出的显示边界一次性插入一组新轨，保持成员相对显示顺序；
+    // 可视轨按覆盖层边界、音频轨按音频区边界插入，异区成员仍落在既有同类轨区。
     const section = newTrackKind!;
     if (section !== anchor.section) return fail("track-kind");
-    const sectionLayers = orderedLayers.filter((layer) => layer.member.section === section);
-    const newIds: string[] = [];
-    for (let slot = 0; slot < sectionLayers.length; slot += 1) {
-      const added = addTimelineTrack(document, section);
-      if (!added.ok) return added;
-      document = added.data;
-      const created = document.tracks.find((track) =>
-        track.kind === section && !newIds.includes(track.id)
-        && !data.tracks.some((existing) => existing.id === track.id));
-      if (!created) return fail("track-missing");
-      newIds.push(created.id);
+    const handledSections = new Set<TimelineTrackKind>(
+      section === "audio" ? ["audio"] : ["video", "text"],
+    );
+    if (section === "audio") {
+      const audioStart = document.tracks.findIndex((track) => track.kind === "audio");
+      const sectionStart = audioStart < 0 ? document.tracks.length : audioStart;
+      const insertIndex = newTrackInsertIndex;
+      if (insertIndex === undefined
+        || !Number.isInteger(insertIndex)
+        || insertIndex < sectionStart
+        || insertIndex > document.tracks.length) {
+        return fail("invalid-time");
+      }
+      const audioLayers = orderedLayers.filter((layer) => layer.member.section === "audio");
+      const anchorLayerIndex = audioLayers.findIndex((layer) => layer.key === anchor.layerKey);
+      if (anchorLayerIndex < 0) return fail("track-missing");
+      // 锚点单元落在解析边界；其上方单元按显示顺序位于更高位置，
+      // 上方空间不足时整块贴音频区顶部，保持连续块与组内相对顺序。
+      const base = Math.max(sectionStart, insertIndex - anchorLayerIndex);
+      const created = audioLayers.map((layer) => ({
+        layer,
+        track: createTimelineTrack("audio"),
+      }));
+      const tracks = [...document.tracks];
+      tracks.splice(base, 0, ...created.map((entry) => entry.track));
+      document = { ...document, tracks };
+      for (const entry of created) {
+        for (const index of entry.layer.indices) targetByMember[index] = entry.track.id;
+      }
+    } else {
+      const insertIndex = newTrackInsertIndex;
+      if (insertIndex === undefined || !Number.isInteger(insertIndex)) {
+        return fail("invalid-time");
+      }
+      const primaryIndex = document.tracks.findIndex((track) => isPrimaryTrack(track));
+      if (primaryIndex < 0) return fail("track-missing");
+      if (insertIndex <= primaryIndex || insertIndex > document.tracks.length) {
+        return fail("invalid-time");
+      }
+      const visualLayers = orderedLayers.filter((layer) => layer.member.section !== "audio");
+      const anchorLayerIndex = visualLayers.findIndex((layer) => layer.key === anchor.layerKey);
+      if (anchorLayerIndex < 0) return fail("track-missing");
+      // 成员显示序号决定锚点新轨在整组新轨中的位置：上方单元在数组更高层，
+      // 下方单元在更低层。空间不足时整体上移到主轨之后，保留组内相对顺序。
+      const base = Math.max(
+        primaryIndex + 1,
+        insertIndex - (visualLayers.length - 1 - anchorLayerIndex),
+      );
+      if (base > document.tracks.length) return fail("invalid-time");
+      const created = [...visualLayers].reverse().map((layer) => ({
+        layer,
+        track: createTimelineTrack(layer.member.section === "text" ? "text" : "video"),
+      }));
+      const tracks = [...document.tracks];
+      tracks.splice(base, 0, ...created.map((entry) => entry.track));
+      document = { ...document, tracks };
+      for (const entry of created) {
+        for (const index of entry.layer.indices) targetByMember[index] = entry.track.id;
+      }
     }
-    // addTimelineTrack 连续建视频轨时每条新轨都插为最上层覆盖轨，创建顺序与显示顺序相反。
-    // 按相对层级从下到上分配：offset 最大（最下方单元）取第一条新轨，最小（最上方）取最后一条。
-    sectionLayers.forEach((layer, slot) => {
-      const chosen = section === "video" ? newIds[newIds.length - 1 - slot] : newIds[slot];
-      for (const index of layer.indices) targetByMember[index] = chosen;
-    });
     // 异区成员：从锚点源轨的全局显示位置按 offset 方向找最近的同类型未占用轨。
     // offset 为 0 时允许留在原轨（G3.6 无操作成员），但不占用其他成员的轨。
     const anchorDisplayIndex = displayIndexOf.get(anchor.ref.trackId)!;
     for (const layer of orderedLayers) {
-      if (layer.member.section === section) continue;
+      if (handledSections.has(layer.member.section)) continue;
       const ownSectionTracks = ordered.filter((track) => track.kind === layer.member.section);
       if (ownSectionTracks.length === 0) return fail("track-missing");
       let chosen: string | null = null;
@@ -2121,7 +2424,10 @@ export function moveClip(
     return fail("source-missing");
   }
   const durationTicks = clipDurationTicks(sourceClip, source);
-  const requested = quantizedTick(nextStart, data.fps);
+  // 音频同轨落点保持精确 tick；覆盖轨视频仍按项目帧。
+  const requested = track.kind === "audio"
+    ? timelineTicks(nextStart)
+    : quantizedTick(nextStart, data.fps);
   if (!Number.isFinite(requested) || requested < 0) return fail("invalid-time");
   if (clipsOverlap(track.clips, sourceMap(data.sources), requested, requested + durationTicks, clipId)) {
     return fail("overlap");
@@ -2194,7 +2500,10 @@ export function trimClip(
   if (!track) return fail("track-missing");
   const byId = sourceMap(data.sources);
   const minTicks = minClipTicks(data.fps);
-  const deltaTicks = quantizedDeltaTicks(delta, data.fps);
+  // 音频裁剪 delta 按 tick 精确换算；视频/图片/文本仍先取整帧。
+  const deltaTicks = track.kind === "audio"
+    ? timelineTicks(delta)
+    : quantizedDeltaTicks(delta, data.fps);
   // 指针未移动时不重写源边界：rate ≠ 1 的派生时长与源跨度不是严格互逆，
   // 用「当前时长 × rate」回写可能产生 ±1 tick 的位移（规则 4.2 的容差只允许出现在真实拖动中）。
   if (deltaTicks === 0) return { ok: true, data };

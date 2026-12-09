@@ -149,13 +149,21 @@ describe("时间线文本操作", () => {
     const added = expectOk(addTimelineTrack(moved.data, "text"));
     const otherTrackId = added.data.tracks.filter((track) => track.kind === "text")
       .find((track) => track.id !== first.trackId)!.id;
-    expectFail(moveClipToTrack(added.data, first.trackId, first.clipId, otherTrackId, {
-      kind: "video",
-      targetIndex: 0,
+    expectFail(moveClipToTrack(added.data, first.trackId, first.clipId, {
+      kind: "existing",
+      trackId: otherTrackId,
+      placement: {
+        kind: "video",
+        targetIndex: 0,
+      },
     }), "track-kind");
-    const cross = expectOk(moveClipToTrack(added.data, first.trackId, first.clipId, otherTrackId, {
-      kind: "text",
-      start: 0,
+    const cross = expectOk(moveClipToTrack(added.data, first.trackId, first.clipId, {
+      kind: "existing",
+      trackId: otherTrackId,
+      placement: {
+        kind: "text",
+        start: 0,
+      },
     }));
     expect(textTrackOf(cross.data, otherTrackId).clips.map((clip) => clip.id)).toEqual([first.clipId]);
   });

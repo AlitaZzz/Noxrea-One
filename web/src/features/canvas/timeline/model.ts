@@ -926,6 +926,24 @@ export function isTextTrack(track: TimelineTrack): track is TimelineTextTrack {
   return track.kind === "text";
 }
 
+/**
+ * UI 显示顺序：可视覆盖层（视频覆盖轨 + 文本轨）按插入顺序逆序在上方，
+ * 主轨固定其下，音频轨随后。`data.tracks` 中可视轨越靠后，绘制层级越高；
+ * 显示顺序与数组顺序的换算统一使用本函数，不在各调用方重复实现。
+ */
+export function timelineDisplayTrackOrder(data: TimelineNodeData): TimelineTrack[] {
+  const visual = data.tracks.filter((track) => track.kind !== "audio");
+  const primary = visual.find(
+    (track) => track.kind === "video" && track.role === "primary",
+  );
+  const overlays = visual.filter((track) => track !== primary).reverse();
+  return [
+    ...overlays,
+    ...(primary ? [primary] : []),
+    ...data.tracks.filter((track) => track.kind === "audio"),
+  ];
+}
+
 /** 可视轨（视频/文本）的 hidden；音频轨没有 hidden 字段，恒为可见。 */
 export function isTrackHidden(track: TimelineTrack): boolean {
   return (track.kind === "video" || track.kind === "text") && track.hidden;

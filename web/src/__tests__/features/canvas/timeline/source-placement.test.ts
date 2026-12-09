@@ -380,7 +380,7 @@ describe("新泳道原子放置", () => {
       recorder.commit,
       video.trackId,
       first.clipId,
-      "video",
+      { trackType: "video", insertIndex: 1 },
       9,
     );
 
@@ -406,7 +406,7 @@ describe("新泳道原子放置", () => {
       recorder.commit,
       audio.trackId,
       added.clipId,
-      "audio",
+      { trackType: "audio", insertIndex: 1 },
       7,
     );
 
@@ -417,5 +417,93 @@ describe("新泳道原子放置", () => {
     const created = committed.tracks.find((track) => track.id === result.selection.trackId);
     expect(created?.kind).toBe("audio");
     expect(clipOf(committed, created?.id ?? "", added.clipId).start).toBe(7);
+  });
+
+  it("视频拖入可视覆盖层指定边界：新轨插入到对应数组下标", () => {
+    const video = withVideo(2);
+    const withText = addTimelineTrack(video.data, "text");
+    if (!withText.ok) throw new Error("文本轨创建失败");
+    const recorder = recordCommits(withText.data);
+
+    const result = commitSourcePlacement(
+      recorder.commit,
+      video.sourceId,
+      { kind: "drop", seconds: 5, trackId: null, insertIndex: 2 },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(recorder.applied).toHaveBeenCalledTimes(1);
+    const committed = recorder.committed();
+    // 数据顺序 [主轨, 文本轨, 新视频覆盖轨, 音频轨]
+    expect(committed.tracks[2]).toMatchObject({
+      id: result.selection.trackId,
+      kind: "video",
+      role: "overlay",
+    });
+    expect(clipOf(committed, result.selection.trackId, result.selection.clipId).start).toBe(5);
+  });
+
+  it("既有视频覆盖轨精确放置不推挤后续片段；同落点普通放置仍顺延", () => {
+    const video = withVideo(2);
+    const withOverlay = addTimelineTrack(video.data, "video");
+    if (!withOverlay.ok) throw new Error("覆盖轨创建失败");
+    const overlayTrack = withOverlay.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    );
+    if (!overlayTrack) throw new Error("覆盖轨缺失");
+    const existing = addClip(withOverlay.data, video.sourceId, overlayTrack.id, 6);
+    if (!existing.ok) throw new Error("既有片段放置失败");
+    const recorder = recordCommits(existing.data);
+
+    const exact = commitSourcePlacement(
+      recorder.commit,
+      video.sourceId,
+      { kind: "drop", seconds: 3, trackId: overlayTrack.id, exact: true },
+    );
+
+    expect(exact.ok).toBe(true);
+    if (!exact.ok) return;
+    expect(recorder.applied).toHaveBeenCalledTimes(1);
+    const committed = recorder.committed();
+    expect(clipOf(committed, overlayTrack.id, exact.selection.clipId).start).toBe(3);
+    // 精确放置不推挤：既有片段仍留在 6 秒
+    expect(clipOf(committed, overlayTrack.id, existing.clipId).start).toBe(6);
+
+    const pushedRecorder = recordCommits(existing.data);
+    const pushed = commitSourcePlacement(
+      pushedRecorder.commit,
+      video.sourceId,
+      { kind: "drop", seconds: 3, trackId: overlayTrack.id },
+    );
+    expect(pushed.ok).toBe(true);
+    if (!pushed.ok) return;
+    // 普通放置走 addClip 的覆盖轨顺延语义：既有片段被推到 8 秒
+    expect(clipOf(pushedRecorder.committed(), overlayTrack.id, existing.clipId).start).toBe(8);
+  });
+
+  it("音频拖入新轨：按音频区下标创建音频轨并按落点放置", () => {
+    const audio = withAudio();
+    const recorder = recordCommits(audio.data);
+
+    const result = commitSourcePlacement(
+      recorder.commit,
+      audio.sourceId,
+      { kind: "drop", seconds: 5, trackId: null, insertIndex: 1 },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(recorder.applied).toHaveBeenCalledTimes(1);
+    const committed = recorder.committed();
+    const created = committed.tracks.find((track) => track.id === result.selection.trackId);
+    expect(created).toMatchObject({ kind: "audio" });
+    expect(created?.id).not.toBe(audio.trackId);
+    // 数组下标 1：插到第一条音频轨之前。
+    expect(committed.tracks[1].id).toBe(result.selection.trackId);
+    expect(clipOf(committed, created?.id ?? "", result.selection.clipId)).toMatchObject({
+      sourceId: audio.sourceId,
+      start: 5,
+    });
   });
 });

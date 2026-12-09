@@ -19,7 +19,11 @@ import {
   type TimelineRowGroupMove,
 } from "@/features/canvas/timeline/operations";
 
-import { collectSnapTargets, snapPlacementSeconds } from "./editor/geometry";
+import {
+  collectSnapTargets,
+  snapPlacementSeconds,
+  type TimelineTimeDomain,
+} from "./editor/geometry";
 
 export type SameTrackGroupCommit =
   | { kind: "shift"; deltaTicks: number }
@@ -40,6 +44,8 @@ interface MemberBounds {
   durationTicks: number;
   /** 主轨成员由序列插入下标决定最终位置，不参与时间平移校验。 */
   isPrimary: boolean;
+  /** 音频成员使用 tick 域；任一非音频成员使整组按帧域位移。 */
+  audio: boolean;
 }
 
 function memberKey(ref: TimelineClipRef): string {
@@ -85,6 +91,7 @@ function resolveMemberBounds(
       offsetTicks: startTicks,
       durationTicks,
       isPrimary: track.kind === "video" && track.role === "primary",
+      audio: track.kind === "audio",
     });
   }
   if (anchorStartTicks === null) return { ok: false, reason: "track-missing" };
@@ -120,6 +127,10 @@ export function resolveSameTrackGroupMove(
     ...collectSnapTargets(data, playheadSeconds, ...refs),
     minAnchorSeconds,
   ];
+  // 纯音频组按 tick 吸附与位移；含视频/文本成员的混合组整组按帧。
+  const timeDomain: TimelineTimeDomain = members.every((member) => member.audio)
+    ? "tick"
+    : "frame";
   const placement = snapPlacementSeconds(
     targetSeconds + timelineSeconds(minOffsetTicks),
     timelineSeconds(groupSpanTicks),
@@ -127,6 +138,7 @@ export function resolveSameTrackGroupMove(
     pxPerSecond,
     snapEnabled,
     data.fps,
+    timeDomain,
   );
   const anchorSeconds = placement.seconds - timelineSeconds(minOffsetTicks);
   const deltaTicks = timelineTicks(anchorSeconds) - anchorStartTicks;

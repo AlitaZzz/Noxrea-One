@@ -103,6 +103,7 @@ import {
 import {
   addTextClip,
   addTimelineSourceBatch,
+  addTimelineTrackAt,
   autoMatchFirstVisualClipPreset,
   createTimelineSource,
   cutClipLeft,
@@ -213,6 +214,7 @@ import { resolveTimelineShortcut, shouldSuppressTimelineSelectAll } from "./shor
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 import { collectTimelineSourceCandidates, type TimelineSourceCandidate } from "./source-candidates";
 import {
+  type ClipNewTrackTarget,
   commitClipToNewTrack,
   commitNewSourcePlacement,
   commitSourcePlacement,
@@ -368,6 +370,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const applyPreviewFrameRef = useRef<(immediate: boolean) => void>(() => undefined);
   const viewportRef = useRef<TimelineViewportController | null>(null);
   const playheadRef = useRef(0);
+  /** 可视裁剪预览定位期间抑制引擎回写播放头：裁剪只切换预览帧，播放头不移动（10.11.3.7）。 */
+  const trimPreviewActiveRef = useRef(false);
   const playheadLineRef = useRef<HTMLDivElement>(null);
   const playheadHandleRef = useRef<HTMLDivElement>(null);
   const timeLabelRef = useRef<HTMLSpanElement>(null);
@@ -1574,6 +1578,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         renderPreviewFrames(frames, target);
       },
       setPlayhead(time) {
+        // 裁剪预览的 seek 只为取出边缘帧，播放头时间与 DOM 均保持不动。
+        if (trimPreviewActiveRef.current) return;
         applyPlayheadUi(time);
       },
       onSessionChange(session) {
@@ -1904,13 +1910,21 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   }, [updatePlayheadUi]);
 
   /**
-   * 可视裁剪拖动：预览引擎临时改用预览文档并定位到拖动边缘帧；播放头本身
-   * 不移动。松手时先把同一结果写入草稿，再把引擎恢复到播放头帧；提交与取消
-   * 都必须恢复，避免停在边缘帧或旧草稿中间帧（10.11.3.7）。
+   * 可视裁剪拖动：预览引擎临时改用预览文档；`seekToEdge` 为 true（视频/图片）
+   * 时再定位到拖动边缘帧。文本裁剪只看时长结果，画面保持在播放头帧，不 seek
+   * 到边缘。播放头本身始终不移动；松手时先把同一结果写入草稿，再把引擎恢复
+   * 到播放头帧；提交与取消都必须恢复，避免停在边缘帧或旧草稿中间帧（10.11.3.7）。
    */
   const previewTrimEdge = useCallback(
-    (data: TimelineNodeData | null, seconds: number | null, commit = false) => {
+    (
+      data: TimelineNodeData | null,
+      seconds: number | null,
+      commit = false,
+      seekToEdge = true,
+    ) => {
       if (commit && data) {
+        // 先恢复播放头回写，再定位回原播放头帧；此前的预览 seek 不得污染 playheadRef。
+        trimPreviewActiveRef.current = false;
         draft.commitWithResult(() => ({ data, result: undefined }), true);
         if (!exporting) {
           controllerRef.current?.setDocument(playbackEngineDocumentOf(draft.getData()));
@@ -1921,12 +1935,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const controller = controllerRef.current;
       if (!controller || exporting) return;
       if (!data || seconds === null) {
+        trimPreviewActiveRef.current = false;
         controller.setDocument(playbackEngineDocumentOf(draft.getData()));
         void controller.seek(playheadRef.current);
         return;
       }
+      trimPreviewActiveRef.current = true;
       controller.setDocument(playbackEngineDocumentOf(data));
-      void controller.seek(seconds);
+      if (seekToEdge) void controller.seek(seconds);
     },
     [draft, exporting],
   );
@@ -2348,23 +2364,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     setSelectedTrackId(result.selection.trackId);
   }, [reportEditError]);
 
-  /**
-   * 素材拖入新建轨热区：建轨、放置、画幅匹配、源轨补空与选区在同一提交内完成。
-   */
-  const handleAddSourceToNewTrack = useCallback((sourceId: string, seconds: number) => {
-    if (exporting || dragSessionActiveRef.current) return;
-    finishNewTrackPlacement(commitSourcePlacement(
-      draft.commitWithResult,
-      sourceId,
-      { kind: "drop", trackId: null, seconds },
-    ));
-  }, [draft, exporting, finishNewTrackPlacement]);
-
-  /** 指针拖动已有片段落入新建轨热区：会话结束时父级已退出拖动态，直接提交。 */
+  /** 指针拖动已有片段落入新建轨：会话结束时父级已退出拖动态，直接提交。 */
   const handleCommitClipToNewTrack = useCallback((
     sourceTrackId: string,
     clipId: string,
-    kind: "video" | "audio",
+    target: ClipNewTrackTarget,
     seconds: number,
   ) => {
     if (exporting || closedRef.current) return;
@@ -2372,7 +2376,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       draft.commitWithResult,
       sourceTrackId,
       clipId,
-      kind,
+      target,
       seconds,
     ));
   }, [draft, exporting, finishNewTrackPlacement]);
@@ -2452,6 +2456,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         reportEditError(result.reason);
         return false;
       }
+      if (drop?.trackId === null) pendingTrackRevealRef.current = result.selection.trackId;
       setSelection([result.selection]);
       setSelectedTrackId(result.selection.trackId);
       return true;
@@ -2483,6 +2488,24 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       trackId,
       tRef.current("timeline.text.defaultContent"),
     ));
+    if (!result.ok) return;
+    setSelection([{ trackId: result.trackId, clipId: result.clipId }]);
+    setSelectedTrackId(result.trackId);
+  }, [applyEdit, exporting]);
+
+  /** 默认文本拖入可视覆盖层定位边界：同一步建轨并添加文本片段。 */
+  const handleDropTextNewTrack = useCallback((seconds: number, insertIndex: number) => {
+    if (exporting || dragSessionActiveRef.current) return;
+    const result = applyEdit((current) => {
+      const added = addTimelineTrackAt(current, "text", insertIndex);
+      if (!added.ok) return added;
+      return addTextClip(
+        added.data,
+        seconds,
+        added.trackId,
+        tRef.current("timeline.text.defaultContent"),
+      );
+    });
     if (!result.ok) return;
     setSelection([{ trackId: result.trackId, clipId: result.clipId }]);
     setSelectedTrackId(result.trackId);
@@ -3313,13 +3336,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   onDragActiveChange={setDragSessionActive}
                   onZoomChange={setPxPerSecond}
                   onToggleSnap={() => setSnapEnabled((value) => !value)}
-                  onAddSourceToNewTrack={handleAddSourceToNewTrack}
                   onSetTrackMuted={(trackId, muted) =>
                     applyEdit((current) => setTrackMuted(current, trackId, muted))}
                   onSetTrackHidden={(trackId, hidden) =>
                     applyEdit((current) => setTrackHidden(current, trackId, hidden))}
                   onDropSource={handlePlaceSource}
                   onDropText={handleDropText}
+                  onDropTextNewTrack={handleDropTextNewTrack}
                   canUndo={draft.canUndo && !exporting}
                   canRedo={draft.canRedo && !exporting}
                   onUndo={draft.undo}

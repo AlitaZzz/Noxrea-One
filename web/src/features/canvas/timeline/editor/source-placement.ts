@@ -8,8 +8,10 @@
 import type { TimelineClipRef, TimelineNodeData, TimelineSource } from "@/features/canvas/timeline/model";
 import {
   addClip,
+  addClipAt,
   addTimelineSourceClip,
   addTimelineTrack,
+  addTimelineTrackAt,
   autoMatchFirstVisualClipPreset,
   moveClipToTrack,
   placeSourceClip,
@@ -22,6 +24,13 @@ import { timelineVideoDisplaySize } from "@/features/canvas/timeline/source-prob
 export interface SourceDropPlacement {
   seconds: number;
   trackId: string | null;
+  /**
+   * 新轨在 `data.tracks` 的插入下标：音频新轨必填（10.32），
+   * 可视新轨为 null 时回退到默认顶部视频轨。
+   */
+  insertIndex?: number | null;
+  /** 既有视频覆盖轨按落点精确放置，不推挤同轨其它片段（10.23.3.5）。 */
+  exact?: boolean;
 }
 
 export type SourceSelection = TimelineClipRef;
@@ -73,41 +82,70 @@ function placeSourceAtDrop(
   placement: SourceDropPlacement,
 ): TimelineEditResult<PlacedSourceData> {
   let next = data;
+  const source = next.sources.find((candidate) => candidate.id === sourceId);
+  if (!source) return { ok: false, reason: "source-missing" };
   let trackId = placement.trackId;
   if (trackId === null) {
-    const source = next.sources.find((candidate) => candidate.id === sourceId);
-    if (!source) return { ok: false, reason: "source-missing" };
-    const created = addTimelineTrack(next, source.kind === "audio" ? "audio" : "video");
-    if (!created.ok) return created;
-    next = created.data;
-    trackId = next.tracks.findLast((track) => track.kind === (source.kind === "audio" ? "audio" : "video"))?.id ?? null;
+    if (source.kind === "audio") {
+      if (typeof placement.insertIndex !== "number") {
+        return { ok: false, reason: "invalid-time" };
+      }
+      const created = addTimelineTrackAt(next, "audio", placement.insertIndex);
+      if (!created.ok) return created;
+      next = created.data;
+      trackId = created.trackId;
+    } else if (placement.insertIndex === null || placement.insertIndex === undefined) {
+      const created = addTimelineTrack(next, "video");
+      if (!created.ok) return created;
+      next = created.data;
+      trackId = next.tracks.findLast((track) => track.kind === "video")?.id ?? null;
+    } else {
+      const created = addTimelineTrackAt(next, "video", placement.insertIndex);
+      if (!created.ok) return created;
+      next = created.data;
+      trackId = created.trackId;
+    }
     if (!trackId) return { ok: false, reason: "track-missing" };
   }
-  const placed = addClip(next, sourceId, trackId, placement.seconds);
+  const placed = placement.exact
+    ? addClipAt(next, sourceId, trackId, placement.seconds)
+    : addClip(next, sourceId, trackId, placement.seconds);
   return placed.ok ? { ...placed, trackId } : placed;
 }
 
-/** 已有片段拖入新建轨热区：同一提交内建轨并迁移片段，返回新轨道 ID 与选区。 */
+/** 已有片段拖入新建轨：可视轨与音频轨均按显示边界定位插入。 */
+export interface ClipNewTrackTarget {
+  trackType: "video" | "text" | "audio";
+  /** 新轨在 `data.tracks` 的插入下标（音频区显示边界已换算为数组下标）。 */
+  insertIndex: number;
+}
+
+/** 已有片段拖入新建轨：同一提交内建轨并迁移片段，返回新轨道 ID 与选区。 */
 export function commitClipToNewTrack(
   commit: TimelineDraftCommit,
   sourceTrackId: string,
   clipId: string,
-  kind: "video" | "audio",
+  target: ClipNewTrackTarget,
   seconds: number,
 ): TimelineEditResult<{ selection: SourceSelection }> {
   return commit<TimelineEditResult<{ selection: SourceSelection }>>((current) => {
-    const created = addTimelineTrack(current, kind);
-    if (!created.ok) return { data: current, result: created };
-    const targetId = created.data.tracks.findLast((track) => track.kind === kind)?.id;
-    if (!targetId) return { data: current, result: { ok: false, reason: "track-missing" } };
-    const placement = kind === "video"
-      ? { kind: "video" as const, targetIndex: 0, start: seconds }
-      : { kind: "audio" as const, start: seconds };
-    const moved = moveClipToTrack(created.data, sourceTrackId, clipId, targetId, placement);
+    const moved = moveClipToTrack(current, sourceTrackId, clipId, {
+      kind: "new",
+      trackType: target.trackType,
+      insertIndex: target.insertIndex,
+      placement: target.trackType === "video"
+        ? { kind: "video", start: seconds }
+        : target.trackType === "text"
+          ? { kind: "text", start: seconds }
+          : { kind: "audio", start: seconds },
+    });
     if (!moved.ok) return { data: current, result: moved };
+    const targetTrack = moved.data.tracks.find((track) =>
+      track.clips.some((clip) => clip.id === clipId));
+    if (!targetTrack) return { data: current, result: { ok: false, reason: "track-missing" } };
     return {
       data: moved.data,
-      result: { ok: true, selection: { trackId: targetId, clipId } },
+      result: { ok: true, selection: { trackId: targetTrack.id, clipId } },
     };
   });
 }

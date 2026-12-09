@@ -2,7 +2,8 @@
  * 时间线编辑器几何与时间换算（纯函数）。
  *
  * 时间轴手动缩放 20–200 px/s，默认 24 px/s；适配独立放宽到 4–200 px/s（10.12）。
- * 落点先量化到 1/fps。8 CSS px 吸附用于覆盖轨/音频/新建轨的移动落点与音频裁剪边
+ * 移动/裁剪落点按片段时间域量化：视频/图片/文本为 1/fps，音频为 1/120000 秒的整数 tick
+ * （`specs/canvas-timeline-audio-time-precision.md`）。8 CSS px 吸附用于覆盖轨/音频/新建轨的移动落点与音频裁剪边
  * （吸附到 0、播放头与其它片段首尾）；移动同时比较片段起点和终点，
  * 命中时返回参考线目标（10.11.3.10）。主轨序列重排与可视裁剪不使用时间吸附。
  * 拖动期间的有效跨度不在这里计算：移动/裁剪落点只做 0 下界，上界由调用方按
@@ -25,6 +26,7 @@ import {
   type TimelineNodeData,
   timelineSeconds,
   type TimelineSource,
+  timelineTicks,
   type TimelineTrackKind,
 } from "@/features/canvas/timeline/model";
 
@@ -212,7 +214,7 @@ export interface TimelineTrackRowRect {
 }
 
 export type TimelineTrackRowHit =
-  | { kind: "lane"; trackId: string }
+  | { kind: "lane"; trackId: string; relativeY: number }
   | { kind: "outside" };
 
 /**
@@ -235,7 +237,56 @@ export function hitTestTimelineTrackRow(
     if (clientY < row.top) break;
     hit = row;
   }
-  return { kind: "lane", trackId: hit.trackId };
+  return { kind: "lane", trackId: hit.trackId, relativeY: clientY - hit.top };
+}
+
+/** 新轨定位插入的落点侧：行上半区/向上拖动 = above，行下半区/向下拖动 = below。 */
+export type TimelineInsertionSide = "above" | "below";
+
+/** 行内半区分界线的换侧滞回：越过分界线 3px 才切换，避免插入线抖动。 */
+export const TIMELINE_INSERTION_SIDE_HYSTERESIS_PX = 3;
+
+export interface TimelineInsertionSideState {
+  trackId: string;
+  side: TimelineInsertionSide;
+}
+
+/**
+ * 新轨定位插入的落点侧：
+ * - `direction` 模式用于异类可视覆盖轨行，优先按纵向拖动方向；
+ *   纵向位移不足 5px 时调用方传 null，回退到行内半区；
+ * - `half` 模式用于同类覆盖轨放不下的新轨目标，按行内半区；
+ * - 半区模式对同一行的换侧使用 3px 滞回，跨行重新判定。
+ */
+export function resolveTimelineInsertionSide(input: {
+  trackId: string;
+  relativeY: number;
+  rowHeight: number;
+  mode: "direction" | "half";
+  direction: TimelineInsertionSide | null;
+  previous: TimelineInsertionSideState | null;
+}): { side: TimelineInsertionSide; next: TimelineInsertionSideState | null } {
+  const half: TimelineInsertionSide =
+    input.relativeY < input.rowHeight / 2 ? "above" : "below";
+  if (input.mode === "direction" && input.direction) {
+    return { side: input.direction, next: null };
+  }
+  const previous = input.previous?.trackId === input.trackId ? input.previous : null;
+  if (!previous) return { side: half, next: { trackId: input.trackId, side: half } };
+  const boundary = input.rowHeight / 2;
+  if (
+    previous.side === "above"
+    && input.relativeY > boundary + TIMELINE_INSERTION_SIDE_HYSTERESIS_PX
+  ) {
+    return { side: "below", next: { trackId: input.trackId, side: "below" } };
+  }
+  if (
+    previous.side === "below"
+    && input.relativeY < boundary - TIMELINE_INSERTION_SIDE_HYSTERESIS_PX
+  ) {
+    return { side: "above", next: { trackId: input.trackId, side: "above" } };
+  }
+  return { side: previous.side, next: previous };
 }
 
 /**
@@ -289,8 +340,25 @@ export function hitTestTimelineClipRects(
     .map((clip) => clip.ref);
 }
 
+/**
+ * 编辑时间域：视频/图片/文本与播放头使用帧域，音频片段使用 tick 域。
+ * 见 `specs/canvas-timeline-audio-time-precision.md` 规则 1。
+ */
+export type TimelineTimeDomain = "frame" | "tick";
+
+/** 按时间域量化单个时间值（允许负值，供终点目标的起点校验使用）。 */
+function quantizeDomainSeconds(
+  seconds: number,
+  fps: TimelineFrameRate,
+  domain: TimelineTimeDomain,
+): number {
+  return domain === "tick"
+    ? timelineSeconds(timelineTicks(seconds))
+    : quantizeFrame(seconds, fps);
+}
+
 export interface SnapPlacement {
-  /** 帧量化、0 下界后的片段起点（或裁剪边） */
+  /** 按时间域量化、0 下界后的片段起点（或裁剪边） */
   seconds: number;
   /** 命中的吸附目标，用于绘制参考线；未吸附为 null */
   guideSeconds: number | null;
@@ -299,11 +367,14 @@ export interface SnapPlacement {
 /**
  * 移动落点量化与起点/终点双边吸附（10.11.3.10）。
  *
- * 起点先按 1/fps 量化并应用 0 下界；吸附开启时同时比较起点与终点到目标集合的
- * 屏幕距离，取 8 CSS px 内最近者。终点命中平移起点（`start = target - duration`），
- * 起点命中直接对齐目标；起点为负的终点目标忽略。上界不在此处钳制：
- * 拖动期间的有效跨度至少覆盖候选终点（model-revision 1.9）。
- * 裁剪边吸附传入 `durationSeconds = 0`，得到同一阈值与参考线语义。
+ * 起点先按时间域量化并应用 0 下界：帧域为 1/fps，音频 tick 域为 1/120000 秒。
+ * 吸附开启时同时比较起点与终点到目标集合的屏幕距离，取 8 CSS px 内最近者：
+ * - 音频 tick 域：目标保持精确 tick，终点命中使用真实时长 tick，结果不再帧量化；
+ * - 帧域：目标先量化到最近帧，终点命中沿用帧域时长口径，结果仍在帧上。
+ * 终点命中平移起点（`start = target - duration`），起点命中直接对齐目标；
+ * 起点为负的终点目标忽略。上界不在此处钳制：拖动期间的有效跨度至少覆盖
+ * 候选终点（model-revision 1.9）。裁剪边吸附传入 `durationSeconds = 0`，
+ * 得到同一阈值与参考线语义。
  */
 export function snapPlacementSeconds(
   seconds: number,
@@ -312,15 +383,24 @@ export function snapPlacementSeconds(
   pxPerSecond: number,
   enabled: boolean,
   fps: TimelineFrameRate,
+  domain: TimelineTimeDomain,
 ): SnapPlacement {
-  const quantized = quantizeFrame(Math.max(0, Number.isFinite(seconds) ? seconds : 0), fps);
-  const duration = quantizeFrame(Math.max(0, Number.isFinite(durationSeconds) ? durationSeconds : 0), fps);
+  const quantized = quantizeDomainSeconds(
+    Math.max(0, Number.isFinite(seconds) ? seconds : 0),
+    fps,
+    domain,
+  );
+  const duration = quantizeDomainSeconds(
+    Math.max(0, Number.isFinite(durationSeconds) ? durationSeconds : 0),
+    fps,
+    domain,
+  );
   if (!enabled || pxPerSecond <= 0) return { seconds: quantized, guideSeconds: null };
   let best = quantized;
   let guide: number | null = null;
   let bestDistance = TIMELINE_SNAP_THRESHOLD_PX / pxPerSecond;
   for (const target of targets) {
-    const aligned = quantizeFrame(target, fps);
+    const aligned = quantizeDomainSeconds(target, fps, domain);
     const startDistance = Math.abs(aligned - quantized);
     if (startDistance <= bestDistance) {
       best = aligned;
@@ -329,7 +409,7 @@ export function snapPlacementSeconds(
     }
     const endDistance = Math.abs(aligned - (quantized + duration));
     if (endDistance < bestDistance) {
-      const endStart = quantizeFrame(aligned - duration, fps);
+      const endStart = quantizeDomainSeconds(aligned - duration, fps, domain);
       if (endStart >= 0) {
         best = endStart;
         guide = aligned;
@@ -337,11 +417,13 @@ export function snapPlacementSeconds(
       }
     }
   }
-  return { seconds: quantizeFrame(Math.max(0, best), fps), guideSeconds: guide };
+  return { seconds: quantizeDomainSeconds(Math.max(0, best), fps, domain), guideSeconds: guide };
 }
 
 /**
  * 吸附目标：0、播放头与所有未排除片段的首尾（可视片段使用布局派生起点）。
+ * 片段首尾以精确 tick 秒值加入，不预先帧量化；由 `snapPlacementSeconds` 按
+ * 被拖片段的时间域决定是否量化，音频因此可以吸附到非帧边缘。
  *
  * 跨度末端不单独加入：它必等于某个片段末端；若该片段正是被排除的拖动片段，
  * 单独加入会绕过排除规则，使片段吸附到自身末端。播放头保留原值（可超出内容跨度，
@@ -349,26 +431,59 @@ export function snapPlacementSeconds(
  *
  * 排除项按 `{ trackId, clipId }` 身份匹配：模型不保证跨轨 clipId 唯一，多选组
  * 必须按成员身份排除，不能把另一条轨上的同名片段当成吸附目标（多选 Spec G2.2）。
- * 可视片段换位/裁剪不使用时间吸附。
  */
-export function collectSnapTargets(
+function collectSnapTargetsWithExclusions(
   data: TimelineNodeData,
   playhead: number,
-  ...excludeRefs: readonly TimelineClipRef[]
+  excludeRefs: readonly TimelineClipRef[],
+  excludeTrackIds: readonly string[],
 ): number[] {
   const excluded = new Set(excludeRefs.map((ref) => `${ref.trackId}\u0000${ref.clipId}`));
+  const excludedTracks = new Set(excludeTrackIds);
   const layout = timelineLayout(data);
   const fps = data.fps;
   const playheadTarget = quantizeFrame(Math.max(0, Number.isFinite(playhead) ? playhead : 0), fps);
   const targets = new Set<number>([0, playheadTarget]);
   for (const trackLayout of layout.tracks) {
+    if (excludedTracks.has(trackLayout.track.id)) continue;
     for (const clipLayout of trackLayout.clips) {
       if (excluded.has(`${clipLayout.track.id}\u0000${clipLayout.clip.id}`)) continue;
-      targets.add(quantizeFrame(timelineSeconds(clipLayout.startTick), fps));
-      targets.add(quantizeFrame(timelineSeconds(clipLayout.endTick), fps));
+      targets.add(timelineSeconds(clipLayout.startTick));
+      targets.add(timelineSeconds(clipLayout.endTick));
     }
   }
   return [...targets];
+}
+
+/** 通用吸附目标；排除项按 `{ trackId, clipId }` 身份匹配。 */
+export function collectSnapTargets(
+  data: TimelineNodeData,
+  playhead: number,
+  ...excludeRefs: readonly TimelineClipRef[]
+): number[] {
+  return collectSnapTargetsWithExclusions(data, playhead, excludeRefs, []);
+}
+
+/**
+ * 裁剪吸附目标（10.11.2.3）：
+ * - 覆盖视频轨/文本轨排除被裁剪片段自身，保留同轨邻居与其它轨边缘；
+ * - 主轨排除整条源主轨——起点由序列派生且裁剪实时涟漪，相邻片段边缘会与
+ *   正在移动的边缘重合或随预览移动；0、播放头与其它轨边缘仍参与。
+ * 音频裁剪继续使用 `collectSnapTargets` 并只排除自身。
+ */
+export function collectTrimSnapTargets(
+  data: TimelineNodeData,
+  playhead: number,
+  trackId: string,
+  clipId: string,
+  excludeWholeTrack: boolean,
+): number[] {
+  return collectSnapTargetsWithExclusions(
+    data,
+    playhead,
+    excludeWholeTrack ? [] : [{ trackId, clipId }],
+    excludeWholeTrack ? [trackId] : [],
+  );
 }
 
 export interface RulerStep {

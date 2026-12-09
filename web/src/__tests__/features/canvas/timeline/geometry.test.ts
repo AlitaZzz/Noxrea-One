@@ -7,11 +7,13 @@ import {
   clampTimelineHeight,
   clipWidthPx,
   collectSnapTargets,
+  collectTrimSnapTargets,
   fitPixelsPerSecond,
   formatTimelineTime,
   hitTestTimelineClipRects,
   hitTestTimelineTrackRow,
   pixelsPerSecondToZoomSlider,
+  resolveTimelineInsertionSide,
   rulerTickSeconds,
   scrollLeftForZoom,
   scrollLeftToFollow,
@@ -22,6 +24,7 @@ import {
   TIMELINE_DEFAULT_PX_PER_SECOND,
   TIMELINE_FIT_MIN_PX_PER_SECOND,
   TIMELINE_GUTTER_PX,
+  TIMELINE_INSERTION_SIDE_HYSTERESIS_PX,
   TIMELINE_INSPECTOR_MIN_SIZE,
   TIMELINE_MAX_PX_PER_SECOND,
   TIMELINE_MIN_PX_PER_SECOND,
@@ -50,6 +53,8 @@ import {
   type TimelineAudioTrack,
   type TimelineImageSource,
   type TimelineNodeData,
+  timelineSeconds,
+  timelineTicks,
   type TimelineVideoSource,
   type TimelineVideoTrack,
 } from "@/features/canvas/timeline/model";
@@ -250,44 +255,109 @@ describe("gutter 与指针横坐标换算", () => {
 
 describe("量化与吸附", () => {
   it("始终量化到 1/fps 网格并应用 0 下界，不钳制已提交跨度", () => {
-    expect(snapPlacementSeconds(1.016, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+    expect(snapPlacementSeconds(1.016, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE, "frame")).toEqual({
       seconds: quantizeFrame(1.016, TIMELINE_DEFAULT_FRAME_RATE),
       guideSeconds: null,
     });
-    expect(snapPlacementSeconds(1.016, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE).seconds).toBe(1);
-    expect(snapPlacementSeconds(90, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE).seconds).toBe(90);
-    expect(snapPlacementSeconds(-3, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE).seconds).toBe(0);
+    expect(snapPlacementSeconds(1.016, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE, "frame").seconds).toBe(1);
+    expect(snapPlacementSeconds(90, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE, "frame").seconds).toBe(90);
+    expect(snapPlacementSeconds(-3, 0, [], 100, false, TIMELINE_DEFAULT_FRAME_RATE, "frame").seconds).toBe(0);
   });
 
   it("阈值内吸附起点或终点，并返回参考线目标", () => {
-    expect(snapPlacementSeconds(1.02, 2, [1], 100, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+    expect(snapPlacementSeconds(1.02, 2, [1], 100, true, TIMELINE_DEFAULT_FRAME_RATE, "frame")).toEqual({
       seconds: 1,
       guideSeconds: 1,
     });
     // 终点 9.9s 距目标 10s 为 3px（30px/s），起点平移到 8s
-    expect(snapPlacementSeconds(7.9, 2, [10], 30, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+    expect(snapPlacementSeconds(7.9, 2, [10], 30, true, TIMELINE_DEFAULT_FRAME_RATE, "frame")).toEqual({
       seconds: 8,
       guideSeconds: 10,
     });
     // 起点为负的终点目标忽略
-    expect(snapPlacementSeconds(0, 1, [0.95], 100, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+    expect(snapPlacementSeconds(0, 1, [0.95], 100, true, TIMELINE_DEFAULT_FRAME_RATE, "frame")).toEqual({
       seconds: 0,
       guideSeconds: null,
     });
   });
 
   it("超出阈值保持量化结果且无参考线", () => {
-    expect(snapPlacementSeconds(1.2, 2, [1], 100, true, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+    expect(snapPlacementSeconds(1.2, 2, [1], 100, true, TIMELINE_DEFAULT_FRAME_RATE, "frame")).toEqual({
       seconds: quantizeFrame(1.2, TIMELINE_DEFAULT_FRAME_RATE),
       guideSeconds: null,
     });
   });
 
   it("关闭吸附时忽略目标与参考线", () => {
-    expect(snapPlacementSeconds(1.02, 2, [1], 100, false, TIMELINE_DEFAULT_FRAME_RATE)).toEqual({
+    expect(snapPlacementSeconds(1.02, 2, [1], 100, false, TIMELINE_DEFAULT_FRAME_RATE, "frame")).toEqual({
       seconds: quantizeFrame(1.02, TIMELINE_DEFAULT_FRAME_RATE),
       guideSeconds: null,
     });
+  });
+
+  it("音频 tick 域起点吸附保留精确 tick，不量化到最近帧", () => {
+    const target = timelineSeconds(121_920); // 1.016s，非 30fps 帧倍数
+    expect(snapPlacementSeconds(
+      1.01,
+      0,
+      [target],
+      100,
+      true,
+      TIMELINE_DEFAULT_FRAME_RATE,
+      "tick",
+    )).toEqual({ seconds: target, guideSeconds: target });
+    // 关闭吸附时也只取最近 tick
+    expect(snapPlacementSeconds(
+      1.016,
+      0,
+      [],
+      100,
+      false,
+      TIMELINE_DEFAULT_FRAME_RATE,
+      "tick",
+    ).seconds).toBe(target);
+  });
+
+  it("音频终点吸附使用真实时长 tick，可精确接到非帧边缘", () => {
+    const duration = timelineSeconds(2_313_404); // 19.2783666667s，578.351 帧
+    const target = timelineSeconds(4_824_000); // 40.2s
+    const placement = snapPlacementSeconds(
+      target - duration - 0.001,
+      duration,
+      [target],
+      100,
+      true,
+      TIMELINE_DEFAULT_FRAME_RATE,
+      "tick",
+    );
+    expect(placement.guideSeconds).toBe(target);
+    expect(timelineTicks(placement.seconds)).toBe(2_510_596);
+    expect(timelineTicks(placement.seconds) + 2_313_404).toBe(4_824_000);
+  });
+
+  it("音频终点目标小于片段时长时忽略，不把起点钳到 0 冒充吸附", () => {
+    expect(snapPlacementSeconds(
+      0,
+      20,
+      [19.99],
+      100,
+      true,
+      TIMELINE_DEFAULT_FRAME_RATE,
+      "tick",
+    )).toEqual({ seconds: 0, guideSeconds: null });
+  });
+
+  it("帧域仍把非帧目标量化到最近帧，参考线与落点同源", () => {
+    const target = timelineSeconds(121_920); // 1.016s
+    expect(snapPlacementSeconds(
+      1.01,
+      0,
+      [target],
+      100,
+      true,
+      TIMELINE_DEFAULT_FRAME_RATE,
+      "frame",
+    )).toEqual({ seconds: 1, guideSeconds: 1 });
   });
 
   it("标尺刻度只生成不超过有效跨度的位置", () => {
@@ -310,6 +380,18 @@ describe("量化与吸附", () => {
     expect(targets).toContain(10);
     expect(targets).toContain(12);
     expect(targets).toContain(14);
+  });
+
+  it("吸附目标保留音频边缘的精确 tick，不预先帧量化", () => {
+    const data = dataWithClips();
+    const audioTrack = data.tracks.find((track) => track.id === "t-audio");
+    if (!audioTrack || audioTrack.kind !== "audio") throw new Error("fixture track kind");
+    const clip = audioTrack.clips[0]!;
+    const exactStart = timelineSeconds(timelineTicks(clip.start) + 1);
+    clip.start = exactStart;
+    const targets = collectSnapTargets(data, 0);
+    expect(targets).toContain(exactStart);
+    expect(timelineTicks(exactStart) % 4_000).not.toBe(0);
   });
 
   it("吸附目标排除正在拖动的片段，其余片段边缘保留", () => {
@@ -394,6 +476,58 @@ describe("量化与吸附", () => {
     expect(targets).toContain(102);
     expect(targets).toContain(3);
     expect(targets).toContain(7);
+  });
+
+  it("裁剪目标只排除被裁剪片段；主轨可排除整条轨道消除涟漪边缘", () => {
+    const data = dataWithClips();
+    const overlayTrack: TimelineVideoTrack = {
+      id: "t-overlay",
+      kind: "video",
+      role: "overlay",
+      hidden: false,
+      volume: 1,
+      muted: false,
+      clips: [
+        {
+          id: "ov1",
+          sourceId: "s-video",
+          start: 4,
+          in: 0,
+          out: 2,
+          volume: 1,
+          transform: createTimelineClipTransform(),
+          opacity: 1,
+          blendMode: "normal",
+        },
+        {
+          id: "ov2",
+          sourceId: "s-video",
+          start: 8,
+          in: 0,
+          out: 2,
+          volume: 1,
+          transform: createTimelineClipTransform(),
+          opacity: 1,
+          blendMode: "normal",
+        },
+      ],
+    };
+    data.tracks = [data.tracks[0]!, overlayTrack, data.tracks[1]!];
+
+    // 覆盖轨裁剪：只排除 ov1 自身边缘 4/6，同轨邻居与其它轨边缘保留
+    const overlayTargets = collectTrimSnapTargets(data, 0, "t-overlay", "ov1", false);
+    expect(overlayTargets).not.toContain(4);
+    expect(overlayTargets).not.toContain(6);
+    expect(overlayTargets).toContain(8);
+    expect(overlayTargets).toContain(10);
+    expect(overlayTargets).toContain(2);
+    expect(overlayTargets).toContain(5);
+    expect(overlayTargets).toContain(0);
+
+    // 主轨裁剪：整条主轨边缘 0/2/5 都被排除（0 由全局目标保留），其它轨保留
+    const primaryTargets = collectTrimSnapTargets(data, 0, "t-video", "c2", true);
+    expect([...primaryTargets].sort((left, right) => left - right))
+      .toEqual([0, 4, 6, 7, 8, 10, 12, 14]);
   });
 });
 
@@ -672,13 +806,15 @@ describe("轨道行纵向命中（10.24.3.1）", () => {
   ];
 
   it("整行盒命中，顶含底不含；原行间隙位置属于上一行", () => {
-    expect(hitTestTimelineTrackRow(0, rows)).toEqual({ kind: "lane", trackId: "video-2" });
-    expect(hitTestTimelineTrackRow(63.9, rows)).toEqual({ kind: "lane", trackId: "video-2" });
-    expect(hitTestTimelineTrackRow(66, rows)).toEqual({ kind: "lane", trackId: "video-2" });
-    expect(hitTestTimelineTrackRow(69.9, rows)).toEqual({ kind: "lane", trackId: "video-2" });
-    expect(hitTestTimelineTrackRow(70, rows)).toEqual({ kind: "lane", trackId: "video-1" });
-    expect(hitTestTimelineTrackRow(137, rows)).toEqual({ kind: "lane", trackId: "video-1" });
-    expect(hitTestTimelineTrackRow(279.9, rows)).toEqual({ kind: "lane", trackId: "audio-2" });
+    expect(hitTestTimelineTrackRow(0, rows)).toEqual({ kind: "lane", trackId: "video-2", relativeY: 0 });
+    expect(hitTestTimelineTrackRow(63.9, rows)).toEqual({ kind: "lane", trackId: "video-2", relativeY: 63.9 });
+    expect(hitTestTimelineTrackRow(66, rows)).toEqual({ kind: "lane", trackId: "video-2", relativeY: 66 });
+    expect(hitTestTimelineTrackRow(69.9, rows)).toEqual({ kind: "lane", trackId: "video-2", relativeY: 69.9 });
+    expect(hitTestTimelineTrackRow(70, rows)).toEqual({ kind: "lane", trackId: "video-1", relativeY: 0 });
+    expect(hitTestTimelineTrackRow(137, rows)).toEqual({ kind: "lane", trackId: "video-1", relativeY: 67 });
+    const bottom = hitTestTimelineTrackRow(279.9, rows);
+    expect(bottom).toMatchObject({ kind: "lane", trackId: "audio-2" });
+    if (bottom.kind === "lane") expect(bottom.relativeY).toBeCloseTo(69.9, 10);
   });
 
   it("行堆栈之外为 outside", () => {
@@ -690,7 +826,68 @@ describe("轨道行纵向命中（10.24.3.1）", () => {
 
   it("矩形顺序与视觉顺序无关，按 top 计算", () => {
     const shuffled = [rows[3], rows[0], rows[2], rows[1]];
-    expect(hitTestTimelineTrackRow(100, shuffled)).toEqual({ kind: "lane", trackId: "video-1" });
+    expect(hitTestTimelineTrackRow(100, shuffled)).toEqual({
+      kind: "lane",
+      trackId: "video-1",
+      relativeY: 30,
+    });
+  });
+});
+
+describe("新轨定位插入落点侧（统一覆盖层）", () => {
+  const base = {
+    trackId: "overlay-1",
+    rowHeight: 70,
+    direction: null,
+    previous: null,
+  } as const;
+
+  it("半区模式：上行 above、下行 below，并记录当前侧", () => {
+    expect(resolveTimelineInsertionSide({ ...base, relativeY: 20, mode: "half" }))
+      .toEqual({ side: "above", next: { trackId: "overlay-1", side: "above" } });
+    expect(resolveTimelineInsertionSide({ ...base, relativeY: 50, mode: "half" }))
+      .toEqual({ side: "below", next: { trackId: "overlay-1", side: "below" } });
+  });
+
+  it("半区模式在同一行带 3px 滞回，跨行重新判定", () => {
+    const above = { trackId: "overlay-1", side: "above" } as const;
+    const boundary = 35;
+    // 未越过中线 + 滞回：保持 above。
+    expect(resolveTimelineInsertionSide({
+      ...base,
+      relativeY: boundary + TIMELINE_INSERTION_SIDE_HYSTERESIS_PX,
+      mode: "half",
+      previous: above,
+    }).side).toBe("above");
+    expect(resolveTimelineInsertionSide({
+      ...base,
+      relativeY: boundary + TIMELINE_INSERTION_SIDE_HYSTERESIS_PX + 0.1,
+      mode: "half",
+      previous: above,
+    }).side).toBe("below");
+    // 不同行不继承侧状态，直接按半区判定。
+    expect(resolveTimelineInsertionSide({
+      ...base,
+      trackId: "overlay-2",
+      relativeY: 10,
+      mode: "half",
+      previous: { trackId: "overlay-1", side: "below" },
+    }).side).toBe("above");
+  });
+
+  it("方向模式优先于半区；方向为 null 时回退半区", () => {
+    expect(resolveTimelineInsertionSide({
+      ...base,
+      relativeY: 10,
+      mode: "direction",
+      direction: "below",
+    })).toEqual({ side: "below", next: null });
+    expect(resolveTimelineInsertionSide({
+      ...base,
+      relativeY: 10,
+      mode: "direction",
+      direction: null,
+    }).side).toBe("above");
   });
 });
 

@@ -10,15 +10,22 @@ import {
   TIMELINE_TICKS_PER_SECOND,
   type TimelineClip,
   type TimelineClipLayout,
+  timelineDisplayTrackOrder,
   type TimelineNodeData,
+  timelineTicks,
   trackClipLayouts,
 } from "@/features/canvas/timeline/model";
 import {
   addClip,
+  addClipAt,
+  addTextClip,
   addTimelineSourceBatch,
   addTimelineSourceClip,
   addTimelineTrack,
+  addTimelineTrackAt,
   autoMatchFirstVisualClipPreset,
+  canPlaceSourceClipAt,
+  canPlaceTextClipAt,
   createTimelineSource,
   cutClipLeft,
   cutClipRight,
@@ -44,8 +51,10 @@ import {
   setTrackVolume,
   setVisualClipProperties,
   splitClip,
+  timelineAudioInsertIndexAtDisplayBoundary,
   type TimelineEditResult,
   type TimelineSourceInsertion,
+  timelineVisualInsertIndexAtDisplayBoundary,
   trimClip,
 } from "@/features/canvas/timeline/operations";
 import type { ProbedSource } from "@/features/canvas/timeline/source-probe";
@@ -1029,6 +1038,133 @@ describe("移动音频片段", () => {
   });
 });
 
+describe("音频 tick 域编辑", () => {
+  /** hip.MP3 的 floorToTick(out)：578.351 帧，不能按帧量化。 */
+  const HIP_OUT_TICKS = 2_313_404;
+  const tickSeconds = (ticks: number) => ticks / TIMELINE_TICKS_PER_SECOND;
+
+  it("首尾精确接触合法，1 tick 重叠拒绝、1 tick 空隙合法", () => {
+    const configured = setup("audio", 19.278367346938776);
+    const first = expectOk(addClip(configured.data, configured.sourceId, configured.audioTrackId, 0));
+    const second = expectOk(addClip(first.data, configured.sourceId, configured.audioTrackId, 40));
+    expect(timelineTicks(audioClipsOf(first.data, configured.audioTrackId)[0]!.out))
+      .toBe(HIP_OUT_TICKS);
+
+    const butt = expectOk(moveClip(
+      second.data,
+      configured.audioTrackId,
+      second.clipId,
+      tickSeconds(HIP_OUT_TICKS),
+    ));
+    expect(timelineTicks(
+      audioClipsOf(butt.data, configured.audioTrackId).find((clip) => clip.id === second.clipId)!.start,
+    )).toBe(HIP_OUT_TICKS);
+    expectValid(butt.data);
+
+    expect(moveClip(
+      second.data,
+      configured.audioTrackId,
+      second.clipId,
+      tickSeconds(HIP_OUT_TICKS - 1),
+    )).toEqual({ ok: false, reason: "overlap" });
+
+    const gap = expectOk(moveClip(
+      second.data,
+      configured.audioTrackId,
+      second.clipId,
+      tickSeconds(HIP_OUT_TICKS + 1),
+    ));
+    expect(timelineTicks(
+      audioClipsOf(gap.data, configured.audioTrackId).find((clip) => clip.id === second.clipId)!.start,
+    )).toBe(HIP_OUT_TICKS + 1);
+  });
+
+  it("移动落点按 tick 取整，不回到最近帧", () => {
+    const configured = setup("audio", 10);
+    const added = expectOk(addClip(configured.data, configured.sourceId, configured.audioTrackId, 10));
+    const exactStart = 10 * TIMELINE_TICKS_PER_SECOND + 1;
+    const moved = expectOk(moveClip(
+      added.data,
+      configured.audioTrackId,
+      added.clipId,
+      tickSeconds(exactStart),
+    ));
+    expect(timelineTicks(audioClipsOf(moved.data, configured.audioTrackId)[0]!.start))
+      .toBe(exactStart);
+    expectValid(moved.data);
+  });
+
+  it("裁剪 delta 按 tick 精确，1 tick 缩短不会被帧量化吞掉", () => {
+    const configured = setup("audio", 19.278367346938776);
+    const added = expectOk(addClip(configured.data, configured.sourceId, configured.audioTrackId, 0));
+    const shortened = expectOk(trimClip(
+      added.data,
+      configured.audioTrackId,
+      added.clipId,
+      "right",
+      -1 / TIMELINE_TICKS_PER_SECOND,
+    ));
+    expect(timelineTicks(audioClipsOf(shortened.data, configured.audioTrackId)[0]!.out))
+      .toBe(HIP_OUT_TICKS - 1);
+    const restored = expectOk(trimClip(
+      shortened.data,
+      configured.audioTrackId,
+      added.clipId,
+      "right",
+      1 / TIMELINE_TICKS_PER_SECOND,
+    ));
+    expect(timelineTicks(audioClipsOf(restored.data, configured.audioTrackId)[0]!.out))
+      .toBe(HIP_OUT_TICKS);
+    expectValid(restored.data);
+  });
+
+  it("跨轨落点保留精确 tick", () => {
+    const configured = setup("audio", 2);
+    const added = expectOk(addClip(configured.data, configured.sourceId, configured.audioTrackId, 0));
+    const target = expectOk(addTimelineTrack(added.data, "audio"));
+    const targetId = target.data.tracks.find(
+      (track) => track.kind === "audio" && track.id !== configured.audioTrackId,
+    )!.id;
+    const exactStart = 3 * TIMELINE_TICKS_PER_SECOND + 1;
+    const moved = expectOk(moveClipToTrack(
+      target.data,
+      configured.audioTrackId,
+      added.clipId,
+      {
+        kind: "existing",
+        trackId: targetId,
+        placement: { kind: "audio", start: tickSeconds(exactStart) },
+      },
+    ));
+    expect(timelineTicks(audioClipsOf(moved.data, targetId)[0]!.start)).toBe(exactStart);
+    expectValid(moved.data);
+  });
+
+  it("纯音频组跨轨落点保留精确 tick 与组内偏移", () => {
+    const configured = setup("audio", 2);
+    const first = expectOk(addClip(configured.data, configured.sourceId, configured.audioTrackId, 0));
+    const second = expectOk(addClip(first.data, configured.sourceId, configured.audioTrackId, 6));
+    const target = expectOk(addTimelineTrack(second.data, "audio"));
+    const targetId = target.data.tracks.find(
+      (track) => track.kind === "audio" && track.id !== configured.audioTrackId,
+    )!.id;
+    const refs = [first.clipId, second.clipId].map((clipId) => ({
+      trackId: configured.audioTrackId,
+      clipId,
+    }));
+    const exactStart = 8 * TIMELINE_TICKS_PER_SECOND + 1;
+    const moved = expectOk(moveClipsToTrack(target.data, refs, targetId, {
+      kind: "audio",
+      start: tickSeconds(exactStart),
+    }));
+    expect(audioClipsOf(moved.data, targetId)
+      .map((clip) => timelineTicks(clip.start))
+      .sort((left, right) => left - right))
+      .toEqual([exactStart, exactStart + 6 * TIMELINE_TICKS_PER_SECOND]);
+    expectValid(moved.data);
+  });
+});
+
 describe("轨道操作", () => {
   it("轨道数不设上限，主轨固定底部且新视频轨追加为最上层覆盖轨", () => {
     const base = createEmptyTimelineData();
@@ -1054,6 +1190,223 @@ describe("轨道操作", () => {
     expect(second.data.tracks.map((track) => track.id)).toEqual([first.id, third.id, audio.id]);
     expect(moveOverlayTrack(second.data, first.id, -1)).toEqual({ ok: false, reason: "track-missing" });
     expect(moveOverlayTrack(second.data, third.id, -1)).toEqual({ ok: false, reason: "track-missing" });
+  });
+});
+
+describe("统一覆盖层定位插入（10.24.3）", () => {
+  function overlayTrackIds(data: TimelineNodeData): string[] {
+    return data.tracks
+      .filter((track) => track.kind !== "audio"
+        && !(track.kind === "video" && track.role === "primary"))
+      .map((track) => track.id);
+  }
+
+  function displayIds(data: TimelineNodeData): string[] {
+    return timelineDisplayTrackOrder(data).map((track) => track.id);
+  }
+
+  function textTrackOf(data: TimelineNodeData, trackId: string) {
+    const track = trackOf(data, trackId);
+    if (track.kind !== "text") throw new Error("text track missing");
+    return track;
+  }
+
+  function withOverlayStack() {
+    const base = createEmptyTimelineData();
+    const withVideo = expectOk(addTimelineTrack(base, "video"));
+    const withText = expectOk(addTimelineTrack(withVideo.data, "text"));
+    return {
+      data: withText.data,
+      primaryId: withText.data.tracks[0].id,
+      videoTrackId: withText.data.tracks[1].id,
+      textTrackId: withText.data.tracks[2].id,
+      audioTrackId: withText.data.tracks[3].id,
+    };
+  }
+
+  it("显示顺序：可视覆盖层逆序在上，主轨固定最底，音频最后", () => {
+    const { data, primaryId, videoTrackId, textTrackId, audioTrackId } = withOverlayStack();
+    // 数组顺序：主轨、视频覆盖轨、文本轨、音频轨；显示顺序反转可视覆盖层。
+    expect(data.tracks.map((track) => track.kind)).toEqual(["video", "video", "text", "audio"]);
+    expect(displayIds(data)).toEqual([textTrackId, videoTrackId, primaryId, audioTrackId]);
+  });
+
+  it("显示边界换算为数组插入下标：0 为最上层，覆盖轨数量为紧贴主轨上方", () => {
+    const { data } = withOverlayStack();
+    expect(timelineVisualInsertIndexAtDisplayBoundary(data, 0)).toBe(3);
+    expect(timelineVisualInsertIndexAtDisplayBoundary(data, 1)).toBe(2);
+    expect(timelineVisualInsertIndexAtDisplayBoundary(data, 2)).toBe(1);
+    expect(timelineVisualInsertIndexAtDisplayBoundary(data, 3)).toBeNull();
+    expect(timelineVisualInsertIndexAtDisplayBoundary(data, -1)).toBeNull();
+    expect(timelineVisualInsertIndexAtDisplayBoundary(data, 0.5)).toBeNull();
+    // 无覆盖轨时唯一边界映射到主轨之后。
+    const empty = createEmptyTimelineData();
+    expect(timelineVisualInsertIndexAtDisplayBoundary(empty, 0)).toBe(1);
+    expect(timelineVisualInsertIndexAtDisplayBoundary(empty, 1)).toBeNull();
+  });
+
+  it("addTimelineTrackAt 只在主轨之上插入可视轨并拒绝非法下标", () => {
+    const { data, primaryId, audioTrackId } = withOverlayStack();
+    const added = expectOk(addTimelineTrackAt(data, "video", 1));
+    expect(added.data.tracks[1].id).toBe(added.trackId);
+    expect(added.data.tracks[0].id).toBe(primaryId);
+    expect(added.data.tracks.at(-1)!.id).toBe(audioTrackId);
+    // 插入主轨之后即显示在覆盖层最下方（紧贴主轨）。
+    expect(displayIds(added.data)[2]).toBe(added.trackId);
+    expect(addTimelineTrackAt(data, "text", 0)).toEqual({ ok: false, reason: "invalid-time" });
+    expect(addTimelineTrackAt(data, "text", 0.5)).toEqual({ ok: false, reason: "invalid-time" });
+    expect(addTimelineTrackAt(data, "text", data.tracks.length + 1))
+      .toEqual({ ok: false, reason: "invalid-time" });
+  });
+
+  it("音频显示边界换算为数组插入下标：0 为音频区顶部，音频轨数量为末尾", () => {
+    const withAudio = expectOk(addTimelineTrack(createEmptyTimelineData(), "audio")).data;
+    expect(withAudio.tracks.filter((track) => track.kind === "audio")).toHaveLength(2);
+    expect(timelineAudioInsertIndexAtDisplayBoundary(withAudio, 0)).toBe(1);
+    expect(timelineAudioInsertIndexAtDisplayBoundary(withAudio, 1)).toBe(2);
+    expect(timelineAudioInsertIndexAtDisplayBoundary(withAudio, 2)).toBe(3);
+    expect(timelineAudioInsertIndexAtDisplayBoundary(withAudio, 3)).toBeNull();
+    expect(timelineAudioInsertIndexAtDisplayBoundary(withAudio, -1)).toBeNull();
+    expect(timelineAudioInsertIndexAtDisplayBoundary(withAudio, 0.5)).toBeNull();
+    // 无音频轨时唯一边界为数组末尾。
+    const noAudio = {
+      ...withAudio,
+      tracks: withAudio.tracks.filter((track) => track.kind !== "audio"),
+    };
+    expect(timelineAudioInsertIndexAtDisplayBoundary(noAudio, 0))
+      .toBe(noAudio.tracks.length);
+    expect(timelineAudioInsertIndexAtDisplayBoundary(noAudio, 1)).toBeNull();
+  });
+
+  it("addTimelineTrackAt 支持音频区定位插入并拒绝音频区外下标", () => {
+    const withAudio = expectOk(addTimelineTrack(createEmptyTimelineData(), "audio")).data;
+    const audioStart = withAudio.tracks.findIndex((track) => track.kind === "audio");
+    const inserted = expectOk(addTimelineTrackAt(withAudio, "audio", audioStart));
+    expect(inserted.data.tracks[audioStart].id).toBe(inserted.trackId);
+    expect(inserted.data.tracks.filter((track) => track.kind === "audio")).toHaveLength(3);
+    expect(addTimelineTrackAt(withAudio, "audio", audioStart - 1))
+      .toEqual({ ok: false, reason: "invalid-time" });
+    expect(addTimelineTrackAt(withAudio, "audio", withAudio.tracks.length + 1))
+      .toEqual({ ok: false, reason: "invalid-time" });
+  });
+
+  it("单片段新轨目标原子建轨并迁移，源轨清空时一并删除", () => {
+    const configured = setup("video", 10);
+    const withOverlay = expectOk(addTimelineTrack(configured.data, "video"));
+    const sourceTrackId = withOverlay.data.tracks[1].id;
+    const placed = expectOk(addClip(withOverlay.data, configured.sourceId, sourceTrackId, 0));
+
+    const moved = expectOk(moveClipToTrack(placed.data, sourceTrackId, placed.clipId, {
+      kind: "new",
+      trackType: "video",
+      insertIndex: 1,
+      placement: { kind: "video", start: 20 },
+    }));
+    expect(moved.data.tracks.some((track) => track.id === sourceTrackId)).toBe(false);
+    const newTrackId = moved.data.tracks[1].id;
+    expect(newTrackId).not.toBe(sourceTrackId);
+    expect(overlayTrackIds(moved.data)).toEqual([newTrackId]);
+    expect(visualClipsOf(moved.data, newTrackId).map((clip) => clip.id)).toEqual([placed.clipId]);
+    expect(startSeconds(moved.data, newTrackId)).toEqual([20]);
+    expectValid(moved.data);
+
+    const invalidIndex = moveClipToTrack(placed.data, sourceTrackId, placed.clipId, {
+      kind: "new",
+      trackType: "video",
+      insertIndex: 0,
+      placement: { kind: "video", start: 20 },
+    });
+    expect(invalidIndex).toEqual({ ok: false, reason: "invalid-time" });
+    const wrongKind = moveClipToTrack(placed.data, sourceTrackId, placed.clipId, {
+      kind: "new",
+      trackType: "text",
+      insertIndex: 1,
+      placement: { kind: "video", start: 20 },
+    });
+    expect(wrongKind).toEqual({ ok: false, reason: "track-kind" });
+  });
+
+  it("单片段音频新轨目标按音频区下标插入，源轨清空后删除", () => {
+    const configured = setup("audio", 10);
+    const withSecond = expectOk(addTimelineTrack(configured.data, "audio")).data;
+    const audioTracks = withSecond.tracks.filter((track) => track.kind === "audio");
+    const sourceTrackId = audioTracks[0]!.id;
+    const keptTrackId = audioTracks[1]!.id;
+    const kept = expectOk(addClip(withSecond, configured.sourceId, keptTrackId, 0));
+    const placed = expectOk(addClip(kept.data, configured.sourceId, sourceTrackId, 0));
+
+    const moved = expectOk(moveClipToTrack(placed.data, sourceTrackId, placed.clipId, {
+      kind: "new",
+      trackType: "audio",
+      insertIndex: 1,
+      placement: { kind: "audio", start: 5 },
+    }));
+    expect(moved.data.tracks.some((track) => track.id === sourceTrackId)).toBe(false);
+    const newTrackId = moved.data.tracks[1].id;
+    expect(newTrackId).not.toBe(sourceTrackId);
+    expect(moved.data.tracks.findIndex((track) => track.id === keptTrackId)).toBe(2);
+    expect(audioClipsOf(moved.data, newTrackId).map((clip) => clip.id)).toEqual([placed.clipId]);
+    expect(startSeconds(moved.data, newTrackId)).toEqual([5]);
+    expectValid(moved.data);
+  });
+
+  it("文本片段可迁移到定位插入的新文本轨", () => {
+    const first = expectOk(addTextClip(createEmptyTimelineData(), 0, null, "一"));
+    const second = expectOk(addTextClip(first.data, 10, null, "二"));
+    const moved = expectOk(moveClipToTrack(second.data, first.trackId, first.clipId, {
+      kind: "new",
+      trackType: "text",
+      insertIndex: 1,
+      placement: { kind: "text", start: 20 },
+    }));
+    const newTrackId = moved.data.tracks[1].id;
+    expect(textTrackOf(moved.data, newTrackId).clips).toMatchObject([
+      { id: first.clipId, start: 20 },
+    ]);
+    expect(textTrackOf(moved.data, first.trackId).clips.map((clip) => clip.id))
+      .toEqual([second.clipId]);
+    expectValid(moved.data);
+  });
+
+  it("canPlaceTextClipAt 与 addTextClip 共用默认时长与重叠规则", () => {
+    const created = expectOk(addTextClip(createEmptyTimelineData(), 0, null, "标题"));
+    const track = textTrackOf(created.data, created.trackId);
+    expect(canPlaceTextClipAt(track, 4.9, created.data.fps)).toBe(false);
+    expect(canPlaceTextClipAt(track, 5, created.data.fps)).toBe(true);
+    expect(canPlaceTextClipAt(track, -1, created.data.fps)).toBe(false);
+    expectOk(addTextClip(created.data, 5, created.trackId, "下一段"));
+    expect(addTextClip(created.data, 4.9, created.trackId, "重叠"))
+      .toEqual({ ok: false, reason: "overlap" });
+  });
+
+  it("多选新建可视轨按显示边界交错创建，保持可视相对层级", () => {
+    const configured = setup("video", 10);
+    const withVideo = expectOk(addTimelineTrack(configured.data, "video"));
+    const videoTrackId = withVideo.data.tracks[1].id;
+    const withText = expectOk(addTimelineTrack(withVideo.data, "text"));
+    const textTrackId = withText.data.tracks[2].id;
+    const video = expectOk(addClip(withText.data, configured.sourceId, videoTrackId, 0));
+    const text = expectOk(addTextClip(video.data, 0, textTrackId, "标题"));
+    const refs = [
+      { trackId: videoTrackId, clipId: video.clipId },
+      { trackId: textTrackId, clipId: text.clipId },
+    ];
+
+    const moved = expectOk(moveMoveGroup(text.data, refs, refs[0], {
+      newTrackKind: "video",
+      newTrackInsertIndex: 1,
+      start: 20,
+    }));
+    const [videoTarget, textTarget] = moved.targetRefs.map((ref) => ref.trackId);
+    expect(new Set([videoTarget, textTarget]).size).toBe(2);
+    // 源覆盖轨与文本轨清空后删除；两组新轨按原相对显示层级交错插入。
+    expect(moved.data.tracks.some((track) => track.id === videoTrackId || track.id === textTrackId))
+      .toBe(false);
+    expect(overlayTrackIds(moved.data)).toEqual([videoTarget, textTarget]);
+    expect(displayIds(moved.data).slice(0, 2)).toEqual([textTarget, videoTarget]);
+    expect(startSeconds(moved.data, videoTarget!)).toEqual([20]);
+    expect(textTrackOf(moved.data, textTarget!).clips).toMatchObject([{ start: 20 }]);
+    expectValid(moved.data);
   });
 });
 
@@ -1374,8 +1727,11 @@ describe("已有片段跨轨移动", () => {
       addedTarget.data,
       configured.videoTrackId,
       addedA.clipId,
-      second.trackId,
-      { kind: "video", targetIndex: 0, start: addedAStart },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "video", targetIndex: 0, start: addedAStart },
+      },
     ));
 
     expect(clipsOf(moved.data, configured.videoTrackId).map((clip) => clip.id))
@@ -1428,8 +1784,15 @@ describe("已有片段跨轨移动", () => {
       targetSecond.data,
       configured.videoTrackId,
       addedA.clipId,
-      second.trackId,
-      { kind: "video", targetIndex: 0, start: addedALayout.startTick / TIMELINE_TICKS_PER_SECOND },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: {
+          kind: "video",
+          targetIndex: 0,
+          start: addedALayout.startTick / TIMELINE_TICKS_PER_SECOND,
+        },
+      },
     ));
     expect(clipsOf(atStart.data, second.trackId).map((clip) => clip.id)).toEqual([
       addedA.clipId,
@@ -1449,8 +1812,11 @@ describe("已有片段跨轨移动", () => {
       split.data,
       configured.videoTrackId,
       sourceSecond.id,
-      second.trackId,
-      { kind: "video", targetIndex: 2, start: 16 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "video", targetIndex: 2, start: 16 },
+      },
     ));
     expect(clipsOf(inserted.data, second.trackId).map((clip) => clip.id)).toEqual([
       targetFirst.clipId,
@@ -1466,8 +1832,11 @@ describe("已有片段跨轨移动", () => {
       third.data,
       second.trackId,
       targetFirst.clipId,
-      third.trackId,
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: third.trackId,
+        placement: { kind: "video", targetIndex: 0 },
+      },
     ));
     expect(clipsOf(byIndex.data, third.trackId).map((clip) => clip.id)).toEqual([targetFirst.clipId]);
     expect(startSeconds(byIndex.data, third.trackId)).toEqual([6]);
@@ -1485,8 +1854,11 @@ describe("已有片段跨轨移动", () => {
       overlayClip.data,
       second.trackId,
       overlayClip.clipId,
-      configured.videoTrackId,
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: configured.videoTrackId,
+        placement: { kind: "video", targetIndex: 0 },
+      },
     ));
     expect(startSeconds(moved.data, configured.videoTrackId)).toEqual([0, 10]);
     expect(moved.data.tracks.some((track) => track.id === second.trackId)).toBe(false);
@@ -1507,16 +1879,22 @@ describe("已有片段跨轨移动", () => {
       muted.data,
       configured.audioTrackId,
       added.clipId,
-      second.trackId,
-      { kind: "audio", start: 2 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "audio", start: 2 },
+      },
     )).toEqual({ ok: false, reason: "overlap" });
 
     const moved = expectOk(moveClipToTrack(
       muted.data,
       configured.audioTrackId,
       added.clipId,
-      second.trackId,
-      { kind: "audio", start: 6 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "audio", start: 6 },
+      },
     ));
     // 源音频轨最后一个片段被移出：空非主轨在同一提交内删除（规则 3.8）
     expect(moved.data.tracks.some((track) => track.id === configured.audioTrackId)).toBe(false);
@@ -1542,15 +1920,21 @@ describe("已有片段跨轨移动", () => {
       added.data,
       configured.audioTrackId,
       added.clipId,
-      second.trackId,
-      { kind: "audio", start: Number.NaN },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "audio", start: Number.NaN },
+      },
     )).toEqual({ ok: false, reason: "invalid-time" });
     const moved = expectOk(moveClipToTrack(
       added.data,
       configured.audioTrackId,
       added.clipId,
-      second.trackId,
-      { kind: "audio", start: 175 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "audio", start: 175 },
+      },
     ));
     expect(audioClipsOf(moved.data, second.trackId)[0].start).toBe(175);
     expectValid(moved.data);
@@ -1565,44 +1949,62 @@ describe("已有片段跨轨移动", () => {
       added.data,
       configured.videoTrackId,
       added.clipId,
-      configured.audioTrackId,
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: configured.audioTrackId,
+        placement: { kind: "video", targetIndex: 0 },
+      },
     )).toEqual({ ok: false, reason: "track-kind" });
     expect(moveClipToTrack(
       added.data,
       configured.videoTrackId,
       added.clipId,
-      second.trackId,
-      { kind: "audio", start: 0 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "audio", start: 0 },
+      },
     )).toEqual({ ok: false, reason: "invalid-time" });
     expect(moveClipToTrack(
       added.data,
       configured.videoTrackId,
       added.clipId,
-      "missing",
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: "missing",
+        placement: { kind: "video", targetIndex: 0 },
+      },
     )).toEqual({ ok: false, reason: "track-missing" });
     expect(moveClipToTrack(
       added.data,
       "missing",
       added.clipId,
-      second.trackId,
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "video", targetIndex: 0 },
+      },
     )).toEqual({ ok: false, reason: "track-missing" });
     expect(moveClipToTrack(
       added.data,
       configured.videoTrackId,
       "missing-clip",
-      second.trackId,
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "video", targetIndex: 0 },
+      },
     )).toEqual({ ok: false, reason: "track-missing" });
     for (const targetIndex of [-1, 1.5]) {
       expect(moveClipToTrack(
         added.data,
         configured.videoTrackId,
         added.clipId,
-        second.trackId,
-        { kind: "video", targetIndex },
+        {
+          kind: "existing",
+          trackId: second.trackId,
+          placement: { kind: "video", targetIndex },
+        },
       )).toEqual({ ok: false, reason: "invalid-time" });
     }
 
@@ -1611,8 +2013,11 @@ describe("已有片段跨轨移动", () => {
       added.data,
       configured.videoTrackId,
       added.clipId,
-      configured.videoTrackId,
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: configured.videoTrackId,
+        placement: { kind: "video", targetIndex: 0 },
+      },
     ));
     expect(same.data).toBe(added.data);
   });
@@ -1625,8 +2030,11 @@ describe("已有片段跨轨移动", () => {
       added.data,
       configured.videoTrackId,
       added.clipId,
-      second.trackId,
-      { kind: "video", targetIndex: 0 },
+      {
+        kind: "existing",
+        trackId: second.trackId,
+        placement: { kind: "video", targetIndex: 0 },
+      },
     ));
     expect(clipsOf(moved.data, second.trackId)[0]).toMatchObject({
       id: added.clipId,
@@ -2065,6 +2473,7 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
     // 源覆盖轨清空后被删除，新增 1 条轨后净数量不变。
     const moved = expectOk(moveMoveGroup(third.data, refs, refs[1], {
       newTrackKind: "video",
+      newTrackInsertIndex: 1,
       start: 50,
     }));
     expect(moved.data.tracks.filter((track) => track.kind === "video")).toHaveLength(2);
@@ -2184,6 +2593,7 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
     const before = source.data.tracks.filter((track) => track.kind === "video").length;
     const moved = expectOk(moveMoveGroup(second.data, refs, refs[0], {
       newTrackKind: "video",
+      newTrackInsertIndex: 1,
       start: 40,
     }));
     // 源覆盖轨清空后被删除，新增 1 条轨后净数量不变。
@@ -2265,12 +2675,45 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
     ];
     const moved = expectOk(moveMoveGroup(video.data, refs, refs[1], {
       newTrackKind: "audio",
+      newTrackInsertIndex: 1,
       start: 10,
     }));
     expect(moved.data.tracks.filter((track) => track.kind === "audio")).toHaveLength(1);
     expect(moved.data.tracks.filter((track) => track.kind === "video")).toHaveLength(1);
     expect(moved.targetRefs[0].trackId).toBe(moved.targetRefs[1].trackId);
     expect(moved.targetRefs[2].trackId).toBe(configured.videoTrackId);
+    expectValid(moved.data);
+  });
+
+  it("多选音频单元按显示顺序插入连续新轨块，锚点落在解析边界", () => {
+    const configured = setup("audio", 2);
+    const withTracks = addAudioTracks(configured.data, 2);
+    const audioTrackIds = withTracks.data.tracks
+      .filter((track) => track.kind === "audio")
+      .map((track) => track.id);
+    const first = expectOk(addClip(
+      withTracks.data,
+      configured.sourceId,
+      audioTrackIds[0]!,
+      0,
+    ));
+    const second = expectOk(addClip(first.data, configured.sourceId, audioTrackIds[1]!, 0));
+    const refs = [
+      { trackId: audioTrackIds[0]!, clipId: first.clipId },
+      { trackId: audioTrackIds[1]!, clipId: second.clipId },
+    ];
+    // 边界 1 = 第二条音频轨上方；数组下标为第二条音频轨的位置。
+    const insertIndex = timelineAudioInsertIndexAtDisplayBoundary(second.data, 1);
+    expect(insertIndex).toBe(2);
+    const moved = expectOk(moveMoveGroup(second.data, refs, refs[1], {
+      newTrackKind: "audio",
+      newTrackInsertIndex: insertIndex!,
+      start: 10,
+    }));
+    const audioTracksAfter = moved.data.tracks.filter((track) => track.kind === "audio");
+    expect(audioTracksAfter).toHaveLength(2);
+    expect(moved.targetRefs[0].trackId).toBe(audioTracksAfter[0]!.id);
+    expect(moved.targetRefs[1].trackId).toBe(audioTracksAfter[1]!.id);
     expectValid(moved.data);
   });
 
@@ -2288,6 +2731,7 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
     }
     const moved = expectOk(moveMoveGroup(data, refs, refs[0], {
       newTrackKind: "video",
+      newTrackInsertIndex: 1,
       start: 5,
     }));
     expect(moved.data.tracks.filter((track) => track.kind === "video")).toHaveLength(4);
@@ -2303,6 +2747,7 @@ describe("移动组跨轨（OpenCut 式相对轨道层级）", () => {
     const ref = { trackId: withTwo.ids[0], clipId: first.clipId };
     const moved = expectOk(moveMoveGroup(second.data, [ref, ref], ref, {
       newTrackKind: "video",
+      newTrackInsertIndex: 1,
       start: 0,
     }));
     expect(moved.targetRefs).toHaveLength(1);
@@ -2437,8 +2882,11 @@ describe("可视片段混合模式", () => {
       overlay.data,
       videoTrackId,
       ids[0],
-      overlayTrack.id,
-      { kind: "video", targetIndex: 0, start: 0 },
+      {
+        kind: "existing",
+        trackId: overlayTrack.id,
+        placement: { kind: "video", targetIndex: 0, start: 0 },
+      },
     ));
     expect(
       visualClipsOf(movedSingle.data, overlayTrack.id)
@@ -2733,5 +3181,120 @@ describe("片段变速（canvas-timeline-clip-speed）", () => {
       retime: { rate: 2, maintainPitch: false },
     });
     expectValid(videoChanged.data);
+  });
+});
+
+describe("覆盖轨素材精确放置（10.23.3.5）", () => {
+  function overlaySetup(duration = 2) {
+    const configured = setup("video", duration);
+    const added = expectOk(addTimelineTrack(configured.data, "video"));
+    const overlay = added.data.tracks.find(
+      (track) => track.kind === "video" && track.role === "overlay",
+    );
+    if (!overlay) throw new Error("覆盖轨缺失");
+    return { ...configured, data: added.data, overlayTrackId: overlay.id };
+  }
+
+  it("精确放置写入绝对落点且不推挤既有片段；普通插入保持顺延语义", () => {
+    const configured = overlaySetup(2);
+    const existing = expectOk(addClip(
+      configured.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      6,
+    ));
+    const before = structuredClone(existing.data);
+
+    const exact = expectOk(addClipAt(
+      existing.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      3,
+    ));
+    expect(startSeconds(exact.data, configured.overlayTrackId)).toEqual([3, 6]);
+    expect(clipsOf(exact.data, configured.overlayTrackId).map((clip) => clip.id))
+      .toEqual([exact.clipId, existing.clipId]);
+    expectValid(exact.data);
+    expect(existing.data).toEqual(before);
+
+    // 同一落点走 addClip：覆盖轨插入把落点及之后的既有片段整体顺延一个片段时长
+    const pushed = expectOk(addClip(
+      existing.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      3,
+    ));
+    expect(startSeconds(pushed.data, configured.overlayTrackId)).toEqual([3, 8]);
+    expect(clipsOf(pushed.data, configured.overlayTrackId)
+      .find((clip) => clip.id === existing.clipId)?.start).toBe(8);
+  });
+
+  it("canPlaceSourceClipAt 只接受放得下的视频覆盖轨落点", () => {
+    const configured = overlaySetup(2);
+    const existing = expectOk(addClip(
+      configured.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      6,
+    ));
+
+    expect(canPlaceSourceClipAt(
+      existing.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      3,
+    )).toBe(true);
+    expect(canPlaceSourceClipAt(
+      existing.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      4.5,
+    )).toBe(false);
+    expect(canPlaceSourceClipAt(
+      existing.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      6,
+    )).toBe(false);
+    // 主轨与音频轨不使用精确放置；缺失素材直接拒绝
+    expect(canPlaceSourceClipAt(
+      existing.data,
+      configured.sourceId,
+      configured.videoTrackId,
+      0,
+    )).toBe(false);
+    expect(canPlaceSourceClipAt(
+      existing.data,
+      configured.sourceId,
+      configured.audioTrackId,
+      0,
+    )).toBe(false);
+    expect(canPlaceSourceClipAt(
+      existing.data,
+      "missing-source",
+      configured.overlayTrackId,
+      3,
+    )).toBe(false);
+  });
+
+  it("addClipAt 冲突与非覆盖轨目标返回既有错误码", () => {
+    const configured = overlaySetup(2);
+    const existing = expectOk(addClip(
+      configured.data,
+      configured.sourceId,
+      configured.overlayTrackId,
+      6,
+    ));
+
+    expect(addClipAt(existing.data, configured.sourceId, configured.overlayTrackId, 4.5))
+      .toEqual({ ok: false, reason: "overlap" });
+    expect(addClipAt(existing.data, configured.sourceId, configured.videoTrackId, 0))
+      .toEqual({ ok: false, reason: "track-kind" });
+    expect(addClipAt(existing.data, configured.sourceId, configured.audioTrackId, 0))
+      .toEqual({ ok: false, reason: "track-kind" });
+    expect(addClipAt(existing.data, "missing-source", configured.overlayTrackId, 0))
+      .toEqual({ ok: false, reason: "source-missing" });
+    expect(addClipAt(existing.data, configured.sourceId, "missing-track", 0))
+      .toEqual({ ok: false, reason: "track-missing" });
   });
 });
