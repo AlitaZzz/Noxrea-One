@@ -38,6 +38,7 @@ import {
   TIMELINE_DEFAULT_IMAGE_DURATION,
   TIMELINE_DEFAULT_TEXT_DURATION,
   TIMELINE_MAX_CLIPS,
+  TIMELINE_TEXT_BOX_WIDTH_MAX,
   TIMELINE_TEXT_BOX_WIDTH_MIN,
   TIMELINE_TICKS_PER_SECOND,
   type TimelineAnyClip,
@@ -1020,7 +1021,7 @@ export function setVisualClipProperties(
             next.boxWidth = clamp(
               Math.round(update.boxWidth),
               TIMELINE_TEXT_BOX_WIDTH_MIN,
-              data.width,
+              TIMELINE_TEXT_BOX_WIDTH_MAX,
             );
           }
           return next;
@@ -1595,7 +1596,7 @@ export function setTextBoxWidth(
   }
   const nextBoxWidth = boxWidth === null
     ? null
-    : clamp(Math.round(boxWidth), TIMELINE_TEXT_BOX_WIDTH_MIN, data.width);
+    : clamp(Math.round(boxWidth), TIMELINE_TEXT_BOX_WIDTH_MIN, TIMELINE_TEXT_BOX_WIDTH_MAX);
   const layoutOf = (width: number | undefined) => cachedTimelineTextLayout({
     text: clip.text,
     style: clip.style,

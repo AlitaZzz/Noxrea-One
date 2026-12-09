@@ -169,12 +169,13 @@ describe("时间线文本排版", () => {
     expect(overflow.bitmap.width).toBeGreaterThanOrEqual(overflow.blockWidth);
   });
 
-  it("有效盒宽不超过文档宽度", () => {
+  it("显式盒宽不受文档宽度限制，宽于文档时两侧出画", () => {
     const style = styleOf({ fontSize: 100, lineHeight: 1 });
     const layout = layoutTimelineText({ text: "abc", style, ...DOC, boxWidth: 1500 });
-    expect(layout.columnWidth).toBe(1000);
-    expect(layout.blockWidth).toBe(1000);
-    expect(layout.left).toBe(0);
+    expect(layout.columnWidth).toBe(1500);
+    expect(layout.blockWidth).toBe(1500);
+    // 盒仍以文档中心居中：盒左 = (1000 - 1500) / 2 = -250。
+    expect(layout.left).toBe(-250);
   });
 
   it("布局缓存按输入复用，boxWidth 参与缓存键", () => {

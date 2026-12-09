@@ -36,6 +36,7 @@ import {
   TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
   TIMELINE_TEXT_BACKGROUND_PADDING_MAX,
   TIMELINE_TEXT_BACKGROUND_RADIUS_MAX,
+  TIMELINE_TEXT_BOX_WIDTH_MAX,
   TIMELINE_TEXT_FONT_SIZE_MAX,
   TIMELINE_TEXT_FONT_SIZE_MIN,
   TIMELINE_TEXT_LETTER_SPACING_MAX,
@@ -69,7 +70,6 @@ export interface TextFieldsProps {
   selection: { readonly start: number; readonly end: number } | null;
   /** 显式文本盒宽；undefined = 自动 */
   boxWidth?: number;
-  documentWidth: number;
   editable: boolean;
   onCommitText: (text: string) => void;
   onCommitStyle: (style: TimelineTextStyle) => void;
@@ -157,7 +157,6 @@ export function TextFields({
   ranges = [],
   selection,
   boxWidth,
-  documentWidth,
   editable,
   onCommitText,
   onCommitStyle,
@@ -252,9 +251,9 @@ export function TextFields({
       <Row label={t("timeline.text.boxWidth")}>
         <NumberInput
           aria-label={t("timeline.text.boxWidth")}
-          value={boxWidth === undefined ? null : Math.min(boxWidth, documentWidth)}
+          value={boxWidth === undefined ? null : boxWidth}
           min={1}
-          max={documentWidth}
+          max={TIMELINE_TEXT_BOX_WIDTH_MAX}
           step={1}
           precision={0}
           disabled={!editable}

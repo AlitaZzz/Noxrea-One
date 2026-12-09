@@ -1332,7 +1332,7 @@ describe("TimelineInspector 文本盒宽", () => {
     expect(input.value).toBe("");
     expect(screen.getByText("自动")).toBeTruthy();
     expect(input).toHaveAttribute("aria-valuemin", "1");
-    expect(input).toHaveAttribute("aria-valuemax", "1920");
+    expect(input).toHaveAttribute("aria-valuemax", "100000");
     expect(screen.queryByRole("button", { name: "恢复自动宽度" })).toBeNull();
 
     fireEvent.change(input, { target: { value: "640" } });
@@ -1342,7 +1342,7 @@ describe("TimelineInspector 文本盒宽", () => {
     expect(onSetTextBoxWidth).toHaveBeenCalledWith(track.id, "tc1", 640);
   });
 
-  it("显式宽度显示数值与 px，重置按钮提交 null；超过文档宽时按文档宽显示", () => {
+  it("显式宽度显示数值与 px，重置按钮提交 null；超过文档宽时仍显示存储值", () => {
     const { track, onSetTextBoxWidth } = renderTextClip(textClipFixture({ boxWidth: 640 }));
     const input = screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement;
     expect(input.value).toBe("640");
@@ -1355,7 +1355,7 @@ describe("TimelineInspector 文本盒宽", () => {
     cleanup();
     renderTextClip(textClipFixture({ boxWidth: 5000 }));
     expect((screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement).value)
-      .toBe("1920");
+      .toBe("5000");
   });
 
   it("只读时宽度输入与重置按钮禁用", () => {

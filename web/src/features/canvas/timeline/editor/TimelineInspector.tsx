@@ -712,7 +712,6 @@ export function TimelineInspector(props: TimelineInspectorProps) {
               ranges={clip.ranges}
               selection={selection}
               boxWidth={clip.boxWidth}
-              documentWidth={data.width}
               editable={visualEditingEnabled && !clipTrack.hidden}
               onCommitText={(text) =>
                 props.onSetTextContent(clipTrack.id, clip.id, text)}

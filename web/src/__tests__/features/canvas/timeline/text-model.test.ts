@@ -11,6 +11,7 @@ import {
   normalizeTimelineTextRanges,
   parseTimelineData,
   TIMELINE_SCHEMA_VERSION,
+  TIMELINE_TEXT_BOX_WIDTH_MAX,
   timelineLayout,
   type TimelineNodeData,
   type TimelineTextClip,
@@ -97,9 +98,16 @@ describe("时间线文本数据契约（v10）", () => {
     expect(isTextClip(autoClip) && autoClip.boxWidth).toBeUndefined();
   });
 
-  it("拒绝非正、非有限或非数字的 boxWidth", () => {
+  it("拒绝非正、非有限、非数字或超过技术保护上限的 boxWidth", () => {
     const base = createEmptyTimelineData();
-    for (const boxWidth of [0, -1, Number.POSITIVE_INFINITY, Number.NaN, "640"]) {
+    for (const boxWidth of [
+      0,
+      -1,
+      Number.POSITIVE_INFINITY,
+      Number.NaN,
+      "640",
+      TIMELINE_TEXT_BOX_WIDTH_MAX + 1,
+    ]) {
       const data = documentWith([
         ...base.tracks,
         textTrack([{ ...textClip(), boxWidth } as unknown as TimelineTextClip]),

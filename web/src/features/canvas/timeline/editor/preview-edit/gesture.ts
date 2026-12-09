@@ -8,6 +8,7 @@
 import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
   clampTimelineClipTransform,
+  TIMELINE_TEXT_BOX_WIDTH_MAX,
   type TimelineClipTransform,
 } from "@/features/canvas/timeline/model";
 
@@ -92,7 +93,7 @@ export function beginPreviewGesture(input: PreviewGestureInput): PreviewGestureS
     && (input.handle === "edge-left" || input.handle === "edge-right");
   const boxStartWidth = boxMode && textBox
     ? Math.min(
-      input.documentWidth,
+      TIMELINE_TEXT_BOX_WIDTH_MAX,
       Math.max(1, Math.round(textBox.boxWidth ?? textBox.autoBoxWidth)),
     )
     : 0;
@@ -211,7 +212,7 @@ export function updatePreviewGesture(
       / Math.max(session.startTransform.scaleX, 1e-9);
     const direction = session.handle === "edge-right" ? 1 : -1;
     const width = Math.min(
-      session.documentWidth,
+      TIMELINE_TEXT_BOX_WIDTH_MAX,
       Math.max(1, Math.round(session.boxStartWidth + direction * 2 * localDelta)),
     );
     if (width === session.boxWidth) return false;

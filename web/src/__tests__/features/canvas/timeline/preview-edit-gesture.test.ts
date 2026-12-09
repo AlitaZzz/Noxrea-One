@@ -256,7 +256,7 @@ describe("预览编辑手势：文本盒宽", () => {
     expect(leftSession.updates[0]!.boxWidth).toBe(65);
   });
 
-  it("盒宽限制在 [1, 文档宽]，显式起点不做位置补偿，拖回起点撤销瞬态", () => {
+  it("盒宽限制在 [1, 100000]，显式起点不做位置补偿，拖回起点撤销瞬态", () => {
     const explicit = textTarget({ boxWidth: 600, transform: transformOf({ positionX: 30 }) });
     const session = begin({ primary: explicit, handle: "edge-right", point: { x: 0, y: 0 } });
     expect(session.mode).toBe("box-width");
@@ -272,7 +272,10 @@ describe("预览编辑手势：文本盒宽", () => {
     updatePreviewGesture(session, { x: -1000, y: 0 }, false);
     expect(session.updates[0]!.boxWidth).toBe(1);
     updatePreviewGesture(session, { x: 2000, y: 0 }, false);
-    expect(session.updates[0]!.boxWidth).toBe(1920);
+    // 显式盒宽不再受文档宽限制：600 + 2×2000 = 4600。
+    expect(session.updates[0]!.boxWidth).toBe(4600);
+    updatePreviewGesture(session, { x: 60000, y: 0 }, false);
+    expect(session.updates[0]!.boxWidth).toBe(100_000);
   });
 
   it("旋转与缩放参与盒宽局部增量投影", () => {

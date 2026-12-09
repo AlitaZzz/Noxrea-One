@@ -60,6 +60,8 @@ export const TIMELINE_TEXT_MAX_CODE_POINTS = 10_000;
 export const TIMELINE_TEXT_MAX_BYTES = 64 * 1024;
 /** 时间线默认字体：固定为非中文无衬线 `inter`（时间线文本 Spec 第 4 节第 8 条）。 */
 export const DEFAULT_TIMELINE_TEXT_FONT_FAMILY: FontFamily = "inter";
+/** 文本盒宽技术保护上限（文档像素）：与文档尺寸无关，只用于阻止病态数值。 */
+export const TIMELINE_TEXT_BOX_WIDTH_MAX = 100_000 as const;
 export const TIMELINE_TEXT_BOX_WIDTH_MIN = 1;
 export const TIMELINE_TEXT_FONT_SIZE_MIN = 8;
 export const TIMELINE_TEXT_FONT_SIZE_MAX = 1024;
@@ -1662,7 +1664,12 @@ function parseTextClip(
   const boxWidth = value.boxWidth;
   if (boxWidth !== undefined) {
     if (!rules.allowTextBoxWidth) return null;
-    if (typeof boxWidth !== "number" || !Number.isFinite(boxWidth) || boxWidth <= 0) return null;
+    if (
+      typeof boxWidth !== "number"
+      || !Number.isFinite(boxWidth)
+      || boxWidth <= 0
+      || boxWidth > TIMELINE_TEXT_BOX_WIDTH_MAX
+    ) return null;
   }
   const id = value.id;
   if (!isId(id) || ctx.ids.has(id)) return null;

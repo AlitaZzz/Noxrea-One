@@ -4,6 +4,7 @@ import {
   createEmptyTimelineData,
   createTimelineTextStyle,
   parseTimelineData,
+  TIMELINE_TEXT_BOX_WIDTH_MAX,
   type TimelineNodeData,
   type TimelineTextClip,
 } from "@/features/canvas/timeline/model";
@@ -236,7 +237,7 @@ describe("时间线文本操作", () => {
 });
 
 describe("时间线文本盒宽", () => {
-  it("setVisualClipProperties 写入盒宽（舍入并限制到文档宽）并可通过 null 移除", () => {
+  it("setVisualClipProperties 写入盒宽（舍入并限制到 [1, 100000]）并可通过 null 移除", () => {
     const { data, trackId, clipId } = withText("abc");
     const clip = textClipOf(data, trackId, clipId);
     const base = {
@@ -251,10 +252,16 @@ describe("时间线文本盒宽", () => {
     expect(textClipOf(updated.data, trackId, clipId).boxWidth).toBe(640);
     expectValid(updated.data);
 
-    const clamped = expectOk(setVisualClipProperties(updated.data, [{ ...base, boxWidth: 5000 }]));
-    expect(textClipOf(clamped.data, trackId, clipId).boxWidth).toBe(updated.data.width);
+    const wide = expectOk(setVisualClipProperties(updated.data, [{ ...base, boxWidth: 5000 }]));
+    expect(textClipOf(wide.data, trackId, clipId).boxWidth).toBe(5000);
 
-    const removed = expectOk(setVisualClipProperties(clamped.data, [{ ...base, boxWidth: null }]));
+    const capped = expectOk(setVisualClipProperties(wide.data, [{
+      ...base,
+      boxWidth: TIMELINE_TEXT_BOX_WIDTH_MAX + 1,
+    }]));
+    expect(textClipOf(capped.data, trackId, clipId).boxWidth).toBe(TIMELINE_TEXT_BOX_WIDTH_MAX);
+
+    const removed = expectOk(setVisualClipProperties(capped.data, [{ ...base, boxWidth: null }]));
     expect(textClipOf(removed.data, trackId, clipId)).not.toHaveProperty("boxWidth");
     expectValid(removed.data);
   });
@@ -296,7 +303,7 @@ describe("时间线文本盒宽", () => {
     expectValid(reset.data);
   });
 
-  it("setTextBoxWidth 在显式宽度间调整时保持块中心，并舍入/钳制到 [1, 文档宽]", () => {
+  it("setTextBoxWidth 在显式宽度间调整时保持块中心，并舍入/钳制到 [1, 100000]", () => {
     const { data, trackId, clipId } = withText("标题");
     const wide = expectOk(setTextBoxWidth(data, trackId, clipId, 900));
     const narrow = expectOk(setTextBoxWidth(wide.data, trackId, clipId, 300));
@@ -317,8 +324,15 @@ describe("时间线文本盒宽", () => {
     expect(textClipOf(rounded.data, trackId, clipId).boxWidth).toBe(640);
     const tiny = expectOk(setTextBoxWidth(narrow.data, trackId, clipId, 0.4));
     expect(textClipOf(tiny.data, trackId, clipId).boxWidth).toBe(1);
-    const capped = expectOk(setTextBoxWidth(narrow.data, trackId, clipId, 5000));
-    expect(textClipOf(capped.data, trackId, clipId).boxWidth).toBe(narrow.data.width);
+    const beyondDocument = expectOk(setTextBoxWidth(narrow.data, trackId, clipId, 5000));
+    expect(textClipOf(beyondDocument.data, trackId, clipId).boxWidth).toBe(5000);
+    const capped = expectOk(setTextBoxWidth(
+      narrow.data,
+      trackId,
+      clipId,
+      TIMELINE_TEXT_BOX_WIDTH_MAX + 1,
+    ));
+    expect(textClipOf(capped.data, trackId, clipId).boxWidth).toBe(TIMELINE_TEXT_BOX_WIDTH_MAX);
 
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expectFail(setTextBoxWidth(data, trackId, clipId, bad), "invalid-box-width");

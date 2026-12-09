@@ -29,7 +29,7 @@ export interface TimelineTextLine {
 }
 
 export interface TimelineTextLayout {
-  /** 有效盒宽：自动 = 文档宽 90%；显式 = min(boxWidth, 文档宽) */
+  /** 有效盒宽：自动 = 文档宽 90%；显式 = max(1, boxWidth)，不受文档宽限制 */
   readonly columnWidth: number;
   /** 最长行内容宽度（不含盒宽外侧留白） */
   readonly contentWidth: number;
@@ -64,14 +64,14 @@ export function timelineTextHorizontalInset(style: TimelineTextStyle): number {
   return Math.max(0, style.backgroundPaddingX + style.strokeWidth * 2);
 }
 
-/** 有效盒宽：显式值不超过文档宽度，缺省为文档宽度 90%。 */
+/** 有效盒宽：显式值原样生效（宽于文档时允许出画），缺省为文档宽度 90%。 */
 export function timelineTextEffectiveBoxWidth(
   documentWidth: number,
   boxWidth: number | undefined,
 ): number {
   return boxWidth === undefined
     ? Math.max(1, documentWidth * 0.9)
-    : Math.max(1, Math.min(boxWidth, documentWidth));
+    : Math.max(1, boxWidth);
 }
 
 const CJK_RANGES: readonly (readonly [number, number])[] = [
