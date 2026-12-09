@@ -52,10 +52,10 @@ import {
   type TimelineTextVerticalAlign,
 } from "@/features/canvas/timeline/model";
 import {
-  timelineTextFontNearestWeight,
-  timelineTextFontSupportsStyle,
-  timelineTextFontWeights,
-} from "@/features/canvas/timeline/text/font-catalog";
+  fontNearestWeight,
+  fontSupportsStyle,
+  fontWeights,
+} from "@/lib/fonts";
 
 import { TextFontSelect } from "./FontSelect";
 
@@ -208,12 +208,12 @@ export function TextFields({
   const decoration = common("textDecoration");
   const selectedFontFamily = fontFamily.mixed ? null : fontFamily.value;
   const weightOptions = selectedFontFamily
-    ? [...new Set([...timelineTextFontWeights(selectedFontFamily), fontWeight.value])].sort(
+    ? [...new Set([...fontWeights(selectedFontFamily), fontWeight.value])].sort(
         (left, right) => left - right,
       )
     : WEIGHTS;
   const italicSupported = selectedFontFamily
-    ? timelineTextFontSupportsStyle(selectedFontFamily, "italic")
+    ? fontSupportsStyle(selectedFontFamily, "italic")
     : true;
 
   return (
@@ -248,10 +248,10 @@ export function TextFields({
           onChange={(nextFamily) => {
             commit({
               fontFamily: nextFamily,
-              fontWeight: timelineTextFontNearestWeight(nextFamily, fontWeight.value),
+              fontWeight: fontNearestWeight(nextFamily, fontWeight.value),
               fontStyle:
                 fontStyle.value === "italic" &&
-                !timelineTextFontSupportsStyle(nextFamily, "italic")
+                !fontSupportsStyle(nextFamily, "italic")
                   ? "normal"
                   : fontStyle.value,
             });

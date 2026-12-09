@@ -22,15 +22,10 @@
  */
 import { isStorageKey } from "@noxrea/shared/url";
 
+import { type FontFamily, type FontWeight, isFontFamily } from "@/lib/fonts";
 import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
-import {
-  DEFAULT_TIMELINE_TEXT_FONT_FAMILY,
-  isTimelineTextFontFamily,
-  type TimelineTextFontFamily,
-  type TimelineTextFontWeight,
-} from "./text/font-catalog";
 
 export const TIMELINE_SCHEMA_VERSION = 9 as const;
 /** 只用于读取旧文档；v8/v7/v6 迁移后所有调用方只处理 v9。 */
@@ -62,6 +57,8 @@ export const TIMELINE_DEFAULT_TEXT_DURATION = 5;
 /** 文本片段上限：10,000 码点或 64 KiB UTF-8，先到者为准。 */
 export const TIMELINE_TEXT_MAX_CODE_POINTS = 10_000;
 export const TIMELINE_TEXT_MAX_BYTES = 64 * 1024;
+/** 时间线默认字体：固定为非中文无衬线 `inter`（时间线文本 Spec 第 4 节第 8 条）。 */
+export const DEFAULT_TIMELINE_TEXT_FONT_FAMILY: FontFamily = "inter";
 export const TIMELINE_TEXT_FONT_SIZE_MIN = 8;
 export const TIMELINE_TEXT_FONT_SIZE_MAX = 1024;
 export const TIMELINE_TEXT_LINE_HEIGHT_MIN = 0.5;
@@ -316,9 +313,9 @@ export type TimelineTextDecoration = "none" | "underline" | "line-through";
 
 /** 文本块级样式；文档像素基于时间线文档 height。 */
 export type TimelineTextStyle = {
-  fontFamily: TimelineTextFontFamily;
+  fontFamily: FontFamily;
   fontSize: number;
-  fontWeight: TimelineTextFontWeight;
+  fontWeight: FontWeight;
   fontStyle: "normal" | "italic";
   color: string;
   textAlign: TimelineTextAlign;
@@ -539,9 +536,9 @@ function clampNumber(value: number, min: number, max: number, fallback: number):
 /** 把编辑输入钳制到合法文本样式范围；字体 token 非法时回退默认字体。 */
 export function clampTimelineTextStyle(style: TimelineTextStyle): TimelineTextStyle {
   const defaults = createTimelineTextStyle();
-  const fontWeight = Math.min(900, Math.max(100, Math.round(style.fontWeight / 100) * 100)) as TimelineTextFontWeight;
+  const fontWeight = Math.min(900, Math.max(100, Math.round(style.fontWeight / 100) * 100)) as FontWeight;
   return {
-    fontFamily: isTimelineTextFontFamily(style.fontFamily) ? style.fontFamily : defaults.fontFamily,
+    fontFamily: isFontFamily(style.fontFamily) ? style.fontFamily : defaults.fontFamily,
     fontSize: clampNumber(style.fontSize, TIMELINE_TEXT_FONT_SIZE_MIN, TIMELINE_TEXT_FONT_SIZE_MAX, defaults.fontSize),
     fontWeight,
     fontStyle: style.fontStyle === "italic" ? "italic" : "normal",
@@ -1479,7 +1476,7 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[])
   return Object.keys(value).every((key) => set.has(key));
 }
 
-function isFontWeight(value: unknown): value is TimelineTextFontWeight {
+function isFontWeight(value: unknown): value is FontWeight {
   return (
     typeof value === "number" &&
     Number.isInteger(value) &&
@@ -1496,7 +1493,7 @@ function parseTextStyleField(
 ): { ok: true; value: unknown } | { ok: false } {
   switch (key) {
     case "fontFamily":
-      return isTimelineTextFontFamily(value) ? { ok: true, value } : { ok: false };
+      return isFontFamily(value) ? { ok: true, value } : { ok: false };
     case "fontSize":
       return typeof value === "number" &&
         Number.isFinite(value) &&

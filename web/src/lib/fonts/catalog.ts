@@ -1,15 +1,17 @@
 /**
- * 时间线文本字体目录：token 是文档里唯一允许的字体标识。
+ * Web 共享字体目录：id 是文档中唯一允许的字体标识，token 是资产目录名。
  *
- * 字体文件由 Fontsource / 官方包在构建期同步到 `public/fonts/timeline/`，
+ * 当前 40 个条目的 id 与 token 相同（均保留既有 kebab-case 持久化值）；
+ * 字体文件由 Fontsource / 官方包在构建期同步到 `public/fonts/<token>/`，
  * 运行时按需注入 CSS，不访问网络字体。Canvas 不能使用 CSS 变量，因此这里
  * 直接声明字体包暴露的稳定 family 名；预览、就地编辑与导出都必须通过
- * `timelineTextFontStack` 取字体栈。
+ * `fontStack` 取字体栈。
  *
- * 新增字体时按 §5.3 流程同时更新本目录、i18n 与 `FONT_LICENSES.md`；
- * 构建脚本 `scripts/sync-timeline-fonts.mts` 会校验本目录与字体资产一致。
+ * 新增字体按 `specs/web/font-library.md` §9 同时更新本目录、i18n 与
+ * `FONT_LICENSES.md`；构建脚本 `scripts/sync-fonts.mts` 会校验本目录与
+ * 字体资产一致。
  */
-export const TIMELINE_TEXT_FONT_GROUP_ORDER = [
+export const FONT_GROUP_ORDER = [
   "chinese-sans",
   "chinese-serif",
   "chinese-handwriting",
@@ -21,11 +23,11 @@ export const TIMELINE_TEXT_FONT_GROUP_ORDER = [
   "monospace",
 ] as const;
 
-export type TimelineTextFontCategory = (typeof TIMELINE_TEXT_FONT_GROUP_ORDER)[number];
-export type TimelineTextFontStyle = "normal" | "italic";
-export type TimelineTextFontWeight = 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900;
+export type FontCategory = (typeof FONT_GROUP_ORDER)[number];
+export type FontStyle = "normal" | "italic";
+export type FontWeight = 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900;
 
-export interface TimelineTextFontSource {
+export interface FontSource {
   readonly package: string;
   readonly version: string;
   readonly license: "OFL-1.1";
@@ -36,38 +38,39 @@ export interface TimelineTextFontSource {
   readonly homepage: string;
 }
 
-export interface TimelineTextFontEntry {
+export interface FontCatalogEntry {
   readonly id: string;
+  readonly token: string;
   readonly family: string;
   readonly fallback: string;
   readonly labelKey: string;
-  readonly category: TimelineTextFontCategory;
+  readonly category: FontCategory;
   /** 是否可变字体；决定 `weights` 是范围还是静态字重列表。 */
   readonly variable: boolean;
   /** CSS 中真实存在的字重；variable 为「最小 最大」，静态为空格分隔的列表。 */
   readonly weights: string;
-  readonly styles: readonly TimelineTextFontStyle[];
+  readonly styles: readonly FontStyle[];
   /** 相对包根的 CSS 文件；构建期按顺序合并为单个 index.css。 */
   readonly cssFiles: readonly string[];
   /** 仅含 italic face 的字体（如得意黑）同时声明 normal，避免默认样式回退。 */
   readonly normalStyleAlias?: boolean;
-  readonly source: TimelineTextFontSource;
+  readonly source: FontSource;
 }
 
-export const TIMELINE_TEXT_FONT_GROUP_LABEL_KEYS: Record<TimelineTextFontCategory, string> = {
-  "chinese-sans": "timeline.text.fontGroup.chineseSans",
-  "chinese-serif": "timeline.text.fontGroup.chineseSerif",
-  "chinese-handwriting": "timeline.text.fontGroup.chineseHandwriting",
-  "chinese-display": "timeline.text.fontGroup.chineseDisplay",
-  "sans-serif": "timeline.text.fontGroup.sansSerif",
-  serif: "timeline.text.fontGroup.serif",
-  display: "timeline.text.fontGroup.display",
-  handwriting: "timeline.text.fontGroup.handwriting",
-  monospace: "timeline.text.fontGroup.monospace",
+export const FONT_GROUP_LABEL_KEYS: Record<FontCategory, string> = {
+  "chinese-sans": "fonts.group.chinese-sans",
+  "chinese-serif": "fonts.group.chinese-serif",
+  "chinese-handwriting": "fonts.group.chinese-handwriting",
+  "chinese-display": "fonts.group.chinese-display",
+  "sans-serif": "fonts.group.sans-serif",
+  serif: "fonts.group.serif",
+  display: "fonts.group.display",
+  handwriting: "fonts.group.handwriting",
+  monospace: "fonts.group.monospace",
 };
 
 /** 授权核验未通过、不得进入目录的 token（2026-12-08）。 */
-export const EXCLUDED_TIMELINE_TEXT_FONT_FAMILIES = [
+export const EXCLUDED_FONT_FAMILIES = [
   "alibaba-puhuiti",
   "harmonyos-sans",
   "misans",
@@ -75,12 +78,13 @@ export const EXCLUDED_TIMELINE_TEXT_FONT_FAMILIES = [
   "dingtalk-jinbuti",
 ] as const;
 
-export const TIMELINE_TEXT_FONT_FAMILIES = [
+export const FONT_FAMILIES = [
   {
     id: "noto-sans-sc",
+    token: "noto-sans-sc",
     family: "Noto Sans SC Variable",
     fallback: "\"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
-    labelKey: "timeline.text.font.notoSansSc",
+    labelKey: "fonts.family.noto-sans-sc",
     category: "chinese-sans",
     variable: true,
     weights: "100 900",
@@ -98,9 +102,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "wdxl-lubrifont-sc",
+    token: "wdxl-lubrifont-sc",
     family: "WDXL Lubrifont SC",
     fallback: "\"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
-    labelKey: "timeline.text.font.wdxlLubrifontSc",
+    labelKey: "fonts.family.wdxl-lubrifont-sc",
     category: "chinese-sans",
     variable: false,
     weights: "400",
@@ -118,9 +123,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "smiley-sans",
+    token: "smiley-sans",
     family: "Smiley Sans",
     fallback: "\"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
-    labelKey: "timeline.text.font.smileySans",
+    labelKey: "fonts.family.smiley-sans",
     category: "chinese-sans",
     variable: false,
     weights: "400",
@@ -139,9 +145,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "noto-serif-sc",
+    token: "noto-serif-sc",
     family: "Noto Serif SC Variable",
     fallback: "\"Songti SC\", SimSun, \"Noto Serif CJK SC\", serif",
-    labelKey: "timeline.text.font.notoSerifSc",
+    labelKey: "fonts.family.noto-serif-sc",
     category: "chinese-serif",
     variable: true,
     weights: "200 900",
@@ -159,9 +166,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "zcool-xiaowei",
+    token: "zcool-xiaowei",
     family: "ZCOOL XiaoWei",
     fallback: "\"Songti SC\", SimSun, \"Noto Serif CJK SC\", serif",
-    labelKey: "timeline.text.font.zcoolXiaowei",
+    labelKey: "fonts.family.zcool-xiaowei",
     category: "chinese-serif",
     variable: false,
     weights: "400",
@@ -179,9 +187,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "zcool-kuaile",
+    token: "zcool-kuaile",
     family: "ZCOOL KuaiLe",
     fallback: "\"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
-    labelKey: "timeline.text.font.zcoolKuaile",
+    labelKey: "fonts.family.zcool-kuaile",
     category: "chinese-display",
     variable: false,
     weights: "400",
@@ -199,9 +208,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "zcool-qingke-huangyou",
+    token: "zcool-qingke-huangyou",
     family: "ZCOOL QingKe HuangYou",
     fallback: "\"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
-    labelKey: "timeline.text.font.zcoolQingkeHuangyou",
+    labelKey: "fonts.family.zcool-qingke-huangyou",
     category: "chinese-display",
     variable: false,
     weights: "400",
@@ -219,9 +229,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "lxgw-wenkai",
+    token: "lxgw-wenkai",
     family: "LXGW WenKai",
     fallback: "\"Kaiti SC\", KaiTi, STKaiti, \"Noto Serif CJK SC\", serif",
-    labelKey: "timeline.text.font.lxgwWenkai",
+    labelKey: "fonts.family.lxgw-wenkai",
     category: "chinese-handwriting",
     variable: false,
     weights: "300 400 700",
@@ -240,9 +251,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "ma-shan-zheng",
+    token: "ma-shan-zheng",
     family: "Ma Shan Zheng",
     fallback: "\"Kaiti SC\", KaiTi, STKaiti, \"Noto Serif CJK SC\", serif",
-    labelKey: "timeline.text.font.maShanZheng",
+    labelKey: "fonts.family.ma-shan-zheng",
     category: "chinese-handwriting",
     variable: false,
     weights: "400",
@@ -260,9 +272,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "zhi-mang-xing",
+    token: "zhi-mang-xing",
     family: "Zhi Mang Xing",
     fallback: "\"Kaiti SC\", KaiTi, STKaiti, \"Noto Serif CJK SC\", serif",
-    labelKey: "timeline.text.font.zhiMangXing",
+    labelKey: "fonts.family.zhi-mang-xing",
     category: "chinese-handwriting",
     variable: false,
     weights: "400",
@@ -280,9 +293,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "long-cang",
+    token: "long-cang",
     family: "Long Cang",
     fallback: "\"Kaiti SC\", KaiTi, STKaiti, \"Noto Serif CJK SC\", serif",
-    labelKey: "timeline.text.font.longCang",
+    labelKey: "fonts.family.long-cang",
     category: "chinese-handwriting",
     variable: false,
     weights: "400",
@@ -300,9 +314,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "liu-jian-mao-cao",
+    token: "liu-jian-mao-cao",
     family: "Liu Jian Mao Cao",
     fallback: "\"Kaiti SC\", KaiTi, STKaiti, \"Noto Serif CJK SC\", serif",
-    labelKey: "timeline.text.font.liuJianMaoCao",
+    labelKey: "fonts.family.liu-jian-mao-cao",
     category: "chinese-handwriting",
     variable: false,
     weights: "400",
@@ -320,9 +335,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "inter",
+    token: "inter",
     family: "Inter Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.inter",
+    labelKey: "fonts.family.inter",
     category: "sans-serif",
     variable: true,
     weights: "100 900",
@@ -340,9 +356,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "dm-sans",
+    token: "dm-sans",
     family: "DM Sans Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.dmSans",
+    labelKey: "fonts.family.dm-sans",
     category: "sans-serif",
     variable: true,
     weights: "100 1000",
@@ -360,9 +377,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "montserrat",
+    token: "montserrat",
     family: "Montserrat Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.montserrat",
+    labelKey: "fonts.family.montserrat",
     category: "sans-serif",
     variable: true,
     weights: "100 900",
@@ -380,9 +398,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "poppins",
+    token: "poppins",
     family: "Poppins",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.poppins",
+    labelKey: "fonts.family.poppins",
     category: "sans-serif",
     variable: false,
     weights: "100 200 300 400 500 600 700 800 900",
@@ -419,9 +438,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "lato",
+    token: "lato",
     family: "Lato",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.lato",
+    labelKey: "fonts.family.lato",
     category: "sans-serif",
     variable: false,
     weights: "100 300 400 700 900",
@@ -450,9 +470,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "roboto",
+    token: "roboto",
     family: "Roboto Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.roboto",
+    labelKey: "fonts.family.roboto",
     category: "sans-serif",
     variable: true,
     weights: "100 900",
@@ -470,9 +491,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "open-sans",
+    token: "open-sans",
     family: "Open Sans Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.openSans",
+    labelKey: "fonts.family.open-sans",
     category: "sans-serif",
     variable: true,
     weights: "300 800",
@@ -490,9 +512,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "work-sans",
+    token: "work-sans",
     family: "Work Sans Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.workSans",
+    labelKey: "fonts.family.work-sans",
     category: "sans-serif",
     variable: true,
     weights: "100 900",
@@ -510,9 +533,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "space-grotesk",
+    token: "space-grotesk",
     family: "Space Grotesk Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.spaceGrotesk",
+    labelKey: "fonts.family.space-grotesk",
     category: "sans-serif",
     variable: true,
     weights: "300 700",
@@ -530,9 +554,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "playfair-display",
+    token: "playfair-display",
     family: "Playfair Display Variable",
     fallback: "Georgia, \"Times New Roman\", serif",
-    labelKey: "timeline.text.font.playfairDisplay",
+    labelKey: "fonts.family.playfair-display",
     category: "serif",
     variable: true,
     weights: "400 900",
@@ -550,9 +575,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "lora",
+    token: "lora",
     family: "Lora Variable",
     fallback: "Georgia, \"Times New Roman\", serif",
-    labelKey: "timeline.text.font.lora",
+    labelKey: "fonts.family.lora",
     category: "serif",
     variable: true,
     weights: "400 700",
@@ -570,9 +596,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "merriweather",
+    token: "merriweather",
     family: "Merriweather Variable",
     fallback: "Georgia, \"Times New Roman\", serif",
-    labelKey: "timeline.text.font.merriweather",
+    labelKey: "fonts.family.merriweather",
     category: "serif",
     variable: true,
     weights: "300 900",
@@ -590,9 +617,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "dm-serif-display",
+    token: "dm-serif-display",
     family: "DM Serif Display",
     fallback: "Georgia, \"Times New Roman\", serif",
-    labelKey: "timeline.text.font.dmSerifDisplay",
+    labelKey: "fonts.family.dm-serif-display",
     category: "serif",
     variable: false,
     weights: "400",
@@ -610,9 +638,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "fraunces",
+    token: "fraunces",
     family: "Fraunces Variable",
     fallback: "Georgia, \"Times New Roman\", serif",
-    labelKey: "timeline.text.font.fraunces",
+    labelKey: "fonts.family.fraunces",
     category: "serif",
     variable: true,
     weights: "100 900",
@@ -630,9 +659,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "abril-fatface",
+    token: "abril-fatface",
     family: "Abril Fatface",
     fallback: "Georgia, \"Times New Roman\", serif",
-    labelKey: "timeline.text.font.abrilFatface",
+    labelKey: "fonts.family.abril-fatface",
     category: "serif",
     variable: false,
     weights: "400",
@@ -650,9 +680,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "bebas-neue",
+    token: "bebas-neue",
     family: "Bebas Neue",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.bebasNeue",
+    labelKey: "fonts.family.bebas-neue",
     category: "display",
     variable: false,
     weights: "400",
@@ -670,9 +701,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "anton",
+    token: "anton",
     family: "Anton",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.anton",
+    labelKey: "fonts.family.anton",
     category: "display",
     variable: false,
     weights: "400",
@@ -690,9 +722,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "oswald",
+    token: "oswald",
     family: "Oswald Variable",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.oswald",
+    labelKey: "fonts.family.oswald",
     category: "display",
     variable: true,
     weights: "200 700",
@@ -710,9 +743,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "archivo-black",
+    token: "archivo-black",
     family: "Archivo Black",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.archivoBlack",
+    labelKey: "fonts.family.archivo-black",
     category: "display",
     variable: false,
     weights: "400",
@@ -730,9 +764,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "alfa-slab-one",
+    token: "alfa-slab-one",
     family: "Alfa Slab One",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.alfaSlabOne",
+    labelKey: "fonts.family.alfa-slab-one",
     category: "display",
     variable: false,
     weights: "400",
@@ -750,9 +785,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "staatliches",
+    token: "staatliches",
     family: "Staatliches",
     fallback: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
-    labelKey: "timeline.text.font.staatliches",
+    labelKey: "fonts.family.staatliches",
     category: "display",
     variable: false,
     weights: "400",
@@ -770,9 +806,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "caveat",
+    token: "caveat",
     family: "Caveat Variable",
     fallback: "\"Segoe Script\", \"Bradley Hand\", cursive",
-    labelKey: "timeline.text.font.caveat",
+    labelKey: "fonts.family.caveat",
     category: "handwriting",
     variable: true,
     weights: "400 700",
@@ -790,9 +827,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "dancing-script",
+    token: "dancing-script",
     family: "Dancing Script Variable",
     fallback: "\"Segoe Script\", \"Bradley Hand\", cursive",
-    labelKey: "timeline.text.font.dancingScript",
+    labelKey: "fonts.family.dancing-script",
     category: "handwriting",
     variable: true,
     weights: "400 700",
@@ -810,9 +848,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "pacifico",
+    token: "pacifico",
     family: "Pacifico",
     fallback: "\"Segoe Script\", \"Bradley Hand\", cursive",
-    labelKey: "timeline.text.font.pacifico",
+    labelKey: "fonts.family.pacifico",
     category: "handwriting",
     variable: false,
     weights: "400",
@@ -830,9 +869,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "lobster",
+    token: "lobster",
     family: "Lobster",
     fallback: "\"Segoe Script\", \"Bradley Hand\", cursive",
-    labelKey: "timeline.text.font.lobster",
+    labelKey: "fonts.family.lobster",
     category: "handwriting",
     variable: false,
     weights: "400",
@@ -850,9 +890,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "jetbrains-mono",
+    token: "jetbrains-mono",
     family: "JetBrains Mono Variable",
     fallback: "ui-monospace, SFMono-Regular, Consolas, monospace",
-    labelKey: "timeline.text.font.jetbrainsMono",
+    labelKey: "fonts.family.jetbrains-mono",
     category: "monospace",
     variable: true,
     weights: "100 800",
@@ -870,9 +911,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "roboto-mono",
+    token: "roboto-mono",
     family: "Roboto Mono Variable",
     fallback: "ui-monospace, SFMono-Regular, Consolas, monospace",
-    labelKey: "timeline.text.font.robotoMono",
+    labelKey: "fonts.family.roboto-mono",
     category: "monospace",
     variable: true,
     weights: "100 700",
@@ -890,9 +932,10 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
   },
   {
     id: "space-mono",
+    token: "space-mono",
     family: "Space Mono",
     fallback: "ui-monospace, SFMono-Regular, Consolas, monospace",
-    labelKey: "timeline.text.font.spaceMono",
+    labelKey: "fonts.family.space-mono",
     category: "monospace",
     variable: false,
     weights: "400 700",
@@ -908,67 +951,97 @@ export const TIMELINE_TEXT_FONT_FAMILIES = [
       homepage: "https://fontsource.org/fonts/space-mono",
     },
   },
-] as const satisfies readonly TimelineTextFontEntry[];
+] as const satisfies readonly FontCatalogEntry[];
 
-export type TimelineTextFontFamily = (typeof TIMELINE_TEXT_FONT_FAMILIES)[number]["id"];
+export type FontFamily = (typeof FONT_FAMILIES)[number]["id"];
+export type FontLabelKey = `fonts.family.${string}`;
+export type FontGroupLabelKey = `fonts.group.${string}`;
 
-/** 默认字体：固定为非中文无衬线 `inter`（规范第 4 节第 8 条）。 */
-export const DEFAULT_TIMELINE_TEXT_FONT_FAMILY: TimelineTextFontFamily = "inter";
-
-export function isTimelineTextFontFamily(value: unknown): value is TimelineTextFontFamily {
-  return (
-    typeof value === "string" &&
-    TIMELINE_TEXT_FONT_FAMILIES.some((font) => font.id === value)
-  );
+export interface FontEntry {
+  readonly id: FontFamily;
+  readonly token: string;
+  readonly family: string;
+  readonly stack: string;
+  readonly category: FontCategory;
+  readonly variable: boolean;
+  readonly weights: readonly FontWeight[];
+  readonly styles: readonly FontStyle[];
+  readonly labelKey: FontLabelKey;
 }
 
-export function timelineTextFontEntry(fontFamily: TimelineTextFontFamily): TimelineTextFontEntry {
-  return TIMELINE_TEXT_FONT_FAMILIES.find((font) => font.id === fontFamily)
-    ?? TIMELINE_TEXT_FONT_FAMILIES[0];
+export interface FontGroup {
+  readonly category: FontCategory;
+  readonly labelKey: FontGroupLabelKey;
+  readonly fonts: readonly FontEntry[];
 }
 
-/** Canvas `font` 与 `document.fonts.load` 共用的字体栈。 */
-export function timelineTextFontStack(fontFamily: TimelineTextFontFamily): string {
-  const entry = timelineTextFontEntry(fontFamily);
-  return `"${entry.family}", ${entry.fallback}`;
-}
-
-/** 字体加载使用的 family 名（不含回退），与构建期 CSS 声明一致。 */
-export function timelineTextFontFaceFamily(fontFamily: TimelineTextFontFamily): string {
-  return timelineTextFontEntry(fontFamily).family;
-}
-
-/** 目录声明的真实字重，升序；选择器只提供这些字重。 */
-export function timelineTextFontWeights(
-  fontFamily: TimelineTextFontFamily,
-): readonly TimelineTextFontWeight[] {
-  const entry = timelineTextFontEntry(fontFamily);
+function weightsOf(entry: FontCatalogEntry): readonly FontWeight[] {
   const parts = entry.weights.trim().split(/\s+/).map(Number);
   if (entry.variable && parts.length === 2) {
     const [min, max] = parts;
-    const weights: TimelineTextFontWeight[] = [];
+    const weights: FontWeight[] = [];
     for (let weight = 100; weight <= 900; weight += 100) {
-      if (weight >= min && weight <= max) weights.push(weight as TimelineTextFontWeight);
+      if (weight >= min && weight <= max) weights.push(weight as FontWeight);
     }
     return weights;
   }
-  // 静态字重列表已由 validateTimelineTextFontCatalog 校验为 100–900 的整百值。
-  return parts as TimelineTextFontWeight[];
+  // 静态字重列表已由 validateFontCatalogEntries 校验为 100–900 的整百值。
+  return parts as FontWeight[];
 }
 
-export function timelineTextFontSupportsStyle(
-  fontFamily: TimelineTextFontFamily,
-  fontStyle: TimelineTextFontStyle,
+function toFontEntry(entry: FontCatalogEntry): FontEntry {
+  return {
+    id: entry.id as FontFamily,
+    token: entry.token,
+    family: entry.family,
+    stack: `"${entry.family}", ${entry.fallback}`,
+    category: entry.category,
+    variable: entry.variable,
+    weights: weightsOf(entry),
+    styles: entry.styles,
+    labelKey: entry.labelKey as FontLabelKey,
+  };
+}
+
+function fontCatalogEntry(fontFamily: FontFamily): FontCatalogEntry {
+  const entry = FONT_FAMILIES.find((font) => font.id === fontFamily);
+  if (!entry) throw new Error(`未知字体: ${fontFamily}`);
+  return entry;
+}
+
+export function isFontFamily(value: unknown): value is FontFamily {
+  return typeof value === "string" && FONT_FAMILIES.some((font) => font.id === value);
+}
+
+export function fontEntry(fontFamily: FontFamily): FontEntry {
+  return toFontEntry(fontCatalogEntry(fontFamily));
+}
+
+/** Canvas font 与 document.fonts.load 共用的字体栈。 */
+export function fontStack(fontFamily: FontFamily): string {
+  return fontEntry(fontFamily).stack;
+}
+
+/** 字体加载使用的 family 名（不含回退），与构建期 CSS 声明一致。 */
+export function fontFaceFamily(fontFamily: FontFamily): string {
+  return fontCatalogEntry(fontFamily).family;
+}
+
+/** 目录声明的真实字重，升序；选择器只提供这些字重。 */
+export function fontWeights(fontFamily: FontFamily): readonly FontWeight[] {
+  return weightsOf(fontCatalogEntry(fontFamily));
+}
+
+export function fontSupportsStyle(
+  fontFamily: FontFamily,
+  fontStyle: FontStyle,
 ): boolean {
-  return timelineTextFontEntry(fontFamily).styles.includes(fontStyle);
+  return fontCatalogEntry(fontFamily).styles.includes(fontStyle);
 }
 
 /** 切换字体时把字重落到目标字体实际存在的最近字重。 */
-export function timelineTextFontNearestWeight(
-  fontFamily: TimelineTextFontFamily,
-  weight: number,
-): TimelineTextFontWeight {
-  const weights = timelineTextFontWeights(fontFamily);
+export function fontNearestWeight(fontFamily: FontFamily, weight: number): FontWeight {
+  const weights = fontWeights(fontFamily);
   return weights.reduce(
     (best, candidate) =>
       Math.abs(candidate - weight) < Math.abs(best - weight) ? candidate : best,
@@ -976,48 +1049,46 @@ export function timelineTextFontNearestWeight(
   );
 }
 
-/** 目录条目的 token 已收窄到白名单联合类型，供选择器直接调用字体助手。 */
-export type TimelineTextFontOption = TimelineTextFontEntry & {
-  readonly id: TimelineTextFontFamily;
-};
-
-export interface TimelineTextFontGroup {
-  readonly category: TimelineTextFontCategory;
-  readonly labelKey: string;
-  readonly fonts: readonly TimelineTextFontOption[];
-}
-
 /** 选择器分组：中文优先，组内保持目录顺序。 */
-export function timelineTextFontGroups(): readonly TimelineTextFontGroup[] {
-  return TIMELINE_TEXT_FONT_GROUP_ORDER.map((category) => ({
+export function fontGroups(): readonly FontGroup[] {
+  return FONT_GROUP_ORDER.map((category) => ({
     category,
-    labelKey: TIMELINE_TEXT_FONT_GROUP_LABEL_KEYS[category],
-    fonts: TIMELINE_TEXT_FONT_FAMILIES.filter((font) => font.category === category),
+    labelKey: FONT_GROUP_LABEL_KEYS[category] as FontGroupLabelKey,
+    fonts: FONT_FAMILIES.filter((font) => font.category === category).map(toFontEntry),
   })).filter((group) => group.fonts.length > 0);
 }
 
-/** 构建设计期与测试共用的目录校验；返回错误列表，空数组表示通过。 */
-export function validateTimelineTextFontCatalog(
-  entries: readonly TimelineTextFontEntry[] = TIMELINE_TEXT_FONT_FAMILIES,
+/** 构建期与测试共用的目录校验；返回错误列表，空数组表示通过。 */
+export function validateFontCatalogEntries(
+  entries: readonly FontCatalogEntry[] = FONT_FAMILIES,
 ): string[] {
   const errors: string[] = [];
   if (entries.length !== 40) errors.push(`字体数量应为 40，实际 ${entries.length}`);
   const ids = new Set<string>();
+  const tokens = new Set<string>();
   let chinese = 0;
   let nonChinese = 0;
-  const categories = new Set<TimelineTextFontCategory>(TIMELINE_TEXT_FONT_GROUP_ORDER);
+  const categories = new Set<FontCategory>(FONT_GROUP_ORDER);
   for (const entry of entries) {
     if (!entry.id || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.id)) {
-      errors.push(`非法 token: ${entry.id}`);
+      errors.push(`非法字体 id: ${entry.id}`);
     }
-    if (ids.has(entry.id)) errors.push(`重复 token: ${entry.id}`);
+    if (ids.has(entry.id)) errors.push(`重复字体 id: ${entry.id}`);
     ids.add(entry.id);
+    if (!entry.token || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.token)) {
+      errors.push(`非法资源 token: ${entry.token}`);
+    }
+    if (tokens.has(entry.token)) errors.push(`重复资源 token: ${entry.token}`);
+    tokens.add(entry.token);
     if (entry.category.startsWith("chinese-")) chinese += 1;
     else nonChinese += 1;
     if (!categories.has(entry.category)) errors.push(`未知类别: ${entry.id} ${entry.category}`);
     if (!entry.family.trim()) errors.push(`缺少字体族名: ${entry.id}`);
     if (!entry.fallback.trim()) errors.push(`缺少回退栈: ${entry.id}`);
     if (!entry.labelKey.trim()) errors.push(`缺少标签 key: ${entry.id}`);
+    else if (!entry.labelKey.startsWith("fonts.family.")) {
+      errors.push(`标签 key 前缀错误: ${entry.id} ${entry.labelKey}`);
+    }
     if (!entry.weights.trim()) {
       errors.push(`缺少字重: ${entry.id}`);
     } else {
@@ -1026,13 +1097,16 @@ export function validateTimelineTextFontCatalog(
         weights.length === 0 ||
         (entry.variable && weights.length !== 2) ||
         (!entry.variable && weights.length < 1) ||
-        weights.some((weight) => !Number.isInteger(weight) || weight < 100 || weight > 1000 || weight % 100 !== 0) ||
+        weights.some((weight) => !Number.isInteger(weight) || weight < 100 || weight > (entry.variable ? 1000 : 900) || weight % 100 !== 0) ||
         weights.some((weight, index) => index > 0 && weight <= weights[index - 1])
       ) {
         errors.push(`非法字重: ${entry.id} ${entry.weights}`);
       }
     }
     if (entry.styles.length === 0) errors.push(`缺少样式: ${entry.id}`);
+    else if (entry.styles.some((style) => style !== "normal" && style !== "italic")) {
+      errors.push(`非法样式: ${entry.id}`);
+    }
     if (entry.cssFiles.length === 0) errors.push(`缺少 CSS: ${entry.id}`);
     if (!entry.source.package.trim()) errors.push(`缺少来源包: ${entry.id}`);
     else if (entry.variable !== entry.source.package.startsWith("@fontsource-variable/")) {
@@ -1044,14 +1118,24 @@ export function validateTimelineTextFontCatalog(
     if (!entry.source.licenseUrl.trim()) errors.push(`缺少许可证地址: ${entry.id}`);
     if (!entry.source.copyright.trim()) errors.push(`缺少版权声明: ${entry.id}`);
     if (!entry.source.homepage.trim()) errors.push(`缺少来源主页: ${entry.id}`);
-    if ((EXCLUDED_TIMELINE_TEXT_FONT_FAMILIES as readonly string[]).includes(entry.id)) {
+    if ((EXCLUDED_FONT_FAMILIES as readonly string[]).includes(entry.id)) {
       errors.push(`授权核验排除的 token 不得进入目录: ${entry.id}`);
     }
   }
   if (chinese !== 12) errors.push(`中文字体应为 12，实际 ${chinese}`);
   if (nonChinese !== 28) errors.push(`非中文字体应为 28，实际 ${nonChinese}`);
-  if (!ids.has(DEFAULT_TIMELINE_TEXT_FONT_FAMILY)) {
-    errors.push(`默认字体不在目录中: ${DEFAULT_TIMELINE_TEXT_FONT_FAMILY}`);
+  for (const category of FONT_GROUP_ORDER) {
+    const key = FONT_GROUP_LABEL_KEYS[category];
+    if (!key || !key.startsWith("fonts.group.")) {
+      errors.push(`分组标签 key 错误: ${category} ${key ?? ""}`);
+    }
   }
   return errors;
+}
+
+export function validateFontCatalog(): void {
+  const errors = validateFontCatalogEntries(FONT_FAMILIES);
+  if (errors.length > 0) {
+    throw new Error(`字体目录校验失败:\n${errors.join("\n")}`);
+  }
 }

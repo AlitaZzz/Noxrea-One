@@ -1,8 +1,8 @@
-# 时间线字体许可证
+# 字体许可证
 
-本文件由 `web/scripts/sync-timeline-fonts.mts` 根据 `font-catalog.ts` 生成，请勿手工修改。
+本文件由 `web/scripts/sync-fonts.mts` 根据 `catalog.ts` 生成，请勿手工修改。
 
-字体资产在 `predev` / `prebuild` 从依赖包同步到 `web/public/fonts/timeline/<token>/`；
+字体资产在 `predev` / `prebuild` 从依赖包同步到 `web/public/fonts/<token>/`；
 运行时只从同源静态目录加载，不访问 Google Fonts 或 CDN。字体文件原样复制，
 CSS 只保留 WOFF2 引用，不做格式转换或重命名。
 

@@ -5,9 +5,9 @@
  * 第 6 节第 1–3 条。预览栅格化与导出绘制必须共用本模块的断行与行盒结果。
  */
 import { getTextMeasureContext } from "@/features/canvas/shared/text-measure";
+import { fontStack } from "@/lib/fonts";
 
 import type { TimelineTextRangeStyle, TimelineTextStyle } from "../model";
-import { timelineTextFontStack } from "./font-catalog";
 import { timelineTextFontGeneration } from "./font-loader";
 
 export interface TimelineTextRun {
@@ -91,7 +91,7 @@ function styleAt(
 }
 
 function fontStringOf(style: TimelineTextStyle): string {
-  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize}px ${timelineTextFontStack(style.fontFamily)}`;
+  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize}px ${fontStack(style.fontFamily)}`;
 }
 
 interface Measurer {

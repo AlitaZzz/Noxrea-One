@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { resetTimelineTextFontAssetStateForTests } from "@/features/canvas/timeline/text/font-assets";
-import { timelineTextFontGeneration } from "@/features/canvas/timeline/text/font-loader";
+import { ensureFontPreview, fontPreviewSample, isFontPreviewReady } from "@/lib/fonts";
+import { resetFontAssetStateForTests } from "@/lib/fonts/assets";
 import {
-  ensureTimelineTextFontPreview,
-  isTimelineTextFontPreviewReady,
-  resetTimelineTextFontPreviewStateForTests,
-  timelineTextFontPreviewSample,
-  timelineTextFontPreviewSpec,
-} from "@/features/canvas/timeline/text/font-preview";
+  fontPreviewSpec,
+  resetFontPreviewStateForTests,
+} from "@/lib/fonts/preview";
 
 function installFontFaceSet(
   loadImpl: (spec: string, text?: string) => Promise<FontFace[]>,
@@ -24,7 +21,7 @@ function installFontFaceSet(
 
 function dispatchStylesheet(fontFamily: string, event: "load" | "error"): void {
   const link = document.querySelector<HTMLLinkElement>(
-    `link[data-timeline-text-font='${fontFamily}']`,
+    `link[data-font-stylesheet='${fontFamily}']`,
   );
   expect(link).not.toBeNull();
   link?.dispatchEvent(new Event(event));
@@ -32,25 +29,25 @@ function dispatchStylesheet(fontFamily: string, event: "load" | "error"): void {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  resetTimelineTextFontPreviewStateForTests();
-  resetTimelineTextFontAssetStateForTests();
+  resetFontPreviewStateForTests();
+  resetFontAssetStateForTests();
   Reflect.deleteProperty(document, "fonts");
 });
 
-describe("时间线字体选择器预览加载", () => {
+describe("共享字体选择器预览加载", () => {
   it("中文用「永」、非中文用「Aa」，统一按常规字重取预览规格", () => {
-    expect(timelineTextFontPreviewSample("noto-sans-sc")).toBe("永");
-    expect(timelineTextFontPreviewSample("lato")).toBe("Aa");
-    expect(timelineTextFontPreviewSpec("noto-sans-sc")).toBe(
+    expect(fontPreviewSample("noto-sans-sc")).toBe("永");
+    expect(fontPreviewSample("lato")).toBe("Aa");
+    expect(fontPreviewSpec("noto-sans-sc")).toBe(
       'normal 400 16px "Noto Sans SC Variable"',
     );
-    expect(timelineTextFontPreviewSpec("lato")).toBe('normal 400 16px "Lato"');
+    expect(fontPreviewSpec("lato")).toBe('normal 400 16px "Lato"');
   });
 
   it("先等待字体 CSS，再用样本文本调用 document.fonts.load", async () => {
     const load = installFontFaceSet(async () => [{} as FontFace]);
 
-    const pending = ensureTimelineTextFontPreview("noto-sans-sc");
+    const pending = ensureFontPreview("noto-sans-sc");
     expect(load).not.toHaveBeenCalled();
 
     dispatchStylesheet("noto-sans-sc", "load");
@@ -60,72 +57,66 @@ describe("时间线字体选择器预览加载", () => {
       'normal 400 16px "Noto Sans SC Variable"',
       "永",
     );
-    expect(isTimelineTextFontPreviewReady("noto-sans-sc")).toBe(true);
+    expect(isFontPreviewReady("noto-sans-sc")).toBe(true);
   });
 
   it("同一字体只注入一次 CSS、只加载一次样本，并复用已就绪状态", async () => {
     const load = installFontFaceSet(async () => [{} as FontFace]);
 
-    const first = ensureTimelineTextFontPreview("lato");
-    const second = ensureTimelineTextFontPreview("lato");
+    const first = ensureFontPreview("lato");
+    const second = ensureFontPreview("lato");
     expect(second).toBe(first);
     dispatchStylesheet("lato", "load");
     await expect(first).resolves.toBe(true);
     await expect(second).resolves.toBe(true);
 
-    expect(document.querySelectorAll("link[data-timeline-text-font='lato']")).toHaveLength(1);
+    expect(document.querySelectorAll("link[data-font-stylesheet='lato']")).toHaveLength(1);
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it("样本加载失败保持未就绪，不记录文档字体诊断、不提升 generation", async () => {
+  it("样本加载失败保持未就绪且不产生诊断", async () => {
     installFontFaceSet(async () => []);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const generation = timelineTextFontGeneration();
 
-    const pending = ensureTimelineTextFontPreview("inter");
+    const pending = ensureFontPreview("inter");
     dispatchStylesheet("inter", "load");
     await expect(pending).resolves.toBe(false);
 
-    expect(isTimelineTextFontPreviewReady("inter")).toBe(false);
+    expect(isFontPreviewReady("inter")).toBe(false);
     expect(warn).not.toHaveBeenCalled();
-    expect(timelineTextFontGeneration()).toBe(generation);
   });
 
   it("字体 CSS 失败时不调用 document.fonts.load，且失败结果被缓存", async () => {
     const load = installFontFaceSet(async () => [{} as FontFace]);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const generation = timelineTextFontGeneration();
 
-    const pending = ensureTimelineTextFontPreview("roboto");
+    const pending = ensureFontPreview("roboto");
     dispatchStylesheet("roboto", "error");
     await expect(pending).resolves.toBe(false);
-    await expect(ensureTimelineTextFontPreview("roboto")).resolves.toBe(false);
+    await expect(ensureFontPreview("roboto")).resolves.toBe(false);
 
     expect(load).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
-    expect(timelineTextFontGeneration()).toBe(generation);
-    expect(document.querySelectorAll("link[data-timeline-text-font='roboto']")).toHaveLength(1);
+    expect(document.querySelectorAll("link[data-font-stylesheet='roboto']")).toHaveLength(1);
   });
 
   it("没有 FontFaceSet 时不注入 CSS，也不显示样本", async () => {
     Reflect.deleteProperty(document, "fonts");
 
-    await expect(ensureTimelineTextFontPreview("inter")).resolves.toBe(false);
-    expect(document.querySelectorAll("link[data-timeline-text-font]")).toHaveLength(0);
+    await expect(ensureFontPreview("inter")).resolves.toBe(false);
+    expect(document.querySelectorAll("link[data-font-stylesheet]")).toHaveLength(0);
   });
 
   it("reset 清空就绪与失败缓存", async () => {
     installFontFaceSet(async () => [{} as FontFace]);
-    const first = ensureTimelineTextFontPreview("inter");
+    const first = ensureFontPreview("inter");
     dispatchStylesheet("inter", "load");
     await expect(first).resolves.toBe(true);
-    expect(isTimelineTextFontPreviewReady("inter")).toBe(true);
+    expect(isFontPreviewReady("inter")).toBe(true);
 
-    resetTimelineTextFontPreviewStateForTests();
-    resetTimelineTextFontAssetStateForTests();
-    expect(isTimelineTextFontPreviewReady("inter")).toBe(false);
+    resetFontPreviewStateForTests();
+    resetFontAssetStateForTests();
+    expect(isFontPreviewReady("inter")).toBe(false);
 
-    const again = ensureTimelineTextFontPreview("inter");
+    const again = ensureFontPreview("inter");
     dispatchStylesheet("inter", "load");
     await expect(again).resolves.toBe(true);
   });

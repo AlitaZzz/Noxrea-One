@@ -129,7 +129,7 @@ type TimelineTextStyle = {
 
 约束：
 
-1. `fontFamily` 必须命中项目字体目录的 token（首版 40 个，12 中文 + 28 非中文，清单见业务规则第 5 节）；解析器拒绝未知 token，不做原始 CSS 注入。字体文件随应用同源发布，运行时不访问网络字体。
+1. `fontFamily` 必须命中项目字体目录的 token（首版 40 个，12 中文 + 28 非中文，清单见 [font-library.md](../../web/font-library.md) §10.1）；解析器拒绝未知 token，不做原始 CSS 注入。字体文件随应用同源发布，运行时不访问网络字体。
 2. `fontSize` 范围 `[8, 1024]` 文档像素；新建文本默认取 `clamp(round(文档 height × 0.08), 8, 1024)`。
 3. `fontWeight` 仅接受 100–900 的整百值；`fontStyle` 仅 normal/italic。
 4. `lineHeight` 范围 `[0.5, 5]`；`letterSpacing` 范围 `[-100, 100]` 文档像素；`textDecoration` 仅三值。
@@ -198,51 +198,24 @@ type TimelineTextRangeStyle = {
 
 ### 5. 字体
 
-#### 5.1 字体目录（40 个）
+> 字体目录、授权核验、共享加载/构建与目录维护规则以 [font-library.md](../../web/font-library.md) 为准。本节只保留时间线专有规则：默认字体、文本样式请求、回退诊断/generation、导出字体就绪与字体选择器预览。
 
-字体目录是 `fontFamily` 的唯一白名单。首版 40 个 token，中文优先：
+#### 5.1 字体目录
 
-- 中文黑体/无衬线（3）：`noto-sans-sc`（思源黑体）、`wdxl-lubrifont-sc`（WDXL Lubrifont SC）、`smiley-sans`（得意黑）
-- 中文宋体/衬线（2）：`noto-serif-sc`（思源宋体）、`zcool-xiaowei`（站酷小薇）
-- 中文手写/楷体（5）：`lxgw-wenkai`（霞鹜文楷）、`ma-shan-zheng`（马善政毛笔楷书）、`zhi-mang-xing`（志莽行书）、`long-cang`（龙藏体）、`liu-jian-mao-cao`（刘建毛草）
-- 中文展示（2）：`zcool-kuaile`（站酷快乐体）、`zcool-qingke-huangyou`（站酷庆科黄油体）
-- 无衬线（9）：`inter`（Inter）、`dm-sans`（DM Sans）、`montserrat`（Montserrat）、`poppins`（Poppins）、`lato`（Lato）、`roboto`（Roboto）、`open-sans`（Open Sans）、`work-sans`（Work Sans）、`space-grotesk`（Space Grotesk）
-- 衬线（6）：`playfair-display`（Playfair Display）、`lora`（Lora）、`merriweather`（Merriweather）、`dm-serif-display`（DM Serif Display）、`fraunces`（Fraunces）、`abril-fatface`（Abril Fatface）
-- 展示（6）：`bebas-neue`（Bebas Neue）、`anton`（Anton）、`oswald`（Oswald）、`archivo-black`（Archivo Black）、`alfa-slab-one`（Alfa Slab One）、`staatliches`（Staatliches）
-- 手写（4）：`caveat`（Caveat）、`dancing-script`（Dancing Script）、`pacifico`（Pacifico）、`lobster`（Lobster）
-- 等宽（3）：`jetbrains-mono`（JetBrains Mono）、`roboto-mono`（Roboto Mono）、`space-mono`（Space Mono）
+时间线文本样式的 `fontFamily` 唯一白名单、40 个 token（12 中文 + 28 非中文）、9 个分组、授权核验、排除项、条目字段与 CJK/子集化约束见 [font-library.md](../../web/font-library.md) §10。`fontFamily` 必须命中共享目录，解析器拒绝未知 token；时间线不维护第二份字体清单。
 
-合计 12 个中文 + 28 个非中文 = 40 个 token；全部为 SIL OFL-1.1（2026-12-08 已逐项核验，见 §5.3 与 `FONT_LICENSES.md`）。选择器先展示「中文」分组，中文内部按黑体/宋体/手写/展示排序；非中文按无衬线/衬线/展示/手写/等宽分组。中文标签在 zh-CN 使用中文名称（如「思源黑体」），en-US 至少保留可识别的英文名或中英并列，不得只显示内部 token。
+#### 5.2 时间线字体加载与回退
 
-授权核验排除（2026-12-08）：`alibaba-puhuiti`、`harmonyos-sans`、`misans`、`opposans`、`dingtalk-jinbuti` 的许可证不允许自托管与子集化，不得加入目录：阿里巴巴普惠体官方声明禁止上传/转载及修改/转换；HarmonyOS Sans 仅允许未修改副本随软件再分发并禁止修改；MiSans 官方许可禁止改编/二次开发及再分发字体文件；OPPOSans 禁止改编/二次开发及提供其他下载渠道；钉钉进步体仅限指定官方渠道。若取得版权方书面许可，须先更新本 Spec 与许可证清单。
-
-含 Reserved Font Name 的字体不得以原名称发布自行修改或子集化的版本，除非许可证给出额外许可。本期 `smiley-sans` 使用官方发布的 WOFF2（与 Fontsource 包内文件一致），`lxgw-wenkai` 使用官方 OFL 附加许可明确允许的 Web 子集化；其余字体使用 Fontsource 已发布文件，不自行改名或再子集化。
-
-每个条目至少声明：token、字体族名、可加载字重与样式、类别（`chinese-sans` / `chinese-serif` / `chinese-handwriting` / `chinese-display` / `sans-serif` / `serif` / `display` / `handwriting` / `monospace`）、回退栈、许可证与来源。许可证与来源必须逐项核验并写入清单；未核验或不允许再分发的字体不得进入目录。可变字体优先；非可变字体只提供其真实存在的字重。CJK 字体体积大，新增中文族必须单独评估体积与 unicode-range 分片；优先使用 Fontsource 的 CJK 分片包，非 Fontsource 字体在构建期完成子集化，不得直接发布完整 TTF。
-
-#### 5.2 加载与回退
-
-1. 字体文件随应用同源发布（仓库静态资源或构建产物），不访问外部网络字体；按需加载，只加载文档实际使用的字体族/字重，不得在首屏无条件加载全部目录。字体选择器的可见行预览是唯一例外，见第 8 条。
-2. 新建文本或首次渲染某字体时，必须等待 `FontFace` / `document.fonts.load` 成功；加载失败则使用目录声明的回退字体并在预览/导出中保持一致，同时记录一次 `timeline.textFontFallback` 诊断，不得一边用回退、一边用原字体。
-3. 不得使用外部网络字体；不得允许用户输入任意 CSS family。
+1. 新建文本或首次渲染某字体时，必须等待共享加载器完成 `document.fonts.load`；加载失败则使用目录声明的回退字体并在预览/导出中保持一致。
+2. 文档字体加载失败时，每个字体族记录一次 `timeline.textFontFallback` 并提升 generation，使布局/位图缓存失效；不得一边用回退、一边用原字体。共享加载器本身不记录该诊断、不提升 generation。
+3. 预览加载与文档字体加载隔离：预览失败不得记录 `timeline.textFontFallback`、不得提升 generation、不得使布局/位图缓存失效，只保持该行样本不显示。
 4. 导出前必须确保所有活动文本片段的字体已加载；否则等待或阻断导出，不能导出后才发现字体不同。
-5. 字体资产在构建期确定：优先使用 Fontsource 包（含 CJK unicode-range 分片）；无 Fontsource 包的字体在构建期获取授权允许再分发的 WOFF2，CJK 先子集化并生成 unicode-range 分片，落到同源静态目录；构建产物必须自包含，不得在运行时从 Google Fonts/CDN 拉取。
-6. 构建期必须校验清单与资产一致：每个 token 至少有一个可加载 face，声明的每个字重/样式都存在，字体文件同源且可访问；校验失败阻断构建。
-7. 字体资产与许可证必须一致：只允许对许可证明确允许子集化或格式转换的字体做构建期处理；含 Reserved Font Name 的字体不得以原名称发布修改/子集化版本，除非许可证给出额外许可。优先使用 Fontsource 或版权方已发布文件；`smiley-sans` 使用官方 WOFF2，`lxgw-wenkai` 使用官方 OFL 附加许可允许的 Web 子集化。
-8. 字体选择器允许按可见行加载预览字体：只对滚动视口内（含少量预取边距）的选项注入对应字体 CSS 并等待样本文本字形就绪，不得在打开选择器时一次加载全部目录；样本在就绪前不显示目标字体，就绪后揭示，避免先回退再跳变。预览加载复用同源字体资产，不新增网络字体或图片资产；预览失败不得记录 `timeline.textFontFallback`、不得提升字体 generation、不得使文档布局/位图缓存失效，只保持该行样本不显示。预览不改变文档字体请求与导出前就绪规则。
+5. 字体选择器按可见行加载预览字体：只对滚动视口内（含少量预取边距）的选项注入对应字体 CSS 并等待样本文本字形就绪，不得在打开选择器时一次加载全部目录；样本在就绪前不显示目标字体，就绪后揭示。预览加载复用共享同源字体资产，不新增网络字体或图片资产。具体交互（9 组 40 项、20rem 限高、popper 定位）见确认决策 10。
 
-#### 5.3 目录扩展与维护
+#### 5.3 目录扩展与时间线数据
 
-1. 维护主体：字体目录只由开发者维护；用户只能选择目录内字体，不能上传、新增、删除或替换字体。本 Spec 不实现用户上传、运行期字体目录、管理端字体库或外部网络字体。
-2. 新增字体步骤（构建期发布）：
-   1. 先核验许可证允许自托管、子集化/格式转换与再分发；含 Reserved Font Name 的字体不得以原名称发布修改版本，除非许可证给出额外许可。优先使用 Fontsource 包；无包时在构建期获取授权允许再分发的 WOFF2，CJK 先子集化并生成 unicode-range 分片；
-   2. 在字体清单增加条目：token、字体族名、字重/样式、类别、回退栈、许可证、来源；
-   3. 在中英文 i18n 增加标签，并按 5.1 的分组加入选择器；
-   4. 增加或更新回归测试与许可证清单（`FONT_LICENSES.md` 或等价表）；
-   5. 重新构建部署；不修改文档 schema，不做数据迁移。
-3. 构建期校验：token 唯一；每个条目有标签、类别、回退、许可证、来源；声明的字重/样式都有对应 face；字体资产存在且同源；字体资产字段不得出现外部 URL（许可证/来源元数据可记录外部页面地址，但不得用于运行时加载）；许可证与来源必须与 `FONT_LICENSES.md` 一致。校验失败阻断构建。
-4. 目录只做加法：不得重命名、复用或删除既有 token；既有文档不受影响，不需要数据迁移。新 token 需要包含该条目的应用版本才能解析；更早版本按未知 token 拒绝（与数据契约一致）。扩展不改变 `fontFamily` 的字符串契约，也不允许写入任意 CSS family。
-5. 若以后要求不发版扩展字体，另立「运行时字体清单」或「用户上传字体」Spec；不得以动态 CSS family、外部 CDN 或运行期目录绕过当前契约。当前明确不做。
+1. 目录扩展、授权核验、构建校验与“只增不改”规则见 [font-library.md](../../web/font-library.md) §9、§10；时间线不定义第二套扩展流程。
+2. 时间线文档中的 `fontFamily` 持久化值不因共享化迁移改变；新增字体不修改文档 schema，不做数据迁移；更早版本按未知 token 拒绝。
 
 ### 6. 布局与渲染
 
@@ -314,7 +287,7 @@ type TimelineTextRangeStyle = {
 7. **就地编辑**：双击打开、全选；Enter 提交、Shift+Enter 换行、Escape 取消、输入法组合不提交、失焦提交；空文本不提交；一步历史；编辑期间时间线快捷键不误触。
 8. **预览**：文本在正确时间出现/消失；换行、对齐、背景、描边、阴影、字体、变换、透明度、混合模式与轨道顺序正确；暂停/seek/播放/拖动不残留旧文本；隐藏轨不绘制；无 `timeline.textRenderError`。
 9. **导出**：同一时间线/样式下，导出文本的断行、字号比例、对齐、背景/描边/阴影几何与预览一致；纯文本时间线可导出；文本终点参与时长；导出音频路径不变。
-10. **字体**：40 个 token（12 中文 + 28 非中文）均随应用同源提供、离线可用；中文按黑体/宋体/手写/展示分组并使用中文标签；按需加载且只加载实际使用的字体（选择器可见行预览按 §5.2 第 8 条单独约束）；字体加载完成前不绘制错误回退；加载失败按回退规则处理并记录诊断；导出前字体就绪；选择器按可见行懒加载样本、就绪后揭示，打开时不一次加载全部目录，预览失败不产生文档诊断或缓存失效；新增字体只通过清单/静态资源扩展，既有 token 无需迁移；构建期清单/资产校验通过；授权核验通过并记录在 `FONT_LICENSES.md`，5 个排除字体（`alibaba-puhuiti`、`harmonyos-sans`、`misans`、`opposans`、`dingtalk-jinbuti`）不得出现。
+10. **字体**：共享字体目录、40 个 token/12 中文 + 28 非中文、同源构建、授权、按需加载与目录扩展按 [font-library.md](../../web/font-library.md) 的验收标准执行；时间线额外要求：字体选择器 9 组 40 项、中文标签、按可见行懒加载样本并在就绪后揭示、打开时不一次加载全部目录、文档字体加载失败记录一次 `timeline.textFontFallback` 并提升 generation、导出前字体就绪、未知 token 拒绝。5 个排除字体（`alibaba-puhuiti`、`harmonyos-sans`、`misans`、`opposans`、`dingtalk-jinbuti`）不得出现。
 11. **检查器**：文本页签仅文本片段显示；字段范围/步长/默认/重置/混合值/只读门控/错误提示正确；中英文案与可访问名称齐全。
 12. **多选/手势**：文本片段可与视频片段一起选择、移动；变换手柄/吸附/撤销与现有行为一致；文本选择框随布局与变换正确。
 13. **自动化**：web Vitest（模型/操作/迁移/布局/渲染/检查器/i18n）、`tsc`、ESLint、root Vitest 通过；新增文本布局/分区/ranges 回归测试。
@@ -335,19 +308,20 @@ type TimelineTextRangeStyle = {
 
 用户「确认方案」，原待确认事项按建议方案全部确认：
 
-1. **字体目录**：首版 40 个 token（12 中文 + 28 非中文，清单见业务规则第 5 节），自托管随应用同源发布，按需加载，附许可证与跨平台回退；运行时不访问网络字体。2026-12-08 用户确认由 4 个扩展为 30 个，随后确认重排为 40 个（12 中文 + 28 非中文）；同日完成授权核验并替换 5 个不允许自托管/子集化的中文字体，最终 12 个中文字体为 Noto Sans SC、WDXL Lubrifont SC、Smiley Sans、Noto Serif SC、ZCOOL XiaoWei、ZCOOL KuaiLe、ZCOOL QingKe HuangYou、LXGW WenKai、Ma Shan Zheng、Zhi Mang Xing、Long Cang、Liu Jian Mao Cao。
+1. **字体目录**：见 [font-library.md](../../web/font-library.md) §10「字体目录（40 个）」与原决策 1（已迁入该 Spec）。
 2. **文本动画**：不纳入本 Spec，另立独立 Spec（块级入场/出场与逐字符错峰需要额外动画状态与逐帧栅格化）。
 3. **字幕**：不纳入本 Spec，另立独立 Spec（SRT/ASS、字幕轨、批量编辑/转写）。
 4. **3D 文本 / 主体遮挡**：明确排除，独立评估。
 5. **文本换行宽度**：采用文档宽度 90% 自动换行，不提供文本框宽度字段；可调文本框宽度/自动缩放后续再评估。
 6. **数据迁移**：保留 v8→v9 数据迁移，避免既有时间线文档失效；该迁移只升版本，不是代码兼容层。
 7. **片段级剪贴板**：不纳入本 Spec（2026-12-08 用户「剪贴板不做」）。时间线片段不提供剪切/复制/粘贴/重复，与 `specs/canvas/timeline/canvas-timeline-multi-selection.md` 第 2 条一致；画布层复制时间线节点沿用 `specs/canvas/canvas-clipboard.md`，旧载荷仍按 `parseTimelineData` 迁移链升级。
-8. **字体扩展方式**：目录只增不改；新增字体通过字体文件/清单/许可证随版本发布，既有 token 不变、无需数据迁移；更早版本按未知 token 拒绝。字体目录只由开发者维护，用户不能上传、新增或删除字体；不做运行期字体目录或管理 UI。若以后要求不发版扩展，另立运行时字体清单或用户上传字体 Spec（2026-12-08 用户确认 40 个字体方向，12 中文 + 28 非中文）。
-9. **字体方案参考（2026-12-08）**：架构与维护流程参考 OpenReel（自托管、单一清单、构建期 vendoring、按需加载、字体加载失败/缺失处理）；中文选品与目录形态参考即梦（开发者维护的固定中文目录，中文优先，不做用户上传）；不采用 OpenCut 的运行时 Google Fonts/千款字体方案。字体总数由 30 调整为 40（12 中文 + 28 非中文），决策 1、8 同步更新。同日完成授权核验：39 个 Fontsource 包 LICENSE 均为 OFL-1.1，LXGW WenKai 官方 OFL 附加许可允许 Web 子集化；5 个原中文字体（阿里巴巴普惠体 2.0、HarmonyOS Sans、MiSans、OPPOSans、钉钉进步体）不允许自托管/子集化，已按同类别替换为 OFL 字体，排除项与替代项见 §5.1。
+8. **字体扩展方式**：见 [font-library.md](../../web/font-library.md) §9「扩展与维护」与原决策 8（已迁入该 Spec）。
+9. **字体方案参考**：见 [font-library.md](../../web/font-library.md) 的「迁移自时间线文本 Spec 的字体决策」（原决策 9）。
 10. **字体选择器预览（2026-12-08）**：用户确认采用方案 B——单个 40 项 shadcn Select 列表，按滚动视口可见行懒加载目标字体；行内名称保持 UI 字体，固定宽度样本使用目标字体（中文样本 `永`，非中文样本 `Aa`）；样本在 `document.fonts.load` 就绪后才揭示，避免回退字体跳变；预览加载与文档字体加载隔离，失败不产生 `timeline.textFontFallback`、不提升 generation。不采用全量实时预览、构建期图集或自定义预览面板。
 
 ## 当前状态
 
+- 2026-12-09 用户确认共享字体库 Spec；按照该 Spec，将原 §5 的通用字体目录/授权/加载/构建/维护规则迁入 [font-library.md](../../web/font-library.md)，本节仅保留时间线专有规则与引用；时间线字体行为未改变。
 - 2026-12-09 用户确认验收并指示改为「已实现」：实现代码已全部提交（514236f4…7f41ecfe 系列，工作区干净）；用户确认按现有自动化与浏览器证据验收，本文「未验证」条目保留为已知缺口，不阻塞「已实现」。
 - 2026-12-08 起草本文；只读盘点当前时间线模型、预览/导出/检查器与本地 OpenCut classic、OpenReel 参考，未修改任何业务代码，未新增迁移。
 - 已确认事实：当前 schema v8；时间线只有 video/audio 轨道；文本节点是画布 Tiptap 节点，不在时间线文档内；预览 compositor 只接受视频/图片位图图层；导出使用 Canvas2D；检查器页签不含文本。

@@ -2,12 +2,13 @@
  * Canvas2D 文本绘制：预览栅格化与导出共用。
  * 只消费 `text-layout` 的行盒结果，不重新断行或测量。
  */
+import { fontStack } from "@/lib/fonts";
+
 import type { TimelineTextStyle } from "../model";
-import { timelineTextFontStack } from "./font-catalog";
 import type { TimelineTextLayout, TimelineTextLine, TimelineTextRun } from "./text-layout";
 
 function fontStringOf(style: TimelineTextStyle): string {
-  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize}px ${timelineTextFontStack(style.fontFamily)}`;
+  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize}px ${fontStack(style.fontFamily)}`;
 }
 
 function isTransparent(color: string): boolean {

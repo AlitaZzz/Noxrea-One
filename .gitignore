@@ -41,8 +41,8 @@ web/next-env.d.ts
 # 随 signalsmith-stretch-js 版本同步的 AudioWorklet 模块（predev/prebuild 生成）
 web/public/vendor/signalsmith-stretch/
 
-# 时间线字体资产：predev/prebuild 从 Fontsource/官方包同步生成
-web/public/fonts/timeline/
+# 共享字体资产：predev/prebuild 从 Fontsource/官方包同步生成
+web/public/fonts/
 
 
 

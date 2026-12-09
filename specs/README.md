@@ -98,6 +98,7 @@
 前端模块契约、依赖边界与跨模块交互一致性。
 
 - [focus-restore-modality-consistency.md](web/focus-restore-modality-consistency.md)：焦点还原的模态一致性（焦点环与 Tooltip）
+- [font-library.md](web/font-library.md)：Web 共享字体库（Font Library）
 - [web-module-contracts.md](web/web-module-contracts.md)：Web Module Contracts（前端模块契约与依赖边界）
 
 ## 归档（`archive/`）

@@ -15,8 +15,8 @@ import {
   type TimelineClipTransform,
   type TimelineTextStyle,
 } from "@/features/canvas/timeline/model";
-import { timelineTextFontStack } from "@/features/canvas/timeline/text/font-catalog";
 import type { TimelineTextLayout } from "@/features/canvas/timeline/text/text-layout";
+import { fontStack } from "@/lib/fonts";
 
 import type { PreviewRect } from "./geometry";
 import {
@@ -99,7 +99,7 @@ export function TextInlineEditor({
     top: box.contentTop - paddingY,
     width: box.contentWidth + paddingX * 2,
     minHeight: box.contentMinHeight + paddingY * 2,
-    fontFamily: timelineTextFontStack(style.fontFamily),
+    fontFamily: fontStack(style.fontFamily),
     fontSize: style.fontSize * spaceScale,
     fontWeight: style.fontWeight,
     fontStyle: style.fontStyle,

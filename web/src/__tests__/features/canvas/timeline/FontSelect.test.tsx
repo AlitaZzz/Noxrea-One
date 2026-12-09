@@ -5,9 +5,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TextFontSelect } from "@/features/canvas/timeline/editor/inspector/FontSelect";
-import { resetTimelineTextFontAssetStateForTests } from "@/features/canvas/timeline/text/font-assets";
-import { timelineTextFontGeneration } from "@/features/canvas/timeline/text/font-loader";
-import { resetTimelineTextFontPreviewStateForTests } from "@/features/canvas/timeline/text/font-preview";
+import {
+  resetTimelineTextFontStateForTests,
+  timelineTextFontGeneration,
+} from "@/features/canvas/timeline/text/font-loader";
 
 class MockIntersectionObserver {
   static instances: MockIntersectionObserver[] = [];
@@ -89,7 +90,7 @@ async function fontPreviewObserver(): Promise<MockIntersectionObserver> {
 
 function previewLink(fontFamily: string): HTMLLinkElement | null {
   return document.querySelector<HTMLLinkElement>(
-    `link[data-timeline-text-font='${fontFamily}']`,
+    `link[data-font-stylesheet='${fontFamily}']`,
   );
 }
 
@@ -103,8 +104,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  resetTimelineTextFontPreviewStateForTests();
-  resetTimelineTextFontAssetStateForTests();
+  resetTimelineTextFontStateForTests();
   MockIntersectionObserver.instances = [];
   Reflect.deleteProperty(document, "fonts");
 });
@@ -122,7 +122,7 @@ describe("时间线字体选择器预览", () => {
       "data-align-trigger",
       "false",
     );
-    expect(document.querySelectorAll("link[data-timeline-text-font]")).toHaveLength(0);
+    expect(document.querySelectorAll("link[data-font-stylesheet]")).toHaveLength(0);
 
     const observer = await fontPreviewObserver();
     expect(observer.rootMargin).toBe("96px 0px");
@@ -133,7 +133,7 @@ describe("时间线字体选择器预览", () => {
     act(() => observer.emit(option, true));
 
     await waitFor(() => expect(previewLink("noto-sans-sc")).not.toBeNull());
-    expect(document.querySelectorAll("link[data-timeline-text-font]")).toHaveLength(1);
+    expect(document.querySelectorAll("link[data-font-stylesheet]")).toHaveLength(1);
     expect(previewLink("lato")).toBeNull();
   });
 
@@ -194,6 +194,6 @@ describe("时间线字体选择器预览", () => {
 
     expect(screen.getAllByRole("option")).toHaveLength(40);
     await Promise.resolve();
-    expect(document.querySelectorAll("link[data-timeline-text-font]")).toHaveLength(0);
+    expect(document.querySelectorAll("link[data-font-stylesheet]")).toHaveLength(0);
   });
 });

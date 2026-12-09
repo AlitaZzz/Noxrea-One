@@ -1,81 +1,40 @@
 /**
- * 时间线文本字体就绪：预览/导出绘制前必须等待字体 CSS 与 `document.fonts.load`。
+ * 时间线文本字体就绪包装。
  *
- * 字体 CSS 按需注入，字体文件随应用同源发布；这里负责就绪等待与失败回退诊断。
- * 加载失败时字体栈仍包含目录声明的回退字体，并提升 generation 让布局/位图缓存失效。
+ * 共享加载器负责字体 CSS、字形等待与缓存；这里只保留时间线专有语义：
+ * 加载失败按字体族记录一次 `timeline.textFontFallback`、提升 generation
+ * 使布局/位图缓存失效，以及从块级样式与选区样式推导字体请求。
  */
+import { ensureFont, type FontRequest } from "@/lib/fonts";
+import { resetFontAssetStateForTests } from "@/lib/fonts/assets";
+import { resetFontLoaderStateForTests } from "@/lib/fonts/loader";
+import { resetFontPreviewStateForTests } from "@/lib/fonts/preview";
+
 import type { TimelineTextRangeStyle, TimelineTextStyle } from "../model";
-import {
-  ensureTimelineTextFontStylesheet,
-  resetTimelineTextFontAssetStateForTests,
-} from "./font-assets";
-import {
-  timelineTextFontFaceFamily,
-  type TimelineTextFontFamily,
-} from "./font-catalog";
 
 let generation = 0;
-const loaded = new Map<string, Promise<boolean>>();
-const fallbackReported = new Set<TimelineTextFontFamily>();
+const fallbackReported = new Set<FontRequest["fontFamily"]>();
 
 export function timelineTextFontGeneration(): number {
   return generation;
 }
 
-function fontSpecOf(
-  fontFamily: TimelineTextFontFamily,
-  fontWeight: number,
-  fontStyle: "normal" | "italic",
-  fontSize: number,
-): string {
-  return `${fontStyle} ${fontWeight} ${fontSize}px "${timelineTextFontFaceFamily(fontFamily)}"`;
-}
-
-function reportFallback(fontFamily: TimelineTextFontFamily): void {
+function reportFallback(fontFamily: FontRequest["fontFamily"]): void {
   if (fallbackReported.has(fontFamily)) return;
   fallbackReported.add(fontFamily);
   generation += 1;
   console.warn("timeline.textFontFallback", fontFamily);
 }
 
+export type TimelineTextFontRequest = FontRequest;
+
 /** 等待单个字体与样本文本对应的字形就绪；失败记录一次诊断并回退。 */
-export async function ensureTimelineTextFont(input: {
-  fontFamily: TimelineTextFontFamily;
-  fontWeight: number;
-  fontStyle: "normal" | "italic";
-  fontSize: number;
-  text: string;
-}): Promise<boolean> {
-  if (typeof document === "undefined" || !document.fonts) return true;
-  if (!(await ensureTimelineTextFontStylesheet(input.fontFamily))) {
-    reportFallback(input.fontFamily);
-    return false;
-  }
-  const spec = fontSpecOf(input.fontFamily, input.fontWeight, input.fontStyle, input.fontSize);
-  const key = `${spec}\u0000${input.text}`;
-  let pending = loaded.get(key);
-  if (!pending) {
-    pending = Promise.resolve()
-      .then(async () => {
-        if ((await document.fonts.load(spec, input.text)).length > 0) return true;
-        // 文本没有该字体覆盖的字形时 load(spec, text) 会返回空数组；用默认
-        // 空白字符探测 face 本身是否可用，避免把按字形回退误判为加载失败。
-        return (await document.fonts.load(spec)).length > 0;
-      })
-      .catch(() => false);
-    loaded.set(key, pending);
-  }
-  const ok = await pending;
+export async function ensureTimelineTextFont(
+  input: TimelineTextFontRequest,
+): Promise<boolean> {
+  const ok = await ensureFont(input);
   if (!ok) reportFallback(input.fontFamily);
   return ok;
-}
-
-export interface TimelineTextFontRequest {
-  fontFamily: TimelineTextFontFamily;
-  fontWeight: number;
-  fontStyle: "normal" | "italic";
-  fontSize: number;
-  text: string;
 }
 
 /** 批量等待；`document.fonts.ready` 覆盖 CSS 已声明但尚未完成的字体。 */
@@ -114,10 +73,11 @@ export function timelineTextFontRequestsOf(input: {
   return [...requests.values()];
 }
 
-/** 测试专用：清空就绪缓存、回退标记与已注入的字体 CSS。 */
+/** 测试专用：清空时间线诊断/generation 与共享加载/资产/预览缓存。 */
 export function resetTimelineTextFontStateForTests(): void {
-  loaded.clear();
   fallbackReported.clear();
   generation += 1;
-  resetTimelineTextFontAssetStateForTests();
+  resetFontLoaderStateForTests();
+  resetFontAssetStateForTests();
+  resetFontPreviewStateForTests();
 }

@@ -27,22 +27,20 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  timelineTextFontEntry,
-  type TimelineTextFontFamily,
-  timelineTextFontGroups,
-  timelineTextFontNearestWeight,
-  type TimelineTextFontOption,
-  timelineTextFontStack,
-} from "@/features/canvas/timeline/text/font-catalog";
-import {
-  ensureTimelineTextFontPreview,
-  isTimelineTextFontPreviewReady,
-  timelineTextFontPreviewSample,
-} from "@/features/canvas/timeline/text/font-preview";
+  ensureFontPreview,
+  type FontEntry,
+  fontEntry,
+  type FontFamily,
+  fontGroups,
+  fontNearestWeight,
+  fontPreviewSample,
+  fontStack,
+  isFontPreviewReady,
+} from "@/lib/fonts";
 
 /** 进入滚动视口前预取的距离，约一行高度。 */
 const FONT_PREVIEW_ROOT_MARGIN = "96px 0px";
-const FONT_GROUPS = timelineTextFontGroups();
+const FONT_GROUPS = fontGroups();
 
 type VisibilityHandler = (visible: boolean) => void;
 type ObserveVisibility = (node: Element, onChange: VisibilityHandler) => () => void;
@@ -104,12 +102,12 @@ function FontPreviewObserverProvider({ children }: { children: React.ReactNode }
   );
 }
 
-function FontPreviewOption({ font }: { font: TimelineTextFontOption }) {
+function FontPreviewOption({ font }: { font: FontEntry }) {
   const { t } = useTranslation();
   const observe = useContext(FontPreviewObserverContext);
   const itemRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const [ready, setReady] = useState(() => isTimelineTextFontPreviewReady(font.id));
+  const [ready, setReady] = useState(() => isFontPreviewReady(font.id));
 
   useEffect(() => {
     if (ready) return;
@@ -123,7 +121,7 @@ function FontPreviewOption({ font }: { font: TimelineTextFontOption }) {
   useEffect(() => {
     if (!visible || ready) return;
     let active = true;
-    void ensureTimelineTextFontPreview(font.id).then((loaded) => {
+    void ensureFontPreview(font.id).then((loaded) => {
       if (active && loaded) setReady(true);
     });
     return () => {
@@ -132,7 +130,7 @@ function FontPreviewOption({ font }: { font: TimelineTextFontOption }) {
   }, [font.id, ready, visible]);
 
   const label = t(font.labelKey);
-  const sample = timelineTextFontPreviewSample(font.id);
+  const sample = fontPreviewSample(font.id);
 
   return (
     <SelectItem ref={itemRef} value={font.id} textValue={label}>
@@ -146,8 +144,8 @@ function FontPreviewOption({ font }: { font: TimelineTextFontOption }) {
         style={
           ready
             ? {
-                fontFamily: timelineTextFontStack(font.id),
-                fontWeight: timelineTextFontNearestWeight(font.id, 400),
+                fontFamily: fontStack(font.id),
+                fontWeight: fontNearestWeight(font.id, 400),
                 fontStyle: "normal",
               }
             : undefined
@@ -161,20 +159,20 @@ function FontPreviewOption({ font }: { font: TimelineTextFontOption }) {
 }
 
 export interface TextFontSelectProps {
-  value: TimelineTextFontFamily | undefined;
+  value: FontFamily | undefined;
   disabled: boolean;
-  onChange: (value: TimelineTextFontFamily) => void;
+  onChange: (value: FontFamily) => void;
 }
 
 export function TextFontSelect({ value, disabled, onChange }: TextFontSelectProps) {
   const { t } = useTranslation();
-  const selectedLabel = value ? t(timelineTextFontEntry(value).labelKey) : null;
+  const selectedLabel = value ? t(fontEntry(value).labelKey) : null;
 
   return (
     <Select
       value={value}
       disabled={disabled}
-      onValueChange={(next) => onChange(next as TimelineTextFontFamily)}
+      onValueChange={(next) => onChange(next as FontFamily)}
     >
       <SelectTrigger aria-label={t("timeline.text.fontFamily")} className="h-8 w-full">
         {/* 触发器只显示名称；不把选项里的目标字体样本带进值节点。 */}

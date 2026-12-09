@@ -6,9 +6,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "predev": "node scripts/sync-signalsmith-worklet.mjs && tsx scripts/sync-timeline-fonts.mts",
+    "predev": "node scripts/sync-signalsmith-worklet.mjs && tsx scripts/sync-fonts.mts",
     "dev": "next dev",
-    "prebuild": "node scripts/sync-signalsmith-worklet.mjs && tsx scripts/sync-timeline-fonts.mts",
+    "prebuild": "node scripts/sync-signalsmith-worklet.mjs && tsx scripts/sync-fonts.mts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
