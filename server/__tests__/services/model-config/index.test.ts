@@ -66,6 +66,13 @@ describe("getModelParams / modelFieldDefaults", () => {
     const params = getModelParams("*apimart*", "MiniMax-H3", "video");
     expect(params?.capabilities?.refMode?.options).toEqual(["text", "image", "first-last", "full"]);
   });
+
+  it("muse-video-ext 仅声明 text/full 与固定 720P 视频字段", () => {
+    const params = getModelParams("api.apimart.ai", "muse-video-ext", "video");
+    expect(params?.capabilities?.refMode?.options).toEqual(["text", "full"]);
+    expect(params?.allowedFields).toEqual(["ratio", "resolution", "seconds", "refImages", "refMode"]);
+    expect(modelFieldDefaults(params)).toEqual({ ratio: "16:9", resolution: "720P", seconds: 5 });
+  });
 });
 
 describe("buildResolvedClientTree", () => {

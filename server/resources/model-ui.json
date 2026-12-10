@@ -128,6 +128,25 @@
         }
       }
     },
+    "muse-video-ext": {
+      "video": {
+        "capabilities": {
+          "refMode": { "options": ["text", "full"] }
+        },
+        "allowedFields": ["ratio", "resolution", "seconds", "refImages", "refMode"],
+        "fields": [
+          { "name": "ratio", "type": "select", "order": 1, "ratio": true, "options": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"], "default": "16:9" },
+          { "name": "resolution", "type": "select", "label": "param.clarity", "order": 2, "options": ["720P"], "default": "720P" },
+          { "name": "seconds", "type": "slider", "label": "param.duration", "order": 3, "min": 2, "max": 10, "step": 1, "default": 5 }
+        ],
+        "mapping": {
+          "ratio": { "field": "aspect_ratio", "kind": "single" },
+          "resolution": { "field": "resolution", "kind": "single", "transform": { "type": "map", "table": { "720P": "720p" } } },
+          "seconds": { "field": "duration", "kind": "single" },
+          "refImages": { "field": "image_urls", "kind": "array" }
+        }
+      }
+    },
     "MiniMax-H3": {
       "video": {
         "capabilities": {

@@ -53,6 +53,33 @@ describe("build（engine）", () => {
     expect(out).toEqual({ prompt: "p", size: "16:9", image_urls: ["u1"] });
   });
 
+  it("apimart muse-video-ext：参考图/比例/清晰度/时长映射，未声明字段丢弃", () => {
+    const out = build({
+      params: {
+        prompt: "p",
+        refMode: "full",
+        refImages: ["u1", "u2"],
+        ratio: "16:9",
+        resolution: "720P",
+        seconds: 5,
+        generateAudio: false,
+        n: 2,
+      },
+      modelName: "muse-video-ext",
+      capability: "video",
+      protocol: "openai",
+      baseUrl: "https://api.apimart.ai/v1",
+    });
+
+    expect(out).toEqual({
+      prompt: "p",
+      aspect_ratio: "16:9",
+      resolution: "720p",
+      duration: 5,
+      image_urls: ["u1", "u2"],
+    });
+  });
+
   it("agnes-video-2.5：派生 mode、首尾帧成对、wrap/stringify 换算", () => {
     const out = build({
       params: {
