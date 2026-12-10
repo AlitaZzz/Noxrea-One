@@ -49,6 +49,41 @@
 > 2026-12-08 10.24 第五次修订「可视覆盖层定位插入」（待确认）：用户讨论与 OpenCut 对齐轨道逻辑后选择「统一覆盖层」，视频/图片与文本片段共用一套覆盖层定位插入，文本轨不再固定顶层、可按拖放位置与视频覆盖轨交错分轨；音频与素材箱拖入保持现规则。本文 10.24 与 `specs/canvas/timeline/canvas-timeline-model-revision.md` §3、`specs/canvas/timeline/canvas-timeline-text-track.md`、`specs/canvas/timeline/canvas-timeline-multi-selection.md` G6 已同步起草；2026-12-08 用户确认「确认修订」，修订转为「已确认」并开始实现。
 >
 > 2026-12-08 文本裁剪预览不跟随边缘帧（用户询问「文本拉时长，你倾向预览是否需要跟随，说出理由」，采纳推荐方案并回复「按这个方案改」）：视频/图片裁剪保持由预览文档定位到拖动边缘帧；文本裁剪只把预览文档换成待提交裁剪结果，引擎按当前播放头重绘，不 seek 到边缘，提交/取消仍恢复播放头帧。修订 10.11.3.7 与验收第 52 条，实现与验证见「当前状态」。
+>
+> 2026-12-10 新增 10.32「时间线图标替换为多轨剪辑视图」（已确认；用户看过候选对比后明确选择用户提供的 SVG，要求起草修订并回复「确认修订」）。图标表达多轨片段边界与中间时间刻度，取代当前 Lucide `film` 胶片图标；只改图标组件内部 SVG 几何与注释，不改节点行为、数据模型或 i18n。
+
+## 10.32 时间线图标替换为多轨剪辑视图（已确认）
+
+状态：已确认（2026-12-10 用户先选定图形并要求起草修订，随后明确「确认修订」；实现与验证中）。
+
+1. **目标与范围**
+
+   1.1 将画布时间线节点、节点工具栏、画布右键创建菜单和节点类型显示元数据中使用的当前胶片图标，替换为用户选定的多轨剪辑视图 SVG：左右两侧表达轨道/片段边界，中间竖向刻度表达播放头或时间刻度，语义从「影片素材」调整为「多轨视频编辑」。
+   1.2 沿用现有图标组件 `web/src/components/ui/icons/canvas/TimelineFilmIcon.tsx` 与 `AppIcon` 导出路径；本次替换组件内部几何和注释，不新增重复图标模块，不修改业务调用方的导入路径。
+   1.3 保留现有 `data-icon="timeline-film"` 渲染锚点、`1em` 尺寸和 `currentColor` 主题跟随，避免无必要的公共契约和测试锚点变更；该锚点仅表示时间线图标，不表示图形仍是胶片。
+   1.4 非目标：不改时间线编辑器行为、节点形态、数据模型/schema、i18n、检查器或导出逻辑；不提交、不推送。
+
+2. **图形契约**
+
+   2.1 采用用户选定的 `viewBox="0 0 48 48"` SVG 几何，保留原图的左右分区、折角线条和五段中间竖刻度；实现时以项目既有图标组件的 `1em` 缩放方式渲染。
+   2.2 图标使用 `currentColor` 填充并跟随 `font-size` 缩放，支持画布节点标题 15px、常规控件 16/24px 与空/非法时间线大图标 40px 场景；不硬编码明暗主题颜色。
+   2.3 原 SVG 以 `<mask>` 生成镂空图形，且 mask id 为固定值 `SVG0AnyqdZV`。组件被多个时间线节点或菜单同时渲染时，硬编码 id 会在同一 DOM 文档中冲突。实现必须使用 React `useId()` 或等价机制为每个实例生成唯一 id，并让 `mask` 与 `url(#id)` 使用同一值；不得保留跨实例共享的固定 id。
+   2.4 图形内部使用的灰色遮罩权重（原 `#555`）与白色线条（原 `#fff`）属于 mask 的透明度构造，不是最终显示色；最终可见像素只由 `currentColor` 决定。
+
+3. **受影响模块与调用链**
+
+   3.1 `web/src/components/ui/icons/canvas/TimelineFilmIcon.tsx`：替换 SVG 内部结构，更新组件注释；保持组件名、默认导出和 `AppIcon` 的 re-export 不变。
+   3.2 `web/src/features/canvas/NodeTypeDisplayMeta.tsx`、`web/src/features/canvas/controls/CanvasContextMenu.tsx`、`web/src/features/canvas/nodes/NodeToolbar.tsx`、`web/src/features/canvas/nodes/TimelineNode.tsx`：现有调用方无需改动。
+   3.3 `web/src/__tests__/features/canvas/CanvasContextMenu.test.tsx`、`web/src/__tests__/features/canvas/NodeToolbar.test.tsx`：继续以 `svg[data-icon="timeline-film"]` 作为时间线图标锚点，无需修改；如实现时改变公开锚点，必须同步所有调用方和测试，且需重新确认。
+   3.4 对比用临时 HTML 文件 `.claude/timeline-icon-options.html`、`.claude/timeline-video-edit-icons.html` 只用于候选展示，不属于产品实现范围。
+
+4. **验收标准**
+
+   4.1 新建或打开时间线节点后，节点标题、节点工具栏、右键创建菜单与节点类型显示元数据均显示用户选定的多轨剪辑视图，不残留胶片几何。
+   4.2 在 15px 节点标题与 16/24/40px 预览场景中，图形轮廓、左右片段边界和中间刻度可辨识，不出现明显糊化、裁切或布局位移。
+   4.3 明暗主题下颜色均由 `currentColor` 跟随文字色，不出现固定灰/白描边。
+   4.4 同时渲染多个时间线图标实例时，各实例 mask id 唯一，图形不因 id 冲突出现空白或互相覆盖。
+   4.5 组件与调用方的类型检查、相关测试及浏览器预览走查通过；不引入新的 i18n key 或数据模型变更。
 
 ## 目标
 

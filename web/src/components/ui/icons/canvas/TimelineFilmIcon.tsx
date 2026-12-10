@@ -1,21 +1,20 @@
 /**
- * 时间线胶片图标：带片孔的胶片条，用于时间线节点、类型列表与入口按钮。
- * 采用 Lucide `film` 的 24×24 几何（2px 描边），渲染时跟随字号缩放到 1em。
+ * 时间线图标：两侧表示轨道/片段边界，中间竖线表示时间刻度或播放头。
+ * 采用用户选定的 48×48 几何，渲染时跟随字号缩放到 1em。
  */
 import type { SVGProps } from "react";
+import { useId } from "react";
 
 type IconProps = Omit<SVGProps<SVGSVGElement>, "children">;
 
 export function TimelineFilmIcon({ className, style, ...props }: IconProps) {
+  const maskId = useId();
+
   return (
     <svg
       data-icon="timeline-film"
-      viewBox="0 0 24 24"
+      viewBox="0 0 48 48"
       fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
       focusable="false"
       aria-hidden="true"
       {...props}
@@ -28,14 +27,27 @@ export function TimelineFilmIcon({ className, style, ...props }: IconProps) {
         ...style,
       }}
     >
-      <rect width="18" height="18" x="3" y="3" rx="2" />
-      <path d="M7 3v18" />
-      <path d="M3 7.5h4" />
-      <path d="M3 12h18" />
-      <path d="M3 16.5h4" />
-      <path d="M17 3v18" />
-      <path d="M17 7.5h4" />
-      <path d="M17 16.5h4" />
+      <defs>
+        <mask id={maskId}>
+          <g fill="none">
+            <path fill="#555" d="M43 9v30h-9v-8h9V17h-9V9zM5 17V9h9v8zv14h9v8H5z" />
+            <path
+              stroke="#fff"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={4}
+              d="M43 17V9h-9m9 8v14m0-14h-9M5 17V9h9m-9 8v14m0-14h9M5 31v8h9m-9-8h9m29 0v8h-9m9-8h-9m0-22v8m0-8h-4m4 30v-8m0 8h-4M14 9v8m0-8h4m-4 30v-8m0 8h4m-4-22h4m16 0h-4m4 14h-4m-16 0h4"
+            />
+            <path
+              stroke="#fff"
+              strokeLinecap="round"
+              strokeWidth={4}
+              d="M24 7v4m0 6v4m0 6v4m0 6v4"
+            />
+          </g>
+        </mask>
+      </defs>
+      <path fill="currentColor" d="M0 0h48v48H0z" mask={`url(#${maskId})`} />
     </svg>
   );
 }
