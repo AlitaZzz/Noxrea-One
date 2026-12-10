@@ -15,6 +15,30 @@ export const DEFAULT_MEMORY_BUDGET: MemoryBudget = {
   hardLimitBytes: 320 * 1024 * 1024,
 };
 
+/** 混合场景占用的 backing 纹理数：两张 ping-pong 场景纹理 + 一张层纹理。 */
+const BLEND_SCENE_TEXTURE_COUNT = 3;
+
+/**
+ * 当前目标可用的源纹理字节数（Spec: timeline-preview-texture-budget-cap §3.1）。
+ * 单一计算入口：WebGL2 后端据此收缩 `TextureLru`，采样端据此限制单层样本尺寸；
+ * Canvas2D / Null / 导出不调用。
+ */
+export function sourceTextureBudgetBytes(options: {
+  readonly backingWidth: number;
+  readonly backingHeight: number;
+  readonly hasBlendLayer: boolean;
+}): number {
+  const total = DEFAULT_MEMORY_BUDGET.exactAndTextureBytes;
+  if (!options.hasBlendLayer) return total;
+  const width = Number.isFinite(options.backingWidth) && options.backingWidth > 0
+    ? Math.floor(options.backingWidth)
+    : 0;
+  const height = Number.isFinite(options.backingHeight) && options.backingHeight > 0
+    ? Math.floor(options.backingHeight)
+    : 0;
+  return Math.max(0, total - width * height * 4 * BLEND_SCENE_TEXTURE_COUNT);
+}
+
 export const QUALITIES: readonly FrameQuality[] = ["thumbnail", "anchor", "scrub", "exact"];
 /** 驱逐优先级：先牺牲低质量帧，精确帧最后 */
 const EVICT_ORDER: readonly FrameQuality[] = ["scrub", "anchor", "thumbnail", "exact"];

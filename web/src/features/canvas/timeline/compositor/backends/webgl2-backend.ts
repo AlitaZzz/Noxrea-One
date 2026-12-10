@@ -15,7 +15,7 @@
  */
 import { type TimelineBlendMode, timelineBlendModeToShaderCode } from "../../blend-mode";
 import { frameKeyString } from "../../frame-service/frame-key";
-import { DEFAULT_MEMORY_BUDGET } from "../../frame-service/memory-governor";
+import { sourceTextureBudgetBytes } from "../../frame-service/memory-governor";
 import type {
   Canvas2DCompositorOptions,
   CompositorBackend,
@@ -270,8 +270,24 @@ function configureTexture(gl: WebGL2RenderingContext, texture: WebGLTexture): vo
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 }
 
+/** WebGL2 最低保证的纹理边长（OpenGL ES 3.0）；查询失败时回退。 */
+const FALLBACK_MAX_TEXTURE_SIZE = 2048;
+
+function readMaxTextureSize(gl: WebGL2RenderingContext): number {
+  try {
+    const value = gl.getParameter(gl.MAX_TEXTURE_SIZE) as unknown;
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      return Math.floor(value);
+    }
+  } catch {
+    // 能力查询失败按 WebGL2 最低保证回退，不影响上下文可用性。
+  }
+  return FALLBACK_MAX_TEXTURE_SIZE;
+}
+
 export class WebGL2Backend implements CompositorBackend {
   readonly kind = "webgl2" as const;
+  readonly textureCapabilities: { readonly maxTextureSize: number };
   private readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
@@ -308,8 +324,13 @@ export class WebGL2Backend implements CompositorBackend {
     });
     if (!gl) throw new Error("WebGL2 unavailable");
     this.gl = gl;
+    this.textureCapabilities = { maxTextureSize: readMaxTextureSize(gl) };
     this.textures = new TextureLru<TextureEntry>({
-      maxBytes: DEFAULT_MEMORY_BUDGET.exactAndTextureBytes,
+      maxBytes: sourceTextureBudgetBytes({
+        backingWidth: 0,
+        backingHeight: 0,
+        hasBlendLayer: false,
+      }),
       onEvict: (entry) => gl.deleteTexture(entry.texture),
     });
     this.program = linkProgram(gl, LAYER_VERTEX, LAYER_FRAGMENT);
@@ -361,6 +382,10 @@ export class WebGL2Backend implements CompositorBackend {
     const { gl, canvas } = this;
     const hasBlendLayer = descriptor.layers.some((layer) => layer.blendMode !== "normal");
     if (!hasBlendLayer) {
+      // 纯 normal 帧不再需要混合场景：释放场景纹理并恢复完整纹理预算。
+      // 否则 LRU 上限会停留在上一次混合帧的收缩值，拒绝按当前 normal 容量
+      // 采样的合法帧（预览纹理预算 §3.1）。
+      this.disposeScene();
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(0, 0, 0, 1);
@@ -503,8 +528,12 @@ export class WebGL2Backend implements CompositorBackend {
     }
     this.disposeScene();
     const { gl } = this;
-    const reservedBytes = width * height * 4 * 3;
-    if (reservedBytes > DEFAULT_MEMORY_BUDGET.exactAndTextureBytes) {
+    const sourceBytes = sourceTextureBudgetBytes({
+      backingWidth: width,
+      backingHeight: height,
+      hasBlendLayer: true,
+    });
+    if (sourceBytes <= 0) {
       throw new Error("WebGL2 blend scene textures exceed texture budget");
     }
     const createTexture = (): WebGLTexture => {
@@ -556,8 +585,8 @@ export class WebGL2Backend implements CompositorBackend {
         layerFramebuffer,
         current: 0,
       };
-      // scene/layer 纹理占用 exactAndTextureBytes 的一部分，源纹理 LRU 同步收缩。
-      this.textures.setMaxBytes(DEFAULT_MEMORY_BUDGET.exactAndTextureBytes - reservedBytes);
+      // scene/layer 纹理占用总预算的一部分，源纹理 LRU 按统一预算函数同步收缩。
+      this.textures.setMaxBytes(sourceBytes);
       this.scene = scene;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return scene;
@@ -578,6 +607,10 @@ export class WebGL2Backend implements CompositorBackend {
     for (const texture of scene.textures) gl.deleteTexture(texture);
     gl.deleteTexture(scene.layerTexture);
     this.scene = null;
-    this.textures.setMaxBytes(DEFAULT_MEMORY_BUDGET.exactAndTextureBytes);
+    this.textures.setMaxBytes(sourceTextureBudgetBytes({
+      backingWidth: 0,
+      backingHeight: 0,
+      hasBlendLayer: false,
+    }));
   }
 }

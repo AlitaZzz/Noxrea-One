@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { WebGL2Backend } from "@/features/canvas/timeline/compositor/backends/webgl2-backend";
+import { TimelineCompositor } from "@/features/canvas/timeline/compositor/compositor";
 import type { RenderDescriptor, VideoLayer } from "@/features/canvas/timeline/compositor/types";
 
 function createGl() {
@@ -33,6 +34,8 @@ function createGl() {
     RGBA8: 0x8058,
     TEXTURE0: 0x84c0,
     TEXTURE1: 0x84c1,
+    MAX_TEXTURE_SIZE: 0x0d33,
+    getParameter: vi.fn(() => 4096),
     createShader: vi.fn(() => ({})),
     shaderSource: vi.fn(),
     compileShader: vi.fn(),
@@ -292,5 +295,97 @@ describe("WebGL2Backend 预乘 alpha 合成（媒体引擎 §6）", () => {
     expect(gl.uniform1i).toHaveBeenCalledWith(expect.anything(), 5);
     // 首个非 normal 之后的 normal 图层必须绑定场景 FBO，而不是 default framebuffer。
     expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, expect.anything());
+  });
+});
+
+describe("WebGL2Backend 设备纹理能力（预览纹理预算 §3.4）", () => {
+  it("查询 MAX_TEXTURE_SIZE 并暴露只读能力", () => {
+    const gl = createGl();
+    gl.getParameter.mockReturnValue(4096);
+    const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+
+    expect(gl.getParameter).toHaveBeenCalledWith(gl.MAX_TEXTURE_SIZE);
+    expect(backend.textureCapabilities).toEqual({ maxTextureSize: 4096 });
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "查询返回非法值 %s 时回退 2048",
+    (value) => {
+      const gl = createGl();
+      gl.getParameter.mockReturnValue(value);
+      const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+      expect(backend.textureCapabilities).toEqual({ maxTextureSize: 2048 });
+    },
+  );
+
+  it("查询抛错时回退 2048", () => {
+    const gl = createGl();
+    gl.getParameter.mockImplementation(() => {
+      throw new Error("context lost");
+    });
+    const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+    expect(backend.textureCapabilities).toEqual({ maxTextureSize: 2048 });
+  });
+});
+
+describe("WebGL2Backend 混合场景容量生命周期（预览纹理预算 §3.1）", () => {
+  it("纯 normal 渲染释放混合场景并恢复完整纹理预算", () => {
+    const gl = createGl();
+    const backend = new WebGL2Backend({ canvas: createCanvas(gl) });
+    const base = descriptor(1, "multiply");
+    const blendLayer = base.layers[0]!;
+    // 先建立混合场景：源纹理 LRU 收缩为 128 MiB − 3×backing（904×509）。
+    backend.render({
+      ...base,
+      layers: [{ ...blendLayer, bitmap: { width: 100, height: 100 } as ImageBitmap }],
+    });
+    expect(gl.texStorage2D).toHaveBeenCalledTimes(3);
+
+    // 132,000,000 B 低于完整 128 MiB，但高于混合场景的收缩容量。
+    // 纯 normal 帧必须先释放场景、恢复完整预算，否则 LRU 拒绝合法纹理。
+    const normalLarge = {
+      ...blendLayer,
+      blendMode: "normal" as const,
+      bitmap: { width: 6000, height: 5500 } as ImageBitmap,
+    };
+    expect(() => backend.render({ ...base, layers: [normalLarge] })).not.toThrow();
+    // 两张 scene 纹理与一张 layer 纹理随场景释放。
+    expect(gl.deleteTexture).toHaveBeenCalledTimes(3);
+
+    // 后续混合帧重新创建场景。
+    backend.render({ ...base, layers: [blendLayer] });
+    expect(gl.texStorage2D).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe("TimelineCompositor 上屏纹理预算校验（预览纹理预算 §1.6）", () => {
+  it("混合图层按收缩容量拒绝旧容量大帧，normal 帧仍通过", () => {
+    const gl = createGl();
+    gl.getParameter.mockReturnValue(8192);
+    const compositor = new TimelineCompositor(createCanvas(gl));
+    const base = descriptor(1);
+    const layer = base.layers[0]!;
+    // 8100×4000×4 ≈ 129.6 MB：低于 128 MiB，但超过混合场景的收缩容量。
+    const large = { ...layer, bitmap: { width: 8100, height: 4000 } as ImageBitmap };
+
+    expect(compositor.fitsTextureBudget({ ...base, layers: [large] })).toBe(true);
+    expect(compositor.fitsTextureBudget({
+      ...base,
+      layers: [{ ...large, blendMode: "multiply" }],
+    })).toBe(false);
+  });
+
+  it("设备边长上限只作用于按预算采样的视觉层，文本沿用现有栅格化上限", () => {
+    const gl = createGl();
+    const compositor = new TimelineCompositor(createCanvas(gl));
+    const base = descriptor(1);
+    const layer = base.layers[0]!;
+    const oversizedEdge = { ...layer, bitmap: { width: 4097, height: 1 } as ImageBitmap };
+
+    expect(compositor.fitsTextureBudget({ ...base, layers: [oversizedEdge] })).toBe(false);
+    expect(compositor.fitsTextureBudget({
+      ...base,
+      layers: [{ ...oversizedEdge, kind: "text" }],
+    })).toBe(true);
   });
 });

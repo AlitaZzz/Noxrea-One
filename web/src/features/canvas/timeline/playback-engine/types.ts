@@ -105,6 +105,11 @@ export interface PlaybackEngineSink {
     target: PreviewTarget,
     retained: boolean,
   ): void;
+  /**
+   * `present` 交付的保留帧已关闭，调用方必须丢弃对帧位图的引用。
+   * 播放开始、文档替换、anchor 补位提前返回等路径不会再有 present。
+   */
+  onRetainedReleased?(): void;
   setPlayhead(time: number): void;
   onSessionChange?(session: "begin" | "commit" | "cancel" | "end"): void;
 }

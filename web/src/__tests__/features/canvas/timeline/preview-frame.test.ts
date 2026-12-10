@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  capVisualSamplingSize,
   PREVIEW_MAX_LONG_EDGE,
   PREVIEW_MAX_PIXELS,
   previewBackingSize,
@@ -77,6 +78,68 @@ describe("previewBackingSize（10.15.4.1.2）", () => {
     expect(previewBackingSize(0, 450, 2)).toEqual({ width: 2, height: 2 });
     expect(previewBackingSize(800, Number.NaN, 2)).toEqual({ width: 2, height: 2 });
     expect(previewBackingSize(800, 450, Number.NaN)).toEqual({ width: 800, height: 450 });
+  });
+});
+
+describe("capVisualSamplingSize（预览纹理预算 §2）", () => {
+  it("未超字节或设备上限时保持现行采样尺寸", () => {
+    expect(capVisualSamplingSize(
+      { width: 1920, height: 1080 },
+      { maxBytes: 1920 * 1080 * 4, maxEdge: 2048 },
+    )).toEqual({ width: 1920, height: 1080 });
+    expect(capVisualSamplingSize(
+      { width: 1280, height: 720 },
+      { maxBytes: 1920 * 1080 * 4, maxEdge: 1280 },
+    )).toEqual({ width: 1280, height: 720 });
+  });
+
+  it("按字节上限等比缩小，面积不超限且宽高比误差 ≤1 像素", () => {
+    const maxBytes = 86_217_728;
+    const capped = capVisualSamplingSize(
+      { width: 8192, height: 8192 },
+      { maxBytes, maxEdge: 8192 },
+    );
+    expect(capped.width * capped.height * 4).toBeLessThanOrEqual(maxBytes);
+    expect(capped.width).toBeLessThan(8192);
+    expect(capped.width / capped.height).toBeCloseTo(1, 6);
+  });
+
+  it("超出 1 像素即触发降采样，宽高至少 1", () => {
+    const exact = 100 * 100 * 4;
+    expect(capVisualSamplingSize(
+      { width: 100, height: 100 },
+      { maxBytes: exact, maxEdge: 4096 },
+    )).toEqual({ width: 100, height: 100 });
+    const capped = capVisualSamplingSize(
+      { width: 100, height: 100 },
+      { maxBytes: exact - 1, maxEdge: 4096 },
+    );
+    expect(capped.width * capped.height * 4).toBeLessThanOrEqual(exact - 1);
+    expect(capped.width).toBeGreaterThanOrEqual(1);
+    expect(capped.height).toBeGreaterThanOrEqual(1);
+
+    expect(capVisualSamplingSize(
+      { width: 8192, height: 100 },
+      { maxBytes: exact, maxEdge: 1 },
+    )).toEqual({ width: 1, height: 1 });
+  });
+
+  it("设备边长上限保持宽高比（8192×100 全景）", () => {
+    const capped = capVisualSamplingSize(
+      { width: 8192, height: 100 },
+      { maxBytes: 128 * 1024 * 1024, maxEdge: 2048 },
+    );
+    expect(capped).toEqual({ width: 2048, height: 25 });
+  });
+
+  it("字节与边长上限同时生效时取更小的缩放因子", () => {
+    const maxBytes = 1024 * 1024 * 4;
+    const capped = capVisualSamplingSize(
+      { width: 4096, height: 2048 },
+      { maxBytes, maxEdge: 512 },
+    );
+    expect(capped).toEqual({ width: 512, height: 256 });
+    expect(capped.width * capped.height * 4).toBeLessThanOrEqual(maxBytes);
   });
 });
 

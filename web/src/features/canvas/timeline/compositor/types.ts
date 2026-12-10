@@ -62,6 +62,8 @@ export interface RenderStats {
 
 export interface CompositorBackend {
   readonly kind: CompositorBackendKind;
+  /** WebGL2 设备纹理能力；Canvas2D / Null 无纹理契约，不提供。 */
+  readonly textureCapabilities?: { readonly maxTextureSize: number };
   resize(width: number, height: number): void;
   render(descriptor: RenderDescriptor): void;
   dispose(): void;

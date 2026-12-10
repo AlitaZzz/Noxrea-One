@@ -6,7 +6,11 @@ import {
   MediaSessionPool,
   type PrefetchWindowResult,
 } from "@/features/canvas/timeline/media-session";
-import type { PlaybackEngineDocument, PlaybackEngineSink } from "@/features/canvas/timeline/playback-engine";
+import type {
+  PlaybackEngineDocument,
+  PlaybackEngineOptions,
+  PlaybackEngineSink,
+} from "@/features/canvas/timeline/playback-engine";
 import { PlaybackEngine } from "@/features/canvas/timeline/playback-engine";
 import { SourceStore } from "@/features/canvas/timeline/source";
 
@@ -34,6 +38,8 @@ interface FrameRequestLog {
   sourceTime: number;
   quality: string;
   cache?: string;
+  previewMaxWidth?: number;
+  previewMaxHeight?: number;
   resolve: (frame: {
     mediaId: string;
     sourceTime: number;
@@ -67,13 +73,21 @@ function controllablePool(): {
     register: (source: { id: string }) => ({ id: source.id, kind: "video" as const, source }),
     acquire: vi.fn((
       _handle: unknown,
-      options: { sourceTime: number; quality: string; cache?: string },
+      options: {
+        sourceTime: number;
+        quality: string;
+        cache?: string;
+        previewMaxWidth?: number;
+        previewMaxHeight?: number;
+      },
     ) => (
       new Promise((resolve) => {
         requests.push({
           sourceTime: options.sourceTime,
           quality: options.quality,
           cache: options.cache,
+          previewMaxWidth: options.previewMaxWidth,
+          previewMaxHeight: options.previewMaxHeight,
           resolve,
         });
       })
@@ -196,7 +210,38 @@ function videoDocument(): PlaybackEngineDocument {
   };
 }
 
-function engineWithSink(output: PlaybackEngineSink): PlaybackEngine {
+/** 8K 源在 3,000×2,000 backing 上放大 5×：现行采样达到源分辨率上限。 */
+function scaledVideoDocument(
+  blendMode: "normal" | "multiply" = "normal",
+): PlaybackEngineDocument {
+  return {
+    duration: 10,
+    fps: 30,
+    width: 3000,
+    height: 2000,
+    visualAt: (time) => [{
+      sourceId: "source-1",
+      kind: "video",
+      src: "noxrea-file:one",
+      sourceTime: time,
+      gain: 1,
+      clipId: "clip-1",
+      trackId: "track-1",
+      trackIndex: 0,
+      displayWidth: 7680,
+      displayHeight: 4320,
+      transform: { positionX: 0, positionY: 0, scaleX: 5, scaleY: 5, rotate: 0 },
+      opacity: 1,
+      blendMode,
+    }],
+    audioClips: () => [],
+  };
+}
+
+function engineWithSink(
+  output: PlaybackEngineSink,
+  options: Partial<Omit<PlaybackEngineOptions, "sink">> = {},
+): PlaybackEngine {
   return new PlaybackEngine({
     sourceStore: new SourceStore({
       fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
@@ -206,6 +251,7 @@ function engineWithSink(output: PlaybackEngineSink): PlaybackEngine {
     sink: output,
     schedule: () => 1,
     cancelSchedule: () => undefined,
+    ...options,
   });
 }
 
@@ -831,5 +877,60 @@ describe("PlaybackEngine", () => {
       { kind: "audio", src: "audio-key" },
     ]);
     engine.dispose();
+  });
+
+  it("按当前混合状态与设备边长限制单层采样（预览纹理预算 §2）", async () => {
+    const firstRequest = async (
+      doc: PlaybackEngineDocument,
+      options: { maxTextureSize: number; transientBlend?: () => boolean },
+    ): Promise<FrameRequestLog> => {
+      const { pool, requests } = controllablePool();
+      const engine = engineWithSink(sink(), {
+        pool,
+        getPreviewSize: () => ({ width: 3000, height: 2000 }),
+        getTextureCapabilities: () => ({ maxTextureSize: options.maxTextureSize }),
+        ...(options.transientBlend ? { getTransientBlendLayer: options.transientBlend } : {}),
+      });
+      engine.setDocument(doc);
+      await flush();
+      expect(requests).toHaveLength(1);
+      const request = requests[0]!;
+      request.resolve({
+        mediaId: "video-1",
+        sourceTime: request.sourceTime,
+        quality: request.quality,
+        bitmap: {} as ImageBitmap,
+        width: 1,
+        height: 1,
+        close: vi.fn(),
+      });
+      await flush();
+      engine.dispose();
+      return request;
+    };
+
+    const normal = await firstRequest(scaledVideoDocument("normal"), { maxTextureSize: 8192 });
+    expect(normal.previewMaxWidth).toBe(7680);
+    expect(normal.previewMaxHeight).toBe(4320);
+
+    // 3,000×2,000 backing 的混合场景预留 72 MB，源纹理容量收缩到约 62.2 MB。
+    const blend = await firstRequest(scaledVideoDocument("multiply"), { maxTextureSize: 8192 });
+    expect(blend.previewMaxWidth!).toBeLessThan(normal.previewMaxWidth!);
+    expect(blend.previewMaxWidth! * blend.previewMaxHeight! * 4).toBeLessThanOrEqual(62_217_728);
+    expect(Math.abs(blend.previewMaxWidth! / blend.previewMaxHeight! - 16 / 9)).toBeLessThan(0.01);
+
+    // 检查器瞬态混合覆盖尚未写入文档时，同样按收缩容量采样。
+    const transient = await firstRequest(scaledVideoDocument("normal"), {
+      maxTextureSize: 8192,
+      transientBlend: () => true,
+    });
+    expect(transient.previewMaxWidth).toBe(blend.previewMaxWidth);
+    expect(transient.previewMaxHeight).toBe(blend.previewMaxHeight);
+
+    // 设备边长上限独立生效。
+    const edge = await firstRequest(scaledVideoDocument("normal"), { maxTextureSize: 4096 });
+    expect(edge.previewMaxWidth!).toBeLessThanOrEqual(4096);
+    expect(edge.previewMaxWidth!).toBeGreaterThan(4000);
+    expect(edge.previewMaxHeight!).toBeLessThanOrEqual(4096);
   });
 });

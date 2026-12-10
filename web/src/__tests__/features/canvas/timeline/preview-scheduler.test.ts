@@ -1095,3 +1095,72 @@ describe("PreviewScheduler anchor fallback", () => {
     expect(await done).toBe(true);
   });
 });
+
+describe("PreviewScheduler retained frame ownership", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function retainedHarness(resolveAnchor?: PreviewAnchorResolver) {
+    const { pool: fakePool, acquires } = pool();
+    const present = vi.fn();
+    const released = vi.fn();
+    const scheduler = new PreviewScheduler({
+      pool: fakePool,
+      present,
+      retainPresented: true,
+      ...(resolveAnchor ? { resolveAnchor } : {}),
+      anchorDelayMs: 20,
+      stats: new MediaStats(),
+      onRetainedReleased: released,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    });
+    return { scheduler, acquires, present, released };
+  }
+
+  it("播放开始释放保留帧时同步通知消费方并关闭位图", async () => {
+    vi.useFakeTimers();
+    const h = retainedHarness();
+    const done = h.scheduler.seek(target(1));
+    await vi.advanceTimersByTimeAsync(0);
+    const handle = frame(1 / 30);
+    h.acquires[0]!.resolve(handle);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![2]).toBe(true);
+    expect(h.released).not.toHaveBeenCalled();
+
+    h.scheduler.setPlaying(true);
+    expect(handle.close).toHaveBeenCalledTimes(1);
+    expect(h.released).toHaveBeenCalledTimes(1);
+    expect(await done).toBe(true);
+  });
+
+  it("anchor 补位提前返回也通知释放，避免消费方继续借用已关闭位图", async () => {
+    vi.useFakeTimers();
+    const h = retainedHarness(() => null);
+    const first = h.scheduler.seek(target(1));
+    await vi.advanceTimersByTimeAsync(0);
+    const handle = frame(1 / 30);
+    h.acquires[0]!.resolve(handle);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(h.present.mock.calls[0]![2]).toBe(true);
+
+    const second = h.scheduler.seek(target(3));
+    await vi.advanceTimersByTimeAsync(20);
+    // 没有可用的 anchor：不产生 anchor present，但旧保留帧已经关闭。
+    expect(h.present).toHaveBeenCalledTimes(1);
+    expect(handle.close).toHaveBeenCalledTimes(1);
+    expect(h.released).toHaveBeenCalledTimes(1);
+
+    h.acquires[1]!.resolve(frame(3 / 30));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.present).toHaveBeenCalledTimes(2);
+    expect(h.released).toHaveBeenCalledTimes(1);
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+  });
+});

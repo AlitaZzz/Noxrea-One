@@ -47,11 +47,14 @@ vi.mock("@/features/canvas/timeline/playback-engine", async (importOriginal) => 
 const compositorState = vi.hoisted(() => ({
   calls: [] as string[],
   rendered: [] as { width: number; height: number }[],
+  budgetFits: true,
 }));
 
 vi.mock("@/features/canvas/timeline/compositor/compositor", () => ({
   TimelineCompositor: class {
+    textureCapabilities = null;
     resize() { compositorState.calls.push("resize"); }
+    fitsTextureBudget() { return compositorState.budgetFits; }
     render(descriptor: { width: number; height: number }) {
       compositorState.calls.push("render");
       compositorState.rendered.push({ width: descriptor.width, height: descriptor.height });
@@ -242,6 +245,7 @@ beforeEach(() => {
   rafQueue.length = 0;
   compositorState.calls.length = 0;
   compositorState.rendered.length = 0;
+  compositorState.budgetFits = true;
   engineState.redraw.mockClear();
   useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
   useCanvasStore.setState({ nodes: [] });
@@ -281,6 +285,29 @@ describe("预览 backing 重建后的重绘顺序", () => {
     expect(engineState.redraw).toHaveBeenCalledTimes(1);
     // 重绘使用新画框尺寸，不是旧 backing 尺寸。
     expect(compositorState.rendered.at(-1)).toEqual({ width: 800, height: 450 });
+  });
+
+  it("容量收缩使保留帧超限时跳过重绘，等待精确帧", () => {
+    const canvas = mountEditor();
+    const stage = canvas.parentElement as HTMLElement;
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 880 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 495 });
+    retainedPresent();
+    compositorState.calls.length = 0;
+    compositorState.rendered.length = 0;
+    compositorState.budgetFits = false;
+
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 450 });
+    act(() => {
+      CapturingResizeObserver.instances.at(-1)?.emit();
+      flushRaf();
+    });
+
+    // 旧容量保留帧不得交给合成器；跳过重绘并请求精确帧。
+    expect(compositorState.calls).toEqual(["resize", "redraw"]);
+    expect(compositorState.rendered).toHaveLength(0);
+    expect(engineState.redraw).toHaveBeenCalledTimes(1);
   });
 
   it("全屏等立即重建路径同样先重绘保留帧", () => {

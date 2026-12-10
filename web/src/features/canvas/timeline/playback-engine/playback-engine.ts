@@ -14,10 +14,11 @@ import {
   MediaStats,
   type MediaStatsSnapshot,
 } from "../frame-service/media-stats";
+import { sourceTextureBudgetBytes } from "../frame-service/memory-governor";
 import type { MediaSourceHandle, PrefetchWindow } from "../media-session";
 import { MediaSessionPool } from "../media-session";
 import { AnchorStore } from "../preview/anchor-store";
-import { containRect, visualSamplingSize } from "../preview/frame";
+import { capVisualSamplingSize, containRect, visualSamplingSize } from "../preview/frame";
 import {
   type PreviewLayerTarget,
   PreviewScheduler,
@@ -55,6 +56,13 @@ export interface PlaybackEngineOptions {
   readonly anchorSampling?: boolean;
   /** 预览画布 backing 尺寸；帧按该上限等比解码，避免全分辨率解码后缩小。 */
   readonly getPreviewSize?: () => { readonly width: number; readonly height: number } | null;
+  /** WebGL2 设备纹理能力；Canvas2D / Null 返回 null，不应用纹理预算。 */
+  readonly getTextureCapabilities?: () => { readonly maxTextureSize: number } | null;
+  /**
+   * 编辑器瞬态合成覆盖（检查器实时预览）可能临时引入非 normal 混合图层；
+   * 采样须按混合场景收缩后的容量计算，直到覆盖提交或清除。
+   */
+  readonly getTransientBlendLayer?: () => boolean;
   /**
    * 保留最近一次暂停态帧到下一位图上屏，供预览瞬态变换重绘。
    * sink.present 收到的帧在下次 present 前保持有效；播放/anchor 帧除外。
@@ -97,6 +105,9 @@ export class PlaybackEngine {
   private readonly ownsAnchorStore: boolean;
   private readonly anchorSamplingEnabled: boolean;
   private readonly getPreviewSize: (() => { readonly width: number; readonly height: number } | null) | undefined;
+  private readonly getTextureCapabilities:
+    (() => { readonly maxTextureSize: number } | null) | undefined;
+  private readonly getTransientBlendLayer: (() => boolean) | undefined;
   private readonly anchorCandidates = new Map<string, MediaSourceHandle>();
   private readonly anchorSampled = new Set<string>();
   private readonly anchorAttempts = new Map<string, number>();
@@ -151,6 +162,8 @@ export class PlaybackEngine {
     this.ownsAnchorStore = options.anchorStore === undefined;
     this.anchorSamplingEnabled = options.anchorSampling ?? true;
     this.getPreviewSize = options.getPreviewSize;
+    this.getTextureCapabilities = options.getTextureCapabilities;
+    this.getTransientBlendLayer = options.getTransientBlendLayer;
     this.clock = options.clock ?? new TimelineMasterClock({
       getAudioClock: () => options.getAudioContext() as AudioClockProvider | null,
       now: options.now,
@@ -179,6 +192,9 @@ export class PlaybackEngine {
       schedule: this.schedule,
       cancelSchedule: this.cancelSchedule,
       retainPresented: options.retainPresentedFrames,
+      onRetainedReleased: () => {
+        this.sink.onRetainedReleased?.();
+      },
     });
     this.audio = options.audioScheduler ?? new TimelineAudioScheduler({
       getContext: options.getAudioContext,
@@ -695,7 +711,12 @@ export class PlaybackEngine {
     quality: "scrub" | "exact",
   ): Promise<PreviewTarget | null> {
     const refs = this.document?.visualAt(time) ?? [];
+    const textRefs = this.document?.textAt?.(time) ?? [];
     const preview = this.previewLimits();
+    // 采样先于渲染：混合容量按本目标全部视觉/文本图层与瞬态覆盖计算。
+    const hasBlendLayer = (this.getTransientBlendLayer?.() ?? false)
+      || refs.some((ref) => ref.blendMode !== "normal")
+      || textRefs.some((ref) => ref.blendMode !== "normal");
     const layers: PreviewLayerTarget[] = [];
     for (const ref of refs) {
       let source: MediaSourceHandle | null = null;
@@ -706,7 +727,7 @@ export class PlaybackEngine {
         source = null;
       }
       if (!source) continue;
-      const sample = this.sampleSizeOf(ref, preview);
+      const sample = this.sampleSizeOf(ref, preview, hasBlendLayer);
       layers.push({
         source,
         sourceTime: ref.kind === "image" ? 0 : ref.sourceTime,
@@ -722,7 +743,6 @@ export class PlaybackEngine {
         sampleHeight: sample?.height,
       });
     }
-    const textRefs = this.document?.textAt?.(time) ?? [];
     const textLayers = (await Promise.all(textRefs.map(async (ref): Promise<PreviewTextLayerTarget | null> => {
       const raster = await rasterizeTimelineText({
         text: ref.text,
@@ -770,18 +790,29 @@ export class PlaybackEngine {
   private sampleSizeOf(
     ref: VisualFrameRef,
     preview: { readonly width?: number; readonly height?: number },
+    hasBlendLayer: boolean,
   ): { width: number; height: number } | null {
     const document = this.document;
     if (!document?.width || !document.height || !preview.width || !preview.height) return null;
     const base = containRect(preview.width, preview.height, ref.displayWidth, ref.displayHeight);
     if (base.width <= 0 || base.height <= 0) return null;
-    return visualSamplingSize(
+    const sample = visualSamplingSize(
       base,
       ref.displayWidth,
       ref.displayHeight,
       ref.transform.scaleX,
       ref.transform.scaleY,
     );
+    const capabilities = this.getTextureCapabilities?.();
+    if (!capabilities) return sample;
+    return capVisualSamplingSize(sample, {
+      maxBytes: sourceTextureBudgetBytes({
+        backingWidth: preview.width,
+        backingHeight: preview.height,
+        hasBlendLayer,
+      }),
+      maxEdge: capabilities.maxTextureSize,
+    });
   }
 
   private async ensureSource(
@@ -1114,10 +1145,16 @@ export class PlaybackEngine {
     const document = this.document;
     if (!document) return [];
     const preview = this.previewLimits();
+    const refs = document.visualAt(time);
+    const textRefs = document.textAt?.(time) ?? [];
+    // 预滚样本同样按本时刻全部图层的混合状态与瞬态覆盖计算容量。
+    const hasBlendLayer = (this.getTransientBlendLayer?.() ?? false)
+      || refs.some((ref) => ref.blendMode !== "normal")
+      || textRefs.some((ref) => ref.blendMode !== "normal");
     const handles = new Map<string, MediaSourceHandle>();
     const windows = new Map<string, Map<string, PrefetchWindow>>();
     const samples = new Map<string, { width: number; height: number }>();
-    for (const ref of document.visualAt(time)) {
+    for (const ref of refs) {
       if (ref.kind !== "video") continue;
       const handle = this.sources.get(ref.sourceId);
       if (!handle || handle.kind !== "video") continue;
@@ -1128,7 +1165,7 @@ export class PlaybackEngine {
         before,
       });
       windows.set(handle.id, byTime);
-      const sample = this.sampleSizeOf(ref, preview);
+      const sample = this.sampleSizeOf(ref, preview, hasBlendLayer);
       if (sample) {
         const current = samples.get(handle.id);
         samples.set(handle.id, current

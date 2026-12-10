@@ -48,6 +48,48 @@ export function visualSamplingSize(
   return { width, height };
 }
 
+/** 单层样本上限：源纹理字节容量与设备纹理边长（Canvas2D / 导出不传）。 */
+export interface VisualSamplingLimit {
+  readonly maxBytes: number;
+  readonly maxEdge: number;
+}
+
+/**
+ * 把现行采样尺寸压到单层纹理容量与设备边长以内
+ * （Spec: timeline-preview-texture-budget-cap §2）。
+ * 只缩不放、保持宽高比、宽高至少 1；无需缩小时原样返回。
+ */
+export function capVisualSamplingSize(
+  size: PreviewBackingSize,
+  limit: VisualSamplingLimit,
+): PreviewBackingSize {
+  const width = isPositiveFinite(size.width) ? Math.max(1, Math.floor(size.width)) : 1;
+  const height = isPositiveFinite(size.height) ? Math.max(1, Math.floor(size.height)) : 1;
+  const maxEdge = Number.isFinite(limit.maxEdge)
+    ? Math.max(1, Math.floor(limit.maxEdge))
+    : 0;
+  const maxPixels = Number.isFinite(limit.maxBytes)
+    ? Math.max(1, Math.floor(limit.maxBytes / 4))
+    : 0;
+  const byteScale = maxPixels > 0 && width * height > maxPixels
+    ? Math.sqrt(maxPixels / (width * height))
+    : 1;
+  const edgeScale = maxEdge > 0 ? Math.min(1, maxEdge / width, maxEdge / height) : 1;
+  const scale = Math.min(byteScale, edgeScale);
+  if (!(scale < 1)) return { width, height };
+  let cappedWidth = Math.max(1, Math.floor(width * scale));
+  let cappedHeight = Math.max(1, Math.floor(height * scale));
+  if (maxPixels > 0 && cappedWidth * cappedHeight > maxPixels) {
+    // 短边至少 1 像素可能让极端宽高比在取整后重新超限：按面积反算长边。
+    if (cappedWidth >= cappedHeight) {
+      cappedWidth = Math.max(1, Math.floor(maxPixels / cappedHeight));
+    } else {
+      cappedHeight = Math.max(1, Math.floor(maxPixels / cappedWidth));
+    }
+  }
+  return { width: cappedWidth, height: cappedHeight };
+}
+
 export interface PreviewImageRequest {
   width: number;
   height: number;

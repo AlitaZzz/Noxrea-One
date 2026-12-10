@@ -92,6 +92,12 @@ export interface PreviewSchedulerOptions {
    * 播放帧与 anchor 近似帧不保留（anchor 位图归 AnchorStore 所有）。
    */
   readonly retainPresented?: boolean;
+  /**
+   * 保留帧被关闭时同步通知消费方，使其立即丢弃对帧位图的引用。
+   * 保留帧可能在无新 present 的情况下失效（播放开始、文档替换、anchor
+   * 补位提前返回、coarse 上屏），消费方不能只依赖下一次 present 更新引用。
+   */
+  readonly onRetainedReleased?: () => void;
 }
 
 export const DEFAULT_ANCHOR_DELAY_MS = 20;
@@ -191,6 +197,7 @@ export class PreviewScheduler {
   private readonly now: () => number;
   private readonly stats: MediaStats | undefined;
   private readonly retainPresented: boolean;
+  private readonly onRetainedReleased: (() => void) | undefined;
   /** 已上屏且仍有效的帧；仅 retainPresented 时保留，下一次上屏/播放/失效时关闭。 */
   private retained: {
     readonly frames: readonly (MediaFrameHandle | null)[];
@@ -226,6 +233,7 @@ export class PreviewScheduler {
     this.now = options.now ?? Date.now;
     this.stats = options.stats;
     this.retainPresented = options.retainPresented ?? false;
+    this.onRetainedReleased = options.onRetainedReleased;
   }
 
   get currentSessionId(): number {
@@ -510,6 +518,8 @@ export class PreviewScheduler {
     if (!retained) return;
     this.retained = null;
     for (const frame of retained.frames) frame?.close();
+    // 关闭后同步通知，避免消费方在下一次 present 前继续借用已失效位图。
+    this.onRetainedReleased?.();
   }
 
   /**

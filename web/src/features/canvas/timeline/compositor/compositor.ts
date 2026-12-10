@@ -3,6 +3,7 @@
  * backing 由 `previewBackingSize` 按 DPR/长边/像素预算计算，render 不再重建 backing。
  */
 import type { MediaStats } from "../frame-service/media-stats";
+import { sourceTextureBudgetBytes } from "../frame-service/memory-governor";
 import { previewBackingSize } from "../preview/frame";
 import { Canvas2DBackend } from "./backends/canvas2d-backend";
 import { NullBackend } from "./backends/null-backend";
@@ -34,6 +35,35 @@ export class TimelineCompositor {
 
   get kind(): CompositorBackendKind {
     return this.backend.kind;
+  }
+
+  /** WebGL2 设备纹理边长上限；Canvas2D / Null 无纹理契约，返回 null。 */
+  get textureCapabilities(): { readonly maxTextureSize: number } | null {
+    return this.backend.textureCapabilities ?? null;
+  }
+
+  /**
+   * 上屏前纹理预算校验（Spec: timeline-preview-texture-budget-cap §1.6）：
+   * 按 descriptor 的混合状态与画布 backing 计算当前容量，校验每一层位图。
+   * Canvas2D / Null 恒为 true。
+   */
+  fitsTextureBudget(descriptor: RenderDescriptor): boolean {
+    const capabilities = this.backend.textureCapabilities;
+    if (!capabilities) return true;
+    const maxBytes = sourceTextureBudgetBytes({
+      backingWidth: this.canvas.width,
+      backingHeight: this.canvas.height,
+      hasBlendLayer: descriptor.layers.some((layer) => layer.blendMode !== "normal"),
+    });
+    return descriptor.layers.every((layer) => {
+      const width = layer.bitmap.width;
+      const height = layer.bitmap.height;
+      if (!(width > 0) || !(height > 0)) return false;
+      if (width * height * 4 > maxBytes) return false;
+      // 文本沿用现有栅格化上限；设备边长约束只作用于按预算采样的视觉层。
+      if (layer.kind === "text") return true;
+      return width <= capabilities.maxTextureSize && height <= capabilities.maxTextureSize;
+    });
   }
 
   render(descriptor: RenderDescriptor, force = false): RenderStats {

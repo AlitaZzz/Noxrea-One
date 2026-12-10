@@ -951,12 +951,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     setPreviewCursor(point ? previewCursorAt(point) : "");
   }, [previewCursorAt, setPreviewCursor]);
 
-  /** 用最近一次保留帧按当前瞬态变换重绘；无保留帧时由调用方决定是否请求重绘。 */
+  /**
+   * 用最近一次保留帧按当前瞬态变换重绘。
+   * 上屏前按目标 descriptor 校验纹理预算，超限帧不交付合成器；返回是否实际渲染。
+   */
   const renderPreviewFrames = useCallback((
     frames: readonly (PresentedFrame | null)[],
     target: PreviewTarget,
-  ) => {
-    if (!visibleRef.current) return;
+  ): boolean => {
+    if (!visibleRef.current) return false;
     const editingClipId = inlineTextClipIdRef.current;
     const renderTarget = editingClipId !== null
       && target.textLayers?.some((layer) => layer.clipId === editingClipId)
@@ -965,7 +968,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           textLayers: target.textLayers.filter((layer) => layer.clipId !== editingClipId),
         }
       : target;
-    compositorRef.current?.render(buildPreviewDescriptor({
+    const compositor = compositorRef.current;
+    if (!compositor) return false;
+    const descriptor = buildPreviewDescriptor({
       frames,
       target: renderTarget,
       width: frameSizeRef.current.width,
@@ -973,16 +978,20 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       documentWidth: latestDraftRef.current.width,
       revision: descriptorRevisionRef.current,
       overrides: previewOverridesRef.current,
-    }));
+    });
+    if (!compositor.fitsTextureBudget(descriptor)) {
+      // 混合开关 / backing 变化后的旧容量帧不得上屏；丢弃引用并等待新帧。
+      retainedPreviewFramesRef.current = null;
+      return false;
+    }
+    compositor.render(descriptor);
+    return true;
   }, []);
 
   const refreshTransientPreview = useCallback((allowRedraw: boolean) => {
     const retained = retainedPreviewFramesRef.current;
-    if (retained) {
-      renderPreviewFrames(retained.frames, retained.target);
-      return;
-    }
-    // 手势期间禁止 seek；仅检查器在缺少保留帧时请求一次当前帧重建。
+    if (retained && renderPreviewFrames(retained.frames, retained.target)) return;
+    // 手势期间禁止 seek；仅检查器在缺少保留帧或保留帧超限时请求一次当前帧重建。
     if (allowRedraw && !previewGestureRef.current) controllerRef.current?.redraw();
   }, [renderPreviewFrames]);
 
@@ -1591,10 +1600,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     compositorRef.current = new TimelineCompositor(canvas, stats);
     const sink: PlaybackEngineSink = {
       present(frames, target, retained) {
-        // 只有调度器明确保留的暂停态帧才能在回调返回后继续借用；
+        // 只有调度器明确保留且通过上屏校验的暂停态帧才能在回调返回后继续借用；
         // anchor/播放帧不保留，避免读取已关闭或归 AnchorStore 所有的位图。
-        retainedPreviewFramesRef.current = retained ? { frames, target } : null;
-        renderPreviewFrames(frames, target);
+        const rendered = renderPreviewFrames(frames, target);
+        retainedPreviewFramesRef.current = rendered && retained ? { frames, target } : null;
+      },
+      onRetainedReleased() {
+        // 调度器可在没有新 present 的情况下关闭保留帧（播放开始、文档替换、
+        // anchor 补位提前返回）；继续借用会让合成器读取已关闭位图。
+        retainedPreviewFramesRef.current = null;
       },
       setPlayhead(time) {
         // 裁剪预览的 seek 只为取出边缘帧，播放头时间与 DOM 均保持不动。
@@ -1628,6 +1642,16 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         frameSizeRef.current.height,
         frameSizeRef.current.dpr,
       ),
+      // 采样端只消费设备边长数值；Canvas2D / Null 返回 null，不应用纹理预算。
+      getTextureCapabilities: () => compositorRef.current?.textureCapabilities ?? null,
+      getTransientBlendLayer: () => {
+        const overrides = previewOverridesRef.current;
+        if (!overrides) return false;
+        for (const override of overrides.values()) {
+          if (override.blendMode !== "normal") return true;
+        }
+        return false;
+      },
       retainPresentedFrames: true,
     });
     controllerRef.current = engine;

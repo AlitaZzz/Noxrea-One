@@ -92,7 +92,7 @@
 7. WebGL2 与 Canvas2D 必须使用同一几何语义；Canvas2D 的 descriptor→backing 映射必须按 `backing/descriptor` 比例，而不是假定 descriptor 等于 CSS 尺寸后只应用 DPR（预览缩放与 backing 预算接入后两者可能不同）。
 8. 不透明度沿用既有预乘 alpha 契约：WebGL2 `vec4(texel.rgb * opacity, texel.a * opacity)` 与 `ONE, ONE_MINUS_SRC_ALPHA`；Canvas2D `globalAlpha`。不得对已预乘位图再次预乘；任一 `opacity < 1` 或位图含 alpha 时 backend 必须启用混合。
 9. 全屏黑底、画布背景清屏、隐藏轨、音频事件投影、播放时钟与合成时长规则不变。
-10. 帧解码尺寸按基础矩形乘以 `max(1, scaleX, scaleY)`（或变换后四边形的覆盖尺寸）选择，保持源宽高比，并受源分辨率与 backing 像素预算约束；图片预览的 `?w=` 档位同样按该采样宽度选择（不放大超过源宽）。手势期间保持当前解码尺寸与档位，不得因缩放连续变化反复切换或重建会话；提交后可在不 seek、不重启音频的前提下按新尺寸取帧或换档。
+10. 帧解码尺寸按基础矩形乘以 `max(1, scaleX, scaleY)`（或变换后四边形的覆盖尺寸）选择，保持源宽高比，并受源分辨率与 backing 像素预算约束；图片预览的 `?w=` 档位同样按该采样宽度选择（不放大超过源宽）。手势期间保持当前解码尺寸与档位，不得因缩放连续变化反复切换或重建会话；提交后可在不 seek、不重启音频的前提下按新尺寸取帧或换档。预览单层纹理字节上限、混合场景动态容量与设备 `MAX_TEXTURE_SIZE` 约束以 `timeline-preview-texture-budget-cap.md` 为权威，本条只保留采样几何规则。
 
 ### 3. 预览选择与命中
 
