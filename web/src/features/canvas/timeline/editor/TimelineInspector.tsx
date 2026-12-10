@@ -1,6 +1,6 @@
 /**
- * 时间线检查器：选中片段时按对象类型提供「文本 / 变换 / 混合 / 变速 / 音频 / 信息」页签；
- * 选中轨道时提供单一「轨道」页签。页签栏固定 40px，内容区独立滚动。
+ * 时间线检查器：多选显示摘要，单选片段按对象类型提供「文本 / 变换 / 混合 / 变速 / 音频 / 信息」页签；
+ * 无片段选区（含仅选中轨道）显示空态。页签栏固定 40px，内容区独立滚动。
  * 所有提交由父级写入一步本地历史；播放/导出期间片段属性只读。
  */
 "use client";
@@ -9,13 +9,10 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 
 import {
-  ArrowUpOutlined,
   BlendOutlined,
-  DownOutlined,
   ExpandOutlined,
   FontSizeOutlined,
   InfoCircleOutlined,
-  PartitionOutlined,
   SettingOutlined,
   SpeedOutlined,
   SwapOutlined,
@@ -25,7 +22,6 @@ import {
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -90,15 +86,8 @@ const VISUAL_READONLY_HINT_KEYS: Record<Exclude<TimelineVisualEditingState, "ena
 export interface TimelineInspectorProps {
   data: TimelineNodeData;
   selection: readonly TimelineClipRef[];
-  selectedTrackId: string | null;
   /** 音量线拖动预览：检查器片段滑杆只显示该值，不反向提交 */
   volumePreviewStore: ClipVolumePreviewStore;
-  onSetTrackName: (trackId: string, name: string) => void;
-  onSetTrackVolume: (trackId: string, volume: number) => void;
-  onSetTrackMuted: (trackId: string, muted: boolean) => void;
-  onMoveTrack: (trackId: string, direction: -1 | 1) => void;
-  /** 删除文本轨；确认与撤销由父级管理 */
-  onRemoveTrack: (trackId: string) => void;
   onSetClipVolume: (trackId: string, clipId: string, volume: number) => void;
   onSetClipMuted: (trackId: string, clipId: string, muted: boolean) => void;
   /** 预览就地编辑发布的选区；与选中文本片段不匹配时忽略 */
@@ -228,41 +217,7 @@ function hasVisualProperties(
   return "transform" in clip;
 }
 
-function TrackNameEditor({
-  trackId,
-  name,
-  label,
-  onCommit,
-}: {
-  trackId: string;
-  name: string;
-  label: string;
-  onCommit: (value: string) => void;
-}) {
-  const [draft, setDraft] = useState(name);
-  const [syncedFrom, setSyncedFrom] = useState({ trackId, name });
-  if (syncedFrom.trackId !== trackId || syncedFrom.name !== name) {
-    setSyncedFrom({ trackId, name });
-    setDraft(name);
-  }
-  return (
-    <Input
-      aria-label={label}
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        if (draft !== name) onCommit(draft);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-      }}
-      className="h-8"
-      maxLength={40}
-    />
-  );
-}
-
-type InspectorKind = "video" | "image" | "audio" | "text" | "track";
+type InspectorKind = "video" | "image" | "audio" | "text";
 
 type InspectorTabId =
   | "text"
@@ -270,8 +225,7 @@ type InspectorTabId =
   | "blending"
   | "speed"
   | "audio"
-  | "info"
-  | "track";
+  | "info";
 
 const TAB_ORDER: Record<InspectorKind, readonly InspectorTabId[]> = {
   video: ["transform", "blending", "speed", "audio", "info"],
@@ -279,7 +233,6 @@ const TAB_ORDER: Record<InspectorKind, readonly InspectorTabId[]> = {
   audio: ["speed", "audio", "info"],
   // 文本片段页签顺序按文本轨 Spec：文本 / 变换 / 混合
   text: ["text", "transform", "blending"],
-  track: ["track"],
 };
 
 const DEFAULT_TABS: Record<InspectorKind, InspectorTabId> = {
@@ -287,7 +240,6 @@ const DEFAULT_TABS: Record<InspectorKind, InspectorTabId> = {
   image: "transform",
   audio: "audio",
   text: "text",
-  track: "track",
 };
 
 const TAB_LABEL_KEYS: Record<InspectorTabId, string> = {
@@ -297,7 +249,6 @@ const TAB_LABEL_KEYS: Record<InspectorTabId, string> = {
   speed: "timeline.inspector.retime",
   audio: "timeline.inspector.audio",
   info: "timeline.inspector.info",
-  track: "timeline.inspector.track",
 };
 
 const TAB_ICONS: Record<InspectorTabId, ReactNode> = {
@@ -307,10 +258,9 @@ const TAB_ICONS: Record<InspectorTabId, ReactNode> = {
   speed: <SpeedOutlined className="size-4" />,
   audio: <WaveIcon className="size-4" />,
   info: <InfoCircleOutlined className="size-4" />,
-  track: <PartitionOutlined className="size-4" />,
 };
 
-/** 展开状态按页签记忆，切换片段/轨道时保持；关闭重开编辑器恢复这里的默认值。 */
+/** 展开状态按页签记忆，切换片段时保持；关闭重开编辑器恢复这里的默认值。 */
 const DEFAULT_OPEN_SECTIONS: Record<InspectorTabId, string[]> = {
   text: [...TIMELINE_TEXT_DEFAULT_OPEN_GROUPS],
   transform: [],
@@ -318,7 +268,6 @@ const DEFAULT_OPEN_SECTIONS: Record<InspectorTabId, string[]> = {
   speed: [],
   audio: ["volume", "sourceAudio"],
   info: [],
-  track: ["track", "layerOrder", "dangerZone"],
 };
 
 interface InspectorSectionDescriptor {
@@ -521,7 +470,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
   const { t } = useTranslation();
   const { data, selection } = props;
   const [activeTabs, setActiveTabs] = useState<Record<InspectorKind, InspectorTabId>>(DEFAULT_TABS);
-  // 分区展开状态按页签记忆，切换片段/轨道时保持；只存 React 状态。
+  // 分区展开状态按页签记忆，切换片段时保持；只存 React 状态。
   const [openSections, setOpenSections] = useState<Record<InspectorTabId, string[]>>(
     () => ({ ...DEFAULT_OPEN_SECTIONS }),
   );
@@ -561,19 +510,6 @@ export function TimelineInspector(props: TimelineInspectorProps) {
     && "sourceAudioEnabled" in clip
     && clip.sourceAudioEnabled === false;
 
-  const track: TimelineTrack | undefined = clipTrack
-    ?? data.tracks.find((candidate) => candidate.id === props.selectedTrackId);
-  // 显式角色字段标识主轨；它固定在底部且不参与排序。
-  // 覆盖层顺序由视频覆盖轨与文本轨共同组成，两层都参与排序。
-  const isPrimaryTrack = track?.kind === "video" && track.role === "primary";
-  const overlayTracks = data.tracks.filter(
-    (candidate) => candidate.kind !== "audio"
-      && !(candidate.kind === "video" && candidate.role === "primary"),
-  );
-  const overlayIndex = track && track.kind !== "audio" && !isPrimaryTrack
-    ? overlayTracks.findIndex((candidate) => candidate.id === track.id)
-    : -1;
-
   const selectTab = (kind: InspectorKind, tab: InspectorTabId): void => {
     setActiveTabs((previous) => (
       previous[kind] === tab ? previous : { ...previous, [kind]: tab }
@@ -603,132 +539,6 @@ export function TimelineInspector(props: TimelineInspectorProps) {
   }
 
   if (!clip || !clipTrack) {
-    if (track) {
-      const trackSections: InspectorSectionDescriptor[] = [
-        {
-          id: "track",
-          title: t("timeline.inspector.track"),
-          content: (
-            <>
-              <div className="flex flex-col gap-2">
-                <span className="text-xs text-muted-foreground">
-                  {t("timeline.inspector.trackName")}
-                </span>
-                <TrackNameEditor
-                  key={track.id}
-                  trackId={track.id}
-                  name={track.name ?? ""}
-                  label={t("timeline.inspector.trackName")}
-                  onCommit={(value) => props.onSetTrackName(track.id, value)}
-                />
-              </div>
-              {/* 文本轨没有音量与静音字段 */}
-              {track.kind !== "text" && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-muted-foreground">
-                      {t("timeline.inspector.volume")}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-pressed={track.muted}
-                      aria-label={t("timeline.inspector.mute")}
-                      onClick={() => props.onSetTrackMuted(track.id, !track.muted)}
-                    >
-                      {track.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
-                    </Button>
-                  </div>
-                  <VolumeSlider
-                    value={Math.round(track.volume * 100)}
-                    min={0}
-                    max={100}
-                    step={1}
-                    label={t("timeline.inspector.trackVolume")}
-                    format={(value) => `${Math.round(value)}%`}
-                    onCommit={(value) => props.onSetTrackVolume(track.id, value / 100)}
-                  />
-                </div>
-              )}
-              {isPrimaryTrack && (
-                <p className="text-xs text-muted-foreground">
-                  {t("timeline.inspector.primaryTrackHint")}
-                </p>
-              )}
-            </>
-          ),
-        },
-      ];
-      if (overlayIndex >= 0) {
-        trackSections.push({
-          id: "layerOrder",
-          title: t("timeline.inspector.layerOrder"),
-          content: (
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="flex-1"
-                disabled={overlayIndex >= overlayTracks.length - 1}
-                onClick={() => props.onMoveTrack(track.id, 1)}
-              >
-                <ArrowUpOutlined />
-                {t("timeline.inspector.moveUp")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="flex-1"
-                disabled={overlayIndex <= 0}
-                onClick={() => props.onMoveTrack(track.id, -1)}
-              >
-                <DownOutlined />
-                {t("timeline.inspector.moveDown")}
-              </Button>
-            </div>
-          ),
-        });
-      }
-      if (track.kind === "text") {
-        trackSections.push({
-          id: "dangerZone",
-          title: t("timeline.inspector.dangerZone"),
-          content: (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-full text-destructive"
-              onClick={() => props.onRemoveTrack(track.id)}
-            >
-              {t("timeline.inspector.deleteTrack")}
-            </Button>
-          ),
-        });
-      }
-      return (
-        <InspectorShell>
-          <InspectorTabs
-            key={track.id}
-            tabs={TAB_ORDER.track}
-            activeTab={activeTabs.track}
-            onTabChange={(tab) => selectTab("track", tab)}
-            renderTab={() => (
-              <InspectorSections
-                tab="track"
-                sections={trackSections}
-                openSections={openSections}
-                onOpenSectionsChange={setOpenSectionsFor}
-              />
-            )}
-          />
-        </InspectorShell>
-      );
-    }
-
     return (
       <InspectorShell centered>
         <SettingOutlined className="size-10 text-muted-foreground/60" />
@@ -972,8 +782,6 @@ export function TimelineInspector(props: TimelineInspectorProps) {
             fps={data.fps}
           />
         );
-      case "track":
-        return null;
     }
   };
 

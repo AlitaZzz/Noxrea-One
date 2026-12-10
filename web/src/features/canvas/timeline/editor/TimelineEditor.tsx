@@ -27,7 +27,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
-import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -114,9 +113,7 @@ import {
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
-  moveOverlayTrack,
   removeSource,
-  removeTextTrack,
   restoreClipSourceAudio,
   setClipMuted,
   setClipRetime,
@@ -129,8 +126,6 @@ import {
   setTimelinePreset,
   setTrackHidden,
   setTrackMuted,
-  setTrackName,
-  setTrackVolume,
   setVisualClipProperties,
   sourceAudioCommand,
   splitClip,
@@ -285,7 +280,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [uploading, setUploading] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmSourceRemoval, setConfirmSourceRemoval] = useState<string | null>(null);
-  const [confirmRemoveTrack, setConfirmRemoveTrack] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportSupport, setExportSupport] = useState<{
@@ -2166,8 +2160,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const shortcutsBlocked = exporting
         || dragSessionActiveRef.current
         || confirmDiscard
-        || confirmSourceRemoval
-        || confirmRemoveTrack;
+        || confirmSourceRemoval;
       if (shortcutsBlocked) {
         if (shouldSuppressTimelineSelectAll(event)) event.preventDefault();
         return;
@@ -2302,7 +2295,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     beginInlineTextEdit,
     cancelPreviewGesture,
     confirmDiscard,
-    confirmRemoveTrack,
     confirmSourceRemoval,
     cutSelected,
     deleteSelected,
@@ -2423,18 +2415,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     failedSourceIdsRef.current = nextFailed;
     setFailedSourceIds(nextFailed);
   }, [confirmSourceRemoval, draft, getDraftData]);
-
-  /** 删除文本轨：确认后一步历史，清空指向该轨的选区。 */
-  const handleRemoveTrackConfirmed = useCallback(() => {
-    const trackId = confirmRemoveTrack;
-    setConfirmRemoveTrack(null);
-    if (!trackId) return;
-    const result = applyEdit((current) => removeTextTrack(current, trackId));
-    if (!result.ok) return;
-    disposeTimelineTextRasters();
-    setSelection([]);
-    setSelectedTrackId(null);
-  }, [applyEdit, confirmRemoveTrack]);
 
   const addProbedSource = useCallback(
     (
@@ -3240,7 +3220,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   <TimelineInspector
                     data={draft.data}
                     selection={activeSelection}
-                    selectedTrackId={activeSelectedTrackId}
                     volumePreviewStore={volumePreviewStore}
                     visualEditing={visualEditingState}
                     onPreviewVisual={previewVisualProperties}
@@ -3248,15 +3227,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     onCancelVisual={cancelVisualPreview}
                     getSourceAudioCommand={getSourceAudioCommand}
                     onSourceAudio={handleSourceAudio}
-                    onSetTrackName={(trackId, name) =>
-                      applyEdit((current) => setTrackName(current, trackId, name))}
-                    onSetTrackVolume={(trackId, volume) =>
-                      applyEdit((current) => setTrackVolume(current, trackId, volume))}
-                    onSetTrackMuted={(trackId, muted) =>
-                      applyEdit((current) => setTrackMuted(current, trackId, muted))}
-                    onMoveTrack={(trackId, direction) =>
-                      applyEdit((current) => moveOverlayTrack(current, trackId, direction))}
-                    onRemoveTrack={setConfirmRemoveTrack}
                     onSetClipVolume={(trackId, clipId, volume) =>
                       applyEdit((current) => setClipVolume(current, trackId, clipId, volume))}
                     onSetClipMuted={(trackId, clipId, muted) =>
@@ -3426,17 +3396,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           confirmVariant="destructive"
           onOk={handleRemoveSourceConfirmed}
           onCancel={() => setConfirmSourceRemoval(null)}
-        />
-        <DestructiveConfirmModal
-          open={confirmRemoveTrack !== null}
-          title={t("timeline.inspector.deleteTrackTitle")}
-          description={t("timeline.inspector.deleteTrackContent")}
-          confirmText={t("timeline.inspector.deleteTrack")}
-          onConfirm={() => {
-            handleRemoveTrackConfirmed();
-            return true;
-          }}
-          onCancel={() => setConfirmRemoveTrack(null)}
         />
       </DialogContent>
     </Dialog>

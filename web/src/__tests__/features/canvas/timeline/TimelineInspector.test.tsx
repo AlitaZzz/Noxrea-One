@@ -124,7 +124,6 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
   return {
     data,
     selection: [],
-    selectedTrackId: data.tracks[0].id,
     volumePreviewStore: {
       get: () => null,
       set: () => undefined,
@@ -136,11 +135,6 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     onPreviewVisual: vi.fn(),
     onCommitVisual: vi.fn(),
     onCancelVisual: vi.fn(),
-    onSetTrackName: vi.fn(),
-    onSetTrackVolume: vi.fn(),
-    onSetTrackMuted: vi.fn(),
-    onMoveTrack: vi.fn(),
-    onRemoveTrack: vi.fn(),
     onSetClipVolume: vi.fn(),
     onSetClipMuted: vi.fn(),
     textSelection: null,
@@ -189,19 +183,17 @@ function firePointer(
 }
 
 describe("TimelineInspector 布局与可访问性", () => {
-  it("默认展开且无折叠按钮，轨道名输入框有可访问名称，且不再包含分割/删除入口", () => {
+  it("无片段选区时只显示空态，不渲染轨道属性", () => {
     const data = createEmptyTimelineData();
-    const { container } = renderInspector({ data, selectedTrackId: data.tracks[0].id });
+    const { container } = renderInspector({ data });
 
-    const input = screen.getByRole("textbox", { name: "轨道名称" });
-    expect((input as HTMLInputElement).value).toBe(data.tracks[0].name ?? "");
-    expect(input).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /展开|收起/ })).toBeNull();
-    expect(container.querySelector('[data-slot="collapsible"]')).toBeNull();
-    expect(screen.queryByRole("button", { name: "分割" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "删除片段" })).toBeNull();
+    expect(screen.getByText("暂无选中项")).toBeTruthy();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "轨道名称" })).toBeNull();
+    expect(screen.queryByText("图层顺序")).toBeNull();
+    expect(screen.queryByText("危险操作")).toBeNull();
+    expect(container.querySelector('[data-slot="accordion"]')).toBeNull();
   });
-
 });
 
 describe("TimelineInspector 页签结构与记忆", () => {
@@ -227,7 +219,6 @@ describe("TimelineInspector 页签结构与记忆", () => {
     const { rerenderInspector } = renderInspector({
       data,
       selection: [{ trackId: vTrack.id, clipId: "v1" }],
-      selectedTrackId: vTrack.id,
     });
 
     expect(tabNames()).toEqual(["变换", "混合", "变速", "音频", "信息"]);
@@ -239,14 +230,13 @@ describe("TimelineInspector 页签结构与记忆", () => {
 
     rerenderInspector({
       selection: [{ trackId: "t-audio", clipId: "a1" }],
-      selectedTrackId: "t-audio",
     });
     expect(tabNames()).toEqual(["变速", "音频", "信息"]);
     expect(screen.getByRole("tab", { name: "音频" })).toHaveAttribute("aria-selected", "true");
 
-    rerenderInspector({ selection: [], selectedTrackId: vTrack.id });
-    expect(tabNames()).toEqual(["轨道"]);
-    expect(screen.getByRole("tab", { name: "轨道" })).toHaveAttribute("aria-selected", "true");
+    rerenderInspector({ selection: [] });
+    expect(screen.getByText("暂无选中项")).toBeTruthy();
+    expect(screen.queryByRole("tab")).toBeNull();
   });
 
   it("页签为垂直 tablist，方向键切换并保留 active 状态", async () => {
@@ -254,7 +244,6 @@ describe("TimelineInspector 页签结构与记忆", () => {
     renderInspector({
       data,
       selection: [{ trackId: vTrack.id, clipId: "v1" }],
-      selectedTrackId: vTrack.id,
     });
 
     expect(screen.getByRole("tablist", { name: "属性页签" }))
@@ -277,7 +266,6 @@ describe("TimelineInspector 页签结构与记忆", () => {
     renderInspector({
       data,
       selection: [{ trackId: vTrack.id, clipId: "v1" }],
-      selectedTrackId: vTrack.id,
     });
 
     fireEvent.pointerMove(screen.getByRole("tab", { name: "音频" }), { pointerType: "mouse" });
@@ -286,11 +274,10 @@ describe("TimelineInspector 页签结构与记忆", () => {
   });
 
   it("按片段类型记忆最近页签，关闭重开恢复默认", () => {
-    const { data, vTrack, aTrack } = tabbedFixture();
+    const { data, vTrack } = tabbedFixture();
     const { rerenderInspector, unmount } = renderInspector({
       data,
       selection: [{ trackId: vTrack.id, clipId: "v1" }],
-      selectedTrackId: vTrack.id,
     });
 
     openTab("音频");
@@ -302,14 +289,14 @@ describe("TimelineInspector 页签结构与记忆", () => {
     rerenderInspector({ selection: [{ trackId: vTrack.id, clipId: "v1" }] });
     expect(screen.getByRole("tab", { name: "音频" })).toHaveAttribute("aria-selected", "true");
 
-    rerenderInspector({ selection: [], selectedTrackId: aTrack.id });
-    expect(screen.getByRole("tab", { name: "轨道" })).toHaveAttribute("aria-selected", "true");
+    rerenderInspector({ selection: [] });
+    expect(screen.getByText("暂无选中项")).toBeTruthy();
+    expect(screen.queryByRole("tab")).toBeNull();
 
     unmount();
     renderInspector({
       data,
       selection: [{ trackId: vTrack.id, clipId: "v1" }],
-      selectedTrackId: vTrack.id,
     });
     expect(screen.getByRole("tab", { name: "变换" })).toHaveAttribute("aria-selected", "true");
   });
@@ -319,7 +306,6 @@ describe("TimelineInspector 页签结构与记忆", () => {
     const { rerenderInspector } = renderInspector({
       data,
       selection: [],
-      selectedTrackId: null,
     });
     expect(screen.getByText("暂无选中项")).toBeTruthy();
     expect(screen.queryByRole("tab")).toBeNull();
@@ -329,7 +315,6 @@ describe("TimelineInspector 页签结构与记忆", () => {
         { trackId: vTrack.id, clipId: "v1" },
         { trackId: vTrack.id, clipId: "i1" },
       ],
-      selectedTrackId: vTrack.id,
     });
     expect(screen.getByText("已选择 2 个片段")).toBeTruthy();
     expect(screen.queryByRole("tab")).toBeNull();
@@ -337,7 +322,7 @@ describe("TimelineInspector 页签结构与记忆", () => {
 });
 
 describe("TimelineInspector 音量控件（共享 Slider）", () => {
-  it("片段音量使用 dB 滑杆（-60–20，0.1 dB 步进），轨道音量保持百分比", () => {
+  it("片段音量使用 dB 滑杆（-60–20，0.1 dB 步进），空选区不渲染音量控件", () => {
     const source = videoSource();
     const track = videoTrack([
       { id: "c1", sourceId: source.id, start: 0, in: 0, out: 2, volume: 0.6 },
@@ -345,7 +330,6 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     const { rerenderInspector } = renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "c1" }],
-      selectedTrackId: track.id,
     });
     openTab("音频");
 
@@ -353,10 +337,10 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     expect(screen.getByText("0.6 dB")).toBeTruthy();
     expect(document.querySelectorAll('[data-slot="slider"]')).toHaveLength(1);
 
-    rerenderInspector({ selection: [], selectedTrackId: track.id });
-    expect(screen.getByRole("slider", { name: "轨道音量" })).toHaveAttribute("aria-valuenow", "100");
-    expect(screen.getByText("100%")).toBeTruthy();
-    expect(document.querySelectorAll('[data-slot="slider"]')).toHaveLength(1);
+    rerenderInspector({ selection: [] });
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(screen.queryByText("100%")).toBeNull();
+    expect(document.querySelectorAll('[data-slot="slider"]')).toHaveLength(0);
   });
 
   it("拖动中不提交历史，交互结束时按 0.1 dB 提交一次", () => {
@@ -368,7 +352,6 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "c1" }],
-      selectedTrackId: track.id,
       onSetClipVolume,
     });
     openTab("音频");
@@ -388,7 +371,6 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     const { rerenderInspector } = renderInspector({
       data,
       selection: [{ trackId: track.id, clipId: "c1" }],
-      selectedTrackId: track.id,
     });
     openTab("音频");
 
@@ -413,7 +395,6 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     const { rerenderInspector } = renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "c1" }],
-      selectedTrackId: track.id,
       onSetClipVolume,
     });
     openTab("音频");
@@ -445,7 +426,6 @@ describe("TimelineInspector 音量控件（共享 Slider）", () => {
     renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "i1" }],
-      selectedTrackId: track.id,
       onSetClipVolume,
     });
 
@@ -466,7 +446,6 @@ describe("TimelineInspector 原声分离/恢复入口", () => {
     const view = renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: clip.id }],
-      selectedTrackId: track.id,
       getSourceAudioCommand: () => command,
       onSourceAudio,
     });
@@ -554,7 +533,6 @@ describe("TimelineInspector 原声分离/恢复入口", () => {
     renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "a1" }],
-      selectedTrackId: track.id,
       getSourceAudioCommand,
     });
     openTab("信息");
@@ -594,7 +572,6 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     const view = renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "c1" }],
-      selectedTrackId: track.id,
       onPreviewVisual,
       onCommitVisual,
       onCancelVisual,
@@ -841,7 +818,7 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     expect(screen.getByRole("button", { name: "等比缩放联动" }))
       .toHaveAttribute("aria-pressed", "false");
 
-    rerenderInspector({ selection: [], selectedTrackId: track.id });
+    rerenderInspector({ selection: [] });
     rerenderInspector({ selection: [{ trackId: track.id, clipId: "c1" }] });
     expect(screen.getByRole("button", { name: "等比缩放联动" }))
       .toHaveAttribute("aria-pressed", "false");
@@ -1050,13 +1027,13 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
   });
 
   it("选区变化取消未提交草稿且不提交", () => {
-    const { track, rerenderInspector, onCommitVisual, onCancelVisual } = visualSetup();
+    const { rerenderInspector, onCommitVisual, onCancelVisual } = visualSetup();
     const positionX = screen.getByRole("spinbutton", { name: "位置 X" }) as HTMLInputElement;
 
     fireEvent.change(positionX, { target: { value: "20" } });
     expect(onCancelVisual).not.toHaveBeenCalled();
 
-    rerenderInspector({ selection: [], selectedTrackId: track.id });
+    rerenderInspector({ selection: [] });
     expect(onCancelVisual).toHaveBeenCalled();
     expect(onCommitVisual).not.toHaveBeenCalled();
   });
@@ -1084,7 +1061,6 @@ describe("TimelineInspector 变速页（canvas-timeline-clip-speed）", () => {
     const view = renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "c1" }],
-      selectedTrackId: track.id,
       visualEditing,
       onSetClipRetime,
     });
@@ -1137,7 +1113,6 @@ describe("TimelineInspector 变速页（canvas-timeline-clip-speed）", () => {
     renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "a1" }],
-      selectedTrackId: track.id,
       onSetClipRetime,
     });
     openTab("变速");
@@ -1208,7 +1183,6 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
     renderInspector({
       data,
       selection: [{ trackId: track.id, clipId: "c2" }],
-      selectedTrackId: track.id,
     });
     openTab("信息");
 
@@ -1229,7 +1203,6 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
     renderInspector({
       data: timelineData([source], [track]),
       selection: [{ trackId: track.id, clipId: "c1" }],
-      selectedTrackId: track.id,
     });
     openTab("信息");
 
@@ -1250,7 +1223,6 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
     const { rerenderInspector } = renderInspector({
       data: timelineData([source], [videoTrack(clips, trackId)]),
       selection: [{ trackId, clipId: "c2" }],
-      selectedTrackId: trackId,
     });
     openTab("信息");
     expect(screen.getByText("开始").parentElement).toHaveTextContent("00:02:00");
@@ -1262,7 +1234,6 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
         { ...clips[0], start: 2 },
       ], trackId)]),
       selection: [{ trackId, clipId: "c2" }],
-      selectedTrackId: trackId,
     });
     expect(screen.getByText("开始").parentElement).toHaveTextContent("00:00:00");
     expect(screen.getByText("时长").parentElement).toHaveTextContent("00:03:00");
@@ -1277,7 +1248,6 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
     renderInspector({
       data,
       selection: [{ trackId: track.id, clipId: "a1" }],
-      selectedTrackId: track.id,
     });
     openTab("信息");
 
@@ -1294,7 +1264,6 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
     renderInspector({
       data,
       selection: [{ trackId: track.id, clipId: "i1" }],
-      selectedTrackId: track.id,
     });
     openTab("信息");
 
@@ -1318,7 +1287,6 @@ describe("TimelineInspector 文本盒宽", () => {
     const view = renderInspector({
       data: timelineData([], [track]),
       selection: [{ trackId: track.id, clipId: clip.id }],
-      selectedTrackId: track.id,
       onSetTextBoxWidth,
       ...overrides,
     });
@@ -1377,7 +1345,6 @@ describe("TimelineInspector 分区折叠", () => {
     return renderInspector({
       data: timelineData([], [track]),
       selection: [{ trackId: track.id, clipId: clip.id }],
-      selectedTrackId: track.id,
       ...overrides,
     });
   }
@@ -1431,7 +1398,6 @@ describe("TimelineInspector 分区折叠", () => {
     renderInspector({
       data: timelineData([], [track]),
       selection: [{ trackId: track.id, clipId: clip.id }],
-      selectedTrackId: track.id,
       visualEditing: "playing",
     });
 
@@ -1448,7 +1414,6 @@ describe("TimelineInspector 分区折叠", () => {
     const { rerenderInspector, unmount } = renderInspector({
       data: timelineData([], [track]),
       selection: [{ trackId: track.id, clipId: clip.id }],
-      selectedTrackId: track.id,
     });
 
     fireEvent.click(screen.getByRole("button", { name: "排版" }));
@@ -1469,12 +1434,11 @@ describe("TimelineInspector 分区折叠", () => {
     renderInspector({
       data: timelineData([], [track]),
       selection: [{ trackId: track.id, clipId: clip.id }],
-      selectedTrackId: track.id,
     });
     expect(screen.getByRole("button", { name: "排版" })).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("音频页与轨道页按渲染分区数选择 Accordion 或静态分区", () => {
+  it("音频页按渲染分区数选择 Accordion 或静态分区", () => {
     const audio = audioSource();
     const aTrack = audioTrack([
       { id: "a1", sourceId: audio.id, in: 0, out: 2, start: 0, volume: 1 },
@@ -1482,7 +1446,6 @@ describe("TimelineInspector 分区折叠", () => {
     renderInspector({
       data: timelineData([audio], [aTrack]),
       selection: [{ trackId: aTrack.id, clipId: "a1" }],
-      selectedTrackId: aTrack.id,
     });
     expect(sectionTitles()).toEqual([]);
     expect(document.querySelector('[data-slot="accordion"]')).toBeNull();
@@ -1496,20 +1459,9 @@ describe("TimelineInspector 分区折叠", () => {
     renderInspector({
       data: timelineData([video], [vTrack]),
       selection: [{ trackId: vTrack.id, clipId: "v1" }],
-      selectedTrackId: vTrack.id,
     });
     openTab("音频");
     expect(sectionTitles()).toEqual(["音量", "原声"]);
-    expect(document.querySelector('[data-slot="accordion"]')).toBeTruthy();
-    cleanup();
-
-    const text = textTrack([textClipFixture()]);
-    renderInspector({
-      data: timelineData([], [text]),
-      selection: [],
-      selectedTrackId: text.id,
-    });
-    expect(sectionTitles()).toEqual(["轨道", "图层顺序", "危险操作"]);
     expect(document.querySelector('[data-slot="accordion"]')).toBeTruthy();
     cleanup();
 
@@ -1517,10 +1469,9 @@ describe("TimelineInspector 分区折叠", () => {
     renderInspector({
       data: empty,
       selection: [],
-      selectedTrackId: empty.tracks[0].id,
     });
     expect(sectionTitles()).toEqual([]);
     expect(document.querySelector('[data-slot="accordion"]')).toBeNull();
-    expect(screen.getByText("轨道")).toBeTruthy();
+    expect(screen.getByText("暂无选中项")).toBeTruthy();
   });
 });
