@@ -85,6 +85,23 @@ describe("Slider", () => {
     expect(screen.getAllByRole("slider")[1]).toHaveAttribute("aria-valuenow", "12");
   });
 
+  it("uses the nova track and thumb dimensions", () => {
+    render(<Slider aria-label="Compact" value={[50]} />);
+
+    expect(document.querySelector('[data-slot="slider-track"]')).toHaveClass(
+      "data-horizontal:h-1",
+      "data-vertical:w-1",
+    );
+    expect(document.querySelector('[data-slot="slider-thumb"]')).toHaveClass(
+      "size-3",
+      "after:-inset-2",
+      "border-ring",
+      "hover:ring-3",
+      "focus-visible:ring-3",
+      "active:ring-3",
+    );
+  });
+
   it("allows root class customization while keeping the official slots", () => {
     render(<Slider aria-label="Styled" value={[50]} className="custom-slider" />);
 
