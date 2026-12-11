@@ -1251,6 +1251,8 @@
       "restoreSourceAudio": "Restore source audio",
       "sourceAudioDetachedBadge": "Audio detached",
       "clipVolumeLine": "Adjust clip volume of {{label}}",
+      "keyframeMarker": "Keyframe at {{time}}",
+      "deleteKeyframes": "Delete keyframes",
       "selectClip": "Select a clip first",
       "playing": "Unavailable during playback",
       "exporting": "Unavailable while exporting",
@@ -1325,7 +1327,13 @@
       "resetField": "Reset {{label}}",
       "scrubField": "Drag to adjust {{label}}",
       "text": "Text",
-      "textHiddenHint": "This text track is hidden; show it to keep editing."
+      "textHiddenHint": "This text track is hidden; show it to keep editing.",
+      "keyframe": {
+        "toggle": "{{label}} keyframe",
+        "add": "Add a {{label}} keyframe at the playhead",
+        "remove": "Remove the {{label}} keyframe at the playhead",
+        "outside": "The playhead is outside the clip; animated properties cannot be edited."
+      }
     },
     "preview": {
       "canvas": "Timeline preview",

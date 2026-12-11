@@ -43,6 +43,7 @@
 - [canvas-timeline-clip-speed.md](canvas/timeline/canvas-timeline-clip-speed.md)：Canvas Timeline Clip Speed（时间线片段变速）
 - [canvas-timeline-frame-rate.md](canvas/timeline/canvas-timeline-frame-rate.md)：Canvas Timeline Frame Rate（时间线帧率对齐）
 - [canvas-timeline-inspector-opencut-alignment.md](canvas/timeline/canvas-timeline-inspector-opencut-alignment.md)：Canvas Timeline Inspector OpenCut Alignment（时间线右侧属性面板对齐）
+- [canvas-timeline-keyframes.md](canvas/timeline/canvas-timeline-keyframes.md)：Canvas Timeline Keyframes（时间线关键帧动画）
 - [canvas-timeline-model-revision.md](canvas/timeline/canvas-timeline-model-revision.md)：Canvas Timeline Model Revision（画布时间线模型修订）
 - [canvas-timeline-multi-selection.md](canvas/timeline/canvas-timeline-multi-selection.md)：Canvas Timeline Multi Selection（画布时间线多选与框选）
 - [canvas-timeline-node.md](canvas/timeline/canvas-timeline-node.md)：Canvas Timeline Node（画布时间线节点）

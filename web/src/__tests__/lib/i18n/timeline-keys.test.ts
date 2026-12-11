@@ -48,6 +48,10 @@ describe("timeline i18n", () => {
     expect(zhKeys).toContain("inspector.changePitch");
     expect(zhKeys).toContain("editError.invalid-rate");
     expect(zhKeys).toContain("editError.source-audio-conflict");
+    expect(zhKeys).toContain("inspector.keyframe.toggle");
+    expect(zhKeys).toContain("inspector.keyframe.outside");
+    expect(zhKeys).toContain("tracks.keyframeMarker");
+    expect(zhKeys).toContain("tracks.deleteKeyframes");
     expect(valueAt(zh.timeline as Tree, "export.probeFailed").trim()).not.toBe("");
     expect(valueAt(en.timeline as Tree, "export.probeFailed").trim()).not.toBe("");
     for (const key of zhKeys) {

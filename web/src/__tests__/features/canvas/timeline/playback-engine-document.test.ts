@@ -210,6 +210,7 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         rate: 1,
         preservePitch: false,
         gain: 0.5 * 10 ** (0.8 / 20),
+        trackGain: 0.5,
         muted: true,
       },
     ]);
@@ -250,6 +251,7 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         rate: 1,
         preservePitch: false,
         gain: 0.5 * 10 ** (0.8 / 20),
+        trackGain: 0.5,
         muted: true,
       },
     ]);
@@ -304,6 +306,7 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         rate: 2,
         preservePitch: true,
         gain: 1,
+        trackGain: 1,
         muted: false,
       },
     ]);
@@ -455,5 +458,77 @@ describe("playbackEngineDocumentOf 音频投影", () => {
         JSON.stringify(["t-video", "v2"]),
       ].sort(),
     );
+  });
+});
+
+describe("playbackEngineDocumentOf 关键帧投影（规则 5.1/5.2）", () => {
+  const secondTick = 120_000;
+
+  function animatedVisual(animations: NonNullable<TimelineVisualClip["animations"]>): TimelineVisualClip {
+    return visualClip({
+      id: "v1",
+      in: 0,
+      out: 4,
+      transform: { ...createTimelineClipTransform(), positionX: 30 },
+      opacity: 0.5,
+      animations,
+    });
+  }
+
+  function withClip(data: TimelineNodeData, clip: TimelineVisualClip): TimelineNodeData {
+    return {
+      ...data,
+      tracks: [{ ...(data.tracks[0] as TimelineVideoTrack), clips: [clip] }],
+    };
+  }
+
+  it("visualAt 按片段局部 tick 求值，无关键帧通道用静态值", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const clip = animatedVisual({
+      "transform.positionX": [
+        { id: "k1", time: 0, value: 0 },
+        { id: "k2", time: secondTick, value: 100 },
+      ],
+      opacity: [
+        { id: "k3", time: 0, value: 0 },
+        { id: "k4", time: secondTick, value: 1 },
+      ],
+    });
+    const data = makeData([video], [videoTrack([clip])]);
+    const projection = playbackEngineDocumentOf(data);
+
+    const atStart = projection.visualAt(0)[0]!;
+    expect(atStart.transform.positionX).toBe(0);
+    expect(atStart.transform.positionY).toBe(0);
+    expect(atStart.transform.scaleX).toBe(1);
+    expect(atStart.opacity).toBe(0);
+    const middle = projection.visualAt(0.5)[0]!;
+    expect(middle.transform.positionX).toBeCloseTo(50, 6);
+    expect(middle.opacity).toBeCloseTo(0.5, 6);
+    const atEnd = projection.visualAt(2)[0]!;
+    // 最后一个关键帧之后保持端点值。
+    expect(atEnd.transform.positionX).toBe(100);
+    expect(atEnd.opacity).toBe(1);
+  });
+
+  it("结构指纹排除 animations，音频投影携带 volume 关键帧且增益键随之变化", () => {
+    const video = videoSource({ hasAudio: true, channels: 2 });
+    const animate = (value: number) => animatedVisual({
+      volume: [
+        { id: "k1", time: 0, value: 0 },
+        { id: "k2", time: secondTick, value },
+      ],
+    });
+    const data = makeData([video], [videoTrack([animate(-60)])]);
+    const changed = withClip(data, animate(0));
+
+    const base = playbackEngineDocumentOf(data);
+    const edited = playbackEngineDocumentOf(changed);
+    expect(edited.structureKey).toBe(base.structureKey);
+    expect(audioTimelineKeyOf(edited.audioClips())).toBe(audioTimelineKeyOf(base.audioClips()));
+    const ref = base.audioClips()[0]!;
+    expect(ref.volumeKeyframes).toHaveLength(2);
+    expect(ref.trackGain).toBe(1);
+    expect(edited.audioClips()[0]!.volumeKeyframes).not.toEqual(ref.volumeKeyframes);
   });
 });

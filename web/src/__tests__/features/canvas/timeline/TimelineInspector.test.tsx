@@ -124,6 +124,9 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
   return {
     data,
     selection: [],
+    playhead: 0,
+    onSetClipKeyframe: vi.fn(),
+    onRemoveClipKeyframe: vi.fn(),
     volumePreviewStore: {
       get: () => null,
       set: () => undefined,

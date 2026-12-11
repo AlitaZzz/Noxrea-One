@@ -223,6 +223,7 @@ function clip(): Parameters<TimelineAudioScheduler["prepare"]>[0][number] {
     rate: 1,
     preservePitch: false,
     gain: 0.8,
+    trackGain: 0.8,
     muted: false,
   };
 }
@@ -536,5 +537,72 @@ describe("TimelineAudioScheduler", () => {
     } finally {
       mediabunny.AudioBufferSink.prototype.buffers = original;
     }
+  });
+});
+
+describe("TimelineAudioScheduler 音量自动化（规则 5.6/5.7）", () => {
+  function automatedClip(values: Array<[number, number]>): ReturnType<typeof clip> {
+    return {
+      ...clip(),
+      volumeKeyframes: values.map(([time, value], index) => ({
+        id: `auto-${index}`,
+        time,
+        value,
+      })),
+    };
+  }
+
+  it("有关键帧时按 60Hz 在缓冲窗口内排程 ramp", async () => {
+    const { context, gains } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([automatedClip([[0, 0], [120_000, -20]])]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    const clipGains = gains.filter((gain) => gain !== gains[0]);
+    expect(clipGains.length).toBeGreaterThan(0);
+    const automations = clipGains.flatMap((gain) => gain.gain.linearRampToValueAtTime.mock.calls);
+    // 0→-20 dB 的包络：窗口起点由 setValueAtTime 写入 0 dB（轨道 0.8 × 1 = 0.8），
+    // ramp 从下一个 60Hz 网格点开始，因此峰值不超过 0.8；末端约 0.08。
+    const starts = clipGains.flatMap((gain) => gain.gain.setValueAtTime.mock.calls);
+    expect(starts[0]![0]).toBeCloseTo(0.8, 3);
+    expect(automations.length).toBeGreaterThan(30);
+    const values = automations.map((call) => call[0] as number);
+    expect(Math.max(...values)).toBeGreaterThan(0.75);
+    expect(Math.max(...values)).toBeLessThanOrEqual(0.8);
+    expect(values.at(-1)!).toBeCloseTo(0.08, 3);
+    // 采样网格按 60 Hz：相邻 ramp 目标时间间隔约 1/60s。
+    const times = automations.map((call) => call[1] as number);
+    for (let index = 1; index < times.length; index += 1) {
+      expect(times[index]!).toBeGreaterThan(times[index - 1]!);
+    }
+    for (const gain of clipGains) {
+      expect(gain.gain.setValueAtTime).toHaveBeenCalled();
+    }
+    scheduler.dispose();
+  });
+
+  it("只改音量关键帧时重排在途节点，不重建解码源", async () => {
+    const { context, sources, gains } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([automatedClip([[0, 0], [120_000, -20]])]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    const sourceCount = sources.length;
+    const clipGains = gains.filter((gain) => gain !== gains[0]);
+    const rampsBefore = clipGains.map(
+      (gain) => gain.gain.linearRampToValueAtTime.mock.calls.length,
+    );
+
+    await scheduler.prepare([automatedClip([[0, -20], [120_000, 0]])]);
+    expect(sources).toHaveLength(sourceCount);
+    for (const source of sources) expect(source.stop).not.toHaveBeenCalled();
+    for (const [index, gain] of clipGains.entries()) {
+      expect(gain.gain.cancelScheduledValues).toHaveBeenCalled();
+      expect(gain.gain.linearRampToValueAtTime.mock.calls.length)
+        .toBeGreaterThan(rampsBefore[index]!);
+    }
+    scheduler.dispose();
   });
 });

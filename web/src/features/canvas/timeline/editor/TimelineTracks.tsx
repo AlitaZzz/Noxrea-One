@@ -94,11 +94,13 @@ import {
   canPlaceSourceClipAt,
   canPlaceTextClipAt,
   moveClip,
+  moveClipKeyframes,
   moveClipsToIndex,
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
   primaryTrackTargetIndex,
+  removeClipKeyframesAt,
   timelineAudioInsertIndexAtDisplayBoundary,
   type TimelineCrossTrackPlacement,
   type TimelineEditResult,
@@ -161,8 +163,16 @@ import {
 } from "./timeline-window";
 import { TimelineClipFilmstrip } from "./TimelineClipFilmstrip";
 import { TimelineClipImagePoster } from "./TimelineClipImagePoster";
-import { TimelineClipVolumeLine } from "./TimelineClipVolumeLine";
+import { TimelineClipKeyframes } from "./TimelineClipKeyframes";
+import { TimelineClipVolumeCurve, TimelineClipVolumeLine } from "./TimelineClipVolumeLine";
 import { TimelineClipWaveform } from "./TimelineClipWaveform";
+
+/** 片段级关键帧标记交互：seek/移动/删除由编辑器的提交端口执行（规则 4）。 */
+interface ClipKeyframeActions {
+  onSeek: (tick: number) => void;
+  onMove: (fromTick: number, toTick: number) => void;
+  onRemoveAt: (tick: number) => void;
+}
 
 /** 起拖阈值：内容空间水平位移达到该值才进入拖动/裁剪（10.11.3.1） */
 const DRAG_THRESHOLD_PX = 5;
@@ -254,6 +264,8 @@ export interface TimelineTracksProps {
   onSeekBegin: (seconds: number) => void;
   onSeekPreview: (seconds: number) => void;
   onSeekCommit: (seconds: number) => void;
+  /** 关键帧标记定位：关键帧 tick 可不在帧网格上，精确定位而不按帧量化 */
+  onSeekKeyframe: (seconds: number) => void;
   /** 会话取消（pointercancel / blur / Escape）：保留最后轻预览画面，不提交额外 seek */
   onSeekCancel: () => void;
   /**
@@ -738,6 +750,8 @@ function ClipBlock({
   clipTop,
   styleTransform,
   interactionDisabled = false,
+  keyframeActions,
+  durationTicks,
   onPointerDown,
   onContextMenu,
   onSelect,
@@ -794,6 +808,10 @@ function ClipBlock({
   styleTransform?: string;
   /** 导出等全局禁用：音量线不可拖动/聚焦 */
   interactionDisabled?: boolean;
+  /** 选中片段的聚合关键帧标记交互（规则 4）；浮动/占位副本不传 */
+  keyframeActions?: ClipKeyframeActions;
+  /** 片段布局时长（tick）：关键帧标记拖动上界；浮动副本不传 */
+  durationTicks?: number;
   onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   /** 片段右键菜单（原声分离/恢复） */
   onContextMenu?: (event: ReactMouseEvent<HTMLDivElement>) => void;
@@ -988,9 +1006,20 @@ function ClipBlock({
             {failed && <span className="size-1.5 shrink-0 rounded-full bg-destructive" />}
           </div>
         )}
+        {/* 音量自动化存在时改为只读折线（规则 4.7）；无关键帧保持可拖动标量音量线 */}
+        {audioTrackClip && clip.animations?.volume && clip.animations.volume.length > 0 && !dragPlaceholder && (
+          <TimelineClipVolumeCurve
+            keyframes={clip.animations.volume}
+            width={width}
+            durationTicks={Math.round((width / pxPerSecond) * TIMELINE_TICKS_PER_SECOND)}
+            areaHeight={AUDIO_CLIP_WAVEFORM_HEIGHT}
+            top={AUDIO_CLIP_NAME_BAR_HEIGHT}
+          />
+        )}
         {audioTrackClip
           && !floating
           && !dragPlaceholder
+          && !(clip.animations?.volume && clip.animations.volume.length > 0)
           && onSelect
           && onVolumePreview
           && onVolumeCommit
@@ -1009,6 +1038,20 @@ function ClipBlock({
               onCancel={onVolumeCancel}
             />
         )}
+        {selected && !floating && !dragPlaceholder && !previewing && !dragging
+          && keyframeActions && durationTicks !== undefined && (
+            <TimelineClipKeyframes
+              animations={clip.animations}
+              durationTicks={durationTicks}
+              pxPerSecond={pxPerSecond}
+              fps={fps}
+              disabled={interactionDisabled}
+              onSelect={() => onSelect?.()}
+              onSeek={keyframeActions.onSeek}
+              onMove={keyframeActions.onMove}
+              onRemoveAt={keyframeActions.onRemoveAt}
+            />
+        )}
         {durationBadge && (
           <span className="pointer-events-none absolute bottom-1 left-1.5 rounded bg-black/55 px-1 text-[10px] leading-4 tabular-nums text-white">
             {durationBadge}
@@ -1024,6 +1067,7 @@ function TextClipBlock({
   clip,
   trackId,
   pxPerSecond,
+  fps,
   left,
   selected,
   invalid,
@@ -1036,12 +1080,17 @@ function TextClipBlock({
   clipTop,
   styleTransform,
   blockRef,
+  interactionDisabled = false,
+  keyframeActions,
+  onSelect,
   onPointerDown,
   onEdit,
 }: {
   clip: TimelineTextClip;
   trackId: string;
   pxPerSecond: number;
+  /** 文档帧率：关键帧标记时间提示 */
+  fps: TimelineFrameRate;
   left: number;
   selected: boolean;
   invalid: boolean;
@@ -1054,6 +1103,12 @@ function TextClipBlock({
   clipTop: number;
   styleTransform?: string;
   blockRef?: Ref<HTMLDivElement>;
+  /** 导出等全局禁用：关键帧标记不可交互 */
+  interactionDisabled?: boolean;
+  /** 选中片段的聚合关键帧标记交互（规则 4）；浮动/占位副本不传 */
+  keyframeActions?: ClipKeyframeActions;
+  /** 关键帧标记单击时选中该片段 */
+  onSelect?: () => void;
   onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onEdit?: () => void;
 }) {
@@ -1105,6 +1160,20 @@ function TextClipBlock({
         <FontSizeOutlined className="size-3 shrink-0" />
         <span className="truncate">{summary || t("timeline.textClip.untitled")}</span>
       </div>
+      {selected && !floating && !dragPlaceholder && !previewing && !dragging
+        && keyframeActions && (
+          <TimelineClipKeyframes
+            animations={clip.animations}
+            durationTicks={timelineTicks(clip.duration)}
+            pxPerSecond={pxPerSecond}
+            fps={fps}
+            disabled={interactionDisabled}
+            onSelect={() => onSelect?.()}
+            onSeek={keyframeActions.onSeek}
+            onMove={keyframeActions.onMove}
+            onRemoveAt={keyframeActions.onRemoveAt}
+          />
+      )}
     </div>
   );
 }
@@ -1247,6 +1316,7 @@ export function TimelineTracks({
   onSeekBegin,
   onSeekPreview,
   onSeekCommit,
+  onSeekKeyframe,
   onSeekCancel,
   onTrimPreview,
   onCommit,
@@ -4557,6 +4627,7 @@ export function TimelineTracks({
                             clip={clip}
                             trackId={member.trackId}
                             pxPerSecond={pxPerSecond}
+                            fps={displayData.fps}
                             left={member.leftPx}
                             selected
                             invalid={dragInvalid}
@@ -4630,6 +4701,19 @@ export function TimelineTracks({
                     const selected = selection.some(
                       (ref) => ref.trackId === track.id && ref.clipId === clip.id,
                     );
+                    // 选中片段才提供聚合关键帧标记交互（规则 4.1）；seek 用片段绝对起点换算，
+                    // 精确到关键帧 tick（不按帧量化），否则检查器无法识别播放头处的关键帧。
+                    const keyframeActions: ClipKeyframeActions | undefined = selected
+                      ? {
+                          onSeek: (tick) => {
+                            onSeekKeyframe(timelineSeconds(clipLayout.startTick + tick));
+                          },
+                          onMove: (fromTick, toTick) => onCommit((current) =>
+                            moveClipKeyframes(current, track.id, clip.id, fromTick, toTick)),
+                          onRemoveAt: (tick) => onCommit((current) =>
+                            removeClipKeyframesAt(current, track.id, clip.id, tick)),
+                        }
+                      : undefined;
                     let left = TIMELINE_GUTTER_PX + timelineSeconds(clipLayout.startTick) * pxPerSecond;
                     if (crossTrackRipple) {
                       // sourceIndex 为 null 表示覆盖轨源轨不参与补位，绝不能用 -1 兜底：
@@ -4665,6 +4749,7 @@ export function TimelineTracks({
                           clipTop={timelineClipTop(trackKinds, rowIndex)}
                           clip={renderedClip}
                           pxPerSecond={pxPerSecond}
+                          fps={displayData.fps}
                           left={left}
                           selected={selected}
                           invalid={dragClipId === clip.id && dragInvalid}
@@ -4678,6 +4763,9 @@ export function TimelineTracks({
                           styleTransform={groupDragging && draggedClipKeys.has(clip.id)
                             ? dragTranslate
                             : undefined}
+                          interactionDisabled={interactionDisabled}
+                          keyframeActions={keyframeActions}
+                          onSelect={() => onSelectClip(track.id, clip.id, false)}
                           onEdit={() => onEditText(track.id, clip.id)}
                           onPointerDown={(event) => {
                             beginClipDrag(event, track.id, clip.id, "move");
@@ -4715,6 +4803,8 @@ export function TimelineTracks({
                         scrollRoot={scrollRef}
                         filmstripSuspended={filmstripSuspended}
                         interactionDisabled={interactionDisabled}
+                        keyframeActions={keyframeActions}
+                        durationTicks={clipLayout.durationTicks}
                         onContextMenu={(event) => openClipMenu(event, track.id, clip.id)}
                         onSelect={() => onSelectClip(track.id, clip.id, false)}
                         onVolumePreview={onClipVolumePreview}

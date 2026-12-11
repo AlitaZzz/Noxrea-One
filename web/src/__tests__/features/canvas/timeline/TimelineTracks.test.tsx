@@ -607,6 +607,7 @@ function renderTracks(
     onSeekBegin: vi.fn(),
     onSeekPreview: vi.fn(),
     onSeekCommit: vi.fn(),
+    onSeekKeyframe: vi.fn(),
     onSeekCancel: vi.fn(),
     onTrimPreview: vi.fn(),
     onCommit: vi.fn((edit: (current: TimelineNodeData) => TimelineEditResult) => {

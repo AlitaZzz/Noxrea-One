@@ -13,7 +13,12 @@
  */
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, type WrappedAudioBuffer } from "mediabunny";
 
+import {
+  evaluateTimelineChannel,
+  TIMELINE_GAIN_AUTOMATION_SAMPLE_HZ,
+} from "../animation";
 import type { MediaStats } from "../frame-service/media-stats";
+import { timelineTicks } from "../model";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "./audio-resampler";
 import { createTimelineMasteringChain, type TimelineMasteringChain } from "./mastering";
 import {
@@ -22,6 +27,7 @@ import {
   preloadPitchWorklet,
 } from "./pitch-worklet";
 import type { AudioScheduler, AudioSchedulerOptions, ScheduledAudioClip } from "./types";
+import { clipDbToGain } from "./volume";
 
 interface SourceSink {
   readonly input: Input;
@@ -33,6 +39,11 @@ interface PitchVoice {
   readonly clipId: string;
   readonly node: PitchWorkletNode;
   readonly gain: GainNode;
+  /** 声部在上下文时间轴上的起止；增益自动化只在该窗口内排程。 */
+  readonly startAt: number;
+  readonly endAt: number;
+  /** 已排程到的上下文时间；音量自动化随喂入向前延伸。 */
+  automationScheduledUntil: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -40,6 +51,8 @@ interface QueuedSource {
   readonly clipId: string;
   readonly source: AudioBufferSourceNode;
   readonly gain: GainNode;
+  /** 节点结束的上下文时间；自动化刷新以此为界。 */
+  readonly endAt: number;
 }
 
 const LOOKAHEAD_SECONDS = 2;
@@ -50,6 +63,8 @@ const RESYNC_LATE_BUFFER_COUNT = 5;
 /** 片段绝对线性增益上限：+20 dB = 10 倍；不得按 0–1 截断 */
 const MAX_CLIP_GAIN = 10;
 const GAIN_RAMP_SECONDS = 0.01;
+/** 保持音高路径的声部增益自动化只向前预排程该窗口，随喂入推进。 */
+const AUTOMATION_SCHEDULE_AHEAD_SECONDS = 2;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -111,21 +126,29 @@ export class TimelineAudioScheduler implements AudioScheduler {
     for (const id of [...this.fadeInClipIds]) {
       if (!liveIds.has(id)) this.fadeInClipIds.delete(id);
     }
-    // 同一片段只改增益/静音时，直接更新在途 GainNode 与后续 chunk，
+    // 同一片段只改增益/静音/音量自动化时，直接更新在途 GainNode 与后续 chunk，
     // 不重建排程。静音解除且片段尚未在排程中时，首块用短淡入重新起播。
     let rescheduleNeeded = false;
     for (const clip of clips) {
       const before = previous.get(clip.id);
       if (!before) continue;
-      const wasAudible = !before.muted && this.baseGainOf(before) > 0;
-      const isAudible = !clip.muted && this.baseGainOf(clip) > 0;
+      const wasAudible = !before.muted && this.effectiveGainOf(before) > 0;
+      const isAudible = !clip.muted && this.effectiveGainOf(clip) > 0;
       if (!wasAudible && isAudible && !this.activeClipIds.has(clip.id)) {
         this.fadeInClipIds.add(clip.id);
       }
-      if (before.gain !== clip.gain || before.muted !== clip.muted) {
+      const automationChanged = before.volumeKeyframes !== clip.volumeKeyframes;
+      const scalarChanged = before.gain !== clip.gain
+        || before.trackGain !== clip.trackGain
+        || before.muted !== clip.muted;
+      if (!automationChanged && !scalarChanged) continue;
+      if (clip.volumeKeyframes || before.volumeKeyframes) {
+        // 自动化片段（含「删除最后关键帧回退静态值」）从当前播放位置重排包络。
+        this.applyQueuedAutomation(clip);
+      } else {
         this.applyQueuedGain(clip.id, this.effectiveGainOf(clip));
-        rescheduleNeeded = true;
       }
+      rescheduleNeeded = true;
     }
     if (this.playing && rescheduleNeeded) this.scheduleUpcoming();
   }
@@ -199,8 +222,10 @@ export class TimelineAudioScheduler implements AudioScheduler {
 
   previewGain(id: string, gain: number): void {
     if (this.disposed || !Number.isFinite(gain)) return;
-    this.previewGains.set(id, clamp(gain, 0, MAX_CLIP_GAIN));
     const clip = this.clipById.get(id);
+    // 音量自动化片段的音量线只读，拖拽预览不得覆盖自动化包络。
+    if (clip && this.isAutomated(clip)) return;
+    this.previewGains.set(id, clamp(gain, 0, MAX_CLIP_GAIN));
     if (clip) this.applyQueuedGain(id, this.effectiveGainOf(clip));
   }
 
@@ -208,7 +233,9 @@ export class TimelineAudioScheduler implements AudioScheduler {
     if (this.disposed) return;
     if (!this.previewGains.delete(id)) return;
     const clip = this.clipById.get(id);
-    if (clip) this.applyQueuedGain(id, this.effectiveGainOf(clip));
+    if (!clip) return;
+    if (this.isAutomated(clip)) this.applyQueuedAutomation(clip);
+    else this.applyQueuedGain(id, this.effectiveGainOf(clip));
   }
 
   dispose(): void {
@@ -365,11 +392,27 @@ export class TimelineAudioScheduler implements AudioScheduler {
         node.disconnect();
         return;
       }
+      const current = this.clipById.get(clip.id) ?? clip;
       const gain = context.createGain();
-      gain.gain.value = this.effectiveGainOf(this.clipById.get(clip.id) ?? clip);
       node.connect(gain);
       gain.connect(this.master);
-      voice = { clipId: clip.id, node, gain, timer: null };
+      const endAt = when + outputDuration;
+      let automationScheduledUntil = when;
+      if (this.isAutomated(current)) {
+        automationScheduledUntil = Math.min(endAt, when + AUTOMATION_SCHEDULE_AHEAD_SECONDS);
+        this.startAutomation(gain.gain, current, when, automationScheduledUntil);
+      } else {
+        gain.gain.value = this.effectiveGainOf(current);
+      }
+      voice = {
+        clipId: clip.id,
+        node,
+        gain,
+        startAt: when,
+        endAt,
+        automationScheduledUntil,
+        timer: null,
+      };
       this.pitchVoices.add(voice);
       const activeVoice = voice;
       const cleanupDelay = Math.min(
@@ -399,6 +442,8 @@ export class TimelineAudioScheduler implements AudioScheduler {
         );
         fedFrames += buffer.length;
         await node.addBuffers(channels);
+        // 音量自动化随喂入向前延伸，保持声部增益领先播放头且不整段预排。
+        this.extendPitchAutomation(activeVoice, clip);
         // 只保留工作节点重新定位窗口所需的近期输入；历史 PCM 及时释放。
         const consumed = Math.max(0, this.clockTime(context) - runStartTimeline) * clip.rate;
         if (consumed - droppedTo > 1) {
@@ -524,7 +569,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const duration = Math.min(buffer.duration - offset, (clipEnd - when) * playbackRate);
     if (offset >= buffer.duration || duration <= 0.001) return "late";
 
-    // runClip 持有的是启动时的片段快照；增益/静音必须以当前文档为准，
+    // runClip 持有的是启动时的片段快照；增益/静音/自动化必须以当前文档为准，
     // 否则静音期间后续 chunk 仍会按旧增益排入。
     const current = this.clipById.get(clip.id) ?? clip;
     const gainValue = this.effectiveGainOf(current);
@@ -534,7 +579,22 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const gain = context.createGain();
     source.connect(gain);
     gain.connect(this.master);
-    if (this.fadeInClipIds.delete(clip.id)) {
+    const endAt = when + duration / playbackRate;
+    const fadeIn = this.fadeInClipIds.delete(clip.id);
+    if (this.isAutomated(current)) {
+      if (fadeIn) {
+        // 静音解除后的首块先淡入，再接管自动化包络。
+        gain.gain.setValueAtTime(0, when);
+        const rampEnd = Math.min(endAt, when + GAIN_RAMP_SECONDS);
+        gain.gain.linearRampToValueAtTime(
+          this.gainAtTimeline(current, this.timelineAt(rampEnd)),
+          rampEnd,
+        );
+        this.scheduleAutomationRamps(gain.gain, current, rampEnd, endAt);
+      } else {
+        this.startAutomation(gain.gain, current, when, endAt);
+      }
+    } else if (fadeIn) {
       gain.gain.setValueAtTime(0, when);
       gain.gain.linearRampToValueAtTime(gainValue, when + GAIN_RAMP_SECONDS);
     } else {
@@ -542,7 +602,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     }
     source.start(when, offset, duration);
 
-    const queued: QueuedSource = { clipId: clip.id, source, gain };
+    const queued: QueuedSource = { clipId: clip.id, source, gain, endAt };
     this.queued.add(queued);
     source.onended = () => {
       this.queued.delete(queued);
@@ -574,7 +634,67 @@ export class TimelineAudioScheduler implements AudioScheduler {
   }
 
   private effectiveGainOf(clip: ScheduledAudioClip): number {
-    return clip.muted ? 0 : this.baseGainOf(clip);
+    if (clip.muted) return 0;
+    // 自动化片段的实际增益随播放头变化；此处只用于可听性判断与静态回退。
+    if (this.isAutomated(clip)) return clip.trackGain;
+    return this.baseGainOf(clip);
+  }
+
+  private isAutomated(clip: ScheduledAudioClip): boolean {
+    return (clip.volumeKeyframes?.length ?? 0) > 0;
+  }
+
+  private timelineAt(contextTime: number): number {
+    return this.anchorTime + (contextTime - this.startedAt);
+  }
+
+  /** 片段在时间线时间处的线性增益：静音优先，其余按自动化 dB 或静态增益求值。 */
+  private gainAtTimeline(clip: ScheduledAudioClip, timelineTime: number): number {
+    if (!this.isAutomated(clip)) return this.effectiveGainOf(clip);
+    if (clip.muted) return 0;
+    const db = evaluateTimelineChannel(
+      clip.volumeKeyframes,
+      timelineTicks(timelineTime - clip.timelineStart),
+    );
+    return clamp(clip.trackGain * clipDbToGain(db ?? 0), 0, MAX_CLIP_GAIN);
+  }
+
+  /**
+   * 在 [from, to] 上下文窗口内按 60 Hz 采样并写入线性 ramp（规则 5.6）。
+   * 采样点对齐时间线绝对网格，使相邻解码块/导出块在边界取到同一值；
+   * 调用方必须保证窗口起点已有增益事件。
+   */
+  private scheduleAutomationRamps(
+    param: AudioParam,
+    clip: ScheduledAudioClip,
+    from: number,
+    to: number,
+  ): void {
+    if (to <= from) return;
+    const hz = TIMELINE_GAIN_AUTOMATION_SAMPLE_HZ;
+    const step = 1 / hz;
+    const startTimeline = this.timelineAt(from);
+    const endTimeline = this.timelineAt(to);
+    const firstIndex = Math.floor(startTimeline * hz + 1e-6) + 1;
+    for (let index = firstIndex; ; index += 1) {
+      const sampleTimeline = index * step;
+      if (sampleTimeline >= endTimeline - 1e-9) break;
+      const sampleContext = this.startedAt + (sampleTimeline - this.anchorTime);
+      if (sampleContext <= from + 1e-6) continue;
+      param.linearRampToValueAtTime(this.gainAtTimeline(clip, sampleTimeline), sampleContext);
+    }
+    param.linearRampToValueAtTime(this.gainAtTimeline(clip, endTimeline), to);
+  }
+
+  /** 新节点从 `from` 起排音量自动化，直到窗口结束。 */
+  private startAutomation(
+    param: AudioParam,
+    clip: ScheduledAudioClip,
+    from: number,
+    to: number,
+  ): void {
+    param.setValueAtTime(this.gainAtTimeline(clip, this.timelineAt(from)), from);
+    this.scheduleAutomationRamps(param, clip, from, to);
   }
 
   /** 按事件 id 更新所有在途节点；不重建 sink、不重启排程。 */
@@ -595,6 +715,72 @@ export class TimelineAudioScheduler implements AudioScheduler {
       if (voice.clipId !== clipId) continue;
       apply(voice.gain);
     }
+  }
+
+  /**
+   * 音量自动化/标量回退变化：只重排受影响片段在途窗口的增益包络，
+   * 不重建排程、不重启其他音频（规则 5.7）。
+   */
+  private applyQueuedAutomation(clip: ScheduledAudioClip): void {
+    const context = this.context;
+    if (!context) return;
+    const now = context.currentTime;
+    for (const queued of this.queued) {
+      if (queued.clipId !== clip.id || queued.endAt <= now) continue;
+      this.rescheduleGain(queued.gain.gain, clip, now, queued.endAt);
+    }
+    for (const voice of this.pitchVoices) {
+      if (voice.clipId !== clip.id || voice.endAt <= now) continue;
+      const from = Math.max(voice.startAt, now);
+      const target = Math.min(voice.endAt, now + AUTOMATION_SCHEDULE_AHEAD_SECONDS);
+      if (target <= from) continue;
+      this.rescheduleGain(voice.gain.gain, clip, from, target);
+      voice.automationScheduledUntil = target;
+    }
+  }
+
+  /** 取消 [from, ...] 的旧事件并按当前片段状态重排；静态回退用短 ramp 避免爆音。 */
+  private rescheduleGain(
+    param: AudioParam,
+    clip: ScheduledAudioClip,
+    from: number,
+    to: number,
+  ): void {
+    const context = this.context;
+    if (!context) return;
+    if (this.isAutomated(clip)) {
+      param.cancelScheduledValues(from);
+      param.setValueAtTime(this.gainAtTimeline(clip, this.timelineAt(from)), from);
+      this.scheduleAutomationRamps(param, clip, from, to);
+      return;
+    }
+    const value = this.effectiveGainOf(clip);
+    if (from > context.currentTime + 1e-3) {
+      param.cancelScheduledValues(from);
+      param.setValueAtTime(value, from);
+      return;
+    }
+    const current = param.value;
+    param.cancelScheduledValues(from);
+    param.setValueAtTime(current, from);
+    param.linearRampToValueAtTime(value, from + GAIN_RAMP_SECONDS);
+  }
+
+  /** 保持音高声部随喂入向前延伸自动化窗口，避免一次性排完整段。 */
+  private extendPitchAutomation(voice: PitchVoice, fallback: ScheduledAudioClip): void {
+    const clip = this.clipById.get(voice.clipId) ?? fallback;
+    if (!this.isAutomated(clip)) return;
+    const context = this.context;
+    if (!context) return;
+    const target = Math.min(voice.endAt, context.currentTime + AUTOMATION_SCHEDULE_AHEAD_SECONDS);
+    if (target <= voice.automationScheduledUntil) return;
+    this.scheduleAutomationRamps(
+      voice.gain.gain,
+      clip,
+      voice.automationScheduledUntil,
+      target,
+    );
+    voice.automationScheduledUntil = target;
   }
 
   private waitUntilCaughtUp(sessionId: number, timelineTime: number): Promise<void> {

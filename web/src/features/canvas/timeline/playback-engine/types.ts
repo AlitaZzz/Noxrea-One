@@ -2,6 +2,7 @@
 import type { TimelineBlendMode } from "../blend-mode";
 import type {
   TimelineClipTransform,
+  TimelineKeyframe,
   TimelineTextRangeStyle,
   TimelineTextStyle,
 } from "../model";
@@ -59,8 +60,13 @@ export interface AudioFrameRef {
   readonly rate: number;
   /** 有效音高策略：true 走流式伸缩（playbackRate=1），false 用原生 playbackRate。 */
   readonly preservePitch: boolean;
+  /** 无音量自动化时的线性增益（轨道音量 × 片段 dB 增益）。 */
   readonly gain: number;
+  /** 轨道线性音量；存在音量自动化时求值增益 = trackGain × clipDbToGain(dB)。 */
+  readonly trackGain: number;
   readonly muted: boolean;
+  /** `volume` 通道关键帧（片段局部 tick）；存在时预览按 60 Hz 采样自动化。 */
+  readonly volumeKeyframes?: readonly TimelineKeyframe[];
 }
 
 /** 源缓存 pin 口径：与画面可见性、静音和隐藏轨无关。 */

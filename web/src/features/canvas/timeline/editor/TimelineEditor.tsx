@@ -55,6 +55,11 @@ import {
   TIMELINE_SYNC_HISTORY_SCOPE,
   useCanvasStore,
 } from "@/features/canvas/stores/canvas-store";
+import {
+  resolveTimelineClipOpacity,
+  resolveTimelineClipTransform,
+  timelineClipLocalTick,
+} from "@/features/canvas/timeline/animation";
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import { TimelineCompositor } from "@/features/canvas/timeline/compositor/compositor";
@@ -113,8 +118,10 @@ import {
   moveClipsToTrack,
   moveClipToIndex,
   moveMoveGroup,
+  removeClipKeyframe,
   removeSource,
   restoreClipSourceAudio,
+  setClipKeyframe,
   setClipMuted,
   setClipRetime,
   setClipVolume,
@@ -126,12 +133,14 @@ import {
   setTrackHidden,
   setTrackMuted,
   setVisualClipProperties,
+  setVisualClipPropertiesAt,
   sourceAudioCommand,
   splitClip,
   type TimelineCrossTrackPlacement,
   type TimelineEditError,
   type TimelineEditResult,
   type TimelineMoveGroupPlacement,
+  type TimelineVisualAutoKeyPatch,
 } from "@/features/canvas/timeline/operations";
 import type { PlaybackEngineSink, PresentedFrame } from "@/features/canvas/timeline/playback-engine";
 import { PlaybackEngine, playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
@@ -466,9 +475,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (!track || track.kind !== "text") return null;
     const clip = track.clips.find((candidate) => candidate.id === inlineTextEdit.clipId);
     if (!clip) return null;
-    const target = findTextTarget(draft.data, inlineTextEdit);
+    const target = findTextTarget(draft.data, inlineTextEdit, playheadState);
     return target ? { trackId: track.id, clip, target, frame: inlineTextEdit.frame } : null;
-  }, [draft.data, inlineTextEdit]);
+  }, [draft.data, inlineTextEdit, playheadState]);
   const exportResolutions = exportSupport?.key === exportSupportKey ? (exportSupport.supported ?? []) : [];
   const exportStatus = exportSupport?.key !== exportSupportKey
     ? "checking" as const
@@ -803,7 +812,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const targets = overlaysEnabled
       ? gesture
         ? gesture.targets
-        : selectedTransformTargets(data, activeSelectionRef.current)
+        : selectedTransformTargets(data, activeSelectionRef.current, playheadRef.current)
             // 就地编辑期间隐藏该文本片段的轮廓，编辑框本身即选区反馈。
             .filter((target) => target.clipId !== inlineTextClipIdRef.current)
       : [];
@@ -937,7 +946,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (overlay.handles) {
       const handle = hitTestHandle(point, overlay.handles, spaceScale);
       if (handle) {
-        const selected = selectedTransformTargets(data, activeSelectionRef.current);
+        const selected = selectedTransformTargets(
+          data,
+          activeSelectionRef.current,
+          playheadRef.current,
+        );
         if (selected.length === 1) {
           const target = selected[0]!;
           const rotate = previewOverridesRef.current?.get(target.clipId)?.transform.rotate
@@ -1062,7 +1075,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const changed = session.updates.length > 0
       && !previewUpdatesEqual(session.updates, startUpdatesOf(session.targets));
     if (commit && changed) {
-      const outcome = applyEdit((current) => setVisualClipProperties(current, session.updates));
+      // 按属性拆分：已动画通道在播放头 upsert，其余写静态（关键帧 Spec 规则 5.4）。
+      const outcome = applyEdit((current) => setVisualClipPropertiesAt(
+        current,
+        previewGesturePatches(session),
+        playheadRef.current,
+      ));
       if (!outcome.ok) {
         previewOverridesRef.current = null;
         refreshTransientPreview(true);
@@ -1088,7 +1106,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     syncPreviewOverlay();
   }, [refreshTransientPreview, syncPreviewOverlay]);
 
-  /** 检查器 Enter/失焦：与手势共用同一批量写入与非结构性更新路径。 */
+  /**
+   * 检查器 Enter/失焦：只提交相对播放头生效值真正变化的属性。
+   * 已动画通道在播放头处写关键帧，未动画通道写静态值（规则 3.3）；无变化不产生历史步骤。
+   */
   const commitVisualProperties = useCallback((
     trackId: string,
     clipId: string,
@@ -1097,15 +1118,44 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     blendMode: TimelineBlendMode,
   ) => {
     if (playingRef.current || exportingRef.current || previewGestureRef.current) return;
-    const outcome = applyEdit((current) => setVisualClipProperties(current, [
-      { trackId, clipId, transform, opacity, blendMode },
-    ]));
+    const data = getDraftData();
+    const track = data.tracks.find((item) => item.id === trackId);
+    const clip = track?.clips.find((item) => item.id === clipId);
+    if (!clip || !("transform" in clip)) return;
+    const localTick = timelineClipLocalTick(clip, timelineTicks(playheadRef.current));
+    const currentTransform = resolveTimelineClipTransform(clip, localTick);
+    const transformPatch: Partial<TimelineClipTransform> = {};
+    for (const key of ["positionX", "positionY", "scaleX", "scaleY", "rotate"] as const) {
+      if (transform[key] !== currentTransform[key]) transformPatch[key] = transform[key];
+    }
+    const opacityPatch = opacity !== resolveTimelineClipOpacity(clip, localTick)
+      ? opacity
+      : undefined;
+    const blendModePatch = blendMode !== clip.blendMode ? blendMode : undefined;
+    const changed = Object.keys(transformPatch).length > 0
+      || opacityPatch !== undefined
+      || blendModePatch !== undefined;
+    const patch: TimelineVisualAutoKeyPatch = {
+      trackId,
+      clipId,
+      ...(Object.keys(transformPatch).length > 0 ? { transform: transformPatch } : {}),
+      ...(opacityPatch !== undefined ? { opacity: opacityPatch } : {}),
+      ...(blendModePatch !== undefined ? { blendMode: blendModePatch } : {}),
+    };
+    if (!changed) {
+      previewOverridesRef.current = null;
+      refreshTransientPreview(true);
+      syncPreviewOverlay();
+      return;
+    }
+    const outcome = applyEdit((current) =>
+      setVisualClipPropertiesAt(current, [patch], playheadRef.current));
     if (!outcome.ok) {
       previewOverridesRef.current = null;
       refreshTransientPreview(true);
       syncPreviewOverlay();
     }
-  }, [applyEdit, refreshTransientPreview, syncPreviewOverlay]);
+  }, [applyEdit, getDraftData, refreshTransientPreview, syncPreviewOverlay]);
 
   const cancelVisualPreview = useCallback(() => {
     if (previewGestureRef.current) return;
@@ -1192,7 +1242,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const handle = overlay.handles
       ? hitTestHandle(point, overlay.handles, spaceScale)
       : null;
-    const selected = selectedTransformTargets(data, activeSelectionRef.current);
+    const selected = selectedTransformTargets(
+      data,
+      activeSelectionRef.current,
+      playheadRef.current,
+    );
     if (handle && selected.length === 1) {
       beginPreviewGestureAt(event, handle.kind, selected[0]!, selected);
       return;
@@ -1262,7 +1316,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       previewCanvasRectRef.current,
       data.width,
     );
-    const selected = selectedTransformTargets(data, activeSelectionRef.current);
+    const selected = selectedTransformTargets(
+      data,
+      activeSelectionRef.current,
+      playheadRef.current,
+    );
     const onlySelected = selected.length === 1 ? selected[0]! : null;
     const boxTarget = onlySelected !== null && isPreviewTextTarget(onlySelected)
       ? onlySelected
@@ -1603,7 +1661,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     } else if (
       previewOverridesRef.current
       && !previewGestureRef.current
-      && previewOverridesMatchDocument(previewOverridesRef.current, draft.data)
+      && previewOverridesMatchDocument(
+        previewOverridesRef.current,
+        draft.data,
+        playheadRef.current,
+      )
     ) {
       // 提交后的文档追上了瞬态值：释放覆盖，后续以引擎/文档为准。
       previewOverridesRef.current = null;
@@ -1945,19 +2007,37 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     [exporting, applyPlayheadUi],
   );
 
-  const commitSeek = useCallback(
-    (seconds: number) => {
+  const commitSeekTime = useCallback(
+    (seconds: number, frameQuantized: boolean) => {
       if (exporting) return;
       scrubSessionRef.current = false;
-      const next = quantizeFrame(
-        clampSeconds(seconds, seekableSpanRef.current),
-        latestDraftRef.current.fps,
-      );
+      const clamped = clampSeconds(seconds, seekableSpanRef.current);
+      const next = frameQuantized
+        ? quantizeFrame(clamped, latestDraftRef.current.fps)
+        : clamped;
       void controllerRef.current?.endScrub(next).catch(() => undefined);
       setPlaying(false);
       updatePlayheadUi(next, true);
     },
     [exporting, updatePlayheadUi],
+  );
+
+  const commitSeek = useCallback(
+    (seconds: number) => {
+      commitSeekTime(seconds, true);
+    },
+    [commitSeekTime],
+  );
+
+  // 关键帧标记定位：关键帧 tick 可以不在项目帧网格上（标记拖动、变速与历史数据），
+  // 按帧量化会让播放头错过关键帧，检查器便显示不出「播放头处存在关键帧」。
+  // 标记定位属于 tick 域（帧率 Spec 3.1 例外），其余 seek 仍按帧量化。
+  const seekKeyframe = useCallback(
+    (seconds: number) => {
+      beginSeek(seconds);
+      commitSeekTime(seconds, false);
+    },
+    [beginSeek, commitSeekTime],
   );
 
   const seek = useCallback(
@@ -3301,8 +3381,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   <TimelineInspector
                     data={draft.data}
                     selection={activeSelection}
+                    playhead={playheadState}
                     volumePreviewStore={volumePreviewStore}
                     visualEditing={visualEditingState}
+                    onSetClipKeyframe={(trackId, clipId, channel, timeTick, value) =>
+                      applyEdit((current) =>
+                        setClipKeyframe(current, trackId, clipId, channel, timeTick, value))}
+                    onRemoveClipKeyframe={(trackId, clipId, channel, timeTick) =>
+                      applyEdit((current) =>
+                        removeClipKeyframe(current, trackId, clipId, channel, timeTick))}
                     onPreviewVisual={previewVisualProperties}
                     onCommitVisual={commitVisualProperties}
                     onCancelVisual={cancelVisualPreview}
@@ -3402,6 +3489,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   onSeekBegin={beginSeek}
                   onSeekPreview={previewSeek}
                   onSeekCommit={commitSeek}
+                  onSeekKeyframe={seekKeyframe}
                   onSeekCancel={cancelSeek}
                   onTrimPreview={previewTrimEdge}
                   onCommitCrossTrackMove={commitCrossTrackMove}
@@ -3481,24 +3569,68 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 }
 
 /**
+ * 手势提交的逐属性补丁：只保留相对手势起点发生变化的字段（关键帧 Spec 规则 5.4）。
+ * 操作层按通道是否动画决定写播放头关键帧还是静态属性。
+ */
+function previewGesturePatches(
+  session: PreviewGestureSession,
+): TimelineVisualAutoKeyPatch[] {
+  const keyOf = (update: { trackId: string; clipId: string }): string => (
+    `${update.trackId}\u0000${update.clipId}`
+  );
+  const starts = new Map(
+    startUpdatesOf(session.targets).map((update) => [keyOf(update), update] as const),
+  );
+  const patches: TimelineVisualAutoKeyPatch[] = [];
+  for (const update of session.updates) {
+    const start = starts.get(keyOf(update));
+    if (!start) continue;
+    const transform: Partial<TimelineClipTransform> = {};
+    for (const key of [
+      "positionX",
+      "positionY",
+      "scaleX",
+      "scaleY",
+      "rotate",
+    ] as const) {
+      if (update.transform[key] !== start.transform[key]) {
+        transform[key] = update.transform[key];
+      }
+    }
+    patches.push({
+      trackId: update.trackId,
+      clipId: update.clipId,
+      ...(Object.keys(transform).length > 0 ? { transform } : {}),
+      ...(update.opacity !== start.opacity ? { opacity: update.opacity } : {}),
+      ...(update.boxWidth !== undefined ? { boxWidth: update.boxWidth } : {}),
+      ...(update.boxHeight !== undefined ? { boxHeight: update.boxHeight } : {}),
+    });
+  }
+  return patches;
+}
+
+/**
  * 瞬时覆盖是否已被文档追上：用于提交后释放覆盖，避免下一次无关编辑复用旧值。
- * 被删除的片段不再具有视觉对象，视为已释放。
+ * 比较播放头处的求值结果而非静态属性（规则 5.5）；被删除的片段视为已释放。
  */
 function previewOverridesMatchDocument(
   overrides: ReadonlyMap<string, PreviewVisualOverride>,
   data: TimelineNodeData,
+  time: number,
 ): boolean {
   for (const [clipId, override] of overrides) {
     const clip = clipById(data, clipId);
     if (!clip || !("transform" in clip)) continue;
-    const transform: TimelineClipTransform = clip.transform;
+    const localTick = timelineTicks(time) - timelineTicks(clip.start);
+    const transform: TimelineClipTransform = resolveTimelineClipTransform(clip, localTick);
+    const opacity = resolveTimelineClipOpacity(clip, localTick);
     if (
       transform.positionX !== override.transform.positionX
       || transform.positionY !== override.transform.positionY
       || transform.scaleX !== override.transform.scaleX
       || transform.scaleY !== override.transform.scaleY
       || transform.rotate !== override.transform.rotate
-      || clip.opacity !== override.opacity
+      || opacity !== override.opacity
       || clip.blendMode !== override.blendMode
     ) {
       return false;

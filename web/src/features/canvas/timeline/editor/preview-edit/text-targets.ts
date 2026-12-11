@@ -4,6 +4,10 @@
  * 文本与视频层按轨道下标交错绘制；调用方把两类目标按 `trackIndex` 比较取最上层。
  */
 import {
+  resolveTimelineClipOpacity,
+  resolveTimelineClipTransform,
+} from "@/features/canvas/timeline/animation";
+import {
   clipContainsTime,
   isTrackHidden,
   type TimelineClipRef,
@@ -13,6 +17,7 @@ import {
   type TimelineTextClipLayout,
   type TimelineTextRangeStyle,
   type TimelineTextStyle,
+  timelineTicks,
 } from "@/features/canvas/timeline/model";
 import {
   cachedTimelineTextLayout,
@@ -91,8 +96,14 @@ export function previewTransformHandles(
   return handles.filter((handle) => !hidden.has(handle.kind));
 }
 
-function targetOf(data: TimelineNodeData, layout: TimelineTextClipLayout): PreviewTextTarget {
+function targetOf(
+  data: TimelineNodeData,
+  layout: TimelineTextClipLayout,
+  time: number,
+): PreviewTextTarget {
   const { clip } = layout;
+  const localTick = timelineTicks(time) - layout.startTick;
+  const transform = resolveTimelineClipTransform(clip, localTick);
   const textLayout = cachedTimelineTextLayout({
     text: clip.text,
     style: clip.style,
@@ -108,11 +119,11 @@ function targetOf(data: TimelineNodeData, layout: TimelineTextClipLayout): Previ
     trackIndex: layout.trackIndex,
     clipIndex: layout.clipIndex,
     baseRect: textLayout.bitmap,
-    transform: clip.transform,
-    opacity: clip.opacity,
+    transform,
+    opacity: resolveTimelineClipOpacity(clip, localTick),
     blendMode: clip.blendMode,
     layout: textLayout,
-    quad: transformedQuad(textLayout.bitmap, clip.transform),
+    quad: transformedQuad(textLayout.bitmap, transform),
     ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
     ...(clip.boxHeight !== undefined ? { boxHeight: clip.boxHeight } : {}),
     autoBoxWidth:
@@ -136,7 +147,7 @@ export function displayedTextTargets(
     if (trackLayout.kind !== "text" || isTrackHidden(trackLayout.track)) continue;
     for (const clipLayout of trackLayout.clips) {
       if (!clipContainsTime(clipLayout, time)) continue;
-      targets.push(targetOf(data, clipLayout));
+      targets.push(targetOf(data, clipLayout, time));
     }
   }
   return targets;
@@ -146,6 +157,7 @@ export function displayedTextTargets(
 export function selectedTextTargets(
   data: TimelineNodeData,
   selection: readonly TimelineClipRef[],
+  time: number,
 ): PreviewTextTarget[] {
   if (selection.length === 0) return [];
   const wanted = new Set(selection.map((ref) => `${ref.trackId}\u0000${ref.clipId}`));
@@ -155,7 +167,7 @@ export function selectedTextTargets(
     if (trackLayout.kind !== "text" || isTrackHidden(trackLayout.track)) continue;
     for (const clipLayout of trackLayout.clips) {
       if (!wanted.has(`${trackLayout.track.id}\u0000${clipLayout.clip.id}`)) continue;
-      targets.push(targetOf(data, clipLayout));
+      targets.push(targetOf(data, clipLayout, time));
     }
   }
   return targets;
@@ -164,13 +176,14 @@ export function selectedTextTargets(
 export function findTextTarget(
   data: TimelineNodeData,
   ref: TimelineClipRef,
+  time: number,
 ): PreviewTextTarget | null {
   const layout = timelineLayout(data);
   for (const trackLayout of layout.tracks) {
     if (trackLayout.kind !== "text" || isTrackHidden(trackLayout.track)) continue;
     if (trackLayout.track.id !== ref.trackId) continue;
     const clipLayout = trackLayout.clips.find((candidate) => candidate.clip.id === ref.clipId);
-    if (clipLayout) return targetOf(data, clipLayout);
+    if (clipLayout) return targetOf(data, clipLayout, time);
   }
   return null;
 }

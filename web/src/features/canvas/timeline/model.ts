@@ -2,19 +2,21 @@
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
  * 设计口径见 `specs/canvas/timeline/canvas-timeline-frame-rate.md`、`specs/canvas/timeline/canvas-timeline-preview-editing.md`、
- * `specs/canvas/timeline/canvas-timeline-clip-speed.md`（v8）、`specs/canvas/timeline/canvas-timeline-text-track.md`（v12）
- * 与 `specs/canvas/timeline/canvas-timeline-blend-mode.md`：
- * - 文档版本为 v12；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
+ * `specs/canvas/timeline/canvas-timeline-clip-speed.md`（v8）、`specs/canvas/timeline/canvas-timeline-keyframes.md`（v14）、
+ * `specs/canvas/timeline/canvas-timeline-text-track.md` 与 `specs/canvas/timeline/canvas-timeline-blend-mode.md`：
+ * - 文档版本为 v14；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
  * - 项目帧率 `fps` 只决定界面/编辑量化、时间码、预览取帧与导出帧率，不是文档时间网格；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
  * - 非图片片段可携带 `retime.rate`（[0.01, 5]，缺省 1）；`in/out` 是源内权威边界，
  *   时间线时长由 `round((out-in)/rate)` 派生，变速不改写 `in/out`；
+ * - 片段可携带可选 `animations`：按通道的关键帧数组，时间是相对片段起点的整数 tick；
+ *   通道值与静态字段同域，求值唯一实现见 `animation.ts`（关键帧 Spec）；
  * - `parseTimelineData` 先做完整 shape 校验，再校验不变量，非法数据整包拒绝；
- *   v11 及更早文档在解析入口迁移为 v12，v5 及更早拒绝；
- * - 图片片段以 `in = 0`、`out = 片段时长` 表示，禁止 `retime`；
+ *   v13 及更早文档在解析入口迁移为 v14，v5 及更早拒绝；
+ * - 图片片段以 `in = 0`、`out = 片段时长` 表示，禁止 `retime` 与音量动画；
  * - 文本轨（`kind: "text"`）是没有素材源的绝对时间覆盖轨：文本片段直接持久化
- *   `start/duration/text/style/ranges/transform/opacity/blendMode`，不参与音频、变速与涟漪；
+ *   `start/duration/text/style/ranges/transform/opacity/blendMode/animations`，不参与音频、变速与涟漪；
  * - `timelineLayout` / `trackClipLayouts` 只从持久化的 start、源内边界与 rate 派生布局，
  *   不产生第二时间源；合成时长为所有片段终点的最大值；
  * - 片段 `volume` 以 dB 存储（[-60, 20]，默认 0），轨道 `volume` 仍为 0–1 线性；
@@ -27,8 +29,10 @@ import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
 
-export const TIMELINE_SCHEMA_VERSION = 12 as const;
-/** 只用于读取旧文档；v11/v10/v9/v8/v7/v6 迁移后所有调用方只处理 v12。 */
+export const TIMELINE_SCHEMA_VERSION = 14 as const;
+/** 只用于读取旧文档；v13…v6 迁移后所有调用方只处理 v14。 */
+const TIMELINE_SCHEMA_VERSION_V13 = 13 as const;
+const TIMELINE_SCHEMA_VERSION_V12 = 12 as const;
 const TIMELINE_SCHEMA_VERSION_V11 = 11 as const;
 const TIMELINE_SCHEMA_VERSION_V10 = 10 as const;
 const TIMELINE_SCHEMA_VERSION_V9 = 9 as const;
@@ -280,6 +284,34 @@ export function isTimelineClipRate(value: unknown): value is number {
   );
 }
 
+/** 关键帧上限（关键帧 Spec 规则 1.5）：解析与写入两端共同强制。 */
+export const TIMELINE_MAX_KEYFRAMES_PER_CHANNEL = 256;
+export const TIMELINE_MAX_KEYFRAMES_PER_CLIP = 1024;
+
+/** 可动画通道；值与对应静态字段同域（位置像素、缩放倍数、旋转角度、0–1、dB）。 */
+export const TIMELINE_ANIMATABLE_CHANNELS = [
+  "transform.positionX",
+  "transform.positionY",
+  "transform.scaleX",
+  "transform.scaleY",
+  "transform.rotate",
+  "opacity",
+  "volume",
+] as const;
+export type TimelineAnimatableChannel = (typeof TIMELINE_ANIMATABLE_CHANNELS)[number];
+
+/** 片段局部时间轴上的标量关键帧；相邻关键帧之间固定线性插值。 */
+export type TimelineKeyframe = {
+  id: string;
+  /** 相对片段起点的整数 tick，范围 `[0, 片段时长 tick]`。 */
+  time: number;
+  value: number;
+};
+
+export type TimelineClipAnimations = Partial<
+  Record<TimelineAnimatableChannel, TimelineKeyframe[]>
+>;
+
 /** 片段视觉变换：位置为合成画布像素，缩放为 contain 基础矩形上的乘数，旋转为角度制。 */
 export interface TimelineClipTransform {
   positionX: number;
@@ -310,9 +342,15 @@ export type TimelineVisualClip = TimelineClipBase & {
   opacity: number;
   /** 片段级混合模式；见 `blend-mode.ts` 与混合模式 Spec */
   blendMode: TimelineBlendMode;
+  /** 关键帧动画；缺省表示全部通道使用静态属性。 */
+  animations?: TimelineClipAnimations;
 };
 /** 音频片段：保留自由时间线起点 `start` */
-export type TimelineAudioClip = TimelineClipBase & { start: number };
+export type TimelineAudioClip = TimelineClipBase & {
+  start: number;
+  /** 关键帧动画；音频片段只有 `volume` 通道。 */
+  animations?: TimelineClipAnimations;
+};
 /** 有素材源的片段（视频/图片/音频）；文本片段不在这条时间映射里。 */
 export type TimelineClip = TimelineVisualClip | TimelineAudioClip;
 
@@ -373,6 +411,8 @@ export type TimelineTextClip = {
   transform: TimelineClipTransform;
   opacity: number;
   blendMode: TimelineBlendMode;
+  /** 关键帧动画；文本片段支持 transform 各通道与 opacity，不支持 volume。 */
+  animations?: TimelineClipAnimations;
 };
 
 /** 时间线片段的全集（选区、剪贴板与通用 UI 使用）。 */
@@ -1222,6 +1262,8 @@ interface TimelineParseTimeRules {
   allowTextBoxWidth: boolean;
   /** 该版本文档是否允许文本片段 `boxHeight`；v10 及更早不识别该字段 */
   allowTextBoxHeight: boolean;
+  /** 该版本文档是否允许片段 `animations`；v12 及更早按未知字段丢弃 */
+  allowAnimations: boolean;
   /** 文本样式契约版本：v11 及更早无 `writingMode`，允许 `justify` 并归一为居中 */
   textStyleVersion: 11 | 12;
 }
@@ -1237,6 +1279,7 @@ const TIMELINE_V7_TIME_RULES: TimelineParseTimeRules = {
   allowText: false,
   allowTextBoxWidth: false,
   allowTextBoxHeight: false,
+  allowAnimations: false,
   textStyleVersion: 11,
 };
 
@@ -1266,6 +1309,12 @@ const TIMELINE_V12_TIME_RULES: TimelineParseTimeRules = {
   textStyleVersion: 12,
 };
 
+/** v13 引入 `animations`；v14 仅移除关键帧 easing，解析规则不变，当前版本继续使用。 */
+const TIMELINE_V13_TIME_RULES: TimelineParseTimeRules = {
+  ...TIMELINE_V12_TIME_RULES,
+  allowAnimations: true,
+};
+
 const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
   tickOf: (seconds) => {
     const frames = seconds * 30;
@@ -1278,6 +1327,7 @@ const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
   allowText: false,
   allowTextBoxWidth: false,
   allowTextBoxHeight: false,
+  allowAnimations: false,
   textStyleVersion: 11,
 };
 
@@ -1291,6 +1341,100 @@ function parseRetime(value: unknown): TimelineRetime | null | undefined {
   const maintainPitch = value.maintainPitch;
   if (maintainPitch !== undefined && typeof maintainPitch !== "boolean") return null;
   return normalizedRetime(rate, maintainPitch !== false);
+}
+
+const TRANSFORM_ANIMATION_CHANNELS = [
+  "transform.positionX",
+  "transform.positionY",
+  "transform.scaleX",
+  "transform.scaleY",
+  "transform.rotate",
+] as const satisfies readonly TimelineAnimatableChannel[];
+/** 图片片段没有音频：禁止 volume 通道（静态 volume 恒 0）。 */
+const VISUAL_MEDIA_ANIMATION_CHANNELS = [
+  ...TRANSFORM_ANIMATION_CHANNELS,
+  "opacity",
+] as const satisfies readonly TimelineAnimatableChannel[];
+const VIDEO_ANIMATION_CHANNELS = TIMELINE_ANIMATABLE_CHANNELS;
+const AUDIO_ANIMATION_CHANNELS = ["volume"] as const satisfies readonly TimelineAnimatableChannel[];
+const TEXT_ANIMATION_CHANNELS = VISUAL_MEDIA_ANIMATION_CHANNELS;
+
+const KEYFRAME_KEYS = ["id", "time", "value"] as const;
+
+function isKeyframeValue(
+  channel: TimelineAnimatableChannel,
+  value: unknown,
+): value is number {
+  switch (channel) {
+    case "transform.positionX":
+    case "transform.positionY":
+      return isPositionComponent(value);
+    case "transform.scaleX":
+    case "transform.scaleY":
+      return isScaleComponent(value);
+    case "transform.rotate":
+      return isRotation(value);
+    case "opacity":
+      return isUnitInterval(value);
+    case "volume":
+      return isClipVolumeDb(value);
+  }
+}
+
+/**
+ * 解析片段 `animations`（关键帧 Spec 规则 1）：缺省返回 undefined；通道白名单、
+ * 升序/范围/上限/id 唯一任一非法即整包拒绝；关键帧只允许 id/time/value。
+ */
+function parseAnimations(
+  value: unknown,
+  allowed: readonly TimelineAnimatableChannel[],
+  durationTicks: number,
+  ctx: { ids: Set<string> },
+): { ok: true; value: TimelineClipAnimations | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (!isRecord(value)) return { ok: false };
+  const allowedSet = new Set<string>(allowed);
+  const animations: TimelineClipAnimations = {};
+  let total = 0;
+  for (const [channel, rawKeyframes] of Object.entries(value)) {
+    if (!allowedSet.has(channel)) return { ok: false };
+    if (
+      !Array.isArray(rawKeyframes) ||
+      rawKeyframes.length === 0 ||
+      rawKeyframes.length > TIMELINE_MAX_KEYFRAMES_PER_CHANNEL
+    ) {
+      return { ok: false };
+    }
+    total += rawKeyframes.length;
+    if (total > TIMELINE_MAX_KEYFRAMES_PER_CLIP) return { ok: false };
+    const typedChannel = channel as TimelineAnimatableChannel;
+    const keyframes: TimelineKeyframe[] = [];
+    let previousTime = -1;
+    for (const rawKeyframe of rawKeyframes) {
+      if (!isRecord(rawKeyframe) || !hasOnlyKeys(rawKeyframe, KEYFRAME_KEYS)) return { ok: false };
+      const id = rawKeyframe.id;
+      if (!isId(id) || ctx.ids.has(id)) return { ok: false };
+      const time = rawKeyframe.time;
+      if (
+        typeof time !== "number" ||
+        !Number.isInteger(time) ||
+        time < 0 ||
+        time > durationTicks ||
+        time <= previousTime
+      ) {
+        return { ok: false };
+      }
+      if (!isKeyframeValue(typedChannel, rawKeyframe.value)) return { ok: false };
+      ctx.ids.add(id);
+      keyframes.push({ id, time, value: rawKeyframe.value });
+      previousTime = time;
+    }
+    animations[typedChannel] = keyframes;
+  }
+  return {
+    ok: true,
+    value: Object.keys(animations).length > 0 ? animations : undefined,
+  };
 }
 
 function parseVisualClip(
@@ -1336,7 +1480,13 @@ function parseVisualClip(
     const opacity = value.opacity;
     const blendMode = value.blendMode;
     if (!transform || !isUnitInterval(opacity) || !isTimelineBlendMode(blendMode)) return null;
+    // 片段 ID 必须在解析关键帧前占用：关键帧解析会把自身 ID 加入同一集合，
+    // 若片段 ID 到关键帧解析后才加入，关键帧就能复用自己片段的 ID（规则 1）。
     ctx.ids.add(id);
+    const animations = rules.allowAnimations
+      ? parseAnimations(value.animations, VISUAL_MEDIA_ANIMATION_CHANNELS, outTick, ctx)
+      : ({ ok: true, value: undefined } as const);
+    if (!animations.ok) return null;
     return {
       id,
       sourceId,
@@ -1348,6 +1498,7 @@ function parseVisualClip(
       transform,
       opacity,
       blendMode,
+      ...(animations.value !== undefined ? { animations: animations.value } : {}),
     };
   }
 
@@ -1356,7 +1507,8 @@ function parseVisualClip(
   const retime = rules.allowRetime ? parseRetime(value.retime) : undefined;
   if (retime === null) return null;
   const sourceSpanTicks = outTick - inTick;
-  if (Math.round(sourceSpanTicks / (retime?.rate ?? 1)) < 1) return null;
+  const durationTicks = Math.round(sourceSpanTicks / (retime?.rate ?? 1));
+  if (durationTicks < 1) return null;
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
   const muted = value.muted;
@@ -1371,7 +1523,12 @@ function parseVisualClip(
   const opacity = value.opacity;
   const blendMode = value.blendMode;
   if (!transform || !isUnitInterval(opacity) || !isTimelineBlendMode(blendMode)) return null;
+  // 同图片分支：片段 ID 先于关键帧占用，禁止关键帧复用片段 ID。
   ctx.ids.add(id);
+  const animations = rules.allowAnimations
+    ? parseAnimations(value.animations, VIDEO_ANIMATION_CHANNELS, durationTicks, ctx)
+    : ({ ok: true, value: undefined } as const);
+  if (!animations.ok) return null;
   return {
     id,
     sourceId,
@@ -1385,6 +1542,7 @@ function parseVisualClip(
     transform,
     opacity,
     blendMode,
+    ...(animations.value !== undefined ? { animations: animations.value } : {}),
   };
 }
 
@@ -1425,7 +1583,8 @@ function parseAudioClip(
   const retime = rules.allowRetime ? parseRetime(value.retime) : undefined;
   if (retime === null) return null;
   const sourceSpanTicks = outTick - inTick;
-  if (Math.round(sourceSpanTicks / (retime?.rate ?? 1)) < 1) return null;
+  const durationTicks = Math.round(sourceSpanTicks / (retime?.rate ?? 1));
+  if (durationTicks < 1) return null;
 
   const volume = value.volume;
   if (!isClipVolumeDb(volume)) return null;
@@ -1440,7 +1599,12 @@ function parseAudioClip(
   }
   const muted = value.muted;
   if (muted !== undefined && typeof muted !== "boolean") return null;
+  // 片段 ID 先于关键帧占用，禁止关键帧复用片段 ID（规则 1）。
   ctx.ids.add(id);
+  const animations = rules.allowAnimations
+    ? parseAnimations(value.animations, AUDIO_ANIMATION_CHANNELS, durationTicks, ctx)
+    : ({ ok: true, value: undefined } as const);
+  if (!animations.ok) return null;
   return {
     id,
     sourceId,
@@ -1450,6 +1614,7 @@ function parseAudioClip(
     volume,
     ...(muted !== undefined ? { muted } : {}),
     ...(retime !== undefined ? { retime } : {}),
+    ...(animations.value !== undefined ? { animations: animations.value } : {}),
   };
 }
 
@@ -1537,6 +1702,7 @@ const TEXT_CLIP_KEYS = new Set([
   "transform",
   "opacity",
   "blendMode",
+  "animations",
 ]);
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -1791,8 +1957,13 @@ function parseTextClip(
   const opacity = value.opacity;
   const blendMode = value.blendMode;
   if (!transform || !isUnitInterval(opacity) || !isTimelineBlendMode(blendMode)) return null;
-
+  // 片段 ID 先于关键帧占用，禁止关键帧复用片段 ID（规则 1）。
   ctx.ids.add(id);
+  const animations = rules.allowAnimations
+    ? parseAnimations(value.animations, TEXT_ANIMATION_CHANNELS, durationTick, ctx)
+    : ({ ok: true, value: undefined } as const);
+  if (!animations.ok) return null;
+
   return {
     id,
     start,
@@ -1805,6 +1976,7 @@ function parseTextClip(
     transform,
     opacity,
     blendMode,
+    ...(animations.value !== undefined ? { animations: animations.value } : {}),
   };
 }
 
@@ -1966,7 +2138,7 @@ function parseTimelineDocument(
 /**
  * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
  * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
- * v12 是唯一写出版本；v11/v10/v9/v8/v7/v6 文档迁移为 v12，v5 及更早整包拒绝。
+ * v14 是唯一写出版本；v13…v6 文档迁移为 v14，v5 及更早整包拒绝。
  */
 export function parseTimelineData(value: unknown): TimelineParseResult {
   if (!isRecord(value)) return { ok: false, reason: "shape" };
@@ -1976,13 +2148,64 @@ export function parseTimelineData(value: unknown): TimelineParseResult {
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V9) return migrateTimelineDataV9(value);
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V10) return migrateTimelineDataV10(value);
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V11) return migrateTimelineDataV11(value);
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V12) return migrateTimelineDataV12(value);
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V13) return migrateTimelineDataV13(value);
   if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
-  return parseTimelineDocument(value, TIMELINE_V12_TIME_RULES, fps);
+  return parseTimelineDocument(value, TIMELINE_V13_TIME_RULES, fps);
 }
 
-/** v11 -> v12：先按 v11 规则校验（无 writingMode、允许 justify），再升版本重走完整 v12 校验。 */
+/** 移除 v13 关键帧上的历史 `easing` 字段；其余结构不动，交给 v14 完整校验。 */
+function stripLegacyKeyframeEasing(tracks: unknown): unknown {
+  if (!Array.isArray(tracks)) return tracks;
+  return tracks.map((track) => {
+    if (!isRecord(track) || !Array.isArray(track.clips)) return track;
+    return {
+      ...track,
+      clips: track.clips.map((clip) => {
+        if (!isRecord(clip) || !isRecord(clip.animations)) return clip;
+        const animations: Record<string, unknown> = {};
+        for (const [channel, keyframes] of Object.entries(clip.animations)) {
+          animations[channel] = Array.isArray(keyframes)
+            ? keyframes.map((keyframe) => {
+                if (!isRecord(keyframe) || !("easing" in keyframe)) return keyframe;
+                const next: Record<string, unknown> = { ...keyframe };
+                delete next.easing;
+                return next;
+              })
+            : keyframes;
+        }
+        return { ...clip, animations };
+      }),
+    };
+  });
+}
+
+/**
+ * v13 -> v14：v13 允许关键帧段级 easing；v14 起固定线性。迁移先移除关键帧上的
+ * `easing` 字段（关键帧本身保留），再升版本重走完整校验。
+ */
+function migrateTimelineDataV13(value: Record<string, unknown>): TimelineParseResult {
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  return parseTimelineData({
+    ...value,
+    schemaVersion: TIMELINE_SCHEMA_VERSION,
+    tracks: stripLegacyKeyframeEasing(value.tracks),
+  });
+}
+
+/** v12 -> v13 -> v14：先按 v12 规则校验（`animations` 按未知字段丢弃），再升版本重走完整 v14 校验。 */
+function migrateTimelineDataV12(value: Record<string, unknown>): TimelineParseResult {
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  const v12Result = parseTimelineDocument(value, TIMELINE_V12_TIME_RULES, fps);
+  if (!v12Result.ok) return v12Result;
+  return parseTimelineData({ ...v12Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
+}
+
+/** v11 -> v12 -> v13 -> v14：先按 v11 规则校验（无 writingMode、允许 justify），再升版本重走完整校验。 */
 function migrateTimelineDataV11(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
@@ -1991,7 +2214,7 @@ function migrateTimelineDataV11(value: Record<string, unknown>): TimelineParseRe
   return parseTimelineData({ ...v11Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
 }
 
-/** v10 -> v11 -> v12：先按 v10 规则校验（不识别 boxHeight），再升版本重走完整 v12 校验。 */
+/** v10 -> v11 -> v12 -> v13 -> v14：先按 v10 规则校验（不识别 boxHeight），再升版本重走完整校验。 */
 function migrateTimelineDataV10(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
@@ -2000,7 +2223,7 @@ function migrateTimelineDataV10(value: Record<string, unknown>): TimelineParseRe
   return parseTimelineData({ ...v10Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
 }
 
-/** v9 -> v10 -> v11 -> v12：先按 v9 规则校验（不识别 boxWidth），再升版本重走完整 v12 校验。 */
+/** v9 -> v10 -> v11 -> v12 -> v13 -> v14：先按 v9 规则校验（不识别 boxWidth），再升版本重走完整校验。 */
 function migrateTimelineDataV9(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
@@ -2009,7 +2232,7 @@ function migrateTimelineDataV9(value: Record<string, unknown>): TimelineParseRes
   return parseTimelineData({ ...v9Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
 }
 
-/** v8 -> v9 -> v10 -> v11 -> v12：先按 v8 规则校验（不识别文本轨），再升版本重走完整 v12 校验。 */
+/** v8 -> v9 -> v10 -> v11 -> v12 -> v13 -> v14：先按 v8 规则校验（不识别文本轨），再升版本重走完整校验。 */
 function migrateTimelineDataV8(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
@@ -2019,7 +2242,7 @@ function migrateTimelineDataV8(value: Record<string, unknown>): TimelineParseRes
 }
 
 /**
- * v7 -> v8 -> … -> v12：先按 v7 规则校验（丢弃 v7 未定义的 `retime` 未知字段），
+ * v7 -> v8 -> … -> v14：先按 v7 规则校验（丢弃 v7 未定义的 `retime` 未知字段），
  * 再把版本升到当前版本并重走完整校验。迁移不改写任何时间数值。
  */
 function migrateTimelineDataV7(value: Record<string, unknown>): TimelineParseResult {
@@ -2031,7 +2254,7 @@ function migrateTimelineDataV7(value: Record<string, unknown>): TimelineParseRes
 }
 
 /**
- * v6 -> v7 -> … -> v12：先按 v6 的 30fps 帧网格校验（含源时长上界），再把版本与 `fps`
+ * v6 -> v7 -> … -> v14：先按 v6 的 30fps 帧网格校验（含源时长上界），再把版本与 `fps`
  * 改为当前形态并重走完整解析。迁移不改写任何时间数值。
  */
 function migrateTimelineDataV6(value: Record<string, unknown>): TimelineParseResult {

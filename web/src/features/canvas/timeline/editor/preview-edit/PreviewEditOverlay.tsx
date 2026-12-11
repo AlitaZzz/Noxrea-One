@@ -145,7 +145,7 @@ export const PreviewEditOverlay = forwardRef<SVGSVGElement, PreviewEditOverlayPr
             y1={guide.axis === "x" ? 0 : guide.position}
             x2={guide.axis === "x" ? guide.position : documentWidth}
             y2={guide.axis === "x" ? documentHeight : guide.position}
-            className="stroke-[var(--brand-lime)]"
+            className="stroke-[var(--timeline-accent)]"
             strokeWidth={line}
             aria-hidden="true"
           />

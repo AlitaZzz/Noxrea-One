@@ -1,4 +1,5 @@
 import type { MediaStats } from "../frame-service/media-stats";
+import type { TimelineKeyframe } from "../model";
 
 /** AudioScheduler 契约。 */
 export interface ScheduledAudioClip {
@@ -12,8 +13,13 @@ export interface ScheduledAudioClip {
   readonly rate: number;
   /** 有效音高策略；true 时音频先经流式伸缩，节点 playbackRate=1。 */
   readonly preservePitch: boolean;
+  /** 无音量自动化时的线性增益（轨道音量 × 片段 dB 增益）。 */
   readonly gain: number;
+  /** 轨道线性音量；音量自动化求值后增益 = trackGain × clipDbToGain(dB)。 */
+  readonly trackGain: number;
   readonly muted: boolean;
+  /** `volume` 通道关键帧（片段局部 tick）；存在时按 60 Hz 采样自动化。 */
+  readonly volumeKeyframes?: readonly TimelineKeyframe[];
 }
 
 export interface AudioSchedulerOptions {

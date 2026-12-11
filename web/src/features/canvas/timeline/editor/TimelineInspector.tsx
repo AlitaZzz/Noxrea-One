@@ -25,6 +25,11 @@ import { Card } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  resolveTimelineClipOpacity,
+  resolveTimelineClipTransform,
+  resolveTimelineClipVolumeDb,
+} from "@/features/canvas/timeline/animation";
 import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
   clipMaintainPitch,
@@ -34,6 +39,7 @@ import {
   sourceMap,
   TIMELINE_CLIP_VOLUME_DB_MAX,
   TIMELINE_CLIP_VOLUME_DB_MIN,
+  type TimelineAnimatableChannel,
   type TimelineAnyClip,
   type TimelineClip,
   type TimelineClipLayout,
@@ -46,6 +52,7 @@ import {
   type TimelineTextClip,
   type TimelineTextClipLayout,
   type TimelineTextStyle,
+  timelineTicks,
   type TimelineTrack,
   type TimelineVisualClip,
   trackClipLayouts,
@@ -64,6 +71,11 @@ import {
   InspectorAccordionItem,
   InspectorSection,
 } from "./inspector/InspectorSection";
+import {
+  KeyframeToggle,
+  type VisualKeyframeContext,
+  type VisualKeyframeFieldState,
+} from "./inspector/KeyframeControls";
 import { SpeedField } from "./inspector/SpeedField";
 import {
   TextFields,
@@ -112,6 +124,23 @@ export interface TimelineInspectorProps {
   onSourceAudio: (trackId: string, clipId: string) => void;
   /** 视觉字段编辑状态；非 enabled 时按原因显示对应只读提示 */
   visualEditing: TimelineVisualEditingState;
+  /** 播放头秒：关键帧开关状态与字段求值显示随播放头更新。 */
+  playhead: number;
+  /** 在片段局部 tick 创建/更新关键帧（值使用文档单位）。 */
+  onSetClipKeyframe: (
+    trackId: string,
+    clipId: string,
+    channel: TimelineAnimatableChannel,
+    timeTick: number,
+    value: number,
+  ) => void;
+  /** 删除片段局部 tick 的通道关键帧。 */
+  onRemoveClipKeyframe: (
+    trackId: string,
+    clipId: string,
+    channel: TimelineAnimatableChannel,
+    timeTick: number,
+  ) => void;
   onPreviewVisual: (
     trackId: string,
     clipId: string,
@@ -138,6 +167,7 @@ interface VolumeSliderProps {
   format: (value: number) => string;
   /** 外部预览值（音量线拖动）：只显示，不触发提交 */
   previewValue?: number | null;
+  disabled?: boolean;
   onCommit: (value: number) => void;
 }
 
@@ -150,6 +180,7 @@ function VolumeSlider({
   label,
   format,
   previewValue = null,
+  disabled = false,
   onCommit,
 }: VolumeSliderProps) {
   const displayValue = previewValue ?? value;
@@ -187,6 +218,7 @@ function VolumeSlider({
         step={step}
         value={[draft]}
         aria-label={label}
+        disabled={disabled}
         className="min-w-0 flex-1"
         onValueChange={handleValueChange}
         onValueCommit={handleValueCommit}
@@ -507,7 +539,49 @@ export function TimelineInspector(props: TimelineInspectorProps) {
   const sourceAudioDetached = clip !== undefined
     && "sourceAudioEnabled" in clip
     && clip.sourceAudioEnabled === false;
-
+  // 关键帧编辑口径：片段局部 tick 与播放头是否在 [start, end) 内（规则 3.1）。
+  const playheadTick = timelineTicks(props.playhead);
+  const clipLocalTick = clipLayout ? playheadTick - clipLayout.startTick : 0;
+  const playheadInsideClip = clipLayout !== null
+    && playheadTick >= clipLayout.startTick
+    && playheadTick < clipLayout.endTick;
+  const keyframeStateOf = (channel: TimelineAnimatableChannel): VisualKeyframeFieldState => {
+    const keyframes = clip?.animations?.[channel];
+    if (!keyframes || keyframes.length === 0) {
+      return { animated: false, atPlayhead: false };
+    }
+    return {
+      animated: true,
+      atPlayhead: keyframes.some((keyframe) => keyframe.time === clipLocalTick),
+    };
+  };
+  const displayedTransform = clip && hasVisualProperties(clip)
+    ? resolveTimelineClipTransform(clip, clipLocalTick)
+    : null;
+  const displayedOpacity = clip && hasVisualProperties(clip)
+    ? resolveTimelineClipOpacity(clip, clipLocalTick)
+    : null;
+  const displayedVolumeDb = clip && !isTextClip(clip)
+    ? resolveTimelineClipVolumeDb(clip, clipLocalTick)
+    : null;
+  const channelValueAtPlayhead = (channel: TimelineAnimatableChannel): number | undefined => {
+    if (channel === "volume") return displayedVolumeDb ?? undefined;
+    if (channel === "opacity") return displayedOpacity ?? undefined;
+    if (!displayedTransform) return undefined;
+    const property = channel.slice("transform.".length) as keyof TimelineClipTransform;
+    return displayedTransform[property];
+  };
+  /** 三态开关：播放头处有关键帧则删除，否则用当前求值创建（规则 3.1）。 */
+  const toggleKeyframe = (channel: TimelineAnimatableChannel): void => {
+    if (!clip || !clipTrack || !playheadInsideClip) return;
+    if (keyframeStateOf(channel).atPlayhead) {
+      props.onRemoveClipKeyframe(clipTrack.id, clip.id, channel, clipLocalTick);
+      return;
+    }
+    const value = channelValueAtPlayhead(channel);
+    if (value === undefined) return;
+    props.onSetClipKeyframe(clipTrack.id, clip.id, channel, clipLocalTick, value);
+  };
   const selectTab = (kind: InspectorKind, tab: InspectorTabId): void => {
     setActiveTabs((previous) => (
       previous[kind] === tab ? previous : { ...previous, [kind]: tab }
@@ -565,12 +639,39 @@ export function TimelineInspector(props: TimelineInspectorProps) {
       {t(VISUAL_READONLY_HINT_KEYS[editingState])}
     </p>
   );
-  const visualFields = hasVisualProperties(clip)
+  const keyframeContext: VisualKeyframeContext | undefined = hasVisualProperties(clip)
     ? {
-        transform: clip.transform,
-        opacity: clip.opacity,
+        inside: playheadInsideClip,
+        stateOf: keyframeStateOf,
+        onToggle: toggleKeyframe,
+      }
+    : undefined;
+  // 已动画片段在播放头外：字段只读，按规格给出原因（规则 3.3）。
+  const animatedVisualOutsidePlayhead = visualEditingEnabled
+    && !playheadInsideClip
+    && clip.animations !== undefined
+    && (
+      [
+        "transform.positionX",
+        "transform.positionY",
+        "transform.scaleX",
+        "transform.scaleY",
+        "transform.rotate",
+        "opacity",
+      ] as const
+    ).some((channel) => (clip.animations?.[channel]?.length ?? 0) > 0);
+  const outsidePlayheadHint = animatedVisualOutsidePlayhead ? (
+    <p className="text-xs text-muted-foreground">
+      {t("timeline.inspector.keyframe.outside")}
+    </p>
+  ) : null;
+  const visualFields = hasVisualProperties(clip) && displayedTransform && displayedOpacity !== null
+    ? {
+        transform: displayedTransform,
+        opacity: displayedOpacity,
         blendMode: clip.blendMode,
         editable: visualEditingEnabled,
+        keyframes: keyframeContext,
         onPreview: (
           transform: TimelineClipTransform,
           opacity: number,
@@ -654,6 +755,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
               />
             )}
             {readonlyHint}
+            {outsidePlayheadHint}
           </InspectorSection>
         );
       case "blending":
@@ -666,6 +768,7 @@ export function TimelineInspector(props: TimelineInspectorProps) {
               </>
             )}
             {readonlyHint}
+            {outsidePlayheadHint}
           </InspectorSection>
         );
       case "speed":
@@ -689,6 +792,26 @@ export function TimelineInspector(props: TimelineInspectorProps) {
         );
       case "audio": {
         if (isTextClip(clip)) return null;
+        const volumeKeyframes = keyframeStateOf("volume");
+        const volumeSliderDisabled = volumeKeyframes.animated
+          && (!playheadInsideClip || !visualEditingEnabled);
+        const volumeOutsideHint = volumeKeyframes.animated
+          && visualEditingEnabled
+          && !playheadInsideClip ? (
+            <p className="text-xs text-muted-foreground">
+              {t("timeline.inspector.keyframe.outside")}
+            </p>
+          ) : null;
+        // 已动画音量在播放头处写关键帧；未动画片段保持原有静态 dB 提交（决策 5）。
+        const commitVolume = (value: number): void => {
+          const db = quantizeClipVolumeDb(value);
+          if (!volumeKeyframes.animated) {
+            props.onSetClipVolume(clipTrack.id, clip.id, db);
+            return;
+          }
+          if (!playheadInsideClip) return;
+          props.onSetClipKeyframe(clipTrack.id, clip.id, "volume", clipLocalTick, db);
+        };
         const audioSections: InspectorSectionDescriptor[] = [
           {
             id: "volume",
@@ -699,30 +822,40 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                   <span className="text-xs text-muted-foreground">
                     {t("timeline.inspector.clipVolume")}
                   </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-pressed={clip.muted === true}
-                    aria-label={t("timeline.inspector.mute")}
-                    onClick={() =>
-                      props.onSetClipMuted(clipTrack.id, clip.id, !(clip.muted === true))
-                    }
-                  >
-                    {clip.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
-                  </Button>
+                  <div className="flex items-center gap-0.5">
+                    <KeyframeToggle
+                      label={t("timeline.inspector.clipVolume")}
+                      animated={volumeKeyframes.animated}
+                      atPlayhead={volumeKeyframes.atPlayhead}
+                      disabled={!visualEditingEnabled || !playheadInsideClip}
+                      onToggle={() => toggleKeyframe("volume")}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-pressed={clip.muted === true}
+                      aria-label={t("timeline.inspector.mute")}
+                      onClick={() =>
+                        props.onSetClipMuted(clipTrack.id, clip.id, !(clip.muted === true))
+                      }
+                    >
+                      {clip.muted ? <VolumeMuteIcon /> : <VolumeUpIcon />}
+                    </Button>
+                  </div>
                 </div>
                 <VolumeSlider
-                  value={clip.volume}
+                  value={displayedVolumeDb ?? clip.volume}
                   min={TIMELINE_CLIP_VOLUME_DB_MIN}
                   max={TIMELINE_CLIP_VOLUME_DB_MAX}
                   step={VOLUME_DB_STEP}
                   label={t("timeline.inspector.clipVolume")}
                   format={formatClipVolumeDb}
                   previewValue={clipVolumePreviewDb}
-                  onCommit={(value) =>
-                    props.onSetClipVolume(clipTrack.id, clip.id, quantizeClipVolumeDb(value))}
+                  disabled={volumeSliderDisabled}
+                  onCommit={commitVolume}
                 />
+                {volumeOutsideHint}
               </>
             ),
           },

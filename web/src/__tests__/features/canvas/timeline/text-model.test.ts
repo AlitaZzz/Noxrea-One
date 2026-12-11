@@ -159,7 +159,7 @@ describe("时间线文本数据契约（v12）", () => {
     }
   });
 
-  it("v10 文档迁移为 v12：逐字段保持且文本片段无 boxHeight；v10 携带 boxHeight 整包拒绝", () => {
+  it("v10 文档迁移为 v14：逐字段保持且文本片段无 boxHeight；v10 携带 boxHeight 整包拒绝", () => {
     const base = createEmptyTimelineData();
     const current = documentWith([
       ...base.tracks,
@@ -173,7 +173,7 @@ describe("时间线文本数据契约（v12）", () => {
       schemaVersion: 10,
     } as unknown as TimelineNodeData;
     const parsed = parseOk(v10);
-    expect(parsed.schemaVersion).toBe(12);
+    expect(parsed.schemaVersion).toBe(14);
     expect(parsed.tracks).toEqual(current.tracks);
     expect(parsed.sources).toEqual(current.sources);
     const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
@@ -191,14 +191,14 @@ describe("时间线文本数据契约（v12）", () => {
     expect(parseTimelineData(v10WithHeight).ok).toBe(false);
   });
 
-  it("v9 文档链式迁移为 v12，文本片段无盒宽/盒高；v9 携带 boxWidth 或 boxHeight 整包拒绝", () => {
+  it("v9 文档链式迁移为 v14，文本片段无盒宽/盒高；v9 携带 boxWidth 或 boxHeight 整包拒绝", () => {
     const base = createEmptyTimelineData();
     const v9 = {
       ...documentWith([...base.tracks, textTrack([textClip({ style: legacyTextStyle() })])]),
       schemaVersion: 9,
     } as unknown as TimelineNodeData;
     const parsed = parseOk(v9);
-    expect(parsed.schemaVersion).toBe(12);
+    expect(parsed.schemaVersion).toBe(14);
     const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
     expect(isTextClip(clip) && clip.boxWidth).toBeUndefined();
     expect(isTextClip(clip) && clip.boxHeight).toBeUndefined();
@@ -218,7 +218,7 @@ describe("时间线文本数据契约（v12）", () => {
     }
   });
 
-  it("v11 文档迁移为 v12：补 writingMode，justify→center，verticalAlign→middle，ranges 同步归一", () => {
+  it("v11 文档迁移为 v14：补 writingMode，justify→center，verticalAlign→middle，ranges 同步归一", () => {
     const base = createEmptyTimelineData();
     const text = "标题文字";
     const legacy = textClip({
@@ -233,7 +233,7 @@ describe("时间线文本数据契约（v12）", () => {
       schemaVersion: 11,
     } as unknown as TimelineNodeData;
     const parsed = parseOk(v11);
-    expect(parsed.schemaVersion).toBe(12);
+    expect(parsed.schemaVersion).toBe(14);
     const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
     if (!isTextClip(clip)) throw new Error("text clip");
     expect(clip.style).toMatchObject({

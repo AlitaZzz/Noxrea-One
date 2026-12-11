@@ -163,17 +163,18 @@ describe("预览可编辑目标", () => {
       { trackId: "t-hidden", clipId: "c3" },
       { trackId: "t-primary", clipId: "c1" },
       { trackId: "t-audio", clipId: "a1" },
-    ]);
+    ], 5);
     expect(targets.map((target) => target.clipId)).toEqual(["c1", "c2"]);
-    expect(selectedVisualTargets(data, [])).toEqual([]);
+    expect(selectedVisualTargets(data, [], 5)).toEqual([]);
   });
 
   it("按引用查找目标；隐藏轨与缺失片段返回 null", () => {
     const data = fixture();
-    expect(findVisualTarget(data, { trackId: "t-overlay", clipId: "c2" })?.displayWidth).toBe(1080);
-    expect(findVisualTarget(data, { trackId: "t-hidden", clipId: "c3" })).toBeNull();
-    expect(findVisualTarget(data, { trackId: "t-primary", clipId: "missing" })).toBeNull();
-    expect(findVisualTarget(data, { trackId: "missing", clipId: "c1" })).toBeNull();
+    expect(findVisualTarget(data, { trackId: "t-overlay", clipId: "c2" }, 5)?.displayWidth)
+      .toBe(1080);
+    expect(findVisualTarget(data, { trackId: "t-hidden", clipId: "c3" }, 5)).toBeNull();
+    expect(findVisualTarget(data, { trackId: "t-primary", clipId: "missing" }, 5)).toBeNull();
+    expect(findVisualTarget(data, { trackId: "missing", clipId: "c1" }, 5)).toBeNull();
   });
 });
 
@@ -244,8 +245,8 @@ describe("预览文本目标", () => {
       )),
     };
     expect(displayedTextTargets(hidden, 4)).toEqual([]);
-    expect(selectedTextTargets(hidden, [{ trackId: "t-text", clipId: "text-1" }])).toEqual([]);
-    expect(findTextTarget(hidden, { trackId: "t-text", clipId: "text-1" })).toBeNull();
+    expect(selectedTextTargets(hidden, [{ trackId: "t-text", clipId: "text-1" }], 4)).toEqual([]);
+    expect(findTextTarget(hidden, { trackId: "t-text", clipId: "text-1" }, 4)).toBeNull();
     expect(displayedTransformTargets(hidden, 4).some((target) => target.trackId === "t-text"))
       .toBe(false);
   });
@@ -255,8 +256,96 @@ describe("预览文本目标", () => {
     const targets = selectedTransformTargets(data, [
       { trackId: "t-text", clipId: "text-1" },
       { trackId: "t-overlay", clipId: "c2" },
-    ]);
+    ], 4);
     expect(targets.map((target) => target.clipId)).toEqual(["c2", "text-1"]);
-    expect(selectedTextTargets(data, [{ trackId: "t-text", clipId: "text-1" }])).toHaveLength(1);
+    expect(selectedTextTargets(data, [{ trackId: "t-text", clipId: "text-1" }], 4))
+      .toHaveLength(1);
+  });
+});
+
+function animatedVideoFixture(): TimelineNodeData {
+  const data = fixture();
+  return {
+    ...data,
+    tracks: data.tracks.map((track) => {
+      if (track.id !== "t-primary" || track.kind !== "video") return track;
+      return {
+        ...track,
+        clips: track.clips.map((clip) => ({
+          ...clip,
+          animations: {
+            "transform.positionX": [
+              { id: "kf-px-0", time: 0, value: 10 },
+              { id: "kf-px-1", time: 600_000, value: 110 },
+            ],
+            "transform.scaleX": [
+              { id: "kf-sx-0", time: 0, value: 1 },
+              { id: "kf-sx-1", time: 600_000, value: 3 },
+            ],
+            opacity: [
+              { id: "kf-op-0", time: 0, value: 0.5 },
+              { id: "kf-op-1", time: 600_000, value: 1 },
+            ],
+          },
+        })),
+      };
+    }),
+  };
+}
+
+describe("预览目标关键帧求值（规则 5.1）", () => {
+  it("视频目标的变换与不透明度按播放头时刻求值，未动画通道沿用静态值", () => {
+    const data = animatedVideoFixture();
+    const start = displayedVisualTargets(data, 0)[0]!;
+    expect(start.transform.positionX).toBe(10);
+    expect(start.opacity).toBe(0.5);
+
+    const mid = displayedVisualTargets(data, 2.5)[0]!;
+    expect(mid.transform.positionX).toBeCloseTo(60);
+    expect(mid.transform.positionY).toBe(20);
+    expect(mid.transform.scaleX).toBeCloseTo(2);
+    expect(mid.transform.scaleY).toBe(1);
+    expect(mid.opacity).toBeCloseTo(0.75);
+
+    const selected = selectedVisualTargets(
+      data,
+      [{ trackId: "t-primary", clipId: "c1" }],
+      5,
+    )[0]!;
+    expect(selected.transform.positionX).toBeCloseTo(110);
+    expect(selected.opacity).toBeCloseTo(1);
+  });
+
+  it("文本目标同样按播放头时刻求值旋转与不透明度", () => {
+    const base = textFixture();
+    const data: TimelineNodeData = {
+      ...base,
+      tracks: base.tracks.map((track) => {
+        if (track.kind !== "text") return track;
+        return {
+          ...track,
+          clips: track.clips.map((clip) => ({
+            ...clip,
+            animations: {
+              "transform.rotate": [
+                { id: "kf-rot-0", time: 0, value: 0 },
+                { id: "kf-rot-1", time: 600_000, value: 90 },
+              ],
+              opacity: [
+                { id: "kf-top-0", time: 0, value: 0.2 },
+                { id: "kf-top-1", time: 600_000, value: 1 },
+              ],
+            },
+          })),
+        };
+      }),
+    };
+    const target = findTextTarget(
+      data,
+      { trackId: "t-text", clipId: "text-1" },
+      2.5,
+    )!;
+    expect(target.transform.rotate).toBeCloseTo(45);
+    expect(target.opacity).toBeCloseTo(0.6);
   });
 });

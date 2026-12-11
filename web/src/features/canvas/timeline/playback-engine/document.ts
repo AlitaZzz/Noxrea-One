@@ -1,4 +1,8 @@
 /** 把 TimelineNodeData 投影成 PlaybackEngine 的只读文档。 */
+import {
+  resolveTimelineClipOpacity,
+  resolveTimelineClipTransform,
+} from "@/features/canvas/timeline/animation";
 import { clipDbToGain } from "@/features/canvas/timeline/audio/volume";
 import {
   clipContainsTime,
@@ -14,6 +18,7 @@ import {
   timelineLayout,
   type TimelineNodeData,
   timelineSeconds,
+  timelineTicks,
 } from "@/features/canvas/timeline/model";
 
 import type {
@@ -42,17 +47,24 @@ function audioFrameOf(layout: TimelineClipLayout, source: TimelineAudibleSource)
     rate: clipRate(layout.clip),
     preservePitch: clipPreservePitch(layout.clip),
     gain: layout.track.volume * clipDbToGain(layout.clip.volume),
+    trackGain: layout.track.volume,
     muted: layout.track.muted || layout.clip.muted === true,
+    ...(layout.clip.animations?.volume
+      ? { volumeKeyframes: layout.clip.animations.volume }
+      : {}),
   };
 }
 
 /**
- * 结构指纹：剔除可视片段的 transform/opacity/blendMode，其余字段（含源尺寸、
- * 片段区间、轨道顺序与音频/静音）全部参与。只改视觉属性的提交因此可走引擎快速路径。
+ * 结构指纹：剔除可视片段的 transform/opacity/blendMode 与 `animations`，其余字段
+ * （含源尺寸、片段区间、轨道顺序与音频/静音）全部参与。只改视觉属性或关键帧的提交
+ * 因此可走引擎快速路径；音量自动化变化由 `audioGainKeyOf` 单独检测并刷新音频。
  */
 export function timelineStructureKey(data: TimelineNodeData): string {
   return JSON.stringify(data, (key, value) => (
-    key === "transform" || key === "opacity" || key === "blendMode" ? undefined : value
+    key === "transform" || key === "opacity" || key === "blendMode" || key === "animations"
+      ? undefined
+      : value
   ));
 }
 
@@ -74,9 +86,17 @@ export function audioTimelineKeyOf(clips: readonly AudioFrameRef[]): string {
   ]));
 }
 
-/** 音频事件的增益/静音状态：时间/源不变时按此判断是否需要更新在途节点。 */
+/**
+ * 音频事件的增益/静音状态：时间/源不变时按此判断是否需要更新在途节点。
+ * `volume` 关键帧参与该键，因此关键帧编辑（含可视快速路径）不会漏掉音频自动化刷新。
+ */
 export function audioGainKeyOf(clips: readonly AudioFrameRef[]): string {
-  return JSON.stringify(clips.map((clip) => [clip.id, clip.gain, clip.muted]));
+  return JSON.stringify(clips.map((clip) => [
+    clip.id,
+    clip.gain,
+    clip.muted,
+    clip.volumeKeyframes ?? null,
+  ]));
 }
 
 export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngineDocument {
@@ -98,6 +118,7 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
           if (!clipContainsTime(clipLayout, time)) continue;
           const source = sources.get(clipLayout.clip.sourceId);
           if (!source || (source.kind !== "video" && source.kind !== "image")) continue;
+          const localTick = timelineTicks(time) - clipLayout.startTick;
           refs.push({
             sourceId: source.id,
             kind: source.kind,
@@ -109,8 +130,8 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
             trackIndex: track.trackIndex,
             displayWidth: source.width,
             displayHeight: source.height,
-            transform: clipLayout.clip.transform,
-            opacity: clipLayout.clip.opacity,
+            transform: resolveTimelineClipTransform(clipLayout.clip, localTick),
+            opacity: resolveTimelineClipOpacity(clipLayout.clip, localTick),
             blendMode: clipLayout.clip.blendMode,
           });
         }
@@ -124,6 +145,7 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
         for (const clipLayout of trackLayout.clips) {
           if (!clipContainsTime(clipLayout, time)) continue;
           const clip = clipLayout.clip;
+          const localTick = timelineTicks(time) - clipLayout.startTick;
           refs.push({
             clipId: clip.id,
             trackId: trackLayout.track.id,
@@ -133,8 +155,8 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
             ...(clip.ranges ? { ranges: clip.ranges } : {}),
             ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
             ...(clip.boxHeight !== undefined ? { boxHeight: clip.boxHeight } : {}),
-            transform: clip.transform,
-            opacity: clip.opacity,
+            transform: resolveTimelineClipTransform(clip, localTick),
+            opacity: resolveTimelineClipOpacity(clip, localTick),
             blendMode: clip.blendMode,
             documentWidth: data.width,
             documentHeight: data.height,

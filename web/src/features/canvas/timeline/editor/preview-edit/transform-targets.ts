@@ -31,9 +31,12 @@ export function displayedTransformTargets(
 export function selectedTransformTargets(
   data: TimelineNodeData,
   selection: readonly TimelineClipRef[],
+  time: number,
 ): PreviewTransformTarget[] {
-  return [...selectedVisualTargets(data, selection), ...selectedTextTargets(data, selection)]
-    .sort(byTrackIndex);
+  return [
+    ...selectedVisualTargets(data, selection, time),
+    ...selectedTextTargets(data, selection, time),
+  ].sort(byTrackIndex);
 }
 
 /** 点命中的最上层目标；目标数组必须按绘制顺序排列。 */

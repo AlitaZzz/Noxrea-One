@@ -143,6 +143,7 @@ export class PlaybackEngine {
   private documentGeneration = 0;
   private appliedAudioTimelineKey: string | null = null;
   private appliedAudioGainKey: string | null = null;
+  private audioRefreshSeq = 0;
   private scrubToken = 0;
   private raf: number | null = null;
   private playing = false;
@@ -215,6 +216,11 @@ export class PlaybackEngine {
       && previous.structureKey === document.structureKey
     ) {
       this.updateVisualDocument();
+      // 音量自动化不参与结构指纹：快速路径单独检测并只刷新音频投影，
+      // 不重建源、不 seek、不重启其他音频（关键帧 Spec 规则 5.2）。
+      if (this.appliedAudioGainKey !== audioGainKeyOf(document.audioClips())) {
+        void this.refreshAudio(document, this.documentGeneration);
+      }
       return;
     }
     void this.refreshDocument(document);
@@ -280,12 +286,25 @@ export class PlaybackEngine {
     const gainKey = audioGainKeyOf(refs);
     const timelineChanged = this.appliedAudioTimelineKey !== timelineKey;
     if (!timelineChanged && this.appliedAudioGainKey === gainKey) return;
+    // 快速路径不递增文档代次：用独立序号保证并发刷新中只有最新一次落盘，
+    // 避免较早的异步解析在较晚的刷新之后覆盖音频投影。
+    const refreshSeq = ++this.audioRefreshSeq;
     const clips = await this.resolveAudioClips(refs);
-    if (this.disposed || this.document !== document || generation !== this.documentGeneration) {
+    if (
+      this.disposed
+      || this.document !== document
+      || generation !== this.documentGeneration
+      || refreshSeq !== this.audioRefreshSeq
+    ) {
       return;
     }
     await this.audio.prepare(clips);
-    if (this.disposed || this.document !== document || generation !== this.documentGeneration) {
+    if (
+      this.disposed
+      || this.document !== document
+      || generation !== this.documentGeneration
+      || refreshSeq !== this.audioRefreshSeq
+    ) {
       return;
     }
     this.appliedAudioTimelineKey = timelineKey;
@@ -1242,7 +1261,9 @@ export class PlaybackEngine {
         rate: clip.rate,
         preservePitch: clip.preservePitch,
         gain: clip.gain,
+        trackGain: clip.trackGain,
         muted: clip.muted,
+        ...(clip.volumeKeyframes ? { volumeKeyframes: clip.volumeKeyframes } : {}),
       });
     }
     return clips;

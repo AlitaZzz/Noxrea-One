@@ -14,6 +14,7 @@ import {
 } from "@/__tests__/test-utils/pointer-events";
 import { clipDbToLineTop } from "@/features/canvas/timeline/audio/volume";
 import {
+  TimelineClipVolumeCurve,
   TimelineClipVolumeLine,
   type TimelineClipVolumeLineProps,
 } from "@/features/canvas/timeline/editor/TimelineClipVolumeLine";
@@ -215,5 +216,50 @@ describe("TimelineClipVolumeLine 键盘与可访问性", () => {
     expect(area.style.top).toBe("20px");
     expect(area.style.height).toBe(`${AREA_HEIGHT}px`);
     expect(screen.getByText("-6.0 dB")).toBeTruthy();
+  });
+});
+
+describe("TimelineClipVolumeCurve 只读音量曲线（规则 4.8）", () => {
+  it("按片段音量自动化求值绘制整段折线，端点对应首末关键帧", () => {
+    const view = render(
+      <TimelineClipVolumeCurve
+        keyframes={[
+          { id: "kf-0", time: 0, value: 0 },
+          { id: "kf-1", time: 120_000, value: -20 },
+        ]}
+        width={200}
+        durationTicks={120_000}
+        areaHeight={AREA_HEIGHT}
+        top={20}
+      />,
+    );
+    const strip = view.container.querySelector("[data-clip-volume-curve]");
+    expect(strip).not.toBeNull();
+    const polyline = strip!.querySelector("polyline");
+    expect(polyline).not.toBeNull();
+    const points = polyline!.getAttribute("points")!.trim().split(" ");
+    // 采样步长 2px：200px 宽约 101 个点。
+    expect(points.length).toBeGreaterThanOrEqual(100);
+    const first = points[0]!.split(",").map(Number);
+    const last = points.at(-1)!.split(",").map(Number);
+    expect(first[0]).toBeCloseTo(0);
+    expect(first[1]).toBeCloseTo(clipDbToLineTop(0, AREA_HEIGHT));
+    expect(last[0]).toBeCloseTo(200);
+    expect(last[1]).toBeCloseTo(clipDbToLineTop(-20, AREA_HEIGHT));
+  });
+
+  it("曲线层不拦截指针事件", () => {
+    const view = render(
+      <TimelineClipVolumeCurve
+        keyframes={[{ id: "kf-0", time: 0, value: -6 }]}
+        width={80}
+        durationTicks={120_000}
+        areaHeight={AREA_HEIGHT}
+        top={20}
+      />,
+    );
+    const strip = view.container.querySelector("[data-clip-volume-curve]");
+    expect(strip).toHaveClass("pointer-events-none");
+    expect(strip).toHaveAttribute("aria-hidden", "true");
   });
 });

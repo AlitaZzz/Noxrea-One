@@ -8,16 +8,18 @@
 "use client";
 
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   isPrimaryLeftPointerDown,
   startWindowPointerSession,
 } from "@/features/canvas/editing/window-pointer-session";
+import { evaluateTimelineChannel } from "@/features/canvas/timeline/animation";
 import {
   TIMELINE_CLIP_VOLUME_DB_MAX,
   TIMELINE_CLIP_VOLUME_DB_MIN,
+  type TimelineKeyframe,
 } from "@/features/canvas/timeline/model";
 
 import {
@@ -239,6 +241,75 @@ export function TimelineClipVolumeLine({
       >
         {formatClipVolumeDb(db)}
       </span>
+    </div>
+  );
+}
+
+/** 自动化折线采样步长与上限：按片段宽度采样，避免极宽片段产生海量点。 */
+const VOLUME_CURVE_SAMPLE_STEP_PX = 2;
+const VOLUME_CURVE_MAX_SAMPLES = 1200;
+
+export interface TimelineClipVolumeCurveProps {
+  /** 音量通道关键帧（片段局部 tick） */
+  keyframes: readonly TimelineKeyframe[];
+  /** 片段宽度（px）与时长（tick）：采样按宽度与 tick 等比换算 */
+  width: number;
+  durationTicks: number;
+  /** 波形区高度与顶部偏移：与可拖动音量线共用几何 */
+  areaHeight: number;
+  top: number;
+}
+
+/**
+ * 已动画音量的自动化折线：只读、不响应拖动，音量编辑走检查器与关键帧标记
+ * （规则 4.7）。按片段宽度采样求值，保证折线形状与动画求值一致。
+ */
+export function TimelineClipVolumeCurve({
+  keyframes,
+  width,
+  durationTicks,
+  areaHeight,
+  top,
+}: TimelineClipVolumeCurveProps) {
+  const points = useMemo(() => {
+    if (width <= 0 || areaHeight <= 0 || durationTicks <= 0) return null;
+    const count = Math.max(
+      2,
+      Math.min(Math.ceil(width / VOLUME_CURVE_SAMPLE_STEP_PX) + 1, VOLUME_CURVE_MAX_SAMPLES),
+    );
+    const coordinates: string[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const ratio = index / (count - 1);
+      const tick = Math.round(ratio * durationTicks);
+      const db = evaluateTimelineChannel(keyframes, tick) ?? 0;
+      coordinates.push(`${(ratio * width).toFixed(2)},${clipDbToLineTop(db, areaHeight).toFixed(2)}`);
+    }
+    return coordinates.join(" ");
+  }, [areaHeight, durationTicks, keyframes, width]);
+  if (points === null) return null;
+  return (
+    <div
+      aria-hidden="true"
+      data-clip-volume-curve=""
+      className="pointer-events-none absolute inset-x-0"
+      style={{ top, height: areaHeight }}
+    >
+      <svg
+        width={width}
+        height={areaHeight}
+        viewBox={`0 0 ${width} ${areaHeight}`}
+        preserveAspectRatio="none"
+        className="block overflow-visible"
+      >
+        <polyline
+          points={points}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+          className="text-white/70"
+        />
+      </svg>
     </div>
   );
 }

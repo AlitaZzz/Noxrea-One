@@ -29,6 +29,12 @@ import {
 } from "mediabunny";
 
 import { uploadMany } from "@/entities/asset";
+import {
+  evaluateTimelineChannel,
+  resolveTimelineClipOpacity,
+  resolveTimelineClipTransform,
+  TIMELINE_GAIN_AUTOMATION_SAMPLE_HZ,
+} from "@/features/canvas/timeline/animation";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "@/features/canvas/timeline/audio/audio-resampler";
 import {
   createTimelineLimiterBuffer,
@@ -393,6 +399,22 @@ function imageTargetSize(
 }
 
 /**
+ * 图片离屏目标尺寸的缩放下界：缩放通道有关键帧时取关键帧绝对值最大值，
+ * 避免动画放大时按静态尺寸被裁剪；无关键帧时与现有路径一致（规则 6.2）。
+ */
+function animatedScaleBound(
+  clip: TimelineVisualClipLayout["clip"],
+  channel: "transform.scaleX" | "transform.scaleY",
+  staticValue: number,
+): number {
+  const keyframes = clip.animations?.[channel];
+  if (!keyframes || keyframes.length === 0) return staticValue;
+  let bound = 0;
+  for (const keyframe of keyframes) bound = Math.max(bound, Math.abs(keyframe.value));
+  return bound > 0 ? bound : staticValue;
+}
+
+/**
  * 导出绘制：与预览同一几何——基础矩形 contain 到输出画布，按元素中心
  * 应用缩放/旋转/平移、不透明度与混合模式。位置按输出宽度/doc 宽度换算。
  */
@@ -434,8 +456,11 @@ function drawTextLayer(
   ctx: CanvasRenderingContext2D,
   plan: TimelineExportPlan,
   clipLayout: TimelineTextClipLayout,
+  localTick: number,
 ): void {
   const clip = clipLayout.clip;
+  const transform = resolveTimelineClipTransform(clip, localTick);
+  const opacity = resolveTimelineClipOpacity(clip, localTick);
   const layout = cachedTimelineTextLayout({
     text: clip.text,
     style: clip.style,
@@ -454,15 +479,15 @@ function drawTextLayer(
     } catch {
       throw new TimelineExportError("unsupported", clip.blendMode);
     }
-    ctx.globalAlpha = clip.opacity;
+    ctx.globalAlpha = opacity;
     ctx.translate(
       (bitmap.x + bitmap.width / 2) * spaceScale
-        + clip.transform.positionX * spaceScale,
+        + transform.positionX * spaceScale,
       (bitmap.y + bitmap.height / 2) * spaceScale
-        + clip.transform.positionY * spaceScale,
+        + transform.positionY * spaceScale,
     );
-    ctx.rotate((clip.transform.rotate * Math.PI) / 180);
-    ctx.scale(clip.transform.scaleX, clip.transform.scaleY);
+    ctx.rotate((transform.rotate * Math.PI) / 180);
+    ctx.scale(transform.scaleX, transform.scaleY);
     // 回到文档坐标绘制，整体再按输出/文档比例缩放。
     ctx.scale(spaceScale, spaceScale);
     ctx.translate(-(bitmap.x + bitmap.width / 2), -(bitmap.y + bitmap.height / 2));
@@ -537,7 +562,7 @@ async function renderVideo(
           const clipLayout = index < clips.length && frameTick >= clips[index].startTick
             ? clips[index]
             : null;
-          if (clipLayout) drawTextLayer(ctx, plan, clipLayout);
+          if (clipLayout) drawTextLayer(ctx, plan, clipLayout, frameTick - clipLayout.startTick);
           continue;
         }
         const clips = trackLayout.clips;
@@ -571,14 +596,18 @@ async function renderVideo(
           states.set(track.id, state);
         }
 
+        // 逐帧按片段局部 tick 求值变换与不透明度（规则 6.1）；无关键帧通道取静态值。
+        const localTick = frameTick - clipLayout.startTick;
+        const frameTransform = resolveTimelineClipTransform(clipLayout.clip, localTick);
+        const frameOpacity = resolveTimelineClipOpacity(clipLayout.clip, localTick);
         if (state.kind === "image") {
           if (state.bitmap) {
             drawVisualLayer(
               ctx,
               plan,
               state.source,
-              clipLayout.clip.transform,
-              clipLayout.clip.opacity,
+              frameTransform,
+              frameOpacity,
               clipLayout.clip.blendMode,
               state.bitmap,
             );
@@ -608,8 +637,8 @@ async function renderVideo(
             ctx,
             plan,
             state.source,
-            clipLayout.clip.transform,
-            clipLayout.clip.opacity,
+            frameTransform,
+            frameOpacity,
             clipLayout.clip.blendMode,
             state.current.canvas,
           );
@@ -649,7 +678,11 @@ async function createVisualState(
   const clip = clipLayout.clip;
   const source = clipLayout.source;
   if (source.kind === "image") {
-    const target = imageTargetSize(source, canvasWidth, canvasHeight, clip.transform);
+    const target = imageTargetSize(source, canvasWidth, canvasHeight, {
+      ...clip.transform,
+      scaleX: animatedScaleBound(clip, "transform.scaleX", clip.transform.scaleX),
+      scaleY: animatedScaleBound(clip, "transform.scaleY", clip.transform.scaleY),
+    });
     const bitmap = await imageCache.load(source.src, target.width, target.height, signal);
     throwIfAborted(signal);
     if (!bitmap) throw new TimelineExportError("source-decode", source.label);
@@ -767,6 +800,44 @@ async function renderAudio(
   }
 }
 
+/**
+ * 导出片段增益：无关键帧为常量、单关键帧为求值常量；多关键帧按
+ * `TIMELINE_GAIN_AUTOMATION_SAMPLE_HZ` 在窗口内采样并 ramp（规则 6.3/6.5）。
+ * 采样网格锚定绝对时间线，相邻分块在边界取同一求值，输出连续。
+ */
+function scheduleExportGainWindow(
+  param: AudioParam,
+  clip: TimelineExportClip["clip"],
+  trackGain: number,
+  clipStart: number,
+  windowStart: number,
+  windowEnd: number,
+  chunkStart: number,
+): void {
+  const keyframes = clip.animations?.volume;
+  if (!keyframes || keyframes.length === 0) {
+    param.value = trackGain * clipDbToGain(clip.volume);
+    return;
+  }
+  const gainAt = (timelineTime: number): number => {
+    const db = evaluateTimelineChannel(keyframes, timelineTicks(timelineTime - clipStart));
+    return trackGain * clipDbToGain(db ?? clip.volume);
+  };
+  if (keyframes.length === 1) {
+    param.value = gainAt(clipStart);
+    return;
+  }
+  const start = Math.max(windowStart, chunkStart);
+  param.setValueAtTime(gainAt(start), start - chunkStart);
+  const hz = TIMELINE_GAIN_AUTOMATION_SAMPLE_HZ;
+  for (let index = Math.floor(start * hz) + 1; index / hz < windowEnd; index += 1) {
+    const timelineTime = index / hz;
+    if (timelineTime <= start + 1e-6) continue;
+    param.linearRampToValueAtTime(gainAt(timelineTime), timelineTime - chunkStart);
+  }
+  param.linearRampToValueAtTime(gainAt(windowEnd), windowEnd - chunkStart);
+}
+
 async function renderAudioChunk(
   plan: TimelineExportPlan,
   chunkStart: number,
@@ -838,8 +909,17 @@ async function renderAudioChunk(
     const decodeStart = Math.max(0, sourceStart - TIMELINE_EXPORT_AUDIO_PREROLL_SECONDS);
 
     const gain = offline.createGain();
-    // `audible` 已排除静音轨道；片段 dB 换算为线性增益，允许 +20 dB（最大 10 倍）与削波
-    gain.gain.value = track.volume * clipDbToGain(clip.volume);
+    // `audible` 已排除静音轨道；片段 dB 换算为线性增益，允许 +20 dB（最大 10 倍）与削波。
+    // 音量自动化按块内窗口排程，无关键帧保持常量增益（规则 6.3）。
+    scheduleExportGainWindow(
+      gain.gain,
+      clip,
+      track.volume,
+      clipStart,
+      windowStart,
+      windowEnd,
+      chunkStart,
+    );
     gain.connect(offline.destination);
 
     try {
@@ -1038,7 +1118,16 @@ async function renderPitchClipWindow(
   await ensurePitchOutput(state, windowEnd, signal);
 
   const gain = offline.createGain();
-  gain.gain.value = entry.track.volume * clipDbToGain(entry.clip.volume);
+  // 保持音高路径同样应用音量自动化：每个窗口的声部节点按 60Hz 采样（规则 6.3）。
+  scheduleExportGainWindow(
+    gain.gain,
+    entry.clip,
+    entry.track.volume,
+    timelineSeconds(entry.layout.startTick),
+    windowStart,
+    windowEnd,
+    chunkStart,
+  );
   gain.connect(offline.destination);
   schedulePitchWindow(state, offline, gain, chunkStart, windowStart, windowEnd);
 

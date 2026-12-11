@@ -144,6 +144,8 @@
      注：MiSans 自托管方案实测小字号发虚（网络字体无小字号 hinting），已移除。 */
   --font-ui: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   --brand-lime: #c7f43d;
+  /* 时间线强调色：关键帧选中标记与预览吸附参考线；固定青色，不随明暗主题变化 */
+  --timeline-accent: #00c1cd;
   /* 时间线音频轨片段：固定紫色底与波形色，不随明暗主题变化（OpenCut 对齐） */
   --timeline-audio: #8f5dba;
   --timeline-audio-waveform: rgba(255, 255, 255, 0.7);

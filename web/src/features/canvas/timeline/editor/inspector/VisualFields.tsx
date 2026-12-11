@@ -22,8 +22,11 @@ import {
 import {
   TIMELINE_TRANSFORM_SCALE_MAX,
   TIMELINE_TRANSFORM_SCALE_MIN,
+  type TimelineAnimatableChannel,
   type TimelineClipTransform,
 } from "@/features/canvas/timeline/model";
+
+import { KeyframeToggle, type VisualKeyframeContext } from "./KeyframeControls";
 
 interface VisualValue {
   transform: TimelineClipTransform;
@@ -31,10 +34,13 @@ interface VisualValue {
 }
 
 export interface VisualFieldsProps {
+  /** 播放头处的求值结果（有动画通道时随播放头变化）。 */
   transform: TimelineClipTransform;
   opacity: number;
   blendMode: TimelineBlendMode;
   editable: boolean;
+  /** 关键帧控件上下文；混合模式等不可动画字段不消费。 */
+  keyframes?: VisualKeyframeContext;
   onPreview: (
     transform: TimelineClipTransform,
     opacity: number,
@@ -51,6 +57,8 @@ export interface VisualFieldsProps {
 interface VisualFieldDescriptor {
   key: string;
   labelKey: string;
+  /** 可动画字段的通道；缺省表示静态字段（无关键帧开关）。 */
+  channel?: TimelineAnimatableChannel;
   shortLabel: string;
   /** min/max/step/precision/sensitivity/defaultValue 使用显示单位：缩放为整数百分比。 */
   min: number;
@@ -121,6 +129,7 @@ const POSITION_FIELDS: readonly VisualFieldDescriptor[] = [
   {
     key: "positionX",
     labelKey: "timeline.inspector.positionX",
+    channel: "transform.positionX",
     shortLabel: "X",
     min: -100_000,
     max: 100_000,
@@ -134,6 +143,7 @@ const POSITION_FIELDS: readonly VisualFieldDescriptor[] = [
   {
     key: "positionY",
     labelKey: "timeline.inspector.positionY",
+    channel: "transform.positionY",
     shortLabel: "Y",
     min: -100_000,
     max: 100_000,
@@ -150,6 +160,7 @@ const SCALE_FIELDS: readonly VisualFieldDescriptor[] = [
   {
     key: "scaleX",
     labelKey: "timeline.inspector.scaleX",
+    channel: "transform.scaleX",
     shortLabel: "SX",
     min: SCALE_PERCENT_MIN,
     max: SCALE_PERCENT_MAX,
@@ -177,6 +188,7 @@ const SCALE_FIELDS: readonly VisualFieldDescriptor[] = [
   {
     key: "scaleY",
     labelKey: "timeline.inspector.scaleY",
+    channel: "transform.scaleY",
     shortLabel: "SY",
     min: SCALE_PERCENT_MIN,
     max: SCALE_PERCENT_MAX,
@@ -206,6 +218,7 @@ const SCALE_FIELDS: readonly VisualFieldDescriptor[] = [
 const ROTATION_FIELD: VisualFieldDescriptor = {
   key: "rotate",
   labelKey: "timeline.inspector.rotation",
+  channel: "transform.rotate",
   shortLabel: "°",
   min: -180,
   max: 180,
@@ -222,6 +235,7 @@ const ROTATION_FIELD: VisualFieldDescriptor = {
 const OPACITY_FIELD: VisualFieldDescriptor = {
   key: "opacityPercent",
   labelKey: "timeline.inspector.opacity",
+  channel: "opacity",
   shortLabel: "%",
   min: 0,
   max: 100,
@@ -258,6 +272,7 @@ function VisualNumberField({
   opacity,
   blendMode,
   editable,
+  keyframes,
   onPreview,
   onCommit,
   onCancel,
@@ -284,6 +299,10 @@ function VisualNumberField({
 }) {
   const { t } = useTranslation();
   const label = t(field.labelKey);
+  const channel = field.channel;
+  const keyframeState = channel !== undefined && keyframes ? keyframes.stateOf(channel) : null;
+  // 已动画通道在播放头外禁用编辑；未动画字段仍写静态属性（规则 3.3）。
+  const fieldEditable = editable && (!keyframeState?.animated || keyframes?.inside === true);
   const fieldValue = field.valueOf(transform, opacity);
   // 联动预览上报的是文档值，需换算到当前字段的显示单位。
   const linkedDisplayValue = displayValue === undefined
@@ -388,7 +407,7 @@ function VisualNumberField({
       step={field.step}
       precision={field.precision}
       validate={field.validate}
-      disabled={!editable}
+      disabled={!fieldEditable}
       controls={false}
       selectOnFocus
       className="h-8 [&>input]:h-8"
@@ -408,12 +427,29 @@ function VisualNumberField({
     />
   );
 
-  if (!showLabel) return input;
+  const body = (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="min-w-0 flex-1">{input}</div>
+        {channel !== undefined && keyframes && keyframeState && (
+          <KeyframeToggle
+            label={label}
+            animated={keyframeState.animated}
+            atPlayhead={keyframeState.atPlayhead}
+            disabled={!editable || !keyframes.inside}
+            onToggle={() => keyframes.onToggle(channel)}
+          />
+        )}
+      </div>
+    </div>
+  );
+
+  if (!showLabel) return body;
 
   return (
     <div className="flex flex-col gap-2">
       <span className="text-xs text-muted-foreground">{label}</span>
-      {input}
+      {body}
     </div>
   );
 }

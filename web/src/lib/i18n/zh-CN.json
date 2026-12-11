@@ -1251,6 +1251,8 @@
       "restoreSourceAudio": "恢复原声",
       "sourceAudioDetachedBadge": "原声已分离",
       "clipVolumeLine": "调整 {{label}} 的片段音量",
+      "keyframeMarker": "{{time}} 关键帧",
+      "deleteKeyframes": "删除关键帧",
       "selectClip": "请先选中片段",
       "playing": "播放中不可编辑",
       "exporting": "导出中不可编辑",
@@ -1325,7 +1327,13 @@
       "resetField": "重置{{label}}",
       "scrubField": "拖动调整{{label}}",
       "text": "文本",
-      "textHiddenHint": "文本轨已隐藏；显示轨道后可继续编辑。"
+      "textHiddenHint": "文本轨已隐藏；显示轨道后可继续编辑。",
+      "keyframe": {
+        "toggle": "{{label}}关键帧",
+        "add": "在播放头添加{{label}}关键帧",
+        "remove": "删除播放头处的{{label}}关键帧",
+        "outside": "播放头不在片段内，动画属性暂不可编辑。"
+      }
     },
     "preview": {
       "canvas": "时间线预览",

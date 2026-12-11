@@ -6,6 +6,18 @@
  * 由编辑器提示，不做静默修正（model-revision v4：主轨首尾相接，覆盖轨与音频轨按绝对起点）。
  */
 import {
+  cloneTimelineAnimations,
+  hasTimelineAnimationAt,
+  moveTimelineKeyframesAtTime,
+  removeTimelineKeyframeAt,
+  removeTimelineKeyframesAtTime,
+  scaleTimelineAnimations,
+  setTimelineKeyframeAt,
+  shiftTimelineAnimationsLeft,
+  splitTimelineAnimations,
+  trimTimelineAnimationsRight,
+} from "./animation";
+import {
   DEFAULT_TIMELINE_BLEND_MODE,
   type TimelineBlendMode,
 } from "./blend-mode";
@@ -25,10 +37,12 @@ import {
   isAudibleSource,
   isAudibleVideoSource,
   isSubmittableTimelineText,
+  isTextClip,
   isTimelineClipRate,
   isTimelineFrameRate,
   nearestTimelinePreset,
   normalizedRetime,
+  normalizeTimelineRotation,
   normalizeTimelineText,
   normalizeTimelineTextRanges,
   quantizeFrame,
@@ -43,10 +57,15 @@ import {
   TIMELINE_TEXT_BOX_WIDTH_MAX,
   TIMELINE_TEXT_BOX_WIDTH_MIN,
   TIMELINE_TICKS_PER_SECOND,
+  TIMELINE_TRANSFORM_POSITION_MAX,
+  TIMELINE_TRANSFORM_SCALE_MAX,
+  TIMELINE_TRANSFORM_SCALE_MIN,
+  type TimelineAnimatableChannel,
   type TimelineAnyClip,
   type TimelineAudioClip,
   type TimelineAudioTrack,
   type TimelineClip,
+  type TimelineClipAnimations,
   type TimelineClipRef,
   type TimelineClipTransform,
   timelineDisplayTrackOrder,
@@ -856,6 +875,258 @@ export function setClipVolume(
   return next ? { ok: true, data: next } : fail("track-missing");
 }
 
+interface TimelineAnimationClipContext {
+  track: TimelineTrack;
+  clip: TimelineAnyClip;
+  /** 片段时长（tick）：文本取持久化 duration，源片段按源与 rate 派生。 */
+  durationTick: number;
+}
+
+function animationClipContext(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+): TimelineAnimationClipContext | null {
+  const track = trackById(data, trackId);
+  if (!track) return null;
+  const clip = track.clips.find((candidate) => candidate.id === clipId) as
+    | TimelineAnyClip
+    | undefined;
+  if (!clip) return null;
+  let durationTick: number;
+  if (isTextClip(clip)) {
+    durationTick = timelineTicks(clip.duration);
+  } else {
+    const source = sourceById(data, clip.sourceId);
+    if (!source) return null;
+    durationTick = clipDurationTicks(clip, source);
+  }
+  return { track, clip, durationTick };
+}
+
+/** 片段类型是否允许该通道（关键帧 Spec 规则 1.3 的写入端口径）。 */
+function clipAllowsAnimationChannel(
+  data: TimelineNodeData,
+  clip: TimelineAnyClip,
+  channel: TimelineAnimatableChannel,
+): boolean {
+  if (isTextClip(clip)) return channel !== "volume";
+  if (channel === "volume") {
+    if (!("volume" in clip)) return false;
+    if (!("transform" in clip)) return true;
+    return sourceById(data, clip.sourceId)?.kind !== "image";
+  }
+  return "transform" in clip;
+}
+
+function clampAnimationChannelValue(
+  channel: TimelineAnimatableChannel,
+  value: number,
+): number | null {
+  if (!Number.isFinite(value)) return null;
+  switch (channel) {
+    case "transform.positionX":
+    case "transform.positionY":
+      return clamp(value, -TIMELINE_TRANSFORM_POSITION_MAX, TIMELINE_TRANSFORM_POSITION_MAX);
+    case "transform.scaleX":
+    case "transform.scaleY":
+      return clamp(value, TIMELINE_TRANSFORM_SCALE_MIN, TIMELINE_TRANSFORM_SCALE_MAX);
+    case "transform.rotate":
+      return normalizeTimelineRotation(value);
+    case "opacity":
+      return clamp(value, 0, 1);
+    case "volume":
+      return clampClipVolumeDb(value);
+  }
+}
+
+function replaceAnyClip(
+  data: TimelineNodeData,
+  track: TimelineTrack,
+  clipId: string,
+  nextClip: TimelineAnyClip,
+): TimelineNodeData {
+  if (track.kind === "video") {
+    return replaceTrack(data, track.id, {
+      ...track,
+      clips: track.clips.map((clip) => (
+        clip.id === clipId ? nextClip as TimelineVisualClip : clip
+      )),
+    });
+  }
+  if (track.kind === "audio") {
+    return replaceTrack(data, track.id, {
+      ...track,
+      clips: track.clips.map((clip) => (
+        clip.id === clipId ? nextClip as TimelineAudioClip : clip
+      )),
+    });
+  }
+  return replaceTrack(data, track.id, {
+    ...track,
+    clips: track.clips.map((clip) => (
+      clip.id === clipId ? nextClip as TimelineTextClip : clip
+    )),
+  });
+}
+
+/** 写入/移除 `animations`；undefined 时删除字段（规则 1.8 归一化）。 */
+function withClipAnimations<T extends TimelineAnyClip>(
+  clip: T,
+  animations: TimelineClipAnimations | undefined,
+): T {
+  if (animations === clip.animations) return clip;
+  if (animations === undefined) {
+    const { animations: _animations, ...rest } = clip;
+    return rest as T;
+  }
+  return { ...clip, animations };
+}
+
+/** 删除通道全部关键帧时把值回写到静态属性（规则 3.4）。 */
+function writeStaticAnimationValue<T extends TimelineAnyClip>(
+  clip: T,
+  channel: TimelineAnimatableChannel,
+  value: number,
+): T {
+  if (channel === "volume") {
+    if (!("volume" in clip)) return clip;
+    return { ...clip, volume: clampClipVolumeDb(value) } as T;
+  }
+  if (channel === "opacity") {
+    if (!("opacity" in clip)) return clip;
+    return { ...clip, opacity: clamp(value, 0, 1) } as T;
+  }
+  if (!("transform" in clip)) return clip;
+  const property = channel.slice("transform.".length) as keyof TimelineClipTransform;
+  return {
+    ...clip,
+    transform: clampTimelineClipTransform({ ...clip.transform, [property]: value }),
+  } as T;
+}
+
+/**
+ * 在播放头（局部 tick，操作层使用整数 tick）创建或更新关键帧。
+ * 这里只负责持久化；auto-key 的触发条件由检查器/编辑器判断（规则 3.3）。
+ */
+export function setClipKeyframe(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  channel: TimelineAnimatableChannel,
+  timeTick: number,
+  value: number,
+): TimelineEditResult {
+  const context = animationClipContext(data, trackId, clipId);
+  if (!context) return fail("track-missing");
+  if (!clipAllowsAnimationChannel(data, context.clip, channel)) return fail("track-kind");
+  if (!Number.isFinite(timeTick)) return fail("invalid-time");
+  const clampedValue = clampAnimationChannelValue(channel, value);
+  if (clampedValue === null) return fail("invalid-time");
+  const time = clamp(Math.round(timeTick), 0, context.durationTick);
+  const existing = context.clip.animations?.[channel]?.find(
+    (keyframe) => keyframe.time === time,
+  );
+  if (existing && existing.value === clampedValue) return { ok: true, data };
+  const animations = setTimelineKeyframeAt(
+    context.clip.animations,
+    channel,
+    time,
+    clampedValue,
+  );
+  return {
+    ok: true,
+    data: replaceAnyClip(
+      data,
+      context.track,
+      clipId,
+      withClipAnimations(context.clip, animations),
+    ),
+  };
+}
+
+/** 删除指定 tick 的通道关键帧；删掉通道最后一个关键帧时回写静态值（规则 3.4）。 */
+export function removeClipKeyframe(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  channel: TimelineAnimatableChannel,
+  timeTick: number,
+): TimelineEditResult {
+  const context = animationClipContext(data, trackId, clipId);
+  if (!context) return fail("track-missing");
+  if (!clipAllowsAnimationChannel(data, context.clip, channel)) return fail("track-kind");
+  if (!Number.isFinite(timeTick)) return fail("invalid-time");
+  const time = clamp(Math.round(timeTick), 0, context.durationTick);
+  const removed = context.clip.animations?.[channel]?.find(
+    (keyframe) => keyframe.time === time,
+  );
+  if (!removed) return { ok: true, data };
+  const animations = removeTimelineKeyframeAt(context.clip.animations, channel, time);
+  let nextClip = withClipAnimations(context.clip, animations);
+  if (!animations?.[channel]) {
+    nextClip = writeStaticAnimationValue(nextClip, channel, removed.value);
+  }
+  return { ok: true, data: replaceAnyClip(data, context.track, clipId, nextClip) };
+}
+
+/** 删除指定 tick 上全部通道的关键帧（时间线右键/Delete 使用）。 */
+export function removeClipKeyframesAt(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  timeTick: number,
+): TimelineEditResult {
+  const context = animationClipContext(data, trackId, clipId);
+  if (!context) return fail("track-missing");
+  if (!Number.isFinite(timeTick)) return fail("invalid-time");
+  const time = clamp(Math.round(timeTick), 0, context.durationTick);
+  if (!hasTimelineAnimationAt(context.clip.animations, time)) return { ok: true, data };
+  const removedValues = new Map<TimelineAnimatableChannel, number>();
+  for (const [channel, keyframes] of Object.entries(context.clip.animations ?? {}) as [
+    TimelineAnimatableChannel,
+    { time: number; value: number }[],
+  ][]) {
+    const keyframe = keyframes.find((candidate) => candidate.time === time);
+    if (keyframe) removedValues.set(channel, keyframe.value);
+  }
+  const animations = removeTimelineKeyframesAtTime(context.clip.animations, time);
+  let nextClip = withClipAnimations(context.clip, animations);
+  for (const [channel, value] of removedValues) {
+    if (!animations?.[channel]) {
+      nextClip = writeStaticAnimationValue(nextClip, channel, value);
+    }
+  }
+  return { ok: true, data: replaceAnyClip(data, context.track, clipId, nextClip) };
+}
+
+/** 聚合标记拖动：把指定 tick 上全部通道关键帧移动到目标 tick（规则 4.3）。 */
+export function moveClipKeyframes(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  fromTick: number,
+  toTick: number,
+): TimelineEditResult {
+  const context = animationClipContext(data, trackId, clipId);
+  if (!context) return fail("track-missing");
+  if (!Number.isFinite(fromTick) || !Number.isFinite(toTick)) return fail("invalid-time");
+  const from = clamp(Math.round(fromTick), 0, context.durationTick);
+  const to = clamp(Math.round(toTick), 0, context.durationTick);
+  if (from === to) return { ok: true, data };
+  const animations = moveTimelineKeyframesAtTime(context.clip.animations, from, to);
+  if (animations === context.clip.animations) return { ok: true, data };
+  return {
+    ok: true,
+    data: replaceAnyClip(
+      data,
+      context.track,
+      clipId,
+      withClipAnimations(context.clip, animations),
+    ),
+  };
+}
+
 export function setClipMuted(
   data: TimelineNodeData,
   trackId: string,
@@ -917,11 +1188,20 @@ export function setClipRetime(
   }
 
   const applyRetime = <T extends TimelineClip>(current: T): T => {
-    if (target === undefined) {
-      const { retime: _retime, ...rest } = current;
-      return rest as T;
-    }
-    return { ...current, retime: target };
+    const retimed: T = target === undefined
+      ? (() => {
+          const { retime: _retime, ...rest } = current;
+          return rest as T;
+        })()
+      : { ...current, retime: target };
+    if (!rateChanged || !retimed.animations) return retimed;
+    // 变速按旧/新速率缩放关键帧时间（规则 7.3），值不变。
+    const animations = scaleTimelineAnimations(
+      retimed.animations,
+      clipRate(current) / rate,
+      nextDurationTicks,
+    );
+    return withClipAnimations(retimed, animations);
   };
 
   // 仅音高策略/表示变化：派生时长不变，不触发主轨涟漪与重叠校验。
@@ -1056,6 +1336,199 @@ export function setVisualClipProperties(
   };
 }
 
+/** 可视/文本片段的静态属性补丁：只写指定字段，未指定字段保持不变（auto-key 的静态分支）。 */
+export interface TimelineVisualPropertyPatch {
+  transform?: Partial<TimelineClipTransform>;
+  opacity?: number;
+}
+
+export function setVisualClipPropertyPatch(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+  patch: TimelineVisualPropertyPatch,
+): TimelineEditResult {
+  const track = trackById(data, trackId);
+  if (!track || (track.kind !== "video" && track.kind !== "text")) return fail("track-missing");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) return fail("track-missing");
+
+  const applyPatch = <T extends TimelineVisualClip | TimelineTextClip>(current: T): T => {
+    const transform = patch.transform === undefined
+      ? current.transform
+      : clampTimelineClipTransform({ ...current.transform, ...patch.transform });
+    const opacity = patch.opacity === undefined
+      ? current.opacity
+      : clamp(patch.opacity, 0, 1);
+    let changed = opacity !== current.opacity;
+    if (patch.transform !== undefined) {
+      for (const key of Object.keys(patch.transform) as (keyof TimelineClipTransform)[]) {
+        if (transform[key] !== current.transform[key]) changed = true;
+      }
+    }
+    if (!changed) return current;
+    return { ...current, transform, opacity };
+  };
+
+  if (track.kind === "video") {
+    const next = applyPatch(clip as TimelineVisualClip);
+    if (next === clip) return { ok: true, data };
+    return {
+      ok: true,
+      data: replaceTrack(data, trackId, {
+        ...track,
+        clips: track.clips.map((candidate) => (
+          candidate.id === clipId ? next : candidate
+        )),
+      }),
+    };
+  }
+  const next = applyPatch(clip as TimelineTextClip);
+  if (next === clip) return { ok: true, data };
+  return {
+    ok: true,
+    data: replaceTrack(data, trackId, {
+      ...track,
+      clips: track.clips.map((candidate) => (
+        candidate.id === clipId ? next : candidate
+      )),
+    }),
+  };
+}
+
+/** 预览手势的逐属性补丁：只包含手势实际改变的字段（关键帧 Spec 规则 5.4）。 */
+export interface TimelineVisualAutoKeyPatch {
+  readonly trackId: string;
+  readonly clipId: string;
+  readonly transform?: Partial<TimelineClipTransform>;
+  readonly opacity?: number;
+  /** 混合模式不可动画，始终写静态值。 */
+  readonly blendMode?: TimelineBlendMode;
+  /** 文本盒宽：number 写显式值，null 恢复自动，undefined 不修改。 */
+  readonly boxWidth?: number | null;
+  /** 文本盒高：number 写显式值，null 恢复自动，undefined 不修改。 */
+  readonly boxHeight?: number | null;
+}
+
+/**
+ * 播放头处的逐属性提交：已动画通道在该 tick upsert 关键帧，其余字段写静态属性。
+ * 手势只在命中片段时发生，`time` 必然位于片段内；tick 仍钳制到片段区间，
+ * 不产生区间外的关键帧。
+ */
+export function setVisualClipPropertiesAt(
+  data: TimelineNodeData,
+  updates: readonly TimelineVisualAutoKeyPatch[],
+  time: number,
+): TimelineEditResult {
+  if (updates.length === 0) return { ok: true, data };
+  if (!Number.isFinite(time)) return fail("invalid-time");
+  let next = data;
+  for (const update of updates) {
+    const track = trackById(next, update.trackId);
+    if (!track || (track.kind !== "video" && track.kind !== "text")) return fail("track-missing");
+    const clip = track.clips.find((candidate) => candidate.id === update.clipId) as
+      | TimelineVisualClip
+      | TimelineTextClip
+      | undefined;
+    if (!clip) return fail("track-missing");
+    if (update.boxWidth !== undefined) {
+      if (track.kind !== "text") return fail("track-kind");
+      if (
+        update.boxWidth !== null
+        && (!Number.isFinite(update.boxWidth) || update.boxWidth <= 0)
+      ) {
+        return fail("invalid-box-width");
+      }
+    }
+    if (update.boxHeight !== undefined) {
+      if (track.kind !== "text") return fail("track-kind");
+      if (
+        update.boxHeight !== null
+        && (!Number.isFinite(update.boxHeight) || update.boxHeight <= 0)
+      ) {
+        return fail("invalid-box-height");
+      }
+    }
+    const context = animationClipContext(next, update.trackId, update.clipId);
+    if (!context) return fail("track-missing");
+    const localTick = clamp(
+      timelineTicks(time) - timelineTicks(clip.start),
+      0,
+      context.durationTick,
+    );
+
+    let animations = clip.animations;
+    const staticTransform: Partial<TimelineClipTransform> = {};
+    let hasStaticTransform = false;
+    let staticOpacity: number | undefined;
+    if (update.transform !== undefined) {
+      for (const key of Object.keys(update.transform) as (keyof TimelineClipTransform)[]) {
+        const value = update.transform[key];
+        if (value === undefined) continue;
+        const channel = `transform.${key}` as TimelineAnimatableChannel;
+        if (animations?.[channel]) {
+          const clamped = clampAnimationChannelValue(channel, value);
+          if (clamped === null) return fail("invalid-time");
+          animations = setTimelineKeyframeAt(animations, channel, localTick, clamped);
+        } else {
+          staticTransform[key] = value;
+          hasStaticTransform = true;
+        }
+      }
+    }
+    if (update.opacity !== undefined) {
+      if (animations?.opacity) {
+        animations = setTimelineKeyframeAt(
+          animations,
+          "opacity",
+          localTick,
+          clamp(update.opacity, 0, 1),
+        );
+      } else {
+        staticOpacity = update.opacity;
+      }
+    }
+
+    let nextClip = withClipAnimations(clip, animations);
+    if (hasStaticTransform || staticOpacity !== undefined || update.blendMode !== undefined
+      || update.boxWidth !== undefined || update.boxHeight !== undefined) {
+      const base = {
+        ...nextClip,
+        transform: hasStaticTransform
+          ? clampTimelineClipTransform({ ...nextClip.transform, ...staticTransform })
+          : nextClip.transform,
+        opacity: staticOpacity === undefined ? nextClip.opacity : clamp(staticOpacity, 0, 1),
+        blendMode: update.blendMode ?? nextClip.blendMode,
+      };
+      if (isTextClip(base)) {
+        const textClip: TimelineTextClip = { ...base };
+        if (update.boxWidth === null) delete textClip.boxWidth;
+        else if (update.boxWidth !== undefined) {
+          textClip.boxWidth = clamp(
+            Math.round(update.boxWidth),
+            TIMELINE_TEXT_BOX_WIDTH_MIN,
+            TIMELINE_TEXT_BOX_WIDTH_MAX,
+          );
+        }
+        if (update.boxHeight === null) delete textClip.boxHeight;
+        else if (update.boxHeight !== undefined) {
+          textClip.boxHeight = clamp(
+            Math.round(update.boxHeight),
+            TIMELINE_TEXT_BOX_HEIGHT_MIN,
+            TIMELINE_TEXT_BOX_HEIGHT_MAX,
+          );
+        }
+        nextClip = textClip;
+      } else {
+        nextClip = base as TimelineVisualClip;
+      }
+    }
+    if (nextClip === clip) continue;
+    next = replaceAnyClip(next, track, update.clipId, nextClip);
+  }
+  return { ok: true, data: next };
+}
+
 interface VideoSourceAudioState {
   clip: TimelineVisualClip;
   sourceId: string;
@@ -1159,6 +1632,10 @@ export function detachClipAudio(
   const retime = clip.retime === undefined
     ? undefined
     : normalizedRetime(clip.retime.rate, clipMaintainPitch(clip));
+  // 音量动画随原声分离复制到新音频片段，关键帧 id 全部重新生成（规则 7.4）。
+  const volumeAnimations = clip.animations?.volume
+    ? cloneTimelineAnimations({ volume: clip.animations.volume })
+    : undefined;
   const audioClip: TimelineAudioClip = {
     id: createTimelineId(),
     sourceId: clip.sourceId,
@@ -1168,6 +1645,7 @@ export function detachClipAudio(
     volume: clip.volume,
     ...(clip.muted !== undefined ? { muted: clip.muted } : {}),
     ...(retime !== undefined ? { retime } : {}),
+    ...(volumeAnimations !== undefined ? { animations: volumeAnimations } : {}),
   };
   // 目标轨：数组顺序中第一条在片段区间空闲的音频轨；全部占用时只在末尾追加一条新轨。
   const targetTrack = data.tracks.find(
@@ -2590,11 +3068,19 @@ export function trimClip(
       if (endTick - minTicks < previousEnd) return fail("too-short");
       const nextStart = clamp(startTick + deltaTicks, previousEnd, endTick - minTicks);
       if (nextStart === startTick) return { ok: true, data };
-      const next = mapTextClip(data, trackId, clipId, (current) => ({
-        ...current,
-        start: timelineSeconds(nextStart),
-        duration: timelineSeconds(endTick - nextStart),
-      }));
+      const next = mapTextClip(data, trackId, clipId, (current) => {
+        const nextDuration = endTick - nextStart;
+        const animations = shiftTimelineAnimationsLeft(
+          current.animations,
+          endTick - startTick,
+          nextDuration,
+        );
+        return withClipAnimations({
+          ...current,
+          start: timelineSeconds(nextStart),
+          duration: timelineSeconds(nextDuration),
+        }, animations);
+      });
       return next ? { ok: true, data: next } : fail("track-missing");
     }
     const nextStart = track.clips.reduce((start, candidate) => {
@@ -2605,10 +3091,18 @@ export function trimClip(
     const nextEnd = Math.min(endTick + deltaTicks, nextStart);
     if (nextEnd === endTick) return { ok: true, data };
     if (nextEnd - startTick < minTicks) return fail("too-short");
-    const next = mapTextClip(data, trackId, clipId, (current) => ({
-      ...current,
-      duration: timelineSeconds(nextEnd - startTick),
-    }));
+    const next = mapTextClip(data, trackId, clipId, (current) => {
+      const nextDuration = nextEnd - startTick;
+      const animations = trimTimelineAnimationsRight(
+        current.animations,
+        endTick - startTick,
+        nextDuration,
+      );
+      return withClipAnimations({
+        ...current,
+        duration: timelineSeconds(nextDuration),
+      }, animations);
+    });
     return next ? { ok: true, data: next } : fail("track-missing");
   }
 
@@ -2635,7 +3129,16 @@ export function trimClip(
       update: (current: TimelineVisualClip) => TimelineVisualClip,
       reflow: boolean,
     ): TimelineEditResult => {
-      const next = mapVisualClip(data, trackId, clipId, update);
+      const next = mapVisualClip(data, trackId, clipId, (current) => {
+        const updated = update(current);
+        if (!updated.animations) return updated;
+        // 左边缘按旧/新时长平移关键帧（含向左扩展），右边缘只裁剪越界关键帧（规则 7.2）。
+        const nextDuration = clipDurationTicks(updated, source);
+        const animations = edge === "left"
+          ? shiftTimelineAnimationsLeft(updated.animations, curTicks, nextDuration)
+          : trimTimelineAnimationsRight(updated.animations, curTicks, nextDuration);
+        return withClipAnimations(updated, animations);
+      });
       if (!next) return fail("track-missing");
       return { ok: true, data: reflow ? reflowVisualClipTracks(next, byId) : next };
     };
@@ -2750,11 +3253,18 @@ export function trimClip(
     const nextIn = outTick - sourceSpanForTimelineDuration(nextDurationTicks, rate);
     if (nextIn < 0 || nextIn >= outTick) return fail("too-short");
     if (nextIn === inTick && nextStartValue === startTick) return { ok: true, data };
-    const next = mapAudioClip(data, trackId, clipId, (current) => ({
-      ...current,
-      in: timelineSeconds(nextIn),
-      start: timelineSeconds(nextStartValue),
-    }));
+    const next = mapAudioClip(data, trackId, clipId, (current) => {
+      const animations = shiftTimelineAnimationsLeft(
+        current.animations,
+        endTick - startTick,
+        nextDurationTicks,
+      );
+      return withClipAnimations({
+        ...current,
+        in: timelineSeconds(nextIn),
+        start: timelineSeconds(nextStartValue),
+      }, animations);
+    });
     return next ? { ok: true, data: next } : fail("track-missing");
   }
 
@@ -2770,10 +3280,17 @@ export function trimClip(
   const nextOut = inTick + sourceSpanForTimelineDuration(nextDurationTicks, rate);
   if (nextOut <= inTick || nextOut > maxSourceOut) return fail("too-short");
   if (startTick + nextDurationTicks > nextStart) return fail("overlap");
-  const next = mapAudioClip(data, trackId, clipId, (current) => ({
-    ...current,
-    out: timelineSeconds(nextOut),
-  }));
+  const next = mapAudioClip(data, trackId, clipId, (current) => {
+    const animations = trimTimelineAnimationsRight(
+      current.animations,
+      endTick - startTick,
+      nextDurationTicks,
+    );
+    return withClipAnimations({
+      ...current,
+      out: timelineSeconds(nextOut),
+    }, animations);
+  });
   return next ? { ok: true, data: next } : fail("track-missing");
 }
 
@@ -2800,13 +3317,17 @@ export function splitClip(
     const frontTicks = splitTick - startTick;
     const rearTicks = endTick - splitTick;
     if (frontTicks < minTicks || rearTicks < minTicks) return fail("too-short");
-    const front: TimelineTextClip = { ...clip, duration: timelineSeconds(frontTicks) };
-    const rear: TimelineTextClip = {
+    const splitAnimations = splitTimelineAnimations(clip.animations, frontTicks);
+    const front: TimelineTextClip = withClipAnimations(
+      { ...clip, duration: timelineSeconds(frontTicks) },
+      splitAnimations.left,
+    );
+    const rear: TimelineTextClip = withClipAnimations({
       ...clip,
       id: createTimelineId(),
       start: timelineSeconds(splitTick),
       duration: timelineSeconds(rearTicks),
-    };
+    }, splitAnimations.right);
     const clips = [...track.clips];
     clips.splice(index, 1, front, rear);
     return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
@@ -2826,14 +3347,18 @@ export function splitClip(
       const frontTicks = splitTick - layout.startTick;
       const rearTicks = layout.endTick - splitTick;
       if (frontTicks < minTicks || rearTicks < minTicks) return fail("too-short");
-      const front: TimelineVisualClip = { ...clip, out: timelineSeconds(frontTicks) };
-      const rear: TimelineVisualClip = {
+      const splitAnimations = splitTimelineAnimations(clip.animations, frontTicks);
+      const front: TimelineVisualClip = withClipAnimations(
+        { ...clip, out: timelineSeconds(frontTicks) },
+        splitAnimations.left,
+      );
+      const rear: TimelineVisualClip = withClipAnimations({
         ...clip,
         id: createTimelineId(),
         start: timelineSeconds(splitTick),
         in: 0,
         out: timelineSeconds(rearTicks),
-      };
+      }, splitAnimations.right);
       const clips = [...track.clips];
       clips.splice(index, 1, front, rear);
       return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };
@@ -2853,13 +3378,17 @@ export function splitClip(
       const nextStart = nextClipStartTick(track.clips, layout.endTick, clipId);
       if (rearStartTick + rearTicks > nextStart) return fail("overlap");
     }
-    const front: TimelineVisualClip = { ...clip, out: timelineSeconds(cutTick) };
-    const rear: TimelineVisualClip = {
+    const splitAnimations = splitTimelineAnimations(clip.animations, frontTicks);
+    const front: TimelineVisualClip = withClipAnimations(
+      { ...clip, out: timelineSeconds(cutTick) },
+      splitAnimations.left,
+    );
+    const rear: TimelineVisualClip = withClipAnimations({
       ...clip,
       id: createTimelineId(),
       start: timelineSeconds(rearStartTick),
       in: timelineSeconds(cutTick),
-    };
+    }, splitAnimations.right);
     const clips = [...track.clips];
     clips.splice(index, 1, front, rear);
     const next = replaceTrack(data, trackId, { ...track, clips });
@@ -2887,13 +3416,17 @@ export function splitClip(
   if (rearStartTick + rearTicks > nextClipStartTick(track.clips, endTick, clipId)) {
     return fail("overlap");
   }
-  const front: TimelineAudioClip = { ...clip, out: timelineSeconds(cutTick) };
-  const rear: TimelineAudioClip = {
+  const splitAnimations = splitTimelineAnimations(clip.animations, frontTicks);
+  const front: TimelineAudioClip = withClipAnimations(
+    { ...clip, out: timelineSeconds(cutTick) },
+    splitAnimations.left,
+  );
+  const rear: TimelineAudioClip = withClipAnimations({
     ...clip,
     id: createTimelineId(),
     in: timelineSeconds(cutTick),
     start: timelineSeconds(rearStartTick),
-  };
+  }, splitAnimations.right);
   const clips = [...track.clips];
   clips.splice(index, 1, front, rear);
   return { ok: true, data: replaceTrack(data, trackId, { ...track, clips }) };

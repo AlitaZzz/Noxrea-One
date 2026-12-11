@@ -67,8 +67,11 @@ describe("预览编辑覆盖层", () => {
     expect(screen.getByRole("img", { name: "旋转" })).toBeTruthy();
     // 每条轮廓由黑色衬底与白色描边两层多边形组成
     expect(container.querySelectorAll("polygon")).toHaveLength(2);
-    // 旋转手柄连接线 + 一条吸附参考线
-    expect(container.querySelectorAll("line")).toHaveLength(2);
+    // 旋转手柄连接线 + 一条吸附参考线；参考线使用时间线强调色
+    const lines = [...container.querySelectorAll("line")];
+    expect(lines).toHaveLength(2);
+    expect(lines.some((line) =>
+      line.getAttribute("class")?.includes("stroke-[var(--timeline-accent)]"))).toBe(true);
     expect(container.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 1920 1080");
   });
 

@@ -284,6 +284,7 @@ function audioDocument(
       rate: 1,
       preservePitch: false,
       gain: 1,
+      trackGain: 1,
       muted: overrides.muted ?? false,
     }],
   };
@@ -859,6 +860,7 @@ describe("PlaybackEngine", () => {
           rate: 1,
           preservePitch: false,
           gain: 1,
+          trackGain: 1,
           muted: false,
         },
         {
@@ -872,6 +874,7 @@ describe("PlaybackEngine", () => {
           rate: 1,
           preservePitch: false,
           gain: 1,
+          trackGain: 1,
           muted: false,
         },
       ],
