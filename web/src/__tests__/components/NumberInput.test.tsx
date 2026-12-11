@@ -447,6 +447,22 @@ describe("NumberInput compact", () => {
     expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull();
   });
 
+  it("shows a visible keyboard focus ring instead of the borderless ring-0", () => {
+    const { container } = render(
+      <NumberInput aria-label="Angle" variant="compact" value={45} />,
+    );
+    const group = container.querySelector('[data-slot="input-group"]') as HTMLElement;
+
+    expect(group).toHaveClass(
+      "has-[[data-slot=input-group-control]:focus-visible]:ring-1",
+      "has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50",
+    );
+    // 无边框形态必须用可见 ring 替代 InputGroup 基类的 ring-0
+    expect(group).not.toHaveClass(
+      "has-[[data-slot=input-group-control]:focus-visible]:ring-0",
+    );
+  });
+
   it("steps on wheel only while focused and clamps to the range", () => {
     function Harness() {
       const [value, setValue] = useState<number | null>(10);
