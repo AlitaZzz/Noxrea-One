@@ -1,6 +1,6 @@
 # Web 共享紧凑数字输入框（Compact NumberInput）
 
-状态：已确认（2026-12-11 起草；同日用户回复「定稿」确认按本文内容定稿。实现已随 d05604ac 落地并推送；「已实现」须在验收通过后由用户明确设置。）
+状态：已实现（2026-12-11 起草；同日用户回复「定稿」确认按本文内容定稿，焦点环调整为 1px 后用户确认验收并指示改为「已实现」。实现已随 d05604ac 与 58bdde2c 提交并推送至 origin/main；验收证据与已知缺口见「当前状态」。）
 
 > 本文是共享 `NumberInput` 紧凑变体与聚焦滚轮交互的权威 Spec。`variant="compact"` 的外观、滚轮行为与调用约束以本文为准；`default` 变体的拖拽手柄、重置按钮及检查器字段的提交语义仍以 [canvas-timeline-inspector-opencut-alignment.md](../canvas/timeline/canvas-timeline-inspector-opencut-alignment.md) 业务规则 §4「数值字段与提交语义」为权威，本文不复制其正文。
 
@@ -143,12 +143,12 @@ export interface NumberInputProps {
 
 ## 当前状态
 
-- 2026-12-11 起草本文，状态「待确认」；同日用户回复「定稿」，状态改为「已确认」；随后用户确认补充焦点样式，修改 `number-input.tsx` 与 `NumberInput.test.tsx`（工作区未提交）。
+- 2026-12-11 起草本文，状态「待确认」；同日用户回复「定稿」，状态改为「已确认」；随后用户确认补充焦点样式，修改 `number-input.tsx` 与 `NumberInput.test.tsx`，并随 58bdde2c 提交推送。用户验收后指示将状态改为「已实现」。
 - 已验证事实：
   - `number-input.tsx` 已实现 `variant="compact"`、`wheel` 与原生聚焦门控滚轮（d05604ac）。
   - 三处调用方已完成迁移：多角度方位角/俯仰角（`°`、`w-11`）、打光亮度（`%`、`w-11`）与色温（`K`、`w-14`）、`ParamFields` 的 `slider` 字段（单位内置、`min-w-12`）。
   - 单测：`NumberInput.test.tsx` 19 项（含新增 compact 与焦点环用例）、`MultiAngleEditor.test.tsx` 4 项、`LightingPanel.test.tsx` 3 项、`ParamFields.test.tsx` 6 项；`tsc --noEmit` 与变更文件 ESLint（`--max-warnings=0`）通过。
-  - 2026-12-11 焦点补充（工作区未提交）：compact 组增加 `has-[[data-slot=input-group-control]:focus-visible]:ring-1` 与 `has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50`（初版为 `ring-2`，用户反馈偏粗后改为 1px）；`tailwind-merge` 已移除 `InputGroup` 基类的 `has-[[data-slot=input-group-control]:focus-visible]:ring-0`。真实多角度面板 DOM 中 compact 组类名已包含新 ring 规则；浏览器同源复刻在 `:focus-visible` 命中时，明暗主题均计算得到 1px、50% 透明度的 ring。
+  - 2026-12-11 焦点补充（58bdde2c）：compact 组增加 `has-[[data-slot=input-group-control]:focus-visible]:ring-1` 与 `has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50`（初版为 `ring-2`，用户反馈偏粗后改为 1px）；`tailwind-merge` 已移除 `InputGroup` 基类的 `has-[[data-slot=input-group-control]:focus-visible]:ring-0`。真实多角度面板 DOM 中 compact 组类名已包含新 ring 规则；浏览器同源复刻在 `:focus-visible` 命中时，明暗主题均计算得到 1px、50% 透明度的 ring。
   - 浏览器走查（dev 项目 `mtxij9lscl5m0a`，视频参数弹层 agnes-video-2.5-flash）：时长字段 50×28、圆角 8px、单位「秒」在框内、输入文本右对齐（文本区 36px）；滚轮在 `max=12` 时钳位吞滚，下滚为 11，上滚恢复 12，参数摘要同步。
   - 暗色主题下 compact 计算背景非透明（`dark:bg-input/30` 生效）；圆角实测 8px，与普通 `Input`、`ToggleGroup` 项一致。
   - 提交 `d05604ac`（2026-12-11 22:57 +0800，`feat(web): 新增紧凑数字输入框并统一三处参数面板`），8 个文件、462+/87-，已推送至 `origin/main`；工作区干净。
@@ -156,8 +156,9 @@ export interface NumberInputProps {
   - 明暗两套主题下多角度与打光面板的完整浏览器走查（单位、焦点、溢出）未逐项记录；两处由组件测试覆盖。
   - 亮色主题 compact 背景按透明实现，未取得浏览器证据（亮色透明已由确认决策 2 定稿）。
   - 无边框 compact 曾缺少可见键盘焦点：`InputGroup` 的 focus-visible 规则只把边框颜色改为 `ring`，compact 的 `border-0` 使边框宽度为 0；输入框自身为 `focus-visible:ring-0` 且无 outline。该缺口已于 2026-12-11 按用户确认补充组级 ring，单测与同源复刻样式验证通过。
-  - 真实键盘 Tab 聚焦未在自动化环境中执行（未注入按键）；当前证据为真实组件类名核对与 `:focus-visible` 命中时的同源 DOM 计算样式，建议人工 Tab 走查确认视觉。
+  - 真实键盘 Tab 聚焦未在自动化环境中执行（未注入按键）；当前证据为真实组件类名核对与 `:focus-visible` 命中时的同源 DOM 计算样式。2026-12-11 用户已验收并确认焦点环视觉，该项关闭。
   - 触控板/触屏手势不在范围内，未验证。
+- 2026-12-11 用户确认验收并指示将本文状态改为「已实现」；实现代码已随 d05604ac 与 58bdde2c 提交并推送至 origin/main。
 
 ## 相关文档与 Spec
 
