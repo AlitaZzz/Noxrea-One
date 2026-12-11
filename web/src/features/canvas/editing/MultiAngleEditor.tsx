@@ -14,7 +14,7 @@ import { CloseOutlined, MultiAngleIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import IconActionButton from "@/components/ui/IconActionButton";
-import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -205,29 +205,23 @@ export default function MultiAngleEditor({ src, nodeId, onClose }: Props) {
                 onValueChange={([next]) => setAzimuth(next)}
                 className="min-w-0 flex-1"
               />
-              <Separator orientation="vertical" className="h-4 shrink-0" />
-              <Input
-                type="number"
+              <NumberInput
+                variant="compact"
+                aria-label={t("angle.azimuth")}
+                value={azimuth}
                 min={0}
                 max={359}
                 step={1}
-                value={azimuth}
-                className="h-7 w-9 shrink-0 border-0 bg-transparent p-0 text-right text-xs shadow-none focus-visible:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                // 输入中间态不钳位（与打光面板同款策略），失焦统一归一回写；
-                // 空串必须跳过——Number("") 为 0，恰在合法区间内，会立即提交 0 锁死输入
-                onChange={(e) => {
-                  if (e.target.value.trim() === "") return;
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v) && v >= 0 && v <= 359) setAzimuth(Math.round(v));
+                suffix="°"
+                className="w-11 shrink-0"
+                onChange={(value) => {
+                  if (value != null && value >= 0 && value <= 359) setAzimuth(Math.round(value));
                 }}
-                onBlur={(e) => {
-                  const v = Number(e.target.value);
-                  const clamped = Number.isFinite(v) ? Math.max(0, Math.min(359, Math.round(v))) : azimuth;
-                  e.target.value = String(clamped);
-                  setAzimuth(clamped);
+                onCommit={(value) => {
+                  if (value != null) setAzimuth(Math.round(value));
                 }}
+                onPressEnter={(event) => event.currentTarget.blur()}
               />
-              <span className="shrink-0 text-xs text-muted-foreground">°</span>
             </div>
           </div>
 
@@ -246,27 +240,23 @@ export default function MultiAngleEditor({ src, nodeId, onClose }: Props) {
                 }}
                 className="min-w-0 flex-1"
               />
-              <Separator orientation="vertical" className="h-4 shrink-0" />
-              <Input
-                type="number"
+              <NumberInput
+                variant="compact"
+                aria-label={t("angle.elevation")}
+                value={elevation}
                 min={-90}
                 max={90}
                 step={1}
-                value={elevation}
-                className="h-7 w-9 shrink-0 border-0 bg-transparent p-0 text-right text-xs shadow-none focus-visible:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                onChange={(e) => {
-                  if (e.target.value.trim() === "") return;
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v) && v >= -90 && v <= 90) setElevation(Math.round(v));
+                suffix="°"
+                className="w-11 shrink-0"
+                onChange={(value) => {
+                  if (value != null && value >= -90 && value <= 90) setElevation(Math.round(value));
                 }}
-                onBlur={(e) => {
-                  const v = Number(e.target.value);
-                  const clamped = Number.isFinite(v) ? Math.max(-90, Math.min(90, Math.round(v))) : elevation;
-                  e.target.value = String(clamped);
-                  setElevation(clamped);
+                onCommit={(value) => {
+                  if (value != null) setElevation(Math.round(value));
                 }}
+                onPressEnter={(event) => event.currentTarget.blur()}
               />
-              <span className="shrink-0 text-xs text-muted-foreground">°</span>
             </div>
           </div>
 

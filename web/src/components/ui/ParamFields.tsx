@@ -57,25 +57,27 @@ function FieldControl({ field, value, onChange }: {
 }) {
   if (field.type === "slider" || field.type === "number") {
     const num = typeof value === "number" ? value : typeof field.defaultValue === "number" ? field.defaultValue : undefined;
-    const input = (
-      <NumberInput
-        className={field.type === "slider" ? "h-7 w-9 border-0 bg-transparent p-0 text-[13px] text-foreground shadow-none" : undefined}
-        min={field.min} max={field.max} step={field.step} value={num}
-        onChange={(v) => { if (field.type === "number" || v !== null) onChange(v); }}
-        controls={field.type === "slider" ? false : undefined}
-      />
-    );
-    if (field.type === "number") return input;
+    if (field.type === "number") {
+      return (
+        <NumberInput
+          min={field.min} max={field.max} step={field.step} value={num}
+          onChange={(v) => onChange(v)}
+        />
+      );
+    }
     return (
       <div className="flex items-center gap-3">
         <Slider min={field.min} max={field.max} step={field.step}
           value={num === undefined ? undefined : [num]}
           defaultValue={num === undefined ? [field.min ?? 0] : undefined}
           onValueChange={([next]) => onChange(next)} className="flex-1" />
-        <div className="flex min-w-12 items-center rounded-md bg-secondary px-1.5 py-0.5">
-          {input}
-          <span className="ml-0.5 text-xs text-foreground">{field.unit}</span>
-        </div>
+        <NumberInput
+          variant="compact"
+          className="w-auto min-w-12 shrink-0 [&>input]:w-9"
+          min={field.min} max={field.max} step={field.step} value={num}
+          suffix={field.unit || undefined}
+          onChange={(v) => { if (v !== null) onChange(v); }}
+        />
       </div>
     );
   }

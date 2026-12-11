@@ -419,3 +419,100 @@ describe("NumberInput", () => {
     expect(input.value).toBe("5");
   });
 });
+
+describe("NumberInput compact", () => {
+  it("renders the borderless compact box with the unit inside and no full-size extras", () => {
+    const { container } = render(
+      <NumberInput
+        aria-label="Angle"
+        variant="compact"
+        value={45}
+        suffix="°"
+        controls
+        scrubHandle={<span>X</span>}
+        onResetValue={() => undefined}
+      />,
+    );
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    const group = container.querySelector('[data-slot="input-group"]') as HTMLElement;
+
+    expect(group).toHaveAttribute("data-variant", "compact");
+    expect(group).toHaveClass("h-7", "border-0", "bg-transparent", "shadow-none");
+    expect(group.className).toContain("[&>input]:text-xs");
+    expect(input.value).toBe("45");
+    expect(screen.getByText("°")).toBeInTheDocument();
+    // 紧凑形态不渲染步进、拖拽手柄与重置
+    expect(screen.queryByRole("button", { name: "Increase value" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Drag to adjust value" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull();
+  });
+
+  it("steps on wheel only while focused and clamps to the range", () => {
+    function Harness() {
+      const [value, setValue] = useState<number | null>(10);
+      return (
+        <NumberInput
+          aria-label="Amount"
+          variant="compact"
+          value={value}
+          min={0}
+          max={20}
+          step={2}
+          onChange={setValue}
+        />
+      );
+    }
+    const { container } = render(<Harness />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    const group = container.querySelector('[data-slot="input-group"]') as HTMLElement;
+
+    // 未聚焦：不响应滚轮，事件也不被吞掉
+    const cold = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 });
+    fireEvent(group, cold);
+    expect(cold.defaultPrevented).toBe(false);
+    expect(input.value).toBe("10");
+
+    input.focus();
+    const up = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 });
+    fireEvent(group, up);
+    expect(up.defaultPrevented).toBe(true);
+    expect(input.value).toBe("12");
+
+    const down = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 });
+    fireEvent(group, down);
+    expect(input.value).toBe("10");
+
+    // 到上界后继续滚轮：吞掉滚动但不产生变更
+    fireEvent.change(input, { target: { value: "20" } });
+    const atMax = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 });
+    fireEvent(group, atMax);
+    expect(atMax.defaultPrevented).toBe(true);
+    expect(input.value).toBe("20");
+  });
+
+  it("keeps the default variant off the wheel unless enabled", () => {
+    function Harness() {
+      const [value, setValue] = useState<number | null>(10);
+      return (
+        <NumberInput
+          aria-label="Amount"
+          value={value}
+          min={0}
+          max={20}
+          step={2}
+          controls={false}
+          onChange={setValue}
+        />
+      );
+    }
+    const { container } = render(<Harness />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    const group = container.querySelector('[data-slot="input-group"]') as HTMLElement;
+
+    input.focus();
+    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 });
+    fireEvent(group, wheel);
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(input.value).toBe("10");
+  });
+});

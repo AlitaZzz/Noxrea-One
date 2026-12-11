@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ParamFields, { type ParamFieldView, ParamSummary } from "@/components/ui/ParamFields";
@@ -16,6 +16,12 @@ const clarityField: ParamFieldView = {
   name: "clarity", type: "select", label: "Clarity",
   options: [{ value: "standard", label: "Standard" }, { value: "high", label: "High" }],
   formatValue: (value) => String(value),
+};
+
+const secondsField: ParamFieldView = {
+  name: "seconds", type: "slider", label: "Duration",
+  min: 1, max: 15, step: 1, unit: "s",
+  formatValue: (value) => `${value}s`,
 };
 
 describe("generic parameter rendering", () => {
@@ -51,6 +57,26 @@ describe("generic parameter rendering", () => {
     expect(group).toHaveStyle({ "grid-template-columns": "repeat(2, minmax(0, 1fr))" });
     expect(screen.getByRole("radio", { name: "Standard" })).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("renders slider fields with the shared compact input and the unit inside", () => {
+    const onChange = vi.fn();
+    render(<ParamFields fields={[secondsField]} values={{ seconds: 5 }} onChange={onChange} />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    const group = input.closest('[data-slot="input-group"]');
+
+    expect(input.value).toBe("5");
+    expect(group).toHaveAttribute("data-variant", "compact");
+    expect(group).toHaveClass("min-w-12");
+    expect(screen.getByText("s")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Increase value" })).toBeNull();
+
+    // 聚焦后滚轮步进，与面板内的同类字段一致
+    act(() => input.focus());
+    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 });
+    fireEvent(input, wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(onChange).toHaveBeenCalledWith("seconds", 6);
   });
 
   it("keeps longer select lists as a Select", () => {

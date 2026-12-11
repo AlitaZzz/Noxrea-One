@@ -1,5 +1,6 @@
 "use client"
 
+import { cn } from "cn"
 import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react"
 import * as React from "react"
 
@@ -25,6 +26,13 @@ export interface NumberInputProps
   onChange?: (value: number | null) => void
   onPressEnter?: (event: React.KeyboardEvent<HTMLInputElement>) => void
   controls?: boolean
+  /**
+   * 外观形态：`default` 为带边框的输入组；`compact` 为滑杆旁的无边框小数字框，
+   * 固定 h-7、右对齐、单位走 `suffix`，且不渲染步进/拖拽/重置。
+   */
+  variant?: "default" | "compact"
+  /** 滚轮步进（每次一个 step，聚焦后生效）；`compact` 默认开启，`default` 默认关闭 */
+  wheel?: boolean
   suffix?: React.ReactNode
   /** 左侧拖拽手柄内容，通常为字段短标签（X / Y / ° / %） */
   scrubHandle?: React.ReactNode
@@ -106,6 +114,8 @@ function clampDraftPrecision(raw: string, precision: number): string {
 const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(function NumberInput(
   {
     controls = true,
+    variant = "default",
+    wheel,
     value,
     min,
     max,
@@ -151,6 +161,12 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
   const stopScrubRef = React.useRef<(() => void) | null>(null)
   const disabledRef = React.useRef(disabled)
   disabledRef.current = disabled
+
+  const compact = variant === "compact"
+  const wheelEnabled = wheel ?? compact
+  const groupRef = React.useRef<HTMLDivElement>(null)
+  // 原生 wheel 监听器只挂一次，通过 ref 调最新一次渲染的处理器
+  const latestWheelHandler = React.useRef<(event: WheelEvent) => void>(() => {})
 
   const isInvalidValue = (next: number | null): boolean => (
     validate ? !validate(next) : isOutOfRange(next, min, max)
@@ -234,6 +250,35 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     setDraft(String(next))
     onChange?.(next)
   }
+
+  // 滚轮步进：与上下步进/拖拽共用 stepValue 的精度与钳位；仅在输入框聚焦时响应，
+  // 避免鼠标划过面板时误改参数。React 的 onWheel 是 passive 监听，不能可靠
+  // preventDefault，因此使用原生监听器（passive: false）。
+  React.useEffect(() => {
+    latestWheelHandler.current = (event) => {
+      if (!wheelEnabled || disabled) return
+      const input = groupRef.current?.querySelector<HTMLInputElement>('[data-slot="input-group-control"]')
+      if (!input || document.activeElement !== input || input.readOnly) return
+      if (event.deltaY === 0) return
+      const direction: 1 | -1 = event.deltaY < 0 ? 1 : -1
+      const current = value != null && Number.isFinite(value) ? value : null
+      const next = stepValue(current, direction, step, min, max)
+      // 边界上仍吞掉滚轮，避免外层跟着滚动，但不产生变更
+      event.preventDefault()
+      event.stopPropagation()
+      if (next === current) return
+      adjust(direction)
+    }
+  })
+
+  React.useEffect(() => {
+    if (!wheelEnabled) return
+    const group = groupRef.current
+    if (!group) return
+    const onWheel = (event: WheelEvent) => latestWheelHandler.current(event)
+    group.addEventListener("wheel", onWheel, { passive: false })
+    return () => group.removeEventListener("wheel", onWheel)
+  }, [wheelEnabled])
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowUp") {
@@ -379,8 +424,17 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     ?? (value == null ? "" : formatValueProp ? formatValueProp(value) : formatValue(value))
 
   return (
-    <InputGroup className={className} style={style}>
-      {scrubHandle != null && (
+    <InputGroup
+      ref={groupRef}
+      data-variant={variant}
+      className={cn(
+        compact &&
+          "h-7 border-0 bg-transparent p-0 shadow-none [&>input]:h-7 [&>input]:px-0 [&>input]:text-right [&>input]:text-xs",
+        className,
+      )}
+      style={style}
+    >
+      {!compact && scrubHandle != null && (
         <InputGroupAddon align="inline-start" className="h-full py-0 pl-1.5 pr-0">
           <button
             type="button"
@@ -412,11 +466,14 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
         onBlur={handleBlur}
       />
       {suffix != null && (
-        <InputGroupAddon align="inline-end" className="h-full py-0 pr-2">
-          <InputGroupText>{suffix}</InputGroupText>
+        <InputGroupAddon
+          align="inline-end"
+          className={cn("h-full py-0 pr-2", compact && "pr-0.5")}
+        >
+          <InputGroupText className={compact ? "text-xs" : undefined}>{suffix}</InputGroupText>
         </InputGroupAddon>
       )}
-      {onResetValue && !isDefault && (
+      {!compact && onResetValue && !isDefault && (
         <InputGroupAddon align="inline-end" className="h-full py-0 pr-1">
           <InputGroupButton
             type="button"
@@ -431,7 +488,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
           </InputGroupButton>
         </InputGroupAddon>
       )}
-      {controls && (
+      {!compact && controls && (
         <InputGroupAddon align="inline-end" className="h-full flex-col gap-0 border-s border-input p-0">
           {/* 上下步进：flex-col 堆叠。容器继承 Addon 的横向 flex，漏写会让两枚
               size-6 按钮并排躺下（占 ~44px），把输入框的文本区挤到只剩一个字符 */}

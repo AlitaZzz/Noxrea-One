@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { ColorPicker } from "@/components/ui/color-picker";
 import IconActionButton from "@/components/ui/IconActionButton";
-import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -240,29 +240,24 @@ export default function LightingPanel({ src, nodeId, onClose }: Props) {
                 onValueChange={([next]) => update("intensity", next)}
                 className="min-w-0 flex-1"
               />
-              <Separator orientation="vertical" className="h-4 shrink-0" />
               <SunIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <Input
-                type="number"
+              <NumberInput
+                variant="compact"
+                aria-label={t("lighting.intensity")}
+                value={state.intensity}
                 min={10}
                 max={100}
                 step={1}
-                value={state.intensity}
-                className="h-7 w-9 shrink-0 border-0 bg-transparent p-0 text-right text-xs shadow-none focus-visible:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                // 输入中间态（如打 "55" 时的 "5"）不能立即钳位，否则每次按键都被夹成 10/100；
-                // 只在值合法时提交，非法中间态留在 DOM，失焦时统一钳位回写
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v) && v >= 10 && v <= 100) update("intensity", Math.round(v));
+                suffix="%"
+                className="w-11 shrink-0"
+                onChange={(value) => {
+                  if (value != null && value >= 10 && value <= 100) update("intensity", Math.round(value));
                 }}
-                onBlur={(e) => {
-                  const v = Number(e.target.value);
-                  const clamped = Number.isFinite(v) ? Math.max(10, Math.min(100, Math.round(v))) : state.intensity;
-                  e.target.value = String(clamped);
-                  update("intensity", clamped);
+                onCommit={(value) => {
+                  if (value != null) update("intensity", Math.round(value));
                 }}
+                onPressEnter={(event) => event.currentTarget.blur()}
               />
-              <span className="shrink-0 text-xs text-muted-foreground">%</span>
             </div>
           </div>
 
@@ -297,29 +292,24 @@ export default function LightingPanel({ src, nodeId, onClose }: Props) {
                     onValueChange={([next]) => handleKelvin(next)}
                     className="min-w-0 flex-1"
                   />
-                  <Separator orientation="vertical" className="h-4 shrink-0" />
                   <ThermometerIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <Input
-                    type="number"
+                  <NumberInput
+                    variant="compact"
+                    aria-label={t("lighting.colorTemp")}
+                    value={kelvin}
                     min={KELVIN_MIN}
                     max={KELVIN_MAX}
-                    value={kelvin}
-                    className="h-7 w-11 shrink-0 border-0 bg-transparent p-0 text-right text-xs shadow-none focus-visible:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                    // 同亮度输入：中间态不钳位，失焦统一归一并回写
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (Number.isFinite(v) && v >= KELVIN_MIN && v <= KELVIN_MAX) handleKelvin(Math.round(v));
+                    step={1}
+                    suffix="K"
+                    className="w-14 shrink-0"
+                    onChange={(value) => {
+                      if (value != null && value >= KELVIN_MIN && value <= KELVIN_MAX) handleKelvin(Math.round(value));
                     }}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      const clamped = Number.isFinite(v)
-                        ? Math.max(KELVIN_MIN, Math.min(KELVIN_MAX, Math.round(v)))
-                        : kelvin;
-                      e.target.value = String(clamped);
-                      handleKelvin(clamped);
+                    onCommit={(value) => {
+                      if (value != null) handleKelvin(Math.round(value));
                     }}
+                    onPressEnter={(event) => event.currentTarget.blur()}
                   />
-                  <span className="shrink-0 text-[13px] text-muted-foreground">K</span>
                 </div>
               ) : (
                 <div className="flex h-9 w-full items-center gap-2 rounded-xl px-2">
