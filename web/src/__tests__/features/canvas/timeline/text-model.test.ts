@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  clampTimelineTextStyle,
   createEmptyTimelineData,
   createTimelineClipTransform,
   createTimelineTextStyle,
@@ -11,11 +12,13 @@ import {
   normalizeTimelineTextRanges,
   parseTimelineData,
   TIMELINE_SCHEMA_VERSION,
+  TIMELINE_TEXT_BOX_HEIGHT_MAX,
   TIMELINE_TEXT_BOX_WIDTH_MAX,
   timelineLayout,
   type TimelineNodeData,
   type TimelineTextClip,
   type TimelineTextRangeStyle,
+  type TimelineTextStyle,
   type TimelineTextTrack,
 } from "@/features/canvas/timeline/model";
 
@@ -31,6 +34,13 @@ function textClip(overrides: Partial<TimelineTextClip> = {}): TimelineTextClip {
     blendMode: "normal",
     ...overrides,
   };
+}
+
+/** v11 及更早的块级样式没有 writingMode。 */
+function legacyTextStyle(overrides: Partial<TimelineTextStyle> = {}): TimelineTextStyle {
+  const style = { ...createTimelineTextStyle(1080), ...overrides } as Partial<TimelineTextStyle>;
+  delete style.writingMode;
+  return style as TimelineTextStyle;
 }
 
 function textTrack(
@@ -56,8 +66,8 @@ function parseOk(data: TimelineNodeData): TimelineNodeData {
   return parsed.data;
 }
 
-describe("时间线文本数据契约（v10）", () => {
-  it("v10 文档接受文本轨与文本片段，布局与总时长包含文本", () => {
+describe("时间线文本数据契约（v12）", () => {
+  it("v11 文档接受文本轨与文本片段，布局与总时长包含文本", () => {
     const clip = textClip({ start: 2, duration: 5 });
     const data = documentWith([
       ...createEmptyTimelineData().tracks,
@@ -116,22 +126,181 @@ describe("时间线文本数据契约（v10）", () => {
     }
   });
 
-  it("v9 文档迁移为 v10，文本片段无 boxWidth；v9 携带 boxWidth 整包拒绝", () => {
+  it("boxHeight 接受正有限数并原样保留，缺省不写入", () => {
+    const base = createEmptyTimelineData();
+    const withHeight = documentWith([
+      ...base.tracks,
+      textTrack([textClip({ boxHeight: 320.5 })]),
+    ]);
+    const parsed = parseOk(withHeight);
+    const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    expect(isTextClip(clip) && clip.boxHeight).toBe(320.5);
+
+    const auto = parseOk(documentWith([...base.tracks, textTrack([textClip()])]));
+    const autoClip = auto.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    expect(isTextClip(autoClip) && autoClip.boxHeight).toBeUndefined();
+  });
+
+  it("拒绝非正、非有限、非数字或超过技术保护上限的 boxHeight", () => {
+    const base = createEmptyTimelineData();
+    for (const boxHeight of [
+      0,
+      -1,
+      Number.POSITIVE_INFINITY,
+      Number.NaN,
+      "320",
+      TIMELINE_TEXT_BOX_HEIGHT_MAX + 1,
+    ]) {
+      const data = documentWith([
+        ...base.tracks,
+        textTrack([{ ...textClip(), boxHeight } as unknown as TimelineTextClip]),
+      ]);
+      expect(parseTimelineData(data).ok).toBe(false);
+    }
+  });
+
+  it("v10 文档迁移为 v12：逐字段保持且文本片段无 boxHeight；v10 携带 boxHeight 整包拒绝", () => {
+    const base = createEmptyTimelineData();
+    const current = documentWith([
+      ...base.tracks,
+      textTrack([textClip({ boxWidth: 640 })]),
+    ]);
+    const v10 = {
+      ...documentWith([
+        ...base.tracks,
+        textTrack([textClip({ boxWidth: 640, style: legacyTextStyle() })]),
+      ]),
+      schemaVersion: 10,
+    } as unknown as TimelineNodeData;
+    const parsed = parseOk(v10);
+    expect(parsed.schemaVersion).toBe(12);
+    expect(parsed.tracks).toEqual(current.tracks);
+    expect(parsed.sources).toEqual(current.sources);
+    const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    expect(isTextClip(clip) && clip.boxWidth).toBe(640);
+    expect(isTextClip(clip) && clip.boxHeight).toBeUndefined();
+    expect(isTextClip(clip) && clip.style.writingMode).toBe("horizontal");
+
+    const v10WithHeight = {
+      ...documentWith([
+        ...base.tracks,
+        textTrack([textClip({ boxHeight: 320, style: legacyTextStyle() })]),
+      ]),
+      schemaVersion: 10,
+    } as unknown as TimelineNodeData;
+    expect(parseTimelineData(v10WithHeight).ok).toBe(false);
+  });
+
+  it("v9 文档链式迁移为 v12，文本片段无盒宽/盒高；v9 携带 boxWidth 或 boxHeight 整包拒绝", () => {
     const base = createEmptyTimelineData();
     const v9 = {
-      ...documentWith([...base.tracks, textTrack([textClip()])]),
+      ...documentWith([...base.tracks, textTrack([textClip({ style: legacyTextStyle() })])]),
       schemaVersion: 9,
     } as unknown as TimelineNodeData;
     const parsed = parseOk(v9);
-    expect(parsed.schemaVersion).toBe(10);
+    expect(parsed.schemaVersion).toBe(12);
     const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
     expect(isTextClip(clip) && clip.boxWidth).toBeUndefined();
+    expect(isTextClip(clip) && clip.boxHeight).toBeUndefined();
 
-    const v9WithWidth = {
-      ...documentWith([...base.tracks, textTrack([textClip({ boxWidth: 480 })])]),
-      schemaVersion: 9,
+    for (const legacy of [
+      { boxWidth: 480 },
+      { boxHeight: 320 },
+    ]) {
+      const v9Legacy = {
+        ...documentWith([
+          ...base.tracks,
+          textTrack([textClip({ ...legacy, style: legacyTextStyle() })]),
+        ]),
+        schemaVersion: 9,
+      } as unknown as TimelineNodeData;
+      expect(parseTimelineData(v9Legacy).ok).toBe(false);
+    }
+  });
+
+  it("v11 文档迁移为 v12：补 writingMode，justify→center，verticalAlign→middle，ranges 同步归一", () => {
+    const base = createEmptyTimelineData();
+    const text = "标题文字";
+    const legacy = textClip({
+      text,
+      boxWidth: 640,
+      boxHeight: 320,
+      style: legacyTextStyle({ textAlign: "justify" as never, verticalAlign: "top" }),
+      ranges: [{ start: 0, end: 2, style: { textAlign: "justify" as never } }],
+    });
+    const v11 = {
+      ...documentWith([...base.tracks, textTrack([legacy])]),
+      schemaVersion: 11,
     } as unknown as TimelineNodeData;
-    expect(parseTimelineData(v9WithWidth).ok).toBe(false);
+    const parsed = parseOk(v11);
+    expect(parsed.schemaVersion).toBe(12);
+    const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    if (!isTextClip(clip)) throw new Error("text clip");
+    expect(clip.style).toMatchObject({
+      writingMode: "horizontal",
+      textAlign: "center",
+      verticalAlign: "middle",
+    });
+    expect(clip.ranges).toEqual([
+      { start: 0, end: 2, style: { textAlign: "center" } },
+    ]);
+    expect(clip.boxWidth).toBe(640);
+    expect(clip.boxHeight).toBe(320);
+  });
+
+  it("v12 拒绝缺少/非法 writingMode、justify 与 ranges 的 writingMode", () => {
+    const base = createEmptyTimelineData();
+    const documentOf = (clip: TimelineTextClip) =>
+      documentWith([...base.tracks, textTrack([clip])]);
+
+    expect(parseTimelineData(documentOf(textClip({ style: legacyTextStyle() }))).ok).toBe(false);
+    expect(parseTimelineData(documentOf(textClip({
+      style: { ...createTimelineTextStyle(1080), writingMode: "sideways" as never },
+    }))).ok).toBe(false);
+    expect(parseTimelineData(documentOf(textClip({
+      style: { ...createTimelineTextStyle(1080), textAlign: "justify" as never },
+    }))).ok).toBe(false);
+    expect(parseTimelineData(documentOf(textClip({
+      text: "标题",
+      ranges: [{ start: 0, end: 1, style: { writingMode: "vertical" } }],
+    }))).ok).toBe(false);
+  });
+
+  it("v12 原样读取竖排样式与非活动轴值，写入端 clamp 按书写模式归一", () => {
+    const base = createEmptyTimelineData();
+    const parsed = parseOk(documentWith([
+      ...base.tracks,
+      textTrack([textClip({
+        style: {
+          ...createTimelineTextStyle(1080),
+          writingMode: "vertical",
+          textAlign: "left",
+          verticalAlign: "bottom",
+        },
+      })]),
+    ]));
+    const clip = parsed.tracks.find((track) => track.kind === "text")!.clips[0]!;
+    if (!isTextClip(clip)) throw new Error("text clip");
+    expect(clip.style).toMatchObject({
+      writingMode: "vertical",
+      textAlign: "left",
+      verticalAlign: "bottom",
+    });
+
+    expect(clampTimelineTextStyle(clip.style)).toMatchObject({
+      writingMode: "vertical",
+      textAlign: "center",
+      verticalAlign: "bottom",
+    });
+    expect(clampTimelineTextStyle({
+      ...createTimelineTextStyle(1080),
+      verticalAlign: "top",
+      textAlign: "left",
+    })).toMatchObject({
+      writingMode: "horizontal",
+      textAlign: "left",
+      verticalAlign: "middle",
+    });
   });
 
   it("文本轨隐藏状态参与解析与隐藏判断", () => {

@@ -24,15 +24,30 @@ const HANDLE_LABEL_KEYS: Record<TransformHandleKind, string> = {
   "corner-sw": "timeline.preview.handle.sw",
   "edge-left": "timeline.preview.handle.left",
   "edge-right": "timeline.preview.handle.right",
+  "edge-top": "timeline.preview.handle.top",
   "edge-bottom": "timeline.preview.handle.bottom",
   rotate: "timeline.preview.handle.rotate",
 };
+
+/** 文本盒尺寸手柄使用尺寸文案；图片/视频的边手柄仍为缩放文案。 */
+function handleLabelKey(
+  kind: TransformHandleKind,
+  textHandleAxis: "width" | "height" | null,
+): string {
+  if (textHandleAxis === "width" && (kind === "edge-left" || kind === "edge-right")) {
+    return "timeline.preview.handle.textWidth";
+  }
+  if (textHandleAxis === "height" && (kind === "edge-top" || kind === "edge-bottom")) {
+    return "timeline.preview.handle.textBoxHeight";
+  }
+  return HANDLE_LABEL_KEYS[kind];
+}
 
 export const PreviewEditOverlay = forwardRef<SVGSVGElement, PreviewEditOverlayProps>(
   function PreviewEditOverlay({ store }, ref) {
     const { t } = useTranslation();
     const overlay = usePreviewOverlay(store);
-    const { documentWidth, documentHeight, spaceScale } = overlay;
+    const { documentWidth, documentHeight, spaceScale, textHandleAxis } = overlay;
     if (documentWidth <= 0 || documentHeight <= 0) {
       return <svg ref={ref} className="pointer-events-none absolute" aria-hidden="true" />;
     }
@@ -87,34 +102,42 @@ export const PreviewEditOverlay = forwardRef<SVGSVGElement, PreviewEditOverlayPr
 
           />
         )}
-        {handles?.map((handle) => (
-          <g
-            key={handle.kind}
-            role="img"
-            aria-label={t(HANDLE_LABEL_KEYS[handle.kind])}
-          >
-            {handle.kind === "rotate" ? (
-              <circle
-                cx={handle.point.x}
-                cy={handle.point.y}
-                r={rotateRadius}
-                className="fill-white stroke-black/50"
-                strokeWidth={line}
+        {handles?.map((handle) => {
+          const boxAxis = textHandleAxis === "width"
+            ? handle.kind === "edge-left" || handle.kind === "edge-right"
+            : textHandleAxis === "height"
+              ? handle.kind === "edge-top" || handle.kind === "edge-bottom"
+              : false;
+          return (
+            <g
+              key={handle.kind}
+              role="img"
+              aria-label={t(handleLabelKey(handle.kind, textHandleAxis))}
+            >
+              {boxAxis && <title>{t("timeline.preview.handle.textBoxResetHint")}</title>}
+              {handle.kind === "rotate" ? (
+                <circle
+                  cx={handle.point.x}
+                  cy={handle.point.y}
+                  r={rotateRadius}
+                  className="fill-white stroke-black/50"
+                  strokeWidth={line}
 
-              />
-            ) : (
-              <rect
-                x={handle.point.x - handleSize / 2}
-                y={handle.point.y - handleSize / 2}
-                width={handleSize}
-                height={handleSize}
-                className="fill-white stroke-black/50"
-                strokeWidth={line}
+                />
+              ) : (
+                <rect
+                  x={handle.point.x - handleSize / 2}
+                  y={handle.point.y - handleSize / 2}
+                  width={handleSize}
+                  height={handleSize}
+                  className="fill-white stroke-black/50"
+                  strokeWidth={line}
 
-              />
-            )}
-          </g>
-        ))}
+                />
+              )}
+            </g>
+          );
+        })}
         {overlay.guides.map((guide) => (
           <line
             key={`${guide.axis}:${guide.position}`}

@@ -44,6 +44,7 @@ export type TransformHandleKind =
   | "corner-sw"
   | "edge-left"
   | "edge-right"
+  | "edge-top"
   | "edge-bottom"
   | "rotate";
 
@@ -177,7 +178,7 @@ export function documentPointToScreen(
 }
 
 /**
- * 手柄位置（文档坐标）：四角 + 左/右/底边中点；旋转手柄沿元素本地「上」方向
+ * 手柄位置（文档坐标）：四角 + 左/右/上/底边中点；旋转手柄沿元素本地「上」方向
  * 外移固定屏幕像素，因此需要传入 spaceScale。
  */
 export function transformHandles(
@@ -201,6 +202,7 @@ export function transformHandles(
     { kind: "corner-sw", point: toDocument({ x: -halfWidth, y: halfHeight }) },
     { kind: "edge-left", point: toDocument({ x: -halfWidth, y: 0 }) },
     { kind: "edge-right", point: toDocument({ x: halfWidth, y: 0 }) },
+    { kind: "edge-top", point: toDocument({ x: 0, y: -halfHeight }) },
     { kind: "edge-bottom", point: toDocument({ x: 0, y: halfHeight }) },
     { kind: "rotate", point: toDocument({ x: 0, y: -halfHeight - rotationOffset }) },
   ];

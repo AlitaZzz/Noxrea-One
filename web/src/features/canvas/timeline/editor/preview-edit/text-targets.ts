@@ -7,6 +7,7 @@ import {
   clipContainsTime,
   isTrackHidden,
   type TimelineClipRef,
+  type TimelineClipTransform,
   timelineLayout,
   type TimelineNodeData,
   type TimelineTextClipLayout,
@@ -16,9 +17,17 @@ import {
 import {
   cachedTimelineTextLayout,
   timelineTextHorizontalInset,
+  timelineTextVerticalInset,
 } from "@/features/canvas/timeline/text/text-layout";
 
-import { type PreviewQuad,transformedQuad } from "./geometry";
+import {
+  type PreviewQuad,
+  transformedQuad,
+  type TransformHandle,
+  type TransformHandleKind,
+  transformHandles,
+  type VisualGeometry,
+} from "./geometry";
 import type { PreviewTransformTarget } from "./targets";
 
 export interface PreviewTextTarget extends PreviewTransformTarget {
@@ -27,8 +36,12 @@ export interface PreviewTextTarget extends PreviewTransformTarget {
   readonly quad: PreviewQuad;
   /** 当前显式盒宽；undefined = 自动。 */
   readonly boxWidth?: number;
+  /** 当前显式盒高；undefined = 自动。 */
+  readonly boxHeight?: number;
   /** 自动 → 显式时使用的初始盒宽：最长行 + 两侧背景/描边安全量。 */
   readonly autoBoxWidth: number;
+  /** 自动 → 显式时使用的初始盒高：最长列 + 上下背景/描边安全量。 */
+  readonly autoBoxHeight: number;
   /** 盒宽拖动时按新宽度同步重排/栅格化所需的原始输入。 */
   readonly text: string;
   readonly style: TimelineTextStyle;
@@ -42,6 +55,42 @@ export function isPreviewTextTarget(
   return "layout" in target;
 }
 
+/** 文本盒尺寸手柄对应的轴；非文本或非盒尺寸手柄返回 null。 */
+export function previewBoxHandleAxis(
+  target: PreviewTransformTarget,
+  kind: TransformHandleKind,
+): "width" | "height" | null {
+  if (!isPreviewTextTarget(target)) return null;
+  if (target.style.writingMode === "vertical") {
+    return kind === "edge-top" || kind === "edge-bottom" ? "height" : null;
+  }
+  return kind === "edge-left" || kind === "edge-right" ? "width" : null;
+}
+
+/**
+ * 预览变换手柄：文本片段的边手柄只用于调整盒尺寸，不改变 `transform.scale`；
+ * 底边手柄若落到文本上会直接把字形纵向压扁，因此按书写模式过滤。
+ * - 横排文本：四角 + 左/右（盒宽）+ 旋转；
+ * - 竖排文本：四角 + 上/下（盒高）+ 旋转；
+ * - 图片/视频：四角 + 左/右/底边单轴缩放 + 旋转，不显示上边。
+ */
+export function previewTransformHandles(
+  target: PreviewTransformTarget,
+  transform: TimelineClipTransform,
+  geometry: VisualGeometry,
+  spaceScale: number,
+): TransformHandle[] {
+  const handles = transformHandles(geometry, transform, spaceScale);
+  if (!isPreviewTextTarget(target)) {
+    return handles.filter((handle) => handle.kind !== "edge-top");
+  }
+  const vertical = target.style.writingMode === "vertical";
+  const hidden: ReadonlySet<TransformHandleKind> = vertical
+    ? new Set(["edge-left", "edge-right"])
+    : new Set(["edge-top", "edge-bottom"]);
+  return handles.filter((handle) => !hidden.has(handle.kind));
+}
+
 function targetOf(data: TimelineNodeData, layout: TimelineTextClipLayout): PreviewTextTarget {
   const { clip } = layout;
   const textLayout = cachedTimelineTextLayout({
@@ -49,6 +98,7 @@ function targetOf(data: TimelineNodeData, layout: TimelineTextClipLayout): Previ
     style: clip.style,
     ...(clip.ranges ? { ranges: clip.ranges } : {}),
     ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
+    ...(clip.boxHeight !== undefined ? { boxHeight: clip.boxHeight } : {}),
     documentWidth: data.width,
     documentHeight: data.height,
   });
@@ -64,8 +114,11 @@ function targetOf(data: TimelineNodeData, layout: TimelineTextClipLayout): Previ
     layout: textLayout,
     quad: transformedQuad(textLayout.bitmap, clip.transform),
     ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
+    ...(clip.boxHeight !== undefined ? { boxHeight: clip.boxHeight } : {}),
     autoBoxWidth:
       textLayout.contentWidth + timelineTextHorizontalInset(clip.style) * 2,
+    autoBoxHeight:
+      textLayout.contentHeight + timelineTextVerticalInset(clip.style) * 2,
     text: clip.text,
     style: clip.style,
     ...(clip.ranges ? { ranges: clip.ranges } : {}),

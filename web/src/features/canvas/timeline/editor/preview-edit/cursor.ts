@@ -30,6 +30,7 @@ const HANDLE_DIRECTIONS: Record<
   "corner-sw": { x: -1, y: 1 },
   "edge-left": { x: -1, y: 0 },
   "edge-right": { x: 1, y: 0 },
+  "edge-top": { x: 0, y: -1 },
   "edge-bottom": { x: 0, y: 1 },
 };
 

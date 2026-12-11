@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@/lib/i18n/config";
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -141,7 +141,6 @@ function baseProps(overrides: Partial<TimelineInspectorProps> = {}): TimelineIns
     onSetTextContent: vi.fn(),
     onSetTextStyle: vi.fn(),
     onSetTextRangeStyle: vi.fn(),
-    onSetTextBoxWidth: vi.fn(),
     onSetClipRetime: vi.fn(),
     ...overrides,
   };
@@ -1277,60 +1276,339 @@ describe("TimelineInspector 片段时间显示（规则 10.11.5）", () => {
   });
 });
 
-describe("TimelineInspector 文本盒宽", () => {
+describe("TimelineInspector 文本盒尺寸与对齐", () => {
   function renderTextClip(
     clip: TimelineTextClip,
     overrides: Partial<TimelineInspectorProps> = {},
   ) {
     const track = textTrack([clip]);
-    const onSetTextBoxWidth = vi.fn();
+    const onSetTextStyle = vi.fn();
+    const onSetTextRangeStyle = vi.fn();
     const view = renderInspector({
       data: timelineData([], [track]),
       selection: [{ trackId: track.id, clipId: clip.id }],
-      onSetTextBoxWidth,
+      onSetTextStyle,
+      onSetTextRangeStyle,
       ...overrides,
     });
-    return { ...view, track, onSetTextBoxWidth };
+    return {
+      ...view,
+      track,
+      onSetTextStyle,
+      onSetTextRangeStyle,
+    };
   }
 
-  it("自动宽度显示占位后缀、无重置按钮，输入数值失焦提交一次", () => {
-    const { track, onSetTextBoxWidth } = renderTextClip(textClipFixture());
+  async function openTypography(): Promise<void> {
+    fireEvent.click(screen.getByRole("button", { name: /^排版/ }));
+    await waitFor(() => expect(screen.getByText("字体")).toBeTruthy());
+  }
 
-    const input = screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement;
-    expect(input.value).toBe("");
-    expect(screen.getByText("自动")).toBeTruthy();
-    expect(input).toHaveAttribute("aria-valuemin", "1");
-    expect(input).toHaveAttribute("aria-valuemax", "100000");
+  it("检查器不再提供文本宽度/高度字段与文本框子块", () => {
+    renderTextClip(textClipFixture({ boxWidth: 640, boxHeight: 320 }));
+
+    expect(screen.queryByRole("spinbutton", { name: "文本宽度" })).toBeNull();
+    expect(screen.queryByRole("spinbutton", { name: "文本高度" })).toBeNull();
+    expect(screen.queryByText("文本框")).toBeNull();
     expect(screen.queryByRole("button", { name: "恢复自动宽度" })).toBeNull();
-
-    fireEvent.change(input, { target: { value: "640" } });
-    expect(onSetTextBoxWidth).not.toHaveBeenCalled();
-    fireEvent.blur(input);
-    expect(onSetTextBoxWidth).toHaveBeenCalledTimes(1);
-    expect(onSetTextBoxWidth).toHaveBeenCalledWith(track.id, "tc1", 640);
+    expect(screen.queryByRole("button", { name: "恢复自动高度" })).toBeNull();
   });
 
-  it("显式宽度显示数值与 px，重置按钮提交 null；超过文档宽时仍显示存储值", () => {
-    const { track, onSetTextBoxWidth } = renderTextClip(textClipFixture({ boxWidth: 640 }));
-    const input = screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement;
-    expect(input.value).toBe("640");
-    expect(screen.getByText("px")).toBeTruthy();
+  it("对齐方式为单一六选一，点击写入块级书写方向/对齐且不写选区覆盖", async () => {
+    const { track, onSetTextStyle, onSetTextRangeStyle } = renderTextClip(
+      textClipFixture(),
+      { textSelection: { trackId: "t-text", clipId: "tc1", start: 0, end: 1, draftText: "标题" } },
+    );
+    await openTypography();
 
-    fireEvent.click(screen.getByRole("button", { name: "恢复自动宽度" }));
-    expect(onSetTextBoxWidth).toHaveBeenCalledTimes(1);
-    expect(onSetTextBoxWidth).toHaveBeenCalledWith(track.id, "tc1", null);
+    const group = within(screen.getByRole("group", { name: "对齐方式" }));
+    for (const name of ["左对齐", "居中", "右对齐", "竖排顶部", "竖排居中", "竖排底部"]) {
+      expect(group.getByRole("button", { name }), name).toBeTruthy();
+    }
+    // 恰有一个选中：水平居中默认选中，竖排三项在水平模式下均未选中。
+    expect(group.getByRole("button", { name: "居中" })).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+    expect(group.getByRole("button", { name: "竖排居中" })).toHaveAttribute(
+      "data-variant",
+      "ghost",
+    );
+    expect(group.getByRole("button", { name: "竖排顶部" })).toBeEnabled();
+    expect(screen.queryByRole("group", { name: "垂直对齐" })).toBeNull();
+
+    fireEvent.click(group.getByRole("button", { name: "右对齐" }));
+    fireEvent.click(group.getByRole("button", { name: "竖排顶部" }));
+    expect(onSetTextStyle).toHaveBeenCalledTimes(2);
+    expect(onSetTextStyle).toHaveBeenNthCalledWith(
+      1,
+      track.id,
+      "tc1",
+      expect.objectContaining({
+        writingMode: "horizontal",
+        textAlign: "right",
+        verticalAlign: "middle",
+      }),
+    );
+    expect(onSetTextStyle).toHaveBeenNthCalledWith(
+      2,
+      track.id,
+      "tc1",
+      expect.objectContaining({
+        writingMode: "vertical",
+        verticalAlign: "top",
+        textAlign: "center",
+      }),
+    );
+    expect(onSetTextRangeStyle).not.toHaveBeenCalled();
+  });
+
+  it("竖排样式的片段只有对应竖排项选中，水平项全部未选中", async () => {
+    renderTextClip(
+      textClipFixture({
+        style: {
+          ...textClipFixture().style,
+          writingMode: "vertical",
+          textAlign: "center",
+          verticalAlign: "bottom",
+        },
+      }),
+    );
+    await openTypography();
+    const group = within(screen.getByRole("group", { name: "对齐方式" }));
+    expect(group.getByRole("button", { name: "竖排底部" })).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+    expect(group.getByRole("button", { name: "居中" })).toHaveAttribute(
+      "data-variant",
+      "ghost",
+    );
+  });
+});
+
+describe("TimelineInspector 文本检查器易用性", () => {
+  function renderText(
+    overrides: Partial<TimelineInspectorProps> = {},
+    clipOverrides: Partial<TimelineTextClip> = {},
+  ) {
+    const clip = textClipFixture(clipOverrides);
+    const track = textTrack([clip]);
+    const view = renderInspector({
+      data: timelineData([], [track]),
+      selection: [{ trackId: track.id, clipId: clip.id }],
+      ...overrides,
+    });
+    return { ...view, clip, track };
+  }
+
+  async function openGroup(name: RegExp | string): Promise<void> {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(screen.getByText("字体")).toBeTruthy());
+  }
+
+  it("作用域提示按当前片段选区切换", () => {
+    const { rerenderInspector } = renderText();
+    expect(screen.getByText("未选择文字 · 样式修改作用于整段；盒尺寸在预览中调整。")).toBeTruthy();
+
+    rerenderInspector({
+      textSelection: {
+        trackId: "t-text",
+        clipId: "tc1",
+        start: 0,
+        end: 1,
+        draftText: "标",
+      },
+    });
+    expect(screen.getByText(/正在编辑选区/)).toBeTruthy();
+
+    rerenderInspector({
+      textSelection: {
+        trackId: "t-text",
+        clipId: "tc-other",
+        start: 0,
+        end: 1,
+        draftText: "标",
+      },
+    });
+    expect(screen.getByText("未选择文字 · 样式修改作用于整段；盒尺寸在预览中调整。")).toBeTruthy();
+  });
+
+  it("内容组不再包含文本框子块，第四组为外观且含背景/描边/阴影开关", async () => {
+    renderText();
+    expect(screen.queryByText("文本框")).toBeNull();
+    expect(screen.queryByRole("spinbutton", { name: "文本宽度" })).toBeNull();
+    expect(screen.queryByRole("spinbutton", { name: "文本高度" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "外观" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "背景" })).toBeTruthy());
+    expect(screen.getByRole("switch", { name: "描边" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "阴影" })).toBeTruthy();
+  });
+
+  it("对齐组保留六个按钮并显示水平/竖排行标签", async () => {
+    renderText();
+    fireEvent.click(screen.getByRole("button", { name: /^排版/ }));
+    await waitFor(() => expect(screen.getByText("字体")).toBeTruthy());
+
+    const group = screen.getByRole("group", { name: "对齐方式" });
+    expect(within(group).getByText("水平")).toBeTruthy();
+    expect(within(group).getByText("竖排")).toBeTruthy();
+    expect(within(group).getAllByRole("button")).toHaveLength(6);
+  });
+
+  it("字重选项显示数值与本地化名称", async () => {
+    renderText();
+    await openGroup(/^排版/);
+
+    const trigger = screen.getByRole("combobox", { name: "字重" });
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("option", { name: "400 · 常规" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "700 · 粗体" })).toBeTruthy();
+  });
+
+  it("字体不支持斜体时保持禁用语义并提供原因", async () => {
+    const onSetTextStyle = vi.fn();
+    renderText(
+      { onSetTextStyle },
+      {
+        style: {
+          ...createTimelineTextStyle(1080),
+          fontFamily: "noto-sans-sc",
+        },
+      },
+    );
+    await openGroup(/^排版/);
+
+    const italic = screen.getByRole("button", { name: "斜体" });
+    expect(italic).toHaveAttribute("aria-disabled", "true");
+    expect(italic).not.toBeDisabled();
+    fireEvent.keyDown(window, { key: "Tab" });
+    act(() => italic.focus());
+    expect(italic).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent("当前字体不支持斜体"),
+    );
+
+    fireEvent.click(italic);
+    expect(onSetTextStyle).not.toHaveBeenCalled();
+  });
+
+  it("装饰线「无」使用图标按钮且保留可访问名称", async () => {
+    renderText();
+    await openGroup(/^排版/);
+
+    const none = screen.getByRole("button", { name: "无装饰" });
+    expect(none.querySelector("svg")).toBeTruthy();
+    expect(none.textContent).toBe("");
+  });
+
+  it("描边/阴影开关按渲染条件派生，关闭写 0 并保留颜色", async () => {
+    const onSetTextStyle = vi.fn();
+    renderText({ onSetTextStyle });
+    fireEvent.click(screen.getByRole("button", { name: "外观" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "描边" })).toBeTruthy());
+
+    expect(screen.getByRole("switch", { name: "描边" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.queryByRole("spinbutton", { name: "描边宽度" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "描边" }));
+    expect(onSetTextStyle).toHaveBeenCalledTimes(1);
+    expect(onSetTextStyle.mock.calls[0][2]).toMatchObject({
+      strokeWidth: 1,
+      strokeColor: "#000000",
+    });
 
     cleanup();
-    renderTextClip(textClipFixture({ boxWidth: 5000 }));
-    expect((screen.getByRole("spinbutton", { name: "文本宽度" }) as HTMLInputElement).value)
-      .toBe("5000");
+    const enabledStroke = {
+      ...createTimelineTextStyle(1080),
+      strokeWidth: 2,
+      strokeColor: "#ff0000",
+    };
+    const enabledShadow = vi.fn();
+    renderText({ onSetTextStyle: enabledShadow }, { style: enabledStroke });
+    fireEvent.click(screen.getByRole("button", { name: /^外观/ }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "描边" })).toBeTruthy());
+    expect(screen.getByRole("switch", { name: "描边" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByRole("spinbutton", { name: "描边宽度" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "描边" }));
+    expect(enabledShadow.mock.calls[0][2]).toMatchObject({
+      strokeWidth: 0,
+      strokeColor: "#ff0000",
+    });
+
+    cleanup();
+    const shadowOff = vi.fn();
+    renderText({ onSetTextStyle: shadowOff });
+    fireEvent.click(screen.getByRole("button", { name: "外观" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "阴影" })).toBeTruthy());
+    expect(screen.getByRole("switch", { name: "阴影" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.queryByRole("spinbutton", { name: "模糊" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "阴影" }));
+    expect(shadowOff.mock.calls[0][2]).toMatchObject({
+      shadowBlur: 4,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    });
+
+    cleanup();
+    const shadowOn = vi.fn();
+    renderText(
+      { onSetTextStyle: shadowOn },
+      {
+        style: {
+          ...createTimelineTextStyle(1080),
+          shadowBlur: 6,
+          shadowOffsetX: 2,
+          shadowOffsetY: -3,
+          shadowColor: "#00ff00",
+        },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^外观/ }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "阴影" })).toBeTruthy());
+    expect(screen.getByRole("switch", { name: "阴影" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByRole("spinbutton", { name: "模糊" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "阴影" }));
+    expect(shadowOn.mock.calls[0][2]).toMatchObject({
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+      shadowColor: "#00ff00",
+    });
   });
 
-  it("只读时宽度输入与重置按钮禁用", () => {
-    renderTextClip(textClipFixture({ boxWidth: 640 }), { visualEditing: "playing" });
-    expect(screen.getByRole("spinbutton", { name: "文本宽度" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "恢复自动宽度" })).toBeDisabled();
-    expect(screen.getByText("播放中片段属性只读，暂停后可编辑。")).toBeTruthy();
+  it("折叠分组头不因显式文本盒显示内容圆点，选区覆盖与非默认字段仍显示已修改圆点", () => {
+    renderText();
+    expect(screen.getByRole("button", { name: "内容" })).not.toHaveTextContent("已修改");
+    cleanup();
+
+    renderText({}, { boxWidth: 640, boxHeight: 320 });
+    expect(screen.getByRole("button", { name: /^内容/ })).not.toHaveTextContent("已修改");
+    cleanup();
+
+    renderText({}, { ranges: [{ start: 0, end: 1, style: { color: "#ff0000" } }] });
+    expect(screen.getByRole("button", { name: /^排版/ })).toHaveTextContent("已修改");
+    expect(screen.getByRole("button", { name: "间距" })).not.toHaveTextContent("已修改");
+    cleanup();
+
+    renderText(
+      {},
+      { style: { ...createTimelineTextStyle(1080), strokeWidth: 1 } },
+    );
+    expect(screen.getByRole("button", { name: /^外观/ })).toHaveTextContent("已修改");
   });
 });
 
@@ -1352,11 +1630,11 @@ describe("TimelineInspector 分区折叠", () => {
   it("文本页四个分组按顺序渲染，默认仅内容展开", () => {
     renderTextSections();
 
-    expect(sectionTitles()).toEqual(["内容", "排版", "间距", "背景"]);
+    expect(sectionTitles()).toEqual(["内容", "排版", "间距", "外观"]);
     expect(screen.getByRole("button", { name: "内容" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: "排版" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("textbox", { name: "内容" })).toBeTruthy();
-    expect(screen.getByRole("spinbutton", { name: "文本宽度" })).toBeTruthy();
+    expect(screen.queryByRole("spinbutton", { name: "文本宽度" })).toBeNull();
     expect(screen.queryByText("字体")).toBeNull();
     expect(screen.queryByText("行高")).toBeNull();
     expect(screen.queryByText("描边")).toBeNull();
@@ -1366,12 +1644,10 @@ describe("TimelineInspector 分区折叠", () => {
     const onSetTextContent = vi.fn();
     const onSetTextStyle = vi.fn();
     const onSetTextRangeStyle = vi.fn();
-    const onSetTextBoxWidth = vi.fn();
     renderTextSections({
       onSetTextContent,
       onSetTextStyle,
       onSetTextRangeStyle,
-      onSetTextBoxWidth,
     });
 
     fireEvent.click(screen.getByRole("button", { name: "排版" }));
@@ -1380,7 +1656,6 @@ describe("TimelineInspector 分区折叠", () => {
     expect(onSetTextContent).not.toHaveBeenCalled();
     expect(onSetTextStyle).not.toHaveBeenCalled();
     expect(onSetTextRangeStyle).not.toHaveBeenCalled();
-    expect(onSetTextBoxWidth).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "排版" }));
     await waitFor(() => expect(screen.queryByText("字体")).toBeNull());
@@ -1388,7 +1663,6 @@ describe("TimelineInspector 分区折叠", () => {
     expect(onSetTextContent).not.toHaveBeenCalled();
     expect(onSetTextStyle).not.toHaveBeenCalled();
     expect(onSetTextRangeStyle).not.toHaveBeenCalled();
-    expect(onSetTextBoxWidth).not.toHaveBeenCalled();
   });
 
   it("重置样式与隐藏/只读提示始终可见", async () => {

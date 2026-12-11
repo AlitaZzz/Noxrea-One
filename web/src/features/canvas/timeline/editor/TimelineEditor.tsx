@@ -118,7 +118,6 @@ import {
   setClipMuted,
   setClipRetime,
   setClipVolume,
-  setTextBoxWidth,
   setTextClipContent,
   setTextClipStyle,
   setTextRangeStyle,
@@ -187,7 +186,6 @@ import {
   screenPointToDocument,
   type TransformHandle,
   type TransformHandleKind,
-  transformHandles,
 } from "./preview-edit/geometry";
 import {
   beginPreviewGesture,
@@ -202,7 +200,9 @@ import type { PreviewTransformTarget } from "./preview-edit/targets";
 import {
   findTextTarget,
   isPreviewTextTarget,
+  previewBoxHandleAxis,
   type PreviewTextTarget,
+  previewTransformHandles,
 } from "./preview-edit/text-targets";
 import { TextInlineEditor } from "./preview-edit/TextInlineEditor";
 import {
@@ -818,6 +818,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     };
     const outlines = targets.map(outlineOf);
     let handles: TransformHandle[] | null = null;
+    let textHandleAxis: "width" | "height" | null = null;
     if (overlaysEnabled && targets.length === 1) {
       const target = targets[0]!;
       const override = previewOverridesRef.current?.get(target.clipId);
@@ -826,16 +827,21 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       const displayed = gesture !== null || displayedTransformTargets(data, playheadRef.current)
         .some((item) => item.trackId === target.trackId && item.clipId === target.clipId);
       if (displayed) {
-        handles = transformHandles(
-          geometryOfRect(baseRect, transform),
+        handles = previewTransformHandles(
+          target,
           transform,
+          geometryOfRect(baseRect, transform),
           spaceScale,
         );
+        textHandleAxis = isPreviewTextTarget(target)
+          ? target.style.writingMode === "vertical" ? "height" : "width"
+          : null;
       }
     }
     const guides = gesture?.guides ?? [];
     // 播放/无选区时每帧同步不应触发覆盖层重渲染；内容一致则跳过 set。
     const previous = previewOverlayStore.get();
+    const textHandleAxisEqual = previous.textHandleAxis === textHandleAxis;
     const outlinesEqual = previous.outlines.length === outlines.length
       && outlines.every((outline, index) => {
         const before = previous.outlines[index]!;
@@ -866,6 +872,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       && previous.spaceScale === spaceScale
       && outlinesEqual
       && handlesEqual
+      && textHandleAxisEqual
       && guidesEqual
     ) {
       return;
@@ -876,6 +883,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       spaceScale,
       outlines,
       handles,
+      textHandleAxis,
       guides,
     });
   }, [previewOverlayStore]);
@@ -1229,6 +1237,20 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     updatePreviewCursorAt,
   ]);
 
+  /** 双击盒尺寸手柄：整盒恢复自动；两字段都已自动时不产生历史。 */
+  const resetPreviewTextBox = useCallback((target: PreviewTextTarget): void => {
+    if (target.boxWidth === undefined && target.boxHeight === undefined) return;
+    applyEdit((current) => setVisualClipProperties(current, [{
+      trackId: target.trackId,
+      clipId: target.clipId,
+      transform: target.transform,
+      opacity: target.opacity,
+      blendMode: target.blendMode,
+      boxWidth: null,
+      boxHeight: null,
+    }]));
+  }, [applyEdit]);
+
   const onPreviewDoubleClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (exportingRef.current || playingRef.current) return;
     const stage = previewStageRef.current;
@@ -1240,12 +1262,38 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       previewCanvasRectRef.current,
       data.width,
     );
+    const selected = selectedTransformTargets(data, activeSelectionRef.current);
+    const onlySelected = selected.length === 1 ? selected[0]! : null;
+    const boxTarget = onlySelected !== null && isPreviewTextTarget(onlySelected)
+      ? onlySelected
+      : null;
+    const overlayHandles = previewOverlayStore.get().handles;
+    if (boxTarget && overlayHandles) {
+      const handle = hitTestHandle(
+        point,
+        overlayHandles,
+        previewSpaceScale(previewCanvasRectRef.current.width, data.width),
+      );
+      if (handle && previewBoxHandleAxis(boxTarget, handle.kind) !== null) {
+        // 双击手柄复位，不打开就地编辑器。
+        event.preventDefault();
+        event.stopPropagation();
+        resetPreviewTextBox(boxTarget);
+        return;
+      }
+    }
     const target = textTargetAt(data, playheadRef.current, point);
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
     beginInlineTextEdit({ trackId: target.trackId, clipId: target.clipId });
-  }, [beginInlineTextEdit, getDraftData, textTargetAt]);
+  }, [
+    beginInlineTextEdit,
+    getDraftData,
+    previewOverlayStore,
+    resetPreviewTextBox,
+    textTargetAt,
+  ]);
 
   const onPreviewPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const pan = previewPanRef.current;
@@ -1295,18 +1343,27 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const overrides = new Map<string, PreviewVisualOverride>();
     for (const update of session.updates) {
       let textBox: PreviewVisualOverride["textBox"];
-      if (update.boxWidth !== undefined && update.boxWidth !== null) {
+      if (update.boxWidth !== undefined || update.boxHeight !== undefined) {
         const target = session.targets.find((candidate) => candidate.clipId === update.clipId);
         if (target && isPreviewTextTarget(target)) {
+          const boxWidth = update.boxWidth === null
+            ? undefined
+            : update.boxWidth ?? target.boxWidth;
+          const boxHeight = update.boxHeight === null
+            ? undefined
+            : update.boxHeight ?? target.boxHeight;
           const raster = rasterizeTimelineTextTransient({
             text: target.text,
             style: target.style,
             ...(target.ranges ? { ranges: target.ranges } : {}),
-            boxWidth: update.boxWidth,
+            ...(boxWidth !== undefined ? { boxWidth } : {}),
+            ...(boxHeight !== undefined ? { boxHeight } : {}),
             documentWidth: session.documentWidth,
             documentHeight: session.documentHeight,
           });
-          if (raster) textBox = { boxWidth: update.boxWidth, raster };
+          if (raster) {
+            textBox = { boxWidth, boxHeight, raster };
+          }
         }
       }
       overrides.set(update.clipId, {
@@ -3260,9 +3317,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       applyEdit((current) => setTextClipContent(current, trackId, clipId, text))}
                     onSetTextStyle={(trackId, clipId, style) =>
                       applyEdit((current) => setTextClipStyle(current, trackId, clipId, style))}
-                    onSetTextBoxWidth={(trackId, clipId, boxWidth) =>
-                      applyEdit((current) =>
-                        setTextBoxWidth(current, trackId, clipId, boxWidth))}
                     onSetTextRangeStyle={(trackId, clipId, start, end, patch) =>
                       applyEdit((current) => {
                         // 选区偏移来自就地编辑器草稿：草稿与已提交文本不同时，
@@ -3450,7 +3504,19 @@ function previewOverridesMatchDocument(
       return false;
     }
     if (override.textBox !== undefined) {
-      if (!isTextClip(clip) || clip.boxWidth !== override.textBox.boxWidth) return false;
+      if (!isTextClip(clip)) return false;
+      if (
+        override.textBox.boxWidth !== undefined
+        && clip.boxWidth !== override.textBox.boxWidth
+      ) {
+        return false;
+      }
+      if (
+        override.textBox.boxHeight !== undefined
+        && clip.boxHeight !== override.textBox.boxHeight
+      ) {
+        return false;
+      }
     }
   }
   return true;

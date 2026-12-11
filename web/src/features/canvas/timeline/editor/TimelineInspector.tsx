@@ -101,8 +101,6 @@ export interface TimelineInspectorProps {
     end: number,
     patch: Partial<TimelineTextStyle>,
   ) => void;
-  /** 设置显式文本盒宽；null 恢复自动 */
-  onSetTextBoxWidth: (trackId: string, clipId: string, boxWidth: number | null) => void;
   onSetClipRetime: (
     trackId: string,
     clipId: string,
@@ -596,8 +594,16 @@ export function TimelineInspector(props: TimelineInspectorProps) {
           && props.textSelection.clipId === clip.id
           ? props.textSelection
           : null;
+        const defaultStyle = createTimelineTextStyle(data.height);
         return (
           <>
+            <p className="px-3.5 pt-3 pb-1 text-xs leading-relaxed text-muted-foreground">
+              {t(
+                selection
+                  ? "timeline.text.scopeSelection"
+                  : "timeline.text.scopeWhole",
+              )}
+            </p>
             <InspectorAccordion
               value={openSections.text}
               onValueChange={(next) => setOpenSectionsFor("text", next)}
@@ -605,9 +611,9 @@ export function TimelineInspector(props: TimelineInspectorProps) {
               <TextFields
                 text={clip.text}
                 style={clip.style}
+                defaultStyle={defaultStyle}
                 ranges={clip.ranges}
                 selection={selection}
-                boxWidth={clip.boxWidth}
                 editable={visualEditingEnabled && !clipTrack.hidden}
                 onCommitText={(text) =>
                   props.onSetTextContent(clipTrack.id, clip.id, text)}
@@ -615,15 +621,13 @@ export function TimelineInspector(props: TimelineInspectorProps) {
                   props.onSetTextStyle(clipTrack.id, clip.id, style)}
                 onCommitRangeStyle={(start, end, patch) =>
                   props.onSetTextRangeStyle(clipTrack.id, clip.id, start, end, patch)}
-                onCommitBoxWidth={(boxWidth) =>
-                  props.onSetTextBoxWidth(clipTrack.id, clip.id, boxWidth)}
               />
             </InspectorAccordion>
             <div className="px-3.5 pb-4">
               <TextStyleResetButton
                 editable={visualEditingEnabled && !clipTrack.hidden}
                 onReset={() =>
-                  props.onSetTextStyle(clipTrack.id, clip.id, createTimelineTextStyle(data.height))}
+                  props.onSetTextStyle(clipTrack.id, clip.id, defaultStyle)}
               />
             </div>
             {(clipTrack.hidden || readonlyHint) && (

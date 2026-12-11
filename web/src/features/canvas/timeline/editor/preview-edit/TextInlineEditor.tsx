@@ -94,11 +94,22 @@ export function TextInlineEditor({
   const backgroundEnabled = style.backgroundColor !== "transparent";
   const paddingX = backgroundEnabled ? style.backgroundPaddingX * spaceScale : 0;
   const paddingY = backgroundEnabled ? style.backgroundPaddingY * spaceScale : 0;
+  const vertical = style.writingMode === "vertical";
   const textStyle: CSSProperties = {
     left: box.contentLeft - paddingX,
     top: box.contentTop - paddingY,
-    width: box.contentWidth + paddingX * 2,
-    minHeight: box.contentMinHeight + paddingY * 2,
+    ...(vertical
+      ? {
+          // 竖排：inline 轴（高度）固定为列长，超长内容换列；块轴宽度由布局给定。
+          width: box.contentWidth + paddingX * 2,
+          height: box.contentMinHeight + paddingY * 2,
+          writingMode: "vertical-rl",
+          textOrientation: "mixed",
+        }
+      : {
+          width: box.contentWidth + paddingX * 2,
+          minHeight: box.contentMinHeight + paddingY * 2,
+        }),
     fontFamily: fontStack(style.fontFamily),
     fontSize: style.fontSize * spaceScale,
     fontWeight: style.fontWeight,
@@ -106,7 +117,8 @@ export function TextInlineEditor({
     lineHeight: style.lineHeight,
     letterSpacing: style.letterSpacing * spaceScale,
     color: style.color,
-    textAlign: style.textAlign,
+    // 竖排的列从块顶开始排列，text-align 用 inline-start 与画布排版一致。
+    textAlign: vertical ? "start" : style.textAlign,
     textDecoration: style.textDecoration === "none" ? undefined : style.textDecoration,
     ...(backgroundEnabled
       ? {

@@ -44,6 +44,19 @@ export function inlineTextGeometry(
   transform: TimelineClipTransform,
   documentWidth: number,
 ): InlineTextGeometry {
+  if (layout.writingMode === "vertical") {
+    // 竖排编辑框覆盖文本块内容区：列总宽为 block 轴，最长列长为 inline 轴。
+    return {
+      centerX: layout.bitmap.x + layout.bitmap.width / 2 + transform.positionX,
+      centerY: layout.bitmap.y + layout.bitmap.height / 2 + transform.positionY,
+      width: layout.bitmap.width,
+      height: layout.bitmap.height,
+      contentLeft: layout.left - layout.bitmap.x,
+      contentTop: layout.top - layout.bitmap.y,
+      contentWidth: layout.contentWidth,
+      contentMinHeight: layout.contentHeight,
+    };
+  }
   const inset = Math.max(0, style.backgroundPaddingX + style.strokeWidth * 2);
   const contentWidth = Math.max(1, layout.columnWidth - inset * 2);
   const contentLeft = (documentWidth - contentWidth) / 2;

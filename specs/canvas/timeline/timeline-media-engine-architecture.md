@@ -281,6 +281,12 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
+- 2026-12-10 修复时间线预览偶发 `texture exceeds LRU budget`（用户报障“有时候会报这个错误”；调用栈 `TextureLru.set` ← `WebGL2Backend.textureFor` ← `TimelineCompositor.render` ← `TimelineEditor.onPreviewPointerMove` → `refreshTransientPreview`；工作区未提交）：
+  - 根因：`PreviewScheduler.releaseRetained()` 关闭暂停态保留位图后，只有下一次 `present` 才会更新消费方；但多条释放路径不会再有 `present`——`presentAnchor()` 在目标已不是最新目标、图层 anchor 不齐或没有 anchor 时提前返回，`setPlaying(true)` 与 `invalidate()` 同样只释放不上屏。编辑器 `retainedPreviewFramesRef` 仍指向已关闭的 `ImageBitmap`，下一次预览拖动或检查器瞬态重绘（`refreshTransientPreview`）直接复用这些位图。关闭后的 `ImageBitmap` `width/height` 为 0，`WebGL2Backend.textureFor` 以 `0x0` 作纹理键并以 `0` 字节写入 `TextureLru`；`TextureLru.set` 对 `bytes <= 0` 抛出该误导性错误，纹理键也从 `frameKey|WxH` 变为 `frameKey|0x0`，因此表现为偶发而非稳定复现。
+  - 修复：保留帧生命周期改为显式所有权通知。`PreviewSchedulerOptions` 新增 `onRetainedReleased`，`releaseRetained()` 关闭位图后同步调用；`PlaybackEngineSink` 新增可选 `onRetainedReleased()`，`PlaybackEngine` 把调度器回调转发给 sink；`TimelineEditor` 的 sink 置空 `retainedPreviewFramesRef.current`。anchor 替换/提前返回、播放开始、文档替换、coarse 上屏与新保留帧替换统一经过 `releaseRetained()`，消费方不再依赖“下一次 present 一定会来”。
+  - 回归测试：`preview-scheduler.test.ts` 新增 `PreviewScheduler retained frame ownership` 2 例（播放开始释放时同步通知且位图只关闭一次；anchor 补位提前返回也通知，随后新 exact present 不会重复通知）。临时注释掉 `releaseRetained()` 内的通知调用时两例均红（`expected "spy" to be called 1 times, but got 0 times`），恢复后通过；相关 timeline 测试 9 文件 / 83 例、`tsc --noEmit`、变更文件 ESLint 通过。
+  - 浏览器冒烟（用户 dev server，项目 `mtxij9lscl5m0a`，时间线节点 `l-GjnXCs2faP8Pi`；合成 PointerEvent）：选中文本片段后在预览层连续拖动，并在快速 ArrowRight seek 后立即再次拖动；覆盖层随指针移动、预览持续重绘，控制台无 `texture exceeds LRU budget`，仅有既有的媒体资源 401。限制：这是偶发竞态，修复前未在浏览器稳定复现原调用栈，本轮浏览器结果不构成“竞态已消失”的证明；确定性证据是上述所有权通知单测。测试拖动已用两次 Ctrl+Z 撤销，未保留项目改动。
+  - 相邻风险（未修改，待确认）：单个合法图层的纹理字节可能超过 `DEFAULT_MEMORY_BUDGET.exactAndTextureBytes`（128 MiB）。图片源上限为 8192 边 / 40 MP，`visualSamplingSize` 只按源分辨率封顶；40 MP RGBA 纹理约 160 MB，会在 present 路径抛出同样的错误文案，但触发条件与调用栈不同于本 bug。是否调整预览采样上限或纹理预算需用户确认后另行处理。
 - 2026-12-06 远跳反馈 Spec `specs/canvas/timeline/timeline-far-jump-feedback.md` 已实现并设为「已实现」（实现 `c379da05`）：本文第 4 节第 2/4/5 条与验收 21 的拖动近似 / 抢占 / anchor 抑制规则改为引用该 Spec，规则正文不再在此重复。
 - 2026-12-06 验收 6 的 2s 跨度复测与 Spec 设为「已实现」（HEAD `1a759bfc`，工作区含本条 Spec 修改；外部可见 Chrome 158，测试项目 `mxbsq2v7ic2bos`；页面内 `engine.seek` 驱动，未修改业务代码）：
   - 双层 4s↔6s 往返两轮（跨度 2s，处于顺序窗口边界）：8 次帧请求路径为 `ring 4 / current 2 / iterate 2 / fill 0 / seek 0`；1s 对照 4s↔5s 同构（`ring 4 / current 2 / iterate 2 / fill 0 / seek 0`）。环命中路径无 sink/iterator 重建、无 re-seek。

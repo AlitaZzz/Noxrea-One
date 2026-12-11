@@ -7,7 +7,7 @@
 import { getTextMeasureContext } from "@/features/canvas/shared/text-measure";
 import { fontStack } from "@/lib/fonts";
 
-import type { TimelineTextRangeStyle, TimelineTextStyle } from "../model";
+import type { TimelineTextRangeStyle, TimelineTextStyle, TimelineTextWritingMode } from "../model";
 import { timelineTextFontGeneration } from "./font-loader";
 
 export interface TimelineTextRun {
@@ -28,14 +28,57 @@ export interface TimelineTextLine {
   width: number;
 }
 
+/** 竖排直立 run 内的字素单元格。 */
+export interface TimelineTextColumnCluster {
+  readonly text: string;
+  /** UTF-16 起始偏移（文档文本内） */
+  readonly start: number;
+  readonly end: number;
+  /** 沿书写方向的推进量（含字距） */
+  readonly advance: number;
+  /** 字形单元格边长（不含字距） */
+  readonly cell: number;
+  /** 常见全角标点：在单元格右上位置绘制 */
+  readonly topRight: boolean;
+}
+
+export interface TimelineTextColumnRun {
+  text: string;
+  readonly start: number;
+  end: number;
+  readonly style: TimelineTextStyle;
+  /** 列内沿书写方向起点（相对文本块顶部） */
+  from: number;
+  /** 沿书写方向长度 */
+  length: number;
+  /** true = 逐字素直立；false = 整段顺时针旋转 90° */
+  readonly upright: boolean;
+  /** 直立 run 的逐字素布局；旋转 run 省略 */
+  clusters?: readonly TimelineTextColumnCluster[];
+}
+
+export interface TimelineTextColumn {
+  readonly runs: TimelineTextColumnRun[];
+  /** 列左缘相对文本块左缘的偏移（列从右向左排列） */
+  left: number;
+  /** 列宽（block 轴） */
+  width: number;
+  /** 列内容长度（inline 轴） */
+  length: number;
+}
+
 export interface TimelineTextLayout {
-  /** 有效盒宽：自动 = 文档宽 90%；显式 = max(1, boxWidth)，不受文档宽限制 */
+  readonly writingMode: TimelineTextWritingMode;
+  /** inline 轴有效盒尺寸：水平为有效行宽，竖排为有效列长 */
   readonly columnWidth: number;
-  /** 最长行内容宽度（不含盒宽外侧留白） */
+  /** 水平：最长行内容宽度；竖排：列总宽 */
   readonly contentWidth: number;
+  /** 水平：内容总高；竖排：最长列长 */
+  readonly contentHeight: number;
   /** 文本块宽度：自动 = 贴合内容；显式 = 有效盒宽（内容溢出时取内容宽度） */
   readonly blockWidth: number;
-  readonly contentHeight: number;
+  /** 文本块高度：自动 = 贴合内容；显式 = 有效盒高（内容溢出时取内容高度） */
+  readonly blockHeight: number;
   /** 位图四周留白（背景/描边/阴影） */
   readonly margin: number;
   /** 文本块左上角（文档坐标；不含 transform.position） */
@@ -43,10 +86,13 @@ export interface TimelineTextLayout {
   readonly top: number;
   /** 位图矩形（文档坐标） */
   readonly bitmap: { x: number; y: number; width: number; height: number };
-  /** 行绘制原点：位图内 x 偏移（含 margin - blockX） */
+  /** 行/列绘制原点：位图内偏移（含 margin - blockX） */
   readonly originX: number;
   readonly originY: number;
+  /** 水平模式的行盒；竖排模式为空 */
   readonly lines: TimelineTextLine[];
+  /** 竖排模式的列（从右向左）；水平模式为空 */
+  readonly columns: TimelineTextColumn[];
 }
 
 export interface TimelineTextLayoutInput {
@@ -57,11 +103,18 @@ export interface TimelineTextLayoutInput {
   readonly documentHeight: number;
   /** 显式文本盒宽（文档像素）；缺省 = 自动 */
   readonly boxWidth?: number;
+  /** 显式文本盒高（文档像素）；缺省 = 自动（贴合内容） */
+  readonly boxHeight?: number;
 }
 
 /** 背景内边距与描边在盒宽内占用的单侧安全量。 */
 export function timelineTextHorizontalInset(style: TimelineTextStyle): number {
   return Math.max(0, style.backgroundPaddingX + style.strokeWidth * 2);
+}
+
+/** 背景内边距与描边在盒高内占用的单侧安全量。 */
+export function timelineTextVerticalInset(style: TimelineTextStyle): number {
+  return Math.max(0, style.backgroundPaddingY + style.strokeWidth * 2);
 }
 
 /** 有效盒宽：显式值原样生效（宽于文档时允许出画），缺省为文档宽度 90%。 */
@@ -242,6 +295,11 @@ function sameStyle(a: TimelineTextRun, segment: Segment): boolean {
   return keys.every((key) => a.style[key] === segment.style[key]);
 }
 
+function sameTextStyle(a: TimelineTextStyle, b: TimelineTextStyle): boolean {
+  const keys = Object.keys(a) as (keyof TimelineTextStyle)[];
+  return keys.every((key) => a[key] === b[key]);
+}
+
 interface DraftLine {
   runs: TimelineTextRun[];
   width: number;
@@ -256,28 +314,10 @@ function trimTrailingWhitespace(line: DraftLine): void {
   line.width = line.runs.reduce((width, run) => width + run.width, 0);
 }
 
-function justifyLine(line: DraftLine, targetWidth: number): void {
-  const spaces = line.runs.reduce(
-    (count, run) => count + (run.text.match(/ /g)?.length ?? 0),
-    0,
-  );
-  if (spaces === 0 || targetWidth <= line.width) return;
-  const extra = (targetWidth - line.width) / spaces;
-  let x = line.runs[0]?.x ?? 0;
-  for (const run of line.runs) {
-    run.x = x;
-    const runSpaces = run.text.match(/ /g)?.length ?? 0;
-    run.width += extra * runSpaces;
-    x += run.width;
-  }
-  line.width = targetWidth;
-}
-
 function finalizeLine(
   draft: DraftLine,
   style: TimelineTextStyle,
   maxWidth: number,
-  justify: boolean,
 ): TimelineTextLine {
   const runs = draft.runs;
   const maxSize = runs.reduce((size, run) => Math.max(size, run.style.fontSize), 0)
@@ -289,15 +329,12 @@ function finalizeLine(
   const ascent = maxSize * 0.8;
   const descent = maxSize * 0.2;
   const height = Math.max(lineHeight, ascent + descent);
-  let width = draft.width;
-  let x = 0;
-  if (style.textAlign === "center") x = (maxWidth - width) / 2;
-  else if (style.textAlign === "right") x = maxWidth - width;
-  else if (style.textAlign === "justify" && justify) {
-    justifyLine(draft, maxWidth);
-    width = draft.width;
-    x = 0;
-  }
+  const width = draft.width;
+  const x = style.textAlign === "center"
+    ? (maxWidth - width) / 2
+    : style.textAlign === "right"
+      ? maxWidth - width
+      : 0;
   let runX = x;
   for (const run of runs) {
     run.x = runX;
@@ -317,13 +354,219 @@ function emptyLineHeight(style: TimelineTextStyle): number {
   return style.fontSize * style.lineHeight;
 }
 
+/** 位图留白必须同时容纳背景内边距与其偏移、描边外扩与阴影。 */
+function textMargin(style: TimelineTextStyle): number {
+  return Math.max(
+    2,
+    style.backgroundPaddingX + Math.abs(style.backgroundOffsetX),
+    style.backgroundPaddingY + Math.abs(style.backgroundOffsetY),
+    style.strokeWidth * 2,
+    style.shadowBlur + Math.abs(style.shadowOffsetX),
+    style.shadowBlur + Math.abs(style.shadowOffsetY),
+  );
+}
+
+const VERTICAL_TOP_RIGHT_PUNCTUATION = new Set(Array.from("、。，．：；"));
+/** 成对全角括号/引号按 90° 旋转绘制。 */
+const VERTICAL_ROTATED_PAIRS = new Set(Array.from("（）［］｛｝【】「」『』〈〉《》〔〕“”‘’＂＇"));
+const PICTOGRAPHIC_PATTERN = /\p{Extended_Pictographic}/u;
+const REGIONAL_INDICATOR_PATTERN = /\p{Regional_Indicator}/u;
+
+interface Grapheme {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+type GraphemeSegmenter = {
+  segment(input: string): Iterable<{ segment: string; index: number }>;
+};
+
+let graphemeSegmenter: GraphemeSegmenter | null | undefined;
+
+function graphemeSegmenterOf(): GraphemeSegmenter | null {
+  if (graphemeSegmenter === undefined) {
+    const ctor = (Intl as unknown as {
+      Segmenter?: new (
+        locale?: string,
+        options?: { granularity: "grapheme" },
+      ) => GraphemeSegmenter;
+    }).Segmenter;
+    graphemeSegmenter = ctor ? new ctor(undefined, { granularity: "grapheme" }) : null;
+  }
+  return graphemeSegmenter;
+}
+
+/** 字素簇切分：避免拆分 ZWJ emoji/组合字符；不可用时按码点回退。 */
+function graphemesOf(text: string, startOffset: number): Grapheme[] {
+  const segmenter = graphemeSegmenterOf();
+  if (segmenter) {
+    return [...segmenter.segment(text)].map((part) => ({
+      text: part.segment,
+      start: startOffset + part.index,
+      end: startOffset + part.index + part.segment.length,
+    }));
+  }
+  const graphemes: Grapheme[] = [];
+  let offset = startOffset;
+  for (const char of text) {
+    graphemes.push({ text: char, start: offset, end: offset + char.length });
+    offset += char.length;
+  }
+  return graphemes;
+}
+
+function isEmojiCluster(cluster: string): boolean {
+  return PICTOGRAPHIC_PATTERN.test(cluster) || REGIONAL_INDICATOR_PATTERN.test(cluster);
+}
+
 /**
- * 文档坐标排版：断行不受预览缩放/DPR 影响；返回的行盒与位图矩形供预览、导出、
- * 命中与选择框共用。
+ * 竖排字形方向：CJK 与 emoji 直立，拉丁/数字/半角标点整段旋转；
+ * 成对全角括号/引号旋转，其余全角标点直立。
  */
-export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineTextLayout {
-  const measurer = createMeasurer();
-  const { text, style, documentWidth, documentHeight, boxWidth } = input;
+function isRotatedCluster(cluster: string): boolean {
+  if (isEmojiCluster(cluster)) return false;
+  const codePoint = cluster.codePointAt(0);
+  if (codePoint === undefined) return false;
+  if (!isCjkCodePoint(codePoint)) return true;
+  return VERTICAL_ROTATED_PAIRS.has(cluster);
+}
+
+interface VerticalPiece {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+  readonly style: TimelineTextStyle;
+  readonly upright: boolean;
+  readonly advance: number;
+  readonly clusters?: readonly TimelineTextColumnCluster[];
+}
+
+function verticalClusterOf(
+  grapheme: Grapheme,
+  style: TimelineTextStyle,
+  measurer: Measurer,
+): TimelineTextColumnCluster {
+  const measured = measurer.measure(grapheme.text, style);
+  // CJK 每字一格；emoji/其它直立字素至少占一个字身。
+  const cell = Math.max(style.fontSize, measured);
+  return {
+    text: grapheme.text,
+    start: grapheme.start,
+    end: grapheme.end,
+    advance: cell + style.letterSpacing,
+    cell,
+    topRight: VERTICAL_TOP_RIGHT_PUNCTUATION.has(grapheme.text),
+  };
+}
+
+/** 把 token 的样式段切成「直立字素段」与「整段旋转段」。 */
+function verticalPiecesOfToken(
+  token: Token,
+  base: TimelineTextStyle,
+  ranges: readonly TimelineTextRangeStyle[],
+  measurer: Measurer,
+): VerticalPiece[] {
+  const pieces: VerticalPiece[] = [];
+  for (const segment of splitTokenByStyle(token, base, ranges)) {
+    let rotated: Grapheme[] = [];
+    let upright: TimelineTextColumnCluster[] = [];
+    const flushRotated = (): void => {
+      if (rotated.length === 0) return;
+      const text = rotated.map((grapheme) => grapheme.text).join("");
+      pieces.push({
+        text,
+        start: rotated[0]!.start,
+        end: rotated[rotated.length - 1]!.end,
+        style: segment.style,
+        upright: false,
+        advance: measurer.measure(text, segment.style),
+      });
+      rotated = [];
+    };
+    const flushUpright = (): void => {
+      if (upright.length === 0) return;
+      pieces.push({
+        text: upright.map((cluster) => cluster.text).join(""),
+        start: upright[0]!.start,
+        end: upright[upright.length - 1]!.end,
+        style: segment.style,
+        upright: true,
+        advance: upright.reduce((sum, cluster) => sum + cluster.advance, 0),
+        clusters: upright,
+      });
+      upright = [];
+    };
+    for (const grapheme of graphemesOf(segment.text, segment.start)) {
+      if (isRotatedCluster(grapheme.text)) {
+        flushUpright();
+        rotated.push(grapheme);
+      } else {
+        flushRotated();
+        upright.push(verticalClusterOf(grapheme, segment.style, measurer));
+      }
+    }
+    flushRotated();
+    flushUpright();
+  }
+  return pieces;
+}
+
+interface DraftColumn {
+  runs: TimelineTextColumnRun[];
+  length: number;
+}
+
+function trimTrailingWhitespaceColumn(column: DraftColumn): void {
+  while (column.runs.length > 0) {
+    const last = column.runs[column.runs.length - 1];
+    if (last.text.trim().length > 0) break;
+    column.runs.pop();
+  }
+  column.length = column.runs.reduce((length, run) => length + run.length, 0);
+}
+
+function addVerticalRun(
+  column: DraftColumn,
+  piece: {
+    text: string;
+    start: number;
+    end: number;
+    style: TimelineTextStyle;
+    upright: boolean;
+    advance: number;
+    clusters?: readonly TimelineTextColumnCluster[];
+  },
+): void {
+  const last = column.runs[column.runs.length - 1];
+  if (last && last.upright === piece.upright && last.end === piece.start && sameTextStyle(last.style, piece.style)) {
+    if (last.upright && last.clusters && piece.clusters) {
+      last.clusters = [...last.clusters, ...piece.clusters];
+    }
+    last.text += piece.text;
+    last.end = piece.end;
+    last.length += piece.advance;
+    column.length += piece.advance;
+    return;
+  }
+  column.runs.push({
+    text: piece.text,
+    start: piece.start,
+    end: piece.end,
+    style: piece.style,
+    from: column.length,
+    length: piece.advance,
+    upright: piece.upright,
+    ...(piece.clusters ? { clusters: piece.clusters } : {}),
+  });
+  column.length += piece.advance;
+}
+
+function layoutHorizontalTimelineText(
+  input: TimelineTextLayoutInput,
+  measurer: Measurer,
+): TimelineTextLayout {
+  const { text, style, documentWidth, documentHeight, boxWidth, boxHeight } = input;
   const ranges = input.ranges ?? [];
   const explicit = boxWidth !== undefined;
   const columnWidth = timelineTextEffectiveBoxWidth(documentWidth, boxWidth);
@@ -337,9 +580,9 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
     const paragraphEnd = index;
     const tokens = tokenizeParagraph(text, paragraphStart, paragraphEnd);
     let draft: DraftLine = { runs: [], width: 0 };
-    const flush = (justify: boolean) => {
+    const flush = () => {
       trimTrailingWhitespace(draft);
-      lines.push(finalizeLine(draft, style, maxLineWidth, justify));
+      lines.push(finalizeLine(draft, style, maxLineWidth));
       draft = { runs: [], width: 0 };
     };
     const addSegment = (segment: Segment, width: number) => {
@@ -365,7 +608,7 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
       const widths = segments.map((segment) => measurer.measure(segment.text, segment.style));
       const tokenWidth = widths.reduce((sum, width) => sum + width, 0);
       if (draft.width > 0 && draft.width + tokenWidth > maxLineWidth) {
-        flush(true);
+        flush();
         if (token.whitespace) continue;
       }
       if (draft.width === 0 && token.whitespace) continue;
@@ -376,7 +619,7 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
           let offset = segment.start;
           for (const char of segment.text) {
             const charWidth = measurer.measure(char, segment.style);
-            if (draft.width > 0 && draft.width + charWidth > maxLineWidth) flush(true);
+            if (draft.width > 0 && draft.width + charWidth > maxLineWidth) flush();
             addSegment(
               { ...segment, text: char, start: offset, end: offset + char.length },
               charWidth,
@@ -390,7 +633,7 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
         addSegment(segment, widths[segmentIndex]);
       });
     }
-    flush(false);
+    flush();
     paragraphStart = index + 1;
   }
 
@@ -415,16 +658,7 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
   const minX = visible.length > 0 ? Math.min(...visible.map((line) => line.x)) : 0;
   const maxX = visible.length > 0 ? Math.max(...visible.map((line) => line.x + line.width)) : 0;
   const contentWidth = Math.max(0, maxX - minX);
-  // 位图留白必须同时容纳背景内边距与其偏移、描边外扩与阴影；
-  // 只取两项的较大值会让「内边距 + 同向偏移」的背景被位图裁掉。
-  const margin = Math.max(
-    2,
-    style.backgroundPaddingX + Math.abs(style.backgroundOffsetX),
-    style.backgroundPaddingY + Math.abs(style.backgroundOffsetY),
-    style.strokeWidth * 2,
-    style.shadowBlur + Math.abs(style.shadowOffsetX),
-    style.shadowBlur + Math.abs(style.shadowOffsetY),
-  );
+  const margin = textMargin(style);
   // 安全内缩后的文本列仍以文档中心对齐；左/右对齐与就地编辑框共用这一列。
   const columnLeft = (documentWidth - maxLineWidth) / 2;
   let blockLeft: number;
@@ -441,32 +675,191 @@ export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineText
     blockLeft = columnLeft + minX;
     blockWidth = contentWidth;
   }
-  const verticalOffset = style.verticalAlign === "top"
-    ? 0
-    : style.verticalAlign === "bottom"
-      ? contentHeight
-      : contentHeight / 2;
-  const blockTop = documentHeight / 2 - verticalOffset;
+  // 水平文本始终在盒内垂直居中：自动高度时盒即内容高度（含上下安全内缩）；
+  // 显式高度时以盒高为参照，位图覆盖整盒。内容超出时盒随内容增高，不裁剪。
+  const autoHeight = boxHeight === undefined;
+  const verticalInset = timelineTextVerticalInset(style);
+  const minBoxHeight = contentHeight + verticalInset * 2;
+  const effectiveBoxHeight = Math.max(boxHeight ?? minBoxHeight, minBoxHeight);
+  const boxTop = (documentHeight - effectiveBoxHeight) / 2;
+  const contentAreaHeight = effectiveBoxHeight - verticalInset * 2;
+  const verticalOffset = (contentAreaHeight - contentHeight) / 2;
+  const blockTop = boxTop + verticalInset + verticalOffset;
+  const blockHeight = autoHeight ? contentHeight : effectiveBoxHeight;
   const bitmapWidth = Math.max(1, Math.ceil(blockWidth + margin * 2));
-  const bitmapHeight = Math.max(1, Math.ceil(contentHeight + margin * 2));
+  const bitmapHeight = Math.max(1, Math.ceil(blockHeight + margin * 2));
   return {
+    writingMode: "horizontal",
     columnWidth,
     contentWidth,
-    blockWidth,
     contentHeight,
+    blockWidth,
+    blockHeight,
     margin,
     left: blockLeft,
     top: blockTop,
     bitmap: {
       x: blockLeft - margin,
-      y: blockTop - margin,
+      y: (autoHeight ? blockTop : boxTop) - margin,
       width: bitmapWidth,
       height: bitmapHeight,
     },
     originX: columnLeft - blockLeft + margin,
-    originY: margin,
+    originY: autoHeight ? margin : verticalInset + verticalOffset + margin,
     lines,
+    columns: [],
   };
+}
+
+function finalizeColumn(draft: DraftColumn, baseStyle: TimelineTextStyle): TimelineTextColumn {
+  const width = draft.runs.reduce(
+    (max, run) => Math.max(max, run.style.fontSize * run.style.lineHeight),
+    0,
+  ) || emptyLineHeight(baseStyle);
+  return {
+    runs: draft.runs,
+    left: 0,
+    width,
+    length: draft.length,
+  };
+}
+
+function layoutVerticalTimelineText(
+  input: TimelineTextLayoutInput,
+  measurer: Measurer,
+): TimelineTextLayout {
+  const { text, style, documentWidth, documentHeight, boxWidth, boxHeight } = input;
+  const ranges = input.ranges ?? [];
+  const horizontalInset = timelineTextHorizontalInset(style);
+  const verticalInset = timelineTextVerticalInset(style);
+  // 竖排 inline 轴是高度：自动列长取文档高度的 90%。
+  const inlineSize = boxHeight === undefined
+    ? Math.max(1, documentHeight * 0.9)
+    : Math.max(1, boxHeight);
+  const inlineLimit = Math.max(1, inlineSize - verticalInset * 2);
+
+  const columns: TimelineTextColumn[] = [];
+  let column: DraftColumn = { runs: [], length: 0 };
+  const flush = () => {
+    trimTrailingWhitespaceColumn(column);
+    columns.push(finalizeColumn(column, style));
+    column = { runs: [], length: 0 };
+  };
+
+  let paragraphStart = 0;
+  for (let index = 0; index <= text.length; index += 1) {
+    if (index !== text.length && text[index] !== "\n") continue;
+    const tokens = tokenizeParagraph(text, paragraphStart, index);
+    for (const token of tokens) {
+      const pieces = verticalPiecesOfToken(token, style, ranges, measurer);
+      const tokenLength = pieces.reduce((sum, piece) => sum + piece.advance, 0);
+      if (column.length > 0 && column.length + tokenLength > inlineLimit) {
+        flush();
+        if (token.whitespace) continue;
+      }
+      if (column.length === 0 && token.whitespace) continue;
+      if (tokenLength > inlineLimit && !token.whitespace) {
+        // 超长不可断 token：按字素回退；直立字素保留单元格，旋转字素各自测量。
+        for (const piece of pieces) {
+          const fallback = piece.upright && piece.clusters
+            ? piece.clusters.map((cluster) => ({
+                text: cluster.text,
+                start: cluster.start,
+                end: cluster.end,
+                style: piece.style,
+                upright: true,
+                advance: cluster.advance,
+                clusters: [cluster],
+              }))
+            : graphemesOf(piece.text, piece.start).map((grapheme) => ({
+                text: grapheme.text,
+                start: grapheme.start,
+                end: grapheme.end,
+                style: piece.style,
+                upright: false,
+                advance: measurer.measure(grapheme.text, piece.style),
+              }));
+          for (const cluster of fallback) {
+            if (column.length > 0 && column.length + cluster.advance > inlineLimit) flush();
+            addVerticalRun(column, cluster);
+          }
+        }
+        continue;
+      }
+      for (const piece of pieces) addVerticalRun(column, piece);
+    }
+    flush();
+    paragraphStart = index + 1;
+  }
+  if (columns.length === 0) {
+    columns.push({ runs: [], left: 0, width: emptyLineHeight(style), length: 0 });
+  }
+
+  const columnSpan = columns.reduce((sum, entry) => sum + entry.width, 0);
+  const columnRun = columns.reduce((max, entry) => Math.max(max, entry.length), 0);
+  const effectiveBoxWidth = Math.max(
+    boxWidth ?? columnSpan + horizontalInset * 2,
+    columnSpan + horizontalInset * 2,
+  );
+  const effectiveBoxHeight = Math.max(
+    boxHeight ?? documentHeight * 0.9,
+    columnRun + verticalInset * 2,
+  );
+  const boxLeft = (documentWidth - effectiveBoxWidth) / 2;
+  const boxTop = (documentHeight - effectiveBoxHeight) / 2;
+  const contentAreaWidth = effectiveBoxWidth - horizontalInset * 2;
+  const contentAreaHeight = effectiveBoxHeight - verticalInset * 2;
+  const verticalOffset = style.verticalAlign === "top"
+    ? 0
+    : style.verticalAlign === "bottom"
+      ? contentAreaHeight - columnRun
+      : (contentAreaHeight - columnRun) / 2;
+  const blockLeft = boxLeft + horizontalInset + (contentAreaWidth - columnSpan) / 2;
+  const blockTop = boxTop + verticalInset + verticalOffset;
+
+  // 列从右向左排列：第一列在最右侧。
+  let right = columnSpan;
+  for (const entry of columns) {
+    entry.left = right - entry.width;
+    right -= entry.width;
+  }
+
+  const margin = textMargin(style);
+  const blockWidth = boxWidth === undefined ? columnSpan : effectiveBoxWidth;
+  const blockHeight = boxHeight === undefined ? columnRun : effectiveBoxHeight;
+  const bitmap = {
+    x: (boxWidth === undefined ? blockLeft : boxLeft) - margin,
+    y: (boxHeight === undefined ? blockTop : boxTop) - margin,
+    width: Math.max(1, Math.ceil(blockWidth + margin * 2)),
+    height: Math.max(1, Math.ceil(blockHeight + margin * 2)),
+  };
+  return {
+    writingMode: "vertical",
+    columnWidth: inlineSize,
+    contentWidth: columnSpan,
+    contentHeight: columnRun,
+    blockWidth,
+    blockHeight,
+    margin,
+    left: blockLeft,
+    top: blockTop,
+    bitmap,
+    originX: blockLeft - bitmap.x,
+    originY: blockTop - bitmap.y,
+    lines: [],
+    columns,
+  };
+}
+
+/**
+ * 文档坐标排版：断行不受预览缩放/DPR 影响；返回的行/列盒与位图矩形供预览、导出、
+ * 命中与选择框共用。
+ */
+export function layoutTimelineText(input: TimelineTextLayoutInput): TimelineTextLayout {
+  const measurer = createMeasurer();
+  return input.style.writingMode === "vertical"
+    ? layoutVerticalTimelineText(input, measurer)
+    : layoutHorizontalTimelineText(input, measurer);
 }
 
 const layoutCache = new Map<string, TimelineTextLayout>();
@@ -479,6 +872,7 @@ function layoutCacheKey(input: TimelineTextLayoutInput): string {
     input.style,
     input.ranges ?? [],
     input.boxWidth ?? null,
+    input.boxHeight ?? null,
     input.documentWidth,
     input.documentHeight,
   ]);

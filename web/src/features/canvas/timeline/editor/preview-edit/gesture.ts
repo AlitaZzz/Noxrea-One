@@ -8,6 +8,7 @@
 import type { TimelineBlendMode } from "@/features/canvas/timeline/blend-mode";
 import {
   clampTimelineClipTransform,
+  TIMELINE_TEXT_BOX_HEIGHT_MAX,
   TIMELINE_TEXT_BOX_WIDTH_MAX,
   type TimelineClipTransform,
 } from "@/features/canvas/timeline/model";
@@ -25,9 +26,15 @@ import {
   type TransformHandleKind,
 } from "./geometry";
 import type { PreviewTransformTarget } from "./targets";
-import { isPreviewTextTarget } from "./text-targets";
+import { isPreviewTextTarget, previewBoxHandleAxis } from "./text-targets";
 
-export type PreviewGestureMode = "pending" | "move" | "scale" | "rotate" | "box-width";
+export type PreviewGestureMode =
+  | "pending"
+  | "move"
+  | "scale"
+  | "rotate"
+  | "box-width"
+  | "box-height";
 const DEG = Math.PI / 180;
 
 export interface PreviewGuide {
@@ -43,6 +50,8 @@ export interface PreviewEditUpdate {
   readonly blendMode: TimelineBlendMode;
   /** 文本盒宽：number 写显式值，null 恢复自动，undefined 不修改。 */
   readonly boxWidth?: number | null;
+  /** 文本盒高：number 写显式值，null 恢复自动，undefined 不修改。 */
+  readonly boxHeight?: number | null;
 }
 
 export interface PreviewGestureSession {
@@ -63,6 +72,9 @@ export interface PreviewGestureSession {
   readonly boxStartWidth: number;
   readonly boxCompensationX: number;
   boxWidth: number;
+  /** 盒高手势：起拖高度（显式但小于内容时取显示盒高）与最近一次高度。 */
+  readonly boxStartHeight: number;
+  boxHeight: number;
   mode: PreviewGestureMode;
   moved: boolean;
   updates: readonly PreviewEditUpdate[];
@@ -89,12 +101,24 @@ export function beginPreviewGesture(input: PreviewGestureInput): PreviewGestureS
   const textBox = input.targets.length === 1 && isPreviewTextTarget(input.primary)
     ? input.primary
     : null;
-  const boxMode = textBox !== null
-    && (input.handle === "edge-left" || input.handle === "edge-right");
-  const boxStartWidth = boxMode && textBox
+  const boxAxis = textBox !== null && input.handle !== null
+    ? previewBoxHandleAxis(textBox, input.handle)
+    : null;
+  const boxStartWidth = boxAxis === "width" && textBox
     ? Math.min(
       TIMELINE_TEXT_BOX_WIDTH_MAX,
       Math.max(1, Math.round(textBox.boxWidth ?? textBox.autoBoxWidth)),
+    )
+    : 0;
+  // 显式盒高小于内容有效高度时，布局显示盒已增高到 autoBoxHeight；
+  // 从显示盒边起拖，避免首次位移把手柄拉回内容高度。
+  const boxStartHeight = boxAxis === "height" && textBox
+    ? Math.min(
+      TIMELINE_TEXT_BOX_HEIGHT_MAX,
+      Math.max(
+        1,
+        Math.round(Math.max(textBox.boxHeight ?? 0, textBox.autoBoxHeight)),
+      ),
     )
     : 0;
   return {
@@ -113,15 +137,19 @@ export function beginPreviewGesture(input: PreviewGestureInput): PreviewGestureS
     handle: input.handle,
     boxStartWidth,
     // 自动 → 显式：以切换前的文本块中心为盒中心；显式状态中心已在文档中心。
-    boxCompensationX: boxMode && textBox && textBox.boxWidth === undefined
+    boxCompensationX: boxAxis === "width" && textBox && textBox.boxWidth === undefined
       ? baseRect.x + baseRect.width / 2 - input.documentWidth / 2
       : 0,
     boxWidth: boxStartWidth,
-    mode: boxMode
+    boxStartHeight,
+    boxHeight: boxStartHeight,
+    mode: boxAxis === "width"
       ? "box-width"
-      : input.handle === null
-        ? "pending"
-        : input.handle === "rotate" ? "rotate" : "scale",
+      : boxAxis === "height"
+        ? "box-height"
+        : input.handle === null
+          ? "pending"
+          : input.handle === "rotate" ? "rotate" : "scale",
     moved: false,
     updates: [],
     guides: [],
@@ -238,6 +266,38 @@ export function updatePreviewGesture(
     return true;
   }
 
+  if (session.mode === "box-height") {
+    const radians = session.startTransform.rotate * DEG;
+    const dx = point.x - session.startPoint.x;
+    const dy = point.y - session.startPoint.y;
+    // 竖排盒高沿文本块本地 y 轴；上边向外拖动同样增大。
+    const localDeltaY = (-dx * Math.sin(radians) + dy * Math.cos(radians))
+      / Math.max(session.startTransform.scaleY, 1e-9);
+    const direction = session.handle === "edge-bottom" ? 1 : -1;
+    const height = Math.min(
+      TIMELINE_TEXT_BOX_HEIGHT_MAX,
+      Math.max(1, Math.round(session.boxStartHeight + direction * 2 * localDeltaY)),
+    );
+    if (height === session.boxHeight) return false;
+    session.boxHeight = height;
+    if (height === session.boxStartHeight) {
+      // 拖回起始高度：撤销瞬态盒高，松手不产生历史。
+      session.updates = [];
+      session.guides = [];
+      return true;
+    }
+    session.updates = [{
+      trackId: session.primary.trackId,
+      clipId: session.primary.clipId,
+      opacity: session.startOpacity,
+      blendMode: session.primary.blendMode,
+      transform: { ...session.startTransform },
+      boxHeight: height,
+    }];
+    session.guides = [];
+    return true;
+  }
+
   if (session.mode === "rotate") {
     session.updates = [{
       trackId: session.primary.trackId,
@@ -308,6 +368,9 @@ export function previewUpdatesEqual(
     if (a.boxWidth !== undefined && (a.boxWidth ?? null) !== (b.boxWidth ?? null)) {
       return false;
     }
+    if (a.boxHeight !== undefined && (a.boxHeight ?? null) !== (b.boxHeight ?? null)) {
+      return false;
+    }
     const ta = a.transform;
     const tb = b.transform;
     if (
@@ -332,6 +395,8 @@ export function startUpdatesOf(
     transform: { ...target.transform },
     opacity: target.opacity,
     blendMode: target.blendMode,
-    ...(isPreviewTextTarget(target) ? { boxWidth: target.boxWidth ?? null } : {}),
+    ...(isPreviewTextTarget(target)
+      ? { boxWidth: target.boxWidth ?? null, boxHeight: target.boxHeight ?? null }
+      : {}),
   }));
 }

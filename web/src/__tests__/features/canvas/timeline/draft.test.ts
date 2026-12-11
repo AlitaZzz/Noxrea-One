@@ -11,13 +11,16 @@ import {
   type TimelineAudioTrack,
   timelineDataEquals,
   type TimelineNodeData,
+  type TimelineTextClip,
   type TimelineVideoSource,
   type TimelineVideoTrack,
   type TimelineVisualClip,
 } from "@/features/canvas/timeline/model";
 import {
+  addTextClip,
   moveClipToIndex,
   moveClipToTrack,
+  setTextClipStyle,
   setVisualClipProperties,
   type TimelineEditResult,
 } from "@/features/canvas/timeline/operations";
@@ -114,6 +117,18 @@ function audioClipStarts(data: TimelineNodeData): number[] {
   );
 }
 
+function textClipOfDraft(
+  data: TimelineNodeData,
+  trackId: string,
+  clipId: string,
+): TimelineTextClip {
+  const track = data.tracks.find((candidate) => candidate.id === trackId);
+  if (!track || track.kind !== "text") throw new Error("text track missing");
+  const clip = track.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) throw new Error("text clip missing");
+  return clip;
+}
+
 function rename(data: TimelineNodeData, label: string): TimelineNodeData {
   return { ...data, label, tracks: [...data.tracks] };
 }
@@ -207,6 +222,53 @@ describe("useTimelineDraft", () => {
     expect(result.current.data).toBe(before);
     expect(visualClipIds(result.current.data)).toEqual(["c1", "c2"]);
     expect(result.current.canUndo).toBe(false);
+  });
+
+  it("书写模式切换交换盒尺寸并作为一步历史", () => {
+    const added = addTextClip(makeTimeline("文本"), 0, null, "abc");
+    if (!added.ok) throw new Error(`add text failed: ${added.reason}`);
+    const addedClip = textClipOfDraft(added.data, added.trackId, added.clipId);
+    const sized = setVisualClipProperties(added.data, [{
+      trackId: added.trackId,
+      clipId: added.clipId,
+      transform: addedClip.transform,
+      opacity: addedClip.opacity,
+      blendMode: addedClip.blendMode,
+      boxWidth: 50,
+    }]);
+    if (!sized.ok) throw new Error(`size failed: ${sized.reason}`);
+
+    const { result } = renderHook(() => useTimelineDraft(sized.data));
+    const before = result.current.data;
+
+    act(() => {
+      result.current.commit((current) => {
+        const clip = textClipOfDraft(current, added.trackId, added.clipId);
+        const updated = setTextClipStyle(current, added.trackId, added.clipId, {
+          ...clip.style,
+          writingMode: "vertical",
+          textAlign: "center",
+          verticalAlign: "middle",
+        });
+        if (!updated.ok) throw new Error(`style failed: ${updated.reason}`);
+        return updated.data;
+      });
+    });
+
+    const committed = textClipOfDraft(result.current.data, added.trackId, added.clipId);
+    expect(committed.style.writingMode).toBe("vertical");
+    expect(committed.boxHeight).toBe(50);
+    expect(committed).not.toHaveProperty("boxWidth");
+
+    act(() => result.current.undo());
+    expect(result.current.data).toBe(before);
+    expect(result.current.canUndo).toBe(false);
+
+    act(() => result.current.redo());
+    const redone = textClipOfDraft(result.current.data, added.trackId, added.clipId);
+    expect(redone.style.writingMode).toBe("vertical");
+    expect(redone.boxHeight).toBe(50);
+    expect(redone).not.toHaveProperty("boxWidth");
   });
 
   it("撤销/重做恢复历史快照引用，timelineDataEquals 判定稳定", () => {

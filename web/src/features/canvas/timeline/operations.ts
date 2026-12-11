@@ -38,6 +38,8 @@ import {
   TIMELINE_DEFAULT_IMAGE_DURATION,
   TIMELINE_DEFAULT_TEXT_DURATION,
   TIMELINE_MAX_CLIPS,
+  TIMELINE_TEXT_BOX_HEIGHT_MAX,
+  TIMELINE_TEXT_BOX_HEIGHT_MIN,
   TIMELINE_TEXT_BOX_WIDTH_MAX,
   TIMELINE_TEXT_BOX_WIDTH_MIN,
   TIMELINE_TICKS_PER_SECOND,
@@ -70,7 +72,6 @@ import {
   trackClipLayouts,
 } from "./model";
 import { type ProbedSource, probedSourceVisualSize } from "./source-probe";
-import { cachedTimelineTextLayout } from "./text/text-layout";
 
 export type TimelineEditError =
   | "source-missing"
@@ -89,7 +90,8 @@ export type TimelineEditError =
   | "text-empty"
   | "text-too-long"
   | "invalid-ranges"
-  | "invalid-box-width";
+  | "invalid-box-width"
+  | "invalid-box-height";
 
 export type TimelineEditResult<T = { data: TimelineNodeData }> =
   | ({ ok: true } & T)
@@ -958,6 +960,8 @@ export interface TimelineVisualClipUpdate {
   blendMode: TimelineBlendMode;
   /** 文本片段盒宽：number 写显式值，null 恢复自动，undefined 不修改。 */
   boxWidth?: number | null;
+  /** 文本片段盒高：number 写显式值，null 恢复自动，undefined 不修改。 */
+  boxHeight?: number | null;
 }
 
 /**
@@ -982,6 +986,15 @@ export function setVisualClipProperties(
         (!Number.isFinite(update.boxWidth) || update.boxWidth <= 0)
       ) {
         return fail("invalid-box-width");
+      }
+    }
+    if (update.boxHeight !== undefined) {
+      if (track.kind !== "text") return fail("track-kind");
+      if (
+        update.boxHeight !== null &&
+        (!Number.isFinite(update.boxHeight) || update.boxHeight <= 0)
+      ) {
+        return fail("invalid-box-height");
       }
     }
     const clips = byTrack.get(update.trackId) ?? new Map<string, TimelineVisualClipUpdate>();
@@ -1022,6 +1035,15 @@ export function setVisualClipProperties(
               Math.round(update.boxWidth),
               TIMELINE_TEXT_BOX_WIDTH_MIN,
               TIMELINE_TEXT_BOX_WIDTH_MAX,
+            );
+          }
+          if (update.boxHeight === null) {
+            delete next.boxHeight;
+          } else if (update.boxHeight !== undefined) {
+            next.boxHeight = clamp(
+              Math.round(update.boxHeight),
+              TIMELINE_TEXT_BOX_HEIGHT_MIN,
+              TIMELINE_TEXT_BOX_HEIGHT_MAX,
             );
           }
           return next;
@@ -1521,7 +1543,8 @@ export function setTextClipContent(
   return next ? { ok: true, data: next } : fail("track-missing");
 }
 
-/** 修改块级样式；选区中与块级样式相同的覆盖会被归一化删除。 */
+/** 修改块级样式；选区中与块级样式相同的覆盖会被归一化删除。
+ *  书写模式切换保持 inline/block 轴角色：显式盒尺寸交换，自动字段保持缺省。 */
 export function setTextClipStyle(
   data: TimelineNodeData,
   trackId: string,
@@ -1533,10 +1556,19 @@ export function setTextClipStyle(
   const clip = track.clips.find((candidate) => candidate.id === clipId);
   if (!clip) return fail("track-missing");
   const ranges = normalizeTimelineTextRanges(clip.text, style, clip.ranges);
+  const writingModeChanged = clip.style.writingMode !== style.writingMode;
   const next = mapTextClip(data, trackId, clipId, (current) => {
     const updated: TimelineTextClip = { ...current, style };
     if (ranges.length > 0) updated.ranges = ranges;
     else delete updated.ranges;
+    if (writingModeChanged) {
+      const boxWidth = current.boxHeight;
+      const boxHeight = current.boxWidth;
+      if (boxWidth === undefined) delete updated.boxWidth;
+      else updated.boxWidth = boxWidth;
+      if (boxHeight === undefined) delete updated.boxHeight;
+      else updated.boxHeight = boxHeight;
+    }
     return updated;
   });
   return next ? { ok: true, data: next } : fail("track-missing");
@@ -1574,50 +1606,6 @@ export function setTextRangeStyle(
     return updated;
   });
   return next ? { ok: true, data: next } : fail("track-missing");
-}
-
-/**
- * 设置或清除文本片段的显式盒宽（检查器与预览手柄共用同一字段/历史语义）。
- * 自动 ↔ 显式切换以切换前的文本块中心为盒中心，必要时补偿 `transform.positionX`；
- * 盒宽写入与补偿在同一次提交中完成。
- */
-export function setTextBoxWidth(
-  data: TimelineNodeData,
-  trackId: string,
-  clipId: string,
-  boxWidth: number | null,
-): TimelineEditResult {
-  const track = trackById(data, trackId);
-  if (!track || track.kind !== "text") return fail("track-missing");
-  const clip = track.clips.find((candidate) => candidate.id === clipId);
-  if (!clip) return fail("track-missing");
-  if (boxWidth !== null && (!Number.isFinite(boxWidth) || boxWidth <= 0)) {
-    return fail("invalid-box-width");
-  }
-  const nextBoxWidth = boxWidth === null
-    ? null
-    : clamp(Math.round(boxWidth), TIMELINE_TEXT_BOX_WIDTH_MIN, TIMELINE_TEXT_BOX_WIDTH_MAX);
-  const layoutOf = (width: number | undefined) => cachedTimelineTextLayout({
-    text: clip.text,
-    style: clip.style,
-    ...(clip.ranges ? { ranges: clip.ranges } : {}),
-    ...(width !== undefined ? { boxWidth: width } : {}),
-    documentWidth: data.width,
-    documentHeight: data.height,
-  });
-  const current = layoutOf(clip.boxWidth);
-  const next = layoutOf(nextBoxWidth ?? undefined);
-  const positionX = clip.transform.positionX
-    + (current.bitmap.x + current.bitmap.width / 2)
-    - (next.bitmap.x + next.bitmap.width / 2);
-  return setVisualClipProperties(data, [{
-    trackId,
-    clipId,
-    transform: { ...clip.transform, positionX },
-    opacity: clip.opacity,
-    blendMode: clip.blendMode,
-    boxWidth: nextBoxWidth,
-  }]);
 }
 
 /** 区间替换/删除后重定位 ranges：公共前缀外的替换区按边界规则平移或裁剪。 */

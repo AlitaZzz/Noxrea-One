@@ -22,9 +22,10 @@ export interface PreviewVisualOverride {
   readonly transform: TimelineClipTransform;
   readonly opacity: number;
   readonly blendMode: TimelineBlendMode;
-  /** 文本盒宽手势的瞬态排版位图；提交前替代引擎生成的静态位图。 */
+  /** 文本盒尺寸手势的瞬态排版位图；提交前替代引擎生成的静态位图。 */
   readonly textBox?: {
-    readonly boxWidth: number;
+    readonly boxWidth?: number;
+    readonly boxHeight?: number;
     readonly raster: TimelineTextRaster;
   };
 }

@@ -51,6 +51,31 @@ describe("预览文本就地编辑", () => {
     expect(geometry.contentTop).toBe(layout.top - layout.bitmap.y);
   });
 
+  it("竖排编辑框覆盖文本块内容区：列总宽为宽、最长列长为高", () => {
+    const style = {
+      ...createTimelineTextStyle(1000),
+      fontSize: 100,
+      lineHeight: 1,
+      writingMode: "vertical" as const,
+      verticalAlign: "top" as const,
+      backgroundPaddingX: 20,
+      strokeWidth: 5,
+    };
+    const layout = layoutTimelineText({ text: "中中", style, ...DOCUMENT });
+    const geometry = inlineTextGeometry(
+      layout,
+      style,
+      createTimelineClipTransform(),
+      DOCUMENT.documentWidth,
+    );
+    expect(geometry.contentLeft).toBe(layout.left - layout.bitmap.x);
+    expect(geometry.contentTop).toBe(layout.top - layout.bitmap.y);
+    expect(geometry.contentWidth).toBe(100);
+    expect(geometry.contentMinHeight).toBe(200);
+    expect(geometry.width).toBe(layout.bitmap.width);
+    expect(geometry.height).toBe(layout.bitmap.height);
+  });
+
   it("屏幕盒按预览画布缩放换算", () => {
     const style = { ...createTimelineTextStyle(1000), fontSize: 100, lineHeight: 1 };
     const layout = layoutTimelineText({ text: "abc", style, ...DOCUMENT });

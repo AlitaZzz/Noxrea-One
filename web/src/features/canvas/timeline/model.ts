@@ -2,16 +2,16 @@
  * 时间线节点数据模型：源/轨道/片段的判别联合、运行时校验与共享时间换算。
  *
  * 设计口径见 `specs/canvas/timeline/canvas-timeline-frame-rate.md`、`specs/canvas/timeline/canvas-timeline-preview-editing.md`、
- * `specs/canvas/timeline/canvas-timeline-clip-speed.md`（v8）、`specs/canvas/timeline/canvas-timeline-text-track.md`（v10）
+ * `specs/canvas/timeline/canvas-timeline-clip-speed.md`（v8）、`specs/canvas/timeline/canvas-timeline-text-track.md`（v12）
  * 与 `specs/canvas/timeline/canvas-timeline-blend-mode.md`：
- * - 文档版本为 v10；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
+ * - 文档版本为 v12；时间基固定为 120000 ticks/秒，`start/in/out/duration` 必须是整数 tick；
  * - 项目帧率 `fps` 只决定界面/编辑量化、时间码、预览取帧与导出帧率，不是文档时间网格；
  * - 视频轨有且仅有一条主轨（固定底部、片段首尾相接）和若干覆盖轨；
  *   每类视频片段都持久化绝对起点 `start`，音频片段保留自由 `start`；
  * - 非图片片段可携带 `retime.rate`（[0.01, 5]，缺省 1）；`in/out` 是源内权威边界，
  *   时间线时长由 `round((out-in)/rate)` 派生，变速不改写 `in/out`；
  * - `parseTimelineData` 先做完整 shape 校验，再校验不变量，非法数据整包拒绝；
- *   v7/v6 文档在解析入口迁移为 v8，v5 及更早拒绝；
+ *   v11 及更早文档在解析入口迁移为 v12，v5 及更早拒绝；
  * - 图片片段以 `in = 0`、`out = 片段时长` 表示，禁止 `retime`；
  * - 文本轨（`kind: "text"`）是没有素材源的绝对时间覆盖轨：文本片段直接持久化
  *   `start/duration/text/style/ranges/transform/opacity/blendMode`，不参与音频、变速与涟漪；
@@ -27,8 +27,10 @@ import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
 
-export const TIMELINE_SCHEMA_VERSION = 10 as const;
-/** 只用于读取旧文档；v9/v8/v7/v6 迁移后所有调用方只处理 v10。 */
+export const TIMELINE_SCHEMA_VERSION = 12 as const;
+/** 只用于读取旧文档；v11/v10/v9/v8/v7/v6 迁移后所有调用方只处理 v12。 */
+const TIMELINE_SCHEMA_VERSION_V11 = 11 as const;
+const TIMELINE_SCHEMA_VERSION_V10 = 10 as const;
 const TIMELINE_SCHEMA_VERSION_V9 = 9 as const;
 const TIMELINE_SCHEMA_VERSION_V8 = 8 as const;
 const TIMELINE_SCHEMA_VERSION_V7 = 7 as const;
@@ -63,6 +65,9 @@ export const DEFAULT_TIMELINE_TEXT_FONT_FAMILY: FontFamily = "inter";
 /** 文本盒宽技术保护上限（文档像素）：与文档尺寸无关，只用于阻止病态数值。 */
 export const TIMELINE_TEXT_BOX_WIDTH_MAX = 100_000 as const;
 export const TIMELINE_TEXT_BOX_WIDTH_MIN = 1;
+/** 文本盒高技术保护上限（文档像素）：与文档尺寸无关，只用于阻止病态数值。 */
+export const TIMELINE_TEXT_BOX_HEIGHT_MAX = 100_000 as const;
+export const TIMELINE_TEXT_BOX_HEIGHT_MIN = 1;
 export const TIMELINE_TEXT_FONT_SIZE_MIN = 8;
 export const TIMELINE_TEXT_FONT_SIZE_MAX = 1024;
 export const TIMELINE_TEXT_LINE_HEIGHT_MIN = 0.5;
@@ -311,7 +316,8 @@ export type TimelineAudioClip = TimelineClipBase & { start: number };
 /** 有素材源的片段（视频/图片/音频）；文本片段不在这条时间映射里。 */
 export type TimelineClip = TimelineVisualClip | TimelineAudioClip;
 
-export type TimelineTextAlign = "left" | "center" | "right" | "justify";
+export type TimelineTextWritingMode = "horizontal" | "vertical";
+export type TimelineTextAlign = "left" | "center" | "right";
 export type TimelineTextVerticalAlign = "top" | "middle" | "bottom";
 export type TimelineTextDecoration = "none" | "underline" | "line-through";
 
@@ -322,7 +328,11 @@ export type TimelineTextStyle = {
   fontWeight: FontWeight;
   fontStyle: "normal" | "italic";
   color: string;
+  /** 书写方向：横向按行排版，纵向按列从右向左排版。 */
+  writingMode: TimelineTextWritingMode;
+  /** 横向书写时为行内对齐；纵向书写时固定居中（写入端归一）。 */
   textAlign: TimelineTextAlign;
+  /** 纵向书写时为文本块在盒内的上中下位置；横向书写时固定居中（写入端归一）。 */
   verticalAlign: TimelineTextVerticalAlign;
   lineHeight: number;
   letterSpacing: number;
@@ -358,6 +368,8 @@ export type TimelineTextClip = {
   ranges?: TimelineTextRangeStyle[];
   /** 显式文本盒宽度（文档像素）；缺省 = 自动（文档宽 90% + 贴合内容）。 */
   boxWidth?: number;
+  /** 显式文本盒高度（文档像素）；缺省 = 自动（贴合内容，垂直居中）。 */
+  boxHeight?: number;
   transform: TimelineClipTransform;
   opacity: number;
   blendMode: TimelineBlendMode;
@@ -515,6 +527,7 @@ export function createTimelineTextStyle(documentHeight = 1080): TimelineTextStyl
     fontWeight: 400,
     fontStyle: "normal",
     color: "#ffffff",
+    writingMode: "horizontal",
     textAlign: "center",
     verticalAlign: "middle",
     lineHeight: 1.2,
@@ -543,18 +556,28 @@ function clampNumber(value: number, min: number, max: number, fallback: number):
 export function clampTimelineTextStyle(style: TimelineTextStyle): TimelineTextStyle {
   const defaults = createTimelineTextStyle();
   const fontWeight = Math.min(900, Math.max(100, Math.round(style.fontWeight / 100) * 100)) as FontWeight;
+  const writingMode: TimelineTextWritingMode = style.writingMode === "vertical" ? "vertical" : "horizontal";
+  const textAlign: TimelineTextAlign =
+    writingMode === "vertical"
+      ? "center"
+      : style.textAlign === "left" || style.textAlign === "right"
+        ? style.textAlign
+        : "center";
+  const verticalAlign: TimelineTextVerticalAlign =
+    writingMode === "horizontal"
+      ? "middle"
+      : style.verticalAlign === "top" || style.verticalAlign === "bottom"
+        ? style.verticalAlign
+        : "middle";
   return {
     fontFamily: isFontFamily(style.fontFamily) ? style.fontFamily : defaults.fontFamily,
     fontSize: clampNumber(style.fontSize, TIMELINE_TEXT_FONT_SIZE_MIN, TIMELINE_TEXT_FONT_SIZE_MAX, defaults.fontSize),
     fontWeight,
     fontStyle: style.fontStyle === "italic" ? "italic" : "normal",
     color: normalizeTimelineTextColor(style.color) ?? defaults.color,
-    textAlign:
-      style.textAlign === "left" || style.textAlign === "right" || style.textAlign === "justify"
-        ? style.textAlign
-        : "center",
-    verticalAlign:
-      style.verticalAlign === "top" || style.verticalAlign === "bottom" ? style.verticalAlign : "middle",
+    writingMode,
+    textAlign,
+    verticalAlign,
     lineHeight: clampNumber(style.lineHeight, TIMELINE_TEXT_LINE_HEIGHT_MIN, TIMELINE_TEXT_LINE_HEIGHT_MAX, defaults.lineHeight),
     letterSpacing: clampNumber(
       style.letterSpacing,
@@ -1197,6 +1220,10 @@ interface TimelineParseTimeRules {
   allowText: boolean;
   /** 该版本文档是否允许文本片段 `boxWidth`；v9 及更早不识别该字段 */
   allowTextBoxWidth: boolean;
+  /** 该版本文档是否允许文本片段 `boxHeight`；v10 及更早不识别该字段 */
+  allowTextBoxHeight: boolean;
+  /** 文本样式契约版本：v11 及更早无 `writingMode`，允许 `justify` 并归一为居中 */
+  textStyleVersion: 11 | 12;
 }
 
 const V6_TICKS_PER_FRAME = TIMELINE_TICKS_PER_SECOND / 30;
@@ -1209,6 +1236,8 @@ const TIMELINE_V7_TIME_RULES: TimelineParseTimeRules = {
   allowRetime: false,
   allowText: false,
   allowTextBoxWidth: false,
+  allowTextBoxHeight: false,
+  textStyleVersion: 11,
 };
 
 const TIMELINE_V8_TIME_RULES: TimelineParseTimeRules = {
@@ -1224,6 +1253,17 @@ const TIMELINE_V9_TIME_RULES: TimelineParseTimeRules = {
 const TIMELINE_V10_TIME_RULES: TimelineParseTimeRules = {
   ...TIMELINE_V9_TIME_RULES,
   allowTextBoxWidth: true,
+  allowTextBoxHeight: false,
+};
+
+const TIMELINE_V11_TIME_RULES: TimelineParseTimeRules = {
+  ...TIMELINE_V10_TIME_RULES,
+  allowTextBoxHeight: true,
+};
+
+const TIMELINE_V12_TIME_RULES: TimelineParseTimeRules = {
+  ...TIMELINE_V11_TIME_RULES,
+  textStyleVersion: 12,
 };
 
 const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
@@ -1237,6 +1277,8 @@ const TIMELINE_V6_TIME_RULES: TimelineParseTimeRules = {
   allowRetime: false,
   allowText: false,
   allowTextBoxWidth: false,
+  allowTextBoxHeight: false,
+  textStyleVersion: 11,
 };
 
 /** 解析 v8 `retime`：存在则必须是对象，rate 合法且 maintainPitch 若存在必须是布尔；
@@ -1449,7 +1491,8 @@ function audioClipsDoNotOverlap(
   return true;
 }
 
-const TEXT_STYLE_KEYS = [
+/** v12 之前的样式键：无 `writingMode`。 */
+const TEXT_STYLE_KEYS_V11 = [
   "fontFamily",
   "fontSize",
   "fontWeight",
@@ -1474,6 +1517,14 @@ const TEXT_STYLE_KEYS = [
   "shadowOffsetY",
 ] as const satisfies readonly (keyof TimelineTextStyle)[];
 
+const TEXT_STYLE_KEYS = [
+  ...TEXT_STYLE_KEYS_V11,
+  "writingMode",
+] as const satisfies readonly (keyof TimelineTextStyle)[];
+
+/** 选区覆盖不允许书写方向：`writingMode` 是块级字段。 */
+const TEXT_RANGE_STYLE_KEYS = TEXT_STYLE_KEYS_V11;
+
 const TEXT_CLIP_KEYS = new Set([
   "id",
   "start",
@@ -1482,6 +1533,7 @@ const TEXT_CLIP_KEYS = new Set([
   "style",
   "ranges",
   "boxWidth",
+  "boxHeight",
   "transform",
   "opacity",
   "blendMode",
@@ -1506,6 +1558,7 @@ function isFontWeight(value: unknown): value is FontWeight {
 function parseTextStyleField(
   key: keyof TimelineTextStyle,
   value: unknown,
+  textStyleVersion: 11 | 12,
 ): { ok: true; value: unknown } | { ok: false } {
   switch (key) {
     case "fontFamily":
@@ -1532,13 +1585,17 @@ function parseTextStyleField(
       return color ? { ok: true, value: color } : { ok: false };
     }
     case "textAlign":
-      return value === "left" || value === "center" || value === "right" || value === "justify"
-        ? { ok: true, value }
+      if (value === "left" || value === "center" || value === "right") return { ok: true, value };
+      // v11 及更早支持两端对齐；v12 起并入居中。
+      return textStyleVersion === 11 && value === "justify"
+        ? { ok: true, value: "center" }
         : { ok: false };
     case "verticalAlign":
       return value === "top" || value === "middle" || value === "bottom"
         ? { ok: true, value }
         : { ok: false };
+    case "writingMode":
+      return value === "horizontal" || value === "vertical" ? { ok: true, value } : { ok: false };
     case "lineHeight":
       return typeof value === "number" &&
         Number.isFinite(value) &&
@@ -1599,32 +1656,46 @@ function parseTextStyleField(
   }
 }
 
-function parseTextStyle(value: unknown): TimelineTextStyle | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, TEXT_STYLE_KEYS)) return null;
+function parseTextStyle(value: unknown, rules: TimelineParseTimeRules): TimelineTextStyle | null {
+  if (!isRecord(value)) return null;
+  const keys = rules.textStyleVersion === 12 ? TEXT_STYLE_KEYS : TEXT_STYLE_KEYS_V11;
+  if (!hasOnlyKeys(value, keys)) return null;
   const style = {} as TimelineTextStyle;
-  for (const key of TEXT_STYLE_KEYS) {
+  for (const key of keys) {
     if (value[key] === undefined) return null;
-    const parsed = parseTextStyleField(key, value[key]);
+    const parsed = parseTextStyleField(key, value[key], rules.textStyleVersion);
     if (!parsed.ok) return null;
     Object.assign(style, { [key]: parsed.value });
+  }
+  if (rules.textStyleVersion === 11) {
+    // v11 无书写方向字段：按横向迁移，纵向对齐固定居中（两端对齐已在上面的字段校验中归一）。
+    style.writingMode = "horizontal";
+    style.verticalAlign = "middle";
   }
   return style;
 }
 
-function parseTextRangeStyle(value: unknown): Partial<TimelineTextStyle> | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, TEXT_STYLE_KEYS)) return null;
+function parseTextRangeStyle(
+  value: unknown,
+  rules: TimelineParseTimeRules,
+): Partial<TimelineTextStyle> | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, TEXT_RANGE_STYLE_KEYS)) return null;
   const keys = Object.keys(value) as (keyof TimelineTextStyle)[];
   if (keys.length === 0) return null;
   const style: Partial<TimelineTextStyle> = {};
   for (const key of keys) {
-    const parsed = parseTextStyleField(key, value[key]);
+    const parsed = parseTextStyleField(key, value[key], rules.textStyleVersion);
     if (!parsed.ok) return null;
     Object.assign(style, { [key]: parsed.value });
   }
   return style;
 }
 
-function parseTextRanges(value: unknown, text: string): TimelineTextRangeStyle[] | null | undefined {
+function parseTextRanges(
+  value: unknown,
+  text: string,
+  rules: TimelineParseTimeRules,
+): TimelineTextRangeStyle[] | null | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) return null;
   const ranges: TimelineTextRangeStyle[] = [];
@@ -1646,12 +1717,29 @@ function parseTextRanges(value: unknown, text: string): TimelineTextRangeStyle[]
     }
     if (start < previousEnd) return null;
     if (!isSurrogateBoundary(text, start) || !isSurrogateBoundary(text, end)) return null;
-    const style = parseTextRangeStyle(rawRange.style);
+    const style = parseTextRangeStyle(rawRange.style, rules);
     if (!style) return null;
     ranges.push({ start, end, style });
     previousEnd = end;
   }
   return ranges;
+}
+
+/** 片段级盒尺寸字段：缺省允许；出现时要求版本识别，且为正有限数、不超过技术上限。 */
+function parseTextBoxDimension(
+  value: unknown,
+  allowed: boolean,
+  max: number,
+): { ok: true; value: number | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (!allowed) return { ok: false };
+  if (
+    typeof value !== "number"
+    || !Number.isFinite(value)
+    || value <= 0
+    || value > max
+  ) return { ok: false };
+  return { ok: true, value };
 }
 
 function parseTextClip(
@@ -1661,16 +1749,17 @@ function parseTextClip(
   rules: TimelineParseTimeRules,
 ): TimelineTextClip | null {
   if (!isRecord(value) || !hasOnlyKeys(value, [...TEXT_CLIP_KEYS])) return null;
-  const boxWidth = value.boxWidth;
-  if (boxWidth !== undefined) {
-    if (!rules.allowTextBoxWidth) return null;
-    if (
-      typeof boxWidth !== "number"
-      || !Number.isFinite(boxWidth)
-      || boxWidth <= 0
-      || boxWidth > TIMELINE_TEXT_BOX_WIDTH_MAX
-    ) return null;
-  }
+  const boxWidth = parseTextBoxDimension(
+    value.boxWidth,
+    rules.allowTextBoxWidth,
+    TIMELINE_TEXT_BOX_WIDTH_MAX,
+  );
+  const boxHeight = parseTextBoxDimension(
+    value.boxHeight,
+    rules.allowTextBoxHeight,
+    TIMELINE_TEXT_BOX_HEIGHT_MAX,
+  );
+  if (!boxWidth.ok || !boxHeight.ok) return null;
   const id = value.id;
   if (!isId(id) || ctx.ids.has(id)) return null;
 
@@ -1694,9 +1783,9 @@ function parseTextClip(
   if (typeof text !== "string" || normalizeTimelineText(text) !== text) return null;
   if (text.trim().length === 0 || !timelineTextWithinLimit(text)) return null;
 
-  const style = parseTextStyle(value.style);
+  const style = parseTextStyle(value.style, rules);
   if (!style) return null;
-  const ranges = parseTextRanges(value.ranges, text);
+  const ranges = parseTextRanges(value.ranges, text, rules);
   if (ranges === null) return null;
   const transform = parseTransform(value.transform);
   const opacity = value.opacity;
@@ -1711,7 +1800,8 @@ function parseTextClip(
     text,
     style,
     ...(ranges && ranges.length > 0 ? { ranges } : {}),
-    ...(boxWidth !== undefined ? { boxWidth: boxWidth as number } : {}),
+    ...(boxWidth.value !== undefined ? { boxWidth: boxWidth.value } : {}),
+    ...(boxHeight.value !== undefined ? { boxHeight: boxHeight.value } : {}),
     transform,
     opacity,
     blendMode,
@@ -1876,7 +1966,7 @@ function parseTimelineDocument(
 /**
  * 解析并校验时间线节点数据（加载 / 剪贴板 / 编辑器打开 / 保存 / 导出前共用）。
  * 返回的是重建后的干净对象：未知字段被丢弃，所有数组/对象均为新引用。
- * v10 是唯一写出版本；v9/v8/v7/v6 文档迁移为 v10，v5 及更早整包拒绝。
+ * v12 是唯一写出版本；v11/v10/v9/v8/v7/v6 文档迁移为 v12，v5 及更早整包拒绝。
  */
 export function parseTimelineData(value: unknown): TimelineParseResult {
   if (!isRecord(value)) return { ok: false, reason: "shape" };
@@ -1884,13 +1974,33 @@ export function parseTimelineData(value: unknown): TimelineParseResult {
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V7) return migrateTimelineDataV7(value);
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V8) return migrateTimelineDataV8(value);
   if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V9) return migrateTimelineDataV9(value);
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V10) return migrateTimelineDataV10(value);
+  if (value.schemaVersion === TIMELINE_SCHEMA_VERSION_V11) return migrateTimelineDataV11(value);
   if (value.schemaVersion !== TIMELINE_SCHEMA_VERSION) return { ok: false, reason: "version" };
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
-  return parseTimelineDocument(value, TIMELINE_V10_TIME_RULES, fps);
+  return parseTimelineDocument(value, TIMELINE_V12_TIME_RULES, fps);
 }
 
-/** v9 -> v10：先按 v9 规则校验（不识别 boxWidth），再升版本重走完整 v10 校验。 */
+/** v11 -> v12：先按 v11 规则校验（无 writingMode、允许 justify），再升版本重走完整 v12 校验。 */
+function migrateTimelineDataV11(value: Record<string, unknown>): TimelineParseResult {
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  const v11Result = parseTimelineDocument(value, TIMELINE_V11_TIME_RULES, fps);
+  if (!v11Result.ok) return v11Result;
+  return parseTimelineData({ ...v11Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
+}
+
+/** v10 -> v11 -> v12：先按 v10 规则校验（不识别 boxHeight），再升版本重走完整 v12 校验。 */
+function migrateTimelineDataV10(value: Record<string, unknown>): TimelineParseResult {
+  const fps = value.fps;
+  if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
+  const v10Result = parseTimelineDocument(value, TIMELINE_V10_TIME_RULES, fps);
+  if (!v10Result.ok) return v10Result;
+  return parseTimelineData({ ...v10Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
+}
+
+/** v9 -> v10 -> v11 -> v12：先按 v9 规则校验（不识别 boxWidth），再升版本重走完整 v12 校验。 */
 function migrateTimelineDataV9(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
@@ -1899,7 +2009,7 @@ function migrateTimelineDataV9(value: Record<string, unknown>): TimelineParseRes
   return parseTimelineData({ ...v9Result.data, schemaVersion: TIMELINE_SCHEMA_VERSION });
 }
 
-/** v8 -> v9 -> v10：先按 v8 规则校验（不识别文本轨），再升版本重走完整 v10 校验。 */
+/** v8 -> v9 -> v10 -> v11 -> v12：先按 v8 规则校验（不识别文本轨），再升版本重走完整 v12 校验。 */
 function migrateTimelineDataV8(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
   if (!isTimelineFrameRate(fps)) return { ok: false, reason: "fps" };
@@ -1909,8 +2019,8 @@ function migrateTimelineDataV8(value: Record<string, unknown>): TimelineParseRes
 }
 
 /**
- * v7 -> v8：先按 v7 规则校验（丢弃 v7 未定义的 `retime` 未知字段），
- * 再把版本改为 v8 并重走完整 v8 校验。迁移不改写任何时间数值。
+ * v7 -> v8 -> … -> v12：先按 v7 规则校验（丢弃 v7 未定义的 `retime` 未知字段），
+ * 再把版本升到当前版本并重走完整校验。迁移不改写任何时间数值。
  */
 function migrateTimelineDataV7(value: Record<string, unknown>): TimelineParseResult {
   const fps = value.fps;
@@ -1921,8 +2031,8 @@ function migrateTimelineDataV7(value: Record<string, unknown>): TimelineParseRes
 }
 
 /**
- * v6 -> v7 -> v8：先按 v6 的 30fps 帧网格校验（含源时长上界），再把版本与 `fps`
- * 改为 v8 形态并重走完整 v8 解析。迁移不改写任何时间数值。
+ * v6 -> v7 -> … -> v12：先按 v6 的 30fps 帧网格校验（含源时长上界），再把版本与 `fps`
+ * 改为当前形态并重走完整解析。迁移不改写任何时间数值。
  */
 function migrateTimelineDataV6(value: Record<string, unknown>): TimelineParseResult {
   if (value.fps !== 30) return { ok: false, reason: "fps" };

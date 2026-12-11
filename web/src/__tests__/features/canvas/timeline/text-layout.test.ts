@@ -178,7 +178,110 @@ describe("时间线文本排版", () => {
     expect(layout.left).toBe(-250);
   });
 
-  it("布局缓存按输入复用，boxWidth 参与缓存键", () => {
+  it("自动高度下垂直对齐在文本框内生效，三档重合且文本随盒居中", () => {
+    const style = styleOf({ fontSize: 100, lineHeight: 1 });
+    const top = layoutTimelineText({
+      text: "abc",
+      style: { ...style, verticalAlign: "top" },
+      ...DOC,
+    });
+    const middle = layoutTimelineText({
+      text: "abc",
+      style: { ...style, verticalAlign: "middle" },
+      ...DOC,
+    });
+    const bottom = layoutTimelineText({
+      text: "abc",
+      style: { ...style, verticalAlign: "bottom" },
+      ...DOC,
+    });
+
+    expect(top.contentHeight).toBe(100);
+    // 自动高度位图/选择框贴合内容，不覆盖整份文档。
+    expect(top.bitmap.height).toBe(Math.ceil(100 + top.margin * 2));
+    expect(top.originY).toBe(top.margin);
+    // 盒高贴合内容，盒内没有可移动空间：三档结果一致，文本随盒垂直居中。
+    expect(top.top).toBe(450);
+    expect(middle.top).toBe(450);
+    expect(bottom.top).toBe(450);
+    expect(top.bitmap.y).toBe(450 - top.margin);
+    expect(middle.bitmap.y).toBe(450 - middle.margin);
+    expect(bottom.bitmap.y).toBe(450 - bottom.margin);
+  });
+
+  it("自动高度的盒高含上下安全内缩，垂直对齐仍三档重合", () => {
+    const style = styleOf({
+      fontSize: 100,
+      lineHeight: 1,
+      backgroundPaddingY: 50,
+      strokeWidth: 5,
+    });
+    // verticalInset = 50 + 5×2 = 60；盒高 = 100 + 120 = 220；
+    // 盒顶 = (1000 - 220) / 2 = 390；文本块顶 = 390 + 60 = 450，三档一致。
+    const top = layoutTimelineText({
+      text: "abc",
+      style: { ...style, verticalAlign: "top" },
+      ...DOC,
+    });
+    const bottom = layoutTimelineText({
+      text: "abc",
+      style: { ...style, verticalAlign: "bottom" },
+      ...DOC,
+    });
+    expect(top.top).toBe(450);
+    expect(bottom.top).toBe(450);
+    expect(bottom.originY).toBe(bottom.margin);
+    expect(bottom.bitmap.height).toBe(Math.ceil(100 + bottom.margin * 2));
+  });
+
+  it("水平文本始终在盒内垂直居中，verticalAlign 不再产生上/下位移", () => {
+    const style = styleOf({
+      fontSize: 100,
+      lineHeight: 1,
+      backgroundPaddingY: 50,
+      strokeWidth: 5,
+    });
+    // verticalInset = 50 + 5×2 = 60；内容区 = 500 - 120 = 380；内容高 = 100。
+    const layouts = (["top", "middle", "bottom"] as const).map((verticalAlign) =>
+      layoutTimelineText({
+        text: "abc",
+        style: { ...style, verticalAlign },
+        ...DOC,
+        boxHeight: 500,
+      }));
+    for (const layout of layouts) {
+      expect(layout.top).toBe(450);
+      expect(layout.originY).toBe(200 + layout.margin);
+      expect(layout.bitmap.y).toBe(250 - layout.margin);
+      expect(layout.bitmap.height).toBe(Math.ceil(500 + layout.margin * 2));
+    }
+  });
+
+  it("显式盒高小于内容时盒随内容增高，高于文档时允许出画", () => {
+    const style = styleOf({ fontSize: 100, lineHeight: 1 });
+    const overflow = layoutTimelineText({
+      text: "abc",
+      style,
+      ...DOC,
+      boxHeight: 40,
+    });
+    expect(overflow.contentHeight).toBe(100);
+    expect(overflow.top).toBe(450);
+    expect(overflow.bitmap.height).toBe(Math.ceil(100 + overflow.margin * 2));
+
+    const tall = layoutTimelineText({
+      text: "abc",
+      style,
+      ...DOC,
+      boxHeight: 1500,
+    });
+    expect(tall.bitmap.y).toBe(-250 - tall.margin);
+    expect(tall.bitmap.height).toBe(Math.ceil(1500 + tall.margin * 2));
+    // middle 对齐以文档中心为不动点：文本仍居中。
+    expect(tall.top).toBe(450);
+  });
+
+  it("布局缓存按输入复用，boxWidth 与 boxHeight 参与缓存键", () => {
     clearTimelineTextLayoutCache();
     const input = { text: "缓存", style: styleOf(), ...DOC };
     const first = cachedTimelineTextLayout(input);
@@ -189,7 +292,166 @@ describe("时间线文本排版", () => {
     expect(cachedTimelineTextLayout({ ...input, boxWidth: 600 })).toBe(explicit);
     expect(explicit.columnWidth).toBe(600);
 
+    const tall = cachedTimelineTextLayout({ ...input, boxHeight: 600 });
+    expect(tall).not.toBe(first);
+    expect(tall.bitmap.height).toBeGreaterThan(first.bitmap.height);
+    expect(cachedTimelineTextLayout({ ...input, boxHeight: 600 })).toBe(tall);
+
     clearTimelineTextLayoutCache();
     expect(cachedTimelineTextLayout(input)).not.toBe(first);
+  });
+});
+
+describe("时间线竖排文本排版", () => {
+  function verticalStyle(overrides: Partial<ReturnType<typeof createTimelineTextStyle>> = {}) {
+    return styleOf({ fontSize: 100, lineHeight: 1, writingMode: "vertical", ...overrides });
+  }
+
+  it("CJK 逐字向下排成列，列从右到左；自动盒高取文档高度 90%、盒宽贴合列总宽", () => {
+    const layout = layoutTimelineText({ text: "中".repeat(10), style: verticalStyle(), ...DOC });
+
+    expect(layout.writingMode).toBe("vertical");
+    expect(layout.lines).toEqual([]);
+    expect(layout.columns).toHaveLength(2);
+    const [first, second] = layout.columns;
+    expect(first!.runs.map((run) => run.text)).toEqual(["中".repeat(9)]);
+    expect(first!.runs[0]!.upright).toBe(true);
+    expect(first!.runs[0]!.clusters).toHaveLength(9);
+    expect(first!.length).toBe(900);
+    expect(first!.width).toBe(100);
+    expect(first!.left).toBe(100);
+    expect(second!.runs.map((run) => run.text)).toEqual(["中"]);
+    expect(second!.length).toBe(100);
+    expect(second!.left).toBe(0);
+
+    expect(layout.contentWidth).toBe(200);
+    expect(layout.contentHeight).toBe(900);
+    // 自动盒宽贴合列总宽；自动盒高为 900，块垂直居中且列正好排满。
+    expect(layout.blockWidth).toBe(200);
+    expect(layout.blockHeight).toBe(900);
+    expect(layout.left).toBe(400);
+    expect(layout.top).toBe(50);
+    expect(layout.bitmap).toEqual({
+      x: 398,
+      y: 48,
+      width: 204,
+      height: 904,
+    });
+  });
+
+  it("CJK 直立、拉丁整段旋转；run 偏移沿列连续", () => {
+    const layout = layoutTimelineText({
+      text: "中abc中",
+      style: verticalStyle({ verticalAlign: "top" }),
+      ...DOC,
+    });
+    expect(layout.columns).toHaveLength(1);
+    const column = layout.columns[0]!;
+    expect(column.runs.map((run) => ({ text: run.text, upright: run.upright }))).toEqual([
+      { text: "中", upright: true },
+      { text: "abc", upright: false },
+      { text: "中", upright: true },
+    ]);
+    expect(column.runs[0]!.from).toBe(0);
+    expect(column.runs[1]!.from).toBeCloseTo(100, 9);
+    expect(column.runs[2]!.from).toBeCloseTo(265, 9);
+    expect(column.runs[0]!.length).toBe(100);
+    expect(column.runs[1]!.length).toBeCloseTo(165, 9);
+    expect(column.runs[2]!.length).toBe(100);
+    expect(column.length).toBeCloseTo(365, 9);
+    expect(column.width).toBe(100);
+    expect(layout.blockHeight).toBeCloseTo(365, 9);
+    expect(layout.bitmap.height).toBe(Math.ceil(layout.blockHeight + layout.margin * 2));
+  });
+
+  it("显式盒高下竖排上/中/下在盒内容区定位；盒高小于列长时随内容增长", () => {
+    const positions = (["top", "middle", "bottom"] as const).map((verticalAlign) =>
+      layoutTimelineText({
+        text: "中",
+        style: verticalStyle({ verticalAlign }),
+        ...DOC,
+        boxHeight: 500,
+      }));
+    const [top, middle, bottom] = positions;
+    expect(top!.top).toBe(250);
+    expect(middle!.top).toBe(450);
+    expect(bottom!.top).toBe(650);
+    for (const layout of positions) {
+      expect(layout.blockHeight).toBe(500);
+      expect(layout.bitmap.y).toBe(248);
+      expect(layout.bitmap.height).toBe(504);
+    }
+
+    const overflow = layoutTimelineText({
+      text: "中",
+      style: verticalStyle({ verticalAlign: "top" }),
+      ...DOC,
+      boxHeight: 40,
+    });
+    expect(overflow.contentHeight).toBe(100);
+    expect(overflow.blockHeight).toBe(100);
+    expect(overflow.top).toBe(450);
+    expect(overflow.bitmap.height).toBe(104);
+  });
+
+  it("自动盒高下竖排上/中/下在 90% 文档高度内即可见", () => {
+    const positions = (["top", "middle", "bottom"] as const).map((verticalAlign) =>
+      layoutTimelineText({
+        text: "中",
+        style: verticalStyle({ verticalAlign }),
+        ...DOC,
+      }));
+    expect(positions.map((layout) => layout.top)).toEqual([50, 450, 850]);
+    for (const layout of positions) {
+      // 自动盒高时位图贴合列长，位置由块顶决定。
+      expect(layout.blockHeight).toBe(100);
+      expect(layout.bitmap.height).toBe(104);
+    }
+  });
+
+  it("显式换行生成新列并保留空列宽度", () => {
+    const layout = layoutTimelineText({
+      text: "中\n\n中",
+      style: verticalStyle(),
+      ...DOC,
+    });
+    expect(layout.columns.map((column) => column.length)).toEqual([100, 0, 100]);
+    expect(layout.columns.map((column) => column.runs.map((run) => run.text)))
+      .toEqual([["中"], [], ["中"]]);
+    expect(layout.columns.map((column) => column.left)).toEqual([200, 100, 0]);
+    expect(layout.contentWidth).toBe(300);
+    expect(layout.blockWidth).toBe(300);
+    expect(layout.left).toBe(350);
+    expect(layout.top).toBe(450);
+  });
+
+  it("超长不可断拉丁 token 按字素换列，不裁剪不报错", () => {
+    const layout = layoutTimelineText({
+      text: "abcdef",
+      style: verticalStyle(),
+      ...DOC,
+      boxHeight: 100,
+    });
+    expect(layout.columns).toHaveLength(6);
+    for (const [index, column] of layout.columns.entries()) {
+      expect(column.runs).toHaveLength(1);
+      expect(column.runs[0]!.text).toBe("abcdef"[index]);
+      expect(column.runs[0]!.upright).toBe(false);
+      expect(column.length).toBeCloseTo(55, 9);
+      expect(column.width).toBe(100);
+    }
+    expect(layout.contentWidth).toBe(600);
+    expect(layout.blockWidth).toBe(600);
+    expect(layout.left).toBe(200);
+  });
+
+  it("缓存键包含 writingMode，横排与竖排布局互不复用", () => {
+    clearTimelineTextLayoutCache();
+    const base = { text: "中", ...DOC };
+    const horizontal = cachedTimelineTextLayout({ ...base, style: styleOf() });
+    const vertical = cachedTimelineTextLayout({ ...base, style: verticalStyle() });
+    expect(horizontal).not.toBe(vertical);
+    expect(cachedTimelineTextLayout({ ...base, style: verticalStyle() })).toBe(vertical);
+    expect(cachedTimelineTextLayout({ ...base, style: styleOf() })).toBe(horizontal);
   });
 });

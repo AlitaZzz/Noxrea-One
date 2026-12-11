@@ -30,6 +30,8 @@ export interface PreviewOverlayState {
   readonly outlines: readonly PreviewOverlayOutline[];
   /** 仅单选且片段正在显示时存在；坐标均为文档像素。 */
   readonly handles: readonly TransformHandle[] | null;
+  /** 文本目标的盒尺寸轴；用于把手柄文案从「缩放」切换为宽度/高度调整。 */
+  readonly textHandleAxis: "width" | "height" | null;
   readonly guides: readonly PreviewOverlayGuide[];
 }
 
@@ -39,6 +41,7 @@ export const EMPTY_PREVIEW_OVERLAY: PreviewOverlayState = {
   spaceScale: 1,
   outlines: [],
   handles: null,
+  textHandleAxis: null,
   guides: [],
 };
 

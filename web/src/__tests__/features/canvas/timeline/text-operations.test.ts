@@ -4,6 +4,7 @@ import {
   createEmptyTimelineData,
   createTimelineTextStyle,
   parseTimelineData,
+  TIMELINE_TEXT_BOX_HEIGHT_MAX,
   TIMELINE_TEXT_BOX_WIDTH_MAX,
   type TimelineNodeData,
   type TimelineTextClip,
@@ -15,7 +16,6 @@ import {
   moveClipToTrack,
   moveOverlayTrack,
   removeTextTrack,
-  setTextBoxWidth,
   setTextClipContent,
   setTextClipStyle,
   setTextRangeStyle,
@@ -58,11 +58,17 @@ function expectValid(data: TimelineNodeData): void {
   expect(parseTimelineData(data).ok).toBe(true);
 }
 
-function layoutOf(data: TimelineNodeData, clip: TimelineTextClip, boxWidth?: number) {
+function layoutOf(
+  data: TimelineNodeData,
+  clip: TimelineTextClip,
+  boxWidth?: number,
+  boxHeight?: number,
+) {
   return cachedTimelineTextLayout({
     text: clip.text,
     style: clip.style,
     ...(boxWidth !== undefined ? { boxWidth } : {}),
+    ...(boxHeight !== undefined ? { boxHeight } : {}),
     documentWidth: data.width,
     documentHeight: data.height,
   });
@@ -197,9 +203,19 @@ describe("时间线文本操作", () => {
     expectValid(expanded.data);
   });
 
-  it("分割文本片段复制内容/样式/ranges/变换并保留两侧最短帧", () => {
+  it("分割文本片段复制内容/样式/ranges/盒尺寸/变换并保留两侧最短帧", () => {
     const { data, trackId, clipId } = withText("abcd", 2);
-    const styled = expectOk(setTextRangeStyle(data, trackId, clipId, 1, 3, { color: "#ff0000" }));
+    const clip = textClipOf(data, trackId, clipId);
+    const sized = expectOk(setVisualClipProperties(data, [{
+      trackId,
+      clipId,
+      transform: clip.transform,
+      opacity: clip.opacity,
+      blendMode: clip.blendMode,
+      boxWidth: 640,
+      boxHeight: 320,
+    }]));
+    const styled = expectOk(setTextRangeStyle(sized.data, trackId, clipId, 1, 3, { color: "#ff0000" }));
     const split = expectOk(splitClip(styled.data, trackId, clipId, 4));
     const clips = textTrackOf(split.data, trackId).clips;
     expect(clips).toHaveLength(2);
@@ -208,6 +224,8 @@ describe("时间线文本操作", () => {
     expect(clips[0]!.id).not.toBe(clips[1]!.id);
     expect(clips[1]!.ranges).toEqual(clips[0]!.ranges);
     expect(clips[1]!.style).toEqual(clips[0]!.style);
+    expect(clips[1]!.boxWidth).toBe(640);
+    expect(clips[1]!.boxHeight).toBe(320);
     expect(clips[1]!.transform).toEqual(clips[0]!.transform);
     expectValid(split.data);
 
@@ -280,62 +298,212 @@ describe("时间线文本盒宽", () => {
       }]), "invalid-box-width");
     }
   });
+});
 
-  it("setTextBoxWidth 写入显式盒宽并按文本块中心补偿位置，恢复自动后位置回到原值", () => {
-    const { data, trackId, clipId } = withText("标题");
-    const before = textClipOf(data, trackId, clipId);
-    const auto = layoutOf(data, before);
-    const explicit = layoutOf(data, before, 640);
-    const expectedX = before.transform.positionX
-      + (auto.bitmap.x + auto.bitmap.width / 2)
-      - (explicit.bitmap.x + explicit.bitmap.width / 2);
+describe("时间线文本盒高", () => {
+  it("setVisualClipProperties 写入盒高（舍入并限制到 [1, 100000]）并可通过 null 移除", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const clip = textClipOf(data, trackId, clipId);
+    const base = {
+      trackId,
+      clipId,
+      transform: clip.transform,
+      opacity: clip.opacity,
+      blendMode: clip.blendMode,
+    };
+    const autoLayout = layoutOf(data, clip);
 
-    const set = expectOk(setTextBoxWidth(data, trackId, clipId, 640));
-    const after = textClipOf(set.data, trackId, clipId);
-    expect(after.boxWidth).toBe(640);
-    expect(after.transform.positionX).toBeCloseTo(expectedX, 9);
-    expectValid(set.data);
+    const updated = expectOk(setVisualClipProperties(data, [{ ...base, boxHeight: 320.4 }]));
+    expect(textClipOf(updated.data, trackId, clipId).boxHeight).toBe(320);
+    const explicitLayout = layoutOf(
+      updated.data,
+      textClipOf(updated.data, trackId, clipId),
+      undefined,
+      320,
+    );
+    expect(explicitLayout.bitmap.height).toBeGreaterThan(autoLayout.bitmap.height);
+    expectValid(updated.data);
 
-    const reset = expectOk(setTextBoxWidth(set.data, trackId, clipId, null));
+    const capped = expectOk(setVisualClipProperties(updated.data, [{
+      ...base,
+      boxHeight: TIMELINE_TEXT_BOX_HEIGHT_MAX + 1,
+    }]));
+    expect(textClipOf(capped.data, trackId, clipId).boxHeight).toBe(TIMELINE_TEXT_BOX_HEIGHT_MAX);
+
+    const removed = expectOk(setVisualClipProperties(capped.data, [{ ...base, boxHeight: null }]));
+    expect(textClipOf(removed.data, trackId, clipId)).not.toHaveProperty("boxHeight");
+    expectValid(removed.data);
+  });
+
+  it("双击复位对应的提交同时清空盒宽与盒高，且不改动 transform", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const clip = textClipOf(data, trackId, clipId);
+    const sized = expectOk(setVisualClipProperties(data, [{
+      trackId,
+      clipId,
+      transform: clip.transform,
+      opacity: clip.opacity,
+      blendMode: clip.blendMode,
+      boxWidth: 640,
+      boxHeight: 320,
+    }]));
+    const reset = expectOk(setVisualClipProperties(sized.data, [{
+      trackId,
+      clipId,
+      transform: clip.transform,
+      opacity: clip.opacity,
+      blendMode: clip.blendMode,
+      boxWidth: null,
+      boxHeight: null,
+    }]));
     const resetClip = textClipOf(reset.data, trackId, clipId);
     expect(resetClip).not.toHaveProperty("boxWidth");
-    expect(resetClip.transform.positionX).toBeCloseTo(before.transform.positionX, 9);
+    expect(resetClip).not.toHaveProperty("boxHeight");
+    expect(resetClip.transform).toEqual(clip.transform);
     expectValid(reset.data);
   });
 
-  it("setTextBoxWidth 在显式宽度间调整时保持块中心，并舍入/钳制到 [1, 100000]", () => {
-    const { data, trackId, clipId } = withText("标题");
-    const wide = expectOk(setTextBoxWidth(data, trackId, clipId, 900));
-    const narrow = expectOk(setTextBoxWidth(wide.data, trackId, clipId, 300));
-    const narrowClip = textClipOf(narrow.data, trackId, clipId);
-    expect(narrowClip.boxWidth).toBe(300);
+  it("setVisualClipProperties 拒绝文本片段的非法盒高", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const clip = textClipOf(data, trackId, clipId);
+    for (const boxHeight of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expectFail(setVisualClipProperties(data, [{
+        trackId,
+        clipId,
+        transform: clip.transform,
+        opacity: clip.opacity,
+        blendMode: clip.blendMode,
+        boxHeight,
+      }]), "invalid-box-height");
+    }
+  });
+});
 
-    const clip900 = textClipOf(wide.data, trackId, clipId);
-    const layout300 = layoutOf(narrow.data, narrowClip, 300);
-    const layout900 = layoutOf(narrow.data, narrowClip, 900);
-    expect(narrowClip.transform.positionX).toBeCloseTo(
-      clip900.transform.positionX
-        + (layout900.bitmap.x + layout900.bitmap.width / 2)
-        - (layout300.bitmap.x + layout300.bitmap.width / 2),
-      9,
-    );
-
-    const rounded = expectOk(setTextBoxWidth(narrow.data, trackId, clipId, 640.4));
-    expect(textClipOf(rounded.data, trackId, clipId).boxWidth).toBe(640);
-    const tiny = expectOk(setTextBoxWidth(narrow.data, trackId, clipId, 0.4));
-    expect(textClipOf(tiny.data, trackId, clipId).boxWidth).toBe(1);
-    const beyondDocument = expectOk(setTextBoxWidth(narrow.data, trackId, clipId, 5000));
-    expect(textClipOf(beyondDocument.data, trackId, clipId).boxWidth).toBe(5000);
-    const capped = expectOk(setTextBoxWidth(
-      narrow.data,
+describe("时间线文本书写模式盒尺寸换算", () => {
+  function withBoxSizes(
+    data: TimelineNodeData,
+    trackId: string,
+    clipId: string,
+    boxWidth?: number,
+    boxHeight?: number,
+  ): TimelineNodeData {
+    const clip = textClipOf(data, trackId, clipId);
+    return expectOk(setVisualClipProperties(data, [{
       trackId,
       clipId,
-      TIMELINE_TEXT_BOX_WIDTH_MAX + 1,
-    ));
-    expect(textClipOf(capped.data, trackId, clipId).boxWidth).toBe(TIMELINE_TEXT_BOX_WIDTH_MAX);
+      transform: clip.transform,
+      opacity: clip.opacity,
+      blendMode: clip.blendMode,
+      ...(boxWidth === undefined ? {} : { boxWidth }),
+      ...(boxHeight === undefined ? {} : { boxHeight }),
+    }])).data;
+  }
 
-    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expectFail(setTextBoxWidth(data, trackId, clipId, bad), "invalid-box-width");
-    }
+  function withWritingMode(
+    data: TimelineNodeData,
+    trackId: string,
+    clipId: string,
+    writingMode: "horizontal" | "vertical",
+  ): TimelineNodeData {
+    const clip = textClipOf(data, trackId, clipId);
+    return expectOk(setTextClipStyle(data, trackId, clipId, {
+      ...clip.style,
+      writingMode,
+      textAlign: "center",
+      verticalAlign: "middle",
+    })).data;
+  }
+
+  it("横排仅显式盒宽切到竖排后变为显式盒高，自动字段保持缺省", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const sized = withBoxSizes(data, trackId, clipId, 50);
+    const before = textClipOf(sized, trackId, clipId);
+
+    const vertical = withWritingMode(sized, trackId, clipId, "vertical");
+    const next = textClipOf(vertical, trackId, clipId);
+    expect(next.style.writingMode).toBe("vertical");
+    expect(next.boxHeight).toBe(50);
+    expect(next).not.toHaveProperty("boxWidth");
+    expect(next.transform).toEqual(before.transform);
+    expectValid(vertical);
+
+    const horizontal = withWritingMode(vertical, trackId, clipId, "horizontal");
+    const restored = textClipOf(horizontal, trackId, clipId);
+    expect(restored.boxWidth).toBe(50);
+    expect(restored).not.toHaveProperty("boxHeight");
+    expectValid(horizontal);
+  });
+
+  it("仅显式块轴尺寸切到竖排后移到新块轴", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const sized = withBoxSizes(data, trackId, clipId, undefined, 80);
+
+    const vertical = withWritingMode(sized, trackId, clipId, "vertical");
+    const next = textClipOf(vertical, trackId, clipId);
+    expect(next.boxWidth).toBe(80);
+    expect(next).not.toHaveProperty("boxHeight");
+    expectValid(vertical);
+  });
+
+  it("双边显式盒尺寸互换，来回切换恢复原值", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const sized = withBoxSizes(data, trackId, clipId, 50, 80);
+
+    const vertical = withWritingMode(sized, trackId, clipId, "vertical");
+    const next = textClipOf(vertical, trackId, clipId);
+    expect(next.boxWidth).toBe(80);
+    expect(next.boxHeight).toBe(50);
+    expectValid(vertical);
+
+    const horizontal = withWritingMode(vertical, trackId, clipId, "horizontal");
+    const restored = textClipOf(horizontal, trackId, clipId);
+    expect(restored.boxWidth).toBe(50);
+    expect(restored.boxHeight).toBe(80);
+    expectValid(horizontal);
+  });
+
+  it("双边自动切到竖排后仍不写盒字段", () => {
+    const { data, trackId, clipId } = withText("abc");
+
+    const vertical = withWritingMode(data, trackId, clipId, "vertical");
+    const next = textClipOf(vertical, trackId, clipId);
+    expect(next).not.toHaveProperty("boxWidth");
+    expect(next).not.toHaveProperty("boxHeight");
+    expectValid(vertical);
+  });
+
+  it("同书写模式内切换对齐不交换盒尺寸", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const sized = withBoxSizes(data, trackId, clipId, 50, 80);
+    const clip = textClipOf(sized, trackId, clipId);
+
+    const aligned = expectOk(setTextClipStyle(sized, trackId, clipId, {
+      ...clip.style,
+      textAlign: "left",
+    }));
+    const next = textClipOf(aligned.data, trackId, clipId);
+    expect(next.boxWidth).toBe(50);
+    expect(next.boxHeight).toBe(80);
+    expect(next.style.textAlign).toBe("left");
+    expectValid(aligned.data);
+  });
+
+  it("样式重置改变书写模式时同样交换盒尺寸", () => {
+    const { data, trackId, clipId } = withText("abc");
+    const sized = withBoxSizes(data, trackId, clipId, 50);
+    const vertical = withWritingMode(sized, trackId, clipId, "vertical");
+    expect(textClipOf(vertical, trackId, clipId).boxHeight).toBe(50);
+
+    const reset = expectOk(setTextClipStyle(
+      vertical,
+      trackId,
+      clipId,
+      createTimelineTextStyle(vertical.height),
+    ));
+    const next = textClipOf(reset.data, trackId, clipId);
+    expect(next.style.writingMode).toBe("horizontal");
+    expect(next.boxWidth).toBe(50);
+    expect(next).not.toHaveProperty("boxHeight");
+    expectValid(reset.data);
   });
 });

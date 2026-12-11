@@ -1354,7 +1354,11 @@
         "sw": "左下角缩放",
         "left": "左边缩放",
         "right": "右边缩放",
+        "top": "顶边缩放",
         "bottom": "底边缩放",
+        "textWidth": "调整文本宽度",
+        "textBoxHeight": "调整文本框高度",
+        "textBoxResetHint": "双击恢复自动文本框",
         "rotate": "旋转"
       },
       "textEditor": "编辑文本"
@@ -1445,18 +1449,29 @@
         "content": "内容",
         "typography": "排版",
         "spacing": "间距",
-        "background": "背景"
+        "appearance": "外观"
       },
-      "boxWidth": "文本宽度",
-      "boxWidthAuto": "自动",
-      "boxWidthReset": "恢复自动宽度",
+      "scopeSelection": "正在编辑选区 · 样式修改仅作用于选区；内容与对齐作用于整段；盒尺寸在预览中调整。",
+      "scopeWhole": "未选择文字 · 样式修改作用于整段；盒尺寸在预览中调整。",
+      "modified": "已修改",
+      "italicUnsupported": "当前字体不支持斜体",
+      "weightName": {
+        "100": "极细",
+        "200": "特细",
+        "300": "细体",
+        "400": "常规",
+        "500": "中等",
+        "600": "半粗",
+        "700": "粗体",
+        "800": "特粗",
+        "900": "极粗"
+      },
       "fontFamily": "字体",
       "fontSize": "字号",
       "fontWeight": "字重",
       "italic": "斜体",
       "color": "颜色",
-      "alignLabel": "水平对齐",
-      "verticalAlignLabel": "垂直对齐",
+      "alignLabel": "对齐方式",
       "lineHeight": "行高",
       "letterSpacing": "字距",
       "background": "背景",
@@ -1467,8 +1482,10 @@
       "backgroundOffsetX": "水平偏移",
       "backgroundOffsetY": "垂直偏移",
       "stroke": "描边",
+      "strokeColor": "描边颜色",
       "strokeWidth": "描边宽度",
       "shadow": "阴影",
+      "shadowColor": "阴影颜色",
       "shadowBlur": "模糊",
       "shadowOffsetX": "水平偏移",
       "shadowOffsetY": "垂直偏移",
@@ -1477,15 +1494,16 @@
         "left": "左对齐",
         "center": "居中",
         "right": "右对齐",
-        "justify": "两端对齐"
+        "rowHorizontal": "水平",
+        "rowVertical": "竖排"
       },
       "verticalAlign": {
-        "top": "顶部",
-        "middle": "居中",
-        "bottom": "底部"
+        "top": "竖排顶部",
+        "middle": "竖排居中",
+        "bottom": "竖排底部"
       },
       "decoration": {
-        "none": "无装饰线",
+        "none": "无装饰",
         "underline": "下划线",
         "lineThrough": "删除线"
       }

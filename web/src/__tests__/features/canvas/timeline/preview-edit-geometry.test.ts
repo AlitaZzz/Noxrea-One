@@ -108,7 +108,7 @@ describe("预览编辑几何：屏幕/文档坐标与手柄", () => {
     });
   });
 
-  it("四角、左边/右边/底边手柄与旋转手柄位置（旋转偏移按屏幕像素换算）", () => {
+  it("四角、左/右/上/底边手柄与旋转手柄位置（旋转偏移按屏幕像素换算）", () => {
     const geometry = visualGeometryOf(1000, 1000, 1000, 1000, createTimelineClipTransform());
     const handles = transformHandles(geometry, createTimelineClipTransform(), 0.5);
     const byKind = Object.fromEntries(handles.map((handle) => [handle.kind, handle.point]));
@@ -119,6 +119,7 @@ describe("预览编辑几何：屏幕/文档坐标与手柄", () => {
     expect(byKind["corner-sw"]).toEqual({ x: 0, y: 1000 });
     expect(byKind["edge-left"]).toEqual({ x: 0, y: 500 });
     expect(byKind["edge-right"]).toEqual({ x: 1000, y: 500 });
+    expect(byKind["edge-top"]).toEqual({ x: 500, y: 0 });
     expect(byKind["edge-bottom"]).toEqual({ x: 500, y: 1000 });
     // 24 屏幕像素在 spaceScale=0.5 时是 48 文档像素
     expect(byKind.rotate).toEqual({ x: 500, y: -48 });

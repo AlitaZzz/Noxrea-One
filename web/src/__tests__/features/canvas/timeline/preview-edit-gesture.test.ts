@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   baseRectOf,
+  geometryOfRect,
   transformedQuad,
 } from "@/features/canvas/timeline/editor/preview-edit/geometry";
 import {
@@ -16,7 +17,10 @@ import type {
   PreviewTransformTarget,
   PreviewVisualTarget,
 } from "@/features/canvas/timeline/editor/preview-edit/targets";
-import type { PreviewTextTarget } from "@/features/canvas/timeline/editor/preview-edit/text-targets";
+import {
+  type PreviewTextTarget,
+  previewTransformHandles,
+} from "@/features/canvas/timeline/editor/preview-edit/text-targets";
 import {
   createTimelineClipTransform,
   createTimelineTextStyle,
@@ -25,6 +29,7 @@ import {
 import {
   cachedTimelineTextLayout,
   timelineTextHorizontalInset,
+  timelineTextVerticalInset,
 } from "@/features/canvas/timeline/text/text-layout";
 
 function transformOf(overrides: Partial<TimelineClipTransform>): TimelineClipTransform {
@@ -53,11 +58,13 @@ function textTarget(overrides: Partial<PreviewTextTarget> = {}): PreviewTextTarg
   const style = overrides.style ?? { ...createTimelineTextStyle(1000), fontSize: 100, lineHeight: 1, textAlign: "left" };
   const text = overrides.text ?? "abc";
   const boxWidth = overrides.boxWidth;
+  const boxHeight = overrides.boxHeight;
   const transform = overrides.transform ?? createTimelineClipTransform();
   const layout = cachedTimelineTextLayout({
     text,
     style,
     ...(boxWidth !== undefined ? { boxWidth } : {}),
+    ...(boxHeight !== undefined ? { boxHeight } : {}),
     documentWidth: 1920,
     documentHeight: 1080,
   });
@@ -73,10 +80,22 @@ function textTarget(overrides: Partial<PreviewTextTarget> = {}): PreviewTextTarg
     layout,
     quad: transformedQuad(layout.bitmap, transform),
     ...(boxWidth !== undefined ? { boxWidth } : {}),
+    ...(boxHeight !== undefined ? { boxHeight } : {}),
     autoBoxWidth: layout.contentWidth + timelineTextHorizontalInset(style) * 2,
+    autoBoxHeight: layout.contentHeight + timelineTextVerticalInset(style) * 2,
     text,
     style,
     ...overrides,
+  };
+}
+
+function verticalTextStyle() {
+  return {
+    ...createTimelineTextStyle(1000),
+    fontSize: 100,
+    lineHeight: 1,
+    textAlign: "left" as const,
+    writingMode: "vertical" as const,
   };
 }
 
@@ -285,12 +304,10 @@ describe("预览编辑手势：文本盒宽", () => {
     expect(session.updates[0]!.boxWidth).toBe(265);
   });
 
-  it("角手柄、底边手柄与多选保持缩放语义", () => {
+  it("角手柄与多选保持缩放语义", () => {
     const primary = textTarget();
     const corner = begin({ primary, handle: "corner-se", point: { x: 100, y: 100 } });
     expect(corner.mode).toBe("scale");
-    const bottom = begin({ primary, handle: "edge-bottom", point: { x: 100, y: 100 } });
-    expect(bottom.mode).toBe("scale");
 
     const other = target({ trackId: "t-primary", clipId: "c2", clipIndex: 1 });
     const multi = begin({
@@ -303,6 +320,123 @@ describe("预览编辑手势：文本盒宽", () => {
     updatePreviewGesture(multi, { x: 200, y: 100 }, false);
     expect(multi.updates).toHaveLength(1);
     expect("boxWidth" in multi.updates[0]!).toBe(false);
+    expect("boxHeight" in multi.updates[0]!).toBe(false);
+  });
+});
+
+describe("预览编辑手势：文本盒高（竖排）", () => {
+  it("上下手柄按中心对称调整盒高：上边向上、下边向下均增大", () => {
+    const primary = textTarget({ style: verticalTextStyle() });
+    const startHeight = primary.autoBoxHeight;
+    const bottom = begin({ primary, handle: "edge-bottom", point: { x: 900, y: 500 } });
+    expect(bottom.mode).toBe("box-height");
+    expect(bottom.boxStartHeight).toBe(Math.round(startHeight));
+
+    expect(updatePreviewGesture(bottom, { x: 900, y: 550 }, false)).toBe(true);
+    expect(bottom.updates[0]!.boxHeight).toBe(Math.round(startHeight) + 100);
+    expect(bottom.updates[0]!.transform.positionY).toBe(primary.transform.positionY);
+
+    const top = begin({ primary, handle: "edge-top", point: { x: 900, y: 500 } });
+    updatePreviewGesture(top, { x: 900, y: 450 }, false);
+    expect(top.updates[0]!.boxHeight).toBe(Math.round(startHeight) + 100);
+  });
+
+  it("显式盒高小于内容有效高度时从显示盒高起拖，首次位移不跳变", () => {
+    const primary = textTarget({ style: verticalTextStyle(), boxHeight: 1 });
+    const session = begin({ primary, handle: "edge-bottom", point: { x: 900, y: 500 } });
+    expect(primary.layout.contentHeight + timelineTextVerticalInset(primary.style) * 2)
+      .toBeGreaterThan(1);
+    expect(session.boxStartHeight).toBe(Math.round(primary.autoBoxHeight));
+
+    updatePreviewGesture(session, { x: 900, y: 500.2 }, false);
+    expect(session.updates).toEqual([]);
+  });
+
+  it("旋转与 scaleY 参与局部纵向增量换算；拖回起点撤销瞬态", () => {
+    const primary = textTarget({
+      style: verticalTextStyle(),
+      transform: transformOf({ rotate: 90, scaleY: 2 }),
+    });
+    const session = begin({ primary, handle: "edge-bottom", point: { x: 0, y: 0 } });
+    updatePreviewGesture(session, { x: 0, y: 100 }, false);
+    // rotate=90 时屏幕 y 增量投影到本地 y 为 0，盒高不变。
+    expect(session.updates).toEqual([]);
+
+    updatePreviewGesture(session, { x: -100, y: 0 }, false);
+    // rotate=90、scaleY=2：本地纵向增量 = 100/2 = 50。
+    expect(session.updates[0]!.boxHeight).toBe(Math.round(primary.autoBoxHeight) + 100);
+
+    updatePreviewGesture(session, { x: 0, y: 0 }, false);
+    expect(session.updates).toEqual([]);
+  });
+
+  it("盒高限制在 [1, 100000]，且更新只写 boxHeight", () => {
+    const primary = textTarget({ style: verticalTextStyle() });
+    const session = begin({ primary, handle: "edge-bottom", point: { x: 0, y: 0 } });
+    updatePreviewGesture(session, { x: 0, y: -1000 }, false);
+    expect(session.updates[0]!.boxHeight).toBe(1);
+
+    updatePreviewGesture(session, { x: 0, y: 60000 }, false);
+    expect(session.updates[0]!.boxHeight).toBe(100_000);
+    expect("boxWidth" in session.updates[0]!).toBe(false);
+  });
+});
+
+describe("预览编辑手柄：文本片段", () => {
+  it("横排文本只提供左右盒宽手柄，图片/视频保留左/右/底边缩放且无上边", () => {
+    const text = textTarget();
+    const textKinds = previewTransformHandles(
+      text,
+      text.transform,
+      geometryOfRect(text.baseRect, text.transform),
+      1,
+    ).map((handle) => handle.kind);
+    expect(textKinds).toEqual([
+      "corner-nw",
+      "corner-ne",
+      "corner-se",
+      "corner-sw",
+      "edge-left",
+      "edge-right",
+      "rotate",
+    ]);
+
+    const visual = target();
+    const visualKinds = previewTransformHandles(
+      visual,
+      visual.transform,
+      geometryOfRect(visual.baseRect, visual.transform),
+      1,
+    ).map((handle) => handle.kind);
+    expect(visualKinds).toEqual([
+      "corner-nw",
+      "corner-ne",
+      "corner-se",
+      "corner-sw",
+      "edge-left",
+      "edge-right",
+      "edge-bottom",
+      "rotate",
+    ]);
+  });
+
+  it("竖排文本只提供上下盒高手柄，不含左右", () => {
+    const text = textTarget({ style: verticalTextStyle() });
+    const kinds = previewTransformHandles(
+      text,
+      text.transform,
+      geometryOfRect(text.baseRect, text.transform),
+      1,
+    ).map((handle) => handle.kind);
+    expect(kinds).toEqual([
+      "corner-nw",
+      "corner-ne",
+      "corner-se",
+      "corner-sw",
+      "edge-top",
+      "edge-bottom",
+      "rotate",
+    ]);
   });
 });
 
@@ -327,17 +461,23 @@ describe("预览编辑更新比较与起始快照", () => {
     expect(previewUpdatesEqual([], [])).toBe(true);
   });
 
-  it("boxWidth 仅在定义侧参与比较，null 与缺省视为相同", () => {
+  it("boxWidth / boxHeight 仅在定义侧参与比较，null 与缺省视为相同", () => {
     expect(previewUpdatesEqual([{ ...update, boxWidth: 600 }], [{ ...update, boxWidth: 600 }])).toBe(true);
     expect(previewUpdatesEqual([{ ...update, boxWidth: 600 }], [{ ...update, boxWidth: 601 }])).toBe(false);
     expect(previewUpdatesEqual([{ ...update, boxWidth: null }], [update])).toBe(true);
     expect(previewUpdatesEqual([update], [{ ...update, boxWidth: 600 }])).toBe(true);
+    expect(previewUpdatesEqual([{ ...update, boxHeight: 320 }], [{ ...update, boxHeight: 320 }])).toBe(true);
+    expect(previewUpdatesEqual([{ ...update, boxHeight: 320 }], [{ ...update, boxHeight: 321 }])).toBe(false);
+    expect(previewUpdatesEqual([{ ...update, boxHeight: null }], [update])).toBe(true);
   });
 
-  it("文本目标的起始快照携带 boxWidth：自动为 null，显式为数值；视觉目标不带该字段", () => {
+  it("文本目标的起始快照携带 boxWidth / boxHeight；视觉目标不带盒字段", () => {
     expect(startUpdatesOf([textTarget()])[0]!.boxWidth).toBeNull();
-    expect(startUpdatesOf([textTarget({ boxWidth: 600 })])[0]!.boxWidth).toBe(600);
+    expect(startUpdatesOf([textTarget()])[0]!.boxHeight).toBeNull();
+    expect(startUpdatesOf([textTarget({ boxWidth: 600, boxHeight: 320 })])[0]!.boxWidth).toBe(600);
+    expect(startUpdatesOf([textTarget({ boxWidth: 600, boxHeight: 320 })])[0]!.boxHeight).toBe(320);
     expect("boxWidth" in startUpdatesOf([target()])[0]!).toBe(false);
+    expect("boxHeight" in startUpdatesOf([target()])[0]!).toBe(false);
   });
 
   it("起始快照复制变换对象，手势修改不会污染文档值", () => {

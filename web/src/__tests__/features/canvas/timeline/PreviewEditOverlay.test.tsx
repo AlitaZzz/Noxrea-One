@@ -33,6 +33,7 @@ function overlayState(overrides: Partial<PreviewOverlayState> = {}): PreviewOver
       { kind: "corner-ne", point: { x: 100, y: 0 } },
       { kind: "rotate", point: { x: 50, y: -48 } },
     ],
+    textHandleAxis: null,
     guides: [{ axis: "x", position: 960 }],
     ...overrides,
   };
@@ -69,6 +70,42 @@ describe("预览编辑覆盖层", () => {
     // 旋转手柄连接线 + 一条吸附参考线
     expect(container.querySelectorAll("line")).toHaveLength(2);
     expect(container.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 1920 1080");
+  });
+
+  it("文本盒尺寸手柄使用宽度/高度文案并提供双击复位提示，图片/视频仍为缩放", () => {
+    const store = createPreviewOverlayStore();
+    store.set(overlayState({
+      textHandleAxis: "width",
+      handles: [
+        { kind: "edge-left", point: { x: 0, y: 50 } },
+        { kind: "edge-right", point: { x: 100, y: 50 } },
+      ],
+    }));
+    const { container } = render(<PreviewEditOverlay store={store} />);
+    const widthHandles = screen.getAllByRole("img", { name: "调整文本宽度" });
+    expect(widthHandles).toHaveLength(2);
+    expect(widthHandles[0]!.querySelector("title")?.textContent).toBe("双击恢复自动文本框");
+    expect(screen.queryByRole("img", { name: "左边缩放" })).toBeNull();
+
+    cleanup();
+    store.set(overlayState({
+      textHandleAxis: "height",
+      handles: [
+        { kind: "edge-top", point: { x: 50, y: 0 } },
+        { kind: "edge-bottom", point: { x: 50, y: 100 } },
+      ],
+    }));
+    render(<PreviewEditOverlay store={store} />);
+    expect(screen.getAllByRole("img", { name: "调整文本框高度" })).toHaveLength(2);
+    expect(screen.queryByRole("img", { name: "底边缩放" })).toBeNull();
+
+    cleanup();
+    store.set(overlayState({
+      handles: [{ kind: "edge-left", point: { x: 0, y: 50 } }],
+    }));
+    render(<PreviewEditOverlay store={store} />);
+    expect(screen.getByRole("img", { name: "左边缩放" })).toBeTruthy();
+    expect(container.querySelectorAll("title")).toHaveLength(0);
   });
 
   it("文档尺寸未就绪时渲染隐藏占位，不输出手柄与参考线", () => {

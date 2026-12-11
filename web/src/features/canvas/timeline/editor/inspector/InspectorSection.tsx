@@ -59,23 +59,41 @@ export function InspectorAccordion({
   );
 }
 
-/** 与静态分区共用同一套标题/内容视觉壳，标题行整行可点击。 */
-export function InspectorAccordionItem({
-  value,
-  title,
-  children,
-}: {
+type InspectorAccordionItemProps = {
   value: string;
   title: string;
   children: ReactNode;
-}) {
+  modified?: boolean;
+  modifiedLabel?: string;
+};
+
+/**
+ * 与静态分区共用同一套标题/内容视觉壳，标题行整行可点击。
+ * `modified` 为调用方派生的纯呈现状态：折叠时在标题后显示圆点，
+ * 展开时隐藏；圆点不进入焦点顺序，隐藏文案只补充可访问状态。
+ */
+export function InspectorAccordionItem({
+  value,
+  title,
+  modified,
+  modifiedLabel,
+  children,
+}: InspectorAccordionItemProps) {
   return (
     <AccordionItem value={value} className={SECTION_CLASS}>
       <AccordionHeader className="m-0">
         <AccordionTrigger
-          className={`${HEADER_CLASS} w-full text-sm font-medium text-foreground`}
+          className={`group ${HEADER_CLASS} w-full text-sm font-medium text-foreground`}
         >
-          {title}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate">{title}</span>
+            {modified && (
+              <span className="flex shrink-0 items-center group-data-[state=open]:hidden">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
+                {modifiedLabel && <span className="sr-only">{modifiedLabel}</span>}
+              </span>
+            )}
+          </span>
         </AccordionTrigger>
       </AccordionHeader>
       <AccordionContent>

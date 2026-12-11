@@ -30,6 +30,8 @@ export interface TimelineTextRasterInput {
   readonly documentHeight: number;
   /** 显式文本盒宽（文档像素）；缺省 = 自动 */
   readonly boxWidth?: number;
+  /** 显式文本盒高（文档像素）；缺省 = 自动 */
+  readonly boxHeight?: number;
 }
 
 const MAX_BITMAP_AREA = 4_000_000;
@@ -51,6 +53,7 @@ function inputKeyOf(input: TimelineTextRasterInput): string {
     input.style,
     input.ranges ?? [],
     input.boxWidth ?? null,
+    input.boxHeight ?? null,
     input.documentWidth,
     input.documentHeight,
   ]);
@@ -63,6 +66,7 @@ function cacheKeyOf(input: TimelineTextRasterInput, scale: number): string {
     input.style,
     input.ranges ?? [],
     input.boxWidth ?? null,
+    input.boxHeight ?? null,
     input.documentWidth,
     input.documentHeight,
     scale.toFixed(4),

@@ -9,7 +9,6 @@
 
 import {
   AlignCenter as LucideAlignCenter,
-  AlignJustify as LucideAlignJustify,
   AlignLeft as LucideAlignLeft,
   AlignRight as LucideAlignRight,
   ArrowLeft as LucideArrowLeft,
@@ -149,11 +148,15 @@ export * from './icons/canvas/SpeedIcon';
 export * from './icons/canvas/Storyboard4Icon';
 export * from './icons/canvas/Storyboard25Icon';
 export * from './icons/canvas/SunIcon';
+export * from './icons/canvas/TextDecorationNoneIcon';
 export * from './icons/canvas/ThermometerIcon';
 export * from './icons/canvas/TimelineFilmIcon';
 export * from './icons/canvas/TimelineSplitIcon';
 export * from './icons/canvas/UndoIcon';
 export * from './icons/canvas/UngroupIcon';
+export * from './icons/canvas/VerticalAlignBottomIcon';
+export * from './icons/canvas/VerticalAlignMiddleIcon';
+export * from './icons/canvas/VerticalAlignTopIcon';
 export * from './icons/canvas/VerticalLayoutIcon';
 export * from './icons/canvas/VideoToPromptIcon';
 export * from './icons/canvas/ZoomIcon';
@@ -309,7 +312,6 @@ const ZoomInOutlined = adaptIcon(LucideZoomIn);
 const ZoomOutOutlined = adaptIcon(LucideZoomOut);
 const BlendOutlined = InspectorBlendIcon;
 const AlignCenter = adaptIcon(LucideAlignCenter);
-const AlignJustify = adaptIcon(LucideAlignJustify);
 const AlignLeft = adaptIcon(LucideAlignLeft);
 const AlignRight = adaptIcon(LucideAlignRight);
 const Bold = adaptIcon(LucideBold);
@@ -331,7 +333,7 @@ const Type = adaptIcon(LucideType);
 const Wand2 = adaptIcon(LucideWand2);
 
 export {
-  AlignCenter, AlignJustify, AlignLeft, AlignRight,
+  AlignCenter, AlignLeft, AlignRight,
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, BlendOutlined, Bold,
   BorderInnerOutlined, BorderOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,

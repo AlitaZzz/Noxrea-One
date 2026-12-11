@@ -1354,7 +1354,11 @@
         "sw": "Scale from bottom left",
         "left": "Scale from left edge",
         "right": "Scale from right edge",
+        "top": "Scale from top edge",
         "bottom": "Scale from bottom edge",
+        "textWidth": "Adjust text width",
+        "textBoxHeight": "Adjust text box height",
+        "textBoxResetHint": "Double-click to restore the automatic text box",
         "rotate": "Rotate"
       },
       "textEditor": "Edit text"
@@ -1445,18 +1449,29 @@
         "content": "Content",
         "typography": "Typography",
         "spacing": "Spacing",
-        "background": "Background"
+        "appearance": "Appearance"
       },
-      "boxWidth": "Text width",
-      "boxWidthAuto": "Auto",
-      "boxWidthReset": "Reset to auto width",
+      "scopeSelection": "Editing a selection · Style changes apply only to the selection; content and alignment apply to the whole clip; text box size is adjusted in the preview.",
+      "scopeWhole": "No text selected · Style changes apply to the whole clip; text box size is adjusted in the preview.",
+      "modified": "Modified",
+      "italicUnsupported": "This font does not support italic",
+      "weightName": {
+        "100": "Thin",
+        "200": "ExtraLight",
+        "300": "Light",
+        "400": "Regular",
+        "500": "Medium",
+        "600": "SemiBold",
+        "700": "Bold",
+        "800": "ExtraBold",
+        "900": "Black"
+      },
       "fontFamily": "Font",
       "fontSize": "Size",
       "fontWeight": "Weight",
       "italic": "Italic",
       "color": "Color",
-      "alignLabel": "Horizontal align",
-      "verticalAlignLabel": "Vertical align",
+      "alignLabel": "Alignment",
       "lineHeight": "Line height",
       "letterSpacing": "Letter spacing",
       "background": "Background",
@@ -1467,8 +1482,10 @@
       "backgroundOffsetX": "Offset X",
       "backgroundOffsetY": "Offset Y",
       "stroke": "Stroke",
+      "strokeColor": "Stroke color",
       "strokeWidth": "Stroke width",
       "shadow": "Shadow",
+      "shadowColor": "Shadow color",
       "shadowBlur": "Blur",
       "shadowOffsetX": "Offset X",
       "shadowOffsetY": "Offset Y",
@@ -1477,12 +1494,13 @@
         "left": "Align left",
         "center": "Align center",
         "right": "Align right",
-        "justify": "Justify"
+        "rowHorizontal": "Horizontal",
+        "rowVertical": "Vertical"
       },
       "verticalAlign": {
-        "top": "Top",
-        "middle": "Middle",
-        "bottom": "Bottom"
+        "top": "Vertical top",
+        "middle": "Vertical middle",
+        "bottom": "Vertical bottom"
       },
       "decoration": {
         "none": "No decoration",

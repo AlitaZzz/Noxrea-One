@@ -10,12 +10,15 @@ import { useTranslation } from "react-i18next";
 
 import {
   AlignCenter,
-  AlignJustify,
   AlignLeft,
   AlignRight,
   ReloadOutlined,
   Strikethrough,
+  TextDecorationNoneIcon,
   Underline,
+  VerticalAlignBottomIcon,
+  VerticalAlignMiddleIcon,
+  VerticalAlignTopIcon,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { ColorPicker } from "@/components/ui/color-picker";
@@ -36,7 +39,6 @@ import {
   TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
   TIMELINE_TEXT_BACKGROUND_PADDING_MAX,
   TIMELINE_TEXT_BACKGROUND_RADIUS_MAX,
-  TIMELINE_TEXT_BOX_WIDTH_MAX,
   TIMELINE_TEXT_FONT_SIZE_MAX,
   TIMELINE_TEXT_FONT_SIZE_MIN,
   TIMELINE_TEXT_LETTER_SPACING_MAX,
@@ -64,11 +66,11 @@ import { InspectorAccordionItem } from "./InspectorSection";
 export interface TextFieldsProps {
   text: string;
   style: TimelineTextStyle;
+  /** 当前文档高度对应的默认样式，用于分组修改状态判定 */
+  defaultStyle: TimelineTextStyle;
   ranges?: readonly TimelineTextRangeStyle[];
   /** 当前片段内的选区；null 表示无选区，提交块级样式 */
   selection: { readonly start: number; readonly end: number } | null;
-  /** 显式文本盒宽；undefined = 自动 */
-  boxWidth?: number;
   editable: boolean;
   onCommitText: (text: string) => void;
   onCommitStyle: (style: TimelineTextStyle) => void;
@@ -77,26 +79,79 @@ export interface TextFieldsProps {
     end: number,
     patch: Partial<TimelineTextStyle>,
   ) => void;
-  /** number 写显式盒宽，null 恢复自动 */
-  onCommitBoxWidth: (boxWidth: number | null) => void;
 }
 
 const ALIGNS: readonly { value: TimelineTextAlign; icon: React.ReactNode }[] = [
   { value: "left", icon: <AlignLeft /> },
   { value: "center", icon: <AlignCenter /> },
   { value: "right", icon: <AlignRight /> },
-  { value: "justify", icon: <AlignJustify /> },
 ];
 
-const VERTICAL_ALIGNS: readonly TimelineTextVerticalAlign[] = ["top", "middle", "bottom"];
+const VERTICAL_ALIGNS: readonly {
+  value: TimelineTextVerticalAlign;
+  icon: React.ReactNode;
+}[] = [
+  { value: "top", icon: <VerticalAlignTopIcon /> },
+  { value: "middle", icon: <VerticalAlignMiddleIcon /> },
+  { value: "bottom", icon: <VerticalAlignBottomIcon /> },
+];
 const DECORATIONS: readonly TimelineTextDecoration[] = ["none", "underline", "line-through"];
 const WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900] as const;
+const STROKE_ON_WIDTH = 1;
+const SHADOW_ON_BLUR = 4;
+
+const TYPOGRAPHY_STYLE_KEYS: readonly (keyof TimelineTextStyle)[] = [
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "fontStyle",
+  "color",
+  "textDecoration",
+  "writingMode",
+  "textAlign",
+  "verticalAlign",
+];
+const SPACING_STYLE_KEYS: readonly (keyof TimelineTextStyle)[] = [
+  "lineHeight",
+  "letterSpacing",
+];
+const APPEARANCE_STYLE_KEYS: readonly (keyof TimelineTextStyle)[] = [
+  "backgroundColor",
+  "backgroundRadius",
+  "backgroundPaddingX",
+  "backgroundPaddingY",
+  "backgroundOffsetX",
+  "backgroundOffsetY",
+  "strokeColor",
+  "strokeWidth",
+  "shadowColor",
+  "shadowBlur",
+  "shadowOffsetX",
+  "shadowOffsetY",
+];
+
+function differsFromDefaults(
+  style: TimelineTextStyle,
+  defaults: TimelineTextStyle,
+  keys: readonly (keyof TimelineTextStyle)[],
+): boolean {
+  return keys.some((key) => style[key] !== defaults[key]);
+}
+
+function hasRangeStyle(
+  ranges: readonly TimelineTextRangeStyle[],
+  keys: readonly (keyof TimelineTextStyle)[],
+): boolean {
+  return ranges.some((range) =>
+    keys.some((key) => Object.prototype.hasOwnProperty.call(range.style, key)),
+  );
+}
 
 export const TIMELINE_TEXT_GROUP_IDS = {
   content: "content",
   typography: "typography",
   spacing: "spacing",
-  background: "background",
+  appearance: "appearance",
 } as const;
 
 export const TIMELINE_TEXT_DEFAULT_OPEN_GROUPS: readonly string[] = [
@@ -163,14 +218,13 @@ function Row({
 export function TextFields({
   text,
   style,
+  defaultStyle,
   ranges = [],
   selection,
-  boxWidth,
   editable,
   onCommitText,
   onCommitStyle,
   onCommitRangeStyle,
-  onCommitBoxWidth,
 }: TextFieldsProps) {
   const { t } = useTranslation();
   const selectionStyles = selectionStylesOf(style, ranges, selection);
@@ -192,6 +246,11 @@ export function TextFields({
       onCommitRangeStyle(selection.start, selection.end, patch);
       return;
     }
+    onCommitStyle({ ...style, ...patch });
+  };
+  // 对齐是块级属性：即使存在文本选区也写块级样式，不写 ranges（Spec 4.4）。
+  const commitBlock = (patch: Partial<TimelineTextStyle>): void => {
+    if (!editable) return;
     onCommitStyle({ ...style, ...patch });
   };
 
@@ -219,8 +278,6 @@ export function TextFields({
   const fontFamily = common("fontFamily");
   const fontWeight = common("fontWeight");
   const fontStyle = common("fontStyle");
-  const align = common("textAlign");
-  const verticalAlign = common("verticalAlign");
   const decoration = common("textDecoration");
   const selectedFontFamily = fontFamily.mixed ? null : fontFamily.value;
   const weightOptions = selectedFontFamily
@@ -231,6 +288,26 @@ export function TextFields({
   const italicSupported = selectedFontFamily
     ? fontSupportsStyle(selectedFontFamily, "italic")
     : true;
+  const italicUnavailable =
+    !italicSupported && !fontStyle.mixed && fontStyle.value !== "italic";
+
+  const strokeWidth = common("strokeWidth");
+  const strokeEnabled = strokeWidth.value > 0;
+  const shadowBlur = common("shadowBlur");
+  const shadowOffsetX = common("shadowOffsetX");
+  const shadowOffsetY = common("shadowOffsetY");
+  const shadowEnabled =
+    shadowBlur.value > 0 || shadowOffsetX.value !== 0 || shadowOffsetY.value !== 0;
+
+  const typographyModified =
+    differsFromDefaults(style, defaultStyle, TYPOGRAPHY_STYLE_KEYS) ||
+    hasRangeStyle(ranges, TYPOGRAPHY_STYLE_KEYS);
+  const spacingModified =
+    differsFromDefaults(style, defaultStyle, SPACING_STYLE_KEYS) ||
+    hasRangeStyle(ranges, SPACING_STYLE_KEYS);
+  const appearanceModified =
+    differsFromDefaults(style, defaultStyle, APPEARANCE_STYLE_KEYS) ||
+    hasRangeStyle(ranges, APPEARANCE_STYLE_KEYS);
 
   return (
     <>
@@ -260,41 +337,13 @@ export function TextFields({
             }}
           />
         </Row>
-
-        <Row label={t("timeline.text.boxWidth")}>
-          <NumberInput
-            aria-label={t("timeline.text.boxWidth")}
-            value={boxWidth === undefined ? null : boxWidth}
-            min={1}
-            max={TIMELINE_TEXT_BOX_WIDTH_MAX}
-            step={1}
-            precision={0}
-            disabled={!editable}
-            controls={false}
-            className="h-8 [&>input]:h-8"
-            suffix={
-              boxWidth === undefined
-                ? t("timeline.text.boxWidthAuto")
-                : "px"
-            }
-            // 越界值交给提交层钳制；空值/非数值不提交，恢复自动只走重置按钮。
-            validate={() => true}
-            onCommit={(value) => {
-              if (value !== null && editable) onCommitBoxWidth(value);
-            }}
-            onResetValue={() => {
-              if (editable) onCommitBoxWidth(null);
-            }}
-            isDefault={boxWidth === undefined}
-            resetLabel={t("timeline.text.boxWidthReset")}
-            onPressEnter={(event) => event.currentTarget.blur()}
-          />
-        </Row>
       </InspectorAccordionItem>
 
       <InspectorAccordionItem
         value={TIMELINE_TEXT_GROUP_IDS.typography}
         title={t("timeline.text.group.typography")}
+        modified={typographyModified}
+        modifiedLabel={t("timeline.text.modified")}
       >
         <Row label={t("timeline.text.fontFamily")} mixed={fontFamily.mixed}>
           <TextFontSelect
@@ -343,7 +392,7 @@ export function TextFields({
               <SelectContent>
                 {weightOptions.map((weight) => (
                   <SelectItem key={weight} value={String(weight)}>
-                    {weight}
+                    {weight} · {t(`timeline.text.weightName.${weight}`)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -368,16 +417,22 @@ export function TextFields({
                 size="icon-sm"
                 aria-pressed={fontStyle.value === "italic" && !fontStyle.mixed}
                 aria-label={t("timeline.text.italic")}
-                disabled={
-                  !editable ||
-                  (!italicSupported && !fontStyle.mixed && fontStyle.value !== "italic")
-                }
-                onClick={() => commit({ fontStyle: fontStyle.value === "italic" ? "normal" : "italic" })}
+                aria-disabled={italicUnavailable || undefined}
+                disabled={!editable}
+                className={italicUnavailable ? "cursor-not-allowed opacity-50" : undefined}
+                onClick={() => {
+                  if (italicUnavailable) return;
+                  commit({ fontStyle: fontStyle.value === "italic" ? "normal" : "italic" });
+                }}
               >
                 <span className="font-serif text-sm italic">I</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">{t("timeline.text.italic")}</TooltipContent>
+            <TooltipContent side="top">
+              {italicUnavailable
+                ? t("timeline.text.italicUnsupported")
+                : t("timeline.text.italic")}
+            </TooltipContent>
           </Tooltip>
           {DECORATIONS.map((value) => (
             <Tooltip key={value}>
@@ -392,7 +447,7 @@ export function TextFields({
                   onClick={() => commit({ textDecoration: value })}
                 >
                   {value === "none"
-                    ? <span className="text-xs">A</span>
+                    ? <TextDecorationNoneIcon />
                     : value === "underline"
                       ? <Underline />
                       : <Strikethrough />}
@@ -405,48 +460,85 @@ export function TextFields({
           ))}
         </div>
 
-        <Row label={t("timeline.text.alignLabel")} mixed={align.mixed}>
-          <div className="flex gap-1">
-            {ALIGNS.map((item) => (
-              <Button
-                key={item.value}
-                type="button"
-                variant={!align.mixed && align.value === item.value ? "secondary" : "ghost"}
-                size="icon-sm"
-                aria-pressed={!align.mixed && align.value === item.value}
-                aria-label={t(`timeline.text.align.${item.value}`)}
-                disabled={!editable}
-                onClick={() => commit({ textAlign: item.value })}
-              >
-                {item.icon}
-              </Button>
-            ))}
-          </div>
-        </Row>
-
-        <Row label={t("timeline.text.verticalAlignLabel")} mixed={verticalAlign.mixed}>
-          <Select
-            value={verticalAlign.mixed ? undefined : verticalAlign.value}
-            disabled={!editable}
-            onValueChange={(value) => commit({ verticalAlign: value as TimelineTextVerticalAlign })}
+        <Row label={t("timeline.text.alignLabel")}>
+          <div
+            className="flex w-fit flex-col gap-1"
+            role="group"
+            aria-label={t("timeline.text.alignLabel")}
           >
-            <SelectTrigger aria-label={t("timeline.text.verticalAlignLabel")} className="h-8 w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {VERTICAL_ALIGNS.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {t(`timeline.text.verticalAlign.${value}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {t("timeline.text.align.rowHorizontal")}
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {ALIGNS.map((item) => (
+                  <Button
+                    key={item.value}
+                    type="button"
+                    variant={
+                      style.writingMode === "horizontal" && style.textAlign === item.value
+                        ? "secondary"
+                        : "ghost"
+                    }
+                    size="icon-sm"
+                    aria-pressed={
+                      style.writingMode === "horizontal" && style.textAlign === item.value
+                    }
+                    aria-label={t(`timeline.text.align.${item.value}`)}
+                    disabled={!editable}
+                    onClick={() =>
+                      commitBlock({
+                        writingMode: "horizontal",
+                        textAlign: item.value,
+                        verticalAlign: "middle",
+                      })}
+                  >
+                    {item.icon}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {t("timeline.text.align.rowVertical")}
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {VERTICAL_ALIGNS.map((item) => (
+                  <Button
+                    key={item.value}
+                    type="button"
+                    variant={
+                      style.writingMode === "vertical" && style.verticalAlign === item.value
+                        ? "secondary"
+                        : "ghost"
+                    }
+                    size="icon-sm"
+                    aria-pressed={
+                      style.writingMode === "vertical" && style.verticalAlign === item.value
+                    }
+                    aria-label={t(`timeline.text.verticalAlign.${item.value}`)}
+                    disabled={!editable}
+                    onClick={() =>
+                      commitBlock({
+                        writingMode: "vertical",
+                        verticalAlign: item.value,
+                        textAlign: "center",
+                      })}
+                  >
+                    {item.icon}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
         </Row>
       </InspectorAccordionItem>
 
       <InspectorAccordionItem
         value={TIMELINE_TEXT_GROUP_IDS.spacing}
         title={t("timeline.text.group.spacing")}
+        modified={spacingModified}
+        modifiedLabel={t("timeline.text.modified")}
       >
         <div className="grid grid-cols-2 gap-2">
           <Row label={t("timeline.text.lineHeight")} mixed={common("lineHeight").mixed}>
@@ -486,8 +578,10 @@ export function TextFields({
       </InspectorAccordionItem>
 
       <InspectorAccordionItem
-        value={TIMELINE_TEXT_GROUP_IDS.background}
-        title={t("timeline.text.group.background")}
+        value={TIMELINE_TEXT_GROUP_IDS.appearance}
+        title={t("timeline.text.group.appearance")}
+        modified={appearanceModified}
+        modifiedLabel={t("timeline.text.modified")}
       >
         <div className="flex items-center justify-between">
           <span className="text-xs text-muted-foreground">{t("timeline.text.background")}</span>
@@ -555,63 +649,104 @@ export function TextFields({
           </div>
         )}
 
-        <div className="flex flex-col gap-2 rounded-md border border-border/60 p-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">{t("timeline.text.stroke")}</span>
-            <ColorPicker
-              size="sm"
-              value={common("strokeColor").value}
-              disabled={!editable}
-              onChangeComplete={(color) => commit({ strokeColor: color })}
-            />
-          </div>
-          <NumberField
-            label={t("timeline.text.strokeWidth")}
-            value={common("strokeWidth").value}
-            min={0}
-            max={TIMELINE_TEXT_STROKE_WIDTH_MAX}
-            editable={editable}
-            onCommit={(value) => commit({ strokeWidth: value })}
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-muted-foreground">{t("timeline.text.stroke")}</span>
+          <Switch
+            aria-label={t("timeline.text.stroke")}
+            checked={strokeEnabled}
+            disabled={!editable}
+            onCheckedChange={(checked) =>
+              commit(
+                checked
+                  ? {
+                      strokeWidth:
+                        strokeWidth.value > 0 ? strokeWidth.value : STROKE_ON_WIDTH,
+                    }
+                  : { strokeWidth: 0 },
+              )}
           />
         </div>
 
-        <div className="flex flex-col gap-2 rounded-md border border-border/60 p-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">{t("timeline.text.shadow")}</span>
-            <ColorPicker
-              size="sm"
-              value={common("shadowColor").value}
-              disabled={!editable}
-              onChangeComplete={(color) => commit({ shadowColor: color })}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
+        {strokeEnabled && (
+          <div className="flex flex-col gap-2 rounded-md border border-border/60 p-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">
+                {t("timeline.text.strokeColor")}
+              </span>
+              <ColorPicker
+                size="sm"
+                value={common("strokeColor").value}
+                disabled={!editable}
+                onChangeComplete={(color) => commit({ strokeColor: color })}
+              />
+            </div>
             <NumberField
-              label={t("timeline.text.shadowBlur")}
-              value={common("shadowBlur").value}
+              label={t("timeline.text.strokeWidth")}
+              value={strokeWidth.value}
               min={0}
-              max={TIMELINE_TEXT_SHADOW_BLUR_MAX}
+              max={TIMELINE_TEXT_STROKE_WIDTH_MAX}
               editable={editable}
-              onCommit={(value) => commit({ shadowBlur: value })}
-            />
-            <NumberField
-              label={t("timeline.text.shadowOffsetX")}
-              value={common("shadowOffsetX").value}
-              min={-TIMELINE_TEXT_SHADOW_OFFSET_MAX}
-              max={TIMELINE_TEXT_SHADOW_OFFSET_MAX}
-              editable={editable}
-              onCommit={(value) => commit({ shadowOffsetX: value })}
-            />
-            <NumberField
-              label={t("timeline.text.shadowOffsetY")}
-              value={common("shadowOffsetY").value}
-              min={-TIMELINE_TEXT_SHADOW_OFFSET_MAX}
-              max={TIMELINE_TEXT_SHADOW_OFFSET_MAX}
-              editable={editable}
-              onCommit={(value) => commit({ shadowOffsetY: value })}
+              onCommit={(value) => commit({ strokeWidth: value })}
             />
           </div>
+        )}
+
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-muted-foreground">{t("timeline.text.shadow")}</span>
+          <Switch
+            aria-label={t("timeline.text.shadow")}
+            checked={shadowEnabled}
+            disabled={!editable}
+            onCheckedChange={(checked) =>
+              commit(
+                checked
+                  ? { shadowBlur: SHADOW_ON_BLUR, shadowOffsetX: 0, shadowOffsetY: 0 }
+                  : { shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0 },
+              )}
+          />
         </div>
+
+        {shadowEnabled && (
+          <div className="flex flex-col gap-2 rounded-md border border-border/60 p-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">
+                {t("timeline.text.shadowColor")}
+              </span>
+              <ColorPicker
+                size="sm"
+                value={common("shadowColor").value}
+                disabled={!editable}
+                onChangeComplete={(color) => commit({ shadowColor: color })}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberField
+                label={t("timeline.text.shadowBlur")}
+                value={shadowBlur.value}
+                min={0}
+                max={TIMELINE_TEXT_SHADOW_BLUR_MAX}
+                editable={editable}
+                onCommit={(value) => commit({ shadowBlur: value })}
+              />
+              <NumberField
+                label={t("timeline.text.shadowOffsetX")}
+                value={shadowOffsetX.value}
+                min={-TIMELINE_TEXT_SHADOW_OFFSET_MAX}
+                max={TIMELINE_TEXT_SHADOW_OFFSET_MAX}
+                editable={editable}
+                onCommit={(value) => commit({ shadowOffsetX: value })}
+              />
+              <NumberField
+                label={t("timeline.text.shadowOffsetY")}
+                value={shadowOffsetY.value}
+                min={-TIMELINE_TEXT_SHADOW_OFFSET_MAX}
+                max={TIMELINE_TEXT_SHADOW_OFFSET_MAX}
+                editable={editable}
+                onCommit={(value) => commit({ shadowOffsetY: value })}
+              />
+            </div>
+          </div>
+        )}
       </InspectorAccordionItem>
     </>
   );

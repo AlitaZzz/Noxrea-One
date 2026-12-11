@@ -10,6 +10,7 @@ describe("预览编辑手柄光标", () => {
     expect(previewCursorForHandle("corner-sw", 0)).toBe("nesw-resize");
     expect(previewCursorForHandle("edge-left", 0)).toBe("ew-resize");
     expect(previewCursorForHandle("edge-right", 0)).toBe("ew-resize");
+    expect(previewCursorForHandle("edge-top", 0)).toBe("ns-resize");
     expect(previewCursorForHandle("edge-bottom", 0)).toBe("ns-resize");
     expect(previewCursorForHandle("rotate", 0)).toBe("grab");
   });
@@ -21,11 +22,13 @@ describe("预览编辑手柄光标", () => {
     // 左右边旋转后变为上下方向，底边变为水平方向。
     expect(previewCursorForHandle("edge-left", 90)).toBe("ns-resize");
     expect(previewCursorForHandle("edge-right", 90)).toBe("ns-resize");
+    expect(previewCursorForHandle("edge-top", 90)).toBe("ew-resize");
     expect(previewCursorForHandle("edge-bottom", 90)).toBe("ew-resize");
   });
 
   it("旋转 45° 时对角手柄落到轴向光标", () => {
     expect(previewCursorForHandle("corner-nw", 45)).toBe("ns-resize");
+    expect(previewCursorForHandle("edge-top", 45)).toBe("nesw-resize");
     expect(previewCursorForHandle("edge-bottom", 45)).toBe("nesw-resize");
   });
 

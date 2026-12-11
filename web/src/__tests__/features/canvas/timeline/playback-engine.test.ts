@@ -40,6 +40,8 @@ interface FrameRequestLog {
   cache?: string;
   previewMaxWidth?: number;
   previewMaxHeight?: number;
+  desiredWidth?: number;
+  desiredHeight?: number;
   resolve: (frame: {
     mediaId: string;
     sourceTime: number;
@@ -79,6 +81,8 @@ function controllablePool(): {
         cache?: string;
         previewMaxWidth?: number;
         previewMaxHeight?: number;
+        desiredWidth?: number;
+        desiredHeight?: number;
       },
     ) => (
       new Promise((resolve) => {
@@ -88,6 +92,8 @@ function controllablePool(): {
           cache: options.cache,
           previewMaxWidth: options.previewMaxWidth,
           previewMaxHeight: options.previewMaxHeight,
+          desiredWidth: options.desiredWidth,
+          desiredHeight: options.desiredHeight,
           resolve,
         });
       })

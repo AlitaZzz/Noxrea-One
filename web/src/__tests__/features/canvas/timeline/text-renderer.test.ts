@@ -32,6 +32,8 @@ function recordingContext() {
     shadowOffsetY: 0,
     save() {},
     restore() {},
+    translate() {},
+    rotate() {},
     beginPath() {},
     rect(...args: number[]) {
       events.push({
@@ -261,6 +263,79 @@ describe("时间线文本绘制", () => {
         .toBe(layout.originX + line.runs[0]!.x - style.backgroundPaddingX);
       expect(background.args![0]!, textAlign).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it("竖排按列绘制：直立字素在单元格居中，拉丁整段旋转，列背景先于字形", () => {
+    const style = styleOf({
+      writingMode: "vertical",
+      verticalAlign: "top",
+      backgroundColor: "#112233",
+      backgroundPaddingX: 4,
+      backgroundPaddingY: 6,
+    });
+    const layout = layoutTimelineText({
+      text: "中abc",
+      style,
+      documentWidth: 1000,
+      documentHeight: 1000,
+    });
+    const { context, events } = recordingContext();
+    renderTimelineTextLayout(context, layout);
+
+    const column = layout.columns[0]!;
+    const columnLeft = layout.originX + column.left;
+    const backgrounds = events.filter(
+      (event) => event.type === "rect" || event.type === "roundRect",
+    );
+    expect(backgrounds).toHaveLength(1);
+    expect(backgrounds[0]!.args).toEqual([
+      columnLeft - 4,
+      layout.originY - 6,
+      column.width + 8,
+      column.length + 12,
+    ]);
+
+    const glyphs = events.filter((event) => event.type === "fillText");
+    expect(glyphs.map((event) => event.text)).toEqual(["中", "abc"]);
+    // 直立 cluster：列内水平居中、沿列按单元格居中。
+    expect(glyphs[0]!.args).toEqual([
+      columnLeft + column.width / 2,
+      layout.originY + 50,
+    ]);
+    // 旋转 run 在 translate/rotate 后的局部坐标原点绘制。
+    expect(glyphs[1]!.args).toEqual([0, 0]);
+
+    const firstGlyphIndex = events.findIndex((event) => event.type === "fillText");
+    const lastBackgroundIndex = events.reduce(
+      (last, event, index) => (event.type === "rect" || event.type === "roundRect" ? index : last),
+      -1,
+    );
+    expect(lastBackgroundIndex).toBeLessThan(firstGlyphIndex);
+  });
+
+  it("竖排装饰线沿列方向绘制在字形侧边", () => {
+    const style = styleOf({
+      writingMode: "vertical",
+      verticalAlign: "top",
+      textDecoration: "underline",
+    });
+    const layout = layoutTimelineText({
+      text: "中",
+      style,
+      documentWidth: 1000,
+      documentHeight: 1000,
+    });
+    const { context, events } = recordingContext();
+    renderTimelineTextLayout(context, layout);
+    const column = layout.columns[0]!;
+    const columnLeft = layout.originX + column.left;
+    const decoration = events.find((event) => event.type === "fillRect")!;
+    expect(decoration.args).toEqual([
+      columnLeft + column.width / 2 + 42,
+      layout.originY,
+      6,
+      100,
+    ]);
   });
 
   it("按文档坐标绘制时以位图左上角为绘制原点（导出路径）", () => {

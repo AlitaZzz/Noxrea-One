@@ -132,6 +132,7 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
             style: clip.style,
             ...(clip.ranges ? { ranges: clip.ranges } : {}),
             ...(clip.boxWidth !== undefined ? { boxWidth: clip.boxWidth } : {}),
+            ...(clip.boxHeight !== undefined ? { boxHeight: clip.boxHeight } : {}),
             transform: clip.transform,
             opacity: clip.opacity,
             blendMode: clip.blendMode,
