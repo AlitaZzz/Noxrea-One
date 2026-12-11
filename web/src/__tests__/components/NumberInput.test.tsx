@@ -455,7 +455,7 @@ describe("NumberInput compact", () => {
 
     expect(group).toHaveClass(
       "has-[[data-slot=input-group-control]:focus-visible]:ring-1",
-      "has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50",
+      "has-[[data-slot=input-group-control]:focus-visible]:ring-ring/30",
     );
     // 无边框形态必须用可见 ring 替代 InputGroup 基类的 ring-0
     expect(group).not.toHaveClass(

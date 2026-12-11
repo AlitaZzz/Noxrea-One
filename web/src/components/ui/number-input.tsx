@@ -429,7 +429,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       data-variant={variant}
       className={cn(
         compact &&
-          "h-7 border-0 bg-transparent p-0 shadow-none has-[[data-slot=input-group-control]:focus-visible]:ring-1 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50 [&>input]:h-7 [&>input]:px-0 [&>input]:text-right [&>input]:text-xs",
+          "h-7 border-0 bg-transparent p-0 shadow-none has-[[data-slot=input-group-control]:focus-visible]:ring-1 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/30 [&>input]:h-7 [&>input]:px-0 [&>input]:text-right [&>input]:text-xs",
         className,
       )}
       style={style}
