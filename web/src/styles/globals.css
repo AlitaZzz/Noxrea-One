@@ -4,6 +4,13 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* 指针交接的时间线分区焦点不显示焦点环：即使随后使用键盘快捷键，
+   focus-visible 也不再绘制；Tab 进入时没有该标记，按正常键盘焦点样式显示。
+   口径见 specs/canvas/timeline/canvas-timeline-shortcuts.md 规则 5.4。 */
+[data-pointer-focus]:focus-visible {
+  box-shadow: none;
+}
+
 /* ===== Animations ===== */
 @keyframes fadeIn {
   from { opacity: 0; }

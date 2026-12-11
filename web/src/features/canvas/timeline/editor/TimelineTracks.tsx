@@ -148,6 +148,7 @@ import {
   unclampedSecondsFromClientX,
   zoomSliderToPixelsPerSecond,
 } from "./geometry";
+import { focusPaneAnchor } from "./pane-focus";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 import type { ClipNewTrackTarget, SourceDropPlacement } from "./source-placement";
 import {
@@ -223,7 +224,7 @@ export interface TimelineViewportController {
   /** 自然结束：按结束前的挂起快照决定是否露出末尾 */
   endPlayback: (seconds: number) => void;
   /** 指针激活的添加成功后把键盘焦点交回时间线编辑区（10.8.2.12） */
-  focus: () => void;
+  focus: (pointerInitiated: boolean) => void;
 }
 
 export interface TimelineTracksProps {
@@ -1758,9 +1759,9 @@ export function TimelineTracks({
         const suspended = followSuspendedRef.current || pointerSessionRef.current;
         if (!suspended) revealPlayhead(seconds);
       },
-      focus: () => {
+      focus: (pointerInitiated) => {
         // preventScroll：视口滚动由播放头 reveal/跟随管理，焦点交接不得改写 scrollLeft。
-        scrollRef.current?.focus({ preventScroll: true });
+        if (scrollRef.current) focusPaneAnchor(scrollRef.current, pointerInitiated);
       },
     };
     registerViewportController(controller);
@@ -4361,7 +4362,12 @@ export function TimelineTracks({
   }, [applyZoomTick, activeZoomTick, pxPerSecond]);
 
   return (
-    <Card className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0" ref={rootRef}>
+    <Card
+      ref={rootRef}
+      data-editor-pane="timeline"
+      tabIndex={-1}
+      className="flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0 outline-none"
+    >
       <div
         className="flex shrink-0 items-center gap-2 border-b border-border px-3"
         style={{ height: TIMELINE_TOOLBAR_HEIGHT }}
@@ -4589,10 +4595,11 @@ export function TimelineTracks({
 
             <div
               ref={scrollRef}
-              className="scrollbar-ui relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden outline-none"
+              data-editor-pane-focus=""
+              className="scrollbar-ui relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               role="region"
               aria-label={t("timeline.tracks.region")}
-              tabIndex={-1}
+              tabIndex={0}
               onScroll={syncRulerScroll}
             >
               <div

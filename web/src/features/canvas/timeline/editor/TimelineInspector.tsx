@@ -344,7 +344,10 @@ function InspectorShell({ children, centered = false }: { children: ReactNode; c
       role="region"
       aria-label={t("timeline.inspector.title")}
       data-timeline-inspector=""
-      className={`flex h-full min-h-0 w-full flex-col overflow-hidden py-0 ${
+      data-editor-pane="inspector"
+      data-editor-pane-focus=""
+      tabIndex={-1}
+      className={`flex h-full min-h-0 w-full flex-col overflow-hidden py-0 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
         centered ? "items-center justify-center gap-2 px-4 text-center" : "gap-0"
       }`}
     >

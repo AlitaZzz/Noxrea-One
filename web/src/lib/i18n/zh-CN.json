@@ -1200,6 +1200,7 @@
       "resizeInspector": "调整属性栏宽度"
     },
     "bin": {
+      "region": "素材面板",
       "upload": "上传",
       "uploading": "上传中",
       "empty": "暂无素材。上传文件，或添加画布上的媒体节点。",
@@ -1336,6 +1337,7 @@
       }
     },
     "preview": {
+      "stage": "预览编辑区",
       "canvas": "时间线预览",
       "play": "播放",
       "pause": "暂停",

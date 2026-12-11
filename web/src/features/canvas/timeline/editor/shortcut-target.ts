@@ -1,38 +1,16 @@
 /**
- * 时间线全局快捷键的目标判定与动作解析（规则 4.10 / 10.8.3.7）。
+ * 时间线快捷键的键位所有者判定与动作解析。
  *
- * 先处理 Ctrl/Cmd+Z 撤销/重做（聚焦按钮、标签、滑杆等交互目标时仍可撤销），
- * 再处理 Delete/Backspace：它是选区级命令，只有文本编辑目标和布局分隔条
- * 拥有该按键；其余按键跳过可编辑或可交互目标以及其他修饰键组合，避免控件
- * 原生键盘操作被播放、定位或切换吞掉。判定只基于语义角色与原生元素，不为
- * 单个控件叠加标记或分支。
+ * 口径见 `specs/canvas/timeline/canvas-timeline-shortcuts.md`：
+ * - 规则 2「解析优先级与键位所有权」
+ * - 规则 5「焦点归属与编辑区」
+ *
+ * DOM 焦点、键位所有权和编辑器命令上下文是三个独立概念：焦点停在按钮上
+ * 不代表按钮拥有方向键。只有文本编辑上下文、复合控件和激活控件按各自的
+ * 原生语义保留按键，其余按键归编辑器表面（时间线命令）。
  */
-import { isEditableTarget } from "@/features/canvas/shared/dom";
 
-const INTERACTIVE_TARGET_SELECTOR = [
-  "input",
-  "textarea",
-  "select",
-  '[contenteditable="true"]',
-  "button",
-  "a[href]",
-  '[role="tab"]',
-  '[role="tabpanel"]',
-  '[role="radio"]',
-  '[role="slider"]',
-  '[role="separator"]',
-  '[role="button"]',
-  '[role="menu"]',
-  '[role="menuitem"]',
-  '[role="menuitemradio"]',
-  '[role="menuitemcheckbox"]',
-  '[role="option"]',
-].join(", ");
-
-export function isTimelineShortcutTarget(target: EventTarget | null): boolean {
-  return target instanceof Element
-    && target.closest(INTERACTIVE_TARGET_SELECTOR) !== null;
-}
+export type TimelineKeyOwner = "text" | "widget" | "activation" | "editor";
 
 export type TimelineShortcut =
   | "undo"
@@ -58,7 +36,7 @@ export interface TimelineShortcutOptions {
   reorderVisualClip?: boolean;
 }
 
-/** 只有文本类 input 才应保留原生全选；range/checkbox 等不是文本选择上下文 */
+/** 只有文本类 input 才构成文本编辑上下文；range/checkbox 等不是文本选择上下文 */
 const TEXT_INPUT_TYPES = new Set([
   "text",
   "search",
@@ -69,15 +47,121 @@ const TEXT_INPUT_TYPES = new Set([
   "number",
 ]);
 
-function isTextEditingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target instanceof HTMLInputElement) return TEXT_INPUT_TYPES.has(target.type);
-  return isEditableTarget(target);
+/** 原生激活型 input：只拥有 Space/Enter，不含文本编辑语义 */
+const ACTIVATION_INPUT_TYPES = new Set(["button", "submit", "reset", "image"]);
+
+/**
+ * 复合控件：拥有自己的原生键盘操作（方向键、Home/End、Space、Enter 等）。
+ * 不包含 `[role="tabpanel"]`：页签面板是内容表面，没有独占键盘语义。
+ */
+const WIDGET_TARGET_SELECTOR = [
+  '[role="combobox"]',
+  '[role="tab"]',
+  '[role="tablist"]',
+  '[role="radio"]',
+  '[role="radiogroup"]',
+  '[role="slider"]',
+  '[role="separator"]',
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="menuitem"]',
+  '[role="menuitemradio"]',
+  '[role="menuitemcheckbox"]',
+  '[role="option"]',
+  '[role="listbox"]',
+  '[role="tree"]',
+  '[role="treeitem"]',
+  '[role="grid"]',
+  '[role="gridcell"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="spinbutton"]',
+  '[role="scrollbar"]',
+].join(", ");
+
+/** 激活控件：按钮类拥有 Space/Enter，链接类只拥有 Enter（见规则 2.4）。 */
+const ACTIVATION_TARGET_SELECTOR = [
+  "button",
+  "summary",
+  "a[href]",
+  '[role="button"]',
+  '[role="link"]',
+].join(", ");
+
+interface TimelineKeyTarget {
+  owner: TimelineKeyOwner;
+  /** 最近一级键位所有者元素；用于判断原生焦点能力与链接语义。 */
+  element: Element | null;
 }
 
-/** 布局分隔条：方向键/Home/End/Enter 归组件所有，删除键也不得落到时间线选区。 */
+/**
+ * 逐级向上找到最近一级键位所有者。
+ *
+ * `contenteditable="false"` 是可编辑区域内嵌的非编辑孤岛：它是编辑边界，
+ * 必须停下并归编辑器表面，不能继续命中可编辑祖先。
+ */
+function classifyElement(element: Element): TimelineKeyOwner | null {
+  if (element instanceof HTMLInputElement) {
+    if (TEXT_INPUT_TYPES.has(element.type)) return "text";
+    if (ACTIVATION_INPUT_TYPES.has(element.type)) return "activation";
+    return "widget";
+  }
+  if (element instanceof HTMLTextAreaElement) return "text";
+  if (element instanceof HTMLSelectElement) return "widget";
+  if (element.hasAttribute("contenteditable")) {
+    return element.getAttribute("contenteditable") === "false" ? "editor" : "text";
+  }
+  if (element instanceof HTMLElement && element.isContentEditable) return "text";
+  if (element.matches('[role="textbox"]')) return "text";
+  if (element.matches(WIDGET_TARGET_SELECTOR)) return "widget";
+  if (element.matches(ACTIVATION_TARGET_SELECTOR)) return "activation";
+  return null;
+}
+
+function classifyTarget(target: EventTarget | null): TimelineKeyTarget {
+  if (!(target instanceof Element)) return { owner: "editor", element: null };
+  for (let element: Element | null = target; element; element = element.parentElement) {
+    const owner = classifyElement(element);
+    if (owner !== null) return { owner, element };
+  }
+  return { owner: "editor", element: null };
+}
+
+/** 判定事件目标的键位所有者；无法归属控件的区域归编辑器表面。 */
+export function resolveTimelineKeyOwner(target: EventTarget | null): TimelineKeyOwner {
+  return classifyTarget(target).owner;
+}
+
+/**
+ * 目标是否为可接收焦点的键位所有者（文本 / 复合 / 动作控件）。
+ *
+ * `pointerdown` 阶段只处理编辑器表面：文本与复合控件保留原生焦点；动作按钮
+ * 虽然返回 true，但由 `mousedown` 捕获阶段阻止默认聚焦并交回所属分区
+ * （快捷键 Spec 规则 5.2）。原生禁用控件不接收焦点，按编辑器表面处理，由
+ * 指针交接把焦点移回所属分区；剪贴板等非控件区域同样交给编辑器表面。
+ */
+export function isFocusOwningTarget(target: EventTarget | null): boolean {
+  const { owner, element } = classifyTarget(target);
+  if (owner === "editor" || element === null) return false;
+  return !element.matches(":disabled");
+}
+
 function isSeparatorTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="separator"]') !== null;
+}
+
+function isLinkActivationTarget(target: EventTarget | null): boolean {
+  const { owner, element } = classifyTarget(target);
+  if (owner !== "activation" || element === null) return false;
+  const role = element.getAttribute("role");
+  if (role === "button") return false;
+  if (role === "link") return true;
+  return element.matches("a[href]");
+}
+
+/** 文本编辑上下文拥有全部原生按键（含 Ctrl/Cmd+A）。 */
+function isTextEditingTarget(target: EventTarget | null): boolean {
+  return resolveTimelineKeyOwner(target) === "text";
 }
 
 /**
@@ -115,15 +199,17 @@ function isTimelineComposition(event: TimelineShortcutEvent): boolean {
 /**
  * 把键盘事件解析为时间线命令；返回 null 表示不处理。
  *
- * 顺序即规则：已处理的 defaultPrevented 事件不重复处理 → 撤销/重做优先 →
- * 其余带 Ctrl/Meta/Alt 的组合键不处理 → Delete/Backspace 仅文本编辑目标让位 →
- * 其余按键在交互目标内不处理 → 无修饰键快捷键。
+ * 顺序即规则（规则 2.1）：已处理/输入法 → 文本编辑上下文全部让位 →
+ * 撤销/重做 → Ctrl/Cmd+A → 其余修饰键组合不处理 → Delete/Backspace 选区级命令 →
+ * 复合控件让位 → 激活控件只保留激活键 → 无修饰键时间线映射。
  */
 export function resolveTimelineShortcut(
   event: TimelineShortcutEvent,
   options: TimelineShortcutOptions = {},
 ): TimelineShortcut | null {
   if (event.defaultPrevented || isTimelineComposition(event)) return null;
+  const owner = resolveTimelineKeyOwner(event.target);
+  if (owner === "text") return null;
   const commandModifier = event.ctrlKey === true || event.metaKey === true;
   const key = event.key.toLowerCase();
   if (commandModifier && event.altKey !== true && key === "z") {
@@ -133,18 +219,20 @@ export function resolveTimelineShortcut(
     return "redo";
   }
   if (commandModifier && event.altKey !== true && event.shiftKey !== true && key === "a") {
-    return isTextEditingTarget(event.target) ? null : "select-all";
+    return "select-all";
   }
   if (commandModifier || event.altKey === true) return null;
-  // Delete/Backspace 是选区级命令：原生按钮只消费 Enter/Space，Tabs/滑杆/菜单等
-  // 非文本控件也不消费删除键，因此不得被交互目标守卫拦截；文本编辑目标与
-  // 布局分隔条让位（分隔条的键盘归 Resizable 组件，10.3.3）。
+  // Delete/Backspace 是选区级命令：原生按钮只消费 Enter/Space，复合控件也不
+  // 消费删除键，因此不得被控件守卫拦截；文本目标已在函数入口让位，布局分隔条
+  // 的键盘归 Resizable 组件（10.3.3），删除键也不落到时间线选区。
   if (event.key === "Delete" || event.key === "Backspace") {
-    return isTextEditingTarget(event.target) || isSeparatorTarget(event.target)
-      ? null
-      : "delete";
+    return isSeparatorTarget(event.target) ? null : "delete";
   }
-  if (isTimelineShortcutTarget(event.target)) return null;
+  if (owner === "widget") return null;
+  if (owner === "activation") {
+    if (key === "enter") return null;
+    if (key === " " && !isLinkActivationTarget(event.target)) return null;
+  }
   switch (event.key) {
     case " ":
       return "toggle-playback";

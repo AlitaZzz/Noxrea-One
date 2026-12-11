@@ -184,6 +184,7 @@ import {
   TIMELINE_SPLITTER_SIZE,
   timelineSpanSeconds,
 } from "./geometry";
+import { findPaneFocusAnchor, focusPaneAnchor } from "./pane-focus";
 import { previewCursorForHandle } from "./preview-edit/cursor";
 import {
   geometryOfRect,
@@ -219,7 +220,12 @@ import {
   selectedTransformTargets,
   topmostTransformTargetAt,
 } from "./preview-edit/transform-targets";
-import { resolveTimelineShortcut, shouldSuppressTimelineSelectAll } from "./shortcut-target";
+import {
+  isFocusOwningTarget,
+  resolveTimelineKeyOwner,
+  resolveTimelineShortcut,
+  shouldSuppressTimelineSelectAll,
+} from "./shortcut-target";
 import type { TimelineSourceAudioUiCommand } from "./source-audio-command";
 import { collectTimelineSourceCandidates, type TimelineSourceCandidate } from "./source-candidates";
 import {
@@ -603,8 +609,62 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   );
   /** 指针激活的添加成功后把键盘焦点交回时间线（10.8.2.12） */
   const focusTimelineRegion = useCallback(() => {
-    viewportRef.current?.focus();
+    viewportRef.current?.focus(true);
   }, []);
+  /**
+   * 指针按下时把焦点交接到所属编辑分区（快捷键 Spec 规则 5.2）。
+   *
+   * 只处理编辑器表面：文本与复合控件保留原生焦点，动作按钮由
+   * `handleEditorMouseDownCapture` 交接；浮层和嵌套对话框不交接（React Portal
+   * 的事件仍会冒泡到编辑器根）。分区根通过
+   * `data-editor-pane` 标记，并可用 `data-editor-pane-focus` 指定真正的焦点
+   * 锚点（时间线为轨道视口）。`preventScroll` 避免点击轨道或标尺时改变滚动位置。
+   */
+  const handleEditorPointerDownCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (isFocusOwningTarget(event.target)) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const pane = target.closest<HTMLElement>("[data-editor-pane]");
+      if (!pane) return;
+      // 浮层/嵌套对话框内的按下不改变分区焦点；编辑器根自身可作为分区祖先。
+      const dialog = target.closest('[role="dialog"]');
+      if (dialog && dialog !== event.currentTarget) return;
+      focusPaneAnchor(findPaneFocusAnchor(pane), true);
+    },
+    [],
+  );
+  /**
+   * 动作按钮的指针点击不保留键盘焦点（快捷键 Spec 规则 5.2）。
+   *
+   * 浏览器默认在 `mousedown` 时把焦点留在按钮上：随后第一次键盘输入会绘制
+   * 按钮焦点环，Space 也会再次激活按钮而不是播放/暂停。这里在捕获阶段阻止
+   * 默认聚焦，把焦点交回所属分区；click 仍照常派发，不影响按钮动作与链接
+   * 导航。文本/复合控件与已经接管焦点的浮层不处理。
+   */
+  const handleEditorMouseDownCapture = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (resolveTimelineKeyOwner(target) !== "activation") return;
+      // 浮层/嵌套对话框内的按下不改变分区焦点；编辑器根自身可作为分区祖先。
+      const dialog = target.closest('[role="dialog"]');
+      if (dialog && dialog !== event.currentTarget) return;
+      const active = document.activeElement;
+      if (active instanceof Element) {
+        const layer = active.closest('[role="menu"], [role="listbox"], [role="tree"], [role="dialog"]');
+        if (layer && layer !== event.currentTarget) return;
+      }
+      // 编辑器头部等分区外的动作按钮回退到时间线锚点。
+      const pane = target.closest<HTMLElement>("[data-editor-pane]")
+        ?? event.currentTarget.querySelector<HTMLElement>('[data-editor-pane="timeline"]');
+      if (!pane) return;
+      event.preventDefault();
+      focusPaneAnchor(findPaneFocusAnchor(pane), true);
+    },
+    [],
+  );
   const registerPlayheadLine = useCallback((node: HTMLDivElement | null) => {
     playheadLineRef.current = node;
   }, []);
@@ -2326,7 +2386,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         if (shouldSuppressTimelineSelectAll(event)) event.preventDefault();
         return;
       }
-      // 选中文本片段按 Enter 进入就地编辑；输入框/文本域内的 Enter 保持原生语义。
+      // 选中文本片段按 Enter 进入就地编辑；只有编辑器表面拥有该 Enter。
+      // 按钮/链接保留原生激活，文本与复合控件保留原生 Enter 语义。
       if (
         event.key === "Enter"
         && !event.metaKey
@@ -2334,7 +2395,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         && !event.altKey
         && primarySelection
         && selectionTrack?.kind === "text"
-        && !isEditableTarget(event.target)
+        && resolveTimelineKeyOwner(event.target) === "editor"
       ) {
         event.preventDefault();
         beginInlineTextEdit(primarySelection);
@@ -2402,7 +2463,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           break;
         case "select-all": {
           event.preventDefault();
-          if (isEditableTarget(event.target)) return;
           const all: TimelineClipRef[] = [];
           for (const track of getDraftData().tracks) {
             for (const clip of track.clips) all.push({ trackId: track.id, clipId: clip.id });
@@ -3011,6 +3071,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         showCloseButton={false}
         showOverlay
         className="canvas-timeline-editor ui-select-none flex h-dvh max-h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none bg-background p-0 text-foreground ring-0 sm:max-w-none"
+        onPointerDownCapture={handleEditorPointerDownCapture}
+        onMouseDownCapture={handleEditorMouseDownCapture}
         onEscapeKeyDown={(event) => {
           // 全屏时 Escape 交给浏览器退出 Fullscreen API，不关闭编辑器。
           if (document.fullscreenElement) {
@@ -3133,11 +3195,16 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     >
                         <Card
                           ref={previewColumnRef}
+                          data-editor-pane="preview"
                           className="@container/preview-transport flex h-full min-h-0 w-full flex-col gap-0 overflow-hidden py-0"
                         >
               <div
                 ref={previewStageRef}
-                className="relative min-h-0 flex-1 touch-none overflow-hidden bg-neutral-900"
+                data-editor-pane-focus=""
+                role="region"
+                aria-label={t("timeline.preview.stage")}
+                tabIndex={0}
+                className="relative min-h-0 flex-1 touch-none overflow-hidden bg-neutral-900 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 onPointerDown={onPreviewPointerDown}
                 onPointerMove={onPreviewPointerMove}
                 onPointerUp={onPreviewPointerUp}

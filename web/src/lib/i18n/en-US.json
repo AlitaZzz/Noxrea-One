@@ -1200,6 +1200,7 @@
       "resizeInspector": "Resize properties panel"
     },
     "bin": {
+      "region": "Media panel",
       "upload": "Upload",
       "uploading": "Uploading",
       "empty": "No sources yet. Upload a file or add a media node from the canvas.",
@@ -1336,6 +1337,7 @@
       }
     },
     "preview": {
+      "stage": "Preview editing area",
       "canvas": "Timeline preview",
       "play": "Play",
       "pause": "Pause",

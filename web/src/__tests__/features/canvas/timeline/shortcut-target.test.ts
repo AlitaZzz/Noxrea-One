@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  isTimelineShortcutTarget,
+  isFocusOwningTarget,
+  resolveTimelineKeyOwner,
   resolveTimelineShortcut,
   shouldSuppressTimelineSelectAll,
   type TimelineShortcutEvent,
@@ -16,42 +17,107 @@ function parse(html: string): Element {
   return element;
 }
 
-describe("isTimelineShortcutTarget", () => {
+describe("resolveTimelineKeyOwner", () => {
   it.each([
     "<input />",
+    '<input type="search" />',
+    '<input type="number" />',
     "<textarea></textarea>",
-    "<select></select>",
     '<div contenteditable="true"></div>',
-    "<button></button>",
-    '<a href="#">链接</a>',
+    '<div contenteditable=""></div>',
+    '<div contenteditable="plaintext-only"></div>',
+    '<div role="textbox"></div>',
+  ])("文本编辑上下文归 text：%s", (html) => {
+    expect(resolveTimelineKeyOwner(parse(html))).toBe("text");
+  });
+
+  it("文本编辑上下文包含最近可编辑祖先，并以内嵌非编辑区为边界", () => {
+    const editable = parse('<div contenteditable="true"><span>文字</span></div>');
+    expect(resolveTimelineKeyOwner(editable.querySelector("span"))).toBe("text");
+    const island = parse(
+      '<div contenteditable="true"><div contenteditable="false"><span>只读</span></div></div>',
+    );
+    expect(resolveTimelineKeyOwner(island.querySelector("span"))).toBe("editor");
+  });
+
+  it.each([
+    "<select></select>",
+    '<input type="range" />',
+    '<input type="checkbox" />',
+    '<input type="radio" />',
+    '<input type="date" />',
+    '<input type="file" />',
+    '<div role="combobox"></div>',
     '<div role="tab"></div>',
-    '<div role="tabpanel"></div>',
+    '<div role="tablist"></div>',
     '<div role="radio"></div>',
+    '<div role="radiogroup"></div>',
     '<div role="slider"></div>',
     '<div role="separator"></div>',
-    '<div role="button"></div>',
     '<div role="menu"></div>',
+    '<div role="menubar"></div>',
     '<div role="menuitem"></div>',
     '<div role="menuitemradio"></div>',
     '<div role="menuitemcheckbox"></div>',
     '<div role="option"></div>',
-  ])("跳过可编辑或可交互目标：%s", (html) => {
-    expect(isTimelineShortcutTarget(parse(html))).toBe(true);
+    '<div role="listbox"></div>',
+    '<div role="tree"></div>',
+    '<div role="treeitem"></div>',
+    '<div role="grid"></div>',
+    '<div role="gridcell"></div>',
+    '<div role="checkbox"></div>',
+    '<div role="switch"></div>',
+    '<div role="spinbutton"></div>',
+    '<div role="scrollbar"></div>',
+  ])("复合控件归 widget：%s", (html) => {
+    expect(resolveTimelineKeyOwner(parse(html))).toBe("widget");
   });
 
-  it("普通元素与空值不跳过快捷键，带 href 的链接仍属交互目标", () => {
-    expect(isTimelineShortcutTarget(parse("<div></div>"))).toBe(false);
-    expect(isTimelineShortcutTarget(parse('<a href="">链接</a>'))).toBe(true);
-    expect(isTimelineShortcutTarget(parse("<a>链接</a>"))).toBe(false);
-    expect(isTimelineShortcutTarget(parse('<div role="group"></div>'))).toBe(false);
-    expect(isTimelineShortcutTarget(null)).toBe(false);
+  it.each([
+    "<button></button>",
+    "<summary></summary>",
+    '<a href="#">链接</a>',
+    '<input type="button" />',
+    '<input type="submit" />',
+    '<input type="reset" />',
+    '<input type="image" />',
+    '<div role="button"></div>',
+    '<div role="link"></div>',
+  ])("激活控件归 activation：%s", (html) => {
+    expect(resolveTimelineKeyOwner(parse(html))).toBe("activation");
   });
 
-  it("目标位于交互元素内部时按最近的交互祖先判定", () => {
+  it("普通元素、页签面板、分组与空值归编辑器表面", () => {
+    expect(resolveTimelineKeyOwner(parse("<div></div>"))).toBe("editor");
+    expect(resolveTimelineKeyOwner(parse('<div role="tabpanel"></div>'))).toBe("editor");
+    expect(resolveTimelineKeyOwner(parse('<div role="group"></div>'))).toBe("editor");
+    expect(resolveTimelineKeyOwner(parse("<a>无链接</a>"))).toBe("editor");
+    expect(resolveTimelineKeyOwner(null)).toBe("editor");
+  });
+
+  it("嵌套目标按最近一级键位所有者判定", () => {
     const button = parse("<button><span>图标</span></button>");
-    const nested = button.querySelector("span");
-    if (!nested) throw new Error("missing nested element");
-    expect(isTimelineShortcutTarget(nested)).toBe(true);
+    expect(resolveTimelineKeyOwner(button.querySelector("span"))).toBe("activation");
+    const slider = parse('<div role="slider"><span>手柄</span></div>');
+    expect(resolveTimelineKeyOwner(slider.querySelector("span"))).toBe("widget");
+  });
+});
+
+describe("isFocusOwningTarget", () => {
+  it("文本、复合控件与可用激活控件保留原生焦点", () => {
+    expect(isFocusOwningTarget(parse("<input />"))).toBe(true);
+    expect(isFocusOwningTarget(parse("<button></button>"))).toBe(true);
+    expect(isFocusOwningTarget(parse('<a href="#">链接</a>'))).toBe(true);
+    expect(isFocusOwningTarget(parse('<div role="slider"></div>'))).toBe(true);
+    expect(isFocusOwningTarget(parse('<div contenteditable="true"></div>'))).toBe(true);
+  });
+
+  it("编辑器表面与原生禁用控件不保留焦点，由指针交接给所属分区", () => {
+    expect(isFocusOwningTarget(parse("<div></div>"))).toBe(false);
+    expect(isFocusOwningTarget(parse('<div role="tabpanel"></div>'))).toBe(false);
+    expect(isFocusOwningTarget(parse("<button disabled></button>"))).toBe(false);
+    expect(isFocusOwningTarget(parse('<input type="text" disabled />'))).toBe(false);
+    expect(isFocusOwningTarget(null)).toBe(false);
   });
 });
 
@@ -118,19 +184,45 @@ describe("shouldSuppressTimelineSelectAll", () => {
 
 describe("resolveTimelineShortcut", () => {
   const plain = parse("<div></div>");
+  const button = parse("<button></button>");
+  const textInput = parse("<input />");
+  const slider = parse('<div role="slider"></div>');
+  const separator = parse('<div role="separator"></div>');
+  const tabPanel = parse('<div role="tabpanel"></div>');
+  const link = parse('<a href="#">链接</a>');
   const key = (overrides: Partial<TimelineShortcutEvent> = {}): TimelineShortcutEvent => ({
     key: "s",
     target: plain,
     ...overrides,
   });
 
-  it("撤销/重做优先于交互目标判定", () => {
-    const button = parse("<button></button>");
-    expect(resolveTimelineShortcut(key({ key: "z", ctrlKey: true, target: button }))).toBe("undo");
-    expect(resolveTimelineShortcut(key({ key: "z", metaKey: true, target: button }))).toBe("undo");
-    expect(resolveTimelineShortcut(key({ key: "z", ctrlKey: true, shiftKey: true, target: button }))).toBe("redo");
-    expect(resolveTimelineShortcut(key({ key: "y", ctrlKey: true, target: button }))).toBe("redo");
-    expect(resolveTimelineShortcut(key({ key: "Y", metaKey: true, target: button }))).toBe("redo");
+  it("文本编辑上下文拥有全部原生按键", () => {
+    for (const target of [textInput, parse("<textarea></textarea>")]) {
+      for (const overrides of [
+        { key: "z", ctrlKey: true },
+        { key: "z", ctrlKey: true, shiftKey: true },
+        { key: "y", ctrlKey: true },
+        { key: "a", ctrlKey: true },
+        { key: "Delete" },
+        { key: "Backspace" },
+        { key: " " },
+        { key: "ArrowLeft" },
+        { key: "ArrowRight", shiftKey: true },
+        { key: "j" },
+        { key: "q" },
+      ]) {
+        expect(resolveTimelineShortcut(key({ ...overrides, target }))).toBeNull();
+      }
+    }
+  });
+
+  it("撤销/重做在非文本目标上优先，包括按钮、滑杆与页签面板", () => {
+    for (const target of [button, slider, tabPanel, separator]) {
+      expect(resolveTimelineShortcut(key({ key: "z", ctrlKey: true, target }))).toBe("undo");
+      expect(resolveTimelineShortcut(key({ key: "z", metaKey: true, shiftKey: true, target })))
+        .toBe("redo");
+      expect(resolveTimelineShortcut(key({ key: "y", ctrlKey: true, target }))).toBe("redo");
+    }
   });
 
   it("已处理的事件（defaultPrevented）不重复处理，包括撤销", () => {
@@ -138,11 +230,12 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: " ", defaultPrevented: true }))).toBeNull();
   });
 
-  it("Ctrl/Cmd+A 归属时间线编辑器，文本输入与组合修饰键例外", () => {
+  it("Ctrl/Cmd+A 归属时间线编辑器，文本输入让位，组合修饰键不接管", () => {
     expect(resolveTimelineShortcut(key({ key: "a", ctrlKey: true }))).toBe("select-all");
     expect(resolveTimelineShortcut(key({ key: "A", metaKey: true }))).toBe("select-all");
-    expect(resolveTimelineShortcut(key({ key: "a", ctrlKey: true, target: parse("<input />") })))
-      .toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "a", ctrlKey: true, target: button }))).toBe("select-all");
+    expect(resolveTimelineShortcut(key({ key: "a", ctrlKey: true, target: slider }))).toBe("select-all");
+    expect(resolveTimelineShortcut(key({ key: "a", ctrlKey: true, target: textInput }))).toBeNull();
     expect(resolveTimelineShortcut(key({ key: "a", ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
@@ -176,31 +269,71 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: "y", ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
-  it("交互目标内只放行撤销/重做与删除，其余快捷键跳过", () => {
-    const tabPanel = parse('<div role="tabpanel"></div>');
-    expect(resolveTimelineShortcut(key({ key: " ", target: tabPanel }))).toBeNull();
-    expect(resolveTimelineShortcut(key({ key: "ArrowLeft", target: parse('<div role="slider"></div>') }))).toBeNull();
+  it("复合控件保留原生键盘语义，但仅消费方向键、空格与字母", () => {
+    expect(resolveTimelineShortcut(key({ key: " ", target: slider }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "ArrowLeft", target: slider }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "ArrowRight", shiftKey: true, target: slider })))
+      .toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Home", target: slider }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Enter", target: slider }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "j", target: slider }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "q", target: slider }))).toBeNull();
   });
 
-  it("Delete/Backspace 是选区级命令：非文本控件不拦截，文本编辑目标与分隔条让位", () => {
-    const button = parse("<button></button>");
+  it("激活控件只拥有 Space/Enter，方向键与字母键归时间线", () => {
+    expect(resolveTimelineShortcut(key({ key: " ", target: button }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Enter", target: button }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "ArrowLeft", target: button }))).toBe("seek-back");
+    expect(resolveTimelineShortcut(key({ key: "ArrowRight", target: button }))).toBe("seek-forward");
+    expect(resolveTimelineShortcut(key({ key: "ArrowRight", shiftKey: true, target: button })))
+      .toBe("seek-forward-second");
+    expect(resolveTimelineShortcut(key({ key: "Home", target: button }))).toBe("seek-start");
+    expect(resolveTimelineShortcut(key({ key: "End", target: button }))).toBe("seek-end");
+    expect(resolveTimelineShortcut(key({ key: "j", target: button }))).toBe("seek-back-second");
+    expect(resolveTimelineShortcut(key({ key: "q", target: button }))).toBe("cut-left");
+  });
+
+  it("链接只拥有 Enter，Space 与方向键归时间线", () => {
+    expect(resolveTimelineShortcut(key({ key: "Enter", target: link }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: " ", target: link }))).toBe("toggle-playback");
+    expect(resolveTimelineShortcut(key({ key: "ArrowRight", target: link }))).toBe("seek-forward");
+  });
+
+  it("页签面板与普通元素属于编辑器表面，快捷键全部生效", () => {
+    for (const target of [tabPanel, plain]) {
+      expect(resolveTimelineShortcut(key({ key: " ", target }))).toBe("toggle-playback");
+      expect(resolveTimelineShortcut(key({ key: "ArrowRight", target }))).toBe("seek-forward");
+      expect(resolveTimelineShortcut(key({ key: "Enter", target }))).toBeNull();
+      expect(resolveTimelineShortcut(key({ key: "j", target }))).toBe("seek-back-second");
+    }
+  });
+
+  it("Delete/Backspace 是选区级命令：文本与分隔条让位，其余目标消费", () => {
     expect(resolveTimelineShortcut(key({ key: "Delete", target: button }))).toBe("delete");
     expect(resolveTimelineShortcut(key({ key: "Backspace", target: button }))).toBe("delete");
-    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="slider"></div>') })))
-      .toBe("delete");
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: slider }))).toBe("delete");
     expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="menuitem"></div>') })))
       .toBe("delete");
-    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse("<input />") }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: textInput }))).toBeNull();
     expect(resolveTimelineShortcut(key({ key: "Backspace", target: parse("<textarea></textarea>") })))
       .toBeNull();
     expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div contenteditable="true"></div>') })))
       .toBeNull();
     expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="textbox"></div>') })))
       .toBeNull();
-    expect(resolveTimelineShortcut(key({ key: "Delete", target: parse('<div role="separator"></div>') })))
-      .toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Delete", target: separator }))).toBeNull();
     expect(resolveTimelineShortcut(key({ key: "Backspace", target: parse('<div role="separator"><span></span></div>') })))
       .toBeNull();
+  });
+
+  it("分隔条作为复合控件让出全部非命令键", () => {
+    expect(resolveTimelineShortcut(key({ key: " ", target: separator }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "ArrowLeft", target: separator }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Home", target: separator }))).toBeNull();
+    expect(resolveTimelineShortcut(key({ key: "Enter", target: separator }))).toBeNull();
+    // 撤销/重做与全选仍是编辑器命令
+    expect(resolveTimelineShortcut(key({ key: "z", ctrlKey: true, target: separator }))).toBe("undo");
+    expect(resolveTimelineShortcut(key({ key: "a", ctrlKey: true, target: separator }))).toBe("select-all");
   });
 
   it("无修饰键映射到对应命令", () => {
@@ -240,18 +373,25 @@ describe("resolveTimelineShortcut", () => {
     expect(resolveTimelineShortcut(key({ key: "ArrowRight", shiftKey: true }))).toBe("seek-forward-second");
   });
 
-  it("聚焦按钮/输入框等交互目标时不换位，撤销/重做与已处理事件仍优先", () => {
+  it("按钮聚焦时 Shift+←/→ 仍按选区换位；文本与复合控件让位", () => {
     const options = { reorderVisualClip: true };
-    const button = parse("<button></button>");
     expect(resolveTimelineShortcut(key({ key: "ArrowLeft", shiftKey: true, target: button }), options))
-      .toBeNull();
+      .toBe("reorder-back");
+    expect(resolveTimelineShortcut(key({ key: "ArrowRight", shiftKey: true, target: button }), options))
+      .toBe("reorder-forward");
     expect(
       resolveTimelineShortcut(
-        key({ key: "ArrowRight", shiftKey: true, target: parse("<input />") }),
+        key({ key: "ArrowRight", shiftKey: true, target: textInput }),
         options,
       ),
     ).toBeNull();
-    // 交互目标内 Ctrl/Cmd+Z 不受换位分流影响
+    expect(
+      resolveTimelineShortcut(
+        key({ key: "ArrowLeft", shiftKey: true, target: slider }),
+        options,
+      ),
+    ).toBeNull();
+    // 非文本目标上的撤销/重做不受换位分流影响
     expect(
       resolveTimelineShortcut(
         key({ key: "z", ctrlKey: true, shiftKey: true, target: button }),

@@ -47,6 +47,7 @@ import {
 } from "@/features/canvas/timeline/model";
 
 import { formatTimelineTime } from "./geometry";
+import { findPaneFocusAnchor, isPointerFocusedElement } from "./pane-focus";
 import type { TimelineSourceCandidate } from "./source-candidates";
 import { endTimelineDrag, writeTimelineDrag } from "./timeline-drag";
 
@@ -115,8 +116,9 @@ const CARD_ACTION_ICON_CLASS =
 /**
  * 添加成功后的焦点交接（10.8.2.12）：
  * - 键盘/辅助技术激活（`detail === 0`）保留焦点在按钮上，支持连续添加；
- * - 指针激活成功时，若焦点仍在触发按钮（同步添加）或已回落到 body（异步按钮
- *   因禁用失去焦点），把焦点交回时间线；用户已把焦点移到其它控件时不抢焦点。
+ * - 指针激活成功时，焦点已由 mousedown 交接到触发按钮所属分区锚点，或已回落
+ *   到 body（异步按钮因禁用失去焦点）时，把焦点交回时间线；用户已把焦点移到
+ *   其它控件时不抢焦点。
  */
 function handoffFocusAfterAdd(
   trigger: HTMLButtonElement,
@@ -126,7 +128,14 @@ function handoffFocusAfterAdd(
 ): void {
   if (!succeeded || keyboard) return;
   const active = document.activeElement;
-  if (active === trigger || active === document.body || active === null) {
+  const pane = trigger.closest<HTMLElement>("[data-editor-pane]");
+  const paneAnchor = pane ? findPaneFocusAnchor(pane) : null;
+  if (
+    active === trigger
+    || active === document.body
+    || active === null
+    || (active === paneAnchor && isPointerFocusedElement(active))
+  ) {
     focusTimeline();
   }
 }
@@ -450,7 +459,14 @@ export function TimelineSourceBin({
   );
 
   return (
-    <Card className="h-full min-h-0 w-full gap-0 overflow-hidden py-0">
+    <Card
+      role="region"
+      aria-label={t("timeline.bin.region")}
+      data-editor-pane="source"
+      data-editor-pane-focus=""
+      tabIndex={-1}
+      className="h-full min-h-0 w-full gap-0 overflow-hidden py-0 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
       <input
         ref={inputRef}
         type="file"
