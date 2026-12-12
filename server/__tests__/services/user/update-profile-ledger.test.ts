@@ -173,9 +173,9 @@ describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 P
   });
 });
 
-describe.skipIf(!databaseTestsEnabled)("存量回填迁移 × 运行时判别交叉验证（20261018160000）", () => {
+describe.skipIf(!databaseTestsEnabled)("存量回填 SQL × 运行时判别交叉验证（夹具）", () => {
   const migrationSql = fs.readFileSync(
-    path.resolve(import.meta.dirname, "../../../../prisma/migrations/20261018160000_avatar_ref_ledger_backfill/migration.sql"),
+    path.resolve(import.meta.dirname, "../../fixtures/avatar-ref-ledger-backfill.sql"),
     "utf-8",
   );
 

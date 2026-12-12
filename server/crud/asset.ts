@@ -234,7 +234,7 @@ function withMediaMeta<T extends { fileKey?: string | null }>(
  * DO NOTHING，让冲突成为非错误路径：胜方插入后，败方插入空转，再由下一条
  * findFirst 按 READ COMMITTED 的语句级快照读回胜方已提交行。
  *
- * 冲突目标必须与迁移 20261015213000 的部分唯一索引完全一致：
+ * 冲突目标必须与基线迁移中的部分唯一索引完全一致：
  *   (user_id, scope) WHERE kind = 'uncategorized'
  * Prisma schema 无法表达部分索引，因此使用手写 SQL。PostgreSQL 按列与谓词推断
  * 冲突索引、不看索引名；索引缺失、失去唯一性或列/谓词定义变更会让该语句以
@@ -568,7 +568,7 @@ export type InsertAssetItemRowResult =
  * `ON CONFLICT DO NOTHING` 吸收为空结果，调用方按「已存在」跳过；其他唯一约束
  * （如主键）仍抛错回滚，不会被误报为重复来源。
  *
- * 显式冲突目标必须与迁移 20261016090045 的唯一索引一致；索引列定义变更会让该
+ * 显式冲突目标必须与基线迁移中的唯一索引一致；索引列定义变更会让该
  * 语句以 42P10 失败（fail-fast），而不是退化成吞掉任意唯一冲突。Prisma 的
  * createManyAndReturn + skipDuplicates 不能指定冲突目标，故用原生 SQL。
  *
