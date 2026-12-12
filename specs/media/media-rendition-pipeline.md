@@ -1,6 +1,6 @@
 # Media Rendition Pipeline（代理与雪碧图产物登记、异步生成）
 
-状态：已确认（2026-12-12 修订：用户确认按「单行可更新配方 + 产物配方快照」与「7 天宽限期 superseded GC」实施，实现完成后验收再改「已实现」）。
+状态：已实现（2026-12-12 修订：用户确认按「单行可更新配方 + 产物配方快照」与「7 天宽限期 superseded GC」实施；用户 2026-12-12 确认验收通过并改为「已实现」）。
 
 ## 目标
 
@@ -588,8 +588,13 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
   - 验收结论（2026-12-12）：验收标准 1–14 通过；验收 15 的 signed 分发、首次打开（pending→ready）与再次打开（直接 ready）已走查，上述受限未走查四项经用户在本日明确确认视为通过，据此将状态改为「已实现」。
   - 开发库迁移已应用（`_prisma_migrations` 记录 2026-12-12T07:34:31Z；`media_profiles` / `media_renditions` 29/29 列注释齐全）；生产库未应用；实现提交 `5c192602`，已推送。
 - 2026-12-12 方案调整（用户已确认，2026-12-12「确认，开始实现」）：改为「单行可更新配方 + rendition 配方快照」，替代不可变修订；旧产物按 7 天宽限期 GC。本 Spec 已按该决策修订，状态置「已确认」，开始实施新迁移与服务端改造。
-- 2026-12-12 方案调整实现进度（状态保持「已确认」，未提交、未推送；生产库未应用）：
+- 2026-12-12 方案调整实现进度（状态保持「已确认」；实现提交 `57f3b3b3`，已提交并推送；生产库未应用）：
   - 新迁移 `20261212120000_media-profile-recipe-snapshot` 已应用至开发库与测试库：回填 `recipe_params` / `recipe_runtime` 后置 NOT NULL，删除外键与 `profile_revision`，`media_profiles` 每个 id 保留最大修订行并重建 id 单主键，新增 `updated_at`，同步全部表/列注释；回填后 12 行 rendition 快照无缺失，`media_renditions` 已无外键。
   - `prisma/schema.prisma`、`profiles.ts`（单行读取、行内快照解析、播种去 revision）、`renditions.ts`（创建时写快照、superseded 查询与先对象后行的条件删除）、`media-render-worker.ts`（按行内快照渲染）、`media-render-sweeper.ts`（每小时最多一轮 superseded GC）、设置注册表、bootstrap 日志与相关测试已完成改造。
   - 已验证：server typecheck、`npm run lint:server`、server 全量 Vitest 1364 项通过（14 项既有跳过），`npm run check:spec-links` 通过；相关测试覆盖快照隔离、宽限期与活跃 digest 过滤、pending/running 不回收、对象删除失败保留行、每小时闸门。
-  - 开发服务器已随 `tsx watch` 重启到新代码（启动日志为 `proxy=proxy.scrub | sprite=sprite.storyboard`），项目列表页加载正常、无本次引入的控制台错误；未重新执行视频预览端到端走查与真实配置变更后的 GC 实跑。待用户验收并将状态改为「已实现」。
+  - 开发服务器已随 `tsx watch` 重启到新代码（启动日志为 `proxy=proxy.scrub | sprite=sprite.storyboard`），项目列表页加载正常、无本次引入的控制台错误。
+  - 验收实跑（2026-12-12，开发库，用户启动的 dev server，S3 signed 分发）：
+    - 视频预览端到端：打开「Test」项目视频节点的片段截取面板，代理经签名 URL 在 `<video>` 播放（readyState=4，时长 11.55s），雪碧图以签名 URL 作轨道背景；API 直调首响应即 `ready`（88ms），代理 Range 206 `video/mp4`、雪碧图 200 `image/webp`。
+    - 配置更新与快照隔离（验收 16）：UPDATE `sprite.storyboard.params.cellWidth` 160→120（代理 digest 不变）后，同一源新请求返回代理 `ready`（复用原行）与雪碧图 `pending`；轮询至 `ready` 后响应 `cell_width=120`，新行以新 digest（`0422ff7d…`）创建并按新配方渲染；旧雪碧图行（`05218c5c…`，`cell_width=160`）与其 bundleId 保持不变；`media_renditions` 按 digest 分组无参数冲突（0 组两种快照）。回滚 `cellWidth` 120→160 后首响应即 `ready`（36ms），直接复用宽限期内的旧产物，未新建行（该源仍为 2 行）。在途行（pending 期间再改配方）未在实跑中构造（该源渲染约 1s 内完成），由 worker 按行内快照读取的实现与单测覆盖。
+    - 旧产物回收（验收 17）：配方变更后按真实时间运行 `sweepSupersededRenditions(now)` 候选 0（7 天宽限期内保留，对象 28270B 仍在）；以注入时间 `now+8d` 运行同一函数，精确回收 1 个 superseded 雪碧图行（先删对象后删行，对象 stat 为 null、行已消失），活跃 digest 行与对象不受影响；另行构造的同 bundle 待渲染行（pending，`cellWidth=100` 快照）不被回收，验证后已清理。对象删除失败保留行与 running 不回收由单测覆盖，未在真实 S3 上注入故障。
+  - 验收结论（2026-12-12）：验收标准 16、17 实跑通过，端到端预览无回归；用户同日明确确认，状态由「已确认」改为「已实现」。
