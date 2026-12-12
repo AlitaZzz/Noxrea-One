@@ -26,6 +26,8 @@ import {
 import { detachMediaSource } from "@/lib/media-element";
 
 import type {
+  RangeScanSource,
+  RangeScanUnavailableReason,
   ScanCancelRequest,
   ScanReply,
   ScanRequest,
@@ -38,6 +40,8 @@ import {
   PEAK_MAX_CHANNELS,
   type PeakChannels,
 } from "./sample-buckets";
+
+export type { RangeScanSource } from "./decode-worker";
 
 /** 回退路径的解码采样率：内存上界的来源；构造失败按解码失败处理，不回退到更高采样率（规则 2.1） */
 const TARGET_SAMPLE_RATE = 8000;
@@ -58,7 +62,8 @@ const SCAN_STOP_GRACE_MS = 2_000;
 
 /**
  * 波形不可用的原因；只用于诊断，不影响降级行为。`internal` 是取数 / Worker 阶段的
- * 非预期异常：按环境类处理，不进入终止性失败记忆（下次挂载仍重试）
+ * 非预期异常：按环境类处理，不进入终止性失败记忆（下次挂载仍重试）。`cancelled`
+ * 只出现在调用方主动取消（离屏 / 编辑器关闭 / 播放抢占）时。
  */
 type PeaksError =
   | "unsupported"
@@ -66,7 +71,24 @@ type PeaksError =
   | "network"
   | "decode_failed"
   | "timeout"
+  | "cancelled"
   | "internal";
+
+/** Range 扫描不可用原因 → 波形失败原因（只用于诊断与失败记忆分流） */
+function rangeFailureOf(reason: RangeScanUnavailableReason): PeaksError {
+  switch (reason) {
+    case "range_unsupported":
+      return "unsupported";
+    case "range_unsatisfied":
+      return "decode_failed";
+    case "unauthorized":
+    case "network":
+      return "network";
+    case "no_audio_track":
+    case "unsupported":
+      return "unsupported";
+  }
+}
 
 /**
  * 解码产物：峰值数组（视为不可变，见规则 2.4）与解码时长。
@@ -231,10 +253,15 @@ type ScanOutcome =
 let scanWorker: Worker | null = null;
 /** 扫描序号：回复按 id 归属，迟到回复不会落到下一次扫描上 */
 let scanSequence = 1;
+/** 部分峰值回复（Range 模式）；只更新进度，不结束扫描 */
+type PartialScanReply = Extract<ScanReply, { status: "partial" }>;
 /** 在途扫描：记录所属 Worker，重建时旧 Worker 的异常不会误伤新 Worker 的扫描 */
 interface PendingScan {
   worker: Worker;
-  settle: (reply: ScanReply | "crashed") => void;
+  settle: (reply: Exclude<ScanReply, PartialScanReply> | "crashed") => void;
+  progress: (reply: PartialScanReply) => void;
+  /** 收到部分结果时重置停滞计时（Range 模式只设停滞超时，不设总时限） */
+  touch: () => void;
 }
 const scans = new Map<number, PendingScan>();
 
@@ -260,6 +287,12 @@ function scannerWorker(): Worker {
         discardScanWorker(worker);
         return;
       }
+      if (parsed.reply.status === "partial") {
+        // 部分结果不结束扫描：重置停滞计时并交给进度订阅者
+        pending.touch();
+        pending.progress(parsed.reply);
+        return;
+      }
       scans.delete(parsed.id);
       pending.settle(parsed.reply);
     } catch {
@@ -268,7 +301,7 @@ function scannerWorker(): Worker {
   });
   // 模块加载失败、未捕获异常等基础设施问题：在途扫描按环境类落定，下次扫描重建
   worker.addEventListener("error", () => discardScanWorker(worker));
-  // 结构化克隆反序列化失败：没有 message 事件，不处理会挂到 30s 超时（规则 2A.5）
+  // 结构化克隆反序列化失败：没有 message 事件，不处理会挂到超时（规则 2A.5）
   worker.addEventListener("messageerror", () => discardScanWorker(worker));
   scanWorker = worker;
   return worker;
@@ -317,8 +350,30 @@ function isWellFormedReply(reply: ScanReply): boolean {
             duration: reply.duration,
           })
         );
+      case "partial":
+        // 部分结果与最终结果同形，但只用于绘制：必须能安全构造，不要求已完整填充
+        return (
+          Array.isArray(reply.channels)
+          && reply.channels.length > 0
+          && reply.channels.length <= PEAK_MAX_CHANNELS
+          && reply.channels.every(
+            (channel) => channel instanceof ArrayBuffer && channel.byteLength % 4 === 0,
+          )
+          && typeof reply.duration === "number"
+          && Number.isFinite(reply.duration)
+          && reply.duration > 0
+        );
       case "fallback":
         return reply.bytes instanceof ArrayBuffer;
+      case "unavailable":
+        return (
+          reply.reason === "range_unsupported"
+          || reply.reason === "range_unsatisfied"
+          || reply.reason === "unauthorized"
+          || reply.reason === "no_audio_track"
+          || reply.reason === "unsupported"
+          || reply.reason === "network"
+        );
       case "failed":
       case "cancelled":
         return true;
@@ -375,6 +430,8 @@ function scanInWorker(bytes: ArrayBuffer, duration: number): Promise<ScanOutcome
 
     scans.set(id, {
       worker,
+      progress: () => undefined,
+      touch: () => undefined,
       settle: (reply) => {
         if (reply === "crashed") {
           // 未超时的崩溃是环境类问题；超时后的崩溃由超时语义收口
@@ -417,6 +474,227 @@ function scanInWorker(bytes: ArrayBuffer, duration: number): Promise<ScanOutcome
     } catch {
       // 同步投递失败：字节可能已被 detach，回退不可用。终止 / 重建 Worker 并结束本次
       // 扫描，否则 scans 中的在途条目与解码队列都会永久挂住（规则 2A.5）
+      finish({ status: "internal" });
+      discardScanWorker(worker);
+    }
+  });
+}
+
+/**
+ * Range 模式的一次扫描产物（部分峰值由 `onProgress` 交付，不在这里）。
+ * 与 full-buffer 的五类结果并列，另加 `unavailable`（Range 契约 / 无音轨等确定不可用）
+ * 与 `cancelled`（调用方取消）。
+ */
+type RangeScanOutcome =
+  | { status: "ready"; peaks: AudioPeaks }
+  | { status: "unavailable"; reason: RangeScanUnavailableReason }
+  | { status: "failed" }
+  | { status: "timeout" }
+  | { status: "internal" }
+  | { status: "cancelled" };
+
+/** Range 扫描请求：源描述已由 SourceStore 在主线程解析，Worker 不接触文件访问描述接口 */
+export interface RangeAudioPeaksSource {
+  readonly range: RangeScanSource;
+  readonly duration: number;
+  /** 扫描完成前的部分峰值（已拷贝，可安全绘制；不得写入持久缓存） */
+  readonly onProgress?: (peaks: AudioPeaks) => void;
+  /** 401 / 403 / 404 时重新描述一次；返回 null 表示无法刷新 */
+  readonly refreshRange?: () => Promise<RangeScanSource | null>;
+  /** 取消信号：离屏、编辑器关闭、播放/拖动抢占时中止 */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Range 扫描入口（timeline-range-media-source.md 规则 4）：
+ * `Input` + `UrlSource` + `AudioSampleSink` 只读音频轨；不探测时长、不整包下载、
+ * 不设总扫描时限，只有 20s 停滞超时。Worker / WebCodecs 不可用时返回
+ * `unsupported`，**不回退整包视频**。
+ */
+export async function decodeRangeAudioPeaks(
+  source: RangeAudioPeaksSource,
+): Promise<AudioPeaksResult> {
+  if (typeof Worker === "undefined" || typeof AudioDecoder === "undefined") {
+    return { status: "unavailable", duration: source.duration, error: "unsupported" };
+  }
+  if (!(source.duration > 0) || !Number.isFinite(source.duration)) {
+    return { status: "unavailable", duration: null, error: "unsupported" };
+  }
+
+  let range = source.range;
+  for (let attempt = 0; ; attempt += 1) {
+    if (source.signal?.aborted) {
+      return { status: "unavailable", duration: source.duration, error: "cancelled" };
+    }
+    const outcome = await scanRangeInWorker({
+      range,
+      duration: source.duration,
+      onProgress: source.onProgress,
+      signal: source.signal,
+    });
+    switch (outcome.status) {
+      case "ready":
+        return { status: "ready", peaks: outcome.peaks };
+      case "unavailable": {
+        // 401 / 403 / 404：强制重描述一次并重试一次（规则 1.5）；仍失败则不可用
+        if (outcome.reason === "unauthorized" && attempt === 0 && source.refreshRange) {
+          let refreshed: RangeScanSource | null = null;
+          try {
+            refreshed = await source.refreshRange();
+          } catch {
+            refreshed = null;
+          }
+          if (refreshed) {
+            range = refreshed;
+            continue;
+          }
+        }
+        return {
+          status: "unavailable",
+          duration: source.duration,
+          error: rangeFailureOf(outcome.reason),
+        };
+      }
+      case "failed":
+        return { status: "unavailable", duration: source.duration, error: "decode_failed" };
+      case "timeout":
+        return { status: "unavailable", duration: source.duration, error: "timeout" };
+      case "cancelled":
+        return { status: "unavailable", duration: source.duration, error: "cancelled" };
+      case "internal":
+        return { status: "unavailable", duration: source.duration, error: "internal" };
+    }
+  }
+}
+
+/**
+ * 一次 Range Worker 扫描：没有总时限，20s 收不到部分/最终回复即判定停滞并请求取消；
+ * 宽限内无响应则终止并重建 Worker。调用方取消走同一收尾路径。
+ */
+function scanRangeInWorker(options: {
+  range: RangeScanSource;
+  duration: number;
+  onProgress?: (peaks: AudioPeaks) => void;
+  signal?: AbortSignal;
+}): Promise<RangeScanOutcome> {
+  return new Promise((resolve) => {
+    let worker: Worker;
+    try {
+      worker = scannerWorker();
+    } catch {
+      resolve({ status: "internal" });
+      return;
+    }
+
+    const id = scanSequence++;
+    let stalled = false;
+    let cancelled = false;
+    let done = false;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    let stall: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (outcome: RangeScanOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(stall);
+      clearTimeout(grace);
+      options.signal?.removeEventListener("abort", onAbort);
+      scans.delete(id);
+      resolve(outcome);
+    };
+    const requestCancel = () => {
+      const cancel: ScanCancelRequest = { id, cancel: true };
+      try {
+        worker.postMessage(cancel);
+      } catch {
+        discardScanWorker(worker);
+        return;
+      }
+      // Worker 未在宽限内收尾：终止并重建，在途扫描由 discardScanWorker 落定
+      grace = setTimeout(() => discardScanWorker(worker), SCAN_STOP_GRACE_MS);
+    };
+    const armStall = () => {
+      clearTimeout(stall);
+      stall = setTimeout(() => {
+        stalled = true;
+        requestCancel();
+      }, STALL_TIMEOUT_MS);
+    };
+    const onAbort = () => {
+      if (done || cancelled) return;
+      cancelled = true;
+      clearTimeout(stall);
+      requestCancel();
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    scans.set(id, {
+      worker,
+      touch: () => {
+        if (!stalled && !cancelled) armStall();
+      },
+      progress: (reply) => {
+        if (done) return;
+        try {
+          options.onProgress?.({
+            channels: reply.channels.map((buffer) => new Float32Array(buffer)),
+            duration: reply.duration,
+          });
+        } catch {
+          // 订阅方异常不得中断扫描
+        }
+      },
+      settle: (reply) => {
+        if (reply === "crashed") {
+          // 未超时/未取消的崩溃是环境类问题；停滞或取消后的崩溃按对应语义收口
+          finish(cancelled
+            ? { status: "cancelled" }
+            : stalled
+              ? { status: "timeout" }
+              : { status: "internal" });
+          return;
+        }
+        if (cancelled) {
+          finish({ status: "cancelled" });
+          return;
+        }
+        if (stalled) {
+          finish({ status: "timeout" });
+          return;
+        }
+        switch (reply.status) {
+          case "ready":
+            finish({
+              status: "ready",
+              peaks: {
+                channels: reply.channels.map((buffer) => new Float32Array(buffer)),
+                duration: reply.duration,
+              },
+            });
+            break;
+          case "unavailable":
+            finish({ status: "unavailable", reason: reply.reason });
+            break;
+          case "failed":
+            finish({ status: "failed" });
+            break;
+          case "cancelled":
+            finish({ status: "timeout" });
+            break;
+          default:
+            finish({ status: "internal" });
+        }
+      },
+    });
+
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    armStall();
+    try {
+      worker.postMessage({ id, range: options.range, duration: options.duration } satisfies ScanRequest);
+    } catch {
       finish({ status: "internal" });
       discardScanWorker(worker);
     }

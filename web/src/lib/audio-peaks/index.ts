@@ -17,11 +17,29 @@ import {
   type AudioPeaks,
   type AudioPeaksResult,
   decodeAudioPeaks,
+  decodeRangeAudioPeaks,
   loadAudioSource,
+  type RangeScanSource,
 } from "./decode";
 import { readPeaks, touchPeaks, writePeaks } from "./store";
 
-export type { AudioPeaks, AudioPeaksResult } from "./decode";
+export type { AudioPeaks, AudioPeaksResult, RangeScanSource } from "./decode";
+
+/** Range 扫描入口参数：源描述由 SourceStore 解析，峰值服务只负责排队、进度与缓存 */
+export interface AudioPeaksRangeOptions {
+  /** 素材时长（秒）；桶宽按它计算，必须 > 0 */
+  readonly duration: number;
+  /** 解析/刷新源描述；forceRefresh 用于 401 / 403 / 404 后重新描述一次 */
+  readonly getSource: (forceRefresh: boolean) => Promise<RangeScanSource | null>;
+  /** 完成前的部分峰值；不写持久缓存 */
+  readonly onProgress?: (peaks: AudioPeaks) => void;
+  readonly signal?: AbortSignal;
+}
+
+export interface AudioPeaksOptions {
+  /** 提供时走 Range 扫描模式（时间线）；缺省保持 full-buffer 解析路径（画布音频节点） */
+  readonly range?: AudioPeaksRangeOptions;
+}
 
 /** 失败记忆里只存不可用结果 */
 type AudioPeaksFailure = Extract<AudioPeaksResult, { status: "unavailable" }>;
@@ -29,9 +47,9 @@ type AudioPeaksFailure = Extract<AudioPeaksResult, { status: "unavailable" }>;
 /** 内存缓存条数上限：与描述缓存同量级 */
 const MEMORY_ENTRY_LIMIT = 500;
 /**
- * 内存缓存字节上限（32 MiB）。单条峰值受 20 分钟闸门约束，最大约 150 KB
- * （64 ms 桶宽、双声道），500 条满长条目约 75 MB：条数上限挡不住这个量级，
- * 需要独立的字节预算。与 IndexedDB 的条数淘汰是两回事（规则 3.4 只约束持久层）。
+ * 内存缓存字节上限（32 MiB）。单条峰值受 `MAX_PEAK_BUCKETS` 约束，最大约 512 KB
+ * （65536 桶、双声道）；条数上限挡不住这个量级，需要独立的字节预算。
+ * 与 IndexedDB 的条数淘汰是两回事（规则 3.4 只约束持久层）。
  */
 const MEMORY_BYTE_LIMIT = 32 * 1024 * 1024;
 
@@ -65,10 +83,54 @@ function rememberFailure(key: string, result: AudioPeaksFailure): void {
   }
 }
 
-/** 单飞表：同一 key 的并发请求合并为同一个 Promise（规则 1.3） */
+/** 单飞表：同一 key + 模式的并发请求合并为同一个 Promise（规则 1.3） */
 const inflight = new Map<string, Promise<AudioPeaksResult>>();
 /** 解码串行队列的队尾 */
 let queueTail: Promise<unknown> = Promise.resolve();
+
+/**
+ * 后台扫描暂停开关（timeline-range-media-source.md 规则 4.6 / 5.2）：
+ * 时间线播放、指针拖动期间不再启动新的峰值扫描；已在途的单次扫描跑完即止。
+ * 暂停只影响排队，不取消已完成的缓存写入。
+ */
+let scanPaused = false;
+const scanResumeWaiters: (() => void)[] = [];
+
+export function setAudioPeaksScanPaused(paused: boolean): void {
+  if (scanPaused === paused) return;
+  scanPaused = paused;
+  if (!paused) {
+    for (const wake of scanResumeWaiters.splice(0)) wake();
+  }
+}
+
+async function waitForScanResume(): Promise<void> {
+  while (scanPaused) {
+    await new Promise<void>((resolve) => scanResumeWaiters.push(resolve));
+  }
+}
+
+/**
+ * 部分峰值订阅：按单飞键分组。多个片段引用同一源时共享一次扫描，
+ * 每个消费者各自收到进度；最后一位离开时移除分组。
+ */
+const progressListeners = new Map<string, Set<(peaks: AudioPeaks) => void>>();
+
+function subscribeProgress(
+  flightKey: string,
+  listener: (peaks: AudioPeaks) => void,
+): () => void {
+  let set = progressListeners.get(flightKey);
+  if (!set) {
+    set = new Set();
+    progressListeners.set(flightKey, set);
+  }
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) progressListeners.delete(flightKey);
+  };
+}
 
 /** 一次引用值解析的产物：缓存键 + 是否可落盘；取数、记账与失败记忆共用 */
 interface PeaksTarget {
@@ -134,7 +196,11 @@ function recordUse(target: PeaksTarget): void {
  * 在队列外并发，一个慢下载不得把其他文件的波形堵在它后面。失败不阻断后续任务。
  */
 function enqueueDecode<T>(job: () => Promise<T>): Promise<T> {
-  const run = queueTail.then(job);
+  const run = queueTail.then(async () => {
+    // 播放/拖动期间只推迟新扫描；恢复后按入队顺序继续
+    await waitForScanResume();
+    return job();
+  });
   queueTail = run.catch(() => undefined);
   return run;
 }
@@ -174,10 +240,15 @@ export function touchAudioPeaks(value: string): void {
  * 取音频峰值（唯一入口）。`value` 是逻辑引用值——存储 key、托管 URL 或外部
  * `http(s)` URL；不接受已解析的签名地址（规则 1.1）。
  *
+ * `options.range` 提供时走 Range 扫描（时间线）：源描述由 SourceStore 解析，
+ * 不整包读取、不探测时长；未提供时保持既有 full-buffer 路径（画布音频节点）。
+ * 两种模式共用内存缓存与 IndexedDB 记录，缓存键始终是逻辑引用值。
+ *
  * 永不抛出：波形不可用是一种结果，调用方据 `status` 渲染占位。
- * 消费者卸载不会取消在途解码（规则 1.5）：结果照常入缓存。
+ * 消费者卸载不会取消在途解码（规则 1.5）：结果照常入缓存；Range 模式可由
+ * 调用方通过 `signal` 主动取消（离屏 / 播放抢占）。
  */
-export function getAudioPeaks(value: string): Promise<AudioPeaksResult> {
+export function getAudioPeaks(value: string, options?: AudioPeaksOptions): Promise<AudioPeaksResult> {
   const target = peaksKeyOf(value);
   if (!target) return Promise.resolve({ status: "unavailable", duration: null, error: "unsupported" });
 
@@ -190,55 +261,146 @@ export function getAudioPeaks(value: string): Promise<AudioPeaksResult> {
   const remembered = target.persistable ? failures.get(target.key) : undefined;
   if (remembered) return Promise.resolve(remembered);
 
-  const pending = inflight.get(target.key);
-  if (pending) return pending;
+  const range = options?.range;
+  // 两种模式分单飞：同一逻辑源可能同时被时间线（Range）与画布节点（full-buffer）引用，
+  // 不能让 Range 请求搭上一次整包下载，反之亦然。
+  const flightKey = range ? `${target.key}\u0000range` : target.key;
+  const pending = inflight.get(flightKey);
+  if (pending) {
+    const unsubscribe = range?.onProgress
+      ? subscribeProgress(flightKey, range.onProgress)
+      : null;
+    return unsubscribe ? pending.finally(unsubscribe) : pending;
+  }
 
-  const load = (async (): Promise<AudioPeaksResult> => {
-    try {
-      if (target.persistable) {
-        const record = await readPeaks(target.key);
-        if (record) {
-          const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
-          memorySet(target.key, peaks);
-          recordUse(target);
-          return { status: "ready", peaks };
-        }
-      }
-
-      const source = await loadAudioSource(value);
-      const result: AudioPeaksResult =
-        source.status === "loaded"
-          ? await enqueueDecode(() => decodeAudioPeaks(source))
-          : source;
-      if (result.status !== "ready") {
-        // 重挂载不在会话内重复付出一次下载 + 解码；环境类失败不入记忆，下次仍重试
-        if (target.persistable && (result.error === "decode_failed" || result.error === "too_large")) {
-          rememberFailure(target.key, result);
-        }
-        return result;
-      }
-
-      memorySet(target.key, result.peaks);
-      if (target.persistable) {
-        const now = Date.now();
-        void writePeaks({
-          key: target.key,
-          channels: result.peaks.channels,
-          duration: result.peaks.duration,
-          savedAt: now,
-          lastUsedAt: now,
-        });
-      }
-      return result;
-    } catch {
-      // 「永不抛出」在这里兜底：取数链路上任何未预期异常（探测元素构造、解码队列
-      // 机制等）都按环境类不可用返回，既不把拒绝抛给调用方，也不写终止性记忆
-      return { status: "unavailable", duration: null, error: "internal" };
-    }
-  })().finally(() => {
-    inflight.delete(target.key);
+  const unsubscribe = range?.onProgress
+    ? subscribeProgress(flightKey, range.onProgress)
+    : null;
+  const work = range
+    ? loadRangePeaks(target, range, flightKey)
+    : loadBufferPeaks(target, value);
+  const load = work.finally(() => {
+    unsubscribe?.();
+    progressListeners.delete(flightKey);
+    inflight.delete(flightKey);
   });
 
-  inflight.set(target.key, load);
+  inflight.set(flightKey, load);
   return load;
+}
+
+/** full-buffer 路径：取址 → 两道闸门 → 整包字节 → 串行解码（画布音频节点，规则 2 / 2A） */
+async function loadBufferPeaks(
+  target: PeaksTarget,
+  value: string,
+): Promise<AudioPeaksResult> {
+  try {
+    if (target.persistable) {
+      const record = await readPeaks(target.key);
+      if (record) {
+        const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
+        memorySet(target.key, peaks);
+        recordUse(target);
+        return { status: "ready", peaks };
+      }
+    }
+
+    const source = await loadAudioSource(value);
+    const result: AudioPeaksResult =
+      source.status === "loaded"
+        ? await enqueueDecode(() => decodeAudioPeaks(source))
+        : source;
+    return settlePeaks(target, result);
+  } catch {
+    // 「永不抛出」在这里兜底：取数链路上任何未预期异常（探测元素构造、解码队列
+    // 机制等）都按环境类不可用返回，既不把拒绝抛给调用方，也不写终止性记忆
+    return { status: "unavailable", duration: null, error: "internal" };
+  }
+}
+
+/**
+ * Range 路径：源描述只解析/刷新地址，不读字节；扫描在 Worker 内按 Range 读取
+ * 音频 sample。部分峰值只交给订阅者，完整结果才入缓存。
+ */
+async function loadRangePeaks(
+  target: PeaksTarget,
+  range: AudioPeaksRangeOptions,
+  flightKey: string,
+): Promise<AudioPeaksResult> {
+  try {
+    if (target.persistable) {
+      const record = await readPeaks(target.key);
+      if (record) {
+        const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
+        memorySet(target.key, peaks);
+        recordUse(target);
+        return { status: "ready", peaks };
+      }
+    }
+
+    let initial: RangeScanSource | null;
+    try {
+      initial = await range.getSource(false);
+    } catch {
+      initial = null;
+    }
+    if (!initial) {
+      return { status: "unavailable", duration: range.duration, error: "network" };
+    }
+
+    const abort = new AbortController();
+    const onAbort = () => abort.abort();
+    if (range.signal?.aborted) abort.abort();
+    else range.signal?.addEventListener("abort", onAbort, { once: true });
+
+    let result: AudioPeaksResult;
+    try {
+      result = await enqueueDecode(() => decodeRangeAudioPeaks({
+        range: initial,
+        duration: range.duration,
+        signal: abort.signal,
+        refreshRange: () => range.getSource(true),
+        onProgress: (peaks) => {
+          const listeners = progressListeners.get(flightKey);
+          if (!listeners) return;
+          for (const listener of [...listeners]) {
+            try {
+              listener(peaks);
+            } catch {
+              // 单个订阅方异常不影响扫描与其他订阅者
+            }
+          }
+        },
+      }));
+    } finally {
+      range.signal?.removeEventListener("abort", onAbort);
+    }
+    return settlePeaks(target, result);
+  } catch {
+    return { status: "unavailable", duration: range.duration, error: "internal" };
+  }
+}
+
+/** 结果收口：成功入缓存并持久化；终止性失败进会话内记忆（规则 2.7） */
+function settlePeaks(target: PeaksTarget, result: AudioPeaksResult): AudioPeaksResult {
+  if (result.status !== "ready") {
+    // 重挂载不在会话内重复付出一次下载 + 解码；环境类失败不入记忆，下次仍重试
+    if (target.persistable && (result.error === "decode_failed" || result.error === "too_large")) {
+      rememberFailure(target.key, result);
+    }
+    return result;
+  }
+
+  memorySet(target.key, result.peaks);
+  if (target.persistable) {
+    const now = Date.now();
+    void writePeaks({
+      key: target.key,
+      channels: result.peaks.channels,
+      duration: result.peaks.duration,
+      savedAt: now,
+      lastUsedAt: now,
+    });
+  }
+  return result;
 }

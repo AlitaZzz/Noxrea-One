@@ -854,6 +854,7 @@ describe("PlaybackEngine", () => {
       kind: key.kind,
       src: key.src,
       version: "v",
+      type: "blob" as const,
       blob: new Blob(["bytes"]),
     }));
     const engine = new PlaybackEngine({
@@ -896,7 +897,7 @@ describe("PlaybackEngine", () => {
     engine.dispose();
   });
 
-  it("prepares audio with the projected source kind", async () => {
+  it("音频排程只登记源引用，不在文档刷新时获取音频字节", async () => {
     const sourceStore = new SourceStore({
       fetcher: vi.fn(() => Promise.resolve(new Response("bytes"))) as unknown as typeof fetch,
     });
@@ -905,8 +906,10 @@ describe("PlaybackEngine", () => {
       kind: key.kind,
       src: key.src,
       version: "v",
+      type: "blob" as const,
       blob: new Blob(["bytes"]),
     }));
+    const { scheduler: audio, prepare: prepareAudio } = fakeAudioScheduler();
     const engine = new PlaybackEngine({
       sourceStore,
       pool: fakePool(),
@@ -914,6 +917,7 @@ describe("PlaybackEngine", () => {
       sink: sink(),
       schedule: () => 1,
       cancelSchedule: () => undefined,
+      audioScheduler: audio,
     });
     engine.setDocument({
       duration: 10,
@@ -951,11 +955,17 @@ describe("PlaybackEngine", () => {
       ],
     });
 
-    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(2));
-    expect(acquire.mock.calls.map(([key]) => ({ kind: key.kind, src: key.src }))).toEqual([
+    await vi.waitFor(() => expect(prepareAudio).toHaveBeenCalled());
+    const clips = prepareAudio.mock.lastCall?.[0] as ScheduledAudioClip[];
+    expect(clips.map((clip) => ({
+      kind: clip.source.kind,
+      src: clip.source.src,
+    }))).toEqual([
       { kind: "video", src: "video-key" },
       { kind: "audio", src: "audio-key" },
     ]);
+    // 文档刷新不得为音频调用 acquire：字节在排程窗口内按 Range 读取
+    expect(acquire).not.toHaveBeenCalled();
     engine.dispose();
   });
 

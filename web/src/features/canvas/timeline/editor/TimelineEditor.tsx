@@ -166,7 +166,8 @@ import {
   rasterizeTimelineTextTransient,
 } from "@/features/canvas/timeline/text/text-rasterizer";
 import { NODE_TYPE } from "@/lib/constants";
-import { isAbortError } from "@/lib/file-access";
+import { setAudioPeaksScanPaused } from "@/lib/audio-peaks";
+import { credentialsForDelivery, isAbortError } from "@/lib/file-access";
 import { kindOfBlob } from "@/lib/upload-formats";
 import { createDerivedIntentId } from "@/lib/utils/upload-authorization";
 
@@ -238,6 +239,10 @@ import {
   type SourceSelection,
 } from "./source-placement";
 import type { TimelineTextSelection } from "./text-editing";
+import {
+  TimelineWaveformSourceProvider,
+  type TimelineWaveformSourceResolver,
+} from "./timeline-waveform-source";
 import { TimelineFrameRateMenu } from "./TimelineFrameRateMenu";
 import { TimelineHeader } from "./TimelineHeader";
 import { TimelineInspector, type TimelineVisualEditingState } from "./TimelineInspector";
@@ -351,6 +356,53 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   const controllerRef = useRef<PlaybackEngine | null>(null);
   const audioMixerRef = useRef<{ setMasterGain(value: number): void } | null>(null);
+  /**
+   * 波形源描述：SourceStore 在预览引擎 effect 内创建，子组件 effect 先于父级运行，
+   * 因此用等待队列把首次解析挂起到 store 就绪；卸载时以 null 唤醒，按不可用收口。
+   */
+  const waveformSourceStoreRef = useRef<SourceStore | null>(null);
+  const waveformSourceWaitersRef = useRef<((store: SourceStore | null) => void)[]>([]);
+  /** 峰值扫描暂停原因集合：拖动、播放、页面隐藏各自独立，全部解除后才恢复 */
+  const scanPauseReasonsRef = useRef(new Set<string>());
+  const setScanPausedReason = useCallback((reason: string, paused: boolean) => {
+    const reasons = scanPauseReasonsRef.current;
+    if (paused) reasons.add(reason);
+    else reasons.delete(reason);
+    setAudioPeaksScanPaused(reasons.size > 0);
+  }, []);
+  const resolveWaveformSource = useCallback<TimelineWaveformSourceResolver>(
+    async (src, sourceKind, forceRefresh) => {
+      let store = waveformSourceStoreRef.current;
+      if (!store) {
+        store = await new Promise<SourceStore | null>((resolve) => {
+          waveformSourceWaitersRef.current.push(resolve);
+        });
+        if (!store) return { kind: "unavailable" };
+      }
+      try {
+        const descriptor = await store.describe(
+          { kind: sourceKind, src },
+          { forceRefresh },
+        );
+        // 本地 blob:/data:：继续走既有 full-buffer 路径
+        if (!descriptor) return { kind: "buffer" };
+        return {
+          kind: "range",
+          source: {
+            url: descriptor.url,
+            credentials: credentialsForDelivery(descriptor.delivery),
+          },
+        };
+      } catch {
+        return { kind: "unavailable" };
+      }
+    },
+    [],
+  );
+  // 播放期间暂停新的波形扫描（规则 4.6）；pause / 自然结束由 playing 状态统一解除
+  useEffect(() => {
+    setScanPausedReason("play", playing);
+  }, [playing, setScanPausedReason]);
   const compositorRef = useRef<TimelineCompositor | null>(null);
   const frameSizeRef = useRef({ width: 1, height: 1, dpr: 1 });
   const visibleRef = useRef(false);
@@ -1788,6 +1840,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const stats = new MediaStats();
     // 远端受管素材跨编辑器会话复用 Cache Storage；不可用时 SourceStore 自动降级为内存 Blob。
     const sourceStore = new SourceStore({ cache: new CacheStorageSourceCache(), stats });
+    // 波形只在可见片段内解析源描述；等待中的解析在 store 就绪后继续
+    waveformSourceStoreRef.current = sourceStore;
+    for (const wake of waveformSourceWaitersRef.current.splice(0)) wake(sourceStore);
     const pool = new MediaSessionPool({ stats });
 
     compositorRef.current = new TimelineCompositor(canvas, stats);
@@ -1815,10 +1870,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           previewEditingRef.current?.cancel();
           setDragSessionActive(true);
           filmstripRuntime.setScrubbingActive(true);
+          setScanPausedReason("scrub", true);
         }
         if (session !== "begin") {
           setDragSessionActive(false);
           filmstripRuntime.setScrubbingActive(false);
+          setScanPausedReason("scrub", false);
         }
         if (session === "end") setPlaying(false);
       },
@@ -2012,8 +2069,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     attachDprQuery();
 
     const onVisibilityChange = (): void => {
-      if (document.visibilityState === "hidden") controllerRef.current?.cancelPreRoll();
-      else applyFrame(true);
+      if (document.visibilityState === "hidden") {
+        // 页面隐藏时暂停新的波形扫描；可见后由拖动/播放原因继续决定是否恢复
+        setScanPausedReason("hidden", true);
+        controllerRef.current?.cancelPreRoll();
+      } else {
+        setScanPausedReason("hidden", false);
+        applyFrame(true);
+      }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
@@ -2038,6 +2101,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       pendingBacking = null;
       dprQuery?.removeEventListener("change", onDprChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      // 波形源随引擎 effect 重建：未就绪的解析按不可用收口，暂停原因不得残留
+      if (waveformSourceStoreRef.current === sourceStore) waveformSourceStoreRef.current = null;
+      for (const wake of waveformSourceWaitersRef.current.splice(0)) wake(null);
+      scanPauseReasonsRef.current.clear();
+      setAudioPeaksScanPaused(false);
       setPlaying(false);
     };
   }, [
@@ -2048,6 +2116,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     previewSuspended,
     renderPreviewFrames,
     setDragSessionActive,
+    setScanPausedReason,
   ]);
 
   useEffect(() => {
@@ -3571,6 +3640,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
               style={{ overflow: "hidden" }}
             >
               <FilmstripRuntimeProvider value={filmstripRuntime}>
+                <TimelineWaveformSourceProvider value={resolveWaveformSource}>
                 <TimelineTracks
                   data={draft.data}
                   selection={activeSelection}
@@ -3637,6 +3707,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   onClipVolumeCancel={cancelClipVolume}
                   volumePreviewStore={volumePreviewStore}
                 />
+                </TimelineWaveformSourceProvider>
               </FilmstripRuntimeProvider>
             </ResizablePanel>
           </ResizablePanelGroup>

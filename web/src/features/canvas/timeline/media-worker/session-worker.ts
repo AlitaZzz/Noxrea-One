@@ -1,7 +1,8 @@
 /**
  * 新解码 Worker：per-source 持久 sink/iterator，current+next 与有界顺序窗口。
  *
- * - 播放/拖动：消费 SourceStore 给出的 Blob；
+ * - 播放/拖动：本地源消费 SourceStore 物化的 Blob；远端源消费主线程解析的
+ *   绝对 URL，用 UrlSource 按 HTTP Range 流式读取（32 MiB / 4），不整包下载；
  * - 胶片条：消费主线程已解析的绝对 URL，用 UrlSource 按 HTTP Range 流式读取，
  *   Worker 不解析地址、不调用文件访问描述接口，也不把整个文件读入内存；
  *   页面会话缺少显示尺寸时，主线程发 `describe`，由 Worker 打开源并回报尺寸；
@@ -13,13 +14,10 @@
  * 窗口外才重建 iterator。所有 iterator 操作按 source 串行。
  */
 import {
-  ALL_FORMATS,
-  BlobSource,
   CanvasSink,
   EncodedPacketSink,
   Input,
   type InputVideoTrack,
-  UrlSource,
   type VideoSample,
   VideoSampleSink,
   type WrappedCanvas,
@@ -46,6 +44,7 @@ import {
 } from "./interactive-plan";
 import { planPrefillBlock, planPrefillCatchUp } from "./prefill-plan";
 import { RewindFrameRing, type RewindHit, type TimeInterval } from "./rewind-ring";
+import { createMediaInput, mediaWorkerErrorCode, mediaWorkerErrorFields } from "./source-input";
 
 /**
  * 合成契约：送往主线程的位图统一显式预乘 alpha。
@@ -181,11 +180,10 @@ const rewindRing = new RewindFrameRing({
   maxFrames: REWIND_MAX_FRAMES,
   maxBytes: REWIND_MAX_BYTES,
 });
-/** 胶片条按 Range 读取，单源缓存必须远小于整文件；播放仍走 Blob。 */
-const URL_SOURCE_CACHE_BYTES = 16 * 1024 * 1024;
-const URL_SOURCE_PARALLELISM = 2;
 const sources = new Map<string, SourceSession>();
 const openPromises = new Map<string, Promise<SourceSession>>();
+const sourceFailures = new Map<string, unknown>();
+const MAX_SOURCE_FAILURES = 32;
 const imageCanvases = new Map<string, OffscreenCanvas>();
 const cancelledRequests = new Set<number>();
 /** 在途交互 seek 的 requestId → iterator；cancel-requests 直接 return 挂起者。 */
@@ -449,26 +447,6 @@ async function renderCoarseBitmap(
   return createImageBitmap(frame.canvas, PREMULTIPLIED_BITMAP);
 }
 
-function inputOf(source: MediaSessionSource): Input {
-  if ("blob" in source) {
-    return new Input({ source: new BlobSource(source.blob), formats: ALL_FORMATS });
-  }
-  const init: RequestInit = {};
-  if (source.credentials) init.credentials = source.credentials;
-  return new Input({
-    source: new UrlSource(new Request(source.url, init), {
-      maxCacheSize: URL_SOURCE_CACHE_BYTES,
-      parallelism: URL_SOURCE_PARALLELISM,
-      // 默认策略会无限重试。胶片条需要在签名失效或网络错误时尽快失败，
-      // 由主线程重新描述后重试一次。
-      getRetryDelay: (previousAttempts) => (
-        previousAttempts < 3 ? 0.25 * 2 ** previousAttempts : null
-      ),
-    }),
-    formats: ALL_FORMATS,
-  });
-}
-
 /** 在 iterator 空闲时重建 sink；尺寸未变化直接复用。 */
 async function alignSink(session: SourceSession, request: FrameRequest): Promise<void> {
   const target = sinkTargetOf(request, session.width, session.height);
@@ -489,6 +467,10 @@ async function alignSink(session: SourceSession, request: FrameRequest): Promise
 
 async function openSource(request: SourceRequest): Promise<SourceSession> {
   const key = sourceKeyOf(request);
+  // 鉴权失败 / Range 契约失败属于该源代次的确定性失败：重试只会重复整包 200
+  // 或 401 风暴；主线程重新描述后 version 变化，会以新 key 重新打开（规则 1.4–1.5）。
+  const failure = sourceFailures.get(key);
+  if (failure) throw failure;
   const existing = sources.get(key);
   if (existing) {
     existing.lastUsed = Date.now();
@@ -509,7 +491,7 @@ async function createSource(request: SourceRequest, key: string): Promise<Source
   if (request.source.kind !== "video") {
     throw new Error(`unsupported source kind: ${request.source.kind}`);
   }
-  const input = inputOf(request.source);
+  const input = createMediaInput(request.source);
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error("no video track");
@@ -549,6 +531,7 @@ async function createSource(request: SourceRequest, key: string): Promise<Source
       lastUsed: Date.now(),
       busy: 0,
     };
+    sourceFailures.delete(key);
     sources.set(key, session);
     while (sources.size > MAX_SOURCES) {
       const oldestKey = [...sources.entries()]
@@ -560,6 +543,13 @@ async function createSource(request: SourceRequest, key: string): Promise<Source
     return session;
   } catch (error) {
     input.dispose();
+    if (mediaWorkerErrorCode(error)) {
+      sourceFailures.set(key, error);
+      if (sourceFailures.size > MAX_SOURCE_FAILURES) {
+        const oldest = sourceFailures.keys().next().value;
+        if (oldest !== undefined) sourceFailures.delete(oldest);
+      }
+    }
     throw error;
   }
 }
@@ -1426,7 +1416,7 @@ async function decode(request: FrameRequest): Promise<void> {
     post({ type: "error", error: {
       requestId: request.requestId,
       sessionId: request.sessionId,
-      message: error instanceof Error ? error.message : String(error),
+      ...mediaWorkerErrorFields(error),
     } });
   } finally {
     // 交互请求可能在已排队后被取消并重新进入；帧请求生命周期结束后清理标记。
@@ -1577,7 +1567,7 @@ async function describe(request: DescribeRequest): Promise<void> {
     post({ type: "error", error: {
       requestId: request.requestId,
       sessionId: request.sessionId,
-      message: error instanceof Error ? error.message : String(error),
+      ...mediaWorkerErrorFields(error),
     } });
   }
 }
@@ -1669,7 +1659,7 @@ async function sampleAnchors(request: SampleAnchorsRequest): Promise<void> {
     post({ type: "error", error: {
       requestId: request.requestId,
       sessionId: request.sessionId,
-      message: error instanceof Error ? error.message : String(error),
+      ...mediaWorkerErrorFields(error),
     } });
   } finally {
     // 失败/取消时未转移的位图必须在这里关闭；成功时 transfer 已移除所有权。
@@ -2039,7 +2029,7 @@ async function prefetchWindow(request: PrefetchWindowRequest): Promise<void> {
       post({ type: "error", error: {
         requestId: request.requestId,
         sessionId: request.sessionId,
-        message: error instanceof Error ? error.message : String(error),
+        ...mediaWorkerErrorFields(error),
       } });
     }
   } finally {
@@ -2082,7 +2072,7 @@ scope.onmessage = (event) => {
       post({ type: "error", error: {
         requestId: message.request.requestId,
         sessionId: message.request.sessionId,
-        message: error instanceof Error ? error.message : String(error),
+        ...mediaWorkerErrorFields(error),
       } });
     }).finally(() => {
       if (!interactive) return;

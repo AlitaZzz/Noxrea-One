@@ -25,7 +25,6 @@ import {
   type PreviewTarget,
   type PreviewTextLayerTarget,
 } from "../preview/preview-scheduler";
-import type { ResolvedTimelineSource } from "../source";
 import { sourceKeyOf,SourceStore } from "../source";
 import { rasterizeTimelineText } from "../text/text-rasterizer";
 import { audioEventId, audioGainKeyOf, audioTimelineKeyOf } from "./document";
@@ -201,6 +200,8 @@ export class PlaybackEngine {
     });
     this.audio = options.audioScheduler ?? new TimelineAudioScheduler({
       getContext: options.getAudioContext,
+      // 音频源在排程窗口内按需获取；SourceStore 只解析描述，不预取音频字节
+      sourceProvider: options.sourceStore,
       stats: this.stats,
     });
     this.ownsAudio = options.audioScheduler === undefined;
@@ -291,7 +292,8 @@ export class PlaybackEngine {
     // 快速路径不递增文档代次：用独立序号保证并发刷新中只有最新一次落盘，
     // 避免较早的异步解析在较晚的刷新之后覆盖音频投影。
     const refreshSeq = ++this.audioRefreshSeq;
-    const clips = await this.resolveAudioClips(refs);
+    // 只传源引用：音频字节在排程窗口内由 SourceProvider 获取（规则 3.1）
+    const clips = this.resolveAudioClips(refs);
     if (
       this.disposed
       || this.document !== document
@@ -368,17 +370,15 @@ export class PlaybackEngine {
     this.playing = true;
     this.resetVisualPump();
     this.scheduler.setPlaying(true);
-    // 音频准备（远程素材取 Blob）不阻塞画面起播：准备完成后按当前时钟起排，
-    // 起排锚点与 MasterClock 使用同一时间映射，不会产生音画偏移。
+    // 音频排程只登记源引用，不预取音频字节，不阻塞画面起播；准备完成后按当前
+    // 时钟起排，起排锚点与 MasterClock 使用同一时间映射，不会产生音画偏移。
     const document = this.document;
     const audioRefs = document.audioClips();
     const timelineKey = audioTimelineKeyOf(audioRefs);
     const gainKey = audioGainKeyOf(audioRefs);
-    void this.resolveAudioClips(audioRefs).then(async (clips) => {
+    void this.audio.prepare(this.resolveAudioClips(audioRefs)).then(() => {
       if (this.disposed || !this.playing || this.document !== document) return;
-      await this.audio.prepare(clips);
       // 准备期间可能已 seek：按当前时钟与最新 session 起排，而不是用过期的起播时间。
-      if (this.disposed || !this.playing || this.document !== document) return;
       this.appliedAudioTimelineKey = timelineKey;
       this.appliedAudioGainKey = gainKey;
       void this.audio.start(this.clock.now(), this.sessionId);
@@ -884,8 +884,16 @@ export class PlaybackEngine {
   ): Promise<MediaSourceHandle | null> {
     const existing = sources.get(ref.sourceId);
     if (existing) return existing;
-    const resolved = await this.sourceStore.acquire(sourceKeyOf(ref.kind, ref.src));
-    const handle = this.pool.register(resolved);
+    const key = sourceKeyOf(ref.kind, ref.src);
+    const resolved = await this.sourceStore.acquire(key);
+    // 远端源鉴权失效时由 Worker 错误码触发一次强制重描述（规则 1.5）；
+    // 本地 Blob 不存在签名轮换，不注册刷新。
+    const handle = this.pool.register(
+      resolved,
+      resolved.type === "url"
+        ? { refresh: () => this.sourceStore.acquire(key, { forceRefresh: true }) }
+        : {},
+    );
     sources.set(ref.sourceId, handle);
     if (handle.kind === "video") {
       this.anchorCandidates.set(handle.id, handle);
@@ -1282,33 +1290,26 @@ export class PlaybackEngine {
     if (this.preRollAbort === controller) this.preRollAbort = null;
   }
 
-  private async resolveAudioClips(
+  /**
+   * 音频事件引用 → 排程片段：只带源引用，不解析地址、不读取字节（规则 3.1–3.2）。
+   * 源在片段进入 lookahead 窗口后由 `AudioScheduler` 通过 `SourceProvider` 获取。
+   */
+  private resolveAudioClips(
     refs: readonly AudioFrameRef[],
-  ): Promise<ScheduledAudioClip[]> {
-    const clips: ScheduledAudioClip[] = [];
-    for (const clip of refs) {
-      let resolved: ResolvedTimelineSource | null = null;
-      try {
-        resolved = await this.sourceStore.acquire(sourceKeyOf(clip.kind, clip.src));
-      } catch {
-        resolved = null;
-      }
-      if (!resolved) continue;
-      clips.push({
-        id: clip.id,
-        sourceId: clip.sourceId,
-        blob: resolved.blob,
-        timelineStart: clip.timelineStart,
-        timelineEnd: clip.timelineEnd,
-        sourceStart: clip.sourceStart,
-        rate: clip.rate,
-        preservePitch: clip.preservePitch,
-        gain: clip.gain,
-        trackGain: clip.trackGain,
-        muted: clip.muted,
-        ...(clip.volumeKeyframes ? { volumeKeyframes: clip.volumeKeyframes } : {}),
-      });
-    }
-    return clips;
+  ): ScheduledAudioClip[] {
+    return refs.map((clip) => ({
+      id: clip.id,
+      sourceId: clip.sourceId,
+      source: { kind: clip.kind, src: clip.src },
+      timelineStart: clip.timelineStart,
+      timelineEnd: clip.timelineEnd,
+      sourceStart: clip.sourceStart,
+      rate: clip.rate,
+      preservePitch: clip.preservePitch,
+      gain: clip.gain,
+      trackGain: clip.trackGain,
+      muted: clip.muted,
+      ...(clip.volumeKeyframes ? { volumeKeyframes: clip.volumeKeyframes } : {}),
+    }));
   }
 }

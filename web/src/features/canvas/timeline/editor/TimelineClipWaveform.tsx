@@ -6,18 +6,28 @@
  */
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useThemeMode } from "@/components/ui/theme-mode";
 import { drawWaveformBars } from "@/lib/audio-peaks/draw-waveform";
-import { PEAK_BUCKET_SECONDS } from "@/lib/audio-peaks/sample-buckets";
-import { useAudioPeaks } from "@/lib/audio-peaks/use-audio-peaks";
+import { peakBucketSecondsOf } from "@/lib/audio-peaks/sample-buckets";
+import {
+  useAudioPeaks,
+  type AudioPeaksSourceMode,
+} from "@/lib/audio-peaks/use-audio-peaks";
 
 import { clipDbToGain, waveformBarFraction } from "../audio/volume";
+import type { TimelineMediaKind } from "../source";
 import type { ClipVolumePreviewStore } from "./clip-volume-preview";
+import {
+  useTimelineWaveformSourceResolver,
+  type TimelineWaveformSource,
+} from "./timeline-waveform-source";
 
 export interface TimelineClipWaveformProps {
   src: string;
+  /** 源类型：Range 描述按 `kind|src` 归属，与播放/波形缓存键一致 */
+  sourceKind?: TimelineMediaKind;
   inPoint: number;
   outPoint: number;
   /** 素材探测时长（时间轴片段 in/out 的时间基准） */
@@ -48,6 +58,7 @@ export interface TimelineClipWaveformProps {
 
 export function TimelineClipWaveform({
   src,
+  sourceKind = "video",
   inPoint,
   outPoint,
   sourceDuration,
@@ -65,9 +76,57 @@ export function TimelineClipWaveform({
   trackId,
   clipId,
 }: TimelineClipWaveformProps) {
-  const { peaks } = useAudioPeaks(src);
+  const resolver = useTimelineWaveformSourceResolver();
+  const [resolution, setResolution] = useState<{
+    src: string;
+    kind: TimelineMediaKind;
+    result: TimelineWaveformSource;
+  } | null>(null);
   const theme = useThemeMode();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // 源描述只在挂载/换源时解析一次（SourceStore 负责签名与凭据）；本组件只在片段
+  // 位于渲染窗口内时挂载，天然满足「只为可见波形取源描述」。
+  useEffect(() => {
+    if (!resolver) return;
+    let cancelled = false;
+    void resolver(src, sourceKind, false).then((result) => {
+      if (!cancelled) setResolution({ src, kind: sourceKind, result });
+    }).catch(() => {
+      if (!cancelled) {
+        setResolution({ src, kind: sourceKind, result: { kind: "unavailable" } });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolver, src, sourceKind]);
+
+  // 401/403/404 后重新描述一次：回调经过 SourceStore，组件不接触文件访问描述接口
+  const getRangeSource = useCallback(async (forceRefresh: boolean) => {
+    if (!resolver) return null;
+    const next = await resolver(src, sourceKind, forceRefresh);
+    return next.kind === "range" ? next.source : null;
+  }, [resolver, src, sourceKind]);
+
+  const peaksMode = useMemo<AudioPeaksSourceMode | undefined>(() => {
+    if (!resolver) return undefined;
+    if (!resolution || resolution.src !== src || resolution.kind !== sourceKind) {
+      return { mode: "pending" };
+    }
+    if (resolution.result.kind === "buffer") return { mode: "buffer" };
+    if (resolution.result.kind === "unavailable") {
+      return { mode: "unavailable", duration: sourceDuration > 0 ? sourceDuration : null };
+    }
+    if (!(sourceDuration > 0)) return { mode: "unavailable", duration: null };
+    return {
+      mode: "range",
+      duration: sourceDuration,
+      getSource: getRangeSource,
+    };
+  }, [getRangeSource, resolution, resolver, sourceDuration, sourceKind, src]);
+
+  const { peaks } = useAudioPeaks(src, peaksMode);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -115,7 +174,7 @@ export function TimelineClipWaveform({
         duration: peaks.duration,
         width: cssWidth,
         height: cssHeight,
-        bucketSeconds: PEAK_BUCKET_SECONDS,
+        bucketSeconds: peakBucketSecondsOf(peaks),
         timeAt: (fraction) => (from + fraction * (to - from)) / sourceDuration * peaks.duration,
         barWidth,
         barGap,

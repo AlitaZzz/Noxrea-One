@@ -11,8 +11,11 @@ import {
   createPeakAccumulator,
   finalizePeaks,
   isValidPeaks,
+  MAX_PEAK_BUCKETS,
   PEAK_BUCKET_SECONDS,
   peakBucketCount,
+  peakBucketSeconds,
+  peakBucketSecondsOf,
 } from "@/lib/audio-peaks/sample-buckets";
 
 describe("createPeakAccumulator（桶数预分配）", () => {
@@ -190,5 +193,34 @@ describe("isValidPeaks（Worker 回复与持久层共用的唯一不变量）", 
     const sparse: Float32Array[] = [new Float32Array(16)];
     sparse.length = 2;
     expect(isValidPeaks({ channels: sparse, duration: 1 })).toBe(false);
+  });
+});
+
+describe("超长音频的桶宽降级（Range 模式规则 4.3）", () => {
+  it("≤ 约 70 分钟保持 64 ms 桶宽，超过后按 MAX_PEAK_BUCKETS 均分", () => {
+    expect(MAX_PEAK_BUCKETS).toBe(65_536);
+    expect(peakBucketSeconds(3000)).toBe(PEAK_BUCKET_SECONDS);
+    expect(createPeakAccumulator(3000).bucketCount).toBe(Math.ceil(3000 / PEAK_BUCKET_SECONDS));
+
+    // 2 小时：桶宽放大到 7200 / 65536，桶数封顶
+    const twoHours = 2 * 60 * 60;
+    expect(peakBucketSeconds(twoHours)).toBeCloseTo(twoHours / MAX_PEAK_BUCKETS, 12);
+    const accumulator = createPeakAccumulator(twoHours);
+    expect(accumulator.bucketCount).toBe(MAX_PEAK_BUCKETS);
+    expect(accumulator.bucketSeconds).toBeCloseTo(twoHours / MAX_PEAK_BUCKETS, 12);
+  });
+
+  it("超长记录按动态桶宽通过校验；旧 64 ms 记录仍可复用", () => {
+    const twoHours = 7200;
+    const long = { channels: [new Float32Array(MAX_PEAK_BUCKETS)], duration: twoHours };
+    expect(isValidPeaks(long)).toBe(true);
+    expect(isValidPeaks({
+      channels: [new Float32Array(MAX_PEAK_BUCKETS - 1)],
+      duration: twoHours,
+    })).toBe(false);
+
+    const old = { channels: [new Float32Array(4001)], duration: 256.064 };
+    expect(peakBucketSecondsOf(old)).toBeCloseTo(PEAK_BUCKET_SECONDS, 12);
+    expect(peakBucketSecondsOf(long)).toBeCloseTo(twoHours / MAX_PEAK_BUCKETS, 12);
   });
 });

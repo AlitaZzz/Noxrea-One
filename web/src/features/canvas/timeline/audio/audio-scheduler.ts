@@ -11,7 +11,20 @@
  * 直接把源采样率的块交给 AudioBufferSourceNode 会让每个节点独立重采样，
  * 源/上下文采样率不同时相邻节点边界会产生单采样点跳变（听感为爆音）。
  */
-import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, type WrappedAudioBuffer } from "mediabunny";
+import {
+  ALL_FORMATS,
+  AudioBufferSink,
+  BlobSource,
+  Input,
+  UrlSource,
+  type WrappedAudioBuffer,
+} from "mediabunny";
+
+import {
+  RangeAuthError,
+  rangeOnlyFetch,
+  rangeRetryDelay,
+} from "@/lib/media/range-fetch";
 
 import {
   evaluateTimelineChannel,
@@ -19,6 +32,10 @@ import {
 } from "../animation";
 import type { MediaStats } from "../frame-service/media-stats";
 import { timelineTicks } from "../model";
+import type {
+  TimelinePlayableSource,
+  TimelineSourceProvider,
+} from "../source";
 import { type ResampledAudioChunk, StreamingAudioResampler } from "./audio-resampler";
 import { createTimelineMasteringChain, type TimelineMasteringChain } from "./mastering";
 import {
@@ -65,6 +82,19 @@ const MAX_CLIP_GAIN = 10;
 const GAIN_RAMP_SECONDS = 0.01;
 /** 保持音高路径的声部增益自动化只向前预排程该窗口，随喂入推进。 */
 const AUTOMATION_SCHEDULE_AHEAD_SECONDS = 2;
+/** 音频 Range 缓存与并行预算：16 MiB / 2（timeline-range-media-source.md 规则 1.3） */
+const AUDIO_RANGE_CACHE_BYTES = 16 * 1024 * 1024;
+const AUDIO_RANGE_PARALLELISM = 2;
+
+/** 401 / 403 / 404 可能被 mediabunny 包装，沿 cause 链识别 */
+function isAuthFailure(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current; depth += 1) {
+    if (current instanceof RangeAuthError) return true;
+    current = current instanceof Error ? current.cause : null;
+  }
+  return false;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -93,6 +123,7 @@ function cropSourceBuffer(
 
 export class TimelineAudioScheduler implements AudioScheduler {
   private readonly getContext: () => AudioContext | null;
+  private readonly sourceProvider: TimelineSourceProvider | undefined;
   private readonly lookaheadSeconds: number;
   private readonly tickMs: number;
   private readonly stats: MediaStats | undefined;
@@ -101,6 +132,10 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private readonly fadeInClipIds = new Set<string>();
   private readonly sinks = new Map<string, SourceSink>();
   private readonly sinkPromises = new Map<string, Promise<SourceSink | null>>();
+  /** 在途打开的中止器：seek / pause / 文档替换 / dispose 时取消（规则 3.3） */
+  private readonly sinkAborts = new Map<string, AbortController>();
+  /** 正在使用每个源 sink 的片段数；归零即释放，片段离开窗口后不常驻 */
+  private readonly sinkUsers = new Map<string, number>();
   private readonly iterators = new Map<string, AsyncGenerator<WrappedAudioBuffer, void, unknown>>();
   private readonly activeClipIds = new Set<string>();
   private readonly queued = new Set<QueuedSource>();
@@ -123,6 +158,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
 
   constructor(options: AudioSchedulerOptions) {
     this.getContext = options.getContext;
+    this.sourceProvider = options.sourceProvider;
     this.lookaheadSeconds = options.lookaheadSeconds ?? LOOKAHEAD_SECONDS;
     this.tickMs = options.tickMs ?? REFILL_INTERVAL_MS;
     this.stats = options.stats;
@@ -138,6 +174,11 @@ export class TimelineAudioScheduler implements AudioScheduler {
     const liveSources = new Set(clips.map((clip) => clip.sourceId));
     for (const sourceId of [...this.sinks.keys()]) {
       if (!liveSources.has(sourceId)) this.disposeSink(sourceId);
+    }
+    for (const [sourceId, controller] of this.sinkAborts) {
+      if (liveSources.has(sourceId)) continue;
+      controller.abort();
+      this.sinkAborts.delete(sourceId);
     }
     // 预览覆盖只属于当前文档中的片段，避免已删除片段的覆盖值残留。
     const liveIds = new Set(clips.map((clip) => clip.id));
@@ -268,6 +309,8 @@ export class TimelineAudioScheduler implements AudioScheduler {
     for (const timer of this.pitchTimers) clearTimeout(timer);
     this.pitchTimers.clear();
     this.pitchVoices.clear();
+    for (const controller of this.sinkAborts.values()) controller.abort();
+    this.sinkAborts.clear();
     for (const sourceId of [...this.sinks.keys()]) this.disposeSink(sourceId);
     this.sinks.clear();
     this.master?.disconnect();
@@ -333,6 +376,19 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private async runClip(clip: ScheduledAudioClip, sessionId: number): Promise<void> {
     const source = await this.getSink(clip);
     if (!source) return;
+    this.acquireSinkUse(clip.sourceId);
+    try {
+      await this.runClipWithSource(clip, source, sessionId);
+    } finally {
+      this.releaseSinkUse(clip.sourceId);
+    }
+  }
+
+  private async runClipWithSource(
+    clip: ScheduledAudioClip,
+    source: SourceSink,
+    sessionId: number,
+  ): Promise<void> {
     if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
     const context = this.context;
     if (!context) return;
@@ -841,40 +897,110 @@ export class TimelineAudioScheduler implements AudioScheduler {
     });
   }
 
+  /**
+   * 排程窗口内的源打开（规则 3.3）：通过 `SourceProvider` 取源，远端用 `UrlSource`
+   * + Range 读取音频轨，本地用 `BlobSource`；同一 `sourceId` 共享会话。
+   * 打开失败只让该窗口静音，记录统计，不回退整包。
+   */
   private async getSink(clip: ScheduledAudioClip): Promise<SourceSink | null> {
     const existing = this.sinks.get(clip.sourceId);
     if (existing) return existing;
     const opening = this.sinkPromises.get(clip.sourceId);
     if (opening) return opening;
+    const provider = this.sourceProvider;
+    if (!provider) return null;
+
+    const controller = new AbortController();
+    this.sinkAborts.set(clip.sourceId, controller);
     const promise = (async (): Promise<SourceSink | null> => {
-      const input = new Input({ source: new BlobSource(clip.blob), formats: ALL_FORMATS });
+      try {
+        const source = await this.openSink(clip, controller.signal);
+        if (!source) return null;
+        if (this.disposed || controller.signal.aborted) {
+          source.input.dispose();
+          return null;
+        }
+        this.sinks.set(clip.sourceId, source);
+        this.stats?.increment("audio.sourceOpened");
+        return source;
+      } catch {
+        if (!controller.signal.aborted && !this.disposed) {
+          this.stats?.increment("audio.sourceOpenFailure");
+        }
+        return null;
+      } finally {
+        // 同一 sourceId 同时只有一个打开任务；清理时不会覆盖更新的条目
+        this.sinkAborts.delete(clip.sourceId);
+        this.sinkPromises.delete(clip.sourceId);
+      }
+    })();
+    this.sinkPromises.set(clip.sourceId, promise);
+    return promise;
+  }
+
+  /** 打开一次源；401 / 403 / 404 强制重描述一次并重试一次（规则 1.5 / 6） */
+  private async openSink(
+    clip: ScheduledAudioClip,
+    signal: AbortSignal,
+  ): Promise<SourceSink | null> {
+    const provider = this.sourceProvider;
+    if (!provider) return null;
+    let opened = await provider.open(clip.source, { signal });
+    for (let attempt = 0; ; attempt += 1) {
+      const input = this.inputOf(opened, signal);
       try {
         const track = await input.getPrimaryAudioTrack();
         if (!track) {
           input.dispose();
           return null;
         }
-        const sink = new AudioBufferSink(track);
-        if (this.disposed) {
-          input.dispose();
-          return null;
-        }
-        const source = {
+        return {
           input,
-          sink,
+          sink: new AudioBufferSink(track),
           channels: Math.max(1, track.numberOfChannels),
         };
-        this.sinks.set(clip.sourceId, source);
-        return source;
-      } catch {
+      } catch (error) {
         input.dispose();
-        return null;
-      } finally {
-        this.sinkPromises.delete(clip.sourceId);
+        if (attempt === 0 && isAuthFailure(error)) {
+          opened = await provider.open(clip.source, { signal, forceRefresh: true });
+          continue;
+        }
+        throw error;
       }
-    })();
-    this.sinkPromises.set(clip.sourceId, promise);
-    return promise;
+    }
+  }
+
+  /** 远端源必须走 Range：200 整包由 `rangeOnlyFetch` 在读取前拒绝（规则 1.4） */
+  private inputOf(source: TimelinePlayableSource, signal: AbortSignal): Input {
+    if (source.type === "blob") {
+      return new Input({ source: new BlobSource(source.blob), formats: ALL_FORMATS });
+    }
+    const init: RequestInit = { signal };
+    if (source.credentials) init.credentials = source.credentials;
+    const urlSource = new UrlSource(new Request(source.url, init), {
+      maxCacheSize: AUDIO_RANGE_CACHE_BYTES,
+      parallelism: AUDIO_RANGE_PARALLELISM,
+      fetchFn: rangeOnlyFetch({
+        onRejected: () => this.stats?.increment("audio.rangeRejected"),
+      }),
+      getRetryDelay: (previousAttempts, error) => rangeRetryDelay(previousAttempts, error),
+    });
+    return new Input({ source: urlSource, formats: ALL_FORMATS });
+  }
+
+  private acquireSinkUse(sourceId: string): void {
+    this.sinkUsers.set(sourceId, (this.sinkUsers.get(sourceId) ?? 0) + 1);
+  }
+
+  /** 片段结束（含提前返回）后释放 sink；同一源仍有片段在用则保留。 */
+  private releaseSinkUse(sourceId: string): void {
+    const remaining = (this.sinkUsers.get(sourceId) ?? 1) - 1;
+    if (remaining > 0) {
+      this.sinkUsers.set(sourceId, remaining);
+      return;
+    }
+    this.sinkUsers.delete(sourceId);
+    this.disposeSink(sourceId);
   }
 
   private disposeSink(sourceId: string): void {
@@ -885,6 +1011,9 @@ export class TimelineAudioScheduler implements AudioScheduler {
   }
 
   private stopSources(): void {
+    // 会话失效时取消在途源打开；已建立的 sink 保留到片段结束或文档替换
+    for (const controller of this.sinkAborts.values()) controller.abort();
+    this.sinkAborts.clear();
     for (const iterator of this.iterators.values()) void iterator.return(undefined).catch(() => undefined);
     this.iterators.clear();
     this.activeClipIds.clear();

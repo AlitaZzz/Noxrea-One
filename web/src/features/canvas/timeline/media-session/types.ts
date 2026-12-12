@@ -1,6 +1,6 @@
 /** MediaSessionPool 与 Worker 之间的帧契约。 */
 import type { FrameQuality } from "../frame-service/types";
-import type { ResolvedTimelineSource } from "../source";
+import type { ResolvedTimelineSource, TimelineSourceRangeProfile } from "../source";
 
 export type MediaSessionKind = "video" | "image";
 
@@ -24,6 +24,8 @@ export interface UrlMediaSource {
   /** 必须为绝对地址；Worker 内没有页面 base URL 可供解析 */
   readonly url: string;
   readonly credentials?: RequestCredentials;
+  /** Worker Range 预算用途；省略按缩略图 16 MiB / 2 处理 */
+  readonly profile?: TimelineSourceRangeProfile;
 }
 
 export type MediaSessionSource = ResolvedTimelineSource | UrlMediaSource;
@@ -196,10 +198,14 @@ export interface AnchorsResult {
   readonly anchors: readonly AnchorSample[];
 }
 
+/** Worker 失败分类：主线程据此决定重描述（鉴权）或显式降级（Range 不支持）。 */
+export type MediaWorkerErrorCode = "source_auth" | "range_unsupported";
+
 export interface FrameError {
   readonly requestId: number;
   readonly sessionId: number;
   readonly message: string;
+  readonly code?: MediaWorkerErrorCode;
 }
 
 export type MediaWorkerRequest =

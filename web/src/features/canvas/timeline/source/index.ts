@@ -10,5 +10,8 @@ export type {
   SourceFailureReason,
   TimelineMediaKey,
   TimelineMediaKind,
+  TimelinePlayableSource,
+  TimelineSourceDescriptor,
+  TimelineSourceProvider,
 } from "./types";
 export { SourceError } from "./types";

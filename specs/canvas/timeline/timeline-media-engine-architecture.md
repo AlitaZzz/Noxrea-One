@@ -7,7 +7,7 @@
 ## 目标
 
 1. 放弃当前 `PlaybackController + WorkerHost + media-worker + TimelineAudioMixer` 的拼装式架构，按 OpenReel/OpenCut classic 的优点重建完整时间线媒体引擎。
-2. 把远程素材转换成稳定的浏览器本地源，源解析、签名 URL 刷新、凭据、缓存淘汰只属于 SourceStore；播放、解码、音频调度都不直接感知远端地址。
+2. 把远程素材转换成稳定的浏览器可消费媒体源（本地 Blob 或 Range 源描述），源解析、签名 URL 刷新、凭据、缓存淘汰只属于 SourceStore；播放、解码、音频调度只消费源描述，不自行解析地址。
 3. 播放、拖动、暂停精确帧、胶片条、缩略图共享统一的源身份和帧生命周期，但由各自专门的调度器负责时序，不把所有行为塞进一个类。
 4. 快速来回拖动播放头时不重开解码管线、不打断在飞有效帧、不因 stale/anchor 造成请求风暴；画面持续跟随播放头，松手后落到精确帧。
 5. 播放启动不因 `AudioContext` 未恢复而冻结；音频使用绝对时间排程、lookahead、增益渐变和 session 失效，不出现硬切爆音。
@@ -53,7 +53,7 @@ TimelineUI / Ruler / Tracks
   │  pointer events, viewport ranges
   ▼
 SourceStore
-  │ logical src → stable Blob / Cache Storage / credential refresh
+  │ logical src → Blob / Cache Storage / Range descriptor + credential refresh
   ▼
 MasterClock + PlaybackSession
   │ audio-resumed wall/audio clock, transport state
@@ -78,13 +78,13 @@ AudioScheduler (parallel)
 
 ## 业务规则
 
-### 1. SourceStore：远程源本地化
+### 1. SourceStore：远程源描述与按需 Range
 
-1. 时间线和 Worker 只消费稳定 `MediaSourceRef`：`mediaId`、`src`、内容版本、Blob 句柄或 Cache Storage key；不得把临时签名 URL 当作身份。
+1. 时间线和 Worker 只消费稳定 `MediaSourceRef`：`mediaId`、`src`、内容版本、Blob 句柄、Cache Storage key 或远端源描述；不得把临时签名 URL 当作身份。
 2. 播放/拖动路径的签名 URL 解析、凭据、过期刷新和重试只由 SourceStore 负责；任何 Worker、AudioScheduler 都不直接调用 `resolveMediaUrlWithRetry`。派生/一次性路径是例外：胶片条由 `editor/filmstrip-frame-source.ts`、导出图片由 `export/image-source.ts` 在主线程解析绝对 URL 与凭据后交给各自专用 Worker；Worker 仍不解析地址、不调用文件访问描述接口，胶片条不把整文件读入内存，导出图片在 Worker 内 fetch 原图字节后解码。
-3. 首次访问远端源时，SourceStore 拉取并写入有上限的 Cache Storage；播放/解码从 Blob 或稳定缓存读取。缓存 key 必须包含源身份和内容版本。
-4. 近播放头素材 pin 住；离开窗口后按 LRU 淘汰。淘汰不得导致当前播放会话重开源。
-5. 签名 URL 过期时 SourceStore 在后台刷新；已取得 Blob 的会话不中断。
+3. 远端源的按需 Range 读取由 `specs/canvas/timeline/timeline-range-media-source.md` 规则 1 定义：SourceStore 只解析源描述与凭据，不把远端源整包物化为 Blob；本地源仍使用 Blob / Cache Storage。缓存 key 必须包含源身份和内容版本。
+4. 近播放头素材 pin 住源描述；离开窗口后按 LRU 淘汰。Range 会话与帧缓存的预算分别记账；淘汰不得导致当前活动会话重开源。
+5. 签名 URL 过期时 SourceStore 在后台刷新源描述；已打开的 Range 会话不因 URL 轮换重建，401/403 由当前请求按 `specs/canvas/timeline/timeline-range-media-source.md` 规则 1.5 重描述一次。
 6. 源文件不可达、解码能力不支持或缓存写入失败时，SourceStore 返回明确错误类型；上层显示不可用，不做无限重试。
 
 ### 2. MasterClock 与 PlaybackSession
@@ -203,8 +203,8 @@ AudioScheduler (parallel)
 
 1. WebGL2 不可用：Canvas2D；两者不可用：Null backend，不崩溃。
 2. AudioContext suspended：墙钟播放并持续尝试恢复；恢复时重锚但不跳时间。
-3. 签名 URL 过期：SourceStore 后台刷新；当前 Blob 会话不中断。
-4. 源缓存写入失败：降级为内存 Blob；关闭编辑器释放。
+3. 签名 URL 过期：SourceStore 后台刷新源描述；已打开的 Range 会话不中断，401/403 由当前请求按 `specs/canvas/timeline/timeline-range-media-source.md` 规则 1.5 重描述一次。
+4. 源缓存写入失败：本地源降级为内存 Blob；远端源只保留源描述，不做整包缓存降级；关闭编辑器释放。
 5. Worker 崩溃：重建一次；同一源连续失败则本会话禁用后台采样，播放可手动重试。
 6. 超长视频：anchor 和胶片条只采有限帧；所有列表按可视窗口。
 7. 文档替换：旧 sessionId 失效，停止旧音频、释放旧帧/纹理；新文档建立新 mediaId 集合。
@@ -239,6 +239,7 @@ AudioScheduler (parallel)
 
 | 现有 Spec / 条款 | 处理 |
 | --- | --- |
+| `specs/canvas/timeline/timeline-range-media-source.md` | 本文 §1 第 3–5 条的远端源整包物化由该 Spec 规则 1 替代；本文的预览顺序窗口、帧缓存、后退预填、远跳粗帧与音频排程规则不变。 |
 | `specs/canvas/timeline/canvas-timeline-node.md` 5.1–5.12「预览引擎规则」 | 预览/解码实现由本文第 2、3、4、5、6 节替代；其中 5.7 的轨道/片段音量、静音业务规则继续有效，由本文第 5 节引用 |
 | `specs/canvas/timeline/canvas-timeline-node.md` 10.31「预览图层 contain 与预览视口裁剪」 | 视口裁剪、画布 mount 与传输条隔离由该节定义；本文第 6 节第 6–9 条定义 compositor 坐标、每层基础矩形与变换，二者互相引用，不重复正文。片段 `transform`/`opacity` 的几何契约以 `specs/canvas/timeline/canvas-timeline-preview-editing.md` §2 为唯一权威 |
 | `specs/canvas/timeline/canvas-timeline-node.md` 10.9.4「暂停态 seek 帧门控与合并」 | 由本文第 4 节替代 |

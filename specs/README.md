@@ -55,6 +55,7 @@
 - [timeline-far-jump-feedback.md](canvas/timeline/timeline-far-jump-feedback.md)：Timeline Far-Jump Feedback（时间线远跳反馈、渐进解码与过期请求抢占）
 - [timeline-media-engine-architecture.md](canvas/timeline/timeline-media-engine-architecture.md)：Timeline Media Engine Architecture（时间线媒体引擎架构重构）
 - [timeline-preview-texture-budget-cap.md](canvas/timeline/timeline-preview-texture-budget-cap.md)：Timeline Preview Texture Budget Cap（时间线预览单层纹理预算上限）
+- [timeline-range-media-source.md](canvas/timeline/timeline-range-media-source.md)：Timeline Range Media Source（时间线按需流式源与分离音频波形）
 
 ## 存储与文件（`storage/`）
 

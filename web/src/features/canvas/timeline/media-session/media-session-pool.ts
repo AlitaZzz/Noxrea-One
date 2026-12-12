@@ -6,6 +6,7 @@
 import type { MediaStats } from "../frame-service/media-stats";
 import type { FrameQuality } from "../frame-service/types";
 import type {
+  AcquireFrameOptions,
   AnchorSample,
   FrameCacheIntent,
   MediaFrameHandle,
@@ -29,6 +30,8 @@ interface FramePending extends PendingBase {
   kind: "frame";
   resolve: (handle: MediaFrameHandle | null) => void;
   readonly onCoarse?: (frame: MediaFrameHandle) => void;
+  /** 401/403/404：强制重描述一次后重发同一帧请求（规则 1.5） */
+  readonly retryOnAuth?: () => Promise<MediaFrameHandle | null>;
 }
 
 interface DescribePending extends PendingBase {
@@ -60,6 +63,11 @@ export class MediaSessionPool {
   private readonly pending = new Map<number, Pending>();
   private readonly bySource = new Map<string, Set<number>>();
   private readonly sources = new Set<string>();
+  /** 每个 handle 的当前源：鉴权刷新后替换，后续请求使用新描述。 */
+  private readonly currentSources = new Map<string, MediaSessionSource>();
+  private readonly refreshers = new Map<string, () => Promise<MediaSessionSource | null>>();
+  /** 同一 handle 的并发鉴权失败共用一次重描述。 */
+  private readonly refreshing = new Map<string, Promise<MediaSessionSource | null>>();
   private readonly timeoutMs: number;
   private readonly createWorker: () => Worker | null;
   private readonly stats: MediaStats | undefined;
@@ -76,8 +84,13 @@ export class MediaSessionPool {
     ));
   }
 
-  register(source: MediaSessionSource): MediaSourceHandle {
+  register(
+    source: MediaSessionSource,
+    options: { refresh?: () => Promise<MediaSessionSource | null> } = {},
+  ): MediaSourceHandle {
     this.sources.add(source.id);
+    this.currentSources.set(source.id, source);
+    if (options.refresh) this.refreshers.set(source.id, options.refresh);
     return { id: source.id, kind: source.kind === "audio" ? "video" : source.kind, source };
   }
 
@@ -97,6 +110,14 @@ export class MediaSessionPool {
       onCoarse?: (frame: MediaFrameHandle) => void;
     },
   ): Promise<MediaFrameHandle | null> {
+    return this.requestFrame(handle, options, true);
+  }
+
+  private requestFrame(
+    handle: MediaSourceHandle,
+    options: AcquireFrameOptions,
+    allowAuthRetry: boolean,
+  ): Promise<MediaFrameHandle | null> {
     if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
     this.stats?.increment("frame.request");
     this.stats?.increment(`frame.request.${options.quality}`);
@@ -110,7 +131,7 @@ export class MediaSessionPool {
         requestId: id,
         sessionId: options.sessionId,
         mediaId: handle.id,
-        source: handle.source,
+        source: this.sourceOf(handle),
         sourceTime: options.sourceTime,
         quality: options.quality,
         cache: options.cache,
@@ -136,6 +157,9 @@ export class MediaSessionPool {
         timeout,
         sessionId: options.sessionId,
         onCoarse: options.onCoarse,
+        retryOnAuth: allowAuthRetry && this.refreshers.has(handle.id)
+          ? () => this.refreshAndRequestFrame(handle, options)
+          : undefined,
       });
       const ids = this.bySource.get(handle.id) ?? new Set<number>();
       ids.add(id);
@@ -148,6 +172,45 @@ export class MediaSessionPool {
       }, { once: true });
       worker.postMessage(message);
     });
+  }
+
+  /**
+   * 401 / 403 / 404 后由 SourceStore 强制重新描述一次，更新该 handle 的当前源
+   * 并重发一次帧请求；签名代次变化会让 Worker 建立新的 Range 会话（规则 1.5）。
+   */
+  private async refreshAndRequestFrame(
+    handle: MediaSourceHandle,
+    options: AcquireFrameOptions,
+  ): Promise<MediaFrameHandle | null> {
+    const refresh = this.refreshers.get(handle.id);
+    if (!refresh) throw new Error("source refresh unavailable");
+    this.stats?.increment("source.authRefresh");
+    let source: MediaSessionSource | null;
+    try {
+      let task = this.refreshing.get(handle.id);
+      if (!task) {
+        task = refresh().finally(() => {
+          if (this.refreshing.get(handle.id) === task) this.refreshing.delete(handle.id);
+        });
+        this.refreshing.set(handle.id, task);
+      }
+      source = await task;
+    } catch (error) {
+      this.stats?.increment("source.authRefreshFail");
+      throw error;
+    }
+    if (!source) {
+      this.stats?.increment("source.authRefreshFail");
+      throw new Error("source unavailable after refresh");
+    }
+    if (this.disposed) throw new Error("MediaSessionPool disposed");
+    if (options.signal?.aborted) throw new Error("frame request aborted");
+    this.currentSources.set(handle.id, source);
+    return this.requestFrame(handle, options, false);
+  }
+
+  private sourceOf(handle: MediaSourceHandle): MediaSessionSource {
+    return this.currentSources.get(handle.id) ?? handle.source;
   }
 
   /**
@@ -169,7 +232,7 @@ export class MediaSessionPool {
         requestId: id,
         sessionId: options.sessionId,
         mediaId: handle.id,
-        source: handle.source,
+        source: this.sourceOf(handle),
       },
     };
     return new Promise<{ readonly width: number; readonly height: number } | null>(
@@ -227,7 +290,7 @@ export class MediaSessionPool {
         requestId: id,
         sessionId: options.sessionId,
         mediaId: handle.id,
-        source: handle.source,
+        source: this.sourceOf(handle),
         maxAnchors: options.maxAnchors,
         maxWidth: options.maxWidth,
         minSpacing: options.minSpacing ?? 0.5,
@@ -297,7 +360,7 @@ export class MediaSessionPool {
         requestId: id,
         sessionId: options.sessionId,
         mediaId: handle.id,
-        source: handle.source,
+        source: this.sourceOf(handle),
         windows: options.windows,
         intent: options.intent,
         blockBudgetRatio: options.blockBudgetRatio,
@@ -352,6 +415,9 @@ export class MediaSessionPool {
     if (pendingIds.length > 0) this.cancelWorkerRequests(pendingIds);
     this.bySource.delete(sourceId);
     this.sources.delete(sourceId);
+    this.currentSources.delete(sourceId);
+    this.refreshers.delete(sourceId);
+    this.refreshing.delete(sourceId);
   }
 
   dispose(): void {
@@ -363,6 +429,9 @@ export class MediaSessionPool {
     this.worker = null;
     this.bySource.clear();
     this.sources.clear();
+    this.currentSources.clear();
+    this.refreshers.clear();
+    this.refreshing.clear();
   }
 
   private ensureWorker(): Worker | null {
@@ -422,6 +491,17 @@ export class MediaSessionPool {
     this.detach(id);
     if (message.type === "error") {
       this.stats?.increment(pendingStatsPrefix(pending) + "error");
+      if (message.error.code === "range_unsupported") {
+        this.stats?.increment("source.rangeRejected");
+      }
+      if (
+        pending.kind === "frame"
+        && pending.retryOnAuth
+        && message.error.code === "source_auth"
+      ) {
+        void pending.retryOnAuth().then(pending.resolve, pending.reject);
+        return;
+      }
       pending.reject(new Error(message.error.message));
       return;
     }

@@ -13,10 +13,21 @@ const mediabunny = vi.hoisted(() => {
     buffers: [] as Array<{ buffer: FakeBuffer; timestamp: number }>,
     inputs: 0,
     disposedInputs: 0,
+    authFailures: 0,
+    urlRequests: [] as Request[],
+    urlOptions: [] as unknown[],
+    blobSources: [] as Blob[],
   };
   class Input {
     constructor() { state.inputs += 1; }
-    async getPrimaryAudioTrack() { return { numberOfChannels: 2 }; }
+    async getPrimaryAudioTrack() {
+      if (state.authFailures > 0) {
+        state.authFailures -= 1;
+        const { RangeAuthError } = await import("@/lib/media/range-fetch");
+        throw new RangeAuthError(401);
+      }
+      return { numberOfChannels: 2 };
+    }
     dispose() { state.disposedInputs += 1; }
   }
   class AudioBufferSink {
@@ -31,14 +42,21 @@ const mediabunny = vi.hoisted(() => {
     }
   }
   class BlobSource {
-    constructor(_blob: Blob) { void _blob; }
+    constructor(blob: Blob) { state.blobSources.push(blob); }
   }
-  return { state, Input, AudioBufferSink, BlobSource, ALL_FORMATS: [] };
+  class UrlSource {
+    constructor(request: Request, options: unknown) {
+      state.urlRequests.push(request);
+      state.urlOptions.push(options);
+    }
+  }
+  return { state, Input, AudioBufferSink, BlobSource, UrlSource, ALL_FORMATS: [] };
 });
 
 vi.mock("mediabunny", () => ({
   ALL_FORMATS: mediabunny.ALL_FORMATS,
   BlobSource: mediabunny.BlobSource,
+  UrlSource: mediabunny.UrlSource,
   Input: mediabunny.Input,
   AudioBufferSink: mediabunny.AudioBufferSink,
 }));
@@ -212,11 +230,15 @@ function audioContext(): {
   return { context, sources, gains, compressors };
 }
 
+const blobProvider = {
+  open: vi.fn(async () => ({ type: "blob" as const, blob: new Blob(["bytes"]) })),
+};
+
 function clip(): Parameters<TimelineAudioScheduler["prepare"]>[0][number] {
   return {
     id: "clip-1",
     sourceId: "audio-1",
-    blob: new Blob(["bytes"]),
+    source: { kind: "audio", src: "audio-key" },
     timelineStart: 0,
     timelineEnd: 1.2,
     sourceStart: 0,
@@ -251,13 +273,18 @@ describe("TimelineAudioScheduler", () => {
     }));
     mediabunny.state.inputs = 0;
     mediabunny.state.disposedInputs = 0;
+    mediabunny.state.authFailures = 0;
+    mediabunny.state.urlRequests = [];
+    mediabunny.state.urlOptions = [];
+    mediabunny.state.blobSources = [];
+    blobProvider.open.mockClear();
     pitchWorklet.nodes = [];
     pitchWorklet.preloads = 0;
   });
 
   it("把解码块连续重采样到上下文采样率后按顺序排程", async () => {
     const { context, sources, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([clip()]);
     await scheduler.start(0, 1);
     await flush();
@@ -290,7 +317,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("主输出串入限幅链：压缩器参数对齐 OpenCut，释放时断开", async () => {
     const { context, gains, compressors } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([clip()]);
     await scheduler.start(0, 1);
     await flush();
@@ -312,7 +339,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("静音/音量变化只更新在途节点，不重建或停止排程", async () => {
     const { context, sources, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([clip()]);
     await scheduler.start(0, 1);
     await flush();
@@ -347,7 +374,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("静音片段首次解除静音时从当前位置补排，并对首块淡入", async () => {
     const { context, sources, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([{ ...clip(), muted: true }]);
     await scheduler.start(0, 1);
     await flush();
@@ -367,7 +394,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("轻量增益预览直接更新在途节点，清除后恢复文档增益且不重建排程", async () => {
     const { context, sources, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([clip()]);
     await scheduler.start(0, 1);
     await flush();
@@ -403,7 +430,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("stops scheduled buffers with one short ramp on pause", async () => {
     const { context, sources, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([clip()]);
     await scheduler.start(0, 1);
     await flush();
@@ -421,7 +448,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("restarts a clip from the current clock position after a seek", async () => {
     const { context, sources } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([clip()]);
     await scheduler.start(0, 1);
     await flush();
@@ -439,7 +466,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("按 rate 映射源窗口、排程时间与节点播放速率", async () => {
     const { context, sources } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([{
       ...clip(),
       timelineEnd: 2.4,
@@ -465,7 +492,7 @@ describe("TimelineAudioScheduler", () => {
   it("保持音高时把重采样 PCM 送入 AudioWorklet，按片段时间与倍率启动", async () => {
     mediaBunnyBuffersTo(2.4);
     const { context, sources, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([{
       ...clip(),
       timelineEnd: 1.2,
@@ -513,7 +540,7 @@ describe("TimelineAudioScheduler", () => {
     // 解码块按 0.4s 对齐：片段源窗口 0–2.2s，最后一个块 2.0–2.4s 必须裁剪。
     mediaBunnyBuffersTo(3.2);
     const { context } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([{
       ...clip(),
       timelineEnd: 1.1,
@@ -541,7 +568,7 @@ describe("TimelineAudioScheduler", () => {
 
   it("预加载创建并释放一个 Worklet 节点，不阻塞后续播放", async () => {
     const { context, sources } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.preload();
     expect(pitchWorklet.preloads).toBe(1);
     await scheduler.prepare([clip()]);
@@ -558,7 +585,7 @@ describe("TimelineAudioScheduler", () => {
       yield* [];
     };
     try {
-      const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+      const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
       await scheduler.prepare([clip()]);
       await scheduler.start(0, 1);
       await flush();
@@ -584,7 +611,7 @@ describe("TimelineAudioScheduler 音量自动化（规则 5.6/5.7）", () => {
 
   it("有关键帧时按 60Hz 在缓冲窗口内排程 ramp", async () => {
     const { context, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([automatedClip([[0, 0], [120_000, -20]])]);
     await scheduler.start(0, 1);
     await flush();
@@ -614,7 +641,7 @@ describe("TimelineAudioScheduler 音量自动化（规则 5.6/5.7）", () => {
 
   it("只改音量关键帧时重排在途节点，不重建解码源", async () => {
     const { context, sources, gains } = audioContext();
-    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context, sourceProvider: blobProvider });
     await scheduler.prepare([automatedClip([[0, 0], [120_000, -20]])]);
     await scheduler.start(0, 1);
     await flush();
@@ -634,5 +661,109 @@ describe("TimelineAudioScheduler 音量自动化（规则 5.6/5.7）", () => {
         .toBeGreaterThan(rampsBefore[index]!);
     }
     scheduler.dispose();
+  });
+});
+
+describe("窗口内懒加载（timeline-range-media-source.md 规则 3）", () => {
+  beforeEach(() => {
+    mediabunny.state.buffers = [0, 0.4, 0.8].map((timestamp) => ({
+      buffer: bufferOf(32_000, 0.4),
+      timestamp,
+    }));
+    mediabunny.state.inputs = 0;
+    mediabunny.state.disposedInputs = 0;
+    mediabunny.state.authFailures = 0;
+    mediabunny.state.urlRequests = [];
+    mediabunny.state.urlOptions = [];
+    mediabunny.state.blobSources = [];
+    blobProvider.open.mockClear();
+  });
+
+  it("prepare 不取源；进入窗口后用 UrlSource + 凭据打开，结束后释放 sink", async () => {
+    const { context } = audioContext();
+    const provider = {
+      open: vi.fn(async () => ({
+        type: "url" as const,
+        url: "https://media.example/audio.m4a",
+        credentials: "include" as const,
+      })),
+    };
+    const scheduler = new TimelineAudioScheduler({
+      getContext: () => context,
+      sourceProvider: provider,
+    });
+    await scheduler.prepare([{ ...clip(), timelineEnd: 0.8 }]);
+    expect(provider.open).not.toHaveBeenCalled();
+    expect(mediabunny.state.inputs).toBe(0);
+
+    await scheduler.start(0, 1);
+    await flush();
+
+    expect(provider.open).toHaveBeenCalledWith(
+      { kind: "audio", src: "audio-key" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(mediabunny.state.blobSources).toHaveLength(0);
+    expect(mediabunny.state.urlRequests).toHaveLength(1);
+    expect(mediabunny.state.urlRequests[0]!.url).toBe("https://media.example/audio.m4a");
+    expect(mediabunny.state.urlRequests[0]!.credentials).toBe("include");
+    expect(mediabunny.state.urlOptions[0]).toMatchObject({
+      maxCacheSize: 16 * 1024 * 1024,
+      parallelism: 2,
+    });
+    // 片段结束、离开排程窗口后 Input 被释放
+    expect(mediabunny.state.disposedInputs).toBe(1);
+    scheduler.dispose();
+  });
+
+  it("本地源使用 BlobSource，不构造 UrlSource", async () => {
+    const { context } = audioContext();
+    const scheduler = new TimelineAudioScheduler({
+      getContext: () => context,
+      sourceProvider: blobProvider,
+    });
+    await scheduler.prepare([{ ...clip(), timelineEnd: 0.8 }]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    expect(mediabunny.state.blobSources).toHaveLength(1);
+    expect(mediabunny.state.urlRequests).toHaveLength(0);
+    scheduler.dispose();
+  });
+
+  it("401 强制重描述一次并重试；没有源提供者时静音且不建立 Input", async () => {
+    const { context } = audioContext();
+    const provider = {
+      open: vi.fn(async () => ({
+        type: "url" as const,
+        url: "https://media.example/audio.m4a",
+        credentials: "omit" as const,
+      })),
+    };
+    mediabunny.state.authFailures = 1;
+    const scheduler = new TimelineAudioScheduler({
+      getContext: () => context,
+      sourceProvider: provider,
+    });
+    await scheduler.prepare([{ ...clip(), timelineEnd: 0.8 }]);
+    await scheduler.start(0, 1);
+    await flush();
+
+    expect(provider.open).toHaveBeenCalledTimes(2);
+    expect(provider.open).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ forceRefresh: true, signal: expect.any(AbortSignal) }),
+    );
+    // 重试成功后照常排程
+    expect(mediabunny.state.inputs).toBe(2);
+    scheduler.dispose();
+
+    mediabunny.state.inputs = 0;
+    const silent = new TimelineAudioScheduler({ getContext: () => context });
+    await silent.prepare([{ ...clip(), timelineEnd: 0.8 }]);
+    await silent.start(0, 1);
+    await flush();
+    expect(mediabunny.state.inputs).toBe(0);
+    silent.dispose();
   });
 });

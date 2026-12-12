@@ -971,6 +971,7 @@ function ClipBlock({
         {audioTrackClip && source && isAudibleSource(source) && (
           <TimelineClipWaveform
             src={source.src}
+            sourceKind={source.kind}
             inPoint={clip.in}
             outPoint={clip.out}
             sourceDuration={source.duration}

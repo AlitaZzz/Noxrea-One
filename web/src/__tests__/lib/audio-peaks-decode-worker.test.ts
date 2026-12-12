@@ -66,6 +66,9 @@ const state = vi.hoisted(() => ({
   failAddPeakBlock: false,
   failTransfer: false,
   noGetPrimaryAudioTrack: false,
+  urlSources: [] as { request: Request; options: unknown }[],
+  bufferSources: [] as ArrayBuffer[],
+  inputError: null as Error | null,
 }));
 
 vi.mock("@/lib/audio-peaks/sample-buckets", async (importOriginal) => {
@@ -86,11 +89,18 @@ vi.mock("mediabunny", () => {
       constructor(readonly buffer: ArrayBuffer) {
         // 模拟 import 后首次使用模块构造能力时的失败：发生在 scan 的 try 内，setup 阶段
         if (state.failDynamicImport) throw new Error("dynamic import failed");
+        state.bufferSources.push(buffer);
+      }
+    },
+    UrlSource: class {
+      constructor(readonly request: Request, readonly options: unknown) {
+        state.urlSources.push({ request, options });
       }
     },
     Input: class {
       disposed = false;
       constructor(readonly options: unknown) {
+        if (state.inputError) throw state.inputError;
         if (state.failInputConstruction) throw new Error("input construction failed");
         if (state.noGetPrimaryAudioTrack) {
           Object.assign(this, { getPrimaryAudioTrack: undefined });
@@ -151,6 +161,9 @@ beforeEach(() => {
   state.failAddPeakBlock = false;
   state.failTransfer = false;
   state.noGetPrimaryAudioTrack = false;
+  state.urlSources = [];
+  state.bufferSources = [];
+  state.inputError = null;
   replies.length = 0;
 });
 
@@ -393,6 +406,96 @@ describe("准备与投递失败按 error（规则 2A.5 / 2A.7）", () => {
     expect(replies).toHaveLength(2);
     expect(replies[0].message.status).toBe("ready");
     expect(replies[1].message.status).toBe("error");
+    expect(state.disposedCount).toBe(1);
+  });
+});
+
+describe("Range 模式（规则 4.2–4.5）", () => {
+  const RANGE = { url: "https://media.example/a.mp4", credentials: "include" as const };
+
+  it("UrlSource 只按音频 sample 读取：节流回传部分峰值，最终转移完整结果", async () => {
+    state.samples = [
+      makeSample(0, 8000, [new Float32Array(512).fill(0.2)]),
+      makeSample(0.064, 8000, [new Float32Array(512).fill(0.5)]),
+      makeSample(3, 8000, [new Float32Array(512).fill(0.9)]),
+    ];
+    let wall = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => (wall += 400));
+
+    const handle = await loadWorker();
+    handle({ data: { id: 20, range: RANGE, duration: 3.2 } });
+    await flushUntil(() => replies.some((entry) => entry.message.status === "ready"));
+    now.mockRestore();
+
+    // 请求构造：URL 与凭据来自源描述，预算 16 MiB / 2，带 Range 契约包装
+    expect(state.urlSources).toHaveLength(1);
+    const [{ request, options }] = state.urlSources;
+    expect(request.url).toBe(RANGE.url);
+    expect(request.credentials).toBe("include");
+    expect(options).toMatchObject({ maxCacheSize: 16 * 1024 * 1024, parallelism: 2 });
+    expect(typeof (options as { fetchFn?: unknown }).fetchFn).toBe("function");
+    expect(typeof (options as { getRetryDelay?: unknown }).getRetryDelay).toBe("function");
+    // Range 模式不构造 BufferSource，不传整包字节
+    expect(state.bufferSources).toHaveLength(0);
+
+    const partials = replies.filter((entry) => entry.message.status === "partial");
+    // 首块之后与第三个样本各一次；第二个样本被 2s 源时间节流挡住
+    expect(partials).toHaveLength(2);
+    const firstPartial = partials[0].message;
+    if (firstPartial.status !== "partial") return;
+    expect(firstPartial.channels[0].byteLength).toBe((3.2 / 0.064 | 0) * 4);
+    expect(partials[0].transfer).toEqual(firstPartial.channels);
+
+    const ready = replies.at(-1)?.message;
+    expect(ready?.status).toBe("ready");
+    if (ready?.status !== "ready") return;
+    const channel = new Float32Array(ready.channels[0]);
+    expect(channel).toHaveLength(50);
+    expect(channel[0]).toBeCloseTo(0.2, 6);
+    expect(channel[46]).toBeCloseTo(0.9, 6);
+    expect(state.disposedCount).toBe(1);
+    expect(state.samples.every((sample) => sample.closed)).toBe(true);
+  });
+
+  it("无音轨时显式不可用，不回退整包", async () => {
+    state.hasTrack = false;
+    const handle = await loadWorker();
+    handle({ data: { id: 21, range: RANGE, duration: 1 } });
+    await flushUntil(() => replies.length > 0);
+
+    expect(replies[0].message).toMatchObject({ status: "unavailable", reason: "no_audio_track" });
+    expect(state.bufferSources).toHaveLength(0);
+  });
+
+  it("轨道不可解码时显式不可用", async () => {
+    state.canDecode = false;
+    const handle = await loadWorker();
+    handle({ data: { id: 22, range: RANGE, duration: 1 } });
+    await flushUntil(() => replies.length > 0);
+
+    expect(replies[0].message).toMatchObject({ status: "unavailable", reason: "unsupported" });
+  });
+
+  it("Range 契约不满足：分类为 range_unsupported", async () => {
+    const { RangeUnsupportedError } = await import("@/lib/media/range-fetch");
+    state.inputError = new RangeUnsupportedError();
+    const handle = await loadWorker();
+    handle({ data: { id: 23, range: RANGE, duration: 1 } });
+    await flushUntil(() => replies.length > 0);
+
+    expect(replies[0].message).toMatchObject({
+      status: "unavailable",
+      reason: "range_unsupported",
+    });
+  });
+
+  it("元数据阶段的网络/读取失败按源不可用，而不是内部错误", async () => {
+    state.failCanRead = true;
+    const handle = await loadWorker();
+    handle({ data: { id: 24, range: RANGE, duration: 1 } });
+    await flushUntil(() => replies.length > 0);
+
+    expect(replies[0].message).toMatchObject({ status: "unavailable", reason: "network" });
     expect(state.disposedCount).toBe(1);
   });
 });

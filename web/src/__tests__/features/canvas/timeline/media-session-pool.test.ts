@@ -132,6 +132,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const pending = pool.sampleAnchors(handle, {
       sessionId: 1,
@@ -176,6 +177,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const pending = pool.prefetchWindow(handle, {
       sessionId: 5,
@@ -218,6 +220,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const pending = pool.prefetchWindow(handle, {
       sessionId: 7,
@@ -277,6 +280,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const controller = new AbortController();
     const pending = pool.prefetchWindow(handle, {
@@ -308,6 +312,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const onCoarse = vi.fn();
     let settled = false;
@@ -401,6 +406,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const onCoarse = vi.fn();
     const controller = new AbortController();
@@ -447,6 +453,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const noCallback = pool.acquire(handle, {
       sourceTime: 10,
@@ -524,6 +531,7 @@ describe("MediaSessionPool", () => {
       src: "noxrea-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
+      type: "blob",
     });
     const pending = pool.sampleAnchors(handle, {
       sessionId: 1,
@@ -547,6 +555,149 @@ describe("MediaSessionPool", () => {
     } as unknown as MessageEvent<MediaWorkerResponse>);
     await expect(pending).rejects.toThrow("stale session frame");
     expect(bitmap.close).toHaveBeenCalledTimes(1);
+    pool.dispose();
+  });
+});
+
+describe("远端源鉴权重描述（timeline-range-media-source.md 规则 1.5）", () => {
+  function urlSource(version = "url-1") {
+    return {
+      id: "remote:video|https://cdn.example/v.mp4|current",
+      kind: "video" as const,
+      src: "https://cdn.example/v.mp4",
+      version,
+      url: `https://cdn.example/v.mp4?rev=${version}`,
+      credentials: "omit" as const,
+      profile: "playback" as const,
+    };
+  }
+
+  function errorResponse(
+    requestId: number,
+    sessionId: number,
+    code: "source_auth" | "range_unsupported" = "source_auth",
+  ): MediaWorkerResponse {
+    return {
+      type: "error",
+      error: { requestId, sessionId, message: "request failed", code },
+    };
+  }
+
+  function frameResponse(requestId: number, sessionId: number): MediaWorkerResponse {
+    return {
+      type: "frame",
+      result: {
+        requestId,
+        sessionId,
+        mediaId: "video:1",
+        sourceTime: 1.5,
+        duration: 0.1,
+        quality: "thumbnail",
+        bitmap: { width: 64, height: 36, close: vi.fn() } as unknown as ImageBitmap,
+      },
+    };
+  }
+
+  function decodeMessages(worker: FakeWorker): Extract<MediaWorkerRequest, { type: "decode" }>[] {
+    return worker.messages.filter(
+      (message): message is Extract<MediaWorkerRequest, { type: "decode" }> => message.type === "decode",
+    );
+  }
+
+  it("401 后强制重描述一次，用新签名代次重发并返回帧", async () => {
+    const worker = new FakeWorker();
+    const stats = new MediaStats();
+    const pool = new MediaSessionPool({
+      createWorker: () => worker as unknown as Worker,
+      stats,
+    });
+    const refresh = vi.fn(async () => urlSource("url-2"));
+    const handle = pool.register(urlSource("url-1"), { refresh });
+    const pending = pool.acquire(handle, {
+      sourceTime: 1.5,
+      quality: "thumbnail",
+      sessionId: 1,
+    });
+
+    const [first] = decodeMessages(worker);
+    expect(first?.request.source.version).toBe("url-1");
+    worker.onmessage?.({
+      data: errorResponse(first!.request.requestId, 1),
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(decodeMessages(worker)).toHaveLength(2));
+    const [, second] = decodeMessages(worker);
+    expect(second?.request.source).toMatchObject({
+      id: "remote:video|https://cdn.example/v.mp4|current",
+      version: "url-2",
+      profile: "playback",
+    });
+    expect(second?.request.requestId).not.toBe(first?.request.requestId);
+
+    worker.onmessage?.({
+      data: frameResponse(second!.request.requestId, 1),
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(pending).resolves.toMatchObject({ sourceTime: 1.5 });
+    expect(stats.snapshot()["source.authRefresh"]).toBe(1);
+    pool.dispose();
+  });
+
+  it("重描述后的第二次鉴权失败不再重试", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const refresh = vi.fn(async () => urlSource("url-2"));
+    const handle = pool.register(urlSource("url-1"), { refresh });
+    const pending = pool.acquire(handle, {
+      sourceTime: 1.5,
+      quality: "thumbnail",
+      sessionId: 1,
+    });
+
+    const [first] = decodeMessages(worker);
+    worker.onmessage?.({
+      data: errorResponse(first!.request.requestId, 1),
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await vi.waitFor(() => expect(decodeMessages(worker)).toHaveLength(2));
+
+    const [, second] = decodeMessages(worker);
+    worker.onmessage?.({
+      data: errorResponse(second!.request.requestId, 1),
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(pending).rejects.toThrow("request failed");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    pool.dispose();
+  });
+
+  it("未登记刷新回调或 Range 不支持时不重试", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const authHandle = pool.register(urlSource("url-1"));
+    const authPending = pool.acquire(authHandle, {
+      sourceTime: 1.5,
+      quality: "thumbnail",
+      sessionId: 1,
+    });
+    const [authDecode] = decodeMessages(worker);
+    worker.onmessage?.({
+      data: errorResponse(authDecode!.request.requestId, 1),
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(authPending).rejects.toThrow("request failed");
+
+    const refresh = vi.fn(async () => urlSource("url-2"));
+    const rangeHandle = pool.register(urlSource("url-3"), { refresh });
+    const rangePending = pool.acquire(rangeHandle, {
+      sourceTime: 1.5,
+      quality: "thumbnail",
+      sessionId: 1,
+    });
+    const messages = decodeMessages(worker);
+    const rangeDecode = messages[messages.length - 1]!;
+    worker.onmessage?.({
+      data: errorResponse(rangeDecode.request.requestId, 1, "range_unsupported"),
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(rangePending).rejects.toThrow("request failed");
+    expect(refresh).not.toHaveBeenCalled();
     pool.dispose();
   });
 });

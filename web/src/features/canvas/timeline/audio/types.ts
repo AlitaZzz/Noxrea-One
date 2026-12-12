@@ -1,11 +1,13 @@
 import type { MediaStats } from "../frame-service/media-stats";
 import type { TimelineKeyframe } from "../model";
+import type { TimelineMediaKey, TimelineSourceProvider } from "../source";
 
 /** AudioScheduler 契约。 */
 export interface ScheduledAudioClip {
   readonly id: string;
   readonly sourceId: string;
-  readonly blob: Blob;
+  /** 源引用；进入排程窗口后由 `SourceProvider` 解析，`prepare` 阶段不读字节（规则 3.2） */
+  readonly source: TimelineMediaKey;
   readonly timelineStart: number;
   readonly timelineEnd: number;
   readonly sourceStart: number;
@@ -24,6 +26,8 @@ export interface ScheduledAudioClip {
 
 export interface AudioSchedulerOptions {
   readonly getContext: () => AudioContext | null;
+  /** 源提供者：排程窗口内按源引用获取播放源（规则 3.3）；不传时排程静音 */
+  readonly sourceProvider?: TimelineSourceProvider;
   readonly lookaheadSeconds?: number;
   readonly tickMs?: number;
   readonly stats?: MediaStats;

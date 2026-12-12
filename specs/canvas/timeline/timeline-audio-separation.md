@@ -141,7 +141,7 @@
    - 音频轨片段一律进入投影；
    - 视频轨片段仅在 `isAudibleVideoSource(source)` 且 `sourceAudioEnabled !== false` 时进入；
    - `sourceAudioEnabled=false` 是「不产生事件」，不是「产生 muted 事件」，不得为已分离视频片段创建音频事件。
-2. `AudioFrameRef.kind` 必须取 `source.kind`（`audio` / `video`），不得取轨道种类。音频轨上的视频源音频片段以 `video` 身份取源，复用视频源的 SourceStore 身份与解码 sink，符合媒体引擎 §5 第 10 条。
+2. `AudioFrameRef.kind` 必须取 `source.kind`（`audio` / `video`），不得取轨道种类。音频轨上的视频源音频片段以 `video` 身份取源，复用视频源的媒体源身份；音频取数与波形按 `timeline-range-media-source.md` 规则 3–4 的 Range 路径，不改变 `video` 身份与事件 id 规则。
 3. 事件 id 仍使用 `trackId + clipId` 复合身份；分离音频片段拥有独立 clip id，和原视频片段事件不冲突。
 4. 导出计划必须与预览同口径：
    - 音频轨片段只加入一次；
