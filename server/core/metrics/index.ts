@@ -46,11 +46,12 @@ export type FileAccessDelivery = "signed" | "stream";
 export type FileAccessResult = "ok" | "error";
 
 /**
- * 派生产物四个命名空间（`_cache` / `_posters` / `_sprite` / `_proxy`）。标签取值集合
- * 按规则 3.8 在 metrics 声明；`services/storage/derived-keys` 直接引用该类型，档位由
- * key 的命名空间推导（`derived-keys.derivedTierOf`），调用方不手写。
+ * 派生产物档位（`_cache` / `_posters`）。媒体代理与雪碧图已迁到 `_renditions`
+ * （DB 登记，不走 ensureArtifact / TTL），不再属于档位标签集合。标签取值集合
+ * 按规则 3.8 在 metrics 声明；`services/storage/derived-keys` 直接引用该类型，
+ * 档位由 key 的命名空间推导（`derived-keys.derivedTierOf`），调用方不手写。
  */
-export type DerivedTier = "cache" | "poster" | "sprite" | "proxy";
+export type DerivedTier = "cache" | "poster";
 /** `skipped`：按设计不生成（如 APNG 退回原图），不计入失败率 */
 export type DerivedResult = "hit" | "generated" | "failed" | "skipped";
 
@@ -78,6 +79,18 @@ export interface StorageProbeMetrics {
   /** 探测得到的时钟偏差秒数（`storage_probe_clock_skew_seconds`） */
   clockSkewSeconds: number;
 }
+
+/**
+ * 媒体产物事件（specs/media/media-rendition-pipeline.md 8.2）：入队 / 开始 / 就绪 /
+ * 失败 / 重试 / 按用户租约等待。取值有界，媒体 key、用户 id、错误文本不得成为标签。
+ */
+export type MediaRenditionEvent =
+  | "enqueued"
+  | "started"
+  | "ready"
+  | "failed"
+  | "retried"
+  | "lease_wait";
 
 export type PresignResult = "ok" | "failed";
 /**
@@ -112,10 +125,17 @@ export interface MetricsHandle {
   presign(result: PresignResult): void;
   derivedArtifact(tier: DerivedTier, result: DerivedResult): void;
   mediaBusyRejected(): void;
+  /** 媒体产物事件计数；count > 1 供批量状态迁移（如雪碧图连带失败）一次记账 */
+  mediaRendition(event: MediaRenditionEvent, count?: number): void;
   storageGcRun(result: GcResult, reclaimedBytes: number): void;
   storageProbe(report: StorageProbeMetrics): void;
   /** 队列与 worker 的抓取时读数（Gauge collect）：由调用方提供读取函数，core 不反向依赖 services */
-  registerQueueGauges(read: () => Promise<{ queueDepth: number | null; workerRunning: boolean }>): void;
+  registerQueueGauges(read: () => Promise<{
+    queueDepth: number | null;
+    workerRunning: boolean;
+    mediaQueueDepth: number | null;
+    mediaWorkerRunning: boolean;
+  }>): void;
 }
 
 const METRICS_KEY = Symbol.for("noxrea.metrics");
@@ -179,6 +199,12 @@ function createMetrics(): MetricsHandle {
     help: "Media pool rejections",
     registers: [registry],
   });
+  const mediaRenditionEventsTotal = new Counter({
+    name: "media_rendition_events_total",
+    help: "Media rendition lifecycle events (enqueued/started/ready/failed/retried/lease_wait)",
+    labelNames: ["event"],
+    registers: [registry],
+  });
   const storageGcRunsTotal = new Counter({
     name: "storage_gc_runs_total",
     help: "Storage GC runs by result",
@@ -234,6 +260,9 @@ function createMetrics(): MetricsHandle {
     mediaBusyRejected() {
       mediaBusyRejectedTotal.inc();
     },
+    mediaRendition(event, count = 1) {
+      if (count > 0) mediaRenditionEventsTotal.inc({ event }, count);
+    },
     storageGcRun(result, reclaimedBytes) {
       storageGcRunsTotal.inc({ result });
       if (reclaimedBytes > 0) storageGcReclaimedBytesTotal.inc(reclaimedBytes);
@@ -269,6 +298,25 @@ function createMetrics(): MetricsHandle {
         async collect() {
           const { workerRunning } = await read();
           this.set(workerRunning ? 1 : 0);
+        },
+      });
+      new Gauge({
+        name: "media_rendition_queue_depth",
+        help: "BullMQ media-renditions waiting + delayed + active jobs",
+        registers: [registry],
+        async collect() {
+          const { mediaQueueDepth } = await read();
+          // 与 queue_depth 同口径：Redis 不可达时保持上一个观测值
+          if (mediaQueueDepth !== null) this.set(mediaQueueDepth);
+        },
+      });
+      new Gauge({
+        name: "media_rendition_worker_up",
+        help: "Media rendition worker running in this process (1) or not (0)",
+        registers: [registry],
+        async collect() {
+          const { mediaWorkerRunning } = await read();
+          this.set(mediaWorkerRunning ? 1 : 0);
         },
       });
     },

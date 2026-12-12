@@ -8,6 +8,8 @@ import { loadConfig } from "@server/core/config";
 import { getSetting, initSettings } from "@server/core/settings";
 import { getQueueHealth, initTaskQueue } from "@server/services/worker/queue";
 import { isTaskWorkerRunning } from "@server/services/worker/worker";
+import { getMediaQueueHealth } from "@server/services/worker/media-queue";
+import { isMediaRenderWorkerRunning } from "@server/services/worker/media-render-worker";
 import { metrics } from "@server/core/metrics";
 import { initRateLimit } from "@server/core/ratelimit";
 import { initRequestPathRedis } from "@server/core/redis/client";
@@ -34,6 +36,20 @@ export async function bootstrap(): Promise<void> {
   // 3. 系统设置：补齐缺失键并读入快照（依赖数据库，必须在连接校验之后）
   await initSettings();
   logEvent("bootstrap", { stage: "settings_loaded" });
+
+  // 3b. 媒体配方：播种默认修订（只插入、不改既有行），并校验活跃修订。
+  //     配方非法意味着所有新产物都无法生成，必须启动即失败并指明 profile id，
+  //     不允许带病进入服务态（specs/media/media-rendition-pipeline.md 8.1）。
+  const { loadActiveMediaProfiles, seedDefaultMediaProfiles } = await import(
+    "@server/services/media/profiles"
+  );
+  await seedDefaultMediaProfiles();
+  const mediaProfiles = await loadActiveMediaProfiles();
+  logEvent("bootstrap", {
+    stage: "media_profiles_ready",
+    proxy: `${mediaProfiles.proxy.id}@${mediaProfiles.proxy.revision}`,
+    sprite: `${mediaProfiles.sprite.id}@${mediaProfiles.sprite.revision}`,
+  });
 
   // 4. 任务队列探测（规则 7）：PING 失败即启动失败——Redis 宕机时启动期快速暴露，
   //    禁止带着不可用队列进入服务态（运行期瞬断由 stalled / 清扫自愈兜底）
@@ -108,8 +124,13 @@ export async function bootstrap(): Promise<void> {
   // 队列与 worker 是抓取时读数（Gauge collect）：核心指标层不反向依赖 services，
   // 读取函数由引导期注入一次
   metrics.registerQueueGauges(async () => {
-    const queue = await getQueueHealth();
-    return { queueDepth: queue.queueDepth, workerRunning: isTaskWorkerRunning() };
+    const [queue, mediaQueue] = await Promise.all([getQueueHealth(), getMediaQueueHealth()]);
+    return {
+      queueDepth: queue.queueDepth,
+      workerRunning: isTaskWorkerRunning(),
+      mediaQueueDepth: mediaQueue.queueDepth,
+      mediaWorkerRunning: isMediaRenderWorkerRunning(),
+    };
   });
 
   logEvent("bootstrap", { stage: "done" });

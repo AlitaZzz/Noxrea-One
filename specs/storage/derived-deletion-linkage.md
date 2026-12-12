@@ -7,6 +7,8 @@
 
 2026-11-09 文档校正：背景与现状对 derived-keys.ts 的依赖描述与实现不符——除 `shared/url` 外，它还值导入 `shared/media-tiers`（版本与档位常量），并以类型导入引用 `@server/core/metrics` 的 `DerivedTier`；运行期不依赖其它服务端模块，`backend.ts` 的引用关系不变。技术影响中「`RESIZE_WIDTH_TIERS` 自 resize-cache.ts 迁入」亦已过时：档位与版本常量现由 `shared/media-tiers.ts` 单点提供。仅文档更正，无代码变更。
 
+2026-12-12 范围收窄：媒体代理 / 雪碧图改为 `_renditions/` 下由 `media_renditions` 登记、源删除按 DB 编排回收（[media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 7.1–7.4）；旧 `_sprite` / `_proxy` 已退场并由一次性 CLI 清理，不再属于删除联动或 TTL 清扫范围。**本 Spec 现仅约束 `_cache` / `_posters` 两根**；下文规则、验收与历史实现记录中涉及 `_sprite` / `_proxy` / 「四根」的表述为当时口径，媒体产物以新 Spec 为唯一权威。
+
 ## 已确认决策（2026-10-18，用户按推荐项逐条确认）
 
 1. 枚举策略：**精准 shard list**（uniform 全前缀备选否决）。

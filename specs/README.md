@@ -80,6 +80,7 @@
 - [client-video-editing.md](media/client-video-editing.md)：Client Video Editing（媒体编辑操作客户端化）
 - [generation-artifact-identity.md](media/generation-artifact-identity.md)：Generation Artifact Identity（生成产物身份与去重）
 - [media-processing-concurrency.md](media/media-processing-concurrency.md)：Media Processing Concurrency Limit
+- [media-rendition-pipeline.md](media/media-rendition-pipeline.md)：Media Rendition Pipeline（代理与雪碧图产物登记、异步生成）
 - [web-managed-media-hydration.md](media/web-managed-media-hydration.md)：Web 托管媒体水合一致性（Managed Media Hydration Parity）
 
 ## 平台与基础设施（`platform/`）

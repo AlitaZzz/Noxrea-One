@@ -25,7 +25,7 @@ export const STAGING_KEY_PATTERN = new RegExp(
 
 /**
  * 启动探测对象命名空间（specs/storage/storage-provider-portability.md 规则 3.2）：
- * 不在可读键域内，也不属于派生四根；删除失败由 GC 的独立按龄清扫兜底。
+ * 不在可读键域内，也不属于按龄派生根；删除失败由 GC 的独立按龄清扫兜底。
  */
 export const PROBE_ROOT_PREFIX = "_probe/";
 
@@ -51,7 +51,7 @@ export interface StorageBackend {
    * ETag 消费方（迁移脚本）直接以 SDK 读对象 ETag，不经 stat。
    */
   stat(key: string): Promise<{ size: number; mtimeMs: number } | null>;
-  /** 删除该 key 的一切：主对象 + 四命名空间派生（经 listDerivedArtifactKeys 精准 shard 枚举）；不存在视为成功 */
+  /** 删除该 key 的一切：主对象 + `_cache` / `_posters` 派生（经 listDerivedArtifactKeys 精准 shard 枚举）；不存在视为成功 */
   delete(key: string): Promise<void>;
   /** 按前缀枚举（派生清理、staging 清扫、全 bucket 审计）；lastModifiedMs 供按龄清扫判定 */
   list(prefix: string): Promise<Array<{ key: string; size: number; lastModifiedMs: number }>>;
@@ -172,8 +172,9 @@ export function isKeyWithinNamespace(key: string): boolean {
 
 /**
  * 业务规则 9 的枚举半边（接口级规则，各后端共享不变量：「派生产物只挂内容寻址 key」）：
- * 按 specs/storage/derived-deletion-linkage.md 规则 1/2 以精准 shard 前缀枚举四命名空间派生产物
- * （构造、解析、枚举三面知识同址 derived-keys.ts）。staging / 派生 / 畸形 key 短路返回 []——
+ * 按 specs/storage/derived-deletion-linkage.md 规则 1/2 以精准 shard 前缀枚举 `_cache` / `_posters`
+ * 派生产物（构造、解析、枚举三面知识同址 derived-keys.ts）；`_renditions` 由 DB 编排删除，
+ * 不参与源键联动。staging / 派生 / 畸形 key 短路返回 []——
  * staging 清扫等逐 key 删除不为每个 key 付 list 流量；staging 源的派生缓存由 TTL 清扫兜底。
  * 删除力学（含空目录回收）由各后端自理。
  */

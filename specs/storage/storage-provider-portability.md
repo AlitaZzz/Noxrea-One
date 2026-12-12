@@ -92,7 +92,7 @@
 
 3.1 探测顺序固定，任一致命项失败即启动失败：`HeadBucket` → 小对象写入 → 回读字节一致 → `stat` → 预签名 GET 回读 → 覆盖头验证 → 删除对象。
 
-3.2 探测对象路径 `_probe/<uuid>.txt`（1KB）。探测结束尽力删除；删除失败只记 warning（该命名空间不在可读键域内，不会出现在 UI、引用账本或派生逻辑里）。残留由存储 GC 的独立按龄清扫兜底：`_probe/` 前缀、固定 24 小时、与其余清扫同受 `storage.gc_dry_run` 约束、独立成败（`GcCycleResult.probeSwept` / `probeSweepError`，CLI 退出码可见）。它不在派生四根内，也不并入 `DERIVED_ROOT_PREFIXES`（迁移/审计分类不得把探测对象当派生产物）。
+3.2 探测对象路径 `_probe/<uuid>.txt`（1KB）。探测结束尽力删除；删除失败只记 warning（该命名空间不在可读键域内，不会出现在 UI、引用账本或派生逻辑里）。残留由存储 GC 的独立按龄清扫兜底：`_probe/` 前缀、固定 24 小时、与其余清扫同受 `storage.gc_dry_run` 约束、独立成败（`GcCycleResult.probeSwept` / `probeSweepError`，CLI 退出码可见）。它不在按龄派生根内，也不并入 `DERIVED_ROOT_PREFIXES`（迁移/审计分类不得把探测对象当派生产物）。
 
 3.3 预签名回读：用与业务同一套签址实现（`S3Backend.presignGet` 背后的 `signGet`，**不带** `response-*`）签探测对象，服务端以**无凭据** HTTP GET 取回，断言 200、字节一致、`Content-Type` 为预期值。这一项同时验证：签名参数正确、时钟在 SigV4 容差内、端点对预签名 GET 放行。
 

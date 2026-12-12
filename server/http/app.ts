@@ -17,8 +17,7 @@ import { router as agentRouter } from "./routes/agent";
 import { router as modelsRouter } from "./routes/models";
 import { router as modelParamsRouter } from "./routes/model-params";
 import { router as captureFrameRouter } from "./routes/capture-frame";
-import { router as videoProxyRouter } from "./routes/video-proxy";
-import { router as frameSpriteRouter } from "./routes/frame-sprite";
+import { router as videoPreviewsRouter } from "./routes/video-previews";
 import { router as detachAudioRouter } from "./routes/detach-audio";
 import { router as extractClipRouter } from "./routes/extract-video-clip";
 import { extractAudioClipRouter } from "./routes/extract-audio-clip";
@@ -49,6 +48,7 @@ app.use("/api/model-config/*", jsonBodyLimit(1024 * 1024));
 app.use("/api/models/*", jsonBodyLimit(1024 * 1024));
 app.use("/api/auth/*", jsonBodyLimit(64 * 1024));
 app.use("/api/files/access", jsonBodyLimit(64 * 1024));
+app.use("/api/files/video-previews", jsonBodyLimit(64 * 1024));
 
 // 健康检查（specs/platform/observability-baseline.md 规则 1）：存活与就绪分离，旧 /api/health 已删除
 app.route("/", healthRouter);
@@ -65,8 +65,7 @@ app.route("/", agentRouter);
 app.route("/", modelsRouter);
 app.route("/", modelParamsRouter);
 app.route("/", captureFrameRouter);
-app.route("/", videoProxyRouter);
-app.route("/", frameSpriteRouter);
+app.route("/", videoPreviewsRouter);
 app.route("/", detachAudioRouter);
 app.route("/", extractClipRouter);
 app.route("/", extractAudioClipRouter);

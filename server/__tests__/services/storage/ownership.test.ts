@@ -35,10 +35,15 @@ describe("resolveKeyOwner", () => {
     expect(resolveKeyOwner(`_cache/320/${stem}.webp`)).toBeNull();
   });
 
-  it("改造后 _sprite/_proxy：参数段后缀形态，归属取内嵌源键首段", () => {
+  it("_renditions：kind + 源键 stem + digest 段，归属取内嵌源键首段", () => {
     const stem = `3/${HASH.slice(0, 2)}/${HASH}`;
-    expect(resolveKeyOwner(`_sprite/${stem}_c20v2.webp`)).toBe(3);
-    expect(resolveKeyOwner(`_proxy/${stem}_w480v3.mp4`)).toBe(3);
+    const digest = "d".repeat(64);
+    expect(resolveKeyOwner(`_renditions/proxy/${stem}_${digest.slice(0, 16)}.mp4`)).toBe(3);
+    expect(resolveKeyOwner(`_renditions/sprite/${stem}_${digest.slice(0, 16)}.webp`)).toBe(3);
+    // kind 与扩展名不匹配、digest 段缺失或非 hex：一律 fail-closed
+    expect(resolveKeyOwner(`_renditions/proxy/${stem}_${digest.slice(0, 16)}.webp`)).toBeNull();
+    expect(resolveKeyOwner(`_renditions/sprite/${stem}.webp`)).toBeNull();
+    expect(resolveKeyOwner(`_renditions/proxy/${stem}_${"z".repeat(16)}.mp4`)).toBeNull();
   });
 
   it("旧单向哈希形态（32 位 hex 文件名）解析不出属主", () => {
@@ -59,7 +64,7 @@ describe("resolveKeyOwner", () => {
   it("派生 key 内嵌段非法（非内容键非 staging）→ null", () => {
     expect(resolveKeyOwner(`_cache/v2/320/u1/ab/ok.webp`)).toBeNull();
     expect(resolveKeyOwner(`_cache/v2/320/1/../../etc.webp`)).toBeNull();
-    // 参数段缺失：内嵌段会带上尾部垃圾，不是合法源键
+    // 旧产物根已退场：即使内嵌合法源键也不再解析归属（fail-closed，交给一次性清理）
     expect(resolveKeyOwner(`_sprite/1/${HASH.slice(0, 2)}/${HASH}.webp`)).toBeNull();
     expect(resolveKeyOwner(`_proxy/1/${HASH.slice(0, 2)}/${HASH}.mp4`)).toBeNull();
   });

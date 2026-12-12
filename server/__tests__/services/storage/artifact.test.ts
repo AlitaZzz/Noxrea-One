@@ -19,7 +19,7 @@ import { AbortError } from "@server/core/abort";
 import { metrics } from "@server/core/metrics";
 import * as mediaPool from "@server/services/storage/media-pool";
 import { ArtifactSkipError, ensureArtifact } from "@server/services/storage/artifact";
-import { cacheKeyOf, posterMasterKey, spriteKeyOf } from "@server/services/storage/derived-keys";
+import { cacheKeyOf, posterMasterKey } from "@server/services/storage/derived-keys";
 import { initStorageBackend } from "@server/services/storage/service";
 import { LocalStorageBackend } from "@server/services/storage/backends/local";
 import { MediaPoolBusyError } from "@server/services/storage/media-pool";
@@ -255,12 +255,12 @@ describe("ensureArtifact", () => {
       ).rejects.toThrow("boom");
       expect(report).toHaveBeenLastCalledWith("poster", "failed");
 
-      const key = spriteKeyOf(sourceKey(), 5, 1);
+      const key = nextKey();
       await ensureArtifact({ key, produce: (tmpPath) => fs.writeFile(tmpPath, "x") });
-      expect(report).toHaveBeenLastCalledWith("sprite", "generated");
+      expect(report).toHaveBeenLastCalledWith("cache", "generated");
 
       await ensureArtifact({ key, produce: async () => undefined });
-      expect(report).toHaveBeenLastCalledWith("sprite", "hit");
+      expect(report).toHaveBeenLastCalledWith("cache", "hit");
     } finally {
       report.mockRestore();
     }

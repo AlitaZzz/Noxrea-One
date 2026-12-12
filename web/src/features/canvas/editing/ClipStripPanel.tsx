@@ -24,12 +24,13 @@ import { Card } from "@/components/ui/card";
 import IconActionButton from "@/components/ui/IconActionButton";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { FRAME_TRACK_HEIGHT, FRAME_TRACK_WIDTH, useFrameSprite } from "@/features/canvas/hooks/use-frame-sprite";
 import { useProxyPlayback } from "@/features/canvas/hooks/use-proxy-playback";
+import { useVideoPreviews } from "@/features/canvas/hooks/use-video-previews";
 import { useVideoTimeSource } from "@/features/canvas/hooks/use-video-time-source";
 import { useCanvasInputBlocked } from "@/features/canvas/root/CanvasInputGateContext";
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
+import { FRAME_TRACK_HEIGHT, FRAME_TRACK_WIDTH } from "@/features/canvas/shared/track-metrics";
 import { getVideoPlaybackTime, isVideoPlaying, onVideoEnded, pauseVideo, playVideo, seekVideo, setVideoTime } from "@/features/canvas/shared/video-playback-registry";
 import { useMediaProgress } from "@/lib/use-media-progress";
 import { formatTime } from "@/lib/utils/format";
@@ -58,9 +59,11 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
   const inputBlocked = useCanvasInputBlocked();
   // 媒体接口只接受存储 key：代理 / 截取都以此判定；外部 URL 仍可播放但不提供编辑
   const videoKey = storageKeyOf(videoRef);
-  // 轨道缩略图：服务端出的整条雪碧图，拿不到时轨道退化为无缩略图形态；能否定位
-  // 由预览代理是否可播放另行判定。spriteError 带失败原因（限流 / 繁忙 / 生成失败），
-  // 在轨道上提示并由用户手动重试
+  // 代理与雪碧图由同一个状态 Hook 轮询；服务端异步生成，前端只读状态。
+  // 缩略图拿不到时轨道退化为无缩略图形态；能否定位由代理是否可播放另行判定。
+  const previews = useVideoPreviews(videoRef);
+  // 轨道缩略图：整条雪碧图，失败原因（生成失败 / 元数据非法）在轨道上提示，
+  // 仅可重试错误提供手动重试
   const {
     url: spriteUrl,
     spriteWidth,
@@ -75,12 +78,11 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
     declaredDuration,
     status,
     error: spriteError,
-    retry: retrySprite,
-  } = useFrameSprite(videoRef);
+  } = previews.sprite;
   // 代理地址同时也是拖动时节点播放器的临时播放源；状态 / 失败原因 / 真实时长、
   // 重试与「浏览器已缓冲」的判定由共享 hook 提供（pending 禁用面板 / failed
   // 提示可重试），换源时自动回到 pending
-  const proxyPlayback = useProxyPlayback(nodeId, videoRef);
+  const proxyPlayback = useProxyPlayback(nodeId, previews);
   const {
     duration: proxyDuration,
     retry: retryProxy,
@@ -711,7 +713,7 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
             （限流 / 繁忙时带 Retry-After 倒计时） */}
         {spriteError && (
           <div className="absolute bottom-1.5 left-1/2 z-40 -translate-x-1/2">
-            <MediaRetryNotice error={spriteError} onRetry={retrySprite} />
+            <MediaRetryNotice error={spriteError} onRetry={previews.retrySprite} />
           </div>
         )}
 

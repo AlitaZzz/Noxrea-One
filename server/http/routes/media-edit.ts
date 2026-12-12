@@ -1,7 +1,7 @@
 /**
  * 媒体编辑路由工厂。
  *
- * 抽帧、裁剪、片段截取、音轨分离、变速、预览代理、雪碧图这批路由共享同一套
+ * 抽帧、裁剪、片段截取、音轨分离、变速这批路由共享同一套
  * 前置链路（鉴权 → 请求体校验 → 源键归属与路径穿越防护 → 源文件存在性检查）
  * 与同一套临时目录生命周期、错误映射，历史上各自复制粘贴，校验细节逐渐漂移。
  * 本工厂把这条链路收敛为单一实现，路由只声明 schema、源键取法与业务执行体。
@@ -73,8 +73,8 @@ export interface MediaEditRouteOptions<T> {
   /**
    * 路由是否落库新的文件对象（产出类编辑）。默认 true：受「每人 20 次/分钟」的
    * 按用户限流约束——它限制的是单个用户每分钟产生的派生文件数量（存储增长），
-   * CPU 保护由媒体池负责。雪碧图 / 预览代理等只产出可缓存派生产物的路由为 false，
-   * 不计数（CPU 由重型池的个人与全局限额约束，specs/media/media-processing-concurrency.md 规则 5）。
+   * CPU 保护由媒体池负责。只产出可缓存派生对象的编辑路由为 false，不计数
+   * （CPU 由重型池的个人与全局限额约束，specs/media/media-processing-concurrency.md 规则 5）。
    */
   persistsFileObject?: boolean;
   /**
@@ -87,13 +87,6 @@ export interface MediaEditRouteOptions<T> {
   sourceDelivery?: "lease" | "direct";
   /** 路由特有的错误映射，返回 Response 时优先采用；返回 undefined 走默认映射 */
   mapError?: (err: unknown) => Response | undefined;
-  /**
-   * 租约前的产物命中检查。源键归属与存在性已校验、源尚未下载；只允许读探测缓存
-   * 与派生产物 stat，不得触发 ffprobe / ffmpeg，也不得下载源。返回 Response 直接
-   * 响应，返回 null 继续租约与 run。雪碧图 / 预览代理据此在产物已存在且缓存已热时
-   * 跳过整段源下载。
-   */
-  precheck?: (ctx: { c: Context; sourceKey: string }) => Promise<Response | null>;
   run: (ctx: MediaEditContext<T>) => Promise<Response>;
 }
 
@@ -213,8 +206,7 @@ export function createMediaEditRoute<T>(opts: MediaEditRouteOptions<T>): Handler
       throw err;
     }
 
-    // 请求独享的临时目录按需创建（UUID 避免并发请求互相踩踏临时文件）；
-    // 派生产物类路由（雪碧图 / 预览代理）由 ensureArtifact 自管临时文件，不会用到
+    // 请求独享的临时目录按需创建（UUID 避免并发请求互相踩踏临时文件）
     const tmpDirPath = path.join(workspaceTmpDir(), `${opts.name}_${randomUUID()}`);
     let tmpDirCreated = false;
     const tmpDir = async () => {
@@ -224,12 +216,6 @@ export function createMediaEditRoute<T>(opts: MediaEditRouteOptions<T>): Handler
     };
 
     try {
-      // 产物已存在时在源租约前直接响应：整段下载 / 预签名解析都不必发生。
-      // 预检查只使用缓存与产物 stat，不触发探测自身的 ffmpeg
-      if (opts.precheck) {
-        const cached = await opts.precheck({ c, sourceKey });
-        if (cached) return cached;
-      }
       const baseCtx = {
         c,
         data: parsed.data,

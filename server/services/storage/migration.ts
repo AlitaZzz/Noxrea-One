@@ -8,8 +8,8 @@
  * 且 bucket 未启用 SSE-KMS/SSE-C，前提不满足时降级为 size 比对 + 重读哈希）：
  * - 内容对象（key 即内容 hash）local→s3：ETag 为 32 位 hex ⇒ MD5 比对；否则
  *   （multipart `-` 后缀 / SSE-KMS 形态）降级为回读重算 SHA256 与 key 内 hash 比对；
- * - 派生产物（可再生）：ETag 可比对则 MD5 比对，否则仅远端字节数核对；
- *   失败记清单跳过，不中止；
+ * - 产物对象（`_cache` / `_posters` 可再生；`_renditions` 由 DB 登记）：ETag 可比对则
+ *   MD5 比对，否则仅远端字节数核对；失败记清单跳过，不中止（迁移后由审计对账）；
  * - s3→local：内容对象边写边算 SHA256 与 key 内 hash 比对（最强校验，与落盘同一流）；
  *   派生对象按字节数核对。
  *
@@ -30,7 +30,7 @@ import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
 import { hashFromStorageKey, isStorageKey } from "@noxrea/shared/url";
 import { STAGING_PREFIX } from "./backend";
-import { DERIVED_ROOT_PREFIXES } from "./derived-keys";
+import { DERIVED_ROOT_PREFIXES, RENDITION_ROOT_PREFIX } from "./derived-keys";
 
 export type MigrationDirection = "local-to-s3" | "s3-to-local";
 /** 校验方式：etag-md5=ETag 与本地 MD5 比对；readback-sha256=降级回读重算；sha256-key=与 key 内 hash 比对；size=字节数 */
@@ -48,11 +48,24 @@ export interface MigrationIssue {
 }
 
 /**
+ * 迁移需全量搬运的产物根：`_cache` / `_posters` 两套 TTL 派生根，加上 `_renditions`
+ * 登记的代理 / 雪碧图。`_renditions` 虽可按需重生成，但行已 `ready` 时不会被自动
+ * 重建，迁移漏搬会让 DB 指向不存在的对象，因此与派生对象一同枚举、校验与续跑。
+ * 不并入 `DERIVED_ROOT_PREFIXES`：那份清单同时驱动 TTL 清扫与删除联动，
+ * `_renditions` 的生命周期由 DB 编排（specs/media/media-rendition-pipeline.md 7.1）。
+ */
+export const MIGRATION_DERIVED_ROOT_PREFIXES = Object.freeze([
+  ...DERIVED_ROOT_PREFIXES,
+  RENDITION_ROOT_PREFIX,
+]);
+
+/**
  * 对象 key 的命名空间分类（迁移两侧枚举分类共用）：content=内容寻址对象（isStorageKey）；
- * derived=派生产物；staging=直传在途暂存；unknown=未知形态（列入清单交人工核对，绝不静默丢弃）。
+ * derived=迁移期按产物处理的 `_cache` / `_posters` / `_renditions`；staging=直传在途暂存；
+ * unknown=未知形态（列入清单交人工核对，绝不静默丢弃）。
  */
 export function classifyObjectKey(key: string): "content" | "derived" | "staging" | "unknown" {
-  if (DERIVED_ROOT_PREFIXES.some((p) => key.startsWith(p))) return "derived";
+  if (MIGRATION_DERIVED_ROOT_PREFIXES.some((p) => key.startsWith(p))) return "derived";
   if (key.startsWith(STAGING_PREFIX)) return "staging";
   return isStorageKey(key) ? "content" : "unknown";
 }
@@ -60,7 +73,7 @@ export function classifyObjectKey(key: string): "content" | "derived" | "staging
 export interface LocalToS3Transport {
   /** 内容对象清单（file_objects 行投影）+ 枚举期即知的不可迁移项（本地孤儿等） */
   contentEntries(): Promise<{ content: MigrationEntry[]; skipped: MigrationIssue[] }>;
-  /** 本地派生产物清单（_cache/_posters/_sprite/_proxy，_tmp 排除） */
+  /** 本地产物清单（MIGRATION_DERIVED_ROOT_PREFIXES：_cache/_posters/_renditions，_tmp 排除） */
   derivedEntries(): Promise<MigrationEntry[]>;
   /** 上传本地文件；返回响应 ETag（网关不回传时为 null，触发降级校验） */
   upload(key: string, localPath: string): Promise<{ etag: string | null }>;

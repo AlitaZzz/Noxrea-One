@@ -5,6 +5,8 @@
 
 2026-10-23 随画布 LOD 实现更新：`_cache` key 增加版本段（当前 `_cache/v2/{tier}/{源键}.webp`），解析/归属/删除联动只识别当前版本；无版本旧形态不匹配、按畸形 fail-closed（由一次性迁移清理，见 [canvas-media-resolution-lod.md](../canvas/canvas-media-resolution-lod.md) 规则 8.3）。归属解析器、往返测试与 files 路由归属三态均已按新形态更新并通过。
 
+2026-12-12 媒体产物归属更新：代理 / 雪碧图迁到 `_renditions/{kind}/{源键去扩展名}_{digest16}.{ext}`，归属解析仍取内嵌源键（[media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 2.3）；旧 `_sprite` / `_proxy` 根退场、不再属于可读键域。规则 3 与验收 2/7 中涉及旧两根的口径由该 Spec 取代，规则 7 保留为历史实现记录。
+
 ## 目标
 
 关闭文件读取的跨用户越权（IDOR）：`/api/files/*` 的会话凭据当前只做认证（任意已登录用户可读任意对象），补充对象归属校验，使「登录」与「有权读该对象」同时成立。顺带闭合引用接受边界的幽灵聚合行问题（avatarKey 指向不存在对象时 `adjustFileRefCount` upsert 出的 GC 不可见惰性行），并把归属解析收敛为全仓单点实现。
@@ -18,7 +20,8 @@
   - 内容对象 `{userId}/{hash[:2]}/{hash}{ext}`（buildStorageKey，含 AI 生成结果）
   - 直传暂存 `staging/{userId}/{uuid}`（归属编码在 key；直传 ticket 已有归属形态检查）
   - 派生（内嵌源键，归属可解析）：`_cache/v{N}/{tier}/{源键去扩展名}.webp`（`N` 当前为 2，见 [canvas-media-resolution-lod.md](../canvas/canvas-media-resolution-lod.md) 规则 8.3）、`_posters/v{N}/{源键去扩展名}.webp`
-  - 派生（单向哈希，归属不可解析）：`_sprite/{sha1(源键|格宽|帧数|版本).slice(0,32)}.webp`、`_proxy/{sha1(源键|宽|版本).slice(0,32)}.mp4`
+  - 派生（单向哈希，归属不可解析，2026-12-12 已退场）：`_sprite/{sha1(源键|格宽|帧数|版本).slice(0,32)}.webp`、`_proxy/{sha1(源键|宽|版本).slice(0,32)}.mp4`
+  - 媒体产物（2026-12-12 起）：`_renditions/{proxy|sprite}/{源键去扩展名}_{digest 前 16 位}.{mp4|webp}`，归属取内嵌源键
 - 防线现状：路径穿越守卫（403）、后端逃逸守卫（StorageTraversalError）、对象不存在 404。files 路由唯缺归属。
 - 威胁面：hash 是 256 位不可猜，但同一 hash 双重充当「标识符」（API 响应、URL、DB 合法流转）与「唯一门禁」；userId 为顺序小整数，一次泄漏即按用户枚举放大。行业对 per-user 命名空间文件服务的标准做法是认证 + 归属强制（见下方业务规则依据）。
 
@@ -53,13 +56,13 @@
    - 内容对象 → 首段（严格形态校验后）；
    - `staging/{userId}/{uuid}` → 第二段；
    - `_cache/v{N}/{tier}/{源键}`、`_posters/v{N}/{源键}` → 内嵌源键首段（内嵌源键可为内容键去扩展名，或 staging key——`w=` 对 staging 源的会话内缓存形态）；`_cache` 只识别当前版本段（`v2`），无版本旧形态不匹配 → 按畸形 fail-closed；
-   - 改造后 `_sprite/{源键}`、`_proxy/{源键}` → 内嵌源键首段；
-   - 无一匹配（畸形 key、旧单向哈希形态）→ 返回 null → 调用方一律按无归属拒绝（fail-closed）。
+   - `_renditions/{kind}/{源键去扩展名}_{digest16}.{ext}` → 内嵌源键首段；kind/ext 组合与 digest 段形态须合法，否则按畸形处理；
+   - 无一匹配（畸形 key、已退场的旧 `_sprite`/`_proxy` 形态）→ 返回 null → 调用方一律按无归属拒绝（fail-closed）。
    media-edit 工厂的私有 `keyBelongsTo` 撤销、改调本解析器。**行为变化（有意）**：本人派生/暂存源键由「一律 403」变为放行（内嵌自身属主，操作的是本人数据；旧规则只是首段匹配无法理解命名空间的副作用）；他人键仍 403；畸形键仍 403。
 4. **admin**：MVP 不放行跨用户读（已确认）。
 5. **avatarKey 引用接受边界**（updateUser，同事务内）：key 严格形态（现有 hashFromStorageKey）之外，追加 ① 内嵌 userId == 当前用户（resolveKeyOwner），② `file_objects` 查得该 (userId, hash)。任一不满足 → `UserAvatarKeyError` → 422，无账本/聚合写入。canvas/asset 引用侧不做（见非目标）。
 6. **`w=` 缩放**：守卫对原始 requestedKey 执行（置于 `w=` 分支之前，无权请求不触发媒体生成）；命中缩放缓存时生成的 `_cache` 派生 key 由本人源键派生，归属天然继承，不二次校验。
-7. **派生 key 形态改造**（`_sprite`/`_proxy`）：文件名由 `sha1(源键…).slice(0,32)` 改为内嵌源键 + 参数段——
+7. **派生 key 形态改造**（`_sprite`/`_proxy`，历史记录；2026-12-12 起两根本身已由 `_renditions` 取代，见 [media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 2.3）：文件名由 `sha1(源键…).slice(0,32)` 改为内嵌源键 + 参数段——
    - `_sprite/{源键去扩展名}_c{count}v{SPRITE_VERSION}.webp`（帧数是唯一变化参数，格宽为模块常量；参数版本并入参数段保证升版自动失配）；
    - `_proxy/{源键去扩展名}_w{width}v{PROXY_VERSION}.mp4`（宽度因小源缩限而变化）；
    - 参数段形态固定（`_c\d+v\d+` / `_w\d+v\d+`），解析规则：去前缀、去扩展名、去参数段后须为「内容键去扩展名」或 staging 形态，否则无归属。
@@ -112,8 +115,8 @@
 | hash[:2] 分片 | `{hash[:2]}/{hash}` | git objects 同款（百万级对象实证）；256 桶扇出充足；S3 已无 per-prefix 吞吐限制 |
 | ext 在 key | `{hash}{ext}` | 两种主流形态之一（纯 CAS 不放 ext / CDN 类放 ext 换 MIME 直读）；换 ext 重传的旧 ext 孤儿由 audit 网兜底，可接受 |
 | staging 独立根 | `staging/{userId}/{uuid}` | 直传暂存与内容命名空间分离是直传系统惯例 |
-| 派生独立根 | `_cache/_posters/_sprite/_proxy` | 可再生物与内容分离，迁移/备份不校验派生——本项目迁移脚本正是此设计 |
+| 派生独立根 | `_cache/_posters/_renditions`（旧 `_sprite/_proxy` 已退场） | 可再生物与内容分离，迁移/备份不校验派生——本项目迁移脚本正是此设计 |
 | 顺序 id 可枚举 | userId 非随机 | key 非秘密（归属校验为防线），行业顺序租户 id 常见，不构成路径问题 |
 | per-user 不去重 | (userId, hash) 命名空间 | 比 Dropbox 式全局块去重更安全（避免 dedup-oracle 确认数据攻击），属主流安全选择 |
 
-唯一与「key 应自描述归属」存在张力的是 `_sprite`/`_proxy` 的单向哈希文件名，已由本 Spec 业务规则 7 处理。
+唯一与「key 应自描述归属」存在张力的是已退场的 `_sprite`/`_proxy` 单向哈希文件名（历史规则 7 曾改造为内嵌源键）；当前 `_renditions` 直接内嵌源键 stem。

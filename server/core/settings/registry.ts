@@ -177,6 +177,8 @@ export const SETTING_DEFS = {
   "media.ffmpeg_light_max_pending": int(16, 0),
   /** 轻型任务的最长排队时间（秒） */
   "media.ffmpeg_light_max_wait_seconds": timerSeconds(10),
+  /** 媒体产物渲染 worker 并发（代理 / 雪碧图，独立于任务队列 worker.max_concurrency；重启生效） */
+  "media.rendition_worker_concurrency": int(2, 1),
   /** 同时运行的受控 sharp 缩放任务数上限 */
   "media.sharp_max_concurrency": int(2),
   /** sharp 缩放的排队上限 */
@@ -217,7 +219,7 @@ export const SETTING_DEFS = {
   "storage.gc_startup_delay_seconds": timerSeconds(60, { integer: true }),
   /** 单轮引用回收扫描上限：孤儿数量异常膨胀时分多轮消化，避免长事务 */
   "storage.gc_batch_size": int(500, 1, MAX_GC_BATCH_SIZE),
-  /** 派生产物（四根）统一存活时间；按龄清扫，不是定时器延迟 */
+  /** 按龄派生产物（`_cache` / `_posters`）统一存活时间；按龄清扫，不是定时器延迟 */
   "storage.derived_ttl_hours": int(30 * 24, 1, MAX_HOURS_WITHIN_SAFE_MS),
   /** 直传 staging 超龄清扫阈值；完成流程很短，默认 24h 覆盖中断场景 */
   "storage.staging_max_age_hours": int(24, 1, MAX_HOURS_WITHIN_SAFE_MS),

@@ -59,9 +59,6 @@ vi.mock("@/features/canvas/shared/audio-playback-registry", () => ({
 vi.mock("@/features/canvas/shared/node-action", () => ({
   dispatchNodeAction: vi.fn(),
 }));
-vi.mock("@/features/canvas/hooks/use-frame-sprite", () => ({
-  FRAME_TRACK_WIDTH: 1000,
-}));
 vi.mock("@/features/canvas/editing/use-playback-blocked", () => ({
   default: () => ({
     playbackBlocked: false,

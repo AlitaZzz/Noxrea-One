@@ -1,7 +1,7 @@
 /**
  * S3 后端单测：@aws-sdk 命令捕获桩。
  * 覆盖 put（Buffer / 文件路径 / 流暂存）、get（Range / abort）、
- * stat（404 → null）、delete（四命名空间派生联动 + 非 content key 短路）、
+ * stat（404 → null）、delete（`_cache` / `_posters` 派生联动 + 非 content key 短路）、
  * list（分页 + 前缀剥离）、listCommonPrefixes（Delimiter 版本发现）、
  * presign（epoch 窗口对齐）、copy、probe 与 key 防护。
  */
@@ -186,7 +186,7 @@ describe("delete", () => {
   const hash = "a".repeat(64);
   const key = `3/ab/${hash}.png`;
 
-  it("删除主对象并联动四命名空间派生：精准 shard list + 版本发现，零全前缀扫描（规则 1/2）", async () => {
+  it("删除主对象并联动 _cache/_posters 派生：精准 shard list + 版本发现，零全前缀扫描（规则 1/2）", async () => {
     mocks.send.mockImplementation((cmd: {
       kind: string;
       input: { Prefix?: string; Delimiter?: string };
@@ -199,8 +199,6 @@ describe("delete", () => {
       const contents: Record<string, Array<{ Key: string }>> = {
         [`app/_cache/v2/64/3/ab/`]: [{ Key: `app/_cache/v2/64/3/ab/${hash}.webp` }],
         [`app/_posters/v1/3/ab/`]: [{ Key: `app/_posters/v1/3/ab/${hash}.webp` }],
-        [`app/_sprite/3/ab/`]: [{ Key: `app/_sprite/3/ab/${hash}_c20v2.webp` }],
-        [`app/_proxy/3/ab/`]: [{ Key: `app/_proxy/3/ab/${hash}_w480v3.mp4` }],
       };
       return Promise.resolve({ Contents: contents[cmd.input.Prefix ?? ""] ?? [] });
     });
@@ -211,8 +209,6 @@ describe("delete", () => {
       `app/${key}`,
       `app/_cache/v2/64/3/ab/${hash}.webp`,
       `app/_posters/v1/3/ab/${hash}.webp`,
-      `app/_sprite/3/ab/${hash}_c20v2.webp`,
-      `app/_proxy/3/ab/${hash}_w480v3.mp4`,
     ]);
     const listInputs = sentCommands()
       .filter(([kind]) => kind === "list")
@@ -224,6 +220,13 @@ describe("delete", () => {
       ),
     ).toBe(false);
     expect(listInputs.filter((i) => i.Delimiter === "/")).toHaveLength(1);
+    // _renditions 由 media_renditions 行编排删除，后端 delete 不枚举也不删除
+    expect(listInputs.some((i) => i.Prefix?.startsWith("app/_renditions/"))).toBe(false);
+    expect(
+      sentCommands().some(
+        ([kind, input]) => kind === "delete" && (input as { Key?: string }).Key?.includes("/_renditions/"),
+      ),
+    ).toBe(false);
   });
 
   it("非内容 key（staging）无派生半边：只删对象，不枚举派生（清扫流量护栏，规则 3）", async () => {

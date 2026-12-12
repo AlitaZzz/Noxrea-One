@@ -141,8 +141,8 @@ export class LocalStorageBackend implements StorageBackend {
 
   /**
    * 删除该源文件的派生产物（specs/storage/storage-s3-backend.md 规则 9：delete 负责 key 的一切）。
-   * 经 listDerivedArtifactKeys 按精准 shard 前缀枚举四命名空间派生
-   * （_cache/_posters/_sprite/_proxy，specs/storage/derived-deletion-linkage.md），
+   * 经 listDerivedArtifactKeys 按精准 shard 前缀枚举 `_cache` / `_posters` 派生
+   * （specs/storage/derived-deletion-linkage.md）；`_renditions` 由 DB 编排删除，不经此路径。
    * 逐个删除并回收空目录（档位目录、版本目录等）。
    */
   private async deleteDerivedArtifacts(key: string): Promise<void> {

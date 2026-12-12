@@ -1,12 +1,15 @@
 /**
- * 派生 key 形态知识单点（specs/storage/file-access-ownership.md 业务规则 7、specs/storage/derived-deletion-linkage.md 规则 1/2）。
+ * 派生 key 形态知识单点（specs/storage/file-access-ownership.md 业务规则 7、
+ * specs/storage/derived-deletion-linkage.md 规则 1/2、specs/media/media-rendition-pipeline.md 2.1）。
  *
- * 四个派生命名空间（`_cache`/`_posters`/`_sprite`/`_proxy`）的构造、解析、删除联动枚举三面同址：
- * 构造端（缩放缓存、海报母版、雪碧图、预览代理）、归属解析端（ownership.ts）与删除联动枚举端
- * （backend.ts listDerivedArtifactKeys）共用同一模块——格式知识一旦分裂，构造端的漂移会被读路由的
- * fail-closed 静默化为「缓存未命中」（新产物 404）、被删除联动静默化为「漏删」，唯有同址 +
- * 往返测试能即时暴露。key 形态基础（内容键 stem）单点在 shared/url；
- * 档位类型由 `@server/core/metrics` 单一提供（与指标 `tier` 标签同一取值集）。
+ * 两套命名空间在此同址维护：
+ * - `_cache` / `_posters`：按 TTL 清扫的派生产物，构造端（缩放缓存、海报母版）、
+ *   归属解析端（ownership.ts）与删除联动枚举端（backend.ts listDerivedArtifactKeys）共用；
+ * - `_renditions`：代理 / 雪碧图产物，由 media_renditions 登记，删除走 DB 编排而非
+ *   源键删除联动；构造、解析与可读键域仍在此，避免第二份字面量。
+ * 旧 `_sprite` / `_proxy` 只作为遗留根保留给审计与一次性清理，运行期不再构造或识别。
+ * key 形态基础（内容键 stem）单点在 shared/url；档位类型由 `@server/core/metrics`
+ * 单一提供（与指标 `tier` 标签同一取值集）。
  */
 import {
   RESIZE_CACHE_VERSION,
@@ -23,8 +26,6 @@ import type { DerivedTier } from "@server/core/metrics";
 export const DERIVED_ROOT_PREFIX_BY_TIER = {
   cache: "_cache/",
   poster: "_posters/",
-  sprite: "_sprite/",
-  proxy: "_proxy/",
 } as const satisfies Record<DerivedTier, string>;
 
 /**
@@ -33,6 +34,21 @@ export const DERIVED_ROOT_PREFIX_BY_TIER = {
  * 派生删除联动经 listDerivedArtifactKeys 覆盖全部根（specs/storage/derived-deletion-linkage.md 规则 1）。
  */
 export const DERIVED_ROOT_PREFIXES = Object.freeze(Object.values(DERIVED_ROOT_PREFIX_BY_TIER));
+
+/** 已退场的旧派生根：运行期不构造、不识别、不按龄清扫；仅供审计与一次性清理脚本枚举。 */
+export const LEGACY_DERIVED_ROOT_PREFIXES = Object.freeze(["_sprite/", "_proxy/"] as const);
+
+/** 媒体产物的统一根；代理与雪碧图均登记在 media_renditions，不再走 ensureArtifact。 */
+export const RENDITION_ROOT_PREFIX = "_renditions/";
+
+/** 媒体产物种类与输出扩展名（v1 固定；配方校验保证 container/format 与之一致）。 */
+export const RENDITION_KINDS = ["proxy", "sprite"] as const;
+export type RenditionKind = (typeof RENDITION_KINDS)[number];
+
+export const RENDITION_EXT_BY_KIND = {
+  proxy: "mp4",
+  sprite: "webp",
+} as const satisfies Record<RenditionKind, string>;
 
 /** 当前 `_cache` 命名空间根：版本段由共享常量生成，运行期只识别当前版本（不兼容旧版本） */
 const RESIZE_CACHE_ROOT = `${DERIVED_ROOT_PREFIX_BY_TIER.cache}v${RESIZE_CACHE_VERSION}`;
@@ -45,9 +61,15 @@ const DERIVED_KEY_PATTERNS: Readonly<Record<DerivedTier, RegExp>> = {
   cache: new RegExp(`^${RESIZE_CACHE_ROOT}/(?:\\d+)/(.+)\\.webp$`),
   // 根前缀自带尾随 `/`，直接拼接版本/参数段，不再补分隔符
   poster: new RegExp(`^${DERIVED_ROOT_PREFIX_BY_TIER.poster}v\\d+/(.+)\\.webp$`),
-  sprite: new RegExp(`^${DERIVED_ROOT_PREFIX_BY_TIER.sprite}(.+)_c\\d+v\\d+\\.webp$`),
-  proxy: new RegExp(`^${DERIVED_ROOT_PREFIX_BY_TIER.proxy}(.+)_w\\d+v\\d+\\.mp4$`),
 };
+
+/**
+ * `_renditions/{kind}/{源键去扩展名}_{digest 前 16 位}.{ext}`。
+ * 捕获组 1 = kind、2 = 源键 stem、3 = digest 前 16 位、4 = 扩展名。
+ */
+const RENDITION_KEY_PATTERN = new RegExp(
+  `^${RENDITION_ROOT_PREFIX}(proxy|sprite)/(.+)_([0-9a-f]{16})\\.(mp4|webp)$`,
+);
 
 /**
  * `Object.entries` 丢失 `Record` 的键类型；`Record<DerivedTier, RegExp>` 的键域由类型保证，
@@ -75,31 +97,49 @@ export function posterMasterKey(storageKey: string, version: number): string {
   return `${DERIVED_ROOT_PREFIX_BY_TIER.poster}v${version}/${storageKeyStem(storageKey)}.webp`;
 }
 
-/** 帧序列雪碧图：`_sprite/{源键去扩展名}_c{count}v{version}.webp`（帧数 + 参数版本段） */
-export function spriteKeyOf(sourceKey: string, count: number, version: number): string {
-  return `${DERIVED_ROOT_PREFIX_BY_TIER.sprite}${storageKeyStem(sourceKey)}_c${count}v${version}.webp`;
-}
-
-/** 预览代理视频：`_proxy/{源键去扩展名}_w{width}v{version}.mp4`（宽度 + 参数版本段） */
-export function proxyKeyOf(sourceKey: string, width: number, version: number): string {
-  return `${DERIVED_ROOT_PREFIX_BY_TIER.proxy}${storageKeyStem(sourceKey)}_w${width}v${version}.mp4`;
+/** 媒体产物：`_renditions/{kind}/{源键去扩展名}_{digest 前 16 位}.{ext}`。 */
+export function renditionKeyOf(kind: RenditionKind, sourceKey: string, digest: string): string {
+  if (!isStorageKey(sourceKey)) {
+    throw new Error(`rendition source must be a content storage key: ${sourceKey}`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`rendition digest must be 64 lowercase hex chars: ${digest}`);
+  }
+  const stem = storageKeyStem(sourceKey);
+  return `${RENDITION_ROOT_PREFIX}${kind}/${stem}_${digest.slice(0, 16)}.${RENDITION_EXT_BY_KIND[kind]}`;
 }
 
 /**
- * 派生 key 的内嵌源键（去扩展名 stem）；非派生命名空间 / 旧单向哈希形态返回 null。
+ * `_renditions` key 的内嵌源键 stem；kind/ext 不匹配、digest 段畸形或内嵌 stem
+ * 不是合法内容键时返回 null（fail-closed）。
+ */
+export function renditionSourceStemOf(key: string): string | null {
+  const m = RENDITION_KEY_PATTERN.exec(key);
+  if (!m) return null;
+  const kind = m[1] as RenditionKind;
+  if (RENDITION_EXT_BY_KIND[kind] !== m[4]) return null;
+  return STORAGE_KEY_STEM_PATTERN.test(m[2]) ? m[2] : null;
+}
+
+/** 是否为可读的媒体产物 key（形态合法且内嵌内容 stem 合法）。 */
+export function isRenditionKey(key: string): boolean {
+  return renditionSourceStemOf(key) !== null;
+}
+
+/**
+ * 派生 key 的内嵌源键（去扩展名 stem）；非托管命名空间 / 旧单向哈希形态返回 null。
  * ownership.ts 据此取内嵌源键再判归属。
  */
 export function derivedSourceStemOf(key: string): string | null {
-  return matchDerivedKey(key)?.stem ?? null;
+  const derived = matchDerivedKey(key);
+  if (derived) return derived.stem;
+  return renditionSourceStemOf(key);
 }
 
 /**
  * 派生产物的指标档位（`specs/platform/observability-baseline.md` 规则 3.4 的 `tier` 标签）：
- * 与 key 的命名空间同址推导，非派生 key 返回 null。
- *
- * 标签不由调用方声明：档位是 key 形态的函数，声明式标签在复制一次 generate 调用后
- * 就会与实际写入的命名空间各说各话（`_cache` 里的视频海报档位曾被标成 `poster`，
- * 指标上凭空多出一个不存在的命名空间组合，且没有任何类型能拦住）。
+ * 与 key 的命名空间同址推导，非派生 key 返回 null。`_renditions` 不是档位（DB 登记，
+ * 不走 ensureArtifact 指标）。
  */
 export function derivedTierOf(key: string): DerivedTier | null {
   return matchDerivedKey(key)?.tier ?? null;
@@ -107,7 +147,7 @@ export function derivedTierOf(key: string): DerivedTier | null {
 
 /**
  * 托管文件的**可读键域**（specs/storage/storage-signed-direct-delivery.md 规则 2.1）：内容键
- * （严格 `STORAGE_KEY_PATTERN`）或四个派生命名空间。
+ * （严格 `STORAGE_KEY_PATTERN`）、`_cache` / `_posters` 派生，或形态合法的 `_renditions` 产物。
  *
  * staging 键被刻意排除：它是直传在途的临时缓冲，尚未 promote 成托管文件，随时会被
  * 按龄清扫；对它签出访问 URL 等于把「可能消失的对象」当正式文件交付。读路由据此
@@ -127,11 +167,11 @@ export interface DerivedCandidate {
 }
 
 /**
- * 内容源 key 的派生枚举候选，四命名空间零全前缀扫描：
+ * 内容源 key 的派生枚举候选，`_cache` / `_posters` 两命名空间零全前缀扫描：
  * - `_cache`：版本段固定为当前共享版本，tier 段域静态展开（RESIZE_WIDTH_TIERS），
  *   stem 唯一无参数段，命中判定为整键等值；
- * - `_posters`：版本段动态累积，posterVersions 由调用方经 listCommonPrefixes 发现后传入；
- * - `_sprite`/`_proxy`：shard 段紧随根，参数段（帧数/宽度、版本）以锚定正则命中。
+ * - `_posters`：版本段动态累积，posterVersions 由调用方经 listCommonPrefixes 发现后传入。
+ * `_renditions` 不参与：它由 media_renditions 登记、源删除编排显式删除，不按源键派生枚举。
  * posterVersions 传 null 表示后端无子前缀列举能力：`_posters` 退化为一条全前缀候选
  * （锚定正则），联动语义完整、成本回到全扫描。非内容 key（staging/派生/畸形）返回 []——
  * 联动仅对内容源执行（staging 清扫高频，不为每 key 付 list；staging 源派生由 TTL 兜底）。
@@ -162,9 +202,5 @@ export function derivedCandidatesOf(
     }
   }
 
-  const sprite = new RegExp(`^${DERIVED_ROOT_PREFIX_BY_TIER.sprite}${stem}_c\\d+v\\d+\\.webp$`);
-  candidates.push({ prefix: `${DERIVED_ROOT_PREFIX_BY_TIER.sprite}${shard}`, test: (k) => sprite.test(k) });
-  const proxy = new RegExp(`^${DERIVED_ROOT_PREFIX_BY_TIER.proxy}${stem}_w\\d+v\\d+\\.mp4$`);
-  candidates.push({ prefix: `${DERIVED_ROOT_PREFIX_BY_TIER.proxy}${shard}`, test: (k) => proxy.test(k) });
   return candidates;
 }

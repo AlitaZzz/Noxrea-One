@@ -5,6 +5,7 @@
 上游与关联：
 
 - [task-queue-bullmq.md](task-queue-bullmq.md)（已实现）：`/api/health` 的 `redis` / `worker` / `queueDepth` 口径与告警建议。
+- [media-rendition-pipeline.md](../media/media-rendition-pipeline.md)（已确认）：`mediaWorker` / `mediaQueueDepth` 健康字段与媒体产物指标口径。
 - [storage-provider-portability.md](../storage/storage-provider-portability.md)（已确认）：启动探测的能力摘要进入健康检查与指标。
 - [auth-request-verification.md](auth-request-verification.md)（已确认）：快照命中/回源/失效失败需要指标。
 - [storage-signed-direct-delivery.md](../storage/storage-signed-direct-delivery.md)（已实现）：描述接口与派生缓存的观测点。
@@ -52,11 +53,12 @@
 | 数据库 | `SELECT 1` | 2s |
 | Redis | `PING`（请求路径连接） | 1s |
 | 队列 worker | `isTaskWorkerRunning()`（布尔，不阻塞） | — |
+| 媒体产物 worker | `isMediaRenderWorkerRunning()`（布尔，不阻塞） | — |
 | 存储 | s3 后端的启动探测能力摘要存在（`browserCors` 不参与就绪判定） | — |
 
-1.3 就绪语义：全部通过 → 200 `{ status: "ready", checks: {...} }`；任一致命项失败 → 503 `{ status: "not_ready", checks: {...} }`。`checks` 只含布尔与数值，不含错误文本、端点、桶名。
+1.3 就绪语义：全部通过 → 200 `{ status: "ready", checks: {...} }`；任一致命项（数据库 / Redis / 存储）失败 → 503 `{ status: "not_ready", checks: {...} }`。两个 worker 状态报告但不参与就绪判定：纯 Web 部署合法，worker 停摆只影响异步任务。`checks` 只含布尔与数值，不含错误文本、端点、桶名。
 
-1.4 `queueDepth` 仍由就绪响应提供（`waiting + delayed + active`）；Redis 不可达时为 `null`（沿用现有语义，避免用 0 冒充「无积压」）。
+1.4 `queueDepth` 与 `mediaQueueDepth` 由就绪响应提供（`waiting + delayed + active`，分别对应生成任务队列与 `media-renditions` 队列）；Redis 不可达时为 `null`（沿用现有语义，避免用 0 冒充「无积压」）。
 
 1.5 删除 `/api/health`。README 的部署与监控章节同步改为两个端点。
 
@@ -97,6 +99,9 @@
 
 - `queue_depth`（gauge，抓取时读取）
 - `worker_up`（gauge，0/1）
+- `media_rendition_queue_depth`（gauge，抓取时读取）
+- `media_rendition_worker_up`（gauge，0/1）
+- `media_rendition_events_total{event}`，`event ∈ {enqueued, started, ready, failed, retried, lease_wait}`（specs/media/media-rendition-pipeline.md 8.2；用户 id、媒体 key、错误文本不进标签）
 - `media_busy_rejected_total`
 
 3.6 进程默认指标（`@prometheus-io/client` 的 `collectDefaultMetrics`，无标签）：`process_cpu_*`、`process_resident_memory_bytes`、`nodejs_eventloop_lag_*`、`nodejs_gc_*` 等。零维护成本，是排障第一现场（事件循环阻塞 / 内存增长 / GC 压力）；不进本 Spec 的标签纪律范围（无标签可爆基数），也不参与验收断言。

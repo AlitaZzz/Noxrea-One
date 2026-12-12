@@ -269,6 +269,93 @@ model FileRef {
 }
 
 // ──────────────────────────────────────────
+// 8.2 MediaProfile（媒体渲染配方，版本化且只增不改）
+// ──────────────────────────────────────────
+// 同一 id 下 revision 最大的行为活跃修订；不设 active 布尔列，避免同一 id 多个 active。
+// params 是影响输出的参数（digest 输入），runtime 是超时等执行限制（不参与 digest）。
+model MediaProfile {
+  /// 配方稳定标识，格式 <kind>.<name>（如 proxy.scrub、sprite.storyboard）；复合主键之一，不得复用已废弃 id。
+  id        String   @map("id")
+  /// 同一 id 下从 1 开始单调递增的修订号；行不可变；复合主键之一，活跃修订 = max(revision)。
+  revision  Int      @map("revision")
+  /// 产物种类：proxy | sprite；同一 id 的所有修订必须同 kind。
+  kind      String   @map("kind")
+  /// 影响输出的参数 JSON 文本（digest 输入），按 kind 的 zod schema 校验；不得含凭据、URL 或用户数据。
+  params    String   @map("params")
+  /// 运行参数 JSON 文本（如 timeoutSeconds），不参与 digest；按 kind 的 zod schema 校验。
+  runtime   String   @map("runtime")
+  /// 人类可读的修订说明（播种 / 管理端备注）；不参与 digest。
+  note      String?  @map("note")
+  /// 发起修订的管理员 userId；null = 系统播种。
+  createdBy Int?     @map("created_by")
+  /// 修订创建时间。
+  createdAt DateTime @default(now()) @map("created_at")
+
+  renditions MediaRendition[]
+
+  @@id([id, revision])
+  @@map("media_profiles")
+}
+
+// ──────────────────────────────────────────
+// 8.3 MediaRendition（代理 / 雪碧图产物登记与工作项状态）
+// ──────────────────────────────────────────
+// 一行一件产物，是「是否已生成、对象键、输出几何、失败原因」的唯一真相；
+// BullMQ 只派发任务，不承担状态。DB 状态机与重试退避见 specs/media/media-rendition-pipeline.md。
+model MediaRendition {
+  /// 行 id（cuid）；日志与任务载荷使用；跨重试稳定。
+  id              String    @id @default(cuid()) @map("id")
+  /// 源对象归属用户；创建时由源键解析，必须等于源键首段。
+  userId          Int       @map("user_id")
+  /// 源内容对象存储键（内容寻址）；不接受 URL、staging 或派生键。
+  sourceKey       String    @map("source_key")
+  /// 产物种类：proxy | sprite。
+  kind            String    @map("kind")
+  /// 创建时采用的配方 id。
+  profileId       String    @map("profile_id")
+  /// 创建时采用的配方修订号。
+  profileRevision Int       @map("profile_revision")
+  /// 创建时采用的渲染器代码版本；参与 digest；worker 执行前与当前常量比对。
+  rendererVersion Int       @map("renderer_version")
+  /// 创建时的配方摘要（含 rendererVersion；雪碧图摘要包含代理摘要）；与 (sourceKey, kind) 共同唯一。
+  digest          String    @map("digest")
+  /// Bundle 标识：同一次代理 + 雪碧图快照的两行共享；等于队列 jobId。
+  bundleId        String    @map("bundle_id")
+  /// 状态：pending | running | ready | failed；不设取消态，删除即移除行。
+  status          String    @default("pending") @map("status")
+  /// 产物对象键；进入 running 前先写入意图；ready 时对象须经 stat 复核；唯一索引允许多个 NULL。
+  storageKey      String?   @unique @map("storage_key")
+  /// 产物元数据 JSON 文本；ready 时必填；代理与雪碧图字段语义见 Spec 1.5。
+  metadata        String?   @map("metadata")
+  /// 最近一次失败错误码；failed 时必填；pending 可保留上次可重试失败的码。
+  errorCode       String?   @map("error_code")
+  /// 已开始的渲染次数；进入 running 时 +1；不因手动重试清零（保留审计）。
+  attempts        Int       @default(0) @map("attempts")
+  /// 下一次允许尝试的时间；退避与手动重试使用。
+  notBefore       DateTime? @map("not_before")
+  /// 最近一次开始渲染的时间。
+  startedAt       DateTime? @map("started_at")
+  /// worker 最近心跳；渲染期间每 30 秒更新；停滞清扫依据，非 running 时为 NULL。
+  heartbeatAt     DateTime? @map("heartbeat_at")
+  /// 最近一次渲染尝试结束的时间（进入 ready、failed 或可重试失败回退 pending）。
+  finishedAt      DateTime? @map("finished_at")
+  /// 最近一次被 API 返回给客户端的时间；仅作将来 LRU 参考，不参与当前删除规则。
+  lastAccessedAt  DateTime? @map("last_accessed_at")
+  /// 行创建时间。
+  createdAt       DateTime  @default(now()) @map("created_at")
+  /// 最近状态变化时间；不用于停滞检测（以 heartbeatAt 为准）。
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  profile MediaProfile @relation(fields: [profileId, profileRevision], references: [id, revision], onDelete: Restrict)
+
+  @@unique([sourceKey, kind, digest])
+  @@index([status, notBefore])
+  @@index([userId, status])
+  @@index([bundleId])
+  @@map("media_renditions")
+}
+
+// ──────────────────────────────────────────
 // 9. AgentSession（按画布 project 独立的 Agent 会话）
 // ──────────────────────────────────────────
 model AgentSession {

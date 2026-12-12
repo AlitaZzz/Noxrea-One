@@ -24,12 +24,13 @@ import { Card } from "@/components/ui/card";
 import IconActionButton from "@/components/ui/IconActionButton";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { FRAME_TRACK_HEIGHT, FRAME_TRACK_WIDTH, useFrameSprite } from "@/features/canvas/hooks/use-frame-sprite";
 import { useProxyPlayback } from "@/features/canvas/hooks/use-proxy-playback";
+import { useVideoPreviews } from "@/features/canvas/hooks/use-video-previews";
 import { useVideoTimeSource } from "@/features/canvas/hooks/use-video-time-source";
 import { useCanvasInputBlocked } from "@/features/canvas/root/CanvasInputGateContext";
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
+import { FRAME_TRACK_HEIGHT, FRAME_TRACK_WIDTH } from "@/features/canvas/shared/track-metrics";
 import { getVideoPlaybackTime, pauseVideo, seekVideo } from "@/features/canvas/shared/video-playback-registry";
 import { useMediaProgress } from "@/lib/use-media-progress";
 import { formatTime } from "@/lib/utils/format";
@@ -56,9 +57,11 @@ function FrameStripPanel({ nodeId, videoRef, onClose }: FrameStripPanelProps) {
   const inputBlocked = useCanvasInputBlocked();
   // 媒体接口只接受存储 key：代理 / 抽帧都以此判定；外部 URL 仍可播放但不提供编辑
   const videoKey = storageKeyOf(videoRef);
-  // 轨道缩略图：服务端出的整条雪碧图，拿不到时轨道退化为无缩略图形态；能否定位
-  // 由预览代理是否可播放另行判定。spriteError 带失败原因（限流 / 繁忙 / 生成失败），
-  // 在轨道上提示并由用户手动重试
+  // 代理与雪碧图由同一个状态 Hook 轮询；服务端异步生成，前端只读状态。
+  // 缩略图拿不到时轨道退化为无缩略图形态；能否定位由代理是否可播放另行判定。
+  const previews = useVideoPreviews(videoRef);
+  // 轨道缩略图：整条雪碧图，失败原因（生成失败 / 元数据非法）在轨道上提示，
+  // 仅可重试错误提供手动重试
   const {
     url: spriteUrl,
     spriteWidth,
@@ -73,12 +76,11 @@ function FrameStripPanel({ nodeId, videoRef, onClose }: FrameStripPanelProps) {
     declaredDuration,
     status,
     error: spriteError,
-    retry: retrySprite,
-  } = useFrameSprite(videoRef);
+  } = previews.sprite;
   // 代理地址同时也是拖动时节点播放器的临时播放源；状态 / 真实时长 / 失败原因与
   // 重试由共享 hook 提供，换源与「浏览器已缓冲」的判定也收敛在那里。
   // 代理可播放前轨道禁用 scrub——原视频长 GOP 拖动卡顿
-  const proxyPlayback = useProxyPlayback(nodeId, videoRef);
+  const proxyPlayback = useProxyPlayback(nodeId, previews);
   const {
     status: proxyStatus,
     duration: proxyDuration,
@@ -347,7 +349,7 @@ function FrameStripPanel({ nodeId, videoRef, onClose }: FrameStripPanelProps) {
           <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-30 flex flex-col items-center gap-1">
             {spriteError && (
               <div className="max-w-full -translate-y-0">
-                <MediaRetryNotice error={spriteError} onRetry={retrySprite} />
+                <MediaRetryNotice error={spriteError} onRetry={previews.retrySprite} />
               </div>
             )}
             {proxyError && (

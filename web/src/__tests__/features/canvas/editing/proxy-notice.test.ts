@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { demoteRetryNotice, proxyNoticeOf } from "@/features/canvas/editing/ProxyNotice";
 
-const ERROR = { code: "media.busy", retryAfterSeconds: 3, receivedAt: 1 };
+const ERROR = { code: "media.busy", retryAfterSeconds: 3, receivedAt: 1, retryable: true };
 
 describe("proxyNoticeOf", () => {
   it("可播放时没有提示", () => {
@@ -15,9 +15,11 @@ describe("proxyNoticeOf", () => {
       .toBeNull();
   });
 
-  it("请求中提示加载", () => {
+  it("排队中提示排队，生成中提示生成", () => {
     expect(proxyNoticeOf({ status: "pending", url: null, playable: false, error: null }))
-      .toEqual({ kind: "text", key: "clip.proxyLoading" });
+      .toEqual({ kind: "text", key: "clip.proxyQueued" });
+    expect(proxyNoticeOf({ status: "running", url: null, playable: false, error: null }))
+      .toEqual({ kind: "text", key: "clip.proxyGenerating" });
   });
 
   it("可下载但浏览器未缓冲提示缓冲", () => {

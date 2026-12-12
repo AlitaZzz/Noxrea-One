@@ -13,22 +13,21 @@ import {
   derivedSourceStemOf,
   derivedTierOf,
   posterMasterKey,
-  proxyKeyOf,
-  spriteKeyOf,
+  renditionKeyOf,
 } from "@server/services/storage/derived-keys";
 
 const HASH = "ab".repeat(32);
 const UUID = "123e4567-e89b-12d3-a456-426614174000";
 const SOURCE = `3/ab/${HASH}.mp4`;
 const STEM = `3/ab/${HASH}`;
+const RENDITION = renditionKeyOf("proxy", SOURCE, HASH);
 
 describe("派生 key 构造 ↔ 解析往返", () => {
-  it("四个命名空间：构造产物解析回同一 stem，归属取内嵌源键属主", () => {
+  it("三个命名空间：构造产物解析回同一 stem，归属取内嵌源键属主", () => {
     const cases: Array<[string, string, number]> = [
       [cacheKeyOf(SOURCE, 320), STEM, 3],
       [posterMasterKey(SOURCE, 1), STEM, 3],
-      [spriteKeyOf(SOURCE, 20, 2), STEM, 3],
-      [proxyKeyOf(SOURCE, 480, 3), STEM, 3],
+      [RENDITION, STEM, 3],
       // staging 源的会话内缓存（_cache 对 staging key 的派生形态）
       [cacheKeyOf(`staging/7/${UUID}`, 64), `staging/7/${UUID}`, 7],
     ];
@@ -38,7 +37,7 @@ describe("派生 key 构造 ↔ 解析往返", () => {
     }
   });
 
-  it("旧单向哈希形态解析不出内嵌源键（归属 fail-closed 由 ownership 单测覆盖）", () => {
+  it("旧单向哈希形态 / 已退场根解析不出内嵌源键（归属 fail-closed 由 ownership 单测覆盖）", () => {
     expect(derivedSourceStemOf(`_sprite/${"c".repeat(32)}.webp`)).toBeNull();
     expect(derivedSourceStemOf(`_proxy/${"c".repeat(32)}.mp4`)).toBeNull();
     expect(derivedSourceStemOf("staging/7/123e4567-e89b-12d3-a456-426614174000")).toBeNull();
@@ -50,11 +49,11 @@ describe("派生 key 构造 ↔ 解析往返", () => {
 });
 
 describe("派生档位（指标 tier 标签，specs/platform/observability-baseline.md 规则 3.4）", () => {
-  it("档位与命名空间同源：四个构造端各归其位", () => {
+  it("档位与命名空间同源：仅 TTL 派生产物有档位", () => {
     expect(derivedTierOf(cacheKeyOf(SOURCE, 320))).toBe("cache");
     expect(derivedTierOf(posterMasterKey(SOURCE, 1))).toBe("poster");
-    expect(derivedTierOf(spriteKeyOf(SOURCE, 20, 2))).toBe("sprite");
-    expect(derivedTierOf(proxyKeyOf(SOURCE, 480, 3))).toBe("proxy");
+    // _renditions 由 DB 登记、删除走编排，不是派生产物档位
+    expect(derivedTierOf(RENDITION)).toBeNull();
   });
 
   it("视频的 `_cache` 档位是 cache（不得记成 poster：那是 `_posters` 母版的命名空间）", () => {
@@ -84,39 +83,36 @@ describe("派生删除联动枚举面（specs/storage/derived-deletion-linkage.m
     } as unknown as Parameters<typeof listDerivedArtifactKeys>[0];
   }
 
-  it("构造产物必被候选命中：内容源 × 四命名空间（构造 ↔ 枚举往返锁定）", async () => {
+  it("构造产物必被候选命中：内容源 × TTL 命名空间；_renditions 不按源枚举", async () => {
     const backend = backendOf(
       [
         cacheKeyOf(SOURCE, 320),
         posterMasterKey(SOURCE, 1),
-        spriteKeyOf(SOURCE, 20, 2),
-        proxyKeyOf(SOURCE, 480, 3),
+        // 登记产物由 DB 编排删除，不得混入源键删除联动
+        RENDITION,
+        renditionKeyOf("sprite", SOURCE, HASH),
       ],
       ["_posters/v1/"],
     );
     await expect(listDerivedArtifactKeys(backend, SOURCE)).resolves.toEqual([
       cacheKeyOf(SOURCE, 320),
       posterMasterKey(SOURCE, 1),
-      spriteKeyOf(SOURCE, 20, 2),
-      proxyKeyOf(SOURCE, 480, 3),
     ]);
   });
 
-  it("精准 shard 前缀：tier 静态展开、版本段来自发现结果、sprite/proxy 单前缀", () => {
+  it("精准 shard 前缀：tier 静态展开、版本段来自发现结果", () => {
     const prefixes = derivedCandidatesOf(SOURCE, ["_posters/v1/", "_posters/v2/"]).map((c) => c.prefix);
     expect(prefixes).toEqual([
       ...RESIZE_WIDTH_TIERS.map((tier) => `_cache/v2/${tier}/3/ab/`),
       "_posters/v1/3/ab/",
       "_posters/v2/3/ab/",
-      "_sprite/3/ab/",
-      "_proxy/3/ab/",
     ]);
   });
 
   it("命中判定不误伤：他源派生 / 旧单向哈希形态 / 档位域外均不命中", async () => {
     const backend = backendOf(
       [
-        spriteKeyOf(`4/ab/${HASH}.mp4`, 20, 2),
+        renditionKeyOf("proxy", `4/ab/${HASH}.mp4`, HASH),
         `_sprite/${"c".repeat(32)}.webp`,
         `_cache/v2/100/3/ab/${HASH}.webp`, // 档位域外
         `_cache/320/3/ab/${HASH}.webp`, // 旧版无版本键
@@ -129,7 +125,7 @@ describe("派生删除联动枚举面（specs/storage/derived-deletion-linkage.m
 
   it("staging / 派生 / 畸形源短路返回空（联动仅对内容源执行，staging 源派生由 TTL 兜底）", () => {
     expect(derivedCandidatesOf(`staging/7/${UUID}`, [])).toEqual([]);
-    expect(derivedCandidatesOf(spriteKeyOf(SOURCE, 20, 2), [])).toEqual([]);
+    expect(derivedCandidatesOf(RENDITION, [])).toEqual([]);
     expect(derivedCandidatesOf("../escape.png", [])).toEqual([]);
   });
 

@@ -6,6 +6,8 @@
 
 > 状态时效说明（2026-11-08）：2026-11-07/08 的派生前缀单源与本地派生根回收修订已记录于「当前状态」，但对应代码尚未提交；「已实现」仍指基础范围与 2026-11-03 增量，不覆盖该增量。
 
+> 2026-12-12 媒体产物管线修订：代理 / 雪碧图从同步产物（`ensureArtifact` + 租约前预检查）改为 `_renditions/` 的 DB 登记、异步 worker 生成与源删除编排（[media-rendition-pipeline.md](../media/media-rendition-pipeline.md)）。本 Spec 中派生根清单、删除联动与 lifecycle 的媒体部分以该 Spec 为准：`_cache`/`_posters` 仍走 `delete` 联动与 TTL，`_renditions` 由 `media_renditions` 管理；旧 `_sprite`/`_proxy` 已退场。存储后端、直传、迁移与 GC 框架规则不变。
+
 ## 目标
 
 在现有 `StorageBackend` 抽象上补齐 S3 兼容对象存储实现（MinIO / Cloudflare R2 / 各云 S3 网关），运行时按 `system_settings` 设置二选一（重启生效）；**浏览器读路径经访问描述接口取预签名 GET 直连 bucket、上传预签名直传**——文件字节不经过应用服务器，部署中立（局域网 NAS 与云服务器同等成立，公网带宽不成为必经瓶颈）。读路径形态见 [storage-signed-direct-delivery.md](storage-signed-direct-delivery.md)。
@@ -41,7 +43,7 @@
 ## 已确认决策（2026-10-16，逐条确认）
 
 1. **分发模式**：（2026-10-24 由 [storage-signed-direct-delivery.md](storage-signed-direct-delivery.md) 修订）S3 下浏览器经 `POST /api/files/access` 拿预签名 GET 直连 bucket；不提供应用代理或 302 备选。
-2. **派生产物**（`_cache/_posters/_sprite/_proxy`）与主对象同存 S3。
+2. **派生产物**（`_cache/_posters` 与 `_renditions`）与主对象同存 S3；旧 `_sprite/_proxy` 已退场。
 3. **切换模型**：单一后端 + 一次性迁移脚本，任一时刻只有一个后端生效。
 4. **数据合同**：DB 引用统一存 key（见 [storage-reference-key-unification.md](storage-reference-key-unification.md)，建议先行）。
 5. **上传链路**：预签名直传 + 服务端复验（本 Spec 建议，用户委托拟定，随整体确认生效）。
@@ -124,10 +126,10 @@
    - 上传路径按后端能力分派，`GET /api/files/upload-limits` 暴露 `{ mode: "direct" | "relay" }` 供前端选择。
    - 完整性立场：key 即内容 hash 是寻址根基，服务端复验不作为可选项省略；复验流量走内网/同区域端点（NAS 局域网、云上内网免费），公网带宽仍不被占用。
 7. **派生产物生成**：`ensureArtifact` 命中检查经 `stat`；生成写入本地工作区临时文件后 `put(key, tmpPath)`。
-8. **媒体工具接入**：新增 `resolveMediaSource(key)` 返回 `{ kind: "path", path }`（local）或 `{ kind: "url", url }`（S3 预签名 GET）。ffmpeg / ffprobe 原生支持 HTTP 输入直接消费；sharp 经 fetch 流式消费（Web Stream 需 `Readable.fromWeb` 转换）或下载到工作区走文件路径（更稳）；ffmpeg 消费预签名 HTTPS URL 需构建含 TLS 支持的 ffmpeg（常规发行版均满足，`FFMPEG_PATH` 指向自编译产物时注意）。**输入策略启发式**：短操作（probe、单帧抽帧）直接消费 URL；全量解码 / 转码类（雪碧图 / 预览代理 / crop / extract 重剪辑）一律先下载到工作区处理——既避免预签名 URL 在作业中途过期，也避免 HTTP seek 的额外往返。单帧抽帧（capture-frame）在 S3 后端下经源解析取 URL 直接消费，雪碧图与预览代理属重操作走下载租约；两类派生产物在取得租约前先做产物与探测缓存预检查（见「当前状态」2026-11-03 修订），产物已存在且缓存已热时直接响应，不下载源。现有全部 `localStorage.` 直连消费方（含 files.ts 裸 `createReadStream`、media-probe / resize-cache / media-edit / frame-sprite / video-proxy / reference.ts 的 baseDir 拼路径）收敛到 backend / 工作区 / 源解析三个入口。
-9. **删除与 GC / 孤儿治理**：`delete(key)` 负责该 key 的一切——主对象 + 四命名空间派生（`_cache`/`_posters`/`_sprite`/`_proxy`，经 listDerivedArtifactKeys 精准 shard 枚举后逐个 `delete`，specs/storage/derived-deletion-linkage.md 规则 1/2）；四根派生统一 TTL（`storage.derived_ttl_hours`，默认 720 小时）清扫挂接 GC 周期（`storage.gc_interval_seconds`，默认每日；同 Spec 规则 4）。GC 调用方不变。孤儿对象治理分层：**staging 前缀按龄清扫**（随 GC 周期，超过 `storage.staging_max_age_hours`（默认 24h）的 staging 对象回收；MinIO/R2 lifecycle 规则可替代，代码保留兜底）；**GC 手动触发命令** `npm run storage:gc`（部分引导，与进程内定时共用同一 runGcCycle 周期实现与 gc_dry_run 护栏，并发互撞由事务终检与删除幂等兜底）；**低频全 bucket 审计命令**（人工触发）：bucket 与 `file_objects` 全量对账，兜底 GC「先删 DB 行后删对象」窗口的崩溃残留与异常路径孤儿——不作为定时任务（多用户大 bucket 上全量 List 昂贵）。
+8. **媒体工具接入**：新增 `resolveMediaSource(key)` 返回 `{ kind: "path", path }`（local）或 `{ kind: "url", url }`（S3 预签名 GET）。ffmpeg / ffprobe 原生支持 HTTP 输入直接消费；sharp 经 fetch 流式消费（Web Stream 需 `Readable.fromWeb` 转换）或下载到工作区走文件路径（更稳）；ffmpeg 消费预签名 HTTPS URL 需构建含 TLS 支持的 ffmpeg（常规发行版均满足，`FFMPEG_PATH` 指向自编译产物时注意）。**输入策略启发式**：短操作（probe、单帧抽帧）直接消费 URL；全量解码 / 转码类（雪碧图 / 预览代理 / crop / extract 重剪辑）一律先下载到工作区处理——既避免预签名 URL 在作业中途过期，也避免 HTTP seek 的额外往返。单帧抽帧（capture-frame）在 S3 后端下经源解析取 URL 直接消费；代理 / 雪碧图由媒体渲染 worker 取源（[media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 6.2），请求路径只读 DB 状态、不取源也不做租约前预检查。现有全部 `localStorage.` 直连消费方（含 files.ts 裸 `createReadStream`、media-probe / resize-cache / media-edit / video-previews / reference.ts 的 baseDir 拼路径）收敛到 backend / 工作区 / 源解析三个入口。
+9. **删除与 GC / 孤儿治理**：`delete(key)` 负责该 key 的一切——主对象 + `_cache` / `_posters` 派生（经 listDerivedArtifactKeys 精准 shard 枚举后逐个 `delete`，specs/storage/derived-deletion-linkage.md 规则 1/2）；两根派生统一 TTL（`storage.derived_ttl_hours`，默认 720 小时）清扫挂接 GC 周期（`storage.gc_interval_seconds`，默认每日；同 Spec 规则 4）。`_renditions` 不走 `delete` 联动或 TTL：源删除时由 GC 调用 `deleteRenditionsForSource` 按 `media_renditions` 行删对象再删行，对象删除失败保留行（[media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 7.2）。GC 调用方不变。孤儿对象治理分层：**staging 前缀按龄清扫**（随 GC 周期，超过 `storage.staging_max_age_hours`（默认 24h）的 staging 对象回收；MinIO/R2 lifecycle 规则可替代，代码保留兜底）；**GC 手动触发命令** `npm run storage:gc`（部分引导，与进程内定时共用同一 runGcCycle 周期实现与 gc_dry_run 护栏，并发互撞由事务终检与删除幂等兜底）；**低频全 bucket 审计命令**（人工触发）：bucket 与 `file_objects` / `media_renditions` 全量对账，兜底 GC「先删 DB 行后删对象」窗口的崩溃残留与异常路径孤儿——不作为定时任务（多用户大 bucket 上全量 List 昂贵）。
 10. **启动探测**：`storage.backend=s3` 时启动即 HeadBucket 校验连通性与凭据（先于 HTTP 服务与 Worker 开始工作），失败直接启动失败并输出端点与缺失键名（凭据不落日志）；**禁止静默降级到本地**。
-11. **对象迁移脚本**（`scripts/storage/`，一次性）：遍历 `file_objects` 全部行 + 本地派生目录（排除 `_tmp`），逐对象上传并以本地 MD5 与 S3 ETag 校验；支持 dry-run 与断点续跑；**不删除本地任何数据**（原本地存储目录缺省为 `data/uploads/`，留作备份，用户手工处置）。校验失败即中止；ETag==MD5 的前提为单次 PUTObject 且 bucket 未启用 SSE-KMS/SSE-C（见「Bucket 初始化清单」），不满足时降级为 size 比对 + 重读哈希。**支持双向**（`--direction local-to-s3 | s3-to-local`），回滚前先反向补迁。完整流程见「切换与回滚流程」专节。
+11. **对象迁移脚本**（`scripts/storage/`，一次性）：遍历 `file_objects` 全部行 + 本地产物目录（`_cache/_posters/_renditions`，排除 `_tmp`），逐对象上传并以本地 MD5 与 S3 ETag 校验；支持 dry-run 与断点续跑；**不删除本地任何数据**（原本地存储目录缺省为 `data/uploads/`，留作备份，用户手工处置）。校验失败即中止；ETag==MD5 的前提为单次 PUTObject 且 bucket 未启用 SSE-KMS/SSE-C（见「Bucket 初始化清单」），不满足时降级为 size 比对 + 重读哈希。**支持双向**（`--direction local-to-s3 | s3-to-local`），回滚前先反向补迁。完整流程见「切换与回滚流程」专节。
 12. **上游 AI 媒体引用（M2M，双凭据）**：生成任务提交时，服务端把引用 key **即时签发为短期签名 URL** 发给上游，上游拿 URL 自行下载——s3 模式 `presignGet` 直连 bucket（前提 bucket 端点公网可达）；local 模式应用层 HMAC 签名 URL（`?expires=…&signature=…`，files 路由校验后放流）。规则：
     - 签名 URL **不入库不持久化**（`generation_tasks` 存 key），每次提交/重试即时重签；
     - TTL 覆盖上游拉取窗口（`CAPABILITY_URL_TTL_SECONDS` = 1h，代码常量；浏览器读路径的 `PRESIGNED_READ_TTL_SECONDS` = 4h 不适用）；
@@ -145,7 +147,7 @@
    - `ExposeHeaders`：`Content-Length`、`Content-Range`、`Content-Type`（浏览器侧不消费 ETag：客户端哈希本地计算，复验以服务端重算为准，ETag 仅迁移脚本经 SDK 读取）；
    - `MaxAgeSeconds`：86400。
    - 配置入口：MinIO 用 `mc cors set` / 控制台；R2 与各云 OSS S3 网关各有仪表盘/API 入口。
-2. **lifecycle 规则（可选）**：MinIO/R2 支持按前缀自动过期，可替代 `_sprite` / `_proxy` 的自写 TTL 清扫（默认 30 天，`storage.derived_ttl_hours`；代码侧保留 `list` + `delete` 兜底，不依赖部署配置）；**禁止**对主对象前缀配置 lifecycle——主对象删除只能由引用计数 GC 驱动。
+2. **lifecycle 规则（可选）**：MinIO/R2 支持按前缀自动过期，可替代 `_cache` / `_posters` 的自写 TTL 清扫（默认 30 天，`storage.derived_ttl_hours`；代码侧保留 `list` + `delete` 兜底，不依赖部署配置）；**禁止**对主对象前缀与 `_renditions/` 配置 lifecycle——主对象删除只能由引用计数 GC 驱动，媒体的在册产物不得按龄消失。
 3. **服务端加密约束**：bucket 不得启用 SSE-KMS / SSE-C（MinIO/R2 默认关闭）；启用会使 ETag≠MD5，迁移校验与直传复验自动降级为 size + 重读哈希（代码检测降级并告警）。
 
 ## 切换与回滚流程

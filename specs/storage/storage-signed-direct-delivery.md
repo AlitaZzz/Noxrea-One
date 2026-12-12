@@ -99,7 +99,7 @@
 ```
 
 - `items` 必填，数组，1–50 条；空数组或超过 50 条属于请求体契约 → 400 `common.invalid_request`。
-- 每条 `key` 必填，字符串、非空（类型 / 空串属于请求体契约 → 400）。**可读键域**：严格存储 key 形态（`STORAGE_KEY_PATTERN`）或四个派生命名空间（`_cache` / `_posters` / `_sprite` / `_proxy`，见 [file-access-ownership.md](file-access-ownership.md) 规则 7）；`staging/` 未提交缓冲与其他命名空间不在域内，与「对象不存在」同响应（404）。key 域判定是读管线的一部分（GET 字节路由与描述路由共用），不是描述接口的私有校验。`access` 不可能是合法 key，该路径为保留路由；它与 `/api/files/*` 注册在同一 router 内，靠 HTTP 方法区分（GET 通配不吞 POST），因此注册先后不影响可达性。
+- 每条 `key` 必填，字符串、非空（类型 / 空串属于请求体契约 → 400）。**可读键域**：严格存储 key 形态（`STORAGE_KEY_PATTERN`）或派生命名空间——`_cache` / `_posters`（见 [file-access-ownership.md](file-access-ownership.md) 规则 7）与 `_renditions`（见 [media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 2.3）；已退场的 `_sprite` / `_proxy`、`staging/` 未提交缓冲与其他命名空间不在域内，与「对象不存在」同响应（404）。key 域判定是读管线的一部分（GET 字节路由与描述路由共用），不是描述接口的私有校验。`access` 不可能是合法 key，该路径为保留路由；它与 `/api/files/*` 注册在同一 router 内，靠 HTTP 方法区分（GET 通配不吞 POST），因此注册先后不影响可达性。
 - 每条 `width` 可选，出现时必须为正整数；缺省表示原图。
 - 每条 `download` / `filename` 可选；`filename` 只在 `download: true` 时参与附件名。
 - 会话凭据必需；路由加 64KB JSON 体积上限（复用 `app.ts` 的 `jsonBodyLimit`；50 条描述远低于该上限）。
@@ -419,6 +419,7 @@ export const CAPABILITY_URL_TTL_SECONDS = 3600;      // 上游引用 / 媒体输
 - 2026-10-23：S3 一律直连（取消 S3 应用代理模式）；bucket 必须浏览器可达，不可达时改用 `local` 后端。
 - 2026-10-24：`rv` 缓存击穿参数整体删除（从未进入提交），`stream` 路径的版本失效按规则 6.5 作为已知边界接受，不做补偿机制。
 - 2026-10-24：描述接口的 key 校验拆成两层——类型/非空是请求体契约（400），可读键域（内容键 ∪ `_cache`/`_posters`/`_sprite`/`_proxy` 派生命名空间，排除 staging）属于共用读管线（404）；请求体超限（64KB）按全项目统一语义回 413，不为此路由特判。
+- 2026-12-12：可读键域中的 `_sprite`/`_proxy` 替换为 `_renditions`（媒体产物 DB 登记管线，specs/media/media-rendition-pipeline.md）；旧根不再可读。
 - 2026-10-26：**签名寿命改为 4h、窗口 1h**（用户选定「4h / 1h 窗口」），描述响应新增 `refreshAt`；缓存命中由批量 + 客户端持久化补回，不再依赖长窗口。
 - 2026-10-26：**批量描述纳入本版**（1–50 条/请求，逐条成败），取代 2026-10-23 的「不做批量」。
 - 2026-10-26：**描述结果持久化到 IndexedDB**（仅 signed、按账号作用域、登出清空）；服务端保持 `no-store`。

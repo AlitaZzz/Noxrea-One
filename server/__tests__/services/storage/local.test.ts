@@ -206,19 +206,20 @@ describe("LocalStorageBackend.delete 派生产物清理", () => {
     await expect(storage.delete(`9/ef/${hash}.bin`)).rejects.toBeTruthy();
   });
 
-  it("删除源文件联动清理新形态 _sprite/_proxy 派生（specs/storage/derived-deletion-linkage.md 规则 1）", async () => {
+  it("源删除只联动 _cache/_posters；_renditions 与旧根不在后端删除路径（specs/media/media-rendition-pipeline.md 7.1）", async () => {
     const hash = "c".repeat(64);
-    const otherHash = "d".repeat(64);
+    const digest = "d".repeat(16);
     await fs.mkdir(path.join(root, "7/cc"), { recursive: true });
     await fs.writeFile(path.join(root, `7/cc/${hash}.mp4`), "video");
     for (const p of [
       `_cache/v2/64/7/cc/${hash}.webp`,
       `_posters/v1/7/cc/${hash}.webp`,
+      // _renditions 由 media_renditions 行编排删除，后端 delete 不按源键枚举
+      `_renditions/proxy/7/cc/${hash}_${digest}.mp4`,
+      `_renditions/sprite/7/cc/${hash}_${digest}.webp`,
+      // 旧根已退场：运行期不识别，交给一次性清理脚本
       `_sprite/7/cc/${hash}_c20v2.webp`,
       `_proxy/7/cc/${hash}_w480v3.mp4`,
-      // 其他源（同 shard 与他 shard）的派生不受影响
-      `_sprite/7/cc/${otherHash}_c12v1.webp`,
-      `_sprite/${"e".repeat(32)}.webp`, // 旧单向哈希形态：不可枚举，TTL 兜底
     ]) {
       await fs.mkdir(path.dirname(abs(p)), { recursive: true });
       await fs.writeFile(abs(p), "derived");
@@ -229,32 +230,38 @@ describe("LocalStorageBackend.delete 派生产物清理", () => {
     for (const p of [
       `_cache/v2/64/7/cc/${hash}.webp`,
       `_posters/v1/7/cc/${hash}.webp`,
-      `_sprite/7/cc/${hash}_c20v2.webp`,
-      `_proxy/7/cc/${hash}_w480v3.mp4`,
     ]) {
       await expect(fs.access(abs(p)), p).rejects.toMatchObject({ code: "ENOENT" });
     }
-    await expect(fs.access(abs(`_sprite/7/cc/${otherHash}_c12v1.webp`))).resolves.toBeUndefined();
-    await expect(fs.access(abs(`_sprite/${"e".repeat(32)}.webp`))).resolves.toBeUndefined();
+    for (const p of [
+      `_renditions/proxy/7/cc/${hash}_${digest}.mp4`,
+      `_renditions/sprite/7/cc/${hash}_${digest}.webp`,
+      `_sprite/7/cc/${hash}_c20v2.webp`,
+      `_proxy/7/cc/${hash}_w480v3.mp4`,
+    ]) {
+      await expect(fs.access(abs(p)), p).resolves.toBeUndefined();
+    }
   });
 
-  it("删除源文件时回收全部四个派生命名空间的空根目录", async () => {
-    // 独立根：其他用例会在 _cache/_sprite 留下其他源的文件，避免共享状态干扰
+  it("删除源文件时回收 _cache/_posters 空根目录，旧根保持原样", async () => {
+    // 独立根：其他用例会在 _cache 留下其他源的文件，避免共享状态干扰
     const isolatedRoot = await fs.mkdtemp(path.join(os.tmpdir(), "local-storage-roots-"));
     try {
       const backend = new LocalStorageBackend(isolatedRoot);
       const hash = "1".repeat(64);
       await fs.mkdir(path.join(isolatedRoot, "8/11"), { recursive: true });
       await fs.writeFile(path.join(isolatedRoot, `8/11/${hash}.bin`), "x");
-      // 四个派生根均为空（无任何派生文件）：删除任意源后一并回收
       for (const dir of ["_cache", "_posters", "_sprite", "_proxy"]) {
         await fs.mkdir(path.join(isolatedRoot, dir), { recursive: true });
       }
 
       await backend.delete(`8/11/${hash}.bin`);
 
-      for (const dir of ["_cache", "_posters", "_sprite", "_proxy"]) {
+      for (const dir of ["_cache", "_posters"]) {
         await expect(fs.access(path.join(isolatedRoot, dir)), dir).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      for (const dir of ["_sprite", "_proxy"]) {
+        await expect(fs.access(path.join(isolatedRoot, dir)), dir).resolves.toBeUndefined();
       }
     } finally {
       await fs.rm(isolatedRoot, { recursive: true, force: true });

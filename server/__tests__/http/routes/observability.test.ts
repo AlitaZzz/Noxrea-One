@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   redis: null as { ping: () => Promise<string> } | null,
   queueHealth: vi.fn(),
   workerRunning: vi.fn(),
+  mediaQueueHealth: vi.fn(),
+  mediaWorkerRunning: vi.fn(),
   storageReady: vi.fn(),
 }));
 
@@ -31,6 +33,12 @@ vi.mock("@server/core/database/client", () => ({ prisma: { $queryRaw: mocks.quer
 vi.mock("@server/core/redis/client", () => ({ getRequestPathRedis: () => mocks.redis }));
 vi.mock("@server/services/worker/queue", () => ({ getQueueHealth: mocks.queueHealth }));
 vi.mock("@server/services/worker/worker", () => ({ isTaskWorkerRunning: mocks.workerRunning }));
+vi.mock("@server/services/worker/media-queue", () => ({
+  getMediaQueueHealth: mocks.mediaQueueHealth,
+}));
+vi.mock("@server/services/worker/media-render-worker", () => ({
+  isMediaRenderWorkerRunning: mocks.mediaWorkerRunning,
+}));
 vi.mock("@server/services/storage/service", () => ({ storageReady: mocks.storageReady }));
 
 import { metrics } from "@server/core/metrics";
@@ -63,6 +71,8 @@ beforeEach(() => {
   mocks.redis = { ping: mocks.ping };
   mocks.queueHealth.mockResolvedValue({ redis: true, queueDepth: 3 });
   mocks.workerRunning.mockReturnValue(true);
+  mocks.mediaQueueHealth.mockResolvedValue({ redis: true, queueDepth: 1 });
+  mocks.mediaWorkerRunning.mockReturnValue(true);
   mocks.storageReady.mockReturnValue(true);
 });
 
@@ -86,6 +96,8 @@ describe("健康检查（规则 1）", () => {
       redis: true,
       worker: true,
       queueDepth: 3,
+      mediaWorker: true,
+      mediaQueueDepth: 1,
       storage: true,
     });
   });
@@ -93,11 +105,12 @@ describe("健康检查（规则 1）", () => {
   it("ready：Redis 不可用 → 503（摘流不重启），queueDepth 为 null 而非 0", async () => {
     mocks.redis = null;
     mocks.queueHealth.mockResolvedValue({ redis: false, queueDepth: null });
+    mocks.mediaQueueHealth.mockResolvedValue({ redis: false, queueDepth: null });
     const res = await healthApp.request("/api/health/ready");
     expect(res.status).toBe(503);
     const body = (await res.json()) as { status: string; checks: Record<string, unknown> };
     expect(body.status).toBe("not_ready");
-    expect(body.checks).toMatchObject({ redis: false, queueDepth: null });
+    expect(body.checks).toMatchObject({ redis: false, queueDepth: null, mediaQueueDepth: null });
   });
 
   it("ready：数据库超时 → 503；worker 不在跑不参与就绪判定", async () => {
@@ -158,6 +171,7 @@ describe("指标端点（规则 2）", () => {
       "storage_probe_clock_skew_seconds",
       "derived_artifact_total",
       "media_busy_rejected_total",
+      "media_rendition_events_total",
     ]) {
       expect(text).toContain(name);
     }

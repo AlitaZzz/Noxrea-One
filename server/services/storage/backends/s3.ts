@@ -337,8 +337,9 @@ export class S3Backend implements StorageBackend {
 
   async delete(key: string): Promise<void> {
     await this.deleteObject(key);
-    // 规则 9：派生联动覆盖四命名空间（枚举半边为接口级共享实现，specs/storage/derived-deletion-linkage.md；
-    // 对象存储无空目录概念，逐对象删除即可）
+    // 规则 9：派生联动覆盖 `_cache` / `_posters`（枚举半边为接口级共享实现，
+    // specs/storage/derived-deletion-linkage.md）；`_renditions` 由 DB 编排删除。
+    // 对象存储无空目录概念，逐对象删除即可
     for (const derived of await listDerivedArtifactKeys(this, key)) {
       await this.deleteObject(derived);
     }

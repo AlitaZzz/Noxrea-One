@@ -191,7 +191,7 @@ export const ERROR_CODES = [
   /** 读取失败：该条描述在存储读数/派生阶段遇到意外故障（批量中只影响这一条） */
   "files.read_failed",
 
-  // ── 媒体编辑路由共享错误码（抽帧/裁剪/截取/分离/变速/代理/雪碧图）──
+  // ── 媒体编辑路由共享错误码（抽帧/裁剪/截取/分离/变速）──
   /** 源文件不存在 */
   "media.source_not_found",
   /** 客户端提前断开，处理已中止 */
@@ -211,15 +211,27 @@ export const ERROR_CODES = [
   /** 抽帧处理失败 */
   "capture_frame.capture_failed",
 
-  // ── 预览代理视频 ──
-  /** 代理视频生成失败（转码异常或 ffmpeg 缺失），调用方回退原视频 */
-  "video_proxy.generation_failed",
-
-  // ── 帧序列雪碧图 ──
-  /** 源视频时长不可用：无法把采样格映射到时间轴，只能放弃缩略图 */
-  "frame_sprite.duration_unavailable",
-  /** 雪碧图生成失败（转码异常或 ffmpeg 缺失），调用方退化为无缩略图的轨道 */
-  "frame_sprite.generation_failed",
+  // ── 视频预览产物（代理 / 雪碧图登记表）──
+  /** 源键不是合法内容键（外部 URL、派生键或畸形值） */
+  "video_previews.invalid_source",
+  /** 源文件不是视频（MIME 与扩展名均不指向视频） */
+  "video_previews.source_not_video",
+  /** 活跃媒体配方缺失或非法（部署/播种异常，非用户输入问题） */
+  "video_previews.profile_invalid",
+  /** 登记行的 rendererVersion 与当前代码不一致，旧任务不得继续渲染 */
+  "video_previews.renderer_changed",
+  /** 代理渲染失败（ffmpeg 异常或输出探测失败） */
+  "video_previews.proxy_failed",
+  /** ready 行的元数据缺失或非法，无法给出可用地址 */
+  "video_previews.metadata_invalid",
+  /** 源对象已不可读（被删除或存储故障） */
+  "video_previews.source_unavailable",
+  /** 代理对象缺失：重新排队生成 */
+  "video_previews.proxy_missing",
+  /** 单次渲染超过配方超时 */
+  "video_previews.render_timeout",
+  /** 渲染失败（雪碧图或未分类的渲染异常） */
+  "video_previews.render_failed",
 
   // ── 音视频分离 ──
   /** 源视频不含音轨，无法分离 */

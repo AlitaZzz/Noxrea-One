@@ -1,5 +1,7 @@
 # 任务队列 Redis + BullMQ 化（Task Queue BullMQ Migration）
 
+> 2026-12-12：新增独立队列 `media-renditions`（媒体产物渲染），沿用本文的前缀、DB 真源、jobId 去重、重激活原语与 stalled 恢复模式；其并发由独立设置 `media.rendition_worker_concurrency` 控制，队列载荷与状态机见 [media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 3.1–3.2。本文其余规则仅描述生成任务队列。
+
 状态：已实现（2026-11-14 用户指示收口；实现随 `abd22c10` 提交，启动探测修复与四轮实机收口随 `e425ebb4` 提交；2026-11-14 收口后加固：测试基座 statement_timeout 与 compose 停机窗口，见「当前状态」。方案演进：v5 定稿修正提交前中断接管 retryCount 预算约束、取消矩阵轮询段 delayed job、max_retries 口径，待确认清零；v4 依据参考项目 open-ai-canvas-main 实读证据引入提交闸门与轮询 tick 化；v1 审查 P0/P1/P2 修订全项保留。详见「当前状态」）
 
 ## 目标

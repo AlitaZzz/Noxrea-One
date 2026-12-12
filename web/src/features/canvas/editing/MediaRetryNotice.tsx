@@ -22,7 +22,9 @@ export function MediaRetryNotice({ error, onRetry }: MediaRetryNoticeProps) {
   const { t } = useTranslation();
   const [now, setNow] = useState(0);
 
-  const waiting = error.retryAfterSeconds != null;
+  // 服务端判定不可重试（内容损坏 / 元数据非法）时只说明原因，不给无效的重试入口
+  const retryable = error.retryable !== false;
+  const waiting = retryable && error.retryAfterSeconds != null;
 
   const elapsedSeconds = now === 0 ? 0 : Math.max(0, Math.floor((now - error.receivedAt) / 1000));
   const remainingSeconds = waiting
@@ -41,14 +43,16 @@ export function MediaRetryNotice({ error, onRetry }: MediaRetryNoticeProps) {
   return (
     <div className="pointer-events-auto flex items-center gap-2 rounded-md bg-black/65 px-2 py-1">
       <span className="text-xs text-white/85">{message}</span>
-      <Button
-        variant="ghost"
-        className="h-5 rounded-sm px-1.5 text-[11px] text-white hover:bg-white/15 hover:text-white"
-        disabled={counting}
-        onClick={onRetry}
-      >
-        {counting ? t("media.retryIn", { seconds: remainingSeconds }) : t("media.retry")}
-      </Button>
+      {retryable && (
+        <Button
+          variant="ghost"
+          className="h-5 rounded-sm px-1.5 text-[11px] text-white hover:bg-white/15 hover:text-white"
+          disabled={counting}
+          onClick={onRetry}
+        >
+          {counting ? t("media.retryIn", { seconds: remainingSeconds }) : t("media.retry")}
+        </Button>
+      )}
     </div>
   );
 }

@@ -608,7 +608,8 @@
     "unavailable": "音频加载失败",
     "peaksUnavailable": "波形不可用，暂时无法截取片段",
     "processing": "正在截取片段...",
-    "proxyLoading": "正在生成预览代理...",
+    "proxyQueued": "预览任务排队中...",
+    "proxyGenerating": "正在生成预览代理...",
     "proxyUnavailable": "预览代理不可用",
     "buffering": "正在缓冲预览...",
     "suffix": " (片段 {{range}})"
@@ -1015,12 +1016,17 @@
     "capture_frame": {
       "capture_failed": "抽帧失败，请稍后重试"
     },
-    "video_proxy": {
-      "generation_failed": "预览视频生成失败"
-    },
-    "frame_sprite": {
-      "duration_unavailable": "无法读取视频时长，请改用首帧或末帧",
-      "generation_failed": "帧序列生成失败"
+    "video_previews": {
+      "invalid_source": "预览源无效：仅支持托管视频文件",
+      "source_not_video": "该文件不是视频，无法生成预览",
+      "profile_invalid": "预览配方配置异常，请联系管理员",
+      "renderer_changed": "预览生成器已更新，请重试",
+      "proxy_failed": "预览视频生成失败",
+      "metadata_invalid": "预览信息损坏，请重试",
+      "source_unavailable": "源视频已不可用",
+      "proxy_missing": "预览视频缺失，正在重新生成",
+      "render_timeout": "预览生成超时，请稍后重试",
+      "render_failed": "预览生成失败，请稍后重试"
     },
     "detach_audio": {
       "no_audio_track": "该视频没有音轨",

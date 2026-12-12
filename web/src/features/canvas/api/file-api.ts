@@ -48,44 +48,65 @@ export interface DetachedMedia {
   size: number;
 }
 
-/**
- * 获取（必要时生成）预览代理视频，用于拖动播放头时的 scrub 预览。
- * 代理是低分辨率短 GOP 副本，seek 最多解码 1 秒画面；失败时调用方回退原视频即可。
- */
-export async function fetchVideoProxy(videoKey: string, signal?: AbortSignal): Promise<Response> {
-  return apiRaw("/api/files/video-proxy", {
-    method: "POST",
-    body: JSON.stringify({ video_key: videoKey }),
-    signal,
-  });
-}
+/** 媒体预览产物状态（specs/media/media-rendition-pipeline.md 规则 4.2） */
+export type VideoPreviewStatus = "pending" | "running" | "ready" | "failed";
 
-/** 帧序列雪碧图：整条轨道的缩略图拼成的一张静态图 */
-export interface FrameSpriteInfo {
+/** 代理就绪载荷：元数据全部来自登记行，地址是逻辑托管 URL */
+export interface VideoPreviewProxyReady {
+  status: "ready";
   url: string;
-  /** 采样格数 */
-  count: number;
-  /** 单格宽度（px） */
-  cell_width: number;
-  /** 视频时长（s）；截断文件时是实际可解码时长，不是容器声明值 */
   duration: number;
-  /** 真实帧率，拿不到时为 null */
+  width: number;
+  height: number;
   fps: number | null;
-  /** 源文件被截断（容器声明时长 > 实际数据）：轨道已收敛到可解码范围 */
-  truncated?: boolean;
-  /** 截断文件的容器声明时长（s），供面板展示标称值 */
-  declared_duration?: number | null;
+}
+
+export interface VideoPreviewPending {
+  status: "pending" | "running";
+  retry_after_ms: number;
+}
+
+export interface VideoPreviewFailed {
+  status: "failed";
+  /** video_previews.* 错误码 */
+  error: string;
+  retryable: boolean;
+}
+
+export type VideoPreviewProxy = VideoPreviewProxyReady | VideoPreviewPending | VideoPreviewFailed;
+
+/** 雪碧图就绪载荷：格数与格宽由服务端配方产出，前端不再用常量拼装 */
+export interface VideoPreviewSpriteReady {
+  status: "ready";
+  url: string;
+  count: number;
+  cell_width: number;
+  duration: number;
+  fps: number | null;
+  truncated: boolean;
+  declared_duration: number;
+}
+
+export type VideoPreviewSprite = VideoPreviewSpriteReady | VideoPreviewPending | VideoPreviewFailed;
+
+export interface VideoPreviewsPayload {
+  proxy: VideoPreviewProxy;
+  sprite: VideoPreviewSprite;
 }
 
 /**
- * 获取（必要时生成）帧序列雪碧图。
- * 服务端一次解码后等间隔采样并拼成一张图，前端按格取图渲染整条轨道；
- * 失败时调用方按无缩略图处理即可（定位能力由预览代理是否就绪另行判定）。
+ * 读取（必要时触发生成）代理与雪碧图的逐件状态。
+ * 请求路径只读登记表并尽力入队，不等待渲染；轮询间隔由服务端 retry_after_ms 给出。
+ * `retry` 只在用户手动重试时为 true，服务端按用户 + 源做 10 秒去重。
  */
-export async function fetchFrameSprite(videoKey: string, signal?: AbortSignal): Promise<Response> {
-  return apiRaw("/api/files/frame-sprite", {
+export async function fetchVideoPreviews(
+  videoKey: string,
+  retry: boolean,
+  signal?: AbortSignal,
+): Promise<Response> {
+  return apiRaw("/api/files/video-previews", {
     method: "POST",
-    body: JSON.stringify({ video_key: videoKey }),
+    body: JSON.stringify(retry ? { video_key: videoKey, retry: true } : { video_key: videoKey }),
     signal,
   });
 }
@@ -99,6 +120,8 @@ export interface MediaRequestError {
   retryAfterSeconds: number | null;
   /** 失败到达时刻（epoch ms）：Retry-After 倒计时以此为基准，组件渲染期不读时钟 */
   receivedAt: number;
+  /** 服务端判定是否值得重试；缺省视为可重试（网络 / 限流 / 未知失败） */
+  retryable?: boolean;
 }
 
 /** 读取 Retry-After（秒）；缺失、非法或无需等待时为 null。解析统一走共享层 */

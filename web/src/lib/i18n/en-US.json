@@ -608,7 +608,8 @@
     "unavailable": "Audio preview unavailable",
     "peaksUnavailable": "Waveform unavailable — clipping is disabled",
     "processing": "Extracting clip...",
-    "proxyLoading": "Generating preview proxy...",
+    "proxyQueued": "Preview task queued...",
+    "proxyGenerating": "Generating preview proxy...",
     "proxyUnavailable": "Preview proxy unavailable",
     "buffering": "Buffering preview...",
     "suffix": " (clip {{range}})"
@@ -1015,12 +1016,17 @@
     "capture_frame": {
       "capture_failed": "Frame capture failed, please try again later"
     },
-    "video_proxy": {
-      "generation_failed": "Preview video generation failed"
-    },
-    "frame_sprite": {
-      "duration_unavailable": "Video duration unavailable, please use first or last frame",
-      "generation_failed": "Failed to generate frame strip"
+    "video_previews": {
+      "invalid_source": "Invalid preview source: only managed video files are supported",
+      "source_not_video": "This file is not a video and cannot generate previews",
+      "profile_invalid": "Preview profile is misconfigured. Please contact the administrator.",
+      "renderer_changed": "The preview renderer has changed. Please retry.",
+      "proxy_failed": "Preview video generation failed",
+      "metadata_invalid": "Preview metadata is corrupt. Please retry.",
+      "source_unavailable": "The source video is no longer available",
+      "proxy_missing": "Preview video is missing and is being regenerated",
+      "render_timeout": "Preview generation timed out. Please try again later.",
+      "render_failed": "Preview generation failed. Please try again later."
     },
     "detach_audio": {
       "no_audio_track": "This video has no audio track",

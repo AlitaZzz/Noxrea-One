@@ -57,7 +57,7 @@
    - 浏览器直连读（2026-10-24 前记为「redirect 读：302 → 预签名」）：`POST /api/files/access` 描述 → 浏览器持预签名 GET 直连 bucket，取回字节一致；Range/206；`?download`；`?w=` 档位派生与命中；
    - 视频抓帧 / 封面（crossOrigin + 生产 CORS 联合回归点）；
    - 上游 AI 签名 URL 拉取成功（`storage.upstream_ref_delivery=signed-url`，已确认决策 4）；
-   - 删除联动四根 + GC 四阶段实跑（gc_dry_run=false）+ `storage:audit` 对账一致；
+   - 删除联动（`_cache`/`_posters`）+ `_renditions` 源删除编排 + GC 四阶段实跑（gc_dry_run=false）+ `storage:audit` 对账一致；
    - 签名 URL 过期后失效；
    - **回滚演练**：验证回滚路径可用（冷启动：改回 local + 重启即可；带数据：`storage:migrate s3-to-local` dry-run 盘点通过）。
 7. **回滚路径**：S3 侧异常 → 停应用 →（带数据时先 s3-to-local 补迁）→ `storage.backend` 改回 `local` → 起服务；local 模式下 s3 时代诞生对象经补迁回来，本地数据全程不删是可行性根基（冷启动场景本地无历史包袱，直接回退）。

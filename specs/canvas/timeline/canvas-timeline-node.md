@@ -387,7 +387,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 2. 已保存到节点数据的素材箱条目即使未被任何片段使用也计入引用；删除时间线节点或「移出素材箱」后，引用集合随画布保存更新，GC 按既有 48 小时宽限回收。
 3. 源文件被资产库/其他入口删除且仍被时间线素材箱引用时，沿用既有引用保护与删除规则；若源已不可用，素材/片段标记缺失，预览占位、导出阻断，用户可删除后继续。
 4. 源节点换源/删除不回写时间线素材；旧 key 继续计入引用，直到素材被移出素材箱或时间线节点被删除。
-5. 导出产物是普通派生文件（`source: "derived"`），计入用户存储配额，不属于 `_cache/_posters/_sprite/_proxy` 派生命名空间；删除输出节点/文件按既有派生删除与 GC 规则处理。
+5. 导出产物是普通派生文件（`source: "derived"`），计入用户存储配额，不属于 `_cache/_posters/_renditions` 派生命名空间；删除输出节点/文件按既有派生删除与 GC 规则处理。
 6. 时间线文档不复制源文件字节；同一源被多个片段/多个时间线引用时只计一个文件对象、多个引用。
 7. 仅音频时间线可保存；导出按 6.12 禁用，不产生输出文件。纯图片时间线可保存并导出，导出产物为普通派生视频文件。
 
@@ -1071,7 +1071,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 ###### 10.15.3.3 解码、调度与缓存
 
-1. 客户端解码：使用既有 Mediabunny `Input` 打开受管源（`resolveMediaUrlWithRetry` + `credentialsForDelivery` + `timelineMediaSourceOf`），取 `getPrimaryVideoTrack()` 并检查 `canRead()`/`canDecode()`，用 `CanvasSink.canvasesAtTimestamps` 按升序时间一次迭代解码；不创建每片段/每块的 `<video>`，不请求 `/api/files/frame-sprite` 或视频代理。采样 tick 去重后必须升序，以命中单解码器/GOP 优化路径；不得用未排序时间，相同 tick 只请求一次。
+1. 客户端解码：使用既有 Mediabunny `Input` 打开受管源（`resolveMediaUrlWithRetry` + `credentialsForDelivery` + `timelineMediaSourceOf`），取 `getPrimaryVideoTrack()` 并检查 `canRead()`/`canDecode()`，用 `CanvasSink.canvasesAtTimestamps` 按升序时间一次迭代解码；不创建每片段/每块的 `<video>`，不请求 `/api/files/video-previews`（代理 / 雪碧图产物端点）。采样 tick 去重后必须升序，以命中单解码器/GOP 优化路径；不得用未排序时间，相同 tick 只请求一次。
 2. 解码尺寸：`decodeHeight = max(1, round(64 × clamp(devicePixelRatio, 1, 2)))`；`decodeWidth = max(1, round(displayTileWidth × (64 / tileHeight) × 同一 DPR))`——宽度按解码高与显示高的比例同步放大，使解码画布宽高比与显示块宽高比只相差 `decodeWidth`/`decodeHeight` 的整数取整误差。有效 DPR 定义为 `clamp(devicePixelRatio, 1, 2)`（非有限值按 1）；排块、组件订阅代次键与缓存键必须统一使用该有效值，不得直接使用原始 `devicePixelRatio` 形成代次键，原始值在钳制范围内变化不构成新代次。`CanvasSink` 同时给出 width/height 时必须显式 `fit: "cover"`（否则构造抛错），非拉伸块在解码与 CSS 两端只允许该取整误差内的裁切、不产生可见裁切，拉伸块只在解码处产生一次有效裁切，CSS `object-cover` 不构成第二次有效裁切。推荐 `poolSize: 0`（每次产出新 canvas）；若使用 `poolSize > 0`，池是长度 `poolSize` 的环形缓冲，一块 canvas 在再产出 `poolSize` 次后被复用，因此禁止在任何 await 期间持有或读取池化 canvas：必须在同一迭代内先同步 `drawImage` 到自有 canvas，再对副本异步编码，且编码完成前不得推进迭代器；`createImageBitmap` 是异步 API，不能用作同步复制。canvas 为 `HTMLCanvasElement` 时用 `toBlob("image/jpeg", 0.72)`，为 `OffscreenCanvas` 时用 `convertToBlob`，再生成 blob URL；同一源、采样时间与解码尺寸只解码一次。
 3. 可见性：以时间线可视区（横向泳道或最近滚动容器）为 `IntersectionObserver` root，`rootMargin: 256px`；与可视区相交（含外扩）的片段称为**相交片段**：只有观察器明确给出相交的片段才渲染并引用 tile、入队解码；没有观察器回调时相交状态为 unknown，不采用隐式可见并订阅。片段离开相交范围时卸载 tile `<img>`、释放缓存引用，缺失槽位显示 10.15.12 的逐块封面回退，缓存条目按 LRU 可被驱逐；重新进入时先查缓存，缺失再解码。播放中、页面隐藏时不启动新任务，相交片段的已有块保留；导出期间按 10.15.5.4 由运行时冻结新任务，片段层按 `suspended` 停止观察、复位相交状态并退订，但保留已有 `<img>` 且**保持 tile 可见**，不得用 `invisible` 隐藏胶片层而露出逐块封面回退；运行时同时保留缓存 blob URL、在途任务与会话 `Input`，不清缓存、不 revoke URL；恢复后等观察器给出新的相交回调，重新订阅并显示仍有效的 tile 缓存块，按当前相交范围继续。缩放/DPR 等计划变化按 10.15.13 的代次规则处理：仅 `clipWidth` 变化且解码尺寸不变时保持已有块挂载，新增槽位按 10.15.12 回退，防抖后的解码计划到达后原位替换，不重挂整层；裁剪切点、有效 DPR 或密度下限导致解码尺寸变化时先卸载旧代块、缺失槽位按 10.15.12 回退，再按新几何解码，不保留跨代引用。不得让全部已挂载片段长期持有 tile 引用，否则缓存会被不相交片段钉死。
 4. 并发与取消：全局同时只运行 1 个解码任务；每个源在本次编辑器挂载内对应一个解码会话（`SourceSession`），会话持有该源的 `Input`、视频轨、显示尺寸/首帧元数据与单源累计预算。订阅只向会话登记缓存键需求，不独占解码任务或 `Input`。片段离开相交范围时释放该片段对各缓存键的等待引用：未开始的键立即退出计划；正在解码的键若仍有其他等待者，允许当前块完成、写入缓存并只通知仍等待的订阅者；若等待者已归零，当前块可完成但结果丢弃、不写入缓存、不通知；会话内没有任何带等待者的键且没有待打开/待计划的订阅时才调用 `Input.dispose()` 中止在途读取/解码并释放并发槽（Mediabunny 没有公开的 sink dispose 或调用方 AbortSignal；`dispose()` 是唯一取消原语）。等待者归零的结算延后一个微任务，以吸收 StrictMode/同一提交内的退订重订；运行中但等待者归零的请求在结算前保持为规范在途项，新订阅必须加入同一请求，不得按同一缓存键另起解码。片段计划变化、编辑器关闭或引擎卸载时同样先释放该片段的引用；编辑器关闭、源超时或不可恢复失败按会话级 `Input.dispose()`，先 dispose 再非阻塞结束迭代器。导出冻结不属于取消：不 dispose `Input`、不清请求或等待者、不 revoke URL，解冻后由同一会话继续。故意取消导致的 `InputDisposedError` 只在取消路径吞掉，晚到结果按请求身份与会话 epoch 复核后丢弃并 `revokeObjectURL`，临时位图/迭代器显式释放；主动取消不写负缓存、不标记源不可用。
@@ -1147,7 +1147,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 10. 技术影响中「不引入 `use-video-proxy`/`use-frame-sprite` 的预览生成路径；v1 不因时间线触发新的 ffmpeg 重型池任务」继续有效；胶片只增加客户端 Mediabunny 解码。验收第 13 条「不请求 `/api/files/video-proxy` 或 `/api/files/frame-sprite`」继续有效，并覆盖胶片；验收第 24 条「第 1–16 条全部保持通过」按此口径继续有效。
 11. 6.2 的导出码率档位随预设扩展：`timelineExportBitrate` 改为按预设/尺寸显式映射——16:9 720p（1280×720）2.5 Mbps，其余 8 个 1080 档预设（含 1920×804 的 2.39:1）3.5 Mbps（已被 10.17 取代：码率按导出分辨率档位映射，不再按预设尺寸）；同步 `export/plan.ts`、`export-plan.test.ts` 与 6.2 的档位描述；基础验收第 9 条的「1080p/720p 导出」按当时的 9 个预设解释（随后由 10.17 改为 8 个预设），至少覆盖 16:9 1080p、720p 与一个竖向/宽银幕预设。导出能力检查按实际 `width/height` 与文档 `fps` 执行（`specs/canvas/timeline/canvas-timeline-frame-rate.md` 规则 7.3），尺寸/像素预检仍按 6.1、6.2 的 ≤1080p 口径。
 12. 5.1 的「按合成宽高比显示、`contain` 到透明层、最终黑底」、5.3 的媒体元素与图片解码预算、10.5.3 的固定黑色舞台/白字信息条/控件位置继续有效；就舞台与预览控件而言，10.15 只改画框 CSS 尺寸与 backing 分辨率（以及 10.15.4.1.5 的图片档位），不改舞台颜色、信息条或新增预览控件。
-13. 8.5 与台账规则 1 不变：胶片与预览 backing 不产生 `_sprite`/`_proxy` 派生产物、不新增持久化 key 或文件引用字段；导出按 6.4 在初始化后固定输出画布尺寸，不受预览 backing、面板尺寸或 DPR 影响。
+13. 8.5 与台账规则 1 不变：胶片与预览 backing 不产生 `_renditions` 媒体产物、不新增持久化 key 或文件引用字段；导出按 6.4 在初始化后固定输出画布尺寸，不受预览 backing、面板尺寸或 DPR 影响。
 
 ##### 10.15.7 异常与边界
 
@@ -1187,7 +1187,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 53. 预览区内容盒为 2160×959（测试夹具；窗口尺寸另记）时，16:9 画框约 1705×959、9:16 约 540×959（±2px，padding 0）；4:3/3:2/2.39:1 画框宽高比误差 ≤1%；Fit 默认视图下画布 CSS 盒等于 `previewFrameRect` 的 contain 矩形（±1px），缩放/平移后按 `previewFrameRect × zoom` 与平移计算并受舞台裁剪（`specs/canvas/timeline/canvas-timeline-preview-editing.md` §7.2–§7.4）；最终 backing/CSS 比值为 `scale`（取整误差内），无 `max-h-full`/`max-w-full`/`object-contain` 布局缩放（120ms 防抖窗口内保留的上一帧拉伸除外）；不再固定 960×540；DPR 2 下 backing 提升且取整后 ≤2560 长边/4,000,000 像素；0 尺寸不产生 NaN/异常。
 54. 预设包含新增的 4:3/3:4/3:2/2:3/2.39:1；9:16 源作为首个视觉片段加入空 16:9 默认时间线后自动切为 9:16（同一历史步骤，一次撤销同时移除片段并恢复画幅）；批量上传多个视觉片段不自动匹配；已有视觉片段或非默认画幅不自动改；比例并列按像素面积/声明顺序确定性选择；v5 文档可读，v4 及更早按 v5 规则拒绝，非法尺寸仍拒绝；导出码率 1280×720→2.5 Mbps、1920×804 等 1080 档→3.5 Mbps；TimelineSource/draft/保存/剪贴板包含视频源 `width/height`（显示宽高持久化）。
 55. 预览区尺寸/预设/DPR 变化时保留上一帧（10.14.2），无黑帧；面板宽度调整、窗口缩放不卸载画布或 `TimelineTracks`、不中断播放；0 尺寸不产生 NaN/异常；画框/backing 变化后图片显示矩形与 `?w=` 采样档位（含片段 `transform` 缩放因子）按新尺寸重算，`pinned` 集合被替换、缓存仍 ≤4 张/≤256 MB，暂停态完成一次重绘且无黑帧；画幅切换（含自动匹配）清空图片预览缓存，清空后同一实例仍能继续加载。
-56. 不新增 `/api/files/frame-sprite`/`video-proxy` 请求、服务端路由、任务、迁移或依赖；胶片解码并发 1、只有相交片段才解码；10 秒播放窗口内胶片/预览范围无 >200 ms 长任务（>50 ms 次数记录在案）。
+56. 不新增 `/api/files/video-previews` 请求、服务端路由、任务、迁移或依赖；胶片解码并发 1、只有相交片段才解码；10 秒播放窗口内胶片/预览范围无 >200 ms 长任务（>50 ms 次数记录在案）。
 57. 类型检查、lint、web 相关测试串行通过（Vitest 单 worker）；真实浏览器走查覆盖 10.15.8.4 的矩阵（含缩放滑块 20–200 px/s 全程拖动无灰带/整层闪动），并记录 180 秒片段、DPR 2、CORS 源、明暗主题下胶片与逐块回退块无 60% 暗化及关闭释放结果。
 58. 图片片段块显示同一张既有海报缩略图按块几何重复平铺：每块 `src` 相同、块高 62px、`tileWidth = 62 × 源宽高比`、`displayTileWidth = max(tileWidth, clipWidth/63)`、块数 ≤63、末块不缩窄；不发起新的 `?w=`/sharp 请求，不创建 Mediabunny、解码任务或缓存；左右裁剪（只改 `out`）、分割与缩放后按新宽度重排且块内容不变；片段宽 < 1px 或源宽高非法时只显示海报；条为装饰层、`aria-hidden`、满亮度，不遮挡角标/名称/把手；动态图条与海报同源，播放/导出仍按首帧静态。
 59. 视频片段缺块回退按 10.15.12 执行：未就绪、单块失败、离屏、裁剪预览向外延长、提交后重订/补解、缩放/DPR 换代与超出末块的槽位，均按块几何显示回退块，不是单张海报拉伸；回退来源优先同一条胶片当前解码计划中最近已解码块的 URL，只有没有已解码块时才使用片段海报 URL，两者都不可用时该槽位不渲染；回退块与胶片 tile 同 `left/width`，块数 ≤63，块宽大于源宽时按 `object-cover` 居中裁切而非横向拉伸（元数据未知时按海报宽高比生成临时逐块计划）；回退块仅在缺失槽位渲染，只复用最近块/海报来源的 URL，不新增 `?w=`/sharp/ffmpeg/Mediabunny 请求或胶片解码任务；真实 tile 就绪后原位替换同槽位回退块，无叠加、无布局位移；缩放拖动中新增槽位由实时显示计划立即排块并以最近块/海报覆盖，不出现无 tile 灰带；宽度变化且解码尺寸不变时不重挂整层、已有 `<img>` 与 URL 保留，密度下限/DPR/裁剪切点变化仍按新代次处理；图片片段仍按 10.15.3.5 的重复海报条，不切换为视频回退；回退块满亮度、不得模糊/灰度/半透明、`aria-hidden`、`pointer-events-none`，不遮挡角标/名称/裁剪把手/选中边框/播放头/浮层；视频海报解析失败按 5.10 处理，不回退原视频；仍有最近已解码块时海报失败不隐藏该来源的回退块。
@@ -1926,7 +1926,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
   - 指针会话：`startWindowPointerSession`；
   - 状态/撤销：`canvas-document-store`、`withHistoryBatch`；
   - 视频海报：既有 `?w=480` 渲染期派生。
-- **不引入** `use-video-proxy`/`use-frame-sprite` 的预览生成路径；v1 不因时间线触发新的 ffmpeg 重型池任务。现有上传完整性体检不属于时间线新增行为。
+- **不引入**代理 / 雪碧图预览生成路径（现统一为 `useVideoPreviews`，服务端由独立媒体 worker 生成）；v1 不因时间线触发新的 ffmpeg 重型池任务。现有上传完整性体检不属于时间线新增行为。
 - 依赖：新增 `@mediabunny/aac-encoder`（npm 最新 1.66.0，peer `mediabunny ^1.0.0`；当前安装 Mediabunny 1.61.4，兼容范围成立，实施前锁定与 1.61.4 兼容的具体版本并核验许可证），在导出模块用 `registerEncoder` 注册，并以注册后的 `canEncodeAudio("aac", { sampleRate: 48000, numberOfChannels: 2 })` 作为唯一能力判定；若目标浏览器矩阵确认原生 AAC 可用，可在用户确认后移除该依赖。
 - AAC 注册的跨模块影响：`registerEncoder` 是进程级全局能力且无注销 API；导出模块在首次加载时注册（建议动态导入；若静态引入则时点提前），此后 `editing/client-media/client-video.ts` 的 `canEncodeAudio("aac")` 也会变为可用，原先回退服务端的非 AAC 音轨转编/音频截取会改走客户端。实施时必须回归既有单节点媒体编辑用例（片段截取、音频截取、分离音轨等），并在测试与 Spec 中记录该行为变化；若不接受，需另行评估不注册全局编码器的独立封装方案（当前 Mediabunny 未提供）。
 - 浏览器：目标桌面 Chrome/Edge（WebCodecs、MediaElementAudioSourceNode、OffscreenCanvas）。Firefox/Safari 未验证；不支持时预览可降级、导出禁用。
@@ -1967,7 +1967,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 - `specs/storage/storage-signed-direct-delivery.md`：时间线源与导出下载复用 `web/src/lib/file-access/`，不持久化签名 URL；媒体元素统一 `crossOrigin`。10.15 的胶片解码同样经 `resolveMediaUrlWithRetry` + `credentialsForDelivery` 读取，blob URL 仅会话内使用，不写入文档/剪贴板/存储。
 - `specs/storage/storage-s3-backend.md`：CORS 必须允许时间线媒体元素与图片的 Origin/ACAO；否则预览音频静音，图片绘制会污染 canvas 并导致导出失败。
 - `specs/canvas/canvas-media-resolution-lod.md`：视频/图片卡片海报与 Explorer 缩略的 `?w=` 仅渲染期派生，节点只存原始 key；不改变 LOD 规则。10.15 的视频胶片在客户端解码，不经过 `?w=`/服务端派生；预览画框放大只改变 backing 与图片显示档位，不改变 LOD 的派生与缓存规则。
-- `specs/storage/derived-deletion-linkage.md`：导出产物是普通派生文件，不新增 `_cache/_posters/_sprite/_proxy` 命名空间。10.15 的胶片与预览 backing 不落文件、不产生派生产物，也不新增命名空间或删除联动。
+- `specs/storage/derived-deletion-linkage.md`：导出产物是普通派生文件，不新增 `_cache/_posters/_renditions` 命名空间。10.15 的胶片与预览 backing 不落文件、不产生派生产物，也不新增命名空间或删除联动。
 - `specs/media/media-processing-concurrency.md`：v1 不因时间线请求视频代理/雪碧图/服务端媒体渲染；图片 `?w=` 属于既有 sharp 缩放缓存，现有上传完整性体检与重型池行为不变。若未来做服务端/异步渲染，将重新触发其异步媒体任务与数据库表决策。10.15 的胶片是客户端 `CanvasSink` 解码，不新增服务端媒体任务；预览 backing 提升只增加客户端绘制与既有 `?w=` 图片档位请求。其决策 15「预览产物（雪碧图/代理/母版）维持服务端」继续适用于预览产物；轨道胶片不是预览产物，也不是其已放弃的「隐藏 `<video>` 逐点 seek」方案（本节用解封装/解码 API，不建 `<video>`）。
 - `specs/storage/storage-user-quota.md`：导出产物计入配额；视频/音频/图片素材沿用既有配额口径。
 - `specs/canvas/canvas-clipboard.md`：时间线载荷沿用画布剪贴板版本/校验框架，新增视频/音频/图片源与图片片段的嵌套校验及内部回退测试。
@@ -2030,7 +2030,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 10. 仅音频时间线导出禁用；空时间线导出禁用；纯图片时间线可导出（静音 AAC 轨）；导出取消、标签页关闭、上传失败均不产生半成品节点，取消时释放迭代器/`Input`/`Output` 并 `close()` 晚到 `ImageBitmap`；AAC/H.264 不可用环境导出禁用并说明。
 11. 普通素材上传仍按运行时 `upload.max_file_mb` 限额；时间线导出产物走 derived 授权，不以该限额预检、不在渲染后按固定体积丢弃；授权失败、配额不足或上传中断时中止并提示具体原因，不整段渲染后才失败。
 12. 时间线素材箱源被台账计数：保存后 `file_refs` 包含各 `sources[].src`（视频/音频/图片），仅含图片素材且无 `directorState` 的时间线同样计数；GC 不回收被引用源；移出素材箱/删除节点后引用释放；导出产物计入配额；素材与整文档体积不再设 50 条/32 KB 上限（10.28），按 10.28 的保存链路验收检查大数据量行为。
-13. 编辑器关闭后画布媒体元素数量回到静态态；无每个片段常驻的 `<video>`/wavesurfer 实例；图片解码缓存 ≤4 张、总字节 ≤256 MB 且不常驻原图；时间线预览不请求 `/api/files/video-proxy` 或 `/api/files/frame-sprite`；性能走查记录 PerformanceObserver 长任务（10 秒播放窗口内无 >200 ms 任务；>50 ms 次数记录在案）。
+13. 编辑器关闭后画布媒体元素数量回到静态态；无每个片段常驻的 `<video>`/wavesurfer 实例；图片解码缓存 ≤4 张、总字节 ≤256 MB 且不常驻原图；时间线预览不请求 `/api/files/video-previews`；性能走查记录 PerformanceObserver 长任务（10 秒播放窗口内无 >200 ms 任务；>50 ms 次数记录在案）。
 14. 未保存草稿触发浏览器离开确认；保存/放弃/关闭后清除标志；不新增第二个 `beforeunload` 监听。
 15. 类型检查、lint、web 相关测试、`canvas-hashes` 测试通过（串行执行，web Vitest 单 worker）；真实浏览器走查覆盖 Chrome/Edge 与至少一个不支持环境（模拟禁用 H.264/AAC 编码），并回归 AAC 扩展注册后既有单节点媒体编辑行为。
 16. 无服务端路由、数据库 schema、迁移、媒体池或上传限额变更；服务端仅 `canvas-hashes` 台账提取改动。

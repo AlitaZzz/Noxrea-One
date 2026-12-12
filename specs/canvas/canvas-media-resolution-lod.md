@@ -223,7 +223,7 @@
   - 使用共享 `RESIZE_CACHE_VERSION = 2`，`cacheKeyOf` 生成 `_cache/v2/<tier>/<stem>.webp`。
   - `DERIVED_KEY_PATTERNS` 的 `_cache` 正则只匹配当前版本 `_cache/v2/...`（由共享常量生成，不写死多个版本）；旧的无版本 `_cache/<tier>/...` 不再进入解析分支。版本升级时正则随共享常量改为新版本号。
   - `derivedCandidatesOf` 只展开 `_cache/v2/<tier>` 前缀；不再生成 v1 候选。
-- 新增一次性迁移 `server/services/storage/cache-migration.ts`（或同级模块）：`purgeLegacyResizeCache()` 通过存储后端列出 `_cache/` 下的无版本档位前缀，只删除旧 v1 的 8 个档位目录，幂等、后端无关、可重试；不触碰 `_cache/v2`、`_posters`、`_sprite`、`_proxy`、`_tmp` 与源文件。迁移使用独立的 `LEGACY_RESIZE_WIDTH_TIERS`（旧 8 档），不得复用当前 12 档表，避免误删/漏删。
+- 新增一次性迁移 `server/services/storage/cache-migration.ts`（或同级模块）：`purgeLegacyResizeCache()` 通过存储后端列出 `_cache/` 下的无版本档位前缀，只删除旧 v1 的 8 个档位目录，幂等、后端无关、可重试；不触碰 `_cache/v2`、`_posters`、`_renditions`、`_sprite`、`_proxy`、`_tmp` 与源文件。迁移使用独立的 `LEGACY_RESIZE_WIDTH_TIERS`（旧 8 档），不得复用当前 12 档表，避免误删/漏删。
 - `resize-cache.ts`：
   - `normalizeResizeWidth` 改为共享实现；最大档位 2560。
   - `produceImageWebP` 加 `.autoOrient()`；新增 `isAnimatedPng(path, signal)`（读 PNG chunk 头，首个 `IDAT` 前找 `acTL`），为真时抛内部哨兵，`getResizedWebP` 返回 `null`，路由回退原图；哨兵必须穿透 `ensureArtifact` 保持可识别（直接 rethrow 或 `cause` 链），在泛化失败处理前捕获，不写缓存、不记 `resize_failed`（可记 debug `apng_original`）。
@@ -308,7 +308,7 @@ LOD 上线后，低缩放全节点可见时的拖动仍在两处产生与图片�
 ## 部署与迁移（无向后兼容）
 
 1. **发布顺序：服务端先升级。** 客户端 URL 只带 `w`，不含版本段，因此不存在「新前端 URL 命中旧服务端 v1 字节」的错配：`signed` 形态的最终地址由服务端按对象 key 签发，旧服务端只会签出 v1 对象；`stream` 形态下旧服务端写 v1、新服务端写 v2，浏览器按 URL 缓存（URL 不变）可能短期持有旧字节——由 `storage-signed-direct-delivery.md` 规则 6.5 的已知边界接受。部署上服务端先全量升级，使新请求全部落到 v2 派生；不需要 URL 兼容层，但新档位依赖服务端先支持。
-2. **一次性清理旧缓存。** 服务端全量升级到 v2 后，执行一次迁移：删除 `_cache/` 下旧的无版本档位目录 `_cache/{64,112,200,300,320,400,480,1280}/`（仅这些历史档位前缀；不得触碰 `_cache/v2/`、`_posters/`、`_sprite/`、`_proxy/`、`_tmp/` 与源文件）。迁移必须：
+2. **一次性清理旧缓存。** 服务端全量升级到 v2 后，执行一次迁移：删除 `_cache/` 下旧的无版本档位目录 `_cache/{64,112,200,300,320,400,480,1280}/`（仅这些历史档位前缀；不得触碰 `_cache/v2/`、`_posters/`、`_renditions/`、`_sprite/`、`_proxy/`、`_tmp/` 与源文件）。迁移必须：
    - 后端无关（本地存储与 S3 都通过存储后端 list/delete 实现）；
    - 幂等（重复执行无副作用），多实例只执行一次或并发安全；
    - 失败可重试并记录日志；未清理的旧文件不可达，只占存储，不影响正确性。

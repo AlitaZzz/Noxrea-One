@@ -1,7 +1,9 @@
 /**
  * 派生按龄清扫直测（specs/storage/derived-deletion-linkage.md 规则 4）：
- * 四根统一 TTL、gc_dry_run 只报不删、判龄口径（lastModifiedMs 缺失视为未到期）、
- * 失败隔离（单条删除失败留痕续行、根枚举失败不中断其余根后聚合上抛）。
+ * `_cache` / `_posters` 两套 TTL 派生统一清扫、gc_dry_run 只报不删、
+ * 判龄口径（lastModifiedMs 缺失视为未到期）、失败隔离
+ * （单条删除失败留痕续行、根枚举失败不中断其余根后聚合上抛）。
+ * `_renditions` 由 media_renditions 登记编排，旧 `_sprite` / `_proxy` 由一次性脚本清理，均不在此清扫。
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
@@ -34,10 +36,10 @@ beforeEach(() => {
 });
 
 describe("sweepStaleDerivedObjects", () => {
-  it("四根逐一枚举（根清单同源 DERIVED_ROOT_PREFIXES），超龄条目回收", async () => {
+  it("逐根枚举（根清单同源 DERIVED_ROOT_PREFIXES），超龄条目回收", async () => {
     mocks.list.mockImplementation(async (prefix: string) => {
       if (prefix === "_cache/") return [{ key: "_cache/v2/64/3/ab/h.webp", size: 1, lastModifiedMs: oldMs() }];
-      if (prefix === "_sprite/") return [{ key: "_sprite/3/ab/h_c20v2.webp", size: 1, lastModifiedMs: oldMs() }];
+      if (prefix === "_posters/") return [{ key: "_posters/v1/3/ab/h.webp", size: 1, lastModifiedMs: oldMs() }];
       return [];
     });
 
@@ -45,8 +47,10 @@ describe("sweepStaleDerivedObjects", () => {
 
     expect(mocks.list).toHaveBeenCalledWith("_cache/");
     expect(mocks.list).toHaveBeenCalledWith("_posters/");
-    expect(mocks.list).toHaveBeenCalledWith("_sprite/");
-    expect(mocks.list).toHaveBeenCalledWith("_proxy/");
+    // 旧根与 _renditions 不参与按龄清扫
+    expect(mocks.list).not.toHaveBeenCalledWith("_sprite/");
+    expect(mocks.list).not.toHaveBeenCalledWith("_proxy/");
+    expect(mocks.list).not.toHaveBeenCalledWith("_renditions/");
     expect(mocks.del).toHaveBeenCalledTimes(2);
   });
 
@@ -105,13 +109,14 @@ describe("sweepStaleDerivedObjects", () => {
     });
 
     // 单条失败留痕续行（boom 仍被尝试、失败留痕；仅 "ok" 回收成功）；_posters 枚举失败
-    // 不中断后续根，全部根尝试后整阶段上抛，由 GC 记录为阶段失败
+    // 不中断其余根，全部根尝试后整阶段上抛，由 GC 记录为阶段失败
     await expect(sweepStaleDerivedObjects()).rejects.toThrow("list failed");
     expect(mocks.del).toHaveBeenCalledTimes(2);
     expect(mocks.del).toHaveBeenCalledWith("boom");
     expect(mocks.del).toHaveBeenCalledWith("ok");
-    expect(mocks.list).toHaveBeenCalledWith("_sprite/");
-    expect(mocks.list).toHaveBeenCalledWith("_proxy/");
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.list).toHaveBeenCalledWith("_cache/");
+    expect(mocks.list).toHaveBeenCalledWith("_posters/");
   });
 
   it("枚举失败上抛（阶段失败可见：derivedSweepError / CLI 退出码）", async () => {

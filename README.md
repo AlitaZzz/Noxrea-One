@@ -310,7 +310,7 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 | 能力 | OSS / COS 原生形态 | 本项目的行为 |
 | --- | --- | --- |
 | 原生 ACL 语义 | 桶/对象级 ACL、`x-oss-acl` 等 | 不使用；访问控制只靠桶策略与凭据（与 AWS/R2 同一口径） |
-| 图片处理 / 媒体处理 | OSS `x-oss-process`、COS 数据万象（`imageMogr2` 等） | 不使用；缩放、抽帧、雪碧图全部由应用侧（sharp / ffmpeg）产出并落 `_cache`/`_posters`/`_sprite`/`_proxy` |
+| 图片处理 / 媒体处理 | OSS `x-oss-process`、COS 数据万象（`imageMogr2` 等） | 不使用；缩放、抽帧、雪碧图全部由应用侧（sharp / ffmpeg）产出并落 `_cache`/`_posters`/`_renditions` |
 | 样式 / 图片样式名 | OSS 图片样式、COS 样式 | 不使用 |
 | 存储类型与归档 | OSS 归档/冷归档/低频，COS 归档/深度归档 | 不使用；对象必须可即时 GET（读取路径不做解冻等待） |
 | Bucket 版本控制 | OSS/COS 版本控制 | 不使用；删除语义按「删当前版本即删」设计（派生删除联动、GC、迁移都按此假设） |
@@ -340,18 +340,20 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
    - `ExposeHeaders`：`Content-Length`、`Content-Range`、`Content-Type`（浏览器侧不消费 ETag：客户端哈希本地计算，复验以服务端重算为准）；
    - `MaxAgeSeconds`：86400。
    - 配置入口：MinIO 用 `mc cors set` / 控制台，R2 与各云 S3 网关用各自仪表盘 / API。
-2. **lifecycle 规则（可选）**：可按前缀自动过期替代 `_sprite` / `_proxy` 的代码内 30 天 TTL 清扫；**禁止**对主对象前缀配置 lifecycle（主对象删除只能由引用计数 GC 驱动）。
+2. **lifecycle 规则（可选）**：可按前缀自动过期替代 `_cache` / `_posters` 的代码内 30 天 TTL 清扫；**禁止**对主对象前缀与 `_renditions/` 配置 lifecycle（主对象删除只能由引用计数 GC 驱动，媒体在册产物不得按龄消失）。
 3. **服务端加密**：bucket 不得启用 SSE-KMS / SSE-C（MinIO/R2 默认关闭）；启用会使 ETag≠MD5，迁移校验自动降级为 size 比对 + 重读哈希并告警（直传复验以服务端重算 SHA256 为准，不受影响）。
 
 ### 对账与维护
 
-低频维护命令：`npm run storage:provider-check` 验证对象存储提供方连通性、写读一致性与 `response-*`/CORS 能力（只写 `_probe/` 并删除）；`npm run storage:audit` 对 bucket 与 `file_objects` 全量对账（孤儿 / 缺失 / 超龄 staging / 未知对象清单，只读不修改，发现异常退出码 1）；`npm run storage:gc` 手动触发一轮 GC（与进程内定时任务共用同一周期实现，受 `storage.gc_dry_run` 护栏约束）。
+低频维护命令：`npm run storage:provider-check` 验证对象存储提供方连通性、写读一致性与 `response-*`/CORS 能力（只写 `_probe/` 并删除）；`npm run storage:audit` 对 bucket 与 `file_objects` / `media_renditions` 全量对账（孤儿 / 缺失 / 超龄 staging / 旧产物根 / 未知对象清单，只读不修改，发现异常退出码 1）；`npm run storage:gc` 手动触发一轮 GC（与进程内定时任务共用同一周期实现，受 `storage.gc_dry_run` 护栏约束）。
 
-`npm run storage:purge-legacy-cache` 是一次性迁移，不是日常维护：删除 `_cache/` 下旧的无版本档位目录（v1 的 8 档），只用于 [`specs/canvas/canvas-media-resolution-lod.md`](specs/canvas/canvas-media-resolution-lod.md) 的 `_cache v2` 升级。**破坏性操作**，执行前需确认服务端已全量升级到 v2；幂等可重试，不触碰 `_cache/v2/`、`_posters/`、`_sprite/`、`_proxy/`、`_tmp/` 与源文件。任一枚举失败或存在删除失败的键时退出码 1，可重试。
+`npm run storage:purge-legacy-cache` 是一次性迁移，不是日常维护：删除 `_cache/` 下旧的无版本档位目录（v1 的 8 档），只用于 [`specs/canvas/canvas-media-resolution-lod.md`](specs/canvas/canvas-media-resolution-lod.md) 的 `_cache v2` 升级。**破坏性操作**，执行前需确认服务端已全量升级到 v2；幂等可重试，不触碰 `_cache/v2/`、`_posters/`、`_renditions/`、`_sprite/`、`_proxy/`、`_tmp/` 与源文件。任一枚举失败或存在删除失败的键时退出码 1，可重试。
+
+`npm run storage:purge-legacy-renditions` 是一次性清理，不是日常维护：删除已退场的旧媒体产物根 `_sprite/`、`_proxy/`（迁移到 `_renditions` 登记管线后不再被读取）。**破坏性操作**，执行前需确认所有服务端实例与前端已升级；幂等可重试，不触碰 `_renditions/`、`_cache/`、`_posters/`、`_tmp/` 与源文件。
 
 ### 数据迁移（local ↔ s3）
 
-`npm run storage:migrate` 双向全量搬迁 + 校验：内容对象以 ETag==本地 MD5 为主校验（ETag 形态不符时自动降级为重读哈希比对并告警）、派生产物按字节数核对（可再生，失败跳过记清单）、支持 dry-run 盘点与断点续跑、**不删除任何一侧数据**。使用场景：存量 local 数据上 S3，或 S3 异常时反向补迁回滚（流程见 [`specs/storage/storage-s3-backend.md`](specs/storage/storage-s3-backend.md)「切换与回滚流程」）。
+`npm run storage:migrate` 双向全量搬迁 + 校验：内容对象以 ETag==本地 MD5 为主校验（ETag 形态不符时自动降级为重读哈希比对并告警）、`_cache`/`_posters`/`_renditions` 产物按字节数核对（`_cache`/`_posters` 可再生，失败跳过记清单；`_renditions` 漏搬由迁移后审计对账）、支持 dry-run 盘点与断点续跑、**不删除任何一侧数据**。使用场景：存量 local 数据上 S3，或 S3 异常时反向补迁回滚（流程见 [`specs/storage/storage-s3-backend.md`](specs/storage/storage-s3-backend.md)「切换与回滚流程」）。
 
 ### 生产切换核对单（specs/storage/storage-s3-production-cutover.md）
 
@@ -405,7 +407,7 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 - `model-config`、`models`、`model-params`：供应商、模型、能力与参数配置
 - `generate`：生成任务创建、状态查询、取消与 SSE 订阅
 - `agent`：Agent 会话、消息、技能与工具结果
-- `capture-frame`、`detach-audio`、`video-proxy`、`frame-sprite`：媒体处理能力
+- `capture-frame`、`detach-audio`、`video-previews`：媒体处理与预览产物能力
 
 接口需要 JWT 认证；注册开放策略由系统设置 `auth.registration_enabled` 控制。files 读取额外接受短期签名 URL 凭据，供上游 AI 等免会话消费方使用。
 

@@ -13,5 +13,6 @@ export type {
   TimelinePlayableSource,
   TimelineSourceDescriptor,
   TimelineSourceProvider,
+  TimelineSourceRangeProfile,
 } from "./types";
 export { SourceError } from "./types";

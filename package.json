@@ -34,6 +34,7 @@
     "storage:gc": "tsx --env-file=.env scripts/storage/gc.mts",
     "storage:migrate": "tsx --env-file=.env scripts/storage/migrate.mts",
     "storage:purge-legacy-cache": "tsx --env-file=.env scripts/storage/purge-legacy-cache.mts",
+    "storage:purge-legacy-renditions": "tsx --env-file=.env scripts/storage/purge-legacy-renditions.mts",
     "storage:provider-check": "tsx --env-file=.env scripts/storage/provider-check.mts",
     "postinstall": "prisma generate"
   },

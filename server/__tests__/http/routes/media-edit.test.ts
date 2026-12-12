@@ -49,11 +49,7 @@ vi.mock("@server/core/ratelimit", async () => {
   };
 });
 
-import {
-  createMediaEditRoute,
-  type MediaEditContext,
-  type MediaEditRouteOptions,
-} from "@server/http/routes/media-edit";
+import { createMediaEditRoute, type MediaEditContext } from "@server/http/routes/media-edit";
 import { TimeoutError } from "@server/core/abort";
 import { SETTING_DEFS } from "@server/core/settings/registry";
 import { initStorageBackend } from "@server/services/storage/service";
@@ -71,13 +67,11 @@ const contentKey = (userId: number, hash = HASH) => `${userId}/${hash.slice(0, 2
 const schema = z.object({ video_key: z.string().min(1) });
 
 type Ctx = MediaEditContext<{ video_key: string }>;
-type TestPrecheck = NonNullable<MediaEditRouteOptions<{ video_key: string }>["precheck"]>;
 
 function buildApp(
   run: (ctx: Ctx) => Promise<Response>,
   mapError?: (err: unknown) => Response | undefined,
   options: { persistsFileObject?: boolean } = {},
-  precheck?: TestPrecheck,
 ) {
   const app = new Hono();
   app.post(
@@ -89,7 +83,6 @@ function buildApp(
       failureCode: "clip.extract_failed",
       ...(mapError ? { mapError } : {}),
       ...options,
-      ...(precheck ? { precheck } : {}),
       run,
     }),
   );
@@ -207,47 +200,6 @@ describe("createMediaEditRoute 前置链路", () => {
 
     expect((await post(buildApp(run), { video_key: contentKey(USER_ID) })).status).toBe(200);
     await expect(fs.access(path.join(root, "_tmp"))).rejects.toMatchObject({ code: "ENOENT" });
-  });
-});
-
-describe("createMediaEditRoute 租约前产物预检查", () => {
-  const PRECHECK_USER = 7;
-
-  beforeEach(async () => {
-    mocks.authenticate.mockResolvedValue({ user: { id: PRECHECK_USER } });
-    await writeSource(PRECHECK_USER);
-  });
-
-  it("预检查命中时在源租约前直接响应，run 不执行", async () => {
-    const precheck = vi.fn(async ({ c, sourceKey }: Parameters<TestPrecheck>[0]) =>
-      c.json({ sourceKey, early: true }),
-    );
-    const run = vi.fn(async ({ c }: Ctx) => c.json({ ran: true }));
-    const app = buildApp(run, undefined, {}, precheck);
-
-    const res = await post(app, { video_key: contentKey(PRECHECK_USER) });
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ sourceKey: contentKey(PRECHECK_USER), early: true });
-    expect(precheck).toHaveBeenCalledWith(expect.objectContaining({
-      sourceKey: contentKey(PRECHECK_USER),
-    }));
-    expect(run).not.toHaveBeenCalled();
-  });
-
-  it("预检查未命中时继续租约并执行 run", async () => {
-    const precheck = vi.fn(async () => null);
-    const run = vi.fn(async ({ c, sourceInput }: Ctx) => c.json({ sourceInput }));
-    const app = buildApp(run, undefined, {}, precheck);
-
-    const res = await post(app, { video_key: contentKey(PRECHECK_USER) });
-
-    expect(res.status).toBe(200);
-    expect(precheck).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(((await res.json()) as { sourceInput: string }).sourceInput).toBe(
-      path.resolve(root, contentKey(PRECHECK_USER)),
-    );
   });
 });
 

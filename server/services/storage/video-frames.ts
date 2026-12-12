@@ -15,6 +15,8 @@ import { runFfmpegHeavy, runFfmpegLight, runFfprobe, scanFfprobe, type FfprobeSc
 
 /** ffmpeg 抽帧超时：子进程若挂起会持续持有视频文件句柄，必须兜底杀掉 */
 const FFMPEG_TIMEOUT_MS = 30_000;
+/** 末帧回退的全量包索引只读包头，但大文件仍需独立上限；仍受总预算钳制 */
+const FFMPEG_INDEX_TIMEOUT_MS = 120_000;
 /** Timeline, packet indexing, corrupt-tail traversal and image output share one deadline. */
 const FRAME_CAPTURE_BUDGET_MS = 90_000;
 
@@ -28,12 +30,6 @@ class FrameCaptureBudgetError extends TimeoutError {
     super("Video frame capture timed out");
   }
 }
-
-/** 代理转码超时：整段重编码比抽一帧慢得多，给足时间但仍要兜底 */
-const FFMPEG_PROXY_TIMEOUT_MS = 60_000;
-
-/** 雪碧图生成超时：一次解码 + 拼图，比整段转码轻，但长视频仍需兜底 */
-const FFMPEG_SPRITE_TIMEOUT_MS = 60_000;
 
 /** 探测不到帧率时的 GOP 回退值（帧）：按 25fps 估算，约合 1 秒 */
 const FALLBACK_FPS = 25;
@@ -182,7 +178,7 @@ async function lastVideoFrame(
   const keyframes: number[] = [];
   const indexScan = await scanFfprobe([
     ...probeArgs, "-show_packets", "-show_entries", "packet=pts,flags", videoPath,
-  ], Math.min(FFMPEG_SPRITE_TIMEOUT_MS, remaining()), {
+  ], Math.min(FFMPEG_INDEX_TIMEOUT_MS, remaining()), {
     signal, stage: "capture_keyframes", section: "packets", tolerateExitErrors: true,
     onEntry: (entry) => {
       const packet = packetProbeSchema.parse(entry);
@@ -349,6 +345,10 @@ export interface FrameSpriteOptions {
   cellWidth: number;
   /** 源视频时长（s），用于推算等间隔采样的时间点 */
   duration: number;
+  /** WebP 质量（1-100） */
+  quality: number;
+  /** 本次 ffmpeg 超时（ms）；由配方 runtime.timeoutSeconds 换算 */
+  timeoutMs: number;
 }
 
 /**
@@ -371,10 +371,13 @@ export interface FrameSpriteOptions {
 export async function createFrameSprite(
   videoPath: string,
   outputPath: string,
-  { count, cellWidth, duration }: FrameSpriteOptions,
+  { count, cellWidth, duration, quality, timeoutMs }: FrameSpriteOptions,
   owner: number,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (!(duration > 0) || !(count > 0)) {
+    throw new Error(`invalid frame sprite geometry: count=${count} duration=${duration}`);
+  }
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
 
   const interval = duration / count;
@@ -400,11 +403,11 @@ export async function createFrameSprite(
       // WebP 而不是 JPEG：同等观感下体积只有六成（实测 20 格雪碧图 72KB → 29KB），
       // 且自带环路去块滤波，跨格边界的块效应比 JPEG 轻
       "-c:v", "libwebp",
-      "-quality", "78",
+      "-quality", String(quality),
       "-y",
       outputPath,
     ],
-    FFMPEG_SPRITE_TIMEOUT_MS,
+    timeoutMs,
     { signal, stage: "frame_sprite", logFields, owner }
   );
 
@@ -438,45 +441,67 @@ export async function createFrameSprite(
  *
  * 缩放只给宽度、高度用 -2 保持比例并取整到偶数。这里刻意不写 min(width,iw)：
  * filtergraph 里逗号是 filter 之间的分隔符，写成 min(720,iw) 会被拆成两个
- * filter 而报错，转义写法又存在跨平台解析差异；分辨率低于 720 的源视频会被
+ * filter 而报错，转义写法又存在跨平台解析差异；分辨率低于目标宽度的源视频会被
  * 轻微放大，对预览没有影响。
  *
- * 默认 480 宽刻意低于节点显示宽度：代理画质发虚是特性，肉眼可分辨当前
- * 播放的是代理还是原视频。路由始终显式传宽度，此默认值仅兜底。
+ * 宽度、GOP、编码器、preset、crf、音频码率与超时全部来自 media_profiles 配方；
+ * 本函数不持有产品参数，只负责把参数翻译成 ffmpeg 命令。
  */
+export interface ScrubProxyOptions {
+  /** 目标宽度（px）；调用方已按源宽与 maxWidth 取过 min */
+  width: number;
+  /** 关键帧间隔（秒） */
+  gopSeconds: number;
+  /** 源帧率；未知时 GOP 按 25fps 估算 */
+  fps: number | null;
+  video: {
+    codec: string;
+    preset: string;
+    crf: number;
+  };
+  audio: {
+    codec: string;
+    bitrateKbps: number;
+  };
+  /** 本次 ffmpeg 超时（ms）；由配方 runtime.timeoutSeconds 换算 */
+  timeoutMs: number;
+}
+
 export async function createScrubProxy(
   videoPath: string,
   outputPath: string,
-  width: number,
-  fps: number | null,
+  options: ScrubProxyOptions,
   owner: number,
   signal?: AbortSignal,
 ): Promise<void> {
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
 
-  // 关键帧间隔取 1 秒：拖动 seek 最坏解码 1 秒画面，压缩率又已接近正常 GOP。
+  // 关键帧间隔 = round(fps × gopSeconds)：拖动 seek 最坏解码一个 GOP。
   // keyint_min 取一半，允许场景切换时提前插入关键帧，避免转场处被固定间隔卡住
-  const gop = Math.max(1, Math.round(fps && fps > 0 ? fps : FALLBACK_FPS));
+  const gop = Math.max(
+    1,
+    Math.round((options.fps && options.fps > 0 ? options.fps : FALLBACK_FPS) * options.gopSeconds),
+  );
 
   const logFields = { video: path.basename(videoPath) };
   const { code, stderr } = await runFfmpegHeavy(
     [
       "-i", videoPath,
       // 保留音轨：选帧时常要点开播放「边听边找」（口型、台词、卡点）。
-      // 统一重编码为 aac——源编码未必能直接装进 mp4 容器，copy 有失败风险
-      "-c:a", "aac",
-      "-b:a", "96k",
-      "-vf", `scale=${width}:-2`,
-      "-c:v", "libx264",
-      "-preset", "veryfast",
-      "-crf", "30",
+      // 统一重编码为配方音频编码——源编码未必能直接装进 mp4 容器，copy 有失败风险
+      "-c:a", options.audio.codec,
+      "-b:a", `${options.audio.bitrateKbps}k`,
+      "-vf", `scale=${options.width}:-2`,
+      "-c:v", options.video.codec,
+      "-preset", options.video.preset,
+      "-crf", String(options.video.crf),
       "-g", String(gop),
       "-keyint_min", String(Math.max(1, Math.round(gop / 2))),
       "-movflags", "+faststart",
       "-y",
       outputPath,
     ],
-    FFMPEG_PROXY_TIMEOUT_MS,
+    options.timeoutMs,
     { signal, stage: "video_proxy", logFields, owner }
   );
 

@@ -18,7 +18,7 @@
 ## 背景与现状（已验证事实）
 
 - `file_objects` 行为 per-`(userId, hash)`，携带 `size`（BigInt），PK 前导列为 `user_id`——按用户聚合 `SUM(size)` 可走 PK 前缀，无需新索引。内容 key 由 `buildStorageKey` 构造为 `${userId}/${hash2}/${hash}${ext}`（service.ts:88-95），物理对象按用户隔离——行计量即物理计量，无跨用户去重分摊歧义。
-- 全部落库收敛于 `persistFileObject` 单点（中转上传、直传 complete、AI 结果下载三条路径共用）；派生产物（`_cache/_posters/_sprite/_proxy`）与 staging 对象**不在** `file_objects` 中——按行聚合天然不计派生与 staging。
+- 全部落库收敛于 `persistFileObject` 单点（中转上传、直传 complete、AI 结果下载三条路径共用）；派生产物（`_cache/_posters/_renditions`；旧 `_sprite/_proxy` 已退场）与 staging 对象**不在** `file_objects` 中——按行聚合天然不计派生与 staging。
 - 秒传为 per-user 行级判定（`userId_hash` 查得即幂等返回），跨用户不共享行——每个新行都是净增占用，计量不存在跨用户分摊问题。
 - 引用删除 → GC 回收 → 行删除：用量随聚合**自愈回落**，无需任何释放扣账逻辑。
 - 设置注册表（system-settings-db）已有 `int` 助手（纯数字文本 + 范围校验）；`upload.max_file_mb`（单文件限额）已存在且与本 Spec 正交。

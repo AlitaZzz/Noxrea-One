@@ -4,7 +4,7 @@
  * dry-run 只统计不删除（storage.gc_dry_run 护栏由调用方读入传入）、
  * 单条删除失败留痕不中断本根（下一周期自然重试）。
  * 枚举失败上抛——阶段失败可见性归调用方（GC 结果字段 / CLI 退出码），
- * 根间隔离粒度归策略侧（派生四根逐根隔离见 derived-cleanup）。
+ * 根间隔离粒度归策略侧（派生根逐根隔离见 derived-cleanup）。
  * 策略（根清单与 TTL）各归其主：派生在 derived-cleanup、staging 在 upload-direct。
  */
 

@@ -10,15 +10,14 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { MediaRequestError } from "@/features/canvas/api/file-api";
-import type { VideoProxyStatus } from "@/features/canvas/hooks/use-video-proxy";
+import type { PreviewError, VideoPreviewStatus } from "@/features/canvas/hooks/use-video-previews";
 
 import { MediaRetryNotice } from "./MediaRetryNotice";
 import { TrackNotice } from "./TrackNotice";
 
 type ProxyNotice =
-  | { kind: "retry"; error: MediaRequestError }
-  | { kind: "text"; key: "clip.proxyUnavailable" | "clip.proxyLoading" | "clip.buffering" };
+  | { kind: "retry"; error: PreviewError }
+  | { kind: "text"; key: "clip.proxyUnavailable" | "clip.proxyQueued" | "clip.proxyGenerating" | "clip.buffering" };
 
 type TextProxyNotice = Extract<ProxyNotice, { kind: "text" }>;
 
@@ -28,10 +27,10 @@ type TextProxyNotice = Extract<ProxyNotice, { kind: "text" }>;
  * 还要求浏览器已缓冲，缓冲期同样要给出说明。
  */
 export function proxyNoticeOf(state: {
-  status: VideoProxyStatus;
+  status: VideoPreviewStatus;
   url: string | null;
   playable: boolean;
-  error: MediaRequestError | null;
+  error: PreviewError | null;
 }): ProxyNotice | null {
   if (state.playable) return null;
   if (state.status === "failed") {
@@ -39,7 +38,8 @@ export function proxyNoticeOf(state: {
       ? { kind: "retry", error: state.error }
       : { kind: "text", key: "clip.proxyUnavailable" };
   }
-  if (state.status === "pending") return { kind: "text", key: "clip.proxyLoading" };
+  if (state.status === "pending") return { kind: "text", key: "clip.proxyQueued" };
+  if (state.status === "running") return { kind: "text", key: "clip.proxyGenerating" };
   // ready 但尚不可播放：没有代理地址（非 key 源）与等待缓冲是两种不同结论
   return { kind: "text", key: state.url === null ? "clip.proxyUnavailable" : "clip.buffering" };
 }

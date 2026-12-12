@@ -23,6 +23,7 @@ import { prisma } from "@server/core/database/client";
 import { hoursToMs, secondsToMs } from "@server/core/duration";
 import { getSetting } from "@server/core/settings";
 import { buildStorageKey, getStorageBackend } from "./service";
+import { deleteRenditionsForSource } from "@server/services/media/renditions";
 import { sweepStagingObjects } from "./upload-direct";
 import { sweepStaleDerivedObjects } from "./derived-cleanup";
 import { sweepStaleProbeObjects } from "./probe-cleanup";
@@ -148,6 +149,28 @@ export async function runStorageGc(): Promise<StorageGcReport> {
     report.reclaimed.push(item);
 
     await getStorageBackend().delete(item.key);
+    // 源对象删除后同步回收登记产物：`_renditions` 不是内容键，StorageBackend.delete
+    // 的派生枚举不会覆盖它（specs/media/media-rendition-pipeline.md 3.6）。对象删除失败
+    // 的行保留在登记表，由存储审计处置；GC 不因附属产物失败而回滚源删除。
+    try {
+      const renditions = await deleteRenditionsForSource(item.key);
+      if (renditions.kept > 0) {
+        logEvent("gc", {
+          stage: "rendition_reclaim_partial",
+          key: item.key,
+          deleted: renditions.deleted,
+          kept: renditions.kept,
+          level: "warn",
+        });
+      }
+    } catch (err: unknown) {
+      logEvent("gc", {
+        stage: "rendition_reclaim_failed",
+        key: item.key,
+        error: err instanceof Error ? err.message : String(err),
+        level: "warn",
+      });
+    }
     // backend.delete 会吞掉句柄占用类失败：文件若仍在，只是留下一个
     // 无账本行的孤儿磁盘文件，不影响任何引用，记录留痕即可
     const stat = await getStorageBackend().stat(item.key).catch(() => null);
@@ -170,7 +193,7 @@ export interface GcCycleResult {
   /** staging 清扫回收数；阶段抛错为 null */
   swept: number | null;
   sweepError: string | null;
-  /** 派生清扫回收数（四根统一 TTL，specs/storage/derived-deletion-linkage.md 规则 4）；阶段抛错为 null */
+  /** 派生清扫回收数（`_cache` / `_posters` 统一 TTL，specs/storage/derived-deletion-linkage.md 规则 4）；阶段抛错为 null */
   derivedSwept: number | null;
   derivedSweepError: string | null;
   /** 启动探测残留清扫回收数（_probe/ 固定 24h，specs/storage/storage-provider-portability.md 规则 3.2） */
@@ -216,7 +239,7 @@ export async function runGcCycle(): Promise<GcCycleResult> {
     sweepError = String(err);
     logEvent("gc", { stage: "staging_sweep_failed", error: sweepError });
   }
-  // 派生按龄清扫（四根统一 TTL）：同一节奏独立成败，specs/storage/derived-deletion-linkage.md 规则 4
+  // 派生按龄清扫（`_cache` / `_posters` 统一 TTL）：同一节奏独立成败，specs/storage/derived-deletion-linkage.md 规则 4
   try {
     derivedSwept = await sweepStaleDerivedObjects();
     logEvent("gc", { stage: "derived_swept", swept: derivedSwept, dryRun: getSetting("storage.gc_dry_run") });

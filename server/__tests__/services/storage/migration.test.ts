@@ -445,8 +445,10 @@ describe("migration 核心（规则 11）", () => {
     expect(classifyObjectKey(`3/${hash.slice(0, 2)}/${hash}.png`)).toBe("content");
     expect(classifyObjectKey("_cache/v2/320/abc.webp")).toBe("derived");
     expect(classifyObjectKey("_posters/v1/abc.webp")).toBe("derived");
-    expect(classifyObjectKey("_sprite/abc.jpg")).toBe("derived");
-    expect(classifyObjectKey("_proxy/abc.mp4")).toBe("derived");
+    expect(classifyObjectKey("_renditions/proxy/abc_0123456789abcdef.mp4")).toBe("derived");
+    // 旧产物根不迁移、不按派生静默搬运，列出供人工清理
+    expect(classifyObjectKey("_sprite/abc.jpg")).toBe("unknown");
+    expect(classifyObjectKey("_proxy/abc.mp4")).toBe("unknown");
     expect(classifyObjectKey("staging/3/00000000-0000-4000-8000-000000000000")).toBe("staging");
     expect(classifyObjectKey("unknown-object.bin")).toBe("unknown");
     expect(classifyObjectKey("_tmp/leftover.bin")).toBe("unknown");

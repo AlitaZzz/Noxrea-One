@@ -36,24 +36,28 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
 vi.mock("@/features/canvas/shared/node-action", () => ({ dispatchNodeAction: vi.fn() }));
-vi.mock("@/features/canvas/hooks/use-frame-sprite", () => ({
-  FRAME_TRACK_WIDTH: 1000,
-  FRAME_TRACK_HEIGHT: 56,
-  useFrameSprite: () => ({
-    url: null,
-    spriteWidth: 0,
-    cellWidth: 0,
-    cellHeight: 0,
-    count: 0,
-    frameWidth: 0,
-    duration: 10,
-    durationSource: "sprite",
-    fps: 30,
-    truncated: false,
-    declaredDuration: null,
-    status: "ready",
-    error: null,
+vi.mock("@/features/canvas/hooks/use-video-previews", () => ({
+  useVideoPreviews: () => ({
+    proxy: { status: "ready", url: null, duration: 10, error: null },
+    sprite: {
+      url: null,
+      spriteWidth: 0,
+      cellWidth: 0,
+      cellHeight: 0,
+      count: 0,
+      frameWidth: 0,
+      duration: 10,
+      durationSource: "sprite",
+      fps: 30,
+      truncated: false,
+      declaredDuration: null,
+      status: "ready",
+      error: null,
+    },
     retry: vi.fn(),
+    retryProxy: vi.fn(),
+    retrySprite: vi.fn(),
+    markFailed: vi.fn(),
   }),
 }));
 vi.mock("@/features/canvas/hooks/use-proxy-playback", () => ({

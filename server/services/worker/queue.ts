@@ -124,14 +124,18 @@ export async function closeTaskQueue(): Promise<void> {
 export type ReactivationResult = "added" | "skipped";
 
 /**
- * 重入队唯一原语：getJob(taskId) → 无 job ⇒ add；waiting/delayed/active ⇒ 不动作；
- * completed/failed ⇒ remove() 后 add。隐式 add 幂等不可作为重入队依据。
- * 消费入口均为 job 外部视角（规则 2）：创建侧经 reactivateBestEffort、对账清扫。
- * 抛错交调用方按场景处置（创建侧吞掉走清扫自愈；清扫单行失败不阻断本轮）。
+ * 重入队原语（generation / media 队列共用）：getJob(jobId) → 无 job ⇒ add；
+ * waiting/delayed/active ⇒ 不动作；completed/failed ⇒ remove() 后 add。
+ * 隐式 add 幂等不可作为重入队依据。抛错交调用方按场景处置；两个队列的
+ * job 名与载荷不同，作为参数传入，不复制状态判断（specs/media/media-rendition-pipeline.md 3.2）。
  */
-export async function reactivateTask(taskId: string): Promise<ReactivationResult> {
-  const q = getTaskQueue();
-  const job = await q.getJob(taskId);
+export async function reactivateJobOnQueue<T extends object>(
+  q: Queue,
+  jobName: string,
+  jobId: string,
+  data: T,
+): Promise<ReactivationResult> {
+  const job = await q.getJob(jobId);
   if (job) {
     const state = await job.getState();
     if (state === "waiting" || state === "delayed" || state === "active") {
@@ -140,8 +144,16 @@ export async function reactivateTask(taskId: string): Promise<ReactivationResult
     // 终态残留（保留窗口内）：先移除再入队，否则同 jobId add 被忽略
     await job.remove();
   }
-  await q.add("dispatch", { taskId }, { jobId: taskId });
+  await q.add(jobName, data, { jobId });
   return "added";
+}
+
+/**
+ * generation 队列重入队：历史入口，语义与 reactivateJobOnQueue 完全一致。
+ * 消费入口均为 job 外部视角（规则 2）：创建侧经 reactivateBestEffort、对账清扫。
+ */
+export async function reactivateTask(taskId: string): Promise<ReactivationResult> {
+  return reactivateJobOnQueue(getTaskQueue(), "dispatch", taskId, { taskId });
 }
 
 /**
@@ -229,39 +241,51 @@ const QUEUE_HEALTH_TIMEOUT_MS = 1_000;
 type JobCounts = Record<string, number>;
 
 /**
+ * 队列健康读数（task 与 media 两个队列共用同一力学）。
+ *
  * 在途读数：ioredis 在离线队列里保留未完成的命令，而就绪探针与指标抓取会周期性
  * 调用这里。并发调用共用同一条命令，半开连接期间也不会把命令越堆越多；
  * 闸门只在底层命令真正结算后放开（超时不解除——命令还在路上）。
  */
-let pendingRead: Promise<JobCounts> | null = null;
+export class QueueHealthReader {
+  private pendingRead: Promise<JobCounts> | null = null;
 
-function readJobCounts(): Promise<JobCounts> {
-  if (pendingRead) return pendingRead;
-  // 一条命令取三个状态的计数：轮询读数不该占用三次往返
-  const counts = getTaskQueue().getJobCounts("waiting", "delayed", "active");
-  pendingRead = counts;
-  const release = () => {
-    if (pendingRead === counts) pendingRead = null;
-  };
-  void counts.then(release, release);
-  return counts;
+  constructor(private readonly queue: () => Queue) {}
+
+  private readJobCounts(): Promise<JobCounts> {
+    if (this.pendingRead) return this.pendingRead;
+    // 一条命令取三个状态的计数：轮询读数不该占用三次往返
+    const counts = this.queue().getJobCounts("waiting", "delayed", "active");
+    this.pendingRead = counts;
+    const release = () => {
+      if (this.pendingRead === counts) this.pendingRead = null;
+    };
+    void counts.then(release, release);
+    return counts;
+  }
+
+  async get(): Promise<QueueHealth> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const counts = this.readJobCounts();
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("queue health timeout")), QUEUE_HEALTH_TIMEOUT_MS);
+      });
+      const result = await Promise.race([counts, timeout]);
+      return {
+        redis: true,
+        queueDepth: (result.waiting ?? 0) + (result.delayed ?? 0) + (result.active ?? 0),
+      };
+    } catch {
+      return { redis: false, queueDepth: null };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 }
 
-export async function getQueueHealth(): Promise<QueueHealth> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    const counts = readJobCounts();
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error("queue health timeout")), QUEUE_HEALTH_TIMEOUT_MS);
-    });
-    const result = await Promise.race([counts, timeout]);
-    return {
-      redis: true,
-      queueDepth: (result.waiting ?? 0) + (result.delayed ?? 0) + (result.active ?? 0),
-    };
-  } catch {
-    return { redis: false, queueDepth: null };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+const taskQueueHealth = new QueueHealthReader(getTaskQueue);
+
+export function getQueueHealth(): Promise<QueueHealth> {
+  return taskQueueHealth.get();
 }

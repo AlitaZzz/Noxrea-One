@@ -228,8 +228,8 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
     `staging/2/${uuid}`,
     `_cache/v2/200/2/ab/${HASH_A}.webp`,
     `_posters/v1/2/ab/${HASH_A}.webp`,
-    `_sprite/2/ab/${HASH_A}_c20v2.webp`,
-    `_proxy/2/ab/${HASH_A}_w480v3.mp4`,
+    `_renditions/proxy/2/ab/${HASH_A}_${"d".repeat(16)}.mp4`,
+    `_renditions/sprite/2/ab/${HASH_A}_${"d".repeat(16)}.webp`,
   ];
 
   beforeAll(async () => {
@@ -252,7 +252,7 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
     );
   });
 
-  it("他人 staging / _cache / _posters / 新形态派生 key → 404", async () => {
+  it("他人 staging / _cache / _posters / _renditions key → 404", async () => {
     for (const key of foreignKeys) {
       const res = await router.request(`/api/files/${key}`);
       expect(res.status, key).toBe(404);
@@ -274,12 +274,12 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
     expect(res.status).toBe(404);
   });
 
-  it("本人 _cache / _posters / 新形态派生 key 放行（staging 不可读，见可读键域用例）", async () => {
+  it("本人 _cache / _posters / _renditions key 放行；旧根 fail-closed（staging 不可读，见可读键域用例）", async () => {
     const files: Array<[string, string]> = [
       [`_cache/v2/200/1/ab/${HASH_A}.webp`, "x"],
       [`_posters/v1/1/ab/${HASH_A}.webp`, "x"],
-      [`_sprite/1/ab/${HASH_A}_c20v2.webp`, "x"],
-      [`_proxy/1/ab/${HASH_A}_w480v3.mp4`, "x"],
+      [`_renditions/proxy/1/ab/${HASH_A}_${"d".repeat(16)}.mp4`, "x"],
+      [`_renditions/sprite/1/ab/${HASH_A}_${"d".repeat(16)}.webp`, "x"],
     ];
     for (const [key, body] of files) {
       const abs = path.join(tmpDir, key);
@@ -288,6 +288,17 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
       const res = await router.request(`/api/files/${key}`);
       expect(res.status, key).toBe(200);
       expect(await res.text(), key).toBe(body);
+    }
+    // 旧产物根已退场：即使是本人内嵌源键也不再可读
+    for (const key of [
+      `_sprite/1/ab/${HASH_A}_c20v2.webp`,
+      `_proxy/1/ab/${HASH_A}_w480v3.mp4`,
+    ]) {
+      const abs = path.join(tmpDir, key);
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      await fs.writeFile(abs, "x");
+      const res = await router.request(`/api/files/${key}`);
+      expect(res.status, key).toBe(404);
     }
   });
 
@@ -781,9 +792,9 @@ describe("POST /api/files/access 描述接口（specs/storage/storage-signed-dir
     expect(backend.presignCalls).toHaveLength(0);
   });
 
-  it("派生产物在可读键域内：雪碧图键本人可描述（规则 2.1）", async () => {
-    const spriteKey = `_sprite/1/ab/${HASH_A}_c12v2.webp`;
-    await fs.mkdir(path.join(tmpDir, "_sprite/1/ab"), { recursive: true });
+  it("派生产物在可读键域内：_renditions 雪碧图键本人可描述（规则 2.1）", async () => {
+    const spriteKey = `_renditions/sprite/1/ab/${HASH_A}_${"d".repeat(16)}.webp`;
+    await fs.mkdir(path.join(tmpDir, "_renditions/sprite/1/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, spriteKey), "x");
 
     const { res } = await postItem({ key: spriteKey });

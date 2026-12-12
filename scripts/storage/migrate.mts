@@ -7,7 +7,7 @@
  *   npm run storage:migrate -- --direction s3-to-local [--dry-run] [...]
  *
  * 行为（详见规格）：
- * - 内容对象（file_objects 全部行）+ 本地派生产物（_cache/_posters/_sprite/_proxy，排除 _tmp）全量搬迁；
+ * - 内容对象（file_objects 全部行）+ 本地产物（_cache/_posters/_renditions，排除 _tmp）全量搬迁；
  * - 本地 MD5 与 S3 ETag 校验；ETag 不可比对（multipart `-` 后缀 / SSE-KMS/SSE-C 形态）自动降级为
  *   回读重算 SHA256 与 key 内 hash 比对（代码检测降级并告警）；
  * - 断点续跑：进度日志（JSONL）逐对象落盘，重跑幂等；dry-run 只读盘点（不写远端与
@@ -27,13 +27,13 @@ import { Readable } from "stream";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "@server/core/database/client";
 import { bootstrapCliCore } from "./cli-bootstrap.mts";
-import { DERIVED_ROOT_PREFIXES } from "@server/services/storage/derived-keys";
 import { LocalStorageBackend } from "@server/services/storage/backends/local";
 import { S3Backend, applyS3Prefix, createS3Client } from "@server/services/storage/backends/s3";
 import { buildStorageKey, missingS3Settings, s3OptionsFromSettings } from "@server/services/storage/service";
 import { extOfName, mimeByExt } from "@server/services/storage/mime";
 import { writeAtomic } from "@server/services/storage/workspace";
 import {
+  MIGRATION_DERIVED_ROOT_PREFIXES,
   classifyObjectKey,
   runLocalToS3,
   runS3ToLocal,
@@ -156,7 +156,9 @@ async function main(): Promise<void> {
         return { content, skipped };
       },
       derivedEntries: async () => {
-        const parts = await Promise.all(DERIVED_ROOT_PREFIXES.map((prefix) => localBackend.list(prefix)));
+        const parts = await Promise.all(
+          MIGRATION_DERIVED_ROOT_PREFIXES.map((prefix) => localBackend.list(prefix)),
+        );
         return parts.flat().map(({ key, size }) => ({ key, size }));
       },
       upload: async (key, localPath) => {
