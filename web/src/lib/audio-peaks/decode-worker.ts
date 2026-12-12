@@ -16,7 +16,7 @@
  * 取消：主线程发送 `{ cancel: true, id }`，这里对在途 `Input` 调用 `dispose()` 并
  * 回复 `cancelled`；`Input` 尚未建立时的取消先记账，创建后立即退出。
  */
-import type { Input, InputAudioTrack } from "mediabunny";
+import type { Input, InputAudioTrack, Source } from "mediabunny";
 
 import {
   RangeAuthError,
@@ -32,6 +32,7 @@ import {
   PEAK_MAX_CHANNELS,
   type PeakAccumulator,
 } from "./sample-buckets";
+import { createSparseMp4Source } from "./sparse-mp4";
 
 /** Range 扫描所需的已解析源；Worker 不解析地址、不接触文件访问描述接口 */
 export interface RangeScanSource {
@@ -99,8 +100,10 @@ const PARTIAL_SOURCE_SECONDS = 2;
 
 /** 在途扫描：取消请求需要拿到 `Input` 才能 `dispose()`（规则 2A.5） */
 let active: { id: number; input: Input } | null = null;
-/** 取消先于 `Input` 建立到达（动态 import 期间）时记账，创建后立即退出 */
+/** 取消先于 `Input` 建立到达（动态 import / 稀疏源发现期间）时记账，创建后立即退出 */
 let pendingCancel: number | null = null;
+/** 稀疏源发现阶段（还没建立 Input）的取消信号：中止在途 Range 请求 */
+let discovery: { id: number; controller: AbortController } | null = null;
 
 scope.onmessage = (event) => {
   const request = event.data;
@@ -108,6 +111,7 @@ scope.onmessage = (event) => {
     if (active?.id === request.id) {
       if (!active.input.disposed) active.input.dispose();
     } else {
+      if (discovery?.id === request.id) discovery.controller.abort();
       pendingCancel = request.id;
     }
     return;
@@ -154,8 +158,25 @@ async function scan(request: ScanRequest): Promise<void> {
     if (range) {
       // 按需取用：full-buffer 路径不触碰 UrlSource，测试替身无需声明未用导出
       const { UrlSource } = mediabunny;
+      // MP4 交织容器：先自解析音频 chunk 区间，用零填充的 CustomSource 只拉真实字节；
+      // 解析失败 / 测试替身没有 CustomSource 时回退既有 UrlSource（行为不变）。
+      let source: Source | null = null;
+      if (typeof mediabunny.CustomSource === "function") {
+        const controller = new AbortController();
+        discovery = { id: request.id, controller };
+        try {
+          source = await createSparseMp4Source(
+            mediabunny,
+            range,
+            RANGE_CACHE_BYTES,
+            controller,
+          );
+        } finally {
+          if (discovery?.controller === controller) discovery = null;
+        }
+      }
       input = new InputClass({
-        source: new UrlSource(new Request(range.url, requestInitOf(range)), {
+        source: source ?? new UrlSource(new Request(range.url, requestInitOf(range)), {
           maxCacheSize: RANGE_CACHE_BYTES,
           parallelism: RANGE_PARALLELISM,
           fetchFn: rangeOnlyFetch(),
@@ -282,6 +303,7 @@ async function scan(request: ScanRequest): Promise<void> {
       if (!input.disposed) input.dispose();
       if (active?.id === request.id) active = null;
     }
+    if (discovery?.id === request.id) discovery = null;
     if (pendingCancel === request.id) pendingCancel = null;
   }
 }

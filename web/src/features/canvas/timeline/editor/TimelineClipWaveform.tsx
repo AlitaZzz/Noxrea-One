@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useThemeMode } from "@/components/ui/theme-mode";
-import { drawWaveformBars } from "@/lib/audio-peaks/draw-waveform";
+import { drawWaveformBars, planWaveformTiles } from "@/lib/audio-peaks/draw-waveform";
 import { peakBucketSecondsOf } from "@/lib/audio-peaks/sample-buckets";
 import {
   type AudioPeaksSourceMode,
@@ -83,7 +83,34 @@ export function TimelineClipWaveform({
     result: TimelineWaveformSource;
   } | null>(null);
   const theme = useThemeMode();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasRefs = useRef<Array<HTMLCanvasElement | null>>([]);
+  const [dpr, setDpr] = useState(() =>
+    typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
+  );
+
+  // 超宽片段（50min × 24px/s ≈ 72,000px）超过 Canvas2D 单边上限，必须分段绘制；
+  // 计划只依赖尺寸与条宽，渲染与绘制使用同一份结果（验收 3）。
+  const tilePlan = useMemo(
+    () => planWaveformTiles(width, height, dpr, barWidth + barGap),
+    [barGap, barWidth, dpr, height, width],
+  );
+
+  // DPR 变化（跨屏拖动、浏览器缩放）重新分块；像素预算仍由 tilePlan 钳制。
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    let query: MediaQueryList | null = null;
+    const attach = (): void => {
+      query?.removeEventListener("change", onChange);
+      query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      query.addEventListener("change", onChange);
+    };
+    function onChange(): void {
+      setDpr(window.devicePixelRatio || 1);
+      attach();
+    }
+    attach();
+    return () => query?.removeEventListener("change", onChange);
+  }, []);
 
   // 源描述只在挂载/换源时解析一次（SourceStore 负责签名与凭据）；本组件只在片段
   // 位于渲染窗口内时挂载，天然满足「只为可见波形取源描述」。
@@ -129,19 +156,19 @@ export function TimelineClipWaveform({
   const { peaks } = useAudioPeaks(src, peaksMode);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !peaks) return;
+    if (!peaks) return;
+    const canvases = canvasRefs.current;
+    const { dpr: effectiveDpr, tiles } = tilePlan;
     const cssWidth = Math.max(1, Math.round(width));
     const cssHeight = Math.max(1, Math.round(height));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const backingWidth = Math.max(1, Math.round(cssWidth * dpr));
-    const backingHeight = Math.max(1, Math.round(cssHeight * dpr));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const backingHeight = Math.max(1, Math.round(cssHeight * effectiveDpr));
+    if (tiles.length === 0) return;
+    const firstCanvas = canvases[0];
+    if (!firstCanvas) return;
 
     // 前景色与燃烧色由 canvas 上的 CSS 变量提供，浏览器已解析为可用颜色；
     // 主题切换会重跑本 effect，预览重绘复用同一解析结果。
-    const style = getComputedStyle(canvas);
+    const style = getComputedStyle(firstCanvas);
     const color = style.color || "currentColor";
     const burnColor = style.getPropertyValue("--timeline-audio-waveform-burn").trim() || undefined;
 
@@ -153,38 +180,50 @@ export function TimelineClipWaveform({
     };
 
     const draw = (db: number) => {
-      // 预览重绘不改变画布尺寸，避免每帧重建 backing store
-      if (canvas.width !== backingWidth) canvas.width = backingWidth;
-      if (canvas.height !== backingHeight) canvas.height = backingHeight;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cssWidth, cssHeight);
-      if (sourceDuration <= 0) return;
-      const from = Math.max(0, Math.min(inPoint, sourceDuration));
-      const to = Math.max(from, Math.min(outPoint, sourceDuration));
-      if (to - from <= 0) return;
+      for (let index = 0; index < tiles.length; index += 1) {
+        const tile = tiles[index]!;
+        const canvas = canvases[index];
+        if (!canvas) continue;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) continue;
+        // 预览重绘不改变画布尺寸，避免每帧重建 backing store
+        const backingWidth = Math.max(1, Math.round(tile.width * effectiveDpr));
+        if (canvas.width !== backingWidth) canvas.width = backingWidth;
+        if (canvas.height !== backingHeight) canvas.height = backingHeight;
+        ctx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
+        ctx.clearRect(0, 0, tile.width, cssHeight);
+        if (sourceDuration <= 0) continue;
+        const from = Math.max(0, Math.min(inPoint, sourceDuration));
+        const to = Math.max(from, Math.min(outPoint, sourceDuration));
+        if (to - from <= 0) continue;
 
-      ctx.fillStyle = color;
-      ctx.globalAlpha = opacity;
-      // 桶按 peaks 自己的解码时长排布，片段时间按素材探测时长解释。
-      // 两者可能因元数据与 edit-list 差异而不同：先用源时长定位片段，
-      // 再把该时间点等比映射到峰值桶，避免尾部被错误钳制。
-      // 幅度按 OpenCut 映射：源峰值 × 片段增益；静音片段增益为 0，波形为空。
-      drawWaveformBars({
-        channels: peaks.channels,
-        duration: peaks.duration,
-        width: cssWidth,
-        height: cssHeight,
-        bucketSeconds: peakBucketSecondsOf(peaks),
-        timeAt: (fraction) => (from + fraction * (to - from)) / sourceDuration * peaks.duration,
-        barWidth,
-        barGap,
-        align,
-        outputGain: muted ? 0 : clipDbToGain(db),
-        fractionAt: waveformBarFraction,
-        burnColor,
-        ctx,
-      });
-      ctx.globalAlpha = 1;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = opacity;
+        // 桶按 peaks 自己的解码时长排布，片段时间按素材探测时长解释。
+        // 两者可能因元数据与 edit-list 差异而不同：先用源时长定位片段，
+        // 再把该时间点等比映射到峰值桶，避免尾部被错误钳制。
+        // 瓦片内局部 x 先换算为全片段横向比例，接缝处条形相位连续。
+        // 幅度按 OpenCut 映射：源峰值 × 片段增益；静音片段增益为 0，波形为空。
+        drawWaveformBars({
+          channels: peaks.channels,
+          duration: peaks.duration,
+          width: tile.width,
+          height: cssHeight,
+          bucketSeconds: peakBucketSecondsOf(peaks),
+          timeAt: (fraction) =>
+            (from + ((tile.left + fraction * tile.width) / cssWidth) * (to - from))
+            / sourceDuration
+            * peaks.duration,
+          barWidth,
+          barGap,
+          align,
+          outputGain: muted ? 0 : clipDbToGain(db),
+          fractionAt: waveformBarFraction,
+          burnColor,
+          ctx,
+        });
+        ctx.globalAlpha = 1;
+      }
     };
 
     draw(previewDbForClip() ?? volumeDb);
@@ -211,6 +250,7 @@ export function TimelineClipWaveform({
     peaks,
     sourceDuration,
     theme,
+    tilePlan,
     trackId,
     volumeDb,
     volumePreviewStore,
@@ -219,13 +259,20 @@ export function TimelineClipWaveform({
 
   if (!peaks) return null;
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className={`pointer-events-none absolute left-0 ${className ?? "text-foreground"} ${
-        top === undefined ? "top-1/2 -translate-y-1/2" : ""
-      }`}
-      style={{ height, top, width: "100%" }}
-    />
+    <>
+      {tilePlan.tiles.map((tile, index) => (
+        <canvas
+          key={`${tile.left}|${tile.width}`}
+          ref={(element) => {
+            canvasRefs.current[index] = element;
+          }}
+          aria-hidden="true"
+          className={`pointer-events-none absolute ${className ?? "text-foreground"} ${
+            top === undefined ? "top-1/2 -translate-y-1/2" : ""
+          }`}
+          style={{ height, left: tile.left, top, width: tile.width }}
+        />
+      ))}
+    </>
   );
 }

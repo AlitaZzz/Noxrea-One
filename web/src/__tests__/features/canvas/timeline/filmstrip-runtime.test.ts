@@ -233,6 +233,39 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     runtime.dispose();
   });
 
+  it("cachedPlan 与订阅按可视窗口只规划相交块（验收 1 收敛）", async () => {
+    const runtime = new FilmstripRuntime();
+    const first = output();
+    const offFirst = runtime.subscribe(first.spec);
+    await vi.waitFor(() => expect(first.tiles.size).toBe(3));
+    offFirst();
+    await flush();
+
+    const full = runtime.cachedPlan(output({ cacheOnly: true }).spec);
+    expect(full?.tiles).toHaveLength(3);
+    // 窗口 [120,130) 只与第二块相交
+    const windowed = runtime.cachedPlan(
+      output({ cacheOnly: true, visibleStart: 120, visibleEnd: 130 }).spec,
+    );
+    expect(windowed?.tiles.map((tile) => tile.index)).toEqual([1]);
+    expect(windowed?.ticks).toEqual([full!.tiles[1]!.tick]);
+    runtime.dispose();
+
+    // 正式订阅同样只按窗口登记解码：5000px 片段 46 块中只解窗口内的 2 块
+    const wideRuntime = new FilmstripRuntime();
+    const windowedStream = output({
+      clipWidth: 5000,
+      clipOut: 50,
+      visibleStart: 2000,
+      visibleEnd: 2100,
+    });
+    const offWindowed = wideRuntime.subscribe(windowedStream.spec);
+    await vi.waitFor(() => expect(windowedStream.tiles.size).toBe(2));
+    expect(windowedStream.plans[0]).toBe(2);
+    offWindowed();
+    wideRuntime.dispose();
+  });
+
   it("同步缓存快照在源元数据未缓存或缺块时返回空结果", async () => {
     const runtime = new FilmstripRuntime();
     const spec = output({ cacheOnly: true }).spec;

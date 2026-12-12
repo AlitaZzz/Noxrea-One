@@ -274,6 +274,9 @@ export class MediaSessionPool {
       maxAnchors: number;
       maxWidth: number;
       minSpacing?: number;
+      /** 采样窗口（源时间，秒）；缺省为整个源 */
+      startTime?: number;
+      endTime?: number;
       signal?: AbortSignal;
       timeoutMs?: number;
     },
@@ -294,6 +297,8 @@ export class MediaSessionPool {
         maxAnchors: options.maxAnchors,
         maxWidth: options.maxWidth,
         minSpacing: options.minSpacing ?? 0.5,
+        ...(options.startTime !== undefined ? { startTime: options.startTime } : {}),
+        ...(options.endTime !== undefined ? { endTime: options.endTime } : {}),
       } satisfies SampleAnchorsRequest,
     };
     return new Promise<readonly AnchorSample[]>((resolve, reject) => {

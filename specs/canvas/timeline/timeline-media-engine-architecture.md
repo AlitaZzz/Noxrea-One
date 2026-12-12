@@ -108,6 +108,7 @@ AudioScheduler (parallel)
 9. 胶片条使用 URL 直连源：主线程解析绝对 URL 与 `credentials`，胶片专用 Worker 用 `UrlSource(Request(url, init), { maxCacheSize: 16 MiB, parallelism: 2, getRetryDelay: 3 次后失败 })` 按 HTTP Range 流式读取；Worker 会话键为 `mediaId|version`，`version` 是本次运行内的解析代次，不是签名 URL。签名地址失效只对 signed 形态重新描述一次；stream/外部地址不重复描述。`CanvasSink` 按请求的缩略宽高（`fit: "fill"`）输出，Worker 返回位图，主线程编码 JPEG 并创建 blob URL。
 10. 视频显示尺寸的业务规则与边界由 `canvas-timeline-node.md` 10.15.3.1「数据与适用范围」第 2–3 条定义，本文不重复。引擎实现为：优先读页面会话探测缓存；缺失时主线程向胶片专用 Worker 发 `describe`，由 Worker 打开或复用源会话并回报 `getDisplayWidth()/getDisplayHeight()`，随后同一会话解码缩略帧；每源一次挂载最多成功描述一次。描述失败才标记源不可用；等待期间取消订阅只丢弃结果，不写负缓存。
 11. 导出图片使用独立 `MediaSessionPool`/Worker 与 URL 直连源：主线程解析绝对 URL 与 `credentials`（一次性任务首次解析强制重签发），Worker fetch 原图字节后 `createImageBitmap`，并按导出输出尺寸缩放。`ExportImageCache` 以 `src|宽x高` 为键做 4 张 / 256 MiB 的 LRU，按当前活动图片 pin，离开活动窗口立即 close；失败不写终态缓存，下一次请求允许重试。取消走 AbortSignal 与 `cancel-requests`，迟到位图关闭；导出结束 dispose 整个池。
+12. Anchor 采样按需窗口化（2026-12-12，替代「打开源即全时长采样」）：打开源或刷新文档时不采样；exact settle / seek 需要 anchor 且该层没有可用 anchor 时，按该层源时间 `t` 请求 `[max(0, t−15s), min(duration, t+15s)]` 窗口内的低清帧（最多 31 帧、间距 ≥1s、宽 192px），同一源在途采样覆盖目标 ±15s 时不重复请求；采样成功只替换该窗口的 anchor。空结果或错误按源累计连续失败，连续 2 次标记该源 anchor 不可用并停止请求，成功一次清零。播放、指针拖动、文档替换或关闭时取消在途采样。本节第 4 条的 20ms fallback、精确定位质量门控与逐层严格更近判定不变。读取预算与 Range 契约见 `specs/canvas/timeline/timeline-range-media-source.md` 规则 2.7。
 
 ### 4. PreviewScheduler：拖动与精确 settle
 

@@ -26,7 +26,7 @@
 - 不改变时间线文档 schema、片段模型、`sourceAudioEnabled` 语义、分离/恢复操作或导出计划。
 - 不改变导出路径：导出仍可能需要完整媒体，属于用户主动操作，不在「打开时间线不全量下载」的约束内。
 - 不改变胶片条、缩略图、源探测的既有 Range 策略；不把胶片条改成服务端资源。
-- 不改变现有播放头帧缓存、后退预填、远跳粗帧、锚点质量门控的参数与语义；本 Spec 只替换源加载方式。
+- 不改变现有播放头帧缓存、后退预填、远跳粗帧、锚点质量门控的参数与语义；本 Spec 只替换源加载方式，并按规则 2.7 / 2.8 收敛打开阶段的锚点采样与胶片条规划范围。
 - 不为画布音频节点新增 Range 模式；本次只覆盖时间线。画布音频节点继续按 `specs/canvas/canvas-audio-peaks-cache.md` 的既有 full-buffer 模式与限制执行，后续如需复用另立变更。
 - 不做任意冷跳的「零延迟」承诺；纯客户端不整包下载时，冷跳首次精确帧仍可能等待网络往返。
 
@@ -85,7 +85,7 @@
 
 2.1 `session-worker` 对远端源使用 `UrlSource`，对本地源使用 `BlobSource`；`inputOf` 的两种分支保留，但远端播放不再由 `SourceStore` 预取整包。
 
-2.2 现有 `MediaSessionPool` / `PreviewScheduler` 的顺序窗口、播放头帧缓存、后退预填、远跳粗帧、锚点与单飞规则全部继续有效。本 Spec 不改变这些规则的参数和判定，只改变源读取方式。
+2.2 现有 `MediaSessionPool` / `PreviewScheduler` 的顺序窗口、播放头帧缓存、后退预填、远跳粗帧与单飞规则全部继续有效。锚点质量门控、20ms fallback 与逐层严格更近判定不变；锚点采样范围改为规则 2.7 的按需窗口，替代「打开源即全时长采样」。本 Spec 不改变这些规则的其他参数和判定，只改变源读取方式。
 
 2.3 `prepareSources` 只准备当前播放头可见源；打开源时允许读取 `moov`、首个关键帧和当前窗口所需的 Range，不预热全部片段，也不整包下载当前片段。首次打开时当前片段首帧可能等待一个 Range 往返，允许用既有海报/骨架过渡；这属于打开成本，不计入播放头拖动流畅度。
 
@@ -94,6 +94,10 @@
 2.5 源会话的 Range 缓存与帧缓存分开记账；切换源、尺寸变化、文档替换、编辑器关闭时按既有生命周期释放。缓存淘汰不得中断当前活动会话。
 
 2.6 播放头流畅度验收以「同一项目、同一拖动轨迹下与当前 BlobSource 基线对比」为准；当前片段内拖动 p50/p95 不得劣化，跨片段首次进入不得出现空白帧（允许保留上一有效帧或粗帧直到新帧到达）。
+
+2.7 锚点采样按需窗口化：打开源、打开文档或刷新文档时不采样。exact settle / seek 需要绘制 anchor 且该层没有可用 anchor 时，按该层源时间 `t` 请求 `[max(0, t−15s), min(duration, t+15s)]` 窗口内的低清帧（最多 31 帧、间距 ≥1s、宽 192px）；同一源在途采样覆盖目标 ±15s 时不重复请求。采样成功只替换该窗口的 anchor；空结果或错误按源累计连续失败，连续 2 次标记该源 anchor 不可用并停止请求，成功一次清零。播放、指针拖动、文档替换或关闭时取消在途采样。锚点的使用判定与质量门控仍按 `timeline-media-engine-architecture.md` 第 4 节第 4 条。
+
+2.8 胶片条解码计划按可视窗口规划：相交片段的排块与解码订阅只覆盖与滚动视口相交、外扩 256px 并按 1024px 网格量化的窗口；滚动或缩放跨网格时重新订阅，离屏窗口不登记解码。没有布局尺寸时退回整段计划。窗口的业务规则见 `canvas-timeline-node.md` 10.15.3.2 第 6 条；打开阶段不得按整段片段登记全部块。
 
 ### 3. 音频播放
 
@@ -115,7 +119,7 @@
 
 4.1 时间线音频轨片段的 `TimelineClipWaveform` 改用 Range 扫描模式；`src` 指向原视频时按视频容器读取音频轨，指向 `audio.m4a` 时按音频容器读取。逻辑分离与画布 m4a 分离共用同一路径。
 
-4.2 Range 扫描在 Worker 内执行：源描述由 `SourceStore`（经 `SourceProvider`）在主线程解析后传入 `{ url, credentials }`，Worker 不解析地址；Worker 用 `Input` + `UrlSource` + `AudioSampleSink` 顺序读取音频 sample，逐块 `copyTo` 后立即 `close()`，不物化整段 PCM，不读取视频 sample。
+4.2 Range 扫描在 Worker 内执行：源描述由 `SourceStore`（经 `SourceProvider`）在主线程解析后传入 `{ url, credentials }`，Worker 不解析地址；Worker 用 `Input` + 源（规则 4.9 的稀疏 MP4 源，或 `UrlSource`）+ `AudioSampleSink` 顺序读取音频 sample，逐块 `copyTo` 后立即 `close()`，不物化整段 PCM，不读取视频 sample。
 
 4.3 取消 20 分钟 / 48MB 内容闸门。Range 模式的资源边界改为：
 
@@ -133,6 +137,10 @@
 4.7 音频轨片段引用视频源时，源身份仍是 `sourceId`，不新增 source；波形缓存键与音频播放一致，避免同一视频被重复扫描。
 
 4.8 Range 不支持、CORS 不允许、WebCodecs 音频解码不可用或音频轨不存在时，波形进入 `unavailable` 占位；播放仍按音频播放规则独立处理。不得为波形回退整包视频。
+
+4.9 MP4 / MOV 源在 Range 模式下优先使用稀疏音频源：Worker 读取顶层 box 与 `moov` 的 sample table，得到音频轨各 chunk 的真实字节区间，用 mediabunny `CustomSource`（`prefetchProfile: "none"`）只提供元数据与音频 chunk 字节，其余区间按请求长度零填充；解封装与解码仍由 mediabunny 完成，不引入第二套 MP4 解析解码路径。分片 MP4（`moof` / `mvex`）、结构不支持或 Range 契约不满足时回退 `UrlSource`，两者使用同一 `rangeOnlyFetch` 契约；不得整包读取。波形读取字节应接近 `moov` + 音频 chunk 总量，不随视频 sample 体积增长。
+
+4.10 峰值画布按 CSS 宽度分段绘制：单块画布任一边不得超过 65,535px，并受 backing 像素预算约束；块宽按峰值柱步长整数倍切分，保证接缝相位连续。波形总宽仍等于片段宽度，不得因超宽进入占位或绘制为透明；3000s 片段在 24px/s 下宽 72,000px 时必须完整绘制。
 
 ### 5. 优先级、取消与资源
 
@@ -229,8 +237,9 @@
 | 现有 Spec / 条款 | 处理 |
 | --- | --- |
 | `specs/canvas/timeline/timeline-media-engine-architecture.md` §1 第 3–5 条「SourceStore：远程源描述与按需 Range」 | 远端整包 Blob 物化由本 Spec 规则 1 替代；本地 Blob、源身份、pin/LRU、取消语义继续有效。该 Spec 第 1 节相应条款改为引用本 Spec。 |
-| 同 Spec §3 第 9 条（胶片条 `UrlSource`） | 不变；本 Spec 沿用同一 Range 契约。 |
-| 同 Spec §4 顺序窗口、播放头帧缓存、后退预填、远跳粗帧、锚点 | 全部不变；本 Spec 只替换源读取。 |
+| 同 Spec §3 第 9 条（胶片条 `UrlSource`） | Range 契约不变；胶片条解码计划按本 Spec 规则 2.8 只覆盖可视窗口，窗口规则写入 `canvas-timeline-node.md` 10.15.3.2 第 6 条。 |
+| 同 Spec §3 锚点采样范围 / §4 锚点质量门控 | 质量门控、20ms fallback 与逐层严格更近判定不变；采样范围由本 Spec 规则 2.7 改为按需 ±15s 窗口，替代全时长采样。 |
+| 同 Spec §4 顺序窗口、播放头帧缓存、后退预填、远跳粗帧 | 全部不变；本 Spec 只替换源读取。 |
 | 同 Spec §5 音频排程 | 2s / 500ms 窗口、绝对时间排程、增益、变速、限幅规则不变；只把源获取改为窗口内 Range。 |
 | `specs/canvas/timeline/timeline-audio-separation.md` §5 第 2–3 条 | 分离音频仍复用视频源身份；音频取数与波形改按本 Spec 的 Range 路径，不改变分离/恢复业务规则。 |
 | `specs/canvas/canvas-audio-peaks-cache.md` 规则 2.5 / 2A.6 | 20 分钟 / 48MB 闸门只适用于 full-buffer 模式；时间线 Range 模式由本 Spec 规则 4 覆盖。峰值算法、缓存记录与 Worker 协议仍按该 Spec 2A.2 / 3 执行。 |
@@ -241,18 +250,39 @@
 ## 当前状态
 
 - 2026-12-12 起草、待确认；同日用户确认并授权实现（「确认，开始实现」）。
-- 2026-12-12 实现完成（未提交，状态保持「已确认」）。改动范围：
+- 2026-12-12 实现完成，随 `1b6fb3b4 feat(canvas): 时间线媒体改为 Range 按需读取` 提交并推送（状态保持「已确认」）。改动范围：
   - 新增 `web/src/lib/media/range-fetch.ts`（`rangeOnlyFetch` 强制 206、取消 200 响应体、校验 `Content-Range`、5xx 退避重试与错误分类）。
   - 新增 `web/src/features/canvas/timeline/media-worker/source-input.ts`（Worker 按用途打开 `UrlSource`：播放 32MiB / 4 并行，缩略图 16MiB / 2 并行；`Request` 保留凭据；错误映射 `source_auth` / `range_unsupported`）。
   - `SourceStore` 远端源改为描述化（不物化 Blob、不再读写 Cache Storage），新增按次描述代次、描述 LRU 与 pin；`SourceStore.open` 供 Worker 直接取 `{ url, credentials }`。
   - `MediaSessionPool` 增加 401/403/404 单次重描述重试与 `range_unsupported` 统计；`session-worker` 改用 `source-input` 并缓存确定性失败（有界 32 条），避免逐帧重复请求。
   - 音频懒加载：`ScheduledAudioClip` 只携带源引用，`AudioScheduler` 在 2s lookahead 内经 `TimelineSourceProvider` 解析并将 sink 引用计数释放。
   - 波形 Range 模式：`decode-worker` 用 `UrlSource` + `AudioSampleSink` 只读音频 sample 渐进回传部分峰值，无整包回退；`MAX_PEAK_BUCKETS = 65536` 动态桶宽；`TimelineClipWaveform` / `TimelineTracks` / `TimelineEditor` 接入源描述解析与 401 重描述。
-- 自动化检查（已验证）：`tsc --noEmit` 通过；变更文件 ESLint 通过；定向 Vitest 全绿（media-session-pool 14、source-store 12、session-source-input 6、playback-engine 18、audio-scheduler 17、audio-peaks 57、range-fetch 8、相邻预览/胶片条/TimelineTracks/TimelineClipWaveform 305）。web 全量 Vitest 单 worker：3420/3444 通过，24 项失败均在无关模块（HoverCard、UseFileAccessUrl、MediaAccessError、ResolvedHoverMedia、AssetBrowserPanel、DirectorOverlay、use-batch-connect-drag、Overlays；单独复跑与环境相关，与本次改动无调用关系），timeline / 音频 / 媒体套件无失败；验收 9 的全量套件全绿暂不能宣称。
+- 自动化检查（已验证）：`tsc --noEmit` 通过；变更文件 ESLint 通过；定向 Vitest 全绿（media-session-pool 14、source-store 12、session-source-input 6、playback-engine 18、audio-scheduler 17、audio-peaks 57、range-fetch 8、相邻预览/胶片条/TimelineTracks/TimelineClipWaveform 305）。web 全量 Vitest 单 worker：3420/3444 通过，24 项失败均在无关模块（HoverCard、UseFileAccessUrl、MediaAccessError、ResolvedHoverMedia、AssetBrowserPanel、DirectorOverlay、use-batch-connect-drag、Overlays；单独复跑与环境相关，与本次改动无调用关系），timeline / 音频 / 媒体套件无失败（当次全量未全绿，见下方收口复跑）。
 - 浏览器走查（已验证，2026-12-12，本地 dev + NAS MinIO signed 分发）：临时工程上传生成的 57,034,491 字节 / 50s H.264+AAC 视频（超过旧 48MB 门限），上传经预签名 PUT；打开时间线时源探测为 `206` 后 `ERR_ABORTED`（只读元数据），胶片条由 Worker 解码出 11 帧位图；执行「分离音频」后音频轨片段波形画布正常绘制（6000 个不透明像素、恒定振幅）；远跳 0→45.2s、后退 45.2→1.3s、拖动 8%→88% 播放头时间连续跟手；播放 2.6s 时间推进、音频排程统计 `audio.sourceOpened=3` / `audio.bufferScheduled=879`；媒体统计无 `source.rangeRejected` / `audio.rangeRejected` / `source.authRefresh`，`source.describe=1` / `source.describeHit=8`；无新增控制台错误或降级提示。临时工程与本地夹具已删除。
 - 未验证 / 限制：
-  - 浏览器网络面板不包含 Worker 目标，无法直接列出 Worker 的逐条 Range 请求与字节数；「打开不整包下载」「只读音频 sample」「总读取字节」由 `rangeOnlyFetch`（非 206 即拒绝）与单元测试保证，浏览器侧仅验证到页面级探测 `206` 与渲染成功；验收 1/4 的字节级记录未取得。
-  - p50/p95 拖动延迟、波形可见时间、缓存命中数值未测量（工具限制）；只做了功能走查。
-  - stream 分发未走查（当前 dev 后端为 S3 signed）；500MB / 50min 与 400 片段本轮未复测（400 片段依据既有 Spec 验收记录，未在本轮重跑）。
+  - 浏览器网络面板不包含 Worker 目标，无法直接列出 Worker 的逐条 Range 请求与字节数；「打开不整包下载」「只读音频 sample」「总读取字节」由 `rangeOnlyFetch`（非 206 即拒绝）与单元测试保证，浏览器侧仅验证到页面级探测 `206` 与渲染成功；验收 1/4 的字节级记录未取得（已由下方 2026-12-12 补测覆盖）。
+  - p50/p95 拖动延迟、波形可见时间、缓存命中数值未测量（工具限制）；只做了功能走查（已由下方 2026-12-12 补测覆盖）。
+  - stream 分发未走查（当前 dev 后端为 S3 signed）；500MB / 50min 与 400 片段本轮未复测（400 片段依据既有 Spec 验收记录，未在本轮重跑）（已由下方 2026-12-12 补测覆盖）。
   - 上传的 57MB 对象残留在演练桶（key `1/11/11f6…mp4`）；应用无文件删除接口，交由存储 GC / 用户处理。
-- 验收 9 的全量套件全绿与验收 10 的 signed/stream 双分发、字节级与 p50/p95 记录未完成，状态保持「已确认」；全部验收通过且提交经用户确认后，由用户设置「已实现」。
+- 收口复跑（2026-12-12）：web 全量 Vitest 单 worker 346 文件 / 3441 项全部通过（330.21s），此前记录的 24 项无关失败未复现；web `tsc --noEmit` 通过。验收 9 通过。
+- 2026-12-12 补测（验收 1 / 3 / 4 / 10；开发库 + NAS MinIO signed 与临时 local stream；夹具为已有 57,034,491B / 50s 视频与临时 487,271,938B / 3000s 视频；逐条 Range 与字节数由临时 `rangeOnlyFetch` instrumentation 记录，补测后已还原代码并删除脚本、临时工程、临时对象与本地夹具）：
+  - signed 分发（MinIO 预签名直连）：打开 3000s 工程时 peaks 扫描发出 1 个 `Range: bytes=0-` 请求并读取文件全部 487,271,938B（28s 完成；随后 peaks 写入 `noxrea-audio-peaks`：2ch、46875 桶、全非零、max 0.0914）；播放头 anchor 采样 151–156 请求 / 115.7MB（单请求最大 12.6MB）；胶片条在打开与缩放变化中共 190 请求 / 199.1MB；打开阶段三者合计约 641MB，大于文件本身。57MB / 50s 工程打开时 playback 61.2MB / 9 请求、thumbnail 103–112MB / 33–49 请求，合计 164–173MB。上述请求均为 206。
+  - stream 分发（`storage.backend=local`，走同源 `/api/files/...`）：两次打开编辑器共 80 请求 / 207.9MB（每次 36–44 请求、约 104MB），全部 206；每次打开仅 1 个 `bytes=0-`，单请求最大 16.25MB。波形从 `noxrea-audio-peaks` 缓存命中，无新的 peaks Range 请求，画布绘制 600 列 × 10px。播放 0→4.7s 与 45→50s 时时间按 1× 推进，AudioContext 为 running，2ch / 21.3ms 音频块正常排程；播放期间未出现新的 Range 请求（推断为打开扫描与会话缓存已覆盖所需字节，未单独验证缓存命中路径）。远跳 0→44.7s、后退 44.7→0.03s 均成功。
+  - 交互指标（signed 分发、预览可见）：播放头拖动 10s→20s 64 帧 p50 16.7ms / p95 17.1ms / max 50ms，1205s→1215s 66 帧 p50 16.7ms / p95 17.1ms / max 33.4ms；播放 3s 199 帧 p50 16.7ms / p95 17.1ms / max 50ms；三组均 0 帧 >50ms。远跳 05:05→20:05、后退 20:15→05:05 成功。stream 分发时预览面板处于后台节流（rAF ≈ 1fps），未取得有效帧间隔，故未记录 stream 的 p50/p95。
+  - 400 片段工程：打开、播放与 30s 内存观察均无 OOM；audio-scheduler 21 请求 / 79.2MB，playback 4 请求 / 31.9MB（≈32MiB 预算）。3000s 工程的音频轨由脚本按「分离音频」等价文档构建，未在本轮点击 UI「分离音频」；57MB 工程的 UI「分离音频」已在 signed 走查中验证。
+  - 与验收标准的冲突（未修复，需用户决定）：
+    - 验收 3：3000s 片段在默认 24px/s 下片段宽 72,000px，超过 Chrome Canvas2D 65,535px 上限，画布进入 placeholder，波形全透明；缩小到 60,000px 或「适配」到 12,000px 后波形完整绘制。属实现缺陷，需分段绘制/限宽或调整默认绘制宽度。
+    - 验收 4：peaks 扫描按音频 sample 的起止读取连续字节，MP4 音视频交织导致实际读取整包 487MB（音频轨压缩大小约 36MB），字节级不满足「接近音频轨压缩大小」；sample 选择层面只处理音频轨道。属交织容器下的读取放大，需调整验收口径或改为稀疏分块读取。
+    - 验收 1：打开 3000s 工程总读取约 641MB（peaks 487MB、anchor 采样 116MB、胶片条 199MB），超出「元数据 + 播放头窗口 + 可见缩略图与波形」的字节预算；全时长 anchor 采样与胶片条打开扫描是设计内行为，但与验收 1 的文字口径冲突。
+  - 状态保持「已确认」；待用户决定上述三项按缺陷修复、调整验收口径或豁免后，再设置「已实现」。
+- 2026-12-12 用户决定「按缺陷修复」，三项缺陷的修复已完成（状态仍为「已确认」，待用户验收）：
+  - 验收 3（超宽波形）：`draw-waveform.ts` 新增 `planWaveformTiles`，按峰值柱步长整数倍切块并限制单块 ≤65,535px 与 backing 像素预算；`TimelineClipWaveform` 改为多 canvas 分段绘制，总宽仍等于片段宽。
+  - 验收 4（peaks 整包读取）：新增 `web/src/lib/audio-peaks/sparse-mp4.ts`，解析顶层 box 与 `moov` 的 `stsc` / `stsz` / `stz2` / `stco` / `co64`，得到音频 chunk 字节区间；用零填充的 mediabunny `CustomSource`（`prefetchProfile: "none"`）只读取元数据与音频 chunk，分片 MP4 / 结构不支持 / Range 契约不满足时回退 `UrlSource`。`SparseByteReader` 以 span 为窗口缓存并顺序预取（小 span 整段、大 span 256KiB 窗口、向前预取 8 个 span），把 mediabunny 的逐 packet 读取合并为 chunk 级请求。
+  - 验收 1（打开阶段读取）：锚点采样改为按需窗口，`planAnchorTimesInRange` + `playback-engine` 在需要 anchor 时请求 `[t−15s, t+15s]`（31 帧、间距 ≥1s、192px，空/错连续 2 次禁用）；胶片条按可视窗口（外扩 256px、1024px 量化）规划块与订阅，无布局尺寸时退回整段。
+- 自动化检查（修复后，已验证）：web `tsc --noEmit` 通过；本次变更文件 ESLint 通过；web 全量 Vitest 单 worker 347 文件 / 3472 项全部通过（333.77s）；`npm run check:spec-links` 通过（Markdown 链接 497 条、路径引用 1361 处）。
+- 浏览器复测（已验证，2026-12-12，本地 dev + NAS MinIO signed 分发；夹具 486,998,142B / 3000s H.264 1.2Mbps + AAC 96kbps，时间线 1920×1080 / 30fps；逐条 Range 与字节数由临时 `rangeOnlyFetch` instrumentation 记录，修复后已还原）：
+  - 验收 4：首次打开时间线，peaks 稀疏扫描 15,006 请求 / 37,886,661B（约为 487MB 整包的 7.8%），其中音频 chunk 约 36.1MB、`moov` 与顶层元数据约 1.77MB（发现阶段与 CustomSource 各读取一次）；无 `peaks-url` 回退。同一扫描在 Node 集成基准中遍历 140,626 个 packet；若无 span 缓存/预取会退化为约 14 万次请求。
+  - 验收 3：3000s 片段在 24px/s 下波形为两块 canvas，CSS/背板宽 65,534px + 6,466px = 72,000px（DPR=1）；扫描完成后两块分别有 327,670 / 32,330 个非透明像素，无 placeholder；滚动到 24 分钟后波形随视口正常绘制。
+  - 验收 1：同一工程刷新后（peaks 命中缓存）打开编辑器新增 playback 4 请求 / 16,777,216B、thumbnail 3 请求 / 7,493,173B；首次打开另加 peaks 37.9MB（按两项相加约为 62MB，属刷新后打开读取的推算，未在同一轮同时打点）。远跳 0→24:23 仅新增 playback 2 请求 / 8,388,608B、thumbnail 4 请求 / 6,316,071B，播放头停在 24:23:29 时预览正常显示帧；对比补测基线（anchor 151–156 请求 / 115.7MB，胶片条 190 请求 / 199.1MB）不再出现全时长读取。
+- 清理：临时 instrumentation 已还原；临时工程、上传的 487MB 对象、本地夹具与临时脚本已删除。
+- 状态保持「已确认」；待用户验收上述三项并确认后，由用户设置「已实现」。

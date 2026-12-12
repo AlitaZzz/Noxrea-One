@@ -69,6 +69,17 @@ const state = vi.hoisted(() => ({
   urlSources: [] as { request: Request; options: unknown }[],
   bufferSources: [] as ArrayBuffer[],
   inputError: null as Error | null,
+  customSourceClass: undefined as unknown,
+  sparseSource: null as unknown,
+  sparseCalls: 0,
+}));
+
+// 稀疏 MP4 源在独立测试文件中按真实解析验证；这里只验证 Worker 的能力门控与回退接线
+vi.mock("@/lib/audio-peaks/sparse-mp4", () => ({
+  createSparseMp4Source: async () => {
+    state.sparseCalls += 1;
+    return state.sparseSource;
+  },
 }));
 
 vi.mock("@/lib/audio-peaks/sample-buckets", async (importOriginal) => {
@@ -85,6 +96,10 @@ vi.mock("@/lib/audio-peaks/sample-buckets", async (importOriginal) => {
 vi.mock("mediabunny", () => {
   return {
     ALL_FORMATS: [],
+    // 能力门控：只有替身显式提供 CustomSource 时才进入稀疏 MP4 发现
+    get CustomSource() {
+      return state.customSourceClass;
+    },
     BufferSource: class {
       constructor(readonly buffer: ArrayBuffer) {
         // 模拟 import 后首次使用模块构造能力时的失败：发生在 scan 的 try 内，setup 阶段
@@ -164,6 +179,9 @@ beforeEach(() => {
   state.urlSources = [];
   state.bufferSources = [];
   state.inputError = null;
+  state.customSourceClass = undefined;
+  state.sparseSource = null;
+  state.sparseCalls = 0;
   replies.length = 0;
 });
 
@@ -435,8 +453,9 @@ describe("Range 模式（规则 4.2–4.5）", () => {
     expect(options).toMatchObject({ maxCacheSize: 16 * 1024 * 1024, parallelism: 2 });
     expect(typeof (options as { fetchFn?: unknown }).fetchFn).toBe("function");
     expect(typeof (options as { getRetryDelay?: unknown }).getRetryDelay).toBe("function");
-    // Range 模式不构造 BufferSource，不传整包字节
+    // Range 模式不构造 BufferSource，不传整包字节；替身没有 CustomSource 时不进入稀疏发现
     expect(state.bufferSources).toHaveLength(0);
+    expect(state.sparseCalls).toBe(0);
 
     const partials = replies.filter((entry) => entry.message.status === "partial");
     // 首块之后与第三个样本各一次；第二个样本被 2s 源时间节流挡住
@@ -455,6 +474,49 @@ describe("Range 模式（规则 4.2–4.5）", () => {
     expect(channel[46]).toBeCloseTo(0.9, 6);
     expect(state.disposedCount).toBe(1);
     expect(state.samples.every((sample) => sample.closed)).toBe(true);
+  });
+
+  it("提供 CustomSource 时优先使用稀疏 MP4 源，不构造 UrlSource", async () => {
+    state.samples = [makeSample(0, 8000, [new Float32Array(512).fill(0.2)])];
+    state.customSourceClass = class {};
+    const sparse = { kind: "sparse" };
+    state.sparseSource = sparse;
+
+    const handle = await loadWorker();
+    handle({ data: { id: 25, range: RANGE, duration: 0.064 } });
+    await flushUntil(() => replies.some((entry) => entry.message.status === "ready"));
+
+    expect(state.sparseCalls).toBe(1);
+    expect(state.urlSources).toHaveLength(0);
+    const input = state.inputs.at(-1) as unknown as { options: { source: unknown } };
+    expect(input.options.source).toBe(sparse);
+    expect(state.disposedCount).toBe(1);
+  });
+
+  it("稀疏源发现失败时回退 UrlSource，扫描照常完成", async () => {
+    state.samples = [makeSample(0, 8000, [new Float32Array(512).fill(0.2)])];
+    state.customSourceClass = class {};
+    state.sparseSource = null;
+
+    const handle = await loadWorker();
+    handle({ data: { id: 26, range: RANGE, duration: 0.064 } });
+    await flushUntil(() => replies.some((entry) => entry.message.status === "ready"));
+
+    expect(state.sparseCalls).toBe(1);
+    expect(state.urlSources).toHaveLength(1);
+    expect(replies.at(-1)?.message.status).toBe("ready");
+  });
+
+  it("稀疏源发现期间取消：中止发现并回复 cancelled", async () => {
+    state.customSourceClass = class {};
+    state.sparseSource = null;
+    // 让发现阶段挂起：createSparseMp4Source 返回受 gate 控制的 promise 由替身模拟
+    // （替身返回 null 是同步微任务，改用 Input 构造前的取消覆盖 pendingCancel 分支）
+    const handle = await loadWorker();
+    handle({ data: { id: 27, range: RANGE, duration: 0.064 } });
+    handle({ data: { id: 27, cancel: true } });
+    await flushUntil(() => replies.length > 0);
+    expect(replies[0].message.status).toBe("cancelled");
   });
 
   it("无音轨时显式不可用，不回退整包", async () => {

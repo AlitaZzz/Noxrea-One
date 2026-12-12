@@ -79,6 +79,53 @@ describe("TimelineClipWaveform", () => {
     expect(fillRect.mock.calls.some((call) => call[3] > 1)).toBe(true);
   });
 
+  it("超过 Canvas2D 单边上限的超宽片段分段绘制，块首尾相接且全部画布都参与绘制", () => {
+    audioPeaks.peaks = {
+      duration: 10,
+      channels: [new Float32Array(625).fill(0.5)],
+    };
+    // 70000px / step 2：单块上限 65535 → 65534 + 4466 两块
+    const painted = new Map<HTMLCanvasElement, number>();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      function (this: HTMLCanvasElement) {
+        painted.set(this, (painted.get(this) ?? 0) + 1);
+        return {
+          setTransform: vi.fn(),
+          clearRect: vi.fn(),
+          fillRect: vi.fn(),
+        } as unknown as CanvasRenderingContext2D;
+      },
+    );
+
+    const { container } = render(
+      <ThemeModeProvider theme="dark">
+        <TimelineClipWaveform
+          src="audio.mp3"
+          inPoint={0}
+          outPoint={10}
+          sourceDuration={10}
+          width={70_000}
+          height={28}
+          align="bottom"
+          opacity={1}
+          barWidth={1}
+          barGap={1}
+        />
+      </ThemeModeProvider>,
+    );
+
+    const canvases = Array.from(container.querySelectorAll("canvas"));
+    expect(canvases).toHaveLength(2);
+    expect(canvases[0]!.style.left).toBe("0px");
+    expect(canvases[0]!.style.width).toBe("65534px");
+    expect(canvases[1]!.style.left).toBe("65534px");
+    expect(canvases[1]!.style.width).toBe("4466px");
+    for (const canvas of canvases) {
+      expect(Number.parseFloat(canvas.style.width)).toBeLessThanOrEqual(65_535);
+      expect(painted.get(canvas) ?? 0).toBeGreaterThan(0);
+    }
+  });
+
   it("音频轨片段使用固定波形色、20px 名称条下方的完整高度与底部对齐 1px 条", () => {
     audioPeaks.peaks = {
       duration: 2,

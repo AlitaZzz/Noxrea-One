@@ -36,7 +36,7 @@ import type {
   PrefetchWindowRequest,
   SampleAnchorsRequest,
 } from "../media-session/types";
-import { planAnchorTimes } from "../preview/anchor-plan";
+import { planAnchorTimesInRange } from "../preview/anchor-plan";
 import {
   coarseFrameAllowed,
   INTERACTIVE_FRAME_EPSILON,
@@ -1603,7 +1603,11 @@ async function sampleAnchors(request: SampleAnchorsRequest): Promise<void> {
 
     const duration = await session.input.computeDuration();
     if (sampleCancelled(request)) return;
-    const times = planAnchorTimes(duration, {
+    // 只采请求窗口；缺省为整个源（既有调用语义）。窗口按源时长钳制，
+    // 播放头 anchor 因此不会在打开时触发全时长扫描（验收 1）。
+    const windowStart = Math.max(0, Math.min(request.startTime ?? 0, duration));
+    const windowEnd = Math.max(windowStart, Math.min(request.endTime ?? duration, duration));
+    const times = planAnchorTimesInRange(windowStart, windowEnd, {
       maxAnchors: request.maxAnchors,
       minSpacing: request.minSpacing,
     });

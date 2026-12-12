@@ -72,7 +72,15 @@ export interface PlaybackEngineOptions {
 const FALLBACK_FPS = 30;
 const ANCHOR_SAMPLE_DELAY_MS = 800;
 const ANCHOR_RETRY_DELAY_MS = 600;
-const ANCHOR_MAX_FRAMES = 150;
+/**
+ * 需求驱动的 anchor 采样窗口：只覆盖播放头附近一个连续区间。
+ * 旧实现按源全时长等距采样 150 帧，50min 源在打开阶段就读取约 116MB；
+ * 而 anchor 只在目标 ±2s 内有意义，窗口外采样既浪费 I/O 也用不到。
+ */
+const ANCHOR_WINDOW_SECONDS = 15;
+const ANCHOR_WINDOW_MIN_SPACING = 1;
+const ANCHOR_WINDOW_MAX_FRAMES =
+  (ANCHOR_WINDOW_SECONDS * 2) / ANCHOR_WINDOW_MIN_SPACING + 1;
 const ANCHOR_MAX_WIDTH = 192;
 const ANCHOR_MAX_ATTEMPTS = 2;
 const PIN_WINDOW_SECONDS = 10;
@@ -107,10 +115,14 @@ export class PlaybackEngine {
   private readonly getTextureCapabilities:
     (() => { readonly maxTextureSize: number } | null) | undefined;
   private readonly getTransientBlendLayer: (() => boolean) | undefined;
-  private readonly anchorCandidates = new Map<string, MediaSourceHandle>();
-  private readonly anchorSampled = new Set<string>();
+  /** 已注册的视频源句柄：anchor 需求到来时按 mediaId 取回 */
+  private readonly anchorHandles = new Map<string, MediaSourceHandle>();
+  /** 每个源最近一次待采样需求（源时间）；同一源只保留最新位置 */
+  private readonly anchorDemands = new Map<string, number>();
   private readonly anchorAttempts = new Map<string, number>();
-  private anchorSamplingNow: MediaSourceHandle | null = null;
+  /** 连续失败后本会话禁用该源的 anchor 采样 */
+  private readonly anchorDisabled = new Set<string>();
+  private anchorSamplingNow: { handle: MediaSourceHandle; time: number } | null = null;
   private anchorAbort: AbortController | null = null;
   private anchorTimer: ReturnType<typeof setTimeout> | null = null;
   private preRollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -185,6 +197,11 @@ export class PlaybackEngine {
       ),
       resolveAnchor: (layer) => {
         const anchor = this.anchorStore.nearest(layer.source.id, layer.sourceTime);
+        // anchor 只在精确帧迟到时使用；缺少附近 anchor 时按需求补采当前窗口，
+        // 不再在打开时扫描整个源（验收 1）。
+        if (!anchor && layer.source.kind === "video") {
+          this.requestAnchorSampling(layer.source, layer.sourceTime);
+        }
         return anchor ? { time: anchor.time, bitmap: anchor.bitmap } : null;
       },
       onScrubDirectionChange: (direction, target) => {
@@ -249,7 +266,8 @@ export class PlaybackEngine {
     // 仅增益/静音变化时只更新在途 GainNode，不等待视觉重建，也不重启排程。
     const audioTask = this.refreshAudio(document, generation);
     this.sources.clear();
-    this.anchorCandidates.clear();
+    this.anchorHandles.clear();
+    this.anchorDemands.clear();
     this.cancelAnchorSampling();
     // 文档替换属于数据钳制：按新文档时长收回播放头，与编辑器的数据钳制一致；
     // UI 驱动的 seek/scrub 不走这里，可寻址上界由编辑器按有效跨度负责（model-revision 1.12）。
@@ -480,6 +498,7 @@ export class PlaybackEngine {
     this.updateDirectionPrefill(target);
     this.lastRequestedFrame = this.frameIndexOf(target);
     this.updatePinnedSources();
+    this.scheduleAnchorSampling();
     this.schedulePreRoll();
   }
 
@@ -895,10 +914,7 @@ export class PlaybackEngine {
         : {},
     );
     sources.set(ref.sourceId, handle);
-    if (handle.kind === "video") {
-      this.anchorCandidates.set(handle.id, handle);
-      this.scheduleAnchorSampling();
-    }
+    if (handle.kind === "video") this.anchorHandles.set(handle.id, handle);
     return handle;
   }
 
@@ -913,7 +929,34 @@ export class PlaybackEngine {
     this.stats.increment("source.pinUpdate");
   }
 
-  /** 空闲时按播放头附近发现的视频源逐个采样 anchor；播放/拖动期间暂停。 */
+  /**
+   * anchor 需求：精确帧迟到且附近没有可用 anchor 时登记。
+   * 同一源只保留最新位置；在途窗口覆盖该位置时不重复登记。
+   */
+  private requestAnchorSampling(handle: MediaSourceHandle, sourceTime: number): void {
+    if (
+      !this.anchorSamplingEnabled
+      || this.disposed
+      || this.anchorDisabled.has(handle.id)
+      || !(Number.isFinite(sourceTime) && sourceTime >= 0)
+    ) {
+      return;
+    }
+    const sampling = this.anchorSamplingNow;
+    if (
+      sampling?.handle.id === handle.id
+      && Math.abs(sampling.time - sourceTime) <= ANCHOR_WINDOW_SECONDS
+    ) {
+      return;
+    }
+    this.anchorDemands.set(handle.id, sourceTime);
+    this.scheduleAnchorSampling();
+  }
+
+  /**
+   * 空闲时采样一个待处理 anchor 窗口。播放/拖动期间不采样也不轮询计时器；
+   * 暂停、停止、定位、步进、文档替换与拖动结束都会重新调度保留的需求。
+   */
   private scheduleAnchorSampling(delayMs = ANCHOR_SAMPLE_DELAY_MS): void {
     if (
       !this.anchorSamplingEnabled
@@ -925,58 +968,77 @@ export class PlaybackEngine {
     ) {
       return;
     }
-    const next = this.nextAnchorCandidate();
-    if (!next) return;
+    if (this.nextAnchorDemand() === null) return;
     this.anchorTimer = setTimeout(() => {
       this.anchorTimer = null;
-      if (this.disposed) return;
-      if (this.playing || this.scrubbing) {
-        this.scheduleAnchorSampling();
-        return;
-      }
-      const candidate = this.nextAnchorCandidate();
-      if (candidate) void this.runAnchorSampling(candidate);
+      if (this.disposed || this.playing || this.scrubbing) return;
+      const demand = this.nextAnchorDemand();
+      if (demand) void this.runAnchorSampling(demand.handle, demand.time);
     }, Math.max(0, delayMs));
   }
 
-  private nextAnchorCandidate(): MediaSourceHandle | null {
-    for (const handle of this.anchorCandidates.values()) {
-      if (!this.anchorSampled.has(handle.id)) return handle;
+  private nextAnchorDemand(): { handle: MediaSourceHandle; time: number } | null {
+    for (const [id, time] of this.anchorDemands) {
+      const handle = this.anchorHandles.get(id);
+      if (!handle) {
+        this.anchorDemands.delete(id);
+        continue;
+      }
+      return { handle, time };
     }
     return null;
   }
 
-  private async runAnchorSampling(handle: MediaSourceHandle): Promise<void> {
-    this.anchorSamplingNow = handle;
+  /**
+   * 只采样当前播放头附近一个连续窗口（±15s、1s 间距）。窗口内可顺序解码，
+   * 读取量随窗口长度而不是源时长增长；窗口外的 anchor 本来也超出 2s 质量门限。
+   */
+  private async runAnchorSampling(handle: MediaSourceHandle, time: number): Promise<void> {
+    this.anchorSamplingNow = { handle, time };
     const controller = new AbortController();
     this.anchorAbort = controller;
     this.stats.increment("anchor.start");
+    let outcome: "success" | "empty" | "error" | "cancelled" = "error";
     try {
       const anchors = await this.anchorPool.sampleAnchors(handle, {
         sessionId: 1,
-        maxAnchors: ANCHOR_MAX_FRAMES,
+        startTime: Math.max(0, time - ANCHOR_WINDOW_SECONDS),
+        endTime: time + ANCHOR_WINDOW_SECONDS,
+        maxAnchors: ANCHOR_WINDOW_MAX_FRAMES,
         maxWidth: ANCHOR_MAX_WIDTH,
+        minSpacing: ANCHOR_WINDOW_MIN_SPACING,
         signal: controller.signal,
       });
       if (this.disposed) {
         for (const anchor of anchors) anchor.bitmap.close();
+        outcome = "cancelled";
         return;
       }
-      if (anchors.length > 0) this.anchorStore.add(handle.id, anchors);
-      this.anchorSampled.add(handle.id);
-      this.stats.increment("anchor.frames", anchors.length);
+      if (anchors.length > 0) {
+        this.anchorStore.add(handle.id, anchors);
+        this.stats.increment("anchor.frames", anchors.length);
+        outcome = "success";
+      } else {
+        outcome = "empty";
+      }
     } catch {
-      if (!this.disposed && !controller.signal.aborted) {
+      outcome = controller.signal.aborted ? "cancelled" : "error";
+    } finally {
+      if (outcome === "success") {
+        this.anchorAttempts.delete(handle.id);
+        if (this.anchorDemands.get(handle.id) === time) this.anchorDemands.delete(handle.id);
+      } else if (outcome === "error" || outcome === "empty") {
         const attempts = (this.anchorAttempts.get(handle.id) ?? 0) + 1;
         this.anchorAttempts.set(handle.id, attempts);
         this.stats.increment("anchor.failed");
         if (attempts >= ANCHOR_MAX_ATTEMPTS) {
-          // 同一源连续失败后本会话禁用后台采样，避免无限重试。
-          this.anchorSampled.add(handle.id);
+          // 同一源连续失败后本会话禁用采样，避免无限重试。
+          this.anchorDisabled.add(handle.id);
           this.stats.increment("anchor.disabled");
+          if (this.anchorDemands.get(handle.id) === time) this.anchorDemands.delete(handle.id);
         }
       }
-    } finally {
+      // 取消（播放/拖动抢占）保留需求，空闲后按同一位置重试
       if (this.anchorAbort === controller) this.anchorAbort = null;
       this.anchorSamplingNow = null;
       if (!this.disposed && !this.playing && !this.scrubbing) {

@@ -139,6 +139,8 @@ describe("MediaSessionPool", () => {
       maxAnchors: 5,
       maxWidth: 64,
       minSpacing: 0.5,
+      startTime: 40,
+      endTime: 70,
     });
 
     const message = worker.messages.find((item) => item.type === "sample-anchors");
@@ -149,6 +151,8 @@ describe("MediaSessionPool", () => {
       maxAnchors: 5,
       maxWidth: 64,
       minSpacing: 0.5,
+      startTime: 40,
+      endTime: 70,
     });
 
     const bitmap = { width: 64, height: 36, close: vi.fn() } as unknown as ImageBitmap;

@@ -184,6 +184,10 @@ export interface SampleAnchorsRequest {
   readonly maxWidth: number;
   /** 锚点最小间距（秒） */
   readonly minSpacing: number;
+  /** 采样窗口起点（秒）；缺省从源起点开始 */
+  readonly startTime?: number;
+  /** 采样窗口终点（秒）；缺省到源时长结束 */
+  readonly endTime?: number;
 }
 
 export interface AnchorSample {

@@ -91,6 +91,13 @@ export interface FilmstripPlanInput {
   dpr: number;
   /** 源首个可解码帧的 tick；缺省为 0（源栅格从源时间 0 开始） */
   firstPlayableTick?: number;
+  /**
+   * 可视窗口（片段内 CSS px，左闭右开）。提供时只规划与窗口相交的块：
+   * 50min 片段宽 72,000px，整段 63 块在打开时会解码大量离屏帧；
+   * 打开阶段只应读取「可见缩略图」。
+   */
+  visibleStart?: number;
+  visibleEnd?: number;
 }
 
 function isPositiveFinite(value: number | undefined): value is number {
@@ -242,11 +249,21 @@ export function planFilmstrip(input: FilmstripPlanInput): FilmstripPlan | null {
     Math.round(displayTileWidth * (FILMSTRIP_LOGICAL_DECODE_HEIGHT / tileHeight) * dpr),
   );
 
+  const hasWindow =
+    Number.isFinite(input.visibleStart)
+    && Number.isFinite(input.visibleEnd)
+    && (input.visibleEnd as number) > (input.visibleStart as number);
+  const windowStart = hasWindow ? (input.visibleStart as number) : 0;
+  const windowEnd = hasWindow ? (input.visibleEnd as number) : clipWidth;
+
   const tiles: FilmstripTile[] = [];
   const tickSet = new Set<number>();
   for (let index = 0; index < tileCount; index += 1) {
     // 块宽恒定；右端超出片段的部分由容器的 overflow-hidden 裁剪，不缩窄末块
     const left = index * displayTileWidth;
+    if (hasWindow && (left >= windowEnd || left + displayTileWidth <= windowStart)) {
+      continue;
+    }
     const sampleSeconds =
       clipIn + ((index + 0.5) * displayTileWidth) / pixelsPerSecond;
     // 取块中心所在源时间 tick（向下取整），钳制到片段内最后一个 tick，保证 tick 时间 < clip.out

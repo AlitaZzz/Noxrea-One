@@ -2,7 +2,12 @@
 /** 共享波形绘制：多声道合成与边界（Spec 2A.2，2026-11-29 修复） */
 import { describe, expect, it, vi } from "vitest";
 
-import { drawWaveformBars } from "@/lib/audio-peaks/draw-waveform";
+import {
+  drawWaveformBars,
+  MAX_WAVEFORM_BACKING_PIXELS,
+  MAX_WAVEFORM_CANVAS_DIMENSION,
+  planWaveformTiles,
+} from "@/lib/audio-peaks/draw-waveform";
 
 function draw(channels: Float32Array[], duration = 1) {
   const fillRect = vi.fn();
@@ -102,6 +107,68 @@ describe("drawWaveformBars", () => {
     expect(burned[2].fillStyle).toBe("");
     // output 恰好为 1（0 dBFS）不燃烧：每根条只有一次基础色绘制
     expect(drawMapped({ amplitude: 1, fractionAt: () => 1, burnColor: "orange" })).toHaveLength(15);
+  });
+});
+
+describe("planWaveformTiles（验收 3 分段绘制）", () => {
+  it("普通宽度只排一块且保留 DPR；超宽片段按 Canvas2D 上限分段", () => {
+    expect(planWaveformTiles(300, 30, 2, 3)).toEqual({
+      dpr: 2,
+      tiles: [{ left: 0, width: 300 }],
+    });
+
+    const wide = planWaveformTiles(72_000, 31, 1, 3);
+    expect(wide.dpr).toBe(1);
+    expect(wide.tiles.length).toBeGreaterThan(1);
+    for (const tile of wide.tiles) {
+      expect(tile.width).toBeLessThanOrEqual(MAX_WAVEFORM_CANVAS_DIMENSION);
+      expect(tile.width * wide.dpr).toBeLessThanOrEqual(MAX_WAVEFORM_CANVAS_DIMENSION);
+    }
+    // 块首尾相接、覆盖整个片段
+    expect(wide.tiles[0]!.left).toBe(0);
+    for (let index = 1; index < wide.tiles.length; index += 1) {
+      expect(wide.tiles[index]!.left).toBe(
+        wide.tiles[index - 1]!.left + wide.tiles[index - 1]!.width,
+      );
+    }
+    const last = wide.tiles[wide.tiles.length - 1]!;
+    expect(last.left + last.width).toBe(72_000);
+  });
+
+  it("除末块外块宽与起点都是条宽的整数倍，接缝相位连续", () => {
+    for (const [width, dpr, step] of [
+      [72_000, 1, 3],
+      [72_000, 2, 3],
+      [150_000, 1.5, 2],
+      [65_536, 1, 1],
+    ] as const) {
+      const plan = planWaveformTiles(width, 40, dpr, step);
+      plan.tiles.forEach((tile, index) => {
+        expect(tile.left % step).toBe(0);
+        if (index < plan.tiles.length - 1) expect(tile.width % step).toBe(0);
+      });
+    }
+  });
+
+  it("DPR 2 的整段 backing 超出像素预算时降为 1", () => {
+    // 100000 × 200 × 2² = 80M 像素，超过 16Mi 预算
+    const plan = planWaveformTiles(100_000, 200, 2, 3);
+    expect(plan.dpr).toBe(1);
+    // 宽 30000 / 高 100：30000 × 100 × 4 = 12M 未超预算，保留 DPR 2
+    expect(planWaveformTiles(30_000, 100, 2, 3).dpr).toBe(2);
+    expect(MAX_WAVEFORM_BACKING_PIXELS).toBe(16 * 1024 * 1024);
+  });
+
+  it("非法尺寸与条宽回退到最小合法值", () => {
+    expect(planWaveformTiles(Number.NaN, 0, Number.NaN, 0)).toEqual({
+      dpr: 1,
+      tiles: [{ left: 0, width: 1 }],
+    });
+    // 条宽大于单块上限时只保证不超过画布上限
+    const hugeStep = planWaveformTiles(100_000, 10, 1, 100_000);
+    for (const tile of hugeStep.tiles) {
+      expect(tile.width).toBeLessThanOrEqual(MAX_WAVEFORM_CANVAS_DIMENSION);
+    }
   });
 });
 

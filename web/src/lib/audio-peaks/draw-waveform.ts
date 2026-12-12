@@ -6,6 +6,60 @@
  * 会重复计算同一个桶。分桶定位规则由调用方给出（静态全源、片段按探测时长
  * 重映射），本函数只负责把时间点映射到桶并画条，避免两处各自维护绘制循环。
  */
+
+/** 浏览器 Canvas2D 单边上限（Chrome 65535；超过后画布进入 placeholder，绘制全透明） */
+export const MAX_WAVEFORM_CANVAS_DIMENSION = 65_535;
+/**
+ * 单个片段波形的 backing 像素预算。超宽片段（如 50min × 24px/s）在 DPR 2 下
+ * 会占用数十 MB；超过预算时降到 DPR 1，横向精度由峰值桶决定，视觉差异可忽略。
+ */
+export const MAX_WAVEFORM_BACKING_PIXELS = 16 * 1024 * 1024;
+
+export interface WaveformTile {
+  /** 相对片段左边缘的 CSS px 偏移 */
+  readonly left: number;
+  /** CSS px 宽度 */
+  readonly width: number;
+}
+
+export interface WaveformTilePlan {
+  readonly dpr: number;
+  readonly tiles: readonly WaveformTile[];
+}
+
+/**
+ * 把片段波形拆成不超过 Canvas2D 单边上限的瓦片（规则：验收 3 分段绘制）。
+ *
+ * 除末块外每块宽度都是 `step`（条宽 + 间隔）的整数倍，使各块的条形相位与
+ * 整段连续绘制一致，接缝处不会出现半条或错位；调用方按块起点把局部 x 映射回
+ * 全片段时间。DPR 先按像素预算钳制，再据此计算单块最大 CSS 宽。
+ */
+export function planWaveformTiles(
+  cssWidth: number,
+  cssHeight: number,
+  rawDpr: number,
+  step: number,
+): WaveformTilePlan {
+  const width = Math.max(1, Math.round(Number.isFinite(cssWidth) ? cssWidth : 1));
+  const height = Math.max(1, Math.round(Number.isFinite(cssHeight) ? cssHeight : 1));
+  let dpr = Math.min(2, Math.max(1, Number.isFinite(rawDpr) ? rawDpr : 1));
+  if (width * height * dpr * dpr > MAX_WAVEFORM_BACKING_PIXELS) dpr = 1;
+
+  const barStep = Math.max(1, Math.round(Number.isFinite(step) ? step : 1));
+  const maxTileWidth = Math.max(1, Math.floor(MAX_WAVEFORM_CANVAS_DIMENSION / dpr));
+  // 单块宽度取 step 的整数倍；step 本身超过上限时只保证不超过画布上限
+  const tileWidth = Math.max(
+    1,
+    maxTileWidth >= barStep ? Math.floor(maxTileWidth / barStep) * barStep : maxTileWidth,
+  );
+
+  const tiles: WaveformTile[] = [];
+  for (let left = 0; left < width; left += tileWidth) {
+    tiles.push({ left, width: Math.min(tileWidth, width - left) });
+  }
+  return { dpr, tiles };
+}
+
 export interface DrawWaveformBarsOptions {
   /** 峰值记录：至少含一个非空声道；时长必须为正有限数 */
   channels: readonly Float32Array[];

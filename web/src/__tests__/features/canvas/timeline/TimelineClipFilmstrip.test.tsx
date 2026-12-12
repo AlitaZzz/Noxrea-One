@@ -40,9 +40,10 @@ const PLAN3: FilmstripPlan = {
 
 class FakeRuntime {
   specs: FilmstripSubscriberSpec[] = [];
+  cachedSpecs: Array<Omit<FilmstripSubscriberSpec, "onPlan" | "onTile">> = [];
   unsubscribed = 0;
   cachedPlan(spec: Omit<FilmstripSubscriberSpec, "onPlan" | "onTile">): FilmstripPlan | null {
-    void spec;
+    this.cachedSpecs.push(spec);
     return null;
   }
   borrowCachedTiles(): FilmstripCachedSnapshot {
@@ -145,6 +146,20 @@ function renderFilmstrip(
 
 function srcsOf(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll("img")).map((image) => image.getAttribute("src") ?? "");
+}
+
+function layoutRect(left: number, width: number, height = 62): DOMRect {
+  return {
+    left,
+    right: left + width,
+    top: 0,
+    bottom: height,
+    width,
+    height,
+    x: left,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect;
 }
 
 function renderSuspended(runtime: FakeRuntime, container: HTMLElement): void {
@@ -881,5 +896,86 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
       spec.onTile(20, "blob:right");
     });
     expect(srcsOf(container)).toEqual(["blob:left", "blob:left", "blob:right"]);
+  });
+
+  it("订阅只覆盖滚动视口窗口：外扩 256px、按 1024px 量化，滚动后重订", async () => {
+    const layout = { clipLeft: 0, clipWidth: 5000 };
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        const element = this as HTMLElement;
+        if (element.dataset?.timelineFilmstrip !== undefined) {
+          return layoutRect(layout.clipLeft, layout.clipWidth);
+        }
+        // 滚动泳道：视口 [0, 800)
+        return layoutRect(0, 800);
+      },
+    );
+    try {
+      const runtime = new FakeRuntime();
+      renderFilmstrip(runtime, { clipWidth: 5000, clipOut: 50 });
+      act(() => latestObserver().trigger(true));
+      expect(runtime.specs).toHaveLength(1);
+      // 可见 [0, 800)，外扩 256 → [0, 1056)，向上量化到 2048
+      expect(runtime.specs[0].visibleStart).toBe(0);
+      expect(runtime.specs[0].visibleEnd).toBe(2048);
+      expect(
+        runtime.cachedSpecs.some(
+          (spec) => spec.visibleStart === 0 && spec.visibleEnd === 2048,
+        ),
+      ).toBe(true);
+
+      // 片段随滚动右移 1000px：窗口 [744, 2056) → [0, 3072)，重新订阅
+      layout.clipLeft = -1000;
+      await act(async () => {
+        document.dispatchEvent(new Event("scroll"));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+      expect(runtime.specs).toHaveLength(2);
+      expect(runtime.specs[1].visibleStart).toBe(0);
+      expect(runtime.specs[1].visibleEnd).toBe(3072);
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("没有布局尺寸时退回整段计划（窗口为零）", () => {
+    const runtime = new FakeRuntime();
+    renderFilmstrip(runtime);
+    act(() => latestObserver().trigger(true));
+    expect(runtime.specs).toHaveLength(1);
+    expect(runtime.specs[0].visibleStart).toBe(0);
+    expect(runtime.specs[0].visibleEnd).toBe(0);
+  });
+
+  it("离屏后丢弃窗口，重新相交按新位置测量并重订", async () => {
+    const layout = { clipLeft: 0 };
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        const element = this as HTMLElement;
+        if (element.dataset?.timelineFilmstrip !== undefined) {
+          return layoutRect(layout.clipLeft, 5000);
+        }
+        return layoutRect(0, 800);
+      },
+    );
+    try {
+      const runtime = new FakeRuntime();
+      renderFilmstrip(runtime, { clipWidth: 5000, clipOut: 50 });
+      act(() => latestObserver().trigger(true));
+      expect(runtime.specs).toHaveLength(1);
+      expect(runtime.specs[0].visibleEnd).toBe(2048);
+
+      act(() => latestObserver().trigger(false));
+      expect(runtime.unsubscribed).toBe(1);
+
+      // 离屏期间移动到新位置；重新相交前必须先测量新窗口
+      layout.clipLeft = -2000;
+      act(() => latestObserver().trigger(true));
+      expect(runtime.specs).toHaveLength(2);
+      expect(runtime.specs[1].visibleStart).toBe(1024);
+      expect(runtime.specs[1].visibleEnd).toBe(3072);
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });

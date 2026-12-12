@@ -277,6 +277,72 @@ describe("planFilmstrip（10.15.3.2）", () => {
     }
   });
 
+  it("可视窗口只排相交块：块索引/位置/采样与整段计划一致", () => {
+    const base = {
+      clipIn: 0,
+      clipOut: 3000,
+      clipWidth: 72_000,
+      displayWidth: 1920,
+      displayHeight: 1080,
+      dpr: 1,
+    };
+    const full = planFilmstrip(base);
+    const windowed = planFilmstrip({ ...base, visibleStart: 36_000, visibleEnd: 38_000 });
+    expect(full).not.toBeNull();
+    expect(windowed).not.toBeNull();
+    if (!full || !windowed) return;
+    expect(full.tiles).toHaveLength(FILMSTRIP_MAX_TILES);
+    expect(windowed.tiles.length).toBeGreaterThan(0);
+    expect(windowed.tiles.length).toBeLessThan(6);
+    const fullByIndex = new Map(full.tiles.map((tile) => [tile.index, tile]));
+    for (const tile of windowed.tiles) {
+      // 与窗口相交（左闭右开，块右端恰好等于窗口起点也算不相交）
+      expect(tile.left).toBeLessThan(38_000);
+      expect(tile.left + tile.width).toBeGreaterThan(36_000);
+      const original = fullByIndex.get(tile.index);
+      expect(original).toBeDefined();
+      if (!original) continue;
+      expect(tile).toEqual(original);
+    }
+    expect(windowed.tiles.map((tile) => tile.tick)).toEqual(
+      windowed.tiles.map((tile) => fullByIndex.get(tile.index)!.tick),
+    );
+    expect(windowed.ticks).toEqual([...windowed.ticks].sort((a, b) => a - b));
+    // 窗口只覆盖局部，采样集合远小于整段
+    expect(windowed.ticks.length).toBeLessThan(full.ticks.length);
+  });
+
+  it("窗口边界按半开区间：结束于窗口起点的块与起始于窗口终点的块都不排", () => {
+    const base = {
+      clipIn: 0,
+      clipOut: 10,
+      clipWidth: 1000,
+      displayWidth: 1920,
+      displayHeight: 1080,
+      dpr: 1,
+    };
+    const full = planFilmstrip(base);
+    expect(full).not.toBeNull();
+    if (!full) return;
+    const tile = full.tiles[2]!;
+    const windowed = planFilmstrip({
+      ...base,
+      visibleStart: tile.left,
+      visibleEnd: tile.left + tile.width,
+    });
+    expect(windowed).not.toBeNull();
+    expect(windowed?.tiles.map((entry) => entry.index)).toEqual([tile.index]);
+
+    // 完全落在最后一块右侧的窗口没有任何相交块
+    const last = full.tiles[full.tiles.length - 1]!;
+    const beyond = last.left + last.width + 10;
+    expect(
+      planFilmstrip({ ...base, visibleStart: beyond, visibleEnd: beyond + 100 }),
+    ).toBeNull();
+    // end <= start 视为没有窗口知识：退回整段计划（组件无布局尺寸时的回退）
+    expect(planFilmstrip({ ...base, visibleStart: 0, visibleEnd: 0 })).toEqual(full);
+  });
+
   it("不排块的边界：0 宽、不足 1 tick、尺寸非法、首帧晚于 out", () => {
     const base = {
       clipIn: 0,

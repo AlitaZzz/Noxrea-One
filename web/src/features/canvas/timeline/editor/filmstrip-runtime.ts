@@ -42,6 +42,9 @@ export interface FilmstripSubscriberSpec {
   clipOut: number;
   clipWidth: number;
   dpr: number;
+  /** 可视窗口（片段内 CSS px）；缺省规划整个片段 */
+  visibleStart?: number;
+  visibleEnd?: number;
   /**
    * 只读缓存（换位浮层）：只绑定已经解码并缓存的块，缺失键保留海报；
    * 不打开源、不登记新请求、不扩展会话生命周期（10.15.3.2.4 / 10.15.9.52）。
@@ -273,6 +276,8 @@ export class FilmstripRuntime {
       displayHeight: meta.height,
       dpr: spec.dpr,
       firstPlayableTick: meta.firstPlayableTick,
+      visibleStart: spec.visibleStart,
+      visibleEnd: spec.visibleEnd,
     });
   }
 
@@ -560,6 +565,8 @@ export class FilmstripRuntime {
       displayHeight: meta.height,
       dpr: spec.dpr,
       firstPlayableTick: meta.firstPlayableTick,
+      visibleStart: spec.visibleStart,
+      visibleEnd: spec.visibleEnd,
     });
     if (!plan) {
       this.scheduleSweep(session);

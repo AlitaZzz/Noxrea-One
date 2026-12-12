@@ -11,6 +11,10 @@
  * 槽位；已显示 URL 按槽位 index 保留到新解码计划交付同槽位块时原位替换。裁剪切点、
  * 有效 DPR 或解码尺寸（含 63 块密度下限）变化构成新代次，旧代 URL 不跨代复用。
  *
+ * 解码计划只覆盖滚动视口内的窗口：以片段容器与滚动泳道的矩形计算可视区间，
+ * 外扩 256px（与观察器 rootMargin 一致）并按 1024px 网格量化；滚动/缩放跨网格时
+ * 重新订阅，离屏块不登记解码。没有布局尺寸时退回整段计划。
+ *
  * 缺块回退来源按 10.15.12.2：优先复用当前已解码块中按 index 最近者（并列取左侧），
  * 没有已解码块时才使用片段海报 URL；二者都不可用时不渲染。回退块只复用既有 URL，
  * 不新增请求、不挂 `onError`、不写缓存键。
@@ -79,6 +83,9 @@ interface FilmstripTilesProps {
   cacheOnly: boolean;
   initialSnapshot: boolean;
   visible: boolean;
+  /** 片段内可视窗口（CSS px，左闭右开）：只规划窗口相交块；缺省规划整个片段 */
+  visibleStart?: number;
+  visibleEnd?: number;
   /** 导出挂起期间保留 tile DOM 且继续显示；相交退出仍由外层卸载整层。 */
   keepMounted: boolean;
   /** 视频海报地址：无解码 URL 的槽位渲染同几何回退块（10.15.12） */
@@ -102,6 +109,17 @@ interface BorrowedCachedTiles {
 }
 
 const EMPTY_BORROWED: BorrowedCachedTiles = { urls: EMPTY_URLS, keys: [] };
+
+/** 可视窗口外扩：与观察器 rootMargin 一致，接近视口时提前规划 */
+const FILMSTRIP_WINDOW_MARGIN_PX = 256;
+/** 窗口按固定网格量化：滚动只在跨网格时重排计划 */
+const FILMSTRIP_WINDOW_QUANTUM_PX = 1024;
+
+/** 片段内可视窗口（CSS px，左闭右开） */
+interface FilmstripVisibleWindow {
+  start: number;
+  end: number;
+}
 
 function sameUrls(
   left: ReadonlyMap<number, string>,
@@ -179,6 +197,8 @@ function FilmstripTiles({
   cacheOnly,
   initialSnapshot,
   visible,
+  visibleStart,
+  visibleEnd,
   keepMounted,
   posterUrl,
   posterReloadToken,
@@ -197,7 +217,16 @@ function FilmstripTiles({
       return { generation: null, urls: new Map() };
     }
     const seedPlan =
-      runtime.cachedPlan({ src, clipIn, clipOut, clipWidth, dpr, cacheOnly })
+      runtime.cachedPlan({
+        src,
+        clipIn,
+        clipOut,
+        clipWidth,
+        dpr,
+        cacheOnly,
+        visibleStart,
+        visibleEnd,
+      })
       ?? planPosterStrip({
         clipWidth,
         clipOut,
@@ -213,15 +242,38 @@ function FilmstripTiles({
   // 没有观察器知识且从未收到过计划时不渲染任何块（10.15.3.3.3）；曾经收到过计划的
   // 离屏片段保留最后计划的逐块回退，直到重新相交后按新计划订阅。
   const canRender = visible || keepMounted || previewOnly || state.generation != null;
+  // 可视窗口按实时宽度坐标系测量；解码计划按防抖后的宽度生成，必须把窗口
+  // 换算到同一坐标系，缩放防抖窗口期也不会取到错位的块（10.15.13.2）。
+  const windowScale = clipWidth > 0 ? requestWidth / clipWidth : 1;
+  const requestWindowStart = visibleStart == null ? undefined : visibleStart * windowScale;
+  const requestWindowEnd = visibleEnd == null ? undefined : visibleEnd * windowScale;
   // 显示计划始终按实时宽度生成；解码计划按防抖后的宽度生成。`onPlan` 只更新
   // 解码代次与已交付 URL，不替换显示计划（10.15.13.1）。
   const requestPlan =
     canRender && runtime
-      ? runtime.cachedPlan({ src, clipIn, clipOut, clipWidth: requestWidth, dpr, cacheOnly })
+      ? runtime.cachedPlan({
+          src,
+          clipIn,
+          clipOut,
+          clipWidth: requestWidth,
+          dpr,
+          cacheOnly,
+          visibleStart: requestWindowStart,
+          visibleEnd: requestWindowEnd,
+        })
       : null;
   const livePlan =
     canRender && runtime
-      ? runtime.cachedPlan({ src, clipIn, clipOut, clipWidth, dpr, cacheOnly })
+      ? runtime.cachedPlan({
+          src,
+          clipIn,
+          clipOut,
+          clipWidth,
+          dpr,
+          cacheOnly,
+          visibleStart,
+          visibleEnd,
+        })
       : null;
   // 胶片计划缺失（未订阅、不可解码、尺寸未知或无可用帧）且需要呈现时，按海报宽高比
   // 生成临时逐块计划：全部槽位渲染回退块，元数据就绪后切换到胶片计划（10.15.12.3）。
@@ -249,6 +301,8 @@ function FilmstripTiles({
       clipWidth: requestWidth,
       dpr,
       cacheOnly,
+      visibleStart: requestWindowStart,
+      visibleEnd: requestWindowEnd,
       onPlan: (nextPlan) => {
         decodePlanRef.current = nextPlan;
         const nextGeneration = planGeneration(
@@ -282,7 +336,19 @@ function FilmstripTiles({
         });
       },
     });
-  }, [previewOnly, runtime, visible, src, clipIn, clipOut, requestWidth, dpr, cacheOnly]);
+  }, [
+    previewOnly,
+    runtime,
+    visible,
+    src,
+    clipIn,
+    clipOut,
+    requestWidth,
+    dpr,
+    cacheOnly,
+    requestWindowStart,
+    requestWindowEnd,
+  ]);
 
   // 缓存快照持有引用：只读预览与合并快照没有正式订阅，若直接消费
   // `cachedTiles` 的裸 URL，LRU 可在 `<img>` 加载前关闭条目并 revoke。
@@ -379,6 +445,7 @@ export function TimelineClipFilmstrip({
   posterReloadToken = 0,
   posterSize = null,
 }: TimelineClipFilmstripProps) {
+  const runtime = useFilmstripRuntime();
   const containerRef = useRef<HTMLDivElement | null>(null);
   // 浮层首帧快照不经观察回调直接绑定缓存；普通只读预览仍只消费观察器确认可见的块。
   const [initialSnapshotActive] = useState(initialSnapshot);
@@ -391,6 +458,72 @@ export function TimelineClipFilmstrip({
   const [dpr, setDpr] = useState(() =>
     typeof window === "undefined" ? 1 : normalizeFilmstripDpr(window.devicePixelRatio || 1),
   );
+
+  // 可视窗口：只规划与滚动视口相交的胶片块。50min 片段宽 72,000px，整段
+  // 63 块会在打开时解码大量离屏帧；打开阶段只应读取可见缩略图。只读缓存
+  // 没有采样，无需窗口。
+  const [visibleWindow, setVisibleWindow] = useState<FilmstripVisibleWindow | null>(null);
+  // 窗口只在有运行时、观察器确认相交时有效。失去条件时在渲染期丢弃窗口：
+  // 重新相交必须先由布局 effect 测得新窗口，不得沿用滚动前的位置登记解码。
+  const windowEligible = !cacheOnly && visibility === "visible" && runtime != null;
+  const [windowEligibleBefore, setWindowEligibleBefore] = useState(windowEligible);
+  if (windowEligibleBefore !== windowEligible) {
+    setWindowEligibleBefore(windowEligible);
+    setVisibleWindow(null);
+  }
+  useLayoutEffect(() => {
+    // 只为观察器确认相交的片段挂滚动监听：窗口只在即将订阅时才需要，
+    // 离屏片段不参与每个滚动帧的矩形测量。没有运行时就没有订阅，窗口
+    // 测量没有消费方，同样不挂监听。
+    if (!windowEligible) return;
+    const node = containerRef.current;
+    if (!node) return;
+    let frame = 0;
+    const update = (): void => {
+      frame = 0;
+      const clip = node.getBoundingClientRect();
+      if (!(clip.width > 0)) {
+        // 没有布局尺寸（未渲染或轨道折叠）时无法测量窗口：退回整段计划
+        setVisibleWindow((current) =>
+          current && current.start === 0 && current.end === 0
+            ? current
+            : { start: 0, end: 0 },
+        );
+        return;
+      }
+      const root = scrollRoot.current?.getBoundingClientRect() ?? null;
+      const viewLeft = root ? root.left : 0;
+      const viewRight = root ? root.right : window.innerWidth;
+      const rawStart = Math.max(0, viewLeft - clip.left - FILMSTRIP_WINDOW_MARGIN_PX);
+      // 窗口至少保留 1px，避免右边界与起点重合得到空区间
+      const rawEnd = Math.max(
+        rawStart + 1,
+        Math.min(clip.width, viewRight - clip.left + FILMSTRIP_WINDOW_MARGIN_PX),
+      );
+      const start =
+        Math.max(0, Math.floor(rawStart / FILMSTRIP_WINDOW_QUANTUM_PX))
+        * FILMSTRIP_WINDOW_QUANTUM_PX;
+      const end =
+        Math.ceil(rawEnd / FILMSTRIP_WINDOW_QUANTUM_PX) * FILMSTRIP_WINDOW_QUANTUM_PX;
+      setVisibleWindow((current) =>
+        current && current.start === start && current.end === end
+          ? current
+          : { start, end },
+      );
+    };
+    const schedule = (): void => {
+      if (frame === 0) frame = window.requestAnimationFrame(update);
+    };
+    // 滚动不冒泡：在捕获阶段监听文档上所有滚动容器；滚动与缩放都会改变窗口
+    update();
+    document.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+      document.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [clipWidth, scrollRoot, suspended, windowEligible]);
 
   // 导出挂起清掉过期的相交知识：retroactive 地复位，恢复后等新回调；
   // 期间停止观察，不产生新的相交事件。
@@ -469,7 +602,10 @@ export function TimelineClipFilmstrip({
   }, [cacheOnly, initialSnapshotActive, scrollRoot, suspended]);
 
   // 只读预览由调用方为当前可见片段显式发起；观察器只决定正式订阅的可见性。
-  const visible = !suspended && (cacheOnly || visibility === "visible");
+  // 窗口测量完成前不订阅：首帧不得用整段计划登记 63 块解码（10.15.3.3）。
+  // 没有运行时就没有订阅，窗口无从消费（也不测量）：相交即呈现逐块回退。
+  const visible = !suspended
+    && (cacheOnly || (visibility === "visible" && (runtime == null || visibleWindow != null)));
 
   return (
     <div
@@ -488,6 +624,8 @@ export function TimelineClipFilmstrip({
         cacheOnly={cacheOnly}
         initialSnapshot={initialSnapshot}
         visible={visible}
+        visibleStart={visibleWindow?.start}
+        visibleEnd={visibleWindow?.end}
         keepMounted={suspended}
         posterUrl={posterUrl}
         posterReloadToken={posterReloadToken}
