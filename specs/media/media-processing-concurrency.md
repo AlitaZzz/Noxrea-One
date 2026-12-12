@@ -90,7 +90,7 @@
 
 - **请求次数限流（改造前）**：`createMediaEditRoute` 在入口对 8 个媒体路由（截帧、片段截取、音频片段、音频变速、画面裁剪、分离音轨、雪碧图、预览代理）共用一个按用户限流：硬编码 20 次 / 60 秒（[media-edit.ts](../../server/http/routes/media-edit.ts)）。限流器是进程内滑动窗口（[ratelimit/index.ts](../../server/core/ratelimit/index.ts)，每条请求记录 60 秒后过期），计数发生在缓存检查之前：雪碧图 / 代理命中缓存时不跑 ffmpeg，同样扣额度。
 - **429 缺 `Retry-After`（改造前）**：登录、注册、AI 生成、媒体编辑的按次数限流响应都不带 `Retry-After`（旧内存限流器只返回布尔值）。
-- **面板请求**：截取 / 抽帧面板每次打开发 2 个 POST——雪碧图（[use-frame-sprite.ts](../../web/src/features/canvas/hooks/use-frame-sprite.ts)）与预览代理（[ClipStripPanel.tsx](../../web/src/features/canvas/editing/ClipStripPanel.tsx)、`FrameStripPanel.tsx`），都不带中止信号。开发模式 `reactStrictMode: true`（`web/next.config.ts`）使 effect 双挂载，每次打开实际发 4 个请求，约 5 次打开即用完 20 次额度。
+- **面板请求**：截取 / 抽帧面板每次打开发 2 个 POST——雪碧图（原 `web/src/features/canvas/hooks/use-frame-sprite.ts`，已删除）与预览代理（[ClipStripPanel.tsx](../../web/src/features/canvas/editing/ClipStripPanel.tsx)、`FrameStripPanel.tsx`），都不带中止信号。开发模式 `reactStrictMode: true`（`web/next.config.ts`）使 effect 双挂载，每次打开实际发 4 个请求，约 5 次打开即用完 20 次额度。
 - **恢复时间**：额度按请求逐条过期；10 秒内连续触发后，自第一次请求起 60 秒开始逐个恢复，约 70 秒后全部恢复。面板不会自动重试，恢复后需关闭重开。
 - **前端失败表现**：`apiRaw` 不重试、不解析 `Retry-After`。雪碧图失败静默退为「无缩略图但可定位」的轨道，不提示；代理失败只显示「预览代理生成失败，请关闭后重开面板重试」，不区分限流 / 繁忙 / 真失败，也没有重试按钮。截帧由节点工具栏「首帧 / 尾帧」菜单与抽帧面板派发、`VideoNode` 调用接口，失败经 `notifyActionFailed` 按 `error.<code>` 提示（因此抽帧会显示「操作过于频繁」；第一阶段的「`capture-frame` 前端调用方待核实」至此核实）。
 - **池不分用户与任务重量**：ffmpeg 池全局 2 槽 / 队列 4。一个用户同时裁剪并打开截取面板（代理 + 雪碧图），即可占满 2 槽并排满队列，其他人收到 503；秒级的海报帧与分钟级的重编码共用槽位。

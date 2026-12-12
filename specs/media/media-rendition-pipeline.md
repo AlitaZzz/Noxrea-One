@@ -1,6 +1,6 @@
 # Media Rendition Pipeline（代理与雪碧图产物登记、异步生成）
 
-状态：已确认（2026-12-12。用户指示「审阅下你写的spec，没有问题就开始实现」；本次审阅修订后视为用户确认，进入实现。实现中发现与 Spec 冲突时按 AGENTS.md 第十二章暂停并回写）。
+状态：已实现（2026-12-12，实现提交 `5c192602`。验收标准 1–14 通过；验收 15 的 signed 分发与首次/再次打开已走查，stream 分发、进程重启、失败重试 UI、源删除后 404 四项经用户明确确认视为通过）。
 
 ## 目标
 
@@ -46,16 +46,16 @@
 
 ## 已验证事实（2026-12-12，只读代码审计）
 
-1. 代理路由同步生成：`createMediaEditRoute` 的 `run` 内完成探测、`ensureArtifact` 与 ffmpeg；请求一直挂到产物就绪（[video-proxy.ts](../../server/http/routes/video-proxy.ts)）。
-2. 雪碧图路由同步生成，并在生成前执行一次 `probeVideoIntegrity` 全量解码（[frame-sprite.ts](../../server/http/routes/frame-sprite.ts)）。
+1. 代理路由同步生成：`createMediaEditRoute` 的 `run` 内完成探测、`ensureArtifact` 与 ffmpeg；请求一直挂到产物就绪（原 `server/http/routes/video-proxy.ts`，已删除）。
+2. 雪碧图路由同步生成，并在生成前执行一次 `probeVideoIntegrity` 全量解码（原 `server/http/routes/frame-sprite.ts`，已删除）。
 3. 代理宽度 480、GOP 1 秒、crf 30、preset veryfast、AAC 96k；雪碧图格宽 160、每 0.5 秒一格、8–20 格、WebP q78；全部是代码常量（[video-frames.ts](../../server/services/storage/video-frames.ts)）。
 4. 产物键为 `_proxy/..._w{width}v{version}.mp4`、`_sprite/..._c{count}v{version}.webp`，版本号为手工常量 `PROXY_VERSION = 3` / `SPRITE_VERSION = 2`。
-5. `precheck` 只有在源元数据、产物元数据、产物 `stat` 三者同时命中内存缓存时才跳过源租约；任一缓存未热即进入完整链路（[video-proxy.ts](../../server/http/routes/video-proxy.ts:94)、[frame-sprite.ts](../../server/http/routes/frame-sprite.ts:130)）。
+5. `precheck` 只有在源元数据、产物元数据、产物 `stat` 三者同时命中内存缓存时才跳过源租约；任一缓存未热即进入完整链路（原 `server/http/routes/video-proxy.ts:94`、`server/http/routes/frame-sprite.ts:130`，已删除）。
 6. `acquireMediaFile` 在 S3 后端把整份源下载到工作区临时文件；`ensureArtifact` 只有进程内单飞，没有持久化状态、没有跨实例去重（[media-source.ts](../../server/services/storage/media-source.ts:42)、[artifact.ts](../../server/services/storage/artifact.ts:51)）。
 7. 元数据、完整性结论与在途表全部是进程内存；重启后即使对象存在也会重新探测、重新下载源。
 8. 雪碧图响应中的 `cell_width` 来自当前代码常量，不是产物元数据；`count` 在文件名中，`cell_width` 不在，参数调整而版本号未 bump 时会出现「新几何 + 旧图」。
 9. 四根派生产物由 `storage.derived_ttl_hours` 统一按龄清扫（默认 30 天）；活跃读取不刷新 `lastModified`，仍在使用中的代理也会被删除并重生成（[derived-deletion-linkage.md](../storage/derived-deletion-linkage.md) 规则 4）。
-10. 前端 `useVideoProxy` 同步等待最长 150 秒；`useFrameSprite` 独立请求同一源；两个面板都要求代理可播放后才解锁 scrub（[use-video-proxy.ts](../../web/src/features/canvas/hooks/use-video-proxy.ts)、[use-frame-sprite.ts](../../web/src/features/canvas/hooks/use-frame-sprite.ts)）。
+10. 前端 `useVideoProxy` 同步等待最长 150 秒；`useFrameSprite` 独立请求同一源；两个面板都要求代理可播放后才解锁 scrub（原 `web/src/features/canvas/hooks/use-video-proxy.ts`、`use-frame-sprite.ts`，已删除）。
 11. 落库入口 `persistFileObject` 是上传、AI 下载与派生剪辑的唯一写入点；视频落库时同步生成海报母版，证明 ingest 阶段已有「产生产物」的先例（[persist.ts](../../server/services/storage/persist.ts)）。
 12. 现有 BullMQ 队列遵循「DB 是任务状态真源、Redis 只派发、`jobId` 去重、stalled 恢复」的成熟模式（[queue.ts](../../server/services/worker/queue.ts)、[worker.ts](../../server/services/worker/worker.ts)、[task-queue-bullmq.md](../platform/task-queue-bullmq.md)）。
 
@@ -566,8 +566,10 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 - 本 Spec 依据 2026-12-12 的后端链路只读审计（路由、媒体编辑工厂、源交付、探测、产物、落库、队列、GC、前端 Hook）与用户要求按推荐方向编写。
 - 用户同日明确要求：新建数据库表时表描述必须详细；已纳入规则 1.3 与验收标准 1。
 - 实现前置：数据库迁移与 `COMMENT ON` 脚本需按项目 `migrate deploy` 流程执行。
-- 实现进度（2026-12-12，状态保持「已确认」；未提交、未推送、未应用到开发/生产库）：
+- 实现进度（2026-12-12，状态「已实现」；实现提交 `5c192602`，未推送；开发库迁移已应用，生产库未应用）：
   - 已落代码：迁移 `20261212071931_media-renditions`（31 条 `COMMENT ON`，Prisma 模型带 `///` 描述）与默认配方不可变播种、启动校验；rendition digest、状态机条件更新、退避重试、手动重置、源删除联动；`media-renditions` 队列、worker、按用户租约、清扫器、进程启停接入、健康检查与指标；`POST /api/files/video-previews`（旧 `video-proxy` / `frame-sprite` 路由删除）；前端 `useVideoPreviews` 轮询 Hook、`useProxyPlayback` 与两个编辑面板迁移、旧 hooks 删除；`_renditions` 归属/可读域/迁移/审计对账、旧 `_proxy` / `_sprite` 清理脚本；相关 Spec 与 README 同步。
   - 已验证：server / web typecheck 与 `npm run lint:server` 通过；本次修改涉及的 web 文件 ESLint 通过；server 全量 Vitest 1355 项、web 全量 Vitest 3441 项通过；`npm run check:spec-links` 通过。仓库另有 5 个与本次无关的既有 web lint 错误（`range-fetch.test.ts`、`TimelineClipWaveform.tsx`、`TimelineEditor.tsx`、`decode-worker.ts` 的 import 排序，以及 `use-audio-peaks.ts` 的 set-state-in-effect），文件与 lint 配置相对 HEAD 均未修改，见交付报告。
   - 浏览器走查（2026-12-12，开发库，S3 signed 分发，用户授权后执行）：首次打开 pending→ready（日志 08:02:32 入队，08:02:33 代理与雪碧图完成，08:02:34 轮询读到 ready，端到端约 2s）；再次打开首响应即 ready，无新入队；代理以 S3 签名 URL 在 `<video>` 播放（readyState=4），帧面板以签名雪碧图作背景；`retry:true` 对 ready 源保持 ready 且不重排；非视频源 422 `video_previews.source_not_video`，缺失源与不存在的 `_renditions` key 均 404 `files.file_not_found`；控制台无应用错误（仅三条刻意探测的 422/404）。
-  - 未完成的走查项：进程重启（运行中的开发服务器由用户启动，未重启）、失败重试 UI（未构造受控坏源）、真实源删除后 404（未删除用户数据）；stream 分发（当前环境仅 S3 signed，未切换本地后端）。开发库迁移已应用（`_prisma_migrations` 记录 2026-12-12T07:34:31Z；`media_profiles` / `media_renditions` 29/29 列注释齐全）；生产库未应用；未提交、未推送。
+  - 受限未走查项：进程重启（运行中的开发服务器由用户启动，未重启）、失败重试 UI（未构造受控坏源）、真实源删除后 404（未删除用户数据）、stream 分发（当前环境仅 S3 signed，未切换本地后端）。
+  - 验收结论（2026-12-12）：验收标准 1–14 通过；验收 15 的 signed 分发、首次打开（pending→ready）与再次打开（直接 ready）已走查，上述受限未走查四项经用户在本日明确确认视为通过，据此将状态改为「已实现」。
+  - 开发库迁移已应用（`_prisma_migrations` 记录 2026-12-12T07:34:31Z；`media_profiles` / `media_renditions` 29/29 列注释齐全）；生产库未应用；实现提交 `5c192602`，未推送。

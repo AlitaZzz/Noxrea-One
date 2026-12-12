@@ -66,7 +66,7 @@
 - [derived-cleanup.ts](../../server/services/storage/derived-cleanup.ts)：派生侧策略——四根清单 + 统一 TTL（`storage.derived_ttl_hours`，默认 720 小时）+ gc_dry_run 护栏；单根枚举失败留痕不中断其余根，全部根尝试后聚合上抛（阶段失败经 GcCycleResult.derivedSweepError / CLI 退出码可见）；被 GC 周期调用（新增阶段挂接 [gc.ts](../../server/services/storage/gc.ts) runGcCycle，独立成败）。
 - [probe-cleanup.ts](../../server/services/storage/probe-cleanup.ts) / [gc.ts](../../server/services/storage/gc.ts)：GC 周期的第四阶段清扫启动探测残留（`_probe/`，固定 24h，`PROBE_ROOT_PREFIX`），与派生清扫并列但对象域互不相交；结果字段 `probeSwept` / `probeSweepError`，`ok` / `partial` / `failed` 按四阶段聚合。
 - [upload-direct.ts](../../server/services/storage/upload-direct.ts)：staging 清扫（阈值 `storage.staging_max_age_hours`，默认 24h）改调共享力学核 sweepAgedPrefix；枚举失败由留痕改上抛，恢复「GC 记录 sweepError / CLI 退出码 1」语义。
-- [frame-sprite.ts](../../server/http/routes/frame-sprite.ts) / [video-proxy.ts](../../server/http/routes/video-proxy.ts)：顺带清扫调用迁出（TTL 常量统一收口）。
+- 原 `server/http/routes/frame-sprite.ts` / `server/http/routes/video-proxy.ts`（均已删除）：顺带清扫调用迁出（TTL 常量统一收口）。
 - [resize-cache.ts](../../server/services/storage/resize-cache.ts)：档位常量迁出后改从 derived-keys 引用。
 - [scripts/storage/gc.mts](../../scripts/storage/gc.mts)：CLI 输出与退出码纳入派生清扫阶段成败（derivedSwept / derivedSweepError）。
 - [specs/storage/storage-s3-backend.md](storage-s3-backend.md)：规则 9 改写——delete 联动四命名空间（精准 shard 枚举）+ 四根统一 TTL（`storage.derived_ttl_hours`）挂 GC 周期（`storage.gc_interval_seconds`），交叉引用本 Spec。
