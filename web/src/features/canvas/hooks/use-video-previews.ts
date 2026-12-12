@@ -24,6 +24,7 @@ import {
   type VideoPreviewsPayload,
   type VideoPreviewSprite,
 } from "@/features/canvas/api/file-api";
+import { isVideoPreviewsPayload } from "@/features/canvas/api/video-preview-payload";
 import { FRAME_TRACK_WIDTH } from "@/features/canvas/shared/track-metrics";
 import { resolveMediaUrlString } from "@/lib/file-access";
 
@@ -177,50 +178,6 @@ function pollDelay(baseMs: number, attempt: number): number {
   const exponential = baseMs * 1.5 ** Math.min(attempt, 4);
   const jittered = exponential * (0.85 + Math.random() * 0.3);
   return Math.round(Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, jittered)));
-}
-
-function isStatus(value: unknown): value is VideoPreviewStatus {
-  return value === "pending" || value === "running" || value === "ready" || value === "failed";
-}
-
-function isProxyPayload(value: unknown): value is VideoPreviewProxy {
-  if (typeof value !== "object" || value === null) return false;
-  const item = value as Record<string, unknown>;
-  if (!isStatus(item.status)) return false;
-  if (item.status === "ready") {
-    return (
-      typeof item.url === "string" &&
-      typeof item.duration === "number" &&
-      typeof item.width === "number" &&
-      typeof item.height === "number" &&
-      (item.fps === null || typeof item.fps === "number")
-    );
-  }
-  if (item.status === "failed") {
-    return typeof item.error === "string" && typeof item.retryable === "boolean";
-  }
-  return typeof item.retry_after_ms === "number";
-}
-
-function isSpritePayload(value: unknown): value is VideoPreviewSprite {
-  if (typeof value !== "object" || value === null) return false;
-  const item = value as Record<string, unknown>;
-  if (!isStatus(item.status)) return false;
-  if (item.status === "ready") {
-    return (
-      typeof item.url === "string" &&
-      typeof item.count === "number" &&
-      typeof item.cell_width === "number" &&
-      typeof item.duration === "number" &&
-      (item.fps === null || typeof item.fps === "number") &&
-      typeof item.truncated === "boolean" &&
-      typeof item.declared_duration === "number"
-    );
-  }
-  if (item.status === "failed") {
-    return typeof item.error === "string" && typeof item.retryable === "boolean";
-  }
-  return typeof item.retry_after_ms === "number";
 }
 
 /** 预加载雪碧图并读出真实像素尺寸；加载失败返回 null */
@@ -401,7 +358,7 @@ export function useVideoPreviews(videoRef: string): VideoPreviewsState {
         payload = null;
       }
       if (cancelled) return;
-      if (!payload || !isProxyPayload(payload.proxy) || !isSpritePayload(payload.sprite)) {
+      if (!isVideoPreviewsPayload(payload)) {
         failBoth(contractError());
         return;
       }

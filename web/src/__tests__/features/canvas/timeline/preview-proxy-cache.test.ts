@@ -1,0 +1,265 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/file-access", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/file-access")>();
+  return {
+    ...actual,
+    resolveMediaUrlWithRetry: vi.fn(),
+    credentialsForDelivery: vi.fn(() => "include" as RequestCredentials),
+  };
+});
+
+import { MediaStats } from "@/features/canvas/timeline/frame-service/media-stats";
+import {
+  PREVIEW_PROXY_BLOB_MAX_BYTES,
+  PREVIEW_PROXY_FULL_MAX_SECONDS,
+  PreviewProxyCache,
+  type PreviewProxyDescriptor,
+  previewProxyKeyOf,
+  previewProxyVariantOf,
+} from "@/features/canvas/timeline/preview/preview-proxy-cache";
+import {
+  credentialsForDelivery,
+  resolveMediaUrlWithRetry,
+} from "@/lib/file-access";
+
+const resolveMock = vi.mocked(resolveMediaUrlWithRetry);
+const credentialsMock = vi.mocked(credentialsForDelivery);
+
+const REF = { id: "media-a", src: "1/aa/file" };
+const PROXY_URL = "/api/files/proxy/1/aa/file?digest=abc";
+
+async function flush(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function proxyOf(overrides: Partial<PreviewProxyDescriptor> = {}): PreviewProxyDescriptor {
+  return {
+    url: PROXY_URL,
+    duration: 30,
+    width: 480,
+    height: 270,
+    fps: 24,
+    ...overrides,
+  };
+}
+
+function blobResponse(bytes: number, headers: Record<string, string> = {}): Response {
+  return new Response(new Uint8Array(bytes), {
+    headers: {
+      "content-type": "video/mp4",
+      "content-length": String(bytes),
+      ...headers,
+    },
+  });
+}
+
+describe("PreviewProxyCache", () => {
+  beforeEach(() => {
+    resolveMock.mockReset();
+    credentialsMock.mockReset();
+    credentialsMock.mockReturnValue("include");
+    let salt = 0;
+    resolveMock.mockImplementation(async (url) => ({
+      url: `https://signed.test${url}?sig=${++salt}`,
+      delivery: "signed",
+    }));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("短代理先返回 Range 描述并在后台整包读取，成功后直接命中 Blob", async () => {
+    const stats = new MediaStats();
+    const fetcher = vi.fn(async () => blobResponse(1024));
+    const cache = new PreviewProxyCache({ stats, fetcher });
+
+    const first = await cache.sourceFor(REF, proxyOf());
+    expect(first).toMatchObject({
+      type: "url",
+      id: REF.id,
+      src: REF.src,
+      version: `${previewProxyVariantOf(PROXY_URL)}@url-1`,
+      profile: "playback",
+    });
+    await flush();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(credentialsMock).toHaveBeenCalledWith("signed");
+
+    const second = await cache.sourceFor(REF, proxyOf());
+    expect(second?.type).toBe("blob");
+    if (second?.type !== "blob") throw new Error("expected blob source");
+    expect(second.blob.size).toBe(1024);
+    expect(second.version).toBe(previewProxyVariantOf(PROXY_URL));
+
+    const snapshot = stats.snapshot();
+    expect(snapshot["preview.proxy.blob.load"]).toBe(1);
+    expect(snapshot["preview.proxy.cacheHit"]).toBe(1);
+    cache.dispose();
+  });
+
+  it("长代理只提供 Range 描述，不发起整包读取", async () => {
+    const stats = new MediaStats();
+    const fetcher = vi.fn(async () => blobResponse(1024));
+    const cache = new PreviewProxyCache({ stats, fetcher });
+    const long = proxyOf({ duration: PREVIEW_PROXY_FULL_MAX_SECONDS + 1 });
+
+    const source = await cache.sourceFor(REF, long);
+    cache.prepare(REF, long);
+    await flush();
+
+    expect(source?.type).toBe("url");
+    expect(fetcher).not.toHaveBeenCalled();
+    cache.dispose();
+  });
+
+  it("Content-Length 超限立即转长代理路径，不继续读取", async () => {
+    const stats = new MediaStats();
+    let bodyRead = false;
+    const fetcher = vi.fn(async () => new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(16));
+          controller.close();
+        },
+        pull() {
+          bodyRead = true;
+        },
+      }),
+      { headers: { "content-length": String(PREVIEW_PROXY_BLOB_MAX_BYTES + 1) } },
+    ));
+    const cache = new PreviewProxyCache({ stats, fetcher });
+
+    await cache.sourceFor(REF, proxyOf());
+    await flush();
+    await cache.sourceFor(REF, proxyOf());
+    cache.prepare(REF, proxyOf());
+    await flush();
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(bodyRead).toBe(false);
+    expect(stats.snapshot()["preview.proxy.blob.overLimit"]).toBe(1);
+    cache.dispose();
+  });
+
+  it("流式读取超过上限时中止并转长代理，不写入缓存", async () => {
+    const stats = new MediaStats();
+    const fetcher = vi.fn(async () => new Response(
+      new Uint8Array(PREVIEW_PROXY_BLOB_MAX_BYTES + 1),
+      { headers: { "content-type": "video/mp4" } },
+    ));
+    const cache = new PreviewProxyCache({ stats, fetcher });
+
+    await cache.sourceFor(REF, proxyOf());
+    await flush();
+    const source = await cache.sourceFor(REF, proxyOf());
+    expect(source?.type).toBe("url");
+    expect(stats.snapshot()["preview.proxy.blob.overLimit"]).toBe(1);
+    cache.dispose();
+  });
+
+  it("URL 解析失败回退且本次挂载不再重试同一代理", async () => {
+    const stats = new MediaStats();
+    resolveMock.mockRejectedValue(new Error("expired"));
+    const fetcher = vi.fn(async () => blobResponse(16));
+    const cache = new PreviewProxyCache({ stats, fetcher });
+
+    await expect(cache.sourceFor(REF, proxyOf())).resolves.toBeNull();
+    await flush();
+    await expect(cache.sourceFor(REF, proxyOf())).resolves.toBeNull();
+    await flush();
+
+    expect(cache.canUse(proxyOf())).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(stats.snapshot()["preview.proxy.blob.loadFailed"]).toBe(1);
+    cache.dispose();
+  });
+
+  it("源集合变化释放 Blob，再次使用重新读取", async () => {
+    const stats = new MediaStats();
+    const fetcher = vi.fn(async () => blobResponse(1024));
+    const cache = new PreviewProxyCache({ stats, fetcher });
+
+    await cache.sourceFor(REF, proxyOf());
+    await flush();
+    expect((await cache.sourceFor(REF, proxyOf()))?.type).toBe("blob");
+
+    cache.retainSources(new Set());
+    expect(stats.snapshot()["preview.proxy.blob.bytes"]).toBe(0);
+    await cache.sourceFor(REF, proxyOf());
+    await flush();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    cache.dispose();
+  });
+
+  it("按条目上限淘汰最久未用源，pin 住的条目不淘汰", async () => {
+    const stats = new MediaStats();
+    const fetcher = vi.fn(async () => blobResponse(1024));
+    const cache = new PreviewProxyCache({ stats, fetcher, maxEntries: 1 });
+    const first = proxyOf();
+    const second = proxyOf({ url: "/api/files/proxy/1/bb/file?digest=def" });
+    const third = proxyOf({ url: "/api/files/proxy/1/cc/file?digest=ghi" });
+
+    await cache.sourceFor(REF, first);
+    await flush();
+    cache.pin(first);
+    await cache.sourceFor(REF, second);
+    await flush();
+
+    // pin 住的第一条不会被第二条挤出
+    expect((await cache.sourceFor(REF, first))?.type).toBe("blob");
+    cache.unpin(first);
+    await cache.sourceFor(REF, third);
+    await flush();
+    // 解除 pin 后按 LRU 淘汰第一条
+    expect((await cache.sourceFor(REF, first))?.type).toBe("url");
+    cache.dispose();
+  });
+
+  it("取消在途读取后状态复位，下一次定位可重新发起", async () => {
+    const stats = new MediaStats();
+    const fetcher = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => (
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+      })
+    ));
+    const cache = new PreviewProxyCache({ stats, fetcher });
+
+    await cache.sourceFor(REF, proxyOf());
+    cache.cancelLoads();
+    await flush();
+    await cache.sourceFor(REF, proxyOf());
+    await flush();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    cache.dispose();
+  });
+
+  it("refresh 强制重新解析地址并返回新的签名代次", async () => {
+    const stats = new MediaStats();
+    const cache = new PreviewProxyCache({ stats, fetcher: vi.fn(async () => blobResponse(8)) });
+    const proxy = proxyOf({ duration: 300 });
+
+    const first = await cache.sourceFor(REF, proxy);
+    const refreshed = await cache.refresh(REF, proxy);
+
+    expect(first?.version).toBe(`${previewProxyVariantOf(proxy.url)}@url-1`);
+    expect(refreshed?.version).toBe(`${previewProxyVariantOf(proxy.url)}@url-2`);
+    expect(resolveMock).toHaveBeenLastCalledWith(
+      proxy.url,
+      expect.objectContaining({ forceRefresh: true }),
+    );
+    cache.dispose();
+  });
+
+  it("代理逻辑键去掉签名参数，变体身份保持稳定", () => {
+    expect(previewProxyKeyOf(`${PROXY_URL}&sig=1#x`)).toBe(previewProxyKeyOf(`${PROXY_URL}&sig=2`));
+    expect(previewProxyVariantOf(`${PROXY_URL}&sig=1`)).toBe(
+      previewProxyVariantOf(PROXY_URL),
+    );
+  });
+});

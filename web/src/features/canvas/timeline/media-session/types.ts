@@ -5,6 +5,12 @@ import type { ResolvedTimelineSource, TimelineSourceRangeProfile } from "../sour
 export type MediaSessionKind = "video" | "image";
 
 /**
+ * 源变体：原源与派生代理共享 mediaId，但 Worker 会话、顺序窗口与帧缓存必须隔离。
+ * 代理变体标识包含配方摘要（逻辑代理 URL 的稳定路径），不包含临时签名参数。
+ */
+export type MediaSourceVariant = `proxy:${string}`;
+
+/**
  * 交付级质量：最终响应仍使用 FrameQuality；粗帧是交互远跳解码过程中的
  * 临时近似帧，不进入 frame-service 的预算账本（见 timeline-far-jump-feedback）。
  */
@@ -34,6 +40,15 @@ export interface MediaSourceHandle {
   readonly id: string;
   readonly kind: MediaSessionKind;
   readonly source: MediaSessionSource;
+  /** 省略表示原源；代理变体与原源共享 id，但会话与缓存按本字段隔离。 */
+  readonly variant?: MediaSourceVariant;
+}
+
+/** 源句柄的完整身份：mediaId + 变体；用于调度器、anchor 与 Worker 会话隔离。 */
+export function mediaSourceKeyOf(
+  source: Pick<MediaSourceHandle, "id" | "variant">,
+): string {
+  return source.variant ? `${source.id}\u0000${source.variant}` : source.id;
 }
 
 /**
@@ -48,6 +63,8 @@ export interface FrameRequest {
   readonly sessionId: number;
   readonly mediaId: string;
   readonly source: MediaSessionSource;
+  /** 源变体；省略为原源。Worker 会话键必须包含该字段。 */
+  readonly variant?: MediaSourceVariant;
   readonly sourceTime: number;
   readonly quality: FrameQuality;
   readonly cache?: FrameCacheIntent;
@@ -87,6 +104,7 @@ export interface PrefetchWindowRequest {
   readonly sessionId: number;
   readonly mediaId: string;
   readonly source: MediaSessionSource;
+  readonly variant?: MediaSourceVariant;
   readonly windows: readonly PrefetchWindow[];
   readonly intent?: PrefetchIntent;
   /** 本请求允许占用的 ring 容量比例；多源时由调用方均分。 */
@@ -129,6 +147,7 @@ export interface DescribeRequest {
   readonly sessionId: number;
   readonly mediaId: string;
   readonly source: MediaSessionSource;
+  readonly variant?: MediaSourceVariant;
 }
 
 export interface DescribeResult {
@@ -158,6 +177,57 @@ export interface FrameResult {
 }
 
 /**
+ * 稀疏批量帧请求：胶片条一次请求多个源时间点，Worker 用
+ * `CanvasSink.canvasesAtTimestamps` 只解码到目标包；不得复用播放/拖动的
+ * 顺序 iterator，否则相邻采样点之间的帧会被逐帧解码。
+ *
+ * `sourceTimes` 必须升序且不重复；结果按请求时间回填。
+ */
+export interface SparseFramesRequest {
+  readonly requestId: number;
+  readonly sessionId: number;
+  readonly mediaId: string;
+  readonly source: MediaSessionSource;
+  readonly variant?: MediaSourceVariant;
+  readonly sourceTimes: readonly number[];
+  readonly quality: "thumbnail";
+  readonly desiredWidth?: number;
+  readonly desiredHeight?: number;
+  readonly previewMaxWidth?: number;
+  readonly previewMaxHeight?: number;
+}
+
+export interface SparseFrame {
+  /** 请求的源时间（秒），用于主线程按 tick 回填。 */
+  readonly sourceTime: number;
+  /** 实际解码帧时间（秒）。 */
+  readonly frameTime: number;
+  readonly duration: number;
+  readonly quality: "thumbnail";
+  readonly bitmap: ImageBitmap;
+}
+
+export interface SparseFramesResult {
+  readonly requestId: number;
+  readonly sessionId: number;
+  readonly mediaId: string;
+  readonly frames: readonly SparseFrame[];
+}
+
+export interface AcquireFramesOptions {
+  /** 升序、不重复的源时间（秒） */
+  readonly sourceTimes: readonly number[];
+  readonly quality: "thumbnail";
+  readonly sessionId: number;
+  readonly signal?: AbortSignal;
+  readonly desiredWidth?: number;
+  readonly desiredHeight?: number;
+  readonly previewMaxWidth?: number;
+  readonly previewMaxHeight?: number;
+  readonly timeoutMs?: number;
+}
+
+/**
  * 交互远跳过程中的粗帧：完整解码帧，但只作为临时近似上屏。
  * 不带 framePath，不属于 exact / scrub / anchor 的精确结果。
  */
@@ -180,6 +250,7 @@ export interface SampleAnchorsRequest {
   readonly sessionId: number;
   readonly mediaId: string;
   readonly source: MediaSessionSource;
+  readonly variant?: MediaSourceVariant;
   readonly maxAnchors: number;
   readonly maxWidth: number;
   /** 锚点最小间距（秒） */
@@ -214,6 +285,7 @@ export interface FrameError {
 
 export type MediaWorkerRequest =
   | { type: "decode"; request: FrameRequest }
+  | { type: "decode-many"; request: SparseFramesRequest }
   | { type: "describe"; request: DescribeRequest }
   | { type: "sample-anchors"; request: SampleAnchorsRequest }
   | { type: "prefetch-window"; request: PrefetchWindowRequest }
@@ -224,6 +296,7 @@ export type MediaWorkerRequest =
 export type MediaWorkerResponse =
   | { type: "frame"; result: FrameResult }
   | { type: "coarse"; result: CoarseFrameResult }
+  | { type: "frames"; result: SparseFramesResult }
   | { type: "described"; result: DescribeResult }
   | { type: "anchors"; result: AnchorsResult }
   | { type: "prefetched"; result: PrefetchWindowResult }

@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FILMSTRIP_JPEG_QUALITY, type FilmstripPlan } from "@/features/canvas/timeline/editor/filmstrip";
 import type {
   FilmstripFrame,
-  FilmstripFrameRequest,
   FilmstripFrameSource,
+  FilmstripFramesRequest,
 } from "@/features/canvas/timeline/editor/filmstrip-frame-source";
 import {
   decodeFilmstripTiles,
@@ -23,7 +23,7 @@ function plan(ticks: number[]): FilmstripPlan {
 }
 
 class FakeFrameSource implements FilmstripFrameSource {
-  requests: FilmstripFrameRequest[] = [];
+  requests: FilmstripFramesRequest[] = [];
   failTicks = new Set<number>();
   disposed = false;
 
@@ -31,18 +31,22 @@ class FakeFrameSource implements FilmstripFrameSource {
     return { width: 1920, height: 1080 };
   }
 
-  async request(request: FilmstripFrameRequest): Promise<FilmstripFrame | null> {
+  async requestMany(
+    request: FilmstripFramesRequest,
+  ): Promise<readonly (FilmstripFrame | null)[]> {
     this.requests.push(request);
-    const tick = Math.round(request.sourceTime * 120_000);
-    if (this.failTicks.has(tick)) return null;
-    let released = false;
-    return {
-      bitmap: { width: 120, height: 64, close: vi.fn() } as unknown as ImageBitmap,
-      close() {
-        if (released) return;
-        released = true;
-      },
-    };
+    return request.sourceTimes.map((sourceTime) => {
+      const tick = Math.round(sourceTime * 120_000);
+      if (this.failTicks.has(tick)) return null;
+      let released = false;
+      return {
+        bitmap: { width: 120, height: 64, close: vi.fn() } as unknown as ImageBitmap,
+        close() {
+          if (released) return;
+          released = true;
+        },
+      };
+    });
   }
 
   dispose(): void {
@@ -71,13 +75,13 @@ describe("filmstrip-worker-decoder", () => {
       plan: plan([0, 15, 30]),
       frameSource: source,
     });
-    expect(source.requests).toHaveLength(3);
+    expect(source.requests).toHaveLength(1);
     expect(source.requests[0]).toMatchObject({
       src: "1/aa/file",
       width: 120,
       height: 64,
     });
-    expect(source.requests.map((request) => Math.round(request.sourceTime * 120_000)))
+    expect(source.requests[0]!.sourceTimes.map((time) => Math.round(time * 120_000)))
       .toEqual([0, 15, 30]);
     expect(vi.mocked(HTMLCanvasElement.prototype.toBlob)).toHaveBeenCalledWith(
       expect.any(Function),
@@ -99,7 +103,8 @@ describe("filmstrip-worker-decoder", () => {
       cachedKeys: new Set([0]),
       frameSource: source,
     });
-    expect(source.requests.map((request) => Math.round(request.sourceTime * 120_000))).toEqual([15, 30]);
+    expect(source.requests[0]!.sourceTimes.map((time) => Math.round(time * 120_000)))
+      .toEqual([15, 30]);
     expect(result.tiles.map((tile) => tile.tick)).toEqual([30]);
     for (const tile of result.tiles) tile.close();
   });
@@ -115,6 +120,7 @@ describe("filmstrip-worker-decoder", () => {
       frameSource: source,
     });
     expect(result.tiles).toHaveLength(0);
+    expect(source.requests).toHaveLength(0);
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 });

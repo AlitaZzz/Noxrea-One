@@ -2,6 +2,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fetchVideoPreviews } from "@/features/canvas/api/file-api";
 import {
   type FilmstripPlan,
   planFilmstrip,
@@ -11,7 +12,16 @@ import {
   FilmstripRuntimeProvider,
   type FilmstripSubscriberSpec,
 } from "@/features/canvas/timeline/editor/filmstrip-runtime";
+import {
+  TimelineProxySourceProvider,
+  TimelineProxySources,
+} from "@/features/canvas/timeline/editor/timeline-proxy-sources";
 import { TimelineClipFilmstrip } from "@/features/canvas/timeline/editor/TimelineClipFilmstrip";
+
+vi.mock("@/features/canvas/api/file-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/canvas/api/file-api")>();
+  return { ...actual, fetchVideoPreviews: vi.fn() };
+});
 
 const SRC = `1/aa/${"a".repeat(64)}`;
 const POSTER_URL = "https://media.test/poster.webp";
@@ -290,6 +300,59 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     expect(layer).not.toBeNull();
     expect(layer?.getAttribute("aria-hidden")).toBe("true");
     expect(layer?.className).toContain("pointer-events-none");
+  });
+
+  it("代理就绪时以代理逻辑 URL 订阅；结算前不订阅，解码失败回退原源", async () => {
+    const proxyUrl = `/api/files/9/bb/${"b".repeat(64)}`;
+    vi.mocked(fetchVideoPreviews).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: {
+          proxy: {
+            status: "ready",
+            url: proxyUrl,
+            duration: 8,
+            width: 480,
+            height: 270,
+            fps: 24,
+          },
+          sprite: { status: "pending", retry_after_ms: 1_500 },
+        },
+      }),
+    } as unknown as Response);
+    const runtime = new FakeRuntime();
+    const store = new TimelineProxySources();
+    render(
+      <FilmstripRuntimeProvider value={runtime as never}>
+        <TimelineProxySourceProvider value={store}>
+          <TimelineClipFilmstrip
+            src={SRC}
+            clipIn={0}
+            clipOut={2}
+            clipWidth={200}
+            scrollRoot={{ current: document.createElement("div") }}
+            suspended={false}
+            posterUrl={POSTER_URL}
+          />
+        </TimelineProxySourceProvider>
+      </FilmstripRuntimeProvider>,
+    );
+
+    act(() => latestObserver().trigger(true));
+    // 初次状态查询未结算：不建立解码订阅
+    expect(runtime.specs).toHaveLength(0);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(runtime.specs).toHaveLength(1);
+    expect(runtime.specs[0].src).toBe(proxyUrl);
+
+    // 代理源解码失败：切回原源并在新源上重订
+    act(() => runtime.specs[0]?.onSourceFailed?.(proxyUrl));
+    expect(runtime.specs.at(-1)?.src).toBe(SRC);
+    expect(runtime.specs.at(-1)?.onSourceFailed).toBeTypeOf("function");
+    store.dispose();
   });
 
   it("海报未就绪时真实块与最近已解码块照常，不渲染海报来源的回退块", () => {

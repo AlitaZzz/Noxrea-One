@@ -17,7 +17,7 @@
 ## 非目标
 
 1. 不改变时间线文档核心 schema：素材仍以受管存储 key 标识，片段仍引用素材箱中的源，持久化仍写入画布 `canvasData`。
-2. 不新增服务端逐 scrub 抽帧、视频代理或 frame sprite 路由。
+2. 不新增服务端逐 scrub 抽帧、视频代理或 frame sprite 路由；视频胶片条按 `canvas-timeline-node.md` 10.15.3.6 消费既有 `proxy.scrub` 代理（未就绪/失败回退原源），本文不新增产物或接口。
 3. 不在本阶段实现转场、关键帧、复杂特效、字幕和 WebGPU shader 系统。
 4. 不保留旧 `preview/engine.ts`、旧 DOM `<img>` 胶片条主路径、旧 `TimelineAudioMixer` HTMLAudioElement 双槽路径作为兼容层。
 5. 不新增数据库迁移；如确需 sidecar 或缓存字段，必须先另立 Spec 并经用户确认。
@@ -105,7 +105,7 @@ AudioScheduler (parallel)
 6. Worker 返回帧前检查 sessionId；取消后晚到的位图必须在 Worker 或 Host 层关闭，不得泄漏租约。
 7. 胶片条、导出图片、anchor、thumbnail、音频峰值与播放帧共享 `session-worker` 实现、源身份与帧生命周期契约，但使用独立 `MediaSessionPool`/Worker 实例、独立预算和独立取消信号，避免派生采样、导出与播放会话争用同一解码器；导出图片另有自己的位图 LRU，不与胶片条或预览共享缓存。预滚是例外：它必须写入同一播放头帧缓存，因此留在源 Worker 内，但使用独立 sink/generation，不占用交互 iterator/source lock；取消与降级见第 4 节第 8 条。
 8. 播放或播放头拖动开始时，胶片条进入 suspended：抬升每个源的 batch epoch 并对在途批次 `AbortController.abort()`，`MediaSessionPool` 向 Worker 发送 `cancel-requests`；晚到帧按 epoch 丢弃；pending 请求、waiters 与缓存保留，恢复后按当前计划重新调度。导出冻结只阻断新工作，不取消在途批次、不释放缓存。
-9. 胶片条使用 URL 直连源：主线程解析绝对 URL 与 `credentials`，胶片专用 Worker 用 `UrlSource(Request(url, init), { maxCacheSize: 16 MiB, parallelism: 2, getRetryDelay: 3 次后失败 })` 按 HTTP Range 流式读取；Worker 会话键为 `mediaId|version`，`version` 是本次运行内的解析代次，不是签名 URL。签名地址失效只对 signed 形态重新描述一次；stream/外部地址不重复描述。`CanvasSink` 按请求的缩略宽高（`fit: "fill"`）输出，Worker 返回位图，主线程编码 JPEG 并创建 blob URL。
+9. 胶片条使用 URL 直连源：解码源按 `canvas-timeline-node.md` 10.15.3.6 在代理（`proxy.scrub` 逻辑 URL）与原源之间选择，主线程解析所选源的绝对 URL 与 `credentials`，胶片专用 Worker 用 `UrlSource(Request(url, init), { maxCacheSize: 16 MiB, parallelism: 2, getRetryDelay: 3 次后失败 })` 按 HTTP Range 流式读取；Worker 会话键为 `mediaId|version`，`version` 是本次运行内的解析代次，不是签名 URL；代理与原源的会话/缓存按 `src` 分离。签名地址失效只对 signed 形态重新描述一次；stream/外部地址不重复描述。`CanvasSink` 按请求的缩略宽高（`fit: "fill"`）输出，Worker 返回位图，主线程编码 JPEG 并创建 blob URL。
 10. 视频显示尺寸的业务规则与边界由 `canvas-timeline-node.md` 10.15.3.1「数据与适用范围」第 2–3 条定义，本文不重复。引擎实现为：优先读页面会话探测缓存；缺失时主线程向胶片专用 Worker 发 `describe`，由 Worker 打开或复用源会话并回报 `getDisplayWidth()/getDisplayHeight()`，随后同一会话解码缩略帧；每源一次挂载最多成功描述一次。描述失败才标记源不可用；等待期间取消订阅只丢弃结果，不写负缓存。
 11. 导出图片使用独立 `MediaSessionPool`/Worker 与 URL 直连源：主线程解析绝对 URL 与 `credentials`（一次性任务首次解析强制重签发），Worker fetch 原图字节后 `createImageBitmap`，并按导出输出尺寸缩放。`ExportImageCache` 以 `src|宽x高` 为键做 4 张 / 256 MiB 的 LRU，按当前活动图片 pin，离开活动窗口立即 close；失败不写终态缓存，下一次请求允许重试。取消走 AbortSignal 与 `cancel-requests`，迟到位图关闭；导出结束 dispose 整个池。
 12. Anchor 采样按需窗口化（2026-12-12，替代「打开源即全时长采样」）：打开源或刷新文档时不采样；exact settle / seek 需要 anchor 且该层没有可用 anchor 时，按该层源时间 `t` 请求 `[max(0, t−15s), min(duration, t+15s)]` 窗口内的低清帧（最多 31 帧、间距 ≥1s、宽 192px），同一源在途采样覆盖目标 ±15s 时不重复请求；采样成功只替换该窗口的 anchor。空结果或错误按源累计连续失败，连续 2 次标记该源 anchor 不可用并停止请求，成功一次清零。播放、指针拖动、文档替换或关闭时取消在途采样。本节第 4 条的 20ms fallback、精确定位质量门控与逐层严格更近判定不变。读取预算与 Range 契约见 `specs/canvas/timeline/timeline-range-media-source.md` 规则 2.7。
@@ -254,6 +254,7 @@ AudioScheduler (parallel)
 | `specs/canvas/canvas-media-resolution-lod.md` | 图片派生保留；时间线帧 LOD 由本文第 3 节接管 |
 | `specs/media/media-processing-concurrency.md` | 运行时预览不再调用服务端 ffmpeg；导入 sidecar 需另立 Spec |
 | `specs/web/web-module-contracts.md` | 新增模块仍在 features/canvas 内部，模块归属表随实现更新 |
+| [timeline-preview-proxy.md](timeline-preview-proxy.md)（已确认） | 预览定位的代理源选择、短代理 Blob 缓存、源变体隔离与回退由该 Spec 定义；本文调度、顺序窗口、anchor、预滚与帧缓存预算/命中规则不变，源变体隔离按该 Spec；「当前状态」中「预览不变」的表述已修订 |
 
 ## 已确认决策
 
@@ -283,6 +284,8 @@ AudioScheduler (parallel)
 
 ## 当前状态
 
+- 2026-12-13 预览代理方案（用户确认）：`specs/canvas/timeline/timeline-preview-proxy.md` 定稿预览定位（暂停拖动/标尺 seek/settle）复用既有 `proxy.scrub`，短代理整包 Blob、长代理 Range，并新增源变体隔离；播放、音频、导出不变，本文调度与帧缓存预算/命中规则不变；预览定位的代理源选择/源变体隔离按该 Spec 执行。实现已完成并随本次提交入库（未推送）。
+- 2026-12-12 胶片条解码源修订（已确认，用户回复「确认，开始实现」）：视频胶片条在代理就绪时使用 `proxy.scrub` 代理、未就绪/失败回退原源；胶片 Worker 仍使用 `UrlSource` + HTTP Range，代理是独立源（逻辑 URL 含摘要），会话/缓存按 `src` 分离；播放、音频、预览、导出路径不变。修订第 3 节第 9 条与非目标 2，具体业务规则见 `canvas-timeline-node.md` 10.15.3.6；进入实现。
 - 2026-12-10 修复时间线预览偶发 `texture exceeds LRU budget`（用户报障“有时候会报这个错误”；调用栈 `TextureLru.set` ← `WebGL2Backend.textureFor` ← `TimelineCompositor.render` ← `TimelineEditor.onPreviewPointerMove` → `refreshTransientPreview`；工作区未提交）：
   - 根因：`PreviewScheduler.releaseRetained()` 关闭暂停态保留位图后，只有下一次 `present` 才会更新消费方；但多条释放路径不会再有 `present`——`presentAnchor()` 在目标已不是最新目标、图层 anchor 不齐或没有 anchor 时提前返回，`setPlaying(true)` 与 `invalidate()` 同样只释放不上屏。编辑器 `retainedPreviewFramesRef` 仍指向已关闭的 `ImageBitmap`，下一次预览拖动或检查器瞬态重绘（`refreshTransientPreview`）直接复用这些位图。关闭后的 `ImageBitmap` `width/height` 为 0，`WebGL2Backend.textureFor` 以 `0x0` 作纹理键并以 `0` 字节写入 `TextureLru`；`TextureLru.set` 对 `bytes <= 0` 抛出该误导性错误，纹理键也从 `frameKey|WxH` 变为 `frameKey|0x0`，因此表现为偶发而非稳定复现。
   - 修复：保留帧生命周期改为显式所有权通知。`PreviewSchedulerOptions` 新增 `onRetainedReleased`，`releaseRetained()` 关闭位图后同步调用；`PlaybackEngineSink` 新增可选 `onRetainedReleased()`，`PlaybackEngine` 把调度器回调转发给 sink；`TimelineEditor` 的 sink 置空 `retainedPreviewFramesRef.current`。anchor 替换/提前返回、播放开始、文档替换、coarse 上屏与新保留帧替换统一经过 `releaseRetained()`，消费方不再依赖“下一次 present 一定会来”。

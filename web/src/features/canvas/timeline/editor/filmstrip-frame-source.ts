@@ -10,11 +10,16 @@
  * - 签名地址失效时只对 signed 形态重新描述一次；stream 地址确定性构造，不重复描述；
  * - `version` 是本次运行内的解析代次，Worker 会话身份不包含临时签名 URL。
  */
-import { type MediaFrameHandle, MediaSessionPool } from "../media-session";
+import { MediaSessionPool } from "../media-session";
 import {
   type ResolvedUrlSource,
   UrlSourceRegistry,
 } from "../media-session/url-source";
+import {
+  FILMSTRIP_SOURCE_OPEN_TIMEOUT_MS,
+  FILMSTRIP_SOURCE_TOTAL_TIMEOUT_MS,
+  FILMSTRIP_TILE_TIMEOUT_MS,
+} from "./filmstrip";
 
 export interface FilmstripDescribeRequest {
   readonly src: string;
@@ -26,9 +31,10 @@ export interface FilmstripSourceDescription {
   readonly height: number;
 }
 
-export interface FilmstripFrameRequest {
+export interface FilmstripFramesRequest {
   readonly src: string;
-  readonly sourceTime: number;
+  /** 升序、不重复的源时间（秒）；结果按同一顺序返回 */
+  readonly sourceTimes: readonly number[];
   readonly width: number;
   readonly height: number;
   readonly signal?: AbortSignal;
@@ -45,18 +51,32 @@ export interface FilmstripFrameSource {
    * 主线程不直接创建媒体流。
    */
   describe(request: FilmstripDescribeRequest): Promise<FilmstripSourceDescription | null>;
-  request(request: FilmstripFrameRequest): Promise<FilmstripFrame | null>;
+  /**
+   * 一次取多个稀疏缩略帧；返回数组与 `sourceTimes` 一一对应，
+   * 缺失时间为 null。Worker 内使用 canvasesAtTimestamps，不走顺序 iterator。
+   */
+  requestMany(
+    request: FilmstripFramesRequest,
+  ): Promise<readonly (FilmstripFrame | null)[]>;
   dispose(): void;
 }
 
 export interface WorkerFilmstripFrameSourceOptions {
-  /** 单个帧请求的等待上限；包含首次打开远程源的时间。 */
+  /** 描述源尺寸的等待上限。批量取帧按块数与源总量预算计算，见 `batchTimeoutMs`。 */
   readonly timeoutMs?: number;
   readonly createWorker?: () => Worker | null;
 }
 
-const REQUEST_TIMEOUT_MS = 15_000;
+const DESCRIBE_TIMEOUT_MS = 15_000;
 const SOURCE_ID_PREFIX = "filmstrip:";
+
+/** 批量请求包含首次打开源与逐块解码，按块数放大单块预算并受单源总预算约束。 */
+function batchTimeoutMs(frameCount: number): number {
+  return Math.min(
+    FILMSTRIP_SOURCE_OPEN_TIMEOUT_MS + FILMSTRIP_TILE_TIMEOUT_MS * frameCount,
+    FILMSTRIP_SOURCE_TOTAL_TIMEOUT_MS,
+  );
+}
 
 export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
   private readonly pool: MediaSessionPool;
@@ -65,7 +85,7 @@ export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
 
   constructor(options: WorkerFilmstripFrameSourceOptions = {}) {
     this.pool = new MediaSessionPool({
-      timeoutMs: options.timeoutMs ?? REQUEST_TIMEOUT_MS,
+      timeoutMs: options.timeoutMs ?? DESCRIBE_TIMEOUT_MS,
       createWorker: options.createWorker,
     });
     this.sources = new UrlSourceRegistry({
@@ -85,12 +105,17 @@ export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
     });
   }
 
-  request(request: FilmstripFrameRequest): Promise<FilmstripFrame | null> {
-    return this.sources.withResolved(
+  async requestMany(
+    request: FilmstripFramesRequest,
+  ): Promise<readonly (FilmstripFrame | null)[]> {
+    if (request.sourceTimes.length === 0) return [];
+    const empty = request.sourceTimes.map(() => null);
+    const frames = await this.sources.withResolved(
       request.src,
       request.signal,
-      (resolved) => this.acquire(resolved, request),
+      (resolved) => this.acquireMany(resolved, request),
     );
+    return frames ?? empty;
   }
 
   dispose(): void {
@@ -100,12 +125,12 @@ export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
     this.pool.dispose();
   }
 
-  private acquire(
+  private async acquireMany(
     resolved: ResolvedUrlSource,
-    request: FilmstripFrameRequest,
-  ): Promise<FilmstripFrame | null> {
-    return this.pool.acquire(resolved.handle, {
-      sourceTime: request.sourceTime,
+    request: FilmstripFramesRequest,
+  ): Promise<readonly (FilmstripFrame | null)[]> {
+    const handles = await this.pool.acquireMany(resolved.handle, {
+      sourceTimes: request.sourceTimes,
       quality: "thumbnail",
       // 胶片条不使用 MediaSessionPool 的 session 取消；中止由 AbortSignal 与
       // Worker 的 cancel-requests 完成，所有批次共享同一固定 session。
@@ -113,10 +138,12 @@ export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
       signal: request.signal,
       desiredWidth: request.width,
       desiredHeight: request.height,
-    }).then((handle: MediaFrameHandle | null) => (
-      handle
-        ? { bitmap: handle.bitmap, close: () => handle.close() }
-        : null
-    ));
+      timeoutMs: batchTimeoutMs(request.sourceTimes.length),
+    });
+    const byTime = new Map(handles.map((frame) => [frame.sourceTime, frame]));
+    return request.sourceTimes.map((time) => {
+      const frame = byTime.get(time);
+      return frame ? { bitmap: frame.bitmap, close: () => frame.bitmap.close() } : null;
+    });
   }
 }

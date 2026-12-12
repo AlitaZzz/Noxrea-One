@@ -4,6 +4,7 @@ import type { AudioScheduler, ScheduledAudioClip } from "@/features/canvas/timel
 import { type MasterClock,TimelineMasterClock } from "@/features/canvas/timeline/clock";
 import {
   MediaSessionPool,
+  type MediaSourceHandle,
   type PrefetchWindowResult,
 } from "@/features/canvas/timeline/media-session";
 import type {
@@ -172,6 +173,32 @@ function frameAt(sourceTime: number, quality: string) {
 async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** 真实计时器下等待异步条件，避免固定睡眠在满载时抖动。 */
+async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return true;
+}
+
+/** 仅满足 anchor 跳过所需的代理缓存端口；暂停定位在测试中不使用代理。 */
+function fakeProxyCache(): NonNullable<PlaybackEngineOptions["proxyCache"]> {
+  return {
+    sourceFor: vi.fn(async () => null),
+    canUse: vi.fn(() => true),
+    pin: vi.fn(),
+    unpin: vi.fn(),
+    prepare: vi.fn(),
+    cancelLoads: vi.fn(),
+    drop: vi.fn(),
+    refresh: vi.fn(),
+    retainSources: vi.fn(),
+    dispose: vi.fn(),
+  } as unknown as NonNullable<PlaybackEngineOptions["proxyCache"]>;
 }
 
 function sink(): PlaybackEngineSink & { playheads: number[]; sessions: string[] } {
@@ -1022,5 +1049,271 @@ describe("PlaybackEngine", () => {
     expect(edge.previewMaxWidth!).toBeLessThanOrEqual(4096);
     expect(edge.previewMaxWidth!).toBeGreaterThan(4000);
     expect(edge.previewMaxHeight!).toBeLessThanOrEqual(4096);
+  });
+
+  it("暂停拖动按边界固定代理变体，代理中途就绪不切换，播放回到原源", async () => {
+    const proxy = {
+      url: "http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4",
+      duration: 5,
+      width: 480,
+      height: 270,
+      fps: null,
+    };
+    let snapshot: { status: "unknown" | "ready"; proxy: typeof proxy | null } = {
+      status: "unknown",
+      proxy: null,
+    };
+    const previewStatusOf = vi.fn(() => snapshot);
+    const proxySources = {
+      previewStatusOf,
+      retainPreviewRequest: vi.fn(() => () => undefined),
+      reportSourceFailure: vi.fn(),
+    } as unknown as NonNullable<PlaybackEngineOptions["proxySources"]>;
+    const sourceFor = vi.fn(async () => ({
+      type: "blob" as const,
+      id: "proxied-video",
+      kind: "video" as const,
+      src: "noxrea-file:one",
+      version: "proxy:v",
+      blob: new Blob(["proxied"]),
+    }));
+    const proxyCache = {
+      sourceFor,
+      canUse: vi.fn(() => true),
+      pin: vi.fn(),
+      unpin: vi.fn(),
+      prepare: vi.fn(),
+      cancelLoads: vi.fn(),
+      drop: vi.fn(),
+      refresh: vi.fn(),
+      retainSources: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as NonNullable<PlaybackEngineOptions["proxyCache"]>;
+    const registered: Array<{ variant?: string; source: { type: string } }> = [];
+    const acquired: Array<{ variant?: string; source: { type: string } }> = [];
+    const pool = {
+      register: (
+        source: { id: string; type: string },
+        options?: { variant?: string },
+      ) => {
+        const handle = {
+          id: source.id,
+          kind: "video" as const,
+          source,
+          ...(options?.variant ? { variant: options.variant } : {}),
+        };
+        registered.push(handle);
+        return handle;
+      },
+      acquire: vi.fn(async (handle: { variant?: string; source: { type: string } }) => {
+        acquired.push(handle);
+        return null;
+      }),
+      prefetchWindow: vi.fn(async () => prefetchResult()),
+      cancelSession: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as MediaSessionPool;
+    const engine = engineWithSink(sink(), {
+      pool,
+      proxySources,
+      proxyCache,
+    });
+
+    engine.setDocument(videoDocument());
+    await flush();
+    // 状态未知：首次定位继续原源，不等待代理。
+    await engine.beginScrub(1);
+    await flush();
+    expect(sourceFor).not.toHaveBeenCalled();
+    expect(acquired.at(-1)?.variant).toBeUndefined();
+
+    // 会话内代理就绪：当前拖动与 settle 不切换，只记账。
+    snapshot = { status: "ready", proxy };
+    await engine.updateScrub(2);
+    await flush();
+    expect(acquired.at(-1)?.variant).toBeUndefined();
+    await engine.endScrub(2);
+    await flush();
+    expect(engine.getMediaStats()["preview.proxy.readyDuringSession"]).toBe(1);
+
+    // 下一次 beginScrub 才选择代理 Blob 变体。
+    await engine.beginScrub(3);
+    await flush();
+    expect(sourceFor).toHaveBeenCalledTimes(1);
+    const proxyHandle = acquired.at(-1);
+    expect(proxyHandle?.variant?.startsWith("proxy:")).toBe(true);
+    expect(proxyHandle?.source.type).toBe("blob");
+    expect(registered.some((handle) => handle.variant?.startsWith("proxy:"))).toBe(true);
+
+    // 播放放弃代理计划并回到原源句柄；不再触发代理解析。
+    await engine.endScrub(3);
+    await flush();
+    await engine.play();
+    await flush();
+    expect(sourceFor).toHaveBeenCalledTimes(1);
+    expect(acquired.at(-1)?.variant).toBeUndefined();
+    engine.dispose();
+  });
+
+  it("代理变体解码失败后按当前播放头立即重绘原源", async () => {
+    const proxy = {
+      url: "http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4",
+      duration: 5,
+      width: 480,
+      height: 270,
+      fps: null,
+    };
+    const reportSourceFailure = vi.fn();
+    const proxySources = {
+      previewStatusOf: vi.fn(() => ({ status: "ready" as const, proxy })),
+      retainPreviewRequest: vi.fn(() => () => undefined),
+      reportSourceFailure,
+    } as unknown as NonNullable<PlaybackEngineOptions["proxySources"]>;
+    const sourceFor = vi.fn(async () => ({
+      type: "blob" as const,
+      id: "proxied-video",
+      kind: "video" as const,
+      src: "noxrea-file:one",
+      version: "proxy:v",
+      blob: new Blob(["proxied"]),
+    }));
+    const proxyCache = {
+      sourceFor,
+      canUse: vi.fn(() => true),
+      pin: vi.fn(),
+      unpin: vi.fn(),
+      prepare: vi.fn(),
+      cancelLoads: vi.fn(),
+      drop: vi.fn(),
+      refresh: vi.fn(),
+      retainSources: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as NonNullable<PlaybackEngineOptions["proxyCache"]>;
+    const acquired: Array<{ variant?: string; source: { type: string } }> = [];
+    const pool = {
+      register: (
+        source: { id: string; type: string },
+        options?: { variant?: string },
+      ) => ({
+        id: source.id,
+        kind: "video" as const,
+        source,
+        ...(options?.variant ? { variant: options.variant } : {}),
+      }),
+      acquire: vi.fn(async (handle: { variant?: string; source: { type: string } }) => {
+        acquired.push(handle);
+        if (handle.variant) throw new Error("proxy decode failed");
+        return null;
+      }),
+      prefetchWindow: vi.fn(async () => prefetchResult()),
+      cancelSession: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as MediaSessionPool;
+    const engine = engineWithSink(sink(), { pool, proxySources, proxyCache });
+
+    engine.setDocument(videoDocument());
+    await flush();
+    await engine.beginScrub(1);
+
+    // 代理层失败后引擎排队一次微任务重绘：代理 acquire 之后必须再出现原源 acquire。
+    const fellBack = await waitFor(() => {
+      const proxyIndex = acquired.findIndex((handle) => handle.variant !== undefined);
+      return reportSourceFailure.mock.calls.length > 0
+        && proxyIndex >= 0
+        && acquired.slice(proxyIndex + 1).some((handle) => handle.variant === undefined);
+    });
+
+    expect(fellBack).toBe(true);
+    expect(sourceFor).toHaveBeenCalledTimes(1);
+    expect(reportSourceFailure).toHaveBeenCalledWith(proxy.url);
+    expect(proxyCache.drop).toHaveBeenCalledTimes(1);
+    engine.dispose();
+  });
+
+  it.each(["ready", "pending"] as const)(
+    "代理 %s 时跳过原源 anchor 采样，避免整窗读取被代理会话废弃",
+    async (status) => {
+      const proxy = {
+        url: "http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4",
+        duration: 5,
+        width: 480,
+        height: 270,
+        fps: null,
+      };
+      const snapshot: {
+        status: "unknown" | "ready" | "pending";
+        proxy: typeof proxy | null;
+      } = { status: "unknown", proxy: null };
+      const previewStatusOf = vi.fn(() => snapshot);
+      const proxySources = {
+        previewStatusOf,
+        retainPreviewRequest: vi.fn(() => () => undefined),
+        reportSourceFailure: vi.fn(),
+      } as unknown as NonNullable<PlaybackEngineOptions["proxySources"]>;
+      const sampleAnchors = vi.fn<
+        (...args: [MediaSourceHandle, unknown]) => Promise<never[]>
+      >(async () => []);
+      const anchorPool = {
+        sampleAnchors,
+        dispose: vi.fn(),
+      } as unknown as MediaSessionPool;
+      const { pool } = controllablePool();
+      const engine = engineWithSink(sink(), {
+        pool,
+        anchorPool,
+        proxySources,
+        proxyCache: fakeProxyCache(),
+      });
+
+      // 首帧 exact 悬挂未返回；20ms 后的 anchor fallback 登记原源需求。
+      engine.setDocument(videoDocument());
+      await flush();
+      // 采样执行前代理变为 ready/pending：需求在执行时跳过，不读取原源字节。
+      snapshot.status = status;
+      snapshot.proxy = status === "ready" ? proxy : null;
+      const skipped = await waitFor(
+        () => (engine.getMediaStats()["anchor.skipProxy"] ?? 0) === 1,
+      );
+
+      expect(skipped).toBe(true);
+      expect(sampleAnchors).not.toHaveBeenCalled();
+      expect(engine.getMediaStats()["anchor.start"]).toBeUndefined();
+      expect(previewStatusOf).toHaveBeenCalledWith("noxrea-file:one");
+      engine.dispose();
+    },
+  );
+
+  it("代理失败时仍按原源采样 anchor", async () => {
+    const previewStatusOf = vi.fn(() => ({ status: "failed" as const, proxy: null }));
+    const proxySources = {
+      previewStatusOf,
+      retainPreviewRequest: vi.fn(() => () => undefined),
+      reportSourceFailure: vi.fn(),
+    } as unknown as NonNullable<PlaybackEngineOptions["proxySources"]>;
+    const sampleAnchors = vi.fn<
+      (...args: [MediaSourceHandle, unknown]) => Promise<never[]>
+    >(async () => []);
+    const anchorPool = {
+      sampleAnchors,
+      dispose: vi.fn(),
+    } as unknown as MediaSessionPool;
+    const { pool } = controllablePool();
+    const engine = engineWithSink(sink(), {
+      pool,
+      anchorPool,
+      proxySources,
+      proxyCache: fakeProxyCache(),
+    });
+
+    engine.setDocument(videoDocument());
+    const sampled = await waitFor(() => sampleAnchors.mock.calls.length > 0);
+
+    expect(sampled).toBe(true);
+    expect(sampleAnchors).toHaveBeenCalledTimes(1);
+    const handle = sampleAnchors.mock.calls[0]![0];
+    expect(handle.variant).toBeUndefined();
+    expect(engine.getMediaStats()["anchor.skipProxy"]).toBeUndefined();
+    expect(engine.getMediaStats()["anchor.start"]).toBe(1);
+    engine.dispose();
   });
 });

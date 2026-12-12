@@ -9,7 +9,12 @@
  */
 import type { TimelineBlendMode } from "../blend-mode";
 import type { MediaStats } from "../frame-service/media-stats";
-import type { MediaFrameHandle, MediaSessionPool, MediaSourceHandle } from "../media-session";
+import {
+  type MediaFrameHandle,
+  type MediaSessionPool,
+  type MediaSourceHandle,
+  mediaSourceKeyOf,
+} from "../media-session";
 import type { TimelineClipTransform } from "../model";
 import type { TimelineTextRaster } from "../text/text-rasterizer";
 
@@ -88,6 +93,11 @@ export interface PreviewSchedulerOptions {
    * allowStale 与反转中止语义；引擎据此启停方向预填。
    */
   readonly onScrubDirectionChange?: (direction: -1 | 1, target: PreviewTarget) => void;
+  /**
+   * 单层解码失败通知（错误已被调度器吞掉，该层按缺失处理）。
+   * 引擎据此识别代理变体失败并回退原源；不影响其它层与后续目标。
+   */
+  readonly onLayerError?: (layer: PreviewLayerTarget, error: unknown) => void;
   readonly stats?: MediaStats;
   readonly schedule?: (callback: () => void) => number;
   readonly cancelSchedule?: (handle: number) => void;
@@ -198,6 +208,9 @@ export class PreviewScheduler {
   private readonly onScrubDirectionChange:
     | ((direction: -1 | 1, target: PreviewTarget) => void)
     | undefined;
+  private readonly onLayerError:
+    | ((layer: PreviewLayerTarget, error: unknown) => void)
+    | undefined;
   private readonly anchorDelayMs: number;
   private readonly now: () => number;
   private readonly stats: MediaStats | undefined;
@@ -234,6 +247,7 @@ export class PreviewScheduler {
     this.cancelSchedule = options.cancelSchedule ?? ((handle) => cancelAnimationFrame(handle));
     this.resolveAnchor = options.resolveAnchor;
     this.onScrubDirectionChange = options.onScrubDirectionChange;
+    this.onLayerError = options.onLayerError;
     this.anchorDelayMs = Math.max(0, options.anchorDelayMs ?? DEFAULT_ANCHOR_DELAY_MS);
     this.now = options.now ?? Date.now;
     this.stats = options.stats;
@@ -578,8 +592,9 @@ export class PreviewScheduler {
     const presented = this.presented;
     if (!presented) return null;
     let fallback: { time: number; duration?: number } | null = null;
+    const sourceKey = mediaSourceKeyOf(layer.source);
     for (const entry of presented.layers) {
-      if (entry.sourceId !== layer.source.id) continue;
+      if (entry.sourceId !== sourceKey) continue;
       if (entry.clipId === layer.clipId) {
         return { time: entry.sourceTime, duration: entry.duration };
       }
@@ -681,7 +696,7 @@ export class PreviewScheduler {
       const frame = frames[index];
       if (!frame) continue;
       layers.push({
-        sourceId: target.layers[index]!.source.id,
+        sourceId: mediaSourceKeyOf(target.layers[index]!.source),
         clipId: target.layers[index]!.clipId,
         sourceTime: frame.sourceTime,
         duration: frame.duration,
@@ -941,7 +956,7 @@ export class PreviewScheduler {
         const samples = sourceSamples(job.target);
         try {
           frames = await Promise.all(job.target.layers.map(async (layer, index) => {
-            const sample = samples.get(layer.source.id);
+            const sample = samples.get(mediaSourceKeyOf(layer.source));
             const isImage = layer.source.kind === "image";
             const from = this.presentedSourceTime(layer);
             // coarse 只用于粗帧合成的 present target，不会成为 job 的解码质量。
@@ -962,7 +977,11 @@ export class PreviewScheduler {
               onCoarse: job.mode === "scrub" || job.mode === "exact"
                 ? (coarse) => this.handleCoarse(coarseState, index, coarse)
                 : undefined,
-            }).catch(() => null);
+            }).catch((error: unknown) => {
+              // 抢占/取消导致的中止不是解码失败，不能触发代理回退。
+              if (!job.controller.signal.aborted) this.onLayerError?.(layer, error);
+              return null;
+            });
             if (frame) this.noteFinal(coarseState, index, frame);
             return frame;
           }));
@@ -1036,7 +1055,7 @@ function transformKey(transform: TimelineClipTransform, opacity: number, blendMo
  */
 function targetKey(target: PreviewTarget): string {
   const layers = target.layers.map((layer) => (
-    `${layer.source.id}@${layer.sourceTime.toFixed(4)}#${layer.sampleWidth ?? 0}x${layer.sampleHeight ?? 0}`
+    `${mediaSourceKeyOf(layer.source)}@${layer.sourceTime.toFixed(4)}#${layer.sampleWidth ?? 0}x${layer.sampleHeight ?? 0}`
     + `!${transformKey(layer.transform, layer.opacity, layer.blendMode)}`
   ));
   const textLayers = (target.textLayers ?? []).map((layer) => (
@@ -1052,9 +1071,10 @@ function sourceSamples(target: PreviewTarget): Map<string, { width: number; heig
   const samples = new Map<string, { width: number; height: number }>();
   for (const layer of target.layers) {
     if (!layer.sampleWidth || !layer.sampleHeight) continue;
-    const current = samples.get(layer.source.id);
+    const sourceKey = mediaSourceKeyOf(layer.source);
+    const current = samples.get(sourceKey);
     if (!current) {
-      samples.set(layer.source.id, { width: layer.sampleWidth, height: layer.sampleHeight });
+      samples.set(sourceKey, { width: layer.sampleWidth, height: layer.sampleHeight });
       continue;
     }
     current.width = Math.max(current.width, layer.sampleWidth);
@@ -1065,7 +1085,7 @@ function sourceSamples(target: PreviewTarget): Map<string, { width: number; heig
 
 /** 图层组成（不含时间）：连续步进只比较同一组可见源。 */
 function layerComposition(target: PreviewTarget): string {
-  return target.layers.map((layer) => layer.source.id).join(",");
+  return target.layers.map((layer) => mediaSourceKeyOf(layer.source)).join(",");
 }
 
 function closestPresentedSourceTime(
@@ -1074,8 +1094,9 @@ function closestPresentedSourceTime(
 ): number | null {
   let closest: number | null = null;
   let closestDistance = Number.POSITIVE_INFINITY;
+  const sourceKey = mediaSourceKeyOf(targetLayer.source);
   for (const layer of layers) {
-    if (layer.sourceId !== targetLayer.source.id) continue;
+    if (layer.sourceId !== sourceKey) continue;
     const distance = Math.abs(layer.sourceTime - targetLayer.sourceTime);
     if (distance < closestDistance) {
       closest = layer.sourceTime;

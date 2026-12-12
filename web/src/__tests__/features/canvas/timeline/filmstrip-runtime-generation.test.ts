@@ -11,7 +11,7 @@ class RecordingFrameSource implements FilmstripFrameSource {
     return Promise.resolve(null);
   }
 
-  request(): Promise<null> {
+  requestMany(): Promise<readonly null[]> {
     return new Promise(() => undefined);
   }
 

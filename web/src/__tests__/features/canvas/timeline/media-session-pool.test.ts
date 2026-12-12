@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MediaStats } from "@/features/canvas/timeline/frame-service/media-stats";
 import {
   MediaSessionPool,
+  mediaSourceKeyOf,
   type MediaWorkerRequest,
   type MediaWorkerResponse,
 } from "@/features/canvas/timeline/media-session";
@@ -59,6 +60,204 @@ describe("MediaSessionPool", () => {
     });
     pool.dispose();
     await expect(pending).rejects.toThrow("pool disposed");
+  });
+
+  it("代理变体使用独立句柄身份，Worker 消息携带 variant 且释放互不影响", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const original = pool.register({
+      id: "media-a",
+      kind: "video",
+      src: "1/aa/file",
+      version: "url-1",
+      url: "https://cdn.example/file.mp4",
+    });
+    const proxy = pool.register({
+      type: "blob",
+      id: "media-a",
+      kind: "video",
+      src: "1/aa/file",
+      version: "proxy:/api/files/proxy",
+      blob: new Blob(["proxy"]),
+    }, { variant: "proxy:/api/files/proxy" });
+
+    expect(proxy.variant).toBe("proxy:/api/files/proxy");
+    expect(mediaSourceKeyOf(proxy)).toBe("media-a\u0000proxy:/api/files/proxy");
+    expect(mediaSourceKeyOf(original)).toBe("media-a");
+
+    const proxyPending = pool.acquire(proxy, {
+      sourceTime: 1,
+      quality: "exact",
+      sessionId: 1,
+    });
+    const decode = worker.messages.find((message) => message.type === "decode");
+    if (decode?.type !== "decode") throw new Error("expected decode message");
+    expect(decode.request).toMatchObject({
+      mediaId: "media-a",
+      variant: "proxy:/api/files/proxy",
+      source: { version: "proxy:/api/files/proxy" },
+    });
+
+    const originalPending = pool.acquire(original, {
+      sourceTime: 2,
+      quality: "exact",
+      sessionId: 1,
+    });
+    pool.releaseSource(proxy);
+
+    // 释放代理变体只影响其自身请求；原源请求仍可正常完成。
+    await expect(proxyPending).rejects.toThrow("source released");
+    const originalDecode = worker.messages
+      .filter((message) => message.type === "decode")
+      .at(-1);
+    if (originalDecode?.type !== "decode") throw new Error("expected decode message");
+    expect(originalDecode.request.variant).toBeUndefined();
+    worker.onmessage?.({
+      data: {
+        type: "frame",
+        result: {
+          requestId: originalDecode.request.requestId,
+          sessionId: 1,
+          mediaId: "media-a",
+          sourceTime: 2,
+          duration: 1 / 30,
+          quality: "exact",
+          bitmap: { width: 2, height: 2, close: vi.fn() } as unknown as ImageBitmap,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+    await expect(originalPending).resolves.toMatchObject({ sourceTime: 2 });
+    pool.dispose();
+  });
+
+  it("稀疏批量取帧发送 decode-many 并原样返回各源时间帧", async () => {
+    const worker = new FakeWorker();
+    const stats = new MediaStats();
+    const pool = new MediaSessionPool({
+      createWorker: () => worker as unknown as Worker,
+      stats,
+    });
+    const handle = pool.register({
+      id: "filmstrip:1/aa/file",
+      kind: "video",
+      src: "1/aa/file",
+      version: "url-1",
+      url: "https://cdn.example/file.mp4",
+      credentials: "omit",
+    });
+    const pending = pool.acquireMany(handle, {
+      sourceTimes: [0, 0.5, 1.5],
+      quality: "thumbnail",
+      sessionId: 3,
+      desiredWidth: 120,
+      desiredHeight: 64,
+    });
+
+    const message = worker.messages.find((item) => item.type === "decode-many");
+    if (message?.type !== "decode-many") throw new Error("expected decode-many message");
+    expect(message.request).toMatchObject({
+      sessionId: 3,
+      mediaId: "filmstrip:1/aa/file",
+      sourceTimes: [0, 0.5, 1.5],
+      quality: "thumbnail",
+      desiredWidth: 120,
+      desiredHeight: 64,
+      source: { url: "https://cdn.example/file.mp4", version: "url-1" },
+    });
+
+    const frames = [0, 0.5, 1.5].map((sourceTime) => ({
+      sourceTime,
+      frameTime: sourceTime,
+      duration: 1 / 30,
+      quality: "thumbnail" as const,
+      bitmap: { width: 120, height: 64, close: vi.fn() } as unknown as ImageBitmap,
+    }));
+    worker.onmessage?.({
+      data: {
+        type: "frames",
+        result: {
+          requestId: message.request.requestId,
+          sessionId: 3,
+          mediaId: "filmstrip:1/aa/file",
+          frames,
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+
+    await expect(pending).resolves.toHaveLength(3);
+    expect(stats.snapshot()["frame.batch.request"]).toBe(1);
+    expect(stats.snapshot()["frame.batch.frames"]).toBe(3);
+    pool.dispose();
+  });
+
+  it("批量帧迟到会话在主线程关闭全部位图并拒绝", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "filmstrip:1/aa/file",
+      kind: "video",
+      src: "1/aa/file",
+      version: "url-1",
+      url: "https://cdn.example/file.mp4",
+    });
+    const pending = pool.acquireMany(handle, {
+      sourceTimes: [0, 1],
+      quality: "thumbnail",
+      sessionId: 4,
+    });
+    const message = worker.messages.find((item) => item.type === "decode-many");
+    if (message?.type !== "decode-many") throw new Error("expected decode-many message");
+
+    const first = { width: 120, height: 64, close: vi.fn() } as unknown as ImageBitmap;
+    const second = { width: 120, height: 64, close: vi.fn() } as unknown as ImageBitmap;
+    worker.onmessage?.({
+      data: {
+        type: "frames",
+        result: {
+          requestId: message.request.requestId,
+          sessionId: 2,
+          mediaId: "filmstrip:1/aa/file",
+          frames: [
+            { sourceTime: 0, frameTime: 0, duration: 0.1, quality: "thumbnail", bitmap: first },
+            { sourceTime: 1, frameTime: 1, duration: 0.1, quality: "thumbnail", bitmap: second },
+          ],
+        },
+      },
+    } as unknown as MessageEvent<MediaWorkerResponse>);
+
+    await expect(pending).rejects.toThrow("stale session frame");
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(second.close).toHaveBeenCalledTimes(1);
+    pool.dispose();
+  });
+
+  it("中止批量取帧立即拒绝并通知 Worker 取消请求", async () => {
+    const worker = new FakeWorker();
+    const pool = new MediaSessionPool({ createWorker: () => worker as unknown as Worker });
+    const handle = pool.register({
+      id: "filmstrip:1/aa/file",
+      kind: "video",
+      src: "1/aa/file",
+      version: "url-1",
+      url: "https://cdn.example/file.mp4",
+    });
+    const controller = new AbortController();
+    const pending = pool.acquireMany(handle, {
+      sourceTimes: [0, 1],
+      quality: "thumbnail",
+      sessionId: 5,
+      signal: controller.signal,
+    });
+    const message = worker.messages.find((item) => item.type === "decode-many");
+    if (message?.type !== "decode-many") throw new Error("expected decode-many message");
+
+    controller.abort();
+    await expect(pending).rejects.toThrow("frame batch aborted");
+    expect(worker.messages).toContainEqual({
+      type: "cancel-requests",
+      requestIds: [message.request.requestId],
+    });
+    pool.dispose();
   });
 
   it("描述源尺寸复用 Worker 会话并返回显示宽高", async () => {

@@ -17,13 +17,14 @@
 - 新增配方服务、产物登记服务、异步渲染队列与 worker、`POST /api/files/video-previews` 接口。
 - 代理与雪碧图的产物键、归属解析、可读键域、删除联动与 GC 规则迁移到 `_renditions/` 命名空间。
 - 前端合并 `useVideoProxy` + `useFrameSprite` 为单一状态 Hook，改为轮询与手动重试；两个编辑面板迁移。
+- 新增时间线视频胶片条对 `proxy.scrub` 的只读消费（规则见 `specs/canvas/timeline/canvas-timeline-node.md` 10.15.3.6；不新增接口/配方/字段）。
 - 删除旧的同步代理/雪碧图路由、旧键构造、旧手工版本常量。
 - 新增一个运行期设置：媒体渲染 worker 并发上限。
 - 相关单测、集成测试、浏览器走查与 Spec 更新。
 
 ## 非目标
 
-- 不改变时间线媒体路径：时间线按 [timeline-range-media-source.md](../canvas/timeline/timeline-range-media-source.md) 使用客户端 Range，不经服务端代理/雪碧图。
+- 时间线播放、音频与波形仍按 [timeline-range-media-source.md](../canvas/timeline/timeline-range-media-source.md) 使用客户端 Range，不经服务端代理/雪碧图；时间线视频胶片条按 [canvas-timeline-node.md](../canvas/timeline/canvas-timeline-node.md) 10.15.3.6 只读消费 `proxy.scrub`（代理未就绪/失败回退原源，不使用雪碧图）；时间线预览定位按 [timeline-preview-proxy.md](../canvas/timeline/timeline-preview-proxy.md) 消费同一 `proxy.scrub`（短代理 Blob、长代理 Range，未就绪/失败回退原源）；两者均不新增接口/配方/字段。
 - 不把代理生成放到浏览器（不做客户端转码）。
 - 不改变 `_cache`（缩略图档位）与 `_posters`（海报母版）管线。
 - 不改变截帧、片段截取、画面裁剪、变速、分离音轨等编辑接口。
@@ -376,6 +377,10 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 - 代理不可用时禁用定位与画面预览，不回落原视频拖动（沿用 [client-video-editing.md](client-video-editing.md) 的既有语义）。
 - 轮询期间不重复触发生成；账号切换/换源使旧结果失效。
 
+5.3 时间线胶片条消费：胶片条按 `specs/canvas/timeline/canvas-timeline-node.md` 10.15.3.6 读取 `POST /api/files/video-previews` 的 `proxy` 件；只为相交视频源触发，同一时间线按源去重，离屏不请求；只使用逻辑 URL 与元数据，不加载雪碧图；代理未就绪/失败回退原源，不自动重试。该消费不新增接口、配方、字段或队列；产物生成仍由本文的 `media-renditions` 队列负责。
+
+5.4 时间线预览消费（2026-12-13 用户确认）：暂停拖动/定位 settle 的预览视觉源按 [timeline-preview-proxy.md](../canvas/timeline/timeline-preview-proxy.md) 消费本文 `proxy.scrub`；该 Spec 还定义短代理 Blob 缓存、长代理 Range、源变体与回退。v1 不新增 profile/接口/字段/队列，预览与胶片条共享按源状态查询；播放、音频、波形与导出不变。
+
 ### 6. 源读取与渲染
 
 6.1 请求路径零源下载：HTTP 接口只读写 DB 与入队，不调用 ffmpeg、不下载源、不探测源。
@@ -571,9 +576,12 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 | [client-video-editing.md](client-video-editing.md) 代理就绪度 | 同步等待与 150 秒上限由本 Spec 规则 5 的异步轮询取代；面板可用性语义不变 |
 | [task-queue-bullmq.md](../platform/task-queue-bullmq.md) | 新队列复用其 DB 真源、jobId 去重、stalled 恢复模式；并发独立 |
 | [system-settings-db.md](../platform/system-settings-db.md) | 仅新增 `media.rendition_worker_concurrency` 与 `media.rendition_superseded_ttl_hours`；配方不入设置表 |
+| [timeline-preview-proxy.md](../canvas/timeline/timeline-preview-proxy.md)（已确认） | 预览定位消费 `proxy.scrub` 的源选择、短代理缓存与回退由该 Spec 定义；本文 5.3 胶片条消费不变，v1 不新增 profile/接口/字段/队列 |
 
 ## 当前状态
 
+- 2026-12-13 预览代理方案（用户确认）：`specs/canvas/timeline/timeline-preview-proxy.md` 定稿预览定位复用 `proxy.scrub` 与短代理 Blob 缓存；v1 不新增 profile/接口/字段/队列，播放/音频/波形/导出不变。本文 5.4 已改为已确认消费方；实现已完成并随本次提交入库（未推送）。
+- 2026-12-12 修订（已确认，用户回复「确认，开始实现」）：时间线视频胶片条新增为 `proxy.scrub` 的只读消费方（规则见 `canvas-timeline-node.md` 10.15.3.6）；只为相交视频源触发、按源去重、不使用雪碧图、未就绪/失败回退原源；不新增接口、配方、字段或队列。进入实现。
 - 2026-12-12 起草并完成审阅修订，状态「已确认」，进入实现；实现前未修改业务代码。
 - 审阅修订：明确 Prisma 字段与数据库列名映射；播种改为不可变插入；补齐 `notBefore` 门控、租约 token 比较、BullMQ attempts=1、两行事务、错误码与可重试映射、默认 profile id、`fps` 可空、前端 `markFailed` 与原视频时长兜底；修正 `DerivedTier` 收窄、审计/旧键清理脚本与 `media-edit.ts` precheck 移除。
 - 实现期配对修订（2026-12-12）：`bundleId` 只由 `sourceKey + proxyDigest` 派生，不包含 `spriteDigest`。否则雪碧图配方单独升级时代理行按 `(sourceKey, kind, digest)` 复用，旧 Bundle 与新雪碧图行不一致；现同一代理下的全部雪碧图行共享 Bundle，载荷改为 `spriteRenditionIds`，worker 以 `bundleId` 重新加载行。

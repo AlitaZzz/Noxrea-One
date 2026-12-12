@@ -8,12 +8,12 @@
 2. 分离后的音频片段（无论引用原视频源还是引用画布分离出的 `audio.m4a`）都能显示波形；波形只读音频轨，不读视频 sample，不再受「整个视频文件超过 48MB 或 20 分钟」限制。
 3. 播放头拖动复用现有预览调度器的顺序窗口、播放头帧缓存、后退预填、远跳粗帧与锚点规则；本次只替换源加载层，不新建第二套预览路径。
 4. 波形扫描是后台低优先级任务，播放/拖动期间不抢占视频帧和音频排程；不能在主线程产生与时长相关的长任务。
-5. 所有远程源的 Range 请求、缓存、取消和失败都有上界；不引入服务端代理、转码、雪碧图或服务端峰值生成。
+5. 所有远程源的 Range 请求、缓存、取消和失败都有上界；不引入服务端转码、雪碧图或服务端峰值生成。视频胶片条按 `canvas-timeline-node.md` 10.15.3.6 消费既有 `proxy.scrub` 代理，代理未就绪/失败时仍走本文的 Range 源；播放、音频与波形不使用代理；预览定位按 `timeline-preview-proxy.md` 在代理就绪时使用既有 `proxy.scrub`，未就绪/失败时回退本文的 Range 源。
 
 ## 范围
 
 - `SourceStore` 从「远端整包 Blob」改为「源描述 + 本地 Blob」；远端播放使用 `UrlSource`。
-- `session-worker` 的播放源从远端 `BlobSource` 改为 `UrlSource`；胶片条、导出、源探测等既有 `UrlSource` 路径不变。
+- `session-worker` 的播放源从远端 `BlobSource` 改为 `UrlSource`；胶片条按 `canvas-timeline-node.md` 10.15.3.6 选择代理或原源（两者都沿用 `UrlSource`，Range 缓存规则不变），导出、源探测等既有 `UrlSource` 路径不变。
 - `PlaybackEngine.refreshAudio` / `resolveAudioClips` / `AudioScheduler` 改为按窗口获取音频源，不在文档级解析所有片段。
 - `AudioScheduler` 的 `ScheduledAudioClip` 不再携带 `blob`，改为携带源引用；sink 在 lookahead 窗口内建立，离开后释放。
 - 时间线波形新增「Range 扫描模式」：`Input` + `UrlSource` + `AudioSampleSink`，只读音频轨；取消 48MB / 20 分钟内容闸门，改为有界桶数与可取消的后台扫描。
@@ -22,10 +22,10 @@
 
 ## 非目标
 
-- 不新增服务端代理、转码、预览 proxy、视频雪碧图、服务端峰值生成或数据库字段。
+- 不新增服务端转码、视频雪碧图、服务端峰值生成或数据库字段；视频胶片条与预览定位只消费 `specs/media/media-rendition-pipeline.md` 已实现的 `proxy.scrub` 代理，不新增配方/接口。
 - 不改变时间线文档 schema、片段模型、`sourceAudioEnabled` 语义、分离/恢复操作或导出计划。
 - 不改变导出路径：导出仍可能需要完整媒体，属于用户主动操作，不在「打开时间线不全量下载」的约束内。
-- 不改变胶片条、缩略图、源探测的既有 Range 策略；不把胶片条改成服务端资源。
+- 不改变缩略图、源探测的既有 Range 策略；胶片条在代理未就绪/失败时仍按本文 Range 源读取，代理就绪时按 `canvas-timeline-node.md` 10.15.3.6 改用代理（代理同样经 `UrlSource` Range 读取），不把胶片条改成整包下载或服务端渲染资源。
 - 不改变现有播放头帧缓存、后退预填、远跳粗帧、锚点质量门控的参数与语义；本 Spec 只替换源加载方式，并按规则 2.7 / 2.8 收敛打开阶段的锚点采样与胶片条规划范围。
 - 不为画布音频节点新增 Range 模式；本次只覆盖时间线。画布音频节点继续按 `specs/canvas/canvas-audio-peaks-cache.md` 的既有 full-buffer 模式与限制执行，后续如需复用另立变更。
 - 不做任意冷跳的「零延迟」承诺；纯客户端不整包下载时，冷跳首次精确帧仍可能等待网络往返。
@@ -69,9 +69,9 @@
 | 视频播放 / 预览 | 32 MiB | 2–4 | 最多 3 次退避，之后失败 |
 | 音频播放 | 16 MiB | 2 | 同上 |
 | 时间线波形 | 16 MiB | 2 | 同上 |
-| 胶片条 | 既有 16 MiB / 2 | 2 | 既有规则不变 |
+| 胶片条（原源/代理） | 16 MiB / 2 | 2 | 既有规则不变；代理为独立源，缓存按 `src` 分账 |
 
-同一逻辑源在不同用途下可以各自持有 Range 缓存；不要求跨 Worker 共享缓存。缓存上限是运行时预算，不是内容大小限制。
+同一逻辑源在不同用途下可以各自持有 Range 缓存；不要求跨 Worker 共享缓存。缓存上限是运行时预算，不是内容大小限制。预览定位的代理 Blob 与代理 Range 按 [timeline-preview-proxy.md](timeline-preview-proxy.md) 规则 3 单独记账，不占用本表原源预算；代理未就绪/失败回退原源时仍按本表。
 
 1.4 远端 Range 请求必须得到 `206 Partial Content`。若服务端忽略 `Range` 返回 `200` 且带完整响应体，必须立即取消读取并把该源标记为 `range_unsupported`；不得把 200 的完整响应读成 Blob。`Content-Range` 缺失或与请求不一致时按同一错误处理。
 
@@ -237,7 +237,7 @@
 | 现有 Spec / 条款 | 处理 |
 | --- | --- |
 | `specs/canvas/timeline/timeline-media-engine-architecture.md` §1 第 3–5 条「SourceStore：远程源描述与按需 Range」 | 远端整包 Blob 物化由本 Spec 规则 1 替代；本地 Blob、源身份、pin/LRU、取消语义继续有效。该 Spec 第 1 节相应条款改为引用本 Spec。 |
-| 同 Spec §3 第 9 条（胶片条 `UrlSource`） | Range 契约不变；胶片条解码计划按本 Spec 规则 2.8 只覆盖可视窗口，窗口规则写入 `canvas-timeline-node.md` 10.15.3.2 第 6 条。 |
+| 同 Spec §3 第 9 条（胶片条 `UrlSource`） | Range 契约不变；胶片条解码源按 `canvas-timeline-node.md` 10.15.3.6 在代理/原源间选择，解码计划按本 Spec 规则 2.8 只覆盖可视窗口，窗口规则写入 `canvas-timeline-node.md` 10.15.3.2 第 6 条。 |
 | 同 Spec §3 锚点采样范围 / §4 锚点质量门控 | 质量门控、20ms fallback 与逐层严格更近判定不变；采样范围由本 Spec 规则 2.7 改为按需 ±15s 窗口，替代全时长采样。 |
 | 同 Spec §4 顺序窗口、播放头帧缓存、后退预填、远跳粗帧 | 全部不变；本 Spec 只替换源读取。 |
 | 同 Spec §5 音频排程 | 2s / 500ms 窗口、绝对时间排程、增益、变速、限幅规则不变；只把源获取改为窗口内 Range。 |
@@ -246,9 +246,12 @@
 | `specs/canvas/timeline/timeline-far-jump-feedback.md` 非目标「源加载另立 Spec」 | 本 Spec 即该源加载线；远跳反馈规则不变。 |
 | `specs/canvas/timeline/timeline-backward-prefill.md` | 不变；Range 源继续使用同一后退预填与缓存规则。 |
 | `specs/storage/storage-signed-direct-delivery.md` | 签名/凭据映射与轮换规则继续适用；本 Spec 不新增签名协议。 |
+| [timeline-preview-proxy.md](timeline-preview-proxy.md)（已确认） | 预览定位改为代理优先；已修订目标 5 与非目标 1 的「预览不使用代理」，播放/音频/波形不变。原源与长代理的 Range 规则仍按本 Spec。 |
 
 ## 当前状态
 
+- 2026-12-13 预览代理方案（用户确认）：`specs/canvas/timeline/timeline-preview-proxy.md` 定稿预览定位在代理就绪时使用既有 `proxy.scrub`，短代理整包 Blob、长代理 Range，未就绪/失败回退本文原源。目标 5、非目标 1、规则 1.3 已按此修订；播放/音频/波形不变；实现已完成并随本次提交入库（未推送）。
+- 2026-12-12 修订（已确认，用户回复「确认，开始实现」）：视频胶片条解码源改为代理优先——代理就绪时使用 `proxy.scrub`，未就绪/失败回退本文 Range 源；播放、音频、波形与胶片回退路径的 Range 规则不变。修订目标 5、范围、非目标 1/4、规则 1.3 表与 §3 关系；进入实现。
 - 2026-12-12 起草、待确认；同日用户确认并授权实现（「确认，开始实现」）。
 - 2026-12-12 实现完成，随 `1b6fb3b4 feat(canvas): 时间线媒体改为 Range 按需读取` 提交并推送（状态保持「已确认」）。改动范围：
   - 新增 `web/src/lib/media/range-fetch.ts`（`rangeOnlyFetch` 强制 206、取消 200 响应体、校验 `Content-Range`、5xx 退避重试与错误分类）。

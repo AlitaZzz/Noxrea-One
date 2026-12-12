@@ -1215,4 +1215,48 @@ describe("PreviewScheduler retained frame ownership", () => {
     expect(await first).toBe(true);
     expect(await second).toBe(true);
   });
+
+  it("单层解码失败上报该层并让本次目标按未上屏完成", async () => {
+    const { pool: fakePool, acquires } = pool();
+    const onLayerError = vi.fn();
+    const scheduler = new PreviewScheduler({
+      pool: fakePool,
+      present: vi.fn(),
+      onLayerError,
+      stats: new MediaStats(),
+    });
+
+    const done = scheduler.seek(target(0));
+    await flush();
+    const error = new Error("proxy decode failed");
+    acquires[0]!.reject(error);
+    await flush();
+
+    expect(onLayerError).toHaveBeenCalledTimes(1);
+    expect(onLayerError).toHaveBeenCalledWith(
+      expect.objectContaining({ clipId: "source-a-clip" }),
+      error,
+    );
+    expect(await done).toBe(false);
+  });
+
+  it("同一 mediaId 的原源与代理变体在拖动去重中保持独立", async () => {
+    const h = schedulerHarness();
+    const original = source("source-a");
+    const proxy: MediaSourceHandle = {
+      ...original,
+      variant: "proxy:/api/files/proxy/1/aa/file",
+    };
+
+    h.scheduler.beginScrub(target(0, [original]));
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+
+    // 时间与帧都没变，只有变体变化：去重键必须把它视为新目标。
+    h.scheduler.updateScrub(target(0, [proxy]));
+    h.pump();
+    await flush();
+    expect(h.acquires).toHaveLength(2);
+    h.scheduler.cancelScrub();
+  });
 });

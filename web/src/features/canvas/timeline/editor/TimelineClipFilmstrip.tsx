@@ -43,6 +43,7 @@ import {
   normalizeFilmstripDpr,
   planPosterStrip,
 } from "./filmstrip";
+import { useFilmstripDecodeSource, useFilmstripProxySources } from "./filmstrip-proxy-source";
 import { useFilmstripRuntime } from "./filmstrip-runtime";
 
 export interface TimelineClipFilmstripProps {
@@ -83,6 +84,10 @@ interface FilmstripTilesProps {
   cacheOnly: boolean;
   initialSnapshot: boolean;
   visible: boolean;
+  /** 代理源选择已结算：未结算前不得建立解码订阅（10.15.3.6 规则 1） */
+  subscriptionEnabled: boolean;
+  /** 源解码失败上报：代理失败时由上层切回原源 */
+  onSourceFailed: (src: string) => void;
   /** 片段内可视窗口（CSS px，左闭右开）：只规划窗口相交块；缺省规划整个片段 */
   visibleStart?: number;
   visibleEnd?: number;
@@ -197,6 +202,8 @@ function FilmstripTiles({
   cacheOnly,
   initialSnapshot,
   visible,
+  subscriptionEnabled,
+  onSourceFailed,
   visibleStart,
   visibleEnd,
   keepMounted,
@@ -293,7 +300,7 @@ function FilmstripTiles({
   useEffect(() => {
     // 只读预览直接消费缓存，不建立正式订阅；否则拖动中会多出一条按预览几何
     // 取块的解码订阅，与 10.15.3.2.4 的“只读复用”语义相悖。
-    if (previewOnly || !runtime || !visible) return;
+    if (previewOnly || !runtime || !visible || !subscriptionEnabled) return;
     return runtime.subscribe({
       src,
       clipIn,
@@ -303,6 +310,7 @@ function FilmstripTiles({
       cacheOnly,
       visibleStart: requestWindowStart,
       visibleEnd: requestWindowEnd,
+      onSourceFailed,
       onPlan: (nextPlan) => {
         decodePlanRef.current = nextPlan;
         const nextGeneration = planGeneration(
@@ -340,6 +348,8 @@ function FilmstripTiles({
     previewOnly,
     runtime,
     visible,
+    subscriptionEnabled,
+    onSourceFailed,
     src,
     clipIn,
     clipOut,
@@ -446,6 +456,8 @@ export function TimelineClipFilmstrip({
   posterSize = null,
 }: TimelineClipFilmstripProps) {
   const runtime = useFilmstripRuntime();
+  const proxySources = useFilmstripProxySources();
+  const decodeSource = useFilmstripDecodeSource(src, cacheOnlyProp);
   const containerRef = useRef<HTMLDivElement | null>(null);
   // 浮层首帧快照不经观察回调直接绑定缓存；普通只读预览仍只消费观察器确认可见的块。
   const [initialSnapshotActive] = useState(initialSnapshot);
@@ -607,6 +619,30 @@ export function TimelineClipFilmstrip({
   const visible = !suspended
     && (cacheOnly || (visibility === "visible" && (runtime == null || visibleWindow != null)));
 
+  // 代理状态查询只由可见普通片段驱动；只读缓存（换位浮层、裁剪预览）不发起请求。
+  // 声明顺序在订阅持有之前：初次状态查询先于“源被占用”开始，等待窗口才能看到它。
+  const proxyRequestActive =
+    proxySources != null
+    && runtime != null
+    && !cacheOnly
+    && !suspended
+    && visibility === "visible";
+  useEffect(() => {
+    if (!proxySources || !proxyRequestActive) return;
+    return proxySources.retainRequest(src);
+  }, [proxySources, src, proxyRequestActive]);
+  // 实际解码订阅（含换位浮层的只读订阅）持有源期间禁止切换解码源（规则 6）。
+  const proxySourceActive =
+    proxySources != null
+    && runtime != null
+    && visible
+    && !previewOnlyOuter
+    && decodeSource.settled;
+  useEffect(() => {
+    if (!proxySources || !proxySourceActive) return;
+    return proxySources.retainSource(src);
+  }, [proxySources, src, proxySourceActive]);
+
   return (
     <div
       ref={containerRef}
@@ -615,7 +651,7 @@ export function TimelineClipFilmstrip({
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       <FilmstripTiles
-        src={src}
+        src={decodeSource.src}
         clipIn={clipIn}
         clipOut={clipOut}
         clipWidth={clipWidth}
@@ -624,6 +660,8 @@ export function TimelineClipFilmstrip({
         cacheOnly={cacheOnly}
         initialSnapshot={initialSnapshot}
         visible={visible}
+        subscriptionEnabled={decodeSource.settled}
+        onSourceFailed={decodeSource.reportSourceFailure}
         visibleStart={visibleWindow?.start}
         visibleEnd={visibleWindow?.end}
         keepMounted={suspended}

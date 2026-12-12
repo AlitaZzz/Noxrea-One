@@ -65,19 +65,21 @@ vi.mock("@/features/canvas/timeline/editor/filmstrip-frame-source", () => {
       if (harness.canReadFails) return null;
       return { width: harness.displayWidth, height: harness.displayHeight };
     }
-    async request(request: {
+    async requestMany(request: {
       src: string;
-      sourceTime: number;
+      sourceTimes: readonly number[];
       width?: number;
       height?: number;
       signal?: AbortSignal;
     }) {
-      const tick = Math.round(request.sourceTime * 120_000);
-      harness.sinkOptions.push({
-        width: request.width,
-        height: request.height,
-      });
-      harness.sinkCalls.push([tick]);
+      const ticks = request.sourceTimes.map((time) => Math.round(time * 120_000));
+      for (const tick of ticks) {
+        harness.sinkOptions.push({
+          width: request.width,
+          height: request.height,
+        });
+        harness.sinkCalls.push([tick]);
+      }
       const gate = harness.gate;
       if (gate) {
         await new Promise<void>((resolve) => {
@@ -93,14 +95,16 @@ vi.mock("@/features/canvas/timeline/editor/filmstrip-frame-source", () => {
           request.signal?.addEventListener("abort", done, { once: true });
         });
       }
-      if (request.signal?.aborted) return null;
-      const result = harness.decode(tick);
-      if (result === "throw") throw new Error("decode failed");
-      if (result === "null") return null;
-      return {
-        bitmap: { width: 1, height: 1, close: vi.fn() },
-        close: () => undefined,
-      };
+      return ticks.map((tick) => {
+        if (request.signal?.aborted) return null;
+        const result = harness.decode(tick);
+        if (result === "throw") throw new Error("decode failed");
+        if (result === "null") return null;
+        return {
+          bitmap: { width: 1, height: 1, close: vi.fn() },
+          close: () => undefined,
+        };
+      });
     }
     dispose() {
       this.disposed = true;
@@ -500,6 +504,45 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     await vi.waitFor(() => expect(harness.sinkCalls.length).toBeGreaterThan(0));
     await flush();
     expect(tiles.size).toBe(0);
+    off();
+    runtime.dispose();
+  });
+
+  it("源描述失败时通知当前订阅者；之后的新订阅直接收到不可用通知", async () => {
+    harness.canReadFails = true;
+    const runtime = new FilmstripRuntime();
+    const failed = vi.fn();
+    const first = output({ onSourceFailed: failed });
+    const offFirst = runtime.subscribe(first.spec);
+    await flush();
+    await flush();
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(failed).toHaveBeenCalledWith(SRC);
+
+    // 失败时没有订阅者或晚到的订阅者，由订阅入口补发一次
+    const late = vi.fn();
+    const offLate = runtime.subscribe(output({ onSourceFailed: late }).spec);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledWith(SRC);
+    await flush();
+    await flush();
+    expect(late).toHaveBeenCalledTimes(1);
+    offFirst();
+    offLate();
+    runtime.dispose();
+  });
+
+  it("全部块解码失败判定源不可用时通知订阅者一次", async () => {
+    harness.decode = () => "throw";
+    const runtime = new FilmstripRuntime();
+    const failed = vi.fn();
+    const { spec } = output({ onSourceFailed: failed });
+    const off = runtime.subscribe(spec);
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(SRC));
+    expect(failed).toHaveBeenCalledTimes(1);
+    await flush();
+    await flush();
+    expect(failed).toHaveBeenCalledTimes(1);
     off();
     runtime.dispose();
   });

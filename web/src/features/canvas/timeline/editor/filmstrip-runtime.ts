@@ -53,6 +53,11 @@ export interface FilmstripSubscriberSpec {
   cacheOnly?: boolean;
   onPlan: (plan: FilmstripPlan) => void;
   onTile: (tick: number, url: string) => void;
+  /**
+   * 源被判为不可用（描述失败、批次失败或单源预算耗尽）时通知同源订阅者；
+   * 胶片条据此把失败的代理源切回原源（10.15.3.6）。同一源只通知一次。
+   */
+  onSourceFailed?: (src: string) => void;
 }
 
 /** 持有引用的缓存快照：`keys` 必须在快照被替换或组件卸载时交还。 */
@@ -252,6 +257,15 @@ export class FilmstripRuntime {
     };
     this.nextId += 1;
     this.subscribers.set(subscriber.id, subscriber);
+    if (this.unavailableSources.has(spec.src)) {
+      // 源在本挂载内已判不可用（可能失败时没有订阅者）：新订阅者直接收到通知，
+      // 使其上层能立即回退原源，而不是等到下一次进入
+      try {
+        spec.onSourceFailed?.(spec.src);
+      } catch {
+        // 订阅方处理失败不影响订阅登记
+      }
+    }
     if (session.meta) {
       this.planSubscriber(subscriber, session);
     } else if (!spec.cacheOnly && !this.unavailableSources.has(spec.src)) {
@@ -493,8 +507,27 @@ export class FilmstripRuntime {
   }
 
   private failSource(session: SourceSession): void {
-    this.unavailableSources.add(session.src);
+    this.markSourceUnavailable(session);
     this.abortSession(session);
+  }
+
+  /**
+   * 标记源不可用并通知同源订阅者。只在第一次标记时通知，避免同源多个失败
+   * 路径（描述失败、批次失败、预算耗尽）重复触发上层回退。
+   */
+  private markSourceUnavailable(session: SourceSession): void {
+    const already = this.unavailableSources.has(session.src);
+    this.unavailableSources.add(session.src);
+    if (already) return;
+    for (const subscriber of [...this.subscribers.values()]) {
+      if (subscriber.cancelled || this.subscribers.get(subscriber.id) !== subscriber) continue;
+      if (subscriber.session !== session) continue;
+      try {
+        subscriber.spec.onSourceFailed?.(session.src);
+      } catch {
+        // 订阅方处理失败不影响源失效判定
+      }
+    }
   }
 
   /**
@@ -630,7 +663,7 @@ export class FilmstripRuntime {
     if (this.sourceHasSuccess.has(session.src)) return;
     if (session.failedTiles === 0) return;
     if (this.hasWork(session)) return;
-    this.unavailableSources.add(session.src);
+    this.markSourceUnavailable(session);
   }
 
   /**

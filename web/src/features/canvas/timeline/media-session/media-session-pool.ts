@@ -7,18 +7,22 @@ import type { MediaStats } from "../frame-service/media-stats";
 import type { FrameQuality } from "../frame-service/types";
 import type {
   AcquireFrameOptions,
+  AcquireFramesOptions,
   AnchorSample,
   FrameCacheIntent,
   MediaFrameHandle,
   MediaSessionSource,
   MediaSourceHandle,
+  MediaSourceVariant,
   MediaWorkerRequest,
   MediaWorkerResponse,
   PrefetchIntent,
   PrefetchWindow,
   PrefetchWindowResult,
   SampleAnchorsRequest,
+  SparseFrame,
 } from "./types";
+import { mediaSourceKeyOf } from "./types";
 
 interface PendingBase {
   reject: (error: Error) => void;
@@ -39,6 +43,11 @@ interface DescribePending extends PendingBase {
   resolve: (size: { readonly width: number; readonly height: number } | null) => void;
 }
 
+interface FramesPending extends PendingBase {
+  kind: "frames";
+  resolve: (frames: readonly SparseFrame[]) => void;
+}
+
 interface AnchorsPending extends PendingBase {
   kind: "anchors";
   resolve: (anchors: readonly AnchorSample[]) => void;
@@ -50,7 +59,7 @@ interface PrefetchPending extends PendingBase {
   readonly statsPrefix: string;
 }
 
-type Pending = FramePending | DescribePending | AnchorsPending | PrefetchPending;
+type Pending = FramePending | DescribePending | FramesPending | AnchorsPending | PrefetchPending;
 
 export interface MediaSessionPoolOptions {
   readonly timeoutMs?: number;
@@ -86,12 +95,23 @@ export class MediaSessionPool {
 
   register(
     source: MediaSessionSource,
-    options: { refresh?: () => Promise<MediaSessionSource | null> } = {},
+    options: {
+      refresh?: () => Promise<MediaSessionSource | null>;
+      /** 源变体；同一 mediaId 的代理与原源使用不同句柄身份。 */
+      variant?: MediaSourceVariant;
+    } = {},
   ): MediaSourceHandle {
-    this.sources.add(source.id);
-    this.currentSources.set(source.id, source);
-    if (options.refresh) this.refreshers.set(source.id, options.refresh);
-    return { id: source.id, kind: source.kind === "audio" ? "video" : source.kind, source };
+    const handle: MediaSourceHandle = {
+      id: source.id,
+      kind: source.kind === "audio" ? "video" : source.kind,
+      source,
+      ...(options.variant ? { variant: options.variant } : {}),
+    };
+    const key = mediaSourceKeyOf(handle);
+    this.sources.add(key);
+    this.currentSources.set(key, source);
+    if (options.refresh) this.refreshers.set(key, options.refresh);
+    return handle;
   }
 
   acquire(
@@ -113,6 +133,67 @@ export class MediaSessionPool {
     return this.requestFrame(handle, options, true);
   }
 
+  /**
+   * 稀疏批量取帧：一次请求多个源时间点，Worker 用
+   * `CanvasSink.canvasesAtTimestamps` 只解码到目标包。胶片条专用；
+   * 与播放/拖动的单帧 acquire 分开，避免复用顺序 iterator。
+   */
+  acquireMany(
+    handle: MediaSourceHandle,
+    options: AcquireFramesOptions,
+  ): Promise<readonly SparseFrame[]> {
+    if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
+    if (options.sourceTimes.length === 0) return Promise.resolve([]);
+    this.stats?.increment("frame.batch.request");
+    const id = ++this.requestId;
+    const worker = this.ensureWorker();
+    if (!worker) return Promise.resolve([]);
+
+    const message: MediaWorkerRequest = {
+      type: "decode-many",
+      request: {
+        requestId: id,
+        sessionId: options.sessionId,
+        mediaId: handle.id,
+        source: this.sourceOf(handle),
+        ...(handle.variant ? { variant: handle.variant } : {}),
+        sourceTimes: options.sourceTimes,
+        quality: options.quality,
+        desiredWidth: options.desiredWidth,
+        desiredHeight: options.desiredHeight,
+        previewMaxWidth: options.previewMaxWidth,
+        previewMaxHeight: options.previewMaxHeight,
+      },
+    };
+    return new Promise<readonly SparseFrame[]>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        const pending = this.pending.has(id);
+        this.stats?.increment("frame.batch.timeout");
+        this.fail(id, new Error("frame batch timeout"));
+        // 超时后 Worker 可能仍在解码；通知它丢弃该请求并释放源锁。
+        if (pending) this.cancelWorkerRequest(id);
+      }, options.timeoutMs ?? this.timeoutMs);
+      this.pending.set(id, {
+        kind: "frames",
+        resolve,
+        reject,
+        timeout,
+        sessionId: options.sessionId,
+      });
+      const key = mediaSourceKeyOf(handle);
+      const ids = this.bySource.get(key) ?? new Set<number>();
+      ids.add(id);
+      this.bySource.set(key, ids);
+      options.signal?.addEventListener("abort", () => {
+        const pending = this.pending.has(id);
+        this.stats?.increment("frame.batch.cancel");
+        this.fail(id, new Error("frame batch aborted"));
+        if (pending) this.cancelWorkerRequest(id);
+      }, { once: true });
+      worker.postMessage(message);
+    });
+  }
+
   private requestFrame(
     handle: MediaSourceHandle,
     options: AcquireFrameOptions,
@@ -132,6 +213,7 @@ export class MediaSessionPool {
         sessionId: options.sessionId,
         mediaId: handle.id,
         source: this.sourceOf(handle),
+        ...(handle.variant ? { variant: handle.variant } : {}),
         sourceTime: options.sourceTime,
         quality: options.quality,
         cache: options.cache,
@@ -150,6 +232,7 @@ export class MediaSessionPool {
         // 超时后 Worker 可能仍在排队/解码；通知它丢弃该请求，避免拖住后续批次。
         if (pending) this.cancelWorkerRequest(id);
       }, this.timeoutMs);
+      const key = mediaSourceKeyOf(handle);
       this.pending.set(id, {
         kind: "frame",
         resolve,
@@ -157,13 +240,13 @@ export class MediaSessionPool {
         timeout,
         sessionId: options.sessionId,
         onCoarse: options.onCoarse,
-        retryOnAuth: allowAuthRetry && this.refreshers.has(handle.id)
+        retryOnAuth: allowAuthRetry && this.refreshers.has(key)
           ? () => this.refreshAndRequestFrame(handle, options)
           : undefined,
       });
-      const ids = this.bySource.get(handle.id) ?? new Set<number>();
+      const ids = this.bySource.get(key) ?? new Set<number>();
       ids.add(id);
-      this.bySource.set(handle.id, ids);
+      this.bySource.set(key, ids);
       options.signal?.addEventListener("abort", () => {
         const pending = this.pending.has(id);
         this.stats?.increment("frame.cancel");
@@ -182,17 +265,18 @@ export class MediaSessionPool {
     handle: MediaSourceHandle,
     options: AcquireFrameOptions,
   ): Promise<MediaFrameHandle | null> {
-    const refresh = this.refreshers.get(handle.id);
+    const key = mediaSourceKeyOf(handle);
+    const refresh = this.refreshers.get(key);
     if (!refresh) throw new Error("source refresh unavailable");
     this.stats?.increment("source.authRefresh");
     let source: MediaSessionSource | null;
     try {
-      let task = this.refreshing.get(handle.id);
+      let task = this.refreshing.get(key);
       if (!task) {
         task = refresh().finally(() => {
-          if (this.refreshing.get(handle.id) === task) this.refreshing.delete(handle.id);
+          if (this.refreshing.get(key) === task) this.refreshing.delete(key);
         });
-        this.refreshing.set(handle.id, task);
+        this.refreshing.set(key, task);
       }
       source = await task;
     } catch (error) {
@@ -205,12 +289,12 @@ export class MediaSessionPool {
     }
     if (this.disposed) throw new Error("MediaSessionPool disposed");
     if (options.signal?.aborted) throw new Error("frame request aborted");
-    this.currentSources.set(handle.id, source);
+    this.currentSources.set(key, source);
     return this.requestFrame(handle, options, false);
   }
 
   private sourceOf(handle: MediaSourceHandle): MediaSessionSource {
-    return this.currentSources.get(handle.id) ?? handle.source;
+    return this.currentSources.get(mediaSourceKeyOf(handle)) ?? handle.source;
   }
 
   /**
@@ -233,6 +317,7 @@ export class MediaSessionPool {
         sessionId: options.sessionId,
         mediaId: handle.id,
         source: this.sourceOf(handle),
+        ...(handle.variant ? { variant: handle.variant } : {}),
       },
     };
     return new Promise<{ readonly width: number; readonly height: number } | null>(
@@ -249,9 +334,10 @@ export class MediaSessionPool {
           timeout,
           sessionId: options.sessionId,
         });
-        const ids = this.bySource.get(handle.id) ?? new Set<number>();
+        const key = mediaSourceKeyOf(handle);
+        const ids = this.bySource.get(key) ?? new Set<number>();
         ids.add(id);
-        this.bySource.set(handle.id, ids);
+        this.bySource.set(key, ids);
         options.signal?.addEventListener("abort", () => {
           const pending = this.pending.has(id);
           this.fail(id, new Error("source describe aborted"));
@@ -294,6 +380,7 @@ export class MediaSessionPool {
         sessionId: options.sessionId,
         mediaId: handle.id,
         source: this.sourceOf(handle),
+        ...(handle.variant ? { variant: handle.variant } : {}),
         maxAnchors: options.maxAnchors,
         maxWidth: options.maxWidth,
         minSpacing: options.minSpacing ?? 0.5,
@@ -314,9 +401,10 @@ export class MediaSessionPool {
         timeout,
         sessionId: options.sessionId,
       });
-      const ids = this.bySource.get(handle.id) ?? new Set<number>();
+      const key = mediaSourceKeyOf(handle);
+      const ids = this.bySource.get(key) ?? new Set<number>();
       ids.add(id);
-      this.bySource.set(handle.id, ids);
+      this.bySource.set(key, ids);
       options.signal?.addEventListener("abort", () => {
         const pending = this.pending.has(id);
         this.fail(id, new Error("anchor sampling aborted"));
@@ -366,6 +454,7 @@ export class MediaSessionPool {
         sessionId: options.sessionId,
         mediaId: handle.id,
         source: this.sourceOf(handle),
+        ...(handle.variant ? { variant: handle.variant } : {}),
         windows: options.windows,
         intent: options.intent,
         blockBudgetRatio: options.blockBudgetRatio,
@@ -388,9 +477,10 @@ export class MediaSessionPool {
         sessionId: options.sessionId,
         statsPrefix: prefix,
       });
-      const ids = this.bySource.get(handle.id) ?? new Set<number>();
+      const key = mediaSourceKeyOf(handle);
+      const ids = this.bySource.get(key) ?? new Set<number>();
       ids.add(id);
-      this.bySource.set(handle.id, ids);
+      this.bySource.set(key, ids);
       options.signal?.addEventListener("abort", () => {
         const pending = this.pending.has(id);
         this.stats?.increment(`${prefix}cancel`);
@@ -412,17 +502,28 @@ export class MediaSessionPool {
     }
   }
 
-  releaseSource(sourceId: string): void {
-    const ids = this.bySource.get(sourceId);
-    if (!ids) return;
-    const pendingIds = [...ids].filter((id) => this.pending.has(id));
-    for (const id of [...ids]) this.fail(id, new Error("source released"));
-    if (pendingIds.length > 0) this.cancelWorkerRequests(pendingIds);
-    this.bySource.delete(sourceId);
-    this.sources.delete(sourceId);
-    this.currentSources.delete(sourceId);
-    this.refreshers.delete(sourceId);
-    this.refreshing.delete(sourceId);
+  /**
+   * 释放源句柄。传句柄时只释放该变体；传 mediaId 字符串时释放其全部变体。
+   * Worker 侧源会话由 LRU 关闭，这里只撤销主线程登记与在途请求归属。
+   */
+  releaseSource(source: MediaSourceHandle | string): void {
+    const keys = typeof source === "string"
+      ? [...this.bySource.keys()].filter(
+          (key) => key === source || key.startsWith(`${source}\u0000`),
+        )
+      : [mediaSourceKeyOf(source)];
+    for (const key of keys) {
+      const ids = this.bySource.get(key);
+      if (!ids) continue;
+      const pendingIds = [...ids].filter((id) => this.pending.has(id));
+      for (const id of [...ids]) this.fail(id, new Error("source released"));
+      if (pendingIds.length > 0) this.cancelWorkerRequests(pendingIds);
+      this.bySource.delete(key);
+      this.sources.delete(key);
+      this.currentSources.delete(key);
+      this.refreshers.delete(key);
+      this.refreshing.delete(key);
+    }
   }
 
   dispose(): void {
@@ -482,6 +583,7 @@ export class MediaSessionPool {
       message.type !== "error"
       && (
         (expected === "frame" && message.type !== "frame")
+        || (expected === "frames" && message.type !== "frames")
         || (expected === "describe" && message.type !== "described")
         || (expected === "anchors" && message.type !== "anchors")
         || (expected === "prefetch" && message.type !== "prefetched")
@@ -518,6 +620,12 @@ export class MediaSessionPool {
     if (pending.kind === "anchors") {
       if (message.type !== "anchors") return;
       pending.resolve(message.result.anchors);
+      return;
+    }
+    if (pending.kind === "frames") {
+      if (message.type !== "frames") return;
+      this.stats?.increment("frame.batch.frames", message.result.frames.length);
+      pending.resolve(message.result.frames);
       return;
     }
     if (pending.kind === "prefetch") {
@@ -629,6 +737,7 @@ export class MediaSessionPool {
 
 function statsPrefix(kind: Pending["kind"]): string {
   if (kind === "anchors") return "anchor.";
+  if (kind === "frames") return "frame.batch.";
   if (kind === "prefetch") return "preview.preRoll.";
   return "frame.";
 }
@@ -641,6 +750,9 @@ function pendingStatsPrefix(pending: Pending): string {
 function closeMessageBitmaps(message: MediaWorkerResponse): void {
   if (message.type === "frame") message.result.bitmap.close();
   if (message.type === "coarse") message.result.bitmap.close();
+  if (message.type === "frames") {
+    for (const frame of message.result.frames) frame.bitmap.close();
+  }
   if (message.type === "anchors") {
     for (const anchor of message.result.anchors) anchor.bitmap.close();
   }

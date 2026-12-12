@@ -32,9 +32,6 @@ export interface FilmstripDecodeOptions {
   frameSource: FilmstripFrameSource;
 }
 
-/** 同源请求在 Worker 内本来串行；限制在途数避免整批请求同时排队并撑大超时窗口。 */
-const DECODE_CONCURRENCY = 4;
-
 function encodeJpeg(bitmap: ImageBitmap): Promise<Blob | null> {
   if (typeof OffscreenCanvas !== "undefined") {
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -78,58 +75,42 @@ export async function decodeFilmstripTiles(
   options: FilmstripDecodeOptions,
 ): Promise<FilmstripDecodeResult> {
   const { signal, plan } = options;
-  const decodeWidth = plan.decodeWidth;
-  const decodeHeight = plan.decodeHeight;
   const result = new Map<number, FilmstripDecodeTile>();
   const ticks = options.cachedKeys
     ? plan.ticks.filter((tick) => !options.cachedKeys?.has(tick))
     : [...plan.ticks];
-  let cursor = 0;
-  let failure: unknown = null;
+  if (ticks.length === 0 || signal?.aborted) return { tiles: [] };
 
-  const decodeTick = async (tick: number): Promise<void> => {
-    if (signal?.aborted) return;
-    const frame = await options.frameSource.request({
-      src: options.src,
-      sourceTime: timelineSeconds(tick),
-      width: decodeWidth,
-      height: decodeHeight,
-      signal,
-    });
-    if (!frame) return;
-    try {
-      if (signal?.aborted) return;
-      const blob = await encodeJpeg(frame.bitmap);
-      if (!blob || signal?.aborted) return;
-      result.set(tick, ownTile(frame, URL.createObjectURL(blob), blob.size, tick));
-    } finally {
-      frame.close();
-    }
-  };
+  // 一次批量取帧：Worker 用 canvasesAtTimestamps 只解码到目标包，
+  // 不再为每个 tick 复用播放/拖动的顺序 iterator。
+  const frames = await options.frameSource.requestMany({
+    src: options.src,
+    sourceTimes: ticks.map((tick) => timelineSeconds(tick)),
+    width: plan.decodeWidth,
+    height: plan.decodeHeight,
+    signal,
+  });
 
-  const worker = async (): Promise<void> => {
-    while (!failure && !signal?.aborted && cursor < ticks.length) {
-      const tick = ticks[cursor];
-      cursor += 1;
-      if (tick === undefined) return;
-      try {
-        await decodeTick(tick);
-      } catch (error) {
-        if (!failure) failure = error;
-      }
-    }
-  };
-
+  const pending = new Set(
+    frames.filter((frame): frame is FilmstripFrame => frame !== null),
+  );
   try {
-    const workers = Array.from(
-      { length: Math.min(DECODE_CONCURRENCY, ticks.length) },
-      () => worker(),
-    );
-    await Promise.all(workers);
-    if (failure && !signal?.aborted) throw failure;
+    for (let index = 0; index < ticks.length; index += 1) {
+      const tick = ticks[index]!;
+      const frame = frames[index];
+      if (!frame) continue;
+      if (signal?.aborted) continue;
+      const blob = await encodeJpeg(frame.bitmap);
+      if (!blob || signal?.aborted) continue;
+      result.set(tick, ownTile(frame, URL.createObjectURL(blob), blob.size, tick));
+      // 所有权移交给 tile；未转成 tile 的帧在 finally 中释放。
+      pending.delete(frame);
+    }
     return { tiles: [...result.values()] };
   } catch (error) {
     for (const tile of result.values()) tile.close();
     throw error;
+  } finally {
+    for (const frame of pending) frame.close();
   }
 }

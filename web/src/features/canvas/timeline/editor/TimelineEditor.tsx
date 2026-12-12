@@ -154,6 +154,7 @@ import {
   type PreviewViewState,
   previewZoomAtCenter,
 } from "@/features/canvas/timeline/preview/frame";
+import { PreviewProxyCache } from "@/features/canvas/timeline/preview/preview-proxy-cache";
 import type { PreviewTarget } from "@/features/canvas/timeline/preview/preview-scheduler";
 import { CacheStorageSourceCache, SourceStore } from "@/features/canvas/timeline/source";
 import {
@@ -239,6 +240,10 @@ import {
   type SourceSelection,
 } from "./source-placement";
 import type { TimelineTextSelection } from "./text-editing";
+import {
+  TimelineProxySourceProvider,
+  useTimelineProxySourcesInstance,
+} from "./timeline-proxy-sources";
 import {
   TimelineWaveformSourceProvider,
   type TimelineWaveformSourceResolver,
@@ -350,6 +355,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   // 胶片运行时随编辑器挂载创建：共享缓存/队列/源元数据随会话存活（10.15.5.1）
   const filmstripRuntime = useFilmstripRuntimeInstance();
+  // 代理状态与解码源选择按编辑器挂载共享；页面会话内已就绪代理跨挂载复用（10.15.3.6）
+  const timelineProxySources = useTimelineProxySourcesInstance();
   useEffect(() => {
     filmstripRuntime.setPlaybackActive(playing);
   }, [filmstripRuntime, playing]);
@@ -1844,6 +1851,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     waveformSourceStoreRef.current = sourceStore;
     for (const wake of waveformSourceWaitersRef.current.splice(0)) wake(sourceStore);
     const pool = new MediaSessionPool({ stats });
+    // 暂停定位的代理源缓存：短代理 Blob 与胶片条共享同一状态层，
+    // 字节缓存独立于胶片条 Worker（规则 3 / 4.5）。
+    const proxyCache = new PreviewProxyCache({ stats });
 
     compositorRef.current = new TimelineCompositor(canvas, stats);
     const sink: PlaybackEngineSink = {
@@ -1906,6 +1916,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         return false;
       },
       retainPresentedFrames: true,
+      proxySources: timelineProxySources,
+      proxyCache,
     });
     controllerRef.current = engine;
     // WebGL 上下文恢复后后端已重建、backing 已重新应用，必须按当前 transport
@@ -2088,6 +2100,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       compositorRef.current = null;
       controllerRef.current?.dispose();
       controllerRef.current = null;
+      proxyCache.dispose();
       audioMixerRef.current = null;
       void audioContext?.close().catch(() => undefined);
       audioContext = null;
@@ -2117,6 +2130,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     renderPreviewFrames,
     setDragSessionActive,
     setScanPausedReason,
+    timelineProxySources,
   ]);
 
   useEffect(() => {
@@ -3640,6 +3654,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
               style={{ overflow: "hidden" }}
             >
               <FilmstripRuntimeProvider value={filmstripRuntime}>
+                <TimelineProxySourceProvider value={timelineProxySources}>
                 <TimelineWaveformSourceProvider value={resolveWaveformSource}>
                 <TimelineTracks
                   data={draft.data}
@@ -3708,6 +3723,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   volumePreviewStore={volumePreviewStore}
                 />
                 </TimelineWaveformSourceProvider>
+                </TimelineProxySourceProvider>
               </FilmstripRuntimeProvider>
             </ResizablePanel>
           </ResizablePanelGroup>
