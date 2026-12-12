@@ -54,6 +54,7 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isPrimaryLeftPointerDown, startWindowPointerSession } from "@/features/canvas/editing/window-pointer-session";
+import TrimHandleVisual from "@/features/canvas/shared/TrimHandleVisual";
 import {
   anyClipDurationTicks,
   clipById,
@@ -686,24 +687,7 @@ function TrimHandleOverlay({
         onDragLeave={onSourceDragLeave}
         onDrop={onSourceDrop}
       >
-        <span
-          aria-hidden="true"
-          data-trim-bar=""
-          className={`pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary shadow-[0_1px_2px_#0000003d] transition-[width,height] duration-150 ease-out motion-reduce:transition-none ${
-            active ? "h-6 w-1.5" : "h-5 w-1 group-hover/trim:h-6 group-hover/trim:w-1.5"
-          }`}
-        />
-        <span
-          aria-hidden="true"
-          data-trim-grip=""
-          className={`pointer-events-none absolute left-1/2 top-1/2 flex h-2.5 w-0.5 -translate-x-1/2 -translate-y-1/2 flex-col justify-between transition-opacity duration-150 ease-out motion-reduce:transition-none ${
-            active ? "opacity-100" : "opacity-0 group-hover/trim:opacity-100"
-          }`}
-        >
-          <span className="size-0.5 rounded-full bg-primary-foreground" />
-          <span className="size-0.5 rounded-full bg-primary-foreground" />
-          <span className="size-0.5 rounded-full bg-primary-foreground" />
-        </span>
+        <TrimHandleVisual active={active} />
       </span>
     );
   };

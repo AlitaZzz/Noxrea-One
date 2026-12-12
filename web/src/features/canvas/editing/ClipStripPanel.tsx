@@ -31,6 +31,7 @@ import { useCanvasInputBlocked } from "@/features/canvas/root/CanvasInputGateCon
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
 import { FRAME_TRACK_HEIGHT, FRAME_TRACK_WIDTH } from "@/features/canvas/shared/track-metrics";
+import TrimHandleVisual from "@/features/canvas/shared/TrimHandleVisual";
 import { getVideoPlaybackTime, isVideoPlaying, onVideoEnded, pauseVideo, playVideo, seekVideo, setVideoTime } from "@/features/canvas/shared/video-playback-registry";
 import { useMediaProgress } from "@/lib/use-media-progress";
 import { formatTime } from "@/lib/utils/format";
@@ -570,7 +571,7 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
       style={{ left: `${ratio * 100}%` }}
     >
       <div
-        className="absolute top-0 h-full w-3.5 -translate-x-1/2 cursor-ew-resize touch-none"
+        className="group/trim absolute top-0 h-full w-3.5 -translate-x-1/2 cursor-ew-resize touch-none"
         onPointerDown={handleHandleDown(which)}
       >
         {/* 拖动中的时间气泡：跟随当前拖动的手柄，悬停在轨道上方 */}
@@ -582,10 +583,12 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
             {((which === "in" ? inRatio : outRatio) * duration).toFixed(2)}s
           </div>
         )}
-        {/* 端帽：白色竖条，激活侧全亮（色带用青柠，端帽保持中性白） */}
-        <div
-          className="absolute left-1/2 top-0 h-full w-1.5 -translate-x-1/2 rounded-full bg-white"
-          style={{ opacity: activeHandle === which ? 1 : 0.7 }}
+        {/* 可见条与时间线裁剪把手同款（小圆角竖条 + 拖动/悬停握把点）；轨道固定
+            黑底，tone="media" 固定白色，非键盘微调目标保持略暗 */}
+        <TrimHandleVisual
+          active={dragging === which}
+          muted={activeHandle !== which}
+          tone="media"
         />
       </div>
     </div>

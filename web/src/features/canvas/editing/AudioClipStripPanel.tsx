@@ -33,6 +33,7 @@ import { getAudioPlaybackTime, pauseAudio } from "@/features/canvas/shared/audio
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
 import { FRAME_TRACK_WIDTH } from "@/features/canvas/shared/track-metrics";
+import TrimHandleVisual from "@/features/canvas/shared/TrimHandleVisual";
 import { useAudioPeaks } from "@/lib/audio-peaks/use-audio-peaks";
 import { SEEK_MARGIN_S } from "@/lib/constants";
 import { useAudioElement } from "@/lib/use-audio-element";
@@ -418,7 +419,7 @@ export default function AudioClipStripPanel({ nodeId, audioRef, onClose }: Audio
       style={{ left: `${ratio * 100}%` }}
     >
       <div
-        className="nodrag nopan absolute top-0 h-full w-3.5 -translate-x-1/2 cursor-ew-resize touch-none"
+        className="nodrag nopan group/trim absolute top-0 h-full w-3.5 -translate-x-1/2 cursor-ew-resize touch-none"
         onPointerDown={(e) => clipStartDrag(which, e)}
       >
         {clipDragging === which && (
@@ -427,9 +428,11 @@ export default function AudioClipStripPanel({ nodeId, audioRef, onClose }: Audio
           >
             {(ratio * duration).toFixed(2)}s          </div>
         )}
-        <div
-          className="absolute left-1/2 top-0 h-full w-1.5 -translate-x-1/2 rounded-full bg-white"
-          style={{ opacity: clipHandle === which ? 1 : 0.7 }}
+        {/* 可见条与时间线裁剪把手同款；轨道固定黑底，tone="media" 固定白色 */}
+        <TrimHandleVisual
+          active={clipDragging === which}
+          muted={clipHandle !== which}
+          tone="media"
         />
       </div>
     </div>
