@@ -19,9 +19,9 @@
 import type { Input, InputAudioTrack } from "mediabunny";
 
 import {
+  RangeAuthError,
   rangeOnlyFetch,
   rangeRetryDelay,
-  RangeAuthError,
   RangeUnsatisfiedError,
   RangeUnsupportedError,
 } from "../media/range-fetch";

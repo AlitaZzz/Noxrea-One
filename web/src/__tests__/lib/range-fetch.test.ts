@@ -7,13 +7,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  rangeOnlyFetch,
-  rangeRetryDelay,
   RangeAuthError,
   RangeHttpError,
+  rangeOnlyFetch,
+  type RangeRejection,
+  rangeRetryDelay,
   RangeUnsatisfiedError,
   RangeUnsupportedError,
-  type RangeRejection,
 } from "@/lib/media/range-fetch";
 
 function responseOf(

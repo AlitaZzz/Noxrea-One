@@ -115,7 +115,24 @@ export function useAudioPeaks(
       setEntry({ source: value, state: readyState(cached), fromMemory: true });
     } else {
       const remembered = peekAudioPeaksFailure(value);
-      if (remembered) setEntry({ source: value, state: stateOf(remembered), fromMemory: false });
+      if (remembered) {
+        setEntry({ source: value, state: stateOf(remembered), fromMemory: false });
+      } else if (mode === "unavailable") {
+        // 源描述解析失败是 (value, mode) 的派生结果，随缓存探测一并落在渲染期；
+        // 不在 effect 里同步 setState，避免级联渲染
+        setEntry({
+          source: value,
+          state: { peaks: null, duration, status: "unavailable" },
+          fromMemory: false,
+        });
+      } else if (mode === "range" && !(getSource && duration !== null && duration > 0)) {
+        // Range 参数（时长 / 源提供者）不满足时同样直接落为不可用，不回退整包下载
+        setEntry({
+          source: value,
+          state: stateOf(UNAVAILABLE_RESULT),
+          fromMemory: false,
+        });
+      }
     }
   }
 
@@ -128,15 +145,7 @@ export function useAudioPeaks(
 
   useEffect(() => {
     if (!value || entry.source === value) return;
-    if (mode === "pending") return;
-    if (mode === "unavailable") {
-      setEntry({
-        source: value,
-        state: { peaks: null, duration, status: "unavailable" },
-        fromMemory: false,
-      });
-      return;
-    }
+    if (mode === "pending" || mode === "unavailable") return;
 
     let cancelled = false;
     const range = mode === "range" && getSource && duration !== null && duration > 0
@@ -150,16 +159,6 @@ export function useAudioPeaks(
           },
         }
       : undefined;
-    if (mode === "range" && !range) {
-      // 缺少时长或源提供者：Range 模式不可用，不回退整包下载
-      setEntry({
-        source: value,
-        state: stateOf(UNAVAILABLE_RESULT),
-        fromMemory: false,
-      });
-      return;
-    }
-
     void (range ? getAudioPeaks(value, { range }) : getAudioPeaks(value)).then((result) => {
       // 订阅随组件卸载 / 换源解除（规则 1.5）：解码本身继续跑完并入库
       if (cancelled) return;

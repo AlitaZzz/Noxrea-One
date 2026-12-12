@@ -12,16 +12,16 @@ import { useThemeMode } from "@/components/ui/theme-mode";
 import { drawWaveformBars } from "@/lib/audio-peaks/draw-waveform";
 import { peakBucketSecondsOf } from "@/lib/audio-peaks/sample-buckets";
 import {
-  useAudioPeaks,
   type AudioPeaksSourceMode,
+  useAudioPeaks,
 } from "@/lib/audio-peaks/use-audio-peaks";
 
 import { clipDbToGain, waveformBarFraction } from "../audio/volume";
 import type { TimelineMediaKind } from "../source";
 import type { ClipVolumePreviewStore } from "./clip-volume-preview";
 import {
-  useTimelineWaveformSourceResolver,
   type TimelineWaveformSource,
+  useTimelineWaveformSourceResolver,
 } from "./timeline-waveform-source";
 
 export interface TimelineClipWaveformProps {

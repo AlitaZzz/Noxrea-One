@@ -165,8 +165,8 @@ import {
   disposeTimelineTextRasters,
   rasterizeTimelineTextTransient,
 } from "@/features/canvas/timeline/text/text-rasterizer";
-import { NODE_TYPE } from "@/lib/constants";
 import { setAudioPeaksScanPaused } from "@/lib/audio-peaks";
+import { NODE_TYPE } from "@/lib/constants";
 import { credentialsForDelivery, isAbortError } from "@/lib/file-access";
 import { kindOfBlob } from "@/lib/upload-formats";
 import { createDerivedIntentId } from "@/lib/utils/upload-authorization";
