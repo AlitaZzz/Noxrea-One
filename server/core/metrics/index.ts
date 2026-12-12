@@ -81,8 +81,9 @@ export interface StorageProbeMetrics {
 }
 
 /**
- * 媒体产物事件（specs/media/media-rendition-pipeline.md 8.2）：入队 / 开始 / 就绪 /
- * 失败 / 重试 / 按用户租约等待。取值有界，媒体 key、用户 id、错误文本不得成为标签。
+ * 媒体产物事件（specs/media/media-rendition-pipeline.md 8.2 / 7.6）：入队 / 开始 /
+ * 就绪 / 失败 / 重试 / 按用户租约等待 / 旧产物回收。取值有界，媒体 key、用户 id、
+ * 错误文本不得成为标签。
  */
 export type MediaRenditionEvent =
   | "enqueued"
@@ -90,7 +91,8 @@ export type MediaRenditionEvent =
   | "ready"
   | "failed"
   | "retried"
-  | "lease_wait";
+  | "lease_wait"
+  | "superseded_deleted";
 
 export type PresignResult = "ok" | "failed";
 /**

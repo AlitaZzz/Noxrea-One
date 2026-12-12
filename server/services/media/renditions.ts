@@ -2,9 +2,10 @@
  * 媒体产物登记与状态机（specs/media/media-rendition-pipeline.md 1.2 / 3.3 / 3.5 / 3.6）。
  *
  * DB 是产物状态的唯一真相；BullMQ 只负责派发。所有状态迁移都带期望状态条件
- * （WHERE status = ...），并发重复执行最多产生一次 ready。Bundle 身份只绑定
- * 源与代理摘要：雪碧图配方单独升级时代理行按唯一键复用，新旧雪碧图行仍共享
- * 同一 bundleId，清扫器才能成组加载。
+ * （WHERE status = ...），并发重复执行最多产生一次 ready。创建行时把当前配方的
+ * params / runtime 快照写进行内，worker 只按快照渲染。Bundle 身份只绑定源与代理
+ * 摘要：雪碧图配方单独更新时代理行按唯一键复用，新旧雪碧图行仍共享同一 bundleId，
+ * 清扫器才能成组加载；不再活跃的旧 digest 行由 superseded GC 回收。
  */
 import { createHash } from "node:crypto";
 
@@ -122,7 +123,8 @@ export async function ensureRenditionsForSource(params: {
           sourceKey,
           kind: "proxy",
           profileId: profiles.proxy.id,
-          profileRevision: profiles.proxy.revision,
+          recipeParams: canonicalJson(profiles.proxy.params),
+          recipeRuntime: canonicalJson(profiles.proxy.runtime),
           rendererVersion: profiles.proxy.rendererVersion,
           digest: proxyDigest,
           bundleId,
@@ -134,7 +136,8 @@ export async function ensureRenditionsForSource(params: {
           sourceKey,
           kind: "sprite",
           profileId: profiles.sprite.id,
-          profileRevision: profiles.sprite.revision,
+          recipeParams: canonicalJson(profiles.sprite.params),
+          recipeRuntime: canonicalJson(profiles.sprite.runtime),
           rendererVersion: profiles.sprite.rendererVersion,
           digest: spriteDigest,
           bundleId,
@@ -246,6 +249,42 @@ export async function listStalledRenditions(cutoff: Date, limit = 200): Promise<
 export async function listFailedRenditions(limit = 200): Promise<MediaRendition[]> {
   return prisma.mediaRendition.findMany({
     where: { status: "failed" },
+    orderBy: { updatedAt: "asc" },
+    take: limit,
+  });
+}
+
+/**
+ * 清扫器：digest 已不活跃、超过宽限期的终态行（superseded GC，spec 7.6）。
+ * 只取 ready / failed；pending / running 按行内快照完成后再进入回收范围。
+ * 宽限期起点 = lastAccessedAt ?? finishedAt ?? createdAt。
+ */
+export async function listSupersededRenditions(params: {
+  proxyDigest: string;
+  spriteDigest: string;
+  cutoff: Date;
+  limit?: number;
+}): Promise<MediaRendition[]> {
+  const { proxyDigest, spriteDigest, cutoff, limit = 200 } = params;
+  return prisma.mediaRendition.findMany({
+    where: {
+      status: { in: ["ready", "failed"] },
+      AND: [
+        {
+          OR: [
+            { lastAccessedAt: { lte: cutoff } },
+            { lastAccessedAt: null, finishedAt: { lte: cutoff } },
+            { lastAccessedAt: null, finishedAt: null, createdAt: { lte: cutoff } },
+          ],
+        },
+        {
+          OR: [
+            { kind: "proxy", digest: { not: proxyDigest } },
+            { kind: "sprite", digest: { not: spriteDigest } },
+          ],
+        },
+      ],
+    },
     orderBy: { updatedAt: "asc" },
     take: limit,
   });
@@ -495,6 +534,31 @@ export function renditionStorageKeyOf(row: MediaRendition): string | null {
   return row.storageKey;
 }
 
+type DeletableRendition = Pick<MediaRendition, "id" | "storageKey">;
+type StorageBackend = ReturnType<typeof getStorageBackend>;
+
+/** 先删对象；失败记日志并返回 false，由调用方保留行、下一轮重试。 */
+async function deleteRenditionObject(
+  backend: StorageBackend,
+  row: DeletableRendition,
+  log: Record<string, unknown>,
+): Promise<boolean> {
+  if (!row.storageKey) return true;
+  try {
+    await backend.delete(row.storageKey);
+    return true;
+  } catch (err: unknown) {
+    logEvent("media", {
+      level: "warn",
+      ...log,
+      renditionId: row.id,
+      key: row.storageKey,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
+}
+
 /**
  * 源删除编排：先删对象，成功才删行；对象删除失败保留行并记日志，交审计处置。
  * 只删除 storageKey 指向的对象（`_renditions` 不是内容键，StorageBackend.delete
@@ -510,20 +574,14 @@ export async function deleteRenditionsForSource(sourceKey: string): Promise<{ de
   const backend = getStorageBackend();
 
   for (const row of rows) {
-    if (row.storageKey) {
-      try {
-        await backend.delete(row.storageKey);
-      } catch (err: unknown) {
-        kept += 1;
-        logEvent("media", {
-          stage: "rendition_delete_failed",
-          source: sourceKey,
-          key: row.storageKey,
-          error: err instanceof Error ? err.message : String(err),
-          level: "warn",
-        });
-        continue;
-      }
+    if (
+      !(await deleteRenditionObject(backend, row, {
+        stage: "rendition_delete_failed",
+        source: sourceKey,
+      }))
+    ) {
+      kept += 1;
+      continue;
     }
     deletedIds.push(row.id);
   }
@@ -532,6 +590,45 @@ export async function deleteRenditionsForSource(sourceKey: string): Promise<{ de
     await prisma.mediaRendition.deleteMany({ where: { id: { in: deletedIds } } });
   }
   return { deleted: deletedIds.length, kept };
+}
+
+/**
+ * superseded 旧产物回收（spec 7.6）：先删对象，成功再按 id + 终态条件删行。
+ * 多实例并发安全：对象删除幂等，行删除条件化，只有一个实例会命中；
+ * 查询后行被手动重试回 pending 时保留行（对象即使已删，重新渲染会再生成）。
+ */
+export async function deleteSupersededRenditions(
+  rows: readonly (Pick<MediaRendition, "id" | "kind" | "storageKey">)[],
+): Promise<{ deleted: number; kept: number; deletedByKind: Record<string, number> }> {
+  const backend = getStorageBackend();
+  const deletedByKind: Record<string, number> = {};
+  let deleted = 0;
+  let kept = 0;
+
+  for (const row of rows) {
+    if (
+      !(await deleteRenditionObject(backend, row, {
+        stage: "superseded_delete_failed",
+        kind: row.kind,
+      }))
+    ) {
+      kept += 1;
+      continue;
+    }
+
+    const result = await prisma.mediaRendition.deleteMany({
+      where: { id: row.id, status: { in: ["ready", "failed"] } },
+    });
+    if (result.count === 0) {
+      kept += 1;
+      continue;
+    }
+    deleted += 1;
+    deletedByKind[row.kind] = (deletedByKind[row.kind] ?? 0) + 1;
+  }
+
+  if (deleted > 0) metrics.mediaRendition("superseded_deleted", deleted);
+  return { deleted, kept, deletedByKind };
 }
 
 /** 供审计/脚本按源列举产物键。 */

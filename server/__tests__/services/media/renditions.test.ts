@@ -1,9 +1,10 @@
 /**
- * 媒体产物登记与状态机（specs/media/media-rendition-pipeline.md 1.2 / 2.2 / 3.5 / 7.2）。
+ * 媒体产物登记与状态机（specs/media/media-rendition-pipeline.md 1.2 / 2.2 / 3.5 / 7.2 / 7.6）。
  *
  * 真实 PostgreSQL 测试库；存储后端以内存桩替代，只验证删除编排的成败语义。
  * 锁定：Bundle 身份只绑定源 + 代理摘要；两行同事务创建；所有迁移条件更新；
- * 退避 30s / 2m / 10m 与尝试上限；手动重试保留 attempts；源删除先删对象后删行。
+ * 退避 30s / 2m / 10m 与尝试上限；手动重试保留 attempts；源删除先删对象后删行；
+ * 行内配方快照与 digest 同源，配方 UPDATE 不影响既有行；superseded 宽限期回收。
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -49,7 +50,6 @@ function activeProfiles(): import("@server/services/media/profiles").ActiveMedia
   return {
     proxy: {
       id: profiles.PROXY_PROFILE_ID,
-      revision: 1,
       kind: "proxy",
       rendererVersion: profiles.PROXY_RENDERER_VERSION,
       params: profiles.DEFAULT_PROXY_PARAMS,
@@ -57,7 +57,6 @@ function activeProfiles(): import("@server/services/media/profiles").ActiveMedia
     },
     sprite: {
       id: profiles.SPRITE_PROFILE_ID,
-      revision: 1,
       kind: "sprite",
       rendererVersion: profiles.SPRITE_RENDERER_VERSION,
       params: profiles.DEFAULT_SPRITE_PARAMS,
@@ -66,12 +65,33 @@ function activeProfiles(): import("@server/services/media/profiles").ActiveMedia
   };
 }
 
-async function ensure(sourceKey: string) {
+async function ensure(
+  sourceKey: string,
+  overrides: import("@server/services/media/profiles").ActiveMediaProfiles = activeProfiles(),
+) {
   return renditions.ensureRenditionsForSource({
     userId: USER_ID,
     sourceKey,
-    profiles: activeProfiles(),
+    profiles: overrides,
   });
+}
+
+/** 每个用例前把配方行恢复为默认值，避免用例间相互影响。 */
+async function resetProfiles(): Promise<void> {
+  for (const seed of profiles.DEFAULT_MEDIA_PROFILE_SEEDS) {
+    const params =
+      seed.kind === "proxy" ? profiles.DEFAULT_PROXY_PARAMS : profiles.DEFAULT_SPRITE_PARAMS;
+    const data = {
+      kind: seed.kind,
+      params: profiles.canonicalJson(params),
+      runtime: profiles.canonicalJson(seed.runtime),
+    };
+    await prisma.mediaProfile.upsert({
+      where: { id: seed.id },
+      update: data,
+      create: { id: seed.id, ...data, note: seed.note },
+    });
+  }
 }
 
 beforeAll(async () => {
@@ -80,7 +100,6 @@ beforeAll(async () => {
   prisma = (await import("@server/core/database/client")).prisma;
   profiles = await import("@server/services/media/profiles");
   renditions = await import("@server/services/media/renditions");
-  // rendition 行对 (profileId, profileRevision) 有外键，先播种默认配方
   await profiles.seedDefaultMediaProfiles();
 }, 90_000);
 
@@ -88,9 +107,10 @@ afterAll(async () => {
   await cleanup?.();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   storageMock.deleted = [];
   storageMock.fail.clear();
+  if (databaseTestsEnabled) await resetProfiles();
 });
 
 describe.skipIf(!databaseTestsEnabled)("ensureRenditionsForSource", () => {
@@ -322,53 +342,175 @@ describe.skipIf(!databaseTestsEnabled)("源删除编排", () => {
   });
 });
 
-describe.skipIf(!databaseTestsEnabled)("配方播种与活跃修订", () => {
-  it("播种只插入不更新；活跃修订取最大 revision；非法修订抛 MediaProfileError", async () => {
+describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回收", () => {
+  it("播种只插入不更新；UPDATE 直接改变当前配方；非法配方抛 MediaProfileError", async () => {
     await profiles.seedDefaultMediaProfiles();
     await profiles.seedDefaultMediaProfiles();
     expect(await prisma.mediaProfile.count()).toBe(2);
 
     const active = await profiles.loadActiveMediaProfiles();
-    expect(active.proxy.revision).toBe(1);
     expect(active.proxy.params).toEqual(profiles.DEFAULT_PROXY_PARAMS);
     expect(active.sprite.params).toEqual(profiles.DEFAULT_SPRITE_PARAMS);
 
-    // 新增修订：只影响新请求，既有 revision 1 行保持不变
-    await prisma.mediaProfile.create({
+    // 直接 UPDATE 当前行：只影响之后读取的配方，不保留历史修订
+    await prisma.mediaProfile.update({
+      where: { id: profiles.PROXY_PROFILE_ID },
       data: {
-        id: profiles.PROXY_PROFILE_ID,
-        revision: 2,
-        kind: "proxy",
         params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 }),
-        runtime: profiles.canonicalJson(profiles.DEFAULT_PROXY_RUNTIME),
-        note: "test revision",
       },
     });
-    const revised = await profiles.loadActiveMediaProfiles();
-    expect(revised.proxy.revision).toBe(2);
-    expect(revised.proxy.params.maxWidth).toBe(640);
-    const original = await profiles.loadProfileRevision(
-      profiles.PROXY_PROFILE_ID,
-      1,
-      "proxy",
-    );
-    expect(original.kind).toBe("proxy");
-    if (original.kind !== "proxy") throw new Error("expected proxy profile");
-    expect(original.params.maxWidth).toBe(480);
+    expect((await profiles.loadActiveMediaProfiles()).proxy.params.maxWidth).toBe(640);
 
-    // 最大 revision 非法 → 活跃配方读取失败并指明 profile id
-    await prisma.mediaProfile.create({
-      data: {
-        id: profiles.PROXY_PROFILE_ID,
-        revision: 3,
-        kind: "proxy",
-        params: "{}",
-        runtime: profiles.canonicalJson(profiles.DEFAULT_PROXY_RUNTIME),
-      },
+    await prisma.mediaProfile.update({
+      where: { id: profiles.PROXY_PROFILE_ID },
+      data: { params: "{}" },
     });
     await expect(profiles.loadActiveMediaProfiles()).rejects.toMatchObject({
       name: "MediaProfileError",
       profileId: profiles.PROXY_PROFILE_ID,
     });
+  });
+
+  it("创建行时写入配方快照；配方 UPDATE 不影响既有行按快照渲染", async () => {
+    const sourceKey = sourceKeyOf(hashOf());
+    const ensured = await ensure(sourceKey);
+
+    expect(profiles.proxyRecipeOf(ensured.proxy)).toEqual({
+      kind: "proxy",
+      params: profiles.DEFAULT_PROXY_PARAMS,
+      runtime: profiles.DEFAULT_PROXY_RUNTIME,
+    });
+    expect(profiles.spriteRecipeOf(ensured.sprite)).toEqual({
+      kind: "sprite",
+      params: profiles.DEFAULT_SPRITE_PARAMS,
+      runtime: profiles.DEFAULT_SPRITE_RUNTIME,
+    });
+
+    await prisma.mediaProfile.update({
+      where: { id: profiles.PROXY_PROFILE_ID },
+      data: {
+        params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 }),
+        runtime: profiles.canonicalJson({ timeoutSeconds: 300 }),
+      },
+    });
+
+    const reloaded = await prisma.mediaRendition.findUniqueOrThrow({
+      where: { id: ensured.proxy.id },
+    });
+    expect(profiles.proxyRecipeOf(reloaded).params.maxWidth).toBe(480);
+    expect(profiles.proxyRecipeOf(reloaded).runtime.timeoutSeconds).toBe(900);
+  });
+
+  it("行内快照非法时抛 MediaProfileError，并指向来源 profile id", async () => {
+    const ensured = await ensure(sourceKeyOf(hashOf()));
+    await prisma.mediaRendition.update({
+      where: { id: ensured.proxy.id },
+      data: { recipeParams: "{}" },
+    });
+    const row = await prisma.mediaRendition.findUniqueOrThrow({
+      where: { id: ensured.proxy.id },
+    });
+    try {
+      profiles.proxyRecipeOf(row);
+      expect.unreachable("expected MediaProfileError");
+    } catch (err: unknown) {
+      expect(err).toMatchObject({
+        name: "MediaProfileError",
+        profileId: profiles.PROXY_PROFILE_ID,
+      });
+    }
+  });
+
+  it("只回收超过宽限期的终态 superseded 行：先删对象再删行，活跃 digest 与在途行保留", async () => {
+    const oldProxyParams = { ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 };
+    const oldProfiles: import("@server/services/media/profiles").ActiveMediaProfiles = {
+      proxy: { ...activeProfiles().proxy, params: oldProxyParams },
+      sprite: activeProfiles().sprite,
+    };
+    const oldSource = sourceKeyOf(hashOf());
+    const old = await ensure(oldSource, oldProfiles);
+    const activeSource = sourceKeyOf(hashOf());
+    await ensure(activeSource);
+    const pendingSource = sourceKeyOf(hashOf());
+    const pending = await ensure(pendingSource, oldProfiles);
+
+    await prisma.mediaRendition.updateMany({
+      where: { sourceKey: oldSource },
+      data: { status: "ready", metadata: "{}" },
+    });
+    await prisma.mediaRendition.updateMany({
+      where: { sourceKey: activeSource },
+      data: { status: "ready", metadata: "{}" },
+    });
+    await prisma.mediaRendition.update({
+      where: { id: pending.proxy.id },
+      data: { status: "running" },
+    });
+
+    const activeProxyDigest = profiles.proxyDigestOf(profiles.DEFAULT_PROXY_PARAMS);
+    const activeSpriteDigest = profiles.spriteDigestOf(
+      profiles.DEFAULT_SPRITE_PARAMS,
+      activeProxyDigest,
+    );
+    const digests = { proxyDigest: activeProxyDigest, spriteDigest: activeSpriteDigest };
+
+    // 宽限期未过：旧行仍保留
+    const tooEarly = await renditions.listSupersededRenditions({
+      ...digests,
+      cutoff: new Date(Date.now() - 60_000),
+    });
+    expect(tooEarly).toEqual([]);
+
+    const due = await renditions.listSupersededRenditions({
+      ...digests,
+      cutoff: new Date(Date.now() + 60_000),
+    });
+    expect(due.map((row) => row.id).sort()).toEqual([old.proxy.id, old.sprite.id].sort());
+
+    const result = await renditions.deleteSupersededRenditions(due);
+    expect(result).toEqual({
+      deleted: 2,
+      kept: 0,
+      deletedByKind: { proxy: 1, sprite: 1 },
+    });
+    expect(storageMock.deleted.sort()).toEqual(
+      [old.proxy.storageKey!, old.sprite.storageKey!].sort(),
+    );
+    expect(await prisma.mediaRendition.count({ where: { sourceKey: oldSource } })).toBe(0);
+    // 活跃 digest 与在途行不受影响
+    expect(await prisma.mediaRendition.count({ where: { sourceKey: activeSource } })).toBe(2);
+    expect(await prisma.mediaRendition.count({ where: { sourceKey: pendingSource } })).toBe(2);
+  });
+
+  it("superseded 对象删除失败时保留行，成功行照常删除", async () => {
+    const oldProfiles: import("@server/services/media/profiles").ActiveMediaProfiles = {
+      proxy: {
+        ...activeProfiles().proxy,
+        params: { ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 },
+      },
+      sprite: activeProfiles().sprite,
+    };
+    const sourceKey = sourceKeyOf(hashOf());
+    const ensured = await ensure(sourceKey, oldProfiles);
+    await prisma.mediaRendition.updateMany({
+      where: { sourceKey },
+      data: { status: "ready", metadata: "{}" },
+    });
+    storageMock.fail.add(ensured.proxy.storageKey!);
+
+    const activeProxyDigest = profiles.proxyDigestOf(profiles.DEFAULT_PROXY_PARAMS);
+    const rows = await renditions.listSupersededRenditions({
+      proxyDigest: activeProxyDigest,
+      spriteDigest: profiles.spriteDigestOf(profiles.DEFAULT_SPRITE_PARAMS, activeProxyDigest),
+      cutoff: new Date(Date.now() + 60_000),
+    });
+    const result = await renditions.deleteSupersededRenditions(rows);
+    expect(result).toEqual({
+      deleted: 1,
+      kept: 1,
+      deletedByKind: { sprite: 1 },
+    });
+    expect(await prisma.mediaRendition.findUnique({ where: { id: ensured.proxy.id } })).not.toBeNull();
+    expect(await prisma.mediaRendition.findUnique({ where: { id: ensured.sprite.id } })).toBeNull();
   });
 });

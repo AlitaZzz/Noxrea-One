@@ -13,9 +13,15 @@ const mocks = vi.hoisted(() => ({
   failPendingSprites: vi.fn(),
   listFailedRenditions: vi.fn(),
   deleteRenditionsForSource: vi.fn(),
+  listSupersededRenditions: vi.fn(),
+  deleteSupersededRenditions: vi.fn(),
   ensureJob: vi.fn(),
   stat: vi.fn(),
   logEvent: vi.fn(),
+  loadActiveMediaProfiles: vi.fn(),
+  proxyDigestOf: vi.fn(),
+  spriteDigestOf: vi.fn(),
+  getSetting: vi.fn(),
 }));
 
 vi.mock("@server/services/media/renditions", () => ({
@@ -26,7 +32,17 @@ vi.mock("@server/services/media/renditions", () => ({
   failPendingSprites: mocks.failPendingSprites,
   listFailedRenditions: mocks.listFailedRenditions,
   deleteRenditionsForSource: mocks.deleteRenditionsForSource,
+  listSupersededRenditions: mocks.listSupersededRenditions,
+  deleteSupersededRenditions: mocks.deleteSupersededRenditions,
   RENDITION_STALL_MS: 300_000,
+}));
+vi.mock("@server/services/media/profiles", () => ({
+  loadActiveMediaProfiles: mocks.loadActiveMediaProfiles,
+  proxyDigestOf: mocks.proxyDigestOf,
+  spriteDigestOf: mocks.spriteDigestOf,
+}));
+vi.mock("@server/core/settings", () => ({
+  getSetting: mocks.getSetting,
 }));
 vi.mock("@server/services/worker/media-queue", () => ({
   ensureMediaRenditionJobBestEffort: mocks.ensureJob,
@@ -45,7 +61,10 @@ vi.mock("@server/core/logger/utils", () => ({
   errText: (e: unknown) => String(e),
 }));
 
-import { sweepMediaRenditions } from "@server/services/worker/media-render-sweeper";
+import {
+  sweepMediaRenditions,
+  sweepSupersededRenditions,
+} from "@server/services/worker/media-render-sweeper";
 
 function row(overrides: Record<string, unknown>) {
   return {
@@ -69,6 +88,19 @@ beforeEach(() => {
   mocks.ensureJob.mockResolvedValue("added");
   mocks.stat.mockResolvedValue({ size: 1, mtimeMs: 0 });
   mocks.deleteRenditionsForSource.mockResolvedValue({ deleted: 1, kept: 0 });
+  mocks.loadActiveMediaProfiles.mockResolvedValue({
+    proxy: { params: { maxWidth: 480 } },
+    sprite: { params: { cellWidth: 160 } },
+  });
+  mocks.proxyDigestOf.mockReturnValue("proxy-digest");
+  mocks.spriteDigestOf.mockReturnValue("sprite-digest");
+  mocks.getSetting.mockReturnValue(168);
+  mocks.listSupersededRenditions.mockResolvedValue([]);
+  mocks.deleteSupersededRenditions.mockResolvedValue({
+    deleted: 0,
+    kept: 0,
+    deletedByKind: {},
+  });
 });
 
 describe("sweepMediaRenditions", () => {
@@ -174,5 +206,62 @@ describe("sweepMediaRenditions", () => {
     await Promise.all([first, second]);
     // 第二次调用在 sweeping 闸门处直接返回，未进入候选查询
     expect(inFlight).toBe(1);
+  });
+
+  it("superseded 回收按当前配方 digest 与设置宽限期查询并删除", async () => {
+    const now = new Date("2026-12-12T12:00:00.000Z");
+    const rows = [row({ id: "old-sprite", kind: "sprite", status: "ready" })];
+    mocks.listSupersededRenditions.mockResolvedValue(rows);
+    mocks.deleteSupersededRenditions.mockResolvedValue({
+      deleted: 1,
+      kept: 0,
+      deletedByKind: { sprite: 1 },
+    });
+
+    const outcome = await sweepSupersededRenditions(now);
+
+    expect(mocks.loadActiveMediaProfiles).toHaveBeenCalledTimes(1);
+    expect(mocks.proxyDigestOf).toHaveBeenCalledWith({ maxWidth: 480 });
+    expect(mocks.spriteDigestOf).toHaveBeenCalledWith({ cellWidth: 160 }, "proxy-digest");
+    expect(mocks.getSetting).toHaveBeenCalledWith("media.rendition_superseded_ttl_hours");
+    expect(mocks.listSupersededRenditions).toHaveBeenCalledWith({
+      proxyDigest: "proxy-digest",
+      spriteDigest: "sprite-digest",
+      cutoff: new Date(now.getTime() - 168 * 3_600_000),
+    });
+    expect(mocks.deleteSupersededRenditions).toHaveBeenCalledWith(rows);
+    expect(mocks.logEvent).toHaveBeenCalledWith(
+      "media",
+      expect.objectContaining({
+        stage: "superseded_deleted",
+        candidates: 1,
+        deleted: 1,
+        kinds: { sprite: 1 },
+      }),
+    );
+    expect(outcome).toEqual({
+      candidates: 1,
+      deleted: 1,
+      kept: 0,
+      deletedByKind: { sprite: 1 },
+    });
+  });
+
+  it("superseded 回收每小时最多执行一轮", async () => {
+    vi.useFakeTimers({ now: new Date("2030-01-01T00:00:00.000Z") });
+    try {
+      await sweepMediaRenditions();
+      expect(mocks.listSupersededRenditions).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(new Date("2030-01-01T00:30:00.000Z"));
+      await sweepMediaRenditions();
+      expect(mocks.listSupersededRenditions).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(new Date("2030-01-01T01:01:00.000Z"));
+      await sweepMediaRenditions();
+      expect(mocks.listSupersededRenditions).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

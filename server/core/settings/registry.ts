@@ -179,6 +179,8 @@ export const SETTING_DEFS = {
   "media.ffmpeg_light_max_wait_seconds": timerSeconds(10),
   /** 媒体产物渲染 worker 并发（代理 / 雪碧图，独立于任务队列 worker.max_concurrency；重启生效） */
   "media.rendition_worker_concurrency": int(2, 1),
+  /** 配方更新后旧 digest 产物的保留宽限期（小时）；清扫器回收前至少保留该时长 */
+  "media.rendition_superseded_ttl_hours": int(168, 1, MAX_HOURS_WITHIN_SAFE_MS),
   /** 同时运行的受控 sharp 缩放任务数上限 */
   "media.sharp_max_concurrency": int(2),
   /** sharp 缩放的排队上限 */

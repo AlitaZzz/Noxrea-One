@@ -269,31 +269,29 @@ model FileRef {
 }
 
 // ──────────────────────────────────────────
-// 8.2 MediaProfile（媒体渲染配方，版本化且只增不改）
+// 8.2 MediaProfile（媒体渲染配方，每个 id 单行可直接更新）
 // ──────────────────────────────────────────
-// 同一 id 下 revision 最大的行为活跃修订；不设 active 布尔列，避免同一 id 多个 active。
+// 配方是「当前配置」：修改直接 UPDATE 本行，不保留历史修订。产物身份由
+// media_renditions 的 recipe_params / recipe_runtime 快照与 digest 保证。
 // params 是影响输出的参数（digest 输入），runtime 是超时等执行限制（不参与 digest）。
 model MediaProfile {
-  /// 配方稳定标识，格式 <kind>.<name>（如 proxy.scrub、sprite.storyboard）；复合主键之一，不得复用已废弃 id。
-  id        String   @map("id")
-  /// 同一 id 下从 1 开始单调递增的修订号；行不可变；复合主键之一，活跃修订 = max(revision)。
-  revision  Int      @map("revision")
-  /// 产物种类：proxy | sprite；同一 id 的所有修订必须同 kind。
+  /// 配方稳定标识，格式 <kind>.<name>（如 proxy.scrub、sprite.storyboard）；主键，不得复用已废弃 id。
+  id        String   @id @map("id")
+  /// 产物种类：proxy | sprite；同一 id 始终为同一 kind。
   kind      String   @map("kind")
-  /// 影响输出的参数 JSON 文本（digest 输入），按 kind 的 zod schema 校验；不得含凭据、URL 或用户数据。
+  /// 影响输出的参数 JSON 文本（digest 输入），按 kind 的 zod schema 校验；不得含凭据、URL 或用户数据；修改直接 UPDATE。
   params    String   @map("params")
   /// 运行参数 JSON 文本（如 timeoutSeconds），不参与 digest；按 kind 的 zod schema 校验。
   runtime   String   @map("runtime")
-  /// 人类可读的修订说明（播种 / 管理端备注）；不参与 digest。
+  /// 当前配方的说明（播种 / 管理端备注）；不参与 digest。
   note      String?  @map("note")
-  /// 发起修订的管理员 userId；null = 系统播种。
+  /// 最近一次修改的管理员 userId；null = 系统播种。
   createdBy Int?     @map("created_by")
-  /// 修订创建时间。
+  /// 行创建时间。
   createdAt DateTime @default(now()) @map("created_at")
+  /// 最近一次修改时间；UPDATE 时自动更新。
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
-  renditions MediaRendition[]
-
-  @@id([id, revision])
   @@map("media_profiles")
 }
 
@@ -311,10 +309,12 @@ model MediaRendition {
   sourceKey       String    @map("source_key")
   /// 产物种类：proxy | sprite。
   kind            String    @map("kind")
-  /// 创建时采用的配方 id。
+  /// 创建时采用的配方 id；仅记录来源，不建外键。
   profileId       String    @map("profile_id")
-  /// 创建时采用的配方修订号。
-  profileRevision Int       @map("profile_revision")
+  /// 创建时 media_profiles.params 的规范化 JSON 快照；worker 按此渲染；摘要按同一份参数计算。
+  recipeParams    String    @map("recipe_params")
+  /// 创建时 media_profiles.runtime 的规范化 JSON 快照（超时等执行限制）；不参与摘要。
+  recipeRuntime   String    @map("recipe_runtime")
   /// 创建时采用的渲染器代码版本；参与 digest；worker 执行前与当前常量比对。
   rendererVersion Int       @map("renderer_version")
   /// 创建时的配方摘要（含 rendererVersion；雪碧图摘要包含代理摘要）；与 (sourceKey, kind) 共同唯一。
@@ -345,8 +345,6 @@ model MediaRendition {
   createdAt       DateTime  @default(now()) @map("created_at")
   /// 最近状态变化时间；不用于停滞检测（以 heartbeatAt 为准）。
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
-
-  profile MediaProfile @relation(fields: [profileId, profileRevision], references: [id, revision], onDelete: Restrict)
 
   @@unique([sourceKey, kind, digest])
   @@index([status, notBefore])

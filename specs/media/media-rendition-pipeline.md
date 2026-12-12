@@ -1,6 +1,6 @@
 # Media Rendition Pipeline（代理与雪碧图产物登记、异步生成）
 
-状态：已实现（2026-12-12，实现提交 `5c192602`。验收标准 1–14 通过；验收 15 的 signed 分发与首次/再次打开已走查，stream 分发、进程重启、失败重试 UI、源删除后 404 四项经用户明确确认视为通过）。
+状态：已确认（2026-12-12 修订：用户确认按「单行可更新配方 + 产物配方快照」与「7 天宽限期 superseded GC」实施，实现完成后验收再改「已实现」）。
 
 ## 目标
 
@@ -37,11 +37,11 @@
 
 | 术语 | 含义 |
 | --- | --- |
-| 配方（profile） | 一组可版本化的渲染参数，按 kind 区分（proxy / sprite）；同 id 的每一修订不可变 |
+| 配方（profile） | 一组渲染参数，按 kind 区分（proxy / sprite）；每个 id 一行、可直接更新；产物行保存创建时的配方快照 |
 | 配方摘要（digest） | 对「kind + 输出参数 + 渲染器版本 + 依赖摘要」做规范化 JSON 的 SHA-256；产物身份的唯一来源 |
 | Rendition | 某个源对象在某个配方摘要下的一件产物；对应 `media_renditions` 一行 |
 | Bundle job | 同一个源的一次渲染任务，按顺序产出代理与雪碧图；不是独立表，由两个 rendition 行与一个 BullMQ job 表达 |
-| 活跃修订 | 同一 profile id 下 revision 最大的行；读取不需要 `active` 布尔列 |
+| 活跃配方 | 同一 profile id 当前生效的行；创建 rendition 时把 params / runtime 快照进产物行 |
 | 孤儿 | 对象存储中存在、但 `media_renditions` 没有对应行的 `_renditions/` 对象 |
 
 ## 已验证事实（2026-12-12，只读代码审计）
@@ -65,34 +65,33 @@
 
 #### 1.1 媒体配方表 `media_profiles`
 
-**用途**：保存按 kind 区分的渲染配方修订。每行是一次不可变的修订；同一 `id` 下 `revision` 最大的行为活跃修订。读取方不需要 `active` 布尔列，避免「同一 id 多个 active」的约束难题。
+**用途**：保存按 kind 区分的当前渲染配方，每个 id 一行、可直接修改。配方变化不影响在途任务：创建 `media_renditions` 行时把当时的 `params` / `runtime` 快照写入行内，worker 按快照渲染（见 1.2）。
 
-**写入点**：启动时播种默认配方；未来的管理后台或维护脚本通过配方服务插入新修订。**任何情况下不 UPDATE 既有行的 `params` / `runtime` / `kind`。**
+**写入点**：启动时播种默认配方（不存在才插入）；未来的管理后台或维护脚本直接 UPDATE `params` / `runtime`。不保留配方修订历史；某件产物由哪份配方生成，以它所在 rendition 行的快照为准。
 
-**读取点**：`POST /api/files/video-previews` 读取活跃修订；渲染 worker 按 `profileId + profileRevision` 读取生成时的配方，保证任务执行期间配方变化不影响在途任务。
+**读取点**：`POST /api/files/video-previews` 读取当前配方并创建 rendition 行（同时写入快照）；渲染 worker 只读行内快照，不再回读本表。
 
 > 字段名为 Prisma 模型字段；数据库列名按项目约定以 `@map` 映射为 snake_case（如 `userId` → `user_id`）。1.3 的 `COMMENT ON COLUMN` 使用数据库列名。
 
 | 字段 | 类型 | 可空 | 默认 | 含义与约束 |
 | --- | --- | --- | --- | --- |
-| `id` | `String` | 否 | — | 配方稳定标识，格式 `<kind>.<name>`，如 `proxy.scrub`、`sprite.storyboard`。复合主键之一；同一 id 不得更换语义或 kind；不得复用已废弃 id |
-| `revision` | `Int` | 否 | — | 同一 id 下从 1 开始单调递增；复合主键之一；行不可变；活跃修订 = `max(revision)` |
-| `kind` | `String` | 否 | — | `proxy` 或 `sprite`；决定校验 schema、渲染器与输出扩展名；同一 id 的所有修订必须同 kind |
-| `params` | `String` | 否 | — | 规范化 JSON 文本；只放影响输出的参数（摘要输入）；按 kind 的 zod schema 校验；不得包含凭据、URL 或用户数据；修改参数必须插入新 revision |
+| `id` | `String` | 否 | — | 配方稳定标识，格式 `<kind>.<name>`，如 `proxy.scrub`、`sprite.storyboard`。主键；同一 id 不得更换语义或 kind；不得复用已废弃 id |
+| `kind` | `String` | 否 | — | `proxy` 或 `sprite`；决定校验 schema、渲染器与输出扩展名 |
+| `params` | `String` | 否 | — | 规范化 JSON 文本；只放影响输出的参数；按 kind 的 zod schema 校验；不得包含凭据、URL 或用户数据；修改直接 UPDATE，后续请求按新摘要创建产物 |
 | `runtime` | `String` | 否 | — | 运行参数 JSON 文本（如 `timeoutSeconds`）；按 kind 的 zod schema 校验；不参与摘要；不得包含凭据、URL 或用户数据 |
-| `note` | `String` | 是 | `null` | 人类可读的修订说明（播种 / 管理端备注）；不参与摘要 |
-| `createdBy` | `Int` | 是 | `null` | 发起修订的管理员 userId；`null` = 系统播种 |
-| `createdAt` | `DateTime` | 否 | `now()` | 修订创建时间 |
+| `note` | `String` | 是 | `null` | 当前配方的说明（播种 / 管理端备注）；不参与摘要 |
+| `createdBy` | `Int` | 是 | `null` | 最近一次修改的管理员 userId；`null` = 系统播种 |
+| `createdAt` | `DateTime` | 否 | `now()` | 行创建时间 |
+| `updatedAt` | `DateTime` | 否 | `now()` | 最近一次修改时间；UPDATE 时自动更新 |
 
 **索引与约束**：
 
-- 主键 `(id, revision)`。
-- 活跃修订查询：`WHERE id = ? ORDER BY revision DESC LIMIT 1`；不额外建物化视图。
+- 主键 `id`。
 - 不在本表存 digest：摘要包含代码侧 `rendererVersion`，存下来会随代码升级过期；摘要一律在创建 rendition 时计算（见规则 2）。
 
-**生命周期**：播种 → 只增不改 → 可插入「回滚修订」（旧参数作为新 revision 再插入）。不删除历史修订；如未来需要清理，必须先确认没有 rendition 行引用再删，默认不清理。
+**生命周期**：播种（不存在才插入）→ 直接 UPDATE 当前配方 → 不保留历史修订。旧产物按 digest 独立存在；配置回滚时对应 digest 的行在宽限期内可直接复用，过期后重新生成（见 7.6）。
 
-**默认播种**（revision 1；参数可被后续修订覆盖）。每个顶层键对应一个 profile id 的一行；`params` 与 `runtime` 分别保存对应的内层对象：
+**默认播种**（不存在才插入；参数可被后续 UPDATE 覆盖）。每个顶层键对应一个 profile id 的一行；`params` 与 `runtime` 分别保存对应的内层对象：
 
 ```json
 {
@@ -100,9 +99,8 @@
     "params": {
       "maxWidth": 480,
       "gopSeconds": 1,
-      "video": { "codec": "libx264", "preset": "veryfast", "crf": 30 },
-      "audio": { "codec": "aac", "bitrateKbps": 96 },
-      "container": "mp4"
+      "video": { "codec": "libx264", "preset": "veryfast", "crf": 30, "container": "mp4" },
+      "audio": { "codec": "aac", "bitrateKbps": 96 }
     },
     "runtime": { "timeoutSeconds": 900 }
   },
@@ -127,7 +125,7 @@
 
 **写入点**：
 
-- HTTP 接口：按活跃配方 create `pending` 行（唯一键冲突时读回既有行，不更新）。
+- HTTP 接口：按当前配方 create `pending` 行（唯一键冲突时读回既有行，不更新），同时写入 `recipeParams` / `recipeRuntime` 快照。
 - 渲染 worker：`pending → running`、写 `storageKey` / `metadata`、`running → ready|failed|pending`。
 - 清扫器：重试到期、把停滞的 `running` 重新排队。
 - 源删除 / GC：删除行（并删除对象）。
@@ -140,8 +138,9 @@
 | `userId` | `Int` | 否 | — | 源对象归属用户；创建时由源键解析；必须等于源键首段；用于按用户调度与清理 |
 | `sourceKey` | `String` | 否 | — | 源内容对象的存储键（内容寻址）；必须是合法内容键，不接受 URL、staging、派生键；不存签名参数 |
 | `kind` | `String` | 否 | — | `proxy` 或 `sprite` |
-| `profileId` | `String` | 否 | — | 创建时采用的配方 id |
-| `profileRevision` | `Int` | 否 | — | 创建时采用的配方修订号 |
+| `profileId` | `String` | 否 | — | 创建时采用的配方 id；仅记录来源，不建外键 |
+| `recipeParams` | `String` | 否 | — | 创建时 `media_profiles.params` 的规范化 JSON 快照；worker 按此渲染；摘要按同一份参数计算 |
+| `recipeRuntime` | `String` | 否 | — | 创建时 `media_profiles.runtime` 的规范化 JSON 快照（超时等执行限制）；不参与摘要 |
 | `rendererVersion` | `Int` | 否 | — | 创建时的渲染器代码版本；参与 digest；worker 执行前与当前常量比对，不一致即判定该行过期 |
 | `digest` | `String` | 否 | — | 创建时的配方摘要（含 `rendererVersion`；雪碧图摘要包含代理摘要，见规则 2）；与 `(sourceKey, kind)` 共同构成唯一键 |
 | `bundleId` | `String` | 否 | — | 同一源、同一代理摘要的代理行与其全部雪碧图行共享（雪碧图配方变化不改变 Bundle）；等于队列 `jobId`（规则 3.2），用于清扫器成组加载与去重；代理配方变化产生新 Bundle，旧 Bundle 独立 |
@@ -166,8 +165,8 @@
 - 普通索引 `bundleId`：清扫器按 Bundle 成组加载；一个 Bundle 含一条代理行与零到多条雪碧图行（通常两行）。
 - 普通索引 `(userId, status)`：诊断与将来按用户限额。
 - `(sourceKey, kind, digest)` 的最左前缀已覆盖按 `sourceKey` 删除的查询，不另建 `sourceKey` 单列索引。
-- 组合外键 `(profileId, profileRevision)` → `media_profiles(id, revision)`，`ON DELETE RESTRICT`：保证行永远指向一个真实存在的配方修订，历史修订不可删除。
-- 应用层约束：`kind` 必须与引用配方修订的 `kind` 一致；创建 rendition 时校验，不依赖数据库外键。
+- 不建到 `media_profiles` 的外键：配方是单行可更新的当前配置，行的历史语义由 `recipeParams` / `recipeRuntime` 快照与 `digest` 保证。
+- 应用层约束：创建 rendition 时校验快照参数按所属 kind 的 zod schema 合法，且与 `digest` 由同一份参数算出。
 
 **状态机**：
 
@@ -184,7 +183,7 @@
 **生命周期**：
 
 - 行在首次预览请求时创建；源对象删除时删除。
-- 配方升级产生新 digest → 新行、新对象；旧 digest 的行不再被 API 返回，保留到源删除；本期不做「升级即删旧」。
+- 配方变化产生新 digest → 新行、新对象；旧 digest 的行不再被 API 返回，超过宽限期由 7.6 回收；在途行按创建时快照完成。
 - 失败行保留，供手动重试与诊断；源删除时一并删除。
 
 #### 1.3 表描述规范（强制）
@@ -236,16 +235,16 @@
 ```text
 digest = sha256Hex(canonicalJson({
   kind,
-  params,            // 该修订的输出参数（不含 runtime）
+  params,            // 创建时的输出参数快照（不含 runtime）
   rendererVersion,   // 代码常量；ffmpeg 命令模板变化时 +1
-  dependsOn          // 仅 sprite：创建时活跃代理配方的 digest；proxy 为 null
+  dependsOn          // 仅 sprite：创建时的代理摘要快照；proxy 为 null
 }))
 ```
 
 - `canonicalJson`：对象键按字典序递归排序、无多余空白、UTF-8；数字按 JSON 规范输出。
 - `runtime`（超时等执行限制）不参与摘要：调整超时不得使已有产物失效。
 - `rendererVersion` 是代码常量，位于渲染器模块，按 kind 各一个；它是「配方摘要」的一部分，**不是**每件产物的手工版本号。
-- 摘要只在创建 rendition 时计算，并把它当时使用的 `rendererVersion` 写入 `media_renditions.rendererVersion`；worker 执行前与当前常量比对，跨部署的在途行按规则 3.3 失效，避免用新渲染器写旧配方身份。
+- 摘要只在创建 rendition 时计算，并把当时使用的 `params` / `runtime` 快照与 `rendererVersion` 写入行；worker 直接按行内快照渲染，执行前与当前常量比对，跨部署的在途行按规则 3.3 失效，避免用新渲染器写旧配方身份。
 - 代理摘要不依赖雪碧图；雪碧图摘要依赖代理摘要，因为代理像素变化必然改变雪碧图。
 - `bundleId` 是调度标识，不参与 digest；digest 只标识单个产物配方。`bundleId` 只绑定源与代理摘要，因此雪碧图配方单独升级时复用的代理行与新雪碧图行仍属同一 Bundle。
 - 摘要只标识配方，不承诺跨 ffmpeg 构建的字节一致；多实例滚动升级期间同一摘要的产物可能由不同构建生成，但都满足同一配方。
@@ -258,7 +257,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 - `kind`：`proxy` / `sprite`；`ext`：代理 `mp4`、雪碧图 `webp`（v1 固定）。
 - 源键必须是内容键；staging、派生键与其他命名空间不得进入本管线。
-- v1 配方校验固定 `proxy.container=mp4`、`sprite.format=webp`、`sprite.source=proxy`；插入修订或启动校验不通过即失败，避免扩展名与参数漂移。
+- v1 配方校验固定 `proxy.container=mp4`、`sprite.format=webp`、`sprite.source=proxy`；更新配方或启动校验不通过即失败，避免扩展名与参数漂移。
 - 16 位十六进制用于键名可读性与路径长度；完整摘要存 DB。同前缀碰撞概率约 2^-64；对象归属由完整摘要 + `storageKey` 唯一约束保证，`stat` 只核对存在与大小；若 `storageKey` 唯一约束冲突，任务失败并告警，不静默覆盖，也不设计动态扩展键格式。
 - 键的构造、解析、枚举前缀统一收敛在 `server/services/storage/derived-keys.ts`，禁止第二份字面量。
 - 归属解析：去掉 `_renditions/{kind}/` 与末尾 `_{16 hex}.{ext}` 后，剩余部分必须是合法内容键去扩展名；否则 fail-closed。`_renditions` 加入可读键域；旧 `_proxy` / `_sprite` 不再属于可读键域（404）。
@@ -280,7 +279,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 3.3 执行顺序（Bundle）：
 
-1. 按 `bundleId` 读取代理行与其全部雪碧图行及对应配方修订；代理行不存在（源已删）则任务结束；全部行均 `ready` 则任务结束（清扫器产生的过期任务）。仍有待渲染件时，校验其 `rendererVersion` 与当前常量一致；不一致的行置 `failed`（`video_previews.renderer_changed`，不可重试），不执行渲染；若已无可渲染件则任务结束。待渲染件的 `notBefore` 未到期时，按最近到期时间 `moveToDelayed` 并让出，不提前渲染。
+1. 按 `bundleId` 读取代理行与其全部雪碧图行及行内配方快照；代理行不存在（源已删）则任务结束；全部行均 `ready` 则任务结束（清扫器产生的过期任务）。仍有待渲染件时，校验其 `rendererVersion` 与当前常量一致；不一致的行置 `failed`（`video_previews.renderer_changed`，不可重试），不执行渲染；若已无可渲染件则任务结束。待渲染件的 `notBefore` 未到期时，按最近到期时间 `moveToDelayed` 并让出，不提前渲染。
 2. 取得按用户租约（Redis `SET NX PX`，键 `noxrea:rendition:user:{userId}`，值为随机 token，TTL 90 秒；进入 `running` 后每 30 秒心跳续期）。续期与释放都用 Lua 比较 token 后 `PEXPIRE` / `DEL`，避免租约过期后误续或误删其他 worker 的租约；心跳发现 token 已丢失时中止本任务并按可重试失败处理。取不到则 `moveToDelayed(now + 5s)` 并让出 worker 槽，不占槽等待。任务结算或让出时释放自己的租约。90 秒 TTL 保证崩溃 worker 的租约在约 1 分钟内释放，不会让同一用户等待半小时。
 3. 取渲染输入：先按待渲染件的 `storageKey`（行内已有则用，否则由 `digest` 派生）`stat` 并探测元数据。代理对象缺失或探测失败且代理待生成时，`acquireMediaFile(sourceKey)` 取一次源（本地后端给路径，S3 下载到工作区，任务结束释放；期间持续心跳）；代理已 `ready` 且仅雪碧图待生成、雪碧图对象缺失或探测失败时，只读取/下载已就绪的代理对象。对象已存在且探测成功时不取源。
 4. 代理：持久化 `storageKey` 意图；若对象已存在（size > 0）且元数据探测成功，跳过渲染直接置 `ready`；否则探测源元数据（fps/时长，轻量）→ `runFfmpegHeavy` 按代理配方生成（期间每 30 秒更新 `heartbeatAt`）→ 探测产物元数据 → 上传 `_renditions/proxy/...` → `stat` 复核 → 行置 `ready`。
@@ -347,7 +346,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 4.3 幂等与入队：
 
-- v1 固定读取默认 profile id 的活跃修订：`proxy.scrub` 与 `sprite.storyboard`（常量）；`media_profiles` 允许未来增加其他 id，但预览接口只使用这两个默认 id。请求开始时快照两个活跃修订，两个行使用同一快照，不中途重新读取，保证雪碧图的 `dependsOn` 与代理摘要一致。
+- v1 固定读取默认 profile id 的当前配方：`proxy.scrub` 与 `sprite.storyboard`（常量）；`media_profiles` 允许未来增加其他 id，但预览接口只使用这两个默认 id。请求开始时读取并快照两份当前配方（params / runtime），两个行使用同一快照，不中途重新读取，保证雪碧图的 `dependsOn` 与代理摘要一致。
 - 每次请求按快照 create 两个 `pending` 行（唯一键冲突时读回既有行，不更新），两行写入同一 `bundleId`；两次 create / 读回在同一数据库事务内完成，避免只创建一件产物导致 Bundle 载荷缺行。仅对 `pending` 且 `notBefore` 为空或已到期的行调用 ensure 入队（同 `jobId` 去重），使入队失败的 pending 行在下次请求自愈；未到期的行由清扫器到期后派发，API 轮询不得绕过退避。
 - `retry: true` 只重置失败行；按 `(userId, sourceKey)` 做 10 秒去重（Redis `SET NX EX 10`；一次重试同时重置代理与雪碧图），重复请求只返回当前状态，不重复入队。
 - 入队尽力而为；入队失败只记日志，响应仍返回 DB 状态，清扫器自愈。
@@ -385,7 +384,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 6.3 代理渲染：
 
-- 输出参数全部来自 `media_profiles.params`：最大宽度、GOP 秒数、编码器/preset/crf、音频编码/码率、容器；超时来自同修订的 `runtime.timeoutSeconds`。
+- 输出参数全部来自行内 `recipeParams` 快照（创建时取自 `media_profiles.params`）：最大宽度、GOP 秒数、编码器/preset/crf、音频编码/码率、容器；超时来自行内 `recipeRuntime.timeoutSeconds` 快照。
 - 宽度 = `min(maxWidth, 源宽)`；GOP = `round(fps × gopSeconds)`，fps 未知回退 25。
 - 输出 mp4，保留音频（面板需要“边听边找”），1 秒 GOP 的定位语义不变。
 - 渲染后探测产物宽/高/fps/时长/size，写入 `metadata`；探测失败按可重试失败处理。
@@ -397,7 +396,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 - 元数据写 `count`、`cell_width`、`duration`、`fps`、`truncated`、`declared_duration`、`size`；响应从行读取。
 - 采样与拼图命令沿用现有 `createFrameSprite` 的滤镜与编码实现，仅输入从源改为代理、参数从配方传入。
 
-6.5 超时：代理默认 900 秒、雪碧图默认 120 秒，均可由 `media_profiles.runtime.timeoutSeconds` 覆盖；超时被杀按可重试失败处理，并记录 `stage`。现有 `runFfmpegHeavy` 的超时、取消、stderr 脱敏语义不变。
+6.5 超时：代理默认 900 秒、雪碧图默认 120 秒，由创建时写入行内的 `recipeRuntime.timeoutSeconds` 决定（取自当时的 `media_profiles.runtime`）；超时被杀按可重试失败处理，并记录 `stage`。现有 `runFfmpegHeavy` 的超时、取消、stderr 脱敏语义不变。
 
 6.6 上传体检 `probeUploadVideo` 不在本 Spec 范围；它仍是上传时的 best-effort 截断提示，与渲染路径互不依赖。
 
@@ -411,19 +410,28 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 7.4 旧命名空间：`_proxy/` 与 `_sprite/` 不再被读取、不再写入；升级时一次性 CLI 清理（或交由存储审计处置）。不做迁移、不回填 DB。
 
-7.5 失败行与旧配方行：源存在时保留；源删除时删除。旧配方行不参与 API 返回，不主动删除；主动淘汰属后续容量治理（当前非目标）。
+7.5 失败行与旧配方产物：失败行在源存在时保留，供手动重试与诊断；源删除时删除。旧配方产物（digest 不再活跃）不参与 API 返回，由 7.6 按宽限期回收。
+
+7.6 旧产物回收（superseded GC）：用当前配方计算两类活跃 digest——代理 `proxyDigestOf(当前 proxy params)`，雪碧图 `spriteDigestOf(当前 sprite params, 活跃代理 digest)`；行 digest 不等于所属 kind 的活跃 digest 即为 superseded。
+
+- 只回收终态行（`ready` / `failed`）；`pending` / `running` 行按行内快照完成渲染后再进入回收范围，避免与在途任务竞态。
+- 宽限期从 `lastAccessedAt ?? finishedAt ?? createdAt` 起算，默认 7 天；由新设置 `media.rendition_superseded_ttl_hours`（int ≥1，默认 168 小时）控制，运行期读取。
+- 删除顺序与 7.2 一致：先删 `storageKey` 对象，成功再删行；对象删除失败保留行并记日志，下一轮重试。
+- 媒体清扫器每小时最多执行一轮（不在每分钟任务里做全表扫描）；多实例并发安全——对象删除幂等，行删除按 id 条件化。
+- 配置变更时不立即删除：已签发 URL 仍在有效期、打开中的页面可能继续读取；宽限期同时保留配置回滚复用旧 digest 的能力。
+- 记录 `superseded_deleted` 日志与指标（数量、kind）；不记录媒体内容或签名 URL。
 
 ### 8. 配置与管理
 
-8.1 渲染参数只存在于 `media_profiles`；修改 = 插入新修订，对新建 rendition 行生效，不重启。启动时校验活跃修订的 `params` 与 `runtime`（非法则启动失败并指明 profile id）；请求路径读取活跃修订时再次校验，非法返回 500 `video_previews.profile_invalid` 并记录日志，不创建行。播种只做「不存在才插入」（按 `(id, revision)` create，多实例并发启动的唯一冲突视为已播种），不得用 upsert 更新既有 `params` / `runtime`，保证修订不可变。
+8.1 渲染参数只存在于 `media_profiles`；修改 = 直接 UPDATE 当前行，对之后创建的 rendition 行生效，不重启。创建行时把 `params` / `runtime` 快照写入行，worker 按快照执行，因此配置变化不影响在途任务，也不会让同一 digest 出现两种参数。启动时校验当前配方的 `params` 与 `runtime`（非法则启动失败并指明 profile id）；请求路径读取时再次校验，非法返回 500 `video_previews.profile_invalid` 并记录日志，不创建行。播种只做「不存在才插入」（按 id `createMany` + `skipDuplicates`），不得在播种时覆盖既有 `params` / `runtime`。
 
-8.2 新设置 `media.rendition_worker_concurrency`（int ≥1，默认 2）落 `system_settings`，沿用 [system-settings-db.md](../platform/system-settings-db.md) 的快照机制，重启生效。它只控制队列 Worker 并发，不替代 ffmpeg 重型池上限。
+8.2 新设置 `media.rendition_worker_concurrency`（int ≥1，默认 2）落 `system_settings`，沿用 [system-settings-db.md](../platform/system-settings-db.md) 的快照机制，重启生效；它只控制队列 Worker 并发，不替代 ffmpeg 重型池上限。新设置 `media.rendition_superseded_ttl_hours`（int ≥1，默认 168）控制 7.6 的宽限期，运行期读取。
 
-8.3 管理后台（后续）：只需调用配方服务插入修订；`params` 或 `rendererVersion` 变化会使全部源在下次请求时按新摘要重新生成，`runtime` 变化不影响摘要。管理端需提示影响范围与成本。本期不提供 HTTP 写接口与 UI。
+8.3 管理后台（后续）：直接 UPDATE 当前配方；`params` 或 `rendererVersion` 变化会使全部源在下次请求时按新摘要重新生成，`runtime` 变化不影响摘要；旧 digest 产物由 7.6 在宽限期后回收。管理端需提示影响范围与成本。本期不提供 HTTP 写接口与 UI。
 
 ### 9. 可观测性
 
-- 结构化日志：`media` 事件包含 `stage`（enqueued / started / ready / failed / retry / orphan_swept）、`kind`、`sourceKey`、`digest`、`attempts`、`queueWaitMs`、`renderMs`、`error`。
+- 结构化日志：`media` 事件包含 `stage`（enqueued / started / ready / failed / retry / orphan_swept / superseded_deleted）、`kind`、`sourceKey`、`digest`、`attempts`、`queueWaitMs`、`renderMs`、`error`。
 - 指标：入队数、开始数、成功数、失败数、重试数、按用户租约等待数、队列深度；不记录媒体内容、签名 URL 或完整参数中的敏感值。
 - 健康：队列 Worker 状态与队列深度纳入现有健康读数；Worker 不在线时接口仍返回 DB 状态，前端显示“排队中”。
 
@@ -431,14 +439,14 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 ### 数据库
 
-- `prisma/schema.prisma`：新增 `MediaProfile`（`@@map("media_profiles")`）、`MediaRendition`（`@@map("media_renditions")`）；模型与字段带 `///` 注释；`MediaRendition` 以组合外键 `(profileId, profileRevision)` 关联 `MediaProfile`。
-- 新迁移：建表、索引、外键（如采用），以及逐表逐列的 `COMMENT ON TABLE` / `COMMENT ON COLUMN`。迁移使用项目既有 PostgreSQL 方言与 `migrate deploy` 流程。
-- 启动播种默认配方；无数据回填。
+- `prisma/schema.prisma`：`MediaProfile`（`@@map("media_profiles")`）为 `id` 单主键，去掉 `revision` 与复合主键，新增 `updatedAt`；`MediaRendition` 去掉 `profileRevision`，新增 `recipeParams` / `recipeRuntime` 快照列，不再建立到 `media_profiles` 的外键；模型与字段带 `///` 注释。
+- 新迁移：把旧 `(id, revision)` 模型迁到单行模型——先按 `(profile_id, profile_revision)` 把配方 `params` / `runtime` 回填到 `media_renditions` 快照列，再删除外键与 `profile_revision`、按 `id` 保留一行并重建主键；逐表逐列 `COMMENT ON TABLE` / `COMMENT ON COLUMN` 同步更新。迁移使用项目既有 PostgreSQL 方言与 `migrate deploy` 流程。
+- 启动播种默认配方；无其他数据回填。
 
 ### 服务端新增
 
-- `server/services/media/media-profiles.ts`：活跃修订读取、params 校验、digest 计算、修订写入（未来管理端入口）。
-- `server/services/media/renditions.ts`：upsert 行、状态迁移、ensure 入队、按源删除、清扫查询。
+- `server/services/media/profiles.ts`：当前配方读取、params 校验、digest 计算、默认播种。
+- `server/services/media/renditions.ts`：upsert 行（写配方快照）、状态迁移、ensure 入队、按源删除、旧产物查询、清扫查询。
 - `server/services/media/rendition-renderer.ts`：代理/雪碧图命令与元数据探测，复用 `video-frames.ts` 的 ffmpeg 实现。
 - `server/services/worker/media-render-queue.ts`：`media-renditions` 队列、jobId、重激活原语。
 - `server/services/worker/media-render-worker.ts`：Worker 实例、并发、按用户租约、停机排空。
@@ -451,7 +459,9 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 - `server/services/storage/derived-keys.ts`：`isReadableFileKey` 加入 `_renditions`，移除旧 `_proxy` / `_sprite`；`files.ts` 读路由与描述路由沿用该判定，不复制第二份。
 - 文件 / 引用账本服务层：新增源删除编排（查 rendition 行 → 删对象与行 → 删主对象），`StorageBackend.delete` 不查 DB。
 - `server/services/storage/gc.ts` / `derived-cleanup.ts` / `backend.ts`：`_renditions` 移出按龄 TTL；孤儿对账（低频审计，不新增每日全前缀扫描）；`listDerivedArtifactKeys` 不再枚举旧代理/雪碧图；`backend.delete` 仅处理主对象与 `_cache` / `_posters`。
-- `server/core/settings/registry.ts`：新增 `media.rendition_worker_concurrency`。
+- `server/core/settings/registry.ts`：新增 `media.rendition_worker_concurrency` 与 `media.rendition_superseded_ttl_hours`。
+- `server/services/worker/media-render-worker.ts`：按行内 `recipeParams` / `recipeRuntime` 渲染，不再按 `profileId + revision` 回读配方。
+- `server/services/worker/media-render-sweeper.ts`：新增每小时最多一轮的 superseded 回收（7.6）。
 - `server/http/app.ts`：注册新路由，删除旧路由注册。
 - `server/services/storage/video-frames.ts`：渲染函数参数化（宽度/GOP/质量/超时），雪碧图输入改为代理文件。
 - `server/services/storage/media-source.ts`：新增按任意托管键获取本地可读输入的 helper（仅 worker 使用；调用方必须先由 DB 证明该键属于当前 rendition，不替代归属校验）。
@@ -493,7 +503,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 | 截断源 | 代理只含可解码前缀；代理时长作为雪碧图时长；`truncated` 由与 `file_objects.duration` 比较得出 |
 | 极短视频 | 雪碧图按 `minFrames` 取 8 格；代理正常生成 |
 | 源在任务中被删除 | 任务失败；GC 删除行与对象；低频审计兜底 |
-| 配方在任务中被更新 | 在途任务按创建时的 `profileRevision` 完成；新请求使用新 digest |
+| 配方在任务中被更新 | 在途任务按创建时的行内配方快照完成；新请求使用新 digest |
 | 两标签页同时请求 | 唯一索引 + jobId 去重；只有一个渲染任务 |
 | 多实例同时入队 | jobId 字节一致；一个实例执行，另一个读 DB 等待 |
 | 入队失败 / Redis 抖动 | 行保持 `pending`；清扫器重激活；接口不 503 |
@@ -520,8 +530,10 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 11. **截断源**：代理时长 = 可解码时长；雪碧图时长一致；`truncated` / `declared_duration` 正确；无第二次全量源解码。
 12. **删除**：源删除后 rendition 行与对象删除，对象删除失败时行保留；旧 `_proxy` / `_sprite` 不再可读；无行对象由低频全 bucket 审计发现，不新增每日全前缀扫描。
 13. **前端**：轮询在卸载/换源时停止；失败显示原因与重试；代理 `canplay` 前 scrub 禁用；雪碧图失败不影响代理；无旧接口请求。
-14. **自动化**：server / web typecheck、lint、相关测试串行通过；新增 DB 注释断言、digest 单测、队列去重与状态机测试。
+14. **自动化**：server / web typecheck、lint、相关测试串行通过；新增 DB 注释断言、digest 单测、队列去重与状态机测试、快照隔离与 superseded GC 测试。
 15. **浏览器走查**：真实 signed 与 stream 分发各一；首次打开（pending→ready）、再次打开（直接 ready）、进程重启、失败重试、删除后源 404；记录队列等待与渲染耗时。
+16. **配置更新与快照隔离**：UPDATE `media_profiles` 后，新请求按新 digest 创建新行并按新配方生成；在途与既有行仍按行内快照渲染，同一 digest 不出现两种参数；回滚配置可复用宽限期内的旧产物。
+17. **旧产物回收**：配方变更后，超过 `media.rendition_superseded_ttl_hours` 且非活跃 digest 的 `ready` / `failed` 行被删除（先对象后行）；宽限期内保留；对象删除失败保留行并重试；`pending` / `running` 不回收。
 
 ## 实施顺序
 
@@ -541,9 +553,11 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 2. **产物根**：统一 `_renditions/`，旧 `_proxy` / `_sprite` 直接废弃、不迁移。
 3. **接口形态**：单一 `POST /api/files/video-previews` 同时返回代理与雪碧图状态；删除两个旧接口。
 4. **雪碧图来源**：从代理派生，删除雪碧图路径的 `probeVideoIntegrity`；上传体检保留。
-5. **配置承载**：独立 `media_profiles` 表，不使用 `system_settings`；配方修订不重启生效。
+5. **配置承载**：独立 `media_profiles` 表，不使用 `system_settings`；配方更新不重启生效。
 6. **表描述**：按规则 1.3 同时写 Spec、Prisma `///` 与数据库 `COMMENT ON`（用户 2026-12-12 明确要求）。
 7. **队列并发**：新增 `media.rendition_worker_concurrency`（默认 2），还是直接复用 `media.ffmpeg_heavy_max_concurrency`。推荐前者，语义清晰。
+8. **配方模型**（2026-12-12 用户确认）：`media_profiles` 每个 id 单行可更新；`media_renditions` 保存创建时的 params / runtime 快照，worker 按快照渲染，不再保留修订号。
+9. **旧产物回收**（2026-12-12 用户确认）：superseded 产物按 7 天宽限期 GC，宽限期可配。
 
 ## 与现有 Spec 的关系
 
@@ -551,12 +565,12 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 | --- | --- |
 | [media-processing-concurrency.md](media-processing-concurrency.md) 规则 1 池划分、规则 5 请求次数限流、规则 6 单飞、规则 8 海报母版 | 继续有效；代理/雪碧图的同步生成、租约前 precheck、`_proxy` / `_sprite` TTL 条款由本 Spec 规则 3 / 7 取代 |
 | [file-access-ownership.md](../storage/file-access-ownership.md) 规则 7 派生 key 形态 | `_proxy` / `_sprite` 由 `_renditions` 取代；归属解析与可读键域按本 Spec 规则 2.2 更新 |
-| [derived-deletion-linkage.md](../storage/derived-deletion-linkage.md) 规则 1–4 | `_proxy` / `_sprite` 的枚举与 TTL 由 DB 登记驱动取代；`_cache` / `_posters` 规则不变 |
+| [derived-deletion-linkage.md](../storage/derived-deletion-linkage.md) 规则 1–4 | `_proxy` / `_sprite` 的枚举与 TTL 由 DB 登记驱动取代；旧产物由本 Spec 7.6 回收；`_cache` / `_posters` 规则不变 |
 | [storage-s3-backend.md](../storage/storage-s3-backend.md) 规则 8 / 9 | 重操作源交付仍用 `acquireMediaFile`；租约前 precheck 改由 DB 登记判断；派生根与删除联动改按本 Spec |
 | [storage-signed-direct-delivery.md](../storage/storage-signed-direct-delivery.md) 规则 2.1 | 可读键域加入 `_renditions`；签名、窗口、缓存头规则不变 |
 | [client-video-editing.md](client-video-editing.md) 代理就绪度 | 同步等待与 150 秒上限由本 Spec 规则 5 的异步轮询取代；面板可用性语义不变 |
 | [task-queue-bullmq.md](../platform/task-queue-bullmq.md) | 新队列复用其 DB 真源、jobId 去重、stalled 恢复模式；并发独立 |
-| [system-settings-db.md](../platform/system-settings-db.md) | 仅新增 `media.rendition_worker_concurrency`；配方不入设置表 |
+| [system-settings-db.md](../platform/system-settings-db.md) | 仅新增 `media.rendition_worker_concurrency` 与 `media.rendition_superseded_ttl_hours`；配方不入设置表 |
 
 ## 当前状态
 
@@ -566,10 +580,16 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 - 本 Spec 依据 2026-12-12 的后端链路只读审计（路由、媒体编辑工厂、源交付、探测、产物、落库、队列、GC、前端 Hook）与用户要求按推荐方向编写。
 - 用户同日明确要求：新建数据库表时表描述必须详细；已纳入规则 1.3 与验收标准 1。
 - 实现前置：数据库迁移与 `COMMENT ON` 脚本需按项目 `migrate deploy` 流程执行。
-- 实现进度（2026-12-12，状态「已实现」；实现提交 `5c192602`，未推送；开发库迁移已应用，生产库未应用）：
+- 实现进度（2026-12-12，状态「已实现」；实现提交 `5c192602`，已推送；开发库迁移已应用，生产库未应用）：
   - 已落代码：迁移 `20261212071931_media-renditions`（31 条 `COMMENT ON`，Prisma 模型带 `///` 描述）与默认配方不可变播种、启动校验；rendition digest、状态机条件更新、退避重试、手动重置、源删除联动；`media-renditions` 队列、worker、按用户租约、清扫器、进程启停接入、健康检查与指标；`POST /api/files/video-previews`（旧 `video-proxy` / `frame-sprite` 路由删除）；前端 `useVideoPreviews` 轮询 Hook、`useProxyPlayback` 与两个编辑面板迁移、旧 hooks 删除；`_renditions` 归属/可读域/迁移/审计对账、旧 `_proxy` / `_sprite` 清理脚本；相关 Spec 与 README 同步。
   - 已验证：server / web typecheck 与 `npm run lint:server` 通过；本次修改涉及的 web 文件 ESLint 通过；server 全量 Vitest 1355 项、web 全量 Vitest 3441 项通过；`npm run check:spec-links` 通过。仓库另有 5 个与本次无关的既有 web lint 错误（`range-fetch.test.ts`、`TimelineClipWaveform.tsx`、`TimelineEditor.tsx`、`decode-worker.ts` 的 import 排序，以及 `use-audio-peaks.ts` 的 set-state-in-effect），文件与 lint 配置相对 HEAD 均未修改，见交付报告。
   - 浏览器走查（2026-12-12，开发库，S3 signed 分发，用户授权后执行）：首次打开 pending→ready（日志 08:02:32 入队，08:02:33 代理与雪碧图完成，08:02:34 轮询读到 ready，端到端约 2s）；再次打开首响应即 ready，无新入队；代理以 S3 签名 URL 在 `<video>` 播放（readyState=4），帧面板以签名雪碧图作背景；`retry:true` 对 ready 源保持 ready 且不重排；非视频源 422 `video_previews.source_not_video`，缺失源与不存在的 `_renditions` key 均 404 `files.file_not_found`；控制台无应用错误（仅三条刻意探测的 422/404）。
   - 受限未走查项：进程重启（运行中的开发服务器由用户启动，未重启）、失败重试 UI（未构造受控坏源）、真实源删除后 404（未删除用户数据）、stream 分发（当前环境仅 S3 signed，未切换本地后端）。
   - 验收结论（2026-12-12）：验收标准 1–14 通过；验收 15 的 signed 分发、首次打开（pending→ready）与再次打开（直接 ready）已走查，上述受限未走查四项经用户在本日明确确认视为通过，据此将状态改为「已实现」。
-  - 开发库迁移已应用（`_prisma_migrations` 记录 2026-12-12T07:34:31Z；`media_profiles` / `media_renditions` 29/29 列注释齐全）；生产库未应用；实现提交 `5c192602`，未推送。
+  - 开发库迁移已应用（`_prisma_migrations` 记录 2026-12-12T07:34:31Z；`media_profiles` / `media_renditions` 29/29 列注释齐全）；生产库未应用；实现提交 `5c192602`，已推送。
+- 2026-12-12 方案调整（用户已确认，2026-12-12「确认，开始实现」）：改为「单行可更新配方 + rendition 配方快照」，替代不可变修订；旧产物按 7 天宽限期 GC。本 Spec 已按该决策修订，状态置「已确认」，开始实施新迁移与服务端改造。
+- 2026-12-12 方案调整实现进度（状态保持「已确认」，未提交、未推送；生产库未应用）：
+  - 新迁移 `20261212120000_media-profile-recipe-snapshot` 已应用至开发库与测试库：回填 `recipe_params` / `recipe_runtime` 后置 NOT NULL，删除外键与 `profile_revision`，`media_profiles` 每个 id 保留最大修订行并重建 id 单主键，新增 `updated_at`，同步全部表/列注释；回填后 12 行 rendition 快照无缺失，`media_renditions` 已无外键。
+  - `prisma/schema.prisma`、`profiles.ts`（单行读取、行内快照解析、播种去 revision）、`renditions.ts`（创建时写快照、superseded 查询与先对象后行的条件删除）、`media-render-worker.ts`（按行内快照渲染）、`media-render-sweeper.ts`（每小时最多一轮 superseded GC）、设置注册表、bootstrap 日志与相关测试已完成改造。
+  - 已验证：server typecheck、`npm run lint:server`、server 全量 Vitest 1364 项通过（14 项既有跳过），`npm run check:spec-links` 通过；相关测试覆盖快照隔离、宽限期与活跃 digest 过滤、pending/running 不回收、对象删除失败保留行、每小时闸门。
+  - 开发服务器已随 `tsx watch` 重启到新代码（启动日志为 `proxy=proxy.scrub | sprite=sprite.storyboard`），项目列表页加载正常、无本次引入的控制台错误；未重新执行视频预览端到端走查与真实配置变更后的 GC 实跑。待用户验收并将状态改为「已实现」。

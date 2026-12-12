@@ -1,16 +1,17 @@
 /**
- * 媒体渲染配方（specs/media/media-rendition-pipeline.md 1.4 / 3.1 / 8.1）。
+ * 媒体渲染配方（specs/media/media-rendition-pipeline.md 1.1 / 2 / 3.1 / 6 / 8.1）。
  *
- * 配方按 id + revision 版本化，行只增不改；活跃修订 = 同 id 的最大 revision。
- * 影响输出的参数在 params，参与 digest；超时等执行限制在 runtime，不参与 digest。
- * digest 不包含 profile id / revision，只包含 kind、params、rendererVersion 与
- * 雪碧图的 dependsOn（代理 digest），因此同一输出不会因修订管理方式变化而重复生成。
+ * 配方每个 id 单行，修改直接 UPDATE，不保留历史修订。影响输出的参数在 params，
+ * 参与 digest；超时等执行限制在 runtime，不参与 digest。创建 rendition 行时把
+ * 当前 params / runtime 快照写进行内，worker 只按快照渲染，因此配方更新不影响
+ * 在途任务，也不会让同一 digest 出现两种参数。digest 不包含 profile id，
+ * 只包含 kind、params、rendererVersion 与雪碧图的 dependsOn（代理 digest）。
  */
 import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
-import type { MediaProfile } from "@server/core/database/generated/client";
+import type { MediaProfile, MediaRendition } from "@server/core/database/generated/client";
 import { prisma } from "@server/core/database/client";
 import { logEvent } from "@server/core/logger/utils";
 import type { RenditionKind } from "@server/services/storage/derived-keys";
@@ -100,9 +101,9 @@ export type ProxyParams = z.infer<typeof proxyParamsSchema>;
 export type SpriteParams = z.infer<typeof spriteParamsSchema>;
 export type ProfileRuntime = z.infer<typeof profileRuntimeSchema>;
 
+/** 当前配方（media_profiles 行）解析结果；rendererVersion 取当前代码常量。 */
 export interface ResolvedProxyProfile {
   readonly id: string;
-  readonly revision: number;
   readonly kind: "proxy";
   readonly rendererVersion: number;
   readonly params: ProxyParams;
@@ -111,7 +112,6 @@ export interface ResolvedProxyProfile {
 
 export interface ResolvedSpriteProfile {
   readonly id: string;
-  readonly revision: number;
   readonly kind: "sprite";
   readonly rendererVersion: number;
   readonly params: SpriteParams;
@@ -122,6 +122,21 @@ export interface ActiveMediaProfiles {
   readonly proxy: ResolvedProxyProfile;
   readonly sprite: ResolvedSpriteProfile;
 }
+
+/** rendition 行内配方快照的解析结果；worker 只依赖它渲染，不再回读配方表。 */
+export interface ProxyRecipe {
+  readonly kind: "proxy";
+  readonly params: ProxyParams;
+  readonly runtime: ProfileRuntime;
+}
+
+export interface SpriteRecipe {
+  readonly kind: "sprite";
+  readonly params: SpriteParams;
+  readonly runtime: ProfileRuntime;
+}
+
+export type RenditionRecipe = ProxyRecipe | SpriteRecipe;
 
 /** 配方缺失/非法/kind 不符：请求路径转 500 profile_invalid，worker 转不可重试失败。 */
 export class MediaProfileError extends Error {
@@ -134,7 +149,7 @@ export class MediaProfileError extends Error {
   }
 }
 
-/** 输出参数的默认 v1 配方；与当前实现参数一致，变更时新增 revision，不改历史行。 */
+/** 输出参数的默认配方；管理端修改直接 UPDATE 当前行，不改默认值。 */
 export const DEFAULT_PROXY_PARAMS: ProxyParams = {
   maxWidth: 480,
   gopSeconds: 1,
@@ -179,7 +194,7 @@ function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** 代理摘要：kind + params + rendererVersion；不含 profile id/revision。 */
+/** 代理摘要：kind + params + rendererVersion；不含 profile id。 */
 export function proxyDigestOf(params: ProxyParams, rendererVersion = PROXY_RENDERER_VERSION): string {
   return sha256Hex(
     canonicalJson({ kind: "proxy", params, rendererVersion }),
@@ -205,16 +220,39 @@ function parseJsonObject(text: string, profileId: string, field: "params" | "run
   }
 }
 
-function parseRuntime(row: MediaProfile): ProfileRuntime {
-  const parsed = profileRuntimeSchema.safeParse(parseJsonObject(row.runtime, row.id, "runtime"));
-  if (!parsed.success) {
-    throw new MediaProfileError(
-      row.id,
-      `media profile ${row.id}@${row.revision} has invalid runtime: ${parsed.error.issues
-        .map((issue) => issue.message)
-        .join("; ")}`,
-    );
-  }
+function invalidParamsError(profileId: string, error: z.ZodError): MediaProfileError {
+  return new MediaProfileError(
+    profileId,
+    `media profile ${profileId} has invalid params: ${error.issues
+      .map((issue) => issue.message)
+      .join("; ")}`,
+  );
+}
+
+function invalidRuntimeError(profileId: string, error: z.ZodError): MediaProfileError {
+  return new MediaProfileError(
+    profileId,
+    `media profile ${profileId} has invalid runtime: ${error.issues
+      .map((issue) => issue.message)
+      .join("; ")}`,
+  );
+}
+
+function parseProxyParams(text: string, profileId: string): ProxyParams {
+  const parsed = proxyParamsSchema.safeParse(parseJsonObject(text, profileId, "params"));
+  if (!parsed.success) throw invalidParamsError(profileId, parsed.error);
+  return parsed.data;
+}
+
+function parseSpriteParams(text: string, profileId: string): SpriteParams {
+  const parsed = spriteParamsSchema.safeParse(parseJsonObject(text, profileId, "params"));
+  if (!parsed.success) throw invalidParamsError(profileId, parsed.error);
+  return parsed.data;
+}
+
+function parseRuntime(text: string, profileId: string): ProfileRuntime {
+  const parsed = profileRuntimeSchema.safeParse(parseJsonObject(text, profileId, "runtime"));
+  if (!parsed.success) throw invalidRuntimeError(profileId, parsed.error);
   return parsed.data;
 }
 
@@ -222,22 +260,12 @@ function parseProxyRow(row: MediaProfile): ResolvedProxyProfile {
   if (row.kind !== "proxy") {
     throw new MediaProfileError(row.id, `media profile ${row.id} has kind ${row.kind}, expected proxy`);
   }
-  const parsed = proxyParamsSchema.safeParse(parseJsonObject(row.params, row.id, "params"));
-  if (!parsed.success) {
-    throw new MediaProfileError(
-      row.id,
-      `media profile ${row.id}@${row.revision} has invalid params: ${parsed.error.issues
-        .map((issue) => issue.message)
-        .join("; ")}`,
-    );
-  }
   return {
     id: row.id,
-    revision: row.revision,
     kind: "proxy",
     rendererVersion: PROXY_RENDERER_VERSION,
-    params: parsed.data,
-    runtime: parseRuntime(row),
+    params: parseProxyParams(row.params, row.id),
+    runtime: parseRuntime(row.runtime, row.id),
   };
 }
 
@@ -245,44 +273,30 @@ function parseSpriteRow(row: MediaProfile): ResolvedSpriteProfile {
   if (row.kind !== "sprite") {
     throw new MediaProfileError(row.id, `media profile ${row.id} has kind ${row.kind}, expected sprite`);
   }
-  const parsed = spriteParamsSchema.safeParse(parseJsonObject(row.params, row.id, "params"));
-  if (!parsed.success) {
-    throw new MediaProfileError(
-      row.id,
-      `media profile ${row.id}@${row.revision} has invalid params: ${parsed.error.issues
-        .map((issue) => issue.message)
-        .join("; ")}`,
-    );
-  }
   return {
     id: row.id,
-    revision: row.revision,
     kind: "sprite",
     rendererVersion: SPRITE_RENDERER_VERSION,
-    params: parsed.data,
-    runtime: parseRuntime(row),
+    params: parseSpriteParams(row.params, row.id),
+    runtime: parseRuntime(row.runtime, row.id),
   };
 }
 
 /**
- * 读取并校验活跃配方。请求路径每次调用（v1 无管理端热更新通道，读两行成本可控）；
+ * 读取并校验当前配方。请求路径每次调用（v1 无管理端热更新通道，读两行成本可控）；
  * 缺失、JSON 非法、zod 失败或 kind 不符都抛 MediaProfileError，调用方不得静默回退默认值。
  */
 export async function loadActiveMediaProfiles(): Promise<ActiveMediaProfiles> {
   const rows = await prisma.mediaProfile.findMany({
     where: { id: { in: [PROXY_PROFILE_ID, SPRITE_PROFILE_ID] } },
-    orderBy: [{ id: "asc" }, { revision: "desc" }],
   });
-  const active = new Map<string, MediaProfile>();
-  for (const row of rows) {
-    if (!active.has(row.id)) active.set(row.id, row);
-  }
+  const byId = new Map(rows.map((row) => [row.id, row]));
 
-  const proxyRow = active.get(PROXY_PROFILE_ID);
+  const proxyRow = byId.get(PROXY_PROFILE_ID);
   if (!proxyRow) {
     throw new MediaProfileError(PROXY_PROFILE_ID, `media profile ${PROXY_PROFILE_ID} is not seeded`);
   }
-  const spriteRow = active.get(SPRITE_PROFILE_ID);
+  const spriteRow = byId.get(SPRITE_PROFILE_ID);
   if (!spriteRow) {
     throw new MediaProfileError(SPRITE_PROFILE_ID, `media profile ${SPRITE_PROFILE_ID} is not seeded`);
   }
@@ -290,53 +304,69 @@ export async function loadActiveMediaProfiles(): Promise<ActiveMediaProfiles> {
   return { proxy: parseProxyRow(proxyRow), sprite: parseSpriteRow(spriteRow) };
 }
 
-/** 按行记录的修订读取配方；worker 执行前校验，防止部署中途修订被并发替换。 */
-export async function loadProfileRevision(
-  profileId: string,
-  revision: number,
-  expectedKind: RenditionKind,
-): Promise<ResolvedProxyProfile | ResolvedSpriteProfile> {
-  const row = await prisma.mediaProfile.findUnique({
-    where: { id_revision: { id: profileId, revision } },
-  });
-  if (!row) {
-    throw new MediaProfileError(profileId, `media profile ${profileId}@${revision} does not exist`);
+/** 从 rendition 行内快照解析代理配方；参数与 digest 同源（创建时由同一份参数计算）。 */
+export function proxyRecipeOf(
+  row: Pick<MediaRendition, "kind" | "profileId" | "recipeParams" | "recipeRuntime">,
+): ProxyRecipe {
+  if (row.kind !== "proxy") {
+    throw new MediaProfileError(
+      row.profileId,
+      `media rendition recipe has kind ${row.kind}, expected proxy`,
+    );
   }
-  return expectedKind === "proxy" ? parseProxyRow(row) : parseSpriteRow(row);
+  return {
+    kind: "proxy",
+    params: parseProxyParams(row.recipeParams, row.profileId),
+    runtime: parseRuntime(row.recipeRuntime, row.profileId),
+  };
+}
+
+/** 从 rendition 行内快照解析雪碧图配方。 */
+export function spriteRecipeOf(
+  row: Pick<MediaRendition, "kind" | "profileId" | "recipeParams" | "recipeRuntime">,
+): SpriteRecipe {
+  if (row.kind !== "sprite") {
+    throw new MediaProfileError(
+      row.profileId,
+      `media rendition recipe has kind ${row.kind}, expected sprite`,
+    );
+  }
+  return {
+    kind: "sprite",
+    params: parseSpriteParams(row.recipeParams, row.profileId),
+    runtime: parseRuntime(row.recipeRuntime, row.profileId),
+  };
 }
 
 export interface MediaProfileSeed {
   id: string;
-  revision: number;
   kind: RenditionKind;
   params: unknown;
   runtime: ProfileRuntime;
   note: string;
 }
 
-/** v1 默认配方；只插入、(id, revision) 冲突视为已播种，永不更新既有行。 */
+/** 默认配方；只按 id 插入缺失行，永不更新既有 params / runtime。 */
 export const DEFAULT_MEDIA_PROFILE_SEEDS: readonly MediaProfileSeed[] = [
   {
     id: PROXY_PROFILE_ID,
-    revision: 1,
     kind: "proxy",
     params: DEFAULT_PROXY_PARAMS,
     runtime: DEFAULT_PROXY_RUNTIME,
-    note: "v1 默认代理配方",
+    note: "默认代理配方",
   },
   {
     id: SPRITE_PROFILE_ID,
-    revision: 1,
     kind: "sprite",
     params: DEFAULT_SPRITE_PARAMS,
     runtime: DEFAULT_SPRITE_RUNTIME,
-    note: "v1 默认雪碧图配方",
+    note: "默认雪碧图配方",
   },
 ];
 
 /**
  * 启动播种。createMany + skipDuplicates = 「不存在才插入」：多实例并发启动时唯一约束
- * 只让一个实例写入，其余视为已播种，不修改既有 params/runtime（修订不可变）。
+ * 只让一个实例写入，其余视为已播种，不修改既有 params / runtime。
  */
 export async function seedDefaultMediaProfiles(): Promise<void> {
   const data = DEFAULT_MEDIA_PROFILE_SEEDS.map((seed) => {
@@ -347,7 +377,6 @@ export async function seedDefaultMediaProfiles(): Promise<void> {
     profileRuntimeSchema.parse(seed.runtime);
     return {
       id: seed.id,
-      revision: seed.revision,
       kind: seed.kind,
       params: canonicalJson(params),
       runtime: canonicalJson(seed.runtime),

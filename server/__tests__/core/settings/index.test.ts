@@ -203,6 +203,14 @@ describe.skipIf(!databaseTestsEnabled)("系统设置播种与读取（真实 Pos
     expect(settings.getSetting("media.sharp_max_wait_seconds")).toBe(10);
   });
 
+  it("媒体旧产物回收宽限期默认 168 小时（specs/media/media-rendition-pipeline.md 8.2）", async () => {
+    const settings = await restart();
+
+    await settings.initSettings();
+
+    expect(settings.getSetting("media.rendition_superseded_ttl_hours")).toBe(168);
+  });
+
   it.each(["media.ffmpeg_heavy_max_concurrency", "media.ffmpeg_light_max_concurrency", "media.sharp_max_concurrency"])(
     "媒体池并发上限 %s 取 0 时启动失败",
     async (key) => {

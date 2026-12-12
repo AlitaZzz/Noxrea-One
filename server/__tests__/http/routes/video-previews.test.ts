@@ -288,21 +288,15 @@ describe.skipIf(!databaseTestsEnabled)("POST /api/files/video-previews", () => {
     expect((await rowsOf(sourceKey)).every((row) => row.status === "failed")).toBe(true);
   });
 
-  it("活跃配方非法时 500 profile_invalid，且不创建登记行", async () => {
-    // 不删除既有修订（登记行以复合外键引用它），追加一个更大的非法修订使其成为活跃版本
-    const active = await prisma.mediaProfile.findFirst({
+  it("当前配方非法时 500 profile_invalid，且不创建登记行", async () => {
+    // 配方单行可更新：临时改成非法参数，请求后恢复
+    const active = await prisma.mediaProfile.findUniqueOrThrow({ where: { id: "proxy.scrub" } });
+    await prisma.mediaProfile.update({
       where: { id: "proxy.scrub" },
-      orderBy: { revision: "desc" },
-    });
-    const invalidRevision = (active?.revision ?? 0) + 1;
-    await prisma.mediaProfile.create({
       data: {
-        id: "proxy.scrub",
-        revision: invalidRevision,
-        kind: "proxy",
         params: JSON.stringify({ maxWidth: 480 }),
         runtime: JSON.stringify({ timeoutSeconds: 900 }),
-        note: "test invalid active revision",
+        note: "test invalid active profile",
       },
     });
     try {
@@ -313,8 +307,9 @@ describe.skipIf(!databaseTestsEnabled)("POST /api/files/video-previews", () => {
       expect((await res.json() as { error: string }).error).toBe("video_previews.profile_invalid");
       expect(await rowsOf(sourceKey)).toEqual([]);
     } finally {
-      await prisma.mediaProfile.delete({
-        where: { id_revision: { id: "proxy.scrub", revision: invalidRevision } },
+      await prisma.mediaProfile.update({
+        where: { id: "proxy.scrub" },
+        data: { params: active.params, runtime: active.runtime, note: active.note },
       });
     }
   });

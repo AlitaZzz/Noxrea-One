@@ -34,9 +34,12 @@ import { renditionKeyOf } from "@server/services/storage/derived-keys";
 import { MediaPoolBusyError } from "@server/services/storage/media-pool";
 import {
   MediaProfileError,
-  loadProfileRevision,
-  type ResolvedProxyProfile,
-  type ResolvedSpriteProfile,
+  PROXY_RENDERER_VERSION,
+  SPRITE_RENDERER_VERSION,
+  proxyRecipeOf,
+  spriteRecipeOf,
+  type ProxyRecipe,
+  type SpriteRecipe,
 } from "@server/services/media/profiles";
 import {
   buildSpriteMetadata,
@@ -237,15 +240,15 @@ async function runBundle(
   let bundle = await findRenditionBundle(data.bundleId);
   if (!bundle) return;
 
-  // 1. 逐行校验配方修订与渲染器版本。已 ready 的行不需要配方；failed 行终态。
-  let proxyProfile: ResolvedProxyProfile | null = null;
+  // 1. 逐行校验行内配方快照与渲染器版本。已 ready 的行不需要配方；failed 行终态。
+  let proxyRecipe: ProxyRecipe | null = null;
   if (bundle.proxy.status === "pending" || bundle.proxy.status === "running") {
-    proxyProfile = await loadProxyProfile(bundle.proxy);
-    if (!proxyProfile) {
+    proxyRecipe = await loadProxyRecipe(bundle.proxy);
+    if (!proxyRecipe) {
       await failPendingSprites(bundle.proxy.bundleId, "video_previews.proxy_failed");
       return;
     }
-    if (bundle.proxy.rendererVersion !== proxyProfile.rendererVersion) {
+    if (bundle.proxy.rendererVersion !== PROXY_RENDERER_VERSION) {
       if (bundle.proxy.status === "pending") {
         await failRenditionIfPending(bundle.proxy.id, "video_previews.renderer_changed");
       } else {
@@ -259,16 +262,16 @@ async function runBundle(
     }
   }
 
-  const spriteProfiles = new Map<string, ResolvedSpriteProfile>();
+  const spriteRecipes = new Map<string, SpriteRecipe>();
   for (const sprite of bundle.sprites) {
     if (sprite.status !== "pending" && sprite.status !== "running") continue;
-    const profile = await loadSpriteProfile(sprite);
-    if (!profile) continue;
-    if (sprite.rendererVersion !== profile.rendererVersion) {
+    const recipe = await loadSpriteRecipe(sprite);
+    if (!recipe) continue;
+    if (sprite.rendererVersion !== SPRITE_RENDERER_VERSION) {
       await failRenditionIfPending(sprite.id, "video_previews.renderer_changed");
       continue;
     }
-    if (sprite.status === "pending") spriteProfiles.set(sprite.id, profile);
+    if (sprite.status === "pending") spriteRecipes.set(sprite.id, recipe);
   }
 
   // 前面的失败可能改变行状态；重新读取后再决定。
@@ -327,7 +330,7 @@ async function runBundle(
       if (!running) return;
       lease.running.add(running.id);
       try {
-        const rendered = await renderProxyToReady(running, proxyProfile!, signal);
+        const rendered = await renderProxyToReady(running, proxyRecipe!, signal);
         proxyMeta = rendered.metadata;
         proxyTmp = rendered.tmpPath;
       } catch (err: unknown) {
@@ -397,8 +400,8 @@ async function runBundle(
     );
 
     for (const sprite of dueSprites) {
-      const profile = spriteProfiles.get(sprite.id);
-      if (!profile) continue;
+      const recipe = spriteRecipes.get(sprite.id);
+      if (!recipe) continue;
       const spriteKey =
         sprite.storageKey ?? renditionKeyOf("sprite", sprite.sourceKey, sprite.digest);
       const running = await markRenditionRunning(sprite.id, spriteKey);
@@ -407,7 +410,7 @@ async function runBundle(
       try {
         await renderSpriteToReady(
           running,
-          profile,
+          recipe,
           proxyMeta,
           proxyInput,
           declaredDuration,
@@ -433,10 +436,9 @@ async function runBundle(
   }
 }
 
-async function loadProxyProfile(row: MediaRendition): Promise<ResolvedProxyProfile | null> {
+async function loadProxyRecipe(row: MediaRendition): Promise<ProxyRecipe | null> {
   try {
-    const profile = await loadProfileRevision(row.profileId, row.profileRevision, "proxy");
-    return profile as ResolvedProxyProfile;
+    return proxyRecipeOf(row);
   } catch (err: unknown) {
     if (err instanceof MediaProfileError) {
       logEvent("media", {
@@ -444,7 +446,7 @@ async function loadProxyProfile(row: MediaRendition): Promise<ResolvedProxyProfi
         stage: "proxy_profile_invalid",
         renditionId: row.id,
         profileId: row.profileId,
-        revision: row.profileRevision,
+        digest: row.digest,
         error: err.message,
       });
       await failRenditionIfPending(row.id, "video_previews.profile_invalid");
@@ -454,10 +456,9 @@ async function loadProxyProfile(row: MediaRendition): Promise<ResolvedProxyProfi
   }
 }
 
-async function loadSpriteProfile(row: MediaRendition): Promise<ResolvedSpriteProfile | null> {
+async function loadSpriteRecipe(row: MediaRendition): Promise<SpriteRecipe | null> {
   try {
-    const profile = await loadProfileRevision(row.profileId, row.profileRevision, "sprite");
-    return profile as ResolvedSpriteProfile;
+    return spriteRecipeOf(row);
   } catch (err: unknown) {
     if (err instanceof MediaProfileError) {
       logEvent("media", {
@@ -465,7 +466,7 @@ async function loadSpriteProfile(row: MediaRendition): Promise<ResolvedSpritePro
         stage: "sprite_profile_invalid",
         renditionId: row.id,
         profileId: row.profileId,
-        revision: row.profileRevision,
+        digest: row.digest,
         error: err.message,
       });
       await failRenditionIfPending(row.id, "video_previews.profile_invalid");
@@ -477,7 +478,7 @@ async function loadSpriteProfile(row: MediaRendition): Promise<ResolvedSpritePro
 
 async function renderProxyToReady(
   row: MediaRendition,
-  profile: ResolvedProxyProfile,
+  recipe: ProxyRecipe,
   signal: AbortSignal,
 ): Promise<{ metadata: ProxyMetadata; tmpPath: string | null }> {
   const backend = getStorageBackend();
@@ -538,8 +539,8 @@ async function renderProxyToReady(
     }
 
     const width = Math.min(
-      profile.params.maxWidth,
-      sourceMeta.width > 0 ? sourceMeta.width : profile.params.maxWidth,
+      recipe.params.maxWidth,
+      sourceMeta.width > 0 ? sourceMeta.width : recipe.params.maxWidth,
     );
     tmp = allocateTempPath(key);
     await createScrubProxy(
@@ -547,18 +548,18 @@ async function renderProxyToReady(
       tmp,
       {
         width,
-        gopSeconds: profile.params.gopSeconds,
+        gopSeconds: recipe.params.gopSeconds,
         fps: sourceMeta.fps,
         video: {
-          codec: profile.params.video.codec,
-          preset: profile.params.video.preset,
-          crf: profile.params.video.crf,
+          codec: recipe.params.video.codec,
+          preset: recipe.params.video.preset,
+          crf: recipe.params.video.crf,
         },
         audio: {
-          codec: profile.params.audio.codec,
-          bitrateKbps: profile.params.audio.bitrateKbps,
+          codec: recipe.params.audio.codec,
+          bitrateKbps: recipe.params.audio.bitrateKbps,
         },
-        timeoutMs: secondsToMs(profile.runtime.timeoutSeconds),
+        timeoutMs: secondsToMs(recipe.runtime.timeoutSeconds),
       },
       row.userId,
       signal,
@@ -609,7 +610,7 @@ async function renderProxyToReady(
 
 async function renderSpriteToReady(
   row: MediaRendition,
-  profile: ResolvedSpriteProfile,
+  recipe: SpriteRecipe,
   proxy: ProxyMetadata,
   proxyInput: string,
   declaredDuration: number | null,
@@ -622,7 +623,7 @@ async function renderSpriteToReady(
   if (stat && stat.size > 0) {
     const metadata = buildSpriteMetadata({
       proxy,
-      spriteParams: profile.params,
+      spriteParams: recipe.params,
       declaredDuration,
       size: stat.size,
     });
@@ -637,7 +638,7 @@ async function renderSpriteToReady(
     return;
   }
 
-  const count = spriteFrameCount(proxy.duration, profile.params);
+  const count = spriteFrameCount(proxy.duration, recipe.params);
   const tmp = allocateTempPath(key);
   try {
     await createFrameSprite(
@@ -645,10 +646,10 @@ async function renderSpriteToReady(
       tmp,
       {
         count,
-        cellWidth: profile.params.cellWidth,
+        cellWidth: recipe.params.cellWidth,
         duration: proxy.duration,
-        quality: profile.params.quality,
-        timeoutMs: secondsToMs(profile.runtime.timeoutSeconds),
+        quality: recipe.params.quality,
+        timeoutMs: secondsToMs(recipe.runtime.timeoutSeconds),
       },
       row.userId,
       signal,
@@ -666,7 +667,7 @@ async function renderSpriteToReady(
 
     const metadata = buildSpriteMetadata({
       proxy,
-      spriteParams: profile.params,
+      spriteParams: recipe.params,
       declaredDuration,
       size: finalStat.size,
     });

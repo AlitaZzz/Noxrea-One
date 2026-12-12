@@ -37,7 +37,7 @@ export async function bootstrap(): Promise<void> {
   await initSettings();
   logEvent("bootstrap", { stage: "settings_loaded" });
 
-  // 3b. 媒体配方：播种默认修订（只插入、不改既有行），并校验活跃修订。
+  // 3b. 媒体配方：播种默认配方（只插入、不改既有行），并校验当前配方。
   //     配方非法意味着所有新产物都无法生成，必须启动即失败并指明 profile id，
   //     不允许带病进入服务态（specs/media/media-rendition-pipeline.md 8.1）。
   const { loadActiveMediaProfiles, seedDefaultMediaProfiles } = await import(
@@ -47,8 +47,8 @@ export async function bootstrap(): Promise<void> {
   const mediaProfiles = await loadActiveMediaProfiles();
   logEvent("bootstrap", {
     stage: "media_profiles_ready",
-    proxy: `${mediaProfiles.proxy.id}@${mediaProfiles.proxy.revision}`,
-    sprite: `${mediaProfiles.sprite.id}@${mediaProfiles.sprite.revision}`,
+    proxy: mediaProfiles.proxy.id,
+    sprite: mediaProfiles.sprite.id,
   });
 
   // 4. 任务队列探测（规则 7）：PING 失败即启动失败——Redis 宕机时启动期快速暴露，

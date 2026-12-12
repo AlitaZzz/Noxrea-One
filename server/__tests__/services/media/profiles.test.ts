@@ -3,7 +3,7 @@
  * （specs/media/media-rendition-pipeline.md 1.4 / 2.2 / 8.1）。
  *
  * digest 是产物身份：参数任一变化、rendererVersion 变化、雪碧图代理依赖变化
- * 都必须产生新摘要；配方 id / revision 不参与，避免修订管理方式影响复用。
+ * 都必须产生新摘要；配方 id 不参与，避免配方管理方式影响复用。
  */
 import { describe, expect, it } from "vitest";
 
@@ -14,8 +14,10 @@ import {
   profileRuntimeSchema,
   proxyDigestOf,
   proxyParamsSchema,
+  proxyRecipeOf,
   spriteDigestOf,
   spriteParamsSchema,
+  spriteRecipeOf,
 } from "@server/services/media/profiles";
 
 describe("canonicalJson", () => {
@@ -79,6 +81,51 @@ describe("雪碧图配方摘要", () => {
     expect(
       spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigestOf({ ...DEFAULT_PROXY_PARAMS, maxWidth: 481 })),
     ).not.toBe(base);
+  });
+});
+
+describe("行内配方快照", () => {
+  it("解析 params / runtime 快照，digest 与快照参数同源", () => {
+    const params = { ...DEFAULT_PROXY_PARAMS, maxWidth: 640 };
+    const recipe = proxyRecipeOf({
+      kind: "proxy",
+      profileId: "proxy.scrub",
+      recipeParams: canonicalJson(params),
+      recipeRuntime: canonicalJson({ timeoutSeconds: 300 }),
+    });
+    expect(recipe).toEqual({
+      kind: "proxy",
+      params,
+      runtime: { timeoutSeconds: 300 },
+    });
+    expect(proxyDigestOf(recipe.params)).toBe(proxyDigestOf(params));
+
+    const sprite = spriteRecipeOf({
+      kind: "sprite",
+      profileId: "sprite.storyboard",
+      recipeParams: canonicalJson(DEFAULT_SPRITE_PARAMS),
+      recipeRuntime: canonicalJson({ timeoutSeconds: 120 }),
+    });
+    expect(sprite.params).toEqual(DEFAULT_SPRITE_PARAMS);
+  });
+
+  it("kind 不符或快照非法抛 MediaProfileError", () => {
+    expect(() =>
+      proxyRecipeOf({
+        kind: "sprite",
+        profileId: "sprite.storyboard",
+        recipeParams: canonicalJson(DEFAULT_SPRITE_PARAMS),
+        recipeRuntime: canonicalJson({ timeoutSeconds: 120 }),
+      }),
+    ).toThrowError(/expected proxy/);
+    expect(() =>
+      proxyRecipeOf({
+        kind: "proxy",
+        profileId: "proxy.scrub",
+        recipeParams: "{}",
+        recipeRuntime: canonicalJson({ timeoutSeconds: 900 }),
+      }),
+    ).toThrowError(/invalid params/);
   });
 });
 
