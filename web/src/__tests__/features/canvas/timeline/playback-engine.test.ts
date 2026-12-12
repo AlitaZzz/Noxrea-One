@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { AudioScheduler, ScheduledAudioClip } from "@/features/canvas/timeline/audio";
-import { TimelineMasterClock } from "@/features/canvas/timeline/clock";
+import { type MasterClock,TimelineMasterClock } from "@/features/canvas/timeline/clock";
 import {
   MediaSessionPool,
   type PrefetchWindowResult,
@@ -426,6 +426,77 @@ describe("PlaybackEngine", () => {
 
     engine.setDocument(document());
     expect(engine.isPlaying()).toBe(true);
+  });
+
+  it("等待音频 resume 的 play 被 pause 取消后不再进入播放", async () => {
+    const output = sink();
+    const resolvers: Array<(value: boolean) => void> = [];
+    const cancelStart = vi.fn();
+    const clock = {
+      state: "stopped",
+      currentSessionId: 0,
+      now: () => 0,
+      start: vi.fn(() => new Promise<boolean>((resolve) => resolvers.push(resolve))),
+      cancelStart,
+      pause: vi.fn(() => 0),
+      resume: vi.fn(async () => undefined),
+      seek: vi.fn(),
+      stop: vi.fn(),
+      setRate: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as MasterClock;
+    const engine = engineWithSink(output, { clock });
+    engine.setDocument(document(10));
+    await flush();
+
+    const play = engine.play();
+    await flush();
+    expect(resolvers).toHaveLength(1);
+    engine.pause();
+    resolvers[0]?.(true);
+    await play;
+    await flush();
+
+    expect(engine.isPlaying()).toBe(false);
+    expect(cancelStart).toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it("等待中的 play 被 seek 取代后按新位置重新启动", async () => {
+    const output = sink();
+    const resolvers: Array<(value: boolean) => void> = [];
+    const start = vi.fn(() => new Promise<boolean>((resolve) => resolvers.push(resolve)));
+    const clock = {
+      state: "stopped",
+      currentSessionId: 0,
+      now: () => 0,
+      start,
+      cancelStart: vi.fn(),
+      pause: vi.fn(() => 0),
+      resume: vi.fn(async () => undefined),
+      seek: vi.fn(),
+      stop: vi.fn(),
+      setRate: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as MasterClock;
+    const engine = engineWithSink(output, { clock });
+    engine.setDocument(document(10));
+    await flush();
+
+    const play = engine.play();
+    await flush();
+    expect(resolvers).toHaveLength(1);
+    const seek = engine.seek(4);
+    await flush();
+    expect(resolvers.length).toBeGreaterThanOrEqual(2);
+    for (const resolve of resolvers) resolve(true);
+    await Promise.all([play, seek]);
+    await flush();
+
+    expect(engine.isPlaying()).toBe(true);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(start.mock.calls[1]).toEqual([4, expect.any(Number)]);
+    engine.dispose();
   });
 
   it("keeps one playback frame request in flight and renders the newest target", async () => {

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   ExportImageCache,
+  ExportImageCacheBudgetError,
   exportImageKey,
 } from "@/features/canvas/timeline/export/image-cache";
 import type {
@@ -12,6 +13,11 @@ import type {
 } from "@/features/canvas/timeline/export/image-source";
 
 const SRC = `1/aa/${"a".repeat(64)}`;
+const BYTES_PER_PIXEL = 4;
+
+function pixels(width: number, height: number): number {
+  return width * height * BYTES_PER_PIXEL;
+}
 
 function bitmap(width: number, height: number): ImageBitmap {
   return { width, height, close: vi.fn() } as unknown as ImageBitmap;
@@ -39,7 +45,7 @@ describe("ExportImageCache", () => {
   it("loads images through the export frame source and reuses the cached bitmap", async () => {
     const image = bitmap(320, 180);
     const mock = source(async () => frame(image));
-    const cache = new ExportImageCache({ maxEntries: 4, maxBytes: 1024 * 1024, source: mock.source });
+    const cache = new ExportImageCache({ maxBytes: 1024 * 1024, source: mock.source });
 
     const loaded = await cache.load(SRC, 320, 180);
 
@@ -57,57 +63,138 @@ describe("ExportImageCache", () => {
     expect(mock.dispose).not.toHaveBeenCalled();
   });
 
-  it("keeps pinned entries and closes unpinned bitmaps immediately", async () => {
-    const requests: ((value: ExportImageFrame | null) => void)[] = [];
-    const mock = source(() => new Promise<ExportImageFrame | null>((resolve) => { requests.push(resolve); }));
-    const cache = new ExportImageCache({ maxEntries: 4, maxBytes: 1024 * 1024, source: mock.source });
+  it("keeps held bitmaps through prune until every hold is released", async () => {
+    const image = bitmap(320, 180);
+    const mock = source(async () => frame(image));
+    const cache = new ExportImageCache({ maxBytes: 1024 * 1024, source: mock.source });
+    const key = exportImageKey(SRC, 320, 180);
 
-    const firstPending = cache.load(SRC, 320, 180);
-    const secondPending = cache.load(SRC, 640, 360);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const resolveFirst = requests[0];
-    const resolveSecond = requests[1];
-    expect(resolveFirst).toBeDefined();
-    expect(resolveSecond).toBeDefined();
-    const images = [bitmap(320, 180), bitmap(640, 360)];
-    resolveFirst!(frame(images[0]));
-    resolveSecond!(frame(images[1]));
-    const pinned = await firstPending;
-    const unpinned = await secondPending;
-    cache.setPinned([exportImageKey(SRC, 320, 180)]);
+    expect(await cache.load(SRC, 320, 180, undefined, { hold: true })).toBe(image);
     cache.pruneUnpinned();
 
-    expect(images[0].close).not.toHaveBeenCalled();
-    expect(images[1].close).toHaveBeenCalledTimes(1);
-    expect(cache.get(SRC, 320, 180)).toBe(pinned);
-    expect(cache.get(SRC, 640, 360)).toBeNull();
-    expect(unpinned).toBe(images[1]);
+    expect(image.close).not.toHaveBeenCalled();
+    expect(cache.get(SRC, 320, 180)).toBe(image);
+
+    cache.release(key);
+    cache.pruneUnpinned();
+
+    expect(image.close).toHaveBeenCalledTimes(1);
     cache.dispose();
   });
 
-  it("rejects new keys when all slots are pinned, then reloads after replacement", async () => {
-    const images = [bitmap(320, 180), bitmap(320, 180), bitmap(320, 180)];
-    let index = 0;
-    const mock = source(async () => frame(images[index++]));
-    const cache = new ExportImageCache({ maxEntries: 2, maxBytes: 1024 * 1024, source: mock.source });
-    const keys = [exportImageKey(SRC, 320, 180), exportImageKey(SRC, 480, 270)];
-    await cache.load(SRC, 320, 180);
-    await cache.load(SRC, 480, 270);
-    cache.setPinned(keys);
+  it("holds before decode so an in-flight bitmap survives prune", async () => {
+    let release: ((value: ExportImageFrame | null) => void) | undefined;
+    const mock = source(() => new Promise<ExportImageFrame | null>((resolve) => {
+      release = resolve;
+    }));
+    const image = bitmap(320, 180);
+    const cache = new ExportImageCache({ maxBytes: 1024 * 1024, source: mock.source });
+    const key = exportImageKey(SRC, 320, 180);
 
-    expect(await cache.load(SRC, 640, 360)).toBeNull();
-    expect(mock.load).toHaveBeenCalledTimes(2);
+    const pending = cache.load(SRC, 320, 180, undefined, { hold: true });
+    cache.pruneUnpinned();
+    release?.(frame(image));
 
-    cache.setPinned([exportImageKey(SRC, 640, 360)]);
-    expect(await cache.load(SRC, 640, 360)).toBe(images[2]);
+    expect(await pending).toBe(image);
+    expect(image.close).not.toHaveBeenCalled();
+
+    cache.release(key);
+    cache.pruneUnpinned();
+    expect(image.close).toHaveBeenCalledTimes(1);
+    cache.dispose();
+  });
+
+  it("rejects a single image whose reservation exceeds the budget", async () => {
+    const mock = source(async () => frame(bitmap(320, 180)));
+    const cache = new ExportImageCache({
+      maxBytes: pixels(320, 180) - 1,
+      source: mock.source,
+    });
+
+    await expect(cache.load(SRC, 320, 180, undefined, { hold: true }))
+      .rejects.toBeInstanceOf(ExportImageCacheBudgetError);
+    expect(mock.load).not.toHaveBeenCalled();
+    cache.dispose();
+  });
+
+  it("evicts unpinned LRU entries but never active bitmaps to stay within budget", async () => {
+    const mock = source(async (request) => frame(bitmap(request.width, request.height)));
+    const keyA = exportImageKey(SRC, 320, 180);
+    const maxBytes = pixels(320, 180) + pixels(640, 360);
+    const cache = new ExportImageCache({ maxBytes, source: mock.source });
+
+    const active = await cache.load(SRC, 320, 180, undefined, { hold: true });
+    const first = await cache.load(SRC, 640, 360);
+    expect(active).not.toBeNull();
+    expect(first).not.toBeNull();
+
+    // 新增 480×270 需要驱逐未持有的 640×360；活动图片保留。
+    const third = await cache.load(SRC, 480, 270);
+    expect(third).not.toBeNull();
+    expect(first?.close).toHaveBeenCalledTimes(1);
+    expect(cache.get(SRC, 320, 180)).toBe(active);
+
+    // 再装入 640×360 会驱逐未持有的 480×270，活动图片仍保留。
+    const reloaded = await cache.load(SRC, 640, 360);
+    expect(reloaded).not.toBeNull();
+    expect(third?.close).toHaveBeenCalledTimes(1);
+    expect(cache.get(SRC, 320, 180)).toBe(active);
+
+    cache.release(keyA);
+    cache.dispose();
+  });
+
+  it("fails with a budget error when active images together exceed the budget", async () => {
+    const mock = source(async (request) => frame(bitmap(request.width, request.height)));
+    const maxBytes = 1_000_000;
+    const cache = new ExportImageCache({ maxBytes, source: mock.source });
+    const keyA = exportImageKey(SRC, 320, 180);
+    const keyB = exportImageKey(SRC, 640, 360);
+
+    const active = await cache.load(SRC, 320, 180, undefined, { hold: true });
+    await expect(cache.load(SRC, 640, 360, undefined, { hold: true }))
+      .rejects.toBeInstanceOf(ExportImageCacheBudgetError);
+    expect(cache.get(SRC, 320, 180)).toBe(active);
+
+    cache.release(keyA);
+    expect(await cache.load(SRC, 640, 360, undefined, { hold: true })).not.toBeNull();
+    cache.release(keyB);
+    cache.dispose();
+  });
+
+  it("does not evict the entry that is completing when actual bytes exceed its reservation", async () => {
+    const images = {
+      active: bitmap(100, 100),
+      evictable: bitmap(320, 180),
+      oversized: bitmap(640, 360),
+    };
+    const mock = source(async (request) => {
+      if (request.width === 100) return frame(images.active);
+      if (request.width === 320) return frame(images.evictable);
+      // 模拟解码结果大于请求尺寸（预留不足），必须按实际字节重新校验预算。
+      return frame(images.oversized);
+    });
+    // 实际位图（640×360 = 921600 字节）小于总预算，但与活动图片合计后超限。
+    const maxBytes = 950_000;
+    const cache = new ExportImageCache({ maxBytes, source: mock.source });
+
+    expect(await cache.load(SRC, 100, 100, undefined, { hold: true })).toBe(images.active);
+    expect(await cache.load(SRC, 320, 180)).toBe(images.evictable);
+
+    // 第三个请求预留 300×180 时仍可容纳；实际返回 640×360 后超出预算。
+    await expect(cache.load(SRC, 300, 180)).rejects.toBeInstanceOf(ExportImageCacheBudgetError);
+
+    expect(images.evictable.close).toHaveBeenCalledTimes(1);
+    expect(images.oversized.close).toHaveBeenCalledTimes(1);
+    expect(cache.get(SRC, 100, 100)).toBe(images.active);
     cache.dispose();
   });
 
   it("cancels the frame source request when the external signal aborts", async () => {
-    const mock = source((request: ExportImageRequest) => new Promise<ExportImageFrame | null>((resolve, reject) => {
+    const mock = source((request: ExportImageRequest) => new Promise<ExportImageFrame | null>((_resolve, reject) => {
       request.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
     }));
-    const cache = new ExportImageCache({ maxEntries: 4, maxBytes: 1024 * 1024, source: mock.source });
+    const cache = new ExportImageCache({ maxBytes: 1024 * 1024, source: mock.source });
     const controller = new AbortController();
 
     const pending = cache.load(SRC, 320, 180, controller.signal);
@@ -123,7 +210,7 @@ describe("ExportImageCache", () => {
   it("drops failed entries so the next request can retry", async () => {
     const image = bitmap(320, 180);
     const mock = source(async () => null);
-    const cache = new ExportImageCache({ maxEntries: 4, maxBytes: 1024 * 1024, source: mock.source });
+    const cache = new ExportImageCache({ maxBytes: 1024 * 1024, source: mock.source });
 
     expect(await cache.load(SRC, 320, 180)).toBeNull();
     mock.load.mockImplementationOnce(async () => frame(image));
@@ -139,12 +226,11 @@ describe("ExportImageCache", () => {
       release = resolve;
     }));
     const mock = { load, dispose: vi.fn() } satisfies ExportImageSource;
-    const cache = new ExportImageCache({ maxEntries: 4, maxBytes: 1024 * 1024, source: mock });
+    const cache = new ExportImageCache({ maxBytes: 1024 * 1024, source: mock });
     const pending = cache.load(SRC, 320, 180);
-    cache.setPinned([]);
     cache.pruneUnpinned();
     release?.(frame(image));
-    expect(release).toBeDefined();
+
     expect(await pending).toBeNull();
     expect(image.close).toHaveBeenCalledTimes(1);
 

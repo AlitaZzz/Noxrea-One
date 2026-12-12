@@ -191,6 +191,58 @@ describe("PreviewScheduler", () => {
     expect(h.present).toHaveBeenCalledTimes(1);
   });
 
+  it("时间不变但变换动画变化时，拖动去重仍发起新请求", async () => {
+    const h = schedulerHarness();
+    const withPosition = (positionX: number): PreviewTarget => {
+      const base = target(0);
+      return {
+        ...base,
+        layers: base.layers.map((layer) => ({
+          ...layer,
+          transform: { ...layer.transform, positionX },
+        })),
+      };
+    };
+    h.scheduler.beginScrub(withPosition(0));
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+
+    // 纯图片目标 frame/sourceTime 不变，仅位置动画前进：旧键会误判为同一帧。
+    h.scheduler.updateScrub(withPosition(120));
+    h.pump();
+    h.pump();
+    expect(h.acquires).toHaveLength(1);
+
+    h.acquires[0]!.resolve(frame(0));
+    await flush();
+    h.pump();
+    await flush();
+    expect(h.acquires).toHaveLength(2);
+    expect(h.acquires[1]!.sourceTime).toBe(0);
+  });
+
+  it("present 抛错按未上屏处理，关闭帧并继续服务后续请求", async () => {
+    const { pool: fakePool, acquires } = pool();
+    const present = vi.fn(() => {
+      throw new Error("webgl context lost");
+    });
+    const scheduler = new PreviewScheduler({ pool: fakePool, present });
+
+    const done = scheduler.seek(target(0));
+    const failed = frame(0);
+    acquires[0]!.resolve(failed);
+    await flush();
+    expect(await done).toBe(false);
+    // 未上屏的帧必须由调度器关闭，不能泄漏位图。
+    expect(failed.close).toHaveBeenCalledTimes(1);
+
+    const nextDone = scheduler.seek(target(1));
+    expect(acquires).toHaveLength(2);
+    acquires[1]!.resolve(frame(1 / 30));
+    await flush();
+    expect(await nextDone).toBe(false);
+  });
+
   it("无初始目标的 beginScrub 直接接受后续 update", async () => {
     const h = schedulerHarness();
     h.scheduler.beginScrub();

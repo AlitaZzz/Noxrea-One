@@ -60,6 +60,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
   saveManager: { setTransientUnsaved: vi.fn() },
   flushAndWait: vi.fn().mockResolvedValue(undefined),
+  flushCanvasSave: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),

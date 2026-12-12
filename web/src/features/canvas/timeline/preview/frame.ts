@@ -231,12 +231,14 @@ export function previewZoomAtCenter(
 /**
  * 画框 CSS 尺寸对应的 backing 尺寸。
  * `scale = min(devicePixelRatio, 2, 2560/长边, sqrt(4,000,000/(cssW×cssH)))`；
- * 取整后若像素超预算，下调较大边直到满足。非法尺寸回退 2×2。
+ * 取整后若像素超预算，下调较大边直到满足；传入 `maxEdge`（WebGL2 设备
+ * 纹理边长上限）时再按长边等比缩小。非法尺寸回退 2×2。
  */
 export function previewBackingSize(
   frameWidth: number,
   frameHeight: number,
   devicePixelRatio: number,
+  maxEdge?: number,
 ): PreviewBackingSize {
   if (!isPositiveFinite(frameWidth) || !isPositiveFinite(frameHeight)) {
     return { width: 2, height: 2 };
@@ -255,6 +257,16 @@ export function previewBackingSize(
     if (width >= height) width -= 1;
     else height -= 1;
     if (width <= 2 && height <= 2) break;
+  }
+  // WebGL2 scene/FBO 的边长不得超过设备 maxTextureSize；按长边等比缩小，
+  // 保持画框比例，避免 scene 纹理分配失败导致整帧无法上屏。
+  if (maxEdge !== undefined && isPositiveFinite(maxEdge)) {
+    const edge = Math.max(2, Math.floor(maxEdge));
+    if (width > edge || height > edge) {
+      const ratio = Math.min(edge / width, edge / height);
+      width = Math.max(2, Math.floor(width * ratio));
+      height = Math.max(2, Math.floor(height * ratio));
+    }
   }
   return { width, height };
 }

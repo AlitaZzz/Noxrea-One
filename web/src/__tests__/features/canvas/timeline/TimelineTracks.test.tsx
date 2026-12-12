@@ -16,6 +16,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { createClipVolumePreviewStore } from "@/features/canvas/timeline/editor/clip-volume-preview";
 import { FILMSTRIP_TILE_HEIGHT, type FilmstripPlan } from "@/features/canvas/timeline/editor/filmstrip";
 import {
+  type FilmstripCachedSnapshot,
   FilmstripRuntimeProvider,
   type FilmstripSubscriberSpec,
 } from "@/features/canvas/timeline/editor/filmstrip-runtime";
@@ -552,9 +553,10 @@ class FakeFilmstripRuntime {
       ticks: [0, 10],
     };
   }
-  cachedTiles(): ReadonlyMap<number, string> {
-    return new Map();
+  borrowCachedTiles(): FilmstripCachedSnapshot {
+    return { urls: new Map(), keys: [] };
   }
+  releaseCachedTiles(): void {}
   subscribe(spec: FilmstripSubscriberSpec): () => void {
     this.specs.push(spec);
     return () => {
@@ -2653,7 +2655,10 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
       ticks: [0, 10],
     };
     runtime.cachedPlan = () => nextPlan;
-    runtime.cachedTiles = () => new Map([[0, "blob:resting"], [10, "blob:next"]]);
+    runtime.borrowCachedTiles = () => ({
+      urls: new Map([[0, "blob:resting"], [10, "blob:next"]]),
+      keys: [],
+    });
     runtime.subscribe = (spec) => {
       runtime.specs.push(spec);
       spec.onPlan(nextPlan);

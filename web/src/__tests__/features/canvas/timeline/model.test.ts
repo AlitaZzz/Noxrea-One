@@ -334,6 +334,36 @@ describe("parseTimelineData", () => {
     expect(track.clips[0]).not.toHaveProperty("retime");
   });
 
+  it("降低帧率后短于 1 帧的文本片段仍可解析", () => {
+    const textTrack = {
+      id: "text-1",
+      kind: "text" as const,
+      hidden: false,
+      clips: [{
+        id: "text-clip-1",
+        start: 0,
+        duration: 1,
+        text: "标题",
+        style: createTimelineTextStyle(1080),
+        transform: createTimelineClipTransform(),
+        opacity: 1,
+        blendMode: "normal" as const,
+      }],
+    };
+    const data = makeData([], [videoTrack(), textTrack], {
+      fps: { numerator: 24, denominator: 1 },
+    });
+    const parsed = parseTimelineData(data);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.fps).toEqual({ numerator: 24, denominator: 1 });
+    const track = parsed.data.tracks.find((candidate) => candidate.id === "text-1");
+    expect(track?.kind).toBe("text");
+    if (track?.kind !== "text") throw new Error("text track missing");
+    // 解析只要求非零 tick；新建/裁剪仍由 operations 保证 ≥1 个项目帧。
+    expect(track.clips[0]?.duration).toBe(1);
+  });
+
   it("v6 文档读取时无损迁移为 v14，片段时间与布局保持", () => {
     const v7 = makeData([videoSource()], [videoTrack([videoClip({ out: 1 / 30 })])]);
     const v6 = { ...v7, schemaVersion: 6, fps: 30 } as unknown as TimelineNodeData;

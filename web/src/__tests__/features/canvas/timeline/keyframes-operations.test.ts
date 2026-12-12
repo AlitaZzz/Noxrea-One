@@ -5,6 +5,8 @@ import {
   createTimelineClipTransform,
   parseTimelineData,
   sourceMap,
+  TIMELINE_MAX_KEYFRAMES_PER_CHANNEL,
+  TIMELINE_MAX_KEYFRAMES_PER_CLIP,
   TIMELINE_TICKS_PER_SECOND,
   type TimelineAudioTrack,
   type TimelineClipAnimations,
@@ -182,6 +184,63 @@ describe("关键帧操作（规则 1/3/7）", () => {
     expect(clip.animations?.["transform.positionX"]).toBeUndefined();
     expect(clip.blendMode).toBe("screen");
     expectValid(committed);
+  });
+
+  it("写入路径强制每通道/每片段关键帧上限，同时刻更新与静态写入不受影响", () => {
+    const configured = withClip();
+    const channelKeys = Array.from(
+      { length: TIMELINE_MAX_KEYFRAMES_PER_CHANNEL },
+      (_, index) => ({ id: `c${index}`, time: at(index / 100), value: 0.5 }),
+    );
+    const full = withAnimations({ opacity: channelKeys }, configured);
+
+    // 通道已满：新增不同 tick 被拒绝。
+    expect(setClipKeyframe(full.data, full.trackId, full.clipId, "opacity", at(9), 0.4))
+      .toMatchObject({ ok: false, reason: "keyframe-limit" });
+    // 同一 tick 更新已有键仍允许。
+    const updated = expectOk(
+      setClipKeyframe(full.data, full.trackId, full.clipId, "opacity", at(1), 0.7),
+    ).data;
+    expect(keysOf(updated, full.trackId, "opacity")).toHaveLength(
+      TIMELINE_MAX_KEYFRAMES_PER_CHANNEL,
+    );
+    // 播放头自动写键走同一判定。
+    expect(setVisualClipPropertiesAt(
+      full.data,
+      [{ trackId: full.trackId, clipId: full.clipId, opacity: 0.25 }],
+      9,
+    )).toMatchObject({ ok: false, reason: "keyframe-limit" });
+    // 未动画通道的静态写入不创建关键帧，不受上限影响。
+    const staticWrite = expectOk(setVisualClipPropertiesAt(
+      full.data,
+      [{ trackId: full.trackId, clipId: full.clipId, transform: { positionX: 8 } }],
+      9,
+    )).data;
+    expect(clipOf(staticWrite, full.trackId).transform.positionX).toBe(8);
+    expectValid(staticWrite);
+    expectValid(updated);
+  });
+
+  it("片段关键帧总数达到上限后拒绝在新通道建键", () => {
+    const channels = [
+      "transform.positionX",
+      "transform.positionY",
+      "transform.scaleX",
+      "transform.scaleY",
+    ] as const;
+    const animations: TimelineClipAnimations = {};
+    channels.forEach((channel) => {
+      animations[channel] = Array.from(
+        { length: TIMELINE_MAX_KEYFRAMES_PER_CHANNEL },
+        (_, index) => ({ id: `${channel}-${index}`, time: at(index / 100), value: 1 }),
+      );
+    });
+    const full = withAnimations(animations, withClip());
+    expect(
+      Object.values(animations).reduce((total, keys) => total + (keys?.length ?? 0), 0),
+    ).toBe(TIMELINE_MAX_KEYFRAMES_PER_CLIP);
+    expect(setClipKeyframe(full.data, full.trackId, full.clipId, "opacity", at(1), 0.5))
+      .toMatchObject({ ok: false, reason: "keyframe-limit" });
   });
 
   it("拆分：两侧补切点边界关键帧，边界值连续且右段 id 全新", () => {

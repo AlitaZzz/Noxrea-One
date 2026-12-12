@@ -52,6 +52,12 @@ export interface FilmstripSubscriberSpec {
   onTile: (tick: number, url: string) => void;
 }
 
+/** 持有引用的缓存快照：`keys` 必须在快照被替换或组件卸载时交还。 */
+export interface FilmstripCachedSnapshot {
+  readonly urls: ReadonlyMap<number, string>;
+  readonly keys: readonly string[];
+}
+
 interface SourceMeta {
   width: number;
   height: number;
@@ -809,16 +815,35 @@ export class FilmstripRuntime {
     request.waiters.clear();
   }
 
-  /** 只返回快照 URL 及其键；调用方负责引用交接，命中检查与缓存查表同源 */
-  cachedTiles(plan: FilmstripPlan | null, src: string): ReadonlyMap<number, string> {
-    const tiles = new Map<number, string>();
-    if (!plan) return tiles;
+  /**
+   * 读取缓存快照并持有命中条目的引用：快照中的 URL 在 `releaseCachedTiles`
+   * 交还前不会被 LRU 驱逐。调用方每取得一份新快照都必须交还上一份，
+   * 否则引用泄漏、条目永不淘汰。
+   */
+  borrowCachedTiles(plan: FilmstripPlan | null, src: string): FilmstripCachedSnapshot {
+    const urls = new Map<number, string>();
+    const keys = new Set<string>();
+    if (!plan) return { urls, keys: [] };
     for (const tick of plan.ticks) {
       const key = filmstripCacheKey(src, tick, plan.decodeWidth, plan.decodeHeight);
-      const url = this.entries.get(key)?.url;
-      if (url) tiles.set(tick, url);
+      const entry = this.entries.get(key);
+      if (!entry) continue;
+      if (!keys.has(key)) {
+        keys.add(key);
+        entry.refs += 1;
+      }
+      urls.set(tick, entry.url);
     }
-    return tiles;
+    return { urls, keys: [...keys] };
+  }
+
+  /** 交还 `borrowCachedTiles` 持有的引用；条目已被清理时忽略。 */
+  releaseCachedTiles(keys: readonly string[]): void {
+    if (this.disposed) return;
+    for (const key of keys) {
+      const entry = this.entries.get(key);
+      if (entry) entry.refs = Math.max(0, entry.refs - 1);
+    }
   }
 
   private notifyPlan(subscriber: Subscriber, plan: FilmstripPlan): void {

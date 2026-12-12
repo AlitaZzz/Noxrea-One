@@ -239,10 +239,17 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     onCommit?.(isInvalidValue(parsed) ? null : parsed)
   }
 
+  // 步进起点优先取输入框当前草稿：用户键入后未失焦即按 ↑/↓ 或滚轮时，
+  // 必须基于可见数值步进，不能被控件属主尚未更新的旧 value 覆盖。
+  const currentStepValue = (): number | null => {
+    const candidate = draft !== null ? parseDraft(draft) : value
+    return candidate != null && Number.isFinite(candidate) ? candidate : null
+  }
+
   // type="number" 的原生 ↑/↓ 步进随 text 类型消失，改为等价实现（min/max 钳位由 stepValue 保证）
   const adjust = (direction: 1 | -1) => {
     if (disabled) return
-    const current = value != null && Number.isFinite(value) ? value : null
+    const current = currentStepValue()
     const next = stepValue(current, direction, step, min, max)
     emittedRef.current = next
     editedRef.current = true
@@ -261,7 +268,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       if (!input || document.activeElement !== input || input.readOnly) return
       if (event.deltaY === 0) return
       const direction: 1 | -1 = event.deltaY < 0 ? 1 : -1
-      const current = value != null && Number.isFinite(value) ? value : null
+      const current = currentStepValue()
       const next = stepValue(current, direction, step, min, max)
       // 边界上仍吞掉滚轮，避免外层跟着滚动，但不产生变更
       event.preventDefault()

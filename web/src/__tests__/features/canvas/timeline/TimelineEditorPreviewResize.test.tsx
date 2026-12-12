@@ -53,11 +53,13 @@ const compositorState = vi.hoisted(() => ({
 vi.mock("@/features/canvas/timeline/compositor/compositor", () => ({
   TimelineCompositor: class {
     textureCapabilities = null;
+    setOnContextRestored() {}
     resize() { compositorState.calls.push("resize"); }
     fitsTextureBudget() { return compositorState.budgetFits; }
     render(descriptor: { width: number; height: number }) {
       compositorState.calls.push("render");
       compositorState.rendered.push({ width: descriptor.width, height: descriptor.height });
+      return { ok: true };
     }
     dispose() {}
   },
@@ -91,6 +93,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
   saveManager: { setTransientUnsaved: vi.fn() },
   flushAndWait: vi.fn().mockResolvedValue(undefined),
+  flushCanvasSave: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),

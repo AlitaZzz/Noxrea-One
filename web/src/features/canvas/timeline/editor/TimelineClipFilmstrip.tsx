@@ -29,7 +29,7 @@
  */
 "use client";
 
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { FilmstripPlan, PosterStripPlan } from "./filmstrip";
 import {
@@ -95,6 +95,24 @@ interface FilmstripTilesState {
 }
 
 const EMPTY_URLS: ReadonlyMap<number, string> = new Map();
+
+interface BorrowedCachedTiles {
+  readonly urls: ReadonlyMap<number, string>;
+  readonly keys: readonly string[];
+}
+
+const EMPTY_BORROWED: BorrowedCachedTiles = { urls: EMPTY_URLS, keys: [] };
+
+function sameUrls(
+  left: ReadonlyMap<number, string>,
+  right: ReadonlyMap<number, string>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [tick, url] of left) {
+    if (right.get(tick) !== url) return false;
+  }
+  return true;
+}
 
 function planBase(src: string, clipIn: number, clipOut: number, dpr: number): string {
   return `${src}|${clipIn}|${clipOut}|${dpr}`;
@@ -266,6 +284,29 @@ function FilmstripTiles({
     });
   }, [previewOnly, runtime, visible, src, clipIn, clipOut, requestWidth, dpr, cacheOnly]);
 
+  // 缓存快照持有引用：只读预览与合并快照没有正式订阅，若直接消费
+  // `cachedTiles` 的裸 URL，LRU 可在 `<img>` 加载前关闭条目并 revoke。
+  // 快照随渲染刷新（发现其他片段新缓存的块），替换/卸载时交还上一份引用。
+  const [borrowed, setBorrowed] = useState<BorrowedCachedTiles>(EMPTY_BORROWED);
+  const borrowedRef = useRef<BorrowedCachedTiles>(EMPTY_BORROWED);
+  useLayoutEffect(() => {
+    if (!runtime) return;
+    const next = showTiles && requestPlan != null
+      ? runtime.borrowCachedTiles(requestPlan, src)
+      : EMPTY_BORROWED;
+    if (sameUrls(next.urls, borrowedRef.current.urls)) {
+      if (next.keys.length > 0) runtime.releaseCachedTiles(next.keys);
+      return;
+    }
+    runtime.releaseCachedTiles(borrowedRef.current.keys);
+    borrowedRef.current = next;
+    setBorrowed(next);
+  }, [runtime, requestPlan, showTiles, src]);
+  useEffect(() => () => {
+    runtime?.releaseCachedTiles(borrowedRef.current.keys);
+    borrowedRef.current = EMPTY_BORROWED;
+  }, [runtime]);
+
   if (!displayPlan) return null;
 
   // 已交付 URL 只在计划代次与显示代次一致时可见；纯缩放同代次时按 index 保留。
@@ -273,11 +314,11 @@ function FilmstripTiles({
     !previewOnly && state.generation != null && state.generation === displayGeneration
       ? state.urls
       : EMPTY_URLS;
-  // 解码计划（防抖宽度）与显示计划同代次时，从会话缓存同步取回已解码块；
+  // 解码计划（防抖宽度）与显示计划同代次时，使用持有引用的缓存快照；
   // 只读预览没有正式订阅，缓存就是它唯一的块来源。
   const cachedByIndex =
     showTiles && requestPlan != null && planGeneration(base, requestPlan, dpr) === displayGeneration
-      ? urlsByIndex(requestPlan, runtime?.cachedTiles(requestPlan, src) ?? EMPTY_URLS)
+      ? urlsByIndex(requestPlan, borrowed.urls)
       : null;
   let displayUrls: ReadonlyMap<number, string> = deliveredUrls;
   if (cachedByIndex && cachedByIndex.size > 0) {

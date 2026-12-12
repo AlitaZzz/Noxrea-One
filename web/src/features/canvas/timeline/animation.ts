@@ -7,6 +7,8 @@
 import {
   createTimelineId,
   normalizeTimelineRotation,
+  TIMELINE_MAX_KEYFRAMES_PER_CHANNEL,
+  TIMELINE_MAX_KEYFRAMES_PER_CLIP,
   type TimelineAnimatableChannel,
   type TimelineClipAnimations,
   type TimelineClipTransform,
@@ -184,6 +186,25 @@ export function normalizeTimelineAnimations(
     next[channel] = cloneKeyframes(keyframes);
   }
   return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/**
+ * 写入端关键帧上限校验（关键帧 Spec 规则 1.5）：每通道 ≤ 256、每片段合计 ≤ 1024。
+ * 只有新增关键帧才计数；覆盖同一 tick 的已有通道关键帧不增加数量。
+ */
+export function exceedsTimelineKeyframeLimit(
+  animations: TimelineClipAnimations | undefined,
+  channel: TimelineAnimatableChannel,
+  time: number,
+): boolean {
+  const keyframes = animations?.[channel];
+  if (keyframes?.some((keyframe) => keyframe.time === time)) return false;
+  if ((keyframes?.length ?? 0) >= TIMELINE_MAX_KEYFRAMES_PER_CHANNEL) return true;
+  let total = 0;
+  for (const channelKeyframes of Object.values(animations ?? {})) {
+    total += channelKeyframes?.length ?? 0;
+  }
+  return total >= TIMELINE_MAX_KEYFRAMES_PER_CLIP;
 }
 
 /** 在指定 tick 创建或更新关键帧；已存在时保留 id 只改值。 */

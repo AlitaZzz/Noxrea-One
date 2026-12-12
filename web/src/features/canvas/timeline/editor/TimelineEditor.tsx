@@ -44,7 +44,7 @@ import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { uploadMany } from "@/entities/asset";
-import { saveManager } from "@/features/canvas/persistence/save-manager";
+import { flushCanvasSave, saveManager } from "@/features/canvas/persistence/save-manager";
 import { pauseAllAudioNodes } from "@/features/canvas/shared/audio-playback-registry";
 import { selectOnlyNode } from "@/features/canvas/shared/canvas-edit-actions";
 import { isEditableTarget } from "@/features/canvas/shared/dom";
@@ -318,6 +318,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const engineReady = previewCanvas !== null && !previewSuspended;
   // 预览视图只属于当前编辑器挂载会话：缩放以 Fit 为 100%，平移与全屏不写文档。
   const [previewView, setPreviewView] = useState<PreviewViewState>(PREVIEW_FIT_VIEW);
+  // 画框在舞台中的当前 CSS 矩形：缩放/适配/舞台 resize 后同步到 React，
+  // 让就地文本编辑等覆盖层跟随画框，而不是停留在打开时的快照。
+  const [previewFrame, setPreviewFrame] = useState<PreviewRect>({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
   const [previewFit, setPreviewFit] = useState(true);
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
   // 手势激活状态用于禁用传输条/时间线编辑入口；高频几何更新走 ref 与覆盖层 store。
@@ -327,10 +335,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [masterMuted, setMasterMuted] = useState(false);
   // 上传成功并加入至少一个源后递增，驱动素材面板切回素材箱并回到顶部
   const [binRevealSignal, setBinRevealSignal] = useState(0);
-  // 预览就地文本编辑：会话记录片段引用与打开时的画布矩形（渲染期不得读取 ref），
-  // 草稿留在覆盖层 DOM；选区供检查器选区级样式使用。
+  // 预览就地文本编辑：会话记录片段引用与打开时的播放头时间（动画 transform
+  // 必须固定在打开帧，后续播放头变化不得移动编辑框），草稿留在覆盖层 DOM；
+  // 选区供检查器选区级样式使用。
   const [inlineTextEdit, setInlineTextEdit] = useState<
-    (TimelineClipRef & { readonly frame: PreviewRect }) | null
+    (TimelineClipRef & { readonly time: number }) | null
   >(null);
   const [textSelection, setTextSelection] = useState<TimelineTextSelection | null>(null);
 
@@ -481,9 +490,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (!track || track.kind !== "text") return null;
     const clip = track.clips.find((candidate) => candidate.id === inlineTextEdit.clipId);
     if (!clip) return null;
-    const target = findTextTarget(draft.data, inlineTextEdit, playheadState);
-    return target ? { trackId: track.id, clip, target, frame: inlineTextEdit.frame } : null;
-  }, [draft.data, inlineTextEdit, playheadState]);
+    const target = findTextTarget(draft.data, inlineTextEdit, inlineTextEdit.time);
+    return target ? { trackId: track.id, clip, target, frame: previewFrame } : null;
+  }, [draft.data, inlineTextEdit, previewFrame]);
   const exportResolutions = exportSupport?.key === exportSupportKey ? (exportSupport.supported ?? []) : [];
   const exportStatus = exportSupport?.key !== exportSupportKey
     ? "checking" as const
@@ -993,7 +1002,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
 
   const beginInlineTextEdit = useCallback((ref: TimelineClipRef) => {
     if (exportingRef.current || playingRef.current || previewGestureRef.current) return;
-    setInlineTextEdit({ trackId: ref.trackId, clipId: ref.clipId, frame: previewCanvasRectRef.current });
+    setInlineTextEdit({
+      trackId: ref.trackId,
+      clipId: ref.clipId,
+      time: playheadRef.current,
+    });
     setTextSelection(null);
   }, []);
 
@@ -1065,8 +1078,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       retainedPreviewFramesRef.current = null;
       return false;
     }
-    compositor.render(descriptor);
-    return true;
+    // 合成失败（上下文丢失、纹理分配失败）必须回报调度器，不能把未写入
+    // 画布的帧记录为已上屏并据以保留位图。
+    return compositor.render(descriptor).ok;
   }, []);
 
   const refreshTransientPreview = useCallback((allowRedraw: boolean) => {
@@ -1354,12 +1368,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   /** 双击盒尺寸手柄：整盒恢复自动；两字段都已自动时不产生历史。 */
   const resetPreviewTextBox = useCallback((target: PreviewTextTarget): void => {
     if (target.boxWidth === undefined && target.boxHeight === undefined) return;
+    // 只写盒尺寸字段：复位不得顺带重写变换/不透明度/混合模式（可能已被并发编辑修改）。
     applyEdit((current) => setVisualClipProperties(current, [{
       trackId: target.trackId,
       clipId: target.clipId,
-      transform: target.transform,
-      opacity: target.opacity,
-      blendMode: target.blendMode,
       boxWidth: null,
       boxHeight: null,
     }]));
@@ -1470,6 +1482,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           const boxHeight = update.boxHeight === null
             ? undefined
             : update.boxHeight ?? target.boxHeight;
+          const maxBitmapEdge = compositorRef.current?.textureCapabilities?.maxTextureSize;
           const raster = rasterizeTimelineTextTransient({
             text: target.text,
             style: target.style,
@@ -1478,6 +1491,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
             ...(boxHeight !== undefined ? { boxHeight } : {}),
             documentWidth: session.documentWidth,
             documentHeight: session.documentHeight,
+            ...(maxBitmapEdge ? { maxBitmapEdge } : {}),
           });
           if (raster) {
             textBox = { boxWidth, boxHeight, raster };
@@ -1783,6 +1797,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         // anchor/播放帧不保留，避免读取已关闭或归 AnchorStore 所有的位图。
         const rendered = renderPreviewFrames(frames, target);
         retainedPreviewFramesRef.current = rendered && retained ? { frames, target } : null;
+        return rendered;
       },
       onRetainedReleased() {
         // 调度器可在没有新 present 的情况下关闭保留帧（播放开始、文档替换、
@@ -1815,11 +1830,13 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       now: () => performance.now() / 1000,
       sink,
       stats,
-      // 解码上限接入 DPR/长边/像素预算；视图放大时由预算降采样，不改变几何或 zoom 读数。
+      // 解码上限接入 DPR/长边/像素预算与设备纹理边长；视图放大时由预算降采样，
+      // 不改变几何或 zoom 读数。采样尺寸与合成器 backing 使用同一上限。
       getPreviewSize: () => previewBackingSize(
         frameSizeRef.current.width,
         frameSizeRef.current.height,
         frameSizeRef.current.dpr,
+        compositorRef.current?.textureCapabilities?.maxTextureSize,
       ),
       // 采样端只消费设备边长数值；Canvas2D / Null 返回 null，不应用纹理预算。
       getTextureCapabilities: () => compositorRef.current?.textureCapabilities ?? null,
@@ -1834,6 +1851,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       retainPresentedFrames: true,
     });
     controllerRef.current = engine;
+    // WebGL 上下文恢复后后端已重建、backing 已重新应用，必须按当前 transport
+    // 状态重新取帧；否则画布保持空白直到下一次用户操作。
+    compositorRef.current.setOnContextRestored(() => {
+      controllerRef.current?.redraw();
+    });
     audioMixerRef.current = { setMasterGain: (value) => engine.setMasterGain(value) };
     audioMixerRef.current.setMasterGain(masterMutedRef.current ? 0 : masterVolumeRef.current);
     engine.setDocument(playbackEngineDocumentOf(latestDraftRef.current));
@@ -1917,6 +1939,15 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         cancelPreviewGesture();
       }
       previewCanvasRectRef.current = frame;
+      if (
+        previous.x !== frame.x
+        || previous.y !== frame.y
+        || previous.width !== frame.width
+        || previous.height !== frame.height
+      ) {
+        // 只有几何变化才同步 React；播放头 applyFrame 不改变画框，不触发重渲染。
+        setPreviewFrame(frame);
+      }
       canvas.style.left = `${frame.x}px`;
       canvas.style.top = `${frame.y}px`;
       canvas.style.width = `${frame.width}px`;
@@ -2920,6 +2951,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     }
     if (!syncToNode(snapshot.data)) return;
     if (closedRef.current) return;
+    // 派生上传授权由服务端校验「已持久化」的时间线节点；必须等刚写回的节点
+    // 通过画布保存落库，不能依赖 2s 防抖在编码结束前恰好完成。
+    await flushCanvasSave();
+    if (!mountedRef.current || closedRef.current) return;
     // 导出前结束就地编辑，未提交草稿按取消丢弃（与播放一致）。
     setInlineTextEdit(null);
     setExporting(true);
@@ -3103,7 +3138,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           const active = document.activeElement as HTMLElement | null;
           if (active?.closest('input, textarea, select, [contenteditable="true"]')) {
             event.preventDefault();
-            active.blur();
+            // capture 阶段立即 blur 会先触发字段失焦提交，字段自身的 Escape
+            // 取消逻辑（恢复草稿）就来不及运行。把回退失焦推迟到事件分发
+            // 之后：有自处理器的字段会自行 blur 并抑制提交；没有的才失焦。
+            queueMicrotask(() => {
+              if (document.activeElement === active) active.blur();
+            });
             return;
           }
           // Resizable 不消费分隔条拖拽中的 Esc（拖拽会话继续，pointerup 正常提交）；
@@ -3231,7 +3271,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                     text={inlineTextClip.clip.text}
                     style={inlineTextClip.clip.style}
                     layout={inlineTextClip.target.layout}
-                    transform={inlineTextClip.clip.transform}
+                    transform={inlineTextClip.target.transform}
                     frame={inlineTextClip.frame}
                     documentWidth={draft.data.width}
                     onCommit={(text) => {

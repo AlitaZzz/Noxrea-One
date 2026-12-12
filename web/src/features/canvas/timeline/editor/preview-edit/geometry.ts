@@ -356,8 +356,9 @@ export function cornerScaleFactor(
 }
 
 /**
- * 边手柄单轴缩放：指针在本地轴上的投影 / 起始半宽或半高。
- * 左/右手柄取投影绝对值；底边手柄取本地 y 投影。
+ * 边手柄单轴缩放：指针在本地轴上的带符号投影 / 起始半宽或半高。
+ * 左/右手柄按各自方向取号（左手柄在中心左侧为正），越过中心得到负因子，
+ * 由调用方钳到最小缩放；不得取绝对值，否则跨过中心后缩放会镜像回弹。
  */
 export function edgeScaleFactor(
   kind: "edge-left" | "edge-right" | "edge-bottom",
@@ -370,7 +371,8 @@ export function edgeScaleFactor(
   const halfWidth = (baseRect.width * startTransform.scaleX) / 2;
   const halfHeight = (baseRect.height * startTransform.scaleY) / 2;
   if (kind === "edge-bottom") return halfHeight > 1e-9 ? local.y / halfHeight : 1;
-  return halfWidth > 1e-9 ? Math.abs(local.x) / halfWidth : 1;
+  const direction = kind === "edge-left" ? -1 : 1;
+  return halfWidth > 1e-9 ? (direction * local.x) / halfWidth : 1;
 }
 
 /** 缩放钳制；中心与另一轴不变。 */

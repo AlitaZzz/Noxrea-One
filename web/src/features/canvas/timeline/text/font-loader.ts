@@ -14,9 +14,14 @@ import type { TimelineTextRangeStyle, TimelineTextStyle } from "../model";
 
 let generation = 0;
 const fallbackReported = new Set<FontRequest["fontFamily"]>();
+const loadedRequests = new Set<string>();
 
 export function timelineTextFontGeneration(): number {
   return generation;
+}
+
+function requestKeyOf(input: FontRequest): string {
+  return `${input.fontFamily}\u0000${input.fontWeight}\u0000${input.fontStyle}`;
 }
 
 function reportFallback(fontFamily: FontRequest["fontFamily"]): void {
@@ -26,6 +31,17 @@ function reportFallback(fontFamily: FontRequest["fontFamily"]): void {
   console.warn("timeline.textFontFallback", fontFamily);
 }
 
+/**
+ * 首次成功加载某个字体组合时提升 generation：此前可能已用回退字体测量并
+ * 写入布局/位图缓存，这些结果必须失效；重复请求已加载字体不再递增。
+ */
+function reportLoaded(input: FontRequest): void {
+  const key = requestKeyOf(input);
+  if (loadedRequests.has(key)) return;
+  loadedRequests.add(key);
+  generation += 1;
+}
+
 export type TimelineTextFontRequest = FontRequest;
 
 /** 等待单个字体与样本文本对应的字形就绪；失败记录一次诊断并回退。 */
@@ -33,7 +49,8 @@ export async function ensureTimelineTextFont(
   input: TimelineTextFontRequest,
 ): Promise<boolean> {
   const ok = await ensureFont(input);
-  if (!ok) reportFallback(input.fontFamily);
+  if (ok) reportLoaded(input);
+  else reportFallback(input.fontFamily);
   return ok;
 }
 
@@ -76,6 +93,7 @@ export function timelineTextFontRequestsOf(input: {
 /** 测试专用：清空时间线诊断/generation 与共享加载/资产/预览缓存。 */
 export function resetTimelineTextFontStateForTests(): void {
   fallbackReported.clear();
+  loadedRequests.clear();
   generation += 1;
   resetFontLoaderStateForTests();
   resetFontAssetStateForTests();

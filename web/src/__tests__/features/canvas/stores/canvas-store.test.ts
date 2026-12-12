@@ -545,6 +545,23 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
     for (const key of NODE_UI_STATE_KEYS) expect(s[key]).toBeNull();
     // 时间线宿主不得带着旧文档的节点 id 误报「节点已删除」
     expect(s.timelineNodeId).toBeNull();
+    expect(s.timelineSyncState).toEqual({ status: "unknown", nodeId: null });
+  });
+
+  it("时间线宿主被关闭或被其他编辑态挤出时同步状态一并失效", () => {
+    const store = useCanvasStore.getState();
+    store.setTimelineNodeId("tl");
+    store.setTimelineSyncState({ status: "synced", nodeId: "tl" });
+    store.setTimelineNodeId(null);
+    expect(useCanvasStore.getState().timelineSyncState)
+      .toEqual({ status: "unknown", nodeId: null });
+
+    store.setTimelineNodeId("tl");
+    store.setTimelineSyncState({ status: "unsynced", nodeId: "tl" });
+    store.setCroppingNodeId("crop");
+    expect(useCanvasStore.getState().timelineNodeId).toBeNull();
+    expect(useCanvasStore.getState().timelineSyncState)
+      .toEqual({ status: "unknown", nodeId: null });
   });
 
   it("restoreFromProject 同项目恢复保留编辑态，不冲掉加载在途的过期态", () => {

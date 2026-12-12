@@ -208,6 +208,29 @@ describe("NumberInput", () => {
     expect(input.value).toBe("1.05");
   });
 
+  it("steps from the visible draft before the owner commits it", () => {
+    const onChange = vi.fn();
+    render(
+      <NumberInput
+        aria-label="Amount"
+        value={1}
+        step={0.5}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "3" } });
+    expect(onChange).toHaveBeenLastCalledWith(3);
+    onChange.mockClear();
+
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(onChange).toHaveBeenLastCalledWith(3.5);
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(onChange).toHaveBeenLastCalledWith(3);
+  });
+
   // precision：键入小数位超限直接截断（与 step / 属主 clamp 精度对齐，避免失焦跳变）
   it("truncates typed decimals beyond the configured precision", () => {
     const onChange = vi.fn();

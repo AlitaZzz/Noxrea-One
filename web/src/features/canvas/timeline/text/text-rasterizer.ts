@@ -32,6 +32,11 @@ export interface TimelineTextRasterInput {
   readonly boxWidth?: number;
   /** 显式文本盒高（文档像素）；缺省 = 自动 */
   readonly boxHeight?: number;
+  /**
+   * 设备纹理边长上限（WebGL2 maxTextureSize）。位图按该上限等比缩小栅格化，
+   * 避免文本层因超过设备纹理上限而在上屏校验中被拒绝。
+   */
+  readonly maxBitmapEdge?: number;
 }
 
 const MAX_BITMAP_AREA = 4_000_000;
@@ -40,10 +45,28 @@ const CACHE_LIMIT = 48;
 
 const cache = new Map<string, TimelineTextRaster>();
 const pending = new Map<string, Promise<TimelineTextRaster | null>>();
+let cacheEpoch = 0;
 
-function rasterScaleOf(width: number, height: number): number {
-  const areaScale = Math.sqrt(MAX_BITMAP_AREA / Math.max(1, width * height));
-  const edgeScale = MAX_BITMAP_EDGE / Math.max(1, width, height);
+interface RasterLimits {
+  readonly maxArea: number;
+  readonly maxEdge: number;
+}
+
+function limitsOf(input: TimelineTextRasterInput): RasterLimits {
+  const requested = input.maxBitmapEdge;
+  const maxEdge = isPositiveFinite(requested)
+    ? Math.max(1, Math.min(MAX_BITMAP_EDGE, Math.floor(requested)))
+    : MAX_BITMAP_EDGE;
+  return { maxArea: Math.min(MAX_BITMAP_AREA, maxEdge * maxEdge), maxEdge };
+}
+
+function isPositiveFinite(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function rasterScaleOf(width: number, height: number, limits: RasterLimits): number {
+  const areaScale = Math.sqrt(limits.maxArea / Math.max(1, width * height));
+  const edgeScale = limits.maxEdge / Math.max(1, width, height);
   return Math.min(1, areaScale, edgeScale);
 }
 
@@ -56,6 +79,7 @@ function inputKeyOf(input: TimelineTextRasterInput): string {
     input.boxHeight ?? null,
     input.documentWidth,
     input.documentHeight,
+    input.maxBitmapEdge ?? null,
   ]);
 }
 
@@ -69,6 +93,7 @@ function cacheKeyOf(input: TimelineTextRasterInput, scale: number): string {
     input.boxHeight ?? null,
     input.documentWidth,
     input.documentHeight,
+    input.maxBitmapEdge ?? null,
     scale.toFixed(4),
   ]);
 }
@@ -79,18 +104,23 @@ function disposeRaster(raster: TimelineTextRaster): void {
   }
 }
 
+/**
+ * 位图缓存只在容量淘汰时放弃引用，不得关闭位图：已交付给预览调度/保留帧/
+ * 瞬态覆盖的 raster 生命周期由消费方持有，淘汰时关闭会造成异步重绘读取已
+ * 关闭的 ImageBitmap。未被引用的位图由 GC 回收；只有编辑器卸载时
+ * `disposeTimelineTextRasters` 才显式关闭全部位图。
+ */
 function store(key: string, raster: TimelineTextRaster): void {
   cache.set(key, raster);
   if (cache.size <= CACHE_LIMIT) return;
   const oldest = cache.keys().next().value;
   if (oldest === undefined) return;
-  const evicted = cache.get(oldest);
   cache.delete(oldest);
-  if (evicted) disposeRaster(evicted);
 }
 
 /** 清除全部缓存；轨道删除/编辑器卸载时调用。 */
 export function disposeTimelineTextRasters(): void {
+  cacheEpoch += 1;
   for (const raster of cache.values()) disposeRaster(raster);
   cache.clear();
   pending.clear();
@@ -120,7 +150,7 @@ export function rasterizeTimelineTextTransient(
   input: TimelineTextRasterInput,
 ): TimelineTextRaster | null {
   const layout = cachedTimelineTextLayout(input);
-  const scale = rasterScaleOf(layout.bitmap.width, layout.bitmap.height);
+  const scale = rasterScaleOf(layout.bitmap.width, layout.bitmap.height, limitsOf(input));
   const key = cacheKeyOf(input, scale);
   const cached = cache.get(key);
   if (cached) {
@@ -152,11 +182,12 @@ export async function rasterizeTimelineText(
   const inFlight = pending.get(pendingKey);
   if (inFlight) return inFlight;
 
+  const epoch = cacheEpoch;
   const task = (async (): Promise<TimelineTextRaster | null> => {
     // 先等字体就绪再排版：回退字体测量出的行盒不能被缓存成正式结果。
     await ensureTimelineTextFonts(timelineTextFontRequestsOf(input));
     const layout = cachedTimelineTextLayout(input);
-    const scale = rasterScaleOf(layout.bitmap.width, layout.bitmap.height);
+    const scale = rasterScaleOf(layout.bitmap.width, layout.bitmap.height, limitsOf(input));
     const key = cacheKeyOf(input, scale);
     const cached = cache.get(key);
     if (cached) {
@@ -185,7 +216,8 @@ export async function rasterizeTimelineText(
       },
       layout,
     };
-    store(key, raster);
+    // 编辑器在异步栅格化期间卸载：结果不得重新填充已清空的缓存。
+    if (epoch === cacheEpoch) store(key, raster);
     return raster;
   })()
     .catch(() => {

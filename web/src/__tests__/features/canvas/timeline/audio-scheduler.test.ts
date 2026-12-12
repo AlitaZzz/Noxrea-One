@@ -509,6 +509,36 @@ describe("TimelineAudioScheduler", () => {
     scheduler.dispose();
   });
 
+  it("保持音高时把跨出源窗口的末块裁到源结束时间", async () => {
+    // 解码块按 0.4s 对齐：片段源窗口 0–2.2s，最后一个块 2.0–2.4s 必须裁剪。
+    mediaBunnyBuffersTo(3.2);
+    const { context } = audioContext();
+    const scheduler = new TimelineAudioScheduler({ getContext: () => context });
+    await scheduler.prepare([{
+      ...clip(),
+      timelineEnd: 1.1,
+      sourceStart: 0,
+      rate: 2,
+      preservePitch: true,
+    }]);
+    await scheduler.start(0, 1);
+    await flush();
+    for (let step = 1; step <= 12; step += 1) {
+      (context as unknown as { currentTime: number }).currentTime = step * 0.05;
+      await new Promise((resolve) => setTimeout(resolve, 110));
+    }
+
+    expect(pitchWorklet.nodes).toHaveLength(1);
+    const node = pitchWorklet.nodes[0] as FakePitchNode;
+    const fedFrames = node.addedFrames.reduce((sum, frames) => sum + frames, 0);
+    // 起播延后 0.02s 使源窗口从 0.04s 开始，源结束 2.2s：应喂入约 2.16s。
+    const expected = (2.2 - 0.04) * 44_100;
+    expect(fedFrames).toBeGreaterThan(expected * 0.97);
+    // 未裁剪会多喂 2.2–2.4s（约 8.8k 帧），上界必须排除。
+    expect(fedFrames).toBeLessThan(expected * 1.03);
+    scheduler.dispose();
+  });
+
   it("预加载创建并释放一个 Worklet 节点，不阻塞后续播放", async () => {
     const { context, sources } = audioContext();
     const scheduler = new TimelineAudioScheduler({ getContext: () => context });

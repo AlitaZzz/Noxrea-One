@@ -30,6 +30,7 @@ import {
   VOLUME_DB_STEP,
   VOLUME_LINE_HIT_AREA_PX,
 } from "../audio/volume";
+import { useTimelineSessionReporter } from "./TimelineSessionContext";
 
 /** dB 标签相对指针的右上偏移：避免鼠标图标遮住标签/音量线交点 */
 const LABEL_POINTER_OFFSET_X_PX = 10;
@@ -69,6 +70,7 @@ export function TimelineClipVolumeLine({
   onCancel,
 }: TimelineClipVolumeLineProps) {
   const { t } = useTranslation();
+  const reportSession = useTimelineSessionReporter();
   const areaRef = useRef<HTMLDivElement>(null);
   const hitRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLSpanElement>(null);
@@ -76,6 +78,8 @@ export function TimelineClipVolumeLine({
   const dragRef = useRef<{
     pointerId: number;
     db: number;
+    /** 是否发生过指针移动；单击不得把命中区内任意 Y 当作新的音量。 */
+    moved: boolean;
     /** 波形区左边界：拖动期间随窗口指针换算标签横坐标 */
     left: number;
     /** 波形区宽度：用于把标签夹在片段内 */
@@ -89,7 +93,8 @@ export function TimelineClipVolumeLine({
     detachRef.current?.();
     detachRef.current = null;
     dragRef.current = null;
-  }, []);
+    reportSession(false);
+  }, [reportSession]);
 
   const db = dragDb ?? volume;
   const lineTop = clipDbToLineTop(db, areaHeight);
@@ -110,11 +115,12 @@ export function TimelineClipVolumeLine({
     detachRef.current = null;
     dragRef.current = null;
     setDragDb(null);
+    reportSession(false);
     // 不重置 labelX：标签在最后一次指针位置原地淡出；重置会跳回中间闪一下。
     if (!drag) return;
     if (cancelled) onCancel(trackId, clipId);
     else onCommit(trackId, clipId, drag.db);
-  }, [clipId, onCancel, onCommit, trackId]);
+  }, [clipId, onCancel, onCommit, reportSession, trackId]);
 
   const handlePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (disabled || !isPrimaryLeftPointerDown(event.nativeEvent)) return;
@@ -127,8 +133,10 @@ export function TimelineClipVolumeLine({
     const rect = area.getBoundingClientRect();
     const pointerId = event.pointerId;
     const dbAt = (clientY: number) => lineYToClipDb(clientY - rect.top, areaHeight);
-    // 按下只进入会话；首次移动才改变音量，单击不会产生历史
-    dragRef.current = { pointerId, db: volume, left: rect.left, width: rect.width };
+    // 按下只进入会话；首次移动才改变音量，单击不会产生历史。
+    // 会话期间父编辑器必须把 Escape 让给 window 会话取消，而不是清空选区。
+    dragRef.current = { pointerId, db: volume, moved: false, left: rect.left, width: rect.width };
+    reportSession(true);
     setDragDb(volume);
     // 标签放在指针右上方（鼠标图标不遮挡）；右边缘放不下时翻到指针左侧，
     // 再夹在片段内。与 dB 是否变化无关，纯横向移动也要更新。
@@ -145,20 +153,24 @@ export function TimelineClipVolumeLine({
     updateLabelX(event.clientX);
     detachRef.current = startWindowPointerSession({
       onMove: (pointerEvent) => {
-        if (pointerEvent.pointerId !== pointerId || !dragRef.current) return;
+        const drag = dragRef.current;
+        if (pointerEvent.pointerId !== pointerId || !drag) return;
+        drag.moved = true;
         updateLabelX(pointerEvent.clientX);
         const next = dbAt(pointerEvent.clientY);
-        if (next === dragRef.current.db) return;
-        dragRef.current.db = next;
+        if (next === drag.db) return;
+        drag.db = next;
         setDragDb(next);
         onPreview(trackId, clipId, next);
       },
       onUp: (pointerEvent) => {
         if (pointerEvent.pointerId !== pointerId) return;
-        if (dragRef.current) {
+        const drag = dragRef.current;
+        // 单击只是选中片段（命中区有 14px 高度），不得按按下点 Y 改写音量。
+        if (drag?.moved) {
           const next = dbAt(pointerEvent.clientY);
-          if (next !== dragRef.current.db) {
-            dragRef.current.db = next;
+          if (next !== drag.db) {
+            drag.db = next;
             setDragDb(next);
             onPreview(trackId, clipId, next);
           }
@@ -169,7 +181,7 @@ export function TimelineClipVolumeLine({
       onBlur: () => finish(true),
       onEscape: () => finish(true),
     });
-  }, [areaHeight, clipId, disabled, finish, onPreview, onSelect, trackId, volume]);
+  }, [areaHeight, clipId, disabled, finish, onPreview, onSelect, reportSession, trackId, volume]);
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;

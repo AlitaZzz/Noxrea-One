@@ -223,8 +223,8 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     const spec = output({ cacheOnly: true }).spec;
     const plan = runtime.cachedPlan(spec);
     expect(plan).not.toBeNull();
-    const snapshot = runtime.cachedTiles(plan, SRC);
-    expect([...snapshot.entries()]).toEqual([...first.tiles.entries()]);
+    const snapshot = runtime.borrowCachedTiles(plan, SRC);
+    expect([...snapshot.urls.entries()]).toEqual([...first.tiles.entries()]);
 
     await flush();
     expect(harness.sinkCalls.length).toBeGreaterThanOrEqual(1);
@@ -237,7 +237,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     const runtime = new FilmstripRuntime();
     const spec = output({ cacheOnly: true }).spec;
     expect(runtime.cachedPlan(spec)).toBeNull();
-    expect([...runtime.cachedTiles(null, SRC)]).toEqual([]);
+    expect(runtime.borrowCachedTiles(null, SRC).urls.size).toBe(0);
 
     const first = output();
     const offFirst = runtime.subscribe(first.spec);
@@ -249,7 +249,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     const plan = runtime.cachedPlan(partial);
     expect(plan).not.toBeNull();
     // 片段起点锚定后，入点不同的窗口不共享采样 tick
-    expect([...runtime.cachedTiles(plan, SRC).keys()]).toEqual([]);
+    expect([...runtime.borrowCachedTiles(plan, SRC).urls.keys()]).toEqual([]);
     runtime.dispose();
   });
 
@@ -688,6 +688,41 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     expect(third.tiles.has(27555)).toBe(true);
     expect(second.tiles.size).toBe(10);
     offSecond();
+    offThird();
+    runtime.dispose();
+  });
+
+  it("借出的缓存快照在交还前阻止 LRU 驱逐，交还后允许继续插入", async () => {
+    const runtime = new FilmstripRuntime();
+    const first = output({ clipWidth: 1200, clipOut: 5 });
+    const offFirst = runtime.subscribe(first.spec);
+    await vi.waitFor(() => expect(first.tiles.size).toBe(10));
+    offFirst();
+    await flush();
+
+    const cached = output({ clipWidth: 1200, clipOut: 5, cacheOnly: true }).spec;
+    const plan = runtime.cachedPlan(cached);
+    expect(plan).not.toBeNull();
+    const snapshot = runtime.borrowCachedTiles(plan, SRC);
+    expect(snapshot.keys).toHaveLength(10);
+    expect(snapshot.urls.size).toBe(10);
+
+    // 预算已满且全部条目被借出：新源无法插入，也不得撤销借出条目的 URL。
+    const second = output({ src: SRC_B, clipWidth: 1200, clipOut: 5 });
+    const offSecond = runtime.subscribe(second.spec);
+    await vi.waitFor(() => expect(harness.created).toBeGreaterThanOrEqual(11));
+    await flush();
+    expect(second.tiles.size).toBe(0);
+    // 失败插入会撤销它自己新建的 URL，但借出的快照 URL 不得被撤销。
+    const borrowedUrls = [...snapshot.urls.values()];
+    for (const url of borrowedUrls) expect(harness.revoked).not.toContain(url);
+    offSecond();
+
+    runtime.releaseCachedTiles(snapshot.keys);
+    const third = output({ src: SRC_B, clipWidth: 1200, clipOut: 5 });
+    const offThird = runtime.subscribe(third.spec);
+    await vi.waitFor(() => expect(third.tiles.size).toBeGreaterThan(0));
+    expect(harness.revoked.length).toBeGreaterThan(0);
     offThird();
     runtime.dispose();
   });

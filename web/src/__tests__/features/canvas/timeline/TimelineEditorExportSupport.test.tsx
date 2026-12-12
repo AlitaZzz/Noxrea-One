@@ -36,6 +36,7 @@ const { flushAndWait } = vi.hoisted(() => ({ flushAndWait: vi.fn().mockResolvedV
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
   saveManager: { setTransientUnsaved },
   flushAndWait,
+  flushCanvasSave: flushAndWait,
 }));
 vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),
@@ -183,6 +184,34 @@ describe("TimelineEditor 导出能力探测三态（10.25，实现先行待用�
     await waitFor(() => expect(button).not.toBeDisabled());
     expect(screen.queryByText("timeline.export.probeFailed")).toBeNull();
     expect(screen.queryByText("timeline.export.unsupported")).toBeNull();
+  });
+});
+
+describe("导出前持久化", () => {
+  it("先冲刷画布保存，再准备导出计划", async () => {
+    checkTimelineExportSupport.mockResolvedValue(["1080p"]);
+    const order: string[] = [];
+    flushAndWait.mockClear();
+    flushAndWait.mockImplementation(async () => {
+      order.push("flush");
+    });
+    prepareTimelineExport.mockImplementation(async () => {
+      order.push("prepare");
+      return {
+        data: timelineData(),
+        width: 1080,
+        height: 1920,
+        duration: 2,
+      };
+    });
+    renderTimelineExport.mockResolvedValue({ key: "export-key", size: 1 });
+    mountEditor();
+
+    const trigger = await exportButton();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByText("common.confirm"));
+    await waitFor(() => expect(renderTimelineExport).toHaveBeenCalledTimes(1));
+    expect(order).toEqual(["flush", "prepare"]);
   });
 });
 

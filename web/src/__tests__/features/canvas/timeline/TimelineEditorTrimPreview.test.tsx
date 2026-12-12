@@ -110,6 +110,7 @@ const { setTransientUnsaved, flushAndWait } = vi.hoisted(() => ({
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
   saveManager: { setTransientUnsaved },
   flushAndWait,
+  flushCanvasSave: flushAndWait,
 }));
 const { checkTimelineExportSupport } = vi.hoisted(() => ({ checkTimelineExportSupport: vi.fn() }));
 vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({

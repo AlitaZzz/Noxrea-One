@@ -175,20 +175,23 @@ export function trimHandleLefts(
 }
 
 /**
- * 指针横坐标 → 内容层时间，只应用 0 下界与帧量化。
+ * 指针横坐标 → 内容层时间，只应用 0 下界与时间域量化。
  * 素材箱拖入覆盖轨/音频轨/新建轨的绝对起点目标可越过已提交跨度，
  * 上界由拖动期间有效跨度承担（model-revision 1.9）；主轨插入仍由调用方钳制到已提交跨度。
+ * `domain` 跟随目标片段类型：音频为整数 tick，视频/图片/文本为项目帧。
  */
 export function unclampedSecondsFromClientX(
   clientX: number,
   contentLeft: number | null,
   pxPerSecond: number,
   fps: TimelineFrameRate,
+  domain: TimelineTimeDomain = "frame",
 ): number | null {
   if (contentLeft === null || pxPerSecond <= 0 || !Number.isFinite(clientX)) return null;
-  return quantizeFrame(
+  return quantizeDomainSeconds(
     Math.max(0, (clientX - contentLeft - TIMELINE_GUTTER_PX) / pxPerSecond),
     fps,
+    domain,
   );
 }
 

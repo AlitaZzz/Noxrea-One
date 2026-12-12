@@ -439,16 +439,29 @@ export function isNodeInUiState(ui: NodeUiStateSnapshot, nodeId: string): boolea
   return NODE_UI_STATE_KEYS.some((k) => ui[k] === nodeId);
 }
 
-/** 互斥写入口：id 非空时清空其余编辑态；id 为空时仅清自身（避免误关别处刚打开的面板） */
+/**
+ * 互斥写入口：id 非空时清空其余编辑态；id 为空时仅清自身（避免误关别处刚打开的面板）。
+ * `timelineSyncState` 与 `timelineNodeId` 同生共死：宿主被清空或被其他编辑态挤出时，
+ * 同步状态必须一并复位，否则残留的旧 nodeId 会让生成守卫永久阻断。
+ */
 function applyNodeUiState(key: NodeUiStateKey, id: string | null): Partial<CanvasState> {
-  if (id === null) return { [key]: null } as Partial<CanvasState>;
+  if (id === null) {
+    if (key === "timelineNodeId") {
+      return {
+        timelineNodeId: null,
+        timelineSyncState: { status: "unknown", nodeId: null },
+      };
+    }
+    return { [key]: null } as Partial<CanvasState>;
+  }
   const patch: Partial<CanvasState> = {};
   for (const k of NODE_UI_STATE_KEYS) {
     (patch as Record<string, unknown>)[k] = k === key ? id : null;
   }
-  if (key === "timelineNodeId") {
-    patch.timelineSyncState = { status: "unknown", nodeId: id };
-  }
+  patch.timelineSyncState = {
+    status: "unknown",
+    nodeId: key === "timelineNodeId" ? id : null,
+  };
   return patch;
 }
 
@@ -458,6 +471,7 @@ function clearedNodeUiState(): Partial<CanvasState> {
   for (const k of NODE_UI_STATE_KEYS) {
     (patch as Record<string, unknown>)[k] = null;
   }
+  patch.timelineSyncState = { status: "unknown", nodeId: null };
   return patch;
 }
 

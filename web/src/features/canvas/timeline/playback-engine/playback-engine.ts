@@ -147,6 +147,10 @@ export class PlaybackEngine {
   private scrubToken = 0;
   private raf: number | null = null;
   private playing = false;
+  /** 用户播放意图（含尚未完成音频 resume 的启动）；pause/stop/seek 会撤销。 */
+  private playRequested = false;
+  /** 每次 transport 变更递增；异步 play 启动完成后据此判断是否已被取代。 */
+  private playToken = 0;
   private visualBusy = false;
   private visualTarget: number | null = null;
   private lastRequestedFrame = -1;
@@ -173,15 +177,13 @@ export class PlaybackEngine {
     this.cancelSchedule = options.cancelSchedule ?? ((handle) => cancelAnimationFrame(handle));
     this.scheduler = new PreviewScheduler({
       pool: options.pool,
-      present: (frames, target, retained) => {
-        this.sink.present(
-          frames.map((frame) => (
-            frame ? { bitmap: frame.bitmap, sourceTime: frame.sourceTime } : null
-          )),
-          target,
-          retained,
-        );
-      },
+      present: (frames, target, retained) => this.sink.present(
+        frames.map((frame) => (
+          frame ? { bitmap: frame.bitmap, sourceTime: frame.sourceTime } : null
+        )),
+        target,
+        retained,
+      ),
       resolveAnchor: (layer) => {
         const anchor = this.anchorStore.nearest(layer.source.id, layer.sourceTime);
         return anchor ? { time: anchor.time, bitmap: anchor.bitmap } : null;
@@ -342,14 +344,27 @@ export class PlaybackEngine {
   }
 
   async play(): Promise<void> {
-    if (this.disposed || this.playing || !this.document) return;
+    if (this.disposed || this.playing || this.playRequested || !this.document) return;
     if (this.latest >= this.getDuration() - this.frameDuration() / 2) this.latest = 0;
+    this.playRequested = true;
     this.stats.increment("engine.play");
     this.cancelPreRoll();
     this.cancelAnchorSampling();
+    const token = ++this.playToken;
     const session = ++this.sessionId;
-    await this.clock.start(this.latest, session);
-    if (this.disposed || !this.document) return;
+    const started = await this.clock.start(this.latest, session);
+    // clock.start 等待音频 resume 期间用户可能 pause/stop/seek；旧启动不得
+    // 越过这些指令把引擎重新置为播放态。
+    if (
+      !started
+      || this.disposed
+      || !this.document
+      || token !== this.playToken
+      || session !== this.sessionId
+    ) {
+      if (token === this.playToken) this.playRequested = false;
+      return;
+    }
     this.playing = true;
     this.resetVisualPump();
     this.scheduler.setPlaying(true);
@@ -372,6 +387,7 @@ export class PlaybackEngine {
   }
 
   pause(): void {
+    this.cancelPendingPlay();
     if (!this.playing) return;
     this.stats.increment("engine.pause");
     this.cancelPreRoll();
@@ -385,6 +401,7 @@ export class PlaybackEngine {
   }
 
   stop(): void {
+    this.cancelPendingPlay();
     this.stats.increment("engine.stop");
     this.cancelPreRoll();
     this.scrubbing = false;
@@ -399,24 +416,38 @@ export class PlaybackEngine {
     if (this.disposed) return;
     this.stats.increment("engine.seek");
     this.cancelPreRoll();
+    // seek 取代尚未提交的 play；若用户此前已请求播放，则在定位完成后按新
+    // 位置重新启动，而不是让旧启动在稍后把播放头拉回旧时间。
+    const resumePlayback = this.playRequested || this.playing;
+    this.cancelPendingPlay();
+    const resumeToken = this.playToken;
     const target = this.sanitizeTime(time);
     this.latest = target;
     this.sessionId += 1;
-    this.audio.seek(target, this.sessionId);
+    const session = this.sessionId;
+    this.audio.seek(target, session);
     this.sink.setPlayhead(target);
     this.resetVisualPump();
     this.scrubToken += 1;
     if (this.playing) {
-      await this.clock.start(target, this.sessionId);
-      if (this.disposed) return;
+      const started = await this.clock.start(target, session);
+      if (this.disposed || !started || session !== this.sessionId) return;
       this.scheduler.setPlaying(true);
-      void this.audio.start(target, this.sessionId);
+      void this.audio.start(target, session);
     }
     await this.renderExact(target);
     this.lastRequestedFrame = this.frameIndexOf(target);
     this.updatePinnedSources();
     this.scheduleAnchorSampling();
     this.schedulePreRoll();
+    if (
+      resumePlayback
+      && !this.playing
+      && this.playToken === resumeToken
+      && !this.disposed
+    ) {
+      void this.play();
+    }
   }
 
   /**
@@ -610,7 +641,15 @@ export class PlaybackEngine {
     logMediaStats(snapshot, "dispose");
   }
 
+  /** 撤销尚未提交的 play（音频 resume 等待中）；不改变已提交的播放状态。 */
+  private cancelPendingPlay(): void {
+    this.playToken += 1;
+    this.playRequested = false;
+    this.clock.cancelStart();
+  }
+
   private stopPlayback(): void {
+    this.cancelPendingPlay();
     this.playing = false;
     this.visualTarget = null;
     this.clearRaf();
@@ -620,6 +659,7 @@ export class PlaybackEngine {
   }
 
   private haltPlayback(): number {
+    this.cancelPendingPlay();
     const time = this.playing ? this.clock.pause() : this.latest;
     this.playing = false;
     this.latest = time;
@@ -668,6 +708,7 @@ export class PlaybackEngine {
     const time = this.clock.now();
     if (time >= duration) {
       this.playing = false;
+      this.playRequested = false;
       this.visualTarget = null;
       this.clearRaf();
       this.scheduler.setPlaying(false);
@@ -762,6 +803,7 @@ export class PlaybackEngine {
         sampleHeight: sample?.height,
       });
     }
+    const maxBitmapEdge = this.getTextureCapabilities?.()?.maxTextureSize;
     const textLayers = (await Promise.all(textRefs.map(async (ref): Promise<PreviewTextLayerTarget | null> => {
       const raster = await rasterizeTimelineText({
         text: ref.text,
@@ -771,6 +813,7 @@ export class PlaybackEngine {
         ...(ref.boxHeight !== undefined ? { boxHeight: ref.boxHeight } : {}),
         documentWidth: ref.documentWidth,
         documentHeight: ref.documentHeight,
+        ...(maxBitmapEdge ? { maxBitmapEdge } : {}),
       });
       if (!raster) return null;
       return {

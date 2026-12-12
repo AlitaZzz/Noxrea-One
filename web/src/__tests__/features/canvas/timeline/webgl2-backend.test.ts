@@ -92,6 +92,8 @@ function createCanvas(gl: ReturnType<typeof createGl>): HTMLCanvasElement {
     height: 509,
     style: {},
     getContext: vi.fn((type: string) => (type === "webgl2" ? gl : null)),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
   } as unknown as HTMLCanvasElement;
 }
 
@@ -375,7 +377,7 @@ describe("TimelineCompositor 上屏纹理预算校验（预览纹理预算 §1.6
     })).toBe(false);
   });
 
-  it("设备边长上限只作用于按预算采样的视觉层，文本沿用现有栅格化上限", () => {
+  it("设备边长上限同时作用于视觉层与文本层", () => {
     const gl = createGl();
     const compositor = new TimelineCompositor(createCanvas(gl));
     const base = descriptor(1);
@@ -383,9 +385,10 @@ describe("TimelineCompositor 上屏纹理预算校验（预览纹理预算 §1.6
     const oversizedEdge = { ...layer, bitmap: { width: 4097, height: 1 } as ImageBitmap };
 
     expect(compositor.fitsTextureBudget({ ...base, layers: [oversizedEdge] })).toBe(false);
+    // 文本层同样上传为纹理，超过设备边长上限必须拒绝，避免分配失败。
     expect(compositor.fitsTextureBudget({
       ...base,
       layers: [{ ...oversizedEdge, kind: "text" }],
-    })).toBe(true);
+    })).toBe(false);
   });
 });

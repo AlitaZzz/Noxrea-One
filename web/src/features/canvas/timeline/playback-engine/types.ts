@@ -107,12 +107,14 @@ export interface PlaybackEngineSink {
    * 每个可见视频轨一帧，索引与 target.layers 对齐；null 表示该层解码失败。
    * 空数组表示该时间点没有可见画面（清黑底）。
    * `retained` 为 true 时帧位图保留到下一次 present，可用于瞬态重绘。
+   * 返回 false 表示消费方未接受该帧（隐藏/预算拒绝/合成失败），调度器
+   * 不保留也不记录为已上屏；返回 void 视为已接受。
    */
   present(
     frames: readonly (PresentedFrame | null)[],
     target: PreviewTarget,
     retained: boolean,
-  ): void;
+  ): boolean | void;
   /**
    * `present` 交付的保留帧已关闭，调用方必须丢弃对帧位图的引用。
    * 播放开始、文档替换、anchor 补位提前返回等路径不会再有 present。

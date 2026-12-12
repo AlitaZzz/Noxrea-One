@@ -40,6 +40,7 @@ import {
 } from "@/features/canvas/timeline/model";
 
 import { formatTimelineTime } from "./geometry";
+import { useTimelineSessionReporter } from "./TimelineSessionContext";
 
 /** 拖动阈值：小于该位移视为单击（seek），超过才进入关键帧移动。 */
 const KEYFRAME_DRAG_THRESHOLD_PX = 3;
@@ -79,6 +80,7 @@ export function TimelineClipKeyframes({
   onRemoveAt,
 }: TimelineClipKeyframesProps) {
   const { t } = useTranslation();
+  const reportSession = useTimelineSessionReporter();
   const stripRef = useRef<HTMLDivElement>(null);
   const detachRef = useRef<(() => void) | null>(null);
   const dragRef = useRef<MarkerDrag | null>(null);
@@ -97,7 +99,8 @@ export function TimelineClipKeyframes({
     detachRef.current?.();
     detachRef.current = null;
     dragRef.current = null;
-  }, []);
+    reportSession(false);
+  }, [reportSession]);
 
   const finishDrag = useCallback((commit: boolean) => {
     detachRef.current?.();
@@ -106,6 +109,7 @@ export function TimelineClipKeyframes({
     dragRef.current = null;
     setDragTick(null);
     setDragFromTick(null);
+    reportSession(false);
     if (!drag) return;
     if (!commit) return;
     if (drag.moved) {
@@ -116,7 +120,7 @@ export function TimelineClipKeyframes({
     // 未达到拖动阈值：按单击处理，定位并选中片段。
     onSelect();
     onSeek(drag.fromTick);
-  }, [onMove, onSeek, onSelect]);
+  }, [onMove, onSeek, onSelect, reportSession]);
 
   const handlePointerDown = useCallback((
     event: ReactPointerEvent<HTMLButtonElement>,
@@ -138,6 +142,8 @@ export function TimelineClipKeyframes({
       tick,
       moved: false,
     };
+    // 标记拖动/单击同样占用会话：Escape 先取消标记会话，不清空片段选区。
+    reportSession(true);
     setDragFromTick(tick);
     detachRef.current = startWindowPointerSession({
       onMove: (pointerEvent) => {
@@ -166,7 +172,7 @@ export function TimelineClipKeyframes({
       onBlur: () => finishDrag(false),
       onEscape: () => finishDrag(false),
     });
-  }, [disabled, durationTicks, finishDrag, pxPerSecond]);
+  }, [disabled, durationTicks, finishDrag, pxPerSecond, reportSession]);
 
   const handleKeyDown = useCallback((
     event: ReactKeyboardEvent<HTMLButtonElement>,

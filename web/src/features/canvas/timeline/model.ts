@@ -2106,7 +2106,9 @@ function parseTimelineDocument(
   const tracks: TimelineTrack[] = [];
   let primaryCount = 0;
   let clipCount = 0;
-  const minTextDurationTicks = timelineTicksPerFrame(fps);
+  // 解析只要求非零 tick：降低帧率后，原本 1 帧的文本片段可能短于新帧长，
+  // 文档仍必须可读。新建/裁剪路径由 operations 的 minClipTicks 保证 ≥1 帧。
+  const minTextDurationTicks = 1;
   for (const rawTrack of input.tracks) {
     const track = parseTrack(rawTrack, ctx, rules, minTextDurationTicks);
     if (!track) return { ok: false, reason: "tracks" };

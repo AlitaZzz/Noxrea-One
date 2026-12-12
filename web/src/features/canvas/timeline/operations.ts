@@ -7,6 +7,7 @@
  */
 import {
   cloneTimelineAnimations,
+  exceedsTimelineKeyframeLimit,
   hasTimelineAnimationAt,
   moveTimelineKeyframesAtTime,
   removeTimelineKeyframeAt,
@@ -97,6 +98,7 @@ export type TimelineEditError =
   | "track-missing"
   | "track-kind"
   | "clip-limit"
+  | "keyframe-limit"
   | "invalid-time"
   | "invalid-fps"
   | "invalid-rate"
@@ -1028,6 +1030,9 @@ export function setClipKeyframe(
     (keyframe) => keyframe.time === time,
   );
   if (existing && existing.value === clampedValue) return { ok: true, data };
+  if (exceedsTimelineKeyframeLimit(context.clip.animations, channel, time)) {
+    return fail("keyframe-limit");
+  }
   const animations = setTimelineKeyframeAt(
     context.clip.animations,
     channel,
@@ -1235,9 +1240,10 @@ export function setClipRetime(
 export interface TimelineVisualClipUpdate {
   trackId: string;
   clipId: string;
-  transform: TimelineClipTransform;
-  opacity: number;
-  blendMode: TimelineBlendMode;
+  /** undefined 保留片段当前值，只写本次真正修改的字段。 */
+  transform?: TimelineClipTransform;
+  opacity?: number;
+  blendMode?: TimelineBlendMode;
   /** 文本片段盒宽：number 写显式值，null 恢复自动，undefined 不修改。 */
   boxWidth?: number | null;
   /** 文本片段盒高：number 写显式值，null 恢复自动，undefined 不修改。 */
@@ -1294,9 +1300,11 @@ export function setVisualClipProperties(
           if (!update) return clip;
           return {
             ...clip,
-            transform: clampTimelineClipTransform(update.transform),
-            opacity: clamp(update.opacity, 0, 1),
-            blendMode: update.blendMode,
+            transform: update.transform === undefined
+              ? clip.transform
+              : clampTimelineClipTransform(update.transform),
+            opacity: update.opacity === undefined ? clip.opacity : clamp(update.opacity, 0, 1),
+            blendMode: update.blendMode ?? clip.blendMode,
           };
         };
         const updateTextClip = (clip: TimelineTextClip): TimelineTextClip => {
@@ -1304,9 +1312,11 @@ export function setVisualClipProperties(
           if (!update) return clip;
           const next: TimelineTextClip = {
             ...clip,
-            transform: clampTimelineClipTransform(update.transform),
-            opacity: clamp(update.opacity, 0, 1),
-            blendMode: update.blendMode,
+            transform: update.transform === undefined
+              ? clip.transform
+              : clampTimelineClipTransform(update.transform),
+            opacity: update.opacity === undefined ? clip.opacity : clamp(update.opacity, 0, 1),
+            blendMode: update.blendMode ?? clip.blendMode,
           };
           if (update.boxWidth === null) {
             delete next.boxWidth;
@@ -1469,6 +1479,9 @@ export function setVisualClipPropertiesAt(
         if (animations?.[channel]) {
           const clamped = clampAnimationChannelValue(channel, value);
           if (clamped === null) return fail("invalid-time");
+          if (exceedsTimelineKeyframeLimit(animations, channel, localTick)) {
+            return fail("keyframe-limit");
+          }
           animations = setTimelineKeyframeAt(animations, channel, localTick, clamped);
         } else {
           staticTransform[key] = value;
@@ -1478,6 +1491,9 @@ export function setVisualClipPropertiesAt(
     }
     if (update.opacity !== undefined) {
       if (animations?.opacity) {
+        if (exceedsTimelineKeyframeLimit(animations, "opacity", localTick)) {
+          return fail("keyframe-limit");
+        }
         animations = setTimelineKeyframeAt(
           animations,
           "opacity",
@@ -2794,7 +2810,9 @@ export function moveMoveGroup(
     }
   }
 
-  // 独立校验每条目标轨：移除本组成员后，检查绝对落点与其他片段及组内成员冲突。
+  // 独立校验每条目标轨：移除本组全部成员后，检查绝对落点与其他片段及
+  // 同目标轨的组内成员冲突。
+  const memberIds = new Set(members.map((member) => member.ref.clipId));
   const byTarget = new Map<string, number[]>();
   for (const [index, id] of targetByMember.entries()) {
     const list = byTarget.get(id!) ?? [];
@@ -2811,9 +2829,10 @@ export function moveMoveGroup(
       const placedStarts = new Map(
         indices.map((candidate) => [members[candidate].ref.clipId, starts[candidate]]),
       );
-      const remaining = track.clips.filter(
-        (clip) => !indices.some((candidate) => members[candidate].ref.clipId === clip.id),
-      );
+      // 所有源成员在写入前都会从各自来源轨移除，包括迁往其它目标轨的成员；
+      // 只排除“目标为本轨”的成员会把即将离开本轨的旧片段仍当作占位，
+      // 产生不存在的重叠或漏检本轨新位置的冲突。
+      const remaining = track.clips.filter((clip) => !memberIds.has(clip.id));
       const overlap = (clips: readonly TimelineAnyClip[]): boolean => member.section === "text"
         ? textClipsOverlap(clips as readonly TimelineTextClip[], start, start + member.durationTicks)
         : clipsOverlap(

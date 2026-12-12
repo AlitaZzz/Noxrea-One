@@ -167,6 +167,7 @@ import { TimelineClipImagePoster } from "./TimelineClipImagePoster";
 import { TimelineClipKeyframes } from "./TimelineClipKeyframes";
 import { TimelineClipVolumeCurve, TimelineClipVolumeLine } from "./TimelineClipVolumeLine";
 import { TimelineClipWaveform } from "./TimelineClipWaveform";
+import { TimelineSessionProvider } from "./TimelineSessionContext";
 
 /** 片段级关键帧标记交互：seek/移动/删除由编辑器的提交端口执行（规则 4）。 */
 interface ClipKeyframeActions {
@@ -1867,12 +1868,20 @@ export function TimelineTracks({
       ? dropSources.find((candidate) => candidate.id === payload.sourceId)
       : undefined;
     if (payload.kind === "source" && !source) return null;
+    // 落点量化跟随目标媒体时间域：音频片段是整数 tick，不能先按项目帧
+    // 量化再交给 addClip，否则每次拖放最多丢失半帧精度。
+    const timeDomain = payload.kind === "source" && source?.kind === "audio"
+      ? "tick"
+      : newTrackKind === "audio" || track?.kind === "audio"
+        ? "tick"
+        : "frame";
     const rect = contentRef.current?.getBoundingClientRect();
     const rawSeconds = unclampedSecondsFromClientX(
       clientX,
       rect?.left ?? null,
       pxPerSecond,
       displayData.fps,
+      timeDomain,
     );
     if (rawSeconds === null) return null;
     // 覆盖轨/音频轨/新建轨按绝对起点落点，可越过已提交跨度；
@@ -4230,21 +4239,42 @@ export function TimelineTracks({
             bottom: rect.bottom - baseRect.top,
           }];
         });
+      let hitsRef: readonly TimelineClipRef[] = [];
+      let lastClientX = startX;
+      let lastClientY = startY;
+      // 框选矩形与命中都在内容坐标系里计算，而内容原点随滚动移动：
+      // 每次更新都读取实时的内容矩形，用户滚轮滚动后矩形仍贴合指针下的内容。
       const updateRect = (clientX: number, clientY: number) => {
+        lastClientX = clientX;
+        lastClientY = clientY;
+        const liveRect = content.getBoundingClientRect();
         const rect = {
-          left: Math.min(startX, clientX) - baseRect.left,
-          top: Math.min(startY, clientY) - baseRect.top,
-          right: Math.max(startX, clientX) - baseRect.left,
-          bottom: Math.max(startY, clientY) - baseRect.top,
+          left: Math.min(startX, clientX) - liveRect.left,
+          top: Math.min(startY, clientY) - liveRect.top,
+          right: Math.max(startX, clientX) - liveRect.left,
+          bottom: Math.max(startY, clientY) - liveRect.top,
         };
         setMarqueeRect(rect);
         return rect;
       };
+      const scroll = scrollRef.current;
+      const updateHits = (clientX: number, clientY: number): void => {
+        const rect = updateRect(clientX, clientY);
+        hitsRef = hitTestTimelineClipRects(rect, clipRects);
+      };
+      // 框选不自动滚动（multi-selection 3.8），但用户会话中滚轮滚动时几何必须同步，
+      // 否则矩形与命中停留在旧视口坐标。
+      const onScroll = (): void => {
+        if (settled || !active) return;
+        updateHits(lastClientX, lastClientY);
+      };
+      scroll?.addEventListener("scroll", onScroll, { passive: true });
       const session: PointerSession = {
         kind: "marquee",
         end: (cancelled) => {
           if (settled || pointerSessionRef.current !== session) return;
           settled = true;
+          scroll?.removeEventListener("scroll", onScroll);
           detachRef.current?.();
           detachRef.current = null;
           pointerSessionRef.current = null;
@@ -4255,7 +4285,6 @@ export function TimelineTracks({
           if (!active) onTap?.();
         },
       };
-      let hitsRef: readonly TimelineClipRef[] = [];
       pointerSessionRef.current = session;
       detachRef.current = startWindowPointerSession({
         onMove: (pointerEvent) => {
@@ -4267,15 +4296,11 @@ export function TimelineTracks({
             active = true;
             setSessionActive(true);
           }
-          const rect = updateRect(pointerEvent.clientX, pointerEvent.clientY);
-          hitsRef = hitTestTimelineClipRects(rect, clipRects);
+          updateHits(pointerEvent.clientX, pointerEvent.clientY);
         },
         onUp: (pointerEvent) => {
           if (settled || pointerEvent.pointerId !== pointerId) return;
-          if (active) {
-            const rect = updateRect(pointerEvent.clientX, pointerEvent.clientY);
-            hitsRef = hitTestTimelineClipRects(rect, clipRects);
-          }
+          if (active) updateHits(pointerEvent.clientX, pointerEvent.clientY);
           session.end(false);
         },
         onCancel: (pointerEvent) => {
@@ -4362,6 +4387,7 @@ export function TimelineTracks({
   }, [applyZoomTick, activeZoomTick, pxPerSecond]);
 
   return (
+    <TimelineSessionProvider value={setSessionActive}>
     <Card
       ref={rootRef}
       data-editor-pane="timeline"
@@ -4984,5 +5010,6 @@ export function TimelineTracks({
         </DropdownMenu>
       )}
     </Card>
+    </TimelineSessionProvider>
   );
 }

@@ -199,7 +199,7 @@ vi.mock("@/features/canvas/timeline/export/image-cache", async (importOriginal) 
       imageCacheHarness.loads.push({ src, width, height });
       return { width: Math.round(width), height: Math.round(height), close: () => undefined };
     }
-    setPinned(): void {}
+    release(): void {}
     pruneUnpinned(): void {}
     dispose(): void {}
   }

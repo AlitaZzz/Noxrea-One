@@ -7,6 +7,7 @@ import {
   planFilmstrip,
 } from "@/features/canvas/timeline/editor/filmstrip";
 import {
+  type FilmstripCachedSnapshot,
   FilmstripRuntimeProvider,
   type FilmstripSubscriberSpec,
 } from "@/features/canvas/timeline/editor/filmstrip-runtime";
@@ -44,9 +45,10 @@ class FakeRuntime {
     void spec;
     return null;
   }
-  cachedTiles(): ReadonlyMap<number, string> {
-    return new Map();
+  borrowCachedTiles(): FilmstripCachedSnapshot {
+    return { urls: new Map(), keys: [] };
   }
+  releaseCachedTiles(): void {}
   subscribe(spec: FilmstripSubscriberSpec): () => void {
     this.specs.push(spec);
     return () => {
@@ -384,7 +386,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
   it("只读缓存模式只消费缓存计划，命中块显示且缺失块逐块回退", () => {
     const runtime = new FakeRuntime();
     runtime.cachedPlan = () => PLAN;
-    runtime.cachedTiles = () => new Map([[0, "blob:hit"]]);
+    runtime.borrowCachedTiles = () => ({ urls: new Map([[0, "blob:hit"]]), keys: [] });
     const { container } = renderFilmstrip(runtime, { cacheOnly: true });
 
     const images = container.querySelectorAll("img");
@@ -398,7 +400,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
   it("同步快照在首帧直接显示已缓存块，不等待观察器回调", () => {
     const runtime = new FakeRuntime();
     runtime.cachedPlan = () => PLAN;
-    runtime.cachedTiles = () => new Map([[0, "blob:cached"]]);
+    runtime.borrowCachedTiles = () => ({ urls: new Map([[0, "blob:cached"]]), keys: [] });
     const { container } = renderFilmstrip(runtime, {
       cacheOnly: true,
       initialSnapshot: true,
@@ -417,7 +419,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
   it("快照块不因观察器非相交回调卸载，挂起后恢复仍需新的相交回调", () => {
     const runtime = new FakeRuntime();
     runtime.cachedPlan = () => PLAN;
-    runtime.cachedTiles = () => new Map([[0, "blob:cached"]]);
+    runtime.borrowCachedTiles = () => ({ urls: new Map([[0, "blob:cached"]]), keys: [] });
     const { container, rerender } = renderFilmstrip(runtime, {
       cacheOnly: true,
       initialSnapshot: true,
@@ -539,7 +541,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
         ticks: Array.from({ length: count }, (_, index) => index * 10),
       };
     };
-    runtime.cachedTiles = () => new Map([[0, "blob:first"]]);
+    runtime.borrowCachedTiles = () => ({ urls: new Map([[0, "blob:first"]]), keys: [] });
     const { container, rerender, scrollRoot } = renderFilmstrip(runtime, {
       trimPreview: true,
       clipIn: 0,
@@ -600,13 +602,16 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
         ticks: Array.from({ length: count }, (_, index) => index * 10),
       };
     };
-    runtime.cachedTiles = () => new Map([
-      [0, "blob:0"],
-      [10, "blob:10"],
-      [20, "blob:20"],
-      [30, "blob:30"],
-      [40, "blob:40"],
-    ]);
+    runtime.borrowCachedTiles = () => ({
+      urls: new Map([
+        [0, "blob:0"],
+        [10, "blob:10"],
+        [20, "blob:20"],
+        [30, "blob:30"],
+        [40, "blob:40"],
+      ]),
+      keys: [],
+    });
     const { container, rerender, scrollRoot } = renderFilmstrip(runtime, {
       trimPreview: true,
       clipIn: 0,
@@ -657,10 +662,13 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
   it("裁剪提交退出只读预览时首帧沿用已显示缓存块，不退回海报回退", () => {
     const runtime = new FakeRuntime();
     runtime.cachedPlan = () => PLAN;
-    runtime.cachedTiles = () => new Map([
-      [0, "blob:first"],
-      [10, "blob:second"],
-    ]);
+    runtime.borrowCachedTiles = () => ({
+      urls: new Map([
+        [0, "blob:first"],
+        [10, "blob:second"],
+      ]),
+      keys: [],
+    });
     const { container, rerender, scrollRoot } = renderFilmstrip(runtime, {
       trimPreview: true,
       clipIn: 0,

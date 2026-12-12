@@ -70,6 +70,27 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/**
+ * 把解码块裁剪到片段源出点：`AudioBufferSink.buffers` 会整包产出跨越终点的
+ * 最后一个样本，保持音高路径若整包喂入伸缩器，片尾之后的源音频会被拉伸后
+ * 溢出到下一片段（变速 Spec 7.19）。返回 null 表示整块都在出点之后。
+ */
+function cropSourceBuffer(
+  context: AudioContext,
+  buffer: AudioBuffer,
+  timestamp: number,
+  sourceEnd: number,
+): AudioBuffer | null {
+  const frames = Math.floor((sourceEnd - timestamp) * buffer.sampleRate + 1e-6);
+  if (frames <= 0) return null;
+  if (frames >= buffer.length) return buffer;
+  const cropped = context.createBuffer(buffer.numberOfChannels, frames, buffer.sampleRate);
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    cropped.getChannelData(channel).set(buffer.getChannelData(channel).subarray(0, frames));
+  }
+  return cropped;
+}
+
 export class TimelineAudioScheduler implements AudioScheduler {
   private readonly getContext: () => AudioContext | null;
   private readonly lookaheadSeconds: number;
@@ -459,7 +480,9 @@ export class TimelineAudioScheduler implements AudioScheduler {
 
       for await (const { buffer, timestamp } of iterator) {
         if (!this.playing || sessionId !== this.sessionId || this.disposed) return;
-        for (const chunk of resampler.push(buffer, timestamp)) {
+        const cropped = cropSourceBuffer(context, buffer, timestamp, sourceEndTime);
+        if (!cropped) break;
+        for (const chunk of resampler.push(cropped, timestamp)) {
           if (!(await feed(chunk.buffer))) return;
         }
         if (runStartTimeline + fedFrames / sampleRate / clip.rate >= clip.timelineEnd - 1e-6) {

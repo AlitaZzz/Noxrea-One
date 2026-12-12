@@ -204,6 +204,13 @@ describe("预览编辑几何：缩放与旋转", () => {
     expect(edgeScaleFactor("edge-bottom", { x: 200, y: 300 }, center, start, baseRect))
       .toBeCloseTo(2, 9);
 
+    // 指针越过中心到对侧：方向投影为负因子，由调用方钳制到最小缩放；
+    // 不得用绝对值镜像回弹导致缩放变大。
+    expect(edgeScaleFactor("edge-left", { x: 300, y: 100 }, center, start, baseRect))
+      .toBeCloseTo(-0.5, 9);
+    expect(edgeScaleFactor("edge-right", { x: 100, y: 100 }, center, start, baseRect))
+      .toBeCloseTo(-0.5, 9);
+
     expect(scaleTransform(start, 0.001, 2000)).toEqual({
       ...start,
       scaleX: 0.01,

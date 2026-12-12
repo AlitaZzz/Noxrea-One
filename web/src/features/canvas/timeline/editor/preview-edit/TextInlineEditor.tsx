@@ -55,6 +55,10 @@ export function TextInlineEditor({
   const ref = useRef<HTMLTextAreaElement>(null);
   const doneRef = useRef(false);
   const composingRef = useRef(false);
+  // 最近一次与文档同步的文本基线：会话期间文档被检查器内容字段等其它入口
+  // 提交时，文档是唯一权威，必须重置 DOM 草稿，否则会话结束时旧草稿会反向
+  // 覆盖外部提交（L10）。
+  const baselineRef = useRef(text);
   const geometry = inlineTextGeometry(layout, style, transform, documentWidth);
   const box = inlineTextScreenBox(geometry, frame, documentWidth);
   const spaceScale = documentWidth > 0 ? frame.width / documentWidth : 1;
@@ -69,6 +73,16 @@ export function TextInlineEditor({
     // 每次编辑会话只播种一次；输入期间文档/父级重渲染不得重置草稿。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (baselineRef.current === text) return;
+    baselineRef.current = text;
+    const element = ref.current;
+    if (!element) return;
+    element.value = text;
+    element.select();
+    onSelectionChange({ start: 0, end: text.length, text });
+  }, [text, onSelectionChange]);
 
   const publishSelection = (): void => {
     const element = ref.current;

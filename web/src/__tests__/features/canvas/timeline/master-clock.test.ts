@@ -65,4 +65,45 @@ describe("TimelineMasterClock", () => {
     seconds = 2;
     expect(clock.now()).toBe(6);
   });
+
+  it("播放中音频时钟停止运行时先按旧基准推进，再用墙钟接续", async () => {
+    const provider = audio("running");
+    let seconds = 100;
+    const clock = new TimelineMasterClock({
+      getAudioClock: () => provider,
+      now: () => seconds,
+    });
+    await clock.start(10, 1);
+    provider.currentTime = 0.5;
+    expect(clock.now()).toBe(10.5);
+
+    // 音频停止：切换点必须来自音频基准（0.5s），不能把墙钟读数当成音频读数。
+    (provider as { state: AudioContextState }).state = "suspended";
+    seconds = 101;
+    expect(clock.now()).toBe(10.5);
+    seconds = 101.25;
+    expect(clock.now()).toBe(10.75);
+  });
+
+  it("等待音频 resume 的 start 在 pause 后返回 false 且不提交播放态", async () => {
+    let resolveResume!: () => void;
+    const provider: AudioClockProvider = {
+      state: "suspended",
+      currentTime: 0,
+      resume: () => new Promise<void>((resolve) => {
+        resolveResume = resolve;
+      }),
+    };
+    const clock = new TimelineMasterClock({
+      getAudioClock: () => provider,
+      now: () => 0,
+    });
+
+    const started = clock.start(5, 1);
+    expect(clock.pause()).toBe(0);
+    resolveResume();
+    await expect(started).resolves.toBe(false);
+    expect(clock.state).toBe("paused");
+    expect(clock.now()).toBe(0);
+  });
 });

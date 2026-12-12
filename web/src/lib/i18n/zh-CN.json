@@ -1149,6 +1149,7 @@
       "track-missing": "目标轨道或片段已不存在。",
       "track-kind": "该素材不能放到这条轨道上。",
       "clip-limit": "片段数量已达上限（{{limit}}）。",
+      "keyframe-limit": "关键帧数量已达上限（每通道 256 个，每片段 1024 个）。",
       "invalid-time": "播放头不在所选片段范围内。",
       "invalid-fps": "项目帧率无效。",
       "invalid-rate": "播放速率无效，需在 0.01× 到 5× 之间。",
@@ -1395,6 +1396,7 @@
       "authorization": "无法取得导出上传授权。",
       "upload": "导出文件上传失败。",
       "render": "导出渲染失败。",
+      "limits": "导出所需图片内存超出限制。",
       "aborted": "已取消导出。"
     },
     "shortcuts": {

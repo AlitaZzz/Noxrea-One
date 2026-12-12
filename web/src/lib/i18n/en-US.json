@@ -1149,6 +1149,7 @@
       "track-missing": "The target track or clip no longer exists.",
       "track-kind": "This source cannot be placed on that track.",
       "clip-limit": "Clip limit reached ({{limit}}).",
+      "keyframe-limit": "Keyframe limit reached (256 per channel, 1024 per clip).",
       "invalid-time": "The playhead is not inside the selected clip.",
       "invalid-fps": "The project frame rate is invalid.",
       "invalid-rate": "The clip speed is invalid. Use a value between 0.01× and 5×.",
@@ -1395,6 +1396,7 @@
       "authorization": "Could not obtain export upload authorization.",
       "upload": "The exported file could not be uploaded.",
       "render": "The export failed while rendering.",
+      "limits": "Export exceeded the image memory limit.",
       "aborted": "Export cancelled."
     },
     "shortcuts": {

@@ -53,8 +53,8 @@ import {
 } from "@/features/canvas/timeline/blend-mode";
 import {
   DEFAULT_IMAGE_CACHE_BYTES,
-  DEFAULT_IMAGE_CACHE_ENTRIES,
   ExportImageCache,
+  ExportImageCacheBudgetError,
   exportImageKey,
 } from "@/features/canvas/timeline/export/image-cache";
 import {
@@ -537,6 +537,8 @@ async function renderVideo(
     await state.iterator?.return(undefined);
     state.iterator = null;
     state.current = null;
+    // 活动图片状态结束：交还引用，位图可在后续准入时按 LRU 回收。
+    if (state.imageKey) imageCache.release(state.imageKey);
   };
 
   try {
@@ -646,12 +648,7 @@ async function renderVideo(
       }
       ctx.restore();
 
-      // 只钉住当前活动图片；离开活动窗口的位图立即关闭（6.4）
-      const activeImageKeys: string[] = [];
-      for (const state of states.values()) {
-        if (state.imageKey) activeImageKeys.push(state.imageKey);
-      }
-      imageCache.setPinned(activeImageKeys);
+      // 活动图片由各自状态的 `hold` 引用保护；离开活动窗口的位图立即关闭（6.4）
       imageCache.pruneUnpinned();
 
       await videoSource.add(frame / plan.frameRate, 1 / plan.frameRate);
@@ -661,7 +658,6 @@ async function renderVideo(
   } finally {
     for (const state of states.values()) await closeState(state);
     // 渲染结束/取消后不再有活动图片，立即关闭全部位图（6.4）
-    imageCache.setPinned([]);
     imageCache.pruneUnpinned();
   }
 }
@@ -683,8 +679,21 @@ async function createVisualState(
       scaleX: animatedScaleBound(clip, "transform.scaleX", clip.transform.scaleX),
       scaleY: animatedScaleBound(clip, "transform.scaleY", clip.transform.scaleY),
     });
-    const bitmap = await imageCache.load(source.src, target.width, target.height, signal);
-    throwIfAborted(signal);
+    const imageKey = exportImageKey(source.src, target.width, target.height);
+    let bitmap: ImageBitmap | null = null;
+    try {
+      // 活动图片在解码前持有引用：任意数量的同时活动图片都不会被准入驱逐。
+      bitmap = await imageCache.load(source.src, target.width, target.height, signal, {
+        hold: true,
+      });
+      throwIfAborted(signal);
+    } catch (error) {
+      if (bitmap) imageCache.release(imageKey);
+      if (error instanceof ExportImageCacheBudgetError) {
+        throw new TimelineExportError("limits");
+      }
+      throw error;
+    }
     if (!bitmap) throw new TimelineExportError("source-decode", source.label);
     return {
       trackId: trackLayout.track.id,
@@ -694,7 +703,7 @@ async function createVisualState(
       iterator: null,
       current: null,
       bitmap,
-      imageKey: exportImageKey(source.src, target.width, target.height),
+      imageKey,
     };
   }
 
@@ -880,7 +889,8 @@ async function renderAudioChunk(
     const windowEnd = Math.min(chunkEnd, clipEndTime);
     if (windowEnd <= windowStart) continue;
     if (clipPreservePitch(clip)) {
-      if (!pitchEngine) throw new TimelineExportError("render", "pitch-stretch");
+      // 伸缩处理（Worker/WASM/流）异常按源解码阻断并提示源标签（变速 Spec 6.10、7.17）。
+      if (!pitchEngine) throw new TimelineExportError("source-decode", source.label);
       try {
         await renderPitchClipWindow(
           entry,
@@ -895,7 +905,7 @@ async function renderAudioChunk(
         );
       } catch (error) {
         if (error instanceof TimelineExportError) throw error;
-        throw new TimelineExportError("render", "pitch-stretch");
+        throw new TimelineExportError("source-decode", source.label);
       }
       continue;
     }
@@ -1238,7 +1248,6 @@ export async function renderTimelineExport(
 ): Promise<TimelineExportResult> {
   const inputs = new Map<string, OpenSource>();
   const imageCache = new ExportImageCache({
-    maxEntries: DEFAULT_IMAGE_CACHE_ENTRIES,
     maxBytes: DEFAULT_IMAGE_CACHE_BYTES,
   });
   let output: Output<Mp4OutputFormat, BufferTarget> | null = null;

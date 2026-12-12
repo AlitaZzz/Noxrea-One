@@ -69,12 +69,17 @@ export interface PreviewTarget {
 
 export interface PreviewSchedulerOptions {
   readonly pool: MediaSessionPool;
+  /**
+   * 上屏回调。返回 false 表示消费方拒绝该帧（隐藏、纹理预算不足、合成器
+   * 上下文丢失等），调度器按未上屏处理；抛出的异常由调度器隔离并计入
+   * `preview.present.error`，不得中断后续请求。返回 void 视为已接受。
+   */
   readonly present: (
     frames: readonly (MediaFrameHandle | null)[],
     target: PreviewTarget,
     /** true 表示帧由 scheduler 保留到下一次上屏，回调返回后位图仍有效。 */
     retained: boolean,
-  ) => void;
+  ) => boolean | void;
   /** 精确请求 20ms 内未到时查找同源 anchor；scrub/播放不使用，且缺少任一层 anchor 或 anchor 不改善当前画面时不做近似。 */
   readonly resolveAnchor?: PreviewAnchorResolver;
   readonly anchorDelayMs?: number;
@@ -186,7 +191,7 @@ export class PreviewScheduler {
     frames: readonly (MediaFrameHandle | null)[],
     target: PreviewTarget,
     retained: boolean,
-  ) => void;
+  ) => boolean | void;
   private readonly schedule: (callback: () => void) => number;
   private readonly cancelSchedule: (handle: number) => void;
   private readonly resolveAnchor: PreviewAnchorResolver | undefined;
@@ -613,9 +618,30 @@ export class PreviewScheduler {
         close: () => undefined,
       };
     });
+    if (!this.presentSafely(frames, { ...job.target, quality: "anchor" }, false)) {
+      this.stats?.increment("preview.present.rejected");
+      return;
+    }
     this.stats?.increment("preview.anchorPresent");
-    this.present(frames, { ...job.target, quality: "anchor" }, false);
     this.recordPresented(job.target, frames);
+  }
+
+  /**
+   * 上屏是调度器唯一的同步故障边界：合成器可能因 WebGL 上下文丢失、
+   * 纹理分配失败或消费方状态异常抛错。任何失败都只能让当前帧按未上屏
+   * 处理，不能跳过后续 job 的 resolve / 位图关闭。
+   */
+  private presentSafely(
+    frames: readonly (MediaFrameHandle | null)[],
+    target: PreviewTarget,
+    retained: boolean,
+  ): boolean {
+    try {
+      return this.present(frames, target, retained) !== false;
+    } catch {
+      this.stats?.increment("preview.present.error");
+      return false;
+    }
   }
 
   /**
@@ -776,7 +802,12 @@ export class PreviewScheduler {
     if (!hasCoarse) return;
     this.releaseRetained();
     const target: PreviewTarget = { ...state.job.target, quality: "coarse" };
-    this.present(frames, target, false);
+    if (!this.presentSafely(frames, target, false)) {
+      this.stats?.increment("preview.present.rejected");
+      // 粗帧未被接受：候选项全部关闭，精确帧仍由 job 的最终合成负责。
+      this.dropCoarseCandidates(state, "preview.coarse.dropped");
+      return;
+    }
     this.recordPresented(target, frames);
     this.stats?.increment("preview.coarse.present");
     for (let index = 0; index < state.candidates.length; index += 1) {
@@ -941,33 +972,38 @@ export class PreviewScheduler {
         this.clearFallback(job);
         if (this.active === job) this.active = null;
         this.clearCoarseState(coarseState);
-        const presentable = this.canPresent(job);
+        const canPresent = this.canPresent(job);
         const acquired = frames.filter((frame): frame is MediaFrameHandle => frame !== null);
         const decodedAll = acquired.length === job.target.layers.length;
-        const presented = presentable
+        const presentable = canPresent
           && (job.target.layers.length === 0 || acquired.length > 0);
         let retained = false;
-        if (presented) {
-          this.stats?.increment(`preview.present.${job.mode}`);
-          if (
-            job.mode === "scrub"
-            && this.latest
-            && targetKey(job.target) !== targetKey(this.latest)
-          ) {
-            this.stats?.increment("preview.stalePresent");
-          }
+        let accepted = false;
+        if (presentable) {
           // 暂停态的精确/拖动帧保留到下一位图，供预览瞬态变换重绘；播放帧
           // 与 anchor 近似帧不保留（后者位图归 AnchorStore 所有）。
           const canRetain = this.retainPresented
             && job.mode !== "playback"
             && job.target.quality !== "anchor";
           if (canRetain) this.releaseRetained();
-          if (canRetain) {
-            this.retained = { frames, target: job.target };
-            retained = true;
+          accepted = this.presentSafely(frames, job.target, canRetain);
+          if (accepted) {
+            this.stats?.increment(`preview.present.${job.mode}`);
+            if (
+              job.mode === "scrub"
+              && this.latest
+              && targetKey(job.target) !== targetKey(this.latest)
+            ) {
+              this.stats?.increment("preview.stalePresent");
+            }
+            if (canRetain) {
+              this.retained = { frames, target: job.target };
+              retained = true;
+            }
+            this.recordPresented(job.target, frames);
+          } else {
+            this.stats?.increment("preview.present.rejected");
           }
-          this.present(frames, job.target, retained);
-          this.recordPresented(job.target, frames);
         } else if (acquired.length > 0) {
           this.stats?.increment("preview.stale.dropped", acquired.length);
         }
@@ -978,7 +1014,7 @@ export class PreviewScheduler {
         if (job.mode === "scrub" && this.settlingSession === job.sessionId) {
           this.settlingSession = null;
         }
-        job.resolve(presentable && decodedAll);
+        job.resolve(presentable && decodedAll && accepted);
       }
     } finally {
       this.running = false;
@@ -987,15 +1023,25 @@ export class PreviewScheduler {
   }
 }
 
+function transformKey(transform: TimelineClipTransform, opacity: number, blendMode: string): string {
+  return `${transform.positionX.toFixed(2)},${transform.positionY.toFixed(2)}`
+    + `,${transform.scaleX.toFixed(4)},${transform.scaleY.toFixed(4)}`
+    + `,${transform.rotate.toFixed(2)},${opacity.toFixed(3)},${blendMode}`;
+}
+
+/**
+ * 目标键描述“会改变画面”的全部视觉输入：源时间 / 采样尺寸 / 变换 / 不透明度 /
+ * 混合模式 / 文本位图。纯图片或纯文本轨道上时间不变但属性动画仍在变化，
+ * 若键只包含源时间，拖动去重会误判为同一帧而停止重绘（M1）。
+ */
 function targetKey(target: PreviewTarget): string {
   const layers = target.layers.map((layer) => (
     `${layer.source.id}@${layer.sourceTime.toFixed(4)}#${layer.sampleWidth ?? 0}x${layer.sampleHeight ?? 0}`
+    + `!${transformKey(layer.transform, layer.opacity, layer.blendMode)}`
   ));
   const textLayers = (target.textLayers ?? []).map((layer) => (
     `${layer.clipId}@${layer.raster.key.length}:${layer.raster.key.slice(0, 24)}`
-    + `#${layer.transform.positionX.toFixed(1)},${layer.transform.positionY.toFixed(1)}`
-    + `,${layer.transform.rotate.toFixed(2)},${layer.opacity.toFixed(3)}`
-    + `,${layer.blendMode}`
+    + `!${transformKey(layer.transform, layer.opacity, layer.blendMode)}`
   ));
   const size = `${target.previewMaxWidth ?? 0}x${target.previewMaxHeight ?? 0}`;
   return `${target.frame}|${size}|${layers.join(",")}|${textLayers.join(",")}`;

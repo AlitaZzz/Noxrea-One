@@ -75,6 +75,20 @@ describe("时间线字体就绪包装", () => {
     expect(timelineTextFontGeneration()).toBe(before + 1);
   });
 
+  it("同一字体组合首次加载成功提升 generation，重复加载不再递增", async () => {
+    installFontFaceSet(async () => [{} as FontFace]);
+    const before = timelineTextFontGeneration();
+
+    const first = ensureTimelineTextFont(REQUEST);
+    dispatchStylesheet("inter", "load");
+    await expect(first).resolves.toBe(true);
+    expect(timelineTextFontGeneration()).toBe(before + 1);
+
+    const second = ensureTimelineTextFont({ ...REQUEST, text: "World" });
+    await expect(second).resolves.toBe(true);
+    expect(timelineTextFontGeneration()).toBe(before + 1);
+  });
+
   it("字体 CSS 加载失败时记录诊断", async () => {
     const load = installFontFaceSet(async () => [{} as FontFace]);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

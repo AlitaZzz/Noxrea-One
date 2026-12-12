@@ -256,6 +256,8 @@ export function TextFields({
 
   const [draft, setDraft] = useState(text);
   const draftClipRef = useRef(text);
+  // Escape 取消后紧接着的 blur 不得提交旧草稿；与 NumberInput 同一协议。
+  const suppressCommitRef = useRef(false);
   useEffect(() => {
     if (draftClipRef.current !== text) {
       draftClipRef.current = text;
@@ -265,6 +267,10 @@ export function TextFields({
   // 与预览就地编辑共用同一规范化与提交口径（Spec 4.4）：只去尾随换行，
   // 空/仅空白不提交。
   const commitDraft = (): void => {
+    if (suppressCommitRef.current) {
+      suppressCommitRef.current = false;
+      return;
+    }
     const next = normalizeTimelineText(draft);
     if (!isSubmittableTimelineText(next) || next === text) {
       setDraft(text);
@@ -328,6 +334,7 @@ export function TextFields({
               if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
+                suppressCommitRef.current = true;
                 setDraft(text);
                 event.currentTarget.blur();
               } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
