@@ -2,13 +2,15 @@
  * 峰值扫描 Worker（specs/canvas/canvas-audio-peaks-cache.md 规则 2A.1 / 2A.3 / 2A.5；
  * specs/canvas/timeline/timeline-range-media-source.md 规则 4）。
  *
- * 两种模式共用同一 Worker 与串行队列：
+ * 三种模式共用同一 Worker 与串行队列：
  * - full-buffer：主线程以 transferable `ArrayBuffer` 传入压缩字节与探测时长，
  *   用 mediabunny 的 `BufferSource` + `Input` + `AudioSampleSink` 顺序解码；
  *   能力不满足时把字节转移回主线程走 `decodeAudioData` 回退（画布音频节点路径）。
  * - Range：主线程传入已解析的 `{ url, credentials }`，用 `UrlSource` 按 HTTP Range
  *   顺序读取**音频 sample**（不读视频 sample），按固定节流回传部分峰值；不支持
  *   Range / 无音轨 / 不可解码时显式回报 unavailable，绝不回退整包下载。
+ * - Blob：主线程传入共享短代理 `Blob`（结构化克隆按引用），用 `BlobSource`
+ *   解封装并只读音频 sample；波形扫描不产生网络请求。
  *
  * 逐块 `copyTo` 后立即 `close()`，不物化整段 PCM；Worker 全局没有 `document` /
  * `window`，本文件也不得访问它们。
@@ -46,10 +48,11 @@ interface ScanRequestBase {
   readonly duration: number;
 }
 
-/** 主线程 → Worker：一次扫描请求；full-buffer 模式的 `bytes` 以 transferable 传入 */
+/** 主线程 → Worker：一次扫描请求；`bytes` 以 transferable 传入，`blob` 按引用克隆 */
 export type ScanRequest =
   | (ScanRequestBase & { readonly bytes: ArrayBuffer })
-  | (ScanRequestBase & { readonly range: RangeScanSource });
+  | (ScanRequestBase & { readonly range: RangeScanSource })
+  | (ScanRequestBase & { readonly blob: Blob });
 
 /** 主线程 → Worker：取消在途扫描 */
 export interface ScanCancelRequest {
@@ -148,7 +151,9 @@ async function scan(request: ScanRequest): Promise<void> {
   let input: Input | undefined;
   const range = "range" in request ? request.range : null;
   const bytes = "bytes" in request ? request.bytes : null;
+  const blob = "blob" in request ? request.blob : null;
   const rangeMode = range !== null;
+  const blobMode = blob !== null;
   let imported = false;
   try {
     // 动态 import：mediabunny 只随 Worker chunk 加载，主线程首屏不引入媒体库（规则 2A.1）
@@ -187,6 +192,9 @@ async function scan(request: ScanRequest): Promise<void> {
     } else if (bytes) {
       const { BufferSource } = mediabunny;
       input = new InputClass({ source: new BufferSource(bytes), formats: ALL_FORMATS });
+    } else if (blob) {
+      const { BlobSource } = mediabunny;
+      input = new InputClass({ source: new BlobSource(blob), formats: ALL_FORMATS });
     } else {
       reply({ id: request.id, status: "error" });
       return;
@@ -222,10 +230,15 @@ async function scan(request: ScanRequest): Promise<void> {
           reply({ id: request.id, status: "cancelled" });
           return;
         }
+        input.dispose();
+        if (blobMode) {
+          // Blob 模式没有可转移的字节：能力不满足时由主线程读 Blob 走回退解码
+          reply({ id: request.id, status: "unavailable", reason: "unsupported" });
+          return;
+        }
         // 能力分支：字节原样转移回主线程，Input 已不再读取（规则 2A.4）。
         // transfer 失败时 settled 已置，必须单独投递 error，否则字节已 detach
         // 且主线程永远等不到回复，只能挂到超时。
-        input.dispose();
         if (!bytes) {
           reply({ id: request.id, status: "error" });
           return;

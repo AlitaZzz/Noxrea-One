@@ -25,27 +25,21 @@ import {
 
 import { DEFAULT_MEMORY_BUDGET } from "../frame-service/memory-governor";
 import type {
-  AnchorSample,
   DescribeRequest,
   FramePath,
   FrameRequest,
   MediaSessionSource,
   MediaWorkerRequest,
   MediaWorkerResponse,
-  PrefetchWindow,
-  PrefetchWindowRequest,
-  SampleAnchorsRequest,
   SparseFrame,
   SparseFramesRequest,
 } from "../media-session/types";
-import { planAnchorTimesInRange } from "../preview/anchor-plan";
 import {
   coarseFrameAllowed,
   INTERACTIVE_FRAME_EPSILON,
   planInteractiveSampleStart,
 } from "./interactive-plan";
-import { planPrefillBlock, planPrefillCatchUp } from "./prefill-plan";
-import { RewindFrameRing, type RewindHit, type TimeInterval } from "./rewind-ring";
+import { RewindFrameRing, type RewindHit } from "./rewind-ring";
 import { createMediaInput, mediaWorkerErrorCode, mediaWorkerErrorFields } from "./source-input";
 
 /**
@@ -146,8 +140,6 @@ interface SourceSession {
   readonly width: number;
   readonly height: number;
   generation: number;
-  /** 方向预填代次：输出尺寸变化/源关闭/新会话时递增，旧预填不得写入新环。 */
-  prefillGeneration: number;
   lastUsed: number;
   /** 在途请求数：淘汰时不得关闭仍有请求的源，否则会打断正在完成的解码。 */
   busy: number;
@@ -200,9 +192,6 @@ const activeSparseSeeks = new Map<number, {
   readonly sessionId: number;
   readonly iterator: AsyncGenerator<WrappedCanvas | null, void, unknown>;
 }>();
-/** 交互视频解码在途数：后台预填在每帧之间让出，交互完成即唤醒。 */
-let interactivePending = 0;
-const interactiveIdleWaiters: (() => void)[] = [];
 let currentGeneration = 0;
 let disposed = false;
 
@@ -353,7 +342,6 @@ async function settleInteractivePrefetch(channel: InteractiveChannel): Promise<v
 async function alignInteractive(session: SourceSession, request: FrameRequest): Promise<void> {
   const target = sinkTargetOf(request, session.width, session.height);
   if (sameSinkTarget(session.interactive.target, target)) return;
-  session.prefillGeneration += 1;
   await settleInteractivePrefetch(session.interactive);
   resetInteractive(session.interactive);
   session.interactive.target = target;
@@ -465,8 +453,6 @@ async function renderCoarseBitmap(
 async function alignSink(session: SourceSession, request: SourceRequest): Promise<void> {
   const target = sinkTargetOf(request, session.width, session.height);
   if (sameSinkTarget(session.sinkTarget, target)) return;
-  // 先作废旧尺寸预填，再清环；晚到的预填帧不得写入新几何。
-  session.prefillGeneration += 1;
   await settlePrefetch(session);
   await session.iterator?.return(undefined).catch(() => undefined);
   session.iterator = null;
@@ -541,7 +527,6 @@ async function createSource(request: SourceRequest, key: string): Promise<Source
       width,
       height,
       generation: request.sessionId,
-      prefillGeneration: 0,
       lastUsed: Date.now(),
       busy: 0,
     };
@@ -571,7 +556,6 @@ async function createSource(request: SourceRequest, key: string): Promise<Source
 function closeSource(key: string): void {
   const session = sources.get(key);
   if (!session) return;
-  session.prefillGeneration += 1;
   void session.iterator?.return(undefined).catch(() => undefined);
   resetInteractive(session.interactive);
   rewindRing.clear(session.sourceId);
@@ -748,66 +732,6 @@ function requestCancelled(request: {
   return disposed
     || request.sessionId < currentGeneration
     || cancelledRequests.has(request.requestId);
-}
-
-interface PrefillYieldState {
-  yielded: boolean;
-}
-
-/** 唤醒所有等待交互空闲的预填；取消/销毁时也要唤醒，让请求尽快退出。 */
-function wakeInteractiveWaiters(): void {
-  for (const resolve of interactiveIdleWaiters.splice(0)) resolve();
-}
-
-/**
- * 交互请求绝对优先：预填在每帧之间等待，交互完成后再继续同一块。
- * 返回 false 表示请求已被取消，调用方必须立即退出并释放 iterator。
- */
-async function yieldToInteractive(
-  request: { readonly requestId: number; readonly sessionId: number },
-  state: PrefillYieldState,
-): Promise<boolean> {
-  while (interactivePending > 0) {
-    if (requestCancelled(request)) return false;
-    state.yielded = true;
-    await new Promise<void>((resolve) => interactiveIdleWaiters.push(resolve));
-  }
-  return !requestCancelled(request);
-}
-
-/** 按当前预览输出几何与 ring 预算规划本源的 W_block。 */
-function prefillBlockPlan(
-  session: SourceSession,
-  request: PrefetchWindowRequest,
-  requestedSeconds: number,
-) {
-  const target = sinkTargetOf(request, session.width, session.height);
-  const width = target.width ?? session.width;
-  const height = target.height ?? session.height;
-  return planPrefillBlock({
-    byteLimit: rewindRing.byteLimit,
-    frameLimit: rewindRing.frameLimit,
-    bytesPerFrame: Math.max(1, width * height * 4),
-    fps: FPS_FALLBACK,
-    blockBudgetRatio: request.blockBudgetRatio,
-    requestedSeconds,
-  });
-}
-
-/** 该源目标时间前方连续缓存的秒数；用于 ring.contiguousSpan 观测。 */
-function cachedSecondsBefore(sourceId: string, from: number, to: number): number {
-  if (!(to > from)) return 0;
-  const gaps = rewindRing.missingIntervals(sourceId, from, to);
-  if (gaps.length === 0) return to - from;
-  return Math.max(0, to - gaps[gaps.length - 1]!.end);
-}
-
-/** 帧区间是否与任一缺失区间相交；用于跳过已被前一块回追写入的帧。 */
-function overlapsIntervals(intervals: readonly TimeInterval[], start: number, end: number): boolean {
-  for (const interval of intervals) {
-    if (interval.start < end - 1e-6 && interval.end > start + 1e-6) return true;
-  }
-  return false;
 }
 
 /**
@@ -1695,475 +1619,6 @@ async function describe(request: DescribeRequest): Promise<void> {
   }
 }
 
-function sampleCancelled(request: SampleAnchorsRequest): boolean {
-  return requestCancelled(request);
-}
-
-/**
- * 播放头 anchor 采样：一条前向低清 CanvasSink 通道，按等距时间点取帧。
- * 与播放帧共用源会话与取消/代次语义；位图全部采样完成后一次性转移。
- */
-async function sampleAnchors(request: SampleAnchorsRequest): Promise<void> {
-  if (sampleCancelled(request)) return;
-  if (request.source.kind !== "video") {
-    post({ type: "anchors", result: {
-      requestId: request.requestId,
-      sessionId: request.sessionId,
-      mediaId: request.mediaId,
-      anchors: [],
-    } });
-    return;
-  }
-
-  let session: SourceSession | null = null;
-  const samples: AnchorSample[] = [];
-  let transferred = false;
-  try {
-    session = await openSource(request);
-    session.lastUsed = Date.now();
-    session.busy += 1;
-    if (sampleCancelled(request)) return;
-
-    const duration = await session.input.computeDuration();
-    if (sampleCancelled(request)) return;
-    // 只采请求窗口；缺省为整个源（既有调用语义）。窗口按源时长钳制，
-    // 播放头 anchor 因此不会在打开时触发全时长扫描（验收 1）。
-    const windowStart = Math.max(0, Math.min(request.startTime ?? 0, duration));
-    const windowEnd = Math.max(windowStart, Math.min(request.endTime ?? duration, duration));
-    const times = planAnchorTimesInRange(windowStart, windowEnd, {
-      maxAnchors: request.maxAnchors,
-      minSpacing: request.minSpacing,
-    });
-    if (times.length === 0) {
-      post({ type: "anchors", result: {
-        requestId: request.requestId,
-        sessionId: request.sessionId,
-        mediaId: request.mediaId,
-        anchors: [],
-      } });
-      return;
-    }
-
-    const width = Math.max(2, Math.min(Math.round(request.maxWidth), session.width));
-    const height = Math.max(2, Math.round((width * session.height) / session.width));
-    const sink = new CanvasSink(session.track, {
-      width,
-      height,
-      fit: "contain",
-      poolSize: 2,
-    });
-    const iterator = sink.canvasesAtTimestamps(times);
-    try {
-      let index = 0;
-      for await (const wrapped of iterator) {
-        const planned = times[index++];
-        if (sampleCancelled(request)) break;
-        if (!wrapped || planned === undefined) continue;
-        const bitmap = await createImageBitmap(wrapped.canvas, PREMULTIPLIED_BITMAP);
-        if (sampleCancelled(request)) {
-          bitmap.close();
-          break;
-        }
-        // 用实际帧时间而不是计划采样时间：anchor 距离与纹理身份都应以真实帧为准。
-        samples.push({
-          time: Number.isFinite(wrapped.timestamp) ? wrapped.timestamp : planned,
-          bitmap,
-        });
-      }
-    } finally {
-      await iterator.return?.(undefined).catch(() => undefined);
-    }
-
-    if (sampleCancelled(request)) return;
-    post({ type: "anchors", result: {
-      requestId: request.requestId,
-      sessionId: request.sessionId,
-      mediaId: request.mediaId,
-      anchors: samples,
-    } }, samples.map((sample) => sample.bitmap));
-    transferred = true;
-  } catch (error) {
-    post({ type: "error", error: {
-      requestId: request.requestId,
-      sessionId: request.sessionId,
-      ...mediaWorkerErrorFields(error),
-    } });
-  } finally {
-    // 失败/取消时未转移的位图必须在这里关闭；成功时 transfer 已移除所有权。
-    if (!transferred) {
-      for (const sample of samples) sample.bitmap.close();
-    }
-    cancelledRequests.delete(request.requestId);
-    if (session) session.busy = Math.max(0, session.busy - 1);
-  }
-}
-
-interface PrefillWindowOutcome {
-  readonly cancelled: boolean;
-  readonly stale: boolean;
-  readonly frames: number;
-  readonly skipped: boolean;
-  readonly capacityMiss: boolean;
-  readonly blockSeconds: number;
-  readonly cachedSeconds: number;
-}
-
-/** 前向窗口（after > 0）按既有语义顺序解码；方向预填不走这条路径。 */
-async function prefetchForwardWindow(
-  session: SourceSession,
-  request: PrefetchWindowRequest,
-  window: PrefetchWindow,
-  sink: CanvasSink,
-  generation: number,
-  state: PrefillYieldState,
-): Promise<PrefillWindowOutcome> {
-  const start = Math.max(0, window.sourceTime - Math.max(0, window.before));
-  const end = window.sourceTime + Math.max(0, window.after ?? 0);
-  let frames = 0;
-  let cancelled = false;
-  let stale = false;
-  const iterator = sink.canvases(start);
-  try {
-    while (true) {
-      if (requestCancelled(request)) {
-        cancelled = true;
-        break;
-      }
-      if (session.prefillGeneration !== generation) {
-        stale = true;
-        break;
-      }
-      if (!(await yieldToInteractive(request, state))) {
-        cancelled = true;
-        break;
-      }
-      const { value, done } = await iterator.next();
-      if (done || !value) break;
-      if (value.timestamp > end + 1e-6) break;
-      if (value.timestamp + frameDuration(value) <= start - 1e-6) continue;
-      const bitmap = await createImageBitmap(value.canvas, PREMULTIPLIED_BITMAP);
-      if (requestCancelled(request)) {
-        bitmap.close();
-        cancelled = true;
-        break;
-      }
-      if (session.prefillGeneration !== generation) {
-        bitmap.close();
-        stale = true;
-        break;
-      }
-      if (rewindRing.add({
-        sourceId: session.sourceId,
-        time: value.timestamp,
-        duration: frameDuration(value),
-        bitmap,
-      }, window.sourceTime)) {
-        frames += 1;
-      } else {
-        bitmap.close();
-      }
-      if ((window.after ?? 0) <= 0 && isFrameValid(value, window.sourceTime)) break;
-    }
-  } finally {
-    await iterator.return?.(undefined).catch(() => undefined);
-  }
-  return {
-    cancelled,
-    stale,
-    frames,
-    skipped: false,
-    capacityMiss: false,
-    blockSeconds: 0,
-    cachedSeconds: 0,
-  };
-}
-
-/**
- * 后退方向块：补 [target - W_block, target] 内未被连续缓存覆盖的区间。
- * 缺口按从新到旧处理；最老的缺口之后（最后处理）用块内剩余帧预算捕获
- * 本次 seek 已解码的窗口下沿回追帧，扩大连续覆盖下沿，不改变 W_block。
- */
-async function prefetchBackwardWindow(
-  session: SourceSession,
-  request: PrefetchWindowRequest,
-  window: PrefetchWindow,
-  sink: CanvasSink,
-  generation: number,
-  state: PrefillYieldState,
-): Promise<PrefillWindowOutcome> {
-  const plan = prefillBlockPlan(session, request, Math.max(0, window.before));
-  if (plan.capacityMiss) {
-    return {
-      cancelled: false,
-      stale: false,
-      frames: 0,
-      skipped: false,
-      capacityMiss: true,
-      blockSeconds: 0,
-      cachedSeconds: 0,
-    };
-  }
-  const target = Math.max(0, window.sourceTime);
-  const from = Math.max(0, target - plan.blockSeconds);
-  const gaps = rewindRing.missingIntervals(session.sourceId, from, target);
-  if (gaps.length === 0) {
-    return {
-      cancelled: false,
-      stale: false,
-      frames: 0,
-      skipped: true,
-      capacityMiss: false,
-      blockSeconds: plan.blockSeconds,
-      cachedSeconds: Math.max(0, target - from),
-    };
-  }
-
-  let frames = 0;
-  let cancelled = false;
-  let stale = false;
-  /** 块内最近解码帧的时长；用于回追预算与写入下沿估算。 */
-  let frameDurationEstimate = 1 / FPS_FALLBACK;
-  outer: for (let index = gaps.length - 1; index >= 0; index -= 1) {
-    if (requestCancelled(request)) {
-      cancelled = true;
-      break;
-    }
-    if (session.prefillGeneration !== generation) {
-      stale = true;
-      break;
-    }
-    const gap = gaps[index]!;
-    let iteratorStart = gap.start;
-    let catchUp: { readonly floorSeconds: number; readonly frameBudget: number; written: number } | null = null;
-    // 最老的缺口（最后处理）下方是本次块窗口之外的源时间：反向 seek 必须
-    // 先解码缺口前的关键帧，这段回追帧已在本块解码。把块内剩余帧预算用于
-    // 这些帧，扩大连续覆盖下沿；起点不早于关键帧，不新增 seek 代价。
-    if (index === 0 && from > 1e-6) {
-      const gapFrames = Math.max(1, Math.ceil((gap.end - gap.start) / frameDurationEstimate - 1e-6));
-      if (plan.frameCapacity > frames + gapFrames) {
-        const keyPacket = await new EncodedPacketSink(session.track)
-          .getKeyPacket(gap.start)
-          .catch(() => null);
-        if (requestCancelled(request)) {
-          cancelled = true;
-          break;
-        }
-        if (session.prefillGeneration !== generation) {
-          stale = true;
-          break;
-        }
-        const catchUpPlan = planPrefillCatchUp({
-          windowFrom: from,
-          frameCapacity: plan.frameCapacity,
-          writtenFrames: frames,
-          remainingGapSeconds: Math.max(0, gap.end - gap.start),
-          frameDuration: frameDurationEstimate,
-          keyframeTime: keyPacket ? Math.max(0, keyPacket.timestamp) : null,
-        });
-        if (catchUpPlan.frameBudget > 0 && catchUpPlan.startSeconds < gap.start - 1e-6) {
-          iteratorStart = catchUpPlan.startSeconds;
-          catchUp = {
-            floorSeconds: catchUpPlan.floorSeconds,
-            frameBudget: catchUpPlan.frameBudget,
-            written: 0,
-          };
-        }
-      }
-    }
-    let catchUpGaps = catchUp
-      ? rewindRing.missingIntervals(session.sourceId, catchUp.floorSeconds, from)
-      : [];
-    // 下沿已被前一块的回追帧覆盖时不再回追，避免重复绘制；仍从缺口起点请求。
-    if (catchUp && catchUpGaps.length === 0) {
-      catchUp = null;
-      catchUpGaps = [];
-      iteratorStart = gap.start;
-    }
-    const iterator = sink.canvases(iteratorStart);
-    try {
-      while (true) {
-        if (requestCancelled(request)) {
-          cancelled = true;
-          break outer;
-        }
-        if (session.prefillGeneration !== generation) {
-          stale = true;
-          break outer;
-        }
-        if (!(await yieldToInteractive(request, state))) {
-          cancelled = true;
-          break outer;
-        }
-        const { value, done } = await iterator.next();
-        if (done || !value) break;
-        // gap.end 已是下一段缓存帧的起点，起点在 gap.end 的帧无需重复解码。
-        if (value.timestamp > gap.end + 1e-6) break;
-        const duration = frameDuration(value);
-        frameDurationEstimate = duration;
-        const frameEnd = value.timestamp + duration;
-        if (catchUp && frameEnd <= gap.start + 1e-6) {
-          // 回追帧：只写窗口下沿以下、预算下沿以上且确实缺失的帧。
-          if (catchUp.written >= catchUp.frameBudget) continue;
-          if (!(frameEnd <= from + 1e-6)) continue;
-          const writeFloor = Math.max(catchUp.floorSeconds, from - catchUp.frameBudget * duration);
-          if (!(frameEnd > writeFloor + 1e-6)) continue;
-          if (!overlapsIntervals(catchUpGaps, value.timestamp, frameEnd)) continue;
-          const bitmap = await createImageBitmap(value.canvas, PREMULTIPLIED_BITMAP);
-          if (requestCancelled(request)) {
-            bitmap.close();
-            cancelled = true;
-            break outer;
-          }
-          if (session.prefillGeneration !== generation) {
-            bitmap.close();
-            stale = true;
-            break outer;
-          }
-          if (rewindRing.add({
-            sourceId: session.sourceId,
-            time: value.timestamp,
-            duration,
-            bitmap,
-          }, target)) {
-            frames += 1;
-            catchUp.written += 1;
-          } else {
-            bitmap.close();
-          }
-          continue;
-        }
-        if (frameEnd <= gap.start - 1e-6) continue;
-        const bitmap = await createImageBitmap(value.canvas, PREMULTIPLIED_BITMAP);
-        if (requestCancelled(request)) {
-          bitmap.close();
-          cancelled = true;
-          break outer;
-        }
-        if (session.prefillGeneration !== generation) {
-          bitmap.close();
-          stale = true;
-          break outer;
-        }
-        if (rewindRing.add({
-          sourceId: session.sourceId,
-          time: value.timestamp,
-          duration,
-          bitmap,
-        }, target)) {
-          frames += 1;
-        } else {
-          bitmap.close();
-        }
-        if (frameEnd >= gap.end - 1e-6) break;
-      }
-    } finally {
-      await iterator.return?.(undefined).catch(() => undefined);
-    }
-  }
-
-  return {
-    cancelled,
-    stale,
-    frames,
-    skipped: false,
-    capacityMiss: false,
-    blockSeconds: plan.blockSeconds,
-    cachedSeconds: cancelled || stale ? 0 : cachedSecondsBefore(session.sourceId, from, target),
-  };
-}
-
-/**
- * 后台预填：用独立 CanvasSink 在窗口内解码并写入同一播放头缓存。
- * 方向预填只补连续缓存缺口；交互请求在途时逐帧让出。不占用交互
- * sink/iterator 与 source 串行锁；逐帧检查取消/代次。
- */
-async function prefetchWindow(request: PrefetchWindowRequest): Promise<void> {
-  if (request.source.kind !== "video" || request.windows.length === 0) {
-    post({ type: "prefetched", result: {
-      requestId: request.requestId,
-      sessionId: request.sessionId,
-      mediaId: request.mediaId,
-      frames: 0,
-      skipped: true,
-      ringFrames: rewindRing.size,
-      ringBytes: rewindRing.byteLength,
-    } });
-    return;
-  }
-
-  let session: SourceSession | null = null;
-  let frames = 0;
-  let skipped = true;
-  let capacityMiss = false;
-  let blockSeconds = 0;
-  let cachedSeconds = 0;
-  let stale = false;
-  const state: PrefillYieldState = { yielded: false };
-  try {
-    session = await openSource(request);
-    session.lastUsed = Date.now();
-    session.busy += 1;
-    if (requestCancelled(request)) return;
-
-    // 与交互输出几何一致，确保缓存帧可直接用于预览；预填与交互解码
-    // 使用不同帧，临时 sink 只需一个画布。
-    const generation = session.prefillGeneration;
-    const sink = createSink(
-      session.track,
-      session.width,
-      session.height,
-      sinkTargetOf(request, session.width, session.height),
-      1,
-    );
-    for (const window of request.windows) {
-      if (requestCancelled(request)) return;
-      if (session.prefillGeneration !== generation) {
-        stale = true;
-        break;
-      }
-      const outcome = (window.after ?? 0) > 0
-        ? await prefetchForwardWindow(session, request, window, sink, generation, state)
-        : await prefetchBackwardWindow(session, request, window, sink, generation, state);
-      frames += outcome.frames;
-      if (!outcome.skipped) skipped = false;
-      capacityMiss = capacityMiss || outcome.capacityMiss;
-      blockSeconds = Math.max(blockSeconds, outcome.blockSeconds);
-      cachedSeconds = Math.max(cachedSeconds, outcome.cachedSeconds);
-      if (outcome.cancelled) return;
-      if (outcome.stale) {
-        stale = true;
-        break;
-      }
-    }
-
-    if (requestCancelled(request)) return;
-    post({ type: "prefetched", result: {
-      requestId: request.requestId,
-      sessionId: request.sessionId,
-      mediaId: request.mediaId,
-      frames,
-      skipped,
-      capacityMiss,
-      yielded: state.yielded,
-      blockSeconds,
-      cachedSeconds,
-      ringFrames: rewindRing.size,
-      ringBytes: rewindRing.byteLength,
-      ...(stale ? { stale: true } : {}),
-    } });
-  } catch (error) {
-    if (!requestCancelled(request)) {
-      post({ type: "error", error: {
-        requestId: request.requestId,
-        sessionId: request.sessionId,
-        ...mediaWorkerErrorFields(error),
-      } });
-    }
-  } finally {
-    cancelledRequests.delete(request.requestId);
-    if (session) session.busy = Math.max(0, session.busy - 1);
-  }
-}
 
 /** 完成取消标记的消费：每个请求最多命中一次，避免集合无限增长。 */
 function consumeCancelled(requestId: number): boolean {
@@ -2192,19 +1647,12 @@ function bitmapOptions(
 scope.onmessage = (event) => {
   const message = event.data;
   if (message.type === "decode") {
-    const interactive = message.request.source.kind === "video"
-      && (message.request.cache === "scrub" || message.request.cache === "exact");
-    if (interactive) interactivePending += 1;
     void decode(message.request).catch((error: unknown) => {
       post({ type: "error", error: {
         requestId: message.request.requestId,
         sessionId: message.request.sessionId,
         ...mediaWorkerErrorFields(error),
       } });
-    }).finally(() => {
-      if (!interactive) return;
-      interactivePending = Math.max(0, interactivePending - 1);
-      if (interactivePending === 0) wakeInteractiveWaiters();
     });
     return;
   }
@@ -2222,14 +1670,6 @@ scope.onmessage = (event) => {
     void describe(message.request);
     return;
   }
-  if (message.type === "sample-anchors") {
-    void sampleAnchors(message.request);
-    return;
-  }
-  if (message.type === "prefetch-window") {
-    void prefetchWindow(message.request);
-    return;
-  }
   if (message.type === "cancel-session") {
     // 该 session 及更新的请求仍然有效，只丢弃更旧的请求。
     currentGeneration = Math.max(currentGeneration, message.sessionId);
@@ -2244,7 +1684,6 @@ scope.onmessage = (event) => {
       void sparse.iterator.return(undefined).catch(() => undefined);
     }
     for (const session of sources.values()) {
-      session.prefillGeneration += 1;
       void session.iterator?.return(undefined).catch(() => undefined);
       session.iterator = null;
       session.current = null;
@@ -2270,13 +1709,10 @@ scope.onmessage = (event) => {
         void sparse.iterator.return(undefined).catch(() => undefined);
       }
     }
-    // 预填可能正在等待交互空闲；立即唤醒以便检查取消标记。
-    wakeInteractiveWaiters();
     return;
   }
   if (message.type === "dispose") {
     disposed = true;
-    wakeInteractiveWaiters();
     for (const iterator of activeInteractiveSeeks.values()) {
       void iterator.return(undefined).catch(() => undefined);
     }

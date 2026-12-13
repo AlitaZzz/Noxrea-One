@@ -174,3 +174,90 @@ describe("不可用结果仍带时长（规则 5.3）", () => {
     expect(result.current).toEqual({ peaks: null, duration: 1500, status: "unavailable" });
   });
 });
+
+describe("取源变体与代理失败隔离", () => {
+  it("同一逻辑源切换取源 token 时重新扫描；token 不变时 URL 刷新不重扫", async () => {
+    const getSource = vi.fn(async () => null);
+    const first = deferred<{ status: "ready"; peaks: typeof PEAKS }>();
+    const second = deferred<{ status: "ready"; peaks: typeof PEAKS }>();
+    service.get.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const { result, rerender } = renderHook(
+      ({ token }: { token: string }) => useAudioPeaks("1/vv/v.mp4", {
+        mode: "range",
+        duration: 10,
+        getSource,
+        token,
+      }),
+      { initialProps: { token: "proxy:range" } },
+    );
+    expect(service.get).toHaveBeenCalledTimes(1);
+
+    // 同一变体的 URL/签名刷新：token 不变，不重启扫描
+    rerender({ token: "proxy:range" });
+    expect(service.get).toHaveBeenCalledTimes(1);
+
+    // 代理 → 原源：换变体必须按新源重新扫描
+    rerender({ token: "original:range" });
+    expect(service.get).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe("loading");
+
+    second.resolve({ status: "ready", peaks: PEAKS });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+  });
+
+  it("代理变体跳过逻辑源失败记忆并把 transientFailure 传给服务层", async () => {
+    const blob = new Blob([new Uint8Array([1, 2, 3])]);
+    // 原源在本会话已确认解码失败；代理编码不同，仍必须尝试
+    service.peekFailure.mockReturnValue({
+      status: "unavailable",
+      duration: 12,
+      error: "decode_failed",
+    });
+    service.get.mockResolvedValue({ status: "ready", peaks: PEAKS });
+
+    const { result } = renderHook(() => useAudioPeaks("1/ww/w.mp4", {
+      mode: "blob",
+      blob,
+      duration: 8,
+      token: "proxy:blob",
+      transientFailure: true,
+    }));
+
+    expect(service.get).toHaveBeenCalledWith("1/ww/w.mp4", {
+      blob: { blob, duration: 8 },
+      transientFailure: true,
+      variantKey: "proxy:blob",
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+  });
+});
+
+describe("短代理 Blob 模式", () => {
+  it("直接以共享 Blob 与代理时长取数，不走 full-buffer 路径", async () => {
+    const blob = new Blob([new Uint8Array([1, 2, 3])]);
+    service.get.mockResolvedValue({ status: "ready", peaks: PEAKS });
+
+    const { result } = renderHook(() => useAudioPeaks("1/aa/a.mp4", {
+      mode: "blob",
+      blob,
+      duration: 8,
+    }));
+
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(service.get).toHaveBeenCalledWith("1/aa/a.mp4", {
+      blob: { blob, duration: 8 },
+    });
+  });
+
+  it("Blob 或时长无效时落为不可用，不发起取数", () => {
+    const { result } = renderHook(() => useAudioPeaks("1/bb/b.mp4", {
+      mode: "blob",
+      blob: new Blob([]),
+      duration: 0,
+    }));
+
+    expect(result.current).toEqual({ peaks: null, duration: null, status: "unavailable" });
+    expect(service.get).not.toHaveBeenCalled();
+  });
+});

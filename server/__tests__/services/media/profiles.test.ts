@@ -38,27 +38,27 @@ describe("canonicalJson", () => {
 describe("代理配方摘要", () => {
   it("同一参数键序不同 → 摘要相同", () => {
     const reordered = {
-      audio: { bitrateKbps: 96, codec: "aac" },
-      video: { crf: 30, container: "mp4" as const, preset: "veryfast" as const, codec: "libx264" },
+      audio: { bitrateKbps: 128, codec: "aac" },
+      video: { crf: 28, container: "mp4" as const, preset: "veryfast" as const, codec: "libx264" },
       gopSeconds: 1,
-      maxWidth: 480,
+      maxShortSide: 720,
     };
     expect(proxyDigestOf(reordered)).toBe(proxyDigestOf(DEFAULT_PROXY_PARAMS));
   });
 
   it("任一参数变化 → 摘要变化", () => {
     const base = proxyDigestOf(DEFAULT_PROXY_PARAMS);
-    expect(proxyDigestOf({ ...DEFAULT_PROXY_PARAMS, maxWidth: 481 })).not.toBe(base);
+    expect(proxyDigestOf({ ...DEFAULT_PROXY_PARAMS, maxShortSide: 721 })).not.toBe(base);
     expect(
       proxyDigestOf({
         ...DEFAULT_PROXY_PARAMS,
-        video: { ...DEFAULT_PROXY_PARAMS.video, crf: 31 },
+        video: { ...DEFAULT_PROXY_PARAMS.video, crf: 29 },
       }),
     ).not.toBe(base);
     expect(
       proxyDigestOf({
         ...DEFAULT_PROXY_PARAMS,
-        audio: { ...DEFAULT_PROXY_PARAMS.audio, bitrateKbps: 128 },
+        audio: { ...DEFAULT_PROXY_PARAMS.audio, bitrateKbps: 129 },
       }),
     ).not.toBe(base);
   });
@@ -79,14 +79,14 @@ describe("雪碧图配方摘要", () => {
     expect(spriteDigestOf({ ...DEFAULT_SPRITE_PARAMS, cellWidth: 161 }, proxyDigest)).not.toBe(base);
     expect(spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigest, 2)).not.toBe(base);
     expect(
-      spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigestOf({ ...DEFAULT_PROXY_PARAMS, maxWidth: 481 })),
+      spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigestOf({ ...DEFAULT_PROXY_PARAMS, maxShortSide: 721 })),
     ).not.toBe(base);
   });
 });
 
 describe("行内配方快照", () => {
   it("解析 params / runtime 快照，digest 与快照参数同源", () => {
-    const params = { ...DEFAULT_PROXY_PARAMS, maxWidth: 640 };
+    const params = { ...DEFAULT_PROXY_PARAMS, maxShortSide: 640 };
     const recipe = proxyRecipeOf({
       kind: "proxy",
       profileId: "proxy.scrub",

@@ -35,8 +35,11 @@ const audioCodecSchema = z.string().regex(/^[a-z0-9_]+$/i).max(32);
 
 export const proxyParamsSchema = z
   .object({
-    /** 代理目标宽度上限（px）；源更小时按源宽输出，不放大。 */
-    maxWidth: z.number().int().min(16).max(4096),
+    /**
+     * 代理目标短边上限（px）：横竖屏统一按短边缩放，长边等比推导；
+     * 源短边更小时按源尺寸输出，不放大（timeline-proxy-first-media.md 2.2）。
+     */
+    maxShortSide: z.number().int().min(16).max(4096),
     /** 关键帧间隔（秒）；拖动 seek 最坏解码该时长。 */
     gopSeconds: z.number().positive().min(0.1).max(10),
     video: z
@@ -151,10 +154,10 @@ export class MediaProfileError extends Error {
 
 /** 输出参数的默认配方；管理端修改直接 UPDATE 当前行，不改默认值。 */
 export const DEFAULT_PROXY_PARAMS: ProxyParams = {
-  maxWidth: 480,
+  maxShortSide: 720,
   gopSeconds: 1,
-  video: { codec: "libx264", preset: "veryfast", crf: 30, container: "mp4" },
-  audio: { codec: "aac", bitrateKbps: 96 },
+  video: { codec: "libx264", preset: "veryfast", crf: 28, container: "mp4" },
+  audio: { codec: "aac", bitrateKbps: 128 },
 };
 
 export const DEFAULT_SPRITE_PARAMS: SpriteParams = {

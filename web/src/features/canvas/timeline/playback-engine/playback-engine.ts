@@ -19,17 +19,9 @@ import type {
   MediaSessionSource,
   MediaSourceHandle,
   MediaSourceVariant,
-  PrefetchWindow,
 } from "../media-session";
-import { MediaSessionPool, mediaSourceKeyOf } from "../media-session";
-import { AnchorStore } from "../preview/anchor-store";
+import { MediaSessionPool } from "../media-session";
 import { capVisualSamplingSize, containRect, visualSamplingSize } from "../preview/frame";
-import {
-  type PreviewProxyCache,
-  type PreviewProxyDescriptor,
-  type PreviewProxyStatusProvider,
-  previewProxyVariantOf,
-} from "../preview/preview-proxy-cache";
 import {
   type PreviewLayerTarget,
   PreviewScheduler,
@@ -42,10 +34,19 @@ import {
   SourceStore,
   type TimelineMediaKind,
 } from "../source";
+import {
+  type ProxyEditSource,
+  type ProxyMediaCache,
+  type ProxyMediaDescriptor,
+  type ProxyMediaStatusProvider,
+  proxyMediaVariantOf,
+} from "../source/proxy-media-cache";
 import { rasterizeTimelineText } from "../text/text-rasterizer";
 import { audioEventId, audioGainKeyOf, audioTimelineKeyOf } from "./document";
+import { PlaybackSourceProvider } from "./playback-source-provider";
 import type {
   AudioFrameRef,
+  EditSourceState,
   PlaybackEngineDocument,
   PlaybackEngineSink,
   VisualFrameRef,
@@ -64,11 +65,6 @@ export interface PlaybackEngineOptions {
   readonly stats?: MediaStats;
   /** 测试注入：音频调度器；默认按 getAudioContext 自建。 */
   readonly audioScheduler?: AudioScheduler;
-  /** 测试注入：anchor 使用独立会话池与缓存。 */
-  readonly anchorPool?: MediaSessionPool;
-  readonly anchorStore?: AnchorStore;
-  /** 关闭后台 anchor 采样（测试或受限环境）。 */
-  readonly anchorSampling?: boolean;
   /** 预览画布 backing 尺寸；帧按该上限等比解码，避免全分辨率解码后缩小。 */
   readonly getPreviewSize?: () => { readonly width: number; readonly height: number } | null;
   /** WebGL2 设备纹理能力；Canvas2D / Null 返回 null，不应用纹理预算。 */
@@ -80,43 +76,24 @@ export interface PlaybackEngineOptions {
   readonly getTransientBlendLayer?: () => boolean;
   /**
    * 保留最近一次暂停态帧到下一位图上屏，供预览瞬态变换重绘。
-   * sink.present 收到的帧在下次 present 前保持有效；播放/anchor 帧除外。
+   * sink.present 收到的帧在下次 present 前保持有效；播放帧除外。
    */
   readonly retainPresentedFrames?: boolean;
   /** 与胶片条共享的按源代理状态；缺省时预览定位始终使用原源。 */
-  readonly proxySources?: PreviewProxyStatusProvider;
+  readonly proxySources?: ProxyMediaStatusProvider;
   /** 编辑器级代理源缓存；缺省时即使有状态也不使用代理。 */
-  readonly proxyCache?: PreviewProxyCache;
+  readonly proxyCache?: ProxyMediaCache;
 }
 
 const FALLBACK_FPS = 30;
-const ANCHOR_SAMPLE_DELAY_MS = 800;
-const ANCHOR_RETRY_DELAY_MS = 600;
-/**
- * 需求驱动的 anchor 采样窗口：只覆盖播放头附近一个连续区间。
- * 旧实现按源全时长等距采样 150 帧，50min 源在打开阶段就读取约 116MB；
- * 而 anchor 只在目标 ±2s 内有意义，窗口外采样既浪费 I/O 也用不到。
- */
-const ANCHOR_WINDOW_SECONDS = 15;
-const ANCHOR_WINDOW_MIN_SPACING = 1;
-const ANCHOR_WINDOW_MAX_FRAMES =
-  (ANCHOR_WINDOW_SECONDS * 2) / ANCHOR_WINDOW_MIN_SPACING + 1;
-const ANCHOR_MAX_WIDTH = 192;
-const ANCHOR_MAX_ATTEMPTS = 2;
 const PIN_WINDOW_SECONDS = 10;
 const PIN_REFRESH_SECONDS = 1;
 /** 预览代理请求窗口：当前播放头 + 前后 2s 内可见视频源，最多 4 个。 */
 const PROXY_WINDOW_SECONDS = 2;
 const PROXY_MAX_SOURCES = 4;
-/** 暂停/定位/步进稳定后预滚播放头前窗口；连续输入会不断推迟。 */
-const PRE_ROLL_DELAY_MS = 150;
-/** 预填窗口上限；Worker 按 ring 预算计算实际 W_block（0.25–1.0s）。 */
-const PREFILL_MAX_WINDOW_SECONDS = 1;
-const PREFILL_BUDGET_RATIO = 0.75;
-const PREFILL_CONCURRENCY = 2;
-/** 方向缓存低水位：低于 max(0.15s, 0.3 × W_block) 时排下一块。 */
-const PREFILL_LOW_WATER_RATIO = 0.3;
-const MIN_PREFILL_LOW_WATER_SECONDS = 0.15;
+/** 播放代理请求窗口：向前预取 10s，最多 8 个源，尽量在跨源前完成生成/查询。 */
+const PLAYBACK_PROXY_WINDOW_SECONDS = 10;
+const PLAYBACK_PROXY_MAX_SOURCES = 8;
 
 /** 代理请求窗口内的源引用（原源或代理变体都按时间线 sourceId 归类）。 */
 interface ProxyWindowRef {
@@ -125,12 +102,17 @@ interface ProxyWindowRef {
   readonly src: string;
 }
 
+interface ProxyRetainer {
+  readonly preview: boolean;
+  readonly release: () => void;
+}
+
 /** 引擎视觉源映射键：时间线源 + 变体；与 Worker 会话键使用同一变体语义。 */
 function visualSourceKeyOf(
   sourceId: string,
-  proxy: PreviewProxyDescriptor | null,
+  proxy: ProxyMediaDescriptor | null,
 ): string {
-  return proxy ? `${sourceId}\u0000${previewProxyVariantOf(proxy.url)}` : sourceId;
+  return proxy ? `${sourceId}\u0000${proxyMediaVariantOf(proxy.url)}` : sourceId;
 }
 
 export class PlaybackEngine {
@@ -144,43 +126,10 @@ export class PlaybackEngine {
   private readonly schedule: (callback: () => void) => number;
   private readonly cancelSchedule: (handle: number) => void;
   private readonly stats: MediaStats;
-  private readonly anchorPool: MediaSessionPool;
-  private readonly ownsAnchorPool: boolean;
-  private readonly anchorStore: AnchorStore;
-  private readonly ownsAnchorStore: boolean;
-  private readonly anchorSamplingEnabled: boolean;
   private readonly getPreviewSize: (() => { readonly width: number; readonly height: number } | null) | undefined;
   private readonly getTextureCapabilities:
     (() => { readonly maxTextureSize: number } | null) | undefined;
   private readonly getTransientBlendLayer: (() => boolean) | undefined;
-  /** 已注册的视频源句柄：anchor 需求到来时按 mediaId 取回 */
-  private readonly anchorHandles = new Map<string, MediaSourceHandle>();
-  /** 每个源最近一次待采样需求（源时间）；同一源只保留最新位置 */
-  private readonly anchorDemands = new Map<string, number>();
-  private readonly anchorAttempts = new Map<string, number>();
-  /** 连续失败后本会话禁用该源的 anchor 采样 */
-  private readonly anchorDisabled = new Set<string>();
-  private anchorSamplingNow: { handle: MediaSourceHandle; time: number } | null = null;
-  private anchorAbort: AbortController | null = null;
-  private anchorTimer: ReturnType<typeof setTimeout> | null = null;
-  private preRollTimer: ReturnType<typeof setTimeout> | null = null;
-  private preRollAbort: AbortController | null = null;
-  private prefillTimer: ReturnType<typeof setTimeout> | null = null;
-  private prefillAbort: AbortController | null = null;
-  private prefillRunning = false;
-  private prefillDirection: -1 | 0 = 0;
-  private prefillTarget: number | null = null;
-  private prefillEpoch = 0;
-  /** 每个源最近一次完成块的连续覆盖锚点与秒数；用于低水位续块。 */
-  private readonly prefillCoverage = new Map<string, {
-    readonly anchor: number;
-    readonly cachedSeconds: number;
-    readonly blockSeconds: number;
-    /** 请求窗口已全部覆盖（含源起点裁短），源起点附近不再重复请求。 */
-    readonly complete: boolean;
-  }[]>();
-  /** 容量不足或失败过的源：本次方向会话内不再重试，避免重试风暴。 */
-  private readonly prefillBlocked = new Set<string>();
   private scrubbing = false;
   private audioPreloadRequested = false;
   private audioPreloadRunning = false;
@@ -188,18 +137,27 @@ export class PlaybackEngine {
   private document: PlaybackEngineDocument | null = null;
   /** 视觉源句柄：key = timeline sourceId + 变体；原源与代理可同时存在。 */
   private sources = new Map<string, MediaSourceHandle>();
-  private readonly proxySources: PreviewProxyStatusProvider | undefined;
-  private readonly proxyCache: PreviewProxyCache | undefined;
-  /** 当前暂停定位会话的按源代理选择；拖动/seek 期间固定，下一次边界重选。 */
-  private pausedProxyPlan = new Map<string, PreviewProxyDescriptor>();
-  /** 本会话开始时未选代理的源（sourceId → src）；结束前变为 ready 时记 readyDuringSession。 */
-  private readonly pausedProxyMisses = new Map<string, string>();
-  /** 预览请求窗口持有的状态查询释放函数，按原源 src 去重。 */
-  private readonly proxyRetainers = new Map<string, () => void>();
-  /** 已注册代理句柄的变体 → 就绪描述；用于解码失败回退。 */
-  private readonly proxyDescriptors = new Map<string, PreviewProxyDescriptor>();
-  /** 代理层失败后的原源重绘已排队，避免同一次目标的多个失败层重复 seek。 */
+  private readonly proxySources: ProxyMediaStatusProvider | undefined;
+  private readonly proxyCache: ProxyMediaCache | undefined;
+  /** 音频排程的播放会话源提供者：与视觉共用同一份编辑源解析。 */
+  private readonly playbackSourceProvider: PlaybackSourceProvider;
+  /** 播放失败暂停已排队，避免同一次目标的多个失败回调重复暂停。 */
+  private playbackFailurePauseQueued = false;
+  /** 预览/播放请求窗口持有的状态查询释放函数，按原源 src 去重。 */
+  private readonly proxyRetainers = new Map<string, ProxyRetainer>();
+  /** 已注册代理句柄的变体 → 就绪描述；用于解码失败时清理该变体。 */
+  private readonly proxyByVariant = new Map<string, ProxyMediaDescriptor>();
+  /** 文档源 src → sourceId；编辑源校验代理时长覆盖时使用。 */
+  private readonly sourceIdBySrc = new Map<string, string>();
+  /** 每个源当前注册的编辑源变体；手动降级/切回时释放旧变体会话。 */
+  private readonly appliedEditSources = new Map<string, string>();
+  /** 代理状态/手动降级变化订阅（编辑器挂载级状态层）。 */
+  private readonly proxyChangeUnsubscribe: (() => void) | undefined;
+  private proxyChangeQueued = false;
+  /** 代理失败占位重绘已排队，避免同一次目标的多个失败层重复 seek。 */
   private proxyFallbackRenderQueued = false;
+  /** 上次上报给编辑器的当前源状态签名；只有变化才回调。 */
+  private lastEditSourceStateKey = "";
   private previewPresented = false;
   private latest = 0;
   private sessionId = 0;
@@ -224,11 +182,6 @@ export class PlaybackEngine {
     this.pool = options.pool;
     this.sink = options.sink;
     this.stats = options.stats ?? new MediaStats();
-    this.anchorPool = options.anchorPool ?? new MediaSessionPool({ stats: this.stats });
-    this.ownsAnchorPool = options.anchorPool === undefined;
-    this.anchorStore = options.anchorStore ?? new AnchorStore();
-    this.ownsAnchorStore = options.anchorStore === undefined;
-    this.anchorSamplingEnabled = options.anchorSampling ?? true;
     this.getPreviewSize = options.getPreviewSize;
     this.getTextureCapabilities = options.getTextureCapabilities;
     this.getTransientBlendLayer = options.getTransientBlendLayer;
@@ -256,19 +209,6 @@ export class PlaybackEngine {
         }
         return accepted;
       },
-      resolveAnchor: (layer) => {
-        const sourceKey = mediaSourceKeyOf(layer.source);
-        const anchor = this.anchorStore.nearest(sourceKey, layer.sourceTime);
-        // anchor 只在精确帧迟到时使用；缺少附近 anchor 时按需求补采当前窗口，
-        // 不再在打开时扫描整个源（验收 1）。
-        if (!anchor && layer.source.kind === "video") {
-          this.requestAnchorSampling(layer.source, layer.sourceTime);
-        }
-        return anchor ? { time: anchor.time, bitmap: anchor.bitmap } : null;
-      },
-      onScrubDirectionChange: (direction, target) => {
-        this.handleScrubDirection(direction, target);
-      },
       onLayerError: (layer) => this.handleProxyLayerError(layer),
       stats: this.stats,
       schedule: this.schedule,
@@ -278,13 +218,26 @@ export class PlaybackEngine {
         this.sink.onRetainedReleased?.();
       },
     });
+    this.playbackSourceProvider = new PlaybackSourceProvider({
+      sourceStore: options.sourceStore,
+      ...(options.proxyCache ? { proxyCache: options.proxyCache } : {}),
+      stats: this.stats,
+      sourceOf: (src) => this.editSourceOf(src),
+      onProxyFailure: (src, proxy) => this.failProxy(src, proxy),
+      onUnavailable: (src) => this.handlePlaybackUnavailable(src),
+    });
     this.audio = options.audioScheduler ?? new TimelineAudioScheduler({
       getContext: options.getAudioContext,
-      // 音频源在排程窗口内按需获取；SourceStore 只解析描述，不预取音频字节
-      sourceProvider: options.sourceStore,
+      // 音频源在排程窗口内按需获取；视频源与视觉共用同一份编辑源解析，
+      // 不预取音频字节。
+      sourceProvider: this.playbackSourceProvider,
       stats: this.stats,
+      onSourceOpenFailure: (clip, reason) => this.handleAudioSourceOpenFailure(clip, reason),
     });
     this.ownsAudio = options.audioScheduler === undefined;
+    this.proxyChangeUnsubscribe = options.proxySources?.subscribeChanges?.(
+      () => this.queueProxySourcesChange(),
+    );
   }
 
   setDocument(document: PlaybackEngineDocument): void {
@@ -311,35 +264,36 @@ export class PlaybackEngine {
 
   private updateVisualDocument(): void {
     this.stats.increment("engine.visualUpdate");
-    this.cancelPreRoll();
     this.resetVisualPump();
     if (this.playing) {
       this.requestPlaybackFrame(this.clock.now());
       return;
     }
     void this.renderExact(this.latest);
-    this.schedulePreRoll();
   }
 
   private async refreshDocument(document: PlaybackEngineDocument): Promise<void> {
     const generation = ++this.documentGeneration;
     this.stats.increment("engine.document");
-    this.cancelPreRoll();
-    // 音频与视觉互不依赖：音频刷新先启动，视觉源准备并行进行。
-    // 仅增益/静音变化时只更新在途 GainNode，不等待视觉重建，也不重启排程。
-    const audioTask = this.refreshAudio(document, generation);
-    // 文档/源版本变化是变体切换边界：作废暂停计划、状态请求窗口与短代理读取，
-    // 只保留仍属于本文档的代理 Blob 条目。
-    this.clearProxyPlan();
+    // 文档/源版本变化：释放旧请求窗口与短代理读取，只保留仍属于本文档的
+    // 代理 Blob 条目；编辑源由共享状态层按源给出，不需要固定变体计划。
     this.releaseProxyWindow();
     this.proxyCache?.cancelLoads();
+    this.sourceIdBySrc.clear();
+    for (const ref of document.sourceRefsNear?.(0, document.duration) ?? []) {
+      this.sourceIdBySrc.set(ref.src, ref.sourceId);
+    }
+    for (const span of document.visualSpans?.() ?? []) {
+      if (!this.sourceIdBySrc.has(span.src)) this.sourceIdBySrc.set(span.src, span.sourceId);
+    }
+    // 音频与视觉互不依赖：音频刷新与视觉源准备并行进行。
+    const audioTask = this.refreshAudio(document, generation);
     const retainedProxyKeys = this.documentVideoSourceKeys(document);
     if (retainedProxyKeys) this.proxyCache?.retainSources(retainedProxyKeys);
-    this.proxyDescriptors.clear();
+    this.proxyByVariant.clear();
+    this.appliedEditSources.clear();
+    for (const handle of this.sources.values()) this.pool.releaseSource(handle);
     this.sources.clear();
-    this.anchorHandles.clear();
-    this.anchorDemands.clear();
-    this.cancelAnchorSampling();
     // 文档替换属于数据钳制：按新文档时长收回播放头，与编辑器的数据钳制一致；
     // UI 驱动的 seek/scrub 不走这里，可寻址上界由编辑器按有效跨度负责（model-revision 1.12）。
     this.latest = Math.min(this.latest, document.duration);
@@ -361,10 +315,9 @@ export class PlaybackEngine {
     }
     if (generation !== this.documentGeneration) return;
     this.updatePinnedSources();
-    // 打开/换文档即并行发起窗口内代理状态查询；首帧已经用原源上屏，不等待。
+    // 打开/换文档即并行发起窗口内代理状态查询；未就绪源显示占位，不等待。
     this.syncProxyWindow();
-    this.scheduleAnchorSampling();
-    this.schedulePreRoll();
+    this.syncEditSourceState();
   }
 
   /**
@@ -378,15 +331,16 @@ export class PlaybackEngine {
     generation: number,
   ): Promise<void> {
     const refs = document.audioClips();
-    const timelineKey = audioTimelineKeyOf(refs);
+    // 只传源引用：音频字节在排程窗口内由 SourceProvider 获取（规则 3.1）。
+    // 播放变体参与排程键：同一 sourceId 的代理/原源必须重建 sink。
+    const clips = this.resolveAudioClips(refs);
+    const timelineKey = this.audioScheduleKeyOf(refs, clips);
     const gainKey = audioGainKeyOf(refs);
     const timelineChanged = this.appliedAudioTimelineKey !== timelineKey;
     if (!timelineChanged && this.appliedAudioGainKey === gainKey) return;
     // 快速路径不递增文档代次：用独立序号保证并发刷新中只有最新一次落盘，
     // 避免较早的异步解析在较晚的刷新之后覆盖音频投影。
     const refreshSeq = ++this.audioRefreshSeq;
-    // 只传源引用：音频字节在排程窗口内由 SourceProvider 获取（规则 3.1）
-    const clips = this.resolveAudioClips(refs);
     if (
       this.disposed
       || this.document !== document
@@ -415,14 +369,17 @@ export class PlaybackEngine {
   private async prepareSources(document: PlaybackEngineDocument): Promise<Map<string, MediaSourceHandle>> {
     const prepared = new Map<string, MediaSourceHandle>();
     for (const ref of document.visualAt(this.latest)) {
-      const proxy = this.pausedProxyPlan.get(ref.sourceId) ?? null;
-      const key = visualSourceKeyOf(ref.sourceId, proxy);
+      const edit = this.editSourceOf(ref.src, ref.sourceId);
+      const key = visualSourceKeyOf(
+        ref.sourceId,
+        edit.kind === "proxy" ? edit.proxy : null,
+      );
       if (prepared.has(key)) continue;
       try {
         const source = await this.ensureSource(ref, prepared);
         if (source) prepared.set(key, source);
       } catch {
-        // 单个源不可用时跳过该层；其它可见层仍按原计划准备。
+        // 单个源不可用时跳过该层；其它可见层仍按原编辑源准备。
       }
     }
     return prepared;
@@ -443,13 +400,18 @@ export class PlaybackEngine {
   async play(): Promise<void> {
     if (this.disposed || this.playing || this.playRequested || !this.document) return;
     if (this.latest >= this.getDuration() - this.frameDuration() / 2) this.latest = 0;
+    // 起播门控：当前播放头所在视觉/音频视频源必须已有编辑源（代理或手动降级），
+    // 未就绪时不读原源、不启动时钟，由编辑器提示等待。
+    if (!this.canConsumeAt(this.latest)) {
+      this.stats.increment("playback.blocked.notReady");
+      this.sink.onPlaybackBlocked?.("source-not-ready");
+      this.syncEditSourceState();
+      return;
+    }
     this.playRequested = true;
     this.stats.increment("engine.play");
-    this.cancelPreRoll();
-    this.cancelAnchorSampling();
-    // 播放入口立即放弃暂停期的代理变体与短代理读取（规则 2.4 / 4.6 / 5.2），
-    // 不在播放入口等待任何代理结果。
-    this.useOriginalSources();
+    // 播放窗口向前预取；不等待任何代理结果（规则 4.3）。
+    this.syncProxyWindow();
     const token = ++this.playToken;
     const session = ++this.sessionId;
     const started = await this.clock.start(this.latest, session);
@@ -468,13 +430,16 @@ export class PlaybackEngine {
     this.playing = true;
     this.resetVisualPump();
     this.scheduler.setPlaying(true);
+    this.syncProxyWindow();
+    this.syncEditSourceState();
     // 音频排程只登记源引用，不预取音频字节，不阻塞画面起播；准备完成后按当前
     // 时钟起排，起排锚点与 MasterClock 使用同一时间映射，不会产生音画偏移。
     const document = this.document;
     const audioRefs = document.audioClips();
-    const timelineKey = audioTimelineKeyOf(audioRefs);
+    const audioClips = this.resolveAudioClips(audioRefs);
+    const timelineKey = this.audioScheduleKeyOf(audioRefs, audioClips);
     const gainKey = audioGainKeyOf(audioRefs);
-    void this.audio.prepare(this.resolveAudioClips(audioRefs)).then(() => {
+    void this.audio.prepare(audioClips).then(() => {
       if (this.disposed || !this.playing || this.document !== document) return;
       // 准备期间可能已 seek：按当前时钟与最新 session 起排，而不是用过期的起播时间。
       this.appliedAudioTimelineKey = timelineKey;
@@ -488,26 +453,22 @@ export class PlaybackEngine {
     this.cancelPendingPlay();
     if (!this.playing) return;
     this.stats.increment("engine.pause");
-    this.cancelPreRoll();
     const time = this.haltPlayback();
     this.sink.setPlayhead(time);
-    // 播放停止后的第一次定位重新选择变体（规则 4.6）。
-    this.selectPausedProxyPlan();
+    this.sink.onSessionChange?.("end");
+    this.syncProxyWindow();
+    this.syncEditSourceState();
     this.updatePinnedSources();
-    this.scheduleAnchorSampling();
     logMediaStats(this.getMediaStats(), "pause");
     void this.renderExact(time);
-    this.schedulePreRoll();
   }
 
   stop(): void {
     this.cancelPendingPlay();
     this.stats.increment("engine.stop");
-    this.cancelPreRoll();
     this.scrubbing = false;
     this.stopPlayback();
     this.updatePinnedSources();
-    this.scheduleAnchorSampling();
     logMediaStats(this.getMediaStats(), "stop");
     this.sink.onSessionChange?.("end");
   }
@@ -515,7 +476,6 @@ export class PlaybackEngine {
   async seek(time: number): Promise<void> {
     if (this.disposed) return;
     this.stats.increment("engine.seek");
-    this.cancelPreRoll();
     // seek 取代尚未提交的 play；若用户此前已请求播放，则在定位完成后按新
     // 位置重新启动，而不是让旧启动在稍后把播放头拉回旧时间。
     const resumePlayback = this.playRequested || this.playing;
@@ -525,25 +485,39 @@ export class PlaybackEngine {
     this.latest = target;
     this.sessionId += 1;
     const session = this.sessionId;
-    this.audio.seek(target, session);
     this.sink.setPlayhead(target);
     this.resetVisualPump();
     this.scrubToken += 1;
+    this.syncProxyWindow();
+    if (this.playing && !this.canConsumeAt(target)) {
+      // 播放中跳到未就绪源：在目标位置暂停，不读原源，也不自动恢复播放。
+      this.stats.increment("playback.blocked.notReady");
+      this.pauseAt(target, "source-not-ready");
+      this.lastRequestedFrame = this.frameIndexOf(target);
+      return;
+    }
     if (this.playing) {
-      this.useOriginalSources();
+      const audioRefs = this.document?.audioClips() ?? [];
+      const clips = this.resolveAudioClips(audioRefs);
+      await this.audio.prepare(clips);
+      // prepare 等待期间用户可能 pause 或再次 seek：不得把播放重新启动。
+      if (this.disposed || !this.playing || session !== this.sessionId) return;
+      this.appliedAudioTimelineKey = this.audioScheduleKeyOf(audioRefs, clips);
+      this.appliedAudioGainKey = audioGainKeyOf(audioRefs);
+      this.audio.seek(target, session);
       const started = await this.clock.start(target, session);
       if (this.disposed || !started || session !== this.sessionId) return;
       this.scheduler.setPlaying(true);
+      this.syncProxyWindow();
       void this.audio.start(target, session);
     } else {
-      // 独立点击 seek 是新的变体选择边界；拖动中沿用既有计划。
-      this.selectPausedProxyPlan();
+      this.audio.seek(target, session);
+      this.syncProxyWindow();
     }
     await this.renderExact(target);
     this.lastRequestedFrame = this.frameIndexOf(target);
     this.updatePinnedSources();
-    this.scheduleAnchorSampling();
-    this.schedulePreRoll();
+    this.syncEditSourceState();
     if (
       resumePlayback
       && !this.playing
@@ -561,9 +535,6 @@ export class PlaybackEngine {
   async step(time: number): Promise<void> {
     if (this.disposed) return;
     this.stats.increment("engine.step");
-    const previous = this.latest;
-    // 只清 settle 预滚；连续步进的方向预填由下一个目标继续驱动。
-    this.clearPreRoll();
     if (this.playing) {
       this.haltPlayback();
       this.sink.setPlayhead(this.latest);
@@ -571,30 +542,23 @@ export class PlaybackEngine {
     const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
-    this.updateStepDirection(previous, target);
     this.sessionId += 1;
     this.audio.seek(target, this.sessionId);
     this.sink.setPlayhead(target);
     this.resetVisualPump();
-    // 逐帧步进属于一次独立定位边界，按当前播放头重选变体。
-    this.selectPausedProxyPlan();
+    this.syncProxyWindow();
     const preview = await this.toTargetsAt(target, "exact");
     if (!preview || this.disposed || token !== this.scrubToken) return;
     await this.scheduler.stepSeek(preview);
     if (this.disposed || token !== this.scrubToken) return;
-    // 目标构建完成后源句柄才齐全；目标未变也允许补一次规划。
-    this.updateDirectionPrefill(target);
     this.lastRequestedFrame = this.frameIndexOf(target);
     this.updatePinnedSources();
-    this.scheduleAnchorSampling();
-    this.schedulePreRoll();
+    this.syncEditSourceState();
   }
 
   async beginScrub(time: number): Promise<void> {
     if (this.disposed) return;
     this.scrubbing = true;
-    this.cancelPreRoll();
-    this.cancelAnchorSampling();
     this.haltPlayback();
     const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
@@ -604,9 +568,10 @@ export class PlaybackEngine {
     this.updatePinnedSources();
     this.sink.onSessionChange?.("begin");
     this.sink.setPlayhead(target);
-    // 每次 beginScrub 是本拖动的唯一变体选择边界（规则 2.3）；选择是同步的，
-    // 不等待代理状态查询，首次定位继续用原源出帧。
-    this.selectPausedProxyPlan();
+    // 拖动窗口跟随播放头；编辑源是共享状态同步读取，不等待代理查询，
+    // 未就绪源显示占位。
+    this.syncProxyWindow();
+    this.syncEditSourceState();
     // 会话同步进入：首个 move 可能早于 toTargetsAt 完成，先建立拖动状态，
     // 目标构建完成且期间没有更新的指针位置时再补首个目标。
     this.scheduler.beginScrub();
@@ -620,44 +585,36 @@ export class PlaybackEngine {
     const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
-    // 目标先于图层构建更新在途预填，避免块继续停在旧目标后方。
-    this.updateDirectionPrefill(target);
     this.sink.setPlayhead(target);
     // 请求窗口随播放头移动；变体计划保持 beginScrub 的选择不变。
     this.syncProxyWindow();
     const preview = await this.toTargetsAt(target, "scrub");
     if (!preview || token !== this.scrubToken || this.disposed) return;
     this.scheduler.updateScrub(preview);
-    this.updateDirectionPrefill(target);
   }
 
   async endScrub(time: number): Promise<void> {
     if (this.disposed) return;
-    // 松手立即停止方向预填，交给 exact settle 与 settle 预滚。
-    this.cancelPreRoll();
     const target = this.sanitizeTime(time);
     const token = ++this.scrubToken;
     this.latest = target;
-    // 拖动期间代理变为 ready 只记账，settle 仍用本会话已选变体（规则 2.3）。
-    this.noteProxyReadyDuringSession();
+    this.syncProxyWindow();
     const preview = await this.toTargetsAt(target, "exact");
     if (preview && token === this.scrubToken) await this.scheduler.endScrub(preview);
     this.scrubbing = false;
     this.updatePinnedSources();
-    this.scheduleAnchorSampling();
-    this.schedulePreRoll();
+    this.syncEditSourceState();
     void this.runAudioPreload();
     this.sink.onSessionChange?.("commit");
   }
 
   cancelScrub(): void {
-    this.cancelPreRoll();
     this.scrubToken += 1;
     this.scrubbing = false;
     this.scheduler.cancelScrub();
+    this.syncProxyWindow();
     this.updatePinnedSources();
-    this.scheduleAnchorSampling();
-    this.schedulePreRoll();
+    this.syncEditSourceState();
     void this.runAudioPreload();
     this.sink.onSessionChange?.("cancel");
     this.sink.setPlayhead(this.latest);
@@ -716,44 +673,32 @@ export class PlaybackEngine {
   /** 画布 backing 重建后重绘当前帧；不改变 transport 状态。 */
   redraw(): void {
     if (this.disposed) return;
-    // 画布 backing 可能已变化；旧几何的预填不得继续写入。
-    this.cancelPreRoll();
     const time = this.getTime();
     this.resetVisualPump();
     if (this.playing) {
       this.requestPlaybackFrame(time);
     } else {
       void this.renderExact(time);
-      this.schedulePreRoll();
     }
   }
 
-  /** 开发期统计快照；包含 anchor 驻留量的实际记账结果。 */
+  /** 开发期统计快照。 */
   getMediaStats(): MediaStatsSnapshot {
-    return {
-      ...this.stats.snapshot(),
-      "memory.anchorBytes": this.anchorStore.byteLength,
-      "memory.anchorFrames": this.anchorStore.size,
-    };
+    return this.stats.snapshot();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.stats.increment("engine.dispose");
-    // 先取快照再释放 anchor，dispose 日志才包含实际驻留量。
     const snapshot = this.getMediaStats();
-    this.cancelPreRoll();
-    this.cancelAnchorSampling();
     this.stopPlayback();
-    this.clearProxyPlan();
     this.releaseProxyWindow();
+    this.proxyChangeUnsubscribe?.();
     this.proxyCache?.cancelLoads();
     this.scheduler.dispose();
     if (this.ownsAudio) this.audio.dispose();
     this.pool.dispose();
-    if (this.ownsAnchorPool) this.anchorPool.dispose();
-    if (this.ownsAnchorStore) this.anchorStore.dispose();
     this.sourceStore.dispose();
     logMediaStats(snapshot, "dispose");
   }
@@ -833,13 +778,48 @@ export class PlaybackEngine {
       this.latest = duration;
       this.sink.setPlayhead(duration);
       this.sink.onSessionChange?.("end");
+      this.syncEditSourceState();
+      return;
+    }
+    // 跨入未就绪源：在片段边界暂停，不跳过、不读原源。
+    const blockedAt = this.blockedBoundaryBetween(this.latest, time);
+    if (blockedAt !== null) {
+      this.stats.increment("playback.blocked.notReady");
+      this.pauseAt(blockedAt, "source-not-ready");
       return;
     }
     this.latest = time;
     this.sink.setPlayhead(time);
     this.requestPlaybackFrame(time);
-    if (time - this.pinnedAt >= PIN_REFRESH_SECONDS) this.updatePinnedSources();
+    if (time - this.pinnedAt >= PIN_REFRESH_SECONDS) {
+      this.updatePinnedSources();
+      this.syncProxyWindow();
+    }
+    this.syncEditSourceState();
     this.raf = this.schedule(() => this.tick());
+  }
+
+  /** 在指定时间暂停播放（不是用户主动 pause）：用于边界门控与失败暂停。 */
+  private pauseAt(
+    time: number,
+    reason: "source-not-ready" | "source-unavailable" | "audio-unavailable",
+  ): void {
+    if (this.disposed) return;
+    this.cancelPendingPlay();
+    this.playing = false;
+    this.latest = this.sanitizeTime(time);
+    this.visualTarget = null;
+    this.clearRaf();
+    this.scheduler.setPlaying(false);
+    this.audio.pause();
+    this.clock.stop();
+    this.sink.setPlayhead(this.latest);
+    this.sink.onSessionChange?.("end");
+    this.sink.onPlaybackBlocked?.(reason);
+    this.syncProxyWindow();
+    this.syncEditSourceState();
+    this.updatePinnedSources();
+    void this.renderExact(this.latest);
   }
 
   private requestPlaybackFrame(time: number): void {
@@ -999,35 +979,69 @@ export class PlaybackEngine {
     ref: VisualFrameRef,
     sources: Map<string, MediaSourceHandle> = this.sources,
   ): Promise<MediaSourceHandle | null> {
-    const proxy = this.pausedProxyPlan.get(ref.sourceId) ?? null;
+    const edit = this.editSourceOf(ref.src, ref.sourceId);
+    if (edit.kind === "unavailable") {
+      this.appliedEditSources.set(ref.src, "unavailable");
+      this.stats.increment("preview.source.notReady");
+      return null;
+    }
+    this.appliedEditSources.set(ref.src, this.editSourceKeyOf(edit));
+    const proxy = edit.kind === "proxy" ? edit.proxy : null;
     const key = visualSourceKeyOf(ref.sourceId, proxy);
     const existing = sources.get(key);
     if (existing) {
       // 短代理可能在首次定位后才完成整包读取：同一代理变体在新目标构建时
       // 升级为 Blob 源（规则 3.2）。旧 URL 句柄留给已发出的请求自然完成，
-      // Worker 会话按 LRU 关闭；不中止，避免被误判为代理解码失败（规则 2.6）。
+      // Worker 会话按 LRU 关闭；不中止，避免被误判为代理解码失败。
       if (
         proxy
         && "type" in existing.source
         && existing.source.type === "url"
         && this.proxyCache?.hasBlob(proxy)
       ) {
-        this.anchorHandles.delete(mediaSourceKeyOf(existing));
         sources.delete(key);
         this.stats.increment("preview.proxy.blob.upgrade");
       } else {
         return existing;
       }
     }
-    const storeKey = sourceKeyOf(ref.kind, ref.src);
-    const resolved = await this.sourceStore.acquire(storeKey);
-    if (proxy && this.proxyCache) {
-      const proxyHandle = await this.registerProxySource(ref, resolved, proxy, sources);
-      if (proxyHandle) return proxyHandle;
-      // 代理不可用：本会话该源回退原源，下一次边界前不再选择该代理。
-      this.failProxySelection(ref.sourceId, ref.src, proxy);
+    if (edit.kind === "original") {
+      const storeKey = sourceKeyOf(ref.kind, ref.src);
+      const resolved = await this.sourceStore.acquire(storeKey);
+      if (this.disposed) return null;
+      this.stats.increment("preview.source.original");
+      return this.registerVisualSource(ref, resolved, sources, key);
     }
-    return this.registerVisualSource(ref, resolved, sources, key);
+    const cache = this.proxyCache;
+    if (!cache) return null;
+    let source: ResolvedTimelineSource | null = null;
+    try {
+      source = await cache.sourceFor({ id: ref.sourceId, src: ref.src }, edit.proxy);
+    } catch {
+      source = null;
+    }
+    if (this.disposed) return null;
+    if (!source) {
+      this.stats.increment("preview.source.notReady");
+      this.failProxy(ref.src, edit.proxy);
+      return null;
+    }
+    const variant = proxyMediaVariantOf(edit.proxy.url);
+    const handle = this.registerVisualSource(
+      ref,
+      source,
+      sources,
+      key,
+      variant,
+      // 代理 401/403/404 由缓存强制重描述一次；仍失败则走代理失败路径。
+      source.type === "url"
+        ? () => cache.refresh({ id: ref.sourceId, src: ref.src }, edit.proxy)
+        : undefined,
+    );
+    this.proxyByVariant.set(variant, edit.proxy);
+    cache.pin(edit.proxy);
+    this.stats.increment("preview.source.proxy");
+    return handle;
   }
 
   /** 视觉源句柄：远端源鉴权失效时由 Worker 错误码触发一次强制重描述（规则 1.5）。 */
@@ -1048,83 +1062,239 @@ export class PlaybackEngine {
       ...(variant ? { variant } : {}),
     });
     sources.set(key, handle);
-    if (handle.kind === "video") this.anchorHandles.set(mediaSourceKeyOf(handle), handle);
     return handle;
+  }
+
+  /** 代理读取/解码失败：标记状态失败并显示占位，不回退原源。 */
+  private failProxy(src: string, proxy: ProxyMediaDescriptor): void {
+    this.proxyCache?.unpin(proxy);
+    this.proxyCache?.drop(proxy);
+    this.proxySources?.reportSourceFailure(proxy.url);
+    this.releaseProxyVariant(proxyMediaVariantOf(proxy.url));
+    this.stats.increment("media.proxy.failed");
+    if (this.playing) this.queuePlaybackFailurePause();
+    else this.queueProxyFailureRender();
+  }
+
+  /** 播放中编辑源不可用：暂停并提示，不读原源。 */
+  private handlePlaybackUnavailable(
+    src: string,
+    reason: "source-not-ready" | "source-unavailable" | "audio-unavailable" = "source-not-ready",
+  ): void {
+    this.stats.increment("media.proxy.notReady");
+    if (this.playing) {
+      this.sink.onPlaybackBlocked?.(reason);
+      this.queuePlaybackFailurePause();
+    } else {
+      this.queueProxyFailureRender();
+    }
+    this.syncEditSourceState();
   }
 
   /**
-   * 代理变体：短代理命中时直接得到 Blob，否则先拿代理 Range 描述；
-   * 整包读取在缓存内部后台进行，不阻塞当前定位。
+   * 音频打开失败：
+   * - 无音轨不是错误（视频可以静音播放）；
+   * - 代理读取/解码失败 → 标记代理失败并暂停；
+   * - 原源/占位不可用 → 暂停并提示。
    */
-  private async registerProxySource(
-    ref: VisualFrameRef,
-    resolved: ResolvedTimelineSource,
-    proxy: PreviewProxyDescriptor,
-    sources: Map<string, MediaSourceHandle>,
-  ): Promise<MediaSourceHandle | null> {
-    const cache = this.proxyCache;
-    if (!cache) return null;
-    let source: ResolvedTimelineSource | null = null;
-    try {
-      source = await cache.sourceFor({ id: resolved.id, src: ref.src }, proxy);
-    } catch {
-      source = null;
-    }
-    if (!source || this.disposed) return null;
-    const variant = previewProxyVariantOf(proxy.url);
-    const handle = this.registerVisualSource(
-      ref,
-      source,
-      sources,
-      visualSourceKeyOf(ref.sourceId, proxy),
-      variant,
-      // 代理 401/403/404 由缓存强制重描述一次，仍失败则由解码错误路径回退（规则 2.6）。
-      source.type === "url"
-        ? () => cache.refresh({ id: resolved.id, src: ref.src }, proxy)
-        : undefined,
-    );
-    this.proxyDescriptors.set(variant, proxy);
-    cache.pin(proxy);
-    return handle;
-  }
-
-  /** 代理选择失败：移除计划、登记未命中并交给状态层回退原源。 */
-  private failProxySelection(
-    sourceId: string,
-    src: string,
-    proxy: PreviewProxyDescriptor,
+  private handleAudioSourceOpenFailure(
+    clip: ScheduledAudioClip,
+    reason: "open" | "no-audio-track",
   ): void {
-    const planned = this.pausedProxyPlan.delete(sourceId);
-    this.pausedProxyMisses.set(sourceId, src);
-    this.proxyCache?.unpin(proxy);
-    // 同一源的多层可能并发失败：只上报一次，避免重复计数与重复回退。
-    if (planned) this.proxySources?.reportSourceFailure(proxy.url);
+    if (reason === "no-audio-track") return;
+    const edit = this.editSourceOf(clip.source.src);
+    if (edit.kind === "proxy") {
+      this.failProxy(clip.source.src, edit.proxy);
+      return;
+    }
+    if (edit.kind === "unavailable") {
+      this.handlePlaybackUnavailable(clip.source.src, "audio-unavailable");
+      return;
+    }
+    if (this.playing) {
+      this.sink.onPlaybackBlocked?.("audio-unavailable");
+      this.queuePlaybackFailurePause();
+    }
   }
 
-  /** 代理变体解码失败（调度器单层错误）：释放 Blob 并回退该源原源。 */
+  /** 释放某个代理变体的全部视觉句柄；解码失败后避免继续使用旧会话。 */
+  private releaseProxyVariant(variant: string): void {
+    for (const [key, handle] of [...this.sources]) {
+      if (handle.variant !== variant) continue;
+      this.sources.delete(key);
+      this.pool.releaseSource(handle);
+    }
+    this.proxyByVariant.delete(variant);
+  }
+
+  /** 代理状态聚合：当前播放头的视频源是否已就绪/失败/手动降级。 */
+  private syncEditSourceState(): void {
+    const document = this.document;
+    if (!document) return;
+    const refs = document.visualAt(this.latest).filter((ref) => ref.kind === "video");
+    let state: EditSourceState | null = null;
+    for (const ref of refs) {
+      const edit = this.editSourceOf(ref.src, ref.sourceId);
+      if (edit.kind === "unavailable") {
+        const failed = edit.status === "failed" || edit.status === "request-failed";
+        state = failed
+          ? { kind: "failed", sourceId: ref.sourceId }
+          : { kind: "processing", sourceId: ref.sourceId };
+        break;
+      }
+      if (edit.kind === "original") {
+        state = { kind: "manual-original", sourceId: ref.sourceId };
+      } else if (state === null) {
+        state = { kind: "ready" };
+      }
+    }
+    const key = state ? `${state.kind}:${"sourceId" in state ? state.sourceId : ""}` : "";
+    if (key === this.lastEditSourceStateKey) return;
+    this.lastEditSourceStateKey = key;
+    this.sink.onEditSourceState?.(state);
+  }
+
+  /** 当前时间点视觉与活动音频视频源是否都有可消费的编辑源。 */
+  private canConsumeAt(time: number): boolean {
+    const document = this.document;
+    if (!document) return true;
+    for (const ref of document.visualAt(time)) {
+      if (ref.kind === "video" && !this.isSourceConsumable(ref.src, ref.sourceId)) return false;
+    }
+    for (const clip of document.audioClips()) {
+      if (clip.kind !== "video") continue;
+      if (clip.timelineStart > time || time >= clip.timelineEnd) continue;
+      if (!this.isSourceConsumable(clip.src, clip.sourceId)) return false;
+    }
+    return true;
+  }
+
+  private isSourceConsumable(src: string, sourceId: string): boolean {
+    return this.editSourceOf(src, sourceId).kind !== "unavailable";
+  }
+
+  /**
+   * 播放区间内最早进入未就绪源的边界；当前源已经不可用时返回起点。
+   * 只看视频轨片段与视频音频片段的新起点，避免重复检查已跨越的边界。
+   */
+  private blockedBoundaryBetween(from: number, to: number): number | null {
+    const document = this.document;
+    if (!document) return null;
+    if (!this.canConsumeAt(from)) return Math.min(from, to);
+    let boundary = Number.POSITIVE_INFINITY;
+    for (const span of document.visualSpans?.() ?? []) {
+      if (span.kind !== "video") continue;
+      if (span.start <= from || span.start > to) continue;
+      if (!this.isSourceConsumable(span.src, span.sourceId)) {
+        boundary = Math.min(boundary, span.start);
+      }
+    }
+    for (const clip of document.audioClips()) {
+      if (clip.kind !== "video") continue;
+      if (clip.timelineStart <= from || clip.timelineStart > to) continue;
+      if (!this.isSourceConsumable(clip.src, clip.sourceId)) {
+        boundary = Math.min(boundary, clip.timelineStart);
+      }
+    }
+    return Number.isFinite(boundary) ? boundary : null;
+  }
+
+  /** 编辑源身份：代理变体或 original/unavailable；用于切换时释放旧会话。 */
+  private editSourceKeyOf(edit: ProxyEditSource): string {
+    return edit.kind === "proxy" ? proxyMediaVariantOf(edit.proxy.url) : edit.kind;
+  }
+
+  /** 手动降级/切回代理后释放该源的旧编辑源句柄，避免代理与原源会话并存。 */
+  private reconcileEditSources(): void {
+    for (const [src, sourceId] of this.sourceIdBySrc) {
+      const edit = this.editSourceOf(src, sourceId);
+      const key = this.editSourceKeyOf(edit);
+      const previous = this.appliedEditSources.get(src);
+      if (previous === key) continue;
+      if (previous !== undefined) this.releaseSourceHandles(sourceId);
+      this.appliedEditSources.set(src, key);
+    }
+  }
+
+  private releaseSourceHandles(sourceId: string): void {
+    const prefix = `${sourceId}\u0000`;
+    const variants = new Set<string>();
+    for (const [key, handle] of [...this.sources]) {
+      if (key !== sourceId && !key.startsWith(prefix)) continue;
+      this.sources.delete(key);
+      if (handle.variant) variants.add(handle.variant);
+      this.pool.releaseSource(handle);
+    }
+    for (const variant of variants) {
+      const proxy = this.proxyByVariant.get(variant);
+      if (proxy) this.proxyCache?.unpin(proxy);
+      this.proxyByVariant.delete(variant);
+    }
+  }
+
+  /** 编辑源解析：代理 / 手动降级原源 / 占位；代理元数据不覆盖源时长时视为不可用。 */
+  private editSourceOf(src: string, sourceId = this.sourceIdBySrc.get(src)): ProxyEditSource {
+    const provider = this.proxySources;
+    if (!provider) return { kind: "original" };
+    const edit = provider.editSourceOf(src);
+    if (edit.kind !== "proxy") return edit;
+    if (!this.proxyCache || !this.proxyEditingUsable(edit.proxy, sourceId)) {
+      return { kind: "unavailable", status: "failed" };
+    }
+    return edit;
+  }
+
+  /** 代理可用于编辑：缓存可用、元数据有效，且时长覆盖源（短代理 Blob 可稍后就绪）。 */
+  private proxyEditingUsable(
+    proxy: ProxyMediaDescriptor,
+    sourceId: string | undefined,
+  ): boolean {
+    const cache = this.proxyCache;
+    if (
+      !cache
+      || !cache.canUse(proxy)
+      || !(proxy.duration > 0)
+      || !(proxy.width > 0)
+      || !(proxy.height > 0)
+    ) {
+      return false;
+    }
+    const sourceDuration = sourceId !== undefined
+      ? this.document?.sourceDurationOf?.(sourceId) ?? null
+      : null;
+    if (sourceDuration === null || !(sourceDuration > 0)) return true;
+    const tolerance = Math.max(1 / this.fps(), 0.05);
+    return Math.abs(proxy.duration - sourceDuration) <= tolerance + 1e-6;
+  }
+
+  /** 暂停不能在调度器回调/源打开 Promise 内同步重入，合并到一次微任务。 */
+  private queuePlaybackFailurePause(): void {
+    if (!this.playing || this.playbackFailurePauseQueued) return;
+    this.playbackFailurePauseQueued = true;
+    // seek 是新的播放会话：旧会话的迟到失败不得暂停新会话。
+    const session = this.sessionId;
+    queueMicrotask(() => {
+      this.playbackFailurePauseQueued = false;
+      if (!this.playing || this.disposed || session !== this.sessionId) return;
+      this.pause();
+    });
+  }
+
+  /** 代理变体解码失败（调度器单层错误）：标记失败、释放句柄并显示占位。 */
   private handleProxyLayerError(layer: PreviewLayerTarget): void {
     const variant = layer.source.variant;
     if (!variant) return;
-    const proxy = this.proxyDescriptors.get(variant);
+    const proxy = this.proxyByVariant.get(variant);
     if (!proxy) return;
-    this.proxyCache?.drop(proxy);
-    for (const [sourceId, planned] of [...this.pausedProxyPlan]) {
-      if (previewProxyVariantOf(planned.url) !== variant) continue;
-      this.pausedProxyPlan.delete(sourceId);
-      this.pausedProxyMisses.set(sourceId, layer.source.source.src);
-    }
-    this.proxyDescriptors.delete(variant);
-    this.proxySources?.reportSourceFailure(proxy.url);
-    this.queueProxyFallbackRender();
+    this.failProxy(layer.source.source.src, proxy);
   }
 
   /**
-   * 代理层解码失败后按当前播放头重绘原源。调度器已经把失败层按缺失处理，
-   * 单层目标不会 present；不主动重绘会让暂停定位停在缺失/旧帧，违反
-   * timeline-preview-proxy.md 规则 2.6「当前会话立即回退原源」。
+   * 代理失败后按当前播放头重绘（未就绪源显示占位）。调度器已经把失败层按
+   * 缺失处理，单层目标不会 present；不主动重绘会让暂停定位停在缺失/旧帧。
    * 用微任务合并同一目标的多个失败层，避免重复 seek。
    */
-  private queueProxyFallbackRender(): void {
+  private queueProxyFailureRender(): void {
     if (this.disposed || this.playing || this.proxyFallbackRenderQueued) return;
     this.proxyFallbackRenderQueued = true;
     queueMicrotask(() => {
@@ -1135,43 +1305,60 @@ export class PlaybackEngine {
   }
 
   /**
-   * 代理请求窗口：当前播放头可见视频源优先，再补与播放头距离 ≤2s 的其它
-   * 视频源，最多 4 个。离开窗口的源停止预览侧轮询（规则 1.5）。
+   * 代理请求窗口：暂停时取当前播放头前后 2s、最多 4 个视频源；播放时向前
+   * 预取 10s、最多 8 个源。离开窗口的源停止轮询。
    */
-  private proxyWindowRefs(time: number): ProxyWindowRef[] {
+  private proxyWindowRefs(
+    time: number,
+    windowSeconds: number,
+    maxSources: number,
+  ): ProxyWindowRef[] {
     const document = this.document;
     if (!document) return [];
     const picked = new Map<string, ProxyWindowRef>();
     const add = (ref: ProxyWindowRef): void => {
       if (ref.kind !== "video" || picked.has(ref.sourceId)) return;
-      if (picked.size >= PROXY_MAX_SOURCES) return;
+      if (picked.size >= maxSources) return;
       picked.set(ref.sourceId, ref);
     };
     for (const ref of document.visualAt(time)) add(ref);
-    for (const ref of document.sourceRefsNear?.(time, PROXY_WINDOW_SECONDS) ?? []) add(ref);
+    for (const ref of document.sourceRefsNear?.(time, windowSeconds) ?? []) add(ref);
     return [...picked.values()];
   }
 
-  /** 窗口变化后同步请求持有；首帧上屏后才预热短代理（规则 5.2）。 */
+  /** 窗口变化后同步请求持有；暂停且首帧上屏后才预热短代理。 */
   private syncProxyWindow(): void {
-    if (this.disposed || this.playing || !this.proxySources) return;
-    const refs = this.proxyWindowRefs(this.latest);
-    this.syncProxyRetainers(refs);
-    if (this.previewPresented) this.warmReadyProxies(refs);
+    if (this.disposed || !this.proxySources) return;
+    const preview = !this.playing;
+    const refs = this.proxyWindowRefs(
+      this.latest,
+      preview ? PROXY_WINDOW_SECONDS : PLAYBACK_PROXY_WINDOW_SECONDS,
+      preview ? PROXY_MAX_SOURCES : PLAYBACK_PROXY_MAX_SOURCES,
+    );
+    this.syncProxyRetainers(refs, preview);
+    if (preview && this.previewPresented) this.warmReadyProxies(refs);
   }
 
-  private syncProxyRetainers(refs: readonly ProxyWindowRef[]): void {
+  private syncProxyRetainers(
+    refs: readonly ProxyWindowRef[],
+    preview: boolean,
+  ): void {
     const sources = this.proxySources;
     if (!sources) return;
     const wanted = new Set(refs.map((ref) => ref.src));
-    for (const [src, release] of [...this.proxyRetainers]) {
-      if (wanted.has(src)) continue;
-      release();
+    for (const [src, holder] of [...this.proxyRetainers]) {
+      if (wanted.has(src) && holder.preview === preview) continue;
+      holder.release();
       this.proxyRetainers.delete(src);
     }
     for (const ref of refs) {
       if (this.proxyRetainers.has(ref.src)) continue;
-      this.proxyRetainers.set(ref.src, sources.retainPreviewRequest(ref.src));
+      this.proxyRetainers.set(ref.src, {
+        preview,
+        release: preview
+          ? sources.retainPreviewRequest(ref.src)
+          : sources.retainPlaybackRequest(ref.src),
+      });
     }
   }
 
@@ -1180,62 +1367,54 @@ export class PlaybackEngine {
     const cache = this.proxyCache;
     if (!sources || !cache || this.disposed || this.playing) return;
     for (const ref of refs) {
-      const snapshot = sources.previewStatusOf(ref.src);
-      if (snapshot.status !== "ready" || !snapshot.proxy) continue;
-      if (!cache.canUse(snapshot.proxy)) continue;
-      cache.prepare({ id: ref.sourceId, src: ref.src }, snapshot.proxy);
+      // 手动降级/失败的源不得因窗口预热重新读取代理。
+      const edit = this.editSourceOf(ref.src, ref.sourceId);
+      if (edit.kind !== "proxy") continue;
+      if (!cache.canUse(edit.proxy)) continue;
+      cache.prepare({ id: ref.sourceId, src: ref.src }, edit.proxy);
     }
   }
 
   private releaseProxyWindow(): void {
-    for (const release of this.proxyRetainers.values()) release();
+    for (const holder of this.proxyRetainers.values()) holder.release();
     this.proxyRetainers.clear();
   }
 
-  /** 边界处选择暂停期变体：ready 且可用才选代理，否则原源（规则 2.6）。 */
-  private selectPausedProxyPlan(): void {
-    this.clearProxyPlan();
-    if (this.disposed || this.playing || !this.document) return;
-    if (!this.proxySources || !this.proxyCache) return;
-    const refs = this.proxyWindowRefs(this.latest);
-    this.syncProxyRetainers(refs);
-    for (const ref of refs) {
-      const snapshot = this.proxySources.previewStatusOf(ref.src);
-      const proxy = snapshot.status === "ready" ? snapshot.proxy : null;
-      if (proxy && this.proxyCache.canUse(proxy)) {
-        this.pausedProxyPlan.set(ref.sourceId, proxy);
-        this.stats.increment("preview.proxy.selected.proxy");
-      } else {
-        this.pausedProxyMisses.set(ref.sourceId, ref.src);
-        this.stats.increment("preview.proxy.selected.source");
+  /** 状态/手动降级变化合并到一次微任务，避免同源多事件重复重绘。 */
+  private queueProxySourcesChange(): void {
+    if (this.disposed || this.proxyChangeQueued) return;
+    this.proxyChangeQueued = true;
+    queueMicrotask(() => {
+      this.proxyChangeQueued = false;
+      this.handleProxySourcesChange();
+    });
+  }
+
+  /**
+   * 编辑源状态变化：
+   * - 播放中源变得不可用 → 立即暂停，不读原源；
+   * - 播放中源内容变化（手动降级/切回代理）→ 重绘当前帧并刷新音频变体；
+   * - 暂停态 → 重绘占位/代理，并刷新音频排程。
+   */
+  private handleProxySourcesChange(): void {
+    if (this.disposed || !this.document) return;
+    this.reconcileEditSources();
+    this.syncEditSourceState();
+    this.syncProxyWindow();
+    if (this.playing) {
+      if (!this.canConsumeAt(this.latest)) {
+        this.pauseAt(this.latest, "source-not-ready");
+        return;
       }
+      // 编辑源切换（手动降级/恢复/占位替换）必须重绘当前帧：
+      // 同一帧索引的播放请求会被泵跳过，因此先清空目标与帧索引。
+      this.resetVisualPump();
+      this.requestPlaybackFrame(this.latest);
+      void this.refreshAudio(this.document, this.documentGeneration);
+      return;
     }
-  }
-
-  private clearProxyPlan(): void {
-    for (const proxy of this.pausedProxyPlan.values()) this.proxyCache?.unpin(proxy);
-    this.pausedProxyPlan.clear();
-    this.pausedProxyMisses.clear();
-  }
-
-  /** 播放开始：视觉源强制回原源，释放请求窗口并取消短代理读取。 */
-  private useOriginalSources(): void {
-    this.clearProxyPlan();
-    this.releaseProxyWindow();
-    this.proxyCache?.cancelLoads();
-  }
-
-  /** 会话内代理才就绪：只记账，不切换当前拖动/seek 的变体（规则 2.3）。 */
-  private noteProxyReadyDuringSession(): void {
-    const sources = this.proxySources;
-    if (sources) {
-      for (const src of this.pausedProxyMisses.values()) {
-        if (sources.previewStatusOf(src).status === "ready") {
-          this.stats.increment("preview.proxy.readyDuringSession");
-        }
-      }
-    }
-    this.pausedProxyMisses.clear();
+    void this.refreshAudio(this.document, this.documentGeneration);
+    void this.renderExact(this.latest);
   }
 
   /** 文档内全部视频源 key；`sourceRefsNear` 缺失时返回 null（跳过清理）。 */
@@ -1262,477 +1441,45 @@ export class PlaybackEngine {
   }
 
   /**
-   * anchor 需求：精确帧迟到且附近没有可用 anchor 时登记。
-   * 同一源只保留最新位置；在途窗口覆盖该位置时不重复登记。
-   */
-  private requestAnchorSampling(handle: MediaSourceHandle, sourceTime: number): void {
-    const key = mediaSourceKeyOf(handle);
-    if (
-      !this.anchorSamplingEnabled
-      || this.disposed
-      || this.anchorDisabled.has(key)
-      || !(Number.isFinite(sourceTime) && sourceTime >= 0)
-    ) {
-      return;
-    }
-    const sampling = this.anchorSamplingNow;
-    if (
-      sampling && mediaSourceKeyOf(sampling.handle) === key
-      && Math.abs(sampling.time - sourceTime) <= ANCHOR_WINDOW_SECONDS
-    ) {
-      return;
-    }
-    this.anchorDemands.set(key, sourceTime);
-    this.scheduleAnchorSampling();
-  }
-
-  /**
-   * 空闲时采样一个待处理 anchor 窗口。播放/拖动期间不采样也不轮询计时器；
-   * 暂停、停止、定位、步进、文档替换与拖动结束都会重新调度保留的需求。
-   */
-  private scheduleAnchorSampling(delayMs = ANCHOR_SAMPLE_DELAY_MS): void {
-    if (
-      !this.anchorSamplingEnabled
-      || this.disposed
-      || this.anchorTimer !== null
-      || this.anchorSamplingNow
-      || this.playing
-      || this.scrubbing
-    ) {
-      return;
-    }
-    if (this.nextAnchorDemand() === null) return;
-    this.anchorTimer = setTimeout(() => {
-      this.anchorTimer = null;
-      if (this.disposed || this.playing || this.scrubbing) return;
-      const demand = this.nextAnchorDemand();
-      if (demand) void this.runAnchorSampling(demand.handle, demand.time);
-    }, Math.max(0, delayMs));
-  }
-
-  private nextAnchorDemand(): { handle: MediaSourceHandle; time: number } | null {
-    for (const [id, time] of this.anchorDemands) {
-      const handle = this.anchorHandles.get(id);
-      if (!handle) {
-        this.anchorDemands.delete(id);
-        continue;
-      }
-      return { handle, time };
-    }
-    return null;
-  }
-
-  /**
-   * 原源句柄只在代理不可用时才值得采样：代理 ready/pending 时暂停定位会使用
-   * 代理变体，而 anchor 按变体隔离，原源 anchor 无法被代理会话复用（预览代理 Spec 2.5/5.5）。
-   * 状态 unknown/failed/request-failed 时维持原行为。
-   */
-  private skipOriginalAnchorSampling(handle: MediaSourceHandle): boolean {
-    // 缺少状态或缓存时暂停定位不会选择代理，原源 anchor 仍然有效。
-    if (handle.variant || !this.proxySources || !this.proxyCache) return false;
-    const status = this.proxySources.previewStatusOf(handle.source.src).status;
-    return status === "ready" || status === "pending";
-  }
-
-  /**
-   * 只采样当前播放头附近一个连续窗口（±15s、1s 间距）。窗口内可顺序解码，
-   * 读取量随窗口长度而不是源时长增长；窗口外的 anchor 本来也超出 2s 质量门限。
-   * 代理就绪/生成中时不采样原源句柄，避免整窗读取被代理会话废弃（预览代理 Spec 5.5）。
-   */
-  private async runAnchorSampling(handle: MediaSourceHandle, time: number): Promise<void> {
-    const key = mediaSourceKeyOf(handle);
-    if (this.skipOriginalAnchorSampling(handle)) {
-      if (this.anchorDemands.get(key) === time) this.anchorDemands.delete(key);
-      this.stats.increment("anchor.skipProxy");
-      if (!this.disposed && !this.playing && !this.scrubbing) {
-        this.scheduleAnchorSampling(ANCHOR_RETRY_DELAY_MS);
-      }
-      return;
-    }
-    this.anchorSamplingNow = { handle, time };
-    const controller = new AbortController();
-    this.anchorAbort = controller;
-    this.stats.increment("anchor.start");
-    let outcome: "success" | "empty" | "error" | "cancelled" = "error";
-    try {
-      const anchors = await this.anchorPool.sampleAnchors(handle, {
-        sessionId: 1,
-        startTime: Math.max(0, time - ANCHOR_WINDOW_SECONDS),
-        endTime: time + ANCHOR_WINDOW_SECONDS,
-        maxAnchors: ANCHOR_WINDOW_MAX_FRAMES,
-        maxWidth: ANCHOR_MAX_WIDTH,
-        minSpacing: ANCHOR_WINDOW_MIN_SPACING,
-        signal: controller.signal,
-      });
-      if (this.disposed) {
-        for (const anchor of anchors) anchor.bitmap.close();
-        outcome = "cancelled";
-        return;
-      }
-      if (anchors.length > 0) {
-        this.anchorStore.add(key, anchors);
-        this.stats.increment("anchor.frames", anchors.length);
-        outcome = "success";
-      } else {
-        outcome = "empty";
-      }
-    } catch {
-      outcome = controller.signal.aborted ? "cancelled" : "error";
-    } finally {
-      if (outcome === "success") {
-        this.anchorAttempts.delete(key);
-        if (this.anchorDemands.get(key) === time) this.anchorDemands.delete(key);
-      } else if (outcome === "error" || outcome === "empty") {
-        const attempts = (this.anchorAttempts.get(key) ?? 0) + 1;
-        this.anchorAttempts.set(key, attempts);
-        this.stats.increment("anchor.failed");
-        if (attempts >= ANCHOR_MAX_ATTEMPTS) {
-          // 同一源连续失败后本会话禁用采样，避免无限重试。
-          this.anchorDisabled.add(key);
-          this.stats.increment("anchor.disabled");
-          if (this.anchorDemands.get(key) === time) this.anchorDemands.delete(key);
-        }
-      }
-      // 取消（播放/拖动抢占）保留需求，空闲后按同一位置重试
-      if (this.anchorAbort === controller) this.anchorAbort = null;
-      this.anchorSamplingNow = null;
-      if (!this.disposed && !this.playing && !this.scrubbing) {
-        this.scheduleAnchorSampling(ANCHOR_RETRY_DELAY_MS);
-      }
-    }
-  }
-
-  private cancelAnchorSampling(): void {
-    if (this.anchorTimer !== null) {
-      clearTimeout(this.anchorTimer);
-      this.anchorTimer = null;
-    }
-    this.anchorAbort?.abort();
-    this.anchorAbort = null;
-  }
-
-  /**
-   * 暂停/定位/步进稳定后预滚可见视频层的播放头前窗口。
-   * 连续输入会重置延迟；播放、拖动、定位、步进或文档变化立即取消。
-   * 连续 ← 停止输入后由这里的定时器把方向预填交接给 settle 预滚。
-   */
-  private schedulePreRoll(delay = PRE_ROLL_DELAY_MS): void {
-    this.clearPreRoll();
-    if (this.disposed || this.playing || this.scrubbing || !this.document) return;
-    this.preRollTimer = setTimeout(() => {
-      this.preRollTimer = null;
-      this.cancelDirectionPrefill();
-      void this.runPreRoll();
-    }, Math.max(0, delay));
-  }
-
-  /** 页面隐藏/关闭、文档替换、定位、播放：settle 预滚与方向预填一起停。 */
-  cancelPreRoll(): void {
-    this.clearPreRoll();
-    this.cancelDirectionPrefill();
-  }
-
-  private clearPreRoll(): void {
-    if (this.preRollTimer !== null) {
-      clearTimeout(this.preRollTimer);
-      this.preRollTimer = null;
-    }
-    this.preRollAbort?.abort();
-    this.preRollAbort = null;
-  }
-
-  private handleScrubDirection(direction: -1 | 1, target: PreviewTarget): void {
-    if (direction < 0) this.startDirectionPrefill(target.time);
-    else this.cancelDirectionPrefill();
-  }
-
-  /** 连续 ← 的方向由相邻 step 目标决定；只有目标更早才启动方向预填。 */
-  private updateStepDirection(previous: number, target: number): void {
-    const delta = target - previous;
-    const frame = this.frameDuration();
-    if (delta < -frame / 2) this.startDirectionPrefill(target);
-    else if (delta > frame / 2) this.cancelDirectionPrefill();
-  }
-
-  private startDirectionPrefill(time: number): void {
-    if (this.disposed) return;
-    if (this.prefillDirection === -1) {
-      this.updateDirectionPrefill(time);
-      return;
-    }
-    this.prefillDirection = -1;
-    this.prefillEpoch += 1;
-    this.prefillCoverage.clear();
-    this.prefillBlocked.clear();
-    this.prefillTarget = time;
-    this.scheduleDirectionPrefill();
-  }
-
-  private updateDirectionPrefill(time: number): void {
-    if (this.disposed || this.prefillDirection !== -1) return;
-    // 在途块继续完成：它覆盖的正是指针接下来要用的更早帧；
-    // 完成后再按连续覆盖与低水位决定是否排下一块，避免快速后退时反复取消。
-    this.prefillTarget = time;
-    this.scheduleDirectionPrefill();
-  }
-
-  private scheduleDirectionPrefill(): void {
-    if (
-      this.disposed
-      || this.prefillTimer !== null
-      || this.prefillRunning
-      || this.prefillDirection !== -1
-      || this.prefillTarget === null
-    ) {
-      return;
-    }
-    if (!this.directionPrefillNeeded(this.prefillTarget)) return;
-    this.prefillTimer = setTimeout(() => {
-      this.prefillTimer = null;
-      void this.runDirectionPrefill();
-    }, 0);
-  }
-
-  /**
-   * 当前目标更早方向的连续覆盖是否低于低水位。覆盖按块完成时的
-   * 源时间锚点与 cachedSeconds 记录；源跳变/未覆盖也视为需要预填。
-   */
-  private directionPrefillNeeded(time: number): boolean {
-    const tasks = this.collectPrefetchTasks(time, PREFILL_MAX_WINDOW_SECONDS);
-    for (const task of tasks) {
-      const handleKey = mediaSourceKeyOf(task.handle);
-      if (this.prefillBlocked.has(handleKey)) continue;
-      const records = this.prefillCoverage.get(handleKey);
-      if (!records || records.length === 0) return true;
-      for (let index = 0; index < task.windows.length; index += 1) {
-        const window = task.windows[index]!;
-        const record = records[Math.min(index, records.length - 1)];
-        if (!record) return true;
-        const lowWater = Math.max(
-          MIN_PREFILL_LOW_WATER_SECONDS,
-          PREFILL_LOW_WATER_RATIO * record.blockSeconds,
-        );
-        const coveredFrom = record.anchor - record.cachedSeconds;
-        const remaining = window.sourceTime - coveredFrom;
-        // 源起点把窗口裁短后整个可用前缀都已覆盖：更早没有可回填的帧。
-        if (
-          record.complete
-          && record.anchor <= record.blockSeconds + 1e-6
-          && window.sourceTime >= -1e-6
-          && window.sourceTime <= record.anchor + 1e-6
-        ) {
-          continue;
-        }
-        if (window.sourceTime > record.anchor + 1e-6 || remaining < lowWater) return true;
-      }
-    }
-    return false;
-  }
-
-  private cancelDirectionPrefill(): void {
-    this.prefillEpoch += 1;
-    this.prefillDirection = 0;
-    this.prefillTarget = null;
-    this.prefillCoverage.clear();
-    this.prefillBlocked.clear();
-    if (this.prefillTimer !== null) {
-      clearTimeout(this.prefillTimer);
-      this.prefillTimer = null;
-    }
-    this.prefillAbort?.abort();
-    this.prefillAbort = null;
-  }
-
-  private async runDirectionPrefill(): Promise<void> {
-    if (this.disposed || this.playing || this.prefillDirection !== -1) return;
-    const target = this.prefillTarget;
-    if (target === null) return;
-    const tasks = this.collectPrefetchTasks(target, PREFILL_MAX_WINDOW_SECONDS)
-      .filter((task) => !this.prefillBlocked.has(mediaSourceKeyOf(task.handle)));
-    if (tasks.length === 0) return;
-    this.prefillRunning = true;
-    const epoch = this.prefillEpoch;
-    const controller = new AbortController();
-    this.prefillAbort = controller;
-    const sessionId = this.scheduler.currentSessionId;
-    const preview = this.previewLimits();
-    // 多源均分块预算；并发仍受全局 2 个预填任务上限约束。
-    const budgetRatio = PREFILL_BUDGET_RATIO / Math.max(1, tasks.length);
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      while (!controller.signal.aborted) {
-        const task = tasks[next];
-        next += 1;
-        if (!task) return;
-        try {
-          const result = await this.pool.prefetchWindow(task.handle, {
-            sessionId,
-            windows: task.windows,
-            signal: controller.signal,
-            intent: "direction",
-            blockBudgetRatio: budgetRatio,
-            previewMaxWidth: task.sample?.width ?? preview.width,
-            previewMaxHeight: task.sample?.height ?? preview.height,
-          });
-          if (this.prefillEpoch !== epoch || this.prefillDirection !== -1) return;
-          const handleKey = mediaSourceKeyOf(task.handle);
-          if (result.capacityMiss || result.stale) {
-            this.prefillBlocked.add(handleKey);
-            this.prefillCoverage.delete(handleKey);
-            continue;
-          }
-          const cachedSeconds = result.cachedSeconds ?? 0;
-          const blockSeconds = result.blockSeconds ?? 0;
-          this.prefillCoverage.set(handleKey, task.windows.map((window) => ({
-            anchor: window.sourceTime,
-            cachedSeconds,
-            blockSeconds,
-            complete: result.skipped === true || (
-              blockSeconds > 0
-              && cachedSeconds + 1e-6 >= Math.min(
-                blockSeconds,
-                Math.max(0, window.sourceTime),
-              )
-            ),
-          })));
-        } catch {
-          if (!controller.signal.aborted) {
-            this.stats.increment("prefill.failed");
-            if (this.prefillEpoch === epoch) {
-              this.prefillBlocked.add(mediaSourceKeyOf(task.handle));
-            }
-          }
-        }
-      }
-    };
-    try {
-      await Promise.all(
-        Array.from({ length: Math.min(PREFILL_CONCURRENCY, tasks.length) }, () => worker()),
-      );
-    } finally {
-      this.prefillRunning = false;
-      if (this.prefillAbort === controller) this.prefillAbort = null;
-      // 只有目标在块执行期间继续后退才立即续块；目标未移动时等下一次输入，
-      // 避免容量受限时在低水位上无进展地连续重排。
-      if (
-        !this.disposed
-        && this.prefillDirection === -1
-        && this.prefillTarget !== null
-        && this.prefillTarget !== target
-      ) {
-        this.scheduleDirectionPrefill();
-      }
-    }
-  }
-
-  /** 同一源在多个图层出现时合并成一个请求，按源时间窗口去重。 */
-  private collectPrefetchTasks(
-    time: number,
-    before: number,
-  ): {
-    handle: MediaSourceHandle;
-    windows: PrefetchWindow[];
-    sample?: { width: number; height: number };
-  }[] {
-    const document = this.document;
-    if (!document) return [];
-    const preview = this.previewLimits();
-    const refs = document.visualAt(time);
-    const textRefs = document.textAt?.(time) ?? [];
-    // 预滚样本同样按本时刻全部图层的混合状态与瞬态覆盖计算容量。
-    const hasBlendLayer = (this.getTransientBlendLayer?.() ?? false)
-      || refs.some((ref) => ref.blendMode !== "normal")
-      || textRefs.some((ref) => ref.blendMode !== "normal");
-    const handles = new Map<string, MediaSourceHandle>();
-    const windows = new Map<string, Map<string, PrefetchWindow>>();
-    const samples = new Map<string, { width: number; height: number }>();
-    for (const ref of refs) {
-      if (ref.kind !== "video") continue;
-      const proxy = this.pausedProxyPlan.get(ref.sourceId) ?? null;
-      const handle = this.sources.get(visualSourceKeyOf(ref.sourceId, proxy));
-      if (!handle || handle.kind !== "video") continue;
-      const handleKey = mediaSourceKeyOf(handle);
-      handles.set(handleKey, handle);
-      const byTime = windows.get(handleKey) ?? new Map<string, PrefetchWindow>();
-      byTime.set(ref.sourceTime.toFixed(4), {
-        sourceTime: ref.sourceTime,
-        before,
-      });
-      windows.set(handleKey, byTime);
-      const sample = this.sampleSizeOf(ref, preview, hasBlendLayer);
-      if (sample) {
-        const current = samples.get(handleKey);
-        samples.set(handleKey, current
-          ? {
-              width: Math.max(current.width, sample.width),
-              height: Math.max(current.height, sample.height),
-            }
-          : sample);
-      }
-    }
-    return [...handles.entries()].map(([handleKey, handle]) => ({
-      handle,
-      windows: [...(windows.get(handleKey)?.values() ?? [])],
-      sample: samples.get(handleKey),
-    }));
-  }
-
-  private async runPreRoll(): Promise<void> {
-    if (this.disposed || this.playing || this.scrubbing) return;
-    const tasks = this.collectPrefetchTasks(this.latest, PREFILL_MAX_WINDOW_SECONDS);
-    if (tasks.length === 0) return;
-    const controller = new AbortController();
-    this.preRollAbort = controller;
-    const sessionId = this.scheduler.currentSessionId;
-    const preview = this.previewLimits();
-    const budgetRatio = PREFILL_BUDGET_RATIO / Math.max(1, tasks.length);
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      while (!controller.signal.aborted) {
-        const task = tasks[next];
-        next += 1;
-        if (!task) return;
-        try {
-          await this.pool.prefetchWindow(task.handle, {
-            sessionId,
-            windows: task.windows,
-            signal: controller.signal,
-            intent: "preroll",
-            blockBudgetRatio: budgetRatio,
-            previewMaxWidth: task.sample?.width ?? preview.width,
-            previewMaxHeight: task.sample?.height ?? preview.height,
-          });
-        } catch {
-          if (!controller.signal.aborted) this.stats.increment("preview.preRoll.failed");
-        }
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(PREFILL_CONCURRENCY, tasks.length) }, () => worker()),
-    );
-    if (this.preRollAbort === controller) this.preRollAbort = null;
-  }
-
-  /**
    * 音频事件引用 → 排程片段：只带源引用，不解析地址、不读取字节（规则 3.1–3.2）。
-   * 源在片段进入 lookahead 窗口后由 `AudioScheduler` 通过 `SourceProvider` 获取。
+   * 源在片段进入 lookahead 窗口后由 `AudioScheduler` 通过 `SourceProvider` 获取；
+   * 未就绪源不进入排程，由播放门控在边界暂停。
    */
   private resolveAudioClips(
     refs: readonly AudioFrameRef[],
   ): ScheduledAudioClip[] {
-    return refs.map((clip) => ({
-      id: clip.id,
-      sourceId: clip.sourceId,
-      source: { kind: clip.kind, src: clip.src },
-      timelineStart: clip.timelineStart,
-      timelineEnd: clip.timelineEnd,
-      sourceStart: clip.sourceStart,
-      rate: clip.rate,
-      preservePitch: clip.preservePitch,
-      gain: clip.gain,
-      trackGain: clip.trackGain,
-      muted: clip.muted,
-      ...(clip.volumeKeyframes ? { volumeKeyframes: clip.volumeKeyframes } : {}),
-    }));
+    const clips: ScheduledAudioClip[] = [];
+    for (const clip of refs) {
+      const edit = this.editSourceOf(clip.src, clip.sourceId);
+      if (edit.kind === "unavailable") continue;
+      clips.push({
+        id: clip.id,
+        sourceId: clip.sourceId,
+        source: { kind: clip.kind, src: clip.src },
+        ...(edit.kind === "proxy"
+          ? { variant: proxyMediaVariantOf(edit.proxy.url) }
+          : {}),
+        timelineStart: clip.timelineStart,
+        timelineEnd: clip.timelineEnd,
+        sourceStart: clip.sourceStart,
+        rate: clip.rate,
+        preservePitch: clip.preservePitch,
+        gain: clip.gain,
+        trackGain: clip.trackGain,
+        muted: clip.muted,
+        ...(clip.volumeKeyframes ? { volumeKeyframes: clip.volumeKeyframes } : {}),
+      });
+    }
+    return clips;
+  }
+
+  /** 音频排程键：时间/源身份 + 片段编辑变体；变体变化必须重建 sink 与排程。 */
+  private audioScheduleKeyOf(
+    refs: readonly AudioFrameRef[],
+    clips: readonly ScheduledAudioClip[],
+  ): string {
+    return `${audioTimelineKeyOf(refs)}\u0001${clips
+      .map((clip) => `${clip.id}:${clip.variant ?? ""}`)
+      .join("\u0002")}`;
   }
 }

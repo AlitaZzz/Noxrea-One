@@ -1,15 +1,30 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ThemeModeProvider } from "@/components/ui/theme-mode";
 import { clipDbToGain, waveformBarFraction } from "@/features/canvas/timeline/audio/volume";
 import { createClipVolumePreviewStore } from "@/features/canvas/timeline/editor/clip-volume-preview";
+import {
+  TimelineProxySourceProvider,
+  type TimelineProxySources,
+} from "@/features/canvas/timeline/editor/timeline-proxy-sources";
+import {
+  type TimelineWaveformSource,
+  TimelineWaveformSourceProvider,
+} from "@/features/canvas/timeline/editor/timeline-waveform-source";
 import { TimelineClipWaveform } from "@/features/canvas/timeline/editor/TimelineClipWaveform";
 
-const audioPeaks = vi.hoisted(() => ({ peaks: null as unknown }));
+const audioPeaks = vi.hoisted(() => ({
+  peaks: null as unknown,
+  status: "ready" as "loading" | "ready" | "unavailable",
+}));
 vi.mock("@/lib/audio-peaks/use-audio-peaks", () => ({
-  useAudioPeaks: () => ({ peaks: audioPeaks.peaks, duration: null, status: "ready" }),
+  useAudioPeaks: () => ({
+    peaks: audioPeaks.status === "ready" ? audioPeaks.peaks : null,
+    duration: null,
+    status: audioPeaks.status,
+  }),
 }));
 
 /** 记录每次 fillRect 的几何与当时的 fillStyle（燃烧色共用同一 canvas 上下文） */
@@ -46,6 +61,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   audioPeaks.peaks = null;
+  audioPeaks.status = "ready";
 });
 
 describe("TimelineClipWaveform", () => {
@@ -286,5 +302,99 @@ describe("TimelineClipWaveform", () => {
     expect(
       calls.some((call) => call.fillStyle === "rgba(255, 110, 20, 0.9)" && call.height === 1),
     ).toBe(true);
+  });
+
+  it("代理解码失败时标记该代理失败并显示占位，不回退原源（规则 3.4）", async () => {
+    audioPeaks.peaks = {
+      duration: 10,
+      channels: [new Float32Array(32).fill(0.5)],
+    };
+    stubCanvas();
+    const proxyUrl = "/api/files/_renditions/proxy/a.mp4";
+    const resolver = vi.fn(async (): Promise<TimelineWaveformSource> => ({
+      kind: "range",
+      source: { url: proxyUrl, credentials: "omit" },
+      proxyUrl,
+    }));
+    const proxySources = {
+      retainRequest: vi.fn(() => () => undefined),
+      noteWaveformProxy: vi.fn(),
+      reportSourceFailure: vi.fn(),
+      subscribeChanges: vi.fn(() => () => undefined),
+      getChangeVersion: vi.fn(() => 0),
+    };
+
+    const tree = () => (
+      <ThemeModeProvider theme="dark">
+        <TimelineProxySourceProvider value={proxySources as unknown as TimelineProxySources}>
+          <TimelineWaveformSourceProvider value={resolver}>
+            <TimelineClipWaveform
+              src="1/aa/a.mp4"
+              sourceKind="video"
+              inPoint={0}
+              outPoint={10}
+              sourceDuration={10}
+              width={100}
+              height={20}
+            />
+          </TimelineWaveformSourceProvider>
+        </TimelineProxySourceProvider>
+      </ThemeModeProvider>
+    );
+    const { rerender } = render(tree());
+    await waitFor(() => expect(proxySources.noteWaveformProxy).toHaveBeenCalledWith(true));
+
+    // 代理变体扫描失败 → 标记代理失败并保持占位，不重新扫描原源。
+    audioPeaks.status = "unavailable";
+    audioPeaks.peaks = null;
+    rerender(tree());
+
+    await waitFor(() => expect(proxySources.reportSourceFailure).toHaveBeenCalledWith(proxyUrl));
+    expect(resolver).toHaveBeenCalledTimes(1);
+
+    // 同一组件实例对同一代理只上报一次。
+    rerender(tree());
+    await waitFor(() => expect(proxySources.reportSourceFailure).toHaveBeenCalledTimes(1));
+  });
+
+  it("波形占位不计原源消费，手动降级读取原源才计入", async () => {
+    stubCanvas();
+    const proxySources = {
+      retainRequest: vi.fn(() => () => undefined),
+      noteWaveformProxy: vi.fn(),
+      reportSourceFailure: vi.fn(),
+      subscribeChanges: vi.fn(() => () => undefined),
+      getChangeVersion: vi.fn(() => 0),
+    };
+    const tree = (resolver: () => Promise<TimelineWaveformSource>) => (
+      <ThemeModeProvider theme="dark">
+        <TimelineProxySourceProvider value={proxySources as unknown as TimelineProxySources}>
+          <TimelineWaveformSourceProvider value={resolver}>
+            <TimelineClipWaveform
+              src="1/aa/a.mp4"
+              sourceKind="video"
+              inPoint={0}
+              outPoint={10}
+              sourceDuration={10}
+              width={100}
+              height={20}
+            />
+          </TimelineWaveformSourceProvider>
+        </TimelineProxySourceProvider>
+      </ThemeModeProvider>
+    );
+
+    const unavailable = vi.fn(async (): Promise<TimelineWaveformSource> => ({ kind: "unavailable" }));
+    const placeholder = render(tree(unavailable));
+    await waitFor(() => expect(unavailable).toHaveBeenCalled());
+    expect(proxySources.noteWaveformProxy).not.toHaveBeenCalled();
+    placeholder.unmount();
+
+    const original = vi.fn(async (): Promise<TimelineWaveformSource> => ({
+      kind: "range",
+      source: { url: "https://media.invalid/original.mp4", credentials: "omit" },
+    }));
+    render(tree(original));
+    await waitFor(() => expect(proxySources.noteWaveformProxy).toHaveBeenCalledWith(false));
   });
 });

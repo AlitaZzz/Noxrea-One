@@ -100,6 +100,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+/** 解码会话按「源 + 播放变体」隔离；原源与代理不得复用同一个 sink。 */
+function sourceSinkKeyOf(clip: ScheduledAudioClip): string {
+  return clip.variant ? `${clip.sourceId}\u0000${clip.variant}` : clip.sourceId;
+}
+
 /**
  * 把解码块裁剪到片段源出点：`AudioBufferSink.buffers` 会整包产出跨越终点的
  * 最后一个样本，保持音高路径若整包喂入伸缩器，片尾之后的源音频会被拉伸后
@@ -127,6 +132,8 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private readonly lookaheadSeconds: number;
   private readonly tickMs: number;
   private readonly stats: MediaStats | undefined;
+  private readonly onSourceOpenFailure:
+    ((clip: ScheduledAudioClip, reason: "open" | "no-audio-track") => void) | undefined;
   private clips: readonly ScheduledAudioClip[] = [];
   private readonly clipById = new Map<string, ScheduledAudioClip>();
   private readonly fadeInClipIds = new Set<string>();
@@ -162,6 +169,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     this.lookaheadSeconds = options.lookaheadSeconds ?? LOOKAHEAD_SECONDS;
     this.tickMs = options.tickMs ?? REFILL_INTERVAL_MS;
     this.stats = options.stats;
+    this.onSourceOpenFailure = options.onSourceOpenFailure;
   }
 
   async prepare(clips: readonly ScheduledAudioClip[], signal?: AbortSignal): Promise<void> {
@@ -171,7 +179,7 @@ export class TimelineAudioScheduler implements AudioScheduler {
     this.clipById.clear();
     for (const clip of clips) this.clipById.set(clip.id, clip);
     if (signal?.aborted) return;
-    const liveSources = new Set(clips.map((clip) => clip.sourceId));
+    const liveSources = new Set(clips.map(sourceSinkKeyOf));
     for (const sourceId of [...this.sinks.keys()]) {
       if (!liveSources.has(sourceId)) this.disposeSink(sourceId);
     }
@@ -376,11 +384,12 @@ export class TimelineAudioScheduler implements AudioScheduler {
   private async runClip(clip: ScheduledAudioClip, sessionId: number): Promise<void> {
     const source = await this.getSink(clip);
     if (!source) return;
-    this.acquireSinkUse(clip.sourceId);
+    const sinkKey = sourceSinkKeyOf(clip);
+    this.acquireSinkUse(sinkKey);
     try {
       await this.runClipWithSource(clip, source, sessionId);
     } finally {
-      this.releaseSinkUse(clip.sourceId);
+      this.releaseSinkUse(sinkKey);
     }
   }
 
@@ -903,15 +912,16 @@ export class TimelineAudioScheduler implements AudioScheduler {
    * 打开失败只让该窗口静音，记录统计，不回退整包。
    */
   private async getSink(clip: ScheduledAudioClip): Promise<SourceSink | null> {
-    const existing = this.sinks.get(clip.sourceId);
+    const sinkKey = sourceSinkKeyOf(clip);
+    const existing = this.sinks.get(sinkKey);
     if (existing) return existing;
-    const opening = this.sinkPromises.get(clip.sourceId);
+    const opening = this.sinkPromises.get(sinkKey);
     if (opening) return opening;
     const provider = this.sourceProvider;
     if (!provider) return null;
 
     const controller = new AbortController();
-    this.sinkAborts.set(clip.sourceId, controller);
+    this.sinkAborts.set(sinkKey, controller);
     const promise = (async (): Promise<SourceSink | null> => {
       try {
         const source = await this.openSink(clip, controller.signal);
@@ -920,21 +930,22 @@ export class TimelineAudioScheduler implements AudioScheduler {
           source.input.dispose();
           return null;
         }
-        this.sinks.set(clip.sourceId, source);
+        this.sinks.set(sinkKey, source);
         this.stats?.increment("audio.sourceOpened");
         return source;
       } catch {
         if (!controller.signal.aborted && !this.disposed) {
           this.stats?.increment("audio.sourceOpenFailure");
+          this.onSourceOpenFailure?.(clip, "open");
         }
         return null;
       } finally {
-        // 同一 sourceId 同时只有一个打开任务；清理时不会覆盖更新的条目
-        this.sinkAborts.delete(clip.sourceId);
-        this.sinkPromises.delete(clip.sourceId);
+        // 同一源 + 变体同时只有一个打开任务；清理时不会覆盖更新的条目
+        this.sinkAborts.delete(sinkKey);
+        this.sinkPromises.delete(sinkKey);
       }
     })();
-    this.sinkPromises.set(clip.sourceId, promise);
+    this.sinkPromises.set(sinkKey, promise);
     return promise;
   }
 
@@ -952,6 +963,9 @@ export class TimelineAudioScheduler implements AudioScheduler {
         const track = await input.getPrimaryAudioTrack();
         if (!track) {
           input.dispose();
+          // 无音轨不是失败：视频可以静音播放。会话已被 seek/pause 取消时
+          // 不通知，避免把取消误判为代理失败。
+          if (!signal.aborted) this.onSourceOpenFailure?.(clip, "no-audio-track");
           return null;
         }
         return {

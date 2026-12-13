@@ -17,6 +17,7 @@ import {
   type AudioPeaks,
   type AudioPeaksResult,
   decodeAudioPeaks,
+  decodeBlobAudioPeaks,
   decodeRangeAudioPeaks,
   loadAudioSource,
   type RangeScanSource,
@@ -36,9 +37,28 @@ export interface AudioPeaksRangeOptions {
   readonly signal?: AbortSignal;
 }
 
+export interface AudioPeaksBlobOptions {
+  /** 共享短代理 Blob（按引用，不复制字节） */
+  readonly blob: Blob;
+  /** 代理时长（秒）；峰值桶宽按它计算 */
+  readonly duration: number;
+}
+
 export interface AudioPeaksOptions {
-  /** 提供时走 Range 扫描模式（时间线）；缺省保持 full-buffer 解析路径（画布音频节点） */
+  /** 提供时走 Range 扫描模式（时间线原源/长代理）；缺省保持 full-buffer 路径 */
   readonly range?: AudioPeaksRangeOptions;
+  /** 提供时走共享代理 Blob 扫描（时间线短代理）；与 range 同时提供时 range 优先 */
+  readonly blob?: AudioPeaksBlobOptions;
+  /**
+   * 代理变体：失败只对本次尝试生效——既不读取也不写入逻辑源的终止性失败记忆。
+   * 代理与原源编码不同，一方的解码结果不能代表另一方（timeline-proxy-first-media.md 3.4）。
+   */
+  readonly transientFailure?: boolean;
+  /**
+   * 取源变体标识：只用于在途单飞隔离，不参与峰值缓存键。同一逻辑源可能同时被
+   * 代理与原源扫描；不同变体不得搭车共用一次读取，否则回退方会拿到另一变体的失败。
+   */
+  readonly variantKey?: string;
 }
 
 /** 失败记忆里只存不可用结果 */
@@ -258,13 +278,21 @@ export function getAudioPeaks(value: string, options?: AudioPeaksOptions): Promi
     return Promise.resolve({ status: "ready", peaks: cached });
   }
 
-  const remembered = target.persistable ? failures.get(target.key) : undefined;
+  const remembered = target.persistable && !options?.transientFailure
+    ? failures.get(target.key)
+    : undefined;
   if (remembered) return Promise.resolve(remembered);
 
   const range = options?.range;
-  // 两种模式分单飞：同一逻辑源可能同时被时间线（Range）与画布节点（full-buffer）引用，
-  // 不能让 Range 请求搭上一次整包下载，反之亦然。
-  const flightKey = range ? `${target.key}\u0000range` : target.key;
+  const blob = options?.blob;
+  // 各取源模式分单飞：同一逻辑源可能同时被时间线 Range / 短代理 Blob / 画布节点
+  // full-buffer 引用，不能互相搭车改变取数方式。
+  const variantSuffix = options?.variantKey ? `\u0000${options.variantKey}` : "";
+  const flightKey = range
+    ? `${target.key}\u0000range${variantSuffix}`
+    : blob
+      ? `${target.key}\u0000blob${variantSuffix}`
+      : target.key;
   const pending = inflight.get(flightKey);
   if (pending) {
     const unsubscribe = range?.onProgress
@@ -276,9 +304,12 @@ export function getAudioPeaks(value: string, options?: AudioPeaksOptions): Promi
   const unsubscribe = range?.onProgress
     ? subscribeProgress(flightKey, range.onProgress)
     : null;
+  const transientFailure = options?.transientFailure === true;
   const work = range
-    ? loadRangePeaks(target, range, flightKey)
-    : loadBufferPeaks(target, value);
+    ? loadRangePeaks(target, range, flightKey, transientFailure)
+    : blob
+      ? loadBlobPeaks(target, blob, transientFailure)
+      : loadBufferPeaks(target, value, transientFailure);
   const load = work.finally(() => {
     unsubscribe?.();
     progressListeners.delete(flightKey);
@@ -293,6 +324,7 @@ export function getAudioPeaks(value: string, options?: AudioPeaksOptions): Promi
 async function loadBufferPeaks(
   target: PeaksTarget,
   value: string,
+  transientFailure: boolean,
 ): Promise<AudioPeaksResult> {
   try {
     if (target.persistable) {
@@ -310,7 +342,7 @@ async function loadBufferPeaks(
       source.status === "loaded"
         ? await enqueueDecode(() => decodeAudioPeaks(source))
         : source;
-    return settlePeaks(target, result);
+    return settlePeaks(target, result, transientFailure);
   } catch {
     // 「永不抛出」在这里兜底：取数链路上任何未预期异常（探测元素构造、解码队列
     // 机制等）都按环境类不可用返回，既不把拒绝抛给调用方，也不写终止性记忆
@@ -326,6 +358,7 @@ async function loadRangePeaks(
   target: PeaksTarget,
   range: AudioPeaksRangeOptions,
   flightKey: string,
+  transientFailure: boolean,
 ): Promise<AudioPeaksResult> {
   try {
     if (target.persistable) {
@@ -375,17 +408,54 @@ async function loadRangePeaks(
     } finally {
       range.signal?.removeEventListener("abort", onAbort);
     }
-    return settlePeaks(target, result);
+    return settlePeaks(target, result, transientFailure);
   } catch {
     return { status: "unavailable", duration: range.duration, error: "internal" };
   }
 }
 
-/** 结果收口：成功入缓存并持久化；终止性失败进会话内记忆（规则 2.7） */
-function settlePeaks(target: PeaksTarget, result: AudioPeaksResult): AudioPeaksResult {
+/**
+ * 短代理 Blob 路径：Blob 已由共享代理缓存物化，不再取址或下载；
+ * Worker 从 Blob 解封装并只读音频 sample，扫描同样进入全局串行队列。
+ */
+async function loadBlobPeaks(
+  target: PeaksTarget,
+  blob: AudioPeaksBlobOptions,
+  transientFailure: boolean,
+): Promise<AudioPeaksResult> {
+  try {
+    if (target.persistable) {
+      const record = await readPeaks(target.key);
+      if (record) {
+        const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
+        memorySet(target.key, peaks);
+        recordUse(target);
+        return { status: "ready", peaks };
+      }
+    }
+    const result = await enqueueDecode(() => decodeBlobAudioPeaks(blob));
+    return settlePeaks(target, result, transientFailure);
+  } catch {
+    return { status: "unavailable", duration: blob.duration, error: "internal" };
+  }
+}
+
+/**
+ * 结果收口：成功入缓存并持久化；终止性失败进会话内记忆（规则 2.7）。
+ * `transientFailure` 为代理变体：失败只对本次尝试生效，不污染逻辑源失败记忆。
+ */
+function settlePeaks(
+  target: PeaksTarget,
+  result: AudioPeaksResult,
+  transientFailure = false,
+): AudioPeaksResult {
   if (result.status !== "ready") {
     // 重挂载不在会话内重复付出一次下载 + 解码；环境类失败不入记忆，下次仍重试
-    if (target.persistable && (result.error === "decode_failed" || result.error === "too_large")) {
+    if (
+      !transientFailure
+      && target.persistable
+      && (result.error === "decode_failed" || result.error === "too_large")
+    ) {
       rememberFailure(target.key, result);
     }
     return result;

@@ -87,7 +87,7 @@ export function buildPreviewDescriptor(input: PreviewDescriptorInput): RenderDes
       order: index,
       layer: {
         kind: layerTarget.source.kind === "image" ? "image" : "video",
-        // 使用实际帧时间：anchor 帧与请求目标时间不同，不能共用纹理键。
+        // 使用实际帧时间：实际帧与请求目标时间不同，不能共用纹理键。
         frameKey: playheadVideoFrame(layerTarget.source.id, frame.sourceTime),
         ...(layerTarget.trackIndex === undefined
           ? {}

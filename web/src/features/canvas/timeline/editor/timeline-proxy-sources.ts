@@ -1,90 +1,79 @@
 /**
- * 时间线按源代理状态共享层（timeline-preview-proxy.md 规则 2 / 5）。
+ * 时间线按源代理状态共享层（timeline-proxy-only-editing.md 规则 1 / 2 / 6）。
  *
- * - 胶片条与预览定位共享一次按源状态查询、轮询与页面级 ready 缓存；
- *   胶片条的初始 300ms 等待、可见触发与解码源冻结规则保持不变。
- * - 预览只读取状态并按请求窗口持有查询，不复制轮询；首帧不等待代理。
- * - 状态按编辑器挂载实例持有；已就绪代理按逻辑 URL 在页面会话内复用，
- *   未就绪与失败状态不跨挂载复用。
+ * - 预览、播放、音频、波形、胶片条共享同一条按源状态查询/轮询链；
+ * - 每个源只有一个编辑源：代理、用户手动降级后的原源，或未就绪占位；
+ * - 代理未就绪/失败时不回退原源，消费方显示占位；
+ * - 加入时间线的新视频源由编辑器触发一次状态查询；页面级单飞与 ready
+ *   缓存见 `proxy-status-page.ts`；
+ * - 短代理 Blob 缓存由本层持有的 `ProxyMediaCache` 提供，所有消费方共享。
  */
 "use client";
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
-import { fetchVideoPreviews } from "@/features/canvas/api/file-api";
-import { isVideoPreviewsPayload } from "@/features/canvas/api/video-preview-payload";
-import { onSessionChange } from "@/lib/session-lifecycle";
-
 import { logMediaStats, MediaStats } from "../frame-service/media-stats";
-import type {
-  PreviewProxyDescriptor,
-  PreviewProxyStatus,
-  PreviewProxyStatusProvider,
-  PreviewProxyStatusSnapshot,
-} from "../preview/preview-proxy-cache";
+import {
+  type ProxyEditSource,
+  type ProxyMediaCache,
+  ProxyMediaCache as ProxyMediaCacheClass,
+  type ProxyMediaDescriptor,
+  type ProxyMediaStatus,
+  type ProxyMediaStatusProvider,
+  type ProxyMediaStatusSnapshot,
+} from "../source/proxy-media-cache";
+import {
+  forgetPageProxiesByUrl,
+  forgetPageProxy,
+  type PageProxyOutcome,
+  pageReadyProxy,
+  rememberPageProxy,
+  requestPageProxyStatus,
+  retryPageProxyStatus,
+} from "../source/proxy-status-page";
 
-/** 初次状态查询的最长等待：超时按原源建立订阅，避免打开面板明显延迟。 */
-const INITIAL_SELECTION_WAIT_MS = 300;
 const POLL_MIN_MS = 1_000;
 const POLL_MAX_MS = 5_000;
 const RETRY_AFTER_FALLBACK_MS = 1_500;
 
-/**
- * 页面会话内已就绪代理：原源存储 key → 就绪代理（含逻辑 URL 与元数据）。
- * 只保存已就绪结果；失败与未就绪状态随编辑器挂载释放。
- */
-const pageReadyProxies = new Map<string, PreviewProxyDescriptor>();
-
-onSessionChange(() => {
-  pageReadyProxies.clear();
-});
-
 export interface ProxySourceSelection {
-  /** 选定的解码源；`settled` 为 false 时表示尚未结算，组件不得建立订阅 */
-  readonly src: string | null;
+  /** 当前编辑源；null 表示代理未就绪/失败，消费方显示占位 */
+  readonly source: string | null;
+  /** 状态已结算（就绪、失败或已手动降级）；false 表示仍在查询/生成 */
   readonly settled: boolean;
 }
 
 interface EntryListener {
-  readonly cacheOnly: boolean;
   readonly onChange: (selection: ProxySourceSelection) => void;
   last: ProxySourceSelection | null;
 }
 
 interface ProxyEntry {
   readonly key: string;
-  status: PreviewProxyStatus;
+  status: ProxyMediaStatus;
   /** 就绪代理；仅 ready 时非空 */
-  proxy: PreviewProxyDescriptor | null;
-  /** 本次挂载内代理解码失败：不再选择代理 */
-  proxyFailed: boolean;
-  /** 当前共享解码源；null = 初始状态尚未结算 */
-  selectedSrc: string | null;
-  settled: boolean;
-  /** 请求用户总数：胶片条可见片段 + 预览请求窗口 */
+  proxy: ProxyMediaDescriptor | null;
+  /** 本次编辑会话内用户显式降级到原源 */
+  manualOriginal: boolean;
+  /** 请求用户总数：胶片条可见片段 + 预览请求窗口 + 加入时间线触发 */
   requestUsers: number;
-  /** 其中来自预览的请求用户；用于预览统计与“预览侧停止轮询”语义 */
+  /** 其中来自预览的请求用户；用于预览统计 */
   previewRequestUsers: number;
-  /** 解码订阅数量：大于 0 时禁止切换解码源 */
-  sourceUsers: number;
   controller: AbortController | null;
   pollTimer: ReturnType<typeof setTimeout> | null;
-  initialTimer: ReturnType<typeof setTimeout> | null;
   pollAttempt: number;
   readonly listeners: Set<EntryListener>;
 }
 
-type ProxyOutcome =
-  | { kind: "ready"; proxy: PreviewProxyDescriptor }
-  | { kind: "failed" }
-  | { kind: "pending"; retryAfterMs: number }
-  | { kind: "request-failed" };
+type ProxyOutcome = PageProxyOutcome;
 
 function pollDelay(baseMs: number, attempt: number): number {
   const exponential = baseMs * 1.5 ** Math.min(attempt, 4);
@@ -92,13 +81,9 @@ function pollDelay(baseMs: number, attempt: number): number {
   return Math.round(Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, jittered)));
 }
 
-function retryAfterOf(proxy: {
-  readonly status: "pending" | "running";
-  readonly retry_after_ms: number;
-}): number {
-  const value = proxy.retry_after_ms;
-  return Number.isFinite(value) && value > 0
-    ? Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, value))
+function retryAfterOf(retryAfterMs: number): number {
+  return Number.isFinite(retryAfterMs) && retryAfterMs > 0
+    ? Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, retryAfterMs))
     : RETRY_AFTER_FALLBACK_MS;
 }
 
@@ -106,42 +91,67 @@ function sameSelection(
   left: ProxySourceSelection | null,
   right: ProxySourceSelection,
 ): boolean {
-  return left !== null && left.src === right.src && left.settled === right.settled;
+  return left !== null
+    && left.source === right.source
+    && left.settled === right.settled;
 }
 
 /**
- * 按编辑器挂载共享的代理状态与源选择。StrictMode 的双执行不会重复发起查询：
+ * 按编辑器挂载共享的代理状态与编辑源。StrictMode 的双执行不会重复发起查询：
  * 同一源的请求按 entry 单飞。
  */
-export class TimelineProxySources implements PreviewProxyStatusProvider {
+export class TimelineProxySources implements ProxyMediaStatusProvider {
   private readonly entries = new Map<string, ProxyEntry>();
   private readonly stats = new MediaStats();
+  /** 编辑器挂载级共享短代理 Blob 缓存；预览、波形、胶片条共用同一实例。 */
+  readonly media: ProxyMediaCache;
+  private readonly unsubscribeMediaFailures: () => void;
+  private readonly changeListeners = new Set<() => void>();
+  private changeVersion = 0;
   private disposed = false;
+  private visibilityAttached = false;
+
+  constructor(options: { media?: ProxyMediaCache } = {}) {
+    this.media = options.media ?? new ProxyMediaCacheClass({ stats: this.stats });
+    // 整包读取失败必须回写到状态层，否则素材卡仍显示就绪、片段却已不可用。
+    this.unsubscribeMediaFailures = this.media.subscribeFailures((proxy) => {
+      this.reportSourceFailure(proxy.url);
+    });
+  }
 
   /** 渲染期读取：无 entry 时只查页面缓存，不产生请求 */
-  selectionOf(key: string, cacheOnly: boolean): ProxySourceSelection {
-    if (this.disposed) return { src: key, settled: true };
+  selectionOf(key: string): ProxySourceSelection {
+    if (this.disposed) return { source: null, settled: true };
     const entry = this.entries.get(key);
     if (!entry) {
-      const cached = pageReadyProxies.get(key) ?? null;
-      if (cacheOnly) return { src: cached?.url ?? key, settled: true };
-      return cached
-        ? { src: cached.url, settled: true }
-        : { src: null, settled: false };
+      const cached = pageReadyProxy(key);
+      return cached && this.media.canUse(cached)
+        ? { source: cached.url, settled: true }
+        : { source: null, settled: false };
     }
-    return this.computeSelection(entry, cacheOnly);
+    return this.computeSelection(entry);
   }
 
   observe(
     key: string,
-    cacheOnly: boolean,
     onChange: (selection: ProxySourceSelection) => void,
+    cacheOnly = false,
   ): () => void {
     if (this.disposed) return () => undefined;
+    if (cacheOnly) {
+      // 只读消费（换位浮层、裁剪预览）不创建 entry、不发起查询；
+      // 已存在的 entry 仍按编辑源规则读取。
+      const listener = (): void => onChange(this.selectionOf(key));
+      this.changeListeners.add(listener);
+      listener();
+      return () => {
+        this.changeListeners.delete(listener);
+      };
+    }
     const entry = this.entryFor(key);
-    const listener: EntryListener = { cacheOnly, onChange, last: null };
+    const listener: EntryListener = { onChange, last: null };
     entry.listeners.add(listener);
-    const current = this.computeSelection(entry, cacheOnly);
+    const current = this.computeSelection(entry);
     listener.last = current;
     onChange(current);
     return () => {
@@ -149,87 +159,230 @@ export class TimelineProxySources implements PreviewProxyStatusProvider {
     };
   }
 
-  /** 胶片条可见普通片段持有：驱动状态查询与轮询，释放后停止本侧网络活动。 */
+  /** 胶片条/波形/预览窗口持有：驱动状态查询与轮询。 */
   retainRequest(key: string): () => void {
     return this.retain(key, false);
   }
 
-  /** 预览请求窗口持有：与胶片条共享同一查询/轮询链，只增加预览统计口径。 */
+  /** 预览请求窗口持有：与其它消费方共享同一查询/轮询链，只增加预览统计口径。 */
   retainPreviewRequest(key: string): () => void {
     return this.retain(key, true);
   }
 
-  /** 解码订阅持有：`sourceUsers > 0` 期间冻结当前源，避免订阅中途换代。 */
-  retainSource(key: string): () => void {
-    if (this.disposed) return () => undefined;
-    const entry = this.entryFor(key);
-    entry.sourceUsers += 1;
-    return () => {
-      if (this.disposed) return;
-      entry.sourceUsers = Math.max(0, entry.sourceUsers - 1);
-    };
-  }
-
-  /** 预览定位读取当前按源状态；不等待、不触发请求。 */
-  previewStatusOf(key: string): PreviewProxyStatusSnapshot {
-    if (this.disposed) return { status: "failed", proxy: null };
-    const entry = this.entries.get(key);
-    if (!entry) {
-      const cached = pageReadyProxies.get(key) ?? null;
-      return cached
-        ? { status: "ready", proxy: cached }
-        : { status: "unknown", proxy: null };
-    }
-    if (entry.proxyFailed) return { status: "failed", proxy: null };
-    return {
-      status: entry.status,
-      proxy: entry.status === "ready" ? entry.proxy : null,
-    };
+  /** 播放窗口持有：与胶片条同一请求口径，不冻结源选择。 */
+  retainPlaybackRequest(key: string): () => void {
+    return this.retain(key, false);
   }
 
   /**
-   * 运行时上报源解码失败：只处理代理源。切回原源并删除页面缓存，本次挂载内
-   * 不再选择代理；订阅者由状态通知驱动重订。
+   * 读取当前按源状态；不等待、不触发请求。
+   * 预览、波形与胶片条都只读这一份状态，不各自查询代理接口。
+   */
+  proxyStatusOf(key: string): ProxyMediaStatusSnapshot {
+    if (this.disposed) return { status: "failed", proxy: null };
+    const entry = this.entries.get(key);
+    if (!entry) {
+      const cached = pageReadyProxy(key);
+      return cached && this.media.canUse(cached)
+        ? { status: "ready", proxy: cached }
+        : { status: "unknown", proxy: null };
+    }
+    const proxy = this.usableProxyOf(entry);
+    if (proxy) return { status: "ready", proxy };
+    return {
+      status: entry.status === "ready" ? "failed" : entry.status,
+      proxy: null,
+    };
+  }
+
+  /** 当前编辑源：代理 / 手动降级原源 / 占位。 */
+  editSourceOf(key: string): ProxyEditSource {
+    if (this.disposed) return { kind: "unavailable", status: "failed" };
+    const entry = this.entries.get(key);
+    if (!entry) {
+      const cached = pageReadyProxy(key);
+      return cached && this.media.canUse(cached)
+        ? { kind: "proxy", proxy: cached }
+        : { kind: "unavailable", status: "unknown" };
+    }
+    if (entry.manualOriginal) return { kind: "original" };
+    const proxy = this.usableProxyOf(entry);
+    if (proxy) return { kind: "proxy", proxy };
+    return {
+      kind: "unavailable",
+      status: entry.status === "ready" ? "failed" : entry.status,
+    };
+  }
+
+  isManualOriginal(key: string): boolean {
+    return this.entries.get(key)?.manualOriginal === true;
+  }
+
+  /**
+   * 用户显式降级：该源在本次编辑会话内所有消费方统一使用原源。
+   * 入口只应在代理失败/不可用时提供；本方法不自作判断，由 UI 约束。
+   */
+  degradeToOriginal(key: string): void {
+    if (this.disposed) return;
+    const entry = this.entryFor(key);
+    if (entry.manualOriginal) return;
+    entry.manualOriginal = true;
+    entry.controller?.abort();
+    entry.controller = null;
+    this.clearPollTimer(entry);
+    // 规则 7.4：手动降级切换释放该源的代理 Blob/句柄；描述保留，
+    // 切回代理时按同一描述重新预热，不重复查询状态。
+    if (entry.proxy) this.media.drop(entry.proxy);
+    this.stats.increment("media.proxy.manualOriginal");
+    this.notify(entry);
+  }
+
+  /** 用户显式切回代理；代理未就绪时显示占位，不读原源。 */
+  restoreProxy(key: string): void {
+    if (this.disposed) return;
+    const entry = this.entryFor(key);
+    if (!entry.manualOriginal) return;
+    entry.manualOriginal = false;
+    this.prepareBlob(entry);
+    this.notify(entry);
+    this.requestStatus(entry);
+  }
+
+  /** 用户手动重试代理生成：带 `retry:true` 重新登记，不自动重试。 */
+  retry(key: string): void {
+    if (this.disposed) return;
+    const entry = this.entryFor(key);
+    entry.controller?.abort();
+    entry.controller = null;
+    this.clearPollTimer(entry);
+    entry.status = "unknown";
+    entry.proxy = null;
+    entry.pollAttempt = 0;
+    forgetPageProxy(key);
+    this.notify(entry);
+    void this.fetchStatus(entry, true);
+  }
+
+  /** 波形解析完成：记录实际读取的编辑源（仅视频源经过本层；纯音频保持原源）。 */
+  noteWaveformProxy(usedProxy: boolean): void {
+    this.stats.increment(usedProxy ? "waveform.source.proxy" : "waveform.source.original");
+  }
+
+  /**
+   * 运行时上报源解码失败：标记代理失败并显示占位，不回退原源。
+   * 订阅者由状态通知驱动重绘/重订。
    */
   reportSourceFailure(failedSrc: string): void {
     if (this.disposed) return;
+    const dropped = new Set<string>();
+    const dropProxy = (proxy: ProxyMediaDescriptor): void => {
+      if (dropped.has(proxy.url)) return;
+      dropped.add(proxy.url);
+      this.media.drop(proxy);
+    };
     for (const entry of this.entries.values()) {
-      if (entry.proxy?.url !== failedSrc) continue;
-      pageReadyProxies.delete(entry.key);
-      entry.proxyFailed = true;
+      // 编辑源可能来自页面缓存而尚未写入 entry.proxy；同样按失败处理。
+      // 缓存失败回调发生在 canUse 变为 false 之后，故不能经 usableProxyOf 过滤。
+      const proxy = this.knownProxyOf(entry);
+      if (proxy?.url !== failedSrc) continue;
+      dropProxy(proxy);
+      forgetPageProxy(entry.key);
       entry.status = "failed";
       entry.proxy = null;
-      this.stats.increment("filmstrip.proxy.fallback");
-      this.stats.increment("preview.proxy.fallback.decode");
-      this.select(entry, entry.key);
+      // 在途状态查询不得在失败后以 ready 覆盖失败态；重试由显式入口重开。
+      entry.controller?.abort();
+      entry.controller = null;
+      this.clearPollTimer(entry);
+      this.stats.increment("media.proxy.failed");
+      this.stats.increment("media.proxy.decodeFailed");
       this.notify(entry);
     }
-    // 页面缓存可能来自胶片条而没有本地 entry；同样必须删除，避免下一次
-    // 挂载继续选择已经解码失败的 URL。
-    for (const [key, proxy] of [...pageReadyProxies]) {
-      if (proxy.url === failedSrc) pageReadyProxies.delete(key);
-    }
+    // 页面缓存可能来自胶片条而没有本地 entry；同样删除，避免下一次挂载
+    // 继续选择已经解码失败的 URL。
+    for (const proxy of forgetPageProxiesByUrl(failedSrc)) dropProxy(proxy);
+  }
+
+  subscribeChanges(listener: () => void): () => void {
+    if (this.disposed) return () => undefined;
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  getChangeVersion(): number {
+    return this.changeVersion;
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.unsubscribeMediaFailures();
+    if (this.visibilityAttached && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    }
+    this.visibilityAttached = false;
     for (const entry of this.entries.values()) {
       entry.controller?.abort();
       entry.controller = null;
-      this.clearTimers(entry);
+      this.clearPollTimer(entry);
       entry.listeners.clear();
     }
     this.entries.clear();
+    this.changeListeners.clear();
+    this.media.dispose();
     logMediaStats(this.stats, "timeline.proxy");
   }
+
+  /**
+   * 可见性监听在首次实际使用（创建 entry）时挂载，不在构造函数里做副作用：
+   * 构造函数运行于渲染期（`useState` 初始化），StrictMode 双执行会丢弃其中一份
+   * 实例且不会调用 `dispose()`，在构造函数挂监听会泄漏。
+   */
+  private attachVisibility(): void {
+    if (this.visibilityAttached) return;
+    this.visibilityAttached = true;
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    }
+  }
+
+  private get pageHidden(): boolean {
+    return typeof document !== "undefined" && document.visibilityState === "hidden";
+  }
+
+  /**
+   * 页面隐藏：暂停状态请求与短代理整包读取。
+   * 保留已就绪 Blob、URL 与请求用户；恢复可见后按当前请求用户重新查询/预热。
+   */
+  private readonly handleVisibilityChange = (): void => {
+    if (this.disposed) return;
+    if (document.visibilityState === "hidden") {
+      for (const entry of this.entries.values()) {
+        entry.controller?.abort();
+        entry.controller = null;
+        this.clearPollTimer(entry);
+      }
+      this.media.cancelLoads();
+      return;
+    }
+    for (const entry of this.entries.values()) {
+      if (entry.requestUsers === 0 || entry.manualOriginal) continue;
+      this.prepareBlob(entry);
+      this.requestStatus(entry);
+    }
+  };
 
   private retain(key: string, preview: boolean): () => void {
     if (this.disposed) return () => undefined;
     const entry = this.entryFor(key);
     entry.requestUsers += 1;
     if (preview) entry.previewRequestUsers += 1;
-    if (entry.requestUsers === 1) this.requestStatus(entry);
+    if (entry.requestUsers === 1) {
+      this.prepareBlob(entry);
+      // 手动降级源保持原源；仍允许状态层已有结果，但不主动轮询代理。
+      if (!entry.manualOriginal) this.requestStatus(entry);
+    }
     return () => {
       if (this.disposed) return;
       entry.requestUsers = Math.max(0, entry.requestUsers - 1);
@@ -241,91 +394,79 @@ export class TimelineProxySources implements PreviewProxyStatusProvider {
   private entryFor(key: string): ProxyEntry {
     const existing = this.entries.get(key);
     if (existing) return existing;
-    const cached = pageReadyProxies.get(key) ?? null;
+    this.attachVisibility();
+    const cached = pageReadyProxy(key);
     const entry: ProxyEntry = {
       key,
       status: cached ? "ready" : "unknown",
       proxy: cached,
-      proxyFailed: false,
-      selectedSrc: cached?.url ?? null,
-      settled: cached !== null,
+      manualOriginal: false,
       requestUsers: 0,
       previewRequestUsers: 0,
-      sourceUsers: 0,
       controller: null,
       pollTimer: null,
-      initialTimer: null,
       pollAttempt: 0,
       listeners: new Set(),
     };
     this.entries.set(key, entry);
+    if (cached) this.prepareBlob(entry);
     return entry;
   }
 
-  private computeSelection(entry: ProxyEntry, cacheOnly: boolean): ProxySourceSelection {
-    if (cacheOnly) {
-      // 只读消费者复用主片段当前源；没有选择时按页面缓存/原源立即结算，不等待
-      if (entry.settled && entry.selectedSrc != null) {
-        return { src: entry.selectedSrc, settled: true };
-      }
-      return { src: pageReadyProxies.get(entry.key)?.url ?? entry.key, settled: true };
+  /** 短代理整包读取交给共享缓存；长代理由缓存内部直接跳过。页面隐藏期间不启动。 */
+  private prepareBlob(entry: ProxyEntry): void {
+    if (this.pageHidden || entry.manualOriginal) return;
+    const proxy = entry.status === "ready" && entry.proxy
+      ? entry.proxy
+      : pageReadyProxy(entry.key);
+    if (proxy && this.media.canUse(proxy)) {
+      this.media.prepare({ id: entry.key, src: entry.key }, proxy);
     }
-    if (!entry.settled || entry.selectedSrc == null) {
-      return { src: null, settled: false };
-    }
-    // 全部订阅已退出：下一次进入按最新状态重选（代理就绪则升级，失败则回退）
-    if (entry.sourceUsers === 0) {
-      const best = this.bestSrc(entry);
-      if (best !== entry.selectedSrc) this.select(entry, best);
-    }
-    return { src: entry.selectedSrc, settled: true };
   }
 
-  private bestSrc(entry: ProxyEntry): string {
-    if (!entry.proxyFailed) {
-      const proxy =
-        entry.status === "ready" && entry.proxy
-          ? entry.proxy.url
-          : pageReadyProxies.get(entry.key)?.url ?? null;
-      if (proxy) return proxy;
-    }
-    return entry.key;
+  /** 状态层已知的代理描述；不检查共享缓存是否已判失败。 */
+  private knownProxyOf(entry: ProxyEntry): ProxyMediaDescriptor | null {
+    return entry.status === "ready"
+      ? entry.proxy
+      : entry.status === "unknown"
+        ? pageReadyProxy(entry.key)
+        : null;
   }
 
-  private select(entry: ProxyEntry, src: string): void {
-    const changed = entry.selectedSrc !== src || !entry.settled;
-    entry.selectedSrc = src;
-    entry.settled = true;
-    if (!changed) return;
-    this.stats.increment(
-      src === entry.key
-        ? "filmstrip.proxy.selected.source"
-        : "filmstrip.proxy.selected.proxy",
-    );
+  /** 当前可用于编辑的代理；ready 但共享缓存已判失败时返回 null。 */
+  private usableProxyOf(entry: ProxyEntry): ProxyMediaDescriptor | null {
+    const proxy = this.knownProxyOf(entry);
+    return proxy && this.media.canUse(proxy) ? proxy : null;
   }
 
-  private settleOriginal(entry: ProxyEntry): void {
-    if (entry.settled) return;
-    this.select(entry, entry.key);
-  }
-
-  private selectBest(entry: ProxyEntry): void {
-    if (entry.sourceUsers > 0) return;
-    this.select(entry, this.bestSrc(entry));
+  private computeSelection(entry: ProxyEntry): ProxySourceSelection {
+    if (entry.manualOriginal) return { source: entry.key, settled: true };
+    const proxy = this.usableProxyOf(entry);
+    if (proxy) return { source: proxy.url, settled: true };
+    return {
+      source: null,
+      settled: entry.status === "ready"
+        || entry.status === "failed"
+        || entry.status === "request-failed",
+    };
   }
 
   private notify(entry: ProxyEntry): void {
+    this.changeVersion += 1;
     for (const listener of [...entry.listeners]) {
       if (!entry.listeners.has(listener)) continue;
-      const next = this.computeSelection(entry, listener.cacheOnly);
+      const next = this.computeSelection(entry);
       if (sameSelection(listener.last, next)) continue;
       listener.last = next;
       listener.onChange(next);
     }
+    for (const listener of [...this.changeListeners]) {
+      listener();
+    }
   }
 
   private requestStatus(entry: ProxyEntry): void {
-    if (this.disposed || entry.requestUsers === 0) return;
+    if (this.disposed || this.pageHidden) return;
     switch (entry.status) {
       case "ready":
       case "failed":
@@ -341,29 +482,25 @@ export class TimelineProxySources implements PreviewProxyStatusProvider {
     }
   }
 
-  private async fetchStatus(entry: ProxyEntry): Promise<void> {
-    if (this.disposed || entry.controller || entry.requestUsers === 0) return;
-    if (entry.status === "ready" || entry.status === "failed" || entry.status === "request-failed") {
+  private async fetchStatus(entry: ProxyEntry, retry = false): Promise<void> {
+    if (this.disposed || entry.controller || this.pageHidden) return;
+    if (!retry && entry.requestUsers === 0) return;
+    if (
+      !retry
+      && (entry.status === "ready" || entry.status === "failed" || entry.status === "request-failed")
+    ) {
       return;
     }
     const controller = new AbortController();
     entry.controller = controller;
-    if (!entry.settled && entry.initialTimer === null) {
-      entry.initialTimer = setTimeout(() => {
-        entry.initialTimer = null;
-        if (this.disposed || entry.settled) return;
-        this.settleOriginal(entry);
-        this.notify(entry);
-      }, INITIAL_SELECTION_WAIT_MS);
-    }
     this.stats.increment("filmstrip.proxy.request");
+    this.stats.increment("media.proxy.request");
     if (entry.previewRequestUsers > 0) this.stats.increment("preview.proxy.request");
     let outcome: ProxyOutcome | null = null;
     try {
-      const response = await fetchVideoPreviews(entry.key, false, controller.signal);
-      if (!this.disposed && !controller.signal.aborted) {
-        outcome = await this.readOutcome(response);
-      }
+      outcome = retry
+        ? await retryPageProxyStatus(entry.key, controller.signal)
+        : await requestPageProxyStatus(entry.key, controller.signal);
     } catch {
       if (!this.disposed && !controller.signal.aborted) outcome = { kind: "request-failed" };
     } finally {
@@ -373,49 +510,17 @@ export class TimelineProxySources implements PreviewProxyStatusProvider {
     this.applyOutcome(entry, outcome);
   }
 
-  private async readOutcome(response: Response): Promise<ProxyOutcome> {
-    if (!response.ok) return { kind: "request-failed" };
-    let payload: unknown = null;
-    try {
-      const json = (await response.json()) as { data?: unknown };
-      payload = json.data ?? null;
-    } catch {
-      payload = null;
-    }
-    if (!isVideoPreviewsPayload(payload)) return { kind: "request-failed" };
-    const proxy = payload.proxy;
-    if (proxy.status === "ready") {
-      return {
-        kind: "ready",
-        proxy: {
-          url: proxy.url,
-          duration: proxy.duration,
-          width: proxy.width,
-          height: proxy.height,
-          fps: proxy.fps,
-        },
-      };
-    }
-    if (proxy.status === "failed") return { kind: "failed" };
-    return { kind: "pending", retryAfterMs: retryAfterOf(proxy) };
-  }
-
   private applyOutcome(entry: ProxyEntry, outcome: ProxyOutcome): void {
     switch (outcome.kind) {
       case "ready": {
         entry.status = "ready";
         entry.proxy = outcome.proxy;
-        entry.proxyFailed = false;
-        pageReadyProxies.set(entry.key, outcome.proxy);
+        rememberPageProxy(entry.key, outcome.proxy);
         this.stats.increment("filmstrip.proxy.ready");
+        this.stats.increment("media.proxy.ready");
         if (entry.previewRequestUsers > 0) this.stats.increment("preview.proxy.ready");
-        this.clearInitialTimer(entry);
-        if (entry.sourceUsers > 0) {
-          // 订阅存续期间不切换：留到全部退出后的下一次进入
-          this.stats.increment("filmstrip.proxy.readyDuringActive");
-        } else {
-          this.selectBest(entry);
-        }
+        // 短代理一就绪就开始整包读取，供波形/胶片条/预览共享；不阻塞当前操作。
+        this.prepareBlob(entry);
         this.notify(entry);
         return;
       }
@@ -423,30 +528,24 @@ export class TimelineProxySources implements PreviewProxyStatusProvider {
         entry.status = "failed";
         entry.proxy = null;
         this.stats.increment("filmstrip.proxy.failed");
+        this.stats.increment("media.proxy.failed");
         if (entry.previewRequestUsers > 0) this.stats.increment("preview.proxy.failed");
-        this.clearInitialTimer(entry);
-        this.settleOriginal(entry);
+        this.clearPollTimer(entry);
         this.notify(entry);
         return;
       }
       case "pending": {
         entry.status = "pending";
-        this.clearInitialTimer(entry);
-        this.settleOriginal(entry);
         this.notify(entry);
-        this.schedulePoll(entry, outcome.retryAfterMs);
+        this.schedulePoll(entry, retryAfterOf(outcome.retryAfterMs));
         return;
       }
       case "request-failed": {
         entry.status = "request-failed";
         entry.proxy = null;
         this.stats.increment("filmstrip.proxy.requestFailed");
-        if (entry.previewRequestUsers > 0) {
-          this.stats.increment("preview.proxy.requestFailed");
-        }
-        this.clearInitialTimer(entry);
+        if (entry.previewRequestUsers > 0) this.stats.increment("preview.proxy.requestFailed");
         this.clearPollTimer(entry);
-        this.settleOriginal(entry);
         this.notify(entry);
         return;
       }
@@ -454,7 +553,9 @@ export class TimelineProxySources implements PreviewProxyStatusProvider {
   }
 
   private schedulePoll(entry: ProxyEntry, retryAfterMs: number): void {
-    if (this.disposed || entry.requestUsers === 0 || entry.pollTimer !== null) return;
+    if (this.disposed || entry.requestUsers === 0 || entry.pollTimer !== null || this.pageHidden) {
+      return;
+    }
     const delay = pollDelay(retryAfterMs, entry.pollAttempt);
     entry.pollAttempt += 1;
     this.stats.increment("filmstrip.proxy.poll");
@@ -469,25 +570,14 @@ export class TimelineProxySources implements PreviewProxyStatusProvider {
   private pauseRequests(entry: ProxyEntry): void {
     entry.controller?.abort();
     entry.controller = null;
-    this.clearTimers(entry);
+    this.clearPollTimer(entry);
     if (entry.status === "request-failed") entry.status = "unknown";
-  }
-
-  private clearInitialTimer(entry: ProxyEntry): void {
-    if (entry.initialTimer === null) return;
-    clearTimeout(entry.initialTimer);
-    entry.initialTimer = null;
   }
 
   private clearPollTimer(entry: ProxyEntry): void {
     if (entry.pollTimer === null) return;
     clearTimeout(entry.pollTimer);
     entry.pollTimer = null;
-  }
-
-  private clearTimers(entry: ProxyEntry): void {
-    this.clearInitialTimer(entry);
-    this.clearPollTimer(entry);
   }
 }
 
@@ -520,4 +610,21 @@ export const TimelineProxySourceProvider = TimelineProxySourceContext.Provider;
 /** 供胶片条登记请求/订阅、预览读取状态使用；没有 Provider 时返回 null。 */
 export function useTimelineProxySources(): TimelineProxySources | null {
   return useContext(TimelineProxySourceContext);
+}
+
+const NOOP_SUBSCRIBE = (): (() => void) => () => undefined;
+const ZERO_VERSION = (): number => 0;
+
+/** 订阅任意源的状态/手动降级变化；用于状态入口与占位重绘。 */
+export function useTimelineProxySourceVersion(): number {
+  const sources = useTimelineProxySources();
+  const subscribe = useCallback(
+    (listener: () => void) => sources?.subscribeChanges(listener) ?? NOOP_SUBSCRIBE(),
+    [sources],
+  );
+  const getSnapshot = useCallback(
+    () => sources?.getChangeVersion() ?? 0,
+    [sources],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, ZERO_VERSION);
 }

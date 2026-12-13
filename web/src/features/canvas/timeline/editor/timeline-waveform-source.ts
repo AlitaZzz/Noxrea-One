@@ -13,9 +13,25 @@ import type { RangeScanSource } from "@/lib/audio-peaks";
 
 import type { TimelineMediaKind } from "../source";
 
-/** 波形取源结果：Range 描述 / 本地 Blob（走既有 full-buffer）/ 不可用 */
+/**
+ * 波形取源结果：代理短代理 Blob / Range 描述（原源或长代理）/
+ * 本地 Blob（走既有 full-buffer）/ 不可用。
+ */
 export type TimelineWaveformSource =
-  | { readonly kind: "range"; readonly source: RangeScanSource }
+  | {
+      readonly kind: "blob";
+      readonly blob: Blob;
+      /** 代理时长（秒）；峰值桶宽按它计算 */
+      readonly duration: number;
+      /** 代理逻辑 URL；在时为代理变体，失败后由状态层标记并显示占位 */
+      readonly proxyUrl?: string;
+    }
+  | {
+      readonly kind: "range";
+      readonly source: RangeScanSource;
+      /** 代理逻辑 URL；手动降级读取原源时不带 */
+      readonly proxyUrl?: string;
+    }
   | { readonly kind: "buffer" }
   | { readonly kind: "unavailable" };
 

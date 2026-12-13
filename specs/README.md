@@ -56,6 +56,9 @@
 - [timeline-media-engine-architecture.md](canvas/timeline/timeline-media-engine-architecture.md)：Timeline Media Engine Architecture（时间线媒体引擎架构重构）
 - [timeline-preview-proxy.md](canvas/timeline/timeline-preview-proxy.md)：Timeline Preview Proxy（时间线预览拖动代理源与有界缓存）
 - [timeline-preview-texture-budget-cap.md](canvas/timeline/timeline-preview-texture-budget-cap.md)：Timeline Preview Texture Budget Cap（时间线预览单层纹理预算上限）
+- [timeline-proxy-era-simplification.md](canvas/timeline/timeline-proxy-era-simplification.md)：Timeline Proxy-Era Simplification（时间线代理时代预览近似机制精简）
+- [timeline-proxy-first-media.md](canvas/timeline/timeline-proxy-first-media.md)：Timeline Proxy-First Media（时间线除导出外代理优先，已废弃）
+- [timeline-proxy-only-editing.md](canvas/timeline/timeline-proxy-only-editing.md)：Timeline Proxy-Only Editing（时间线编辑期单一代理源）
 - [timeline-range-media-source.md](canvas/timeline/timeline-range-media-source.md)：Timeline Range Media Source（时间线按需流式源与分离音频波形）
 
 ## 存储与文件（`storage/`）

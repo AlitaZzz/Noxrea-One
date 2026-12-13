@@ -84,9 +84,9 @@ interface FilmstripTilesProps {
   cacheOnly: boolean;
   initialSnapshot: boolean;
   visible: boolean;
-  /** 代理源选择已结算：未结算前不得建立解码订阅（10.15.3.6 规则 1） */
+  /** 编辑源已结算且存在：否则不得建立解码订阅，只显示海报占位 */
   subscriptionEnabled: boolean;
-  /** 源解码失败上报：代理失败时由上层切回原源 */
+  /** 源解码失败上报：标记代理失败并显示占位，不回退原源 */
   onSourceFailed: (src: string) => void;
   /** 片段内可视窗口（CSS px，左闭右开）：只规划窗口相交块；缺省规划整个片段 */
   visibleStart?: number;
@@ -631,18 +631,6 @@ export function TimelineClipFilmstrip({
     if (!proxySources || !proxyRequestActive) return;
     return proxySources.retainRequest(src);
   }, [proxySources, src, proxyRequestActive]);
-  // 实际解码订阅（含换位浮层的只读订阅）持有源期间禁止切换解码源（规则 6）。
-  const proxySourceActive =
-    proxySources != null
-    && runtime != null
-    && visible
-    && !previewOnlyOuter
-    && decodeSource.settled;
-  useEffect(() => {
-    if (!proxySources || !proxySourceActive) return;
-    return proxySources.retainSource(src);
-  }, [proxySources, src, proxySourceActive]);
-
   return (
     <div
       ref={containerRef}
@@ -651,7 +639,8 @@ export function TimelineClipFilmstrip({
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       <FilmstripTiles
-        src={decodeSource.src}
+        // 未就绪/失败时没有解码源：用空键生成海报占位计划，订阅同时关闭。
+        src={decodeSource.src ?? ""}
         clipIn={clipIn}
         clipOut={clipOut}
         clipWidth={clipWidth}
@@ -660,7 +649,7 @@ export function TimelineClipFilmstrip({
         cacheOnly={cacheOnly}
         initialSnapshot={initialSnapshot}
         visible={visible}
-        subscriptionEnabled={decodeSource.settled}
+        subscriptionEnabled={decodeSource.settled && decodeSource.src !== null}
         onSourceFailed={decodeSource.reportSourceFailure}
         visibleStart={visibleWindow?.start}
         visibleEnd={visibleWindow?.end}

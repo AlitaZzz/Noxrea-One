@@ -623,6 +623,39 @@ describe("时间线导出渲染 10.13.1 源截断", () => {
   });
 });
 
+describe("时间线导出原源回归（timeline-proxy-first-media 验收 6）", () => {
+  it("导出计划与渲染只解析逻辑原源，不引用代理产物", async () => {
+    const video = videoTimeline(2);
+    const videoAdded = addVideoClip(video.data, video.sourceId, video.videoTrackId, 0);
+    const combined = ensureTimelineSource(
+      videoAdded.data,
+      createTimelineSource(
+        AUDIO_SRC,
+        { kind: "audio", duration: 2, hasAudio: true, channels: 2 },
+        "音频素材",
+      ),
+    );
+    if (!combined.ok) throw new Error("音频素材入箱失败");
+    const audioAdded = addAudioClipAt(combined.data, combined.sourceId);
+
+    harness.kinds = ["video", "audio"];
+    harness.canvasFrames = videoFrames(60);
+    harness.audioBuffers = [{ timestamp: 0, buffer: fakeAudioBuffer(2) }];
+
+    const plan = buildPlan(audioAdded.data);
+    expect(plan.sources.map((source) => source.src)).toEqual([VIDEO_SRC, AUDIO_SRC]);
+    expect(plan.visualClips.map((entry) => entry.source.src)).toEqual([VIDEO_SRC]);
+    expect(plan.audioClips.map((entry) => entry.source.src)).toEqual([AUDIO_SRC]);
+
+    await renderTimelineExport(plan, EXPORT_OPTS);
+
+    // 导出只解析文档中的逻辑源地址；代理 URL/摘要不得进入导出链路。
+    const resolved = fileAccess.resolveMediaUrlWithRetry.mock.calls.map(([src]) => src);
+    expect(resolved).toEqual([VIDEO_SRC, AUDIO_SRC]);
+    expect(resolved.every((src) => !String(src).includes("_renditions/proxy"))).toBe(true);
+  });
+});
+
 describe("时间线导出音频分块预卷", () => {
   it("每个音频分块从起点前预卷解码，且预卷不早于源起点", async () => {
     const video = videoTimeline(6);

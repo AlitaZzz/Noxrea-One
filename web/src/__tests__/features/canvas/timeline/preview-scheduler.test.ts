@@ -8,7 +8,6 @@ import type {
   MediaSourceHandle,
 } from "@/features/canvas/timeline/media-session";
 import {
-  type PreviewAnchorResolver,
   PreviewScheduler,
   type PreviewTarget,
 } from "@/features/canvas/timeline/preview/preview-scheduler";
@@ -126,7 +125,6 @@ function target(frameIndex: number, layers = [source("source-a")]): PreviewTarge
 
 function schedulerHarness(
   now?: () => number,
-  onDirection?: (direction: -1 | 1, target: PreviewTarget) => void,
   poolOptions?: PoolOptions,
 ): {
   scheduler: PreviewScheduler;
@@ -145,7 +143,6 @@ function schedulerHarness(
     pool: fakePool,
     present,
     now,
-    onScrubDirectionChange: onDirection,
     stats,
     schedule: (callback) => {
       raf.push(callback);
@@ -374,7 +371,7 @@ describe("PreviewScheduler preemption", () => {
   });
 
   it("被抢占 job 的迟到精确帧关闭且计入 stale.dropped", async () => {
-    const h = schedulerHarness(undefined, undefined, { abortRejects: false });
+    const h = schedulerHarness(undefined, { abortRejects: false });
     const layers = [source("source-a"), source("source-b")];
     h.scheduler.beginScrub(target(0, layers));
     h.pump();
@@ -659,24 +656,6 @@ describe("PreviewScheduler scrub reversal", () => {
     expect(h.acquires[1]!.sourceTime).toBeCloseTo(20 / 30, 5);
   });
 
-  it("方向变化只通过回调通知，并过滤小于 2 帧的抖动", () => {
-    const directions: Array<{ direction: number; frame: number }> = [];
-    const h = schedulerHarness(undefined, (direction, target) => {
-      directions.push({ direction, frame: target.frame });
-    });
-    h.scheduler.beginScrub(target(10));
-    h.scheduler.updateScrub(target(11));
-    h.scheduler.updateScrub(target(20));
-    h.scheduler.updateScrub(target(19));
-    h.scheduler.updateScrub(target(5));
-    h.scheduler.updateScrub(target(6));
-
-    expect(directions).toEqual([
-      { direction: 1, frame: 20 },
-      { direction: -1, frame: 5 },
-    ]);
-  });
-
   it("小于 2 个项目帧的来回抖动不触发反转中止", async () => {
     const h = schedulerHarness();
     h.scheduler.beginScrub(target(10));
@@ -694,38 +673,8 @@ describe("PreviewScheduler scrub reversal", () => {
     expect(h.acquires[1]!.sourceTime).toBeCloseTo(19 / 30, 5);
   });
 
-  it("单帧步进的后退拖动累计 2 个项目帧后发出方向通知", () => {
-    const directions: Array<{ direction: number; frame: number }> = [];
-    const h = schedulerHarness(undefined, (direction, target) => {
-      directions.push({ direction, frame: target.frame });
-    });
-    h.scheduler.beginScrub(target(360));
-    // 60Hz 指针在 30fps 项目上每次只前进 1 帧：方向必须按累计位移判定。
-    for (let frame = 359; frame >= 350; frame -= 1) {
-      h.scheduler.updateScrub(target(frame));
-    }
-
-    expect(directions).toEqual([{ direction: -1, frame: 358 }]);
-  });
-
-  it("单帧步进的来回抖动不产生方向通知", () => {
-    const directions: number[] = [];
-    const h = schedulerHarness(undefined, (direction) => {
-      directions.push(direction);
-    });
-    h.scheduler.beginScrub(target(10));
-    for (const frame of [11, 10, 11, 10, 11, 10]) {
-      h.scheduler.updateScrub(target(frame));
-    }
-
-    expect(directions).toEqual([]);
-  });
-
-  it("单帧步进反向拖动越过 2 个项目帧后通知换向并中止旧方向", () => {
-    const directions: Array<{ direction: number; frame: number }> = [];
-    const h = schedulerHarness(undefined, (direction, target) => {
-      directions.push({ direction, frame: target.frame });
-    });
+  it("单帧步进反向拖动越过 2 个项目帧后中止旧方向", () => {
+    const h = schedulerHarness();
     h.scheduler.beginScrub(target(360));
     h.pump();
     expect(h.acquires).toHaveLength(1);
@@ -736,10 +685,6 @@ describe("PreviewScheduler scrub reversal", () => {
       h.scheduler.updateScrub(target(frame));
     }
 
-    expect(directions).toEqual([
-      { direction: -1, frame: 358 },
-      { direction: 1, frame: 352 },
-    ]);
     expect(h.acquires[0]!.signal?.aborted).toBe(true);
     expect(h.stats.snapshot()["preview.scrubReversal"]).toBe(1);
   });
@@ -835,35 +780,6 @@ describe("PreviewScheduler step sequence", () => {
     expect(h.present.mock.calls[0]![1].frame).toBe(9);
   });
 
-  it("step 请求不启用 anchor 近似", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const { pool: fakePool, acquires } = pool();
-    const present = vi.fn();
-    const stats = new MediaStats();
-    const scheduler = new PreviewScheduler({
-      pool: fakePool,
-      present,
-      resolveAnchor: () => ({ time: 0.5, bitmap: anchorBitmap }),
-      anchorDelayMs: 20,
-      stats,
-      schedule: (callback) => {
-        callback();
-        return 1;
-      },
-      cancelSchedule: () => undefined,
-    });
-    const done = scheduler.stepSeek(target(3));
-    await vi.advanceTimersByTimeAsync(20);
-    expect(present).not.toHaveBeenCalled();
-    expect(stats.snapshot()["preview.anchorPresent"]).toBeUndefined();
-
-    acquires[0]!.resolve(frame(3 / 30));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(present).toHaveBeenCalledTimes(1);
-    expect(present.mock.calls[0]![1].quality).toBe("exact");
-    expect(await done).toBe(true);
-  });
 
   it("把预览输出上限传给解码请求", async () => {
     const h = schedulerHarness();
@@ -903,257 +819,13 @@ describe("PreviewScheduler step sequence", () => {
   });
 });
 
-describe("PreviewScheduler anchor fallback", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  function anchorHarness(resolveAnchor: PreviewAnchorResolver) {
-    const { pool: fakePool, acquires } = pool();
-    const present = vi.fn();
-    const scheduled: Array<() => void> = [];
-    const stats = new MediaStats();
-    const scheduler = new PreviewScheduler({
-      pool: fakePool,
-      present,
-      resolveAnchor,
-      anchorDelayMs: 20,
-      stats,
-      schedule: (callback) => {
-        scheduled.push(callback);
-        return scheduled.length;
-      },
-      cancelSchedule: () => undefined,
-    });
-    return {
-      scheduler,
-      acquires,
-      present,
-      stats,
-      pump: () => {
-        for (const callback of scheduled.splice(0)) callback();
-      },
-    };
-  }
-
-  it("20ms 内无精确帧时先展示 anchor，精确帧到达后覆盖", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const h = anchorHarness(() => ({ time: 0.5, bitmap: anchorBitmap }));
-    const done = h.scheduler.seek(target(3));
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(h.acquires).toHaveLength(1);
-    expect(h.present).not.toHaveBeenCalled();
-
-    await vi.advanceTimersByTimeAsync(20);
-    expect(h.present).toHaveBeenCalledTimes(1);
-    const [anchorFrames, anchorTarget] = h.present.mock.calls[0]!;
-    expect(anchorTarget.quality).toBe("anchor");
-    expect(anchorFrames[0]!.bitmap).toBe(anchorBitmap);
-    expect(anchorFrames[0]!.sourceTime).toBe(0.5);
-
-    h.acquires[0]!.resolve(frame(0.1));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.present).toHaveBeenCalledTimes(2);
-    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
-    expect(await done).toBe(true);
-  });
-
-  it("连续拖动时不用 anchor 补位，等待 scrub 帧", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
-    h.scheduler.beginScrub(target(0));
-    h.pump();
-    expect(h.acquires).toHaveLength(1);
-
-    h.scheduler.updateScrub(target(10));
-    h.pump();
-    await vi.advanceTimersByTimeAsync(20);
-    // 拖动不会先拿采样 anchor 近似；画面保持到旧 scrub 帧或最新 scrub 帧到达。
-    expect(h.present).not.toHaveBeenCalled();
-    expect(h.stats.snapshot()["preview.anchorPresent"]).toBeUndefined();
-
-    h.acquires[0]!.resolve(frame(0));
-    await vi.advanceTimersByTimeAsync(0);
-    // 旧目标的 scrub 帧仍按 allowStale 上屏；最新目标由新的 scrub job 接替。
-    expect(h.present).toHaveBeenCalledTimes(1);
-    expect(h.present.mock.calls[0]![1].quality).toBe("scrub");
-    expect(h.present.mock.calls[0]![1].frame).toBe(0);
-    expect(h.acquires).toHaveLength(2);
-    expect(h.acquires[1]!.sourceTime).toBeCloseTo(10 / 30, 5);
-  });
-
-  it("endScrub 抢占旧 scrub 后由其迟到帧不再上屏，exact settle 负责最终画面", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const h = anchorHarness(() => ({ time: 0.5, bitmap: anchorBitmap }));
-    h.scheduler.beginScrub(target(0));
-    h.pump();
-    expect(h.acquires).toHaveLength(1);
-
-    h.scheduler.updateScrub(target(10));
-    const done = h.scheduler.endScrub(target(10));
-    expect(h.acquires[0]!.signal?.aborted).toBe(true);
-    expect(h.stats.snapshot()["preview.preempt.endScrub"]).toBe(1);
-
-    // 旧 scrub 被拒绝后 exact 才开始；20ms 内无精确帧时只允许 exact 的 anchor，
-    // 被抢占 job 的迟到帧不得上屏。
-    h.acquires[0]!.resolve(frame(0));
-    await vi.advanceTimersByTimeAsync(20);
-    expect(h.present).toHaveBeenCalledTimes(1);
-    expect(h.present.mock.calls[0]![1].quality).toBe("anchor");
-    expect(h.present.mock.calls[0]![1].frame).toBe(10);
-    expect(h.acquires).toHaveLength(2);
-    expect(h.acquires[1]!.sourceTime).toBeCloseTo(10 / 30, 5);
-
-    h.acquires[1]!.resolve(frame(10 / 30));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.present).toHaveBeenCalledTimes(2);
-    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
-    expect(await done).toBe(true);
-  });
-
-  it("正向远跳等待渐进帧，不先上屏 anchor 近似", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
-
-    const first = h.scheduler.seek(target(0));
-    await vi.advanceTimersByTimeAsync(0);
-    h.acquires[0]!.resolve(frame(0, {
-      quality: "exact",
-      duration: 1 / 30,
-      path: "seek",
-    }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await first).toBe(true);
-    expect(h.present).toHaveBeenCalledTimes(1);
-
-    const second = h.scheduler.endScrub(target(100));
-    await vi.advanceTimersByTimeAsync(20);
-    expect(h.stats.snapshot()["preview.anchorSuppressed"]).toBe(1);
-    expect(h.stats.snapshot()["preview.anchorPresent"]).toBeUndefined();
-    expect(h.present).toHaveBeenCalledTimes(1);
-    expect(h.acquires).toHaveLength(2);
-
-    h.acquires[1]!.resolve(frame(100 / 30, {
-      quality: "exact",
-      duration: 1 / 30,
-      path: "seek",
-    }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await second).toBe(true);
-    expect(h.present).toHaveBeenCalledTimes(2);
-    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
-  });
-
-  it("精确定位与当前画面相差一帧时不使用 anchor 近似", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
-
-    const first = h.scheduler.seek(target(0));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.acquires).toHaveLength(1);
-    h.acquires[0]!.resolve(frame(0));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await first).toBe(true);
-    expect(h.present).toHaveBeenCalledTimes(1);
-    expect(h.present.mock.calls[0]![1].quality).toBe("exact");
-
-    const second = h.scheduler.endScrub(target(1));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.acquires).toHaveLength(2);
-
-    await vi.advanceTimersByTimeAsync(20);
-    expect(h.present).toHaveBeenCalledTimes(1);
-    expect(h.stats.snapshot()["preview.anchorPresent"]).toBeUndefined();
-    expect(h.stats.snapshot()["preview.anchorSkipped"]).toBe(1);
-
-    h.acquires[1]!.resolve(frame(1 / 30));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.present).toHaveBeenCalledTimes(2);
-    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
-    expect(await second).toBe(true);
-  });
-
-  it("目标更远时 anchor 必须逐层严格更近才上屏", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const layers = [source("source-a"), source("source-b")];
-    const anchors: Record<string, number> = { "source-a": 0.5, "source-b": 0 };
-    const h = anchorHarness((layer) => ({
-      time: anchors[layer.source.id]!,
-      bitmap: anchorBitmap,
-    }));
-
-    const first = h.scheduler.seek(target(0, layers));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.acquires).toHaveLength(2);
-    h.acquires[0]!.resolve(frame(0));
-    h.acquires[1]!.resolve(frame(0));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await first).toBe(true);
-    expect(h.present).toHaveBeenCalledTimes(1);
-
-    const second = h.scheduler.endScrub(target(10, layers));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.acquires).toHaveLength(4);
-
-    await vi.advanceTimersByTimeAsync(20);
-    // source-a 的 anchor 更近，但 source-b 的 anchor 与当前帧同样近，整组不得上屏。
-    expect(h.present).toHaveBeenCalledTimes(1);
-    expect(h.stats.snapshot()["preview.anchorSkipped"]).toBe(1);
-
-    h.acquires[2]!.resolve(frame(10 / 30));
-    h.acquires[3]!.resolve(frame(10 / 30));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.present).toHaveBeenCalledTimes(2);
-    expect(h.present.mock.calls[1]![1].quality).toBe("exact");
-    expect(await second).toBe(true);
-  });
-
-  it("任一层缺少 anchor 时不绘制近似帧", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const layers = [source("source-a"), source("source-b")];
-    const h = anchorHarness((layer) => (
-      layer.source.id === "source-a" ? { time: 0, bitmap: anchorBitmap } : null
-    ));
-    const done = h.scheduler.seek(target(3, layers));
-    await vi.advanceTimersByTimeAsync(20);
-    expect(h.present).not.toHaveBeenCalled();
-
-    h.acquires[0]!.resolve(frame(0.1));
-    h.acquires[1]!.resolve(frame(0.1));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.present).toHaveBeenCalledTimes(1);
-    expect(await done).toBe(true);
-  });
-
-  it("播放帧不使用 anchor 近似", async () => {
-    vi.useFakeTimers();
-    const anchorBitmap = { width: 2, height: 2 } as ImageBitmap;
-    const h = anchorHarness(() => ({ time: 0, bitmap: anchorBitmap }));
-    h.scheduler.setPlaying(true);
-    const done = h.scheduler.playbackFrame(target(3));
-    await vi.advanceTimersByTimeAsync(20);
-    expect(h.present).not.toHaveBeenCalled();
-
-    h.acquires[0]!.resolve(frame(0.1));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await done).toBe(true);
-  });
-});
 
 describe("PreviewScheduler retained frame ownership", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  function retainedHarness(resolveAnchor?: PreviewAnchorResolver) {
+  function retainedHarness() {
     const { pool: fakePool, acquires } = pool();
     const present = vi.fn();
     const released = vi.fn();
@@ -1161,8 +833,6 @@ describe("PreviewScheduler retained frame ownership", () => {
       pool: fakePool,
       present,
       retainPresented: true,
-      ...(resolveAnchor ? { resolveAnchor } : {}),
-      anchorDelayMs: 20,
       stats: new MediaStats(),
       onRetainedReleased: released,
       schedule: () => 1,
@@ -1190,9 +860,9 @@ describe("PreviewScheduler retained frame ownership", () => {
     expect(await done).toBe(true);
   });
 
-  it("anchor 补位提前返回也通知释放，避免消费方继续借用已关闭位图", async () => {
+  it("新目标上屏时释放旧保留帧并同步通知消费方", async () => {
     vi.useFakeTimers();
-    const h = retainedHarness(() => null);
+    const h = retainedHarness();
     const first = h.scheduler.seek(target(1));
     await vi.advanceTimersByTimeAsync(0);
     const handle = frame(1 / 30);
@@ -1202,15 +872,15 @@ describe("PreviewScheduler retained frame ownership", () => {
     expect(h.present.mock.calls[0]![2]).toBe(true);
 
     const second = h.scheduler.seek(target(3));
-    await vi.advanceTimersByTimeAsync(20);
-    // 没有可用的 anchor：不产生 anchor present，但旧保留帧已经关闭。
+    await vi.advanceTimersByTimeAsync(0);
+    // 新目标尚未出帧：旧保留帧继续有效，避免画面闪空。
     expect(h.present).toHaveBeenCalledTimes(1);
-    expect(handle.close).toHaveBeenCalledTimes(1);
-    expect(h.released).toHaveBeenCalledTimes(1);
+    expect(handle.close).not.toHaveBeenCalled();
 
     h.acquires[1]!.resolve(frame(3 / 30));
     await vi.advanceTimersByTimeAsync(0);
     expect(h.present).toHaveBeenCalledTimes(2);
+    expect(handle.close).toHaveBeenCalledTimes(1);
     expect(h.released).toHaveBeenCalledTimes(1);
     expect(await first).toBe(true);
     expect(await second).toBe(true);

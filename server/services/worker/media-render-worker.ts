@@ -30,6 +30,7 @@ import {
 import { allocateTempPath } from "@server/services/storage/workspace";
 import { probeVideoMeta } from "@server/services/storage/media-probe";
 import { createFrameSprite, createScrubProxy } from "@server/services/storage/video-frames";
+import { proxyTargetWidth } from "@server/services/media/proxy-size";
 import { renditionKeyOf } from "@server/services/storage/derived-keys";
 import { MediaPoolBusyError } from "@server/services/storage/media-pool";
 import {
@@ -538,9 +539,10 @@ async function renderProxyToReady(
       );
     }
 
-    const width = Math.min(
-      recipe.params.maxWidth,
-      sourceMeta.width > 0 ? sourceMeta.width : recipe.params.maxWidth,
+    const width = proxyTargetWidth(
+      sourceMeta.width,
+      sourceMeta.height,
+      recipe.params.maxShortSide,
     );
     tmp = allocateTempPath(key);
     await createScrubProxy(

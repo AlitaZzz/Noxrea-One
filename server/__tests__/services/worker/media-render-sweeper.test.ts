@@ -89,7 +89,7 @@ beforeEach(() => {
   mocks.stat.mockResolvedValue({ size: 1, mtimeMs: 0 });
   mocks.deleteRenditionsForSource.mockResolvedValue({ deleted: 1, kept: 0 });
   mocks.loadActiveMediaProfiles.mockResolvedValue({
-    proxy: { params: { maxWidth: 480 } },
+    proxy: { params: { maxShortSide: 720 } },
     sprite: { params: { cellWidth: 160 } },
   });
   mocks.proxyDigestOf.mockReturnValue("proxy-digest");
@@ -221,7 +221,7 @@ describe("sweepMediaRenditions", () => {
     const outcome = await sweepSupersededRenditions(now);
 
     expect(mocks.loadActiveMediaProfiles).toHaveBeenCalledTimes(1);
-    expect(mocks.proxyDigestOf).toHaveBeenCalledWith({ maxWidth: 480 });
+    expect(mocks.proxyDigestOf).toHaveBeenCalledWith({ maxShortSide: 720 });
     expect(mocks.spriteDigestOf).toHaveBeenCalledWith({ cellWidth: 160 }, "proxy-digest");
     expect(mocks.getSetting).toHaveBeenCalledWith("media.rendition_superseded_ttl_hours");
     expect(mocks.listSupersededRenditions).toHaveBeenCalledWith({

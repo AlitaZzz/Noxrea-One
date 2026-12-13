@@ -22,7 +22,7 @@
 - 不新增服务端转码、代理、雪碧图、低清档位、短 GOP 重编码或任何派生产物。
 - 不做客户端重编码 / 本地代理生成 / 持久化派生缓存；若产品后续需要，另立 Spec。本条不限制在 Worker 内对已解码帧的按需绘制。
 - 不改变播放态选帧、音频、导出、胶片条、缩略图与时间线文档模型；不修改编辑器 UI、不新增用户可见设置或持久化状态。
-- 不恢复旧的 scrub anchor 或 ring 近似。粗帧是新类别，规则见第 2 节；`ring` 仍只接受包含目标时间的完整帧。
+- 不恢复旧的 ring 近似；anchor 机制已由 `specs/canvas/timeline/timeline-proxy-era-simplification.md` 删除。粗帧是新类别，规则见第 2 节；`ring` 仍只接受包含目标时间的完整帧。
 - 不做后退方向的近似：后退拖动 / 后退 exact 未命中时保持当前画面直到目标帧到达。
 - 不改 `SourceStore` 整文件 fetch / blob 物化、相邻源后台预热或预览 URL Range 流式读取；这些属于「源加载」线，另立 Spec。
 - 不做跨源预加载 / 预连接。
@@ -60,7 +60,7 @@
 
 1. **远跳**：视觉请求进入 Worker 的非顺序路径，即未被 `current` / `next`、2s 顺序窗口或播放头帧缓存命中。主线程不以固定秒数猜测远跳；`frame.path` 统计是最终权威。
 2. **过期目标**：已被更新目标取代、不再是 `latest` 的 scrub / exact 请求。
-3. **渐进粗帧（coarse）**：远跳正向解码过程中，按节流规则选出的、位于当前已上屏源时间与目标之间的完整解码帧；先于目标帧上报，质量标识为 `coarse`，不属于 exact / anchor / scrub 的精确结果。
+3. **渐进粗帧（coarse）**：远跳正向解码过程中，按节流规则选出的、位于当前已上屏源时间与目标之间的完整解码帧；先于目标帧上报，质量标识为 `coarse`，不属于 exact / scrub 的精确结果。
 4. **单调门控**：粗帧必须满足 `presented < coarse.timestamp` 且 `coarse.timestamp + coarse.duration <= target + ε`（整个帧区间位于目标之前），前向才允许上屏；后向不产生粗帧。若当前没有已上屏帧，下界视为无（可从源首帧开始）。比较使用当前已上屏帧的**实际源时间**，不得用上一次请求的目标 frame 代替；不得把包含目标时间的帧当作粗帧。
 5. **远距离阈值**：主线程抢占判断使用的目标距离固定为 **2 秒**（2026-12-07 帧率对齐起由「60 个项目帧」改为时间常量，与 Worker 2s 顺序窗口同量级，`specs/canvas/timeline/canvas-timeline-frame-rate.md` 规则 5.3），不再随项目帧率折算为帧数。该阈值只用于主线程抢占决策，不用于判定 Worker 路径；两者不一致时以 `frame.path` 统计为准。
 6. **采样流**：`VideoSampleSink.samples(start, end)` 产出的呈现顺序样本序列；本 Spec 的交互远跳路径以它为唯一解码来源。
@@ -82,7 +82,7 @@
 6. 后退（`t < p`）：不产生粗帧；解码到目标并返回精确帧，期间保持当前画面。该口径与 2026-12-06 取消 scrub anchor 的结论一致，不回退。
 7. 近距离 / 顺序路径（`current` / `next` / 2s `iterate` / ring 命中）：不产生粗帧，沿用母 Spec。
 8. 最终目标样本绘制后 adopt 为 `session.current` / `lastTime`；**同一个采样 iterator 继续作为 session 的前向 iterator**，后续 `iterate` / 预取 / 暂停态预览从它继续，不得重新 seek 或重复解码目标。播放态若使用同一 iterator，必须通过播放回归验收。
-9. 粗帧不得写入 `session.current` / `next` / `lastTime`，不得写入播放头缓存 / ring，不得作为 exact / scrub 命中，不得参与播放、导出、截图、胶片条或 anchor 采样；使用后关闭位图。每层同一时刻最多一个在途粗帧，被替换或丢弃的粗帧必须关闭。
+9. 粗帧不得写入 `session.current` / `next` / `lastTime`，不得写入播放头缓存 / ring，不得作为 exact / scrub 命中，不得参与播放、导出、截图或胶片条；使用后关闭位图。每层同一时刻最多一个在途粗帧，被替换或丢弃的粗帧必须关闭。
 10. 按需绘制必须保持与现有 `CanvasSink` 一致的输出几何与质量：使用公开 `VideoSample.transform` / `drawWithFit` 或等价公开路径，复现 `sinkTargetOf` + `createSink` 的输出尺寸、fit、旋转 / 翻转 / 像素比；不得调用 mediabunny 私有 `_drawWithFitAndMipmapping`。必须补充输出几何 / 旋转 / 非等比压缩的对照测试。
 11. Worker 通过独立的 `coarse` 响应上报粗帧，携带 `requestId` / `sessionId` / 实际源时间 / 帧时长 / 位图；最终精确帧仍走现有 `frame` 响应。主线程按第 3 节门控上屏。
 
@@ -115,16 +115,16 @@
 2. 只有全部可见层都有候选时才呈现粗帧合成；任一层缺失则保持当前画面。粗帧合成必须原子呈现，不得逐层替换造成撕裂。
 3. 非 seek 层（cache / ring 命中、图片、已完成 exact 的层）的精确目标帧可以与 seek 层的粗帧共同呈现；这是允许的近似合成，因为每个层要么是目标精确帧，要么是单调粗帧。**正在 seek 的层**一旦得到最终精确响应，即按第 3 节第 6 条停止粗帧，不得与其它 seek 层的粗帧继续混合。
 4. 一旦任一**正在 seek 的**图层的最终精确响应到达，按第 3 节第 6 条停止粗帧；最终合成只在全部图层精确响应后呈现。
-5. 粗帧不进入 retained 帧；粗帧上屏时按 anchor 的既有做法释放 retained，避免瞬态变换重绘把更旧的保留帧画回。
+5. 粗帧不进入 retained 帧；粗帧上屏时释放 retained，避免瞬态变换重绘把更旧的保留帧画回。
 6. 目标与当前已上屏画面相差 ≤1 个项目帧（文档 `fps` 的 `1/fps`，`specs/canvas/timeline/canvas-timeline-frame-rate.md` 规则 4–5）时不呈现任何粗帧。该判定必须按当前已上屏帧的实际源时间计算。
 
 ### 6. 与精确性、缓存和现有规则的关系
 
-1. exact 完成判定、ring 命中、`fillBackward`、方向预填与 settle 预滚均不变；粗帧不改变 `cache` 意图与 ring 内容。
-2. `specs/canvas/timeline/timeline-media-engine-architecture.md` 验收 21 修订为：「拖动上屏帧只能是包含该请求目标时间的完整帧，或满足本 Spec 第 1 节第 4 条单调门控的粗帧；不得出现越过目标或逆方向的更早近似帧；后退拖动不出现粗帧 / anchor 近似。」其余「ring 未命中保持当前画面」不变。
+1. exact 完成判定、ring 命中、`fillBackward` 与播放头帧缓存均不变；方向预填与 settle 预滚已由 `specs/canvas/timeline/timeline-proxy-era-simplification.md` 删除。粗帧不改变 `cache` 意图与 ring 内容。
+2. `specs/canvas/timeline/timeline-media-engine-architecture.md` 验收 21 修订为：「拖动上屏帧只能是包含该请求目标时间的完整帧，或满足本 Spec 第 1 节第 4 条单调门控的粗帧；不得出现越过目标或逆方向的更早近似帧；后退拖动不出现粗帧。」其余「ring 未命中保持当前画面」不变。
 3. 母 Spec 第 4 节第 1–2 条的每帧请求数与单飞不变；第 4 节第 2 条 allowStale 由本 Spec 第 3 节第 3 条限定为同组成、近距离；第 4 节第 5 条的 exact settle 由本 Spec 第 3 节第 1 条增加抢占。
-4. **anchor 与粗帧不竞争**：正向远跳（按主线程远距离阈值判定）且请求走渐进路径时，scheduler 不 arm anchor 回退；无论粗帧最终是否成功产生，该请求在 exact 前不使用 anchor。粗帧是该请求唯一的近似来源。无渐进路径（后退、近距离、非视频层、图片、缓存命中）时，anchor 仍按母 Spec 既有规则执行。该规则避免 anchor 先上屏、粗帧随后替换造成方向回退。
-5. `specs/canvas/timeline/timeline-backward-prefill.md` 第 4 节「缓存容量与正确性」第 4 条的 ring 命中规则不变；粗帧不属于预填，也不进入 ring。
+4. **粗帧是唯一近似来源**：anchor 采样与 `preview.anchor*` 统计已由 `specs/canvas/timeline/timeline-proxy-era-simplification.md` 删除；正向远跳渐进期间，无论粗帧最终是否成功产生，该请求在 exact 前不使用其它近似帧。无渐进路径（后退、近距离、非视频层、图片、缓存命中）时保持当前画面直到 exact。
+5. ring 命中规则按 `specs/canvas/timeline/timeline-proxy-era-simplification.md` 规则 3.4：ring 只由交互 exact/scrub 结果与 `fillBackward` 写入，粗帧不进入 ring。
 6. `specs/archive/canvas-timeline-preview-scrubbing.md` 已废弃，不适用。
 
 ## 技术影响
@@ -132,7 +132,7 @@
 - `session-worker.ts`：暂停态交互 seek / scrub / exact 预览的样本来源迁移为 `VideoSampleSink.samples`，配套按需绘制 helper（输出几何、fit、旋转 / 翻转、mipmapping 对照）；交互 iterator 改为样本 iterator，`current` / `next` 由绘制结果持有；派生路径（胶片条 / 缩略图 / 导出 / 播放）保留 `CanvasSink` 与独立 iterator，不与交互 iterator 混用；`seekToTime` 改为采样流 + 粗帧节拍；`fillBackward` / 预取 / `iterateToTime` 适配样本流；`cancel-requests` 对登记的在途 iterator 调用 `return()`；所有取消点复用 `requestCancelled`。不保留 `CanvasSink` 交互 iterator 的兼容路径。播放态选帧语义不变；若播放请求后续复用采样流，必须通过播放回归验收。
 - `media-session/types.ts`：新增交付级质量 `"coarse"` 与粗帧响应；`AcquireFrameOptions` 增加粗帧回调（如 `onCoarse`）与 `coarseFrom`（该层当前已上屏源时间）。`frame-service/types.ts` 的预算 `FrameQuality` / `FrameKey` 不增加 `coarse`，避免瞬时粗帧参与内存 governor 记账。
 - `media-session-pool.ts`：路由粗帧消息到当前请求的 `onCoarse`；abort / 请求完成时丢弃并关闭粗帧；最终 `frame` 响应仍只 resolve 一次。
-- `preview-scheduler.ts`：新增统一抢占路径；`endScrub` 在 `targetKey` 不等时调用；`updateScrub` 增加组成 / 帧距离判定；新增粗帧收集器（按层保留最新候选、门控、原子呈现、替换关闭）、统计；正向远跳期间抑制 anchor fallback；保留单飞与现有 `drain` 结构。
+- `preview-scheduler.ts`：新增统一抢占路径；`endScrub` 在 `targetKey` 不等时调用；`updateScrub` 增加组成 / 帧距离判定；新增粗帧收集器（按层保留最新候选、门控、原子呈现、替换关闭）、统计；保留单飞与现有 `drain` 结构。
 - `playback-engine.ts`：向 scheduler 提供每层当前已上屏源时间 / `coarseFrom`；不改变 `toTargetsAt` 的源加载路径；粗帧不需要引擎额外编排。
 - 测试：`preview-scheduler.test.ts` 覆盖 endScrub 抢占、同目标复用、远跳 / 组成抢占、粗帧门控与原子呈现、最终帧停止粗帧；`media-session-pool.test.ts` 覆盖粗帧回调与 abort 丢弃；Worker 侧优先抽出可测的采样流 / 粗帧节拍 / 绘制 helper，用 fake sink / sample 覆盖取消、节流与输出几何；若 Worker 消息循环没有可行测试缝，必须在浏览器走查中提供等价证据并在「当前状态」记录。
 
@@ -176,7 +176,7 @@
 2. **D 后备**：D（自定义 WebCodecs 解码循环）仅作为 `VideoSampleSink.samples()` 取消实测不达标时的后备；启用前必须暂停实现、更新 Spec 并取得用户确认。
 3. **渐进观感与参数**：接受正向远跳的快进式粗帧（单 GOP 也有）；`COARSE_STEP_SECONDS = 0.5s`、`COARSE_MIN_INTERVAL_MS = 60ms`；远距离阈值为固定 2 秒（2026-12-07 帧率对齐起取代原 60 项目帧，`specs/canvas/timeline/canvas-timeline-frame-rate.md` 规则 5.3）。
 4. **多图层**：接受「非 seek 层的精确目标帧 + seek 层的粗帧」合成；任一正在 seek 的层最终帧到达即停止粗帧；最终精确合成不混用精确帧与粗帧。
-5. **anchor**：正向远跳渐进期间不 arm anchor fallback；无渐进路径时 anchor 规则不变。
+5. **anchor**：anchor 已由 `specs/canvas/timeline/timeline-proxy-era-simplification.md` 删除；正向远跳期间粗帧是唯一近似来源，无渐进路径时保持当前画面直到 exact。
 6. **抢占范围**：`endScrub` 除同目标复用外一律抢占；`settlingSession` 仅保留给同目标复用，不再放行过期 scrub 帧；`updateScrub` 保留同组成、近距离的同方向 allowStale。
 7. **验收口径**：接受验收 21 修订、单 GOP 首个粗帧 ≤250ms、exact 回退不超过 10% 或 20ms 的阈值；后退路径不做近似。
 8. **迁移范围**：交互暂停态 seek / scrub / exact 预览迁移到采样流；胶片条 / 缩略图 / 导出 / 播放等派生路径暂留 `CanvasSink`，使用独立 sink / iterator，不得与交互 iterator 混用；若后续要统一，另立变更。
@@ -189,12 +189,12 @@
 | 现有 Spec / 条款 | 处理 |
 | --- | --- |
 | `specs/canvas/timeline/timeline-media-engine-architecture.md` 第 4 节第 1–2 条「PreviewScheduler：拖动与精确 settle」 | 单飞与每帧请求数不变；allowStale 由本 Spec 第 3 节第 3 条限定为同组成、近距离；粗帧是 job 内的临时通道。 |
-| 同 Spec 第 4 节第 4 条（anchor 质量门控） | anchor 的近似来源、20ms 延迟与方向不变；正向远跳渐进期间由本 Spec 第 6 节第 4 条抑制 anchor，粗帧成为唯一近似来源；无渐进流时按原规则执行。 |
+| 同 Spec 第 4 节第 4 条（anchor 质量门控） | anchor 已由 `timeline-proxy-era-simplification.md` 删除；本 Spec 第 6 节第 4 条的粗帧成为唯一近似来源，无渐进流时保持当前画面直到 exact。 |
 | 同 Spec 第 4 节第 5 条（松手 exact settle） | 最终 exact 仍必须执行；本 Spec 增加「除同目标外抢占在途 job」。 |
-| 同 Spec 验收 21「拖动不出现更早的近似帧」 | 按本 Spec 第 6 节第 2 条修订；前进方向允许单调粗帧，后退方向仍不出现粗帧 / anchor 近似。 |
+| 同 Spec 验收 21「拖动不出现更早的近似帧」 | 按本 Spec 第 6 节第 2 条修订；前进方向允许单调粗帧，后退方向不出现粗帧；anchor 近似已随精简 Spec 删除。 |
 | 母 Spec 第 4 节与验收 21 的正文 | 已改为引用本 Spec 第 3 节与第 6 节（第 4 节第 2/4/5 条、验收 21），不在两处各写一套规则；本 Spec 是远跳反馈规则的唯一权威。 |
-| `specs/canvas/timeline/timeline-backward-prefill.md` 第 4 节「缓存容量与正确性」第 4 条 | ring 只接受包含目标时间的完整帧；粗帧不进入 ring，不作为命中，预填规则不变。 |
-| `specs/canvas/timeline/timeline-backward-prefill.md` 非目标「不恢复旧的 ring 近似帧或 scrub anchor」 | 该条针对旧的 ring 近似与 scrub anchor。本 Spec 的粗帧是新类别、受单调门控，不改 ring 命中；验收 21 的修订以本 Spec 为准。已同步把该非目标改为引用本 Spec 第 1 节第 4 条与第 6 节第 2 条。 |
+| `specs/canvas/timeline/timeline-backward-prefill.md` 第 4 节「缓存容量与正确性」第 4 条 | ring 只接受包含目标时间的完整帧，规则由 `timeline-proxy-era-simplification.md` 规则 3.4 接管；粗帧不进入 ring，不作为命中。该 Spec 的方向预填与 settle 预滚已删除。 |
+| `specs/canvas/timeline/timeline-backward-prefill.md` 非目标「不恢复旧的 ring 近似帧或 scrub anchor」 | 该条针对旧的 ring 近似与 scrub anchor。本 Spec 的粗帧是新类别、受单调门控，不改 ring 命中；验收 21 的修订以本 Spec 为准。 |
 | `specs/archive/canvas-timeline-preview-scrubbing.md` | 已废弃，不适用。 |
 | 源加载 / 相邻源预热 / URL Range 流式 | 不属于本 Spec；另立 Spec。 |
 

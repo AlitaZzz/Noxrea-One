@@ -8,7 +8,7 @@
 "use client";
 
 import { type NodeProps } from "@xyflow/react";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
@@ -20,10 +20,14 @@ import {
   timelineCardSummary,
   timelineLabelFrom,
 } from "@/features/canvas/timeline/model";
+import { prefetchTimelineProxyStatuses } from "@/features/canvas/timeline/source/proxy-status-page";
 import type { TimelineNode as TimelineNodeType } from "@/features/canvas/types";
 import { formatTime } from "@/lib/utils/format";
 
 import NodeTitle from "./NodeTitle";
+
+/** 悬停驻留后才预热，避免鼠标扫过一排节点时连续触发状态请求 */
+const PREFETCH_HOVER_DELAY_MS = 200;
 
 function TimelineNode({ id, data }: NodeProps<TimelineNodeType>) {
   const { t } = useTranslation();
@@ -37,15 +41,43 @@ function TimelineNode({ id, data }: NodeProps<TimelineNodeType>) {
   const duration = summary?.duration ?? 0;
   const clipCount = summary?.clipCount ?? 0;
 
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHoverPrefetch = useCallback(() => {
+    if (hoverTimerRef.current === null) return;
+    clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+  }, []);
+  useEffect(() => cancelHoverPrefetch, [cancelHoverPrefetch]);
+
+  const prefetchProxyStatuses = useCallback(() => {
+    if (timeline) prefetchTimelineProxyStatuses(timeline);
+  }, [timeline]);
+
+  const handlePointerEnter = useCallback(() => {
+    if (!timeline) return;
+    cancelHoverPrefetch();
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      prefetchTimelineProxyStatuses(timeline);
+    }, PREFETCH_HOVER_DELAY_MS);
+  }, [cancelHoverPrefetch, timeline]);
+
   const openEditor = () => {
     if (!parsed.ok) return;
+    // 打开意图比悬停更明确：立即预热代理状态，编辑器打开时可直接命中页面缓存
+    // 或加入同一在途查询（timeline-proxy-first-media.md 规则 3.9）。
+    prefetchProxyStatuses();
     // 编辑器只对当前单选节点打开；卡片按钮的点击已被 stopPropagation 拦截，
     // 必须先显式收敛选区，否则编辑器挂载后会立即按选择变化关闭
     openTimelineEditor(id);
   };
 
   return (
-    <div className="group relative flex h-full w-full flex-col node-tilt">
+    <div
+      className="group relative flex h-full w-full flex-col node-tilt"
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={cancelHoverPrefetch}
+    >
       <NodeTitle
         nodeId={id}
         icon={<TimelineFilmIcon className="shrink-0" />}

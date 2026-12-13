@@ -142,7 +142,11 @@ import {
   type TimelineMoveGroupPlacement,
   type TimelineVisualAutoKeyPatch,
 } from "@/features/canvas/timeline/operations";
-import type { PlaybackEngineSink, PresentedFrame } from "@/features/canvas/timeline/playback-engine";
+import type {
+  EditSourceState,
+  PlaybackEngineSink,
+  PresentedFrame,
+} from "@/features/canvas/timeline/playback-engine";
 import { PlaybackEngine, playbackEngineDocumentOf } from "@/features/canvas/timeline/playback-engine";
 import {
   clampPreviewView,
@@ -154,7 +158,6 @@ import {
   type PreviewViewState,
   previewZoomAtCenter,
 } from "@/features/canvas/timeline/preview/frame";
-import { PreviewProxyCache } from "@/features/canvas/timeline/preview/preview-proxy-cache";
 import type { PreviewTarget } from "@/features/canvas/timeline/preview/preview-scheduler";
 import { CacheStorageSourceCache, SourceStore } from "@/features/canvas/timeline/source";
 import {
@@ -239,6 +242,11 @@ import {
   sourcePlacementRequest,
   type SourceSelection,
 } from "./source-placement";
+import {
+  createSourceTriggerRegistry,
+  releaseSourceTriggers,
+  syncSourceTriggers,
+} from "./source-triggers";
 import type { TimelineTextSelection } from "./text-editing";
 import {
   TimelineProxySourceProvider,
@@ -301,6 +309,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const audioGraphAvailable: boolean | null = null;
   const [failedSourceIds, setFailedSourceIds] = useState<ReadonlySet<string>>(new Set());
   const [previewError, setPreviewError] = useState<TimelinePreviewErrorNotice | null>(null);
+  /** 当前播放头视频源的编辑状态；用于预览占位/处理中提示。 */
+  const [editSourceState, setEditSourceState] = useState<EditSourceState | null>(null);
+  /** 播放因编辑源未就绪/失败被拒绝或暂停；提示后由用户继续。 */
+  const [playbackBlocked, setPlaybackBlocked] = useState<
+    "source-not-ready" | "source-unavailable" | "audio-unavailable" | null
+  >(null);
   const [probingKeys, setProbingKeys] = useState<ReadonlySet<string>>(new Set());
   const [uploading, setUploading] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -353,10 +367,26 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   >(null);
   const [textSelection, setTextSelection] = useState<TimelineTextSelection | null>(null);
 
-  // 胶片运行时随编辑器挂载创建：共享缓存/队列/源元数据随会话存活（10.15.5.1）
-  const filmstripRuntime = useFilmstripRuntimeInstance();
   // 代理状态与解码源选择按编辑器挂载共享；页面会话内已就绪代理跨挂载复用（10.15.3.6）
   const timelineProxySources = useTimelineProxySourcesInstance();
+  // 加入时间线即触发一次按源状态查询：首次渲染只记录既有源（首批可见源由
+  // 预览请求窗口补缺），之后新加入/替换的视频源立即查询；移除时释放持有。
+  // 触发与快照分离，StrictMode/依赖重跑不会把全部既有源重新登记。
+  const [sourceTriggerRegistry] = useState(createSourceTriggerRegistry);
+  useEffect(() => {
+    syncSourceTriggers(
+      sourceTriggerRegistry,
+      draft.data.sources,
+      (src) => timelineProxySources.retainRequest(src),
+    );
+  }, [draft.data.sources, sourceTriggerRegistry, timelineProxySources]);
+  useEffect(
+    () => () => releaseSourceTriggers(sourceTriggerRegistry),
+    [sourceTriggerRegistry],
+  );
+  // 胶片运行时随编辑器挂载创建：共享缓存/队列/源元数据随会话存活（10.15.5.1）；
+  // 帧源按共享短代理 Blob 优先解码，Blob 未就绪时仍走代理/原源 Range。
+  const filmstripRuntime = useFilmstripRuntimeInstance(timelineProxySources.media);
   useEffect(() => {
     filmstripRuntime.setPlaybackActive(playing);
   }, [filmstripRuntime, playing]);
@@ -379,6 +409,45 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   }, []);
   const resolveWaveformSource = useCallback<TimelineWaveformSourceResolver>(
     async (src, sourceKind, forceRefresh) => {
+      // 视频源只读共享编辑源：代理 / 手动降级原源 / 占位。未就绪返回
+      // unavailable 显示占位，不回退原源。
+      if (sourceKind === "video") {
+        const edit = timelineProxySources.editSourceOf(src);
+        if (edit.kind === "unavailable") return { kind: "unavailable" };
+        if (edit.kind === "proxy") {
+          const proxy = edit.proxy;
+          const ref = { id: src, src };
+          if (!forceRefresh) {
+            const blob = timelineProxySources.media.blobFor(proxy.url);
+            if (blob) {
+              return { kind: "blob", blob, duration: proxy.duration, proxyUrl: proxy.url };
+            }
+            // 短代理整包读取在共享缓存里进行；未就绪时先用代理 Range，
+            // 不阻塞波形，也不回原源。
+            timelineProxySources.media.prepare(ref, proxy);
+          }
+          const resolved = forceRefresh
+            ? await timelineProxySources.media.refresh(ref, proxy)
+            : await timelineProxySources.media.sourceFor(ref, proxy);
+          if (resolved?.type === "blob") {
+            return {
+              kind: "blob",
+              blob: resolved.blob,
+              duration: proxy.duration,
+              proxyUrl: proxy.url,
+            };
+          }
+          if (resolved) {
+            return {
+              kind: "range",
+              source: { url: resolved.url, credentials: resolved.credentials },
+              proxyUrl: proxy.url,
+            };
+          }
+          timelineProxySources.reportSourceFailure(proxy.url);
+          return { kind: "unavailable" };
+        }
+      }
       let store = waveformSourceStoreRef.current;
       if (!store) {
         store = await new Promise<SourceStore | null>((resolve) => {
@@ -404,7 +473,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         return { kind: "unavailable" };
       }
     },
-    [],
+    [timelineProxySources],
   );
   // 播放期间暂停新的波形扫描（规则 4.6）；pause / 自然结束由 playing 状态统一解除
   useEffect(() => {
@@ -530,6 +599,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const selectionSource = selectionClip && "sourceId" in selectionClip
     ? draft.data.sources.find((source) => source.id === selectionClip.sourceId)
     : undefined;
+  const editSourceLabel = editSourceState && "sourceId" in editSourceState
+    ? draft.data.sources.find((source) => source.id === editSourceState.sourceId)?.label ?? ""
+    : "";
   // 片段起点/终点取自序列布局：可视片段没有存储 start（10.11.1.2）
   const selectionClipLayout = useMemo(() => {
     if (!selectionTrack || !selectionClip) return null;
@@ -1851,28 +1923,36 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     waveformSourceStoreRef.current = sourceStore;
     for (const wake of waveformSourceWaitersRef.current.splice(0)) wake(sourceStore);
     const pool = new MediaSessionPool({ stats });
-    // 暂停定位的代理源缓存：短代理 Blob 与胶片条共享同一状态层，
-    // 字节缓存独立于胶片条 Worker（规则 3 / 4.5）。
-    const proxyCache = new PreviewProxyCache({ stats });
+    // 暂停定位的代理源缓存：与波形/胶片条共享编辑器级短代理 Blob 与状态层；
+    // 生命周期跟随 TimelineProxySources，不随预览引擎 effect 重建而释放。
+    const proxyCache = timelineProxySources.media;
 
     compositorRef.current = new TimelineCompositor(canvas, stats);
     const sink: PlaybackEngineSink = {
       present(frames, target, retained) {
         // 只有调度器明确保留且通过上屏校验的暂停态帧才能在回调返回后继续借用；
-        // anchor/播放帧不保留，避免读取已关闭或归 AnchorStore 所有的位图。
+        // 播放帧不保留，避免读取已关闭的位图。
         const rendered = renderPreviewFrames(frames, target);
         retainedPreviewFramesRef.current = rendered && retained ? { frames, target } : null;
         return rendered;
       },
       onRetainedReleased() {
         // 调度器可在没有新 present 的情况下关闭保留帧（播放开始、文档替换、
-        // anchor 补位提前返回）；继续借用会让合成器读取已关闭位图。
+        // coarse 上屏）；继续借用会让合成器读取已关闭位图。
         retainedPreviewFramesRef.current = null;
       },
       setPlayhead(time) {
         // 裁剪预览的 seek 只为取出边缘帧，播放头时间与 DOM 均保持不动。
         if (trimPreviewActiveRef.current) return;
         applyPlayheadUi(time);
+      },
+      onPlaybackBlocked(reason) {
+        if (mountedRef.current) setPlaybackBlocked(reason);
+      },
+      onEditSourceState(state) {
+        if (!mountedRef.current) return;
+        setEditSourceState(state);
+        if (state?.kind === "ready") setPlaybackBlocked(null);
       },
       onSessionChange(session) {
         if (session === "begin") {
@@ -2084,7 +2164,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       if (document.visibilityState === "hidden") {
         // 页面隐藏时暂停新的波形扫描；可见后由拖动/播放原因继续决定是否恢复
         setScanPausedReason("hidden", true);
-        controllerRef.current?.cancelPreRoll();
       } else {
         setScanPausedReason("hidden", false);
         applyFrame(true);
@@ -2100,7 +2179,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
       compositorRef.current = null;
       controllerRef.current?.dispose();
       controllerRef.current = null;
-      proxyCache.dispose();
       audioMixerRef.current = null;
       void audioContext?.close().catch(() => undefined);
       audioContext = null;
@@ -2333,6 +2411,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     }
     // 播放前结束就地编辑：失焦通常会先提交，键盘/外部触发时在此按取消丢弃草稿。
     setInlineTextEdit(null);
+    setPlaybackBlocked(null);
     try {
       await controller.play();
       if (mountedRef.current) setPlaying(controller.isPlaying());
@@ -3260,6 +3339,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         />
 
         <div className="min-h-0 flex-1 px-3 pb-3">
+          <TimelineProxySourceProvider value={timelineProxySources}>
           <ResizablePanelGroup
             orientation="vertical"
             elementRef={timelineGroupRef}
@@ -3388,6 +3468,49 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
                     <span className="text-sm">{t("timeline.preview.exporting")}</span>
                     <span className="text-lg font-medium tabular-nums">{Math.round(exportProgress)}%</span>
+                  </div>
+                )}
+                {!exporting
+                  && editSourceState
+                  && editSourceState.kind !== "ready"
+                  && editSourceState.kind !== "manual-original" && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/55 px-4 text-center text-white">
+                    <span className="text-sm">
+                      {editSourceState.kind === "failed"
+                        ? t("timeline.preview.sourceFailed", { label: editSourceLabel })
+                        : t("timeline.preview.sourceProcessing", { label: editSourceLabel })}
+                    </span>
+                    <span className="text-[11px] text-white/70">
+                      {editSourceState.kind === "failed"
+                        ? t("timeline.preview.sourceFailedHint")
+                        : t("timeline.preview.sourceProcessingHint")}
+                    </span>
+                  </div>
+                )}
+                {!exporting && editSourceState?.kind === "manual-original" && (
+                  <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-black/55 px-2 py-1 text-[11px] text-white">
+                    {t("timeline.preview.sourceManualOriginal", { label: editSourceLabel })}
+                  </div>
+                )}
+                {playbackBlocked && !exporting && (
+                  <div className="absolute inset-x-3 bottom-3 z-20 flex items-center justify-between gap-3 rounded-md bg-amber-600/95 px-3 py-2 text-xs text-white">
+                    <span>
+                      {playbackBlocked === "audio-unavailable"
+                        ? t("timeline.preview.blockedAudio")
+                        : playbackBlocked === "source-unavailable"
+                          ? t("timeline.preview.blockedUnavailable")
+                          : t("timeline.preview.blockedNotReady")}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="text-white hover:bg-white/15 hover:text-white"
+                      aria-label={t("timeline.preview.dismissBlocked")}
+                      onClick={() => setPlaybackBlocked(null)}
+                    >
+                      ×
+                    </Button>
                   </div>
                 )}
                 {previewError && !exporting && (
@@ -3654,7 +3777,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
               style={{ overflow: "hidden" }}
             >
               <FilmstripRuntimeProvider value={filmstripRuntime}>
-                <TimelineProxySourceProvider value={timelineProxySources}>
                 <TimelineWaveformSourceProvider value={resolveWaveformSource}>
                 <TimelineTracks
                   data={draft.data}
@@ -3723,10 +3845,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                   volumePreviewStore={volumePreviewStore}
                 />
                 </TimelineWaveformSourceProvider>
-                </TimelineProxySourceProvider>
               </FilmstripRuntimeProvider>
             </ResizablePanel>
           </ResizablePanelGroup>
+          </TimelineProxySourceProvider>
         </div>
 
         <ConfirmModal

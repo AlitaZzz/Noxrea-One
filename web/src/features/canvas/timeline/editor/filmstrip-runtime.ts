@@ -19,6 +19,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
+import type { ProxyMediaCache } from "../source/proxy-media-cache";
 import { rememberTimelineVideoDisplaySize, timelineVideoDisplaySize } from "../source-probe";
 import {
   FILMSTRIP_MAX_CACHE_BYTES,
@@ -259,7 +260,7 @@ export class FilmstripRuntime {
     this.subscribers.set(subscriber.id, subscriber);
     if (this.unavailableSources.has(spec.src)) {
       // 源在本挂载内已判不可用（可能失败时没有订阅者）：新订阅者直接收到通知，
-      // 使其上层能立即回退原源，而不是等到下一次进入
+      // 使其上层能立即标记失败并显示占位，而不是等到下一次进入
       try {
         spec.onSourceFailed?.(spec.src);
       } catch {
@@ -990,8 +991,16 @@ export class FilmstripRuntime {
  * 立即 `dispose()` 会让同一个 `useState` 实例永久失效；因此把销毁推迟到宏任务，
  * 重执行 effect 时撤销，只有真正卸载（或换实例）才释放任务与 blob URL。
  */
-export function useFilmstripRuntimeInstance(): FilmstripRuntime {
-  const [runtime] = useState(() => new FilmstripRuntime());
+export function useFilmstripRuntimeInstance(proxyMedia?: ProxyMediaCache): FilmstripRuntime {
+  const [runtime] = useState(() => (
+    proxyMedia
+      ? new FilmstripRuntime({
+          frameSource: new WorkerFilmstripFrameSource({
+            blobOf: (src) => proxyMedia.blobFor(src),
+          }),
+        })
+      : new FilmstripRuntime()
+  ));
   const disposeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (disposeTimerRef.current !== null) {

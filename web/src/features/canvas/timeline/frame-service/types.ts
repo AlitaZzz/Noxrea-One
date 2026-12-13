@@ -8,7 +8,7 @@
  * 内存预算继续使用的通用身份/预算概念。
  */
 
-export type FrameQuality = "thumbnail" | "anchor" | "scrub" | "exact";
+export type FrameQuality = "thumbnail" | "scrub" | "exact";
 
 export type MediaId = string & { readonly __brand: "MediaId" };
 export type FrameTick = number & { readonly __brand: "FrameTick" };
@@ -21,7 +21,6 @@ export interface FrameKey {
 
 export interface MemoryBudget {
   thumbnailBytes: number;
-  anchorBytes: number;
   scrubBytes: number;
   exactAndTextureBytes: number;
   hardLimitBytes: number;

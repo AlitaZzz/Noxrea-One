@@ -424,31 +424,8 @@ export async function createFrameSprite(
   logEvent("media", { stage: "frame_sprite", ...logFields });
 }
 
-/**
- * 生成预览代理视频（spawn ffmpeg）。
- *
- * 原视频多为长 GOP（x264 默认 250 帧一个关键帧），seek 到任意时间点都要从
- * GOP 起点解码过来，拖动时明显发涩；这里转出一份低分辨率副本用于 scrub 与预览。
- * 这是剪辑软件 proxy 工作流的轻量版——只用于预览，成片仍走原视频。
- *
- * 关键取舍：代理用「短 GOP」而不是「全 I 帧」。全 I 帧每帧独立可解、seek 最快，
- * 但彻底放弃了帧间预测，同画质下码率是长 GOP 的 3～5 倍，代理反而比原视频还大。
- * 改成 1 秒一个关键帧后，seek 最多解码 1 秒的帧（720p 约 30 帧，几十毫秒），
- * 拖动已经无感，体积则降到全 I 帧的三分之一左右。
- *
- * crf 保持 30 不往上调：引入帧间预测后同样的 crf 画质本就高于全 I 帧，
- * 体积的下降来自 GOP 而非画质让步，因此这里不做「降画质换体积」的交换。
- *
- * 缩放只给宽度、高度用 -2 保持比例并取整到偶数。这里刻意不写 min(width,iw)：
- * filtergraph 里逗号是 filter 之间的分隔符，写成 min(720,iw) 会被拆成两个
- * filter 而报错，转义写法又存在跨平台解析差异；分辨率低于目标宽度的源视频会被
- * 轻微放大，对预览没有影响。
- *
- * 宽度、GOP、编码器、preset、crf、音频码率与超时全部来自 media_profiles 配方；
- * 本函数不持有产品参数，只负责把参数翻译成 ffmpeg 命令。
- */
 export interface ScrubProxyOptions {
-  /** 目标宽度（px）；调用方已按源宽与 maxWidth 取过 min */
+  /** 目标宽度（px）；调用方已按短边上限与源尺寸取过值 */
   width: number;
   /** 关键帧间隔（秒） */
   gopSeconds: number;
@@ -467,6 +444,26 @@ export interface ScrubProxyOptions {
   timeoutMs: number;
 }
 
+/**
+ * 生成预览代理视频（spawn ffmpeg）。
+ *
+ * 原视频多为长 GOP（x264 默认 250 帧一个关键帧），seek 到任意时间点都要从
+ * GOP 起点解码过来，拖动时明显发涩；这里转出一份低分辨率副本用于 scrub 与预览。
+ * 这是剪辑软件 proxy 工作流的轻量版——编辑消费代理，成片/导出仍走原视频。
+ *
+ * 关键取舍：代理用「短 GOP」而不是「全 I 帧」。全 I 帧每帧独立可解、seek 最快，
+ * 但彻底放弃了帧间预测，同画质下码率是长 GOP 的 3～5 倍，代理反而比原视频还大。
+ * 改成 1 秒一个关键帧后，seek 最多解码 1 秒的帧（720p 约 30 帧，几十毫秒），
+ * 拖动已经无感，体积则降到全 I 帧的三分之一左右。
+ *
+ * 缩放只给宽度、高度用 -2 保持比例并取整到偶数。目标宽度由调用方按短边上限
+ * 预先算好（`proxyTargetWidth`），这里不再写 min(width,iw)：filtergraph 里
+ * 逗号是 filter 之间的分隔符，写成 min(720,iw) 会被拆成两个 filter 而报错，
+ * 转义写法又存在跨平台解析差异。
+ *
+ * 宽度、GOP、编码器、preset、crf、音频码率与超时全部来自 media_profiles 配方；
+ * 本函数不持有产品参数，只负责把参数翻译成 ffmpeg 命令。
+ */
 export async function createScrubProxy(
   videoPath: string,
   outputPath: string,

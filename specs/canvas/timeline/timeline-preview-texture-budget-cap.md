@@ -12,7 +12,7 @@
 ## 范围
 
 - 预览视觉层采样：`web/src/features/canvas/timeline/playback-engine/playback-engine.ts` 的 `sampleSizeOf` 与 `web/src/features/canvas/timeline/preview/frame.ts` 的采样纯函数。
-- 预览视觉帧请求的所有模式：播放、exact seek / settle、scrub、预滚与渐进粗帧；anchor 已是低分辨率，但同样受不变量约束。
+- 预览视觉帧请求的所有模式：播放、exact seek / settle、scrub 与渐进粗帧。anchor、方向预填与 settle 预滚已由 `timeline-proxy-era-simplification.md` 删除，不再属于请求模式。
 - WebGL2 纹理预算：`web/src/features/canvas/timeline/frame-service/memory-governor.ts`、`web/src/features/canvas/timeline/compositor/backends/webgl2-backend.ts`、`web/src/features/canvas/timeline/compositor/backends/texture-lru.ts` 的容量契约。
 - 相关单元测试、集成测试与真实浏览器大图走查。
 
@@ -53,7 +53,7 @@
 
 1. 预览请求交付给 WebGL2 合成器的任一视觉层位图必须满足 `width × height × 4 ≤ B_current`。
 2. `B_current` 按**每次目标构建时**的合成状态计算，而不是读取后端渲染后的场景状态：以该目标的 backing 尺寸与该目标全部视觉/文本图层是否含 `blendMode !== "normal"` 为准。无混合图层等于 `exactAndTextureBytes`；含混合图层等于 `exactAndTextureBytes − 3 × backingWidth × backingHeight × 4`。不得使用忽略混合场景预留的固定 128 MiB，也不得只读取后端当前 LRU 容量——混合场景在渲染时才创建，采样先于渲染，读取当前状态会滞后一帧。
-3. 该不变量在**发起解码请求前**满足；不得先解码超大位图再在合成器上传时丢弃或降采样。播放、exact、scrub、预滚与粗帧均适用；anchor 已低于该上限，但仍不得违反。
+3. 该不变量在**发起解码请求前**满足；不得先解码超大位图再在合成器上传时丢弃或降采样。播放、exact、scrub 与粗帧均适用。
 4. 不变量按单层计算，不改变多图层共享 LRU 的驱逐语义。单层不超限不等于所有层可同时驻留；多图层驱逐与重复上传不在本文范围。
 5. 不变量只约束 WebGL2 预览。Canvas2D / Null 后端不应用纹理字节上限；导出路径不应用。
 6. 混合图层出现/消失、backing/DPR/视图缩放导致 backing 变化时，容量可能变化；任何上屏前都必须按目标 descriptor 的新 `B_current` 重新校验帧位图。旧容量下采样且超过新容量的位图不得交给合成器。
@@ -89,7 +89,7 @@
 - `preview/frame.ts`：新增可复用的「按字节上限与设备边长上限缩小采样尺寸」纯函数（输入现行采样尺寸、源尺寸、最大字节数与最大边长），或给现有采样函数增加可选上限参数；导出调用方不传上限。
 - `frame-service/memory-governor.ts`：新增 `sourceTextureBudgetBytes({ backingWidth, backingHeight, hasBlendLayer })` 纯函数，作为 `B_current` 的唯一计算入口；WebGL2 后端与采样端都调用它，不得各自重复预算算术。
 - `webgl2-backend.ts`：混合场景预留与 `TextureLru.setMaxBytes` 改用上述纯函数；fail-fast 不变。
-- `playback-engine.ts`：在每次目标构建时汇总视觉与文本图层的 `blendMode`，按目标 backing 计算 `B_current`，并把字节上限与设备边长上限一起传入采样尺寸计算；播放、exact、scrub、预滚与粗帧共用；导出侧继续使用现行采样规则。
+- `playback-engine.ts`：在每次目标构建时汇总视觉与文本图层的 `blendMode`，按目标 backing 计算 `B_current`，并把字节上限与设备边长上限一起传入采样尺寸计算；播放、exact、scrub 与粗帧共用；导出侧继续使用现行采样规则。
 - `TimelineEditor.tsx`：文档变更丢弃保留帧后按新目标重新取帧；resize / DPR 变化重绘保留帧前按新 backing 与目标混合状态校验容量，超限则跳过该次重绘。组合根不向播放引擎注入后端实例，容量计算保持为纯函数契约。
 - WebGL2 后端初始化时查询并缓存 `MAX_TEXTURE_SIZE`（失败回退 2048），由 compositor 暴露只读设备上限；采样端只消费数值，不依赖后端实现。
 - 不涉及数据库、服务端接口、schema 迁移、UI 或持久化。
@@ -98,7 +98,7 @@
 
 - 纯函数单测：上限边界（恰好等于、超出 1 字节 / 1 像素）、宽高比与取整、源小于上限、极端宽高比、最小 1 像素。
 - 集成测试：预览采样路径应用上限，导出路径不应用；混合场景容量收缩时使用较小的 `B_current`。
-- 浏览器走查：40 MP 图片 5×、24 MP 图片 + 非 normal 混合图层、播放 / 拖动 / seek / 预滚；确认无 `texture exceeds LRU budget`，纹理字节不超过当前容量，几何与导出无回归；同一夹具上对比改动前后的 scrub rAF p95、长任务与上传耗时，确认无显著恶化。
+- 浏览器走查：40 MP 图片 5×、24 MP 图片 + 非 normal 混合图层、播放 / 拖动 / seek / 粗帧；确认无 `texture exceeds LRU budget`，纹理字节不超过当前容量，几何与导出无回归；同一夹具上对比改动前后的 scrub rAF p95、长任务与上传耗时，确认无显著恶化。
 - 回归：现有时间线预览、导出、文本、Canvas2D / Null 后端测试全部通过。
 
 ## 异常与边界
@@ -121,9 +121,9 @@
 1. 纯函数：给定现行采样尺寸、源分辨率与 `B_current`，输出满足 `width × height × 4 ≤ B_current`；超限时面积不超过上限，宽高比误差不超过 1 像素；不放大，宽高至少 1。
 2. 纯函数：源分辨率低于上限、或现行采样尺寸恰好等于上限时，输出与现行规则一致；无额外降采样。
 3. 集成：预览 `sampleSizeOf` 在无混合场景与混合场景分别使用 128 MiB 与收缩后的容量；导出同一路径不传上限，采样尺寸与修改前一致。
-4. 浏览器（无混合）：40 MP 图片在 5× 缩放下播放、暂停、seek、拖动与预滚均无 `texture exceeds LRU budget`；纹理字节不超过 128 MiB；画面比例与变换几何无变化。
+4. 浏览器（无混合）：40 MP 图片在 5× 缩放下播放、暂停、seek 与拖动均无 `texture exceeds LRU budget`；纹理字节不超过 128 MiB；画面比例与变换几何无变化。
 5. 浏览器（混合）：24 MP 图片加任一非 normal 混合图层，在最大 backing 与足够缩放下无该错误；至少一次采样受收缩容量约束（可通过统计或调试探针确认）。
-6. 所有预览模式：播放、exact、scrub、预滚与粗帧请求的样本都满足不变量；不得出现「小尺寸目标后仍上传超限位图」。
+6. 所有预览模式：播放、exact、scrub 与粗帧请求的样本都满足不变量；不得出现「小尺寸目标后仍上传超限位图」。
 7. 导出：720p / 1080p 同文档的采样尺寸、输出像素与相对构图与修改前一致；Canvas2D / Null 预览行为不变。
 8. 回归：文本栅格化、多图层混合、选择轮廓 / 手柄、命中测试与现有时间线测试全部通过；不新增控制台错误。
 9. 动态容量：同一文档在无混合图层与含混合图层的目标下分别使用 128 MiB 与收缩后的容量计算采样上限；即使混合场景尚未创建，采样端也必须使用收缩后的值。
@@ -154,7 +154,7 @@
 
 - 2026-12-10 起草、确认并实现；实现随 de87057f 提交，2026-12-11 验收通过后状态置为「已实现」。用户已确认动态容量、允许单层占满、设备 `MAX_TEXTURE_SIZE` 纳入。
 - 实现：
-  - `frame-service/memory-governor.ts` 新增 `sourceTextureBudgetBytes({ backingWidth, backingHeight, hasBlendLayer })`，作为 `B_current` 唯一入口；`preview/frame.ts` 新增 `capVisualSamplingSize`；`playback-engine.ts` 在每次目标构建时汇总视觉/文本图层与瞬时混合覆盖，统一对播放、exact、scrub、预滚与粗帧应用字节与设备边长上限；导出路径不传上限。
+  - `frame-service/memory-governor.ts` 新增 `sourceTextureBudgetBytes({ backingWidth, backingHeight, hasBlendLayer })`，作为 `B_current` 唯一入口；`preview/frame.ts` 新增 `capVisualSamplingSize`；`playback-engine.ts` 在每次目标构建时汇总视觉/文本图层与瞬时混合覆盖，统一对播放、exact、scrub 与粗帧应用字节与设备边长上限；导出路径不传上限。
   - `webgl2-backend.ts` 使用同一预算函数设置混合场景预留与 LRU 上限，并暴露只读 `textureCapabilities.maxTextureSize`（查询失败/非法值回退 2048）；`TimelineEditor.tsx` 上屏前按 descriptor 新容量校验，文档变更丢弃保留帧，resize/DPR 变化时跳过超限保留帧并等待新帧。
   - 实现过程中发现并修复：纯 normal 帧渲染不会释放此前的混合场景，LRU 上限停留在收缩值，导致切回 normal 后按完整容量采样的合法帧被 LRU 拒绝（真实浏览器复现 `texture exceeds LRU budget`）。修复为纯 normal 渲染前 `disposeScene()`，释放场景纹理并恢复完整预算；已补回归测试。
 - 验证（已验证事实）：
@@ -170,7 +170,7 @@
 - 2026-12-11 用户回复「通过」，确认验收 13「拖动播放头不卡」；结合本轮浏览器走查，全部验收项按用户确认视为通过。实现代码已随 de87057f 提交，按 Spec 流程（`AGENTS.md` 第十二章）将状态更新为「已实现」。
 - 未验证 / 待确认：
   - 验收 13 的 rAF p95 / 纹理上传耗时数值基线未取得（浏览器面板后台节流）；事件处理代理测量无长任务，2026-12-11 用户确认实际拖动顺畅，验收 13 按用户确认通过。
-  - 未单独走查 24 MP 夹具（使用 40 MP 夹具覆盖同一规则）、预滚/粗帧/anchor 的独立浏览器观测（共享采样路径与集成测试已覆盖）。
+  - 未单独走查 24 MP 夹具（使用 40 MP 夹具覆盖同一规则）、粗帧的独立浏览器观测（共享采样路径与集成测试已覆盖）；anchor 与预滚机制已由 `timeline-proxy-era-simplification.md` 删除。
   - DPR 变化未单独模拟：本轮只改变 CSS 视口尺寸（devicePixelRatio 保持 1），backing 重建与预算收缩路径已覆盖，DPR 切换本身待补。
   - 自动化环境拒绝浏览器全屏，未达到 4 MP 最大 backing；已用 2252×1267（约 2.85 MP）backing + 40 MP 源验证混合容量收缩，最大 backing 下的人工走查待补。
   - 设备 `MAX_TEXTURE_SIZE` 仅由单测模拟 2048/4096；真实设备为 16384，未触发边长上限。

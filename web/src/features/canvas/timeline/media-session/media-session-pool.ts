@@ -8,7 +8,6 @@ import type { FrameQuality } from "../frame-service/types";
 import type {
   AcquireFrameOptions,
   AcquireFramesOptions,
-  AnchorSample,
   FrameCacheIntent,
   MediaFrameHandle,
   MediaSessionSource,
@@ -16,10 +15,6 @@ import type {
   MediaSourceVariant,
   MediaWorkerRequest,
   MediaWorkerResponse,
-  PrefetchIntent,
-  PrefetchWindow,
-  PrefetchWindowResult,
-  SampleAnchorsRequest,
   SparseFrame,
 } from "./types";
 import { mediaSourceKeyOf } from "./types";
@@ -48,18 +43,7 @@ interface FramesPending extends PendingBase {
   resolve: (frames: readonly SparseFrame[]) => void;
 }
 
-interface AnchorsPending extends PendingBase {
-  kind: "anchors";
-  resolve: (anchors: readonly AnchorSample[]) => void;
-}
-
-interface PrefetchPending extends PendingBase {
-  kind: "prefetch";
-  resolve: (result: PrefetchWindowResult) => void;
-  readonly statsPrefix: string;
-}
-
-type Pending = FramePending | DescribePending | FramesPending | AnchorsPending | PrefetchPending;
+type Pending = FramePending | DescribePending | FramesPending;
 
 export interface MediaSessionPoolOptions {
   readonly timeoutMs?: number;
@@ -348,148 +332,6 @@ export class MediaSessionPool {
     );
   }
 
-  /**
-   * 后台采样稀疏低清 anchor：单个解码通道产出最多 `maxAnchors` 帧。
-   * 采样通常远长于单帧请求，使用独立的 5 分钟超时；取消通过 AbortSignal
-   * 通知 Worker 在下一帧前停止并关闭已采样位图。
-   */
-  sampleAnchors(
-    handle: MediaSourceHandle,
-    options: {
-      sessionId: number;
-      maxAnchors: number;
-      maxWidth: number;
-      minSpacing?: number;
-      /** 采样窗口（源时间，秒）；缺省为整个源 */
-      startTime?: number;
-      endTime?: number;
-      signal?: AbortSignal;
-      timeoutMs?: number;
-    },
-  ): Promise<readonly AnchorSample[]> {
-    if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
-    this.stats?.increment("anchor.request");
-    const id = ++this.requestId;
-    const worker = this.ensureWorker();
-    if (!worker) return Promise.resolve([]);
-
-    const message: MediaWorkerRequest = {
-      type: "sample-anchors",
-      request: {
-        requestId: id,
-        sessionId: options.sessionId,
-        mediaId: handle.id,
-        source: this.sourceOf(handle),
-        ...(handle.variant ? { variant: handle.variant } : {}),
-        maxAnchors: options.maxAnchors,
-        maxWidth: options.maxWidth,
-        minSpacing: options.minSpacing ?? 0.5,
-        ...(options.startTime !== undefined ? { startTime: options.startTime } : {}),
-        ...(options.endTime !== undefined ? { endTime: options.endTime } : {}),
-      } satisfies SampleAnchorsRequest,
-    };
-    return new Promise<readonly AnchorSample[]>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        const pending = this.pending.has(id);
-        this.fail(id, new Error("anchor sampling timeout"));
-        if (pending) this.cancelWorkerRequest(id);
-      }, options.timeoutMs ?? 300_000);
-      this.pending.set(id, {
-        kind: "anchors",
-        resolve,
-        reject,
-        timeout,
-        sessionId: options.sessionId,
-      });
-      const key = mediaSourceKeyOf(handle);
-      const ids = this.bySource.get(key) ?? new Set<number>();
-      ids.add(id);
-      this.bySource.set(key, ids);
-      options.signal?.addEventListener("abort", () => {
-        const pending = this.pending.has(id);
-        this.fail(id, new Error("anchor sampling aborted"));
-        if (pending) this.cancelWorkerRequest(id);
-      }, { once: true });
-      worker.postMessage(message);
-    });
-  }
-
-  /**
-   * 后台预填：把播放头前窗口的完整预览帧写入 Worker 播放头缓存。
-   * 只写缓存、不返回位图；取消通过 AbortSignal 通知 Worker 逐帧停止。
-   * settle 预滚与方向预填共用此入口，由 `intent` 区分统计键。
-   */
-  prefetchWindow(
-    handle: MediaSourceHandle,
-    options: {
-      sessionId: number;
-      windows: readonly PrefetchWindow[];
-      intent?: PrefetchIntent;
-      blockBudgetRatio?: number;
-      previewMaxWidth?: number;
-      previewMaxHeight?: number;
-      signal?: AbortSignal;
-      timeoutMs?: number;
-    },
-  ): Promise<PrefetchWindowResult> {
-    if (this.disposed) return Promise.reject(new Error("MediaSessionPool disposed"));
-    const emptyResult = (): PrefetchWindowResult => ({
-      requestId: 0,
-      sessionId: options.sessionId,
-      mediaId: handle.id,
-      frames: 0,
-      skipped: true,
-    });
-    if (options.windows.length === 0) return Promise.resolve(emptyResult());
-    const prefix = options.intent === "direction" ? "prefill." : "preview.preRoll.";
-    this.stats?.increment(`${prefix}request`);
-    const id = ++this.requestId;
-    const worker = this.ensureWorker();
-    if (!worker) return Promise.resolve(emptyResult());
-
-    const message: MediaWorkerRequest = {
-      type: "prefetch-window",
-      request: {
-        requestId: id,
-        sessionId: options.sessionId,
-        mediaId: handle.id,
-        source: this.sourceOf(handle),
-        ...(handle.variant ? { variant: handle.variant } : {}),
-        windows: options.windows,
-        intent: options.intent,
-        blockBudgetRatio: options.blockBudgetRatio,
-        previewMaxWidth: options.previewMaxWidth,
-        previewMaxHeight: options.previewMaxHeight,
-      },
-    };
-    return new Promise<PrefetchWindowResult>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        const pending = this.pending.has(id);
-        this.stats?.increment(`${prefix}timeout`);
-        this.fail(id, new Error("prefetch window timeout"));
-        if (pending) this.cancelWorkerRequest(id);
-      }, options.timeoutMs ?? 30_000);
-      this.pending.set(id, {
-        kind: "prefetch",
-        resolve,
-        reject,
-        timeout,
-        sessionId: options.sessionId,
-        statsPrefix: prefix,
-      });
-      const key = mediaSourceKeyOf(handle);
-      const ids = this.bySource.get(key) ?? new Set<number>();
-      ids.add(id);
-      this.bySource.set(key, ids);
-      options.signal?.addEventListener("abort", () => {
-        const pending = this.pending.has(id);
-        this.stats?.increment(`${prefix}cancel`);
-        this.fail(id, new Error("prefetch window aborted"));
-        if (pending) this.cancelWorkerRequest(id);
-      }, { once: true });
-      worker.postMessage(message);
-    });
-  }
 
   /**
    * 作废早于 sessionId 的请求；属于 sessionId 本身的请求仍然有效。
@@ -574,7 +416,7 @@ export class MediaSessionPool {
     const sessionId = message.type === "error" ? message.error.sessionId : message.result.sessionId;
     if (sessionId !== pending.sessionId) {
       closeMessageBitmaps(message);
-      this.stats?.increment(pendingStatsPrefix(pending) + "stale");
+      this.stats?.increment(statsPrefix(pending.kind) + "stale");
       this.fail(id, new Error("stale session frame"));
       return;
     }
@@ -585,8 +427,6 @@ export class MediaSessionPool {
         (expected === "frame" && message.type !== "frame")
         || (expected === "frames" && message.type !== "frames")
         || (expected === "describe" && message.type !== "described")
-        || (expected === "anchors" && message.type !== "anchors")
-        || (expected === "prefetch" && message.type !== "prefetched")
       )
     ) {
       closeMessageBitmaps(message);
@@ -597,7 +437,7 @@ export class MediaSessionPool {
     this.pending.delete(id);
     this.detach(id);
     if (message.type === "error") {
-      this.stats?.increment(pendingStatsPrefix(pending) + "error");
+      this.stats?.increment(statsPrefix(pending.kind) + "error");
       if (message.error.code === "range_unsupported") {
         this.stats?.increment("source.rangeRejected");
       }
@@ -617,32 +457,10 @@ export class MediaSessionPool {
       pending.resolve({ width: message.result.width, height: message.result.height });
       return;
     }
-    if (pending.kind === "anchors") {
-      if (message.type !== "anchors") return;
-      pending.resolve(message.result.anchors);
-      return;
-    }
     if (pending.kind === "frames") {
       if (message.type !== "frames") return;
       this.stats?.increment("frame.batch.frames", message.result.frames.length);
       pending.resolve(message.result.frames);
-      return;
-    }
-    if (pending.kind === "prefetch") {
-      if (message.type !== "prefetched") return;
-      const result = message.result;
-      const prefix = pending.statsPrefix;
-      this.stats?.increment(`${prefix}frames`, result.frames);
-      if (result.skipped) this.stats?.increment(`${prefix}skipCovered`);
-      if (result.capacityMiss) this.stats?.increment(`${prefix}capacityMiss`);
-      if (result.yielded) this.stats?.increment(`${prefix}yield`);
-      if (result.stale) this.stats?.increment(`${prefix}cancel`);
-      if (result.ringFrames !== undefined) this.stats?.gauge("ring.frames", result.ringFrames);
-      if (result.ringBytes !== undefined) this.stats?.gauge("ring.bytes", result.ringBytes);
-      if (result.cachedSeconds !== undefined) {
-        this.stats?.gauge("ring.contiguousSpan", result.cachedSeconds);
-      }
-      pending.resolve(result);
       return;
     }
     if (message.type !== "frame") return;
@@ -736,14 +554,8 @@ export class MediaSessionPool {
 }
 
 function statsPrefix(kind: Pending["kind"]): string {
-  if (kind === "anchors") return "anchor.";
   if (kind === "frames") return "frame.batch.";
-  if (kind === "prefetch") return "preview.preRoll.";
   return "frame.";
-}
-
-function pendingStatsPrefix(pending: Pending): string {
-  return pending.kind === "prefetch" ? pending.statsPrefix : statsPrefix(pending.kind);
 }
 
 /** 无主或迟到响应必须在主线程关闭位图，避免 Worker 转移后泄漏。 */
@@ -752,8 +564,5 @@ function closeMessageBitmaps(message: MediaWorkerResponse): void {
   if (message.type === "coarse") message.result.bitmap.close();
   if (message.type === "frames") {
     for (const frame of message.result.frames) frame.bitmap.close();
-  }
-  if (message.type === "anchors") {
-    for (const anchor of message.result.anchors) anchor.bitmap.close();
   }
 }

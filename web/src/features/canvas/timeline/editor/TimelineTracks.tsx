@@ -159,6 +159,10 @@ import {
   type TimelineDragPayload,
 } from "./timeline-drag";
 import {
+  useTimelineProxySources,
+  useTimelineProxySourceVersion,
+} from "./timeline-proxy-sources";
+import {
   clipInRenderWindow,
   timelineRenderWindowOf,
   visibleRulerTicks,
@@ -722,6 +726,7 @@ function ClipBlock({
   selected,
   invalid,
   failed,
+  proxyState = null,
   dragging,
   hidden = false,
   previewing = false,
@@ -763,6 +768,8 @@ function ClipBlock({
   selected: boolean;
   invalid: boolean;
   failed: boolean;
+  /** 视频源编辑代理状态；ready 为 null，不显示角标 */
+  proxyState?: "processing" | "failed" | "manual-original" | null;
   dragging: boolean;
   hidden?: boolean;
   /** 可视裁剪拖动中的被裁剪片段：临时置于同轨其他片段之上（低于播放头） */
@@ -978,12 +985,22 @@ function ClipBlock({
           // 音频轨片段：20px 名称条、白色 75%，不使用黑色渐变（OpenCut 对齐）
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-5 items-center gap-1 px-1.5 text-[0.6rem] leading-none text-white/75">
             <span className="truncate">{source?.label ?? t("timeline.inspector.missingSource")}</span>
+            {proxyState && (
+              <span className="shrink-0 rounded bg-black/45 px-1 text-[9px] leading-3 text-white">
+                {t(`timeline.tracks.proxyState.${proxyState}`)}
+              </span>
+            )}
             {clip.muted && <VolumeMuteIcon className="size-3 shrink-0" />}
             {failed && <span className="size-1.5 shrink-0 rounded-full bg-destructive" />}
           </div>
         ) : (
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/55 to-transparent px-1.5 py-0.5 text-white">
             <span className="truncate">{source?.label ?? t("timeline.inspector.missingSource")}</span>
+            {proxyState && (
+              <span className="shrink-0 rounded bg-black/45 px-1 text-[9px] leading-3 text-white">
+                {t(`timeline.tracks.proxyState.${proxyState}`)}
+              </span>
+            )}
             {sourceAudioDetached && (
               <span className="shrink-0 rounded bg-black/45 px-1 text-[9px] leading-3 text-white">
                 {t("timeline.tracks.sourceAudioDetachedBadge")}
@@ -1344,6 +1361,9 @@ export function TimelineTracks({
   volumePreviewStore,
 }: TimelineTracksProps) {
   const { t } = useTranslation();
+  const proxySources = useTimelineProxySources();
+  // 订阅按源状态变化：代理就绪/失败/手动降级时刷新片段角标与右键菜单。
+  useTimelineProxySourceVersion();
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // 轨道区纵向滚动视口：跨轨命中同时要求指针位于该可视区内（标尺/工具栏不算）
@@ -1439,15 +1459,38 @@ export function TimelineTracks({
     autoScrollRafRef.current = null;
   }, []);
 
-  /** 片段右键菜单：不可分离/恢复的片段不弹出空菜单；命中后同时把片段设为唯一选区 */
+  const sourceOfClip = useCallback(
+    (clipId: string): TimelineSource | undefined => {
+      const clip = clipById(data, clipId);
+      return clip && "sourceId" in clip
+        ? data.sources.find((source) => source.id === clip.sourceId)
+        : undefined;
+    },
+    [data],
+  );
+  const proxyStateOf = useCallback(
+    (source: TimelineSource | undefined): "processing" | "failed" | "manual-original" | null => {
+      if (!proxySources || !source || source.kind !== "video") return null;
+      const edit = proxySources.editSourceOf(source.src);
+      if (edit.kind === "proxy") return null;
+      if (edit.kind === "original") return "manual-original";
+      return edit.status === "failed" || edit.status === "request-failed"
+        ? "failed"
+        : "processing";
+    },
+    [proxySources],
+  );
+  /** 片段右键菜单：没有可执行项（原声或代理操作）时不弹出空菜单。 */
   const openClipMenu = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>, trackId: string, clipId: string) => {
-      if (!getSourceAudioCommand(trackId, clipId)) return;
+      const sourceAudio = getSourceAudioCommand(trackId, clipId);
+      const proxyState = proxyStateOf(sourceOfClip(clipId));
+      if (!sourceAudio && !proxyState) return;
       event.preventDefault();
       onSelectClip(trackId, clipId, false);
       setClipMenu({ x: event.clientX, y: event.clientY, trackId, clipId });
     },
-    [getSourceAudioCommand, onSelectClip],
+    [getSourceAudioCommand, onSelectClip, proxyStateOf, sourceOfClip],
   );
 
   // 外部草稿变化（提交/撤销）后丢弃本地拖动预览。
@@ -4334,6 +4377,13 @@ export function TimelineTracks({
   const clipMenuCommand = clipMenu
     ? getSourceAudioCommand(clipMenu.trackId, clipMenu.clipId)
     : null;
+  const clipMenuSource = clipMenu ? sourceOfClip(clipMenu.clipId) : undefined;
+  const clipMenuProxyState = proxyStateOf(clipMenuSource);
+  const clipMenuProxyEdit = clipMenuSource && proxySources && clipMenuSource.kind === "video"
+    ? proxySources.editSourceOf(clipMenuSource.src)
+    : null;
+  const clipMenuProxyFailed = clipMenuProxyEdit?.kind === "unavailable"
+    && (clipMenuProxyEdit.status === "failed" || clipMenuProxyEdit.status === "request-failed");
 
   // 滑杆 value 优先使用手动提交草稿；草稿与当前比例不再一致时回落到比例派生值。
   // 拖动不等松手，每个档位变化立即写一次比例。
@@ -4807,6 +4857,7 @@ export function TimelineTracks({
                         selected={selected}
                         invalid={dragClipId === clip.id && dragInvalid}
                         failed={!!source && failedSourceIds.has(source.id)}
+                        proxyState={proxyStateOf(source)}
                         dragging={dragMoving}
                         hidden={isTrackHidden(track)}
                         displaced={!draggedClipKeys.has(clip.id) &&
@@ -4959,7 +5010,7 @@ export function TimelineTracks({
         </div>
         </div>
       </div>
-      {clipMenu && clipMenuCommand && (
+      {clipMenu && (clipMenuCommand || clipMenuProxyState) && (
         <DropdownMenu
           key={`${clipMenu.trackId}:${clipMenu.clipId}`}
           open
@@ -4983,14 +5034,49 @@ export function TimelineTracks({
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="bottom" sideOffset={4} className="w-auto min-w-36">
-            <ClipSourceAudioMenuItem
-              kind={clipMenuCommand.kind}
-              disabledReason={clipMenuCommand.disabledReason}
-              onSelect={() => {
-                onSourceAudio(clipMenu.trackId, clipMenu.clipId);
-                setClipMenu(null);
-              }}
-            />
+            {clipMenuCommand && (
+              <ClipSourceAudioMenuItem
+                kind={clipMenuCommand.kind}
+                disabledReason={clipMenuCommand.disabledReason}
+                onSelect={() => {
+                  onSourceAudio(clipMenu.trackId, clipMenu.clipId);
+                  setClipMenu(null);
+                }}
+              />
+            )}
+            {clipMenuProxyFailed && clipMenuSource && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  proxySources?.retry(clipMenuSource.src);
+                  setClipMenu(null);
+                }}
+              >
+                <RedoOutlined />
+                <span className="min-w-0 flex-1">{t("timeline.tracks.proxyRetry")}</span>
+              </DropdownMenuItem>
+            )}
+            {clipMenuProxyFailed && clipMenuSource && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  proxySources?.degradeToOriginal(clipMenuSource.src);
+                  setClipMenu(null);
+                }}
+              >
+                <SwapOutlined />
+                <span className="min-w-0 flex-1">{t("timeline.tracks.proxyDowngrade")}</span>
+              </DropdownMenuItem>
+            )}
+            {clipMenuProxyState === "manual-original" && clipMenuSource && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  proxySources?.restoreProxy(clipMenuSource.src);
+                  setClipMenu(null);
+                }}
+              >
+                <SwapOutlined />
+                <span className="min-w-0 flex-1">{t("timeline.tracks.proxyRestore")}</span>
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       )}

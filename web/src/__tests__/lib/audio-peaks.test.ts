@@ -67,6 +67,8 @@ const KEYS = {
   idbDegraded: makeStorageKey("audio-peaks-idb-degraded", ".mp3"),
   remembered: makeStorageKey("audio-peaks-remembered", ".mp3"),
   transient: makeStorageKey("audio-peaks-transient", ".mp3"),
+  proxyTransient: makeStorageKey("audio-peaks-proxy-transient", ".mp4"),
+  proxySkipsRemembered: makeStorageKey("audio-peaks-proxy-skips-remembered", ".mp4"),
   internal: makeStorageKey("audio-peaks-internal", ".mp3"),
   memoryTouch: makeStorageKey("audio-peaks-memory-touch", ".mp3"),
   resolveHang: makeStorageKey("audio-peaks-resolve-hang", ".mp3"),
@@ -452,6 +454,35 @@ describe("会话内的失败记忆（异常与边界「同一会话内不自动�
     // 不再有字节请求，也不再构造 AudioContext：结果来自记忆，不是又跑了一遍解码
     expect(fetchMock).toHaveBeenCalledTimes(requests);
     expect(audioContexts).toHaveLength(1);
+  });
+
+  it("代理变体失败不写逻辑源失败记忆，原源随后仍可正常解码", async () => {
+    stubProbe(0.128);
+    decodeState.nextBuffer = audioBuffer([new Float32Array(0)], 0.128);
+
+    const proxy = await getAudioPeaks(KEYS.proxyTransient, { transientFailure: true });
+    expect(proxy).toMatchObject({ status: "unavailable", error: "decode_failed" });
+
+    // 代理失败不得污染逻辑源：原源路径重新探测/解码并成功
+    fetchMock.mockResolvedValue(responseOf(new Uint8Array([1, 2, 3])));
+    decodeState.nextBuffer = audioBuffer([new Float32Array(1024).fill(0.5)], 0.128);
+    const original = await getAudioPeaks(KEYS.proxyTransient);
+    expect(original.status).toBe("ready");
+  });
+
+  it("代理变体不读取逻辑源已有的终止性失败记忆", async () => {
+    stubProbe(0.128);
+    decodeState.nextBuffer = audioBuffer([new Float32Array(0)], 0.128);
+    expect(await getAudioPeaks(KEYS.proxySkipsRemembered)).toMatchObject({
+      status: "unavailable",
+      error: "decode_failed",
+    });
+
+    // 原源已记忆失败；代理是不同编码，仍要尝试
+    fetchMock.mockResolvedValue(responseOf(new Uint8Array([1, 2, 3])));
+    decodeState.nextBuffer = audioBuffer([new Float32Array(1024).fill(0.5)], 0.128);
+    const proxy = await getAudioPeaks(KEYS.proxySkipsRemembered, { transientFailure: true });
+    expect(proxy.status).toBe("ready");
   });
 
   it("环境类失败（网络 / 超时）不入记忆，下次请求仍重试", async () => {

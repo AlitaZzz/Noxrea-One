@@ -224,7 +224,7 @@ async function decodePeaks(bytes: ArrayBuffer, duration: number): Promise<AudioP
   if (typeof AudioDecoder === "undefined" || typeof Worker === "undefined") {
     return decodeBufferPeaks(bytes);
   }
-  const outcome = await scanInWorker(bytes, duration);
+  const outcome = await scanInWorker({ bytes }, duration);
   switch (outcome.status) {
     case "ready":
       return outcome.peaks;
@@ -387,17 +387,22 @@ function isWellFormedReply(reply: ScanReply): boolean {
 }
 
 /**
- * 一次 Worker 扫描（规则 2A.3 / 2A.5）：压缩字节以 transferable 交给 Worker；
- * 超时后请求取消（Worker 对 Input 调用 `dispose()`），宽限内无响应则终止并重建。
- * Worker 构造失败（如 CSP 未放行 `worker-src`）按能力分支回退，字节尚未转移。
+ * 一次 Worker 扫描（规则 2A.3 / 2A.5）：压缩字节以 transferable 交给 Worker，
+ * 或把共享代理 Blob 按引用克隆给 Worker；超时后请求取消（Worker 对 Input 调用
+ * `dispose()`），宽限内无响应则终止并重建。Worker 构造失败（如 CSP 未放行
+ * `worker-src`）时，整包字节按能力分支回退；Blob 模式交调用方决定回退。
  */
-function scanInWorker(bytes: ArrayBuffer, duration: number): Promise<ScanOutcome> {
+function scanInWorker(
+  payload: { readonly bytes: ArrayBuffer } | { readonly blob: Blob },
+  duration: number,
+): Promise<ScanOutcome> {
+  const bytes = "bytes" in payload ? payload.bytes : null;
   return new Promise((resolve) => {
     let worker: Worker;
     try {
       worker = scannerWorker();
     } catch {
-      resolve({ status: "fallback", bytes });
+      resolve(bytes ? { status: "fallback", bytes } : { status: "internal" });
       return;
     }
 
@@ -468,9 +473,11 @@ function scanInWorker(bytes: ArrayBuffer, duration: number): Promise<ScanOutcome
       },
     });
 
-    const request: ScanRequest = { id, bytes, duration };
+    const request: ScanRequest = bytes
+      ? { id, bytes, duration }
+      : { id, blob: (payload as { readonly blob: Blob }).blob, duration };
     try {
-      worker.postMessage(request, [bytes]);
+      worker.postMessage(request, bytes ? [bytes] : []);
     } catch {
       // 同步投递失败：字节可能已被 detach，回退不可用。终止 / 重建 Worker 并结束本次
       // 扫描，否则 scans 中的在途条目与解码队列都会永久挂住（规则 2A.5）
@@ -564,6 +571,47 @@ export async function decodeRangeAudioPeaks(
       case "internal":
         return { status: "unavailable", duration: source.duration, error: "internal" };
     }
+  }
+}
+
+/** 共享短代理 Blob 的波形扫描入口（timeline-proxy-first-media.md 规则 5.2）。 */
+export interface BlobAudioPeaksSource {
+  readonly blob: Blob;
+  readonly duration: number;
+}
+
+/**
+ * 从共享代理 Blob 扫描峰值：Worker 用 `BlobSource` 只读音频 sample，不产生网络
+ * 请求；Worker / WebCodecs 不可用或扫描基础设施失败时，把 Blob 读成字节回退
+ * `decodeAudioData` 路径。采样失败是内容层结果，不再回退。
+ */
+export async function decodeBlobAudioPeaks(
+  source: BlobAudioPeaksSource,
+): Promise<AudioPeaksResult> {
+  if (!(source.duration > 0) || !Number.isFinite(source.duration)) {
+    return { status: "unavailable", duration: null, error: "unsupported" };
+  }
+  if (typeof Worker !== "undefined") {
+    const outcome = await scanInWorker({ blob: source.blob }, source.duration);
+    switch (outcome.status) {
+      case "ready":
+        return { status: "ready", peaks: outcome.peaks };
+      case "failed":
+        return { status: "unavailable", duration: source.duration, error: "decode_failed" };
+      case "timeout":
+        return { status: "unavailable", duration: source.duration, error: "timeout" };
+      case "fallback":
+      case "internal":
+        break;
+    }
+  }
+  try {
+    return await decodeAudioPeaks({
+      bytes: await source.blob.arrayBuffer(),
+      duration: source.duration,
+    });
+  } catch {
+    return { status: "unavailable", duration: source.duration, error: "internal" };
   }
 }
 

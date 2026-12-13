@@ -14,6 +14,7 @@ const mediabunny = vi.hoisted(() => {
     inputs: 0,
     disposedInputs: 0,
     authFailures: 0,
+    noTrack: false,
     urlRequests: [] as Request[],
     urlOptions: [] as unknown[],
     blobSources: [] as Blob[],
@@ -26,6 +27,7 @@ const mediabunny = vi.hoisted(() => {
         const { RangeAuthError } = await import("@/lib/media/range-fetch");
         throw new RangeAuthError(401);
       }
+      if (state.noTrack) return null;
       return { numberOfChannels: 2 };
     }
     dispose() { state.disposedInputs += 1; }
@@ -274,6 +276,7 @@ describe("TimelineAudioScheduler", () => {
     mediabunny.state.inputs = 0;
     mediabunny.state.disposedInputs = 0;
     mediabunny.state.authFailures = 0;
+    mediabunny.state.noTrack = false;
     mediabunny.state.urlRequests = [];
     mediabunny.state.urlOptions = [];
     mediabunny.state.blobSources = [];
@@ -673,6 +676,7 @@ describe("窗口内懒加载（timeline-range-media-source.md 规则 3）", () =
     mediabunny.state.inputs = 0;
     mediabunny.state.disposedInputs = 0;
     mediabunny.state.authFailures = 0;
+    mediabunny.state.noTrack = false;
     mediabunny.state.urlRequests = [];
     mediabunny.state.urlOptions = [];
     mediabunny.state.blobSources = [];
@@ -765,5 +769,51 @@ describe("窗口内懒加载（timeline-range-media-source.md 规则 3）", () =
     await flush();
     expect(mediabunny.state.inputs).toBe(0);
     silent.dispose();
+  });
+
+  it("同一 sourceId 的代理与原源使用不同 sink，变体切换时释放旧 sink", async () => {
+    const { context } = audioContext();
+    const scheduler = new TimelineAudioScheduler({
+      getContext: () => context,
+      sourceProvider: blobProvider,
+    });
+    await scheduler.prepare([{ ...clip(), timelineEnd: 0.8, variant: "proxy:one" }]);
+    await scheduler.start(0, 1);
+    await flush();
+    expect(mediabunny.state.blobSources).toHaveLength(1);
+
+    scheduler.pause();
+    await scheduler.prepare([{ ...clip(), timelineEnd: 0.8 }]);
+    expect(mediabunny.state.disposedInputs).toBe(1);
+
+    await scheduler.start(0, 2);
+    await flush();
+    expect(mediabunny.state.blobSources).toHaveLength(2);
+    expect(mediabunny.state.inputs).toBe(2);
+    scheduler.dispose();
+  });
+
+  it("源打开失败通知消费方，取消打开不通知", async () => {
+    const { context } = audioContext();
+    const failures: string[] = [];
+    const scheduler = new TimelineAudioScheduler({
+      getContext: () => context,
+      sourceProvider: blobProvider,
+      onSourceOpenFailure: (failed) => failures.push(failed.id),
+    });
+    mediabunny.state.noTrack = true;
+    await scheduler.prepare([{ ...clip(), timelineEnd: 0.8 }]);
+    await scheduler.start(0, 1);
+    await flush();
+    expect(failures).toEqual(["clip-1"]);
+
+    failures.length = 0;
+    mediabunny.state.noTrack = false;
+    await scheduler.prepare([{ ...clip(), timelineEnd: 10 }]);
+    await scheduler.start(0, 2);
+    scheduler.pause();
+    await flush();
+    expect(failures).toEqual([]);
+    scheduler.dispose();
   });
 });

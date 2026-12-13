@@ -35,7 +35,6 @@ const player = vi.hoisted(() => {
       state.sink?.setPlayhead(time);
       return Promise.resolve();
     }
-    cancelPreRoll() {}
     beginScrub(time: number) { state.time = time; return Promise.resolve(); }
     updateScrub(time: number) { state.time = time; return Promise.resolve(); }
     endScrub(time: number) { state.time = time; return Promise.resolve(); }

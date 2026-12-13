@@ -27,6 +27,7 @@ import type {
   SourcePinRef,
   TextFrameRef,
   VisualFrameRef,
+  VisualSpan,
 } from "./types";
 
 /** 音频事件身份：轨道 id + 片段 id 的复合编码；模型不保证跨轨 clipId 唯一。 */
@@ -60,7 +61,7 @@ function audioFrameOf(layout: TimelineClipLayout, source: TimelineAudibleSource)
  * （含源尺寸、片段区间、轨道顺序与音频/静音）全部参与。只改视觉属性或关键帧的提交
  * 因此可走引擎快速路径；音量自动化变化由 `audioGainKeyOf` 单独检测并刷新音频。
  */
-export function timelineStructureKey(data: TimelineNodeData): string {
+function timelineStructureKey(data: TimelineNodeData): string {
   return JSON.stringify(data, (key, value) => (
     key === "transform" || key === "opacity" || key === "blendMode" || key === "animations"
       ? undefined
@@ -180,6 +181,29 @@ export function playbackEngineDocumentOf(data: TimelineNodeData): PlaybackEngine
         }
       }
       return [...refs.values()];
+    },
+    sourceDurationOf(sourceId: string): number | null {
+      const source = sources.get(sourceId);
+      if (!source || source.kind === "image") return null;
+      return Number.isFinite(source.duration) && source.duration > 0 ? source.duration : null;
+    },
+    visualSpans(): readonly VisualSpan[] {
+      const spans: VisualSpan[] = [];
+      for (const trackLayout of layout.tracks) {
+        if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
+        for (const clipLayout of trackLayout.clips) {
+          const source = clipLayout.source;
+          if (source.kind !== "video" && source.kind !== "image") continue;
+          spans.push({
+            sourceId: source.id,
+            src: source.src,
+            kind: source.kind,
+            start: timelineSeconds(clipLayout.startTick),
+            end: timelineSeconds(clipLayout.endTick),
+          });
+        }
+      }
+      return spans;
     },
     audioClips(): readonly AudioFrameRef[] {
       const refs: AudioFrameRef[] = [];

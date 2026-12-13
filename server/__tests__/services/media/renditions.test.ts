@@ -356,10 +356,10 @@ describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回�
     await prisma.mediaProfile.update({
       where: { id: profiles.PROXY_PROFILE_ID },
       data: {
-        params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 }),
+        params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 }),
       },
     });
-    expect((await profiles.loadActiveMediaProfiles()).proxy.params.maxWidth).toBe(640);
+    expect((await profiles.loadActiveMediaProfiles()).proxy.params.maxShortSide).toBe(640);
 
     await prisma.mediaProfile.update({
       where: { id: profiles.PROXY_PROFILE_ID },
@@ -389,7 +389,7 @@ describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回�
     await prisma.mediaProfile.update({
       where: { id: profiles.PROXY_PROFILE_ID },
       data: {
-        params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 }),
+        params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 }),
         runtime: profiles.canonicalJson({ timeoutSeconds: 300 }),
       },
     });
@@ -397,7 +397,7 @@ describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回�
     const reloaded = await prisma.mediaRendition.findUniqueOrThrow({
       where: { id: ensured.proxy.id },
     });
-    expect(profiles.proxyRecipeOf(reloaded).params.maxWidth).toBe(480);
+    expect(profiles.proxyRecipeOf(reloaded).params.maxShortSide).toBe(720);
     expect(profiles.proxyRecipeOf(reloaded).runtime.timeoutSeconds).toBe(900);
   });
 
@@ -422,7 +422,7 @@ describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回�
   });
 
   it("只回收超过宽限期的终态 superseded 行：先删对象再删行，活跃 digest 与在途行保留", async () => {
-    const oldProxyParams = { ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 };
+    const oldProxyParams = { ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 };
     const oldProfiles: import("@server/services/media/profiles").ActiveMediaProfiles = {
       proxy: { ...activeProfiles().proxy, params: oldProxyParams },
       sprite: activeProfiles().sprite,
@@ -486,7 +486,7 @@ describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回�
     const oldProfiles: import("@server/services/media/profiles").ActiveMediaProfiles = {
       proxy: {
         ...activeProfiles().proxy,
-        params: { ...profiles.DEFAULT_PROXY_PARAMS, maxWidth: 640 },
+        params: { ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 },
       },
       sprite: activeProfiles().sprite,
     };

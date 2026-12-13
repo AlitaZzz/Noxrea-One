@@ -1,12 +1,13 @@
 /**
- * 预览定位的代理源缓存（timeline-preview-proxy.md 规则 3 / 5）。
+ * 编辑器级共享代理媒体缓存（timeline-preview-proxy.md 规则 3 / 5；
+ * timeline-proxy-first-media.md 规则 7）。
  *
- * - 短代理（时长 ≤ 120s）在后台完整 GET 一次，成功后在编辑器内以 Blob 解码；
- *   读取前/读取中始终可以先返回代理 Range 描述，不阻塞当前定位会话。
+ * - 短代理（时长 ≤ 120s 且整包 ≤ 32 MiB）在后台完整 GET 一次，成功后在编辑器内
+ *   以 Blob 解码；预览、波形、胶片条共享同一份 Blob，不复制字节。
  * - 长代理与超限代理不做整包读取，只提供解析后的 UrlSource 描述。
  * - 缓存按逻辑代理 URL（含配方摘要）计，按字节 LRU、最多 4 个源；Blob 只存在
  *   于编辑器内存，不写 IndexedDB / Cache Storage。
- * - 本模块不决定当前会话用哪个变体；变体选择与失败回退由 PlaybackEngine 负责。
+ * - 本模块不决定编辑源；代理/手动降级由状态层给出，失败不回退原源。
  */
 import {
   credentialsForDelivery,
@@ -15,18 +16,18 @@ import {
 } from "@/lib/file-access";
 
 import type { MediaStats } from "../frame-service/media-stats";
-import type { ResolvedBlobSource, ResolvedUrlSource } from "../source/types";
+import type { ResolvedBlobSource, ResolvedUrlSource } from "./types";
 
-export const PREVIEW_PROXY_FULL_MAX_SECONDS = 120;
-export const PREVIEW_PROXY_BLOB_MAX_BYTES = 24 * 1024 * 1024;
-export const PREVIEW_PROXY_BLOB_CACHE_BYTES = 64 * 1024 * 1024;
-export const PREVIEW_PROXY_BLOB_MAX_ENTRIES = 4;
-export const PREVIEW_PROXY_PARALLEL_LOADS = 2;
+export const PROXY_MEDIA_FULL_MAX_SECONDS = 120;
+export const PROXY_MEDIA_BLOB_MAX_BYTES = 32 * 1024 * 1024;
+const PROXY_MEDIA_BLOB_CACHE_BYTES = 96 * 1024 * 1024;
+const PROXY_MEDIA_BLOB_MAX_ENTRIES = 4;
+const PROXY_MEDIA_PARALLEL_LOADS = 2;
 
 /** 代理状态查询结果；ready 时才携带可用的代理描述。 */
-export type PreviewProxyStatus = "unknown" | "pending" | "ready" | "failed" | "request-failed";
+export type ProxyMediaStatus = "unknown" | "pending" | "ready" | "failed" | "request-failed";
 
-export interface PreviewProxyDescriptor {
+export interface ProxyMediaDescriptor {
   readonly url: string;
   readonly duration: number;
   readonly width: number;
@@ -34,29 +35,46 @@ export interface PreviewProxyDescriptor {
   readonly fps: number | null;
 }
 
-export interface PreviewProxyStatusSnapshot {
-  readonly status: PreviewProxyStatus;
-  readonly proxy: PreviewProxyDescriptor | null;
+export interface ProxyMediaStatusSnapshot {
+  readonly status: ProxyMediaStatus;
+  readonly proxy: ProxyMediaDescriptor | null;
 }
+
+/**
+ * 编辑期单一编辑源：
+ * - `proxy`：代理就绪且可用，正常编辑路径只读它；
+ * - `original`：用户显式手动降级后的原源；
+ * - `unavailable`：代理未就绪/失败，消费方显示占位，不读原源。
+ */
+export type ProxyEditSource =
+  | { readonly kind: "proxy"; readonly proxy: ProxyMediaDescriptor }
+  | { readonly kind: "original" }
+  | { readonly kind: "unavailable"; readonly status: ProxyMediaStatus };
 
 /**
  * 共享代理状态的最小端口：由编辑器挂载级 TimelineProxySources 实现。
  * 预览只读取状态并持有请求窗口；不复制状态查询或轮询。
  */
-export interface PreviewProxyStatusProvider {
-  previewStatusOf(sourceKey: string): PreviewProxyStatusSnapshot;
-  /** 预览作为请求用户持有该源；释放后若胶片条也无用户则停止轮询。 */
+export interface ProxyMediaStatusProvider {
+  proxyStatusOf(sourceKey: string): ProxyMediaStatusSnapshot;
+  /** 当前编辑源：代理 / 手动降级原源 / 占位。 */
+  editSourceOf(sourceKey: string): ProxyEditSource;
+  /** 暂停态预览作为请求用户持有该源；释放后若没有其它用户则停止轮询。 */
   retainPreviewRequest(sourceKey: string): () => void;
-  /** 代理解码/读取失败：删除页面级 ready 缓存并在本次挂载内回退原源。 */
+  /** 播放窗口作为请求用户持有该源；与预览窗口分开计数。 */
+  retainPlaybackRequest(sourceKey: string): () => void;
+  /** 状态/手动降级变化；引擎据此替换占位或刷新音频。 */
+  subscribeChanges?(listener: () => void): () => void;
+  /** 代理读取/解码失败：标记失败并显示占位，不回退原源。 */
   reportSourceFailure(proxyUrl: string): void;
 }
 
-export interface PreviewProxySourceRef {
+export interface ProxyMediaSourceRef {
   readonly id: string;
   readonly src: string;
 }
 
-export interface PreviewProxyCacheOptions {
+export interface ProxyMediaCacheOptions {
   readonly stats?: MediaStats;
   readonly fetcher?: typeof fetch;
   readonly maxFullSeconds?: number;
@@ -70,7 +88,7 @@ type CacheState = "idle" | "loading" | "ready" | "range" | "failed";
 
 interface CacheEntry {
   readonly proxyKey: string;
-  readonly proxy: PreviewProxyDescriptor;
+  readonly proxy: ProxyMediaDescriptor;
   readonly sourceKey: string;
   state: CacheState;
   blob: Blob | null;
@@ -87,7 +105,7 @@ interface UrlResolution {
 
 interface LoadTask {
   readonly sourceKey: string;
-  readonly proxy: PreviewProxyDescriptor;
+  readonly proxy: ProxyMediaDescriptor;
 }
 
 const BLOB_TYPE_FALLBACK = "video/mp4";
@@ -96,7 +114,7 @@ const BLOB_TYPE_FALLBACK = "video/mp4";
  * 代理逻辑键：去掉临时签名 query/hash，保留 origin + pathname。
  * 路径中的配方摘要因此成为缓存与会话变体的稳定身份。
  */
-export function previewProxyKeyOf(url: string): string {
+export function proxyMediaKeyOf(url: string): string {
   try {
     const base = typeof window === "undefined" ? "http://localhost" : window.location.href;
     const parsed = new URL(url, base);
@@ -106,12 +124,12 @@ export function previewProxyKeyOf(url: string): string {
   }
 }
 
-export function previewProxyVariantOf(url: string): `proxy:${string}` {
-  return `proxy:${previewProxyKeyOf(url)}`;
+export function proxyMediaVariantOf(url: string): `proxy:${string}` {
+  return `proxy:${proxyMediaKeyOf(url)}`;
 }
 
 function isShortProxy(
-  proxy: PreviewProxyDescriptor,
+  proxy: ProxyMediaDescriptor,
   maxFullSeconds: number,
 ): boolean {
   return Number.isFinite(proxy.duration)
@@ -124,6 +142,11 @@ function contentLengthOf(response: Response): number | null {
   if (value === null) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+/** 代理 401/403/404：由源解析层强制重描述一次（规则 3.4）。 */
+function needsAuthRefresh(status: number): boolean {
+  return status === 401 || status === 403 || status === 404;
 }
 
 function blobOfBytes(chunks: readonly Uint8Array[], type: string): Blob {
@@ -165,7 +188,7 @@ async function readCappedBlob(
   return blobOfBytes(chunks, response.headers.get("content-type") ?? BLOB_TYPE_FALLBACK);
 }
 
-export class PreviewProxyCache {
+export class ProxyMediaCache {
   private readonly stats: MediaStats | undefined;
   private readonly fetcher: typeof fetch;
   private readonly maxFullSeconds: number;
@@ -177,6 +200,7 @@ export class PreviewProxyCache {
   private readonly urls = new Map<string, Promise<UrlResolution | null>>();
   private readonly urlRevisions = new Map<string, number>();
   private readonly pinned = new Set<string>();
+  private readonly failureListeners = new Set<(proxy: ProxyMediaDescriptor) => void>();
   private readonly queue: LoadTask[] = [];
   private readonly queued = new Set<string>();
   private activeLoads = 0;
@@ -184,55 +208,71 @@ export class PreviewProxyCache {
   private sequence = 0;
   private disposed = false;
 
-  constructor(options: PreviewProxyCacheOptions = {}) {
+  constructor(options: ProxyMediaCacheOptions = {}) {
     this.stats = options.stats;
     this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
-    this.maxFullSeconds = options.maxFullSeconds ?? PREVIEW_PROXY_FULL_MAX_SECONDS;
-    this.maxBlobBytes = options.maxBlobBytes ?? PREVIEW_PROXY_BLOB_MAX_BYTES;
-    this.cacheBytes = options.cacheBytes ?? PREVIEW_PROXY_BLOB_CACHE_BYTES;
-    this.maxEntries = Math.max(1, options.maxEntries ?? PREVIEW_PROXY_BLOB_MAX_ENTRIES);
+    this.maxFullSeconds = options.maxFullSeconds ?? PROXY_MEDIA_FULL_MAX_SECONDS;
+    this.maxBlobBytes = options.maxBlobBytes ?? PROXY_MEDIA_BLOB_MAX_BYTES;
+    this.cacheBytes = options.cacheBytes ?? PROXY_MEDIA_BLOB_CACHE_BYTES;
+    this.maxEntries = Math.max(1, options.maxEntries ?? PROXY_MEDIA_BLOB_MAX_ENTRIES);
     this.maxParallelLoads = Math.max(
       1,
-      options.maxParallelLoads ?? PREVIEW_PROXY_PARALLEL_LOADS,
+      options.maxParallelLoads ?? PROXY_MEDIA_PARALLEL_LOADS,
     );
   }
 
+  /** 逻辑代理 URL 对应的已就绪 Blob；不存在时为 null（不触发读取）。 */
+  blobFor(url: string): Blob | null {
+    return this.entries.get(proxyMediaKeyOf(url))?.blob ?? null;
+  }
+
   /** 代理是否仍可用于选择；短代理整包读取失败后本次挂载不再选择该代理。 */
-  canUse(proxy: PreviewProxyDescriptor): boolean {
-    return this.entries.get(previewProxyKeyOf(proxy.url))?.state !== "failed";
+  canUse(proxy: ProxyMediaDescriptor): boolean {
+    return this.entries.get(proxyMediaKeyOf(proxy.url))?.state !== "failed";
+  }
+
+  /**
+   * 短代理整包读取终态失败：通知状态层把对应源标记失败，
+   * 保证素材卡、片段角标与编辑源选择看到同一状态。
+   */
+  subscribeFailures(listener: (proxy: ProxyMediaDescriptor) => void): () => void {
+    this.failureListeners.add(listener);
+    return () => {
+      this.failureListeners.delete(listener);
+    };
   }
 
   /** 短代理整包是否已就绪；用于同一代理变体内 Range 句柄升级为 Blob 句柄（规则 3.2）。 */
-  hasBlob(proxy: PreviewProxyDescriptor): boolean {
-    return this.entries.get(previewProxyKeyOf(proxy.url))?.blob != null;
+  hasBlob(proxy: ProxyMediaDescriptor): boolean {
+    return this.entries.get(proxyMediaKeyOf(proxy.url))?.blob != null;
   }
 
   /**
    * 解析代理源。短代理 Blob 已就绪时直接返回 Blob；否则返回代理 Range 描述，
-   * 并在后台启动（或复用）整包读取。失败返回 null，由引擎回退原源。
+   * 并在后台启动（或复用）整包读取。失败返回 null，由引擎标记失败并显示占位。
    */
   async sourceFor(
-    source: PreviewProxySourceRef,
-    proxy: PreviewProxyDescriptor,
+    source: ProxyMediaSourceRef,
+    proxy: ProxyMediaDescriptor,
     signal?: AbortSignal,
   ): Promise<ResolvedBlobSource | ResolvedUrlSource | null> {
     if (this.disposed || signal?.aborted) return null;
     const short = isShortProxy(proxy, this.maxFullSeconds);
     // 长代理不建立 Blob 条目，避免没有字节的条目占用 LRU 名额。
     const entry = short
-      ? this.entries.get(previewProxyKeyOf(proxy.url)) ?? this.entryFor(source, proxy)
-      : this.entries.get(previewProxyKeyOf(proxy.url)) ?? null;
+      ? this.entries.get(proxyMediaKeyOf(proxy.url)) ?? this.entryFor(source, proxy)
+      : this.entries.get(proxyMediaKeyOf(proxy.url)) ?? null;
     if (entry) {
       this.touch(entry);
       if (entry.state === "failed") return null;
       if (entry.blob) {
-        this.stats?.increment("preview.proxy.cacheHit");
+        this.stats?.increment("media.proxy.blob.hit");
         return {
           type: "blob",
           id: source.id,
           kind: "video",
           src: source.src,
-          version: previewProxyVariantOf(proxy.url),
+          version: proxyMediaVariantOf(proxy.url),
           blob: entry.blob,
         };
       }
@@ -247,7 +287,7 @@ export class PreviewProxyCache {
    * 请求窗口内的短代理预热：只启动整包读取，不建立解码会话。
    * 长代理不预热（规则 5.1）；失败或超限的条目不再重试。
    */
-  prepare(source: PreviewProxySourceRef, proxy: PreviewProxyDescriptor): void {
+  prepare(source: ProxyMediaSourceRef, proxy: ProxyMediaDescriptor): void {
     if (this.disposed) return;
     if (!isShortProxy(proxy, this.maxFullSeconds)) return;
     const entry = this.entryFor(source, proxy);
@@ -257,12 +297,12 @@ export class PreviewProxyCache {
     }
   }
 
-  /** 401/403/404 后由 MediaSessionPool 强制重描述一次，返回新的签名代次描述。 */
+  /** 401/403/404 后由消费方强制重描述一次，返回新的签名代次描述。 */
   async refresh(
-    source: PreviewProxySourceRef,
-    proxy: PreviewProxyDescriptor,
+    source: ProxyMediaSourceRef,
+    proxy: ProxyMediaDescriptor,
   ): Promise<ResolvedUrlSource | null> {
-    const entry = this.entries.get(previewProxyKeyOf(proxy.url));
+    const entry = this.entries.get(proxyMediaKeyOf(proxy.url));
     if (entry) this.touch(entry);
     const resolved = await this.resolveUrl(proxy, true, undefined);
     if (!resolved || this.disposed) return null;
@@ -291,24 +331,25 @@ export class PreviewProxyCache {
       const task = this.queue[index]!;
       if (sourceKeys.has(task.sourceKey)) continue;
       this.queue.splice(index, 1);
-      this.queued.delete(previewProxyKeyOf(task.proxy.url));
+      this.queued.delete(proxyMediaKeyOf(task.proxy.url));
     }
   }
 
   /** pin 当前会话使用的代理，避免 LRU 淘汰在途画面所需 Blob。 */
-  pin(proxy: PreviewProxyDescriptor): void {
-    this.pinned.add(previewProxyKeyOf(proxy.url));
+  pin(proxy: ProxyMediaDescriptor): void {
+    this.pinned.add(proxyMediaKeyOf(proxy.url));
   }
 
-  unpin(proxy: PreviewProxyDescriptor): void {
-    this.pinned.delete(previewProxyKeyOf(proxy.url));
+  unpin(proxy: ProxyMediaDescriptor): void {
+    this.pinned.delete(proxyMediaKeyOf(proxy.url));
   }
 
-  /** 代理解码失败：释放该 URL 的 Blob，后续选择由状态层回退原源。 */
-  drop(proxy: PreviewProxyDescriptor): void {
-    const entry = this.entries.get(previewProxyKeyOf(proxy.url));
-    if (entry) this.remove(entry);
-    this.stats?.increment("preview.proxy.blob.evict");
+  /** 代理解码失败：释放该 URL 的 Blob，后续由状态层标记失败并显示占位。 */
+  drop(proxy: ProxyMediaDescriptor): void {
+    const entry = this.entries.get(proxyMediaKeyOf(proxy.url));
+    if (!entry) return;
+    this.remove(entry);
+    this.stats?.increment("media.proxy.blob.evict");
   }
 
   dispose(): void {
@@ -320,15 +361,16 @@ export class PreviewProxyCache {
     this.urls.clear();
     this.urlRevisions.clear();
     this.pinned.clear();
+    this.failureListeners.clear();
     this.totalBytes = 0;
-    this.stats?.gauge("preview.proxy.blob.bytes", 0);
+    this.stats?.gauge("media.proxy.blob.bytes", 0);
   }
 
   private entryFor(
-    source: PreviewProxySourceRef,
-    proxy: PreviewProxyDescriptor,
+    source: ProxyMediaSourceRef,
+    proxy: ProxyMediaDescriptor,
   ): CacheEntry {
-    const proxyKey = previewProxyKeyOf(proxy.url);
+    const proxyKey = proxyMediaKeyOf(proxy.url);
     const existing = this.entries.get(proxyKey);
     if (existing) {
       // 同一代理 URL 被不同片段引用时，保持逻辑源键与会话变体稳定。
@@ -353,9 +395,18 @@ export class PreviewProxyCache {
     entry.lastUsed = this.sequence++;
   }
 
-  private warm(source: PreviewProxySourceRef, proxy: PreviewProxyDescriptor): void {
-    if (this.disposed) return;
-    const proxyKey = previewProxyKeyOf(proxy.url);
+  /**
+   * 页面隐藏期间不启动短代理整包读取（timeline-preview-proxy.md 规则 3.4 / 5.3）。
+   * 状态层的请求暂停由 `TimelineProxySources` 负责；这里兜住波形解析等直接调用
+   * `prepare`/`sourceFor` 的路径，恢复可见后由状态层再次 prepare。
+   */
+  private get pageHidden(): boolean {
+    return typeof document !== "undefined" && document.visibilityState === "hidden";
+  }
+
+  private warm(source: ProxyMediaSourceRef, proxy: ProxyMediaDescriptor): void {
+    if (this.disposed || this.pageHidden) return;
+    const proxyKey = proxyMediaKeyOf(proxy.url);
     const entry = this.entries.get(proxyKey);
     if (!entry || entry.state !== "idle") return;
     if (this.queued.has(proxyKey)) return;
@@ -371,7 +422,7 @@ export class PreviewProxyCache {
       && this.queue.length > 0
     ) {
       const task = this.queue.shift()!;
-      const proxyKey = previewProxyKeyOf(task.proxy.url);
+      const proxyKey = proxyMediaKeyOf(task.proxy.url);
       this.queued.delete(proxyKey);
       const entry = this.entries.get(proxyKey);
       if (!entry || entry.state !== "idle") continue;
@@ -391,16 +442,36 @@ export class PreviewProxyCache {
       const resolved = await this.resolveUrl(entry.proxy, false, controller.signal);
       if (controller.signal.aborted || this.disposed) return;
       if (!resolved) {
-        entry.state = "failed";
-        this.stats?.increment("preview.proxy.blob.loadFailed");
+        this.fail(entry);
         return;
       }
-      this.stats?.increment("preview.proxy.blob.load");
-      const response = await this.fetcher(resolved.url, {
+      this.stats?.increment("media.proxy.blob.load");
+      let response = await this.fetcher(resolved.url, {
         credentials: credentialsForDelivery(resolved.delivery),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error(`proxy fetch failed: ${response.status}`);
+      // 代理 401/403/404：先由源解析层强制重描述一次，再用新一代签名重读；
+      // 仍失败按读取失败处理，由消费方标记失败并显示占位（规则 3.4）。
+      if (needsAuthRefresh(response.status) && !controller.signal.aborted) {
+        this.stats?.increment("source.authRefresh");
+        // 第一次响应不再使用：先释放连接，再发起新一代签名请求
+        await response.body?.cancel().catch(() => undefined);
+        const refreshed = await this.resolveUrl(entry.proxy, true, controller.signal);
+        if (controller.signal.aborted || this.disposed) return;
+        if (!refreshed) {
+          this.stats?.increment("source.authRefreshFail");
+          this.fail(entry);
+          return;
+        }
+        response = await this.fetcher(refreshed.url, {
+          credentials: credentialsForDelivery(refreshed.delivery),
+          signal: controller.signal,
+        });
+      }
+      if (!response.ok) {
+        if (needsAuthRefresh(response.status)) this.stats?.increment("source.authRefreshFail");
+        throw new Error(`proxy fetch failed: ${response.status}`);
+      }
       const length = contentLengthOf(response);
       if (length !== null && length > this.maxBlobBytes) {
         await response.body?.cancel().catch(() => undefined);
@@ -417,30 +488,42 @@ export class PreviewProxyCache {
       entry.bytes = blob.size;
       entry.state = "ready";
       this.totalBytes += blob.size;
-      this.stats?.increment("preview.proxy.blob.bytes", blob.size);
-      this.stats?.gauge("preview.proxy.blob.bytes", this.totalBytes);
+      this.stats?.increment("media.proxy.blob.bytes", blob.size);
+      this.stats?.gauge("media.proxy.blob.bytes", this.totalBytes);
       this.evict();
     } catch (error) {
       if (controller.signal.aborted || this.disposed || isAbortError(error)) {
         if (entry.state === "loading") entry.state = "idle";
         return;
       }
-      entry.state = "failed";
-      this.stats?.increment("preview.proxy.blob.loadFailed");
+      this.fail(entry);
     } finally {
       if (entry.controller === controller) entry.controller = null;
       if (entry.state === "loading") entry.state = "idle";
     }
   }
 
+  /** 终态失败：状态层据此标记源失败；订阅方异常不影响缓存自身状态。 */
+  private fail(entry: CacheEntry): void {
+    entry.state = "failed";
+    this.stats?.increment("media.proxy.blob.loadFailed");
+    for (const listener of [...this.failureListeners]) {
+      try {
+        listener(entry.proxy);
+      } catch {
+        // 订阅方处理失败不改变缓存判定，也不打断本次读取收尾。
+      }
+    }
+  }
+
   private markRange(entry: CacheEntry): void {
     entry.state = "range";
-    this.stats?.increment("preview.proxy.blob.overLimit");
+    this.stats?.increment("media.proxy.blob.overLimit");
   }
 
   private urlSourceOf(
-    source: PreviewProxySourceRef,
-    proxy: PreviewProxyDescriptor,
+    source: ProxyMediaSourceRef,
+    proxy: ProxyMediaDescriptor,
     resolved: UrlResolution,
   ): ResolvedUrlSource {
     return {
@@ -448,7 +531,7 @@ export class PreviewProxyCache {
       id: source.id,
       kind: "video",
       src: source.src,
-      version: `${previewProxyVariantOf(proxy.url)}@url-${resolved.revision}`,
+      version: `${proxyMediaVariantOf(proxy.url)}@url-${resolved.revision}`,
       url: resolved.url,
       delivery: resolved.delivery,
       credentials: credentialsForDelivery(resolved.delivery),
@@ -457,11 +540,11 @@ export class PreviewProxyCache {
   }
 
   private resolveUrl(
-    proxy: PreviewProxyDescriptor,
+    proxy: ProxyMediaDescriptor,
     forceRefresh: boolean,
     signal: AbortSignal | undefined,
   ): Promise<UrlResolution | null> {
-    const key = previewProxyKeyOf(proxy.url);
+    const key = proxyMediaKeyOf(proxy.url);
     if (!forceRefresh) {
       const cached = this.urls.get(key);
       if (cached) return cached;
@@ -491,7 +574,7 @@ export class PreviewProxyCache {
     entry.controller = null;
     if (entry.bytes > 0) {
       this.totalBytes = Math.max(0, this.totalBytes - entry.bytes);
-      this.stats?.gauge("preview.proxy.blob.bytes", this.totalBytes);
+      this.stats?.gauge("media.proxy.blob.bytes", this.totalBytes);
     }
     entry.blob = null;
     entry.bytes = 0;
@@ -511,7 +594,7 @@ export class PreviewProxyCache {
     for (const entry of candidates) {
       if (!overflow()) return;
       this.remove(entry);
-      this.stats?.increment("preview.proxy.blob.evict");
+      this.stats?.increment("media.proxy.blob.evict");
     }
   }
 }

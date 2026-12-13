@@ -4,6 +4,10 @@
 
 > 2026-12-12 时间线 Range 扫描模式（已确认，同日用户确认并实现，未提交）：取数与上限由 [timeline-range-media-source.md](timeline/timeline-range-media-source.md) 规则 4 定义；本 Spec 规则 2.5 / 2A.6 的 20 分钟 / 48MB 闸门仅适用于 full-buffer 模式，时间线 Range 模式不受其约束。峰值抽取、缓存记录与 Worker 协议仍按本 Spec 2A.2 / 3 执行。
 
+> 2026-12-13 时间线代理优先（已确认，阶段 A 已实现；已被同日单一代理编辑源修订）：时间线视频源波形按 [timeline-proxy-first-media.md](timeline/timeline-proxy-first-media.md) 规则 5 优先从 `proxy.scrub` 解码（短代理 Blob、长代理稀疏 Range，未就绪/失败回退原源）；本 Spec 的峰值抽取、缓存键、单飞/串行队列与 Worker 协议不变。峰值缓存键继续使用逻辑源身份，不加入代理 digest/变体。短代理 Blob 源模式见 2B。
+>
+> 2026-12-13 时间线单一代理编辑源（已确认）：用户确认 [timeline-proxy-only-editing.md](timeline/timeline-proxy-only-editing.md)，时间线视频源波形只读该源的单一编辑源：代理（短代理 Blob、长代理稀疏 Range）；未就绪/失败显示占位，不自动回退原源；手动降级后按原源 Range。上条的自动回退与 `timeline-proxy-first-media.md` 引用已由该 Spec 取代。峰值抽取、缓存键、单飞/串行队列与 Worker 协议不变。
+
 ## 目标
 
 音频节点的波形渲染从「wavesurfer 下载整个文件并自行解码」改为「一次 `decodeAudioData` 产出峰值 → 落 IndexedDB → 节点与截取面板共享 → 播放走 URL 直连」：
@@ -136,6 +140,18 @@
 2A.7 失败分类：能力/环境缺失按 2A.4 回退；只有能力判定通过后的真实 `AudioSampleSink` 采样迭代失败按 `decode_failed`。动态 import、`Input` / `AudioSampleSink` 构造、分桶结果准备、回复 transfer 等准备或投递失败，以及 Worker 构造后脚本加载失败、显式 `error` 回复、未知/畸形回复、主线程 `postMessage` 同步抛错，均按 `internal`（环境类，不缓存、终止并重建 Worker、下次挂载重试）；扫描超时按 `timeout`。取数与签名失败沿用规则 6.2（扫描阶段不再有网络请求）。波形不可用不影响播放（规则 4.5）。
 
 2A.8 测试：新增主路径用例（AudioSampleSink 迭代、64 ms 分桶、跨块/间隙、源采样率、2 声道、`copyTo` / `close`、超时 dispose），回退用例（主线程 `AudioDecoder` 缺失 / `Worker` 缺失 / `new Worker()` 同步抛错；Worker 内 `canDecode()` false / 无音轨 / Input 无法解封装走 decodeAudioData），Worker 协议用例（ArrayBuffer 传递、结果形状、超时终止、构造后崩溃 / `error` 回复 / 未知或畸形回复 / `postMessage` 同步抛错→`internal` 并终止重建、不写失败记忆、不卡住单飞与队列），缓存用例（旧记录复用、记录形状不变）。jsdom 无 Worker/WebCodecs，Worker 与 mediabunny 以模块 mock 或纯函数单测覆盖。
+
+### 2B. 2026-12-13 短代理 Blob 源模式（已确认；阶段 A 已实现）
+
+> 本节由 [timeline-proxy-only-editing.md](timeline/timeline-proxy-only-editing.md) 规则 5.1 引入：时间线视频源的短代理以编辑器共享 Blob 作为波形输入。峰值算法、缓存记录、单飞与 Worker 协议沿用 2A，不新增解码路径。
+
+2B.1 `AudioPeaksOptions` 新增可选 `blob: { blob, duration }`（`AudioPeaksBlobOptions`）；时间线在短代理就绪时传入共享代理 Blob 与代理时长，`url` 模式保持不变。同一源的三种输入模式（`buffer` / `range` / `blob`）各自单飞，不共用键。
+
+2B.2 Blob 模式在 Worker 内以 mediabunny `BlobSource` 解封装并只读音频 sample；完成扫描不发起任何网络请求，不物化整段 PCM。桶宽 64 ms、前两个声道、结果形状与 2A.2 一致。
+
+2B.3 峰值缓存键继续使用逻辑源身份，不加入代理 digest/变体（2A.2 / 3）；Blob 模式与 URL/Range 模式共享同一逻辑源的缓存记录，配方升级不强制重扫。
+
+2B.4 Worker 构造失败、`BlobSource` 不支持或扫描失败时按 2A.4 / 2A.7 分类；时间线消费方在代理未就绪/失败时显示占位，不自动回退原源扫描；用户手动降级后按原源 Range 扫描（`timeline-proxy-only-editing.md` 规则 5.3）。`blob:` URL 仍不落盘（3.5），代理 Blob 本身只在编辑器挂载内存在。
 
 ### 3. 存储
 
@@ -462,3 +478,5 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 2026-11-25 时间线波形时间映射根因修复（工作区未提交，随 `canvas-timeline-node.md` 第三轮双轴审查修复记录）：时间线音频片段的 `in/out` 以素材探测时长（`computeDuration`）为时间基准，峰值桶按固定 64ms 桶宽排布；原 `TimelineClipWaveform` 用 `peaks.duration` 直接解释片段时间并在尾部钳制，媒体元数据与 edit-list 时长不一致时波形错位、尾段丢失。现组件接收 `sourceDuration`，先按素材时长定位 `[in,out)`，再按 `PEAK_BUCKET_SECONDS` 将归一化时间点换算为峰值桶；新增单元测试覆盖探测时长 10s、峰值时长 8s 时 `[8,10)` 仍绘制有效波形。自动化（串行）：web `tsc --noEmit`、变更文件 ESLint、波形定向 1 用例通过；此前全量 web Vitest 271 文件 / 2466 用例通过，波形换算修正后仅追加该用例复验，未重复跑全量。未验证：探测时长与解码时长天然不一致的真实素材，浏览器视觉对齐尚未独立取证。2026-11-25 浏览器预览补验（已验证事实）：上传 2s WAV，IndexedDB 记录 duration=2s/32 桶，时间线片段放大并裁短后 canvas 画布为 45px 宽，右端 10% 仍有 3/5 非空列、最大 alpha=140；该素材探测时长与峰值时长一致，只能证明裁剪后的尾部峰值未被错误截掉，不能单独证明时长错位映射。用户验收与 commit/push 未进行。
 
 2026-11-29 双轴审查根因修复（工作区未提交；状态保持已确认，用户验收与 commit/push 未进行）。本轮对 2A.2 / 2A.4 / 2A.5 / 2A.7 补充执行口径：① 静态波形与时间线波形统一按「前两个声道逐桶取绝对值最大后合成」绘制，仅左声道有数据时右声道独奏素材应显示波形（领域规则 2.2/2A.2 一处实现）；② Worker 能力判定显式检查 `getPrimaryAudioTrack` 是否存在，缺失即回退而非落成 `internal`；③ Worker 消息通道监听 `messageerror`，反序列化失败按畸形回复终止重建；④ `ready` 回复必须含至少一个非空声道、每个声道长度与非负有限时长一致，空数组 / 零长 / 负时长按畸形回复处理；⑤ 能力分支 `fallback` 回复 transfer 失败时单独投递 `error` 回复，避免字节已 detach 后挂到 30s 超时。新增回归测试覆盖上述分支。
+
+2026-12-13 时间线短代理 Blob 源模式（已确认，阶段 A 已实现，工作区未提交）：按 `timeline-proxy-only-editing.md` 规则 5.1 新增规则 2B。`useAudioPeaks` 支持 `blob: { blob, duration }`；`decode-worker` 以 mediabunny `BlobSource` 扫描共享代理 Blob，零网络请求；单飞键区分 URL/Range/Blob 模式，峰值缓存键仍为逻辑源身份；代理未就绪/失败时波形显示占位、不自动回退原源，手动降级后按原源 Range。已验证：`use-audio-peaks` 新增 Blob 模式单测通过；浏览器项目 `mtjjlqurx1qj8f` 中纯音频 m4a 保持原源 Range，视频源在代理 Blob 就绪后重挂载解析为 `{kind:"blob"}`，期间无原源或代理新网络请求。未验证：长代理波形的浏览器走查、Blob 解码失败的真实占位/降级走查。

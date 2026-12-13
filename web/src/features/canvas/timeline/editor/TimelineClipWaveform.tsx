@@ -20,6 +20,10 @@ import { clipDbToGain, waveformBarFraction } from "../audio/volume";
 import type { TimelineMediaKind } from "../source";
 import type { ClipVolumePreviewStore } from "./clip-volume-preview";
 import {
+  useTimelineProxySources,
+  useTimelineProxySourceVersion,
+} from "./timeline-proxy-sources";
+import {
   type TimelineWaveformSource,
   useTimelineWaveformSourceResolver,
 } from "./timeline-waveform-source";
@@ -77,6 +81,14 @@ export function TimelineClipWaveform({
   clipId,
 }: TimelineClipWaveformProps) {
   const resolver = useTimelineWaveformSourceResolver();
+  const proxySources = useTimelineProxySources();
+  const proxyVersion = useTimelineProxySourceVersion();
+  // 视频源的波形挂在音频轨上时没有胶片条，由本组件持有代理状态查询；
+  // 视频片段自身由胶片条持有，重复持有只增加引用计数，不重复发请求。
+  useEffect(() => {
+    if (!proxySources || sourceKind !== "video") return;
+    return proxySources.retainRequest(src);
+  }, [proxySources, sourceKind, src]);
   const [resolution, setResolution] = useState<{
     src: string;
     kind: TimelineMediaKind;
@@ -112,8 +124,8 @@ export function TimelineClipWaveform({
     return () => query?.removeEventListener("change", onChange);
   }, []);
 
-  // 源描述只在挂载/换源时解析一次（SourceStore 负责签名与凭据）；本组件只在片段
-  // 位于渲染窗口内时挂载，天然满足「只为可见波形取源描述」。
+  // 源描述在挂载/换源/编辑源状态变化（代理就绪、失败、手动降级）时重新解析；
+  // 未就绪源返回 unavailable 并显示占位，不回退原源。
   useEffect(() => {
     if (!resolver) return;
     let cancelled = false;
@@ -127,7 +139,25 @@ export function TimelineClipWaveform({
     return () => {
       cancelled = true;
     };
-  }, [resolver, src, sourceKind]);
+  }, [proxyVersion, resolver, src, sourceKind]);
+
+  const resolvedProxyUrl = resolution
+    && resolution.src === src
+    && resolution.kind === sourceKind
+    && (resolution.result.kind === "blob" || resolution.result.kind === "range")
+    ? resolution.result.proxyUrl ?? null
+    : null;
+
+  // 波形只解析一次源；只有真正可扫描的结果才记消费统计。
+  // 占位（unavailable）没有读取任何字节，不能计为原源；手动降级的原源
+  // Range 结果不带 proxyUrl，才计入 waveform.source.original。
+  useEffect(() => {
+    if (!proxySources || sourceKind !== "video") return;
+    if (!resolution || resolution.src !== src || resolution.kind !== sourceKind) return;
+    const result = resolution.result;
+    if (result.kind !== "blob" && result.kind !== "range") return;
+    proxySources.noteWaveformProxy(result.proxyUrl != null);
+  }, [proxySources, resolution, sourceKind, src]);
 
   // 401/403/404 后重新描述一次：回调经过 SourceStore，组件不接触文件访问描述接口
   const getRangeSource = useCallback(async (forceRefresh: boolean) => {
@@ -142,18 +172,43 @@ export function TimelineClipWaveform({
       return { mode: "pending" };
     }
     if (resolution.result.kind === "buffer") return { mode: "buffer" };
+    if (resolution.result.kind === "blob") {
+      return {
+        mode: "blob",
+        blob: resolution.result.blob,
+        duration: resolution.result.duration,
+        token: "proxy:blob",
+        transientFailure: true,
+      };
+    }
     if (resolution.result.kind === "unavailable") {
       return { mode: "unavailable", duration: sourceDuration > 0 ? sourceDuration : null };
     }
     if (!(sourceDuration > 0)) return { mode: "unavailable", duration: null };
+    const fromProxy = resolution.result.proxyUrl !== undefined;
     return {
       mode: "range",
       duration: sourceDuration,
       getSource: getRangeSource,
+      token: fromProxy ? "proxy:range" : "original:range",
+      transientFailure: fromProxy,
     };
   }, [getRangeSource, resolution, resolver, sourceDuration, sourceKind, src]);
 
-  const { peaks } = useAudioPeaks(src, peaksMode);
+  const { peaks, status } = useAudioPeaks(src, peaksMode);
+
+  /**
+   * 代理解码失败：标记代理失败并显示占位，不回退原源。状态层通知后本组件
+   * 通过 `proxyVersion` 重新解析；手动降级后由同一解析器切到原源。
+   * 同一组件实例对同一代理 URL 只上报一次。
+   */
+  const failureReportedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!proxySources || !resolvedProxyUrl || status !== "unavailable") return;
+    if (failureReportedRef.current.has(resolvedProxyUrl)) return;
+    failureReportedRef.current.add(resolvedProxyUrl);
+    proxySources.reportSourceFailure(resolvedProxyUrl);
+  }, [proxySources, resolvedProxyUrl, status]);
 
   useEffect(() => {
     if (!peaks) return;

@@ -14,7 +14,7 @@ import type {
   MouseEvent as ReactMouseEvent,
   ReactNode,
 } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { MediaHoverPreview } from "@/components/media/MediaHoverPreview";
@@ -26,6 +26,8 @@ import {
   FontSizeOutlined,
   LoadingOutlined,
   PlusOutlined,
+  RedoOutlined,
+  SwapOutlined,
   UploadOutlined,
   WarningOutlined,
 } from "@/components/ui/AppIcon";
@@ -50,6 +52,10 @@ import { formatTimelineTime } from "./geometry";
 import { findPaneFocusAnchor, isPointerFocusedElement } from "./pane-focus";
 import type { TimelineSourceCandidate } from "./source-candidates";
 import { endTimelineDrag, writeTimelineDrag } from "./timeline-drag";
+import {
+  useTimelineProxySources,
+  useTimelineProxySourceVersion,
+} from "./timeline-proxy-sources";
 
 export interface TimelineSourceBinProps {
   data: TimelineNodeData;
@@ -185,6 +191,7 @@ function AssetCard({
   label,
   addedLabel,
   warningLabel,
+  statusBadge,
   durationText,
   meta,
   actions,
@@ -195,6 +202,8 @@ function AssetCard({
   label: string;
   addedLabel?: string;
   warningLabel?: string;
+  /** 视频源编辑源状态（处理中/失败/手动降级）；就绪时不显示 */
+  statusBadge?: ReactNode;
   durationText: string | null;
   meta: ReactNode;
   actions: ReactNode;
@@ -281,6 +290,9 @@ function AssetCard({
           <TooltipContent side="top">{warningLabel}</TooltipContent>
         </Tooltip>
       )}
+      {statusBadge && (
+        <div className="pointer-events-none absolute right-1 top-1">{statusBadge}</div>
+      )}
       {durationText && (
         <Badge
           variant="media"
@@ -340,6 +352,21 @@ export function TimelineSourceBin({
   onFocusTimeline,
 }: TimelineSourceBinProps) {
   const { t } = useTranslation();
+  const proxySources = useTimelineProxySources();
+  // 状态层变化（处理中/失败/手动降级）驱动角标与操作更新。
+  useTimelineProxySourceVersion();
+  const proxyStateOfSource = useCallback(
+    (source: TimelineSource): "processing" | "failed" | "manual-original" | null => {
+      if (!proxySources || source.kind !== "video") return null;
+      if (proxySources.isManualOriginal(source.src)) return "manual-original";
+      const { status } = proxySources.proxyStatusOf(source.src);
+      if (status === "pending") return "processing";
+      if (status === "failed" || status === "request-failed") return "failed";
+      // unknown（未查询/查询在途）与 ready 不显示角标，避免误导未使用的初始源。
+      return null;
+    },
+    [proxySources],
+  );
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [railTab, setRailTab] = useState<SourcePanelTab>("media");
@@ -546,6 +573,7 @@ export function TimelineSourceBin({
                       {filteredSources.map((source) => {
                         const usage = clipCountOf(data, source.id);
                         const failed = failedSourceIds.has(source.id);
+                        const proxyState = proxyStateOfSource(source);
                         return (
                           <div key={source.id} className="relative">
                             <AssetCard
@@ -559,6 +587,16 @@ export function TimelineSourceBin({
                                 failed
                                   ? t("timeline.inspector.missingSource")
                                   : undefined
+                              }
+                              statusBadge={
+                                proxyState ? (
+                                  <Badge
+                                    variant="media"
+                                    className="rounded-sm px-1.5 py-0.5"
+                                  >
+                                    {t(`timeline.tracks.proxyState.${proxyState}`)}
+                                  </Badge>
+                                ) : undefined
                               }
                               durationText={durationTextOf(source, data.fps)}
                               meta={
@@ -611,6 +649,57 @@ export function TimelineSourceBin({
                                       />
                                     }
                                   />
+                                  {proxyState === "failed" && (
+                                    <CardActionButton
+                                      label={t("timeline.tracks.proxyRetry")}
+                                      disabled={interactionDisabled}
+                                      disabledLabel={
+                                        interactionDisabled
+                                          ? t("timeline.tracks.exporting")
+                                          : null
+                                      }
+                                      onClick={() => proxySources?.retry(source.src)}
+                                      icon={
+                                        <RedoOutlined
+                                          className={CARD_ACTION_ICON_CLASS}
+                                        />
+                                      }
+                                    />
+                                  )}
+                                  {proxyState === "failed" && (
+                                    <CardActionButton
+                                      label={t("timeline.tracks.proxyDowngrade")}
+                                      disabled={interactionDisabled}
+                                      disabledLabel={
+                                        interactionDisabled
+                                          ? t("timeline.tracks.exporting")
+                                          : null
+                                      }
+                                      onClick={() => proxySources?.degradeToOriginal(source.src)}
+                                      icon={
+                                        <SwapOutlined
+                                          className={CARD_ACTION_ICON_CLASS}
+                                        />
+                                      }
+                                    />
+                                  )}
+                                  {proxyState === "manual-original" && (
+                                    <CardActionButton
+                                      label={t("timeline.tracks.proxyRestore")}
+                                      disabled={interactionDisabled}
+                                      disabledLabel={
+                                        interactionDisabled
+                                          ? t("timeline.tracks.exporting")
+                                          : null
+                                      }
+                                      onClick={() => proxySources?.restoreProxy(source.src)}
+                                      icon={
+                                        <SwapOutlined
+                                          className={CARD_ACTION_ICON_CLASS}
+                                        />
+                                      }
+                                    />
+                                  )}
                                 </>
                               }
                               drag={

@@ -76,6 +76,15 @@ export interface SourcePinRef {
   readonly src: string;
 }
 
+/** 视频/图片片段在时间线上的区间；播放门控用它找未就绪源的片段边界。 */
+export interface VisualSpan {
+  readonly sourceId: string;
+  readonly src: string;
+  readonly kind: VisualKind;
+  readonly start: number;
+  readonly end: number;
+}
+
 export interface PlaybackEngineDocument {
   readonly duration: number;
   /** 时间线帧率：播放泵用它做帧去重。 */
@@ -94,13 +103,24 @@ export interface PlaybackEngineDocument {
   audioClips(): readonly AudioFrameRef[];
   /** 与 [time-window, time+window] 相交片段的源；用于 SourceStore 近播放头 pin。 */
   sourceRefsNear?(time: number, windowSeconds: number): readonly SourcePinRef[];
+  /** 视频/音频源的媒体时长；编辑源校验代理时长覆盖。 */
+  sourceDurationOf?(sourceId: string): number | null;
+  /** 视频/图片片段区间：播放门控在未就绪源边界暂停。 */
+  visualSpans?(): readonly VisualSpan[];
 }
 
 export interface PresentedFrame {
   readonly bitmap: ImageBitmap;
-  /** 实际帧时间；anchor 与请求目标时间不同，合成键必须用它。 */
+  /** 实际帧时间；与请求目标时间可能不同，合成键必须用它。 */
   readonly sourceTime: number;
 }
+
+/** 当前播放头所在视频源的编辑状态；UI 据此显示占位/失败/已降级提示。 */
+export type EditSourceState =
+  | { readonly kind: "ready" }
+  | { readonly kind: "processing"; readonly sourceId: string }
+  | { readonly kind: "failed"; readonly sourceId: string }
+  | { readonly kind: "manual-original"; readonly sourceId: string };
 
 export interface PlaybackEngineSink {
   /**
@@ -117,9 +137,13 @@ export interface PlaybackEngineSink {
   ): boolean | void;
   /**
    * `present` 交付的保留帧已关闭，调用方必须丢弃对帧位图的引用。
-   * 播放开始、文档替换、anchor 补位提前返回等路径不会再有 present。
+   * 播放开始、文档替换、coarse 上屏等路径不会再有 present。
    */
   onRetainedReleased?(): void;
   setPlayhead(time: number): void;
   onSessionChange?(session: "begin" | "commit" | "cancel" | "end"): void;
+  /** 播放起播/跨入未就绪源时拒绝/暂停；引擎不读原源。 */
+  onPlaybackBlocked?(reason: "source-not-ready" | "source-unavailable" | "audio-unavailable"): void;
+  /** 当前播放头视频源编辑状态变化；null 表示没有视频源。 */
+  onEditSourceState?(state: EditSourceState | null): void;
 }

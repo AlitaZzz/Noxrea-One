@@ -24,7 +24,6 @@ vi.mock("@/features/canvas/timeline/playback-engine", async (importOriginal) => 
     getDuration() { return 0; }
     seek() { return Promise.resolve(); }
     step() { return Promise.resolve(); }
-    cancelPreRoll() {}
     beginScrub() { return Promise.resolve(); }
     updateScrub() { return Promise.resolve(); }
     endScrub() { return Promise.resolve(); }

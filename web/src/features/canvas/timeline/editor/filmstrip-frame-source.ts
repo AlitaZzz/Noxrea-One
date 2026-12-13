@@ -10,7 +10,7 @@
  * - 签名地址失效时只对 signed 形态重新描述一次；stream 地址确定性构造，不重复描述；
  * - `version` 是本次运行内的解析代次，Worker 会话身份不包含临时签名 URL。
  */
-import { MediaSessionPool } from "../media-session";
+import { MediaSessionPool, type MediaSourceHandle } from "../media-session";
 import {
   type ResolvedUrlSource,
   UrlSourceRegistry,
@@ -65,10 +65,16 @@ export interface WorkerFilmstripFrameSourceOptions {
   /** 描述源尺寸的等待上限。批量取帧按块数与源总量预算计算，见 `batchTimeoutMs`。 */
   readonly timeoutMs?: number;
   readonly createWorker?: () => Worker | null;
+  /**
+   * 共享短代理 Blob 查询：返回非空时该源用 `BlobSource` 解码，不再发起代理
+   * Range 请求（timeline-proxy-first-media.md 规则 6.2）。
+   */
+  readonly blobOf?: (src: string) => Blob | null;
 }
 
 const DESCRIBE_TIMEOUT_MS = 15_000;
 const SOURCE_ID_PREFIX = "filmstrip:";
+const BLOB_SOURCE_ID_PREFIX = "filmstrip:blob:";
 
 /** 批量请求包含首次打开源与逐块解码，按块数放大单块预算并受单源总预算约束。 */
 function batchTimeoutMs(frameCount: number): number {
@@ -81,6 +87,10 @@ function batchTimeoutMs(frameCount: number): number {
 export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
   private readonly pool: MediaSessionPool;
   private readonly sources: UrlSourceRegistry;
+  private readonly blobOf: ((src: string) => Blob | null) | undefined;
+  /** 每个逻辑源的当前 Blob 句柄；Blob 对象变化时递增版本号强制新 Worker 会话。 */
+  private readonly blobs = new Map<string, { blob: Blob; handle: MediaSourceHandle }>();
+  private blobRevision = 0;
   private disposed = false;
 
   constructor(options: WorkerFilmstripFrameSourceOptions = {}) {
@@ -93,9 +103,18 @@ export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
       idPrefix: SOURCE_ID_PREFIX,
       kind: "video",
     });
+    this.blobOf = options.blobOf;
   }
 
   describe(request: FilmstripDescribeRequest): Promise<FilmstripSourceDescription | null> {
+    const blob = this.blobOf?.(request.src) ?? null;
+    if (blob) {
+      const handle = this.blobHandleOf(request.src, blob);
+      return this.pool.describe(handle, {
+        sessionId: 1,
+        signal: request.signal,
+      }).then((size) => (size ? { width: size.width, height: size.height } : null));
+    }
     return this.sources.withResolved(request.src, request.signal, async (resolved) => {
       const size = await this.pool.describe(resolved.handle, {
         sessionId: 1,
@@ -109,6 +128,10 @@ export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
     request: FilmstripFramesRequest,
   ): Promise<readonly (FilmstripFrame | null)[]> {
     if (request.sourceTimes.length === 0) return [];
+    const blob = this.blobOf?.(request.src) ?? null;
+    if (blob) {
+      return this.acquireMany({ handle: this.blobHandleOf(request.src, blob) }, request);
+    }
     const empty = request.sourceTimes.map(() => null);
     const frames = await this.sources.withResolved(
       request.src,
@@ -121,12 +144,28 @@ export class WorkerFilmstripFrameSource implements FilmstripFrameSource {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.blobs.clear();
     this.sources.dispose();
     this.pool.dispose();
   }
 
+  private blobHandleOf(src: string, blob: Blob): MediaSourceHandle {
+    const existing = this.blobs.get(src);
+    if (existing && existing.blob === blob) return existing.handle;
+    const handle = this.pool.register({
+      type: "blob",
+      id: `${BLOB_SOURCE_ID_PREFIX}${src}`,
+      kind: "video",
+      src,
+      version: `blob-${++this.blobRevision}`,
+      blob,
+    });
+    this.blobs.set(src, { blob, handle });
+    return handle;
+  }
+
   private async acquireMany(
-    resolved: ResolvedUrlSource,
+    resolved: Pick<ResolvedUrlSource, "handle">,
     request: FilmstripFramesRequest,
   ): Promise<readonly (FilmstripFrame | null)[]> {
     const handles = await this.pool.acquireMany(resolved.handle, {

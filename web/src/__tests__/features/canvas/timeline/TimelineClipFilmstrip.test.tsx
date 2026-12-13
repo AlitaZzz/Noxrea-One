@@ -17,6 +17,7 @@ import {
   TimelineProxySources,
 } from "@/features/canvas/timeline/editor/timeline-proxy-sources";
 import { TimelineClipFilmstrip } from "@/features/canvas/timeline/editor/TimelineClipFilmstrip";
+import type { ProxyMediaCache } from "@/features/canvas/timeline/source/proxy-media-cache";
 
 vi.mock("@/features/canvas/api/file-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/canvas/api/file-api")>();
@@ -302,7 +303,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     expect(layer?.className).toContain("pointer-events-none");
   });
 
-  it("代理就绪时以代理逻辑 URL 订阅；结算前不订阅，解码失败回退原源", async () => {
+  it("代理就绪时以代理逻辑 URL 订阅；结算前不订阅，解码失败显示占位不回退", async () => {
     const proxyUrl = `/api/files/9/bb/${"b".repeat(64)}`;
     vi.mocked(fetchVideoPreviews).mockResolvedValueOnce({
       ok: true,
@@ -321,7 +322,16 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
       }),
     } as unknown as Response);
     const runtime = new FakeRuntime();
-    const store = new TimelineProxySources();
+    // 共享 Blob 缓存用桩替换：本用例只验证状态层与订阅源选择。
+    const store = new TimelineProxySources({
+      media: {
+        canUse: vi.fn(() => true),
+        prepare: vi.fn(),
+        drop: vi.fn(),
+        subscribeFailures: vi.fn(() => () => undefined),
+        dispose: vi.fn(),
+      } as unknown as ProxyMediaCache,
+    });
     render(
       <FilmstripRuntimeProvider value={runtime as never}>
         <TimelineProxySourceProvider value={store}>
@@ -348,10 +358,11 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     expect(runtime.specs).toHaveLength(1);
     expect(runtime.specs[0].src).toBe(proxyUrl);
 
-    // 代理源解码失败：切回原源并在新源上重订
+    // 代理源解码失败：标记失败并显示占位，不重订原源。
     act(() => runtime.specs[0]?.onSourceFailed?.(proxyUrl));
-    expect(runtime.specs.at(-1)?.src).toBe(SRC);
-    expect(runtime.specs.at(-1)?.onSourceFailed).toBeTypeOf("function");
+    expect(runtime.unsubscribed).toBe(1);
+    expect(runtime.specs).toHaveLength(1);
+    expect(store.selectionOf(SRC)).toEqual({ source: null, settled: true });
     store.dispose();
   });
 

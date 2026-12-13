@@ -39,7 +39,8 @@ export interface AudioPeaksState {
 /**
  * 取源模式（由调用方决定）：
  * - `buffer`：既有 full-buffer 路径（画布音频节点）；
- * - `range`：时间线 Range 扫描，源描述由上层 SourceStore 解析；
+ * - `range`：时间线 Range 扫描，源描述由上层 SourceStore 或代理缓存解析；
+ * - `blob`：时间线短代理，共享 Blob 由代理缓存提供，Worker 从 Blob 解码；
  * - `pending`：源描述尚未就绪，保持 loading，不发起任何请求；
  * - `unavailable`：源描述解析失败，直接落为不可用。
  */
@@ -49,6 +50,25 @@ export type AudioPeaksSourceMode =
       readonly mode: "range";
       readonly duration: number;
       readonly getSource: (forceRefresh: boolean) => Promise<RangeScanSource | null>;
+      /**
+       * 变体标识：同一逻辑源切换取源变体（代理 → 原源）时改变 token 才会重新扫描，
+       * 单纯 URL 刷新保持 token 不变。缺省按 `"range"` 处理。
+       */
+      readonly token?: string;
+      /**
+       * 代理变体：失败只对本次尝试生效，不写入逻辑源失败记忆。代理与原源编码不同，
+       * 原源不可解不代表代理不可解，反之亦然。
+       */
+      readonly transientFailure?: boolean;
+    }
+  | {
+      readonly mode: "blob";
+      readonly blob: Blob;
+      readonly duration: number;
+      /** 见 range 模式的 token 说明 */
+      readonly token?: string;
+      /** 见 range 模式的 transientFailure 说明 */
+      readonly transientFailure?: boolean;
     }
   | { readonly mode: "pending"; readonly duration?: number | null }
   | { readonly mode: "unavailable"; readonly duration?: number | null };
@@ -75,9 +95,11 @@ const partialState = (peaks: AudioPeaks): AudioPeaksState => ({
   status: "loading",
 });
 
-/** 结果连同所属引用值一起存：换源后旧结果靠这个标记失效 */
+/** 结果连同所属引用值与取源变体一起存：换源/换变体后旧结果靠这个标记失效 */
 interface PeaksEntry {
   source: string;
+  /** 取源变体标识；同一逻辑源在代理与原源之间切换时改变 */
+  token: string;
   state: AudioPeaksState;
   /**
    * 状态来自渲染期的内存缓存探测。渲染期只能纯读，命中后的使用时刻必须由提交阶段
@@ -100,35 +122,64 @@ export function useAudioPeaks(
   value: string | null | undefined,
   options?: AudioPeaksSourceMode,
 ): AudioPeaksState {
-  const [entry, setEntry] = useState<PeaksEntry>({ source: "", state: LOADING, fromMemory: false });
+  const [entry, setEntry] = useState<PeaksEntry>({
+    source: "",
+    token: "",
+    state: LOADING,
+    fromMemory: false,
+  });
 
   const mode = options?.mode ?? "buffer";
   const duration = options && "duration" in options ? options.duration ?? null : null;
   const getSource = options?.mode === "range" ? options.getSource : undefined;
+  const blob = options?.mode === "blob"
+    && Number.isFinite(options.duration)
+    && options.duration > 0
+    ? options.blob
+    : null;
+  let token: string = mode;
+  let transientFailure = false;
+  let variantKey: string | undefined;
+  if (options?.mode === "range") {
+    token = options.token ?? "range";
+    transientFailure = options.transientFailure === true;
+    variantKey = options.token;
+  } else if (options?.mode === "blob") {
+    token = options.token ?? "blob";
+    transientFailure = options.transientFailure === true;
+    variantKey = options.token;
+  }
 
   // 缓存命中在渲染期直接生效：已解过的文件首帧即出波形、已确认不可解的托管值首帧
   // 即落为不可用，都不闪一帧占位；也避免在 effect 里同步 setState 引发级联渲染
   // （与 use-file-access-url 同款）
-  if (value && entry.source !== value) {
+  if (value && (entry.source !== value || entry.token !== token)) {
     const cached = peekAudioPeaks(value);
     if (cached) {
-      setEntry({ source: value, state: readyState(cached), fromMemory: true });
+      setEntry({ source: value, token, state: readyState(cached), fromMemory: true });
     } else {
-      const remembered = peekAudioPeaksFailure(value);
+      // 代理变体不读逻辑源的终止性失败记忆：代理编码不同，原源不可解不代表代理不可解
+      const remembered = transientFailure ? null : peekAudioPeaksFailure(value);
       if (remembered) {
-        setEntry({ source: value, state: stateOf(remembered), fromMemory: false });
+        setEntry({ source: value, token, state: stateOf(remembered), fromMemory: false });
       } else if (mode === "unavailable") {
         // 源描述解析失败是 (value, mode) 的派生结果，随缓存探测一并落在渲染期；
         // 不在 effect 里同步 setState，避免级联渲染
         setEntry({
           source: value,
+          token,
           state: { peaks: null, duration, status: "unavailable" },
           fromMemory: false,
         });
-      } else if (mode === "range" && !(getSource && duration !== null && duration > 0)) {
-        // Range 参数（时长 / 源提供者）不满足时同样直接落为不可用，不回退整包下载
+      } else if (
+        (mode === "range" && !(getSource && duration !== null && duration > 0))
+        || (mode === "blob" && !blob)
+      ) {
+        // 取源参数（时长 / 源提供者 / Blob）不满足时直接落为不可用，
+        // 不回退整包下载，也不错误地走 full-buffer 路径
         setEntry({
           source: value,
+          token,
           state: stateOf(UNAVAILABLE_RESULT),
           fromMemory: false,
         });
@@ -137,15 +188,16 @@ export function useAudioPeaks(
   }
 
   useEffect(() => {
-    if (!value || entry.source !== value || !entry.fromMemory) return;
+    if (!value || entry.source !== value || entry.token !== token || !entry.fromMemory) return;
     // 渲染期探测保持纯读，命中的使用时刻在这里补记：只在服务入口记账会让首帧命中
     // 内存的常用文件永远停留在解码时刻（规则 3.4）
     touchAudioPeaks(value);
-  }, [value, entry.source, entry.fromMemory]);
+  }, [value, entry.source, entry.token, entry.fromMemory, token]);
 
   useEffect(() => {
-    if (!value || entry.source === value) return;
+    if (!value || (entry.source === value && entry.token === token)) return;
     if (mode === "pending" || mode === "unavailable") return;
+    if (mode === "blob" && !blob) return;
 
     let cancelled = false;
     const range = mode === "range" && getSource && duration !== null && duration > 0
@@ -155,19 +207,38 @@ export function useAudioPeaks(
           onProgress: (peaks: AudioPeaks) => {
             // 部分结果不结束订阅：同一 value 的后续部分与最终结果继续更新
             if (cancelled) return;
-            setEntry({ source: value, state: partialState(peaks), fromMemory: false });
+            setEntry({ source: value, token, state: partialState(peaks), fromMemory: false });
           },
         }
       : undefined;
-    void (range ? getAudioPeaks(value, { range }) : getAudioPeaks(value)).then((result) => {
+    const blobSource = !range && mode === "blob" && blob && duration !== null
+      ? { blob, duration }
+      : undefined;
+    const variant = variantKey === undefined ? {} : { variantKey };
+    const work = range
+      ? getAudioPeaks(
+          value,
+          transientFailure
+            ? { range, transientFailure: true, ...variant }
+            : { range, ...variant },
+        )
+      : blobSource
+        ? getAudioPeaks(
+            value,
+            transientFailure
+              ? { blob: blobSource, transientFailure: true, ...variant }
+              : { blob: blobSource, ...variant },
+          )
+        : getAudioPeaks(value);
+    void work.then((result) => {
       // 订阅随组件卸载 / 换源解除（规则 1.5）：解码本身继续跑完并入库
       if (cancelled) return;
-      setEntry({ source: value, state: stateOf(result), fromMemory: false });
+      setEntry({ source: value, token, state: stateOf(result), fromMemory: false });
     });
     return () => {
       cancelled = true;
     };
-  }, [value, mode, duration, getSource]);
+  }, [value, mode, duration, getSource, blob, token, transientFailure, variantKey]);
 
-  return entry.source === value ? entry.state : LOADING;
+  return entry.source === value && entry.token === token ? entry.state : LOADING;
 }

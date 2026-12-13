@@ -6,6 +6,11 @@ import type { TimelineMediaKey, TimelineSourceProvider } from "../source";
 export interface ScheduledAudioClip {
   readonly id: string;
   readonly sourceId: string;
+  /**
+   * 本次播放会话固定的源变体（代理 URL 的逻辑身份）。同一 sourceId 的代理与
+   * 原源必须使用不同 sink，避免播放中复用旧变体造成 A/V 不同源。
+   */
+  readonly variant?: string;
   /** 源引用；进入排程窗口后由 `SourceProvider` 解析，`prepare` 阶段不读字节（规则 3.2） */
   readonly source: TimelineMediaKey;
   readonly timelineStart: number;
@@ -31,7 +36,17 @@ export interface AudioSchedulerOptions {
   readonly lookaheadSeconds?: number;
   readonly tickMs?: number;
   readonly stats?: MediaStats;
+  /**
+   * 源打开/解码失败（非取消）。`no-audio-track` 不是错误，引擎忽略；
+   * `open` 由引擎按当前编辑源标记失败并暂停，不回退原源。
+   */
+  readonly onSourceOpenFailure?: (
+    clip: ScheduledAudioClip,
+    reason: AudioSourceOpenFailureReason,
+  ) => void;
 }
+
+export type AudioSourceOpenFailureReason = "open" | "no-audio-track";
 
 export interface AudioScheduler {
   prepare(clips: readonly ScheduledAudioClip[], signal?: AbortSignal): Promise<void>;

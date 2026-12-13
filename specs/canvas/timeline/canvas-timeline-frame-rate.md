@@ -137,8 +137,8 @@
 
 1. `playbackEngineDocumentOf` 使用 `frameRateToNumber(data.fps)` 写入 `PlaybackEngineDocument.fps`，并令 `duration = layout.durationTicks / TIMELINE_TICKS_PER_SECOND`；播放泵的 `frameIndexOf(time) = floor(time * fps + 1e-9)` 与 `frameDuration = 1 / fps` 由文档帧率驱动。`layout.durationTicks` 已包含片段 `rate` 的派生时长（`specs/canvas/timeline/canvas-timeline-clip-speed.md` 规则 2.2），播放时钟/时间码/帧索引不乘 rate。首版预设均为整数帧率，数值形式精确；若未来引入 1001 系帧率，再单独评估播放引擎改用有理数帧索引。全局 `TIMELINE_FPS` 不得再作为播放帧索引来源。
 2. 播放泵仍由 rAF 驱动并按帧索引去重：高帧率下同一刷新周期只请求一次最新帧，低帧率下同一帧索引不重复请求。帧率高于显示器刷新率时允许跳过帧索引，但播放时钟、时间码与音频不得跳变。
-3. `PreviewScheduler` 的远目标阈值改为时间常量 2 秒（现注释即「2s at 30fps」），不再写死 60 帧；其余单飞、抢占、anchor 抑制与 settle 规则不变。回退帧时长按文档帧率计算，不再固定 `1/30`。
-4. Worker 预取块预算不得用项目帧率冒充源帧率：源帧容量与字节预算仍按源帧估算；若无法获得源帧率，使用保守的固定估算或按字节/帧预算，不因项目帧率变化而改变预取正确性。项目帧率只用于播放头帧缓存与展示语义。
+3. `PreviewScheduler` 的远目标阈值改为时间常量 2 秒（现注释即「2s at 30fps」），不再写死 60 帧；其余单飞、抢占与 exact settle 规则不变。回退帧时长按文档帧率计算，不再固定 `1/30`。
+4. Worker 帧缓存预算不得用项目帧率冒充源帧率：源帧容量与字节预算仍按源帧估算；若无法获得源帧率，使用保守的固定估算或按字节/帧预算，不因项目帧率变化而改变缓存正确性。项目帧率只用于播放头帧缓存与展示语义。
 5. `timelineStructureKey` 必须包含 `fps`，确保改帧率会触发视觉文档刷新而不是走「仅视觉属性变化」快速路径；`audioTimelineKeyOf` 不包含 `fps`，修改帧率不得导致音频重排、重启或重新解码。音频事件时间改为 `layout.startTick / TIMELINE_TICKS_PER_SECOND`，与帧率无关（见规则 6.1）。
 6. 胶片条按源时间采样：采样点由 `clip.in/out`、片段宽度与源时长计算，不再用项目帧率计算「源帧 tick」或可用帧数。项目帧率变化不得触发胶片条重新解码；只有片段几何、源、宽度、DPR 或内容版本变化才重新生成。缺块/补块/缓存规则不变。
 7. 波形继续按 `[in,out]` 源时间映射，不依赖项目帧率；不得因帧率变化重建 wavesurfer 或重新解码峰值。

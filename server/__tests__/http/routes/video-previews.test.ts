@@ -294,7 +294,7 @@ describe.skipIf(!databaseTestsEnabled)("POST /api/files/video-previews", () => {
     await prisma.mediaProfile.update({
       where: { id: "proxy.scrub" },
       data: {
-        params: JSON.stringify({ maxWidth: 480 }),
+        params: JSON.stringify({ maxShortSide: 480 }),
         runtime: JSON.stringify({ timeoutSeconds: 900 }),
         note: "test invalid active profile",
       },
