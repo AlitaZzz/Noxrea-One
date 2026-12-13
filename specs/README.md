@@ -60,6 +60,7 @@
 - [timeline-proxy-first-media.md](canvas/timeline/timeline-proxy-first-media.md)：Timeline Proxy-First Media（时间线除导出外代理优先，已废弃）
 - [timeline-proxy-only-editing.md](canvas/timeline/timeline-proxy-only-editing.md)：Timeline Proxy-Only Editing（时间线编辑期单一代理源）
 - [timeline-range-media-source.md](canvas/timeline/timeline-range-media-source.md)：Timeline Range Media Source（时间线按需流式源与分离音频波形）
+- [timeline-sprite-filmstrip.md](canvas/timeline/timeline-sprite-filmstrip.md)：Timeline Sprite Filmstrip（统一视频雪碧图与时间线胶片条）
 
 ## 存储与文件（`storage/`）
 

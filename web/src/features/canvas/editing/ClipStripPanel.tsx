@@ -40,6 +40,7 @@ import { clamp01 } from "@/lib/utils/number";
 import { clampBandPan, computeInitialRange, isOutsideLoopRange, isRangeLongEnough, MIN_RANGE_S, ratioFromClientX } from "./clip-range";
 import { MediaRetryNotice } from "./MediaRetryNotice";
 import { proxyNoticeOf, ProxyNoticeOverlay } from "./ProxyNotice";
+import { spriteCellStyle, spriteDisplayCellIndex, type SpriteTrackGeometry } from "./sprite-track";
 import { resolveTrackDuration } from "./track-duration";
 import { TrackNotice } from "./TrackNotice";
 import useEscapeToClose from "./use-escape-to-close";
@@ -68,9 +69,13 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
   const {
     url: spriteUrl,
     spriteWidth,
+    spriteHeight,
     cellWidth,
     cellHeight,
+    columns,
+    rows,
     count,
+    displayCount,
     frameWidth,
     duration: spriteDuration,
     fps,
@@ -421,22 +426,24 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [rangeInitialized, duration, fps, activeHandle, setHandle, seekPreview, resumeIfBlocked, nodeId, inputBlocked]);
 
-  // 单格按 cover 规则缩放居中（裁掉超出部分）：contain 会在竖屏视频的每格左右
-  // 留黑边、横屏视频上下留黑边，相邻格子的黑边连成「竖线」观感；cover 铺满格子
-  // 后缩略条视觉连续，代价是每格只显示帧的中间部分（识别足够）
-  const scale = cellWidth > 0 && cellHeight > 0
-    ? Math.max(frameWidth / cellWidth, FRAME_TRACK_HEIGHT / cellHeight)
-    : 0;
-  const cellStyle = (index: number) => ({
-    left: (frameWidth - cellWidth * scale) / 2,
-    top: (FRAME_TRACK_HEIGHT - cellHeight * scale) / 2,
-    width: cellWidth * scale,
-    height: cellHeight * scale,
-    backgroundImage: `url(${spriteUrl})`,
-    backgroundSize: `${spriteWidth * scale}px ${cellHeight * scale}px`,
-    backgroundPosition: `${-index * cellWidth * scale}px 0`,
-    backgroundRepeat: "no-repeat" as const,
-  });
+  // 显示槽按时间取最近格（规则 4.1）：固定 min(count, 20) 个槽位，不把全部格
+  // 平铺到轨道上。单格裁切由共享 spriteCellStyle 处理（多行网格、cover 居中），
+  // 与帧序列面板共用同一套几何。
+  const spriteTrack: SpriteTrackGeometry = {
+    spriteUrl: spriteUrl ?? "",
+    spriteWidth,
+    spriteHeight,
+    cellWidth,
+    cellHeight,
+    columns,
+    rows,
+    count,
+    displayCount,
+    frameWidth,
+    trackHeight: FRAME_TRACK_HEIGHT,
+  };
+  const cellStyle = (slot: number) =>
+    spriteCellStyle(spriteDisplayCellIndex(slot, displayCount, count), spriteTrack);
 
   // 播放被约束在选区内循环：到达终点跳回起点，起点被拖到播放位置之后也拉回，
   // 保证扫播始终落在所选片段里；播放中同步推进进度竖线。
@@ -605,7 +612,7 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
       );
     }
     if (count > 0 && spriteUrl) {
-      return Array.from(Array(count).keys()).map((i) => (
+      return Array.from(Array(displayCount).keys()).map((i) => (
         <div
           key={i}
           className="relative h-full shrink-0 overflow-hidden"
@@ -618,7 +625,21 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
     // 雪碧图不可用：退化为空轨道，双手柄与时间码仍可定位与截取
     return <div className="size-full bg-white/10" />;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, count, spriteUrl, frameWidth, cellWidth, cellHeight, scale, spriteWidth, status, t]);
+  }, [
+    ready,
+    count,
+    displayCount,
+    spriteUrl,
+    frameWidth,
+    cellWidth,
+    cellHeight,
+    columns,
+    rows,
+    spriteWidth,
+    spriteHeight,
+    status,
+    t,
+  ]);
 
   // 代理转码期间的选区预览：与初始化同一公式（computeInitialRange），先把最终
   // 形态画出来（仅展示、不可交互），代理就绪后初始化落下的区间与预览完全

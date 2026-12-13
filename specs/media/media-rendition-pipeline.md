@@ -108,10 +108,10 @@
   "sprite.storyboard": {
     "params": {
       "source": "proxy",
-      "cellWidth": 160,
+      "cellHeight": 128,
       "secondsPerFrame": 0.5,
       "minFrames": 8,
-      "maxFrames": 20,
+      "maxFrames": 64,
       "format": "webp",
       "quality": 78
     },
@@ -121,6 +121,8 @@
 ```
 
 > 2026-12-13 已实现（阶段 A）：`proxy.scrub` 升级为编辑档——`maxShortSide: 720`（按短边钳制，横竖屏一致，不放大源）、`video.crf: 28`、`audio.bitrateKbps: 128`，`gopSeconds: 1` 与容器不变。目标值以本规则上方默认播种为权威（由 `timeline-proxy-only-editing.md` 继承并保留）；`proxyParamsSchema`、默认播种、worker 目标宽度计算与既有 `media_profiles` 行已同步更新，不新增 profile、表或迁移。上方默认值即当前代码与播种值。
+
+> 2026-12-13 已实现（统一雪碧图）：`sprite.storyboard` 升级为格高驱动、多行拼图——`cellHeight: 128`、`maxFrames: 64`，移除 `cellWidth`，格宽由格高与源显示宽高比推导；雪碧图渲染器版本升为 2（`SPRITE_RENDERER_VERSION = 2`）。参数与版本共同改变摘要，旧摘要产物按 7.6 在宽限期后回收（见 2.1、7.6）。既有部署由数据迁移 `UPDATE media_profiles ... WHERE id = 'sprite.storyboard'` 升级配方行；播种仍只插入缺失行、不覆盖，上方默认值即当前代码与播种值。采样与几何语义见 `timeline-sprite-filmstrip.md` 规则 2。
 
 #### 1.2 产物登记表 `media_renditions`
 
@@ -220,7 +222,10 @@
 ```json
 {
   "count": 25,
-  "cell_width": 160,
+  "cell_width": 228,
+  "cell_height": 128,
+  "columns": 5,
+  "rows": 5,
   "duration": 12.48,
   "fps": 25,
   "truncated": false,
@@ -229,7 +234,7 @@
 }
 ```
 
-`duration` 为可解码时长（秒），`fps` 为探测帧率、探测不到时为 `null`（代理编码 GOP 回退 25 不写入 metadata），`size` 为对象字节数；`truncated` 与 `declared_duration` 只用于雪碧图。字段只增不改语义；新增字段时同步更新本节、Prisma `///` 与数据库注释。
+`duration` 为可解码时长（秒），`fps` 为探测帧率、探测不到时为 `null`（代理编码 GOP 回退 25 不写入 metadata），`size` 为对象字节数；`truncated` 与 `declared_duration` 只用于雪碧图。`cell_width` / `cell_height` 为单元格物理像素，`columns × rows` 为多行网格排布（`columns` 为列数、`rows` 为行数，`rows = ceil(count / columns)`）；客户端只按这些字段裁格，不按代码常量或图片宽度反推几何（`timeline-sprite-filmstrip.md` 规则 2.3）。字段只增不改语义；新增字段时同步更新本节、Prisma `///` 与数据库注释。
 
 ### 2. 配方摘要与产物键
 
@@ -251,6 +256,7 @@ digest = sha256Hex(canonicalJson({
 - 代理摘要不依赖雪碧图；雪碧图摘要依赖代理摘要，因为代理像素变化必然改变雪碧图。
 - `bundleId` 是调度标识，不参与 digest；digest 只标识单个产物配方。`bundleId` 只绑定源与代理摘要，因此雪碧图配方单独升级时复用的代理行与新雪碧图行仍属同一 Bundle。
 - 摘要只标识配方，不承诺跨 ffmpeg 构建的字节一致；多实例滚动升级期间同一摘要的产物可能由不同构建生成，但都满足同一配方。
+- 2026-12-13 雪碧图渲染器升为 v2（格高驱动、多行拼图）并同步更新 `sprite.storyboard` 参数（规则 1.1）：参数与 `rendererVersion` 变化产生新摘要，旧摘要产物不再被接口返回，按 7.6 在宽限期后回收；宽限期内已签发 URL 仍可读取。依赖代理摘要的 `dependsOn` 语义不变。
 
 2.2 产物键：
 
@@ -342,7 +348,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 - `status`：`pending` / `running` / `ready` / `failed`。
 - `url`：仅 `ready`，逻辑 URL（`buildFileUrl`），由前端解析层换成签名/流式地址。
 - 代理元数据来自 `media_renditions.metadata`：`duration`、`width`、`height`、`fps`（`fps` 可为 `null`）。
-- 雪碧图元数据来自行：`count`、`cell_width`、`duration`、`fps`、`truncated`、`declared_duration`；`cell_width` 绝不再由代码常量直接拼进响应。
+- 雪碧图元数据来自行：`count`、`cell_width`、`cell_height`、`columns`、`rows`、`duration`、`fps`、`truncated`、`declared_duration`；几何字段绝不按代码常量直接拼进响应，客户端按这些字段裁格（规则 1.5）。
 - `failed`：`error`（错误码）+ `retryable`（布尔，内容损坏等不可重试错误为 false）；不返回半成品 URL。
 - `pending` / `running`：`retry_after_ms`（服务端建议轮询间隔；退避期间取剩余时间，最少 1000、最多 5000；无退避默认 1500）。
 - 响应 `Cache-Control: no-store`；不包含 bucket、后端地址、签名 URL 或配方参数；`url` 只含逻辑文件路径（含 `_renditions` 键）。
@@ -375,13 +381,13 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 5.2 面板：
 
 - 代理 `ready` 且浏览器 `canplay` 后解锁 scrub 与“边听边找”播放；未就绪时显示“排队中/生成中”，失败显示错误码、原因；仅 `retryable=true` 时提供手动重试。
-- 雪碧图可选：`ready` 才显示缩略图；失败只影响缩略图，不影响代理可用性。
+- 雪碧图可选：`ready` 才显示缩略图；失败只影响缩略图，不影响代理可用性。缩略图按响应几何 `count` / `cell_width` / `cell_height` / `columns` / `rows` 裁格：显示槽为 `min(count, 20)`，每槽按自身时间取最近格，多行网格按 `columns` 换算行列偏移，不从图片宽度反推总格数（`timeline-sprite-filmstrip.md` 规则 4.1–4.3）；面板可用性与失败语义不变。
 - 代理不可用时禁用定位与画面预览，不回落原视频拖动（沿用 [client-video-editing.md](client-video-editing.md) 的既有语义）。
 - 轮询期间不重复触发生成；账号切换/换源使旧结果失效。
 
-5.3 时间线胶片条消费：胶片条按 `specs/canvas/timeline/canvas-timeline-node.md` 10.15.3.6 读取 `POST /api/files/video-previews` 的 `proxy` 件；只为相交视频源触发，同一时间线按源去重，离屏不请求；只使用逻辑 URL 与元数据，不加载雪碧图；代理未就绪/失败显示占位，不回退原源、不自动重试。该消费不新增接口、队列或表；配方按本文规则 1 执行；产物生成仍由本文的 `media-renditions` 队列负责。
+5.3 时间线胶片条消费：胶片条基线使用本接口同一 Bundle 的 `sprite` 件（代理派生，与画布截取/帧条面板共享同一产物），按槽位采样时间取最近格；雪碧图未就绪、读取失败或采样密度不足时，只对可见窗口回退到既有代理解码（`proxy` 件），见 `specs/canvas/timeline/timeline-sprite-filmstrip.md` 规则 3.5 与 5/6。胶片条只为相交视频源触发状态查询与雪碧图读取，同一时间线按源去重，离屏不请求、不预取；代理未就绪/失败时胶片条显示占位，不回退原源、不自动重试。雪碧图失败不是源失败，不影响预览、播放、音频与波形。该消费不新增接口、队列或表；配方按本文规则 1 执行；产物生成仍由本文的 `media-renditions` 队列负责。
 
-5.4 时间线代理消费（2026-12-13 用户确认 `timeline-proxy-only-editing.md`）：预览、播放、音频、波形与胶片条使用单一代理编辑源消费本文 `proxy.scrub`；生成触发为「视频源加入时间线」与编辑器打开补缺（按源去重），未就绪/失败显示占位，原源只用于导出与手动降级。短代理 Blob、长代理 Range、缓存与手动降级由该 Spec 定义。导出、图片与纯音频 m4a 保持原源。不新增 profile/接口/队列/表；`proxy.scrub` 配方见规则 1。
+5.4 时间线代理消费（2026-12-13 用户确认 `timeline-proxy-only-editing.md`）：预览、播放、音频与波形使用单一代理编辑源消费本文 `proxy.scrub`；胶片条以同一 Bundle 的 `sprite` 件为缩略图基线、以代理解码为回退，雪碧图属表现层静态产物，不建立解码会话、不构成第二编辑源（`timeline-sprite-filmstrip.md` 规则 7）。生成触发为「视频源加入时间线」与编辑器打开补缺（按源去重），未就绪/失败显示占位，原源只用于导出与手动降级。短代理 Blob、长代理 Range、缓存与手动降级由该 Spec 定义。导出、图片与纯音频 m4a 保持原源。不新增 profile/接口/队列/表；`proxy.scrub` 配方见规则 1。
 
 ### 6. 源读取与渲染
 
@@ -399,10 +405,10 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 6.4 雪碧图渲染：
 
-- 从代理派生：格数 = `clamp(ceil(代理时长 / secondsPerFrame), minFrames, maxFrames)`；格宽/质量来自配方。
+- 从代理派生：格数 = `clamp(ceil(代理时长 / secondsPerFrame), minFrames, maxFrames)`；格高与质量来自配方，格宽 = `evenRound(cellHeight × 源显示宽高比)`（不放大源）；按 `columns = min(count, ceil(sqrt(count)))`、`rows = ceil(count / columns)` 排成多行网格，单图面积与单边尺寸受上限约束，超限时等比收缩格宽高而不是丢格（`timeline-sprite-filmstrip.md` 规则 2.2–2.3）。
 - 不调用 `probeVideoIntegrity`；截断判断 = 代理时长比 `file_objects.duration` 短超过 `max(1s, 1%)`。`file_objects.duration` 为空时 `truncated=false`，`declared_duration` 取代理时长。
-- 元数据写 `count`、`cell_width`、`duration`、`fps`、`truncated`、`declared_duration`、`size`；响应从行读取。
-- 采样与拼图命令沿用现有 `createFrameSprite` 的滤镜与编码实现，仅输入从源改为代理、参数从配方传入。
+- 元数据写 `count`、`cell_width`、`cell_height`、`columns`、`rows`、`duration`、`fps`、`truncated`、`declared_duration`、`size`；响应从行读取。
+- 采样与拼图命令沿用现有 `createFrameSprite` 的滤镜与编码实现，仅输入从源改为代理、参数从配方传入；tile 网格为 `columns × rows`，末行空位不参与裁格。
 
 6.5 超时：代理默认 900 秒、雪碧图默认 120 秒，由创建时写入行内的 `recipeRuntime.timeoutSeconds` 决定（取自当时的 `media_profiles.runtime`）；超时被杀按可重试失败处理，并记录 `stage`。现有 `runFfmpegHeavy` 的超时、取消、stderr 脱敏语义不变。
 
@@ -427,6 +433,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 - 删除顺序与 7.2 一致：先删 `storageKey` 对象，成功再删行；对象删除失败保留行并记日志，下一轮重试。
 - 媒体清扫器每小时最多执行一轮（不在每分钟任务里做全表扫描）；多实例并发安全——对象删除幂等，行删除按 id 条件化。
 - 配置变更时不立即删除：已签发 URL 仍在有效期、打开中的页面可能继续读取；宽限期同时保留配置回滚复用旧 digest 的能力。
+- 配方参数或 `rendererVersion` 升级（如 2026-12-13 雪碧图 v2）产生新 digest 后，旧 digest 行即为 superseded：接口只返回活跃 digest，客户端按新响应 URL 切换；旧产物在宽限期内继续可读，之后按本节回收，不人工清理。
 - 记录 `superseded_deleted` 日志与指标（数量、kind）；不记录媒体内容或签名 URL。
 
 ### 8. 配置与管理

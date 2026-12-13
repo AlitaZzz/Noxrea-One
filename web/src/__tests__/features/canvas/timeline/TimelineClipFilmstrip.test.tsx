@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchVideoPreviews } from "@/features/canvas/api/file-api";
@@ -18,10 +18,19 @@ import {
 } from "@/features/canvas/timeline/editor/timeline-proxy-sources";
 import { TimelineClipFilmstrip } from "@/features/canvas/timeline/editor/TimelineClipFilmstrip";
 import type { ProxyMediaCache } from "@/features/canvas/timeline/source/proxy-media-cache";
+import { clearSpriteImages } from "@/features/canvas/timeline/source/sprite-image-cache";
 
 vi.mock("@/features/canvas/api/file-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/canvas/api/file-api")>();
   return { ...actual, fetchVideoPreviews: vi.fn() };
+});
+
+vi.mock("@/lib/file-access", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/file-access")>();
+  return {
+    ...actual,
+    resolveMediaUrlString: vi.fn((url: string) => Promise.resolve(url)),
+  };
 });
 
 const SRC = `1/aa/${"a".repeat(64)}`;
@@ -1049,5 +1058,110 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     } finally {
       rectSpy.mockRestore();
     }
+  });
+});
+
+describe("TimelineClipFilmstrip 雪碧图基础层（timeline-sprite-filmstrip）", () => {
+  const SPRITE_URL = "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp";
+
+  class SpriteImage {
+    naturalWidth = 400;
+    naturalHeight = 124;
+    decoding = "";
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(_value: string) {
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+
+  function spriteResponse(): Response {
+    return {
+      ok: true,
+      json: async () => ({
+        data: {
+          proxy: {
+            status: "ready",
+            url: `/api/files/9/bb/${"b".repeat(64)}`,
+            duration: 2,
+            width: 480,
+            height: 270,
+            fps: 24,
+          },
+          sprite: {
+            status: "ready",
+            url: SPRITE_URL,
+            count: 8,
+            cell_width: 100,
+            cell_height: 62,
+            columns: 4,
+            rows: 2,
+            duration: 2,
+            fps: 24,
+            truncated: false,
+            declared_duration: 2,
+          },
+        },
+      }),
+    } as unknown as Response;
+  }
+
+  beforeEach(() => {
+    FakeIntersectionObserver.instances.length = 0;
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    vi.stubGlobal("Image", SpriteImage);
+    clearSpriteImages();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    clearSpriteImages();
+  });
+
+  it("命中时按槽位采样时间渲染最近格，关闭代理解码订阅", async () => {
+    const runtime = new FakeRuntime();
+    runtime.cachedPlan = () => PLAN;
+    vi.mocked(fetchVideoPreviews).mockResolvedValueOnce(spriteResponse());
+    const store = new TimelineProxySources({
+      media: {
+        prepare: vi.fn(),
+        drop: vi.fn(),
+        cancelLoads: vi.fn(),
+        dispose: vi.fn(),
+      } as unknown as ProxyMediaCache,
+    });
+    const view = render(
+      <FilmstripRuntimeProvider value={runtime as never}>
+        <TimelineProxySourceProvider value={store}>
+          <TimelineClipFilmstrip
+            src={SRC}
+            clipIn={0}
+            clipOut={2}
+            clipWidth={200}
+            scrollRoot={{ current: document.createElement("div") }}
+            suspended={false}
+            posterUrl={POSTER_URL}
+          />
+        </TimelineProxySourceProvider>
+      </FilmstripRuntimeProvider>,
+    );
+
+    act(() => latestObserver().trigger(true));
+    await waitFor(() => {
+      expect(
+        view.container.querySelectorAll('div[style*="background-image"]'),
+      ).toHaveLength(2);
+    });
+    // 雪碧图就绪后关闭代理解码订阅（加载完成前建立的占位订阅已退订）
+    expect(runtime.specs).toHaveLength(1);
+    expect(runtime.unsubscribed).toBe(1);
+    const cells = view.container.querySelectorAll<HTMLElement>(
+      'div[style*="background-image"]',
+    );
+    expect(cells[0].style.backgroundImage).toContain(SPRITE_URL);
+    expect(cells[0].style.backgroundSize).toBe("400px 124px");
+    expect(cells[0].style.backgroundPosition).toBe("0px 0px");
+    store.dispose();
   });
 });

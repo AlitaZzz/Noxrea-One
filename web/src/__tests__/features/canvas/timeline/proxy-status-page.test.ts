@@ -33,10 +33,23 @@ function response(data: unknown): Response {
   return { ok: true, json: async () => ({ data }) } as unknown as Response;
 }
 
+/** 两件均已结算的 ready：页面缓存命中后不再查询状态 */
 function proxyReady(url: string) {
   return {
     proxy: { status: "ready", url, duration: 8, width: 480, height: 270, fps: 24 },
-    sprite: { status: "pending", retry_after_ms: 1_500 },
+    sprite: {
+      status: "ready",
+      url: "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp",
+      count: 8,
+      cell_width: 228,
+      cell_height: 128,
+      columns: 3,
+      rows: 3,
+      duration: 8,
+      fps: 24,
+      truncated: false,
+      declared_duration: 8,
+    },
   };
 }
 
@@ -102,6 +115,45 @@ describe("页面级代理状态预取（timeline-proxy-first-media 规则 3.9）
     const release = store.retainRequest(key);
     await Promise.resolve();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    release();
+    store.dispose();
+  });
+
+  it("页面缓存只有代理就绪、雪碧图未结算时继续查询同一接口", async () => {
+    const key = sourceKey();
+    const proxy = `/api/files/${key}`;
+    const spriteUrl = "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp";
+    fetchMock
+      .mockResolvedValueOnce(response({
+        proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },
+        sprite: { status: "pending", retry_after_ms: 250 },
+      }))
+      .mockResolvedValueOnce(response({
+        proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },
+        sprite: {
+          status: "ready",
+          url: spriteUrl,
+          count: 8,
+          cell_width: 228,
+          cell_height: 128,
+          columns: 3,
+          rows: 3,
+          duration: 8,
+          fps: 24,
+          truncated: false,
+          declared_duration: 8,
+        },
+      }));
+
+    prefetchProxyStatuses([key]);
+    await vi.waitFor(() => expect(pageReadyProxy(key)).not.toBeNull());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const store = createStore();
+    const release = store.retainRequest(key);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(store.spriteStatusOf(key)).toBe("ready"));
+    expect(store.spriteOf(key)).toMatchObject({ url: spriteUrl, columns: 3, rows: 3 });
     release();
     store.dispose();
   });

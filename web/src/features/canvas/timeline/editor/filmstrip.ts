@@ -24,6 +24,8 @@ export const FILMSTRIP_ZOOM_DEBOUNCE_MS = 150;
 export const FILMSTRIP_SOURCE_OPEN_TIMEOUT_MS = 20_000;
 export const FILMSTRIP_TILE_TIMEOUT_MS = 5_000;
 export const FILMSTRIP_SOURCE_TOTAL_TIMEOUT_MS = 300_000;
+/** 雪碧图格允许的最大物理上采样系数（规则 3.3，2026-12-13 用户确认）。 */
+export const FILMSTRIP_SPRITE_MAX_UPSCALE = 1.25;
 
 /** 片段根节点上下各 1px 边框（border-box），内边距盒（胶片容器）高度当前 62px */
 const FILMSTRIP_CLIP_BORDER_Y = 1;
@@ -111,6 +113,105 @@ export function filmstripCacheKey(
   decodeHeight: number,
 ): string {
   return `${src}|${tick}|${decodeWidth}|${decodeHeight}`;
+}
+
+/** 胶片条使用的雪碧图几何（来自统一雪碧图响应元数据）。 */
+export interface FilmstripSpriteFrame {
+  readonly count: number;
+  readonly cellWidth: number;
+  readonly cellHeight: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly duration: number;
+}
+
+export interface FilmstripSpriteEligibilityInput {
+  /** 实时显示块宽（CSS px） */
+  readonly displayTileWidth: number;
+  readonly tileHeight: number;
+  readonly dpr: number;
+  /** 片段内每秒对应的 CSS px（`clipWidth / (clipOut - clipIn)`） */
+  readonly pixelsPerSecond: number;
+  readonly sprite: FilmstripSpriteFrame;
+}
+
+/**
+ * 雪碧图命中判据（规则 3.2 / 3.3）：
+ * - 时间密度：块对应的源时间跨度 ≥ 采样间隔；
+ * - 空间密度：按 DPR 与 cover 缩放需要的上采样系数 ≤ 1.25。
+ * 两个判据对同一片段的所有块一致，命中时整段使用雪碧图，否则整段走代理解码。
+ */
+export function filmstripSpriteEligible(input: FilmstripSpriteEligibilityInput): boolean {
+  const { displayTileWidth, tileHeight, dpr, pixelsPerSecond, sprite } = input;
+  if (
+    !(sprite.count > 0) ||
+    !(sprite.cellWidth > 0) ||
+    !(sprite.cellHeight > 0) ||
+    !(sprite.columns > 0) ||
+    !(sprite.rows > 0) ||
+    !(sprite.duration > 0) ||
+    !(displayTileWidth > 0) ||
+    !(tileHeight > 0) ||
+    !(pixelsPerSecond > 0)
+  ) {
+    return false;
+  }
+  const samplingInterval = sprite.duration / sprite.count;
+  const slotSpan = displayTileWidth / pixelsPerSecond;
+  if (slotSpan + 1e-9 < samplingInterval) return false;
+  const upscale = Math.max(
+    (displayTileWidth * dpr) / sprite.cellWidth,
+    (tileHeight * dpr) / sprite.cellHeight,
+  );
+  return upscale <= FILMSTRIP_SPRITE_MAX_UPSCALE + 1e-9;
+}
+
+/** 块采样时间 → 最近格：格 i 的中心为 `(i + 0.5) × duration / count`。 */
+export function filmstripSpriteCellIndex(tick: number, sprite: FilmstripSpriteFrame): number {
+  if (!(sprite.count > 0) || !(sprite.duration > 0)) return 0;
+  const seconds = tick / TIMELINE_TICKS_PER_SECOND;
+  const index = Math.round((seconds * sprite.count) / sprite.duration - 0.5);
+  return Math.min(sprite.count - 1, Math.max(0, index));
+}
+
+export interface FilmstripSpriteCellGeometry {
+  /** 整图按同一系数缩放后的尺寸与偏移；背景定位使用 */
+  readonly backgroundWidth: number;
+  readonly backgroundHeight: number;
+  readonly backgroundX: number;
+  readonly backgroundY: number;
+  /** 单格内容在块内的 cover 居中位置与尺寸 */
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * 块内雪碧图格几何（规则 3.1 / 4.2 同款裁格）：cover 缩放、多行网格取行列偏移。
+ * 返回纯数值，组件只负责映射为 CSS。
+ */
+export function filmstripSpriteCellGeometry(input: {
+  tick: number;
+  tileWidth: number;
+  tileHeight: number;
+  sprite: FilmstripSpriteFrame;
+}): FilmstripSpriteCellGeometry {
+  const { tick, tileWidth, tileHeight, sprite } = input;
+  const scale = Math.max(tileWidth / sprite.cellWidth, tileHeight / sprite.cellHeight);
+  const index = filmstripSpriteCellIndex(tick, sprite);
+  const column = index % sprite.columns;
+  const row = Math.floor(index / sprite.columns);
+  return {
+    backgroundWidth: sprite.columns * sprite.cellWidth * scale,
+    backgroundHeight: sprite.rows * sprite.cellHeight * scale,
+    backgroundX: -column * sprite.cellWidth * scale,
+    backgroundY: -row * sprite.cellHeight * scale,
+    left: (tileWidth - sprite.cellWidth * scale) / 2,
+    top: (tileHeight - sprite.cellHeight * scale) / 2,
+    width: sprite.cellWidth * scale,
+    height: sprite.cellHeight * scale,
+  };
 }
 
 export interface FilmstripTileGeometry {

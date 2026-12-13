@@ -49,10 +49,17 @@ export type FrameStripStatus = "loading" | "ready" | "error";
 
 export interface SpritePreviewState {
   url: string | null;
+  /** 已加载雪碧图的实际像素尺寸（= columns × cell_width / rows × cell_height） */
   spriteWidth: number;
+  spriteHeight: number;
   cellWidth: number;
   cellHeight: number;
+  columns: number;
+  rows: number;
+  /** 雪碧图总格数（服务端元数据） */
   count: number;
+  /** 面板显示槽数：`min(count, 20)` */
+  displayCount: number;
   frameWidth: number;
   duration: number;
   fps: number | null;
@@ -109,12 +116,19 @@ const NO_PROXY: VideoProxyPreviewState = {
   error: null,
 };
 
+/** 画布截取/帧条面板固定显示槽数：长视频只显示前 20 个时间采样位（规则 4.1）。 */
+const SPRITE_DISPLAY_SLOTS = 20;
+
 const INITIAL_SPRITE: SpritePreviewState = {
   url: null,
   spriteWidth: 0,
+  spriteHeight: 0,
   cellWidth: 0,
   cellHeight: 0,
+  columns: 0,
+  rows: 0,
   count: 0,
+  displayCount: 0,
   frameWidth: 0,
   duration: 0,
   fps: null,
@@ -255,15 +269,29 @@ async function spriteStateOf(item: VideoPreviewSprite): Promise<SpritePreviewSta
   if (!spriteUrl || !size) {
     return { ...INITIAL_SPRITE, status: "error", error: requestErrorOf(networkError()) };
   }
-  // 格数以图片实际宽度为准，避免前后端各算一遍而不同步
-  const count = Math.max(1, Math.round(size.width / item.cell_width));
+  // 几何全部来自服务端元数据；图片尺寸只做一致性校验（多行时宽度 ≠ 总格数 × 格宽）
+  if (
+    item.count < 1 ||
+    item.columns < 1 ||
+    item.rows < 1 ||
+    item.columns * item.rows < item.count ||
+    Math.round(size.width) !== item.cell_width * item.columns ||
+    Math.round(size.height) !== item.cell_height * item.rows
+  ) {
+    return { ...INITIAL_SPRITE, status: "error", error: contractError() };
+  }
+  const displayCount = Math.min(item.count, SPRITE_DISPLAY_SLOTS);
   return {
     url: spriteUrl,
     spriteWidth: size.width,
+    spriteHeight: size.height,
     cellWidth: item.cell_width,
-    cellHeight: size.height,
-    count,
-    frameWidth: FRAME_TRACK_WIDTH / count,
+    cellHeight: item.cell_height,
+    columns: item.columns,
+    rows: item.rows,
+    count: item.count,
+    displayCount,
+    frameWidth: FRAME_TRACK_WIDTH / displayCount,
     duration: item.duration,
     fps: item.fps,
     durationSource: "sprite",

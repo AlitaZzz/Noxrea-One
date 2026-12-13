@@ -35,10 +35,14 @@ import {
   forgetPageProxy,
   type PageProxyOutcome,
   pageReadyProxy,
+  pageReadySprite,
+  type PageSpriteStatus,
   rememberPageProxy,
   requestPageProxyStatus,
   retryPageProxyStatus,
+  type SpriteMediaDescriptor,
 } from "../source/proxy-status-page";
+import { clearSpriteImages } from "../source/sprite-image-cache";
 
 const POLL_MIN_MS = 1_000;
 const POLL_MAX_MS = 5_000;
@@ -64,6 +68,9 @@ interface ProxyEntry {
   status: ProxyMediaStatus;
   /** 就绪代理；仅 ready 时非空 */
   proxy: ProxyMediaDescriptor | null;
+  /** 统一雪碧图就绪描述；ready 时非空，独立于代理状态结算 */
+  sprite: SpriteMediaDescriptor | null;
+  spriteStatus: PageSpriteStatus;
   /** 本次编辑会话内用户显式降级到原源 */
   manualOriginal: boolean;
   /** 请求用户总数：胶片条可见片段 + 预览请求窗口 + 加入时间线触发 */
@@ -194,6 +201,23 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
       : { status: entry.status, proxy: null };
   }
 
+  /** 当前已就绪的统一雪碧图；未就绪/失败返回 null。 */
+  spriteOf(key: string): SpriteMediaDescriptor | null {
+    if (this.disposed) return null;
+    const entry = this.entries.get(key);
+    if (!entry) return pageReadySprite(key);
+    return entry.sprite ?? pageReadySprite(key);
+  }
+
+  /** 雪碧图结算状态：胶片条据此区分「生成中」与「失败/未查询」。 */
+  spriteStatusOf(key: string): PageSpriteStatus {
+    if (this.disposed) return "unknown";
+    const entry = this.entries.get(key);
+    if (!entry) return pageReadySprite(key) ? "ready" : "unknown";
+    if (entry.sprite) return "ready";
+    return entry.spriteStatus;
+  }
+
   /**
    * 素材卡与片段共用的代理角标：只有确认处理中、失败或已手动降级才提示。
    * unknown（无人持有/未查询）与 ready 不显示，避免把过期的初期状态当成
@@ -264,6 +288,8 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     this.clearPollTimer(entry);
     entry.status = "unknown";
     entry.proxy = null;
+    entry.sprite = null;
+    entry.spriteStatus = "unknown";
     entry.pollAttempt = 0;
     forgetPageProxy(key);
     this.notify(entry);
@@ -273,6 +299,23 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
   /** 波形解析完成：记录实际读取的编辑源（仅视频源经过本层；纯音频保持原源）。 */
   noteWaveformProxy(usedProxy: boolean): void {
     this.stats.increment(usedProxy ? "waveform.source.proxy" : "waveform.source.original");
+  }
+
+  /** 胶片条内容来源统计（规则 9.1）：雪碧图基线或代理解码回退。 */
+  noteFilmstripSource(kind: "sprite" | "decode"): void {
+    this.stats.increment(kind === "sprite" ? "filmstrip.source.sprite" : "filmstrip.source.decode");
+  }
+
+  /** 雪碧图回退原因：pending / failed / loading / density。 */
+  noteSpriteFallback(reason: "pending" | "failed" | "loading" | "density"): void {
+    this.stats.increment(`filmstrip.sprite.fallback.${reason}`);
+  }
+
+  /** 雪碧图实际传输字节（Best effort：Resource Timing 不可见时为 0 不记）。 */
+  noteSpriteBytes(bytes: number): void {
+    if (Number.isFinite(bytes) && bytes > 0) {
+      this.stats.increment("filmstrip.sprite.bytes", Math.round(bytes));
+    }
   }
 
   /**
@@ -336,6 +379,8 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     this.entries.clear();
     this.changeListeners.clear();
     this.media.dispose();
+    // 编辑器关闭释放雪碧图图像、失败记忆与排队（规则 5.5）；页面会话缓存随之下线
+    clearSpriteImages();
     logMediaStats(this.stats, "timeline.proxy");
   }
 
@@ -401,10 +446,13 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     if (existing) return existing;
     this.attachVisibility();
     const cached = pageReadyProxy(key);
+    const cachedSprite = pageReadySprite(key);
     const entry: ProxyEntry = {
       key,
       status: cached ? "ready" : "unknown",
       proxy: cached,
+      sprite: cachedSprite,
+      spriteStatus: cachedSprite ? "ready" : "unknown",
       manualOriginal: false,
       requestUsers: 0,
       previewRequestUsers: 0,
@@ -468,6 +516,16 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     if (this.disposed || this.pageHidden) return;
     switch (entry.status) {
       case "ready":
+        // 代理已就绪但雪碧图未结算：继续查询同一接口，直到雪碧图 ready/failed
+        if (
+          entry.spriteStatus !== "ready"
+          && entry.spriteStatus !== "failed"
+          && !entry.controller
+          && !entry.pollTimer
+        ) {
+          void this.fetchStatus(entry);
+        }
+        return;
       case "failed":
       case "request-failed":
         return;
@@ -484,11 +542,13 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
   private async fetchStatus(entry: ProxyEntry, retry = false): Promise<void> {
     if (this.disposed || entry.controller || this.pageHidden) return;
     if (!retry && entry.requestUsers === 0) return;
-    if (
-      !retry
-      && (entry.status === "ready" || entry.status === "failed" || entry.status === "request-failed")
-    ) {
-      return;
+    if (!retry) {
+      if (entry.status === "ready") {
+        // 代理就绪后仍要等到雪碧图结算；两者都终态才停止查询
+        if (entry.spriteStatus === "ready" || entry.spriteStatus === "failed") return;
+      } else if (entry.status === "failed" || entry.status === "request-failed") {
+        return;
+      }
     }
     const controller = new AbortController();
     entry.controller = controller;
@@ -514,15 +574,23 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
   private applyOutcome(entry: ProxyEntry, outcome: ProxyOutcome): void {
     switch (outcome.kind) {
       case "ready": {
+        const becameReady = entry.status !== "ready";
         entry.status = "ready";
         entry.proxy = outcome.proxy;
-        rememberPageProxy(entry.key, outcome.proxy);
+        entry.sprite = outcome.sprite;
+        entry.spriteStatus = outcome.spriteStatus;
+        if (becameReady) entry.pollAttempt = 0;
+        rememberPageProxy(entry.key, outcome.proxy, outcome.sprite);
         this.stats.increment("filmstrip.proxy.ready");
         this.stats.increment("media.proxy.ready");
         if (entry.previewRequestUsers > 0) this.stats.increment("preview.proxy.ready");
         // 短代理一就绪就开始整包读取，供波形/胶片条/预览共享；不阻塞当前操作。
         this.prepareBlob(entry);
         this.notify(entry);
+        // 代理已可编辑、雪碧图仍在生成：继续轮询同一接口，就绪后胶片条原位切换
+        if (outcome.spriteStatus === "pending") {
+          this.schedulePoll(entry, retryAfterOf(outcome.spriteRetryAfterMs));
+        }
         return;
       }
       case "failed": {
@@ -575,9 +643,18 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     entry.controller?.abort();
     entry.controller = null;
     this.clearPollTimer(entry);
+    let changed = false;
     if (entry.status === "request-failed" || entry.status === "pending") {
       entry.status = "unknown";
       entry.pollAttempt = 0;
+      changed = true;
+    }
+    // 雪碧图未结算时一并作废，下次进入重新查询；已就绪描述保留
+    if (entry.spriteStatus === "pending") {
+      entry.spriteStatus = "unknown";
+      changed = true;
+    }
+    if (changed) {
       // 状态层变化必须传播到订阅方；pending → unknown 的编辑源选择不变，
       // 订阅源组件的监听器不会被误触发，change 订阅用于角标/入口重绘。
       this.notify(entry);

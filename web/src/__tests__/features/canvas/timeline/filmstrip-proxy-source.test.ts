@@ -69,10 +69,39 @@ async function flushAsync(): Promise<void> {
   }
 }
 
+/** 两件均已结算的 ready：就绪缓存命中后不再查询雪碧图状态 */
 function proxyReady(url: string) {
   return {
     proxy: { status: "ready", url, duration: 8, width: 480, height: 270, fps: 24 },
-    sprite: { status: "pending", retry_after_ms: 1_500 },
+    sprite: {
+      status: "ready",
+      url: "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp",
+      count: 8,
+      cell_width: 228,
+      cell_height: 128,
+      columns: 3,
+      rows: 3,
+      duration: 8,
+      fps: 24,
+      truncated: false,
+      declared_duration: 8,
+    },
+  };
+}
+
+function spriteReady(url: string) {
+  return {
+    status: "ready" as const,
+    url,
+    count: 8,
+    cell_width: 228,
+    cell_height: 128,
+    columns: 3,
+    rows: 3,
+    duration: 8,
+    fps: 24,
+    truncated: false,
+    declared_duration: 8,
   };
 }
 
@@ -709,6 +738,69 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     store.reportSourceFailure(proxy);
     expect(store.proxyStatusOf(key)).toEqual({ status: "failed", proxy: null });
     expect(store.editSourceOf(key)).toEqual({ kind: "unavailable", status: "failed" });
+    release();
+    store.dispose();
+  });
+
+  it("代理就绪但雪碧图未结算时继续轮询，就绪后暴露描述与结算状态", async () => {
+    const key = sourceKey();
+    const proxy = `/api/files/${sourceKey()}`;
+    const spriteUrl = "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp";
+    fetchMock
+      .mockResolvedValueOnce(response({
+        proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },
+        sprite: { status: "pending", retry_after_ms: 250 },
+      }))
+      .mockResolvedValueOnce(response({
+        proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },
+        sprite: spriteReady(spriteUrl),
+      }));
+    const store = createStore();
+    const release = store.retainRequest(key);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // 代理可编辑，雪碧图仍在生成：胶片条据此显示代理解码回退
+    expect(store.selectionOf(key)).toEqual({ source: proxy, settled: true });
+    expect(store.spriteStatusOf(key)).toBe("pending");
+    expect(store.spriteOf(key)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(store.spriteStatusOf(key)).toBe("ready");
+    expect(store.spriteOf(key)).toMatchObject({
+      url: spriteUrl,
+      count: 8,
+      columns: 3,
+      rows: 3,
+    });
+    release();
+    store.dispose();
+  });
+
+  it("雪碧图失败按终态停止轮询，代理与编辑源保持可用", async () => {
+    const key = sourceKey();
+    const proxy = `/api/files/${sourceKey()}`;
+    fetchMock
+      .mockResolvedValueOnce(response({
+        proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },
+        sprite: { status: "pending", retry_after_ms: 250 },
+      }))
+      .mockResolvedValueOnce(response({
+        proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },
+        sprite: { status: "failed", error: "video_previews.render_failed", retryable: true },
+      }));
+    const store = createStore();
+    const release = store.retainRequest(key);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(store.spriteStatusOf(key)).toBe("failed");
+    expect(store.spriteOf(key)).toBeNull();
+    expect(store.selectionOf(key)).toEqual({ source: proxy, settled: true });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     release();
     store.dispose();
   });

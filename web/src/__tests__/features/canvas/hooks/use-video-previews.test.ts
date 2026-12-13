@@ -49,6 +49,9 @@ const SPRITE_READY = {
   url: SPRITE_LOGICAL,
   count: 8,
   cell_width: 100,
+  cell_height: 112,
+  columns: 4,
+  rows: 2,
   duration: 12,
   fps: 24,
   truncated: false,
@@ -56,8 +59,8 @@ const SPRITE_READY = {
 } as const;
 
 class SizedImage {
-  naturalWidth = 800;
-  naturalHeight = 56;
+  naturalWidth = 400;
+  naturalHeight = 224;
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
   private _src = "";
@@ -136,8 +139,14 @@ describe("useVideoPreviews", () => {
     expect(result.current.sprite).toMatchObject({
       status: "ready",
       url: SIGNED,
+      spriteWidth: 400,
+      spriteHeight: 224,
       count: 8,
+      columns: 4,
+      rows: 2,
       cellWidth: 100,
+      cellHeight: 112,
+      displayCount: 8,
       frameWidth: 125,
       duration: 12,
       durationSource: "sprite",

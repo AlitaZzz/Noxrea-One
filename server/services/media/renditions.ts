@@ -49,6 +49,9 @@ const spriteMetadataSchema = z
   .object({
     count: z.number().int().positive(),
     cell_width: z.number().int().positive(),
+    cell_height: z.number().int().positive(),
+    columns: z.number().int().positive(),
+    rows: z.number().int().positive(),
     duration: z.number().positive(),
     fps: z.number().positive().nullable(),
     truncated: z.boolean(),
@@ -504,6 +507,93 @@ export function spriteFrameCount(duration: number, params: SpriteParams): number
   return Math.min(params.maxFrames, Math.max(params.minFrames, raw));
 }
 
+export interface SpriteGeometry {
+  /** 单格宽（px，偶数）；按源显示宽高比与格高推导 */
+  readonly cellWidth: number;
+  /** 单格高（px，偶数） */
+  readonly cellHeight: number;
+  readonly columns: number;
+  readonly rows: number;
+}
+
+/** 单张雪碧图的解码面积预算：客户端按整图解码，须有界（Spec 2.3）。 */
+export const SPRITE_MAX_ATLAS_PIXELS = 2_000_000;
+/** WebP 单边尺寸上限，超出时 ffmpeg 无法产出可解码的整图。 */
+export const SPRITE_MAX_ATLAS_DIMENSION = 16_383;
+
+/** 取最近的偶数尺寸（下限 2）：正常推导用，16:9 × 128 高得到 228 宽。 */
+function evenRound(value: number): number {
+  return Math.max(2, Math.round(value / 2) * 2);
+}
+
+/** 取不大于目标的偶数尺寸（下限 2）：预算/上限收缩用，保证不越界。 */
+function evenFloor(value: number): number {
+  return Math.max(2, Math.floor(value / 2) * 2);
+}
+
+/**
+ * 统一雪碧图几何（timeline-sprite-filmstrip.md 规则 2.2 / 2.3）。
+ *
+ * 格高驱动：格宽 = 格高 × 源显示宽高比，取偶数；不放大源。格数、单图像素预算
+ * 与 WebP 单边上限共同约束实际格尺寸。网格按格数近似正方排布（64 格 = 8×8，
+ * 16:9 时单张 1824×1024，约 1.9 MP），末行空位不影响按 index 裁格。
+ *
+ * 纯函数：渲染命令、元数据与测试共用同一结果，客户端不得自行按常量推导。
+ */
+export function spriteGeometryOf(params: {
+  count: number;
+  cellHeight: number;
+  sourceWidth: number;
+  sourceHeight: number;
+}): SpriteGeometry {
+  const count = Math.max(1, Math.floor(params.count));
+  const hasSource = params.sourceWidth > 0 && params.sourceHeight > 0;
+  const aspect = hasSource ? params.sourceWidth / params.sourceHeight : 16 / 9;
+  let cellHeight = evenRound(params.cellHeight);
+  let cellWidth = evenRound(cellHeight * aspect);
+
+  // 不放大源：格宽、格高同时受源尺寸约束，保持宽高比
+  if (hasSource) {
+    const upscale = Math.min(1, params.sourceWidth / cellWidth, params.sourceHeight / cellHeight);
+    if (upscale < 1) {
+      cellHeight = evenFloor(cellHeight * upscale);
+      cellWidth = evenFloor(cellWidth * upscale);
+    }
+  }
+
+  // 整图解码预算：超出时等比缩小格尺寸，而不是丢格
+  const atlasPixels = count * cellWidth * cellHeight;
+  if (atlasPixels > SPRITE_MAX_ATLAS_PIXELS) {
+    const scale = Math.sqrt(SPRITE_MAX_ATLAS_PIXELS / atlasPixels);
+    cellHeight = evenFloor(cellHeight * scale);
+    cellWidth = evenFloor(cellWidth * scale);
+  }
+
+  let columns = Math.min(count, Math.max(1, Math.ceil(Math.sqrt(count))));
+  let rows = Math.ceil(count / columns);
+
+  // 单边上限：优先增加列压低高度，再减少列压低宽度
+  while (rows * cellHeight > SPRITE_MAX_ATLAS_DIMENSION && columns < count) {
+    columns += 1;
+    rows = Math.ceil(count / columns);
+  }
+  while (columns * cellWidth > SPRITE_MAX_ATLAS_DIMENSION && columns > 1) {
+    columns -= 1;
+    rows = Math.ceil(count / columns);
+  }
+  if (rows * cellHeight > SPRITE_MAX_ATLAS_DIMENSION || columns * cellWidth > SPRITE_MAX_ATLAS_DIMENSION) {
+    const scale = Math.min(
+      SPRITE_MAX_ATLAS_DIMENSION / (columns * cellWidth),
+      SPRITE_MAX_ATLAS_DIMENSION / (rows * cellHeight),
+      1,
+    );
+    cellWidth = evenFloor(cellWidth * scale);
+    cellHeight = evenFloor(cellHeight * scale);
+  }
+
+  return { cellWidth, cellHeight, columns, rows };
+}
+
 /**
  * 雪碧图元数据：完全由代理元数据、源声明时长与配方推导，不重新探测 WebP。
  * declared_duration 取 file_objects.duration；缺失时回退代理时长并视为未截断。
@@ -516,11 +606,20 @@ export function buildSpriteMetadata(params: {
 }): SpriteMetadata {
   const { proxy, spriteParams, declaredDuration, size } = params;
   const count = spriteFrameCount(proxy.duration, spriteParams);
+  const geometry = spriteGeometryOf({
+    count,
+    cellHeight: spriteParams.cellHeight,
+    sourceWidth: proxy.width,
+    sourceHeight: proxy.height,
+  });
   const declared = declaredDuration && declaredDuration > 0 ? declaredDuration : proxy.duration;
   const truncated = declared - proxy.duration > Math.max(1, declared * 0.01);
   return {
     count,
-    cell_width: spriteParams.cellWidth,
+    cell_width: geometry.cellWidth,
+    cell_height: geometry.cellHeight,
+    columns: geometry.columns,
+    rows: geometry.rows,
     duration: proxy.duration,
     fps: proxy.fps,
     truncated,

@@ -33,9 +33,13 @@ vi.mock("@/features/canvas/hooks/use-video-previews", () => ({
     sprite: {
       url: null,
       spriteWidth: 0,
+      spriteHeight: 0,
       cellWidth: 0,
       cellHeight: 0,
+      columns: 0,
+      rows: 0,
       count: 0,
+      displayCount: 0,
       frameWidth: 0,
       duration: 10,
       durationSource: "sprite",

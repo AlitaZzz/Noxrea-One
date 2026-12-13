@@ -39,6 +39,7 @@ import { clamp01 } from "@/lib/utils/number";
 import { ratioFromClientX } from "./clip-range";
 import { MediaRetryNotice } from "./MediaRetryNotice";
 import { demoteRetryNotice, proxyNoticeOf, ProxyNoticeTextOverlay } from "./ProxyNotice";
+import { spriteCellStyle, spriteDisplayCellIndex, type SpriteTrackGeometry } from "./sprite-track";
 import { resolveTrackDuration } from "./track-duration";
 import useEscapeToClose from "./use-escape-to-close";
 import { isPrimaryLeftPointerDown, startWindowPointerSession } from "./window-pointer-session";
@@ -65,9 +66,13 @@ function FrameStripPanel({ nodeId, videoRef, onClose }: FrameStripPanelProps) {
   const {
     url: spriteUrl,
     spriteWidth,
+    spriteHeight,
     cellWidth,
     cellHeight,
+    columns,
+    rows,
     count,
+    displayCount,
     frameWidth,
     duration: spriteDuration,
     durationSource,
@@ -210,29 +215,24 @@ function FrameStripPanel({ nodeId, videoRef, onClose }: FrameStripPanelProps) {
     [canScrub, setRatioByUser],
   );
 
-  // 单格按 contain 规则缩放并居中，与之前 img + object-contain 的效果一致：
-  // 横屏时上下留边、竖屏时左右留边，不会为了铺满格子而裁掉画面。
-  //
-  // 内层 div 的尺寸正好等于单格内容，用它把连续的雪碧图裁出当前格。不能直接把
-  // 背景画满整格再做居中偏移——雪碧图里格子首尾相连，竖屏时内容窄于格宽，居中
-  // 让出的那几像素正好露出下一格的画面。
-  //
-  // 缩放用 cover（max）而不是 contain（min）：contain 会在竖屏视频的每格左右
-  // 留黑边、横屏视频上下留黑边，相邻格子的黑边连成「竖线」观感；cover 铺满
-  // 格子后缩略条视觉连续，代价是每格只显示帧的中间部分（识别足够）。
-  const scale = cellWidth > 0 && cellHeight > 0
-    ? Math.max(frameWidth / cellWidth, FRAME_TRACK_HEIGHT / cellHeight)
-    : 0;
-  const cellStyle = (index: number) => ({
-    left: (frameWidth - cellWidth * scale) / 2,
-    top: (FRAME_TRACK_HEIGHT - cellHeight * scale) / 2,
-    width: cellWidth * scale,
-    height: cellHeight * scale,
-    backgroundImage: `url(${spriteUrl})`,
-    backgroundSize: `${spriteWidth * scale}px ${cellHeight * scale}px`,
-    backgroundPosition: `${-index * cellWidth * scale}px 0`,
-    backgroundRepeat: "no-repeat" as const,
-  });
+  // 显示槽按时间取最近格（规则 4.1）：固定 min(count, 20) 个槽位，不把全部格
+  // 平铺到轨道上。单格裁切由共享 spriteCellStyle 处理（多行网格、cover 居中），
+  // 与片段截取面板共用同一套几何。
+  const spriteTrack: SpriteTrackGeometry = {
+    spriteUrl: spriteUrl ?? "",
+    spriteWidth,
+    spriteHeight,
+    cellWidth,
+    cellHeight,
+    columns,
+    rows,
+    count,
+    displayCount,
+    frameWidth,
+    trackHeight: FRAME_TRACK_HEIGHT,
+  };
+  const cellStyle = (slot: number) =>
+    spriteCellStyle(spriteDisplayCellIndex(slot, displayCount, count), spriteTrack);
 
   // 节点播放时播放头跟随：复用节点控件栏的播放按钮，边听边看；
   // 暂停后播放头即停在当前帧，再用 ←/→ 微调
@@ -292,7 +292,7 @@ function FrameStripPanel({ nodeId, videoRef, onClose }: FrameStripPanelProps) {
           <div className="absolute inset-0 flex overflow-hidden">
             {ready ? (
               count > 0 && spriteUrl ? (
-                Array.from(Array(count).keys()).map((i) => (
+                Array.from(Array(displayCount).keys()).map((i) => (
                   // 帧格只做展示，不挂钩点击定位：定位统一交给轨道的指针事件。
                   // 若在这里定位，松手时浏览器补发的 click 会把播放头吸附回格中心，
                   // 表现为「松手后位置跳一下」（格数少时尤其像吸到整数秒）

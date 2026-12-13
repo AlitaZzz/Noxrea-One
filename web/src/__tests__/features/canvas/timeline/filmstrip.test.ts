@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   FILMSTRIP_MAX_TILES,
+  FILMSTRIP_SPRITE_MAX_UPSCALE,
   FILMSTRIP_TILE_HEIGHT,
   filmstripCacheKey,
   filmstripPlanGeometry,
+  filmstripSpriteCellGeometry,
+  filmstripSpriteCellIndex,
+  filmstripSpriteEligible,
+  type FilmstripSpriteFrame,
   normalizeFilmstripDpr,
   planFilmstrip,
   planPosterStrip,
@@ -568,5 +573,106 @@ describe("planPosterStrip（10.15.3.5）", () => {
     expect(first.tiles.map((tile) => tile.left)).toEqual(
       first.tiles.map((_, index) => index * first.displayTileWidth),
     );
+  });
+});
+
+describe("雪碧图胶片（规则 3.1–3.3）", () => {
+  const SPRITE: FilmstripSpriteFrame = {
+    count: 24,
+    cellWidth: 228,
+    cellHeight: 128,
+    columns: 5,
+    rows: 5,
+    duration: 12,
+  };
+
+  it("时间密度：槽位源时间跨度 ≥ 采样间隔时命中，放大到更深缩放后回退", () => {
+    // 10s 片段 1000px → 100px/s；槽位跨度 0.996s ≥ 0.5s 采样间隔
+    expect(
+      filmstripSpriteEligible({
+        displayTileWidth: 99.56,
+        tileHeight: FILMSTRIP_TILE_HEIGHT,
+        dpr: 1,
+        pixelsPerSecond: 100,
+        sprite: SPRITE,
+      }),
+    ).toBe(true);
+    // 放大 4 倍后槽位跨度 0.249s < 0.5s：不再命中，整段回退代理解码
+    expect(
+      filmstripSpriteEligible({
+        displayTileWidth: 99.56,
+        tileHeight: FILMSTRIP_TILE_HEIGHT,
+        dpr: 1,
+        pixelsPerSecond: 400,
+        sprite: SPRITE,
+      }),
+    ).toBe(false);
+  });
+
+  it("空间密度：按 DPR 与 cover 缩放的上采样系数超过 1.25 时回退", () => {
+    const base = {
+      displayTileWidth: 99.56,
+      tileHeight: FILMSTRIP_TILE_HEIGHT,
+      pixelsPerSecond: 100,
+      sprite: SPRITE,
+    };
+    // 高 DPR 2：块高 62 × 2 / 128 = 0.97、块宽 99.56 × 2 / 228 = 0.87，均未超限
+    expect(filmstripSpriteEligible({ ...base, dpr: 2 })).toBe(true);
+    // 小格雪碧图：62 × 2 / 56 = 2.21 > 1.25
+    expect(
+      filmstripSpriteEligible({
+        ...base,
+        dpr: 2,
+        sprite: { ...SPRITE, cellWidth: 100, cellHeight: 56 },
+      }),
+    ).toBe(false);
+    expect(FILMSTRIP_SPRITE_MAX_UPSCALE).toBe(1.25);
+  });
+
+  it("格时间按格中心最近匹配，边界钳制到首末格", () => {
+    // 格 i 中心 = (i + 0.5) × 12 / 24 = 0.25 + 0.5i 秒
+    expect(filmstripSpriteCellIndex(0, SPRITE)).toBe(0);
+    expect(filmstripSpriteCellIndex(0.8 * TICKS_PER_SECOND, SPRITE)).toBe(1);
+    expect(filmstripSpriteCellIndex(0.25 * TICKS_PER_SECOND, SPRITE)).toBe(0);
+    expect(filmstripSpriteCellIndex(11.9 * TICKS_PER_SECOND, SPRITE)).toBe(23);
+    expect(filmstripSpriteCellIndex(100 * TICKS_PER_SECOND, SPRITE)).toBe(23);
+    expect(filmstripSpriteCellIndex(-5, SPRITE)).toBe(0);
+  });
+
+  it("多行网格裁格：cover 缩放、按行列取背景偏移，居中让出边缘", () => {
+    const sprite: FilmstripSpriteFrame = {
+      count: 8,
+      cellWidth: 100,
+      cellHeight: 50,
+      columns: 4,
+      rows: 2,
+      duration: 4,
+    };
+    // 第 5 格（index 4）位于第 2 行第 1 列；块 120×62 → cover scale = 1.24
+    const cell = filmstripSpriteCellGeometry({
+      tick: 2.25 * TICKS_PER_SECOND,
+      tileWidth: 120,
+      tileHeight: FILMSTRIP_TILE_HEIGHT,
+      sprite,
+    });
+    const scale = Math.max(120 / 100, FILMSTRIP_TILE_HEIGHT / 50);
+    expect(cell.width).toBeCloseTo(100 * scale, 9);
+    expect(cell.height).toBeCloseTo(50 * scale, 9);
+    expect(cell.left).toBeCloseTo((120 - 100 * scale) / 2, 9);
+    expect(cell.top).toBeCloseTo((FILMSTRIP_TILE_HEIGHT - 50 * scale) / 2, 9);
+    expect(cell.backgroundWidth).toBeCloseTo(4 * 100 * scale, 9);
+    expect(cell.backgroundHeight).toBeCloseTo(2 * 50 * scale, 9);
+    expect(cell.backgroundX).toBeCloseTo(0, 9);
+    expect(cell.backgroundY).toBeCloseTo(-50 * scale, 9);
+
+    // 第 2 格（index 1）位于第 1 行第 2 列
+    const second = filmstripSpriteCellGeometry({
+      tick: 0.75 * TICKS_PER_SECOND,
+      tileWidth: 120,
+      tileHeight: FILMSTRIP_TILE_HEIGHT,
+      sprite,
+    });
+    expect(second.backgroundX).toBeCloseTo(-100 * scale, 9);
+    expect(second.backgroundY).toBeCloseTo(0, 9);
   });
 });

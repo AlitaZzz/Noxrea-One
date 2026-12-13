@@ -28,7 +28,11 @@ export const SPRITE_PROFILE_ID = "sprite.storyboard";
  * 让旧行按新摘要重建；不得因配方参数变化而递增（参数已在 digest 内）。
  */
 export const PROXY_RENDERER_VERSION = 1;
-export const SPRITE_RENDERER_VERSION = 1;
+/**
+ * 雪碧图渲染器：v2 起格高驱动几何、单图多行网格（v1 为固定格宽单行）。
+ * 版本变化让旧摘要行按新渲染器重建，旧产物由 superseded GC 回收。
+ */
+export const SPRITE_RENDERER_VERSION = 2;
 
 const videoCodecSchema = z.string().regex(/^[a-z0-9_]+$/i).max(32);
 const audioCodecSchema = z.string().regex(/^[a-z0-9_]+$/i).max(32);
@@ -76,7 +80,8 @@ export const spriteParamsSchema = z
     secondsPerFrame: z.number().positive().min(0.1).max(10),
     minFrames: z.number().int().min(1).max(100),
     maxFrames: z.number().int().min(1).max(100),
-    cellWidth: z.number().int().min(32).max(1024),
+    /** 单格物理高（px）；格宽按源显示宽高比推导，不再配置固定格宽。 */
+    cellHeight: z.number().int().min(32).max(512),
     format: z.literal("webp"),
     quality: z.number().int().min(1).max(100),
     /** v1 固定从代理采样，不再全量下载/解码源。 */
@@ -163,8 +168,8 @@ export const DEFAULT_PROXY_PARAMS: ProxyParams = {
 export const DEFAULT_SPRITE_PARAMS: SpriteParams = {
   secondsPerFrame: 0.5,
   minFrames: 8,
-  maxFrames: 20,
-  cellWidth: 160,
+  maxFrames: 64,
+  cellHeight: 128,
   format: "webp",
   quality: 78,
   source: "proxy",

@@ -341,8 +341,14 @@ export async function captureVideoFrame(
 export interface FrameSpriteOptions {
   /** 采样帧数，即雪碧图的格子数 */
   count: number;
-  /** 单格宽度（px）；高度按源宽高比推算 */
+  /** 单格宽度（px）；由配方格高与源显示宽高比推导（calling 方计算） */
   cellWidth: number;
+  /** 单格高度（px） */
+  cellHeight: number;
+  /** 网格列数 */
+  columns: number;
+  /** 网格行数；`columns × rows` 可大于 count，末行空位不参与裁格 */
+  rows: number;
   /** 源视频时长（s），用于推算等间隔采样的时间点 */
   duration: number;
   /** WebP 质量（1-100） */
@@ -365,18 +371,30 @@ export interface FrameSpriteOptions {
  * < duration + half 必有输入帧可选，数学上保证「末格黑」不出现；短视频也不再
  * 因 select 累积漂移丢失采样（5s/10 格旧方案漂移可达 0.36s，末帧推出视频时长）。
  *
- * scale 用 -8 而不是 -2：格高对齐到 8 的倍数，避免编码块跨越格边界造成相邻格
- * 渗色。WebP 宏块为 16×16，但自带环路去块滤波，8 对齐已足够。
+ * 网格为多行 `tile=columns×rows`（统一雪碧图默认 8×8），末行不足的格子由
+ * tile 过滤器补空；裁格只读取 index < count 的格，空位不影响输出。格宽、格高
+ * 都取偶数（4:2:0 与 WebP 宏块的共同下限），避免相邻格渗色。
  */
 export async function createFrameSprite(
   videoPath: string,
   outputPath: string,
-  { count, cellWidth, duration, quality, timeoutMs }: FrameSpriteOptions,
+  { count, cellWidth, cellHeight, columns, rows, duration, quality, timeoutMs }: FrameSpriteOptions,
   owner: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!(duration > 0) || !(count > 0)) {
-    throw new Error(`invalid frame sprite geometry: count=${count} duration=${duration}`);
+  if (
+    !(duration > 0) ||
+    !(count > 0) ||
+    !(cellWidth > 0) ||
+    !(cellHeight > 0) ||
+    !(columns > 0) ||
+    !(rows > 0) ||
+    columns * rows < count
+  ) {
+    throw new Error(
+      `invalid frame sprite geometry: count=${count} duration=${duration} ` +
+        `cell=${cellWidth}x${cellHeight} grid=${columns}x${rows}`,
+    );
   }
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
 
@@ -397,8 +415,8 @@ export async function createFrameSprite(
       // 不再用「select 相对间隔」方案——它有累积漂移：短视频漂移占比大，会把末帧
       // 推出视频时长（实测 5s/10 格末格 YAVG=0）
       `setpts=PTS+${half.toFixed(6)},fps=${fps.toFixed(6)},` +
-        `scale=${cellWidth}:-8,tile=${count}x1`,
-      // tile 按 count 铺满一页；时长探测偏小时会多出一帧并溢出到第二页，只取第一页
+        `scale=${cellWidth}:${cellHeight},tile=${columns}x${rows}`,
+      // tile 按网格铺满一页；时长探测偏小时会多出一帧并溢出到第二页，只取第一页
       "-frames:v", "1",
       // WebP 而不是 JPEG：同等观感下体积只有六成（实测 20 格雪碧图 72KB → 29KB），
       // 且自带环路去块滤波，跨格边界的块效应比 JPEG 轻

@@ -56,6 +56,7 @@ import {
   proxyMetadataOf,
   requeueProxyForMissingObject,
   spriteFrameCount,
+  spriteGeometryOf,
   touchRenditionHeartbeats,
   type ProxyMetadata,
 } from "@server/services/media/renditions";
@@ -641,6 +642,13 @@ async function renderSpriteToReady(
   }
 
   const count = spriteFrameCount(proxy.duration, recipe.params);
+  // 几何只在这里计算一次；渲染命令与元数据使用同一结果，避免两处各推导一遍
+  const geometry = spriteGeometryOf({
+    count,
+    cellHeight: recipe.params.cellHeight,
+    sourceWidth: proxy.width,
+    sourceHeight: proxy.height,
+  });
   const tmp = allocateTempPath(key);
   try {
     await createFrameSprite(
@@ -648,7 +656,10 @@ async function renderSpriteToReady(
       tmp,
       {
         count,
-        cellWidth: recipe.params.cellWidth,
+        cellWidth: geometry.cellWidth,
+        cellHeight: geometry.cellHeight,
+        columns: geometry.columns,
+        rows: geometry.rows,
         duration: proxy.duration,
         quality: recipe.params.quality,
         timeoutMs: secondsToMs(recipe.runtime.timeoutSeconds),

@@ -43,6 +43,9 @@ export function isVideoPreviewSprite(value: unknown): value is VideoPreviewSprit
       typeof item.url === "string" &&
       typeof item.count === "number" &&
       typeof item.cell_width === "number" &&
+      typeof item.cell_height === "number" &&
+      typeof item.columns === "number" &&
+      typeof item.rows === "number" &&
       typeof item.duration === "number" &&
       (item.fps === null || typeof item.fps === "number") &&
       typeof item.truncated === "boolean" &&

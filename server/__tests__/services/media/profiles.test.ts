@@ -76,8 +76,8 @@ describe("雪碧图配方摘要", () => {
   it("稳定；参数 / rendererVersion / 代理摘要变化均产生新摘要", () => {
     const base = spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigest);
     expect(spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigest)).toBe(base);
-    expect(spriteDigestOf({ ...DEFAULT_SPRITE_PARAMS, cellWidth: 161 }, proxyDigest)).not.toBe(base);
-    expect(spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigest, 2)).not.toBe(base);
+    expect(spriteDigestOf({ ...DEFAULT_SPRITE_PARAMS, cellHeight: 130 }, proxyDigest)).not.toBe(base);
+    expect(spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigest, 3)).not.toBe(base);
     expect(
       spriteDigestOf(DEFAULT_SPRITE_PARAMS, proxyDigestOf({ ...DEFAULT_PROXY_PARAMS, maxShortSide: 721 })),
     ).not.toBe(base);

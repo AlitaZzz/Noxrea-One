@@ -75,12 +75,15 @@ export interface VideoPreviewFailed {
 
 export type VideoPreviewProxy = VideoPreviewProxyReady | VideoPreviewPending | VideoPreviewFailed;
 
-/** 雪碧图就绪载荷：格数与格宽由服务端配方产出，前端不再用常量拼装 */
+/** 雪碧图就绪载荷：格几何由服务端配方产出，前端不再用常量拼装或从图宽反推 */
 export interface VideoPreviewSpriteReady {
   status: "ready";
   url: string;
   count: number;
   cell_width: number;
+  cell_height: number;
+  columns: number;
+  rows: number;
   duration: number;
   fps: number | null;
   truncated: boolean;

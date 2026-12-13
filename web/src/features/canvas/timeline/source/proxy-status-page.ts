@@ -20,8 +20,32 @@ const PREFETCH_WINDOW_TICKS = PREFETCH_WINDOW_SECONDS * TIMELINE_TICKS_PER_SECON
 /** 单次预热最多覆盖的源数，避免悬停一个卡片触发无界请求 */
 const PREFETCH_MAX_SOURCES = 6;
 
+/**
+ * 统一雪碧图就绪描述：几何全部来自服务端元数据；`url` 是逻辑托管 URL，
+ * 消费方经访问解析层换取最终地址。
+ */
+export interface SpriteMediaDescriptor {
+  readonly url: string;
+  readonly count: number;
+  readonly cellWidth: number;
+  readonly cellHeight: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly duration: number;
+}
+
+export type PageSpriteStatus = "unknown" | "ready" | "pending" | "failed";
+
 export type PageProxyOutcome =
-  | { readonly kind: "ready"; readonly proxy: ProxyMediaDescriptor }
+  | {
+      readonly kind: "ready";
+      readonly proxy: ProxyMediaDescriptor;
+      /** 雪碧图就绪描述；pending / failed 时为 null */
+      readonly sprite: SpriteMediaDescriptor | null;
+      readonly spriteStatus: PageSpriteStatus;
+      /** 雪碧图仍在生成时的建议轮询间隔（ms） */
+      readonly spriteRetryAfterMs: number;
+    }
   | { readonly kind: "failed" }
   | { readonly kind: "pending"; readonly retryAfterMs: number }
   | { readonly kind: "request-failed" };
@@ -34,40 +58,54 @@ interface StatusJob {
   settled: boolean;
 }
 
-const readyProxies = new Map<string, ProxyMediaDescriptor>();
+interface PageReadyMedia {
+  readonly proxy: ProxyMediaDescriptor;
+  readonly sprite: SpriteMediaDescriptor | null;
+}
+
+const readyMedia = new Map<string, PageReadyMedia>();
 const jobs = new Map<string, StatusJob>();
 
 onSessionChange(clearPageProxies);
 
 /** 页面会话内已就绪的代理描述；未查询过返回 null */
 export function pageReadyProxy(key: string): ProxyMediaDescriptor | null {
-  return readyProxies.get(key) ?? null;
+  return readyMedia.get(key)?.proxy ?? null;
 }
 
-/** 记录一条已就绪代理；只有 ready 结果进入页面级缓存 */
-export function rememberPageProxy(key: string, proxy: ProxyMediaDescriptor): void {
-  readyProxies.set(key, proxy);
+/** 页面会话内已就绪的雪碧图描述；未查询/未就绪返回 null */
+export function pageReadySprite(key: string): SpriteMediaDescriptor | null {
+  return readyMedia.get(key)?.sprite ?? null;
+}
+
+/** 记录一次 ready 结果；雪碧图 pending/failed 时以 null 覆盖旧描述 */
+export function rememberPageProxy(
+  key: string,
+  proxy: ProxyMediaDescriptor,
+  sprite: SpriteMediaDescriptor | null = null,
+): void {
+  readyMedia.set(key, { proxy, sprite });
 }
 
 /** 删除单个源的页面级就绪缓存（失效/解码失败时调用） */
 export function forgetPageProxy(key: string): void {
-  readyProxies.delete(key);
+  readyMedia.delete(key);
 }
 
 /** 按代理 URL 删除页面级就绪缓存，返回被删除的描述供调用方释放 Blob */
 export function forgetPageProxiesByUrl(url: string): ProxyMediaDescriptor[] {
   const removed: ProxyMediaDescriptor[] = [];
-  for (const [key, proxy] of [...readyProxies]) {
-    if (proxy.url !== url) continue;
-    readyProxies.delete(key);
-    removed.push(proxy);
+  for (const [key, media] of [...readyMedia]) {
+    if (media.proxy.url !== url) continue;
+    readyMedia.delete(key);
+    removed.push(media.proxy);
   }
   return removed;
 }
 
 /** 会话切换：清空缓存并中止页面级在途查询 */
 export function clearPageProxies(): void {
-  readyProxies.clear();
+  readyMedia.clear();
   for (const job of [...jobs.values()]) {
     job.controller.abort();
     jobs.delete(job.key);
@@ -86,6 +124,44 @@ async function readOutcome(response: Response): Promise<PageProxyOutcome> {
   if (!isVideoPreviewsPayload(payload)) return { kind: "request-failed" };
   const proxy = payload.proxy;
   if (proxy.status === "ready") {
+    const sprite = payload.sprite;
+    if (sprite.status === "ready") {
+      // 几何必须完整且自洽；异常元数据按雪碧图失败处理，不影响代理可用性
+      const valid =
+        sprite.count >= 1 &&
+        sprite.columns >= 1 &&
+        sprite.rows >= 1 &&
+        sprite.columns * sprite.rows >= sprite.count &&
+        sprite.cell_width > 0 &&
+        sprite.cell_height > 0 &&
+        sprite.duration > 0;
+      if (valid) {
+        return {
+          kind: "ready",
+          proxy: {
+            url: proxy.url,
+            duration: proxy.duration,
+            width: proxy.width,
+            height: proxy.height,
+            fps: proxy.fps,
+          },
+          sprite: {
+            url: sprite.url,
+            count: sprite.count,
+            cellWidth: sprite.cell_width,
+            cellHeight: sprite.cell_height,
+            columns: sprite.columns,
+            rows: sprite.rows,
+            duration: sprite.duration,
+          },
+          spriteStatus: "ready",
+          spriteRetryAfterMs: 0,
+        };
+      }
+    }
+    const spriteStatus = sprite.status === "failed" ? "failed" : "pending";
+    const spriteRetryAfterMs =
+      sprite.status === "pending" || sprite.status === "running" ? sprite.retry_after_ms : 0;
     return {
       kind: "ready",
       proxy: {
@@ -95,6 +171,9 @@ async function readOutcome(response: Response): Promise<PageProxyOutcome> {
         height: proxy.height,
         fps: proxy.fps,
       },
+      sprite: null,
+      spriteStatus,
+      spriteRetryAfterMs,
     };
   }
   if (proxy.status === "failed") return { kind: "failed" };
@@ -121,7 +200,7 @@ function createJob(key: string, retry: boolean): StatusJob {
   })().then((outcome) => {
     job.settled = true;
     if (jobs.get(key) === job) jobs.delete(key);
-    if (outcome.kind === "ready") rememberPageProxy(key, outcome.proxy);
+    if (outcome.kind === "ready") rememberPageProxy(key, outcome.proxy, outcome.sprite);
     return outcome;
   });
   return job;
@@ -174,8 +253,17 @@ export function requestPageProxyStatus(
   key: string,
   signal?: AbortSignal,
 ): Promise<PageProxyOutcome> {
-  const ready = readyProxies.get(key);
-  if (ready) return Promise.resolve({ kind: "ready", proxy: ready });
+  const ready = readyMedia.get(key);
+  // 雪碧图尚未结算时不得短路：调用方需要继续轮询雪碧图状态（代理已可复用）
+  if (ready?.sprite) {
+    return Promise.resolve({
+      kind: "ready",
+      proxy: ready.proxy,
+      sprite: ready.sprite,
+      spriteStatus: "ready",
+      spriteRetryAfterMs: 0,
+    });
+  }
   let job = jobs.get(key);
   if (!job) {
     job = createJob(key, false);
@@ -192,7 +280,7 @@ export function retryPageProxyStatus(
   key: string,
   signal?: AbortSignal,
 ): Promise<PageProxyOutcome> {
-  readyProxies.delete(key);
+  readyMedia.delete(key);
   const existing = jobs.get(key);
   if (existing) {
     existing.controller.abort();
@@ -207,7 +295,7 @@ export function retryPageProxyStatus(
 export function prefetchProxyStatuses(keys: Iterable<string>): void {
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   for (const key of new Set(keys)) {
-    if (!key || readyProxies.has(key) || jobs.has(key)) continue;
+    if (!key || readyMedia.has(key) || jobs.has(key)) continue;
     // 主动订阅让在途请求保持到结算；预取不关心结果
     void requestPageProxyStatus(key);
   }

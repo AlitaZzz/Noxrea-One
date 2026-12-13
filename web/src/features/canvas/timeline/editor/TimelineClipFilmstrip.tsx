@@ -33,17 +33,25 @@
  */
 "use client";
 
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { FilmstripPlan, PosterStripPlan } from "./filmstrip";
+import type { PageSpriteStatus } from "../source/proxy-status-page";
+import type { FilmstripPlan, FilmstripSpriteFrame, PosterStripPlan } from "./filmstrip";
 import {
   FILMSTRIP_ROOT_MARGIN,
   FILMSTRIP_ZOOM_DEBOUNCE_MS,
   filmstripPlanGeometry,
+  filmstripSpriteCellGeometry,
+  filmstripSpriteEligible,
   normalizeFilmstripDpr,
   planPosterStrip,
 } from "./filmstrip";
-import { useFilmstripDecodeSource, useFilmstripProxySources } from "./filmstrip-proxy-source";
+import {
+  type FilmstripSprite,
+  useFilmstripDecodeSource,
+  useFilmstripProxySources,
+  useFilmstripSprite,
+} from "./filmstrip-proxy-source";
 import { useFilmstripRuntime } from "./filmstrip-runtime";
 
 export interface TimelineClipFilmstripProps {
@@ -97,6 +105,11 @@ interface FilmstripTilesProps {
   posterUrl: string | null;
   posterReloadToken: number;
   posterSize: { width: number; height: number } | null;
+  /** 统一雪碧图（描述 + 已加载图像）；基础层内容来源 */
+  sprite: FilmstripSprite | null;
+  spriteStatus: PageSpriteStatus;
+  /** 内容来源统计（雪碧图 / 解码回退及原因） */
+  onSourceMode: (mode: "sprite" | "decode", fallback?: "pending" | "failed" | "loading" | "density") => void;
 }
 
 interface FilmstripTilesState {
@@ -210,6 +223,9 @@ function FilmstripTiles({
   posterUrl,
   posterReloadToken,
   posterSize,
+  sprite,
+  spriteStatus,
+  onSourceMode,
 }: FilmstripTilesProps) {
   const runtime = useFilmstripRuntime();
   const previewOnly = cacheOnly && !initialSnapshot;
@@ -297,10 +313,34 @@ function FilmstripTiles({
   const displayGeneration =
     displayPlan == null ? null : planGeneration(base, displayPlan, dpr);
 
+  // 雪碧图基础层判据（规则 3.2 / 3.3）：命中时覆盖整段胶片，代理解码订阅关闭；
+  // 未命中（未就绪、读取失败、时间/空间密度不足）回退既有解码路径。
+  const spriteFrame: FilmstripSpriteFrame | null = sprite
+    ? {
+        count: sprite.descriptor.count,
+        cellWidth: sprite.descriptor.cellWidth,
+        cellHeight: sprite.descriptor.cellHeight,
+        columns: sprite.descriptor.columns,
+        rows: sprite.descriptor.rows,
+        duration: sprite.descriptor.duration,
+      }
+    : null;
+  // 命中只在真实解码计划（含采样 tick）上判定；临时海报计划没有时间映射，不使用雪碧图。
+  const clipDuration = clipOut - clipIn;
+  const spriteEligible =
+    livePlan != null &&
+    spriteFrame != null &&
+    filmstripSpriteEligible({
+      displayTileWidth: livePlan.displayTileWidth,
+      tileHeight: livePlan.tileHeight,
+      dpr,
+      pixelsPerSecond: clipDuration > 0 ? clipWidth / clipDuration : 0,
+      sprite: spriteFrame,
+    });
+
   useEffect(() => {
-    // 只读预览直接消费缓存，不建立正式订阅；否则拖动中会多出一条按预览几何
-    // 取块的解码订阅，与 10.15.3.2.4 的“只读复用”语义相悖。
-    if (previewOnly || !runtime || !visible || !subscriptionEnabled) return;
+    // 雪碧图命中时关闭代理解码订阅：概览/中低缩放不再读取代理字节。
+    if (previewOnly || !runtime || !visible || !subscriptionEnabled || spriteEligible) return;
     return runtime.subscribe({
       src,
       clipIn,
@@ -349,6 +389,7 @@ function FilmstripTiles({
     runtime,
     visible,
     subscriptionEnabled,
+    spriteEligible,
     onSourceFailed,
     src,
     clipIn,
@@ -360,6 +401,25 @@ function FilmstripTiles({
     requestWindowEnd,
   ]);
 
+  // 内容来源统计（规则 9.1/9.3）：可见片段每次模式/原因变化记一次。
+  const hasDisplayPlan = displayPlan != null;
+  const spriteFallbackReason: "pending" | "failed" | "loading" | "density" =
+    sprite != null
+      ? "density"
+      : spriteStatus === "pending"
+        ? "pending"
+        : spriteStatus === "failed"
+          ? "failed"
+          : "loading";
+  useEffect(() => {
+    if (!showTiles || !hasDisplayPlan) return;
+    if (spriteEligible) {
+      onSourceMode("sprite");
+      return;
+    }
+    onSourceMode("decode", spriteFallbackReason);
+  }, [showTiles, hasDisplayPlan, spriteEligible, spriteFallbackReason, onSourceMode]);
+
   // 缓存快照持有引用：只读预览与合并快照没有正式订阅，若直接消费
   // `cachedTiles` 的裸 URL，LRU 可在 `<img>` 加载前关闭条目并 revoke。
   // 快照随渲染刷新（发现其他片段新缓存的块），替换/卸载时交还上一份引用。
@@ -367,7 +427,8 @@ function FilmstripTiles({
   const borrowedRef = useRef<BorrowedCachedTiles>(EMPTY_BORROWED);
   useLayoutEffect(() => {
     if (!runtime) return;
-    const next = showTiles && requestPlan != null
+    // 雪碧图命中时整段不再消费解码块，交还缓存引用让 LRU 可以淘汰。
+    const next = showTiles && requestPlan != null && !spriteEligible
       ? runtime.borrowCachedTiles(requestPlan, src)
       : EMPTY_BORROWED;
     if (sameUrls(next.urls, borrowedRef.current.urls)) {
@@ -377,7 +438,7 @@ function FilmstripTiles({
     runtime.releaseCachedTiles(borrowedRef.current.keys);
     borrowedRef.current = next;
     setBorrowed(next);
-  }, [runtime, requestPlan, showTiles, src]);
+  }, [runtime, requestPlan, showTiles, src, spriteEligible]);
   useEffect(() => () => {
     runtime?.releaseCachedTiles(borrowedRef.current.keys);
     borrowedRef.current = EMPTY_BORROWED;
@@ -404,10 +465,45 @@ function FilmstripTiles({
   }
   const displayedIndices = new Set<number>();
   for (const tile of displayPlan.tiles) displayedIndices.add(tile.index);
+  // 雪碧图槽位采样 tick（仅解码计划有）；命中时按最近格渲染基础层。
+  const tickByIndex = livePlan
+    ? new Map(livePlan.tiles.map((tile) => [tile.index, tile.tick] as const))
+    : null;
+  const spriteUrl = spriteEligible ? sprite?.url ?? null : null;
 
   return (
     <>
       {displayPlan.tiles.map((tile) => {
+        const spriteTick = spriteUrl != null ? tickByIndex?.get(tile.index) : undefined;
+        if (spriteUrl != null && spriteFrame != null && spriteTick != null) {
+          const cell = filmstripSpriteCellGeometry({
+            tick: spriteTick,
+            tileWidth: tile.width,
+            tileHeight: displayPlan.tileHeight,
+            sprite: spriteFrame,
+          });
+          return (
+            <div
+              key={`sprite|${tile.index}`}
+              className="absolute top-0 h-full overflow-hidden"
+              style={{ left: tile.left, width: tile.width }}
+            >
+              <div
+                className="absolute"
+                style={{
+                  left: cell.left,
+                  top: cell.top,
+                  width: cell.width,
+                  height: cell.height,
+                  backgroundImage: `url("${spriteUrl}")`,
+                  backgroundRepeat: "no-repeat",
+                  backgroundSize: `${cell.backgroundWidth}px ${cell.backgroundHeight}px`,
+                  backgroundPosition: `${cell.backgroundX}px ${cell.backgroundY}px`,
+                }}
+              />
+            </div>
+          );
+        }
         const tileUrl = showTiles ? displayUrls.get(tile.index) : undefined;
         const nearest =
           tileUrl == null && showTiles
@@ -619,6 +715,21 @@ export function TimelineClipFilmstrip({
   const visible = !suspended
     && (cacheOnly || (visibility === "visible" && (runtime == null || visibleWindow != null)));
 
+  // 雪碧图只对相交片段加载（规则 5.1/5.2）：只读预览与浮层快照只复用已加载图像，
+  // 不发起新读取；页面隐藏由图像缓存层暂停并丢弃迟到结果（规则 5.4）。
+  const spriteSelection = useFilmstripSprite(
+    src,
+    !cacheOnly && !initialSnapshotActive && !suspended && visibility === "visible",
+  );
+  const noteSourceMode = useCallback(
+    (mode: "sprite" | "decode", fallback?: "pending" | "failed" | "loading" | "density") => {
+      if (!proxySources) return;
+      proxySources.noteFilmstripSource(mode);
+      if (mode === "decode" && fallback) proxySources.noteSpriteFallback(fallback);
+    },
+    [proxySources],
+  );
+
   // 代理状态查询只由可见普通片段驱动；只读缓存（换位浮层、裁剪预览）不发起请求。
   // 声明顺序在订阅持有之前：初次状态查询先于“源被占用”开始，等待窗口才能看到它。
   const proxyRequestActive =
@@ -657,6 +768,9 @@ export function TimelineClipFilmstrip({
         posterUrl={posterUrl}
         posterReloadToken={posterReloadToken}
         posterSize={posterSize}
+        sprite={spriteSelection.sprite}
+        spriteStatus={spriteSelection.status}
+        onSourceMode={noteSourceMode}
       />
     </div>
   );
