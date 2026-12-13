@@ -42,11 +42,9 @@ function proxyReady(url: string) {
 
 function createStore(): TimelineProxySources {
   const media = {
-    canUse: vi.fn(() => true),
     prepare: vi.fn(),
     drop: vi.fn(),
     cancelLoads: vi.fn(),
-    subscribeFailures: vi.fn(() => () => undefined),
     dispose: vi.fn(),
   };
   return new TimelineProxySources({ media: media as unknown as ProxyMediaCache });

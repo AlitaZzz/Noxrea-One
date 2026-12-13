@@ -32,6 +32,10 @@ import {
   writeTimelineDrag,
 } from "@/features/canvas/timeline/editor/timeline-drag";
 import {
+  TimelineProxySourceProvider,
+  TimelineProxySources,
+} from "@/features/canvas/timeline/editor/timeline-proxy-sources";
+import {
   TimelineTracks,
   type TimelineTracksProps,
   type TimelineViewportController,
@@ -585,6 +589,7 @@ function renderTracks(
   data: TimelineNodeData,
   overrides: Partial<TimelineTracksProps> = {},
   runtime?: FakeFilmstripRuntime,
+  proxySources?: TimelineProxySources,
 ) {
   let latestData = data;
   const props: TimelineTracksProps = {
@@ -657,7 +662,13 @@ function renderTracks(
   const tree = (nextProps: TimelineTracksProps) => {
     const content = (
       <TooltipProvider>
-        <TimelineTracks {...nextProps} />
+        {proxySources ? (
+          <TimelineProxySourceProvider value={proxySources}>
+            <TimelineTracks {...nextProps} />
+          </TimelineProxySourceProvider>
+        ) : (
+          <TimelineTracks {...nextProps} />
+        )}
       </TooltipProvider>
     );
     return runtime ? (
@@ -704,6 +715,60 @@ describe("时间线模型修订：轨道 UI", () => {
 
     expect(screen.queryByRole("button", { name: /移到新轨/ })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /移到新轨/ })).toBeNull();
+  });
+
+  it("处理中片段右键不弹出空代理菜单", () => {
+    const { data, sourceId, trackId } = withSource(2);
+    const added = addClipOk(data, sourceId, trackId, 0);
+    const store = new TimelineProxySources();
+    // 处理中只显示角标，没有可执行的代理操作：不能打开只有空内容的菜单。
+    vi.spyOn(store, "proxyBadgeOf").mockReturnValue("processing");
+    const view = renderTracks(added.data, {}, undefined, store);
+
+    fireEvent.contextMenu(clipElement(view.container, added.clipId), {
+      clientX: 20,
+      clientY: 20,
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    view.unmount();
+    store.dispose();
+  });
+
+  it("代理失败片段右键显示重试与降级入口", () => {
+    const { data, sourceId, trackId } = withSource(2);
+    const added = addClipOk(data, sourceId, trackId, 0);
+    const store = new TimelineProxySources();
+    vi.spyOn(store, "proxyBadgeOf").mockReturnValue("failed");
+    const view = renderTracks(added.data, {}, undefined, store);
+
+    fireEvent.contextMenu(clipElement(view.container, added.clipId), {
+      clientX: 20,
+      clientY: 20,
+    });
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain("重试视频代理");
+    expect(menu?.textContent).toContain("改用原源（增加带宽）");
+    view.unmount();
+    store.dispose();
+  });
+
+  it("手动降级片段右键显示切回代理入口", () => {
+    const { data, sourceId, trackId } = withSource(2);
+    const added = addClipOk(data, sourceId, trackId, 0);
+    const store = new TimelineProxySources();
+    vi.spyOn(store, "proxyBadgeOf").mockReturnValue("manual-original");
+    const view = renderTracks(added.data, {}, undefined, store);
+
+    fireEvent.contextMenu(clipElement(view.container, added.clipId), {
+      clientX: 20,
+      clientY: 20,
+    });
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain("切回视频代理");
+    view.unmount();
+    store.dispose();
   });
 
   it("主轨固定显示在覆盖轨下方、音频轨上方，轨道头不显示主轨文字", () => {

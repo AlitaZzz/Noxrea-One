@@ -25,22 +25,18 @@ const fetchMock = vi.mocked(fetchVideoPreviews);
 const resolveMock = vi.mocked(resolveMediaUrlWithRetry);
 
 interface MediaStub {
-  canUse: ReturnType<typeof vi.fn>;
   prepare: ReturnType<typeof vi.fn>;
   drop: ReturnType<typeof vi.fn>;
   cancelLoads: ReturnType<typeof vi.fn>;
-  subscribeFailures: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
 }
 
 /** 测试只关心状态层：共享 Blob 缓存用桩替换，避免真实取址/下载。 */
 function mediaStub(): MediaStub {
   return {
-    canUse: vi.fn(() => true),
     prepare: vi.fn(),
     drop: vi.fn(),
     cancelLoads: vi.fn(),
-    subscribeFailures: vi.fn(() => () => undefined),
     dispose: vi.fn(),
   };
 }
@@ -257,9 +253,11 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     const releaseRequest = store.retainRequest(key);
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    releaseRequest();
-    // 只读消费者不登记请求用户，但会收到状态变化。
+    // 只读消费者不登记请求用户，但会收到状态变化（请求级失败结算为占位）。
     expect(seen.at(-1)).toEqual({ source: null, settled: true });
+    releaseRequest();
+    // 请求用户全部离开后未结算状态重置为 unknown，只读消费者与状态层保持一致。
+    expect(seen.at(-1)).toEqual({ source: null, settled: false });
     releaseObserve();
     store.dispose();
   });
@@ -274,6 +272,135 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     first();
     second();
+    store.dispose();
+  });
+
+  it("最后一个请求用户离开后未结算的 pending 状态重置为 unknown 并停止轮询", async () => {
+    const key = sourceKey();
+    fetchMock.mockResolvedValue(response(proxyPending()));
+    const store = createStore();
+    const changes = vi.fn();
+    const unsubscribe = store.subscribeChanges(changes);
+    const release = store.retainRequest(key);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.proxyStatusOf(key).status).toBe("pending");
+
+    changes.mockClear();
+    release();
+    // 素材卡读最后一次状态：无人持有后过期 pending 不得继续呈现，且必须通知重绘。
+    expect(store.proxyStatusOf(key).status).toBe("unknown");
+    expect(changes).toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 再次进入立即补查一次。
+    const releaseAgain = store.retainRequest(key);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    releaseAgain();
+    unsubscribe();
+    store.dispose();
+  });
+
+  it("最后一个请求用户离开后请求级失败重置为 unknown 并通知", async () => {
+    const key = sourceKey();
+    fetchMock.mockRejectedValueOnce(new Error("network"));
+    const store = createStore();
+    const changes = vi.fn();
+    const unsubscribe = store.subscribeChanges(changes);
+    const release = store.retainRequest(key);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.proxyStatusOf(key).status).toBe("request-failed");
+
+    changes.mockClear();
+    release();
+    expect(store.proxyStatusOf(key).status).toBe("unknown");
+    expect(changes).toHaveBeenCalled();
+    unsubscribe();
+    store.dispose();
+  });
+
+  it("状态请求结算前释放时，迟到结果不得回写状态或再次预热", async () => {
+    const key = sourceKey();
+    const proxy = `/api/files/${sourceKey()}`;
+    const media = mediaStub();
+    const store = createStore(media);
+    // 先建立 entry（此时无页面缓存，不发起查询）。
+    const releaseObserve = store.observe(key, () => undefined);
+
+    // 另一个实例完成查询，只写页面级 ready 缓存。
+    fetchMock.mockResolvedValueOnce(response(proxyReady(proxy)));
+    const other = createStore();
+    const releaseOther = other.retainRequest(key);
+    await vi.advanceTimersByTimeAsync(0);
+    releaseOther();
+    other.dispose();
+
+    const versionBefore = store.getChangeVersion();
+    const release = store.retainRequest(key);
+    // 页面缓存命中使查询立即结算；同一 tick 内释放，结算结果必须作废。
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(store.getChangeVersion()).toBe(versionBefore);
+    // 只有进入请求用户时的预热；迟到的 ready 不得再次触发缓存读取。
+    expect(media.prepare).toHaveBeenCalledTimes(1);
+
+    releaseObserve();
+    store.dispose();
+  });
+
+  it("角标只映射确认处理中：无人持有后的 pending 不再显示", async () => {
+    const key = sourceKey();
+    fetchMock.mockResolvedValue(response(proxyPending()));
+    const store = createStore();
+    // 未查询不显示角标，避免把源码加入时间线的初始状态误标为处理中。
+    expect(store.proxyBadgeOf(key)).toBeNull();
+
+    const release = store.retainRequest(key);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.proxyBadgeOf(key)).toBe("processing");
+
+    // 片段滚出可视区后状态作废：角标必须随之消失，而不是停留在最后状态。
+    release();
+    expect(store.proxyBadgeOf(key)).toBeNull();
+
+    // 就绪与手动降级各有自己的角标口径。
+    const readyKey = sourceKey();
+    const proxy = `/api/files/${sourceKey()}`;
+    fetchMock.mockResolvedValueOnce(response(proxyReady(proxy)));
+    const releaseReady = store.retainRequest(readyKey);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.proxyBadgeOf(readyKey)).toBeNull();
+    store.degradeToOriginal(readyKey);
+    expect(store.proxyBadgeOf(readyKey)).toBe("manual-original");
+    store.restoreProxy(readyKey);
+    expect(store.proxyBadgeOf(readyKey)).toBeNull();
+    releaseReady();
+
+    store.dispose();
+  });
+
+  it("角标在服务端失败与请求级失败时提示，请求级失败在无人持有后作废", async () => {
+    const failedKey = sourceKey();
+    fetchMock.mockResolvedValueOnce(response(proxyFailed()));
+    const store = createStore();
+    const releaseFailed = store.retainRequest(failedKey);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.proxyBadgeOf(failedKey)).toBe("failed");
+    releaseFailed();
+    // 服务端失败是终态：离开视野后仍保留失败提示，供素材卡手动重试/降级。
+    expect(store.proxyBadgeOf(failedKey)).toBe("failed");
+
+    const requestFailedKey = sourceKey();
+    fetchMock.mockRejectedValueOnce(new Error("network"));
+    const releaseRequestFailed = store.retainRequest(requestFailedKey);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.proxyBadgeOf(requestFailedKey)).toBe("failed");
+    releaseRequestFailed();
+    expect(store.proxyBadgeOf(requestFailedKey)).toBeNull();
+
     store.dispose();
   });
 
@@ -372,7 +499,6 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     store.degradeToOriginal(key);
-    expect(store.isManualOriginal(key)).toBe(true);
     expect(store.selectionOf(key)).toEqual({ source: key, settled: true });
     expect(store.editSourceOf(key)).toEqual({ kind: "original" });
     // 规则 7.4：手动降级切换释放该源的代理 Blob/句柄。
@@ -380,7 +506,6 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     media.prepare.mockClear();
 
     store.restoreProxy(key);
-    expect(store.isManualOriginal(key)).toBe(false);
     expect(store.selectionOf(key)).toEqual({ source: proxy, settled: true });
     expect(store.editSourceOf(key)).toEqual({
       kind: "proxy",
@@ -528,47 +653,20 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     store.dispose();
   });
 
-  it("短代理整包读取失败时状态层同步失败，素材卡与片段同源；重试后恢复", async () => {
+  it("短代理整包预取失败回退 Range，不把源标记失败；真实读取失败仍由消费方上报", async () => {
     const key = sourceKey();
     const proxy = `/api/files/${sourceKey()}`;
     fetchMock.mockResolvedValueOnce(response(proxyReady(proxy)));
-    let releaseFailure: ((response: Response) => void) | null = null;
-    const fetcher = vi.fn()
-      .mockImplementationOnce(() => new Promise<Response>((resolve) => {
-        releaseFailure = resolve;
-      }))
-      .mockResolvedValueOnce(new Response(new Uint8Array(8), {
-        status: 200,
-        headers: { "content-type": "video/mp4", "content-length": "8" },
-      }));
+    const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
     const store = new TimelineProxySources({
       media: new ProxyMediaCache({ fetcher }),
-    });
-    let version = 0;
-    store.subscribeChanges(() => {
-      version += 1;
     });
     const release = store.retainRequest(key);
     await flushAsync();
     expect(store.proxyStatusOf(key).status).toBe("ready");
     expect(fetcher).toHaveBeenCalledTimes(1);
-    const versionBeforeFailure = version;
 
-    // 服务端状态为 ready，但共享缓存整包读取失败：状态层必须同步失败并通知，
-    // 否则素材卡仍显示就绪，片段却已不可用。
-    releaseFailure!(new Response(null, { status: 503 }));
-    await flushAsync();
-    expect(version).toBeGreaterThan(versionBeforeFailure);
-    expect(store.proxyStatusOf(key)).toEqual({ status: "failed", proxy: null });
-    expect(store.editSourceOf(key)).toEqual({ kind: "unavailable", status: "failed" });
-    expect(store.selectionOf(key)).toEqual({ source: null, settled: true });
-
-    // 显式重试：删除失败缓存，状态查询与整包读取都重新开始。
-    fetchMock.mockResolvedValueOnce(response(proxyReady(proxy)));
-    store.retry(key);
-    await flushAsync();
-
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    // 失败的只是整包预取优化：状态、编辑源与选择保持就绪，实际读取走 Range。
     expect(store.proxyStatusOf(key)).toEqual({
       status: "ready",
       proxy: PROXY_DESCRIPTOR(proxy),
@@ -577,11 +675,28 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
       kind: "proxy",
       proxy: PROXY_DESCRIPTOR(proxy),
     });
+    expect(store.selectionOf(key)).toEqual({ source: proxy, settled: true });
+    const resolved = await store.media.sourceFor(
+      { id: key, src: key },
+      PROXY_DESCRIPTOR(proxy),
+    );
+    expect(resolved?.type).toBe("url");
+
+    // 只有实际读取/解码失败才上报源失败；手动重试从状态层重新开始。
+    store.reportSourceFailure(proxy);
+    expect(store.proxyStatusOf(key)).toEqual({ status: "failed", proxy: null });
+    fetchMock.mockResolvedValueOnce(response(proxyReady(proxy)));
+    store.retry(key);
+    await flushAsync();
+    expect(store.proxyStatusOf(key)).toEqual({
+      status: "ready",
+      proxy: PROXY_DESCRIPTOR(proxy),
+    });
     release();
     store.dispose();
   });
 
-  it("共享缓存判定代理不可用时，状态快照与编辑源一致按失败返回", async () => {
+  it("运行时上报源失败后，状态快照与编辑源一致按失败返回", async () => {
     const key = sourceKey();
     const proxy = `/api/files/${sourceKey()}`;
     fetchMock.mockResolvedValueOnce(response(proxyReady(proxy)));
@@ -591,7 +706,7 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(store.proxyStatusOf(key).status).toBe("ready");
 
-    media.canUse.mockReturnValue(false);
+    store.reportSourceFailure(proxy);
     expect(store.proxyStatusOf(key)).toEqual({ status: "failed", proxy: null });
     expect(store.editSourceOf(key)).toEqual({ kind: "unavailable", status: "failed" });
     release();

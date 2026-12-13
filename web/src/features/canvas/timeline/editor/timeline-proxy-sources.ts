@@ -6,7 +6,8 @@
  * - 代理未就绪/失败时不回退原源，消费方显示占位；
  * - 加入时间线的新视频源由编辑器触发一次状态查询；页面级单飞与 ready
  *   缓存见 `proxy-status-page.ts`；
- * - 短代理 Blob 缓存由本层持有的 `ProxyMediaCache` 提供，所有消费方共享。
+ * - 短代理 Blob 缓存由本层持有的 `ProxyMediaCache` 提供，所有消费方共享；
+ * - 源失败只由实际读取/解码的消费方上报；整包预取失败只回退 Range，不改状态。
  */
 "use client";
 
@@ -28,7 +29,6 @@ import {
   type ProxyMediaDescriptor,
   type ProxyMediaStatus,
   type ProxyMediaStatusProvider,
-  type ProxyMediaStatusSnapshot,
 } from "../source/proxy-media-cache";
 import {
   forgetPageProxiesByUrl,
@@ -50,6 +50,9 @@ export interface ProxySourceSelection {
   /** 状态已结算（就绪、失败或已手动降级）；false 表示仍在查询/生成 */
   readonly settled: boolean;
 }
+
+/** 素材卡/片段上的代理角标；就绪与未查询不显示。 */
+export type ProxySourceBadge = "processing" | "failed" | "manual-original";
 
 interface EntryListener {
   readonly onChange: (selection: ProxySourceSelection) => void;
@@ -105,7 +108,6 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
   private readonly stats = new MediaStats();
   /** 编辑器挂载级共享短代理 Blob 缓存；预览、波形、胶片条共用同一实例。 */
   readonly media: ProxyMediaCache;
-  private readonly unsubscribeMediaFailures: () => void;
   private readonly changeListeners = new Set<() => void>();
   private changeVersion = 0;
   private disposed = false;
@@ -113,10 +115,6 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
 
   constructor(options: { media?: ProxyMediaCache } = {}) {
     this.media = options.media ?? new ProxyMediaCacheClass({ stats: this.stats });
-    // 整包读取失败必须回写到状态层，否则素材卡仍显示就绪、片段却已不可用。
-    this.unsubscribeMediaFailures = this.media.subscribeFailures((proxy) => {
-      this.reportSourceFailure(proxy.url);
-    });
   }
 
   /** 渲染期读取：无 entry 时只查页面缓存，不产生请求 */
@@ -125,7 +123,7 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     const entry = this.entries.get(key);
     if (!entry) {
       const cached = pageReadyProxy(key);
-      return cached && this.media.canUse(cached)
+      return cached
         ? { source: cached.url, settled: true }
         : { source: null, settled: false };
     }
@@ -178,21 +176,36 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
    * 读取当前按源状态；不等待、不触发请求。
    * 预览、波形与胶片条都只读这一份状态，不各自查询代理接口。
    */
-  proxyStatusOf(key: string): ProxyMediaStatusSnapshot {
+  proxyStatusOf(key: string): {
+    readonly status: ProxyMediaStatus;
+    readonly proxy: ProxyMediaDescriptor | null;
+  } {
     if (this.disposed) return { status: "failed", proxy: null };
     const entry = this.entries.get(key);
     if (!entry) {
       const cached = pageReadyProxy(key);
-      return cached && this.media.canUse(cached)
+      return cached
         ? { status: "ready", proxy: cached }
         : { status: "unknown", proxy: null };
     }
-    const proxy = this.usableProxyOf(entry);
-    if (proxy) return { status: "ready", proxy };
-    return {
-      status: entry.status === "ready" ? "failed" : entry.status,
-      proxy: null,
-    };
+    const proxy = this.knownProxyOf(entry);
+    return proxy
+      ? { status: "ready", proxy }
+      : { status: entry.status, proxy: null };
+  }
+
+  /**
+   * 素材卡与片段共用的代理角标：只有确认处理中、失败或已手动降级才提示。
+   * unknown（无人持有/未查询）与 ready 不显示，避免把过期的初期状态当成
+   * 正在生成；两处 UI 必须读取这一份映射，不得各自解释状态。
+   */
+  proxyBadgeOf(key: string): ProxySourceBadge | null {
+    if (this.disposed) return "failed";
+    if (this.entries.get(key)?.manualOriginal === true) return "manual-original";
+    const { status } = this.proxyStatusOf(key);
+    if (status === "pending") return "processing";
+    if (status === "failed" || status === "request-failed") return "failed";
+    return null;
   }
 
   /** 当前编辑源：代理 / 手动降级原源 / 占位。 */
@@ -201,21 +214,15 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     const entry = this.entries.get(key);
     if (!entry) {
       const cached = pageReadyProxy(key);
-      return cached && this.media.canUse(cached)
+      return cached
         ? { kind: "proxy", proxy: cached }
         : { kind: "unavailable", status: "unknown" };
     }
     if (entry.manualOriginal) return { kind: "original" };
-    const proxy = this.usableProxyOf(entry);
-    if (proxy) return { kind: "proxy", proxy };
-    return {
-      kind: "unavailable",
-      status: entry.status === "ready" ? "failed" : entry.status,
-    };
-  }
-
-  isManualOriginal(key: string): boolean {
-    return this.entries.get(key)?.manualOriginal === true;
+    const proxy = this.knownProxyOf(entry);
+    return proxy
+      ? { kind: "proxy", proxy }
+      : { kind: "unavailable", status: entry.status };
   }
 
   /**
@@ -282,7 +289,6 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     };
     for (const entry of this.entries.values()) {
       // 编辑源可能来自页面缓存而尚未写入 entry.proxy；同样按失败处理。
-      // 缓存失败回调发生在 canUse 变为 false 之后，故不能经 usableProxyOf 过滤。
       const proxy = this.knownProxyOf(entry);
       if (proxy?.url !== failedSrc) continue;
       dropProxy(proxy);
@@ -317,7 +323,6 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.unsubscribeMediaFailures();
     if (this.visibilityAttached && typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.handleVisibilityChange);
     }
@@ -419,12 +424,12 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     const proxy = entry.status === "ready" && entry.proxy
       ? entry.proxy
       : pageReadyProxy(entry.key);
-    if (proxy && this.media.canUse(proxy)) {
+    if (proxy) {
       this.media.prepare({ id: entry.key, src: entry.key }, proxy);
     }
   }
 
-  /** 状态层已知的代理描述；不检查共享缓存是否已判失败。 */
+  /** 状态层已知的代理描述：entry 就绪时用 entry.proxy，未查询时回退页面缓存。 */
   private knownProxyOf(entry: ProxyEntry): ProxyMediaDescriptor | null {
     return entry.status === "ready"
       ? entry.proxy
@@ -433,15 +438,9 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
         : null;
   }
 
-  /** 当前可用于编辑的代理；ready 但共享缓存已判失败时返回 null。 */
-  private usableProxyOf(entry: ProxyEntry): ProxyMediaDescriptor | null {
-    const proxy = this.knownProxyOf(entry);
-    return proxy && this.media.canUse(proxy) ? proxy : null;
-  }
-
   private computeSelection(entry: ProxyEntry): ProxySourceSelection {
     if (entry.manualOriginal) return { source: entry.key, settled: true };
-    const proxy = this.usableProxyOf(entry);
+    const proxy = this.knownProxyOf(entry);
     if (proxy) return { source: proxy.url, settled: true };
     return {
       source: null,
@@ -506,7 +505,9 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     } finally {
       if (entry.controller === controller) entry.controller = null;
     }
-    if (!outcome || this.disposed) return;
+    // 请求可能已被释放、页面隐藏、手动降级、重试或失败回写作废；即使底层
+    // 查询已经结算，也不得让迟到结果覆盖调用方的当前状态或重新启动预热。
+    if (!outcome || this.disposed || controller.signal.aborted) return;
     this.applyOutcome(entry, outcome);
   }
 
@@ -566,12 +567,21 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     }, delay);
   }
 
-  /** 全部请求用户离开：停止网络活动；请求级失败在此重置，下次进入重试一次。 */
+  /**
+   * 全部请求用户离开：停止网络活动；未结算状态（请求失败、处理中）随之作废，
+   * 重置为 unknown 并通知，避免素材卡长期显示已过期的角标；下次进入重新查询。
+   */
   private pauseRequests(entry: ProxyEntry): void {
     entry.controller?.abort();
     entry.controller = null;
     this.clearPollTimer(entry);
-    if (entry.status === "request-failed") entry.status = "unknown";
+    if (entry.status === "request-failed" || entry.status === "pending") {
+      entry.status = "unknown";
+      entry.pollAttempt = 0;
+      // 状态层变化必须传播到订阅方；pending → unknown 的编辑源选择不变，
+      // 订阅源组件的监听器不会被误触发，change 订阅用于角标/入口重绘。
+      this.notify(entry);
+    }
   }
 
   private clearPollTimer(entry: ProxyEntry): void {

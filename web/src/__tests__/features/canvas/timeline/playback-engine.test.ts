@@ -832,8 +832,6 @@ describe("PlaybackEngine", () => {
     initial: ProxyEditSource,
     options: {
       onReportFailure?: () => ProxyEditSource;
-      /** 手动降级后状态层仍保留代理描述的语义（生产 TimelineProxySources 行为）。 */
-      manualProxy?: ProxyMediaDescriptor;
     } = {},
   ): {
     provider: ProxySourcesStub;
@@ -855,14 +853,6 @@ describe("PlaybackEngine", () => {
       emit();
     });
     const provider = {
-      proxyStatusOf: vi.fn(() => ({
-        status: edit.kind === "unavailable" ? edit.status : "ready",
-        proxy: edit.kind === "proxy"
-          ? edit.proxy
-          : edit.kind === "original"
-            ? (options.manualProxy ?? null)
-            : null,
-      })),
       editSourceOf: vi.fn(() => edit),
       retainPreviewRequest,
       retainPlaybackRequest,
@@ -893,7 +883,6 @@ describe("PlaybackEngine", () => {
     return {
       sourceFor: vi.fn(sourceFor),
       refresh: vi.fn(async () => null),
-      canUse: vi.fn(() => true),
       hasBlob: vi.fn(() => false),
       pin: vi.fn(),
       unpin: vi.fn(),
@@ -1120,10 +1109,7 @@ describe("PlaybackEngine", () => {
   });
 
   it("手动降级后预览窗口预热不再读取代理", async () => {
-    const sources = proxySourcesStub(
-      { kind: "proxy", proxy: PROXY },
-      { manualProxy: PROXY },
-    );
+    const sources = proxySourcesStub({ kind: "proxy", proxy: PROXY });
     const sourceFor = vi.fn(async () => proxyBlobSource());
     const proxyCache = proxyCacheStub(sourceFor);
     const { pool, requests } = controllablePool();
@@ -1137,7 +1123,7 @@ describe("PlaybackEngine", () => {
     // 暂停预览首帧上屏后正常预热窗口内代理。
     expect(proxyCache.prepare).toHaveBeenCalled();
 
-    // 手动降级后状态层仍报告 ready + 代理描述，但窗口预热必须按编辑源判断，
+    // 手动降级后编辑源切换为原源：窗口预热必须按编辑源判断，
     // 不得重新读取代理 Blob。
     vi.mocked(proxyCache.prepare).mockClear();
     sources.set({ kind: "original" });

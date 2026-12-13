@@ -1244,7 +1244,7 @@ export class PlaybackEngine {
     return edit;
   }
 
-  /** 代理可用于编辑：缓存可用、元数据有效，且时长覆盖源（短代理 Blob 可稍后就绪）。 */
+  /** 代理可用于编辑：缓存存在、元数据有效，且时长覆盖源（短代理 Blob 可稍后就绪）。 */
   private proxyEditingUsable(
     proxy: ProxyMediaDescriptor,
     sourceId: string | undefined,
@@ -1252,7 +1252,6 @@ export class PlaybackEngine {
     const cache = this.proxyCache;
     if (
       !cache
-      || !cache.canUse(proxy)
       || !(proxy.duration > 0)
       || !(proxy.width > 0)
       || !(proxy.height > 0)
@@ -1370,7 +1369,6 @@ export class PlaybackEngine {
       // 手动降级/失败的源不得因窗口预热重新读取代理。
       const edit = this.editSourceOf(ref.src, ref.sourceId);
       if (edit.kind !== "proxy") continue;
-      if (!cache.canUse(edit.proxy)) continue;
       cache.prepare({ id: ref.sourceId, src: ref.src }, edit.proxy);
     }
   }

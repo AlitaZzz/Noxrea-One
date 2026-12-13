@@ -11,6 +11,8 @@ const harness = vi.hoisted(() => ({
   displayCacheAvailable: true,
   describeCalls: 0,
   describeGate: null as Promise<void> | null,
+  failFirstDescribe: false,
+  rejectFirstDescribe: false,
   firstTimestamp: 0,
   canReadFails: false,
   gate: null as Promise<void> | null,
@@ -60,9 +62,11 @@ vi.mock("@/features/canvas/timeline/editor/filmstrip-frame-source", () => {
       harness.inputs.push({ disposed: false });
     }
     async describe() {
-      harness.describeCalls += 1;
+      const call = harness.describeCalls + 1;
+      harness.describeCalls = call;
       if (harness.describeGate) await harness.describeGate;
-      if (harness.canReadFails) return null;
+      if (harness.canReadFails || (harness.failFirstDescribe && call === 1)) return null;
+      if (harness.rejectFirstDescribe && call === 1) throw new Error("describe failed");
       return { width: harness.displayWidth, height: harness.displayHeight };
     }
     async requestMany(request: {
@@ -152,6 +156,8 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     harness.displayCacheAvailable = true;
     harness.describeCalls = 0;
     harness.describeGate = null;
+    harness.failFirstDescribe = false;
+    harness.rejectFirstDescribe = false;
     harness.firstTimestamp = 0;
     harness.canReadFails = false;
     harness.gate = null;
@@ -422,7 +428,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     runtime.dispose();
   });
 
-  it("源检查失败记录本次挂载负缓存，后续订阅不再打开源", async () => {
+  it("源检查失败按次尝试记录；重新订阅会重新检查源", async () => {
     harness.canReadFails = true;
     const runtime = new FilmstripRuntime();
     const first = output();
@@ -430,12 +436,15 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     await flush();
     await flush();
     expect(first.plans).toHaveLength(0);
+    expect(harness.describeCalls).toBe(1);
 
     const second = output();
     const offSecond = runtime.subscribe(second.spec);
     await flush();
     await flush();
     expect(second.plans).toHaveLength(0);
+    // 新订阅是新一轮尝试：重新描述一次，不在订阅入口直接判死。
+    expect(harness.describeCalls).toBe(2);
     expect(harness.sinkCalls.length).toBe(0);
     offFirst();
     offSecond();
@@ -508,7 +517,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     runtime.dispose();
   });
 
-  it("源描述失败时通知当前订阅者；之后的新订阅直接收到不可用通知", async () => {
+  it("源描述失败时通知当前订阅者；新的订阅重新尝试，再次失败时再通知一次", async () => {
     harness.canReadFails = true;
     const runtime = new FilmstripRuntime();
     const failed = vi.fn();
@@ -519,16 +528,70 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     expect(failed).toHaveBeenCalledTimes(1);
     expect(failed).toHaveBeenCalledWith(SRC);
 
-    // 失败时没有订阅者或晚到的订阅者，由订阅入口补发一次
+    // 共享状态层重新放行后的新订阅是新一轮尝试：不在订阅入口直接判死，
+    // 而是重新描述源；仍然失败时再通知一次。
     const late = vi.fn();
     const offLate = runtime.subscribe(output({ onSourceFailed: late }).spec);
+    expect(late).not.toHaveBeenCalled();
+    await flush();
+    await flush();
     expect(late).toHaveBeenCalledTimes(1);
     expect(late).toHaveBeenCalledWith(SRC);
-    await flush();
-    await flush();
-    expect(late).toHaveBeenCalledTimes(1);
     offFirst();
     offLate();
+    runtime.dispose();
+  });
+
+  it("已取消尝试的迟到描述失败不得打断新尝试", async () => {
+    // 元数据缓存缺失时才会走 Worker 描述；首个描述在途时取消并重新订阅，
+    // 新尝试会以新 epoch 重新描述，旧尝试的迟到失败必须只丢弃。
+    harness.displayCacheAvailable = false;
+    harness.failFirstDescribe = true;
+    let release: () => void = () => undefined;
+    harness.describeGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const runtime = new FilmstripRuntime();
+    const first = output();
+    const offFirst = runtime.subscribe(first.spec);
+    await vi.waitFor(() => expect(harness.describeCalls).toBe(1));
+    offFirst();
+    await flush();
+    expect(harness.describeCalls).toBe(1);
+
+    const failed = vi.fn();
+    const retried = output({ onSourceFailed: failed });
+    const offRetried = runtime.subscribe(retried.spec);
+    release();
+    await vi.waitFor(() => expect(retried.tiles.size).toBeGreaterThan(0));
+    expect(harness.describeCalls).toBe(2);
+    expect(failed).not.toHaveBeenCalled();
+    offRetried();
+    runtime.dispose();
+  });
+
+  it("已取消尝试的迟到描述异常不得打断新尝试", async () => {
+    harness.displayCacheAvailable = false;
+    harness.rejectFirstDescribe = true;
+    let release: () => void = () => undefined;
+    harness.describeGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const runtime = new FilmstripRuntime();
+    const first = output();
+    const offFirst = runtime.subscribe(first.spec);
+    await vi.waitFor(() => expect(harness.describeCalls).toBe(1));
+    offFirst();
+    await flush();
+
+    const failed = vi.fn();
+    const retried = output({ onSourceFailed: failed });
+    const offRetried = runtime.subscribe(retried.spec);
+    release();
+    await vi.waitFor(() => expect(retried.tiles.size).toBeGreaterThan(0));
+    expect(harness.describeCalls).toBe(2);
+    expect(failed).not.toHaveBeenCalled();
+    offRetried();
     runtime.dispose();
   });
 
@@ -547,7 +610,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     runtime.dispose();
   });
 
-  it("源已失败且无成功块、无其他需求时标记不可用，不因新几何重开流", async () => {
+  it("源级失败后重新订阅（状态层重新放行）清掉失败记忆并重新取帧", async () => {
     harness.decode = () => "throw";
     const runtime = new FilmstripRuntime();
     const first = output();
@@ -555,17 +618,16 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     await vi.waitFor(() => expect(harness.sinkCalls.length).toBeGreaterThanOrEqual(3));
     await flush();
     expect(first.tiles.size).toBe(0);
-
-    const callsBefore = harness.sinkCalls.length;
-    const second = output({ clipIn: 2, clipOut: 3 });
-    const offSecond = runtime.subscribe(second.spec);
-    await vi.waitFor(() => expect(second.plans).toHaveLength(1));
-    await flush();
-    await flush();
-    expect(second.tiles.size).toBe(0);
-    expect(harness.sinkCalls).toHaveLength(callsBefore);
     offFirst();
-    offSecond();
+    await flush();
+
+    // 手动重试成功后状态层恢复同一代理 URL：运行时必须重新描述/取帧，
+    // 不能被上一轮的源级失败与键级负缓存永久拉黑。
+    harness.decode = () => "canvas";
+    const retried = output();
+    const offRetried = runtime.subscribe(retried.spec);
+    await vi.waitFor(() => expect(retried.tiles.size).toBeGreaterThan(0));
+    offRetried();
     runtime.dispose();
   });
 
@@ -718,7 +780,7 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     }
   });
 
-  it("源级负缓存只阻止继续解码，已缓存块仍可显示", async () => {
+  it("部分几何解码失败后，已缓存块仍可显示且不重新解码", async () => {
     const runtime = new FilmstripRuntime();
     const first = output();
     const offFirst = runtime.subscribe(first.spec);

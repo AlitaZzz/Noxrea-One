@@ -159,6 +159,7 @@ import {
   type TimelineDragPayload,
 } from "./timeline-drag";
 import {
+  type ProxySourceBadge,
   useTimelineProxySources,
   useTimelineProxySourceVersion,
 } from "./timeline-proxy-sources";
@@ -768,8 +769,8 @@ function ClipBlock({
   selected: boolean;
   invalid: boolean;
   failed: boolean;
-  /** 视频源编辑代理状态；ready 为 null，不显示角标 */
-  proxyState?: "processing" | "failed" | "manual-original" | null;
+  /** 视频源代理角标；就绪或未查询为 null，不显示角标 */
+  proxyState?: ProxySourceBadge | null;
   dragging: boolean;
   hidden?: boolean;
   /** 可视裁剪拖动中的被裁剪片段：临时置于同轨其他片段之上（低于播放头） */
@@ -1469,15 +1470,10 @@ export function TimelineTracks({
     [data],
   );
   const proxyStateOf = useCallback(
-    (source: TimelineSource | undefined): "processing" | "failed" | "manual-original" | null => {
-      if (!proxySources || !source || source.kind !== "video") return null;
-      const edit = proxySources.editSourceOf(source.src);
-      if (edit.kind === "proxy") return null;
-      if (edit.kind === "original") return "manual-original";
-      return edit.status === "failed" || edit.status === "request-failed"
-        ? "failed"
-        : "processing";
-    },
+    (source: TimelineSource | undefined): ProxySourceBadge | null =>
+      proxySources && source && source.kind === "video"
+        ? proxySources.proxyBadgeOf(source.src)
+        : null,
     [proxySources],
   );
   /** 片段右键菜单：没有可执行项（原声或代理操作）时不弹出空菜单。 */
@@ -1485,7 +1481,9 @@ export function TimelineTracks({
     (event: ReactMouseEvent<HTMLDivElement>, trackId: string, clipId: string) => {
       const sourceAudio = getSourceAudioCommand(trackId, clipId);
       const proxyState = proxyStateOf(sourceOfClip(clipId));
-      if (!sourceAudio && !proxyState) return;
+      // 处理中只显示角标，没有可执行操作；不能把它当成「有代理入口」。
+      const hasProxyActions = proxyState === "failed" || proxyState === "manual-original";
+      if (!sourceAudio && !hasProxyActions) return;
       event.preventDefault();
       onSelectClip(trackId, clipId, false);
       setClipMenu({ x: event.clientX, y: event.clientY, trackId, clipId });
@@ -4378,12 +4376,9 @@ export function TimelineTracks({
     ? getSourceAudioCommand(clipMenu.trackId, clipMenu.clipId)
     : null;
   const clipMenuSource = clipMenu ? sourceOfClip(clipMenu.clipId) : undefined;
+  // 菜单可执行项与角标共用同一份状态映射，不在这里另解释 editSourceOf。
   const clipMenuProxyState = proxyStateOf(clipMenuSource);
-  const clipMenuProxyEdit = clipMenuSource && proxySources && clipMenuSource.kind === "video"
-    ? proxySources.editSourceOf(clipMenuSource.src)
-    : null;
-  const clipMenuProxyFailed = clipMenuProxyEdit?.kind === "unavailable"
-    && (clipMenuProxyEdit.status === "failed" || clipMenuProxyEdit.status === "request-failed");
+  const clipMenuProxyFailed = clipMenuProxyState === "failed";
 
   // 滑杆 value 优先使用手动提交草稿；草稿与当前比例不再一致时回落到比例派生值。
   // 拖动不等松手，每个档位变化立即写一次比例。
@@ -5010,7 +5005,9 @@ export function TimelineTracks({
         </div>
         </div>
       </div>
-      {clipMenu && (clipMenuCommand || clipMenuProxyState) && (
+      {clipMenu
+        && (clipMenuCommand || clipMenuProxyFailed || clipMenuProxyState === "manual-original")
+        && (
         <DropdownMenu
           key={`${clipMenu.trackId}:${clipMenu.clipId}`}
           open

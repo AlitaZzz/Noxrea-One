@@ -13,7 +13,9 @@
  *   块，LRU 只在无引用条目中驱逐；
  * - 导出冻结只阻断新工作，不清缓存、不取消会话；播放/拖动则额外中止在途批次
  *   （epoch 失效 + AbortSignal），避免后台采样与预览/拖动争用 CPU 与网络；
- *   恢复后按当前计划重新调度，取消不写负缓存。
+ *   恢复后按当前计划重新调度，取消不写负缓存；
+ * - 源级失败只在当次尝试内生效：共享状态层重新放行该源（手动重试成功）后，
+ *   新订阅重新描述/取帧，运行时不在挂载内永久拉黑失败源。
  */
 "use client";
 
@@ -56,7 +58,8 @@ export interface FilmstripSubscriberSpec {
   onTile: (tick: number, url: string) => void;
   /**
    * 源被判为不可用（描述失败、批次失败或单源预算耗尽）时通知同源订阅者；
-   * 胶片条据此把失败的代理源切回原源（10.15.3.6）。同一源只通知一次。
+   * 胶片条据此上报共享状态层并显示占位。同一失败尝试只通知一次；
+   * 状态层重新放行后的新订阅会重新尝试。
    */
   onSourceFailed?: (src: string) => void;
 }
@@ -117,6 +120,8 @@ interface SourceSession {
   sweepScheduled: boolean;
   /** 本次挂载中该源已失败的解码块数；全失败判定用 */
   failedTiles: number;
+  /** 本次尝试已标记源失败并通知；新订阅视为新一轮尝试时清除 */
+  failureNotified: boolean;
 }
 
 interface Subscriber {
@@ -150,7 +155,6 @@ export class FilmstripRuntime {
   private readonly ownsFrameSource: boolean;
   private readonly entries = new Map<string, CacheEntry>();
   private readonly failedKeys = new Set<string>();
-  private readonly unavailableSources = new Set<string>();
   private readonly sourceMeta = new Map<string, SourceMeta>();
   /** 单源 300 秒预算只累计实际解码/编码/打开源的耗时，暂停与导出挂起不计（10.15.3.3.6） */
   private readonly sourceActiveMs = new Map<string, number>();
@@ -267,18 +271,14 @@ export class FilmstripRuntime {
     };
     this.nextId += 1;
     this.subscribers.set(subscriber.id, subscriber);
-    if (this.unavailableSources.has(spec.src)) {
-      // 源在本挂载内已判不可用（可能失败时没有订阅者）：新订阅者直接收到通知，
-      // 使其上层能立即标记失败并显示占位，而不是等到下一次进入
-      try {
-        spec.onSourceFailed?.(spec.src);
-      } catch {
-        // 订阅方处理失败不影响订阅登记
-      }
+    // 上一次源级失败后共享状态层仍放行了该源（手动重试成功）：新订阅是
+    // 新一轮尝试，清掉上一轮失败记忆并重新描述/取帧。
+    if (session.failureNotified && !spec.cacheOnly) {
+      this.rearmSession(session);
     }
     if (session.meta) {
       this.planSubscriber(subscriber, session);
-    } else if (!spec.cacheOnly && !this.unavailableSources.has(spec.src)) {
+    } else if (!spec.cacheOnly) {
       // 只读缓存没有元数据就不可能命中：不排待计划、不打开源
       session.pendingPlans.add(subscriber.id);
       this.enqueue(session);
@@ -335,7 +335,6 @@ export class FilmstripRuntime {
     this.subscribers.clear();
     this.queue.length = 0;
     this.failedKeys.clear();
-    this.unavailableSources.clear();
     this.sourceMeta.clear();
     this.sourceActiveMs.clear();
     this.sourceHasSuccess.clear();
@@ -407,10 +406,12 @@ export class FilmstripRuntime {
         continue;
       }
       if (session.blocked) continue;
+      const epoch = session.epoch;
       try {
         await this.stepSession(session);
       } catch {
-        this.failSource(session);
+        // 在途描述可能在被取消换代后才抛错：旧尝试的错误不得中止新尝试。
+        if (session.epoch === epoch) this.failSource(session);
       }
       if (this.disposed) return;
       if (this.hasWork(session)) {
@@ -445,6 +446,7 @@ export class FilmstripRuntime {
       blocked: false,
       sweepScheduled: false,
       failedTiles: 0,
+      failureNotified: false,
     };
     this.sessions.set(src, session);
     return session;
@@ -522,13 +524,12 @@ export class FilmstripRuntime {
   }
 
   /**
-   * 标记源不可用并通知同源订阅者。只在第一次标记时通知，避免同源多个失败
-   * 路径（描述失败、批次失败、预算耗尽）重复触发上层回退。
+   * 标记本次尝试的源失败并通知同源订阅者。同一尝试只通知一次，避免同源
+   * 多个失败路径（描述失败、批次失败、预算耗尽）重复触发上层。
    */
   private markSourceUnavailable(session: SourceSession): void {
-    const already = this.unavailableSources.has(session.src);
-    this.unavailableSources.add(session.src);
-    if (already) return;
+    if (session.failureNotified) return;
+    session.failureNotified = true;
     for (const subscriber of [...this.subscribers.values()]) {
       if (subscriber.cancelled || this.subscribers.get(subscriber.id) !== subscriber) continue;
       if (subscriber.session !== session) continue;
@@ -537,6 +538,20 @@ export class FilmstripRuntime {
       } catch {
         // 订阅方处理失败不影响源失效判定
       }
+    }
+  }
+
+  /**
+   * 新一轮尝试：共享状态层重新放行该源（手动重试成功）后，清掉上一轮
+   * 源级失败留下的本地记忆。源是否失败由共享状态层唯一决定，运行时
+   * 不在挂载内永久拉黑失败源。
+   */
+  private rearmSession(session: SourceSession): void {
+    session.failureNotified = false;
+    session.failedTiles = 0;
+    const prefix = `${session.src}|`;
+    for (const key of [...this.failedKeys]) {
+      if (key.startsWith(prefix)) this.failedKeys.delete(key);
     }
   }
 
@@ -555,7 +570,7 @@ export class FilmstripRuntime {
       this.planPending(session);
     }
 
-    if (!this.hasWork(session) || this.unavailableSources.has(session.src)) return;
+    if (!this.hasWork(session) || session.failureNotified) return;
     if (!this.isActive() || this.disposed) return;
     if (this.sourceBudgetExceeded(session.src)) {
       this.failSource(session);
@@ -637,7 +652,7 @@ export class FilmstripRuntime {
       // 保证换位浮层不追加任何采样/解码（10.15.9.52）
       if (spec.cacheOnly) continue;
       if (this.failedKeys.has(key)) continue;
-      if (this.unavailableSources.has(session.src)) continue;
+      if (session.failureNotified) continue;
       let request = session.pending.get(key);
       if (!request) {
         request = {
@@ -666,8 +681,8 @@ export class FilmstripRuntime {
   }
 
   /**
-   * 源级全失败：本次挂载尚无成功块、至少一块解码失败，且已无其他待解码
-   * 请求/待计划订阅时标记源不可用，避免同源新几何反复重开流。
+   * 源级全失败：本次尝试尚无成功块、至少一块解码失败，且已无其他待解码
+   * 请求/待计划订阅时标记失败并通知状态层；是否再次尝试由状态层决定。
    */
   private maybeMarkSourceFailed(session: SourceSession): void {
     if (this.sourceHasSuccess.has(session.src)) return;
@@ -679,11 +694,11 @@ export class FilmstripRuntime {
   /**
    * 元数据优先读导入阶段的会话探测缓存；已保存文档在页面重载后没有缓存，
    * 由胶片专用 Worker 打开源并回报显示尺寸（canvas-timeline-node 10.15.3.1「数据与适用范围」第 2–3 条），主线程不建媒体流。
-   * 同一源在一次挂载内只描述一次；描述失败标记源不可用，不反复重开。
+   * 同一次尝试内只描述一次；描述失败标记本次尝试失败，重新订阅后重新尝试。
    */
   private async ensureMeta(session: SourceSession): Promise<boolean> {
     if (session.meta) return true;
-    if (this.unavailableSources.has(session.src)) return false;
+    if (session.failureNotified) return false;
     if (session.metaProbe) return session.metaProbe;
     const epoch = session.epoch;
     session.metaProbe = this.measureSourceWork(session.src, async () => {
@@ -691,8 +706,9 @@ export class FilmstripRuntime {
         ?? await this.frameSource.describe({ src: session.src });
       // 描述失败才是源不可用；会话在等待期间被取消/清空只丢弃本次结果，
       // 不写负缓存，重新订阅时仍可复用 Worker 中已打开的源会话。
+      // 旧尝试的迟到失败不得中止已开始的新一轮尝试（epoch 已换代）。
       if (!size) {
-        this.failSource(session);
+        if (!this.disposed && session.epoch === epoch) this.failSource(session);
         return false;
       }
       if (this.disposed || session.epoch !== epoch || !this.hasWork(session)) return false;

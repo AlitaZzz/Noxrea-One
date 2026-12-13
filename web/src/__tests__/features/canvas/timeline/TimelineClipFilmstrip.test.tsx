@@ -325,10 +325,8 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
     // 共享 Blob 缓存用桩替换：本用例只验证状态层与订阅源选择。
     const store = new TimelineProxySources({
       media: {
-        canUse: vi.fn(() => true),
         prepare: vi.fn(),
         drop: vi.fn(),
-        subscribeFailures: vi.fn(() => () => undefined),
         dispose: vi.fn(),
       } as unknown as ProxyMediaCache,
     });

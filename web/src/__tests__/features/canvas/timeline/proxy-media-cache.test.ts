@@ -184,7 +184,7 @@ describe("ProxyMediaCache", () => {
     cache.dispose();
   });
 
-  it("URL 解析失败回退且本次挂载不再重试同一代理", async () => {
+  it("整包读取地址解析失败后本次挂载不再整包读取，改走调用方的 Range 解析", async () => {
     const stats = new MediaStats();
     resolveMock.mockRejectedValue(new Error("expired"));
     const fetcher = vi.fn(async () => blobResponse(16));
@@ -195,8 +195,27 @@ describe("ProxyMediaCache", () => {
     await expect(cache.sourceFor(REF, proxyOf())).resolves.toBeNull();
     await flush();
 
-    expect(cache.canUse(proxyOf())).toBe(false);
+    expect(cache.hasBlob(proxyOf())).toBe(false);
     expect(fetcher).not.toHaveBeenCalled();
+    expect(stats.snapshot()["media.proxy.blob.loadFailed"]).toBe(1);
+    cache.dispose();
+  });
+
+  it("整包读取非 2xx 时回退 Range，不把代理源判为失败", async () => {
+    const stats = new MediaStats();
+    const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
+    const cache = new ProxyMediaCache({ stats, fetcher });
+
+    const first = await cache.sourceFor(REF, proxyOf());
+    expect(first?.type).toBe("url");
+    await flush();
+    expect(cache.hasBlob(proxyOf())).toBe(false);
+
+    const second = await cache.sourceFor(REF, proxyOf());
+    expect(second?.type).toBe("url");
+    if (second?.type !== "url") throw new Error("expected url source");
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
     expect(stats.snapshot()["media.proxy.blob.loadFailed"]).toBe(1);
     cache.dispose();
   });
@@ -288,7 +307,7 @@ describe("ProxyMediaCache", () => {
     cache.dispose();
   });
 
-  it("重描述后仍返回 401：本次挂载标记失败，不再继续读取", async () => {
+  it("重描述后仍返回 401：整包预取放弃并回退 Range，源仍可用", async () => {
     const stats = new MediaStats();
     const fetcher = vi.fn(async () => new Response(null, { status: 401 }));
     const cache = new ProxyMediaCache({ stats, fetcher });
@@ -297,11 +316,13 @@ describe("ProxyMediaCache", () => {
     await flush();
 
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(cache.canUse(proxyOf())).toBe(false);
+    expect(cache.hasBlob(proxyOf())).toBe(false);
     expect(stats.snapshot()["source.authRefresh"]).toBe(1);
     expect(stats.snapshot()["source.authRefreshFail"]).toBe(1);
-    // 失败条目不再发起整包读取；消费方直接回退原源。
-    await expect(cache.sourceFor(REF, proxyOf())).resolves.toBeNull();
+    expect(stats.snapshot()["media.proxy.blob.loadFailed"]).toBe(1);
+    // 失败的是整包预取，不是源：后续选择仍返回 Range 描述，由实际读取方判定失败。
+    const source = await cache.sourceFor(REF, proxyOf());
+    expect(source?.type).toBe("url");
     await flush();
     expect(fetcher).toHaveBeenCalledTimes(2);
     cache.dispose();

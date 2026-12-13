@@ -53,6 +53,7 @@ import { findPaneFocusAnchor, isPointerFocusedElement } from "./pane-focus";
 import type { TimelineSourceCandidate } from "./source-candidates";
 import { endTimelineDrag, writeTimelineDrag } from "./timeline-drag";
 import {
+  type ProxySourceBadge,
   useTimelineProxySources,
   useTimelineProxySourceVersion,
 } from "./timeline-proxy-sources";
@@ -356,15 +357,10 @@ export function TimelineSourceBin({
   // 状态层变化（处理中/失败/手动降级）驱动角标与操作更新。
   useTimelineProxySourceVersion();
   const proxyStateOfSource = useCallback(
-    (source: TimelineSource): "processing" | "failed" | "manual-original" | null => {
-      if (!proxySources || source.kind !== "video") return null;
-      if (proxySources.isManualOriginal(source.src)) return "manual-original";
-      const { status } = proxySources.proxyStatusOf(source.src);
-      if (status === "pending") return "processing";
-      if (status === "failed" || status === "request-failed") return "failed";
-      // unknown（未查询/查询在途）与 ready 不显示角标，避免误导未使用的初始源。
-      return null;
-    },
+    (source: TimelineSource): ProxySourceBadge | null =>
+      proxySources && source.kind === "video"
+        ? proxySources.proxyBadgeOf(source.src)
+        : null,
     [proxySources],
   );
   const inputRef = useRef<HTMLInputElement>(null);

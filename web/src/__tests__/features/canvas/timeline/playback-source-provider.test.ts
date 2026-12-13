@@ -36,7 +36,6 @@ function cache(overrides: Partial<ProxyMediaCache> = {}): ProxyMediaCache {
       blob: new Blob(["proxied"]),
     })),
     refresh: vi.fn(async () => null),
-    canUse: vi.fn(() => true),
     hasBlob: vi.fn(() => true),
     pin: vi.fn(),
     unpin: vi.fn(),

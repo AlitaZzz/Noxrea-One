@@ -8,6 +8,8 @@
  * - 缓存按逻辑代理 URL（含配方摘要）计，按字节 LRU、最多 4 个源；Blob 只存在
  *   于编辑器内存，不写 IndexedDB / Cache Storage。
  * - 本模块不决定编辑源；代理/手动降级由状态层给出，失败不回退原源。
+ * - 整包读取只是短代理优化：解析、网络或非 2xx 失败只放弃 Blob 路径并回退
+ *   Range，不把源判为失败；源失败由实际读取/解码的消费方上报状态层。
  */
 import {
   credentialsForDelivery,
@@ -35,11 +37,6 @@ export interface ProxyMediaDescriptor {
   readonly fps: number | null;
 }
 
-export interface ProxyMediaStatusSnapshot {
-  readonly status: ProxyMediaStatus;
-  readonly proxy: ProxyMediaDescriptor | null;
-}
-
 /**
  * 编辑期单一编辑源：
  * - `proxy`：代理就绪且可用，正常编辑路径只读它；
@@ -56,7 +53,6 @@ export type ProxyEditSource =
  * 预览只读取状态并持有请求窗口；不复制状态查询或轮询。
  */
 export interface ProxyMediaStatusProvider {
-  proxyStatusOf(sourceKey: string): ProxyMediaStatusSnapshot;
   /** 当前编辑源：代理 / 手动降级原源 / 占位。 */
   editSourceOf(sourceKey: string): ProxyEditSource;
   /** 暂停态预览作为请求用户持有该源；释放后若没有其它用户则停止轮询。 */
@@ -84,7 +80,7 @@ export interface ProxyMediaCacheOptions {
   readonly maxParallelLoads?: number;
 }
 
-type CacheState = "idle" | "loading" | "ready" | "range" | "failed";
+type CacheState = "idle" | "loading" | "ready" | "range";
 
 interface CacheEntry {
   readonly proxyKey: string;
@@ -200,7 +196,6 @@ export class ProxyMediaCache {
   private readonly urls = new Map<string, Promise<UrlResolution | null>>();
   private readonly urlRevisions = new Map<string, number>();
   private readonly pinned = new Set<string>();
-  private readonly failureListeners = new Set<(proxy: ProxyMediaDescriptor) => void>();
   private readonly queue: LoadTask[] = [];
   private readonly queued = new Set<string>();
   private activeLoads = 0;
@@ -226,22 +221,6 @@ export class ProxyMediaCache {
     return this.entries.get(proxyMediaKeyOf(url))?.blob ?? null;
   }
 
-  /** 代理是否仍可用于选择；短代理整包读取失败后本次挂载不再选择该代理。 */
-  canUse(proxy: ProxyMediaDescriptor): boolean {
-    return this.entries.get(proxyMediaKeyOf(proxy.url))?.state !== "failed";
-  }
-
-  /**
-   * 短代理整包读取终态失败：通知状态层把对应源标记失败，
-   * 保证素材卡、片段角标与编辑源选择看到同一状态。
-   */
-  subscribeFailures(listener: (proxy: ProxyMediaDescriptor) => void): () => void {
-    this.failureListeners.add(listener);
-    return () => {
-      this.failureListeners.delete(listener);
-    };
-  }
-
   /** 短代理整包是否已就绪；用于同一代理变体内 Range 句柄升级为 Blob 句柄（规则 3.2）。 */
   hasBlob(proxy: ProxyMediaDescriptor): boolean {
     return this.entries.get(proxyMediaKeyOf(proxy.url))?.blob != null;
@@ -249,7 +228,8 @@ export class ProxyMediaCache {
 
   /**
    * 解析代理源。短代理 Blob 已就绪时直接返回 Blob；否则返回代理 Range 描述，
-   * 并在后台启动（或复用）整包读取。失败返回 null，由引擎标记失败并显示占位。
+   * 并在后台启动（或复用）整包读取。整包读取失败只回退 Range；返回 null 表示
+   * 源地址解析失败或已释放，由消费方按失败上报。
    */
   async sourceFor(
     source: ProxyMediaSourceRef,
@@ -264,7 +244,6 @@ export class ProxyMediaCache {
       : this.entries.get(proxyMediaKeyOf(proxy.url)) ?? null;
     if (entry) {
       this.touch(entry);
-      if (entry.state === "failed") return null;
       if (entry.blob) {
         this.stats?.increment("media.proxy.blob.hit");
         return {
@@ -285,16 +264,14 @@ export class ProxyMediaCache {
 
   /**
    * 请求窗口内的短代理预热：只启动整包读取，不建立解码会话。
-   * 长代理不预热（规则 5.1）；失败或超限的条目不再重试。
+   * 长代理不预热（规则 5.1）；整包读取失败或超限的条目本次挂载不再重试。
    */
   prepare(source: ProxyMediaSourceRef, proxy: ProxyMediaDescriptor): void {
     if (this.disposed) return;
     if (!isShortProxy(proxy, this.maxFullSeconds)) return;
     const entry = this.entryFor(source, proxy);
     this.touch(entry);
-    if (entry.state !== "failed" && entry.state !== "range") {
-      this.warm(source, proxy);
-    }
+    if (entry.state !== "range") this.warm(source, proxy);
   }
 
   /** 401/403/404 后由消费方强制重描述一次，返回新的签名代次描述。 */
@@ -361,7 +338,6 @@ export class ProxyMediaCache {
     this.urls.clear();
     this.urlRevisions.clear();
     this.pinned.clear();
-    this.failureListeners.clear();
     this.totalBytes = 0;
     this.stats?.gauge("media.proxy.blob.bytes", 0);
   }
@@ -442,7 +418,7 @@ export class ProxyMediaCache {
       const resolved = await this.resolveUrl(entry.proxy, false, controller.signal);
       if (controller.signal.aborted || this.disposed) return;
       if (!resolved) {
-        this.fail(entry);
+        this.abandonFullLoad(entry);
         return;
       }
       this.stats?.increment("media.proxy.blob.load");
@@ -451,7 +427,7 @@ export class ProxyMediaCache {
         signal: controller.signal,
       });
       // 代理 401/403/404：先由源解析层强制重描述一次，再用新一代签名重读；
-      // 仍失败按读取失败处理，由消费方标记失败并显示占位（规则 3.4）。
+      // 仍失败只放弃整包预取并回退 Range（规则 3.4）。
       if (needsAuthRefresh(response.status) && !controller.signal.aborted) {
         this.stats?.increment("source.authRefresh");
         // 第一次响应不再使用：先释放连接，再发起新一代签名请求
@@ -460,7 +436,7 @@ export class ProxyMediaCache {
         if (controller.signal.aborted || this.disposed) return;
         if (!refreshed) {
           this.stats?.increment("source.authRefreshFail");
-          this.fail(entry);
+          this.abandonFullLoad(entry);
           return;
         }
         response = await this.fetcher(refreshed.url, {
@@ -496,24 +472,20 @@ export class ProxyMediaCache {
         if (entry.state === "loading") entry.state = "idle";
         return;
       }
-      this.fail(entry);
+      this.abandonFullLoad(entry);
     } finally {
       if (entry.controller === controller) entry.controller = null;
       if (entry.state === "loading") entry.state = "idle";
     }
   }
 
-  /** 终态失败：状态层据此标记源失败；订阅方异常不影响缓存自身状态。 */
-  private fail(entry: CacheEntry): void {
-    entry.state = "failed";
+  /**
+   * 整包预取失败：放弃 Blob 路径并回退 Range，本次挂载不再重试整包读取。
+   * 预取只是优化，源是否失败由实际读取/解码的消费方上报，缓存层不终态判死。
+   */
+  private abandonFullLoad(entry: CacheEntry): void {
+    entry.state = "range";
     this.stats?.increment("media.proxy.blob.loadFailed");
-    for (const listener of [...this.failureListeners]) {
-      try {
-        listener(entry.proxy);
-      } catch {
-        // 订阅方处理失败不改变缓存判定，也不打断本次读取收尾。
-      }
-    }
   }
 
   private markRange(entry: CacheEntry): void {
