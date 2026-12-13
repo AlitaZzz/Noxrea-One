@@ -1,6 +1,6 @@
 # Timeline Proxy-Only Editing（时间线编辑期单一代理源）
 
-状态：已确认（2026-12-13 用户回复「确认，开始实施」，本 Spec 的业务规则、接口契约与技术方案已获确认，进入实施；当前进度见「当前状态」。实现完成并通过验收且代码提交后，是否改为「已实现」由用户明确设置。旧版 `timeline-proxy-first-media.md` 及其 A/B/C 双变体实现由本 Spec 取代，旧文件标为「已废弃」。）
+状态：已实现（2026-12-13 用户回复「提交并改状态」，全部验收标准通过，实现代码已提交；当前进度与验收证据见「当前状态」。旧版 `timeline-proxy-first-media.md` 及其 A/B/C 双变体实现由本 Spec 取代，旧文件标为「已废弃」。）
 
 ## 目标
 
@@ -281,6 +281,7 @@
 - 2026-12-13 浏览器补验（导出与带宽，`mtjjlqurx1qj8f` 编辑期）：打开时间线仅 4 个代理 GET（11,346,698 字节），零原源媒体读取、5 次 `video-previews` 状态查询；同一项目原源合计 131,039,210 字节（代理读取约为原源的 8.7%）。720p 导出约 90s，期间 33 个原源 Range（206）请求，代理请求数不变；上传链 `upload-derived-authorization` → `upload-ticket` → `upload-complete` → 项目 PUT 正常；输出节点 `v-7Evy9aFYjnGQw`（1280×720，34,760,448 字节，时长 102.933s）。原基线 110.3MB/36 请求属已删除的 3×60s 夹具，不能作为同项目 A/B，仅作量级参照。
 - 2026-12-13 素材卡失败入口按缺陷修复：根因一是 `TimelineProxySourceProvider` 仅包裹 `TimelineTracks`，素材卡读取到 null Provider，源卡状态恒为空；根因二是共享缓存整包读取失败只标记缓存条目，未回写源状态，导致状态快照与编辑源可能不一致。修复：Provider 上提覆盖预览/轨道/素材栏；`ProxyMediaCache` 增加失败订阅，状态层据所属源标记失败并通知；`proxyStatusOf`/`editSourceOf`/选择统一经 `usableProxyOf` 处理「ready 但缓存已失败」。浏览器复验（`mtjjlqurx1qj8f`）：注入 503 后素材卡显示「代理失败」并提供「重试视频代理」「改用原源（增加带宽）」；故障未恢复时重试仍失败（缓存失败计数 1→2，无假恢复）；恢复后重试生成新代理（200），角标与按钮消失。类型检查、变更文件 ESLint（仅两处存量警告）、7 文件 / 92 用例定向 Vitest 通过。
 - 2026-12-13 按「检查一下是否有bug，死代码」审查修复（工作区未提交）：（1）源触发持有改为幂等注册表 `editor/source-triggers.ts`：首次同步只记录源快照、不为存量视频源建立持有；后续仅对新增或 `src` 变化的视频源持有，移除或改为非视频时释放；修复 effect 重跑（含 StrictMode 第二次执行）会为文档内全部视频源建立持有、触发全量状态查询的问题，并补 4 个回归用例。（2）手动降级按规则 7.4 释放代理 Blob（`media.drop`）；恢复代理先 `prepareBlob` 再通知；`warmReadyProxies` 改按 `editSourceOf` 判断，手动降级源不再因窗口预热重新读取代理，补回归用例并确认旧实现可复现失败。（3）失败回写改用 `knownProxyOf`（缓存失败回调发生在 `canUse` 变 false 之后，不能按 `canUse` 过滤），并中止在途状态查询，避免迟到 ready 覆盖 failed。（4）删除死代码：`sourceUsers`/`retainSource`、`isShort`/`isRangeOnly`、胶片条中已无作用的保留 effect 与相关测试桩；无调用方常量/函数取消导出；`ProxyMediaCache.drop` 仅在确有缓存条目时删除并计 `blob.evict`。验证：`npx tsc --noEmit`、变更文件 ESLint（仅 2 处存量警告）、timeline 全量 Vitest 92 文件 / 1327 用例（单 worker）通过；浏览器复核（`mtjjlqurx1qj8f`）：打开编辑器产生的 `video-previews` 查询恰为卡片「打开意图」预取上限 6 个源（编辑器自身未额外查询），播放 1.8s 正常推进，无新增控制台错误（历史 clearPlan/JSX 解析错误均来自旧页面实例，当前 chunk 已无对应符号）。
-- 2026-12-13 本轮改动已提交（`feat(canvas): 时间线编辑期统一使用单一代理源`，88 文件，未推送）；Spec 状态保持「已确认」，「已实现」仍待用户确认。
-- 尚待确认/未覆盖：导出期间 Range 声明字节（1.26GB）远超源合计（131MB）属既有导出 IO 放大，需另案核查；Worker/计时器残留未在本轮以工具度量；「已实现」状态需用户确认。
+- 2026-12-13 本轮改动已提交（`feat(canvas): 时间线编辑期统一使用单一代理源`，88 文件，未推送）。
+- 2026-12-13 用户回复「提交并改状态」：验收 12 复核发现并修复关闭编辑器后胶片条自建 Worker 未释放——`useFilmstripRuntimeInstance` 将 `WorkerFilmstripFrameSource` 作为注入帧源传入，运行时按共享契约跳过释放；改为运行时通过 `blobOf` 自建并持有帧源，`dispose()` 终止帧源会话与 Worker，外部注入帧源仍不代为释放。新增回归用例并确认旧实现可复现失败。浏览器复测（`mtjjlqurx1qj8f`）：打开→播放→关闭后 Worker 残留 0、对象 URL 14 创建/14 释放、无时间线计时器残留（仅 Next dev `TimeoutManager`）；`npx tsc --noEmit`、变更文件 ESLint、timeline 全量 92 文件 / 1328 用例通过。Spec 状态由用户确认改为「已实现」。
+- 遗留（不阻塞已实现）：导出期间 Range 声明字节（1.26GB）远超源合计（131MB）属既有导出 IO 放大，需另案核查；雪碧图成本仍按待确认事项 4 另行评估。
 - 旧文件 `timeline-proxy-first-media.md` 已标为「已废弃」，仅保留历史实现与验收证据；不再作为实现依据。

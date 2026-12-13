@@ -138,6 +138,11 @@ function yieldEventLoop(): Promise<void> {
 export interface FilmstripRuntimeOptions {
   /** 帧源注入点；缺省创建胶片条专用的 Worker 帧源 */
   frameSource?: FilmstripFrameSource;
+  /**
+   * 运行时自建 Worker 帧源使用的共享代理 Blob 查询；注入 `frameSource` 时忽略。
+   * 经此入口创建的帧源归运行时所有，`dispose()` 会释放其 Worker/会话。
+   */
+  blobOf?: (src: string) => Blob | null;
 }
 
 export class FilmstripRuntime {
@@ -166,9 +171,13 @@ export class FilmstripRuntime {
   private frozen = false;
 
   constructor(options: FilmstripRuntimeOptions = {}) {
-    // 编辑器挂载内复用同一帧源：解码会话与 Worker 生命周期和运行时对齐
+    // 编辑器挂载内复用同一帧源：解码会话与 Worker 生命周期和运行时对齐。
+    // 注入帧源由调用方共享，运行时不代为释放；自建帧源（含代理 Blob 查询）
+    // 归运行时所有，卸载时必须一并释放 Worker 与会话。
     this.ownsFrameSource = options.frameSource === undefined;
-    this.frameSource = options.frameSource ?? new WorkerFilmstripFrameSource();
+    this.frameSource = options.frameSource ?? new WorkerFilmstripFrameSource(
+      options.blobOf ? { blobOf: options.blobOf } : undefined,
+    );
   }
 
   get isDisposed(): boolean {
@@ -994,11 +1003,7 @@ export class FilmstripRuntime {
 export function useFilmstripRuntimeInstance(proxyMedia?: ProxyMediaCache): FilmstripRuntime {
   const [runtime] = useState(() => (
     proxyMedia
-      ? new FilmstripRuntime({
-          frameSource: new WorkerFilmstripFrameSource({
-            blobOf: (src) => proxyMedia.blobFor(src),
-          }),
-        })
+      ? new FilmstripRuntime({ blobOf: (src) => proxyMedia.blobFor(src) })
       : new FilmstripRuntime()
   ));
   const disposeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
