@@ -202,6 +202,11 @@ export class PreviewProxyCache {
     return this.entries.get(previewProxyKeyOf(proxy.url))?.state !== "failed";
   }
 
+  /** 短代理整包是否已就绪；用于同一代理变体内 Range 句柄升级为 Blob 句柄（规则 3.2）。 */
+  hasBlob(proxy: PreviewProxyDescriptor): boolean {
+    return this.entries.get(previewProxyKeyOf(proxy.url))?.blob != null;
+  }
+
   /**
    * 解析代理源。短代理 Blob 已就绪时直接返回 Blob；否则返回代理 Range 描述，
    * 并在后台启动（或复用）整包读取。失败返回 null，由引擎回退原源。

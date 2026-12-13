@@ -190,6 +190,7 @@ function fakeProxyCache(): NonNullable<PlaybackEngineOptions["proxyCache"]> {
   return {
     sourceFor: vi.fn(async () => null),
     canUse: vi.fn(() => true),
+    hasBlob: vi.fn(() => false),
     pin: vi.fn(),
     unpin: vi.fn(),
     prepare: vi.fn(),
@@ -1080,6 +1081,7 @@ describe("PlaybackEngine", () => {
     const proxyCache = {
       sourceFor,
       canUse: vi.fn(() => true),
+      hasBlob: vi.fn(() => false),
       pin: vi.fn(),
       unpin: vi.fn(),
       prepare: vi.fn(),
@@ -1155,6 +1157,97 @@ describe("PlaybackEngine", () => {
     engine.dispose();
   });
 
+  it("短代理整包在首次定位后完成时，同一变体升级为 Blob 源", async () => {
+    const proxy = {
+      url: "http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4",
+      duration: 5,
+      width: 480,
+      height: 270,
+      fps: null,
+    };
+    const reportSourceFailure = vi.fn();
+    const proxySources = {
+      previewStatusOf: vi.fn(() => ({ status: "ready" as const, proxy })),
+      retainPreviewRequest: vi.fn(() => () => undefined),
+      reportSourceFailure,
+    } as unknown as NonNullable<PlaybackEngineOptions["proxySources"]>;
+    let blobReady = false;
+    const sourceFor = vi.fn(async () => (blobReady
+      ? {
+          type: "blob" as const,
+          id: "proxied-video",
+          kind: "video" as const,
+          src: "noxrea-file:one",
+          version: "proxy:http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4",
+          blob: new Blob(["proxied"]),
+        }
+      : {
+          type: "url" as const,
+          id: "proxied-video",
+          kind: "video" as const,
+          src: "noxrea-file:one",
+          version: "proxy:http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4@url-1",
+          url: "https://signed.test/proxy.mp4",
+          delivery: "signed" as const,
+          credentials: "include" as RequestCredentials,
+          profile: "playback" as const,
+        }));
+    const proxyCache = {
+      sourceFor,
+      canUse: vi.fn(() => true),
+      hasBlob: vi.fn(() => blobReady),
+      pin: vi.fn(),
+      unpin: vi.fn(),
+      prepare: vi.fn(),
+      cancelLoads: vi.fn(),
+      drop: vi.fn(),
+      refresh: vi.fn(),
+      retainSources: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as NonNullable<PlaybackEngineOptions["proxyCache"]>;
+    const acquired: Array<{ variant?: string; source: { type: string } }> = [];
+    const pool = {
+      register: (
+        source: { id: string; type: string },
+        options?: { variant?: string },
+      ) => ({
+        id: source.id,
+        kind: "video" as const,
+        source,
+        ...(options?.variant ? { variant: options.variant } : {}),
+      }),
+      acquire: vi.fn(async (handle: { variant?: string; source: { type: string } }) => {
+        acquired.push(handle);
+        return null;
+      }),
+      prefetchWindow: vi.fn(async () => prefetchResult()),
+      cancelSession: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as MediaSessionPool;
+    const engine = engineWithSink(sink(), { pool, proxySources, proxyCache });
+
+    engine.setDocument(videoDocument());
+    await flush();
+    // 首次定位时整包读取尚未完成：本次会话使用代理 Range 源。
+    await engine.beginScrub(1);
+    await flush();
+    expect(acquired.at(-1)?.variant?.startsWith("proxy:")).toBe(true);
+    expect(acquired.at(-1)?.source.type).toBe("url");
+    await engine.endScrub(1);
+    await flush();
+
+    // 整包读取在本次拖动后完成；下一次边界同一变体升级为 Blob 源。
+    blobReady = true;
+    await engine.beginScrub(2);
+    await flush();
+    expect(sourceFor).toHaveBeenCalledTimes(2);
+    expect(acquired.at(-1)?.variant?.startsWith("proxy:")).toBe(true);
+    expect(acquired.at(-1)?.source.type).toBe("blob");
+    expect(engine.getMediaStats()["preview.proxy.blob.upgrade"]).toBe(1);
+    expect(reportSourceFailure).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
   it("代理变体解码失败后按当前播放头立即重绘原源", async () => {
     const proxy = {
       url: "http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4",
@@ -1180,6 +1273,7 @@ describe("PlaybackEngine", () => {
     const proxyCache = {
       sourceFor,
       canUse: vi.fn(() => true),
+      hasBlob: vi.fn(() => false),
       pin: vi.fn(),
       unpin: vi.fn(),
       prepare: vi.fn(),

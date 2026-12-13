@@ -137,7 +137,7 @@
 
 ### 6. 可观测性
 
-6.1 统计至少包含：`preview.proxy.request`、`preview.proxy.ready`、`preview.proxy.failed`、`preview.proxy.requestFailed`、`preview.proxy.selected.proxy`、`preview.proxy.selected.source`、`preview.proxy.readyDuringSession`、`preview.proxy.blob.load`、`preview.proxy.blob.loadFailed`、`preview.proxy.blob.bytes`、`preview.proxy.blob.evict`、`preview.proxy.fallback.decode`、`preview.proxy.cacheHit`，以及规则 5.5 的引擎侧计数 `anchor.skipProxy`。
+6.1 统计至少包含：`preview.proxy.request`、`preview.proxy.ready`、`preview.proxy.failed`、`preview.proxy.requestFailed`、`preview.proxy.selected.proxy`、`preview.proxy.selected.source`、`preview.proxy.readyDuringSession`、`preview.proxy.blob.load`、`preview.proxy.blob.loadFailed`、`preview.proxy.blob.bytes`、`preview.proxy.blob.evict`、`preview.proxy.blob.upgrade`（同一代理变体由 Range URL 句柄升级为 Blob 句柄）、`preview.proxy.fallback.decode`、`preview.proxy.cacheHit`，以及规则 5.5 的引擎侧计数 `anchor.skipProxy`。
 
 6.2 统计按源聚合，不记录用户媒体 URL、签名参数或逐帧内容；日志只记录源逻辑键、代理摘要、状态与字节数。浏览器验收区分「代理 Blob 命中」「代理 Range 命中」「原源回退」，不得用单一 Network 请求数代替。
 
@@ -233,7 +233,7 @@
 
 ### 14. 当前状态
 
-- 2026-12-13 用户回复「确认推荐方案」，状态为「已确认」。实现已完成并随本次提交入库（未推送）；状态未改为「已实现」，等待用户完成剩余走查项。
+- 2026-12-13 用户回复「确认推荐方案」，状态为「已确认」。实现已完成并随提交 `25f8d7b5` 入库（未推送）；验收中新发现的短代理 Blob 升级缺陷已修复并补充测试（工作区未提交）；状态未改为「已实现」，等待用户完成剩余走查项。
 - 已实现：
   - 共享按源代理状态层 `timeline-proxy-sources.ts`：胶片条与预览共用一次状态请求/轮询；胶片条 300ms 初始等待、可见触发、批量稀疏解码与回退规则不变。
   - 编辑器级 `PreviewProxyCache`：短代理 ≤120s 整包 GET → Blob LRU（64 MiB / 4 项 / 2 并发）；`Content-Length` 或流式超 24 MiB 转代理 Range；长代理只提供解析后的 Range 描述；含取消、pin、按源释放与统计。
@@ -241,6 +241,7 @@
   - `MediaSessionPool` / `session-worker` 按「媒体键 + 源版本 + 变体」隔离会话、Blob/UrlSource、顺序窗口、回退环与失败状态。
   - `PreviewScheduler` 按变体隔离帧缓存与 presented 记录；代理层解码错误触发按源回退。
   - 代理变体解码失败：引擎删除该源代理计划、释放 Blob，并按当前播放头重绘原源；微任务合并同一目标的多个失败层，当前定位立即回退（规则 2.6）。
+  - 同一代理变体的 URL→Blob 升级（规则 3.2）：短代理整包在首次定位之后才完成时，`PlaybackEngine.ensureSource` 在构建下一个定位目标时发现同一代理变体已有 Range URL 句柄且 `PreviewProxyCache.hasBlob` 为真，删除旧句柄登记与 anchor 记录，改以 Blob 源注册并记 `preview.proxy.blob.upgrade`。旧 URL 句柄不调用 `pool.releaseSource`（避免把在途请求以失败结束并误触回退），留给已发出请求自然完成，Worker 源会话按 LRU 关闭。
   - 原源 anchor 采样跳过（规则 5.5）：`runAnchorSampling` 执行时查询共享代理状态，原源句柄在 `ready`/`pending` 时删除需求并记 `anchor.skipProxy`；`failed` / `request-failed` / `unknown` 维持原源采样；代理变体句柄不受影响。
 - 已验证事实（2026-12-13，浏览器走查 + 自动化）：
   - 短代理命中：项目「Test」时间线（30s，1 个视频源 `aab38a16…`，代理 `…_f7fee08d1d3cd167.mp4`）。代理就绪并完成一次整包读取（799,315 B）后，在同一片段内做 20 次往返拖动（每次 5 个中间目标 + settle）：Network 滚动 500 条窗口无新增请求；Worker 消息中 scrub/exact 帧均为 `variant=proxy:…`、`source.type=blob`；统计 `preview.proxy.blob.load=1`、`preview.proxy.blob.bytes=799315`、`preview.proxy.cacheHit=1`、`preview.proxy.selected.proxy=26`；无 `fallback.decode`、`loadFailed`、`evict`、`overLimit`。
@@ -248,14 +249,16 @@
   - 会话内不切换：新增 `playback-engine.test.ts`「暂停拖动按边界固定代理变体，代理中途就绪不切换，播放回到原源」，覆盖 unknown→ready 期间拖动与 settle 保持原源、`readyDuringSession=1`、下一次 `beginScrub` 才选代理。
   - 播放回到原源：播放期间 Worker 的 exact 帧为 `variant=original`、`source.type=url`；暂停后下一帧恢复 `variant=proxy`、`source.type=blob`。播放只新增音频 m4a Range 请求，未新增代理请求。
   - 代理层解码失败回退（单测）：代理变体 acquire 失败后，引擎删除代理计划并在代理 acquire 之后重新以原源 acquire 当前播放头帧；同目标多个失败层只排队一次原源重绘。
+  - 多源 Blob 升级（浏览器）：项目 `mtjjlqurx1qj8f`（两个约 51s 视频源）。修复前第二源首次定位时整包尚未就绪，句柄固定为代理 Range URL；整包随后完成（`preview.proxy.blob.load=2`、`blob.bytes=3,853,842`，第二源整包 3,853,842 B）后仍持续 `sourceType:"url"`。修复后同一变体在下一目标构建出现 `sourceType:"blob"`，统计 `preview.proxy.blob.upgrade=1`。单测「短代理整包在首次定位后完成时，同一变体升级为 Blob 源」覆盖升级与不误报失败。
+  - 代理解码失败回退（浏览器）：将包含 `/_renditions/proxy/` 的 GET 替换为 200 + 11 B 假 MP4 后，seek 到 75s：Worker 先以代理 `variant=proxy:…` + Blob 解码，5ms 后以原源 `variant=null` + `sourceType:"url"` 对当前定位 exact 重绘；其后 seek 到 59.4s 均为原源，未再请求该代理。dispose 统计 `preview.proxy.fallback.decode=2`、`filmstrip.proxy.fallback=2`（两个视频源的代理均被假响应替换，胶片条按源各上报一次；归因按计数推断）、`preview.proxy.blob.upgrade=2`、`preview.proxy.blob.evict=2`、`blob.bytes=0`。失败后本次挂载不再选择代理，符合验收 4。
   - 共享状态：单源挂载统计 `filmstrip.proxy.request=1`、`preview.proxy.request=1`，两者 `ready=1`，仅一条状态请求链。
   - 生命周期：关闭编辑器后 dispose 快照无残留代理读取/计时器；`PreviewProxyCache.dispose` 清空 Blob 条目与字节。
   - 长代理（>120s）：新建 126.02s 测试源（原文件 9,752,387 B，480×270 代理 3,846,538 B）。暂停 seek 到 56s 时 Worker exact 帧使用 `variant=proxy:…`、`source.type=url` 的代理地址；同一代理 URL 的 1 KiB Range 探测返回 206（`Content-Range: bytes 0-1023/3846538`，中段 Range 同为 206），缓存统计无 `preview.proxy.blob.load` / `blob.bytes` / `overLimit`，未发生整包读取。
   - 原源 anchor 跳过（规则 5.5）：项目 `mtjjlqurx1qj8f`（两段约 51s 源、代理已就绪）冷开编辑器后，原源只有首帧允许的 3 个 Range 读取（0-、尾部 68091904-、851968-），anchor 池不再出现 ±15s 窗口读取；修复前同一路径实测 anchor 池发出 36 个原源 Range，最长读到 19,595,264 字节。关闭编辑器后 dispose 快照 `anchor.skipProxy=1`、无 `anchor.start`；多边界冷开（打开后立即移动播放头并继续往返拖动）`anchor.skipProxy=3`、仍无 `anchor.start`，代理就绪后的会话按代理变体采样 anchor（Worker `sample-anchors` 带 `proxy:…`，15 帧）。播放期间仍为原源解码，暂停后的 settle 回到代理变体。单测覆盖原源采样在代理 ready/pending 时跳过、failed 时保留（`playback-engine.test.ts`）。
 - 未验证 / 待用户走查：
-  - 代理请求失败 / 401/403/404 / 解码失败的真实回退；单测覆盖缓存失败、调度器 `onLayerError` 与引擎按当前播放头重绘原源，浏览器未构造失败。
-  - 多视频源变体隔离与 `MAX_SOURCES=4` 双变体淘汰；单测覆盖池变体隔离，浏览器当前只有 1 个视频源。
+  - 代理 HTTP 请求失败 / 401/403/404 的真实回退：解码失败已在浏览器构造并验证；请求失败路径仍只有单测覆盖（缓存 `load` 失败、`refresh`）。
+  - 多源变体隔离已在 `mtjjlqurx1qj8f` 两源浏览器验证（`0a98…` / `d991…` 变体各自隔离、无混帧）；`MAX_SOURCES=4` 双变体淘汰未构造显式日志验证，仅观察两源两变体并存无异常。
   - 480p 画质、24 MiB / 64 MiB 上限在真实长素材下的手感（用户走查；走查项目「代理走查 126s（自动生成）」已准备，126.02s 单片段）。
   - 首帧相对既有基线的显式耗时未计时；仅确认首个边界未选代理、拖动期 Blob 生效。
-- 自动化检查（2026-12-13 提交前复跑）：`npx tsc --noEmit` 通过；`npx vitest run src/__tests__/features/canvas/timeline --maxWorkers=1` 91 文件 / 1332 用例通过；`use-video-previews` 9 用例通过；本次改动文件 ESLint 0 error（2 条既有 warning）；`npm run check:spec-links` 通过（506 条链接 / 1377 处路径引用）。
-- 下一步：用户走查画质、手感与代理失败回退；验收通过后由用户决定是否将状态改为「已实现」并推送。
+- 自动化检查（2026-12-13 验收修复后复跑）：`npx tsc --noEmit` 通过；`npx vitest run src/__tests__/features/canvas/timeline --maxWorkers=1` 91 文件 / 1333 用例通过；`use-video-previews` 9 用例通过；本次修复文件 ESLint 无输出（0 error / 0 warning）；`npm run check:spec-links` 通过（506 条链接 / 1377 处路径引用）。
+- 下一步：用户走查 480p 画质与拖动手感；随后由用户决定是否提交本次升级修复、是否将状态改为「已实现」并推送。

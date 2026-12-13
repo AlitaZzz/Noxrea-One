@@ -1002,7 +1002,23 @@ export class PlaybackEngine {
     const proxy = this.pausedProxyPlan.get(ref.sourceId) ?? null;
     const key = visualSourceKeyOf(ref.sourceId, proxy);
     const existing = sources.get(key);
-    if (existing) return existing;
+    if (existing) {
+      // 短代理可能在首次定位后才完成整包读取：同一代理变体在新目标构建时
+      // 升级为 Blob 源（规则 3.2）。旧 URL 句柄留给已发出的请求自然完成，
+      // Worker 会话按 LRU 关闭；不中止，避免被误判为代理解码失败（规则 2.6）。
+      if (
+        proxy
+        && "type" in existing.source
+        && existing.source.type === "url"
+        && this.proxyCache?.hasBlob(proxy)
+      ) {
+        this.anchorHandles.delete(mediaSourceKeyOf(existing));
+        sources.delete(key);
+        this.stats.increment("preview.proxy.blob.upgrade");
+      } else {
+        return existing;
+      }
+    }
     const storeKey = sourceKeyOf(ref.kind, ref.src);
     const resolved = await this.sourceStore.acquire(storeKey);
     if (proxy && this.proxyCache) {

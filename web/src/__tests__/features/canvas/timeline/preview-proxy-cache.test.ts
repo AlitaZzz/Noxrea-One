@@ -87,6 +87,7 @@ describe("PreviewProxyCache", () => {
     });
     await flush();
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(cache.hasBlob(proxyOf())).toBe(true);
     expect(credentialsMock).toHaveBeenCalledWith("signed");
 
     const second = await cache.sourceFor(REF, proxyOf());
@@ -113,6 +114,7 @@ describe("PreviewProxyCache", () => {
 
     expect(source?.type).toBe("url");
     expect(fetcher).not.toHaveBeenCalled();
+    expect(cache.hasBlob(long)).toBe(false);
     cache.dispose();
   });
 
