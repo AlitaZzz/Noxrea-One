@@ -7,8 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const { checkTimelineExportSupport, prepareTimelineExport, renderTimelineExport } = vi.hoisted(() => ({
+const {
+  checkTimelineExportSupport,
+  checkTimelineExportSettingsSupport,
+  prepareTimelineExport,
+  renderTimelineExport,
+} = vi.hoisted(() => ({
   checkTimelineExportSupport: vi.fn(),
+  checkTimelineExportSettingsSupport: vi.fn(),
   prepareTimelineExport: vi.fn(),
   renderTimelineExport: vi.fn(),
 }));
@@ -41,11 +47,13 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
 vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/timeline/export/render")>(),
   checkTimelineExportSupport,
+  checkTimelineExportSettingsSupport,
   prepareTimelineExport,
   renderTimelineExport,
 }));
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
+import type { TimelineExportSupport } from "@/features/canvas/timeline/export/plan";
 import {
   createEmptyTimelineData,
   createTimelineClipTransform,
@@ -56,6 +64,16 @@ import { NODE_TYPE } from "@/lib/constants";
 
 const NODE_ID = "timeline-export-support";
 const SOURCE_KEY = "1/aa/0000000000000000000000000000000000000000000000000000000000000001";
+
+const SUPPORT_ALL: TimelineExportSupport = {
+  "1080p": ["high", "standard", "small"],
+  "720p": ["high", "standard", "small"],
+};
+const SUPPORT_1080: TimelineExportSupport = {
+  "1080p": ["high", "standard", "small"],
+  "720p": [],
+};
+const SUPPORT_NONE: TimelineExportSupport = { "1080p": [], "720p": [] };
 
 function timelineData(): TimelineNodeData {
   const empty = createEmptyTimelineData("导出探测测试");
@@ -120,9 +138,13 @@ async function exportButton(): Promise<HTMLElement> {
 
 beforeEach(() => {
   checkTimelineExportSupport.mockReset();
-  checkTimelineExportSupport.mockResolvedValue(false);
+  checkTimelineExportSupport.mockResolvedValue(SUPPORT_NONE);
+  checkTimelineExportSettingsSupport.mockReset();
+  checkTimelineExportSettingsSupport.mockResolvedValue("supported");
   prepareTimelineExport.mockReset();
   renderTimelineExport.mockReset();
+  flushAndWait.mockReset();
+  flushAndWait.mockResolvedValue(undefined);
   useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
   useCanvasStore.setState({ nodes: [] });
 });
@@ -167,7 +189,7 @@ describe("TimelineEditor 导出能力探测三态（10.25，实现先行待用�
   });
 
   it("探测成功但无档位：unsupported 文案", async () => {
-    checkTimelineExportSupport.mockResolvedValue([]);
+    checkTimelineExportSupport.mockResolvedValue(SUPPORT_NONE);
     mountEditor();
 
     const button = await exportButton();
@@ -177,7 +199,7 @@ describe("TimelineEditor 导出能力探测三态（10.25，实现先行待用�
   });
 
   it("探测成功且有档位：导出按钮启用", async () => {
-    checkTimelineExportSupport.mockResolvedValue(["1080p", "720p"]);
+    checkTimelineExportSupport.mockResolvedValue(SUPPORT_ALL);
     mountEditor();
 
     const button = await exportButton();
@@ -189,7 +211,7 @@ describe("TimelineEditor 导出能力探测三态（10.25，实现先行待用�
 
 describe("导出前持久化", () => {
   it("先冲刷画布保存，再准备导出计划", async () => {
-    checkTimelineExportSupport.mockResolvedValue(["1080p"]);
+    checkTimelineExportSupport.mockResolvedValue(SUPPORT_1080);
     const order: string[] = [];
     flushAndWait.mockClear();
     flushAndWait.mockImplementation(async () => {
@@ -213,11 +235,44 @@ describe("导出前持久化", () => {
     await waitFor(() => expect(renderTimelineExport).toHaveBeenCalledTimes(1));
     expect(order).toEqual(["flush", "prepare"]);
   });
+
+  it("保存冲刷期间导出入口禁用，不会再次打开设置", async () => {
+    checkTimelineExportSupport.mockResolvedValue(SUPPORT_1080);
+    let resolveFlush!: () => void;
+    flushAndWait.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveFlush = resolve; }),
+    );
+    prepareTimelineExport.mockResolvedValue({
+      data: timelineData(),
+      width: 1080,
+      height: 1920,
+      duration: 2,
+    });
+    renderTimelineExport.mockResolvedValue({ key: "export-key", size: 1 });
+    mountEditor();
+
+    fireEvent.click(await exportButton());
+    fireEvent.click(await screen.findByText("common.confirm"));
+    await waitFor(() => expect(flushAndWait).toHaveBeenCalledTimes(1));
+
+    // flush 在途 exporting 尚未置位：导出入口必须立即禁用，弹层不能再打开
+    expect(screen.queryByText("timeline.export.settingsTitle")).toBeNull();
+    const busyTrigger = await exportButton();
+    expect(busyTrigger).toBeDisabled();
+    expect(busyTrigger.getAttribute("aria-label")).toContain("timeline.editor.exporting");
+    fireEvent.click(busyTrigger);
+    expect(screen.queryByText("timeline.export.settingsTitle")).toBeNull();
+    resolveFlush();
+
+    await waitFor(() => expect(renderTimelineExport).toHaveBeenCalledTimes(1));
+    expect(prepareTimelineExport).toHaveBeenCalledTimes(1);
+    expect(flushAndWait).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("编辑器只读绑定（导出期间）", () => {
   it("导出进行中检查器视觉属性禁用，导出完成后恢复可编辑", async () => {
-    checkTimelineExportSupport.mockResolvedValue(["1080p"]);
+    checkTimelineExportSupport.mockResolvedValue(SUPPORT_1080);
     let resolvePrepare!: (plan: unknown) => void;
     prepareTimelineExport.mockImplementation(
       () => new Promise((resolve) => { resolvePrepare = resolve; }),

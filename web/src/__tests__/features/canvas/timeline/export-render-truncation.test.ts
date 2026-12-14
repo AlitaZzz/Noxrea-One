@@ -508,7 +508,7 @@ function videoFrames(count: number) {
 }
 
 function buildPlan(data: TimelineNodeData): TimelineExportPlan {
-  const built = buildTimelineExportPlan(data, "1080p");
+  const built = buildTimelineExportPlan(data, { resolution: "1080p", quality: "standard" });
   if (!built.ok) throw new Error(`plan failed: ${built.reason}`);
   return built.plan;
 }
@@ -713,7 +713,10 @@ describe("时间线导出变速音频", () => {
     harness.canvasFrames = videoFrames(180);
     harness.audioBuffers = [{ timestamp: 0, buffer: fakeAudioBuffer(6) }];
 
-    const plan = buildTimelineExportPlan(retimed.data, "1080p");
+    const plan = buildTimelineExportPlan(retimed.data, {
+      resolution: "1080p",
+      quality: "standard",
+    });
     if (!plan.ok) throw new Error(`plan failed: ${plan.reason}`);
     expect(plan.plan.duration).toBe(6);
     expect(plan.plan.audioClips[0]!.layout.startTick).toBe(0);

@@ -21,8 +21,11 @@ import { describe, expect, it } from "vitest";
 const SRC = path.join(fileURLToPath(new URL("../../../", import.meta.url)), "src");
 const TIMELINE_DIR = path.join(SRC, "features", "canvas", "timeline");
 const ENCODING_FILE = path.join("features", "canvas", "timeline", "export", "encoding.ts");
-/** 生产代码 `canEncodeVideo("avc", …)` 调用点基线：面板闸门与导出预检（新增时同步更新） */
-const CAPABILITY_CALLS = 2;
+/**
+ * 生产代码 `canEncodeVideo("avc", …)` 调用点基线：全部探测（编辑器矩阵、确认探测、
+ * 导出预检）共用 `export/render.ts` 的 `canEncodeTimelineVideo` 一处（新增时同步更新）。
+ */
+const CAPABILITY_CALLS = 1;
 /** `new CanvasSource(...)` 调用点基线：只允许编码工厂一处 */
 const CANVAS_SOURCE_CREATIONS = 1;
 

@@ -72,10 +72,15 @@ import type { TimelinePreviewErrorNotice } from "@/features/canvas/timeline/edit
 import { commitTimelineOutputNode } from "@/features/canvas/timeline/export/output-node";
 import {
   buildTimelineExportPlan,
+  EMPTY_TIMELINE_EXPORT_SUPPORT,
   estimateTimelineExportBytes,
-  type TimelineExportResolution,
+  timelineExportAvailableResolutions,
+  type TimelineExportProbeResult,
+  type TimelineExportSettings,
+  type TimelineExportSupport,
 } from "@/features/canvas/timeline/export/plan";
 import {
+  checkTimelineExportSettingsSupport,
   checkTimelineExportSupport,
   prepareTimelineExport,
   renderTimelineExport,
@@ -173,6 +178,7 @@ import { setAudioPeaksScanPaused } from "@/lib/audio-peaks";
 import { NODE_TYPE } from "@/lib/constants";
 import { credentialsForDelivery, isAbortError } from "@/lib/file-access";
 import { kindOfBlob } from "@/lib/upload-formats";
+import { formatBytes } from "@/lib/utils/format";
 import { createDerivedIntentId } from "@/lib/utils/upload-authorization";
 
 import { createClipVolumePreviewStore } from "./clip-volume-preview";
@@ -286,17 +292,13 @@ function inlineTextEditExists(
     && track.clips.some((clip) => clip.id === edit.clipId);
 }
 
-function formatBytes(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
   const { message, notification } = useAppFeedback();
   const draft = useTimelineDraft(initialData);
   // 事件期读取权威草稿：异步提交可能已发布但尚未渲染，渲染 props 会落后一拍。
-  const { getData: getDraftData } = draft;
+  const { getData: getDraftData, getSnapshot } = draft;
   const nodes = useCanvasStore((state) => state.nodes);
   const node = nodes.find((candidate) => candidate.id === nodeId);
   const nodeSelected = node?.selected === true;
@@ -324,12 +326,14 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmSourceRemoval, setConfirmSourceRemoval] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  // flush 到渲染开始之间也视为导出中：导出入口必须同步禁用，避免设置弹层在 Portal 中继续可交互
+  const [exportStarting, setExportStarting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
-  const [exportSupport, setExportSupport] = useState<{
+  const [exportSupportState, setExportSupportState] = useState<{
     /** 能力缓存键：`宽x高x帧率`，三者任一变化都重新探测（规则 7.3） */
     key: string;
     /** null 表示探测本身失败（模块加载/探测异常），与「探测成功但能力不支持」严格区分 */
-    supported: TimelineExportResolution[] | null;
+    supported: TimelineExportSupport | null;
   } | null>(null);
   const [previewSuspended, setPreviewSuspended] = useState(false);
   // 片段拖动/裁剪、播放头拖动会话激活：Escape 先取消会话，不关闭编辑器（10.11.3.6）
@@ -550,6 +554,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const mountedRef = useRef(true);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
+  // 覆盖 flush 等待窗口：该期间 exporting 尚未置位，同步 ref 防止再次确认启动第二次导出
+  const exportBusyRef = useRef(false);
   const pendingLocateRef = useRef<string | null>(null);
   const hostInvalidRef = useRef(false);
   const lastSyncedDataRef = useRef<TimelineNodeData | null>(null);
@@ -637,14 +643,17 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     const target = findTextTarget(draft.data, inlineTextEdit, inlineTextEdit.time);
     return target ? { trackId: track.id, clip, target, frame: previewFrame } : null;
   }, [draft.data, inlineTextEdit, previewFrame]);
-  const exportResolutions = exportSupport?.key === exportSupportKey ? (exportSupport.supported ?? []) : [];
-  const exportStatus = exportSupport?.key !== exportSupportKey
+  const supportedExportMatrix = exportSupportState?.key === exportSupportKey
+    ? exportSupportState.supported
+    : null;
+  const exportStatus = exportSupportState?.key !== exportSupportKey
     ? "checking" as const
-    : exportSupport.supported === null
+    : supportedExportMatrix === null
       ? "probeFailed" as const
-      : exportResolutions.length > 0
+      : timelineExportAvailableResolutions(supportedExportMatrix).length > 0
         ? "supported" as const
         : "unsupported" as const;
+  const exportSupportMatrix = supportedExportMatrix ?? EMPTY_TIMELINE_EXPORT_SUPPORT;
   // 片段命令启用条件与禁用原因：工具栏按钮、`S`/`Delete` 快捷键共用同一判定（规则 10.8.3.4）。
   // 返回 null 表示可用；原因优先级按规则固定，不在此处追加临时分支。
   const splitDisabledReason = useMemo(() => {
@@ -1003,11 +1012,11 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     let cancelled = false;
     void checkTimelineExportSupport(draft.data.width, draft.data.height, fpsNumber)
       .then((supported) => {
-        if (!cancelled) setExportSupport({ key: exportSupportKey, supported });
+        if (!cancelled) setExportSupportState({ key: exportSupportKey, supported });
       })
       .catch(() => {
         // 探测失败不等于能力不支持：保留可区分状态，避免把基础设施问题误报给用户。
-        if (!cancelled) setExportSupport({ key: exportSupportKey, supported: null });
+        if (!cancelled) setExportSupportState({ key: exportSupportKey, supported: null });
       });
     return () => {
       cancelled = true;
@@ -3116,8 +3125,8 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     requestClose();
   }, [requestClose]);
 
-  const handleExport = useCallback(async (exportResolution: TimelineExportResolution) => {
-    if (exporting || closedRef.current) return;
+  const handleExport = useCallback(async (exportSettings: TimelineExportSettings) => {
+    if (exporting || exportBusyRef.current || closedRef.current) return;
     // 导出取点击时的同步快照：渲染值可能漏掉刚发布、尚未渲染的提交（10.23.4.7）。
     const snapshot = draft.getSnapshot();
     if (!hasVisualClip(snapshot.data) && !hasTextClip(snapshot.data)) {
@@ -3128,11 +3137,26 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     if (closedRef.current) return;
     // 派生上传授权由服务端校验「已持久化」的时间线节点；必须等刚写回的节点
     // 通过画布保存落库，不能依赖 2s 防抖在编码结束前恰好完成。
-    await flushCanvasSave();
-    if (!mountedRef.current || closedRef.current) return;
+    // 从 flush 到导出结束始终占用 busy：await 返回后的微任务队列中可能还排着
+    // 第二次确认的探测回调，彼时 exporting 尚未提交渲染，只有同步 ref 能拦住。
+    exportBusyRef.current = true;
+    setExportStarting(true);
+    try {
+      await flushCanvasSave();
+    } catch (error) {
+      exportBusyRef.current = false;
+      if (mountedRef.current) setExportStarting(false);
+      throw error;
+    }
+    if (!mountedRef.current || closedRef.current) {
+      exportBusyRef.current = false;
+      if (mountedRef.current) setExportStarting(false);
+      return;
+    }
     // 导出前结束就地编辑，未提交草稿按取消丢弃（与播放一致）。
     setInlineTextEdit(null);
     setExporting(true);
+    setExportStarting(false);
     setExportProgress(0);
     lastExportPercentRef.current = -1;
     setPreviewSuspended(true);
@@ -3145,9 +3169,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     exportAbortRef.current = controller;
     let uploadReason: string | undefined;
     try {
-      const plan = await prepareTimelineExport(snapshot.data, exportResolution);
+      const plan = await prepareTimelineExport(snapshot.data, exportSettings);
       if (!projectId) throw new TimelineExportError("authorization");
-      const estimatedBytes = estimateTimelineExportBytes(plan.duration, exportResolution);
+      const estimatedBytes = estimateTimelineExportBytes(plan.duration, exportSettings);
       // 授权契约只接受 [A-Za-z0-9_-]；节点 ID / 分辨率不能直接拼进 intent
       const intentId = createDerivedIntentId();
       const result = await renderTimelineExport(plan, {
@@ -3221,10 +3245,12 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         });
       }
     } finally {
+      exportBusyRef.current = false;
       if (exportAbortRef.current === controller) exportAbortRef.current = null;
       filmstripRuntime.setFrozen(false);
       if (mountedRef.current) {
         setExporting(false);
+        setExportStarting(false);
         setExportProgress(0);
         setPreviewSuspended(false);
       }
@@ -3243,6 +3269,24 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     t,
   ]);
 
+  // 导出设置确认时的精确探测：读取权威快照，尺寸/帧率与 prepareTimelineExport 同源。
+  const probeExportSettings = useCallback(
+    async (exportSettings: TimelineExportSettings): Promise<TimelineExportProbeResult> => {
+      const data = getSnapshot().data;
+      try {
+        return await checkTimelineExportSettingsSupport(
+          data.width,
+          data.height,
+          frameRateToNumber(data.fps),
+          exportSettings,
+        );
+      } catch {
+        return "probe-failed";
+      }
+    },
+    [getSnapshot],
+  );
+
   // 与 handleExport 同源读取同步快照：已发布但未渲染的提交不得让导出按钮过期禁用。
   const snapshotData = draft.getSnapshot().data;
   const exportPlan = useMemo(
@@ -3250,6 +3294,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
     [snapshotData],
   );
   const canExport = !exporting
+    && !exportStarting
     && !previewGestureActive
     && exportStatus === "supported"
     && exportPlan.ok;
@@ -3262,7 +3307,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         ? "gesture"
         : "enabled";
   // 禁用原因与启用条件同源：导出按钮当前不可点击时，用户必须能读到为什么
-  const exportDisabledReason = previewGestureActive
+  const exportDisabledReason = exporting || exportStarting
+    ? t("timeline.editor.exporting")
+    : previewGestureActive
     ? t("timeline.preview.finishTransform")
     : exportPlan.ok
     ? exportStatus === "unsupported"
@@ -3346,8 +3393,10 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
           exportProgress={exportProgress}
           canExport={canExport}
           exportDisabledReason={exportDisabledReason}
-          exportResolutions={exportResolutions}
-          onExport={(resolution) => { void handleExport(resolution); }}
+          exportSupport={exportSupportMatrix}
+          exportDuration={duration}
+          probeExportSettings={probeExportSettings}
+          onExport={(settings) => { void handleExport(settings); }}
           onCancelExport={() => exportAbortRef.current?.abort()}
         />
 

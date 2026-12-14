@@ -12,7 +12,11 @@ import { useTranslation } from "react-i18next";
 import { CloseOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { TimelineExportResolution } from "@/features/canvas/timeline/export/plan";
+import type {
+  TimelineExportProbeResult,
+  TimelineExportSettings,
+  TimelineExportSupport,
+} from "@/features/canvas/timeline/export/plan";
 
 import { TIMELINE_HEADER_HEIGHT } from "./geometry";
 import { TimelineExportControl } from "./TimelineExportControl";
@@ -26,8 +30,11 @@ export interface TimelineHeaderProps {
   canExport: boolean;
   /** 导出禁用原因；启用时为 null。用于按钮可访问名称与 Tooltip（规则 6.12 / 5.11） */
   exportDisabledReason: string | null;
-  exportResolutions: readonly TimelineExportResolution[];
-  onExport: (resolution: TimelineExportResolution) => void;
+  exportSupport: TimelineExportSupport;
+  /** 当前合成时长（秒），用于导出设置中的预计大小 */
+  exportDuration: number;
+  probeExportSettings: (settings: TimelineExportSettings) => Promise<TimelineExportProbeResult>;
+  onExport: (settings: TimelineExportSettings) => void;
   onCancelExport: () => void;
 }
 
@@ -59,20 +66,22 @@ export function TimelineHeader(props: TimelineHeaderProps) {
       )}
 
       <div className="ml-auto flex items-center gap-2">
-        {props.exporting ? (
+        {!props.exporting && <TimelineShortcutsControl />}
+        {/* 导出中隐藏但保持挂载：设置属于本次编辑器挂载，导出结束再次打开时保留（10.34.2.7） */}
+        <div hidden={props.exporting}>
+          <TimelineExportControl
+            disabled={!props.canExport}
+            disabledReason={props.exportDisabledReason}
+            support={props.exportSupport}
+            duration={props.exportDuration}
+            probeSettings={props.probeExportSettings}
+            onExport={props.onExport}
+          />
+        </div>
+        {props.exporting && (
           <Button type="button" variant="outline" size="sm" onClick={props.onCancelExport}>
             {t("timeline.editor.cancelExport")} {Math.round(props.exportProgress)}%
           </Button>
-        ) : (
-          <>
-            <TimelineShortcutsControl />
-            <TimelineExportControl
-              disabled={!props.canExport}
-              disabledReason={props.exportDisabledReason}
-              resolutions={props.exportResolutions}
-              onExport={props.onExport}
-            />
-          </>
         )}
         <Button
           type="button"

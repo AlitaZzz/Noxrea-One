@@ -20,7 +20,12 @@ function baseProps(overrides: Partial<TimelineHeaderProps> = {}): TimelineHeader
     exportProgress: 0,
     canExport: true,
     exportDisabledReason: null,
-    exportResolutions: ["1080p", "720p"],
+    exportSupport: {
+      "1080p": ["high", "standard", "small"],
+      "720p": ["high", "standard", "small"],
+    },
+    exportDuration: 10,
+    probeExportSettings: vi.fn(async () => "supported" as const),
     onExport: vi.fn(),
     onCancelExport: vi.fn(),
     ...overrides,
@@ -97,6 +102,37 @@ describe("TimelineHeader 只读标题（规则 10.9 / 10.19）", () => {
     expect(screen.getByText("全选片段")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("播放与定位")).toBeNull());
+  });
+
+  it("导出期间隐藏设置控件但保持挂载，导出结束后保留本次会话设置", () => {
+    const props = baseProps();
+    const view = renderHeader(props);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    const quality = screen.getByRole("combobox", { name: "画质" });
+    fireEvent.pointerDown(quality, { button: 0, pointerType: "mouse" });
+    fireEvent.click(quality);
+    fireEvent.click(screen.getByRole("option", { name: "自定义" }));
+    fireEvent.change(screen.getByLabelText("视频码率"), { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    view.rerender(
+      <TooltipProvider>
+        <TimelineHeader {...props} exporting canExport={false} exportProgress={12} />
+      </TooltipProvider>,
+    );
+    expect(screen.queryByText("导出设置")).toBeNull();
+    expect(screen.queryByRole("button", { name: "导出" })).toBeNull();
+    expect(screen.getByRole("button", { name: /取消导出/ })).toHaveTextContent("取消导出 12%");
+
+    view.rerender(
+      <TooltipProvider>
+        <TimelineHeader {...props} exporting={false} />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    expect(screen.getByRole("combobox", { name: "画质" })).toHaveTextContent("自定义");
+    expect((screen.getByLabelText("视频码率") as HTMLInputElement).value).toBe("6");
   });
 
   it("画幅比例控件位于传输条，顶栏不再渲染比例选择", () => {

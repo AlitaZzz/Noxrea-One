@@ -6,9 +6,14 @@ import {
   planTimelineAudioChunks,
   TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
   timelineAudioSegment,
+  timelineExportAvailableResolutions,
   timelineExportBitrate,
+  timelineExportCustomBitrateRange,
+  timelineExportCustomBitrateValid,
   timelineExportDimensions,
   timelineExportFrameCount,
+  timelineExportPresetBitrate,
+  timelineExportSettingsFailure,
 } from "@/features/canvas/timeline/export/plan";
 import {
   createDefaultTimelineFrameRate,
@@ -294,8 +299,24 @@ describe("导出计划失败原因与体积/分块 helper", () => {
   });
 
   it("码率、尺寸、帧数与体积估算按导出档位计算", () => {
-    expect(timelineExportBitrate("1080p")).toBe(3_500_000);
-    expect(timelineExportBitrate("720p")).toBe(2_500_000);
+    expect(timelineExportPresetBitrate("1080p", "high")).toBe(8_000_000);
+    expect(timelineExportPresetBitrate("1080p", "standard")).toBe(3_500_000);
+    expect(timelineExportPresetBitrate("1080p", "small")).toBe(2_000_000);
+    expect(timelineExportPresetBitrate("720p", "high")).toBe(5_000_000);
+    expect(timelineExportPresetBitrate("720p", "standard")).toBe(2_500_000);
+    expect(timelineExportPresetBitrate("720p", "small")).toBe(1_500_000);
+    expect(timelineExportBitrate({ resolution: "1080p", quality: "standard" })).toBe(3_500_000);
+    expect(timelineExportBitrate({ resolution: "720p", quality: "small" })).toBe(1_500_000);
+    expect(timelineExportBitrate({
+      resolution: "1080p",
+      quality: "custom",
+      customBitrate: 6_000_000,
+    })).toBe(6_000_000);
+    expect(() => timelineExportBitrate({
+      resolution: "1080p",
+      quality: "custom",
+      customBitrate: 3_550_000,
+    })).toThrow(RangeError);
 
     expect(timelineExportDimensions(1920, 1080, "1080p")).toEqual({ width: 1920, height: 1080 });
     expect(timelineExportDimensions(1920, 1080, "720p")).toEqual({ width: 1280, height: 720 });
@@ -315,19 +336,80 @@ describe("导出计划失败原因与体积/分块 helper", () => {
     expect(timelineExportFrameCount(10.001, fps24)).toBe(241);
     expect(timelineExportFrameCount(10, fps60)).toBe(600);
 
-    // 10 秒：1080p 视频 3.5 Mbps、720p 2.5 Mbps，另加音频与 2 MB 容器/编码余量
-    expect(estimateTimelineExportBytes(10, "1080p")).toBe(6_632_152);
-    expect(estimateTimelineExportBytes(10, "720p")).toBe(5_382_152);
+    // 10 秒：标准档视频 3.5/2.5 Mbps，另加音频与 2 MB 容器/编码余量
+    expect(estimateTimelineExportBytes(10, { resolution: "1080p", quality: "standard" }))
+      .toBe(6_632_152);
+    expect(estimateTimelineExportBytes(10, { resolution: "720p", quality: "standard" }))
+      .toBe(5_382_152);
+    expect(estimateTimelineExportBytes(10, { resolution: "1080p", quality: "high" }))
+      .toBe(12_257_152);
+    expect(estimateTimelineExportBytes(10, {
+      resolution: "1080p",
+      quality: "custom",
+      customBitrate: 6_000_000,
+    })).toBe(9_757_152);
   });
 
-  it("导出计划的宽高与码率取所选分辨率档位", () => {
+  it("自定义码率范围、步进与设置校验", () => {
+    expect(timelineExportCustomBitrateRange("1080p")).toEqual({
+      min: 1_000_000,
+      max: 15_000_000,
+    });
+    expect(timelineExportCustomBitrateRange("720p")).toEqual({
+      min: 500_000,
+      max: 10_000_000,
+    });
+    expect(timelineExportCustomBitrateValid("1080p", 1_000_000)).toBe(true);
+    expect(timelineExportCustomBitrateValid("1080p", 15_000_000)).toBe(true);
+    expect(timelineExportCustomBitrateValid("1080p", 999_999)).toBe(false);
+    expect(timelineExportCustomBitrateValid("1080p", 15_100_000)).toBe(false);
+    expect(timelineExportCustomBitrateValid("1080p", 3_550_000)).toBe(false);
+    expect(timelineExportCustomBitrateValid("720p", 500_000)).toBe(true);
+    expect(timelineExportCustomBitrateValid("720p", 10_000_000)).toBe(true);
+    expect(timelineExportCustomBitrateValid("720p", 10_100_000)).toBe(false);
+    expect(timelineExportSettingsFailure({
+      resolution: "1080p",
+      quality: "standard",
+    })).toBeNull();
+    expect(timelineExportSettingsFailure({
+      resolution: "720p",
+      quality: "custom",
+      customBitrate: 3_500_000,
+    })).toBeNull();
+    expect(timelineExportSettingsFailure({
+      resolution: "720p",
+      quality: "custom",
+      customBitrate: 3_550_000,
+    })).toBe("custom-bitrate");
+    expect(timelineExportSettingsFailure({
+      resolution: "1080p",
+      quality: "custom",
+    })).toBe("custom-bitrate");
+  });
+
+  it("可用分辨率按支持矩阵过滤并保持默认优先顺序", () => {
+    expect(timelineExportAvailableResolutions({
+      "1080p": ["standard"],
+      "720p": ["high"],
+    })).toEqual(["1080p", "720p"]);
+    expect(timelineExportAvailableResolutions({
+      "1080p": [],
+      "720p": ["high"],
+    })).toEqual(["720p"]);
+    expect(timelineExportAvailableResolutions({ "1080p": [], "720p": [] })).toEqual([]);
+  });
+
+  it("导出计划的宽高与码率取所选分辨率与画质", () => {
     const video = videoSource();
     const data = makeData(
       [video],
       [videoTrack([visualClip({ id: "v1", sourceId: video.id, in: 0, out: 4 })])],
     );
 
-    const plan1080 = buildTimelineExportPlan(data, "1080p");
+    const plan1080 = buildTimelineExportPlan(data, {
+      resolution: "1080p",
+      quality: "standard",
+    });
     expect(plan1080.ok).toBe(true);
     if (plan1080.ok) {
       expect(plan1080.plan.width).toBe(1920);
@@ -336,7 +418,10 @@ describe("导出计划失败原因与体积/分块 helper", () => {
       expect(plan1080.plan.videoBitrate).toBe(3_500_000);
     }
 
-    const plan720 = buildTimelineExportPlan(data, "720p");
+    const plan720 = buildTimelineExportPlan(data, {
+      resolution: "720p",
+      quality: "standard",
+    });
     expect(plan720.ok).toBe(true);
     if (plan720.ok) {
       expect(plan720.plan.width).toBe(1280);
@@ -344,6 +429,35 @@ describe("导出计划失败原因与体积/分块 helper", () => {
       expect(plan720.plan.resolution).toBe("720p");
       expect(plan720.plan.videoBitrate).toBe(2_500_000);
     }
+
+    const planHigh = buildTimelineExportPlan(data, {
+      resolution: "1080p",
+      quality: "high",
+    });
+    expect(planHigh.ok).toBe(true);
+    if (planHigh.ok) {
+      expect(planHigh.plan.resolution).toBe("1080p");
+      expect(planHigh.plan.videoBitrate).toBe(8_000_000);
+    }
+
+    const planCustom = buildTimelineExportPlan(data, {
+      resolution: "720p",
+      quality: "custom",
+      customBitrate: 4_200_000,
+    });
+    expect(planCustom.ok).toBe(true);
+    if (planCustom.ok) {
+      expect(planCustom.plan.width).toBe(1280);
+      expect(planCustom.plan.height).toBe(720);
+      expect(planCustom.plan.resolution).toBe("720p");
+      expect(planCustom.plan.videoBitrate).toBe(4_200_000);
+    }
+
+    expect(buildTimelineExportPlan(data, {
+      resolution: "1080p",
+      quality: "custom",
+      customBitrate: 900_000,
+    })).toEqual({ ok: false, reason: "custom-bitrate" });
   });
 
   it("已分离原声的视频片段不进入音频计划，音频轨上的同源片段只计一次", () => {

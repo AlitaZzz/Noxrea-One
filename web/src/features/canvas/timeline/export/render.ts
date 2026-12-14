@@ -86,23 +86,31 @@ import { loadMediaDimensions } from "@/lib/utils/image-utils";
 import { createTimelineVideoSource, timelineVideoCapabilityOptions } from "./encoding";
 import {
   buildTimelineExportPlan,
+  EMPTY_TIMELINE_EXPORT_SUPPORT,
   planTimelineAudioChunks,
   TIMELINE_EXPORT_AUDIO_BITRATE,
   TIMELINE_EXPORT_AUDIO_CHANNELS,
   TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+  TIMELINE_EXPORT_PRESET_QUALITIES,
   TIMELINE_EXPORT_RESOLUTIONS,
   timelineAudioSegment,
   timelineExportBitrate,
   type TimelineExportClip,
   timelineExportDimensions,
   type TimelineExportPlan,
-  type TimelineExportResolution,
+  timelineExportPresetBitrate,
+  type TimelineExportPresetQuality,
+  type TimelineExportProbeResult,
+  type TimelineExportSettings,
+  timelineExportSettingsFailure,
+  type TimelineExportSupport,
 } from "./plan";
 
 export type TimelineExportErrorCode =
   | "invalid"
   | "empty"
   | "no-visual"
+  | "custom-bitrate"
   | "source-decode"
   | "source-truncated"
   | "unsupported"
@@ -185,64 +193,106 @@ function ensureAacEncoder(): Promise<void> {
   return aacRegistration;
 }
 
+async function canEncodeTimelineAudio(): Promise<boolean> {
+  return canEncodeAudio("aac", {
+    sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
+    numberOfChannels: TIMELINE_EXPORT_AUDIO_CHANNELS,
+  });
+}
+
+async function canEncodeTimelineVideo(
+  width: number,
+  height: number,
+  frameRate: number,
+  videoBitrate: number,
+): Promise<boolean> {
+  return canEncodeVideo(
+    "avc",
+    timelineVideoCapabilityOptions(width, height, frameRate, videoBitrate),
+  );
+}
+
 /**
- * 编辑器打开时的导出能力探测（规则 5.11 / 10.17.4）：H.264 与 AAC 的可用性
- * 取决于实际导出尺寸、帧率、码率与 48 kHz/双声道参数，不能只检查编解码器名称。
- * 按导出档位逐一探测（缩放尺寸 + 档位码率），返回当前预设下可编码的档位；
- * 编码器能力随尺寸分档，不能以合成尺寸或默认质量代表全部档位。
+ * 编辑器打开时的导出能力探测（规则 5.11 / 10.17.4 / 10.34.4）：H.264 与 AAC 的
+ * 可用性取决于实际导出尺寸、帧率、码率与 48 kHz/双声道参数，不能只检查编解码器名称。
+ * 按分辨率 × 预设画质枚举（缩放尺寸 + 档位码率），返回每种分辨率下可编码的预设画质；
+ * 编码器能力随尺寸与码率分档，不能以合成尺寸或默认质量代表全部档位。
  * 会触发 AAC 扩展注册（Mediabunny 注册全局生效且无注销 API）。
  */
 export async function checkTimelineExportSupport(
   width: number,
   height: number,
   frameRate: number,
-): Promise<TimelineExportResolution[]> {
+): Promise<TimelineExportSupport> {
   await ensureAacEncoder();
   const [audioOk, videoTiers] = await Promise.all([
-    canEncodeAudio("aac", {
-      sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
-      numberOfChannels: TIMELINE_EXPORT_AUDIO_CHANNELS,
-    }),
+    canEncodeTimelineAudio(),
     Promise.all(
       TIMELINE_EXPORT_RESOLUTIONS.map(async (resolution) => {
         const dims = timelineExportDimensions(width, height, resolution);
-        const ok = await canEncodeVideo(
-          "avc",
-          timelineVideoCapabilityOptions(
-            dims.width,
-            dims.height,
-            frameRate,
-            timelineExportBitrate(resolution),
-          ),
+        const qualities = await Promise.all(
+          TIMELINE_EXPORT_PRESET_QUALITIES.map(async (quality) => {
+            const ok = await canEncodeTimelineVideo(
+              dims.width,
+              dims.height,
+              frameRate,
+              timelineExportPresetBitrate(resolution, quality),
+            );
+            return ok ? quality : null;
+          }),
         );
-        return ok ? resolution : null;
+        return [
+          resolution,
+          qualities.filter(
+            (quality): quality is TimelineExportPresetQuality => quality !== null,
+          ),
+        ] as const;
       }),
     ),
   ]);
-  if (!audioOk) return [];
-  return videoTiers.filter(
-    (resolution): resolution is TimelineExportResolution => resolution !== null,
-  );
+  if (!audioOk) return EMPTY_TIMELINE_EXPORT_SUPPORT;
+  const support: TimelineExportSupport = { "1080p": [], "720p": [] };
+  for (const [resolution, qualities] of videoTiers) support[resolution] = qualities;
+  return support;
+}
+
+/**
+ * 确认导出设置时的精确能力探测（10.34.4）：尺寸与有效码率同 `prepareTimelineExport`。
+ * 返回 UI 三态；异常由调用方转为 probe-failed，不在这里并入 unsupported。
+ */
+export async function checkTimelineExportSettingsSupport(
+  width: number,
+  height: number,
+  frameRate: number,
+  settings: TimelineExportSettings,
+): Promise<TimelineExportProbeResult> {
+  if (timelineExportSettingsFailure(settings)) return "unsupported";
+  await ensureAacEncoder();
+  const dims = timelineExportDimensions(width, height, settings.resolution);
+  const [videoOk, audioOk] = await Promise.all([
+    canEncodeTimelineVideo(
+      dims.width,
+      dims.height,
+      frameRate,
+      timelineExportBitrate(settings),
+    ),
+    canEncodeTimelineAudio(),
+  ]);
+  return videoOk && audioOk ? "supported" : "unsupported";
 }
 
 /** 导出前能力预检（编辑器确认导出设置后调用）；体积只提示，不参与闸门 */
 export async function prepareTimelineExport(
   data: TimelineNodeData,
-  resolution: TimelineExportResolution,
+  settings: TimelineExportSettings,
 ): Promise<TimelineExportPlan> {
-  const built = buildTimelineExportPlan(data, resolution);
+  const built = buildTimelineExportPlan(data, settings);
   if (!built.ok) throw new TimelineExportError(built.reason);
   const plan = built.plan;
   await ensureAacEncoder();
   const [videoOk, audioOk] = await Promise.all([
-    canEncodeVideo(
-      "avc",
-      timelineVideoCapabilityOptions(plan.width, plan.height, plan.frameRate, plan.videoBitrate),
-    ),
-    canEncodeAudio("aac", {
-      sampleRate: TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
-      numberOfChannels: TIMELINE_EXPORT_AUDIO_CHANNELS,
-    }),
+    canEncodeTimelineVideo(plan.width, plan.height, plan.frameRate, plan.videoBitrate),
+    canEncodeTimelineAudio(),
   ]);
   if (!videoOk || !audioOk) throw new TimelineExportError("unsupported");
   return plan;
