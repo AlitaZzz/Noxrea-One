@@ -24,7 +24,7 @@ export interface TimelineOutputParams {
   fileSize: number;
 }
 
-/** 创建导出视频节点；时间线节点已不存在时返回 null（调用方提示后保留编辑器） */
+/** 创建导出视频节点；时间线节点已不存在时返回 null（调用方提示并关闭编辑器） */
 export function commitTimelineOutputNode(params: TimelineOutputParams): VideoNode | null {
   const store = useCanvasStore.getState();
   const source = store.nodes.find((node) => node.id === params.timelineNodeId);

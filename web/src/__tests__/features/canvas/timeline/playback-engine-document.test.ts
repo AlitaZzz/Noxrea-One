@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTimelineExportPlan } from "@/features/canvas/timeline/export/plan";
+import {
+  buildTimelineExportPlan,
+  DEFAULT_TIMELINE_EXPORT_SETTINGS,
+} from "@/features/canvas/timeline/export/plan";
 import {
   createDefaultTimelineFrameRate,
   createTimelineClipTransform,
@@ -439,7 +442,7 @@ describe("playbackEngineDocumentOf 音频投影", () => {
       ],
     );
 
-    const plan = buildTimelineExportPlan(data);
+    const plan = buildTimelineExportPlan(data, DEFAULT_TIMELINE_EXPORT_SETTINGS);
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
 

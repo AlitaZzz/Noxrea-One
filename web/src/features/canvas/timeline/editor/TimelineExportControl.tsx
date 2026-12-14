@@ -90,12 +90,17 @@ function fallbackPresetQuality(
   return qualities.includes("standard") ? "standard" : qualities[0];
 }
 
+/** 编辑器能力探测状态：supported 渲染设置表单，其余状态渲染对应文案（10.25） */
+export type TimelineExportSupportStatus = "checking" | "supported" | "unsupported" | "probeFailed";
+
 export interface TimelineExportControlProps {
   disabled: boolean;
   /** 禁用原因；禁用时用于 Tooltip 与含原因的 aria-label（规则 6.12 / 5.11） */
   disabledReason?: string | null;
   /** 编辑器打开时的预设支持矩阵：分辨率 → 可编码的预设画质 */
   support: TimelineExportSupport;
+  /** 能力探测状态；checking / probeFailed 不得以「不支持」文案展示（10.25） */
+  status: TimelineExportSupportStatus;
   /** 当前合成时长（秒），用于预计大小 */
   duration: number;
   /** 确认导出前的精确能力探测；异常由控件转为 probe-failed */
@@ -107,6 +112,7 @@ export function TimelineExportControl({
   disabled,
   disabledReason = null,
   support,
+  status,
   duration,
   probeSettings,
   onExport,
@@ -127,8 +133,8 @@ export function TimelineExportControl({
   const customBitrateRef = useRef<number | null>(null);
   const previousActiveResolutionRef = useRef<TimelineExportResolution | undefined>(undefined);
 
-  useEffect(() => () => {
-    // 卸载后晚到的确认探测结果必须丢弃
+  // 卸载提交阶段即失效在途确认探测，不留被动清理前的微任务窗口
+  useLayoutEffect(() => () => {
     requestIdRef.current += 1;
   }, []);
 
@@ -137,41 +143,57 @@ export function TimelineExportControl({
   const activeResolution = availableResolutions.includes(resolution)
     ? resolution
     : availableResolutions[0];
-  const presetQualities = activeResolution ? support[activeResolution] : [];
-  const qualityOptions: readonly TimelineExportQuality[] = activeResolution
-    ? [
-      ...TIMELINE_EXPORT_PRESET_QUALITIES.filter((value) => presetQualities.includes(value)),
-      "custom",
-    ]
-    : [];
-  const activeQuality: TimelineExportQuality | undefined = !activeResolution
-    ? undefined
-    : quality !== "custom" && !presetQualities.includes(quality)
-      ? fallbackPresetQuality(presetQualities)
-      : quality;
-  const customRange = activeResolution
-    ? timelineExportCustomBitrateRange(activeResolution)
-    : null;
-  const customBitrateValue = activeResolution
-    ? customBitrateOf(customBitrate, activeResolution)
-    : null;
-  // 滑块跟随输入：非法输入时按可解析值钳制展示，空值回落到标准档
-  const customSliderValue = activeResolution && customRange
-    ? Math.min(
-      Math.max(
-        customBitrate
-          ?? timelineExportPresetBitrate(activeResolution, "standard") / 1_000_000,
-        customRange.min / 1_000_000,
-      ),
-      customRange.max / 1_000_000,
-    )
-    : null;
-  const customError = activeQuality === "custom" && customRange && customBitrateValue === null
-    ? t("timeline.export.customBitrateInvalid", {
-      min: formatMbps(customRange.min),
-      max: formatMbps(customRange.max),
-      step: formatMbps(TIMELINE_EXPORT_CUSTOM_BITRATE_STEP),
-    })
+  const activeUi = activeResolution
+    ? (() => {
+      const presetQualities = support[activeResolution];
+      const qualityOptions: readonly TimelineExportQuality[] = [
+        ...TIMELINE_EXPORT_PRESET_QUALITIES.filter((value) => presetQualities.includes(value)),
+        "custom",
+      ];
+      const activeQuality: TimelineExportQuality = quality !== "custom"
+        && !presetQualities.includes(quality)
+        ? fallbackPresetQuality(presetQualities)
+        : quality;
+      const range = timelineExportCustomBitrateRange(activeResolution);
+      const bitrate = customBitrateOf(customBitrate, activeResolution);
+      // 滑块跟随输入：非法输入时按可解析值钳制展示，空值回落到标准档
+      const sliderValue = Math.min(
+        Math.max(
+          customBitrate
+            ?? timelineExportPresetBitrate(activeResolution, "standard") / 1_000_000,
+          range.min / 1_000_000,
+        ),
+        range.max / 1_000_000,
+      );
+      const customError = activeQuality === "custom" && bitrate === null
+        ? t("timeline.export.customBitrateInvalid", {
+          min: formatMbps(range.min),
+          max: formatMbps(range.max),
+          step: formatMbps(TIMELINE_EXPORT_CUSTOM_BITRATE_STEP),
+        })
+        : null;
+      let settings: TimelineExportSettings | null = null;
+      let settingsKey: string | null = null;
+      if (activeQuality === "custom") {
+        if (bitrate !== null) {
+          settings = { resolution: activeResolution, quality: "custom", customBitrate: bitrate };
+          settingsKey = `${activeResolution}\u0000custom\u0000${bitrate}`;
+        }
+      } else {
+        settings = { resolution: activeResolution, quality: activeQuality };
+        settingsKey = `${activeResolution}\u0000${activeQuality}\u0000`;
+      }
+      return {
+        resolution: activeResolution,
+        activeQuality,
+        qualityOptions,
+        range,
+        sliderValue,
+        customError,
+        settings,
+        settingsKey,
+      };
+    })()
     : null;
 
   // 供自动回退钳制读取最新自定义值，避免把键入监听并入钳制 effect
@@ -181,30 +203,20 @@ export function TimelineExportControl({
 
   // 能力矩阵变化导致活动分辨率自动回退时，同样按新范围钳制（10.34.6.2）；
   // 只在分辨率变化时执行，键入中的越界值仍由行内校验提示（10.34.6.1）。
+  // 能力重算期间支持矩阵为空（活动分辨率暂无定义）不算分辨率变化，保留上一次有效分辨率，恢复同一分辨率时不误钳制。
   useEffect(() => {
+    if (!activeResolution) return;
     if (previousActiveResolutionRef.current === activeResolution) return;
     previousActiveResolutionRef.current = activeResolution;
-    if (!activeResolution) return;
     const clamped = clampCustomBitrateIfOutOfRange(customBitrateRef.current, activeResolution);
     if (clamped !== null) setCustomBitrate(clamped);
   }, [activeResolution]);
 
-  let settings: TimelineExportSettings | null = null;
-  if (activeResolution && activeQuality) {
-    if (activeQuality === "custom") {
-      if (customBitrateValue !== null) {
-        settings = {
-          resolution: activeResolution,
-          quality: "custom",
-          customBitrate: customBitrateValue,
-        };
-      }
-    } else {
-      settings = { resolution: activeResolution, quality: activeQuality };
-    }
-  }
+  const settings = activeUi?.settings ?? null;
   const estimatedBytes = settings ? estimateTimelineExportBytes(duration, settings) : null;
   const estimatedSizeText = estimatedBytes !== null ? formatBytes(estimatedBytes) : "—";
+  // 数字输入的可访问值补上单位（Mbps），与可见 suffix 保持一致；空输入不提供值文本
+  const customBitrateValueText = customBitrate !== null ? `${customBitrate} Mbps` : undefined;
   // 确认探测针对最终设置（含预设档位的有效码率），不支持时同样提示降低码率或更换档位（10.34.4.4）
   const checkErrorMessage = checkError === "unsupported"
     ? t("timeline.export.customBitrateUnsupported")
@@ -212,11 +224,7 @@ export function TimelineExportControl({
       ? t("timeline.export.probeFailed")
       : null;
   // 有效设置的身份：能力矩阵自动回退可能改变分辨率/画质，晚到的旧探测结果不得导出旧设置
-  const settingsKey = settings
-    ? `${settings.resolution}\u0000${settings.quality}\u0000${
-      settings.quality === "custom" ? settings.customBitrate ?? "" : ""
-    }`
-    : null;
+  const settingsKey = activeUi?.settingsKey ?? null;
 
   const invalidateProbe = useCallback(() => {
     requestIdRef.current += 1;
@@ -225,7 +233,7 @@ export function TimelineExportControl({
   }, []);
 
   // 有效设置变化是取消在途确认探测的唯一判据：设置未改变的事件
-  // （重选当前档位、码率在边界继续步进）不得取消；在提交阶段同步失效，
+  // （如自定义码率在边界继续步进）不得取消；在提交阶段同步失效，
   // 覆盖自动回退后探测结果抢先落地的微任务窗口。
   const settingsKeyRef = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -252,11 +260,16 @@ export function TimelineExportControl({
     if (clamped !== null) setCustomBitrate(clamped);
   };
 
-  const selectQuality = (value: TimelineExportQuality) => {
+  const selectQuality = (
+    value: TimelineExportQuality,
+    nextResolution: TimelineExportResolution,
+  ) => {
     setQuality(value);
-    if (value === "custom" && activeResolution && !customInitializedRef.current) {
+    if (value === "custom" && !customInitializedRef.current) {
       customInitializedRef.current = true;
-      setCustomBitrate(timelineExportPresetBitrate(activeResolution, "standard") / 1_000_000);
+      setCustomBitrate(
+        timelineExportPresetBitrate(nextResolution, "standard") / 1_000_000,
+      );
     }
   };
 
@@ -316,14 +329,16 @@ export function TimelineExportControl({
       <PopoverContent align="end" side="bottom" className="w-[22rem]">
         <div className="flex flex-col gap-3">
           <span className="text-sm font-medium">{t("timeline.export.settingsTitle")}</span>
-          {activeResolution && activeQuality ? (
+          {status !== "supported" ? (
+            <span className="text-xs text-muted-foreground">{t(`timeline.export.${status}`)}</span>
+          ) : activeUi ? (
             <>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-muted-foreground">
                   {t("timeline.export.resolution")}
                 </span>
                 <Select
-                  value={activeResolution}
+                  value={activeUi.resolution}
                   onValueChange={(value) => selectResolution(value as TimelineExportResolution)}
                 >
                   <SelectTrigger
@@ -347,8 +362,11 @@ export function TimelineExportControl({
                   {t("timeline.export.quality")}
                 </span>
                 <Select
-                  value={activeQuality}
-                  onValueChange={(value) => selectQuality(value as TimelineExportQuality)}
+                  value={activeUi.activeQuality}
+                  onValueChange={(value) => selectQuality(
+                    value as TimelineExportQuality,
+                    activeUi.resolution,
+                  )}
                 >
                   <SelectTrigger
                     size="sm"
@@ -358,7 +376,7 @@ export function TimelineExportControl({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {qualityOptions.map((value) => (
+                    {activeUi.qualityOptions.map((value) => (
                       <SelectItem key={value} value={value}>
                         {t(QUALITY_LABEL_KEYS[value])}
                       </SelectItem>
@@ -366,7 +384,7 @@ export function TimelineExportControl({
                   </SelectContent>
                 </Select>
               </div>
-              {activeQuality === "custom" && customRange ? (
+              {activeUi.activeQuality === "custom" ? (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-3">
                     <span className="shrink-0 text-xs text-muted-foreground">
@@ -374,16 +392,17 @@ export function TimelineExportControl({
                     </span>
                     <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       <Slider
-                        value={[customSliderValue ?? customRange.min / 1_000_000]}
-                        min={customRange.min / 1_000_000}
-                        max={customRange.max / 1_000_000}
+                        value={[activeUi.sliderValue]}
+                        min={activeUi.range.min / 1_000_000}
+                        max={activeUi.range.max / 1_000_000}
                         step={CUSTOM_BITRATE_STEP_MBPS}
                         aria-label={t("timeline.export.customBitrateSlider")}
+                        aria-valuetext={`${activeUi.sliderValue} Mbps`}
                         onPointerDown={() => {
                           // 空输入时滑块显示标准档占位；按下即采纳，避免点击占位位置不触发 onValueChange
-                          if (customBitrate !== null || !activeResolution) return;
+                          if (customBitrate !== null) return;
                           setCustomBitrate(
-                            timelineExportPresetBitrate(activeResolution, "standard") / 1_000_000,
+                            timelineExportPresetBitrate(activeUi.resolution, "standard") / 1_000_000,
                           );
                         }}
                         onValueChange={(values) => {
@@ -397,22 +416,23 @@ export function TimelineExportControl({
                         variant="compact"
                         aria-label={t("timeline.export.customBitrate")}
                         value={customBitrate}
-                        min={customRange.min / 1_000_000}
-                        max={customRange.max / 1_000_000}
+                        min={activeUi.range.min / 1_000_000}
+                        max={activeUi.range.max / 1_000_000}
                         step={CUSTOM_BITRATE_STEP_MBPS}
                         suffix="Mbps"
                         className="w-20 shrink-0"
-                        aria-invalid={customError ? true : undefined}
-                        aria-describedby={customError ? CUSTOM_BITRATE_ERROR_ID : undefined}
+                        aria-valuetext={customBitrateValueText}
+                        aria-invalid={activeUi.customError ? true : undefined}
+                        aria-describedby={activeUi.customError ? CUSTOM_BITRATE_ERROR_ID : undefined}
                         onChange={(next) => {
                           setCustomBitrate(next);
                         }}
                       />
                     </div>
                   </div>
-                  {customError ? (
+                  {activeUi.customError ? (
                     <p id={CUSTOM_BITRATE_ERROR_ID} className="text-xs text-destructive">
-                      {customError}
+                      {activeUi.customError}
                     </p>
                   ) : null}
                 </div>
@@ -448,9 +468,7 @@ export function TimelineExportControl({
                 </Button>
               </div>
             </>
-          ) : (
-            <span className="text-xs text-muted-foreground">{t("timeline.export.unsupported")}</span>
-          )}
+          ) : null}
         </div>
       </PopoverContent>
     </Popover>

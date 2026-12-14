@@ -15,11 +15,8 @@ export function isAbortError(error: unknown): boolean {
     && (error as { name?: unknown }).name === "AbortError";
 }
 
-/**
- * 中止原因：优先使用调用方提供的原因，缺失时回退到统一 `AbortError`。
- * Promise 等待与检查点共用本函数，避免各处各写一份 DOMException 兜底。
- */
-export function abortReason(signal?: AbortSignal): unknown {
+/** 中止原因：优先使用调用方提供的原因，缺失时回退到统一 `AbortError`。 */
+function abortReason(signal?: AbortSignal): unknown {
   return signal?.reason ?? abortError();
 }
 
@@ -29,4 +26,35 @@ export function abortReason(signal?: AbortSignal): unknown {
  */
 export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortReason(signal);
+}
+
+/**
+ * 等待 Promise 结算，同时允许取消立即结束等待：中止时以中止原因拒绝，
+ * 原任务继续运行并丢弃其晚到结果或异常（不得产生未处理拒绝）。
+ * 用于底层 API 不接收信号的等待（能力探测、保存冲刷等），调用方取消后不得进入下一步。
+ */
+export function raceAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return task;
+  if (signal.aborted) {
+    void task.catch(() => undefined);
+    return Promise.reject(abortReason(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      cleanup();
+      reject(abortReason(signal));
+    };
+    const cleanup = (): void => signal.removeEventListener("abort", onAbort);
+    signal.addEventListener("abort", onAbort, { once: true });
+    task.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }

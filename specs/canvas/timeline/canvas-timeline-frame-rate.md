@@ -155,7 +155,7 @@
 
 1. `buildTimelineExportPlan` 从文档读取 `fps`，输出 `duration = durationTicks / TIMELINE_TICKS_PER_SECOND`，`frameCount = max(1, ceil(duration * numerator / denominator - 1e-9))`；plan 同时携带 `fps` 的数值形式与规范形式，供编码与能力探测使用。
 2. 输出规格中的视频帧率等于文档帧率，不再固定 30；mp4/H.264/AAC、fastStart、分辨率档位、码率与音频参数不变。末尾不足一帧按一帧处理，末帧 `add(timestamp, 1 / frameRateToNumber(fps))`。
-3. 帧率作为能力探测与编码参数的组成部分，统一经 `timelineVideoCapabilityOptions` 传入；矩阵探测与确认时精确探测的完整参数（分辨率、画质档位与有效码率）见 `canvas-timeline-node.md` 10.34.4「能力探测与导出闸门」，本文不复制正文。支持状态缓存键为 `宽x高x帧率`；修改帧率或修改比例时按新键重新探测，打开导出设置不重复矩阵探测，点击确认时按最终设置精确探测。
+3. 帧率作为能力探测参数的组成部分，经 `timelineVideoCapabilityOptions` 传入；矩阵探测与确认时精确探测的完整参数（分辨率、画质档位、有效码率与文档 fps）见 `canvas-timeline-node.md` 10.34.4「能力探测与导出闸门」，本文不复制正文。编码时的帧率按规则 7.4 写入 `CanvasSource` 时间戳与视频轨帧率，不进入编码配置对象。支持状态缓存键为 `宽x高x帧率`；修改帧率或修改比例时按新键重新探测，打开导出设置不重复矩阵探测，点击确认时按最终设置精确探测。
 4. 编码器 `CanvasSource` 的时间戳为 `frame / frameRateToNumber(fps)`，帧时长为 `1 / frameRateToNumber(fps)`；输出 `addVideoTrack(videoSource, { frameRate: frameRateToNumber(fps) })`。音频窗口仍按秒/块混合，不乘帧率。
 5. 120 fps 或设备不支持目标帧率时，导出按既有「浏览器/编解码不支持」错误禁用并给出可本地化原因；能力探测失败的三态语义继续按 `canvas-timeline-node.md` 10.25 执行。不回退到 30 fps、不静默改帧率、不降级服务端。
 6. 导出进度、取消、释放、上传与产物节点创建规则不变；导出前提交草稿时会把当前帧率写入节点数据。
@@ -264,5 +264,6 @@
 - 浏览器走查：真实 v6 项目迁移 v7 后非版本/`fps` 字段与迁移前一致；24/60/120 fps 的时间码、逐帧步进、播放中切换与导出产物经 ffprobe 核对（7 秒时间线分别为 168/420/840 帧，`r_frame_rate` 等于文档帧率）；切换帧率不重新解码胶片条；Test 项目复测 24 fps 的分割、左右切、撤销与保存刷新往返，帧率还原后持久化正常。
 - 2026-12-07 用户确认走查结果并明确指示设为「已实现」。实现代码与本文状态变更处于同一未提交变更集，提交须经用户确认。
 - 2026-12-14 随 `canvas-timeline-node.md` 10.34 复查同步规则 7.3（用户回复「同步修订」）：能力探测参数改由 10.34.4 定义，矩阵探测包含画质档位码率，缓存键仍为 `宽x高x帧率`，打开导出设置不重复矩阵探测、点击确认时按最终设置精确探测。本次仅文档修订，状态保持「已实现」，实现代码未变更。
+- 2026-12-14 再次核对规则 7.3 表述：明确帧率仅作为能力探测参数的组成部分经 `timelineVideoCapabilityOptions` 传入；编码时的帧率写入 `CanvasSource` 时间戳与视频轨帧率，不进入编码配置对象（与 `encoding.ts`、`render.ts` 实现一致）。仅文案修正，状态保持「已实现」。
 - 变速调研结论已记录，变速 Spec 尚未起草；帧率对齐完成后再回到变速。
 - 未覆盖：120 fps 预览在 120 Hz 显示器上的实际呈现（开发环境为 60 Hz）；Test 项目音频轨为空，音频相关浏览器走查由既有 Vitest 覆盖；120 fps 导出兼容性仅验证当前开发浏览器，未覆盖完整浏览器矩阵。

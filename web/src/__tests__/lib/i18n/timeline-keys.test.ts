@@ -30,6 +30,7 @@ describe("timeline i18n", () => {
 
     expect(zhKeys).toEqual(enKeys);
     expect(zhKeys).toContain("export.probeFailed");
+    expect(zhKeys).toContain("editor.exporting");
     expect(zhKeys).toContain("shortcuts.title");
     expect(zhKeys).toContain("inspector.multiSelected");
     expect(zhKeys).toContain("inspector.multiSelectHint");

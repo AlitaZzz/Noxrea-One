@@ -32,6 +32,22 @@ describe("Slider", () => {
     expect(document.querySelector('[data-slot="slider"]')).not.toHaveAttribute("aria-label");
   });
 
+  it("forwards aria-valuetext to the thumb, not the root", () => {
+    render(
+      <Slider
+        aria-label="Bitrate"
+        min={1}
+        max={15}
+        step={0.1}
+        value={[3.5]}
+        aria-valuetext="3.5 Mbps"
+      />,
+    );
+
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "3.5 Mbps");
+    expect(document.querySelector('[data-slot="slider"]')).not.toHaveAttribute("aria-valuetext");
+  });
+
   it("supports uncontrolled keyboard interaction", () => {
     render(<Slider aria-label="Scale" min={0.2} max={3} step={0.1} defaultValue={[1.3]} />);
     const slider = screen.getByRole("slider");

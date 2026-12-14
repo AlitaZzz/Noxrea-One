@@ -18,7 +18,6 @@ import {
 } from "mediabunny";
 
 import {
-  abortReason,
   credentialsForDelivery,
   type FileDelivery,
   resolveMediaUrlWithRetry,
@@ -209,46 +208,14 @@ async function probeImage(src: string): Promise<ProbedSource> {
 
 const probeCache = new Map<string, Promise<ProbedSource>>();
 
-/**
- * 调用方取消只影响本次等待，不取消共享的探测请求：
- * 同一源可能同时被多个调用方添加，首个调用方取消不得让其余调用方失败；
- * 探测完成后（成功或确定性失败）结果仍进入会话缓存，避免重复打源。
- */
-function waitForProbe(request: Promise<ProbedSource>, signal?: AbortSignal): Promise<ProbedSource> {
-  if (!signal) return request;
-  if (signal.aborted) {
-    return Promise.reject(abortReason(signal));
-  }
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      cleanup();
-      reject(abortReason(signal));
-    };
-    const cleanup = () => signal.removeEventListener("abort", onAbort);
-    signal.addEventListener("abort", onAbort, { once: true });
-    request.then(
-      (value) => {
-        cleanup();
-        resolve(value);
-      },
-      (error: unknown) => {
-        cleanup();
-        reject(error);
-      },
-    );
-  });
-}
-
 /** 按 key（源类型 + key）缓存探测结果；同一 key 的并发调用共享一次探测 */
 export function probeTimelineSource(
   src: string,
   kind: "video" | "audio" | "image",
-  signal?: AbortSignal,
 ): Promise<ProbedSource> {
   const cacheKey = `${kind}:${src}`;
   let request = probeCache.get(cacheKey);
   if (!request) {
-    // 共享请求不绑定任何调用方的 signal；取消仅终止该调用方的等待
     request = kind === "video"
       ? probeVideo(src)
       : kind === "audio"
@@ -259,5 +226,5 @@ export function probeTimelineSource(
       if (probeCache.get(cacheKey) === request) probeCache.delete(cacheKey);
     });
   }
-  return waitForProbe(request, signal);
+  return request;
 }

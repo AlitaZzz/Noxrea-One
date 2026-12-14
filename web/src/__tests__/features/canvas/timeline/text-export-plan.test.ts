@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTimelineExportPlan } from "@/features/canvas/timeline/export/plan";
+import {
+  buildTimelineExportPlan,
+  DEFAULT_TIMELINE_EXPORT_SETTINGS,
+} from "@/features/canvas/timeline/export/plan";
 import {
   createEmptyTimelineData,
   createTimelineClipTransform,
@@ -46,7 +49,7 @@ describe("文本时间线导出计划", () => {
     const data = textDocument({
       clips: [textClip({ start: 2, duration: 5 })],
     });
-    const result = buildTimelineExportPlan(data);
+    const result = buildTimelineExportPlan(data, DEFAULT_TIMELINE_EXPORT_SETTINGS);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.plan.duration).toBe(7);
@@ -61,7 +64,10 @@ describe("文本时间线导出计划", () => {
   });
 
   it("隐藏文本轨不进入导出图层；全隐藏时输出黑底计划", () => {
-    const result = buildTimelineExportPlan(textDocument({ hidden: true }));
+    const result = buildTimelineExportPlan(
+      textDocument({ hidden: true }),
+      DEFAULT_TIMELINE_EXPORT_SETTINGS,
+    );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.plan.textClips).toEqual([]);
@@ -103,7 +109,7 @@ describe("文本时间线导出计划", () => {
           : track
       )),
     };
-    const result = buildTimelineExportPlan(data);
+    const result = buildTimelineExportPlan(data, DEFAULT_TIMELINE_EXPORT_SETTINGS);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.plan.visualClips.map((clip) => clip.clip.id)).toEqual(["v-1"]);

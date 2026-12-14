@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildTimelineExportPlan,
+  DEFAULT_TIMELINE_EXPORT_SETTINGS,
   estimateTimelineExportBytes,
   planTimelineAudioChunks,
   TIMELINE_EXPORT_AUDIO_SAMPLE_RATE,
@@ -126,7 +127,7 @@ function audioClip(
 }
 
 function planOf(data: TimelineNodeData) {
-  const built = buildTimelineExportPlan(data);
+  const built = buildTimelineExportPlan(data, DEFAULT_TIMELINE_EXPORT_SETTINGS);
   if (!built.ok) throw new Error(`plan failed: ${built.reason}`);
   return built.plan;
 }
@@ -273,7 +274,10 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
     const v1 = { ...data, schemaVersion: 1 };
 
     expect(parseTimelineData(v1)).toEqual({ ok: false, reason: "version" });
-    expect(buildTimelineExportPlan(v1 as unknown as TimelineNodeData)).toEqual({
+    expect(buildTimelineExportPlan(
+      v1 as unknown as TimelineNodeData,
+      DEFAULT_TIMELINE_EXPORT_SETTINGS,
+    )).toEqual({
       ok: false,
       reason: "invalid",
     });
@@ -282,7 +286,10 @@ describe("buildTimelineExportPlan 10.11 序列布局", () => {
 
 describe("导出计划失败原因与体积/分块 helper", () => {
   it("空时间线返回 empty，纯音频时间线返回 no-visual（音频轨独立源文件）", () => {
-    expect(buildTimelineExportPlan(createEmptyTimelineData())).toEqual({
+    expect(buildTimelineExportPlan(
+      createEmptyTimelineData(),
+      DEFAULT_TIMELINE_EXPORT_SETTINGS,
+    )).toEqual({
       ok: false,
       reason: "empty",
     });
@@ -295,7 +302,10 @@ describe("导出计划失败原因与体积/分块 helper", () => {
         audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 2, start: 0 })]),
       ],
     );
-    expect(buildTimelineExportPlan(noVisual)).toEqual({ ok: false, reason: "no-visual" });
+    expect(buildTimelineExportPlan(noVisual, DEFAULT_TIMELINE_EXPORT_SETTINGS)).toEqual({
+      ok: false,
+      reason: "no-visual",
+    });
   });
 
   it("码率、尺寸、帧数与体积估算按导出档位计算", () => {
@@ -414,7 +424,6 @@ describe("导出计划失败原因与体积/分块 helper", () => {
     if (plan1080.ok) {
       expect(plan1080.plan.width).toBe(1920);
       expect(plan1080.plan.height).toBe(1080);
-      expect(plan1080.plan.resolution).toBe("1080p");
       expect(plan1080.plan.videoBitrate).toBe(3_500_000);
     }
 
@@ -426,7 +435,6 @@ describe("导出计划失败原因与体积/分块 helper", () => {
     if (plan720.ok) {
       expect(plan720.plan.width).toBe(1280);
       expect(plan720.plan.height).toBe(720);
-      expect(plan720.plan.resolution).toBe("720p");
       expect(plan720.plan.videoBitrate).toBe(2_500_000);
     }
 
@@ -436,7 +444,6 @@ describe("导出计划失败原因与体积/分块 helper", () => {
     });
     expect(planHigh.ok).toBe(true);
     if (planHigh.ok) {
-      expect(planHigh.plan.resolution).toBe("1080p");
       expect(planHigh.plan.videoBitrate).toBe(8_000_000);
     }
 
@@ -449,7 +456,6 @@ describe("导出计划失败原因与体积/分块 helper", () => {
     if (planCustom.ok) {
       expect(planCustom.plan.width).toBe(1280);
       expect(planCustom.plan.height).toBe(720);
-      expect(planCustom.plan.resolution).toBe("720p");
       expect(planCustom.plan.videoBitrate).toBe(4_200_000);
     }
 
@@ -555,7 +561,7 @@ describe("视频轨可见性与导出计划", () => {
         audioTrack([audioClip({ id: "a1", sourceId: audio.id, in: 0, out: 2, start: 0 })]),
       ],
     );
-    const built = buildTimelineExportPlan(data);
+    const built = buildTimelineExportPlan(data, DEFAULT_TIMELINE_EXPORT_SETTINGS);
     expect(built.ok).toBe(true);
     if (!built.ok) return;
     expect(built.plan.visualClips).toHaveLength(0);
@@ -573,6 +579,6 @@ describe("视频轨可见性与导出计划", () => {
       ],
     );
     expect(hasVisualClip(data)).toBe(true);
-    expect(buildTimelineExportPlan(data).ok).toBe(true);
+    expect(buildTimelineExportPlan(data, DEFAULT_TIMELINE_EXPORT_SETTINGS).ok).toBe(true);
   });
 });

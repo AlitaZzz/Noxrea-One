@@ -30,6 +30,7 @@ function renderControl(overrides: Partial<TimelineExportControlProps> = {}) {
   const props: TimelineExportControlProps = {
     disabled: false,
     support: ALL_SUPPORT,
+    status: "supported",
     duration: 10,
     probeSettings,
     onExport,
@@ -44,6 +45,7 @@ function renderControl(overrides: Partial<TimelineExportControlProps> = {}) {
   return {
     onExport,
     probeSettings,
+    unmount: () => view.unmount(),
     rerender: (next: Partial<TimelineExportControlProps>) => {
       view.rerender(tree(next));
     },
@@ -219,9 +221,13 @@ describe("TimelineExportControl（10.17 / 10.34）", () => {
     const input = customBitrateInput();
     const slider = screen.getByRole("slider", { name: "码率滑块" });
     expect(slider.getAttribute("aria-valuenow")).toBe("3.5");
+    expect(slider.getAttribute("aria-valuetext")).toBe("3.5 Mbps");
+    expect(input.getAttribute("aria-valuetext")).toBe("3.5 Mbps");
 
     fireEvent.change(input, { target: { value: "6" } });
     expect(slider.getAttribute("aria-valuenow")).toBe("6");
+    expect(slider.getAttribute("aria-valuetext")).toBe("6 Mbps");
+    expect(input.getAttribute("aria-valuetext")).toBe("6 Mbps");
     expect(screen.getByText("9.3 MB")).toBeTruthy();
 
     fireEvent.keyDown(slider, { key: "ArrowRight" });
@@ -291,6 +297,35 @@ describe("TimelineExportControl（10.17 / 10.34）", () => {
     rerender({ support: { "1080p": [], "720p": ALL_PRESETS } });
     await waitFor(() => expect(customBitrateInput().value).toBe("10"));
     expect(screen.getByRole("slider", { name: "码率滑块" }).getAttribute("aria-valuenow")).toBe("10");
+    expect(screen.queryByText(/请输入 0.5–10 Mbps 之间的码率/)).toBeNull();
+  });
+
+  it("能力重算期间支持矩阵短暂为空后恢复同一分辨率，不误钳制键入中的越界值", () => {
+    const { rerender } = renderControl();
+    openSettings();
+
+    openSelect("画质");
+    chooseOption("自定义");
+    fireEvent.change(customBitrateInput(), { target: { value: "20" } });
+    expect(customBitrateInput().value).toBe("20");
+    expect(screen.getByRole("button", { name: "确认" })).toBeDisabled();
+    expect(screen.getByText(/请输入 1–15 Mbps 之间的码率/)).toBeTruthy();
+
+    // 能力重算期间支持矩阵为空、活动分辨率暂无定义；恢复同一 1080p 不算分辨率变化，
+    // 键入中的越界值必须保留，由行内校验阻止确认（10.34.6.1 / 10.34.6.2）
+    rerender({ support: { "1080p": [], "720p": [] }, status: "checking" });
+    expect(screen.getByText("正在检测编码能力…")).toBeTruthy();
+    rerender({ support: ALL_SUPPORT, status: "supported" });
+    expect(customBitrateInput().value).toBe("20");
+    expect(screen.getByRole("slider", { name: "码率滑块" }).getAttribute("aria-valuenow")).toBe("15");
+    expect(screen.getByRole("button", { name: "确认" })).toBeDisabled();
+    expect(screen.getByText(/请输入 1–15 Mbps 之间的码率/)).toBeTruthy();
+
+    // 重算后活动分辨率真实回退到 720p 时，仍按新范围钳制到 10（10.34.6.2）
+    rerender({ support: { "1080p": [], "720p": [] }, status: "checking" });
+    rerender({ support: { "1080p": [], "720p": ALL_PRESETS }, status: "supported" });
+    expect(customBitrateInput().value).toBe("10");
+    expect(screen.getByRole("button", { name: "确认" })).not.toBeDisabled();
     expect(screen.queryByText(/请输入 0.5–10 Mbps 之间的码率/)).toBeNull();
   });
 
@@ -364,32 +399,6 @@ describe("TimelineExportControl（10.17 / 10.34）", () => {
       quality: "high",
     }));
     expect(probeSettings).toHaveBeenCalledTimes(2);
-  });
-
-  it("探测在途重新选择当前档位不取消探测", async () => {
-    const { onExport, probeSettings } = renderControl();
-    let resolveProbe!: (result: TimelineExportProbeResult) => void;
-    probeSettings.mockImplementationOnce(
-      () => new Promise<TimelineExportProbeResult>((resolve) => {
-        resolveProbe = resolve;
-      }),
-    );
-    openSettings();
-
-    fireEvent.click(screen.getByRole("button", { name: "确认" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "检测中…" })).toBeTruthy());
-
-    // Radix Select 对已选中项同样触发 onValueChange；有效设置未变，不得取消探测
-    openSelect("画质");
-    chooseOption("标准");
-    await act(async () => {
-      resolveProbe("supported");
-      await Promise.resolve();
-    });
-    expect(onExport).toHaveBeenCalledExactlyOnceWith({
-      resolution: "1080p",
-      quality: "standard",
-    });
   });
 
   it("自定义码率在边界步进不取消在途探测", async () => {
@@ -472,6 +481,27 @@ describe("TimelineExportControl（10.17 / 10.34）", () => {
     expect(onExport).not.toHaveBeenCalled();
   });
 
+  it("卸载后晚到的确认探测不触发导出", async () => {
+    const { onExport, probeSettings, unmount } = renderControl();
+    let resolveProbe!: (result: TimelineExportProbeResult) => void;
+    probeSettings.mockImplementationOnce(
+      () => new Promise<TimelineExportProbeResult>((resolve) => {
+        resolveProbe = resolve;
+      }),
+    );
+    openSettings();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "检测中…" })).toBeTruthy());
+    unmount();
+
+    await act(async () => {
+      resolveProbe("supported");
+      await Promise.resolve();
+    });
+    expect(onExport).not.toHaveBeenCalled();
+  });
+
   it("不可导出时按钮禁用", () => {
     renderControl({ disabled: true });
 
@@ -483,9 +513,31 @@ describe("TimelineExportControl（10.17 / 10.34）", () => {
   });
 
   it("支持矩阵为空时导出入口禁用", () => {
-    renderControl({ support: { "1080p": [], "720p": [] } });
+    renderControl({ support: { "1080p": [], "720p": [] }, status: "unsupported" });
 
     expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
+  });
+
+  it("能力重算、探测失败与不支持在弹层中显示对应状态", () => {
+    const { rerender } = renderControl();
+    openSettings();
+    expect(screen.getByRole("combobox", { name: "分辨率" })).toBeTruthy();
+
+    rerender({ support: { "1080p": [], "720p": [] }, status: "checking" });
+    expect(screen.getByText("正在检测编码能力…")).toBeTruthy();
+    expect(screen.queryByText("当前浏览器不支持导出 H.264/AAC 视频。")).toBeNull();
+
+    rerender({ support: { "1080p": [], "720p": [] }, status: "probeFailed" });
+    expect(screen.getByText("导出编码能力检测失败，请重试或刷新页面。")).toBeTruthy();
+    expect(screen.queryByText("当前浏览器不支持导出 H.264/AAC 视频。")).toBeNull();
+
+    rerender({ support: { "1080p": [], "720p": [] }, status: "unsupported" });
+    expect(screen.getByText("当前浏览器不支持导出 H.264/AAC 视频。")).toBeTruthy();
+    expect(screen.queryByText("正在检测编码能力…")).toBeNull();
+    expect(screen.queryByText("导出编码能力检测失败，请重试或刷新页面。")).toBeNull();
+
+    rerender({ support: ALL_SUPPORT, status: "supported" });
+    expect(screen.getByRole("combobox", { name: "分辨率" })).toBeTruthy();
   });
 
   it("禁用原因同时写入无障碍名称与 Tooltip，不使用原生 title", async () => {

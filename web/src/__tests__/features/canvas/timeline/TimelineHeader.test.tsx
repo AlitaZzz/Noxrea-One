@@ -24,6 +24,7 @@ function baseProps(overrides: Partial<TimelineHeaderProps> = {}): TimelineHeader
       "1080p": ["high", "standard", "small"],
       "720p": ["high", "standard", "small"],
     },
+    exportStatus: "supported",
     exportDuration: 10,
     probeExportSettings: vi.fn(async () => "supported" as const),
     onExport: vi.fn(),
@@ -133,6 +134,25 @@ describe("TimelineHeader 只读标题（规则 10.9 / 10.19）", () => {
     fireEvent.click(screen.getByRole("button", { name: "导出" }));
     expect(screen.getByRole("combobox", { name: "画质" })).toHaveTextContent("自定义");
     expect((screen.getByLabelText("视频码率") as HTMLInputElement).value).toBe("6");
+  });
+
+  it("能力重算期间导出设置显示检测状态，不回退为不支持", () => {
+    const props = baseProps();
+    const view = renderHeader(props);
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    expect(screen.getByRole("combobox", { name: "分辨率" })).toBeTruthy();
+
+    view.rerender(
+      <TooltipProvider>
+        <TimelineHeader
+          {...props}
+          exportSupport={{ "1080p": [], "720p": [] }}
+          exportStatus="checking"
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.getByText("正在检测编码能力…")).toBeTruthy();
+    expect(screen.queryByText("当前浏览器不支持导出 H.264/AAC 视频。")).toBeNull();
   });
 
   it("画幅比例控件位于传输条，顶栏不再渲染比例选择", () => {

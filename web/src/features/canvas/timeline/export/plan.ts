@@ -134,7 +134,6 @@ export interface TimelineExportPlan {
   frameCount: number;
   width: number;
   height: number;
-  resolution: TimelineExportResolution;
   videoBitrate: number;
   visualClips: TimelineExportClip[];
   textClips: TimelineExportTextClip[];
@@ -234,7 +233,7 @@ export function estimateTimelineExportBytes(
 
 export function buildTimelineExportPlan(
   data: TimelineNodeData,
-  settings: TimelineExportSettings = DEFAULT_TIMELINE_EXPORT_SETTINGS,
+  settings: TimelineExportSettings,
 ): TimelineExportPlanResult {
   const parsed = parseTimelineData(data);
   if (!parsed.ok) return { ok: false, reason: "invalid" };
@@ -302,7 +301,6 @@ export function buildTimelineExportPlan(
       frameCount: timelineExportFrameCount(duration, clean.fps),
       width: output.width,
       height: output.height,
-      resolution: settings.resolution,
       videoBitrate: timelineExportBitrate(settings),
       visualClips,
       textClips,

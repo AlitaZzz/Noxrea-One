@@ -19,7 +19,10 @@ import type {
 } from "@/features/canvas/timeline/export/plan";
 
 import { TIMELINE_HEADER_HEIGHT } from "./geometry";
-import { TimelineExportControl } from "./TimelineExportControl";
+import {
+  TimelineExportControl,
+  type TimelineExportSupportStatus,
+} from "./TimelineExportControl";
 import { TimelineShortcutsControl } from "./TimelineShortcutsControl";
 
 export interface TimelineHeaderProps {
@@ -31,6 +34,8 @@ export interface TimelineHeaderProps {
   /** 导出禁用原因；启用时为 null。用于按钮可访问名称与 Tooltip（规则 6.12 / 5.11） */
   exportDisabledReason: string | null;
   exportSupport: TimelineExportSupport;
+  /** 能力探测状态（10.25 三态 + supported）：导出设置弹层按状态显示内容 */
+  exportStatus: TimelineExportSupportStatus;
   /** 当前合成时长（秒），用于导出设置中的预计大小 */
   exportDuration: number;
   probeExportSettings: (settings: TimelineExportSettings) => Promise<TimelineExportProbeResult>;
@@ -67,12 +72,13 @@ export function TimelineHeader(props: TimelineHeaderProps) {
 
       <div className="ml-auto flex items-center gap-2">
         {!props.exporting && <TimelineShortcutsControl />}
-        {/* 导出中隐藏但保持挂载：设置属于本次编辑器挂载，导出结束再次打开时保留（10.34.2.7） */}
+        {/* 导出中隐藏但保持挂载：设置属于本次编辑器挂载（10.34.2.7）；导出期间隐藏且导出后保留（10.34.4.7） */}
         <div hidden={props.exporting}>
           <TimelineExportControl
             disabled={!props.canExport}
             disabledReason={props.exportDisabledReason}
             support={props.exportSupport}
+            status={props.exportStatus}
             duration={props.exportDuration}
             probeSettings={props.probeExportSettings}
             onExport={props.onExport}

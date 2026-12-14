@@ -80,7 +80,7 @@ import { timelineMediaSourceOf } from "@/features/canvas/timeline/source-probe";
 import { ensureTimelineTextFonts, timelineTextFontRequestsOf } from "@/features/canvas/timeline/text/font-loader";
 import { cachedTimelineTextLayout } from "@/features/canvas/timeline/text/text-layout";
 import { renderTimelineTextLayout } from "@/features/canvas/timeline/text/text-renderer";
-import { resolveMediaUrlWithRetry, throwIfAborted } from "@/lib/file-access";
+import { raceAbort, resolveMediaUrlWithRetry, throwIfAborted } from "@/lib/file-access";
 import { loadMediaDimensions } from "@/lib/utils/image-utils";
 
 import { createTimelineVideoSource, timelineVideoCapabilityOptions } from "./encoding";
@@ -212,6 +212,24 @@ async function canEncodeTimelineVideo(
   );
 }
 
+/** AAC 注册并探测指定尺寸/帧率/码率的视频与音频编码器；确认探测与导出预检共用同一序列 */
+async function probeTimelineExportEncoders(
+  width: number,
+  height: number,
+  frameRate: number,
+  videoBitrate: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  await ensureAacEncoder();
+  // AAC 准备期间取消：不得再启动能力探测
+  throwIfAborted(signal);
+  const [videoOk, audioOk] = await Promise.all([
+    canEncodeTimelineVideo(width, height, frameRate, videoBitrate),
+    canEncodeTimelineAudio(),
+  ]);
+  return videoOk && audioOk;
+}
+
 /**
  * 编辑器打开时的导出能力探测（规则 5.11 / 10.17.4 / 10.34.4）：H.264 与 AAC 的
  * 可用性取决于实际导出尺寸、帧率、码率与 48 kHz/双声道参数，不能只检查编解码器名称。
@@ -267,34 +285,41 @@ export async function checkTimelineExportSettingsSupport(
   settings: TimelineExportSettings,
 ): Promise<TimelineExportProbeResult> {
   if (timelineExportSettingsFailure(settings)) return "unsupported";
-  await ensureAacEncoder();
   const dims = timelineExportDimensions(width, height, settings.resolution);
-  const [videoOk, audioOk] = await Promise.all([
-    canEncodeTimelineVideo(
-      dims.width,
-      dims.height,
-      frameRate,
-      timelineExportBitrate(settings),
-    ),
-    canEncodeTimelineAudio(),
-  ]);
-  return videoOk && audioOk ? "supported" : "unsupported";
+  const supported = await probeTimelineExportEncoders(
+    dims.width,
+    dims.height,
+    frameRate,
+    timelineExportBitrate(settings),
+  );
+  return supported ? "supported" : "unsupported";
 }
 
-/** 导出前能力预检（编辑器确认导出设置后调用）；体积只提示，不参与闸门 */
+/**
+ * 导出前能力预检（编辑器确认导出设置后调用）；体积只提示，不参与闸门。
+ * 底层编码能力检测不可取消（动态导入与 isConfigSupported 无中止接口）：
+ * AAC 准备期间取消不再启动后续探测；已启动的探测由 `raceAbort` 立即结束等待，
+ * 晚到结果与异常均被丢弃。
+ */
 export async function prepareTimelineExport(
   data: TimelineNodeData,
   settings: TimelineExportSettings,
+  signal?: AbortSignal,
 ): Promise<TimelineExportPlan> {
+  throwIfAborted(signal);
   const built = buildTimelineExportPlan(data, settings);
   if (!built.ok) throw new TimelineExportError(built.reason);
   const plan = built.plan;
-  await ensureAacEncoder();
-  const [videoOk, audioOk] = await Promise.all([
-    canEncodeTimelineVideo(plan.width, plan.height, plan.frameRate, plan.videoBitrate),
-    canEncodeTimelineAudio(),
-  ]);
-  if (!videoOk || !audioOk) throw new TimelineExportError("unsupported");
+  await raceAbort((async () => {
+    const supported = await probeTimelineExportEncoders(
+      plan.width,
+      plan.height,
+      plan.frameRate,
+      plan.videoBitrate,
+      signal,
+    );
+    if (!supported) throw new TimelineExportError("unsupported");
+  })(), signal);
   return plan;
 }
 

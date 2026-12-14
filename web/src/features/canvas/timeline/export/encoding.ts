@@ -26,8 +26,10 @@ function videoQuality(videoBitrate: number): Quality {
 
 /**
  * `canEncodeVideo("avc", …)` 的探测参数。宽高、帧率与码率质量必须与真实编码
- * 档位一致：码率决定 AVC level，与尺寸共同参与 Chromium 的能力判定；面板闸门、
- * 导出预检与编码配置都经本函数取值，禁止在调用点另写参数。
+ * 输入/规格一致：码率决定 AVC level，与尺寸共同参与 Chromium 的能力判定；
+ * 面板闸门与导出预检经本函数取值，编码配置经 `timelineVideoEncodingOptions`
+ * 复用同一码率质量与硬件加速取值（宽高与帧率由 CanvasSource/视频轨消费），
+ * 禁止在调用点另写参数。
  */
 export function timelineVideoCapabilityOptions(
   width: number,
