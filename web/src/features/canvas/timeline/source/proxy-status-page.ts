@@ -3,6 +3,8 @@
  *
  * - 只保存 `ready` 结果；`pending` / `failed` / `request-failed` 只结算给当次调用方，
  *   不跨编辑器挂载复用。
+ * - 查询被取消（会话切换、手动重试或全部订阅者退出）不是失败：取消结果不写
+ *   失败态，也不进入 ready 缓存。
  * - 同一源的状态查询在页面内单飞：时间线卡片预热与编辑器打开共享同一条在途请求，
  *   不重复 `POST /api/files/video-previews`。
  * - 预取只在用户表达打开意图时触发，不轮询、不读取代理字节、失败静默。
@@ -48,7 +50,8 @@ export type PageProxyOutcome =
     }
   | { readonly kind: "failed" }
   | { readonly kind: "pending"; readonly retryAfterMs: number }
-  | { readonly kind: "request-failed" };
+  | { readonly kind: "request-failed" }
+  | { readonly kind: "cancelled" };
 
 interface StatusJob {
   readonly key: string;
@@ -186,7 +189,7 @@ function createJob(key: string, retry: boolean): StatusJob {
     key,
     controller,
     // 占位值在同步构造结束后立即被真实请求替换；调用方只会拿到替换后的 promise。
-    promise: Promise.resolve({ kind: "request-failed" }),
+    promise: Promise.resolve({ kind: "cancelled" }),
     subscribers: 0,
     settled: false,
   };
@@ -195,7 +198,8 @@ function createJob(key: string, retry: boolean): StatusJob {
       const response = await fetchVideoPreviews(key, retry, controller.signal);
       return await readOutcome(response);
     } catch {
-      return { kind: "request-failed" };
+      // 取消（会话切换/并发重试/无人订阅）不是请求失败；只有真实异常才判失败。
+      return controller.signal.aborted ? { kind: "cancelled" } : { kind: "request-failed" };
     }
   })().then((outcome) => {
     job.settled = true;

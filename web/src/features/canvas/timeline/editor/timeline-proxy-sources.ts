@@ -43,6 +43,7 @@ import {
   type SpriteMediaDescriptor,
 } from "../source/proxy-status-page";
 import { clearSpriteImages } from "../source/sprite-image-cache";
+import type { FilmstripSourceFailureReason } from "./filmstrip-runtime";
 
 const POLL_MIN_MS = 1_000;
 const POLL_MAX_MS = 5_000;
@@ -309,6 +310,15 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
   /** 雪碧图回退原因：pending / failed / loading / density。 */
   noteSpriteFallback(reason: "pending" | "failed" | "loading" | "density"): void {
     this.stats.increment(`filmstrip.sprite.fallback.${reason}`);
+  }
+
+  /**
+   * 胶片条源级失败原因（开发期诊断）：同一失败尝试只累计一次，不改变失败判定。
+   * 失败发生时立即输出快照，快照只含计数，不含 URL 或媒体内容。
+   */
+  noteFilmstripFailure(reason: FilmstripSourceFailureReason): void {
+    this.stats.increment(`filmstrip.source.failed.${reason}`);
+    logMediaStats(this.stats, "timeline.proxy.source-failed");
   }
 
   /** 雪碧图实际传输字节（Best effort：Resource Timing 不可见时为 0 不记）。 */
@@ -616,6 +626,19 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
         if (entry.previewRequestUsers > 0) this.stats.increment("preview.proxy.requestFailed");
         this.clearPollTimer(entry);
         this.notify(entry);
+        return;
+      }
+      case "cancelled": {
+        // 共享查询被取消（会话切换/并发重试）：不是失败，绝不写失败态。
+        // 未结算状态回退 unknown 以清除处理中角标；已就绪代理保持可用，
+        // 不自动重试，下次进入或重新持有请求时再查询。
+        this.stats.increment("filmstrip.proxy.cancelled");
+        this.stats.increment("media.proxy.cancelled");
+        if (entry.status === "pending") {
+          entry.status = "unknown";
+          entry.pollAttempt = 0;
+          this.notify(entry);
+        }
         return;
       }
     }

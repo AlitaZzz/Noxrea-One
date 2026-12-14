@@ -542,6 +542,31 @@ describe("FilmstripRuntime（10.15.3.3）", () => {
     runtime.dispose();
   });
 
+  it("源级失败诊断回调在每次失败尝试内只触发一次，并携带失败原因", async () => {
+    harness.canReadFails = true;
+    const reasons: string[] = [];
+    const runtime = new FilmstripRuntime({
+      onSourceUnavailable: (reason) => reasons.push(reason),
+    });
+    const off = runtime.subscribe(output().spec);
+    await flush();
+    await flush();
+    expect(reasons).toEqual(["describe-failed"]);
+
+    // 失败尝试内的后续清扫/退订不得重复通知。
+    off();
+    await flush();
+    expect(reasons).toEqual(["describe-failed"]);
+
+    // 状态层重新放行后的新订阅是新一轮尝试：再次失败再通知一次。
+    const offAgain = runtime.subscribe(output().spec);
+    await flush();
+    await flush();
+    expect(reasons).toEqual(["describe-failed", "describe-failed"]);
+    offAgain();
+    runtime.dispose();
+  });
+
   it("已取消尝试的迟到描述失败不得打断新尝试", async () => {
     // 元数据缓存缺失时才会走 Worker 描述；首个描述在途时取消并重新订阅，
     // 新尝试会以新 epoch 重新描述，旧尝试的迟到失败必须只丢弃。

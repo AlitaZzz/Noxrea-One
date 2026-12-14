@@ -151,6 +151,30 @@ function blobOfBytes(chunks: readonly Uint8Array[], type: string): Blob {
   return new Blob(chunks.map((chunk) => new Uint8Array(chunk)), { type });
 }
 
+/**
+ * 等待共享解析，同时尊重调用方取消：中止只结束本次等待，不取消共享描述。
+ * 单飞任务的生命周期属于缓存与会话，不属于某一个消费者；否则一个消费者
+ * （如整包预取的 `cancelLoads`）的取消会把同一代理的解析从其它消费者手里抽走。
+ */
+function waitWithSignal<T>(task: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return task;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const onAbort = (): void => resolve(null);
+    signal.addEventListener("abort", onAbort, { once: true });
+    void task.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(null);
+      },
+    );
+  });
+}
+
 /** 读取响应体并守住字节上限；超限返回 null（调用方转长代理 Range）。 */
 async function readCappedBlob(
   response: Response,
@@ -229,7 +253,7 @@ export class ProxyMediaCache {
   /**
    * 解析代理源。短代理 Blob 已就绪时直接返回 Blob；否则返回代理 Range 描述，
    * 并在后台启动（或复用）整包读取。整包读取失败只回退 Range；返回 null 表示
-   * 源地址解析失败或已释放，由消费方按失败上报。
+   * 源地址解析失败、已释放或调用方取消，由消费方按自身信号区分取消与失败。
    */
   async sourceFor(
     source: ProxyMediaSourceRef,
@@ -257,8 +281,8 @@ export class ProxyMediaCache {
       }
       if (short && entry.state !== "range") this.warm(source, proxy);
     }
-    const resolved = await this.resolveUrl(proxy, false, signal);
-    if (!resolved || this.disposed) return null;
+    const resolved = await waitWithSignal(this.resolveUrl(proxy, false), signal);
+    if (signal?.aborted || !resolved || this.disposed) return null;
     return this.urlSourceOf(source, proxy, resolved);
   }
 
@@ -281,7 +305,7 @@ export class ProxyMediaCache {
   ): Promise<ResolvedUrlSource | null> {
     const entry = this.entries.get(proxyMediaKeyOf(proxy.url));
     if (entry) this.touch(entry);
-    const resolved = await this.resolveUrl(proxy, true, undefined);
+    const resolved = await this.resolveUrl(proxy, true);
     if (!resolved || this.disposed) return null;
     return this.urlSourceOf(source, proxy, resolved);
   }
@@ -415,7 +439,7 @@ export class ProxyMediaCache {
     entry.controller = controller;
     entry.state = "loading";
     try {
-      const resolved = await this.resolveUrl(entry.proxy, false, controller.signal);
+      const resolved = await this.resolveUrl(entry.proxy, false);
       if (controller.signal.aborted || this.disposed) return;
       if (!resolved) {
         this.abandonFullLoad(entry);
@@ -432,7 +456,7 @@ export class ProxyMediaCache {
         this.stats?.increment("source.authRefresh");
         // 第一次响应不再使用：先释放连接，再发起新一代签名请求
         await response.body?.cancel().catch(() => undefined);
-        const refreshed = await this.resolveUrl(entry.proxy, true, controller.signal);
+        const refreshed = await this.resolveUrl(entry.proxy, true);
         if (controller.signal.aborted || this.disposed) return;
         if (!refreshed) {
           this.stats?.increment("source.authRefreshFail");
@@ -514,7 +538,6 @@ export class ProxyMediaCache {
   private resolveUrl(
     proxy: ProxyMediaDescriptor,
     forceRefresh: boolean,
-    signal: AbortSignal | undefined,
   ): Promise<UrlResolution | null> {
     const key = proxyMediaKeyOf(proxy.url);
     if (!forceRefresh) {
@@ -523,18 +546,30 @@ export class ProxyMediaCache {
     }
     const revision = (this.urlRevisions.get(key) ?? 0) + 1;
     this.urlRevisions.set(key, revision);
+    const describe = (force: boolean): Promise<UrlResolution> => (
+      resolveMediaUrlWithRetry(proxy.url, force ? { forceRefresh: true } : {}).then(
+        (resolved): UrlResolution => ({
+          url: resolved.url,
+          delivery: resolved.delivery,
+          revision,
+        }),
+      )
+    );
     // 先挂 catch 再入缓存：并发调用共享同一个不抛错的 Promise；
     // 解析失败删除缓存，下一次进入重新描述一次（规则 2.6）。
-    const task: Promise<UrlResolution | null> = resolveMediaUrlWithRetry(proxy.url, {
-      ...(signal ? { signal } : {}),
-      ...(forceRefresh ? { forceRefresh: true } : {}),
-    }).then((resolved): UrlResolution => ({
-      url: resolved.url,
-      delivery: resolved.delivery,
-      revision,
-    })).catch(() => {
-      if (this.urls.get(key) === task) this.urls.delete(key);
-      return null;
+    const task: Promise<UrlResolution | null> = describe(forceRefresh).catch((error) => {
+      // 共享解析不携带任何消费者的取消信号，因此 AbortError 只会来自会话切换。
+      // 取消不是源失败（file-access/abort.ts）：在新作用域重新描述一次，避免
+      // 消费方把仍然可用的代理判为解码失败并锁存。
+      if (this.disposed || !isAbortError(error)) {
+        if (this.urls.get(key) === task) this.urls.delete(key);
+        return null;
+      }
+      this.stats?.increment("source.sessionRetry");
+      return describe(true).catch(() => {
+        if (this.urls.get(key) === task) this.urls.delete(key);
+        return null;
+      });
     });
     this.urls.set(key, task);
     return task;

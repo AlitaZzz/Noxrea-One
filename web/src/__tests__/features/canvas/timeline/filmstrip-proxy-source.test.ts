@@ -227,6 +227,75 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
     store.dispose();
   });
 
+  it("页面会话切换取消在途查询时不得把源判为失败", async () => {
+    const key = sourceKey();
+    const proxy = `/api/files/${key}`;
+    fetchMock.mockImplementationOnce(
+      (_key, _retry, signal) =>
+        new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    const store = createStore();
+    const release = store.retainRequest(key);
+    await flushAsync();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(store.proxyStatusOf(key).status).toBe("unknown");
+
+    // 会话切换清空页面缓存并中止共享查询：取消不是失败，不得显示失败角标。
+    clearPageProxies();
+    await flushAsync();
+    expect(store.proxyStatusOf(key).status).toBe("unknown");
+    expect(store.editSourceOf(key)).toEqual({ kind: "unavailable", status: "unknown" });
+    expect(store.proxyBadgeOf(key)).toBeNull();
+    expect(store.selectionOf(key)).toEqual({ source: null, settled: false });
+
+    // 取消不锁存：下一次持有请求重新查询并正常结算。
+    release();
+    fetchMock.mockResolvedValueOnce(response(proxyReady(proxy)));
+    const releaseAgain = store.retainRequest(key);
+    await flushAsync();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(store.selectionOf(key)).toEqual({ source: proxy, settled: true });
+    releaseAgain();
+    store.dispose();
+  });
+
+  it("处理中的在途轮询被取消时回退 unknown 而不是失败", async () => {
+    const key = sourceKey();
+    fetchMock
+      .mockResolvedValueOnce(response(proxyPending()))
+      .mockImplementationOnce(
+        (_key, _retry, signal) =>
+          new Promise<Response>((_resolve, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          }),
+      );
+    const store = createStore();
+    const release = store.retainRequest(key);
+    await flushAsync();
+    expect(store.proxyStatusOf(key).status).toBe("pending");
+    expect(store.proxyBadgeOf(key)).toBe("processing");
+
+    // 轮询请求在途时页面会话切换：取消不得把处理中判为失败。
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    clearPageProxies();
+    await flushAsync();
+    expect(store.proxyStatusOf(key).status).toBe("unknown");
+    expect(store.proxyBadgeOf(key)).toBeNull();
+    release();
+    store.dispose();
+  });
+
   it("初次状态查询在途时保持占位，就绪后直接选代理，不先落原源", async () => {
     const key = sourceKey();
     const proxy = `/api/files/${sourceKey()}`;

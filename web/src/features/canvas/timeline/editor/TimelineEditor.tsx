@@ -176,7 +176,11 @@ import { kindOfBlob } from "@/lib/upload-formats";
 import { createDerivedIntentId } from "@/lib/utils/upload-authorization";
 
 import { createClipVolumePreviewStore } from "./clip-volume-preview";
-import { FilmstripRuntimeProvider, useFilmstripRuntimeInstance } from "./filmstrip-runtime";
+import {
+  FilmstripRuntimeProvider,
+  type FilmstripSourceFailureReason,
+  useFilmstripRuntimeInstance,
+} from "./filmstrip-runtime";
 import {
   clampSeconds,
   formatTimelineTime,
@@ -386,7 +390,16 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   );
   // 胶片运行时随编辑器挂载创建：共享缓存/队列/源元数据随会话存活（10.15.5.1）；
   // 帧源按共享短代理 Blob 优先解码，Blob 未就绪时仍走代理/原源 Range。
-  const filmstripRuntime = useFilmstripRuntimeInstance(timelineProxySources.media);
+  const noteFilmstripFailure = useCallback(
+    (reason: FilmstripSourceFailureReason) => {
+      timelineProxySources.noteFilmstripFailure(reason);
+    },
+    [timelineProxySources],
+  );
+  const filmstripRuntime = useFilmstripRuntimeInstance(
+    timelineProxySources.media,
+    noteFilmstripFailure,
+  );
   useEffect(() => {
     filmstripRuntime.setPlaybackActive(playing);
   }, [filmstripRuntime, playing]);

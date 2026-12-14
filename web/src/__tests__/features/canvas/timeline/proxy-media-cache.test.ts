@@ -399,6 +399,82 @@ describe("ProxyMediaCache", () => {
     cache.dispose();
   });
 
+  it("会话切换中止在途描述时在新作用域重新描述，不把取消当成源失败", async () => {
+    const stats = new MediaStats();
+    const long = proxyOf({ duration: PROXY_MEDIA_FULL_MAX_SECONDS + 1 });
+    resolveMock
+      .mockRejectedValueOnce(new DOMException("File access request cancelled", "AbortError"))
+      .mockResolvedValueOnce({ url: "https://signed.test/retry", delivery: "signed" });
+    const cache = new ProxyMediaCache({ stats, fetcher: vi.fn(async () => blobResponse(8)) });
+
+    const source = await cache.sourceFor(REF, long);
+
+    expect(source).toMatchObject({ type: "url", url: "https://signed.test/retry" });
+    expect(resolveMock).toHaveBeenCalledTimes(2);
+    expect(resolveMock.mock.calls[1]?.[1]).toMatchObject({ forceRefresh: true });
+    expect(stats.snapshot()["source.sessionRetry"]).toBe(1);
+    cache.dispose();
+  });
+
+  it("描述取消重试一次后仍中止时返回 null，不无限重试", async () => {
+    const stats = new MediaStats();
+    const long = proxyOf({ duration: PROXY_MEDIA_FULL_MAX_SECONDS + 1 });
+    resolveMock.mockRejectedValue(new DOMException("File access request cancelled", "AbortError"));
+    const cache = new ProxyMediaCache({ stats, fetcher: vi.fn(async () => blobResponse(8)) });
+
+    await expect(cache.sourceFor(REF, long)).resolves.toBeNull();
+
+    expect(resolveMock).toHaveBeenCalledTimes(2);
+    expect(stats.snapshot()["source.sessionRetry"]).toBe(1);
+    cache.dispose();
+  });
+
+  it("调用方中止只结束本次等待，共享描述继续完成供其它消费方复用", async () => {
+    const stats = new MediaStats();
+    const long = proxyOf({ duration: PROXY_MEDIA_FULL_MAX_SECONDS + 1 });
+    let finish!: (value: { url: string; delivery: "signed" }) => void;
+    resolveMock.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    const cache = new ProxyMediaCache({ stats, fetcher: vi.fn(async () => blobResponse(8)) });
+    const controller = new AbortController();
+
+    const pending = cache.sourceFor(REF, long, controller.signal);
+    expect(resolveMock).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await expect(pending).resolves.toBeNull();
+
+    finish({ url: "https://signed.test/shared", delivery: "signed" });
+    const source = await cache.sourceFor(REF, long);
+
+    expect(source).toMatchObject({ type: "url", url: "https://signed.test/shared" });
+    expect(resolveMock).toHaveBeenCalledTimes(1);
+    cache.dispose();
+  });
+
+  it("整包预取被取消不波及共享描述，其它消费方仍能解析同一代理", async () => {
+    const stats = new MediaStats();
+    let finish!: (value: { url: string; delivery: "signed" }) => void;
+    resolveMock.mockImplementationOnce((_url, options) => new Promise((resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => {
+        reject(new DOMException("File access request cancelled", "AbortError"));
+      }, { once: true });
+      finish = resolve;
+    }));
+    const cache = new ProxyMediaCache({ stats, fetcher: vi.fn(async () => blobResponse(8)) });
+
+    cache.prepare(REF, proxyOf());
+    cache.cancelLoads();
+    const pending = cache.sourceFor(REF, proxyOf());
+    finish({ url: "https://signed.test/shared", delivery: "signed" });
+    const source = await pending;
+
+    expect(source).toMatchObject({ type: "url", url: "https://signed.test/shared" });
+    expect(resolveMock).toHaveBeenCalledTimes(1);
+    expect(stats.snapshot()["source.sessionRetry"]).toBeUndefined();
+    cache.dispose();
+  });
+
   it("代理逻辑键去掉签名参数，变体身份保持稳定", () => {
     expect(proxyMediaKeyOf(`${PROXY_URL}&sig=1#x`)).toBe(proxyMediaKeyOf(`${PROXY_URL}&sig=2`));
     expect(proxyMediaVariantOf(`${PROXY_URL}&sig=1`)).toBe(

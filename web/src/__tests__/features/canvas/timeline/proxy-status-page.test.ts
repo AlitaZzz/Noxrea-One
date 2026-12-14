@@ -21,6 +21,8 @@ import {
   firstScreenVideoSourceKeys,
   pageReadyProxy,
   prefetchProxyStatuses,
+  requestPageProxyStatus,
+  retryPageProxyStatus,
 } from "@/features/canvas/timeline/source/proxy-status-page";
 
 const fetchMock = vi.mocked(fetchVideoPreviews);
@@ -182,6 +184,30 @@ describe("页面级代理状态预取（timeline-proxy-first-media 规则 3.9）
     expect(fetchMock).toHaveBeenCalledTimes(1);
     release();
     store.dispose();
+  });
+
+  it("手动重试中止同源在途查询时，旧订阅方结算为取消而不是请求失败", async () => {
+    const key = sourceKey();
+    const proxy = `/api/files/${key}`;
+    fetchMock
+      .mockImplementationOnce(
+        (_key, _retry, signal) =>
+          new Promise<Response>((_resolve, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          }),
+      )
+      .mockResolvedValueOnce(response(proxyReady(proxy)));
+
+    const inFlight = requestPageProxyStatus(key);
+    const retried = retryPageProxyStatus(key);
+
+    await expect(inFlight).resolves.toEqual({ kind: "cancelled" });
+    await expect(retried).resolves.toMatchObject({ kind: "ready", proxy: { url: proxy } });
+    expect(pageReadyProxy(key)).not.toBeNull();
   });
 
   it("页面隐藏时不发起预取", () => {

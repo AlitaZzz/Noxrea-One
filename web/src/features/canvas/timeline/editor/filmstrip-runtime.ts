@@ -39,6 +39,14 @@ import {
   type FilmstripDecodeTile,
 } from "./filmstrip-worker-decoder";
 
+/** 源级失败原因（开发期诊断）：不改变失败判定、缓存或重试语义。 */
+export type FilmstripSourceFailureReason =
+  | "describe-failed"
+  | "tiles-failed"
+  | "budget"
+  | "batch-start-error"
+  | "step-error";
+
 export interface FilmstripSubscriberSpec {
   src: string;
   clipIn: number;
@@ -148,11 +156,17 @@ export interface FilmstripRuntimeOptions {
    * 经此入口创建的帧源归运行时所有，`dispose()` 会释放其 Worker/会话。
    */
   blobOf?: (src: string) => Blob | null;
+  /**
+   * 源被判为不可用时的诊断回调：每次失败尝试至多一次，先于订阅者通知。
+   * 只用于开发期原因统计，不参与失败判定；调用方应传入稳定引用。
+   */
+  onSourceUnavailable?: (reason: FilmstripSourceFailureReason) => void;
 }
 
 export class FilmstripRuntime {
   private readonly frameSource: FilmstripFrameSource;
   private readonly ownsFrameSource: boolean;
+  private readonly onSourceUnavailable: ((reason: FilmstripSourceFailureReason) => void) | null;
   private readonly entries = new Map<string, CacheEntry>();
   private readonly failedKeys = new Set<string>();
   private readonly sourceMeta = new Map<string, SourceMeta>();
@@ -179,6 +193,7 @@ export class FilmstripRuntime {
     // 注入帧源由调用方共享，运行时不代为释放；自建帧源（含代理 Blob 查询）
     // 归运行时所有，卸载时必须一并释放 Worker 与会话。
     this.ownsFrameSource = options.frameSource === undefined;
+    this.onSourceUnavailable = options.onSourceUnavailable ?? null;
     this.frameSource = options.frameSource ?? new WorkerFilmstripFrameSource(
       options.blobOf ? { blobOf: options.blobOf } : undefined,
     );
@@ -411,7 +426,7 @@ export class FilmstripRuntime {
         await this.stepSession(session);
       } catch {
         // 在途描述可能在被取消换代后才抛错：旧尝试的错误不得中止新尝试。
-        if (session.epoch === epoch) this.failSource(session);
+        if (session.epoch === epoch) this.failSource(session, "step-error");
       }
       if (this.disposed) return;
       if (this.hasWork(session)) {
@@ -518,8 +533,8 @@ export class FilmstripRuntime {
     this.abortSession(session);
   }
 
-  private failSource(session: SourceSession): void {
-    this.markSourceUnavailable(session);
+  private failSource(session: SourceSession, reason: FilmstripSourceFailureReason): void {
+    this.markSourceUnavailable(session, reason);
     this.abortSession(session);
   }
 
@@ -527,9 +542,17 @@ export class FilmstripRuntime {
    * 标记本次尝试的源失败并通知同源订阅者。同一尝试只通知一次，避免同源
    * 多个失败路径（描述失败、批次失败、预算耗尽）重复触发上层。
    */
-  private markSourceUnavailable(session: SourceSession): void {
+  private markSourceUnavailable(
+    session: SourceSession,
+    reason: FilmstripSourceFailureReason,
+  ): void {
     if (session.failureNotified) return;
     session.failureNotified = true;
+    try {
+      this.onSourceUnavailable?.(reason);
+    } catch {
+      // 诊断回调失败不影响源失效判定
+    }
     for (const subscriber of [...this.subscribers.values()]) {
       if (subscriber.cancelled || this.subscribers.get(subscriber.id) !== subscriber) continue;
       if (subscriber.session !== session) continue;
@@ -573,7 +596,7 @@ export class FilmstripRuntime {
     if (!this.hasWork(session) || session.failureNotified) return;
     if (!this.isActive() || this.disposed) return;
     if (this.sourceBudgetExceeded(session.src)) {
-      this.failSource(session);
+      this.failSource(session, "budget");
       return;
     }
 
@@ -581,7 +604,7 @@ export class FilmstripRuntime {
       try {
         if (!this.startBatch(session)) return;
       } catch {
-        this.failSource(session);
+        this.failSource(session, "batch-start-error");
         return;
       }
     }
@@ -688,7 +711,7 @@ export class FilmstripRuntime {
     if (this.sourceHasSuccess.has(session.src)) return;
     if (session.failedTiles === 0) return;
     if (this.hasWork(session)) return;
-    this.markSourceUnavailable(session);
+    this.markSourceUnavailable(session, "tiles-failed");
   }
 
   /**
@@ -708,7 +731,7 @@ export class FilmstripRuntime {
       // 不写负缓存，重新订阅时仍可复用 Worker 中已打开的源会话。
       // 旧尝试的迟到失败不得中止已开始的新一轮尝试（epoch 已换代）。
       if (!size) {
-        if (!this.disposed && session.epoch === epoch) this.failSource(session);
+        if (!this.disposed && session.epoch === epoch) this.failSource(session, "describe-failed");
         return false;
       }
       if (this.disposed || session.epoch !== epoch || !this.hasWork(session)) return false;
@@ -842,7 +865,7 @@ export class FilmstripRuntime {
     }
     if (blocked) return;
     this.wakeBlockedSessions();
-    if (this.sourceBudgetExceeded(session.src)) this.failSource(session);
+    if (this.sourceBudgetExceeded(session.src)) this.failSource(session, "budget");
   }
 
   private liveWaiters(request: TileRequest): Subscriber[] {
@@ -1015,12 +1038,19 @@ export class FilmstripRuntime {
  * 编辑器挂载级运行时实例。StrictMode 会在挂载后执行一次 effect 清理再重新执行，
  * 立即 `dispose()` 会让同一个 `useState` 实例永久失效；因此把销毁推迟到宏任务，
  * 重执行 effect 时撤销，只有真正卸载（或换实例）才释放任务与 blob URL。
+ * `onSourceUnavailable` 在实例创建时固定，调用方必须传入稳定引用。
  */
-export function useFilmstripRuntimeInstance(proxyMedia?: ProxyMediaCache): FilmstripRuntime {
+export function useFilmstripRuntimeInstance(
+  proxyMedia?: ProxyMediaCache,
+  onSourceUnavailable?: (reason: FilmstripSourceFailureReason) => void,
+): FilmstripRuntime {
   const [runtime] = useState(() => (
     proxyMedia
-      ? new FilmstripRuntime({ blobOf: (src) => proxyMedia.blobFor(src) })
-      : new FilmstripRuntime()
+      ? new FilmstripRuntime({
+          blobOf: (src) => proxyMedia.blobFor(src),
+          onSourceUnavailable,
+        })
+      : new FilmstripRuntime({ onSourceUnavailable })
   ));
   const disposeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
