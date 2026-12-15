@@ -162,6 +162,15 @@
 7. **测试与验收**：更新变换字段布局断言；新增联动默认开启、关闭后单轴编辑、倍率联动、钳制、只读禁用、字段内重置（位置逐轴、缩放联动双轴/关闭单轴）、重置按钮按字段或整组默认值显隐、一步历史测试；缩放默认显示 `100`、非整数文档倍率四舍五入显示且不提交、显示范围 `1–500%` 与越界输入恢复；280px 最小宽度浏览器走查，检查字段内重置几何、数值完整可见、面板不可缩到 280px 以下与明暗主题；`tsc --noEmit` 与 ESLint 通过。
 8. **影响面**：`TimelineInspector.tsx`、`inspector/VisualFields.tsx`、`editor/geometry.ts`、`editor/TimelineEditor.tsx`（检查器最小宽度 280px；资产栏仍为 240px）、`components/ui/AppIcon.tsx`（新增 `LinkOutlined`）、i18n（新增 `position` / `scale` / `scaleLink`；`scale` 文案含百分比单位）与 `TimelineInspector.test.tsx`；数值显示单位与缩放上限同步修订 `specs/canvas/timeline/canvas-timeline-preview-editing.md` §6.2 与第 1、3 节。缩放上限作为文档硬上限，同步调整 `model.ts` 的 `TIMELINE_TRANSFORM_SCALE_MAX` 与预览缩放手势钳制；不改 `NumberInput`、schema 版本与数据结构、预览引擎其他语义、导出与历史语义。
 
+## 已确认修订：等比缩放改用滑杆与紧凑数字框（2026-12-15）
+
+> 用户 2026-12-15 提出：属性面板的「等比缩放」打开时改用项目新采用的 Slider + compact NumberInput 联动控件，风格与行为参考「多角度」面板；关闭等比时保留现有独立 X/Y 缩放输入。本文只定义呈现层修订，不改变文档模型、数值范围、预览/导出与历史语义。此修订按用户直接需求进入实现，主规格状态保持「已实现」。
+
+1. **布局分支**：变换页「缩放 (%)」标题与等比联动开关保持不变。开关开启时，标题下只显示一组 `Slider` + compact `NumberInput`（参考 `MultiAngleEditor` 的方位角行）；开关关闭时恢复现有 SX/SY 两列默认 `NumberInput`。切换只影响控件呈现，不改写文档。
+2. **等比控件语义**：编辑目标为当前 X 轴缩放的整数百分比（缩放因子）；Y 轴按 `Y' = clamp(Y × 百分比 / X, 0.01, 5)` 同比更新，文档显示范围与精度仍为 `1–500%` / 整数 1%。滑杆与数字框双向联动并共享未提交草稿值，避免预览期回跳；`onChange` 走现有 `onPreview`，数字框失焦或 Enter 与滑杆交互结束走现有 `onCommit`，非法数字不预览、失焦恢复文档值并调用 `onCancel`；Escape 取消未提交值并调用 `onCancel`。
+3. **默认值与只读**：两轴均为 100% 时控件显示默认；控件右侧保留字段内重置按钮，点击同时恢复 SX/SY 为 `1/1` 并提交一步历史。播放、导出或已动画通道在播放头外时滑杆与数字框禁用；已有只读提示与联动开关禁用规则不变。
+4. **影响面与复用**：只改 `web/src/features/canvas/timeline/editor/inspector/VisualFields.tsx` 与相关测试、本文 Spec；复用 `components/ui/slider.tsx` 和 `components/ui/number-input.tsx` 的 compact 变体，不新增共享控件或兼容层。联动状态、倍率与钳制公式、一步历史、关键帧与预览手势语义继续以本文「已确认修订：变换字段两列与等比联动」为权威，本节只替换开关开启时的呈现与输入路径。
+
 ## 已确认修订：检查器分区折叠与 Accordion（2026-12-09）
 
 > 2026-12-09 用户提出右侧检查器的分区需要像参考图一样可折叠，并倾向使用 Accordion。只读核对：仓库已有 `components/ui/collapsible` 与 4 处单披露用法；`components/ui/accordion` 尚未引入；`radix-ui` 伞包已包含 Accordion primitive，无需新增依赖。本修订定义检查器内并列分区的折叠行为，单个披露与状态驱动显隐继续使用 `components/ui/collapsible`，现有 4 处用法不迁移。本修订调整 §3 第 1 条的分区结构（多分区页签由 Accordion 分组承载），并在 §5 第 1 条的可访问名称范围中补充折叠触发器；同时与 `web/AGENTS.md` §8.4 的折叠规则同步。状态：已实现（2026-12-09 用户确认验收并指示改为「已实现」；实现随 80b379e2 提交并推送）。

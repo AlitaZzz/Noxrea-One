@@ -278,7 +278,7 @@ describe("预览 backing 重建后的重绘顺序", () => {
     Object.defineProperty(stage, "clientWidth", { configurable: true, value: 800 });
     Object.defineProperty(stage, "clientHeight", { configurable: true, value: 450 });
     act(() => {
-      CapturingResizeObserver.instances.at(-1)?.emit();
+      CapturingResizeObserver.instances.forEach((observer) => observer.emit());
       flushRaf();
     });
 
@@ -302,7 +302,7 @@ describe("预览 backing 重建后的重绘顺序", () => {
     Object.defineProperty(stage, "clientWidth", { configurable: true, value: 800 });
     Object.defineProperty(stage, "clientHeight", { configurable: true, value: 450 });
     act(() => {
-      CapturingResizeObserver.instances.at(-1)?.emit();
+      CapturingResizeObserver.instances.forEach((observer) => observer.emit());
       flushRaf();
     });
 
@@ -341,7 +341,7 @@ describe("预览 backing 重建后的重绘顺序", () => {
     stage.setPointerCapture = () => undefined;
     stage.hasPointerCapture = () => false;
     act(() => {
-      CapturingResizeObserver.instances.at(-1)?.emit();
+      CapturingResizeObserver.instances.forEach((observer) => observer.emit());
       flushRaf();
     });
 
@@ -400,7 +400,7 @@ describe("预览 backing 重建后的重绘顺序", () => {
     stage.setPointerCapture = () => undefined;
     stage.hasPointerCapture = () => false;
     act(() => {
-      CapturingResizeObserver.instances.at(-1)?.emit();
+      CapturingResizeObserver.instances.forEach((observer) => observer.emit());
       flushRaf();
     });
 
@@ -423,7 +423,7 @@ describe("预览 backing 重建后的重绘顺序", () => {
     Object.defineProperty(stage, "clientWidth", { configurable: true, value: 700 });
     Object.defineProperty(stage, "clientHeight", { configurable: true, value: 400 });
     act(() => {
-      CapturingResizeObserver.instances.at(-1)?.emit();
+      CapturingResizeObserver.instances.forEach((observer) => observer.emit());
       flushRaf();
     });
     expect(zoom.disabled).toBe(false);

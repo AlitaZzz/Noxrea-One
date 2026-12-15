@@ -586,7 +586,9 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     visualSetup();
     const positionX = screen.getByRole("spinbutton", { name: "位置 X" }) as HTMLInputElement;
     expect(positionX.value).toBe("12.34");
-    expect((screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement).value)
+    expect(screen.getByRole("slider", { name: "缩放 (%)滑杆" }))
+      .toHaveAttribute("aria-valuenow", "125");
+    expect((screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement).value)
       .toBe("125");
     expect((screen.getByRole("spinbutton", { name: "旋转 (°)" }) as HTMLInputElement).value)
       .toBe("30");
@@ -599,53 +601,44 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
 
   it("缩放以整数百分比显示，文档倍率 1 显示为 100", () => {
     visualSetup({}, { scaleX: 1, scaleY: 1 });
-    expect((screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement).value)
-      .toBe("100");
-    expect((screen.getByRole("spinbutton", { name: "缩放 Y" }) as HTMLInputElement).value)
-      .toBe("100");
-    expect(screen.getByRole("spinbutton", { name: "缩放 X" }))
-      .toHaveAttribute("aria-valuemin", "1");
-    expect(screen.getByRole("spinbutton", { name: "缩放 X" }))
-      .toHaveAttribute("aria-valuemax", "500");
+    const input = screen.getByRole("spinbutton", { name: "缩放 (%)" });
+    expect((input as HTMLInputElement).value).toBe("100");
+    expect(input).toHaveAttribute("aria-valuemin", "1");
+    expect(input).toHaveAttribute("aria-valuemax", "500");
   });
 
   it("带小数的缩放按整数百分比四舍五入显示，文档保留原值", () => {
     const { onPreviewVisual, onCommitVisual } = visualSetup({}, { scaleX: 1.2345, scaleY: 0.1234 });
-    expect((screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement).value)
+    expect((screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement).value)
       .toBe("123");
-    expect((screen.getByRole("spinbutton", { name: "缩放 Y" }) as HTMLInputElement).value)
-      .toBe("12");
     expect(onPreviewVisual).not.toHaveBeenCalled();
     expect(onCommitVisual).not.toHaveBeenCalled();
   });
 
-  it("位置与缩放各占一行两列，旋转保持整行", () => {
+  it("等比开启显示滑杆与紧凑数字框，关闭后恢复两列独立输入", () => {
     visualSetup();
 
-    expect(screen.getByText("位置")).toBeTruthy();
-    expect(screen.getByText("缩放 (%)")).toBeTruthy();
-    for (const name of ["位置 X", "位置 Y", "缩放 X", "缩放 Y"]) {
-      const input = screen.getByRole("spinbutton", { name });
-      expect(input.closest(".grid")?.className).toContain("grid-cols-2");
-    }
-    expect(
-      screen.getByRole("spinbutton", { name: "位置 X" })
-        .closest(".grid")?.querySelectorAll("[role='spinbutton']"),
-    ).toHaveLength(2);
-    expect(
-      screen.getByRole("spinbutton", { name: "缩放 X" })
-        .closest(".grid")?.querySelectorAll("[role='spinbutton']"),
-    ).toHaveLength(2);
+    expect(screen.getByRole("slider", { name: "缩放 (%)滑杆" })).toBeTruthy();
+    expect(screen.getAllByRole("spinbutton", { name: "缩放 (%)" })).toHaveLength(1);
+    expect(screen.queryByRole("spinbutton", { name: "缩放 Y" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "等比缩放联动" }));
+
+    expect(screen.queryByRole("slider", { name: "缩放 (%)滑杆" })).toBeNull();
+    const scaleX = screen.getByRole("spinbutton", { name: "缩放 X" });
+    const scaleY = screen.getByRole("spinbutton", { name: "缩放 Y" });
+    expect(scaleX.closest(".grid")?.className).toContain("grid-cols-2");
+    expect(scaleY.closest(".grid")?.className).toContain("grid-cols-2");
     expect(screen.getByRole("spinbutton", { name: "旋转 (°)" }).closest(".grid")).toBeNull();
   });
 
-  it("等比联动默认开启，按当前比例联动另一轴并只提交一步", () => {
+  it("等比联动默认开启，滑杆与数字框按当前比例联动另一轴并只提交一步", () => {
     const { track, onPreviewVisual, onCommitVisual } = visualSetup();
     const toggle = screen.getByRole("button", { name: "等比缩放联动" });
     expect(toggle).toHaveAttribute("aria-pressed", "true");
 
-    const scaleX = screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement;
-    fireEvent.change(scaleX, { target: { value: "250" } });
+    const scaleInput = screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement;
+    fireEvent.change(scaleInput, { target: { value: "250" } });
     expect(onPreviewVisual).toHaveBeenCalledTimes(1);
     expect(onPreviewVisual).toHaveBeenLastCalledWith(track.id, "c1", {
       positionX: 12.34,
@@ -654,11 +647,10 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
       scaleY: 1.5,
       rotate: 30,
     }, 0.5, "normal");
-    // 提交前另一轴即时显示联动值，不等失焦
-    expect((screen.getByRole("spinbutton", { name: "缩放 Y" }) as HTMLInputElement).value)
-      .toBe("150");
+    expect(screen.getByRole("slider", { name: "缩放 (%)滑杆" }))
+      .toHaveAttribute("aria-valuenow", "250");
 
-    fireEvent.blur(scaleX);
+    fireEvent.blur(scaleInput);
     expect(onCommitVisual).toHaveBeenCalledTimes(1);
     expect(onCommitVisual).toHaveBeenCalledWith(track.id, "c1", {
       positionX: 12.34,
@@ -669,24 +661,42 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     }, 0.5, "normal");
   });
 
-  it("联动对 Y 轴同样按倍率生效", () => {
-    const { track, onPreviewVisual } = visualSetup();
+  it("等比滑杆键盘调整即时预览并逐步提交", () => {
+    const { track, onPreviewVisual, onCommitVisual } = visualSetup();
+    const slider = screen.getByRole("slider", { name: "缩放 (%)滑杆" });
+    expect(slider).toHaveAttribute("aria-valuemin", "1");
+    expect(slider).toHaveAttribute("aria-valuemax", "500");
 
-    const scaleY = screen.getByRole("spinbutton", { name: "缩放 Y" }) as HTMLInputElement;
-    fireEvent.change(scaleY, { target: { value: "30" } });
-    expect(onPreviewVisual).toHaveBeenLastCalledWith(track.id, "c1", {
-      positionX: 12.34,
-      positionY: -5,
-      scaleX: 0.5,
-      scaleY: 0.3,
-      rotate: 30,
-    }, 0.5, "normal");
-    expect((screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement).value)
-      .toBe("50");
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(onPreviewVisual).toHaveBeenLastCalledWith(track.id, "c1", expect.objectContaining({
+      scaleX: 1.26,
+      scaleY: 0.76,
+    }), 0.5, "normal");
+    expect(onCommitVisual).toHaveBeenCalledTimes(1);
+    expect(onCommitVisual).toHaveBeenLastCalledWith(track.id, "c1", expect.objectContaining({
+      scaleX: 1.26,
+      scaleY: 0.76,
+    }), 0.5, "normal");
 
-    fireEvent.keyDown(scaleY, { key: "Escape" });
-    expect((screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement).value)
-      .toBe("125");
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect((screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement).value)
+      .toBe("127");
+    expect(onCommitVisual).toHaveBeenCalledTimes(2);
+    expect(onCommitVisual).toHaveBeenLastCalledWith(track.id, "c1", expect.objectContaining({
+      scaleX: 1.27,
+      scaleY: 0.76,
+    }), 0.5, "normal");
+  });
+
+  it("等比控件 Escape 恢复文档值并取消瞬态", () => {
+    const { onPreviewVisual, onCancelVisual } = visualSetup();
+    const scaleInput = screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement;
+    fireEvent.change(scaleInput, { target: { value: "250" } });
+    expect(onPreviewVisual).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(scaleInput, { key: "Escape" });
+    expect(onCancelVisual).toHaveBeenCalledTimes(1);
+    expect(scaleInput.value).toBe("125");
   });
 
   it("联动关闭时缩放只写单轴", () => {
@@ -709,36 +719,19 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
   it("联动结果触边时钳制另一轴到合法范围", () => {
     const { track, onPreviewVisual } = visualSetup({}, { scaleX: 0.01, scaleY: 5 });
 
-    const scaleX = screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement;
-    fireEvent.change(scaleX, { target: { value: "2" } });
+    const scaleInput = screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement;
+    fireEvent.change(scaleInput, { target: { value: "2" } });
     expect(onPreviewVisual).toHaveBeenLastCalledWith(track.id, "c1", expect.objectContaining({
       scaleX: 0.02,
       scaleY: 5,
     }), 0.5, "normal");
   });
 
-  it("联动开启时点击 X 轴字段内重置同时恢复两轴并只提交一步", () => {
+  it("联动开启时重置同时恢复两轴并只提交一步", () => {
     const { track, onCommitVisual } = visualSetup();
-    // 联动默认开启：任一轴非默认时两轴都显示字段内重置
-    expect(screen.getByRole("button", { name: "重置缩放 X" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "重置缩放 Y" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重置缩放 (%)" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "重置缩放 X" }));
-
-    expect(onCommitVisual).toHaveBeenCalledTimes(1);
-    expect(onCommitVisual).toHaveBeenCalledWith(track.id, "c1", {
-      positionX: 12.34,
-      positionY: -5,
-      scaleX: 1,
-      scaleY: 1,
-      rotate: 30,
-    }, 0.5, "normal");
-  });
-
-  it("联动开启时点击 Y 轴字段内重置同样恢复两轴", () => {
-    const { track, onCommitVisual } = visualSetup();
-
-    fireEvent.click(screen.getByRole("button", { name: "重置缩放 Y" }));
+    fireEvent.click(screen.getByRole("button", { name: "重置缩放 (%)" }));
 
     expect(onCommitVisual).toHaveBeenCalledTimes(1);
     expect(onCommitVisual).toHaveBeenCalledWith(track.id, "c1", {
@@ -788,8 +781,7 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     // 位置 X 默认、Y 非默认：只有 Y 显示重置；缩放两轴均为默认：都不显示
     expect(screen.queryByRole("button", { name: "重置位置 X" })).toBeNull();
     expect(screen.getByRole("button", { name: "重置位置 Y" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "重置缩放 X" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "重置缩放 Y" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "重置缩放 (%)" })).toBeNull();
   });
 
   it("只读时联动开关禁用，恢复编辑后保留会话内的开关状态", () => {
@@ -802,6 +794,7 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     expect(screen.getByRole("button", { name: "等比缩放联动" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "重置位置 X" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "重置缩放 X" })).toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "缩放 X" })).toBeDisabled();
 
     rerenderInspector({ visualEditing: "enabled" });
     const restored = screen.getByRole("button", { name: "等比缩放联动" });
@@ -809,6 +802,8 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
     expect(restored).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "重置位置 X" })).not.toBeDisabled();
     expect(screen.getByRole("button", { name: "重置缩放 X" })).not.toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "缩放 X" })).not.toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "缩放 Y" })).not.toBeDisabled();
   });
 
   it("联动状态在会话内跨页签与选区保留", () => {
@@ -878,29 +873,29 @@ describe("TimelineInspector 视觉变换字段（预览编辑 Spec §3.3）", ()
 
   it("非法输入不预览，失焦恢复文档值并取消瞬态", () => {
     const { onPreviewVisual, onCommitVisual, onCancelVisual } = visualSetup();
-    const scaleX = screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement;
+    const scaleInput = screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement;
 
-    fireEvent.change(scaleX, { target: { value: "0" } });
-    expect(scaleX).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(scaleInput, { target: { value: "0" } });
+    expect(scaleInput).toHaveAttribute("aria-invalid", "true");
     expect(onPreviewVisual).not.toHaveBeenCalled();
 
-    fireEvent.blur(scaleX);
+    fireEvent.blur(scaleInput);
     expect(onCommitVisual).not.toHaveBeenCalled();
     expect(onCancelVisual).toHaveBeenCalled();
-    expect(scaleX.value).toBe("125");
+    expect(scaleInput.value).toBe("125");
   });
 
   it("缩放输入超过 500% 视为非法并恢复文档值", () => {
     const { onPreviewVisual, onCommitVisual } = visualSetup();
-    const scaleX = screen.getByRole("spinbutton", { name: "缩放 X" }) as HTMLInputElement;
+    const scaleInput = screen.getByRole("spinbutton", { name: "缩放 (%)" }) as HTMLInputElement;
 
-    fireEvent.change(scaleX, { target: { value: "600" } });
-    expect(scaleX).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(scaleInput, { target: { value: "600" } });
+    expect(scaleInput).toHaveAttribute("aria-invalid", "true");
     expect(onPreviewVisual).not.toHaveBeenCalled();
 
-    fireEvent.blur(scaleX);
+    fireEvent.blur(scaleInput);
     expect(onCommitVisual).not.toHaveBeenCalled();
-    expect(scaleX.value).toBe("125");
+    expect(scaleInput.value).toBe("125");
   });
 
   it("Escape 恢复文档值并取消瞬态", () => {

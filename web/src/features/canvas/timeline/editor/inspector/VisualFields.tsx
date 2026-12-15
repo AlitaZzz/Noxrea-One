@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LinkOutlined } from "@/components/ui/AppIcon";
+import { LinkOutlined, ResetIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { NumberInput } from "@/components/ui/number-input";
 import {
@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   isTimelineBlendMode,
@@ -72,14 +73,6 @@ interface VisualFieldDescriptor {
   valueOf: (transform: TimelineClipTransform, opacity: number) => number;
   /** 接收显示单位的值，写入文档单位 */
   apply: (value: number, transform: TimelineClipTransform, opacity: number) => VisualValue;
-  /** 等比联动开启时的写入：同时按倍率调整另一轴 */
-  applyLinked?: (value: number, transform: TimelineClipTransform, opacity: number) => VisualValue;
-  /** 联动时会被同步修改的另一轴字段 key */
-  linkedFieldKey?: "scaleX" | "scaleY";
-  /** 联动重置时另一轴恢复的默认值（文档单位） */
-  linkedDefaultValue?: number;
-  /** 文档值 → 显示值换算；用于联动预览传入的另一轴文档值 */
-  toDisplay?: (value: number) => number;
   validate?: (value: number | null) => boolean;
 }
 
@@ -156,64 +149,40 @@ const POSITION_FIELDS: readonly VisualFieldDescriptor[] = [
   },
 ];
 
-const SCALE_FIELDS: readonly VisualFieldDescriptor[] = [
-  {
-    key: "scaleX",
-    labelKey: "timeline.inspector.scaleX",
-    channel: "transform.scaleX",
-    shortLabel: "SX",
-    min: SCALE_PERCENT_MIN,
-    max: SCALE_PERCENT_MAX,
-    step: 1,
-    precision: 0,
-    sensitivity: 1,
-    defaultValue: 100,
-    valueOf: (transform) => toScalePercent(transform.scaleX),
-    apply: (value, transform, opacity) => withTransformField(
-      "scaleX",
-      value / 100,
-      transform,
-      opacity,
-    ),
-    applyLinked: (value, transform, opacity) => withLinkedScaleField(
-      "scaleX",
-      value / 100,
-      transform,
-      opacity,
-    ),
-    linkedFieldKey: "scaleY",
-    linkedDefaultValue: 1,
-    toDisplay: toScalePercent,
-  },
-  {
-    key: "scaleY",
-    labelKey: "timeline.inspector.scaleY",
-    channel: "transform.scaleY",
-    shortLabel: "SY",
-    min: SCALE_PERCENT_MIN,
-    max: SCALE_PERCENT_MAX,
-    step: 1,
-    precision: 0,
-    sensitivity: 1,
-    defaultValue: 100,
-    valueOf: (transform) => toScalePercent(transform.scaleY),
-    apply: (value, transform, opacity) => withTransformField(
-      "scaleY",
-      value / 100,
-      transform,
-      opacity,
-    ),
-    applyLinked: (value, transform, opacity) => withLinkedScaleField(
-      "scaleY",
-      value / 100,
-      transform,
-      opacity,
-    ),
-    linkedFieldKey: "scaleX",
-    linkedDefaultValue: 1,
-    toDisplay: toScalePercent,
-  },
-];
+const SCALE_FIELD: VisualFieldDescriptor = {
+  key: "scaleX",
+  labelKey: "timeline.inspector.scaleX",
+  channel: "transform.scaleX",
+  shortLabel: "SX",
+  min: SCALE_PERCENT_MIN,
+  max: SCALE_PERCENT_MAX,
+  step: 1,
+  precision: 0,
+  sensitivity: 1,
+  defaultValue: 100,
+  valueOf: (transform) => toScalePercent(transform.scaleX),
+  apply: (value, transform, opacity) => withTransformField(
+    "scaleX",
+    value / 100,
+    transform,
+    opacity,
+  ),
+};
+
+const SCALE_Y_FIELD: VisualFieldDescriptor = {
+  ...SCALE_FIELD,
+  key: "scaleY",
+  labelKey: "timeline.inspector.scaleY",
+  shortLabel: "SY",
+  channel: "transform.scaleY",
+  valueOf: (transform) => toScalePercent(transform.scaleY),
+  apply: (value, transform, opacity) => withTransformField(
+    "scaleY",
+    value / 100,
+    transform,
+    opacity,
+  ),
+};
 
 const ROTATION_FIELD: VisualFieldDescriptor = {
   key: "rotate",
@@ -277,25 +246,10 @@ function VisualNumberField({
   onCommit,
   onCancel,
   showLabel = true,
-  linkEnabled = false,
-  resetLinked = false,
-  isLinkedDefault = false,
-  displayValue,
-  onLinkedPreview,
 }: VisualFieldsProps & {
   field: VisualFieldDescriptor;
   /** 两列网格单元格由分组标题承担标签，不再重复整行标签 */
   showLabel?: boolean;
-  /** 缩放联动开启时同时写入另一轴 */
-  linkEnabled?: boolean;
-  /** 联动开启时重置同时恢复两轴，并统一按整组默认值显隐 */
-  resetLinked?: boolean;
-  /** 联动组两轴是否都处于默认值 */
-  isLinkedDefault?: boolean;
-  /** 联动预览中另一轴的即时显示值（尚未提交到文档） */
-  displayValue?: number;
-  /** 联动预览产生/结束时上报另一轴数值，null 表示结束 */
-  onLinkedPreview?: (linkedValue: number | null) => void;
 }) {
   const { t } = useTranslation();
   const label = t(field.labelKey);
@@ -304,18 +258,8 @@ function VisualNumberField({
   // 已动画通道在播放头外禁用编辑；未动画字段仍写静态属性（规则 3.3）。
   const fieldEditable = editable && (!keyframeState?.animated || keyframes?.inside === true);
   const fieldValue = field.valueOf(transform, opacity);
-  // 联动预览上报的是文档值，需换算到当前字段的显示单位。
-  const linkedDisplayValue = displayValue === undefined
-    ? undefined
-    : field.toDisplay
-      ? field.toDisplay(displayValue)
-      : displayValue;
-  const value = linkedDisplayValue ?? fieldValue;
-  const composeValue = (next: number): VisualValue => (
-    linkEnabled && field.applyLinked
-      ? field.applyLinked(next, transform, opacity)
-      : field.apply(next, transform, opacity)
-  );
+  const value = fieldValue;
+  const composeValue = (next: number): VisualValue => field.apply(next, transform, opacity);
   // 有未提交预览时才需要在卸载/只读时取消，避免无意义地清空父级瞬态。
   const previewDirtyRef = useRef(false);
   // 卸载清理需要读到最新的取消回调，但不能在渲染期写 ref。
@@ -326,7 +270,6 @@ function VisualNumberField({
 
   const cancelPreview = (): void => {
     previewDirtyRef.current = false;
-    onLinkedPreview?.(null);
     onCancel();
   };
 
@@ -338,15 +281,11 @@ function VisualNumberField({
       return;
     }
     previewDirtyRef.current = true;
-    if (linkEnabled && field.linkedFieldKey) {
-      onLinkedPreview?.(composed.transform[field.linkedFieldKey]);
-    }
     onPreview(composed.transform, composed.opacity, blendMode);
   };
 
   const commitValue = (next: number | null): void => {
     previewDirtyRef.current = false;
-    onLinkedPreview?.(null);
     if (!isFieldValueValid(field, next)) {
       onCancel();
       return;
@@ -361,19 +300,7 @@ function VisualNumberField({
 
   const resetValue = (): void => {
     previewDirtyRef.current = false;
-    onLinkedPreview?.(null);
-    // 自身默认值必须经 apply 从显示单位换算；联动轴默认值是文档单位，直接写入。
-    const own = field.apply(field.defaultValue, transform, opacity);
-    const composed = resetLinked && field.linkedFieldKey
-      && field.linkedDefaultValue !== undefined
-      ? {
-          transform: {
-            ...own.transform,
-            [field.linkedFieldKey]: field.linkedDefaultValue,
-          },
-          opacity: own.opacity,
-        }
-      : own;
+    const composed = field.apply(field.defaultValue, transform, opacity);
     if (sameVisual(composed, transform, opacity)) {
       onCancel();
       return;
@@ -393,10 +320,9 @@ function VisualNumberField({
   useEffect(() => {
     if (!editable && previewDirtyRef.current) {
       previewDirtyRef.current = false;
-      onLinkedPreview?.(null);
       cancelRef.current();
     }
-  }, [editable, onLinkedPreview]);
+  }, [editable]);
 
   const input = (
     <NumberInput
@@ -415,7 +341,7 @@ function VisualNumberField({
       scrubLabel={t("timeline.inspector.scrubField", { label })}
       scrubSensitivity={field.sensitivity}
       resetLabel={t("timeline.inspector.resetField", { label })}
-      isDefault={resetLinked ? isLinkedDefault : fieldValue === field.defaultValue}
+      isDefault={fieldValue === field.defaultValue}
       onScrub={previewValue}
       onScrubEnd={commitValue}
       onScrubCancel={cancelPreview}
@@ -454,6 +380,161 @@ function VisualNumberField({
   );
 }
 
+interface LinkedScaleFieldProps extends VisualFieldsProps {
+  /** 已动画通道在播放头外时按字段只读处理。 */
+  editable: boolean;
+}
+
+function LinkedScaleField({
+  transform,
+  opacity,
+  blendMode,
+  editable,
+  keyframes,
+  onPreview,
+  onCommit,
+  onCancel,
+}: LinkedScaleFieldProps) {
+  const { t } = useTranslation();
+  const label = t("timeline.inspector.scale");
+  const resetLabel = t("timeline.inspector.resetField", { label });
+  const sliderLabel = `${label}滑杆`;
+  const keyframeState = keyframes?.stateOf("transform.scaleX") ?? null;
+  const fieldEditable = editable && (!keyframeState?.animated || keyframes?.inside === true);
+  const current = toScalePercent(transform.scaleX);
+  // 编辑中的草稿百分比：文档值只在提交后变化，但滑杆/数字框必须在预览期就跟手。
+  const [draftPercent, setDraftPercent] = useState<number | null>(null);
+  const previewDirtyRef = useRef(false);
+  const cancelRef = useRef(onCancel);
+  useEffect(() => {
+    cancelRef.current = onCancel;
+  }, [onCancel]);
+
+  const cancelPreview = useCallback((): void => {
+    setDraftPercent(null);
+    if (!previewDirtyRef.current) return;
+    previewDirtyRef.current = false;
+    cancelRef.current();
+  }, []);
+
+  const compose = useCallback((percent: number): VisualValue => (
+    withLinkedScaleField("scaleX", percent / 100, transform, opacity)
+  ), [transform, opacity]);
+
+  const previewValue = (percent: number | null): void => {
+    if (!fieldEditable || percent === null || percent < SCALE_PERCENT_MIN
+      || percent > SCALE_PERCENT_MAX) return;
+    const composed = compose(percent);
+    if (sameVisual(composed, transform, opacity)) {
+      cancelPreview();
+      return;
+    }
+    previewDirtyRef.current = true;
+    setDraftPercent(percent);
+    onPreview(composed.transform, composed.opacity, blendMode);
+  };
+
+  const commitValue = (percent: number | null): void => {
+    if (!fieldEditable) return;
+    if (percent === null || percent < SCALE_PERCENT_MIN || percent > SCALE_PERCENT_MAX) {
+      onCancel();
+      return;
+    }
+    const composed = compose(percent);
+    if (sameVisual(composed, transform, opacity)) {
+      onCancel();
+      return;
+    }
+    previewDirtyRef.current = false;
+    setDraftPercent(null);
+    onCommit(composed.transform, composed.opacity, blendMode);
+  };
+
+  const resetValue = (): void => {
+    const composed: VisualValue = {
+      transform: { ...transform, scaleX: 1, scaleY: 1 },
+      opacity,
+    };
+    if (sameVisual(composed, transform, opacity)) {
+      onCancel();
+      return;
+    }
+    previewDirtyRef.current = false;
+    onCommit(composed.transform, composed.opacity, blendMode);
+  };
+
+  useEffect(() => () => {
+    if (previewDirtyRef.current) cancelRef.current();
+  }, []);
+
+  const isDefault = roundToTwo(transform.scaleX) === 1 && roundToTwo(transform.scaleY) === 1;
+  const displayPercent = draftPercent ?? current;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex h-9 min-w-0 items-center gap-1.5 rounded-xl px-2">
+        <Slider
+          min={SCALE_PERCENT_MIN}
+          max={SCALE_PERCENT_MAX}
+          step={SCALE_FIELD.step}
+          value={[Math.min(SCALE_PERCENT_MAX, Math.max(SCALE_PERCENT_MIN, displayPercent))]}
+          disabled={!fieldEditable}
+          aria-label={sliderLabel}
+          className="min-w-0 flex-1"
+          onValueChange={([next]) => {
+            if (next !== undefined) previewValue(next);
+          }}
+          onValueCommit={([next]) => {
+            if (next !== undefined) commitValue(next);
+          }}
+        />
+        <NumberInput
+          variant="compact"
+          aria-label={label}
+          value={displayPercent}
+          min={SCALE_PERCENT_MIN}
+          max={SCALE_PERCENT_MAX}
+          step={SCALE_FIELD.step}
+          precision={SCALE_FIELD.precision}
+          suffix="%"
+          className="w-14 shrink-0"
+          disabled={!fieldEditable}
+          selectOnFocus
+          onChange={previewValue}
+          onCommit={commitValue}
+          onDraftCancel={cancelPreview}
+          onPressEnter={(event) => event.currentTarget.blur()}
+        />
+        {!isDefault && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={resetLabel}
+            disabled={!fieldEditable}
+            className="shrink-0 text-muted-foreground"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={resetValue}
+          >
+            <ResetIcon className="size-3.5" />
+          </Button>
+        )}
+      </div>
+      {keyframeState && (
+        <div className="flex justify-end">
+          <KeyframeToggle
+            label={label}
+            animated={keyframeState.animated}
+            atPlayhead={keyframeState.atPlayhead}
+            disabled={!editable || !keyframes?.inside}
+            onToggle={() => keyframes?.onToggle("transform.scaleX")}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 const BLEND_MODE_LABEL_KEYS: Readonly<Record<TimelineBlendMode, string>> = {
   normal: "timeline.inspector.blendMode.normal",
   darken: "timeline.inspector.blendMode.darken",
@@ -479,7 +560,7 @@ export interface TransformFieldsProps extends VisualFieldsProps {
   onScaleLinkedChange: (linked: boolean) => void;
 }
 
-/** 变换页字段：位置 X/Y 与缩放 X/Y 各占一行两列，旋转整行。 */
+/** 变换页字段：位置 X/Y 两列；缩放联动时单行滑杆，关闭后两列，旋转整行。 */
 export function TransformFields({
   scaleLinked,
   onScaleLinkedChange,
@@ -487,14 +568,6 @@ export function TransformFields({
 }: TransformFieldsProps) {
   const { t } = useTranslation();
   const scaleLinkLabel = t("timeline.inspector.scaleLink");
-  // 联动预览只存在于检查器内部：编辑轴上报另一轴值，另一轴即时显示，未提交前不写文档。
-  const [scalePreview, setScalePreview] = useState<{
-    fieldKey: string;
-    value: number;
-  } | null>(null);
-  // 联动时两轴重置按钮共同反映整组默认状态：任一轴非默认时两者都显示。
-  const scaleGroupDefault = roundToTwo(props.transform.scaleX) === 1
-    && roundToTwo(props.transform.scaleY) === 1;
 
   return (
     <>
@@ -534,29 +607,14 @@ export function TransformFields({
             <TooltipContent side="left">{scaleLinkLabel}</TooltipContent>
           </Tooltip>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          {SCALE_FIELDS.map((field) => {
-            const linkedValue = scalePreview && scalePreview.fieldKey !== field.key
-              ? scalePreview.value
-              : undefined;
-            return (
-              <VisualNumberField
-                key={field.key}
-                field={field}
-                {...props}
-                showLabel={false}
-                linkEnabled={scaleLinked}
-                resetLinked={scaleLinked}
-                isLinkedDefault={scaleGroupDefault}
-                displayValue={linkedValue}
-                onLinkedPreview={(value) => setScalePreview(value === null ? null : {
-                  fieldKey: field.key,
-                  value,
-                })}
-              />
-            );
-          })}
-        </div>
+        {scaleLinked ? (
+          <LinkedScaleField {...props} />
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            <VisualNumberField field={SCALE_FIELD} {...props} showLabel={false} />
+            <VisualNumberField field={SCALE_Y_FIELD} {...props} showLabel={false} />
+          </div>
+        )}
       </div>
       <VisualNumberField field={ROTATION_FIELD} {...props} />
     </>
