@@ -70,6 +70,12 @@ export default function CanvasPage({
   // 失败停在 loading 显示重试（网络恢复后可继续），不带着空数据进画布
   const [settingsStatus, setSettingsStatus] = useState<"loading" | "ready" | "failed">("loading");
 
+  // 入场动画落定记录：按 projectId 绑定，切换项目后自然失效；门页需同时满足
+  // 会话与设置就绪、且动画已播完才放行，避免数据先到把门页提前掐断。
+  const [entryCompleteFor, setEntryCompleteFor] = useState<string | null>(null);
+  const entryAnimationComplete = entryCompleteFor === projectId;
+  const handleEntryAnimationComplete = useCallback(() => setEntryCompleteFor(projectId), [projectId]);
+
   // 页面壳开关：全部由 page 持有，折算为 inputBlocked 后交给画布阻断输入。
   const [assetsOpen, setAssetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -230,14 +236,16 @@ export default function CanvasPage({
   // Director 桥：节点身份由页面持有，快照读写与出图落位由 canvas 负责。
   const director = useDirectorBridge(directorNodeId);
 
-  // 加载门：会话 ready（租约 + 初始内容就绪）且持久化设置齐备才放行画布。
+  // 加载门：会话 ready（租约 + 初始内容就绪）、持久化设置齐备且入场动画已落定才放行画布。
   // 画布主体存入 stage：过期弹窗渲染在 return 顶层（加载门之外）——加载期间
   // 编辑权被其他实例取得（SPA 返回遇上 superseded 只收 evict）时，弹窗必须
   // 已可见，而不是被加载门挡住导致永久悬置
-  const stage = session !== "ready" || settingsStatus !== "ready" ? (
+  const stage = session !== "ready" || settingsStatus !== "ready" || !entryAnimationComplete ? (
     <CanvasLoader
+      key={projectId}
       failed={settingsStatus === "failed"}
       onRetry={settingsStatus === "failed" ? retrySettings : undefined}
+      onAnimationComplete={handleEntryAnimationComplete}
     />
   ) : (
     <ReactFlowProvider>
