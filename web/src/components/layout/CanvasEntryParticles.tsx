@@ -59,7 +59,7 @@ function buildGlyph(): Glyph {
   ctx.font = "italic 800 132px Arial, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("NaNo", 360, 100);
+  ctx.fillText("Leosa", 360, 100);
   const data = ctx.getImageData(0, 0, 720, 200).data;
   let minx = 720;
   let maxx = 0;
@@ -156,7 +156,7 @@ interface Props {
 }
 
 /**
- * 画布门页中央动效：满屏漂浮星尘直接汇聚并固化为实体 NaNo。
+ * 画布门页中央动效：满屏漂浮星尘直接汇聚并固化为实体 Leosa。
  * 视觉内容由 Canvas 绘制，语义文本与失败重试由 CanvasLoader 负责。
  */
 export default function CanvasEntryParticles({ onComplete }: Props) {

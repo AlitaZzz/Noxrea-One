@@ -1149,7 +1149,7 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
 }
 
 /* ===== Canvas Loading 页面（画布门页加载态） =====
-   星尘汇聚并直接固化为实体 NaNo；配色走主题 token（--foreground），明暗主题自动适配。 */
+   星尘汇聚并直接固化为实体 Leosa；配色走主题 token（--foreground），明暗主题自动适配。 */
 .canvas-loader-stage {
   position: absolute;
   inset: 0;
