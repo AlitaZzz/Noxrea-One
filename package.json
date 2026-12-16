@@ -24,7 +24,7 @@
     "typecheck": "tsc --noEmit && npx tsc --noEmit -p web/tsconfig.json",
     "check:spec-links": "tsx scripts/specs/check-links.mts",
     "test": "npm run test:server && npm -w web run test",
-    "test:server": "vitest run --config vitest.config.ts",
+    "test:server": "vitest run --config vitest.config.ts --maxWorkers=1",
     "test:watch": "npm -w web run test:watch",
     "prisma:generate": "prisma generate",
     "db:migrate:new": "tsx --env-file=.env scripts/db/author-migration.mts",
