@@ -11,6 +11,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
   delete process.env.WEB_API_ORIGIN;
+  delete process.env.WEB_AUTH_GATE_MODE;
 });
 
 async function loadRewrites() {
@@ -65,5 +66,12 @@ describe("Next 配置与服务端环境一致性", () => {
         { source: "/api/:path*", destination: "http://remote-backend:4000/api/:path*" },
       ],
     });
+  });
+
+  it("根 .env 中的 WEB_AUTH_GATE_MODE 回填到进程环境，供 proxy.ts 运行时读取", async () => {
+    rootEnv.content = "WEB_AUTH_GATE_MODE=fail-closed\n";
+    delete process.env.WEB_AUTH_GATE_MODE;
+    await import("../../../next.config");
+    expect(process.env.WEB_AUTH_GATE_MODE).toBe("fail-closed");
   });
 });

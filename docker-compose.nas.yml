@@ -1,8 +1,11 @@
 # NAS 部署用：直接从 GitHub 容器仓库拉取现成镜像（无需在 NAS 上构建）
-# 架构：三容器 —— PostgreSQL 17 + Redis 7（任务队列与分布式限流）+ 应用（web 3000 / api 4000）
-# 数据持久化到 NAS 宿主机目录 /share/Container/leosa（PG 数据 + Redis AOF + 上传文件）
+# 架构：五容器 —— PostgreSQL 17 + Redis 7（任务队列与分布式限流）
+#       + api（Hono + Worker 4000）+ web（Next.js SSR 3000）+ gateway（Nginx 网关 3000）
+#       gateway 是唯一对外入口：页面/静态资源 -> web，/api -> api；web / api 仅容器网络内可达
+# 数据持久化到 NAS 宿主机目录 /share/Container/leosa（PG 数据 + Redis AOF + 上传文件 + 配置）
 # 配置文件：首次启动前只需在 /share/Container/leosa/.env 写 POSTGRES_PASSWORD=... 与 REDIS_PASSWORD=...，
-#           其余配置（JWT 密钥等）由容器首次启动自动生成；之后编辑该文件并重启容器即可修改
+#           其余配置（JWT 密钥等）由 api 容器首次启动自动生成；之后编辑该文件并重启对应容器即可修改
+#           （WEB_AUTH_GATE_MODE 修改后重启 web 容器生效）
 # 容器加入已存在的 mihomo_shared_network 共享网络（需先确保该网络已创建）
 services:
   postgres:
@@ -57,9 +60,9 @@ services:
     networks:
       - mihomo_shared_network
 
-  leosa:
-    image: ghcr.io/alitazzz/leosa:latest
-    container_name: leosa
+  api:
+    image: ghcr.io/alitazzz/leosa-api:latest
+    container_name: leosa-api
     # PID 1 使用 Docker 内置 init：转发 SIGTERM（entrypoint 以 exec 启动 npm，
     # npm run-script 再向子进程转发）并回收孤儿进程，保证优雅停机链路可达。
     init: true
@@ -80,10 +83,41 @@ services:
       # DATABASE_POOL_MAX 可选（默认 10），多副本按「副本数 × 该值 + 余量 ≤ max_connections」规划。
       # 任务队列（BullMQ）与分布式限流共用：指向 compose 内的 redis 服务；Redis 不可达时应用启动失败
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
-    ports:
-      - "3000:3000"
     volumes:
       - /share/Container/leosa:/data
+    restart: unless-stopped
+    networks:
+      - mihomo_shared_network
+
+  web:
+    image: ghcr.io/alitazzz/leosa-web:latest
+    container_name: leosa-web
+    # 等 api 就绪（含首次生成的 /data/.env、迁移完成）后再启动 Next SSR
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      # Next 服务端路由门（proxy.ts）与内部 /api rewrite 直连后端容器；
+      # 生产浏览器侧 /api 请求由 gateway 直接转发到 api，不经过 web
+      WEB_API_ORIGIN: http://api:4000
+    volumes:
+      # 只读挂载：启动入口仅读取 .env 中的 WEB_AUTH_GATE_MODE
+      - /share/Container/leosa:/data:ro
+    restart: unless-stopped
+    networks:
+      - mihomo_shared_network
+
+  gateway:
+    image: ghcr.io/alitazzz/leosa-gateway:latest
+    container_name: leosa-gateway
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    ports:
+      # 唯一对外端口：Nginx 网关（页面/静态资源 -> web:3000，/api -> api:4000）
+      - "3000:3000"
     restart: unless-stopped
     networks:
       - mihomo_shared_network

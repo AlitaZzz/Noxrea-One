@@ -36,6 +36,13 @@ if (appName) publicEnv["NEXT_PUBLIC_APP_NAME"] = appName;
 // 不走 rewrite 代理；这里只需覆盖普通 API 请求，保持普通批次的代理预算，不因 derived 抬高。
 const regularUploadMB = Number(envValue("UPLOAD_BATCH_MAX_MB")) || 128;
 
+// 根 .env 中的路由门策略回填到进程环境供 proxy.ts 运行时读取；部署容器的
+// web 入口脚本会从 /data/.env 导出该变量，进程环境变量优先。
+const authGateMode = envValue("WEB_AUTH_GATE_MODE");
+if (authGateMode && !process.env.WEB_AUTH_GATE_MODE) {
+  process.env.WEB_AUTH_GATE_MODE = authGateMode;
+}
+
 const nextConfig: NextConfig = {
   // 保持 React 默认的双挂载检查：组件 effect 必须写成幂等（挂载两次不产生重复副作用）
   reactStrictMode: true,
@@ -57,7 +64,8 @@ const nextConfig: NextConfig = {
       { source: "/canvas", destination: "/project", permanent: false },
     ];
   },
-  // 透明代理：所有未由 App Router 处理的 /api/* 请求转发到后端 Hono 服务。
+  // 生产由 Nginx 网关把 /api/* 直连后端；以下 fallback rewrite 供本地 next dev / next start
+  // 直接转发到后端 Hono 服务（以及非网关直连 Next 的部署）。
   // 必须是 fallback（动态路由之后）：上传字节由 app/api/files/upload/route.ts 流式转发，
   // 不能先被 rewrite 代理截获并整段缓冲。
   // 目标在 `next build` 时固化进 routes-manifest：默认随后端端口 API_PORT 推导（同机），
@@ -65,9 +73,12 @@ const nextConfig: NextConfig = {
   async rewrites() {
     const apiPort = envValue("API_PORT") || "4000";
     const backendUrl = (envValue("WEB_API_ORIGIN") || `http://localhost:${apiPort}`).replace(/\/$/, "");
-    // 根 .env 只由本文件解析（Next 仅自动加载 web/.env）；上传路由处理器运行时
-    // 需要与 rewrite 完全相同的目标，因此把解析结果回填到进程环境。
-    process.env.WEB_API_ORIGIN = backendUrl;
+    // 根 .env 只由本文件解析（Next 仅自动加载 web/.env）；上传路由处理器与
+    // proxy.ts 运行时需要同一目标，因此把解析结果回填到进程环境（运行期已有的
+    // 部署环境变量优先保留）。
+    if (!process.env.WEB_API_ORIGIN?.trim()) {
+      process.env.WEB_API_ORIGIN = backendUrl;
+    }
     return {
       fallback: [
         {

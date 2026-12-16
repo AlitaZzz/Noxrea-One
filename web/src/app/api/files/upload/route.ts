@@ -10,6 +10,8 @@
  */
 import type { NextRequest } from "next/server";
 
+import { backendOrigin } from "@/lib/backend-origin";
+
 export const runtime = "nodejs";
 
 /**
@@ -36,13 +38,6 @@ const DROPPED_RESPONSE_HEADERS = new Set([
   "content-length",
   "transfer-encoding",
 ]);
-
-/** 与 next.config 的 rewrite 同一目标；配置加载时已把解析结果回填到 WEB_API_ORIGIN。 */
-function backendOrigin(): string {
-  const configured = process.env.WEB_API_ORIGIN?.trim();
-  if (configured) return configured.replace(/\/$/, "");
-  return `http://localhost:${process.env.API_PORT?.trim() || "4000"}`;
-}
 
 export async function POST(request: NextRequest): Promise<Response> {
   const url = new URL(request.url);

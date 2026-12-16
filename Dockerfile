@@ -1,30 +1,20 @@
-# syntax=docker/dockerfile:1
-
 # ============================================================
-# Leosa - 单容器镜像（数据库为外置 PostgreSQL，见 docker-compose.nas.yml）
-#   - web (Next.js)  : 3000（对外暴露）
-#   - server (Hono)   : 4000（仅容器内部）
-#   - 上传文件与配置: /data（挂载卷持久化）
+# Leosa - 三镜像构建（数据库为外置 PostgreSQL，见 docker-compose.nas.yml）
+#   - gateway : Nginx 网关，唯一对外入口 3000 -> web:3000（页面）/ api:4000（API）
+#   - web     : Next.js SSR（next start），容器内 3000（仅容器网络）
+#   - api     : Hono HTTP + Worker，容器内 4000（仅容器网络）
+# 构建目标：--target gateway / --target web / --target api
 # ============================================================
 
 # ------------------------------------------------------------
-# 阶段 1：builder - 安装依赖 + 构建前端
+# 阶段 1：deps - 安装依赖（web / api 共用）
 # ------------------------------------------------------------
-FROM node:22-slim AS builder
+FROM node:22-slim AS deps
 
 WORKDIR /app
 
-# 前端 /api 反向代理目标：留空则取 http://localhost:4000（单容器部署）；
-# 前端、后端分开部署时在构建期传入远程后端地址（next build 时固化）
-ARG WEB_API_ORIGIN=
-ARG WEB_APP_NAME=Leosa
-
 # 先复制全部源码：postinstall 的 prisma generate 需要 prisma/schema.prisma
 COPY . .
-
-# 生成 .env（next.config.ts 在构建期读取 WEB_APP_NAME / WEB_API_ORIGIN）
-RUN printf 'WEB_APP_NAME=%s\n' "$WEB_APP_NAME" > .env \
-    && if [ -n "$WEB_API_ORIGIN" ]; then printf 'WEB_API_ORIGIN=%s\n' "$WEB_API_ORIGIN" >> .env; fi
 
 # 安装依赖（postinstall 自动执行 prisma generate）
 # 注意：本地 Windows 生成的 package-lock.json 缺少以下 Linux 原生包的实体
@@ -41,13 +31,27 @@ RUN npm ci \
         "@rollup/rollup-linux-x64-gnu@${ROLLUP_VER}" \
         "@unrs/resolver-binding-linux-x64-gnu@${UNRS_VER}"
 
-# 构建前端（产物在 web/.next）
+# ------------------------------------------------------------
+# 阶段 2：builder - 构建 Next.js 产物（web/.next）
+# ------------------------------------------------------------
+FROM deps AS builder
+
+WORKDIR /app
+
+# 应用名在构建期注入；WEB_API_ORIGIN 为 Next 内部 rewrite 目标（容器网络指向 api）。
+# 生产 /api 由 Nginx 网关直连 api，Next 服务端路由门运行时同样读取 WEB_API_ORIGIN。
+ARG WEB_API_ORIGIN=http://api:4000
+ARG WEB_APP_NAME=Leosa
+
+RUN printf 'WEB_APP_NAME=%s\n' "$WEB_APP_NAME" > .env \
+    && if [ -n "$WEB_API_ORIGIN" ]; then printf 'WEB_API_ORIGIN=%s\n' "$WEB_API_ORIGIN" >> .env; fi
+
 RUN npm run build
 
 # ------------------------------------------------------------
-# 阶段 2：runner - 精简运行环境
+# 阶段 3：api - Hono 后端与 Worker（Node + tsx + ffmpeg）
 # ------------------------------------------------------------
-FROM node:22-slim AS runner
+FROM deps AS api
 
 WORKDIR /app
 
@@ -58,17 +62,54 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# 复制全部构建产物 + 完整依赖 + 源码（server 由 tsx 直接运行 TS）
-COPY --from=builder /app /app
-
-# 入口脚本
+# 入口脚本（首次启动生成 /data/.env、等待依赖、执行迁移，仅启动 api 进程）
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh
 
 # 数据卷：上传文件与配置（数据库在 PostgreSQL 容器，不入此卷）
 VOLUME ["/data"]
 
-# 对外暴露 web 端口
-EXPOSE 3000
+# 仅容器网络内暴露（由 Nginx 网关 /api 直连；不直接对外映射端口）
+EXPOSE 4000
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=12 \
+    CMD node -e "fetch('http://127.0.0.1:4000/api/health/live').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
+
+# ------------------------------------------------------------
+# 阶段 4：web - Next.js SSR 服务（next start）
+# ------------------------------------------------------------
+FROM node:22-slim AS web
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+# 复制构建后的完整应用（依赖 + 源码 + web/.next + 构建期 .env）
+COPY --from=builder /app /app
+
+# 入口脚本：读取 /data/.env 的 WEB_AUTH_GATE_MODE 注入进程环境后启动 Next
+COPY docker-web-entrypoint.sh /app/docker-web-entrypoint.sh
+RUN chmod +x /app/docker-web-entrypoint.sh
+
+# 仅容器网络内暴露（由 Nginx 网关转发页面与静态资源；不直接对外映射端口）
+EXPOSE 3000
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=12 \
+    CMD node -e "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+ENTRYPOINT ["/app/docker-web-entrypoint.sh"]
+
+# ------------------------------------------------------------
+# 阶段 5：gateway - Nginx 网关（唯一对外入口）
+# ------------------------------------------------------------
+FROM nginx:1.29-alpine AS gateway
+
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# 唯一对外入口：页面/静态资源反代 web:3000，/api 反代 api:4000
+EXPOSE 3000
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=6 \
+    CMD wget -q -O /dev/null http://127.0.0.1:3000/api/health/live || exit 1

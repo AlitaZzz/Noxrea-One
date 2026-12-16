@@ -5,12 +5,15 @@ web/.next
 web/out
 *.tsbuildinfo
 
-# 版本控制 / IDE
+# 版本控制 / IDE / 本地开发产物
 .git
 .github
 .codebuddy
 .vscode
 .idea
+.claude
+web/.claude
+reference
 
 # 环境变量（构建期由 Dockerfile 生成）
 .env

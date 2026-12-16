@@ -42,9 +42,9 @@ Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布
 | 数据库 | Prisma、PostgreSQL | 用户、项目、任务、模型、素材与 Agent 数据；开发与部署统一使用外置 PostgreSQL |
 | 模型网关 | Hono Services | 能力路由、协议适配、参数映射与任务执行 |
 | 媒体处理 | FFmpeg、Sharp | 视频抽帧、音频分离与图像处理 |
-| 部署 | Docker、Node.js 22.12+ | 单容器运行前端与后端（数据库外置 PostgreSQL），`/data` 持久化数据 |
+| 部署 | Docker、Nginx、Node.js 22.12+ | Nginx 网关（唯一对外 3000）→ `web`（Next.js SSR 3000）与 `api`（Hono + Worker 4000），数据库外置 PostgreSQL，`/data` 持久化数据 |
 
-Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署中，前端端口为 `3000`，后端端口为 `4000`；容器只对外暴露 `3000`。
+生产由 Nginx 网关统一对外：页面与静态资源转发到 Next.js SSR 服务，`/api/*` 直连 Hono 服务；Next 服务端路由门（`proxy.ts`）直接访问内部 API 地址完成会话校验。本地开发由 `next dev` 接管页面与 `/api` 转发（`3000` / `4000`）。
 
 ## 目录结构
 
@@ -58,9 +58,11 @@ Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署�
 ├── prisma/               # Prisma schema 与迁移
 ├── data/                 # 本地运行时数据（已 gitignore）
 │   └── uploads/          # 本地上传文件
-├── Dockerfile            # 构建单容器镜像
-├── docker-entrypoint.sh  # 容器初始化入口
-└── docker-compose.nas.yml # NAS 部署示例
+├── Dockerfile            # 三目标镜像（--target gateway / web / api）
+├── nginx.conf            # Nginx 网关配置（页面 -> web，/api -> api）
+├── docker-entrypoint.sh  # api 容器初始化与启动入口
+├── docker-web-entrypoint.sh # web 容器入口（读取路由门策略并启动 Next）
+└── docker-compose.nas.yml # NAS 部署示例（postgres / redis / api / web / gateway）
 ```
 
 ## 快速开始
@@ -69,7 +71,7 @@ Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署�
 
 1. 准备环境
 
-   - Node.js 22.12+（Vite 7 的下限；部署镜像同为 node:22-slim）
+   - Node.js 22.12+（根 `package.json` engines 要求；部署镜像同为 node:22-slim）
    - npm
    - FFmpeg 完整发行包（包含 `ffmpeg` 和 `ffprobe`）；默认在项目根目录的 `bin` 下查找这两个可执行文件，Windows 使用 `.exe` 后缀
 
@@ -152,11 +154,11 @@ Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署�
 | `DATABASE_POOL_MAX` | 每个进程的 PostgreSQL 连接池上限，默认 `10`；多副本按 `副本数 × 该值 + 余量 ≤ PostgreSQL max_connections` 规划 |
 | `RUN_MIGRATIONS` | Docker 容器启动时是否执行 `prisma migrate deploy`，默认 `1`，只接受 `0` / `1`；多副本部署设为 `0`，由独立迁移 Job 执行一次 |
 | `API_HOST` / `API_PORT` | 后端（Hono）监听地址与端口，默认 `0.0.0.0:4000` |
-| `WEB_API_ORIGIN` | 前端（Next）转发 `/api/*` 的后端地址；默认 `http://localhost:${API_PORT}`，仅前后端分开部署时设置（`next build` 时固化） |
-| `WEB_AUTH_GATE_MODE` | 前端路由门在后端不可达时的策略：`fail-open`（默认，可用性优先）/ `fail-closed`（安全优先） |
+| `WEB_API_ORIGIN` | 后端 API 源地址：Next 服务端路由门（`proxy.ts`）与本地 `/api/*` 转发目标；默认 `http://localhost:${API_PORT}`；容器部署由 compose 向 `web` 注入 `http://api:4000`（`next build` 的 rewrite 目标由 Dockerfile ARG 固化） |
+| `WEB_AUTH_GATE_MODE` | 前端路由门在后端不可达时的策略：`fail-open`（默认，可用性优先）/ `fail-closed`（安全优先）；本地由 `next.config.ts` 从根 `.env` 回填，容器由 `web` 启动入口读取 `/data/.env` 注入（修改后重启 `web` 容器生效） |
 | `WEB_APP_NAME` | 浏览器端显示的应用名（构建期固化） |
 | `UPLOAD_DIR` | 上传文件目录，默认 `data/uploads` |
-| `UPLOAD_BATCH_MAX_MB` | 单次批量上传总大小上限，默认 `128` MiB（配置键沿用 MB 命名；Next 代理层共用，故保留在 env；修改后需重新构建 Next 镜像并重启后端） |
+| `UPLOAD_BATCH_MAX_MB` | 单次批量上传总大小上限，默认 `128` MiB（配置键沿用 MB 命名；后端校验与本地 Next 开发代理共用；生产 Nginx 网关上传入口不设固定长度上限，修改后重启 `api` 即可） |
 | `UPLOAD_DERIVED_BODY_MAX_MB` | 时间线导出产物（derived 授权）中转上传的独立请求体上限，默认 `1024` MiB；只影响服务端中转（filesystem）模式，普通上传批次与 S3 直传不受此值影响 |
 | `FFMPEG_PATH` | `ffmpeg` 和 `ffprobe` 所在目录，默认 `bin` |
 | `RESOURCES_DIR` | 模型配置、Prompt 与技能资源目录 |
@@ -193,19 +195,23 @@ UPDATE system_settings SET value = 'false' WHERE key = 'auth.registration_enable
 
 ## Docker 部署
 
-镜像将前端与后端封装在同一容器中，配置与上传文件统一持久化到 `/data`；数据库为外置 PostgreSQL（compose 示例内置 postgres 服务，也可指向自备实例），entrypoint 会等待数据库就绪并自动执行 `prisma migrate deploy`。任务队列与分布式限流使用 compose 示例内置的 Redis 7 服务（AOF 持久化 + noeviction，本应用专用实例），entrypoint 同样等待其就绪。
+镜像拆分为三个独立容器（同一 `Dockerfile` 的 `gateway` / `web` / `api` 构建目标）：Nginx 网关是唯一对外入口（`3000`），页面与静态资源转发到 Next.js SSR（`web`），`/api/*` 直连 Hono（`api`）。配置与上传文件统一持久化到 `/data`；数据库为外置 PostgreSQL（compose 示例内置 postgres 服务，也可指向自备实例），`api` entrypoint 会等待数据库就绪并自动执行 `prisma migrate deploy`。任务队列与分布式限流使用 compose 示例内置的 Redis 7 服务（AOF 持久化 + noeviction，本应用专用实例），entrypoint 同样等待其就绪。
+
+- `gateway`：基于 `nginx:1.29-alpine`，对外监听 `3000`；页面、Next 静态资源（`/_next/static`）反代到 `web:3000`，`/api/*` 反代到 `api:4000`。SSE 关闭缓冲并放长超时，`/api/files/upload` 关闭请求/响应缓冲且不设长度上限，其余普通请求体上限 16 MiB。
+- `web`：基于 `node:22-slim` 运行 Next.js 生产服务（`next start`，`0.0.0.0:3000`），不对外映射端口；启动入口从只读挂载的 `/data/.env` 读取 `WEB_AUTH_GATE_MODE` 注入进程环境，`WEB_API_ORIGIN` 由 compose 注入 `http://api:4000` 供服务端路由门直连后端。
+- `api`：基于 `node:22-slim`（含 ffmpeg）运行 Hono HTTP + Worker（`npm run server`），容器内固定 `0.0.0.0:4000`，不对外映射端口；`/data` 读写挂载。
 
 1. 准备 `docker-compose.nas.yml`
 
-   默认 compose 文件使用以下配置：
+   默认 compose 文件包含 `postgres`、`redis`、`api`、`web`、`gateway` 五个服务，使用以下配置：
 
-   - 镜像：`ghcr.io/alitazzz/leosa:latest`
-   - 端口：宿主机 `3000` → 容器 `3000`；Redis 宿主机 `9835` → 容器 `6379`（内网开发/运维与集成测试直达，compose 注释为基准；收紧部署可删除该映射，仅容器网络内互通）
-   - 数据目录：`/share/Container/leosa` → 容器 `/data`（含 PG 数据与 Redis AOF 子目录）
-   - 网络：外部网络 `mihomo_shared_network`
-   - 首次启动前需在同目录 `.env` 写入 `POSTGRES_PASSWORD=...` 与 `REDIS_PASSWORD=...`（`DATABASE_URL` / `REDIS_URL` 由 compose 注入容器）
+   - 镜像：`ghcr.io/alitazzz/leosa-api:latest`、`ghcr.io/alitazzz/leosa-web:latest` 与 `ghcr.io/alitazzz/leosa-gateway:latest`
+   - 端口：宿主机 `3000` → `gateway` 容器 `3000`（唯一对外入口）；`web` / `api` 仅在容器网络内暴露；Redis 宿主机 `9835` → 容器 `6379`（内网开发/运维与集成测试直达，compose 注释为基准；收紧部署可删除该映射，仅容器网络内互通）
+   - 数据目录：`/share/Container/leosa` → `api` 容器 `/data` 读写、`web` 容器 `/data` 只读（含 PG 数据与 Redis AOF 子目录）
+   - 网络：外部网络 `mihomo_shared_network`（`gateway` 通过服务名访问 `web` / `api`，`web` 通过 `api` 访问后端）
+   - 首次启动前需在 compose 同目录 `.env` 写入 `POSTGRES_PASSWORD=...` 与 `REDIS_PASSWORD=...`（`DATABASE_URL` / `REDIS_URL` 由 compose 注入 `api` 容器）
 
-   如果不需要连接已有共享网络，请将 `networks` 部分调整为你的实际 Docker 网络。
+   如果不需要连接已有共享网络，请将 `networks` 部分调整为你的实际 Docker 网络（并保证 `gateway` / `web` / `api` 处于同一网络）。
 
 2. 启动服务
 
@@ -215,27 +221,33 @@ UPDATE system_settings SET value = 'false' WHERE key = 'auth.registration_enable
 
 3. 首次启动后修改配置
 
-   容器首次启动会在持久化目录中生成：
+   `api` 容器首次启动会在持久化目录中生成：
 
    ```text
    /share/Container/leosa/.env
    ```
 
-   文件包含自动生成的 `JWT_SECRET_KEY` 和容器内路径配置。修改配置后重启容器：
+   文件包含自动生成的 `JWT_SECRET_KEY` 和容器内路径配置；`web` 容器只读同一文件读取 `WEB_AUTH_GATE_MODE`。修改配置后重启对应容器：
 
    ```bash
-   docker compose -f docker-compose.nas.yml restart
+   docker compose -f docker-compose.nas.yml restart api web
    ```
 
-需要自行构建镜像时执行：
+   仅修改 `WEB_AUTH_GATE_MODE` 时可只重启 `web`。
+
+需要自行构建镜像时分别指定目标：
 
 ```bash
-docker build -t leosa .
+docker build --target api -t leosa-api .
+docker build --target web --build-arg WEB_APP_NAME=Leosa --build-arg WEB_API_ORIGIN=http://api:4000 -t leosa-web .
+docker build --target gateway -t leosa-gateway .
 ```
 
 如需替换 NAS compose 中的镜像名，可将 `image` 字段改为本地构建的镜像名称。
 
-容器内后端固定监听 `0.0.0.0:4000`，与构建期固化的前端 `/api` 代理目标一致，不读取 `API_HOST` / `API_PORT`。前后端分开部署时，用构建参数 `--build-arg WEB_API_ORIGIN=http://backend-host:4000` 指定后端地址；应用名用 `--build-arg WEB_APP_NAME=...`。
+容器内后端固定监听 `0.0.0.0:4000`，Nginx 网关固定反代 `api:4000` 与 `web:3000`，不读取 `API_HOST` / `API_PORT` / `WEB_API_ORIGIN` 环境变量（`web` 的服务端路由门读取 compose 注入的 `WEB_API_ORIGIN`）。若部署在其它编排中，需保证服务名 `api` 与 `web` 在网关容器内可解析；应用名与 `WEB_API_ORIGIN` 可用构建参数 `--build-arg` 指定。
+
+> 反向代理后的限流：`gateway` 将 `/api` 直连 `api` 后，后端直连 peer 是 `gateway` 容器 IP。需要按真实客户端 IP 限流时，在 `system_settings` 的 `network.trusted_proxy_cidrs` 中配置 `gateway` 容器所在的 Docker 网络网段（Nginx 已透传 `Host` / `X-Real-IP` / `X-Forwarded-For` / `X-Forwarded-Proto`）。
 
 ### 健康检查、指标与告警（Redis）
 

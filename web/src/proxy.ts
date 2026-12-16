@@ -1,5 +1,6 @@
 import { type NextRequest,NextResponse } from "next/server";
 
+import { backendOrigin } from "@/lib/backend-origin";
 import { USER_COOKIE } from "@/lib/user-cookie-name";
 
 /**
@@ -10,8 +11,9 @@ import { USER_COOKIE } from "@/lib/user-cookie-name";
  * 1. 本地无签名 exp 解码——过期/损坏 token 直接按未登录处理，不发后端请求；
  *    这是「跳 /login 又被弹回 /project」死循环的唯一出口（JS 清不掉 httpOnly cookie）。
  * 2. 向后端 /api/auth/me 转发 cookie 实测——吊销（改密码递增 tokenVersion、封禁）
- *    立即生效，而非等到 JWT 自然过期。请求经同源 /api 走 next.config rewrites
- *    代理到 WEB_API_ORIGIN，后端异地部署时无需任何额外配置。
+ *    立即生效，而非等到 JWT 自然过期。服务端直接请求后端内部地址
+ *    （WEB_API_ORIGIN，缺省按 API_PORT 推导）：生产由 Nginx 网关将 /api 直连 api，
+ *    Next 路由门不能绕请求的公开 origin，否则会经公网入口回环甚至不可达。
  *
  * 后端不可达/超时的放行策略由 WEB_AUTH_GATE_MODE 决定（默认 fail-open 放行，
  * 本地签名校验真实性仍由 API 401 拦截器兜底）：自托管 NAS 场景可用性优先于即时吊销。
@@ -39,9 +41,9 @@ function tokenExpired(token: string): boolean {
 }
 
 /** 向后端实测 token。返回 null 表示后端不可达（放行策略见 WEB_AUTH_GATE_MODE） */
-async function backendVerdict(token: string, origin: string): Promise<"valid" | "revoked" | null> {
+async function backendVerdict(token: string): Promise<"valid" | "revoked" | null> {
   try {
-    const res = await fetch(new URL("/api/auth/me", origin), {
+    const res = await fetch(`${backendOrigin()}/api/auth/me`, {
       headers: { cookie: `${TOKEN_COOKIE}=${token}` },
       cache: "no-store",
       signal: AbortSignal.timeout(BACKEND_CHECK_TIMEOUT_MS),
@@ -74,7 +76,7 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   if (token) {
-    const verdict = await backendVerdict(token, req.nextUrl.origin);
+    const verdict = await backendVerdict(token);
 
     if (verdict === "revoked") {
       // 已吊销：清掉 httpOnly cookie（服务端下发 Set-Cookie 可以做到）与展示缓存，

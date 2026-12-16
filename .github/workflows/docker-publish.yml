@@ -1,11 +1,11 @@
-name: Build and publish Docker image
+name: Build and publish Docker images
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
     # 纯文档 / 仓库配置类变更不影响镜像产物，跳过构建；
-    # web / server / prisma / package.json / Dockerfile 等均会触发
+    # web / server / prisma / package.json / Dockerfile / nginx.conf 等均会触发
     paths-ignore:
       - "**.md"
       - ".github/**"
@@ -16,7 +16,6 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ghcr.io/alitazzz/leosa
 
 jobs:
   build-and-push:
@@ -24,6 +23,21 @@ jobs:
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ghcr.io/alitazzz/leosa-api
+            target: api
+            build_args: ""
+          - image: ghcr.io/alitazzz/leosa-web
+            target: web
+            build_args: |
+              WEB_APP_NAME=Leosa
+              WEB_API_ORIGIN=http://api:4000
+          - image: ghcr.io/alitazzz/leosa-gateway
+            target: gateway
+            build_args: ""
 
     steps:
       - name: Checkout
@@ -46,19 +60,21 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.IMAGE_NAME }}
+          images: ${{ matrix.image }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha
             type=ref,event=tag
 
-      - name: Build and push
+      - name: Build and push (${{ matrix.target }})
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: ${{ matrix.target }}
           push: true
           platforms: linux/amd64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: ${{ matrix.build_args }}
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}

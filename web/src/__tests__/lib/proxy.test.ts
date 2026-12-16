@@ -5,7 +5,7 @@
  * - 后端不可达：WEB_AUTH_GATE_MODE=fail-open（默认）放行 / fail-closed 按未登录处理
  */
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchMock = vi.fn();
 
@@ -55,6 +55,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("路由门两级校验", () => {
   it.each([
     ["过期 token", expiredToken()],
@@ -80,6 +84,18 @@ describe("路由门两级校验", () => {
     expect(loginRes.status).toBe(200);
     expectExpiredCookie(loginRes, "leosa-user");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("后端实测直连内部 API 源地址，不绕行请求的公开 origin", async () => {
+    vi.stubEnv("WEB_API_ORIGIN", "http://api:4000/");
+    fetchMock.mockResolvedValue({ status: 200 });
+    const { proxy } = await loadProxy("fail-open");
+
+    const res = await proxy(req("/project", validToken()));
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://api:4000/api/auth/me");
   });
 
   it("后端 revoked：清 httpOnly cookie 与展示缓存并跳 /login", async () => {

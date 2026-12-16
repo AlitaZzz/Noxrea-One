@@ -34,7 +34,7 @@ DATABASE_URL="${DATABASE_URL}"
 REDIS_URL="${REDIS_URL}"
 
 # ---------- 后端：服务 ----------
-# 容器内 API 监听 0.0.0.0:4000，与镜像构建期固化的前端 /api 代理目标一致，不提供配置
+# 容器内 API 监听 0.0.0.0:4000，与 Nginx 网关 /api 反代目标 http://api:4000 一致，不提供配置
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
 # ---------- 后端：路径 ----------
@@ -49,14 +49,16 @@ ALLOW_INSECURE_SECRETS="${ALLOW_INSECURE_SECRETS:-false}"
 JWT_ALGORITHM="${JWT_ALGORITHM:-HS256}"
 
 # ---------- 前后端共用 ----------
-# 单次批量上传总大小上限（MiB）；Next 代理层与后端共用
+# 单次批量上传总大小上限（MiB），由后端校验与上传授权使用；
+# 生产 Nginx 网关上传入口不设长度上限，修改后重启 api 容器生效
 UPLOAD_BATCH_MAX_MB="${UPLOAD_BATCH_MAX_MB:-128}"
 
 # ---------- 前端（Next，WEB_ 前缀）----------
-# 路由门在后端不可达时的放行策略：fail-open（默认）/ fail-closed
+# 路由门（proxy.ts）在后端不可达时的放行策略：fail-open（默认）/ fail-closed
+# 由 web 容器启动时读取本文件生效，修改后重启 web 容器
 WEB_AUTH_GATE_MODE="${WEB_AUTH_GATE_MODE:-fail-open}"
-# 应用名与 /api 代理目标（WEB_APP_NAME / WEB_API_ORIGIN）在镜像构建期固化，
-# 此处修改无效；构建参数见 Dockerfile
+# 应用名 WEB_APP_NAME 在 web 镜像构建期固化（Dockerfile ARG），此处修改无效；
+# WEB_API_ORIGIN 由 compose 注入 web 容器（http://api:4000），不从此文件读取
 EOF
   echo "== 已生成初始配置 /data/.env（JWT_SECRET_KEY 已自动生成并持久化）=="
 fi
@@ -171,9 +173,9 @@ case "${RUN_MIGRATIONS:-1}" in
   *) echo "RUN_MIGRATIONS 只接受 0（跳过）或 1（执行），当前为：${RUN_MIGRATIONS}" >&2; exit 1 ;;
 esac
 
-echo "== Leosa: web -> 0.0.0.0:3000, api -> ${API_HOST}:${API_PORT} =="
+echo "== Leosa api -> ${API_HOST}:${API_PORT} =="
 
 # ------------------------------------------------------------
-# 启动 web + server（concurrently，同容器）
+# 仅启动后端（HTTP + Worker）；Next 前端由独立 web 容器运行，Nginx 网关对外
 # ------------------------------------------------------------
-exec npm run start
+exec npm run server

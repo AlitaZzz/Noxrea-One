@@ -108,6 +108,7 @@
 
 - [focus-restore-modality-consistency.md](web/focus-restore-modality-consistency.md)：焦点还原的模态一致性（焦点环与 Tooltip）
 - [font-library.md](web/font-library.md)：Web 共享字体库（Font Library）
+- [frontend-next-nginx-gateway.md](web/frontend-next-nginx-gateway.md)：Web 前端 Next.js + Nginx 网关（Frontend Next + Nginx Gateway）
 - [session-identity-authority.md](web/session-identity-authority.md)：会话身份单一权威（Session Identity Authority）
 - [web-compact-number-input.md](web/web-compact-number-input.md)：Web 共享紧凑数字输入框（Compact NumberInput）
 - [web-module-contracts.md](web/web-module-contracts.md)：Web Module Contracts（前端模块契约与依赖边界）
@@ -117,5 +118,6 @@
 已废弃或被取代的 Spec，仅保留历史记录，不作为当前权威。
 
 - [canvas-timeline-preview-scrubbing.md](archive/canvas-timeline-preview-scrubbing.md)：时间线预览拖动会话与预取加速（Timeline Preview Scrubbing）
+- [frontend-vite-static-spa.md](archive/frontend-vite-static-spa.md)：Web 前端 Vite 静态化迁移（Frontend Vite Static SPA，已废弃）
 - [storage-edge-cache-delivery.md](archive/storage-edge-cache-delivery.md)：Storage 边缘缓存分发（Storage Edge Cache Delivery）
 - [storage-s3-delivery-caching.md](archive/storage-s3-delivery-caching.md)：Storage S3 读分发：稳定 URL 与缓存寿命（Storage S3 Delivery Caching）

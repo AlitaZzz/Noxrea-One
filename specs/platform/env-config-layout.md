@@ -101,3 +101,11 @@
 - 新增 `db:migrate:deploy`、`predev` script；`db:migrate:new` 增加 `--env-file=.env`（Prisma 7 CLI 不自动加载 `.env`）；迁移授权由 `migrate dev` 改为 `migrate diff --from-migrations --to-schema`，不读取 `DATABASE_URL`。
 
 2026-10-26 用户验收确认，状态更新为「已实现」；实现代码已提交入库。
+
+增量（2026-12-16，回到 Next.js + Nginx 网关，见 [frontend-next-nginx-gateway.md](../web/frontend-next-nginx-gateway.md)）：
+
+- 前端恢复 Next.js App Router：`web/next.config.ts`、`web/src/proxy.ts`、流式上传路由与 Next 依赖/测试均恢复；服务端访问后端的内部地址收敛在 `web/src/lib/backend-origin.ts`（`WEB_API_ORIGIN`，缺省 `http://localhost:${API_PORT}`），`proxy.ts` 路由门与上传转发共用，不再经请求公开 origin。生产 Nginx 网关 `/api/*` 直连 `api:4000`，不经过 Next；`next.config.ts` 的 fallback rewrite 与上传路由保留供本地开发/直连 Next 场景。本地根 `.env` 的 `WEB_AUTH_GATE_MODE` 由 `next.config.ts` 回填到进程环境（进程环境优先）。
+- 部署构建 `gateway`（Nginx 网关，唯一对外 `3000`）/ `web`（Next.js SSR，内部 `3000`）/ `api`（Hono + Worker，内部 `4000`）三镜像，`Dockerfile` 对应 `gateway` / `web` / `api` 目标；`docker-publish.yml` 矩阵推送 `leosa-api` / `leosa-web` / `leosa-gateway`；`docker-compose.nas.yml` 为五服务编排（仅 `gateway` 映射 `3000:3000`）。`api` 入口仅执行 `npm run server`；`web` 入口 `docker-web-entrypoint.sh` 读取 `/data/.env` 的 `WEB_AUTH_GATE_MODE` 导出到进程环境后启动 `next start`，compose 向 `web` 注入 `WEB_API_ORIGIN=http://api:4000`。
+- `WEB_APP_NAME` 与 Next rewrite 的 `WEB_API_ORIGIN` 在 `web` 构建期固化（Dockerfile ARG，`WEB_API_ORIGIN` 默认 `http://api:4000`）；运行期 `proxy.ts` 读取进程环境中的 `WEB_API_ORIGIN`。`WEB_AUTH_GATE_MODE` 容器内仍运行期可调：`/data/.env` 文件值 > 容器环境变量 > 默认 `fail-open`，仅 `fail-closed` 生效，修改后重启 `web` 容器。
+- `UPLOAD_BATCH_MAX_MB` 由后端校验与本地 Next 开发代理（`proxyClientMaxBodySize`）共用；生产 Nginx 上传入口 `location = /api/files/upload` 设 `client_max_body_size 0` 并关闭请求/响应缓冲，不设固定长度上限，修改后重启 `api` 容器即可。
+- `.env.example`、`docker-entrypoint.sh` 生成模板注释与 `README.md` 同步为 Next.js + Nginx 网关口径。验证结果见新 Spec「当前状态」。
