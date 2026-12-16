@@ -327,7 +327,7 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 
 存储后端的契约测试：`server/__tests__/services/storage/s3.integration.test.ts` 在 `TEST_S3_*` 环境变量齐备时对真桶执行（缺省整组跳过，与 Redis 集成测试同口径）；`TEST_S3_PROVIDER` 指定 profile，`TEST_S3_PREFIX` 指定隔离前缀（缺省 `it-probe`，结束即删）。**禁止指向生产桶**——探测会写入并删除对象。
 
-本机无真桶时用容器矩阵跑同一套契约测试：`docker compose -f docker-compose.test.yml up -d` 起一个只绑回环的 MinIO（`minio-init` 负责建桶），再 `npm run test:storage:minio`——该脚本用 `vitest.minio.config.ts` 注入 `TEST_S3_*`（MinIO 地址 + `provider=minio`），跑完 `docker compose -f docker-compose.test.yml down -v`。注入用 `??=`：shell 或 `.env` 里已有的 `TEST_S3_*` 优先，所以同一命令也可直接对演练桶跑。
+在具备真实 S3/MinIO 测试桶时，通过 shell 或 `.env` 配置上述 `TEST_S3_*` 环境变量后执行 `npm run test:server -- server/__tests__/services/storage/s3.integration.test.ts` 即可运行该契约测试（未配置时整组跳过）。
 
 > **开发 / 演练环境**：`signed-url` 交付（默认）要求签发结果对上游可拉取。`backend=local` 未配 `network.public_base_url` 时，参考生成在**签发环节即明确失败**并提示配置动作——补配置或显式设 `storage.upstream_ref_delivery=base64`（无自动兜底）。`backend=s3` 若 endpoint 对上游不可达（如内网 MinIO），签发仍会成功、失败在**上游拉取时**才暴露（生成环节无信号）——部署期按生产切换核对单做可达性核对，或显式设 `storage.upstream_ref_delivery=base64`。
 

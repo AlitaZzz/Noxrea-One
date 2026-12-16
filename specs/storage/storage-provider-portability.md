@@ -236,7 +236,7 @@
 
 2026-10-26 复审修复（双轴代码审查后，用户「从根因修复所有问题，不要打补丁」）：
 
-- **6.1 的容器矩阵落地**：新增 `docker-compose.test.yml`（MinIO + `minio-init` 建桶，端口只绑回环）与 `vitest.minio.config.ts`（注入 `TEST_S3_*`，不挂数据库 globalSetup），`npm run test:storage:minio` 一条命令跑契约测试。
+- **6.1 的容器矩阵落地**：新增 `docker-compose.test.yml`（MinIO + `minio-init` 建桶，端口只绑回环）与 `vitest.minio.config.ts`（注入 `TEST_S3_*`，不挂数据库 globalSetup），`npm run test:storage:minio` 一条命令跑契约测试（该容器矩阵已于 2026-12-16 按用户决定移除，见下方）。
 - **3.3 与实现的偏差订正**：原文「用与业务同一路径的 `presignGet`」与实现不符——探测用不带 `response-*` 的签址。这不是实现偏差而是**规格写错**：带上覆盖头时端点回显的正是覆盖值，`Content-Type` 断言会退化成同义反复，覆盖头是否生效是 3.4 的职责。规则正文已改述。
 - **3.7 与实现的偏差订正**：原文「健康检查附带只读摘要」与 `/api/health/ready` 只报布尔 `storage` 不符。按 observability 规则 1.3（`checks` 只含布尔与数值）以实现为准，摘要的去处是启动日志与 `/metrics`；正文已改述。
 - **探测超时**：`@smithy` 的 `connectionTimeout` / `socketTimeout` 缺省为 0（不限），端点黑洞会让 bootstrap 永不返回。修复为两档超时（运行期 10s/5min；探测期 5s/15s 且不重试），并给三处裸 `fetch` 加 `AbortSignal.timeout`。实测：黑洞端点从「永不返回」变为 15s 明确失败；真实 MinIO 上探测 220ms 通过、能力位不变。
@@ -246,9 +246,9 @@
 - **3.5 CORS 探测来源**（原实现用固定的探测专用假域名 `https://probe.leosa.invalid`）：CORS 是按来源白名单放行的机制，白名单配生产域名时拿假域名去问必然得到「未放行」——`browserCors` 恒假，而它正是部署验收要求为真的位。改为取 `network.public_base_url` 的 scheme+host 作为 `Origin`；未配置公开地址时才退回哨兵值，并就此输出 warning 说明判定口径（此时只有通配放行能通过）。
 - **3.5.1 / 4.1 能力位收敛**：预签名回读是探测致命项，进入服务态的进程该位恒真、且没有任何分支读它。`presignRead` 从 `StorageCapabilities` 移除，`BASELINE_CAPABILITIES` 与启动日志、`provider-check` 输出同步去掉——恒真且无人分支的位只会让人以为存在降级路径。
 
-验证（2026-10-26，串行 `--maxWorkers=1`）：真实 MinIO 桶（NAS 演练环境，`TEST_S3_*` 由 shell 提供）上 `npm run test:storage:minio` 3/3 通过（六项探测 + 读写往返 + 预签名无凭据回读）；`storage:provider-check` 的探测段同环境 220ms 通过、当时列出的四项能力位全真、零 warning（该轮跑在第二轮修复之前，输出里还有 `presignRead`）。第二轮修复后 server 全量 98 个文件 / 1132 个用例通过；CORS 走真实站点来源的分支只有单测覆盖（`s3.test.ts` 的白名单回显用例），尚未在真实桶上以配置了 `network.public_base_url` 的形态跑过。
+验证（2026-10-26，串行 `--maxWorkers=1`）：真实 MinIO 桶（NAS 演练环境，`TEST_S3_*` 由 shell 提供）上 `npm run test:storage:minio`（当时命令，现已移除）3/3 通过（六项探测 + 读写往返 + 预签名无凭据回读）；`storage:provider-check` 的探测段同环境 220ms 通过、当时列出的四项能力位全真、零 warning（该轮跑在第二轮修复之前，输出里还有 `presignRead`）。第二轮修复后 server 全量 98 个文件 / 1132 个用例通过；CORS 走真实站点来源的分支只有单测覆盖（`s3.test.ts` 的白名单回显用例），尚未在真实桶上以配置了 `network.public_base_url` 的形态跑过。
 
-容器矩阵本身**未在本机执行**：开发机没有 Docker（`docker: command not found`），`docker-compose.test.yml` 与 `vitest.minio.config.ts` 里指向 `127.0.0.1:9000` 的缺省值因此从未被走过一遍。上述 3/3 是用同一份配置、由 shell 提供 `TEST_S3_*` 指向演练桶得到的——配置的注入路径验证过，compose 文件的启动路径没有。
+容器矩阵本身**未在本机执行**：开发机没有 Docker（`docker: command not found`），`docker-compose.test.yml` 与 `vitest.minio.config.ts` 里指向 `127.0.0.1:9000` 的缺省值因此从未被走过一遍。上述 3/3 是用同一份配置、由 shell 提供 `TEST_S3_*` 指向演练桶得到的——配置的注入路径验证过，compose 文件的启动路径没有。**2026-12-16 清理**：按用户决定移除 `docker-compose.test.yml`、`vitest.minio.config.ts` 与 `test:storage:minio` 脚本；`s3.integration.test.ts` 保留，配置 `TEST_S3_*` 后通过 `npm run test:server -- server/__tests__/services/storage/s3.integration.test.ts` 运行。
 
 2026-10-26 判断项根因修复：探测对象删除失败后的残留此前记为「由存储 GC 孤儿回收」，但引用回收只处理 `file_objects` 行、派生清扫只扫四根、staging 清扫只扫 `staging/`——`_probe/` 实际无人回收。现新增第四阶段 `probe-cleanup.ts`（`PROBE_ROOT_PREFIX`、固定 24h、`gc_dry_run` 同口径），`GcCycleResult` 增加 `probeSwept` / `probeSweepError`，GC 日志与 `storage:gc` 退出码纳入；覆盖头子探测的传输失败在规则 3.4 明示为按不支持降级。告警文案改为「覆盖头探测未通过」——原「端点不遵守」把传输失败也说成端点违约，与实现不符。测试：`probe-cleanup.test.ts` 4 用例、`gc.test.ts` 四阶段隔离与全败阈值更新。
 

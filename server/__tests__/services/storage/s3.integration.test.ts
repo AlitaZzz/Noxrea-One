@@ -7,11 +7,9 @@
  * - `TEST_S3_PROVIDER`（可选，缺省 `generic`：由探测决定寻址）
  * - `TEST_S3_PREFIX`（可选，缺省 `it-probe`：本测试所有对象都在该前缀下，结束即删）
  *
- * MinIO 契约测试（规则 6.1 的容器矩阵）：
- *   docker compose -f docker-compose.test.yml up -d minio
- *   npm run test:storage:minio
- * 该脚本注入上表变量的 MinIO 取值（回环端点、固定测试凭据、`minio` profile），
- * 桶由 compose 的 `minio-init` 建好。
+ * 运行：配置上述环境变量后执行
+ *   npm run test:server -- server/__tests__/services/storage/s3.integration.test.ts
+ * 未配置时整组跳过。
  *
  * 隔离约束：只读写本次生成的唯一 key（`{prefix}/_probe/<uuid>`），不列举、不清空桶；
  * 禁止把本测试指向生产桶——探测会写入至少 1KB 对象并删除。

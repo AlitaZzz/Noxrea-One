@@ -25,7 +25,6 @@
     "check:spec-links": "tsx scripts/specs/check-links.mts",
     "test": "npm run test:server && npm -w web run test",
     "test:server": "vitest run --config vitest.config.ts",
-    "test:storage:minio": "vitest run --config vitest.minio.config.ts",
     "test:watch": "npm -w web run test:watch",
     "prisma:generate": "prisma generate",
     "db:migrate:new": "tsx --env-file=.env scripts/db/author-migration.mts",
