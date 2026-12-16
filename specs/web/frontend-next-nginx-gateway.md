@@ -1,6 +1,6 @@
 # Web 前端 Next.js + Nginx 网关（Frontend Next + Nginx Gateway）
 
-状态：已确认（2026-12-16 用户确认 gateway / web / api 三容器拆分与网关端口、服务名约定；本地 Docker / Nginx 端到端验证已完成，待用户验收确认与提交。）
+状态：已实现（2026-12-17 用户确认验收；gateway / web / api 三容器拆分与网关端口、服务名约定已确认，实现代码已提交推送，本地 Docker / Nginx 端到端验证通过。生产 NAS 部署与公网走查属于部署验收，不改变本 Spec 的实现状态。）
 
 ## 目标
 
@@ -78,4 +78,5 @@
 - HTTP 端到端检查 50 项全部通过：`/api/health/live` 200 且 `Server: nginx`、`/api/health/ready` 200（database / redis 均 true）；`/login` SSR 返回 Leosa 页面与 `/_next/static` 资源 200；`/canvas` 307 → `/project`；未登录访问 `/project`、`/` 均 307 → `/login`；经网关注册、错误密码 401、登录下发 HttpOnly `leosa-auth-token`、`/api/auth/me` 200、带 cookie 访问 `/project` 200 且 `/` 307 → `/project`；修改密码后旧 cookie 调用 `/api/auth/me` 401、访问 `/project` 307 → `/login` 并清除 cookie（证明路由门通过内部 `api:4000` 实测后端）、新 cookie 访问 `/project` 200；创建画布项目 200，SSE 连接收到 `event: handshake` 且连接保持期间无缓冲；PNG 上传 200，Range 请求返回 206 与正确 `Content-Range`；17MiB 文件经 `/api/files/upload` 上传 200，普通 `/api/` 17MiB 请求被 Nginx 拒绝为 413。
 - 无头 Chrome 经网关浏览器走查通过：`/login` 完成 SSR 与水合，标题 `Leosa` 且表单字段齐全；填写并提交真实登录表单后客户端跳转 `/project`；硬刷新 `/project` 保持已登录且页面内容正常；全程无 console error / warning、无未捕获异常、无 4xx/5xx 响应或失败请求。
 - 验证后已停止并删除本地验证用容器、网络、数据卷与 `leosa-*-verify` 镜像；验证脚本与凭据均在仓库外临时目录，未进入版本控制。
-- 待完成：NAS 生产 compose（`3000:3000` 宿主端口、`/share/Container/leosa` 卷、`mihomo_shared_network` 外部网络）未实际部署验证；待用户验收确认并明确提交后，方可更新为「已实现」。
+- 提交与验收：2026-12-17 用户确认验收并授权提交推送；提交 `ab95975b`（`refactor(web): 恢复 Next.js 并引入 Nginx 三容器部署`）已推送到 `origin/main`，工作区干净。提交前再次串行执行 typecheck、lint、spec-links、server 全量 Vitest 与 web 全量 Vitest，全部通过（lint 为 0 error / 9 个存量 warning）。用户确认验收后，本 Spec 状态更新为「已实现」。
+- 部署验收（不属于本 Spec 实现状态）：NAS 生产 compose（`3000:3000` 宿主端口、`/share/Container/leosa` 卷、`mihomo_shared_network` 外部网络）与公网环境尚未实际部署走查；GitHub Actions 三镜像发布结果需在推送后确认。
