@@ -2,7 +2,7 @@
  * 生成任务（视频 / 文本 / 图片）相关 API 封装。
  * 提交、取消与流式监听共用 /api/generate/task 端点，按 type 区分业务。
  */
-import type { TaskStatus } from "@noxrea/shared";
+import type { TaskStatus } from "@leosa/shared";
 
 import { api, apiRaw, apiStream } from "@/lib/api/client";
 

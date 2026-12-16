@@ -9,7 +9,7 @@ import { fetchWithTimeout } from "@server/core/http-client";
 import { getProvider } from "@server/crud/model-config";
 import { logger } from "@server/core/logger";
 import { ok, failCode } from "@server/core/response";
-import { stripTrailingSlash } from "@noxrea/shared/url";
+import { stripTrailingSlash } from "@leosa/shared/url";
 import type { ErrorCode } from "@server/core/errors/codes";
 
 const router = new Hono();

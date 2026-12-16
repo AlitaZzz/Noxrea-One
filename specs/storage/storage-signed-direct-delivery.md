@@ -552,7 +552,7 @@ Spec 收敛与文档回写（2026-10-24，用户「按建议」授权）：
 **已验证事实**
 
 - 冷缓存首屏只发 2 次 `POST /api/files/access`（均 200，52ms / 19ms），13 个媒体请求全部直连 `10.10.10.2:9833`；整页无任何 `GET /api/files/<key>` 字节代理请求，Network 中 302 数为 0。
-- 同标签页刷新：IndexedDB `noxrea-file-access` 已有 19～293 条未过期 signed 描述时，刷新后描述请求为 0 次，媒体仍全部直连 bucket；清空该库后刷新恢复为 2 次批量描述，并回填 signed 条目。
+- 同标签页刷新：IndexedDB `leosa-file-access` 已有 19～293 条未过期 signed 描述时，刷新后描述请求为 0 次，媒体仍全部直连 bucket；清空该库后刷新恢复为 2 次批量描述，并回填 signed 条目。
 - `refreshAt` 到期语义：把一条记录的 `refreshAt` 改到过去后刷新，载入阶段丢弃该条并从磁盘删除，触发 1 次批量重描述，条目续期为 `refreshAt` = now+9962s、`expiresAt` = now+12842s（`savedAt` 更新）。同一签名窗口内 URL 逐字节相同，续期体现在字段而非地址。
 - 描述契约：50 条 → 200 且 50 条逐条结果；51 条 → 400 `common.invalid_request`；不存在的 key → 该条 `files.file_not_found`，整批仍 200 且同序同长；`download: true` 的 signed 描述 query 含 `response-content-disposition=attachment; filename*=UTF-8''…` 与 `response-content-type`；响应头 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`；`X-Amz-Date=20261026T160000Z`（1h 边界对齐）、`X-Amz-Expires=14400`、`expiresAt − refreshAt = 2880s`（寿命 80%）。
 - 下载端到端：点击节点下载按钮生成的 `<a href>` 直指 bucket，跨域 signed 不带 `download` 属性；对同一 URL 发 Range 请求返回 206，`Content-Disposition: attachment; filename*=UTF-8''缓存验证图.png`，字节不经过应用。

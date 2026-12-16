@@ -19,7 +19,7 @@ import { parseJsonObject } from "@server/crud/json-column";
 export const DERIVED_UPLOAD_PURPOSE = "timeline-export" as const;
 /** 授权有效期：覆盖一次大文件上传 + complete，过期即失效 */
 export const DERIVED_AUTH_TTL_SECONDS = 15 * 60;
-const KEY_PREFIX = "noxrea:upload-derived:auth:";
+const KEY_PREFIX = "leosa:upload-derived:auth:";
 
 /** 授权分派结果：derived 授权只豁免固定大小上限，其余校验全部保留 */
 export interface DerivedUploadAuthorization {

@@ -25,7 +25,7 @@
 - `AudioClipStripPanel` 另建一个 wavesurfer 实例并再次全量下载解码（`web/src/features/canvas/editing/AudioClipStripPanel.tsx:142-157`，文件头注释已说明「节点内的实例跨组件共享不可行」）。
 - React Flow 未开启 `onlyRenderVisibleElements`（全仓库无该配置）：画布上每个音频节点都会下载并解码自己的文件，与是否可见无关。
 - `web/src` 目前没有任何 `AudioContext` / `decodeAudioData` / peaks 相关实现。
-- 已有 IndexedDB 先例：`web/src/lib/file-access-store.ts`（`idb`，DB `noxrea-file-access`，store `signed`，上限 500 条）。`idb` 已是现有依赖（`web/package.json:41`）。
+- 已有 IndexedDB 先例：`web/src/lib/file-access-store.ts`（`idb`，DB `leosa-file-access`，store `signed`，上限 500 条）。`idb` 已是现有依赖（`web/package.json:41`）。
 
 ## 业界对标（liblib.tv，2026-10-27 静态分析）
 
@@ -155,11 +155,11 @@
 
 ### 3. 存储
 
-3.1 独立数据库 `noxrea-audio-peaks`，store `peaks`，主键为存储 key（`{userId}/{hash[:2]}/{hash}{ext}`，内容寻址，同 key 内容恒定）。
+3.1 独立数据库 `leosa-audio-peaks`，store `peaks`，主键为存储 key（`{userId}/{hash[:2]}/{hash}{ext}`，内容寻址，同 key 内容恒定）。
 
 3.2 记录形状：`{ key, channels: Float32Array[], duration, savedAt, lastUsedAt }`，索引 `by-used`（`lastUsedAt`）。持久层只按条数 LRU 淘汰（3.4），不记录字节数：内存缓存的字节预算由服务层按峰值数组现算，落盘记录里没有消费方读取该字段（2026-10-28 审查修复移除原 `bytes` 字段，见「与 Spec 的实现偏差」7）。
 
-3.3 与 `noxrea-file-access` 分开建库：两者的生命周期不同（描述是能力凭据、登出清空；peaks 是内容派生物、登出保留），混在一个库里会把两种清空语义绑死。
+3.3 与 `leosa-file-access` 分开建库：两者的生命周期不同（描述是能力凭据、登出清空；peaks 是内容派生物、登出保留），混在一个库里会把两种清空语义绑死。
 
 3.4 容量上限按条数 LRU 淘汰（500 条，与描述缓存同量级）；写入与命中都更新 `lastUsedAt`。不设 TTL：键是内容寻址的，同一 key 的峰值永远不变，过期只由容量淘汰决定。本条约束持久层；内存缓存另设 32 MiB 字节预算（单条峰值最大约 150 KB，500 条满长条目约 75 MB，条数上限挡不住该量级），条数与字节任一超限即淘汰最旧条目。
 
@@ -327,7 +327,7 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 
 2026-11-12 编辑面板指针会话失焦收尾（用户要求根因修复）：`AudioClipStripPanel` 的拖拽会话失焦残留已修复；契约见 [canvas-editing-panel-pointer-sessions.md](canvas-editing-panel-pointer-sessions.md) 规则 1「会话建立」–规则 4「卸载收尾」，本 Spec 的峰值 / 波形 / 播放规则不变。起始键过滤已按同一规则 1「会话建立」统一补齐，提交为 `539710f3`。回归：本文件新增 3 例（亮带失焦、拖入手柄失焦、起始键过滤）通过；拖入手柄用例的重新抓取点改为 5%，断言与失焦残留值可区分。主体修复已提交 `ea0083d9`；本轮审查修复与文档修正已提交为 `416e3ea5`。2026-11-12 真实 Chromium 走查：亮带失焦、拖入手柄失焦与起始键过滤均按预期；预览页为后台隐藏状态，实际切标签页 / Alt+Tab 未现场复现。
 
-2026-10-29 浏览器走查（用户预览，真实 signed 桶）：验收标准 1、2、3、6、7 逐项通过。方法与证据：以页面内 `performance.getEntriesByType('resource')`（`initiatorType` / `encodedBodySize` / `responseStatus`）和对 `fetch`（记录方法、是否带签名参数）、`decodeAudioData`、`AudioContext` 的计数埋点替代 DevTools Network；构造文件经画布拖放走真实上传管道写入真实桶。（1）新上传 1s WAV 首次打开：只有 1 条带 `X-Amz-Signature` 的 GET（200，解码取数），无其他字节请求；`decodeAudioData` 1 次、AudioContext 创建 / 关闭各 1 次；波形 2 个 canvas（378×64）。（2）整页刷新：两个音频节点波形照常渲染，资源条目只有 `initiator:"audio"` 的 0 字节元数据 / Range 请求，无 `fetch`；`noxrea-audio-peaks` 命中 duration 2s 的峰值记录。（3）节点打开后再开截取面板：`decodeAudioData` 计数 1→1；页面同时 3 个波形实例（2 节点 + 面板）各 2 个 canvas，面板由内存峰值渲染。（6）21:05 / 19.3MB WAV：`decodeAudioData` 不增加、无该 key 的取数请求、波形空白占位；点击播放后按钮转为暂停、进度到 00:09 / 21:05（音频元素 Range 请求），播放可用；该文件无峰值记录落盘。（7）构造损坏文件覆盖两层失败：媒体元数据探测失败的 64KB 随机 mp3 不进入解码、显示「音频加载失败」覆盖层、无未捕获异常；moov 完好 / mdat 破坏的 m4a 完成取数与 `decodeAudioData`（计数 1→2）后失败——AudioContext 创建 2 / 关闭 2、波形空白占位、时长仍由元数据给出（00:07）且播放路径独立、失败结果未写入 IndexedDB、无未捕获异常。主题（`web/AGENTS.md` 九.2）：按真实切换的提交顺序同时切换根 `dark` class 与画布 `colorMode` 的 `react-flow dark` 类，节点波形由深色主题的白色（像素采样均值 250）重绘为浅色主题的近黑（均值 10），切回后复原；波形宿主元素始终是同一个节点（实例未重建，走查时该节点处于暂停态，未验证播放中的主题切换）；截取面板的固定白由单测断言（`waveColor: "#ffffff"`）。验收 4 由单测覆盖（规则 3.8）、5 由实现结构保证，未另做浏览器走查。走查在用户画布新建了 5 个音频节点与 5 个上传资产（tone 2s、overlimit 21:05、corrupt、decodefail、fetchcheck 1s），经用户确认保留、不清理（2026-10-29）。
+2026-10-29 浏览器走查（用户预览，真实 signed 桶）：验收标准 1、2、3、6、7 逐项通过。方法与证据：以页面内 `performance.getEntriesByType('resource')`（`initiatorType` / `encodedBodySize` / `responseStatus`）和对 `fetch`（记录方法、是否带签名参数）、`decodeAudioData`、`AudioContext` 的计数埋点替代 DevTools Network；构造文件经画布拖放走真实上传管道写入真实桶。（1）新上传 1s WAV 首次打开：只有 1 条带 `X-Amz-Signature` 的 GET（200，解码取数），无其他字节请求；`decodeAudioData` 1 次、AudioContext 创建 / 关闭各 1 次；波形 2 个 canvas（378×64）。（2）整页刷新：两个音频节点波形照常渲染，资源条目只有 `initiator:"audio"` 的 0 字节元数据 / Range 请求，无 `fetch`；`leosa-audio-peaks` 命中 duration 2s 的峰值记录。（3）节点打开后再开截取面板：`decodeAudioData` 计数 1→1；页面同时 3 个波形实例（2 节点 + 面板）各 2 个 canvas，面板由内存峰值渲染。（6）21:05 / 19.3MB WAV：`decodeAudioData` 不增加、无该 key 的取数请求、波形空白占位；点击播放后按钮转为暂停、进度到 00:09 / 21:05（音频元素 Range 请求），播放可用；该文件无峰值记录落盘。（7）构造损坏文件覆盖两层失败：媒体元数据探测失败的 64KB 随机 mp3 不进入解码、显示「音频加载失败」覆盖层、无未捕获异常；moov 完好 / mdat 破坏的 m4a 完成取数与 `decodeAudioData`（计数 1→2）后失败——AudioContext 创建 2 / 关闭 2、波形空白占位、时长仍由元数据给出（00:07）且播放路径独立、失败结果未写入 IndexedDB、无未捕获异常。主题（`web/AGENTS.md` 九.2）：按真实切换的提交顺序同时切换根 `dark` class 与画布 `colorMode` 的 `react-flow dark` 类，节点波形由深色主题的白色（像素采样均值 250）重绘为浅色主题的近黑（均值 10），切回后复原；波形宿主元素始终是同一个节点（实例未重建，走查时该节点处于暂停态，未验证播放中的主题切换）；截取面板的固定白由单测断言（`waveColor: "#ffffff"`）。验收 4 由单测覆盖（规则 3.8）、5 由实现结构保证，未另做浏览器走查。走查在用户画布新建了 5 个音频节点与 5 个上传资产（tone 2s、overlimit 21:05、corrupt、decodefail、fetchcheck 1s），经用户确认保留、不清理（2026-10-29）。
 
 2026-11-21 峰值解码方案修订（已确认，实现完成，待用户验收确认与提交）：用户确认采用「mediabunny AudioSampleSink 流式解码 + 保留 IndexedDB 缓存」，并确认四项决策：保留 decodeAudioData 能力回退、首版使用 Worker、复用旧 8kHz 峰值记录、只存 peak（不加 RMS）。调研结论保持不变：mediabunny 1.61.4 提供 AudioSampleSink（输出保持源采样率、支持 `Input.dispose()` 取消、音频路径可在 Worker 运行），仓库已有 AudioSampleSink 先例（`client-video.ts`），本修订按 64 ms 桶宽而非即梦的 2048 桶。实现产物见下方「2026-11-21 修订」小节；未新增依赖、未改动数据库与持久层记录形状。
 
@@ -355,7 +355,7 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 新增：
 
 - `web/src/lib/audio-peaks/decode.ts`：两段式——`loadAudioSource`（取地址（`resolveMediaUrlWithRetry` + `credentialsForDelivery`，10s 超时）→ 元数据探测时长（10s 超时）→ 流式读取并累计字节（等待响应头与读取停滞各 20s 超时），在解码队列外并发）与 `decodeAudioPeaks`（`decodeAudioData`（30s 超时，`finally` 关闭 AudioContext）→ 512 采样/桶取绝对值最大、最多 2 声道 → 释放 `ArrayBuffer` 与 `AudioBuffer`，是队列内的唯一步骤）。
-- `web/src/lib/audio-peaks/store.ts`：`noxrea-audio-peaks` / `peaks`，`by-used` 索引，500 条 LRU 淘汰，任何 IDB 故障退化为仅内存；读取与刷新使用时刻共用同一「可用记录」判定（形状正确且主键一致）；打开与淘汰骨架由 `web/src/lib/idb-cache.ts` 与签名描述缓存共用。
+- `web/src/lib/audio-peaks/store.ts`：`leosa-audio-peaks` / `peaks`，`by-used` 索引，500 条 LRU 淘汰，任何 IDB 故障退化为仅内存；读取与刷新使用时刻共用同一「可用记录」判定（形状正确且主键一致）；打开与淘汰骨架由 `web/src/lib/idb-cache.ts` 与签名描述缓存共用。
 - `web/src/lib/audio-peaks/index.ts`：内存 → IDB → 解码三级取数（解码阶段先取数再解码）、`requestOf` 归一缓存键、单飞表、仅解码的全局串行队列（并发 1，FIFO）、内存缓存 500 条 / 32 MiB 字节预算；取数链路在入口边界兜底 `catch`，以结构兑现「入口永不抛出」（未预期异常按环境类 `internal` 返回，不写终止性记忆）。
 - `web/src/lib/audio-peaks/use-audio-peaks.ts`：渲染期同步读内存缓存（命中不闪占位），未命中异步加载；换源即作废旧源结果。
 - `web/src/lib/use-audio-element.ts`：节点与截取面板共用的播放元素生命周期（命令式创建、地址同步、失败记账、卸载收尾、按逻辑源失败回合计一次 `retrySigned`）。

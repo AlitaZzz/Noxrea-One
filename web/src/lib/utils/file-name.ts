@@ -2,7 +2,7 @@
  * 文件名清理工具：把任意用户文案（节点标题等）转成可安全用于下载 / 落盘的文件名。
  */
 
-import { truncateUtf16, wellFormedUtf16 } from "@noxrea/shared/text";
+import { truncateUtf16, wellFormedUtf16 } from "@leosa/shared/text";
 
 /** Windows / macOS 通用非法字符 */
 const ILLEGAL_CHARS = /[\\/:*?"<>|]/g;

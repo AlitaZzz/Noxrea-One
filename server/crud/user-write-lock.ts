@@ -45,7 +45,7 @@ const userWriteGate = createKeyedGate<number>();
  */
 export async function lockUserWriteTx(tx: DbTx, userId: number): Promise<void> {
   // userId 以字符串参数参与拼接：text || text 不依赖参数类型推断。
-  await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('noxrea:user-write:' || current_database() || ':' || ${String(userId)}, 0))) AS user_write_lock`;
+  await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('leosa:user-write:' || current_database() || ':' || ${String(userId)}, 0))) AS user_write_lock`;
 }
 
 /**

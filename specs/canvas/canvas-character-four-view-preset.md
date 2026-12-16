@@ -25,7 +25,7 @@
 ## 术语与已验证事实
 
 - 「四视图」在本 Spec 中特指参考项目的 `character_four_view` 构图：**左侧一张大幅正面头肩肖像 + 右侧颈线以下正、90° 正侧、背三个服装视图**，横向一条、不是 2×2 宫格，也不是四个全身视角。证据：`G:\open-ai-canvas-main\backend\internal\tools\seed\tools.json:1542-1554`。
-- NoxreaOne 现有提示词目录是文件资源 `server/resources/prompt-template.json`，由 `server/http/routes/canvas.ts:65-67` 通过 `loadJson` 加载；`GET /api/canvas/prompt-templates` 只返回 `kind === "preset"` 条目并按 `order` 排序（`server/http/routes/canvas.ts:73-89`）。
+- Leosa 现有提示词目录是文件资源 `server/resources/prompt-template.json`，由 `server/http/routes/canvas.ts:65-67` 通过 `loadJson` 加载；`GET /api/canvas/prompt-templates` 只返回 `kind === "preset"` 条目并按 `order` 排序（`server/http/routes/canvas.ts:73-89`）。
 - 前端从同一接口取目录，`target: "image"` 条目自动进入图片生成面板与图片节点工具条「创作」菜单；未知 id 的图标回退为 `Wand2`（`web/src/features/canvas/shared/prompt-presets.ts:62-76`）。
 - 服务端测试硬编码了全部 preset id 与 order：`server/__tests__/services/canvas/prompt-template.test.ts:23-30`、`server/__tests__/http/routes/canvas.test.ts:41-43,166`。
 - `server/resources/prompt-template.json` 中模板文本必须为英文（测试断言：`server/__tests__/services/canvas/prompt-template.test.ts:33`）。
@@ -48,7 +48,7 @@ Use the source character as the identity and wardrobe reference. Match facial st
 1. `id` 使用 `characterFourView`；`kind` 为 `preset`；`target` 为 `image`。
 2. `label` 使用中文「角色四视图」/ 英文 `Character Four-View`；`description` 使用中文「左侧大幅头肩照，右侧颈线以下正、侧、背三面并排」/ 英文 `Large head-and-shoulders portrait plus neck-to-toe front, side and back views`。
 3. `group` 使用现有 `view` 组；为满足「放在角色三视图下面」的菜单顺序要求，`order` 为 `3`（紧随 `characterThreeView` 的 `2`），既有 `productThreeView` 及之后的 preset 顺序整体 +1。
-4. 参考项目的 `ratio: "16:9"` 不写入本目录：NoxreaOne 目录无比例字段，比例由生成参数控制。
+4. 参考项目的 `ratio: "16:9"` 不写入本目录：Leosa 目录无比例字段，比例由生成参数控制。
 
 ### 3. 分组展示
 

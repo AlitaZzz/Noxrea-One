@@ -4,7 +4,7 @@
 
 ## 目标
 
-1. 将 `noxrea-user` 展示缓存与已确认登录会话分离：展示缓存只用于首帧显示，不作为登录态判断依据。
+1. 将 `leosa-user` 展示缓存与已确认登录会话分离：展示缓存只用于首帧显示，不作为登录态判断依据。
 2. 所有“已登录才执行”的副作用只认已确认会话。
 3. 所有判定无有效会话的路径统一清理本地展示身份与缓存 cookie；登录页不弹提示、不跳转，但同样执行清理。
 
@@ -25,16 +25,16 @@
 ## 背景与已验证事实
 
 - 预览浏览器访问 `/login` 时出现 `GET /api/files/upload-limits → 401` 与前端 `[upload] 拉取 upload-limits 失败，使用兜底限制 UnauthorizedError`。
-- 浏览器残留非 httpOnly 缓存 cookie `noxrea-user`（展示缓存），httpOnly 登录凭据已缺失或失效。
+- 浏览器残留非 httpOnly 缓存 cookie `leosa-user`（展示缓存），httpOnly 登录凭据已缺失或失效。
 - `store.ts` 模块加载时用 `readCachedUser()` 初始化 `user`；`AppProviders` 的 `UploadFormatsWarmup` 以 `useSessionUser()` 非空作为已登录判断，导致缓存用户占位也会预热需要鉴权的接口。
 - 登录页位于 `(auth)` 路由组，不调用 `initializeSession()`；全局 401 的 `handleUnauthorized()` 在 `/login` 直接提前返回，不清理残留展示身份，问题每次刷新复发。
-- `proxy.ts` 在无 token / 过期 token / 吊销时跳转 `/login`，其中只有吊销分支清理 `noxrea-auth-token`，`noxrea-user` 一直保留。
+- `proxy.ts` 在无 token / 过期 token / 吊销时跳转 `/login`，其中只有吊销分支清理 `leosa-auth-token`，`leosa-user` 一直保留。
 
 ## 业务规则
 
 ### 1. 展示缓存与已确认会话分离
 
-1.1 `noxrea-user` 仅作为展示缓存（SSR 首帧与客户端初始展示、设备本地缓存的初始账号作用域键），不构成登录有效证明。
+1.1 `leosa-user` 仅作为展示缓存（SSR 首帧与客户端初始展示、设备本地缓存的初始账号作用域键），不构成登录有效证明。
 
 1.2 用户 store 增加会话确认状态 `sessionStatus`：
 
@@ -48,7 +48,7 @@
 
 ### 2. 失效会话统一清理
 
-2.1 `entities/user` 提供本地失效命令 `invalidateSession()`：同步清空 `user` / `storage`、置 `initialized = true` 与 `sessionStatus = "guest"`，经既有 store 订阅清除 `noxrea-user` cookie 并触发会话切换；不请求服务端、不导航。`logout()` 复用该本地清态后再向服务端注销。
+2.1 `entities/user` 提供本地失效命令 `invalidateSession()`：同步清空 `user` / `storage`、置 `initialized = true` 与 `sessionStatus = "guest"`，经既有 store 订阅清除 `leosa-user` cookie 并触发会话切换；不请求服务端、不导航。`logout()` 复用该本地清态后再向服务端注销。
 
 2.2 全局 401 处理向注入的未授权处理器传递当前是否位于登录页：
 
@@ -57,7 +57,7 @@
 
 2.3 `/me` 返回 401 或空响应时，store 清空 `user` / `storage` 并置 `guest`；既有 `user` id 变化触发缓存 cookie 清除与会话切换。
 
-2.4 `proxy.ts` 在确定为未登录的路径（无 token、本地过期/损坏 token、后端实测吊销）回到 `/login` 前，响应中同时过期 `noxrea-user`（吊销同时过期 `noxrea-auth-token`）；后端不可达且 `WEB_AUTH_GATE_MODE=fail-closed` 时仍保留 cookie（后端恢复后可继续会话，不属于吊销）。`noxrea-user` cookie 名使用单一共享常量，供根布局、`entities/user` 与 `proxy.ts` 共用。
+2.4 `proxy.ts` 在确定为未登录的路径（无 token、本地过期/损坏 token、后端实测吊销）回到 `/login` 前，响应中同时过期 `leosa-user`（吊销同时过期 `leosa-auth-token`）；后端不可达且 `WEB_AUTH_GATE_MODE=fail-closed` 时仍保留 cookie（后端恢复后可继续会话，不属于吊销）。`leosa-user` cookie 名使用单一共享常量，供根布局、`entities/user` 与 `proxy.ts` 共用。
 
 ### 3. 登录态副作用仅认已确认会话
 
@@ -71,7 +71,7 @@
 - `entities/user`：`store.ts` 增加 `sessionStatus` 与 `invalidateSession`；`selectors.ts` 收紧 `useSessionUser`；`commands.ts` / `index.ts` 导出 `invalidateSession`；`initializeSession` 仅返回已确认用户。
 - `lib/api/client.ts`：未授权处理器接收 `{ atLoginPage }`；登录页 401 仍调用处理器清理；受保护页面流程不变。
 - `providers/AppProviders.tsx`：401 处理器按页面分派 `invalidateSession` / `logout`；预热改认已确认会话；QueryClient key 改读展示身份。
-- `proxy.ts`：确定为未登录路径的响应过期 `noxrea-user`。
+- `proxy.ts`：确定为未登录路径的响应过期 `leosa-user`。
 - `features/auth/components/SettingsModal.tsx`：改用 `useCurrentUser()`。
 - 同步更新 `specs/web/web-module-contracts.md` 规则 4 的引用与模块归属表。
 
@@ -84,10 +84,10 @@
 
 ## 验收标准
 
-1. 残留 `noxrea-user` 缓存 cookie 且无有效登录凭据访问 `/login`：不发起 `GET /api/files/upload-limits`，开发控制台不再出现 `[upload] 拉取 upload-limits 失败`；`proxy.ts` 响应过期 `noxrea-user`，刷新后浏览器不再携带该 cookie。
+1. 残留 `leosa-user` 缓存 cookie 且无有效登录凭据访问 `/login`：不发起 `GET /api/files/upload-limits`，开发控制台不再出现 `[upload] 拉取 upload-limits 失败`；`proxy.ts` 响应过期 `leosa-user`，刷新后浏览器不再携带该 cookie。
 2. 登录成功或 `/me` 确认后：`useSessionUser()` 返回用户，`loadUploadFormats()` 预热一次；仅存在展示缓存占位时不触发。
-3. `/me` 401、空响应，以及登录页 / 受保护页面的 401：本地 `user` / `storage` 清空、`sessionStatus = "guest"`、`noxrea-user` cookie 被清除；登录页不提示不跳转，受保护页面保持原过期提示与跳转。
-4. `proxy.ts`：无 token / 过期 token / 吊销均过期 `noxrea-user`；吊销同时过期 token；fail-closed 后端不可达保持无 Set-Cookie。
+3. `/me` 401、空响应，以及登录页 / 受保护页面的 401：本地 `user` / `storage` 清空、`sessionStatus = "guest"`、`leosa-user` cookie 被清除；登录页不提示不跳转，受保护页面保持原过期提示与跳转。
+4. `proxy.ts`：无 token / 过期 token / 吊销均过期 `leosa-user`；吊销同时过期 token；fail-closed 后端不可达保持无 Set-Cookie。
 5. 相关单元测试、架构边界测试、类型检查与 lint 串行通过。
 
 ## 待确认事项

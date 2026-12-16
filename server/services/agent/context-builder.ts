@@ -8,7 +8,7 @@
  * 旧工具轮的 tool_calls / tool 结果不回放（其中的 id 与选择状态早已过期）。
  */
 
-import { isRecord } from "@noxrea/shared/object";
+import { isRecord } from "@leosa/shared/object";
 
 import type { ProtocolToolCall } from "@server/services/protocols/base";
 
@@ -45,7 +45,7 @@ export interface HistoryMessage {
 const BASE_IDENTITY = {
   role: "system" as const,
   content:
-    "你是 **Noxrea One 画布助手**，运行在用户的 React Flow 创意画布上，通过工具直接操作画布节点。\n\n" +
+    "你是 **Leosa 画布助手**，运行在用户的 React Flow 创意画布上，通过工具直接操作画布节点。\n\n" +
     "你的能力：\n" +
     "- 查看并理解画布上已有的节点、连线与当前视口（画布状态会以 JSON 注入）\n" +
     "- 随时调用 get_canvas_state 读取画布最新名册，用 get_node_detail 读取节点完整内容（正文/提示词，拿不准时先读再操作）\n" +

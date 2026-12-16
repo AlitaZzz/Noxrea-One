@@ -35,7 +35,7 @@ let storageRefreshInFlight: Promise<void> | null = null;
 type SessionStatus = "unknown" | "authenticated" | "guest";
 
 interface UserState {
-  /** 当前展示身份：初始来自 noxrea-user 展示缓存，/me 或登录/注册成功后为权威值，失效/登出后为 null */
+  /** 当前展示身份：初始来自 leosa-user 展示缓存，/me 或登录/注册成功后为权威值，失效/登出后为 null */
   user: UserInfo | null;
   /** 会话确认状态：unknown 未经 /me 或登录确认；authenticated 已确认会话；guest 确认未登录或已失效 */
   sessionStatus: SessionStatus;

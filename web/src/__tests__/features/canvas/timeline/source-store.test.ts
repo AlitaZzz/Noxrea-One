@@ -34,23 +34,23 @@ describe("SourceStore", () => {
   it("fetches once and reuses the stable blob", async () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response("video-bytes")));
     const store = new SourceStore({ fetcher: fetcher as unknown as typeof fetch });
-    const key = { kind: "video" as const, src: "noxrea-file:abc" };
+    const key = { kind: "video" as const, src: "leosa-file:abc" };
 
     const first = await store.acquire(key);
     const second = await store.acquire(key);
 
     expect(blobOf(first)).toBe(blobOf(second));
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher).toHaveBeenCalledWith("resolved:noxrea-file:abc", expect.anything());
+    expect(fetcher).toHaveBeenCalledWith("resolved:leosa-file:abc", expect.anything());
   });
 
   it("reuses a cached blob without fetching", async () => {
     const adapter = cache();
-    await adapter.put("video|noxrea-file:cached|current", new Blob(["cached"]));
+    await adapter.put("video|leosa-file:cached|current", new Blob(["cached"]));
     const fetcher = vi.fn(() => Promise.resolve(new Response("remote")));
     const store = new SourceStore({ cache: adapter, fetcher: fetcher as unknown as typeof fetch });
 
-    const source = await store.acquire({ kind: "video", src: "noxrea-file:cached" });
+    const source = await store.acquire({ kind: "video", src: "leosa-file:cached" });
 
     expect(await blobOf(source).text()).toBe("cached");
     expect(fetcher).not.toHaveBeenCalled();
@@ -59,7 +59,7 @@ describe("SourceStore", () => {
   it("deduplicates concurrent acquires", async () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response("video-bytes")));
     const store = new SourceStore({ fetcher: fetcher as unknown as typeof fetch });
-    const key = { kind: "video" as const, src: "noxrea-file:concurrent" };
+    const key = { kind: "video" as const, src: "leosa-file:concurrent" };
 
     const [first, second] = await Promise.all([store.acquire(key), store.acquire(key)]);
 
@@ -73,10 +73,10 @@ describe("SourceStore", () => {
       maxCachedBlobs: 1,
       fetcher: fetcher as unknown as typeof fetch,
     });
-    const pinned = { kind: "video" as const, src: "noxrea-file:pinned" };
+    const pinned = { kind: "video" as const, src: "leosa-file:pinned" };
 
     store.pin(pinned);
-    await store.acquire({ kind: "video", src: "noxrea-file:other" });
+    await store.acquire({ kind: "video", src: "leosa-file:other" });
     await store.acquire(pinned);
     // pinned 保留，other 被驱逐；再次 acquire pinned 不应重新 fetch。
     await store.acquire(pinned);
@@ -94,9 +94,9 @@ describe("SourceStore", () => {
       maxCachedBlobs: 2,
       fetcher: fetcher as unknown as typeof fetch,
     });
-    const first = { kind: "video" as const, src: "noxrea-file:first" };
-    const second = { kind: "video" as const, src: "noxrea-file:second" };
-    const third = { kind: "video" as const, src: "noxrea-file:third" };
+    const first = { kind: "video" as const, src: "leosa-file:first" };
+    const second = { kind: "video" as const, src: "leosa-file:second" };
+    const third = { kind: "video" as const, src: "leosa-file:third" };
 
     store.setPinned([first]);
     await store.acquire(first);
@@ -114,8 +114,8 @@ describe("SourceStore", () => {
       maxCachedBlobs: 1,
       fetcher: fetcher as unknown as typeof fetch,
     });
-    const first = { kind: "video" as const, src: "noxrea-file:first" };
-    const second = { kind: "video" as const, src: "noxrea-file:second" };
+    const first = { kind: "video" as const, src: "leosa-file:first" };
+    const second = { kind: "video" as const, src: "leosa-file:second" };
 
     store.setPinned([first, second]);
     await store.acquire(first);
@@ -154,7 +154,7 @@ describe("远端源描述与播放源（timeline-range-media-source.md 规则 1�
     resolve.mockResolvedValueOnce({ url: "https://media.example/signed", delivery: "signed" });
     const fetcher = vi.fn(() => Promise.resolve(new Response("bytes")));
     const store = new SourceStore({ fetcher: fetcher as unknown as typeof fetch });
-    const key = { kind: "audio" as const, src: "noxrea-file:signed" };
+    const key = { kind: "audio" as const, src: "leosa-file:signed" };
 
     await expect(store.open(key)).resolves.toEqual({
       type: "url",
@@ -162,7 +162,7 @@ describe("远端源描述与播放源（timeline-range-media-source.md 规则 1�
       credentials: "omit",
     });
     resolve.mockResolvedValueOnce({ url: "https://media.example/stream", delivery: "stream" });
-    await expect(store.open({ kind: "video", src: "noxrea-file:stream" })).resolves.toEqual({
+    await expect(store.open({ kind: "video", src: "leosa-file:stream" })).resolves.toEqual({
       type: "url",
       url: "https://media.example/stream",
       credentials: "include",
@@ -184,7 +184,7 @@ describe("远端源描述与播放源（timeline-range-media-source.md 规则 1�
       .mockResolvedValueOnce({ url: "https://media.example/v2" });
     const fetcher = vi.fn(() => Promise.resolve(new Response("bytes")));
     const store = new SourceStore({ fetcher: fetcher as unknown as typeof fetch });
-    const key = { kind: "audio" as const, src: "noxrea-file:refresh" };
+    const key = { kind: "audio" as const, src: "leosa-file:refresh" };
 
     await expect(store.describe(key)).resolves.toMatchObject({ url: "https://media.example/v1" });
     await expect(store.describe(key, { forceRefresh: true }))
@@ -234,15 +234,15 @@ describe("远端 acquire 描述化（timeline-range-media-source.md 规则 1.1�
       .mockResolvedValueOnce({ url: "https://media.example/v2" });
     const fetcher = vi.fn(() => Promise.resolve(new Response("bytes")));
     const store = new SourceStore({ fetcher: fetcher as unknown as typeof fetch });
-    const key = { kind: "audio" as const, src: "noxrea-file:refresh-playback" };
+    const key = { kind: "audio" as const, src: "leosa-file:refresh-playback" };
 
     const first = await store.acquire(key);
     const second = await store.acquire(key, { forceRefresh: true });
 
-    expect(first).toMatchObject({ type: "url", id: "remote:audio|noxrea-file:refresh-playback|current" });
+    expect(first).toMatchObject({ type: "url", id: "remote:audio|leosa-file:refresh-playback|current" });
     expect(second).toMatchObject({
       type: "url",
-      id: "remote:audio|noxrea-file:refresh-playback|current",
+      id: "remote:audio|leosa-file:refresh-playback|current",
       url: "https://media.example/v2",
       version: "current@2",
     });

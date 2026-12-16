@@ -3,8 +3,8 @@
  * 每个用户只有一个资产库；「未分类」是后端维护的真实文件夹，不再使用虚拟 ID。
  * 外部只能通过 selectors / commands 访问，store 本身与 DTO 不进入公共 API。
  */
-import { ASSET_BATCH_LIMIT, encodeAssetCursor as encodeSharedAssetCursor } from "@noxrea/shared/asset";
-import { toTimestamp } from "@noxrea/shared/time";
+import { ASSET_BATCH_LIMIT, encodeAssetCursor as encodeSharedAssetCursor } from "@leosa/shared/asset";
+import { toTimestamp } from "@leosa/shared/time";
 import { create } from "zustand";
 
 import { notifyFailure } from "@/lib/global-notification";
@@ -123,7 +123,7 @@ export interface AddAssetsBatchResult {
 
 /**
  * 由列表中某条资产构造 keyset 游标，指向该条之后（更旧）的记录。
- * 编解码协议由 `@noxrea/shared` 单点维护，服务端解析使用同一实现。
+ * 编解码协议由 `@leosa/shared` 单点维护，服务端解析使用同一实现。
  */
 export function encodeAssetCursor(item: Pick<AssetItem, "createdAt" | "id">): string | null {
   if (!Number.isFinite(item.createdAt) || !/^\d+$/.test(item.id)) return null;

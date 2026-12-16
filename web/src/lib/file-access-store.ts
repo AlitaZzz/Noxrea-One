@@ -39,7 +39,7 @@ interface FileAccessDB extends DBSchema {
   };
 }
 
-const DB_NAME = "noxrea-file-access";
+const DB_NAME = "leosa-file-access";
 const DB_VERSION = 1;
 const STORE = "signed";
 /** 条目上限：描述是缓存而非数据源，超出按写入时间淘汰最旧的 */

@@ -20,7 +20,7 @@ import { AppProviders } from "@/providers/AppProviders";
 
 const figtree = Figtree({subsets:['latin'],variable:'--font-sans'});
 
-const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME ?? "Noxrea One";
+const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME ?? "Leosa";
 
 // SEO 描述跟随 cookie 语言（服务端直读 JSON 资源，不经 react-i18next——
 // i18n config 是 "use client" 模块，不能进 server bundle）

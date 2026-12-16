@@ -8,7 +8,7 @@
  * 已完成，不回退（回退即服务端全量重编码），按普通失败上报、可手动重试；
  * 用户取消原样抛出中止原因，调用方按 `controller.signal.aborted` 静默复位。
  */
-import { clampRect,type CropRectPx } from "@noxrea/shared/crop-rect";
+import { clampRect,type CropRectPx } from "@leosa/shared/crop-rect";
 import {
   ALL_FORMATS,
   AudioSample,

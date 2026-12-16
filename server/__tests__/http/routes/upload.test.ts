@@ -257,7 +257,7 @@ describe("POST /api/files/upload 体积校验", () => {
   });
 
   describe("derived 中转授权", () => {
-    const authHeader = { "x-noxrea-derived-authorization": "server-issued-token" };
+    const authHeader = { "x-leosa-derived-authorization": "server-issued-token" };
     const authRecord = JSON.stringify({
       userId: 1,
       purpose: "timeline-export",

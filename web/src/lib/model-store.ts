@@ -3,8 +3,8 @@
  * 管理供应商及其模型清单的增删改、能力标记，
  * 支持从供应商远端拉取模型列表、读取服务商预设与模型参数配置缓存。
  */
-import { isRecord } from "@noxrea/shared/object";
-import { stripTrailingSlash } from "@noxrea/shared/url";
+import { isRecord } from "@leosa/shared/object";
+import { stripTrailingSlash } from "@leosa/shared/url";
 import { create } from "zustand";
 
 import { ApiError } from "@/lib/api/client";

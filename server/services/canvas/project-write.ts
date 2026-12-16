@@ -6,7 +6,7 @@
  * - 增量合并只经 `utils/canvas-delta`，摘要与引用计数只经 `utils/canvas-*`；
  * - 内容与封面在同一事务内落库，`null` 表示清空封面，纯改名不触碰封面账本。
  */
-import { hashFromStorageKey } from "@noxrea/shared/url";
+import { hashFromStorageKey } from "@leosa/shared/url";
 import type { DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "@server/crud/user-write-lock";
 import {

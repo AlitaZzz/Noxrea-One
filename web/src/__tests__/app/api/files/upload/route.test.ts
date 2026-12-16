@@ -13,7 +13,7 @@ function uploadRequest(): Request {
     method: "POST",
     headers: {
       "content-type": "multipart/form-data; boundary=test",
-      cookie: "noxrea-auth-token=token",
+      cookie: "leosa-auth-token=token",
       "x-derived-authorization": "derived-token",
       "content-length": "3",
       "accept-encoding": "gzip",
@@ -52,7 +52,7 @@ describe("中转上传流式路由", () => {
     expect(init.body).toBe(request.body);
     expect(init.signal).toBe(request.signal);
     const forwarded = new Headers(init.headers);
-    expect(forwarded.get("cookie")).toBe("noxrea-auth-token=token");
+    expect(forwarded.get("cookie")).toBe("leosa-auth-token=token");
     expect(forwarded.get("x-derived-authorization")).toBe("derived-token");
     expect(forwarded.get("content-type")).toBe("multipart/form-data; boundary=test");
     // 保留声明长度：后端可在读取前预检批次/请求体上限

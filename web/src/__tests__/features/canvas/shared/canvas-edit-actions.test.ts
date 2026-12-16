@@ -459,7 +459,7 @@ describe("系统剪贴板：规范载荷", () => {
       [CANVAS_CLIPBOARD_WEB_MIME, "text/html"].sort(),
     );
     expect(item.items[CANVAS_CLIPBOARD_WEB_MIME].type).toBe(CANVAS_CLIPBOARD_MIME);
-    expect(item.items["text/html"].content).not.toContain("noxrea-nodes:");
+    expect(item.items["text/html"].content).not.toContain("leosa-nodes:");
     expect(writeText).not.toHaveBeenCalled();
   });
 
@@ -489,10 +489,10 @@ describe("系统剪贴板：规范载荷", () => {
 
     const item = writtenItem(write);
     expect(item.items["text/plain"].content).toBe("第一段\n\n第二段");
-    expect(item.items["text/plain"].content).not.toContain("noxrea.canvas-selection");
+    expect(item.items["text/plain"].content).not.toContain("leosa.canvas-selection");
     const html = item.items["text/html"].content;
     expect(html).toContain("第一段<br><br>第二段");
-    expect(html).not.toContain("noxrea-nodes:");
+    expect(html).not.toContain("leosa-nodes:");
   });
 
   it("系统载荷只含内部连线；粘贴恢复布局与内部边", () => {
@@ -668,10 +668,10 @@ describe("系统剪贴板：规范载荷", () => {
     expect(useSelectionStore.getState().clipboard).toBe(clipboard);
   });
 
-  it("旧 noxrea-nodes: 文本按普通文本创建文本节点，永不还原为节点", () => {
+  it("旧 leosa-nodes: 文本按普通文本创建文本节点，永不还原为节点", () => {
     useCanvasStore.setState({ nodes: [], edges: [] });
     const legacy =
-      "noxrea-nodes:" + JSON.stringify({ nodes: [validText("legacy")], edges: [] });
+      "leosa-nodes:" + JSON.stringify({ nodes: [validText("legacy")], edges: [] });
 
     expect(
       pasteFromClipboardContent({ imageFiles: [], text: legacy }, { x: 100, y: 200 }),

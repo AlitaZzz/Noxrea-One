@@ -151,7 +151,7 @@ function videoDocument(): PlaybackEngineDocument {
     visualAt: (time) => [{
       sourceId: "source-1",
       kind: "video",
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       sourceTime: time,
       gain: 1,
       clipId: "clip-1",
@@ -167,7 +167,7 @@ function videoDocument(): PlaybackEngineDocument {
     sourceRefsNear: () => [{
       sourceId: "source-1",
       kind: "video",
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
     }],
     sourceDurationOf: () => 10,
   };
@@ -182,7 +182,7 @@ function videoWithAudioDocument(): PlaybackEngineDocument {
       id: JSON.stringify(["t-video", "clip-1"]),
       sourceId: "source-1",
       kind: "video",
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       timelineStart: 0,
       timelineEnd: 5,
       sourceStart: 0,
@@ -202,7 +202,7 @@ function imageDocument(): PlaybackEngineDocument {
     visualAt: () => [{
       sourceId: "source-image",
       kind: "image",
-      src: "noxrea-file:image",
+      src: "leosa-file:image",
       sourceTime: 0,
       gain: 1,
       clipId: "clip-image",
@@ -218,7 +218,7 @@ function imageDocument(): PlaybackEngineDocument {
     sourceRefsNear: () => [{
       sourceId: "source-image",
       kind: "image",
-      src: "noxrea-file:image",
+      src: "leosa-file:image",
     }],
   };
 }
@@ -235,7 +235,7 @@ function scaledVideoDocument(
     visualAt: (time) => [{
       sourceId: "source-1",
       kind: "video",
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       sourceTime: time,
       gain: 1,
       clipId: "clip-1",
@@ -532,7 +532,7 @@ describe("PlaybackEngine", () => {
       visualAt: (time) => [{
         sourceId: "source-1",
         kind: "video",
-        src: "noxrea-file:one",
+        src: "leosa-file:one",
         sourceTime: time,
         gain: 1,
         clipId: "clip-1",
@@ -966,7 +966,7 @@ describe("PlaybackEngine", () => {
       type: "blob" as const,
       id: "proxied-video",
       kind: "video" as const,
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       version: "proxy:v",
       blob: new Blob(["proxied"]),
     };
@@ -977,7 +977,7 @@ describe("PlaybackEngine", () => {
       type: "url" as const,
       id: "proxied-video",
       kind: "video" as const,
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       version: "proxy:v@url-1",
       url,
       delivery: "signed" as const,
@@ -1010,7 +1010,7 @@ describe("PlaybackEngine", () => {
 
     engine.setDocument(videoWithAudioDocument());
     await flush();
-    expect(sources.retainPreviewRequest).toHaveBeenCalledWith("noxrea-file:one");
+    expect(sources.retainPreviewRequest).toHaveBeenCalledWith("leosa-file:one");
     expect(registered.length).toBeGreaterThan(0);
     expect(registered.every((handle) => handle.source.id === "proxied-video")).toBe(true);
 
@@ -1023,7 +1023,7 @@ describe("PlaybackEngine", () => {
     await engine.play();
     await flush();
 
-    expect(sources.retainPlaybackRequest).toHaveBeenCalledWith("noxrea-file:one");
+    expect(sources.retainPlaybackRequest).toHaveBeenCalledWith("leosa-file:one");
     expect(acquired.length).toBeGreaterThan(0);
     expect(acquired.every((handle) => handle.variant?.startsWith("proxy:"))).toBe(true);
     const clips = audio.prepare.mock.calls.at(-1)?.[0] as ScheduledAudioClip[];
@@ -1264,7 +1264,7 @@ describe("PlaybackEngine", () => {
     await flush();
 
     expect(registered.length).toBeGreaterThan(0);
-    expect(registered[0]?.source).toMatchObject({ kind: "image", src: "noxrea-file:image" });
+    expect(registered[0]?.source).toMatchObject({ kind: "image", src: "leosa-file:image" });
     expect(sources.provider.editSourceOf).not.toHaveBeenCalled();
     expect(proxyCache.sourceFor).not.toHaveBeenCalled();
     expect(engine.getMediaStats()["preview.source.original"]).toBe(1);

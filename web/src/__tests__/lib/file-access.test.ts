@@ -36,7 +36,7 @@ vi.mock("@/lib/file-access-store", () => ({
   clearPersistedDescriptors: storeMocks.clear,
 }));
 
-import { FILE_ACCESS_BATCH_LIMIT } from "@noxrea/shared/file-access";
+import { FILE_ACCESS_BATCH_LIMIT } from "@leosa/shared/file-access";
 
 import {
   credentialsForDelivery,

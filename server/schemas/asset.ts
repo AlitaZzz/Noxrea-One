@@ -2,7 +2,7 @@
  * 资产相关请求校验模式。
  * 定义文件夹与资产的创建、更新等入参的 zod 校验规则。
  */
-import { ASSET_BATCH_LIMIT, ASSET_NAME_MAX_LENGTH } from "@noxrea/shared/asset";
+import { ASSET_BATCH_LIMIT, ASSET_NAME_MAX_LENGTH } from "@leosa/shared/asset";
 import { z } from "zod";
 
 import { fileRefSchema } from "@server/schemas/file-ref";

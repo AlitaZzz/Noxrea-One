@@ -11,16 +11,16 @@ import { withStatementTimeout } from "./test-database";
 
 describe("withStatementTimeout", () => {
   it("默认 90s 上限（低于 Vitest 120s）且连接目标不变", () => {
-    const url = withStatementTimeout("postgres://u:p@localhost:5432/noxrea_test");
+    const url = withStatementTimeout("postgres://u:p@localhost:5432/leosa_test");
     const parsed = new URL(url);
 
     expect(parsed.searchParams.get("options")).toBe("-c statement_timeout=90000");
-    expect(`${parsed.host}${parsed.pathname}`).toBe("localhost:5432/noxrea_test");
+    expect(`${parsed.host}${parsed.pathname}`).toBe("localhost:5432/leosa_test");
   });
 
   it("保留已有查询参数并合并现有 options", () => {
     const url = withStatementTimeout(
-      "postgres://u:p@localhost:5432/noxrea_test?schema=public&options=-c%20application_name%3Dvitest",
+      "postgres://u:p@localhost:5432/leosa_test?schema=public&options=-c%20application_name%3Dvitest",
       90_000,
     );
     const parsed = new URL(url);

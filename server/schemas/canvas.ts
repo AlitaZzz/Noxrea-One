@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 
-import { isStorageKey } from "@noxrea/shared/url";
+import { isStorageKey } from "@leosa/shared/url";
 
 /** 创建契约只接收名称：画布内容由服务端以空文档建立，客户端不得提交初始内容。 */
 export const canvasCreateSchema = z

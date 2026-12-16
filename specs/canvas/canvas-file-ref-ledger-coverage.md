@@ -43,7 +43,7 @@
 ## 技术影响
 
 - `server/utils/canvas-hashes.ts`：节点引用收集扩展为显式字段清单 + 节点内去重；移除未校验的节点类型断言；导演实体 `members` 改用显式栈迭代（客户端 JSON 嵌套深度不受控，递归会耗尽调用栈）。
-- `shared/object.ts`（`@noxrea/shared/object`）：通用对象守卫 `isRecord`，server 的 `canvas-hashes`、`json-column`、`context-builder` 与 web 的错误体 / 会话载荷校验共用。
+- `shared/object.ts`（`@leosa/shared/object`）：通用对象守卫 `isRecord`，server 的 `canvas-hashes`、`json-column`、`context-builder` 与 web 的错误体 / 会话载荷校验共用。
 - `server/crud/json-column.ts`：JSON 文本列解析边界增加顶层形状校验（对象列要求普通对象、数组列要求数组）；解析成功但形状不符的坏数据降级为空值并记录告警。`getProjectRowForWriteTx` 等调用方由此始终拿到声明类型，而非 `null` / 数组冒充对象。
 - `server/__tests__/utils/canvas-hashes.test.ts`：新增多结果去重（含同 hash 不同 key 形态）、导演镜头 / 实体嵌套、深层 `members`（5 万层）不溢出、跨节点累加、排除字段与畸形结构回归。
 - `server/__tests__/crud/json-column.test.ts`：新增对象 / 数组形状校验与非法 JSON 降级回归。

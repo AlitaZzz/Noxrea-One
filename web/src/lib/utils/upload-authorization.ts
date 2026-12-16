@@ -7,7 +7,7 @@
 import { api } from "@/lib/api/client";
 
 /** 授权凭据的请求头（与服务端 upload-authorization-contract 一致） */
-export const DERIVED_AUTH_HEADER = "x-noxrea-derived-authorization";
+export const DERIVED_AUTH_HEADER = "x-leosa-derived-authorization";
 
 export const DERIVED_UPLOAD_PURPOSE = "timeline-export" as const;
 export type DerivedUploadPurpose = typeof DERIVED_UPLOAD_PURPOSE;

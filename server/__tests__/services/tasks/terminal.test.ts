@@ -22,7 +22,7 @@ vi.mock("@server/core/logger/utils", () => ({
   errText: (err: unknown) => String(err),
 }));
 
-import { isTerminalTaskStatus } from "@noxrea/shared";
+import { isTerminalTaskStatus } from "@leosa/shared";
 import {
   cancelTask,
   safeCompleteTask,

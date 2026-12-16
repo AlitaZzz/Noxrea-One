@@ -6486,8 +6486,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = trackRows.find((element) => element.dataset.trackId === videoTrack?.id);
     if (!row) throw new Error("视频轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": data.sources[0].id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": data.sources[0].id },
       data.sources[0].id,
     );
 
@@ -6525,8 +6525,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const textRow = rows.find((element) => element.dataset.trackId === textTrack.id);
     if (!videoRow || !textRow) throw new Error("轨道行未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-text"],
-      { "application/x-noxrea-timeline-text": "default" },
+      ["application/x-leosa-timeline-text"],
+      { "application/x-leosa-timeline-text": "default" },
       "text",
     );
     activeDragTokens.push(writeTimelineDrag(
@@ -6551,8 +6551,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
 
     // 悬停既有文本轨且落点放得下：仍落到既有轨
     const second = dataTransferWith(
-      ["application/x-noxrea-timeline-text"],
-      { "application/x-noxrea-timeline-text": "default" },
+      ["application/x-leosa-timeline-text"],
+      { "application/x-leosa-timeline-text": "default" },
       "text",
     );
     activeDragTokens.push(writeTimelineDrag(
@@ -6574,8 +6574,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const videoRow = trackRows.find((element) => element.dataset.trackId === data.tracks[0].id);
     if (!videoRow) throw new Error("视频轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": data.sources[0].id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": data.sources[0].id },
       data.sources[0].id,
     );
 
@@ -6599,8 +6599,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     // 内容层左边界已包含滚动偏移：clientX - left 才是内容内坐标
     stubElementRect(content, { left: -140, width: 900, height: 100 });
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": data.sources[0].id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": data.sources[0].id },
       data.sources[0].id,
     );
 
@@ -6628,8 +6628,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     if (!row) throw new Error("视频轨未渲染");
     const clip = clipElement(view.container, first.clipId);
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
 
@@ -6663,8 +6663,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const clip = clipElement(view.container, first.clipId);
     const handle = trimHandleElement(view.container, first.clipId, "right");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
 
@@ -6693,8 +6693,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = trackRows.find((element) => element.dataset.trackId === audioTrack?.id);
     if (!row) throw new Error("音频轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": data.sources[0].id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": data.sources[0].id },
       data.sources[0].id,
     );
 
@@ -6734,8 +6734,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     if (!textRow) throw new Error("文本轨未渲染");
     const textRowTop = textRow.getBoundingClientRect().top;
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
 
@@ -6765,8 +6765,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
 
     // 新会话直接悬停下半区：插入线落到文本行下方（主轨之上），数组下标 1
     const second = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
     startSourceDrag(second, video.sourceId);
@@ -6801,8 +6801,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = view.container.querySelector<HTMLElement>(`[data-track-id="${overlayTrack.id}"]`);
     if (!row) throw new Error("覆盖轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
 
@@ -6841,8 +6841,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = view.container.querySelector<HTMLElement>(`[data-track-id="${overlayTrack.id}"]`);
     if (!row) throw new Error("覆盖轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
 
@@ -6885,8 +6885,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const textRow = view.container.querySelector<HTMLElement>(`[data-track-id="${textTrack.id}"]`);
     if (!textRow) throw new Error("文本轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": audio.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": audio.sourceId },
       audio.sourceId,
     );
 
@@ -6909,15 +6909,15 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = trackRows[0];
     if (!row) throw new Error("轨道未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": data.sources[0].id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": data.sources[0].id },
       data.sources[0].id,
     );
 
     startSourceDrag(transfer, data.sources[0].id);
     fireDragEvent("dragover", row, 250, transfer);
     expect(transfer.dropEffect).toBe("copy");
-    expect(transfer.getData).not.toHaveBeenCalledWith("application/x-noxrea-timeline-source");
+    expect(transfer.getData).not.toHaveBeenCalledWith("application/x-leosa-timeline-source");
     completeDrop(transfer);
     fireDragEvent("drop", row, 250, transfer);
 
@@ -6936,8 +6936,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
 
     // 即使存在活动会话，非本协议类型也不得被接受
     const activeTransport = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": data.sources[0].id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": data.sources[0].id },
       data.sources[0].id,
     );
     startSourceDrag(activeTransport, data.sources[0].id);
@@ -6953,8 +6953,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = trackRows.find((element) => element.dataset.trackId === data.tracks[0].id);
     if (!row) throw new Error("视频轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": data.sources[0].id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": data.sources[0].id },
       data.sources[0].id,
     );
 
@@ -6982,8 +6982,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = view.container.querySelector<HTMLElement>("[data-track-id]");
     if (!row) throw new Error("轨道未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
 
@@ -7008,8 +7008,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = trackRows[0];
     if (!row) throw new Error("轨道未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": videoSource.id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": videoSource.id },
       videoSource.id,
     );
     const rowCountBefore = trackRows.length;
@@ -7048,8 +7048,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = trackRows[0];
     if (!row) throw new Error("轨道未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": audioSource.id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": audioSource.id },
       audioSource.id,
     );
     startSourceDrag(transfer, audioSource.id);
@@ -7083,8 +7083,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const secondTop = second.getBoundingClientRect().top;
 
     const firstTransfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": audioSource.id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": audioSource.id },
       audioSource.id,
     );
     startSourceDrag(firstTransfer, audioSource.id);
@@ -7102,8 +7102,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     });
 
     const secondTransfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": audioSource.id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": audioSource.id },
       audioSource.id,
     );
     startSourceDrag(secondTransfer, audioSource.id);
@@ -7136,8 +7136,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     // 文本覆盖轨在显示顺序顶部（31px），主轨行上缘即热区起点。
     const primaryTop = videoRow.getBoundingClientRect().top;
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
     const line = () => document.querySelector<HTMLElement>("[data-new-track-line]");
@@ -7162,8 +7162,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
 
     // 新会话：21px 越过退出边界，回到主轨行主体的序列插入
     const bodyTransfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
     startSourceDrag(bodyTransfer, video.sourceId);
@@ -7187,8 +7187,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     const row = trackRows.find((element) => element.dataset.trackId === videoTrack.id);
     if (!row) throw new Error("视频轨未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": videoSource.id },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": videoSource.id },
       videoSource.id,
     );
 
@@ -7230,8 +7230,8 @@ describe("TimelineTracks 素材箱拖放落点（10.23）", () => {
     );
     if (!row) throw new Error("覆盖轨行未渲染");
     const transfer = dataTransferWith(
-      ["application/x-noxrea-timeline-source"],
-      { "application/x-noxrea-timeline-source": video.sourceId },
+      ["application/x-leosa-timeline-source"],
+      { "application/x-leosa-timeline-source": video.sourceId },
       video.sourceId,
     );
 

@@ -7,7 +7,7 @@
 import path from "path";
 import fs from "fs/promises";
 import { z } from "zod";
-import type { FrameSelection } from "@noxrea/shared";
+import type { FrameSelection } from "@leosa/shared";
 import { isAbortError, throwIfAborted, TimeoutError } from "@server/core/abort";
 import { setBounded } from "@server/core/bounded-cache";
 import { logEvent } from "@server/core/logger/utils";

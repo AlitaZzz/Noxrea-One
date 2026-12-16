@@ -7,8 +7,8 @@
  */
 import type { DragEvent } from "react";
 
-export const TIMELINE_SOURCE_DRAG_TYPE = "application/x-noxrea-timeline-source";
-export const TIMELINE_TEXT_DRAG_TYPE = "application/x-noxrea-timeline-text";
+export const TIMELINE_SOURCE_DRAG_TYPE = "application/x-leosa-timeline-source";
+export const TIMELINE_TEXT_DRAG_TYPE = "application/x-leosa-timeline-text";
 
 export type TimelineDragPayload =
   | { readonly kind: "source"; readonly sourceId: string }

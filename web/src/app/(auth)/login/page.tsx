@@ -22,7 +22,7 @@ import { login, register } from "@/entities/user";
 import { SESSION_EXPIRED_FLAG } from "@/lib/api/client";
 import i18n from "@/lib/i18n/config";
 
-const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME ?? "Noxrea One";
+const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME ?? "Leosa";
 /** 品牌青柠：引用 globals.css 变量，避免双处漂移 */
 const LIME = "var(--primary)";
 /** 品牌青柠的透明度变体：由同一变量经 color-mix 派生 */

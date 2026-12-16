@@ -1,5 +1,5 @@
 {
-  "name": "noxrea-one",
+  "name": "leosa",
   "engines": {
     "node": ">=22.12.0"
   },
@@ -46,7 +46,7 @@
     "@aws-sdk/client-s3": "^3.1152.0",
     "@aws-sdk/s3-request-presigner": "^3.1152.0",
     "@hono/node-server": "^2.0.12",
-    "@noxrea/shared": "*",
+    "@leosa/shared": "*",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "@prometheus-io/client": "^0.16.1",

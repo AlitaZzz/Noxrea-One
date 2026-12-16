@@ -6,7 +6,7 @@
  * 详情缩略图」取首个可用值、nodeCount 缺省 0。调用方只负责把自己的来源
  * 归一到本函数的入参，不再各自重写投影。
  */
-import { toTimestamp } from "@noxrea/shared/time";
+import { toTimestamp } from "@leosa/shared/time";
 
 import type { ProjectSummary } from "./types";
 

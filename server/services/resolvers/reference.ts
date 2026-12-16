@@ -3,7 +3,7 @@
  * 将用户传入的参考图路径或 URL 解析为可访问的资源，并做路径穿越防护。
  */
 
-import { isStorageKey, buildManagedFileUrl, stripTrailingSlash } from "@noxrea/shared/url";
+import { isStorageKey, buildManagedFileUrl, stripTrailingSlash } from "@leosa/shared/url";
 import { logEvent } from "@server/core/logger/utils";
 import { getSetting } from "@server/core/settings";
 import fs from "fs/promises";

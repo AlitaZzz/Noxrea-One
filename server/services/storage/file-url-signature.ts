@@ -5,7 +5,7 @@
  * 供上游 AI 等无会话消费方在 local 后端下直连拉取媒体（S3 后端走预签名
  * URL，不经此模块）；与浏览器会话凭据解耦，两类凭据互不影响。
  *
- * 密钥由 JWT 密钥域分离派生（HMAC("noxrea:file-url:v1")），签名覆盖
+ * 密钥由 JWT 密钥域分离派生（HMAC("leosa:file-url:v1")），签名覆盖
  * key 与过期时间；URL 不入库不持久化，每次签发即时计算——重试即重签。
  * 过期与签名不符（时序安全比较）一律拒绝。
  */
@@ -18,7 +18,7 @@ let derivedKey: Buffer | null = null;
 /** 签名密钥：从 JWT 密钥派生专用子钥，避免签名体系与令牌体系直接共用同一密文 */
 function signingKey(): Buffer {
   if (!derivedKey) {
-    derivedKey = createHmac("sha256", getConfig().JWT_SECRET_KEY).update("noxrea:file-url:v1").digest();
+    derivedKey = createHmac("sha256", getConfig().JWT_SECRET_KEY).update("leosa:file-url:v1").digest();
   }
   return derivedKey;
 }

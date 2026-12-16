@@ -1,6 +1,6 @@
 /**
  * 客户端媒体管线的纯逻辑辅助：进度区间映射与输出码率决策。
- * 裁剪矩形钳位已下沉 @noxrea/shared/crop-rect（前后端单一实现）。
+ * 裁剪矩形钳位已下沉 @leosa/shared/crop-rect（前后端单一实现）。
  * 不依赖浏览器 API，可在 Node 测试环境中单测。
  */
 import { clamp01 } from "@/lib/utils/number";

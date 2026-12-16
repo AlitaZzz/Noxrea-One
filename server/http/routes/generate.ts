@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { authenticateRequest } from "@server/http/middleware/auth";
 import { taskCreateSchema } from "@server/schemas/task";
 import { createTask, getTask, getTaskTerminalByIds } from "@server/crud/task";
-import { isTerminalTaskStatus } from "@noxrea/shared";
+import { isTerminalTaskStatus } from "@leosa/shared";
 import { cancelTask, toTerminalState } from "@server/services/tasks/terminal";
 import type { TerminalTaskState } from "@server/services/tasks/terminal-state";
 import { getProvider } from "@server/crud/model-config";

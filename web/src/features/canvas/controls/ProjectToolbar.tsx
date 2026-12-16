@@ -41,7 +41,7 @@ const ProjectToolbar = memo(function ProjectToolbar({ userMenu, trailing }: Proj
   const menuTrigger = useMemo(
     () => (
       <Button type="button" variant="ghost" size="sm" aria-label={t("auth.accountSettings")} className="h-7 shrink-0 gap-1 rounded px-1">
-        <img src="/favicon.ico" alt="Noxrea" style={{ width: 24, height: 24 }} />
+        <img src="/favicon.ico" alt="Leosa" style={{ width: 24, height: 24 }} />
         <ChevronDownIcon
           className="shrink-0 transition-transform duration-200"
           style={{ width: 10, height: 10, transform: menuOpen ? "rotate(180deg)" : "none" }}

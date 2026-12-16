@@ -103,7 +103,7 @@ describe("CacheStorageSourceCache", () => {
     const storage = new FakeCacheStorage();
     const first = adapter(storage).cache;
     await first.put("a", new Blob(["a"]));
-    const raw = storage.caches.get("noxrea-timeline-source-v1");
+    const raw = storage.caches.get("leosa-timeline-source-v1");
     if (!raw) throw new Error("expected cache");
     // get 命中后会 touch（重写元数据 URL）；模拟配额不足导致写入失败。
     raw.put = async () => {

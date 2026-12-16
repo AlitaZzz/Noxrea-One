@@ -5,7 +5,7 @@
  */
 import { Prisma } from "@server/core/database/generated/client";
 import type { DbTx } from "@server/core/database/transaction";
-import { hashFromStorageKey } from "@noxrea/shared/url";
+import { hashFromStorageKey } from "@leosa/shared/url";
 import type { FileHashCounts, FileRefSource, FileRefSourceType } from "@server/schemas/file-ref";
 import { adjustFileRefCountTx } from "./file";
 import { lockUserWriteTx } from "./user-write-lock";

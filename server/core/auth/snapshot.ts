@@ -26,7 +26,7 @@ import { runSingleFlight } from "@server/core/single-flight";
  */
 export const AUTH_SNAPSHOT_TTL_SECONDS = 60;
 
-const KEY_PREFIX = "noxrea:auth:snap:";
+const KEY_PREFIX = "leosa:auth:snap:";
 
 /** 鉴权判定需要的全部账号状态；画像字段（用户名/头像/主题/语言）不进快照。 */
 export interface AuthSnapshot {

@@ -273,7 +273,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 ### 3. 异步任务与调度
 
-3.1 队列：新增 `media-renditions`，前缀沿用 `noxrea:queue:`；独立 Worker 实例，不复用 `worker.max_concurrency`。Worker 并发读取新设置 `media.rendition_worker_concurrency`（int ≥1，默认 2，重启生效）。BullMQ job 的 `attempts` 固定为 1：业务重试完全由 DB `notBefore` + 清扫器驱动，BullMQ 不自动重试，避免与 DB 退避叠加出并发渲染；stalled 配置沿用 generation worker（lock 30s / stalledInterval 30s / maxStalledCount 2）。
+3.1 队列：新增 `media-renditions`，前缀沿用 `leosa:queue:`；独立 Worker 实例，不复用 `worker.max_concurrency`。Worker 并发读取新设置 `media.rendition_worker_concurrency`（int ≥1，默认 2，重启生效）。BullMQ job 的 `attempts` 固定为 1：业务重试完全由 DB `notBefore` + 清扫器驱动，BullMQ 不自动重试，避免与 DB 退避叠加出并发渲染；stalled 配置沿用 generation worker（lock 30s / stalledInterval 30s / maxStalledCount 2）。
 
 3.2 任务载荷与去重：
 
@@ -289,7 +289,7 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 3.3 执行顺序（Bundle）：
 
 1. 按 `bundleId` 读取代理行与其全部雪碧图行及行内配方快照；代理行不存在（源已删）则任务结束；全部行均 `ready` 则任务结束（清扫器产生的过期任务）。仍有待渲染件时，校验其 `rendererVersion` 与当前常量一致；不一致的行置 `failed`（`video_previews.renderer_changed`，不可重试），不执行渲染；若已无可渲染件则任务结束。待渲染件的 `notBefore` 未到期时，按最近到期时间 `moveToDelayed` 并让出，不提前渲染。
-2. 取得按用户租约（Redis `SET NX PX`，键 `noxrea:rendition:user:{userId}`，值为随机 token，TTL 90 秒；进入 `running` 后每 30 秒心跳续期）。续期与释放都用 Lua 比较 token 后 `PEXPIRE` / `DEL`，避免租约过期后误续或误删其他 worker 的租约；心跳发现 token 已丢失时中止本任务并按可重试失败处理。取不到则 `moveToDelayed(now + 5s)` 并让出 worker 槽，不占槽等待。任务结算或让出时释放自己的租约。90 秒 TTL 保证崩溃 worker 的租约在约 1 分钟内释放，不会让同一用户等待半小时。
+2. 取得按用户租约（Redis `SET NX PX`，键 `leosa:rendition:user:{userId}`，值为随机 token，TTL 90 秒；进入 `running` 后每 30 秒心跳续期）。续期与释放都用 Lua 比较 token 后 `PEXPIRE` / `DEL`，避免租约过期后误续或误删其他 worker 的租约；心跳发现 token 已丢失时中止本任务并按可重试失败处理。取不到则 `moveToDelayed(now + 5s)` 并让出 worker 槽，不占槽等待。任务结算或让出时释放自己的租约。90 秒 TTL 保证崩溃 worker 的租约在约 1 分钟内释放，不会让同一用户等待半小时。
 3. 取渲染输入：先按待渲染件的 `storageKey`（行内已有则用，否则由 `digest` 派生）`stat` 并探测元数据。代理对象缺失或探测失败且代理待生成时，`acquireMediaFile(sourceKey)` 取一次源（本地后端给路径，S3 下载到工作区，任务结束释放；期间持续心跳）；代理已 `ready` 且仅雪碧图待生成、雪碧图对象缺失或探测失败时，只读取/下载已就绪的代理对象。对象已存在且探测成功时不取源。
 4. 代理：持久化 `storageKey` 意图；若对象已存在（size > 0）且元数据探测成功，跳过渲染直接置 `ready`；否则探测源元数据（fps/时长，轻量）→ `runFfmpegHeavy` 按代理配方生成（期间每 30 秒更新 `heartbeatAt`）→ 探测产物元数据 → 上传 `_renditions/proxy/...` → `stat` 复核 → 行置 `ready`。
 5. 雪碧图：逐条处理本 Bundle 下待渲染的雪碧图行。持久化 `storageKey` 意图；若对象已存在且元数据探测成功则直接置 `ready`；否则从本任务临时代理文件或代理对象按该行配方采样 → 上传 → `stat` 复核 → 行置 `ready`。不调用 `probeVideoIntegrity`。若读取已就绪的代理对象失败（404 / 不可读），把代理行置 `pending`（`errorCode=video_previews.proxy_missing`）并重新入队，所有待渲染雪碧图行保持 `pending`，下一次 Bundle 重新生成代理。

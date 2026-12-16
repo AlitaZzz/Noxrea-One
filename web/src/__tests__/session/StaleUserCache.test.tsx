@@ -26,11 +26,11 @@ const CACHED_USER = { id: 1, username: "cached", avatarKey: null, theme: "dark",
 const CONFIRMED_USER = { id: 9, username: "confirmed", avatarKey: null, theme: "dark", language: "zh" };
 
 function writeUserCookie(user: typeof CACHED_USER): void {
-  document.cookie = `noxrea-user=${encodeURIComponent(JSON.stringify(user))}; path=/`;
+  document.cookie = `leosa-user=${encodeURIComponent(JSON.stringify(user))}; path=/`;
 }
 
 function clearUserCookie(): void {
-  document.cookie = "noxrea-user=; path=/; max-age=0";
+  document.cookie = "leosa-user=; path=/; max-age=0";
 }
 
 beforeEach(() => {
@@ -68,7 +68,7 @@ describe("展示缓存与已确认会话分离", () => {
     });
 
     expect(mocks.loadUploadFormats).not.toHaveBeenCalled();
-    expect(document.cookie).not.toContain("noxrea-user");
+    expect(document.cookie).not.toContain("leosa-user");
     expect(sessionStorage.getItem(SESSION_EXPIRED_FLAG)).toBeNull();
     expect(mocks.replace).not.toHaveBeenCalled();
   });

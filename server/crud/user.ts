@@ -32,7 +32,7 @@ export async function createUser(data: {
   // 锁在提交/回滚时自动释放；注册频率低，串行化成本可接受。
   return prisma.$transaction(async (tx) => {
     // 子查询把 void 返回值包成可反序列化的 int：Prisma 无法反序列化 void 列。
-    await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('noxrea:first-user-registration:' || current_database(), 0))) AS first_user_lock`;
+    await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('leosa:first-user-registration:' || current_database(), 0))) AS first_user_lock`;
     const role = (await tx.user.count()) === 0 ? "admin" : "user";
     return tx.user.create({
       data: {

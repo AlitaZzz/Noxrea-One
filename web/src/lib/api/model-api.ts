@@ -4,7 +4,7 @@
  * 归属说明：lib/model-store 与 settings 界面共同消费它，
  * 放在 features 会让 lib 反向依赖 feature，故归属 lib/api。
  */
-import { stripTrailingSlash } from "@noxrea/shared/url";
+import { stripTrailingSlash } from "@leosa/shared/url";
 
 import { api, apiRaw } from "@/lib/api/client";
 

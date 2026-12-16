@@ -31,8 +31,8 @@ const CACHED_USER = JSON.stringify({ id: 1, username: "cached", avatarKey: null,
 function req(pathname: string, token?: string, withUserCache = false): NextRequest {
   const headers = new Headers();
   const cookies: string[] = [];
-  if (token) cookies.push(`noxrea-auth-token=${token}`);
-  if (withUserCache) cookies.push(`noxrea-user=${encodeURIComponent(CACHED_USER)}`);
+  if (token) cookies.push(`leosa-auth-token=${token}`);
+  if (withUserCache) cookies.push(`leosa-user=${encodeURIComponent(CACHED_USER)}`);
   if (cookies.length > 0) headers.set("cookie", cookies.join("; "));
   return new NextRequest(new URL(`http://localhost${pathname}`), { headers });
 }
@@ -65,7 +65,7 @@ describe("路由门两级校验", () => {
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });
     expect(fetchMock).not.toHaveBeenCalled();
-    expectExpiredCookie(res, "noxrea-user");
+    expectExpiredCookie(res, "leosa-user");
   });
 
   it("无 token 访问受保护页或登录页都清理展示缓存", async () => {
@@ -74,11 +74,11 @@ describe("路由门两级校验", () => {
     const protectedRes = await proxy(req("/project", undefined, true));
     expect(protectedRes.status).toBe(307);
     expect(new URL(protectedRes.headers.get("location")!)).toMatchObject({ pathname: "/login" });
-    expectExpiredCookie(protectedRes, "noxrea-user");
+    expectExpiredCookie(protectedRes, "leosa-user");
 
     const loginRes = await proxy(req("/login", undefined, true));
     expect(loginRes.status).toBe(200);
-    expectExpiredCookie(loginRes, "noxrea-user");
+    expectExpiredCookie(loginRes, "leosa-user");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -90,8 +90,8 @@ describe("路由门两级校验", () => {
 
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });
-    expectExpiredCookie(res, "noxrea-auth-token");
-    expectExpiredCookie(res, "noxrea-user");
+    expectExpiredCookie(res, "leosa-auth-token");
+    expectExpiredCookie(res, "leosa-user");
   });
 
   it("后端 revoked 且已在 /login：清两类 cookie，不跳转", async () => {
@@ -101,8 +101,8 @@ describe("路由门两级校验", () => {
     const res = await proxy(req("/login", validToken(), true));
 
     expect(res.status).toBe(200);
-    expectExpiredCookie(res, "noxrea-auth-token");
-    expectExpiredCookie(res, "noxrea-user");
+    expectExpiredCookie(res, "leosa-auth-token");
+    expectExpiredCookie(res, "leosa-user");
   });
 });
 

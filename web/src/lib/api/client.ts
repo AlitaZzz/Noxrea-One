@@ -5,7 +5,7 @@
  * apiRaw（原始 Response）与 apiStream（流式）等底层能力与全局 401 处理。
  * 具体业务接口请使用同目录下的 *-api.ts 模块。
  */
-import { isRecord } from "@noxrea/shared/object";
+import { isRecord } from "@leosa/shared/object";
 
 import type { ApiErrorBody } from "@/lib/api/error-message";
 import { parseErrorBody, resolveApiError } from "@/lib/api/error-message";

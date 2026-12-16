@@ -6,7 +6,7 @@
 
 "use client";
 
-import { storageKeyOf } from "@noxrea/shared/url";
+import { storageKeyOf } from "@leosa/shared/url";
 import { type NodeProps } from "@xyflow/react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect } from "react";

@@ -1,7 +1,7 @@
 /**
  * 媒体渲染队列（specs/media/media-rendition-pipeline.md 3.1 / 3.2）。
  *
- * 独立队列 `media-renditions`，沿用 `noxrea:queue:` 前缀；jobId = bundleId，
+ * 独立队列 `media-renditions`，沿用 `leosa:queue:` 前缀；jobId = bundleId，
  * BullMQ attempts 固定 1（业务重试由 DB notBefore + 清扫器驱动，避免叠加重试）。
  * DB 是状态真源：入队失败只记日志，行保持 pending，由清扫器重激活。
  */

@@ -261,7 +261,7 @@ Phase 2 的「布局」按钮不改变上表的 Phase 1 按钮矩阵；其可见
 - 术语统一：只改 i18n 文案值，不改 key；`common.group`、`node.group`、`node.groupWithCount`、`shortcuts.group`、`shortcuts.desc.group` 的中文统一为“编组”，`common.ungroup` 保持“解组”，英文保持 `Group`。
 - 创建副本 / 复制 / 删除：直接调用 `duplicateSelection()` / `createSelectionSnapshot()` + `copySelectionSnapshot()` / `deleteSelection()`，不复制实现。
 - 键盘快捷键与工具条共用同一动作函数，不产生两套语义。
-- 不修改 `use-group-operations.ts` 的归属变换与历史逻辑；`canvas-edit-actions.ts` 的剪贴板协议已由 `specs/canvas/canvas-clipboard.md` 取代（删除语义不变），不再使用旧 `noxrea-nodes:` 文本载荷。
+- 不修改 `use-group-operations.ts` 的归属变换与历史逻辑；`canvas-edit-actions.ts` 的剪贴板协议已由 `specs/canvas/canvas-clipboard.md` 取代（删除语义不变），不再使用旧 `leosa-nodes:` 文本载荷。
 
 ### 5.4 测试
 
@@ -303,7 +303,7 @@ Phase 2 的「布局」按钮不改变上表的 Phase 1 按钮矩阵；其可见
 - [x] 选中 1 个节点：保持现有节点工具条，不出现聚合工具条（视频节点 per-node 工具条 404×50，9 个按钮）。
 - [x] 只选中连线：不出现聚合工具条（仅 `e-scVxfkKyI1LfI` 被选中，无节点选中）。
 - [x] 创建副本：副本按现有规则偏移并选中；工具条随新选区更新（131 → 133，计数 2；撤销/重做 133 → 131 → 133 → 131）。
-- [x] 更多 → 复制：写入系统剪贴板，选区不变（选区仍为 2 节点；系统载荷改为独立 Noxrea 画布选择格式，自定义 MIME + HTML 镜像，纯文本选择才附带 `text/plain`，旧 `noxrea-nodes:` 文本载荷已移除，详见 `specs/canvas/canvas-clipboard.md`）。
+- [x] 更多 → 复制：写入系统剪贴板，选区不变（选区仍为 2 节点；系统载荷改为独立 Leosa 画布选择格式，自定义 MIME + HTML 镜像，纯文本选择才附带 `text/plain`，旧 `leosa-nodes:` 文本载荷已移除，详见 `specs/canvas/canvas-clipboard.md`）。
 - [x] 更多 → 删除：删除选中节点/连线；组删除级联成员；工具条卸载（131 → 129，选区清空，工具条卸载；撤销恢复 131）。
 - [x] 编组 / 解组 / 副本 / 删除各产生一条可撤销记录，撤销/重做结果正确（四项分别单独验证）。
 

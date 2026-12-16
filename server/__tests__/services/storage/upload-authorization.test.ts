@@ -55,7 +55,7 @@ describe("derived 上传授权", () => {
       select: { canvasData: true },
     });
     expect(mocks.redis.set).toHaveBeenCalledWith(
-      `noxrea:upload-derived:auth:${token}`,
+      `leosa:upload-derived:auth:${token}`,
       JSON.stringify(RECORD),
       "EX",
       DERIVED_AUTH_TTL_SECONDS,

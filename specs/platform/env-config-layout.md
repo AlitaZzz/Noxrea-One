@@ -90,7 +90,7 @@
 - `DATABASE_POOL_MAX`（后端，可选，默认 `10`）：每进程 PostgreSQL 连接池上限，由 `server/core/database/pool.ts` 校验（纯十进制正整数、安全整数、≥1；未设置或空值取默认），`client.ts` 建 PrismaPg 适配器时读取。与 `DATABASE_URL` 同属数据库层引导配置，直接读 env，不依赖完整业务配置。多副本规划：副本数 × 该值 + 迁移/运维余量 ≤ PostgreSQL `max_connections`。
 - `RUN_MIGRATIONS`（Docker entrypoint）：容器启动时是否执行 `prisma migrate deploy`，默认 `1`，只接受 `0` / `1`（其他值启动失败，避免拼写错误静默执行迁移）；设为 `0` 时跳过迁移，由部署侧一次性迁移 Job 在发布前执行。多副本部署必须设为 `0`。仅容器入口读取，应用进程不感知。
 - `TEST_REDIS_URL`（测试，可选）：真 Redis 集成测试连接串，应指向专用 DB index（如 `/15`）；用例只清理自身前缀键，未设置时整体跳过。`.env.example` 模板密码与 README「本地开发」的 Redis 启动命令一致（`devredis`），取消注释即可运行。
-- `REDIS_URL` 语义扩展：由 BullMQ 专用改为任务队列与分布式限流共用实例（见 [system-settings-db.md](system-settings-db.md) 2026-10-21 扩展），两类键分别使用 `noxrea:queue:` / `noxrea:ratelimit:` 前缀；仍为必填，启动探测失败即启动失败。`.env.example` 预置与 README「本地开发」一致、可直接使用的开发连接串（`redis://:devredis@localhost:6379`），生产部署必须替换密码（模板注释已说明）。
+- `REDIS_URL` 语义扩展：由 BullMQ 专用改为任务队列与分布式限流共用实例（见 [system-settings-db.md](system-settings-db.md) 2026-10-21 扩展），两类键分别使用 `leosa:queue:` / `leosa:ratelimit:` 前缀；仍为必填，启动探测失败即启动失败。`.env.example` 预置与 README「本地开发」一致、可直接使用的开发连接串（`redis://:devredis@localhost:6379`），生产部署必须替换密码（模板注释已说明）。
 - `UPLOAD_BATCH_MAX_MB`：补充「修改后需重新构建 Next 镜像」——代理层上限在 `next build` 时固化。
 - 同步：`.env.example`、`docker-entrypoint.sh`、README、`docker-compose.nas.yml` 注释。
 

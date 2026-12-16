@@ -151,7 +151,7 @@ function CanvasContextMenu(props: Props) {
 
   /** 右键菜单「粘贴」：系统剪贴板优先、内部兜底——后复制的内容不会被旧内部
       快照覆盖。clipboard.read 需浏览器一次授权；Firefox 降级 readText 只取文本。
-      系统内容存在但无法粘贴（含非法 Noxrea 载荷）时明确提示，不回退旧内部内容。 */
+      系统内容存在但无法粘贴（含非法 Leosa 载荷）时明确提示，不回退旧内部内容。 */
   const handleMenuPaste = async () => {
     hide();
     const at = screenToFlowPosition({ x, y });

@@ -8,8 +8,8 @@
 
 ### 1.1 现状（已验证事实，读源码确认）
 
-1. 拆分前的 `web/src/features/canvas/shared/canvas-edit-actions.ts` 由 `copySelection()` 把完整节点/连线 JSON 以 `noxrea-nodes:` 前缀写入系统剪贴板 `text/plain`；`pasteFromClipboardContent()` 按该前缀识别并还原节点。
-2. 所有可编辑目标（普通输入框、Tiptap 文本节点、生成提示词 `MentionPrompt`、Agent 输入区）都不经过画布粘贴监听，因此会收到 `noxrea-nodes:{...}` 原文。这是「复制节点后到输入框粘贴出 JSON」的直接原因。
+1. 拆分前的 `web/src/features/canvas/shared/canvas-edit-actions.ts` 由 `copySelection()` 把完整节点/连线 JSON 以 `leosa-nodes:` 前缀写入系统剪贴板 `text/plain`；`pasteFromClipboardContent()` 按该前缀识别并还原节点。
+2. 所有可编辑目标（普通输入框、Tiptap 文本节点、生成提示词 `MentionPrompt`、Agent 输入区）都不经过画布粘贴监听，因此会收到 `leosa-nodes:{...}` 原文。这是「复制节点后到输入框粘贴出 JSON」的直接原因。
 3. 拆分前的 `duplicateSelection()`（Ctrl+D / 创建副本）先调用 `copySelection()`，会连带覆盖系统剪贴板；创建副本不应改变用户剪贴板。
 4. 右键菜单「粘贴」在内部剪贴板非空时直接使用内部数据，不读取系统剪贴板。于是「先复制节点、再复制图片、再右键粘贴」会粘出旧节点，而不是后复制的图片。
 5. `readSystemClipboard()` 只读取 `image/*` 与 `text/plain`，自定义 MIME 会被静默忽略。
@@ -31,11 +31,11 @@
 | 非文本选择（自定义 + HTML） | 自定义 MIME + `text/html` 都可读 | 只暴露 `text/html`，自定义 MIME 不可见 |
 | 纯文本选择（自定义 + HTML + text） | 自定义 MIME + `text/html` + `text/plain` | 暴露 `text/html` + `text/plain`，自定义 MIME 不可见 |
 
-HTML 中写入的 `data-noxrea-canvas-selection` 属性与 `&quot;` 实体在 paste 事件与 `read()` 中都原样保留。由此确定：HTML 镜像可以让键盘 Ctrl+V 免权限同步识别节点载荷；自定义 MIME 作为主格式供 `read()` 与跨标签页使用。
+HTML 中写入的 `data-leosa-canvas-selection` 属性与 `&quot;` 实体在 paste 事件与 `read()` 中都原样保留。由此确定：HTML 镜像可以让键盘 Ctrl+V 免权限同步识别节点载荷；自定义 MIME 作为主格式供 `read()` 与跨标签页使用。
 
 ## 2. 目标
 
-1. 节点/连线结构化数据只写入独立的 Noxrea 自定义 MIME，不再写入 `text/plain` 的 JSON。
+1. 节点/连线结构化数据只写入独立的 Leosa 自定义 MIME，不再写入 `text/plain` 的 JSON。
 2. 纯文本选择才写可读 `text/plain`；复制文本节点后粘到输入框得到文字，不得到 JSON。
 3. 复制任意节点后粘到输入框、Tiptap、Agent 输入区都不产生节点 JSON 文本。
 4. 复制/粘贴支持跨标签页、跨项目（同一用户可访问的存储引用），并保留节点内容、生成参数、分组归属与内部连线。
@@ -46,8 +46,8 @@ HTML 中写入的 `data-noxrea-canvas-selection` 属性与 `&quot;` 实体在 pa
 
 ## 3. 非目标
 
-- 不实现即梦的跨项目资源清单、资源导入与授权检查；Noxrea 继续使用现有存储 key / 外部 URL 引用模型。
-- 不保留 `noxrea-nodes:` 旧格式的兼容解析。旧格式文本按普通文本处理。
+- 不实现即梦的跨项目资源清单、资源导入与授权检查；Leosa 继续使用现有存储 key / 外部 URL 引用模型。
+- 不保留 `leosa-nodes:` 旧格式的兼容解析。旧格式文本按普通文本处理。
 - 不改变「复制图片」动作：单张图片节点仍可通过右键「复制图片」写入 `image/png`。
 - 不改变连线外观持久化：粘贴仍由 `createEdge()` 重建默认连线。
 - 不在本次引入节点数据字段的完整白名单校验；只做结构、运行时字段与已知引用字段的校验，避免为协议维护一份易漂移的全量 schema。
@@ -59,22 +59,22 @@ HTML 中写入的 `data-noxrea-canvas-selection` 属性与 `&quot;` 实体在 pa
 
 | 名称 | 值 |
 | --- | --- |
-| 自定义 MIME（ClipboardItem key） | `web application/vnd.noxrea.canvas-selection+json` |
-| 自定义 MIME（Blob.type / read 中的裸 MIME） | `application/vnd.noxrea.canvas-selection+json` |
-| 载荷 `kind` | `noxrea.canvas-selection` |
+| 自定义 MIME（ClipboardItem key） | `web application/vnd.leosa.canvas-selection+json` |
+| 自定义 MIME（Blob.type / read 中的裸 MIME） | `application/vnd.leosa.canvas-selection+json` |
+| 载荷 `kind` | `leosa.canvas-selection` |
 | 载荷 `version` | `1` |
-| HTML 标记属性 | `data-noxrea-canvas-selection` |
+| HTML 标记属性 | `data-leosa-canvas-selection` |
 | 最大序列化字节数 | 4 MiB（UTF-8） |
 | 最大节点数 | 2000 |
 | 最大连线数 | 4000 |
 
-`web ` 是 Chromium 自定义格式的协议前缀，不是 Noxrea 品牌前缀；`noxrea` / `canvas-selection` 为本项目独立命名，不复用即梦的 `dreamina` / `octo` / `formatVersion` 等命名。
+`web ` 是 Chromium 自定义格式的协议前缀，不是 Leosa 品牌前缀；`leosa` / `canvas-selection` 为本项目独立命名，不复用即梦的 `dreamina` / `octo` / `formatVersion` 等命名。
 
 ### 4.2 载荷
 
 ```json
 {
-  "kind": "noxrea.canvas-selection",
+  "kind": "leosa.canvas-selection",
   "version": 1,
   "nodes": [
     {
@@ -121,7 +121,7 @@ HTML 中写入的 `data-noxrea-canvas-selection` 属性与 `&quot;` 实体在 pa
 ### 4.4 版本与兼容
 
 - `kind` 或 `version` 不匹配的载荷整包拒绝。
-- 旧 `noxrea-nodes:` 文本不识别、不迁移；在画布粘贴时按普通文本创建文本节点。
+- 旧 `leosa-nodes:` 文本不识别、不迁移；在画布粘贴时按普通文本创建文本节点。
 - 未来字段/语义变更必须提升 `version`，不得在同一版本内静默改变语义。
 
 ## 5. 复制与写入
@@ -142,8 +142,8 @@ HTML 中写入的 `data-noxrea-canvas-selection` 属性与 `&quot;` 实体在 pa
 
 - 系统载荷只包含两端都在节点集内的连线；外部上游连线只保留在内部剪贴板，供 `duplicateSelection` 还原上游关系。
 - `text/plain` 仅当规范快照中所有节点都是 `text-node` 时写入，内容为各节点 `plainText` 按节点顺序以空行连接；任一节点不是文本节点则不写 `text/plain`。
-- HTML 镜像始终写入：非文本选择为空 `<span data-noxrea-canvas-selection="..."></span>`；纯文本选择在 span 内写入转义后的可读文本（供富文本目标使用）。属性值使用 HTML 实体转义的同一份 JSON。
-- 自定义 MIME 仅在 `ClipboardItem.supports("web application/vnd.noxrea.canvas-selection+json")` 明确返回 `true` 时写入；`supports` 不存在、返回 false 或抛错时省略自定义 MIME，只用 HTML 镜像，避免整个 ClipboardItem 因未知类型被拒。
+- HTML 镜像始终写入：非文本选择为空 `<span data-leosa-canvas-selection="..."></span>`；纯文本选择在 span 内写入转义后的可读文本（供富文本目标使用）。属性值使用 HTML 实体转义的同一份 JSON。
+- 自定义 MIME 仅在 `ClipboardItem.supports("web application/vnd.leosa.canvas-selection+json")` 明确返回 `true` 时写入；`supports` 不存在、返回 false 或抛错时省略自定义 MIME，只用 HTML 镜像，避免整个 ClipboardItem 因未知类型被拒。
 - 写入顺序：先同步更新内部剪贴板，再在同一用户手势调用栈内调用 `navigator.clipboard.write([new ClipboardItem(parts)])`；`write` 调用前不得有 `await`。
 - 写入被拒/不可用：不回退写 `text/plain` JSON，不重试；内部剪贴板保持可用，并按第 7 节提示。
 - 超过字节/节点/连线上限：跳过系统写入（不截断），内部剪贴板仍更新，提示 `common.copyTooLarge`。
@@ -160,7 +160,7 @@ HTML 中写入的 `data-noxrea-canvas-selection` 属性与 `&quot;` 实体在 pa
 
 ```ts
 interface ClipboardPasteContent {
-  payloadJson?: string; // 检测到 Noxrea HTML/自定义标记时存在
+  payloadJson?: string; // 检测到 Leosa HTML/自定义标记时存在
   imageFiles: File[];
   text: string;
 }
@@ -176,10 +176,10 @@ interface ClipboardPasteContent {
 ### 6.2 键盘 Ctrl+V
 
 1. 可编辑目标（`input` / `textarea` / contenteditable / `[role=textbox]`）直接放行浏览器原生粘贴；画布监听不 `preventDefault`、不读取剪贴板。
-2. 同步读取 paste 事件：先看 `text/html` 是否有 `data-noxrea-canvas-selection`；有则按载荷处理。再看图片文件；最后看 `text/plain`。
+2. 同步读取 paste 事件：先看 `text/html` 是否有 `data-leosa-canvas-selection`；有则按载荷处理。再看图片文件；最后看 `text/plain`。
 3. 事件没有任何可用标准内容时，`preventDefault()` 后在同一事件调用栈启动 `navigator.clipboard.read()`，用于读取自定义 MIME（Chrome 不向 paste 事件暴露自定义格式）。读取失败或为空时回退内部剪贴板。
 4. 未带标记的 `text/html` 不解析；只使用 `text/plain`（与现状一致）。
-5. 旧 `noxrea-nodes:` 文本按普通文本创建文本节点。
+5. 旧 `leosa-nodes:` 文本按普通文本创建文本节点。
 
 ### 6.3 右键菜单粘贴
 
@@ -218,17 +218,17 @@ interface ClipboardPasteContent {
 | `web/src/features/canvas/controls/SelectionToolbar.tsx` | 复制入口传递统一写入结果提示 |
 | `web/src/lib/i18n/zh-CN.json` / `en-US.json` | 新增复制超限/系统剪贴板不可用文案 |
 | `web/src/__tests__/features/canvas/**` | 新增格式/传输/编辑动作用例；补齐键盘、右键菜单系统优先与编辑目标放行用例 |
-| `specs/canvas/canvas-multi-selection-toolbar.md` | 更新复制验收证据，不再引用旧 `noxrea-nodes:` 载荷 |
+| `specs/canvas/canvas-multi-selection-toolbar.md` | 更新复制验收证据，不再引用旧 `leosa-nodes:` 载荷 |
 
 ## 9. 验收标准
 
-1. 复制含非文本节点的选择后，系统剪贴板没有 `text/plain` 节点 JSON，也没有 `noxrea-nodes:` 文本；粘到任意 input/textarea/contenteditable 不出现节点 JSON，不创建画布节点。
+1. 复制含非文本节点的选择后，系统剪贴板没有 `text/plain` 节点 JSON，也没有 `leosa-nodes:` 文本；粘到任意 input/textarea/contenteditable 不出现节点 JSON，不创建画布节点。
 2. 复制节点后在画布粘贴（同标签页与授权后的跨标签页）恢复全部节点类型、新 id、重映射的组父级、仅内部连线与一条撤销记录；`selected`/`measured`/`taskBinding`/`upload`（含 `previewUrl` 与失败原因）等运行时状态不存在，粘贴节点不出现生成中/上传重试 UI。
 3. 复制组自动包含全部成员；父组不在复制范围内的成员按世界坐标展平，不留下悬空 `parentId`；空组不被产生或接受。
 4. 纯文本选择在 `text/plain` 与 HTML 镜像中提供可读 `plainText`；粘到输入框是可读文字，粘到画布是文本节点内容，不含 JSON。
-5. 实现中不存在旧 `noxrea-nodes:` 前缀识别；该文本按普通文本粘贴，永不还原为节点（保留一条回归用例覆盖旧文本按文本处理）。
+5. 实现中不存在旧 `leosa-nodes:` 前缀识别；该文本按普通文本粘贴，永不还原为节点（保留一条回归用例覆盖旧文本按文本处理）。
 6. Chrome/Edge 通过 `navigator.clipboard.read()` 完成自定义 MIME 往返；无自定义 MIME 的浏览器通过带标记 HTML 完成粘贴；读取被拒/失败回退内部剪贴板并给出明确提示，不降级为 JSON 文本。
-7. 右键粘贴为系统优先、内部兜底：后复制的跨标签页内容被采用；读取为空/被拒时使用内部；非法 Noxrea 内容提示 `pasteUnsupported` 且不粘旧内部内容。
+7. 右键粘贴为系统优先、内部兜底：后复制的跨标签页内容被采用；读取为空/被拒时使用内部；非法 Leosa 内容提示 `pasteUnsupported` 且不粘旧内部内容。
 8. Ctrl+D / 创建副本不修改系统剪贴板与内部剪贴板，同时保持既有上游外部连线语义。
 9. 非法、伪造、版本不匹配、超限载荷整包拒绝：不产生部分节点/连线、不进撤销栈、不改内部剪贴板、不降级为文本节点。
 10. 无 Clipboard API/ClipboardItem、写入被拒、超限时内部复制粘贴仍可用，不出现未处理 rejection，并按第 7 节给出提示。
@@ -246,7 +246,7 @@ interface ClipboardPasteContent {
   - `npx tsc --noEmit` 通过；`npm run lint` 0 error（仅 6 条既有 `<img>` warning）。
   - 相关 8 个 Vitest 文件 147 用例通过；canvas + architecture 121 个文件 1165 用例通过（`--maxWorkers=1 --minWorkers=1`）。
 - 已验证事实（Chrome 157 实机，localhost:3000，临时空白项目验证后已删除）：
-  - 复制图片节点后 `clipboard.read()` 只返回 `web application/vnd.noxrea.canvas-selection+json` + `text/html`，无 `text/plain`；HTML 属性内为转义 JSON，可见正文为空；粘贴到普通 input 不产生文本，画布节点数不变。
+  - 复制图片节点后 `clipboard.read()` 只返回 `web application/vnd.leosa.canvas-selection+json` + `text/html`，无 `text/plain`；HTML 属性内为转义 JSON，可见正文为空；粘贴到普通 input 不产生文本，画布节点数不变。
   - 复制文本节点后返回自定义 MIME + `text/plain` + `text/html`；`readText()` 为 81 字可读文本；粘到 input 与跨标签页 textarea 均得到同一文字，无 JSON。
   - 跨标签页画布粘贴：在临时项目第二标签页 Ctrl+V 得到 1 个选中文本节点，内容与复制源一致。
   - 右键粘贴：内部剪贴板仍有旧文本节点、系统剪贴板为新纯文本时，菜单粘贴创建的是新纯文本节点（节点数 1→2），未使用旧内部快照。

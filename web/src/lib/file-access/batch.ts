@@ -5,7 +5,7 @@
  * 在途批次有界并发（2 个席位）、同一键的去重与取消；响应按条结算时统一走
  * 缓存定序与持久化。缓存内容与落盘格式在 `cache` / `persisted`，协议在 `protocol`。
  */
-import { FILE_ACCESS_BATCH_LIMIT } from "@noxrea/shared/file-access";
+import { FILE_ACCESS_BATCH_LIMIT } from "@leosa/shared/file-access";
 
 import { api } from "@/lib/api/client";
 

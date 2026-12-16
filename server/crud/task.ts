@@ -1,6 +1,6 @@
 import { prisma } from "@server/core/database/client";
 import { Prisma } from "@server/core/database/generated/client";
-import { TASK_TERMINAL_STATUSES, type TerminalTaskStatus } from "@noxrea/shared";
+import { TASK_TERMINAL_STATUSES, type TerminalTaskStatus } from "@leosa/shared";
 import { stringifyJson, parseJsonObject, parseJsonArray } from "./json-column";
 import { logEvent, errText } from "@server/core/logger/utils";
 import { minutesToMs } from "@server/core/duration";

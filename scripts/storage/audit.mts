@@ -23,7 +23,7 @@ import { prisma } from "@server/core/database/client";
 import { hoursToMs } from "@server/core/duration";
 import { getSetting } from "@server/core/settings";
 import { bootstrapCliStorage } from "./cli-bootstrap.mts";
-import { isStorageKey } from "@noxrea/shared/url";
+import { isStorageKey } from "@leosa/shared/url";
 import { buildStorageKey, getStorageBackend } from "@server/services/storage/service";
 import { STAGING_PREFIX } from "@server/services/storage/backend";
 import {

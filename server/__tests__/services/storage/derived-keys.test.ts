@@ -4,7 +4,7 @@
  * 构造端格式漂移在此即刻失配，不会被读路由的 fail-closed 静默化为缓存未命中。
  */
 import { describe, expect, it } from "vitest";
-import { RESIZE_WIDTH_TIERS } from "@noxrea/shared/media-tiers";
+import { RESIZE_WIDTH_TIERS } from "@leosa/shared/media-tiers";
 import { listDerivedArtifactKeys } from "@server/services/storage/backend";
 import { resolveKeyOwner } from "@server/services/storage/ownership";
 import {

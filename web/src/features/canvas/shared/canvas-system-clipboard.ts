@@ -26,7 +26,7 @@ import { getUtf8ByteLength } from "@/lib/utils/utf8";
 
 /** 粘贴入口统一内容模型（键盘 paste 事件与右键主动 read 共用） */
 export interface ClipboardPasteContent {
-  /** 检测到 Noxrea 自定义 MIME 或带标记 HTML 时存在 */
+  /** 检测到 Leosa 自定义 MIME 或带标记 HTML 时存在 */
   payloadJson?: string;
   imageFiles: File[];
   text: string;

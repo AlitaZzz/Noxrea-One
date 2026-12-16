@@ -16,7 +16,7 @@ import {
   takeOverInterruptedTask,
   stuckLeaseCutoff,
 } from "@server/crud/task";
-import { isTerminalTaskStatus } from "@noxrea/shared";
+import { isTerminalTaskStatus } from "@leosa/shared";
 import { safeFailTask } from "@server/services/tasks/terminal";
 import { executeSubmissionPhase } from "./executor";
 import { runPollAttempt } from "./poll-attempt";

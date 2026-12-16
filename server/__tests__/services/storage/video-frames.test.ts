@@ -24,7 +24,7 @@ import { logEvent } from "@server/core/logger/utils";
 let temp = "";
 describe.skipIf(!ffmpegAvailable)("real FFmpeg frame capture", () => {
   beforeAll(async () => {
-    temp = await fs.mkdtemp(path.join(os.tmpdir(), "noxrea-frame-test-"));
+    temp = await fs.mkdtemp(path.join(os.tmpdir(), "leosa-frame-test-"));
     // 海报用例的后端与工作区根锚定隔离目录（uploadRoot 惰性读 config）
     cfg.uploadDir = temp;
     initStorageBackend(new LocalStorageBackend(temp));

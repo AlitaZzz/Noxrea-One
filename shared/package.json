@@ -1,5 +1,5 @@
 {
-  "name": "@noxrea/shared",
+  "name": "@leosa/shared",
   "engines": {
     "node": ">=22.12.0"
   },

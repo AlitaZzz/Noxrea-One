@@ -18,7 +18,7 @@ interface PendingSubscription {
 }
 
 const globalForWatcher = globalThis as unknown as {
-  __noxreaTaskWatcher?: TaskWatcher;
+  __leosaTaskWatcher?: TaskWatcher;
 };
 
 export class TaskWatcher {
@@ -150,8 +150,8 @@ export class TaskWatcher {
 }
 
 export const taskWatcher: TaskWatcher =
-  globalForWatcher.__noxreaTaskWatcher ?? new TaskWatcher();
+  globalForWatcher.__leosaTaskWatcher ?? new TaskWatcher();
 
 if (process.env.NODE_ENV !== "production") {
-  globalForWatcher.__noxreaTaskWatcher = taskWatcher;
+  globalForWatcher.__leosaTaskWatcher = taskWatcher;
 }

@@ -8,9 +8,9 @@
  */
 "use client";
 
-import type { FrameSelection } from "@noxrea/shared";
-import type { CropRectPx } from "@noxrea/shared/crop-rect";
-import { storageKeyOf } from "@noxrea/shared/url";
+import type { FrameSelection } from "@leosa/shared";
+import type { CropRectPx } from "@leosa/shared/crop-rect";
+import { storageKeyOf } from "@leosa/shared/url";
 import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 

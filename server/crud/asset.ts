@@ -6,11 +6,11 @@
 import {
   encodeAssetCursor as encodeSharedAssetCursor,
   parseAssetCursor as parseSharedAssetCursor,
-} from "@noxrea/shared/asset";
+} from "@leosa/shared/asset";
 import { Prisma, type AssetItem as AssetItemModel } from "@server/core/database/generated/client";
 import { prisma } from "@server/core/database/client";
 import type { DbTx } from "@server/core/database/transaction";
-import { hashFromStorageKey, isFileRefValue } from "@noxrea/shared/url";
+import { hashFromStorageKey, isFileRefValue } from "@leosa/shared/url";
 import { replaceSourceFileRefTx, removeSourceFileRefsBatchTx } from "./file-ref-ledger";
 import { stringifyJson, parseJsonArray } from "./json-column";
 import { withUserWriteTx } from "./user-write-lock";
@@ -425,7 +425,7 @@ export async function deleteFolder(userId: number, id: number) {
 
 // Items
 
-/** 资产列表游标：`<createdAt 毫秒>_<id>`（编解码契约见 `@noxrea/shared`）。
+/** 资产列表游标：`<createdAt 毫秒>_<id>`（编解码契约见 `@leosa/shared`）。
  * 排序固定为 createdAt desc, id desc，游标指向「上一页最后一条」，
  * 取下一行严格更旧的记录。keyset 分页在新增/删除后不会像 offset 那样漂移、重复或漏项。
  * 导出供测试锁定游标契约。 */

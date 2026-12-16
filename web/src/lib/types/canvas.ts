@@ -7,7 +7,7 @@
  *
  * 这里是这些类型的唯一定义处与导入路径；feature 内部与测试直接从这里导入。
  */
-import type { TaskStatus } from "@noxrea/shared";
+import type { TaskStatus } from "@leosa/shared";
 
 import type { UploadErrorInfo } from "@/lib/utils/upload";
 

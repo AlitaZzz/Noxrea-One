@@ -11,7 +11,7 @@
 import { Hono } from "hono";
 import { Readable } from "node:stream";
 
-import { buildManagedFileQueryUrl } from "@noxrea/shared/url";
+import { buildManagedFileQueryUrl } from "@leosa/shared/url";
 import { logEvent } from "@server/core/logger/utils";
 import { metrics } from "@server/core/metrics";
 import { failCode, ok } from "@server/core/response";

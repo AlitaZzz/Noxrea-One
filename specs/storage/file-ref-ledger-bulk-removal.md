@@ -37,7 +37,7 @@
 
 ## Web 批量提交分片契约
 
-- 批量删除/移动单批上限为 `ASSET_BATCH_LIMIT = 200`，唯一定义于 `shared/asset.ts`（`@noxrea/shared/asset`）；服务端校验（`server/schemas/asset.ts`、`server/http/routes/assets.ts`）与 Web 分片（`web/src/entities/asset/store.ts`）共用同一定义，不存在需同步的副本；超量请求由服务端 422 兜底。
+- 批量删除/移动单批上限为 `ASSET_BATCH_LIMIT = 200`，唯一定义于 `shared/asset.ts`（`@leosa/shared/asset`）；服务端校验（`server/schemas/asset.ts`、`server/http/routes/assets.ts`）与 Web 分片（`web/src/entities/asset/store.ts`）共用同一定义，不存在需同步的副本；超量请求由服务端 422 兜底。
 - Web store 对超过上限的批量删除/移动，按上限顺序分片提交，每片是独立的服务端事务。
 - 每个成功分片后立即：应用服务端返回的计数快照、失效资产视图（打开中的列表重拉）、同步本地已知来源 URL 集合。
 - 失败语义：某分片失败即停止后续分片，已完成分片保留（不回滚），弹出失败通知，调用方得到 `{ ok: false, total }`（`total` 为最后一次成功的计数快照，尚无成功分片时为 `undefined`）。

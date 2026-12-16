@@ -22,7 +22,7 @@
  * - 片段 `volume` 以 dB 存储（[-60, 20]，默认 0），轨道 `volume` 仍为 0–1 线性；
  * - 可视片段持久化 `transform`、`opacity` 与 `blendMode`，视频源持久化显示宽高。
  */
-import { isStorageKey } from "@noxrea/shared/url";
+import { isStorageKey } from "@leosa/shared/url";
 
 import { type FontFamily, type FontWeight, isFontFamily } from "@/lib/fonts";
 import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";

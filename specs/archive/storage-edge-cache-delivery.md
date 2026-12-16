@@ -20,7 +20,7 @@
 
 1. 应用侧缓存语义：按凭据类型与「是否经由可信边缘」输出 `Cache-Control`（含修正在先的 `public` 缺陷）。
 2. 授权回调端点：`GET /api/files/_authz`，供边缘在每次请求（含缓存命中）前调用。
-3. 可信边缘标记：`storage.edge.origin_secret` 设置 + `X-Noxrea-Edge` 请求头。
+3. 可信边缘标记：`storage.edge.origin_secret` 设置 + `X-Leosa-Edge` 请求头。
 4. 启动校验：可信边缘与 `delivery=redirect` 互斥。
 5. 部署契约与 nginx 参考配置（写入 README 部署章节）。
 
@@ -103,7 +103,7 @@
 
 4.1 设置 `storage.edge.origin_secret`（`text()`，默认空）。为空时应用**从不**信任任何请求为「经由可信边缘」，会话响应始终 `private`。
 
-4.2 边缘在授权通过后、回源请求上添加 `X-Noxrea-Edge: <secret>`。边缘必须**覆盖或剥离**客户端传入的同名头，防止用户自行伪造。应用以常量时间比较（`crypto.timingSafeEqual`）；密钥不匹配按「无可信边缘」处理（仍走规则 2.1 的 `private`），并记录一条 `warn` 审计事件（stage 固定，含 requestId）。
+4.2 边缘在授权通过后、回源请求上添加 `X-Leosa-Edge: <secret>`。边缘必须**覆盖或剥离**客户端传入的同名头，防止用户自行伪造。应用以常量时间比较（`crypto.timingSafeEqual`）；密钥不匹配按「无可信边缘」处理（仍走规则 2.1 的 `private`），并记录一条 `warn` 审计事件（stage 固定，含 requestId）。
 
 4.3 应用端口不得直接对公网暴露，只允许边缘网段访问（部署契约，见规则 6.5）。否则绕过边缘的直连请求仍会被应用自身鉴权拦截，但边缘缓存与 `public` 语义均不成立。
 
@@ -119,7 +119,7 @@
 
 ### 6. 边缘部署契约（部署方核对项）
 
-6.1 **缓存键**：host + path + 完整查询串（含 `w`、`rv`、`download`、`filename`）；不得包含 Cookie，不得包含 `X-Noxrea-Edge`。
+6.1 **缓存键**：host + path + 完整查询串（含 `w`、`rv`、`download`、`filename`）；不得包含 Cookie，不得包含 `X-Leosa-Edge`。
 
 6.2 **逐请求授权**：边缘在返回任何缓存字节（HIT）之前，都必须先执行规则 3 的授权回调；不得用「首次回源时已鉴权」代替。
 
@@ -127,7 +127,7 @@
 
 6.4 **回源合并**：开启请求合并（nginx `proxy_cache_lock`），冷缓存下同一对象的并发请求只回源一次。
 
-6.5 **网络隔离**：应用只接受边缘网段连接；边缘必须覆盖客户端伪造的 `X-Noxrea-Edge`。
+6.5 **网络隔离**：应用只接受边缘网段连接；边缘必须覆盖客户端伪造的 `X-Leosa-Edge`。
 
 6.6 **与上一 Spec 规则 8.1 的关系**：8.1 约束的是「CDN 前置在**预签名 bucket URL** 之前」的旧形态（缓存键忽略 `X-Amz-*`）。本方案中边缘前置在**应用 URL** 之前，浏览器不再接触预签名 URL，且可信边缘下 `redirect` 被启动校验禁止；8.1 的旧形态约束由本 Spec 取代。
 
@@ -158,7 +158,7 @@
 
 - [server/http/routes/files.ts](../../server/http/routes/files.ts)：把「会话认证 + 签名校验 + 会话归属」抽为共享守卫函数（单一实现），读路由与授权端点共同调用；读路由按规则 2 计算 `Cache-Control`，错误路径补 `no-store`。
 - 新增授权端点（并入 [files.ts](../../server/http/routes/files.ts) 或独立 `files-authz.ts`），注册在通配路由之前；只依赖 `X-Original-URI`，不触达存储。
-- [server/http/file-response.ts](../../server/http/file-response.ts)：`buildFileResponseHeaders` 接收凭据类型与缓存策略参数，输出规则 2 的头；`X-Noxrea-Edge` 头名与比较逻辑单点在同一模块或新增 `server/http/edge.ts`。
+- [server/http/file-response.ts](../../server/http/file-response.ts)：`buildFileResponseHeaders` 接收凭据类型与缓存策略参数，输出规则 2 的头；`X-Leosa-Edge` 头名与比较逻辑单点在同一模块或新增 `server/http/edge.ts`。
 - [server/core/settings/registry.ts](../../server/core/settings/registry.ts)：新增 `storage.edge.origin_secret`（`text()`，默认空）。
 - [server/services/storage/service.ts](../../server/services/storage/service.ts)：新增 `assertEdgeDeliveryValid`（规则 5），与 `assertPresignWindowValid` 同址。
 - 授权端点的会话校验沿用 `authenticateRequest`（含 `tokenVersion` 与 `isActive` 的库内校验）；每图一次主键查询是接受的成本，不引入会延迟吊销的认证缓存。
@@ -180,7 +180,7 @@
 - **边缘存储容量**：一年 `immutable` 的对象会持续占用边缘存储；由部署方容量策略（LRU/TTL）处理，应用不感知。
 - **多实例**：授权端点无状态；缓存键不含用户凭据，多实例结果一致。
 - **`X-Original-URI` 被直连调用**：返回与读路由同语义的拒绝（401/403），不新增存在性信息；无存储 I/O。
-- **客户端伪造 `X-Noxrea-Edge`**：边缘覆盖；若用户直连应用且猜到密钥，会话响应对其自身浏览器为 `public`——密钥是部署凭据，与 S3 密钥同级，按规则 4.3 的网络隔离兜底。
+- **客户端伪造 `X-Leosa-Edge`**：边缘覆盖；若用户直连应用且猜到密钥，会话响应对其自身浏览器为 `public`——密钥是部署凭据，与 S3 密钥同级，按规则 4.3 的网络隔离兜底。
 - **401/403 被缓存**：规则 2.4 禁止；部署核对只缓存 2xx。
 
 ## 验收标准
@@ -197,12 +197,12 @@
 
 - 最小反向代理脚本（Node）按契约实现授权回调 + 缓存，驱动 90 图项目：首次加载 302 数为 0；再次加载边缘命中、回源 0 次、传输 0 字节。
 - 跨用户：用户 B 请求用户 A 的 key → 403，且不产生缓存条目。
-- 未携带/错误 `X-Noxrea-Edge` 时回源响应为 `private`（共享缓存不命中）。
+- 未携带/错误 `X-Leosa-Edge` 时回源响应为 `private`（共享缓存不命中）。
 - nginx 参考配置在可用环境中走查；若本机无 nginx，记录为未验证。
 
 ### 部署
 
-- README 部署章节补边缘契约与 nginx 参考配置；部署核对项：应用端口不直接暴露、边缘剥离客户端 `X-Noxrea-Edge`、只缓存 2xx、缓存键含查询串。
+- README 部署章节补边缘契约与 nginx 参考配置；部署核对项：应用端口不直接暴露、边缘剥离客户端 `X-Leosa-Edge`、只缓存 2xx、缓存键含查询串。
 
 ## 待确认事项
 

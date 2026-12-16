@@ -4,7 +4,7 @@
  * 异步轮询不再在进程内长驻——受理后由 BullMQ 延迟 tick 逐次驱动（见 worker/handler）。
  */
 
-import type { TerminalTaskStatus } from "@noxrea/shared";
+import type { TerminalTaskStatus } from "@leosa/shared";
 import { logEvent, errText } from "@server/core/logger/utils";
 import {
   fetchUpstream,

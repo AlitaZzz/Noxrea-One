@@ -7,8 +7,8 @@
  */
 import type { SourceCacheAdapter } from "./source-store";
 
-const CACHE_PREFIX = "https://noxrea.invalid/timeline-source/";
-const DEFAULT_CACHE_NAME = "noxrea-timeline-source-v1";
+const CACHE_PREFIX = "https://leosa.invalid/timeline-source/";
+const DEFAULT_CACHE_NAME = "leosa-timeline-source-v1";
 
 export interface CacheStorageSourceCacheOptions {
   readonly cacheName?: string;

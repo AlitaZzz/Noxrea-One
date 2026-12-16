@@ -4,7 +4,7 @@
  * 只接受严格受管存储 key（外链、blob:、data:、/api/files/ 派生地址一律不出现），
  * 节点 naturalWidth/naturalHeight 仅用于展示，不作为时间线权威尺寸（规则 2.2/3.5）。
  */
-import { storageKeyOf } from "@noxrea/shared/url";
+import { storageKeyOf } from "@leosa/shared/url";
 
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";

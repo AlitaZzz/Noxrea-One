@@ -6,7 +6,7 @@
  */
 import { Hono } from "hono";
 import { z } from "zod";
-import { clampRect } from "@noxrea/shared/crop-rect";
+import { clampRect } from "@leosa/shared/crop-rect";
 import { cropVideoRegion } from "@server/services/storage/media-ops";
 import { probeVideoMetaCached } from "@server/services/storage/media-probe";
 import { ok, failCode } from "@server/core/response";

@@ -2,7 +2,7 @@
  * JSON 文本列序列化辅助。
  * 数据库为 PostgreSQL，JSON 以 TEXT 存储，提供对象与 JSON 字符串的相互转换。
  */
-import { isRecord } from "@noxrea/shared/object";
+import { isRecord } from "@leosa/shared/object";
 
 import { logger } from "@server/core/logger";
 

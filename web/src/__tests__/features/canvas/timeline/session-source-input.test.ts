@@ -77,7 +77,7 @@ describe("createMediaInput", () => {
     createMediaInput({
       id: "remote:video|a|current",
       kind: "video",
-      src: "noxrea-file:a",
+      src: "leosa-file:a",
       version: "current@1",
       url: "https://cdn.example/v.mp4",
       credentials: "omit",
@@ -94,7 +94,7 @@ describe("createMediaInput", () => {
     createMediaInput({
       id: "remote:video|b|current",
       kind: "video",
-      src: "noxrea-file:b",
+      src: "leosa-file:b",
       version: "current@1",
       url: "https://cdn.example/play.mp4",
       profile: "playback",
@@ -119,7 +119,7 @@ describe("createMediaInput", () => {
       createMediaInput({
         id: "remote:video|c|current",
         kind: "video",
-        src: "noxrea-file:c",
+        src: "leosa-file:c",
         version: "current@1",
         url: "https://cdn.example/ignore-range.mp4",
         credentials: "omit",
@@ -143,7 +143,7 @@ describe("createMediaInput", () => {
     createMediaInput({
       id: "remote:video|d|current",
       kind: "video",
-      src: "noxrea-file:d",
+      src: "leosa-file:d",
       version: "current@1",
       url: "https://cdn.example/retry.mp4",
     });

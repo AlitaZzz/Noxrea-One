@@ -643,7 +643,7 @@ describe("架构边界：导出声明公开契约可命名", () => {
 
   // 全项目声明发射需构建完整 Program（约 320 个 .d.ts），远超默认 5s
   it("声明发射解析推断类型后仍不暴露未导出的本文件类型", { timeout: 120_000 }, () => {
-    const outRoot = mkdtempSync(path.join(tmpdir(), "noxrea-declarations-"));
+    const outRoot = mkdtempSync(path.join(tmpdir(), "leosa-declarations-"));
     try {
       emitDeclarations(path.join(REPO_ROOT, "tsconfig.json"), outRoot);
       expect(formatViolations(collectViolations(outRoot))).toEqual([]);
@@ -654,8 +654,8 @@ describe("架构边界：导出声明公开契约可命名", () => {
 });
 
 describe("声明发射负例：推断类型", () => {
-  const sourceRoot = mkdtempSync(path.join(tmpdir(), "noxrea-inferred-source-"));
-  const emitRoot = mkdtempSync(path.join(tmpdir(), "noxrea-inferred-emit-"));
+  const sourceRoot = mkdtempSync(path.join(tmpdir(), "leosa-inferred-source-"));
+  const emitRoot = mkdtempSync(path.join(tmpdir(), "leosa-inferred-emit-"));
 
   writeTree(sourceRoot, {
     "tsconfig.json": JSON.stringify({
@@ -695,7 +695,7 @@ describe("声明发射负例：推断类型", () => {
 });
 
 describe("导出签名检查器负例", () => {
-  const fixtureRoot = mkdtempSync(path.join(tmpdir(), "noxrea-exported-signatures-"));
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), "leosa-exported-signatures-"));
 
   writeTree(fixtureRoot, {
     "server/crud/private-signature.ts": [

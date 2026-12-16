@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 
-import { FILE_ACCESS_BATCH_LIMIT } from "@noxrea/shared/file-access";
+import { FILE_ACCESS_BATCH_LIMIT } from "@leosa/shared/file-access";
 
 const fileAccessItemSchema = z.object({
   key: z.string().min(1),

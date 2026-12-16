@@ -5,7 +5,7 @@
  * 读取时校验模型仍存在于列表中，失效（被移除 / 重拉换名）静默回退，不悬空。
  */
 
-const KEY_PREFIX = "noxrea.lastModel.";
+const KEY_PREFIX = "leosa.lastModel.";
 
 /** 读取该能力最近一次选用的模型；不可用（无记录 / 已失效 / localStorage 不可用）返回空串 */
 export function readLastModel(kind: string, allModels: readonly { value: string }[]): string {

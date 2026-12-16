@@ -58,7 +58,7 @@ export function useCanvasKeyboard() {
   }, []);
 
   // ---- 智能粘贴：监听原生 paste 事件（免权限读取系统剪贴板） ----
-  // 同步可用内容优先级：带标记 HTML / Noxrea 载荷 → 图片 → 普通文本。
+  // 同步可用内容优先级：带标记 HTML / Leosa 载荷 → 图片 → 普通文本。
   // Chrome 不把自定义 MIME 暴露给 paste 事件：事件没有任何标准内容时，
   // 先 preventDefault，再在同一事件调用栈内启动 navigator.clipboard.read()
   // 读取自定义格式；失败或为空回退内部剪贴板。

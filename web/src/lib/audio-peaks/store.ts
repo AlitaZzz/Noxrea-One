@@ -2,7 +2,7 @@
  * 音频峰值的设备本地缓存（specs/canvas/canvas-audio-peaks-cache.md 规则 3）。
  *
  * 主键是存储 key（`{userId}/{hash[:2]}/{hash}{ext}`，内容寻址）：同一 key 的内容恒定，
- * 因此不设 TTL，只按使用时间做条数上限淘汰。与 `noxrea-file-access` 分开建库——描述是
+ * 因此不设 TTL，只按使用时间做条数上限淘汰。与 `leosa-file-access` 分开建库——描述是
  * 能力凭据（登出清空），峰值是内容派生物（登出保留），混库会把两种清空语义绑死。
  *
  * 任何 IndexedDB 故障（隐私模式、配额、升级失败）都按「无持久化」处理：服务退化为
@@ -37,7 +37,7 @@ interface PeaksDB extends DBSchema {
   };
 }
 
-const DB_NAME = "noxrea-audio-peaks";
+const DB_NAME = "leosa-audio-peaks";
 const DB_VERSION = 1;
 const STORE = "peaks";
 /** 条数上限：与描述缓存同量级，超出按最近使用时间淘汰最旧的（规则 3.4） */

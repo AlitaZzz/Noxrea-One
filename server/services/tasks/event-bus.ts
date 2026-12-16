@@ -10,17 +10,17 @@ import type { TerminalTaskState } from "./terminal-state";
 const TASK_TERMINAL_EVENT = "task:terminal";
 
 const globalForBus = globalThis as unknown as {
-  __noxreaTaskEventBus?: EventEmitter;
+  __leosaTaskEventBus?: EventEmitter;
 };
 
 export const taskEventBus: EventEmitter =
-  globalForBus.__noxreaTaskEventBus ?? new EventEmitter();
+  globalForBus.__leosaTaskEventBus ?? new EventEmitter();
 
 // 订阅者数量 = 挂起的 SSE 连接数，放宽默认 10 的上限避免偶发警告
 taskEventBus.setMaxListeners(200);
 
 if (process.env.NODE_ENV !== "production") {
-  globalForBus.__noxreaTaskEventBus = taskEventBus;
+  globalForBus.__leosaTaskEventBus = taskEventBus;
 }
 
 export function publishTaskTerminal(state: TerminalTaskState): void {

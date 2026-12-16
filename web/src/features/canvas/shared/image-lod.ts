@@ -4,7 +4,7 @@
  * 纯函数、无 React 依赖：档位选择与滞回是策略，`use-canvas-image-lod` 只负责
  * 订阅 store、结算时机与渲染编排。策略与编排分开后，规则本身可以脱离组件树验证。
  */
-import { HEAVY_RESIZE_WIDTH, MAX_RESIZE_WIDTH, normalizeResizeWidth } from "@noxrea/shared/media-tiers";
+import { HEAVY_RESIZE_WIDTH, MAX_RESIZE_WIDTH, normalizeResizeWidth } from "@leosa/shared/media-tiers";
 
 import { hasManagedStorageKey, managedFileWidthOf } from "@/lib/file-url";
 

@@ -1,7 +1,7 @@
 /**
  * 媒体缩放缓存（`_cache/v<版本>/<w>/`）与视频海报母版（`_posters/`）。
  * specs/canvas/canvas-media-resolution-lod.md 业务规则 8：
- * - 缩略图宽度档位单点在 `@noxrea/shared/media-tiers`（12 档，上限 2560），请求宽度向上取档，变体数有上限；
+ * - 缩略图宽度档位单点在 `@leosa/shared/media-tiers`（12 档，上限 2560），请求宽度向上取档，变体数有上限；
  * - 图片从原图直接缩放（sharp 池），原图即母版；
  * - 视频海报由每视频一份的高保真母版（ffmpeg 轻型池，落盘时生成）sharp 派生——
  *   解码贵、缩放便宜，ffmpeg 每视频恰好执行一次，其余档位毫秒级派生。
@@ -12,7 +12,7 @@ import path from "path";
 import fs from "fs/promises";
 import { createReadStream, createWriteStream } from "fs";
 import { pipeline } from "stream/promises";
-import { normalizeResizeWidth } from "@noxrea/shared/media-tiers";
+import { normalizeResizeWidth } from "@leosa/shared/media-tiers";
 import { cacheKeyOf, posterMasterKey } from "./derived-keys";
 import { acquireMediaFile } from "./media-source";
 import { isAbortError } from "@server/core/abort";

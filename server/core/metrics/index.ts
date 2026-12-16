@@ -140,7 +140,7 @@ export interface MetricsHandle {
   }>): void;
 }
 
-const METRICS_KEY = Symbol.for("noxrea.metrics");
+const METRICS_KEY = Symbol.for("leosa.metrics");
 
 function createMetrics(): MetricsHandle {
   const registry = new Registry();

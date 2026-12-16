@@ -51,24 +51,24 @@ describe("同库判定（shadow / 测试库共用）", () => {
   it("忽略协议写法、查询参数与默认端口差异", () => {
     expect(
       isSameDatabaseTarget(
-        parsePostgresDatabaseTarget("postgres://u:p@db.example:5432/noxrea?schema=public"),
-        parsePostgresDatabaseTarget("postgresql://u:p@db.example/noxrea"),
+        parsePostgresDatabaseTarget("postgres://u:p@db.example:5432/leosa?schema=public"),
+        parsePostgresDatabaseTarget("postgresql://u:p@db.example/leosa"),
       ),
     ).toBe(true);
   });
 
   it("库名或端口不同即不是同一个库", () => {
-    const base = parsePostgresDatabaseTarget("postgres://u:p@db.example:5432/noxrea");
+    const base = parsePostgresDatabaseTarget("postgres://u:p@db.example:5432/leosa");
     expect(
       isSameDatabaseTarget(
         base,
-        parsePostgresDatabaseTarget("postgres://u:p@db.example:5432/noxrea_test"),
+        parsePostgresDatabaseTarget("postgres://u:p@db.example:5432/leosa_test"),
       ),
     ).toBe(false);
     expect(
       isSameDatabaseTarget(
         base,
-        parsePostgresDatabaseTarget("postgres://u:p@db.example:5433/noxrea"),
+        parsePostgresDatabaseTarget("postgres://u:p@db.example:5433/leosa"),
       ),
     ).toBe(false);
   });
@@ -84,20 +84,20 @@ describe("assertDistinctDatabaseTargets（shadow / 测试库共用守卫）", ()
   it("同库时抛错，包含目标与后果说明", () => {
     expect(() =>
       assertDistinctDatabaseTargets(
-        { url: "postgres://u:p@db.example:5432/noxrea_test", label: "第一连接串" },
-        { url: "postgresql://u:p@db.example/noxrea_test?schema=public", label: "第二连接串" },
+        { url: "postgres://u:p@db.example:5432/leosa_test", label: "第一连接串" },
+        { url: "postgresql://u:p@db.example/leosa_test?schema=public", label: "第二连接串" },
         "会被清空。",
       ),
     ).toThrow(
-      /第一连接串 与 第二连接串 指向同一个数据库（db\.example:5432\/noxrea_test）：会被清空。/,
+      /第一连接串 与 第二连接串 指向同一个数据库（db\.example:5432\/leosa_test）：会被清空。/,
     );
   });
 
   it("不同库时通过", () => {
     expect(() =>
       assertDistinctDatabaseTargets(
-        { url: "postgres://u:p@db.example:5432/noxrea_shadow", label: "SHADOW_DATABASE_URL" },
-        { url: "postgres://u:p@db.example:5432/noxrea", label: "DATABASE_URL" },
+        { url: "postgres://u:p@db.example:5432/leosa_shadow", label: "SHADOW_DATABASE_URL" },
+        { url: "postgres://u:p@db.example:5432/leosa", label: "DATABASE_URL" },
         "会被清空。",
       ),
     ).not.toThrow();
@@ -106,7 +106,7 @@ describe("assertDistinctDatabaseTargets（shadow / 测试库共用守卫）", ()
   it("任一不是 postgres 连接串时跳过（缺失/非法语义由调用方负责）", () => {
     expect(() =>
       assertDistinctDatabaseTargets(
-        { url: "postgres://u:p@db.example:5432/noxrea", label: "A" },
+        { url: "postgres://u:p@db.example:5432/leosa", label: "A" },
         { url: "file:data/pglite", label: "B" },
         "会被清空。",
       ),
@@ -118,24 +118,24 @@ describe("assertSafeTestDatabaseUrl（测试库安全校验）", () => {
   it("库名含 test 且与 DATABASE_URL 不同库时通过", () => {
     expect(
       assertSafeTestDatabaseUrl(
-        "postgres://u:p@db.example:5432/noxrea_test",
-        "postgres://u:p@db.example:5432/noxrea",
+        "postgres://u:p@db.example:5432/leosa_test",
+        "postgres://u:p@db.example:5432/leosa",
       ),
-    ).toMatchObject({ database: "noxrea_test" });
+    ).toMatchObject({ database: "leosa_test" });
   });
 
   it("与 DATABASE_URL 指向同一 host/port/database 时拒绝（忽略查询参数差异）", () => {
     expect(() =>
       assertSafeTestDatabaseUrl(
-        "postgres://u:p@db.example:5432/noxrea_test?schema=public",
-        "postgres://u:p@db.example:5432/noxrea_test?connection_limit=5",
+        "postgres://u:p@db.example:5432/leosa_test?schema=public",
+        "postgres://u:p@db.example:5432/leosa_test?connection_limit=5",
       ),
     ).toThrow(/同一个数据库/);
   });
 
   it("库名不含 test 时拒绝", () => {
     expect(() =>
-      assertSafeTestDatabaseUrl("postgres://u:p@db.example:5432/noxrea", undefined),
+      assertSafeTestDatabaseUrl("postgres://u:p@db.example:5432/leosa", undefined),
     ).toThrow(/必须包含 "test"/);
   });
 

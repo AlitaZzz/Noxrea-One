@@ -13,7 +13,7 @@ set -e
 if [ ! -f /data/.env ]; then
   cat > /data/.env <<EOF
 # ============================================================
-# Noxrea One 配置（容器首次启动自动生成）
+# Leosa 配置（容器首次启动自动生成）
 # 宿主机路径: /share/Container/noxreaone/.env
 # 修改后重启容器生效
 # 运行期业务参数（注册开关、上传限制、Worker、超时、代理等）不在此文件，
@@ -171,7 +171,7 @@ case "${RUN_MIGRATIONS:-1}" in
   *) echo "RUN_MIGRATIONS 只接受 0（跳过）或 1（执行），当前为：${RUN_MIGRATIONS}" >&2; exit 1 ;;
 esac
 
-echo "== Noxrea: web -> 0.0.0.0:3000, api -> ${API_HOST}:${API_PORT} =="
+echo "== Leosa: web -> 0.0.0.0:3000, api -> ${API_HOST}:${API_PORT} =="
 
 # ------------------------------------------------------------
 # 启动 web + server（concurrently，同容器）

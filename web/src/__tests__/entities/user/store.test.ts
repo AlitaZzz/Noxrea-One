@@ -127,7 +127,7 @@ describe("auth store initialize 并发去重", () => {
       initialized: true,
       loading: false,
     });
-    expect(doc.cookie).toContain("noxrea-user=; path=/; max-age=0");
+    expect(doc.cookie).toContain("leosa-user=; path=/; max-age=0");
   });
 
   it("/me 网络故障时保留展示缓存身份，会话保持未确认", async () => {
@@ -266,7 +266,7 @@ describe("cacheUser cookie 写端收口", () => {
       initialized: true,
       loading: false,
     });
-    expect(doc.cookie).toContain("noxrea-user=; path=/; max-age=0");
+    expect(doc.cookie).toContain("leosa-user=; path=/; max-age=0");
     expect(mocks.logout).not.toHaveBeenCalled();
   });
 });

@@ -48,7 +48,7 @@
 
 ### 1. 快照模型
 
-1.1 键：`noxrea:auth:snap:<userId>`（与 `noxrea:ratelimit:`、`noxrea:queue:` 同命名空间前缀）。
+1.1 键：`leosa:auth:snap:<userId>`（与 `leosa:ratelimit:`、`leosa:queue:` 同命名空间前缀）。
 
 1.2 值：JSON `{"tokenVersion":<int>,"isActive":<bool>}`。**只存鉴权判定需要的两个字段**，不存画像字段（规则 3.4）。
 
@@ -142,7 +142,7 @@
 ### 数据与持久化
 
 - 无数据库结构变更。
-- Redis 新增一个键命名空间 `noxrea:auth:snap:`，无持久化要求（可从数据库重建）。
+- Redis 新增一个键命名空间 `leosa:auth:snap:`，无持久化要求（可从数据库重建）。
 
 ### 部署
 

@@ -10,7 +10,7 @@ import type { Redis } from "ioredis";
 
 interface FakeCommandClient {
   defineCommand: (name: string, def: { numberOfKeys: number; lua: string }) => void;
-  noxreaRateLimitCheck?: (...args: unknown[]) => Promise<[number, number]>;
+  leosaRateLimitCheck?: (...args: unknown[]) => Promise<[number, number]>;
 }
 
 function fakeClient(result: [number, number]) {
@@ -19,7 +19,7 @@ function fakeClient(result: [number, number]) {
     defineCommand: (name, def) => {
       expect(def.numberOfKeys).toBe(1);
       expect(def.lua).toContain("ZREMRANGEBYSCORE");
-      client[name as "noxreaRateLimitCheck"] = async (...args) => {
+      client[name as "leosaRateLimitCheck"] = async (...args) => {
         calls.push(args);
         return result;
       };

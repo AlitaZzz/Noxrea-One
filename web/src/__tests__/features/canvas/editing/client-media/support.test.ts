@@ -1,11 +1,11 @@
 /**
  * 客户端媒体管线的纯逻辑单测：探测失败负缓存（档位格）、裁剪矩形钳位
- * （@noxrea/shared/crop-rect 唯一实现，服务端同用例见
+ * （@leosa/shared/crop-rect 唯一实现，服务端同用例见
  * server/__tests__/http/routes/crop-video.test.ts）与输出码率决策（源码率封顶、
  * 像素占比折减、1 Mbps 下限）。编解码胶水层依赖浏览器 WebCodecs，由真实浏览器
  * 走查覆盖（jsdom 无 WebCodecs）。
  */
-import { clampRect } from "@noxrea/shared/crop-rect";
+import { clampRect } from "@leosa/shared/crop-rect";
 import { describe, expect, it } from "vitest";
 
 import {

@@ -15,7 +15,7 @@
  * 存量违规记录在 `module-boundaries.baseline.json`，测试断言当前集合与基线逐项一致：
  * 新增违规立即失败，修复后必须同步删除基线条目（基线只能缩小）。
  * 仅在首次建立基线或删除已修复条目时，允许以
- * `NOXREA_WRITE_MODULE_BOUNDARIES_BASELINE=1` 重写，且新基必须是旧基的子集。
+ * `LEOSA_WRITE_MODULE_BOUNDARIES_BASELINE=1` 重写，且新基必须是旧基的子集。
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -411,7 +411,7 @@ describe("架构边界：web 模块依赖", () => {
   const scan = collectViolations(SRC_ROOT);
 
   it("当前违规与存量基线逐项一致（新增失败，修复后必须收缩基线）", () => {
-    const writeMode = process.env.NOXREA_WRITE_MODULE_BOUNDARIES_BASELINE === "1";
+    const writeMode = process.env.LEOSA_WRITE_MODULE_BOUNDARIES_BASELINE === "1";
     const current = currentBaseline(scan);
 
     if (writeMode) {
@@ -448,7 +448,7 @@ describe("架构边界：web 模块依赖", () => {
 });
 
 describe("架构边界：检查器负例", () => {
-  const fixtureRoot = mkdtempSync(path.join(tmpdir(), "noxrea-web-boundaries-"));
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), "leosa-web-boundaries-"));
 
   const writeTree = (files: Readonly<Record<string, string>>): void => {
     for (const [relative, content] of Object.entries(files)) {

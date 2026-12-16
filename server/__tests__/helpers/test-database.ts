@@ -23,7 +23,7 @@ import {
 export const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 export const databaseTestsEnabled = Boolean(testDatabaseUrl);
 
-const LOCK_NAMESPACE = "noxrea-test-db:";
+const LOCK_NAMESPACE = "leosa-test-db:";
 
 /**
  * 测试库单条语句的服务端上限。必须低于 Vitest 的单用例超时（120s），

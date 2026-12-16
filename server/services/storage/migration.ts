@@ -28,7 +28,7 @@ import fs from "fs/promises";
 import path from "path";
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
-import { hashFromStorageKey, isStorageKey } from "@noxrea/shared/url";
+import { hashFromStorageKey, isStorageKey } from "@leosa/shared/url";
 import { STAGING_PREFIX } from "./backend";
 import { DERIVED_ROOT_PREFIXES, RENDITION_ROOT_PREFIX } from "./derived-keys";
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { truncateUtf16, wellFormedUtf16 } from "@noxrea/shared/text";
+import { truncateUtf16, wellFormedUtf16 } from "@leosa/shared/text";
 
 describe("truncateUtf16", () => {
   it("未超长原样返回", () => {

@@ -12,7 +12,7 @@ import { getProvider } from "@server/crud/model-config";
 import { getProtocol } from "@server/services/protocols/base";
 import { pollUpstreamOnce } from "@server/services/tasks/poll-loop";
 import { resolveProviderEndpoints, hostFromBaseUrl } from "@server/services/model-config";
-import { stripTrailingSlash } from "@noxrea/shared/url";
+import { stripTrailingSlash } from "@leosa/shared/url";
 import {
   requeueProcessingAsyncTask,
   deferPollTick,

@@ -4,7 +4,7 @@
  * 用 TypeScript Compiler API 扫描 `server/` 与 `shared/` 的模块引用，而不是正则：
  * 必须同时覆盖静态 `import`、`export ... from`、`import type`、`import x = require()`、
  * `typeof import()` 类型查询与动态 `import()`。
- * 相对路径与 `@server/*`、`@noxrea/shared/*` 说明符必须能解析到真实文件；
+ * 相对路径与 `@server/*`、`@leosa/shared/*` 说明符必须能解析到真实文件；
  * 无法解析时按违规处理（fail-closed），不得静默跳过。
  *
  * `http → crud` 只允许「路由文件 + 符号」闭集：同一 crud 模块在不同路由文件中
@@ -153,7 +153,7 @@ function resolveFile(base: string): string | null {
 interface ResolvedSpecifier {
   /** 仓库内可解析的文件；外部包为 null */
   abs: string | null;
-  /** 是否应解析到仓库内部（`.`, `@server/*`, `@noxrea/shared*`） */
+  /** 是否应解析到仓库内部（`.`, `@server/*`, `@leosa/shared*`） */
   internal: boolean;
 }
 
@@ -161,11 +161,11 @@ function resolveSpecifier(root: string, fromFile: string, specifier: string): Re
   if (specifier.startsWith("@server/")) {
     return { abs: resolveFile(path.join(root, "server", specifier.slice("@server/".length))), internal: true };
   }
-  if (specifier === "@noxrea/shared") {
+  if (specifier === "@leosa/shared") {
     return { abs: resolveFile(path.join(root, "shared/index")), internal: true };
   }
-  if (specifier.startsWith("@noxrea/shared/")) {
-    return { abs: resolveFile(path.join(root, "shared", specifier.slice("@noxrea/shared/".length))), internal: true };
+  if (specifier.startsWith("@leosa/shared/")) {
+    return { abs: resolveFile(path.join(root, "shared", specifier.slice("@leosa/shared/".length))), internal: true };
   }
   if (specifier.startsWith(".")) {
     return { abs: resolveFile(path.resolve(path.dirname(fromFile), specifier)), internal: true };
@@ -339,7 +339,7 @@ describe("架构边界：server 分层依赖", () => {
 });
 
 describe("架构边界：检查器负例", () => {
-  const fixtureRoot = mkdtempSync(path.join(tmpdir(), "noxrea-layer-boundaries-"));
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), "leosa-layer-boundaries-"));
 
   writeTree(fixtureRoot, {
     "server/crud/canvas.ts": "export function getProject(): void {}\nexport function updateProject(): void {}\n",

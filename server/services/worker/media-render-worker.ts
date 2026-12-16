@@ -18,7 +18,7 @@ import { getSetting } from "@server/core/settings";
 import { secondsToMs } from "@server/core/duration";
 import { logEvent, errText } from "@server/core/logger/utils";
 import { logger } from "@server/core/logger";
-import { hashFromStorageKey } from "@noxrea/shared/url";
+import { hashFromStorageKey } from "@leosa/shared/url";
 import { prisma } from "@server/core/database/client";
 import type { MediaRendition } from "@server/core/database/generated/client";
 import { getStorageBackend } from "@server/services/storage/service";
@@ -812,7 +812,7 @@ async function acquireLease(
   userId: number,
   controller: AbortController,
 ): Promise<LeaseContext | null> {
-  const key = `noxrea:rendition:user:${userId}`;
+  const key = `leosa:rendition:user:${userId}`;
   const token = randomUUID();
   const acquired = await conn.set(key, token, "PX", LEASE_TTL_MS, "NX");
   if (acquired !== "OK") return null;

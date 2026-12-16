@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ============================================================
-# Noxrea One - 单容器镜像（数据库为外置 PostgreSQL，见 docker-compose.nas.yml）
+# Leosa - 单容器镜像（数据库为外置 PostgreSQL，见 docker-compose.nas.yml）
 #   - web (Next.js)  : 3000（对外暴露）
 #   - server (Hono)   : 4000（仅容器内部）
 #   - 上传文件与配置: /data（挂载卷持久化）
@@ -17,7 +17,7 @@ WORKDIR /app
 # 前端 /api 反向代理目标：留空则取 http://localhost:4000（单容器部署）；
 # 前端、后端分开部署时在构建期传入远程后端地址（next build 时固化）
 ARG WEB_API_ORIGIN=
-ARG WEB_APP_NAME=Noxrea One
+ARG WEB_APP_NAME=Leosa
 
 # 先复制全部源码：postinstall 的 prisma generate 需要 prisma/schema.prisma
 COPY . .

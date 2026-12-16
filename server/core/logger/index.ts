@@ -6,7 +6,7 @@ import pino from "pino";
 import { getConfig } from "@server/core/config";
 
 const globalForPino = globalThis as unknown as {
-  __noxreaLogger?: pino.Logger;
+  __leosaLogger?: pino.Logger;
 };
 
 function createLogger(): pino.Logger {
@@ -33,8 +33,8 @@ function createLogger(): pino.Logger {
 }
 
 export const logger: pino.Logger =
-  globalForPino.__noxreaLogger ?? createLogger();
+  globalForPino.__leosaLogger ?? createLogger();
 
 if (process.env.NODE_ENV !== "production") {
-  globalForPino.__noxreaLogger = logger;
+  globalForPino.__leosaLogger = logger;
 }

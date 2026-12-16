@@ -55,7 +55,7 @@ describe("initStorageBackend", () => {
     await configureSettings({
       "storage.backend": "s3",
       "storage.s3.endpoint": "http://minio.local:9000",
-      "storage.s3.bucket": "noxrea",
+      "storage.s3.bucket": "leosa",
     });
     const service = await import("@server/services/storage/service");
     expect(() => service.initStorageBackend()).toThrow(
@@ -67,7 +67,7 @@ describe("initStorageBackend", () => {
     await configureSettings({
       "storage.backend": "s3",
       "storage.s3.endpoint": "http://minio.local:9000",
-      "storage.s3.bucket": "noxrea",
+      "storage.s3.bucket": "leosa",
       "storage.s3.region": "us-east-1",
       "storage.s3.access_key_id": "AKIA_TEST",
       "storage.s3.secret_access_key": "SECRET_TEST",
@@ -93,10 +93,10 @@ describe("initStorageBackend", () => {
   });
 
   it("CORS 探测来源取自 network.public_base_url 的 scheme+host；未配置则不传", async () => {
-    await configureSettings({ "network.public_base_url": "https://noxrea.example/some/path?x=1" });
+    await configureSettings({ "network.public_base_url": "https://leosa.example/some/path?x=1" });
     const service = await import("@server/services/storage/service");
     // CORS 按来源白名单放行：探测必须拿站点来源（scheme+host），路径与查询不参与
-    expect(service.s3OptionsFromSettings().browserOrigin).toBe("https://noxrea.example");
+    expect(service.s3OptionsFromSettings().browserOrigin).toBe("https://leosa.example");
 
     await configureSettings();
     expect((await import("@server/services/storage/service")).s3OptionsFromSettings().browserOrigin)

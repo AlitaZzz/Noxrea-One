@@ -4,7 +4,7 @@
  * - 画框：预览区内容盒内按合成比例 `contain` 并居中；一条边贴满可用区域。
  * - backing：画框 CSS 尺寸 × 有效缩放，受 DPR、长边 2560 与总像素 4,000,000 约束。
  */
-import { normalizeResizeWidth } from "@noxrea/shared/media-tiers";
+import { normalizeResizeWidth } from "@leosa/shared/media-tiers";
 
 export interface PreviewFrameRect {
   x: number;

@@ -4,7 +4,7 @@
  * 守卫未命中/写库异常的兜底日志、成功后的事件广播，以及终态事件 payload 映射。
  * 广播只使用本次写入返回的行，不使用重读结果。
  */
-import type { TerminalTaskStatus } from "@noxrea/shared";
+import type { TerminalTaskStatus } from "@leosa/shared";
 import { logEvent, errText } from "@server/core/logger/utils";
 import { type TaskTerminalFields, writeTaskTerminal } from "@server/crud/task";
 import { publishTaskTerminal } from "./event-bus";

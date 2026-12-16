@@ -30,7 +30,7 @@ import {
 } from "@server/core/auth/snapshot";
 import { metrics } from "@server/core/metrics";
 
-const SNAPSHOT_KEY = "noxrea:auth:snap:7";
+const SNAPSHOT_KEY = "leosa:auth:snap:7";
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -1,8 +1,8 @@
 /**
  * 文件（Files）相关 API 封装：上传约束、抽帧、音视频分离等媒体处理接口。
  */
-import type { FrameSelection } from "@noxrea/shared";
-import { type CropRectPx } from "@noxrea/shared/crop-rect";
+import type { FrameSelection } from "@leosa/shared";
+import { type CropRectPx } from "@leosa/shared/crop-rect";
 import type { TFunction } from "i18next";
 
 import { notifyActionFailed } from "@/features/canvas/shared/notify";
@@ -347,7 +347,7 @@ export async function applyAudioSpeed(
 /**
  * 裁剪视频画面区域（重编码整段视频），返回原始 Response。
  * 同步长请求，调用方需自行给出忙反馈；失败时按 `error.<code>` 读取本地化错误。
- * 源像素矩形契约类型 CropRectPx 直接从 @noxrea/shared/crop-rect 导入（单一来源）。
+ * 源像素矩形契约类型 CropRectPx 直接从 @leosa/shared/crop-rect 导入（单一来源）。
  */
 export async function cropVideo(
   videoKey: string,

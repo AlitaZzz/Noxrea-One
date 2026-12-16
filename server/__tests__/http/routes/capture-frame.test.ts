@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ZodType } from "zod";
-import type { FrameSelection } from "@noxrea/shared";
+import type { FrameSelection } from "@leosa/shared";
 
 import type { MediaEditContext } from "@server/http/routes/media-edit";
 

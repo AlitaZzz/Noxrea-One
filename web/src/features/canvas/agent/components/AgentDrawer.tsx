@@ -271,7 +271,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
         <div ref={listRef} className="scrollbar-ui min-h-0 flex-1 overflow-y-auto p-3">
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2.5 text-center">
-            <div className="text-[22px] font-semibold tracking-wide text-foreground">Noxrea One</div>
+            <div className="text-[22px] font-semibold tracking-wide text-foreground">Leosa</div>
             <div className="text-[13px] text-muted-foreground">{t("agent.emptySubtitle")}</div>
           </div>
         ) : (

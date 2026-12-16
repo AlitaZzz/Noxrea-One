@@ -5,9 +5,9 @@
  * 投影后的 `ProjectSummary`（投影实现归 entity），不接触 `nodes` / `edges` / `viewport`。
  * 载荷不合法返回 null，调用方按协议错误收敛且不写任何状态。
  */
-import { firstImageSrc } from "@noxrea/shared/canvas-summary";
-import { isRecord } from "@noxrea/shared/object";
-import { toTimestamp } from "@noxrea/shared/time";
+import { firstImageSrc } from "@leosa/shared/canvas-summary";
+import { isRecord } from "@leosa/shared/object";
+import { toTimestamp } from "@leosa/shared/time";
 
 import { DEFAULT_SNAP_ENABLED, DEFAULT_VIEWPORT } from "@/lib/constants";
 import type { ViewportState } from "@/lib/types/canvas";

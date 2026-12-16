@@ -37,7 +37,7 @@ function source(id: string): MediaSourceHandle {
     source: {
       id,
       kind: "video",
-      src: `noxrea-file:${id}`,
+      src: `leosa-file:${id}`,
       blob: new Blob(["bytes"]),
     } as MediaSourceHandle["source"],
   };

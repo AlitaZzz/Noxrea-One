@@ -11,7 +11,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { hashFromStorageKey, isStorageKey } from "@noxrea/shared/url";
+import { hashFromStorageKey, isStorageKey } from "@leosa/shared/url";
 import { failCode, ok } from "@server/core/response";
 import { authenticateRequest } from "@server/http/middleware/auth";
 import { isKeyOwner } from "@server/services/storage/ownership";
@@ -208,7 +208,7 @@ router.post("/api/files/video-previews", async (c) => {
     let shouldReset = true;
     if (redis) {
       try {
-        const key = `noxrea:video-previews:retry:${auth.user.id}:${videoKey}`;
+        const key = `leosa:video-previews:retry:${auth.user.id}:${videoKey}`;
         shouldReset =
           (await redis.set(key, "1", "EX", RETRY_DEDUPE_TTL_SECONDS, "NX")) === "OK";
       } catch (err: unknown) {

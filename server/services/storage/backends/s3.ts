@@ -528,7 +528,7 @@ export class S3Backend implements StorageBackend {
     const probeKey = `${PROBE_ROOT_PREFIX}${randomUUID()}.txt`;
     // 1KB 定长载荷：既是写权限探测，也是字节一致性与 Content-Type 的比对基准
     const payload = Buffer.from(
-      `noxrea storage probe ${probeKey}\n`.padEnd(PROBE_PAYLOAD_BYTES, "."),
+      `leosa storage probe ${probeKey}\n`.padEnd(PROBE_PAYLOAD_BYTES, "."),
       "utf8",
     );
     const expectedMime = mimeByExt(extOfName(probeKey));
@@ -709,7 +709,7 @@ export class S3Backend implements StorageBackend {
 /** 探测对象载荷大小（命名空间见 backend.ts `PROBE_ROOT_PREFIX`） */
 const PROBE_PAYLOAD_BYTES = 1024;
 /** CORS 探测来源：与任何真实部署不相交，只看桶是否按配置回显/放行 */
-const PROBE_ORIGIN = "https://probe.noxrea.invalid";
+const PROBE_ORIGIN = "https://probe.leosa.invalid";
 /**
  * 探测的裸 HTTP 请求（预签名回读 / 覆盖头 / 预检）超时：这些请求不走 SDK，
  * 而 undici 的缺省 headers/body 超时是 5 分钟且只覆盖到响应头与空闲，端点黑洞时

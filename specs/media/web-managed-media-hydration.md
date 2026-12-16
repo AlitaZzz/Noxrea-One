@@ -54,11 +54,11 @@
 
 1. **同 cookie 重新请求 SSR HTML**：头像区域输出 `<span …>N</span>`，整段不含任何 MinIO 地址；用户名 `noxrea` 正常直出。说明服务端持有 `avatarKey`，只是解析不出最终地址。
 2. **浏览器控制台**：客户端首帧已经渲染出 `http://10.10.10.2:9833/noxrea/…` 的 `<img>`，与 SSR 的 fallback `<span>` 不一致。
-3. **IndexedDB 实查**：库 `noxrea-file-access`、store `signed` 中存在 `cacheKey = 1/ad/addc5abd0597a11c21f…`、`scope = "1"` 的记录；`refreshAt = 1793938320`，检查时 `now ≈ 1793937674`，**未过期**；`savedAt` 约两小时前（上一次访问写入）。
+3. **IndexedDB 实查**：库 `leosa-file-access`、store `signed` 中存在 `cacheKey = 1/ad/addc5abd0597a11c21f…`、`scope = "1"` 的记录；`refreshAt = 1793938320`，检查时 `now ≈ 1793937674`，**未过期**；`savedAt` 约两小时前（上一次访问写入）。
 
 ### 代码链（已通读）
 
-1. 根布局从 `noxrea-user` cookie 解析用户并经 `CachedUserProvider` 注入（[layout.tsx:42](../../web/src/app/layout.tsx:42)、[layout.tsx:53](../../web/src/app/layout.tsx:53)）；`useCurrentUser()` 在 store 初始化前返回这份 SSR 缓存（[UserContext.tsx:24](../../web/src/entities/user/UserContext.tsx:24)）。因此 `ProjectListPage` 的 `<ResolvedImage value={user?.avatarKey} …>`（[ProjectListPage.tsx:172](../../web/src/features/project/components/ProjectListPage.tsx:172)）参与 SSR。
+1. 根布局从 `leosa-user` cookie 解析用户并经 `CachedUserProvider` 注入（[layout.tsx:42](../../web/src/app/layout.tsx:42)、[layout.tsx:53](../../web/src/app/layout.tsx:53)）；`useCurrentUser()` 在 store 初始化前返回这份 SSR 缓存（[UserContext.tsx:24](../../web/src/entities/user/UserContext.tsx:24)）。因此 `ProjectListPage` 的 `<ResolvedImage value={user?.avatarKey} …>`（[ProjectListPage.tsx:172](../../web/src/features/project/components/ProjectListPage.tsx:172)）参与 SSR。
 2. 服务端：`useFileAccessUrl` 初始 `state = null`；SSR 不执行 effect；服务端进程没有 IndexedDB，`hydratePersisted()` 因无账号作用域直接返回（[persisted.ts:63](../../web/src/lib/file-access/persisted.ts:63)）；内存缓存为空。`peekMediaAccess` 返回 `null`，`ResolvedImage` 渲染调用方提供的 fallback（[ResolvedMedia.tsx:115](../../web/src/components/media/ResolvedMedia.tsx:115)）。
 3. 客户端：用户仓库在模块加载时从同一 cookie 建立账号作用域（[store.ts:229](../../web/src/entities/user/store.ts:229)），触发 file-access 会话变更；`hydratePersisted()` 在水合渲染前把未过期记录装入内存副本。
 4. 客户端首帧：`useFileAccessUrl` 在渲染期同步探测缓存，命中即 `setState`（[use-file-access-url.ts:99](../../web/src/lib/use-file-access-url.ts:99)）；`peekMediaAccess` 依次尝试 stream 学习、内存缓存、持久化副本（[index.ts:85](../../web/src/lib/file-access/index.ts:85)），本次命中持久化副本（[index.ts:92](../../web/src/lib/file-access/index.ts:92)）。于是客户端**水合首帧**直接输出 `<img>`，与 SSR 的 `<span>` 不同。
@@ -175,7 +175,7 @@
 ### 浏览器实测（signed 后端）
 
 - 预热条件（IndexedDB 中存在未过期头像描述）下刷新 `/project`：无 `Hydration failed` / recoverable error；水合首帧头像为 fallback，水合后出图；描述请求数为 0。
-- 清空 `noxrea-file-access` 后刷新：无 hydration 错误；水合后产生描述请求并出图。
+- 清空 `leosa-file-access` 后刷新：无 hydration 错误；水合后产生描述请求并出图。
 - 切到 `local` / `stream` 后端刷新：无 hydration 错误。
 - 纯客户端路径回归：打开包含头像菜单、项目封面等客户端挂载的媒体，首帧不出现新增骨架闪烁。
 

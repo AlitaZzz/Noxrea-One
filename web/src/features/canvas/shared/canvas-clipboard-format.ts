@@ -16,15 +16,15 @@ import { canConnect, NODE_TYPE } from "@/lib/constants";
 import { getUtf8ByteLength } from "@/lib/utils/utf8";
 
 /** 自定义 MIME 的裸类型（Blob.type / clipboard.read() 中的类型） */
-export const CANVAS_CLIPBOARD_MIME = "application/vnd.noxrea.canvas-selection+json";
+export const CANVAS_CLIPBOARD_MIME = "application/vnd.leosa.canvas-selection+json";
 /** Chromium Web Custom Format 的 ClipboardItem key（`web ` 是协议前缀，不是品牌前缀） */
 export const CANVAS_CLIPBOARD_WEB_MIME = `web ${CANVAS_CLIPBOARD_MIME}`;
 /** 载荷判别字段 */
-export const CANVAS_CLIPBOARD_KIND = "noxrea.canvas-selection";
+export const CANVAS_CLIPBOARD_KIND = "leosa.canvas-selection";
 /** 载荷版本；语义变更必须提升，不得在同一版本内静默改变含义 */
 export const CANVAS_CLIPBOARD_VERSION = 1;
 /** HTML 镜像中承载载荷的属性名 */
-export const CANVAS_CLIPBOARD_HTML_ATTR = "data-noxrea-canvas-selection";
+export const CANVAS_CLIPBOARD_HTML_ATTR = "data-leosa-canvas-selection";
 /** 序列化载荷的 UTF-8 字节上限（4 MiB） */
 export const CANVAS_CLIPBOARD_MAX_BYTES = 4 * 1024 * 1024;
 export const CANVAS_CLIPBOARD_MAX_NODES = 2000;

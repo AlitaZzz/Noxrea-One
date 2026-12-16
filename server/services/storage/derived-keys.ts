@@ -14,8 +14,8 @@
 import {
   RESIZE_CACHE_VERSION,
   RESIZE_WIDTH_TIERS,
-} from "@noxrea/shared/media-tiers";
-import { isStorageKey, STORAGE_KEY_STEM_PATTERN, storageKeyStem } from "@noxrea/shared/url";
+} from "@leosa/shared/media-tiers";
+import { isStorageKey, STORAGE_KEY_STEM_PATTERN, storageKeyStem } from "@leosa/shared/url";
 import type { DerivedTier } from "@server/core/metrics";
 
 /**

@@ -4,7 +4,7 @@
  * 不支持热切换——后端选择与连接参数变更一律重启生效。
  */
 
-import { buildManagedFileUrl } from "@noxrea/shared/url";
+import { buildManagedFileUrl } from "@leosa/shared/url";
 import { getSetting } from "@server/core/settings";
 import { LocalStorageBackend } from "./backends/local";
 import { S3Backend, type S3BackendOptions } from "./backends/s3";

@@ -14,7 +14,7 @@
  */
 "use client";
 
-import { storageKeyOf } from "@noxrea/shared/url";
+import { storageKeyOf } from "@leosa/shared/url";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 

@@ -243,7 +243,7 @@
 
 2026-10-26 复审修复（第二轮，同样是根因修复）：
 
-- **3.5 CORS 探测来源**（原实现用固定的探测专用假域名 `https://probe.noxrea.invalid`）：CORS 是按来源白名单放行的机制，白名单配生产域名时拿假域名去问必然得到「未放行」——`browserCors` 恒假，而它正是部署验收要求为真的位。改为取 `network.public_base_url` 的 scheme+host 作为 `Origin`；未配置公开地址时才退回哨兵值，并就此输出 warning 说明判定口径（此时只有通配放行能通过）。
+- **3.5 CORS 探测来源**（原实现用固定的探测专用假域名 `https://probe.leosa.invalid`）：CORS 是按来源白名单放行的机制，白名单配生产域名时拿假域名去问必然得到「未放行」——`browserCors` 恒假，而它正是部署验收要求为真的位。改为取 `network.public_base_url` 的 scheme+host 作为 `Origin`；未配置公开地址时才退回哨兵值，并就此输出 warning 说明判定口径（此时只有通配放行能通过）。
 - **3.5.1 / 4.1 能力位收敛**：预签名回读是探测致命项，进入服务态的进程该位恒真、且没有任何分支读它。`presignRead` 从 `StorageCapabilities` 移除，`BASELINE_CAPABILITIES` 与启动日志、`provider-check` 输出同步去掉——恒真且无人分支的位只会让人以为存在降级路径。
 
 验证（2026-10-26，串行 `--maxWorkers=1`）：真实 MinIO 桶（NAS 演练环境，`TEST_S3_*` 由 shell 提供）上 `npm run test:storage:minio` 3/3 通过（六项探测 + 读写往返 + 预签名无凭据回读）；`storage:provider-check` 的探测段同环境 220ms 通过、当时列出的四项能力位全真、零 warning（该轮跑在第二轮修复之前，输出里还有 `presignRead`）。第二轮修复后 server 全量 98 个文件 / 1132 个用例通过；CORS 走真实站点来源的分支只有单测覆盖（`s3.test.ts` 的白名单回显用例），尚未在真实桶上以配置了 `network.public_base_url` 的形态跑过。

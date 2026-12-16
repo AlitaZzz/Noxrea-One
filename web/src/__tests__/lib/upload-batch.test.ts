@@ -152,7 +152,7 @@ describe("uploadBatchWithRetry", () => {
 
     expect(result.status).toBe("fulfilled");
     expect(uploadBatch.mock.calls[0][0]).toBe("/api/files/upload?source=derived");
-    expect(uploadBatch.mock.calls[0][4]).toEqual({ "x-noxrea-derived-authorization": "server-issued" });
+    expect(uploadBatch.mock.calls[0][4]).toEqual({ "x-leosa-derived-authorization": "server-issued" });
   });
 
   it("无授权时 derived 只作为来源标记，不带提权请求头", async () => {
@@ -184,6 +184,6 @@ describe("uploadBatchWithRetry", () => {
 
     const call = uploadBatch.mock.calls[0];
     expect(call[3]).toBeInstanceOf(AbortSignal);
-    expect(call[4]).toEqual({ "x-noxrea-derived-authorization": "server-issued" });
+    expect(call[4]).toEqual({ "x-leosa-derived-authorization": "server-issued" });
   });
 });

@@ -10,7 +10,7 @@ import { safeCompleteTask, safeFailTask } from "@server/services/tasks/terminal"
 import { getProvider } from "@server/crud/model-config";
 import { resolveRefImages, resolveRefAudio, resolveRefVideo } from "@server/services/resolvers/reference";
 import { resolveAndValidate } from "@server/core/ssrf";
-import { stripTrailingSlash } from "@noxrea/shared/url";
+import { stripTrailingSlash } from "@leosa/shared/url";
 import { getModelParams, modelFieldDefaults, hostFromBaseUrl } from "@server/services/model-config";
 import {
   GenerationAsyncDispatchedError,

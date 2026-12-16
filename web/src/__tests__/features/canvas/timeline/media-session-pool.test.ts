@@ -333,7 +333,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "video:1",
       kind: "video",
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
       type: "blob",
@@ -427,7 +427,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "video:1",
       kind: "video",
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
       type: "blob",
@@ -474,7 +474,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "video:1",
       kind: "video",
-      src: "noxrea-file:one",
+      src: "leosa-file:one",
       version: "v1",
       blob: new Blob(["bytes"]),
       type: "blob",

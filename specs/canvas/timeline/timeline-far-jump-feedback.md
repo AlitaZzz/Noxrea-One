@@ -215,7 +215,7 @@
 - 调度器：`endScrub` 抢占（同 `targetKey` 复用例外）、`updateScrub` 组成 / >2 秒（帧率对齐前的实现为 >60 个 30fps 项目帧）/ 换向抢占、anchor 抑制、`preview.preempt.*` / `preview.coarse.*` / `preview.stale.dropped` / `preview.anchorSuppressed` 统计。
 - 测试：`preview-scheduler.test.ts` 35、`media-session-pool.test.ts` 11、`interactive-plan.test.ts` 9 通过；timeline 定向 834 通过；web 全量 316 文件 / 2915 用例通过；`tsc --noEmit` 通过；变更文件 ESLint 通过。
 - 浏览器验收（用户开发服务器 + 真实 Chrome CDP；临时 instrumentation、探针页与夹具已删除）：
-  - 单 GOP 双层 0→7.6s：首个粗帧 26ms，5 个粗帧（0.5→6.9s，严格单调且均早于目标），scrub 最终帧 304.8ms、exact 305.3ms。冷源（删除 `noxrea-timeline-source-v1`）首个粗帧 26.2ms、5 个粗帧、exact 313.7ms；热源 exact 305.3ms。同条件关闭粗帧的 A/B 基线 485–492ms；相对本文记录基线 431–434ms 的 10% 上限（≤474ms）同样通过。
+  - 单 GOP 双层 0→7.6s：首个粗帧 26ms，5 个粗帧（0.5→6.9s，严格单调且均早于目标），scrub 最终帧 304.8ms、exact 305.3ms。冷源（删除 `leosa-timeline-source-v1`）首个粗帧 26.2ms、5 个粗帧、exact 313.7ms；热源 exact 305.3ms。同条件关闭粗帧的 A/B 基线 485–492ms；相对本文记录基线 431–434ms 的 10% 上限（≤474ms）同样通过。
   - 多 GOP（临时夹具，关键帧每 1s，真实浏览器 Worker + 生产 helper）：2→6.3s 关键帧 6 严格位于区间内，首个粗帧 6.0s；2→2.9s 无中间关键帧，首个粗帧 2.5s；目标落在关键帧 3.0s 时不产生粗帧；粗帧单调且早于目标。
   - 后退 15→10s：0 个粗帧；scrub 61.7ms、exact 63.4ms。
   - 快速远距拖动 0→12.5s：`preempt.farTarget` 2、`preempt.composition` 1、`preempt.endScrub` 1；7 次 `frame.cancel`，全部过期 scrub acquire 被中止；松手后 31ms 启动 exact acquire、108ms exact 上屏；粗帧原子双层合成，最后一个粗帧 4.25s 后 3.3ms 即被 exact 4.5s 替换。

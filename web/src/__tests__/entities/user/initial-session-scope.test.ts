@@ -29,7 +29,7 @@ vi.mock("@/lib/i18n/config", () => ({
   setAppLanguage: vi.fn(),
 }));
 
-const USER_COOKIE = "noxrea-user";
+const USER_COOKIE = "leosa-user";
 const CACHED_USER = { id: 7, username: "cached", avatarKey: null, theme: "dark", language: "zh" };
 
 function writeUserCookie(user: typeof CACHED_USER | null): void {

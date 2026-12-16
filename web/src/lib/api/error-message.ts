@@ -2,7 +2,7 @@
  * 服务端错误响应本地化。
  * 服务端以 { error, ctx } 返回结构化错误码，此处按 error 查 i18n 得到展示文案。
  */
-import { isRecord } from "@noxrea/shared/object";
+import { isRecord } from "@leosa/shared/object";
 
 import i18n from "@/lib/i18n/config";
 

@@ -61,7 +61,7 @@ import {
   PRESIGNED_READ_TTL_SECONDS,
   PRESIGNED_READ_WINDOW_SECONDS,
 } from "@server/services/storage/signing";
-import { FILE_ACCESS_BATCH_LIMIT } from "@noxrea/shared/file-access";
+import { FILE_ACCESS_BATCH_LIMIT } from "@leosa/shared/file-access";
 
 /** 响应头里的附件名（`attachmentDisposition` 的 UTF-8 形态） */
 function dispositionName(res: Response): string {

@@ -192,12 +192,12 @@ function parse(payload: unknown) {
 }
 
 describe("格式常量", () => {
-  it("使用 Noxrea 独立命名，不复用即梦的格式名", () => {
-    expect(CANVAS_CLIPBOARD_MIME).toBe("application/vnd.noxrea.canvas-selection+json");
+  it("使用 Leosa 独立命名，不复用即梦的格式名", () => {
+    expect(CANVAS_CLIPBOARD_MIME).toBe("application/vnd.leosa.canvas-selection+json");
     expect(CANVAS_CLIPBOARD_WEB_MIME).toBe(`web ${CANVAS_CLIPBOARD_MIME}`);
-    expect(CANVAS_CLIPBOARD_KIND).toBe("noxrea.canvas-selection");
+    expect(CANVAS_CLIPBOARD_KIND).toBe("leosa.canvas-selection");
     expect(CANVAS_CLIPBOARD_VERSION).toBe(1);
-    expect(CANVAS_CLIPBOARD_HTML_ATTR).toBe("data-noxrea-canvas-selection");
+    expect(CANVAS_CLIPBOARD_HTML_ATTR).toBe("data-leosa-canvas-selection");
     expect(CANVAS_CLIPBOARD_KIND).not.toContain("dreamina");
     expect(CANVAS_CLIPBOARD_KIND).not.toContain("octo");
   });
@@ -364,7 +364,7 @@ describe("buildCanvasClipboardHtml", () => {
     expect(html).toContain("a &lt; b &amp; c");
     expect(html).toContain("&quot;kind&quot;");
     // 属性值之外不出现可读 JSON（所有引号都已转义）
-    expect(html.slice(html.indexOf(">") + 1)).not.toContain("noxrea.canvas-selection");
+    expect(html.slice(html.indexOf(">") + 1)).not.toContain("leosa.canvas-selection");
   });
 
   it("非文本选择为空 span，不泄露任何可见 JSON", () => {

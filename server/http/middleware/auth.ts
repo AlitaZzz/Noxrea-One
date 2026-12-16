@@ -15,7 +15,7 @@ import { readAuthSnapshot } from "@server/core/auth/snapshot";
 import { failCode } from "@server/core/response";
 
 /** 鉴权 cookie 名：与 Next proxy.ts 的路由门共用 */
-export const AUTH_COOKIE = "noxrea-auth-token";
+export const AUTH_COOKIE = "leosa-auth-token";
 
 /**
  * cookie 有效期与 JWT 过期时长保持一致：cookie 只是 JWT 的载体，

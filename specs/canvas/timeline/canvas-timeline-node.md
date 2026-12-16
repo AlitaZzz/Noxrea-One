@@ -1417,7 +1417,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ##### 10.23.3 业务规则
 
 1. **起拖**：只在素材箱卡的缩略图媒体区起拖，以保护 10.21.3/10.22.4；添加/移除按钮、角标与 hover 浮层内容不起拖。起拖不得触发按钮点击，不得改变按钮焦点；浮层在拖拽期间不得继续遮挡轨道。`dragstart` 不改播放头、选区与草稿。
-2. **载荷与机制**：使用 HTML5 DnD 与时间线内部专用类型 `application/x-noxrea-timeline-source`，`setData` 只写当前素材箱的 `source.id` 字符串，`effectAllowed = "copy"`；不写 `text/plain`，不序列化源对象、文件、节点 ID 或 Node 数据。`dragstart` 同时建立 feature 内部活动会话，保存本次 token 与 `sourceId`；浏览器保护模式禁止在 `dragover` 读取自定义格式数据，因此 `dragover` 只检查 `types` 并从同会话取 `sourceId`，不得调用 `getData`。`drop` 才读取真实载荷，要求它与会话的 sourceId 一致，并按当前 `draft.data.sources` 校验 id；无本地会话的外部同名 MIME 拖拽忽略，不显示标线也不提交。`drop` 校验载荷后只由轨道侧清理标线；会话由起拖卡在 `dragend`（覆盖成功 `drop`、取消与 Esc）、禁用起拖与组件卸载时按 token 清理。文件、`ASSET_DRAG_TYPE`、URL 与其它类型不被消费，既有行为不变。
+2. **载荷与机制**：使用 HTML5 DnD 与时间线内部专用类型 `application/x-leosa-timeline-source`，`setData` 只写当前素材箱的 `source.id` 字符串，`effectAllowed = "copy"`；不写 `text/plain`，不序列化源对象、文件、节点 ID 或 Node 数据。`dragstart` 同时建立 feature 内部活动会话，保存本次 token 与 `sourceId`；浏览器保护模式禁止在 `dragover` 读取自定义格式数据，因此 `dragover` 只检查 `types` 并从同会话取 `sourceId`，不得调用 `getData`。`drop` 才读取真实载荷，要求它与会话的 sourceId 一致，并按当前 `draft.data.sources` 校验 id；无本地会话的外部同名 MIME 拖拽忽略，不显示标线也不提交。`drop` 校验载荷后只由轨道侧清理标线；会话由起拖卡在 `dragend`（覆盖成功 `drop`、取消与 Esc）、禁用起拖与组件卸载时按 token 清理。文件、`ASSET_DRAG_TYPE`、URL 与其它类型不被消费，既有行为不变。
 3. **落点秒数**：与标尺 seek 共用 `geometry.ts` 的 `secondsFromClientX` 换算，但使用**不以已提交跨度为上界**的形式（下界 0；可视内容按帧量化，音频按 tick 量化，`specs/canvas/timeline/canvas-timeline-audio-time-precision.md` 规则 2）；标尺 seek 仍按已提交跨度钳制，不适用本条的绝对起点扩展。内容层 `rect.left` 已反映横向滚动与缩放，不得再叠加 `scrollLeft`。绝对起点目标（覆盖轨、音频轨、新建轨）可落在已提交跨度之外，拖动中的内容宽、标尺与滚动上限按 `specs/canvas/timeline/canvas-timeline-model-revision.md` 1.9 的有效拖动跨度随候选终点扩展；主轨视频轨仍按 10.11.2.1 的插入下标，落点不产生主轨空隙，标线显示插入边界；主轨放置候选的有效跨度终点按插入位置 + 片段时长计算（不是指针时间），并随预览扩展。`rect` 缺失、`pxPerSecond <= 0` 或 `clientX` 非有限数时返回 `null`，不计算落点。
 4. **目标轨**：视频/图片源落视频轨，音频源落音频轨；类型匹配以 `track.kind` 精确判断（可视源→`video`，音频源→`audio`），不得把文本轨视为音频兼容。音频源悬停文本轨/视频轨、视频/图片源悬停音频轨是不可放置目标：有效拖拽载荷在该区域不触发 `preventDefault`，`dropEffect` 为 `none`，浏览器显示禁止放置光标，drop 不执行且不产生错误通知；同类有效轨在 `dragover` 设置 `copy` 落点反馈。视频/图片源悬停文本覆盖轨行不是不可放置：按第 5 条在悬停行上/下半区解析新视频轨；悬停同类视频覆盖轨时先按第 5 条尝试既有轨，放不下再新建。放置路径不复用 `placeSourceClip` 的同类轨回退；既有轨放置使用精确绝对起点（覆盖轨）或序列插入（主轨），新轨放置在同一提交内建轨并放置；空轨或目标类型合法时按现有规则放置。视频/图片源悬停主轨行顶部 12/20px 热区时不是序列插入目标：按第 5 条与 10.24.3.6 在该行上方新建视频轨；悬停主轨行其余区域仍按第 5 条序列插入。音频源悬停任一条音频轨行顶部 12/20px 热区时不是落轨，按 10.32 在该行上方新建音频轨；悬停音频行主体仍按第 6 条落到该轨。
 5. **可视轨**：主轨按 10.11.2.1 第 1 条，落点秒数只决定插入下标：插入第一个 `startTick(i) >= dropTick` 的片段之前，位于片段内部时插到该片段之后，末尾之后则追加；主轨片段之间不产生绝对空白，不写回派生起点。视频/图片源悬停主轨行顶部 12/20px 热区时不进入主轨序列插入：按 10.24.3.6 的主轨行顶部热区规则在主轨正上方新建视频轨并放入；HTML5 拖入没有源轨，热区进入即解析（不适用源轨自身行的 5px 纵向上移约束）；悬停主轨行其余区域仍按本条序列插入。覆盖轨按 `specs/canvas/timeline/canvas-timeline-model-revision.md` 4.4 以落点为绝对起点，允许空隙，并按同文件 1.9 的有效拖动跨度扩展，不把已提交跨度作为上界。视频/图片源悬停同类视频覆盖轨时，先按源在时间线上的完整时长（视频按源可用时长，图片默认 5 秒）检查落点区间 `[seconds, seconds + 时长)` 是否与目标轨任一既有片段重叠：不重叠→该既有轨精确放置，绝对起点为落点，不调用 `addClip` 的覆盖轨插入顺延，不移动其它片段；重叠→不推挤、不顺延，改为在悬停行上/下半区新建视频轨并在新轨按绝对起点放置。悬停文本覆盖轨行→不写入文本轨，在悬停行上/下半区新建视频轨。新轨插入侧只按悬停行 `relativeY` 半区（3px 滞回；上半→行上方、下半→行下方；主轨行顶部热区固定为主轨正上方）；HTML5 拖入没有已抓取片段，不使用纵向拖动方向；顶部热区仍为覆盖层最上层。新轨与片段放置在同一提交完成。视频/图片 `in = 0`、`out` 按源时长确定，不再按 180 秒剩余预算截断；图片默认 5 秒。
@@ -1460,7 +1460,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 ##### 10.23.7 已确认决策（2026-11-24）
 
 1. **起拖机制与热区**：HTML5 DnD；仅缩略图媒体区起拖，保护 10.21/10.22 的悬停预览与操作按钮边界。
-2. **专用 MIME 与载荷**：`application/x-noxrea-timeline-source` + `source.id` 字符串，`effectAllowed = "copy"`，不写 `text/plain`；不复用即梦 MIME 或 `ASSET_DRAG_TYPE`。
+2. **专用 MIME 与载荷**：`application/x-leosa-timeline-source` + `source.id` 字符串，`effectAllowed = "copy"`，不写 `text/plain`；不复用即梦 MIME 或 `ASSET_DRAG_TYPE`。
 3. **片段上 drop 语义**：按落点时间复用 10.11.2.1 插入下标，不切分被落中的片段。
 4. **异类轨**：不可放置，`dropEffect = "none"`，显示禁止放置光标，不提交、不提示；不回退到同类轨，也不自动建轨。
 5. **播放头与播放态**：drop 不移动播放头、不主动暂停/恢复；选区与选中轨切到新片段及其实际落轨。
@@ -1503,7 +1503,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 3. **音频跨轨**：落点秒数按 10.11.3.10 以被拖片段原始起点 + `deltaPixels` 计算并吸附，再按整数 tick 量化为目标轨 `start`（轨道时间，不是 `in`/源时间；`specs/canvas/timeline/canvas-timeline-audio-time-precision.md` 规则 2）；只按下界 0 钳制，上界使用 `specs/canvas/timeline/canvas-timeline-model-revision.md` 1.9 的有效跨度（至少覆盖 `start + duration`），不设 180 秒上限；目标轨重叠则拒绝，不自动追加到末尾。源轨移除片段后原位置留下空隙，其余音频片段的 `start` 不变，不左移补位。`start` 的 tick 量化与重叠判定复用 10.11 的音频操作语义，权威为 `specs/canvas/timeline/canvas-timeline-audio-time-precision.md` 规则 2、3。音频片段不参与 10.24.3.5 的覆盖层定位插入：悬停可视区或可视覆盖轨行不可放置、不建轨（越过音频区上边界进入紧邻可视行时按 10.32.2 第 6 条处理），仍只通过音频区既有轨、音频行顶部热区（10.32，含源轨自身行）与音频底部热区新建轨；可视片段悬停音频区同样不可放置、不建轨。
 4. **属性归属**：片段 `volume`/`muted` 随被移动片段保留；目标轨的音量/静音不覆盖片段属性。
 5. **提交与选区**：一次成功拖动恰好一次本地历史；失败或取消零提交；成功时选区与选中轨切到被移动片段及其目标轨。
-6. **会话边界**：播放头位置不变；片段跨轨拖动越过 10.11.3.1 的起拖阈值只按 10.11 的片段会话规则暂停播放，不触发 10.20 的用户 seek 暂停语义，取消或提交后均不自动恢复播放。导出中（`interactionDisabled`）拖动/裁剪与播放头定位直接拒绝、播放头不变，片段选择仍按 10.11.7.14 保留；不复用素材箱 HTML5 DnD 的 `application/x-noxrea-timeline-source` 会话；不新增跨编辑器拖放。
+6. **会话边界**：播放头位置不变；片段跨轨拖动越过 10.11.3.1 的起拖阈值只按 10.11 的片段会话规则暂停播放，不触发 10.20 的用户 seek 暂停语义，取消或提交后均不自动恢复播放。导出中（`interactionDisabled`）拖动/裁剪与播放头定位直接拒绝、播放头不变，片段选择仍按 10.11.7.14 保留；不复用素材箱 HTML5 DnD 的 `application/x-leosa-timeline-source` 会话；不新增跨编辑器拖放。
 
 ##### 10.24.3 交互契约
 
@@ -1672,7 +1672,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 
 #### 10.28 取消素材数量与文档体积限制（2026-12-02，已实现）
 
-> 2026-12-02 用户要求“先写 Spec，去掉素材 50 和 32kb 限制”。本节记录移除时间线素材数量硬上限与整文档体积硬上限的产品规则、实现边界与验收；浏览器走查补齐后状态「已实现」。已验证事实（本节实现前）：Noxrea 在 `web/src/features/canvas/timeline/model.ts` 定义 `TIMELINE_MAX_SOURCES = 50`、`TIMELINE_MAX_DOCUMENT_BYTES = 32 * 1024`，`operations.ts` 由 `addTimelineSource`/`paste` 路径返回 `source-limit`，`parseTimelineData` 以整文档 UTF-8 字节数返回 `document-size`；即梦当前线上静态 bundle 仅发现片段容量函数 `50 - totalClips`，未发现时间线专属 32 KB 文档上限。上述 Noxrea 常量与限制已按本节删除，验证结果见 10.28.8。
+> 2026-12-02 用户要求“先写 Spec，去掉素材 50 和 32kb 限制”。本节记录移除时间线素材数量硬上限与整文档体积硬上限的产品规则、实现边界与验收；浏览器走查补齐后状态「已实现」。已验证事实（本节实现前）：Leosa 在 `web/src/features/canvas/timeline/model.ts` 定义 `TIMELINE_MAX_SOURCES = 50`、`TIMELINE_MAX_DOCUMENT_BYTES = 32 * 1024`，`operations.ts` 由 `addTimelineSource`/`paste` 路径返回 `source-limit`，`parseTimelineData` 以整文档 UTF-8 字节数返回 `document-size`；即梦当前线上静态 bundle 仅发现片段容量函数 `50 - totalClips`，未发现时间线专属 32 KB 文档上限。上述 Leosa 常量与限制已按本节删除，验证结果见 10.28.8。
 
 10.28.1 目标与范围
 1. 取消素材箱条目（视频/音频/图片合计）50 条硬上限：上传、从画布资产添加、内部复制/粘贴均只按 `src` 去重，不再因素材数量达到 50 而拒绝。
@@ -1733,7 +1733,7 @@ v1 以「桌面浏览器客户端合成」为边界：不新增服务端多输�
 10.29.1 现状与问题
 1. 已验证事实（`operations.ts` 的 `trimClip`）：可视轨（主轨与覆盖轨）左把手只改源内 `in`/`out`，从不修改时间线 `start`。视频左把手 `durationTicks' = clamp(curTicks - deltaTicks, 1, …)`、`inTick' = outTick - durationTicks'`；图片左把手 `outTick' = clamp(outTick - deltaTicks, 1, …)`；`start` 保持原值。因此拖左把手时片段左边缘不动，右边缘随时长移动。
 2. 用户症状：图片片段左边缘向左拖动（意图延长）时，时长从尾部增加、左边缘不动。只读临时脚本矩阵（未入库，单位：秒）确认：覆盖轨图片 `[5,10]` 左拖 −2s → `[5,12]`（预期 `[3,10]`）；覆盖轨图片在 7s 左切 → `[5,8]`（预期 `[7,10]`）；主轨图片 `[0,5]` 左拖 −2s → `[0,7]`（预期不从尾部增长）；主轨与覆盖轨视频左拖同样只移动右边缘；音频轨左拖已正确（`start` 与 `in` 同步移动、右边缘固定）。
-3. OpenCut 对照（已验证事实）：pre-rewrite 分支 `apps/web/src/timeline/group-resize/compute-resize.ts` 的左侧 resize 为 `startTime += deltaTime`、`duration -= deltaTime`、`trimStart += sourceDelta`、`trimEnd` 不变，即右边缘固定、左边缘跟随指针；图片（`sourceDuration` 为空）左延不设源内上界，只受左邻居与 0 限制。Noxrea 当前可视轨左把手与该语义相反。
+3. OpenCut 对照（已验证事实）：pre-rewrite 分支 `apps/web/src/timeline/group-resize/compute-resize.ts` 的左侧 resize 为 `startTime += deltaTime`、`duration -= deltaTime`、`trimStart += sourceDelta`、`trimEnd` 不变，即右边缘固定、左边缘跟随指针；图片（`sourceDuration` 为空）左延不设源内上界，只受左邻居与 0 限制。Leosa 当前可视轨左把手与该语义相反。
 
 10.29.2 目标与范围
 1. 目标：可视轨左把手改为「拖哪条边缘就动哪条边缘」——覆盖轨左边缘跟随指针、右边缘固定；主轨为无空隙序列，左拖不得再从尾部增长时长；播放头左切在覆盖轨上使起点落到播放头并保留 `[playhead, end)`。
@@ -2322,7 +2322,7 @@ v1 范围无待确认事项，所有决策已于 2026-11-15 按推荐值确认�
 
 2026-11-26 用户明确要求“跨轨拖动”并回复“全部按推荐确认”，新增 10.24（状态「已确认」）：仅限已有片段同类跨轨（视频/图片在视频轨之间、音频在音频轨之间），视频按目标轨插入下标且源轨补齐/目标轨后移，音频按目标起点且重叠拒绝、源轨留空隙，异类轨不可放置，片段音量/静音随片段而轨道设置不随，一次拖动一步历史、播放头不变、选区切到目标片段；画布资产直拖、视频↔音频转换、跨编辑器拖放与自动建轨不在范围。Spec 已回写，实现已由用户另行放行。
 
-2026-11-24 用户确认并放行 10.23 时间线素材箱到轨道拖放实现：异类轨改为不可放置，浏览器显示禁止放置光标；其余规则按推荐默认值确认（仅素材箱有效源起拖、HTML5 DnD + `application/x-noxrea-timeline-source` + `source.id`、片段上 drop 按落点插入下标不拆分、drop 不移动播放头/不暂停、只接受轨道泳道与片段表面、标线只显示请求落点）。10.23 状态「已确认」，业务代码与定向测试已完成；根/web TypeScript、根/server lint、web lint（0 error / 6 条既有 `<img>` warning）、web 全量 Vitest（267 文件 / 2421 用例）与 server 全量 Vitest（117 文件 / 1322 用例通过，3 文件 / 14 用例跳过）均通过；最后一次全局拖放清理修改后再次通过定向 lint、web TypeScript 与定向测试（2 文件 / 69 用例）。基础真实浏览器走查通过：素材箱 4 个有效卡片可起拖、写入 `application/x-noxrea-timeline-source` 载荷，同类视频轨 drop 后片段数 3/1→4/1，撤销后恢复 3/1，`dragover` 标线出现且 `dragend` 后清理，未保存。未覆盖：异类轨禁止光标的真实视觉确认、滚动/缩放后落点、24 px/s 与 200 px/s、180 秒与 50 片段上限提示、明暗主题及 240/280/360px 面板宽度；这些项仍待补充走查。用户验收与 commit/push 待进行。
+2026-11-24 用户确认并放行 10.23 时间线素材箱到轨道拖放实现：异类轨改为不可放置，浏览器显示禁止放置光标；其余规则按推荐默认值确认（仅素材箱有效源起拖、HTML5 DnD + `application/x-leosa-timeline-source` + `source.id`、片段上 drop 按落点插入下标不拆分、drop 不移动播放头/不暂停、只接受轨道泳道与片段表面、标线只显示请求落点）。10.23 状态「已确认」，业务代码与定向测试已完成；根/web TypeScript、根/server lint、web lint（0 error / 6 条既有 `<img>` warning）、web 全量 Vitest（267 文件 / 2421 用例）与 server 全量 Vitest（117 文件 / 1322 用例通过，3 文件 / 14 用例跳过）均通过；最后一次全局拖放清理修改后再次通过定向 lint、web TypeScript 与定向测试（2 文件 / 69 用例）。基础真实浏览器走查通过：素材箱 4 个有效卡片可起拖、写入 `application/x-leosa-timeline-source` 载荷，同类视频轨 drop 后片段数 3/1→4/1，撤销后恢复 3/1，`dragover` 标线出现且 `dragend` 后清理，未保存。未覆盖：异类轨禁止光标的真实视觉确认、滚动/缩放后落点、24 px/s 与 200 px/s、180 秒与 50 片段上限提示、明暗主题及 240/280/360px 面板宽度；这些项仍待补充走查。用户验收与 commit/push 待进行。
 
 2026-11-24 追加补齐剩余真实浏览器走查（独立 headful Chrome + CDP；走查后关闭 Chrome、删除临时 profile 与一次性脚本，未保存画布）。结果：① 异类轨（视频源→音频轨、音频源→视频轨）`dragover` 不显示标线、无提交、无错误通知，专用载荷下 `dropEffect=none`；但原生光标形状未能通过 CDP/桌面截图可靠取证，且目标点计算样式为 `cursor: grab`（片段现有指针样式），因此「浏览器显示禁止放置光标」这一视觉断言仍未证实，按未通过记录。② 200 px/s 下同类视频轨 drop 按落点插入：落线 `left=420px`，落点 2.1 秒；drop 后相邻片段从 `0/1106.67`、`1106.67/1413.33`、`2520/1813.33` 变为 `0/1106.67`、`1106.67/1000`、`2106.67/1413.33`、`3520/1813.33`，插入下标与落点一致、无空隙、不拆分片段；200 px/s 为放大上限。③ 横向滚动 1200px 后在音频轨 drop，音频片段追加在 `left=3080px`（15.4 秒），与滚动后内容坐标同口径；音频重叠仍按现有规则追加，标线保持请求落点不跳末尾。④ 24 px/s 为打开默认值（既有基础走查已确认），本轮从 24 逐级放大到 200 后复核落点；系统原生指针拖拽在当前 headful/CDP 环境未触发 `dragstart`，因此使用页面内真实 `DragEvent` + `DataTransfer` 交给 React 处理器完成 drop 与标线走查，事件契约与实现同源码，但未等同于 OS 级鼠标视觉。⑤ 180 秒总时长预算耗尽后继续 drop 返回「片段至少需要一帧长度。」，片段数保持在可视轨 35 / 音频轨 1，失败零提交；50 片段上限因可视轨先达到 180 秒预算，未能在当前素材组合下独立触发，仍为未覆盖。⑥ 明暗主题下标线颜色随主题切换：深色 `lab(98.26 0 0)`、浅色 `lab(2.75381 0 0)`，轨道底色与边框同步变化，无横向溢出。⑦ 素材栏宽度 240、256、272、360px 下均完成同类轨 drop，片段数 4→5、落点/标尺一致，文档与对话框 `scrollWidth == clientWidth`；调宽不产生草稿历史（撤销栈状态不因调宽变化）。所有走查 drop 均已逐步撤销，最终恢复 3 视频片段 / 1 音频片段且撤销栈为空，未点击保存。剩余待确认：异类轨原生禁止光标视觉、50 片段上限独立触发、OS 级真实鼠标 DnD、用户验收与 commit/push。
 
@@ -2500,8 +2500,8 @@ v1 范围无待确认事项，所有决策已于 2026-11-15 按推荐值确认�
 
 ### 布局对齐证据（2026-11-15）
 
-- 已验证（一手，2026-11-13 主包 `G:/Development/NoxreaOne/.claude/tmp-jimeng-assets/main.2e3a57d822.js`，mtime 2026-11-13 09:59）：该构件含 165 个唯一 `octo_canvas_timeline_*` 键，其中 158 个带英文默认文案；可直接证实即梦时间线编辑器具备：全屏编辑/查看、可调整时间线编辑器高度（`resize_workspace_label` = "Resize timeline editor height"）、可调整画布资产面板宽度（`resize_canvas_assets_label`）、资产库可折叠（`collapse/expand_canvas_assets_label`）、「已导入资产」与「画布资产」两个面板、播放/编辑工具栏、预览全屏、节点 Edit/View 双入口。
-- 已验证（一手，2026-11-03 `zh-Hans` locale `G:/Development/NoxreaOne/.claude/tmp-jimeng/zh-Hans.js`）：含 129 个已翻译的 `octo_canvas_timeline_*` 键，与上述面板/轨道/导出文案一致；2026-11-13 新增键在该 locale 中无中文翻译，引用的是英文默认文案。
+- 已验证（一手，2026-11-13 主包 `__LEOSA_DEV_PATH__/.claude/tmp-jimeng-assets/main.2e3a57d822.js`，mtime 2026-11-13 09:59）：该构件含 165 个唯一 `octo_canvas_timeline_*` 键，其中 158 个带英文默认文案；可直接证实即梦时间线编辑器具备：全屏编辑/查看、可调整时间线编辑器高度（`resize_workspace_label` = "Resize timeline editor height"）、可调整画布资产面板宽度（`resize_canvas_assets_label`）、资产库可折叠（`collapse/expand_canvas_assets_label`）、「已导入资产」与「画布资产」两个面板、播放/编辑工具栏、预览全屏、节点 Edit/View 双入口。
+- 已验证（一手，2026-11-03 `zh-Hans` locale `__LEOSA_DEV_PATH__/.claude/tmp-jimeng/zh-Hans.js`）：含 129 个已翻译的 `octo_canvas_timeline_*` 键，与上述面板/轨道/导出文案一致；2026-11-13 新增键在该 locale 中无中文翻译，引用的是英文默认文案。
 - 未验证（不能由上述证据推出）：编辑器是否深色、轨道是否位于底部、是否存在常驻检查器、面板折叠动画与焦点行为、精确像素比例；仓库内即梦截图（`tmp-jimeng-canvas-live.png` 2026-11-11、`tmp-jimeng-page.png` 2026-11-13）只覆盖画布页的连续深色工作区、左侧图标栏与浮动顶栏/角落控件，不覆盖全屏时间线编辑器；没有实时截图或 CDP。
 - 已验证（本地实测，1557×745）：header 56px；中部 345px；底部 `h-[42vh] min-h-[344px]` 由 344px 下限生效（42vh≈312.9px）；预览 canvas CSS 高度 269px；3 轨内容 274px（含 1px 顶边框为 275px），可见空白左约 69px、右约 63px（含 6px 横向滚动条）；当前纵向滚动不同步需 4 轨（内容约 351px > 344px）才触发。
 - 设计推断：预览优先、面板可调/可折叠依据上述一手能力与通用 NLE 惯例，属于本项目设计目标，不是即梦实测布局的复刻；素材区维持现有两段式列表，不采用即梦的资产分组。

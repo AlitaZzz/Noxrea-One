@@ -41,7 +41,7 @@ return {0, retryAfter}
 `;
 
 interface RateLimitRedis extends Redis {
-  noxreaRateLimitCheck(
+  leosaRateLimitCheck(
     key: string,
     maxRequests: number,
     windowMs: number,
@@ -55,7 +55,7 @@ export class RedisRateLimitStore implements RateLimitStore {
   /** 在已建立的请求路径连接上注册 Lua 命令（重复注册会覆盖同名命令，幂等）。 */
   static attach(client: Redis): RedisRateLimitStore {
     const conn = client as RateLimitRedis;
-    conn.defineCommand("noxreaRateLimitCheck", {
+    conn.defineCommand("leosaRateLimitCheck", {
       numberOfKeys: 1,
       lua: SLIDING_WINDOW_LUA,
     });
@@ -63,7 +63,7 @@ export class RedisRateLimitStore implements RateLimitStore {
   }
 
   async check(key: string, quota: RateLimitQuota): Promise<RateLimitResult> {
-    const [allowed, retryAfter] = await this.client.noxreaRateLimitCheck(
+    const [allowed, retryAfter] = await this.client.leosaRateLimitCheck(
       `${RATE_LIMIT_KEY_PREFIX}${key}`,
       quota.maxRequests,
       secondsToMs(quota.windowSeconds),

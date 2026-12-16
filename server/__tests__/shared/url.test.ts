@@ -15,7 +15,7 @@ import {
   STORAGE_KEY_STEM_PATTERN,
   storageKeyOf,
   storageKeyStem,
-} from "@noxrea/shared/url";
+} from "@leosa/shared/url";
 
 const HASH_A = "a".repeat(64);
 const key = (hash: string, ext = ".png") => `1/${hash.slice(0, 2)}/${hash}${ext}`;

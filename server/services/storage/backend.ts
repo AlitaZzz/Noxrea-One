@@ -7,7 +7,7 @@
 
 import type { Readable } from "stream";
 
-import { isStorageKey } from "@noxrea/shared/url";
+import { isStorageKey } from "@leosa/shared/url";
 import { DERIVED_ROOT_PREFIX_BY_TIER, derivedCandidatesOf } from "./derived-keys";
 import type { StorageCapabilities, StorageProvider } from "./providers";
 

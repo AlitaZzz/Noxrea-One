@@ -1,6 +1,6 @@
-# Noxrea One
+# Leosa
 
-Noxrea One 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布中组织文本、图片、音频与视频素材，通过可配置的模型服务发起生成任务，并使用 Agent 技能把脚本、分镜、广告文案等创作过程沉淀在同一个项目空间里。
+Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布中组织文本、图片、音频与视频素材，通过可配置的模型服务发起生成任务，并使用 Agent 技能把脚本、分镜、广告文案等创作过程沉淀在同一个项目空间里。
 
 ## 产品能力
 
@@ -183,7 +183,7 @@ Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署�
 | `http.*` | 下载、轮询、API 请求超时，响应体空闲与下载总时长 |
 | `storage.*` | 存储后端选择与 S3 连接配置（`storage.backend` / `storage.s3.*`）、读取分发与上游引用策略、GC 周期/批量/宽限期/试运行、派生产物与 staging 保留时长 |
 
-限流计数使用 `REDIS_URL` 指向的 Redis（与 BullMQ 同实例，键前缀 `noxrea:ratelimit:`）。启动时 Redis 不可达会直接启动失败；运行期 Redis 命令失败按 fail-open 放行并记录错误，避免 Redis 抖动放大为全站登录/生成不可用。
+限流计数使用 `REDIS_URL` 指向的 Redis（与 BullMQ 同实例，键前缀 `leosa:ratelimit:`）。启动时 Redis 不可达会直接启动失败；运行期 Redis 命令失败按 fail-open 放行并记录错误，避免 Redis 抖动放大为全站登录/生成不可用。
 
 例如关闭注册：
 
@@ -251,11 +251,11 @@ docker build -t noxrea-one .
 - **`/api/health/ready` 返回 `checks.redis: false`** ⇒ 运行期 Redis 不可达，立即告警。此时任务仍落库 pending、恢复后由对账清扫自动排水，但创建侧体验降级，不应长时间持续。
 - **`metrics` 的 `queue_depth` 持续增长、`worker_up` 为 0** ⇒ 消费能力不足或 worker 停摆；两者均由抓取时读数给出（Redis 不可达时保持上一个值，不冒充 0）。
 - **`queueDepth` 持续增长不回落** ⇒ 消费能力不足或 Redis 写入后 worker 停摆；正常水位应随提交量波动并在分钟级回落。
-- **Redis `used_memory` 逼近 `maxmemory`（256mb）** ⇒ 告警并复核容量；策略为 noeviction，写满后队列写入将报错（自愈路径依赖清扫，但应扩容根除）。限流键按窗口 TTL 自动过期，但大量不同来源 IP 会在窗口内推高键数量（每个键一个 ZSET）；此类增长应结合 `noxrea:ratelimit:*` 键数量一并观察。
+- **Redis `used_memory` 逼近 `maxmemory`（256mb）** ⇒ 告警并复核容量；策略为 noeviction，写满后队列写入将报错（自愈路径依赖清扫，但应扩容根除）。限流键按窗口 TTL 自动过期，但大量不同来源 IP 会在窗口内推高键数量（每个键一个 ZSET）；此类增长应结合 `leosa:ratelimit:*` 键数量一并观察。
 - **failed 计数**（基础设施级瞬断重试耗尽）用 `redis-cli` 查看：
 
   ```bash
-  docker exec <redis 容器名> redis-cli -a "$REDIS_PASSWORD" --no-auth-warning zcard noxrea:queue:generation-tasks:failed
+  docker exec <redis 容器名> redis-cli -a "$REDIS_PASSWORD" --no-auth-warning zcard leosa:queue:generation-tasks:failed
   ```
 
   持续增长说明存在反复崩溃的任务（毒任务），结合后端日志 `task_row_missing` / `submission_uncertain` 事件定位。

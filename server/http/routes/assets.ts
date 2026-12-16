@@ -2,7 +2,7 @@
  * 资产与文件夹路由。
  * 处理资产、文件夹的查询、创建、更新与批量操作，所有写操作返回最新计数快照。
  */
-import { ASSET_BATCH_LIMIT } from "@noxrea/shared/asset";
+import { ASSET_BATCH_LIMIT } from "@leosa/shared/asset";
 import { Hono } from "hono";
 import { z } from "zod";
 import { authenticateRequest } from "@server/http/middleware/auth";

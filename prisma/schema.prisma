@@ -1,4 +1,4 @@
-// ── Noxrea One - Prisma Schema ──
+// ── Leosa - Prisma Schema ──
 // 字段 camelCase + @map("snake_case")，表名 @@map
 // JSON 列统一存 TEXT，CRUD 层集中序列化
 // 方言统一 PostgreSQL：应用只连外置 PostgreSQL（PGlite 本地模式已移除，

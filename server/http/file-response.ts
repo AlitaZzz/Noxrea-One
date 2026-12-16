@@ -6,7 +6,7 @@
  * 都必须以独立的安全响应头隔离直接导航场景。
  */
 import { mimeByExt } from "@server/services/storage/mime";
-import { wellFormedUtf16 } from "@noxrea/shared/text";
+import { wellFormedUtf16 } from "@leosa/shared/text";
 
 /**
  * Content-Disposition 的 RFC 5987 下载形态（`?download` 流式响应与描述接口的预签名下载共用单一来源）。

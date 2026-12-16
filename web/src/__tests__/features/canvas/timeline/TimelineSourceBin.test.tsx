@@ -559,7 +559,7 @@ describe("TimelineSourceBin 已导入拖放源（10.23）", () => {
     fireEvent.dragStart(sourceThumb, { dataTransfer: transfer });
 
     expect(transfer.effectAllowed).toBe("copy");
-    expect(values["application/x-noxrea-timeline-source"]).toBe(props.data.sources[0].id);
+    expect(values["application/x-leosa-timeline-source"]).toBe(props.data.sources[0].id);
     expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toEqual({
       kind: "source",
       sourceId: props.data.sources[0].id,
@@ -652,7 +652,7 @@ describe("TimelineSourceBin 已导入拖放源（10.23）", () => {
     expect(textTile.draggable).toBe(true);
 
     fireEvent.dragStart(textTile, { dataTransfer: transfer });
-    expect(values["application/x-noxrea-timeline-text"]).toBe("default");
+    expect(values["application/x-leosa-timeline-text"]).toBe("default");
     expect(getTimelineDragPayload({ dataTransfer: transfer } as never)).toEqual({ kind: "text" });
 
     fireEvent.dragEnd(textTile, { dataTransfer: transfer });

@@ -4,7 +4,7 @@
  */
 import { Hono } from "hono";
 import { z } from "zod";
-import { frameSelectionSchema } from "@noxrea/shared";
+import { frameSelectionSchema } from "@leosa/shared";
 import path from "path";
 import { captureVideoFrame } from "@server/services/storage/video-frames";
 import { probeImageMeta } from "@server/services/storage/media-probe";

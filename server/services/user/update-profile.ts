@@ -4,7 +4,7 @@
  * 单表写入与对象存在性查询分别委托 crud 的事务原语。
  * `updateUserTx` 同时供 `change-password` 复用，使画像与凭据在同一事务内提交。
  */
-import { hashFromStorageKey } from "@noxrea/shared/url";
+import { hashFromStorageKey } from "@leosa/shared/url";
 import type { User } from "@server/core/database/generated/client";
 import type { DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "@server/crud/user-write-lock";

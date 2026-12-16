@@ -109,7 +109,7 @@ describe("HTML 镜像解析", () => {
   it("无标记 HTML 返回 null，空标记返回空串", () => {
     expect(extractCanvasPayloadFromHtml("<span>hello</span>")).toBeNull();
     expect(
-      extractCanvasPayloadFromHtml('<span data-noxrea-canvas-selection="">x</span>'),
+      extractCanvasPayloadFromHtml('<span data-leosa-canvas-selection="">x</span>'),
     ).toBe("");
     expect(extractCanvasPayloadFromHtml("")).toBeNull();
   });
@@ -127,7 +127,7 @@ describe("parsePasteEventContent", () => {
     const payload = textPayload();
     const content = parsePasteEventContent(
       dataTransfer({
-        "text/html": `<span data-noxrea-canvas-selection='${JSON.stringify(payload)}'>hello</span>`,
+        "text/html": `<span data-leosa-canvas-selection='${JSON.stringify(payload)}'>hello</span>`,
         "text/plain": "hello",
       }),
     );
@@ -173,8 +173,8 @@ describe("writeCanvasClipboard", () => {
     );
     expect(item.items[CANVAS_CLIPBOARD_WEB_MIME].type).toBe(CANVAS_CLIPBOARD_MIME);
     expect(item.items["text/html"].type).toBe("text/html");
-    expect(item.items["text/html"].content).toContain("data-noxrea-canvas-selection");
-    expect(item.items["text/html"].content).not.toContain("noxrea-nodes:");
+    expect(item.items["text/html"].content).toContain("data-leosa-canvas-selection");
+    expect(item.items["text/html"].content).not.toContain("leosa-nodes:");
     await expect(pending).resolves.toEqual({ ok: true, mode: "rich" });
   });
 
@@ -184,7 +184,7 @@ describe("writeCanvasClipboard", () => {
     const item = writtenItem(write);
     expect(item.items["text/plain"].content).toBe("可读文字");
     expect(item.items["text/html"].content).toContain("可读文字");
-    expect(item.items["text/html"].content).not.toContain("noxrea-nodes:");
+    expect(item.items["text/html"].content).not.toContain("leosa-nodes:");
   });
 
   it("supports 返回 false / 抛错时省略自定义 MIME，仍写 HTML", async () => {
@@ -296,7 +296,7 @@ describe("readSystemClipboard", () => {
             type === CANVAS_CLIPBOARD_MIME
               ? Promise.reject(new Error("denied"))
               : Promise.resolve(
-                  textBlob('<span data-noxrea-canvas-selection="payload">x</span>'),
+                  textBlob('<span data-leosa-canvas-selection="payload">x</span>'),
                 ),
         },
       ]),

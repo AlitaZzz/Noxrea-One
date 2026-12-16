@@ -1,4 +1,4 @@
-import { getManagedStorageKey, resolveFileUrl } from "@noxrea/shared/url";
+import { getManagedStorageKey, resolveFileUrl } from "@leosa/shared/url";
 
 /** 逻辑 URL 的三段拆分（pathname / search / hash）；托管判定由 hasManagedStorageKey 承担 */
 function splitUrl(url: string): { pathname: string; search: URLSearchParams; hash: string } {

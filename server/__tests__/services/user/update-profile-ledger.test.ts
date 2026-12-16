@@ -7,7 +7,7 @@ import fs from "fs";
 import path from "path";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { hashFromStorageKey } from "@noxrea/shared/url";
+import { hashFromStorageKey } from "@leosa/shared/url";
 
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
 

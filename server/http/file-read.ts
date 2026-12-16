@@ -13,7 +13,7 @@ import path from "path";
 import { logEvent } from "@server/core/logger/utils";
 import { metrics } from "@server/core/metrics";
 import { failCode } from "@server/core/response";
-import { truncateUtf16, wellFormedUtf16 } from "@noxrea/shared/text";
+import { truncateUtf16, wellFormedUtf16 } from "@leosa/shared/text";
 import { failMediaBusy, mediaBusyCode } from "@server/http/media-busy";
 import type { FileReadCredential } from "@server/http/file-read-auth";
 import { isKeyWithinNamespace, StorageTraversalError } from "@server/services/storage/backend";

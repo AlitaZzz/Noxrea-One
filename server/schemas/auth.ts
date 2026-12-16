@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 
-import { isStorageKey } from "@noxrea/shared/url";
+import { isStorageKey } from "@leosa/shared/url";
 
 export const loginRequestSchema = z.object({
   username: z.string().min(1),

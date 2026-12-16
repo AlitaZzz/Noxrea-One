@@ -19,8 +19,8 @@
  * 会过滤失效项；`upload.previewUrl` 是 blob:/data: 预览；提示词中的「图片N」是纯文本令牌。
  */
 
-import { isRecord } from "@noxrea/shared/object";
-import { hashFromStorageKey } from "@noxrea/shared/url";
+import { isRecord } from "@leosa/shared/object";
+import { hashFromStorageKey } from "@leosa/shared/url";
 
 function pushStringRef(refs: string[], value: unknown): void {
   if (typeof value === "string") refs.push(value);

@@ -4,7 +4,7 @@
  * 节点数与首图 src 在保存路径派生进冗余列（node_count / thumbnail_src），
  * 列表查询不再读取全量 canvasData（读放大根治；单项目 GET /:id 保持全量语义）。
  */
-import { firstImageSrc } from "@noxrea/shared/canvas-summary";
+import { firstImageSrc } from "@leosa/shared/canvas-summary";
 
 export interface ProjectSummaryRow {
   id: string;

@@ -9,7 +9,7 @@ import {
   buildManagedFileQueryUrl,
   getManagedStorageKey,
   resolveFileUrl,
-} from "@noxrea/shared/url";
+} from "@leosa/shared/url";
 
 export type FileDelivery = "signed" | "stream";
 
@@ -119,7 +119,7 @@ export function splitFragment(value: string): { base: string; fragment: string }
 
 function parseUrl(value: string): URL | null {
   try {
-    return new URL(value, "http://noxrea.invalid");
+    return new URL(value, "http://leosa.invalid");
   } catch {
     return null;
   }

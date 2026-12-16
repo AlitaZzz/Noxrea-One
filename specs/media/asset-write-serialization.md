@@ -45,7 +45,7 @@
 
 ### R2 锁键按用户隔离，并包含当前数据库名
 
-锁键为 `hashtextextended('noxrea:user-write:' || current_database() || ':' || userId, 0)`。不同用户取不同键，互不阻塞；包含 `current_database()` 与既有首用户注册锁（`server/crud/user.ts`）保持同一隔离口径，避免同一集群内的不同库互相阻塞。
+锁键为 `hashtextextended('leosa:user-write:' || current_database() || ':' || userId, 0)`。不同用户取不同键，互不阻塞；包含 `current_database()` 与既有首用户注册锁（`server/crud/user.ts`）保持同一隔离口径，避免同一集群内的不同库互相阻塞。
 
 ### R3 资产/目录写入口全部覆盖
 

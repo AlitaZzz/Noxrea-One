@@ -30,7 +30,7 @@ const CONNECTION = {
 function makeBackend(provider: StorageProvider): S3Backend {
   return new S3Backend({
     ...CONNECTION,
-    bucket: "noxrea",
+    bucket: "leosa",
     provider,
     prefix: "app",
     signedUrlTtlSeconds: 3600,
@@ -39,12 +39,12 @@ function makeBackend(provider: StorageProvider): S3Backend {
 
 describe("寻址风格表（规则 1.3 / 1.4）", () => {
   it.each([
-    ["minio", "http://minio.local:9000/noxrea/app/u/ab/h.png"],
-    ["aws", "http://noxrea.minio.local:9000/app/u/ab/h.png"],
-    ["r2", "http://noxrea.minio.local:9000/app/u/ab/h.png"],
-    ["oss", "http://noxrea.minio.local:9000/app/u/ab/h.png"],
-    ["cos", "http://noxrea.minio.local:9000/app/u/ab/h.png"],
-    ["generic", "http://noxrea.minio.local:9000/app/u/ab/h.png"],
+    ["minio", "http://minio.local:9000/leosa/app/u/ab/h.png"],
+    ["aws", "http://leosa.minio.local:9000/app/u/ab/h.png"],
+    ["r2", "http://leosa.minio.local:9000/app/u/ab/h.png"],
+    ["oss", "http://leosa.minio.local:9000/app/u/ab/h.png"],
+    ["cos", "http://leosa.minio.local:9000/app/u/ab/h.png"],
+    ["generic", "http://leosa.minio.local:9000/app/u/ab/h.png"],
   ] as Array<[StorageProvider, string]>)(
     "%s：预签名 URL 按 profile 的寻址风格生成",
     async (provider, expected) => {
@@ -64,10 +64,10 @@ describe("寻址风格表（规则 1.3 / 1.4）", () => {
   });
 
   it("addressingUrlShape：两种形态的可读描述（探测失败信息用）", () => {
-    expect(addressingUrlShape("https://s3.example.com", "noxrea", "path"))
-      .toBe("https://s3.example.com/noxrea/<key>");
-    expect(addressingUrlShape("https://s3.example.com", "noxrea", "virtual"))
-      .toBe("https://noxrea.s3.example.com/<key>");
+    expect(addressingUrlShape("https://s3.example.com", "leosa", "path"))
+      .toBe("https://s3.example.com/leosa/<key>");
+    expect(addressingUrlShape("https://s3.example.com", "leosa", "virtual"))
+      .toBe("https://leosa.s3.example.com/<key>");
   });
 });
 

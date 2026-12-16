@@ -8,7 +8,7 @@
  * 形态知识单点：内容键 stem 在 shared/url（hash 对片段派生整键与 stem 两模式）、
  * staging 在 backend.ts、派生命名空间的构造与解析同址在 derived-keys.ts。
  */
-import { STORAGE_KEY_STEM_PATTERN, storageKeyStem } from "@noxrea/shared/url";
+import { STORAGE_KEY_STEM_PATTERN, storageKeyStem } from "@leosa/shared/url";
 import { STAGING_KEY_PATTERN } from "./backend";
 import { derivedSourceStemOf } from "./derived-keys";
 

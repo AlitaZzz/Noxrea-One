@@ -16,7 +16,7 @@ import { logger } from "@server/core/logger";
 
 /** 队列名与 key 前缀：专用实例 + 专用前缀，禁止与其他服务共享 */
 export const TASK_QUEUE_NAME = "generation-tasks";
-export const TASK_QUEUE_PREFIX = "noxrea:queue:";
+export const TASK_QUEUE_PREFIX = "leosa:queue:";
 
 /** 有界保留（工程常量，随 tick 体量复核；正确性与保留期解耦） */
 const REMOVE_ON_COMPLETE = { age: 3600, count: 1000 } as const;

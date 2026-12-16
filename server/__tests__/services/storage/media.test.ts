@@ -17,7 +17,7 @@ vi.mock("@server/core/config", () => ({
 
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 
-import { normalizeResizeWidth } from "@noxrea/shared/media-tiers";
+import { normalizeResizeWidth } from "@leosa/shared/media-tiers";
 import { getResizedWebP, getVideoPosterWebP, isAnimatedPng } from "@server/services/storage/resize-cache";
 import { initStorageBackend } from "@server/services/storage/service";
 import { LocalStorageBackend } from "@server/services/storage/backends/local";

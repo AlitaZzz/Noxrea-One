@@ -8,7 +8,7 @@
  */
 "use client";
 
-import { clampRect as clampRectPx } from "@noxrea/shared/crop-rect";
+import { clampRect as clampRectPx } from "@leosa/shared/crop-rect";
 import { NodeToolbar as RfNodeToolbar, Position } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -190,7 +190,7 @@ export default function VideoCropPanel({ nodeId, videoSize, onClose }: Props) {
   }, []);
 
   // 确认：比例 → 源像素矩形（偶数钳位与边界校验收口到共享实现
-  // @noxrea/shared/crop-rect，与服务端兜底路由同一 clampRect），
+  // @leosa/shared/crop-rect，与服务端兜底路由同一 clampRect），
   // 派发给视频节点走客户端管线或服务端裁剪链路（按能力探测）。
   // 不在这里关闭面板：busy 守卫拒绝时（clip.busy 提示）面板保持打开、选区
   // 原样保留可重试；裁剪被接受后节点会清除 croppingNodeId 关闭面板

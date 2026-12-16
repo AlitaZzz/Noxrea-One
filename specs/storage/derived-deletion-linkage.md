@@ -51,7 +51,7 @@
 1. **删除联动覆盖四命名空间**：`delete(key)` 的派生联动枚举 `_cache`/`_posters`/`_sprite`/`_proxy` 四根——内容源 key 的派生产物按内嵌源键（stem）匹配：`_cache`/`_posters` 维持 `/{stem}.webp` 后缀，`_sprite` 为 `/{stem}_c\d+v\d+\.webp`、`_proxy` 为 `/{stem}_w\d+v\d+\.mp4`。匹配知识（候选前缀 + 后缀）与构造/解析同址于 derived-keys.ts，形成「构造 ↔ 解析 ↔ 枚举」三面单点。
 2. **精准 shard 枚举**（推荐，待确认事项 1）：四命名空间的 key 均含 `{userId}/{hash2}/` shard 段，枚举按 shard 前缀精准 list，四根零全前缀扫描：
    - `_sprite/{userId}/{hash2}/`、`_proxy/{userId}/{hash2}/`：各一次精准 list（shard 段紧随根）；
-   - `_cache/v{N}/{tier}/{userId}/{hash2}/`：版本段固定为当前 `RESIZE_CACHE_VERSION`（2026-10-23 起为 `v2`，见 [canvas-media-resolution-lod.md](../canvas/canvas-media-resolution-lod.md) 规则 8.3），按 12 个缩放档位各一次精准 list（tier 集合为 cache key 的静态段域，`RESIZE_WIDTH_TIERS` 来自 `@noxrea/shared/media-tiers`）；
+   - `_cache/v{N}/{tier}/{userId}/{hash2}/`：版本段固定为当前 `RESIZE_CACHE_VERSION`（2026-10-23 起为 `v2`，见 [canvas-media-resolution-lod.md](../canvas/canvas-media-resolution-lod.md) 规则 8.3），按 12 个缩放档位各一次精准 list（tier 集合为 cache key 的静态段域，`RESIZE_WIDTH_TIERS` 来自 `@leosa/shared/media-tiers`）；
    - `_posters/v{N}/{userId}/{hash2}/`：版本段动态累积，先经一次 `listCommonPrefixes("_posters/")` 发现版本集，再逐版本精准 list。
    收益：单次 delete 的全部 list 均为 O(shard) 精准列举（约 0–20 键/次、页数 O(1)），与 S3 生态「prefix list + delete」标准做法同型；联动扩到 4 根的同时成本仍严格优于现状的 2 次全前缀 list，多用户公网规模不引入公网瓶颈（部署中立）。
 3. **staging 源短路维持**：`isStorageKey` 门控不变——staging key 的 delete 不触发派生枚举（staging 清扫高频，不为每个 key 付 list）；staging 源的派生缓存由规则 4 的 TTL 兜底。旧单向哈希形态派生 key 传给 delete 时同样短路（只删本体，无递归枚举）。

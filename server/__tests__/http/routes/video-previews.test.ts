@@ -275,7 +275,7 @@ describe.skipIf(!databaseTestsEnabled)("POST /api/files/video-previews", () => {
     expect(retried.proxy.status).toBe("pending");
     expect(retried.sprite.status).toBe("pending");
     expect(mocks.redisSet).toHaveBeenCalledWith(
-      `noxrea:video-previews:retry:${USER_ID}:${sourceKey}`,
+      `leosa:video-previews:retry:${USER_ID}:${sourceKey}`,
       "1",
       "EX",
       10,

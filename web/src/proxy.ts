@@ -18,7 +18,7 @@ import { USER_COOKIE } from "@/lib/user-cookie-name";
  * 设为 fail-closed 则后端不可达按未登录处理（安全优先，后端故障期间页面不可用）。
  * 签名校验本身仍在后端逐请求进行。
  */
-const TOKEN_COOKIE = "noxrea-auth-token";
+const TOKEN_COOKIE = "leosa-auth-token";
 
 /** 后端实测校验超时：超过按后端故障处理，不阻塞整页加载 */
 const BACKEND_CHECK_TIMEOUT_MS = 2000;

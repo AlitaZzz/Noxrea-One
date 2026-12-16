@@ -68,7 +68,7 @@ import { StorageTraversalError } from "@server/services/storage/backend";
 function makeBackend(prefix = "app", extra: { browserOrigin?: string } = {}): S3Backend {
   return new S3Backend({
     endpoint: "http://minio.local:9000",
-    bucket: "noxrea",
+    bucket: "leosa",
     region: "us-east-1",
     accessKeyId: "AKIA_TEST",
     secretAccessKey: "SECRET_TEST",
@@ -96,7 +96,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   // 带上部署自己的浏览器来源：CORS 探测按真实来源判定，与线上构造口径一致
-  backend = makeBackend("app", { browserOrigin: "https://noxrea.example" });
+  backend = makeBackend("app", { browserOrigin: "https://leosa.example" });
 });
 
 describe("put", () => {
@@ -105,7 +105,7 @@ describe("put", () => {
     const [[kind, input]] = sentCommands();
     expect(kind).toBe("put");
     expect(input).toMatchObject({
-      Bucket: "noxrea",
+      Bucket: "leosa",
       Key: "app/u/ab/hash.png",
       ContentLength: 5,
       ContentType: "image/png",
@@ -285,7 +285,7 @@ describe("presign", () => {
     expect(url).toBe("https://signed.example/get");
     const [client, cmd, opts] = mocks.getSignedUrl.mock.calls[0];
     expect(cmd.input).toMatchObject({
-      Bucket: "noxrea",
+      Bucket: "leosa",
       Key: "app/u/ab/h.png",
       ResponseContentType: "image/png",
       ResponseContentDisposition: expect.stringContaining("dl.png"),
@@ -380,8 +380,8 @@ describe("copy / probe", () => {
     const [[kind, input]] = sentCommands();
     expect(kind).toBe("copy");
     expect(input).toEqual({
-      Bucket: "noxrea",
-      CopySource: `/noxrea/${encodeURIComponent("app/u/ab/from a.png")}`,
+      Bucket: "leosa",
+      CopySource: `/leosa/${encodeURIComponent("app/u/ab/from a.png")}`,
       Key: "app/u/ab/to.png",
     });
   });
@@ -402,7 +402,7 @@ describe("probe（六项能力探测）", () => {
   function makeGeneric(): S3Backend {
     return new S3Backend({
       endpoint: "http://minio.local:9000",
-      bucket: "noxrea",
+      bucket: "leosa",
       region: "us-east-1",
       accessKeyId: "AKIA_TEST",
       secretAccessKey: "SECRET_TEST",
@@ -505,7 +505,7 @@ describe("probe（六项能力探测）", () => {
       cacheControl: "private, max-age=60",
     });
     const cmd = mocks.getSignedUrl.mock.calls[0][1] as { input: Record<string, unknown> };
-    expect(cmd.input).toMatchObject({ Bucket: "noxrea", Key: "app/u/ab/h.png" });
+    expect(cmd.input).toMatchObject({ Bucket: "leosa", Key: "app/u/ab/h.png" });
     expect(cmd.input.ResponseContentDisposition).toBeUndefined();
     expect(cmd.input.ResponseCacheControl).toBeUndefined();
     expect(cmd.input.ResponseContentType).toBeUndefined();
@@ -537,7 +537,7 @@ describe("probe（六项能力探测）", () => {
         headers: {
           "content-type": "application/octet-stream",
           date: new Date().toUTCString(),
-          "access-control-allow-origin": "https://probe.noxrea.invalid",
+          "access-control-allow-origin": "https://probe.leosa.invalid",
           "access-control-expose-headers": "Content-Length",
         },
       });
@@ -557,7 +557,7 @@ describe("probe（六项能力探测）", () => {
   });
 
   it("CORS 探测用部署自己的站点来源：白名单式桶只放行真实来源", async () => {
-    const siteOrigin = "https://noxrea.example";
+    const siteOrigin = "https://leosa.example";
     // 桶的白名单只允许真实站点；拿探测专用假域名去问必然得到「未放行」
     corsAllowed = false;
     fetchMock.mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
@@ -579,7 +579,7 @@ describe("probe（六项能力探测）", () => {
 
     const configured = new S3Backend({
       endpoint: "http://minio.local:9000",
-      bucket: "noxrea",
+      bucket: "leosa",
       region: "us-east-1",
       accessKeyId: "AKIA_TEST",
       secretAccessKey: "SECRET_TEST",
@@ -693,9 +693,9 @@ describe("probe（六项能力探测）", () => {
       },
       (e: Error) => e,
     );
-    // virtual: http://noxrea.minio.local:9000/<key>；path: http://minio.local:9000/noxrea/<key>
-    expect(err.message).toContain("http://noxrea.minio.local:9000/<key>");
-    expect(err.message).toContain("http://minio.local:9000/noxrea/<key>");
+    // virtual: http://leosa.minio.local:9000/<key>；path: http://minio.local:9000/leosa/<key>
+    expect(err.message).toContain("http://leosa.minio.local:9000/<key>");
+    expect(err.message).toContain("http://minio.local:9000/leosa/<key>");
     expect(err.message.match(/HTTP 403/g)).toHaveLength(2);
     expect(err.message).not.toContain("SECRET_TEST");
   });
@@ -703,10 +703,10 @@ describe("probe（六项能力探测）", () => {
 
 describe("前缀归一化与映射", () => {
   it("首尾斜杠不产生错位 key：映射与构造共用 normalizeS3Prefix 单一实现", () => {
-    expect(normalizeS3Prefix("/noxrea/")).toBe("noxrea");
+    expect(normalizeS3Prefix("/leosa/")).toBe("leosa");
     expect(normalizeS3Prefix("")).toBe("");
-    expect(applyS3Prefix("/noxrea/", "3/ab/abc.png")).toBe("noxrea/3/ab/abc.png");
-    expect(applyS3Prefix("noxrea", "3/ab/abc.png")).toBe("noxrea/3/ab/abc.png");
+    expect(applyS3Prefix("/leosa/", "3/ab/abc.png")).toBe("leosa/3/ab/abc.png");
+    expect(applyS3Prefix("leosa", "3/ab/abc.png")).toBe("leosa/3/ab/abc.png");
     expect(applyS3Prefix("", "3/ab/abc.png")).toBe("3/ab/abc.png");
   });
 });

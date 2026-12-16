@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 
-import { isFileRefValue } from "@noxrea/shared/url";
+import { isFileRefValue } from "@leosa/shared/url";
 
 export const fileRefSchema = z
   .string()

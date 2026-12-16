@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { isTerminalTaskStatus } from "@noxrea/shared";
+import { isTerminalTaskStatus } from "@leosa/shared";
 import { createElement, useEffect, useRef } from "react";
 
 import TaskErrorDetail from "@/components/ui/TaskErrorDetail";
