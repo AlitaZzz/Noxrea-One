@@ -147,8 +147,11 @@ export class PlaybackEngine {
   private readonly proxyRetainers = new Map<string, ProxyRetainer>();
   /** 已注册代理句柄的变体 → 就绪描述；用于解码失败时清理该变体。 */
   private readonly proxyByVariant = new Map<string, ProxyMediaDescriptor>();
-  /** 文档源 src → sourceId；编辑源校验代理时长覆盖时使用。 */
-  private readonly sourceIdBySrc = new Map<string, string>();
+  /** 文档源 src → sourceId 与种类；编辑源校验代理时长覆盖与按种类分流时使用。 */
+  private readonly sourceBySrc = new Map<string, {
+    readonly sourceId: string;
+    readonly kind: TimelineMediaKind;
+  }>();
   /** 每个源当前注册的编辑源变体；手动降级/切回时释放旧变体会话。 */
   private readonly appliedEditSources = new Map<string, string>();
   /** 代理状态/手动降级变化订阅（编辑器挂载级状态层）。 */
@@ -222,7 +225,7 @@ export class PlaybackEngine {
       sourceStore: options.sourceStore,
       ...(options.proxyCache ? { proxyCache: options.proxyCache } : {}),
       stats: this.stats,
-      sourceOf: (src) => this.editSourceOf(src),
+      sourceOf: (key) => this.editSourceOf(key.kind, key.src),
       onProxyFailure: (src, proxy) => this.failProxy(src, proxy),
       onUnavailable: (src) => this.handlePlaybackUnavailable(src),
     });
@@ -279,12 +282,14 @@ export class PlaybackEngine {
     // 代理 Blob 条目；编辑源由共享状态层按源给出，不需要固定变体计划。
     this.releaseProxyWindow();
     this.proxyCache?.cancelLoads();
-    this.sourceIdBySrc.clear();
+    this.sourceBySrc.clear();
     for (const ref of document.sourceRefsNear?.(0, document.duration) ?? []) {
-      this.sourceIdBySrc.set(ref.src, ref.sourceId);
+      this.sourceBySrc.set(ref.src, { sourceId: ref.sourceId, kind: ref.kind });
     }
     for (const span of document.visualSpans?.() ?? []) {
-      if (!this.sourceIdBySrc.has(span.src)) this.sourceIdBySrc.set(span.src, span.sourceId);
+      if (!this.sourceBySrc.has(span.src)) {
+        this.sourceBySrc.set(span.src, { sourceId: span.sourceId, kind: span.kind });
+      }
     }
     // 音频与视觉互不依赖：音频刷新与视觉源准备并行进行。
     const audioTask = this.refreshAudio(document, generation);
@@ -369,7 +374,7 @@ export class PlaybackEngine {
   private async prepareSources(document: PlaybackEngineDocument): Promise<Map<string, MediaSourceHandle>> {
     const prepared = new Map<string, MediaSourceHandle>();
     for (const ref of document.visualAt(this.latest)) {
-      const edit = this.editSourceOf(ref.src, ref.sourceId);
+      const edit = this.editSourceOf(ref.kind, ref.src, ref.sourceId);
       const key = visualSourceKeyOf(
         ref.sourceId,
         edit.kind === "proxy" ? edit.proxy : null,
@@ -979,7 +984,7 @@ export class PlaybackEngine {
     ref: VisualFrameRef,
     sources: Map<string, MediaSourceHandle> = this.sources,
   ): Promise<MediaSourceHandle | null> {
-    const edit = this.editSourceOf(ref.src, ref.sourceId);
+    const edit = this.editSourceOf(ref.kind, ref.src, ref.sourceId);
     if (edit.kind === "unavailable") {
       this.appliedEditSources.set(ref.src, "unavailable");
       this.stats.increment("preview.source.notReady");
@@ -1102,7 +1107,7 @@ export class PlaybackEngine {
     reason: "open" | "no-audio-track",
   ): void {
     if (reason === "no-audio-track") return;
-    const edit = this.editSourceOf(clip.source.src);
+    const edit = this.editSourceOf(clip.source.kind, clip.source.src, clip.sourceId);
     if (edit.kind === "proxy") {
       this.failProxy(clip.source.src, edit.proxy);
       return;
@@ -1134,7 +1139,7 @@ export class PlaybackEngine {
     const refs = document.visualAt(this.latest).filter((ref) => ref.kind === "video");
     let state: EditSourceState | null = null;
     for (const ref of refs) {
-      const edit = this.editSourceOf(ref.src, ref.sourceId);
+      const edit = this.editSourceOf(ref.kind, ref.src, ref.sourceId);
       if (edit.kind === "unavailable") {
         const failed = edit.status === "failed" || edit.status === "request-failed";
         state = failed
@@ -1159,18 +1164,18 @@ export class PlaybackEngine {
     const document = this.document;
     if (!document) return true;
     for (const ref of document.visualAt(time)) {
-      if (ref.kind === "video" && !this.isSourceConsumable(ref.src, ref.sourceId)) return false;
+      if (ref.kind === "video" && !this.isSourceConsumable(ref.kind, ref.src, ref.sourceId)) return false;
     }
     for (const clip of document.audioClips()) {
       if (clip.kind !== "video") continue;
       if (clip.timelineStart > time || time >= clip.timelineEnd) continue;
-      if (!this.isSourceConsumable(clip.src, clip.sourceId)) return false;
+      if (!this.isSourceConsumable(clip.kind, clip.src, clip.sourceId)) return false;
     }
     return true;
   }
 
-  private isSourceConsumable(src: string, sourceId: string): boolean {
-    return this.editSourceOf(src, sourceId).kind !== "unavailable";
+  private isSourceConsumable(kind: TimelineMediaKind, src: string, sourceId: string): boolean {
+    return this.editSourceOf(kind, src, sourceId).kind !== "unavailable";
   }
 
   /**
@@ -1185,14 +1190,14 @@ export class PlaybackEngine {
     for (const span of document.visualSpans?.() ?? []) {
       if (span.kind !== "video") continue;
       if (span.start <= from || span.start > to) continue;
-      if (!this.isSourceConsumable(span.src, span.sourceId)) {
+      if (!this.isSourceConsumable(span.kind, span.src, span.sourceId)) {
         boundary = Math.min(boundary, span.start);
       }
     }
     for (const clip of document.audioClips()) {
       if (clip.kind !== "video") continue;
       if (clip.timelineStart <= from || clip.timelineStart > to) continue;
-      if (!this.isSourceConsumable(clip.src, clip.sourceId)) {
+      if (!this.isSourceConsumable(clip.kind, clip.src, clip.sourceId)) {
         boundary = Math.min(boundary, clip.timelineStart);
       }
     }
@@ -1206,8 +1211,8 @@ export class PlaybackEngine {
 
   /** 手动降级/切回代理后释放该源的旧编辑源句柄，避免代理与原源会话并存。 */
   private reconcileEditSources(): void {
-    for (const [src, sourceId] of this.sourceIdBySrc) {
-      const edit = this.editSourceOf(src, sourceId);
+    for (const [src, { sourceId, kind }] of this.sourceBySrc) {
+      const edit = this.editSourceOf(kind, src, sourceId);
       const key = this.editSourceKeyOf(edit);
       const previous = this.appliedEditSources.get(src);
       if (previous === key) continue;
@@ -1232,8 +1237,17 @@ export class PlaybackEngine {
     }
   }
 
-  /** 编辑源解析：代理 / 手动降级原源 / 占位；代理元数据不覆盖源时长时视为不可用。 */
-  private editSourceOf(src: string, sourceId = this.sourceIdBySrc.get(src)): ProxyEditSource {
+  /**
+   * 编辑源解析：只有视频源走代理 / 手动降级原源 / 占位；图片与纯音频按 Spec
+   * 规则 1.4 / 8.2 保持原源路径，不查询代理状态，也不受代理未就绪影响。
+   * 代理元数据不覆盖视频源时长时视为不可用。
+   */
+  private editSourceOf(
+    kind: TimelineMediaKind,
+    src: string,
+    sourceId = this.sourceBySrc.get(src)?.sourceId,
+  ): ProxyEditSource {
+    if (kind !== "video") return { kind: "original" };
     const provider = this.proxySources;
     if (!provider) return { kind: "original" };
     const edit = provider.editSourceOf(src);
@@ -1367,7 +1381,7 @@ export class PlaybackEngine {
     if (!sources || !cache || this.disposed || this.playing) return;
     for (const ref of refs) {
       // 手动降级/失败的源不得因窗口预热重新读取代理。
-      const edit = this.editSourceOf(ref.src, ref.sourceId);
+      const edit = this.editSourceOf(ref.kind, ref.src, ref.sourceId);
       if (edit.kind !== "proxy") continue;
       cache.prepare({ id: ref.sourceId, src: ref.src }, edit.proxy);
     }
@@ -1448,7 +1462,7 @@ export class PlaybackEngine {
   ): ScheduledAudioClip[] {
     const clips: ScheduledAudioClip[] = [];
     for (const clip of refs) {
-      const edit = this.editSourceOf(clip.src, clip.sourceId);
+      const edit = this.editSourceOf(clip.kind, clip.src, clip.sourceId);
       if (edit.kind === "unavailable") continue;
       clips.push({
         id: clip.id,

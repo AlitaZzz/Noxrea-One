@@ -195,6 +195,34 @@ function videoWithAudioDocument(): PlaybackEngineDocument {
   };
 }
 
+function imageDocument(): PlaybackEngineDocument {
+  return {
+    duration: 10,
+    fps: 30,
+    visualAt: () => [{
+      sourceId: "source-image",
+      kind: "image",
+      src: "noxrea-file:image",
+      sourceTime: 0,
+      gain: 1,
+      clipId: "clip-image",
+      trackId: "track-image",
+      trackIndex: 0,
+      displayWidth: 1920,
+      displayHeight: 1080,
+      transform: { positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotate: 0 },
+      opacity: 1,
+      blendMode: "normal",
+    }],
+    audioClips: () => [],
+    sourceRefsNear: () => [{
+      sourceId: "source-image",
+      kind: "image",
+      src: "noxrea-file:image",
+    }],
+  };
+}
+
 /** 8K 源在 3,000×2,000 backing 上放大 5×：现行采样达到源分辨率上限。 */
 function scaledVideoDocument(
   blendMode: "normal" | "multiply" = "normal",
@@ -1219,6 +1247,51 @@ describe("PlaybackEngine", () => {
     expect(acquired.every((handle) => handle.variant?.startsWith("proxy:"))).toBe(true);
     expect(engine.getMediaStats()["preview.source.original"]).toBeUndefined();
     expect(engine.getMediaStats()["media.proxy.failed"]).toBe(1);
+    engine.dispose();
+  });
+
+  it("图片片段不经过视频代理，代理未就绪时仍读取原源并注册图层", async () => {
+    const sources = proxySourcesStub({ kind: "unavailable", status: "pending" });
+    const proxyCache = proxyCacheStub(async () => proxyBlobSource());
+    const { pool, registered } = recordingPool();
+    const engine = engineWithSink(sink(), {
+      pool,
+      proxySources: sources.provider,
+      proxyCache,
+    });
+
+    engine.setDocument(imageDocument());
+    await flush();
+
+    expect(registered.length).toBeGreaterThan(0);
+    expect(registered[0]?.source).toMatchObject({ kind: "image", src: "noxrea-file:image" });
+    expect(sources.provider.editSourceOf).not.toHaveBeenCalled();
+    expect(proxyCache.sourceFor).not.toHaveBeenCalled();
+    expect(engine.getMediaStats()["preview.source.original"]).toBe(1);
+    engine.dispose();
+  });
+
+  it("纯音频片段不经过视频代理，代理未就绪时仍进入音频排程", async () => {
+    const sources = proxySourcesStub({ kind: "unavailable", status: "pending" });
+    const proxyCache = proxyCacheStub(async () => proxyBlobSource());
+    const { pool } = recordingPool();
+    const { scheduler: audio, prepare: prepareAudio } = fakeAudioScheduler();
+    const engine = engineWithSink(sink(), {
+      pool,
+      proxySources: sources.provider,
+      proxyCache,
+      audioScheduler: audio,
+    });
+
+    engine.setDocument(audioDocument());
+    await vi.waitFor(() => expect(prepareAudio).toHaveBeenCalled());
+
+    const clips = prepareAudio.mock.lastCall?.[0] as ScheduledAudioClip[];
+    expect(clips).toHaveLength(1);
+    expect(clips[0]?.source).toEqual({ kind: "audio", src: "audio-key" });
+    expect(clips[0]?.variant).toBeUndefined();
+    expect(sources.provider.editSourceOf).not.toHaveBeenCalled();
+    expect(proxyCache.sourceFor).not.toHaveBeenCalled();
     engine.dispose();
   });
 });

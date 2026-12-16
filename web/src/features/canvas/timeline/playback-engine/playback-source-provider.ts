@@ -26,8 +26,8 @@ export interface PlaybackSourceProviderOptions {
   readonly sourceStore: TimelineSourceProvider;
   readonly proxyCache?: ProxyMediaCache;
   readonly stats?: MediaStats;
-  /** 当前编辑源解析；由播放引擎按文档源与共享状态给出。 */
-  readonly sourceOf: (src: string) => ProxyEditSource;
+  /** 当前编辑源解析；由播放引擎按源种类区分视频代理与其他源的原源路径。 */
+  readonly sourceOf: (key: TimelineMediaKey) => ProxyEditSource;
   /** 播放中代理读取失败：引擎负责标记失败并暂停。 */
   readonly onProxyFailure?: (src: string, proxy: ProxyMediaDescriptor) => void;
   /** 编辑源未就绪：引擎据此暂停/提示，不读原源。 */
@@ -38,7 +38,7 @@ export class PlaybackSourceProvider implements TimelineSourceProvider {
   private readonly sourceStore: TimelineSourceProvider;
   private readonly proxyCache: ProxyMediaCache | undefined;
   private readonly stats: MediaStats | undefined;
-  private readonly sourceOf: (src: string) => ProxyEditSource;
+  private readonly sourceOf: (key: TimelineMediaKey) => ProxyEditSource;
   private readonly onProxyFailure:
     ((src: string, proxy: ProxyMediaDescriptor) => void) | undefined;
   private readonly onUnavailable: ((src: string) => void) | undefined;
@@ -57,7 +57,7 @@ export class PlaybackSourceProvider implements TimelineSourceProvider {
     key: TimelineMediaKey,
     options: SourceAcquireOptions = {},
   ): Promise<TimelinePlayableSource> {
-    const edit = this.sourceOf(key.src);
+    const edit = this.sourceOf(key);
     if (edit.kind === "original") {
       this.note(key.src, "original");
       return this.sourceStore.open(key, options);
