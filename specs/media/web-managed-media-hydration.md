@@ -47,13 +47,13 @@
 - Next.js 16.4.2 Turbopack 开发环境，`/project` 页面控制台报 `Recoverable Error: Hydration failed because the server rendered HTML didn't match the client`。
 - 组件栈：`ProjectPage → ProjectListPage (ProjectListPage.tsx:172:17) → ResolvedImage (ResolvedMedia.tsx:119:5) → img`。
 - React 差异（`+` 客户端 / `-` 服务端）：
-  - `+ <img src="http://10.10.10.2:9833/noxrea/1/ad/addc5…">`
+  - `+ <img src="http://10.10.10.2:9833/leosa/1/ad/addc5…">`
   - `- <span class="flex size-full items-center justify-center bg-primary text-primary-foreground">`
 
 ### 三方对照（已验证）
 
-1. **同 cookie 重新请求 SSR HTML**：头像区域输出 `<span …>N</span>`，整段不含任何 MinIO 地址；用户名 `noxrea` 正常直出。说明服务端持有 `avatarKey`，只是解析不出最终地址。
-2. **浏览器控制台**：客户端首帧已经渲染出 `http://10.10.10.2:9833/noxrea/…` 的 `<img>`，与 SSR 的 fallback `<span>` 不一致。
+1. **同 cookie 重新请求 SSR HTML**：头像区域输出 `<span …>N</span>`，整段不含任何 MinIO 地址；用户名 `leosa` 正常直出。说明服务端持有 `avatarKey`，只是解析不出最终地址。
+2. **浏览器控制台**：客户端首帧已经渲染出 `http://10.10.10.2:9833/leosa/…` 的 `<img>`，与 SSR 的 fallback `<span>` 不一致。
 3. **IndexedDB 实查**：库 `leosa-file-access`、store `signed` 中存在 `cacheKey = 1/ad/addc5abd0597a11c21f…`、`scope = "1"` 的记录；`refreshAt = 1793938320`，检查时 `now ≈ 1793937674`，**未过期**；`savedAt` 约两小时前（上一次访问写入）。
 
 ### 代码链（已通读）

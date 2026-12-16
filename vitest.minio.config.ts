@@ -24,10 +24,10 @@ try {
 /** docker-compose.test.yml 的固定测试凭据（非生产值，桶只在回环上暴露） */
 const MINIO = {
   TEST_S3_ENDPOINT: "http://127.0.0.1:9000",
-  TEST_S3_BUCKET: "noxrea-test",
+  TEST_S3_BUCKET: "leosa-test",
   TEST_S3_REGION: "us-east-1",
-  TEST_S3_ACCESS_KEY_ID: "noxrea-test",
-  TEST_S3_SECRET_ACCESS_KEY: "noxrea-test-secret",
+  TEST_S3_ACCESS_KEY_ID: "leosa-test",
+  TEST_S3_SECRET_ACCESS_KEY: "leosa-test-secret",
   TEST_S3_PROVIDER: "minio",
 };
 for (const [name, value] of Object.entries(MINIO)) {

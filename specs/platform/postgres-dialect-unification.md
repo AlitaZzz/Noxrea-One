@@ -110,7 +110,7 @@
 - **migrate deploy 幂等**：✅ 首次应用基线（12 表 + 记账），复跑 "No pending migrations"。
 - **记账互通（真 PG 对照）**：✅ 双向验证——① checksum 算法一致：真 Prisma 写入的记账 checksum 与 runner 的 sha256 逐位相同（d2761aaa…）；② runner 语义（建记账表 DDL + sha256 记账行）写入的库，被真 `prisma migrate deploy` 识别为已全部应用（"No pending migrations"）。两套应用器可互换接管同一库。
 - **服务器模式端到端**：✅ `mode=server` 启动（adapter-pg 连 NAS 真 PG）→ 注册用户（首注册 admin 判定正常）→ JWT 鉴权 API 读列表 200 → API 建项目 → 数据落真 PG（users=1、canvas_projects=1、system_settings=40 键播种）。
-- **NAS PG 实例**：用户自建 postgres:17-alpine（10.10.10.2:9832，容器名 postgres，LAN 映射端口；调优参数实测生效）。项目专用账号：用户 noxrea / 库 noxrea，密码在会话中交付未入库。冒烟数据与互通对照库 noxrea_interop 已于 2026-10-15 应用户要求清除（DROP 后重建空库，用户 noxrea 保留），当前为全新空库待正式部署。
+- **NAS PG 实例**：用户自建 postgres:17-alpine（10.10.10.2:9832，容器名 postgres，LAN 映射端口；调优参数实测生效）。项目专用账号：用户 leosa / 库 leosa，密码在会话中交付未入库。冒烟数据与互通对照库 leosa_interop 已于 2026-10-15 应用户要求清除（DROP 后重建空库，用户 leosa 保留），当前为全新空库待正式部署。
 - **未实测项**：应用容器 compose（ghcr 镜像 + entrypoint 全链路）需在有 docker 的部署机上起一次；本机 docker 不可用。
 
 ## Plan B：切换嵌入式真 PG（触发：任一 gate 不过，或未来主动升级）

@@ -2,7 +2,7 @@
 set -e
 
 # ------------------------------------------------------------
-# 配置来源：/data/.env（数据卷内，即 NAS 的 /share/Container/noxreaone/.env）
+# 配置来源：/data/.env（数据卷内，即 NAS 的 /share/Container/leosa/.env）
 # 不存在则自动生成初始配置（幂等：已存在则原样使用，绝不覆盖用户修改）：
 #   - 已通过 -e 传入的变量原样写入（环境变量优先）
 #   - 未传入的使用 Docker 默认值
@@ -14,7 +14,7 @@ if [ ! -f /data/.env ]; then
   cat > /data/.env <<EOF
 # ============================================================
 # Leosa 配置（容器首次启动自动生成）
-# 宿主机路径: /share/Container/noxreaone/.env
+# 宿主机路径: /share/Container/leosa/.env
 # 修改后重启容器生效
 # 运行期业务参数（注册开关、上传限制、Worker、超时、代理等）不在此文件，
 # 存放在数据库 system_settings 表，首次启动自动写入默认值
@@ -86,13 +86,13 @@ export ALLOW_INSECURE_SECRETS="${ALLOW_INSECURE_SECRETS:-false}"
 # ------------------------------------------------------------
 if [ -z "$JWT_SECRET_KEY" ]; then
   echo "ERROR: 必须设置 JWT_SECRET_KEY。" >&2
-  echo "       在 /data/.env（NAS 宿主机: /share/Container/noxreaone/.env）中设置，" >&2
+  echo "       在 /data/.env（NAS 宿主机: /share/Container/leosa/.env）中设置，" >&2
   echo "       或 docker run -e JWT_SECRET_KEY=... 传入。" >&2
   echo "       生成方式：openssl rand -hex 32" >&2
   exit 1
 fi
 if [ -z "$DATABASE_URL" ]; then
-  echo "ERROR: 必须设置 DATABASE_URL（服务器模式连接串，形如 postgres://user:pass@postgres:5432/noxrea）。" >&2
+  echo "ERROR: 必须设置 DATABASE_URL（服务器模式连接串，形如 postgres://user:pass@postgres:5432/leosa）。" >&2
   echo "       NAS compose 已自动注入；手工 docker run 时请用 -e DATABASE_URL=... 传入。" >&2
   exit 1
 fi

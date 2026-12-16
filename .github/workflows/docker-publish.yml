@@ -16,7 +16,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ghcr.io/alitazzz/noxrea-one
+  IMAGE_NAME: ghcr.io/alitazzz/leosa
 
 jobs:
   build-and-push:

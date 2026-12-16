@@ -12,11 +12,11 @@
 services:
   minio:
     image: minio/minio:latest
-    container_name: noxrea-test-minio
+    container_name: leosa-test-minio
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: noxrea-test
-      MINIO_ROOT_PASSWORD: noxrea-test-secret
+      MINIO_ROOT_USER: leosa-test
+      MINIO_ROOT_PASSWORD: leosa-test-secret
     ports:
       # 只绑回环：测试进程在本机，不对外暴露
       - "127.0.0.1:9000:9000"
@@ -29,13 +29,13 @@ services:
 
   minio-init:
     image: minio/mc:latest
-    container_name: noxrea-test-minio-init
+    container_name: leosa-test-minio-init
     depends_on:
       minio:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 noxrea-test noxrea-test-secret &&
-      mc mb --ignore-existing local/noxrea-test &&
+      mc alias set local http://minio:9000 leosa-test leosa-test-secret &&
+      mc mb --ignore-existing local/leosa-test &&
       echo 'bucket ready'
       "

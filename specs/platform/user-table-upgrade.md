@@ -46,7 +46,7 @@
 
 ## 验收标准
 
-- migration 后现有用户数据完整保留，新列存在且默认值正确——已在 dev.db 真实数据上核验（时点在清库前：7 个既有用户全部保留，role 落默认 'user'；随后应用户要求清理了其他测试账户，noxrea 已提权为 admin）。
+- migration 后现有用户数据完整保留，新列存在且默认值正确——已在 dev.db 真实数据上核验（时点在清库前：7 个既有用户全部保留，role 落默认 'user'；随后应用户要求清理了其他测试账户，leosa 已提权为 admin）。
 - 测试：首个用户注册得 admin；已有用户存在时注册得 user；并发首注册只产生一个 admin；登录后 `lastLoginAt` 更新（写失败不阻断登录、禁用账户不写）；重复 email 被拒（存储层）；多个 NULL email 共存；并发重名注册路由返回 409；前端 `/me`、登录、注册后 `state.user` 与 cookie 只含契约字段（设置保存入口使用同一 `toUserInfo` 转换，无专门用例）（email/role/displayName 不落盘）、登出清 cookie、结构或字段类型不符的 cookie 读入为 null、多余字段不透传。
 - 全量 server 测试、typecheck、lint 通过。
 

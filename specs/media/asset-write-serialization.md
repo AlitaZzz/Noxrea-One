@@ -108,7 +108,7 @@ PostgreSQL 的 advisory 锁与行锁共用同一锁管理器与等待图，死�
 
 ## 验证记录
 
-2026-11-12，本地真实 PostgreSQL `noxrea_test`：
+2026-11-12，本地真实 PostgreSQL `leosa_test`：
 
 - 单元回归 7 个文件 67 用例通过：`user-write-lock.test.ts`（4）、`asset-insert-row.test.ts`（3）、`file-ref-ledger.test.ts`（6）、`project-write.test.ts`（19）、`update-profile.test.ts`（10）、`change-password.test.ts`（5）、`editor-lease.test.ts`（20）。
 - 闸门红灯验证：临时把 `withUserWriteTx` 改为直接开启事务（去掉进程闸门），`user-write-lock.test.ts` 的「同一用户：前一个事务结束前不开启后一个事务」以 `expected "spy" to be called 1 times, but got 2 times` 失败；恢复实现后 4/4 通过。

@@ -168,7 +168,7 @@
 
 ### 已验证事实（2026-10-21）
 
-- 测试库 `noxrea_test` 与 shadow 库 `noxrea_shadow` 已在 NAS PostgreSQL（10.10.10.2:9832）创建并归 `noxrea` 所有；`TEST_DATABASE_URL` / `SHADOW_DATABASE_URL` 已写入本地 `.env`（不提交）。
+- 测试库 `leosa_test` 与 shadow 库 `leosa_shadow` 已在 NAS PostgreSQL（10.10.10.2:9832）创建并归 `leosa` 所有；`TEST_DATABASE_URL` / `SHADOW_DATABASE_URL` 已写入本地 `.env`（不提交）。
 - **真实库测试**：5 个文件 64/64 通过（settings、user、user-avatar-ledger、asset-folder-constraint、file-ref-ledger-bulk）；第四轮复审后连同 `connection-string.test.ts` 复跑 6 files / 85 tests 通过。
 - **全量 server 测试**（单 worker，测试库已配置，第四轮复审后复跑）：86 files / 944 tests 通过；1 file / 9 tests（Redis 集成）按门控跳过。此前复跑期间 `video-frames` 的截断尾帧用例出现过一次已知 ffprobe 瞬时空 section（单文件 15/15 与再次全量均通过，未改代码）。
 - **web 测试**（第二轮复审后复跑）：127 files / 934 tests 通过（本轮无 web 代码变更）。
@@ -177,11 +177,11 @@
 - **第四轮复审机制验证**：`prisma.config.ts` 在加载期拒绝非 postgres 的 `DATABASE_URL` 与 `SHADOW_DATABASE_URL`（分别实测），同库不同查询参数仍拒绝，无 URL 时 `prisma generate` 成功；`db:migrate:new` 使用基于 `repoRoot` 的绝对路径完成后无差异判定，未创建迁移目录或 staging 残留。
 - `npm run typecheck` 通过；`npm run lint` 0 error（26 条既有 web `<img>` 警告）。
 - **`db:migrate:new`（复审后机制）**：schema 无变化时输出“无差异”且不创建目录；临时增加字段的成功路径生成了 `ALTER TABLE` 迁移并重新生成客户端，随后删除迁移目录并恢复 schema（未应用临时迁移）。将 `DATABASE_URL` 指向不可达地址后仍能生成正确 SQL，证明授权只使用 shadow 库。`db:migrate:deploy` 对现有 5 条迁移幂等（`No pending migrations to apply.`）。
-- **测试库误配保护**：将 `TEST_DATABASE_URL` 指向开发库 `noxrea` 时，globalSetup 在迁移部署前硬失败（“数据库名必须包含 test”），未执行任何迁移或清理。
+- **测试库误配保护**：将 `TEST_DATABASE_URL` 指向开发库 `leosa` 时，globalSetup 在迁移部署前硬失败（“数据库名必须包含 test”），未执行任何迁移或清理。
 - **CI 门控**：`CI=true` 或 `CI=1` 且未设置 `TEST_DATABASE_URL` 时 globalSetup 直接失败（已验证错误文案）；非 CI 未设置时真实库用例跳过（配置测试库前的全量 server 运行已验证）。
 - **业务冒烟（2026-10-21，用户确认通过）**：`POST /api/auth/login` 返回 200 并下发 HttpOnly 会话 cookie；上传 1 秒 320×240 MP4（7356 字节），响应含 ffmpeg 探测宽高 320×240，下载内容与上传字节逐位一致；生成任务从 `pending` 经 BullMQ Worker 执行至 `completed`，查询返回 `resultText: "smoke-ok"`，mock 上游收到的请求体含 `model` 与用户消息。冒烟产生的测试数据保留在开发库/演练桶（用户 `smoke_20261021` id=7、Provider 24、Model 7336、任务 `ceec653a…`、7 KB S3 对象）。
 - 无 `DATABASE_URL` 时 `prisma generate` 成功；`db:migrate:deploy` 对开发库与测试库均幂等（`No pending migrations to apply.`）。
-- 用户 dev server 热重载后 bootstrap 成功：`database_ready | target=pg noxrea@10.10.10.2:9832/noxrea`（无 `mode`），队列、S3、Worker、reconcile 均正常启动。
+- 用户 dev server 热重载后 bootstrap 成功：`database_ready | target=pg leosa@10.10.10.2:9832/leosa`（无 `mode`），队列、S3、Worker、reconcile 均正常启动。
 - `npm ls @electric-sql/pglite pglite-prisma-adapter prisma-pglite --depth=0` 为空；`@electric-sql/pglite@0.4.3` 仅作为 `prisma@7.10.0 -> @prisma/dev` 的传递依赖存在，运行时代码无导入或可执行路径。
 - `grep -ri pglite` 在运行时代码/脚本/配置中仅剩注释、错误文案、Spec 链接与生成客户端的 inlineSchema。
 

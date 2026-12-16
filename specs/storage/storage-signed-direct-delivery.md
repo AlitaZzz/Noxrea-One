@@ -598,7 +598,7 @@ Spec 收敛与文档回写（2026-10-24，用户「按建议」授权）：
 浏览器实测（2026-11-15，CDP + Chrome 157 headless，`localhost:3000` 登录态，后端 `s3` / MinIO `http://10.10.10.2:9833`）：
 
 - 用 API 建临时项目并在画布上加文本节点，`Network.setBlockedURLs` 阻断 `*/api/canvas/projects/*` 让保存保持失败；下载前合成 `beforeunload` 事件为 `{ defaultPrevented: true, notCancelled: false }`，证明守卫处于激活态。
-- 打开资产管理 → 「待分类资产」→ 选中临时上传的 PNG → 点击检查器「下载」：`Page.javascriptDialogOpening` 计数 **0**；DOM 中出现一个 `aria-hidden=true` 的隐藏 iframe，`src` 为 `http://10.10.10.2:9833/noxrea/...` 的签名地址；`Browser.downloadWillBegin` 文件名 = 资产名，`Browser.downloadProgress` 以 `completed` 结束，落盘 137 字节（与上传字节数一致）；下载后守卫仍为 `defaultPrevented: true`。临时资产与项目已删除。
+- 打开资产管理 → 「待分类资产」→ 选中临时上传的 PNG → 点击检查器「下载」：`Page.javascriptDialogOpening` 计数 **0**；DOM 中出现一个 `aria-hidden=true` 的隐藏 iframe，`src` 为 `http://10.10.10.2:9833/leosa/...` 的签名地址；`Browser.downloadWillBegin` 文件名 = 资产名，`Browser.downloadProgress` 以 `completed` 结束，落盘 137 字节（与上传字节数一致）；下载后守卫仍为 `defaultPrevented: true`。临时资产与项目已删除。
 - 未实测：Firefox / Safari（本机未安装，仅 Chrome 验证）；`stream` 后端（运行时为 `s3`，该分支由单测与「同源 + `download` 属性不导航顶层文档」的语义保证）；外部跨域新标签分支（可达：资产 `fileKey` 与画布/预览引用接受外部 URL；本机未实测）。字节级失败（签名过期、403/404、CSP / 混合内容拦截）按「异常与边界」仍无可靠信号，部署冒烟检查仍为必需项。
 
 2026-11-15 审查修复（用户「根因修复所有问题」，工作区未提交）：

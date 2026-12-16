@@ -21,7 +21,7 @@
 ## 背景与现状（已验证事实）
 
 - 机制侧已闭环：直传双模式、redirect/proxy 分发、双凭据、GC 三阶段（2026-10-26 起为四阶段，新增探测残留清扫，见 [storage-provider-portability.md](storage-provider-portability.md) 规则 3.2）、删除联动、派生 TTL 清扫、迁移脚本（双向 + ETag==MD5 主校验 + 断点续跑）、`storage:audit` 对账，均在 NAS MinIO 演练桶实弹通过（含 2026-10-19 跨页分页与联动端到端专项演练）。
-- 演练环境事实：dev DB 当前 `storage.backend=s3` 指向演练桶（10.10.10.2:9833 / noxrea），凭据为演练值 `noxrea-app`（记忆与上游 Spec 明确：**演练值生产必须更换**）；桶内已有开发期数据。
+- 演练环境事实：dev DB 当前 `storage.backend=s3` 指向演练桶（10.10.10.2:9833 / leosa），凭据为演练值 `leosa-app`（记忆与上游 Spec 明确：**演练值生产必须更换**）；桶内已有开发期数据。
 - 生产形态未定：产品方向为多用户公网部署（云服务器），生产对象存储选型（自建 MinIO 容器 / 云 S3 / R2）、域名与 TLS 终止方式均未确认。
 - README 已载明部署形态（单容器 + 外置 PostgreSQL + `/data` 持久化）与 Bucket 初始化清单；`storage.*` 配置按 [env-config-layout.md](../platform/env-config-layout.md) 落 `system_settings`（重启生效，不参与热刷新）。
 
@@ -41,7 +41,7 @@
 
 ## 业务规则（草案）
 
-1. **环境隔离铁律**：演练凭据、演练桶、dev 数据库永不进入生产——生产凭据全新签发、生产桶独立、生产 DB 独立实例；任何配置项在「生产」语境下出现演练值（`noxrea-app` / `10.10.10.2` / `noxrea-app-drill-2026`）即演练失败项。
+1. **环境隔离铁律**：演练凭据、演练桶、dev 数据库永不进入生产——生产凭据全新签发、生产桶独立、生产 DB 独立实例；任何配置项在「生产」语境下出现演练值（`leosa-app` / `10.10.10.2` / `leosa-app-drill-2026`）即演练失败项。
 2. **生产前置硬门槛**（backend=s3 起动前逐项核验，全部源自上游 Bucket 初始化清单 + 生产特有项）：
    - **TLS（生产新增硬门槛，已确认决策 3）**：反向代理统一终止 https——应用与 bucket 两个地址经同一代理出 https，浏览器 mixed-content 从根上消除；`storage.s3.endpoint` 填代理后公网地址，SigV4 签名含 Host 头、代理必须原样透传 Host（核对单项）。**2026-10-24**：`storage.s3.delivery=proxy` 已随键删除；TLS 不成立的处置只能是改用 `storage.backend=local`，不得以代理回流绕过（读路径已无该模式）。
    - **CORS**：`AllowedOrigins` 为生产域名（含应用实际 scheme），方法/头/暴露头按上游清单；演练桶 CORS 不得复用照抄。

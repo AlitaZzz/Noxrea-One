@@ -99,7 +99,7 @@ Next.js 将 `/api/*` 请求透明转发到 Hono 服务。本地单容器部署�
    任务队列（BullMQ 派发）与分布式限流共用的 Redis（连接串 `REDIS_URL` 必填；Redis 不可达时应用启动失败）。本地可临时用 Docker 起一个带密码的 Redis 7：
 
    ```bash
-   docker run -d --name noxrea-dev-redis -p 6379:6379 redis:7-alpine redis-server --requirepass devredis --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+   docker run -d --name leosa-dev-redis -p 6379:6379 redis:7-alpine redis-server --requirepass devredis --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
    ```
 
    生成密钥示例：
@@ -199,9 +199,9 @@ UPDATE system_settings SET value = 'false' WHERE key = 'auth.registration_enable
 
    默认 compose 文件使用以下配置：
 
-   - 镜像：`ghcr.io/alitazzz/noxrea-one:latest`
+   - 镜像：`ghcr.io/alitazzz/leosa:latest`
    - 端口：宿主机 `3000` → 容器 `3000`；Redis 宿主机 `9835` → 容器 `6379`（内网开发/运维与集成测试直达，compose 注释为基准；收紧部署可删除该映射，仅容器网络内互通）
-   - 数据目录：`/share/Container/noxreaone` → 容器 `/data`（含 PG 数据与 Redis AOF 子目录）
+   - 数据目录：`/share/Container/leosa` → 容器 `/data`（含 PG 数据与 Redis AOF 子目录）
    - 网络：外部网络 `mihomo_shared_network`
    - 首次启动前需在同目录 `.env` 写入 `POSTGRES_PASSWORD=...` 与 `REDIS_PASSWORD=...`（`DATABASE_URL` / `REDIS_URL` 由 compose 注入容器）
 
@@ -218,7 +218,7 @@ UPDATE system_settings SET value = 'false' WHERE key = 'auth.registration_enable
    容器首次启动会在持久化目录中生成：
 
    ```text
-   /share/Container/noxreaone/.env
+   /share/Container/leosa/.env
    ```
 
    文件包含自动生成的 `JWT_SECRET_KEY` 和容器内路径配置。修改配置后重启容器：
@@ -230,7 +230,7 @@ UPDATE system_settings SET value = 'false' WHERE key = 'auth.registration_enable
 需要自行构建镜像时执行：
 
 ```bash
-docker build -t noxrea-one .
+docker build -t leosa .
 ```
 
 如需替换 NAS compose 中的镜像名，可将 `image` 字段改为本地构建的镜像名称。
