@@ -48,18 +48,22 @@ describe("auth store 初始账号作用域", () => {
     writeUserCookie(null);
   });
 
-  it("cookie 预置已登录用户时，加载 store 即建立账号作用域", async () => {
+  it("cookie 预置已登录用户时，加载 store 即建立账号作用域，但会话保持未确认", async () => {
     writeUserCookie(CACHED_USER);
     const { currentAccountKey } = await import("@/lib/session-lifecycle");
-    await import("@/entities/user/store");
+    const { useUserStore } = await import("@/entities/user/store");
 
     expect(currentAccountKey()).toBe(String(CACHED_USER.id));
+    expect(useUserStore.getState().user).toEqual(CACHED_USER);
+    expect(useUserStore.getState().sessionStatus).toBe("unknown");
   });
 
-  it("无 cookie 时账号作用域保持为空", async () => {
+  it("无 cookie 时账号作用域保持为空且会话未确认", async () => {
     const { currentAccountKey } = await import("@/lib/session-lifecycle");
-    await import("@/entities/user/store");
+    const { useUserStore } = await import("@/entities/user/store");
 
     expect(currentAccountKey()).toBeNull();
+    expect(useUserStore.getState().user).toBeNull();
+    expect(useUserStore.getState().sessionStatus).toBe("unknown");
   });
 });

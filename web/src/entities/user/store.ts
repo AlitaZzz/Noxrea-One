@@ -32,14 +32,21 @@ let authInitInFlight: Promise<void> | null = null;
 /** refreshStorage 的在途 promise：并发调用（弹窗快速关-开、StrictMode 双触发 effect）共享同一次 /me */
 let storageRefreshInFlight: Promise<void> | null = null;
 
+type SessionStatus = "unknown" | "authenticated" | "guest";
+
 interface UserState {
+  /** 当前展示身份：初始来自 noxrea-user 展示缓存，/me 或登录/注册成功后为权威值，失效/登出后为 null */
   user: UserInfo | null;
+  /** 会话确认状态：unknown 未经 /me 或登录确认；authenticated 已确认会话；guest 确认未登录或已失效 */
+  sessionStatus: SessionStatus;
   /** 存储摘要：会话内存态，不进 UserInfo / 持久 cookie（契约只含身份字段）；GET/PUT /me 响应刷新 */
   storage: StorageSummary | null;
   loading: boolean;
   initialized: boolean;
 
   initialize: () => Promise<void>;
+  /** 本地标记会话失效并清除展示身份与缓存（不请求服务端、不导航） */
+  invalidateSession: () => void;
   /** 拉取最新存储摘要：设置弹窗打开时调用，避免展示页面加载时的陈旧用量 */
   refreshStorage: () => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
@@ -51,6 +58,8 @@ interface UserState {
 
 export const useUserStore = create<UserState>((set, get) => ({
   user: readCachedUser(),
+  // 展示缓存不证明登录有效：会话状态必须经 /me 或登录/注册成功确认
+  sessionStatus: "unknown",
   storage: null,
   loading: false,
   initialized: false,
@@ -65,16 +74,19 @@ export const useUserStore = create<UserState>((set, get) => ({
         // api() 对空/无法解析的响应体返回 null：视为无登录用户，与其余入口一样先判空再转换
         const me = await session.run(() => authApi.me());
         session.assertCurrent();
+        const verifiedUser = me ? toUserInfo(me) : null;
         set({
-          user: me ? toUserInfo(me) : null,
+          user: verifiedUser,
           storage: me?.storage ?? null,
           loading: false,
           initialized: true,
+          sessionStatus: verifiedUser ? "authenticated" : "guest",
         });
       } catch (e) {
         if (session.signal.aborted) return;
+        const unauthorized = e instanceof UnauthorizedError;
         set({
-          ...(e instanceof UnauthorizedError ? { user: null, storage: null } : {}),
+          ...(unauthorized ? { user: null, storage: null, sessionStatus: "guest" as const } : {}),
           loading: false,
           initialized: true,
         });
@@ -104,7 +116,13 @@ export const useUserStore = create<UserState>((set, get) => ({
     }
     if (data?.user) {
       // 登录响应不含存储摘要：置空防止串号，设置弹窗打开时经 refreshStorage 拉新
-      set({ user: toUserInfo(data.user), storage: null, loading: false, initialized: true });
+      set({
+        user: toUserInfo(data.user),
+        storage: null,
+        loading: false,
+        initialized: true,
+        sessionStatus: "authenticated",
+      });
     } else {
       throw new Error(resolveApiError(null, undefined, "auth.login_failed"));
     }
@@ -126,7 +144,13 @@ export const useUserStore = create<UserState>((set, get) => ({
     }
     if (data?.user) {
       // 同 login：响应不含存储摘要，置空待 refreshStorage 拉新
-      set({ user: toUserInfo(data.user), storage: null, loading: false, initialized: true });
+      set({
+        user: toUserInfo(data.user),
+        storage: null,
+        loading: false,
+        initialized: true,
+        sessionStatus: "authenticated",
+      });
     } else {
       throw new Error(resolveApiError(null, undefined, "auth.register_failed"));
     }
@@ -150,11 +174,16 @@ export const useUserStore = create<UserState>((set, get) => ({
     return pending;
   },
 
+  invalidateSession: () => {
+    // 已确认无有效会话：本地同步清态并清除展示缓存，不请求服务端、不导航
+    if (!get().user) changeSession();
+    set({ user: null, storage: null, loading: false, initialized: true, sessionStatus: "guest" });
+  },
+
   logout: () => {
     // 服务端过期 httpOnly cookie（JS 无法清除）；本地同步清用户态与缓存。
     // 返回 promise 供调用方等待：cookie 未清除前导航，proxy.ts 会按 cookie 有效性放行/拦截。
-    if (!get().user) changeSession();
-    set({ user: null, storage: null, loading: false, initialized: true });
+    get().invalidateSession();
     const done = authApi.logout();
     // 请求挂起时超时放行；登出失败（网络错误等）不影响本地清态，静默吞掉
     let timeout: ReturnType<typeof setTimeout>;

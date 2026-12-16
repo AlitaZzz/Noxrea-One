@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   me: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
+  logout: vi.fn(),
 }));
 
 vi.mock("@/entities/user/api", () => ({
@@ -20,7 +21,7 @@ vi.mock("@/entities/user/api", () => ({
     me: (...args: unknown[]) => mocks.me(...args),
     login: (...args: unknown[]) => mocks.login(...args),
     register: (...args: unknown[]) => mocks.register(...args),
-    logout: vi.fn(async () => undefined),
+    logout: (...args: unknown[]) => mocks.logout(...args),
     updateMe: vi.fn(async () => undefined),
   },
 }));
@@ -34,6 +35,7 @@ vi.mock("@/lib/i18n/config", () => ({
 }));
 
 import { useUserStore } from "@/entities/user/store";
+import { UnauthorizedError } from "@/lib/api/client";
 
 import { PUBLIC_USER } from "./fixtures";
 
@@ -42,7 +44,11 @@ const USER = { id: 1, username: "u", avatarKey: null, theme: "dark", language: "
 describe("auth store initialize 并发去重", () => {
   beforeEach(() => {
     mocks.me.mockReset();
-    useUserStore.setState({ user: null, loading: false, initialized: false });
+    useUserStore.setState({ user: null, sessionStatus: "unknown", storage: null, loading: false, initialized: false });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("并发 initialize 共享同一次 /me（StrictMode 双挂载不双发请求）", async () => {
@@ -60,6 +66,7 @@ describe("auth store initialize 并发去重", () => {
 
     expect(mocks.me).toHaveBeenCalledTimes(1);
     expect(useUserStore.getState().initialized).toBe(true);
+    expect(useUserStore.getState().sessionStatus).toBe("authenticated");
     expect(useUserStore.getState().user).toMatchObject({ username: "u" });
   });
 
@@ -73,19 +80,21 @@ describe("auth store initialize 并发去重", () => {
     );
   });
 
-  it("/me 返回空响应（null）时清掉缓存用户并完成初始化，不抛 TypeError", async () => {
-    useUserStore.setState({ user: USER });
+  it("/me 返回空响应（null）时清掉缓存用户并置为 guest，不抛 TypeError", async () => {
+    useUserStore.setState({ user: USER, storage: { usedBytes: 1, quotaBytes: 2 } });
     mocks.me.mockResolvedValue(null);
 
     await useUserStore.getState().initialize();
 
     expect(useUserStore.getState().user).toBeNull();
+    expect(useUserStore.getState().storage).toBeNull();
+    expect(useUserStore.getState().sessionStatus).toBe("guest");
     expect(useUserStore.getState().initialized).toBe(true);
     expect(useUserStore.getState().loading).toBe(false);
   });
 
-  it("访客判定（/me 401）期间并发调用也只发一次", async () => {
-    mocks.me.mockRejectedValue(new Error("401"));
+  it("访客判定（/me 401）期间并发调用也只发一次，并置为 guest", async () => {
+    mocks.me.mockRejectedValue(new UnauthorizedError());
 
     await Promise.all([
       useUserStore.getState().initialize(),
@@ -94,7 +103,45 @@ describe("auth store initialize 并发去重", () => {
 
     expect(mocks.me).toHaveBeenCalledTimes(1);
     expect(useUserStore.getState().initialized).toBe(true);
+    expect(useUserStore.getState().sessionStatus).toBe("guest");
     expect(useUserStore.getState().loading).toBe(false);
+  });
+
+  it("/me 401 清空缓存用户与存储摘要并清除展示缓存 cookie", async () => {
+    const doc = { cookie: "" };
+    vi.stubGlobal("document", doc);
+    useUserStore.setState({
+      user: USER,
+      storage: { usedBytes: 1, quotaBytes: 2 },
+      sessionStatus: "unknown",
+      initialized: false,
+    });
+    mocks.me.mockRejectedValue(new UnauthorizedError());
+
+    await useUserStore.getState().initialize();
+
+    expect(useUserStore.getState()).toMatchObject({
+      user: null,
+      storage: null,
+      sessionStatus: "guest",
+      initialized: true,
+      loading: false,
+    });
+    expect(doc.cookie).toContain("noxrea-user=; path=/; max-age=0");
+  });
+
+  it("/me 网络故障时保留展示缓存身份，会话保持未确认", async () => {
+    useUserStore.setState({ user: USER, sessionStatus: "unknown", initialized: false });
+    mocks.me.mockRejectedValue(new Error("network down"));
+
+    await useUserStore.getState().initialize();
+
+    expect(useUserStore.getState()).toMatchObject({
+      user: USER,
+      sessionStatus: "unknown",
+      initialized: true,
+      loading: false,
+    });
   });
 
   it("已初始化后再次 initialize 不再发请求", async () => {
@@ -143,11 +190,14 @@ describe("auth store refreshStorage 并发去重", () => {
 describe("cacheUser cookie 写端收口", () => {
   beforeEach(() => {
     mocks.login.mockReset();
+    mocks.register.mockReset();
+    mocks.logout.mockReset();
+    mocks.logout.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    useUserStore.setState({ user: null, loading: false, initialized: false });
+    useUserStore.setState({ user: null, sessionStatus: "unknown", storage: null, loading: false, initialized: false });
   });
 
   it("登录后 state.user 与 cookie 载荷都只含契约字段（email/role/displayName 不入 store 不落盘）", async () => {
@@ -157,6 +207,7 @@ describe("cacheUser cookie 写端收口", () => {
 
     await useUserStore.getState().login("alice", "pw");
 
+    expect(useUserStore.getState().sessionStatus).toBe("authenticated");
     expect(Object.keys(useUserStore.getState().user!).sort()).toEqual(
       ["avatarKey", "id", "language", "theme", "username"],
     );
@@ -173,12 +224,13 @@ describe("cacheUser cookie 写端收口", () => {
 
     await useUserStore.getState().register("alice", "pw");
 
+    expect(useUserStore.getState().sessionStatus).toBe("authenticated");
     expect(Object.keys(useUserStore.getState().user!).sort()).toEqual(
       ["avatarKey", "id", "language", "theme", "username"],
     );
   });
 
-  it("登出经 cacheUser(null) 清除 cookie（max-age=0）", async () => {
+  it("登出经 cacheUser(null) 清除 cookie（max-age=0）并置为 guest", async () => {
     const doc = { cookie: "" };
     vi.stubGlobal("document", doc);
     mocks.login.mockResolvedValue({ user: PUBLIC_USER });
@@ -188,5 +240,33 @@ describe("cacheUser cookie 写端收口", () => {
     await useUserStore.getState().logout();
 
     expect(doc.cookie).toContain("max-age=0");
+    expect(useUserStore.getState()).toMatchObject({
+      user: null,
+      storage: null,
+      sessionStatus: "guest",
+      initialized: true,
+      loading: false,
+    });
+  });
+
+  it("invalidateSession 本地清态并清除 cookie，不请求服务端登出", async () => {
+    const doc = { cookie: "" };
+    vi.stubGlobal("document", doc);
+    mocks.login.mockResolvedValue({ user: PUBLIC_USER });
+    await useUserStore.getState().login("alice", "pw");
+    useUserStore.setState({ storage: { usedBytes: 1, quotaBytes: 2 } });
+    mocks.logout.mockClear();
+
+    useUserStore.getState().invalidateSession();
+
+    expect(useUserStore.getState()).toMatchObject({
+      user: null,
+      storage: null,
+      sessionStatus: "guest",
+      initialized: true,
+      loading: false,
+    });
+    expect(doc.cookie).toContain("noxrea-user=; path=/; max-age=0");
+    expect(mocks.logout).not.toHaveBeenCalled();
   });
 });

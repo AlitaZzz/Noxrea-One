@@ -108,6 +108,7 @@
 
 - [focus-restore-modality-consistency.md](web/focus-restore-modality-consistency.md)：焦点还原的模态一致性（焦点环与 Tooltip）
 - [font-library.md](web/font-library.md)：Web 共享字体库（Font Library）
+- [session-identity-authority.md](web/session-identity-authority.md)：会话身份单一权威（Session Identity Authority）
 - [web-compact-number-input.md](web/web-compact-number-input.md)：Web 共享紧凑数字输入框（Compact NumberInput）
 - [web-module-contracts.md](web/web-module-contracts.md)：Web Module Contracts（前端模块契约与依赖边界）
 

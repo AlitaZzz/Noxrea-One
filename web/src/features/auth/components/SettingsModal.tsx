@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
-import { type ProfilePatch, refreshStorage, updateProfile, useSessionUser, useUserStorage } from "@/entities/user";
+import { type ProfilePatch, refreshStorage, updateProfile, useCurrentUser, useUserStorage } from "@/entities/user";
 import { formatBytes } from "@/lib/utils/format";
 
 import AvatarCropModal from "./AvatarCropModal";
@@ -30,7 +30,7 @@ interface Props {
 export default function SettingsModal({ open, onClose }: Props) {
   const { t } = useTranslation();
   const { message } = useAppFeedback();
-  const user = useSessionUser();
+  const user = useCurrentUser();
   const storage = useUserStorage();
   const fileRef = useRef<HTMLInputElement>(null);
 

@@ -26,10 +26,21 @@ function expiredToken(): string {
   return `${b64url({ alg: "HS256" })}.${b64url({ exp: Math.floor(Date.now() / 1000) - 10 })}.sig`;
 }
 
-function req(pathname: string, token?: string): NextRequest {
+const CACHED_USER = JSON.stringify({ id: 1, username: "cached", avatarKey: null, theme: "dark", language: "zh" });
+
+function req(pathname: string, token?: string, withUserCache = false): NextRequest {
   const headers = new Headers();
-  if (token) headers.set("cookie", `noxrea-auth-token=${token}`);
+  const cookies: string[] = [];
+  if (token) cookies.push(`noxrea-auth-token=${token}`);
+  if (withUserCache) cookies.push(`noxrea-user=${encodeURIComponent(CACHED_USER)}`);
+  if (cookies.length > 0) headers.set("cookie", cookies.join("; "));
   return new NextRequest(new URL(`http://localhost${pathname}`), { headers });
+}
+
+function expectExpiredCookie(res: { headers: { getSetCookie(): string[] } }, name: string): void {
+  const entry = res.headers.getSetCookie().find((cookie) => cookie.startsWith(`${name}=`));
+  expect(entry).toBeDefined();
+  expect(entry).toMatch(/Max-Age=0/i);
 }
 
 async function loadProxy(mode?: string) {
@@ -45,35 +56,53 @@ beforeEach(() => {
 });
 
 describe("路由门两级校验", () => {
-  it("本地过期 token 按未登录处理，且不触发后端实测", async () => {
+  it.each([
+    ["过期 token", expiredToken()],
+    ["损坏 token", "not-a-jwt"],
+  ])("本地%s 按未登录处理，不触发后端实测，并清理展示缓存", async (_label, token) => {
     const { proxy } = await loadProxy("fail-open");
-    const res = await proxy(req("/project", expiredToken()));
+    const res = await proxy(req("/project", token, true));
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });
     expect(fetchMock).not.toHaveBeenCalled();
+    expectExpiredCookie(res, "noxrea-user");
   });
 
-  it("后端 revoked：清 httpOnly cookie 并跳 /login", async () => {
+  it("无 token 访问受保护页或登录页都清理展示缓存", async () => {
+    const { proxy } = await loadProxy("fail-open");
+
+    const protectedRes = await proxy(req("/project", undefined, true));
+    expect(protectedRes.status).toBe(307);
+    expect(new URL(protectedRes.headers.get("location")!)).toMatchObject({ pathname: "/login" });
+    expectExpiredCookie(protectedRes, "noxrea-user");
+
+    const loginRes = await proxy(req("/login", undefined, true));
+    expect(loginRes.status).toBe(200);
+    expectExpiredCookie(loginRes, "noxrea-user");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("后端 revoked：清 httpOnly cookie 与展示缓存并跳 /login", async () => {
     fetchMock.mockResolvedValue({ status: 401 });
     const { proxy } = await loadProxy("fail-open");
 
-    const res = await proxy(req("/project", validToken()));
+    const res = await proxy(req("/project", validToken(), true));
 
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });
-    const setCookie = res.headers.getSetCookie().join("; ");
-    expect(setCookie).toContain("noxrea-auth-token=");
-    expect(setCookie).toMatch(/Max-Age=0/i);
+    expectExpiredCookie(res, "noxrea-auth-token");
+    expectExpiredCookie(res, "noxrea-user");
   });
 
-  it("后端 revoked 且已在 /login：只清 cookie，不跳转", async () => {
+  it("后端 revoked 且已在 /login：清两类 cookie，不跳转", async () => {
     fetchMock.mockResolvedValue({ status: 401 });
     const { proxy } = await loadProxy("fail-open");
 
-    const res = await proxy(req("/login", validToken()));
+    const res = await proxy(req("/login", validToken(), true));
 
     expect(res.status).toBe(200);
-    expect(res.headers.getSetCookie().length).toBeGreaterThan(0);
+    expectExpiredCookie(res, "noxrea-auth-token");
+    expectExpiredCookie(res, "noxrea-user");
   });
 });
 
@@ -92,7 +121,7 @@ describe("WEB_AUTH_GATE_MODE 放行策略", () => {
     fetchMock.mockRejectedValue(new Error("backend down"));
     const { proxy } = await loadProxy("fail-closed");
 
-    const res = await proxy(req("/project", validToken()));
+    const res = await proxy(req("/project", validToken(), true));
 
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });

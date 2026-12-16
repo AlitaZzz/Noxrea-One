@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/utils/image-utils", () => ({ canvasToBlob: mocks.canvasToBlob }));
 vi.mock("@/components/ui/use-app-feedback", () => ({ useAppFeedback: () => mocks.feedback }));
 vi.mock("@/entities/user", () => ({
-  useSessionUser: () => mocks.userState.user,
+  useCurrentUser: () => mocks.userState.user,
   useUserStorage: () => mocks.userState.storage,
   refreshStorage: () => mocks.userState.refreshStorage(),
   updateProfile: (...args: unknown[]) => mocks.updateProfile(...args),

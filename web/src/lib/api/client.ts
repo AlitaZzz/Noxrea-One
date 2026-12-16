@@ -19,15 +19,15 @@ export const BASE = "";
 // ── 全局 401 处理 ──
 // 凭据存于 httpOnly cookie（服务端登录/注册时 Set-Cookie 下发），
 // 请求自动携带，前端不再管理 token。
-// 登出动作来自 entities/user：lib 不得反向依赖 entity，故由上层注入处理函数
+// 会话清理动作来自 entities/user：lib 不得反向依赖 entity，故由上层注入处理函数
 // （注册方见 AppProviders），而非在此 import entity 实现。
-type UnauthorizedHandler = () => Promise<void> | void;
+type UnauthorizedHandler = (context: { atLoginPage: boolean }) => Promise<void> | void;
 type UnauthorizedNavigationHandler = () => void;
 
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 let unauthorizedNavigationHandler: UnauthorizedNavigationHandler | null = null;
 
-/** 注入 401 时的登出处理，由 app 层用 entities/user 的 logout 注册 */
+/** 注入 401 时的会话清理处理，由 app 层按页面分派 entities/user 的 invalidateSession / logout */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
 }
@@ -52,15 +52,24 @@ async function handleUnauthorized() {
   if (isHandlingUnauthorized) return;
   isHandlingUnauthorized = true;
 
-  // 已在登录页（如整页 reload 后 /api/auth/me 再次 401）则不提示不跳转，避免重复
-  if (window.location.pathname === "/login") {
-    isHandlingUnauthorized = false;
+  const atLoginPage = window.location.pathname === "/login";
+
+  // 已在登录页：不提示不跳转、不调用服务端登出，但仍执行本地失效清理，
+  // 清掉残留展示身份与缓存，避免每次刷新继续以缓存身份发起鉴权请求。
+  if (atLoginPage) {
+    try {
+      await unauthorizedHandler?.({ atLoginPage: true });
+    } catch {
+      // 本地清理失败不阻塞后续 401 处理
+    } finally {
+      isHandlingUnauthorized = false;
+    }
     return;
   }
 
-  // 统一走注入的 logout：服务端过期 httpOnly cookie（JS 无法清除）+ 清用户态与本地缓存。
+  // 统一走注入的清理：服务端过期 httpOnly cookie（JS 无法清除）+ 清用户态与本地缓存。
   // 必须等 cookie 清除完成再跳转：带着残留 cookie 进入受保护页会再次触发 401，形成跳转循环。
-  const logout = (async () => unauthorizedHandler?.())();
+  const logout = (async () => unauthorizedHandler?.({ atLoginPage: false }))();
   const session = captureSession();
   try {
     await logout;

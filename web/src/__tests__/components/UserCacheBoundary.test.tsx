@@ -10,11 +10,22 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
 });
 vi.mock("@/lib/i18n/config", () => ({ default: { t: (key: string) => key }, setAppLanguage: vi.fn() }));
 
-import { CachedUserProvider, initializeSession, useCurrentUser } from "@/entities/user";
+import { CachedUserProvider, initializeSession, useCurrentUser, useSessionUser } from "@/entities/user";
 
 afterEach(cleanup);
 
 describe("SSR 用户缓存边界", () => {
+  it("SSR 展示缓存不构成已确认会话", () => {
+    const cachedUser = { id: 1, username: "a", avatarKey: null, theme: "dark", language: "zh" };
+    function Identity() {
+      const current = useCurrentUser();
+      const session = useSessionUser();
+      return <span>{`${current?.username ?? "Guest"}|${session?.username ?? "Guest"}`}</span>;
+    }
+    render(<CachedUserProvider user={cachedUser}><Identity /></CachedUserProvider>);
+    expect(screen.getByText("a|Guest")).toBeTruthy();
+  });
+
   it("会话确认未登录后不再回退到 SSR 缓存", async () => {
     const cachedUser = { id: 1, username: "a", avatarKey: null, theme: "dark", language: "zh" };
     mocks.api.mockResolvedValue(null);

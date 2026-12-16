@@ -2,9 +2,10 @@
 // 独立成共享模块（无 "use client"、不依赖 store/i18n）：
 // 服务端根布局导入它解析 cookie 实现 SSR 直出真实用户，
 // 浏览器端 store 导入它做读写——两端同一来源，头像/用户名不再占位闪变。
-import type { UserInfo } from "./types";
+// cookie 名常量归 shared `lib/user-cookie-name`，由根布局、本模块与 proxy.ts 共用。
+import { USER_COOKIE } from "@/lib/user-cookie-name";
 
-export const USER_COOKIE = "noxrea-user";
+import type { UserInfo } from "./types";
 
 /**
  * 把服务端用户响应收口为 UserInfo 契约字段。

@@ -9,7 +9,7 @@
 export type { ProfilePatch, StorageSummary, UserInfo } from "./types";
 
 // ── SSR 契约（Server Component 可用） ──
-export { parseUserCookie, USER_COOKIE } from "./user-cookie";
+export { parseUserCookie } from "./user-cookie";
 
 // ── 读取 ──
 export { useSessionUser, useUserStorage } from "./selectors";
@@ -18,6 +18,7 @@ export { CachedUserProvider, useCurrentUser } from "./UserContext";
 // ── 写命令 ──
 export {
   initializeSession,
+  invalidateSession,
   login,
   logout,
   refreshStorage,

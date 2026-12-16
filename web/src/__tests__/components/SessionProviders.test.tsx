@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { type ReactNode, StrictMode, useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), login: vi.fn(), updateMe: vi.fn() }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), login: vi.fn(), updateMe: vi.fn(), loadUploadFormats: vi.fn() }));
 
 vi.mock("@/lib/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/client")>();
@@ -14,7 +14,7 @@ vi.mock("@/components/ui/AppUiProvider", () => ({ default: ({ children }: { chil
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/lib/i18n/config", () => ({ default: { t: (key: string) => key }, setAppLanguage: vi.fn() }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ i18n: { language: "zh" } }) }));
-vi.mock("@/lib/upload-formats", () => ({ loadUploadFormats: async () => undefined }));
+vi.mock("@/lib/upload-formats", () => ({ loadUploadFormats: mocks.loadUploadFormats }));
 
 import { login, logout, savePreference } from "@/entities/user";
 import { AppProviders } from "@/providers/AppProviders";
@@ -24,6 +24,7 @@ const userB = { ...userA, id: 2, username: "b" };
 
 beforeEach(async () => {
   mocks.api.mockReset();
+  mocks.loadUploadFormats.mockReset();
   mocks.api.mockImplementation((path: string, options?: { method?: string }) => {
     if (path === "/api/auth/login") return mocks.login();
     if (path === "/api/auth/me" && options?.method === "PUT") return mocks.updateMe();
@@ -48,6 +49,18 @@ describe("page session boundary", () => {
     }
     render(<StrictMode><AppProviders><Page /></AppProviders></StrictMode>);
     await waitFor(() => expect(screen.getByText("Ready")).toBeTruthy());
+  });
+
+  it("only warms upload formats after the session is confirmed", async () => {
+    render(<AppProviders><span>Content</span></AppProviders>);
+    await act(async () => { await Promise.resolve(); });
+    expect(mocks.loadUploadFormats).not.toHaveBeenCalled();
+
+    await act(async () => { await login("a", "password"); });
+    expect(mocks.loadUploadFormats).toHaveBeenCalledTimes(1);
+
+    await act(async () => { await savePreference("language", "en"); });
+    expect(mocks.loadUploadFormats).toHaveBeenCalledTimes(1);
   });
 
   it("syncs the persisted user theme to the document root", async () => {

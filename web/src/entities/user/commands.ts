@@ -6,12 +6,18 @@ import { useUserStore } from "./store";
 import type { ProfilePatch, UserInfo } from "./types";
 
 /**
- * 恢复会话（/me）。并发调用共享同一次请求；返回初始化完成后的当前用户，
- * 未登录或初始化失败返回 null。
+ * 恢复会话（/me）。并发调用共享同一次请求；返回已确认会话用户，
+ * 未登录、未确认或初始化失败返回 null。
  */
 export async function initializeSession(): Promise<UserInfo | null> {
   await useUserStore.getState().initialize();
-  return useUserStore.getState().user;
+  const { user, sessionStatus } = useUserStore.getState();
+  return sessionStatus === "authenticated" ? user : null;
+}
+
+/** 本地标记会话失效并清除展示用户缓存（不请求服务端、不导航）。 */
+export function invalidateSession(): void {
+  useUserStore.getState().invalidateSession();
 }
 
 /** 拉取最新存储摘要（设置弹窗打开时调用）；失败保留现值。 */

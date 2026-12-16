@@ -1,5 +1,7 @@
 import { type NextRequest,NextResponse } from "next/server";
 
+import { USER_COOKIE } from "@/lib/user-cookie-name";
+
 /**
  * 路由级鉴权门（Next 16 起由 middleware.ts 改名 proxy.ts，职责不变）。
  * 方案 2：proxy 向后端实测校验 token。
@@ -52,6 +54,20 @@ async function backendVerdict(token: string, origin: string): Promise<"valid" | 
   }
 }
 
+/** 过期用户展示缓存 cookie（判定无有效会话时清理，避免残留身份继续触发鉴权请求） */
+function expireUserCookie(res: NextResponse): NextResponse {
+  res.cookies.set(USER_COOKIE, "", { path: "/", maxAge: 0 });
+  return res;
+}
+
+/** 回到登录页的响应：非登录页重定向，登录页直接继续 */
+function unauthenticatedResponse(req: NextRequest, pathname: string): NextResponse {
+  if (pathname !== "/login") {
+    return NextResponse.redirect(new URL("/login", req.url));
+  }
+  return NextResponse.next();
+}
+
 export async function proxy(req: NextRequest) {
   const rawToken = req.cookies.get(TOKEN_COOKIE)?.value;
   const token = rawToken && !tokenExpired(rawToken) ? rawToken : null;
@@ -61,16 +77,11 @@ export async function proxy(req: NextRequest) {
     const verdict = await backendVerdict(token, req.nextUrl.origin);
 
     if (verdict === "revoked") {
-      // 已吊销：清掉 httpOnly cookie（服务端下发 Set-Cookie 可以做到），
+      // 已吊销：清掉 httpOnly cookie（服务端下发 Set-Cookie 可以做到）与展示缓存，
       // 按「未登录」处理，避免 valid 页面与 401 拦截器互相弹跳
-      if (pathname === "/login") {
-        const res = NextResponse.next();
-        res.cookies.set(TOKEN_COOKIE, "", { path: "/", maxAge: 0 });
-        return res;
-      }
-      const res = NextResponse.redirect(new URL("/login", req.url));
+      const res = unauthenticatedResponse(req, pathname);
       res.cookies.set(TOKEN_COOKIE, "", { path: "/", maxAge: 0 });
-      return res;
+      return expireUserCookie(res);
     }
 
     // valid：按已登录处理（或 fail-open 且后端不可达）
@@ -81,13 +92,12 @@ export async function proxy(req: NextRequest) {
       return NextResponse.next();
     }
 
-    // 后端不可达且 fail-closed：按未登录处理（不清 cookie，后端恢复后可继续会话）
+    // 后端不可达且 fail-closed：按未登录处理，但不清 cookie（后端恢复后可继续会话）
+    return unauthenticatedResponse(req, pathname);
   }
 
-  if (pathname !== "/login") {
-    return NextResponse.redirect(new URL("/login", req.url));
-  }
-  return NextResponse.next();
+  // 无 token / 本地过期或损坏 token：确定为未登录，清理残留展示缓存后回登录页
+  return expireUserCookie(unauthenticatedResponse(req, pathname));
 }
 
 export const config = {

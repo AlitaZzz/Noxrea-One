@@ -9,11 +9,12 @@ import type { Metadata } from "next";
 import { Figtree } from "next/font/google";
 import { cookies } from "next/headers";
 
-import { CachedUserProvider, parseUserCookie, USER_COOKIE } from "@/entities/user";
+import { CachedUserProvider, parseUserCookie } from "@/entities/user";
 import enUS from "@/lib/i18n/en-US.json";
 import { I18nProvider } from "@/lib/i18n/I18nProvider";
 import { LANG_COOKIE } from "@/lib/i18n/lang-cookie";
 import zhCN from "@/lib/i18n/zh-CN.json";
+import { USER_COOKIE } from "@/lib/user-cookie-name";
 import { cn } from "@/lib/utils";
 import { AppProviders } from "@/providers/AppProviders";
 
