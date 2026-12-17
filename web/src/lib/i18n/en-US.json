@@ -2518,9 +2518,9 @@
         "diskUsed": "Used",
         "diskAvailable": "Available",
         "diskUsage": "Usage",
-        "diskS3": "s3 backend does not show local disk information",
-        "diskUnavailable": "Disk information unavailable",
-        "backendUnavailable": "Storage backend unavailable"
+        "diskS3": "Current storage backend is s3 (object storage); local data directory disk is not used",
+        "diskUnavailable": "Unable to read local data directory disk information",
+        "backendUnavailable": "Unable to determine the current storage backend"
       },
       "database": {
         "title": "PostgreSQL",
@@ -2643,7 +2643,7 @@
         "backendLabel": "Running backend",
         "diskSummary": "Local disk {{used}} / {{total}} · {{percent}} used",
         "diskUnavailable": "Local disk information is unavailable",
-        "diskS3": "S3 backend does not report local disk capacity",
+        "diskS3": "Current storage backend is s3 (object storage); local disk capacity is not measured",
         "diskUnknown": "Running backend is not initialized yet",
         "filesHint": "Total file_objects records across all users",
         "filesFoot": "Same billing basis as user storage quotas",

@@ -450,9 +450,11 @@ function ProcessCard({
           <h3 className="text-xs font-medium text-muted-foreground">
             {t("admin.health.process.dataDisk")}
           </h3>
-          <p className="mt-0.5 text-[11.5px] text-muted-foreground">
-            {t("admin.health.process.dataDiskDesc")}
-          </p>
+          {storage.backend === "local" ? (
+            <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+              {t("admin.health.process.dataDiskDesc")}
+            </p>
+          ) : null}
           <DiskContent storage={storage} />
         </div>
       </div>

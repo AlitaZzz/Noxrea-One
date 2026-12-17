@@ -2518,9 +2518,9 @@
         "diskUsed": "已用",
         "diskAvailable": "可用",
         "diskUsage": "使用率",
-        "diskS3": "s3 后端不展示本地磁盘信息",
-        "diskUnavailable": "磁盘信息不可用",
-        "backendUnavailable": "存储后端不可用"
+        "diskS3": "当前存储后端为 s3（对象存储），不使用本地数据目录磁盘",
+        "diskUnavailable": "无法读取本地数据目录磁盘信息",
+        "backendUnavailable": "无法确定当前存储后端状态"
       },
       "database": {
         "title": "PostgreSQL",
@@ -2643,7 +2643,7 @@
         "backendLabel": "运行后端",
         "diskSummary": "本地磁盘 {{used}} / {{total}} · 使用率 {{percent}}",
         "diskUnavailable": "本地磁盘信息暂不可用",
-        "diskS3": "S3 后端不展示本地磁盘容量",
+        "diskS3": "当前存储后端为 s3（对象存储），不统计本地磁盘容量",
         "diskUnknown": "运行后端尚未初始化",
         "filesHint": "全站文件对象记录总数",
         "filesFoot": "计费口径与用户存储配额一致",

@@ -393,7 +393,8 @@ describe("AdminHealthPage", () => {
     expect(statValue(processCard, "常驻内存 RSS")).toBe("—");
     expect(statValue(processCard, "Node.js 堆（已用 / 总量）")).toBe("— / —");
     expect(statValue(processCard, "主机内存总量")).toBe("—");
-    expect(within(processCard).getByText("s3 后端不展示本地磁盘信息")).toBeInTheDocument();
+    expect(within(processCard).getByText("当前存储后端为 s3（对象存储），不使用本地数据目录磁盘")).toBeInTheDocument();
+    expect(within(processCard).queryByText("local 后端数据目录所在磁盘")).not.toBeInTheDocument();
 
     const databaseCard = cardByHeading("PostgreSQL");
     expect(statValue(databaseCard, "版本")).toBe("—");

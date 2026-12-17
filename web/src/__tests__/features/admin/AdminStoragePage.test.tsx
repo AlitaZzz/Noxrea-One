@@ -356,7 +356,7 @@ describe("AdminStoragePage", () => {
 
     expect(await screen.findByText("对象存储用量")).toBeInTheDocument();
     const usageCard = cardByText("对象存储用量");
-    expect(within(usageCard).getByText("S3 后端不展示本地磁盘容量")).toBeInTheDocument();
+    expect(within(usageCard).getByText("当前存储后端为 s3（对象存储），不统计本地磁盘容量")).toBeInTheDocument();
     expect(within(usageCard).getByText("S3 对象存储（s3）")).toBeInTheDocument();
     expect(within(usageCard).queryByText(/本地磁盘 .* \/ /)).not.toBeInTheDocument();
     expect(within(usageCard).queryByRole("progressbar")).not.toBeInTheDocument();
