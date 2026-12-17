@@ -92,7 +92,7 @@
 
 认证、配置、数据库、系统设置、任务队列与可观测性。
 
-- [admin-console.md](platform/admin-console.md)：管理后台（Admin Console，草稿）
+- [admin-console.md](platform/admin-console.md)：管理后台（Admin Console）
 - [auth-request-verification.md](platform/auth-request-verification.md)：请求鉴权与吊销（Auth Request Verification）
 - [env-config-layout.md](platform/env-config-layout.md)：Env Config Layout
 - [observability-baseline.md](platform/observability-baseline.md)：可观测性基线（Observability Baseline）
