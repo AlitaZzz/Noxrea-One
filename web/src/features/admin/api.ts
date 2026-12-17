@@ -1,0 +1,136 @@
+/**
+ * 管理后台 HTTP 接口封装（/api/admin/*）。
+ * 所有错误均抛出 ApiError（message 已本地化）；写操作不自动重试。
+ */
+import { api, ApiError } from "@/lib/api/client";
+import i18n from "@/lib/i18n/config";
+
+import type {
+  AdminHealthResponse,
+  AdminOverviewRange,
+  AdminOverviewResponse,
+  AdminRole,
+  AdminSettingsResponse,
+  AdminSettingsSaveResponse,
+  AdminStorageResponse,
+  AdminTaskDetail,
+  AdminTaskListQuery,
+  AdminTaskListResponse,
+  AdminTaskSummary,
+  AdminTaskSummaryQuery,
+  AdminUserDetail,
+  AdminUserListQuery,
+  AdminUserListResponse,
+} from "./types";
+
+function buildQuery(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") search.set(key, String(value));
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : "";
+}
+
+function userPath(id: number, action?: string): string {
+  return `/api/admin/users/${id}${action ? `/${action}` : ""}`;
+}
+
+export const adminApi = {
+  overview(range: AdminOverviewRange): Promise<AdminOverviewResponse> {
+    return api<AdminOverviewResponse>(`/api/admin/overview${buildQuery({ range })}`);
+  },
+
+  getHealth(signal?: AbortSignal): Promise<AdminHealthResponse> {
+    return api<AdminHealthResponse>("/api/admin/health", signal ? { signal } : undefined);
+  },
+
+  getStorage(signal?: AbortSignal): Promise<AdminStorageResponse> {
+    return api<AdminStorageResponse>("/api/admin/storage", signal ? { signal } : undefined);
+  },
+
+  listUsers(query: AdminUserListQuery): Promise<AdminUserListResponse> {
+    return api<AdminUserListResponse>(
+      `/api/admin/users${buildQuery({
+        page: query.page,
+        pageSize: query.pageSize,
+        search: query.search,
+        role: query.role,
+        status: query.status,
+      })}`,
+    );
+  },
+
+  getUser(id: number): Promise<AdminUserDetail> {
+    return api<AdminUserDetail>(userPath(id));
+  },
+
+  setUserActive(id: number, active: boolean): Promise<AdminUserDetail> {
+    return api<AdminUserDetail>(userPath(id, "active"), {
+      method: "PUT",
+      body: JSON.stringify({ active }),
+    });
+  },
+
+  setUserRole(id: number, role: AdminRole): Promise<AdminUserDetail> {
+    return api<AdminUserDetail>(userPath(id, "role"), {
+      method: "PUT",
+      body: JSON.stringify({ role }),
+    });
+  },
+
+  setUserQuota(id: number, quotaMb: number | null): Promise<AdminUserDetail> {
+    return api<AdminUserDetail>(userPath(id, "quota"), {
+      method: "PUT",
+      body: JSON.stringify({ quotaMb }),
+    });
+  },
+
+  revokeUserSessions(id: number): Promise<AdminUserDetail> {
+    return api<AdminUserDetail>(userPath(id, "revoke-sessions"), { method: "POST" });
+  },
+
+  listTasks(query: AdminTaskListQuery): Promise<AdminTaskListResponse> {
+    return api<AdminTaskListResponse>(
+      `/api/admin/tasks${buildQuery({
+        page: query.page,
+        pageSize: query.pageSize,
+        search: query.search,
+        status: query.status,
+        type: query.type,
+        range: query.range,
+      })}`,
+    );
+  },
+
+  getTaskSummary(query: AdminTaskSummaryQuery): Promise<AdminTaskSummary> {
+    return api<AdminTaskSummary>(
+      `/api/admin/tasks/summary${buildQuery({
+        search: query.search,
+        type: query.type,
+        range: query.range,
+      })}`,
+    );
+  },
+
+  getTask(id: string): Promise<AdminTaskDetail> {
+    return api<AdminTaskDetail>(`/api/admin/tasks/${encodeURIComponent(id)}`);
+  },
+
+  getSettings(): Promise<AdminSettingsResponse> {
+    return api<AdminSettingsResponse>("/api/admin/settings");
+  },
+
+  saveSettings(changes: Record<string, string>): Promise<AdminSettingsSaveResponse> {
+    return api<AdminSettingsSaveResponse>("/api/admin/settings", {
+      method: "PUT",
+      body: JSON.stringify({ changes }),
+    });
+  },
+};
+
+/** 提取可展示的错误文案：ApiError 已携带本地化 message，其余走通用失败文案。 */
+export function adminErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return i18n.t("admin.errors.actionFailed");
+}

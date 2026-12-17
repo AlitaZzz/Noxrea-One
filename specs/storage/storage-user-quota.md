@@ -1,6 +1,6 @@
 # Per-User 存储配额（Storage User Quota）
 
-状态：已实现（2026-10-19 用户验收确认；实现提交 f19004d5，验收记录见「当前状态」末条）
+状态：已实现（2026-10-19 用户验收确认；实现提交 f19004d5，验收记录见「当前状态」末条；2026-12-17 按 [admin-console.md](../platform/admin-console.md) D7 / D11 同步修订：非目标、规则 2「配额值承载（已确认决策 2）」、规则 6「配额变更生效」更新为支持按用户覆盖与全局默认热更新——该扩展已确认、尚未实现，待随管理后台首期实现）
 上游 Spec：[storage-s3-backend.md](storage-s3-backend.md)（已实现）——本 Spec 补齐其非目标中点名的「per-user 存储配额与计费」之配额半边；计费/计划层仍为后续。
 
 ## 已确认决策（2026-10-19，用户「全按推荐（必须符合行业内成熟方案）」逐条确认）
@@ -22,7 +22,7 @@
 - 秒传为 per-user 行级判定（`userId_hash` 查得即幂等返回），跨用户不共享行——每个新行都是净增占用，计量不存在跨用户分摊问题。
 - 引用删除 → GC 回收 → 行删除：用量随聚合**自愈回落**，无需任何释放扣账逻辑。
 - 设置注册表（system-settings-db）已有 `int` 助手（纯数字文本 + 范围校验）；`upload.max_file_mb`（单文件限额）已存在且与本 Spec 正交。
-- 管理端设置 UI / 写接口为后续阶段（storage-s3-backend 非目标）——本期全局默认值按既有节奏改库 + 重启生效。
+- 管理端设置 UI / 写接口为后续阶段（storage-s3-backend 非目标）——原阶段全局默认值按既有节奏改库 + 重启生效；2026-12-17 按管理后台 D11 同步修订后，全局默认随设置快照热更新（规则 6），管理端设置 UI / 写接口与管理端配额覆盖 UI / 写接口归属 [admin-console.md](../platform/admin-console.md)。
 
 ## 范围
 
@@ -35,28 +35,28 @@
 ## 非目标
 
 - 计费、计划层（free/pro）、订阅体系——上游 Spec 点名的「计费」半边另行 Spec。
-- per-user 配额覆盖的管理端 UI / 写接口（管理端为后续阶段；本期如需个别调整走改库）。
+- 管理后台界面与写接口（含 per-user 配额覆盖的管理端 UI / 写接口）归属管理后台 Spec（[admin-console.md](../platform/admin-console.md)）；本 Spec 仍不实现任何管理 UI，仅定义配额值承载与判定（规则 2、规则 6）。
 - 派生产物 / staging 的体积治理新机制（已有 TTL 清扫与删除联动；计量口径见已确认决策 1）。
 - 跨用户内容去重的共享计量（按行计量，见规则 1）。
 
 ## 业务规则
 
 1. **计量口径（已确认决策 1）**：用量 = `SELECT COALESCE(SUM(size),0) FROM file_objects WHERE user_id = ?`——主对象行实占，每用户为自己的引用付费；派生产物与 staging 不计（派生可再生、体积由 TTL/联动机制治理；staging 在途短命）。用量**不落库**：单一事实来源是 `file_objects`，杜绝计数器漂移；GC 宽限期内行未删、对象在桶，计入用量（语义自洽）。
-2. **配额值承载（已确认决策 2）**：新设置键 `storage.quota.default_mb`（int MB，默认 `0` = 不限量）——默认不限量保证功能上线对现有用户零影响，生产按需设值；`0` 是一等语义而非缺省漏配；MB 与同族 `upload.max_file_mb` 同口径，读取时换算为字节参与比较（配置单位与契约单位分离）。per-user 覆盖列（`users.quota_bytes BIGINT NULL`，NULL = 跟随全局，级联 `COALESCE(user, global)`）**仅在本 Spec 预留形状**，实现与写入口随管理端阶段交付。
+2. **配额值承载（已确认决策 2）**：新设置键 `storage.quota.default_mb`（int MB，默认 `0` = 不限量）——默认不限量保证功能上线对现有用户零影响，生产按需设值；`0` 是一等语义而非缺省漏配；MB 与同族 `upload.max_file_mb` 同口径，读取时换算为字节参与比较（配置单位与契约单位分离）。per-user 覆盖列 `users.quota_bytes BIGINT NULL`（NULL = 跟随全局）由管理后台首期迁移落地（已确认，见 [admin-console.md](../platform/admin-console.md) D7 / D11）；有效配额 = `COALESCE(users.quota_bytes, 全局默认字节数)`，覆盖值 `0` 与全局 `0` 同义（不限量）；覆盖值以 MB 编辑、换算为字节存储，判定与 `/api/auth/me` 可见性同源读取该有效配额。
 3. **执行点（大小已知的通道预检，未知通道二元门槛 + 落库计入）**：
    - **直传（双点执行，与单文件限额 `max_file_mb` 同构）**：ticket 在签发预签名前以申报 size 预检（快速路径：超限即拒绝，staging 票据不产生、预签名不签发，省用户上传带宽）；complete 在提升前以 staging 真实字节数（`stat.size`，与拉流复验同源）**权威复检**，超限拒绝并清走 staging——申报值仅用于提前拒绝，真实字节数是唯一执行依据，客户端失真申报无法绕过；复检点与既有 `upload.max_file_mb` 的 complete 真实 size 检查（upload-direct.ts:146-150）完全同址扩展；
    - **中转**：批次内逐文件在内容哈希算出后做**去重感知预检**（`processFile` 内 `computeBufferHash` 之后、落盘之前；`findQuotaViolation` 携带 `dedupeHash`——同 hash 既有行即幂等重添加跳过判定，与直传秒传豁免同口径；净增内容按 multipart 解析的 `file.size` 即真实接收字节数判定，单点即权威，无需直传式双点），超限文件失败（错误码 `upload.quota_exceeded`，已确认决策 4；批次以 200 信封逐条返回 itemError，HTTP 409 为直传端点专属语义）、批次其余文件不受牵连（`itemError` 结构性隔离）；批内按 3 路分块并发（`FILE_PROCESS_CONCURRENCY`），跨块顺序推进——先前块的落库增量计入后续块预检，块内并发共享用量快照的竞态由规则 4 容忍立场覆盖；
    - **AI 生成结果 / 派生编辑结果（二元门槛 + 落库计入）**：产出大小不可预知（编辑另存与生成结果同口径，均经 `persistFileObject` 单点落库），无法按大小预检；任务**提交时**做二元判定（同一聚合，无需大小）——**配额已启用（`quota > 0`）且已达或超限（`used ≥ quota`）即拒绝发起新生成**（409 + `generate.quota_exceeded`；媒体编辑提交为 `media.quota_exceeded`，同族并列、前端映射同一提示；关闭「超限用户无上限继续生成」的无界增长向量；行业锚点：Drive 配额满时阻断包括 Docs 创建在内的一切新建）；不限量（配置 `0`）下门槛永不触发。提交时未超限、完成时越过 → 结果照常落库（在途容忍立场一致，单次越过有界），落库后计入后续判定。编辑功能的**输入**上传经中转通道照常预检；同 hash 既有内容走幂等返回，不重复计费；
    - **秒传 / 幂等完成**：查得既有行即返回，不产生新占用，不做预检（用户访问自己已有的内容永远可行）。中转通道经 `dedupeHash` 感知同口径豁免（见上方中转项）。
 4. **超限语义与并发立场**：超限只封**增量写入**，既有内容读取 / 派生 / 删除 / GC 全部不受影响；删除与 GC 回收后占用自动回落、无需解锁动作。并发上传的「预检-落库」窗口存在小幅超限可能——**容忍**（配额是运营策略而非记账不变量，行业通行立场；per-user 锁会串行化上传，代价不成比例）；超限幅度有界（在途上传票据 × 单文件上限 + 在途生成结果体积），`storage:audit` 对账天然可见真实用量。
-5. **可见性（已确认决策 3）**：me（GET/PUT）响应扩展 `storage: { usedBytes, quotaBytes }`——`quotaBytes` 为 `number | null`，`null` = 不限量；配置键 `0` 哨兵仅在配置域，序列化单点转译为 `null`，前端不感知配置哨兵；storage 摘要组合于 me 的 GET 与 PUT 两处理器（同资源表示一致；`toPublicUser` 保持同步、登录/注册响应不扩展），摘要形状单点在 quota.ts（me 响应与 409 上下文同源）；前端仅做展示性消费，无配额管理 UI；可基于 me 的 storage 摘要做上传前软预检（UX 优化，非正确性依赖——服务端 409 为唯一执行权威）。
-6. **配额变更生效**：设置重启生效（storage.* 同族口径）；生效即时反映在预检与可见性，存量超限用户不被踢、只封增量。
+5. **可见性（已确认决策 3）**：me（GET/PUT）响应扩展 `storage: { usedBytes, quotaBytes }`——`quotaBytes` 为 `number | null`，`null` = 不限量；配置键 `0` 哨兵仅在配置域，序列化单点转译为 `null`，前端不感知配置哨兵；storage 摘要组合于 me 的 GET 与 PUT 两处理器（同资源表示一致；`toPublicUser` 保持同步、登录/注册响应不扩展），摘要形状单点在 quota.ts（me 响应与 409 上下文同源）；前端仅做展示性消费，无配额管理 UI（此指用户端前端；管理端配额覆盖界面见 [admin-console.md](../platform/admin-console.md)）；可基于 me 的 storage 摘要做上传前软预检（UX 优化，非正确性依赖——服务端 409 为唯一执行权威）。
+6. **配额变更生效**（2026-12-17 修订）：全局默认 `storage.quota.default_mb` 随设置快照热更新生效，无需重启（[system-settings-db.md](../platform/system-settings-db.md) 规则 7「生效时机」与规则 8「设置快照刷新机制」）；按用户覆盖值写入后在下一请求即生效；两者均即时反映在预检与可见性（规则 5），存量超限用户不被踢、只封增量（规则 4）。
 
 ## 技术影响
 
 - 新增：`server/services/storage/quota.ts`（单点：`getUserUsage`（prisma aggregate）、`getQuotaBytes`（读 `storage.quota.default_mb` + MB→字节换算；级联抽象待覆盖列阶段引入，不为未来形态预支接口）、`findQuotaViolation`（大小已知通道判定，返回超限上下文或 null）、`findQuotaGateViolation`（大小未知通道二元门槛判定）、`getStorageSummary`（me 响应 storage 摘要组合））。判定与上下文构造单点在 quota.ts，错误**包装**由各通道原生完成（UploadDirectError / itemError / failCode）——assert* 抛通道专属错误会引入反向依赖，判定/包装分离保持依赖方向干净（实现期命名订正，见当前状态）。
 - 修改：`core/settings/registry.ts`（+`storage.quota.default_mb`）；`upload-direct.ts`（ticket 预检 + complete 真实字节复检，与 `max_file_mb` 同址双点）；中转去重感知预检点（upload.ts `processFile`，`computeBufferHash` 之后、落盘之前）；生成 / 编辑任务提交点（二元门槛）；`/api/auth/me` 的 GET/PUT 两处理器组合 storage 摘要（`toPublicUser` 保持同步，登录/注册响应不扩展）；错误码双端落点：`core/errors/codes` 联合 + 前端 i18n（zh-CN/en-US；+`upload.quota_exceeded` / `generate.quota_exceeded` / `media.quota_exceeded`，前端三码映射同一提示）。
-- 数据库：**零迁移**（用量聚合推导、覆盖列不实现）。
+- 数据库：原阶段**零迁移**（用量聚合推导、覆盖列不实现）；2026-12-17 同步修订（D7 / D11）：管理后台首期迁移新增 `users.quota_bytes BIGINT NULL` 列，`server/services/storage/quota.ts` 配额值按用户级联读取（`COALESCE(users.quota_bytes, 全局)`），上传 / 生成 / 编辑提交门槛与 `/api/auth/me` storage 摘要同源；覆盖设置 / 清除写接口与审计归属 [admin-console.md](../platform/admin-console.md)。
 - 前端：me 数据类型扩展 + 配额展示（最小消费，无新页面）。
 - 测试：quota 单点（聚合口径 / 0=不限量 / 边界相等放行）；ticket 超限拒绝且无 staging 产物；complete 真实字节复检（含申报失真绕票用例）；中转批次超限文件隔离；秒传不重计；生成/编辑提交二元门槛（超限拒发、未超限在途完成落库）与结果计入；me 字段契约（GET/PUT 表示一致）。
 
@@ -97,6 +97,8 @@
 3. **生成/编辑通道二元门槛 + `getQuotaBytes` 命名**（2026-10-19 第六轮审核提出，用户「不用考虑向后兼容」白纸设计标准）：规则 3 生成/编辑结果条目升级为「提交时二元判定（已达/超限拒发，409 + `generation.quota_exceeded`，与 upload 同族并列、前端映射同一提示）+ 落库计入」——关闭「超限用户无上限继续生成」的无界增长向量（Drive 配额满阻断包括 Docs 创建在内一切新建的锚点）；quota.ts 以 `getQuotaBytes` 命名（YAGNI，级联抽象待覆盖列阶段引入）。〔已确认；错误码命名经实现期核对订正为 `generate.quota_exceeded` / `media.quota_exceeded`，见当前状态实现期记录〕
 
 ## 当前状态
+
+2026-12-17：按 [admin-console.md](../platform/admin-console.md) D7 / D11 同步修订：非目标、规则 2「配额值承载（已确认决策 2）」与规则 6「配额变更生效」更新为支持按用户覆盖（`users.quota_bytes` 迁移、`COALESCE(user, global)`、下一请求生效）与全局默认随设置快照热更新（不再要求重启）；该扩展已确认（用户 2026-12-17），尚未实现，待随管理后台首期实现。以下为原阶段实现与验收记录。
 
 已确认（2026-10-19）。全部待确认事项按推荐项确认；方案均为行业成熟形态（SUM 聚合计量不落计数器、`0`=不限量哨兵、准入预检 + complete 权威复检双点、409 + 结构化错误码、按用户物理隔离计量）。调查证据：schema.prisma（FileObject/User 模型）、persist.ts（落库单点）、registry.ts（int 助手）、upload-direct.ts（ticket/complete 落点）；秒传与派生 / staging 的计量边界均经代码核实。未修改任何业务代码；实现须待用户明确放行，提交/推送须用户确认（AGENTS 六.4/十二.4）。
 

@@ -1,0 +1,442 @@
+/**
+ * 管理后台前端类型（对齐 server/services/admin 响应契约，specs/platform/admin-console.md）。
+ * 传输层日期均为 ISO 字符串。
+ */
+
+export type AdminRole = "admin" | "user";
+export type AdminUserStatus = "active" | "disabled";
+export type AdminOverviewRange = 7 | 30;
+
+export interface AdminUserListItem {
+  id: number;
+  username: string;
+  displayName: string;
+  email: string | null;
+  role: string;
+  isActive: boolean;
+  /** 专属配额覆盖（字节）；null = 跟随全局默认 */
+  quotaOverrideBytes: number | null;
+  /** 生效配额（字节）；null = 不限量 */
+  effectiveQuotaBytes: number | null;
+  quotaSource: "override" | "global";
+  usedBytes: number;
+  projectCount: number;
+  taskCount: number;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserListResponse {
+  items: AdminUserListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  globalQuotaMb: number;
+}
+
+export interface AdminUserDetail extends AdminUserListItem {
+  globalQuotaMb: number;
+  fileCount: number;
+  completedTaskCount: number;
+  updatedAt: string;
+}
+
+export interface AdminUserListQuery {
+  page: number;
+  pageSize: number;
+  search?: string;
+  role?: AdminRole;
+  status?: AdminUserStatus;
+}
+
+export interface AdminOverviewTrendPoint {
+  date: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+}
+
+export interface AdminHealthChecks {
+  database: boolean;
+  redis: boolean;
+  worker: boolean;
+  queueDepth: number | null;
+  mediaWorker: boolean;
+  mediaQueueDepth: number | null;
+  storage: boolean;
+}
+
+export interface AdminHealthStorageProbe {
+  /** 启动探测是否通过；null = 当前后端未写入探测（如 local 后端） */
+  ok: boolean | null;
+  addressing: string | null;
+  responseOverrides: boolean | null;
+  browserCors: boolean | null;
+  /** 端点时钟偏差（秒）；无探测数据时为 null */
+  clockSkewSeconds: number | null;
+}
+
+export interface AdminHealthProcess {
+  startedAt: string | null;
+  uptimeSeconds: number | null;
+  rssBytes: number | null;
+  nodeVersion: string;
+}
+
+export interface AdminHealthLatencies {
+  /** 与就绪检查同一次探测内记录的 SELECT 1 耗时（毫秒） */
+  databaseMs: number | null;
+  /** 与就绪检查同一次探测内记录的 PING 耗时（毫秒） */
+  redisMs: number | null;
+}
+
+export interface AdminHealthHost {
+  hostname: string;
+  pid: number;
+  platform: string;
+  arch: string;
+  cpuCount: number;
+  /** 进程启动以来平均 CPU 占用（单核百分比，多核可超过 100） */
+  cpuPercent: number | null;
+  /** 平台不支持时为 null（如 Windows） */
+  loadAverage: [number, number, number] | null;
+  memoryTotalBytes: number | null;
+  memoryAvailableBytes: number | null;
+  heapUsedBytes: number | null;
+  heapTotalBytes: number | null;
+  externalBytes: number | null;
+}
+
+export interface AdminHealthDatabase {
+  version: string | null;
+  sizeBytes: number | null;
+  /** pg_stat_activity 全库口径（含其他实例与运维连接） */
+  connectionsTotal: number | null;
+  connectionsActive: number | null;
+  connectionsIdle: number | null;
+  connectionsIdleInTransaction: number | null;
+  /** 本实例连接池上限（DATABASE_POOL_MAX） */
+  poolMax: number | null;
+  /** pg_stat_database 累计口径 */
+  transactions: number | null;
+  rollbacks: number | null;
+  deadlocks: number | null;
+}
+
+export interface AdminHealthRedis {
+  version: string | null;
+  uptimeSeconds: number | null;
+  usedMemoryBytes: number | null;
+  peakMemoryBytes: number | null;
+  /** INFO maxmemory 为 0（未设上限）或字段不可用时为 null */
+  maxMemoryBytes: number | null;
+  maxMemoryPolicy: string | null;
+  connectedClients: number | null;
+  blockedClients: number | null;
+  keys: number | null;
+  opsPerSecond: number | null;
+  /** keyspace_hits / (keyspace_hits + keyspace_misses)；无访问样本时为 null */
+  hitRate: number | null;
+  expiredKeys: number | null;
+  evictedKeys: number | null;
+}
+
+export interface AdminHealthQueueBreakdown {
+  waiting: number | null;
+  active: number | null;
+  delayed: number | null;
+  failed: number | null;
+  completed: number | null;
+}
+
+export type AdminHealthMediaPoolName = "ffmpeg_heavy" | "ffmpeg_light" | "sharp";
+
+export interface AdminHealthMediaPool {
+  pool: AdminHealthMediaPoolName;
+  active: number;
+  pending: number;
+  capacity: number;
+}
+
+export interface AdminHealthStorageGc {
+  runsOk: number;
+  runsPartial: number;
+  runsFailed: number;
+  reclaimedBytes: number;
+  /** 进程内最近一次 GC 周期；进程重启后为 null */
+  lastRunAt: string | null;
+  lastResult: AdminStorageGcResult | null;
+}
+
+export interface AdminHealthProcessing {
+  taskQueue: AdminHealthQueueBreakdown | null;
+  mediaQueue: AdminHealthQueueBreakdown | null;
+  mediaPools: AdminHealthMediaPool[];
+  mediaRejectedTotal: number | null;
+  storageGc: AdminHealthStorageGc;
+}
+
+export interface AdminHealthStorage {
+  backend: AdminStorageBackend | null;
+  /** 仅 local 后端提供数据目录所在磁盘；s3 后端或读取失败时为 null */
+  disk: AdminStorageDisk | null;
+}
+
+export interface AdminHealthResponse {
+  generatedAt: string;
+  ready: boolean;
+  checks: AdminHealthChecks;
+  latencies: AdminHealthLatencies;
+  process: AdminHealthProcess;
+  host: AdminHealthHost;
+  database: AdminHealthDatabase;
+  redis: AdminHealthRedis;
+  processing: AdminHealthProcessing;
+  storage: AdminHealthStorage;
+  storageProbe: AdminHealthStorageProbe;
+}
+
+export interface AdminOverviewResponse {
+  rangeDays: AdminOverviewRange;
+  generatedAt: string;
+  users: {
+    total: number;
+    active: number;
+    disabled: number;
+    newInRange: number;
+    newPrevious: number;
+  };
+  tasks: {
+    totalInRange: number;
+    previousTotal: number;
+    succeeded: number;
+    failed: number;
+    cancelled: number;
+    inFlight: number;
+    /** succeeded / (succeeded + failed)；无终态样本时为 null */
+    successRate: number | null;
+    trend: AdminOverviewTrendPoint[];
+  };
+  storage: {
+    usedBytes: number;
+    fileCount: number;
+  };
+  capability: Array<{ type: string; count: number }>;
+  attention: {
+    failedTasks24h: number;
+    topErrorCode: string | null;
+    failedRenditions: number;
+    gcDryRun: boolean;
+  };
+  health: {
+    status: "ready" | "not_ready";
+    checks: AdminHealthChecks;
+  };
+  recentTasks: Array<{
+    id: string;
+    type: string;
+    status: string;
+    errorCode: string | null;
+    userId: number;
+    username: string;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminSettingNumericConstraints {
+  /** 是否只接受整数（安全整数） */
+  integer: boolean;
+  min: number;
+  /** true 时下界为开区间（value > min），默认闭区间（value >= min） */
+  minExclusive?: boolean;
+  max: number;
+}
+
+export interface AdminSettingItem {
+  key: string;
+  /** 库中当前文本（密钥键亦返回原值，默认掩码展示） */
+  value: string;
+  configured: boolean;
+  default: string;
+  apply: "hot" | "restart";
+  secret: boolean;
+  kind: "boolean" | "number" | "enum" | "text";
+  options?: string[];
+  numeric?: AdminSettingNumericConstraints;
+}
+
+export interface AdminSettingsResponse {
+  items: AdminSettingItem[];
+  hotCount: number;
+  restartCount: number;
+}
+
+export interface AdminSettingsSaveResponse {
+  saved: string[];
+  restartRequired: boolean;
+}
+
+export type AdminStorageBackend = "local" | "s3";
+
+export interface AdminStorageDisk {
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  usagePercent: number | null;
+}
+
+export type AdminStorageGcResult = "ok" | "partial" | "failed";
+
+export interface AdminStorageTopUser {
+  userId: number;
+  username: string;
+  displayName: string;
+  usedBytes: number;
+  fileCount: number;
+}
+
+export type AdminStorageRenditionCounts = Record<"pending" | "running" | "ready" | "failed", number>;
+
+export interface AdminStorageFailedRendition {
+  id: string;
+  sourceKey: string;
+  kind: string;
+  errorCode: string | null;
+  attempts: number;
+  updatedAt: string;
+}
+
+export interface AdminStorageRenditions {
+  total: number;
+  byStatus: AdminStorageRenditionCounts;
+  failedRecent: AdminStorageFailedRendition[];
+}
+
+export interface AdminStoragePolicy {
+  /** 已保存配置（storage.backend）；重启生效 */
+  backend: AdminStorageBackend;
+  upstreamRefDelivery: "signed-url" | "base64";
+  /** 0 表示不限量 */
+  defaultQuotaMb: number;
+  gcDryRun: boolean;
+  gcGraceHours: number;
+  gcIntervalSeconds: number;
+  gcStartupDelaySeconds: number;
+  gcBatchSize: number;
+  derivedTtlHours: number;
+  stagingMaxAgeHours: number;
+}
+
+export interface AdminStorageGc {
+  /** 进程内最近一次 GC 周期；进程重启后为 null */
+  lastRunAt: string | null;
+  lastResult: AdminStorageGcResult | null;
+  runsOk: number;
+  runsPartial: number;
+  runsFailed: number;
+  reclaimedBytes: number;
+}
+
+export interface AdminStorageResponse {
+  generatedAt: string;
+  /** 当前运行后端；尚未初始化时为 null */
+  backend: AdminStorageBackend | null;
+  /** 仅 local 后端且磁盘读取成功时返回 */
+  disk: AdminStorageDisk | null;
+  totals: {
+    usedBytes: number;
+    fileCount: number;
+  };
+  topUsers: AdminStorageTopUser[];
+  renditions: AdminStorageRenditions;
+  policy: AdminStoragePolicy;
+  gc: AdminStorageGc;
+}
+
+export type AdminTaskStatus = "pending" | "processing" | "completed" | "failed" | "cancelled";
+export type AdminTaskType = "image" | "video" | "llm";
+export type AdminTaskRange = "all" | "today" | "7" | "30";
+
+export interface AdminTaskListItem {
+  id: string;
+  userId: number;
+  username: string;
+  type: string;
+  model: string | null;
+  status: string;
+  errorCode: string | null;
+  retryCount: number;
+  /** 空白折叠、最多 120 字符（超长追加 …）的提示词摘要 */
+  promptPreview: string;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface AdminTaskListResponse {
+  items: AdminTaskListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AdminTaskListQuery {
+  page: number;
+  pageSize: number;
+  search?: string;
+  status?: AdminTaskStatus;
+  type?: AdminTaskType;
+  range: AdminTaskRange;
+}
+
+export type AdminTaskStatusCounts = Record<AdminTaskStatus, number>;
+
+export interface AdminTaskFailureCode {
+  errorCode: string | null;
+  count: number;
+}
+
+export interface AdminTaskSummary {
+  generatedAt: string;
+  total: number;
+  byStatus: AdminTaskStatusCounts;
+  failureCodes: AdminTaskFailureCode[];
+}
+
+export interface AdminTaskSummaryQuery {
+  search?: string;
+  type?: AdminTaskType;
+  range: AdminTaskRange;
+}
+
+export interface AdminTaskDetail {
+  id: string;
+  userId: number;
+  username: string;
+  displayName: string;
+  nodeId: string;
+  type: string;
+  model: string | null;
+  protocol: string | null;
+  prompt: string;
+  config: Record<string, unknown>;
+  refImages: string[];
+  refAudios: string[];
+  refVideos: string[];
+  /** 存储 key 原值（管理端不签发访问 URL） */
+  resultUrls: string[];
+  resultText: string | null;
+  status: string;
+  error: string | null;
+  errorCode: string | null;
+  retryCount: number;
+  upstreamTaskId: string | null;
+  submissionState: string;
+  nextPollAt: string | null;
+  asyncPollAttempts: number;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

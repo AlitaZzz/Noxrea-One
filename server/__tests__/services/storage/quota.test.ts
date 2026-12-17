@@ -1,6 +1,7 @@
 /**
  * Per-user 存储配额单点单测（specs/storage/storage-user-quota.md）：
  * 聚合口径（SUM→Number、BigInt 列安全域换算）、MB→字节换算、
+ * 专属覆盖优先于全局默认（COALESCE 级联，0 亦为显式覆盖）、
  * 大小已知通道预检（边界相等放行、不限量短路不触库）、
  * 二元门槛（0=不限量永不触发、恰好占满拒绝）、
  * me 摘要序列化（配置哨兵 0 → null，不出配置域）。
@@ -10,10 +11,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   aggregate: vi.fn(),
   findUnique: vi.fn(),
+  userFindUnique: vi.fn(),
 }));
 
 vi.mock("@server/core/database/client", () => ({
-  prisma: { fileObject: { findUnique: mocks.findUnique, aggregate: mocks.aggregate } },
+  prisma: {
+    fileObject: { findUnique: mocks.findUnique, aggregate: mocks.aggregate },
+    user: { findUnique: mocks.userFindUnique },
+  },
 }));
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 
@@ -33,6 +38,7 @@ beforeEach(() => {
   resetTestSettings();
   mocks.aggregate.mockResolvedValue({ _sum: { size: null } });
   mocks.findUnique.mockResolvedValue(null);
+  mocks.userFindUnique.mockResolvedValue(null);
 });
 
 describe("getUserUsage", () => {
@@ -48,18 +54,40 @@ describe("getUserUsage", () => {
 });
 
 describe("getQuotaBytes", () => {
-  it("MB 值换算为字节", () => {
+  it("无覆盖时按全局默认 MB 值换算为字节", async () => {
     resetTestSettings({ "storage.quota.default_mb": 2 });
-    expect(getQuotaBytes()).toBe(2 * MB);
+    await expect(getQuotaBytes(7)).resolves.toBe(2 * MB);
+    expect(mocks.userFindUnique).toHaveBeenCalledWith({
+      where: { id: 7 },
+      select: { quotaBytes: true },
+    });
   });
 
-  it("不限量哨兵 0 即 0 字节", () => {
-    expect(getQuotaBytes()).toBe(0);
+  it("全局不限量哨兵 0 即 0 字节", async () => {
+    await expect(getQuotaBytes(7)).resolves.toBe(0);
+  });
+
+  it("专属覆盖优先于全局默认，BigInt 列转 Number", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 2 });
+    mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: BigInt(3 * MB) });
+    await expect(getQuotaBytes(7)).resolves.toBe(3 * MB);
+  });
+
+  it("专属覆盖 0 为显式不限量（压过全局限量）", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 5 });
+    mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: BigInt(0) });
+    await expect(getQuotaBytes(7)).resolves.toBe(0);
+  });
+
+  it("覆盖为 null（或用户行不存在）回落全局默认", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 4 });
+    mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: null });
+    await expect(getQuotaBytes(7)).resolves.toBe(4 * MB);
   });
 });
 
 describe("findQuotaViolation（大小已知通道）", () => {
-  it("不限量（0）短路放行，不触库", async () => {
+  it("不限量（0）短路放行，不触聚合查询", async () => {
     await expect(findQuotaViolation(7, 100)).resolves.toBeNull();
     expect(mocks.aggregate).not.toHaveBeenCalled();
   });
@@ -109,10 +137,26 @@ describe("findQuotaViolation（大小已知通道）", () => {
       quotaBytes: MB,
     });
   });
+
+  it("专属覆盖生效：全局不限量但用户被设 1 MB 时仍按覆盖判定", async () => {
+    mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: BigInt(MB) });
+    mocks.aggregate.mockResolvedValueOnce({ _sum: { size: BigInt(819200) } });
+    await expect(findQuotaViolation(7, 300000)).resolves.toEqual({
+      usedBytes: 819200,
+      quotaBytes: MB,
+    });
+  });
+
+  it("专属覆盖 0（不限量）压过全局限量，不触聚合查询", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 1 });
+    mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: BigInt(0) });
+    await expect(findQuotaViolation(7, 300000)).resolves.toBeNull();
+    expect(mocks.aggregate).not.toHaveBeenCalled();
+  });
 });
 
 describe("findQuotaGateViolation（大小未知通道二元门槛）", () => {
-  it("不限量（0）永不触发，不触库", async () => {
+  it("不限量（0）永不触发，不触聚合查询", async () => {
     await expect(findQuotaGateViolation(7)).resolves.toBeNull();
     expect(mocks.aggregate).not.toHaveBeenCalled();
   });
@@ -128,6 +172,12 @@ describe("findQuotaGateViolation（大小未知通道二元门槛）", () => {
     mocks.aggregate.mockResolvedValueOnce({ _sum: { size: BigInt(MB - 1) } });
     await expect(findQuotaGateViolation(7)).resolves.toBeNull();
   });
+
+  it("专属覆盖参与二元门槛判定", async () => {
+    mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: BigInt(MB) });
+    mocks.aggregate.mockResolvedValueOnce({ _sum: { size: BigInt(MB) } });
+    await expect(findQuotaGateViolation(7)).resolves.toEqual({ usedBytes: MB, quotaBytes: MB });
+  });
 });
 
 describe("getStorageSummary（me 响应摘要）", () => {
@@ -138,6 +188,13 @@ describe("getStorageSummary（me 响应摘要）", () => {
   });
 
   it("不限量：配置哨兵 0 转译为 null，不出配置域", async () => {
+    mocks.aggregate.mockResolvedValueOnce({ _sum: { size: 1000n } });
+    await expect(getStorageSummary(7)).resolves.toEqual({ usedBytes: 1000, quotaBytes: null });
+  });
+
+  it("专属覆盖 0 → null（不限量）", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 2 });
+    mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: BigInt(0) });
     mocks.aggregate.mockResolvedValueOnce({ _sum: { size: 1000n } });
     await expect(getStorageSummary(7)).resolves.toEqual({ usedBytes: 1000, quotaBytes: null });
   });

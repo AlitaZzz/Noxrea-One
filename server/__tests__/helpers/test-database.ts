@@ -32,15 +32,23 @@ const LOCK_NAMESPACE = "leosa-test-db:";
  */
 const STATEMENT_TIMEOUT_MS = 90_000;
 
+export interface TestDatabaseUrlOptions {
+  timeoutMs?: number;
+  sessionTimeZone?: string;
+}
+
 /**
- * 给测试库连接串附加服务端 statement_timeout，保留调用方已有的查询参数与 options。
+ * 给测试库连接串附加服务端 statement_timeout（及可选的会话时区），保留调用方已有的查询参数与 options。
  * node-postgres 把 `options` 原样传给 PostgreSQL 启动参数，`-c` 逐项生效。
  */
-export function withStatementTimeout(url: string, timeoutMs = STATEMENT_TIMEOUT_MS): string {
+export function withStatementTimeout(url: string, options: TestDatabaseUrlOptions = {}): string {
+  const { timeoutMs = STATEMENT_TIMEOUT_MS, sessionTimeZone } = options;
   const parsed = new URL(url);
   const existing = parsed.searchParams.get("options");
-  const timeoutOption = `-c statement_timeout=${timeoutMs}`;
-  parsed.searchParams.set("options", existing ? `${existing} ${timeoutOption}` : timeoutOption);
+  const clauses = [`-c statement_timeout=${timeoutMs}`];
+  if (sessionTimeZone) clauses.push(`-c TimeZone=${sessionTimeZone}`);
+  const appended = clauses.join(" ");
+  parsed.searchParams.set("options", existing ? `${existing} ${appended}` : appended);
   return parsed.toString();
 }
 
@@ -92,7 +100,9 @@ async function truncatePublicTables(client: Client): Promise<void> {
  * 在 beforeAll 中调用：校验测试库、获取跨 worker 文件锁、清空表、切换 DATABASE_URL。
  * 返回的 cleanup 必须在 afterAll 中调用（关闭 Prisma、恢复环境变量、释放锁）。
  */
-export async function setupTestDatabase(): Promise<() => Promise<void>> {
+export async function setupTestDatabase(
+  options: TestDatabaseUrlOptions = {},
+): Promise<() => Promise<void>> {
   const testUrl = testDatabaseUrl;
   if (!testUrl) throw new Error("TEST_DATABASE_URL 未设置，不能在启用真实库用例时调用 setupTestDatabase。");
 
@@ -114,7 +124,7 @@ export async function setupTestDatabase(): Promise<() => Promise<void>> {
   const previousUrl = process.env.DATABASE_URL;
   const previousLogLevel = process.env.LOG_LEVEL;
   // 应用侧连接附加服务端 statement_timeout；校验始终针对原始 TEST_DATABASE_URL。
-  process.env.DATABASE_URL = withStatementTimeout(testUrl);
+  process.env.DATABASE_URL = withStatementTimeout(testUrl, options);
   process.env.LOG_LEVEL = "ERROR";
   let cleaned = false;
 

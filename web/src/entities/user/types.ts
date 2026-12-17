@@ -18,8 +18,17 @@ export interface StorageSummary {
   quotaBytes: number | null;
 }
 
-/** GET/PUT /api/auth/me 响应：用户契约字段 + 存储摘要（两处理器恒组合，同资源表示一致） */
-export interface MeResponse extends UserInfo {
+/**
+ * 会话用户载荷：身份契约 + 服务端返回的角色。
+ * role 只保留在 store 的内存会话态（用于管理后台入口与路由门判定），
+ * 不进入 UserInfo、不写入 leosa-user 持久 cookie（specs/platform/admin-console.md D1）。
+ */
+export interface SessionUserPayload extends UserInfo {
+  role: string;
+}
+
+/** GET/PUT /api/auth/me 响应：用户契约字段 + 会话角色 + 存储摘要（两处理器恒组合，同资源表示一致） */
+export interface MeResponse extends SessionUserPayload {
   storage: StorageSummary;
 }
 

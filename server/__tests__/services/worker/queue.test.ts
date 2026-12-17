@@ -250,18 +250,40 @@ describe("cancelQueuedTask", () => {
 });
 
 describe("getQueueHealth", () => {
-  it("redis 可达 → 单条命令取三个状态计数并汇总", async () => {
-    mocks.queueInstance.getJobCounts.mockResolvedValue({ waiting: 1, delayed: 2, active: 3 });
+  const ZERO_COUNTS = { waiting: 0, active: 0, delayed: 0, failed: 0, completed: 0 };
 
-    await expect(getQueueHealth()).resolves.toEqual({ redis: true, queueDepth: 6 });
+  it("redis 可达 → 单条命令取五个状态计数，深度只汇总 waiting + delayed + active", async () => {
+    mocks.queueInstance.getJobCounts.mockResolvedValue({
+      waiting: 1,
+      delayed: 2,
+      active: 3,
+      failed: 4,
+      completed: 5,
+    });
 
-    expect(mocks.queueInstance.getJobCounts).toHaveBeenCalledWith("waiting", "delayed", "active");
+    await expect(getQueueHealth()).resolves.toEqual({
+      redis: true,
+      queueDepth: 6,
+      counts: { waiting: 1, active: 3, delayed: 2, failed: 4, completed: 5 },
+    });
+
+    expect(mocks.queueInstance.getJobCounts).toHaveBeenCalledWith(
+      "waiting",
+      "active",
+      "delayed",
+      "failed",
+      "completed",
+    );
   });
 
-  it("redis 异常 → 降级上报 redis=false / queueDepth=null", async () => {
+  it("redis 异常 → 降级上报 redis=false / queueDepth=null / counts=null", async () => {
     mocks.queueInstance.getJobCounts.mockRejectedValue(new Error("redis down"));
 
-    await expect(getQueueHealth()).resolves.toEqual({ redis: false, queueDepth: null });
+    await expect(getQueueHealth()).resolves.toEqual({
+      redis: false,
+      queueDepth: null,
+      counts: null,
+    });
   });
 
   it("读数未结算时并发调用共用同一条命令，结算后都拿到结果", async () => {
@@ -277,12 +299,16 @@ describe("getQueueHealth", () => {
     expect(mocks.queueInstance.getJobCounts).toHaveBeenCalledTimes(1);
 
     settle({ waiting: 0, delayed: 0, active: 0 });
-    await expect(first).resolves.toEqual({ redis: true, queueDepth: 0 });
-    await expect(second).resolves.toEqual({ redis: true, queueDepth: 0 });
+    await expect(first).resolves.toEqual({ redis: true, queueDepth: 0, counts: ZERO_COUNTS });
+    await expect(second).resolves.toEqual({ redis: true, queueDepth: 0, counts: ZERO_COUNTS });
     expect(mocks.queueInstance.getJobCounts).toHaveBeenCalledTimes(1);
 
     // 结算后闸门放开：下一次读数重新取数
-    await expect(getQueueHealth()).resolves.toEqual({ redis: true, queueDepth: 0 });
+    await expect(getQueueHealth()).resolves.toEqual({
+      redis: true,
+      queueDepth: 0,
+      counts: ZERO_COUNTS,
+    });
     expect(mocks.queueInstance.getJobCounts).toHaveBeenCalledTimes(2);
   });
 
@@ -298,16 +324,20 @@ describe("getQueueHealth", () => {
 
       const first = getQueueHealth();
       await vi.advanceTimersByTimeAsync(1_000);
-      await expect(first).resolves.toEqual({ redis: false, queueDepth: null });
+      await expect(first).resolves.toEqual({ redis: false, queueDepth: null, counts: null });
 
       const second = getQueueHealth();
       await vi.advanceTimersByTimeAsync(1_000);
-      await expect(second).resolves.toEqual({ redis: false, queueDepth: null });
+      await expect(second).resolves.toEqual({ redis: false, queueDepth: null, counts: null });
       expect(mocks.queueInstance.getJobCounts).toHaveBeenCalledTimes(1);
 
       settle({ waiting: 0, delayed: 0, active: 0 });
       await vi.advanceTimersByTimeAsync(0);
-      await expect(getQueueHealth()).resolves.toEqual({ redis: true, queueDepth: 0 });
+      await expect(getQueueHealth()).resolves.toEqual({
+        redis: true,
+        queueDepth: 0,
+        counts: ZERO_COUNTS,
+      });
       expect(mocks.queueInstance.getJobCounts).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();

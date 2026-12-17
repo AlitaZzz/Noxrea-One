@@ -26,6 +26,7 @@ import { taskWatcher } from "@server/services/tasks/watcher";
 import { logger } from "@server/core/logger";
 import { logEvent } from "@server/core/logger/utils";
 import { getSetting } from "@server/core/settings";
+import { startSettingsSync, stopSettingsSync } from "@server/services/settings/runtime";
 import { startServer, stopServer } from "@server/http/server";
 
 async function main(): Promise<void> {
@@ -33,6 +34,10 @@ async function main(): Promise<void> {
 
   // 1. 初始化（配置、迁移、设置、Redis 探测、Gateway、存储、GC）
   await bootstrap();
+
+  // 1b. 设置快照刷新同步：订阅刷新通知 + 兜底对账（specs/platform/system-settings-db.md 规则 8）；
+  //     消费方适配在快照替换后按当前运行态调容，worker 尚未启动时为空操作
+  startSettingsSync();
 
   // 2. 启动 HTTP 服务器
   await startServer();
@@ -50,9 +55,10 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logEvent("server", { stage: "shutdown_requested" });
 
-    // 4a. 停止接受新 HTTP 连接，随后断开请求路径 Redis（限流与鉴权快照共用；
-    //     此后不应再有 HTTP 请求）
+    // 4a. 停止接受新 HTTP 连接；随后停止设置刷新同步（不再处理通知 / 对账），
+    //     再断开请求路径 Redis（限流与鉴权快照共用；此后不应再有 HTTP 请求）
     await stopServer();
+    await stopSettingsSync();
     await closeRateLimit();
     await closeRequestPathRedis();
 

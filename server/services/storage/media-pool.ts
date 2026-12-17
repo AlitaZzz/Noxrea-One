@@ -1,6 +1,7 @@
 /**
  * 媒体处理并发池：ffmpeg 重型 / ffmpeg 轻型 / sharp 三个全局池（specs/media/media-processing-concurrency.md）。
- * 上限、队列深度、等待时限来自运行期设置（media.*），改库重启生效。
+ * 上限、队列深度、等待时限来自运行期设置（media.*）；并发上限随设置快照热更新，
+ * 由 applyMediaPoolSettings() 对已创建的池运行期调容（队列深度与等待时限在调用时读取）。
  *
  * 重型池（整段解码 / 重编码）两级准入：先取属主用户的个人名额，再取全局槽位，
  * 释放顺序相反。每人至多 user_max_concurrency 个请求进入全局阶段，全局 FIFO
@@ -67,7 +68,7 @@ export class MediaPoolBusyError extends Error {
 
 const pools = new Map<MediaPoolName, BoundedGate>();
 
-/** 槽位数在首次使用时按设置快照固定；设置只在重启后变化 */
+/** 槽位数首次使用时按设置快照创建；之后随设置快照热更新经 applyMediaPoolSettings 调容 */
 function getPoolGate(pool: MediaPoolName): BoundedGate {
   let gate = pools.get(pool);
   if (!gate) {
@@ -75,6 +76,38 @@ function getPoolGate(pool: MediaPoolName): BoundedGate {
     pools.set(pool, gate);
   }
   return gate;
+}
+
+/** 设置快照刷新后按当前快照重配已存在的池容量（未创建的池首次使用时会读取新值） */
+export function applyMediaPoolSettings(): void {
+  for (const [pool, gate] of pools) {
+    gate.reconfigure(getSetting(POOL_SETTING_KEYS[pool].maxConcurrency));
+  }
+}
+
+export interface MediaPoolSnapshot {
+  pool: MediaPoolName;
+  active: number;
+  pending: number;
+  capacity: number;
+}
+
+const MEDIA_POOL_NAMES: readonly MediaPoolName[] = ["ffmpeg_heavy", "ffmpeg_light", "sharp"];
+
+/**
+ * 三个媒体并发池的只读快照（健康页展示）。未创建过的池不因读取而懒建：
+ * 容量直接取当前设置快照，活跃与等待为 0。
+ */
+export function getMediaPoolSnapshots(): MediaPoolSnapshot[] {
+  return MEDIA_POOL_NAMES.map((pool) => {
+    const gate = pools.get(pool);
+    return {
+      pool,
+      active: gate?.activeCount ?? 0,
+      pending: gate?.pendingCount ?? 0,
+      capacity: gate?.capacity ?? getSetting(POOL_SETTING_KEYS[pool].maxConcurrency),
+    };
+  });
 }
 
 function wrapRejection(pool: MediaPoolName, scope: MediaPoolScope, err: unknown): never {

@@ -34,6 +34,8 @@ model User {
   theme           String    @default("dark") @map("theme")
   language        String    @default("zh") @map("lang")
   isActive        Boolean   @default(true) @map("is_active")
+  // 存储配额覆盖（字节）：NULL = 跟随全局 storage.quota.default_mb；0 = 不限量（specs/storage/storage-user-quota.md）
+  quotaBytes      BigInt?   @map("quota_bytes")
   // 凭据版本号：密码修改时递增，JWT payload 携带签发时的值，
   // 与库中不一致即视为已吊销（旧 token 立即失效）
   tokenVersion    Int       @default(0) @map("token_version")
@@ -97,7 +99,8 @@ model GenerationTask {
   user User @relation(fields: [userId], references: [id])
 
   @@index([userId, createdAt])
-  @@index([status])
+  @@index([status, createdAt])
+  @@index([createdAt])
   @@map("generation_tasks")
 }
 
@@ -405,4 +408,24 @@ model SystemSetting {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("system_settings")
+}
+
+// ──────────────────────────────────────────
+// 13. AdminAuditLog（管理后台敏感写操作审计，specs/platform/admin-console.md）
+// ──────────────────────────────────────────
+// 与业务写入同事务落库：审计失败即回滚业务写。before/after 只存脱敏快照（密钥键值以 [redacted] 占位）。
+model AdminAuditLog {
+  id         Int      @id @default(autoincrement())
+  operatorId Int      @map("operator_id")
+  action     String   @map("action") // settings.save | user.disable | user.enable | user.role_change | user.quota_override_set | user.quota_override_clear | user.revoke_sessions
+  targetType String   @map("target_type") // settings | user
+  targetId   String   @map("target_id")
+  before     Json?    @map("before")
+  after      Json?    @map("after")
+  ip         String?  @map("ip")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+  @@map("admin_audit_logs")
 }

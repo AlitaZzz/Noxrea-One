@@ -9,8 +9,8 @@ import type { UserInfo } from "./types";
 
 /**
  * 把服务端用户响应收口为 UserInfo 契约字段。
- * 服务端 toPublicUser 还会返回 email/role/displayName 等字段，它们不得进入 store 与持久 cookie；
- * 所有服务端响应进入 store 的入口（/me、登录、注册、设置保存）都经本函数转换。
+ * 服务端 toPublicUser 还会返回 email/role/displayName 等字段，它们不得进入持久 cookie；
+ * 身份契约只由本函数产出。role 不属于持久缓存，只由 store 从 /me、登录、注册与资料更新响应写入内存会话态。
  */
 export function toUserInfo(user: UserInfo): UserInfo {
   return {

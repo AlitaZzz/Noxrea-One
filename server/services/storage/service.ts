@@ -6,6 +6,7 @@
 
 import { buildManagedFileUrl } from "@leosa/shared/url";
 import { getSetting } from "@server/core/settings";
+import { missingS3ConnectionSettings } from "@server/core/settings/s3";
 import { LocalStorageBackend } from "./backends/local";
 import { S3Backend, type S3BackendOptions } from "./backends/s3";
 import type { StorageBackend, StorageProbeReport } from "./backend";
@@ -80,17 +81,13 @@ function buildBackendFromSettings(): StorageBackend {
  */
 export function missingS3Settings(): string[] {
   const o = s3OptionsFromSettings();
-  return (
-    [
-      ["endpoint", o.endpoint],
-      ["bucket", o.bucket],
-      ["region", o.region],
-      ["access_key_id", o.accessKeyId],
-      ["secret_access_key", o.secretAccessKey],
-    ] as Array<[string, string]>
-  )
-    .filter(([, value]) => value.trim() === "")
-    .map(([key]) => `storage.s3.${key}`);
+  return missingS3ConnectionSettings({
+    endpoint: o.endpoint,
+    bucket: o.bucket,
+    region: o.region,
+    accessKeyId: o.accessKeyId,
+    secretAccessKey: o.secretAccessKey,
+  });
 }
 
 /**
@@ -122,6 +119,21 @@ export function getStorageBackend(): StorageBackend {
     throw new Error("Storage backend not initialized; call bootstrap() first");
   }
   return backend;
+}
+
+export interface StorageRuntimeInfo {
+  backend: "local" | "s3";
+  /** local 后端的数据根目录（仅用于健康页磁盘统计）；s3 后端为 null */
+  diskRoot: string | null;
+}
+
+/** 当前存储后端的运行期信息（管理后台健康页展示；未初始化返回 null） */
+export function storageRuntimeInfo(): StorageRuntimeInfo | null {
+  if (!backend) return null;
+  if (backend instanceof LocalStorageBackend) {
+    return { backend: "local", diskRoot: backend.baseDir };
+  }
+  return { backend: "s3", diskRoot: null };
 }
 
 /**

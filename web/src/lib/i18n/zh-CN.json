@@ -928,6 +928,16 @@
       "conflict": "资源状态已变化，请刷新后重试",
       "rate_limited": "操作过于频繁，请稍后重试"
     },
+    "admin": {
+      "forbidden": "需要管理员权限",
+      "user_not_found": "目标用户不存在",
+      "protected_self": "不能禁用或降级当前登录的管理员账号",
+      "last_admin_protected": "不能禁用或降级最后一个启用状态的管理员",
+      "settings_invalid": "设置值非法：{{keys}}",
+      "s3_settings_missing": "S3 必填配置缺失：{{keys}}",
+      "quota_invalid": "配额值非法（需为 0–{{max}} 的整数 MB）",
+      "task_not_found": "任务不存在"
+    },
     "auth": {
       "not_authenticated": "未登录",
       "token_invalid": "登录凭证无效或已过期",
@@ -1066,7 +1076,12 @@
       "provider_not_found": "供应商不存在或已被删除",
       "ssrf_blocked": "供应商地址被安全策略拦截",
       "unknown_capability": "未知的 generation 生成类型",
-      "upstream_no_result": "服务商未返回结果，也未返回任务 ID"
+      "upstream_no_result": "服务商未返回结果，也未返回任务 ID",
+      "submission_uncertain": "已提交给服务商但无法确认是否受理，为避免重复提交已停止重试",
+      "download_failed": "生成结果下载失败",
+      "interrupted_retry_exhausted": "任务多次执行中断，重试预算已耗尽，请重新发起生成",
+      "interrupted_no_resubmit": "任务执行中断，为避免重复提交已停止重试",
+      "reference_unavailable": "参考素材无法读取或已失效，请重新上传后重试"
     },
     "agent": {
       "session_not_found": "会话不存在",
@@ -1613,6 +1628,1121 @@
       "display": "展示",
       "handwriting": "手写",
       "monospace": "等宽"
+    }
+  },
+  "admin": {
+    "entry": "管理后台",
+    "nav": {
+      "group": {
+        "operations": "运营",
+        "resources": "资源",
+        "configuration": "配置"
+      },
+      "overview": "概览",
+      "users": "用户管理",
+      "tasks": "生成任务",
+      "storage": "存储与文件",
+      "settings": "系统设置",
+      "health": "系统健康"
+    },
+    "shell": {
+      "brand": "Leosa",
+      "title": "管理后台",
+      "navLabel": "管理后台导航",
+      "breadcrumbLabel": "面包屑导航",
+      "collapse": "收起侧栏",
+      "expand": "展开侧栏",
+      "backToStudio": "返回创作台",
+      "openNav": "打开导航",
+      "accountMenu": "账号菜单",
+      "themeToggle": "切换明暗主题",
+      "adminBadge": "管理员",
+      "defaultUser": "管理员"
+    },
+    "common": {
+      "unlimited": "不限量",
+      "retry": "重试",
+      "backToStudio": "返回创作台"
+    },
+    "errors": {
+      "loadFailed": "加载失败",
+      "forbidden": "需要管理员权限",
+      "forbiddenDesc": "当前账号无权访问管理后台，或权限已被收回。",
+      "actionFailed": "操作失败"
+    },
+    "overview": {
+      "title": "概览",
+      "description": "平台运行状态与关键指标 · 数据截至 {{time}}",
+      "rangeLabel": "统计范围",
+      "range7": "7 天",
+      "range30": "30 天",
+      "refresh": "刷新数据",
+      "kpi": {
+        "users": "用户总数",
+        "usersNew": "本周期新增 {{count}}",
+        "active": "启用中",
+        "disabled": "已禁用",
+        "tasks": "生成任务",
+        "tasksDelta": "较上一周期{{value}}",
+        "successRate": "成功率",
+        "failed": "失败",
+        "inFlight": "进行中",
+        "storage": "存储用量",
+        "fileObjects": "文件对象 {{count}} 个",
+        "storageHint": "全站 file_objects.size 汇总",
+        "health": "系统健康",
+        "healthy": "正常",
+        "unhealthy": "异常",
+        "ready": "就绪",
+        "notReady": "未就绪",
+        "checksPassed": "核心就绪检查 {{passed}}/{{total}} 通过",
+        "queueDepth": "队列深度 {{depth}}",
+        "worker": "任务 Worker",
+        "mediaWorker": "媒体 Worker",
+        "online": "在线",
+        "offline": "离线"
+      },
+      "delta": {
+        "up": "上升 {{value}}",
+        "down": "下降 {{value}}",
+        "flat": "持平",
+        "newValue": "新增 {{value}}"
+      },
+      "chart": {
+        "title": "生成任务趋势",
+        "desc": "{{range}} · 日均 {{avg}}",
+        "metricTotal": "任务量",
+        "metricSuccessRate": "成功率",
+        "ariaTotal": "生成任务量趋势图",
+        "ariaSuccessRate": "生成任务成功率趋势图",
+        "empty": "所选区间暂无生成任务",
+        "perDay": "{{value}} 条/日",
+        "rateAverage": "区间成功率 {{value}}",
+        "noRate": "—",
+        "tooltipTotal": "{{value}} 条",
+        "tooltipRate": "成功率 {{value}}",
+        "date": "日期 {{date}}"
+      },
+      "attention": {
+        "title": "需要关注",
+        "desc": "异常请求、媒体产物与配置状态",
+        "failedTasks": "近 24 小时失败任务 {{count}} 条",
+        "noFailedTasks": "近 24 小时无失败任务",
+        "topError": "主要错误分类 {{code}}",
+        "noErrors": "生成任务运行平稳",
+        "gcDryRun": "存储 GC 处于试运行",
+        "gcDryRunDesc": "storage.gc_dry_run = true，仅扫描不删除",
+        "gcNormal": "存储 GC 正常执行",
+        "gcNormalDesc": "storage.gc_dry_run = false",
+        "renditionsFailed": "媒体产物 {{count}} 个渲染失败",
+        "renditionsOk": "媒体产物渲染正常",
+        "renditionsFailedDesc": "media_renditions 状态为 failed",
+        "renditionsOkDesc": "无失败的媒体产物记录",
+        "healthOk": "服务健康检查正常",
+        "healthOkDesc": "数据库 / Redis / 存储探测全部通过",
+        "healthBad": "服务健康检查异常",
+        "healthBadDesc": "数据库 / Redis / 存储探测未全部通过",
+        "goSettings": "设置"
+      },
+      "capability": {
+        "title": "能力分布",
+        "desc": "近 {{days}} 天生成任务按类型",
+        "empty": "所选区间暂无生成任务"
+      },
+      "recentTasks": {
+        "title": "最近任务",
+        "desc": "最新创建的生成任务",
+        "empty": "暂无生成任务",
+        "columns": {
+          "task": "任务",
+          "type": "类型",
+          "user": "用户",
+          "status": "状态",
+          "createdAt": "创建时间"
+        }
+      },
+      "descriptionBase": "平台运行状态与关键指标"
+    },
+    "users": {
+      "title": "用户管理",
+      "description": "管理平台账号、角色与账号状态。禁用用户会立即吊销其会话。",
+      "searchPlaceholder": "搜索用户名、显示名、邮箱…",
+      "searchLabel": "搜索用户",
+      "roleFilter": "按角色筛选",
+      "statusFilter": "按状态筛选",
+      "allRoles": "全部角色",
+      "allStatuses": "全部状态",
+      "role": {
+        "admin": "管理员",
+        "user": "普通用户"
+      },
+      "status": {
+        "active": "正常",
+        "disabled": "已禁用"
+      },
+      "reset": "重置",
+      "total": "共 {{count}} 位用户",
+      "columns": {
+        "user": "用户",
+        "role": "角色",
+        "status": "状态",
+        "storage": "存储用量",
+        "projects": "项目",
+        "tasks": "生成任务",
+        "lastLogin": "最后登录",
+        "actions": "操作"
+      },
+      "actions": {
+        "detail": "详情",
+        "disable": "禁用",
+        "enable": "启用"
+      },
+      "noEmail": "未填写邮箱",
+      "noLastLogin": "从未登录",
+      "emptyTitle": "没有匹配的用户",
+      "emptyDesc": "请调整搜索或筛选条件",
+      "pagination": {
+        "summary": "显示 {{start}}–{{end}} 条，共 {{total}} 条",
+        "page": "第 {{page}} / {{totalPages}} 页",
+        "pageSize": "每页条数",
+        "pageSizeOption": "{{size}} 条 / 页",
+        "prev": "上一页",
+        "next": "下一页"
+      },
+      "disableConfirm": {
+        "title": "禁用用户 @{{username}}？",
+        "content": "禁用后该用户将无法登录，已签发的会话令牌立即失效。历史项目与文件数据保持不变，可随时重新启用。",
+        "confirm": "禁用用户"
+      },
+      "messages": {
+        "disabled": "已禁用 @{{username}}，会话已立即失效",
+        "enabled": "已启用 @{{username}}",
+        "roleChanged": "已将 @{{username}} 设为{{role}}",
+        "quotaSet": "已更新 @{{username}} 的专属存储配额",
+        "quotaCleared": "已清除 @{{username}} 的专属配额，恢复跟随全局默认",
+        "sessionsRevoked": "已吊销 @{{username}} 的全部会话"
+      },
+      "detail": {
+        "loading": "正在加载用户详情…",
+        "basic": "基本信息",
+        "usage": "用量与资源",
+        "userId": "用户 ID",
+        "username": "用户名",
+        "displayName": "显示名",
+        "email": "邮箱",
+        "createdAt": "注册时间",
+        "lastLogin": "最后登录",
+        "storageUsed": "存储用量",
+        "projects": "画布项目",
+        "tasks": "生成任务",
+        "tasksCompleted": "已完成 {{count}}",
+        "quotaUsage": "配额使用 {{pct}}%",
+        "quotaFollowGlobal": "配额跟随全局默认 storage.quota.default_mb（{{quota}}）",
+        "quotaOverride": "专属配额覆盖（{{quota}}），清除后恢复跟随全局默认（{{globalQuota}}）",
+        "actions": "管理操作",
+        "activeTitle": "账号状态",
+        "activeDesc": "禁用后无法登录，已签发会话立即失效",
+        "roleTitle": "角色",
+        "roleDesc": "管理员可访问本后台并执行管理操作",
+        "quotaTitle": "存储配额",
+        "quotaDescFollow": "跟随全局默认（{{quota}}） · 降低配额只限制后续增量写入，不删除既有内容",
+        "quotaDescOverride": "专属覆盖：{{quota}} · 降低配额只限制后续增量写入，不删除既有内容",
+        "quotaPlaceholder": "MB，0 表示不限量",
+        "quotaInputLabel": "专属存储配额（MB）",
+        "quotaSave": "设置",
+        "quotaClear": "恢复跟随",
+        "quotaInvalid": "配额需为非负整数（单位 MB，0 表示不限量）",
+        "revokeTitle": "吊销全部会话",
+        "revokeDesc": "使该用户所有已签发令牌立即失效（tokenVersion + 1）",
+        "revoke": "吊销会话",
+        "selfHint": "当前登录的管理员账号不能禁用或降级自己",
+        "auditHint": "所有管理操作会写入审计日志 admin_audit_logs（与业务写入同事务，密钥脱敏）。",
+        "revokeConfirmTitle": "吊销 @{{username}} 的全部会话？",
+        "revokeConfirmContent": "将该用户的 tokenVersion 递增 1，所有已签发令牌在下一个请求即失效，需要重新登录。",
+        "revokeConfirm": "吊销会话",
+        "fileCountLabel": "文件对象"
+      },
+      "ofQuota": "配额 {{quota}}"
+    },
+    "tasks": {
+      "title": "生成任务",
+      "description": "查看平台生成任务的执行记录、失败分类与只读详情。本页不提供取消、重试或删除操作。",
+      "refresh": "刷新数据",
+      "searchPlaceholder": "搜索任务 ID、提示词、模型、用户…",
+      "searchLabel": "搜索生成任务",
+      "statusFilter": "按状态筛选",
+      "typeFilter": "按类型筛选",
+      "rangeFilter": "按时间范围筛选",
+      "allStatuses": "全部状态",
+      "allTypes": "全部类型",
+      "allRanges": "全部时间",
+      "range": {
+        "today": "今日",
+        "7": "近 7 天",
+        "30": "近 30 天"
+      },
+      "reset": "重置",
+      "total": "共 {{count}} 条任务",
+      "type": {
+        "image": "图像",
+        "video": "视频",
+        "llm": "文本"
+      },
+      "status": {
+        "pending": "排队中",
+        "processing": "生成中",
+        "completed": "已完成",
+        "failed": "失败",
+        "cancelled": "已取消"
+      },
+      "failure": {
+        "timeout": "请求超时",
+        "poll_timeout": "轮询超时",
+        "network_error": "网络错误",
+        "zombie_timeout": "长时间无进展",
+        "upstream_http_error": "服务商返回错误",
+        "cancelled": "任务已取消",
+        "missing_provider_id": "缺少供应商配置",
+        "provider_not_found": "供应商不存在",
+        "ssrf_blocked": "安全策略拦截",
+        "unknown_capability": "未知生成类型",
+        "upstream_no_result": "服务商未返回结果",
+        "submission_uncertain": "提交结果不确定",
+        "download_failed": "结果下载失败",
+        "interrupted_retry_exhausted": "中断重试耗尽",
+        "interrupted_no_resubmit": "中断后放弃重试",
+        "reference_unavailable": "参考素材不可用"
+      },
+      "summary": {
+        "title": "任务统计",
+        "desc": "按当前搜索、类型与时间范围统计，不受状态筛选与分页影响",
+        "generatedAt": "统计截至 {{time}}",
+        "loadFailed": "加载统计失败，请重试",
+        "total": "任务总数",
+        "failureTitle": "失败分类（Top 10）",
+        "noFailures": "当前范围内没有失败任务",
+        "uncategorized": "未分类"
+      },
+      "columns": {
+        "task": "任务",
+        "type": "类型",
+        "model": "模型",
+        "user": "用户",
+        "status": "状态",
+        "retries": "重试",
+        "duration": "耗时",
+        "createdAt": "创建时间",
+        "actions": "操作"
+      },
+      "actions": {
+        "detail": "查看"
+      },
+      "emptyTitle": "没有匹配的任务",
+      "emptyDesc": "请调整搜索或筛选条件",
+      "duration": {
+        "hoursMinutes": "{{hours}} 小时 {{minutes}} 分",
+        "minutesSeconds": "{{minutes}} 分 {{seconds}} 秒"
+      },
+      "pagination": {
+        "summary": "显示 {{start}}–{{end}} 条，共 {{total}} 条",
+        "page": "第 {{page}} / {{totalPages}} 页",
+        "pageSize": "每页条数",
+        "pageSizeOption": "{{size}} 条 / 页",
+        "prev": "上一页",
+        "next": "下一页"
+      },
+      "detail": {
+        "loading": "正在加载任务详情…",
+        "refreshFailed": "刷新任务详情失败，当前显示上次获取的数据",
+        "failureTitle": "失败分类：",
+        "uncategorized": "未分类",
+        "noErrorMessage": "未提供错误信息",
+        "overview": "任务概览",
+        "taskId": "任务 ID",
+        "typeModel": "类型与模型",
+        "protocol": "协议",
+        "user": "用户",
+        "nodeId": "画布节点",
+        "retries": "重试次数",
+        "duration": "耗时",
+        "createdAt": "创建时间",
+        "startedAt": "开始时间",
+        "completedAt": "完成时间",
+        "updatedAt": "更新时间",
+        "submissionState": "提交状态",
+        "upstreamTaskId": "上游任务 ID",
+        "asyncPollAttempts": "异步轮询次数",
+        "nextPollAt": "下次轮询时间",
+        "submission": {
+          "not_sent": "未提交",
+          "in_flight": "提交中"
+        },
+        "prompt": "提示词",
+        "noPrompt": "未填写提示词",
+        "config": "参数配置（JSON）",
+        "refs": "参考素材",
+        "noRefs": "无参考素材",
+        "refImages": "参考图片（{{count}}）",
+        "refAudios": "参考音频（{{count}}）",
+        "refVideos": "参考视频（{{count}}）",
+        "result": "生成结果",
+        "resultText": "文本结果",
+        "resultFiles": "结果文件 key（{{count}}）",
+        "noResultFailed": "任务失败，无生成结果",
+        "noResultCancelled": "任务已取消，无生成结果",
+        "noResultCompleted": "任务已完成，但未记录结果",
+        "noResultPending": "任务尚未完成，暂无结果"
+      }
+    },
+    "settings": {
+      "title": "系统设置",
+      "description": "维护 system_settings 运行期配置，共 {{count}} 个注册表键。",
+      "reload": "重新载入",
+      "reloading": "正在重新载入…",
+      "reloadConfirmTitle": "重新载入设置？",
+      "reloadConfirmContent": "当前有未保存的修改，重新载入会丢弃这些修改并恢复为已保存的值。",
+      "reloadConfirm": "丢弃并重新载入",
+      "reloaded": "已重新载入已保存的设置",
+      "infoTitle": "保存后自动热更新生效（免重启）。",
+      "infoBody": "标记「重启生效」的 {{restartCount}} 个键（存储后端、S3 连接配置与启动后首次 GC 延迟）保存后需重启全部后端实例；其余 {{hotCount}} 个键保存后经刷新通知同步至全部实例。保存会按注册表 schema 校验并写入审计日志 admin_audit_logs（与业务写入同事务，密钥脱敏）。",
+      "tabsLabel": "设置分组",
+      "applyHot": "热更新生效",
+      "applyRestart": "重启生效",
+      "defaultLabel": "默认 {{value}}",
+      "on": "已开启",
+      "off": "已关闭",
+      "empty": "空",
+      "secretConfigured": "已配置",
+      "secretConfiguredPlaceholder": "已配置，留空保持不变",
+      "secretUnconfiguredPlaceholder": "未配置",
+      "dirtyTag": "已修改",
+      "dirtyCount": "已修改 {{count}} 项设置",
+      "saveBarRestartHint": "含 {{count}} 项重启生效设置，保存后需重启全部后端实例",
+      "saveBarHotHint": "保存后热更新生效，自动同步至全部实例",
+      "saveBarInvalidHint": "请先修正标红的设置项",
+      "undo": "撤销",
+      "undoSuccess": "已撤销未保存的修改",
+      "save": "保存修改",
+      "saveRejected": "设置保存被拒绝",
+      "savedHot": "已保存 {{count}} 项设置，已同步至全部实例",
+      "savedRestartTitle": "已保存 {{count}} 项设置",
+      "savedRestartDescription": "含 {{restartCount}} 项重启生效设置，需要重启全部后端实例后生效。",
+      "lockedHint": "写入失败，重新载入服务端设置后方可再次保存",
+      "backendConfirmTitle": "修改存储后端？",
+      "backendConfirmContent": "storage.backend 为重启生效配置；切换存储后端须停止写入、执行迁移脚本并重启全部后端实例。确定保存包含该变更吗？",
+      "backendConfirm": "确认保存",
+      "units": {
+        "minutes": "分钟",
+        "seconds": "秒",
+        "hours": "小时",
+        "mb": "MB",
+        "items": "个",
+        "batches": "批",
+        "rows": "条",
+        "times": "次"
+      },
+      "enumOptions": {
+        "local": "local（本地盘）",
+        "s3": "s3（兼容对象存储）",
+        "signed-url": "signed-url（签名 URL）",
+        "base64": "base64（内联 data URL）",
+        "minio": "minio",
+        "aws": "aws",
+        "r2": "r2",
+        "oss": "oss",
+        "cos": "cos",
+        "generic": "generic"
+      },
+      "tabs": {
+        "auth": {
+          "label": "认证与安全"
+        },
+        "network": {
+          "label": "网络"
+        },
+        "upload": {
+          "label": "上传"
+        },
+        "media": {
+          "label": "媒体处理"
+        },
+        "worker": {
+          "label": "任务队列"
+        },
+        "storage": {
+          "label": "存储与回收"
+        },
+        "other": {
+          "label": "其他"
+        }
+      },
+      "groups": {
+        "account": {
+          "title": "账号与登录",
+          "desc": "注册开关与登录态有效期"
+        },
+        "rateLimit": {
+          "title": "请求限流",
+          "desc": "基于 Redis 滑动窗口，多副本共享配额；运行期 Redis 故障时 fail-open 放行"
+        },
+        "proxies": {
+          "title": "可信代理与 SSRF 防护",
+          "desc": "客户端 IP 判定与出站访问控制"
+        },
+        "outboundProxy": {
+          "title": "出站代理",
+          "desc": "服务端发起出站 HTTP 请求时的代理设置"
+        },
+        "publicBase": {
+          "title": "对外访问地址",
+          "desc": "供上游 / 客户端访问本服务的根地址"
+        },
+        "uploadLimits": {
+          "title": "上传限制",
+          "desc": "单文件、批次与每用户并发上限"
+        },
+        "heavy": {
+          "title": "重型 ffmpeg 池",
+          "desc": "整段解码 / 重编码；两级准入：个人名额 → 全局槽位"
+        },
+        "light": {
+          "title": "轻型 ffmpeg 池",
+          "desc": "海报母版、截帧、流拷贝"
+        },
+        "sharp": {
+          "title": "sharp 缩放池",
+          "desc": "受控的图片缩放任务"
+        },
+        "rendition": {
+          "title": "媒体产物渲染",
+          "desc": "代理（proxy）与雪碧图（sprite）的异步渲染"
+        },
+        "worker": {
+          "title": "生成任务 Worker",
+          "desc": "BullMQ 派发；并发、超时、租约与异步轮询节奏"
+        },
+        "http": {
+          "title": "出站 HTTP 超时",
+          "desc": "服务端调用上游与下载结果的超时控制"
+        },
+        "gc": {
+          "title": "引用回收（GC）",
+          "desc": "引用归零对象的宽限期、周期与批大小"
+        },
+        "retention": {
+          "title": "保留与配额",
+          "desc": "派生产物、直传 staging 与用户存储配额"
+        },
+        "backend": {
+          "title": "存储后端",
+          "desc": "以下 8 键均为重启生效；storage.backend = s3 时连接参数必填，启动探测失败将终止启动"
+        },
+        "upstream": {
+          "title": "上游引用交付",
+          "desc": "热更新生效；上游 AI 下载媒体引用的交付方式"
+        }
+      },
+      "fields": {
+        "auth": {
+          "registration_enabled": {
+            "label": "开放注册",
+            "desc": "关闭后新用户无法注册；已注册用户的登录不受影响。"
+          },
+          "token_ttl_minutes": {
+            "label": "登录态有效期",
+            "desc": "JWT 与鉴权 Cookie 的有效期；修改后对新签发令牌生效。"
+          }
+        },
+        "rate_limit": {
+          "login_ip_max_requests": {
+            "label": "登录 · 单 IP 最大请求数",
+            "desc": "统计窗口内同一 IP 的登录尝试上限。"
+          },
+          "login_window_seconds": {
+            "label": "登录 · 统计窗口",
+            "desc": "登录限流的滑动窗口长度（整数秒）。"
+          },
+          "register_ip_max_requests": {
+            "label": "注册 · 单 IP 最大请求数",
+            "desc": "统计窗口内同一 IP 的注册尝试上限。"
+          },
+          "register_window_seconds": {
+            "label": "注册 · 统计窗口",
+            "desc": "注册限流的滑动窗口长度（整数秒）。"
+          },
+          "generate_user_max_requests": {
+            "label": "生成任务 · 单用户最大请求数",
+            "desc": "统计窗口内单个用户创建生成任务的请求上限。"
+          },
+          "generate_window_seconds": {
+            "label": "生成任务 · 统计窗口",
+            "desc": "生成任务限流的滑动窗口长度（整数秒）。"
+          },
+          "media_edit_user_max_requests": {
+            "label": "媒体编辑 · 单用户最大请求数",
+            "desc": "统计窗口内单个用户媒体编辑请求上限。"
+          },
+          "media_edit_window_seconds": {
+            "label": "媒体编辑 · 统计窗口",
+            "desc": "媒体编辑限流的滑动窗口长度（整数秒）。"
+          }
+        },
+        "network": {
+          "trusted_proxy_cidrs": {
+            "label": "可信反向代理网段",
+            "desc": "逗号分隔的 IP / CIDR；仅直连对端命中时才解析 X-Forwarded-For。"
+          },
+          "ssrf_allowed_internal_hosts": {
+            "label": "SSRF 内网白名单",
+            "desc": "逗号分隔的内网主机；留空表示禁止访问内网。"
+          },
+          "outbound_proxy_enabled": {
+            "label": "启用出站代理",
+            "desc": "代理模式下出站 DNS 由代理解析，SSRF 预检随之降级。"
+          },
+          "outbound_proxy_url": {
+            "label": "代理地址",
+            "desc": "http(s) URL，可能包含凭据；属于密钥字段，默认掩码显示。"
+          },
+          "public_base_url": {
+            "label": "服务根地址",
+            "desc": "local 后端在 signed-url 模式下拼接上游引用地址；未配置时签名明确失败。"
+          }
+        },
+        "upload": {
+          "max_file_mb": {
+            "label": "单文件大小上限",
+            "desc": "单个上传文件的最大体积。"
+          },
+          "batch_max_files": {
+            "label": "单批文件数上限",
+            "desc": "一次批量上传最多包含的文件数。"
+          },
+          "batch_max_concurrent": {
+            "label": "单用户并发批次数",
+            "desc": "同一用户同时处理的上传批次数。"
+          },
+          "batch_max_pending": {
+            "label": "单用户排队批次数",
+            "desc": "等待队列深度上限，超额立即返回 429。"
+          }
+        },
+        "media": {
+          "ffmpeg_heavy_max_concurrency": {
+            "label": "全局并发上限",
+            "desc": "全站同时运行的重型 ffmpeg 任务数；热更新调容。"
+          },
+          "ffmpeg_heavy_max_pending": {
+            "label": "全局排队上限",
+            "desc": "已取得个人名额、等待全局槽位的请求数。"
+          },
+          "ffmpeg_heavy_max_wait_seconds": {
+            "label": "最长等待时间",
+            "desc": "个人排队与全局排队合计的最长等待。"
+          },
+          "ffmpeg_heavy_user_max_concurrency": {
+            "label": "单用户并发上限",
+            "desc": "每个用户同时运行的重型任务数。"
+          },
+          "ffmpeg_heavy_user_max_pending": {
+            "label": "单用户排队上限",
+            "desc": "每个用户在个人队列里排队的请求数。"
+          },
+          "ffmpeg_light_max_concurrency": {
+            "label": "全局并发上限",
+            "desc": "全站同时运行的轻型 ffmpeg 任务数；热更新调容。"
+          },
+          "ffmpeg_light_max_pending": {
+            "label": "全局排队上限",
+            "desc": "轻型任务排队队列深度上限。"
+          },
+          "ffmpeg_light_max_wait_seconds": {
+            "label": "最长等待时间",
+            "desc": "轻型任务从入队到开始运行的最长等待。"
+          },
+          "rendition_worker_concurrency": {
+            "label": "渲染 Worker 并发",
+            "desc": "独立于任务队列 worker.max_concurrency；热更新调容。"
+          },
+          "rendition_superseded_ttl_hours": {
+            "label": "旧产物保留宽限期",
+            "desc": "配方更新后旧 digest 产物的保留时长。"
+          },
+          "sharp_max_concurrency": {
+            "label": "全局并发上限",
+            "desc": "同时运行的 sharp 缩放任务数上限；热更新调容。"
+          },
+          "sharp_max_pending": {
+            "label": "全局排队上限",
+            "desc": "sharp 缩放排队队列深度上限。"
+          },
+          "sharp_max_wait_seconds": {
+            "label": "最长等待时间",
+            "desc": "sharp 缩放任务的最长排队时间。"
+          }
+        },
+        "worker": {
+          "max_concurrency": {
+            "label": "Worker 并发数",
+            "desc": "生成任务消费并发上限；热更新调容。"
+          },
+          "api_timeout_seconds": {
+            "label": "上游 API 总超时",
+            "desc": "同步生成 / Agent 补全的总超时（整数秒）。"
+          },
+          "stuck_timeout_minutes": {
+            "label": "租约判定阈值",
+            "desc": "执行者失联多久后任务可被回收重跑。"
+          },
+          "zombie_scan_interval_seconds": {
+            "label": "僵尸任务扫描周期",
+            "desc": "扫描租约逾期任务的间隔（整数秒）；热更新重排定时器。"
+          },
+          "max_retries": {
+            "label": "最大重试次数",
+            "desc": "基础设施级瞬断重试上限。"
+          },
+          "drain_timeout_seconds": {
+            "label": "停机排空时限",
+            "desc": "停止接受新任务后等待在途任务结束的时间。"
+          },
+          "async_poll_interval_seconds": {
+            "label": "异步轮询间隔",
+            "desc": "上游异步任务状态轮询间隔。"
+          },
+          "async_poll_max_attempts": {
+            "label": "异步轮询最大次数",
+            "desc": "单轮轮询预算耗尽后重新入队。"
+          },
+          "async_poll_initial_delay_seconds": {
+            "label": "异步轮询首次延迟",
+            "desc": "提交上游后首次轮询前的等待时间。"
+          }
+        },
+        "http": {
+          "download_timeout_seconds": {
+            "label": "结果下载超时",
+            "desc": "单次上游结果下载请求的超时。"
+          },
+          "poll_timeout_seconds": {
+            "label": "状态轮询超时",
+            "desc": "单次上游状态查询请求的超时。"
+          },
+          "api_timeout_seconds": {
+            "label": "API 请求超时",
+            "desc": "普通上游 API 请求超时。"
+          },
+          "body_idle_timeout_seconds": {
+            "label": "响应体空闲超时",
+            "desc": "响应体内相邻数据块的最大空闲时间。"
+          },
+          "download_total_timeout_seconds": {
+            "label": "下载总时长上限",
+            "desc": "防慢滴漏响应长期占用下载与 Worker 槽位。"
+          }
+        },
+        "storage": {
+          "gc_dry_run": {
+            "label": "试运行模式",
+            "desc": "开启时只扫描报告、不删除对象；确认扫描结果无误后再关闭。"
+          },
+          "gc_grace_hours": {
+            "label": "回收宽限期",
+            "desc": "引用归零后保留时长，覆盖撤销 / 恢复等短暂重引用场景。"
+          },
+          "gc_interval_seconds": {
+            "label": "GC 周期",
+            "desc": "定时 GC 运行间隔（整数秒）；热更新重排定时器。"
+          },
+          "gc_startup_delay_seconds": {
+            "label": "启动后首次 GC 延迟",
+            "desc": "避开启动高峰（整数秒）；仅启动首跑延迟有意义，重启生效。"
+          },
+          "gc_batch_size": {
+            "label": "单轮扫描上限",
+            "desc": "孤儿数量异常膨胀时分多轮消化，避免长事务。"
+          },
+          "derived_ttl_hours": {
+            "label": "派生产物 TTL",
+            "desc": "按龄清扫 _cache / _posters 等派生产物。"
+          },
+          "staging_max_age_hours": {
+            "label": "直传 staging 超龄阈值",
+            "desc": "中断的直传 staging 超过该时长后被清扫。"
+          },
+          "quota": {
+            "default_mb": {
+              "label": "单用户存储配额",
+              "desc": "0 表示不限量；单用户可由管理端设置专属覆盖（users.quota_bytes）。"
+            }
+          },
+          "backend": {
+            "label": "存储后端",
+            "desc": "local 本地盘 / s3 兼容对象存储；切换须停写并执行迁移脚本。"
+          },
+          "s3": {
+            "provider": {
+              "label": "提供方 Profile",
+              "desc": "决定寻址风格与能力基线；generic 由启动探测决定寻址。"
+            },
+            "endpoint": {
+              "label": "S3 Endpoint",
+              "desc": "http(s) URL，例如 https://s3.example.com:9000。"
+            },
+            "bucket": {
+              "label": "Bucket",
+              "desc": "桶名称。"
+            },
+            "region": {
+              "label": "Region",
+              "desc": "区域串，以厂商要求为准。"
+            },
+            "prefix": {
+              "label": "对象 Key 前缀",
+              "desc": "bucket 复用时统一前缀；接口层 key 不含前缀。"
+            },
+            "access_key_id": {
+              "label": "Access Key ID",
+              "desc": "访问凭据标识；属于密钥字段，默认掩码显示。"
+            },
+            "secret_access_key": {
+              "label": "Secret Access Key",
+              "desc": "访问密钥；默认掩码显示，留空表示保持已有值。"
+            }
+          },
+          "upstream_ref_delivery": {
+            "label": "上游引用下发方式",
+            "desc": "signed-url 签名 URL（签发失败明确报错）/ base64 读盘转 data URL。"
+          }
+        }
+      },
+      "descriptionBase": "维护 system_settings 运行期配置。",
+      "invalidValue": "值无效"
+    },
+    "health": {
+      "title": "系统健康",
+      "description": "服务就绪状态与只读运行快照 · 每 15 秒自动刷新，页面隐藏时暂停",
+      "refresh": "重新检查",
+      "autoRefresh": "自动刷新（15 秒）",
+      "instanceScope": "进程、主机、Worker、媒体池与 GC 最近运行均为处理本次请求的实例视角；多实例部署下各实例快照可能不同。",
+      "hero": {
+        "ready": "服务就绪",
+        "notReady": "服务未就绪",
+        "summary": "就绪口径与 /api/health/ready 一致 · 采集时间 {{time}}",
+        "badge": "核心就绪检查 {{passed}}/3 通过"
+      },
+      "stale": {
+        "title": "快照已过期",
+        "desc": "最近一次刷新失败：{{error}}。以下仍为 {{time}} 的上次快照。"
+      },
+      "checks": {
+        "database": {
+          "label": "数据库",
+          "ok": "通过",
+          "fail": "未通过",
+          "sub": "PostgreSQL SELECT 1（2 秒超时）"
+        },
+        "redis": {
+          "label": "Redis",
+          "ok": "通过",
+          "fail": "未通过",
+          "sub": "PING 连通性探测（1 秒超时）"
+        },
+        "storage": {
+          "label": "存储",
+          "ok": "通过",
+          "fail": "未通过",
+          "sub": "local 后端恒通过 · s3 依赖启动探测"
+        },
+        "worker": {
+          "label": "任务 Worker",
+          "ok": "在线",
+          "fail": "离线",
+          "sub": "仅报告，不参与就绪判定"
+        },
+        "mediaWorker": {
+          "label": "媒体 Worker",
+          "ok": "在线",
+          "fail": "离线",
+          "sub": "仅报告，不参与就绪判定"
+        },
+        "latency": "探测延迟 {{latency}}"
+      },
+      "overview": {
+        "title": "运行概览",
+        "desc": "来自就绪检查与进程内指标注册表",
+        "queueDepth": "任务队列深度",
+        "queueDepthSub": "等待、延迟与执行中的生成任务",
+        "mediaQueueDepth": "媒体队列深度",
+        "mediaQueueDepthSub": "等待、延迟与执行中的媒体渲染任务",
+        "redisUnavailable": "Redis 不可达，无法读取",
+        "clockSkew": "存储时钟偏差",
+        "clockSkewAbsent": "当前后端未写入存储启动探测（仅 s3 后端写入）",
+        "rss": "常驻内存 RSS",
+        "rssSub": "Node.js {{version}} · 进程常驻内存"
+      },
+      "uptime": {
+        "daysHours": "{{days}} 天 {{hours}} 小时",
+        "hoursMinutes": "{{hours}} 小时 {{minutes}} 分钟",
+        "minutes": "{{minutes}} 分钟",
+        "seconds": "{{seconds}} 秒"
+      },
+      "process": {
+        "title": "进程与主机",
+        "desc": "当前实例的进程资源与宿主机视角统计",
+        "instance": "实例",
+        "hostname": "主机名",
+        "pid": "PID",
+        "platform": "平台 / 架构",
+        "nodeVersion": "Node.js 版本",
+        "uptime": "运行时长",
+        "startedAt": "启动时间",
+        "cpuMemory": "CPU 与内存",
+        "cpuCount": "CPU 核数",
+        "cpuUsage": "进程 CPU 占用",
+        "cpuUsageSub": "启动以来平均（单核百分比）",
+        "loadAverage": "负载均值",
+        "loadAverageSub": "1 / 5 / 15 分钟（宿主视角）",
+        "loadUnsupported": "当前平台不支持",
+        "unavailable": "不可用",
+        "processMemory": "进程内存",
+        "rss": "常驻内存 RSS",
+        "heap": "Node.js 堆（已用 / 总量）",
+        "external": "external",
+        "hostMemory": "主机内存（宿主视角）",
+        "hostMemoryTotal": "主机内存总量",
+        "hostMemoryAvailable": "主机内存可用",
+        "dataDisk": "数据目录磁盘",
+        "dataDiskDesc": "local 后端数据目录所在磁盘",
+        "diskTotal": "总容量",
+        "diskUsed": "已用",
+        "diskAvailable": "可用",
+        "diskUsage": "使用率",
+        "diskS3": "s3 后端不展示本地磁盘信息",
+        "diskUnavailable": "磁盘信息不可用",
+        "backendUnavailable": "存储后端不可用"
+      },
+      "database": {
+        "title": "PostgreSQL",
+        "desc": "只读查询 PostgreSQL 统计信息与当前连接池配置",
+        "latency": "探测延迟 {{latency}}",
+        "version": "版本",
+        "size": "数据库大小",
+        "poolMax": "本实例连接池上限",
+        "poolMaxSub": "本实例配置，不与全库连接数合并计算占用率",
+        "connectionsTotal": "全库连接总数",
+        "connectionsTotalSub": "全库口径（含其他实例与运维连接）",
+        "connectionsActive": "活跃连接",
+        "connectionsIdle": "空闲连接",
+        "connectionsIdleInTransaction": "空闲事务连接",
+        "transactions": "事务累计",
+        "rollbacks": "回滚累计",
+        "deadlocks": "死锁累计"
+      },
+      "redis": {
+        "title": "Redis",
+        "desc": "只读 INFO 统计；读取受限或失败时相关字段显示不可用，不影响就绪判定",
+        "latency": "PING 延迟 {{latency}}",
+        "version": "版本",
+        "uptime": "运行时间",
+        "usedMemory": "已用内存",
+        "peakMemory": "峰值内存",
+        "maxMemory": "内存上限",
+        "maxMemoryPolicy": "淘汰策略",
+        "connectedClients": "已连接客户端",
+        "blockedClients": "阻塞客户端",
+        "keys": "Key 数量",
+        "opsPerSecond": "每秒操作数",
+        "hitRate": "命中率",
+        "expiredKeys": "过期 Key",
+        "evictedKeys": "淘汰 Key"
+      },
+      "processing": {
+        "title": "后台处理",
+        "desc": "队列分解、Worker 在线状态、媒体并发出闸与存储 GC（Worker、媒体池与 GC 最近运行为本实例视角）",
+        "taskQueue": "任务队列",
+        "mediaQueue": "媒体队列",
+        "worker": "任务 Worker",
+        "mediaWorker": "媒体 Worker",
+        "waiting": "Waiting",
+        "active": "Active",
+        "delayed": "Delayed",
+        "failed": "Failed",
+        "completed": "Completed",
+        "queueUnavailable": "Redis 不可达，无法读取",
+        "reportOnly": "仅报告",
+        "mediaPools": "媒体并发出闸",
+        "poolName": {
+          "ffmpeg_heavy": "ffmpeg_heavy",
+          "ffmpeg_light": "ffmpeg_light",
+          "sharp": "sharp"
+        },
+        "poolActiveCapacity": "Active / Capacity",
+        "poolPending": "Pending",
+        "mediaRejected": "媒体池拒绝累计",
+        "inProcessCumulative": "进程内累计，重启后归零",
+        "storageGc": "存储 GC",
+        "gcRunsOk": "成功（ok）",
+        "gcRunsPartial": "部分成功（partial）",
+        "gcRunsFailed": "失败（failed）",
+        "gcReclaimed": "累计回收字节数",
+        "gcLastRun": "最近一次运行",
+        "gcLastRunUnknown": "未知（进程重启后尚未运行）",
+        "gcResultOk": "成功",
+        "gcResultPartial": "部分成功",
+        "gcResultFailed": "失败"
+      },
+      "storage": {
+        "title": "存储与启动探测",
+        "desc": "启动探测来自 s3 后端的启动自检写入；当前后端未写入时显示不可用而非 0",
+        "backend": "存储后端",
+        "backendLocal": "local",
+        "backendS3": "s3",
+        "probeStatus": "启动探测",
+        "probePassed": "通过",
+        "probeFailed": "未通过",
+        "probeAbsent": "当前后端未写入存储启动探测（仅 s3 后端写入）",
+        "addressing": "寻址方式",
+        "responseOverrides": "response-* 覆盖",
+        "browserCors": "浏览器 CORS",
+        "supported": "支持",
+        "unsupported": "不支持",
+        "allowed": "允许",
+        "notAllowed": "不允许",
+        "clockSkew": "时钟偏差"
+      },
+      "monitoring": {
+        "title": "外部监控接入说明",
+        "summary": "可选 · 仅用于 Prometheus 等外部监控系统",
+        "purpose": "/metrics 是给 Prometheus 等外部监控系统定时抓取指标用的接口，不是本页的数据来源。",
+        "independent": "本页读数直接来自就绪探测、进程内指标与只读运行统计，不经过 /metrics；无需开启它，也不受其开关与 Token 影响。",
+        "enable": "仅在接入外部监控时才需要开启：默认关闭（请求返回 404）；在部署环境设置 METRICS_ENABLED=true 并配置非空 METRICS_TOKEN 后启用，请求 /metrics 须携带 Authorization: Bearer <METRICS_TOKEN>，否则返回 401。",
+        "network": "抓取应在受控网络内访问后端服务容器的 /metrics，不要将该端点暴露到公网。"
+      }
+    },
+    "storage": {
+      "title": "存储与文件",
+      "descriptionBase": "只读查看对象存储用量、媒体产物与回收策略",
+      "description": "只读查看对象存储用量、媒体产物与回收策略 · 快照时间 {{time}}",
+      "refresh": "刷新",
+      "stale": {
+        "title": "快照已过期",
+        "desc": "最近一次刷新失败：{{error}}。仍显示 {{time}} 的上一份快照。"
+      },
+      "backend": {
+        "local": "本地磁盘（local）",
+        "s3": "S3 对象存储（s3）",
+        "unknown": "未初始化"
+      },
+      "kpi": {
+        "usage": "对象存储用量",
+        "files": "文件对象",
+        "renditionsReady": "媒体产物已就绪",
+        "gc": "回收状态",
+        "usageHint": "全站 file_objects 计费口径汇总",
+        "backendLabel": "运行后端",
+        "diskSummary": "本地磁盘 {{used}} / {{total}} · 使用率 {{percent}}",
+        "diskUnavailable": "本地磁盘信息暂不可用",
+        "diskS3": "S3 后端不展示本地磁盘容量",
+        "diskUnknown": "运行后端尚未初始化",
+        "filesHint": "全站文件对象记录总数",
+        "filesFoot": "计费口径与用户存储配额一致",
+        "renditionsTotal": "共 {{value}} 条媒体产物记录",
+        "gcDryRun": "试运行",
+        "gcNormal": "正常执行",
+        "gcLastRun": "上次运行 {{time}} · {{result}}",
+        "gcNeverRun": "本实例尚无运行记录",
+        "gcRunsOk": "成功",
+        "gcRunsPartial": "部分",
+        "gcRunsFailed": "失败",
+        "gcReclaimed": "回收"
+      },
+      "gc": {
+        "result": {
+          "ok": "成功",
+          "partial": "部分成功",
+          "failed": "失败"
+        }
+      },
+      "topUsers": {
+        "title": "按用户用量排行",
+        "desc": "按已用字节降序，最多展示 8 位用户",
+        "viewAll": "全部用户",
+        "empty": "暂无用户存储记录",
+        "files": "{{value}} 个文件"
+      },
+      "rendition": {
+        "title": "媒体产物状态",
+        "desc": "media_renditions 按状态计数与近期失败",
+        "status": {
+          "pending": "待处理",
+          "running": "渲染中",
+          "ready": "已就绪",
+          "failed": "失败"
+        },
+        "recentFailed": "近期失败",
+        "recentFailedDesc": "按更新时间倒序，最多 8 条",
+        "failedEmpty": "暂无失败的媒体产物",
+        "columns": {
+          "sourceKey": "来源 Key",
+          "kind": "类型",
+          "error": "错误",
+          "attempts": "尝试",
+          "updatedAt": "更新时间"
+        },
+        "error": {
+          "invalid_source": "预览源无效",
+          "source_not_video": "非视频文件",
+          "profile_invalid": "预览配方异常",
+          "renderer_changed": "渲染器已更新",
+          "proxy_failed": "代理生成失败",
+          "metadata_invalid": "元数据损坏",
+          "source_unavailable": "源视频不可用",
+          "proxy_missing": "预览代理缺失",
+          "render_timeout": "渲染超时",
+          "render_failed": "渲染失败"
+        }
+      },
+      "policy": {
+        "title": "存储与回收策略",
+        "desc": "当前已保存的设置，修改请前往系统设置",
+        "manage": "前往系统设置",
+        "restartNotice": "已保存的存储后端为 {{configured}}，当前运行后端为 {{running}}，切换需重启全部实例后生效。",
+        "fields": {
+          "backend": "存储后端（已保存）",
+          "upstreamRefDelivery": "上游引用下发方式",
+          "defaultQuotaMb": "默认单用户配额",
+          "gcDryRun": "GC 试运行",
+          "gcGraceHours": "回收宽限期",
+          "gcIntervalSeconds": "GC 周期",
+          "gcStartupDelaySeconds": "启动后首次 GC 延迟",
+          "gcBatchSize": "单轮扫描上限",
+          "derivedTtlHours": "派生产物 TTL",
+          "stagingMaxAgeHours": "直传 staging 超龄阈值"
+        },
+        "delivery": {
+          "signed-url": "signed-url（签名 URL）",
+          "base64": "base64（内联 data URL）"
+        },
+        "on": "已开启",
+        "off": "已关闭",
+        "units": {
+          "hours": "{{value}} 小时",
+          "seconds": "{{value}} 秒",
+          "items": "{{value}} 个"
+        }
+      },
+      "cli": {
+        "title": "维护命令（CLI）",
+        "desc": "以下维护操作仅在服务器终端执行，管理后台不提供执行入口",
+        "rootNote": "在项目根目录运行：",
+        "commands": {
+          "audit": "全量对账对象存储与数据库记录（只读，不修改对象；发现异常退出码 1）",
+          "gc": "手动触发一轮垃圾回收（与进程内定时任务共用周期实现，受 GC 试运行开关约束）",
+          "providerCheck": "验证对象存储连通性、写读一致性与提供方能力（探测对象位于 _probe/ 并尽力删除）",
+          "migrate": "在 local 与 s3 后端之间迁移对象（须停写执行，支持 dry-run 盘点）"
+        }
+      }
     }
   }
 }

@@ -257,6 +257,24 @@ export const ERROR_CODES = [
   /** 变速处理失败 */
   "speed.failed",
 
+  // ── 管理后台 ──
+  /** 需要管理员权限 */
+  "admin.forbidden",
+  /** 目标用户不存在 */
+  "admin.user_not_found",
+  /** 不能禁用或降级当前登录的管理员账号 */
+  "admin.protected_self",
+  /** 不能禁用或降级最后一个启用状态的管理员 */
+  "admin.last_admin_protected",
+  /** 设置值非法（ctx.keys 列出非法键名） */
+  "admin.settings_invalid",
+  /** S3 必填配置缺失（ctx.keys 列出缺失键名） */
+  "admin.s3_settings_missing",
+  /** 配额覆盖值非法（ctx.max 为 MB 上限） */
+  "admin.quota_invalid",
+  /** 生成任务不存在 */
+  "admin.task_not_found",
+
   // ── 认证 ──
   /** 未携带登录凭证 */
   "auth.not_authenticated",

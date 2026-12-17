@@ -17,3 +17,11 @@ export function useSessionUser(): UserInfo | null {
 export function useUserStorage(): StorageSummary | null {
   return useUserStore((state) => state.storage);
 }
+
+/**
+ * 已确认会话中的当前用户角色（仅内存会话态）；未确认与访客返回 null。
+ * 只用于入口显隐与提示，权限以服务端 /api/admin/* 逐请求校验为准。
+ */
+export function useUserRole(): string | null {
+  return useUserStore((state) => (state.sessionStatus === "authenticated" ? state.role : null));
+}

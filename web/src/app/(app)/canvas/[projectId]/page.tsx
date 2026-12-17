@@ -196,7 +196,9 @@ export default function CanvasPage({
   const userMenuSlot = useCallback<CanvasSlots["userMenu"]>(
     (api) => (
       <UserMenuPopover
-        placement="bottomLeft"
+        side="bottom"
+        align="start"
+        showAdminEntry
         items={projectMenuItems}
         onItemClick={handleUserMenuSelect}
         onLogout={openLogoutConfirm}

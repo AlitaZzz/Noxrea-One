@@ -152,3 +152,87 @@ describe("WEB_AUTH_GATE_MODE 放行策略", () => {
     expect((await proxy(req("/project", validToken()))).status).toBe(200);
   });
 });
+
+function meWithRole(role: unknown) {
+  return {
+    status: 200,
+    json: async () => ({ code: 200, data: { role }, msg: "success" }),
+  };
+}
+
+describe("管理后台路由门（/admin 与 /admin/*）", () => {
+  it("admin 会话放行 /admin 与子路径", async () => {
+    fetchMock.mockResolvedValue(meWithRole("admin"));
+    const { proxy } = await loadProxy("fail-open");
+
+    expect((await proxy(req("/admin", validToken()))).status).toBe(200);
+    expect((await proxy(req("/admin/users", validToken()))).status).toBe(200);
+    expect((await proxy(req("/admin/settings", validToken()))).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["普通用户", "user"],
+    ["角色缺失", undefined],
+    ["角色类型异常", 123],
+  ])("非 admin 会话（%s）访问 /admin 跳回 /project", async (_label, role) => {
+    fetchMock.mockResolvedValue(meWithRole(role));
+    const { proxy } = await loadProxy("fail-open");
+
+    const root = await proxy(req("/admin", validToken()));
+    expect(root.status).toBe(307);
+    expect(new URL(root.headers.get("location")!)).toMatchObject({ pathname: "/project" });
+
+    const sub = await proxy(req("/admin/users", validToken()));
+    expect(sub.status).toBe(307);
+    expect(new URL(sub.headers.get("location")!)).toMatchObject({ pathname: "/project" });
+  });
+
+  it("成功响应体无法解析为角色时：仅收窄 /admin 门，普通页面照常放行", async () => {
+    fetchMock.mockResolvedValue({
+      status: 200,
+      json: async () => {
+        throw new Error("bad json");
+      },
+    });
+    const { proxy } = await loadProxy("fail-open");
+
+    expect((await proxy(req("/admin", validToken()))).status).toBe(307);
+    expect((await proxy(req("/project", validToken()))).status).toBe(200);
+  });
+
+  it("未登录访问 /admin：清理展示缓存并跳 /login，不请求后端", async () => {
+    const { proxy } = await loadProxy("fail-open");
+
+    const res = await proxy(req("/admin", undefined, true));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });
+    expectExpiredCookie(res, "leosa-user");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("会话已吊销访问 /admin：清两类 cookie 并跳 /login", async () => {
+    fetchMock.mockResolvedValue({ status: 401 });
+    const { proxy } = await loadProxy("fail-open");
+
+    const res = await proxy(req("/admin", validToken(), true));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });
+    expectExpiredCookie(res, "leosa-auth-token");
+    expectExpiredCookie(res, "leosa-user");
+  });
+
+  it("后端不可达：fail-open 放行 /admin 页面壳（由 API 401/403 兜底），fail-closed 跳 /login 且不清 cookie", async () => {
+    fetchMock.mockRejectedValue(new Error("backend down"));
+    const open = await loadProxy("fail-open");
+    expect((await open.proxy(req("/admin", validToken()))).status).toBe(200);
+
+    const closed = await loadProxy("fail-closed");
+    const res = await closed.proxy(req("/admin", validToken(), true));
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!)).toMatchObject({ pathname: "/login" });
+    expect(res.headers.getSetCookie().length).toBe(0);
+  });
+});

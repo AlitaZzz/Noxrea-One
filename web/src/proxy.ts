@@ -40,20 +40,44 @@ function tokenExpired(token: string): boolean {
   }
 }
 
+type BackendVerdict =
+  | { status: "valid"; role: string | null }
+  | { status: "revoked" };
+
+/**
+ * 从 /api/auth/me 成功响应（envelope { code, data }）读取角色。
+ * 响应体缺失或无法解析时按「无角色」处理：只收窄 /admin 门（非 admin 跳 /project），
+ * 不影响其余路由的已登录放行，也不作为权限依据（/api/admin/* 逐请求查库，见 D6）。
+ */
+async function readRole(res: Response): Promise<string | null> {
+  try {
+    if (typeof res.json !== "function") return null;
+    const body = (await res.json()) as { data?: { role?: unknown } };
+    return typeof body?.data?.role === "string" ? body.data.role : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 向后端实测 token。返回 null 表示后端不可达（放行策略见 WEB_AUTH_GATE_MODE） */
-async function backendVerdict(token: string): Promise<"valid" | "revoked" | null> {
+async function backendVerdict(token: string): Promise<BackendVerdict | null> {
   try {
     const res = await fetch(`${backendOrigin()}/api/auth/me`, {
       headers: { cookie: `${TOKEN_COOKIE}=${token}` },
       cache: "no-store",
       signal: AbortSignal.timeout(BACKEND_CHECK_TIMEOUT_MS),
     });
-    if (res.status === 200) return "valid";
-    if (res.status === 401) return "revoked";
+    if (res.status === 200) return { status: "valid", role: await readRole(res) };
+    if (res.status === 401) return { status: "revoked" };
     return null;
   } catch {
     return null;
   }
+}
+
+/** 管理后台路由门：/admin 与 /admin/*（specs/platform/admin-console.md D1） */
+function isAdminRoute(pathname: string): boolean {
+  return pathname === "/admin" || pathname.startsWith("/admin/");
 }
 
 /** 过期用户展示缓存 cookie（判定无有效会话时清理，避免残留身份继续触发鉴权请求） */
@@ -78,7 +102,7 @@ export async function proxy(req: NextRequest) {
   if (token) {
     const verdict = await backendVerdict(token);
 
-    if (verdict === "revoked") {
+    if (verdict?.status === "revoked") {
       // 已吊销：清掉 httpOnly cookie（服务端下发 Set-Cookie 可以做到）与展示缓存，
       // 按「未登录」处理，避免 valid 页面与 401 拦截器互相弹跳
       const res = unauthenticatedResponse(req, pathname);
@@ -86,8 +110,20 @@ export async function proxy(req: NextRequest) {
       return expireUserCookie(res);
     }
 
-    // valid：按已登录处理（或 fail-open 且后端不可达）
-    if (verdict === "valid" || (verdict === null && !FAIL_CLOSED)) {
+    if (verdict?.status === "valid") {
+      // 管理后台入口按会话角色收口：非 admin 回创作台（后端 /api/admin/* 仍逐请求查库鉴权）
+      if (isAdminRoute(pathname) && verdict.role !== "admin") {
+        return NextResponse.redirect(new URL("/project", req.url));
+      }
+      if (pathname === "/login" || pathname === "/") {
+        return NextResponse.redirect(new URL("/project", req.url));
+      }
+      return NextResponse.next();
+    }
+
+    // 后端不可达：fail-open 放行页面壳（/admin 页壳由 API 401/403 错误态兜底）；
+    // fail-closed 按未登录处理，但不清 cookie（后端恢复后可继续会话）
+    if (!FAIL_CLOSED) {
       if (pathname === "/login" || pathname === "/") {
         return NextResponse.redirect(new URL("/project", req.url));
       }
@@ -103,5 +139,5 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/login", "/project/:path*", "/canvas/:path*"],
+  matcher: ["/", "/login", "/project/:path*", "/canvas/:path*", "/admin/:path*"],
 };

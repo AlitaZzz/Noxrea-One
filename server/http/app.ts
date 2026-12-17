@@ -28,6 +28,7 @@ import { router as healthRouter } from "./routes/health";
 import { router as metricsRouter } from "./routes/metrics";
 import { router as uploadDirectRouter } from "./routes/upload-direct";
 import { router as filesRouter } from "./routes/files";
+import { router as adminRouter } from "./routes/admin";
 
 // Hono 应用实例
 const app = new Hono();
@@ -47,6 +48,8 @@ app.use("/api/generate/*", jsonBodyLimit(1024 * 1024));
 app.use("/api/model-config/*", jsonBodyLimit(1024 * 1024));
 app.use("/api/models/*", jsonBodyLimit(1024 * 1024));
 app.use("/api/auth/*", jsonBodyLimit(64 * 1024));
+// 管理后台：设置批量保存等写请求体较小，256KB 足够
+app.use("/api/admin/*", jsonBodyLimit(256 * 1024));
 app.use("/api/files/access", jsonBodyLimit(64 * 1024));
 app.use("/api/files/video-previews", jsonBodyLimit(64 * 1024));
 
@@ -75,6 +78,8 @@ app.route("/", uploadRouter);
 app.route("/", uploadDirectRouter);
 // 文件路由：GET /api/files/* 返回字节，POST /api/files/access 返回访问描述（同一 router，靠方法区分）
 app.route("/", filesRouter);
+// 管理后台路由（specs/platform/admin-console.md）：/api/admin/* 在路由内逐接口执行 admin 鉴权
+app.route("/", adminRouter);
 
 // 404
 app.notFound(() => failCode(404, "common.not_found"));

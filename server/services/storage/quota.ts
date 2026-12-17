@@ -13,6 +13,7 @@
  */
 import { prisma } from "@server/core/database/client";
 import { getSetting } from "@server/core/settings";
+import { quotaMbToBytes } from "@server/core/settings/registry";
 
 /**
  * 超限上下文载荷：随 409 响应下发，前端据此准确提示。
@@ -39,9 +40,19 @@ export async function getUserUsage(userId: number): Promise<number> {
   return Number(agg._sum.size ?? 0);
 }
 
-/** 配额（字节）：0 = 不限量 */
-export function getQuotaBytes(): number {
-  return getSetting("storage.quota.default_mb") * 1024 * 1024;
+/**
+ * 用户有效配额（字节）：users.quota_bytes 非 NULL 取专属值，否则跟随全局默认
+ * storage.quota.default_mb（COALESCE(user, global)，specs/storage/storage-user-quota.md 规则 2/6）。
+ * 0 = 不限量。写入口（管理端覆盖 / 全局默认热更新）后下一请求即读取新值。
+ */
+export async function getQuotaBytes(userId: number): Promise<number> {
+  const row = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { quotaBytes: true },
+  });
+  const override = row?.quotaBytes;
+  if (override !== null && override !== undefined) return Number(override);
+  return quotaMbToBytes(getSetting("storage.quota.default_mb"));
 }
 
 /**
@@ -58,7 +69,7 @@ export async function findQuotaViolation(
   incomingBytes: number,
   opts?: { dedupeHash?: string },
 ): Promise<QuotaExceeded | null> {
-  const quotaBytes = getQuotaBytes();
+  const quotaBytes = await getQuotaBytes(userId);
   if (quotaBytes <= 0) return null; // 不限量
 
   // 幂等重添加豁免：同 hash 既有行 → 添加不产生净增占用，跳过判定（聚合查询也省去）
@@ -78,7 +89,7 @@ export async function findQuotaViolation(
  * 不限量配置下永不触发；恰好占满同样拒绝（增量写入已无空间）。
  */
 export async function findQuotaGateViolation(userId: number): Promise<QuotaExceeded | null> {
-  const quotaBytes = getQuotaBytes();
+  const quotaBytes = await getQuotaBytes(userId);
   if (quotaBytes <= 0) return null; // 不限量
   const usedBytes = await getUserUsage(userId);
   return usedBytes >= quotaBytes ? { usedBytes, quotaBytes } : null;
@@ -86,6 +97,6 @@ export async function findQuotaGateViolation(userId: number): Promise<QuotaExcee
 
 /** me 响应的 storage 摘要（GET/PUT /api/auth/me 共用）：不限量序列化为 null */
 export async function getStorageSummary(userId: number): Promise<StorageSummary> {
-  const [usedBytes, quotaBytes] = [await getUserUsage(userId), getQuotaBytes()];
+  const [usedBytes, quotaBytes] = await Promise.all([getUserUsage(userId), getQuotaBytes(userId)]);
   return { usedBytes, quotaBytes: quotaBytes > 0 ? quotaBytes : null };
 }

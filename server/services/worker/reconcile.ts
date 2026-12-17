@@ -15,25 +15,45 @@ import { findReconcileCandidates, stuckLeaseCutoff } from "@server/crud/task";
 import { reactivateTask } from "./queue";
 
 let timer: ReturnType<typeof setInterval> | null = null;
+let intervalMsActive: number | null = null;
 /** 防重入：上轮未扫完则本轮跳过（候选集幂等，漏一轮无害） */
 let sweeping = false;
 
-export function startReconcileSweep(): void {
-  if (timer) return;
-  const intervalMs = secondsToMs(getSetting("worker.zombie_scan_interval_seconds"));
-  timer = setInterval(() => {
+function armTimer(intervalMs: number): ReturnType<typeof setInterval> {
+  const next = setInterval(() => {
     void reconcileSweep().catch((err: unknown) => {
       // 周期任务自身不抛：DB/Redis 抖动仅记日志，下一周期重试
       logEvent("reconcile", { level: "warn", stage: "sweep_error", error: errText(err) });
     });
   }, intervalMs);
+  next.unref?.();
+  return next;
+}
+
+export function startReconcileSweep(): void {
+  if (timer) return;
+  const intervalMs = secondsToMs(getSetting("worker.zombie_scan_interval_seconds"));
+  timer = armTimer(intervalMs);
+  intervalMsActive = intervalMs;
   logEvent("reconcile", { stage: "started", intervalMs });
+}
+
+/** 热更新 worker.zombie_scan_interval_seconds：周期变化时重排清扫定时器 */
+export function rescheduleReconcileSweep(): void {
+  if (!timer) return;
+  const nextMs = secondsToMs(getSetting("worker.zombie_scan_interval_seconds"));
+  if (nextMs === intervalMsActive) return;
+  clearInterval(timer);
+  timer = armTimer(nextMs);
+  intervalMsActive = nextMs;
+  logEvent("reconcile", { stage: "rescheduled", intervalMs: nextMs });
 }
 
 export function stopReconcileSweep(): void {
   if (!timer) return;
   clearInterval(timer);
   timer = null;
+  intervalMsActive = null;
 }
 
 export async function reconcileSweep(): Promise<void> {

@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import "@/lib/i18n/config";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { AdminTaskDetail } from "@/features/admin/types";
+import { ApiError } from "@/lib/api/client";
+
+const mocks = vi.hoisted(() => ({
+  getTask: vi.fn(),
+}));
+
+vi.mock("@/features/admin/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/admin/api")>();
+  return {
+    ...actual,
+    adminApi: {
+      ...actual.adminApi,
+      getTask: mocks.getTask,
+    },
+  };
+});
+
+import { AdminTaskDetailSheet } from "@/features/admin/components/AdminTaskDetailSheet";
+
+function detailBase(overrides: Partial<AdminTaskDetail> = {}): AdminTaskDetail {
+  return {
+    id: "task-rich",
+    userId: 5,
+    username: "alice",
+    displayName: "Alice Wang",
+    nodeId: "node-42",
+    type: "video",
+    model: "kling-v2",
+    protocol: "kling",
+    prompt: "a cat surfing\nsecond line",
+    config: { duration: 5, ratio: "16:9" },
+    refImages: ["u/1/a.png", "u/1/b.png"],
+    refAudios: ["u/1/a.mp3"],
+    refVideos: ["u/1/v.mp4"],
+    resultUrls: ["u/1/out.mp4"],
+    resultText: "partial text",
+    status: "failed",
+    error: "HTTP 502: upstream bad gateway",
+    errorCode: "generation.upstream_http_error",
+    retryCount: 3,
+    upstreamTaskId: "up-123",
+    submissionState: "in_flight",
+    nextPollAt: "2026-12-10T08:00:30.000Z",
+    asyncPollAttempts: 4,
+    startedAt: "2026-12-10T08:00:01.000Z",
+    completedAt: "2026-12-10T08:00:13.000Z",
+    createdAt: "2026-12-10T08:00:00.000Z",
+    updatedAt: "2026-12-10T08:00:14.000Z",
+    ...overrides,
+  };
+}
+
+function renderSheet(taskId: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <AdminTaskDetailSheet taskId={taskId} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  return { queryClient, ...result };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("AdminTaskDetailSheet", () => {
+  it("失败任务展示错误码原文与本地化文案、error 原文、只读配置块、参考素材与结果 key", async () => {
+    mocks.getTask.mockResolvedValue(detailBase());
+    renderSheet("task-rich");
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.style.width).toBe("min(560px, 94vw)");
+    expect(await screen.findByText("HTTP 502: upstream bad gateway")).toBeInTheDocument();
+
+    expect(screen.getAllByText("task-rich").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("失败分类：")).toBeInTheDocument();
+    expect(screen.getByText("服务商返回错误")).toBeInTheDocument();
+    expect(screen.getByText("generation.upstream_http_error")).toBeInTheDocument();
+    expect(screen.getByText("服务商返回错误，请稍后重试")).toBeInTheDocument();
+
+    // 概览字段
+    expect(screen.getByText("视频 · kling-v2")).toBeInTheDocument();
+    expect(screen.getByText("@alice · Alice Wang")).toBeInTheDocument();
+    expect(screen.getByText("node-42")).toBeInTheDocument();
+    expect(screen.getByText("提交中")).toBeInTheDocument();
+    expect(screen.getByText("up-123")).toBeInTheDocument();
+    expect(screen.getByText("12.0 s")).toBeInTheDocument();
+    expect(screen.getAllByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toHaveLength(5);
+
+    // 提示词与配置保留空白
+    const promptBlock = screen.getByText(/a cat surfing/);
+    expect(promptBlock.tagName).toBe("PRE");
+    expect(promptBlock.textContent).toBe("a cat surfing\nsecond line");
+    const configBlock = screen.getByText(/"duration": 5/);
+    expect(configBlock.tagName).toBe("PRE");
+    expect(configBlock.textContent).toBe(JSON.stringify({ duration: 5, ratio: "16:9" }, null, 2));
+
+    // 参考素材与结果 key 原文列出
+    expect(screen.getByText("参考图片（2）")).toBeInTheDocument();
+    const refImagesBlock = screen.getByText(
+      (_content, element) =>
+        element?.tagName === "PRE" && element.textContent === "u/1/a.png\nu/1/b.png",
+    );
+    expect(refImagesBlock.tagName).toBe("PRE");
+    expect(screen.getByText("参考音频（1）")).toBeInTheDocument();
+    expect(screen.getByText("参考视频（1）")).toBeInTheDocument();
+    expect(screen.getByText("文本结果")).toBeInTheDocument();
+    expect(screen.getByText("partial text")).toBeInTheDocument();
+    expect(screen.getByText("结果文件 key（1）")).toBeInTheDocument();
+    expect(screen.getByText("u/1/out.mp4").tagName).toBe("PRE");
+
+    // 只读：不存在取消 / 重试 / 删除入口
+    const buttons = screen.getAllByRole("button");
+    for (const button of buttons) {
+      expect(button.textContent ?? "").not.toMatch(/取消任务|重试任务|删除/);
+    }
+  });
+
+  it("submit_uncertain 等已补齐文案的错误码展示本地化标签、原始 code 与说明", async () => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: "task-submission-uncertain",
+        errorCode: "generation.submission_uncertain",
+        error: "API call timed out",
+      }),
+    );
+    renderSheet("task-submission-uncertain");
+
+    expect(await screen.findByText("提交结果不确定")).toBeInTheDocument();
+    expect(screen.getByText("generation.submission_uncertain")).toBeInTheDocument();
+    expect(
+      screen.getByText("已提交给服务商但无法确认是否受理，为避免重复提交已停止重试"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("API call timed out")).toBeInTheDocument();
+  });
+
+  it("无翻译的错误码回退显示原文；error 为空显示占位", async () => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: "task-unknown-code",
+        errorCode: "generation.vendor_specific_unknown",
+        error: null,
+      }),
+    );
+    renderSheet("task-unknown-code");
+
+    expect(await screen.findByText("generation.vendor_specific_unknown")).toBeInTheDocument();
+    expect(screen.getByText("未提供错误信息")).toBeInTheDocument();
+    expect(screen.queryByText("服务商返回错误，请稍后重试")).toBeNull();
+  });
+
+  it("失败任务缺少错误分类时显示未分类", async () => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({ id: "task-uncategorized", errorCode: null, error: "boom" }),
+    );
+    renderSheet("task-uncategorized");
+
+    expect(await screen.findByText("未分类")).toBeInTheDocument();
+    expect(screen.getByText("boom")).toBeInTheDocument();
+  });
+
+  it("无参考素材、空提示词与未完成结果按状态给出空态文案", async () => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: "task-pending",
+        status: "pending",
+        error: null,
+        errorCode: null,
+        prompt: "",
+        config: {},
+        refImages: [],
+        refAudios: [],
+        refVideos: [],
+        resultUrls: [],
+        resultText: null,
+        completedAt: null,
+      }),
+    );
+    renderSheet("task-pending");
+
+    expect(await screen.findByText("未填写提示词")).toBeInTheDocument();
+    expect(screen.getByText("无参考素材")).toBeInTheDocument();
+    expect(screen.getByText("任务尚未完成，暂无结果")).toBeInTheDocument();
+    expect(screen.queryByText("失败分类：")).toBeNull();
+    expect(screen.getByText("{}")).toBeInTheDocument();
+    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each([
+    ["cancelled", "任务已取消，无生成结果"],
+    ["completed", "任务已完成，但未记录结果"],
+  ] as const)("状态 %s 且无结果时展示对应空态文案", async (status, expected) => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: `task-${status}`,
+        status,
+        error: null,
+        errorCode: null,
+        resultUrls: [],
+        resultText: null,
+      }),
+    );
+    renderSheet(`task-${status}`);
+
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+
+  it("详情不存在时显示加载失败态与错误信息", async () => {
+    mocks.getTask.mockRejectedValue(
+      new ApiError(404, "任务不存在", { error: "admin.task_not_found" }),
+    );
+    renderSheet("missing-task");
+
+    expect(await screen.findByText("加载失败")).toBeInTheDocument();
+    expect(screen.getByText("任务不存在")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /重试/ })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.getTask).toHaveBeenCalledWith("missing-task"));
+  });
+
+  it("已有数据刷新失败时保留详情并提示刷新失败，可重试", async () => {
+    mocks.getTask.mockResolvedValueOnce(detailBase({ id: "task-refresh" }));
+    const { queryClient } = renderSheet("task-refresh");
+    expect(await screen.findByText("HTTP 502: upstream bad gateway")).toBeInTheDocument();
+
+    mocks.getTask.mockRejectedValueOnce(new ApiError(503, "服务暂不可用"));
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["admin", "task", "task-refresh"] });
+    });
+
+    expect(
+      await screen.findByText("刷新任务详情失败，当前显示上次获取的数据"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("HTTP 502: upstream bad gateway")).toBeInTheDocument();
+
+    mocks.getTask.mockResolvedValueOnce(
+      detailBase({ id: "task-refresh", prompt: "fresh prompt after retry" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText(/fresh prompt after retry/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("刷新任务详情失败，当前显示上次获取的数据")).toBeNull(),
+    );
+  });
+});

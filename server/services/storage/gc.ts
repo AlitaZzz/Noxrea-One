@@ -183,6 +183,7 @@ export async function runStorageGc(): Promise<StorageGcReport> {
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
+let intervalMsActive: number | null = null;
 let running = false;
 
 /** GC 单周期结果：四阶段各自的报告与错误（阶段吞错不改判对方成败，调用方据此处置） */
@@ -206,6 +207,18 @@ export interface GcCycleResult {
  * 进程内定时 tick 与 storage:gc 手动触发共用同一实现（护栏口径单一来源），
  * 结果返回给调用方各按需消费（tick 落日志，CLI 置退出码）。
  */
+export interface StorageGcLastRun {
+  completedAt: string;
+  result: GcResult;
+}
+
+/** 最近一次 GC 周期结果（进程内状态；重启后为 null，由健康页显示未知） */
+let lastRun: StorageGcLastRun | null = null;
+
+export function getStorageGcLastRun(): StorageGcLastRun | null {
+  return lastRun ? { ...lastRun } : null;
+}
+
 export async function runGcCycle(): Promise<GcCycleResult> {
   let gc: StorageGcReport | null = null;
   let gcError: string | null = null;
@@ -265,6 +278,7 @@ export async function runGcCycle(): Promise<GcCycleResult> {
     ? gc.reclaimed.reduce((sum, item) => sum + item.size, 0)
     : 0;
   metrics.storageGcRun(result, reclaimedBytes);
+  lastRun = { completedAt: new Date().toISOString(), result };
 
   return { gc, gcError, swept, sweepError, derivedSwept, derivedSweepError, probeSwept, probeSweepError };
 }
@@ -287,7 +301,23 @@ export function startStorageGc(): void {
   const startupDelayMs = secondsToMs(getSetting("storage.gc_startup_delay_seconds"));
   timer = setInterval(() => void tick(), intervalMs);
   timer.unref?.();
+  intervalMsActive = intervalMs;
   const first = setTimeout(() => void tick(), startupDelayMs);
   first.unref?.();
   logEvent("gc", { stage: "scheduled", intervalMs, startupDelayMs });
+}
+
+/**
+ * 热更新 storage.gc_interval_seconds：周期变化时重排 interval 定时器。
+ * 启动首跑延迟（storage.gc_startup_delay_seconds）仅启动时生效，不在此调整。
+ */
+export function rescheduleStorageGc(): void {
+  if (!timer) return;
+  const nextMs = secondsToMs(getSetting("storage.gc_interval_seconds"));
+  if (nextMs === intervalMsActive) return;
+  clearInterval(timer);
+  timer = setInterval(() => void tick(), nextMs);
+  timer.unref?.();
+  intervalMsActive = nextMs;
+  logEvent("gc", { stage: "rescheduled", intervalMs: nextMs });
 }

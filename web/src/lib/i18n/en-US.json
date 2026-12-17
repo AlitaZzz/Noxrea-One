@@ -928,6 +928,16 @@
       "conflict": "The resource has changed, please refresh and retry",
       "rate_limited": "Too many requests, please try again later"
     },
+    "admin": {
+      "forbidden": "Administrator access required",
+      "user_not_found": "User not found",
+      "protected_self": "You cannot disable or demote your own account",
+      "last_admin_protected": "The last active administrator cannot be disabled or demoted",
+      "settings_invalid": "Invalid setting values: {{keys}}",
+      "s3_settings_missing": "Missing required S3 settings: {{keys}}",
+      "quota_invalid": "Invalid quota (an integer number of MB from 0 to {{max}} is required)",
+      "task_not_found": "Task not found"
+    },
     "auth": {
       "not_authenticated": "Not signed in",
       "token_invalid": "Invalid or expired credentials",
@@ -1066,7 +1076,12 @@
       "provider_not_found": "Provider not found or has been removed",
       "ssrf_blocked": "The provider address is blocked by security policy",
       "unknown_capability": "Unknown generation capability",
-      "upstream_no_result": "The provider returned neither a result nor a task ID"
+      "upstream_no_result": "The provider returned neither a result nor a task ID",
+      "submission_uncertain": "The request was sent to the provider, but acceptance could not be confirmed; retries were stopped to avoid duplicate submissions",
+      "download_failed": "Failed to download the generated result",
+      "interrupted_retry_exhausted": "The task was interrupted repeatedly and ran out of retry budget; please generate again",
+      "interrupted_no_resubmit": "The task was interrupted; retries were stopped to avoid duplicate upstream submissions",
+      "reference_unavailable": "A reference input could not be read or is no longer available; please upload it again"
     },
     "agent": {
       "session_not_found": "Session not found",
@@ -1613,6 +1628,1121 @@
       "display": "Display",
       "handwriting": "Handwriting",
       "monospace": "Monospace"
+    }
+  },
+  "admin": {
+    "entry": "Admin console",
+    "nav": {
+      "group": {
+        "operations": "Operations",
+        "resources": "Resources",
+        "configuration": "Configuration"
+      },
+      "overview": "Overview",
+      "users": "Users",
+      "tasks": "Generation tasks",
+      "storage": "Storage & files",
+      "settings": "System settings",
+      "health": "System health"
+    },
+    "shell": {
+      "brand": "Leosa",
+      "title": "Admin console",
+      "navLabel": "Admin navigation",
+      "breadcrumbLabel": "Breadcrumb",
+      "collapse": "Collapse sidebar",
+      "expand": "Expand sidebar",
+      "backToStudio": "Back to studio",
+      "openNav": "Open navigation",
+      "accountMenu": "Account menu",
+      "themeToggle": "Toggle color theme",
+      "adminBadge": "Admin",
+      "defaultUser": "Admin"
+    },
+    "common": {
+      "unlimited": "Unlimited",
+      "retry": "Retry",
+      "backToStudio": "Back to studio"
+    },
+    "errors": {
+      "loadFailed": "Failed to load",
+      "forbidden": "Administrator access required",
+      "forbiddenDesc": "This account cannot access the admin console, or access has been revoked.",
+      "actionFailed": "Action failed"
+    },
+    "overview": {
+      "title": "Overview",
+      "description": "Platform status and key metrics · Data as of {{time}}",
+      "rangeLabel": "Time range",
+      "range7": "7 days",
+      "range30": "30 days",
+      "refresh": "Refresh data",
+      "kpi": {
+        "users": "Total users",
+        "usersNew": "{{count}} new this period",
+        "active": "Active",
+        "disabled": "Disabled",
+        "tasks": "Generation tasks",
+        "tasksDelta": "{{value}} vs previous period",
+        "successRate": "Success rate",
+        "failed": "Failed",
+        "inFlight": "In flight",
+        "storage": "Storage used",
+        "fileObjects": "{{count}} file objects",
+        "storageHint": "Sum of file_objects.size across all users",
+        "health": "System health",
+        "healthy": "Healthy",
+        "unhealthy": "Degraded",
+        "ready": "Ready",
+        "notReady": "Not ready",
+        "checksPassed": "Core readiness checks {{passed}}/{{total}} passed",
+        "queueDepth": "Queue depth {{depth}}",
+        "worker": "Task worker",
+        "mediaWorker": "Media worker",
+        "online": "online",
+        "offline": "offline"
+      },
+      "delta": {
+        "up": "up {{value}}",
+        "down": "down {{value}}",
+        "flat": "flat",
+        "newValue": "{{value}} new"
+      },
+      "chart": {
+        "title": "Generation task trend",
+        "desc": "{{range}} · daily average {{avg}}",
+        "metricTotal": "Task volume",
+        "metricSuccessRate": "Success rate",
+        "ariaTotal": "Generation task volume trend chart",
+        "ariaSuccessRate": "Generation task success rate trend chart",
+        "empty": "No generation tasks in the selected range",
+        "perDay": "{{value}} tasks/day",
+        "rateAverage": "Range success rate {{value}}",
+        "noRate": "—",
+        "tooltipTotal": "{{value}} tasks",
+        "tooltipRate": "Success rate {{value}}",
+        "date": "Date {{date}}"
+      },
+      "attention": {
+        "title": "Needs attention",
+        "desc": "Failed requests, media renditions, and configuration status",
+        "failedTasks": "{{count}} failed tasks in the last 24 hours",
+        "noFailedTasks": "No failed tasks in the last 24 hours",
+        "topError": "Top error category: {{code}}",
+        "noErrors": "Generation tasks are running smoothly",
+        "gcDryRun": "Storage GC is in dry-run mode",
+        "gcDryRunDesc": "storage.gc_dry_run = true — scans only, never deletes",
+        "gcNormal": "Storage GC is active",
+        "gcNormalDesc": "storage.gc_dry_run = false",
+        "renditionsFailed": "{{count}} media renditions failed",
+        "renditionsOk": "Media renditions are healthy",
+        "renditionsFailedDesc": "media_renditions with status failed",
+        "renditionsOkDesc": "No failed media rendition records",
+        "healthOk": "Service health checks passed",
+        "healthOkDesc": "Database, Redis, and storage probes all passed",
+        "healthBad": "Service health checks failed",
+        "healthBadDesc": "Not all of database, Redis, and storage probes passed",
+        "goSettings": "Settings"
+      },
+      "capability": {
+        "title": "Capability breakdown",
+        "desc": "Generation tasks by type over the last {{days}} days",
+        "empty": "No generation tasks in the selected range"
+      },
+      "recentTasks": {
+        "title": "Recent tasks",
+        "desc": "The latest generation tasks",
+        "empty": "No generation tasks yet",
+        "columns": {
+          "task": "Task",
+          "type": "Type",
+          "user": "User",
+          "status": "Status",
+          "createdAt": "Created"
+        }
+      },
+      "descriptionBase": "Platform status and key metrics"
+    },
+    "users": {
+      "title": "Users",
+      "description": "Manage platform accounts, roles, and status. Disabling a user immediately revokes their sessions.",
+      "searchPlaceholder": "Search username, display name, email…",
+      "searchLabel": "Search users",
+      "roleFilter": "Filter by role",
+      "statusFilter": "Filter by status",
+      "allRoles": "All roles",
+      "allStatuses": "All statuses",
+      "role": {
+        "admin": "Admin",
+        "user": "User"
+      },
+      "status": {
+        "active": "Active",
+        "disabled": "Disabled"
+      },
+      "reset": "Reset",
+      "total": "{{count}} users",
+      "columns": {
+        "user": "User",
+        "role": "Role",
+        "status": "Status",
+        "storage": "Storage used",
+        "projects": "Projects",
+        "tasks": "Tasks",
+        "lastLogin": "Last sign-in",
+        "actions": "Actions"
+      },
+      "actions": {
+        "detail": "Details",
+        "disable": "Disable",
+        "enable": "Enable"
+      },
+      "noEmail": "No email",
+      "noLastLogin": "Never",
+      "emptyTitle": "No matching users",
+      "emptyDesc": "Adjust the search or filters",
+      "pagination": {
+        "summary": "Showing {{start}}–{{end}} of {{total}}",
+        "page": "Page {{page}} / {{totalPages}}",
+        "pageSize": "Rows per page",
+        "pageSizeOption": "{{size}} / page",
+        "prev": "Previous page",
+        "next": "Next page"
+      },
+      "disableConfirm": {
+        "title": "Disable @{{username}}?",
+        "content": "The user will no longer be able to sign in, and all issued session tokens take effect as revoked immediately. Projects and files are kept and the account can be re-enabled at any time.",
+        "confirm": "Disable user"
+      },
+      "messages": {
+        "disabled": "Disabled @{{username}}; sessions revoked immediately",
+        "enabled": "Enabled @{{username}}",
+        "roleChanged": "Set @{{username}} to {{role}}",
+        "quotaSet": "Updated the storage quota override for @{{username}}",
+        "quotaCleared": "Cleared the quota override for @{{username}}; now following the global default",
+        "sessionsRevoked": "Revoked all sessions for @{{username}}"
+      },
+      "detail": {
+        "loading": "Loading user details…",
+        "basic": "Basic information",
+        "usage": "Usage & resources",
+        "userId": "User ID",
+        "username": "Username",
+        "displayName": "Display name",
+        "email": "Email",
+        "createdAt": "Registered",
+        "lastLogin": "Last sign-in",
+        "storageUsed": "Storage used",
+        "projects": "Canvas projects",
+        "tasks": "Generation tasks",
+        "tasksCompleted": "{{count}} completed",
+        "quotaUsage": "Quota used {{pct}}%",
+        "quotaFollowGlobal": "Quota follows the global default storage.quota.default_mb ({{quota}})",
+        "quotaOverride": "Quota override ({{quota}}); clear it to follow the global default ({{globalQuota}})",
+        "actions": "Administrative actions",
+        "activeTitle": "Account status",
+        "activeDesc": "Disabled accounts cannot sign in and existing sessions are revoked immediately",
+        "roleTitle": "Role",
+        "roleDesc": "Administrators can access this console and perform admin actions",
+        "quotaTitle": "Storage quota",
+        "quotaDescFollow": "Following the global default ({{quota}}) · Lowering the quota only blocks further writes and never deletes existing content",
+        "quotaDescOverride": "Override: {{quota}} · Lowering the quota only blocks further writes and never deletes existing content",
+        "quotaPlaceholder": "MB, 0 means unlimited",
+        "quotaInputLabel": "Storage quota override (MB)",
+        "quotaSave": "Set",
+        "quotaClear": "Follow global",
+        "quotaInvalid": "Quota must be a non-negative integer in MB (0 means unlimited)",
+        "revokeTitle": "Revoke all sessions",
+        "revokeDesc": "Immediately invalidate every issued token for this user (tokenVersion + 1)",
+        "revoke": "Revoke sessions",
+        "selfHint": "You cannot disable or demote the currently signed-in administrator account",
+        "auditHint": "All admin actions are written to the admin_audit_logs audit log in the same transaction as the business write, with secrets redacted.",
+        "revokeConfirmTitle": "Revoke all sessions for @{{username}}?",
+        "revokeConfirmContent": "Increments the user's tokenVersion by 1. Every issued token becomes invalid on the next request and the user must sign in again.",
+        "revokeConfirm": "Revoke sessions",
+        "fileCountLabel": "File objects"
+      },
+      "ofQuota": "of {{quota}}"
+    },
+    "tasks": {
+      "title": "Generation tasks",
+      "description": "Inspect generation task records, failure categories, and read-only details. This page does not provide cancel, retry, or delete actions.",
+      "refresh": "Refresh data",
+      "searchPlaceholder": "Search task ID, prompt, model, user…",
+      "searchLabel": "Search generation tasks",
+      "statusFilter": "Filter by status",
+      "typeFilter": "Filter by type",
+      "rangeFilter": "Filter by time range",
+      "allStatuses": "All statuses",
+      "allTypes": "All types",
+      "allRanges": "All time",
+      "range": {
+        "today": "Today",
+        "7": "Last 7 days",
+        "30": "Last 30 days"
+      },
+      "reset": "Reset",
+      "total": "{{count}} tasks",
+      "type": {
+        "image": "Image",
+        "video": "Video",
+        "llm": "Text"
+      },
+      "status": {
+        "pending": "Queued",
+        "processing": "Running",
+        "completed": "Completed",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      },
+      "failure": {
+        "timeout": "Request timeout",
+        "poll_timeout": "Poll timeout",
+        "network_error": "Network error",
+        "zombie_timeout": "Stalled",
+        "upstream_http_error": "Provider error",
+        "cancelled": "Task cancelled",
+        "missing_provider_id": "Missing provider config",
+        "provider_not_found": "Provider not found",
+        "ssrf_blocked": "Blocked by security policy",
+        "unknown_capability": "Unknown capability",
+        "upstream_no_result": "No provider result",
+        "submission_uncertain": "Submission uncertain",
+        "download_failed": "Result download failed",
+        "interrupted_retry_exhausted": "Retries exhausted after interruption",
+        "interrupted_no_resubmit": "Interrupted, no resubmit",
+        "reference_unavailable": "Reference input unavailable"
+      },
+      "summary": {
+        "title": "Task statistics",
+        "desc": "Scoped by search, type, and time range — unaffected by status filter or pagination",
+        "generatedAt": "As of {{time}}",
+        "loadFailed": "Failed to load statistics. Please retry.",
+        "total": "Total tasks",
+        "failureTitle": "Failure categories (Top 10)",
+        "noFailures": "No failed tasks in the current scope",
+        "uncategorized": "Uncategorized"
+      },
+      "columns": {
+        "task": "Task",
+        "type": "Type",
+        "model": "Model",
+        "user": "User",
+        "status": "Status",
+        "retries": "Retries",
+        "duration": "Duration",
+        "createdAt": "Created",
+        "actions": "Actions"
+      },
+      "actions": {
+        "detail": "View"
+      },
+      "emptyTitle": "No matching tasks",
+      "emptyDesc": "Try adjusting the search or filters",
+      "duration": {
+        "hoursMinutes": "{{hours}}h {{minutes}}m",
+        "minutesSeconds": "{{minutes}}m {{seconds}}s"
+      },
+      "pagination": {
+        "summary": "Showing {{start}}–{{end}} of {{total}}",
+        "page": "Page {{page}} / {{totalPages}}",
+        "pageSize": "Rows per page",
+        "pageSizeOption": "{{size}} / page",
+        "prev": "Previous page",
+        "next": "Next page"
+      },
+      "detail": {
+        "loading": "Loading task details…",
+        "refreshFailed": "Failed to refresh task details. Showing the last fetched data.",
+        "failureTitle": "Failure category:",
+        "uncategorized": "Uncategorized",
+        "noErrorMessage": "No error message provided",
+        "overview": "Overview",
+        "taskId": "Task ID",
+        "typeModel": "Type & model",
+        "protocol": "Protocol",
+        "user": "User",
+        "nodeId": "Canvas node",
+        "retries": "Retries",
+        "duration": "Duration",
+        "createdAt": "Created",
+        "startedAt": "Started",
+        "completedAt": "Completed",
+        "updatedAt": "Updated",
+        "submissionState": "Submission state",
+        "upstreamTaskId": "Upstream task ID",
+        "asyncPollAttempts": "Async poll attempts",
+        "nextPollAt": "Next poll",
+        "submission": {
+          "not_sent": "Not sent",
+          "in_flight": "Submitting"
+        },
+        "prompt": "Prompt",
+        "noPrompt": "No prompt provided",
+        "config": "Configuration (JSON)",
+        "refs": "Reference inputs",
+        "noRefs": "No reference inputs",
+        "refImages": "Reference images ({{count}})",
+        "refAudios": "Reference audio ({{count}})",
+        "refVideos": "Reference videos ({{count}})",
+        "result": "Result",
+        "resultText": "Text result",
+        "resultFiles": "Result file keys ({{count}})",
+        "noResultFailed": "Task failed with no result",
+        "noResultCancelled": "Task was cancelled with no result",
+        "noResultCompleted": "Task completed without a recorded result",
+        "noResultPending": "Task has not finished yet — no result"
+      }
+    },
+    "settings": {
+      "title": "System settings",
+      "description": "Maintain runtime configuration in system_settings — {{count}} registry keys.",
+      "reload": "Reload",
+      "reloading": "Reloading…",
+      "reloadConfirmTitle": "Reload settings?",
+      "reloadConfirmContent": "You have unsaved changes. Reloading discards them and restores the saved values.",
+      "reloadConfirm": "Discard and reload",
+      "reloaded": "Reloaded the saved settings",
+      "infoTitle": "Saved changes apply automatically without a restart.",
+      "infoBody": "The {{restartCount}} keys marked \"Restart required\" (storage backend, S3 connection settings, and the first GC delay after startup) take effect only after every backend instance restarts; the other {{hotCount}} keys are synced to all instances via refresh notifications. Saving validates each key against the registry schema and writes to the admin_audit_logs audit log in the same transaction as the business write, with secrets redacted.",
+      "tabsLabel": "Setting groups",
+      "applyHot": "Hot reload",
+      "applyRestart": "Restart required",
+      "defaultLabel": "Default {{value}}",
+      "on": "On",
+      "off": "Off",
+      "empty": "Empty",
+      "secretConfigured": "Configured",
+      "secretConfiguredPlaceholder": "Configured — leave blank to keep",
+      "secretUnconfiguredPlaceholder": "Not configured",
+      "dirtyTag": "Modified",
+      "dirtyCount": "{{count}} settings modified",
+      "saveBarRestartHint": "Includes {{count}} restart-required settings; every backend instance must be restarted after saving",
+      "saveBarHotHint": "Hot-reloaded after saving and synced to all instances",
+      "saveBarInvalidHint": "Fix the highlighted settings before saving",
+      "undo": "Undo",
+      "undoSuccess": "Discarded unsaved changes",
+      "save": "Save changes",
+      "saveRejected": "Settings were rejected",
+      "savedHot": "Saved {{count}} settings and synced them to all instances",
+      "savedRestartTitle": "Saved {{count}} settings",
+      "savedRestartDescription": "Includes {{restartCount}} restart-required settings; restart all backend instances for them to take effect.",
+      "lockedHint": "The write failed. Reload the server settings before saving again.",
+      "backendConfirmTitle": "Change the storage backend?",
+      "backendConfirmContent": "storage.backend requires a restart. Switching storage backends requires pausing writes, running the migration script, and restarting every backend instance. Save this change?",
+      "backendConfirm": "Save anyway",
+      "units": {
+        "minutes": "min",
+        "seconds": "s",
+        "hours": "h",
+        "mb": "MB",
+        "items": "files",
+        "batches": "batches",
+        "rows": "rows",
+        "times": "times"
+      },
+      "enumOptions": {
+        "local": "local (local disk)",
+        "s3": "s3 (S3-compatible object storage)",
+        "signed-url": "signed-url (signed URL)",
+        "base64": "base64 (inline data URL)",
+        "minio": "minio",
+        "aws": "aws",
+        "r2": "r2",
+        "oss": "oss",
+        "cos": "cos",
+        "generic": "generic"
+      },
+      "tabs": {
+        "auth": {
+          "label": "Auth & security"
+        },
+        "network": {
+          "label": "Network"
+        },
+        "upload": {
+          "label": "Upload"
+        },
+        "media": {
+          "label": "Media processing"
+        },
+        "worker": {
+          "label": "Task queue"
+        },
+        "storage": {
+          "label": "Storage & GC"
+        },
+        "other": {
+          "label": "Other"
+        }
+      },
+      "groups": {
+        "account": {
+          "title": "Account & sign-in",
+          "desc": "Registration toggle and session lifetime"
+        },
+        "rateLimit": {
+          "title": "Rate limits",
+          "desc": "Redis sliding windows shared across replicas; requests fail open if Redis is unavailable"
+        },
+        "proxies": {
+          "title": "Trusted proxies & SSRF protection",
+          "desc": "Client IP detection and outbound access control"
+        },
+        "outboundProxy": {
+          "title": "Outbound proxy",
+          "desc": "Proxy used for outbound HTTP requests from the server"
+        },
+        "publicBase": {
+          "title": "Public base URL",
+          "desc": "Root URL used by upstreams and clients to reach this service"
+        },
+        "uploadLimits": {
+          "title": "Upload limits",
+          "desc": "Per-file, batch, and per-user concurrency limits"
+        },
+        "heavy": {
+          "title": "Heavy ffmpeg pool",
+          "desc": "Full decode / re-encode; two-level admission: per-user slot → global slot"
+        },
+        "light": {
+          "title": "Light ffmpeg pool",
+          "desc": "Poster masters, frame capture, and stream copy"
+        },
+        "sharp": {
+          "title": "Sharp resize pool",
+          "desc": "Controlled image resize tasks"
+        },
+        "rendition": {
+          "title": "Media rendition rendering",
+          "desc": "Asynchronous proxy and sprite rendering"
+        },
+        "worker": {
+          "title": "Generation worker",
+          "desc": "BullMQ dispatch; concurrency, timeouts, leases, and async polling cadence"
+        },
+        "http": {
+          "title": "Outbound HTTP timeouts",
+          "desc": "Timeouts for upstream API calls and result downloads"
+        },
+        "gc": {
+          "title": "Reference GC",
+          "desc": "Grace period, schedule, and batch size for reclaiming unreferenced objects"
+        },
+        "retention": {
+          "title": "Retention & quota",
+          "desc": "Derived artifacts, direct-upload staging, and user storage quota"
+        },
+        "backend": {
+          "title": "Storage backend",
+          "desc": "All 8 keys require a restart; connection fields are required when storage.backend = s3, and a failed startup probe aborts startup"
+        },
+        "upstream": {
+          "title": "Upstream reference delivery",
+          "desc": "Hot-reloaded; how media references are delivered to upstream AI services"
+        }
+      },
+      "fields": {
+        "auth": {
+          "registration_enabled": {
+            "label": "Open registration",
+            "desc": "When disabled, new users cannot sign up; existing users can still sign in."
+          },
+          "token_ttl_minutes": {
+            "label": "Session lifetime",
+            "desc": "Validity of JWTs and auth cookies; applies to newly issued tokens after saving."
+          }
+        },
+        "rate_limit": {
+          "login_ip_max_requests": {
+            "label": "Sign-in · max requests per IP",
+            "desc": "Maximum sign-in attempts per IP within the window."
+          },
+          "login_window_seconds": {
+            "label": "Sign-in · window",
+            "desc": "Sliding window length for sign-in rate limiting (integer seconds)."
+          },
+          "register_ip_max_requests": {
+            "label": "Sign-up · max requests per IP",
+            "desc": "Maximum sign-up attempts per IP within the window."
+          },
+          "register_window_seconds": {
+            "label": "Sign-up · window",
+            "desc": "Sliding window length for sign-up rate limiting (integer seconds)."
+          },
+          "generate_user_max_requests": {
+            "label": "Generation · max requests per user",
+            "desc": "Maximum generation requests per user within the window."
+          },
+          "generate_window_seconds": {
+            "label": "Generation · window",
+            "desc": "Sliding window length for generation rate limiting (integer seconds)."
+          },
+          "media_edit_user_max_requests": {
+            "label": "Media editing · max requests per user",
+            "desc": "Maximum media-editing requests per user within the window."
+          },
+          "media_edit_window_seconds": {
+            "label": "Media editing · window",
+            "desc": "Sliding window length for media-editing rate limiting (integer seconds)."
+          }
+        },
+        "network": {
+          "trusted_proxy_cidrs": {
+            "label": "Trusted reverse-proxy CIDRs",
+            "desc": "Comma-separated IP/CIDR values; X-Forwarded-For is honored only when the direct peer matches."
+          },
+          "ssrf_allowed_internal_hosts": {
+            "label": "SSRF internal host allowlist",
+            "desc": "Comma-separated internal hosts; leave empty to forbid access to internal networks."
+          },
+          "outbound_proxy_enabled": {
+            "label": "Enable outbound proxy",
+            "desc": "In proxy mode, outbound DNS is resolved by the proxy and SSRF pre-checks are relaxed."
+          },
+          "outbound_proxy_url": {
+            "label": "Proxy URL",
+            "desc": "HTTP(S) URL that may contain credentials; treated as a secret and masked by default."
+          },
+          "public_base_url": {
+            "label": "Public base URL",
+            "desc": "Base URL used by the local backend to build signed upstream references; signing fails explicitly when empty."
+          }
+        },
+        "upload": {
+          "max_file_mb": {
+            "label": "Max file size",
+            "desc": "Maximum size of a single uploaded file."
+          },
+          "batch_max_files": {
+            "label": "Max files per batch",
+            "desc": "Maximum files included in one upload batch."
+          },
+          "batch_max_concurrent": {
+            "label": "Concurrent batches per user",
+            "desc": "Upload batches a user can process at the same time."
+          },
+          "batch_max_pending": {
+            "label": "Queued batches per user",
+            "desc": "Maximum queue depth; excess requests immediately receive 429."
+          }
+        },
+        "media": {
+          "ffmpeg_heavy_max_concurrency": {
+            "label": "Global concurrency limit",
+            "desc": "Heavy ffmpeg tasks running across the site; adjusted live."
+          },
+          "ffmpeg_heavy_max_pending": {
+            "label": "Global pending limit",
+            "desc": "Requests holding a per-user slot while waiting for a global slot."
+          },
+          "ffmpeg_heavy_max_wait_seconds": {
+            "label": "Max wait time",
+            "desc": "Combined maximum wait across the per-user and global queues."
+          },
+          "ffmpeg_heavy_user_max_concurrency": {
+            "label": "Per-user concurrency limit",
+            "desc": "Heavy tasks a single user can run at the same time."
+          },
+          "ffmpeg_heavy_user_max_pending": {
+            "label": "Per-user pending limit",
+            "desc": "Requests a user can queue in their personal queue."
+          },
+          "ffmpeg_light_max_concurrency": {
+            "label": "Global concurrency limit",
+            "desc": "Light ffmpeg tasks running across the site; adjusted live."
+          },
+          "ffmpeg_light_max_pending": {
+            "label": "Global pending limit",
+            "desc": "Maximum depth of the light-task queue."
+          },
+          "ffmpeg_light_max_wait_seconds": {
+            "label": "Max wait time",
+            "desc": "Maximum wait from enqueue to start for light tasks."
+          },
+          "rendition_worker_concurrency": {
+            "label": "Rendition worker concurrency",
+            "desc": "Independent of worker.max_concurrency; adjusted live."
+          },
+          "rendition_superseded_ttl_hours": {
+            "label": "Superseded rendition grace period",
+            "desc": "How long superseded digests are kept after a recipe update."
+          },
+          "sharp_max_concurrency": {
+            "label": "Global concurrency limit",
+            "desc": "Maximum concurrent sharp resize tasks; adjusted live."
+          },
+          "sharp_max_pending": {
+            "label": "Global pending limit",
+            "desc": "Maximum depth of the sharp resize queue."
+          },
+          "sharp_max_wait_seconds": {
+            "label": "Max wait time",
+            "desc": "Maximum queue wait for sharp resize tasks."
+          }
+        },
+        "worker": {
+          "max_concurrency": {
+            "label": "Worker concurrency",
+            "desc": "Maximum concurrent generation tasks consumed by the worker; adjusted live."
+          },
+          "api_timeout_seconds": {
+            "label": "Upstream API total timeout",
+            "desc": "Total timeout for synchronous generation and agent completion (integer seconds)."
+          },
+          "stuck_timeout_minutes": {
+            "label": "Lease timeout",
+            "desc": "How long an executor may be silent before the task is reclaimed and retried."
+          },
+          "zombie_scan_interval_seconds": {
+            "label": "Zombie scan interval",
+            "desc": "Interval for scanning expired leases (integer seconds); the timer is rescheduled on reload."
+          },
+          "max_retries": {
+            "label": "Max retries",
+            "desc": "Maximum retries for transient infrastructure failures."
+          },
+          "drain_timeout_seconds": {
+            "label": "Shutdown drain timeout",
+            "desc": "Time allowed for in-flight tasks to finish after new work stops."
+          },
+          "async_poll_interval_seconds": {
+            "label": "Async poll interval",
+            "desc": "Interval between upstream async task status polls."
+          },
+          "async_poll_max_attempts": {
+            "label": "Max async poll attempts",
+            "desc": "Attempts per polling round before the task is re-enqueued."
+          },
+          "async_poll_initial_delay_seconds": {
+            "label": "Initial async poll delay",
+            "desc": "Delay before the first poll after submitting a task upstream."
+          }
+        },
+        "http": {
+          "download_timeout_seconds": {
+            "label": "Result download timeout",
+            "desc": "Timeout for one upstream result download."
+          },
+          "poll_timeout_seconds": {
+            "label": "Status poll timeout",
+            "desc": "Timeout for one upstream status request."
+          },
+          "api_timeout_seconds": {
+            "label": "API request timeout",
+            "desc": "Timeout for regular upstream API requests."
+          },
+          "body_idle_timeout_seconds": {
+            "label": "Response body idle timeout",
+            "desc": "Maximum idle time between chunks while reading a response body."
+          },
+          "download_total_timeout_seconds": {
+            "label": "Total download timeout",
+            "desc": "Caps total download time so slow-drip responses cannot hold download and worker slots."
+          }
+        },
+        "storage": {
+          "gc_dry_run": {
+            "label": "Dry-run mode",
+            "desc": "When enabled, GC only reports and never deletes objects; turn it off after validating results."
+          },
+          "gc_grace_hours": {
+            "label": "GC grace period",
+            "desc": "Retention after references drop to zero, covering undo/restore and similar cases."
+          },
+          "gc_interval_seconds": {
+            "label": "GC interval",
+            "desc": "Interval between scheduled GC runs (integer seconds); the timer is rescheduled on reload."
+          },
+          "gc_startup_delay_seconds": {
+            "label": "First GC delay after startup",
+            "desc": "Delay before the first GC run after startup (integer seconds); startup-only, takes effect after restart."
+          },
+          "gc_batch_size": {
+            "label": "Scan batch size",
+            "desc": "Maximum items scanned per round, splitting large backlogs to avoid long transactions."
+          },
+          "derived_ttl_hours": {
+            "label": "Derived artifact TTL",
+            "desc": "Age-based cleanup for derived artifacts such as _cache and _posters."
+          },
+          "staging_max_age_hours": {
+            "label": "Staging max age",
+            "desc": "Abandoned direct-upload staging entries older than this are cleaned up."
+          },
+          "quota": {
+            "default_mb": {
+              "label": "Default storage quota per user",
+              "desc": "0 means unlimited; individual users can have an override via users.quota_bytes in the admin console."
+            }
+          },
+          "backend": {
+            "label": "Storage backend",
+            "desc": "Local disk or S3-compatible object storage; switching requires pausing writes and running the migration script."
+          },
+          "s3": {
+            "provider": {
+              "label": "Provider profile",
+              "desc": "Determines addressing style and capability baseline; generic lets the startup probe choose addressing."
+            },
+            "endpoint": {
+              "label": "S3 endpoint",
+              "desc": "HTTP(S) URL, e.g. https://s3.example.com:9000."
+            },
+            "bucket": {
+              "label": "Bucket",
+              "desc": "Object storage bucket name."
+            },
+            "region": {
+              "label": "Region",
+              "desc": "Region string as required by the provider."
+            },
+            "prefix": {
+              "label": "Object key prefix",
+              "desc": "Shared prefix when reusing a bucket; API-level keys do not include it."
+            },
+            "access_key_id": {
+              "label": "Access Key ID",
+              "desc": "Access key identifier; treated as a secret and masked by default."
+            },
+            "secret_access_key": {
+              "label": "Secret Access Key",
+              "desc": "Secret access key; masked by default, leave blank to keep the existing value."
+            }
+          },
+          "upstream_ref_delivery": {
+            "label": "Upstream reference delivery",
+            "desc": "signed-url issues a signed URL (fails explicitly if signing fails); base64 inlines the file as a data URL."
+          }
+        }
+      },
+      "descriptionBase": "Maintain runtime configuration in system_settings.",
+      "invalidValue": "Invalid value"
+    },
+    "health": {
+      "title": "System health",
+      "description": "Service readiness and a read-only runtime snapshot · Auto refresh every 15s, paused while hidden",
+      "refresh": "Recheck",
+      "autoRefresh": "Auto refresh (15s)",
+      "instanceScope": "Process, host, workers, media pools, and last GC run are from the instance handling this request; snapshots may differ across instances.",
+      "hero": {
+        "ready": "Service is ready",
+        "notReady": "Service is not ready",
+        "summary": "Same readiness rules as /api/health/ready · Captured at {{time}}",
+        "badge": "Core readiness checks {{passed}}/3 passed"
+      },
+      "stale": {
+        "title": "Snapshot is stale",
+        "desc": "The latest refresh failed: {{error}}. Showing the previous snapshot from {{time}}."
+      },
+      "checks": {
+        "database": {
+          "label": "Database",
+          "ok": "Passed",
+          "fail": "Failed",
+          "sub": "PostgreSQL SELECT 1 (2s timeout)"
+        },
+        "redis": {
+          "label": "Redis",
+          "ok": "Passed",
+          "fail": "Failed",
+          "sub": "PING connectivity probe (1s timeout)"
+        },
+        "storage": {
+          "label": "Storage",
+          "ok": "Passed",
+          "fail": "Failed",
+          "sub": "Always passes on local · s3 uses the startup probe"
+        },
+        "worker": {
+          "label": "Task worker",
+          "ok": "Online",
+          "fail": "Offline",
+          "sub": "Reported only, not part of readiness"
+        },
+        "mediaWorker": {
+          "label": "Media worker",
+          "ok": "Online",
+          "fail": "Offline",
+          "sub": "Reported only, not part of readiness"
+        },
+        "latency": "Probe latency {{latency}}"
+      },
+      "overview": {
+        "title": "Runtime overview",
+        "desc": "From readiness checks and the in-process metrics registry",
+        "queueDepth": "Task queue depth",
+        "queueDepthSub": "Waiting, delayed, and active generation tasks",
+        "mediaQueueDepth": "Media queue depth",
+        "mediaQueueDepthSub": "Waiting, delayed, and active media rendition tasks",
+        "redisUnavailable": "Redis unreachable, value unavailable",
+        "clockSkew": "Storage clock skew",
+        "clockSkewAbsent": "No storage startup probe recorded (s3 backends only)",
+        "rss": "Resident memory (RSS)",
+        "rssSub": "Node.js {{version}} · process resident memory"
+      },
+      "uptime": {
+        "daysHours": "{{days}}d {{hours}}h",
+        "hoursMinutes": "{{hours}}h {{minutes}}m",
+        "minutes": "{{minutes}}m",
+        "seconds": "{{seconds}}s"
+      },
+      "process": {
+        "title": "Process and host",
+        "desc": "Process resources of this instance and host-level statistics",
+        "instance": "Instance",
+        "hostname": "Hostname",
+        "pid": "PID",
+        "platform": "Platform / arch",
+        "nodeVersion": "Node.js version",
+        "uptime": "Uptime",
+        "startedAt": "Started at",
+        "cpuMemory": "CPU and memory",
+        "cpuCount": "CPU cores",
+        "cpuUsage": "Process CPU usage",
+        "cpuUsageSub": "Average since start (single-core percentage)",
+        "loadAverage": "Load average",
+        "loadAverageSub": "1 / 5 / 15 min (host view)",
+        "loadUnsupported": "Not supported on this platform",
+        "unavailable": "Unavailable",
+        "processMemory": "Process memory",
+        "rss": "Resident memory (RSS)",
+        "heap": "Node.js heap (used / total)",
+        "external": "external",
+        "hostMemory": "Host memory (host view)",
+        "hostMemoryTotal": "Host memory total",
+        "hostMemoryAvailable": "Host memory available",
+        "dataDisk": "Data directory disk",
+        "dataDiskDesc": "Disk hosting the local backend data directory",
+        "diskTotal": "Total",
+        "diskUsed": "Used",
+        "diskAvailable": "Available",
+        "diskUsage": "Usage",
+        "diskS3": "s3 backend does not show local disk information",
+        "diskUnavailable": "Disk information unavailable",
+        "backendUnavailable": "Storage backend unavailable"
+      },
+      "database": {
+        "title": "PostgreSQL",
+        "desc": "Read-only PostgreSQL statistics and pool configuration",
+        "latency": "Probe latency {{latency}}",
+        "version": "Version",
+        "size": "Database size",
+        "poolMax": "Instance pool limit",
+        "poolMaxSub": "This instance only; not combined with database-wide connection counts",
+        "connectionsTotal": "Database-wide connections",
+        "connectionsTotalSub": "Database-wide (including other instances and operators)",
+        "connectionsActive": "Active connections",
+        "connectionsIdle": "Idle connections",
+        "connectionsIdleInTransaction": "Idle in transaction",
+        "transactions": "Transactions",
+        "rollbacks": "Rollbacks",
+        "deadlocks": "Deadlocks"
+      },
+      "redis": {
+        "title": "Redis",
+        "desc": "Read-only INFO statistics; restricted or failed reads show unavailable without affecting readiness",
+        "latency": "PING latency {{latency}}",
+        "version": "Version",
+        "uptime": "Uptime",
+        "usedMemory": "Used memory",
+        "peakMemory": "Peak memory",
+        "maxMemory": "Memory limit",
+        "maxMemoryPolicy": "Eviction policy",
+        "connectedClients": "Connected clients",
+        "blockedClients": "Blocked clients",
+        "keys": "Keys",
+        "opsPerSecond": "Ops/sec",
+        "hitRate": "Hit rate",
+        "expiredKeys": "Expired keys",
+        "evictedKeys": "Evicted keys"
+      },
+      "processing": {
+        "title": "Background processing",
+        "desc": "Queue breakdown, worker status, media concurrency gates, and storage GC (workers, pools, and last GC run are from this instance)",
+        "taskQueue": "Task queue",
+        "mediaQueue": "Media queue",
+        "worker": "Task worker",
+        "mediaWorker": "Media worker",
+        "waiting": "Waiting",
+        "active": "Active",
+        "delayed": "Delayed",
+        "failed": "Failed",
+        "completed": "Completed",
+        "queueUnavailable": "Redis unreachable, counts unavailable",
+        "reportOnly": "Report only",
+        "mediaPools": "Media concurrency gates",
+        "poolName": {
+          "ffmpeg_heavy": "ffmpeg_heavy",
+          "ffmpeg_light": "ffmpeg_light",
+          "sharp": "sharp"
+        },
+        "poolActiveCapacity": "Active / Capacity",
+        "poolPending": "Pending",
+        "mediaRejected": "Media pool rejections",
+        "inProcessCumulative": "In-process cumulative, resets on restart",
+        "storageGc": "Storage GC",
+        "gcRunsOk": "Succeeded (ok)",
+        "gcRunsPartial": "Partial (partial)",
+        "gcRunsFailed": "Failed (failed)",
+        "gcReclaimed": "Reclaimed bytes",
+        "gcLastRun": "Last run",
+        "gcLastRunUnknown": "Unknown (not run since process restart)",
+        "gcResultOk": "Succeeded",
+        "gcResultPartial": "Partial",
+        "gcResultFailed": "Failed"
+      },
+      "storage": {
+        "title": "Storage and startup probe",
+        "desc": "Startup probe data is written by s3 backends; unavailable values show as unavailable rather than 0",
+        "backend": "Storage backend",
+        "backendLocal": "local",
+        "backendS3": "s3",
+        "probeStatus": "Startup probe",
+        "probePassed": "Passed",
+        "probeFailed": "Failed",
+        "probeAbsent": "No storage startup probe recorded (s3 backends only)",
+        "addressing": "Addressing",
+        "responseOverrides": "response-* override",
+        "browserCors": "Browser CORS",
+        "supported": "supported",
+        "unsupported": "unsupported",
+        "allowed": "allowed",
+        "notAllowed": "blocked",
+        "clockSkew": "Clock skew"
+      },
+      "monitoring": {
+        "title": "External monitoring",
+        "summary": "Optional · only for Prometheus and other external monitoring systems",
+        "purpose": "/metrics is an endpoint for external monitoring systems such as Prometheus to scrape metrics on a schedule; it is not the source of data on this page.",
+        "independent": "This page reads readiness probes, in-process metrics, and read-only runtime statistics directly without going through /metrics; it does not need /metrics enabled and is unaffected by its switch or token.",
+        "enable": "Enable it only when connecting external monitoring: it is disabled by default (requests return 404). Set METRICS_ENABLED=true in the deployment environment and configure a non-empty METRICS_TOKEN; requests to /metrics must then send Authorization: Bearer <METRICS_TOKEN> or receive 401.",
+        "network": "Scrape the backend service container's /metrics from a controlled network, and do not expose the endpoint to the public internet."
+      }
+    },
+    "storage": {
+      "title": "Storage & files",
+      "descriptionBase": "Read-only view of object storage usage, media renditions and cleanup policies",
+      "description": "Read-only view of object storage usage, media renditions and cleanup policies · Snapshot at {{time}}",
+      "refresh": "Refresh",
+      "stale": {
+        "title": "Snapshot is stale",
+        "desc": "The latest refresh failed: {{error}}. Showing the previous snapshot from {{time}}."
+      },
+      "backend": {
+        "local": "Local disk (local)",
+        "s3": "S3 object storage (s3)",
+        "unknown": "Not initialized"
+      },
+      "kpi": {
+        "usage": "Object storage used",
+        "files": "File objects",
+        "renditionsReady": "Ready media renditions",
+        "gc": "Cleanup status",
+        "usageHint": "All-users total on the file_objects billing basis",
+        "backendLabel": "Running backend",
+        "diskSummary": "Local disk {{used}} / {{total}} · {{percent}} used",
+        "diskUnavailable": "Local disk information is unavailable",
+        "diskS3": "S3 backend does not report local disk capacity",
+        "diskUnknown": "Running backend is not initialized yet",
+        "filesHint": "Total file_objects records across all users",
+        "filesFoot": "Same billing basis as user storage quotas",
+        "renditionsTotal": "{{value}} media rendition records in total",
+        "gcDryRun": "Dry run",
+        "gcNormal": "Active",
+        "gcLastRun": "Last run {{time}} · {{result}}",
+        "gcNeverRun": "No runs on this instance yet",
+        "gcRunsOk": "OK",
+        "gcRunsPartial": "Partial",
+        "gcRunsFailed": "Failed",
+        "gcReclaimed": "Reclaimed"
+      },
+      "gc": {
+        "result": {
+          "ok": "Succeeded",
+          "partial": "Partial",
+          "failed": "Failed"
+        }
+      },
+      "topUsers": {
+        "title": "Storage usage by user",
+        "desc": "Top 8 users by billed bytes, descending",
+        "viewAll": "All users",
+        "empty": "No user storage records yet",
+        "files": "{{value}} files"
+      },
+      "rendition": {
+        "title": "Media rendition status",
+        "desc": "media_renditions counts by status and recent failures",
+        "status": {
+          "pending": "Pending",
+          "running": "Running",
+          "ready": "Ready",
+          "failed": "Failed"
+        },
+        "recentFailed": "Recent failures",
+        "recentFailedDesc": "Latest 8 by update time",
+        "failedEmpty": "No failed renditions",
+        "columns": {
+          "sourceKey": "Source key",
+          "kind": "Kind",
+          "error": "Error",
+          "attempts": "Attempts",
+          "updatedAt": "Updated"
+        },
+        "error": {
+          "invalid_source": "Invalid preview source",
+          "source_not_video": "Not a video file",
+          "profile_invalid": "Invalid preview profile",
+          "renderer_changed": "Renderer changed",
+          "proxy_failed": "Proxy generation failed",
+          "metadata_invalid": "Invalid metadata",
+          "source_unavailable": "Source video unavailable",
+          "proxy_missing": "Preview proxy missing",
+          "render_timeout": "Render timed out",
+          "render_failed": "Render failed"
+        }
+      },
+      "policy": {
+        "title": "Storage & cleanup policy",
+        "desc": "Currently saved settings; edit them in system settings",
+        "manage": "Open system settings",
+        "restartNotice": "Saved storage backend is {{configured}}, but the running backend is {{running}}. Restart all instances for the change to take effect.",
+        "fields": {
+          "backend": "Storage backend (saved)",
+          "upstreamRefDelivery": "Upstream reference delivery",
+          "defaultQuotaMb": "Default per-user quota",
+          "gcDryRun": "GC dry run",
+          "gcGraceHours": "GC grace period",
+          "gcIntervalSeconds": "GC interval",
+          "gcStartupDelaySeconds": "First GC after startup",
+          "gcBatchSize": "GC batch size",
+          "derivedTtlHours": "Derived artifact TTL",
+          "stagingMaxAgeHours": "Staging max age"
+        },
+        "delivery": {
+          "signed-url": "signed-url (signed URL)",
+          "base64": "base64 (inline data URL)"
+        },
+        "on": "On",
+        "off": "Off",
+        "units": {
+          "hours": "{{value}} h",
+          "seconds": "{{value}} s",
+          "items": "{{value}} objects"
+        }
+      },
+      "cli": {
+        "title": "Maintenance commands (CLI)",
+        "desc": "These maintenance operations run only from a server terminal; this console provides no execution entry",
+        "rootNote": "Run from the repository root:",
+        "commands": {
+          "audit": "Full reconciliation between object storage and database records (read-only; exits with code 1 on anomalies)",
+          "gc": "Manually trigger one GC cycle (shared with the scheduled task; subject to the GC dry-run switch)",
+          "providerCheck": "Verify object storage connectivity, read/write consistency and provider capabilities (probes live under _probe/ and are removed best-effort)",
+          "migrate": "Migrate objects between the local and s3 backends (stop writes first; supports a dry-run inventory)"
+        }
+      }
     }
   }
 }

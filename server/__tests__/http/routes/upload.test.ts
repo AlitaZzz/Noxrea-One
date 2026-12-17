@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   probeUpload: vi.fn(),
   aggregate: vi.fn(),
   findUnique: vi.fn(),
+  userFindUnique: vi.fn(),
   projectFindFirst: vi.fn(),
   redisGet: vi.fn(),
   redisSet: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("@server/core/settings", async () => (await import("../../helpers/settin
 vi.mock("@server/core/database/client", () => ({
   prisma: {
     fileObject: { findUnique: mocks.findUnique, aggregate: mocks.aggregate },
+    user: { findUnique: mocks.userFindUnique },
     canvasProject: { findFirst: mocks.projectFindFirst },
   },
 }));
@@ -79,6 +81,8 @@ beforeEach(() => {
   mocks.aggregate.mockResolvedValue({ _sum: { size: null } });
   // 配额判定去重感知（quota.ts findQuotaViolation）：中转通道净增内容预检会查既有行，默认未命中
   mocks.findUnique.mockResolvedValue(null);
+  // 用户未设置专属配额（quota_bytes NULL）→ 跟随全局默认 storage.quota.default_mb
+  mocks.userFindUnique.mockResolvedValue(null);
   mocks.projectFindFirst.mockResolvedValue({
     canvasData: JSON.stringify({ nodes: [{ id: "timeline-1", type: "timeline-node" }] }),
   });

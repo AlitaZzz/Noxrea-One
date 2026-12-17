@@ -8,6 +8,7 @@
 "use client";
 
 import {
+  Activity as LucideActivity,
   AlignCenter as LucideAlignCenter,
   AlignLeft as LucideAlignLeft,
   AlignRight as LucideAlignRight,
@@ -30,6 +31,7 @@ import {
   Copy as LucideCopy,
   Crop as LucideCrop,
   Crown as LucideCrown,
+  Database as LucideDatabase,
   Download as LucideDownload,
   FlipHorizontal as LucideFlipHorizontal,
   FlipVertical as LucideFlipVertical,
@@ -246,6 +248,7 @@ const SpeedOutlined = adaptIcon(LucideGauge);
 const CloseOutlined = adaptIcon(LucideX);
 const CopyOutlined = adaptIcon(LucideCopy);
 const CrownOutlined = adaptIcon(LucideCrown);
+const DatabaseOutlined = adaptIcon(LucideDatabase);
 const DeleteNodeIcon = adaptIcon(LucideSquareX);
 
 // 官方 trash 几何由本地图标提供：lucide-react 1.49 的 Trash 已合并带竖线的 Trash2。
@@ -275,6 +278,7 @@ const FolderAddOutlined = adaptIcon(LucideFolderPlus);
 const FolderOpenOutlined = adaptIcon(LucideFolderOpen);
 const FolderOutlined = adaptIcon(LucideFolder);
 const FontSizeOutlined = adaptIcon(LucideType);
+const HealthOutlined = adaptIcon(LucideActivity);
 const FullscreenOutlined = adaptIcon(LucideMaximize);
 const InfoCircleOutlined = adaptIcon(LucideInfo);
 const LeftOutlined = adaptIcon(LucideChevronLeft);
@@ -337,10 +341,10 @@ export {
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, BlendOutlined, Bold,
   BorderInnerOutlined, BorderOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,
-  DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
+  DatabaseOutlined, DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
-  Heading3, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
+  Heading3, HealthOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
   MinusOutlined, PartitionOutlined, PauseCircleFilled, PauseOutlined, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,

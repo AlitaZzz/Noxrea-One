@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
     getConnInfo: vi.fn(),
     loggerWarn: vi.fn(),
     aggregate: vi.fn(),
+    userFindUnique: vi.fn(),
   };
 });
 
@@ -55,7 +56,10 @@ vi.mock("@server/core/ratelimit", () => ({
 }));
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 vi.mock("@server/core/database/client", () => ({
-  prisma: { fileObject: { aggregate: mocks.aggregate } },
+  prisma: {
+    fileObject: { aggregate: mocks.aggregate },
+    user: { findUnique: mocks.userFindUnique },
+  },
 }));
 vi.mock("@hono/node-server/conninfo", () => ({
   getConnInfo: mocks.getConnInfo,
@@ -75,6 +79,8 @@ beforeEach(() => {
   mocks.getConnInfo.mockReturnValue({ remote: { address: "203.0.113.10" } });
   resetTestSettings();
   mocks.getUserByUsername.mockResolvedValue(null);
+  // 用户未设置专属配额（quota_bytes NULL）→ 跟随全局默认 storage.quota.default_mb
+  mocks.userFindUnique.mockResolvedValue(null);
 });
 
 describe("认证限流 IP 解析", () => {

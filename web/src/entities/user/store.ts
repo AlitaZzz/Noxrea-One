@@ -13,7 +13,7 @@ import { setAppLanguage } from "@/lib/i18n/config";
 import { captureSession, changeSession, onSessionChange, SessionChangedError } from "@/lib/session-lifecycle";
 
 import { authApi } from "./api";
-import type { ProfilePatch, StorageSummary, UserInfo } from "./types";
+import type { ProfilePatch, SessionUserPayload, StorageSummary, UserInfo } from "./types";
 import { cacheUser, readCachedUser, toUserInfo } from "./user-cookie";
 
 // 用户信息缓存在非 httpOnly cookie（stale-while-revalidate）：刷新后首帧
@@ -41,6 +41,11 @@ interface UserState {
   sessionStatus: SessionStatus;
   /** 存储摘要：会话内存态，不进 UserInfo / 持久 cookie（契约只含身份字段）；GET/PUT /me 响应刷新 */
   storage: StorageSummary | null;
+  /**
+   * 当前会话角色：仅内存态，不进 UserInfo / 持久 cookie；/me、登录、注册与资料更新响应写入，
+   * 失效/登出后为 null（specs/platform/admin-console.md D1：角色不落在客户端持久存储）
+   */
+  role: string | null;
   loading: boolean;
   initialized: boolean;
 
@@ -61,6 +66,7 @@ export const useUserStore = create<UserState>((set, get) => ({
   // 展示缓存不证明登录有效：会话状态必须经 /me 或登录/注册成功确认
   sessionStatus: "unknown",
   storage: null,
+  role: null,
   loading: false,
   initialized: false,
 
@@ -78,6 +84,7 @@ export const useUserStore = create<UserState>((set, get) => ({
         set({
           user: verifiedUser,
           storage: me?.storage ?? null,
+          role: typeof me?.role === "string" ? me.role : null,
           loading: false,
           initialized: true,
           sessionStatus: verifiedUser ? "authenticated" : "guest",
@@ -86,7 +93,7 @@ export const useUserStore = create<UserState>((set, get) => ({
         if (session.signal.aborted) return;
         const unauthorized = e instanceof UnauthorizedError;
         set({
-          ...(unauthorized ? { user: null, storage: null, sessionStatus: "guest" as const } : {}),
+          ...(unauthorized ? { user: null, storage: null, role: null, sessionStatus: "guest" as const } : {}),
           loading: false,
           initialized: true,
         });
@@ -104,9 +111,9 @@ export const useUserStore = create<UserState>((set, get) => ({
     // 密码不做 trim：空格是合法密码字符，静默裁剪会让「注册时按裁剪值存储、
     // 登录时按原值提交」产生不一致
     // 凭据由服务端登录接口 Set-Cookie 下发（httpOnly），前端不再保存 token
-    let data: { user: UserInfo };
+    let data: { user: SessionUserPayload };
     try {
-      data = await session.run(() => authApi.login<{ user: UserInfo }>(username, rawPassword));
+      data = await session.run(() => authApi.login<{ user: SessionUserPayload }>(username, rawPassword));
       session.assertCurrent();
     } catch (e) {
       if (e instanceof SessionChangedError) throw e;
@@ -119,6 +126,7 @@ export const useUserStore = create<UserState>((set, get) => ({
       set({
         user: toUserInfo(data.user),
         storage: null,
+        role: typeof data.user.role === "string" ? data.user.role : null,
         loading: false,
         initialized: true,
         sessionStatus: "authenticated",
@@ -132,9 +140,9 @@ export const useUserStore = create<UserState>((set, get) => ({
     const session = captureSession();
     const username = rawUsername.trim().toLowerCase();
     // 同 login：密码不裁剪
-    let data: { user: UserInfo };
+    let data: { user: SessionUserPayload };
     try {
-      data = await session.run(() => authApi.register<{ user: UserInfo }>(username, rawPassword));
+      data = await session.run(() => authApi.register<{ user: SessionUserPayload }>(username, rawPassword));
       session.assertCurrent();
     } catch (e) {
       if (e instanceof SessionChangedError) throw e;
@@ -147,6 +155,7 @@ export const useUserStore = create<UserState>((set, get) => ({
       set({
         user: toUserInfo(data.user),
         storage: null,
+        role: typeof data.user.role === "string" ? data.user.role : null,
         loading: false,
         initialized: true,
         sessionStatus: "authenticated",
@@ -164,6 +173,7 @@ export const useUserStore = create<UserState>((set, get) => ({
         const me = await session.run(() => authApi.me());
         session.assertCurrent();
         if (me?.storage) set({ storage: me.storage });
+        if (typeof me?.role === "string") set({ role: me.role });
       } catch {
         // 展示型数据：刷新失败保留现值，不打断弹窗打开
       }
@@ -177,7 +187,7 @@ export const useUserStore = create<UserState>((set, get) => ({
   invalidateSession: () => {
     // 已确认无有效会话：本地同步清态并清除展示缓存，不请求服务端、不导航
     if (!get().user) changeSession();
-    set({ user: null, storage: null, loading: false, initialized: true, sessionStatus: "guest" });
+    set({ user: null, storage: null, role: null, loading: false, initialized: true, sessionStatus: "guest" });
   },
 
   logout: () => {
@@ -207,8 +217,11 @@ export const useUserStore = create<UserState>((set, get) => ({
       // 校验结果：此前无论成败都保留本地值，刷新后偏好会静默回退
       const updated = await session.run(() => authApi.updateMe({ [key]: value }));
       session.assertCurrent();
-      // PUT 与 GET 同组合存储摘要：顺带刷新，用量随保存保持最新
-      if (updated?.storage) set({ storage: updated.storage });
+      // PUT 与 GET 同组合存储摘要：顺带刷新，用量随保存保持最新；角色同源校正（如被管理员调整后）
+      set({
+        ...(updated?.storage ? { storage: updated.storage } : {}),
+        ...(typeof updated?.role === "string" ? { role: updated.role } : {}),
+      });
     } catch (e) {
       if (session.signal.aborted) return;
       // 仅当失败的是最新一次修改时才回滚：并发保存（如双击切换）后，
@@ -233,7 +246,11 @@ export const useUserStore = create<UserState>((set, get) => ({
       session.assertCurrent();
       if (!updated) return null;
       const user = toUserInfo(updated);
-      set({ user, storage: updated.storage });
+      set({
+        user,
+        storage: updated.storage,
+        role: typeof updated.role === "string" ? updated.role : get().role,
+      });
       return user;
     } catch (e) {
       // 会话已切换：丢弃旧账号的响应，不写新会话状态

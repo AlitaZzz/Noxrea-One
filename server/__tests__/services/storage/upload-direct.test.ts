@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   delete: vi.fn(),
   list: vi.fn(),
   findUnique: vi.fn(),
+  userFindUnique: vi.fn(),
   aggregate: vi.fn(),
   persist: vi.fn(),
   probe: vi.fn(),
@@ -32,7 +33,10 @@ vi.mock("@server/core/config", () => ({
   }),
 }));
 vi.mock("@server/core/database/client", () => ({
-  prisma: { fileObject: { findUnique: mocks.findUnique, aggregate: mocks.aggregate } },
+  prisma: {
+    fileObject: { findUnique: mocks.findUnique, aggregate: mocks.aggregate },
+    user: { findUnique: mocks.userFindUnique },
+  },
 }));
 vi.mock("@server/core/logger", () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -89,6 +93,8 @@ beforeEach(() => {
   mocks.list.mockResolvedValue([]);
   mocks.stat.mockResolvedValue(null);
   mocks.findUnique.mockResolvedValue(null);
+  // 未设置专属配额（users.quota_bytes NULL）→ 跟随全局默认 storage.quota.default_mb
+  mocks.userFindUnique.mockResolvedValue(null);
   mocks.aggregate.mockResolvedValue({ _sum: { size: null } });
   mocks.persist.mockResolvedValue({ width: 10, height: 20, duration: null });
   mocks.probe.mockResolvedValue(undefined);

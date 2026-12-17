@@ -19,6 +19,7 @@ export function makeUser(overrides: Partial<User> = {}): User {
     theme: "dark",
     language: "zh",
     isActive: true,
+    quotaBytes: null,
     tokenVersion: 0,
     createdAt: new Date(),
     updatedAt: new Date(),

@@ -176,6 +176,29 @@ export function startMediaRenderWorker(): void {
   logEvent("media", { stage: "rendition_worker_started", concurrency });
 }
 
+/**
+ * 热更新 media.rendition_worker_concurrency：运行期调整媒体渲染 Worker 并发槽。
+ * 与任务队列 worker 同一策略：setter 后仅在调大时用 pause(true) + resume() 唤醒
+ * 调度循环，不等待在途 job、不丢弃任务。
+ */
+export async function applyMediaRenderWorkerConcurrency(): Promise<void> {
+  const target = getSetting("media.rendition_worker_concurrency");
+  const w = worker;
+  if (!w || stopping) return;
+  const previous = w.concurrency;
+  if (previous === target) return;
+  w.concurrency = target;
+  if (target > previous) {
+    await w.pause(true);
+    await w.resume();
+  }
+  logEvent("media", {
+    stage: "rendition_worker_concurrency_updated",
+    from: previous,
+    to: target,
+  });
+}
+
 export async function stopMediaRenderWorker(): Promise<void> {
   const w = worker;
   if (!w) return;

@@ -145,7 +145,9 @@ export default function ProjectListPage({
         <AccountMenu
           open={avatarOpen}
           onOpenChange={setAvatarOpen}
-          placement="bottomRight"
+          side="bottom"
+          align="end"
+          showAdminEntry
           items={[
             { key: "settings", label: t("auth.accountSettings") },
             {

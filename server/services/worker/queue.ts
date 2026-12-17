@@ -226,9 +226,20 @@ export async function cancelQueuedTask(taskId: string): Promise<void> {
 
 // ---------- 健康上报（规则 8） ----------
 
+/** 队列各状态保留计数（waiting / active / delayed / failed / completed） */
+export interface QueueCounts {
+  waiting: number;
+  active: number;
+  delayed: number;
+  failed: number;
+  completed: number;
+}
+
 export interface QueueHealth {
   redis: boolean;
   queueDepth: number | null;
+  /** Redis 不可达时为 null；与 queueDepth 同一次读数取回 */
+  counts: QueueCounts | null;
 }
 
 /**
@@ -254,8 +265,14 @@ export class QueueHealthReader {
 
   private readJobCounts(): Promise<JobCounts> {
     if (this.pendingRead) return this.pendingRead;
-    // 一条命令取三个状态的计数：轮询读数不该占用三次往返
-    const counts = this.queue().getJobCounts("waiting", "delayed", "active");
+    // 一条命令取全部分解计数：健康页与就绪探针共用，轮询读数不该占用多次往返
+    const counts = this.queue().getJobCounts(
+      "waiting",
+      "active",
+      "delayed",
+      "failed",
+      "completed",
+    );
     this.pendingRead = counts;
     const release = () => {
       if (this.pendingRead === counts) this.pendingRead = null;
@@ -272,12 +289,20 @@ export class QueueHealthReader {
         timer = setTimeout(() => reject(new Error("queue health timeout")), QUEUE_HEALTH_TIMEOUT_MS);
       });
       const result = await Promise.race([counts, timeout]);
+      const normalized: QueueCounts = {
+        waiting: result.waiting ?? 0,
+        active: result.active ?? 0,
+        delayed: result.delayed ?? 0,
+        failed: result.failed ?? 0,
+        completed: result.completed ?? 0,
+      };
       return {
         redis: true,
-        queueDepth: (result.waiting ?? 0) + (result.delayed ?? 0) + (result.active ?? 0),
+        queueDepth: normalized.waiting + normalized.delayed + normalized.active,
+        counts: normalized,
       };
     } catch {
-      return { redis: false, queueDepth: null };
+      return { redis: false, queueDepth: null, counts: null };
     } finally {
       if (timer) clearTimeout(timer);
     }

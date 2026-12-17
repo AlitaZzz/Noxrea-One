@@ -93,6 +93,26 @@ export function startTaskWorker(): void {
   logEvent("worker", { stage: "started", concurrency });
 }
 
+/**
+ * 热更新 worker.max_concurrency：运行期调整 BullMQ Worker 并发槽。
+ * concurrency setter 只更新实例字段；满载时主循环停在等待槽位释放，调大并发后
+ * 用公开 API pause(true) + resume() 唤醒一次调度循环（均不等待在途 job、不丢弃任务）。
+ * 调小无需唤醒：主循环在活跃数回落到新上限前不会继续取新 job。
+ */
+export async function applyTaskWorkerConcurrency(): Promise<void> {
+  const target = getSetting("worker.max_concurrency");
+  const w = worker;
+  if (!w || stopping) return;
+  const previous = w.concurrency;
+  if (previous === target) return;
+  w.concurrency = target;
+  if (target > previous) {
+    await w.pause(true);
+    await w.resume();
+  }
+  logEvent("worker", { stage: "concurrency_updated", from: previous, to: target });
+}
+
 export async function stopTaskWorker(): Promise<void> {
   const w = worker;
   if (!w) return;

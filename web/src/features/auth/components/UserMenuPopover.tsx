@@ -1,18 +1,20 @@
 /**
- * 用户菜单薄壳：头像菜单的共享骨架（画布页左上角 / 项目页右上角共用），
+ * 用户菜单薄壳：头像菜单的共享骨架（画布页左上角 / 项目页右上角 / 后台侧栏左下角共用），
  * 通过项目菜单出口统一交互与外观。
- * 统一「用户信息行 + 分割线 + 页面自定条目 + 分割线 + 退出登录」的结构；
+ * 统一「用户信息行 + 分割线 + 页面自定条目 + 分割线 + 管理员入口（可选）+ 退出登录」的结构；
  * 用户行以 group 条目挂进 Menu（label 为自定义 JSX，自带配色；静态不可点）。
  *
- * 页面差异通过参数注入：触发器与中段条目（items）由调用方给定
- * （画布=小 logo 触发 + 项目操作条目；项目页=头像 pill + 账户/语言条目）；
- * onLogout 由页面决定收尾（画布先弹确认框，项目页直接登出跳登录页）。
+ * 页面差异通过参数注入：触发器、弹出方向与中段条目（items）由调用方给定
+ * （画布=小 logo 触发 + 项目操作条目；项目页=头像 pill + 账户/语言条目；
+ * 后台侧栏=底部用户区 + 账号设置/返回创作台，关闭管理员入口）；
+ * onLogout 由页面决定收尾（画布先弹确认框，项目页与管理后台直接登出跳登录页）。
  * 放在 auth 特性层而非 components/ui：ui 层只依赖 shared，不能读取 entities/user
  * 的登录态（useCurrentUser），且退出登录属账户能力而非通用控件行为。
  */
 
 "use client";
 
+import { useRouter } from "next/navigation";
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,12 +27,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useCurrentUser } from "@/entities/user";
+import { useCurrentUser, useUserRole } from "@/entities/user";
 import type { UserMenuProps } from "@/types/user-menu";
 
-function UserMenuPopoverImpl({ open, onOpenChange, trigger, placement = "bottomRight", items, onItemClick, onLogout }: UserMenuProps) {
+function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, contentClassName, items, onItemClick, onLogout, showAdminEntry }: UserMenuProps) {
   const { t } = useTranslation();
+  const router = useRouter();
   const user = useCurrentUser();
+  const role = useUserRole();
 
   return (
     <DropdownMenu
@@ -38,7 +42,7 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, placement = "bottomR
       onOpenChange={onOpenChange}
     >
       <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align={placement === "bottomLeft" ? "start" : "end"}>
+      <DropdownMenuContent side={side} align={align} className={contentClassName}>
         <DropdownMenuLabel>
           <div className="flex items-center gap-2 py-1 text-foreground">
             <div className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm font-bold">
@@ -70,6 +74,14 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, placement = "bottomR
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
+        {showAdminEntry && role === "admin" && (
+          <>
+            <DropdownMenuItem onSelect={() => router.push("/admin")}>
+              {t("admin.entry")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem onSelect={onLogout}>{t("auth.logout")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

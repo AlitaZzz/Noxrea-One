@@ -117,6 +117,37 @@ const AUTH_DURATION_BUCKETS = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.2
 /** 单批描述条数：1–50（`FILE_ACCESS_BATCH_LIMIT`），桶按批量语义取 */
 const BATCH_SIZE_BUCKETS = [1, 2, 5, 10, 20, 30, 40, 50];
 
+/**
+ * 进程与存储启动探测的只读快照（管理后台系统健康页使用）。
+ * 全部取自注册表已有指标：默认进程指标（`collectDefaultMetrics`）与 `storage_probe_*`，
+ * 不依赖 `/metrics` 端点的开关 / token，也不新增指标。
+ */
+export interface RuntimeMetricsSnapshot {
+  process: {
+    startedAt: string | null;
+    uptimeSeconds: number | null;
+    rssBytes: number | null;
+  };
+  storageProbe: {
+    ok: boolean | null;
+    addressing: string | null;
+    responseOverrides: boolean | null;
+    browserCors: boolean | null;
+    clockSkewSeconds: number | null;
+  };
+  processing: {
+    /** 媒体池累计拒绝次数（`media_busy_rejected_total`） */
+    mediaRejectedTotal: number | null;
+    /** 存储 GC 累计运行次数（按结果）与回收字节数 */
+    storageGc: {
+      runsOk: number;
+      runsPartial: number;
+      runsFailed: number;
+      reclaimedBytes: number;
+    };
+  };
+}
+
 export interface MetricsHandle {
   readonly registry: Registry;
   httpRequest(method: string, route: string, status: number, durationSeconds: number): void;
@@ -131,6 +162,8 @@ export interface MetricsHandle {
   mediaRendition(event: MediaRenditionEvent, count?: number): void;
   storageGcRun(result: GcResult, reclaimedBytes: number): void;
   storageProbe(report: StorageProbeMetrics): void;
+  /** 读取进程与存储启动探测快照（健康页摘要；不触发队列 gauge 采集） */
+  readRuntimeSnapshot(): Promise<RuntimeMetricsSnapshot>;
   /** 队列与 worker 的抓取时读数（Gauge collect）：由调用方提供读取函数，core 不反向依赖 services */
   registerQueueGauges(read: () => Promise<{
     queueDepth: number | null;
@@ -141,6 +174,26 @@ export interface MetricsHandle {
 }
 
 const METRICS_KEY = Symbol.for("leosa.metrics");
+
+interface MetricSeriesValue {
+  value: number;
+  labels: Record<string, unknown>;
+}
+
+function firstMetricValue(series: readonly MetricSeriesValue[]): number | null {
+  const value = series[0]?.value;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function labelString(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function labelBoolean(value: unknown): boolean | null {
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  return null;
+}
 
 function createMetrics(): MetricsHandle {
   const registry = new Registry();
@@ -232,6 +285,16 @@ function createMetrics(): MetricsHandle {
 
   let queueGaugesRegistered = false;
 
+  async function metricSeries(name: string): Promise<MetricSeriesValue[]> {
+    const metric = registry.getSingleMetric<string>(name);
+    if (!metric) return [];
+    const data = await metric.get();
+    return data.values.map((item) => ({
+      value: item.value,
+      labels: item.labels as Record<string, unknown>,
+    }));
+  }
+
   return {
     registry,
     httpRequest(method, route, status, durationSeconds) {
@@ -279,6 +342,70 @@ function createMetrics(): MetricsHandle {
         1,
       );
       storageProbeClockSkew.set(report.clockSkewSeconds);
+    },
+    async readRuntimeSnapshot() {
+      const [
+        rssSeries,
+        startSeries,
+        probeSeries,
+        skewSeries,
+        mediaRejectedSeries,
+        gcRunsSeries,
+        gcReclaimedSeries,
+      ] = await Promise.all([
+        metricSeries("process_resident_memory_bytes"),
+        metricSeries("process_start_time_seconds"),
+        metricSeries("storage_probe_ok"),
+        metricSeries("storage_probe_clock_skew_seconds"),
+        metricSeries("media_busy_rejected_total"),
+        metricSeries("storage_gc_runs_total"),
+        metricSeries("storage_gc_reclaimed_bytes_total"),
+      ]);
+
+      const startSeconds = firstMetricValue(startSeries);
+      const hasStart = startSeconds !== null && startSeconds > 0;
+      const rss = firstMetricValue(rssSeries);
+      const probe = probeSeries.at(-1);
+      const gcRuns = new Map<string, number>();
+      for (const series of gcRunsSeries) {
+        const result = labelString(series.labels.result);
+        if (result) gcRuns.set(result, series.value);
+      }
+
+      return {
+        process: {
+          startedAt: hasStart ? new Date(startSeconds * 1000).toISOString() : null,
+          uptimeSeconds: hasStart
+            ? Math.max(0, Math.round(Date.now() / 1000 - startSeconds))
+            : null,
+          rssBytes: rss !== null && rss > 0 ? rss : null,
+        },
+        storageProbe: probe
+          ? {
+              ok: probe.value === 1,
+              addressing: labelString(probe.labels.addressing),
+              responseOverrides: labelBoolean(probe.labels.response_overrides),
+              browserCors: labelBoolean(probe.labels.browser_cors),
+              clockSkewSeconds: firstMetricValue(skewSeries),
+            }
+          : {
+              ok: null,
+              addressing: null,
+              responseOverrides: null,
+              browserCors: null,
+              clockSkewSeconds: null,
+            },
+        processing: {
+          // 无标签计数器未自增时也返回 0（prom-client 已初始化），缺失才说明注册表不可用
+          mediaRejectedTotal: firstMetricValue(mediaRejectedSeries),
+          storageGc: {
+            runsOk: gcRuns.get("ok") ?? 0,
+            runsPartial: gcRuns.get("partial") ?? 0,
+            runsFailed: gcRuns.get("failed") ?? 0,
+            reclaimedBytes: firstMetricValue(gcReclaimedSeries) ?? 0,
+          },
+        },
+      };
     },
     registerQueueGauges(read) {
       if (queueGaugesRegistered) return;

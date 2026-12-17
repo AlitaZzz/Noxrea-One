@@ -16,6 +16,8 @@ export interface PasswordInputProps extends Omit<InputProps, "type"> {
   onVisibleChange?: (visible: boolean) => void;
   showLabel: string;
   hideLabel: string;
+  /** 内部输入框样式（外层 InputGroup 使用 className） */
+  inputClassName?: string;
 }
 
 export function PasswordInput({
@@ -25,6 +27,7 @@ export function PasswordInput({
   hideLabel,
   disabled,
   className,
+  inputClassName,
   ...props
 }: PasswordInputProps) {
   const [uncontrolledVisible, setUncontrolledVisible] = useState(false);
@@ -39,7 +42,12 @@ export function PasswordInput({
 
   return (
     <InputGroup className={className}>
-      <InputGroupInput {...props} disabled={disabled} type={isVisible ? "text" : "password"} />
+      <InputGroupInput
+        {...props}
+        className={inputClassName}
+        disabled={disabled}
+        type={isVisible ? "text" : "password"}
+      />
       <InputGroupAddon align="inline-end">
         <InputGroupButton
           aria-label={isVisible ? hideLabel : showLabel}

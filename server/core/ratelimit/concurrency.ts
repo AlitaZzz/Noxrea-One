@@ -42,15 +42,31 @@ interface GateWaiter {
 export class BoundedGate {
   private active = 0;
   private readonly waiters: GateWaiter[] = [];
+  private maxConcurrent: number;
 
   constructor(
     private readonly name: string,
-    private readonly maxConcurrent: number,
-  ) {}
+    maxConcurrent: number,
+  ) {
+    this.maxConcurrent = maxConcurrent;
+  }
 
-  /** 创建时固定的槽位上限 */
+  /** 当前槽位上限（运行期可经 reconfigure 调整） */
   get capacity(): number {
     return this.maxConcurrent;
+  }
+
+  /**
+   * 运行期调容（specs/media/media-processing-concurrency.md 规则 3）：
+   * 调大立即放行排队者；调小不中断在途，活跃数回落到新上限前不再放行新请求。
+   */
+  reconfigure(maxConcurrent: number): void {
+    if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) {
+      throw new RangeError(`Gate "${this.name}" capacity must be a positive integer`);
+    }
+    if (maxConcurrent === this.maxConcurrent) return;
+    this.maxConcurrent = maxConcurrent;
+    this.pump();
   }
 
   get activeCount(): number {
@@ -153,7 +169,12 @@ class UserGate {
     return { active: this.gate.activeCount, pending: this.gate.pendingCount };
   }
 
-  async acquire(opts: { signal?: AbortSignal; maxPending?: number; maxWaitMs?: number } = {}): Promise<() => void> {
+  async acquire(
+    opts: { signal?: AbortSignal; maxPending?: number; maxWaitMs?: number } = {},
+    maxConcurrent?: number,
+  ): Promise<() => void> {
+    // 每次请求按最新设置调容：已有门（含活动中的）也随热更新生效
+    if (maxConcurrent !== undefined) this.gate.reconfigure(maxConcurrent);
     try {
       const release = await this.gate.acquire(opts);
       // 释放连同空闲清理只执行一次：重复调用若再清理一次，会把同一用户随后新建的门从注册表删掉
@@ -208,5 +229,5 @@ export async function waitForUserConcurrency(
   const gate = gates.get(key) ?? new UserGate(gates, key, maxConcurrent);
   gates.set(key, gate);
 
-  return gate.acquire({ signal, maxPending, maxWaitMs });
+  return gate.acquire({ signal, maxPending, maxWaitMs }, maxConcurrent);
 }
