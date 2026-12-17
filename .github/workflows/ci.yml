@@ -28,6 +28,8 @@ jobs:
       # server 配置在 import 链上校验必填项（loadConfig），CI 无 gitignore 的 .env；
       # 这里注入仅用于单元测试的占位密钥（非生产凭据，schema 仅要求非空且非 change-me 占位符）
       JWT_SECRET_KEY: ci-unit-test-secret
+      # loadConfig 要求 REDIS_URL 非空；单测不连接该地址，真 Redis 用例由 TEST_REDIS_URL 单独控门。
+      REDIS_URL: redis://localhost:6379
       TEST_DATABASE_URL: postgresql://leosa_test:ci-test-password@localhost:5432/leosa_test
     steps:
       - name: Checkout
