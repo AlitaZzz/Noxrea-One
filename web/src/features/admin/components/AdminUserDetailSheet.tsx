@@ -1,5 +1,6 @@
 "use client";
 
+import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -45,7 +46,7 @@ function quotaTextOf(quotaBytes: number | null): string {
 }
 
 function isValidQuotaDraft(value: number | null): boolean {
-  return value !== null && value >= 0 && Number.isSafeInteger(value);
+  return value !== null && Number.isSafeInteger(value) && value >= 0 && value <= MAX_QUOTA_MB;
 }
 
 function SheetSection({ title, children }: { title: string; children: ReactNode }) {
@@ -195,11 +196,11 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
 
   const trimmedQuota = quotaDraft.trim();
   const quotaNumber = /^\d+$/.test(trimmedQuota) ? Number(trimmedQuota) : null;
-  const quotaFormatValid = quotaNumber !== null && Number.isSafeInteger(quotaNumber);
-  const quotaShowInvalid = trimmedQuota !== "" && !quotaFormatValid;
+  const quotaValid = quotaNumber !== null && isValidQuotaDraft(quotaNumber);
+  const quotaShowInvalid = trimmedQuota !== "" && !quotaValid;
 
   const handleSaveQuota = () => {
-    if (!detail || busy !== null || !quotaFormatValid || quotaNumber === null) return;
+    if (!detail || busy !== null || !quotaValid || quotaNumber === null) return;
     void runAction(
       "quota",
       () => adminApi.setUserQuota(detail.id, quotaNumber),
@@ -432,15 +433,16 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
                         aria-label={t("admin.users.detail.quotaInputLabel")}
                         aria-invalid={quotaShowInvalid || undefined}
                         className="h-8 w-[150px] shrink-0 [&>input]:h-8 [&>input]:text-sm [&>input]:tabular-nums"
-                        onChange={(next) => setQuotaDraft(next === null ? "" : String(next))}
+                        onDraftChange={setQuotaDraft}
                         onPressEnter={(event) => event.currentTarget.blur()}
                         onCommit={(next) =>
                           setQuotaDraft(next === null ? quotaBaseline : String(next))
                         }
+                        onDraftCancel={() => setQuotaDraft(quotaBaseline)}
                       />
                       <Button
                         size="sm"
-                        disabled={busy !== null || !quotaFormatValid || quotaNumber === null}
+                        disabled={busy !== null || !quotaValid || quotaNumber === null}
                         loading={busy === "quota"}
                         onClick={handleSaveQuota}
                       >
@@ -457,7 +459,7 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
                     </div>
                     {quotaShowInvalid && (
                       <div className="mt-1.5 text-xs text-destructive">
-                        {t("admin.users.detail.quotaInvalid")}
+                        {t("admin.users.detail.quotaInvalid", { max: MAX_QUOTA_MB })}
                       </div>
                     )}
                   </div>

@@ -2,6 +2,7 @@
  * 管理后台 HTTP 请求校验 schema（specs/platform/admin-console.md）。
  * 仅约束传输形态；业务边界（配额整数范围、设置值域、管理员保护）由服务层判定。
  */
+import { ADMIN_LIST_SEARCH_MAX_LENGTH } from "@leosa/shared/admin";
 import { taskStatusSchema } from "@leosa/shared";
 import {
   PROMPT_CATALOG_ORDER_MAX,
@@ -42,14 +43,14 @@ const adminListPageSizeSchema = z.coerce
 export const adminTaskListQuerySchema = z.object({
   page: adminListPageSchema,
   pageSize: adminListPageSizeSchema,
-  search: z.string().trim().max(100).optional(),
+  search: z.string().trim().max(ADMIN_LIST_SEARCH_MAX_LENGTH).optional(),
   status: taskStatusSchema.optional(),
   type: adminTaskTypeSchema.optional(),
   range: adminTaskRangeSchema,
 });
 
 export const adminTaskSummaryQuerySchema = z.object({
-  search: z.string().trim().max(100).optional(),
+  search: z.string().trim().max(ADMIN_LIST_SEARCH_MAX_LENGTH).optional(),
   type: adminTaskTypeSchema.optional(),
   range: adminTaskRangeSchema,
 });
@@ -57,7 +58,7 @@ export const adminTaskSummaryQuerySchema = z.object({
 export const adminUserListQuerySchema = z.object({
   page: adminListPageSchema,
   pageSize: adminListPageSizeSchema,
-  search: z.string().trim().max(100).optional(),
+  search: z.string().trim().max(ADMIN_LIST_SEARCH_MAX_LENGTH).optional(),
   role: z.enum(["admin", "user"]).optional(),
   status: z.enum(["active", "disabled"]).optional(),
 });

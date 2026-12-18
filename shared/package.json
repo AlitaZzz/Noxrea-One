@@ -50,6 +50,14 @@
     "./prompt-catalog": {
       "types": "./prompt-catalog.ts",
       "default": "./prompt-catalog.ts"
+    },
+    "./quota": {
+      "types": "./quota.ts",
+      "default": "./quota.ts"
+    },
+    "./admin": {
+      "types": "./admin.ts",
+      "default": "./admin.ts"
     }
   },
   "dependencies": {

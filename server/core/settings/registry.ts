@@ -2,6 +2,7 @@
  * 系统设置注册表：键集合、校验规则与默认值的唯一定义（specs/platform/system-settings-db.md）。
  * 启动时按此表把缺失的键以默认值写入 system_settings；值统一以规范化文本存储。
  */
+import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import { z } from "zod";
 import {
   MS_PER_HOUR,
@@ -146,14 +147,6 @@ const positive = (value: number, max: number, meta?: SettingMeta): SettingDef<nu
  * 2^31-1 ms（约 24.8 天）——超出该上限时 setTimeout 不报错，而是把延迟改成 1ms。
  */
 const MAX_TIMER_SECONDS = SECONDS_PER_DAY;
-
-/** 配额 MB 上限：换算字节后仍在 Number 安全域（MB × 1024² ≤ MAX_SAFE_INTEGER）；全局默认与按用户覆盖共用 */
-export const MAX_QUOTA_MB = Math.floor(Number.MAX_SAFE_INTEGER / 1024 ** 2);
-
-/** MB → 字节换算（全局默认与按用户覆盖共用同一换算口径） */
-export function quotaMbToBytes(mb: number): number {
-  return mb * 1024 * 1024;
-}
 
 /** 秒值上限：换算毫秒后仍在 Number 安全域；只约束数值正确性，不设业务窗口上限 */
 const MAX_SECONDS_WITHIN_SAFE_MS = maxSafeUnits(MS_PER_SECOND);

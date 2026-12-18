@@ -272,6 +272,62 @@ describe("AdminSettingsPage", () => {
     );
   });
 
+  it("Escape 放弃合法或非法数值草稿并恢复基线，不留下脏标记", async () => {
+    mocks.searchParams = new URLSearchParams("tab=auth");
+    mocks.getSettings.mockResolvedValue(settingsFixture);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    const input = (await screen.findByLabelText("登录态有效期")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "60" } });
+    expect(input.value).toBe("60");
+    expect(screen.getByText("已修改")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(input.value).toBe("1440"));
+    expect(screen.queryByText("已修改")).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+
+    fireEvent.change(input, { target: { value: "abc" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(input.value).toBe("1440"));
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText("已修改")).toBeNull();
+  });
+
+  it("数值草稿按解析值判断是否修改并提交规范文本", async () => {
+    mocks.searchParams = new URLSearchParams("tab=auth");
+    mocks.getSettings.mockResolvedValue(settingsFixture);
+    mocks.saveSettings.mockResolvedValue({
+      saved: ["auth.token_ttl_minutes"],
+      restartRequired: false,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    const input = (await screen.findByLabelText("登录态有效期")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "01440" } });
+    expect(screen.queryByText("已修改")).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+
+    fireEvent.change(input, { target: { value: "0060" } });
+    expect(screen.getByText("已修改")).toBeInTheDocument();
+    fireEvent.blur(input);
+    await waitFor(() => expect(input.value).toBe("60"));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() =>
+      expect(mocks.saveSettings).toHaveBeenCalledWith({ "auth.token_ttl_minutes": "60" }),
+    );
+  });
+
   it("存在无效数值草稿时禁用保存并提示；修正后恢复可保存", async () => {
     mocks.searchParams = new URLSearchParams("tab=auth");
     mocks.getSettings.mockResolvedValue(settingsFixture);

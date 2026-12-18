@@ -6,8 +6,9 @@
  *   仅实际变更键写库与审计；密钥空串忽略不可清空；审计密钥脱敏不落明文；
  *   重启键标记 restartRequired；保存后通知刷新快照
  */
+import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import type { PrismaClient } from "@server/core/database/generated/client";
-import { MAX_QUOTA_MB, SETTING_DEFS, type SettingKey } from "@server/core/settings/registry";
+import { SETTING_DEFS, type SettingKey } from "@server/core/settings/registry";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";

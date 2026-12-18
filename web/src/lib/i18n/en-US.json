@@ -1857,7 +1857,7 @@
         "quotaInputLabel": "Storage quota override (MB)",
         "quotaSave": "Set",
         "quotaClear": "Follow global",
-        "quotaInvalid": "Quota must be a non-negative integer in MB (0 means unlimited)",
+        "quotaInvalid": "Quota must be an integer from 0 to {{max}} MB (0 means unlimited)",
         "revokeTitle": "Revoke all sessions",
         "revokeDesc": "Immediately invalidate every issued token for this user (tokenVersion + 1)",
         "revoke": "Revoke sessions",

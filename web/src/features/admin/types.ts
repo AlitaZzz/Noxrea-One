@@ -30,14 +30,12 @@ export interface AdminUserListItem {
 export interface AdminUserListResponse {
   items: AdminUserListItem[];
   total: number;
-  globalQuotaMb: number;
 }
 
 export interface AdminUserDetail extends AdminUserListItem {
   globalQuotaMb: number;
   fileCount: number;
   completedTaskCount: number;
-  updatedAt: string;
 }
 
 export interface AdminUserListQuery {

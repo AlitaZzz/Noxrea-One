@@ -1,18 +1,12 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  LeftOutlined,
-  RightOutlined,
-  SearchOutlined,
-  UndoOutlined,
-} from "@/components/ui/AppIcon";
+import { LeftOutlined, RightOutlined, UndoOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -24,6 +18,7 @@ import {
   formatTaskDuration,
   shortTaskId,
 } from "../format";
+import { useAdminListSearch } from "../hooks/use-admin-list-search";
 import { taskFailureLabel } from "../task-failure";
 import type {
   AdminTaskRange,
@@ -32,6 +27,7 @@ import type {
   AdminTaskType,
 } from "../types";
 import { AdminErrorState } from "./AdminErrorState";
+import { AdminListSearchField } from "./AdminListSearchField";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
 import { TaskStatusBadge, TaskTypeBadge } from "./AdminTaskBadges";
@@ -40,7 +36,6 @@ import { AdminTaskDetailSheet } from "./AdminTaskDetailSheet";
 type StatusFilter = "all" | AdminTaskStatus;
 type TypeFilter = "all" | AdminTaskType;
 
-const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZES = [10, 20, 50] as const;
 const STATUS_OPTIONS: readonly AdminTaskStatus[] = [
   "pending",
@@ -254,8 +249,6 @@ function TaskSummaryCard({
 export function AdminTasksPage() {
   const { t } = useTranslation();
 
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [rangeFilter, setRangeFilter] = useState<AdminTaskRange>("all");
@@ -263,16 +256,14 @@ export function AdminTasksPage() {
   const [pageSize, setPageSize] = useState<number>(20);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
 
-  // 搜索输入防抖：输入值与已提交值不同时，300ms 后提交筛选并回到第一页
-  useEffect(() => {
-    const next = searchInput.trim();
-    if (next === search) return;
-    const timer = window.setTimeout(() => {
-      setSearch(next);
-      setPage(1);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [searchInput, search]);
+  const handleSearchCommit = useCallback(() => setPage(1), []);
+  const {
+    input: searchInput,
+    setInput: setSearchInput,
+    committed: search,
+    reset: resetSearch,
+    active: searchActive,
+  } = useAdminListSearch({ onCommit: handleSearchCommit });
 
   const query = useQuery({
     queryKey: [
@@ -318,8 +309,7 @@ export function AdminTasksPage() {
   };
 
   const resetFilters = () => {
-    setSearchInput("");
-    setSearch("");
+    resetSearch();
     setStatusFilter("all");
     setTypeFilter("all");
     setRangeFilter("all");
@@ -327,7 +317,7 @@ export function AdminTasksPage() {
   };
 
   const hasActiveFilters =
-    searchInput !== "" ||
+    searchActive ||
     statusFilter !== "all" ||
     typeFilter !== "all" ||
     rangeFilter !== "all";
@@ -361,16 +351,12 @@ export function AdminTasksPage() {
 
       <Card className="min-w-0 gap-0 overflow-hidden py-0 shadow-none">
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-          <div className="relative min-w-[200px] flex-1 sm:max-w-[300px]">
-            <SearchOutlined className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sm text-muted-foreground" />
-            <Input
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder={t("admin.tasks.searchPlaceholder")}
-              aria-label={t("admin.tasks.searchLabel")}
-              className="h-8 pl-8 text-[13px]"
-            />
-          </div>
+          <AdminListSearchField
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder={t("admin.tasks.searchPlaceholder")}
+            ariaLabel={t("admin.tasks.searchLabel")}
+          />
 
           <Select
             value={statusFilter}

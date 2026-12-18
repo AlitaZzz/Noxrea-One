@@ -107,7 +107,7 @@ beforeEach(() => {
   mocks.getOverview.mockResolvedValue({ rangeDays: 7, marker: "overview" });
   mocks.getHealth.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "health" });
   mocks.getStorage.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "storage" });
-  mocks.listUsers.mockResolvedValue({ items: [], total: 0, globalQuotaMb: 0 });
+  mocks.listUsers.mockResolvedValue({ items: [], total: 0 });
   mocks.getUserDetail.mockResolvedValue({ id: 5, username: "target" });
   mocks.setActive.mockResolvedValue({ id: 5, isActive: false });
   mocks.setRole.mockResolvedValue({ id: 5, role: "admin" });
@@ -270,6 +270,7 @@ describe("用户列表与详情路由", () => {
     "pageSize=101",
     "role=owner",
     "status=deleted",
+    `search=${"a".repeat(101)}`,
   ])(
     "非法列表查询（%s）→ 422 common.invalid_request",
     async (query) => {

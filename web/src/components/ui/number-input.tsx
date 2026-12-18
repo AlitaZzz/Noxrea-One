@@ -24,6 +24,8 @@ export interface NumberInputProps
   /** 键入允许的最大小数位；超出位数直接截断（与 step 步进精度对齐）。不传不限制 */
   precision?: number
   onChange?: (value: number | null) => void
+  /** 键入 / 步进 / 拖动时上报原文草稿，便于属主保留并校验用户可见文本；失焦或取消不触发 */
+  onDraftChange?: (raw: string) => void
   onPressEnter?: (event: React.KeyboardEvent<HTMLInputElement>) => void
   controls?: boolean
   /**
@@ -126,6 +128,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     className,
     style,
     onChange,
+    onDraftChange,
     onPressEnter,
     onKeyDown,
     onFocus,
@@ -206,6 +209,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     const parsed = parseDraft(raw)
     emittedRef.current = parsed
     editedRef.current = true
+    onDraftChange?.(raw)
     onChange?.(parsed)
   }
 
@@ -255,6 +259,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     editedRef.current = true
     // 按钮与 ↑/↓ 键不经过 handleChange，直接把步进结果作为草稿立即显示
     setDraft(String(next))
+    onDraftChange?.(String(next))
     onChange?.(next)
   }
 
@@ -407,6 +412,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       emittedRef.current = next
       editedRef.current = true
       setDraft(String(next))
+      onDraftChange?.(String(next))
       onScrub?.(next)
     }
 

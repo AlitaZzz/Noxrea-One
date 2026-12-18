@@ -5,8 +5,8 @@
  * - 写操作语义（幂等无操作不写审计）、管理员自我保护与最后管理员保护（含并发互降）
  * - 审计与业务同事务写入、启停与吊销会话提交后失效鉴权快照
  */
+import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import type { PrismaClient } from "@server/core/database/generated/client";
-import { MAX_QUOTA_MB } from "@server/core/settings/registry";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
@@ -152,7 +152,6 @@ describe.skipIf(!databaseTestsEnabled)("listAdminUsers（真实 PostgreSQL 库�
 
     const page1 = await listAdminUsers({ page: 1, pageSize: 2 });
     expect(page1.total).toBe(3);
-    expect(page1.globalQuotaMb).toBe(500);
     expect(page1.items.map((u) => u.id)).toEqual([charlie.id, bob.id]);
 
     const bobItem = page1.items[1]!;
@@ -208,7 +207,6 @@ describe.skipIf(!databaseTestsEnabled)("listAdminUsers（真实 PostgreSQL 库�
 
     const result = await listAdminUsers({ page: 1, pageSize: 20 });
 
-    expect(result.globalQuotaMb).toBe(0);
     expect(result.items[0]).toMatchObject({
       id: user.id,
       quotaOverrideBytes: null,
@@ -294,7 +292,6 @@ describe.skipIf(!databaseTestsEnabled)("getAdminUserDetail（真实 PostgreSQL �
     });
     expect(detail.lastLoginAt).toBeNull();
     expect(detail.createdAt).toBeInstanceOf(Date);
-    expect(detail.updatedAt).toBeInstanceOf(Date);
 
     const err = await getAdminUserDetail(999_999).catch((e: unknown) => e);
     expectAdminError(err, 404, "admin.user_not_found");

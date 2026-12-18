@@ -414,6 +414,40 @@ describe("NumberInput", () => {
     expect(input.value).toBe("5");
   });
 
+  it("reports raw draft text on typing and stepping without firing on blur or cancel", () => {
+    const onDraftChange = vi.fn();
+    const onCommit = vi.fn();
+    const onDraftCancel = vi.fn();
+    render(
+      <NumberInput
+        aria-label="Amount"
+        value={5}
+        controls
+        onChange={() => undefined}
+        onDraftChange={onDraftChange}
+        onCommit={onCommit}
+        onDraftCancel={onDraftCancel}
+      />,
+    );
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: "007" } });
+    expect(onDraftChange).toHaveBeenLastCalledWith("007");
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenLastCalledWith(7);
+    expect(onDraftChange).toHaveBeenCalledTimes(1);
+
+    input.focus();
+    fireEvent.change(input, { target: { value: "abc" } });
+    expect(onDraftChange).toHaveBeenLastCalledWith("abc");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(onDraftChange).toHaveBeenLastCalledWith("1");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onDraftCancel).toHaveBeenCalledOnce();
+    expect(onDraftChange).toHaveBeenLastCalledWith("1");
+    expect(onDraftChange).toHaveBeenCalledTimes(3);
+  });
+
   it("cancels an uncommitted draft when the control becomes disabled", () => {
     const onCommit = vi.fn();
     const onDraftCancel = vi.fn();

@@ -3,14 +3,10 @@
  * 键总数、重启生效键、密钥键与默认值合法性是管理端页面与热刷新测试的契约基线，
  * 注册表增删键或改标记时此处同步报警。
  */
+import { MAX_QUOTA_MB, quotaMbToBytes } from "@leosa/shared/quota";
 import { describe, expect, it } from "vitest";
 
-import {
-  MAX_QUOTA_MB,
-  SETTING_DEFS,
-  quotaMbToBytes,
-  type SettingKey,
-} from "@server/core/settings/registry";
+import { SETTING_DEFS, type SettingKey } from "@server/core/settings/registry";
 
 const KEYS = Object.keys(SETTING_DEFS) as SettingKey[];
 

@@ -45,16 +45,34 @@ const EMPTY_ITEMS: readonly AdminSettingItem[] = [];
 const EMPTY_EDITS: Record<string, string> = {};
 const EMPTY_KEY_SET: ReadonlySet<string> = new Set();
 
+/** 数值草稿的有效值；非数字 / 越界 / 非整数返回 null */
+function numericDraftValue(item: AdminSettingItem, draft: string): number | null {
+  const value = parseFiniteNumber(draft);
+  return isValidSettingNumber(value, item.numeric) ? value : null;
+}
+
 function isNumericDraftValid(item: AdminSettingItem, draft: string): boolean {
-  return isValidSettingNumber(parseFiniteNumber(draft), item.numeric);
+  return numericDraftValue(item, draft) !== null;
+}
+
+/**
+ * 草稿相对服务端基线的待提交规范值；null 表示无需提交。
+ * 数值按解析后的值比较并提交规范文本（"060" 与 "60" 相同，避免假脏标记与非常规文本入库）。
+ */
+function dirtyValueOf(item: AdminSettingItem, draft: string): string | null {
+  // 密钥留空视为未提交（保持原值），不支持经后台清空
+  if (item.secret && draft === "") return null;
+  if (item.kind === "number") {
+    const value = numericDraftValue(item, draft);
+    if (value === null) return null;
+    const baseline = parseFiniteNumber(item.value);
+    return baseline !== null && value === baseline ? null : String(value);
+  }
+  return draft === item.value ? null : draft;
 }
 
 function isDirty(item: AdminSettingItem, draft: string): boolean {
-  // 密钥留空视为未提交（保持原值），不支持经后台清空
-  if (item.secret && draft === "") return false;
-  // 无效数值草稿（非数字 / 越界 / 非整数）不计入已修改，避免出现可保存的假象
-  if (item.kind === "number" && !isNumericDraftValid(item, draft)) return false;
-  return draft !== item.value;
+  return dirtyValueOf(item, draft) !== null;
 }
 
 function parseTabParam(tab: string | null): AdminSettingsTabId | null {
@@ -200,12 +218,13 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
         aria-invalid={showInvalid || undefined}
         suffix={unitLabel ?? undefined}
         className="h-8 w-full [&>input]:h-8 [&>input]:text-[13px] [&>input]:tabular-nums"
-        onChange={(next) => onChange(next === null ? "" : String(next))}
+        onDraftChange={onChange}
         onPressEnter={(event) => event.currentTarget.blur()}
         onCommit={(next) => {
           // 非法或空草稿在失焦时回到当前基线值，避免保留无法保存的输入
           onChange(next === null ? item.value : String(next));
         }}
+        onDraftCancel={() => onChange(item.value)}
       />
     );
   } else {
@@ -350,8 +369,9 @@ export function AdminSettingsPage() {
     const changes: Record<string, string> = {};
     for (const item of items) {
       const draft = edits[item.key] ?? item.value;
-      if (!isDirty(item, draft)) continue;
-      changes[item.key] = draft;
+      const next = dirtyValueOf(item, draft);
+      if (next === null) continue;
+      changes[item.key] = next;
     }
     return changes;
   }, [items, edits]);

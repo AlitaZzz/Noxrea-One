@@ -13,7 +13,7 @@
  */
 import { prisma } from "@server/core/database/client";
 import { getSetting } from "@server/core/settings";
-import { quotaMbToBytes } from "@server/core/settings/registry";
+import { quotaMbToBytes } from "@leosa/shared/quota";
 
 /**
  * 超限上下文载荷：随 409 响应下发，前端据此准确提示。

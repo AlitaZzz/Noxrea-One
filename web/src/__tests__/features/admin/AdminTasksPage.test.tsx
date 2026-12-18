@@ -264,6 +264,34 @@ describe("AdminTasksPage", () => {
     });
   });
 
+  it("搜索输入限制为共享长度上限，纯空白不显示重置按钮", async () => {
+    renderPage();
+    await screen.findByText("a red fox in snow");
+    const input = screen.getByLabelText("搜索生成任务") as HTMLInputElement;
+
+    expect(input).toHaveAttribute("maxlength", "100");
+    fireEvent.change(input, { target: { value: "a".repeat(101) } });
+    expect(input.value).toHaveLength(100);
+
+    await waitFor(
+      () =>
+        expect(mocks.listTasks).toHaveBeenLastCalledWith({
+          page: 1,
+          pageSize: 20,
+          search: "a".repeat(100),
+          status: undefined,
+          type: undefined,
+          range: "all",
+        }),
+      { timeout: 1500 },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "重置" }));
+    await waitFor(() => expect(input.value).toBe(""));
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(screen.queryByRole("button", { name: "重置" })).toBeNull();
+  });
+
   it("状态筛选只作用于列表；类型与时间范围同时作用于列表与统计；重置恢复默认", async () => {
     renderPage();
     await screen.findByText("a red fox in snow");

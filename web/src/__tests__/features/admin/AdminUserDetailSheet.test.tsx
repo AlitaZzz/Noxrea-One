@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 import "@/lib/i18n/config";
 
+import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminUserDetail } from "@/features/admin/types";
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   setUserQuota: vi.fn(),
+  setUserActive: vi.fn(),
+  setUserRole: vi.fn(),
+  revokeUserSessions: vi.fn(),
   feedback: {
     message: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
     notification: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -25,13 +29,21 @@ vi.mock("@/features/admin/api", async (importOriginal) => {
       ...actual.adminApi,
       getUser: mocks.getUser,
       setUserQuota: mocks.setUserQuota,
+      setUserActive: mocks.setUserActive,
+      setUserRole: mocks.setUserRole,
+      revokeUserSessions: mocks.revokeUserSessions,
     },
   };
 });
 
 import { AdminUserDetailSheet } from "@/features/admin/components/AdminUserDetailSheet";
 
-function detailWithQuota(quotaBytes: number | null): AdminUserDetail {
+const QUOTA_INVALID_TEXT = `配额需为 0–${MAX_QUOTA_MB} 的整数（单位 MB，0 表示不限量）`;
+
+function detailWithQuota(
+  quotaBytes: number | null,
+  overrides: Partial<AdminUserDetail> = {},
+): AdminUserDetail {
   return {
     id: 23,
     username: "walkuser01",
@@ -47,14 +59,14 @@ function detailWithQuota(quotaBytes: number | null): AdminUserDetail {
     taskCount: 0,
     lastLoginAt: null,
     createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
     globalQuotaMb: 0,
     fileCount: 0,
     completedTaskCount: 0,
+    ...overrides,
   };
 }
 
-function renderSheet() {
+function renderSheet(currentUserId = 22) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onChanged = vi.fn(async (detail: AdminUserDetail) => {
     queryClient.setQueryData(["admin", "user", detail.id], detail);
@@ -63,7 +75,7 @@ function renderSheet() {
     <QueryClientProvider client={queryClient}>
       <AdminUserDetailSheet
         userId={23}
-        currentUserId={22}
+        currentUserId={currentUserId}
         onClose={vi.fn()}
         onChanged={onChanged}
       />
@@ -71,6 +83,20 @@ function renderSheet() {
   );
   return { onChanged };
 }
+
+function openSelect(name: string) {
+  const trigger = screen.getByRole("combobox", { name });
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+  fireEvent.click(trigger);
+}
+
+beforeEach(() => {
+  mocks.getUser.mockReset();
+  mocks.setUserQuota.mockReset();
+  mocks.setUserActive.mockReset();
+  mocks.setUserRole.mockReset();
+  mocks.revokeUserSessions.mockReset();
+});
 
 afterEach(() => {
   cleanup();
@@ -89,6 +115,7 @@ describe("AdminUserDetailSheet", () => {
     expect(input.value).toBe("");
 
     fireEvent.change(input, { target: { value: "15" } });
+    fireEvent.blur(input);
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     await waitFor(() => expect(input.value).toBe("15"));
     expect(mocks.setUserQuota).toHaveBeenCalledWith(23, 15);
@@ -101,7 +128,7 @@ describe("AdminUserDetailSheet", () => {
     expect(screen.queryByText("不限量", { exact: true })).toBeNull();
   });
 
-  it("配额输入使用共享 NumberInput：限制为非负整数，非数字失焦后恢复基线值", async () => {
+  it("配额输入使用共享 NumberInput：非数字立即展示行内错误，失焦后恢复基线值", async () => {
     mocks.getUser.mockResolvedValue(detailWithQuota(15 * 1024 * 1024));
     renderSheet();
     const input = (await screen.findByLabelText("专属存储配额（MB）")) as HTMLInputElement;
@@ -111,13 +138,119 @@ describe("AdminUserDetailSheet", () => {
     fireEvent.change(input, { target: { value: "abc" } });
     expect(input.value).toBe("abc");
     expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(QUOTA_INVALID_TEXT)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "设置" })).toBeDisabled();
 
     fireEvent.blur(input);
     await waitFor(() => expect(input.value).toBe("15"));
     expect(input).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(QUOTA_INVALID_TEXT)).toBeNull();
 
     fireEvent.change(input, { target: { value: "12.5" } });
     expect(input.value).toBe("12");
+  });
+
+  it("配额上限纳入前端校验，合法或非法草稿按 Escape 均恢复基线且不提交", async () => {
+    mocks.getUser.mockResolvedValue(detailWithQuota(15 * 1024 * 1024));
+    renderSheet();
+    const input = (await screen.findByLabelText("专属存储配额（MB）")) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: String(MAX_QUOTA_MB) } });
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(QUOTA_INVALID_TEXT)).toBeNull();
+
+    fireEvent.change(input, { target: { value: String(MAX_QUOTA_MB + 1) } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(QUOTA_INVALID_TEXT)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "设置" })).toBeDisabled();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(input.value).toBe("15"));
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(QUOTA_INVALID_TEXT)).toBeNull();
+
+    fireEvent.change(input, { target: { value: "20" } });
+    expect(input.value).toBe("20");
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(input.value).toBe("15"));
+    expect(mocks.setUserQuota).not.toHaveBeenCalled();
+  });
+
+  it("自身账号的禁用开关与角色选择被禁用并展示提示", async () => {
+    mocks.getUser.mockResolvedValue(detailWithQuota(15 * 1024 * 1024, { role: "admin" }));
+    renderSheet(23);
+
+    const statusSwitch = await screen.findByRole("switch", { name: "账号状态" });
+    expect(statusSwitch).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "角色" })).toBeDisabled();
+    expect(screen.getByText("当前登录的管理员账号不能禁用或降级自己")).toBeInTheDocument();
+  });
+
+  it("禁用非自身账号需二次确认，成功后更新详情并提示", async () => {
+    const detail = detailWithQuota(15 * 1024 * 1024);
+    const disabled = detailWithQuota(15 * 1024 * 1024, { isActive: false });
+    mocks.getUser.mockResolvedValue(detail);
+    mocks.setUserActive.mockResolvedValue(disabled);
+    const { onChanged } = renderSheet();
+
+    const statusSwitch = await screen.findByRole("switch", { name: "账号状态" });
+    expect(statusSwitch).toHaveAttribute("data-state", "checked");
+    fireEvent.click(statusSwitch);
+
+    expect(await screen.findByText("禁用用户 @walkuser01？")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "禁用用户" }));
+
+    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(23, false));
+    expect(onChanged).toHaveBeenCalledWith(disabled);
+    expect(mocks.feedback.message.success).toHaveBeenCalledWith("已禁用 @walkuser01，会话已立即失效");
+    await waitFor(() => expect(statusSwitch).toHaveAttribute("data-state", "unchecked"));
+  });
+
+  it("启用非自身账号直接调用接口并提示", async () => {
+    const disabled = detailWithQuota(15 * 1024 * 1024, { isActive: false });
+    const enabled = detailWithQuota(15 * 1024 * 1024, { isActive: true });
+    mocks.getUser.mockResolvedValue(disabled);
+    mocks.setUserActive.mockResolvedValue(enabled);
+    const { onChanged } = renderSheet();
+
+    const statusSwitch = await screen.findByRole("switch", { name: "账号状态" });
+    fireEvent.click(statusSwitch);
+
+    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(23, true));
+    expect(onChanged).toHaveBeenCalledWith(enabled);
+    expect(mocks.feedback.message.success).toHaveBeenCalledWith("已启用 @walkuser01");
+    expect(screen.queryByText("禁用用户 @walkuser01？")).toBeNull();
+  });
+
+  it("修改角色调用接口并以本地化角色名提示", async () => {
+    const detail = detailWithQuota(15 * 1024 * 1024);
+    const promoted = detailWithQuota(15 * 1024 * 1024, { role: "admin" });
+    mocks.getUser.mockResolvedValue(detail);
+    mocks.setUserRole.mockResolvedValue(promoted);
+    const { onChanged } = renderSheet();
+
+    await screen.findByRole("switch", { name: "账号状态" });
+    openSelect("角色");
+    fireEvent.click(screen.getByRole("option", { name: "管理员" }));
+
+    await waitFor(() => expect(mocks.setUserRole).toHaveBeenCalledWith(23, "admin"));
+    expect(onChanged).toHaveBeenCalledWith(promoted);
+    expect(mocks.feedback.message.success).toHaveBeenCalledWith("已将 @walkuser01 设为管理员");
+  });
+
+  it("吊销会话需在确认弹窗确认后调用并提示", async () => {
+    const detail = detailWithQuota(15 * 1024 * 1024);
+    mocks.getUser.mockResolvedValue(detail);
+    mocks.revokeUserSessions.mockResolvedValue(detail);
+    const { onChanged } = renderSheet();
+
+    fireEvent.click(await screen.findByRole("button", { name: "吊销会话" }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "吊销会话" }));
+
+    await waitFor(() => expect(mocks.revokeUserSessions).toHaveBeenCalledWith(23));
+    expect(onChanged).toHaveBeenCalledWith(detail);
+    expect(mocks.feedback.message.success).toHaveBeenCalledWith("已吊销 @walkuser01 的全部会话");
   });
 
   it("基本信息按两列字段展示，日期时间包含年份", async () => {

@@ -1857,7 +1857,7 @@
         "quotaInputLabel": "专属存储配额（MB）",
         "quotaSave": "设置",
         "quotaClear": "恢复跟随",
-        "quotaInvalid": "配额需为非负整数（单位 MB，0 表示不限量）",
+        "quotaInvalid": "配额需为 0–{{max}} 的整数（单位 MB，0 表示不限量）",
         "revokeTitle": "吊销全部会话",
         "revokeDesc": "使该用户所有已签发令牌立即失效（tokenVersion + 1）",
         "revoke": "吊销会话",

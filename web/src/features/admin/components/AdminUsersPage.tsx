@@ -1,28 +1,25 @@
 "use client";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  LeftOutlined,
-  RightOutlined,
-  SearchOutlined,
-  UndoOutlined,
-} from "@/components/ui/AppIcon";
+import { LeftOutlined, RightOutlined, UndoOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { useSessionUser } from "@/entities/user";
 
 import { adminApi, adminErrorMessage } from "../api";
 import { formatCount, formatIsoDateTime, formatStorageBytes } from "../format";
+import { useAdminListSearch } from "../hooks/use-admin-list-search";
 import type { AdminRole, AdminUserDetail, AdminUserListItem, AdminUserStatus } from "../types";
 import { AdminErrorState } from "./AdminErrorState";
+import { AdminListSearchField } from "./AdminListSearchField";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
 import { AdminRoleBadge, AdminUserStatusBadge } from "./AdminUserBadges";
@@ -31,7 +28,6 @@ import { AdminUserDetailSheet } from "./AdminUserDetailSheet";
 type RoleFilter = "all" | AdminRole;
 type StatusFilter = "all" | AdminUserStatus;
 
-const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZES = [10, 20, 50] as const;
 
 function TableSkeletonRows() {
@@ -81,8 +77,6 @@ export function AdminUsersPage() {
   const queryClient = useQueryClient();
   const sessionUser = useSessionUser();
 
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [page, setPage] = useState(1);
@@ -92,16 +86,14 @@ export function AdminUsersPage() {
   const [pendingDisable, setPendingDisable] = useState<AdminUserListItem | null>(null);
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
 
-  // 搜索输入防抖：输入值与已提交值不同时，300ms 后提交筛选并回到第一页
-  useEffect(() => {
-    const next = searchInput.trim();
-    if (next === search) return;
-    const timer = window.setTimeout(() => {
-      setSearch(next);
-      setPage(1);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [searchInput, search]);
+  const handleSearchCommit = useCallback(() => setPage(1), []);
+  const {
+    input: searchInput,
+    setInput: setSearchInput,
+    committed: search,
+    reset: resetSearch,
+    active: searchActive,
+  } = useAdminListSearch({ onCommit: handleSearchCommit });
 
   const query = useQuery({
     queryKey: ["admin", "users", { page, pageSize, search, role: roleFilter, status: statusFilter }],
@@ -169,14 +161,13 @@ export function AdminUsersPage() {
   };
 
   const resetFilters = () => {
-    setSearchInput("");
-    setSearch("");
+    resetSearch();
     setRoleFilter("all");
     setStatusFilter("all");
     setPage(1);
   };
 
-  const hasActiveFilters = searchInput !== "" || roleFilter !== "all" || statusFilter !== "all";
+  const hasActiveFilters = searchActive || roleFilter !== "all" || statusFilter !== "all";
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -199,16 +190,12 @@ export function AdminUsersPage() {
 
       <Card className="min-w-0 gap-0 overflow-hidden py-0 shadow-none">
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-          <div className="relative min-w-[200px] flex-1 sm:max-w-[300px]">
-            <SearchOutlined className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sm text-muted-foreground" />
-            <Input
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder={t("admin.users.searchPlaceholder")}
-              aria-label={t("admin.users.searchLabel")}
-              className="h-8 pl-8 text-[13px]"
-            />
-          </div>
+          <AdminListSearchField
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder={t("admin.users.searchPlaceholder")}
+            ariaLabel={t("admin.users.searchLabel")}
+          />
 
           <Select
             value={roleFilter}
@@ -370,6 +357,7 @@ export function AdminUsersPage() {
                   ) : (
                     items.map((user) => {
                       const busy = rowBusyId === user.id;
+                      const isSelf = sessionUser?.id === user.id;
                       const initial = (user.displayName || user.username).slice(0, 1).toUpperCase();
                       return (
                         <tr
@@ -443,18 +431,40 @@ export function AdminUsersPage() {
                                 {t("admin.users.actions.detail")}
                               </Button>
                               {user.isActive ? (
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  className="text-destructive hover:text-destructive"
-                                  disabled={rowBusyId !== null}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    setPendingDisable(user);
-                                  }}
-                                >
-                                  {t("admin.users.actions.disable")}
-                                </Button>
+                                isSelf ? (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <span
+                                        tabIndex={0}
+                                        className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                                        onClick={(event) => event.stopPropagation()}
+                                      >
+                                        <Button
+                                          variant="ghost"
+                                          size="xs"
+                                          className="text-destructive hover:text-destructive"
+                                          disabled
+                                        >
+                                          {t("admin.users.actions.disable")}
+                                        </Button>
+                                      </span>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t("admin.users.detail.selfHint")}</TooltipContent>
+                                  </Tooltip>
+                                ) : (
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    className="text-destructive hover:text-destructive"
+                                    disabled={rowBusyId !== null}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setPendingDisable(user);
+                                    }}
+                                  >
+                                    {t("admin.users.actions.disable")}
+                                  </Button>
+                                )
                               ) : (
                                 <Button
                                   variant="outline"

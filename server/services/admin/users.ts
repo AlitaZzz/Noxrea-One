@@ -12,12 +12,12 @@
  *   角色由 admin 鉴权逐次查库，无需失效快照；配额下一请求读取库值，无需失效快照。
  * - 凭证边界：不读取 / 返回密码哈希，不提供密码重置；吊销会话仅递增 tokenVersion。
  */
+import { MAX_QUOTA_MB, quotaMbToBytes } from "@leosa/shared/quota";
 import { invalidateAuthSnapshot } from "@server/core/auth/snapshot";
 import { prisma } from "@server/core/database/client";
 import type { Prisma, User } from "@server/core/database/generated/client";
 import type { DbTx } from "@server/core/database/transaction";
 import { getSetting } from "@server/core/settings";
-import { MAX_QUOTA_MB, quotaMbToBytes } from "@server/core/settings/registry";
 import { withUserWriteTx } from "@server/crud/user-write-lock";
 import { updateUserTx } from "@server/services/user/update-profile";
 import { writeAdminAuditTx } from "./audit";
@@ -53,7 +53,6 @@ export interface AdminUserListItem {
 export interface AdminUserListResponse {
   items: AdminUserListItem[];
   total: number;
-  globalQuotaMb: number;
 }
 
 export interface AdminUserDetail {
@@ -74,7 +73,6 @@ export interface AdminUserDetail {
   completedTaskCount: number;
   lastLoginAt: Date | null;
   createdAt: Date;
-  updatedAt: Date;
 }
 
 const LIST_USER_SELECT = {
@@ -87,11 +85,6 @@ const LIST_USER_SELECT = {
   quotaBytes: true,
   lastLoginAt: true,
   createdAt: true,
-} as const;
-
-const DETAIL_USER_SELECT = {
-  ...LIST_USER_SELECT,
-  updatedAt: true,
 } as const;
 
 function toNumberOrNull(value: bigint | null | undefined): number | null {
@@ -137,7 +130,7 @@ export async function listAdminUsers(params: AdminUserListParams): Promise<Admin
   const globalBytes = quotaMbToBytes(globalQuotaMb);
 
   if (rows.length === 0) {
-    return { items: [], total, globalQuotaMb };
+    return { items: [], total };
   }
 
   const ids = rows.map((row) => row.id);
@@ -184,11 +177,11 @@ export async function listAdminUsers(params: AdminUserListParams): Promise<Admin
     };
   });
 
-  return { items, total, globalQuotaMb };
+  return { items, total };
 }
 
 export async function getAdminUserDetail(userId: number): Promise<AdminUserDetail> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: DETAIL_USER_SELECT });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: LIST_USER_SELECT });
   if (!user) throw new AdminError(404, "admin.user_not_found");
 
   const [fileAgg, projectCount, taskCount, completedTaskCount] = await Promise.all([
@@ -225,7 +218,6 @@ export async function getAdminUserDetail(userId: number): Promise<AdminUserDetai
     completedTaskCount,
     lastLoginAt: user.lastLoginAt,
     createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
   };
 }
 
