@@ -411,6 +411,8 @@ export interface AdminTaskSummaryQuery {
   range: AdminTaskRange;
 }
 
+export type AdminTaskUpstreamMode = "sync" | "async" | "unknown";
+
 export interface AdminTaskDetail {
   id: string;
   userId: number;
@@ -432,8 +434,8 @@ export interface AdminTaskDetail {
   error: string | null;
   errorCode: string | null;
   retryCount: number;
+  upstreamMode: AdminTaskUpstreamMode;
   upstreamTaskId: string | null;
-  submissionState: string;
   nextPollAt: string | null;
   asyncPollAttempts: number;
   startedAt: string | null;

@@ -1901,6 +1901,11 @@
         "failed": "失败",
         "cancelled": "已取消"
       },
+      "upstreamMode": {
+        "sync": "同步返回",
+        "async": "异步轮询",
+        "unknown": "未确定"
+      },
       "failure": {
         "timeout": "请求超时",
         "poll_timeout": "轮询超时",
@@ -1975,14 +1980,10 @@
         "startedAt": "开始时间",
         "completedAt": "完成时间",
         "updatedAt": "更新时间",
-        "submissionState": "提交状态",
+        "upstreamMode": "上游调用方式",
         "upstreamTaskId": "上游任务 ID",
         "asyncPollAttempts": "异步轮询次数",
         "nextPollAt": "下次轮询时间",
-        "submission": {
-          "not_sent": "未提交",
-          "in_flight": "提交中"
-        },
         "prompt": "提示词",
         "noPrompt": "未填写提示词",
         "config": "参数配置（JSON）",

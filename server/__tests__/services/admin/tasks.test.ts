@@ -64,7 +64,6 @@ interface SeedTask {
   resultText?: string | null;
   error?: string | null;
   protocol?: string | null;
-  submissionState?: string;
   upstreamTaskId?: string | null;
   nextPollAt?: Date | null;
   asyncPollAttempts?: number;
@@ -93,7 +92,6 @@ async function seedTask(input: SeedTask) {
       ...(input.resultText !== undefined ? { resultText: input.resultText } : {}),
       ...(input.error !== undefined ? { error: input.error } : {}),
       ...(input.protocol !== undefined ? { protocol: input.protocol } : {}),
-      ...(input.submissionState !== undefined ? { submissionState: input.submissionState } : {}),
       ...(input.upstreamTaskId !== undefined ? { upstreamTaskId: input.upstreamTaskId } : {}),
       ...(input.nextPollAt !== undefined ? { nextPollAt: input.nextPollAt } : {}),
       ...(input.asyncPollAttempts !== undefined
@@ -548,7 +546,6 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       errorCode: "upstream_http_error",
       retryCount: 3,
       upstreamTaskId: "up-123",
-      submissionState: "in_flight",
       asyncPollAttempts: 4,
       nextPollAt,
       startedAt,
@@ -578,8 +575,8 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       error: "upstream returned 502",
       errorCode: "upstream_http_error",
       retryCount: 3,
+      upstreamMode: "async",
       upstreamTaskId: "up-123",
-      submissionState: "in_flight",
       nextPollAt,
       asyncPollAttempts: 4,
       startedAt,
@@ -618,6 +615,40 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
     expect(detail.refAudios).toEqual([]);
     expect(detail.refVideos).toEqual([]);
     expect(detail.resultUrls).toEqual([]);
+  });
+
+  it("upstreamMode 按 upstreamTaskId 与 status 派生", async () => {
+    const user = await seedUser({ username: "carol" });
+    await seedTask({
+      id: "task-sync",
+      userId: user.id,
+      type: "image",
+      status: "completed",
+    });
+    await seedTask({
+      id: "task-pending",
+      userId: user.id,
+      type: "video",
+      status: "pending",
+    });
+    await seedTask({
+      id: "task-failed-no-upstream",
+      userId: user.id,
+      type: "video",
+      status: "failed",
+    });
+    await seedTask({
+      id: "task-cancelled-async",
+      userId: user.id,
+      type: "video",
+      status: "cancelled",
+      upstreamTaskId: "up-cancel",
+    });
+
+    expect((await getAdminTaskDetail("task-sync")).upstreamMode).toBe("sync");
+    expect((await getAdminTaskDetail("task-pending")).upstreamMode).toBe("unknown");
+    expect((await getAdminTaskDetail("task-failed-no-upstream")).upstreamMode).toBe("unknown");
+    expect((await getAdminTaskDetail("task-cancelled-async")).upstreamMode).toBe("async");
   });
 
   it("任务不存在返回 404 admin.task_not_found", async () => {

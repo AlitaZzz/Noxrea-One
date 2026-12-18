@@ -1901,6 +1901,11 @@
         "failed": "Failed",
         "cancelled": "Cancelled"
       },
+      "upstreamMode": {
+        "sync": "Sync response",
+        "async": "Async polling",
+        "unknown": "Undetermined"
+      },
       "failure": {
         "timeout": "Request timeout",
         "poll_timeout": "Poll timeout",
@@ -1975,14 +1980,10 @@
         "startedAt": "Started",
         "completedAt": "Completed",
         "updatedAt": "Updated",
-        "submissionState": "Submission state",
+        "upstreamMode": "Upstream call mode",
         "upstreamTaskId": "Upstream task ID",
         "asyncPollAttempts": "Async poll attempts",
         "nextPollAt": "Next poll",
-        "submission": {
-          "not_sent": "Not sent",
-          "in_flight": "Submitting"
-        },
         "prompt": "Prompt",
         "noPrompt": "No prompt provided",
         "config": "Configuration (JSON)",

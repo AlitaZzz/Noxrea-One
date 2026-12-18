@@ -15,6 +15,7 @@ import { utcDayStart, utcInclusiveRangeStart } from "./time";
 
 export type AdminTaskType = "image" | "video" | "llm";
 export type AdminTaskRange = "all" | "today" | "7" | "30";
+export type AdminTaskUpstreamMode = "sync" | "async" | "unknown";
 
 const PROMPT_PREVIEW_MAX_LENGTH = 120;
 const FAILURE_CODE_LIMIT = 10;
@@ -87,8 +88,8 @@ export interface AdminTaskDetail {
   error: string | null;
   errorCode: string | null;
   retryCount: number;
+  upstreamMode: AdminTaskUpstreamMode;
   upstreamTaskId: string | null;
-  submissionState: string;
   nextPollAt: Date | null;
   asyncPollAttempts: number;
   startedAt: Date | null;
@@ -131,7 +132,6 @@ const DETAIL_TASK_SELECT = {
   errorCode: true,
   retryCount: true,
   upstreamTaskId: true,
-  submissionState: true,
   nextPollAt: true,
   asyncPollAttempts: true,
   startedAt: true,
@@ -279,6 +279,20 @@ export async function getAdminTaskSummary(
   };
 }
 
+/**
+ * 上游调用方式（查询时派生，不落库）：
+ * - upstreamTaskId 非空 ⇒ 上游已受理异步任务（含终态与重入队等待）；
+ * - 否则仅 completed 可认定为同步返回（未进入异步轮询的终态含失败 / 取消，无法判定）。
+ */
+function taskUpstreamMode(
+  status: string,
+  upstreamTaskId: string | null,
+): AdminTaskUpstreamMode {
+  if (upstreamTaskId) return "async";
+  if (status === "completed") return "sync";
+  return "unknown";
+}
+
 export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetail> {
   const row = await prisma.generationTask.findUnique({
     where: { id: taskId },
@@ -306,8 +320,8 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
     error: row.error,
     errorCode: row.errorCode,
     retryCount: row.retryCount,
+    upstreamMode: taskUpstreamMode(row.status, row.upstreamTaskId),
     upstreamTaskId: row.upstreamTaskId,
-    submissionState: row.submissionState,
     nextPollAt: row.nextPollAt,
     asyncPollAttempts: row.asyncPollAttempts,
     startedAt: row.startedAt,

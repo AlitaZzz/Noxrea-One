@@ -121,11 +121,13 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
       ? t(`admin.tasks.type.${detail.type}`)
       : detail.type
     : "";
-  const submissionLabel = detail
-    ? detail.submissionState === "not_sent" || detail.submissionState === "in_flight"
-      ? t(`admin.tasks.detail.submission.${detail.submissionState}`)
-      : detail.submissionState
+  const upstreamModeLabel = detail
+    ? t(`admin.tasks.upstreamMode.${detail.upstreamMode}`, {
+        defaultValue: detail.upstreamMode,
+      })
     : "";
+  const isAsyncMode = detail?.upstreamMode === "async";
+  const showNextPollAt = isAsyncMode && detail?.status === "processing";
   const hasRefs =
     detail !== undefined &&
     (detail.refImages.length > 0 || detail.refAudios.length > 0 || detail.refVideos.length > 0);
@@ -242,8 +244,8 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                   <InfoField label={t("admin.tasks.detail.updatedAt")}>
                     {formatIsoDateTime(detail.updatedAt)}
                   </InfoField>
-                  <InfoField label={t("admin.tasks.detail.submissionState")}>
-                    {submissionLabel}
+                  <InfoField label={t("admin.tasks.detail.upstreamMode")}>
+                    {upstreamModeLabel}
                   </InfoField>
                   <InfoField label={t("admin.tasks.detail.upstreamTaskId")}>
                     <span className="font-mono text-xs break-all">
@@ -251,10 +253,10 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                     </span>
                   </InfoField>
                   <InfoField label={t("admin.tasks.detail.asyncPollAttempts")}>
-                    {formatCount(detail.asyncPollAttempts)}
+                    {isAsyncMode ? formatCount(detail.asyncPollAttempts) : "—"}
                   </InfoField>
                   <InfoField label={t("admin.tasks.detail.nextPollAt")}>
-                    {formatIsoDateTime(detail.nextPollAt)}
+                    {showNextPollAt ? formatIsoDateTime(detail.nextPollAt) : "—"}
                   </InfoField>
                 </dl>
               </SheetSection>

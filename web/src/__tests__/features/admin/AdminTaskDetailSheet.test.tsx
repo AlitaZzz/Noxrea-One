@@ -46,8 +46,8 @@ function detailBase(overrides: Partial<AdminTaskDetail> = {}): AdminTaskDetail {
     error: "HTTP 502: upstream bad gateway",
     errorCode: "generation.upstream_http_error",
     retryCount: 3,
+    upstreamMode: "async",
     upstreamTaskId: "up-123",
-    submissionState: "in_flight",
     nextPollAt: "2026-12-10T08:00:30.000Z",
     asyncPollAttempts: 4,
     startedAt: "2026-12-10T08:00:01.000Z",
@@ -92,10 +92,20 @@ describe("AdminTaskDetailSheet", () => {
     expect(screen.getByText("视频 · kling-v2")).toBeInTheDocument();
     expect(screen.getByText("@alice · Alice Wang")).toBeInTheDocument();
     expect(screen.getByText("node-42")).toBeInTheDocument();
-    expect(screen.getByText("提交中")).toBeInTheDocument();
+    // 概览不重复展示状态，仅保留标题旁状态徽章；展示派生上游调用方式
+    expect(screen.getAllByText("失败")).toHaveLength(1);
+    expect([...document.querySelectorAll("dt")].some((dt) => dt.textContent === "状态")).toBe(false);
+    const modeLabel = screen.getByText("上游调用方式");
+    expect(modeLabel.tagName).toBe("DT");
+    expect(modeLabel.nextElementSibling).toHaveTextContent("异步轮询");
+    expect(screen.queryByText("提交状态")).not.toBeInTheDocument();
+    expect(screen.queryByText("提交中")).not.toBeInTheDocument();
     expect(screen.getByText("up-123")).toBeInTheDocument();
+    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("4");
+    // 异步任务已终态：保留轮询次数，但不再展示“下次轮询时间”
+    expect(screen.getByText("下次轮询时间").nextElementSibling).toHaveTextContent("—");
     expect(screen.getByText("12.0 s")).toBeInTheDocument();
-    expect(screen.getAllByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toHaveLength(5);
+    expect(screen.getAllByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toHaveLength(4);
 
     // 提示词与配置保留空白
     const promptBlock = screen.getByText(/a cat surfing/);
@@ -124,6 +134,76 @@ describe("AdminTaskDetailSheet", () => {
     for (const button of buttons) {
       expect(button.textContent ?? "").not.toMatch(/取消任务|重试任务|删除/);
     }
+  });
+
+  it("同步返回任务展示调用方式为同步返回，异步轮询字段显示占位", async () => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: "task-sync",
+        status: "completed",
+        upstreamMode: "sync",
+        upstreamTaskId: null,
+        nextPollAt: null,
+        asyncPollAttempts: 0,
+        error: null,
+        errorCode: null,
+      }),
+    );
+    renderSheet("task-sync");
+
+    expect(await screen.findByText("同步返回")).toBeInTheDocument();
+    expect(screen.getByText("已完成")).toBeInTheDocument();
+    expect(screen.getByText("上游调用方式").nextElementSibling).toHaveTextContent("同步返回");
+    expect(screen.getByText("上游任务 ID").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("下次轮询时间").nextElementSibling).toHaveTextContent("—");
+  });
+
+  it("未判定调用方式的任务展示未确定与占位", async () => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: "task-unknown-mode",
+        status: "pending",
+        upstreamMode: "unknown",
+        upstreamTaskId: null,
+        nextPollAt: null,
+        asyncPollAttempts: 0,
+        error: null,
+        errorCode: null,
+        completedAt: null,
+        resultUrls: [],
+        resultText: null,
+      }),
+    );
+    renderSheet("task-unknown-mode");
+
+    expect(await screen.findByText("未确定")).toBeInTheDocument();
+    expect(screen.getByText("排队中")).toBeInTheDocument();
+    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("下次轮询时间").nextElementSibling).toHaveTextContent("—");
+  });
+
+  it("进行中的异步轮询任务展示下次轮询时间", async () => {
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: "task-processing-async",
+        status: "processing",
+        upstreamMode: "async",
+        error: null,
+        errorCode: null,
+        completedAt: null,
+        resultUrls: [],
+        resultText: null,
+      }),
+    );
+    renderSheet("task-processing-async");
+
+    const nextPollLabel = await screen.findByText("下次轮询时间");
+    expect(nextPollLabel.nextElementSibling?.textContent).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+    );
+    expect(screen.getByText("生成中")).toBeInTheDocument();
+    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("4");
   });
 
   it("submit_uncertain 等已补齐文案的错误码展示本地化标签、原始 code 与说明", async () => {
@@ -174,6 +254,10 @@ describe("AdminTaskDetailSheet", () => {
       detailBase({
         id: "task-pending",
         status: "pending",
+        upstreamMode: "unknown",
+        upstreamTaskId: null,
+        nextPollAt: null,
+        asyncPollAttempts: 0,
         error: null,
         errorCode: null,
         prompt: "",
