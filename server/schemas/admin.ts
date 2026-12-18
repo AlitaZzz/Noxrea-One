@@ -87,12 +87,13 @@ const promptBilingualTextSchema = z.object({
 
 const promptTemplateEditableSchema = z
   .object({
-    // 预设菜单分组与组内排序仅在投放到预设菜单入口时需要；仅工具栏/未投放时必须为 null。
+    // 预设菜单分组与组内位置仅在投放到预设菜单入口时需要；仅工具栏/未投放时必须为 null。
     group: z.string().min(1).nullable(),
     label: promptBilingualTextSchema,
     description: promptBilingualTextSchema,
     iconKey: z.enum(PROMPT_ICON_KEYS),
-    order: z.number().int().min(1).max(PROMPT_CATALOG_ORDER_MAX).nullable(),
+    // 组内插入位置（0 起始）；服务端按位置插入并对目标分组 sort_order 稠密重排。
+    position: z.number().int().min(0).max(PROMPT_CATALOG_ORDER_MAX).nullable(),
     placements: z
       .array(z.enum(PROMPT_SURFACE_IDS))
       .transform((placements) => normalizePromptPlacements(placements)),
@@ -109,20 +110,20 @@ const promptTemplateEditableSchema = z
           message: "投放到预设菜单时必须选择预设菜单分组",
         });
       }
-      if (value.order === null) {
+      if (value.position === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ["order"],
-          message: "投放到预设菜单时必须填写组内排序",
+          path: ["position"],
+          message: "投放到预设菜单时必须提供组内位置",
         });
       }
       return;
     }
-    if (value.group !== null || value.order !== null) {
+    if (value.group !== null || value.position !== null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["group"],
-        message: "未投放到预设菜单时分组与排序必须为空",
+        message: "未投放到预设菜单时分组与位置必须为空",
       });
     }
   });

@@ -485,7 +485,8 @@ export interface AdminPromptTemplateWriteInput {
   label: AdminPromptBilingualText;
   description: AdminPromptBilingualText;
   iconKey: PromptIconKey;
-  order: number | null;
+  /** 组内插入位置（0 起始）；仅投放到预设菜单时非空 */
+  position: number | null;
   placements: PromptSurface[];
   template: string;
 }

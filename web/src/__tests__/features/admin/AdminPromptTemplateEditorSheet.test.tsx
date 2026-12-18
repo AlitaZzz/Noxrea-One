@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@/lib/i18n/config";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -160,6 +160,26 @@ function switchTab(name: string) {
   fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
 }
 
+function previewSurface(surface: string): HTMLElement {
+  const node = document.querySelector<HTMLElement>(`[data-preview-surface="${surface}"]`);
+  if (!node) throw new Error(`预览入口不存在：${surface}`);
+  return node;
+}
+
+function isBefore(first: HTMLElement, second: HTMLElement): boolean {
+  return Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+function draftMenuItemEntryIn(root: ParentNode): HTMLElement {
+  const entry = root.querySelector<HTMLElement>('[data-draft-entry="true"]');
+  if (!entry) throw new Error("预览中没有草稿条目");
+  return entry;
+}
+
+function draftMenuEntry(surface: string): HTMLElement {
+  return draftMenuItemEntryIn(previewSurface(surface));
+}
+
 function fillRequiredCreateFields(overrides: {
   labelZh?: string;
   labelEn?: string;
@@ -218,8 +238,164 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+const PREVIEW_ENTRY_WIDTH = 240;
+const PREVIEW_ENTRY_HEIGHT = 36;
+const PREVIEW_COLUMN_STRIDE = 300;
+const PREVIEW_ENTRY_STRIDE = 40;
+
+function makeRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    top,
+    left,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+    toJSON: () => ({
+      x: left,
+      y: top,
+      top,
+      left,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+    }),
+  } as DOMRect;
+}
+
+/** 为 jsdom 提供与预览 DOM 顺序一致的条目几何信息，供 dnd-kit 测量碰撞。 */
+function previewLayoutRect(element: HTMLElement): DOMRect | null {
+  if (element.hasAttribute("data-sortable-overlay") && element.parentElement) {
+    return previewLayoutRect(element.parentElement);
+  }
+  if (element.style.position === "fixed" && element.style.top && element.style.width) {
+    const top = Number.parseFloat(element.style.top) || 0;
+    const left = Number.parseFloat(element.style.left) || 0;
+    const width = Number.parseFloat(element.style.width) || 0;
+    const height = Number.parseFloat(element.style.height) || 0;
+    return makeRect(left, top, width, height);
+  }
+  const isEntry =
+    element.hasAttribute("data-draft-entry") || element.hasAttribute("data-sortable-entry");
+  if (!isEntry) return null;
+  const surface = element.closest<HTMLElement>("[data-preview-surface]");
+  const column = element.closest<HTMLElement>("[data-preview-column]");
+  if (!surface || !column) return null;
+  const columns = [...surface.querySelectorAll<HTMLElement>("[data-preview-column]")];
+  const columnIndex = columns.indexOf(column);
+  let top = 20;
+  const groups = [...column.querySelectorAll<HTMLElement>("[data-preview-group]")];
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    if (groupIndex > 0) top += 16;
+    const entries = [
+      ...groups[groupIndex].querySelectorAll<HTMLElement>(
+        '[data-draft-entry], [data-sortable-entry]',
+      ),
+    ];
+    for (const entry of entries) {
+      if (entry === element) {
+        return makeRect(
+          40 + columnIndex * PREVIEW_COLUMN_STRIDE,
+          top,
+          PREVIEW_ENTRY_WIDTH,
+          PREVIEW_ENTRY_HEIGHT,
+        );
+      }
+      top += PREVIEW_ENTRY_STRIDE;
+    }
+  }
+  return null;
+}
+
+let restorePreviewLayout: (() => void) | null = null;
+
+function installPreviewLayout() {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  const spy = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return previewLayoutRect(this) ?? original.call(this);
+    });
+  restorePreviewLayout = () => spy.mockRestore();
+}
+
+function entryCenter(element: HTMLElement): Point {
+  const rect = element.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+function pointerEvent(type: string, point: Point): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, {
+    isPrimary: true,
+    button: 0,
+    buttons: type === "pointerup" ? 0 : 1,
+    clientX: point.x,
+    clientY: point.y,
+    pointerId: 1,
+    pointerType: "mouse",
+  });
+  return event;
+}
+
+async function flushReact() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+async function pointerDown(target: EventTarget, point: Point) {
+  await act(async () => {
+    target.dispatchEvent(pointerEvent("pointerdown", point));
+  });
+  await flushReact();
+}
+
+async function pointerMove(point: Point) {
+  await act(async () => {
+    document.dispatchEvent(pointerEvent("pointermove", point));
+  });
+  await flushReact();
+}
+
+async function pointerUp(point: Point) {
+  await act(async () => {
+    document.dispatchEvent(pointerEvent("pointerup", point));
+  });
+  await flushReact();
+}
+
+async function pressEscape() {
+  await act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await flushReact();
+}
+
+const SORTABLE_OVERLAY_SELECTOR = '[data-sortable-overlay="true"]';
+
+afterEach(() => {
+  restorePreviewLayout?.();
+  restorePreviewLayout = null;
+});
+
 describe("AdminPromptTemplateEditorSheet 新建", () => {
-  it("展示新建默认值：无模板 ID 输入、全部四项投放可选、12 个图标选择器与只读引用方式", () => {
+  it("展示新建默认值：无模板 ID 输入、无组内排序输入、全部四项投放可选、12 个图标选择器与两页签侧栏", () => {
     renderSheet();
 
     expect(screen.getByText("新建画布模板")).toBeInTheDocument();
@@ -230,11 +406,13 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
       "角色视图 · Character Views",
     );
-    const orderInput = screen.getByLabelText("组内排序");
-    expect(orderInput).toHaveAttribute("role", "spinbutton");
-    expect(orderInput).toHaveValue("5");
+    expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "组内排序" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("模板正文")).toHaveValue("");
     expect(screen.getAllByText("保存后自动生成").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText("提交前按令牌展开为当前正文；令牌按模板 ID 解析，撤下入口不影响画布中已有令牌。"),
+    ).toBeInTheDocument();
 
     expect(screen.getByRole("checkbox", { name: "图片预设菜单" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "图片节点工具栏" })).not.toBeChecked();
@@ -266,27 +444,33 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
       "false",
     );
 
+    // 侧栏仅保留「展示信息」「入口预览」两个页签，不再提供「引用方式」页签
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "展示信息",
+      "入口预览",
+    ]);
+    expect(screen.queryByRole("tab", { name: "引用方式" })).not.toBeInTheDocument();
+
     fillRequiredCreateFields({
       labelZh: "新预设",
       labelEn: "New Preset",
       descZh: "中文说明",
       descEn: "English description",
     });
-    switchTab("引用方式");
+    switchTab("入口预览");
     expect(screen.getAllByText("保存后自动生成").length).toBeGreaterThan(0);
-    expect(screen.getByText(/提交前按模板 ID 读取正文/)).toBeInTheDocument();
-    expect(
-      screen.getByText("角色视图 · 第 1 列 · 分组顺序 1 · 模板顺序 5（仅用于预设菜单入口排序）"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("图片预设菜单（图片生成面板与图片节点工具栏「创作」菜单共用）"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/character-four-view → 角色四视图；菜单与快捷按钮共用/),
-    ).toBeInTheDocument();
+    // 草稿默认追加到 view 组末尾：我的模板 在前，新预设 在后；草稿项可拖拽且不提供上移/下移按钮
+    const imageSurface = previewSurface("image-preset-menu");
+    const customLabel = within(imageSurface).getByText("我的模板");
+    const draftLabel = within(imageSurface).getByText("新预设");
+    expect(isBefore(customLabel, draftLabel)).toBe(true);
+    const draftEntry = draftMenuItemEntryIn(imageSurface);
+    expect(draftEntry).not.toHaveAttribute("draggable");
+    expect(draftEntry).toHaveAttribute("title", "拖动实时调整预设菜单中的位置");
+    expect(within(draftEntry).queryAllByRole("button")).toHaveLength(0);
   });
 
-  it("新建时切换分组会重算该组下一个排序，保存不提交 ID 并包含完整可写字段", async () => {
+  it("新建时切换分组会追加到该组末尾，取消再勾选菜单重置为默认分组，保存不提交 ID 并提交 position", async () => {
     mocks.createPromptTemplate.mockResolvedValue(savedResponse());
     const { onSaved } = renderSheet();
 
@@ -294,9 +478,7 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
       "提示词 · Prompt",
     );
-    expect(screen.getByLabelText("组内排序")).toHaveValue("3");
-
-    fireEvent.change(screen.getByLabelText("组内排序"), { target: { value: "5" } });
+    expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
     fillRequiredCreateFields({
       labelZh: "  新预设  ",
       labelEn: "  New Preset  ",
@@ -304,6 +486,17 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
       descEn: "  English description  ",
       body: "  body line 1\nbody line 2  ",
     });
+    // 切换到 prompt 组后追加到该组末尾：文本菜单模板 在前，草稿 在后
+    switchTab("入口预览");
+    const promptSurface = previewSurface("image-preset-menu");
+    expect(
+      isBefore(
+        within(promptSurface).getByText("文本菜单模板"),
+        within(promptSurface).getByText("新预设"),
+      ),
+    ).toBe(true);
+    switchTab("展示信息");
+
     fireEvent.click(screen.getByRole("checkbox", { name: "图片预设菜单" }));
     expect(screen.getByRole("checkbox", { name: "图片预设菜单" })).not.toBeChecked();
     expect(
@@ -315,7 +508,6 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
       "角色视图 · Character Views",
     );
-    expect(screen.getByLabelText("组内排序")).toHaveValue("5");
     fireEvent.click(screen.getByRole("checkbox", { name: "图片节点工具栏" }));
 
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
@@ -328,11 +520,12 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
       label: { zh: "新预设", en: "New Preset" },
       description: { zh: "中文说明", en: "English description" },
       iconKey: "wand",
-      order: 5,
+      position: 1,
       placements: ["image-preset-menu", "image-node-toolbar"],
       template: "  body line 1\nbody line 2  ",
     });
     expect(payload).not.toHaveProperty("id");
+    expect(payload).not.toHaveProperty("order");
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: GENERATED_ID }));
     expect(onSaved.mock.calls[0]).toHaveLength(1);
@@ -412,7 +605,7 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     onClose.mockClear();
 
-    fireEvent.change(screen.getByLabelText("组内排序"), { target: { value: "9" } });
+    selectOption("预设菜单分组", "提示词 · Prompt");
     expect(screen.getByText("未保存")).toBeInTheDocument();
     expect(screen.getByText("有未保存的修改")).toBeInTheDocument();
 
@@ -422,7 +615,9 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("组内排序")).toHaveValue("9");
+    expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
+      "提示词 · Prompt",
+    );
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
@@ -432,7 +627,7 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
 });
 
 describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
-  it("编辑仅工具栏模板时不显示分组与排序，保存提交空分组/排序且不提交只读字段", async () => {
+  it("编辑仅工具栏模板时不显示分组与位置，保存提交空分组/位置且不提交只读字段", async () => {
     mocks.updatePromptTemplate.mockResolvedValue(
       savedResponse({ id: "reverse", outputType: "text", group: null, order: null }),
     );
@@ -468,7 +663,7 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
       label: { zh: "反推提示词", en: "Reverse Prompt" },
       description: { zh: "反推说明", en: "Reverse description" },
       iconKey: "reverse-prompt",
-      order: null,
+      position: null,
       placements: ["video-node-toolbar"],
       template: "Reverse body\nUpdated",
     });
@@ -518,7 +713,7 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("仅工具栏模板勾选预设菜单时自动补齐首个分组与下一个排序，并随保存提交", async () => {
+  it("仅工具栏模板勾选预设菜单时自动补齐首个分组并追加到组末尾，并随保存提交 position", async () => {
     mocks.updatePromptTemplate.mockResolvedValue(
       savedResponse({ id: "reverse", outputType: "text" }),
     );
@@ -528,7 +723,7 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
       "角色视图 · Character Views",
     );
-    expect(screen.getByLabelText("组内排序")).toHaveValue("5");
+    expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
     await waitFor(() => expect(mocks.updatePromptTemplate).toHaveBeenCalledTimes(1));
@@ -536,19 +731,20 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
     expect(id).toBe("reverse");
     expect(payload).toMatchObject({
       group: "view",
-      order: 5,
+      position: 1,
       placements: ["image-preset-menu", "video-node-toolbar"],
     });
+    expect(payload).not.toHaveProperty("order");
   });
 
-  it("取消最后一个预设菜单投放时清空分组与排序，勾选再取消不产生未保存状态", () => {
+  it("取消最后一个预设菜单投放时清空分组与位置，勾选再取消不产生未保存状态", () => {
     const { onClose } = renderSheet({ mode: "edit", sourceId: "reverse" });
 
     fireEvent.click(screen.getByRole("checkbox", { name: "图片预设菜单" }));
-    expect(screen.getByLabelText("组内排序")).toHaveValue("5");
+    expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "图片预设菜单" }));
 
-    expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "预设菜单分组" })).not.toBeInTheDocument();
     expect(screen.queryByText("未保存")).not.toBeInTheDocument();
     expect(screen.queryByText("有未保存的修改")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
@@ -556,7 +752,7 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
   });
 
-  it("新建副本不显示 ID 输入、追加副本名称、取下一排序并复制投放位置", async () => {
+  it("新建副本不显示 ID 输入、追加副本名称、追加到同组末尾并复制投放位置", async () => {
     mocks.createPromptTemplate.mockResolvedValue(savedResponse({ id: GENERATED_ID }));
     renderSheet({ mode: "duplicate", sourceId: "custom" });
 
@@ -571,7 +767,7 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
     expect(screen.getByLabelText("English name")).toHaveValue("My Template Copy");
     expect(screen.getByLabelText("中文说明")).toHaveValue("自定义说明");
     expect(screen.getByLabelText("English description")).toHaveValue("Custom description");
-    expect(screen.getByLabelText("组内排序")).toHaveValue("5");
+    expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
     expect(screen.getByLabelText("模板正文")).toHaveValue("Custom body");
     expect(screen.getByRole("button", { name: "选择图标：角色四视图" })).toHaveAttribute(
       "aria-pressed",
@@ -589,11 +785,12 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
       label: { zh: "我的模板（副本）", en: "My Template Copy" },
       description: { zh: "自定义说明", en: "Custom description" },
       iconKey: "character-four-view",
-      order: 5,
+      position: 1,
       placements: ["image-preset-menu"],
       template: "Custom body",
     });
     expect(payload).not.toHaveProperty("id");
+    expect(payload).not.toHaveProperty("order");
   });
 
   it("复制占用快捷按钮的模板时无分组字段，入口预览与已有模板共存且无替换提示", () => {
@@ -607,6 +804,7 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
     expect(screen.getByLabelText("反推提示词")).toBeInTheDocument();
     expect(screen.getByLabelText("反推提示词（副本）")).toBeInTheDocument();
     expect(screen.getAllByText("悬停提示")).toHaveLength(2);
+    expect(document.querySelector('[data-draft-entry="true"]')).toBeNull();
     expect(screen.queryByText(/保存后将替换/)).not.toBeInTheDocument();
   });
 });
@@ -653,11 +851,11 @@ describe("AdminPromptTemplateEditorSheet 投放与入口预览", () => {
     // 视频预设菜单与两个快捷按钮未投放 -> 3 条未投放提示
     expect(screen.getAllByText("未投放：该模板不会出现在这个入口。")).toHaveLength(3);
 
-    // 切换为 text：四项投放保持原样（图片预设菜单仍勾选），分组/排序仍显示
+    // 切换为 text：四项投放保持原样（图片预设菜单仍勾选），分组仍显示
     selectOption("产物类型", "文本 · text");
     expect(screen.getByRole("checkbox", { name: "图片预设菜单" })).toBeChecked();
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toBeInTheDocument();
-    expect(screen.getByLabelText("组内排序")).toBeInTheDocument();
+    expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
     expect(screen.getByText("文本菜单模板")).toBeInTheDocument();
     expect(screen.getAllByText("新预设").length).toBeGreaterThan(0);
     expect(screen.getAllByText("未投放：该模板不会出现在这个入口。")).toHaveLength(3);
@@ -741,11 +939,12 @@ describe("AdminPromptTemplateEditorSheet 投放与入口预览", () => {
       label: { zh: "新预设", en: "New Preset" },
       description: { zh: "中文说明", en: "English description" },
       iconKey: "wand",
-      order: 5,
+      position: 1,
       placements: ["image-preset-menu", "video-preset-menu", "video-node-toolbar"],
       template: "video body",
     });
     expect(payload).not.toHaveProperty("id");
+    expect(payload).not.toHaveProperty("order");
   });
 
   it("编辑快捷按钮模板时预览只展示自身一份高亮项且无替换提示", () => {
@@ -765,7 +964,7 @@ describe("AdminPromptTemplateEditorSheet 投放与入口预览", () => {
 });
 
 describe("AdminPromptTemplateEditorSheet 分组排序条件与校验细节", () => {
-  it("无分组时仍可创建仅工具栏模板，提交 group/order 为空", async () => {
+  it("无分组时仍可创建仅工具栏模板，提交 group/position 为空", async () => {
     mocks.createPromptTemplate.mockResolvedValue(
       savedResponse({
         outputType: "video",
@@ -802,14 +1001,14 @@ describe("AdminPromptTemplateEditorSheet 分组排序条件与校验细节", () 
       label: { zh: "仅工具栏", en: "Toolbar Only" },
       description: { zh: "说明", en: "Description" },
       iconKey: "wand",
-      order: null,
+      position: null,
       placements: ["video-node-toolbar"],
       template: "toolbar prompt",
     });
     expect(payload).not.toHaveProperty("id");
   });
 
-  it("无可用分组时勾选预设菜单会提示缺少分组并关联分组与排序字段", () => {
+  it("无可用分组时勾选预设菜单会提示缺少分组与位置：分组错误关联控件，位置错误位于入口预览", () => {
     renderSheet({ groups: [] });
     fillRequiredCreateFields({
       labelZh: "缺分组",
@@ -822,9 +1021,7 @@ describe("AdminPromptTemplateEditorSheet 分组排序条件与校验细节", () 
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
 
     const groupError = screen.getByText("投放到预设菜单时必须选择预设菜单分组。");
-    const orderError = screen.getByText("投放到预设菜单时，组内排序须为 1–2147483647 的整数。");
     expect(groupError).toHaveAttribute("role", "alert");
-    expect(orderError).toHaveAttribute("role", "alert");
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveAttribute(
       "aria-invalid",
       "true",
@@ -833,56 +1030,22 @@ describe("AdminPromptTemplateEditorSheet 分组排序条件与校验细节", () 
       "aria-describedby",
       groupError.id,
     );
-    expect(screen.getByLabelText("组内排序")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("组内排序")).toHaveAttribute("aria-describedby", orderError.id);
     expect(groupError.parentElement).toContainElement(
       screen.getByRole("combobox", { name: "预设菜单分组" }),
     );
-    expect(orderError.parentElement).toContainElement(screen.getByLabelText("组内排序"));
-    expect(mocks.createPromptTemplate).not.toHaveBeenCalled();
-  });
-
-  it("预设菜单投放清空排序时提示排序错误，修正后清除", () => {
-    renderSheet();
-    fillRequiredCreateFields({
-      labelZh: "新预设",
-      labelEn: "New Preset",
-      descZh: "中文说明",
-      descEn: "English description",
-      body: "prompt body",
-    });
-    fireEvent.change(screen.getByLabelText("组内排序"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "投放到预设菜单时，组内排序须为 1–2147483647 的整数。",
+    // 首个无效字段为分组，仍停留在展示信息页签；切到入口预览可见位置错误
+    expect(screen.queryByText(/组内位置无效/)).not.toBeInTheDocument();
+    switchTab("入口预览");
+    const positionError = screen.getByText(
+      "投放到预设菜单时，组内位置无效，请重新选择分组或在入口预览中调整位置。",
     );
-    expect(screen.getByLabelText("组内排序")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("组内排序")).toHaveFocus();
+    expect(positionError).toHaveAttribute("role", "alert");
+    const previewContainer = document.getElementById("prompt-editor-preview");
+    expect(previewContainer).not.toBeNull();
+    expect(previewContainer).toHaveAttribute("aria-invalid", "true");
+    expect(previewContainer).toHaveAttribute("aria-describedby", positionError.id);
+    expect(previewContainer).toContainElement(positionError);
     expect(mocks.createPromptTemplate).not.toHaveBeenCalled();
-
-    fireEvent.change(screen.getByLabelText("组内排序"), { target: { value: "2" } });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("组内排序")).not.toHaveAttribute("aria-invalid");
-  });
-
-  it("组内排序超过 PostgreSQL INTEGER 上限时提示非法且不提交", () => {
-    renderSheet();
-    fillRequiredCreateFields({
-      labelZh: "新预设",
-      labelEn: "New Preset",
-      descZh: "中文说明",
-      descEn: "English description",
-      body: "prompt body",
-    });
-    fireEvent.change(screen.getByLabelText("组内排序"), { target: { value: "2147483648" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "投放到预设菜单时，组内排序须为 1–2147483647 的整数。",
-    );
-    expect(mocks.createPromptTemplate).not.toHaveBeenCalled();
-
-    fireEvent.change(screen.getByLabelText("组内排序"), { target: { value: "2147483647" } });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("保存后展示全部字段错误并随修正逐项清除", () => {
@@ -935,5 +1098,280 @@ describe("AdminPromptTemplateEditorSheet 分组排序条件与校验细节", () 
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     }
+  });
+});
+
+
+describe("AdminPromptTemplateEditorSheet 入口预览拖放排序", () => {
+  const DRAG_TEMPLATES: AdminPromptTemplate[] = [
+    {
+      id: "viewA",
+      outputType: "image",
+      group: "view",
+      label: { zh: "视图模板A", en: "View A" },
+      description: { zh: "A 说明", en: "A description" },
+      order: 1,
+      template: "View A body",
+      iconKey: "wand",
+      placements: ["image-preset-menu", "video-preset-menu"],
+      isBuiltin: false,
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    },
+    {
+      id: "viewB",
+      outputType: "image",
+      group: "view",
+      label: { zh: "视图模板B", en: "View B" },
+      description: { zh: "B 说明", en: "B description" },
+      order: 2,
+      template: "View B body",
+      iconKey: "wand",
+      placements: ["image-preset-menu"],
+      isBuiltin: false,
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    },
+    {
+      id: "promptA",
+      outputType: "text",
+      group: "prompt",
+      label: { zh: "提示词模板A", en: "Prompt A" },
+      description: { zh: "P 说明", en: "P description" },
+      order: 1,
+      template: "Prompt A body",
+      iconKey: "wand",
+      placements: ["image-preset-menu"],
+      isBuiltin: false,
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    },
+  ];
+
+  function fillDraft() {
+    fillRequiredCreateFields({
+      labelZh: "新预设",
+      labelEn: "New Preset",
+      descZh: "中文说明",
+      descEn: "English description",
+      body: "prompt body",
+    });
+  }
+
+  function savedEntry(surface: string, templateId: string): HTMLElement {
+    const node = previewSurface(surface).querySelector<HTMLElement>(
+      `[data-sortable-entry="${templateId}"]`,
+    );
+    if (!node) throw new Error(`预览中缺少已保存条目：${surface} ${templateId}`);
+    return node;
+  }
+
+  function previewGroup(surface: string, groupId: string): HTMLElement {
+    const node = previewSurface(surface).querySelector<HTMLElement>(
+      `[data-preview-group="${groupId}"]`,
+    );
+    if (!node) throw new Error(`预览中缺少分组：${surface} ${groupId}`);
+    return node;
+  }
+
+  async function beginDraftDrag(surface: string) {
+    const draft = draftMenuEntry(surface);
+    const start = entryCenter(draft);
+    await pointerDown(draft, start);
+    // 移动超过 4px 激活距离后进入拖拽；此后指针坐标即草稿浮层中心
+    await pointerMove({ x: start.x, y: start.y + 6 });
+    expect(document.querySelector(SORTABLE_OVERLAY_SELECTOR)).not.toBeNull();
+  }
+
+  it("拖动中实时重排、跨分组迁移并同步两个预设菜单，松手后随保存提交 position", async () => {
+    installPreviewLayout();
+    mocks.createPromptTemplate.mockResolvedValue(
+      savedResponse({ group: "prompt", order: 2, placements: ["image-preset-menu", "video-preset-menu"] }),
+    );
+    renderSheet({ templates: DRAG_TEMPLATES });
+    fillDraft();
+    switchTab("入口预览");
+    fireEvent.click(screen.getByRole("checkbox", { name: "视频预设菜单" }));
+
+    const image = previewSurface("image-preset-menu");
+    const video = previewSurface("video-preset-menu");
+    // 新建默认追加到 view 组末尾：图片菜单显示 A、B、草稿；视频菜单只显示 A 与草稿
+    expect(
+      isBefore(within(image).getByText("视图模板B"), draftMenuItemEntryIn(image)),
+    ).toBe(true);
+    expect(
+      isBefore(within(video).getByText("视图模板A"), draftMenuItemEntryIn(video)),
+    ).toBe(true);
+    expect(within(video).queryByText("视图模板B")).not.toBeInTheDocument();
+
+    await beginDraftDrag("image-preset-menu");
+
+    // 越过视图模板B中线：拖动中立即插入到 B 前（position 1），浮层跟随且无落点条
+    const bCenter = entryCenter(savedEntry("image-preset-menu", "viewB"));
+    await pointerMove({ x: bCenter.x, y: bCenter.y - 6 });
+    const reorderedDraft = draftMenuItemEntryIn(image);
+    expect(isBefore(within(image).getByText("视图模板A"), reorderedDraft)).toBe(true);
+    expect(isBefore(reorderedDraft, within(image).getByText("视图模板B"))).toBe(true);
+    expect(
+      isBefore(within(video).getByText("视图模板A"), draftMenuItemEntryIn(video)),
+    ).toBe(true);
+    expect(document.querySelectorAll("[data-drop-group]")).toHaveLength(0);
+    expect(document.querySelector(SORTABLE_OVERLAY_SELECTOR)).toHaveTextContent("新预设");
+
+    // 继续越过视图模板A中线：立即移到首位（position 0），两个预设菜单实时同步
+    const aCenter = entryCenter(savedEntry("image-preset-menu", "viewA"));
+    await pointerMove({ x: aCenter.x, y: aCenter.y - 6 });
+    expect(isBefore(draftMenuItemEntryIn(image), within(image).getByText("视图模板A"))).toBe(true);
+    expect(isBefore(draftMenuItemEntryIn(video), within(video).getByText("视图模板A"))).toBe(true);
+
+    // 跨分组拖到提示词模板A之前（position 0）：分组选择器与两处菜单实时同步
+    const promptACenter = entryCenter(savedEntry("image-preset-menu", "promptA"));
+    await pointerMove({ x: promptACenter.x, y: promptACenter.y - 6 });
+    expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
+      "提示词 · Prompt",
+    );
+    const imagePromptGroup = previewGroup("image-preset-menu", "prompt");
+    expect(
+      isBefore(
+        draftMenuItemEntryIn(imagePromptGroup),
+        within(imagePromptGroup).getByText("提示词模板A"),
+      ),
+    ).toBe(true);
+    const videoPromptGroup = previewGroup("video-preset-menu", "prompt");
+    expect(within(videoPromptGroup).queryByText("提示词模板A")).not.toBeInTheDocument();
+
+    // 继续拖到提示词模板A之后（position 1）：仍保持拖拽，实时换到 A 之后
+    const movedPromptACenter = entryCenter(savedEntry("image-preset-menu", "promptA"));
+    const lastPointer = { x: movedPromptACenter.x, y: movedPromptACenter.y + 6 };
+    await pointerMove(lastPointer);
+    const finalPromptGroup = previewGroup("image-preset-menu", "prompt");
+    expect(
+      isBefore(
+        within(finalPromptGroup).getByText("提示词模板A"),
+        draftMenuItemEntryIn(finalPromptGroup),
+      ),
+    ).toBe(true);
+    expect(document.querySelector(SORTABLE_OVERLAY_SELECTOR)).not.toBeNull();
+
+    await pointerUp(lastPointer);
+    expect(document.querySelector(SORTABLE_OVERLAY_SELECTOR)).toBeNull();
+    // dnd-kit 在拖拽结束后短暂拦截后续 click，等待其释放后再点击保存
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
+    await waitFor(() => expect(mocks.createPromptTemplate).toHaveBeenCalledTimes(1));
+    expect(mocks.createPromptTemplate.mock.calls[0][0]).toMatchObject({
+      group: "prompt",
+      position: 1,
+      placements: ["image-preset-menu", "video-preset-menu"],
+    });
+    expect(mocks.createPromptTemplate.mock.calls[0][0]).not.toHaveProperty("order");
+  });
+
+  it("列间隙上方拖动按横向列定位，不会在等距的两列之间反复切换", async () => {
+    installPreviewLayout();
+    renderSheet({ templates: DRAG_TEMPLATES });
+    fillDraft();
+    switchTab("入口预览");
+    await beginDraftDrag("image-preset-menu");
+
+    // 两列条目横向中线（x=310）到两列距离相等；固定归入列号更小的左列
+    await pointerMove({ x: 310, y: 0 });
+    expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
+      "角色视图 · Character Views",
+    );
+    const viewGroup = previewGroup("image-preset-menu", "view");
+    expect(
+      isBefore(draftMenuItemEntryIn(viewGroup), within(viewGroup).getByText("视图模板A")),
+    ).toBe(true);
+
+    // 同一位置重复移动不应触发另一列目标或持续嵌套更新
+    await pointerMove({ x: 310, y: 0 });
+    await flushReact();
+    expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
+      "角色视图 · Character Views",
+    );
+    expect(
+      isBefore(draftMenuItemEntryIn(viewGroup), within(viewGroup).getByText("视图模板A")),
+    ).toBe(true);
+    await pointerUp({ x: 310, y: 0 });
+  });
+
+  it("拖动中按 Esc 取消会还原到拖动前的分组与位置", async () => {
+    installPreviewLayout();
+    renderSheet({ templates: DRAG_TEMPLATES });
+    fillDraft();
+    switchTab("入口预览");
+    const image = previewSurface("image-preset-menu");
+
+    await beginDraftDrag("image-preset-menu");
+    const bCenter = entryCenter(savedEntry("image-preset-menu", "viewB"));
+    await pointerMove({ x: bCenter.x, y: bCenter.y - 6 });
+    const aCenter = entryCenter(savedEntry("image-preset-menu", "viewA"));
+    await pointerMove({ x: aCenter.x, y: aCenter.y - 6 });
+    expect(isBefore(draftMenuItemEntryIn(image), within(image).getByText("视图模板A"))).toBe(true);
+
+    await pressEscape();
+    expect(document.querySelector(SORTABLE_OVERLAY_SELECTOR)).toBeNull();
+    expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+    expect(
+      isBefore(within(image).getByText("视图模板B"), draftMenuItemEntryIn(image)),
+    ).toBe(true);
+
+    // 取消后传感器已分离，继续移动指针或松手不会再改变位置
+    await pointerMove({ x: aCenter.x, y: aCenter.y - 6 });
+    expect(
+      isBefore(within(image).getByText("视图模板B"), draftMenuItemEntryIn(image)),
+    ).toBe(true);
+    await pointerUp({ x: aCenter.x, y: aCenter.y - 6 });
+    expect(
+      isBefore(within(image).getByText("视图模板B"), draftMenuItemEntryIn(image)),
+    ).toBe(true);
+  });
+
+  it("未超过激活距离的指针操作不会启动拖拽", async () => {
+    installPreviewLayout();
+    renderSheet({ templates: DRAG_TEMPLATES });
+    fillDraft();
+    switchTab("入口预览");
+    const image = previewSurface("image-preset-menu");
+    const draft = draftMenuEntry("image-preset-menu");
+    const start = entryCenter(draft);
+
+    // 按下后仅移动 2px（小于 4px 激活距离）再松手：不进入拖拽、不改变位置
+    await pointerDown(draft, start);
+    await pointerMove({ x: start.x, y: start.y - 2 });
+    expect(document.querySelector(SORTABLE_OVERLAY_SELECTOR)).toBeNull();
+    await pointerUp({ x: start.x, y: start.y - 2 });
+    expect(
+      isBefore(within(image).getByText("视图模板B"), draftMenuItemEntryIn(image)),
+    ).toBe(true);
+  });
+
+  it("工具栏快捷按钮预览保持只读且顺序随草稿拖拽位置变化，仅工具栏模板不参与拖拽", async () => {
+    installPreviewLayout();
+    const templates: AdminPromptTemplate[] = DRAG_TEMPLATES.map((item) =>
+      item.id === "viewA" || item.id === "viewB"
+        ? { ...item, placements: [...item.placements, "image-node-toolbar"] }
+        : item,
+    );
+    renderSheet({ templates });
+    fillDraft();
+    switchTab("入口预览");
+    fireEvent.click(screen.getByRole("checkbox", { name: "图片节点工具栏" }));
+
+    const toolbar = previewSurface("image-node-toolbar");
+    expect(toolbar.querySelector('[data-draft-entry="true"]')).toBeNull();
+    expect(toolbar.querySelector('[draggable="true"]')).toBeNull();
+    const quickLabels = () =>
+      [...toolbar.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"));
+    // 目录顺序：分组内按位置（草稿初始在末尾），未分组排最后
+    expect(quickLabels()).toEqual(["视图模板A", "视图模板B", "新预设"]);
+
+    await beginDraftDrag("image-preset-menu");
+    const aCenter = entryCenter(savedEntry("image-preset-menu", "viewA"));
+    const lastPointer = { x: aCenter.x, y: aCenter.y + 6 };
+    await pointerMove(lastPointer);
+    expect(quickLabels()).toEqual(["视图模板A", "新预设", "视图模板B"]);
+    await pointerUp(lastPointer);
   });
 });

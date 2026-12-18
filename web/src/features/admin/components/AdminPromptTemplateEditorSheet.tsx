@@ -5,20 +5,17 @@ import {
   isPromptMenuSurface,
   isPromptOutputType,
   normalizePromptPlacements,
-  PROMPT_CATALOG_ORDER_MAX,
   PROMPT_ICON_KEYS,
   PROMPT_OUTPUT_TYPES,
   PROMPT_SURFACE_IDS,
   type PromptIconKey,
-  type PromptOutputType,
   type PromptSurface,
 } from "@leosa/shared/prompt-catalog";
-import { useState } from "react";
+import { createElement, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   InfoCircleOutlined,
-  LockOutlined,
   PROMPT_TEMPLATE_ICON_COMPONENTS,
   promptTemplateIconOf,
   SwapOutlined,
@@ -29,17 +26,25 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import { Input } from "@/components/ui/input";
-import { NumberInput } from "@/components/ui/number-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  type SortableCollisionDetection,
+  type SortableDragEvent,
+  SortableGroup,
+  SortableItem,
+  SortableOverlay,
+  SortableProvider,
+  type SortableRect,
+} from "@/components/ui/sortable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 import { adminApi, adminErrorMessage } from "../api";
-import { formatCount, parseFiniteNumber } from "../format";
+import { formatCount } from "../format";
 import {
-  comparePromptGroups,
+  appendTemplatePosition,
   createDefaultDraft,
   createDuplicateDraft,
   draftFromTemplate,
@@ -47,9 +52,7 @@ import {
   draftToWriteInput,
   firstPromptTemplateValidationField,
   hasMenuPlacement,
-  iconLabelOf,
   localizeBilingual,
-  nextTemplateOrder,
   normalizePromptTemplateDraft,
   outputLabelOf,
   type PromptTemplateDraft,
@@ -73,12 +76,12 @@ interface Props {
   onSaved: (template: AdminPromptTemplate) => Promise<void> | void;
 }
 
-type AsideTab = "display" | "preview" | "usage";
+type AsideTab = "display" | "preview";
 
 const FIELD_ELEMENT_IDS: Record<PromptTemplateValidationField, string> = {
   outputType: "prompt-editor-output",
   group: "prompt-editor-group",
-  order: "prompt-editor-order",
+  position: "prompt-editor-preview",
   labelZh: "prompt-editor-label-zh",
   labelEn: "prompt-editor-label-en",
   descriptionZh: "prompt-editor-desc-zh",
@@ -109,7 +112,6 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 
 interface PreviewTemplate {
   id: string;
-  outputType: PromptOutputType;
   group: string | null;
   label: AdminPromptBilingualText;
   description: AdminPromptBilingualText;
@@ -123,50 +125,249 @@ function contentLines(text: string): number {
   return text ? text.split("\n").length : 0;
 }
 
+function previewEntryLabel(
+  entry: Pick<PreviewTemplate, "id" | "label">,
+  language: string,
+  unnamed: string,
+): string {
+  return localizeBilingual(entry.label, language).trim() || entry.id || unnamed;
+}
+
+function previewEntryDescription(
+  entry: Pick<PreviewTemplate, "description">,
+  language: string,
+): string {
+  return localizeBilingual(entry.description, language).trim();
+}
+
+function MenuEntryBody({
+  iconKey,
+  label,
+  description,
+}: {
+  iconKey: string;
+  label: string;
+  description: string;
+}) {
+  return (
+    <>
+      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
+        {createElement(promptTemplateIconOf(iconKey), { style: { fontSize: 14 } })}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[11px] font-medium">{label}</div>
+        {description && (
+          <div className="line-clamp-2 text-[10px] leading-snug break-words text-muted-foreground">
+            {description}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function draftSortableId(surface: PromptSurface): string {
+  return `draft:${surface}`;
+}
+
+function entrySortableId(
+  surface: PromptSurface,
+  groupId: string,
+  templateId: string,
+): string {
+  return `entry:${surface}:${groupId}:${templateId}`;
+}
+
+interface MenuEntrySortableData {
+  groupId: string;
+  fullIndex: number;
+  column: number;
+}
+
+function menuEntrySortableData(
+  data: Record<string, unknown> | undefined,
+): MenuEntrySortableData | null {
+  if (!data || data.kind !== "entry") return null;
+  const { groupId, fullIndex, column } = data;
+  if (
+    typeof groupId !== "string" ||
+    typeof fullIndex !== "number" ||
+    !Number.isInteger(fullIndex) ||
+    typeof column !== "number" ||
+    !Number.isInteger(column)
+  ) {
+    return null;
+  }
+  return { groupId, fullIndex, column };
+}
+
+function draftSortableSurface(data: Record<string, unknown> | undefined): PromptSurface | null {
+  if (!data || data.kind !== "draft") return null;
+  const surface = data.surface;
+  return typeof surface === "string" && isPromptMenuSurface(surface) ? surface : null;
+}
+
+/**
+ * 同一预设菜单内先按浮层中心的横向位置确定目标列，再在该列内选择中心最近的条目。
+ * 列范围只由横向布局决定，不会因草稿实时插入而移动，避免跨列等距时目标来回切换；
+ * 同列内条目仅受草稿占位影响产生纵向位移，目标位置保持稳定。
+ */
+const detectMenuEntryOver: SortableCollisionDetection = ({
+  activeId,
+  activeData,
+  activeRect,
+  droppables,
+}) => {
+  const surface = draftSortableSurface(activeData);
+  if (!surface || !activeRect) return null;
+  const candidates: Array<{
+    id: string;
+    rect: SortableRect;
+    data: MenuEntrySortableData;
+  }> = [];
+  for (const droppable of droppables) {
+    if (droppable.id === activeId) continue;
+    if (droppable.data?.surface !== surface) continue;
+    const data = menuEntrySortableData(droppable.data);
+    if (!data) continue;
+    candidates.push({ id: droppable.id, rect: droppable.rect, data });
+  }
+  if (candidates.length === 0) return null;
+  const activeCenterX = activeRect.left + activeRect.width / 2;
+  const activeCenterY = activeRect.top + activeRect.height / 2;
+  const columnBounds = new Map<number, { left: number; right: number }>();
+  for (const candidate of candidates) {
+    const bounds = columnBounds.get(candidate.data.column);
+    if (!bounds) {
+      columnBounds.set(candidate.data.column, {
+        left: candidate.rect.left,
+        right: candidate.rect.right,
+      });
+    } else {
+      bounds.left = Math.min(bounds.left, candidate.rect.left);
+      bounds.right = Math.max(bounds.right, candidate.rect.right);
+    }
+  }
+  let targetColumn: number | null = null;
+  let bestColumnDistance = Number.POSITIVE_INFINITY;
+  for (const [column, bounds] of columnBounds) {
+    const distance =
+      activeCenterX < bounds.left
+        ? bounds.left - activeCenterX
+        : activeCenterX > bounds.right
+          ? activeCenterX - bounds.right
+          : 0;
+    if (
+      distance < bestColumnDistance ||
+      (distance === bestColumnDistance && (targetColumn === null || column < targetColumn))
+    ) {
+      bestColumnDistance = distance;
+      targetColumn = column;
+    }
+  }
+  let bestId: string | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    if (candidate.data.column !== targetColumn) continue;
+    const centerX = candidate.rect.left + candidate.rect.width / 2;
+    const centerY = candidate.rect.top + candidate.rect.height / 2;
+    const dx = centerX - activeCenterX;
+    const dy = centerY - activeCenterY;
+    const distance = dx * dx + dy * dy;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestId = candidate.id;
+    }
+  }
+  return bestId;
+};
+
+/**
+ * 拖动中实时换算目标位置：草稿中心越过参照条目中线即插入其后，否则插入其前；
+ * fullIndex 为参照条目在完整分组有序列表（不含草稿）中的索引。
+ */
+function resolveMenuDropTarget(
+  event: SortableDragEvent,
+): { groupId: string; position: number } | null {
+  const surface = draftSortableSurface(event.activeData);
+  if (!surface || !event.activeRect || !event.overRect) return null;
+  if (event.overData?.surface !== surface) return null;
+  const over = menuEntrySortableData(event.overData);
+  if (!over) return null;
+  const activeCenterY = event.activeRect.top + event.activeRect.height / 2;
+  const overCenterY = event.overRect.top + event.overRect.height / 2;
+  return {
+    groupId: over.groupId,
+    position: activeCenterY < overCenterY ? over.fullIndex : over.fullIndex + 1,
+  };
+}
+
+interface PreviewGroupList {
+  group: AdminPromptTemplateGroup;
+  /** 目标分组完整有序兄弟列表（不含当前草稿） */
+  siblings: PreviewTemplate[];
+  /** 含当前草稿按位置插入后的完整有序列表 */
+  entries: PreviewTemplate[];
+}
+
+/**
+ * 按分组构建完整有序列表：已保存模板按共享目录比较器排序，
+ * 当前草稿按草稿位置（0 起始插入索引，越界钳制到末尾）插入所属分组。
+ */
+function buildPreviewGroupLists(
+  sortedGroups: readonly AdminPromptTemplateGroup[],
+  savedEntries: readonly PreviewTemplate[],
+  draftEntry: PreviewTemplate,
+  draftPosition: number | null,
+): PreviewGroupList[] {
+  return sortedGroups.map((group) => {
+    const groupRank = new Map([[group.id, 0]]);
+    const siblings = savedEntries
+      .filter((entry) => entry.group === group.id)
+      .sort((a, b) => comparePromptCatalogTemplates(a, b, groupRank));
+    const entries = [...siblings];
+    if (draftEntry.group === group.id) {
+      const insertIndex = Math.min(
+        Math.max(draftPosition ?? siblings.length, 0),
+        siblings.length,
+      );
+      entries.splice(insertIndex, 0, draftEntry);
+    }
+    return { group, siblings, entries };
+  });
+}
+
+interface PreviewMenuGroup {
+  group: AdminPromptTemplateGroup;
+  /** 该预设菜单可见条目（含当前草稿，按目录顺序） */
+  entries: PreviewTemplate[];
+  /** 目标分组完整有序兄弟列表（不含当前草稿），用于把可见落点换算为插入位置 */
+  siblings: PreviewTemplate[];
+}
+
 interface PreviewMenuColumn {
   column: number;
-  groups: Array<{ group: AdminPromptTemplateGroup; entries: PreviewTemplate[] }>;
+  groups: PreviewMenuGroup[];
 }
 
 function buildMenuColumns(
-  templates: readonly PreviewTemplate[],
+  groupLists: readonly PreviewGroupList[],
   surface: PromptSurface,
-  groups: readonly AdminPromptTemplateGroup[],
-  groupRank: ReadonlyMap<string, number>,
 ): PreviewMenuColumn[] {
-  const groupById = new Map(groups.map((group) => [group.id, group]));
-  const columnMap = new Map<
-    number,
-    Map<string, { group: AdminPromptTemplateGroup; entries: PreviewTemplate[] }>
-  >();
-  for (const entry of templates) {
-    if (!entry.placements.includes(surface)) continue;
-    // 菜单条目只按投放入口过滤，不按产物类型限制；未分组条目（异常）不进入菜单
-    if (entry.group === null) continue;
-    const group = groupById.get(entry.group);
-    if (!group) continue;
-    if (!columnMap.has(group.column)) columnMap.set(group.column, new Map());
-    const columnGroups = columnMap.get(group.column)!;
-    if (!columnGroups.has(group.id)) columnGroups.set(group.id, { group, entries: [] });
-    columnGroups.get(group.id)!.entries.push(entry);
+  const columnMap = new Map<number, PreviewMenuGroup[]>();
+  for (const list of groupLists) {
+    const entries = list.entries.filter((entry) => entry.placements.includes(surface));
+    if (entries.length === 0) continue;
+    const columnGroups = columnMap.get(list.group.column) ?? [];
+    columnGroups.push({ group: list.group, entries, siblings: list.siblings });
+    columnMap.set(list.group.column, columnGroups);
   }
   return [...columnMap.entries()]
     .sort(([a], [b]) => a - b)
-    .map(([column, columnGroups]) => ({
-      column,
-      groups: [...columnGroups.values()]
-        .sort((a, b) => comparePromptGroups(a.group, b.group))
-        .map((item) => ({
-          group: item.group,
-          // 与服务端公开目录共用同一排序规则，避免非法/未填排序时预览顺序分叉
-          entries: [...item.entries].sort((a, b) =>
-            comparePromptCatalogTemplates(a, b, groupRank),
-          ),
-        })),
-    }));
+    .map(([column, groups]) => ({ column, groups }));
 }
 
-/** 画布模板编辑抽屉：元信息、投放位置、正文与展示信息/入口预览/引用方式三页签。 */
+/** 画布模板编辑抽屉：元信息、投放位置、正文与展示信息/入口预览两页签。 */
 export function AdminPromptTemplateEditorSheet({
   mode,
   sourceId,
@@ -183,7 +384,7 @@ export function AdminPromptTemplateEditorSheet({
       : null;
 
   const [draft, setDraft] = useState<PromptTemplateDraft>(() => {
-    if (mode === "edit" && source) return draftFromTemplate(source);
+    if (mode === "edit" && source) return draftFromTemplate(source, templates);
     if (mode === "duplicate" && source) return createDuplicateDraft(source, templates);
     return createDefaultDraft(groups, templates);
   });
@@ -203,6 +404,7 @@ export function AdminPromptTemplateEditorSheet({
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const dragOriginRef = useRef<{ group: string; position: number | null } | null>(null);
 
   const dirty = draftSignature(draft) !== baseline;
   const validationErrors = validateTemplateDraft(draft, groups, t);
@@ -210,7 +412,7 @@ export function AdminPromptTemplateEditorSheet({
     saveAttempted ? validationErrors[field] : undefined;
   const outputTypeError = fieldError("outputType");
   const groupError = fieldError("group");
-  const orderError = fieldError("order");
+  const positionError = fieldError("position");
   const labelZhError = fieldError("labelZh");
   const labelEnError = fieldError("labelEn");
   const descriptionZhError = fieldError("descriptionZh");
@@ -227,6 +429,7 @@ export function AdminPromptTemplateEditorSheet({
   const draftDisplayName =
     localizeBilingual(draft.label, i18n.language).trim() ||
     t("admin.promptTemplates.editor.preview.unnamed");
+  const unnamedPreviewLabel = t("admin.promptTemplates.editor.preview.unnamed");
   const tokenId = draft.id.trim();
   const tokenDisplay = tokenId
     ? `@[preset:${tokenId}]`
@@ -285,10 +488,10 @@ export function AdminPromptTemplateEditorSheet({
     updateDraft((prev) => ({
       ...prev,
       group: value,
-      order:
-        prev.group === value
-          ? prev.order
-          : String(nextTemplateOrder(templates, value, originalId)),
+      position:
+        prev.group === value && prev.position !== null
+          ? prev.position
+          : appendTemplatePosition(templates, value, originalId),
     }));
   };
 
@@ -297,12 +500,12 @@ export function AdminPromptTemplateEditorSheet({
       const placements = checked
         ? normalizePromptPlacements([...prev.placements, surface])
         : prev.placements.filter((item) => item !== surface);
-      // 取消全部预设菜单投放后分组与排序立即置空（与写入契约一致，避免隐藏字段导致 dirty 误判）
+      // 取消全部预设菜单投放后分组与位置立即置空（与写入契约一致，避免隐藏字段导致 dirty 误判）
       if (!hasMenuPlacement(placements)) {
         return normalizePromptTemplateDraft({ ...prev, placements });
       }
       if (checked && isPromptMenuSurface(surface)) {
-        // 首次勾选预设菜单时补齐默认分组与下一个排序，避免出现空白必填项
+        // 首次勾选预设菜单时补齐默认分组与末尾位置，避免出现空白必填项
         if (!prev.group) {
           const firstGroup = sortedGroups[0];
           if (firstGroup) {
@@ -310,19 +513,50 @@ export function AdminPromptTemplateEditorSheet({
               ...prev,
               placements,
               group: firstGroup.id,
-              order: String(nextTemplateOrder(templates, firstGroup.id, originalId)),
+              position: appendTemplatePosition(templates, firstGroup.id, originalId),
             });
           }
-        } else if (!prev.order.trim()) {
+        } else if (prev.position === null) {
           return normalizePromptTemplateDraft({
             ...prev,
             placements,
-            order: String(nextTemplateOrder(templates, prev.group, originalId)),
+            position: appendTemplatePosition(templates, prev.group, originalId),
           });
         }
       }
       return normalizePromptTemplateDraft({ ...prev, placements });
     });
+  };
+
+  /** 入口预览拖放只修改当前草稿的分组与 0 起始位置，不改变其它模板。 */
+  const moveDraftTo = (groupId: string, position: number) => {
+    updateDraft((prev) => {
+      if (!hasMenuPlacement(prev.placements)) return prev;
+      if (prev.group === groupId && prev.position === position) return prev;
+      return normalizePromptTemplateDraft({ ...prev, group: groupId, position });
+    });
+  };
+
+  const handleSortableDragStart = (event: SortableDragEvent) => {
+    if (!draftSortableSurface(event.activeData)) return;
+    dragOriginRef.current = { group: draft.group, position: draft.position };
+  };
+
+  const handleSortableMove = (event: SortableDragEvent) => {
+    const target = resolveMenuDropTarget(event);
+    if (!target) return;
+    moveDraftTo(target.groupId, target.position);
+  };
+
+  const handleSortableDragEnd = () => {
+    dragOriginRef.current = null;
+  };
+
+  const handleSortableDragCancel = () => {
+    const origin = dragOriginRef.current;
+    dragOriginRef.current = null;
+    if (!origin || !origin.group || origin.position === null) return;
+    moveDraftTo(origin.group, origin.position);
   };
 
   const requestClose = () => {
@@ -341,6 +575,7 @@ export function AdminPromptTemplateEditorSheet({
     const firstInvalidField = firstPromptTemplateValidationField(validationErrors);
     if (firstInvalidField) {
       if (DISPLAY_TAB_FIELDS.has(firstInvalidField)) setAsideTab("display");
+      else if (firstInvalidField === "position") setAsideTab("preview");
       setFocusRequest((prev) => ({
         field: firstInvalidField,
         seq: (prev?.seq ?? 0) + 1,
@@ -365,74 +600,61 @@ export function AdminPromptTemplateEditorSheet({
     }
   };
 
-  // 入口预览：按当前草稿实时构建
-  const previewTemplates: PreviewTemplate[] = [
-    ...templates
-      .filter((template) => template.id !== draft.id.trim())
-      .map((template) => ({
-        id: template.id,
-        outputType: template.outputType,
-        group: template.group,
-        label: template.label,
-        description: template.description,
-        order: template.order,
-        iconKey: template.iconKey,
-        placements: template.placements,
-        isDraft: false,
-      })),
-    {
-      id: draft.id.trim(),
-      outputType: draft.outputType,
-      group: draftHasMenuPlacement && draft.group ? draft.group : null,
-      label: draft.label,
-      description: draft.description,
-      order:
-        draftHasMenuPlacement && draft.order.trim() ? Number(draft.order) || 0 : null,
-      iconKey: draft.iconKey,
-      placements: draft.placements,
-      isDraft: true,
-    },
-  ];
-  const previewGroupRank = new Map(sortedGroups.map((group, index) => [group.id, index]));
-  const orderedPreviewTemplates = [...previewTemplates].sort((a, b) =>
-    comparePromptCatalogTemplates(a, b, previewGroupRank),
+  // 入口预览：按当前草稿实时构建。两个预设菜单共用同一分组与位置，工具栏快捷按钮只读。
+  const draftId = draft.id.trim();
+  const draftGroupId = draftHasMenuPlacement && draft.group ? draft.group : null;
+  const savedPreviewTemplates: PreviewTemplate[] = templates
+    .filter((template) => template.id !== draftId)
+    .map((template) => ({
+      id: template.id,
+      group: template.group,
+      label: template.label,
+      description: template.description,
+      order: template.order,
+      iconKey: template.iconKey,
+      placements: template.placements,
+      isDraft: false,
+    }));
+  const draftPreviewEntry: PreviewTemplate = {
+    id: draftId,
+    group: draftGroupId,
+    label: draft.label,
+    description: draft.description,
+    order: null,
+    iconKey: draft.iconKey,
+    placements: draft.placements,
+    isDraft: true,
+  };
+  const previewGroupLists = buildPreviewGroupLists(
+    sortedGroups,
+    savedPreviewTemplates,
+    draftPreviewEntry,
+    draft.position,
   );
+  const knownGroupIds = new Set(sortedGroups.map((group) => group.id));
+  // 未分组/未知分组模板排在所有分组之后按 id；仅工具栏模板只出现在工具栏预览
+  const fallbackPreviewTemplates = [
+    ...savedPreviewTemplates.filter(
+      (entry) => entry.group === null || !knownGroupIds.has(entry.group),
+    ),
+    ...(draftPreviewEntry.group === null || !knownGroupIds.has(draftPreviewEntry.group)
+      ? [draftPreviewEntry]
+      : []),
+  ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const orderedPreviewTemplates: PreviewTemplate[] = [
+    ...previewGroupLists.flatMap((list) => list.entries),
+    ...fallbackPreviewTemplates,
+  ];
   const menuColumnsBySurface = new Map<PromptSurface, PreviewMenuColumn[]>();
   for (const surface of PROMPT_SURFACE_IDS) {
     if (!isPromptMenuSurface(surface)) continue;
-    menuColumnsBySurface.set(
-      surface,
-      buildMenuColumns(orderedPreviewTemplates, surface, groups, previewGroupRank),
-    );
+    menuColumnsBySurface.set(surface, buildMenuColumns(previewGroupLists, surface));
   }
 
   const surfaceTitle = (surface: PromptSurface) =>
     t(`admin.promptTemplates.surfaces.${surface}.title`);
   const surfaceBehavior = (surface: PromptSurface) =>
     t(`admin.promptTemplates.surfaces.${surface}.behavior`, { output: outputLabel });
-  const surfaceUsage = (surface: PromptSurface) =>
-    t(`admin.promptTemplates.surfaces.${surface}.usage`);
-  const listSeparator = i18n.language.toLowerCase().startsWith("en") ? ", " : "、";
-
-  const groupById = new Map(groups.map((group) => [group.id, group]));
-  const selectedGroup = draft.group ? groupById.get(draft.group) : undefined;
-  const usagePlacements = normalizePromptPlacements(draft.placements).map(surfaceUsage);
-  const orderText = draft.order.trim();
-  const usageGroupOrderText = !draftHasMenuPlacement
-    ? t("admin.promptTemplates.editor.usage.noMenuGroup")
-    : `${
-        selectedGroup
-          ? t("admin.promptTemplates.editor.usage.groupValue", {
-              group: localizeBilingual(selectedGroup.label, i18n.language),
-              column: selectedGroup.column,
-              groupOrder: selectedGroup.order,
-            })
-          : t("admin.promptTemplates.editor.usage.noGroup")
-      }${
-        orderText
-          ? t("admin.promptTemplates.editor.usage.templateOrder", { order: orderText })
-          : ""
-      }${t("admin.promptTemplates.editor.usage.orderSuffix")}`;
 
   return (
     <>
@@ -449,7 +671,7 @@ export function AdminPromptTemplateEditorSheet({
           </SheetHeader>
 
           <div className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="min-w-0" ref={focusHandler("outputType")}>
                 <label htmlFor="prompt-editor-output" className="mb-1 block text-xs font-medium">
                   {t("admin.promptTemplates.editor.outputType")}
@@ -519,29 +741,9 @@ export function AdminPromptTemplateEditorSheet({
                     </Select>
                     <FieldError id="prompt-editor-group-error" message={groupError} />
                   </div>
-
-                  <div className="min-w-0" ref={focusHandler("order")}>
-                    <label htmlFor="prompt-editor-order" className="mb-1 block text-xs font-medium">
-                      {t("admin.promptTemplates.editor.order")}
-                    </label>
-                    <NumberInput
-                      id="prompt-editor-order"
-                      value={parseFiniteNumber(draft.order)}
-                      min={1}
-                      max={PROMPT_CATALOG_ORDER_MAX}
-                      step={1}
-                      precision={0}
-                      aria-label={t("admin.promptTemplates.editor.order")}
-                      aria-invalid={orderError ? true : undefined}
-                      aria-describedby={orderError ? "prompt-editor-order-error" : undefined}
-                      className="h-8 w-full [&>input]:h-8 [&>input]:text-[13px] [&>input]:tabular-nums"
-                      onChange={(next) => setField("order", next === null ? "" : String(next))}
-                    />
-                    <FieldError id="prompt-editor-order-error" message={orderError} />
-                  </div>
                 </>
               ) : (
-                <div className="flex items-start gap-2 rounded-lg border border-dashed px-3 py-2 text-[11px] leading-relaxed text-muted-foreground sm:col-span-1 xl:col-span-3">
+                <div className="flex items-start gap-2 rounded-lg border border-dashed px-3 py-2 text-[11px] leading-relaxed text-muted-foreground sm:col-span-1">
                   <InfoCircleOutlined className="mt-0.5 size-3.5 shrink-0" />
                   <span className="min-w-0">{t("admin.promptTemplates.editor.noMenuGroupHint")}</span>
                 </div>
@@ -647,7 +849,7 @@ export function AdminPromptTemplateEditorSheet({
                 <Tabs
                   value={asideTab}
                   onValueChange={(value) => {
-                    if (value === "display" || value === "preview" || value === "usage") {
+                    if (value === "display" || value === "preview") {
                       setAsideTab(value);
                     }
                   }}
@@ -657,7 +859,7 @@ export function AdminPromptTemplateEditorSheet({
                     aria-label={t("admin.promptTemplates.editor.asideTabsLabel")}
                     className="w-full"
                   >
-                    {(["display", "preview", "usage"] as const).map((tab) => (
+                    {(["display", "preview"] as const).map((tab) => (
                       <TabsTrigger key={tab} value={tab} className="px-2 text-xs">
                         {t(`admin.promptTemplates.editor.asideTabs.${tab}`)}
                       </TabsTrigger>
@@ -828,261 +1030,297 @@ export function AdminPromptTemplateEditorSheet({
                   </TabsContent>
 
                   <TabsContent value="preview" className="mt-0 min-w-0">
-                    <div className="flex flex-col gap-2.5">
-                      <div className="flex items-start gap-2 rounded-lg border bg-muted/30 px-2.5 py-2 text-[11px] leading-relaxed">
-                        <InfoCircleOutlined className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                        <div className="min-w-0">
-                          <div className="font-medium">
-                            {t("admin.promptTemplates.editor.preview.noteTitle")}
-                          </div>
-                          <div className="mt-0.5 text-muted-foreground">
-                            {t("admin.promptTemplates.editor.preview.noteBody")}
+                    <SortableProvider
+                      collisionDetection={detectMenuEntryOver}
+                      onDragStart={handleSortableDragStart}
+                      onDragMove={handleSortableMove}
+                      onDragOver={handleSortableMove}
+                      onDragEnd={handleSortableDragEnd}
+                      onDragCancel={handleSortableDragCancel}
+                    >
+                      <div
+                        ref={focusHandler("position")}
+                        id="prompt-editor-preview"
+                        tabIndex={-1}
+                        aria-invalid={positionError ? true : undefined}
+                        aria-describedby={
+                          positionError ? "prompt-editor-position-error" : undefined
+                        }
+                        className="flex flex-col gap-2.5 outline-none"
+                      >
+                        <FieldError
+                          id="prompt-editor-position-error"
+                          message={positionError}
+                        />
+                        <div className="flex items-start gap-2 rounded-lg border bg-muted/30 px-2.5 py-2 text-[11px] leading-relaxed">
+                          <InfoCircleOutlined className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                          <div className="min-w-0">
+                            <div className="font-medium">
+                              {t("admin.promptTemplates.editor.preview.noteTitle")}
+                            </div>
+                            <div className="mt-0.5 text-muted-foreground">
+                              {t("admin.promptTemplates.editor.preview.noteBody")}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      {PROMPT_SURFACE_IDS.map((surface) => {
-                        const placed = draft.placements.includes(surface);
-                        const isQuick = !isPromptMenuSurface(surface);
-                        const menuColumns = menuColumnsBySurface.get(surface) ?? [];
-                        const quickTemplates = isQuick
-                          ? orderedPreviewTemplates.filter((entry) =>
-                              entry.placements.includes(surface),
-                            )
-                          : [];
-                        const SurfaceIcon = isQuick ? SwapOutlined : Wand2;
-                        return (
-                          <div
-                            key={surface}
-                            className={cn(
-                              "rounded-lg border p-2.5",
-                              !placed && "border-dashed bg-muted/20",
-                            )}
-                          >
-                            <div className="flex items-start gap-2">
-                              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                                <SurfaceIcon className="size-3.5" />
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium">{surfaceTitle(surface)}</div>
-                                <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-                                  {surfaceBehavior(surface)}
+                        {PROMPT_SURFACE_IDS.map((surface) => {
+                          const placed = draft.placements.includes(surface);
+                          const isQuick = !isPromptMenuSurface(surface);
+                          const menuColumns = menuColumnsBySurface.get(surface) ?? [];
+                          const quickTemplates = isQuick
+                            ? orderedPreviewTemplates.filter((entry) =>
+                                entry.placements.includes(surface),
+                              )
+                            : [];
+                          const SurfaceIcon = isQuick ? SwapOutlined : Wand2;
+                          return (
+                            <div
+                              key={surface}
+                              data-preview-surface={surface}
+                              className={cn(
+                                "rounded-lg border p-2.5",
+                                !placed && "border-dashed bg-muted/20",
+                              )}
+                            >
+                              <div className="flex items-start gap-2">
+                                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                                  <SurfaceIcon className="size-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium">{surfaceTitle(surface)}</div>
+                                  <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                                    {surfaceBehavior(surface)}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
 
-                            {!placed ? (
-                              <div className="mt-2 rounded-md border border-dashed bg-background/60 px-2.5 py-2 text-[11px] text-muted-foreground">
-                                {t("admin.promptTemplates.editor.preview.unplaced")}
-                              </div>
-                            ) : isQuick ? (
-                              <div className="mt-2.5 rounded-md border bg-background p-2.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {quickTemplates.map((entry) => {
-                                    const EntryIcon = promptTemplateIconOf(entry.iconKey);
-                                    const entryLabel =
-                                      localizeBilingual(entry.label, i18n.language).trim() ||
-                                      entry.id ||
-                                      t("admin.promptTemplates.editor.preview.unnamed");
-                                    return (
-                                      <span
-                                        key={`${entry.id}-${entry.isDraft ? "draft" : "saved"}`}
-                                        aria-label={entryLabel}
-                                        title={entryLabel}
-                                        className={cn(
-                                          "inline-flex size-8 shrink-0 items-center justify-center rounded-md border bg-background shadow-xs",
-                                          entry.isDraft &&
-                                            "border-primary bg-primary/5 text-primary",
-                                        )}
-                                      >
-                                        <EntryIcon style={{ fontSize: 16 }} />
-                                      </span>
-                                    );
-                                  })}
+                              {!placed ? (
+                                <div className="mt-2 rounded-md border border-dashed bg-background/60 px-2.5 py-2 text-[11px] text-muted-foreground">
+                                  {t("admin.promptTemplates.editor.preview.unplaced")}
                                 </div>
-                                <div className="mt-2 flex flex-col gap-1 text-[11px] leading-relaxed">
-                                  {quickTemplates.map((entry) => {
-                                    const entryLabel =
-                                      localizeBilingual(entry.label, i18n.language).trim() ||
-                                      entry.id ||
-                                      t("admin.promptTemplates.editor.preview.unnamed");
-                                    return (
-                                      <div
-                                        key={`${entry.id}-${entry.isDraft ? "draft" : "saved"}-label`}
-                                        className="min-w-0"
-                                      >
-                                        <span className="font-medium">
-                                          {t("admin.promptTemplates.editor.preview.quickHoverLabel")}
-                                        </span>{" "}
+                              ) : isQuick ? (
+                                <div className="mt-2.5 rounded-md border bg-background p-2.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {quickTemplates.map((entry) => {
+                                      const EntryIcon = promptTemplateIconOf(entry.iconKey);
+                                      const entryLabel = previewEntryLabel(
+                                        entry,
+                                        i18n.language,
+                                        unnamedPreviewLabel,
+                                      );
+                                      return (
                                         <span
+                                          key={`${entry.id}-${entry.isDraft ? "draft" : "saved"}`}
+                                          aria-label={entryLabel}
+                                          title={entryLabel}
                                           className={cn(
-                                            "text-muted-foreground",
-                                            entry.isDraft && "font-medium text-primary",
+                                            "inline-flex size-8 shrink-0 items-center justify-center rounded-md border bg-background shadow-xs",
+                                            entry.isDraft &&
+                                              "border-primary bg-primary/5 text-primary",
                                           )}
                                         >
-                                          {entryLabel}
+                                          <EntryIcon style={{ fontSize: 16 }} />
                                         </span>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                                <div className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                                  {t("admin.promptTemplates.editor.preview.quickBehavior")}
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="mt-2.5 rounded-md border bg-background p-2">
-                                {menuColumns.length === 0 ? (
-                                  <div className="px-1 py-2 text-[11px] text-muted-foreground">
-                                    {t("admin.promptTemplates.editor.preview.menuEmpty")}
+                                      );
+                                    })}
                                   </div>
-                                ) : (
-                                  <div
-                                    className="grid gap-2"
-                                    style={{
-                                      gridTemplateColumns: `repeat(${menuColumns.length}, minmax(0, 1fr))`,
-                                    }}
-                                  >
-                                    {menuColumns.map((column) => (
-                                      <div
-                                        key={column.column}
-                                        className="flex min-w-0 flex-col gap-2"
-                                      >
-                                        {column.groups.map(({ group, entries }) => (
-                                          <div key={group.id} className="min-w-0">
-                                            <div className="mb-1 px-1 text-[11px] font-medium text-muted-foreground">
-                                              {localizeBilingual(group.label, i18n.language)}
-                                            </div>
-                                            <div className="flex flex-col gap-1">
-                                              {entries.map((entry) => {
-                                                const ItemIcon = promptTemplateIconOf(
-                                                  entry.iconKey,
-                                                );
-                                                const itemLabel =
-                                                  localizeBilingual(
-                                                    entry.label,
-                                                    i18n.language,
-                                                  ).trim() ||
-                                                  entry.id ||
-                                                  t("admin.promptTemplates.editor.preview.unnamed");
-                                                const itemDesc = localizeBilingual(
-                                                  entry.description,
-                                                  i18n.language,
-                                                ).trim();
-                                                return (
-                                                  <div
-                                                    key={`${entry.id}-${entry.isDraft ? "draft" : "saved"}`}
-                                                    className={cn(
-                                                      "flex min-w-0 items-start gap-1.5 rounded-md border px-1.5 py-1.5",
-                                                      entry.isDraft
-                                                        ? "border-primary bg-primary/5"
-                                                        : "border-transparent",
-                                                    )}
-                                                  >
-                                                    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
-                                                      <ItemIcon style={{ fontSize: 14 }} />
-                                                    </span>
-                                                    <div className="min-w-0">
-                                                      <div className="truncate text-[11px] font-medium">
-                                                        {itemLabel}
-                                                      </div>
-                                                      {itemDesc && (
-                                                        <div className="line-clamp-2 text-[10px] leading-snug break-words text-muted-foreground">
-                                                          {itemDesc}
-                                                        </div>
-                                                      )}
-                                                    </div>
+                                  <div className="mt-2 flex flex-col gap-1 text-[11px] leading-relaxed">
+                                    {quickTemplates.map((entry) => {
+                                      const entryLabel = previewEntryLabel(
+                                        entry,
+                                        i18n.language,
+                                        unnamedPreviewLabel,
+                                      );
+                                      return (
+                                        <div
+                                          key={`${entry.id}-${entry.isDraft ? "draft" : "saved"}-label`}
+                                          className="min-w-0"
+                                        >
+                                          <span className="font-medium">
+                                            {t("admin.promptTemplates.editor.preview.quickHoverLabel")}
+                                          </span>{" "}
+                                          <span
+                                            className={cn(
+                                              "text-muted-foreground",
+                                              entry.isDraft && "font-medium text-primary",
+                                            )}
+                                          >
+                                            {entryLabel}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                  <div className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                                    {t("admin.promptTemplates.editor.preview.quickBehavior")}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="mt-2.5 rounded-md border bg-background p-2">
+                                  {menuColumns.length === 0 ? (
+                                    <div className="px-1 py-2 text-[11px] text-muted-foreground">
+                                      {t("admin.promptTemplates.editor.preview.menuEmpty")}
+                                    </div>
+                                  ) : (
+                                    <div
+                                      className="grid gap-2"
+                                      style={{
+                                        gridTemplateColumns: `repeat(${menuColumns.length}, minmax(0, 1fr))`,
+                                      }}
+                                    >
+                                      {menuColumns.map((column) => (
+                                        <div
+                                          key={column.column}
+                                          data-preview-column={column.column}
+                                          className="flex min-w-0 flex-col gap-2"
+                                        >
+                                          {column.groups.map(({ group, entries, siblings }) => {
+                                            const sortableItems = entries.map((entry) =>
+                                              entry.isDraft
+                                                ? draftSortableId(surface)
+                                                : entrySortableId(surface, group.id, entry.id),
+                                            );
+                                            return (
+                                              <div
+                                                key={group.id}
+                                                data-preview-group={group.id}
+                                                className="min-w-0"
+                                              >
+                                                <div className="mb-1 px-1 text-[11px] font-medium text-muted-foreground">
+                                                  {localizeBilingual(group.label, i18n.language)}
+                                                </div>
+                                                <SortableGroup items={sortableItems}>
+                                                  <div className="flex flex-col gap-1">
+                                                    {entries.map((entry) => {
+                                                      const itemLabel = previewEntryLabel(
+                                                        entry,
+                                                        i18n.language,
+                                                        unnamedPreviewLabel,
+                                                      );
+                                                      const itemDesc = previewEntryDescription(
+                                                        entry,
+                                                        i18n.language,
+                                                      );
+                                                      if (entry.isDraft) {
+                                                        return (
+                                                          <SortableItem
+                                                            key={draftSortableId(surface)}
+                                                            id={draftSortableId(surface)}
+                                                            data={{
+                                                              surface,
+                                                              kind: "draft",
+                                                              groupId: group.id,
+                                                            }}
+                                                            disabled={
+                                                              saving ? true : { droppable: true }
+                                                            }
+                                                          >
+                                                            {({
+                                                              setNodeRef,
+                                                              style,
+                                                              handleProps,
+                                                              isDragging,
+                                                            }) => (
+                                                              <div
+                                                                ref={setNodeRef}
+                                                                style={style}
+                                                                {...handleProps}
+                                                                data-draft-entry="true"
+                                                                title={t(
+                                                                  "admin.promptTemplates.editor.preview.reorderHint",
+                                                                )}
+                                                                className={cn(
+                                                                  "flex min-w-0 touch-none items-start gap-1.5 rounded-md border border-primary bg-primary/5 px-1.5 py-1.5",
+                                                                  saving
+                                                                    ? "cursor-default"
+                                                                    : "cursor-grab active:cursor-grabbing",
+                                                                  isDragging && "invisible",
+                                                                )}
+                                                              >
+                                                                <MenuEntryBody
+                                                                  iconKey={entry.iconKey}
+                                                                  label={itemLabel}
+                                                                  description={itemDesc}
+                                                                />
+                                                              </div>
+                                                            )}
+                                                          </SortableItem>
+                                                        );
+                                                      }
+                                                      return (
+                                                        <SortableItem
+                                                          key={entrySortableId(
+                                                            surface,
+                                                            group.id,
+                                                            entry.id,
+                                                          )}
+                                                          id={entrySortableId(
+                                                            surface,
+                                                            group.id,
+                                                            entry.id,
+                                                          )}
+                                                          data={{
+                                                            surface,
+                                                            kind: "entry",
+                                                            groupId: group.id,
+                                                            column: group.column,
+                                                            fullIndex: siblings.indexOf(entry),
+                                                          }}
+                                                          disabled={{ draggable: true }}
+                                                        >
+                                                          {({ setNodeRef, style }) => (
+                                                            <div
+                                                              ref={setNodeRef}
+                                                              style={style}
+                                                              data-sortable-entry={entry.id}
+                                                              className="flex min-w-0 items-start gap-1.5 rounded-md border border-transparent px-1.5 py-1.5"
+                                                            >
+                                                              <MenuEntryBody
+                                                                iconKey={entry.iconKey}
+                                                                label={itemLabel}
+                                                                description={itemDesc}
+                                                              />
+                                                            </div>
+                                                          )}
+                                                        </SortableItem>
+                                                      );
+                                                    })}
                                                   </div>
-                                                );
-                                              })}
-                                            </div>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </TabsContent>
-
-                  <TabsContent value="usage" className="mt-0 min-w-0">
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-medium">
-                          <LockOutlined className="size-3.5 text-muted-foreground" />
-                          {t("admin.promptTemplates.editor.usage.title")}
-                        </div>
-                        <span className="rounded-md border px-1.5 text-[10px] leading-4 text-muted-foreground">
-                          {t("admin.promptTemplates.editor.usage.readonly")}
-                        </span>
+                                                </SortableGroup>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-
-                      <dl className="flex flex-col gap-2.5">
-                        <div>
-                          <dt className="text-[11px] text-muted-foreground">
-                            {t("admin.promptTemplates.editor.usage.tokenFormat")}
-                          </dt>
-                          <dd className="mt-0.5">
-                            {tokenId ? (
-                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] break-all">
-                                {tokenDisplay}
-                              </code>
-                            ) : (
-                              <span className="text-[11px] leading-relaxed text-muted-foreground">
-                                {tokenDisplay}
-                              </span>
+                      <SortableOverlay>
+                        <div
+                          data-sortable-overlay="true"
+                          className="flex h-full w-full min-w-0 items-start gap-1.5 rounded-md border border-primary bg-popover px-1.5 py-1.5 text-foreground shadow-lg"
+                        >
+                          <MenuEntryBody
+                            iconKey={draftPreviewEntry.iconKey}
+                            label={previewEntryLabel(
+                              draftPreviewEntry,
+                              i18n.language,
+                              unnamedPreviewLabel,
                             )}
-                          </dd>
+                            description={previewEntryDescription(
+                              draftPreviewEntry,
+                              i18n.language,
+                            )}
+                          />
                         </div>
-                        <div>
-                          <dt className="text-[11px] text-muted-foreground">
-                            {t("admin.promptTemplates.editor.usage.expandById")}
-                          </dt>
-                          <dd className="mt-0.5 text-[11px] leading-relaxed">
-                            {t("admin.promptTemplates.editor.usage.expandByIdValue")}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-muted-foreground">
-                            {t("admin.promptTemplates.editor.usage.groupAndOrder")}
-                          </dt>
-                          <dd className="mt-0.5 text-[11px] leading-relaxed break-words">
-                            {usageGroupOrderText}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-muted-foreground">
-                            {t("admin.promptTemplates.editor.usage.placements")}
-                          </dt>
-                          <dd className="mt-0.5 text-[11px] leading-relaxed break-words">
-                            {usagePlacements.length > 0
-                              ? usagePlacements.join(listSeparator)
-                              : t("admin.promptTemplates.editor.usage.noPlacements")}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-muted-foreground">
-                            {t("admin.promptTemplates.editor.usage.iconResolution")}
-                          </dt>
-                          <dd className="mt-0.5 text-[11px] leading-relaxed break-words">
-                            {t("admin.promptTemplates.editor.usage.iconResolutionValue", {
-                              iconKey: draft.iconKey,
-                              label: iconLabelOf(draft.iconKey, t),
-                            })}
-                          </dd>
-                        </div>
-                      </dl>
-
-                      <div className="flex items-start gap-2 rounded-lg border bg-muted/30 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
-                        <InfoCircleOutlined className="mt-0.5 size-3.5 shrink-0" />
-                        <div className="min-w-0">{t("admin.promptTemplates.editor.usage.note")}</div>
-                      </div>
-                    </div>
+                      </SortableOverlay>
+                    </SortableProvider>
                   </TabsContent>
                 </Tabs>
               </aside>

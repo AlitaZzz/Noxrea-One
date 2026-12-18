@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
+  appendTemplatePosition,
   comparePromptGroups,
   createDefaultDraft,
   createDuplicateDraft,
@@ -10,15 +11,14 @@ import {
   draftToWriteInput,
   firstPromptTemplateValidationField,
   hasMenuPlacement,
-  iconLabelOf,
   localizeBilingual,
-  nextTemplateOrder,
   outputLabelOf,
   placeholderLabelOf,
   type PromptTemplateDraft,
   sortPromptGroups,
   sortPromptTemplates,
   templateMatchesQuery,
+  templatePosition,
   validateTemplateDraft,
 } from "@/features/admin/prompt-templates-meta";
 import type {
@@ -140,28 +140,35 @@ describe("prompt-templates-meta 基础工具", () => {
     ]);
   });
 
-  it("nextTemplateOrder 取同组最大排序 +1，可排除当前模板", () => {
+  it("appendTemplatePosition 返回目标组内模板数量（追加末尾位置），可排除当前模板", () => {
     const templates = [
       template({ id: "a", group: "view", order: 2 }),
       template({ id: "b", group: "view", order: 7 }),
       template({ id: "c", group: "prompt", order: 99 }),
     ];
-    expect(nextTemplateOrder(templates, "view")).toBe(8);
-    expect(nextTemplateOrder(templates, "view", "b")).toBe(3);
-    expect(nextTemplateOrder(templates, "empty")).toBe(1);
-    expect(nextTemplateOrder([], "view")).toBe(1);
-    // 已达 PostgreSQL INTEGER 上限时不再 +1 溢出
-    expect(
-      nextTemplateOrder(
-        [template({ id: "max", group: "view", order: 2_147_483_647 })],
-        "view",
-      ),
-    ).toBe(2_147_483_647);
+    expect(appendTemplatePosition(templates, "view")).toBe(2);
+    expect(appendTemplatePosition(templates, "view", "b")).toBe(1);
+    expect(appendTemplatePosition(templates, "empty")).toBe(0);
+    expect(appendTemplatePosition([], "view")).toBe(0);
   });
 
-  it("图标、占位符与产物类型标签走 i18n，未知图标回退魔法棒", () => {
-    expect(iconLabelOf("character-four-view", t)).toBe("角色四视图");
-    expect(iconLabelOf("unknown-icon", t)).toBe("魔法棒");
+  it("templatePosition 返回模板在分组有序列表中的 0 起始位置，未分组返回 null", () => {
+    const templates = [
+      template({ id: "b", group: "view", order: 5 }),
+      template({ id: "a", group: "view", order: 1 }),
+      template({ id: "c", group: "view", order: 5 }),
+      template({ id: "other", group: "prompt", order: 1 }),
+    ];
+    expect(templatePosition({ id: "a", group: "view", order: 1 }, templates)).toBe(0);
+    // 同 order 按 id 码点兜底：b 在 c 前
+    expect(templatePosition({ id: "b", group: "view", order: 5 }, templates)).toBe(1);
+    expect(templatePosition({ id: "c", group: "view", order: 5 }, templates)).toBe(2);
+    // 不在列表中时返回组内数量（末尾）
+    expect(templatePosition({ id: "new", group: "view", order: 99 }, templates)).toBe(3);
+    expect(templatePosition({ id: "x", group: null, order: null }, templates)).toBeNull();
+  });
+
+  it("占位符与产物类型标签走 i18n，未知占位符回退原键", () => {
     expect(outputLabelOf("image", t)).toBe("图片");
     expect(outputLabelOf("text", t)).toBe("文本");
     expect(outputLabelOf("video", t)).toBe("视频");
@@ -171,20 +178,24 @@ describe("prompt-templates-meta 基础工具", () => {
 });
 
 describe("prompt-templates-meta 草稿转换", () => {
-  it("draftFromTemplate 复制双语文本、规范化投放并回退未知图标", () => {
+  it("draftFromTemplate 复制双语文本、规范化投放并回退未知图标，按分组有序列表计算位置", () => {
     const source = template({
       placements: ["video-node-toolbar", "image-node-toolbar", "image-preset-menu", "image-preset-menu"],
       iconKey: "legacy-icon",
       order: 5,
     });
-    const draft = draftFromTemplate(source);
+    const draft = draftFromTemplate(source, [
+      template({ id: "first", group: "view", order: 1 }),
+      source,
+      template({ id: "second", group: "view", order: 3 }),
+    ]);
     expect(draft).toMatchObject({
       id: "demo",
       outputType: "image",
       group: "view",
       label: { zh: "示例模板", en: "Demo Template" },
       description: { zh: "中文说明", en: "English description" },
-      order: "5",
+      position: 2,
       iconKey: "wand",
       placements: ["image-preset-menu", "image-node-toolbar", "video-node-toolbar"],
       template: "line one\nline two",
@@ -199,15 +210,16 @@ describe("prompt-templates-meta 草稿转换", () => {
         order: null,
         placements: ["video-node-toolbar"],
       }),
+      [],
     );
     expect(toolbarOnly).toMatchObject({
       group: "",
-      order: "",
+      position: null,
       placements: ["video-node-toolbar"],
     });
   });
 
-  it("createDefaultDraft 使用首个排序分组、下一排序、image 与 image-preset-menu", () => {
+  it("createDefaultDraft 使用首个排序分组、末尾位置、image 与 image-preset-menu", () => {
     const groups = [
       group({ id: "second", column: 2, order: 1 }),
       group({ id: "first", column: 1, order: 1 }),
@@ -223,7 +235,7 @@ describe("prompt-templates-meta 草稿转换", () => {
       group: "first",
       label: { zh: "", en: "" },
       description: { zh: "", en: "" },
-      order: "3",
+      position: 1,
       iconKey: "wand",
       placements: ["image-preset-menu"],
       template: "",
@@ -231,12 +243,12 @@ describe("prompt-templates-meta 草稿转换", () => {
     });
     expect(createDefaultDraft([], templates)).toMatchObject({
       group: "",
-      order: "",
+      position: null,
       placements: [],
     });
   });
 
-  it("createDuplicateDraft 清空 ID、追加副本名称、取下一排序并复制其余字段", () => {
+  it("createDuplicateDraft 清空 ID、追加副本名称、追加到同组末尾并复制其余字段", () => {
     const source = template({
       id: "fourView",
       group: "view",
@@ -253,7 +265,7 @@ describe("prompt-templates-meta 草稿转换", () => {
       group: "view",
       label: { zh: "示例模板（副本）", en: "Demo Template Copy" },
       description: { zh: "中文说明", en: "English description" },
-      order: "9",
+      position: 2,
       iconKey: "character-four-view",
       placements: ["image-preset-menu", "image-node-toolbar"],
       template: "line one\nline two",
@@ -268,7 +280,7 @@ describe("prompt-templates-meta 草稿转换", () => {
     expect(toolbarCopy).toMatchObject({
       id: "",
       group: "",
-      order: "",
+      position: null,
       placements: ["image-node-toolbar"],
       isBuiltin: false,
     });
@@ -284,28 +296,28 @@ describe("prompt-templates-meta 草稿转换", () => {
     expect(draftSignature({ ...draft, template: "prompt body " })).not.toBe(
       draftSignature(draft),
     );
-    expect(draftSignature({ ...draft, order: "2" })).not.toBe(draftSignature(draft));
+    expect(draftSignature({ ...draft, position: 2 })).not.toBe(draftSignature(draft));
     expect(draftSignature({ ...draft, label: { ...draft.label, en: "Changed" } })).not.toBe(
       draftSignature(draft),
     );
     expect(draftSignature({ ...draft, placements: [] })).not.toBe(draftSignature(draft));
   });
 
-  it("draftSignature 忽略无预设菜单投放时残留的分组与排序（与写入契约一致）", () => {
+  it("draftSignature 忽略无预设菜单投放时残留的分组与位置（与写入契约一致）", () => {
     const toolbarOnly = validDraft({
       group: "",
-      order: "",
+      position: null,
       placements: ["image-node-toolbar"],
     });
     const leftover = {
       ...toolbarOnly,
       group: "view",
-      order: "9",
+      position: 9,
     };
     expect(draftSignature(leftover)).toBe(draftSignature(toolbarOnly));
-    // 有预设菜单投放时分组与排序仍参与签名
-    const menuDraft = validDraft({ group: "view", order: "2" });
-    expect(draftSignature({ ...menuDraft, order: "3" })).not.toBe(draftSignature(menuDraft));
+    // 有预设菜单投放时分组与位置仍参与签名
+    const menuDraft = validDraft({ group: "view", position: 1 });
+    expect(draftSignature({ ...menuDraft, position: 2 })).not.toBe(draftSignature(menuDraft));
   });
 
   it("draftToWriteInput 只输出可写字段，名称去空白并保留正文原样", () => {
@@ -315,7 +327,7 @@ describe("prompt-templates-meta 草稿转换", () => {
       label: { zh: "  中文名  ", en: "  English Name  " },
       description: { zh: "  说明  ", en: "  Description  " },
       iconKey: "legacy-icon" as PromptTemplateDraft["iconKey"],
-      order: " 12 ",
+      position: 12,
       placements: ["image-node-toolbar", "image-preset-menu", "image-preset-menu"],
       template: "  keep leading and trailing  \n",
       isBuiltin: true,
@@ -325,29 +337,29 @@ describe("prompt-templates-meta 草稿转换", () => {
       label: { zh: "中文名", en: "English Name" },
       description: { zh: "说明", en: "Description" },
       iconKey: "wand",
-      order: 12,
+      position: 12,
       placements: ["image-preset-menu", "image-node-toolbar"],
       template: "  keep leading and trailing  \n",
     });
 
-    // 无预设菜单投放时，即使草稿残留分组/排序也不写入
+    // 无预设菜单投放时，即使草稿残留分组/位置也不写入
     const toolbarOnly = draftToWriteInput(
       validDraft({
         group: "view",
-        order: "12",
+        position: 12,
         placements: ["image-node-toolbar", "video-node-toolbar"],
       }),
     );
     expect(toolbarOnly).toMatchObject({
       group: null,
-      order: null,
+      position: null,
       placements: ["image-node-toolbar", "video-node-toolbar"],
     });
   });
 });
 
 describe("prompt-templates-meta 校验", () => {
-  it("validateTemplateDraft 按字段汇总错误，条件校验分组与排序", () => {
+  it("validateTemplateDraft 按字段汇总错误，条件校验分组与位置", () => {
     const groups = [group()];
     const check = (overrides: Partial<PromptTemplateDraft>) =>
       validateTemplateDraft(validDraft(overrides), groups, t);
@@ -358,20 +370,21 @@ describe("prompt-templates-meta 校验", () => {
     expect(check({ outputType: "audio" as PromptTemplateDraft["outputType"] })).toEqual({
       outputType: "请选择产物类型。",
     });
-    // 预设菜单投放：分组与排序必填且需有效
+    // 预设菜单投放：分组与位置必填且位置需为 0 起始非负整数
     expect(check({ group: "" })).toEqual({
       group: "投放到预设菜单时必须选择预设菜单分组。",
     });
     expect(check({ group: "missing" })).toEqual({
       group: "投放到预设菜单时必须选择预设菜单分组。",
     });
-    for (const order of ["", "0", "-1", "1.5", "abc", "2147483648"]) {
-      expect(check({ order })).toEqual({
-        order: "投放到预设菜单时，组内排序须为 1–2147483647 的整数。",
+    for (const position of [null, -1, 1.5, Number.NaN, 2_147_483_648, Number.POSITIVE_INFINITY]) {
+      expect(check({ position })).toEqual({
+        position: "投放到预设菜单时，组内位置无效，请重新选择分组或在入口预览中调整位置。",
       });
     }
-    expect(check({ order: " 2 " })).toEqual({});
-    expect(check({ order: "2147483647" })).toEqual({});
+    expect(check({ position: 0 })).toEqual({});
+    expect(check({ position: 2 })).toEqual({});
+    expect(check({ position: 2_147_483_647 })).toEqual({});
 
     expect(check({ label: { zh: " ", en: "Name" } })).toEqual({
       labelZh: "请填写中文名称。",
@@ -408,13 +421,13 @@ describe("prompt-templates-meta 校验", () => {
     expect(check({ outputType: "image", placements: ["video-node-toolbar"] })).toEqual({});
     expect(check({ outputType: "video", placements: ["image-node-toolbar"] })).toEqual({});
 
-    // 无预设菜单投放：不校验分组与排序，空值合法
+    // 无预设菜单投放：不校验分组与位置，空值合法
     expect(
-      check({ group: "", order: "", placements: ["image-node-toolbar"] }),
+      check({ group: "", position: null, placements: ["image-node-toolbar"] }),
     ).toEqual({});
     expect(check({ placements: [] })).toEqual({});
-    expect(check({ group: "missing", order: "", placements: [] })).toEqual({});
-    expect(check({ group: "view", order: "abc", placements: ["video-node-toolbar"] })).toEqual({});
+    expect(check({ group: "missing", position: null, placements: [] })).toEqual({});
+    expect(check({ group: "view", position: 5, placements: ["video-node-toolbar"] })).toEqual({});
   });
 
   it("一次返回全部字段错误，并按表单顺序定位首个无效字段", () => {
@@ -423,7 +436,7 @@ describe("prompt-templates-meta 校验", () => {
       validDraft({
         outputType: "audio" as PromptTemplateDraft["outputType"],
         group: "",
-        order: "0",
+        position: -1,
         iconKey: "legacy-icon" as PromptTemplateDraft["iconKey"],
         label: { zh: " ", en: "" },
         description: { zh: "", en: " " },
@@ -436,7 +449,7 @@ describe("prompt-templates-meta 校验", () => {
     expect(errors).toEqual({
       outputType: "请选择产物类型。",
       group: "投放到预设菜单时必须选择预设菜单分组。",
-      order: "投放到预设菜单时，组内排序须为 1–2147483647 的整数。",
+      position: "投放到预设菜单时，组内位置无效，请重新选择分组或在入口预览中调整位置。",
       iconKey: "请选择模板图标。",
       labelZh: "请填写中文名称。",
       labelEn: "请填写英文名称。",
@@ -448,7 +461,7 @@ describe("prompt-templates-meta 校验", () => {
     const withoutMeta = { ...errors };
     delete withoutMeta.outputType;
     delete withoutMeta.group;
-    delete withoutMeta.order;
+    delete withoutMeta.position;
     expect(firstPromptTemplateValidationField(withoutMeta)).toBe("iconKey");
     const withoutIcon = { ...withoutMeta };
     delete withoutIcon.iconKey;

@@ -453,7 +453,7 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
       "角色视图 · Character Views",
     );
-    expect(screen.getByLabelText("组内排序")).toHaveValue("3");
+    expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     expect(screen.queryByText("新建画布模板")).not.toBeInTheDocument();
   });
@@ -487,11 +487,12 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
       label: { zh: "新预设", en: "New Preset" },
       description: { zh: "新预设说明", en: "New preset description" },
       iconKey: "wand",
-      order: 3,
+      position: 1,
       placements: ["image-preset-menu", "image-node-toolbar"],
       template: "new preset body",
     });
     expect(createPayload).not.toHaveProperty("id");
+    expect(createPayload).not.toHaveProperty("order");
     await waitFor(() =>
       expect(mocks.feedback.message.success).toHaveBeenCalledWith("已保存模板「新预设」"),
     );
@@ -518,7 +519,7 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
         "customImage",
         expect.objectContaining({
           group: null,
-          order: null,
+          position: null,
           placements: ["image-node-toolbar"],
         }),
       ),

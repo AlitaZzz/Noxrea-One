@@ -17,6 +17,7 @@ export type AdminAuditAction =
   | "user.revoke_sessions"
   | "prompt_template.create"
   | "prompt_template.update"
+  | "prompt_template.reorder"
   | "prompt_template.delete"
   | "prompt_template_group.create"
   | "prompt_template_group.update"

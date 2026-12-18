@@ -5,7 +5,9 @@
  * - 画布模板与全局分组的创建/更新/删除、功能提示词正文读写。
  * - 所有写操作与审计同事务；审计失败业务回滚。
  * - 四项投放入口均为普通多对多关系，保存只替换当前模板自身的 placements，不修改其它模板。
- * - 目录结构写操作在事务级 advisory lock 内串行化，保证分组存在性/引用计数校验与写入一致。
+ * - 组内位置写入按 group + position 插入目标分组有序列表，并将该组 sort_order 稠密重排为 1..N；
+ *   顺序变化的同组模板写 prompt_template.reorder 审计（不改动其投放）。
+ * - 目录结构写操作在事务级 advisory lock 内串行化，保证分组存在性/引用计数校验、位置重排与写入一致。
  * - 内置保护由应用层（409 错误码）与数据库触发器双重保障。
  */
 import { randomBytes, randomUUID } from "node:crypto";
@@ -89,7 +91,8 @@ export interface AdminPromptTemplateWriteInput {
   label: AdminBilingualText;
   description: AdminBilingualText;
   iconKey: PromptIconKey;
-  order: number | null;
+  /** 组内插入位置（0 起始）；仅投放到预设菜单时非空 */
+  position: number | null;
   placements: PromptSurface[];
   template: string;
 }
@@ -187,20 +190,20 @@ function serializeGroup(row: PromptTemplateGroupRow, templateCount: number): Adm
 }
 
 /**
- * 分组与排序只在投放到预设菜单入口时有意义：
- * 有任一菜单投放时必须同时提供 group 与 order；仅工具栏/未投放时必须同时为 null。
+ * 分组与组内位置只在投放到预设菜单入口时有意义：
+ * 有任一菜单投放时必须同时提供 group 与 position；仅工具栏/未投放时必须同时为 null。
  */
-function assertGroupOrderConsistency(
+function assertGroupPositionConsistency(
   placements: readonly PromptSurface[],
   group: string | null,
-  order: number | null,
+  position: number | null,
 ): void {
   const needsMenuGroup = placements.some((surface) => isPromptMenuSurface(surface));
   if (needsMenuGroup) {
-    if (group === null || order === null) throw new AdminError(422, "common.invalid_request");
+    if (group === null || position === null) throw new AdminError(422, "common.invalid_request");
     return;
   }
-  if (group !== null || order !== null) throw new AdminError(422, "common.invalid_request");
+  if (group !== null || position !== null) throw new AdminError(422, "common.invalid_request");
 }
 
 async function assertGroupExistsTx(tx: DbTx, groupId: string | null): Promise<void> {
@@ -221,6 +224,76 @@ async function writePlacementsTx(
   if (placements.length > 0) {
     await tx.promptTemplatePlacement.createMany({
       data: placements.map((surface) => ({ templateId, surface })),
+    });
+  }
+}
+
+function sortGroupSiblingRows(
+  rows: readonly PromptTemplateRow[],
+  groupId: string,
+): PromptTemplateRow[] {
+  const groupRank = new Map([[groupId, 0]]);
+  return [...rows].sort((a, b) =>
+    comparePromptCatalogTemplates(templateSnapshot(a), templateSnapshot(b), groupRank),
+  );
+}
+
+interface SiblingReorderAudit {
+  targetId: string;
+  before: AdminPromptTemplateFields;
+  after: AdminPromptTemplateFields;
+}
+
+/**
+ * 把 templateId 插入目标分组有序列表的 position 位置（越界按末尾追加），
+ * 将该组全部模板 sort_order 稠密重排为 1..N，并返回顺序变化的同组模板审计快照。
+ * siblings 必须已按当前组内排序（order ASC, id ASC）排列且不含 templateId。
+ */
+async function reorderGroupForTemplateTx(
+  tx: DbTx,
+  params: {
+    templateId: string;
+    position: number;
+    siblings: readonly PromptTemplateRow[];
+  },
+): Promise<{ sortOrder: number; siblingAudits: SiblingReorderAudit[] }> {
+  const insertIndex = Math.min(Math.max(params.position, 0), params.siblings.length);
+  const orderedIds = [
+    ...params.siblings.slice(0, insertIndex).map((row) => row.id),
+    params.templateId,
+    ...params.siblings.slice(insertIndex).map((row) => row.id),
+  ];
+  const desiredOrder = new Map(orderedIds.map((id, index) => [id, index + 1]));
+  const siblingAudits: SiblingReorderAudit[] = [];
+  for (const row of params.siblings) {
+    const nextOrder = desiredOrder.get(row.id)!;
+    if (row.sortOrder === nextOrder) continue;
+    const before = templateSnapshot(row);
+    const after = { ...before, order: nextOrder };
+    await tx.promptTemplate.update({
+      where: { id: row.id },
+      data: { sortOrder: nextOrder },
+    });
+    siblingAudits.push({ targetId: row.id, before, after });
+  }
+  siblingAudits.sort((a, b) => (a.after.order ?? 0) - (b.after.order ?? 0));
+  return { sortOrder: desiredOrder.get(params.templateId)!, siblingAudits };
+}
+
+async function writeSiblingReorderAuditsTx(
+  tx: DbTx,
+  ctx: AdminWriteContext,
+  audits: readonly SiblingReorderAudit[],
+): Promise<void> {
+  for (const audit of audits) {
+    await writeAdminAuditTx(tx, {
+      operatorId: ctx.operatorId,
+      action: "prompt_template.reorder",
+      targetType: "prompt_template",
+      targetId: audit.targetId,
+      before: { ...audit.before },
+      after: { ...audit.after },
+      ip: ctx.ip,
     });
   }
 }
@@ -273,7 +346,7 @@ export async function createAdminPromptTemplate(
   ctx: AdminWriteContext,
   input: AdminPromptTemplateCreateInput,
 ): Promise<{ template: AdminPromptTemplate }> {
-  assertGroupOrderConsistency(input.placements, input.group, input.order);
+  assertGroupPositionConsistency(input.placements, input.group, input.position);
   const templateId = generatePromptTemplateId();
 
   let created: AdminPromptTemplate | null = null;
@@ -281,6 +354,23 @@ export async function createAdminPromptTemplate(
   await withTransaction(async (tx) => {
     await lockPromptCatalogTx(tx);
     await assertGroupExistsTx(tx, input.group);
+
+    let sortOrder: number | null = null;
+    let siblingAudits: SiblingReorderAudit[] = [];
+    if (input.group !== null) {
+      const siblings = await tx.promptTemplate.findMany({
+        where: { groupId: input.group },
+        include: templatePlacementsInclude,
+      });
+      const orderedSiblings = sortGroupSiblingRows(siblings, input.group);
+      const reordered = await reorderGroupForTemplateTx(tx, {
+        templateId,
+        position: input.position!,
+        siblings: orderedSiblings,
+      });
+      sortOrder = reordered.sortOrder;
+      siblingAudits = reordered.siblingAudits;
+    }
 
     await tx.promptTemplate.create({
       data: {
@@ -292,7 +382,7 @@ export async function createAdminPromptTemplate(
         descriptionZh: input.description.zh,
         descriptionEn: input.description.en,
         iconKey: input.iconKey,
-        sortOrder: input.order,
+        sortOrder,
         template: input.template,
         isBuiltin: false,
       },
@@ -313,6 +403,7 @@ export async function createAdminPromptTemplate(
       after: { ...after },
       ip: ctx.ip,
     });
+    await writeSiblingReorderAuditsTx(tx, ctx, siblingAudits);
     created = serializeTemplate(saved);
   });
 
@@ -324,7 +415,7 @@ export async function updateAdminPromptTemplate(
   id: string,
   input: AdminPromptTemplateWriteInput,
 ): Promise<{ template: AdminPromptTemplate }> {
-  assertGroupOrderConsistency(input.placements, input.group, input.order);
+  assertGroupPositionConsistency(input.placements, input.group, input.position);
   let updated: AdminPromptTemplate | null = null;
 
   await withTransaction(async (tx) => {
@@ -339,6 +430,23 @@ export async function updateAdminPromptTemplate(
     await assertGroupExistsTx(tx, input.group);
 
     const before = templateSnapshot(existing);
+    let sortOrder: number | null = null;
+    let siblingAudits: SiblingReorderAudit[] = [];
+    if (input.group !== null) {
+      const siblings = await tx.promptTemplate.findMany({
+        where: { groupId: input.group, id: { not: id } },
+        include: templatePlacementsInclude,
+      });
+      const orderedSiblings = sortGroupSiblingRows(siblings, input.group);
+      const reordered = await reorderGroupForTemplateTx(tx, {
+        templateId: id,
+        position: input.position!,
+        siblings: orderedSiblings,
+      });
+      sortOrder = reordered.sortOrder;
+      siblingAudits = reordered.siblingAudits;
+    }
+
     await tx.promptTemplate.update({
       where: { id },
       data: {
@@ -348,7 +456,7 @@ export async function updateAdminPromptTemplate(
         descriptionZh: input.description.zh,
         descriptionEn: input.description.en,
         iconKey: input.iconKey,
-        sortOrder: input.order,
+        sortOrder,
         template: input.template,
       },
     });
@@ -368,6 +476,7 @@ export async function updateAdminPromptTemplate(
       after: { ...after },
       ip: ctx.ip,
     });
+    await writeSiblingReorderAuditsTx(tx, ctx, siblingAudits);
     updated = serializeTemplate(saved);
   });
 

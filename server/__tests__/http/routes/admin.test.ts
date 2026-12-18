@@ -628,7 +628,7 @@ describe("提示词模板/分组/功能提示词路由", () => {
     label: { zh: "自定义模板", en: "Custom" },
     description: { zh: "说明", en: "Description" },
     iconKey: "wand",
-    order: 30,
+    position: 30,
     placements: ["image-preset-menu"],
     template: "Body line",
   };
@@ -687,23 +687,27 @@ describe("提示词模板/分组/功能提示词路由", () => {
     ["缺字段", JSON.stringify({})],
     ["未知 outputType", JSON.stringify({ ...editableTemplate, outputType: "audio" })],
     ["未知图标", JSON.stringify({ ...editableTemplate, outputType: "image", iconKey: "nope" })],
-    ["order=0", JSON.stringify({ ...editableTemplate, outputType: "image", order: 0 })],
+    ["position 为负数", JSON.stringify({ ...editableTemplate, outputType: "image", position: -1 })],
     [
-      "order 超过上界",
-      JSON.stringify({ ...editableTemplate, outputType: "image", order: 2_147_483_648 }),
+      "position 非整数",
+      JSON.stringify({ ...editableTemplate, outputType: "image", position: 1.5 }),
+    ],
+    [
+      "position 超过上界",
+      JSON.stringify({ ...editableTemplate, outputType: "image", position: 2_147_483_648 }),
     ],
     ["空白正文", JSON.stringify({ ...editableTemplate, outputType: "image", template: "   " })],
     ["空名称", JSON.stringify({ ...editableTemplate, outputType: "image", label: { zh: " ", en: "x" } })],
     ["空分组", JSON.stringify({ ...editableTemplate, outputType: "image", group: "" })],
     ["未知入口", JSON.stringify({ ...editableTemplate, outputType: "image", placements: ["unknown"] })],
     ["菜单投放缺分组", JSON.stringify({ ...editableTemplate, outputType: "image", group: null })],
-    ["菜单投放缺排序", JSON.stringify({ ...editableTemplate, outputType: "image", order: null })],
+    ["菜单投放缺位置", JSON.stringify({ ...editableTemplate, outputType: "image", position: null })],
     [
-      "无预设菜单投放却带分组与排序",
+      "无预设菜单投放却带分组与位置",
       JSON.stringify({ ...editableTemplate, outputType: "image", placements: ["image-node-toolbar"] }),
     ],
     [
-      "无预设菜单投放仅带排序",
+      "无预设菜单投放仅带位置",
       JSON.stringify({ ...editableTemplate, outputType: "image", placements: [], group: null }),
     ],
   ])("POST prompt-templates 校验失败（%s）不调用服务层", async (_label, body) => {
@@ -740,6 +744,18 @@ describe("提示词模板/分组/功能提示词路由", () => {
     );
   });
 
+  it("POST prompt-templates 接受 position=0（插入目标分组首位）", async () => {
+    const { res } = await request("/api/admin/prompt-templates", {
+      method: "POST",
+      body: JSON.stringify({ ...editableTemplate, outputType: "image", position: 0 }),
+    });
+    expect(res.status).toBe(200);
+    expect(mocks.createPromptTemplate).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      { ...editableTemplate, outputType: "image", position: 0 },
+    );
+  });
+
   it("POST prompt-templates 产物类型不限制投放：文本可放预设菜单、视频/图片可放工具栏", async () => {
     const cases = [
       { ...editableTemplate, outputType: "text", placements: ["image-preset-menu"] },
@@ -747,14 +763,14 @@ describe("提示词模板/分组/功能提示词路由", () => {
         ...editableTemplate,
         outputType: "video",
         group: null,
-        order: null,
+        position: null,
         placements: ["image-node-toolbar"],
       },
       {
         ...editableTemplate,
         outputType: "image",
         group: null,
-        order: null,
+        position: null,
         placements: ["video-node-toolbar"],
       },
     ];

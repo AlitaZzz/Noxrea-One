@@ -2772,7 +2772,6 @@
           "short": "Image preset menu",
           "menu": "Preset menu",
           "behavior": "Any output type can be placed here; the template appears in the image generation panel preset menu and the image node toolbar Create menu, and clicking it in the toolbar derives a node of the template's output type",
-          "usage": "Image preset menu (shared by image generation panel and image node toolbar Create menu)",
           "keywords": "image preset menu image generation panel image node toolbar create menu preset menu"
         },
         "image-node-toolbar": {
@@ -2780,7 +2779,6 @@
           "short": "Image node toolbar",
           "menu": "Quick button",
           "behavior": "Multiple templates can be placed: each renders as its own quick button (icon only, hover shows the template name, ordered by catalog); clicking derives a node of that template's output type (source node type is not restricted)",
-          "usage": "Image node toolbar (quick buttons, multiple templates)",
           "keywords": "image node toolbar quick button multiple templates"
         },
         "video-preset-menu": {
@@ -2788,7 +2786,6 @@
           "short": "Video preset menu",
           "menu": "Preset menu",
           "behavior": "Any output type can be placed here; the template appears in the video generation panel preset menu and the video node toolbar Create menu, and clicking it in the toolbar derives a node of the template's output type",
-          "usage": "Video preset menu (shared by video generation panel and video node toolbar Create menu)",
           "keywords": "video preset menu video generation panel video node toolbar create menu preset menu"
         },
         "video-node-toolbar": {
@@ -2796,7 +2793,6 @@
           "short": "Video node toolbar",
           "menu": "Quick button",
           "behavior": "Multiple templates can be placed: each renders as its own quick button (icon only, hover shows the template name, ordered by catalog); clicking derives a node of that template's output type (source node type is not restricted)",
-          "usage": "Video node toolbar (quick buttons, multiple templates)",
           "keywords": "video node toolbar quick button multiple templates"
         }
       },
@@ -2913,7 +2909,7 @@
         "descriptionZhRequired": "Enter a Chinese description.",
         "descriptionEnRequired": "Enter an English description.",
         "iconRequired": "Select a template icon.",
-        "orderInvalid": "Order in group must be an integer from 1 to 2147483647 when placed in a preset menu.",
+        "positionInvalid": "The position in group is invalid when placed in a preset menu; reselect the group or adjust the position in the entry preview.",
         "templateRequired": "Enter the template body."
       },
       "editor": {
@@ -2930,7 +2926,6 @@
         "outputTypeOption": "{{label}} · {{value}}",
         "group": "Preset menu group",
         "groupPlaceholder": "Select a preset menu group",
-        "order": "Order in group",
         "noMenuGroupHint": "No preset menu selected: no group or order is needed (toolbar-only/unplaced templates do not use a group).",
         "placementTitle": "Placements",
         "placementDesc": "Any output type can be placed in any entry below; multiple entries can be selected. All four entries are regular multi-select placements, and multiple templates can share the same entry",
@@ -2940,12 +2935,11 @@
         "tokenLabel": "Canvas token",
         "tokenPending": "Generated after saving",
         "bodyStats": "{{chars}} characters · {{lines}} lines",
-        "bodyFootnote": "Expanded to the current body by token on submit",
+        "bodyFootnote": "Expanded to the current body by token on submit; tokens resolve by template ID, so removing a placement does not affect existing canvas tokens.",
         "asideTabsLabel": "Template details",
         "asideTabs": {
           "display": "Display",
-          "preview": "Entry preview",
-          "usage": "Reference rules"
+          "preview": "Entry preview"
         },
         "display": {
           "iconLabel": "Template icon",
@@ -2963,30 +2957,13 @@
         },
         "preview": {
           "noteTitle": "Live preview from the current draft",
-          "noteBody": "Unsaved changes to icon, name, group (for preset menu placements), order, and placements are reflected here; the highlighted item is the current template.",
+          "noteBody": "Unsaved changes to icon, name, group and position in group, and placements are reflected here; drag the highlighted item in a preset menu preview to reorder live within the group or move it to another group; the highlighted item is the current template.",
+          "reorderHint": "Drag to reorder live within the preset menu",
           "unplaced": "Not placed: this template will not appear in this entry.",
           "menuEmpty": "No templates in this entry",
           "unnamed": "Unnamed template",
           "quickHoverLabel": "Hover tooltip",
           "quickBehavior": "Each placed template renders as an icon-only quick button (ordered by catalog); its hover tooltip uses that template's localized name, and clicking derives a node of that template's output type."
-        },
-        "usage": {
-          "title": "Canvas template conventions",
-          "readonly": "Read-only",
-          "tokenFormat": "Token format",
-          "expandById": "Expand by ID",
-          "expandByIdValue": "The body is read by template ID on submit regardless of current placements; removing the template from an entry does not affect existing canvas tokens.",
-          "groupAndOrder": "Group and order",
-          "noGroup": "No group selected",
-          "noMenuGroup": "Ungrouped (no preset menu placement; no group or order needed)",
-          "groupValue": "{{group}} · Column {{column}} · Group order {{groupOrder}}",
-          "templateOrder": " · Template order {{order}}",
-          "orderSuffix": " (used only for preset menu entry ordering)",
-          "placements": "Placements",
-          "noPlacements": "Not placed in any entry; kept in the admin library only",
-          "iconResolution": "Icon resolution",
-          "iconResolutionValue": "{{iconKey}} → {{label}}; shared by menus and quick buttons, resolved by iconKey on the frontend, falling back to the default icon when unknown or empty.",
-          "note": "Placements determine where the template appears; removing a placement does not delete the template. Any output type can be placed in any entry; clicking a node toolbar entry derives a node of the template's output type. The image and video preset menus are each shared by the matching generation panel and node toolbar Create menu and cannot be split. Templates placed only on toolbars or left unplaced do not use a group or order. The image and video node toolbar quick buttons support multiple templates, rendered as multiple icon-only buttons in catalog order. Feature prompts such as lighting and angle are maintained in their own tab."
         },
         "footerDirty": "You have unsaved changes",
         "footerClean": "Changes take effect after clicking Save",
