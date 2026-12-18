@@ -6,7 +6,7 @@
 "use client";
 
 import { storageKeyOf } from "@leosa/shared/url";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
@@ -28,7 +28,6 @@ import { GridSplitIcon } from "@/components/ui/AppIcon";
 import { GroupGridIcon } from "@/components/ui/AppIcon";
 import { HorizontalLayoutIcon } from "@/components/ui/AppIcon";
 import { ImageAnnotationIcon } from "@/components/ui/AppIcon";
-import { ImageToPromptIcon } from "@/components/ui/AppIcon";
 import { LightingIcon } from "@/components/ui/AppIcon";
 import { MultiAngleIcon } from "@/components/ui/AppIcon";
 import { PanoramaIcon } from "@/components/ui/AppIcon";
@@ -37,9 +36,9 @@ import { SpeedIcon } from "@/components/ui/AppIcon";
 import { TimelineFilmIcon } from "@/components/ui/AppIcon";
 import { UngroupIcon } from "@/components/ui/AppIcon";
 import { VerticalLayoutIcon } from "@/components/ui/AppIcon";
-import { VideoToPromptIcon } from "@/components/ui/AppIcon";
 import { FrameCaptureIcon } from "@/components/ui/AppIcon";
 import { WaveIcon } from "@/components/ui/AppIcon";
+import { promptTemplateIconOf } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -53,7 +52,13 @@ import { mediaDataHasContent } from "@/features/canvas/shared/gen-settings-node"
 import type { CanvasLayoutMode } from "@/features/canvas/shared/layout-modes";
 import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
 import PresetMenuContent from "@/features/canvas/shared/PresetMenuContent";
-import { usePromptTemplateCatalog } from "@/features/canvas/shared/prompt-presets";
+import {
+  hasPromptMenuEntries,
+  localizeText,
+  type PromptPreset,
+  usePromptTemplateCatalog,
+  useToolbarQuickTemplates,
+} from "@/features/canvas/shared/prompt-presets";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { parseTimelineData } from "@/features/canvas/timeline/model";
 import { DEFAULT_GROUP_COLOR_KEY, EventNames, getGroupColor,getGroupSurfaceBackground, GROUP_COLOR_KEYS, GROUP_COLORS, NODE_TYPE } from "@/lib/constants";
@@ -277,6 +282,38 @@ function AssetStarButton({ nodeId, assetSrc }: { nodeId: string; assetSrc?: stri
   );
 }
 
+/** 工具条快捷模板按钮：仅显示模板图标，悬停提示取当前语言的模板名称。 */
+function QuickTemplateButton({
+  nodeId,
+  template,
+  disabled,
+}: {
+  nodeId: string;
+  template: PromptPreset;
+  disabled: boolean;
+}) {
+  const { i18n } = useTranslation();
+  const label = localizeText(template.label, i18n.language);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={label}
+          onClick={() => dispatchNodeAction(nodeId, "create-template", { templateId: template.id })}
+          disabled={disabled}
+        >
+          {createElement(promptTemplateIconOf(template.iconKey), {
+            style: { fontSize: 16 },
+          })}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function NodeToolbar({
   nodeId,
   nodeType,
@@ -331,10 +368,24 @@ function NodeToolbar({
   if (prevNodeId !== nodeId) {
     setPrevNodeId(nodeId);
   }
-  // 创作菜单与生成面板共用同一份后端模板目录与同一个分组菜单组件（图片节点取 image 预设）；
-  // 反推提示词是独立动作，单独成按钮
-  const { data: templateCatalog } = usePromptTemplateCatalog("image");
+  // 图片/视频节点各自消费对应预设菜单入口的投影（不按产物类型过滤）与工具栏快捷入口
+  // （image-node-toolbar / video-node-toolbar）的全部已投放模板（按目录顺序）；无模板时不渲染。
+  // 创作菜单与生成面板共用同一份分组菜单组件。
+  const { data: imageTemplateCatalog } = usePromptTemplateCatalog("image-preset-menu");
+  const { data: videoTemplateCatalog } = usePromptTemplateCatalog("video-preset-menu");
+  const { data: imageQuickTemplates = [] } = useToolbarQuickTemplates("image-node-toolbar");
+  const { data: videoQuickTemplates = [] } = useToolbarQuickTemplates("video-node-toolbar");
   const [creationOpen, setCreationOpen] = useState(false);
+  const hasImagePresetMenu = hasPromptMenuEntries(imageTemplateCatalog);
+  const hasVideoPresetMenu = hasPromptMenuEntries(videoTemplateCatalog);
+  const creationMenuAvailable =
+    nodeType === NODE_TYPE.IMAGE
+      ? hasImagePresetMenu
+      : nodeType === NODE_TYPE.VIDEO
+        ? hasVideoPresetMenu
+        : false;
+  // 当前入口无预设（或目录刷新后变空）时关闭创作菜单，避免残留无触发器浮层
+  if (creationOpen && !creationMenuAvailable) setCreationOpen(false);
   const [transformOpen, setTransformOpen] = useState(false);
   const [layoutOpen, setLayoutOpen] = useState(false);
   // 布局会同步改变组框尺寸；退出动画中的浮层会跟随被移动的触发器重新定位，
@@ -474,34 +525,40 @@ function NodeToolbar({
           <Tooltip><TooltipTrigger asChild>
               <Button size="icon" variant="ghost"              onClick={() => onOpenLighting(nodeId)} disabled={!assetSrc} ><LightingIcon /></Button>
             </TooltipTrigger><TooltipContent>{t("lighting.title")}</TooltipContent></Tooltip>
-          <Tooltip><TooltipTrigger asChild>
-              <Button size="icon" variant="ghost"              onClick={() => dispatchNodeAction(nodeId, "create-template", { templateId: "reverse" })}
-                disabled={!assetSrc} ><ImageToPromptIcon style={{ fontSize: 16 }} /></Button>
-            </TooltipTrigger><TooltipContent>{t("node.reversePrompt")}</TooltipContent></Tooltip>
-          <Popover
-            open={creationOpen}
-            onOpenChange={(open) => {
-              if (open) setPreserveFocusOnDismiss(false);
-              setCreationOpen(open);
-            }}
-          >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <PopoverTrigger asChild>
-                  <Button size="icon" variant="ghost" disabled={!assetSrc}>
-                    <Wand2 size={16} />
-                  </Button>
-                </PopoverTrigger>
-              </TooltipTrigger>
-              {!creationOpen && <TooltipContent>{t("node.creation")}</TooltipContent>}
-            </Tooltip>
-            <PopoverContent side="bottom" align="start" className="w-auto max-w-[min(90vw,48rem)] p-1" restoreFocus={!preserveFocusOnDismiss}>
-              <PresetMenuContent
-                catalog={templateCatalog}
-                onSelect={(presetId) => { setCreationOpen(false); dispatchNodeAction(nodeId, "create-template", { templateId: presetId }); }}
-              />
-            </PopoverContent>
-          </Popover>
+          {imageQuickTemplates.map((template) => (
+            <QuickTemplateButton
+              key={template.id}
+              nodeId={nodeId}
+              template={template}
+              disabled={!assetSrc}
+            />
+          ))}
+          {hasImagePresetMenu && (
+            <Popover
+              open={creationOpen}
+              onOpenChange={(open) => {
+                if (open) setPreserveFocusOnDismiss(false);
+                setCreationOpen(open);
+              }}
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <PopoverTrigger asChild>
+                    <Button size="icon" variant="ghost" disabled={!assetSrc}>
+                      <Wand2 size={16} />
+                    </Button>
+                  </PopoverTrigger>
+                </TooltipTrigger>
+                {!creationOpen && <TooltipContent>{t("node.creation")}</TooltipContent>}
+              </Tooltip>
+              <PopoverContent side="bottom" align="start" className="w-auto max-w-[min(90vw,48rem)] p-1" restoreFocus={!preserveFocusOnDismiss}>
+                <PresetMenuContent
+                  catalog={imageTemplateCatalog}
+                  onSelect={(presetId) => { setCreationOpen(false); dispatchNodeAction(nodeId, "create-template", { templateId: presetId }); }}
+                />
+              </PopoverContent>
+            </Popover>
+          )}
           {/* Export */}
           <Separator orientation="vertical" className="mx-1 h-5 self-center" />
           <AssetStarButton nodeId={nodeId} assetSrc={assetSrc} />
@@ -561,11 +618,40 @@ function NodeToolbar({
                 onClick={() => dispatchNodeAction(nodeId, "detach-audio")}
               ><WaveIcon /></Button>
             </TooltipTrigger><TooltipContent>{videoHasAudio === false ? t("node.detachAudioNoTrack") : t("node.detachAudio")}</TooltipContent></Tooltip>
-          <Tooltip><TooltipTrigger asChild>
-              <Button size="icon" variant="ghost"
-                disabled={!assetSrc}
-              ><VideoToPromptIcon style={{ fontSize: 16 }} /></Button>
-            </TooltipTrigger><TooltipContent>{t("node.reversePrompt")}</TooltipContent></Tooltip>
+          {videoQuickTemplates.map((template) => (
+            <QuickTemplateButton
+              key={template.id}
+              nodeId={nodeId}
+              template={template}
+              disabled={!assetSrc}
+            />
+          ))}
+          {hasVideoPresetMenu && (
+            <Popover
+              open={creationOpen}
+              onOpenChange={(open) => {
+                if (open) setPreserveFocusOnDismiss(false);
+                setCreationOpen(open);
+              }}
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <PopoverTrigger asChild>
+                    <Button size="icon" variant="ghost" disabled={!assetSrc}>
+                      <Wand2 size={16} />
+                    </Button>
+                  </PopoverTrigger>
+                </TooltipTrigger>
+                {!creationOpen && <TooltipContent>{t("node.creation")}</TooltipContent>}
+              </Tooltip>
+              <PopoverContent side="bottom" align="start" className="w-auto max-w-[min(90vw,48rem)] p-1" restoreFocus={!preserveFocusOnDismiss}>
+                <PresetMenuContent
+                  catalog={videoTemplateCatalog}
+                  onSelect={(presetId) => { setCreationOpen(false); dispatchNodeAction(nodeId, "create-template", { templateId: presetId }); }}
+                />
+              </PopoverContent>
+            </Popover>
+          )}
           <Separator orientation="vertical" className="mx-1 h-5 self-center" />
           <AssetStarButton nodeId={nodeId} assetSrc={assetSrc} />
           <Tooltip><TooltipTrigger asChild>

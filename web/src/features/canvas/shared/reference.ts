@@ -11,7 +11,7 @@ export interface ReferenceItem {
   index: number; // 0-based index within its kind list
   kind: "image" | "audio" | "video" | "preset";
   label?: string; // audio/video label (filename), unused for images
-  /** kind === "preset" 时必填：预设 id（对应 prompt-template.json 的 key），chip 无 src */
+  /** kind === "preset" 时必填：预设 id（对应数据库画布模板 id），chip 无 src */
   presetId?: string;
 }
 

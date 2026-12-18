@@ -51,13 +51,14 @@ const CATALOG: PromptTemplateCatalog = {
   entries: [
     {
       id: "preset-1",
-      kind: "preset",
-      target: "image",
+      outputType: "image",
       group: "g1",
       label: { zh: "预设", en: "Preset" },
       description: { zh: "", en: "" },
       order: 1,
       template: "模板",
+      iconKey: "wand",
+      placements: ["image-preset-menu"],
     },
   ],
 };

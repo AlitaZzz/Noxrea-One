@@ -32,6 +32,7 @@ import {
   tryDetachAudioOnClient,
 } from "@/features/canvas/editing/client-media/client-video";
 import { useMediaEditTask } from "@/features/canvas/editing/use-media-edit-task";
+import { localizeText, presetTokenOf, usePromptPresets } from "@/features/canvas/shared/prompt-presets";
 import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { VideoNodeData } from "@/features/canvas/types";
 import {
@@ -40,6 +41,8 @@ import {
   createImageNodeFromRef,
   createVideoNodeFromRef,
   DERIVED_BASE_GAP_Y,
+  promptNodeFactoryForType,
+  spawnPromptDerivedNode,
   useNodeUpload,
 } from "@/features/canvas/upload";
 import { EventNames } from "@/lib/constants";
@@ -70,7 +73,7 @@ export function useVideoNodeActions({
   videoRef,
   onPreview,
 }: UseVideoNodeActionsOptions) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { notification } = useAppFeedback();
   // 本地处理忙状态：抽帧 / 分离音频 / 片段截取 / 画面裁剪互斥共用（同一节点
   // 同一时刻只跑一个）。busy 形状与任务编排（守卫 / 取消 / 客户端失败切服务端
@@ -374,6 +377,25 @@ export function useVideoNodeActions({
     void downloadManagedFile(src, label);
   }, [src, label]);
 
+  // 模板目录（与生成面板 / 工具条同一数据源）：按条目 outputType 派生节点，
+  // 统一写入令牌（chip 展示，提交时展开）
+  const { data: promptTemplates } = usePromptPresets();
+
+  const handleApplyTemplate = useCallback((templateId: string) => {
+    const entry = (promptTemplates ?? []).find((p) => p.id === templateId);
+    if (!entry) return;
+    // 产物类型只决定派生节点类型（图片/文本/视频），不限制来源节点与工具栏入口
+    const created = spawnPromptDerivedNode(
+      id,
+      presetTokenOf(entry.id),
+      promptNodeFactoryForType(entry.outputType),
+      useCanvasStore.getState(),
+      { label: localizeText(entry.label, i18n.language) },
+    );
+    if (!created) return;
+    markDirtyImmediate();
+  }, [id, promptTemplates, i18n]);
+
   const handleSaveToAssets = useCallback(async () => {
     if (!src) return;
     const node = useCanvasStore.getState().nodes.find((n) => n.id === id);
@@ -403,6 +425,9 @@ export function useVideoNodeActions({
           void captureFrame(detail.selection);
           break;
         }
+        case "create-template":
+          handleApplyTemplate(detail.templateId);
+          break;
         case "detach-audio":
           void handleDetachAudio();
           break;
@@ -421,7 +446,7 @@ export function useVideoNodeActions({
     }
     window.addEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
     return () => window.removeEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-  }, [id, src, onPreview, handleDownload, handleSaveToAssets, captureFrame, handleDetachAudio, handleExtractClip, handleCropVideoApply]);
+  }, [id, src, onPreview, handleDownload, handleSaveToAssets, handleApplyTemplate, captureFrame, handleDetachAudio, handleExtractClip, handleCropVideoApply]);
 
   return { busy, commitHasAudio, handleUpload };
 }

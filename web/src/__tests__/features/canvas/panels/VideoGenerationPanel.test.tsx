@@ -1,33 +1,70 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 // 与真实 useGenerationSubmit 一致：回调在 hook 内 useCallback 稳定，
 // 面板的「隐藏 / 目标切换」重置 effect 以 invalidate 为依赖，每次渲染换新函数
 // 会让该 effect 反复执行并关掉受控浮层。
-const { writeGenSettings, modelState, submit } = vi.hoisted(() => ({
-  writeGenSettings: vi.fn(),
-  modelState: { hasModels: true, paramsAvailable: true },
-  submit: {
-    beginRun: vi.fn(),
-    isCurrent: () => true,
-    invalidate: vi.fn(),
-    submitWithOwner: vi.fn(),
-  },
-}));
+const {
+  writeGenSettings, modelState, submit, storeState, spawnPromptDerivedNode,
+  submitGenerationTask, cancelGenerationTask, apiMock, panelState, promptCatalogState,
+  promptCatalogSurface, defaultVideoCatalog,
+} = vi.hoisted(() => {
+  const defaultVideoCatalog = {
+    groups: [{ id: "vg", label: { zh: "视频分组", en: "Video Group" }, column: 1, order: 1 }],
+    entries: [{
+      id: "v1",
+      outputType: "video" as const,
+      group: "vg",
+      label: { zh: "视频模板", en: "Video Preset" },
+      description: { zh: "视频说明", en: "Video description" },
+      order: 1,
+      template: "VIDEO BODY",
+      iconKey: "wand",
+      placements: ["video-preset-menu" as const],
+    }],
+  };
+  return {
+    writeGenSettings: vi.fn(),
+    modelState: { hasModels: true, paramsAvailable: true },
+    submit: {
+      beginRun: vi.fn(),
+      isCurrent: () => true,
+      invalidate: vi.fn(),
+      submitWithOwner: vi.fn(),
+    },
+    storeState: {
+      nodes: [] as Array<{ id: string; data: Record<string, unknown> }>,
+      setNodes: vi.fn(),
+      updateNodeData: vi.fn(),
+    },
+    spawnPromptDerivedNode: vi.fn(),
+    submitGenerationTask: vi.fn(),
+    cancelGenerationTask: vi.fn(),
+    apiMock: vi.fn(),
+    panelState: { prompt: "prompt" },
+    promptCatalogSurface: vi.fn(),
+    promptCatalogState: {
+      catalog: defaultVideoCatalog,
+      listeners: new Set<() => void>(),
+    },
+    defaultVideoCatalog,
+  };
+});
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string) => key,
+    i18n: { language: "zh", exists: () => false, t: (key: string) => key },
+  }),
 }));
 
-vi.mock("@/lib/i18n/config", () => ({
-  default: { exists: () => false, t: (key: string) => key },
-}));
+vi.mock("@/lib/api/client", () => ({ api: apiMock }));
 
-vi.mock("@/lib/model-store", () => ({
-  useModelStore: (selector: (state: unknown) => unknown) => selector({
+vi.mock("@/lib/model-store", () => {
+  const currentState = () => ({
     providers: modelState.hasModels ? [{
       id: "provider",
       name: "Provider",
@@ -38,12 +75,42 @@ vi.mock("@/lib/model-store", () => ({
       capabilities: { refMode: { options: ["text", "full"] } },
     }) : null,
     modelParamsCache: {},
-  }),
-}));
+  });
+  return {
+    useModelStore: Object.assign(
+      (selector: (value: unknown) => unknown) => selector(currentState()),
+      { getState: () => currentState() },
+    ),
+  };
+});
 
 vi.mock("@/features/canvas/shared/gen-settings", () => ({
-  useGenSettings: () => ({ modelKey: "provider/video-model", prompt: "prompt", refMode: "text" }),
+  useGenSettings: () => ({ modelKey: "provider/video-model", prompt: panelState.prompt, refMode: "text" }),
   writeGenSettings,
+}));
+
+vi.mock("@/features/canvas/shared/prompt-presets", async (importOriginal) => {
+  const React = await import("react");
+  return {
+    ...(await importOriginal<typeof import("@/features/canvas/shared/prompt-presets")>()),
+    usePromptTemplateCatalog: (surface: string) => {
+      promptCatalogSurface(surface);
+      React.useSyncExternalStore(
+        (onStoreChange) => {
+          promptCatalogState.listeners.add(onStoreChange);
+          return () => {
+            promptCatalogState.listeners.delete(onStoreChange);
+          };
+        },
+        () => promptCatalogState.catalog,
+      );
+      return { data: promptCatalogState.catalog };
+    },
+  };
+});
+
+vi.mock("@/features/canvas/upload/derived-node", () => ({
+  spawnPromptDerivedNode,
 }));
 
 vi.mock("@/features/canvas/shared/ref-order", () => ({
@@ -65,7 +132,7 @@ vi.mock("@/features/canvas/hooks/use-video-gen-panel", () => ({
     upstreamTexts: [],
     upstreamAudio: [],
     references: [],
-    finalPrompt: "prompt",
+    finalPrompt: panelState.prompt,
     isGenerating: false,
   }),
 }));
@@ -75,14 +142,21 @@ vi.mock("@/features/canvas/panels/use-generation-submit", () => ({
 }));
 
 vi.mock("@/features/canvas/api/generation-api", () => ({
-  generationApi: { submitGenerationTask: vi.fn(), cancelGenerationTask: vi.fn() },
+  generationApi: { submitGenerationTask, cancelGenerationTask },
 }));
 
 vi.mock("@/features/canvas/stores/canvas-store", () => ({
   markDirtyImmediate: vi.fn(),
   useCanvasStore: Object.assign(
     (selector: (state: unknown) => unknown) => selector({ nodes: [] }),
-    { getState: () => ({ nodes: [], updateNodeData: vi.fn() }) },
+    {
+      getState: () => ({
+        nodes: storeState.nodes,
+        updateNodeData: storeState.updateNodeData,
+        setNodes: storeState.setNodes,
+        getNodes: () => storeState.nodes,
+      }),
+    },
   ),
 }));
 
@@ -108,7 +182,7 @@ vi.mock("@/components/ui/use-app-feedback", () => ({
 }));
 
 vi.mock("@/components/ui/IconActionButton", () => ({
-  default: () => <button type="button">generate</button>,
+  default: ({ onClick }: { onClick?: () => void }) => <button type="button" onClick={onClick}>generate</button>,
 }));
 
 vi.mock("@/components/ui/ParamFields", () => ({
@@ -119,6 +193,25 @@ vi.mock("@/components/ui/ParamFields", () => ({
 vi.mock("@/features/canvas/shared/ratio-size", () => ({ applyRatioToNode: vi.fn() }));
 
 import VideoGenerationPanel from "@/features/canvas/panels/VideoGenerationPanel";
+
+function setVideoCatalog(catalog: typeof promptCatalogState.catalog) {
+  promptCatalogState.catalog = catalog;
+  promptCatalogState.listeners.forEach((listener) => listener());
+}
+
+beforeEach(() => {
+  panelState.prompt = "prompt";
+  promptCatalogState.catalog = defaultVideoCatalog;
+  storeState.nodes = [];
+  storeState.setNodes.mockReset();
+  storeState.updateNodeData.mockReset();
+  spawnPromptDerivedNode.mockReset().mockReturnValue({ id: "derived" });
+  submitGenerationTask.mockReset();
+  submit.beginRun.mockReset();
+  submit.invalidate.mockReset();
+  submit.submitWithOwner.mockReset();
+  apiMock.mockReset();
+});
 
 afterEach(() => {
   cleanup();
@@ -181,5 +274,107 @@ describe("VideoGenerationPanel reference mode menu", () => {
 
     expect(writeGenSettings).not.toHaveBeenCalledWith("video-node", { refMode: "full" });
     expect(screen.getByRole("menu")).toBeTruthy();
+  });
+});
+
+describe("VideoGenerationPanel presets", () => {
+  function renderPanel() {
+    return render(
+      <TooltipProvider>
+        <VideoGenerationPanel nodeId="video-node" active />
+      </TooltipProvider>,
+    );
+  }
+  function openPresetMenu(container: HTMLElement) {
+    // 面板内两个 dialog 触发器：参数浮层在前，预设浮层在后
+    const triggers = container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    expect(triggers).toHaveLength(2);
+    fireEvent.click(triggers[1]!);
+  }
+
+  it("opens the video preset menu and writes the preset token into an empty node prompt", () => {
+    storeState.nodes = [{ id: "video-node", data: {} }];
+    const { container } = renderPanel();
+    expect(promptCatalogSurface).toHaveBeenCalledWith("video-preset-menu");
+
+    openPresetMenu(container);
+    fireEvent.click(screen.getByRole("button", { name: "视频模板 视频说明" }));
+
+    expect(writeGenSettings).toHaveBeenCalledWith("video-node", {
+      prompt: "prompt\n@[preset:v1]",
+    });
+    expect(spawnPromptDerivedNode).not.toHaveBeenCalled();
+  });
+
+  it("derives a video node with the preset token when the node already has a video", () => {
+    storeState.nodes = [{ id: "video-node", data: { src: "stored/key.mp4" } }];
+    const { container } = renderPanel();
+
+    openPresetMenu(container);
+    fireEvent.click(screen.getByRole("button", { name: "视频模板 视频说明" }));
+
+    expect(spawnPromptDerivedNode).toHaveBeenCalledTimes(1);
+    const [sourceId, prompt, factory, , options] = spawnPromptDerivedNode.mock.calls[0];
+    expect(sourceId).toBe("video-node");
+    expect(prompt).toBe("@[preset:v1]");
+    expect(options).toEqual({ label: "视频模板" });
+    expect(factory({ x: 0, y: 0 }).type).toBe("video-node");
+    expect(writeGenSettings).not.toHaveBeenCalled();
+  });
+
+  it("expands preset tokens before submitting a video generation", async () => {
+    panelState.prompt = "@[preset:v1]";
+    apiMock.mockResolvedValue({
+      groups: [],
+      entries: [{
+        id: "v1",
+        outputType: "video",
+        group: "vg",
+        label: { zh: "视频模板", en: "Video Preset" },
+        description: { zh: "", en: "" },
+        order: 1,
+        template: "VIDEO BODY",
+        iconKey: "wand",
+        placements: ["video-preset-menu"],
+      }],
+    });
+    submit.submitWithOwner.mockImplementationOnce(
+      async ({ request }: { request: () => Promise<unknown> }) => {
+        await request();
+        return { status: "ok" };
+      },
+    );
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "generate" }));
+
+    await waitFor(() => expect(submitGenerationTask).toHaveBeenCalledTimes(1));
+    expect(submitGenerationTask).toHaveBeenCalledWith(expect.objectContaining({
+      type: "video",
+      prompt: "VIDEO BODY",
+    }));
+  });
+
+  it("hides the preset entry when the video menu has no presets", () => {
+    promptCatalogState.catalog = { groups: [], entries: [] };
+    const { container } = renderPanel();
+    // 仅保留参数浮层触发器，预设入口与前置分隔符不渲染
+    expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
+  });
+
+  it("closes an open preset menu when the catalog becomes empty and keeps it closed after presets return", async () => {
+    const { container } = renderPanel();
+    const triggers = container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    expect(triggers).toHaveLength(2);
+    fireEvent.click(triggers[1]!);
+    expect(screen.getByRole("button", { name: "视频模板 视频说明" })).toBeTruthy();
+
+    act(() => setVideoCatalog({ groups: [], entries: [] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "视频模板 视频说明" })).toBeNull());
+    expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
+
+    act(() => setVideoCatalog(defaultVideoCatalog));
+    expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "视频模板 视频说明" })).toBeNull();
   });
 });

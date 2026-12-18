@@ -200,7 +200,6 @@
     "connectCreateOutput": "引用该节点",
     "creation": "创作",
     "creationPreset": "预设",
-    "reversePrompt": "反推提示词",
     "previewFullscreen": "预览",
     "previewPrev": "上一张",
     "previewNext": "下一张",
@@ -936,7 +935,13 @@
       "settings_invalid": "设置值非法：{{keys}}",
       "s3_settings_missing": "S3 必填配置缺失：{{keys}}",
       "quota_invalid": "配额值非法（需为 0–{{max}} 的整数 MB）",
-      "task_not_found": "任务不存在"
+      "task_not_found": "任务不存在",
+      "prompt_template_not_found": "提示词模板不存在",
+      "prompt_template_builtin_protected": "内置模板不可删除",
+      "prompt_template_group_not_found": "模板分组不存在",
+      "prompt_template_group_builtin_protected": "内置分组不可删除",
+      "prompt_template_group_in_use": "分组内仍有投放到预设菜单的模板，迁移这些模板后才可删除分组",
+      "prompt_feature_prompt_not_found": "功能提示词不存在"
     },
     "auth": {
       "not_authenticated": "未登录",
@@ -1643,7 +1648,8 @@
       "tasks": "生成任务",
       "storage": "存储与文件",
       "settings": "系统设置",
-      "health": "系统健康"
+      "health": "系统健康",
+      "promptTemplates": "提示词模板"
     },
     "shell": {
       "brand": "Leosa",
@@ -1877,9 +1883,9 @@
       "allTypes": "全部类型",
       "allRanges": "全部时间",
       "range": {
-        "today": "今日",
         "7": "近 7 天",
-        "30": "近 30 天"
+        "30": "近 30 天",
+        "today": "今日"
       },
       "reset": "重置",
       "total": "共 {{count}} 条任务",
@@ -2742,6 +2748,323 @@
           "providerCheck": "验证对象存储连通性、写读一致性与提供方能力（探测对象位于 _probe/ 并尽力删除）",
           "migrate": "在 local 与 s3 后端之间迁移对象（须停写执行，支持 dry-run 盘点）"
         }
+      }
+    },
+    "promptTemplates": {
+      "title": "提示词模板",
+      "descriptionCanvasBase": "投放到生成面板与节点工具栏的提示词模板",
+      "descriptionFeatureBase": "由画布功能按固定参数调用的系统提示词，仅可编辑正文",
+      "descriptionCanvas": "投放到生成面板与节点工具栏的提示词模板 · {{groups}} 个全局分组 · {{templates}} 个模板",
+      "descriptionFeature": "由画布功能按固定参数调用的系统提示词 · {{count}} 条，仅可编辑正文",
+      "tabsLabel": "提示词模板分类",
+      "tabs": {
+        "canvas": "画布模板",
+        "feature": "功能提示词"
+      },
+      "output": {
+        "image": "图片",
+        "text": "文本",
+        "video": "视频"
+      },
+      "surfaces": {
+        "image-preset-menu": {
+          "title": "图片预设菜单",
+          "short": "图片预设菜单",
+          "menu": "预设菜单",
+          "behavior": "任意产物类型模板均可投放；同时出现在图片生成面板与图片节点工具栏「创作」菜单，在工具栏点击后按模板产物类型派生对应节点",
+          "usage": "图片预设菜单（图片生成面板与图片节点工具栏「创作」菜单共用）",
+          "keywords": "图片预设菜单 图片生成面板 图片节点工具栏 创作菜单 预设菜单"
+        },
+        "image-node-toolbar": {
+          "title": "图片节点工具栏",
+          "short": "图片节点工具栏",
+          "menu": "快捷按钮",
+          "behavior": "可投放多个模板：每个模板显示为一个独立快捷按钮（仅显示模板图标，悬停显示模板名称，按目录顺序排列），点击后按该模板产物类型派生对应节点（不限制来源节点类型）",
+          "usage": "图片节点工具栏（快捷按钮，可投放多个模板）",
+          "keywords": "图片节点工具栏 快捷按钮 多模板 多个模板"
+        },
+        "video-preset-menu": {
+          "title": "视频预设菜单",
+          "short": "视频预设菜单",
+          "menu": "预设菜单",
+          "behavior": "任意产物类型模板均可投放；同时出现在视频生成面板与视频节点工具栏「创作」菜单，在工具栏点击后按模板产物类型派生对应节点",
+          "usage": "视频预设菜单（视频生成面板与视频节点工具栏「创作」菜单共用）",
+          "keywords": "视频预设菜单 视频生成面板 视频节点工具栏 创作菜单 预设菜单"
+        },
+        "video-node-toolbar": {
+          "title": "视频节点工具栏",
+          "short": "视频节点工具栏",
+          "menu": "快捷按钮",
+          "behavior": "可投放多个模板：每个模板显示为一个独立快捷按钮（仅显示模板图标，悬停显示模板名称，按目录顺序排列），点击后按该模板产物类型派生对应节点（不限制来源节点类型）",
+          "usage": "视频节点工具栏（快捷按钮，可投放多个模板）",
+          "keywords": "视频节点工具栏 快捷按钮 多模板 多个模板"
+        }
+      },
+      "icons": {
+        "character-face": "面部三视图",
+        "character-three-view": "角色三视图",
+        "character-four-view": "角色四视图",
+        "product-three-view": "产品三视图",
+        "nine-grid": "多机位九宫格",
+        "storyboard-25": "25宫格分镜",
+        "storyboard-4": "四宫格分镜",
+        "light-correction": "光影校正",
+        "predict-forward": "推演 3S 后",
+        "predict-back": "推演 5S 前",
+        "reverse-prompt": "反推提示词",
+        "wand": "魔法棒"
+      },
+      "placeholders": {
+        "direction": "光线方位",
+        "elevation": "入射仰角",
+        "color": "光线颜色",
+        "strength": "光照强度",
+        "viewpoint": "机位方位",
+        "pitch": "俯仰视角",
+        "distance": "景别",
+        "note": "补全说明"
+      },
+      "columns": {
+        "expand": "展开模板内容",
+        "template": "模板",
+        "output": "产物",
+        "group": "分组",
+        "placements": "投放入口",
+        "identity": "标识",
+        "actions": "操作",
+        "feature": "功能提示词",
+        "consumer": "调用入口",
+        "placeholders": "占位符",
+        "body": "正文"
+      },
+      "toolbar": {
+        "searchPlaceholder": "搜索名称、ID、说明或正文",
+        "searchLabel": "搜索提示词模板",
+        "groupFilter": "筛选所属分组",
+        "outputFilter": "筛选产物类型",
+        "surfaceFilter": "筛选投放入口",
+        "allGroups": "全部分组",
+        "allOutputs": "全部产物",
+        "allSurfaces": "全部入口",
+        "unplaced": "未投放",
+        "reset": "重置",
+        "countFiltered": "筛选 {{filtered}} / {{total}} 条",
+        "countTotal": "共 {{total}} 条模板"
+      },
+      "table": {
+        "expand": "展开「{{name}}」模板内容",
+        "collapse": "收起「{{name}}」模板内容",
+        "builtin": "内置",
+        "custom": "自定义",
+        "unplaced": "未投放",
+        "notGrouped": "未分组",
+        "groupMeta": "第 {{column}} 列 · 顺序 {{order}}",
+        "groupMetaNoGroup": "无需分组与排序",
+        "expandTitle": "模板正文",
+        "expandStats": "{{chars}} 字符 · {{lines}} 行",
+        "deleteBuiltinAria": "内置模板不可删除",
+        "expandFeature": "展开「{{name}}」正文",
+        "collapseFeature": "收起「{{name}}」正文",
+        "featureExpandTitle": "提示词正文",
+        "featurePlaceholderNote": "占位符由代码固定",
+        "featureCalls": "固定参数调用",
+        "featureChars": "{{chars}} 字符",
+        "featureLines": "{{lines}} 行",
+        "emptyFilteredTitle": "未找到匹配的提示词模板",
+        "emptyFilteredDesc": "尝试调整关键词或筛选条件。",
+        "emptyLibraryTitle": "当前模板库为空",
+        "emptyLibraryDesc": "可点击右上角新建模板。",
+        "resetFilters": "重置筛选"
+      },
+      "actions": {
+        "groups": "管理分组",
+        "newTemplate": "新建模板",
+        "edit": "编辑",
+        "duplicate": "新建副本",
+        "delete": "删除",
+        "editBody": "编辑正文"
+      },
+      "tableFoot": {
+        "canvas": "提示词模板保存在 PostgreSQL，保存后立即生效。任意产物类型模板均可投放到任一入口；点击节点工具栏入口后按模板产物类型派生图片、文本或视频节点。图片/视频预设菜单各自同时用于对应生成面板与节点工具栏「创作」菜单，不能分开投放；仅工具栏或未投放的模板不使用分组与排序。把模板从入口撤下不会影响画布中已有令牌展开；图片节点工具栏与视频节点工具栏的快捷按钮支持同时投放多个模板，按目录顺序各自显示为独立仅图标按钮；取消勾选或删除模板只撤下该模板自身投放，不影响其它模板。",
+        "feature": "功能提示词不参与投放、分组和图标配置；lighting、angle 的占位符由光影面板与多角度编辑器固定传参。"
+      },
+      "feature": {
+        "introTitle": "功能提示词由画布功能按固定参数调用",
+        "introDesc": "它不属于菜单模板：没有分组、图标、投放位置和令牌，不可新建或删除。这里只能编辑正文，占位符集合与调用入口由代码固定，保存时会校验。",
+        "systemFixed": "系统固定"
+      },
+      "messages": {
+        "saved": "已保存模板「{{name}}」",
+        "deleted": "已删除模板「{{name}}」",
+        "featureSaved": "已保存功能提示词「{{name}}」",
+        "groupSaved": "已保存分组「{{name}}」",
+        "groupDeleted": "已删除分组「{{name}}」"
+      },
+      "deleteModal": {
+        "title": "删除这个提示词模板？",
+        "content": "「{{name}}」将从模板库和各入口移除。画布中引用 @[preset:{{id}}] 的令牌会在提交时无法展开。",
+        "confirm": "确认删除"
+      },
+      "validation": {
+        "outputType": "请选择产物类型。",
+        "groupRequired": "投放到预设菜单时必须选择预设菜单分组。",
+        "labelZhRequired": "请填写中文名称。",
+        "labelEnRequired": "请填写英文名称。",
+        "descriptionZhRequired": "请填写中文说明。",
+        "descriptionEnRequired": "请填写英文说明。",
+        "iconRequired": "请选择模板图标。",
+        "orderInvalid": "投放到预设菜单时，组内排序须为 1–2147483647 的整数。",
+        "templateRequired": "请填写模板正文。"
+      },
+      "editor": {
+        "createTitle": "新建画布模板",
+        "createDesc": "配置模板内容、展示信息与投放位置",
+        "editTitle": "编辑画布模板",
+        "editDesc": "{{name}} · {{output}} · {{identity}}",
+        "duplicateTitle": "新建模板副本",
+        "duplicateDesc": "基于「{{name}}」复制，新模板保存后自动生成新的模板 ID",
+        "builtinIdentity": "系统内置",
+        "customIdentity": "自定义",
+        "outputType": "产物类型",
+        "outputTypeHint": "决定画布中的使用形态与派生节点类型，不限制投放位置；创建后不可修改",
+        "outputTypeOption": "{{label}} · {{value}}",
+        "group": "预设菜单分组",
+        "groupPlaceholder": "请选择预设菜单分组",
+        "order": "组内排序",
+        "noMenuGroupHint": "未选择预设菜单投放：无需分组与排序（仅工具栏/未投放模板不占用分组）。",
+        "placementTitle": "投放位置",
+        "placementDesc": "任意产物类型均可投放到以下任一入口，可同时勾选多个；四项入口均为普通多选投放，同一入口可被多个模板同时投放",
+        "placementHint": "产物类型不会限制投放位置；在节点工具栏点击后按模板产物类型派生图片、文本或视频节点。全部不勾选时，模板仅保存在后台模板库中。图片节点工具栏与视频节点工具栏支持同时投放多个模板，每个模板显示为一个独立仅图标快捷按钮（按目录顺序排列）；取消勾选只撤下当前模板在该入口的投放，不影响其它模板。",
+        "bodyTitle": "模板正文",
+        "dirtyTag": "未保存",
+        "tokenLabel": "画布令牌",
+        "tokenPending": "保存后自动生成",
+        "bodyStats": "{{chars}} 字符 · {{lines}} 行",
+        "bodyFootnote": "提交前按令牌展开为当前正文",
+        "asideTabsLabel": "模板详情",
+        "asideTabs": {
+          "display": "展示信息",
+          "preview": "入口预览",
+          "usage": "引用方式"
+        },
+        "display": {
+          "iconLabel": "模板图标",
+          "iconHint": "图标来自前端现有画布图标，菜单、快捷按钮、引用 chip 等所有入口统一按 iconKey 解析",
+          "iconGroupLabel": "画布现有图标（与当前预设菜单、工具栏一致；未知或为空时回退魔法棒）",
+          "selectIconAria": "选择图标：{{label}}",
+          "labelZh": "中文名称",
+          "labelZhPlaceholder": "例如：角色三视图",
+          "labelEn": "English name",
+          "labelEnPlaceholder": "e.g. Character Three-View",
+          "descZh": "中文说明",
+          "descZhPlaceholder": "显示在入口菜单项中的简短说明",
+          "descEn": "English description",
+          "descEnPlaceholder": "Short description shown in the entry menu"
+        },
+        "preview": {
+          "noteTitle": "按当前草稿实时预览",
+          "noteBody": "图标、名称、分组（预设菜单投放）、顺序和投放位置的未保存改动都会反映在预览中；高亮项为当前模板。",
+          "unplaced": "未投放：该模板不会出现在这个入口。",
+          "menuEmpty": "当前入口暂无模板",
+          "unnamed": "未命名模板",
+          "quickHoverLabel": "悬停提示",
+          "quickBehavior": "每个已投放模板显示为一个仅图标快捷按钮（按目录顺序排列）；悬停提示取自各模板的中英文名称，点击后按该模板产物类型派生对应节点。"
+        },
+        "usage": {
+          "title": "画布模板约定",
+          "readonly": "只读",
+          "tokenFormat": "令牌格式",
+          "expandById": "按 ID 展开",
+          "expandByIdValue": "提交前按模板 ID 读取正文，与模板当前投放到哪个入口无关；把模板从入口撤下不会影响画布中已有的令牌。",
+          "groupAndOrder": "分组与排序",
+          "noGroup": "未选择分组",
+          "noMenuGroup": "未分组（未选择预设菜单投放，无需分组与排序）",
+          "groupValue": "{{group}} · 第 {{column}} 列 · 分组顺序 {{groupOrder}}",
+          "templateOrder": " · 模板顺序 {{order}}",
+          "orderSuffix": "（仅用于预设菜单入口排序）",
+          "placements": "投放位置",
+          "noPlacements": "未投放任何入口，仅保留在后台模板库",
+          "iconResolution": "图标解析",
+          "iconResolutionValue": "{{iconKey}} → {{label}}；菜单与快捷按钮共用，前端按 iconKey 解析，未知或为空时回退默认图标。",
+          "note": "投放位置决定模板出现在哪些入口，撤回投放不会删除模板；任意产物类型模板均可投放到任一入口，节点工具栏点击后按产物类型派生对应节点；图片/视频预设菜单各自同时用于对应生成面板与节点工具栏「创作」菜单，不能分开投放；仅工具栏或未投放的模板不使用分组与排序；图片与视频节点工具栏的快捷按钮支持同时投放多个模板，按目录顺序显示为多个仅图标按钮。lighting、angle 等功能提示词在独立页签维护。"
+        },
+        "footerDirty": "有未保存的修改",
+        "footerClean": "修改仅在点击保存后生效",
+        "close": "关闭",
+        "save": "保存模板",
+        "discardTitle": "放弃未保存的修改？",
+        "discardContent": "关闭后，当前模板的未保存修改将丢失。",
+        "discardConfirm": "放弃修改",
+        "keepEditing": "继续编辑"
+      },
+      "groups": {
+        "title": "分组管理",
+        "desc": "预设菜单的全局分组，所有预设菜单入口共用分组定义",
+        "note": "分组仅用于预设菜单入口；仅投放到节点工具栏或未投放的模板不使用分组与排序。分组不绑定产物类型或入口；某个入口菜单只展示「有模板投放到该入口」的分组。内置分组可修改名称、列与顺序，但不可删除。",
+        "count": "共 {{count}} 个分组",
+        "add": "新建分组",
+        "createTitle": "新建分组",
+        "editTitle": "编辑分组",
+        "nameZh": "中文名称",
+        "nameZhPlaceholder": "例如：镜头语言",
+        "nameEn": "English name",
+        "nameEnPlaceholder": "e.g. Camera Language",
+        "column": "所在列",
+        "order": "列内顺序",
+        "formHint": "同一列内的分组按「列内顺序」自上而下排列；分组仅用于预设菜单入口，不绑定产物类型。",
+        "cancel": "取消",
+        "save": "保存分组",
+        "builtin": "内置",
+        "custom": "自定义",
+        "columnMeta": "第 {{column}} 列",
+        "orderMeta": "顺序 {{order}}",
+        "templateCount": "共 {{count}} 个模板",
+        "noSurfaces": "暂无模板投放",
+        "builtinDeleteHint": "内置分组不可删除",
+        "inUseHint": "分组内仍有投放到预设菜单的模板，迁移这些模板后才可删除分组。",
+        "deleteAria": "删除分组 {{name}}",
+        "deleteDisabledAria": "{{name}}不可删除",
+        "deleteTitle": "删除这个分组？",
+        "deleteContent": "「{{name}}」将从分组列表移除。",
+        "deleteConfirm": "确认删除",
+        "footer": "分组改动保存后立即生效",
+        "close": "关闭",
+        "validation": {
+          "zhRequired": "请填写中文名称。",
+          "enRequired": "请填写 English name。",
+          "columnInvalid": "所在列须为 1–2147483647 的整数。",
+          "orderInvalid": "列内顺序须为 1–2147483647 的整数。"
+        }
+      },
+      "featureEditor": {
+        "title": "编辑功能提示词",
+        "desc": "{{name}} · {{id}} · 系统固定",
+        "fixedTitle": "固定功能提示词",
+        "fixedHint": "调用入口：{{consumer}}。不参与投放、分组和图标配置，不可新建或删除。",
+        "contractTitle": "占位符契约",
+        "contractFixed": "由代码固定",
+        "insertAria": "插入占位符 {{key}}",
+        "insertHint": "点击占位符可插入到正文光标位置。保存时必须保留全部占位符，且不能使用未声明的占位符。",
+        "bodyTitle": "提示词正文",
+        "dirtyTag": "未保存",
+        "bodyAria": "功能提示词正文",
+        "stats": "{{chars}} 字符 · {{lines}} 行 · {{count}} 个占位符",
+        "statsFootnote": "服务端按固定参数插值",
+        "emptyCheck": "输入正文后实时检查占位符契约。",
+        "valid": "占位符契约完整，共 {{count}} 个占位符。",
+        "validation": {
+          "missing": "缺少必需占位符：{{placeholders}}。",
+          "undeclared": "包含未声明占位符：{{placeholders}}。",
+          "malformed": "包含格式不正确的占位符片段：{{fragments}}。"
+        },
+        "footerDirty": "有未保存的修改",
+        "footerClean": "修改仅在点击保存后生效",
+        "close": "关闭",
+        "save": "保存正文",
+        "discardTitle": "放弃未保存的修改？",
+        "discardContent": "关闭后，功能提示词正文的未保存修改将丢失。",
+        "discardConfirm": "放弃修改",
+        "keepEditing": "继续编辑"
       }
     }
   }

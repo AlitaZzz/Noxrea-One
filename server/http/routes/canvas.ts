@@ -20,10 +20,16 @@ import {
   CanvasCoverKeyError,
 } from "@server/services/canvas/project-write";
 import { ok, failCode } from "@server/core/response";
+import { logEvent } from "@server/core/logger/utils";
 import { isValidId } from "@server/utils/id";
-import { loadJson } from "@server/services/json-loader";
+import { isFeaturePromptId } from "@leosa/shared/prompt-catalog";
 import { renderAngleTemplate } from "@server/services/canvas/angle-prompt";
 import { renderLightingTemplate } from "@server/services/canvas/lighting-prompt";
+import { readFeaturePromptTemplate } from "@server/services/canvas/feature-prompts";
+import {
+  getCanvasPromptTemplateText,
+  listPublicPromptTemplateCatalog,
+} from "@server/services/canvas/prompt-catalog";
 import { createSseResponse } from "../sse";
 import {
   broadcastToOthers,
@@ -35,57 +41,25 @@ import {
 
 const router = new Hono();
 
-interface BilingualText {
-  zh: string;
-  en: string;
-}
-
-type PromptTarget = "image" | "text";
-
-interface PromptTemplateEntry {
-  id: string;
-  kind: "preset" | "dynamic";
-  target: PromptTarget;
-  group?: string;
-  label?: BilingualText;
-  description?: BilingualText;
-  order?: number;
-  template: string;
-}
-
-interface PromptTemplateGroup {
-  id: string;
-  label: BilingualText;
-  /** 菜单分列归属（从 1 起）：同列分组纵向堆叠，列按序从左到右排 */
-  column: number;
-  order: number;
-}
-
-// 文件 mtime 变化时由 json-loader 重新解析，两个接口共享同一份实时目录。
-function loadPromptTemplateCatalog(): { groups: PromptTemplateGroup[]; entries: PromptTemplateEntry[] } {
-  return loadJson<{ groups: PromptTemplateGroup[]; entries: PromptTemplateEntry[] }>("prompt-template.json");
-}
-
-// 生成面板 / 工具条共用可选目录，返回全部预设条目；
-// target 差异由前端在 select 侧投影（filterCatalogByTarget），服务端不再分靶取数。
-// 分组只保留含有当前条目的。动态插值项不进入列表。
-// label / description 为内联双语，前端按当前语言在渲染期取值，语言切换即时生效。
+// 生成面板 / 工具条共用完整目录（含未投放模板，供令牌按 ID 展开）；
+// 菜单/快捷按钮投影在前端只按 placements 过滤，outputType 仅决定派生节点类型。label / description 为内联双语。
+// 每次请求直接读库，不设进程内缓存；数据库不可用时记录日志并返回 500，不回退文件。
 router.get("/api/canvas/prompt-templates", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const catalog = loadPromptTemplateCatalog();
-  const selectable = catalog.entries
-    .filter((entry) => entry.kind === "preset")
-    .sort((a, b) => a.order! - b.order!)
-    .map(({ id, kind, target, group, label, description, order, template }) =>
-      ({ id, kind, target, group, label, description, order, template }));
-  const entryGroups = new Set(selectable.map((entry) => entry.group));
-  const groups = [...catalog.groups]
-    .filter((group) => entryGroups.has(group.id))
-    .sort((a, b) => a.order - b.order);
-  return c.json(ok({ groups, entries: selectable }));
+  try {
+    const catalog = await listPublicPromptTemplateCatalog();
+    return c.json(ok(catalog));
+  } catch (err) {
+    logEvent("canvas", {
+      level: "error",
+      stage: "prompt_catalog_load_failed",
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return failCode(500, "common.internal_error");
+  }
 });
 
 router.get("/api/canvas/prompt-template", async (c) => {
@@ -96,13 +70,27 @@ router.get("/api/canvas/prompt-template", async (c) => {
   const type = c.req.query("type");
   if (!type) return failCode(400, "canvas.missing_type_param");
 
-  const entry = loadPromptTemplateCatalog().entries.find((item) => item.id === type);
-  if (!entry) return failCode(404, "canvas.template_not_found", { type });
+  try {
+    if (isFeaturePromptId(type)) {
+      const template = await readFeaturePromptTemplate(type);
+      const rendered = type === "lighting"
+        ? renderLightingTemplate(template, c.req.query())
+        : renderAngleTemplate(template, c.req.query());
+      return c.json(ok({ type, template: rendered }));
+    }
 
-  let template = entry.template;
-  if (type === "lighting") template = renderLightingTemplate(template, c.req.query());
-  else if (type === "angle") template = renderAngleTemplate(template, c.req.query());
-  return c.json(ok({ type, template }));
+    const template = await getCanvasPromptTemplateText(type);
+    if (template === null) return failCode(404, "canvas.template_not_found", { type });
+    return c.json(ok({ type, template }));
+  } catch (err) {
+    logEvent("canvas", {
+      level: "error",
+      stage: "prompt_template_load_failed",
+      type,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return failCode(500, "common.internal_error");
+  }
 });
 
 router.get("/api/canvas/projects", async (c) => {

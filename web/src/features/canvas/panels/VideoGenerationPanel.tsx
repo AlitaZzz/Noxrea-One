@@ -30,10 +30,10 @@ import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import WheelGuard from "@/components/ui/WheelGuard";
 import { generationApi } from "@/features/canvas/api/generation-api";
 import { useVideoGenPanel } from "@/features/canvas/hooks/use-video-gen-panel";
+import { createVideoNode } from "@/features/canvas/node-defaults";
 import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { MediaGenFields, VideoGenSettings } from "@/features/canvas/types";
 import { useRefUpload } from "@/features/canvas/upload";
-import i18n from "@/lib/i18n/config";
 import { useModelStore } from "@/lib/model-store";
 
 import AudioRefCard from "../shared/AudioRefCard";
@@ -43,11 +43,22 @@ import ImageRefCard from "../shared/ImageRefCard";
 import { recordLastModel, resolveModelKey } from "../shared/last-model";
 import MentionPrompt from "../shared/MentionPrompt";
 import { modelsForCapability } from "../shared/model-catalog";
+import PanelPresetMenu from "../shared/PanelPresetMenu";
+import {
+  expandPresetTokens,
+  hasPromptMenuEntries,
+  localizeText,
+  presetTokenOf,
+  replacePresetToken,
+  usePromptTemplateCatalog,
+} from "../shared/prompt-presets";
 import { applyRatioToNode } from "../shared/ratio-size";
 import { deriveAllowedRefModes, resolveRefMode } from "../shared/ref-modes";
 import { swapOrderItems, writeOrderPref } from "../shared/ref-order";
+import { applySelection } from "../shared/selection";
 import TextRefChip from "../shared/TextRefChip";
 import VideoRefCard from "../shared/VideoRefCard";
+import { spawnPromptDerivedNode } from "../upload/derived-node";
 import { useGenerationPanelState } from "./use-generation-panel-state";
 import { popPreGenSnapshot, useGenerationSubmit } from "./use-generation-submit";
 
@@ -58,7 +69,7 @@ interface Props {
 }
 
 const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const providers = useModelStore((s) => s.providers);
   const allModels = useMemo(() => modelsForCapability(providers, "video"), [providers]);
 
@@ -92,6 +103,10 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
   // write-through setters：保持旧签名，编辑立即落 store
   const setPrompt = useCallback((v: string) => writeGenSettings(nodeId, { prompt: v }), [nodeId]);
   const setModelKey = useCallback((v: string) => writeGenSettings(nodeId, { modelKey: v }), [nodeId]);
+
+  // 预设目录来自后端（与视频节点创作菜单同一份数据源），按 video-preset-menu 投放入口投影
+  const { data: promptTemplateCatalog } = usePromptTemplateCatalog("video-preset-menu");
+  const presets = useMemo(() => promptTemplateCatalog?.entries ?? [], [promptTemplateCatalog]);
 
   // capabilities 能力声明：refMode 选项由模型声明，未声明则不渲染（不支持参考）
   const refModeOptions = useMemo(
@@ -179,8 +194,10 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
   const { notification } = useAppFeedback();
   const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked } =
     useGenerationSubmit({ requiresTimelineSync: true });
-  const { submitting, setSubmitting, isRefDragging, setIsRefDragging, menuOpen, setMenuOpen } =
+  const { submitting, setSubmitting, isRefDragging, setIsRefDragging, menuOpen, setMenuOpen, presetMenuOpen, setPresetMenuOpen } =
     useGenerationPanelState(nodeId, active, invalidate);
+  // 该入口无预设（或目录刷新后变空）时复位打开态，避免残留无触发器浮层
+  if (!hasPromptMenuEntries(promptTemplateCatalog) && presetMenuOpen) setPresetMenuOpen(false);
 
   // 参考区分组（文本 → 音频 → 图片 → 视频）：只收集非空组，渲染时组间插竖线分隔。
   // 组内顺序即该类参考的排序偏好，排序只在同类型内生效（跨类型拖放由卡片拒绝）。
@@ -251,6 +268,27 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
    */
   const handleRefUpload = useRefUpload(nodeId);
 
+  // ── 预设：空节点改写本节点提示词；有视频节点派生子节点承载（源视频只读），选中态跟随 ──
+  const handleApplyPreset = useCallback((presetId: string) => {
+    const store = useCanvasStore.getState();
+    const node = store.nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+
+    if ((node.data as { src?: string }).src) {
+      const preset = presets.find((p) => p.id === presetId);
+      const created = spawnPromptDerivedNode(nodeId, presetTokenOf(presetId), createVideoNode, store, {
+        label: preset ? localizeText(preset.label, i18n.language) : presetId,
+      });
+      if (!created) return;
+      markDirtyImmediate();
+      // 单选切到派生节点：派生节点不挂生成面板（genTarget 只认非 upload/derived），
+      // 面板随目标失效隐藏，编辑器内容仍留在源节点上
+      applySelection(store.getNodes(), (n) => n.id === created.id, store.setNodes);
+    } else {
+      setPrompt(replacePresetToken(prompt, presetId));
+    }
+  }, [nodeId, prompt, setPrompt, i18n, presets]);
+
   const handleGenerate = async () => {
     if (!prompt.trim() || !modelKey || isGenerating || submitting) return;
     const entry = allModels.find((m) => m.value === modelKey);
@@ -266,13 +304,16 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
     setSubmitting(true);
     const isTextToVideo = refMode === "text";
 
+    // preset 令牌在提交前展开为模板全文（任务记录保存可读全文；模板热更新每次生效）
     try {
+      const submittedPrompt = await expandPresetTokens(finalPrompt);
+      if (!isCurrent(runId)) return;
       const outcome = await submitWithOwner({
         runId,
         nodeId,
         request: () => generationApi.submitGenerationTask({
           type: "video",
-          prompt: finalPrompt.trim(),
+          prompt: submittedPrompt.trim(),
           model: entry.name,
           providerId: entry.providerId,
           resolution: hasField(fields, "resolution") ? resolution : undefined,
@@ -304,6 +345,15 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
         });
       }
       // stale：owner 已失效，任务已被静默取消，不提示不写状态
+    } catch (error: unknown) {
+      if (!isCurrent(runId)) return;
+      notification.error({
+        title: i18n.t("generation.failed"),
+        description: error instanceof Error ? error.message : "",
+        placement: "bottomRight",
+        duration: 15,
+        key: `generation-failed-${nodeId}`,
+      });
     } finally {
       // 仅当自己仍是最新一轮时收尾复位取消态
       if (isCurrent(runId)) {
@@ -427,6 +477,12 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
               <ModelParamFields hasModel={Boolean(modelKey)} fields={modelParams ? fieldViews : null} values={fieldValues} onChange={setField} />
             </PopoverContent>
           </Popover>
+          <PanelPresetMenu
+            catalog={promptTemplateCatalog}
+            open={presetMenuOpen}
+            onOpenChange={setPresetMenuOpen}
+            onSelect={handleApplyPreset}
+          />
           <div className="flex-1" />
           <IconActionButton
             cancel={isGenerating || submitting}

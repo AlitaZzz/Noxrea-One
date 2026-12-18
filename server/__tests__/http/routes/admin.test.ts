@@ -21,6 +21,15 @@ const mocks = vi.hoisted(() => ({
   listTasks: vi.fn(),
   getTaskSummary: vi.fn(),
   getTaskDetail: vi.fn(),
+  listPromptTemplates: vi.fn(),
+  createPromptTemplate: vi.fn(),
+  updatePromptTemplate: vi.fn(),
+  deletePromptTemplate: vi.fn(),
+  createPromptTemplateGroup: vi.fn(),
+  updatePromptTemplateGroup: vi.fn(),
+  deletePromptTemplateGroup: vi.fn(),
+  listFeaturePrompts: vi.fn(),
+  updateFeaturePrompt: vi.fn(),
   getConnInfo: vi.fn(),
 }));
 
@@ -52,6 +61,17 @@ vi.mock("@server/services/admin/tasks", () => ({
   listAdminTasks: mocks.listTasks,
   getAdminTaskSummary: mocks.getTaskSummary,
   getAdminTaskDetail: mocks.getTaskDetail,
+}));
+vi.mock("@server/services/admin/prompt-templates", () => ({
+  listAdminPromptTemplates: mocks.listPromptTemplates,
+  createAdminPromptTemplate: mocks.createPromptTemplate,
+  updateAdminPromptTemplate: mocks.updatePromptTemplate,
+  deleteAdminPromptTemplate: mocks.deletePromptTemplate,
+  createAdminPromptTemplateGroup: mocks.createPromptTemplateGroup,
+  updateAdminPromptTemplateGroup: mocks.updatePromptTemplateGroup,
+  deleteAdminPromptTemplateGroup: mocks.deletePromptTemplateGroup,
+  listAdminFeaturePrompts: mocks.listFeaturePrompts,
+  updateAdminFeaturePrompt: mocks.updateFeaturePrompt,
 }));
 vi.mock("@hono/node-server/conninfo", () => ({
   getConnInfo: mocks.getConnInfo,
@@ -103,6 +123,15 @@ beforeEach(() => {
     failureCodes: [],
   });
   mocks.getTaskDetail.mockResolvedValue({ id: "task-1", marker: "task" });
+  mocks.listPromptTemplates.mockResolvedValue({ groups: [], templates: [] });
+  mocks.createPromptTemplate.mockResolvedValue({ template: { id: "custom" } });
+  mocks.updatePromptTemplate.mockResolvedValue({ template: { id: "reverse" } });
+  mocks.deletePromptTemplate.mockResolvedValue({ id: "custom" });
+  mocks.createPromptTemplateGroup.mockResolvedValue({ group: { id: "grp_1" } });
+  mocks.updatePromptTemplateGroup.mockResolvedValue({ group: { id: "view" } });
+  mocks.deletePromptTemplateGroup.mockResolvedValue({ id: "grp_1" });
+  mocks.listFeaturePrompts.mockResolvedValue({ prompts: [] });
+  mocks.updateFeaturePrompt.mockResolvedValue({ prompt: { id: "lighting" } });
 });
 
 describe("管理后台路由鉴权", () => {
@@ -121,6 +150,15 @@ describe("管理后台路由鉴权", () => {
     ["GET", "/api/admin/tasks"],
     ["GET", "/api/admin/tasks/summary"],
     ["GET", "/api/admin/tasks/task-1"],
+    ["GET", "/api/admin/prompt-templates"],
+    ["POST", "/api/admin/prompt-templates"],
+    ["PUT", "/api/admin/prompt-templates/reverse"],
+    ["DELETE", "/api/admin/prompt-templates/reverse"],
+    ["POST", "/api/admin/prompt-template-groups"],
+    ["PUT", "/api/admin/prompt-template-groups/view"],
+    ["DELETE", "/api/admin/prompt-template-groups/view"],
+    ["GET", "/api/admin/prompt-feature-prompts"],
+    ["PUT", "/api/admin/prompt-feature-prompts/lighting"],
   ])("%s %s：requireAdmin 返回错误时原样返回，不调用服务层", async (method, path) => {
     const denied = new Response(JSON.stringify({ error: "admin.forbidden" }), { status: 403 });
     mocks.requireAdmin.mockResolvedValue({ error: denied });
@@ -143,6 +181,15 @@ describe("管理后台路由鉴权", () => {
     expect(mocks.listTasks).not.toHaveBeenCalled();
     expect(mocks.getTaskSummary).not.toHaveBeenCalled();
     expect(mocks.getTaskDetail).not.toHaveBeenCalled();
+    expect(mocks.listPromptTemplates).not.toHaveBeenCalled();
+    expect(mocks.createPromptTemplate).not.toHaveBeenCalled();
+    expect(mocks.updatePromptTemplate).not.toHaveBeenCalled();
+    expect(mocks.deletePromptTemplate).not.toHaveBeenCalled();
+    expect(mocks.createPromptTemplateGroup).not.toHaveBeenCalled();
+    expect(mocks.updatePromptTemplateGroup).not.toHaveBeenCalled();
+    expect(mocks.deletePromptTemplateGroup).not.toHaveBeenCalled();
+    expect(mocks.listFeaturePrompts).not.toHaveBeenCalled();
+    expect(mocks.updateFeaturePrompt).not.toHaveBeenCalled();
   });
 });
 
@@ -572,5 +619,324 @@ describe("生成任务只读路由", () => {
 
     expect(res.status).toBe(404);
     expect(body).toEqual({ error: "admin.task_not_found" });
+  });
+});
+
+describe("提示词模板/分组/功能提示词路由", () => {
+  const editableTemplate = {
+    group: "view",
+    label: { zh: "自定义模板", en: "Custom" },
+    description: { zh: "说明", en: "Description" },
+    iconKey: "wand",
+    order: 30,
+    placements: ["image-preset-menu"],
+    template: "Body line",
+  };
+  const groupBody = {
+    label: { zh: "自定义分组", en: "Custom Group" },
+    column: 2,
+    order: 5,
+  };
+
+  it("GET prompt-templates 返回 ok envelope", async () => {
+    const { res, body } = await request("/api/admin/prompt-templates");
+    expect(res.status).toBe(200);
+    expect(mocks.listPromptTemplates).toHaveBeenCalledTimes(1);
+    expect(body).toEqual({ code: 200, data: { groups: [], templates: [] }, msg: "success" });
+  });
+
+  it("POST prompt-templates：归一投放/去空白并忽略未知字段，透传 operatorId/ip", async () => {
+    const { res, body } = await request("/api/admin/prompt-templates", {
+      method: "POST",
+      body: JSON.stringify({
+        ...editableTemplate,
+        id: "customOne",
+        outputType: "image",
+        label: { zh: "  自定义模板  ", en: "  Custom  " },
+        description: { zh: "  说明  ", en: " Description " },
+        placements: ["image-node-toolbar", "image-preset-menu", "image-node-toolbar"],
+        template: "  keep\nline breaks  ",
+        isBuiltin: true,
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(mocks.createPromptTemplate).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      {
+        ...editableTemplate,
+        outputType: "image",
+        label: { zh: "自定义模板", en: "Custom" },
+        description: { zh: "说明", en: "Description" },
+        placements: ["image-preset-menu", "image-node-toolbar"],
+        template: "  keep\nline breaks  ",
+      },
+    );
+    const calledInput = mocks.createPromptTemplate.mock.calls[0][1];
+    expect(calledInput).not.toHaveProperty("id");
+    expect(calledInput).not.toHaveProperty("isBuiltin");
+    expect(body).toEqual({
+      code: 200,
+      data: { template: { id: "custom" } },
+      msg: "success",
+    });
+  });
+
+  it.each([
+    ["非法 JSON", "["],
+    ["缺字段", JSON.stringify({})],
+    ["未知 outputType", JSON.stringify({ ...editableTemplate, outputType: "audio" })],
+    ["未知图标", JSON.stringify({ ...editableTemplate, outputType: "image", iconKey: "nope" })],
+    ["order=0", JSON.stringify({ ...editableTemplate, outputType: "image", order: 0 })],
+    [
+      "order 超过上界",
+      JSON.stringify({ ...editableTemplate, outputType: "image", order: 2_147_483_648 }),
+    ],
+    ["空白正文", JSON.stringify({ ...editableTemplate, outputType: "image", template: "   " })],
+    ["空名称", JSON.stringify({ ...editableTemplate, outputType: "image", label: { zh: " ", en: "x" } })],
+    ["空分组", JSON.stringify({ ...editableTemplate, outputType: "image", group: "" })],
+    ["未知入口", JSON.stringify({ ...editableTemplate, outputType: "image", placements: ["unknown"] })],
+    ["菜单投放缺分组", JSON.stringify({ ...editableTemplate, outputType: "image", group: null })],
+    ["菜单投放缺排序", JSON.stringify({ ...editableTemplate, outputType: "image", order: null })],
+    [
+      "无预设菜单投放却带分组与排序",
+      JSON.stringify({ ...editableTemplate, outputType: "image", placements: ["image-node-toolbar"] }),
+    ],
+    [
+      "无预设菜单投放仅带排序",
+      JSON.stringify({ ...editableTemplate, outputType: "image", placements: [], group: null }),
+    ],
+  ])("POST prompt-templates 校验失败（%s）不调用服务层", async (_label, body) => {
+    const { res, body: response } = await request("/api/admin/prompt-templates", {
+      method: "POST",
+      body,
+    });
+    const expectedStatus = body === "[" ? 400 : 422;
+    const expectedError = body === "[" ? "common.invalid_json" : "common.invalid_request";
+    expect(res.status).toBe(expectedStatus);
+    expect(response).toEqual({ error: expectedError });
+    expect(mocks.createPromptTemplate).not.toHaveBeenCalled();
+  });
+
+  it("POST prompt-templates 接受 video 产物与视频投放位置", async () => {
+    const { res } = await request("/api/admin/prompt-templates", {
+      method: "POST",
+      body: JSON.stringify({
+        ...editableTemplate,
+        id: "customVideo",
+        outputType: "video",
+        placements: ["video-node-toolbar", "video-preset-menu", "video-node-toolbar"],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(mocks.createPromptTemplate).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      {
+        ...editableTemplate,
+        outputType: "video",
+        placements: ["video-preset-menu", "video-node-toolbar"],
+      },
+    );
+  });
+
+  it("POST prompt-templates 产物类型不限制投放：文本可放预设菜单、视频/图片可放工具栏", async () => {
+    const cases = [
+      { ...editableTemplate, outputType: "text", placements: ["image-preset-menu"] },
+      {
+        ...editableTemplate,
+        outputType: "video",
+        group: null,
+        order: null,
+        placements: ["image-node-toolbar"],
+      },
+      {
+        ...editableTemplate,
+        outputType: "image",
+        group: null,
+        order: null,
+        placements: ["video-node-toolbar"],
+      },
+    ];
+    for (const testCase of cases) {
+      mocks.createPromptTemplate.mockClear();
+      const { res } = await request("/api/admin/prompt-templates", {
+        method: "POST",
+        body: JSON.stringify(testCase),
+      });
+      expect(res.status).toBe(200);
+      expect(mocks.createPromptTemplate).toHaveBeenCalledWith(
+        { operatorId: OPERATOR.id, ip: IP },
+        testCase,
+      );
+    }
+  });
+
+  it("PUT prompt-templates/:id：只传递可编辑字段，id 参数透传并映射 AdminError", async () => {
+    const { res } = await request("/api/admin/prompt-templates/reverse", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...editableTemplate,
+        id: "hacked",
+        outputType: "text",
+        isBuiltin: false,
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(mocks.updatePromptTemplate).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      "reverse",
+      editableTemplate,
+    );
+
+    mocks.updatePromptTemplate.mockRejectedValueOnce(
+      new AdminError(404, "admin.prompt_template_not_found"),
+    );
+    const missing = await request("/api/admin/prompt-templates/missing", {
+      method: "PUT",
+      body: JSON.stringify(editableTemplate),
+    });
+    expect(missing.res.status).toBe(404);
+    expect(missing.body).toEqual({ error: "admin.prompt_template_not_found" });
+  });
+
+  it("POST prompt-templates 服务层非法分组映射为 422 错误码", async () => {
+    mocks.createPromptTemplate.mockRejectedValueOnce(
+      new AdminError(422, "common.invalid_request"),
+    );
+    const { res, body } = await request("/api/admin/prompt-templates", {
+      method: "POST",
+      body: JSON.stringify({ ...editableTemplate, outputType: "image" }),
+    });
+    expect(res.status).toBe(422);
+    expect(body).toEqual({ error: "common.invalid_request" });
+  });
+
+  it("DELETE prompt-templates/:id：透传 ctx/id 并映射内置保护错误", async () => {
+    const deleted = await request("/api/admin/prompt-templates/custom", { method: "DELETE" });
+    expect(deleted.res.status).toBe(200);
+    expect(mocks.deletePromptTemplate).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      "custom",
+    );
+    expect(deleted.body).toEqual({ code: 200, data: { id: "custom" }, msg: "success" });
+
+    mocks.deletePromptTemplate.mockRejectedValueOnce(
+      new AdminError(409, "admin.prompt_template_builtin_protected"),
+    );
+    const builtin = await request("/api/admin/prompt-templates/reverse", { method: "DELETE" });
+    expect(builtin.res.status).toBe(409);
+    expect(builtin.body).toEqual({ error: "admin.prompt_template_builtin_protected" });
+  });
+
+  it("分组创建/更新校验与透传，删除映射错误码", async () => {
+    const created = await request("/api/admin/prompt-template-groups", {
+      method: "POST",
+      body: JSON.stringify({ ...groupBody, label: { zh: "  自定义分组  ", en: " Custom Group " }, id: "hack", isBuiltin: true }),
+    });
+    expect(created.res.status).toBe(200);
+    expect(mocks.createPromptTemplateGroup).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      groupBody,
+    );
+    expect(created.body).toEqual({ code: 200, data: { group: { id: "grp_1" } }, msg: "success" });
+
+    const updated = await request("/api/admin/prompt-template-groups/view", {
+      method: "PUT",
+      body: JSON.stringify(groupBody),
+    });
+    expect(updated.res.status).toBe(200);
+    expect(mocks.updatePromptTemplateGroup).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      "view",
+      groupBody,
+    );
+
+    for (const invalid of [
+      { ...groupBody, column: 0 },
+      { ...groupBody, order: 0 },
+      { ...groupBody, column: 2_147_483_648 },
+      { ...groupBody, order: 2_147_483_648 },
+      { ...groupBody, label: { zh: "x", en: " " } },
+    ]) {
+      const response = await request("/api/admin/prompt-template-groups", {
+        method: "POST",
+        body: JSON.stringify(invalid),
+      });
+      expect(response.res.status).toBe(422);
+      expect(response.body).toEqual({ error: "common.invalid_request" });
+    }
+    const malformed = await request("/api/admin/prompt-template-groups/view", {
+      method: "PUT",
+      body: "[",
+    });
+    expect(malformed.res.status).toBe(400);
+    expect(malformed.body).toEqual({ error: "common.invalid_json" });
+    expect(mocks.createPromptTemplateGroup).toHaveBeenCalledTimes(1);
+    expect(mocks.updatePromptTemplateGroup).toHaveBeenCalledTimes(1);
+
+    const deleted = await request("/api/admin/prompt-template-groups/grp_1", { method: "DELETE" });
+    expect(deleted.res.status).toBe(200);
+    expect(deleted.body).toEqual({ code: 200, data: { id: "grp_1" }, msg: "success" });
+
+    mocks.deletePromptTemplateGroup.mockRejectedValueOnce(
+      new AdminError(409, "admin.prompt_template_group_in_use"),
+    );
+    const inUse = await request("/api/admin/prompt-template-groups/grp_1", { method: "DELETE" });
+    expect(inUse.res.status).toBe(409);
+    expect(inUse.body).toEqual({ error: "admin.prompt_template_group_in_use" });
+  });
+
+  it("功能提示词列表与更新：仅接受 template，映射 404/422 错误", async () => {
+    const list = await request("/api/admin/prompt-feature-prompts");
+    expect(list.res.status).toBe(200);
+    expect(mocks.listFeaturePrompts).toHaveBeenCalledTimes(1);
+    expect(list.body).toEqual({ code: 200, data: { prompts: [] }, msg: "success" });
+
+    const updated = await request("/api/admin/prompt-feature-prompts/lighting", {
+      method: "PUT",
+      body: JSON.stringify({
+        template: "Light {{direction}}",
+        id: "hack",
+        name: "hack",
+        required: [],
+      }),
+    });
+    expect(updated.res.status).toBe(200);
+    expect(mocks.updateFeaturePrompt).toHaveBeenCalledWith(
+      { operatorId: OPERATOR.id, ip: IP },
+      "lighting",
+      { template: "Light {{direction}}" },
+    );
+
+    for (const invalid of [{}, { template: "   " }, { template: 42 }]) {
+      const response = await request("/api/admin/prompt-feature-prompts/lighting", {
+        method: "PUT",
+        body: JSON.stringify(invalid),
+      });
+      expect(response.res.status).toBe(422);
+      expect(response.body).toEqual({ error: "common.invalid_request" });
+    }
+    expect(mocks.updateFeaturePrompt).toHaveBeenCalledTimes(1);
+
+    mocks.updateFeaturePrompt.mockRejectedValueOnce(
+      new AdminError(404, "admin.prompt_feature_prompt_not_found"),
+    );
+    const missing = await request("/api/admin/prompt-feature-prompts/unknown", {
+      method: "PUT",
+      body: JSON.stringify({ template: "Body" }),
+    });
+    expect(missing.res.status).toBe(404);
+    expect(missing.body).toEqual({ error: "admin.prompt_feature_prompt_not_found" });
+
+    mocks.updateFeaturePrompt.mockRejectedValueOnce(
+      new AdminError(422, "common.invalid_request"),
+    );
+    const semantic = await request("/api/admin/prompt-feature-prompts/lighting", {
+      method: "PUT",
+      body: JSON.stringify({ template: "Missing placeholders" }),
+    });
+    expect(semantic.res.status).toBe(422);
+    expect(semantic.body).toEqual({ error: "common.invalid_request" });
   });
 });

@@ -405,9 +405,8 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 | --- | --- |
 | `server/resources/model-ui.json` | 定义各能力可编辑的参数、默认值、选项和请求字段映射 |
 | `server/resources/provider-presets.json` | 保存常用供应商预设 |
-| `server/resources/prompt-template.json` | 管理 Prompt 模板 |
 
-模型供应商和模型能力主要通过 Web 设置中心配置；JSON 资源适合维护参数结构、预设与 Prompt 模板。`RESOURCES_DIR` 指向的 JSON 配置支持按文件修改时间热更新。
+模型供应商和模型能力主要通过 Web 设置中心配置；画布提示词模板与功能提示词存储在 PostgreSQL（由迁移播种和管理后台维护），不属于 JSON 资源。JSON 资源适合维护参数结构与供应商预设，`RESOURCES_DIR` 指向的 JSON 配置支持按文件修改时间热更新。
 
 ## API 概览
 

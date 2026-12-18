@@ -9,6 +9,7 @@ export {
   createImageNodeFromRef,
   createVideoNodeFromRef,
   DERIVED_BASE_GAP_Y,
+  promptNodeFactoryForType,
   spawnPromptDerivedNode,
 } from "./derived-node";
 export { pickFiles } from "./pick-files";

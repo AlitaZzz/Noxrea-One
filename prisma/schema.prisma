@@ -417,8 +417,8 @@ model SystemSetting {
 model AdminAuditLog {
   id         Int      @id @default(autoincrement())
   operatorId Int      @map("operator_id")
-  action     String   @map("action") // settings.save | user.disable | user.enable | user.role_change | user.quota_override_set | user.quota_override_clear | user.revoke_sessions
-  targetType String   @map("target_type") // settings | user
+  action     String   @map("action") // settings.save | user.disable | user.enable | user.role_change | user.quota_override_set | user.quota_override_clear | user.revoke_sessions | prompt_template.create | prompt_template.update | prompt_template.delete | prompt_template_group.create | prompt_template_group.update | prompt_template_group.delete | prompt_feature_prompt.update
+  targetType String   @map("target_type") // settings | user | prompt_template | prompt_template_group | prompt_feature_prompt
   targetId   String   @map("target_id")
   before     Json?    @map("before")
   after      Json?    @map("after")
@@ -428,4 +428,76 @@ model AdminAuditLog {
   @@index([createdAt])
   @@index([targetType, targetId])
   @@map("admin_audit_logs")
+}
+
+// ──────────────────────────────────────────
+// 14. PromptTemplateGroup（画布提示词模板全局分组，specs/canvas/prompt-template-catalog.md）
+// ──────────────────────────────────────────
+model PromptTemplateGroup {
+  id        String   @id @map("id")
+  labelZh   String   @map("label_zh")
+  labelEn   String   @map("label_en")
+  column    Int      @map("column")
+  sortOrder Int      @map("sort_order")
+  isBuiltin Boolean  @default(false) @map("is_builtin")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  templates PromptTemplate[]
+
+  @@index([column, sortOrder, id])
+  @@map("prompt_template_groups")
+}
+
+// ──────────────────────────────────────────
+// 15. PromptTemplate（画布提示词模板）
+// ──────────────────────────────────────────
+model PromptTemplate {
+  id           String   @id @map("id") // 内置模板为迁移播种稳定 ID；自定义模板由服务端生成 tpl_<随机串>，创建后不可变
+  outputType   String   @map("output_type") // image | text | video；决定画布使用形态/派生节点类型，不限制投放位置
+  // 预设菜单分组与组内排序：仅投放到预设菜单入口（image-preset-menu / video-preset-menu）的模板必填；
+  // 仅投放到节点工具栏或未投放时为 null，不占用分组引用。
+  groupId      String?  @map("group_id")
+  labelZh      String   @map("label_zh")
+  labelEn      String   @map("label_en")
+  descriptionZh String @map("description_zh")
+  descriptionEn String @map("description_en")
+  iconKey      String   @map("icon_key")
+  sortOrder    Int?     @map("sort_order")
+  template     String   @map("template")
+  isBuiltin    Boolean  @default(false) @map("is_builtin")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  group      PromptTemplateGroup?     @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  placements PromptTemplatePlacement[]
+
+  @@index([groupId, sortOrder, id])
+  @@map("prompt_templates")
+}
+
+// ──────────────────────────────────────────
+// 16. PromptTemplatePlacement（模板投放入口；四项入口均为普通多对多，入口集合见迁移与共享契约）
+// ──────────────────────────────────────────
+model PromptTemplatePlacement {
+  templateId String @map("template_id")
+  surface    String @map("surface") // image-preset-menu | image-node-toolbar | video-preset-menu | video-node-toolbar
+
+  template PromptTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@id([templateId, surface])
+  @@index([surface])
+  @@map("prompt_template_placements")
+}
+
+// ──────────────────────────────────────────
+// 17. FeaturePrompt（功能提示词正文；元数据与占位符契约由服务端代码注册表定义）
+// ──────────────────────────────────────────
+model FeaturePrompt {
+  id        String   @id @map("id") // lighting | angle
+  template  String   @map("template")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("feature_prompts")
 }

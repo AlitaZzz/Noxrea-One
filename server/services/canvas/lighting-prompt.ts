@@ -1,9 +1,9 @@
 /**
  * 打光提示词插值。
  * 把光照面板传来的原始参数（intensity/azimuth/elevation + kelvin 或 color）映射为
- * 摄影语言描述词，再填入 prompt-template.json 中 lighting 模板的 {{占位符}}。
+ * 摄影语言描述词，再填入 feature_prompts 表 lighting 行的 {{占位符}}。
  * 前端不做语义翻译，方位、色温等英文描述全部在此完成，
- * 模板文案本身可热更新（改 JSON 即生效），描述词分段规则改动需发版。
+ * 模板正文由管理后台维护、下一次请求即读到新内容；描述词分段规则改动需发版。
  */
 
 import { azimuthBase, clamp, num } from "./prompt-utils";

@@ -46,6 +46,10 @@
     "./canvas-summary": {
       "types": "./canvas-summary.ts",
       "default": "./canvas-summary.ts"
+    },
+    "./prompt-catalog": {
+      "types": "./prompt-catalog.ts",
+      "default": "./prompt-catalog.ts"
     }
   },
   "dependencies": {

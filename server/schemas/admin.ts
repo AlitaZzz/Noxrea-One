@@ -3,6 +3,14 @@
  * 仅约束传输形态；业务边界（配额整数范围、设置值域、管理员保护）由服务层判定。
  */
 import { taskStatusSchema } from "@leosa/shared";
+import {
+  PROMPT_CATALOG_ORDER_MAX,
+  PROMPT_ICON_KEYS,
+  PROMPT_OUTPUT_TYPES,
+  PROMPT_SURFACE_IDS,
+  isPromptMenuSurface,
+  normalizePromptPlacements,
+} from "@leosa/shared/prompt-catalog";
 import { z } from "zod";
 
 export const adminOverviewQuerySchema = z.object({
@@ -68,4 +76,71 @@ export const adminUserQuotaSchema = z.object({
 
 export const adminSettingsSaveSchema = z.object({
   changes: z.record(z.string(), z.string()),
+});
+
+// ── 画布提示词模板 / 分组 / 功能提示词（specs/canvas/prompt-template-catalog.md） ──
+
+const promptBilingualTextSchema = z.object({
+  zh: z.string().trim().min(1),
+  en: z.string().trim().min(1),
+});
+
+const promptTemplateEditableSchema = z
+  .object({
+    // 预设菜单分组与组内排序仅在投放到预设菜单入口时需要；仅工具栏/未投放时必须为 null。
+    group: z.string().min(1).nullable(),
+    label: promptBilingualTextSchema,
+    description: promptBilingualTextSchema,
+    iconKey: z.enum(PROMPT_ICON_KEYS),
+    order: z.number().int().min(1).max(PROMPT_CATALOG_ORDER_MAX).nullable(),
+    placements: z
+      .array(z.enum(PROMPT_SURFACE_IDS))
+      .transform((placements) => normalizePromptPlacements(placements)),
+    // 正文保留原始换行与空白，仅要求去空白后非空
+    template: z.string().refine((value) => value.trim().length > 0),
+  })
+  .superRefine((value, ctx) => {
+    const needsMenuGroup = value.placements.some((surface) => isPromptMenuSurface(surface));
+    if (needsMenuGroup) {
+      if (value.group === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["group"],
+          message: "投放到预设菜单时必须选择预设菜单分组",
+        });
+      }
+      if (value.order === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["order"],
+          message: "投放到预设菜单时必须填写组内排序",
+        });
+      }
+      return;
+    }
+    if (value.group !== null || value.order !== null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["group"],
+        message: "未投放到预设菜单时分组与排序必须为空",
+      });
+    }
+  });
+
+export const adminPromptTemplateCreateSchema = promptTemplateEditableSchema.and(
+  z.object({
+    outputType: z.enum(PROMPT_OUTPUT_TYPES),
+  }),
+);
+
+export const adminPromptTemplateUpdateSchema = promptTemplateEditableSchema;
+
+export const adminPromptTemplateGroupSchema = z.object({
+  label: promptBilingualTextSchema,
+  column: z.number().int().min(1).max(PROMPT_CATALOG_ORDER_MAX),
+  order: z.number().int().min(1).max(PROMPT_CATALOG_ORDER_MAX),
+});
+
+export const adminFeaturePromptUpdateSchema = z.object({
+  template: z.string().refine((value) => value.trim().length > 0),
 });

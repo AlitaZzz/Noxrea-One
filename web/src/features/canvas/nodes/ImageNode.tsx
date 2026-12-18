@@ -24,7 +24,6 @@ import ConnectionSideRail from "@/features/canvas/controls/ConnectionSideRail";
 import AnnotationPanel from "@/features/canvas/editing/AnnotationPanel";
 import CropPanel from "@/features/canvas/editing/CropPanel";
 import { useGridSplit } from "@/features/canvas/editing/GridSplitter";
-import { createImageNode, createTextNode } from "@/features/canvas/node-defaults";
 import CanvasImage from "@/features/canvas/shared/CanvasImage";
 import { acceptsInput } from "@/features/canvas/shared/connection-rules";
 import { imagePlacementStyle, layoutMultiImages } from "@/features/canvas/shared/image-visibility";
@@ -33,7 +32,12 @@ import MediaPreviewOverlay, { type PreviewItem } from "@/features/canvas/shared/
 import { localizeText, presetTokenOf, usePromptPresets } from "@/features/canvas/shared/prompt-presets";
 import { markDirtyImmediate,useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { ImageNode as ImageNodeType, ImageNodeData } from "@/features/canvas/types";
-import { runMediaUpload, spawnPromptDerivedNode, useNodeUpload } from "@/features/canvas/upload";
+import {
+  promptNodeFactoryForType,
+  runMediaUpload,
+  spawnPromptDerivedNode,
+  useNodeUpload,
+} from "@/features/canvas/upload";
 import { useUploadProgress } from "@/features/canvas/upload/upload-progress-store";
 import { EventNames, isGenerating, NODE_TYPE } from "@/lib/constants";
 import { fileRefUrl } from "@/lib/file-url";
@@ -248,7 +252,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
 
   const handleGridSplit = useGridSplit(id, mediaUrl);
 
-  // 模板目录（与生成面板 / 工具条同一数据源）：按条目 target 决定派生节点类型，
+  // 模板目录（与生成面板 / 工具条同一数据源）：按条目 outputType 决定派生节点类型，
   // 统一写入令牌（chip 展示，提交时展开）
   const { data: promptTemplates } = usePromptPresets();
 
@@ -256,10 +260,11 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
     if (!src) return;
     const entry = (promptTemplates ?? []).find((p) => p.id === templateId);
     if (!entry) return;
+    // 产物类型只决定派生节点类型（图片/文本/视频），不限制来源节点与工具栏入口
     const created = spawnPromptDerivedNode(
       id,
       presetTokenOf(entry.id),
-      entry.target === "text" ? createTextNode : createImageNode,
+      promptNodeFactoryForType(entry.outputType),
       useCanvasStore.getState(),
       { label: localizeText(entry.label, i18n.language) },
     );

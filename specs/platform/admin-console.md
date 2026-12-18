@@ -1,6 +1,6 @@
 # 管理后台（Admin Console）
 
-状态：已实现（2026-12-17 用户确认验收并更新状态；首期：概览 / 用户管理 / 系统设置，以及扩展：系统健康 / 生成任务 / 存储与文件（D12 / D13 / D15 / D16）均已实现并提交推送。决策 D1–D16 见「已确认决策」；后续版本「模型资源页」尚未立项）
+状态：已实现（2026-12-17 用户确认验收并更新状态；首期：概览 / 用户管理 / 系统设置，以及扩展：系统健康 / 生成任务 / 存储与文件（D12 / D13 / D15 / D16）均已实现并提交推送。决策 D1–D16 见「已确认决策」；后续版本「模型资源页」尚未立项；2026-12-18 同步配置组新增「提示词模板」页，其实现与契约见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)）
 
 ## 目标
 
@@ -40,7 +40,7 @@
 
 后续版本（尚未立项，入口不加入导航）：
 
-- 模型资源页 `/admin/resources`：`server/resources/*.json`（模型 UI、供应商预设、提示词模板）只读展示。
+- 模型资源页 `/admin/resources`：`server/resources/*.json`（模型 UI、供应商预设）只读展示。
 
 ## 非目标
 
@@ -65,7 +65,7 @@
 - 存储配额（[server/services/storage/quota.ts](../../server/services/storage/quota.ts)）：仅全局默认 `storage.quota.default_mb`（0 = 不限量），无按用户覆盖；[storage-user-quota.md](../storage/storage-user-quota.md) 规则 2「配额值承载（已确认决策 2）」预留了 `users.quota_bytes BIGINT NULL`（NULL = 跟随全局，`COALESCE(user, global)`）形状并注明「实现与写入口随管理端阶段交付」，当前未迁移该列。
 - 密码与凭证（[server/services/user/change-password.ts](../../server/services/user/change-password.ts)、[server/http/routes/auth.ts](../../server/http/routes/auth.ts)）：密码以 bcrypt 哈希存储；用户改密只能经账号设置（校验旧密码）完成，改密后递增 `tokenVersion` 并经 `invalidateAuthSnapshot` 使旧令牌立即失效；不存在任何密码重置 / 找回接口或脚本；`User.emailVerifiedAt` 字段存在但邮箱验证流程尚未落地（schema 注释：email「不用于登录或找回密码」）。
 - 维护命令：`npm run storage:provider-check` / `storage:audit` / `storage:gc` / `storage:migrate` / `storage:purge-legacy-*`。
-- 模型资源：`server/resources/model-ui.json`、`provider-presets.json`（4 个预设：Exellome / APIMart / Agnes / FHL）、`prompt-template.json`（5 个分组、14 个条目），按文件修改时间热更新。
+- 模型资源：`server/resources/model-ui.json`、`provider-presets.json`（4 个预设：Exellome / APIMart / Agnes / FHL），按文件修改时间热更新。提示词模板与功能提示词已改为 PostgreSQL 存储（迁移播种，见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md) 规则 1「数据模型、迁移播种与内置保护」），不属于模型资源页。
 - 服务端现有路由（`server/http/routes/`）中没有任何 `/api/admin/*` 接口。
 - 网关（[nginx.conf](../../nginx.conf)）：只按 `/api/` 与 `/` 分流到 api / web，`location /` 覆盖 `/admin`，`location /api/` 覆盖 `/api/admin/*`；后台不涉及网关改动。
 - 前端技术栈：Next.js 16 + React 19 + Tailwind CSS 4 + shadcn（radix-vega / neutral，`web/components.json`），根布局挂载 `CachedUserProvider`、`AppProviders`、`I18nProvider`，`(app)/layout.tsx` 负责会话恢复与语言同步。
@@ -93,7 +93,7 @@
 - 路由门：`proxy.ts` 的 `matcher` 增加 `/admin/:path*`；已在 `backendVerdict` 的 `/api/auth/me` 实测响应中读取 `user.role`，非 admin 重定向 `/project`；未登录沿用现有跳 `/login`。后端不可达时沿用 `WEB_AUTH_GATE_MODE` 现有策略，页面内管理接口各自以 401 / 403 兜底。
 - 登录后的默认落点保持 `/project` 不变（不按角色改写登录跳转）；后台内「返回创作台」固定指向 `/project`。
 
-## 信息架构（原型 7 个入口，均位于 `/admin` 之下）
+## 信息架构（原型 7 个入口 + 提示词模板页，均位于 `/admin` 之下）
 
 | 阶段 | 分组 | 入口 | 原型路径 | 数据来源（现状 / 待建） |
 | --- | --- | --- | --- | --- |
@@ -103,9 +103,10 @@
 | 扩展（D15） | 资源 | 生成任务 | `/admin/tasks` | 新增只读接口 `GET /api/admin/tasks`（列表 / 筛选 / 分页）、`GET /api/admin/tasks/summary`（状态与失败分类统计）、`GET /api/admin/tasks/:id`（详情）；仅只读，无写操作 |
 | 扩展（D16） | 资源 | 存储与文件 | `/admin/storage` | 新增只读接口 `GET /api/admin/storage`：`file_objects` 聚合与 Top 用户用量、`media_renditions` 状态统计与近期失败、运行后端与本地磁盘、GC 状态与存储 / 回收策略摘要；仅只读，无写操作 |
 | 首期 | 配置 | 系统设置 | `/admin/settings` | 63 个注册表键的分组读写（新增 admin 读写接口 + 跨项校验；保存即热更新、重启生效键逐键标注；写审计） |
-| 后续 | 配置 | 模型资源 | `/admin/resources` | `server/resources/*.json` 只读摘要 |
+| 2026-12-18 新增 | 配置 | 提示词模板 | `/admin/prompt-templates` | 画布模板、全局分组与功能提示词正文管理（PostgreSQL 存储；写审计；契约见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)） |
+| 后续 | 配置 | 模型资源 | `/admin/resources` | `server/resources/*.json` 只读摘要（仅模型 UI 与供应商预设） |
 
-首期导航包含「概览 / 用户管理 / 系统设置」三个入口；系统健康于 2026-12-17 按 D12 实现并加入运营组导航（展示范围按 D13 调整）；生成任务页按 D15 实现并加入资源组导航（位于用户管理之后）；存储与文件页按 D16 实现并加入资源组导航（位于生成任务之后）；模型资源入口在对应版本实现后再加入导航。原型 7 页保留作为后续页面设计参考。
+首期导航包含「概览 / 用户管理 / 系统设置」三个入口；系统健康于 2026-12-17 按 D12 实现并加入运营组导航（展示范围按 D13 调整）；生成任务页按 D15 实现并加入资源组导航（位于用户管理之后）；存储与文件页按 D16 实现并加入资源组导航（位于生成任务之后）；提示词模板页于 2026-12-18 加入配置组导航（位于系统设置之后，详见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)）；模型资源入口在对应版本实现后再加入导航。原型 7 页保留作为后续页面设计参考。
 
 ## 业务规则（已确认）
 
@@ -121,7 +122,7 @@
    - 界面：设置页逐键标注「热更新生效 / 重启生效」；保存包含重启生效键时明确提示「需重启全部后端实例」，其余保存成功提示「已保存并同步至全部实例」。
    - 刷新校验失败（库中值非法）：保留上次有效快照并记录错误日志，不使进程崩溃；启动时「库中值非法启动失败」语义不变。
 7. 写操作确认与不自动重试：禁用用户、吊销会话、修改 `storage.backend` 需二次确认；前端不自动重试任何管理写请求，失败后须重新拉取服务端状态再允许再次操作；服务端写接口按目标状态语义设计（避免部分成功语义）。
-8. 审计（已确认，D4）：新增 `admin_audit_logs` 表；所有管理员写操作（设置保存、启停、角色、配额、吊销会话）记录操作者、动作、目标、变更前后值摘要（密钥脱敏）、IP、时间；审计写入与业务写入同事务，审计失败则业务失败。
+8. 审计（已确认，D4）：新增 `admin_audit_logs` 表；所有管理员写操作（设置保存、启停、角色、配额、吊销会话）记录操作者、动作、目标、变更前后值摘要（密钥脱敏）、IP、时间；审计写入与业务写入同事务，审计失败则业务失败。提示词模板管理的审计动作与目标类型：`prompt_template.create` / `prompt_template.update` / `prompt_template.delete`（`targetType = prompt_template`）、`prompt_template_group.create` / `prompt_template_group.update` / `prompt_template_group.delete`（`targetType = prompt_template_group`）、`prompt_feature_prompt.update`（`targetType = prompt_feature_prompt`）；快照内容与事务规则见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md) 规则 7「管理接口、校验与审计」。
 9. 只读边界：生成任务（D15）、存储与文件（D16）、模型资源、健康页均为只读；任务页不提供取消 / 重试 / 删除（D15 已确认仅只读）；存储页仅展示观测与策略摘要，不提供任何维护写入口，存储维护与后端迁移仍走 CLI（D16 已确认）。
 10. 用户配额覆盖（已确认，D7）：在全局默认 `storage.quota.default_mb` 之外，用户管理可对单个用户设置专属存储配额：
     - 生效值：`users.quota_bytes` 非 NULL 时取该值，NULL 时跟随全局默认（`storage.quota.default_mb × 1024 × 1024`，沿用 [storage-user-quota.md](../storage/storage-user-quota.md) 规则 2「配额值承载（已确认决策 2）」的 `COALESCE(user, global)` 形状）。覆盖值以 MB 编辑、换算为字节存入 `quota_bytes`（整数 ≥ 0，上限同全局默认的配额上限换算）；`0` = 不限量（沿用全局哨兵语义）。

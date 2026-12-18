@@ -22,16 +22,17 @@ vi.mock("@/lib/use-file-access-url", () => import("@/__tests__/test-utils/file-a
 
 const {
   captureFrameApi, createImageNodeFromRef, createVideoNodeFromRef, createAudioNodeFromRef,
-  commitDerivedNodes,
+  commitDerivedNodes, spawnPromptDerivedNode,
   serverExtractClip, tryClipOnClient, serverCropVideo, tryCropOnClient,
   serverDetachAudio, tryDetachAudioOnClient, playbackError, imageResult, posterRequests,
-  readyResults,
+  readyResults, presetsState,
 } = vi.hoisted(() => ({
   captureFrameApi: vi.fn(),
   commitDerivedNodes: vi.fn(),
   createImageNodeFromRef: vi.fn(),
   createVideoNodeFromRef: vi.fn(),
   createAudioNodeFromRef: vi.fn(),
+  spawnPromptDerivedNode: vi.fn(),
   serverExtractClip: vi.fn(),
   tryClipOnClient: vi.fn(),
   serverCropVideo: vi.fn(),
@@ -44,17 +45,39 @@ const {
   // CanvasImage 的 stale 同步 effect 会被无限触发）
   readyResults: new Map<string, { status: "ready"; url: string }>(),
   posterRequests: [] as string[],
+  presetsState: {
+    entries: [] as Array<{
+      id: string;
+      outputType: "image" | "text" | "video";
+      group: string | null;
+      label: { zh: string; en: string };
+      description: { zh: string; en: string };
+      order: number | null;
+      template: string;
+      iconKey: string;
+      placements: Array<"video-preset-menu" | "video-node-toolbar" | "image-node-toolbar">;
+    }>,
+  },
 }));
-vi.mock("react-i18next", async (original) => ({ ...await original<typeof import("react-i18next")>(), useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", async (original) => ({ ...await original<typeof import("react-i18next")>(), useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }) }));
 vi.mock("@/components/ui/use-app-feedback", () => ({ useAppFeedback: () => ({ notification: { error: playbackError, warning: vi.fn() } }) }));
 vi.mock("@/entities/asset", () => ({ addAsset: vi.fn() }));
-vi.mock("@/features/canvas/upload", () => ({
-  useNodeUpload: () => vi.fn(),
-  createImageNodeFromRef,
-  createVideoNodeFromRef,
-  createAudioNodeFromRef,
-  commitDerivedNodes,
-  DERIVED_BASE_GAP_Y: 20,
+vi.mock("@/features/canvas/upload", async () => {
+  const { promptNodeFactoryForType } = await import("@/features/canvas/upload/derived-node");
+  return {
+    promptNodeFactoryForType,
+    useNodeUpload: () => vi.fn(),
+    createImageNodeFromRef,
+    createVideoNodeFromRef,
+    createAudioNodeFromRef,
+    commitDerivedNodes,
+    spawnPromptDerivedNode,
+    DERIVED_BASE_GAP_Y: 20,
+  };
+});
+vi.mock("@/features/canvas/shared/prompt-presets", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/canvas/shared/prompt-presets")>()),
+  usePromptPresets: () => ({ data: presetsState.entries }),
 }));
 vi.mock("@/features/canvas/api/file-api", async (original) => ({
   ...await original<typeof import("@/features/canvas/api/file-api")>(),
@@ -203,6 +226,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,frame");
   captureFrameApi.mockResolvedValue(jsonResponse({ data: { frame_key: FRAME_KEY, url: "/frame.jpg", time: 32.9, width: 1280, height: 720 } }));
+  spawnPromptDerivedNode.mockReset().mockReturnValue({ id: "derived" });
+  presetsState.entries = [];
 });
 afterEach(() => { cleanup(); resetFileAccessPending(); useCanvasStore.setState(useCanvasStore.getInitialState(), true); vi.restoreAllMocks(); vi.resetAllMocks(); vi.useRealTimers(); });
 
@@ -721,5 +746,92 @@ describe("VideoNode 编辑会话", () => {
     expect(createAudioNodeFromRef).not.toHaveBeenCalled();
     expect(playbackError).toHaveBeenCalled();
     expect(useCanvasStore.getState().nodes).toHaveLength(1);
+  });
+});
+
+describe("VideoNode create-template", () => {
+  function videoPreset(id: string, overrides: Partial<(typeof presetsState.entries)[number]> = {}) {
+    return {
+      id,
+      outputType: "video" as const,
+      group: "g",
+      label: { zh: id, en: id },
+      description: { zh: "", en: "" },
+      order: 1,
+      template: "body",
+      iconKey: "wand",
+      placements: ["video-preset-menu" as const],
+      ...overrides,
+    };
+  }
+  function dispatchCreateTemplate(templateId: string) {
+    act(() => {
+      window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, {
+        detail: { nodeId: "video", action: "create-template", templateId },
+      }));
+    });
+  }
+
+  it("视频模板派生视频节点并写入令牌与本地化名称", async () => {
+    presetsState.entries = [
+      videoPreset("video-kit", {
+        group: null,
+        order: null,
+        label: { zh: "视频模板", en: "Video Kit" },
+        placements: ["video-node-toolbar"],
+      }),
+    ];
+    render(<Scene />);
+    await flushMicrotasks();
+
+    dispatchCreateTemplate("video-kit");
+    expect(spawnPromptDerivedNode).toHaveBeenCalledTimes(1);
+    const [sourceId, prompt, factory, storeApi, options] = spawnPromptDerivedNode.mock.calls[0];
+    expect(sourceId).toBe("video");
+    expect(prompt).toBe("@[preset:video-kit]");
+    expect(storeApi.nodes[0].id).toBe("video");
+    expect(options).toEqual({ label: "视频模板" });
+    const created = factory({ x: 0, y: 0 });
+    expect(created.type).toBe("video-node");
+    expect(created.data.genSettings.kind).toBe("video");
+  });
+
+  it("文本模板派生文本节点，图片模板按产物类型派生图片节点，未知模板不创建节点", async () => {
+    presetsState.entries = [
+      videoPreset("reverse", {
+        outputType: "text",
+        group: null,
+        order: null,
+        label: { zh: "反推提示词", en: "Reverse Prompt" },
+        placements: ["video-node-toolbar"],
+      }),
+      videoPreset("image-kit", {
+        outputType: "image",
+        group: "g",
+        order: 1,
+        label: { zh: "图片模板", en: "Image Kit" },
+        placements: ["video-preset-menu"],
+      }),
+    ];
+    render(<Scene />);
+    await flushMicrotasks();
+
+    dispatchCreateTemplate("reverse");
+    expect(spawnPromptDerivedNode).toHaveBeenCalledTimes(1);
+    const [, prompt, factory, , options] = spawnPromptDerivedNode.mock.calls[0];
+    expect(prompt).toBe("@[preset:reverse]");
+    expect(options).toEqual({ label: "反推提示词" });
+    expect(factory({ x: 0, y: 0 }).type).toBe("text-node");
+
+    // 来源节点为视频不限制模板产物类型：图片模板派生图片节点
+    dispatchCreateTemplate("image-kit");
+    expect(spawnPromptDerivedNode).toHaveBeenCalledTimes(2);
+    const [, imagePrompt, imageFactory, , imageOptions] = spawnPromptDerivedNode.mock.calls[1];
+    expect(imagePrompt).toBe("@[preset:image-kit]");
+    expect(imageOptions).toEqual({ label: "图片模板" });
+    expect(imageFactory({ x: 0, y: 0 }).type).toBe("image-node");
+
+    dispatchCreateTemplate("missing");
+    expect(spawnPromptDerivedNode).toHaveBeenCalledTimes(2);
   });
 });

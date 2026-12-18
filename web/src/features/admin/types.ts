@@ -2,6 +2,7 @@
  * 管理后台前端类型（对齐 server/services/admin 响应契约，specs/platform/admin-console.md）。
  * 传输层日期均为 ISO 字符串。
  */
+import type { PromptIconKey, PromptOutputType, PromptSurface } from "@leosa/shared/prompt-catalog";
 
 export type AdminRole = "admin" | "user";
 export type AdminUserStatus = "active" | "disabled";
@@ -439,4 +440,92 @@ export interface AdminTaskDetail {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// ── 提示词模板与功能提示词（specs/canvas/prompt-template-catalog.md） ──
+
+export interface AdminPromptBilingualText {
+  zh: string;
+  en: string;
+}
+
+export interface AdminPromptTemplateGroup {
+  id: string;
+  label: AdminPromptBilingualText;
+  column: number;
+  order: number;
+  isBuiltin: boolean;
+  templateCount: number;
+  updatedAt: string;
+}
+
+export interface AdminPromptTemplate {
+  id: string;
+  outputType: PromptOutputType;
+  /** 预设菜单分组；仅投放到预设菜单时非空 */
+  group: string | null;
+  label: AdminPromptBilingualText;
+  description: AdminPromptBilingualText;
+  /** 组内排序；仅投放到预设菜单时非空 */
+  order: number | null;
+  template: string;
+  iconKey: string;
+  placements: PromptSurface[];
+  isBuiltin: boolean;
+  updatedAt: string;
+}
+
+export interface AdminPromptTemplatesResponse {
+  groups: AdminPromptTemplateGroup[];
+  templates: AdminPromptTemplate[];
+}
+
+export interface AdminPromptTemplateWriteInput {
+  group: string | null;
+  label: AdminPromptBilingualText;
+  description: AdminPromptBilingualText;
+  iconKey: PromptIconKey;
+  order: number | null;
+  placements: PromptSurface[];
+  template: string;
+}
+
+export interface AdminPromptTemplateCreateInput extends AdminPromptTemplateWriteInput {
+  outputType: PromptOutputType;
+}
+
+export interface AdminPromptTemplateSaveResponse {
+  template: AdminPromptTemplate;
+}
+
+export interface AdminPromptTemplateGroupInput {
+  label: AdminPromptBilingualText;
+  column: number;
+  order: number;
+}
+
+export interface AdminPromptTemplateGroupResponse {
+  group: AdminPromptTemplateGroup;
+}
+
+export interface AdminPromptTemplateDeleteResponse {
+  id: string;
+}
+
+export interface AdminFeaturePromptItem {
+  id: string;
+  name: AdminPromptBilingualText;
+  description: AdminPromptBilingualText;
+  consumer: AdminPromptBilingualText;
+  required: string[];
+  template: string;
+  updatedAt: string;
+}
+
+export interface AdminFeaturePromptsResponse {
+  prompts: AdminFeaturePromptItem[];
+}
+
+export interface AdminFeaturePromptResponse {
+  prompt: AdminFeaturePromptItem;
 }

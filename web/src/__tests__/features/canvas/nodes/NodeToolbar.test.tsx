@@ -12,12 +12,74 @@ interface NodeFixture {
   data: Record<string, unknown>;
 }
 
-const { dispatchNodeAction, canvasState } = vi.hoisted(() => ({
-  dispatchNodeAction: vi.fn(),
-  canvasState: {
-    nodes: [{ id: "image-1", data: { src: "/image.png" } }] as NodeFixture[],
-  },
-}));
+interface QuickTemplateFixture {
+  id: string;
+  label: { zh: string; en: string };
+  description: { zh: string; en: string };
+  iconKey: string;
+}
+
+interface CatalogFixture {
+  groups: Array<{ id: string; label: { en: string; zh: string }; column: number; order: number }>;
+  entries: Array<{
+    id: string;
+    outputType: "image" | "text" | "video";
+    group: string;
+    label: { en: string; zh: string };
+    description: { en: string; zh: string };
+    order: number;
+    template: string;
+    iconKey: string;
+    placements: Array<"image-preset-menu" | "video-preset-menu" | "image-node-toolbar" | "video-node-toolbar">;
+  }>;
+}
+
+const { dispatchNodeAction, canvasState, promptState, defaultCatalogs } = vi.hoisted(() => {
+  const defaultCatalogs: Record<"image" | "video", CatalogFixture> = {
+    image: {
+      groups: [{ id: "views", label: { en: "Views", zh: "Views" }, column: 1, order: 1 }],
+      entries: [{
+        id: "characterThreeView",
+        outputType: "image",
+        group: "views",
+        label: { en: "Character views", zh: "Character views" },
+        description: { en: "Reference", zh: "Reference" },
+        order: 1,
+        template: "t",
+        iconKey: "character-three-view",
+        placements: ["image-preset-menu"],
+      }],
+    },
+    video: {
+      groups: [{ id: "video-views", label: { en: "Video Views", zh: "Video Views" }, column: 1, order: 1 }],
+      entries: [{
+        id: "videoPreset",
+        outputType: "video",
+        group: "video-views",
+        label: { en: "Video views", zh: "Video views" },
+        description: { en: "Video reference", zh: "Video reference" },
+        order: 1,
+        template: "t",
+        iconKey: "wand",
+        placements: ["video-preset-menu"],
+      }],
+    },
+  };
+  return {
+    dispatchNodeAction: vi.fn(),
+    canvasState: {
+      nodes: [{ id: "image-1", data: { src: "/image.png" } }] as NodeFixture[],
+    },
+    promptState: {
+      catalogs: { image: defaultCatalogs.image, video: defaultCatalogs.video },
+      quickTemplates: {
+        "image-node-toolbar": [],
+        "video-node-toolbar": [],
+      } as Record<"image-node-toolbar" | "video-node-toolbar", QuickTemplateFixture[]>,
+    },
+    defaultCatalogs,
+  };
+});
 
 vi.mock("react-i18next", async (importOriginal) => ({
   ...await importOriginal<typeof import("react-i18next")>(),
@@ -39,10 +101,12 @@ vi.mock("@/features/canvas/stores/canvas-store", () => {
 vi.mock("@/features/canvas/shared/node-action", () => ({ dispatchNodeAction }));
 vi.mock("@/features/canvas/shared/prompt-presets", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/shared/prompt-presets")>(),
-  usePromptTemplateCatalog: () => ({ data: {
-    groups: [{ id: "views", label: { en: "Views", zh: "Views" }, column: 1, order: 1 }],
-    entries: [{ id: "characterThreeView", group: "views", label: { en: "Character views", zh: "Character views" }, description: { en: "Reference", zh: "Reference" } }],
-  } }),
+  usePromptTemplateCatalog: (surface: "image-preset-menu" | "video-preset-menu") => ({
+    data: surface === "image-preset-menu" ? promptState.catalogs.image : promptState.catalogs.video,
+  }),
+  useToolbarQuickTemplates: (surface: "image-node-toolbar" | "video-node-toolbar") => ({
+    data: promptState.quickTemplates[surface],
+  }),
 }));
 
 afterEach(() => {
@@ -50,6 +114,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   canvasState.nodes = [{ id: "image-1", data: { src: "/image.png" } }];
+  promptState.catalogs.image = defaultCatalogs.image;
+  promptState.catalogs.video = defaultCatalogs.video;
+  promptState.quickTemplates["image-node-toolbar"] = [];
+  promptState.quickTemplates["video-node-toolbar"] = [];
 });
 
 function renderToolbar() {
@@ -64,15 +132,19 @@ function renderToolbar() {
   return result.container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')[1];
 }
 
-function renderNode(nodeType: string, data: Record<string, unknown>) {
-  canvasState.nodes = [{ id: "node-1", data }];
-  return render(
+function toolbarElement(nodeType: string) {
+  return (
     <TooltipProvider>
       <NodeToolbar nodeId="node-1" nodeType={nodeType} gridOpen={false} dismissSignal={0}
         onShowInspector={vi.fn()} onOpenFrameStrip={vi.fn()} onOpenClipStrip={vi.fn()}
         onOpenAudioClip={vi.fn()} onOpenLighting={vi.fn()} onGridOpenChange={vi.fn()} />
-    </TooltipProvider>,
+    </TooltipProvider>
   );
+}
+
+function renderNode(nodeType: string, data: Record<string, unknown>) {
+  canvasState.nodes = [{ id: "node-1", data }];
+  return render(toolbarElement(nodeType));
 }
 
 describe("NodeToolbar content gate", () => {
@@ -175,6 +247,154 @@ describe("NodeToolbar creation menu", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Character views Reference" }), { key: "Escape" });
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("node.creation"));
+  });
+
+  it("hides the creation menu entry for a node whose preset surface has no presets", () => {
+    promptState.catalogs.image = { groups: [], entries: [] };
+    promptState.catalogs.video = { groups: [], entries: [] };
+    const image = renderNode("image-node", { src: "/image.png" });
+    // 图片节点仍保留网格选择入口（dialog 触发器），仅创作菜单入口隐藏
+    expect(image.container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
+    cleanup();
+    const video = renderNode("video-node", { src: "/video.mp4" });
+    expect(video.container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(0);
+  });
+
+  it("hides only the empty surface's entry and closes an open menu when its catalog becomes empty", async () => {
+    promptState.catalogs.image = { groups: [], entries: [] };
+    const image = renderNode("image-node", { src: "/image.png" });
+    expect(image.container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
+    cleanup();
+
+    promptState.catalogs.image = defaultCatalogs.image;
+    const { container, rerender } = renderNode("video-node", { src: "/video.mp4" });
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    fireEvent.click(trigger);
+    expect(screen.getByRole("button", { name: "Video views Video reference" })).toBeTruthy();
+
+    promptState.catalogs.video = { groups: [], entries: [] };
+    rerender(toolbarElement("video-node"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Video views Video reference" })).toBeNull());
+    expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(0);
+
+    promptState.catalogs.video = defaultCatalogs.video;
+    rerender(toolbarElement("video-node"));
+    expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Video views Video reference" })).toBeNull();
+  });
+});
+
+describe("NodeToolbar quick template buttons", () => {
+  it("renders one icon-only button per placed template in catalog order and dispatches each templateId", () => {
+    promptState.quickTemplates["image-node-toolbar"] = [
+      {
+        id: "quick-1",
+        label: { en: "Quick Preset", zh: "快捷预设" },
+        description: { en: "Quick description", zh: "快捷说明" },
+        iconKey: "character-four-view",
+      },
+      {
+        id: "quick-2",
+        label: { en: "Second Preset", zh: "第二预设" },
+        description: { en: "Second description", zh: "第二说明" },
+        iconKey: "wand",
+      },
+    ];
+    renderNode("image-node", { src: "/image.png" });
+
+    const first = screen.getByRole("button", { name: "Quick Preset" });
+    const second = screen.getByRole("button", { name: "Second Preset" });
+    expect(first.textContent).toBe("");
+    expect(second.textContent).toBe("");
+    expect(first.querySelector("svg")).not.toBeNull();
+    expect(second.querySelector("svg")).not.toBeNull();
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(dispatchNodeAction).toHaveBeenNthCalledWith(1, "node-1", "create-template", {
+      templateId: "quick-1",
+    });
+    expect(dispatchNodeAction).toHaveBeenNthCalledWith(2, "node-1", "create-template", {
+      templateId: "quick-2",
+    });
+  });
+
+  it("shows the localized template name in the quick button tooltip", async () => {
+    promptState.quickTemplates["image-node-toolbar"] = [
+      {
+        id: "quick-1",
+        label: { en: "Quick Preset", zh: "快捷预设" },
+        description: { en: "Quick description", zh: "快捷说明" },
+        iconKey: "character-four-view",
+      },
+    ];
+    renderNode("image-node", { src: "/image.png" });
+    window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+
+    const button = screen.getByRole("button", { name: "Quick Preset" });
+    act(() => button.focus());
+
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Quick Preset"));
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent(/Quick description/);
+  });
+
+  it("renders the video quick buttons as icon-only from the video-node-toolbar entry independently of the image entry", () => {
+    promptState.quickTemplates["image-node-toolbar"] = [
+      {
+        id: "image-quick",
+        label: { en: "Image Quick", zh: "图片快捷" },
+        description: { en: "Image quick description", zh: "图片快捷说明" },
+        iconKey: "character-four-view",
+      },
+    ];
+    promptState.quickTemplates["video-node-toolbar"] = [
+      {
+        id: "video-quick",
+        label: { en: "Video Quick", zh: "视频快捷" },
+        description: { en: "Video quick description", zh: "视频快捷说明" },
+        iconKey: "wand",
+      },
+    ];
+    renderNode("video-node", { src: "/video.mp4" });
+
+    expect(screen.queryByRole("button", { name: "Image Quick" })).toBeNull();
+    const button = screen.getByRole("button", { name: "Video Quick" });
+    expect(button.textContent).toBe("");
+    fireEvent.click(button);
+
+    expect(dispatchNodeAction).toHaveBeenCalledWith("node-1", "create-template", {
+      templateId: "video-quick",
+    });
+  });
+
+  it("hides the quick buttons when no template is placed on the toolbar entry", () => {
+    const { container } = renderNode("image-node", { src: "/image.png" });
+    expect(screen.queryByRole("button", { name: "Quick Preset" })).toBeNull();
+    // 工具栏快捷入口无投放只隐藏快捷按钮；预设菜单目录非空，创作菜单入口仍保留
+    expect(container.querySelectorAll('button[aria-haspopup="dialog"]').length).toBeGreaterThan(0);
+
+    const video = renderNode("video-node", { src: "/video.mp4" });
+    expect(screen.queryByRole("button", { name: "Video Quick" })).toBeNull();
+    // 视频节点无快捷按钮与占位反推按钮；预设菜单目录非空，创作菜单入口仍保留
+    expect(video.container.querySelectorAll('button[aria-haspopup="dialog"]').length).toBe(1);
+  });
+});
+
+describe("NodeToolbar video creation menu", () => {
+  it("consumes the video preset catalog and dispatches create-template", async () => {
+    const { container } = renderNode("video-node", { src: "/video.mp4" });
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    expect(trigger).not.toBeNull();
+
+    fireEvent.click(trigger!);
+    fireEvent.click(screen.getByRole("button", { name: "Video views Video reference" }));
+
+    await waitFor(() => expect(screen.queryByText("Video Views")).toBeNull());
+    expect(dispatchNodeAction).toHaveBeenCalledWith("node-1", "create-template", {
+      templateId: "videoPreset",
+    });
+    expect(screen.queryByText("Character views")).toBeNull();
   });
 });
 

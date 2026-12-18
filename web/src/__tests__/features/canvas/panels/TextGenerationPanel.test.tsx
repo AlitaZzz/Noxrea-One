@@ -4,13 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const { submit } = vi.hoisted(() => ({
+const { submit, usePromptTemplateCatalog } = vi.hoisted(() => ({
   submit: {
     beginRun: vi.fn(),
     isCurrent: () => true,
     invalidate: vi.fn(),
     submitWithOwner: vi.fn(),
   },
+  usePromptTemplateCatalog: vi.fn(() => ({ data: undefined })),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -51,9 +52,8 @@ vi.mock("@/features/canvas/shared/ref-order", () => ({
 }));
 
 vi.mock("@/features/canvas/shared/prompt-presets", () => ({
-  usePromptTemplateCatalog: () => ({ data: undefined }),
+  usePromptTemplateCatalog,
   expandPresetTokens: (text: string) => Promise.resolve(text),
-  replacePresetToken: (text: string) => text,
 }));
 
 vi.mock("@/features/canvas/hooks/use-node-upstream-refs", () => ({
@@ -98,7 +98,9 @@ vi.mock("@/features/canvas/shared/MentionPrompt", () => ({
   default: () => <textarea aria-label="prompt" />,
 }));
 
-vi.mock("@/features/canvas/shared/PresetMenuContent", () => ({ default: () => null }));
+vi.mock("@/features/canvas/shared/PresetMenuContent", () => ({
+  default: () => <div data-testid="preset-menu" />,
+}));
 vi.mock("@/features/canvas/shared/AudioRefCard", () => ({ default: () => null }));
 vi.mock("@/features/canvas/shared/VideoRefCard", () => ({ default: () => null }));
 vi.mock("@/features/canvas/shared/ImageRefCard", () => ({
@@ -129,5 +131,15 @@ describe("TextGenerationPanel reference chrome", () => {
     );
     expect(screen.getByTestId("image-ref")).toBeTruthy();
     expect(screen.getByTestId("text-ref")).toBeTruthy();
+  });
+
+  it("does not render the preset menu or load its catalog", () => {
+    render(
+      <TooltipProvider>
+        <TextGenerationPanel nodeId="text-node" active />
+      </TooltipProvider>,
+    );
+    expect(screen.queryByTestId("preset-menu")).toBeNull();
+    expect(usePromptTemplateCatalog).not.toHaveBeenCalled();
   });
 });

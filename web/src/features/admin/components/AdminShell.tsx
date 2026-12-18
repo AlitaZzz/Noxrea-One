@@ -12,6 +12,7 @@ import {
   HealthOutlined,
   PictureOutlined,
   SettingOutlined,
+  SnippetsOutlined,
   SpeedOutlined,
   UserOutlined,
 } from "@/components/ui/AppIcon";
@@ -63,7 +64,14 @@ const NAV_GROUPS: ReadonlyArray<{ labelKey: string; items: readonly AdminNavItem
   },
   {
     labelKey: "admin.nav.group.configuration",
-    items: [{ href: "/admin/settings", labelKey: "admin.nav.settings", icon: SettingOutlined }],
+    items: [
+      { href: "/admin/settings", labelKey: "admin.nav.settings", icon: SettingOutlined },
+      {
+        href: "/admin/prompt-templates",
+        labelKey: "admin.nav.promptTemplates",
+        icon: SnippetsOutlined,
+      },
+    ],
   },
 ];
 

@@ -10,10 +10,10 @@ import { createElement } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage, ResolvedVideo } from "@/components/media/ResolvedMedia";
-import { WaveIcon } from "@/components/ui/AppIcon";
+import { promptTemplateIconOf, WaveIcon } from "@/components/ui/AppIcon";
 
 import { useGenerationPanelActive } from "./generation-panel-active";
-import { findPreset, localizeText, presetIconOf, usePromptPresets } from "./prompt-presets";
+import { findPreset, localizeText, usePromptPresets } from "./prompt-presets";
 import { type ReferenceItemAttrs, refLabelKey, refThumbnailUrl } from "./reference";
 
 export default function MentionChip({ node }: NodeViewProps) {
@@ -26,10 +26,10 @@ export default function MentionChip({ node }: NodeViewProps) {
     const preset = presets ? findPreset(presets, item.presetId || "") : undefined;
     // 目录由画布门页预取，正常路径 presets 必然就绪；查不到 = 预设已被删除
     // （旧画布数据残留令牌）——显示占位文案而非裸 id，提交时 expandPresetTokens 会拒绝。
-    // 图标统一走 presetIconOf（未知 id 兜底 Wand2）
+    // 图标按模板 iconKey 解析（预设缺失或未知 iconKey 兜底 wand）
     return (
       <NodeViewWrapper as="span" className="mention-chip">
-        {createElement(presetIconOf(item.presetId || ""), { className: "mention-preset-icon" })}
+        {createElement(promptTemplateIconOf(preset?.iconKey), { className: "mention-preset-icon" })}
         <span>{preset ? localizeText(preset.label, i18n.language) : t("canvas.presetRemoved")}</span>
       </NodeViewWrapper>
     );

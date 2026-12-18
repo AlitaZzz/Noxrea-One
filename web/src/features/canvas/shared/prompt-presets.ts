@@ -1,29 +1,23 @@
 /**
  * 生成面板「预设」：提示词模板目录、令牌格式与展开逻辑。
  *
- * 图片 / 文本生成面板与节点工具条「创作」菜单共用同一批后端模板
- * （server/resources/prompt-template.json，按 target 区分节点类型），
- * 本模块提供共享目录查询、图标映射与提交前令牌展开。
+ * 图片/视频生成面板与对应节点工具条「创作」菜单共用同一份数据库模板目录
+ * （GET /api/canvas/prompt-templates），菜单投影只按 placements 入口过滤，
+ * 不按 outputType 限制（产物类型只决定模板在画布中的使用形态/派生节点类型）；
+ * 本模块提供共享目录查询、菜单/快捷按钮投影与提交前令牌展开。
  *
  * 目录只有一份 query 缓存（PROMPT_TEMPLATES_QUERY_KEY，全量目录），
- * target 差异在 select 侧投影；画布门页预取同一份，面板挂载时必然命中。
+ * 入口差异在 select 侧投影；画布门页预取同一份，面板挂载时必然命中。
  */
 "use client";
 
+import {
+  type PromptMenuSurface,
+  type PromptOutputType,
+  type PromptSurface,
+} from "@leosa/shared/prompt-catalog";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
-import type { ComponentType, CSSProperties } from "react";
 
-import { Wand2 } from "@/components/ui/AppIcon";
-import { Back5sIcon } from "@/components/ui/AppIcon";
-import { CharacterFaceThreeViewIcon } from "@/components/ui/AppIcon";
-import { CharacterFourViewIcon } from "@/components/ui/AppIcon";
-import { CharacterThreeViewIcon } from "@/components/ui/AppIcon";
-import { Forward3sIcon } from "@/components/ui/AppIcon";
-import { LightCorrectionIcon } from "@/components/ui/AppIcon";
-import { NineGridIcon } from "@/components/ui/AppIcon";
-import { ProductThreeViewIcon } from "@/components/ui/AppIcon";
-import { Storyboard4Icon } from "@/components/ui/AppIcon";
-import { Storyboard25Icon } from "@/components/ui/AppIcon";
 import { api } from "@/lib/api/client";
 
 export interface BilingualText {
@@ -31,17 +25,18 @@ export interface BilingualText {
   en: string;
 }
 
-export type PromptTarget = "image" | "text";
-
 export interface PromptPreset {
   id: string;
-  kind: "preset";
-  target: PromptTarget;
-  group: string;
+  outputType: PromptOutputType;
+  /** 预设菜单分组；仅工具栏/未投放模板为 null */
+  group: string | null;
   label: BilingualText;
   description: BilingualText;
-  order: number;
+  /** 组内排序；仅工具栏/未投放模板为 null */
+  order: number | null;
   template: string;
+  iconKey: string;
+  placements: PromptSurface[];
 }
 
 export interface PresetGroup {
@@ -55,26 +50,6 @@ export interface PresetGroup {
 export interface PromptTemplateCatalog {
   groups: PresetGroup[];
   entries: PromptPreset[];
-}
-
-export type PresetIcon = ComponentType<{ className?: string; style?: CSSProperties }>;
-
-/** Icons are visual hints only; the API owns the catalog and its identifiers. */
-const presetIcons: Record<string, PresetIcon> = {
-  characterFaceThreeView: CharacterFaceThreeViewIcon,
-  characterFourView: CharacterFourViewIcon,
-  characterThreeView: CharacterThreeViewIcon,
-  productThreeView: ProductThreeViewIcon,
-  cinematicLightCorrection: LightCorrectionIcon,
-  nineGridScene: NineGridIcon,
-  storyboard25: Storyboard25Icon,
-  storyboard4: Storyboard4Icon,
-  forward3s: Forward3sIcon,
-  back5s: Back5sIcon,
-};
-
-export function presetIconOf(id: string): PresetIcon {
-  return presetIcons[id] ?? Wand2;
 }
 
 /** chip 令牌纯文本格式：@[preset:id]（与「图片N」中文 mention 不冲突） */
@@ -94,36 +69,72 @@ export function localizeText(text: BilingualText, language: string): string {
   return language === "en" ? text.en : text.zh;
 }
 
-/** 目录 query 唯一 key：全量目录一份缓存，target 投影在 select 侧完成，画布门页预取同一份 */
+/** 目录 query 唯一 key：全量目录一份缓存，入口投影在 select 侧完成，画布门页预取同一份 */
 export const PROMPT_TEMPLATES_QUERY_KEY = ["canvas", "prompt-templates", "all"] as const;
 
-/** 全量目录（服务端已过滤可选预设条目并按 order 排序），门页预取与提交前展开共用 */
+/** 全量目录（服务端已排序并含未投放模板），门页预取与提交前展开共用 */
 export function fetchPromptTemplates(): Promise<PromptTemplateCatalog> {
   return api<PromptTemplateCatalog>("/api/canvas/prompt-templates");
 }
 
 /**
- * target 投影：条目按 target 过滤、分组只保留含当前条目的；
- * 全量目录已按 order 排序，过滤保序，分组沿用服务端排序。
+ * 菜单投影：条目只按指定预设菜单入口（image-preset-menu / video-preset-menu）过滤，
+ * 与 outputType 无关（任意产物类型的模板投放到该菜单即出现）；分组只保留含当前条目的。
+ * 全量目录已按分组列/顺序排序，过滤保序，分组沿用服务端排序。
+ * 未投放模板、只占用快捷按钮的模板、以及异常缺失分组的条目不会进入菜单。
  */
-export function filterCatalogByTarget(
+export function projectPromptMenu(
   catalog: PromptTemplateCatalog,
-  target: PromptTarget
+  surface: PromptMenuSurface,
 ): PromptTemplateCatalog {
-  const entries = catalog.entries.filter((entry) => entry.target === target);
-  const usedGroups = new Set(entries.map((entry) => entry.group));
+  const groupIds = new Set(catalog.groups.map((group) => group.id));
+  const entries = catalog.entries.filter(
+    (entry) =>
+      entry.placements.includes(surface) &&
+      entry.group !== null &&
+      groupIds.has(entry.group),
+  );
+  const usedGroups = new Set(entries.flatMap((entry) => (entry.group !== null ? [entry.group] : [])));
   return { groups: catalog.groups.filter((group) => usedGroups.has(group.id)), entries };
 }
 
-/** 稳定的 target 选择器：select 引用不稳定会在每次渲染重建结果对象 */
-const TARGET_SELECTORS: Record<PromptTarget, (catalog: PromptTemplateCatalog) => PromptTemplateCatalog> = {
-  image: (catalog) => filterCatalogByTarget(catalog, "image"),
-  text: (catalog) => filterCatalogByTarget(catalog, "text"),
+/** 预设菜单入口是否有可展示的预设：该入口投影后的目录至少有一个条目。 */
+export function hasPromptMenuEntries(catalog: PromptTemplateCatalog | undefined): boolean {
+  return (catalog?.entries.length ?? 0) > 0;
+}
+
+/** 稳定的菜单选择器：select 引用不稳定会在每次渲染重建结果对象 */
+const MENU_SELECTORS: Record<
+  PromptMenuSurface,
+  (catalog: PromptTemplateCatalog) => PromptTemplateCatalog
+> = {
+  "image-preset-menu": (catalog) => projectPromptMenu(catalog, "image-preset-menu"),
+  "video-preset-menu": (catalog) => projectPromptMenu(catalog, "video-preset-menu"),
+};
+
+/** 工具栏快捷按钮入口（四项入口均为多对多投放，可同时投放多个模板） */
+type PromptToolbarSurface = "image-node-toolbar" | "video-node-toolbar";
+
+/** 快捷按钮投影：指定工具栏入口的全部已投放模板，保持目录顺序（不按 outputType 过滤）；无模板返回空数组。 */
+export function selectQuickToolbarTemplates(
+  catalog: PromptTemplateCatalog | undefined,
+  surface: PromptToolbarSurface,
+): PromptPreset[] {
+  return catalog?.entries.filter((entry) => entry.placements.includes(surface)) ?? [];
+}
+
+/** 按入口固定的快捷选择器：保证 useQuery select 引用跨渲染稳定 */
+const QUICK_TOOLBAR_SELECTORS: Record<
+  PromptToolbarSurface,
+  (catalog: PromptTemplateCatalog) => PromptPreset[]
+> = {
+  "image-node-toolbar": (catalog) => selectQuickToolbarTemplates(catalog, "image-node-toolbar"),
+  "video-node-toolbar": (catalog) => selectQuickToolbarTemplates(catalog, "video-node-toolbar"),
 };
 
 /**
- * 目录 query 公共选项：门页预取（fetchQuery）与两个 hook 共用同一份
- * key / queryFn / 驻留策略，三者不可漂移。
+ * 目录 query 公共选项：门页预取（fetchQuery）与各 hook 共用同一份
+ * key / queryFn / 驻留策略，不可漂移。
  *
  * gcTime 取 Infinity：门页预取后目录即画布会话的常驻数据，禁止被 GC——
  * 画布可能长时间无任何订阅者（无图片节点、未开面板、未选中节点），
@@ -131,7 +142,7 @@ const TARGET_SELECTORS: Record<PromptTarget, (catalog: PromptTemplateCatalog) =>
  * 「预设已移除」），正是门页要消除的空态竞态；驻留策略由 query 自身声明，
  * 不依赖订阅者偶然在场。gcTime 属于 query 而非观察者，故门页的 fetchQuery
  * 也必须携带本选项，否则回收会发生在任何 hook 挂载之前。
- * 目录热更新不受影响：staleTime 沿用全局默认（30s），过期后挂载即后台刷新。
+ * 目录更新不受影响：staleTime 沿用全局默认（30s），过期后挂载/窗口聚焦即后台刷新。
  */
 export function promptTemplatesQueryOptions() {
   return {
@@ -156,13 +167,21 @@ export async function preloadCanvasPromptTemplates(queryClient: QueryClient): Pr
 }
 
 /**
- * 指定 target 的目录（分组 + 条目），生成面板 / 创作菜单按节点类型取各自的预设；
- * 省略 target 时返回全量目录，令牌展开依赖它覆盖跨类令牌。
+ * 指定预设菜单入口的菜单投影（分组 + 条目）：生成面板与节点工具栏「创作」菜单
+ * 分别订阅 image-preset-menu / video-preset-menu；令牌展开与快捷按钮走全量目录。
  */
-export function usePromptTemplateCatalog(target?: PromptTarget) {
+export function usePromptTemplateCatalog(surface: PromptMenuSurface) {
   return useQuery({
     ...promptTemplatesQueryOptions(),
-    select: target ? TARGET_SELECTORS[target] : undefined,
+    select: MENU_SELECTORS[surface],
+  });
+}
+
+/** 指定工具栏入口的快捷按钮条目列表（全部已投放模板，按目录顺序） */
+export function useToolbarQuickTemplates(surface: PromptToolbarSurface) {
+  return useQuery({
+    ...promptTemplatesQueryOptions(),
+    select: QUICK_TOOLBAR_SELECTORS[surface],
   });
 }
 
@@ -175,7 +194,8 @@ export function usePromptPresets() {
 }
 
 /**
- * 提交前重取目录。未知、禁用或空模板必须拒绝提交，不能把令牌发给模型。
+ * 提交前重取目录。未知、停用或空模板必须拒绝提交，不能把令牌发给模型。
+ * 展开按 ID 查找完整目录，与模板是否投放无关。
  */
 export async function expandPresetTokens(text: string): Promise<string> {
   if (!text.includes("@[preset:")) return text;

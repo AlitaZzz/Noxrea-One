@@ -6,9 +6,18 @@ import { api, ApiError } from "@/lib/api/client";
 import i18n from "@/lib/i18n/config";
 
 import type {
+  AdminFeaturePromptResponse,
+  AdminFeaturePromptsResponse,
   AdminHealthResponse,
   AdminOverviewRange,
   AdminOverviewResponse,
+  AdminPromptTemplateCreateInput,
+  AdminPromptTemplateDeleteResponse,
+  AdminPromptTemplateGroupInput,
+  AdminPromptTemplateGroupResponse,
+  AdminPromptTemplateSaveResponse,
+  AdminPromptTemplatesResponse,
+  AdminPromptTemplateWriteInput,
   AdminRole,
   AdminSettingsResponse,
   AdminSettingsSaveResponse,
@@ -126,6 +135,88 @@ export const adminApi = {
       method: "PUT",
       body: JSON.stringify({ changes }),
     });
+  },
+
+  listPromptTemplates(signal?: AbortSignal): Promise<AdminPromptTemplatesResponse> {
+    return api<AdminPromptTemplatesResponse>(
+      "/api/admin/prompt-templates",
+      signal ? { signal } : undefined,
+    );
+  },
+
+  createPromptTemplate(
+    input: AdminPromptTemplateCreateInput,
+  ): Promise<AdminPromptTemplateSaveResponse> {
+    return api<AdminPromptTemplateSaveResponse>("/api/admin/prompt-templates", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updatePromptTemplate(
+    id: string,
+    input: AdminPromptTemplateWriteInput,
+  ): Promise<AdminPromptTemplateSaveResponse> {
+    return api<AdminPromptTemplateSaveResponse>(
+      `/api/admin/prompt-templates/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  deletePromptTemplate(id: string): Promise<AdminPromptTemplateDeleteResponse> {
+    return api<AdminPromptTemplateDeleteResponse>(
+      `/api/admin/prompt-templates/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  createPromptTemplateGroup(
+    input: AdminPromptTemplateGroupInput,
+  ): Promise<AdminPromptTemplateGroupResponse> {
+    return api<AdminPromptTemplateGroupResponse>("/api/admin/prompt-template-groups", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updatePromptTemplateGroup(
+    id: string,
+    input: AdminPromptTemplateGroupInput,
+  ): Promise<AdminPromptTemplateGroupResponse> {
+    return api<AdminPromptTemplateGroupResponse>(
+      `/api/admin/prompt-template-groups/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  deletePromptTemplateGroup(id: string): Promise<AdminPromptTemplateDeleteResponse> {
+    return api<AdminPromptTemplateDeleteResponse>(
+      `/api/admin/prompt-template-groups/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  listFeaturePrompts(signal?: AbortSignal): Promise<AdminFeaturePromptsResponse> {
+    return api<AdminFeaturePromptsResponse>(
+      "/api/admin/prompt-feature-prompts",
+      signal ? { signal } : undefined,
+    );
+  },
+
+  updateFeaturePrompt(id: string, template: string): Promise<AdminFeaturePromptResponse> {
+    return api<AdminFeaturePromptResponse>(
+      `/api/admin/prompt-feature-prompts/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ template }),
+      },
+    );
   },
 };
 

@@ -13,14 +13,12 @@ import ModelParamFields from "@/components/model/ModelParamFields";
 import { ModelSelector } from "@/components/model/ModelSelector";
 import { fieldDefaults, hasField, toParamFieldViews } from "@/components/model/param-fields";
 import { ParamsIcon } from "@/components/ui/AppIcon";
-import { PresetIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import IconActionButton from "@/components/ui/IconActionButton";
 import { ParamSummary } from "@/components/ui/ParamFields";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import WheelGuard from "@/components/ui/WheelGuard";
 import { generationApi } from "@/features/canvas/api/generation-api";
@@ -38,9 +36,10 @@ import ImageRefCard from "../shared/ImageRefCard";
 import { recordLastModel, resolveModelKey } from "../shared/last-model";
 import MentionPrompt from "../shared/MentionPrompt";
 import { modelsForCapability } from "../shared/model-catalog";
-import PresetMenuContent from "../shared/PresetMenuContent";
+import PanelPresetMenu from "../shared/PanelPresetMenu";
 import {
   expandPresetTokens,
+  hasPromptMenuEntries,
   localizeText,
   presetTokenOf,
   replacePresetToken,
@@ -96,8 +95,8 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
   const setPrompt = useCallback((v: string) => writeGenSettings(nodeId, { prompt: v }), [nodeId]);
   const setModelKey = useCallback((v: string) => writeGenSettings(nodeId, { modelKey: v }), [nodeId]);
 
-  // 预设目录来自后端（与创作菜单同一份数据源），按 target 取图片预设
-  const { data: promptTemplateCatalog } = usePromptTemplateCatalog("image");
+  // 预设目录来自后端（与创作菜单同一份数据源），按 image-preset-menu 投放入口投影
+  const { data: promptTemplateCatalog } = usePromptTemplateCatalog("image-preset-menu");
   const presets = useMemo(() => promptTemplateCatalog?.entries ?? [], [promptTemplateCatalog]);
 
   // fields 为唯一数据源：渲染控件 + 默认值
@@ -155,8 +154,10 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
   const { notification } = useAppFeedback();
   const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked } =
     useGenerationSubmit({ requiresTimelineSync: true });
-  const { submitting, setSubmitting, isRefDragging, setIsRefDragging, menuOpen, setMenuOpen } =
+  const { submitting, setSubmitting, isRefDragging, setIsRefDragging, presetMenuOpen, setPresetMenuOpen } =
     useGenerationPanelState(nodeId, active, invalidate);
+  // 该入口无预设（或目录刷新后变空）时复位打开态，避免残留无触发器浮层
+  if (!hasPromptMenuEntries(promptTemplateCatalog) && presetMenuOpen) setPresetMenuOpen(false);
 
   /** 参考区添加：上传图片 -> 新建参考节点并自动连到当前生成节点 */
   const handleRefUpload = useRefUpload(nodeId);
@@ -332,25 +333,12 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
               <ModelParamFields hasModel={Boolean(modelKey)} fields={modelParams ? fieldViews : null} values={fieldValues} onChange={setField} />
             </PopoverContent>
           </Popover>
-          <Separator orientation="vertical" className="h-7 self-center" />
-          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <PopoverTrigger asChild>
-                  <Button size="icon-sm" variant="ghost" className="shrink-0">
-                    <PresetIcon />
-                  </Button>
-                </PopoverTrigger>
-              </TooltipTrigger>
-              {!menuOpen && <TooltipContent>{t("node.creationPreset")}</TooltipContent>}
-            </Tooltip>
-            <PopoverContent side="bottom" align="start" className="w-auto max-w-[min(90vw,48rem)] p-1">
-              <PresetMenuContent
-                catalog={promptTemplateCatalog}
-                onSelect={(presetId) => { setMenuOpen(false); handleApplyPreset(presetId); }}
-              />
-            </PopoverContent>
-          </Popover>
+          <PanelPresetMenu
+            catalog={promptTemplateCatalog}
+            open={presetMenuOpen}
+            onOpenChange={setPresetMenuOpen}
+            onSelect={handleApplyPreset}
+          />
           <div className="flex-1" />
           <IconActionButton
             cancel={isGenerating || submitting}

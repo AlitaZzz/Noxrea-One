@@ -200,7 +200,6 @@
     "connectCreateOutput": "Reference This Node",
     "creation": "Creation",
     "creationPreset": "Presets",
-    "reversePrompt": "Reverse Prompt",
     "previewFullscreen": "Preview",
     "previewPrev": "Previous",
     "previewNext": "Next",
@@ -936,7 +935,13 @@
       "settings_invalid": "Invalid setting values: {{keys}}",
       "s3_settings_missing": "Missing required S3 settings: {{keys}}",
       "quota_invalid": "Invalid quota (an integer number of MB from 0 to {{max}} is required)",
-      "task_not_found": "Task not found"
+      "task_not_found": "Task not found",
+      "prompt_template_not_found": "Prompt template not found",
+      "prompt_template_builtin_protected": "Builtin templates cannot be deleted",
+      "prompt_template_group_not_found": "Template group not found",
+      "prompt_template_group_builtin_protected": "Builtin groups cannot be deleted",
+      "prompt_template_group_in_use": "Move templates out of this group before deleting it",
+      "prompt_feature_prompt_not_found": "Feature prompt not found"
     },
     "auth": {
       "not_authenticated": "Not signed in",
@@ -1643,7 +1648,8 @@
       "tasks": "Generation tasks",
       "storage": "Storage & files",
       "settings": "System settings",
-      "health": "System health"
+      "health": "System health",
+      "promptTemplates": "Prompt Templates"
     },
     "shell": {
       "brand": "Leosa",
@@ -1877,9 +1883,9 @@
       "allTypes": "All types",
       "allRanges": "All time",
       "range": {
-        "today": "Today",
         "7": "Last 7 days",
-        "30": "Last 30 days"
+        "30": "Last 30 days",
+        "today": "Today"
       },
       "reset": "Reset",
       "total": "{{count}} tasks",
@@ -2742,6 +2748,323 @@
           "providerCheck": "Verify object storage connectivity, read/write consistency and provider capabilities (probes live under _probe/ and are removed best-effort)",
           "migrate": "Migrate objects between the local and s3 backends (stop writes first; supports a dry-run inventory)"
         }
+      }
+    },
+    "promptTemplates": {
+      "title": "Prompt Templates",
+      "descriptionCanvasBase": "Prompt templates placed in generation panels and node toolbars",
+      "descriptionFeatureBase": "System prompts called by canvas features with fixed parameters; body editable only",
+      "descriptionCanvas": "Prompt templates placed in generation panels and node toolbars · {{groups}} global groups · {{templates}} templates",
+      "descriptionFeature": "System prompts called by canvas features with fixed parameters · {{count}} prompts, body editable only",
+      "tabsLabel": "Prompt template categories",
+      "tabs": {
+        "canvas": "Canvas templates",
+        "feature": "Feature prompts"
+      },
+      "output": {
+        "image": "Image",
+        "text": "Text",
+        "video": "Video"
+      },
+      "surfaces": {
+        "image-preset-menu": {
+          "title": "Image preset menu",
+          "short": "Image preset menu",
+          "menu": "Preset menu",
+          "behavior": "Any output type can be placed here; the template appears in the image generation panel preset menu and the image node toolbar Create menu, and clicking it in the toolbar derives a node of the template's output type",
+          "usage": "Image preset menu (shared by image generation panel and image node toolbar Create menu)",
+          "keywords": "image preset menu image generation panel image node toolbar create menu preset menu"
+        },
+        "image-node-toolbar": {
+          "title": "Image node toolbar",
+          "short": "Image node toolbar",
+          "menu": "Quick button",
+          "behavior": "Multiple templates can be placed: each renders as its own quick button (icon only, hover shows the template name, ordered by catalog); clicking derives a node of that template's output type (source node type is not restricted)",
+          "usage": "Image node toolbar (quick buttons, multiple templates)",
+          "keywords": "image node toolbar quick button multiple templates"
+        },
+        "video-preset-menu": {
+          "title": "Video preset menu",
+          "short": "Video preset menu",
+          "menu": "Preset menu",
+          "behavior": "Any output type can be placed here; the template appears in the video generation panel preset menu and the video node toolbar Create menu, and clicking it in the toolbar derives a node of the template's output type",
+          "usage": "Video preset menu (shared by video generation panel and video node toolbar Create menu)",
+          "keywords": "video preset menu video generation panel video node toolbar create menu preset menu"
+        },
+        "video-node-toolbar": {
+          "title": "Video node toolbar",
+          "short": "Video node toolbar",
+          "menu": "Quick button",
+          "behavior": "Multiple templates can be placed: each renders as its own quick button (icon only, hover shows the template name, ordered by catalog); clicking derives a node of that template's output type (source node type is not restricted)",
+          "usage": "Video node toolbar (quick buttons, multiple templates)",
+          "keywords": "video node toolbar quick button multiple templates"
+        }
+      },
+      "icons": {
+        "character-face": "Face Three-View",
+        "character-three-view": "Character Three-View",
+        "character-four-view": "Character Four-View",
+        "product-three-view": "Product Three-View",
+        "nine-grid": "Multi-Angle Nine-Grid",
+        "storyboard-25": "Storyboard 25-Grid",
+        "storyboard-4": "Storyboard 4-Grid",
+        "light-correction": "Light Correction",
+        "predict-forward": "Predict 3s Ahead",
+        "predict-back": "Predict 5s Back",
+        "reverse-prompt": "Reverse Prompt",
+        "wand": "Magic Wand"
+      },
+      "placeholders": {
+        "direction": "Light direction",
+        "elevation": "Light elevation",
+        "color": "Light color",
+        "strength": "Light strength",
+        "viewpoint": "Camera direction",
+        "pitch": "Camera pitch",
+        "distance": "Shot distance",
+        "note": "Completion note"
+      },
+      "columns": {
+        "expand": "Expand template content",
+        "template": "Template",
+        "output": "Output",
+        "group": "Group",
+        "placements": "Placements",
+        "identity": "Type",
+        "actions": "Actions",
+        "feature": "Feature prompt",
+        "consumer": "Consumer",
+        "placeholders": "Placeholders",
+        "body": "Body"
+      },
+      "toolbar": {
+        "searchPlaceholder": "Search name, ID, description, or body",
+        "searchLabel": "Search prompt templates",
+        "groupFilter": "Filter by group",
+        "outputFilter": "Filter by output type",
+        "surfaceFilter": "Filter by placement",
+        "allGroups": "All groups",
+        "allOutputs": "All outputs",
+        "allSurfaces": "All placements",
+        "unplaced": "Unplaced",
+        "reset": "Reset",
+        "countFiltered": "{{filtered}} of {{total}} shown",
+        "countTotal": "{{total}} templates"
+      },
+      "table": {
+        "expand": "Expand template content for {{name}}",
+        "collapse": "Collapse template content for {{name}}",
+        "builtin": "Built-in",
+        "custom": "Custom",
+        "unplaced": "Unplaced",
+        "notGrouped": "Ungrouped",
+        "groupMeta": "Column {{column}} · Order {{order}}",
+        "groupMetaNoGroup": "No group or order needed",
+        "expandTitle": "Template body",
+        "expandStats": "{{chars}} characters · {{lines}} lines",
+        "deleteBuiltinAria": "Built-in templates cannot be deleted",
+        "expandFeature": "Expand body for {{name}}",
+        "collapseFeature": "Collapse body for {{name}}",
+        "featureExpandTitle": "Prompt body",
+        "featurePlaceholderNote": "Placeholders are fixed in code",
+        "featureCalls": "Fixed parameter call",
+        "featureChars": "{{chars}} characters",
+        "featureLines": "{{lines}} lines",
+        "emptyFilteredTitle": "No matching prompt templates",
+        "emptyFilteredDesc": "Try adjusting the keyword or filters.",
+        "emptyLibraryTitle": "The template library is empty",
+        "emptyLibraryDesc": "Click New template in the top right to add one.",
+        "resetFilters": "Reset filters"
+      },
+      "actions": {
+        "groups": "Manage groups",
+        "newTemplate": "New template",
+        "edit": "Edit",
+        "duplicate": "Duplicate",
+        "delete": "Delete",
+        "editBody": "Edit body"
+      },
+      "tableFoot": {
+        "canvas": "Prompt templates are stored in PostgreSQL and take effect immediately after saving. Any output type can be placed in any entry; clicking a node toolbar entry derives an image, text, or video node according to the template's output type. The image and video preset menus are each shared by the matching generation panel and node toolbar Create menu and cannot be split. Templates placed only on toolbars or left unplaced do not use a group or order. Removing a template from an entry does not affect existing tokens on the canvas; the image node toolbar and video node toolbar quick buttons support multiple templates, each rendered as its own icon-only button in catalog order; unchecking or deleting a template removes only its own placement and does not affect other templates.",
+        "feature": "Feature prompts are not placed, grouped, or assigned icons; lighting and angle placeholders are passed with fixed parameters by the lighting panel and multi-angle editor."
+      },
+      "feature": {
+        "introTitle": "Feature prompts are called by canvas features with fixed parameters",
+        "introDesc": "They are not menu templates: there is no group, icon, placement, or token, and they cannot be created or deleted. Only the body is editable here; placeholder sets and consumers are fixed in code and validated on save.",
+        "systemFixed": "System fixed"
+      },
+      "messages": {
+        "saved": "Saved template “{{name}}”",
+        "deleted": "Deleted template “{{name}}”",
+        "featureSaved": "Saved feature prompt “{{name}}”",
+        "groupSaved": "Saved group “{{name}}”",
+        "groupDeleted": "Deleted group “{{name}}”"
+      },
+      "deleteModal": {
+        "title": "Delete this prompt template?",
+        "content": "“{{name}}” will be removed from the template library and all entries. Canvas tokens referencing @[preset:{{id}}] will fail to expand on submit.",
+        "confirm": "Delete"
+      },
+      "validation": {
+        "outputType": "Select an output type.",
+        "groupRequired": "Select a preset menu group when placed in a preset menu.",
+        "labelZhRequired": "Enter a Chinese name.",
+        "labelEnRequired": "Enter an English name.",
+        "descriptionZhRequired": "Enter a Chinese description.",
+        "descriptionEnRequired": "Enter an English description.",
+        "iconRequired": "Select a template icon.",
+        "orderInvalid": "Order in group must be an integer from 1 to 2147483647 when placed in a preset menu.",
+        "templateRequired": "Enter the template body."
+      },
+      "editor": {
+        "createTitle": "New canvas template",
+        "createDesc": "Configure template content, display details, and placements",
+        "editTitle": "Edit canvas template",
+        "editDesc": "{{name}} · {{output}} · {{identity}}",
+        "duplicateTitle": "New template copy",
+        "duplicateDesc": "Copied from “{{name}}”. A new template ID is generated automatically when saved",
+        "builtinIdentity": "Built-in",
+        "customIdentity": "Custom",
+        "outputType": "Output type",
+        "outputTypeHint": "Determines how the template behaves on the canvas and the derived node type; it does not restrict placements and cannot be changed after creation",
+        "outputTypeOption": "{{label}} · {{value}}",
+        "group": "Preset menu group",
+        "groupPlaceholder": "Select a preset menu group",
+        "order": "Order in group",
+        "noMenuGroupHint": "No preset menu selected: no group or order is needed (toolbar-only/unplaced templates do not use a group).",
+        "placementTitle": "Placements",
+        "placementDesc": "Any output type can be placed in any entry below; multiple entries can be selected. All four entries are regular multi-select placements, and multiple templates can share the same entry",
+        "placementHint": "Output type does not restrict placements; clicking a node toolbar entry derives an image, text, or video node according to the template's output type. With nothing checked, the template stays in the admin library only. The image and video node toolbars support multiple templates, each rendered as its own icon-only quick button in catalog order; unchecking only removes the current template from that entry and does not affect other templates.",
+        "bodyTitle": "Template body",
+        "dirtyTag": "Unsaved",
+        "tokenLabel": "Canvas token",
+        "tokenPending": "Generated after saving",
+        "bodyStats": "{{chars}} characters · {{lines}} lines",
+        "bodyFootnote": "Expanded to the current body by token on submit",
+        "asideTabsLabel": "Template details",
+        "asideTabs": {
+          "display": "Display",
+          "preview": "Entry preview",
+          "usage": "Reference rules"
+        },
+        "display": {
+          "iconLabel": "Template icon",
+          "iconHint": "Icons come from existing canvas icons; menus, quick buttons, and reference chips all resolve by iconKey",
+          "iconGroupLabel": "Existing canvas icons (consistent with the preset menu and toolbar; unknown or empty falls back to Magic Wand)",
+          "selectIconAria": "Select icon: {{label}}",
+          "labelZh": "Chinese name",
+          "labelZhPlaceholder": "e.g. 角色三视图",
+          "labelEn": "English name",
+          "labelEnPlaceholder": "e.g. Character Three-View",
+          "descZh": "Chinese description",
+          "descZhPlaceholder": "Short description shown in the entry menu item",
+          "descEn": "English description",
+          "descEnPlaceholder": "Short description shown in the entry menu"
+        },
+        "preview": {
+          "noteTitle": "Live preview from the current draft",
+          "noteBody": "Unsaved changes to icon, name, group (for preset menu placements), order, and placements are reflected here; the highlighted item is the current template.",
+          "unplaced": "Not placed: this template will not appear in this entry.",
+          "menuEmpty": "No templates in this entry",
+          "unnamed": "Unnamed template",
+          "quickHoverLabel": "Hover tooltip",
+          "quickBehavior": "Each placed template renders as an icon-only quick button (ordered by catalog); its hover tooltip uses that template's localized name, and clicking derives a node of that template's output type."
+        },
+        "usage": {
+          "title": "Canvas template conventions",
+          "readonly": "Read-only",
+          "tokenFormat": "Token format",
+          "expandById": "Expand by ID",
+          "expandByIdValue": "The body is read by template ID on submit regardless of current placements; removing the template from an entry does not affect existing canvas tokens.",
+          "groupAndOrder": "Group and order",
+          "noGroup": "No group selected",
+          "noMenuGroup": "Ungrouped (no preset menu placement; no group or order needed)",
+          "groupValue": "{{group}} · Column {{column}} · Group order {{groupOrder}}",
+          "templateOrder": " · Template order {{order}}",
+          "orderSuffix": " (used only for preset menu entry ordering)",
+          "placements": "Placements",
+          "noPlacements": "Not placed in any entry; kept in the admin library only",
+          "iconResolution": "Icon resolution",
+          "iconResolutionValue": "{{iconKey}} → {{label}}; shared by menus and quick buttons, resolved by iconKey on the frontend, falling back to the default icon when unknown or empty.",
+          "note": "Placements determine where the template appears; removing a placement does not delete the template. Any output type can be placed in any entry; clicking a node toolbar entry derives a node of the template's output type. The image and video preset menus are each shared by the matching generation panel and node toolbar Create menu and cannot be split. Templates placed only on toolbars or left unplaced do not use a group or order. The image and video node toolbar quick buttons support multiple templates, rendered as multiple icon-only buttons in catalog order. Feature prompts such as lighting and angle are maintained in their own tab."
+        },
+        "footerDirty": "You have unsaved changes",
+        "footerClean": "Changes take effect after clicking Save",
+        "close": "Close",
+        "save": "Save template",
+        "discardTitle": "Discard unsaved changes?",
+        "discardContent": "Closing will discard unsaved changes to this template.",
+        "discardConfirm": "Discard changes",
+        "keepEditing": "Keep editing"
+      },
+      "groups": {
+        "title": "Manage groups",
+        "desc": "Global preset menu sections shared by all preset menu entries",
+        "note": "Groups are used only for preset menu entries; templates placed only on node toolbars or left unplaced do not use a group or order. Groups are not bound to output types or entries; an entry menu only shows groups that have templates placed in that entry. Built-in groups can be renamed, moved, and reordered, but cannot be deleted.",
+        "count": "{{count}} groups",
+        "add": "New group",
+        "createTitle": "New group",
+        "editTitle": "Edit group",
+        "nameZh": "Chinese name",
+        "nameZhPlaceholder": "e.g. 镜头语言",
+        "nameEn": "English name",
+        "nameEnPlaceholder": "e.g. Camera Language",
+        "column": "Column",
+        "order": "Order in column",
+        "formHint": "Groups in the same column are listed top to bottom by order in column; groups are used only for preset menu entries and are not bound to output types.",
+        "cancel": "Cancel",
+        "save": "Save group",
+        "builtin": "Built-in",
+        "custom": "Custom",
+        "columnMeta": "Column {{column}}",
+        "orderMeta": "Order {{order}}",
+        "templateCount": "{{count}} templates",
+        "noSurfaces": "No templates placed",
+        "builtinDeleteHint": "Built-in groups cannot be deleted",
+        "inUseHint": "This group still contains templates placed in preset menus. Move those templates before deleting the group.",
+        "deleteAria": "Delete group {{name}}",
+        "deleteDisabledAria": "{{name}} cannot be deleted",
+        "deleteTitle": "Delete this group?",
+        "deleteContent": "“{{name}}” will be removed from the group list.",
+        "deleteConfirm": "Delete",
+        "footer": "Group changes take effect immediately after saving",
+        "close": "Close",
+        "validation": {
+          "zhRequired": "Enter a Chinese name.",
+          "enRequired": "Enter an English name.",
+          "columnInvalid": "Column must be an integer from 1 to 2147483647.",
+          "orderInvalid": "Order in column must be an integer from 1 to 2147483647."
+        }
+      },
+      "featureEditor": {
+        "title": "Edit feature prompt",
+        "desc": "{{name}} · {{id}} · System fixed",
+        "fixedTitle": "Fixed feature prompt",
+        "fixedHint": "Consumer: {{consumer}}. Not involved in placements, groups, or icons, and cannot be created or deleted.",
+        "contractTitle": "Placeholder contract",
+        "contractFixed": "Fixed in code",
+        "insertAria": "Insert placeholder {{key}}",
+        "insertHint": "Click a placeholder to insert it at the text cursor. All placeholders must remain on save, and no undeclared placeholders may be used.",
+        "bodyTitle": "Prompt body",
+        "dirtyTag": "Unsaved",
+        "bodyAria": "Feature prompt body",
+        "stats": "{{chars}} characters · {{lines}} lines · {{count}} placeholders",
+        "statsFootnote": "Interpolated server-side with fixed parameters",
+        "emptyCheck": "Enter a body to validate the placeholder contract live.",
+        "valid": "Placeholder contract complete with {{count}} placeholders.",
+        "validation": {
+          "missing": "Missing required placeholders: {{placeholders}}.",
+          "undeclared": "Undeclared placeholders included: {{placeholders}}.",
+          "malformed": "Malformed placeholder fragments included: {{fragments}}."
+        },
+        "footerDirty": "You have unsaved changes",
+        "footerClean": "Changes take effect after clicking Save",
+        "close": "Close",
+        "save": "Save body",
+        "discardTitle": "Discard unsaved changes?",
+        "discardContent": "Closing will discard unsaved changes to the feature prompt body.",
+        "discardConfirm": "Discard changes",
+        "keepEditing": "Keep editing"
       }
     }
   }

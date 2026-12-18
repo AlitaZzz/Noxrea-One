@@ -150,6 +150,7 @@ describe("AdminShell", () => {
     ["/admin/tasks", "资源", "生成任务"],
     ["/admin/storage", "资源", "存储与文件"],
     ["/admin/settings", "配置", "系统设置"],
+    ["/admin/prompt-templates", "配置", "提示词模板"],
   ])("顶栏面包屑在 %s 显示分组 %s 与当前页 %s", (pathname, group, page) => {
     mocks.pathname = pathname;
     const { container } = renderShell();
@@ -182,11 +183,28 @@ describe("AdminShell", () => {
       "href",
       "/admin/storage",
     );
+    const settingsLink = screen.getByRole("link", { name: "系统设置" });
+    const promptTemplatesLink = screen.getByRole("link", { name: "提示词模板" });
+    expect(settingsLink).toHaveAttribute("href", "/admin/settings");
+    expect(promptTemplatesLink).toHaveAttribute("href", "/admin/prompt-templates");
+    expect(
+      settingsLink.compareDocumentPosition(promptTemplatesLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(activeLink).toHaveAttribute("aria-current", "page");
     expect(activeLink).toHaveAttribute("data-active", "true");
     expect(activeLink.className).toContain("bg-sidebar-accent");
     expect(activeLink.className).not.toMatch(/\bfont-(medium|semibold|bold)\b/);
     expect(inactiveLink.className).not.toMatch(/\bfont-(medium|semibold|bold)\b/);
+  });
+
+  it("提示词模板路由高亮对应导航项", () => {
+    mocks.pathname = "/admin/prompt-templates";
+    renderShell();
+    const link = screen.getByRole("link", { name: "提示词模板" });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link).toHaveAttribute("data-active", "true");
+    expect(screen.getByRole("link", { name: "系统设置" })).not.toHaveAttribute("aria-current");
   });
 
   it("仅折叠导航显示 Tooltip，侧栏与账号按钮不额外添加提示且无原生 title", async () => {

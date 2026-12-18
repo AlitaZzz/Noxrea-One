@@ -2,7 +2,7 @@
  * 文本生成面板，挂在文本节点下方。
  * 参考区接入四类上游，按类型分组展示：文本（拼进 prompt）→ 音频 → 图片 → 视频，
  * 组间竖线分隔；排序只在同类型内生效（跨类型拖放禁止），多模态参考可 @ 引用。
- * 负责提示词输入（含文本预设令牌）与文本模型选择，以流式方式接收生成结果并写回节点内容。
+ * 负责提示词输入与文本模型选择，以流式方式接收生成结果并写回节点内容。
  */
 
 "use client";
@@ -11,13 +11,8 @@ import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelSelector } from "@/components/model/ModelSelector";
-import { PresetIcon } from "@/components/ui/AppIcon";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import IconActionButton from "@/components/ui/IconActionButton";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import WheelGuard from "@/components/ui/WheelGuard";
 import { generationApi } from "@/features/canvas/api/generation-api";
@@ -35,8 +30,7 @@ import ImageRefCard from "../shared/ImageRefCard";
 import { recordLastModel, resolveModelKey } from "../shared/last-model";
 import MentionPrompt from "../shared/MentionPrompt";
 import { modelsForCapability } from "../shared/model-catalog";
-import PresetMenuContent from "../shared/PresetMenuContent";
-import { expandPresetTokens, replacePresetToken, usePromptTemplateCatalog } from "../shared/prompt-presets";
+import { expandPresetTokens } from "../shared/prompt-presets";
 import { EMPTY_ORDER, mergeOrder, swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import type { ReferenceItem } from "../shared/reference";
 import TextRefChip from "../shared/TextRefChip";
@@ -66,13 +60,6 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
   const setPrompt = useCallback((v: string) => writeGenSettings(nodeId, { prompt: v }), [nodeId]);
   const setModelKey = useCallback((v: string) => writeGenSettings(nodeId, { modelKey: v }), [nodeId]);
 
-  // 预设目录（与图片面板同机制）：按 target 取文本预设（反推 / 扩写），
-  // 选中后以令牌 chip 形式插入提示词，提交前统一展开为模板全文
-  const { data: promptTemplateCatalog } = usePromptTemplateCatalog("text");
-  const handleApplyPreset = useCallback((presetId: string) => {
-    setPrompt(replacePresetToken(prompt, presetId));
-  }, [prompt, setPrompt]);
-
   // 悬空模型键纠偏统一在数据层完成（writeGenSettings 写入口 + 画布级归一化），
   // 挂载面板不再写回节点数据；展示层仍由 resolveModelKey 回退。
 
@@ -92,7 +79,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
   // 切项目 / 节点已删）时迟到的 taskId 会被静默取消，绝不写绑定
   const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked } =
     useGenerationSubmit({ requiresTimelineSync: true });
-  const { submitting, setSubmitting, isRefDragging, setIsRefDragging, menuOpen, setMenuOpen } =
+  const { submitting, setSubmitting, isRefDragging, setIsRefDragging } =
     useGenerationPanelState(nodeId, active, invalidate);
 
   // 参考显示顺序：排序偏好（genSettings，唯一写者 = 拖拽排序事件）+ 连线实时列表，纯派生合并。
@@ -323,25 +310,6 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
             onValueChange={(value) => { setModelKey(value); recordLastModel("text", value); }}
             placeholder={t("modelConfig.selectModel")}
           />
-          <Separator orientation="vertical" className="h-7 self-center" />
-          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <PopoverTrigger asChild>
-                  <Button size="icon-sm" variant="ghost" className="shrink-0">
-                    <PresetIcon />
-                  </Button>
-                </PopoverTrigger>
-              </TooltipTrigger>
-              {!menuOpen && <TooltipContent>{t("node.creationPreset")}</TooltipContent>}
-            </Tooltip>
-            <PopoverContent side="bottom" align="start" className="w-auto max-w-[min(90vw,48rem)] p-1">
-              <PresetMenuContent
-                catalog={promptTemplateCatalog}
-                onSelect={(presetId) => { setMenuOpen(false); handleApplyPreset(presetId); }}
-              />
-            </PopoverContent>
-          </Popover>
           <div className="flex-1" />
           <IconActionButton
             cancel={isGenerating || submitting}

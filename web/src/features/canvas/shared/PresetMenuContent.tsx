@@ -1,17 +1,18 @@
 /**
  * 预设目录菜单内容：按目录分组渲染「分组标题 + 图标两行条目」。
- * 节点工具条「创作」菜单与生成面板「预设」菜单共用；目录按 target 过滤后传入，
- * 仅含 kind === "preset" 的可选条目。
- * 列归属由目录数据的 group.column 声明（从 1 起连续列号）：同列分组纵向堆叠，
- * 列按序从左到右排；单列目录（如文本）保持单列宽度。
+ * 图片/视频节点工具条「创作」菜单与对应生成面板「预设」菜单共用；目录已按
+ * 对应预设菜单入口投影（只按 placements 过滤，不按 outputType 限制）后传入，
+ * 图标按条目 iconKey 解析。列归属由目录数据的 group.column 声明（从 1 起连续
+ * 列号）：同列分组纵向堆叠，列按序从左到右排；单列目录保持单列宽度。
  */
 "use client";
 
 import { useTranslation } from "react-i18next";
 
+import { promptTemplateIconOf } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 
-import { localizeText, presetIconOf, type PromptTemplateCatalog } from "./prompt-presets";
+import { localizeText, type PromptTemplateCatalog } from "./prompt-presets";
 
 interface Props {
   catalog: PromptTemplateCatalog | undefined;
@@ -36,7 +37,7 @@ export default function PresetMenuContent({ catalog, onSelect }: Props) {
               {entries
                 .filter((entry) => entry.group === group.id)
                 .map((entry) => {
-                  const Icon = presetIconOf(entry.id);
+                  const Icon = promptTemplateIconOf(entry.iconKey);
                   return (
                     <Button key={entry.id} type="button" variant="ghost" size="sm" className="h-auto w-full justify-start whitespace-normal rounded-md px-3 py-1.5 text-left font-normal" onClick={() => onSelect(entry.id)}>
                       <span className="flex min-w-0 items-center gap-2">

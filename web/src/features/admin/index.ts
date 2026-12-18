@@ -4,6 +4,7 @@
  */
 export { AdminHealthPage } from "./components/AdminHealthPage";
 export { AdminOverviewPage } from "./components/AdminOverviewPage";
+export { AdminPromptTemplatesPage } from "./components/AdminPromptTemplatesPage";
 export { AdminSettingsPage } from "./components/AdminSettingsPage";
 export { AdminShell } from "./components/AdminShell";
 export { AdminStoragePage } from "./components/AdminStoragePage";

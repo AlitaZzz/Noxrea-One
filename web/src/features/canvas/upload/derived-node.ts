@@ -6,10 +6,13 @@
  */
 "use client";
 
+import { type PromptOutputType } from "@leosa/shared/prompt-catalog";
+
 import {
   createAudioNode,
   createEdge,
   createImageNode,
+  createTextNode,
   createVideoNode,
 } from "@/features/canvas/node-defaults";
 import { toAbsoluteNodes } from "@/features/canvas/shared/group-bounds";
@@ -112,19 +115,36 @@ export function resolveDerivedPosition(
 }
 
 /**
+ * 模板产物类型 → 派生节点工厂：节点工具栏「创作」菜单/快捷按钮点击后统一按模板
+ * outputType 派生对应节点（image→图片、text→文本、video→视频），不限制来源节点类型。
+ */
+export function promptNodeFactoryForType(
+  outputType: PromptOutputType,
+): (position: { x: number; y: number }) => TextNode | ImageNode | VideoNode {
+  switch (outputType) {
+    case "text":
+      return createTextNode;
+    case "video":
+      return createVideoNode;
+    case "image":
+      return createImageNode;
+  }
+}
+
+/**
  * 提示词模板派生节点：在源节点右侧创建新节点、预填提示词、连线入库。
- * 供打光 / 多角度面板与图片节点的模板工具条复用；nodeFactory 决定节点类型
- * （createImageNode / createTextNode），两者的默认 genSettings 均含 prompt 字段。
+ * 供打光 / 多角度面板与图片 / 视频节点的模板工具条复用；nodeFactory 决定节点类型
+ * （createImageNode / createVideoNode / createTextNode），这些节点的默认 genSettings 均含 prompt 字段。
  * options.label 必填：由调用方提供操作名或预设名，创建时即写入节点标题。
  * 返回创建的节点；源节点不存在时返回 null，提示方式由调用方决定。
  */
 export function spawnPromptDerivedNode(
   sourceId: string,
   prompt: string,
-  nodeFactory: (position: { x: number; y: number }) => TextNode | ImageNode,
+  nodeFactory: (position: { x: number; y: number }) => TextNode | ImageNode | VideoNode,
   storeApi: CanvasStoreApi,
   options: { label: string },
-): TextNode | ImageNode | null {
+): TextNode | ImageNode | VideoNode | null {
   const source = storeApi.nodes.find((n) => n.id === sourceId);
   if (!source) return null;
   const node = nodeFactory({ x: 0, y: 0 });

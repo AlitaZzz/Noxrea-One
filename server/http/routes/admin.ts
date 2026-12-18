@@ -12,7 +12,11 @@ import { failCode, ok } from "@server/core/response";
 import { requireAdmin } from "@server/http/middleware/admin-auth";
 import { requestRateLimitIp } from "@server/http/request-ip";
 import {
+  adminFeaturePromptUpdateSchema,
   adminOverviewQuerySchema,
+  adminPromptTemplateCreateSchema,
+  adminPromptTemplateGroupSchema,
+  adminPromptTemplateUpdateSchema,
   adminSettingsSaveSchema,
   adminTaskListQuerySchema,
   adminTaskSummaryQuerySchema,
@@ -24,6 +28,17 @@ import {
 import { adminErrorResponse } from "@server/services/admin/errors";
 import { getAdminHealth } from "@server/services/admin/health";
 import { getAdminOverview, type OverviewRangeDays } from "@server/services/admin/overview";
+import {
+  createAdminPromptTemplate,
+  createAdminPromptTemplateGroup,
+  deleteAdminPromptTemplate,
+  deleteAdminPromptTemplateGroup,
+  listAdminFeaturePrompts,
+  listAdminPromptTemplates,
+  updateAdminFeaturePrompt,
+  updateAdminPromptTemplate,
+  updateAdminPromptTemplateGroup,
+} from "@server/services/admin/prompt-templates";
 import { listAdminSettings, saveAdminSettings } from "@server/services/admin/settings";
 import { getAdminStorage } from "@server/services/admin/storage";
 import {
@@ -283,6 +298,143 @@ router.put("/api/admin/settings", async (c) => {
       changes: body.data.changes,
       ip: requestRateLimitIp(c),
     });
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+// ── 提示词模板 / 分组 / 功能提示词（specs/canvas/prompt-template-catalog.md） ──
+
+router.get("/api/admin/prompt-templates", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  return c.json(ok(await listAdminPromptTemplates()));
+});
+
+router.post("/api/admin/prompt-templates", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  const body = await parseJsonBody(c, adminPromptTemplateCreateSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await createAdminPromptTemplate(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.put("/api/admin/prompt-templates/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  const body = await parseJsonBody(c, adminPromptTemplateUpdateSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await updateAdminPromptTemplate(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      c.req.param("id"),
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.delete("/api/admin/prompt-templates/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  try {
+    return c.json(ok(await deleteAdminPromptTemplate(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      c.req.param("id"),
+    )));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.post("/api/admin/prompt-template-groups", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  const body = await parseJsonBody(c, adminPromptTemplateGroupSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await createAdminPromptTemplateGroup(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.put("/api/admin/prompt-template-groups/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  const body = await parseJsonBody(c, adminPromptTemplateGroupSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await updateAdminPromptTemplateGroup(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      c.req.param("id"),
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.delete("/api/admin/prompt-template-groups/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  try {
+    return c.json(ok(await deleteAdminPromptTemplateGroup(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      c.req.param("id"),
+    )));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.get("/api/admin/prompt-feature-prompts", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  return c.json(ok(await listAdminFeaturePrompts()));
+});
+
+router.put("/api/admin/prompt-feature-prompts/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  const body = await parseJsonBody(c, adminFeaturePromptUpdateSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await updateAdminFeaturePrompt(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      c.req.param("id"),
+      body.data,
+    );
     return c.json(ok(result));
   } catch (err) {
     return adminErrorResponse(err);

@@ -274,6 +274,18 @@ export const ERROR_CODES = [
   "admin.quota_invalid",
   /** 生成任务不存在 */
   "admin.task_not_found",
+  /** 画布提示词模板不存在 */
+  "admin.prompt_template_not_found",
+  /** 内置画布提示词模板不可删除 */
+  "admin.prompt_template_builtin_protected",
+  /** 提示词模板分组不存在 */
+  "admin.prompt_template_group_not_found",
+  /** 内置提示词模板分组不可删除 */
+  "admin.prompt_template_group_builtin_protected",
+  /** 提示词模板分组仍有模板引用，不可删除 */
+  "admin.prompt_template_group_in_use",
+  /** 功能提示词不存在 */
+  "admin.prompt_feature_prompt_not_found",
 
   // ── 认证 ──
   /** 未携带登录凭证 */

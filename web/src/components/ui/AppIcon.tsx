@@ -7,6 +7,7 @@
  */
 "use client";
 
+import type { PromptIconKey } from "@leosa/shared/prompt-catalog";
 import {
   Activity as LucideActivity,
   AlignCenter as LucideAlignCenter,
@@ -84,8 +85,19 @@ import {
   ZoomIn as LucideZoomIn,
   ZoomOut as LucideZoomOut,
 } from "lucide-react";
-import type { ComponentProps, ComponentType } from "react";
+import type { ComponentProps, ComponentType, CSSProperties } from "react";
 
+import { Back5sIcon } from "./icons/canvas/Back5sIcon";
+import { CharacterFaceThreeViewIcon } from "./icons/canvas/CharacterFaceThreeViewIcon";
+import { CharacterFourViewIcon } from "./icons/canvas/CharacterFourViewIcon";
+import { CharacterThreeViewIcon } from "./icons/canvas/CharacterThreeViewIcon";
+import { Forward3sIcon } from "./icons/canvas/Forward3sIcon";
+import { ImageToPromptIcon } from "./icons/canvas/ImageToPromptIcon";
+import { LightCorrectionIcon } from "./icons/canvas/LightCorrectionIcon";
+import { NineGridIcon } from "./icons/canvas/NineGridIcon";
+import { ProductThreeViewIcon } from "./icons/canvas/ProductThreeViewIcon";
+import { Storyboard4Icon } from "./icons/canvas/Storyboard4Icon";
+import { Storyboard25Icon } from "./icons/canvas/Storyboard25Icon";
 import { ArrowExpandIcon } from "./icons/common/ArrowExpandIcon";
 import { RainDropIcon } from "./icons/common/RainDropIcon";
 import { Settings05Icon } from "./icons/common/Settings05Icon";
@@ -160,7 +172,6 @@ export * from './icons/canvas/VerticalAlignBottomIcon';
 export * from './icons/canvas/VerticalAlignMiddleIcon';
 export * from './icons/canvas/VerticalAlignTopIcon';
 export * from './icons/canvas/VerticalLayoutIcon';
-export * from './icons/canvas/VideoToPromptIcon';
 export * from './icons/canvas/ZoomIcon';
 export * from './icons/common/ArrowExpandIcon';
 export * from './icons/common/ChevronDownIcon';
@@ -335,6 +346,34 @@ const Minus = adaptIcon(LucideMinus);
 const Quote = adaptIcon(LucideQuote);
 const Type = adaptIcon(LucideType);
 const Wand2 = adaptIcon(LucideWand2);
+
+export type PromptTemplateIcon = ComponentType<{ className?: string; style?: CSSProperties }>;
+
+/**
+ * 画布提示词模板 iconKey → 现有画布图标组件（specs/canvas/prompt-template-catalog.md 规则 3）。
+ * 管理端与画布端共用；未知或空 key 由 promptTemplateIconOf 回退 wand。
+ */
+export const PROMPT_TEMPLATE_ICON_COMPONENTS: Record<PromptIconKey, PromptTemplateIcon> = {
+  "character-face": CharacterFaceThreeViewIcon,
+  "character-three-view": CharacterThreeViewIcon,
+  "character-four-view": CharacterFourViewIcon,
+  "product-three-view": ProductThreeViewIcon,
+  "nine-grid": NineGridIcon,
+  "storyboard-25": Storyboard25Icon,
+  "storyboard-4": Storyboard4Icon,
+  "light-correction": LightCorrectionIcon,
+  "predict-forward": Forward3sIcon,
+  "predict-back": Back5sIcon,
+  "reverse-prompt": ImageToPromptIcon,
+  "wand": Wand2,
+};
+
+export function promptTemplateIconOf(iconKey: string | null | undefined): PromptTemplateIcon {
+  if (iconKey && Object.prototype.hasOwnProperty.call(PROMPT_TEMPLATE_ICON_COMPONENTS, iconKey)) {
+    return PROMPT_TEMPLATE_ICON_COMPONENTS[iconKey as PromptIconKey];
+  }
+  return Wand2;
+}
 
 export {
   AlignCenter, AlignLeft, AlignRight,

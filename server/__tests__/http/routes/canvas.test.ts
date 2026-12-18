@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import catalog from "@server/resources/prompt-template.json";
-
 const mocks = vi.hoisted(() => ({
   authenticateRequest: vi.fn(),
-  loadJson: vi.fn(),
+  listPublicPromptTemplateCatalog: vi.fn(),
+  getCanvasPromptTemplateText: vi.fn(),
+  readFeaturePromptTemplate: vi.fn(),
   getProjects: vi.fn(),
   createProject: vi.fn(),
   getProject: vi.fn(),
@@ -15,7 +15,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@server/http/middleware/auth", () => ({ authenticateRequest: mocks.authenticateRequest }));
-vi.mock("@server/services/json-loader", () => ({ loadJson: mocks.loadJson }));
+vi.mock("@server/services/canvas/prompt-catalog", () => ({
+  listPublicPromptTemplateCatalog: mocks.listPublicPromptTemplateCatalog,
+  getCanvasPromptTemplateText: mocks.getCanvasPromptTemplateText,
+}));
+vi.mock("@server/services/canvas/feature-prompts", () => ({
+  readFeaturePromptTemplate: mocks.readFeaturePromptTemplate,
+}));
 vi.mock("@server/core/database/client", () => ({ prisma: {} }));
 // 读写函数替换为 mock；错误类保持真实实现（路由按 instanceof 分支映射状态码）
 vi.mock("@server/crud/canvas", () => ({
@@ -38,31 +44,74 @@ import { router } from "@server/http/routes/canvas";
 import { resetCanvasPresence } from "@server/services/canvas/editor-lease";
 import { CanvasCoverKeyError, CanvasLeaseLostError, CanvasRevisionConflictError } from "@server/services/canvas/project-write";
 
-const selectableIds = [
-  "characterFaceThreeView", "characterThreeView", "characterFourView", "productThreeView",
-  "cinematicLightCorrection", "nineGridScene", "storyboard25", "storyboard4", "forward3s", "back5s",
-  "reverse", "expand",
-];
-
-interface SelectableResponse {
+interface CatalogEntryResponse {
   id: string;
-  kind: "preset";
-  target: "image" | "text";
+  outputType: "image" | "text" | "video";
   group: string;
   label: { zh: string; en: string };
   description: { zh: string; en: string };
   order: number;
   template: string;
+  iconKey: string;
+  placements: Array<
+    "image-preset-menu" | "image-node-toolbar" | "video-preset-menu" | "video-node-toolbar"
+  >;
 }
 
 interface CatalogResponse {
   groups: { id: string; label: { zh: string; en: string }; column: number; order: number }[];
-  entries: SelectableResponse[];
+  entries: CatalogEntryResponse[];
 }
 
 interface TemplateResponse {
   type: string;
   template: string;
+}
+
+const catalogFixture: CatalogResponse = {
+  groups: [
+    { id: "view", label: { zh: "多视图", en: "Multi-View" }, column: 1, order: 1 },
+    { id: "prompt", label: { zh: "提示词", en: "Prompt" }, column: 1, order: 5 },
+  ],
+  entries: [
+    {
+      id: "characterFourView",
+      outputType: "image",
+      group: "view",
+      label: { zh: "角色四视图", en: "Character Four-View" },
+      description: { zh: "四视图", en: "Four views" },
+      order: 3,
+      template: "FOUR VIEW TEMPLATE",
+      iconKey: "character-four-view",
+      placements: ["image-preset-menu"],
+    },
+    {
+      id: "reverse",
+      outputType: "text",
+      group: "prompt",
+      label: { zh: "反推提示词", en: "Reverse Prompt" },
+      description: { zh: "反推", en: "Reverse" },
+      order: 11,
+      template: "REVERSE TEMPLATE",
+      iconKey: "reverse-prompt",
+      placements: ["image-node-toolbar", "video-node-toolbar"],
+    },
+  ],
+};
+
+const featurePromptTemplates: Record<string, string> = {
+  lighting: "Light {{direction}} {{elevation}} {{color}} {{strength}}.",
+  angle: "Angle {{viewpoint}} {{pitch}} {{distance}} {{note}}.",
+};
+
+function mockCatalogTexts() {
+  const texts = new Map(catalogFixture.entries.map((entry) => [entry.id, entry.template]));
+  mocks.getCanvasPromptTemplateText.mockImplementation(
+    async (id: string) => texts.get(id) ?? null,
+  );
+  mocks.readFeaturePromptTemplate.mockImplementation(
+    async (id: keyof typeof featurePromptTemplates) => featurePromptTemplates[id],
+  );
 }
 
 const project = {
@@ -151,76 +200,56 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetCanvasPresence();
   mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
-  mocks.loadJson.mockReturnValue(catalog);
+  mocks.listPublicPromptTemplateCatalog.mockResolvedValue(catalogFixture);
+  mockCatalogTexts();
   mocks.projectExists.mockResolvedValue(true);
   mocks.getProject.mockResolvedValue(project);
 });
 
 describe("canvas prompt template routes", () => {
-  it("lists all presets in order with public catalog fields", async () => {
-    mocks.loadJson.mockReturnValue({ groups: catalog.groups, entries: [...catalog.entries].reverse() });
+  it("returns the database catalog as-is through the ok envelope", async () => {
     const { status, body } = await request<CatalogResponse>("/api/canvas/prompt-templates");
     expect(status).toBe(200);
-    expect(body.data.groups.map((group) => group.id))
-      .toEqual(["view", "storyboard", "light", "timeline", "prompt"]);
-    expect(body.data.groups[0].label).toEqual({ zh: "多视图", en: "Multi-View" });
-    expect(body.data.entries.map((entry) => entry.id)).toEqual(selectableIds);
-    expect(body.data.entries.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    for (const entry of body.data.entries) {
-      expect(Object.keys(entry).sort())
-        .toEqual(["description", "group", "id", "kind", "label", "order", "target", "template"]);
-      expect(entry.kind).toBe("preset");
-      expect(entry.target === "image" || entry.target === "text").toBe(true);
-      expect(entry.label.zh).toBeTruthy();
-      expect(entry.label.en).toBeTruthy();
-      expect(entry.description.zh).toBeTruthy();
-      expect(entry.description.en).toBeTruthy();
-      expect(entry.template).toBeTruthy();
-    }
-    expect(mocks.loadJson).toHaveBeenCalledWith("prompt-template.json");
+    expect(body.data).toEqual(catalogFixture);
+    expect(mocks.listPublicPromptTemplateCatalog).toHaveBeenCalledTimes(1);
   });
 
-  it("reads the catalog for each request, including after a loader refresh", async () => {
+  it("reads the catalog on every request without route-level caching", async () => {
     await request<CatalogResponse>("/api/canvas/prompt-templates");
-    const updated = structuredClone(catalog);
-    updated.entries.find((entry) => entry.id === "productThreeView")!.template = "Updated product prompt";
-    mocks.loadJson.mockReturnValue(updated);
+    const updated: CatalogResponse = structuredClone(catalogFixture);
+    updated.entries[0].template = "Updated four-view prompt";
+    mocks.listPublicPromptTemplateCatalog.mockResolvedValue(updated);
     const { body } = await request<CatalogResponse>("/api/canvas/prompt-templates");
-    expect(body.data.entries.find((entry) => entry.id === "productThreeView")?.template)
-      .toBe("Updated product prompt");
-    expect(mocks.loadJson).toHaveBeenCalledTimes(2);
+    expect(body.data.entries.find((entry) => entry.id === "characterFourView")?.template)
+      .toBe("Updated four-view prompt");
+    expect(mocks.listPublicPromptTemplateCatalog).toHaveBeenCalledTimes(2);
   });
 
-  it("returns a static template by type and interpolates dynamic lighting and angle", async () => {
+  it("returns a stored template by id and interpolates feature prompts from the database", async () => {
     const reverse = await request<TemplateResponse>("/api/canvas/prompt-template?type=reverse");
-    expect(reverse.body.data).toEqual({ type: "reverse", template: catalog.entries.find((entry) => entry.id === "reverse")!.template });
+    expect(reverse.body.data).toEqual({ type: "reverse", template: "REVERSE TEMPLATE" });
+    expect(mocks.getCanvasPromptTemplateText).toHaveBeenLastCalledWith("reverse");
 
-    const preset = await request<TemplateResponse>("/api/canvas/prompt-template?type=productThreeView");
-    expect(preset.body.data).toEqual({ type: "productThreeView", template: catalog.entries.find((entry) => entry.id === "productThreeView")!.template });
+    const fourView = await request<TemplateResponse>("/api/canvas/prompt-template?type=characterFourView");
+    expect(fourView.body.data).toEqual({ type: "characterFourView", template: "FOUR VIEW TEMPLATE" });
 
-    const fourView = catalog.entries.find((entry) => entry.id === "characterFourView")!;
-    expect(fourView).toMatchObject({
-      kind: "preset", target: "image", group: "view", order: 3,
-      label: { zh: "角色四视图", en: "Character Four-View" },
-    });
-    expect(fourView.template).toContain("one large frontal head-and-shoulders portrait");
-    expect(fourView.template).toContain("three equal-width wardrobe views, in this exact order: front, true 90-degree side, back");
-    expect(fourView.template).toContain("This is the only head anywhere on the sheet.");
-    expect(fourView.template).toContain("uniform solid gray background");
-    expect(fourView.template).not.toContain("neutral backdrop");
-    const fourViewResponse = await request<TemplateResponse>("/api/canvas/prompt-template?type=characterFourView");
-    expect(fourViewResponse.body.data).toEqual({ type: "characterFourView", template: fourView.template });
-
-    const lighting = await request<TemplateResponse>("/api/canvas/prompt-template?type=lighting&azimuth=90&elevation=16&kelvin=3500&intensity=40");
+    const lighting = await request<TemplateResponse>(
+      "/api/canvas/prompt-template?type=lighting&azimuth=90&elevation=16&kelvin=3500&intensity=40",
+    );
     expect(lighting.body.data.type).toBe("lighting");
-    expect(lighting.body.data.template).toContain("above and to the right of the scene");
-    expect(lighting.body.data.template).toContain("approximately 3500K");
+    expect(lighting.body.data.template).toBe(
+      "Light above and to the right of the scene shining diagonally downward warm yellow light (approximately 3500K) soft (approximately 40%).",
+    );
+    expect(mocks.readFeaturePromptTemplate).toHaveBeenLastCalledWith("lighting");
 
-    const angle = await request<TemplateResponse>("/api/canvas/prompt-template?type=angle&azimuth=180&elevation=0&zoom=2");
+    const angle = await request<TemplateResponse>(
+      "/api/canvas/prompt-template?type=angle&azimuth=180&elevation=0&zoom=2",
+    );
     expect(angle.body.data.type).toBe("angle");
-    expect(angle.body.data.template).toContain("directly behind the subject");
+    expect(angle.body.data.template).toContain("directly behind the subject (azimuth approximately 180°)");
     expect(angle.body.data.template).toContain("wide shot");
     expect(angle.body.data.template).not.toMatch(/\{\{/);
+    expect(mocks.readFeaturePromptTemplate).toHaveBeenLastCalledWith("angle");
   });
 
   it("rejects absent and unknown types", async () => {
@@ -228,6 +257,24 @@ describe("canvas prompt template routes", () => {
       .toMatchObject({ status: 400, body: { error: "canvas.missing_type_param" } });
     expect(await request("/api/canvas/prompt-template?type=nonexistent"))
       .toMatchObject({ status: 404, body: { error: "canvas.template_not_found" } });
+    expect(mocks.getCanvasPromptTemplateText).toHaveBeenLastCalledWith("nonexistent");
+  });
+
+  it("maps database read failures to 500 internal_error without fallback", async () => {
+    mocks.listPublicPromptTemplateCatalog.mockRejectedValueOnce(new Error("db down"));
+    const catalogFailure = await request("/api/canvas/prompt-templates");
+    expect(catalogFailure.status).toBe(500);
+    expect(catalogFailure.body).toMatchObject({ error: "common.internal_error" });
+
+    mocks.getCanvasPromptTemplateText.mockRejectedValueOnce(new Error("db down"));
+    const templateFailure = await request("/api/canvas/prompt-template?type=reverse");
+    expect(templateFailure.status).toBe(500);
+    expect(templateFailure.body).toMatchObject({ error: "common.internal_error" });
+
+    mocks.readFeaturePromptTemplate.mockRejectedValueOnce(new Error("feature row missing"));
+    const featureFailure = await request("/api/canvas/prompt-template?type=lighting");
+    expect(featureFailure.status).toBe(500);
+    expect(featureFailure.body).toMatchObject({ error: "common.internal_error" });
   });
 
   it("requires authentication for all endpoints", async () => {
@@ -238,7 +285,9 @@ describe("canvas prompt template routes", () => {
     expect((await request("/api/canvas/prompt-template?type=reverse")).status).toBe(401);
     expect((await request("/api/canvas/projects/p1234567890123/events?sid=A")).status).toBe(401);
     expect((await put("/api/canvas/projects/p1234567890123", { name: "x" })).status).toBe(401);
-    expect(mocks.loadJson).not.toHaveBeenCalled();
+    expect(mocks.listPublicPromptTemplateCatalog).not.toHaveBeenCalled();
+    expect(mocks.getCanvasPromptTemplateText).not.toHaveBeenCalled();
+    expect(mocks.readFeaturePromptTemplate).not.toHaveBeenCalled();
     expect(mocks.projectExists).not.toHaveBeenCalled();
     expect(mocks.updateProject).not.toHaveBeenCalled();
   });
