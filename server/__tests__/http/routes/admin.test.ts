@@ -107,7 +107,7 @@ beforeEach(() => {
   mocks.getOverview.mockResolvedValue({ rangeDays: 7, marker: "overview" });
   mocks.getHealth.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "health" });
   mocks.getStorage.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "storage" });
-  mocks.listUsers.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20, globalQuotaMb: 0 });
+  mocks.listUsers.mockResolvedValue({ items: [], total: 0, globalQuotaMb: 0 });
   mocks.getUserDetail.mockResolvedValue({ id: 5, username: "target" });
   mocks.setActive.mockResolvedValue({ id: 5, isActive: false });
   mocks.setRole.mockResolvedValue({ id: 5, role: "admin" });
@@ -115,7 +115,7 @@ beforeEach(() => {
   mocks.revokeSessions.mockResolvedValue({ id: 5 });
   mocks.listSettings.mockResolvedValue({ items: [], hotCount: 54, restartCount: 9 });
   mocks.saveSettings.mockResolvedValue({ saved: ["worker.max_concurrency"], restartRequired: false });
-  mocks.listTasks.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+  mocks.listTasks.mockResolvedValue({ items: [], total: 0 });
   mocks.getTaskSummary.mockResolvedValue({
     generatedAt: "2026-12-17T08:00:00.000Z",
     total: 0,
@@ -524,7 +524,7 @@ describe("生成任务只读路由", () => {
     expect(mocks.listTasks).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, range: "all" });
     expect(first.body).toEqual({
       code: 200,
-      data: { items: [], total: 0, page: 1, pageSize: 20 },
+      data: { items: [], total: 0 },
       msg: "success",
     });
 

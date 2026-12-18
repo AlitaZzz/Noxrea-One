@@ -264,15 +264,12 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
       active: 2,
       disabled: 1,
       newInRange: 1,
-      newPrevious: 1,
     });
 
     expect(overview.tasks).toMatchObject({
       totalInRange: 6,
       previousTotal: 1,
-      succeeded: 1,
       failed: 4,
-      cancelled: 1,
       inFlight: 2,
       successRate: 1 / 5,
     });
@@ -284,7 +281,6 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
       total: 1,
       succeeded: 0,
       failed: 1,
-      cancelled: 0,
     });
     for (let i = 1; i < 6; i += 1) {
       expect(trend[i]).toEqual({
@@ -292,7 +288,6 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
         total: 0,
         succeeded: 0,
         failed: 0,
-        cancelled: 0,
       });
     }
     expect(trend[6]).toEqual({
@@ -300,7 +295,6 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
       total: 5,
       succeeded: 1,
       failed: 3,
-      cancelled: 1,
     });
 
     expect(overview.storage).toEqual({ usedBytes: 350, fileCount: 3 });
@@ -322,12 +316,14 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
       id: "t5",
       type: "image",
       status: "failed",
-      errorCode: "E_OTHER",
-      userId: u1.id,
       username: "alice",
       createdAt: new Date(todayStart.getTime() + 5_000),
     });
-    expect(overview.recentTasks[4]).toMatchObject({ id: "t1", errorCode: null });
+    expect(overview.recentTasks[4]).toMatchObject({
+      id: "t1",
+      status: "completed",
+      username: "alice",
+    });
     // 未进入最近任务的用户不影响聚合
     expect(u3.id).toBeGreaterThan(0);
   });
@@ -345,14 +341,11 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
       active: 0,
       disabled: 0,
       newInRange: 0,
-      newPrevious: 0,
     });
     expect(overview.tasks).toEqual({
       totalInRange: 0,
       previousTotal: 0,
-      succeeded: 0,
       failed: 0,
-      cancelled: 0,
       inFlight: 0,
       successRate: null,
       trend: Array.from({ length: 30 }, (_, i) => ({
@@ -360,7 +353,6 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
         total: 0,
         succeeded: 0,
         failed: 0,
-        cancelled: 0,
       })),
     });
     expect(overview.storage).toEqual({ usedBytes: 0, fileCount: 0 });
@@ -420,11 +412,9 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
       active: 2,
       disabled: 0,
       newInRange: 1,
-      newPrevious: 1,
     });
     expect(overview.tasks.totalInRange).toBe(1);
     expect(overview.tasks.previousTotal).toBe(1);
-    expect(overview.tasks.succeeded).toBe(1);
     expect(overview.tasks.successRate).toBe(1);
     expect(overview.capability).toEqual([{ type: "image", count: 1 }]);
     expect(overview.tasks.trend).toHaveLength(30);

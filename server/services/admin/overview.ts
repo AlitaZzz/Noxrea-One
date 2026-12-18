@@ -22,7 +22,6 @@ export interface OverviewTrendPoint {
   total: number;
   succeeded: number;
   failed: number;
-  cancelled: number;
 }
 
 export interface AdminOverviewResponse {
@@ -33,14 +32,11 @@ export interface AdminOverviewResponse {
     active: number;
     disabled: number;
     newInRange: number;
-    newPrevious: number;
   };
   tasks: {
     totalInRange: number;
     previousTotal: number;
-    succeeded: number;
     failed: number;
-    cancelled: number;
     inFlight: number;
     /** 成功率 = succeeded / (succeeded + failed)，无终态样本时为 null */
     successRate: number | null;
@@ -65,8 +61,6 @@ export interface AdminOverviewResponse {
     id: string;
     type: string;
     status: string;
-    errorCode: string | null;
-    userId: number;
     username: string;
     createdAt: Date;
   }>;
@@ -77,7 +71,6 @@ interface TrendRow {
   total: number;
   succeeded: number;
   failed: number;
-  cancelled: number;
 }
 
 interface TopErrorRow {
@@ -100,7 +93,6 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
     userTotal,
     userActive,
     usersNewInRange,
-    usersNewPrevious,
     previousTotal,
     inFlight,
     capabilityRows,
@@ -115,7 +107,6 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
     prisma.user.count(),
     prisma.user.count({ where: { isActive: true } }),
     prisma.user.count({ where: { createdAt: { gte: rangeStart } } }),
-    prisma.user.count({ where: { createdAt: { gte: previousStart, lt: rangeStart } } }),
     prisma.generationTask.count({
       where: { createdAt: { gte: previousStart, lt: rangeStart } },
     }),
@@ -143,8 +134,7 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
       SELECT to_char(created_at, 'YYYY-MM-DD') AS day,
              COUNT(*)::int AS total,
              COUNT(*) FILTER (WHERE status = 'completed')::int AS succeeded,
-             COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
-             COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled
+             COUNT(*) FILTER (WHERE status = 'failed')::int AS failed
       FROM generation_tasks
       WHERE created_at >= ${rangeStart}
       GROUP BY 1
@@ -157,9 +147,8 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
         id: true,
         type: true,
         status: true,
-        errorCode: true,
         createdAt: true,
-        user: { select: { id: true, username: true } },
+        user: { select: { username: true } },
       },
     }),
     readReadiness(),
@@ -175,13 +164,11 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
       total: row?.total ?? 0,
       succeeded: row?.succeeded ?? 0,
       failed: row?.failed ?? 0,
-      cancelled: row?.cancelled ?? 0,
     });
   }
 
   const succeeded = trend.reduce((sum, p) => sum + p.succeeded, 0);
   const failed = trend.reduce((sum, p) => sum + p.failed, 0);
-  const cancelled = trend.reduce((sum, p) => sum + p.cancelled, 0);
   const totalInRange = trend.reduce((sum, p) => sum + p.total, 0);
   const terminal = succeeded + failed;
 
@@ -193,14 +180,11 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
       active: userActive,
       disabled: userTotal - userActive,
       newInRange: usersNewInRange,
-      newPrevious: usersNewPrevious,
     },
     tasks: {
       totalInRange,
       previousTotal,
-      succeeded,
       failed,
-      cancelled,
       inFlight,
       successRate: terminal > 0 ? succeeded / terminal : null,
       trend,
@@ -224,8 +208,6 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
       id: row.id,
       type: row.type,
       status: row.status,
-      errorCode: row.errorCode,
-      userId: row.user.id,
       username: row.user.username,
       createdAt: row.createdAt,
     })),

@@ -9,7 +9,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type {
   AdminTaskDetail,
   AdminTaskListItem,
-  AdminTaskListQuery,
   AdminTaskSummary,
 } from "@/features/admin/types";
 import { ApiError } from "@/lib/api/client";
@@ -37,12 +36,10 @@ import { AdminTasksPage } from "@/features/admin/components/AdminTasksPage";
 
 const TASK_COMPLETED: AdminTaskListItem = {
   id: "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-  userId: 1,
   username: "alice",
   type: "image",
   model: "flux-pro",
   status: "completed",
-  errorCode: null,
   retryCount: 0,
   promptPreview: "a red fox in snow",
   createdAt: "2026-12-17T08:00:00.000Z",
@@ -52,12 +49,10 @@ const TASK_COMPLETED: AdminTaskListItem = {
 
 const TASK_FAILED: AdminTaskListItem = {
   id: "22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-  userId: 2,
   username: "bob",
   type: "video",
   model: "kling-v2",
   status: "failed",
-  errorCode: "generation.upstream_http_error",
   retryCount: 2,
   promptPreview: "city night drive",
   createdAt: "2026-12-16T08:00:00.000Z",
@@ -81,7 +76,6 @@ const SUMMARY: AdminTaskSummary = {
 
 const DETAIL: AdminTaskDetail = {
   id: TASK_FAILED.id,
-  userId: 2,
   username: "bob",
   displayName: "Bob Li",
   nodeId: "node-9",
@@ -102,19 +96,17 @@ const DETAIL: AdminTaskDetail = {
   upstreamMode: "async",
   upstreamTaskId: "up-1",
   nextPollAt: null,
-  asyncPollAttempts: 0,
+  asyncPollRoundAttempts: 0,
   startedAt: "2026-12-16T08:00:01.000Z",
   completedAt: "2026-12-16T08:00:31.000Z",
   createdAt: "2026-12-16T08:00:00.000Z",
   updatedAt: "2026-12-16T08:00:31.000Z",
 };
 
-function defaultList(query?: AdminTaskListQuery) {
+function defaultList() {
   return Promise.resolve({
     items: TASKS,
     total: 2,
-    page: query?.page ?? 1,
-    pageSize: query?.pageSize ?? 20,
   });
 }
 
@@ -352,14 +344,7 @@ describe("AdminTasksPage", () => {
   });
 
   it("分页与每页条数切换由服务端执行，统计不随分页刷新", async () => {
-    mocks.listTasks.mockImplementation((query: AdminTaskListQuery) =>
-      Promise.resolve({
-        items: TASKS,
-        total: 25,
-        page: query.page,
-        pageSize: query.pageSize,
-      }),
-    );
+    mocks.listTasks.mockResolvedValue({ items: TASKS, total: 25 });
     renderPage();
 
     expect(await screen.findByText("显示 1–20 条，共 25 条")).toBeInTheDocument();
@@ -401,9 +386,9 @@ describe("AdminTasksPage", () => {
 
   it("数据量变化导致当前页越界时自动回退到末页", async () => {
     mocks.listTasks
-      .mockResolvedValueOnce({ items: TASKS, total: 25, page: 1, pageSize: 20 })
-      .mockResolvedValueOnce({ items: [], total: 5, page: 2, pageSize: 20 })
-      .mockResolvedValue({ items: TASKS, total: 5, page: 1, pageSize: 20 });
+      .mockResolvedValueOnce({ items: TASKS, total: 25 })
+      .mockResolvedValueOnce({ items: [], total: 5 })
+      .mockResolvedValue({ items: TASKS, total: 5 });
     renderPage();
 
     expect(await screen.findByText("第 1 / 2 页")).toBeInTheDocument();
@@ -421,7 +406,7 @@ describe("AdminTasksPage", () => {
   });
 
   it("空数据时展示空态与全 0 统计", async () => {
-    mocks.listTasks.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+    mocks.listTasks.mockResolvedValue({ items: [], total: 0 });
     mocks.getTaskSummary.mockResolvedValue({
       generatedAt: "2026-12-17T08:30:00.000Z",
       total: 0,
@@ -469,7 +454,7 @@ describe("AdminTasksPage", () => {
 
   it("刷新失败时保留旧列表数据并提示错误，可重试", async () => {
     mocks.listTasks
-      .mockResolvedValueOnce({ items: TASKS, total: 2, page: 1, pageSize: 20 })
+      .mockResolvedValueOnce({ items: TASKS, total: 2 })
       .mockRejectedValueOnce(new ApiError(503, "服务暂不可用"))
       .mockImplementation(defaultList);
     renderPage();

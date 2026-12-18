@@ -252,8 +252,8 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                       {detail.upstreamTaskId ?? "—"}
                     </span>
                   </InfoField>
-                  <InfoField label={t("admin.tasks.detail.asyncPollAttempts")}>
-                    {isAsyncMode ? formatCount(detail.asyncPollAttempts) : "—"}
+                  <InfoField label={t("admin.tasks.detail.asyncPollRoundAttempts")}>
+                    {isAsyncMode ? formatCount(detail.asyncPollRoundAttempts) : "—"}
                   </InfoField>
                   <InfoField label={t("admin.tasks.detail.nextPollAt")}>
                     {showNextPollAt ? formatIsoDateTime(detail.nextPollAt) : "—"}

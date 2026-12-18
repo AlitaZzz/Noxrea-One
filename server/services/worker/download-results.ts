@@ -112,7 +112,7 @@ export interface FinalizeGeneratedResultInput {
   text?: string;
   /** 下载失败日志标签 */
   logLabel: string;
-  /** 收尾日志频道（executor / resume_poll） */
+  /** 收尾日志频道（调用方指定；executor 与 worker 轮询分别使用 executor / poll_tick） */
   logChannel: string;
 }
 

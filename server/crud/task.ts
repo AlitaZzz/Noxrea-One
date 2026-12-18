@@ -139,12 +139,16 @@ export async function claimPendingTask(id: string): Promise<HydratedGenerationTa
 // 轮询预算耗尽等场景把任务重置为 pending 并递增 retryCount
 
 /** 异步任务重入队列的统一写入口径：轮询预算耗尽重入队共用，
-    保证「重置 pending + retryCount+1 + 当轮轮询计数归零」只有一处实现 */
+    保证「重置 pending + retryCount+1 + 当轮轮询计数归零 + 清空当轮执行态」只有一处实现。
+    startedAt 是当轮认领令牌，nextPollAt 仅对 processing 轮询等待有意义；pending 行不得
+    残留上一轮的字段（重新认领会写入新的 startedAt，首个轮询 tick 会写入新的 nextPollAt） */
 function asyncRequeueData() {
   return {
     status: "pending",
     error: null,
     retryCount: { increment: 1 },
+    startedAt: null,
+    nextPollAt: null,
     asyncPollAttempts: 0,
     updatedAt: new Date(),
   };
@@ -439,6 +443,8 @@ export async function writeTaskTerminal(
       data: {
         status,
         completedAt: now,
+        // 终态不再等待轮询：清空 nextPollAt，保持「null = 未进入轮询等待」的字段不变量
+        nextPollAt: null,
         updatedAt: now,
         ...(data.resultUrls !== undefined ? { resultUrls: stringifyJson(data.resultUrls) } : {}),
         ...(data.resultText !== undefined ? { resultText: data.resultText } : {}),

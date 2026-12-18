@@ -152,8 +152,6 @@ describe.skipIf(!databaseTestsEnabled)("listAdminUsers（真实 PostgreSQL 库�
 
     const page1 = await listAdminUsers({ page: 1, pageSize: 2 });
     expect(page1.total).toBe(3);
-    expect(page1.page).toBe(1);
-    expect(page1.pageSize).toBe(2);
     expect(page1.globalQuotaMb).toBe(500);
     expect(page1.items.map((u) => u.id)).toEqual([charlie.id, bob.id]);
 

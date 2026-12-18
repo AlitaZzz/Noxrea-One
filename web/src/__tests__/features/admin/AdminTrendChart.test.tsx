@@ -13,7 +13,6 @@ function makeTrend(count: number): AdminOverviewTrendPoint[] {
     total: (index + 1) * 10,
     succeeded: (index + 1) * 9,
     failed: index + 1,
-    cancelled: 0,
   }));
 }
 

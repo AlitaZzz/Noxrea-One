@@ -27,7 +27,7 @@ export interface PollOnceInput {
   protocol: ProtocolService;
   /** Worker 停机中止信号：drain 超时后中止在途轮询请求 */
   signal?: AbortSignal;
-  /** 日志通道名（taskmgr / resume_poll） */
+  /** 日志通道名（调用方指定；worker 轮询使用 poll_tick） */
   logChannel: string;
 }
 

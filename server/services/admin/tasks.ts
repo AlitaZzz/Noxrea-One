@@ -34,12 +34,10 @@ export interface AdminTaskListParams extends AdminTaskScopeParams {
 
 export interface AdminTaskListItem {
   id: string;
-  userId: number;
   username: string;
   type: string;
   model: string | null;
   status: string;
-  errorCode: string | null;
   retryCount: number;
   promptPreview: string;
   createdAt: Date;
@@ -50,8 +48,6 @@ export interface AdminTaskListItem {
 export interface AdminTaskListResponse {
   items: AdminTaskListItem[];
   total: number;
-  page: number;
-  pageSize: number;
 }
 
 export type AdminTaskStatusCounts = Record<TaskStatus, number>;
@@ -70,7 +66,6 @@ export interface AdminTaskSummaryResponse {
 
 export interface AdminTaskDetail {
   id: string;
-  userId: number;
   username: string;
   displayName: string;
   nodeId: string;
@@ -91,7 +86,8 @@ export interface AdminTaskDetail {
   upstreamMode: AdminTaskUpstreamMode;
   upstreamTaskId: string | null;
   nextPollAt: Date | null;
-  asyncPollAttempts: number;
+  /** 当轮异步轮询已执行次数（重入队时归零，不是任务累计轮询次数） */
+  asyncPollRoundAttempts: number;
   startedAt: Date | null;
   completedAt: Date | null;
   createdAt: Date;
@@ -100,11 +96,9 @@ export interface AdminTaskDetail {
 
 const LIST_TASK_SELECT = {
   id: true,
-  userId: true,
   type: true,
   model: true,
   status: true,
-  errorCode: true,
   retryCount: true,
   prompt: true,
   createdAt: true,
@@ -115,7 +109,6 @@ const LIST_TASK_SELECT = {
 
 const DETAIL_TASK_SELECT = {
   id: true,
-  userId: true,
   nodeId: true,
   type: true,
   model: true,
@@ -216,12 +209,10 @@ export async function listAdminTasks(
   return {
     items: rows.map((row): AdminTaskListItem => ({
       id: row.id,
-      userId: row.userId,
       username: row.user.username,
       type: row.type,
       model: row.model,
       status: row.status,
-      errorCode: row.errorCode,
       retryCount: row.retryCount,
       promptPreview: promptPreview(row.prompt),
       createdAt: row.createdAt,
@@ -229,8 +220,6 @@ export async function listAdminTasks(
       completedAt: row.completedAt,
     })),
     total,
-    page: params.page,
-    pageSize: params.pageSize,
   };
 }
 
@@ -302,7 +291,6 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
 
   return {
     id: row.id,
-    userId: row.userId,
     username: row.user.username,
     displayName: row.user.displayName ?? row.user.username,
     nodeId: row.nodeId,
@@ -323,7 +311,7 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
     upstreamMode: taskUpstreamMode(row.status, row.upstreamTaskId),
     upstreamTaskId: row.upstreamTaskId,
     nextPollAt: row.nextPollAt,
-    asyncPollAttempts: row.asyncPollAttempts,
+    asyncPollRoundAttempts: row.asyncPollAttempts,
     startedAt: row.startedAt,
     completedAt: row.completedAt,
     createdAt: row.createdAt,

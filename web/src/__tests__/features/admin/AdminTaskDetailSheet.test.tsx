@@ -28,7 +28,6 @@ import { AdminTaskDetailSheet } from "@/features/admin/components/AdminTaskDetai
 function detailBase(overrides: Partial<AdminTaskDetail> = {}): AdminTaskDetail {
   return {
     id: "task-rich",
-    userId: 5,
     username: "alice",
     displayName: "Alice Wang",
     nodeId: "node-42",
@@ -49,7 +48,7 @@ function detailBase(overrides: Partial<AdminTaskDetail> = {}): AdminTaskDetail {
     upstreamMode: "async",
     upstreamTaskId: "up-123",
     nextPollAt: "2026-12-10T08:00:30.000Z",
-    asyncPollAttempts: 4,
+    asyncPollRoundAttempts: 4,
     startedAt: "2026-12-10T08:00:01.000Z",
     completedAt: "2026-12-10T08:00:13.000Z",
     createdAt: "2026-12-10T08:00:00.000Z",
@@ -101,10 +100,13 @@ describe("AdminTaskDetailSheet", () => {
     expect(screen.queryByText("提交状态")).not.toBeInTheDocument();
     expect(screen.queryByText("提交中")).not.toBeInTheDocument();
     expect(screen.getByText("up-123")).toBeInTheDocument();
-    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("4");
-    // 异步任务已终态：保留轮询次数，但不再展示“下次轮询时间”
+    expect(screen.getByText("本轮异步轮询次数").nextElementSibling).toHaveTextContent("4");
+    // 异步任务已终态：保留本轮轮询次数，但不再展示“下次轮询时间”
     expect(screen.getByText("下次轮询时间").nextElementSibling).toHaveTextContent("—");
-    expect(screen.getByText("12.0 s")).toBeInTheDocument();
+    expect(screen.getByText("本轮耗时").nextElementSibling).toHaveTextContent("12.0 s");
+    expect(screen.getByText("本轮开始时间").nextElementSibling).toHaveTextContent(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+    );
     expect(screen.getAllByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toHaveLength(4);
 
     // 提示词与配置保留空白
@@ -144,7 +146,7 @@ describe("AdminTaskDetailSheet", () => {
         upstreamMode: "sync",
         upstreamTaskId: null,
         nextPollAt: null,
-        asyncPollAttempts: 0,
+        asyncPollRoundAttempts: 0,
         error: null,
         errorCode: null,
       }),
@@ -155,7 +157,7 @@ describe("AdminTaskDetailSheet", () => {
     expect(screen.getByText("已完成")).toBeInTheDocument();
     expect(screen.getByText("上游调用方式").nextElementSibling).toHaveTextContent("同步返回");
     expect(screen.getByText("上游任务 ID").nextElementSibling).toHaveTextContent("—");
-    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("本轮异步轮询次数").nextElementSibling).toHaveTextContent("—");
     expect(screen.getByText("下次轮询时间").nextElementSibling).toHaveTextContent("—");
   });
 
@@ -167,7 +169,7 @@ describe("AdminTaskDetailSheet", () => {
         upstreamMode: "unknown",
         upstreamTaskId: null,
         nextPollAt: null,
-        asyncPollAttempts: 0,
+        asyncPollRoundAttempts: 0,
         error: null,
         errorCode: null,
         completedAt: null,
@@ -179,7 +181,7 @@ describe("AdminTaskDetailSheet", () => {
 
     expect(await screen.findByText("未确定")).toBeInTheDocument();
     expect(screen.getByText("排队中")).toBeInTheDocument();
-    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("本轮异步轮询次数").nextElementSibling).toHaveTextContent("—");
     expect(screen.getByText("下次轮询时间").nextElementSibling).toHaveTextContent("—");
   });
 
@@ -203,7 +205,7 @@ describe("AdminTaskDetailSheet", () => {
       /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
     );
     expect(screen.getByText("生成中")).toBeInTheDocument();
-    expect(screen.getByText("异步轮询次数").nextElementSibling).toHaveTextContent("4");
+    expect(screen.getByText("本轮异步轮询次数").nextElementSibling).toHaveTextContent("4");
   });
 
   it("submit_uncertain 等已补齐文案的错误码展示本地化标签、原始 code 与说明", async () => {
@@ -257,7 +259,7 @@ describe("AdminTaskDetailSheet", () => {
         upstreamMode: "unknown",
         upstreamTaskId: null,
         nextPollAt: null,
-        asyncPollAttempts: 0,
+        asyncPollRoundAttempts: 0,
         error: null,
         errorCode: null,
         prompt: "",
@@ -267,6 +269,7 @@ describe("AdminTaskDetailSheet", () => {
         refVideos: [],
         resultUrls: [],
         resultText: null,
+        startedAt: null,
         completedAt: null,
       }),
     );
@@ -277,6 +280,9 @@ describe("AdminTaskDetailSheet", () => {
     expect(screen.getByText("任务尚未完成，暂无结果")).toBeInTheDocument();
     expect(screen.queryByText("失败分类：")).toBeNull();
     expect(screen.getByText("{}")).toBeInTheDocument();
+    // 重入队 pending 已清空 startedAt：本轮开始时间与耗时均显示占位
+    expect(screen.getByText("本轮开始时间").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("本轮耗时").nextElementSibling).toHaveTextContent("—");
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(1);
   });
 

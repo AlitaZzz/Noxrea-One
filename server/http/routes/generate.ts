@@ -173,21 +173,9 @@ router.post("/api/generate/task", async (c) => {
   // 由对账清扫按心跳逾期重激活自愈。用户侧任务始终创建成功
   await reactivateBestEffort(task.id, { channel: "http.generate", stage: "enqueue_failed" });
 
-  return c.json(ok(task));
-});
-
-// GET /api/generate/task/:id
-router.get("/api/generate/task/:id", async (c) => {
-  const request = c.req.raw;
-  const auth = await authenticateRequest(request);
-  if ("error" in auth) return auth.error;
-
-  const taskId = c.req.param("id");
-  const task = await getTask(taskId);
-  if (!task) return failCode(404, "generate.task_not_found");
-  if (task.userId !== auth.user.id) return failCode(403, "common.forbidden");
-
-  return c.json(ok(task));
+  // 对外契约只暴露任务 ID；内部队列字段（submissionState / startedAt / nextPollAt /
+  // asyncPollAttempts 等）不是客户端契约，不得随整行响应泄露
+  return c.json(ok({ id: task.id }));
 });
 
 // POST|DELETE /api/generate/task/:id/cancel

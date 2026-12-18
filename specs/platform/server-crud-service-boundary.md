@@ -193,7 +193,7 @@
 
 - 将 `transitionToTerminal`、`completeTask`、`failTask`、`safeTerminal`、`safeCompleteTask`、`safeFailTask`、`cancelTask`、`toTerminalState` 移动到 `server/services/tasks/terminal.ts` 与 `server/services/tasks/terminal-state.ts`；`isTerminalTaskStatus` 作为终态判断谓词与 `TASK_TERMINAL_STATUSES` 同置于 `shared`（server 与 web 共用同一实现）；`getTaskTerminalByIds` 是对账读取投影，保留在 `crud/task`。
 - `crud/task.ts` 保留任务创建、认领、租约/心跳、轮询、对账候选查询与终态行读取原语；新增 `writeTaskTerminal(id: string, status: TerminalTaskStatus, data: { resultUrls?: string[]; resultText?: string; error?: string; errorCode?: string }, startedAt: Date | null): Promise<TaskTerminalFields | null>` 写库原语，只写库并返回终态行，不发布事件。
-  - `data` 是业务字段而非数据库列：`resultUrls` 的 JSON 序列化（`stringifyJson`）由 crud 在写库前完成；`completedAt` / `updatedAt` 由 crud 统一设为同一时刻。
+  - `data` 是业务字段而非数据库列：`resultUrls` 的 JSON 序列化（`stringifyJson`）由 crud 在写库前完成；`completedAt` / `updatedAt` 由 crud 统一设为同一时刻，并清空 `nextPollAt`（`null`，终态不再等待轮询）。
   - `TaskTerminalFields` 返回已反序列化的 `resultUrls: string[]` 与 `config: Record<string, unknown>`（复用 `TERMINAL_FIELDS_SELECT` + `deserializeTerminalRow`），service 直接用它构造事件 payload，不得二次 `parseJsonArray` / `parseJsonObject` / `stringifyJson`。
   - `startedAt` 为 `Date | null`（认领令牌）：completed/failed 必须与 `where.startedAt` 精确匹配；cancelled 分支忽略该字段，只匹配 `pending|processing`。
 - `writeTaskTerminal` 契约（守卫规则与 `transitionToTerminal` 等价，原子性必须强于现状）：

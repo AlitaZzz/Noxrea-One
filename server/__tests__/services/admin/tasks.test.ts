@@ -174,19 +174,15 @@ describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库�
     const page = await listAdminTasks({ page: 1, pageSize: 20, range: "all" });
 
     expect(page.total).toBe(4);
-    expect(page.page).toBe(1);
-    expect(page.pageSize).toBe(20);
     expect(page.items.map((item) => item.id)).toEqual(["t-z", "t-a", "t-mid", "t-old"]);
 
     const old = page.items.find((item) => item.id === "t-old")!;
     expect(old).toEqual({
       id: "t-old",
-      userId: alice.id,
       username: "alice",
       type: "image",
       model: "flux-pro",
       status: "completed",
-      errorCode: null,
       retryCount: 0,
       promptPreview: "Hello world second line",
       createdAt: createdAtOld,
@@ -197,7 +193,6 @@ describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库�
       [
         "completedAt",
         "createdAt",
-        "errorCode",
         "id",
         "model",
         "promptPreview",
@@ -205,7 +200,6 @@ describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库�
         "startedAt",
         "status",
         "type",
-        "userId",
         "username",
       ].sort(),
     );
@@ -214,7 +208,6 @@ describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库�
     const mid = page.items.find((item) => item.id === "t-mid")!;
     expect(mid.promptPreview).toBe(`${"😀".repeat(120)}…`);
     expect(Array.from(mid.promptPreview)).toHaveLength(121);
-    expect(mid.errorCode).toBe("upstream_http_error");
     expect(mid.retryCount).toBe(2);
   });
 
@@ -557,7 +550,6 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
 
     expect(detail).toEqual({
       id: "task-rich",
-      userId: user.id,
       username: "alice",
       displayName: "Alice Wang",
       nodeId: "node-task-rich",
@@ -578,7 +570,7 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       upstreamMode: "async",
       upstreamTaskId: "up-123",
       nextPollAt,
-      asyncPollAttempts: 4,
+      asyncPollRoundAttempts: 4,
       startedAt,
       completedAt,
       createdAt,

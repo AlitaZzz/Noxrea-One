@@ -301,7 +301,7 @@ describe("stuckLeaseCutoff（租约截止统一口径）", () => {
 });
 
 describe("requeueProcessingAsyncTask（轮询预算耗尽重入队）", () => {
-  it("守卫命中 → 重置 pending 且 retryCount+1、轮询计数归零，返回 true", async () => {
+  it("守卫命中 → 重置 pending、retryCount+1、轮询计数归零并清空当轮执行态，返回 true", async () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
 
     await expect(requeueProcessingAsyncTask("task-1", STARTED_AT, 2)).resolves.toBe(true);
@@ -316,6 +316,8 @@ describe("requeueProcessingAsyncTask（轮询预算耗尽重入队）", () => {
         status: "pending",
         error: null,
         retryCount: { increment: 1 },
+        startedAt: null,
+        nextPollAt: null,
         asyncPollAttempts: 0,
         updatedAt: expect.any(Date),
       },
@@ -348,6 +350,7 @@ describe("writeTaskTerminal（单条守卫写库原语）", () => {
       data: {
         status: "completed",
         completedAt: expect.any(Date),
+        nextPollAt: null,
         updatedAt: expect.any(Date),
         resultUrls: '["k1","k2"]',
         resultText: "done",

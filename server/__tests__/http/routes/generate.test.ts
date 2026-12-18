@@ -157,6 +157,33 @@ describe("创建任务入参校验", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ data: { id: "task-1" } });
   });
+
+  it("创建成功响应只返回任务 ID，不泄露内部队列字段", async () => {
+    mocks.createTask.mockResolvedValueOnce({
+      id: "task-projected",
+      userId: 1,
+      nodeId: "node-1",
+      type: "image",
+      status: "pending",
+      prompt: "secret prompt",
+      config: { providerId: 7 },
+      submissionState: "not_sent",
+      nextPollAt: null,
+      asyncPollAttempts: 0,
+      startedAt: null,
+    });
+
+    const response = await app.request("/api/generate/task", {
+      method: "POST",
+      body: JSON.stringify({ type: "image", providerId: 7 }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: Record<string, unknown> };
+    expect(body).toMatchObject({ data: { id: "task-projected" } });
+    expect(Object.keys(body.data)).toEqual(["id"]);
+  });
 });
 
 describe("存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）", () => {

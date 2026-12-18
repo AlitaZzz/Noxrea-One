@@ -41,27 +41,3 @@ export const taskCreateSchema = z.object({
   // --- 视频参数 ---
   refMode: z.string().optional(),
 });
-
-export const taskOutSchema = z.object({
-  id: z.string(),
-  userId: z.number(),
-  type: z.string(),
-  protocol: z.string().nullable(),
-  model: z.string().nullable(),
-  upstreamTaskId: z.string().nullable(),
-  status: z.string(),
-  prompt: z.string(),
-  config: z.record(z.unknown()),
-  refImages: z.array(z.string()).nullable(),
-  refAudios: z.array(z.string()).nullable(),
-  refVideos: z.array(z.string()).nullable(),
-  resultUrls: z.array(z.string()).nullable(),
-  resultText: z.string().nullable(),
-  error: z.string().nullable(),
-  nodeId: z.string(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
-
-export type TaskCreate = z.infer<typeof taskCreateSchema>;
-export type TaskOut = z.infer<typeof taskOutSchema>;

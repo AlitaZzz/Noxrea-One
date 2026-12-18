@@ -53,8 +53,6 @@ export interface AdminUserListItem {
 export interface AdminUserListResponse {
   items: AdminUserListItem[];
   total: number;
-  page: number;
-  pageSize: number;
   globalQuotaMb: number;
 }
 
@@ -139,7 +137,7 @@ export async function listAdminUsers(params: AdminUserListParams): Promise<Admin
   const globalBytes = quotaMbToBytes(globalQuotaMb);
 
   if (rows.length === 0) {
-    return { items: [], total, page: params.page, pageSize: params.pageSize, globalQuotaMb };
+    return { items: [], total, globalQuotaMb };
   }
 
   const ids = rows.map((row) => row.id);
@@ -186,7 +184,7 @@ export async function listAdminUsers(params: AdminUserListParams): Promise<Admin
     };
   });
 
-  return { items, total, page: params.page, pageSize: params.pageSize, globalQuotaMb };
+  return { items, total, globalQuotaMb };
 }
 
 export async function getAdminUserDetail(userId: number): Promise<AdminUserDetail> {

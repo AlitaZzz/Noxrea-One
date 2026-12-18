@@ -53,7 +53,7 @@
 Redis job 载荷仅 `{ taskId }`。handler 每次执行从 DB 加载任务：
 
 - `pending` → CAS 认领（`updateMany where id & status=pending → processing, startedAt=now`）→ 执行段（提交闸门位于上游提交点内，见规则 3）：执行段内先按 `upstreamTaskId` 分派——已有（轮询预算重入队恢复的会话）→ 轮询尝试路径；未有 → 上游提交路径。同步路径直接产出终态；异步路径在上游受理后持久化 `upstreamTaskId`、写入首个 `nextPollAt` 并**将当前 job 原位 `moveToDelayed` 至该时刻后退出**（DelayedError 收尾，规则 2）——不在 handler 内长驻轮询；
-- `processing && upstreamTaskId` → **单次轮询尝试**：一次 `pollUpstreamTask`——completed → finalize + 终态写入；failed → 终态写入；仍在生成 → 写 `nextPollAt = now + 间隔（含退避）`、预算计数 +1 并将当前 job 原位 `moveToDelayed` 至 `nextPollAt`；预算/超时耗尽 → 沿用 `requeueProcessingAsyncTask` 语义（重置 pending、`retryCount+1` 对 `worker.max_retries`）并原位 `moveToDelayed(now)` 立即重跑（新会话首轮由 handler 按 pending+upstreamTaskId 分派，绝不重提上游）。轮询尝试不持有租约（对上游是只读 GET，无计费副作用；终态写入沿用 startedAt 守卫，重复 tick 由守卫收口）；
+- `processing && upstreamTaskId` → **单次轮询尝试**：一次 `pollUpstreamTask`——completed → finalize + 终态写入；failed → 终态写入；仍在生成 → 写 `nextPollAt = now + 间隔（含退避）`、预算计数 +1 并将当前 job 原位 `moveToDelayed` 至 `nextPollAt`；预算/超时耗尽 → 沿用 `requeueProcessingAsyncTask` 语义（重置 pending、清空当轮 `startedAt` / `nextPollAt`、`retryCount+1` 对 `worker.max_retries`、`asyncPollAttempts` 归零）并原位 `moveToDelayed(now)` 立即重跑（重新认领写入新 `startedAt`，新会话首轮由 handler 按 pending+upstreamTaskId 分派，首个 tick 写入新 `nextPollAt`，绝不重提上游）。轮询尝试不持有租约（对上游是只读 GET，无计费副作用；终态写入沿用 startedAt 守卫，重复 tick 由守卫收口）；
 - `processing && !upstreamTaskId`（stalled 重跑或清扫重激活的 job 进入）：
   - `submissionState=in_flight` 且租约过期 ⇒ 判失败 `generation.submission_uncertain`（提交在途中断——可能已发出，绝不重发）；
   - `submissionState=not_sent` 且租约过期 ⇒ 先查中断重试预算（`retryCount >= worker.max_retries` ⇒ 判失败「中断重试预算耗尽」，不重提上游）；预算内 ⇒ 执行**接管 CAS**（`where status=processing & submissionState=not_sent & 租约过期 → startedAt=now, retryCount+1`）：成功则进入执行段（闸门未占，可安全提交）；失败则本轮跳过；
@@ -77,7 +77,7 @@ handler 对业务失败**一律自行写 DB 终态并正常完成 job**，不依
 - **残余风险处置（行业边界，设计定案）**：闸门通过后、上游响应前的失权在途提交 = **单次**孤儿提交计费（双提交已被闸门结构性排除）。处置沿用参考项目同构形态：失败终态区分「上游明确拒绝」与 `generation.submission_uncertain`（模糊失败）并留痕可查、**绝不自动重发**；计费系统上线后对应账务「不确定」显式态（参考项目 `MarkBillingUncertain`，仅未发出的预扣可退）。上游接口无幂等键 ⇒ 该残余为行业边界，任何提交方系统均无法消除，非本 Spec 待决事项。
 - **提交结果落库**：`markTaskProcessing` 的 startedAt 守卫 + 重试保留；守卫拒绝时执行者退出、结果丢弃。
 - **心跳覆盖不变量（收窄至执行段）**：执行段内所有阶段（上游提交 / 同步结果等待 / 结果下载 finalize）心跳周期必须 ≪ 租约阈值（提交段由 `api_timeout(240s) ≪ stuck_timeout(15min)` 界定）；轮询段**不持有租约、无心跳**（tick 调度即存活信号，`nextPollAt` 未到期 = 正常等待；到期 + 无 live job = 清扫重激活）。新增**执行段**阶段必须满足同一不变量。
-- 终态写入：既有 startedAt 守卫不变（旧执行者迟到写入天然被拒）。
+- 终态写入：既有 startedAt 守卫不变（旧执行者迟到写入天然被拒）；终态写入同时清空 `nextPollAt`（保持「null = 未进入轮询等待」的字段不变量）。
 
 ### 4. 对账清扫与恢复
 
@@ -192,3 +192,4 @@ DB-first 取消不变（`cancelTask` 先行）。队列侧：
   - **部署停机窗口加固**：`docker-compose.nas.yml` 应用服务增加 `init: true`（PID 1 信号转发与孤儿回收）与 `stop_grace_period: 60s`。依据：`worker.drain_timeout_seconds` 默认 15s，进程退出兜底 = 3 × 15s = 45s（`server/index.ts`），Docker 默认 10s 会在排空完成前 SIGKILL，使规则 9 的优雅停机失效；entrypoint 以 `exec npm run start` 启动，npm `run-script` 内置 signal-manager 向子进程转发 SIGINT/SIGTERM（本机 npm 源码实读）。未验证：本机无 Docker，未做真实 `docker stop` 实机演练（已做 YAML 解析与静态配置核对）。
   - 验证（已验证事实）：`npx tsc --noEmit`、`npm run lint:server` 通过；全量 server Vitest 117 文件 / 1320 通过 / 14 跳过（单 worker、串行，107.85s），此前「超时用例卡死后续文件」未复现；`file-ref-ledger-bulk` 7/7（5 万用例 16.5s）；真 Redis 队列集成 9/9（`TEST_REDIS_URL` 指向专用 DB index 15，含自调度与 stalled 接管）；真 Redis 限流集成 2/2。
   - 未新增队列集成用例：验收 4 的「pending 行 + 无 live job → 清扫重激活」由 `reactivateTask` 真 Redis 集成、`reconcileSweep` 单测与 crud 候选查询测试分段覆盖；运行期 Redis 停机排水仍受共享开发库限制，未构造隔离演练。
+- 2026-12-18（工作区未提交）：字段不变量收紧——`requeueProcessingAsyncTask` 重入队时清空当轮 `startedAt` / `nextPollAt`（并保持 `asyncPollAttempts` 归零），`writeTaskTerminal` 终态写入时清空 `nextPollAt`；规则 1 / 3 已同步。未新增数据库列或迁移；crud/task、worker/poll-attempt、worker/handler、tasks/terminal 定向测试通过。

@@ -30,8 +30,6 @@ export interface AdminUserListItem {
 export interface AdminUserListResponse {
   items: AdminUserListItem[];
   total: number;
-  page: number;
-  pageSize: number;
   globalQuotaMb: number;
 }
 
@@ -55,7 +53,6 @@ export interface AdminOverviewTrendPoint {
   total: number;
   succeeded: number;
   failed: number;
-  cancelled: number;
 }
 
 export interface AdminHealthChecks {
@@ -206,14 +203,11 @@ export interface AdminOverviewResponse {
     active: number;
     disabled: number;
     newInRange: number;
-    newPrevious: number;
   };
   tasks: {
     totalInRange: number;
     previousTotal: number;
-    succeeded: number;
     failed: number;
-    cancelled: number;
     inFlight: number;
     /** succeeded / (succeeded + failed)；无终态样本时为 null */
     successRate: number | null;
@@ -238,8 +232,6 @@ export interface AdminOverviewResponse {
     id: string;
     type: string;
     status: string;
-    errorCode: string | null;
-    userId: number;
     username: string;
     createdAt: string;
   }>;
@@ -361,12 +353,10 @@ export type AdminTaskRange = "all" | "today" | "7" | "30";
 
 export interface AdminTaskListItem {
   id: string;
-  userId: number;
   username: string;
   type: string;
   model: string | null;
   status: string;
-  errorCode: string | null;
   retryCount: number;
   /** 空白折叠、最多 120 字符（超长追加 …）的提示词摘要 */
   promptPreview: string;
@@ -378,8 +368,6 @@ export interface AdminTaskListItem {
 export interface AdminTaskListResponse {
   items: AdminTaskListItem[];
   total: number;
-  page: number;
-  pageSize: number;
 }
 
 export interface AdminTaskListQuery {
@@ -415,7 +403,6 @@ export type AdminTaskUpstreamMode = "sync" | "async" | "unknown";
 
 export interface AdminTaskDetail {
   id: string;
-  userId: number;
   username: string;
   displayName: string;
   nodeId: string;
@@ -437,7 +424,8 @@ export interface AdminTaskDetail {
   upstreamMode: AdminTaskUpstreamMode;
   upstreamTaskId: string | null;
   nextPollAt: string | null;
-  asyncPollAttempts: number;
+  /** 当轮异步轮询已执行次数（重入队时归零） */
+  asyncPollRoundAttempts: number;
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
