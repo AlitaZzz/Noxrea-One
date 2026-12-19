@@ -272,10 +272,14 @@ describe("审计日志只读路由", () => {
       "/api/admin/audit-logs?page=0",
       "/api/admin/audit-logs?action=user.disable&action=user.enable",
       "/api/admin/audit-logs?page=1&page=2",
+      "/api/admin/audit-logs?action[]=user.disable",
+      "/api/admin/audit-logs?action[]=user.disable&action[]=user.enable",
+      "/api/admin/audit-logs?action=a&action[]=b",
     ]) {
       const { res, body } = await request(path);
-      expect(res.status).toBe(422);
+      expect(res.status, path).toBe(422);
       expect(body).toEqual({ error: "common.invalid_request" });
+      expect(res.headers.get("cache-control")).toBe("no-store");
     }
     expect(mocks.listAuditLogs).not.toHaveBeenCalled();
   });

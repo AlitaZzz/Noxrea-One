@@ -32,6 +32,7 @@ import {
   isAdminTaskType,
   isAdminUserStatus,
   parseAdminOverviewRange,
+  parseUtcIsoDateTime,
 } from "@leosa/shared/admin";
 import { TASK_STATUSES, isTaskStatus } from "@leosa/shared";
 import { describe, expect, it } from "vitest";
@@ -122,5 +123,23 @@ describe("admin 共享契约", () => {
     }
     expect(isTaskStatus("queued_legacy")).toBe(false);
     expect(isTaskStatus("")).toBe(false);
+  });
+
+  it("严格 ISO 解析保留四位年份与时区偏移跨年结果", () => {
+    expect(parseUtcIsoDateTime("0099-12-31T23:59:59-00:01")?.toISOString()).toBe(
+      "0100-01-01T00:00:59.000Z",
+    );
+    expect(parseUtcIsoDateTime("0099-01-01T00:00:00+00:01")?.toISOString()).toBe(
+      "0098-12-31T23:59:00.000Z",
+    );
+    expect(parseUtcIsoDateTime("0001-01-01T00:00:00+08:00")?.toISOString()).toBe(
+      "0000-12-31T16:00:00.000Z",
+    );
+    expect(parseUtcIsoDateTime("0000-02-29T00:00:00Z")?.toISOString()).toBe(
+      "0000-02-29T00:00:00.000Z",
+    );
+    expect(parseUtcIsoDateTime("0001-02-29T00:00:00Z")).toBeNull();
+    expect(parseUtcIsoDateTime("2026-02-30T00:00:00Z")).toBeNull();
+    expect(parseUtcIsoDateTime("2026-12-19T24:00:00Z")).toBeNull();
   });
 });

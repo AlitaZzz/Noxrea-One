@@ -109,6 +109,42 @@ describe.skipIf(!databaseTestsEnabled)("审计日志只读查询（真实 Postgr
     expect(noMatch.items).toEqual([]);
   });
 
+  it("非法时间区间、前导零搜索与 int4 越界数字搜索", async () => {
+    const { bob, first } = await seed();
+    const { listAdminAuditLogs } = await import("@server/services/admin/audit-log-viewer");
+
+    await expect(
+      listAdminAuditLogs({
+        page: 1,
+        pageSize: 20,
+        from: "2026-12-20T00:00:00Z",
+        to: "2026-12-19T00:00:00Z",
+      }),
+    ).rejects.toMatchObject({ status: 422, code: "common.invalid_request" });
+
+    // 数字必须按规范十进制文本匹配 ID；前导零和 int4 越界只走 targetId 文本搜索。
+    const padded = await listAdminAuditLogs({
+      page: 1,
+      pageSize: 20,
+      search: String(bob.id).padStart(10, "0"),
+    });
+    expect(padded.items).toEqual([]);
+
+    const outOfRange = await listAdminAuditLogs({
+      page: 1,
+      pageSize: 20,
+      search: "9999999999",
+    });
+    expect(outOfRange.items).toEqual([]);
+
+    const byAction = await listAdminAuditLogs({
+      page: 1,
+      pageSize: 20,
+      action: "user.disable",
+    });
+    expect(byAction.items.map((item) => item.id)).toEqual([first.id]);
+  });
+
   it("详情返回脱敏 JSON 摘要；不存在记录返回 AdminError", async () => {
     const { second } = await seed();
     const { getAdminAuditLog } = await import("@server/services/admin/audit-log-viewer");

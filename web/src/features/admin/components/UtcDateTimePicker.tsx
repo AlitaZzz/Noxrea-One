@@ -48,8 +48,8 @@ export function UtcDateTimePicker({
         >
           <span className="flex items-center gap-2">
             <CalendarOutlined aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className={selected ? "truncate" : "truncate text-muted-foreground"}>
-              {selected ? formatAuditUtcInput(selected) : (placeholder ?? "—")}
+            <span className={selected ? "truncate" : invalid ? "truncate text-destructive" : "truncate text-muted-foreground"}>
+              {selected ? formatAuditUtcInput(selected) : invalid ? value : (placeholder ?? "—")}
             </span>
           </span>
         </Button>

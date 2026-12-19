@@ -51,6 +51,23 @@ function TableSkeletonRows() {
   );
 }
 
+function AuditTableHead({ t }: { t: (key: string) => string }) {
+  return (
+    <thead>
+      <tr className="text-xs text-muted-foreground">
+        <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.id")}</th>
+        <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.action")}</th>
+        <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.targetType")}</th>
+        <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.targetId")}</th>
+        <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.operator")}</th>
+        <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.ip")}</th>
+        <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.createdAt")}</th>
+        <th className="h-9 px-4 text-right font-medium">{t("admin.audit.columns.actions")}</th>
+      </tr>
+    </thead>
+  );
+}
+
 export function AdminAuditLogsPage() {
   const { t } = useTranslation();
 
@@ -71,12 +88,23 @@ export function AdminAuditLogsPage() {
     active: searchActive,
   } = useAdminListSearch({ onCommit: handleSearchCommit });
 
+  // 非法日期不进入 queryKey，避免产生不同缓存条目；字段值仍保留在输入框中就地提示。
+  const queryFrom = toAuditUtcIso(from);
+  const queryTo = toAuditUtcIso(to);
   const query = useQuery({
     queryKey: [
       "admin",
       "audit-logs",
       "list",
-      { page, pageSize, search, action: actionFilter, targetType: targetTypeFilter, from, to },
+      {
+        page,
+        pageSize,
+        search,
+        action: actionFilter,
+        targetType: targetTypeFilter,
+        from: queryFrom,
+        to: queryTo,
+      },
     ],
     queryFn: ({ signal }) =>
       adminApi.listAuditLogs(
@@ -86,8 +114,8 @@ export function AdminAuditLogsPage() {
           search: search || undefined,
           action: actionFilter === "all" ? undefined : actionFilter,
           targetType: targetTypeFilter === "all" ? undefined : targetTypeFilter,
-          from: toAuditUtcIso(from),
-          to: toAuditUtcIso(to),
+          from: queryFrom,
+          to: queryTo,
         },
         signal,
       ),
@@ -100,8 +128,8 @@ export function AdminAuditLogsPage() {
     searchActive ||
     actionFilter !== "all" ||
     targetTypeFilter !== "all" ||
-    from !== "" ||
-    to !== "";
+    queryFrom !== undefined ||
+    queryTo !== undefined;
 
   const resetFilters = () => {
     resetSearch();
@@ -224,16 +252,7 @@ export function AdminAuditLogsPage() {
         {query.isPending ? (
           <div className="scrollbar-ui overflow-x-auto">
             <table className="w-full min-w-[980px] text-sm">
-              <thead><tr className="text-xs text-muted-foreground">
-                <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.id")}</th>
-                <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.action")}</th>
-                <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.targetType")}</th>
-                <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.targetId")}</th>
-                <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.operator")}</th>
-                <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.ip")}</th>
-                <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.createdAt")}</th>
-                <th className="h-9 px-4 text-right font-medium">{t("admin.audit.columns.actions")}</th>
-              </tr></thead>
+              <AuditTableHead t={t} />
               <tbody><TableSkeletonRows /></tbody>
             </table>
           </div>
@@ -260,18 +279,7 @@ export function AdminAuditLogsPage() {
             )}
             <div className="scrollbar-ui overflow-x-auto">
               <table className="w-full min-w-[980px] text-sm">
-                <thead>
-                  <tr className="text-xs text-muted-foreground">
-                    <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.id")}</th>
-                    <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.action")}</th>
-                    <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.targetType")}</th>
-                    <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.targetId")}</th>
-                    <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.operator")}</th>
-                    <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.ip")}</th>
-                    <th className="h-9 px-4 text-left font-medium">{t("admin.audit.columns.createdAt")}</th>
-                    <th className="h-9 px-4 text-right font-medium">{t("admin.audit.columns.actions")}</th>
-                  </tr>
-                </thead>
+                <AuditTableHead t={t} />
                 <tbody>
                   {items.length === 0 ? (
                     <tr className="border-t">

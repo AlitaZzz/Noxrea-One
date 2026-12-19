@@ -89,6 +89,10 @@ function pickQuery(c: Context, keys: readonly string[]): Record<string, string> 
     const value = values[0]!;
     if (value !== "") query[key] = value;
   }
+  // 数组式写法（如 action[]=a）不会被 c.req.queries(key) 识别，必须显式拒绝，避免静默丢失筛选。
+  for (const [key] of new URL(c.req.url).searchParams.entries()) {
+    if (key.endsWith("[]")) return null;
+  }
   return query;
 }
 

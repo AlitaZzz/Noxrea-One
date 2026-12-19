@@ -154,8 +154,10 @@ describe("AdminAuditLogsPage", () => {
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("请输入有效的 UTC 日期时间");
-    expect(screen.getByRole("textbox", { name: "结束时间（UTC）" })).toHaveAttribute("aria-invalid", "true");
-    expect(mocks.listAuditLogs.mock.calls.length).toBeGreaterThanOrEqual(callsBeforeInput);
+    const textbox = screen.getByRole("textbox", { name: "结束时间（UTC）" });
+    expect(textbox).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "结束时间（UTC）" })).toHaveTextContent("2026-13-01 00:00");
+    expect(mocks.listAuditLogs).toHaveBeenCalledTimes(callsBeforeInput);
     expect(mocks.listAuditLogs.mock.calls.at(-1)?.[0]?.to).toBeUndefined();
   });
 

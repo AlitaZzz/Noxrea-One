@@ -71,14 +71,15 @@ function auditWhere(params: AdminAuditLogListParams): Prisma.AdminAuditLogWhereI
   const where: Prisma.AdminAuditLogWhereInput = {};
   const search = params.search?.trim();
   if (search) {
-    const operatorId = /^\d+$/.test(search) ? Number(search) : null;
+    // 仅把规范十进制文本当作操作者 ID 精确匹配；前导零、超 int4 的值只按 targetId 文本搜索。
+    const operatorId = /^(?:0|[1-9]\d*)$/.test(search) ? Number(search) : null;
+    const canMatchOperatorId =
+      operatorId !== null && Number.isSafeInteger(operatorId) && operatorId <= 2_147_483_647;
     where.AND = [
       {
         OR: [
           { targetId: { contains: search, mode: "insensitive" } },
-          ...(operatorId !== null && Number.isSafeInteger(operatorId)
-            ? [{ operatorId: { equals: operatorId } }]
-            : []),
+          ...(canMatchOperatorId ? [{ operatorId: { equals: operatorId } }] : []),
         ],
       },
     ];

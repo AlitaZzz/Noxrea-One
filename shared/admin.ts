@@ -18,10 +18,10 @@ export function parseUtcIsoDateTime(value: string): Date | null {
   const minute = Number(minuteText);
   const second = Number(secondText);
   const millisecond = Number((fraction ?? "0").padEnd(3, "0"));
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const maxDay = month >= 1 && month <= 12 ? daysInMonth(year, month) : 0;
   if (
     month < 1 || month > 12 ||
-    day < 1 || day > daysInMonth ||
+    day < 1 || day > maxDay ||
     hour > 23 || minute > 59 || second > 59
   ) {
     return null;
@@ -34,14 +34,21 @@ export function parseUtcIsoDateTime(value: string): Date | null {
     return sign * (offsetHour * 60 + offsetMinute);
   })();
   if (offsetMinutes === null) return null;
-  const utcMs = Date.UTC(year, month - 1, day, hour, minute, second, millisecond) - offsetMinutes * 60_000;
-  const date = new Date(utcMs);
+  const date = new Date(0);
+  // Date.UTC(0..99) 会被解释为 1900..1999；先构造当年的本地日历时间，再按四位年份修正。
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, millisecond);
+  date.setTime(date.getTime() - offsetMinutes * 60_000);
   if (Number.isNaN(date.getTime())) return null;
-  // Date.UTC(0..99) 被解释为 1900..1999；使用 setUTCFullYear 恢复四位年份。
-  if (date.getUTCFullYear() !== year && year >= 0 && year <= 99) {
-    date.setUTCFullYear(year);
-  }
   return date;
+}
+
+/** 四位年份的真实当月天数，避免 Date.UTC(0..99) 的 1900 年映射。 */
+function daysInMonth(year: number, month: number): number {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, 0);
+  date.setUTCHours(0, 0, 0, 0);
+  return date.getUTCDate();
 }
 
 // ── 管理后台审计日志（只读查看） ──

@@ -90,7 +90,10 @@ describe("时间与比例格式化", () => {
     expect(toAuditUtcIso("")).toBeUndefined();
     expect(toAuditUtcIso("not-a-date")).toBeUndefined();
     expect(toAuditUtcIso("2026-02-30 00:00")).toBeUndefined();
+    expect(toAuditUtcIso("0001-02-29 00:00")).toBeUndefined();
     expect(toAuditUtcIso("2026-12-19 00:00")).toBe("2026-12-19T00:00:00.000Z");
+    expect(toAuditUtcIso("0000-01-01 00:00")).toBe("0000-01-01T00:00:00.000Z");
+    expect(toAuditUtcIso("0001-01-01 00:00")).toBe("0001-01-01T00:00:00.000Z");
   });
 
   it("formatClockSkewSeconds：两位小数输出，近零归零避免 -0.00", () => {
