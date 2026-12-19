@@ -994,6 +994,7 @@
       "verify_failed": "上传内容校验未通过，请重新上传",
       "direct_unavailable": "当前存储不支持直传，请改用普通上传",
       "quota_exceeded": "存储空间已满，无法添加新内容",
+      "reservation_unavailable": "存储配额校验暂不可用，请稍后重试",
       "authorization_invalid": "导出上传授权缺失或已失效，请重新导出",
       "authorization_unavailable": "授权服务暂不可用，请稍后重试导出"
     },

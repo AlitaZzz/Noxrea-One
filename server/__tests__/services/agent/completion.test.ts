@@ -100,6 +100,16 @@ describe("resolveProvider", () => {
     mocks.getProviders.mockResolvedValueOnce([]);
     expect(await resolveProvider(1)).toBeNull();
   });
+
+  it("model 前后空白先 trim 再匹配；纯空白按未指定回退第一个", async () => {
+    const other = { ...provider, id: 2, name: "prov-other", models: [{ name: "other" }] };
+
+    mocks.getProviders.mockResolvedValueOnce([other, provider]);
+    expect(await resolveProvider(1, undefined, "  m-1  ")).toBe(provider);
+
+    mocks.getProviders.mockResolvedValueOnce([other, provider]);
+    expect(await resolveProvider(1, undefined, "   ")).toBe(other);
+  });
 });
 
 describe("buildUpstream", () => {
@@ -151,6 +161,35 @@ describe("buildUpstream", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect((result.body as Record<string, unknown>).tools).toBeUndefined();
+  });
+
+  it("空串/纯空白 model 回退 provider 默认模型，不把空模型发给上游", async () => {
+    mocks.getProtocol.mockReturnValue(openaiProtocol);
+    for (const model of ["", "   "]) {
+      const result = await buildUpstream({
+        messages: [{ role: "user", content: "hi" }],
+        userId: 1,
+        model,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect((result.body as Record<string, unknown>).model).toBe("m-1");
+    }
+  });
+
+  it("model 前后空白 trim 后匹配供应商并写入上游请求体", async () => {
+    const other = { ...provider, id: 2, name: "prov-other", models: [{ name: "other" }] };
+    mocks.getProviders.mockResolvedValueOnce([other, provider]);
+    mocks.getProtocol.mockReturnValue(openaiProtocol);
+    const result = await buildUpstream({
+      messages: [{ role: "user", content: "hi" }],
+      userId: 1,
+      model: "  m-1  ",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.providerName).toBe("prov-1");
+    expect((result.body as Record<string, unknown>).model).toBe("m-1");
   });
 
   it("无可用 provider → agent.provider_not_found", async () => {

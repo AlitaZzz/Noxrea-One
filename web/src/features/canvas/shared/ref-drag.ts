@@ -8,7 +8,9 @@ export const REF_DRAG_MIME = {
   image: "application/x-ref-image",
   video: "application/x-ref-video",
   audio: "application/x-ref-audio",
-  text: "application/x-ref-text",
 } as const;
 
 export type RefDragKind = keyof typeof REF_DRAG_MIME;
+
+/** 全部参考拖拽 MIME 列表（识别参考拖放 / 落点门控共用此唯一来源） */
+export const REF_DRAG_MIME_TYPES: readonly string[] = Object.values(REF_DRAG_MIME);

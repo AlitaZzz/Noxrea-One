@@ -23,12 +23,20 @@ import { getSetting } from "@server/core/settings";
 import { evaluateUploadIdentity, resolveUploadMime } from "./formats";
 import { mimeByExt, sniffMime, normalizeExt, SNIFF_WINDOW_BYTES } from "./mime";
 import { persistFileObject } from "./persist";
-import { findQuotaViolation } from "./quota";
+import { findQuotaViolation, getQuotaBytes, getUserUsage } from "./quota";
 import { probeUploadVideo, type VideoUploadWarning } from "./media-probe";
 import { createXmlContentDetector } from "./xml-content";
 import { buildStorageKey, getStorageBackend, storedFileView, type StoredFileView } from "./service";
 import { supportsDirectUpload, STAGING_PREFIX, STAGING_KEY_PATTERN } from "./backend";
 import { sweepAgedPrefix } from "./sweep";
+import {
+  abandonFileObjectReservation,
+  reserveFileObject,
+} from "./file-object-reservation";
+import {
+  releaseStagingUpload,
+  reserveStagingUpload,
+} from "./upload-reservation";
 import {
   DerivedAuthorizationError,
   resolveDerivedAuthorization,
@@ -157,19 +165,42 @@ export async function createUploadTicket(
   }
 
   // 存储配额预检（specs/storage/storage-user-quota.md 规则 3）：秒传判定之后、签发之前——
-  // 既有内容永远可访问（重复添加不做配额判定），新占用在客户端字节出发前拒绝
-  const quotaViolation = await findQuotaViolation(userId, input.size);
-  if (quotaViolation) {
-    throw new UploadDirectError(409, "upload.quota_exceeded", quotaViolation);
-  }
-
-  const contentType = identity.whitelistedMime ?? mimeByExt(identity.nameExt);
-  // 导出产物在语义上必为 derived 来源；普通上传的来源标记按票面记录。
+  // 既有内容永远可访问（重复添加不做配额判定），新占用在客户端字节出发前拒绝。
+  // 在途票据的申报大小以 Redis 原子预占计入额度，避免并发多张未完成票据同时超发；
+  // complete 释放预留并以真实字节数权威复检。
   const stagingKey = stagingKeyOf(userId, {
     privileged: authorization !== null,
     provenance: authorization ? "derived" : input.source ?? "upload",
   });
-  const uploadUrl = await backend.presignPut(stagingKey, { contentType });
+  const quotaBytes = await getQuotaBytes(userId);
+  if (quotaBytes > 0) {
+    const usedBytes = await getUserUsage(userId);
+    if (usedBytes + input.size > quotaBytes) {
+      throw new UploadDirectError(409, "upload.quota_exceeded", { usedBytes, quotaBytes });
+    }
+    const reservation = await reserveStagingUpload({
+      userId,
+      stagingKey,
+      size: input.size,
+      usedBytes,
+      quotaBytes,
+    });
+    if (!reservation.ok) {
+      if (reservation.reason === "quota") {
+        throw new UploadDirectError(409, "upload.quota_exceeded", { usedBytes, quotaBytes });
+      }
+      throw new UploadDirectError(503, "upload.reservation_unavailable");
+    }
+  }
+
+  const contentType = identity.whitelistedMime ?? mimeByExt(identity.nameExt);
+  let uploadUrl: string;
+  try {
+    uploadUrl = await backend.presignPut(stagingKey, { contentType, contentLength: input.size });
+  } catch (err: unknown) {
+    await releaseStagingUpload(userId, stagingKey);
+    throw err;
+  }
   return {
     duplicate: false,
     staging_key: stagingKey,
@@ -197,116 +228,133 @@ export async function completeDirectUpload(
   if (!match || Number(match[1]) !== userId) {
     throw new UploadDirectError(404, "upload.staging_missing");
   }
-  // 幂等重复完成：file_objects 行只在复验通过后写入，查得即代表同 hash 内容
-  // 已完整走完提升流程，直接返回既有对象并尽力清走 staging（可能已不存在），
-  // 不重复复制。检查先于 staging 存在性：首次成功已清 staging 的丢失响应重试同样幂等返回
-  const existing = await prisma.fileObject.findUnique({
-    where: { userId_hash: { userId, hash: input.hash } },
-  });
-  if (existing) {
-    await cleanupStaging(input.stagingKey);
-    return { file: storedFileView(existing) };
-  }
-
-  const stat = await backend.stat(input.stagingKey);
-  if (!stat) {
-    throw new UploadDirectError(404, "upload.staging_missing");
-  }
-  // 来源与提权以票据签发的 staging key 后缀为准；complete body 不读取这些字段。
-  const flags = ticketFlags(input.stagingKey);
-  const maxSizeMb = getSetting("upload.max_file_mb");
-  if (!flags.privileged && stat.size > maxSizeMb * 1024 * 1024) {
-    await cleanupStaging(input.stagingKey);
-    throw new UploadDirectError(413, "upload.file_too_large", { limit: maxSizeMb });
-  }
-
-  // 存储配额权威复检（specs/storage/storage-user-quota.md 规则 3）：staging 真实字节数为唯一执行依据，
-  // 票面申报失真无法绕过 ticket 预检。超限拒绝并尽力清走 staging——拒绝路径的清理是收尾
-  // 而非正确性步骤（cleanupStaging：失败留痕，超龄清扫兜底），不得让清理异常把 409 掩盖为 500
-  const quotaViolation = await findQuotaViolation(userId, stat.size);
-  if (quotaViolation) {
-    await cleanupStaging(input.stagingKey);
-    throw new UploadDirectError(409, "upload.quota_exceeded", quotaViolation);
-  }
-
-  // 准入与中转同口径（evaluateUploadIdentity）；票据阶段已做同一判定，此处对直连 API 调用方兜底
-  const identity = evaluateUploadIdentity(input.name, input.contentType);
-  if (!identity.admitted) {
-    throw new UploadDirectError(415, "upload.unsupported_type", { type: identity.type });
-  }
-
-  // 提升前复验 staging 源流（SHA256 + 字节数 + XML 判定，与中转共用同一状态机全量喂入）；
-  // 失败 422 且 staging 保留供排查（超龄由清扫回收）——未验证内容绝不落内容寻址 key，
-  // 并发完成请求之间不存在「未验证内容覆盖先到对象」的破坏性竞态
-  const stream = await backend.get(input.stagingKey);
-  const hash = createHash("sha256");
-  const xmlDetector = createXmlContentDetector();
-  const magic = Buffer.alloc(SNIFF_WINDOW_BYTES);
-  let magicLen = 0;
-  let size = 0;
-  for await (const chunk of stream) {
-    const buf = chunk as Buffer;
-    hash.update(buf);
-    size += buf.length;
-    if (magicLen < magic.length) {
-      const take = Math.min(magic.length - magicLen, buf.length);
-      buf.copy(magic, magicLen, 0, take);
-      magicLen += take;
-    }
-    xmlDetector.feed(buf);
-  }
-  if (hash.digest("hex") !== input.hash || size !== stat.size || xmlDetector.isXml()) {
-    throw new UploadDirectError(422, "upload.verify_failed", { hash: input.hash });
-  }
-
-  // 扩展名与 MIME 定档与中转完全同源：名字扩展名可用则用之，否则按验流魔数嗅探
-  // （normalizeExt 同一实现）；MIME 定档按名字扩展名 + 嗅探结果，忽略非白名单客户端值
-  const sniffed = sniffMime(magic.subarray(0, magicLen));
-  const finalExt = identity.extOk ? identity.nameExt : normalizeExt(sniffed.ext);
-  const mime = resolveUploadMime(identity.whitelistedMime, identity.nameExt, sniffed.mime);
-  const contentKey = buildStorageKey(userId, input.hash, finalExt);
-
-  // 服务端复制提升（字节不出对象存储）；复制的必是已验证内容，同 hash 覆盖即同字节，幂等
+  // 无论完成成功还是失败，本 staging 票据的 Redis 配额预占都在收尾释放；
+  // 一旦 file_objects 预留行写入，数据库用量已计入该对象，可提前释放避免重复占用。
+  let coveredByDbReservation = false;
   try {
-    await backend.copy(input.stagingKey, contentKey);
-  } catch (err) {
-    // 复制中断可能在内容 key 留下不完整对象：清理后重抛，不允许半截内容存活
-    await backend.delete(contentKey).catch((cleanupErr) => {
-      logger.warn({ err: cleanupErr, key: contentKey }, "direct upload promote cleanup failed; audit will reclaim");
+    // 幂等重复完成：file_objects 行只在复验通过后写入，查得即代表同 hash 内容
+    // 已完整走完提升流程，直接返回既有对象并尽力清走 staging（可能已不存在），
+    // 不重复复制。检查先于 staging 存在性：首次成功已清 staging 的丢失响应重试同样幂等返回
+    const existing = await prisma.fileObject.findUnique({
+      where: { userId_hash: { userId, hash: input.hash } },
     });
-    throw err;
-  }
+    if (existing) {
+      await cleanupStaging(input.stagingKey);
+      return { file: storedFileView(existing) };
+    }
 
-  // persistFileObject 内部做去重 upsert、媒体探测与视频海报母版；
-  // DB 失败时保留已提升对象并向上抛错——无法确认 hash 引用情况时不删内容，
-  // 孤儿对象交由审计对账（与 persist.ts 语义一致）
-  const mediaMeta = await persistFileObject({
-    userId,
-    hash: input.hash,
-    size: stat.size,
-    mimeType: mime,
-    ext: finalExt,
-    source: flags.provenance,
-  });
+    const stat = await backend.stat(input.stagingKey);
+    if (!stat) {
+      throw new UploadDirectError(404, "upload.staging_missing");
+    }
+    // 来源与提权以票据签发的 staging key 后缀为准；complete body 不读取这些字段。
+    const flags = ticketFlags(input.stagingKey);
+    const maxSizeMb = getSetting("upload.max_file_mb");
+    if (!flags.privileged && stat.size > maxSizeMb * 1024 * 1024) {
+      await cleanupStaging(input.stagingKey);
+      throw new UploadDirectError(413, "upload.file_too_large", { limit: maxSizeMb });
+    }
 
-  // 体检门槛（仅视频）内聚于 probeUploadVideo
-  const mediaWarning = await probeUploadVideo(contentKey, userId);
+    // 存储配额权威复检（specs/storage/storage-user-quota.md 规则 3）：staging 真实字节数为唯一执行依据，
+    // 票面申报失真无法绕过 ticket 预检。超限拒绝并尽力清走 staging——拒绝路径的清理是收尾
+    // 而非正确性步骤（cleanupStaging：失败留痕，超龄清扫兜底），不得让清理异常把 409 掩盖为 500
+    const quotaViolation = await findQuotaViolation(userId, stat.size);
+    if (quotaViolation) {
+      await cleanupStaging(input.stagingKey);
+      throw new UploadDirectError(409, "upload.quota_exceeded", quotaViolation);
+    }
 
-  // staging 清理是收尾而非正确性步骤：失败留待超龄清扫兜底
-  await cleanupStaging(input.stagingKey);
+    // 准入与中转同口径（evaluateUploadIdentity）；票据阶段已做同一判定，此处对直连 API 调用方兜底
+    const identity = evaluateUploadIdentity(input.name, input.contentType);
+    if (!identity.admitted) {
+      throw new UploadDirectError(415, "upload.unsupported_type", { type: identity.type });
+    }
 
-  return {
-    file: storedFileView({
+    // 提升前复验 staging 源流（SHA256 + 字节数 + XML 判定，与中转共用同一状态机全量喂入）；
+    // 失败 422 且 staging 保留供排查（超龄由清扫回收）——未验证内容绝不落内容寻址 key，
+    // 并发完成请求之间不存在「未验证内容覆盖先到对象」的破坏性竞态
+    const stream = await backend.get(input.stagingKey);
+    const hash = createHash("sha256");
+    const xmlDetector = createXmlContentDetector();
+    const magic = Buffer.alloc(SNIFF_WINDOW_BYTES);
+    let magicLen = 0;
+    let size = 0;
+    for await (const chunk of stream) {
+      const buf = chunk as Buffer;
+      hash.update(buf);
+      size += buf.length;
+      if (magicLen < magic.length) {
+        const take = Math.min(magic.length - magicLen, buf.length);
+        buf.copy(magic, magicLen, 0, take);
+        magicLen += take;
+      }
+      xmlDetector.feed(buf);
+    }
+    if (hash.digest("hex") !== input.hash || size !== stat.size || xmlDetector.isXml()) {
+      throw new UploadDirectError(422, "upload.verify_failed", { hash: input.hash });
+    }
+
+    // 扩展名与 MIME 定档与中转完全同源：名字扩展名可用则用之，否则按验流魔数嗅探
+    // （normalizeExt 同一实现）；MIME 定档按名字扩展名 + 嗅探结果，忽略非白名单客户端值
+    const sniffed = sniffMime(magic.subarray(0, magicLen));
+    const finalExt = identity.extOk ? identity.nameExt : normalizeExt(sniffed.ext);
+    const mime = resolveUploadMime(identity.whitelistedMime, identity.nameExt, sniffed.mime);
+    const contentKey = buildStorageKey(userId, input.hash, finalExt);
+
+    // 先预留 file_objects 行（刷新 updated_at）再写内容 key：GC 事务锁行后能看见
+    // 刷新的时间戳并跳过，消除「GC 删对象 → 落库重建行」的悬空引用窗口
+    const reservationInput = {
       userId,
       hash: input.hash,
-      ext: finalExt,
       size: stat.size,
       mimeType: mime,
-      width: mediaMeta.width,
-      height: mediaMeta.height,
-    }),
-    ...(mediaWarning ? { media_warning: mediaWarning } : {}),
-  };
+      ext: finalExt,
+      source: flags.provenance,
+    };
+    const reservation = await reserveFileObject(reservationInput);
+    coveredByDbReservation = true;
+    await releaseStagingUpload(userId, input.stagingKey);
+
+    // 服务端复制提升（字节不出对象存储）；复制的必是已验证内容，同 hash 覆盖即同字节，幂等
+    try {
+      await backend.copy(input.stagingKey, contentKey);
+    } catch (err) {
+      // 复制中断可能在内容 key 留下不完整对象：清理后重抛，不允许半截内容存活
+      await backend.delete(contentKey).catch((cleanupErr) => {
+        logger.warn({ err: cleanupErr, key: contentKey }, "direct upload promote cleanup failed; audit will reclaim");
+      });
+      await abandonFileObjectReservation(reservationInput, reservation);
+      throw err;
+    }
+
+    // persistFileObject 内部做去重 upsert、媒体探测与视频海报母版；
+    // DB 失败时保留已提升对象并向上抛错——无法确认 hash 引用情况时不删内容，
+    // 孤儿对象交由审计对账（与 persist.ts 语义一致）
+    const mediaMeta = await persistFileObject(reservationInput);
+
+    // 体检门槛（仅视频）内聚于 probeUploadVideo
+    const mediaWarning = await probeUploadVideo(contentKey, userId);
+
+    // staging 清理是收尾而非正确性步骤：失败留待超龄清扫兜底
+    await cleanupStaging(input.stagingKey);
+
+    return {
+      file: storedFileView({
+        userId,
+        hash: input.hash,
+        ext: finalExt,
+        size: stat.size,
+        mimeType: mime,
+        width: mediaMeta.width,
+        height: mediaMeta.height,
+      }),
+      ...(mediaWarning ? { media_warning: mediaWarning } : {}),
+    };
+  } finally {
+    if (!coveredByDbReservation) {
+      await releaseStagingUpload(userId, input.stagingKey);
+    }
+  }
 }
 
 /**

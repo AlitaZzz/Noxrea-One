@@ -62,7 +62,16 @@ export async function fetchUpstream(
     }
 
     const data = await response.json();
-    logger.debug({ taskId, keys: Object.keys(data as object) }, "upstream response");
+    logger.debug(
+      {
+        taskId,
+        keys:
+          data !== null && typeof data === "object"
+            ? Object.keys(data as object)
+            : [],
+      },
+      "upstream response"
+    );
     return { kind: "data", data };
   } catch (err: unknown) {
     const e = err as Error & { code?: string; cause?: { code?: string; message?: string } };

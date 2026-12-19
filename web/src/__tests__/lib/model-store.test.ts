@@ -469,6 +469,55 @@ describe("model-store 写操作串行队列", () => {
     errorSpy.mockRestore();
   });
 
+  it("批量写入的迟到列表重拉不会覆盖期间新增的供应商（全局队列串行化）", async () => {
+    let resolveReload!: (v: unknown) => void;
+    let resolveCreate!: (v: unknown) => void;
+    mocks.createProvider.mockReset();
+    mocks.setProviderModels.mockReset();
+    mocks.fetchProviders.mockReset();
+    mocks.setProviderModels.mockResolvedValue(undefined);
+    mocks.fetchProviders.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveReload = resolve; }),
+    );
+    mocks.createProvider.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveCreate = resolve; }),
+    );
+    useModelStore.setState({
+      providers: [
+        structuredClone(PROVIDER),
+        { id: "p2", name: "供应商二", baseUrl: "https://p2.example.com/v1", apiKey: "sk-2", models: [] },
+      ],
+    });
+
+    const save = useModelStore.getState().setProviderModels("p1", [
+      { name: "gpt-x", capabilities: ["image"] },
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.fetchProviders).toHaveBeenCalledTimes(1);
+
+    // 重拉在途时新增另一供应商：必须排在队列后，不能先落本地再被迟到的旧快照覆盖
+    const add = useModelStore.getState().addProvider("p3", "https://p3.example.com/v1", "sk-3");
+    await Promise.resolve();
+    expect(mocks.createProvider).not.toHaveBeenCalled();
+
+    resolveReload([
+      {
+        ...structuredClone(PROVIDER),
+        models: [{ id: "m1", name: "gpt-x", capabilities: ["image"] }],
+      },
+      { id: "p2", name: "供应商二", baseUrl: "https://p2.example.com/v1", apiKey: "sk-2", models: [] },
+    ]);
+    await save;
+
+    await vi.waitFor(() => expect(mocks.createProvider).toHaveBeenCalledTimes(1));
+    resolveCreate({ id: "p3" });
+    expect(await add).toBe(true);
+
+    expect(useModelStore.getState().providers.map((c) => c.id)).toEqual(["p1", "p2", "p3"]);
+    expect(useModelStore.getState().providers[0].models[0].capabilities).toEqual(["image"]);
+  });
+
   it("写入成功但重拉返回非数组时按入参就地更新本地，仍算成功", async () => {
     mocks.setProviderModels.mockResolvedValue(undefined);
     mocks.fetchProviders.mockResolvedValueOnce({ unexpected: true });

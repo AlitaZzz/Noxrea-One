@@ -225,7 +225,7 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
   const providerIdRaw = c.req.query("providerId");
   const providerId = providerIdRaw ? parsePositiveInt(providerIdRaw) : undefined;
   if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
-  const model = c.req.query("model");
+  const model = c.req.query("model")?.trim() || undefined;
 
   const payload = await readJsonBody(c);
   if (payload === INVALID_JSON) return failCode(400, "common.invalid_json");
@@ -286,7 +286,7 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
       const result = await runCompletionStream({
         messages,
         providerId,
-        model: model ?? undefined,
+        model,
         userId,
         agent: true,
         signal,
@@ -352,7 +352,7 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
   const providerIdRaw = c.req.query("providerId");
   const providerId = providerIdRaw ? parsePositiveInt(providerIdRaw) : undefined;
   if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
-  const model = c.req.query("model");
+  const model = c.req.query("model")?.trim() || undefined;
 
   return createSseResponse(c.req.raw, async ({ emit, signal }) => {
       const history: HistoryMessage[] = await listMessages(sessionId);
@@ -398,7 +398,7 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
       const result = await runCompletionStream({
         messages,
         providerId,
-        model: model ?? undefined,
+        model,
         userId,
         agent: true,
         signal,

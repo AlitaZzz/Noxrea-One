@@ -9,7 +9,7 @@
  * skipHistory 写入），仅 mock 网络层与会话管理。
  * @vitest-environment jsdom
  */
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -146,5 +146,44 @@ describe("Agent 回合撤销快照时序", () => {
 
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
     expect(result.current.lastTurnUndo).toBeNull();
+  });
+
+  it("被停止的旧回合（已产生变更）迟到收尾不覆盖新回合的 lastTurnUndo", async () => {
+    useCanvasStore.setState({ nodes: [makeNode("n1"), makeNode("n2")], edges: [] });
+    let resolveA!: (r: Response) => void;
+    mocks.streamAgent
+      .mockResolvedValueOnce(sseResponse(moveNodeFrame("n1")))
+      .mockResolvedValueOnce(sseResponse(moveNodeFrame("n2")));
+    mocks.submitToolResults
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveA = resolve; }))
+      .mockResolvedValueOnce(sseResponse(doneEmptyFrame));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model", "p1", "prov"));
+    let aPromise!: Promise<void>;
+    await act(async () => {
+      aPromise = result.current.sendChat("A");
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mocks.submitToolResults).toHaveBeenCalledTimes(1));
+    // A 已执行工具并压入回合快照，随后被用户停止
+    act(() => result.current.stopStream());
+
+    // 新回合 B 完整执行并登记自己的撤销记录
+    await act(async () => {
+      await result.current.sendChat("B");
+    });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+    const undoB = result.current.lastTurnUndo;
+    expect(undoB).not.toBeNull();
+    expect(result.current.messages.some((m) => m.content === "B")).toBe(true);
+
+    // A 的续轮响应迟到：A 的迟到收尾不得把 lastTurnUndo 改回旧回合
+    await act(async () => {
+      resolveA(sseResponse(doneEmptyFrame));
+      await aPromise;
+    });
+    expect(result.current.lastTurnUndo).toBe(undoB);
+    // 两回合的变更快照都留在通用撤销栈中，不误弹
+    expect(useHistoryStore.getState().undoStack.length).toBe(2);
   });
 });

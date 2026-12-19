@@ -193,6 +193,8 @@ export const ERROR_CODES = [
   "upload.direct_unavailable",
   /** 用户存储配额已满，无法接收新内容 */
   "upload.quota_exceeded",
+  /** 直传配额预占服务暂不可用，票据不得绕过配额签发 */
+  "upload.reservation_unavailable",
   /** derived 上传授权缺失、失效或与文件不匹配 */
   "upload.authorization_invalid",
   /** 授权服务暂不可用，上传不得绕过提权 */

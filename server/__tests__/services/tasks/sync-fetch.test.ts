@@ -49,6 +49,18 @@ describe("fetchUpstream", () => {
     }
   });
 
+  it.each([
+    ["null", null],
+    ["字符串", "oops"],
+    ["数字", 42],
+    ["布尔", true],
+    ["数组", [1, 2]],
+  ])("2xx JSON 原始值（%s）不因日志 keys 崩溃，原样返回 data", async (_label, payload) => {
+    stubFetch(async () => new Response(JSON.stringify(payload), { status: 200 }));
+    const outcome = await fetchUpstream(req, "t1");
+    expect(outcome).toEqual({ kind: "data", data: payload });
+  });
+
   it("非 2xx JSON 错误体 → http-error 携带原始文本与解析结果", async () => {
     const body = JSON.stringify({ error: { message: "boom" } });
     stubFetch(async () => new Response(body, { status: 500 }));
@@ -138,6 +150,13 @@ describe("noUpstreamResult", () => {
   it("上游数据自带失败文案 → 原样回传不带码", () => {
     expect(noUpstreamResult({ error: { message: "quota exceeded" } }, "fallback")).toEqual({
       error: "quota exceeded",
+    });
+  });
+
+  it("null 等非对象响应数据安全回退场景文案 + 错误码", () => {
+    expect(noUpstreamResult(null, "fallback")).toEqual({
+      error: "fallback",
+      errorCode: "generation.upstream_no_result",
     });
   });
 });

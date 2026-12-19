@@ -40,5 +40,10 @@ export function resolveFromRoot(rel: string): string {
  */
 export function isPathWithinBase(baseDir: string, target: string): boolean {
   const rel = path.relative(path.resolve(baseDir), path.resolve(target));
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
 }

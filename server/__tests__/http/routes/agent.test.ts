@@ -374,6 +374,36 @@ describe("Agent 路径参数与 providerId 严格解析", () => {
       expect.objectContaining({ providerId: 5, model: "m1" }),
     );
   });
+
+  it("stream 空白 model 归一为 undefined，不把空串透传给上游", async () => {
+    mocks.getSession.mockResolvedValue(BOUND);
+    const response = await router.request("/api/agent/sessions/1/stream?providerId=5&model=%20%20", {
+      method: "POST",
+      body: JSON.stringify({ content: "hi", projectId: "pA" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
+    expect(mocks.runCompletionStream.mock.calls[0][0].model).toBeUndefined();
+  });
+
+  it("tool-result model 前后空白被 trim 后透传", async () => {
+    mocks.getSession.mockResolvedValue(BOUND);
+    const response = await router.request(
+      "/api/agent/sessions/1/tool-result?providerId=5&model=%20m1%20",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          results: [{ toolCallId: "c1", result: "ok" }],
+          projectId: "pA",
+        }),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
+    expect(mocks.runCompletionStream.mock.calls[0][0].model).toBe("m1");
+  });
 });
 
 describe("Agent 会话标题契约", () => {

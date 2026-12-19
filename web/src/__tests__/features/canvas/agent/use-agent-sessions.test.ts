@@ -311,6 +311,63 @@ describe("会话身份世代围栏（R-AGENT-01/02）", () => {
   });
 });
 
+describe("项目切换会话列表隔离", () => {
+  it("切项目当帧清空旧项目会话列表，不等新列表返回", async () => {
+    mocks.listSessions.mockResolvedValueOnce([
+      { id: 1, title: "A 的会话", updatedAt: new Date().toISOString() },
+    ]);
+    const { result, props, rerender } = setup({ projectId: "pA" });
+    await act(async () => {
+      await result.current.loadSessions();
+    });
+    expect(result.current.sessions).toHaveLength(1);
+
+    rerender({ ...props, projectId: "pB" });
+    expect(result.current.sessions).toEqual([]);
+  });
+
+  it("旧项目在途删除完成不递增新项目列表世代，不使新项目在途列表读取作废", async () => {
+    const deleteA = deferred<void>();
+    mocks.deleteSession.mockImplementationOnce(() => deleteA.promise);
+    const { result, props, rerender } = setup({ projectId: "pA" });
+    mocks.listSessions.mockResolvedValueOnce([
+      { id: 11, title: "A 的会话", updatedAt: new Date().toISOString() },
+    ]);
+    await act(async () => {
+      await result.current.loadSessions();
+    });
+    await act(async () => {
+      await result.current.loadHistory(11);
+    });
+    let deletePromise!: Promise<void>;
+    act(() => {
+      deletePromise = result.current.deleteChat(11);
+    });
+
+    rerender({ ...props, projectId: "pB" });
+    await act(async () => {});
+
+    const bList = deferred<Array<{ id: number; title: string; updatedAt: string }>>();
+    mocks.listSessions.mockImplementationOnce(() => bList.promise);
+    let bLoad!: Promise<void>;
+    act(() => {
+      bLoad = result.current.loadSessions();
+    });
+
+    // 旧项目删除此刻才完成（不能碰新项目的列表世代/状态）
+    await act(async () => {
+      deleteA.resolve();
+      await deletePromise;
+    });
+
+    await act(async () => {
+      bList.resolve([{ id: 99, title: "B 的会话", updatedAt: new Date().toISOString() }]);
+      await bLoad;
+    });
+    expect(result.current.sessions.map((x) => x.id)).toEqual([99]);
+  });
+});
+
 describe("delete / rename 生命周期围栏（R-AGENT-03）", () => {
   const A_MSG = [{ id: 1, role: "user", content: "A 的消息" }];
   const LIST_A_B = [

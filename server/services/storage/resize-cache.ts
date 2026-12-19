@@ -221,21 +221,23 @@ async function producePosterTier(
   });
 
   const master = await acquireMediaFile(masterKey, signal);
-  const sharp = (await import("sharp")).default;
-
-  const releaseSlot = await acquireMediaSlot("sharp", signal);
   try {
-    // 源文件句柄交给 Node 的 createReadStream 持有（理由同 produceImageWebP）；
-    // withoutEnlargement：小源视频的大档位不放大，实际宽度 = 源宽
-    await pipeline(
-      createReadStream(master.path, { signal }),
-      sharp()
-        .resize(tier, undefined, { fit: "inside", withoutEnlargement: true })
-        .webp({ quality: 75 }),
-      createWriteStream(tmpPath),
-    );
+    const sharp = (await import("sharp")).default;
+    const releaseSlot = await acquireMediaSlot("sharp", signal);
+    try {
+      // 源文件句柄交给 Node 的 createReadStream 持有（理由同 produceImageWebP）；
+      // withoutEnlargement：小源视频的大档位不放大，实际宽度 = 源宽
+      await pipeline(
+        createReadStream(master.path, { signal }),
+        sharp()
+          .resize(tier, undefined, { fit: "inside", withoutEnlargement: true })
+          .webp({ quality: 75 }),
+        createWriteStream(tmpPath),
+      );
+    } finally {
+      releaseSlot();
+    }
   } finally {
-    releaseSlot();
     await master.release();
   }
 

@@ -8,19 +8,17 @@
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { ASSET_DRAG_TYPE } from "@/entities/asset";
-import { REF_DRAG_MIME } from "@/features/canvas/shared/ref-drag";
+import { REF_DRAG_MIME_TYPES } from "@/features/canvas/shared/ref-drag";
 import {
   TIMELINE_SOURCE_DRAG_TYPE,
   TIMELINE_TEXT_DRAG_TYPE,
 } from "@/features/canvas/timeline/editor/timeline-drag";
 import { createNodesFromFiles } from "@/features/canvas/upload";
 
-/** 参考区缩略图拖拽的自定义标记：携带此类标记的拖拽一律不视为文件上传 */
-const REF_DRAG_TYPES = [REF_DRAG_MIME.image, REF_DRAG_MIME.video, REF_DRAG_MIME.audio];
-
+/** 携带参考区拖拽自定义标记的拖拽一律不视为文件上传 */
 function isRefDrag(dt: DataTransfer | null): boolean {
   if (!dt) return false;
-  return REF_DRAG_TYPES.some((k) => dt.types.includes(k));
+  return REF_DRAG_MIME_TYPES.some((k) => dt.types.includes(k));
 }
 
 function isTimelineDrag(dt: DataTransfer | null): boolean {
@@ -203,7 +201,7 @@ export function useFileDrop(
    * 阻止画布内元素启动浏览器原生拖拽（图片 / 文本 / 链接）。
    * 原生拖拽会抢走指针，使 React Flow 的框选无法启动；早期「左键拖空白」走 d3-zoom、
    * 由它的 dragDisable 顺带兜底，改为「左键框选」后 d3-zoom 不再介入、这层保护消失，
-   * 因此需要自己补回来。项目自定义的参考图排序拖拽（REF_DRAG_TYPES）要放行。
+   * 因此需要自己补回来。项目自定义的参考图排序拖拽（REF_DRAG_MIME_TYPES）要放行。
    */
   const handleDragStart = useCallback((e: DragEvent) => {
     if (!isCanvasDropTarget(containerRef?.current, e.target as HTMLElement)) return;

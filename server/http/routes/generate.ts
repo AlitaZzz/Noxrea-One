@@ -9,8 +9,6 @@ import { authenticateRequest } from "@server/http/middleware/auth";
 import { taskCreateSchema } from "@server/schemas/task";
 import { createTask, getTask, getTaskTerminalByIds } from "@server/crud/task";
 import {
-  GENERATION_COUNT_MAX,
-  GENERATION_COUNT_MIN,
   TASK_STATUS_BATCH_LIMIT,
   isTerminalTaskStatus,
 } from "@leosa/shared";
@@ -32,17 +30,42 @@ import { checkGenerateRateLimit } from "@server/core/ratelimit";
 
 const router = new Hono();
 
+/** 生成任务业务参数字段的统一校验器（与顶层 taskCreateSchema 同源，config 不得绕过） */
+const taskFieldSchemas = new Map<string, z.ZodTypeAny>(
+  Object.entries(taskCreateSchema.shape),
+);
+/** 不属于业务参数 config 的内部/独立列字段：禁止 config 透传覆盖 */
+const NON_CONFIG_FIELDS = new Set([
+  "type",
+  "model",
+  "providerId",
+  "config",
+  "nodeId",
+  "refImages",
+  "refAudios",
+  "refVideos",
+]);
+
 /**
  * 终态回填 payload 的统一映射：SSE 快照、SSE 推送与 batch-status 对账三处共用，
  * 保证同一任务的字段形状不会随入口漂移。
  * resultUrls 为 key 派生的访问 URL（渲染用）；resultKeys 为存储 key 原值，
  * 前端节点 data.src 等持久化字段写 key（specs/storage/storage-reference-key-unification.md）。
- * 产物大小由服务端 stat 落盘文件直接给出（与 key 逐位对齐，缺失为 null），
+ * 产物大小由服务端 stat 落盘文件直接给出（与 key 逐位对齐，缺失/探测失败为 null），
  * 前端据此回填节点 data.fileSize，无需二次探测。
  */
 async function toTaskPayload(state: TerminalTaskState) {
   const resultSizes = state.resultUrls
-    ? await Promise.all(state.resultUrls.map(async (key) => (await getStorageBackend().stat(key))?.size ?? null))
+    ? await Promise.all(
+        state.resultUrls.map(async (key) => {
+          try {
+            return (await getStorageBackend().stat(key))?.size ?? null;
+          } catch {
+            // 单个产物 stat 失败（对象丢失/存储瞬时故障）不拖垮整批对账与 SSE
+            return null;
+          }
+        }),
+      )
     : undefined;
   return {
     taskId: state.taskId,
@@ -115,44 +138,31 @@ router.post("/api/generate/task", async (c) => {
   });
   const allowedFields = getAllowedFields(hostFromBaseUrl(provider.baseUrl), model, capability);
 
-  // config 白名单构建：内部字段固定注入，业务字段仅放行 allowedFields 内的键
+  // config 白名单构建：内部字段固定注入，业务字段仅放行 allowedFields 内的键。
+  // 顶层业务字段与 data.config 同名字段统一按 taskCreateSchema 对应字段校验器校验：
+  // 顶层已校验值优先，config 仅补齐缺失字段，不能绕过类型/范围或覆盖内部字段。
   const config: Record<string, unknown> = {};
   if (data.providerId) config.providerId = data.providerId;
   if (data.model) config.model = data.model;
 
   const allowedSet = new Set(allowedFields);
-  // 参考素材字段有独立存储路径（task.refImages/refAudios/refVideos），不进 config
-  const refKeys = new Set(["refImages", "refAudios", "refVideos"]);
+  const topLevel = data as Record<string, unknown>;
+  const rawConfig = data.config ?? {};
+  for (const key of allowedSet) {
+    if (NON_CONFIG_FIELDS.has(key)) continue;
+    const fieldSchema = taskFieldSchemas.get(key);
+    if (!fieldSchema) continue;
 
-  // 顶层业务参数：仅放行 allowedFields 内的字段，其余静默丢弃
-  for (const key of Object.keys(data as Record<string, unknown>)) {
-    if (!allowedSet.has(key) || refKeys.has(key)) continue;
-    const val = (data as Record<string, unknown>)[key];
-    if (val !== undefined && val !== null) {
-      config[key] = val;
+    const candidate = topLevel[key] !== undefined ? topLevel[key] : rawConfig[key];
+    if (candidate === undefined || candidate === null) continue;
+    const fieldParsed = fieldSchema.safeParse(candidate);
+    if (!fieldParsed.success) {
+      return failCode(422, "common.invalid_request");
     }
+    config[key] = fieldParsed.data;
   }
 
-  // data.config 透传收紧：只放行 allowedFields 内的键，其余丢弃
-  if (data.config && typeof data.config === "object") {
-    const rawConfig = data.config as Record<string, unknown>;
-    for (const key of Object.keys(rawConfig)) {
-      if (!allowedSet.has(key) || refKeys.has(key)) continue;
-      const val = rawConfig[key];
-      if (val !== undefined && val !== null) {
-        config[key] = val;
-      }
-    }
-  }
-
-  // n 仅在前端显式传入且能力声明了该字段（model-ui.json allowedFields）时收窄；
-  // 默认值不在此硬编码--需要时由 model-ui.json 模型级 defaults 提供
-  // （executor 的 modelDefaults 通道，合并时用户参数优先）
-  if (allowedSet.has("n") && typeof config.n === "number") {
-    config.n = Math.max(GENERATION_COUNT_MIN, Math.min(GENERATION_COUNT_MAX, config.n as number));
-  }
-
-  const prompt = data.prompt ?? (config.prompt as string) ?? "";
+  const prompt = data.prompt ?? (typeof config.prompt === "string" ? config.prompt : "");
 
   // 存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）：生成结果产出大小不可预知，
   // 提交时按「配额启用且已无余量」拒绝；不限量配置下永不触发

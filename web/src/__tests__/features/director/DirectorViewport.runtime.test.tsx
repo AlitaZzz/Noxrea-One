@@ -241,6 +241,7 @@ import type { DirectorEntityState, DirectorStateData } from "@/entities/director
 import DirectorViewport from "@/features/director/components/DirectorViewport";
 import type { DirectorRuntime } from "@/features/director/director-store";
 import { useDirectorStore } from "@/features/director/director-store";
+import { loadMediaImage } from "@/lib/load-media-image";
 
 interface StageSpy {
   scene: THREE.Scene;
@@ -362,6 +363,7 @@ beforeEach(() => {
   core.loadGateAtAttempt = 0;
   core.loadGate = null;
   mocks.uploadOne.mockClear();
+  vi.mocked(loadMediaImage).mockReset();
   useDirectorStore.getState().reset();
 });
 
@@ -481,6 +483,33 @@ describe("DirectorViewport 相机可见性与机位视角", () => {
     expect(cam.helper.visible).toBe(true);
     // 机位退出时 auto 比例映射回 free
     expect(rig.setRatio).toHaveBeenLastCalledWith("free");
+  });
+
+  it("机位视角内选中非相机后退出：恢复 gizmo 与选中环，且再次进入仍用原活跃相机", () => {
+    const { runtime, stage, gizmo, selection } = mountViewport();
+    const cam1 = runtime.addCamera("front_mid");
+    const cam2 = runtime.addCamera("front_mid");
+    const prop = runtime.addProp("box");
+
+    runtime.select(cam2.id);
+    runtime.setCameraView(true);
+    expect(stage.activeCamera).toBe(cam2.cam);
+
+    runtime.select(prop.id);
+    expect(gizmo.attached).toBeNull();
+    expect(selection.ring.visible).toBe(false);
+
+    runtime.setCameraView(false);
+    expect(useDirectorStore.getState().cameraView).toBe(false);
+    expect(useDirectorStore.getState().selectedId).toBe(prop.id);
+    expect(gizmo.attached).toBe(prop.root);
+    expect(selection.selectedEntity).toBe(prop);
+    expect(selection.ring.visible).toBe(true);
+
+    // 退出机位不得把活跃镜头改写成非相机选中项：再次进入仍应回到 cam2
+    runtime.setCameraView(true);
+    expect(stage.activeCamera).toBe(cam2.cam);
+    expect(stage.activeCamera).not.toBe(cam1.cam);
   });
 
   it("机位视角下删除活跃相机：先退出视角并清理选中与 gizmo", async () => {
@@ -698,6 +727,106 @@ describe("DirectorViewport 机位切换", () => {
     expect(stage.activeCamera).toBeNull();
     expect(cam1.body.visible).toBe(true);
     expect(cam2.body.visible).toBe(true);
+  });
+});
+
+describe("DirectorViewport 恢复完成与交互状态", () => {
+  it("whenRestored 等待初始实体加载完成后再 resolve", async () => {
+    let release!: () => void;
+    core.loadGate = new Promise<void>((resolve) => { release = resolve; });
+    core.loadGateAtAttempt = 1;
+    const { runtime } = mountViewport(emptyState({
+      entities: [entityState({ id: "slow-char", type: "character", name: "慢角色", srcUrl: "slow.glb" })],
+    }));
+
+    let resolved = false;
+    const done = runtime.whenRestored().then(() => { resolved = true; });
+    await act(async () => { await Promise.resolve(); });
+    expect(core.loadCalls).toEqual(["慢角色"]);
+    expect(resolved).toBe(false);
+
+    await act(async () => {
+      release();
+      await done;
+    });
+    expect(resolved).toBe(true);
+    expect(runtime._getEntity("slow-char")).not.toBeNull();
+    core.loadGate = null;
+    core.loadGateAtAttempt = 0;
+  });
+
+  it("初始恢复还原 transformMode 与机位视角", async () => {
+    const { runtime, stage, gizmo, selection } = mountViewport(emptyState({
+      transformMode: "rotate",
+      cameraView: true,
+      entities: [entityState({ id: "cam-1", type: "camera", name: "镜头", fov: 40, pos: [0, 1, 3] })],
+    }));
+
+    await act(async () => { await runtime.whenRestored(); });
+
+    expect(useDirectorStore.getState().transformMode).toBe("rotate");
+    expect(gizmo.setMode).toHaveBeenCalledWith("rotate");
+    expect(useDirectorStore.getState().cameraView).toBe(true);
+    expect(stage.activeCamera).not.toBeNull();
+    expect(selection.ring.visible).toBe(false);
+  });
+
+  it("恢复期间用户对场景的修改不被异步收尾回写的旧快照覆盖", async () => {
+    let release!: () => void;
+    core.loadGate = new Promise<void>((resolve) => { release = resolve; });
+    core.loadGateAtAttempt = 1;
+    const state = emptyState({
+      entities: [entityState({ id: "gated-char", type: "character", name: "门控角色", srcUrl: "g.glb" })],
+    });
+    state.sceneState.sky = "#101010";
+    const { runtime, stage } = mountViewport(state);
+    await waitFor(() => expect(core.loadCalls).toHaveLength(1));
+
+    runtime.setSkyColor("#abcdef");
+    await act(async () => {
+      release();
+      await runtime.whenRestored();
+    });
+
+    expect(useDirectorStore.getState().sceneState.sky).toBe("#abcdef");
+    expect(stage.setSkyColor).toHaveBeenLastCalledWith("#abcdef");
+    core.loadGate = null;
+    core.loadGateAtAttempt = 0;
+  });
+
+  it("全景图加载成功后才置 panoActive=true", async () => {
+    vi.mocked(loadMediaImage).mockResolvedValueOnce({ naturalWidth: 1 } as HTMLImageElement);
+    const state = emptyState();
+    state.sceneState.panoActive = true;
+    state.sceneState.panoSrc = "pano-key";
+    const { runtime, stage } = mountViewport(state);
+
+    await act(async () => { await runtime.whenRestored(); });
+
+    expect(loadMediaImage).toHaveBeenCalledWith("pano-key");
+    expect(stage.setPanorama).toHaveBeenCalledTimes(1);
+    expect(useDirectorStore.getState().sceneState.panoActive).toBe(true);
+  });
+
+  it("恢复全景加载期间用户清除全景：迟到贴图不覆盖用户操作", async () => {
+    let resolveImg!: (img: HTMLImageElement) => void;
+    vi.mocked(loadMediaImage).mockImplementationOnce(
+      () => new Promise<HTMLImageElement>((resolve) => { resolveImg = resolve; }),
+    );
+    const state = emptyState();
+    state.sceneState.panoActive = true;
+    state.sceneState.panoSrc = "pano-stale";
+    const { runtime, stage } = mountViewport(state);
+    await waitFor(() => expect(loadMediaImage).toHaveBeenCalledWith("pano-stale"));
+
+    runtime.clearPanorama();
+    await act(async () => {
+      resolveImg({ naturalWidth: 1 } as HTMLImageElement);
+      await runtime.whenRestored();
+    });
+
+    expect(stage.setPanorama).not.toHaveBeenCalled();
+    expect(useDirectorStore.getState().sceneState.panoActive).toBe(false);
   });
 });
 

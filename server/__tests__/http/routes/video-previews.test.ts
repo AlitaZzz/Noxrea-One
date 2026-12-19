@@ -242,6 +242,87 @@ describe.skipIf(!databaseTestsEnabled)("POST /api/files/video-previews", () => {
     });
   });
 
+  it("同 bundle 的旧快照 sprite 不随当前 ready 响应续命（只刷新实际返回的行）", async () => {
+    const hash = hashOf();
+    const sourceKey = await createVideoObject(hash);
+    await post({ video_key: sourceKey });
+
+    const rows = await rowsOf(sourceKey);
+    const proxy = rows.find((row) => row.kind === "proxy")!;
+    const sprite = rows.find((row) => row.kind === "sprite")!;
+    // 模拟历史配方快照留下的 ready sprite 行（同 bundle、不同 digest），此前未被访问
+    const staleSprite = await prisma.mediaRendition.create({
+      data: {
+        userId: USER_ID,
+        bundleId: sprite.bundleId,
+        kind: "sprite",
+        profileId: sprite.profileId,
+        recipeParams: sprite.recipeParams,
+        recipeRuntime: sprite.recipeRuntime,
+        rendererVersion: sprite.rendererVersion,
+        sourceKey,
+        digest: "f".repeat(64),
+        storageKey: `_renditions/sprite/${"f".repeat(64)}`,
+        status: "ready",
+        metadata: JSON.stringify({
+          count: 4,
+          cell_width: 228,
+          cell_height: 128,
+          columns: 2,
+          rows: 2,
+          duration: 12,
+          fps: 25,
+          truncated: false,
+          declared_duration: 12,
+          size: 1000,
+        }),
+        lastAccessedAt: null,
+      },
+    });
+    await prisma.mediaRendition.update({
+      where: { id: proxy.id },
+      data: {
+        status: "ready",
+        metadata: JSON.stringify({ width: 480, height: 270, fps: 25, duration: 12, size: 1000 }),
+        lastAccessedAt: null,
+      },
+    });
+    await prisma.mediaRendition.update({
+      where: { id: sprite.id },
+      data: {
+        status: "ready",
+        metadata: JSON.stringify({
+          count: 8,
+          cell_width: 228,
+          cell_height: 128,
+          columns: 3,
+          rows: 3,
+          duration: 12,
+          fps: 25,
+          truncated: false,
+          declared_duration: 12,
+          size: 2000,
+        }),
+        lastAccessedAt: null,
+      },
+    });
+
+    const res = await post({ video_key: sourceKey });
+    expect(res.status).toBe(200);
+
+    await vi.waitFor(async () => {
+      const current = await rowsOf(sourceKey);
+      const proxyRow = current.find((row) => row.id === proxy.id)!;
+      const spriteRow = current.find((row) => row.id === sprite.id)!;
+      expect(proxyRow.lastAccessedAt).not.toBeNull();
+      expect(spriteRow.lastAccessedAt).not.toBeNull();
+    });
+    // 给异步 touch 落库留出机会后确认旧快照仍未被续命
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const stale = await prisma.mediaRendition.findUnique({ where: { id: staleSprite.id } });
+    expect(stale?.lastAccessedAt).toBeNull();
+  });
+
   it("failed 行按服务端 retryable 映射；手动重试重置失败行并按用户 + 源去重", async () => {
     const hash = hashOf();
     const sourceKey = await createVideoObject(hash);

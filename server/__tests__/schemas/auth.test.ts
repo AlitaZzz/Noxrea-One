@@ -54,3 +54,29 @@ describe("用户名归一化与密码原样保留", () => {
     ).toBe(false);
   });
 });
+
+describe("密码 72 字节上限覆盖所有入口", () => {
+  it("登录密码恰好 72 字节通过，73 字节拒绝", () => {
+    expect(
+      loginRequestSchema.safeParse({ username: "alice", password: "a".repeat(72) }).success,
+    ).toBe(true);
+    expect(
+      loginRequestSchema.safeParse({ username: "alice", password: "a".repeat(73) }).success,
+    ).toBe(false);
+  });
+
+  it("改密旧密码超过 72 字节被拒绝（即使新密码合法）", () => {
+    expect(
+      updateMeSchema.safeParse({
+        password: "new-secret",
+        oldPassword: "a".repeat(72),
+      }).success,
+    ).toBe(true);
+    expect(
+      updateMeSchema.safeParse({
+        password: "new-secret",
+        oldPassword: "a".repeat(73),
+      }).success,
+    ).toBe(false);
+  });
+});

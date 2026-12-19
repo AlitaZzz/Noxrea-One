@@ -7,6 +7,7 @@
  * body 读取——通过监听传入的 signal 并 error 底层流实现。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProxyAgent } from "undici";
 
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 vi.mock("@server/core/ssrf", () => ({
@@ -198,6 +199,60 @@ describe("fetchWithTimeout 信号合并与资源收尾", () => {
     expect(res.body).toBeNull();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("fetchWithTimeout 代理 dispatcher 热更新", () => {
+  it("代理 URL 变更时重建 dispatcher 并关闭旧连接池；关闭代理时释放连接池", async () => {
+    const dispatched: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        dispatched.push((init as Record<string, unknown> | undefined)?.dispatcher);
+        return new Response(null, { status: 204 });
+      }),
+    );
+    const closeSpy = vi.spyOn(ProxyAgent.prototype, "close").mockResolvedValue(undefined);
+
+    try {
+      // 清理模块级缓存（其他用例可能已在代理关闭状态下运行过）
+      resetTestSettings();
+      await fetchWithTimeout("http://upstream.test/x", { timeoutMs: 5000, bodyIdleTimeoutMs: 0 });
+      expect(dispatched.at(-1)).not.toBeInstanceOf(ProxyAgent);
+
+      resetTestSettings({
+        "network.outbound_proxy_enabled": true,
+        "network.outbound_proxy_url": "http://127.0.0.1:8080",
+      });
+      await fetchWithTimeout("http://upstream.test/x", { timeoutMs: 5000, bodyIdleTimeoutMs: 0 });
+      const first = dispatched.at(-1);
+      expect(first).toBeInstanceOf(ProxyAgent);
+      expect(closeSpy).not.toHaveBeenCalled();
+
+      // 同 URL 复用连接池
+      await fetchWithTimeout("http://upstream.test/x", { timeoutMs: 5000, bodyIdleTimeoutMs: 0 });
+      expect(dispatched.at(-1)).toBe(first);
+      expect(closeSpy).not.toHaveBeenCalled();
+
+      // URL 热更新：替换为新 agent 并优雅关闭旧 agent
+      resetTestSettings({
+        "network.outbound_proxy_enabled": true,
+        "network.outbound_proxy_url": "http://127.0.0.1:9090",
+      });
+      await fetchWithTimeout("http://upstream.test/x", { timeoutMs: 5000, bodyIdleTimeoutMs: 0 });
+      const second = dispatched.at(-1);
+      expect(second).toBeInstanceOf(ProxyAgent);
+      expect(second).not.toBe(first);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+
+      // 关闭代理：释放当前 agent，回退 SSRF agent
+      resetTestSettings();
+      await fetchWithTimeout("http://upstream.test/x", { timeoutMs: 5000, bodyIdleTimeoutMs: 0 });
+      expect(dispatched.at(-1)).not.toBeInstanceOf(ProxyAgent);
+      expect(closeSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      closeSpy.mockRestore();
+    }
   });
 });
 

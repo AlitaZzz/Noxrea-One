@@ -7,7 +7,7 @@
 
 import { AGENT_SESSION_TITLE_MAX_LENGTH } from "@leosa/shared/agent";
 import { truncateUtf16 } from "@leosa/shared/text";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import type { AgentSessionDto } from "@/features/canvas/agent/api";
@@ -59,6 +59,13 @@ export function useAgentSessions(opts: {
   // 不参与此世代。
   const sessionsRevRef = useRef(0);
 
+  // 实时项目身份：异步续体在 await 后同时校验项目与门闸世代，
+  // 覆盖渲染完成到 effect 执行之间的窗口，旧项目的迟到响应绝不碰新项目状态。
+  const projectIdRef = useRef(opts.projectId);
+  useLayoutEffect(() => {
+    projectIdRef.current = opts.projectId;
+  }, [opts.projectId]);
+
   // 切换项目时自动重置对话，避免旧项目的会话串到新项目。
   // state 重置用渲染期条件调整（React 官方推荐的 prop 变化重置模式），
   // 避免 effect 内同步 setState 触发级联渲染；门闸/停流/清消息副作用仍走 effect。
@@ -67,10 +74,12 @@ export function useAgentSessions(opts: {
     setPrevProjectId(opts.projectId);
     setChatId(null);
     setChatTitle(null);
+    setSessions([]);
   }
 
   useEffect(() => {
     gate.reset();
+    sessionsRevRef.current += 1;
     deletedSessionIdsRef.current.clear();
     clearUserActions();
     opts.onStopStream();
@@ -80,19 +89,23 @@ export function useAgentSessions(opts: {
   /** 创建新会话（首条消息前调用），可选传入初始标题 */
   const ensureSession = useCallback(
     async (initialTitle?: string): Promise<number | null> => {
+      const projectId = opts.projectId;
+      const gen = gate.generation;
       try {
         const ref = await gate.ensure(
-          (title) => agentApi.createSession(title, opts.projectId),
+          (title) => agentApi.createSession(title, projectId),
           initialTitle
         );
         // resolve 与本续体之间可能插入 reset（微任务间隙）：门闸已重置则该会话同为孤儿
-        if (ref && gate.current?.id === ref.id) {
+        if (ref && projectId === projectIdRef.current && gate.current?.id === ref.id) {
           setChatId(ref.id);
           if (ref.title) setChatTitle(ref.title);
           return ref.id;
         }
         return null;
       } catch (e) {
+        // 创建期间已切项目 / 新对话 / 切会话：旧请求的失败不再打扰当前会话
+        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return null;
         message.error(agentError(e, i18n.t("agent.createSessionFailed")));
         return null;
       }
@@ -103,6 +116,7 @@ export function useAgentSessions(opts: {
   /** 加载历史消息（切换会话在途读取：登记世代，返回后校验身份未变才允许应用） */
   const loadHistory = useCallback(
     async (sessionId: number) => {
+      const projectId = opts.projectId;
       // 先停掉当前会话的流式回合，避免回复继续追加进即将加载的另一份消息列表
       opts.onStopStream();
       // 切会话后旧会话期间积累的用户操作不应带进新会话
@@ -111,9 +125,9 @@ export function useAgentSessions(opts: {
       // 更晚的切会话 / 新会话创建成功）都会使本次响应失效
       const gen = gate.beginLoad();
       try {
-        const data = await agentApi.getSessionMessages(sessionId, opts.projectId);
-        // 世代已变：陈旧响应整体丢弃——绝不写 UI / 门闸 / chatId（R-AGENT-01 根因围栏）
-        if (!gate.isCurrent(gen)) return;
+        const data = await agentApi.getSessionMessages(sessionId, projectId);
+        // 世代已变或项目已切：陈旧响应整体丢弃——绝不写 UI / 门闸 / chatId（R-AGENT-01 根因围栏）
+        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
         // 目标会话在读取期间被删除：迟到响应绝不重新挂载已删会话（R-AGENT-03）。
         // 世代未变不足以证明目标仍存在——delete 不是身份变更，不影响世代
         if (deletedSessionIdsRef.current.has(sessionId)) return;
@@ -160,8 +174,8 @@ export function useAgentSessions(opts: {
         setChatId(sessionId);
         setChatTitle(found?.title || null);
       } catch (e) {
-        // 世代已变的失败静默：用户早已切走，报错提示只是噪音
-        if (!gate.isCurrent(gen)) return;
+        // 世代已变或项目已切的失败静默：用户早已切走，报错提示只是噪音
+        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
         message.error(agentError(e, i18n.t("agent.loadHistoryFailed")));
       }
     },
@@ -186,15 +200,16 @@ export function useAgentSessions(opts: {
    * 已删会话，整体丢弃（R-AGENT-03）。
    */
   const loadSessions = useCallback(async () => {
+    const projectId = opts.projectId;
     const gen = gate.generation;
     const rev = sessionsRevRef.current;
     try {
-      const data = await agentApi.listSessions(opts.projectId);
-      if (!gate.isCurrent(gen)) return;
+      const data = await agentApi.listSessions(projectId);
+      if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
       if (rev !== sessionsRevRef.current) return;
       setSessions(data ?? []);
     } catch (e) {
-      if (!gate.isCurrent(gen)) return;
+      if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
       message.error(agentError(e, i18n.t("agent.loadSessionsFailed")));
     }
   }, [gate, message, opts.projectId]);
@@ -202,11 +217,14 @@ export function useAgentSessions(opts: {
   /** 删除会话；若删的是当前会话则顺带开新对话 */
   const deleteChat = useCallback(
     async (sessionId: number) => {
+      const projectId = opts.projectId;
       // 快照发起时的身份世代：await 返回后身份已变（用户切走）则本调用的
       // 本地收尾（含失败提示）不再对当前会话状态发言
       const gen = gate.generation;
       try {
-        await agentApi.deleteSession(sessionId, opts.projectId);
+        await agentApi.deleteSession(sessionId, projectId);
+        // 项目已切换：不碰新项目的列表 / 已删登记 / 会话状态，也不弹成功提示
+        if (projectId !== projectIdRef.current) return;
         // 服务端已确认删除。列表过滤是函数式更新，与任何并发读取收敛一致，无条件执行；
         // 递增列表世代使在途的旧列表响应失效（其快照含已删会话，应用即复活）；
         // 登记已删 id，拦住同目标在途 loadHistory 的迟到响应
@@ -218,8 +236,8 @@ export function useAgentSessions(opts: {
         if (gate.current?.id === sessionId) newChat();
         message.success(i18n.t("agent.sessionDeleted"));
       } catch (e) {
-        // 世代已变的失败静默：用户早已切走，报错提示只是噪音（与 loadHistory 同语义）
-        if (!gate.isCurrent(gen)) return;
+        // 世代已变或项目已切的失败静默：用户早已切走，报错提示只是噪音（与 loadHistory 同语义）
+        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
         message.error(agentError(e, i18n.t("agent.deleteFailed")));
       }
     },
@@ -230,6 +248,7 @@ export function useAgentSessions(opts: {
   const renameChat = useCallback(
     async (title: string) => {
       if (!chatId) return;
+      const projectId = opts.projectId;
       // 快照发起时的身份世代：await 返回后世代未变（期间无切会话 / 切项目 /
       // 新对话 / 创建成功）才允许改写标题——迟到响应绝不写进已切换的当前会话
       const gen = gate.generation;
@@ -237,12 +256,12 @@ export function useAgentSessions(opts: {
       const nextTitle = truncateUtf16(title.trim(), AGENT_SESSION_TITLE_MAX_LENGTH);
       if (!nextTitle) return;
       try {
-        await agentApi.renameSession(renamedId, nextTitle, opts.projectId);
-        if (!gate.isCurrent(gen)) return;
+        await agentApi.renameSession(renamedId, nextTitle, projectId);
+        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
         setChatTitle(nextTitle);
       } catch (e) {
-        // 世代已变的失败静默：用户早已切走，报错提示只是噪音（与 loadHistory 同语义）
-        if (!gate.isCurrent(gen)) return;
+        // 世代已变或项目已切的失败静默：用户早已切走，报错提示只是噪音（与 loadHistory 同语义）
+        if (projectId !== projectIdRef.current || !gate.isCurrent(gen)) return;
         message.error(agentError(e, i18n.t("agent.renameFailed")));
       }
     },
@@ -252,7 +271,6 @@ export function useAgentSessions(opts: {
   return {
     chatId,
     chatTitle,
-    setChatTitle,
     sessions,
     ensureSession,
     loadHistory,

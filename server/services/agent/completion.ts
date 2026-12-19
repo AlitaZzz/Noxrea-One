@@ -21,8 +21,9 @@ export async function resolveProvider(userId: number, providerId?: number, model
     return getProvider(providerId, userId);
   }
   const providers = await getProviders(userId);
-  if (model && providers.length) {
-    const matched = providers.find((p) => p.models.some((m: { name: string }) => m.name === model));
+  const modelName = model?.trim();
+  if (modelName && providers.length) {
+    const matched = providers.find((p) => p.models.some((m: { name: string }) => m.name === modelName));
     if (matched) return matched;
   }
   return providers[0] ?? null;
@@ -41,7 +42,8 @@ export async function buildUpstream(args: {
   /** 是否注入 Agent 工具（按协议能力声明判断） */
   agent?: boolean;
 }): Promise<BuildResult> {
-  const provider = await resolveProvider(args.userId, args.providerId, args.model);
+  const requestedModel = args.model?.trim() || undefined;
+  const provider = await resolveProvider(args.userId, args.providerId, requestedModel);
   if (!provider) {
     return { ok: false, error: "no available provider", errorCode: "agent.provider_not_found" };
   }
@@ -94,7 +96,7 @@ export async function buildUpstream(args: {
   }
 
   const body: Record<string, unknown> = {
-    model: args.model ?? provider.models?.[0]?.name ?? "",
+    model: requestedModel ?? provider.models?.[0]?.name ?? "",
     messages: upstreamMessages,
     stream: true,
   };
@@ -155,10 +157,11 @@ export async function runCompletionStream(args: {
 }): Promise<RunResult> {
   const startedAt = Date.now();
   const elapsed = () => Date.now() - startedAt;
+  const model = args.model?.trim() || undefined;
 
-  const built = await buildUpstream(args);
+  const built = await buildUpstream({ ...args, model });
   if (!built.ok) {
-    logEvent("chat.stream", { stage: "build_failed", model: args.model ?? null, error: built.error });
+    logEvent("chat.stream", { stage: "build_failed", model: model ?? null, error: built.error });
     return { ok: false, error: built.error, errorCode: built.errorCode };
   }
 
@@ -167,7 +170,7 @@ export async function runCompletionStream(args: {
     stage: "upstream_start",
     provider: built.providerName,
     protocol: built.protocol.name,
-    model: args.model ?? null,
+    model: model ?? null,
     messages: args.messages.length,
     agent: args.agent ?? false,
   });

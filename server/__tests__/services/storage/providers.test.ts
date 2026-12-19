@@ -84,13 +84,16 @@ describe("客户端配置（规则 2.1）", () => {
     expect(virtual.forcePathStyle).toBe(false);
   });
 
-  it("预签名 PUT 的查询串不含 checksum 参数（浏览器不会计算，签名会与实际请求不一致）", async () => {
-    const url = new URL(await makeBackend("aws").presignPut("staging/1/uuid", { contentType: "image/png" }));
+  it("预签名 PUT 的查询串不含 checksum 参数，且 Content-Length 参与签名绑定申报大小", async () => {
+    const url = new URL(await makeBackend("aws").presignPut("staging/1/uuid", {
+      contentType: "image/png",
+      contentLength: 123,
+    }));
     const params = [...url.searchParams.keys()];
     expect(params.filter((name) => name.startsWith("x-amz-checksum"))).toEqual([]);
     expect(params).not.toContain("x-amz-sdk-checksum-algorithm");
-    // 直传只签 host：浏览器发送的 Content-Type 不参与签名，因此不会被 checksum 中间件改写
-    expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe("host");
+    // Content-Length 进入签名头：实际 PUT 字节数必须与票据申报大小一致
+    expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe("content-length;host");
   });
 
   it("预签名 GET 默认带 response-content-type，能力位为 false 时不带任何 response-*（规则 4.2）", async () => {

@@ -294,7 +294,7 @@ export default function Inspector() {
     setActiveTab("attr");
   }
   const colorKey = runtime
-    ? "#" + (((entity ? runtime._getEntity(entity.id) : null) as { color?: number } | null)?.color || DIRECTOR_CHARACTER_COLOR).toString(16).padStart(6, "0")
+    ? "#" + (((entity ? runtime._getEntity(entity.id) : null) as { color?: number } | null)?.color ?? DIRECTOR_CHARACTER_COLOR).toString(16).padStart(6, "0")
     : DIRECTOR_CHARACTER_HEX;
   const [prevColorKey, setPrevColorKey] = useState<string | null>(null);
   if (colorKey !== prevColorKey) {

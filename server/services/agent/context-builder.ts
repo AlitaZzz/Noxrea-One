@@ -234,17 +234,26 @@ export function buildAgentMessages(opts: {
     if (msg.role === "assistant" && !msg.content && !msg.toolCalls) continue;
     historyMessages.push(msg);
   }
-  messages.push(...historyMessages);
 
   // 画布快照放在历史之后、当前消息之前（而不是最开头）：
   // 历史里「你当前选中了 X」之类的旧状态描述离当前问题更近，
   // 弱模型会按近因偏好抄历史旧答案而无视开头的快照——
   // 把唯一权威的最新快照紧贴当前消息注入， 近因偏好反而成为正确性来源。
+  // 但工具续轮时历史末尾保留了带 tool_calls 的 assistant 消息，其后必须紧跟
+  // tool 结果消息（上游协议要求）；system 快照必须插在该 assistant 之前。
+  const systemMessages: AgentMessage[] = [];
   if (canvasSystem) {
-    messages.push({ role: "system", content: canvasSystem });
+    systemMessages.push({ role: "system", content: canvasSystem });
   }
   if (userActionSystem) {
-    messages.push({ role: "system", content: userActionSystem });
+    systemMessages.push({ role: "system", content: userActionSystem });
+  }
+  const toolCallAnchorIndex = historyMessages.findIndex((m) => m.toolCalls?.length);
+  if (toolCallAnchorIndex >= 0) {
+    historyMessages.splice(toolCallAnchorIndex, 0, ...systemMessages);
+    messages.push(...historyMessages);
+  } else {
+    messages.push(...historyMessages, ...systemMessages);
   }
 
   // 当前轮消息

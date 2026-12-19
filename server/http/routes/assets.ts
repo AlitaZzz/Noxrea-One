@@ -165,17 +165,21 @@ router.get("/api/assets/items", async (c) => {
     limit = parsedLimit;
   }
 
-  const result = await getAssets({
-    userId: auth.user.id,
-    folderId,
-    type: c.req.query("type") ?? undefined,
-    search: c.req.query("search") ?? undefined,
-    scope: c.req.query("scope") ?? undefined,
-    cursor,
-    limit,
-  });
+  try {
+    const result = await getAssets({
+      userId: auth.user.id,
+      folderId,
+      type: c.req.query("type") ?? undefined,
+      search: c.req.query("search") ?? undefined,
+      scope: c.req.query("scope") ?? undefined,
+      cursor,
+      limit,
+    });
 
-  return c.json(ok({ items: result.items, total: result.total, nextCursor: result.nextCursor }));
+    return c.json(ok({ items: result.items, total: result.total, nextCursor: result.nextCursor }));
+  } catch (error) {
+    return handleAssetError(error) ?? failCode(500, "common.internal_error");
+  }
 });
 
 router.post("/api/assets/items", async (c) => {

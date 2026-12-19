@@ -20,6 +20,7 @@ import { buildStorageKey, getStorageBackend } from "./service";
 import { computeBufferHash } from "./hash";
 import { sniffMime, normalizeExt, SNIFF_WINDOW_BYTES } from "./mime";
 import { persistFileObject } from "./persist";
+import { reserveAndWriteFileObject } from "./file-object-reservation";
 
 /** 产物内容身份：key 是其唯一编码（{userId}/{hash[:2]}/{hash}{ext}） */
 export interface MediaIdentity {
@@ -184,17 +185,19 @@ export async function persistMediaBytes(
   identity: MediaIdentity,
   userId: number
 ): Promise<void> {
-  // 落盘统一交给存储后端：临时文件 + 原子 rename，目标被外部句柄短暂占用时自动退避重试。
-  // 旧实现直接 writeFile 最终路径，且只按 EPERM 判定「文件被锁」——
-  // 而 Windows 的共享冲突实际以 code=UNKNOWN（errno -4094）抛出，那个兜底从未生效过。
-  await getStorageBackend().put(identity.key, buffer);
-
-  await persistFileObject({
+  const writeInput = {
     userId,
     hash: identity.hash,
     size: buffer.length,
     mimeType: identity.mimeType,
     ext: identity.ext,
     source: "generated",
-  });
+  };
+  // 落盘统一交给存储后端：临时文件 + 原子 rename，目标被外部句柄短暂占用时自动退避重试。
+  // 旧实现直接 writeFile 最终路径，且只按 EPERM 判定「文件被锁」——
+  // 而 Windows 的共享冲突实际以 code=UNKNOWN（errno -4094）抛出，那个兜底从未生效过。
+  // 先预留 file_objects 行再写内容对象，避免写字节期间被 GC 当作孤儿删除。
+  await reserveAndWriteFileObject(writeInput, () => getStorageBackend().put(identity.key, buffer));
+
+  await persistFileObject(writeInput);
 }

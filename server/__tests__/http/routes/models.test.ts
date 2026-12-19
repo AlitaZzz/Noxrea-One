@@ -166,4 +166,20 @@ describe("POST /api/models/list 上游响应结构", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ data: [{ id: "m2" }] });
   });
+
+  it("上游 2xx 但响应体非 JSON → 502 models.upstream_invalid_response，不误判为不可达", async () => {
+    mocks.fetchWithTimeout.mockResolvedValueOnce({
+      ok: true,
+      json: async () => {
+        throw new SyntaxError("Unexpected token < in JSON");
+      },
+    });
+    const res = await post({ providerId: 5 });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({
+      error: "models.upstream_invalid_response",
+      ctx: { host: "api.example.com" },
+    });
+    expect(mocks.loggerWarn).toHaveBeenCalled();
+  });
 });

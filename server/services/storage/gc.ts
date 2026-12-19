@@ -10,10 +10,12 @@
  *   文件——三类不可回收行在候选查询里即被排除（账本行与 Agent 引用是相关 EXISTS 负向
  *   谓词），不占用批名额；FIFO（updatedAt 升序）批上限下的消化进度因此真正有保证，
  *   不会被永久保护行堵死队头。三类排除量以同口径统计查询照常上报（对全部候选统计）。
- * - 事务终检：行删除在事务里重读 refCount 并确认账本无行；引用在扫描后回到的
- *   （撤销恢复 / 二次引用）终检放弃回收。残余竞态（引用恰好在删行与删文件之间回来）
- *   窗口为毫秒级，远小于 48h 宽限期语义，此时最多留下一个无账本行的孤儿磁盘文件，
- *   不影响任何引用的完整性。
+ * - 事务终检：行删除在事务里以 SELECT ... FOR UPDATE 锁行，重读 refCount /
+ *   updated_at（上传预留会刷新它）/ 账本行 / Agent 引用；引用或写入预留回到的
+ *   （撤销恢复 / 二次引用 / 在途上传）终检放弃回收。对象删除与行删除在同一事务内：
+ *   删除失败回滚保留行（下一轮重试），逐项失败隔离不中断本批其余候选。
+ *   上传链路先预留行再写字节（file-object-reservation.ts），与这里的行锁串行化，
+ *   消除「GC 删对象 → 上传落库重建行」的悬空引用窗口。
  * - storage.gc_dry_run：引用回收与三路按龄清扫都只报告不删除，观察扫描结果后再切换实删。
  *
  * 启动后延迟首跑 + 按 storage.gc_interval_seconds 周期执行（进程内 interval），由 bootstrap 挂载，幂等。
@@ -43,6 +45,8 @@ export interface StorageGcReport {
   unlocatable: number;
   /** 终检发现引用已回来或行已消失：保留行，后续轮次再判 */
   skipped: number;
+  /** 终检/删除过程异常（对象存储或数据库错误）：回滚保留行并跳过该项，后续轮次重试 */
+  failed: number;
   /** 实删成功的清单（dry-run 时为将要回收的清单） */
   reclaimed: Array<{ userId: number; hash: string; key: string; size: number }>;
 }
@@ -65,6 +69,19 @@ interface GcExcludedCounts {
   ledger_protected: bigint;
   agent_protected: bigint;
 }
+
+interface GcLockedRow {
+  ref_count: number;
+  updated_at: Date;
+}
+
+interface GcRefCheck {
+  ledger_ref: boolean;
+  agent_ref: boolean;
+}
+
+/** 对象删除在事务内执行（S3 delete 可能附带派生枚举），放宽交互式事务默认 5s 超时 */
+const GC_TX_TIMEOUT_MS = 60_000;
 
 export async function runStorageGc(): Promise<StorageGcReport> {
   const dryRun = getSetting("storage.gc_dry_run");
@@ -103,6 +120,7 @@ export async function runStorageGc(): Promise<StorageGcReport> {
     agentProtected: Number(counts?.agent_protected ?? 0),
     unlocatable: Number(counts?.unlocatable ?? 0),
     skipped: 0,
+    failed: 0,
     reclaimed: [],
   };
   if (rows.length === 0) return report;
@@ -121,26 +139,55 @@ export async function runStorageGc(): Promise<StorageGcReport> {
     return report;
   }
 
+  const backend = getStorageBackend();
   for (const item of reclaimable) {
-    // 事务内终检删行：引用在扫描后回来的（撤销恢复 / 二次引用）立即放弃
-    const deleted = await prisma
-      .$transaction(async (tx) => {
-        const fresh = await tx.fileObject.findUnique({
-          where: { userId_hash: { userId: item.userId, hash: item.hash } },
-          select: { refCount: true },
-        });
-        if (!fresh || fresh.refCount > 0) return false;
-        const refRow = await tx.fileRef.findFirst({
-          where: { userId: item.userId, hash: item.hash },
-          select: { id: true },
-        });
-        if (refRow) return false;
-        await tx.fileObject.delete({
-          where: { userId_hash: { userId: item.userId, hash: item.hash } },
-        });
-        return true;
-      })
-      .catch(() => false);
+    let deleted = false;
+    try {
+      // 事务内锁行终检 + 删对象 + 删行：上传预留的 UPDATE 与本事务串行化——
+      // 刷新过 updated_at 或引用/账本/Agent 引用于扫描后回来的行在此放弃回收；
+      // 对象删除失败抛错回滚（行保留），由本轮 failed 记录并在下一轮重试
+      deleted = await prisma.$transaction(
+        async (tx) => {
+          const locked = await tx.$queryRaw<GcLockedRow[]>(Prisma.sql`
+            SELECT fo.ref_count, fo.updated_at
+            FROM file_objects fo
+            WHERE fo.user_id = ${item.userId} AND fo.hash = ${item.hash}
+            FOR UPDATE
+          `);
+          const fresh = locked[0];
+          if (
+            !fresh ||
+            fresh.ref_count > 0 ||
+            new Date(fresh.updated_at).getTime() >= cutoff.getTime()
+          ) {
+            return false;
+          }
+          const [refs] = await tx.$queryRaw<GcRefCheck[]>(Prisma.sql`
+            SELECT
+              ${ledgerRefExists} AS ledger_ref,
+              ${agentRefExists} AS agent_ref
+            FROM file_objects fo
+            WHERE fo.user_id = ${item.userId} AND fo.hash = ${item.hash}
+          `);
+          if (refs?.ledger_ref || refs?.agent_ref) return false;
+          await backend.delete(item.key);
+          await tx.fileObject.delete({
+            where: { userId_hash: { userId: item.userId, hash: item.hash } },
+          });
+          return true;
+        },
+        { timeout: GC_TX_TIMEOUT_MS },
+      );
+    } catch (err: unknown) {
+      report.failed += 1;
+      logEvent("gc", {
+        stage: "reclaim_failed",
+        key: item.key,
+        error: err instanceof Error ? err.message : String(err),
+        level: "warn",
+      });
+      continue;
+    }
 
     if (!deleted) {
       report.skipped += 1;
@@ -148,7 +195,6 @@ export async function runStorageGc(): Promise<StorageGcReport> {
     }
     report.reclaimed.push(item);
 
-    await getStorageBackend().delete(item.key);
     // 源对象删除后同步回收登记产物：`_renditions` 不是内容键，StorageBackend.delete
     // 的派生枚举不会覆盖它（specs/media/media-rendition-pipeline.md 3.6）。对象删除失败
     // 的行保留在登记表，由存储审计处置；GC 不因附属产物失败而回滚源删除。
@@ -173,7 +219,7 @@ export async function runStorageGc(): Promise<StorageGcReport> {
     }
     // backend.delete 会吞掉句柄占用类失败：文件若仍在，只是留下一个
     // 无账本行的孤儿磁盘文件，不影响任何引用，记录留痕即可
-    const stat = await getStorageBackend().stat(item.key).catch(() => null);
+    const stat = await backend.stat(item.key).catch(() => null);
     if (stat) {
       logEvent("gc", { stage: "file_still_present", key: item.key });
     }
@@ -238,6 +284,7 @@ export async function runGcCycle(): Promise<GcCycleResult> {
       agentProtected: gc.agentProtected,
       unlocatable: gc.unlocatable,
       skipped: gc.skipped,
+      failed: gc.failed,
       reclaimed: gc.reclaimed.length,
     });
   } catch (err) {

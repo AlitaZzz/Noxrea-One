@@ -38,6 +38,7 @@ import {
   joinCanvasRoom,
   leaveCanvasRoom,
   withProjectGate,
+  type JoinResult,
 } from "@server/services/canvas/editor-lease";
 
 const router = new Hono();
@@ -251,34 +252,38 @@ router.get("/api/canvas/projects/:id/events", async (c) => {
   }
 
   return createSseResponse(request, async ({ emit, signal }) => {
-    // 握手临界区：「轮换租约 + 权威快照读」整体原子完成，与内容写互斥——
-    // 下发的快照必然是该租约签发时刻的最新版本，迟到写入不可能插在其间落库
-    const { joined, project } = await withProjectGate(id, async () => {
-      const joined = joinCanvasRoom(id, sid, emit); // fresh → 轮换租约令牌
-      const project = await getProject(id, auth.user.id);
-      return { joined, project };
-    });
+    // 连接一旦加入房间就必须由本连接的 finally 摘除：包括 join 之后快照读取抛错的路径。
+    // joined 在临界区内先行留存，避免 getProject 抛错时外层拿不到 connId 而泄漏房间连接。
+    let joined: JoinResult | undefined;
     try {
+      // 握手临界区：「轮换租约 + 权威快照读」整体原子完成，与内容写互斥——
+      // 下发的快照必然是该租约签发时刻的最新版本，迟到写入不可能插在其间落库
+      const { joined: activeJoin, project } = await withProjectGate(id, async () => {
+        const active = joinCanvasRoom(id, sid, emit); // fresh → 轮换租约令牌
+        joined = active;
+        const project = await getProject(id, auth.user.id);
+        return { joined: active, project };
+      });
       // 连接前已探测存在；删除竞态下快照可能已不可读：释放房间并结束流，
       // 客户端按断线重连收敛（重连探测 404 → missing 终态）
       if (!project) return;
 
       const payload = { revision: project.revision };
-      if (joined.fresh) {
+      if (activeJoin.fresh) {
         // 快照读取成功才算完成握手：此刻才广播 evict，其余页面立即失效
         // （未完成握手的页面不产生任何驱逐）
         broadcastToOthers(id, sid, "evict", payload);
-      } else if (joined.superseded) {
+      } else if (activeJoin.superseded) {
         // 断线期间被他人抢占：只补发 evict（不补发 handshake，页面已死），
         // 避免只靠版本号比对发现不了自己已失效
         emit("evict", payload);
         await waitUntilAbort(signal);
         return;
       }
-      emit("handshake", { project, lease: joined.leaseToken });
+      emit("handshake", { project, lease: activeJoin.leaseToken });
       await waitUntilAbort(signal);
     } finally {
-      leaveCanvasRoom(id, sid, joined.connId);
+      if (joined) leaveCanvasRoom(id, sid, joined.connId);
     }
   });
 });

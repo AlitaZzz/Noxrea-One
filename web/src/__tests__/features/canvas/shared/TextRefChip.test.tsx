@@ -12,7 +12,8 @@ const { reveal, removeEdges, sourceNode } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
-vi.mock("@/features/canvas/shared/reveal-node", () => ({
+vi.mock("@/features/canvas/shared/reveal-node", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/canvas/shared/reveal-node")>()),
   useRevealCanvasNode: () => reveal,
 }));
 vi.mock("@/features/canvas/stores/canvas-store", () => ({

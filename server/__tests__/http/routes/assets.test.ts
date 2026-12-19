@@ -1,23 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  authenticate: vi.fn(),
-  getAssets: vi.fn(),
-  updateFolder: vi.fn(),
-  deleteFolder: vi.fn(),
-  updateAsset: vi.fn(),
-  deleteAssetsBatch: vi.fn(),
-  deleteAssetsByFileKeys: vi.fn(),
-  createAssetsBatch: vi.fn(),
-  updateAssetsBatch: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  class AssetOperationError extends Error {
+    constructor(readonly code: string) {
+      super(code);
+    }
+  }
+  return {
+    AssetOperationError,
+    authenticate: vi.fn(),
+    getAssets: vi.fn(),
+    updateFolder: vi.fn(),
+    deleteFolder: vi.fn(),
+    updateAsset: vi.fn(),
+    deleteAssetsBatch: vi.fn(),
+    deleteAssetsByFileKeys: vi.fn(),
+    createAssetsBatch: vi.fn(),
+    updateAssetsBatch: vi.fn(),
+  };
+});
 
 vi.mock("@server/http/middleware/auth", () => ({
   authenticateRequest: mocks.authenticate,
 }));
 
 vi.mock("@server/crud/asset", () => ({
-  AssetOperationError: class extends Error {},
+  AssetOperationError: mocks.AssetOperationError,
   getFolders: vi.fn(),
   createFolder: vi.fn(),
   updateFolder: mocks.updateFolder,
@@ -209,5 +217,25 @@ describe("GET /api/assets/items cursor 与 limit 严格校验", () => {
     expect(mocks.getAssets).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: "1727000000000_42" }),
     );
+  });
+});
+
+describe("GET /api/assets/items 业务错误映射", () => {
+  it("目录不存在映射 404 assets.folder_not_found，不泄漏为 500", async () => {
+    mocks.getAssets.mockRejectedValueOnce(new mocks.AssetOperationError("folder_not_found"));
+
+    const res = await router.request("/api/assets/items?folder_id=999");
+
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as { error: string }).error).toBe("assets.folder_not_found");
+  });
+
+  it("未知异常返回 500 JSON common.internal_error", async () => {
+    mocks.getAssets.mockRejectedValueOnce(new Error("db down"));
+
+    const res = await router.request("/api/assets/items");
+
+    expect(res.status).toBe(500);
+    expect(((await res.json()) as { error: string }).error).toBe("common.internal_error");
   });
 });

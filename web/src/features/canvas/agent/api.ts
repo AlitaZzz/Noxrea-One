@@ -66,15 +66,23 @@ export async function renameSession(sessionId: number, title: string, projectId?
 // ── 流式对话 ──
 
 /** 发起流式对话，返回原始 Response（SSE）。 */
-export async function streamAgent(opts: StreamAgentOptions): Promise<Response> {
-  const params = new URLSearchParams({ model: opts.modelId });
+/** 查询参数只携带非空值：空模型名不上送，由服务端回退供应商默认模型 */
+function agentStreamQuery(opts: { modelId: string; providerId?: string }): string {
+  const params = new URLSearchParams();
+  const model = opts.modelId.trim();
+  if (model) params.set("model", model);
   if (opts.providerId) params.set("providerId", opts.providerId);
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+export async function streamAgent(opts: StreamAgentOptions): Promise<Response> {
   const body: Record<string, unknown> = { content: opts.content };
   if (opts.projectId != null) body.projectId = opts.projectId;
   if (opts.refImages?.length) body.refImages = opts.refImages;
   if (opts.canvasState !== undefined) body.canvasState = opts.canvasState;
   if (opts.userActions !== undefined) body.userActions = opts.userActions;
-  return apiStream(`/api/agent/sessions/${opts.sessionId}/stream?${params.toString()}`, {
+  return apiStream(`/api/agent/sessions/${opts.sessionId}/stream${agentStreamQuery(opts)}`, {
     method: "POST",
     body: JSON.stringify(body),
     signal: opts.signal,
@@ -85,10 +93,8 @@ export async function streamAgent(opts: StreamAgentOptions): Promise<Response> {
 
 /** 提交本轮全部工具执行结果，后端自动续轮调 LLM。返回 SSE 流。 */
 export async function submitToolResults(opts: ToolResultOptions): Promise<Response> {
-  const params = new URLSearchParams({ model: opts.modelId });
-  if (opts.providerId) params.set("providerId", opts.providerId);
   return apiStream(
-    `/api/agent/sessions/${opts.sessionId}/tool-result?${params.toString()}`,
+    `/api/agent/sessions/${opts.sessionId}/tool-result${agentStreamQuery(opts)}`,
     {
       method: "POST",
       body: JSON.stringify({

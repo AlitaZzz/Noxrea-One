@@ -110,15 +110,16 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
     setDraft(composerRef.current?.innerText ?? "");
   }, []);
 
-  const canSend = !!draft.trim();
+  // 没有可用文本模型时不发起空模型请求（服务端虽有默认回退，但前端不应依赖它）
+  const canSend = !!draft.trim() && Boolean(activeOption);
 
   const handleSend = useCallback(() => {
     const text = composerRef.current?.innerText ?? "";
-    if (!text.trim() || isStreaming) return;
+    if (!activeOption || !text.trim() || isStreaming) return;
     void sendChat(text);
     if (composerRef.current) composerRef.current.innerText = "";
     setDraft("");
-  }, [isStreaming, sendChat]);
+  }, [activeOption, isStreaming, sendChat]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
 

@@ -93,19 +93,39 @@ interface ModelState {
 let modelInitInFlight: Promise<void> | null = null;
 
 /**
- * 模型写操作串行队列（按供应商分键）：toggle 需在服务端往返后基于最新状态计算，
- * 并发操作排队执行，避免后完成的请求用提前快照覆盖先完成的改动。
+ * 供应商 / 模型写操作全局串行队列。
+ * 所有针对 providers 列表的读写提交（initialize 首次拉取、供应商增删改、
+ * 模型增删改与能力勾选、fetchModels 合并、commitProviderModels 重拉）共用同一条
+ * 队列：服务端往返后再基于最新本地状态提交，避免跨供应商 / 跨操作并发时
+ * 迟到的响应把已完成的改动整体覆盖。队列空时立即开始执行，保持首次请求的
+ * 同步发起语义；有在途任务时按入队顺序串行，单个任务失败不阻塞后续任务。
  */
-const modelMutationQueues = new Map<string, Promise<void>>();
+let modelMutationTail: Promise<void> | null = null;
 
-function enqueueModelMutation<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const previous = modelMutationQueues.get(key) ?? Promise.resolve();
-  const result = previous.then(run);
+function enqueueModelMutation<T>(run: () => Promise<T>): Promise<T> {
+  const start = (): Promise<T> => {
+    try {
+      return run();
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  };
+  if (!modelMutationTail) {
+    const result = start();
+    const tail = result.then(() => undefined, () => undefined);
+    modelMutationTail = tail;
+    void tail.then(() => {
+      if (modelMutationTail === tail) modelMutationTail = null;
+    });
+    return result;
+  }
+  const result = modelMutationTail.then(start);
   const tail = result.then(() => undefined, () => undefined);
-  modelMutationQueues.set(key, tail);
-  return result.finally(() => {
-    if (modelMutationQueues.get(key) === tail) modelMutationQueues.delete(key);
+  modelMutationTail = tail;
+  void tail.then(() => {
+    if (modelMutationTail === tail) modelMutationTail = null;
   });
+  return result;
 }
 
 export const useModelStore = create<ModelState>((set, get) => ({
@@ -121,11 +141,13 @@ export const useModelStore = create<ModelState>((set, get) => ({
     const session = captureSession();
     const pending = (async () => {
       try {
-        const providers = await session.run(() => modelApi.fetchProviders<ModelProvider[]>());
-        session.assertCurrent();
-        if (!Array.isArray(providers)) throw new Error("unexpected providers payload");
-        // API 返回 camelCase，与前端 ModelProvider 类型一致，直接使用
-        set({ providers, initialized: true, initializeFailed: false });
+        await enqueueModelMutation(async () => {
+          const providers = await session.run(() => modelApi.fetchProviders<ModelProvider[]>());
+          session.assertCurrent();
+          if (!Array.isArray(providers)) throw new Error("unexpected providers payload");
+          // API 返回 camelCase，与前端 ModelProvider 类型一致，直接使用
+          set({ providers, initialized: true, initializeFailed: false });
+        });
         await session.run(() => get().fetchPresets());
         session.assertCurrent();
         // 拉取模型参数配置（fields 为唯一数据源）
@@ -178,49 +200,53 @@ export const useModelStore = create<ModelState>((set, get) => ({
     }
   },
 
-  addProvider: async (name, baseUrl, apiKey, protocol) => {
+  addProvider: (name, baseUrl, apiKey, protocol) => {
     const session = captureSession();
-    let data: { id: string };
-    try {
-      data = await session.run(() => modelApi.createProvider(name, baseUrl, apiKey, protocol));
-      session.assertCurrent();
-    } catch (e) {
-      notifyFailure(e, "model_config.provider_add_failed");
-      return false;
-    }
-    const provider: ModelProvider = { id: data.id, name, baseUrl: stripTrailingSlash(baseUrl), apiKey: apiKey, models: [] };
-    if (protocol) provider.protocol = protocol;
-    set((s) => ({ providers: [...s.providers, provider] }));
-    return true;
+    return enqueueModelMutation(async () => {
+      let data: { id: string };
+      try {
+        data = await session.run(() => modelApi.createProvider(name, baseUrl, apiKey, protocol));
+        session.assertCurrent();
+      } catch (e) {
+        notifyFailure(e, "model_config.provider_add_failed");
+        return false;
+      }
+      const provider: ModelProvider = { id: data.id, name, baseUrl: stripTrailingSlash(baseUrl), apiKey: apiKey, models: [] };
+      if (protocol) provider.protocol = protocol;
+      set((s) => ({ providers: [...s.providers, provider] }));
+      return true;
+    });
   },
 
-  updateProvider: async (id, patch) => {
+  updateProvider: (id, patch) => {
     const session = captureSession();
     const body: Partial<Pick<ModelProvider, "name" | "baseUrl" | "apiKey" | "protocol">> = {};
     if (patch.name !== undefined) body.name = patch.name;
     if (patch.baseUrl !== undefined) body.baseUrl = patch.baseUrl;
     if (patch.apiKey !== undefined) body.apiKey = patch.apiKey;
     if (patch.protocol !== undefined) body.protocol = patch.protocol;
-    // 校验业务结果：此前无论成败都合并本地状态，UI 还提示「已更新」
-    try {
-      await session.run(() => modelApi.updateProvider(id, body));
-      session.assertCurrent();
-    } catch (e) {
-      notifyFailure(e, "model_config.provider_update_failed");
-      return false;
-    }
-    // 只合并非 undefined 的字段，避免 undefined 覆盖原有值
-    set((s) => ({
-      providers: s.providers.map((c) => {
-        if (c.id !== id) return c;
-        const merged = { ...c };
-        for (const [k, v] of Object.entries(patch)) {
-          if (v !== undefined) (merged as Record<string, unknown>)[k] = v;
-        }
-        return merged;
-      }),
-    }));
-    return true;
+    return enqueueModelMutation(async () => {
+      // 校验业务结果：此前无论成败都合并本地状态，UI 还提示「已更新」
+      try {
+        await session.run(() => modelApi.updateProvider(id, body));
+        session.assertCurrent();
+      } catch (e) {
+        notifyFailure(e, "model_config.provider_update_failed");
+        return false;
+      }
+      // 只合并非 undefined 的字段，避免 undefined 覆盖原有值
+      set((s) => ({
+        providers: s.providers.map((c) => {
+          if (c.id !== id) return c;
+          const merged = { ...c };
+          for (const [k, v] of Object.entries(patch)) {
+            if (v !== undefined) (merged as Record<string, unknown>)[k] = v;
+          }
+          return merged;
+        }),
+      }));
+      return true;
+    });
   },
 
   fetchProviderApiKey: async (id) => {
@@ -239,22 +265,24 @@ export const useModelStore = create<ModelState>((set, get) => ({
     }
   },
 
-  deleteProvider: async (id) => {
+  deleteProvider: (id) => {
     const session = captureSession();
-    try {
-      await session.run(() => modelApi.deleteProvider(id));
-      session.assertCurrent();
-    } catch (e) {
-      notifyFailure(e, "model_config.provider_delete_failed");
-      return false;
-    }
-    set((s) => ({ providers: s.providers.filter((c) => c.id !== id) }));
-    return true;
+    return enqueueModelMutation(async () => {
+      try {
+        await session.run(() => modelApi.deleteProvider(id));
+        session.assertCurrent();
+      } catch (e) {
+        notifyFailure(e, "model_config.provider_delete_failed");
+        return false;
+      }
+      set((s) => ({ providers: s.providers.filter((c) => c.id !== id) }));
+      return true;
+    });
   },
 
   addModel: (providerId, name) => {
     const session = captureSession();
-    return enqueueModelMutation(`models:${providerId}`, async () => {
+    return enqueueModelMutation(async () => {
       let data: { id: string };
       try {
         data = await session.run(() => modelApi.addModel(providerId, name));
@@ -274,7 +302,7 @@ export const useModelStore = create<ModelState>((set, get) => ({
 
   deleteModel: (providerId, modelId) => {
     const session = captureSession();
-    return enqueueModelMutation(`models:${providerId}`, async () => {
+    return enqueueModelMutation(async () => {
       // 失败不动本地：行还在列表里，用户可重试（失败原因由 store 统一提示）
       try {
         await session.run(() => modelApi.deleteModel(providerId, modelId));
@@ -294,7 +322,7 @@ export const useModelStore = create<ModelState>((set, get) => ({
 
   toggleModelCapability: (providerId, modelId, cap) => {
     const session = captureSession();
-    return enqueueModelMutation(`models:${providerId}`, async () => {
+    return enqueueModelMutation(async () => {
       // 在队列执行时读取最新状态：并发勾选同一模型的不同能力会依次累加，不丢改动
       const ch = get().providers.find((c) => c.id === providerId);
       if (!ch) return false;
@@ -327,10 +355,7 @@ export const useModelStore = create<ModelState>((set, get) => ({
 
   setProviderModels: (providerId, models) => {
     const session = captureSession();
-    return enqueueModelMutation(
-      `models:${providerId}`,
-      () => commitProviderModels(providerId, models, session),
-    );
+    return enqueueModelMutation(() => commitProviderModels(providerId, models, session));
   },
 
   fetchModels: async (providerId) => {
@@ -405,7 +430,7 @@ export const useModelStore = create<ModelState>((set, get) => ({
 
       // 合并与写入放在同一队列任务：若等待期间有勾选等写操作排队，
       // 这里读取的是其落盘后的最新模型列表，不会用旧快照覆盖并发改动
-      const applied = await enqueueModelMutation(`models:${providerId}`, async () => {
+      const applied = await enqueueModelMutation(async () => {
         const current = get().providers.find((c) => c.id === providerId);
         if (!current) {
           notifyFailureMessage(i18n.t("error.models.provider_not_found_in_store"));
@@ -481,5 +506,7 @@ async function commitProviderModels(
 
 onSessionChange(() => {
   modelInitInFlight = null;
+  // 旧会话的在途请求全部被 session 围栏拦截；重置队列尾避免旧请求拖住新会话初始化
+  modelMutationTail = null;
   useModelStore.setState({ providers: [], presets: [], modelParamsCache: {}, initialized: false, initializeFailed: false });
 });

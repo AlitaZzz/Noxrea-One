@@ -96,6 +96,8 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
     let _cameraView = false;
     let _cancelled = false;
     let _panoLoadSeq = 0;
+    let resolveRestored!: () => void;
+    const restoredPromise = new Promise<void>((resolve) => { resolveRestored = resolve; });
     const _labelEls: Map<string, HTMLElement> = new Map();
     const _labelTmp = new THREE.Vector3();
     let _labelsVisible = true;
@@ -315,10 +317,21 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
 
     const _clearSelection = () => {
       _selectedId = null;
-      gizmo.detach();
-      selection.highlight(null);
       useDirectorStore.getState().setSelectedId(null);
+      _syncSelectionVisuals();
     };
+
+    /** 选中态视觉（gizmo 挂载 + 高亮环）唯一收口：机位视角下隐藏，其余跟随当前选中实体 */
+    function _syncSelectionVisuals() {
+      const ent = _findById(_selectedId);
+      if (ent && !_cameraView) {
+        gizmo.attach(ent.root);
+        selection.highlight(ent);
+      } else {
+        gizmo.detach();
+        selection.highlight(null);
+      }
+    }
 
     // 将指定相机设为机位视角的活跃镜头（同步投影比例与 stage.activeCamera）
     const _activateCamera = (cam: CameraEntity) => {
@@ -338,6 +351,7 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
       rig.setRatio(curRatio === "auto" ? "free" : curRatio);
       _applyCameraVisibility();
       useDirectorStore.getState().setCameraView(false);
+      _syncSelectionVisuals();
     };
 
     // ---- Runtime API ----
@@ -484,10 +498,10 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
         _sync();
         if (_selectedId && !_findById(_selectedId)) {
           _clearSelection();
-        } else if (exitedCameraView && selection.selectedEntity) {
-          gizmo.attach(selection.selectedEntity.root);
-          selection.ring.visible = true;
+        } else {
+          _syncSelectionVisuals();
         }
+        stage.requestRender();
       },
       select: (id: string | null) => {
         _selectedId = id;
@@ -498,19 +512,14 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
         if (_cameraView && ent instanceof CameraEntity) {
           _activateCamera(ent);
           _applyCameraVisibility();
-          selection.ring.visible = false;
         }
-        if (ent && !_cameraView) { gizmo.attach(ent.root); }
-        else { gizmo.detach(); }
-        selection.highlight(_cameraView ? null : ent);
+        _syncSelectionVisuals();
         stage.requestRender();
       },
       toggleSelect: (id: string) => {
         useDirectorStore.getState().toggleSelectedId(id);
         _selectedId = useDirectorStore.getState().selectedId;
-        const ent = _findById(_selectedId);
-        if (ent && !_cameraView) { gizmo.attach(ent.root); selection.highlight(ent); }
-        else { gizmo.detach(); selection.highlight(null); }
+        _syncSelectionVisuals();
         stage.requestRender();
       },
       setTransformMode: (mode: string) => {
@@ -535,11 +544,8 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
           // select 会触发 gizmo.attach/ring(由 _cameraView 检查屏蔽)
           selection.onSelect(activeCam.id);
           _applyCameraVisibility();
-          selection.ring.visible = false;
         } else {
-          _activeCamId = _selectedId;
           _exitCameraView();
-          if (selection.selectedEntity) { gizmo.attach(selection.selectedEntity.root); selection.ring.visible = true; }
         }
         stage.requestRender();
       },
@@ -939,13 +945,42 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
       },
       restoreState: async (data: DirectorStateData) => {
         // 恢复失败不得产生未处理的 Promise 拒绝：记录日志并保留已恢复部分
+        const panoSeq = ++_panoLoadSeq;
         try {
-          // 先恢复世界变换，再恢复实体（实体位置依赖 world scale/pos/rot）
+          let restoredPanoSrc: string | undefined;
+          // 场景状态与实体加载解耦：同步字段先全部落盘，异步阶段不再整包回写旧快照，
+          // 避免用户在等待模型/贴图加载期间的修改被恢复收尾覆盖。
           if (data.sceneState) {
             const ss = data.sceneState;
             if (ss.scale != null) stage.setWorldScale(ss.scale);
             if (ss.pos) stage.setWorldPos(ss.pos.x, ss.pos.y, ss.pos.z);
             if (ss.rot) stage.setWorldRot(ss.rot.x * D2R, ss.rot.y * D2R, ss.rot.z * D2R);
+            if (ss.sky) stage.setSkyColor(ss.sky);
+            if (ss.ground) {
+              if (ss.ground.visible != null) stage.setGroundVisible(ss.ground.visible);
+              if (ss.ground.opacity != null) stage.setGroundOpacity(ss.ground.opacity);
+              if (ss.ground.height != null) stage.setGroundHeight(ss.ground.height);
+            }
+            if (ss.labels != null) {
+              _labelsVisible = ss.labels;
+              const layer = document.getElementById("dirLabelLayer");
+              if (layer) layer.style.display = _labelsVisible ? "block" : "none";
+            }
+            if (ss.panoRot != null) stage.setPanoramaRotation(ss.panoRot);
+            if (ss.panoRadius != null) stage.setPanoramaRadius(ss.panoRadius);
+            // 全景图按快照引用重新加载；加载失败时回落未激活状态（仍保留 panoSrc 供重试），
+            // 不能让 UI 停留在「已设置」但场景无背景的分叉状态。panoActive 只在贴图
+            // 真正装载且加载序号仍属本次恢复时置 true。
+            if (ss.panoActive && ss.panoSrc) {
+              restoredPanoSrc = ss.panoSrc;
+            } else {
+              stage.clearPanorama();
+            }
+            useDirectorStore.getState().setSceneState({ ...ss, panoActive: false });
+          }
+          if (data.ratio) { rig.setRatio(data.ratio); useDirectorStore.getState().setRatio(data.ratio); }
+          if (data.transformMode === "translate" || data.transformMode === "rotate" || data.transformMode === "scale") {
+            runtime.setTransformMode(data.transformMode);
           }
           for (const e of data.entities) {
             if (_cancelled) return;
@@ -1001,40 +1036,6 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
           }
           if (_cancelled) return;
           _sync();
-          if (data.sceneState) {
-            const ss = data.sceneState;
-            if (ss.sky) stage.setSkyColor(ss.sky);
-            if (ss.ground) {
-              if (ss.ground.visible != null) stage.setGroundVisible(ss.ground.visible);
-              if (ss.ground.opacity != null) stage.setGroundOpacity(ss.ground.opacity);
-              if (ss.ground.height != null) stage.setGroundHeight(ss.ground.height);
-            }
-            if (ss.labels != null) {
-              _labelsVisible = ss.labels;
-              const layer = document.getElementById("dirLabelLayer");
-              if (layer) layer.style.display = _labelsVisible ? "block" : "none";
-            }
-            if (ss.panoRot != null) stage.setPanoramaRotation(ss.panoRot);
-            if (ss.panoRadius != null) stage.setPanoramaRadius(ss.panoRadius);
-            // 全景图按快照引用重新加载；加载失败时回落未激活状态（仍保留 panoSrc 供重试），
-            // 不能让 UI 停留在「已设置」但场景无背景的分叉状态
-            let panoActive = false;
-            if (ss.panoActive && ss.panoSrc) {
-              try {
-                const img = await loadMediaImage(ss.panoSrc);
-                if (_cancelled) return;
-                const texture = new THREE.Texture(img);
-                texture.colorSpace = THREE.SRGBColorSpace;
-                texture.needsUpdate = true;
-                stage.setPanorama(texture);
-                panoActive = true;
-              } catch (err) {
-                console.warn("[director] restoreState: panorama load failed", err);
-              }
-            }
-            useDirectorStore.getState().setSceneState({ ...ss, panoActive });
-          }
-          if (data.ratio) { rig.setRatio(data.ratio); useDirectorStore.getState().setRatio(data.ratio); }
           if (data.shots) {
             data.shots.forEach((s) => {
               // restore 已严格复现实体 ID，cameraId 仍悬空说明快照保存前相机已被删除；
@@ -1048,10 +1049,30 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
             });
           }
           rig.frameAll(entities);
+          if (restoredPanoSrc) {
+            try {
+              const img = await loadMediaImage(restoredPanoSrc);
+              // 加载期间被卸载或用户通过 setPanoramaFile / clearPanorama 更换了全景：
+              // 以用户最新操作为准，本次恢复不再覆盖
+              if (!_cancelled && panoSeq === _panoLoadSeq) {
+                const texture = new THREE.Texture(img);
+                texture.colorSpace = THREE.SRGBColorSpace;
+                texture.needsUpdate = true;
+                stage.setPanorama(texture);
+                useDirectorStore.getState().setSceneState({ panoActive: true });
+              }
+            } catch (err) {
+              console.warn("[director] restoreState: panorama load failed", err);
+            }
+          }
+          if (_cancelled) return;
+          if (data.cameraView) runtime.setCameraView(true);
+          else if (useDirectorStore.getState().cameraView) runtime.setCameraView(false);
         } catch (err) {
           console.error("[director] restoreState failed", err);
         }
       },
+      whenRestored: () => restoredPromise,
     };
     useDirectorStore.getState().setRuntime(runtime);
 
@@ -1067,28 +1088,25 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
 
     // ---- Seed or Restore ----
     const restore = initialStateRef.current;
-    if (restore) {
-      (async () => {
-        await runtime.restoreState(restore);
-      })();
-    } else {
-      const defaultName = translate("director.defaultCharacter");
-      _pendingCharNames.add(defaultName);
-      (async () => {
-        try {
-          const c = await Character.load(defaultName, XBOT, { height: 1.75, girth: 1.0 });
-          if (_cancelled) { _pendingCharNames.delete(defaultName); c.dispose(); return; }
-          c._srcUrl = XBOT; c._opts = { height: 1.75, girth: 1.0 };
-          c.bodyType = "standard";
-          c.applyPosePreset("stand"); stage.add(c.root); entities.push(c); _registerEntity(c);
-          _pendingCharNames.delete(defaultName);
-          rig.frameAll(entities); _sync();
-        } catch (err) {
-          _pendingCharNames.delete(defaultName);
-          console.error("seedCharacter", err);
-        }
-      })();
-    }
+    const initTask = restore
+      ? runtime.restoreState(restore)
+      : (async () => {
+          const defaultName = translate("director.defaultCharacter");
+          _pendingCharNames.add(defaultName);
+          try {
+            const c = await Character.load(defaultName, XBOT, { height: 1.75, girth: 1.0 });
+            if (_cancelled) { _pendingCharNames.delete(defaultName); c.dispose(); return; }
+            c._srcUrl = XBOT; c._opts = { height: 1.75, girth: 1.0 };
+            c.bodyType = "standard";
+            c.applyPosePreset("stand"); stage.add(c.root); entities.push(c); _registerEntity(c);
+            _pendingCharNames.delete(defaultName);
+            rig.frameAll(entities); _sync();
+          } catch (err) {
+            _pendingCharNames.delete(defaultName);
+            console.error("seedCharacter", err);
+          }
+        })();
+    void initTask.catch(() => {}).finally(() => resolveRestored());
 
     // ---- Resize + keyboard ----
     // Stage 自行监听 window resize，这里只同步取景框布局
@@ -1106,6 +1124,7 @@ export default function DirectorViewport({ initialState, onCreateImageNode }: Di
 
     return () => {
       _cancelled = true;
+      resolveRestored();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKey);
       for (const ent of entities) ent.dispose?.();

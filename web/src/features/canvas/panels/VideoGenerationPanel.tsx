@@ -217,8 +217,10 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
     });
   }, [nodeId, prompt, setPrompt, i18n.language, presets]);
 
+  const hasPromptInput = Boolean(prompt.trim()) || upstreamTexts.length > 0;
+
   const handleGenerate = async () => {
-    if (!prompt.trim() || !modelKey || isGenerating || submitting) return;
+    if (!hasPromptInput || !modelKey || isGenerating || submitting) return;
     const entry = allModels.find((m) => m.value === modelKey);
     if (!entry) return;
     const provider = providers.find((c) => c.id === entry.providerId);
@@ -352,7 +354,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
           <div className="flex-1" />
           <IconActionButton
             cancel={isGenerating || submitting}
-            disabled={!isGenerating && !submitting && (Boolean(timelineBlocked) || !prompt.trim() || !modelKey)}
+            disabled={!isGenerating && !submitting && (Boolean(timelineBlocked) || !hasPromptInput || !modelKey)}
             title={timelineBlocked ?? undefined}
             onClick={isGenerating || submitting ? handleCancel : handleGenerate}
           />

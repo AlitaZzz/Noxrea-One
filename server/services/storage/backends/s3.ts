@@ -467,12 +467,16 @@ export class S3Backend implements StorageBackend {
     return getSignedUrl(this.client, cmd, { expiresIn: ttl, signingDate: signedAt });
   }
 
-  /** 预签名 PUT（直传）；TTL 用后端装配的 `ttlSeconds`（= `CAPABILITY_URL_TTL_SECONDS`，与浏览器读路径的 4h 无关），无缓存诉求，不做窗口对齐 */
-  async presignPut(key: string, opts?: { contentType?: string }): Promise<string> {
+  /** 预签名 PUT（直传）；TTL 用后端装配的 `ttlSeconds`（= `CAPABILITY_URL_TTL_SECONDS`，与浏览器读路径的 4h 无关），无缓存诉求，不做窗口对齐。ContentLength 参与签名以绑定申报大小 */
+  async presignPut(
+    key: string,
+    opts: { contentType?: string; contentLength: number },
+  ): Promise<string> {
     const cmd = new PutObjectCommand({
       Bucket: this.bucket,
       Key: this.objectKey(key),
-      ...(opts?.contentType ? { ContentType: opts.contentType } : {}),
+      ContentLength: opts.contentLength,
+      ...(opts.contentType ? { ContentType: opts.contentType } : {}),
     });
     return getSignedUrl(this.client, cmd, { expiresIn: this.ttlSeconds });
   }

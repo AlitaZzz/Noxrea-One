@@ -40,14 +40,32 @@ export class HttpTimeoutError extends Error {
   }
 }
 
-/** 代理 dispatcher 单例：系统设置在进程内不可变，首次使用时创建并复用，保留 keep-alive 连接池 */
-let proxyAgent: ProxyAgent | null = null;
+/**
+ * 代理 dispatcher 缓存：按当前代理地址复用连接池；系统设置支持热更新，
+ * 地址变更或关闭代理时必须替换/释放旧 agent，避免一直走旧代理并泄漏连接池。
+ */
+let proxyAgent: { url: string; dispatcher: ProxyAgent } | null = null;
+
+/** 关闭并清空当前代理连接池（close 为优雅关闭，不打断在途请求） */
+function disposeProxyDispatcher(): void {
+  if (!proxyAgent) return;
+  const previous = proxyAgent.dispatcher;
+  proxyAgent = null;
+  void previous.close().catch(() => {});
+}
 
 /** 获取代理 dispatcher（仅在配置了出网代理时生效） */
 function getProxyDispatcher(): unknown {
-  if (!isProxyRoutingEnabled()) return undefined;
-  proxyAgent ??= new ProxyAgent(getSetting("network.outbound_proxy_url"));
-  return proxyAgent;
+  if (!isProxyRoutingEnabled()) {
+    disposeProxyDispatcher();
+    return undefined;
+  }
+  const proxyUrl = getSetting("network.outbound_proxy_url");
+  if (proxyAgent?.url === proxyUrl) return proxyAgent.dispatcher;
+  disposeProxyDispatcher();
+  const dispatcher = new ProxyAgent(proxyUrl);
+  proxyAgent = { url: proxyUrl, dispatcher };
+  return dispatcher;
 }
 
 /** 给响应体套上 idle/overall 超时看门狗：数据到达重置 idle，到期经 controller.abort 中止上游连接。

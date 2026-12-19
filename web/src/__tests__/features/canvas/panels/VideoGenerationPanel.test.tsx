@@ -47,7 +47,7 @@ const {
     submitGenerationTask: vi.fn(),
     cancelGenerationTask: vi.fn(),
     apiMock: vi.fn(),
-    panelState: { prompt: "prompt" },
+    panelState: { prompt: "prompt", upstreamTexts: [] as Array<{ id: string; content: string }> },
     promptCatalogSurface: vi.fn(),
     promptCatalogState: {
       catalog: defaultVideoCatalog,
@@ -132,10 +132,12 @@ vi.mock("@/features/canvas/hooks/use-video-gen-panel", () => ({
     refOrder: [],
     audioOrder: [],
     refVideoOrder: [],
-    upstreamTexts: [],
+    upstreamTexts: panelState.upstreamTexts,
     upstreamAudio: [],
     references: [],
-    finalPrompt: panelState.prompt,
+    finalPrompt: [...panelState.upstreamTexts.map((txt) => txt.content), panelState.prompt.trim()]
+      .filter(Boolean)
+      .join("\n"),
     isGenerating: false,
   }),
 }));
@@ -205,6 +207,7 @@ function setVideoCatalog(catalog: typeof promptCatalogState.catalog) {
 
 beforeEach(() => {
   panelState.prompt = "prompt";
+  panelState.upstreamTexts = [];
   promptCatalogState.catalog = defaultVideoCatalog;
   storeState.nodes = [];
   storeState.setNodes.mockReset();
@@ -356,6 +359,26 @@ describe("VideoGenerationPanel presets", () => {
     expect(submitGenerationTask).toHaveBeenCalledWith(expect.objectContaining({
       type: "video",
       prompt: "VIDEO BODY",
+    }));
+  });
+
+  it("节点自身 prompt 为空但存在上游文本参考时仍可提交生成", async () => {
+    panelState.prompt = "";
+    panelState.upstreamTexts = [{ id: "t1", content: "上游文本" }];
+    submit.submitWithOwner.mockImplementationOnce(
+      async ({ request }: { request: () => Promise<unknown> }) => {
+        await request();
+        return { status: "ok" };
+      },
+    );
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "generate" }));
+
+    await waitFor(() => expect(submitGenerationTask).toHaveBeenCalledTimes(1));
+    expect(submitGenerationTask).toHaveBeenCalledWith(expect.objectContaining({
+      type: "video",
+      prompt: "上游文本",
     }));
   });
 

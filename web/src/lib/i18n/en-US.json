@@ -994,6 +994,7 @@
       "verify_failed": "Upload verification failed, please try again",
       "direct_unavailable": "Direct upload is not available with the current storage, please use the standard upload",
       "quota_exceeded": "Storage quota is full. New content cannot be added",
+      "reservation_unavailable": "Storage quota verification is temporarily unavailable; please retry later",
       "authorization_invalid": "Export upload authorization is missing or expired; please export again",
       "authorization_unavailable": "Authorization service is temporarily unavailable; please retry the export"
     },

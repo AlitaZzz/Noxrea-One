@@ -36,9 +36,9 @@ async function resolveMessageImages(
     const content = (msg as Record<string, unknown>).content;
     if (!Array.isArray(content)) continue;
 
-    // 收集所有需要解析的 URL
-    const urls: string[] = [];
-    const urlMap = new Map<string, { part: Record<string, unknown>; imageUrl: Record<string, unknown> }>();
+    // 收集所有需要解析的 URL；按下标与解析结果 1:1 对位回写，
+    // 同一 URL 出现在多个 part 时每个 part 都必须拿到解析结果（不能按 URL 去重只留最后一个）
+    const entries: Array<{ url: string; imageUrl: Record<string, unknown> }> = [];
 
     for (const part of content) {
       if (!part || typeof part !== "object") continue;
@@ -48,17 +48,16 @@ async function resolveMessageImages(
       if (!imageUrl) continue;
       const url = imageUrl.url as string | undefined;
       if (!url || url.startsWith("data:")) continue;
-      urls.push(url);
-      urlMap.set(url, { part: p, imageUrl });
+      entries.push({ url, imageUrl });
     }
 
-    if (urls.length === 0) continue;
+    if (entries.length === 0) continue;
 
     // 批量解析
-    const resolved = await resolveRefImages(urls);
+    const resolved = await resolveRefImages(entries.map((entry) => entry.url));
 
-    for (let i = 0; i < urls.length; i++) {
-      urlMap.get(urls[i])!.imageUrl.url = resolved[i];
+    for (let i = 0; i < entries.length; i++) {
+      entries[i]!.imageUrl.url = resolved[i];
     }
   }
 }

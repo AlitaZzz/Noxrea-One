@@ -5,7 +5,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const mocks = vi.hoisted(() => ({
+  resolveRefImages: vi.fn(async (urls: string[]) => urls.map((url) => `resolved:${url}`)),
+}));
+
 vi.mock("@server/core/settings", async () => (await import("../../../helpers/settings")).settingsModuleMock());
+vi.mock("@server/services/resolvers/reference", () => ({
+  resolveRefImages: mocks.resolveRefImages,
+}));
 vi.mock("@server/services/protocols/base", () => ({
   getProtocol: vi.fn(),
 }));
@@ -153,5 +160,35 @@ describe("LlmCapabilityService.generate", () => {
     await expect(svc.generate(ctx, { prompt: "hi" })).rejects.toMatchObject({
       errorCode: "generation.network_error",
     });
+  });
+
+  it("messages 中重复 URL 的多个 image_url part 全部回写解析结果", async () => {
+    stubFetch(async () => new Response(JSON.stringify({ text: "hello" }), { status: 200 }));
+    const messages = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "look" },
+          { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+          { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+          { type: "image_url", image_url: { url: "https://example.com/b.png" } },
+        ],
+      },
+    ];
+    const svc = getCapability("llm")!;
+
+    await svc.generate(ctx, { prompt: "", messages });
+
+    expect(mocks.resolveRefImages).toHaveBeenCalledWith([
+      "https://example.com/a.png",
+      "https://example.com/a.png",
+      "https://example.com/b.png",
+    ]);
+    expect(messages[0]!.content).toEqual([
+      { type: "text", text: "look" },
+      { type: "image_url", image_url: { url: "resolved:https://example.com/a.png" } },
+      { type: "image_url", image_url: { url: "resolved:https://example.com/a.png" } },
+      { type: "image_url", image_url: { url: "resolved:https://example.com/b.png" } },
+    ]);
   });
 });

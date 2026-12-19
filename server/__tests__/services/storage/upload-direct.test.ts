@@ -22,6 +22,10 @@ const mocks = vi.hoisted(() => ({
   probe: vi.fn(),
   getStorageBackend: vi.fn(),
   resolveDerivedAuthorization: vi.fn(),
+  reserveFileObject: vi.fn(),
+  abandonFileObjectReservation: vi.fn(),
+  getRequestPathRedis: vi.fn(),
+  redis: { eval: vi.fn(), zrem: vi.fn(), hdel: vi.fn() },
 }));
 
 vi.mock("@server/core/config", () => ({
@@ -52,6 +56,13 @@ vi.mock("@server/services/storage/service", () => ({
   },
 }));
 vi.mock("@server/services/storage/persist", () => ({ persistFileObject: mocks.persist }));
+vi.mock("@server/services/storage/file-object-reservation", () => ({
+  reserveFileObject: mocks.reserveFileObject,
+  abandonFileObjectReservation: mocks.abandonFileObjectReservation,
+}));
+vi.mock("@server/core/redis/client", () => ({
+  getRequestPathRedis: mocks.getRequestPathRedis,
+}));
 vi.mock("@server/services/storage/upload-authorization", () => ({
   DERIVED_UPLOAD_PURPOSE: "timeline-export",
   DerivedAuthorizationError: class extends Error {
@@ -104,6 +115,12 @@ beforeEach(() => {
     intentId: "intent-1",
     timelineNodeId: "timeline-1",
   });
+  mocks.getRequestPathRedis.mockReturnValue(mocks.redis);
+  mocks.redis.eval.mockResolvedValue([1, 0]);
+  mocks.redis.zrem.mockResolvedValue(1);
+  mocks.redis.hdel.mockResolvedValue(1);
+  mocks.reserveFileObject.mockResolvedValue({ created: true, reservedAt: new Date(0) });
+  mocks.abandonFileObjectReservation.mockResolvedValue(undefined);
 });
 
 describe("createUploadTicket", () => {
@@ -190,13 +207,13 @@ describe("createUploadTicket", () => {
   it("无扩展名 + 白名单 MIME：受理，按 MIME 签发 PUT", async () => {
     const result = await createUploadTicket(USER, { ...input, name: "blob", contentType: "image/png" });
     expect(result.duplicate).toBe(false);
-    expect(mocks.presignPut.mock.calls[0][1]).toEqual({ contentType: "image/png" });
+    expect(mocks.presignPut.mock.calls[0][1]).toEqual({ contentType: "image/png", contentLength: input.size });
   });
 
   it("非白名单 MIME + 白名单扩展名：受理，按扩展名推导 PUT Content-Type（与中转同口径）", async () => {
     const result = await createUploadTicket(USER, { ...input, name: "a.png", contentType: "text/plain" });
     expect(result.duplicate).toBe(false);
-    expect(mocks.presignPut.mock.calls[0][1]).toEqual({ contentType: "image/png" });
+    expect(mocks.presignPut.mock.calls[0][1]).toEqual({ contentType: "image/png", contentLength: input.size });
   });
 
   it("两侧信号皆缺（无扩展名且 MIME 不在白名单）：415 快速失败", async () => {
@@ -283,7 +300,49 @@ describe("createUploadTicket", () => {
     });
     const [stagingKey, opts] = mocks.presignPut.mock.calls[0];
     expect(stagingKey).toMatch(new RegExp(`^staging/${USER}/[0-9a-f-]{36}$`));
-    expect(opts).toEqual({ contentType: "image/png" });
+    expect(opts).toEqual({ contentType: "image/png", contentLength: input.size });
+    // 配额不限量时不写 Redis 预占
+    expect(mocks.redis.eval).not.toHaveBeenCalled();
+  });
+
+  it("配额启用：原子预占申报大小，额度不足（含在途票据）拒绝且不签发", async () => {
+    resetTestSettings({ "upload.max_file_mb": 1, "storage.quota.default_mb": 1, "storage.gc_dry_run": false });
+    mocks.aggregate.mockResolvedValueOnce({ _sum: { size: null } });
+    mocks.redis.eval.mockResolvedValueOnce([0, 1048576]);
+    await expect(createUploadTicket(USER, input)).rejects.toMatchObject({
+      status: 409,
+      code: "upload.quota_exceeded",
+      ctx: { usedBytes: 0, quotaBytes: 1048576 },
+    });
+    expect(mocks.redis.eval).toHaveBeenCalledTimes(1);
+    expect(mocks.redis.eval.mock.calls[0][0]).toContain("ZRANGEBYSCORE");
+    expect(mocks.presignPut).not.toHaveBeenCalled();
+  });
+
+  it("配额启用：预占 Redis 不可用或命令失败时 503 失败关闭，不签发", async () => {
+    resetTestSettings({ "upload.max_file_mb": 1, "storage.quota.default_mb": 1, "storage.gc_dry_run": false });
+    mocks.aggregate.mockResolvedValue({ _sum: { size: null } });
+    mocks.getRequestPathRedis.mockReturnValueOnce(null);
+    await expect(createUploadTicket(USER, input)).rejects.toMatchObject({
+      status: 503,
+      code: "upload.reservation_unavailable",
+    });
+    mocks.redis.eval.mockRejectedValueOnce(new Error("redis down"));
+    await expect(createUploadTicket(USER, input)).rejects.toMatchObject({
+      status: 503,
+      code: "upload.reservation_unavailable",
+    });
+    expect(mocks.presignPut).not.toHaveBeenCalled();
+  });
+
+  it("配额启用：预签名失败时释放已落地的预占", async () => {
+    resetTestSettings({ "upload.max_file_mb": 1, "storage.quota.default_mb": 1, "storage.gc_dry_run": false });
+    mocks.aggregate.mockResolvedValueOnce({ _sum: { size: null } });
+    mocks.presignPut.mockRejectedValueOnce(new Error("sign failed"));
+    await expect(createUploadTicket(USER, input)).rejects.toThrow("sign failed");
+    const [stagingKey] = mocks.presignPut.mock.calls[0];
+    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), stagingKey);
+    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), stagingKey);
   });
 });
 
@@ -360,6 +419,14 @@ describe("completeDirectUpload", () => {
     });
     expect(mocks.get).toHaveBeenCalledWith(STAGING);
     expect(mocks.copy).toHaveBeenCalledWith(STAGING, `${USER}/${hash.slice(0, 2)}/${hash}.png`);
+    expect(mocks.reserveFileObject).toHaveBeenCalledWith({
+      userId: USER,
+      hash,
+      size: content.length,
+      mimeType: "image/png",
+      ext: ".png",
+      source: "upload",
+    });
     expect(mocks.persist).toHaveBeenCalledWith({
       userId: USER,
       hash,
@@ -369,6 +436,8 @@ describe("completeDirectUpload", () => {
       source: "upload",
     });
     expect(mocks.delete).toHaveBeenCalledWith(STAGING);
+    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
+    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
     // 体检门槛（仅视频）内聚于 probeUploadVideo，由 media-probe.test.ts 在探测缝隙覆盖；
     // 服务层无条件透传 content key（视频用例已断言透传参数）
   });
@@ -382,6 +451,10 @@ describe("completeDirectUpload", () => {
     ).rejects.toMatchObject({ status: 422, code: "upload.verify_failed" });
     expect(mocks.copy).not.toHaveBeenCalled();
     expect(mocks.persist).not.toHaveBeenCalled();
+    // 失败也释放配额预占（staging 保留供排查，不再继续占用用户额度）
+    expect(mocks.delete).not.toHaveBeenCalledWith(STAGING);
+    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
+    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
   });
 
   it("XML 文本（SVG 伪装）：422 verify_failed，不提升不落库", async () => {
@@ -484,6 +557,10 @@ describe("completeDirectUpload", () => {
       completeDirectUpload(USER, { stagingKey: STAGING, hash, name: "a.png" }),
     ).rejects.toThrow("copy down");
     expect(mocks.delete).toHaveBeenCalledWith(`${USER}/${hash.slice(0, 2)}/${hash}.png`);
+    expect(mocks.abandonFileObjectReservation).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: USER, hash }),
+      expect.objectContaining({ created: true }),
+    );
     expect(mocks.persist).not.toHaveBeenCalled();
   });
 
@@ -496,6 +573,7 @@ describe("completeDirectUpload", () => {
       completeDirectUpload(USER, { stagingKey: STAGING, hash, name: "a.png" }),
     ).rejects.toThrow("db down");
     expect(mocks.delete).not.toHaveBeenCalled();
+    expect(mocks.abandonFileObjectReservation).not.toHaveBeenCalled();
   });
 
   it("票据标记 derived 时按服务端记录落库为加工派生来源", async () => {

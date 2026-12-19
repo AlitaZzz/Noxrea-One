@@ -12,6 +12,7 @@ import { isXmlContent } from "./xml-content";
 import { evaluateUploadIdentity, resolveUploadMime } from "./formats";
 import { probeUploadVideo, type VideoUploadWarning } from "./media-probe";
 import { persistFileObject } from "./persist";
+import { reserveAndWriteFileObject } from "./file-object-reservation";
 import { buildStorageKey, getStorageBackend, storedFileView, type StoredFileView } from "./service";
 import { logger } from "@server/core/logger";
 
@@ -78,15 +79,17 @@ async function processFile(
     const finalExt = identity.extOk ? identity.nameExt : normalizeExt(sniffed.ext);
     const storageKey = buildStorageKey(userId, hash, finalExt);
 
-    await getStorageBackend().put(storageKey, buffer);
-    const mediaMeta = await persistFileObject({
+    const writeInput = {
       userId,
       hash,
       size: buffer.length,
       mimeType: mime,
       ext: finalExt,
       source,
-    });
+    };
+    // 先预留 file_objects 行再写内容对象：与 GC 的行锁终检串行化，避免 GC 删掉刚写入的对象
+    await reserveAndWriteFileObject(writeInput, () => getStorageBackend().put(storageKey, buffer));
+    const mediaMeta = await persistFileObject(writeInput);
 
     // 体检门槛（仅视频）内聚于 probeUploadVideo
     const mediaWarning = await probeUploadVideo(storageKey, userId);

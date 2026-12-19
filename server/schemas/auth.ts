@@ -15,7 +15,10 @@ import { isStorageKey } from "@leosa/shared/url";
 export const loginRequestSchema = z.object({
   // 用户名归一化（去首尾空白 + 小写）与前端登录表单一致；密码原样保留，不得 trim
   username: z.string().trim().min(1),
-  password: z.string().min(1),
+  password: z
+    .string()
+    .min(1)
+    .refine(isPasswordWithinMaxBytes, { message: "密码超出 72 字节上限" }),
 });
 
 /** 新密码值约束：最短长度 + bcrypt 72 字节上限（NFC 后 UTF-8 字节数） */
@@ -36,7 +39,11 @@ export const updateMeSchema = z
     theme: z.string().max(10).optional(),
     language: z.string().max(10).optional(),
     password: newPasswordSchema.optional(),
-    oldPassword: z.string().min(1).optional(),
+    oldPassword: z
+      .string()
+      .min(1)
+      .refine(isPasswordWithinMaxBytes, { message: "密码超出 72 字节上限" })
+      .optional(),
   })
   .strict()
   .superRefine((value, ctx) => {

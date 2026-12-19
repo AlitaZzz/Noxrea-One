@@ -57,6 +57,11 @@ vi.mock("@server/services/storage/service", async (importOriginal) => {
 vi.mock("@server/services/storage/persist", () => ({
   persistFileObject: mocks.persist,
 }));
+vi.mock("@server/services/storage/file-object-reservation", () => ({
+  reserveAndWriteFileObject: async (_input: unknown, write: () => Promise<void>) => {
+    await write();
+  },
+}));
 
 vi.mock("@server/services/storage/media-probe", () => ({
   probeUploadVideo: mocks.probeUpload,

@@ -15,10 +15,10 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-import { REF_DRAG_MIME } from "./ref-drag";
+import { REF_DRAG_MIME_TYPES } from "./ref-drag";
 
-/** 参考卡片拖拽使用的私有 MIME 类型（单一来源见 shared/ref-drag） */
-const REF_DRAG_MIME_TYPES = new Set<string>(Object.values(REF_DRAG_MIME));
+/** 参考卡片拖拽使用的私有 MIME 集合（单一来源见 shared/ref-drag） */
+const REF_DRAG_MIME_SET = new Set<string>(REF_DRAG_MIME_TYPES);
 
 export interface GenerationRefGroup {
   key: string;
@@ -42,7 +42,7 @@ export default function GenerationRefChrome({ active, groups, onUpload }: Props)
         e.preventDefault();
         e.stopPropagation();
         // 排序仅限同类缩略图上，加号/空白一律禁止
-        const hasRef = e.dataTransfer.types.some((type) => REF_DRAG_MIME_TYPES.has(type));
+        const hasRef = e.dataTransfer.types.some((type) => REF_DRAG_MIME_SET.has(type));
         e.dataTransfer.dropEffect = hasRef ? "none" : "move";
       }}
       onDrop={(e) => {

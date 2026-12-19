@@ -28,7 +28,6 @@ export interface VideoGenPanelInput {
 }
 
 export interface VideoGenPanelDerived {
-  refImages: string[];
   /** 图片参考显示顺序（排序偏好 + 连线派生合并） */
   refOrder: string[];
   /** 音频参考显示顺序（排序偏好 + 连线派生合并） */
@@ -38,8 +37,6 @@ export interface VideoGenPanelDerived {
   /** 上游 TEXT 节点引用（按连线顺序） */
   upstreamTexts: { id: string; content: string }[];
   upstreamAudio: { id: string; src: string; label: string }[];
-  /** 上游 VIDEO 节点引用（参考视频） */
-  upstreamVideos: { id: string; src: string; label: string }[];
   references: ReferenceItem[];
   finalPrompt: string;
   isGenerating: boolean;
@@ -114,13 +111,11 @@ export function useVideoGenPanel(input: VideoGenPanelInput): VideoGenPanelDerive
   const isGenerating = useNodeGenerating(nodeId, active);
 
   return {
-    refImages,
     refOrder,
     audioOrder,
     refVideoOrder,
     upstreamTexts,
     upstreamAudio,
-    upstreamVideos,
     references,
     finalPrompt,
     isGenerating,

@@ -76,8 +76,12 @@ export interface StorageBackend {
     responseContentDisposition?: string;
     cacheControl?: string;
   }): Promise<string>;
-  /** 预签名 PUT（直传）；不支持的后端不实现 */
-  presignPut?(key: string, opts?: { contentType?: string }): Promise<string>;
+  /**
+   * 预签名 PUT（直传）；不支持的后端不实现。
+   * Content-Length 必须参与签名（绑定申报字节数），客户端 PUT 时由浏览器自动携带真实长度；
+   * 申报与实际大小不符时对象存储直接拒绝写入。
+   */
+  presignPut?(key: string, opts: { contentType?: string; contentLength: number }): Promise<string>;
   /**
    * 本地路径能力：把存储 key 解析为本地绝对路径（后端命名空间内）；不支持的后端不实现。
    * 媒体源解析（media-source.ts）据此分派：有 presignGet 走 URL，否则要求本能力。

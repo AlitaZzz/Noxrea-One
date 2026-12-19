@@ -120,7 +120,17 @@ router.post("/api/models/list", async (c) => {
         scene: "api",
       });
       if (response.ok) {
-        const raw: unknown = await response.json();
+        let raw: unknown;
+        try {
+          raw = await response.json();
+        } catch (err: unknown) {
+          // 2xx 但响应体不是合法 JSON 属于上游响应结构异常，不能误判为连接失败
+          logger.warn(
+            { host: hostname, baseUrl: modelListUrl, err },
+            "Upstream returned an invalid model list payload"
+          );
+          return failCode(502, "models.upstream_invalid_response", { host: hostname });
+        }
         const models = Array.isArray(raw)
           ? raw
           : typeof raw === "object" && raw !== null && "data" in raw && Array.isArray(raw.data)

@@ -33,8 +33,10 @@ import { AUTH_PASSWORD_MAX_BYTES, passwordByteLength } from "@leosa/shared/auth"
 /** 解析失败时区分「密码超过 bcrypt 72 字节上限」，返回可本地化的专用错误码 */
 function isPasswordTooLong(body: unknown): boolean {
   if (typeof body !== "object" || body === null) return false;
-  const password = (body as Record<string, unknown>).password;
-  return typeof password === "string" && passwordByteLength(password) > AUTH_PASSWORD_MAX_BYTES;
+  const record = body as Record<string, unknown>;
+  return [record.password, record.oldPassword].some(
+    (value) => typeof value === "string" && passwordByteLength(value) > AUTH_PASSWORD_MAX_BYTES,
+  );
 }
 
 function invalidAuthRequestCode(body: unknown): "auth.password_too_long" | "common.invalid_request" {
@@ -55,7 +57,7 @@ router.post("/api/auth/login", async (c) => {
 
   const parsed = loginRequestSchema.safeParse(body);
   if (!parsed.success) {
-    return failCode(422, "common.invalid_request");
+    return failCode(422, invalidAuthRequestCode(body));
   }
 
   const { username, password } = parsed.data;

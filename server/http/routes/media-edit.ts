@@ -29,6 +29,7 @@ import { StorageTraversalError } from "@server/services/storage/backend";
 import { computeFileHash } from "@server/services/storage/hash";
 import { buildFileUrl, buildStorageKey, getStorageBackend } from "@server/services/storage/service";
 import { persistFileObject } from "@server/services/storage/persist";
+import { reserveAndWriteFileObject } from "@server/services/storage/file-object-reservation";
 import { findQuotaGateViolation } from "@server/services/storage/quota";
 import { isKeyOwner } from "@server/services/storage/ownership";
 import { acquireMediaFile, mediaSourceInput, resolveMediaSource } from "@server/services/storage/media-source";
@@ -154,16 +155,18 @@ export async function persistDerived(params: {
   const { size } = await fs.stat(params.tmpPath);
   const storageKey = buildStorageKey(params.userId, hash, params.ext);
 
-  // 传路径而非 Buffer：内容不进内存（local 后端工作区内 rename / copyFile，S3 后端读流上传）
-  await getStorageBackend().put(storageKey, params.tmpPath);
-  await persistFileObject({
+  const writeInput = {
     userId: params.userId,
     hash,
     size,
     mimeType: params.mime,
     ext: params.ext,
     source: "derived",
-  });
+  };
+  // 传路径而非 Buffer：内容不进内存（local 后端工作区内 rename / copyFile，S3 后端读流上传）。
+  // 先预留 file_objects 行再写内容对象，避免写字节期间被 GC 当作孤儿删除。
+  await reserveAndWriteFileObject(writeInput, () => getStorageBackend().put(storageKey, params.tmpPath));
+  await persistFileObject(writeInput);
 
   return { key: storageKey, url: buildFileUrl(storageKey), size };
 }

@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   getTaskTerminalByIds: vi.fn(),
   getProvider: vi.fn(),
   getAllowedFields: vi.fn(),
+  toTerminalState: vi.fn(),
+  stat: vi.fn(),
   taskWatcher: {},
   quotaGate: vi.fn(),
   checkGenerateRateLimit: vi.fn(),
@@ -25,7 +27,7 @@ vi.mock("@server/crud/task", () => ({
 }));
 vi.mock("@server/services/tasks/terminal", () => ({
   cancelTask: mocks.cancelTask,
-  toTerminalState: vi.fn(),
+  toTerminalState: mocks.toTerminalState,
 }));
 vi.mock("@server/crud/model-config", () => ({
   getProvider: mocks.getProvider,
@@ -47,7 +49,7 @@ vi.mock("@server/core/logger/utils", () => ({
 }));
 vi.mock("@server/services/storage/service", () => ({
   buildFileUrl: vi.fn((key: string) => `/api/files/${key}`),
-  getStorageBackend: () => ({ stat: vi.fn(async () => null) }),
+  getStorageBackend: () => ({ stat: mocks.stat }),
 }));
 vi.mock("@server/services/storage/quota", () => ({
   findQuotaGateViolation: mocks.quotaGate,
@@ -71,6 +73,9 @@ app.route("/", router);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.stat.mockReset();
+  mocks.stat.mockResolvedValue(null);
+  mocks.toTerminalState.mockReset();
   mocks.checkGenerateRateLimit.mockResolvedValue({ allowed: true });
   mocks.reactivateBestEffort.mockResolvedValue("added");
   mocks.cancelQueuedTask.mockResolvedValue(undefined);
@@ -185,6 +190,129 @@ describe("创建任务入参校验", () => {
   });
 });
 
+describe("config 透传白名单与字段校验", () => {
+  beforeEach(() => {
+    mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
+    mocks.getProvider.mockResolvedValue({
+      id: 7,
+      protocol: "openai",
+      baseUrl: "http://upstream.test",
+    });
+    mocks.createTask.mockResolvedValue({ id: "task-1" });
+    mocks.quotaGate.mockResolvedValue(null);
+  });
+
+  const post = (body: unknown) =>
+    app.request("/api/generate/task", {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it("config 内 n 为字符串/小数/越界时按字段 schema 拒绝，不创建任务", async () => {
+    mocks.getAllowedFields.mockReturnValue(["n"]);
+
+    for (const n of ["2", 2.5, 0, 5]) {
+      const response = await post({ type: "image", providerId: 7, config: { n } });
+      expect(response.status, JSON.stringify(n)).toBe(422);
+      expect(await response.json()).toMatchObject({ error: "common.invalid_request" });
+    }
+    expect(mocks.createTask).not.toHaveBeenCalled();
+  });
+
+  it("顶层已校验字段优先且不被 config 覆盖；config 仅补齐缺失业务字段", async () => {
+    mocks.getAllowedFields.mockReturnValue(["n", "ratio", "messages"]);
+
+    const response = await post({
+      type: "image",
+      providerId: 7,
+      n: 2,
+      config: {
+        n: 3,
+        ratio: "16:9",
+        messages: [{ role: "user", content: "hi" }],
+        seed: 123,
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const config = mocks.createTask.mock.calls[0][0].config as Record<string, unknown>;
+    expect(config).toEqual({
+      providerId: 7,
+      n: 2,
+      ratio: "16:9",
+      messages: [{ role: "user", content: "hi" }],
+    });
+  });
+
+  it("纯 config 业务字段校验通过后写入，白名单外字段静默丢弃", async () => {
+    mocks.getAllowedFields.mockReturnValue(["n", "generateAudio"]);
+
+    const response = await post({
+      type: "video",
+      providerId: 7,
+      config: { n: 3, generateAudio: true, ratio: "16:9" },
+    });
+
+    expect(response.status).toBe(200);
+    const config = mocks.createTask.mock.calls[0][0].config as Record<string, unknown>;
+    expect(config).toEqual({ providerId: 7, n: 3, generateAudio: true });
+  });
+
+  it("config 不能覆盖内部 providerId/model，也不能注入独立列字段", async () => {
+    mocks.getAllowedFields.mockReturnValue(["providerId", "model", "type", "refImages", "ratio"]);
+
+    const response = await post({
+      type: "image",
+      providerId: 7,
+      model: "m-1",
+      refImages: ["https://example.com/a.png"],
+      config: {
+        providerId: 99,
+        model: "hijack",
+        type: "video",
+        refImages: ["https://example.com/b.png"],
+        ratio: "1:1",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    const created = mocks.createTask.mock.calls[0][0];
+    expect(created.type).toBe("image");
+    expect(created.model).toBe("m-1");
+    expect(created.refImages).toEqual(["https://example.com/a.png"]);
+    expect(created.config).toEqual({ providerId: 7, model: "m-1", ratio: "1:1" });
+  });
+
+  it("prompt 在 allowedFields 时校验 config.prompt 类型；顶层 prompt 优先", async () => {
+    mocks.getAllowedFields.mockReturnValue(["prompt"]);
+
+    const invalid = await post({ type: "llm", providerId: 7, config: { prompt: 123 } });
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toMatchObject({ error: "common.invalid_request" });
+    expect(mocks.createTask).not.toHaveBeenCalled();
+
+    const topLevel = await post({
+      type: "llm",
+      providerId: 7,
+      prompt: "top",
+      config: { prompt: "cfg" },
+    });
+    expect(topLevel.status).toBe(200);
+    expect(mocks.createTask.mock.calls[0][0]).toMatchObject({
+      prompt: "top",
+      config: { providerId: 7, prompt: "top" },
+    });
+
+    const fallback = await post({ type: "llm", providerId: 7, config: { prompt: "cfg" } });
+    expect(fallback.status).toBe(200);
+    expect(mocks.createTask.mock.calls[1][0]).toMatchObject({
+      prompt: "cfg",
+      config: { providerId: 7, prompt: "cfg" },
+    });
+  });
+});
+
 describe("存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）", () => {
   beforeEach(() => {
     mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
@@ -272,5 +400,25 @@ describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: "common.invalid_json" });
     expect(mocks.getTaskTerminalByIds).not.toHaveBeenCalled();
+  });
+
+  it("单个结果 stat 失败时该位置返回 null，批次仍 200", async () => {
+    mocks.getTaskTerminalByIds.mockResolvedValue([{ id: "task-1" }]);
+    mocks.toTerminalState.mockReturnValue({
+      taskId: "task-1",
+      status: "completed",
+      resultUrls: ["1/aa/a.png", "1/bb/b.png"],
+    });
+    mocks.stat.mockImplementation(async (key: string) => {
+      if (key.endsWith("/a.png")) throw new Error("storage unavailable");
+      return { size: 42 };
+    });
+
+    const response = await postBatch({ ids: ["task-1"] });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: [{ taskId: "task-1", resultSizes: [null, 42] }],
+    });
   });
 });

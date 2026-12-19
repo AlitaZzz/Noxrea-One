@@ -6,7 +6,7 @@
  */
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -45,6 +45,7 @@ function fakeRuntime(overrides: Partial<DirectorRuntime> = {}): DirectorRuntime 
   return {
     captureState: vi.fn(() => STATE),
     setCameraView: vi.fn(),
+    whenRestored: vi.fn(async () => {}),
     ...overrides,
   } as unknown as DirectorRuntime;
 }
@@ -66,26 +67,60 @@ beforeEach(() => {
 });
 
 describe("DirectorOverlay 关闭契约", () => {
-  it("关闭顺序：抓取运行时快照 → 回写 → 重置 store → 通知页面", () => {
+  it("关闭顺序：等待初始恢复 → 抓取运行时快照 → 回写 → 重置 store → 通知页面", async () => {
     const { runtime, onSaveState, onClose } = renderOverlay();
 
     fireEvent.click(screen.getByRole("button", { name: "common.close" }));
 
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(runtime.whenRestored).toHaveBeenCalledTimes(1);
     expect(runtime.captureState).toHaveBeenCalledTimes(1);
     expect(onSaveState).toHaveBeenCalledWith(STATE);
     expect(useDirectorStore.getState().runtime).toBeNull();
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("运行时无快照时跳过回写，仍重置并关闭", () => {
+  it("初始恢复未完成时不抓取半成品快照，恢复完成后才保存关闭", async () => {
+    let releaseRestore!: () => void;
+    const restoreGate = new Promise<void>((resolve) => { releaseRestore = resolve; });
+    const runtime = fakeRuntime({ whenRestored: vi.fn(() => restoreGate) });
+    const { onSaveState, onClose } = renderOverlay(runtime);
+
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    await Promise.resolve();
+    expect(runtime.captureState).not.toHaveBeenCalled();
+    expect(onSaveState).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    releaseRestore();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(runtime.captureState).toHaveBeenCalledTimes(1);
+    expect(onSaveState).toHaveBeenCalledWith(STATE);
+  });
+
+  it("关闭处理中重复点击只执行一次保存与关闭", async () => {
+    let releaseRestore!: () => void;
+    const restoreGate = new Promise<void>((resolve) => { releaseRestore = resolve; });
+    const runtime = fakeRuntime({ whenRestored: vi.fn(() => restoreGate) });
+    const { onSaveState, onClose } = renderOverlay(runtime);
+
+    const closeButton = screen.getByRole("button", { name: "common.close" });
+    fireEvent.click(closeButton);
+    fireEvent.click(closeButton);
+    releaseRestore();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(runtime.captureState).toHaveBeenCalledTimes(1);
+    expect(onSaveState).toHaveBeenCalledTimes(1);
+  });
+
+  it("运行时无快照时跳过回写，仍重置并关闭", async () => {
     const runtime = fakeRuntime({ captureState: vi.fn(() => null as unknown as DirectorStateData) });
     const { onSaveState, onClose } = renderOverlay(runtime);
 
     fireEvent.click(screen.getByRole("button", { name: "common.close" }));
 
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(onSaveState).not.toHaveBeenCalled();
     expect(useDirectorStore.getState().runtime).toBeNull();
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

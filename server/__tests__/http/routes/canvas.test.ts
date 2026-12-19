@@ -41,7 +41,7 @@ vi.mock("@server/services/canvas/project-write", async (importOriginal) => {
 });
 
 import { router } from "@server/http/routes/canvas";
-import { resetCanvasPresence } from "@server/services/canvas/editor-lease";
+import { connectionCount, resetCanvasPresence } from "@server/services/canvas/editor-lease";
 import { CanvasCoverKeyError, CanvasLeaseLostError, CanvasRevisionConflictError } from "@server/services/canvas/project-write";
 
 interface CatalogEntryResponse {
@@ -391,6 +391,16 @@ describe("GET /api/canvas/projects/:id/events（原子握手）", () => {
     const response = await router.request("/api/canvas/projects/p1234567890123/events");
     expect(response.status).toBe(422);
     expect(mocks.projectExists).not.toHaveBeenCalled();
+  });
+
+  it("握手中读取快照失败：释放已加入的房间连接，不泄漏连接", async () => {
+    mocks.getProject.mockRejectedValueOnce(new Error("db unavailable"));
+    const response = await router.request("/api/canvas/projects/p1234567890123/events?sid=A");
+    expect(response.status).toBe(200);
+    // createSseResponse 捕获异常后发 error 帧并关流；读取到结束确保 finally 已执行
+    await response.text();
+
+    expect(connectionCount("p1234567890123")).toBe(0);
   });
 });
 

@@ -54,6 +54,8 @@ export interface DirectorRuntime {
   requestRender: () => void;
   captureState: () => DirectorStateData;
   restoreState: (data: DirectorStateData) => Promise<void>;
+  /** 等待挂载时的初始恢复（restoreState 或默认角色预置）完成，供关闭时抓取完整快照 */
+  whenRestored: () => Promise<void>;
   // ---- 内部/私有辅助（由 DirectorViewport 实现，供自身与 Inspector 调用）----
   _resolveShotCamera: () => DirectorEntity | null;
   _getEntity: (id: string) => DirectorEntity | null;

@@ -6,6 +6,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CloseOutlined } from "@/components/ui/AppIcon";
@@ -54,6 +55,22 @@ export default function DirectorOverlay({ initialState, onSaveState, onCreateIma
 
   const tfLabel = { translate: t("director.tf.move"), rotate: t("director.tf.rotate"), scale: t("director.tf.scale") }[transformMode] || "";
 
+  const closingRef = useRef(false);
+  const handleClose = async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const ds = useDirectorStore.getState();
+    try {
+      await ds.runtime?.whenRestored();
+    } catch {
+      // 初始恢复失败不应阻断关闭；仍按当前已恢复部分保存
+    }
+    const state = useDirectorStore.getState().runtime?.captureState();
+    if (state) onSaveState(state);
+    useDirectorStore.getState().reset();
+    onClose();
+  };
+
   return (
     <LayerContext.Provider value={{ overlayRoot: null, depth: 1, zIndex: DIRECTOR_LAYER_Z_INDEX }}>
       <div id="director-page" className="fixed inset-0 flex flex-col overflow-hidden bg-background text-foreground text-[13px]" style={{ zIndex: DIRECTOR_LAYER_Z_INDEX }}>
@@ -92,13 +109,7 @@ export default function DirectorOverlay({ initialState, onSaveState, onCreateIma
 
           {/* 关闭按钮 */}
           <div className="ml-auto flex items-center">
-            <Button variant="ghost" size="icon-sm" aria-label={t("common.close")} onClick={() => {
-              const ds = useDirectorStore.getState();
-              const state = ds.runtime?.captureState();
-              if (state) onSaveState(state);
-              ds.reset();
-              onClose();
-            }} className="text-muted-foreground hover:bg-muted hover:text-foreground">
+            <Button variant="ghost" size="icon-sm" aria-label={t("common.close")} onClick={() => { void handleClose(); }} className="text-muted-foreground hover:bg-muted hover:text-foreground">
               <CloseOutlined style={{ fontSize: 16 }} />
             </Button>
           </div>

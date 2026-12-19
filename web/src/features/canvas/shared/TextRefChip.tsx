@@ -15,7 +15,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 
 import { ReferenceIndexBadge, ReferenceRemoveButton } from "./ReferenceCardChrome";
-import { useRevealCanvasNode } from "./reveal-node";
+import { disconnectReferenceEdge, useRevealCanvasNode } from "./reveal-node";
 
 export interface TextRefChipProps {
   /** 上游文本节点 id */
@@ -60,10 +60,8 @@ function TextRefChip({ id, content, nodeId }: TextRefChipProps) {
       <ReferenceRemoveButton
         ariaLabel={t("common.delete")}
         onRemove={() => {
-          const store = useCanvasStore.getState();
-          const edge = store.edges.find((e) => e.target === nodeId && e.source === id);
-          // 断开参考是离散操作：必定压栈
-          if (edge) store.removeEdges([edge.id], { forceHistory: true });
+          // 断开参考是离散操作：必定压栈（共享连线断开逻辑）
+          disconnectReferenceEdge(nodeId, id);
         }}
       />
     </Card>

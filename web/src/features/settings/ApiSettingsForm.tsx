@@ -17,7 +17,7 @@ import {
   type ProviderProtocol,
 } from "@leosa/shared/model-config";
 import { isHttpUrl } from "@leosa/shared/url";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ArrowLeftOutlined, CopyOutlined } from "@/components/ui/AppIcon";
@@ -60,6 +60,11 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
   const [keyVisible, setKeyVisible] = useState(false);
   const [keyLoaded, setKeyLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  // 用户编辑密钥的同步版本与脏标记：异步拉取明文返回时据此判断能否回填输入框，
+  // 避免等待期间用户已手动输入的内容被迟到的服务端明文覆盖。
+  const keyDirtyRef = useRef(false);
+  const keyEditVersionRef = useRef(0);
+  const keyVisibleSeqRef = useRef(0);
 
   const trimmedName = name.trim();
   const trimmedBaseUrl = baseUrl.trim();
@@ -105,23 +110,40 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
   // 点击小眼睛：首次揭示时从后端拉取明文密钥
   const handleKeyVisibleChange = async (visible: boolean) => {
     setKeyVisible(visible);
-    if (visible && mode === "edit" && provider && !keyLoaded && !keyDirty) {
-      const plain = await ensurePlain();
-      if (plain === null) { setKeyVisible(false); return; }
-      setApiKey(plain);
-      setKeyLoaded(true);
+    if (!visible) {
+      // 隐藏会作废尚未完成的揭示请求，避免其失败回调把已再次打开的可见态关掉
+      keyVisibleSeqRef.current += 1;
+      return;
     }
+    if (mode !== "edit" || !provider || keyLoaded || keyDirty) return;
+    const visibleSeq = ++keyVisibleSeqRef.current;
+    const editVersion = keyEditVersionRef.current;
+    const plain = await ensurePlain();
+    if (plain === null) {
+      if (visibleSeq === keyVisibleSeqRef.current) setKeyVisible(false);
+      return;
+    }
+    setKeyLoaded(true);
+    // 等待期间用户已手动输入密钥：保留用户输入，不覆盖、也不强行改写可见态
+    if (keyDirtyRef.current || keyEditVersionRef.current !== editVersion) return;
+    keyEditVersionRef.current += 1;
+    setApiKey(plain);
   };
 
   // 复制按钮：按需拉取明文后复制到剪贴板
   const handleCopyKey = async () => {
     if (mode !== "edit" || !provider) return;
     if (!keyLoaded && !keyDirty) {
+      const editVersion = keyEditVersionRef.current;
       const plain = await ensurePlain();
       if (plain === null) return;
-      setApiKey(plain);
       setKeyLoaded(true);
-      setKeyVisible(true);
+      // 等待期间用户已编辑密钥：不覆盖输入框；仍复制服务端明文（按钮本义）
+      if (!keyDirtyRef.current && keyEditVersionRef.current === editVersion) {
+        keyEditVersionRef.current += 1;
+        setApiKey(plain);
+        setKeyVisible(true);
+      }
       await copyWithFeedback(plain);
       return;
     }
@@ -206,6 +228,8 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
                 value={apiKey}
                 maxLength={PROVIDER_API_KEY_MAX_LENGTH}
                 onChange={(e) => {
+                  keyDirtyRef.current = true;
+                  keyEditVersionRef.current += 1;
                   setApiKey(e.target.value);
                   setKeyDirty(true);
                 }}

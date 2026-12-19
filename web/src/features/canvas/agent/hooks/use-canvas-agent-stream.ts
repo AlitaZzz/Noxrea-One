@@ -297,9 +297,14 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
       const finishTurnHistory = () => {
         if (!turn.snapshot) return;
         if (!turn.mutated) {
+          // 未产生画布变更：仅当快照仍是栈顶才补偿弹出（新回合/用户已压入更新的快照时不动）
           useHistoryStore.getState().popIfTop(turn.snapshot);
           return;
         }
+        // 回合已失格（停止 / 新对话 / 切会话）：已执行工具产生的快照留在通用撤销栈中
+        // 供 Ctrl+Z 回退，但绝不再登记为「最近回合撤销」，否则旧回合迟到收尾会覆盖
+        // 新回合的 lastTurnUndo，让新回合的撤销按钮指向旧快照。
+        if (!isMyTurn()) return;
         setLastTurnUndo({
           turnId,
           snapshot: turn.snapshot,

@@ -230,9 +230,17 @@ router.post("/api/files/video-previews", async (c) => {
   enqueueIfDue(bundle);
 
   const now = Date.now();
-  const readyIds = [bundle.proxy, ...bundle.sprites]
-    .filter((row) => row.status === "ready")
-    .map((row) => row.id);
+  const proxy = proxyPayload(bundle.proxy, now);
+  const spriteRow = bundle.sprites.find((row) => row.digest === ensured.spriteDigest);
+  const sprite = spriteRow
+    ? spritePayload(spriteRow, now)
+    : { status: "failed" as const, error: "video_previews.metadata_invalid", retryable: false };
+  // 只刷新本次响应真正返回的 ready 行（proxy 与当前配方 sprite）；旧快照行
+  // 不应因同 bundle 被加载而续命，否则 superseded GC 的按龄回收会被拖住
+  const readyIds = [
+    ...(proxy.status === "ready" ? [bundle.proxy.id] : []),
+    ...(spriteRow && sprite.status === "ready" ? [spriteRow.id] : []),
+  ];
   if (readyIds.length > 0) {
     void touchRenditionLastAccess(readyIds).catch((err: unknown) => {
       logEvent("media", {
@@ -242,12 +250,6 @@ router.post("/api/files/video-previews", async (c) => {
       });
     });
   }
-
-  const proxy = proxyPayload(bundle.proxy, now);
-  const spriteRow = bundle.sprites.find((row) => row.digest === ensured.spriteDigest);
-  const sprite = spriteRow
-    ? spritePayload(spriteRow, now)
-    : { status: "failed" as const, error: "video_previews.metadata_invalid", retryable: false };
 
   return c.json(ok({ proxy, sprite }));
 });

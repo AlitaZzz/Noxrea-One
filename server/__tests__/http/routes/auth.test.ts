@@ -179,6 +179,20 @@ describe("注册并发重名", () => {
   });
 });
 
+describe("登录密码 72 字节上限", () => {
+  it("密码超过 72 字节：422 专用错误码，不查用户也不验密码", async () => {
+    const response = await router.request("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username: "alice", password: "a".repeat(73) }),
+    });
+
+    expect(response.status).toBe(422);
+    expect(((await response.json()) as { error: string }).error).toBe("auth.password_too_long");
+    expect(mocks.getUserByUsername).not.toHaveBeenCalled();
+    expect(mocks.verifyPassword).not.toHaveBeenCalled();
+  });
+});
+
 describe("登录写入最后登录时间", () => {
   it("登录成功后调用 touchLastLogin", async () => {
     const user = makeUser();
@@ -405,6 +419,17 @@ describe("PUT me：密码与画像更新", () => {
 
     expect(res.status).toBe(422);
     expect(((await res.json()) as { error: string }).error).toBe("auth.password_too_long");
+    expect(mocks.hashPassword).not.toHaveBeenCalled();
+    expect(mocks.changePassword).not.toHaveBeenCalled();
+  });
+
+  it("旧密码超过 72 字节：422 专用错误码，不校验旧密码也不哈希", async () => {
+    const res = await putMe({ password: "new-secret", oldPassword: "a".repeat(73) });
+
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { error: string }).error).toBe("auth.password_too_long");
+    expect(mocks.getUserById).not.toHaveBeenCalled();
+    expect(mocks.verifyPassword).not.toHaveBeenCalled();
     expect(mocks.hashPassword).not.toHaveBeenCalled();
     expect(mocks.changePassword).not.toHaveBeenCalled();
   });

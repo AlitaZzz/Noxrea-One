@@ -1,7 +1,8 @@
 /**
  * runStorageGc 直测（mock prisma，契约级）：
  * 锁定候选池 SQL 形态（三类排除 + FIFO + LIMIT）、排除量上报、
- * dry-run 只列不删、事务终检三态（回收/引用回归/账本新行）；
+ * dry-run 只列不删、事务终检（FOR UPDATE 锁行 / ref_count / updated_at / 账本与 Agent 引用）、
+ * 对象删除与行删除同事务且逐项失败隔离（failed 上报）；
  * runGcCycle 四阶段独立成败（引用回收 / staging 清扫 / 派生清扫 / 探测残留清扫互不拖累）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,6 +53,8 @@ import { resetTestSettings } from "../../helpers/settings";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
+/** 明显早于默认宽限期 cutoff */
+const OLD_UPDATED_AT = new Date(Date.now() - 48 * 3600_000);
 
 const row = (hash: string, overrides: Record<string, unknown> = {}) => ({
   user_id: 3,
@@ -62,6 +65,54 @@ const row = (hash: string, overrides: Record<string, unknown> = {}) => ({
 });
 
 const ZERO_COUNTS = { unlocatable: 0n, ledger_protected: 0n, agent_protected: 0n };
+
+interface TxRawCall {
+  fn: (tx: unknown) => Promise<boolean>;
+  opts: { timeout?: number } | undefined;
+}
+
+/**
+ * 事务替身：tx.$queryRaw 第 1 次返回锁行终检结果，第 2 次返回账本/Agent 引用检查结果。
+ * 返回句柄供断言 SQL 形态与调用次数。
+ */
+function makeTx(options: {
+  locked?: Array<{ ref_count: number; updated_at: Date }>;
+  refs?: Array<{ ledger_ref: boolean; agent_ref: boolean }>;
+  deleteError?: Error;
+} = {}) {
+  const {
+    locked = [{ ref_count: 0, updated_at: OLD_UPDATED_AT }],
+    refs = [{ ledger_ref: false, agent_ref: false }],
+    deleteError,
+  } = options;
+  let rawCall = 0;
+  const txQueryRaw = vi.fn(async () => {
+    rawCall += 1;
+    return rawCall === 1 ? locked : refs;
+  });
+  const del = deleteError
+    ? vi.fn().mockRejectedValue(deleteError)
+    : mocks.fileObjectDelete;
+  return {
+    tx: { $queryRaw: txQueryRaw, fileObject: { delete: del } },
+    txQueryRaw,
+    txDelete: del,
+  };
+}
+
+/** 默认所有候选终检通过、删除成功 */
+function passTransactions(): void {
+  mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) =>
+    fn(makeTx().tx),
+  );
+}
+
+function txCalls(): TxRawCall[] {
+  return mocks.transaction.mock.calls.map(([fn, opts]) => ({
+    fn: fn as TxRawCall["fn"],
+    opts: opts as TxRawCall["opts"],
+  }));
+}
 
 /** $queryRaw 按调用序分发：第 1 次=候选页，第 2 次=排除量统计 */
 function setRawResponses(rows: unknown[], counts: Record<string, bigint> = ZERO_COUNTS): void {
@@ -80,6 +131,7 @@ beforeEach(() => {
   setRawResponses([]);
   mocks.stat.mockResolvedValue(null);
   mocks.del.mockResolvedValue(undefined);
+  mocks.fileObjectDelete.mockResolvedValue({});
 });
 
 describe("runStorageGc 候选池与上报", () => {
@@ -87,6 +139,7 @@ describe("runStorageGc 候选池与上报", () => {
     const report = await runStorageGc();
     expect(report.candidates).toBe(0);
     expect(report.reclaimed).toEqual([]);
+    expect(report.failed).toBe(0);
   });
 
   it("候选池 SQL：三类排除 + FIFO 升序 + 批上限参数化", async () => {
@@ -127,6 +180,7 @@ describe("runStorageGc 候选池与上报", () => {
     ]);
     expect(mocks.fileObjectDelete).not.toHaveBeenCalled();
     expect(mocks.del).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
 
@@ -135,57 +189,95 @@ describe("runStorageGc 实删", () => {
     resetTestSettings({ "storage.gc_dry_run": false });
   });
 
-  it("终检通过：删行后删文件，计入回收", async () => {
+  it("终检通过：事务内 FOR UPDATE 锁行并检查引用后删对象、删行，计入回收", async () => {
     setRawResponses([row(HASH_A)]);
-    mocks.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<boolean>) =>
-      cb({
-        fileObject: {
-          findUnique: vi.fn().mockResolvedValue({ refCount: 0 }),
-          delete: mocks.fileObjectDelete.mockResolvedValue({}),
-        },
-        fileRef: { findFirst: vi.fn().mockResolvedValue(null) },
-      }),
-    );
+    let seenQueryRaw: ReturnType<typeof vi.fn> | null = null;
+    let seenTxDelete: typeof mocks.fileObjectDelete | null = null;
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => {
+      const made = makeTx();
+      seenQueryRaw = made.txQueryRaw;
+      seenTxDelete = made.txDelete;
+      return fn(made.tx);
+    });
 
     const report = await runStorageGc();
-    expect(mocks.fileObjectDelete).toHaveBeenCalledTimes(1);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(txCalls()[0].opts).toEqual({ timeout: 60_000 });
+    expect(seenTxDelete).toHaveBeenCalledWith({
+      where: { userId_hash: { userId: 3, hash: HASH_A } },
+    });
     expect(mocks.del).toHaveBeenCalledWith(`3/${HASH_A.slice(0, 2)}/${HASH_A}.png`);
+    expect(mocks.fileObjectDelete).toHaveBeenCalledTimes(1);
+    // 第 1 次查询锁行终检（FOR UPDATE + 用户/hash），第 2 次查账本与 Agent 引用
+    const queryRaw = seenQueryRaw as unknown as ReturnType<typeof vi.fn>;
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    const [lockSql, refSql] = queryRaw.mock.calls.map((call) => call[0] as Prisma.Sql);
+    expect(lockSql.text).toContain("FOR UPDATE");
+    expect(lockSql.text).toContain("ref_count");
+    expect(lockSql.text).toContain("updated_at");
+    expect(refSql.text).toContain("ledger_ref");
+    expect(refSql.text).toContain("agent_ref");
     expect(report.skipped).toBe(0);
+    expect(report.failed).toBe(0);
     expect(report.reclaimed).toHaveLength(1);
   });
 
-  it("终检发现引用已回来：放弃回收，保留行", async () => {
+  it("终检发现 ref_count 已回来：放弃回收，保留行", async () => {
     setRawResponses([row(HASH_A)]);
-    mocks.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<boolean>) =>
-      cb({
-        fileObject: {
-          findUnique: vi.fn().mockResolvedValue({ refCount: 1 }),
-          delete: mocks.fileObjectDelete,
-        },
-        fileRef: { findFirst: vi.fn().mockResolvedValue(null) },
-      }),
-    );
+    const made = makeTx({ locked: [{ ref_count: 1, updated_at: OLD_UPDATED_AT }] });
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => fn(made.tx));
 
     const report = await runStorageGc();
-    expect(mocks.fileObjectDelete).not.toHaveBeenCalled();
+    expect(made.txDelete).not.toHaveBeenCalled();
+    expect(mocks.del).not.toHaveBeenCalled();
+    expect(made.txQueryRaw).toHaveBeenCalledTimes(1);
+    expect(report.skipped).toBe(1);
+    expect(report.failed).toBe(0);
+  });
+
+  it("终检发现上传预留刷新了 updated_at（未超宽限期）：放弃回收，保留行", async () => {
+    setRawResponses([row(HASH_A)]);
+    const made = makeTx({
+      locked: [{ ref_count: 0, updated_at: new Date(Date.now() + 60_000) }],
+    });
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => fn(made.tx));
+
+    const report = await runStorageGc();
+    expect(made.txDelete).not.toHaveBeenCalled();
+    expect(mocks.del).not.toHaveBeenCalled();
+    expect(made.txQueryRaw).toHaveBeenCalledTimes(1);
+    expect(report.skipped).toBe(1);
+  });
+
+  it("终检发现行已被删除：放弃回收", async () => {
+    setRawResponses([row(HASH_A)]);
+    const made = makeTx({ locked: [] });
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => fn(made.tx));
+
+    const report = await runStorageGc();
+    expect(made.txDelete).not.toHaveBeenCalled();
     expect(mocks.del).not.toHaveBeenCalled();
     expect(report.skipped).toBe(1);
   });
 
   it("终检发现账本出现新行：放弃回收，保留行", async () => {
     setRawResponses([row(HASH_A)]);
-    mocks.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<boolean>) =>
-      cb({
-        fileObject: {
-          findUnique: vi.fn().mockResolvedValue({ refCount: 0 }),
-          delete: mocks.fileObjectDelete,
-        },
-        fileRef: { findFirst: vi.fn().mockResolvedValue({ id: 1 }) },
-      }),
-    );
+    const made = makeTx({ refs: [{ ledger_ref: true, agent_ref: false }] });
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => fn(made.tx));
 
     const report = await runStorageGc();
-    expect(mocks.fileObjectDelete).not.toHaveBeenCalled();
+    expect(made.txDelete).not.toHaveBeenCalled();
+    expect(mocks.del).not.toHaveBeenCalled();
+    expect(report.skipped).toBe(1);
+  });
+
+  it("终检发现 Agent 消息仍有引用：放弃回收，保留行", async () => {
+    setRawResponses([row(HASH_A)]);
+    const made = makeTx({ refs: [{ ledger_ref: false, agent_ref: true }] });
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => fn(made.tx));
+
+    const report = await runStorageGc();
+    expect(made.txDelete).not.toHaveBeenCalled();
     expect(mocks.del).not.toHaveBeenCalled();
     expect(report.skipped).toBe(1);
   });
@@ -193,23 +285,57 @@ describe("runStorageGc 实删", () => {
   it("多个候选逐一处理，互不影响", async () => {
     setRawResponses([row(HASH_A), row(HASH_B)]);
     let call = 0;
-    mocks.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<boolean>) => {
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => {
       call += 1;
       const refCount = call === 1 ? 0 : 1; // 第二个候选引用已回来
-      return cb({
-        fileObject: {
-          findUnique: vi.fn().mockResolvedValue({ refCount }),
-          delete: mocks.fileObjectDelete.mockResolvedValue({}),
-        },
-        fileRef: { findFirst: vi.fn().mockResolvedValue(null) },
-      });
+      return fn(makeTx({ locked: [{ ref_count: refCount, updated_at: OLD_UPDATED_AT }] }).tx);
     });
 
     const report = await runStorageGc();
     expect(mocks.del).toHaveBeenCalledTimes(1);
     expect(report.skipped).toBe(1);
+    expect(report.failed).toBe(0);
     // 实删失败的候选不计入 reclaimed（reclaimed 只含真正回收成功的条目）
     expect(report.reclaimed).toHaveLength(1);
+  });
+
+  it("对象删除失败回滚保留行并记 failed，不中断后续候选", async () => {
+    setRawResponses([row(HASH_A), row(HASH_B)]);
+    let call = 0;
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => {
+      call += 1;
+      if (call === 1) {
+        return fn(makeTx({ deleteError: new Error("s3 delete failed") }).tx);
+      }
+      return fn(makeTx().tx);
+    });
+
+    const report = await runStorageGc();
+    expect(report.failed).toBe(1);
+    expect(report.skipped).toBe(0);
+    expect(report.reclaimed).toEqual([
+      { userId: 3, hash: HASH_B, key: `3/${HASH_B.slice(0, 2)}/${HASH_B}.png`, size: 100 },
+    ]);
+    // 第一个候选中 delete 抛错后未执行 tx.fileObject.delete；第二个候选正常删除
+    expect(mocks.fileObjectDelete).toHaveBeenCalledTimes(1);
+    expect(mocks.fileObjectDelete).toHaveBeenCalledWith({
+      where: { userId_hash: { userId: 3, hash: HASH_B } },
+    });
+    // 失败的候选不触发源对象后的产物回收 / 残留 stat 检查之外的副作用
+    expect(mocks.del).toHaveBeenCalledTimes(2);
+  });
+
+  it("事务本身抛错（如锁超时/连接中断）计入 failed，不影响后续候选", async () => {
+    setRawResponses([row(HASH_A), row(HASH_B)]);
+    mocks.transaction
+      .mockRejectedValueOnce(new Error("transaction timeout"))
+      .mockImplementation(async (fn: (tx: unknown) => Promise<boolean>) => fn(makeTx().tx));
+
+    const report = await runStorageGc();
+    expect(report.failed).toBe(1);
+    expect(report.skipped).toBe(0);
+    expect(report.reclaimed).toHaveLength(1);
+    expect(report.reclaimed[0].hash).toBe(HASH_B);
   });
 });
 
@@ -273,15 +399,7 @@ describe("runGcCycle 四阶段独立成败（specs/storage/derived-deletion-link
     // 同一份候选在实删模式下计入字节：试运行没有真的删除，不能虚报回收量
     resetTestSettings({ "storage.gc_dry_run": false });
     setRawResponses([row(HASH_A)]);
-    mocks.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<boolean>) =>
-      cb({
-        fileObject: {
-          findUnique: vi.fn().mockResolvedValue({ refCount: 0 }),
-          delete: mocks.fileObjectDelete.mockResolvedValue({}),
-        },
-        fileRef: { findFirst: vi.fn().mockResolvedValue(null) },
-      }),
-    );
+    passTransactions();
     await runGcCycle();
     expect(gcMetric).toHaveBeenLastCalledWith("ok", 100);
   });

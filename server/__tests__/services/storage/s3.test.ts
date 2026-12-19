@@ -364,12 +364,16 @@ describe("presign", () => {
     expect(browser.signingDate.getTime() % (3600 * 1000)).toBe(0);
   });
 
-  it("presignPut：expiresIn = ttl，透传 ContentType", async () => {
+  it("presignPut：expiresIn = ttl，透传 ContentType 与签名绑定的 ContentLength", async () => {
     mocks.getSignedUrl.mockResolvedValue("https://signed.example/put");
-    const url = await backend.presignPut("staging/3/uuid", { contentType: "image/png" });
+    const url = await backend.presignPut("staging/3/uuid", { contentType: "image/png", contentLength: 123 });
     expect(url).toBe("https://signed.example/put");
     const [, cmd, opts] = mocks.getSignedUrl.mock.calls[0];
-    expect(cmd.input).toMatchObject({ Key: "app/staging/3/uuid", ContentType: "image/png" });
+    expect(cmd.input).toMatchObject({
+      Key: "app/staging/3/uuid",
+      ContentType: "image/png",
+      ContentLength: 123,
+    });
     expect(opts.expiresIn).toBe(3600);
   });
 });

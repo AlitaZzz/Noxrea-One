@@ -202,6 +202,11 @@ export function gateCount(): number {
   return projectGates.size();
 }
 
+/** 当前房间连接数（测试观察口：握手失败清理回归用，生产路径不调用） */
+export function connectionCount(projectId: string): number {
+  return rooms.get(projectId)?.connections.size ?? 0;
+}
+
 /** 测试辅助：清空全部房间与临界区状态 */
 export function resetCanvasPresence(): void {
   rooms.clear();
