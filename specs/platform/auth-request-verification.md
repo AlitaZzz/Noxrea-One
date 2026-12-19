@@ -230,3 +230,5 @@
 2026-11-08 引用收口（仅文档）：规则 4.1 / 4.2 中 `changePassword` 的同事务编排与失效时机改为引用 `specs/platform/server-crud-service-boundary.md` 规则 3.1（changePassword 同事务与快照失效归属），本 Spec 只保留需要失效的写清单与鉴权专属规则；规则语义未变。状态保持「已确认」。
 
 2026-11-09 六轮评审修复（仅文档）：`changePassword` 的事务编排、旧密码校验与哈希时序统一引用 [server-crud-service-boundary.md](server-crud-service-boundary.md) 规则 3.1（changePassword 同事务与快照失效归属），技术影响与原子性记录中不再复制；规则 4.5 明确 `crud/user` 只保留单表写入原语、失效由 `services/user` 用例在事务提交后接线；`storage-signed-direct-delivery.md` 规则 4.5 引用补齐标题「泄漏边界」。保留认证侧头像 422 与 cookie 重签行为。规则语义未变，状态保持「已确认」。
+
+2026-12-19 验收复跑：鉴权与可观测性相关 server 测试 5 文件 / 50 用例通过，根项目 typecheck 通过。本地实机探测 `/api/auth/me` 返回 200；预览点击「账号设置」后未出现可定位的菜单 / 对话框，两实例改密使旧 token 401 的实机走查未完成。运行期停 Redis 会中断当前登录会话且属于生产环境故障注入，本轮未执行（无授权，且会破坏当前开发环境服务）；状态保持「已确认」。

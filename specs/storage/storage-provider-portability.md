@@ -253,3 +253,5 @@
 2026-10-26 判断项根因修复：探测对象删除失败后的残留此前记为「由存储 GC 孤儿回收」，但引用回收只处理 `file_objects` 行、派生清扫只扫四根、staging 清扫只扫 `staging/`——`_probe/` 实际无人回收。现新增第四阶段 `probe-cleanup.ts`（`PROBE_ROOT_PREFIX`、固定 24h、`gc_dry_run` 同口径），`GcCycleResult` 增加 `probeSwept` / `probeSweepError`，GC 日志与 `storage:gc` 退出码纳入；覆盖头子探测的传输失败在规则 3.4 明示为按不支持降级。告警文案改为「覆盖头探测未通过」——原「端点不遵守」把传输失败也说成端点违约，与实现不符。测试：`probe-cleanup.test.ts` 4 用例、`gc.test.ts` 四阶段隔离与全败阈值更新。
 
 尚未验证：OSS / COS 的 `response-*` 覆盖与预签名行为仍只有官方文档依据（无真实凭据）；`generic` profile 在两种寻址都可用时的选择顺序只有单测覆盖；探测残留清扫尚未在真实桶上以「删除失败留下残留」的形态演练。状态已由用户于 2026-10-26 设为「已确认」；「已实现」待上述真实桶验证与部署验收后设置。
+
+2026-12-19 验收复跑：存储 provider / GC / 探测相关 server 测试 3 文件 / 56 用例通过。演练环境 `npm run storage:provider-check` 通过（致命探测与 256 KiB 往返均成功），但输出 warning：`network.public_base_url` 未配置，CORS 只能用哨兵源验证通配放行，白名单式配置无法按真实来源判定；该配置未擅自修改。`npm run storage:audit` 退出码 1，报告 71 项异常，未执行任何清理或数据修改。OSS / COS 真实桶与真实桶探测残留清理仍未覆盖，状态保持「已确认」。

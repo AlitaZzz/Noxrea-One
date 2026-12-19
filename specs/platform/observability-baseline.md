@@ -233,3 +233,5 @@
 尚未验证：Prometheus 实际抓取与编排探针配置；真实部署下的指标连续性。状态已由用户于 2026-10-26 设为「已确认」；「已实现」待上述部署验收后设置。
 
 2026-11-09 边界澄清（文档）：规则 3.8 约束的是**指标标签集合**必须在 `server/core/metrics/` 内声明为有界联合类型，并不要求领域记录类型住在 metrics。`AddressingStyle` / `DerivedTier` 是标签集合，继续由 metrics 声明并被存储侧反向引用；`StorageCapabilities` 是存储能力记录（[storage-provider-portability.md](../storage/storage-provider-portability.md) 规则 4.1），归 `services/storage/providers.ts`。`MetricsHandle.storageProbe` 改为接收 metrics 自有的扁平入参 `StorageProbeMetrics`，由组合根 `bootstrap` 显式投影；标签取值与指标序列不变。规则正文未改。验证：`server/__tests__/core/metrics/storage-probe.test.ts` 锁定 `storage_probe_ok{addressing,response_overrides,browser_cors}` 与 `storage_probe_clock_skew_seconds` 的取值；server 全量 109 文件 / 1287 passed / 14 skipped。
+
+2026-12-19 验收复跑：鉴权与可观测性相关 server 测试 5 文件 / 50 用例通过，根项目 typecheck 通过。本地实机 `/api/health/live` 与 `/api/health/ready` 均 200，`/metrics` 在当前默认配置下 404（`.env` 未启用 `METRICS_ENABLED`）。Prometheus 实际抓取、Bearer 端到端拉取、编排探针配置与真实部署下的指标连续性未在本环境覆盖，状态保持「已确认」。

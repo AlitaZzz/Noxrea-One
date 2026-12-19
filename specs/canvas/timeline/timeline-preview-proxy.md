@@ -267,4 +267,5 @@
   - 720p 画质、32 MiB / 96 MiB 上限在真实长素材下的手感（用户走查；长代理 126s 项目已验证不整包，短代理项目已验证 Blob 命中，但画质与上限手感需用户确认）。
   - 首帧相对既有基线的显式耗时未计时；仅确认首个边界未选代理、拖动期 Blob 生效。
 - 自动化检查（2026-12-13 验收修复后复跑）：`npx tsc --noEmit` 通过；`npx vitest run src/__tests__/features/canvas/timeline --maxWorkers=1` 91 文件 / 1333 用例通过；`use-video-previews` 9 用例通过；本次修复文件 ESLint 无输出（0 error / 0 warning）；`npm run check:spec-links` 通过（506 条链接 / 1377 处路径引用）。
+- 2026-12-19 验收复跑：时间线/音频相关 web 测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 与 lint 通过（0 error / 9 warning）。预览 `mtjjlqurx1qj8f` 打开时间线编辑器后，对 `[data-timeline-ruler]` 做合成指针拖动，播放头依次显示 `00:17:04` / `00:49:09` / `01:21:15` / `02:19:04`，确认 ruler seek 与界面时间显示联动；24 次快速定位的脚本采样得到 p50 63.0ms / p95 102.8ms / max 161.9ms，但该数据包含脚本固定等待且无基线对照，不能作为 A/B p95 验收。代理 HTTP 401/403/404 真实回退、`MAX_SOURCES=4` 淘汰、720p / 32/96 MiB 上限手感与首帧耗时仍未覆盖，状态保持「已确认」。
 - 下一步：480p 走查保留为 v1 历史验收记录；单一代理编辑源已按 `timeline-proxy-only-editing.md` 实现（已随 `7f33fac5` 提交并推送）。剩余：受影响 Spec 逐项回写、`npm run check:spec-links`、ESLint 与时间线测试复跑、浏览器真实短/长代理与失败/手动降级/导出/带宽对比验收；「已实现」状态需用户确认。

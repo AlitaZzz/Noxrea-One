@@ -104,3 +104,5 @@
 - 媒体加载失败态 UI（视觉与 DOM 不变）与海报 404 失败态契约未回归。
 
 以上未验证项不改变状态：本 Spec 维持「已确认」，「已实现」由用户设置。
+
+2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（`npm -w web run test`，单 worker）。预览画布复查当前页面 33 个 `<img>` 均 `complete && naturalWidth > 0`，未见失败态图片可用来回归；代理 401/403/404 不属本 Spec 的 `CanvasImage` 路径。字节级 `transferSize` 仍受演练 MinIO 缺少 `Timing-Allow-Origin` 限制，失败态 UI / 海报 404 仍未回归，故验收标准中两项未完成，状态保持「已确认」。
