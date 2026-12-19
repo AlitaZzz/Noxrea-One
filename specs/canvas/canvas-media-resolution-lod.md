@@ -459,4 +459,4 @@ LOD 上线后，低缩放全节点可见时的拖动仍在两处产生与图片�
 - 该项覆盖「帧间隔」在换档路径上的空白；**低缩放拖动**路径的帧间隔（2026-10-24 两项改动的对比项）仍未重测，现值仍以 2026-10-23 数据为准。
 
 - 2026-11-03：`CanvasMediaLoadingProvider` 的 viewport context 改为 `useMemo` 稳定身份（已提交并推送 `247d6515`）。此前内联对象在每次 Provider 渲染时都是新身份，选中写入触发的 `InfiniteCanvas` 子树重渲染会向所有图片节点的 LOD hook 下发新 context，绕过 `memoCanvasNode` 全量重渲染；属框选手势增量的一部分（见 `canvas-marquee-gesture-session.md` 当前状态）。未验证：真实页面手感与生产构建 trace 复测。
-- 2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 与 lint 通过（0 error / 9 warning）。预览 `mtjjlqurx1qj8f` 页面内 33 个 `<img>` 均 `complete && naturalWidth > 0`，未见 LOD 派生图失败；本轮未重新执行真实桶旧缓存清理、服务端容量压测与部署/CDN 完整 URL 缓存验证（前两项分别涉及破坏性操作与容量环境，第三项需要部署配置），状态保持「已确认」。
+- 2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 与 lint 通过（0 error / 9 warning）。预览 `mtjjlqurx1qj8f` 刷新后 32 个 `<img>` 均 `complete && naturalWidth > 0`、失败占位为 0；30 条托管派生图资源计时中每个签名 URL 仅 1 条，未观察到同一 URL 重复请求（S3 签名 URL 每次描述不同，不能据此跨刷新比较字节数）。本轮未重新执行真实桶旧缓存清理、服务端容量压测与部署/CDN 完整 URL 缓存验证（前两项分别涉及破坏性操作与容量环境，第三项需要部署配置），状态保持「已确认」。

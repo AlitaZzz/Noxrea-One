@@ -212,4 +212,4 @@
 - 2026-11-08 引用格式补齐（仅文档）：本 Spec 对 `storage-signed-direct-delivery.md` 规则 2 / 3 / 4 与规则 3.2 / 3.4 的引用统一为「文件名 + 规则编号 + 规则标题」，规则 1.4 同步；规则正文归属与语义未变。状态保持「已确认」。
 - 2026-11-08 状态行按实际授权顺序改写（仅文档）：明确 2026-11-06 用户指示按方案 B 实现、2026-11-08 正式确认，消除「先实现后确认」的歧义；实现范围、验收缺口与状态均不变。
 - 2026-11-09 六轮评审修复（仅文档）：上游 `web-module-contracts.md` 引用补齐规则 4（`entities/user` 状态与生命周期）；`storage-signed-direct-delivery.md` 规则 3.2 / 3.8 的引用补齐文件名与精确标题（含技术影响与状态记录中遗漏的 3.8 引用），符合 `AGENTS.md` 十二.3.4；规则语义与验收不变，状态保持「已确认」。
-- 2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 通过。预览 `/project` 刷新前已预热 `leosa-file-access` / `signed`（当前计数 406），刷新后无 hydration 错误、无 `/api/files/access` 请求，符合规则 1.4 的「水合后同步命中」。尝试删除该 IndexedDB 库被预览权限策略拦截，未改换其他删除手段，因此「清空 IndexedDB 后刷新」仍未验证；`local` / `stream` 后端路径与 production build 亦未覆盖，状态保持「已确认」。
+- 2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（单 worker），根项目 typecheck 通过。预览 `/project` 刷新前已预热 `leosa-file-access` / `signed`（当轮计数 406），刷新后无 hydration 错误、无 `/api/files/access` 请求，符合规则 1.4 的「水合后同步命中」；重启预览服务后以浏览器现有会话再次加载 `/project`，仍无 hydration 错误且图片全部成功。尝试删除该 IndexedDB 库被权限策略拦截，未改换其他删除手段，因此「清空 IndexedDB 后刷新」仍未验证；`local` / `stream` 后端路径与 production build 亦未覆盖，状态保持「已确认」。

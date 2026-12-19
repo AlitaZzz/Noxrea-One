@@ -105,4 +105,4 @@
 
 以上未验证项不改变状态：本 Spec 维持「已确认」，「已实现」由用户设置。
 
-2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（`npm -w web run test`，单 worker）。预览画布复查当前页面 33 个 `<img>` 均 `complete && naturalWidth > 0`，未见失败态图片可用来回归；代理 401/403/404 不属本 Spec 的 `CanvasImage` 路径。字节级 `transferSize` 仍受演练 MinIO 缺少 `Timing-Allow-Origin` 限制，失败态 UI / 海报 404 仍未回归，故验收标准中两项未完成，状态保持「已确认」。
+2026-12-19 验收复跑：web 全量测试 99 文件 / 1487 用例通过（`npm -w web run test`，单 worker），其中 `CanvasImage.test.tsx` 20 用例全过，失败态 UI 的 DOM 契约（同地址 ready → failed 显示失败态、无有效源时失败占位）有回归锁定。预览画布复查 32 个 `<img>` 均 `complete && naturalWidth > 0`、失败占位为 0；刷新后 30 条托管图片资源计时每个 URL 仅 1 条，`transferSize` / `encodedBodySize` / `decodedBodySize` 全为 0，与既有缓存命中结论一致，但 MinIO 跨域响应无 `Timing-Allow-Origin`，这些 0 值本身仍不是字节级证据。海报 404 / 真实失败图仍未在浏览器中构造，状态保持「已确认」。
