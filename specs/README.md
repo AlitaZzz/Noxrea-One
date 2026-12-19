@@ -93,6 +93,7 @@
 
 认证、配置、数据库、系统设置、任务队列与可观测性。
 
+- [admin-audit-log-viewer.md](platform/admin-audit-log-viewer.md)：管理后台审计日志查看（Admin Audit Log Viewer）
 - [admin-console.md](platform/admin-console.md)：管理后台（Admin Console）
 - [auth-request-verification.md](platform/auth-request-verification.md)：请求鉴权与吊销（Auth Request Verification）
 - [env-config-layout.md](platform/env-config-layout.md)：Env Config Layout

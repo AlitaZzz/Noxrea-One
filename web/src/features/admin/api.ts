@@ -6,6 +6,9 @@ import { api, ApiError } from "@/lib/api/client";
 import i18n from "@/lib/i18n/config";
 
 import type {
+  AdminAuditLogDetail,
+  AdminAuditLogListQuery,
+  AdminAuditLogListResponse,
   AdminFeaturePromptResponse,
   AdminFeaturePromptsResponse,
   AdminHealthResponse,
@@ -59,6 +62,23 @@ export const adminApi = {
 
   getStorage(signal?: AbortSignal): Promise<AdminStorageResponse> {
     return api<AdminStorageResponse>("/api/admin/storage", signal ? { signal } : undefined);
+  },
+
+  listAuditLogs(
+    query: AdminAuditLogListQuery,
+    signal?: AbortSignal,
+  ): Promise<AdminAuditLogListResponse> {
+    return api<AdminAuditLogListResponse>(
+      `/api/admin/audit-logs${buildQuery({ ...query })}`,
+      signal ? { signal } : undefined,
+    );
+  },
+
+  getAuditLog(id: number, signal?: AbortSignal): Promise<AdminAuditLogDetail> {
+    return api<AdminAuditLogDetail>(
+      `/api/admin/audit-logs/${id}`,
+      signal ? { signal } : undefined,
+    );
   },
 
   listUsers(query: AdminUserListQuery, signal?: AbortSignal): Promise<AdminUserListResponse> {

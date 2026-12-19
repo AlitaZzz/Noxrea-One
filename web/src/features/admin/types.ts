@@ -4,6 +4,8 @@
  */
 import type { TaskStatus } from "@leosa/shared";
 import type {
+  AdminAuditAction,
+  AdminAuditTargetType,
   AdminMediaPoolName,
   AdminOverviewRange,
   AdminQueueBreakdown,
@@ -20,6 +22,8 @@ import type {
 import type { PromptIconKey, PromptOutputType, PromptSurface } from "@leosa/shared/prompt-catalog";
 
 export type {
+  AdminAuditAction,
+  AdminAuditTargetType,
   AdminOverviewRange,
   AdminRole,
   AdminStorageBackend,
@@ -32,6 +36,38 @@ export type {
   AdminUserStatus,
 };
 export type AdminTaskStatus = TaskStatus;
+
+export interface AdminAuditLogListItem {
+  id: number;
+  operatorId: number;
+  /** null = 用户已不存在或非管理员；不回退 email 等账号字段 */
+  operatorUsername: string | null;
+  action: string;
+  targetType: string;
+  targetId: string;
+  ip: string | null;
+  createdAt: string;
+}
+
+export interface AdminAuditLogListResponse {
+  items: AdminAuditLogListItem[];
+  total: number;
+}
+
+export interface AdminAuditLogDetail extends AdminAuditLogListItem {
+  before: unknown;
+  after: unknown;
+}
+
+export interface AdminAuditLogListQuery {
+  page: number;
+  pageSize: number;
+  search?: string;
+  action?: AdminAuditAction;
+  targetType?: AdminAuditTargetType;
+  from?: string;
+  to?: string;
+}
 
 export interface AdminUserListItem {
   id: number;

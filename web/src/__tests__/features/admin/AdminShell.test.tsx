@@ -144,6 +144,7 @@ describe("AdminShell", () => {
 
   it.each([
     ["/admin", "运营", "概览"],
+    ["/admin/audit-logs", "运营", "审计日志"],
     ["/admin/health", "运营", "系统健康"],
     ["/admin/users", "资源", "用户管理"],
     ["/admin/users/42", "资源", "用户管理"],
@@ -177,6 +178,7 @@ describe("AdminShell", () => {
     expect(container.querySelector('[data-slot="sidebar-menu"]')).toBeInTheDocument();
     const activeLink = screen.getByRole("link", { name: "概览" });
     const inactiveLink = screen.getByRole("link", { name: "用户管理" });
+    expect(screen.getByRole("link", { name: "审计日志" })).toHaveAttribute("href", "/admin/audit-logs");
     expect(screen.getByRole("link", { name: "系统健康" })).toHaveAttribute("href", "/admin/health");
     expect(screen.getByRole("link", { name: "生成任务" })).toHaveAttribute("href", "/admin/tasks");
     expect(screen.getByRole("link", { name: "存储与文件" })).toHaveAttribute(

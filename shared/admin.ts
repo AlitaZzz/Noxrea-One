@@ -6,6 +6,82 @@
 /** 管理列表（用户 / 任务）搜索关键词长度上限；输入限制与服务端校验共用 */
 export const ADMIN_LIST_SEARCH_MAX_LENGTH = 100;
 
+/** 严格 ISO 8601 时间文本解析：要求完整日期时间与 UTC 标记（Z 或 ±HH:mm），且日期时间真实存在。 */
+export function parseUtcIsoDateTime(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, fraction, zone] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  const second = Number(secondText);
+  const millisecond = Number((fraction ?? "0").padEnd(3, "0"));
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (
+    month < 1 || month > 12 ||
+    day < 1 || day > daysInMonth ||
+    hour > 23 || minute > 59 || second > 59
+  ) {
+    return null;
+  }
+  const offsetMinutes = zone === "Z" ? 0 : (() => {
+    const offsetHour = Number(zone.slice(1, 3));
+    const offsetMinute = Number(zone.slice(4, 6));
+    if (offsetHour > 23 || offsetMinute > 59) return null;
+    const sign = zone[0] === "-" ? -1 : 1;
+    return sign * (offsetHour * 60 + offsetMinute);
+  })();
+  if (offsetMinutes === null) return null;
+  const utcMs = Date.UTC(year, month - 1, day, hour, minute, second, millisecond) - offsetMinutes * 60_000;
+  const date = new Date(utcMs);
+  if (Number.isNaN(date.getTime())) return null;
+  // Date.UTC(0..99) 被解释为 1900..1999；使用 setUTCFullYear 恢复四位年份。
+  if (date.getUTCFullYear() !== year && year >= 0 && year <= 99) {
+    date.setUTCFullYear(year);
+  }
+  return date;
+}
+
+// ── 管理后台审计日志（只读查看） ──
+
+/** 审计动作：与服务端 admin_audit_logs 写入动作一致（specs/platform/admin-console.md 规则 8） */
+export const ADMIN_AUDIT_ACTIONS = [
+  "settings.save",
+  "user.disable",
+  "user.enable",
+  "user.role_change",
+  "user.quota_override_set",
+  "user.quota_override_clear",
+  "user.revoke_sessions",
+  "prompt_template.create",
+  "prompt_template.update",
+  "prompt_template.reorder",
+  "prompt_template.delete",
+  "prompt_template_group.create",
+  "prompt_template_group.update",
+  "prompt_template_group.delete",
+  "prompt_feature_prompt.update",
+] as const;
+export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
+export function isAdminAuditAction(value: string): value is AdminAuditAction {
+  return (ADMIN_AUDIT_ACTIONS as readonly string[]).includes(value);
+}
+
+/** 审计目标类型：与服务端 admin_audit_logs 写入目标类型一致 */
+export const ADMIN_AUDIT_TARGET_TYPES = [
+  "settings",
+  "user",
+  "prompt_template",
+  "prompt_template_group",
+  "prompt_feature_prompt",
+] as const;
+export type AdminAuditTargetType = (typeof ADMIN_AUDIT_TARGET_TYPES)[number];
+export function isAdminAuditTargetType(value: string): value is AdminAuditTargetType {
+  return (ADMIN_AUDIT_TARGET_TYPES as readonly string[]).includes(value);
+}
+
 /** 管理列表分页：可选项、默认页大小、单页上限与安全页码上限 */
 export const ADMIN_LIST_PAGE_SIZES = [10, 20, 50] as const;
 export type AdminListPageSize = (typeof ADMIN_LIST_PAGE_SIZES)[number];

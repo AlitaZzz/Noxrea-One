@@ -34,6 +34,47 @@ export function formatIsoDateTime(iso: string | null | undefined, fallback = "�
   return formatDateTimeYmd(ms) || fallback;
 }
 
+/** 审计日志时间 → UTC YYYY-MM-DD HH:mm（库中 created_at 为无时区 timestamp）。 */
+export function formatAuditUtcDateTime(iso: string | null | undefined, fallback = "—"): string {
+  if (!iso) return fallback;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return fallback;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
+}
+
+/** 审计筛选的 UTC 文本 `YYYY-MM-DD HH:mm` → ISO 8601；空值或非法值不发送。 */
+export function parseAuditUtcInput(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match;
+  const date = new Date(
+    Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute)),
+  );
+  if (
+    date.getUTCFullYear() !== Number(year) ||
+    date.getUTCMonth() !== Number(month) - 1 ||
+    date.getUTCDate() !== Number(day) ||
+    date.getUTCHours() !== Number(hour) ||
+    date.getUTCMinutes() !== Number(minute)
+  ) {
+    return null;
+  }
+  return date;
+}
+
+/** 审计筛选的 UTC 文本 → ISO 8601；空值或非法值不发送。 */
+export function toAuditUtcIso(value: string): string | undefined {
+  const date = parseAuditUtcInput(value);
+  return date ? date.toISOString() : undefined;
+}
+
+/** Date → 审计筛选的 UTC 文本 `YYYY-MM-DD HH:mm`。 */
+export function formatAuditUtcInput(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
+}
+
 /** 秒数偏差 → 两位小数文本；近零归零，避免出现 -0.00。 */
 export function formatClockSkewSeconds(seconds: number): string {
   return (Math.abs(seconds) < 0.005 ? 0 : seconds).toFixed(2);

@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   getOverview: vi.fn(),
+  listAuditLogs: vi.fn(),
+  getAuditLog: vi.fn(),
   getHealth: vi.fn(),
   getStorage: vi.fn(),
   listUsers: vi.fn(),
@@ -38,6 +40,10 @@ vi.mock("@server/http/middleware/admin-auth", () => ({
 }));
 vi.mock("@server/services/admin/overview", () => ({
   getAdminOverview: mocks.getOverview,
+}));
+vi.mock("@server/services/admin/audit-log-viewer", () => ({
+  listAdminAuditLogs: mocks.listAuditLogs,
+  getAdminAuditLog: mocks.getAuditLog,
 }));
 vi.mock("@server/services/admin/health", () => ({
   getAdminHealth: mocks.getHealth,
@@ -105,6 +111,8 @@ beforeEach(() => {
   mocks.getConnInfo.mockReturnValue({ remote: { address: IP } });
   mocks.requireAdmin.mockResolvedValue({ user: OPERATOR });
   mocks.getOverview.mockResolvedValue({ rangeDays: 7, marker: "overview" });
+  mocks.listAuditLogs.mockResolvedValue({ items: [], total: 0 });
+  mocks.getAuditLog.mockResolvedValue({ id: 1, marker: "audit-log" });
   mocks.getHealth.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "health" });
   mocks.getStorage.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "storage" });
   mocks.listUsers.mockResolvedValue({ items: [], total: 0 });
@@ -137,6 +145,8 @@ beforeEach(() => {
 describe("管理后台路由鉴权", () => {
   it.each([
     ["GET", "/api/admin/overview"],
+    ["GET", "/api/admin/audit-logs"],
+    ["GET", "/api/admin/audit-logs/1"],
     ["GET", "/api/admin/health"],
     ["GET", "/api/admin/storage"],
     ["GET", "/api/admin/users"],
@@ -168,6 +178,8 @@ describe("管理后台路由鉴权", () => {
     expect(res.status).toBe(403);
     expect(body).toEqual({ error: "admin.forbidden" });
     expect(mocks.getOverview).not.toHaveBeenCalled();
+    expect(mocks.listAuditLogs).not.toHaveBeenCalled();
+    expect(mocks.getAuditLog).not.toHaveBeenCalled();
     expect(mocks.getHealth).not.toHaveBeenCalled();
     expect(mocks.getStorage).not.toHaveBeenCalled();
     expect(mocks.listUsers).not.toHaveBeenCalled();
@@ -220,6 +232,65 @@ describe("概览路由", () => {
     expect(res.status).toBe(422);
     expect(body).toEqual({ error: "common.invalid_request" });
     expect(mocks.getOverview).not.toHaveBeenCalled();
+  });
+});
+
+describe("审计日志只读路由", () => {
+  it("列表参数透传、空串按未提供处理并返回 ok envelope", async () => {
+    const { res, body } = await request(
+      "/api/admin/audit-logs?page=2&pageSize=10&action=user.disable&targetType=user&targetId=42&from=2026-12-19T00%3A00%3A00Z&to=2026-12-20T00%3A00%3A00Z&search=alice",
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.listAuditLogs).toHaveBeenCalledWith({
+      page: 2,
+      pageSize: 10,
+      action: "user.disable",
+      targetType: "user",
+      targetId: "42",
+      from: "2026-12-19T00:00:00Z",
+      to: "2026-12-20T00:00:00Z",
+      search: "alice",
+    });
+    expect(body).toEqual({ code: 200, data: { items: [], total: 0 }, msg: "success" });
+    expect(res.headers.get("cache-control")).toBe("no-store");
+
+    await request("/api/admin/audit-logs?action=&targetType=&search=");
+    expect(mocks.listAuditLogs).toHaveBeenLastCalledWith({
+      page: 1,
+      pageSize: 20,
+    });
+  });
+
+  it("非法查询参数 → 422 common.invalid_request，不调用服务层", async () => {
+    for (const path of [
+      "/api/admin/audit-logs?action=unknown.action",
+      "/api/admin/audit-logs?targetType=unknown",
+      "/api/admin/audit-logs?from=not-a-date",
+      "/api/admin/audit-logs?from=2026-02-30T00:00:00Z",
+      "/api/admin/audit-logs?to=2026-12-19T24:00:00Z",
+      "/api/admin/audit-logs?page=0",
+      "/api/admin/audit-logs?action=user.disable&action=user.enable",
+      "/api/admin/audit-logs?page=1&page=2",
+    ]) {
+      const { res, body } = await request(path);
+      expect(res.status).toBe(422);
+      expect(body).toEqual({ error: "common.invalid_request" });
+    }
+    expect(mocks.listAuditLogs).not.toHaveBeenCalled();
+  });
+
+  it("详情 id 必须为正整数；服务层 AdminError 映射为 failCode", async () => {
+    const invalid = await request("/api/admin/audit-logs/abc");
+    expect(invalid.res.status).toBe(422);
+    expect(invalid.body).toEqual({ error: "common.invalid_request" });
+
+    mocks.getAuditLog.mockRejectedValueOnce(new AdminError(404, "admin.audit_log_not_found"));
+    const missing = await request("/api/admin/audit-logs/99999");
+    expect(missing.res.status).toBe(404);
+    expect(missing.body).toEqual({ error: "admin.audit_log_not_found" });
+    expect(missing.res.headers.get("cache-control")).toBe("no-store");
+    expect(mocks.getAuditLog).toHaveBeenCalledWith(99999);
   });
 });
 
@@ -276,6 +347,7 @@ describe("用户列表与详情路由", () => {
     "role=owner",
     "status=deleted",
     `search=${"a".repeat(101)}`,
+    "page=1&page=2",
   ])(
     "非法列表查询（%s）→ 422 common.invalid_request",
     async (query) => {
@@ -556,6 +628,7 @@ describe("生成任务只读路由", () => {
     "type=audio",
     "range=15",
     `search=${"a".repeat(101)}`,
+    "page=1&page=2",
   ])("GET tasks 非法查询（%s）→ 422 common.invalid_request", async (query) => {
     const { res, body } = await request(`/api/admin/tasks?${query}`);
     expect(res.status).toBe(422);

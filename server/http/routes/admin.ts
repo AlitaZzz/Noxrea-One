@@ -1,7 +1,7 @@
 /**
  * 管理后台路由（specs/platform/admin-console.md）。
  *
- * 范围：概览 / 用户管理 / 生成任务（只读，D15）/ 存储与文件（只读，D16）/ 系统设置 / 系统健康（D12）。所有接口先经 requireAdmin（会话校验
+ * 范围：概览 / 审计日志（只读）/ 用户管理 / 生成任务（只读，D15）/ 存储与文件（只读，D16）/ 系统设置 / 系统健康（D12）。所有接口先经 requireAdmin（会话校验
  * + 逐次查库读取 role），未登录 401、非 admin 403；数据库不可达时由全局错误处理返回 5xx。
  * 写接口按目标状态语义设计（PUT 目标状态 / POST 动作），全部操作写审计（服务层同事务）。
  */
@@ -15,6 +15,7 @@ import { requireAdmin } from "@server/http/middleware/admin-auth";
 import { parsePositiveInt } from "@server/http/route-params";
 import { requestRateLimitIp } from "@server/http/request-ip";
 import {
+  adminAuditLogListQuerySchema,
   adminFeaturePromptUpdateSchema,
   adminOverviewQuerySchema,
   adminPromptTemplateCreateSchema,
@@ -28,6 +29,7 @@ import {
   adminUserQuotaSchema,
   adminUserRoleSchema,
 } from "@server/schemas/admin";
+import { getAdminAuditLog, listAdminAuditLogs } from "@server/services/admin/audit-log-viewer";
 import { adminErrorResponse } from "@server/services/admin/errors";
 import { getAdminHealth } from "@server/services/admin/health";
 import { getAdminOverview } from "@server/services/admin/overview";
@@ -77,12 +79,15 @@ function parseTaskId(c: Context): string | null {
   return raw.length > 0 && raw.length <= 128 ? raw : null;
 }
 
-/** 读取白名单查询参数，空串按未提供处理（与 schema 缺省值一致）。 */
-function pickQuery(c: Context, keys: readonly string[]): Record<string, string> {
+/** 读取白名单查询参数：重复值返回 null 由路由拒绝，空串按未提供处理，单值与 schema 缺省值对齐。 */
+function pickQuery(c: Context, keys: readonly string[]): Record<string, string> | null {
   const query: Record<string, string> = {};
   for (const key of keys) {
-    const value = c.req.query(key);
-    if (value !== undefined && value !== "") query[key] = value;
+    const values = c.req.queries(key);
+    if (!values) continue;
+    if (values.length > 1) return null;
+    const value = values[0]!;
+    if (value !== "") query[key] = value;
   }
   return query;
 }
@@ -93,11 +98,56 @@ router.get("/api/admin/overview", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const parsed = adminOverviewQuerySchema.safeParse(pickQuery(c, ["range"]));
+  const query = pickQuery(c, ["range"]);
+  if (query === null) return failCode(422, "common.invalid_request");
+  const parsed = adminOverviewQuerySchema.safeParse(query);
   if (!parsed.success) return failCode(422, "common.invalid_request");
   const rangeDays = parseAdminOverviewRange(parsed.data.range);
   if (rangeDays === null) return failCode(422, "common.invalid_request");
   return c.json(ok(await getAdminOverview(rangeDays)));
+});
+
+// ── 审计日志（只读） ──
+
+router.get("/api/admin/audit-logs", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  const query = pickQuery(c, [
+    "page",
+    "pageSize",
+    "search",
+    "action",
+    "targetType",
+    "targetId",
+    "from",
+    "to",
+  ]);
+  if (query === null) return failCode(422, "common.invalid_request");
+  const parsed = adminAuditLogListQuerySchema.safeParse(query);
+  if (!parsed.success) return failCode(422, "common.invalid_request");
+  // 审计摘要含操作者、IP、目标 ID 与变更前后值；禁止浏览器 / 中间缓存留存。
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(ok(await listAdminAuditLogs(parsed.data)));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.get("/api/admin/audit-logs/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(422, "common.invalid_request");
+  // 审计详情含完整只读摘要；禁止浏览器 / 中间缓存留存。
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(ok(await getAdminAuditLog(id)));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
 });
 
 // ── 系统健康 ──
@@ -124,9 +174,9 @@ router.get("/api/admin/users", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const parsed = adminUserListQuerySchema.safeParse(
-    pickQuery(c, ["page", "pageSize", "search", "role", "status"]),
-  );
+  const query = pickQuery(c, ["page", "pageSize", "search", "role", "status"]);
+  if (query === null) return failCode(422, "common.invalid_request");
+  const parsed = adminUserListQuerySchema.safeParse(query);
   if (!parsed.success) return failCode(422, "common.invalid_request");
   return c.json(ok(await listAdminUsers(parsed.data)));
 });
@@ -235,9 +285,9 @@ router.get("/api/admin/tasks", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const parsed = adminTaskListQuerySchema.safeParse(
-    pickQuery(c, ["page", "pageSize", "search", "status", "type", "range"]),
-  );
+  const query = pickQuery(c, ["page", "pageSize", "search", "status", "type", "range"]);
+  if (query === null) return failCode(422, "common.invalid_request");
+  const parsed = adminTaskListQuerySchema.safeParse(query);
   if (!parsed.success) return failCode(422, "common.invalid_request");
   return c.json(ok(await listAdminTasks(parsed.data)));
 });
@@ -247,9 +297,9 @@ router.get("/api/admin/tasks/summary", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const parsed = adminTaskSummaryQuerySchema.safeParse(
-    pickQuery(c, ["search", "type", "range"]),
-  );
+  const query = pickQuery(c, ["search", "type", "range"]);
+  if (query === null) return failCode(422, "common.invalid_request");
+  const parsed = adminTaskSummaryQuerySchema.safeParse(query);
   if (!parsed.success) return failCode(422, "common.invalid_request");
   return c.json(ok(await getAdminTaskSummary(parsed.data)));
 });

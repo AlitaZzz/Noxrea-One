@@ -18,6 +18,7 @@ import {
   ArrowUp as LucideArrowUp,
   Bold as LucideBold,
   Bot as LucideBot,
+  CalendarDays as LucideCalendarDays,
   Camera as LucideCamera,
   Check as LucideCheck,
   ChevronDown as LucideChevronDown,
@@ -245,6 +246,7 @@ const ArrowUpOutlined = adaptIcon(LucideArrowUp);
 const BorderInnerOutlined = adaptIcon(LucideSquareDashed);
 const BorderOutlined = adaptIcon(LucideSquare);
 const CameraOutlined = adaptIcon(LucideCamera);
+const CalendarOutlined = adaptIcon(LucideCalendarDays);
 const CaretDownOutlined = adaptIcon(LucideChevronDown);
 const CaretRightOutlined = adaptIcon(LucideChevronRight);
 const CaretUpOutlined = adaptIcon(LucideChevronUp);
@@ -372,7 +374,7 @@ export function promptTemplateIconOf(iconKey: string | null | undefined): Prompt
 export {
   AlignCenter, AlignLeft, AlignRight,
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, BlendOutlined, Bold,
-  BorderInnerOutlined, BorderOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
+  BorderInnerOutlined, BorderOutlined, CalendarOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,
   DatabaseOutlined, DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,

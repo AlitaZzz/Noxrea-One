@@ -925,7 +925,8 @@
       "prompt_template_group_not_found": "Template group not found",
       "prompt_template_group_builtin_protected": "Builtin groups cannot be deleted",
       "prompt_template_group_in_use": "Move templates out of this group before deleting it",
-      "prompt_feature_prompt_not_found": "Feature prompt not found"
+      "prompt_feature_prompt_not_found": "Feature prompt not found",
+      "audit_log_not_found": "Audit log not found"
     },
     "auth": {
       "not_authenticated": "Not signed in",
@@ -1631,6 +1632,7 @@
       "storage": "Storage & files",
       "settings": "System settings",
       "health": "System health",
+      "auditLogs": "Audit logs",
       "promptTemplates": "Prompt Templates"
     },
     "shell": {
@@ -1857,6 +1859,79 @@
         "refreshFailed": "Failed to refresh user details. Showing the last fetched data. Please retry."
       },
       "ofQuota": "of {{quota}}"
+    },
+    "audit": {
+      "title": "Audit logs",
+      "description": "View read-only audit records of sensitive admin writes. Times are shown in UTC; export, deletion, and modification are unavailable.",
+      "refresh": "Refresh data",
+      "searchPlaceholder": "Search target ID or operator ID…",
+      "searchLabel": "Search audit logs",
+      "actionFilter": "Filter by action",
+      "targetTypeFilter": "Filter by target type",
+      "fromFilter": "Start time (UTC)",
+      "toFilter": "End time (UTC)",
+      "fromPlaceholder": "Start time (UTC)",
+      "toPlaceholder": "End time (UTC, exclusive)",
+      "invalidDate": "Enter a valid UTC date and time as YYYY-MM-DD HH:mm",
+      "allActions": "All actions",
+      "allTargetTypes": "All target types",
+      "reset": "Reset",
+      "total": "{{count}} records",
+      "unknownUser": "Unknown user ({{id}})",
+      "action": {
+        "settings.save": "Save settings",
+        "user.disable": "Disable user",
+        "user.enable": "Enable user",
+        "user.role_change": "Change role",
+        "user.quota_override_set": "Set quota",
+        "user.quota_override_clear": "Clear quota",
+        "user.revoke_sessions": "Revoke sessions",
+        "prompt_template.create": "Create prompt template",
+        "prompt_template.update": "Update prompt template",
+        "prompt_template.reorder": "Reorder prompt templates",
+        "prompt_template.delete": "Delete prompt template",
+        "prompt_template_group.create": "Create template group",
+        "prompt_template_group.update": "Update template group",
+        "prompt_template_group.delete": "Delete template group",
+        "prompt_feature_prompt.update": "Update feature prompt"
+      },
+      "targetType": {
+        "settings": "System settings",
+        "user": "User",
+        "prompt_template": "Prompt template",
+        "prompt_template_group": "Template group",
+        "prompt_feature_prompt": "Feature prompt"
+      },
+      "columns": {
+        "id": "ID",
+        "action": "Action",
+        "targetType": "Target type",
+        "targetId": "Target ID",
+        "operator": "Operator",
+        "ip": "IP",
+        "createdAt": "Time (UTC)",
+        "actions": "Actions"
+      },
+      "actions": {
+        "detail": "View"
+      },
+      "emptyTitle": "No matching audit records",
+      "emptyDesc": "Adjust search or filter conditions",
+      "detail": {
+        "title": "Audit record #{{id}}",
+        "loading": "Loading audit record…",
+        "refreshFailed": "Failed to refresh audit record; showing the last loaded data",
+        "overview": "Record overview",
+        "auditId": "Record ID",
+        "createdAt": "Time (UTC)",
+        "action": "Action",
+        "targetType": "Target type",
+        "targetId": "Target ID",
+        "operator": "Operator",
+        "ip": "IP",
+        "before": "Before snapshot (JSON)",
+        "after": "After snapshot (JSON)"
+      }
     },
     "tasks": {
       "title": "Generation tasks",

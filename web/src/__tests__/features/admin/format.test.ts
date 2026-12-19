@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   computeDelta,
+  formatAuditUtcDateTime,
+  formatAuditUtcInput,
   formatClockSkewSeconds,
   formatCount,
   formatDayLabel,
@@ -20,6 +22,7 @@ import {
   parseFiniteNumber,
   quotaUsagePercent,
   shortTaskId,
+  toAuditUtcIso,
 } from "@/features/admin/format";
 import i18n from "@/lib/i18n/config";
 
@@ -71,6 +74,23 @@ describe("时间与比例格式化", () => {
     const expected = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     expect(formatIsoDateTime(iso)).toBe(expected);
     expect(formatIsoDateTime(iso)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  });
+
+  it("formatAuditUtcDateTime：审计时间按 UTC 展示，非法值为 fallback", () => {
+    expect(formatAuditUtcDateTime(null)).toBe("—");
+    expect(formatAuditUtcDateTime("not-a-date")).toBe("—");
+    expect(formatAuditUtcDateTime("2026-12-19T10:00:05.123Z")).toBe("2026-12-19 10:00");
+  });
+
+  it("formatAuditUtcInput：Date 按 UTC 格式化为筛选输入文本", () => {
+    expect(formatAuditUtcInput(new Date("2026-12-19T10:00:05.000Z"))).toBe("2026-12-19 10:00");
+  });
+
+  it("toAuditUtcIso：UTC 文本按 UTC 转换，空值与非法值不发送", () => {
+    expect(toAuditUtcIso("")).toBeUndefined();
+    expect(toAuditUtcIso("not-a-date")).toBeUndefined();
+    expect(toAuditUtcIso("2026-02-30 00:00")).toBeUndefined();
+    expect(toAuditUtcIso("2026-12-19 00:00")).toBe("2026-12-19T00:00:00.000Z");
   });
 
   it("formatClockSkewSeconds：两位小数输出，近零归零避免 -0.00", () => {

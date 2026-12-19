@@ -4,6 +4,8 @@
  */
 import { taskStatusSchema } from "@leosa/shared";
 import {
+  ADMIN_AUDIT_ACTIONS,
+  ADMIN_AUDIT_TARGET_TYPES,
   ADMIN_LIST_DEFAULT_PAGE_SIZE,
   ADMIN_LIST_MAX_PAGE,
   ADMIN_LIST_MAX_PAGE_SIZE,
@@ -16,6 +18,7 @@ import {
   ADMIN_TASK_TYPES,
   ADMIN_USER_STATUSES,
   adminOverviewRangeQuery,
+  parseUtcIsoDateTime,
 } from "@leosa/shared/admin";
 import {
   PROMPT_CATALOG_ORDER_MAX,
@@ -66,6 +69,23 @@ export const adminUserListQuerySchema = z.object({
   search: z.string().trim().max(ADMIN_LIST_SEARCH_MAX_LENGTH).optional(),
   role: z.enum(ADMIN_ROLES).optional(),
   status: z.enum(ADMIN_USER_STATUSES).optional(),
+});
+
+/** 审计日志查询：日期为严格 ISO 8601 字符串，服务端解析并统一按 UTC 解释无时区时间戳。 */
+const auditDateQuerySchema = z.string().refine(
+  (value) => parseUtcIsoDateTime(value) !== null,
+  "invalid ISO 8601 datetime",
+);
+
+export const adminAuditLogListQuerySchema = z.object({
+  page: adminListPageSchema,
+  pageSize: adminListPageSizeSchema,
+  search: z.string().trim().max(ADMIN_LIST_SEARCH_MAX_LENGTH).optional(),
+  action: z.enum(ADMIN_AUDIT_ACTIONS).optional(),
+  targetType: z.enum(ADMIN_AUDIT_TARGET_TYPES).optional(),
+  targetId: z.string().trim().min(1).max(256).optional(),
+  from: auditDateQuerySchema.optional(),
+  to: auditDateQuerySchema.optional(),
 });
 
 export const adminUserActiveSchema = z.object({

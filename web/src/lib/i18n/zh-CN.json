@@ -925,7 +925,8 @@
       "prompt_template_group_not_found": "模板分组不存在",
       "prompt_template_group_builtin_protected": "内置分组不可删除",
       "prompt_template_group_in_use": "分组内仍有投放到预设菜单的模板，迁移这些模板后才可删除分组",
-      "prompt_feature_prompt_not_found": "功能提示词不存在"
+      "prompt_feature_prompt_not_found": "功能提示词不存在",
+      "audit_log_not_found": "审计日志不存在"
     },
     "auth": {
       "not_authenticated": "未登录",
@@ -1631,6 +1632,7 @@
       "storage": "存储与文件",
       "settings": "系统设置",
       "health": "系统健康",
+      "auditLogs": "审计日志",
       "promptTemplates": "提示词模板"
     },
     "shell": {
@@ -1857,6 +1859,79 @@
         "refreshFailed": "刷新用户详情失败，当前显示上次获取的数据，请重试"
       },
       "ofQuota": "配额 {{quota}}"
+    },
+    "audit": {
+      "title": "审计日志",
+      "description": "查看管理后台敏感写操作的只读审计记录。审计日志按 UTC 时间展示，不提供导出、删除或修改。",
+      "refresh": "刷新数据",
+      "searchPlaceholder": "搜索目标 ID 或操作者 ID…",
+      "searchLabel": "搜索审计日志",
+      "actionFilter": "按动作筛选",
+      "targetTypeFilter": "按目标类型筛选",
+      "fromFilter": "开始时间（UTC）",
+      "toFilter": "结束时间（UTC）",
+      "fromPlaceholder": "开始时间（UTC）",
+      "toPlaceholder": "结束时间（UTC，不含）",
+      "invalidDate": "请输入有效的 UTC 日期时间，格式为 YYYY-MM-DD HH:mm",
+      "allActions": "全部动作",
+      "allTargetTypes": "全部目标类型",
+      "reset": "重置",
+      "total": "共 {{count}} 条记录",
+      "unknownUser": "未知用户（{{id}}）",
+      "action": {
+        "settings.save": "保存设置",
+        "user.disable": "禁用用户",
+        "user.enable": "启用用户",
+        "user.role_change": "调整角色",
+        "user.quota_override_set": "设置配额",
+        "user.quota_override_clear": "清除配额",
+        "user.revoke_sessions": "吊销会话",
+        "prompt_template.create": "创建提示词模板",
+        "prompt_template.update": "更新提示词模板",
+        "prompt_template.reorder": "重排提示词模板",
+        "prompt_template.delete": "删除提示词模板",
+        "prompt_template_group.create": "创建模板分组",
+        "prompt_template_group.update": "更新模板分组",
+        "prompt_template_group.delete": "删除模板分组",
+        "prompt_feature_prompt.update": "更新功能提示词"
+      },
+      "targetType": {
+        "settings": "系统设置",
+        "user": "用户",
+        "prompt_template": "提示词模板",
+        "prompt_template_group": "模板分组",
+        "prompt_feature_prompt": "功能提示词"
+      },
+      "columns": {
+        "id": "ID",
+        "action": "动作",
+        "targetType": "目标类型",
+        "targetId": "目标 ID",
+        "operator": "操作者",
+        "ip": "IP",
+        "createdAt": "时间（UTC）",
+        "actions": "操作"
+      },
+      "actions": {
+        "detail": "查看"
+      },
+      "emptyTitle": "没有匹配的审计记录",
+      "emptyDesc": "请调整搜索或筛选条件",
+      "detail": {
+        "title": "审计记录 #{{id}}",
+        "loading": "正在加载审计记录…",
+        "refreshFailed": "刷新审计记录失败，当前显示上次获取的数据",
+        "overview": "记录概览",
+        "auditId": "记录 ID",
+        "createdAt": "时间（UTC）",
+        "action": "动作",
+        "targetType": "目标类型",
+        "targetId": "目标 ID",
+        "operator": "操作者",
+        "ip": "IP",
+        "before": "操作前摘要（JSON）",
+        "after": "操作后摘要（JSON）"
+      }
     },
     "tasks": {
       "title": "生成任务",

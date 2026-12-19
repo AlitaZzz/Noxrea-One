@@ -295,6 +295,8 @@ export const ERROR_CODES = [
   "admin.quota_invalid",
   /** 生成任务不存在 */
   "admin.task_not_found",
+  /** 审计日志不存在 */
+  "admin.audit_log_not_found",
   /** 画布提示词模板不存在 */
   "admin.prompt_template_not_found",
   /** 内置画布提示词模板不可删除 */

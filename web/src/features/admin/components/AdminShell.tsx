@@ -51,6 +51,7 @@ const NAV_GROUPS: ReadonlyArray<{ labelKey: string; items: readonly AdminNavItem
     labelKey: "admin.nav.group.operations",
     items: [
       { href: "/admin", labelKey: "admin.nav.overview", icon: SpeedOutlined, exact: true },
+      { href: "/admin/audit-logs", labelKey: "admin.nav.auditLogs", icon: SnippetsOutlined },
       { href: "/admin/health", labelKey: "admin.nav.health", icon: HealthOutlined },
     ],
   },
