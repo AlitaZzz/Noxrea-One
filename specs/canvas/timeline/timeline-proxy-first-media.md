@@ -1,6 +1,6 @@
 # Timeline Proxy-First Media（时间线除导出外代理优先）
 
-状态：已废弃（2026-12-13 被 [timeline-proxy-only-editing.md](timeline-proxy-only-editing.md) 取代。原状态为「已确认」，阶段 A/B/C 与 A+C 修订已实现但工作区未提交；其「代理优先 + 原源回退」与双变体边界不再作为实现依据，历史实现与验收证据保留在下方。新架构为编辑期单一代理源，原源只用于导出与手动降级。）
+状态：已废弃（2026-12-13 被 [timeline-proxy-only-editing.md](timeline-proxy-only-editing.md) 取代。原状态为「已确认」，阶段 A/B/C 与 A+C 修订已实现并已随 `7f33fac5` 提交并推送；其「代理优先 + 原源回退」与双变体边界不再作为实现依据，历史实现与验收证据保留在下方。新架构为编辑期单一代理源，原源只用于导出与手动降级。）
 
 ## 目标
 

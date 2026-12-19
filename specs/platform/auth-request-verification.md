@@ -221,11 +221,11 @@
 
 尚未执行：「实机走查」中的两实例改密、运行期停 Redis 故障注入，需部署环境配合。状态已由用户于 2026-10-26 设为「已确认」；「已实现」待上述两项实机走查通过并经用户验收后设置。
 
-分层调整（2026-11-05，工作区未提交）：密码写原语由 `crud/user.setUserPassword` 更名为 `updateUserPasswordTx(tx, id, hashedPassword)`，且不再直接调用 `invalidateAuthSnapshot`；失效接线移入 `services/user/change-password.ts` 与 `services/user/update-profile.ts`（crud/service 边界见 `specs/platform/server-crud-service-boundary.md` 第 3 节「用户更新用例上移」）。
+分层调整（2026-11-05，已随 `a2f521c0` 提交并推送）：密码写原语由 `crud/user.setUserPassword` 更名为 `updateUserPasswordTx(tx, id, hashedPassword)`，且不再直接调用 `invalidateAuthSnapshot`；失效接线移入 `services/user/change-password.ts` 与 `services/user/update-profile.ts`（crud/service 边界见 `specs/platform/server-crud-service-boundary.md` 第 3 节「用户更新用例上移」）。
 
-原子性修复（2026-11-05，工作区未提交）：`changePassword` 的事务编排、旧密码校验与哈希时序见 [server-crud-service-boundary.md](server-crud-service-boundary.md) 规则 3.1（changePassword 同事务与快照失效归属）；认证侧保持「头像引用非法时返回 422 且不产生任何写入；cookie 仅在事务提交并重新读取用户后重签」。回归用例见 `services/user/change-password.test.ts`（规则 3.1 的同事务编排）与 `http/routes/auth.test.ts`（头像失败不落库、失败不重签 cookie）。
+原子性修复（2026-11-05，已随 `a2f521c0` 提交并推送）：`changePassword` 的事务编排、旧密码校验与哈希时序见 [server-crud-service-boundary.md](server-crud-service-boundary.md) 规则 3.1（changePassword 同事务与快照失效归属）；认证侧保持「头像引用非法时返回 422 且不产生任何写入；cookie 仅在事务提交并重新读取用户后重签」。回归用例见 `services/user/change-password.test.ts`（规则 3.1 的同事务编排）与 `http/routes/auth.test.ts`（头像失败不落库、失败不重签 cookie）。
 
-规则 4.1 / 4.2、技术影响与验收接线已按新归属更新；快照行为本身未变。状态保持「已确认」，待同批提交并完成原「实机走查」后由用户验收设置「已实现」。
+规则 4.1 / 4.2、技术影响与验收接线已按新归属更新；快照行为本身未变。状态保持「已确认」，待完成原「实机走查」后由用户验收设置「已实现」。
 
 2026-11-08 引用收口（仅文档）：规则 4.1 / 4.2 中 `changePassword` 的同事务编排与失效时机改为引用 `specs/platform/server-crud-service-boundary.md` 规则 3.1（changePassword 同事务与快照失效归属），本 Spec 只保留需要失效的写清单与鉴权专属规则；规则语义未变。状态保持「已确认」。
 

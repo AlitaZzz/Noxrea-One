@@ -1,12 +1,12 @@
 # Canvas Audio Peaks Cache
 
-状态：已实现（2026-10-27 用户确认全部 7 项待确认事项；实现代码已提交为 `736ace9a`，验收标准 1、2、3、6、7 的浏览器走查于 2026-10-29 经用户确认通过，4、5 由单测与实现结构保证，见「当前状态」）；2026-11-21 峰值解码修订「已确认」（当日用户确认后实施）：主路径改为 mediabunny AudioSampleSink + Worker，保留 IndexedDB 缓存（规则 2A）；实现已完成，自动化检查与开发环境浏览器走查通过（见「当前状态」），待用户确认验收与提交后随主状态一并收口；主状态仅覆盖已提交的 `736ace9a`，2026-11-21 修订为未提交增量，不因主状态「已实现」而视为已实现
+状态：已实现（2026-10-27 用户确认全部 7 项待确认事项；实现代码已提交为 `736ace9a`，验收标准 1、2、3、6、7 的浏览器走查于 2026-10-29 经用户确认通过，4、5 由单测与实现结构保证，见「当前状态」）；2026-11-21 峰值解码修订「已确认」（当日用户确认后实施）：主路径改为 mediabunny AudioSampleSink + Worker，保留 IndexedDB 缓存（规则 2A）；实现已完成并随 `a2331ea9` 提交，自动化检查与开发环境浏览器走查通过（见「当前状态」），尚待用户确认验收后随主状态一并收口；主状态仅覆盖已提交的 `736ace9a`，2026-11-21 修订不因主状态「已实现」而视为已实现
 
-> 2026-12-12 时间线 Range 扫描模式（已确认，同日用户确认并实现，未提交）：取数与上限由 [timeline-range-media-source.md](timeline/timeline-range-media-source.md) 规则 4 定义；本 Spec 规则 2.5 / 2A.6 的 20 分钟 / 48MB 闸门仅适用于 full-buffer 模式，时间线 Range 模式不受其约束。峰值抽取、缓存记录与 Worker 协议仍按本 Spec 2A.2 / 3 执行。
+> 2026-12-12 时间线 Range 扫描模式（已确认，同日用户确认并实现，已随 `1b6fb3b4` 提交并推送）：取数与上限由 [timeline-range-media-source.md](timeline/timeline-range-media-source.md) 规则 4 定义；本 Spec 规则 2.5 / 2A.6 的 20 分钟 / 48MB 闸门仅适用于 full-buffer 模式，时间线 Range 模式不受其约束。峰值抽取、缓存记录与 Worker 协议仍按本 Spec 2A.2 / 3 执行。
 
 > 2026-12-13 时间线代理优先（已确认，阶段 A 已实现；已被同日单一代理编辑源修订）：时间线视频源波形按 [timeline-proxy-first-media.md](timeline/timeline-proxy-first-media.md) 规则 5 优先从 `proxy.scrub` 解码（短代理 Blob、长代理稀疏 Range，未就绪/失败回退原源）；本 Spec 的峰值抽取、缓存键、单飞/串行队列与 Worker 协议不变。峰值缓存键继续使用逻辑源身份，不加入代理 digest/变体。短代理 Blob 源模式见 2B。
 >
-> 2026-12-13 时间线单一代理编辑源（已确认）：用户确认 [timeline-proxy-only-editing.md](timeline/timeline-proxy-only-editing.md)，时间线视频源波形只读该源的单一编辑源：代理（短代理 Blob、长代理稀疏 Range）；未就绪/失败显示占位，不自动回退原源；手动降级后按原源 Range。上条的自动回退与 `timeline-proxy-first-media.md` 引用已由该 Spec 取代。峰值抽取、缓存键、单飞/串行队列与 Worker 协议不变。
+> 2026-12-13 时间线单一代理编辑源（已确认）：用户确认 [timeline-proxy-only-editing.md](timeline/timeline-proxy-only-editing.md)，时间线视频源波形只读该源的单一编辑源：代理（短代理 Blob、长代理稀疏 Range）；未就绪/失败显示占位，不自动回退原源；手动降级后按原源 Range。上条的自动回退与 `timeline-proxy-first-media.md` 引用已由该 Spec 取代。峰值抽取、缓存键、单飞/串行队列与 Worker 协议不变。2B 短代理 Blob 源模式实现已随 `7f33fac5` 提交并推送，尚待用户验收。
 
 ## 目标
 
@@ -475,8 +475,8 @@ Spec 已确认（2026-10-27）。实现已完成并通过静态检查与全部�
 - 截取面板对同一文件重复全量下载与解码。
 - 画布上所有音频节点（无论是否可见）都会下载并解码。
 
-2026-11-25 时间线波形时间映射根因修复（工作区未提交，随 `canvas-timeline-node.md` 第三轮双轴审查修复记录）：时间线音频片段的 `in/out` 以素材探测时长（`computeDuration`）为时间基准，峰值桶按固定 64ms 桶宽排布；原 `TimelineClipWaveform` 用 `peaks.duration` 直接解释片段时间并在尾部钳制，媒体元数据与 edit-list 时长不一致时波形错位、尾段丢失。现组件接收 `sourceDuration`，先按素材时长定位 `[in,out)`，再按 `PEAK_BUCKET_SECONDS` 将归一化时间点换算为峰值桶；新增单元测试覆盖探测时长 10s、峰值时长 8s 时 `[8,10)` 仍绘制有效波形。自动化（串行）：web `tsc --noEmit`、变更文件 ESLint、波形定向 1 用例通过；此前全量 web Vitest 271 文件 / 2466 用例通过，波形换算修正后仅追加该用例复验，未重复跑全量。未验证：探测时长与解码时长天然不一致的真实素材，浏览器视觉对齐尚未独立取证。2026-11-25 浏览器预览补验（已验证事实）：上传 2s WAV，IndexedDB 记录 duration=2s/32 桶，时间线片段放大并裁短后 canvas 画布为 45px 宽，右端 10% 仍有 3/5 非空列、最大 alpha=140；该素材探测时长与峰值时长一致，只能证明裁剪后的尾部峰值未被错误截掉，不能单独证明时长错位映射。用户验收与 commit/push 未进行。
+2026-11-25 时间线波形时间映射根因修复（已随 `b8baf050` 提交并推送，随 `canvas-timeline-node.md` 第三轮双轴审查修复记录）：时间线音频片段的 `in/out` 以素材探测时长（`computeDuration`）为时间基准，峰值桶按固定 64ms 桶宽排布；原 `TimelineClipWaveform` 用 `peaks.duration` 直接解释片段时间并在尾部钳制，媒体元数据与 edit-list 时长不一致时波形错位、尾段丢失。现组件接收 `sourceDuration`，先按素材时长定位 `[in,out)`，再按 `PEAK_BUCKET_SECONDS` 将归一化时间点换算为峰值桶；新增单元测试覆盖探测时长 10s、峰值时长 8s 时 `[8,10)` 仍绘制有效波形。自动化（串行）：web `tsc --noEmit`、变更文件 ESLint、波形定向 1 用例通过；此前全量 web Vitest 271 文件 / 2466 用例通过，波形换算修正后仅追加该用例复验，未重复跑全量。未验证：探测时长与解码时长天然不一致的真实素材，浏览器视觉对齐尚未独立取证。2026-11-25 浏览器预览补验（已验证事实）：上传 2s WAV，IndexedDB 记录 duration=2s/32 桶，时间线片段放大并裁短后 canvas 画布为 45px 宽，右端 10% 仍有 3/5 非空列、最大 alpha=140；该素材探测时长与峰值时长一致，只能证明裁剪后的尾部峰值未被错误截掉，不能单独证明时长错位映射。用户验收与 commit/push 未进行。
 
-2026-11-29 双轴审查根因修复（工作区未提交；状态保持已确认，用户验收与 commit/push 未进行）。本轮对 2A.2 / 2A.4 / 2A.5 / 2A.7 补充执行口径：① 静态波形与时间线波形统一按「前两个声道逐桶取绝对值最大后合成」绘制，仅左声道有数据时右声道独奏素材应显示波形（领域规则 2.2/2A.2 一处实现）；② Worker 能力判定显式检查 `getPrimaryAudioTrack` 是否存在，缺失即回退而非落成 `internal`；③ Worker 消息通道监听 `messageerror`，反序列化失败按畸形回复终止重建；④ `ready` 回复必须含至少一个非空声道、每个声道长度与非负有限时长一致，空数组 / 零长 / 负时长按畸形回复处理；⑤ 能力分支 `fallback` 回复 transfer 失败时单独投递 `error` 回复，避免字节已 detach 后挂到 30s 超时。新增回归测试覆盖上述分支。
+2026-11-29 双轴审查根因修复（已随 `a2331ea9` 提交并推送；状态保持已确认，用户验收未进行）。本轮对 2A.2 / 2A.4 / 2A.5 / 2A.7 补充执行口径：① 静态波形与时间线波形统一按「前两个声道逐桶取绝对值最大后合成」绘制，仅左声道有数据时右声道独奏素材应显示波形（领域规则 2.2/2A.2 一处实现）；② Worker 能力判定显式检查 `getPrimaryAudioTrack` 是否存在，缺失即回退而非落成 `internal`；③ Worker 消息通道监听 `messageerror`，反序列化失败按畸形回复终止重建；④ `ready` 回复必须含至少一个非空声道、每个声道长度与非负有限时长一致，空数组 / 零长 / 负时长按畸形回复处理；⑤ 能力分支 `fallback` 回复 transfer 失败时单独投递 `error` 回复，避免字节已 detach 后挂到 30s 超时。新增回归测试覆盖上述分支。
 
-2026-12-13 时间线短代理 Blob 源模式（已确认，阶段 A 已实现，工作区未提交）：按 `timeline-proxy-only-editing.md` 规则 5.1 新增规则 2B。`useAudioPeaks` 支持 `blob: { blob, duration }`；`decode-worker` 以 mediabunny `BlobSource` 扫描共享代理 Blob，零网络请求；单飞键区分 URL/Range/Blob 模式，峰值缓存键仍为逻辑源身份；代理未就绪/失败时波形显示占位、不自动回退原源，手动降级后按原源 Range。已验证：`use-audio-peaks` 新增 Blob 模式单测通过；浏览器项目 `mtjjlqurx1qj8f` 中纯音频 m4a 保持原源 Range，视频源在代理 Blob 就绪后重挂载解析为 `{kind:"blob"}`，期间无原源或代理新网络请求。未验证：长代理波形的浏览器走查、Blob 解码失败的真实占位/降级走查。
+2026-12-13 时间线短代理 Blob 源模式（已确认，阶段 A 已实现，已随 `7f33fac5` 提交并推送）：按 `timeline-proxy-only-editing.md` 规则 5.1 新增规则 2B。`useAudioPeaks` 支持 `blob: { blob, duration }`；`decode-worker` 以 mediabunny `BlobSource` 扫描共享代理 Blob，零网络请求；单飞键区分 URL/Range/Blob 模式，峰值缓存键仍为逻辑源身份；代理未就绪/失败时波形显示占位、不自动回退原源，手动降级后按原源 Range。已验证：`use-audio-peaks` 新增 Blob 模式单测通过；浏览器项目 `mtjjlqurx1qj8f` 中纯音频 m4a 保持原源 Range，视频源在代理 Blob 就绪后重挂载解析为 `{kind:"blob"}`，期间无原源或代理新网络请求。未验证：长代理波形的浏览器走查、Blob 解码失败的真实占位/降级走查。

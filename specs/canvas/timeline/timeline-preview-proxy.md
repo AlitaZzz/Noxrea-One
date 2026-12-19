@@ -1,6 +1,6 @@
 # Timeline Preview Proxy（时间线预览拖动代理源与有界缓存）
 
-状态：已确认（2026-12-13 用户回复「确认推荐方案」：v1 复用 480p `proxy.scrub`、播放保持原源、短代理 120s / 24 MiB / 64 MiB 缓存等推荐项按本 Spec 定稿；预览代理实现已完成并提交（未推送）。2026-12-13 用户回复「按推荐定稿」确认 `timeline-proxy-first-media.md`：播放/音频/波形/胶片条改为代理优先，本 Spec 的播放原源、480p-only 与 24 MiB / 64 MiB 阈值条款已按该 Spec 修订；本 Spec 继续作为代理状态机、短代理 Blob / 长代理 Range 机制与预览变体规则的权威。同日完成该 Spec 阶段 A：`PreviewProxyCache` 已扩展并重命名为 `ProxyMediaCache`，阈值按 32 MiB / 96 MiB 生效，配方升级为短边 720 编辑档；阶段 B 与阶段 C 已完成实现、浏览器走查与失败/页面隐藏/关闭释放检查（工作区未提交）。2026-12-13 用户确认 `timeline-proxy-only-editing.md`（单一代理编辑源）：本文的「原源首帧」「会话内固定/切换变体」「失败自动回退原源」「readyDuringSession」条款已由该 Spec 取代；本文继续作为代理状态机、短代理 Blob / 长代理 Range、缓存、Worker 变体隔离与调度机制的权威。状态仍为「已确认」。）
+状态：已确认（2026-12-13 用户回复「确认推荐方案」：v1 复用 480p `proxy.scrub`、播放保持原源、短代理 120s / 24 MiB / 64 MiB 缓存等推荐项按本 Spec 定稿；预览代理实现已完成并推送。2026-12-13 用户回复「按推荐定稿」确认 `timeline-proxy-first-media.md`：播放/音频/波形/胶片条改为代理优先，本 Spec 的播放原源、480p-only 与 24 MiB / 64 MiB 阈值条款已按该 Spec 修订；本 Spec 继续作为代理状态机、短代理 Blob / 长代理 Range 机制与预览变体规则的权威。同日完成该 Spec 阶段 A：`PreviewProxyCache` 已扩展并重命名为 `ProxyMediaCache`，阈值按 32 MiB / 96 MiB 生效，配方升级为短边 720 编辑档；阶段 B 与阶段 C 已完成实现、浏览器走查与失败/页面隐藏/关闭释放检查（已随 `7f33fac5` 提交并推送）。2026-12-13 用户确认 `timeline-proxy-only-editing.md`（单一代理编辑源）：本文的「原源首帧」「会话内固定/切换变体」「失败自动回退原源」「readyDuringSession」条款已由该 Spec 取代；本文继续作为代理状态机、短代理 Blob / 长代理 Range、缓存、Worker 变体隔离与调度机制的权威。状态仍为「已确认」。）
 
 ## 目标
 
@@ -238,9 +238,9 @@
 
 ### 14. 当前状态
 
-- 2026-12-13 用户确认 `timeline-proxy-only-editing.md` 后，本文规则与验收已按单一代理编辑源修订。以下「已实现」中涉及双变体计划、首帧原源、会话边界固定/切换、自动回退与 `preview.proxy.readyDuringSession` / `selected.*` / `fallback.decode` 的条目为历史记录，对应实现已删除。当前实现（工作区未提交）：预览/播放/音频/波形/胶片条统一读取 `editSourceOf`；未就绪占位、加入时间线触发与打开补缺、播放起播/跨源边界门控、失败手动重试/降级/恢复；`npx tsc --noEmit` 与时间线 91 文件 / 1319 用例通过，浏览器真实短/长代理、失败/降级/导出走查与带宽对比待完成。
-- 2026-12-13 用户回复「按推荐定稿」，确认 `timeline-proxy-first-media.md`：播放/音频/波形/胶片条代理优先；本 Spec 的目标 3、非目标、规则 1.2/4.6/7.1/7.2/7.3 与验收 6/12 已按该 Spec 修订。本 Spec 继续作为预览代理状态机与缓存机制的权威。同日完成该 Spec 阶段 A：共享缓存迁移为 `ProxyMediaCache`，阈值 32 MiB / 96 MiB 生效，配方升级为短边 720；阶段 B/C 已完成实现与浏览器走查（工作区未提交，证据见该 Spec「当前状态」）。该文件现已由 `timeline-proxy-only-editing.md` 取代。
-- 2026-12-13 用户回复「确认推荐方案」，状态为「已确认」。预览代理实现已完成并随提交 `25f8d7b5` 入库（未推送）；验收中新发现的短代理 Blob 升级缺陷已修复并随 `88ef511a` 提交（未推送）；状态未改为「已实现」，等待用户完成剩余走查项。
+- 2026-12-13 用户确认 `timeline-proxy-only-editing.md` 后，本文规则与验收已按单一代理编辑源修订。以下「已实现」中涉及双变体计划、首帧原源、会话边界固定/切换、自动回退与 `preview.proxy.readyDuringSession` / `selected.*` / `fallback.decode` 的条目为历史记录，对应实现已删除。当前实现（已随 `7f33fac5` 提交并推送）：预览/播放/音频/波形/胶片条统一读取 `editSourceOf`；未就绪占位、加入时间线触发与打开补缺、播放起播/跨源边界门控、失败手动重试/降级/恢复；`npx tsc --noEmit` 与时间线 91 文件 / 1319 用例通过，浏览器真实短/长代理、失败/降级/导出走查与带宽对比待完成。
+- 2026-12-13 用户回复「按推荐定稿」，确认 `timeline-proxy-first-media.md`：播放/音频/波形/胶片条代理优先；本 Spec 的目标 3、非目标、规则 1.2/4.6/7.1/7.2/7.3 与验收 6/12 已按该 Spec 修订。本 Spec 继续作为预览代理状态机与缓存机制的权威。同日完成该 Spec 阶段 A：共享缓存迁移为 `ProxyMediaCache`，阈值 32 MiB / 96 MiB 生效，配方升级为短边 720；阶段 B/C 已完成实现与浏览器走查（已随 `7f33fac5` 提交并推送，证据见该 Spec「当前状态」）。该文件现已由 `timeline-proxy-only-editing.md` 取代。
+- 2026-12-13 用户回复「确认推荐方案」，状态为「已确认」。预览代理实现已完成并随提交 `25f8d7b5` 入库并推送；验收中新发现的短代理 Blob 升级缺陷已修复并随 `88ef511a` 提交并推送；状态未改为「已实现」，等待用户完成剩余走查项。
 - 已实现：
   - 共享按源代理状态层 `timeline-proxy-sources.ts`：胶片条与预览共用一次状态请求/轮询；阶段 A 起同时作为预览/播放/音频/波形/胶片条的共享代理状态与 `ProxyMediaCache` 持有者；胶片条初始状态查询等待（见 `canvas-timeline-node.md` 10.15.3.6）、可见触发、批量稀疏解码与回退规则不变。
   - 编辑器级 `ProxyMediaCache`（`source/proxy-media-cache.ts`；阶段 A 由 `PreviewProxyCache` 迁移重命名）：短代理 ≤120s 整包 GET → Blob LRU（96 MiB / 4 项 / 2 并发）；`Content-Length` 或流式超 32 MiB 转代理 Range；长代理只提供解析后的 Range 描述；含取消、pin、按源释放与统计。
@@ -267,4 +267,4 @@
   - 720p 画质、32 MiB / 96 MiB 上限在真实长素材下的手感（用户走查；长代理 126s 项目已验证不整包，短代理项目已验证 Blob 命中，但画质与上限手感需用户确认）。
   - 首帧相对既有基线的显式耗时未计时；仅确认首个边界未选代理、拖动期 Blob 生效。
 - 自动化检查（2026-12-13 验收修复后复跑）：`npx tsc --noEmit` 通过；`npx vitest run src/__tests__/features/canvas/timeline --maxWorkers=1` 91 文件 / 1333 用例通过；`use-video-previews` 9 用例通过；本次修复文件 ESLint 无输出（0 error / 0 warning）；`npm run check:spec-links` 通过（506 条链接 / 1377 处路径引用）。
-- 下一步：480p 走查保留为 v1 历史验收记录；单一代理编辑源已按 `timeline-proxy-only-editing.md` 实现（工作区未提交）。剩余：受影响 Spec 逐项回写、`npm run check:spec-links`、ESLint 与时间线测试复跑、浏览器真实短/长代理与失败/手动降级/导出/带宽对比验收；「已实现」状态需用户确认。
+- 下一步：480p 走查保留为 v1 历史验收记录；单一代理编辑源已按 `timeline-proxy-only-editing.md` 实现（已随 `7f33fac5` 提交并推送）。剩余：受影响 Spec 逐项回写、`npm run check:spec-links`、ESLint 与时间线测试复跑、浏览器真实短/长代理与失败/手动降级/导出/带宽对比验收；「已实现」状态需用户确认。

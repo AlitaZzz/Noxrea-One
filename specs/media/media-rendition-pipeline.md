@@ -1,6 +1,6 @@
 # Media Rendition Pipeline（代理与雪碧图产物登记、异步生成）
 
-状态：已实现（2026-12-12 修订：用户确认按「单行可更新配方 + 产物配方快照」与「7 天宽限期 superseded GC」实施；用户 2026-12-12 确认验收通过并改为「已实现」。2026-12-13 用户「按推荐定稿」确认 `timeline-proxy-first-media.md`：`proxy.scrub` 目标升级为编辑档（`maxShortSide=720`、CRF28、AAC 128k、1s GOP），消费方扩至预览/播放/音频/波形/胶片条；2026-12-13 阶段 A 已实现 schema、默认播种、worker 宽度计算与 `media_profiles.proxy.scrub` 行更新，工作区未提交）。2026-12-13 用户确认 `timeline-proxy-only-editing.md`：时间线消费方改为编辑期单一代理源，生成触发前移到「视频源加入时间线」；本文 5.3 / 5.4、非目标、关系段与当前状态已按该 Spec 修订，配方、schema、digest、队列与接口契约不变。
+状态：已实现（2026-12-12 修订：用户确认按「单行可更新配方 + 产物配方快照」与「7 天宽限期 superseded GC」实施；用户 2026-12-12 确认验收通过并改为「已实现」。2026-12-13 用户「按推荐定稿」确认 `timeline-proxy-first-media.md`：`proxy.scrub` 目标升级为编辑档（`maxShortSide=720`、CRF28、AAC 128k、1s GOP），消费方扩至预览/播放/音频/波形/胶片条；2026-12-13 阶段 A 已实现 schema、默认播种、worker 宽度计算与 `media_profiles.proxy.scrub` 行更新，已随 `7f33fac5` 提交并推送）。2026-12-13 用户确认 `timeline-proxy-only-editing.md`：时间线消费方改为编辑期单一代理源，生成触发前移到「视频源加入时间线」；本文 5.3 / 5.4、非目标、关系段与当前状态已按该 Spec 修订，配方、schema、digest、队列与接口契约不变。
 
 ## 目标
 
@@ -592,9 +592,9 @@ _renditions/{kind}/{源键去扩展名}_{digest 前 16 位十六进制}.{ext}
 
 ## 当前状态
 
-- 2026-12-13 单一代理编辑源（用户确认 `timeline-proxy-only-editing.md`）：本文 5.3 / 5.4、非目标、目标、关系段已修订为「编辑期单一代理 + 占位、原源只用于导出与手动降级、生成触发前移到加入时间线」；配方、schema、播种、digest、队列、接口与 GC 规则不变。实现为前端工作区改动（未提交），服务端无新增改动。
-- 2026-12-13 代理优先生效（用户「按推荐定稿」，阶段 A 已实现）：`timeline-proxy-first-media.md` 确认时间线预览/播放/音频/波形/胶片条代理优先，`proxy.scrub` 升级编辑档（`maxShortSide=720`、CRF28、AAC 128k、1s GOP）。本文 1.1、5.3、5.4、6.3 与关系段已修订；`proxyParamsSchema`、默认播种、worker 目标宽度计算与 `media_profiles.proxy.scrub` 行已更新（工作区未提交），无表结构迁移。本条取代下条中「播放/音频/波形/导出不变」的表述（导出仍不变）。
-- 2026-12-13 预览代理方案（用户确认）：`specs/canvas/timeline/timeline-preview-proxy.md` 定稿预览定位复用 `proxy.scrub` 与短代理 Blob 缓存；v1 不新增 profile/接口/字段/队列，播放/音频/波形/导出不变。本文 5.4 已改为已确认消费方；实现已完成并随本次提交入库（未推送）。
+- 2026-12-13 单一代理编辑源（用户确认 `timeline-proxy-only-editing.md`）：本文 5.3 / 5.4、非目标、目标、关系段已修订为「编辑期单一代理 + 占位、原源只用于导出与手动降级、生成触发前移到加入时间线」；配方、schema、播种、digest、队列、接口与 GC 规则不变。实现为前端改动，已随 `7f33fac5` 提交并推送；服务端无新增改动。
+- 2026-12-13 代理优先生效（用户「按推荐定稿」，阶段 A 已实现）：`timeline-proxy-first-media.md` 确认时间线预览/播放/音频/波形/胶片条代理优先，`proxy.scrub` 升级编辑档（`maxShortSide=720`、CRF28、AAC 128k、1s GOP）。本文 1.1、5.3、5.4、6.3 与关系段已修订；`proxyParamsSchema`、默认播种、worker 目标宽度计算与 `media_profiles.proxy.scrub` 行已更新（已随 `7f33fac5` 提交并推送），无表结构迁移。本条取代下条中「播放/音频/波形/导出不变」的表述（导出仍不变）。
+- 2026-12-13 预览代理方案（用户确认）：`specs/canvas/timeline/timeline-preview-proxy.md` 定稿预览定位复用 `proxy.scrub` 与短代理 Blob 缓存；v1 不新增 profile/接口/字段/队列，播放/音频/波形/导出不变。本文 5.4 已改为已确认消费方；实现已完成并随 `25f8d7b5` 提交并推送。
 - 2026-12-12 修订（已确认，用户回复「确认，开始实现」）：时间线视频胶片条新增为 `proxy.scrub` 的只读消费方（规则见 `canvas-timeline-node.md` 10.15.3.6）；只为相交视频源触发、按源去重、不使用雪碧图、未就绪/失败回退原源；不新增接口、配方、字段或队列。进入实现。
 - 2026-12-12 起草并完成审阅修订，状态「已确认」，进入实现；实现前未修改业务代码。
 - 审阅修订：明确 Prisma 字段与数据库列名映射；播种改为不可变插入；补齐 `notBefore` 门控、租约 token 比较、BullMQ attempts=1、两行事务、错误码与可重试映射、默认 profile id、`fps` 可空、前端 `markFailed` 与原视频时长兜底；修正 `DerivedTier` 收窄、审计/旧键清理脚本与 `media-edit.ts` precheck 移除。

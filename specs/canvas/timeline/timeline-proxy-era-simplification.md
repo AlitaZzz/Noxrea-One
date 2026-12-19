@@ -1,6 +1,6 @@
 # Timeline Proxy-Era Simplification（时间线代理时代预览近似机制精简）
 
-状态：已确认（2026-12-13 用户回复「确认推荐项」，D1–D7 按草案推荐项定稿；实现完成，待验收与用户确认后改为「已实现」）
+状态：已确认（2026-12-13 用户回复「确认推荐项」，D1–D7 按草案推荐项定稿；实现完成并已随 `7f33fac5` 提交并推送，待验收与用户确认后改为「已实现」）
 
 ## 目标
 
@@ -186,9 +186,9 @@
 ## 当前状态
 
 - 2026-12-13 用户回复「确认推荐项」，状态由「草稿」改为「已确认」；D1–D7 按推荐项定稿。
-- 2026-12-13 实现完成（工作区未提交）：删除 anchor 采样/存储/上屏、20ms fallback、质量门控与正向远跳 anchor 抑制；删除方向预填与 settle 预滚及 Worker `sample-anchors` / `prefetch-window`、池入口和 `prefill-plan.ts`；删除无生产消费方的 `MemoryGovernor` 与 anchor 预算。保留远跳粗帧、`rewindRing`（96 MiB / 120 帧）、`fillBackward`、交互 exact/scrub 与调度器换向抢占。
+- 2026-12-13 实现完成（已随 `7f33fac5` 提交并推送）：删除 anchor 采样/存储/上屏、20ms fallback、质量门控与正向远跳 anchor 抑制；删除方向预填与 settle 预滚及 Worker `sample-anchors` / `prefetch-window`、池入口和 `prefill-plan.ts`；删除无生产消费方的 `MemoryGovernor` 与 anchor 预算。保留远跳粗帧、`rewindRing`（96 MiB / 120 帧）、`fillBackward`、交互 exact/scrub 与调度器换向抢占。
 - 自动化验证：`npx tsc --noEmit` 通过；时间线测试目录 88 文件 / 1283 用例通过（单 worker）；变更文件 ESLint 无 error；`git diff --check` 无空白错误。新增回归「暂停定位稳定后不发起后台预填，连续步进只为当前目标解码」。
 - 浏览器功能验证（`mtjjlqurx1qj8f`，代理已整包就绪）：往返拖动产生 6 个 scrub 目标并全部上屏，`preview.coarse.request/present` 9/9；连续 ← 步进的 11 个 keydown 对应 `engine.step` 11、`preview.request.step` 11，`frame.path.ring` 9、`frame.path.fill` 1；播放正常；dispose 快照无 `anchor.*` / `prefill.*` / `preview.preRoll.*` / `memory.anchor*` 键，控制台无本次新增错误。
 - 未验证 / 缺口：A/B 上屏 p95 未重新计时（审计基线未含 p95）；400 片段项目、多视频轨、真实代理失败源与无代理 500 拦截尚未在本轮浏览器复测；Worker 数未直接计数（由代码删除与单测保证）；真人拖动手感未走查。
 - 相关 Spec 条款已按第 9 节修订；复查又清理了架构图、异常边界与帧率文档中仍以现在时描述 anchor/预填/预滚的残留表述（架构图媒体池/调度器/缓存层、页面隐藏与超长视频边界、回填风险项、代理变体隔离、粗帧定义与远跳非目标）。`timeline-backward-prefill.md` 已加历史说明，状态仍为「已实现」，待本 Spec 验收通过后由用户确认改为「已废弃」。
-- 实现完成并按第 8 节验收通过后，才可由用户将状态改为「已实现」；本次未提交、未推送。
+- 实现完成并按第 8 节验收通过后，才可由用户将状态改为「已实现」；实现已随 `7f33fac5` 提交并推送，尚未完成验收。
