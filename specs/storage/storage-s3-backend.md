@@ -101,8 +101,12 @@
        responseContentDisposition?: string;
        cacheControl?: string;
      }): Promise<string>;
-     /** 预签名 PUT（直传）；不支持的后端不实现 */
-     presignPut?(key: string, opts?: { contentType?: string }): Promise<string>;
+     /**
+      * 预签名 PUT（直传）；不支持的后端不实现。
+      * opts 必传；Content-Length 必须参与签名（绑定票据申报字节数），客户端 PUT 时
+      * 由浏览器自动携带真实长度，申报与实际大小不符时对象存储直接拒绝写入。
+      */
+     presignPut?(key: string, opts: { contentType?: string; contentLength: number }): Promise<string>;
    }
    ```
 
@@ -117,8 +121,8 @@
 5. **应用流式路径**：`get(key, { range })` 透传，206/416 语义与 files 路由一致；`local` 后端与直接访问 `/api/files/*` 的非描述请求走这里，缓存头按凭据类型输出（规则由 [storage-signed-direct-delivery.md](storage-signed-direct-delivery.md) 规则 6.2 定义）。S3 后端不提供应用代理模式：bucket 必须浏览器可达。
 6. **上传**：
    - **s3 模式（直传，staging → promote，行业主流形态）**：
-     1. `POST /api/files/upload-ticket`（校验 auth / 白名单 / 限额；ticket 签发接入既有按用户并发租约限流，防 presign 滥用；`(userId, hash)` 已存在则直接返回命中结果——**秒传**，无需上传）→ 返回 `presignPut(stagingKey)`，stagingKey 形如 `staging/{userId}/{uuid}`（客户端不接触内容寻址命名空间）；
-     2. 客户端**流式计算 SHA256**（hash-wasm 等增量实现，避免大文件整读内存——`crypto.subtle.digest` 需整 Buffer）后 `PUT` 到预签名 URL（可重试，同 URL 同内容幂等）；
+     1. `POST /api/files/upload-ticket`（校验 auth / 白名单 / 限额；ticket 签发接入既有按用户并发租约限流，防 presign 滥用；`(userId, hash)` 已存在则直接返回命中结果——**秒传**，无需上传）→ 返回 `presignPut(stagingKey, { contentType, contentLength: input.size })`（`ContentLength` 参与签名绑定票据申报字节数，浏览器 PUT 自动携带真实长度，申报与实际大小不符对象存储直接拒绝写入；complete 仍以 staging 真实流复算字节数 + SHA256 为最终权威），stagingKey 形如 `staging/{userId}/{uuid}`（客户端不接触内容寻址命名空间）；
+     2. 客户端**流式计算 SHA256**（hash-wasm 等增量实现，避免大文件整读内存——`crypto.subtle.digest` 需整 Buffer）后 `PUT` 到预签名 URL（请求的 `Content-Length` 必须与票据申报大小一致，否则对象存储拒绝写入；可重试，同 URL 同内容幂等）；
      3. `POST /api/files/upload-complete`（**CopyObject 将 staging 对象提升到内容寻址 key**——同 bucket 服务端复制不出网；提升前对 staging 源流拉流复算 SHA256 + 字节数 + 内容嗅探 + XML 拦截 + 媒体探测，复验通过才复制提升，不符即拒绝且不落内容寻址 key；通过则 upsert `file_objects`。原「HeadObject ETag(MD5) 预检 / 复制后验副本」流程经实施修订废弃，见「当前状态」）。
 
      staging 残留（未 complete / 复验失败）由规则 9 的按龄清扫回收，失败与伪造内容永不进入内容寻址命名空间。
@@ -143,7 +147,7 @@
 1. **CORS 规则（必配，浏览器直连读与直传写共同依赖）**：
    - `AllowedOrigins`：生产域名 + 本地开发来源（如 `http://localhost:9898`）——多用户公网部署以生产域名为准；
    - `AllowedMethods`：`GET`（浏览器直连读、前端 fetch / mediabunny 解码 / canvas 抓帧 / 带 Range 请求）与 `PUT`（预签名直传）；
-   - `AllowedHeaders`：`Range`、`Content-Type`（PUT 只签/只发 Content-Type；Range 不参与签名，但浏览器跨源发送需在 CORS 放行）；
+   - `AllowedHeaders`：`Range`、`Content-Type`（页面脚本对预签名 PUT 显式设置的请求头只有 `Content-Type`；`Content-Length` 参与签名，由浏览器按实际字节数自动携带，无需也不可由脚本设置；Range 不参与签名，但浏览器跨源发送需在 CORS 放行）；
    - `ExposeHeaders`：`Content-Length`、`Content-Range`、`Content-Type`（浏览器侧不消费 ETag：客户端哈希本地计算，复验以服务端重算为准，ETag 仅迁移脚本经 SDK 读取）；
    - `MaxAgeSeconds`：86400。
    - 配置入口：MinIO 用 `mc cors set` / 控制台；R2 与各云 OSS S3 网关各有仪表盘/API 入口。
@@ -244,3 +248,4 @@
 - 实施修订（2026-11-07，派生前缀单点补全）：导出 `DERIVED_ROOT_PREFIX_BY_TIER`，`posterMasterKey` / `spriteKeyOf` / `proxyKeyOf`、`derivedCandidatesOf` 的全前缀与锚定正则、`listDerivedArtifactKeys` 的 poster 版本前缀发现全部改读该表。上一轮虽把表收敛到 `derived-keys.ts`，构造端与删除联动仍各自写字面量，命名空间一旦调整会静默漂移（构造端写新根、枚举端仍扫旧根）。验证：`derived-keys.test.ts` 11 用例、`artifact.test.ts` 14 用例通过；typecheck / lint 通过。
 - 实施修订（2026-11-08，本地派生根回收）：`LocalStorageBackend.deleteDerivedArtifacts` 的空目录回收从硬编码 `_cache` / `_posters` 改为遍历 `DERIVED_ROOT_PREFIXES`（去掉尾随 `/` 后转本地路径），覆盖 `_cache` / `_posters` / `_sprite` / `_proxy` 全部四个派生命名空间，与删除联动的枚举根集合同源。验证：`local.test.ts` 17 用例通过；全量服务端 108 文件 / 1285 passed / 14 skipped。
 - 实施修订（2026-11-08，派生根清单单源）：`DERIVED_ROOT_PREFIXES` 改为由 `DERIVED_ROOT_PREFIX_BY_TIER` 的值派生（`Object.freeze(Object.values(...))`），删除手工四元组；新增 `DerivedTier` 时迁移分类、审计与空目录回收自动覆盖，不再存在第二份清单，也不会静默跳过新命名空间。上一轮 2026-11-07 的「对外字面量元组」表述为当时实现事实。验证：`derived-cleanup.test.ts` 6 用例、`local.test.ts` 18 用例；typecheck / lint 通过；server 全量 108 文件 / 1286 passed / 14 skipped。
+- 实施修订（2026-12-19，存储并发审计修复同步）：规则 3 的 `presignPut` 签名同步为 `opts` 必传、`contentLength: number` 必填（与 `server/services/storage/backend.ts` 一致）；S3 后端以 `PutObjectCommand.ContentLength` 参与预签名，绑定票据申报字节数，客户端 PUT 由浏览器自动携带真实长度、申报与实际大小不符时对象存储拒绝写入；规则 6 直传签发/PUT 步骤与 Bucket CORS 说明同步。
