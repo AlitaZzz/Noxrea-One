@@ -93,11 +93,12 @@
 - 路由门：`proxy.ts` 的 `matcher` 增加 `/admin/:path*`；已在 `backendVerdict` 的 `/api/auth/me` 实测响应中读取 `user.role`，非 admin 重定向 `/project`；未登录沿用现有跳 `/login`。后端不可达时沿用 `WEB_AUTH_GATE_MODE` 现有策略，页面内管理接口各自以 401 / 403 兜底。
 - 登录后的默认落点保持 `/project` 不变（不按角色改写登录跳转）；后台内「返回创作台」固定指向 `/project`。
 
-## 信息架构（原型 7 个入口 + 提示词模板页，均位于 `/admin` 之下）
+## 信息架构（原型 7 个入口 + 提示词模板页 + 审计日志页，均位于 `/admin` 之下）
 
 | 阶段 | 分组 | 入口 | 原型路径 | 数据来源（现状 / 待建） |
 | --- | --- | --- | --- | --- |
 | 首期 | 运营 | 概览 | `/admin` | 新增聚合查询：用户数 / 新增、任务量 / 成功率 / 按日趋势、存储用量、就绪检查摘要、最近任务 |
+| 2026-12-20 新增 | 运营 | 审计日志 | `/admin/audit-logs` | 新增只读接口 `GET /api/admin/audit-logs` 与 `GET /api/admin/audit-logs/:id`：查询 `admin_audit_logs`，支持分页、动作 / 目标类型 / 时间范围 / 统一搜索筛选和只读详情；契约见 [admin-audit-log-viewer.md](admin-audit-log-viewer.md) |
 | 扩展（D12 / D13 修订） | 运营 | 系统健康 | `/admin/health` | 新增并扩展 `/api/admin/health`：复用 `readReadiness()` 就绪检查（observability-baseline 规则 1）与进程内 / 只读运行快照（进程与主机、PostgreSQL、Redis、队列分解与媒体池、GC、存储启动探测）；不依赖 `/metrics` 开关与 token；只读 |
 | 首期 | 资源 | 用户管理 | `/admin/users` | `users`、`canvas_projects`、`generation_tasks`、`file_objects` 聚合；写操作：启停、角色调整、配额覆盖、吊销会话（全部写审计；不提供密码重置，D8） |
 | 扩展（D15） | 资源 | 生成任务 | `/admin/tasks` | 新增只读接口 `GET /api/admin/tasks`（列表 / 筛选 / 分页）、`GET /api/admin/tasks/summary`（状态与失败分类统计）、`GET /api/admin/tasks/:id`（详情）；仅只读，无写操作 |
@@ -106,7 +107,7 @@
 | 2026-12-18 新增 | 配置 | 提示词模板 | `/admin/prompt-templates` | 画布模板、全局分组与功能提示词正文管理（PostgreSQL 存储；写审计；契约见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)） |
 | 后续 | 配置 | 模型资源 | `/admin/resources` | `server/resources/*.json` 只读摘要（仅模型 UI 与供应商预设） |
 
-首期导航包含「概览 / 用户管理 / 系统设置」三个入口；系统健康于 2026-12-17 按 D12 实现并加入运营组导航（展示范围按 D13 调整）；生成任务页按 D15 实现并加入资源组导航（位于用户管理之后）；存储与文件页按 D16 实现并加入资源组导航（位于生成任务之后）；提示词模板页于 2026-12-18 加入配置组导航（位于系统设置之后，详见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)）；模型资源入口在对应版本实现后再加入导航。原型 7 页保留作为后续页面设计参考。
+首期导航包含「概览 / 用户管理 / 系统设置」三个入口；系统健康于 2026-12-17 按 D12 实现并加入运营组导航（展示范围按 D13 调整）；生成任务页按 D15 实现并加入资源组导航（位于用户管理之后）；存储与文件页按 D16 实现并加入资源组导航（位于生成任务之后）；提示词模板页于 2026-12-18 加入配置组导航（位于系统设置之后，详见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)）；审计日志页于 2026-12-20 加入运营组导航（位于概览之后、系统健康之前，详见 [admin-audit-log-viewer.md](admin-audit-log-viewer.md)）；模型资源入口在对应版本实现后再加入导航。原型 7 页保留作为后续页面设计参考。
 
 ## 业务规则（已确认）
 
@@ -123,7 +124,7 @@
    - 刷新校验失败（库中值非法）：保留上次有效快照并记录错误日志，不使进程崩溃；启动时「库中值非法启动失败」语义不变。
 7. 写操作确认与不自动重试：禁用用户、吊销会话、修改 `storage.backend` 需二次确认；前端不自动重试任何管理写请求，失败后须重新拉取服务端状态再允许再次操作；服务端写接口按目标状态语义设计（避免部分成功语义）。
 8. 审计（已确认，D4）：新增 `admin_audit_logs` 表；所有管理员写操作（设置保存、启停、角色、配额、吊销会话）记录操作者、动作、目标、变更前后值摘要（密钥脱敏）、IP、时间；审计写入与业务写入同事务，审计失败则业务失败。提示词模板管理的审计动作与目标类型：`prompt_template.create` / `prompt_template.update` / `prompt_template.reorder` / `prompt_template.delete`（`targetType = prompt_template`）、`prompt_template_group.create` / `prompt_template_group.update` / `prompt_template_group.delete`（`targetType = prompt_template_group`）、`prompt_feature_prompt.update`（`targetType = prompt_feature_prompt`）；快照内容与事务规则见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md) 规则 7「管理接口、校验与审计」。
-9. 只读边界：生成任务（D15）、存储与文件（D16）、模型资源、健康页均为只读；任务页不提供取消 / 重试 / 删除（D15 已确认仅只读）；存储页仅展示观测与策略摘要，不提供任何维护写入口，存储维护与后端迁移仍走 CLI（D16 已确认）。
+9. 只读边界：生成任务（D15）、存储与文件（D16）、模型资源、健康页、审计日志页均为只读；任务页不提供取消 / 重试 / 删除（D15 已确认仅只读）；存储页仅展示观测与策略摘要，不提供任何维护写入口，存储维护与后端迁移仍走 CLI（D16 已确认）；审计日志页仅查询与查看既有记录，不提供导出、删除、修改或实时刷新，详细契约见 [admin-audit-log-viewer.md](admin-audit-log-viewer.md)。
 10. 用户配额覆盖（已确认，D7）：在全局默认 `storage.quota.default_mb` 之外，用户管理可对单个用户设置专属存储配额：
     - 生效值：`users.quota_bytes` 非 NULL 时取该值，NULL 时跟随全局默认（`storage.quota.default_mb × 1024 × 1024`，沿用 [storage-user-quota.md](../storage/storage-user-quota.md) 规则 2「配额值承载（已确认决策 2）」的 `COALESCE(user, global)` 形状）。覆盖值以 MB 编辑、换算为字节存入 `quota_bytes`（整数 ≥ 0，上限同全局默认的配额上限换算）；`0` = 不限量（沿用全局哨兵语义）。
     - 判定与可见性：`server/services/storage/quota.ts` 的配额值按用户级联，上传（直传 ticket / complete、中转）、生成 / 编辑提交门槛与 `/api/auth/me` 的 storage 摘要三处同源使用该用户的有效配额；写入后下一请求即生效（全局默认随 D3 热更新生效）；降低配额只封增量，不删数据、不踢会话、不影响既有内容读取（超限语义沿用 [storage-user-quota.md](../storage/storage-user-quota.md) 规则 4「超限语义与并发立场」）。
