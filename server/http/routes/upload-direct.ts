@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { ZodType } from "zod";
 
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { logger } from "@server/core/logger";
 import { failCode, ok } from "@server/core/response";
 import { requireUploadUser, uploadConcurrencyLease, type UploadEnv } from "@server/http/middleware/upload";
@@ -42,12 +43,8 @@ function directHandler<T>(
   run: (userId: number, data: T) => Promise<unknown>,
 ) {
   return async (c: Context<UploadEnv>) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return failCode(400, "common.invalid_json");
-    }
+    const body = await readJsonBody(c);
+    if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
     const parsed = schema.safeParse(body);
     if (!parsed.success) return failCode(422, "common.invalid_request");
     try {

@@ -475,6 +475,21 @@ describe("AdminStoragePage", () => {
     await waitFor(() => expect(screen.queryByText("快照已过期")).not.toBeInTheDocument());
   });
 
+  it("断线重连不自动重新请求（refetchOnReconnect=false），仅手动刷新", async () => {
+    mocks.getStorage.mockResolvedValue(STORAGE_FIXTURE);
+    renderPage();
+
+    expect(await screen.findByText("对象存储用量")).toBeInTheDocument();
+    expect(mocks.getStorage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mocks.getStorage).toHaveBeenCalledTimes(1);
+  });
+
   it("首次加载失败时展示错误态与重试", async () => {
     mocks.getStorage
       .mockRejectedValueOnce(new Error("network down"))

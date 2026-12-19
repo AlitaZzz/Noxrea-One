@@ -398,7 +398,7 @@ function LinkedScaleField({
   const { t } = useTranslation();
   const label = t("timeline.inspector.scale");
   const resetLabel = t("timeline.inspector.resetField", { label });
-  const sliderLabel = `${label}滑杆`;
+  const sliderLabel = t("timeline.inspector.sliderLabel", { label });
   const keyframeState = keyframes?.stateOf("transform.scaleX") ?? null;
   const fieldEditable = editable && (!keyframeState?.animated || keyframes?.inside === true);
   const current = toScalePercent(transform.scaleX);

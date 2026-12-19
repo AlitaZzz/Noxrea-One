@@ -13,6 +13,7 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { Field, FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ASSET_FOLDER_NAME_MAX_LENGTH } from "@/entities/asset";
 
 interface Props {
   open: boolean;
@@ -57,15 +58,15 @@ export default function CreateFolderDialog({ open, onClose, onCreate }: Props) {
             <Input
               id="asset-folder-name"
               value={name}
-              onChange={(e) => { setName(e.target.value.slice(0, 20)); setError(""); }}
+              onChange={(e) => { setName(e.target.value.slice(0, ASSET_FOLDER_NAME_MAX_LENGTH)); setError(""); }}
               onKeyDown={(e) => { if (e.key === "Enter") void handleCreate(); }}
               placeholder={t("asset.folderNamePlaceholder")}
-              maxLength={20}
+              maxLength={ASSET_FOLDER_NAME_MAX_LENGTH}
               aria-invalid={error ? true : undefined}
             />
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               {error ? <p className="text-destructive">{error}</p> : <span />}
-              <span>{name.length} / 20</span>
+              <span>{name.length} / {ASSET_FOLDER_NAME_MAX_LENGTH}</span>
             </div>
           </Field>
         </FieldGroup>

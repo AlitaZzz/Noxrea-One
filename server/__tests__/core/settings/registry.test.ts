@@ -6,7 +6,7 @@
 import { MAX_QUOTA_MB, quotaMbToBytes } from "@leosa/shared/quota";
 import { describe, expect, it } from "vitest";
 
-import { SETTING_DEFS, type SettingKey } from "@server/core/settings/registry";
+import { SETTING_DEFS, settingValueText, type SettingKey } from "@server/core/settings/registry";
 
 const KEYS = Object.keys(SETTING_DEFS) as SettingKey[];
 
@@ -48,7 +48,7 @@ describe("设置注册表元数据", () => {
   it("全部默认值按注册表 schema 可解析且往返一致", () => {
     for (const key of KEYS) {
       const def = SETTING_DEFS[key];
-      const raw = String(def.default);
+      const raw = settingValueText(def.default);
       const parsed = def.schema.safeParse(raw);
       expect(parsed.success, `${key} 默认值 ${JSON.stringify(raw)} 应合法`).toBe(true);
       if (parsed.success) expect(parsed.data, `${key} 默认值应往返一致`).toEqual(def.default);
@@ -119,5 +119,13 @@ describe("设置注册表元数据", () => {
     expect(Number.isSafeInteger(quotaMbToBytes(MAX_QUOTA_MB))).toBe(true);
     expect(Number.isSafeInteger(quotaMbToBytes(MAX_QUOTA_MB + 1))).toBe(false);
     expect(MAX_QUOTA_MB).toBeGreaterThan(0);
+  });
+
+  it("settingValueText：数值展开科学计数法，其余值原样 String()", () => {
+    expect(settingValueText(1e-7)).toBe("0.0000001");
+    expect(settingValueText(0.5)).toBe("0.5");
+    expect(settingValueText(60)).toBe("60");
+    expect(settingValueText(true)).toBe("true");
+    expect(settingValueText("s3")).toBe("s3");
   });
 });

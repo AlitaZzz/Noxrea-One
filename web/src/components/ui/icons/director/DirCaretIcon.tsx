@@ -25,5 +25,3 @@ export function DirCaretIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirCaretIcon;

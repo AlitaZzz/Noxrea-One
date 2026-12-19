@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@/lib/i18n/config";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminFeaturePromptItem } from "@/features/admin/types";
@@ -54,6 +54,18 @@ function renderSheet(feature: AdminFeaturePromptItem = ANGLED_FEATURE) {
 
 function bodyTextarea(): HTMLTextAreaElement {
   return screen.getByLabelText("功能提示词正文") as HTMLTextAreaElement;
+}
+
+/**
+ * 抽屉同时提供右上角图标关闭与底部「关闭」按钮，两者可访问名称相同；
+ * 需要点击底部按钮（触发未保存确认等业务路径）时按 outline 样式区分。
+ */
+function footerCloseButton(container: HTMLElement = document.body): HTMLElement {
+  const button = within(container)
+    .getAllByRole("button", { name: "关闭" })
+    .find((candidate) => candidate.dataset.variant === "outline");
+  if (!button) throw new Error("footer close button not found");
+  return button;
 }
 
 afterEach(async () => {
@@ -204,12 +216,12 @@ describe("AdminFeaturePromptSheet 正文与占位符契约", () => {
   it("未保存关闭需二次确认，无修改直接关闭", () => {
     const { onClose } = renderSheet();
 
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(onClose).toHaveBeenCalledTimes(1);
     onClose.mockClear();
 
     fireEvent.change(bodyTextarea(), { target: { value: "AB{{viewpoint}}CD{{pitch}}EF{{distance}}!" } });
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
     expect(
@@ -221,7 +233,7 @@ describe("AdminFeaturePromptSheet 正文与占位符契约", () => {
     expect(bodyTextarea()).toHaveValue("AB{{viewpoint}}CD{{pitch}}EF{{distance}}!");
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });

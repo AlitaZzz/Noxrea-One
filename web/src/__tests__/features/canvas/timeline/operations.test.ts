@@ -40,7 +40,6 @@ import {
   moveClipToIndex,
   moveClipToTrack,
   moveMoveGroup,
-  moveOverlayTrack,
   primaryTrackTargetIndex,
   removeSource,
   setClipMuted,
@@ -48,7 +47,6 @@ import {
   setClipVolume,
   setTrackHidden,
   setTrackMuted,
-  setTrackVolume,
   setVisualClipProperties,
   splitClip,
   timelineAudioInsertIndexAtDisplayBoundary,
@@ -1182,15 +1180,6 @@ describe("轨道操作", () => {
     ]);
     expect(many.tracks[6].kind).toBe("audio");
   });
-
-  it("视频轨上移/下移只调整视频轨相对顺序", () => {
-    const base = createEmptyTimelineData();
-    const second = expectOk(addTimelineTrack(base, "video"));
-    const [first, third, audio] = second.data.tracks;
-    expect(second.data.tracks.map((track) => track.id)).toEqual([first.id, third.id, audio.id]);
-    expect(moveOverlayTrack(second.data, first.id, -1)).toEqual({ ok: false, reason: "track-missing" });
-    expect(moveOverlayTrack(second.data, third.id, -1)).toEqual({ ok: false, reason: "track-missing" });
-  });
 });
 
 describe("统一覆盖层定位插入（10.24.3）", () => {
@@ -1713,8 +1702,15 @@ describe("已有片段跨轨移动", () => {
     const configured = setup("video", 4);
     const second = addSecondTrack(configured.data, "video");
     const trackMuted = expectOk(setTrackMuted(second.data, second.trackId, true));
-    const trackVolume = expectOk(setTrackVolume(trackMuted.data, second.trackId, 0.3));
-    const addedA = expectOk(addClip(trackVolume.data, configured.sourceId, configured.videoTrackId, 0));
+    const withTrackProps = {
+      ...trackMuted.data,
+      tracks: trackMuted.data.tracks.map((track) => (
+        track.id === second.trackId && track.kind !== "text"
+          ? { ...track, volume: 0.3 }
+          : track
+      )),
+    };
+    const addedA = expectOk(addClip(withTrackProps, configured.sourceId, configured.videoTrackId, 0));
     const addedB = expectOk(addClip(addedA.data, configured.sourceId, configured.videoTrackId, 4));
     const addedAStart = clipsOf(addedB.data, configured.videoTrackId).find((clip) => clip.id === addedA.clipId)?.start;
     const withProps = expectOk(setClipVolume(addedB.data, configured.videoTrackId, addedA.clipId, 0.4));

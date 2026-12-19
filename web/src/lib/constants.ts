@@ -6,12 +6,10 @@
  * 注意：本文件承载所有「运行时常量 / 函数」，类型定义请放在 lib/types/*。
  */
 // 这些纯类型下沉在 lib/types/*，避免 lib 层反向依赖 features（架构分层约束）
-import type { AssetType } from "@/lib/types/assets";
+import { ASSET_TYPES, type AssetType } from "@leosa/shared/asset";
+
 import type { ViewportState } from "@/lib/types/canvas";
-import type {
-  TaskBinding,
-  UploadState,
-} from "@/lib/types/canvas";
+import type { TaskBinding } from "@/lib/types/canvas";
 
 // Viewport
 export const DEFAULT_VIEWPORT: ViewportState = { x: 0, y: 0, zoom: 1 };
@@ -25,9 +23,6 @@ export const SEEK_MARGIN_S = 0.05;
 
 // History
 export const HISTORY_MAX_SIZE = 50;
-
-// 生成任务状态对账：服务端单次查询的 taskId 数量上限，客户端按此分批
-export const TASK_STATUS_BATCH_SIZE = 100;
 
 // Node sizing
 /** 媒体节点默认宽度（px），同时是 16:9 内容区口径的基准长边 */
@@ -117,16 +112,16 @@ export const NODE_TYPE = {
   TIMELINE: "timeline-node",
 } as const;
 
-// ── 资产分类（自 lib/types/assets.ts 迁移） ──
+// ── 资产分类（枚举单一来源：@leosa/shared/asset） ──
 export const ASSET_CATEGORIES: { key: AssetType | "all"; labelKey: string }[] = [
   { key: "all", labelKey: "asset.cat.all" },
-  { key: "character", labelKey: "asset.cat.character" },
-  { key: "scene", labelKey: "asset.cat.scene" },
-  { key: "object", labelKey: "asset.cat.object" },
-  { key: "style", labelKey: "asset.cat.style" },
-  { key: "audio", labelKey: "asset.cat.audio" },
-  { key: "other", labelKey: "asset.cat.other" },
+  ...ASSET_TYPES.map((type) => ({ key: type, labelKey: `asset.cat.${type}` })),
 ];
+
+export const ASSET_TYPE_OPTIONS: { value: AssetType; labelKey: string }[] = ASSET_TYPES.map((type) => ({
+  value: type,
+  labelKey: `asset.cat.${type}`,
+}));
 
 // ── 任务绑定 / 上传状态常量（自 lib/types/nodes.ts 迁移） ──
 
@@ -134,11 +129,6 @@ export const ASSET_CATEGORIES: { key: AssetType | "all"; labelKey: string }[] = 
 export function isGenerating(binding: TaskBinding | undefined): boolean {
   return binding?.status === "pending" || binding?.status === "processing";
 }
-
-export const UPLOAD_KEY = "upload" as const;
-
-/** 初始上传状态 */
-export const EMPTY_UPLOAD_STATE: UploadState = { uploading: false, version: 0 };
 
 // ── Node colors（原 node-colors.ts，合并至此） ──
 // 节点类型对应的语义色，用于类型图标与 handle 着色（小地图不再按类型区分颜色）。
@@ -271,7 +261,7 @@ export const VALID_CONNECTION_OUTPUTS: Record<string, readonly string[]> = {
   [NODE_TYPE.AUDIO]: [NODE_TYPE.TEXT, NODE_TYPE.AUDIO, NODE_TYPE.VIDEO],
 };
 
-export const VALID_CONNECTION_INPUTS: Record<string, readonly string[]> = {
+const VALID_CONNECTION_INPUTS: Record<string, readonly string[]> = {
   [NODE_TYPE.TEXT]:  [NODE_TYPE.TEXT, NODE_TYPE.AUDIO, NODE_TYPE.IMAGE, NODE_TYPE.VIDEO],
   [NODE_TYPE.IMAGE]: [NODE_TYPE.TEXT, NODE_TYPE.IMAGE],
   [NODE_TYPE.VIDEO]: [NODE_TYPE.TEXT, NODE_TYPE.IMAGE, NODE_TYPE.AUDIO, NODE_TYPE.VIDEO],
@@ -292,11 +282,6 @@ export function canConnect(sourceType: string | undefined, targetType: string | 
 export function canConnectToInput(inputType: string | undefined, sourceType: string | undefined): boolean {
   if (!inputType || !sourceType) return false;
   return VALID_CONNECTION_INPUTS[inputType]?.includes(sourceType) ?? false;
-}
-
-export function getNodeColor(type: string | undefined): string {
-  if (!type) return DEFAULT_NODE_COLOR;
-  return NODE_TYPE_COLOR[type] ?? DEFAULT_NODE_COLOR;
 }
 
 // ── 分组节点配色 ──
@@ -364,5 +349,3 @@ export const EventNames = {
   /** 取消编组 */
   CANVAS_UNGROUP_NODES: "canvas:ungroup-nodes",
 } as const;
-
-export type EventName = (typeof EventNames)[keyof typeof EventNames];

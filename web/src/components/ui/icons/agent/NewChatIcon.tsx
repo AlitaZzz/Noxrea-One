@@ -37,5 +37,3 @@ export function NewChatIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default NewChatIcon;

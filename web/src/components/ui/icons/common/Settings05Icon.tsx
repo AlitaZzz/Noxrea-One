@@ -27,5 +27,3 @@ export function Settings05Icon({ className, style, ...props }: ComponentProps<"s
     </svg>
   );
 }
-
-export default Settings05Icon;

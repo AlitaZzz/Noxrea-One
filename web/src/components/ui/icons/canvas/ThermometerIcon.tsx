@@ -25,5 +25,3 @@ export function ThermometerIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ThermometerIcon;

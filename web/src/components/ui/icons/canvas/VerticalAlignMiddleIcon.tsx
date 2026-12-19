@@ -27,5 +27,3 @@ export function VerticalAlignMiddleIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VerticalAlignMiddleIcon;

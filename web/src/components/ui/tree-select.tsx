@@ -1,6 +1,7 @@
 "use client";
 
 import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ChevronDownIcon, CloseOutlined, RightOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
@@ -57,6 +58,7 @@ export function TreeSelect({
   className,
   style,
 }: TreeSelectProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(expandAll ? collectBranchValues(nodes) : []));
@@ -91,7 +93,7 @@ export function TreeSelect({
               type="button"
               variant="ghost"
               size="icon-xs"
-              aria-label={isExpanded ? "Collapse" : "Expand"}
+              aria-label={isExpanded ? t("common.collapse") : t("common.expand")}
               onClick={() => toggleExpanded(node)}
             >
               {isExpanded ? <ChevronDownIcon /> : <RightOutlined />}
@@ -137,7 +139,7 @@ export function TreeSelect({
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label="Clear"
+            aria-label={t("common.clear")}
             className="absolute right-7 top-1/2 z-10 -translate-y-1/2"
             onClick={() => onChange?.(undefined)}
           >
@@ -159,7 +161,7 @@ export function TreeSelect({
               onChange={(event) => { setQuery(event.target.value); onSearch?.(event.target.value); }}
             />
           )}
-          {visibleNodes.length ? <ul id="tree-select-options" className="space-y-px p-1" role="tree">{renderNodes(visibleNodes)}</ul> : (emptyContent ?? <div className="p-5 text-center text-sm text-muted-foreground">No data</div>)}
+          {visibleNodes.length ? <ul id="tree-select-options" className="space-y-px p-1" role="tree">{renderNodes(visibleNodes)}</ul> : (emptyContent ?? <div className="p-5 text-center text-sm text-muted-foreground">{t("common.noData")}</div>)}
         </div>
       </PopoverContent>
     </Popover>

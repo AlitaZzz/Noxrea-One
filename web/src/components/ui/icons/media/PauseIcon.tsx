@@ -24,5 +24,3 @@ export function PauseIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default PauseIcon;

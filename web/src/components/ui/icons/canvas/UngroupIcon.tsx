@@ -31,5 +31,3 @@ export function UngroupIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default UngroupIcon;

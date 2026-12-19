@@ -20,18 +20,10 @@ import { UpdateNodeIcon } from "@/components/ui/AppIcon";
 import { ViewportFocusIcon } from "@/components/ui/AppIcon";
 import type { ToolCallView } from "@/features/canvas/agent/types";
 import { expandGroupDeletionIds } from "@/features/canvas/agent/utils/confirm-selection";
+import { nodeLabelOf } from "@/features/canvas/agent/utils/node-display";
+import { NODE_KIND_I18N } from "@/features/canvas/NodeTypeDisplayMeta";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import i18n from "@/lib/i18n/config";
-
-/** 节点 kind → i18n key（与画布元素面板共用 node.* 文案） */
-const KIND_KEYS: Record<string, string> = {
-  text: "node.text",
-  image: "node.image",
-  video: "node.video",
-  audio: "node.audio",
-  director: "node.director",
-  group: "node.group",
-};
 
 /** 终止性工具：调用后本轮任务即完成（不续轮、历史折叠为回合收尾）。
     与 server definitions.ts 的 terminal 标志保持同步，由 consistency.test 锁定 */
@@ -41,13 +33,11 @@ export const TERMINAL_TOOLS = new Set<string>(["message_user"]);
     与 server definitions.ts 的 promoteTextToContent 标志保持同步，由 consistency.test 锁定 */
 export const PROMOTE_TEXT_TOOLS = new Set<string>(["message_user"]);
 
-const kindName = (k: string): string => (KIND_KEYS[k] ? i18n.t(KIND_KEYS[k]) : k);
+const kindName = (k: string): string => (NODE_KIND_I18N[k] ? i18n.t(NODE_KIND_I18N[k]) : k);
 
 /** 按节点 id 查标题；查不到回退 id 前 6 位 */
 function nodeLabel(id: string): string {
-  const node = useCanvasStore.getState().nodes.find((n) => n.id === id);
-  const label = node?.data?.label;
-  return typeof label === "string" && label ? label : id.slice(0, 6);
+  return nodeLabelOf(useCanvasStore.getState().nodes.find((n) => n.id === id), id);
 }
 
 /** 带书名号的节点引用；无 id 时回退到「节点」 */
@@ -181,7 +171,9 @@ export const TOOL_META: Record<string, ToolMeta> = {
     describe: (args) => {
       const ids = asArray(args.nodeIds);
       if (ids.length === 0) return i18n.t("agent.tool.readNodes");
-      const shown = ids.slice(0, 3).map((id) => i18n.t("agent.tool.nodeLabel", { label: nodeLabel(String(id)) })).join("、");
+      const shown = ids.slice(0, 3)
+        .map((id) => i18n.t("agent.tool.nodeLabel", { label: nodeLabel(String(id)) }))
+        .join(i18n.t("agent.tool.listSeparator"));
       const more = ids.length > 3 ? i18n.t("agent.tool.readNodesMore", { count: ids.length }) : "";
       return i18n.t("agent.tool.readNodesList", { labels: shown, more });
     },
@@ -193,7 +185,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
 };
 
 /** 解析工具调用参数 JSON（容错：非法或为空按空对象） */
-export function parseToolArgs(call: Pick<ToolCallView, "args">): Record<string, unknown> {
+function parseToolArgs(call: Pick<ToolCallView, "args">): Record<string, unknown> {
   try {
     const parsed = JSON.parse(call.args || "{}");
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};

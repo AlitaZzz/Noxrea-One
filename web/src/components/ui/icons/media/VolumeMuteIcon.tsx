@@ -27,5 +27,3 @@ export function VolumeMuteIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VolumeMuteIcon;

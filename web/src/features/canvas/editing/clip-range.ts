@@ -4,11 +4,13 @@
  * 交互逻辑分属各面板（视频走雪碧图+代理，音频走 wavesurfer）。
  */
 
+import { CLIP_MIN_DURATION_S } from "@leosa/shared/media-edit";
+
 import { SEEK_MARGIN_S } from "@/lib/constants";
 import { clamp01 } from "@/lib/utils/number";
 
-/** 最小区间（s）：拖动与键盘步进都被钳住，防止截出过短片段 */
-export const MIN_RANGE_S = 0.5;
+/** 最小区间（s）：共享服务端下限；拖动与键盘步进都被钳住，防止截出过短片段 */
+export const MIN_RANGE_S = CLIP_MIN_DURATION_S;
 /** 初始区间时长：片长的 20%，钳在 [1s, 30s]——短视频不至于一选选走大半部，
     长视频的默认选区也不至于窄到看不清（8 分钟片 5s 只占 1%） */
 const INITIAL_RANGE_RATIO = 0.2;

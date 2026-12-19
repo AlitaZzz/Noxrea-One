@@ -21,5 +21,3 @@ export function Grid4Icon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default Grid4Icon;

@@ -20,7 +20,8 @@ const mocks = vi.hoisted(() => ({
   items: [] as AssetItem[],
 }));
 
-vi.mock("@/entities/asset", () => ({
+vi.mock("@/entities/asset", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/entities/asset")>()),
   useAssetFolders: () => [],
   useAssetLibrary: () => ({
     items: mocks.items,
@@ -169,7 +170,8 @@ describe("AssetsDialog 插入契约", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "toggle-a" }));
     fireEvent.click(screen.getByRole("button", { name: "toggle-b" }));
-    fireEvent.click(screen.getByRole("button", { name: /asset\.addToCanvas/ }));
+    // 批量条中的插入 / 下载 / 删除按钮使用同一 withCount 文案模板；第一个为批量插入
+    fireEvent.click(screen.getAllByRole("button", { name: /common\.withCount/ })[0]);
 
     expect(onInsertAssets).toHaveBeenCalledTimes(1);
     expect(onInsertAssets).toHaveBeenCalledWith([mocks.items[0], mocks.items[1]]);
@@ -181,7 +183,7 @@ describe("AssetsDialog 插入契约", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "toggle-a" }));
 
-    expect(screen.queryAllByRole("button", { name: /asset\.addToCanvas/ })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /common\.withCount/ })).toHaveLength(0);
     expect(onInsertAssets).not.toHaveBeenCalled();
   });
 });

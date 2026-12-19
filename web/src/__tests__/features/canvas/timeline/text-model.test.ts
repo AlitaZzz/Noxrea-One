@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  clampTimelineTextStyle,
   createEmptyTimelineData,
   createTimelineClipTransform,
   createTimelineTextStyle,
@@ -266,7 +265,7 @@ describe("时间线文本数据契约（v12）", () => {
     }))).ok).toBe(false);
   });
 
-  it("v12 原样读取竖排样式与非活动轴值，写入端 clamp 按书写模式归一", () => {
+  it("v12 原样读取竖排样式与非活动轴值", () => {
     const base = createEmptyTimelineData();
     const parsed = parseOk(documentWith([
       ...base.tracks,
@@ -285,21 +284,6 @@ describe("时间线文本数据契约（v12）", () => {
       writingMode: "vertical",
       textAlign: "left",
       verticalAlign: "bottom",
-    });
-
-    expect(clampTimelineTextStyle(clip.style)).toMatchObject({
-      writingMode: "vertical",
-      textAlign: "center",
-      verticalAlign: "bottom",
-    });
-    expect(clampTimelineTextStyle({
-      ...createTimelineTextStyle(1080),
-      verticalAlign: "top",
-      textAlign: "left",
-    })).toMatchObject({
-      writingMode: "horizontal",
-      textAlign: "left",
-      verticalAlign: "middle",
     });
   });
 

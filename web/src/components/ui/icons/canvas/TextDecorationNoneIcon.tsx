@@ -26,5 +26,3 @@ export function TextDecorationNoneIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default TextDecorationNoneIcon;

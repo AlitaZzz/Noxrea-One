@@ -21,5 +21,3 @@ export function StopIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default StopIcon;

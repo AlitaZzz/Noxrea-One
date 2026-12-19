@@ -12,10 +12,13 @@ import { Hono } from "hono";
 import { Readable } from "node:stream";
 
 import { buildManagedFileQueryUrl } from "@leosa/shared/url";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { logEvent } from "@server/core/logger/utils";
 import { metrics } from "@server/core/metrics";
 import { failCode, ok } from "@server/core/response";
 import { requireSessionRead, resolveByteReadCredential } from "@server/http/file-read-auth";
+import { parsePositiveInt } from "@server/http/route-params";
+import { parseByteRange } from "@server/http/byte-range";
 import {
   attachmentDisposition,
   buildFileResponseHeaders,
@@ -92,9 +95,7 @@ router.get("/api/files/*", async (c) => {
   const credential = await resolveByteReadCredential(request, requestedKey);
   if (!credential.ok) return credential.sessionErrorResponse;
 
-  const w = c.req.query("w");
-  const parsedWidth = w ? parseInt(w, 10) : NaN;
-  const width = Number.isNaN(parsedWidth) || parsedWidth <= 0 ? undefined : parsedWidth;
+  const width = parsePositiveInt(c.req.query("w")) ?? undefined;
 
   const prepared = await prepareFileRead(requestedKey, width, request.signal, credential);
   if (!prepared.ok) return readFailureResponse(prepared.failure);
@@ -122,39 +123,35 @@ router.get("/api/files/*", async (c) => {
 
   const backend = getStorageBackend();
 
-  // Range 请求支持（视频 seek 依赖）
+  // Range 请求支持（视频 seek 依赖）：语法解析集中到 parseByteRange（RFC 9110 单区间）
   const rangeHeader = request.headers.get("Range");
   if (rangeHeader) {
-    const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);
-    if (match) {
-      const start = parseInt(match[1], 10);
-      const end = match[2]
-        ? parseInt(match[2], 10)
-        : read.stat.size - 1;
+    const parsedRange = parseByteRange(rangeHeader, read.stat.size);
 
-      if (start >= read.stat.size || end < start) {
-        // 416 附带 Content-Range: bytes */size（RFC 9110），便于客户端探测真实大小
-        const failHeaders = new Headers(headers);
-        failHeaders.delete("Content-Length");
-        failHeaders.set("Content-Range", `bytes */${read.stat.size}`);
-        failHeaders.set("Cache-Control", "no-store");
-        return new Response(null, { status: 416, headers: failHeaders });
-      }
+    if (parsedRange.kind === "unsatisfiable") {
+      // 416 附带 Content-Range: bytes */size（RFC 9110），便于客户端探测真实大小
+      const failHeaders = new Headers(headers);
+      failHeaders.delete("Content-Length");
+      failHeaders.set("Content-Range", `bytes */${read.stat.size}`);
+      failHeaders.set("Cache-Control", "no-store");
+      return new Response(null, { status: 416, headers: failHeaders });
+    }
 
-      const actualEnd = Math.min(end, read.stat.size - 1);
-      const chunkSize = actualEnd - start + 1;
+    if (parsedRange.kind === "range") {
+      const { start, end } = parsedRange;
+      const chunkSize = end - start + 1;
 
       // 带上 signal：视频 seek 会频繁取消 Range 请求，
       // 没有它的话流可能不被销毁，句柄悬挂，Windows 上表现为文件被锁
       const stream = Readable.toWeb(
         await backend.get(read.objectKey, {
-          range: { start, end: actualEnd },
+          range: { start, end },
           signal: request.signal,
         }),
       );
 
       headers.set("Content-Length", String(chunkSize));
-      headers.set("Content-Range", `bytes ${start}-${actualEnd}/${read.stat.size}`);
+      headers.set("Content-Range", `bytes ${start}-${end}/${read.stat.size}`);
 
       return new Response(stream, { status: 206, headers });
     }
@@ -305,12 +302,8 @@ router.post("/api/files/access", async (c) => {
   const credential = await requireSessionRead(request);
   if (!credential.ok) return credential.sessionErrorResponse;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   // key 的类型与长度是请求体契约（400）；键域合法性属于读管线（逐条 404），
   // 两者分开：前者是客户端错误，后者与「对象不存在」同响应

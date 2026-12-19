@@ -370,6 +370,25 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskSummary（真实 PostgreSQL 
     ]);
   });
 
+  it("未登记的未知历史状态计入 total（与列表 total 一致），但不进入 byStatus 状态分解", async () => {
+    const user = await seedUser({ username: "alice" });
+    await seedTask({ id: "known", userId: user.id, type: "image", status: "completed" });
+    await seedTask({ id: "legacy", userId: user.id, type: "image", status: "queued_legacy" });
+
+    const summary = await getAdminTaskSummary({ range: "all" });
+    expect(summary.total).toBe(2);
+    expect(summary.byStatus).toEqual({
+      pending: 0,
+      processing: 0,
+      completed: 1,
+      failed: 0,
+      cancelled: 0,
+    });
+
+    const list = await listAdminTasks({ page: 1, pageSize: 20, range: "all" });
+    expect(list.total).toBe(summary.total);
+  });
+
   it("失败分类最多返回 10 项", async () => {
     const user = await seedUser({ username: "alice" });
     for (let index = 1; index <= 12; index += 1) {

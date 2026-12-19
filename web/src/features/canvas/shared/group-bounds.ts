@@ -157,7 +157,7 @@ export function computeFittedGroupRect(
  * dx/dy 为组框原点位移量（新原点 − 旧原点）。无位移时原引用返回。
  * 唯一直接调用方：refitGroupRects（归属变化与组落点创建共用，见其注释）。
  */
-export function shiftGroupMembers(
+function shiftGroupMembers(
   nodes: AnyNode[],
   groupId: string,
   dx: number,
@@ -286,7 +286,7 @@ export function findGroupAtPoint(
 }
 
 /** Indexed lookup used exclusively during an active drag interaction. */
-export function findIndexedGroupAtPoint(
+function findIndexedGroupAtPoint(
   index: GroupHitIndex,
   point: { x: number; y: number },
 ): string | undefined {

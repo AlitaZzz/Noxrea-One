@@ -1,15 +1,23 @@
 /**
  * 上传格式白名单的前端单源。
  *
- * 权威来源是服务端 /api/files/upload-limits（ALLOWED_FORMATS），
- * 应用启动时拉取并缓存；缓存未就绪的窗口内用 FALLBACK_UPLOAD_FORMATS 兜底
- * （镜像服务端当前白名单，格式变更只应改服务端并同步此处）。
+ * 权威来源是服务端 /api/files/upload-limits（UPLOAD_FORMATS），
+ * 应用启动时拉取并缓存；缓存未就绪的窗口内用共享契约的默认值兜底。
+ * 格式白名单与默认限制定义在 `shared/upload`，前后端共用同一份定义。
  * 所有「按扩展名判定媒体类型 / 构造 accept」的代码都必须经过本模块，
  * 禁止再各自维护扩展名列表。
  */
+import {
+  DEFAULT_UPLOAD_BATCH_MAX_MB,
+  DEFAULT_UPLOAD_MAX_BATCH_FILES,
+  DEFAULT_UPLOAD_MAX_FILE_MB,
+  UPLOAD_FORMATS,
+  type UploadMediaCategory,
+} from "@leosa/shared/upload";
+
 import { api } from "@/lib/api/client";
 
-export type MediaCategory = "image" | "video" | "audio";
+export type MediaCategory = UploadMediaCategory;
 
 export interface UploadFormats {
   image: string[];
@@ -27,20 +35,20 @@ export interface UploadLimits {
 }
 
 const FALLBACK_UPLOAD_FORMATS: UploadFormats = {
-  image: ["png", "jpg", "jpeg", "gif", "webp", "avif"],
-  video: ["mp4", "webm", "mov", "avi", "mkv"],
-  audio: ["mp3", "wav", "ogg", "m4a", "aac", "flac", "webm"],
+  image: [...UPLOAD_FORMATS.image],
+  video: [...UPLOAD_FORMATS.video],
+  audio: [...UPLOAD_FORMATS.audio],
 };
 
 /**
- * 服务端限制未就绪时的兜底值（镜像当前默认配置，变更只应改服务端并同步此处）。
+ * 服务端限制未就绪时的兜底值（来自 @leosa/shared/upload 的共享默认值，与服务端默认配置同源）。
  * 与 FALLBACK_UPLOAD_FORMATS 同源：所有「服务端限制拿不到时」的代码都经过这里，
  * 不再各自散落半形状的兜底对象。
  */
 export const FALLBACK_UPLOAD_LIMITS: UploadLimits = {
-  maxSizeMb: 100,
-  maxBatchFiles: 20,
-  maxBatchBytes: 128 * 1024 * 1024,
+  maxSizeMb: DEFAULT_UPLOAD_MAX_FILE_MB,
+  maxBatchFiles: DEFAULT_UPLOAD_MAX_BATCH_FILES,
+  maxBatchBytes: DEFAULT_UPLOAD_BATCH_MAX_MB * 1024 * 1024,
   formats: FALLBACK_UPLOAD_FORMATS,
   mode: "relay",
 };

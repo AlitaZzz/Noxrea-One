@@ -35,5 +35,3 @@ export function ShortcutIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ShortcutIcon;

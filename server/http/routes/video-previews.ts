@@ -11,7 +11,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
 
+import {
+  clampMediaPreviewPollMs,
+  MEDIA_PREVIEW_POLL_DEFAULT_MS,
+} from "@leosa/shared/media-preview";
 import { hashFromStorageKey, isStorageKey } from "@leosa/shared/url";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { failCode, ok } from "@server/core/response";
 import { authenticateRequest } from "@server/http/middleware/auth";
 import { isKeyOwner } from "@server/services/storage/ownership";
@@ -49,10 +54,6 @@ const previewRequestSchema = z
   .strict();
 
 const RETRY_DEDUPE_TTL_SECONDS = 10;
-const POLL_DEFAULT_MS = 1_500;
-const POLL_MIN_MS = 1_000;
-const POLL_MAX_MS = 5_000;
-
 const router = new Hono();
 
 /** 错误码 → API retryable；与 Spec 3.5 的映射一致，不按状态猜测。 */
@@ -67,9 +68,9 @@ function isRetryableError(code: string | null): boolean {
 function pollAfterMs(row: MediaRendition, now = Date.now()): number {
   if (row.status === "pending" && row.notBefore) {
     const remaining = row.notBefore.getTime() - now;
-    return Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, remaining));
+    return clampMediaPreviewPollMs(remaining);
   }
-  return POLL_DEFAULT_MS;
+  return MEDIA_PREVIEW_POLL_DEFAULT_MS;
 }
 
 function failedPayload(row: MediaRendition) {
@@ -139,12 +140,8 @@ router.post("/api/files/video-previews", async (c) => {
   const auth = await authenticateRequest(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
   const parsed = previewRequestSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
 

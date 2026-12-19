@@ -7,8 +7,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { ASSET_PAGE_SIZE } from "./constants";
 import { useAssetLibraryVersion } from "./selectors";
-import { ASSET_PAGE_SIZE, encodeAssetCursor, fetchAssetPage } from "./store";
+import { encodeAssetCursor, fetchAssetPage } from "./store";
 import type { AssetItem, AssetScope, AssetType } from "./types";
 
 /** 资产库查询条件；categories 为空数组表示“全部类型”。 */

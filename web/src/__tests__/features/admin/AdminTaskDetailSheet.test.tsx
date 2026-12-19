@@ -314,7 +314,8 @@ describe("AdminTaskDetailSheet", () => {
     expect(await screen.findByText("加载失败")).toBeInTheDocument();
     expect(screen.getByText("任务不存在")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /重试/ })).toBeInTheDocument();
-    await waitFor(() => expect(mocks.getTask).toHaveBeenCalledWith("missing-task"));
+    await waitFor(() => expect(mocks.getTask.mock.calls[0]?.[0]).toBe("missing-task"));
+    expect(mocks.getTask.mock.calls[0]?.[1]).toBeInstanceOf(AbortSignal);
   });
 
   it("已有数据刷新失败时保留详情并提示刷新失败，可重试", async () => {

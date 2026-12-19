@@ -154,3 +154,13 @@ export function resolveFileUrl(value: string | null | undefined): string | null 
   if (!value) return null;
   return isStorageKey(value) ? buildManagedFileUrl(value) : value;
 }
+
+/** 是否为语法合法的 http(s) URL（拒绝畸形串与其他协议；DNS/内网校验由 SSRF 防护负责） */
+export function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}

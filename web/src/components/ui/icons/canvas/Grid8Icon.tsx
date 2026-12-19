@@ -25,5 +25,3 @@ export function Grid8Icon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default Grid8Icon;

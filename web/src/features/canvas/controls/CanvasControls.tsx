@@ -37,11 +37,11 @@ import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { savePreference, useCurrentUser } from "@/entities/user";
+import { CanvasShortcutsHelp } from "@/features/canvas/controls/CanvasShortcutsHelp";
 import { useCanvasPorts } from "@/features/canvas/root/CanvasPortsContext";
 import { useCanvasShell } from "@/features/canvas/root/CanvasShellContext";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { MAX_ZOOM,MIN_ZOOM } from "@/lib/constants";
-import { modKey } from "@/lib/platform";
 
 function LanguageToggle() {
   const { t, i18n } = useTranslation();
@@ -204,25 +204,7 @@ function CanvasControls() {
             </PopoverTrigger>
           </TooltipTrigger><TooltipContent>{t("shortcuts.title")}</TooltipContent></Tooltip>
         <PopoverContent side="top" align="center" className="w-auto p-6">
-          <div className="flex gap-10 select-none text-muted-foreground">
-            {[
-              { title: t("shortcuts.zoom"), items: [[modKey("="), t("shortcuts.desc.zoomin")], [modKey("-"), t("shortcuts.desc.zoomout")], [modKey("0"), t("shortcuts.desc.reset")], [t("shortcuts.key.scroll"), t("shortcuts.desc.scroll")]] },
-              { title: t("shortcuts.pan"), items: [[t("shortcuts.key.spaceDrag"), t("shortcuts.desc.pan")], [t("shortcuts.key.middleDrag"), t("shortcuts.desc.pan")]] },
-              { title: t("shortcuts.edit"), items: [[t("shortcuts.key.drag"), t("shortcuts.desc.selectRegion")], [modKey("C"), t("shortcuts.desc.copy")], [modKey("V"), t("shortcuts.desc.paste")], [modKey("Z"), t("shortcuts.desc.undo")], [modKey("Shift+Z"), t("shortcuts.desc.redo")], ["Delete", t("shortcuts.desc.delete")]] },
-              { title: t("shortcuts.group"), items: [[modKey("G"), t("shortcuts.desc.group")], [modKey("Shift+G"), t("shortcuts.desc.ungroup")]] },
-              { title: t("shortcuts.other"), items: [[modKey("A"), t("shortcuts.desc.selectall")], [modKey("M"), t("shortcuts.desc.minimap")], [t("shortcuts.key.shiftClick"), t("shortcuts.desc.multiselect")], ["Escape", t("shortcuts.desc.esc")], ["?", t("shortcuts.desc.help")]] },
-            ].map((group, i, arr) => (
-              <div key={group.title} className={`w-[200px] shrink-0 ${i < arr.length - 1 ? "border-r pr-10" : ""}`}>
-                <div className="mb-3 text-sm font-medium">{group.title}</div>
-                {group.items.map(([key, desc]) => (
-                  <div key={key} className="flex items-center justify-between gap-3 py-2">
-                    <kbd className="whitespace-nowrap rounded bg-secondary px-2.5 py-1 font-mono text-sm text-secondary-foreground">{key}</kbd>
-                    <span className="text-right text-sm">{desc}</span>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
+          <CanvasShortcutsHelp layout="popover" />
         </PopoverContent>
       </Popover>
 

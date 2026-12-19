@@ -12,7 +12,7 @@ function detectApplePlatform(): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
 
-export const isApplePlatform = detectApplePlatform();
+const isApplePlatform = detectApplePlatform();
 
 /** 快捷键主修饰键展示符号：Windows/Linux 为 Ctrl，Apple 为 ⌘ */
 export const MOD_KEY = isApplePlatform ? "⌘" : "Ctrl";

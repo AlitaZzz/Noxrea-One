@@ -21,5 +21,3 @@ export function DeepSeekIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DeepSeekIcon;

@@ -33,5 +33,3 @@ export function ThemeModeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ThemeModeIcon;

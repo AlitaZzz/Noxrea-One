@@ -3,6 +3,12 @@
  * 管理供应商及其模型清单的增删改、能力标记，
  * 支持从供应商远端拉取模型列表、读取服务商预设与模型参数配置缓存。
  */
+import {
+  hostFromBaseUrl,
+  normalizeCapability,
+  type ProviderProtocol,
+  resolveModelUiRaw,
+} from "@leosa/shared/model-config";
 import { isRecord } from "@leosa/shared/object";
 import { stripTrailingSlash } from "@leosa/shared/url";
 import { create } from "zustand";
@@ -10,48 +16,43 @@ import { create } from "zustand";
 import { ApiError } from "@/lib/api/client";
 import { parseErrorBody, resolveApiError } from "@/lib/api/error-message";
 import { modelApi } from "@/lib/api/model-api";
-import { notifyFailure, showGlobalNotification } from "@/lib/global-notification";
+import { notifyFailure, notifyFailureMessage } from "@/lib/global-notification";
 import i18n from "@/lib/i18n/config";
 import { captureSession, onSessionChange, SessionChangedError } from "@/lib/session-lifecycle";
-import type { ModelCapability, ModelParamConfig,ModelProvider, ProviderPreset } from "@/lib/types/models";
+import type { ModelCapability, ModelInfo, ModelParamConfig, ModelProvider, ProviderPreset } from "@/lib/types/models";
 
 /** 拉取远端模型列表失败：toast 统一在此弹出，调用方只处理成功分支 */
 function fetchModelsFailure(msg: string): { success: false; error: string } {
-  showGlobalNotification().error({ title: msg, placement: "bottomRight", duration: 6 });
+  notifyFailureMessage(msg);
   return { success: false, error: msg };
 }
 
-/** 从 baseUrl 解析 host（供上游通配匹配用） */
-function hostFromBaseUrl(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).hostname;
-  } catch {
-    return baseUrl;
-  }
+interface ProviderModelInput {
+  name: string;
+  capabilities: ModelCapability[];
 }
 
-/** 通配符 → 正则（带缓存：findModelParams 每次渲染都会调用，避免重复编译）。
- *  host 键支持 "|" 分隔多模式（如 "*apimart*|*exellome*"），与后端 matchHost 语义一致。 */
-const patternRegexCache = new Map<string, RegExp>();
-function patternToRegex(pattern: string): RegExp {
-  let re = patternRegexCache.get(pattern);
-  if (!re) {
-    const source = pattern
-      .split("|")
-      .map((p) => p.trim())
-      .filter(Boolean)
-      .map((p) => "^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$")
-      .join("|");
-    // 全空段（如键误写为 "|"）时无可匹配模式，用永不命中的正则与后端 matchPatternKey 对齐
-    re = new RegExp(source || "(?!)");
-    patternRegexCache.set(pattern, re);
+/** 远端模型列表与本地已有模型合并：保留仍存在的已有能力配置，新模型能力为空（重名去重）。 */
+function mergeFetchedModels(
+  existing: readonly ModelInfo[],
+  fetchedNames: readonly string[],
+): ProviderModelInput[] {
+  const fetchedSet = new Set(fetchedNames);
+  const merged: ProviderModelInput[] = [];
+  const seen = new Set<string>();
+  for (const ex of existing) {
+    if (fetchedSet.has(ex.name) && !seen.has(ex.name)) {
+      seen.add(ex.name);
+      merged.push({ name: ex.name, capabilities: ex.capabilities || [] });
+    }
   }
-  return re;
-}
-
-interface RawModelEntry {
-  id?: string;
-  name?: string;
+  for (const name of fetchedNames) {
+    if (!seen.has(name)) {
+      seen.add(name);
+      merged.push({ name, capabilities: [] });
+    }
+  }
+  return merged;
 }
 
 /**
@@ -72,7 +73,7 @@ interface ModelState {
   initialize: () => Promise<void>;
   findModelParams: (providerId: string, modelName: string, capability: string) => ModelParamConfig | null;
 
-  addProvider: (name: string, baseUrl: string, apiKey: string, protocol?: string) => Promise<boolean>;
+  addProvider: (name: string, baseUrl: string, apiKey: string, protocol?: ProviderProtocol) => Promise<boolean>;
   updateProvider: (id: string, patch: Partial<Pick<ModelProvider, "name" | "baseUrl" | "apiKey" | "protocol">>) => Promise<boolean>;
   fetchProviderApiKey: (id: string) => Promise<string>;
   deleteProvider: (id: string) => Promise<boolean>;
@@ -90,6 +91,22 @@ interface ModelState {
  * 在途引用随会话重置；失败后允许重试。
  */
 let modelInitInFlight: Promise<void> | null = null;
+
+/**
+ * 模型写操作串行队列（按供应商分键）：toggle 需在服务端往返后基于最新状态计算，
+ * 并发操作排队执行，避免后完成的请求用提前快照覆盖先完成的改动。
+ */
+const modelMutationQueues = new Map<string, Promise<void>>();
+
+function enqueueModelMutation<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const previous = modelMutationQueues.get(key) ?? Promise.resolve();
+  const result = previous.then(run);
+  const tail = result.then(() => undefined, () => undefined);
+  modelMutationQueues.set(key, tail);
+  return result.finally(() => {
+    if (modelMutationQueues.get(key) === tail) modelMutationQueues.delete(key);
+  });
+}
 
 export const useModelStore = create<ModelState>((set, get) => ({
   providers: [],
@@ -132,34 +149,22 @@ export const useModelStore = create<ModelState>((set, get) => ({
   },
 
   findModelParams: (providerId: string, modelName: string, capability: string) => {
-    const cache = get().modelParamsCache;
-    // 由 providerId 找到 baseUrl 并解析 host（用于上游通配匹配）
+    // 与后端 getModelParams 共用 shared 匹配器，保证生成面板参数与服务端实际行为不分叉。
+    // 前端/DB 能力词表为 "text"，model-ui 配置为 "llm"；入口统一归一化。
+    const normalized = normalizeCapability(capability);
     const provider = get().providers.find((c) => c.id === providerId);
-    const host = provider?.baseUrl ? hostFromBaseUrl(provider.baseUrl) : "";
-    // 1. host 通配第一个命中 → 该 host 下模型名精确 > 通配
-    if (host) {
-      for (const [hostPattern, models] of Object.entries(cache)) {
-        if (hostPattern === "_default" || !models) continue;
-        if (!patternToRegex(hostPattern).test(host)) continue;
-        const modelMap = models as Record<string, Record<string, ModelParamConfig>>;
-        // 模型名精确优先。
-        // 后端下发前已把各条目与 _default 按字段合并（fields 必完整），此处
-        // Array.isArray 校验仅作防御：下发链路异常时宁可回退 _default 也不渲染空字段。
-        const exact = modelMap[modelName]?.[capability];
-        if (Array.isArray(exact?.fields)) return exact;
-        for (const [mPattern, caps] of Object.entries(modelMap)) {
-          if (patternToRegex(mPattern).test(modelName)) {
-            const match = caps[capability];
-            if (Array.isArray(match?.fields)) return match;
-          }
-        }
-        break; // host 已命中，不再继续
-      }
-    }
-    // 2. _default 兜底（纯透传）
-    const defCaps = cache["_default"] as Record<string, ModelParamConfig> | undefined;
-    const def = defCaps?.[capability];
-    return Array.isArray(def?.fields) ? def : null;
+    const host = provider?.baseUrl ? hostFromBaseUrl(provider.baseUrl) : null;
+    const { specific, fallback } = resolveModelUiRaw<ModelParamConfig>(
+      get().modelParamsCache as unknown as Record<string, unknown>,
+      host,
+      modelName,
+      normalized,
+    );
+    // 后端下发前已把各条目与 _default 按字段合并（fields 必完整），此处
+    // Array.isArray 校验仅作防御：下发链路异常时宁可回退 _default 也不渲染空字段。
+    if (specific && Array.isArray(specific.fields)) return specific;
+    if (fallback && Array.isArray(fallback.fields)) return fallback;
+    return null;
   },
 
   fetchPresets: async () => {
@@ -191,7 +196,7 @@ export const useModelStore = create<ModelState>((set, get) => ({
 
   updateProvider: async (id, patch) => {
     const session = captureSession();
-    const body: Record<string, unknown> = {};
+    const body: Partial<Pick<ModelProvider, "name" | "baseUrl" | "apiKey" | "protocol">> = {};
     if (patch.name !== undefined) body.name = patch.name;
     if (patch.baseUrl !== undefined) body.baseUrl = patch.baseUrl;
     if (patch.apiKey !== undefined) body.apiKey = patch.apiKey;
@@ -247,113 +252,85 @@ export const useModelStore = create<ModelState>((set, get) => ({
     return true;
   },
 
-  addModel: async (providerId, name) => {
+  addModel: (providerId, name) => {
     const session = captureSession();
-    let data: { id: string };
-    try {
-      data = await session.run(() => modelApi.addModel(providerId, name));
-      session.assertCurrent();
-    } catch (e) {
-      notifyFailure(e, "model_config.model_add_failed");
-      return false;
-    }
-    set((s) => ({
-      providers: s.providers.map((c) =>
-        c.id === providerId ? { ...c, models: [...c.models, { id: data.id, name, capabilities: [] }] } : c
-      ),
-    }));
-    return true;
-  },
-
-  deleteModel: async (providerId, modelId) => {
-    const session = captureSession();
-    // 失败不动本地：行还在列表里，用户可重试（失败原因由 store 统一提示）
-    try {
-      await session.run(() => modelApi.deleteModel(providerId, modelId));
-      session.assertCurrent();
-    } catch (e) {
-      notifyFailure(e, "model_config.model_delete_failed");
-      return false;
-    }
-    set((s) => ({
-      providers: s.providers.map((c) =>
-        c.id === providerId ? { ...c, models: c.models.filter((m) => m.id !== modelId) } : c
-      ),
-    }));
-    return true;
-  },
-
-  toggleModelCapability: async (providerId, modelId, cap) => {
-    const session = captureSession();
-    const providers = get().providers;
-    const ch = providers.find((c) => c.id === providerId);
-    if (!ch) return false;
-    const model = ch.models.find((m) => m.id === modelId);
-    if (!model) return false;
-    const has = model.capabilities?.includes(cap);
-    const caps = has ? (model.capabilities || []).filter((x) => x !== cap) : [...(model.capabilities || []), cap];
-
-    // 失败不动本地：此前先写后忘，勾选看起来生效、刷新就回滚
-    try {
-      await session.run(() => modelApi.setModelCapability(providerId, modelId, caps));
-      session.assertCurrent();
-    } catch (e) {
-      notifyFailure(e, "model_config.model_capability_failed");
-      return false;
-    }
-    set((s) => ({
-      providers: s.providers.map((c) =>
-        c.id === providerId ? {
-          ...c,
-          models: c.models.map((m) => (m.id === modelId ? { ...m, capabilities: caps } : m)),
-        } : c
-      ),
-    }));
-    return true;
-  },
-
-  setProviderModels: async (providerId, models) => {
-    const session = captureSession();
-    try {
-      await session.run(() => modelApi.setProviderModels(providerId, models));
-      session.assertCurrent();
-    } catch (e) {
-      notifyFailure(e, "model_config.models_set_failed");
-      return false;
-    }
-    // 就地更新本地：写入成功但重拉列表失败时，保证勾选结果与服务端一致
-    const applyLocally = () => {
+    return enqueueModelMutation(`models:${providerId}`, async () => {
+      let data: { id: string };
+      try {
+        data = await session.run(() => modelApi.addModel(providerId, name));
+        session.assertCurrent();
+      } catch (e) {
+        notifyFailure(e, "model_config.model_add_failed");
+        return false;
+      }
       set((s) => ({
-        providers: s.providers.map((c) => {
-          if (c.id !== providerId) return c;
-          const idByName = new Map(c.models.map((m) => [m.name, m.id]));
-          return {
-            ...c,
-            models: models.map((m) => ({
-              id: idByName.get(m.name) ?? m.name,
-              name: m.name,
-              capabilities: m.capabilities,
-            })),
-          };
-        }),
+        providers: s.providers.map((c) =>
+          c.id === providerId ? { ...c, models: [...c.models, { id: data.id, name, capabilities: [] }] } : c
+        ),
       }));
-    };
-    let reload: ModelProvider[];
-    try {
-      reload = await session.run(() => modelApi.fetchProviders<ModelProvider[]>());
-      session.assertCurrent();
-    } catch (e) {
-      if (e instanceof SessionChangedError) return false;
-      // 写入已成功，只是重新拉取列表失败：不能算写失败（那会让 UI 提示与事实相反）
-      applyLocally();
       return true;
-    }
-    if (Array.isArray(reload)) {
-      set({ providers: reload });
+    });
+  },
+
+  deleteModel: (providerId, modelId) => {
+    const session = captureSession();
+    return enqueueModelMutation(`models:${providerId}`, async () => {
+      // 失败不动本地：行还在列表里，用户可重试（失败原因由 store 统一提示）
+      try {
+        await session.run(() => modelApi.deleteModel(providerId, modelId));
+        session.assertCurrent();
+      } catch (e) {
+        notifyFailure(e, "model_config.model_delete_failed");
+        return false;
+      }
+      set((s) => ({
+        providers: s.providers.map((c) =>
+          c.id === providerId ? { ...c, models: c.models.filter((m) => m.id !== modelId) } : c
+        ),
+      }));
       return true;
-    }
-    applyLocally();
-    return true;
+    });
+  },
+
+  toggleModelCapability: (providerId, modelId, cap) => {
+    const session = captureSession();
+    return enqueueModelMutation(`models:${providerId}`, async () => {
+      // 在队列执行时读取最新状态：并发勾选同一模型的不同能力会依次累加，不丢改动
+      const ch = get().providers.find((c) => c.id === providerId);
+      if (!ch) return false;
+      const model = ch.models.find((m) => m.id === modelId);
+      if (!model) return false;
+      const has = model.capabilities?.includes(cap);
+      const caps = has
+        ? (model.capabilities || []).filter((x) => x !== cap)
+        : [...(model.capabilities || []), cap];
+
+      // 失败不动本地：此前先写后忘，勾选看起来生效、刷新就回滚
+      try {
+        await session.run(() => modelApi.setModelCapability(providerId, modelId, caps));
+        session.assertCurrent();
+      } catch (e) {
+        notifyFailure(e, "model_config.model_capability_failed");
+        return false;
+      }
+      set((s) => ({
+        providers: s.providers.map((c) =>
+          c.id === providerId ? {
+            ...c,
+            models: c.models.map((m) => (m.id === modelId ? { ...m, capabilities: caps } : m)),
+          } : c
+        ),
+      }));
+      return true;
+    });
+  },
+
+  setProviderModels: (providerId, models) => {
+    const session = captureSession();
+    return enqueueModelMutation(
+      `models:${providerId}`,
+      () => commitProviderModels(providerId, models, session),
+    );
   },
 
   fetchModels: async (providerId) => {
@@ -407,37 +384,100 @@ export const useModelStore = create<ModelState>((set, get) => ({
         return fetchModelsFailure(msg);
       }
 
+      // ④ data 必须是数组：异常结构按失败处理，不能当空列表继续合并，
+      // 否则会把供应商下已有模型与能力配置全部清空
       const data = (json as { data?: unknown }).data;
-      const fetched: { name: string }[] = Array.isArray(data)
-        ? (data as RawModelEntry[]).map((m) => ({ name: (m.id || m.name) as string }))
-        : [];
-      const fetchedSet = new Set(fetched.map((m) => m.name));
-      const existing = ch.models;
-      const merged: { name: string; capabilities: ModelCapability[] }[] = [];
-      for (const ex of existing) {
-        if (fetchedSet.has(ex.name)) {
-          merged.push({ name: ex.name, capabilities: ex.capabilities || [] });
-        }
+      if (!Array.isArray(data)) {
+        const msg = resolveApiError(null, undefined, "common.unexpected_response");
+        console.error("Fetch models failed:", { status: res.status, body: json, msg });
+        return fetchModelsFailure(msg);
       }
-      for (const f of fetched) {
-        if (!existing.some((e) => e.name === f.name)) {
-          merged.push({ name: f.name, capabilities: [] });
-        }
+      const fetchedNames: string[] = [];
+      const seenNames = new Set<string>();
+      for (const entry of data) {
+        if (!isRecord(entry)) continue;
+        const raw = entry.id ?? entry.name;
+        const name = typeof raw === "string" ? raw.trim() : "";
+        if (!name || seenNames.has(name)) continue;
+        seenNames.add(name);
+        fetchedNames.push(name);
       }
-      const applied = await session.run(() => get().setProviderModels(providerId, merged));
+
+      // 合并与写入放在同一队列任务：若等待期间有勾选等写操作排队，
+      // 这里读取的是其落盘后的最新模型列表，不会用旧快照覆盖并发改动
+      const applied = await enqueueModelMutation(`models:${providerId}`, async () => {
+        const current = get().providers.find((c) => c.id === providerId);
+        if (!current) {
+          notifyFailureMessage(i18n.t("error.models.provider_not_found_in_store"));
+          return false;
+        }
+        const merged = mergeFetchedModels(current.models, fetchedNames);
+        return commitProviderModels(providerId, merged, session);
+      });
       session.assertCurrent();
-      // setProviderModels 内部已提示失败原因，这里只把结果透传给调用方
+      // 失败原因已由 commitProviderModels / 上方分支提示，这里不重复弹通知
       if (!applied) {
-        return fetchModelsFailure(i18n.t("error.model_config.models_set_failed"));
+        return { success: false, error: i18n.t("error.model_config.models_set_failed") };
       }
       return { success: true };
     } catch (e: unknown) {
       if (e instanceof SessionChangedError) return { success: false };
       console.error("Fetch models failed:", e);
-      return fetchModelsFailure(e instanceof Error ? e.message : i18n.t("error.unknown"));
+      return fetchModelsFailure(e instanceof ApiError ? e.message : i18n.t("error.unknown"));
     }
   },
 }));
+
+/**
+ * 提交批量模型列表并同步本地：写入成功但重拉列表失败时就地应用入参，
+ * 不能把已成功的写操作报成失败（UI 提示会与事实相反）。
+ */
+async function commitProviderModels(
+  providerId: string,
+  models: ProviderModelInput[],
+  session: ReturnType<typeof captureSession>,
+): Promise<boolean> {
+  try {
+    await session.run(() => modelApi.setProviderModels(providerId, models));
+    session.assertCurrent();
+  } catch (e) {
+    notifyFailure(e, "model_config.models_set_failed");
+    return false;
+  }
+  // 就地更新本地：写入成功但重拉列表失败时，保证勾选结果与服务端一致
+  const applyLocally = () => {
+    useModelStore.setState((s) => ({
+      providers: s.providers.map((c) => {
+        if (c.id !== providerId) return c;
+        const idByName = new Map(c.models.map((m) => [m.name, m.id]));
+        return {
+          ...c,
+          models: models.map((m) => ({
+            id: idByName.get(m.name) ?? m.name,
+            name: m.name,
+            capabilities: m.capabilities,
+          })),
+        };
+      }),
+    }));
+  };
+  let reload: ModelProvider[];
+  try {
+    reload = await session.run(() => modelApi.fetchProviders<ModelProvider[]>());
+    session.assertCurrent();
+  } catch (e) {
+    if (e instanceof SessionChangedError) return false;
+    // 写入已成功，只是重新拉取列表失败：不能算写失败（那会让 UI 提示与事实相反）
+    applyLocally();
+    return true;
+  }
+  if (Array.isArray(reload)) {
+    useModelStore.setState({ providers: reload });
+    return true;
+  }
+  applyLocally();
+  return true;
+}
 
 onSessionChange(() => {
   modelInitInFlight = null;

@@ -28,5 +28,3 @@ export function SeedanceIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default SeedanceIcon;

@@ -99,6 +99,19 @@ describe("applyTransform", () => {
     expect(applyTransform(t, "", { ratio: "5:4", resolution: "1k" })).toBeUndefined();
   });
 
+  it("lookup 不命中原型链成员：constructor/toString/__proto__ 视为未命中", () => {
+    const t = { type: "lookup" as const, composite: ["ratio"], table: {} };
+    for (const value of ["constructor", "toString", "__proto__"]) {
+      expect(applyTransform(t, "", { ratio: value })).toBeUndefined();
+    }
+  });
+
+  it("map 不命中原型链成员：constructor/toString 未在 table 中时保留原值", () => {
+    const t = { type: "map" as const, table: { "720P": "720p" } };
+    expect(applyTransform(t, "toString", {})).toBe("toString");
+    expect(applyTransform(t, "constructor", {})).toBe("constructor");
+  });
+
   it("ratio 像素尺寸反推比例", () => {
     expect(applyTransform({ type: "ratio" }, "1024x1024", {})).toBe("1:1");
     expect(applyTransform({ type: "ratio" }, "2048x1152", {})).toBe("16:9");

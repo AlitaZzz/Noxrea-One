@@ -9,7 +9,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { DirCubeIcon } from "@/components/ui/AppIcon";
+import { CloseOutlined, DirCubeIcon } from "@/components/ui/AppIcon";
 import { DirFrameIcon } from "@/components/ui/AppIcon";
 import { DirGroupIcon } from "@/components/ui/AppIcon";
 import { DirImageIcon } from "@/components/ui/AppIcon";
@@ -61,7 +61,7 @@ const S = (n: string) => {
 };
 const BODY_KEYS = ["standard", "tall", "small", "broad", "slim"] as const;
 const GEO_KEYS = ["box", "cylinder", "sphere", "mannequin"] as const;
-const RATIOS = [["auto","Auto"],["21:9","21:9"],["16:9","16:9"],["4:3","4:3"],["1:1","1:1"],["3:4","3:4"],["9:16","9:16"]];
+const RATIOS = ["auto","21:9","16:9","4:3","1:1","3:4","9:16"] as const;
 const TF_ICON: Record<string,string> = {translate:"move",rotate:"rotate",scale:"scale"};
 const cameraPresets = groupedPresets();
 
@@ -120,6 +120,7 @@ export default function Dock() {
   const runtime = useDirectorStore((s) => s.runtime);
   const transformMode = useDirectorStore((s) => s.transformMode);
   const ratio = useDirectorStore((s) => s.ratio);
+  const panoActive = useDirectorStore((s) => s.sceneState.panoActive);
 
   // 菜单 open 状态（click trigger）
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -223,9 +224,25 @@ export default function Dock() {
             <label>
               <span className="flex w-5 items-center justify-center text-muted-foreground">{S("upload")}</span>
               <span>{t("director.localUpload")}</span>
-              <input type="file" accept="image/*" className="hidden" />
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  setPanoMenuOpen(false);
+                  if (file) void runtime?.setPanoramaFile(file);
+                }}
+              />
             </label>
           </DropdownMenuItem>
+          {panoActive && (
+            <DropdownMenuItem onSelect={() => { runtime?.clearPanorama(); setPanoMenuOpen(false); }}>
+              <span className="flex w-5 items-center justify-center text-muted-foreground"><CloseOutlined /></span>
+              <span>{t("director.panoClear")}</span>
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -255,8 +272,8 @@ export default function Dock() {
         {menuTrigger("frame", t("director.frameRatio"), ratioMenuOpen)}
         <DropdownMenuContent side="top" align="center" className="w-40">
           <DropdownMenuRadioGroup value={ratio} onValueChange={(value) => { runtime?.setRatio(value); setRatioMenuOpen(false); }}>
-            {RATIOS.map(([value, label]) => (
-              <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>
+            {RATIOS.map((value) => (
+              <DropdownMenuRadioItem key={value} value={value}>{value === "auto" ? t("director.auto") : value}</DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>

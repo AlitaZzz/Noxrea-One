@@ -8,6 +8,13 @@
 
 "use client";
 
+import {
+  AUTH_PASSWORD_MAX_BYTES,
+  AUTH_PASSWORD_MIN_LENGTH,
+  AUTH_USERNAME_MAX_LENGTH,
+  AUTH_USERNAME_MIN_LENGTH,
+  passwordByteLength,
+} from "@leosa/shared/auth";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -364,13 +371,18 @@ export default function LoginPage() {
       const nextErrors: { username?: string; password?: string } = {};
       if (!username.trim()) {
         nextErrors.username = i18n.t("error.auth.username_required");
-      } else if (mode === "signup" && (username.trim().length < 3 || username.trim().length > 50)) {
+      } else if (
+        mode === "signup" &&
+        (username.trim().length < AUTH_USERNAME_MIN_LENGTH || username.trim().length > AUTH_USERNAME_MAX_LENGTH)
+      ) {
         nextErrors.username = i18n.t("error.auth.username_length");
       }
       if (!password) {
         nextErrors.password = i18n.t("error.auth.password_required");
-      } else if (mode === "signup" && password.length < 6) {
+      } else if (mode === "signup" && password.length < AUTH_PASSWORD_MIN_LENGTH) {
         nextErrors.password = i18n.t("error.auth.password_length");
+      } else if (mode === "signup" && passwordByteLength(password) > AUTH_PASSWORD_MAX_BYTES) {
+        nextErrors.password = i18n.t("error.auth.password_too_long");
       }
       if (Object.keys(nextErrors).length > 0) {
         setErrors(nextErrors);

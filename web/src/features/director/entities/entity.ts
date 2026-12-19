@@ -25,7 +25,6 @@ export class Entity {
   visible: boolean = true;
   baseScale: number = 1; // 归一化基准缩放（统一缩放滑条以此为 1.0 基准）
   height: number = 1.7;
-  labelEl: HTMLElement | null = null;
 
   constructor(
     type: "character" | "prop" | "camera" | "crowd",

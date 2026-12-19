@@ -15,6 +15,18 @@ import type {
 } from "@/features/admin/types";
 import { ApiError } from "@/lib/api/client";
 
+/**
+ * 抽屉同时提供右上角图标关闭与底部「关闭」按钮，两者可访问名称相同；
+ * 需要点击底部按钮（触发未保存确认等业务路径）时按 outline 样式区分。
+ */
+function footerCloseButton(container: HTMLElement = document.body): HTMLElement {
+  const button = within(container)
+    .getAllByRole("button", { name: "关闭" })
+    .find((candidate) => candidate.dataset.variant === "outline");
+  if (!button) throw new Error("footer close button not found");
+  return button;
+}
+
 const mocks = vi.hoisted(() => ({
   listPromptTemplates: vi.fn(),
   createPromptTemplate: vi.fn(),
@@ -431,7 +443,7 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
     expect(
       screen.getByText("未选择预设菜单投放：无需分组与排序（仅工具栏/未投放模板不占用分组）。"),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(screen.queryByText("编辑画布模板")).not.toBeInTheDocument();
 
     fireEvent.click(within(rowOf("自定义图片")).getByRole("button", { name: "新建副本" }));
@@ -444,7 +456,7 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
     expect(screen.getByRole("combobox", { name: "预设菜单分组" })).toHaveTextContent(
       "角色视图 · Character Views",
     );
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(screen.queryByText("新建模板副本")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "新建模板" }));
@@ -454,7 +466,7 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
       "角色视图 · Character Views",
     );
     expect(screen.queryByLabelText("组内排序")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(screen.queryByText("新建画布模板")).not.toBeInTheDocument();
   });
 
@@ -609,7 +621,7 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
     expect(within(groupDialog).getByText("共 3 个分组")).toBeInTheDocument();
     expect(within(groupDialog).getByText("镜头语言")).toBeInTheDocument();
     expect(within(groupDialog).getByText("customEmpty")).toBeInTheDocument();
-    fireEvent.click(within(groupDialog).getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton(groupDialog));
     expect(screen.queryByText("分组管理")).not.toBeInTheDocument();
   });
 
@@ -639,7 +651,7 @@ describe("AdminPromptTemplatesPage 画布模板页签", () => {
     await waitFor(() =>
       expect(within(groupDialog).queryByText("customEmpty")).not.toBeInTheDocument(),
     );
-    fireEvent.click(within(groupDialog).getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton(groupDialog));
 
     await waitFor(() => expect(screen.getByText("共 5 条模板")).toBeInTheDocument());
     expect(screen.getByRole("combobox", { name: "筛选所属分组" })).toHaveTextContent("全部分组");

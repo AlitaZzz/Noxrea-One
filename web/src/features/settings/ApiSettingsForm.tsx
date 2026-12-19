@@ -1,11 +1,22 @@
 /**
  * API 设置抽屉 · 添加 / 编辑供应商表单视图。
  * 占据右栏整体（带返回），不再内联挤压模型列表。
- * 编辑态密钥预填掩码：眼睛按需拉明文、复制按需拉明文，留空提交则保持不变。
+ * 密钥输入不预填掩码（掩码不是密钥）：编辑态留空提交表示保持不变，
+ * 眼睛 / 复制按钮按需从后端拉取明文（明文只在内存中展示与复制，不主动回写）。
  */
 
 "use client";
 
+import {
+  DEFAULT_PROVIDER_PROTOCOL,
+  isProviderProtocol,
+  PROVIDER_API_KEY_MAX_LENGTH,
+  PROVIDER_BASE_URL_MAX_LENGTH,
+  PROVIDER_NAME_MAX_LENGTH,
+  PROVIDER_PROTOCOLS,
+  type ProviderProtocol,
+} from "@leosa/shared/model-config";
+import { isHttpUrl } from "@leosa/shared/url";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -18,6 +29,7 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
+import { useProviderApiKey } from "@/features/settings/use-provider-api-key";
 import { useModelStore } from "@/lib/model-store";
 import type { ModelProvider, ProviderPreset } from "@/lib/types/models";
 
@@ -36,34 +48,49 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
   const { message } = useAppFeedback();
   const addProvider = useModelStore((s) => s.addProvider);
   const updateProvider = useModelStore((s) => s.updateProvider);
-  const fetchProviderApiKey = useModelStore((s) => s.fetchProviderApiKey);
+  const { loading: fetchingKey, ensurePlain, copyWithFeedback } = useProviderApiKey(mode === "edit" ? provider?.id : undefined);
 
   const [name, setName] = useState(provider?.name ?? "");
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? "");
-  const [protocol, setProtocol] = useState(provider?.protocol || "openai");
-  const [apiKey, setApiKey] = useState(provider?.apiKey ?? "");
+  const [protocol, setProtocol] = useState<ProviderProtocol>(
+    isProviderProtocol(provider?.protocol) ? provider.protocol : DEFAULT_PROVIDER_PROTOCOL,
+  );
+  const [apiKey, setApiKey] = useState("");
   const [keyDirty, setKeyDirty] = useState(false);
   const [keyVisible, setKeyVisible] = useState(false);
-  const [keyRevealed, setKeyRevealed] = useState(false);
-  const [fetchingKey, setFetchingKey] = useState(false);
+  const [keyLoaded, setKeyLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const canSave = !!name.trim() && !!baseUrl.trim();
+  const trimmedName = name.trim();
+  const trimmedBaseUrl = baseUrl.trim();
+  const trimmedApiKey = apiKey.trim();
+  const canSave =
+    (mode === "add" || provider !== undefined) &&
+    trimmedName.length > 0 &&
+    trimmedName.length <= PROVIDER_NAME_MAX_LENGTH &&
+    trimmedBaseUrl.length > 0 &&
+    trimmedBaseUrl.length <= PROVIDER_BASE_URL_MAX_LENGTH &&
+    isHttpUrl(trimmedBaseUrl) &&
+    trimmedApiKey.length <= PROVIDER_API_KEY_MAX_LENGTH;
 
   const handleSave = async () => {
     if (!canSave || saving) return;
     setSaving(true);
     try {
-      const ok =
-        mode === "edit" && provider
-          ? await updateProvider(provider.id, {
-              name: name.trim(),
-              baseUrl: baseUrl.trim(),
-              protocol,
-              // 未改动（仍为掩码）或留空 → 提交 undefined，保持原密钥
-              apiKey: keyDirty && !apiKey.includes("****") ? (apiKey.trim() || undefined) : undefined,
-            })
-          : await addProvider(name.trim(), baseUrl.trim(), apiKey.trim(), protocol);
+      let ok: boolean;
+      if (mode === "edit") {
+        // 编辑态缺少目标供应商时不得回落到新增分支，直接放弃保存
+        if (!provider) return;
+        ok = await updateProvider(provider.id, {
+          name: trimmedName,
+          baseUrl: trimmedBaseUrl,
+          protocol,
+          // 未改动或留空 → 提交 undefined，保持原密钥
+          apiKey: keyDirty ? (trimmedApiKey || undefined) : undefined,
+        });
+      } else {
+        ok = await addProvider(trimmedName, trimmedBaseUrl, trimmedApiKey, protocol);
+      }
       // 失败保留表单内容，用户可直接改完重试（失败原因由 store 统一提示）
       if (!ok) return;
       message.success(mode === "edit" ? t("modelConfig.providerUpdated") : t("modelConfig.providerAdded"));
@@ -78,44 +105,27 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
   // 点击小眼睛：首次揭示时从后端拉取明文密钥
   const handleKeyVisibleChange = async (visible: boolean) => {
     setKeyVisible(visible);
-    if (visible && mode === "edit" && provider && !keyRevealed && !keyDirty) {
-      setFetchingKey(true);
-      try {
-        const plain = await fetchProviderApiKey(provider.id);
-        setApiKey(plain);
-        setKeyRevealed(true);
-      } catch {
-        message.error(t("modelConfig.apiKeyFetchFailed"));
-        setKeyVisible(false);
-      }
-      setFetchingKey(false);
+    if (visible && mode === "edit" && provider && !keyLoaded && !keyDirty) {
+      const plain = await ensurePlain();
+      if (plain === null) { setKeyVisible(false); return; }
+      setApiKey(plain);
+      setKeyLoaded(true);
     }
   };
 
   // 复制按钮：按需拉取明文后复制到剪贴板
   const handleCopyKey = async () => {
     if (mode !== "edit" || !provider) return;
-    let text = apiKey;
-    if (!keyRevealed && !keyDirty) {
-      setFetchingKey(true);
-      try {
-        text = await fetchProviderApiKey(provider.id);
-        setApiKey(text);
-        setKeyRevealed(true);
-        setKeyVisible(true);
-      } catch {
-        message.error(t("modelConfig.apiKeyFetchFailed"));
-        setFetchingKey(false);
-        return;
-      }
-      setFetchingKey(false);
+    if (!keyLoaded && !keyDirty) {
+      const plain = await ensurePlain();
+      if (plain === null) return;
+      setApiKey(plain);
+      setKeyLoaded(true);
+      setKeyVisible(true);
+      await copyWithFeedback(plain);
+      return;
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      message.success(t("modelConfig.apiKeyCopied"));
-    } catch {
-      message.error(t("modelConfig.apiKeyCopyFailed"));
-    }
+    await copyWithFeedback(apiKey);
   };
 
   return (
@@ -139,6 +149,7 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
               id="api-settings-name"
               placeholder={t("modelConfig.myApi")}
               value={name}
+              maxLength={PROVIDER_NAME_MAX_LENGTH}
               onChange={(e) => setName(e.target.value)}
               autoFocus
             />
@@ -150,7 +161,7 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
                 const p = presets.find((pr) => pr.name === presetName);
                 if (!p) return;
                 setBaseUrl(p.baseUrl ?? "");
-                setProtocol(p.protocol || "openai");
+                setProtocol(isProviderProtocol(p.protocol) ? p.protocol : DEFAULT_PROVIDER_PROTOCOL);
               }}>
                 <SelectTrigger id="api-settings-preset" className="w-full"><SelectValue placeholder={t("modelConfig.preset")} /></SelectTrigger>
                 <SelectContent>
@@ -160,11 +171,17 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
             </Field>
             <Field>
               <Label htmlFor="api-settings-protocol">{t("modelConfig.protocolLabel")}</Label>
-              <Select value={protocol} onValueChange={setProtocol}>
+              <Select
+                value={protocol}
+                onValueChange={(value) => {
+                  if (isProviderProtocol(value)) setProtocol(value);
+                }}
+              >
                 <SelectTrigger id="api-settings-protocol" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="openai">{t("modelConfig.protocol.openai")}</SelectItem>
-                  <SelectItem value="ark">{t("modelConfig.protocol.ark")}</SelectItem>
+                  {PROVIDER_PROTOCOLS.map((p) => (
+                    <SelectItem key={p} value={p}>{t(`modelConfig.protocol.${p}`)}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </Field>
@@ -175,6 +192,7 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
               id="api-settings-base-url"
               placeholder="https://api.openai.com/v1"
               value={baseUrl}
+              maxLength={PROVIDER_BASE_URL_MAX_LENGTH}
               onChange={(e) => setBaseUrl(e.target.value)}
             />
           </Field>
@@ -186,6 +204,7 @@ export default function ApiSettingsForm({ mode, provider, presets, onDone, onCan
                 className="flex-1"
                 placeholder={mode === "edit" ? t("modelConfig.apiKeyKeepBlank") : "sk-..."}
                 value={apiKey}
+                maxLength={PROVIDER_API_KEY_MAX_LENGTH}
                 onChange={(e) => {
                   setApiKey(e.target.value);
                   setKeyDirty(true);

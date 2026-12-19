@@ -4,7 +4,7 @@
  * 画布基础类型（视口 / 任务绑定 / 上传状态）的归属是 `@/lib/types/canvas`，
  * 需要时直接从那里导入，不在本文件转出。
  *
- * 运行时常量（NODE_TYPE、UPLOAD_KEY 等）在 lib/constants.ts。
+ * 运行时常量（NODE_TYPE 等）在 lib/constants.ts。
  */
 import type { Edge, Node } from "@xyflow/react";
 

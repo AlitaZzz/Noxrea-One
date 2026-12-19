@@ -508,6 +508,21 @@ describe("AdminHealthPage", () => {
     await waitFor(() => expect(screen.queryByText("快照已过期")).not.toBeInTheDocument());
   });
 
+  it("断线重连不自动重新请求（refetchOnReconnect=false）", async () => {
+    mocks.getHealth.mockResolvedValue(READY_FIXTURE);
+    renderPage();
+
+    expect(await screen.findByText("服务就绪")).toBeInTheDocument();
+    expect(mocks.getHealth).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mocks.getHealth).toHaveBeenCalledTimes(1);
+  });
+
   it("首次加载失败时展示错误态与重试", async () => {
     mocks.getHealth.mockRejectedValue(new Error("network down"));
     renderPage();

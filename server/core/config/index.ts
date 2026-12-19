@@ -2,6 +2,7 @@
  * 引导期配置加载与校验（env）。
  * 只含后端进程的引导 / 部署拓扑 / 密钥类配置（前端变量以 WEB_ 开头，由 Next 读取）；运行期业务参数见 core/settings（system_settings 表）。
  */
+import { DEFAULT_UPLOAD_BATCH_MAX_MB } from "@leosa/shared/upload";
 import { z } from "zod";
 
 // 占位符密钥
@@ -34,7 +35,7 @@ const configSchema = z.object({
   API_HOST: z.string().default("0.0.0.0"),
 
   // Upload：批次总大小上限与 Next 代理层（proxyClientMaxBodySize）共用同一 env 来源，故不入库
-  UPLOAD_BATCH_MAX_MB: z.coerce.number().int().positive().default(128),
+  UPLOAD_BATCH_MAX_MB: z.coerce.number().int().positive().default(DEFAULT_UPLOAD_BATCH_MAX_MB),
   // 中转派生上传的独立请求体上限（MiB）：derived 授权只放宽体积，不放宽鉴权。
   // 与常规批次上限分开，避免为导出产物把普通上传的代理/服务端上限整体抬高。
   UPLOAD_DERIVED_BODY_MAX_MB: z.coerce.number().int().positive().default(1024),

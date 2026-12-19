@@ -4,40 +4,32 @@
  */
 import { z } from "zod";
 
+import { isHttpUrl } from "@leosa/shared/url";
+import {
+  PROVIDER_API_KEY_MAX_LENGTH,
+  PROVIDER_BASE_URL_MAX_LENGTH,
+  PROVIDER_NAME_MAX_LENGTH,
+  PROVIDER_PROTOCOLS,
+} from "@leosa/shared/model-config";
+
+/** 供应商地址：只接受语法合法的 http(s) URL，非法值在入口拒绝而不是到首次出站才失败 */
+const providerBaseUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PROVIDER_BASE_URL_MAX_LENGTH)
+  .refine(isHttpUrl, { message: "baseUrl 必须为 http(s) URL" });
+
 export const providerCreateSchema = z.object({
-  name: z.string().min(1).max(100),
-  baseUrl: z.string().min(1).max(500),
-  apiKey: z.string().max(500).optional(),
-  protocol: z.string().max(30).optional(),
+  name: z.string().trim().min(1).max(PROVIDER_NAME_MAX_LENGTH),
+  baseUrl: providerBaseUrlSchema,
+  apiKey: z.string().max(PROVIDER_API_KEY_MAX_LENGTH).optional(),
+  protocol: z.enum(PROVIDER_PROTOCOLS).optional(),
 });
 
 export const providerUpdateSchema = z.object({
-  name: z.string().min(1).max(100).optional(),
-  baseUrl: z.string().min(1).max(500).optional(),
-  apiKey: z.string().max(500).optional(),
-  protocol: z.string().max(30).optional(),
+  name: z.string().trim().min(1).max(PROVIDER_NAME_MAX_LENGTH).optional(),
+  baseUrl: providerBaseUrlSchema.optional(),
+  apiKey: z.string().max(PROVIDER_API_KEY_MAX_LENGTH).optional(),
+  protocol: z.enum(PROVIDER_PROTOCOLS).optional(),
 });
-
-export const providerOutSchema = z.object({
-  id: z.number(),
-  userId: z.number(),
-  name: z.string(),
-  baseUrl: z.string(),
-  apiKey: z.string(),
-  protocol: z.string(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
-
-export type ProviderCreate = z.infer<typeof providerCreateSchema>;
-export type ProviderUpdate = z.infer<typeof providerUpdateSchema>;
-export type ProviderOut = z.infer<typeof providerOutSchema>;
-
-/** 掩码 apiKey：保留前4后4位，中间用等长 * 填充，保持原始长度 */
-export function maskApiKey(key: string): string {
-  if (!key || key.length <= 8) return "********";
-  const head = key.slice(0, 4);
-  const tail = key.slice(-4);
-  const stars = "*".repeat(key.length - 8);
-  return head + stars + tail;
-}

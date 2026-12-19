@@ -24,12 +24,3 @@ export function resizeBackingPixels(
   }
   return { width: nextWidth, height: nextHeight, changed };
 }
-
-export function resizeBacking(
-  canvas: HTMLCanvasElement,
-  width: number,
-  height: number,
-  dpr: number,
-): BackingSize {
-  return resizeBackingPixels(canvas, width * dpr, height * dpr);
-}

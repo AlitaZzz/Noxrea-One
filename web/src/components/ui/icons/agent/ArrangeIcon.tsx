@@ -31,5 +31,3 @@ export function ArrangeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ArrangeIcon;

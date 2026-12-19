@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   Breadcrumb,
@@ -10,6 +10,8 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
 
 afterEach(cleanup);
 
@@ -29,7 +31,7 @@ describe("Breadcrumb", () => {
       </Breadcrumb>,
     );
 
-    expect(screen.getByRole("navigation", { name: "breadcrumb" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "common.breadcrumb" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Home" })).toHaveClass("transition-colors", "hover:text-foreground");
     expect(screen.getByText("Current")).toHaveAttribute("aria-current", "page");
     expect(document.querySelector('[data-slot="breadcrumb-separator"]')).toHaveAttribute("aria-hidden", "true");

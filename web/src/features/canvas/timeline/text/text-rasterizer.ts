@@ -2,6 +2,8 @@
  * 预览文本位图：按文档分辨率栅格化并缓存，compositor 只做缩放/旋转/透明度/混合。
  * 导出不走位图，直接调用同一个 `text-renderer`。
  */
+import { isPositiveFinite } from "@/lib/utils/number";
+
 import type { TimelineTextRangeStyle, TimelineTextStyle } from "../model";
 import { ensureTimelineTextFonts, timelineTextFontGeneration, timelineTextFontRequestsOf } from "./font-loader";
 import {
@@ -58,10 +60,6 @@ function limitsOf(input: TimelineTextRasterInput): RasterLimits {
     ? Math.max(1, Math.min(MAX_BITMAP_EDGE, Math.floor(requested)))
     : MAX_BITMAP_EDGE;
   return { maxArea: Math.min(MAX_BITMAP_AREA, maxEdge * maxEdge), maxEdge };
-}
-
-function isPositiveFinite(value: number | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
 function rasterScaleOf(width: number, height: number, limits: RasterLimits): number {

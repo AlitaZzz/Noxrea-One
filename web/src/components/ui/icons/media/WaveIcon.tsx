@@ -27,5 +27,3 @@ export function WaveIcon({ className, style }: WaveIconProps) {
     </svg>
   );
 }
-
-export default WaveIcon;

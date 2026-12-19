@@ -20,6 +20,18 @@
  */
 
 import { z } from "zod";
+import {
+  PROVIDER_PROTOCOLS,
+  findModelUiHost,
+  hostFromBaseUrl,
+  matchModelUiPatternKey,
+  normalizeCapability,
+  resolveModelUiRaw,
+  type ProviderPreset,
+  type ParamField,
+  type Capability,
+  type ModelParamConfig as SharedModelParamConfig,
+} from "@leosa/shared/model-config";
 import { loadJson } from "@server/services/json-loader";
 import { logger } from "@server/core/logger";
 
@@ -28,16 +40,10 @@ import { logger } from "@server/core/logger";
 const providerPresetSchema = z.object({
   name: z.string().min(1),
   baseUrl: z.string().min(1),
-  protocol: z.string().optional(),
+  protocol: z.enum(PROVIDER_PROTOCOLS).optional(),
 });
 
 const providerPresetsSchema = z.array(providerPresetSchema);
-
-export interface ProviderPreset {
-  name: string;
-  baseUrl: string;
-  protocol?: string;
-}
 
 /**
  * 加载预设配置（供前端 API 使用），支持热更新。
@@ -49,38 +55,6 @@ export function loadPresets(): ProviderPreset[] {
 }
 
 // 模型参数
-export type ParamFieldType = "segmented" | "select" | "slider" | "switch" | "number";
-
-export interface ParamField {
-  name: string;
-  type: ParamFieldType;
-  /** 标签 i18n key；省略时前端渲染器按 param.<name> 推导 */
-  label?: string;
-  order: number;
-  options?: (string | number)[];
-  default?: string | number | boolean;
-  min?: number;
-  max?: number;
-  step?: number;
-  /** 渲染辅助：选项 i18n 前缀（如 param.options.quality） */
-  optionI18nPrefix?: string;
-  /** 渲染辅助：值后缀 i18n key（如 param.unit.n） */
-  unit?: string;
-  /** 渲染辅助：是否按比例格子渲染（ratio 专用） */
-  ratio?: boolean;
-  /** switch 专用：true/false 及简称 i18n key */
-  trueLabel?: string;
-  falseLabel?: string;
-  trueShort?: string;
-  falseShort?: string;
-}
-
-/** 能力声明：模型支持的参考方式约束（当前仅 refMode 被消费） */
-export interface Capability {
-  /** refMode 专用：可选参考方式（text/image/first-last/full），未声明则该模型不支持参考 */
-  options?: string[];
-}
-
 /** 值换算规则（声明式，写 JSON） */
 export interface TransformSpec {
   type: "lookup" | "map" | "ratio" | "stringify" | "wrap";
@@ -116,20 +90,8 @@ export interface DerivedFieldSpec {
   default?: string;
 }
 
-/** 某上游下某模型某能力的参数配置 */
-export interface ModelParamConfig {
-  fields: ParamField[];
-  /**
-   * 能力声明：当前仅 refMode.options 被前端消费，用于渲染参考方式下拉；
-   * 未声明 refMode 的模型，前端不显示参考方式（视为不支持参考）。
-   * 参考素材（refImages/refVideos/refAudios）是否支持由 allowedFields + mapping 决定。
-   */
-  capabilities?: Record<string, Capability>;
-  /**
-   * 该能力允许接收的业务字段白名单（含无 UI 控件的字段，如 refImages / messages / stream）。
-   * 后端入参校验与 build() 兜底过滤的权威来源。
-   */
-  allowedFields?: string[];
+/** 某上游下某模型某能力的参数配置（服务端扩展映射规格，前端仅见共享部分） */
+export interface ModelParamConfig extends SharedModelParamConfig {
   /**
    * 默认字段映射（语义字段 → 上游字段），后端 build() 用。
    * 不返回给前端。
@@ -224,8 +186,8 @@ function warnOverlappingHostKeys(data: HostMap): void {
       const a = keys[i]!;
       const b = keys[j]!;
       const overlaps =
-        samples.get(a)!.some((s) => matchPatternKey(b, s)) ||
-        samples.get(b)!.some((s) => matchPatternKey(a, s));
+        samples.get(a)!.some((s) => matchModelUiPatternKey(b, s)) ||
+        samples.get(b)!.some((s) => matchModelUiPatternKey(a, s));
       if (overlaps) {
         logger.warn({ keys: [a, b] }, "model-ui.json host keys overlap; most specific key wins");
       }
@@ -284,59 +246,6 @@ export function buildResolvedClientTree(): Record<string, unknown> {
 }
 
 /**
- * 通配符 → 正则，`*` 匹配任意字符（含域名主体子串），`?` 匹配单字符。
- */
-function wildcardToRegex(pattern: string): RegExp {
-  return new RegExp(
-    "^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$"
-  );
-}
-
-/**
- * 单个键是否命中：键可写多个模式用 "|" 分隔（如 "*apimart*|*exellome*"），
- * 任一模式（精确或通配）命中即算命中。"|" 不是合法域名/模型名字符，无歧义。
- */
-function matchPatternKey(key: string, name: string): boolean {
-  for (const pattern of key.split("|")) {
-    const p = pattern.trim();
-    if (!p) continue;
-    if (p === name) return true;
-    if ((p.includes("*") || p.includes("?")) && wildcardToRegex(p).test(name)) return true;
-  }
-  return false;
-}
-
-/**
- * 在 host 层级匹配：遍历顶层 key（含通配），第一个命中即返回。
- * 返回 [命中的 hostKey, 其下的模型映射表]。
- */
-function matchHost(data: HostMap, host: string): [string, Record<string, Record<string, unknown>>] | null {
-  for (const [key, models] of Object.entries(data)) {
-    if (key === "_default") continue;
-    if (matchPatternKey(key, host)) return [key, models];
-  }
-  return null;
-}
-
-/**
- * 在模型层级匹配：精确优先，其次通配（键同样支持 "|" 分隔多模式）。
- * 返回 [命中的模型 key, 其下的能力表]。
- */
-function matchModel(models: Record<string, Record<string, unknown>>, modelName: string): [string, Record<string, unknown>] | null {
-  // 1. 精确名优先
-  const exact = models[modelName];
-  if (exact) return [modelName, exact];
-
-  // 2. 通配/组合模式匹配（含纯精确名组合如 "a|b"，无通配守卫由 matchPatternKey 统一判断）
-  for (const [key, caps] of Object.entries(models)) {
-    if (key === modelName) continue;
-    if (matchPatternKey(key, modelName)) return [key, caps];
-  }
-
-  return null;
-}
-
-/**
  * 解析某能力配置为 ModelParamConfig。
  */
 function parseConfig(raw: unknown): ModelParamConfig {
@@ -360,30 +269,20 @@ function parseConfig(raw: unknown): ModelParamConfig {
  */
 export function getModelParams(host: string, modelName: string, capability: string): ModelParamConfig | null {
   const data = loadRaw();
-
-  const defaultCfg = data["_default"]?.[capability];
-  const defaultConfig = defaultCfg ? parseConfig(defaultCfg) : null;
-
-  const hostHit = matchHost(data, host);
-  if (hostHit) {
-    const [, models] = hostHit;
-    const modelHit = matchModel(models, modelName);
-    if (modelHit) {
-      const [, caps] = modelHit;
-      const capRaw = caps[capability];
-      if (capRaw) {
-        return mergeConfig(parseConfig(capRaw), defaultConfig);
-      }
-    }
+  const normalized = normalizeCapability(capability);
+  // 匹配规则与前端共用 shared 单一实现（host 首个命中定案、模型精确优先、缺能力回落 _default）
+  const { specific, fallback } = resolveModelUiRaw(data, host, modelName, normalized);
+  const defaultConfig = fallback ? parseConfig(fallback) : null;
+  if (specific) {
+    return mergeConfig(parseConfig(specific), defaultConfig);
   }
-
   // 兜底：_default 纯透传
   return defaultConfig;
 }
 
 /**
- * 合并配置：模型级配置优先，缺失的 fields/allowedFields 从 _default 补充。
- * mapping 不跨模型继承（字段映射只对本模型/本上游生效）。
+ * 合并配置：模型级配置优先，缺失的 fields/allowedFields/capabilities/mapping/derivedFields
+ * 从 _default 同名能力继承（如 _default 的 refImages 字段映射对所有模型生效）。
  */
 function mergeConfig(specific: ModelParamConfig, defaultCfg: ModelParamConfig | null): ModelParamConfig {
   if (!defaultCfg) return specific;
@@ -411,31 +310,17 @@ export function modelFieldDefaults(modelParams: ModelParamConfig | null): Record
 }
 
 /**
- * 能力名归一化：前端/DB 层可能用 "text"，后端生成能力统一为 "llm"。
- */
-export function normalizeCapability(capability: string): string {
-  return capability === "text" ? "llm" : capability;
-}
-
-/**
  * 取某模型某能力允许接收的业务字段白名单。
  * 白名单是能力级声明，不依赖 host；但字段白名单通常写在模型级或 _default，
  * 这里按「host 下模型级 → _default」解析。
  */
 export function getAllowedFields(host: string, modelName: string, capability: string): string[] {
-  const normalized = normalizeCapability(capability);
-  const config = getModelParams(host, modelName, normalized);
+  const config = getModelParams(host, modelName, capability);
   return config?.allowedFields ?? [];
 }
 
-/** 从 baseUrl 解析 host（供渠道级匹配用） */
-export function hostFromBaseUrl(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).hostname;
-  } catch {
-    return baseUrl;
-  }
-}
+// hostFromBaseUrl 由 shared 提供（与前端匹配器共用同一实现），此处转发保持既有调用方导入路径
+export { hostFromBaseUrl };
 
 /**
  * 解析某 baseUrl 在 model-ui.json 中命中的供应商条目 key。
@@ -444,8 +329,8 @@ export function hostFromBaseUrl(baseUrl: string): string {
  */
 export function resolveMatchedHost(baseUrl: string): string {
   const host = hostFromBaseUrl(baseUrl);
-  const hit = matchHost(loadRaw(), host);
-  return hit ? hit[0] : "_default";
+  const hit = findModelUiHost(loadRaw(), host);
+  return hit ? hit.hostKey : "_default";
 }
 
 /**
@@ -490,10 +375,9 @@ export function resolveProviderEndpoints(
   void modelName;
   void capability;
   const data = loadRaw();
-  const hostHit = matchHost(data, host);
+  const hostHit = findModelUiHost(data, host);
   if (!hostHit) return undefined;
-  const [, models] = hostHit;
-  const endpoints = models["_endpoints"];
+  const endpoints = hostHit.models["_endpoints"];
   if (endpoints && typeof endpoints === "object") {
     return endpoints as Record<string, string>;
   }

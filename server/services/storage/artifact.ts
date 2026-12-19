@@ -28,13 +28,13 @@ export class ArtifactSkipError extends Error {}
  * 避免两处对「有效产物」的定义漂移。命中计数由调用方在确认复用后单独记录：
  * 预检查可能因其他缓存未热而放弃复用，此时产物虽存在，并没有发生「命中」。
  */
-export async function isPublishedArtifact(key: string): Promise<boolean> {
+async function isPublishedArtifact(key: string): Promise<boolean> {
   const stat = await getStorageBackend().stat(key);
   return stat !== null && stat.size > 0;
 }
 
 /** 记录一次派生产物命中。只在确实复用已发布产物时调用，档位由 key 命名空间推导。 */
-export function recordArtifactHit(key: string): void {
+function recordArtifactHit(key: string): void {
   const tier = derivedTierOf(key);
   if (tier) metrics.derivedArtifact(tier, "hit");
 }

@@ -101,9 +101,6 @@ const TEMPLATES: AdminPromptTemplate[] = [
 function renderSheet(overrides: {
   groups?: AdminPromptTemplateGroup[];
   templates?: AdminPromptTemplate[];
-  error?: unknown;
-  onRetry?: () => void;
-  retrying?: boolean;
 } = {}) {
   const onClose = vi.fn();
   const onChanged = vi.fn(async () => {});
@@ -113,9 +110,6 @@ function renderSheet(overrides: {
       templates={overrides.templates ?? TEMPLATES}
       onClose={onClose}
       onChanged={onChanged}
-      error={overrides.error}
-      onRetry={overrides.onRetry}
-      retrying={overrides.retrying}
     />,
   );
   return { onClose, onChanged };
@@ -161,7 +155,7 @@ describe("AdminPromptGroupSheet 分组列表", () => {
     expect(view.getByText("内置分组不可删除")).toBeInTheDocument();
     const builtinDelete = view.getByRole("button", { name: "角色视图不可删除" });
     expect(builtinDelete).toBeDisabled();
-    expect(builtinDelete).toHaveAttribute("title", "内置分组不可删除");
+    expect(builtinDelete).not.toHaveAttribute("title");
 
     const story = within(groupCard("分镜"));
     expect(story.getByText("内置")).toBeInTheDocument();
@@ -189,21 +183,7 @@ describe("AdminPromptGroupSheet 分组列表", () => {
     ).toBeInTheDocument();
     const inUseDelete = inUse.getByRole("button", { name: "使用中分组不可删除" });
     expect(inUseDelete).toBeDisabled();
-    expect(inUseDelete).toHaveAttribute(
-      "title",
-      "分组内仍有投放到预设菜单的模板，迁移这些模板后才可删除分组。",
-    );
-  });
-
-  it("错误态展示加载失败与重试按钮", () => {
-    const onRetry = vi.fn();
-    renderSheet({ error: new Error("boom"), onRetry });
-
-    const alert = screen.getByRole("alert");
-    expect(within(alert).getByText("加载失败")).toBeInTheDocument();
-    expect(within(alert).getByText("操作失败")).toBeInTheDocument();
-    fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(inUseDelete).not.toHaveAttribute("title");
   });
 });
 

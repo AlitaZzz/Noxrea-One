@@ -2,7 +2,16 @@
  * 系统设置注册表：键集合、校验规则与默认值的唯一定义（specs/platform/system-settings-db.md）。
  * 启动时按此表把缺失的键以默认值写入 system_settings；值统一以规范化文本存储。
  */
+import {
+  ADMIN_STORAGE_BACKENDS,
+  ADMIN_STORAGE_UPSTREAM_REF_DELIVERIES,
+} from "@leosa/shared/admin";
 import { MAX_QUOTA_MB } from "@leosa/shared/quota";
+import { isHttpUrl } from "@leosa/shared/url";
+import {
+  DEFAULT_UPLOAD_MAX_BATCH_FILES,
+  DEFAULT_UPLOAD_MAX_FILE_MB,
+} from "@leosa/shared/upload";
 import { z } from "zod";
 import {
   MS_PER_HOUR,
@@ -11,7 +20,11 @@ import {
   SECONDS_PER_DAY,
   maxSafeUnits,
 } from "@server/core/duration";
-import { parseDecimalText, parseIntegerText } from "@server/core/numeric-text";
+import {
+  formatPlainDecimal,
+  parseDecimalText,
+  parseIntegerText,
+} from "@leosa/shared/numeric-text";
 import { isValidTrustedProxyCidrs } from "@server/core/ratelimit/client-ip";
 
 /** 生效方式：hot = 保存后热更新（快照刷新）；restart = 仅重启后生效（不参与热刷新） */
@@ -172,15 +185,6 @@ const timerSeconds = (
 const text = (value = "", meta?: SettingMeta): SettingDef<string> =>
   define(z.string(), value, "text", meta);
 
-const isHttpUrl = (value: string): boolean => {
-  try {
-    const { protocol } = new URL(value);
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
-  }
-};
-
 /** 留空表示未配置；非空必须是 http(s) URL，错误在启动期暴露而不是首次出站请求时 */
 const httpUrlOrEmpty = (meta?: SettingMeta): SettingDef<string> =>
   define(
@@ -231,8 +235,8 @@ export const SETTING_DEFS = {
   "network.public_base_url": httpUrlOrEmpty(),
 
   // 上传（批次总大小上限 UPLOAD_BATCH_MAX_MB 与 Next 代理层共用，保留在 env）
-  "upload.max_file_mb": int(100),
-  "upload.batch_max_files": int(20),
+  "upload.max_file_mb": int(DEFAULT_UPLOAD_MAX_FILE_MB),
+  "upload.batch_max_files": int(DEFAULT_UPLOAD_MAX_BATCH_FILES),
   /** 单个用户同时处理的上传批次数 */
   "upload.batch_max_concurrent": int(1),
   /** 单个用户上传批次等待队列深度上限；超额立即 429 */
@@ -308,7 +312,7 @@ export const SETTING_DEFS = {
   // 全部标记为重启生效（apply: "restart"），永不参与快照热刷新；backend=s3 时必填键的
   // 跨项联合校验由快照刷新 / 管理端保存复用 missingS3Settings() 的纯值判定（core/settings/s3.ts）
   /** 存储后端：local（默认）| s3；切换须停写 + 迁移脚本 */
-  "storage.backend": enumText(["local", "s3"] as const, "local", RESTART),
+  "storage.backend": enumText(ADMIN_STORAGE_BACKENDS, "local", RESTART),
   "storage.s3.endpoint": httpUrlOrEmpty(RESTART),
   "storage.s3.bucket": text("", RESTART),
   "storage.s3.region": text("", RESTART),
@@ -327,7 +331,10 @@ export const SETTING_DEFS = {
   /** 对象 key 统一前缀（bucket 复用）；存储层内部映射，接口层 key 不含前缀 */
   "storage.s3.prefix": text("", RESTART),
   /** 上游 AI 引用下发形态（唯一开关）：signed-url（默认，签发不能成立时明确失败）| base64 */
-  "storage.upstream_ref_delivery": enumText(["signed-url", "base64"] as const, "signed-url"),
+  "storage.upstream_ref_delivery": enumText(
+    ADMIN_STORAGE_UPSTREAM_REF_DELIVERIES,
+    "signed-url",
+  ),
   // 存储配额（specs/storage/storage-user-quota.md）：MB 与同族 upload.max_file_mb 同口径，读取时换算字节
   /** 每用户存储配额（MB，全局默认）；0 = 不限量。单用户覆盖见 users.quota_bytes。上限保证换算字节后仍在 Number 安全域 */
   "storage.quota.default_mb": int(0, 0, MAX_QUOTA_MB),
@@ -335,3 +342,12 @@ export const SETTING_DEFS = {
 
 export type SettingKey = keyof typeof SETTING_DEFS;
 export type SettingValue<K extends SettingKey> = (typeof SETTING_DEFS)[K]["default"];
+
+/**
+ * 设置的规范存储文本：数值用十进制展开（String(1e-7) 会变成科学计数法，
+ * 与「只接受规范十进制文本」的解析口径冲突），其余值直接 String()。
+ * 播种、读取默认值与管理端保存共用同一序列化口径。
+ */
+export function settingValueText(value: unknown): string {
+  return typeof value === "number" ? formatPlainDecimal(value) : String(value);
+}

@@ -25,5 +25,3 @@ export function VideoCameraIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VideoCameraIcon;

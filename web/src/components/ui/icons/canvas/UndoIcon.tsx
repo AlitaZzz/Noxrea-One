@@ -26,5 +26,3 @@ export function UndoIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default UndoIcon;

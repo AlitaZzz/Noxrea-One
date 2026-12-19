@@ -28,12 +28,11 @@ import {
   type SpriteParams,
 } from "./profiles";
 
-export type RenditionStatus = "pending" | "running" | "ready" | "failed";
 
 const RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 10 * 60_000] as const;
-export const RENDITION_MAX_ATTEMPTS = 3;
+const RENDITION_MAX_ATTEMPTS = 3;
 export const RENDITION_STALL_MS = 5 * 60_000;
-export const RENDITION_LAST_ACCESS_WRITE_MS = 10 * 60_000;
+const RENDITION_LAST_ACCESS_WRITE_MS = 10 * 60_000;
 
 const proxyMetadataSchema = z
   .object({
@@ -83,14 +82,14 @@ export function bundleIdOf(sourceKey: string, proxyDigest: string): string {
 }
 
 /** storageKey 前缀碰撞（16 位 digest）或既有行指向同一对象：任务失败并告警，绝不静默覆盖。 */
-export class RenditionStorageKeyCollisionError extends Error {
+class RenditionStorageKeyCollisionError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "RenditionStorageKeyCollisionError";
   }
 }
 
-export class RenditionBundleMismatchError extends Error {
+class RenditionBundleMismatchError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "RenditionBundleMismatchError";
@@ -628,11 +627,6 @@ export function buildSpriteMetadata(params: {
   };
 }
 
-/** 代理行当前是否可读取：storageKey 必须有；ready 由调用方再校验 metadata。 */
-export function renditionStorageKeyOf(row: MediaRendition): string | null {
-  return row.storageKey;
-}
-
 type DeletableRendition = Pick<MediaRendition, "id" | "storageKey">;
 type StorageBackend = ReturnType<typeof getStorageBackend>;
 
@@ -728,22 +722,6 @@ export async function deleteSupersededRenditions(
 
   if (deleted > 0) metrics.mediaRendition("superseded_deleted", deleted);
   return { deleted, kept, deletedByKind };
-}
-
-/** 供审计/脚本按源列举产物键。 */
-export async function listRenditionStorageKeys(sourceKey: string): Promise<string[]> {
-  const rows = await prisma.mediaRendition.findMany({
-    where: { sourceKey, storageKey: { not: null } },
-    select: { storageKey: true },
-  });
-  return rows
-    .map((row) => row.storageKey)
-    .filter((key): key is string => key !== null);
-}
-
-/** 仅内部诊断：按 id 删除行（对象由调用方先行删除）。 */
-export async function deleteRenditionRow(id: string): Promise<void> {
-  await prisma.mediaRendition.delete({ where: { id } }).catch(() => undefined);
 }
 
 /** 提供配方类型给 worker 的窄接口（避免 worker 直接依赖 profiles 的具体实现）。 */

@@ -37,8 +37,6 @@ vi.mock("@server/crud/file-ref-ledger", () => ({
 }));
 
 import {
-  AssetOperationError,
-  deleteAsset,
   deleteAssetItemsTx,
   deleteFolder,
 } from "@server/crud/asset";
@@ -54,26 +52,6 @@ const TX = {
   },
   fileObject: { findMany: mocks.fileObjectFindMany },
 };
-
-function assetRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 1,
-    userId: 7,
-    folderId: 10,
-    scope: "personal",
-    fileKey: null,
-    sourceType: "upload",
-    name: "n",
-    type: "image",
-    mediaType: "image",
-    description: "",
-    tags: "[]",
-    prompt: "",
-    createdAt: new Date(0),
-    updatedAt: new Date(0),
-    ...overrides,
-  };
-}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -152,35 +130,6 @@ describe("deleteAssetItemsTx（实际删除集是唯一结算依据）", () => {
     expect(sql.strings.join("?")).toContain("(id, user_id) IN");
     expect(sql.strings.join("?")).not.toContain("user_id IN");
     expect(sql.values).toEqual([1, 7, 2, 8]);
-  });
-});
-
-describe("deleteAsset（并发删除后的实际结果）", () => {
-  it("预读行存在但实际删除 0 行时按 asset_not_found 失败，不触碰账本与目录计数", async () => {
-    mocks.assetItemFindFirst.mockResolvedValue(assetRow());
-    mocks.queryRaw.mockResolvedValue([]);
-
-    await expect(deleteAsset(7, 1)).rejects.toBeInstanceOf(AssetOperationError);
-    expect(mocks.removeSourceFileRefsBatchTx).not.toHaveBeenCalled();
-    expect(mocks.folderUpdate).not.toHaveBeenCalled();
-  });
-
-  it("成功删除时返回预读快照，并把实际删除行交给账本", async () => {
-    mocks.assetItemFindFirst.mockResolvedValue(assetRow());
-    mocks.queryRaw.mockResolvedValue([
-      { id: 1, user_id: 7, folder_id: 10, file_key: null },
-    ]);
-    mocks.folderFindMany.mockResolvedValue([{ id: 10, directCount: 0 }]);
-
-    const result = await deleteAsset(7, 1);
-
-    expect(result.item).toMatchObject({ id: 1, tags: [] });
-    expect(result.counters).toEqual({ folders: { "10": 0 }, total: 0 });
-    expect(mocks.removeSourceFileRefsBatchTx).toHaveBeenCalledWith(TX, {
-      userId: 7,
-      sourceType: "asset_item",
-      sourceIds: ["1"],
-    });
   });
 });
 

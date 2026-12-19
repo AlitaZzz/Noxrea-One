@@ -8,7 +8,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatCount, formatDayLabel, formatRatioPercent } from "../format";
 import type { AdminOverviewRange, AdminOverviewTrendPoint } from "../types";
 
-export type AdminTrendMetric = "total" | "successRate";
+type AdminTrendMetric = "total" | "successRate";
 
 interface Props {
   trend: readonly AdminOverviewTrendPoint[];

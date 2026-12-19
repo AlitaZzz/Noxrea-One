@@ -5,6 +5,7 @@
  */
 "use client";
 
+import { AUDIO_SPEED_MAX, AUDIO_SPEED_MIN } from "@leosa/shared/media-edit";
 import { useTranslation } from "react-i18next";
 
 import { CloseOutlined } from "@/components/ui/AppIcon";
@@ -22,8 +23,8 @@ interface AudioSpeedPanelProps {
   onCancel: () => void;
 }
 
-const SPEED_MIN = 0.1;
-const SPEED_MAX = 4;
+const SPEED_MIN = AUDIO_SPEED_MIN;
+const SPEED_MAX = AUDIO_SPEED_MAX;
 const SPEED_STEP = 0.05;
 
 export default function AudioSpeedPanel({ speed, onSpeedChange, onApply, onCancel }: AudioSpeedPanelProps) {
@@ -43,7 +44,7 @@ export default function AudioSpeedPanel({ speed, onSpeedChange, onApply, onCance
       {/* 中组：0.1x — 滑杆 — 4.0x（固定宽度：外层工具栏宽度由内容撑开，
           flex-1 在自适应容器里会坍缩为 0，滑杆必须靠显式宽度撑起） */}
       <div className="flex h-8 w-[180px] shrink-0 items-center gap-2 px-2">
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">0.1x</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{SPEED_MIN.toFixed(1)}x</span>
         <Slider
           min={SPEED_MIN}
           max={SPEED_MAX}
@@ -52,7 +53,7 @@ export default function AudioSpeedPanel({ speed, onSpeedChange, onApply, onCance
           onValueChange={([next]) => onSpeedChange(Math.round(next * 100) / 100)}
           className="w-full"
         />
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">4.0x</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{SPEED_MAX.toFixed(1)}x</span>
       </div>
 
       {/* 右组：数字输入 + 上下步进。precision 2 与 SPEED_STEP / 面板 clamp 的两位小数一致 */}

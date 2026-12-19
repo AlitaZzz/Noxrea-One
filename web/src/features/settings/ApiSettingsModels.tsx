@@ -6,8 +6,9 @@
 
 "use client";
 
+import { MODEL_CAPABILITIES, MODEL_NAME_MAX_LENGTH, type ModelCapability } from "@leosa/shared/model-config";
 import type { ComponentType } from "react";
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelIcon } from "@/components/model/ModelIcon";
@@ -35,14 +36,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { NODE_TYPE, NODE_TYPE_COLOR } from "@/lib/constants";
 import { useModelStore } from "@/lib/model-store";
-import type { ModelCapability, ModelInfo, ModelProvider } from "@/lib/types/models";
+import type { ModelInfo, ModelProvider } from "@/lib/types/models";
 
-/** 模块级常量（稳定引用，避免每次渲染重建导致虚拟列表失效） */
-const CAP_PILLS: { cap: ModelCapability; Icon: ComponentType<{ className?: string }> }[] = [
-  { cap: "text", Icon: TextIcon },
-  { cap: "image", Icon: PictureOutlined },
-  { cap: "video", Icon: VideoCameraOutlined },
-];
+const CAPABILITY_ICONS: Record<ModelCapability, ComponentType<{ className?: string }>> = {
+  text: TextIcon,
+  image: PictureOutlined,
+  video: VideoCameraOutlined,
+};
 
 const CAPABILITY_COLORS: Record<ModelCapability, string> = {
   text: NODE_TYPE_COLOR[NODE_TYPE.TEXT],
@@ -50,17 +50,24 @@ const CAPABILITY_COLORS: Record<ModelCapability, string> = {
   video: NODE_TYPE_COLOR[NODE_TYPE.VIDEO],
 };
 
+/** 模块级常量（稳定引用，避免每次渲染重建导致虚拟列表失效） */
+const CAP_PILLS: { cap: ModelCapability; Icon: ComponentType<{ className?: string }> }[] =
+  MODEL_CAPABILITIES.map((cap) => ({ cap, Icon: CAPABILITY_ICONS[cap] }));
+
 /** 单行（已 memo）：仅在 m / dim / onToggle / onDelete 变化时才重渲染。
     dim = 该行在当前筛选下未启用（字色降级，不参与选中语义）。
     悬停行尾出现删除 ×；点击后本行内变为青柠对勾二次确认，移出行即取消。 */
 const ModelRow = memo(function ModelRow({
   m,
   dim,
+  busy,
   onToggle,
   onDelete,
 }: {
   m: ModelInfo;
   dim: boolean;
+  /** 该模型有写请求在途：禁用按钮防止重复提交 */
+  busy: boolean;
   onToggle: (id: string, cap: ModelCapability) => void;
   onDelete: (id: string) => void;
 }) {
@@ -89,6 +96,7 @@ const ModelRow = memo(function ModelRow({
               className="hover:bg-muted"
               aria-pressed={on}
               aria-label={t(`modelConfig.cap.${cap}`)}
+              disabled={busy}
               style={on ? {
                 color: CAPABILITY_COLORS[cap],
                 backgroundColor: `color-mix(in srgb, ${CAPABILITY_COLORS[cap]} 15%, transparent)`,
@@ -108,6 +116,7 @@ const ModelRow = memo(function ModelRow({
           size="icon-xs"
           variant="destructive"
           aria-label={confirming ? t("common.delete") : t("modelConfig.deleteModel")}
+          disabled={busy}
           className={`shrink-0 ${confirming ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
           onClick={() => (confirming ? onDelete(m.id) : setConfirming(true))}
         >
@@ -137,11 +146,29 @@ export default function ApiSettingsModels({ provider, onFetch, fetching }: Props
   const [adding, setAdding] = useState(false);
   const [newModelName, setNewModelName] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
+  // 在途写请求的模型 ID：ref 同步占位防连点，state 驱动按钮禁用
+  const pendingRef = useRef<Set<string>>(new Set());
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const beginPending = (modelId: string): boolean => {
+    if (pendingRef.current.has(modelId)) return false;
+    pendingRef.current.add(modelId);
+    setPendingIds(new Set(pendingRef.current));
+    return true;
+  };
+  const endPending = (modelId: string) => {
+    pendingRef.current.delete(modelId);
+    setPendingIds(new Set(pendingRef.current));
+  };
 
   // 各能力计数（筛选 chips 角标）
-  const capCounts: Record<ModelCapability, number> = { text: 0, image: 0, video: 0 };
+  const capCounts = Object.fromEntries(MODEL_CAPABILITIES.map((c) => [c, 0])) as Record<
+    ModelCapability,
+    number
+  >;
   for (const m of provider.models) {
-    for (const c of m.capabilities || []) capCounts[c]++;
+    for (const c of m.capabilities || []) {
+      if (c in capCounts) capCounts[c]++;
+    }
   }
 
   const q = search.trim().toLowerCase();
@@ -165,21 +192,28 @@ export default function ApiSettingsModels({ provider, onFetch, fetching }: Props
     for (const m of otherModels) rows.push({ kind: "model", key: m.id, m, dim: true });
   }
 
-  // 切换单行能力；失败时 store 会提示并回滚（本地不写入），这里兜住网络异常
+  // 切换单行能力；失败时 store 会提示并回滚（本地不写入），这里兜住网络异常。
+  // 同一模型在途期间忽略重复点击（store 本身也按供应商串行化写操作）。
   const onToggle = (modelId: string, cap: ModelCapability) => {
-    toggleModelCapability(provider.id, modelId, cap).catch(() => {});
+    if (!beginPending(modelId)) return;
+    toggleModelCapability(provider.id, modelId, cap)
+      .catch(() => {})
+      .finally(() => endPending(modelId));
   };
 
   // 删除模型（行内二次确认后触发）；失败时行仍在列表，store 统一提示
   const onDelete = (modelId: string) => {
-    useModelStore.getState().deleteModel(provider.id, modelId).catch(() => {});
+    if (!beginPending(modelId)) return;
+    useModelStore.getState().deleteModel(provider.id, modelId)
+      .catch(() => {})
+      .finally(() => endPending(modelId));
   };
 
   // 批量操作目标：当前筛选 + 搜索后可见的全部模型。
   // 本地算好全量 capabilities，一次 set_models 提交。
   const visibleModels = [...enabledModels, ...otherModels];
   const batchApply = async (nextCapsForVisible: (m: ModelInfo) => ModelCapability[]) => {
-    if (visibleModels.length === 0) return;
+    if (visibleModels.length === 0 || pendingIds.size > 0) return;
     const visibleIds = new Set(visibleModels.map((m) => m.id));
     const merged = provider.models.map((m) => ({
       name: m.name,
@@ -200,7 +234,7 @@ export default function ApiSettingsModels({ provider, onFetch, fetching }: Props
 
   const handleAddModel = async () => {
     const name = newModelName.trim();
-    if (!name) return;
+    if (!name || name.length > MODEL_NAME_MAX_LENGTH) return;
     try {
       // 失败不清空输入框，避免用户刚填的模型名丢失
       if (await useModelStore.getState().addModel(provider.id, name)) setNewModelName("");
@@ -250,8 +284,12 @@ export default function ApiSettingsModels({ provider, onFetch, fetching }: Props
               <DropdownMenuItem disabled>{t("modelConfig.batchNeedFilter")}</DropdownMenuItem>
             ) : (
               <>
-                <DropdownMenuItem onSelect={batchSelectAll}>{t("modelConfig.batchSelectShown")}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={batchClear}>{t("modelConfig.batchClearShown")}</DropdownMenuItem>
+                <DropdownMenuItem disabled={pendingIds.size > 0} onSelect={batchSelectAll}>
+                  {t("modelConfig.batchSelectShown")}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={pendingIds.size > 0} onSelect={batchClear}>
+                  {t("modelConfig.batchClearShown")}
+                </DropdownMenuItem>
               </>
             )}
           </DropdownMenuContent>
@@ -265,6 +303,7 @@ export default function ApiSettingsModels({ provider, onFetch, fetching }: Props
             autoFocus
             placeholder={t("modelConfig.addModelPlaceholder")}
             value={newModelName}
+            maxLength={MODEL_NAME_MAX_LENGTH}
             onChange={(e) => setNewModelName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleAddModel();
@@ -275,7 +314,12 @@ export default function ApiSettingsModels({ provider, onFetch, fetching }: Props
           <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
             {t("common.cancel")}
           </Button>
-          <Button size="sm" variant="default" disabled={!newModelName.trim()} onClick={handleAddModel}>
+          <Button
+            size="sm"
+            variant="default"
+            disabled={!newModelName.trim() || newModelName.trim().length > MODEL_NAME_MAX_LENGTH}
+            onClick={handleAddModel}
+          >
             {t("common.add")}
           </Button>
         </div>
@@ -311,7 +355,7 @@ export default function ApiSettingsModels({ provider, onFetch, fetching }: Props
                   {r.label}
                 </div>
               ) : (
-                <ModelRow m={r.m} dim={r.dim} onToggle={onToggle} onDelete={onDelete} />
+                <ModelRow m={r.m} dim={r.dim} busy={pendingIds.has(r.m.id)} onToggle={onToggle} onDelete={onDelete} />
               )
             }
           />

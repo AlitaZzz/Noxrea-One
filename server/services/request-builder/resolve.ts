@@ -137,7 +137,8 @@ export function applyTransform(
       // 选项大小写各供应商不一（1k/1K/2K），键值统一小写匹配
       const norm = (s: string) => s.trim().toLowerCase();
       const key = composite.map((f) => norm(String(ctx[f] ?? ""))).join("|");
-      const direct = table[key];
+      // 仅查自有属性：参数值取 constructor/toString 等不得命中原型成员
+      const direct = Object.hasOwn(table, key) ? table[key] : undefined;
       const found = direct !== undefined ? direct : Object.entries(table).find(([k]) => norm(k) === key)?.[1];
       if (found === undefined) {
         // 未命中：丢弃字段而非把语义值（如 "16:9"）当上游值发出，宁走上游默认也不发错值
@@ -149,7 +150,7 @@ export function applyTransform(
     case "map": {
       const table = transform.table ?? {};
       const strVal = String(value);
-      const found = table[strVal];
+      const found = Object.hasOwn(table, strVal) ? table[strVal] : undefined;
       if (found === undefined) return value;
       return Array.isArray(found) ? found[0] : found;
     }

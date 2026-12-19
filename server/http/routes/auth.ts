@@ -3,6 +3,7 @@
  * 处理登录、注册、个人信息更新与登出等鉴权接口。
  */
 import { Hono } from "hono";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest, setAuthCookie } from "@server/http/middleware/auth";
 import { loginRequestSchema, registerRequestSchema, updateMeSchema } from "@server/schemas/auth";
 import {
@@ -27,6 +28,18 @@ import { logger } from "@server/core/logger";
 import { ok, failCode } from "@server/core/response";
 import { failRateLimited } from "@server/http/rate-limited";
 import { requestRateLimitIp } from "@server/http/request-ip";
+import { AUTH_PASSWORD_MAX_BYTES, passwordByteLength } from "@leosa/shared/auth";
+
+/** 解析失败时区分「密码超过 bcrypt 72 字节上限」，返回可本地化的专用错误码 */
+function isPasswordTooLong(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  const password = (body as Record<string, unknown>).password;
+  return typeof password === "string" && passwordByteLength(password) > AUTH_PASSWORD_MAX_BYTES;
+}
+
+function invalidAuthRequestCode(body: unknown): "auth.password_too_long" | "common.invalid_request" {
+  return isPasswordTooLong(body) ? "auth.password_too_long" : "common.invalid_request";
+}
 
 const router = new Hono();
 
@@ -37,12 +50,8 @@ router.post("/api/auth/login", async (c) => {
   }
 
   // 解析
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = loginRequestSchema.safeParse(body);
   if (!parsed.success) {
@@ -74,7 +83,7 @@ router.post("/api/auth/login", async (c) => {
   const token = await createAccessToken(user.id, user.username, user.tokenVersion);
   setAuthCookie(c, token);
 
-  return c.json(ok({ access_token: token, token_type: "bearer", user: toPublicUser(user) }, "Login successful"));
+  return c.json(ok({ access_token: token, token_type: "bearer", user: toPublicUser(user) }));
 });
 
 // POST /api/auth/register
@@ -90,16 +99,12 @@ router.post("/api/auth/register", async (c) => {
   }
 
   // 解析
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = registerRequestSchema.safeParse(body);
   if (!parsed.success) {
-    return failCode(422, "common.invalid_request");
+    return failCode(422, invalidAuthRequestCode(body));
   }
 
   const { username, password } = parsed.data;
@@ -126,14 +131,14 @@ router.post("/api/auth/register", async (c) => {
   const token = await createAccessToken(user.id, user.username, user.tokenVersion);
   setAuthCookie(c, token);
 
-  return c.json(ok({ access_token: token, token_type: "bearer", user: toPublicUser(user) }, "Registration successful"));
+  return c.json(ok({ access_token: token, token_type: "bearer", user: toPublicUser(user) }));
 });
 
 // POST /api/auth/logout
 // 登出：过期鉴权 cookie（httpOnly，只能由服务端清除）。幂等，无需鉴权。
 router.post("/api/auth/logout", (c) => {
   setAuthCookie(c, "", 0);
-  return c.json(ok(null, "Logged out"));
+  return c.json(ok(null));
 });
 
 /** me 资源表示单点：GET/PUT 同组合（specs/storage/storage-user-quota.md 规则 5）——同资源表示一致由结构保证，而非两处理器各自书写 */
@@ -159,16 +164,12 @@ router.put("/api/auth/me", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = updateMeSchema.safeParse(body);
   if (!parsed.success) {
-    return failCode(422, "common.invalid_request");
+    return failCode(422, invalidAuthRequestCode(body));
   }
 
   // 资料字段取 schema 的剩余键（password/oldPassword 不入此通道）；
@@ -181,8 +182,11 @@ router.put("/api/auth/me", async (c) => {
     const user = await getUserById(auth.user.id);
     if (!user) return failCode(404, "auth.user_not_found");
 
-    const oldPassword = requestedOldPassword ?? password;
-    const valid = await verifyPassword(oldPassword, user.hashedPassword);
+    // schema 已要求修改密码时必须提供 oldPassword；这里保留纵深判定，杜绝旧密码回退
+    if (requestedOldPassword === undefined) {
+      return failCode(422, "common.invalid_request");
+    }
+    const valid = await verifyPassword(requestedOldPassword, user.hashedPassword);
     if (!valid) {
       return failCode(400, "auth.current_password_incorrect");
     }

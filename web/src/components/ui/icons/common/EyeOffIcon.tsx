@@ -28,5 +28,3 @@ export function EyeOffIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default EyeOffIcon;

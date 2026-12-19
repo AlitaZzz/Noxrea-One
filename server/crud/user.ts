@@ -12,9 +12,13 @@ export async function getUserById(id: number) {
   return prisma.user.findUnique({ where: { id } });
 }
 
+/** 用户名归一化单点：去首尾空白并统一小写（大小写不敏感的唯一存储形态） */
+function normalizeUsername(username: string): string {
+  return username.trim().toLowerCase();
+}
+
 export async function getUserByUsername(username: string) {
-  // 用户名大小写不敏感：统一按小写匹配
-  return prisma.user.findUnique({ where: { username: username.toLowerCase() } });
+  return prisma.user.findUnique({ where: { username: normalizeUsername(username) } });
 }
 
 /** 判断唯一约束冲突是否来自用户名：注册查重在事务外，并发同名注册的败方会撞到该约束。 */
@@ -36,8 +40,8 @@ export async function createUser(data: {
     const role = (await tx.user.count()) === 0 ? "admin" : "user";
     return tx.user.create({
       data: {
-        // 用户名统一小写存储，保证大小写不敏感且符合唯一约束
-        username: data.username.toLowerCase(),
+        // 用户名统一归一化存储，保证大小写不敏感且符合唯一约束
+        username: normalizeUsername(data.username),
         hashedPassword: data.hashedPassword,
         role,
       },

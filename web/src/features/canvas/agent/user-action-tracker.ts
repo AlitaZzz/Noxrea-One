@@ -69,10 +69,10 @@ export function beginAgentActing(): void {
 export function endAgentActing(): void {
   agentActing = Math.max(0, agentActing - 1);
 }
-export function beginSuppress(): void {
+function beginSuppress(): void {
   suppress += 1;
 }
-export function endSuppress(): void {
+function endSuppress(): void {
   suppress = Math.max(0, suppress - 1);
 }
 

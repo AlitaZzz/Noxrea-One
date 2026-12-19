@@ -54,7 +54,7 @@ describe("prompt-derived node titles", () => {
         <Panel src={source.data.src!} nodeId={source.id} onClose={onClose} />
       </TooltipProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    fireEvent.click(screen.getByRole("button", { name: "translated:common.submit" }));
 
     await waitFor(() => expect(useCanvasStore.getState().nodes).toHaveLength(2));
     const store = useCanvasStore.getState();

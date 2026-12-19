@@ -34,6 +34,11 @@ export interface DirectorRuntime {
   setGroundVisible: (v: boolean) => void;
   setGroundOpacity: (v: number) => void;
   setGroundHeight: (y: number) => void;
+  /** 上传本地图片并设为全景背景（上传成功后再替换当前全景，失败保留原状态） */
+  setPanoramaFile: (file: File) => Promise<void>;
+  clearPanorama: () => void;
+  setPanoramaRotation: (deg: number) => void;
+  setPanoramaRadius: (r: number) => void;
   applyPosePreset: (characterId: string, presetKey: string) => void;
   setJointValue: (characterId: string, jointKey: string, value: number) => void;
   rename: (id: string, name: string) => void;
@@ -71,7 +76,6 @@ interface DirectorState {
   selectedIds: string[];
   transformMode: "translate" | "rotate" | "scale";
   cameraView: boolean;
-  activeCameraId: string | null;
   ratio: string;
   sceneState: SceneState;
   shots: Shot[];
@@ -95,19 +99,11 @@ interface DirectorState {
   addShot: (shot: Shot) => void;
   removeShot: (id: string) => void;
   toggleShotSelected: (id: string) => void;
-  clearShots: () => void;
   bumpInspector: () => void;
 }
 
-export const useDirectorStore = create<DirectorState>((set) => ({
-  entities: [],
-  selectedId: null,
-  selectedIds: [],
-  transformMode: "translate",
-  cameraView: false,
-  activeCameraId: null,
-  ratio: "auto",
-  sceneState: {
+function createInitialSceneState(): SceneState {
+  return {
     scale: 1,
     pos: { x: 0, y: 0, z: 0 },
     rot: { x: 0, y: 0, z: 0 },
@@ -117,7 +113,17 @@ export const useDirectorStore = create<DirectorState>((set) => ({
     panoActive: false,
     panoRot: 0,
     panoRadius: 60,
-  },
+  };
+}
+
+export const useDirectorStore = create<DirectorState>((set) => ({
+  entities: [],
+  selectedId: null,
+  selectedIds: [],
+  transformMode: "translate",
+  cameraView: false,
+  ratio: "auto",
+  sceneState: createInitialSceneState(),
   shots: [],
   runtime: null,
   inspectorTick: 0,
@@ -128,9 +134,11 @@ export const useDirectorStore = create<DirectorState>((set) => ({
     selectedIds: [],
     transformMode: "translate",
     cameraView: false,
-    activeCameraId: null,
+    ratio: "auto",
+    sceneState: createInitialSceneState(),
     shots: [],
     runtime: null,
+    inspectorTick: 0,
   }),
   setRuntime: (r) => set({ runtime: r }),
   setEntities: (entities) => set({ entities }),
@@ -152,6 +160,5 @@ export const useDirectorStore = create<DirectorState>((set) => ({
         x.id === id ? { ...x, selected: !x.selected } : x
       ),
     })),
-  clearShots: () => set({ shots: [] }),
   bumpInspector: () => set((s) => ({ inspectorTick: s.inspectorTick + 1 })),
 }));

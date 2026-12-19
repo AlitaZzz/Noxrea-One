@@ -23,6 +23,14 @@ export const NODE_TYPE_I18N: Record<string, string> = {
   [NODE_TYPE.TIMELINE]: "node.timeline",
 };
 
+/**
+ * 语义 kind -> i18n key 映射：NODE_TYPE 常量为 `${kind}-node` 形态，
+ * Agent 工具参数等位置以 kind 表达节点类型，与画布元素面板共用同一套 node.* 文案。
+ */
+export const NODE_KIND_I18N: Record<string, string> = Object.fromEntries(
+  Object.entries(NODE_TYPE_I18N).map(([type, key]) => [type.replace(/-node$/, ""), key]),
+);
+
 /** 节点类型在侧边栏中的显示顺序 */
 export const NODE_TYPE_ORDER = [
   NODE_TYPE.DIRECTOR,

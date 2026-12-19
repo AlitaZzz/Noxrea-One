@@ -251,7 +251,7 @@ describe("VideoNode poster-first", () => {
     const poster = view.container.querySelector("img")!;
     expect(poster).toHaveAttribute("src", `${SOURCE_URL}?w=1280`);
     expect(posterRequests).toContain(`${SOURCE_URL}?w=1280`);
-    expect(screen.queryByRole("button", { name: "play" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "common.play" })).toBeNull();
   });
 
   it("再次生成时旧海报卸载：纯色生成浮层下不得残留上一张画面", async () => {
@@ -290,7 +290,7 @@ describe("VideoNode poster-first", () => {
     expect(video.muted).toBe(false);
     expect(video.play).toHaveBeenCalledOnce();
     fireEvent.play(video);
-    expect(screen.getByRole("button", { name: "pause" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "common.pause" })).toBeInTheDocument();
     leaveBody(view);
     await flushMicrotasks();
     expect(view.container.querySelector("video")).toBeNull();
@@ -378,11 +378,11 @@ describe("VideoNode poster-first", () => {
     const video = view.container.querySelector("video")!;
     fireEvent.play(video);
     // 接管：点暂停（悬停中保持会话画面）再点播放
-    fireEvent.click(screen.getByRole("button", { name: "pause" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.pause" }));
     fireEvent.pause(video);
     await flushMicrotasks();
     expect(view.container.querySelector("video")).toBe(video);
-    fireEvent.click(screen.getByRole("button", { name: "play" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.play" }));
     await flushMicrotasks();
     Object.defineProperty(video, "paused", { value: false, configurable: true });
     fireEvent.play(video);

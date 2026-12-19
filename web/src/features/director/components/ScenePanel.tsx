@@ -99,10 +99,10 @@ export default function ScenePanel() {
         <div className="mt-3.5">
           <SliderRow label={t("director.panoRot")} min={0} max={360} value={sceneState.panoRot}
             disabled={!sceneState.panoActive} format={(v) => `${Math.round(v)}°`}
-            onChange={() => {}} />
+            onChange={(v) => runtime?.setPanoramaRotation(v)} />
           <SliderRow label={t("director.panoRadius")} min={3} max={200} value={sceneState.panoRadius}
             disabled={!sceneState.panoActive} format={(v) => `${Math.round(v)}`}
-            onChange={() => {}} />
+            onChange={(v) => runtime?.setPanoramaRadius(v)} />
         </div>
       </div>
 

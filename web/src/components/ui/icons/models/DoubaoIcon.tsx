@@ -24,5 +24,3 @@ export function DoubaoIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DoubaoIcon;

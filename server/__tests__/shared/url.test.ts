@@ -11,6 +11,7 @@ import {
   hashFromStorageKey,
   isExternalFileUrl,
   isFileRefValue,
+  isHttpUrl,
   isStorageKey,
   STORAGE_KEY_STEM_PATTERN,
   storageKeyOf,
@@ -129,5 +130,25 @@ describe("buildManagedFileQueryUrl（描述接口 local 分支与前端 stream �
   it("filename 只在 download 为真时输出（下载附件名的语义在构造层单点）", () => {
     expect(buildManagedFileQueryUrl(key(HASH_A), { filename: "orphan.png" }))
       .toBe(`/api/files/${key(HASH_A)}`);
+  });
+});
+
+describe("isHttpUrl（语法合法 http(s) URL 判定）", () => {
+  it("接受 http/https（大小写不敏感，可带端口/路径/查询）", () => {
+    expect(isHttpUrl("http://example.com/a.png")).toBe(true);
+    expect(isHttpUrl("https://example.com/v1?x=1#y")).toBe(true);
+    expect(isHttpUrl("HTTPS://EXAMPLE.COM/A.PNG")).toBe(true);
+    expect(isHttpUrl("http://localhost:3000/")).toBe(true);
+  });
+
+  it("拒绝其他协议、畸形 URL 与空串", () => {
+    expect(isHttpUrl("")).toBe(false);
+    expect(isHttpUrl("not a url")).toBe(false);
+    expect(isHttpUrl("http://")).toBe(false);
+    expect(isHttpUrl("ftp://example.com/a")).toBe(false);
+    expect(isHttpUrl("javascript:alert(1)")).toBe(false);
+    expect(isHttpUrl("data:text/plain,hi")).toBe(false);
+    expect(isHttpUrl("mailto:a@example.com")).toBe(false);
+    expect(isHttpUrl("/api/files/a.png")).toBe(false);
   });
 });

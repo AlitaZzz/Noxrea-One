@@ -6,6 +6,7 @@
 
 "use client";
 
+import { AUTH_PASSWORD_MAX_BYTES, AUTH_PASSWORD_MIN_LENGTH, passwordByteLength } from "@leosa/shared/auth";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -70,7 +71,10 @@ export default function SettingsModal({ open, onClose }: Props) {
     try {
       const body: ProfilePatch = {};
       if (avatarKey && avatarKey !== user?.avatarKey) body.avatarKey = avatarKey;
-      if (newPw.trim()) {
+      // 密码不做 trim：纯空格也是用户输入，按原始值提交并由长度规则校验
+      if (newPw.length > 0) {
+        if (newPw.length < AUTH_PASSWORD_MIN_LENGTH) { message.error(t("error.auth.password_length")); return; }
+        if (passwordByteLength(newPw) > AUTH_PASSWORD_MAX_BYTES) { message.error(t("error.auth.password_too_long")); return; }
         if (!oldPw) { message.error(t("auth.oldPwRequired")); return; }
         body.password = newPw;
         body.oldPassword = oldPw;

@@ -4,7 +4,7 @@
  * 不再接受 file: / 未设置 / 其他前缀，也不存在任何回退路径。
  */
 
-export function isPostgresDatabaseUrl(url: string): boolean {
+function isPostgresDatabaseUrl(url: string): boolean {
   return url.startsWith("postgres://") || url.startsWith("postgresql://");
 }
 

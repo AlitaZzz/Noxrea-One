@@ -320,6 +320,17 @@ export function getAudioPeaks(value: string, options?: AudioPeaksOptions): Promi
   return load;
 }
 
+/** IndexedDB 命中：写入内存缓存并刷新使用时刻；未命中或不可落盘返回 null。 */
+async function loadPersistedPeaks(target: PeaksTarget): Promise<AudioPeaks | null> {
+  if (!target.persistable) return null;
+  const record = await readPeaks(target.key);
+  if (!record) return null;
+  const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
+  memorySet(target.key, peaks);
+  recordUse(target);
+  return peaks;
+}
+
 /** full-buffer 路径：取址 → 两道闸门 → 整包字节 → 串行解码（画布音频节点，规则 2 / 2A） */
 async function loadBufferPeaks(
   target: PeaksTarget,
@@ -327,15 +338,8 @@ async function loadBufferPeaks(
   transientFailure: boolean,
 ): Promise<AudioPeaksResult> {
   try {
-    if (target.persistable) {
-      const record = await readPeaks(target.key);
-      if (record) {
-        const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
-        memorySet(target.key, peaks);
-        recordUse(target);
-        return { status: "ready", peaks };
-      }
-    }
+    const persisted = await loadPersistedPeaks(target);
+    if (persisted) return { status: "ready", peaks: persisted };
 
     const source = await loadAudioSource(value);
     const result: AudioPeaksResult =
@@ -361,15 +365,8 @@ async function loadRangePeaks(
   transientFailure: boolean,
 ): Promise<AudioPeaksResult> {
   try {
-    if (target.persistable) {
-      const record = await readPeaks(target.key);
-      if (record) {
-        const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
-        memorySet(target.key, peaks);
-        recordUse(target);
-        return { status: "ready", peaks };
-      }
-    }
+    const persisted = await loadPersistedPeaks(target);
+    if (persisted) return { status: "ready", peaks: persisted };
 
     let initial: RangeScanSource | null;
     try {
@@ -424,15 +421,8 @@ async function loadBlobPeaks(
   transientFailure: boolean,
 ): Promise<AudioPeaksResult> {
   try {
-    if (target.persistable) {
-      const record = await readPeaks(target.key);
-      if (record) {
-        const peaks: AudioPeaks = { channels: record.channels, duration: record.duration };
-        memorySet(target.key, peaks);
-        recordUse(target);
-        return { status: "ready", peaks };
-      }
-    }
+    const persisted = await loadPersistedPeaks(target);
+    if (persisted) return { status: "ready", peaks: persisted };
     const result = await enqueueDecode(() => decodeBlobAudioPeaks(blob));
     return settlePeaks(target, result, transientFailure);
   } catch {

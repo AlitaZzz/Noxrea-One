@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { retryNodeUpload, runMediaUpload } from "@/features/canvas/upload";
 import { useUploadProgressStore } from "@/features/canvas/upload/upload-progress-store";
+import { UploadTransportError } from "@/lib/api/client";
 import { changeSession } from "@/lib/session-lifecycle";
 import { loadUploadLimits } from "@/lib/upload-formats";
 import {
@@ -25,7 +26,10 @@ import {
 // ── 隔离浏览器 / 副作用依赖：本测试只验证「管道 ↔ 画布状态」的交互 ──
 vi.mock("@/lib/i18n/config", () => ({ default: { t: (k: string) => k, exists: () => true } }));
 vi.mock("@/lib/global-message", () => ({ showGlobalMessage: () => ({ error: vi.fn() }) }));
-vi.mock("@/lib/global-notification", () => ({ showGlobalNotification: () => ({ error: vi.fn() }) }));
+vi.mock("@/lib/global-notification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/global-notification")>();
+  return { ...actual, showGlobalNotification: () => ({ error: vi.fn() }) };
+});
 vi.mock("@/lib/upload-formats", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/upload-formats")>();
   return { ...actual, loadUploadLimits: vi.fn() };
@@ -79,7 +83,7 @@ describe("上传管道的失败与落库行为", () => {
 
   it("上传途中失败：保留占位节点并写入可重试的失败态", async () => {
     vi.mocked(uploadBatchWithRetry).mockResolvedValue([
-      { status: "rejected", reason: new Error("network down") },
+      { status: "rejected", reason: new UploadTransportError("network", "network down") },
     ]);
 
     const { nodeIds, settled } = await runMediaUpload({
@@ -230,6 +234,28 @@ describe("上传管道的失败与落库行为", () => {
     expect(dataOf(nodeIds[1])?.upload?.error).toBeTruthy();
     expect(dataOf(nodeIds[2])?.upload?.error).toBeTruthy();
     expect(useUploadProgressStore.getState().byNodeId.size).toBe(0);
+  });
+
+  it("未知异常失败：不暴露原始文本且不可重试", async () => {
+    vi.mocked(uploadBatchWithRetry).mockResolvedValue([
+      { status: "rejected", reason: new Error("secret raw detail") },
+    ]);
+
+    const { nodeIds, settled } = await runMediaUpload({
+      items: [item("a.png")],
+      sink: { kind: "create-node" },
+    });
+    const summary = await settled;
+
+    expect(summary.failed).toBe(1);
+    const error = dataOf(nodeIds[0])?.upload?.error;
+    expect(error).toMatchObject({ category: "unknown", message: "error.unknown", retryable: false });
+    expect(error?.message).not.toContain("secret raw detail");
+    expect(summary.errors[0]).toMatchObject({
+      category: "unknown",
+      message: "error.unknown",
+      retryable: false,
+    });
   });
 
   it("多文件部分失败：失败项留在画布上，成功项正常落库", async () => {

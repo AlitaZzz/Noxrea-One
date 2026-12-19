@@ -4,6 +4,7 @@ import { cn } from "cn"
 import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
 import * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import { focusSheetSurface } from "@/components/ui/focus-management"
@@ -63,6 +64,7 @@ function SheetContent({
   showOverlay?: boolean
   width?: React.CSSProperties["width"]
 }) {
+  const { t } = useTranslation()
   const { parentContainer, overlayRef, overlayRoot, depth, zIndex } = useLayerParent()
   const layerStyle = { zIndex }
   const contentStyle = {
@@ -106,7 +108,7 @@ function SheetContent({
               size="icon-sm"
             >
               <XIcon />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{t("common.close")}</span>
             </Button>
           </SheetPrimitive.Close>
         )}

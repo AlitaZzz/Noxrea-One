@@ -23,5 +23,3 @@ export function ViduIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ViduIcon;

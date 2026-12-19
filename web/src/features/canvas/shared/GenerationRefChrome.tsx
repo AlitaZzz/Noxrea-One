@@ -15,13 +15,10 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-/** 参考卡片拖拽使用的私有 MIME 类型（见 shared/ImageRefCard 等卡片组件） */
-const REF_DRAG_MIME_TYPES = new Set([
-  "application/x-ref-image",
-  "application/x-ref-video",
-  "application/x-ref-audio",
-  "application/x-ref-text",
-]);
+import { REF_DRAG_MIME } from "./ref-drag";
+
+/** 参考卡片拖拽使用的私有 MIME 类型（单一来源见 shared/ref-drag） */
+const REF_DRAG_MIME_TYPES = new Set<string>(Object.values(REF_DRAG_MIME));
 
 export interface GenerationRefGroup {
   key: string;

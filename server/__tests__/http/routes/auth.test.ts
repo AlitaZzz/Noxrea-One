@@ -384,9 +384,28 @@ describe("PUT me：密码与画像更新", () => {
   it("用户不存在：404，不写库", async () => {
     mocks.getUserById.mockResolvedValue(null);
 
-    const res = await putMe({ password: "new-secret" });
+    const res = await putMe({ password: "new-secret", oldPassword: "old-secret" });
 
     expect(res.status).toBe(404);
+    expect(mocks.changePassword).not.toHaveBeenCalled();
+  });
+
+  it("修改密码未提供旧密码：422，不校验也不写库（不再以新密码回退当旧密码）", async () => {
+    const res = await putMe({ password: "new-secret" });
+
+    expect(res.status).toBe(422);
+    expect(mocks.verifyPassword).not.toHaveBeenCalled();
+    expect(mocks.changePassword).not.toHaveBeenCalled();
+    expect(mocks.getUserById).not.toHaveBeenCalled();
+  });
+
+  it("密码超过 72 字节：422 专用错误码，不哈希不写库", async () => {
+    const tooLong = "密".repeat(25); // 75 UTF-8 字节
+    const res = await putMe({ password: tooLong, oldPassword: "old-secret" });
+
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { error: string }).error).toBe("auth.password_too_long");
+    expect(mocks.hashPassword).not.toHaveBeenCalled();
     expect(mocks.changePassword).not.toHaveBeenCalled();
   });
 

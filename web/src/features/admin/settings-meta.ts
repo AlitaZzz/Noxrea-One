@@ -5,6 +5,8 @@
  * 控件类型、枚举选项、生效方式、密钥标记与数值约束一律取自接口返回的 AdminSettingItem，
  * 本文件只负责展示层的分组归属、文案键、单位与输入合法性判定；未知键归入「其他」页签，绝不隐藏。
  */
+import { ADMIN_SETTING_KEYS } from "@leosa/shared/admin";
+
 import type { AdminSettingNumericConstraints } from "./types";
 
 export type AdminSettingsTabId =
@@ -144,35 +146,35 @@ export const ADMIN_SETTINGS_TABS: readonly AdminSettingsTabDef[] = [
       {
         id: "gc",
         keys: [
-          "storage.gc_dry_run",
-          "storage.gc_grace_hours",
-          "storage.gc_interval_seconds",
-          "storage.gc_startup_delay_seconds",
-          "storage.gc_batch_size",
+          ADMIN_SETTING_KEYS.storageGcDryRun,
+          ADMIN_SETTING_KEYS.storageGcGraceHours,
+          ADMIN_SETTING_KEYS.storageGcIntervalSeconds,
+          ADMIN_SETTING_KEYS.storageGcStartupDelaySeconds,
+          ADMIN_SETTING_KEYS.storageGcBatchSize,
         ],
       },
       {
         id: "retention",
         keys: [
-          "storage.derived_ttl_hours",
-          "storage.staging_max_age_hours",
-          "storage.quota.default_mb",
+          ADMIN_SETTING_KEYS.storageDerivedTtlHours,
+          ADMIN_SETTING_KEYS.storageStagingMaxAgeHours,
+          ADMIN_SETTING_KEYS.storageQuotaDefaultMb,
         ],
       },
       {
         id: "backend",
         keys: [
-          "storage.backend",
-          "storage.s3.provider",
-          "storage.s3.endpoint",
-          "storage.s3.bucket",
-          "storage.s3.region",
-          "storage.s3.prefix",
-          "storage.s3.access_key_id",
-          "storage.s3.secret_access_key",
+          ADMIN_SETTING_KEYS.storageBackend,
+          ADMIN_SETTING_KEYS.storageS3Provider,
+          ADMIN_SETTING_KEYS.storageS3Endpoint,
+          ADMIN_SETTING_KEYS.storageS3Bucket,
+          ADMIN_SETTING_KEYS.storageS3Region,
+          ADMIN_SETTING_KEYS.storageS3Prefix,
+          ADMIN_SETTING_KEYS.storageS3AccessKeyId,
+          ADMIN_SETTING_KEYS.storageS3SecretAccessKey,
         ],
       },
-      { id: "upstream", keys: ["storage.upstream_ref_delivery"] },
+      { id: "upstream", keys: [ADMIN_SETTING_KEYS.storageUpstreamRefDelivery] },
     ],
   },
   {
@@ -224,25 +226,20 @@ export const ADMIN_SETTING_UNITS: Readonly<Record<string, AdminSettingsUnit>> = 
   "storage.quota.default_mb": "mb",
 };
 
-const KEY_META: ReadonlyMap<string, { tab: AdminSettingsTabId; group: string }> = new Map(
+const KEY_TABS: ReadonlyMap<string, AdminSettingsTabId> = new Map(
   ADMIN_SETTINGS_TABS.flatMap((tab) =>
-    tab.groups.flatMap((group) => group.keys.map((key) => [key, { tab: tab.id, group: group.id }] as const)),
+    tab.groups.flatMap((group) => group.keys.map((key) => [key, tab.id] as const)),
   ),
 );
 
 export function settingTabOf(key: string): AdminSettingsTabId {
-  return KEY_META.get(key)?.tab ?? "other";
+  return KEY_TABS.get(key) ?? "other";
 }
 
 const TAB_IDS: ReadonlySet<string> = new Set(ADMIN_SETTINGS_TABS.map((tab) => tab.id));
 
 export function isAdminSettingsTabId(value: string): value is AdminSettingsTabId {
   return TAB_IDS.has(value);
-}
-
-/** 返回键所属分组 id；未知键返回 null（由 UI 回退到「其他」） */
-export function settingGroupOf(key: string): string | null {
-  return KEY_META.get(key)?.group ?? null;
 }
 
 export function settingUnitOf(key: string): AdminSettingsUnit | null {

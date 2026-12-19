@@ -5,6 +5,8 @@
  */
 "use client";
 
+import { useTranslation } from "react-i18next";
+
 import { ArrowUpOutlined, CloseOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 
@@ -20,6 +22,7 @@ interface IconActionButtonProps {
 }
 
 export default function IconActionButton({ onClick, disabled, loading = false, cancel = false, title }: IconActionButtonProps) {
+  const { t } = useTranslation();
   return (
     <Button
       type="button"
@@ -29,7 +32,7 @@ export default function IconActionButton({ onClick, disabled, loading = false, c
       loading={loading && !cancel}
       onClick={onClick}
       title={title}
-      aria-label={cancel ? "Cancel" : loading ? "Loading" : "Submit"}
+      aria-label={cancel ? t("common.cancel") : loading ? t("common.loading") : t("common.submit")}
     >
       {cancel ? <CloseOutlined aria-hidden="true" /> : <ArrowUpOutlined aria-hidden="true" />}
     </Button>

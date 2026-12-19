@@ -144,7 +144,6 @@ export interface SpriteRecipe {
   readonly runtime: ProfileRuntime;
 }
 
-export type RenditionRecipe = ProxyRecipe | SpriteRecipe;
 
 /** 配方缺失/非法/kind 不符：请求路径转 500 profile_invalid，worker 转不可重试失败。 */
 export class MediaProfileError extends Error {

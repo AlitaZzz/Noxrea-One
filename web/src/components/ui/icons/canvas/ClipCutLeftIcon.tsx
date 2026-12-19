@@ -32,5 +32,3 @@ export function ClipCutLeftIcon({ className, style, ...props }: IconProps) {
     </svg>
   );
 }
-
-export default ClipCutLeftIcon;

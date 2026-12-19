@@ -6,6 +6,7 @@
 
 import type { Node } from "@xyflow/react";
 import { memo } from "react";
+import { useTranslation } from "react-i18next";
 
 import Descriptions from "@/components/ui/descriptions";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -19,6 +20,7 @@ interface NodeInspectorProps {
 }
 
 function NodeInspector({ open, node, onClose }: NodeInspectorProps) {
+  const { t } = useTranslation();
   if (!node) return null;
 
   const jsonStr = JSON.stringify(
@@ -36,12 +38,12 @@ function NodeInspector({ open, node, onClose }: NodeInspectorProps) {
         <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain">
           <Descriptions column={1} size="sm" bordered items={[
             { key: "id", label: "ID", children: node.id },
-            { key: "type", label: "Type", children: node.type },
-            { key: "position", label: "Position", children: `x: ${Math.round(node.position.x)}, y: ${Math.round(node.position.y)}` },
-            { key: "size", label: "Size", children: node.style?.width ? `${node.style.width} × ${node.style.height || "auto"}` : "default" },
+            { key: "type", label: t("node.inspector.type"), children: node.type },
+            { key: "position", label: t("node.inspector.position"), children: `x: ${Math.round(node.position.x)}, y: ${Math.round(node.position.y)}` },
+            { key: "size", label: t("node.inspector.size"), children: node.style?.width ? `${node.style.width} × ${node.style.height || t("node.inspector.auto")}` : t("node.inspector.default") },
           ]} />
 
-          <div className="text-xs text-muted-foreground">Raw JSON:</div>
+          <div className="text-xs text-muted-foreground">{t("node.inspector.rawJson")}</div>
           <Paragraph
             copyable={{ text: jsonStr }}
             className="mb-0 max-h-[300px] min-w-0 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap"

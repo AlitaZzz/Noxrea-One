@@ -35,7 +35,7 @@ export interface MediaRenditionJobData {
 
 let queue: Queue<MediaRenditionJobData> | null = null;
 
-export function getMediaQueue(): Queue<MediaRenditionJobData> {
+function getMediaQueue(): Queue<MediaRenditionJobData> {
   if (!queue) {
     queue = new Queue<MediaRenditionJobData>(MEDIA_QUEUE_NAME, {
       connection: getQueueConnection(),
@@ -64,7 +64,7 @@ export function jobDataOfBundle(
 }
 
 /** 重激活 Bundle 任务；等待/延迟/运行中则跳过，终态残留先移除再添加。 */
-export async function ensureMediaRenditionJob(data: MediaRenditionJobData): Promise<ReactivationResult> {
+async function ensureMediaRenditionJob(data: MediaRenditionJobData): Promise<ReactivationResult> {
   return reactivateJobOnQueue(getMediaQueue(), "render", data.bundleId, data);
 }
 

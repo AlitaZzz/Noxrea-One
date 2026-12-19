@@ -3,6 +3,7 @@
 import { cn } from "cn"
 import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react"
 import * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import {
   InputGroup,
@@ -11,6 +12,7 @@ import {
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group"
+import { clamp } from "@/lib/utils/number"
 
 export interface NumberInputProps
   extends Omit<
@@ -64,10 +66,6 @@ export interface NumberInputProps
 
 function formatValue(value: number | null | undefined): string {
   return value == null ? "" : String(value)
-}
-
-function clamp(value: number, min?: number, max?: number): number {
-  return Math.min(max ?? value, Math.max(min ?? value, value))
 }
 
 function stepPrecision(step: number): number {
@@ -135,7 +133,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     onBlur,
     selectOnFocus = false,
     scrubHandle,
-    scrubLabel = "Drag to adjust value",
+    scrubLabel,
     scrubSensitivity = 1,
     onScrub,
     onScrubEnd,
@@ -145,12 +143,15 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     onDraftCancel,
     onResetValue,
     isDefault = false,
-    resetLabel = "Reset to default",
+    resetLabel,
     formatValue: formatValueProp,
     ...props
   },
   ref,
 ) {
+  const { t } = useTranslation()
+  const resolvedScrubLabel = scrubLabel ?? t("common.dragToAdjust")
+  const resolvedResetLabel = resetLabel ?? t("common.resetToDefault")
   // 聚焦期草稿：`type="number"` 在 "1." 这类部分小数状态下 .value 读数为空（badInput），
   // 受控回写会在下一次键入时把用户可见文本抹掉（数字被"吃掉"）。
   // 聚焦显示键入原文、失焦显示规范化值，是受控数字输入的标准解法。
@@ -451,7 +452,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
         <InputGroupAddon align="inline-start" className="h-full py-0 pl-1.5 pr-0">
           <button
             type="button"
-            aria-label={scrubLabel}
+            aria-label={resolvedScrubLabel}
             disabled={disabled || !onScrub}
             onMouseDown={(event) => event.preventDefault()}
             onPointerDown={handleScrubPointerDown}
@@ -491,7 +492,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
           <InputGroupButton
             type="button"
             size="icon-xs"
-            aria-label={resetLabel}
+            aria-label={resolvedResetLabel}
             disabled={disabled}
             className="text-muted-foreground"
             onMouseDown={(event) => event.preventDefault()}
@@ -506,7 +507,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
           {/* 上下步进：flex-col 堆叠。容器继承 Addon 的横向 flex，漏写会让两枚
               size-6 按钮并排躺下（占 ~44px），把输入框的文本区挤到只剩一个字符 */}
           <InputGroupButton
-            aria-label="Increase value"
+            aria-label={t("common.increaseValue")}
             size="icon-xs"
             tabIndex={-1}
             disabled={disabled}
@@ -517,7 +518,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
             <ChevronUp aria-hidden="true" />
           </InputGroupButton>
           <InputGroupButton
-            aria-label="Decrease value"
+            aria-label={t("common.decreaseValue")}
             size="icon-xs"
             tabIndex={-1}
             disabled={disabled}

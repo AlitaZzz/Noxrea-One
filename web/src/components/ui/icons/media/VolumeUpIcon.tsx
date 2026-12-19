@@ -27,5 +27,3 @@ export function VolumeUpIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VolumeUpIcon;

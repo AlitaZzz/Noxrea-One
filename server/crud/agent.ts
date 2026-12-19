@@ -38,7 +38,7 @@ export async function createSession(data: {
       data: {
         userId: data.userId,
         projectId: data.projectId ?? null,
-        title: data.title ?? "New Chat",
+        title: data.title ?? "",
       },
     });
     return deserializeSession(session);

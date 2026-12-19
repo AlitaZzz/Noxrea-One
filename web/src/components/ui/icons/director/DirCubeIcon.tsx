@@ -26,5 +26,3 @@ export function DirCubeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirCubeIcon;

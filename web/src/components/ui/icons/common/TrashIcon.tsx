@@ -29,5 +29,3 @@ export function TrashIcon({ className, style, ...props }: ComponentProps<"svg">)
     </svg>
   );
 }
-
-export default TrashIcon;

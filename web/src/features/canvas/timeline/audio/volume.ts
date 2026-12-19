@@ -2,6 +2,8 @@
  * 片段音量（dB）与 OpenCut 音量线几何的共享实现。
  * 片段 volume 的单位与范围以 `model.ts` 为唯一口径，本文件不重复定义范围。
  */
+import { clamp01 } from "@/lib/utils/number";
+
 import {
   clampClipVolumeDb,
   TIMELINE_CLIP_VOLUME_DB_MAX,
@@ -18,10 +20,6 @@ export const VOLUME_LINE_INSET_PX = 7;
 const MIN_GAIN = 10 ** (TIMELINE_CLIP_VOLUME_DB_MIN / 20);
 const MAX_GAIN = 10 ** (TIMELINE_CLIP_VOLUME_DB_MAX / 20);
 
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
-
 /** dB → 线性增益；输入先钳制到片段音量范围，最大 +20 dB 对应 10 倍增益 */
 export function clipDbToGain(db: number): number {
   return 10 ** (clampClipVolumeDb(db) / 20);
@@ -34,8 +32,8 @@ export function clipGainToDb(gain: number): number {
 }
 
 /** 波形显示下限与曲线指数（OpenCut 对齐：-40 dB 以下不绘制，^1.5 压缩低电平） */
-export const WAVEFORM_MIN_DISPLAY_DB = -40;
-export const WAVEFORM_BAR_EXPONENT = 1.5;
+const WAVEFORM_MIN_DISPLAY_DB = -40;
+const WAVEFORM_BAR_EXPONENT = 1.5;
 
 /**
  * 输出幅度（源峰值 × 片段增益）→ 波形条高度比例（OpenCut 对齐）。

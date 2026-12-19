@@ -64,8 +64,6 @@ import { createQueueConnection } from "./queue";
 import {
   MEDIA_QUEUE_NAME,
   MEDIA_QUEUE_PREFIX,
-  ensureMediaRenditionJobBestEffort,
-  jobDataOfBundle,
   type MediaRenditionJobData,
 } from "./media-queue";
 
@@ -965,18 +963,4 @@ function earliestNotBefore(rows: readonly MediaRendition[]): Date | null {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** 供清扫器/测试复用：Bundle 行到任务载荷。 */
-export function mediaJobDataOfBundle(
-  bundle: NonNullable<Awaited<ReturnType<typeof findRenditionBundle>>>,
-): MediaRenditionJobData {
-  return jobDataOfBundle(bundle.bundleId, bundle.proxy, bundle.sprites);
-}
-
-/** 测试/诊断用：主动把当前 Bundle 入队（尽力而为）。 */
-export async function enqueueBundleBestEffort(
-  bundle: NonNullable<Awaited<ReturnType<typeof findRenditionBundle>>>,
-): Promise<void> {
-  await ensureMediaRenditionJobBestEffort(mediaJobDataOfBundle(bundle));
 }

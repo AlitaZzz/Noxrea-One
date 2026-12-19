@@ -4,13 +4,14 @@
  * 只负责把「服务端已验证的用途标识」换成短期授权凭据；凭据本身由服务端签发，
  * 客户端不能通过声称 source=derived 获得任何限制放宽。
  */
+import {
+  DERIVED_UPLOAD_PURPOSE,
+  type DerivedUploadPurpose,
+} from "@leosa/shared/upload";
+
 import { api } from "@/lib/api/client";
-
-/** 授权凭据的请求头（与服务端 upload-authorization-contract 一致） */
-export const DERIVED_AUTH_HEADER = "x-leosa-derived-authorization";
-
-export const DERIVED_UPLOAD_PURPOSE = "timeline-export" as const;
-export type DerivedUploadPurpose = typeof DERIVED_UPLOAD_PURPOSE;
+import i18n from "@/lib/i18n/config";
+import { UploadBusinessError } from "@/lib/utils/upload";
 
 /**
  * 生成一次导出会话的 intentId。
@@ -46,7 +47,7 @@ export async function requestDerivedAuthorization(
     }),
   });
   if (!data || typeof data.authorization !== "string" || data.authorization.length === 0) {
-    throw new Error("invalid derived authorization response");
+    throw new UploadBusinessError(i18n.t("error.parse_failed"));
   }
   return { token: data.authorization };
 }

@@ -6,11 +6,7 @@
  * - 元素以基础矩形中心 + position 为中心，绕自身中心缩放/旋转；
  * - 屏幕坐标是画布 CSS 矩形内的像素，`spaceScale = css 宽 / 文档宽`。
  */
-import {
-  TIMELINE_TRANSFORM_SCALE_MAX,
-  TIMELINE_TRANSFORM_SCALE_MIN,
-  type TimelineClipTransform,
-} from "@/features/canvas/timeline/model";
+import type { TimelineClipTransform } from "@/features/canvas/timeline/model";
 import { containRect, type PreviewFrameRect } from "@/features/canvas/timeline/preview/frame";
 
 export interface PreviewPoint {
@@ -53,11 +49,10 @@ export interface TransformHandle {
   point: PreviewPoint;
 }
 
-export const PREVIEW_DRAG_THRESHOLD_PX = 0.5;
-export const PREVIEW_HANDLE_HIT_RADIUS_PX = 12;
-export const PREVIEW_ROTATION_HANDLE_OFFSET_PX = 24;
-export const PREVIEW_SNAP_THRESHOLD_PX = 8;
-export const PREVIEW_ROTATION_SNAP_TOLERANCE_DEG = 5;
+const PREVIEW_HANDLE_HIT_RADIUS_PX = 12;
+const PREVIEW_ROTATION_HANDLE_OFFSET_PX = 24;
+const PREVIEW_SNAP_THRESHOLD_PX = 8;
+const PREVIEW_ROTATION_SNAP_TOLERANCE_DEG = 5;
 
 const DEG = Math.PI / 180;
 
@@ -101,7 +96,7 @@ export function transformedQuad(
   return [corners[0], corners[1], corners[2], corners[3]];
 }
 
-export function quadBoundingBox(quad: PreviewQuad): PreviewRect {
+function quadBoundingBox(quad: PreviewQuad): PreviewRect {
   const xs = quad.map((point) => point.x);
   const ys = quad.map((point) => point.y);
   const left = Math.min(...xs);
@@ -126,16 +121,6 @@ export function geometryOfRect(
     quad,
     boundingBox: quadBoundingBox(quad),
   };
-}
-
-export function visualGeometryOf(
-  canvasWidth: number,
-  canvasHeight: number,
-  sourceWidth: number,
-  sourceHeight: number,
-  transform: TimelineClipTransform,
-): VisualGeometry {
-  return geometryOfRect(baseRectOf(canvasWidth, canvasHeight, sourceWidth, sourceHeight), transform);
 }
 
 /** 点是否在四边形内（含旋转）；不读取像素 alpha。 */
@@ -166,15 +151,6 @@ export function screenPointToDocument(
 ): PreviewPoint {
   const scale = previewSpaceScale(frame.width, documentWidth);
   return { x: (point.x - frame.x) / scale, y: (point.y - frame.y) / scale };
-}
-
-export function documentPointToScreen(
-  point: PreviewPoint,
-  frame: PreviewFrameRect,
-  documentWidth: number,
-): PreviewPoint {
-  const scale = previewSpaceScale(frame.width, documentWidth);
-  return { x: frame.x + point.x * scale, y: frame.y + point.y * scale };
 }
 
 /**
@@ -331,7 +307,7 @@ export function moveTransform(
 }
 
 /** 指针相对元素中心的本地轴投影。 */
-export function localOffset(
+function localOffset(
   point: PreviewPoint,
   center: PreviewPoint,
   rotate: number,
@@ -373,21 +349,6 @@ export function edgeScaleFactor(
   if (kind === "edge-bottom") return halfHeight > 1e-9 ? local.y / halfHeight : 1;
   const direction = kind === "edge-left" ? -1 : 1;
   return halfWidth > 1e-9 ? (direction * local.x) / halfWidth : 1;
-}
-
-/** 缩放钳制；中心与另一轴不变。 */
-export function scaleTransform(
-  start: TimelineClipTransform,
-  factorX: number,
-  factorY: number,
-): TimelineClipTransform {
-  const clampScale = (value: number): number =>
-    Math.min(TIMELINE_TRANSFORM_SCALE_MAX, Math.max(TIMELINE_TRANSFORM_SCALE_MIN, value));
-  return {
-    ...start,
-    scaleX: clampScale(start.scaleX * factorX),
-    scaleY: clampScale(start.scaleY * factorY),
-  };
 }
 
 /** 角度（度），y 向下时顺时针为正。 */

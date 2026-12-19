@@ -414,3 +414,18 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
     expect(mocks.streamAgent).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("会话自动标题共享规则", () => {
+  it("首次发送按 trim + 30 码元 + 不拆代理对派生 createSession 标题", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    mocks.streamAgent.mockResolvedValue(sseResponse(doneFrame([])));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    await act(async () => {
+      await result.current.sendChat(`  ${"a".repeat(29)}😀  `);
+    });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+
+    expect(mocks.createSession).toHaveBeenCalledWith("a".repeat(29), undefined);
+  });
+});

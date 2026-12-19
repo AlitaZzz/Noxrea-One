@@ -3,13 +3,9 @@
  * 独立于上传流程（upload.ts）：读路径（files 海报分支等）只需要规则本身，
  * 不应为此拉入上传流程的持久化/媒体依赖图。MIME 嗅探与扩展名工具在 mime.ts，XML 判定状态机在 xml-content.ts。
  */
-import { extOfName, mimeByExt } from "./mime";
+import { UPLOAD_FORMATS } from "@leosa/shared/upload";
 
-export const UPLOAD_FORMATS = {
-  image: ["png", "jpg", "jpeg", "gif", "webp", "avif"],
-  video: ["mp4", "webm", "mov", "avi", "mkv"],
-  audio: ["mp3", "wav", "ogg", "m4a", "aac", "flac", "webm"],
-} as const;
+import { extOfName, mimeByExt } from "./mime";
 
 export const ALLOWED_MIME = new Set([
   "image/jpeg", "image/png", "image/gif", "image/webp",

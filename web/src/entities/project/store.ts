@@ -10,9 +10,9 @@
  */
 import { create } from "zustand";
 
-import { ApiError } from "@/lib/api/client";
 import { resolveApiError } from "@/lib/api/error-message";
-import { showGlobalNotification } from "@/lib/global-notification";
+import { failureMessage, notifyFailure, notifyFailureMessage } from "@/lib/global-notification";
+import i18n from "@/lib/i18n/config";
 import { captureSession, onSessionChange, SessionChangedError } from "@/lib/session-lifecycle";
 import { isOffline } from "@/lib/utils/upload";
 
@@ -67,7 +67,7 @@ async function apiCreateProject(name: string): Promise<CreateProjectResult> {
   } catch (e) {
     return {
       project: null,
-      message: e instanceof ApiError ? e.message : resolveApiError(null, undefined, "project.create_failed"),
+      message: failureMessage(e, "project.create_failed"),
     };
   }
 }
@@ -80,14 +80,14 @@ async function apiDeleteProject(projectId: string): Promise<{ ok: boolean; messa
   } catch (e) {
     return {
       ok: false,
-      message: e instanceof ApiError ? e.message : resolveApiError(null, undefined, "project.delete_failed"),
+      message: failureMessage(e, "project.delete_failed"),
     };
   }
 }
 
 /** 失败提示（store 层统一负责，UI 无需各自处理） */
 function notifyError(message: string) {
-  showGlobalNotification().error({ title: message, placement: "bottomRight", duration: 6 });
+  notifyFailureMessage(message);
 }
 
 /** 离线时写请求必败：直接提示，跳过乐观更新，避免「删了又闪回来」的回滚闪烁 */
@@ -159,7 +159,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
             projects: s.projects.map((p) => (p.id === id ? rollback(p, prev) : p)),
           }));
         }
-        notifyError(e instanceof ApiError ? e.message : resolveApiError(null, undefined, errorKey));
+        notifyFailure(e, errorKey);
       }
     })();
   };
@@ -182,7 +182,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       const session = captureSession();
       if (rejectOffline()) return null;
       const count = get().projects.length;
-      const projectName = name || `Project ${count + 1}`;
+      const projectName = name || i18n.t("project.defaultName", { n: count + 1 });
       const { project, message } = await apiCreateProject(projectName);
       // 会话已切换：丢弃旧会话的响应，不提示也不写列表
       if (session.signal.aborted) return null;

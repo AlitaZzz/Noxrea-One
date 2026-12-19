@@ -13,30 +13,26 @@ import { useTranslation } from "react-i18next";
 import { ModelSelector } from "@/components/model/ModelSelector";
 import { Card } from "@/components/ui/card";
 import IconActionButton from "@/components/ui/IconActionButton";
-import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import WheelGuard from "@/components/ui/WheelGuard";
 import { generationApi } from "@/features/canvas/api/generation-api";
 import { useNodeGenerating } from "@/features/canvas/hooks/use-node-generating";
 import { useNodeUpstreamRefs } from "@/features/canvas/hooks/use-node-upstream-refs";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import type { TextGenSettings, TextNodeData } from "@/features/canvas/types";
+import type { TextGenSettings } from "@/features/canvas/types";
 import { useRefUpload } from "@/features/canvas/upload";
 import { useModelStore } from "@/lib/model-store";
 
-import AudioRefCard from "../shared/AudioRefCard";
 import { useGenSettings, writeGenSettings } from "../shared/gen-settings";
 import GenerationRefChrome from "../shared/GenerationRefChrome";
-import ImageRefCard from "../shared/ImageRefCard";
+import { buildGenerationRefGroups } from "../shared/GenerationRefGroups";
 import { recordLastModel, resolveModelKey } from "../shared/last-model";
 import MentionPrompt from "../shared/MentionPrompt";
 import { modelsForCapability } from "../shared/model-catalog";
-import { expandPresetTokens } from "../shared/prompt-presets";
 import { EMPTY_ORDER, mergeOrder, swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import type { ReferenceItem } from "../shared/reference";
-import TextRefChip from "../shared/TextRefChip";
-import VideoRefCard from "../shared/VideoRefCard";
+import { cancelGeneration } from "./generation-cancel";
+import { runGeneration } from "./run-generation";
 import { useGenerationPanelState } from "./use-generation-panel-state";
-import { popPreGenSnapshot, useGenerationSubmit } from "./use-generation-submit";
+import { useGenerationSubmit } from "./use-generation-submit";
 
 interface Props {
   nodeId: string;
@@ -47,7 +43,6 @@ interface Props {
 const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }: Props) {
   const { t } = useTranslation();
   const providers = useModelStore((s) => s.providers);
-  const { notification } = useAppFeedback();
 
   const allModels = useMemo(() => modelsForCapability(providers, "text"), [providers]);
 
@@ -77,7 +72,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
   // ── 生成提交：ownership fencing 收口在 useGenerationSubmit（GEN-01）──
   // owner = 画布项目 + 目标节点 + 提交世代；owner 失效（取消 / 新一轮 / 卸载 /
   // 切项目 / 节点已删）时迟到的 taskId 会被静默取消，绝不写绑定
-  const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked } =
+  const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked, notifyFailed } =
     useGenerationSubmit({ requiresTimelineSync: true });
   const { submitting, setSubmitting, isRefDragging, setIsRefDragging } =
     useGenerationPanelState(nodeId, active, invalidate);
@@ -141,66 +136,15 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
 
   // 参考区分组（文本 → 音频 → 图片 → 视频）：只收集非空组，渲染时组间插竖线分隔。
   // 组内顺序即该类参考的排序偏好，排序只在同类型内生效（跨类型拖放由卡片拒绝）。
-  const refGroups: { key: string; content: React.ReactNode }[] = [];
-  if (upstreamTexts.length > 0) {
-    refGroups.push({
-      key: "text",
-      content: upstreamTexts.map((txt) => (
-        <TextRefChip key={`text-${txt.id}`} id={txt.id} content={txt.content} nodeId={nodeId} />
-      )),
-    });
-  }
-  if (audioOrder.length > 0) {
-    refGroups.push({
-      key: "audio",
-      content: audioOrder.map((src, i) => {
-        const aud = upstreamAudio.find((a) => a.src === src);
-        if (!aud) return null;
-        return (
-          <AudioRefCard
-            key={`audio-${aud.id}`}
-            audio={aud}
-            nodeId={nodeId}
-            index={i}
-            onReorder={handleAudioReorder}
-            onDragStateChange={setIsRefDragging}
-          />
-        );
-      }),
-    });
-  }
-  if (refOrder.length > 0) {
-    refGroups.push({
-      key: "image",
-      content: refOrder.map((img, i) => (
-        <ImageRefCard
-          key={img}
-          src={img}
-          nodeId={nodeId}
-          index={i}
-          onReorder={handleImageReorder}
-          onDragStateChange={setIsRefDragging}
-          dragActive={isRefDragging}
-        />
-      )),
-    });
-  }
-  if (refVideoOrder.length > 0) {
-    refGroups.push({
-      key: "video",
-      content: refVideoOrder.map((vid, i) => (
-        <VideoRefCard
-          key={`video-${vid}`}
-          src={vid}
-          nodeId={nodeId}
-          index={i}
-          onReorder={handleVideoReorder}
-          onDragStateChange={setIsRefDragging}
-          dragActive={isRefDragging}
-        />
-      )),
-    });
-  }
+  const refGroups = buildGenerationRefGroups({
+    nodeId,
+    texts: upstreamTexts,
+    isRefDragging,
+    onRefDragStateChange: setIsRefDragging,
+    audio: { order: audioOrder, items: upstreamAudio, onReorder: handleAudioReorder },
+    image: { order: refOrder, onReorder: handleImageReorder },
+    video: { order: refVideoOrder, onReorder: handleVideoReorder },
+  });
 
   /** 参考区添加：上传图片 / 音频 / 视频 -> 新建对应参考节点并自动连到当前生成节点 */
   const handleRefUpload = useRefUpload(nodeId, { accept: "image/*,video/*,audio/*" });
@@ -209,83 +153,31 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
     if ((!prompt.trim() && upstreamTexts.length === 0) || !modelKey || isGenerating || submitting) return;
     const entry = allModels.find((m) => m.value === modelKey);
     if (!entry) return;
-
-    // 任务创建前置：拿到真实 taskId 之前不写 taskBinding，杜绝空 taskId 中间态
-    // 被自动保存落库（刷新后监控扫描按 taskId 过滤会跳过该节点，遮罩永久卡死）。
-    // 提交期间按钮取消态由 submitting 驱动；owner 失效时 submitWithOwner 会
-    // 主动取消已创建的后端任务，不产生孤儿任务。
-    const runId = beginRun();
-    setSubmitting(true);
-    try {
-      // preset 令牌在提交前展开为模板全文（任务记录保存可读全文；模板热更新每次生效）
-      const submittedPrompt = await expandPresetTokens(finalPrompt);
-      if (!isCurrent(runId)) return;
+    await runGeneration({
+      nodeId,
+      prompt: finalPrompt,
+      setSubmitting,
+      beginRun,
+      isCurrent,
+      submitWithOwner,
+      reportBlocked,
+      notifyFailed,
       // 与 image/video 链路完全同构：prompt 落任务级文本列、参考图落 ref_images 列。
       // messages 的构造（含多模态组装与 base64 转换）由后端 llm service 归一化完成
-      const outcome = await submitWithOwner({
-        runId,
+      buildRequest: (submittedPrompt) => generationApi.submitGenerationTask({
+        type: "llm",
+        prompt: submittedPrompt,
+        model: entry.name,
+        providerId: entry.providerId,
         nodeId,
-        request: () => generationApi.submitGenerationTask({
-          type: "llm",
-          prompt: submittedPrompt,
-          model: entry.name,
-          providerId: entry.providerId,
-          nodeId,
-          refImages: refOrder.length > 0 ? refOrder : undefined,
-          refAudios: audioOrder.length > 0 ? audioOrder : undefined,
-          refVideos: refVideoOrder.length > 0 ? refVideoOrder : undefined,
-        }),
-      });
-
-      if (!isCurrent(runId)) return;
-      if (outcome.status === "blocked") {
-        reportBlocked(outcome.reason, nodeId);
-        return;
-      }
-      if (outcome.status === "failed") {
-        notification.error({
-          title: t("generation.failed"),
-          description: outcome.error,
-          placement: "bottomRight",
-          duration: 15,
-          key: `generation-failed-${nodeId}`,
-        });
-      }
-      // stale：owner 已失效，任务已被静默取消，不提示不写状态
-    } catch (err: unknown) {
-      if (!isCurrent(runId)) return;
-      notification.error({
-        title: t("generation.failed"),
-        description: err instanceof Error ? err.message : "",
-        placement: "bottomRight",
-        duration: 15,
-        key: `generation-failed-${nodeId}`,
-      });
-    } finally {
-      // 仅当自己仍是最新一轮时复位：被取消的轮次由 handleCancel 复位，
-      // 避免旧流程收尾误关新一轮提交的取消态
-      if (isCurrent(runId)) setSubmitting(false);
-    }
+        refImages: refOrder.length > 0 ? refOrder : undefined,
+        refAudios: audioOrder.length > 0 ? audioOrder : undefined,
+        refVideos: refVideoOrder.length > 0 ? refVideoOrder : undefined,
+      }),
+    });
   };
 
-  const handleCancel = () => {
-    // 取消分两种：生成中（binding 处于进行中态）才取消后端任务并回滚本轮快照；
-    // 提交在途（本轮 binding 尚未写入，节点上至多是上一轮已结束任务的遗留绑定）
-    // 只需失效提交流程——误清会删掉上一轮 succeeded 绑定、误弹上一轮的快照
-    // 丢一步撤销历史。孤儿任务由 submitWithOwner 检测 owner 失效后主动取消
-    invalidate();
-    if (isGenerating) {
-      const node = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
-      const tid = (node?.data as TextNodeData)?.taskBinding?.taskId;
-      if (tid) {
-        generationApi.cancelGenerationTask(tid).catch(() => {});
-        popPreGenSnapshot(tid);
-      }
-      useCanvasStore.getState().updateNodeData(nodeId, { taskBinding: undefined }, undefined, { skipHistory: true });
-      markDirtyImmediate();
-    }
-    setSubmitting(false);
-  };
+  const handleCancel = () => cancelGeneration({ nodeId, isGenerating, invalidate, setSubmitting });
 
   return (
     <>

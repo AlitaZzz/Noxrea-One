@@ -8,7 +8,7 @@
  */
 import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import type { PrismaClient } from "@server/core/database/generated/client";
-import { SETTING_DEFS, type SettingKey } from "@server/core/settings/registry";
+import { SETTING_DEFS, settingValueText, type SettingKey } from "@server/core/settings/registry";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
@@ -47,7 +47,7 @@ async function seed(key: string, value: string) {
 /** 模拟 bootstrap 播种：全部键以默认值写入（保存服务对已存在行做 update） */
 async function seedAllDefaults(): Promise<void> {
   await prisma.systemSetting.createMany({
-    data: ALL_KEYS.map((key) => ({ key, value: String(SETTING_DEFS[key].default) })),
+    data: ALL_KEYS.map((key) => ({ key, value: settingValueText(SETTING_DEFS[key].default) })),
   });
 }
 
@@ -188,7 +188,9 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
       ip: IP,
     }).catch((e: unknown) => e);
 
-    expectAdminError(err, 422, "admin.settings_invalid", { keys: "nope.one, nope.two" });
+    expectAdminError(err, 422, "admin.settings_invalid", {
+      keys: ["nope.one", "nope.two"],
+    });
     expect(await audits()).toHaveLength(0);
     expect(mocks.notifySettingsChanged).not.toHaveBeenCalled();
   });
@@ -205,7 +207,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     }).catch((e: unknown) => e);
 
     expectAdminError(err, 422, "admin.settings_invalid", {
-      keys: "worker.max_concurrency, storage.gc_dry_run",
+      keys: ["worker.max_concurrency", "storage.gc_dry_run"],
     });
     expect(await valueOf("worker.max_concurrency")).toBe("10");
     expect(await valueOf("worker.max_retries")).toBe("2");
@@ -222,8 +224,65 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     }).catch((e: unknown) => e);
 
     expectAdminError(err, 422, "admin.settings_invalid", {
-      keys: "storage.quota.default_mb",
+      keys: ["storage.quota.default_mb"],
     });
+  });
+
+  it("规范小数按十进制文本入库：科学计数法输入被拒绝，极小值保存后仍为规范文本", async () => {
+    const rejected = await saveAdminSettings({
+      operatorId: 1,
+      changes: { "worker.async_poll_initial_delay_seconds": "1e-7" },
+      ip: IP,
+    }).catch((e: unknown) => e);
+    expectAdminError(rejected, 422, "admin.settings_invalid", {
+      keys: ["worker.async_poll_initial_delay_seconds"],
+    });
+
+    const saved = await saveAdminSettings({
+      operatorId: 1,
+      changes: { "worker.async_poll_initial_delay_seconds": "0.0000001" },
+      ip: IP,
+    });
+    expect(saved).toEqual({
+      saved: ["worker.async_poll_initial_delay_seconds"],
+      restartRequired: false,
+    });
+    // String(1e-7) 会变成 "1e-7" 而无法被注册表重新解析；入库必须是十进制展开文本
+    expect(await valueOf("worker.async_poll_initial_delay_seconds")).toBe("0.0000001");
+    const listed = await listAdminSettings();
+    expect(
+      listed.items.find((item) => item.key === "worker.async_poll_initial_delay_seconds")?.value,
+    ).toBe("0.0000001");
+  });
+
+  it("并发保存由事务级 advisory 锁串行化：审计前后值首尾相接，最终库值等于后提交者", async () => {
+    const results = await Promise.allSettled([
+      saveAdminSettings({
+        operatorId: 1,
+        changes: { "worker.max_concurrency": "11" },
+        ip: IP,
+      }),
+      saveAdminSettings({
+        operatorId: 2,
+        changes: { "worker.max_concurrency": "12" },
+        ip: IP,
+      }),
+    ]);
+    for (const result of results) expect(result.status).toBe("fulfilled");
+
+    const log = await audits();
+    expect(log).toHaveLength(2);
+    const [first, second] = log as Array<{
+      before: Record<string, string>;
+      after: Record<string, string>;
+    }>;
+    expect(first!.before["worker.max_concurrency"]).toBe("10");
+    expect(["11", "12"]).toContain(first!.after["worker.max_concurrency"]);
+    // 后提交事务读到的基线必须是先提交事务写入的值，而不是并行读到的初始值 10
+    expect(second!.before["worker.max_concurrency"]).toBe(first!.after["worker.max_concurrency"]);
+    expect(second!.after["worker.max_concurrency"]).not.toBe(first!.after["worker.max_concurrency"]);
+    expect(await valueOf("worker.max_concurrency")).toBe(second!.after["worker.max_concurrency"]);
+    expect(mocks.notifySettingsChanged).toHaveBeenCalledTimes(2);
   });
 
   it("S3 跨项校验：backend=s3 缺连接键 → 422 admin.s3_settings_missing 并列出缺失键", async () => {
@@ -240,7 +299,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
         "storage.s3.region",
         "storage.s3.access_key_id",
         "storage.s3.secret_access_key",
-      ].join(", "),
+      ],
     });
     expect(await valueOf("storage.backend")).toBe("local");
     expect(await valueOf("storage.s3.prefix")).toBe("");

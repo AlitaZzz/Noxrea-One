@@ -106,7 +106,7 @@ code-review 审查与修复轮（2026-10-16，按「根因修复、行业成熟�
 - mention 缩略图规则单点化：`refThumbnailUrl`（视频 #t=0.1 定帧 / 图片 w=64），MentionChip 与 MentionDropdown 共用。
 - 下载语义订正：`downloadManagedFile` 的 download/filename 参数仅对托管分发路由追加；外部 URL 与 data:/blob: 原样直链（外链追加 query 可能破坏签名参数，data: URI 的 ? 属于数据本身）。
 - 引用命名统一：`PreviewItem.url → ref`、director `Shot.url → ref`（含 canvasData 持久化字段的迁移改名段）、Inspector `previewUrl → previewRef`（仅快照预览 state；相机 POV dataURL 预览不属引用值、不改）。avatarKey 相关注释与测试夹具订正为 key 形态。
-- 账本不变量单点化：新增 `deleteAssetItemsTx`（清账本 → 删行 → 目录计数聚合递减），deleteAsset / deleteAssetsBatch / deleteAssetsByFileKeys 与迁移脚本四处共用。
+- 账本不变量单点化：新增 `deleteAssetItemsTx`（清账本 → 删行 → 目录计数聚合递减），deleteAssetsBatch / deleteAssetsByFileKeys 与迁移脚本三处共用。
 - Spec 修订：删除「粘贴识别转 key」能力条款（能力不存在）；迁移谓词如实记录（深度遍历按值整体严格形态判定）；下载语义外延记录。
 - 同类问题排查结论（沿用第二轮）：generation_tasks.ref_* 请求 schema 宽松问题维持「待确认后收口」。
 - 第三轮验证：typecheck、lint:web（0 error）、lint:server、test:server（668 过/15 skip）、web test（918 过）串行通过。迁移脚本 shots 改名段已于 2026-10-17 停服窗口对 NAS PG 执行：实库仅 1 行画布含 directorState 且 shots 为空数组（0 改名属正确结果），访问路径与实库结构一致经只读检查证实，改名分支以合成数据验证（有 url 改名生效、空/已改名/非 director 节点幂等不命中），幂等重跑全 0。
@@ -130,7 +130,7 @@ code-review 审查与修复轮（2026-10-16，按「根因修复、行业成熟�
 第六轮审查与修复（2026-10-17，提交完整性 + 契约具名化）：
 - 提交完整性修正：第五轮新增的 3 个文件（file-ref.ts / task.test.ts / canvas.test.ts）当时处于未跟踪状态，且二至六轮修改未入暂存集——已全部 git add（暂存 ≠ 提交，提交仍待用户确认），暂存集 106 文件与工作区一致。
 - 引用清单 agent_messages 行核实结论回写（「形态待核实」消除）：双库实库 0 行、客户端唯一调用方不传 refImages、请求侧已收紧 fileRefSchema。
-- deleteAssetItemsTx 入参契约具名化 AssetItemLedgerRef（四处内联形状升为具名共享契约）。
+- deleteAssetItemsTx 入参契约具名化 AssetItemLedgerRef（三处内联形状升为具名共享契约）。
 - MentionChip import 逗号空格订正。
 - 其余审核判定不动（记录理由）：迁移脚本标量重写形状 ×3（一次性已执行脚本，抽取无收益）；资产访问 URL 的 DTO 预派生与前端派生本就同源于 resolveFileUrl 单点（S3 阶段改分发只动一处）；avatarKey 无 max(200) 不构成不对称（isStorageKey 锚定模式本身严格限长）。
 - 第六轮验证：typecheck、lint:server、lint:web、test:server、web test 串行通过。

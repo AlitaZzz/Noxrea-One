@@ -186,23 +186,6 @@ describe("Agent 项目绑定（R-AGENT-01 第二道防线）", () => {
     expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1);
   });
 
-  it("跨项目读取会话详情（GET /:id）：403", async () => {
-    mocks.getSession.mockResolvedValue(BOUND);
-
-    const response = await router.request("/api/agent/sessions/1?projectId=pB");
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ error: "agent.session_project_mismatch" });
-  });
-
-  it("项目一致读取会话详情：放行", async () => {
-    mocks.getSession.mockResolvedValue(BOUND);
-
-    const response = await router.request("/api/agent/sessions/1?projectId=pA");
-
-    expect(response.status).toBe(200);
-  });
-
   it("跨项目重命名会话（PATCH /:id）：403，不落改名", async () => {
     mocks.getSession.mockResolvedValue(BOUND);
 
@@ -257,10 +240,9 @@ describe("Agent 项目绑定（R-AGENT-01 第二道防线）", () => {
     expect(vi.mocked(deleteSession.deleteSession)).toHaveBeenCalledTimes(1);
   });
 
-  it("会话不存在（GET/PATCH/DELETE）：统一 404，且不做项目绑定判定", async () => {
+  it("会话不存在（PATCH/DELETE）：统一 404，且不做项目绑定判定", async () => {
     mocks.getSession.mockResolvedValue(null);
 
-    const got = await router.request("/api/agent/sessions/404?projectId=pA");
     const patched = await router.request("/api/agent/sessions/404?projectId=pA", {
       method: "PATCH",
       body: JSON.stringify({ title: "x" }),
@@ -270,8 +252,198 @@ describe("Agent 项目绑定（R-AGENT-01 第二道防线）", () => {
       method: "DELETE",
     });
 
-    expect(got.status).toBe(404);
     expect(patched.status).toBe(404);
     expect(deleted.status).toBe(404);
+  });
+
+  it("会话详情读取端点已移除（GET /:id 返回 404）", async () => {
+    mocks.getSession.mockResolvedValue(BOUND);
+
+    const response = await router.request("/api/agent/sessions/1?projectId=pA");
+
+    expect(response.status).toBe(404);
+    expect(mocks.getSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("Agent 路径参数与 providerId 严格解析", () => {
+  const invalidIds = ["12abc", "0", "-1", "1.5", "%20"];
+  const BOUND = { id: 1, userId: 1, projectId: "pA" };
+
+  beforeEach(() => {
+    mocks.listMessages.mockResolvedValue([]);
+    mocks.createMessage.mockResolvedValue({ id: 1 });
+    mocks.runCompletionStream.mockResolvedValue({ ok: true, text: "done" });
+  });
+
+  it.each(invalidIds)("PATCH /api/agent/sessions/%s 返回 400，不查询会话", async (raw) => {
+    const response = await router.request(`/api/agent/sessions/${raw}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title: "x" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "agent.session_id_required" });
+    expect(mocks.getSession).not.toHaveBeenCalled();
+  });
+
+  it.each(invalidIds)("DELETE /api/agent/sessions/%s 返回 400，不查询会话", async (raw) => {
+    const response = await router.request(`/api/agent/sessions/${raw}`, { method: "DELETE" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "agent.session_id_required" });
+    expect(mocks.getSession).not.toHaveBeenCalled();
+  });
+
+  it.each(invalidIds)("GET messages 非法会话 id %s 返回 400，不查询会话", async (raw) => {
+    const response = await router.request(`/api/agent/sessions/${raw}/messages`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "agent.session_id_required" });
+    expect(mocks.getSession).not.toHaveBeenCalled();
+  });
+
+  it.each(invalidIds)("POST stream 非法会话 id %s 返回 400，不建流", async (raw) => {
+    const response = await router.request(`/api/agent/sessions/${raw}/stream`, {
+      method: "POST",
+      body: JSON.stringify({ content: "hi", projectId: "pA" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Content-Type")).toContain("application/json");
+    expect(await response.json()).toMatchObject({ error: "agent.session_id_required" });
+    expect(mocks.getSession).not.toHaveBeenCalled();
+    expect(mocks.runCompletionStream).not.toHaveBeenCalled();
+  });
+
+  it.each(invalidIds)("POST tool-result 非法会话 id %s 返回 400，不建流", async (raw) => {
+    const response = await router.request(`/api/agent/sessions/${raw}/tool-result`, {
+      method: "POST",
+      body: JSON.stringify({ results: [{ toolCallId: "c1", result: "ok" }], projectId: "pA" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "agent.session_id_required" });
+    expect(mocks.getSession).not.toHaveBeenCalled();
+    expect(mocks.runCompletionStream).not.toHaveBeenCalled();
+  });
+
+  it.each(["12abc", "0", "-1", "1.5", "%20"])(
+    "stream 非法 providerId=%s 返回 400，不建流",
+    async (raw) => {
+      mocks.getSession.mockResolvedValue(BOUND);
+      const response = await router.request(`/api/agent/sessions/1/stream?providerId=${raw}`, {
+        method: "POST",
+        body: JSON.stringify({ content: "hi", projectId: "pA" }),
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Content-Type")).toContain("application/json");
+      expect(await response.json()).toMatchObject({ error: "model_config.invalid_provider_id" });
+      expect(mocks.runCompletionStream).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["12abc", "0", "-1", "1.5", "%20"])(
+    "tool-result 非法 providerId=%s 返回 400，不建流",
+    async (raw) => {
+      mocks.getSession.mockResolvedValue(BOUND);
+      const response = await router.request(
+        `/api/agent/sessions/1/tool-result?providerId=${raw}`,
+        {
+          method: "POST",
+          body: JSON.stringify({ results: [{ toolCallId: "c1", result: "ok" }], projectId: "pA" }),
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Content-Type")).toContain("application/json");
+      expect(await response.json()).toMatchObject({ error: "model_config.invalid_provider_id" });
+      expect(mocks.runCompletionStream).not.toHaveBeenCalled();
+    },
+  );
+
+  it("合法 providerId 透传为数字给补全链路", async () => {
+    mocks.getSession.mockResolvedValue(BOUND);
+    const response = await router.request("/api/agent/sessions/1/stream?providerId=5&model=m1", {
+      method: "POST",
+      body: JSON.stringify({ content: "hi", projectId: "pA" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
+    expect(mocks.runCompletionStream).toHaveBeenCalledWith(
+      expect.objectContaining({ providerId: 5, model: "m1" }),
+    );
+  });
+});
+
+describe("Agent 会话标题契约", () => {
+  it.each([101])("创建会话标题超过 100 码元返回 422", async (length) => {
+    const response = await router.request("/api/agent/sessions", {
+      method: "POST",
+      body: JSON.stringify({ title: "x".repeat(length) }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(422);
+    expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+
+  it("创建会话标题恰为 100 码元通过", async () => {
+    mocks.createSession.mockResolvedValue({ id: 1, title: "x".repeat(100) });
+    const response = await router.request("/api/agent/sessions", {
+      method: "POST",
+      body: JSON.stringify({ title: "x".repeat(100) }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(201);
+  });
+
+  it("重命名会话标题超过 100 码元返回 422，不落改名", async () => {
+    mocks.getSession.mockResolvedValue({ id: 1, userId: 1, projectId: null });
+    const response = await router.request("/api/agent/sessions/1", {
+      method: "PATCH",
+      body: JSON.stringify({ title: "x".repeat(101) }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(422);
+    expect(mocks.renameSession).not.toHaveBeenCalled();
+  });
+
+  it("首条消息自动标题与前端共用 derive 规则（trim + 30 码元 + 不拆代理对）", async () => {
+    mocks.getSession.mockResolvedValue({ id: 1, userId: 1, projectId: null });
+    mocks.listMessages.mockResolvedValue([]);
+    mocks.createMessage.mockResolvedValue({ id: 1 });
+    mocks.touchSession.mockResolvedValue(undefined);
+    mocks.renameSession.mockResolvedValue(true);
+    mocks.runCompletionStream.mockResolvedValue({ ok: true, text: "done" });
+    const content = `  ${"a".repeat(29)}😀  `;
+
+    const response = await router.request("/api/agent/sessions/1/stream", {
+      method: "POST",
+      body: JSON.stringify({ content }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() =>
+      expect(mocks.renameSession).toHaveBeenCalledWith(1, 1, "a".repeat(29)),
+    );
+  });
+
+  it("非首条消息（已有历史）不自动改标题", async () => {
+    mocks.getSession.mockResolvedValue({ id: 1, userId: 1, projectId: null });
+    mocks.listMessages.mockResolvedValue([{ role: "user", content: "old" }]);
+    mocks.createMessage.mockResolvedValue({ id: 1 });
+    mocks.touchSession.mockResolvedValue(undefined);
+    mocks.runCompletionStream.mockResolvedValue({ ok: true, text: "done" });
+
+    const response = await router.request("/api/agent/sessions/1/stream", {
+      method: "POST",
+      body: JSON.stringify({ content: "new message" }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
+    expect(mocks.renameSession).not.toHaveBeenCalled();
   });
 });

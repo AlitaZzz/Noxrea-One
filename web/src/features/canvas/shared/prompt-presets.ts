@@ -73,7 +73,7 @@ export function localizeText(text: BilingualText, language: string): string {
 export const PROMPT_TEMPLATES_QUERY_KEY = ["canvas", "prompt-templates", "all"] as const;
 
 /** 全量目录（服务端已排序并含未投放模板），门页预取与提交前展开共用 */
-export function fetchPromptTemplates(): Promise<PromptTemplateCatalog> {
+function fetchPromptTemplates(): Promise<PromptTemplateCatalog> {
   return api<PromptTemplateCatalog>("/api/canvas/prompt-templates");
 }
 
@@ -144,7 +144,7 @@ const QUICK_TOOLBAR_SELECTORS: Record<
  * 也必须携带本选项，否则回收会发生在任何 hook 挂载之前。
  * 目录更新不受影响：staleTime 沿用全局默认（30s），过期后挂载/窗口聚焦即后台刷新。
  */
-export function promptTemplatesQueryOptions() {
+function promptTemplatesQueryOptions() {
   return {
     queryKey: PROMPT_TEMPLATES_QUERY_KEY,
     queryFn: fetchPromptTemplates,

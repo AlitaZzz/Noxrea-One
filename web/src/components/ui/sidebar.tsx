@@ -4,6 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import { Slot } from "radix-ui"
 import * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { PanelIcon } from "@/components/ui/AppIcon"
 import { Button } from "@/components/ui/button"
@@ -154,8 +155,8 @@ function Sidebar({
   className,
   children,
   dir,
-  mobileTitle = "Sidebar",
-  mobileDescription = "Displays the mobile sidebar.",
+  mobileTitle,
+  mobileDescription,
   ...props
 }: React.ComponentProps<"div"> & {
   side?: "left" | "right"
@@ -164,6 +165,9 @@ function Sidebar({
   mobileTitle?: string
   mobileDescription?: string
 }) {
+  const { t } = useTranslation()
+  const resolvedMobileTitle = mobileTitle ?? t("common.sidebarTitle")
+  const resolvedMobileDescription = mobileDescription ?? t("common.sidebarMobileDescription")
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
 
   if (collapsible === "none") {
@@ -200,8 +204,8 @@ function Sidebar({
           side={side}
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>{mobileTitle}</SheetTitle>
-            <SheetDescription>{mobileDescription}</SheetDescription>
+            <SheetTitle>{resolvedMobileTitle}</SheetTitle>
+            <SheetDescription>{resolvedMobileDescription}</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>
@@ -258,9 +262,11 @@ function Sidebar({
 function SidebarTrigger({
   className,
   onClick,
-  label = "Toggle Sidebar",
+  label,
   ...props
 }: React.ComponentProps<typeof Button> & { label?: string }) {
+  const { t } = useTranslation()
+  const resolvedLabel = label ?? t("common.toggleSidebar")
   const { toggleSidebar } = useSidebar()
 
   return (
@@ -277,23 +283,25 @@ function SidebarTrigger({
       {...props}
     >
       <PanelIcon className="size-4" />
-      <span className="sr-only">{label}</span>
+      <span className="sr-only">{resolvedLabel}</span>
     </Button>
   )
 }
 
 function SidebarRail({
   className,
-  label = "Toggle Sidebar",
+  label,
   ...props
 }: React.ComponentProps<"button"> & { label?: string }) {
+  const { t } = useTranslation()
+  const resolvedLabel = label ?? t("common.toggleSidebar")
   const { toggleSidebar } = useSidebar()
 
   return (
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label={label}
+      aria-label={resolvedLabel}
       tabIndex={-1}
       onClick={toggleSidebar}
       className={cn(

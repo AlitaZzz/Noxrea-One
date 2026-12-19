@@ -19,7 +19,7 @@
 
 **范围内**：
 
-- 资产与目录写入口：`createFolder`、`updateFolder`、`deleteFolder`、`createAssetsBatch`、`updateAsset`、`updateAssetsBatch`、`deleteAsset`、`deleteAssetsBatch`、`deleteAssetsByFileKeys`（`server/crud/asset.ts`）。
+- 资产与目录写入口：`createFolder`、`updateFolder`、`deleteFolder`、`createAssetsBatch`、`updateAsset`、`updateAssetsBatch`、`deleteAssetsBatch`、`deleteAssetsByFileKeys`（`server/crud/asset.ts`）。
 - 画布/头像写入口：`updateProject`（内容与元数据/封面）、`updateProjectDelta`、`deleteProject`、`updateUser`、`changePassword`，经同一事务入口进入用户写闸门与锁。
 - 引用账本写原语：`replaceSourceFileRefsTx`、`removeSourceFileRefsBatchTx`（`server/crud/file-ref-ledger.ts`）。
 - 锁辅助、进程内 keyed gate 与真实 PostgreSQL / 单元回归测试。

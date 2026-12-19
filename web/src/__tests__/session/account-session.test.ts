@@ -13,10 +13,10 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
 vi.mock("@/lib/api/model-api", () => ({ modelApi: {
   fetchProviders: mocks.fetchProviders, fetchPresets: async () => [], fetchModelParams: async () => ({}),
 } }));
-vi.mock("@/lib/global-notification", () => ({
-  showGlobalNotification: () => ({ error: mocks.notify }),
-  notifyFailure: () => undefined,
-}));
+vi.mock("@/lib/global-notification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/global-notification")>();
+  return { ...actual, showGlobalNotification: () => ({ error: mocks.notify }) };
+});
 vi.mock("@/lib/i18n/config", () => ({
   default: { t: (key: string) => key, exists: () => false }, setAppLanguage: mocks.language,
 }));

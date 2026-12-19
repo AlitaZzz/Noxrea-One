@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { extractAudioClip } from "@server/services/storage/media-ops";
 import { ok, failCode } from "@server/core/response";
-import { createMediaEditRoute, persistDerived } from "./media-edit";
+import { createMediaEditRoute, persistDerived, validateClipRange } from "./media-edit";
 import { mimeByExt } from "@server/services/storage/mime";
 import path from "path";
 
@@ -22,10 +22,6 @@ const extractAudioClipSchema = z
   })
   .refine((d) => d.end > d.start, { message: "invalid range" });
 
-/** 区间下限（s）：短于此视为误操作；上限为同步请求封顶（前端轨道可选拖满全片） */
-const MIN_CLIP_DURATION_S = 0.5;
-const MAX_CLIP_DURATION_S = 600;
-
 const router = new Hono();
 
 router.post(
@@ -36,13 +32,8 @@ router.post(
     name: "audio_clip",
     failureCode: "clip.extract_failed",
     async run({ c, data, sourceKey, sourceInput, userId, signal, tmpDir }) {
-      // zod refine 已保证 end > start，这里再按业务语义限宽（1e-6 容差吃掉浮点误差）
-      if (data.end - data.start < MIN_CLIP_DURATION_S - 1e-6) {
-        return failCode(422, "clip.invalid_range");
-      }
-      if (data.end - data.start > MAX_CLIP_DURATION_S) {
-        return failCode(422, "clip.range_too_long");
-      }
+      const rangeError = validateClipRange(data.start, data.end);
+      if (rangeError) return failCode(422, rangeError);
 
       // 产物容器与源一致：扩展名取自源（无扩展名兜底 .mp3），MIME 由扩展名映射；
       // 未识别的扩展名回退 mpeg（播放器按内容嗅探兜底）。

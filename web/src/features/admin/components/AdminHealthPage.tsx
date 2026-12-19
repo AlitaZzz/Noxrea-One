@@ -1,5 +1,6 @@
 "use client";
 
+import { ADMIN_QUEUE_STATUSES } from "@leosa/shared/admin";
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
@@ -20,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
+import { gcResultLabelOf } from "../admin-labels";
 import { adminApi, adminErrorMessage } from "../api";
 import {
   formatClockSkewSeconds,
@@ -40,12 +42,11 @@ import type {
   AdminHealthResponse,
   AdminHealthStorage,
   AdminHealthStorageGc,
-  AdminStorageGcResult,
 } from "../types";
+import { AdminAlert } from "./AdminAlert";
 import { AdminErrorState } from "./AdminErrorState";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
-import { AdminStaleAlert } from "./AdminStaleAlert";
 
 const HEALTH_QUERY_KEY = ["admin", "health"] as const;
 const AUTO_REFRESH_INTERVAL_MS = 15_000;
@@ -57,8 +58,6 @@ const CORE_CHECK_CELLS: ReadonlyArray<{ key: CoreCheckKey; latencyKey?: "databas
   { key: "redis", latencyKey: "redisMs" },
   { key: "storage" },
 ];
-
-const QUEUE_STATUSES = ["waiting", "active", "delayed", "failed", "completed"] as const;
 
 function formatNullableCount(value: number | null): string {
   return value === null ? "—" : formatCount(value);
@@ -84,17 +83,6 @@ function formatProbeBool(
 ): string {
   if (value === null) return "—";
   return t(value ? trueKey : falseKey);
-}
-
-function gcResultLabel(result: AdminStorageGcResult | null, t: TFunction): string | null {
-  if (result === null) return null;
-  const key =
-    result === "ok"
-      ? "admin.health.processing.gcResultOk"
-      : result === "partial"
-        ? "admin.health.processing.gcResultPartial"
-        : "admin.health.processing.gcResultFailed";
-  return t(key);
 }
 
 function StatusPill({ ok, label }: { ok: boolean; label: string }) {
@@ -639,7 +627,7 @@ function QueueBlock({
         </div>
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 xl:grid-cols-5">
-        {QUEUE_STATUSES.map((status) => (
+        {ADMIN_QUEUE_STATUSES.map((status) => (
           <StatItem
             key={status}
             label={t(`admin.health.processing.${status}`)}
@@ -716,7 +704,7 @@ function MediaPools({
 
 function StorageGcBlock({ gc }: { gc: AdminHealthStorageGc }) {
   const { t } = useTranslation();
-  const resultLabel = gcResultLabel(gc.lastResult, t);
+  const resultLabel = gcResultLabelOf(gc.lastResult, t);
   const lastRun =
     gc.lastRunAt && resultLabel
       ? `${formatIsoDateTime(gc.lastRunAt)} · ${resultLabel}`
@@ -1019,6 +1007,7 @@ export function AdminHealthPage() {
         : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
   const data = query.data;
@@ -1059,15 +1048,17 @@ export function AdminHealthPage() {
       ) : data ? (
         <>
           {query.isError ? (
-            <AdminStaleAlert
+            <AdminAlert
+              tone="warning"
               title={t("admin.health.stale.title")}
-              desc={t("admin.health.stale.desc", {
+              retrying={query.isFetching}
+              onRetry={() => void query.refetch()}
+            >
+              {t("admin.health.stale.desc", {
                 error: adminErrorMessage(query.error),
                 time: formatIsoDateTime(data.generatedAt),
               })}
-              retrying={query.isFetching}
-              onRetry={() => void query.refetch()}
-            />
+            </AdminAlert>
           ) : null}
           <HealthBody data={data} />
         </>

@@ -26,6 +26,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import ApiSettingsForm from "@/features/settings/ApiSettingsForm";
 import ApiSettingsModels from "@/features/settings/ApiSettingsModels";
+import { useProviderApiKey } from "@/features/settings/use-provider-api-key";
 import { useModelStore } from "@/lib/model-store";
 import type { ModelProvider } from "@/lib/types/models";
 
@@ -38,37 +39,12 @@ interface Props {
     key 由父组件绑定 provider.id，切换供应商时状态自动重置。 */
 function ConnectionInfo({ provider }: { provider: ModelProvider }) {
   const { t } = useTranslation();
-  const { message } = useAppFeedback();
-  const fetchProviderApiKey = useModelStore((s) => s.fetchProviderApiKey);
-
+  const { plain, loading, ensurePlain, copyWithFeedback, copyKey } = useProviderApiKey(provider.id);
   const [revealed, setRevealed] = useState(false);
-  const [plain, setPlain] = useState("");
-  const [loading, setLoading] = useState(false);
 
-  // 按需拉取明文；已揭示则直接返回缓存
-  const ensurePlain = async (): Promise<string | null> => {
-    if (revealed) return plain;
-    setLoading(true);
-    try {
-      const key = await fetchProviderApiKey(provider.id);
-      setPlain(key);
-      setRevealed(true);
-      return key;
-    } catch {
-      message.error(t("modelConfig.apiKeyFetchFailed"));
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const copyText = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      message.success(t("modelConfig.apiKeyCopied"));
-    } catch {
-      message.error(t("modelConfig.apiKeyCopyFailed"));
-    }
+  const toggleReveal = async () => {
+    if (revealed) { setRevealed(false); return; }
+    if ((await ensurePlain()) !== null) setRevealed(true);
   };
 
   return (
@@ -82,7 +58,7 @@ function ConnectionInfo({ provider }: { provider: ModelProvider }) {
         >
           {provider.baseUrl}
         </span>
-        <Button size="icon-sm" variant="ghost" aria-label={t("modelConfig.copy")} onClick={() => copyText(provider.baseUrl)}>
+        <Button size="icon-sm" variant="ghost" aria-label={t("modelConfig.copy")} onClick={() => { void copyWithFeedback(provider.baseUrl); }}>
           <CopyOutlined />
         </Button>
       </div>
@@ -100,10 +76,7 @@ function ConnectionInfo({ provider }: { provider: ModelProvider }) {
           variant="ghost"
           aria-label={revealed ? t("modelConfig.hide") : t("modelConfig.reveal")}
           loading={loading}
-          onClick={() => {
-            if (revealed) setRevealed(false);
-            else ensurePlain();
-          }}
+          onClick={() => { void toggleReveal(); }}
         >
           {revealed ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
@@ -111,10 +84,7 @@ function ConnectionInfo({ provider }: { provider: ModelProvider }) {
           size="icon-sm"
           variant="ghost"
           aria-label={t("modelConfig.copy")}
-          onClick={async () => {
-            const key = await ensurePlain();
-            if (key !== null) copyText(key);
-          }}
+          onClick={() => { void copyKey(); }}
         >
           <CopyOutlined />
         </Button>

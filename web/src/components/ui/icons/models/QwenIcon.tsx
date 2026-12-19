@@ -23,5 +23,3 @@ export function QwenIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default QwenIcon;

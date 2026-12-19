@@ -5,10 +5,10 @@
  * 第 6 节第 1–3 条。预览栅格化与导出绘制必须共用本模块的断行与行盒结果。
  */
 import { getTextMeasureContext } from "@/features/canvas/shared/text-measure";
-import { fontStack } from "@/lib/fonts";
 
 import type { TimelineTextRangeStyle, TimelineTextStyle, TimelineTextWritingMode } from "../model";
 import { timelineTextFontGeneration } from "./font-loader";
+import { styleAt, timelineTextFontString } from "./text-style";
 
 export interface TimelineTextRun {
   text: string;
@@ -118,7 +118,7 @@ export function timelineTextVerticalInset(style: TimelineTextStyle): number {
 }
 
 /** 有效盒宽：显式值原样生效（宽于文档时允许出画），缺省为文档宽度 90%。 */
-export function timelineTextEffectiveBoxWidth(
+function timelineTextEffectiveBoxWidth(
   documentWidth: number,
   boxWidth: number | undefined,
 ): number {
@@ -151,21 +151,6 @@ function isWhitespace(char: string): boolean {
   return char === " " || char === "\t";
 }
 
-function styleAt(
-  offset: number,
-  base: TimelineTextStyle,
-  ranges: readonly TimelineTextRangeStyle[],
-): TimelineTextStyle {
-  for (const range of ranges) {
-    if (offset >= range.start && offset < range.end) return { ...base, ...range.style };
-  }
-  return base;
-}
-
-function fontStringOf(style: TimelineTextStyle): string {
-  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize}px ${fontStack(style.fontFamily)}`;
-}
-
 interface Measurer {
   measure(text: string, style: TimelineTextStyle): number;
 }
@@ -185,7 +170,7 @@ function createMeasurer(): Measurer {
   }
   return {
     measure(text, style) {
-      context.font = fontStringOf(style);
+      context.font = timelineTextFontString(style);
       // Chrome/Safari 支持 Canvas letterSpacing；不支持时图形与测量同时忽略。
       (context as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
         `${style.letterSpacing}px`;

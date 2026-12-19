@@ -24,5 +24,3 @@ export function ProductThreeViewIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ProductThreeViewIcon;

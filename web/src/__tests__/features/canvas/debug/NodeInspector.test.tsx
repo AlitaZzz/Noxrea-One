@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import NodeInspector from "@/features/canvas/debug/NodeInspector";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -46,9 +48,9 @@ describe("NodeInspector", () => {
     expect(screen.getByRole("dialog", { name: label })).toBeTruthy();
     const content = document.querySelector('[data-slot="typography-paragraph"] > span');
     expect(content?.textContent).toBe(json);
-    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.copy" }));
     expect(writeText).toHaveBeenCalledExactlyOnceWith(json);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
 });

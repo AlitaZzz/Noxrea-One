@@ -464,7 +464,7 @@ function pasteNodes(
  * 用纯文本创建文本节点（系统剪贴板粘贴的文本分支）。
  * content 存段落化的富文本 HTML（供 Tiptap 编辑），plainText 存原文（供下游消费）。
  */
-export function createTextNodeWithContent(text: string, at: { x: number; y: number }): AnyNode {
+function createTextNodeWithContent(text: string, at: { x: number; y: number }): AnyNode {
   const node = createTextNode(at);
   const html = textToTiptapHtml(text);
   (node.data as { content: string; plainText: string }).content = html;

@@ -27,5 +27,3 @@ export function AspectRatioIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default AspectRatioIcon;

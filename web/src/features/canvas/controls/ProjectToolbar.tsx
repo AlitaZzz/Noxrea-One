@@ -3,6 +3,7 @@
  * 菜单开合与项目名编辑是局部交互状态，内聚在此；用户菜单由页面插槽注入，
  * 项目菜单条目与动作也归页面（本组件只提供触发器）。
  */
+import { PROJECT_NAME_MAX_LENGTH } from "@leosa/shared/project";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -64,12 +65,14 @@ const ProjectToolbar = memo(function ProjectToolbar({ userMenu, trailing }: Proj
             placeholder={t("project.untitled")}
             autoFocus
             value={editName}
+            maxLength={PROJECT_NAME_MAX_LENGTH}
             onChange={(e) => setEditName(e.target.value)}
             onFocus={(e) => e.target.setSelectionRange(0, e.target.value.length)}
             onBlur={() => {
               setIsEditingName(false);
-              if (activeProjectId && editName.trim()) {
-                renameProject(activeProjectId, editName.trim());
+              const nextName = editName.trim();
+              if (activeProjectId && nextName && nextName.length <= PROJECT_NAME_MAX_LENGTH) {
+                renameProject(activeProjectId, nextName);
               }
             }}
             onKeyDown={(e) => {
@@ -85,7 +88,7 @@ const ProjectToolbar = memo(function ProjectToolbar({ userMenu, trailing }: Proj
               className="h-6 min-w-0 cursor-default select-none truncate text-sm leading-6 text-foreground"
               onDoubleClick={() => setIsEditingName(true)}
             >
-              {editName || "Untitled"}
+              {editName || t("project.untitled")}
             </div>
             <Button
               type="button"

@@ -39,5 +39,3 @@ export function DuplicateIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DuplicateIcon;

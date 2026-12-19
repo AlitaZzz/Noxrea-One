@@ -27,5 +27,3 @@ export function FilterIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default FilterIcon;

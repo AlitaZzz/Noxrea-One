@@ -9,6 +9,7 @@ import { z } from "zod";
 import { changeAudioSpeed } from "@server/services/storage/media-ops";
 import { ok } from "@server/core/response";
 import { createMediaEditRoute, persistDerived } from "./media-edit";
+import { AUDIO_SPEED_MIN, AUDIO_SPEED_MAX } from "@leosa/shared/media-edit";
 import { mimeByExt } from "@server/services/storage/mime";
 import path from "path";
 
@@ -17,8 +18,8 @@ const OUT_EXT = ".m4a";
 
 const applyAudioSpeedSchema = z.object({
   audio_key: z.string().min(1),
-  /** 变速倍率（保留音调）：0.1–4，超出部分由服务端拒绝 */
-  speed: z.number().finite().min(0.1).max(4),
+  /** 变速倍率（保留音调）：范围见 shared/media-edit.ts，超出部分由服务端拒绝 */
+  speed: z.number().finite().min(AUDIO_SPEED_MIN).max(AUDIO_SPEED_MAX),
 });
 
 const router = new Hono();

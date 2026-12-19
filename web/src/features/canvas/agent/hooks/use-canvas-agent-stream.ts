@@ -24,6 +24,7 @@
  */
 "use client";
 
+import { deriveAgentSessionTitle } from "@leosa/shared/agent";
 import { useCallback, useRef, useState } from "react";
 
 import { agentApi } from "@/features/canvas/agent/api";
@@ -58,12 +59,6 @@ interface TurnUndoRecord {
   turnId: string;
   snapshot: ReturnType<typeof takeCanvasSnapshot>;
   version: number;
-}
-
-let _seq = 0;
-function uid() {
-  _seq++;
-  return `m_${Date.now()}_${_seq}`;
 }
 
 /** 前端 read 空闲超时：超时 cancel reader 并 reject（公共解析器 readTimeoutMs） */
@@ -133,7 +128,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
       }
       confirmResolveRef.current = resolve;
       setPendingConfirm({
-        id: uid(),
+        id: crypto.randomUUID(),
         // 勾选卡按「实际删除集合」呈现：delete_nodes 的组 id 展开为组 + 全体成员
         // （容器型语义，删组连带成员），回写时 applyConfirmSelections 再按勾选翻译
         calls: calls.map((c) => {
@@ -182,7 +177,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
       placeholderId: string
     ): Promise<{ hasTool: boolean; toolCalls: ToolCallView[]; assistantId: string; text: string }> => {
       if (!res.ok) throw new Error(await resolveResponseError(res, "agent.request_failed"));
-      if (!res.body) throw new Error("no stream body");
+      if (!res.body) throw new Error(i18n.t("error.parse_failed"));
 
       let accText = "";
       let accToolCalls: ToolCallView[] = [];
@@ -234,7 +229,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
               typeof parsed.errorCode === "string" && i18n.exists(`error.${parsed.errorCode}`)
                 ? i18n.t(`error.${parsed.errorCode}`)
                 : null;
-            const errMsg = localized ?? (typeof parsed.error === "string" ? parsed.error : "stream error");
+            const errMsg = localized ?? (typeof parsed.error === "string" ? parsed.error : i18n.t("agent.chatFailed"));
             patchAssistant({ content: `⚠ ${errMsg}`, error: true });
             throw new Error(errMsg);
           }
@@ -258,14 +253,15 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
       const turnGen = ++turnGenRef.current;
       const isMyTurn = () => turnGenRef.current === turnGen;
 
-      const turnId = uid();
-      appendMessage({ id: uid(), role: "user", content: trimmed, turnId });
+      const turnId = crypto.randomUUID();
+      appendMessage({ id: crypto.randomUUID(), role: "user", content: trimmed, turnId });
 
       // 先置 streaming，防止 ensureSession 等待期间重复发送或再次进入
       streamingRef.current = true;
       setIsStreaming(true);
 
-      const sessionId = await sessions.ensureSession(trimmed);
+      // 会话初始标题与服务端首条消息自动标题共用同一派生规则
+      const sessionId = await sessions.ensureSession(deriveAgentSessionTitle(trimmed));
       // 等待期间被 新对话 / 停止 / 切会话 / 切项目 失效：失效方已完成全局复位，
       // 本续体已失格，静默退出——世代失配后连 streamingRef 都不能再碰
       if (!isMyTurn()) return;
@@ -277,7 +273,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
       }
 
       // ★ 提前创建 assistant 占位，"思考中…" 立即出现
-      const placeholderId = uid();
+      const placeholderId = crypto.randomUUID();
       appendMessage({ id: placeholderId, role: "assistant", content: "", turnId });
 
       // 整个回合的画布变更合并为一次历史快照（agent 一批操作 = 用户一次撤销）。
@@ -407,7 +403,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
               }
               if (confirmedResults.some((r) => r.mutated)) turn.mutated = true;
               appendMessage({
-                id: uid(),
+                id: crypto.randomUUID(),
                 role: "system",
                 content: "",
                 turnId,
@@ -422,7 +418,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
                 results.push({ toolCallId: c.id, content: "用户拒绝了此操作，未执行。", mutated: false, skipped: true });
               }
               appendMessage({
-                id: uid(),
+                id: crypto.randomUUID(),
                 role: "system",
                 content: "",
                 turnId,
@@ -444,7 +440,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
           // 展示 tool 结果消息
           for (const r of results) {
             appendMessage({
-              id: uid(),
+              id: crypto.randomUUID(),
               role: "tool",
               content: r.content,
               toolCallId: r.toolCallId,
@@ -455,7 +451,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
           }
 
           // 回传本轮全部工具结果，后端自动续轮
-          const nextPlaceholderId = uid();
+          const nextPlaceholderId = crypto.randomUUID();
           appendMessage({ id: nextPlaceholderId, role: "assistant", content: "", turnId });
 
           const ctrl2 = new AbortController();

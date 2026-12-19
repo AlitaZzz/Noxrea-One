@@ -36,5 +36,3 @@ export function ManageIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ManageIcon;

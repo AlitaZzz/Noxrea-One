@@ -22,5 +22,3 @@ export function SunoIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default SunoIcon;

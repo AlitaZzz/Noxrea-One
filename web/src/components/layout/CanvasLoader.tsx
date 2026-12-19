@@ -31,7 +31,7 @@ export default function CanvasLoader({ failed = false, onRetry, onAnimationCompl
       className="fixed inset-0 z-50 overflow-hidden bg-background"
       role="status"
       aria-live="polite"
-      aria-label={`${t("canvas.entering")}，${t("canvas.enteringSub")}`}
+      aria-label={t("canvas.enteringAria", { entering: t("canvas.entering"), sub: t("canvas.enteringSub") })}
     >
       <div aria-hidden className="absolute inset-0 overflow-hidden">
         <CanvasEntryParticles onComplete={onAnimationComplete} />

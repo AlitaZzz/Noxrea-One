@@ -58,6 +58,42 @@
     "./admin": {
       "types": "./admin.ts",
       "default": "./admin.ts"
+    },
+    "./upload": {
+      "types": "./upload.ts",
+      "default": "./upload.ts"
+    },
+    "./numeric-text": {
+      "types": "./numeric-text.ts",
+      "default": "./numeric-text.ts"
+    },
+    "./integer": {
+      "types": "./integer.ts",
+      "default": "./integer.ts"
+    },
+    "./agent": {
+      "types": "./agent.ts",
+      "default": "./agent.ts"
+    },
+    "./auth": {
+      "types": "./auth.ts",
+      "default": "./auth.ts"
+    },
+    "./model-config": {
+      "types": "./model-config.ts",
+      "default": "./model-config.ts"
+    },
+    "./media-edit": {
+      "types": "./media-edit.ts",
+      "default": "./media-edit.ts"
+    },
+    "./media-preview": {
+      "types": "./media-preview.ts",
+      "default": "./media-preview.ts"
+    },
+    "./project": {
+      "types": "./project.ts",
+      "default": "./project.ts"
     }
   },
   "dependencies": {

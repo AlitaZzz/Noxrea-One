@@ -2,6 +2,7 @@
  * 服务端错误响应本地化。
  * 服务端以 { error, ctx } 返回结构化错误码，此处按 error 查 i18n 得到展示文案。
  */
+import type { ErrorCtx } from "@leosa/shared";
 import { isRecord } from "@leosa/shared/object";
 
 import i18n from "@/lib/i18n/config";
@@ -14,9 +15,18 @@ export interface ApiErrorBody {
   /** 机器可读错误码，对应 i18n 中 error 命名空间下的文案 */
   error?: string;
   /** 文案插值参数 */
-  ctx?: Record<string, string | number>;
+  ctx?: ErrorCtx;
   /** 请求 ID，对应服务端日志，报障时回传 */
   requestId?: string;
+}
+
+/** 数组型 ctx（如批量字段列表）按可读分隔符拼接后再参与 i18n 插值 */
+function interpolationCtx(ctx: ErrorCtx | undefined): Record<string, string | number> {
+  const result: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(ctx ?? {})) {
+    result[key] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  return result;
 }
 
 /** 从响应体中提取错误部分，兼容网关返回的 HTML 等非 JSON 内容。 */
@@ -71,7 +81,9 @@ export function resolveApiError(
   if (body?.error) {
     const key = `${ERROR_NS}.${body.error}`;
     if (i18n.exists(key)) {
-      return withRequestId(i18n.t(key, { ...(body.ctx ?? {}), defaultValue: fallback }));
+      return withRequestId(
+        i18n.t(key, { ...interpolationCtx(body.ctx), defaultValue: fallback }),
+      );
     }
     if (process.env.NODE_ENV !== "production") {
       console.warn(`[i18n] 错误码缺少翻译: ${body.error}`);

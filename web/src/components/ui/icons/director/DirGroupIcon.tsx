@@ -28,5 +28,3 @@ export function DirGroupIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirGroupIcon;

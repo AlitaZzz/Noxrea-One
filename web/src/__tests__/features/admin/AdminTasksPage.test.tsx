@@ -155,7 +155,7 @@ describe("AdminTasksPage", () => {
     renderPage();
 
     expect(await screen.findByText("a red fox in snow")).toBeInTheDocument();
-    expect(mocks.listTasks).toHaveBeenCalledWith({
+    expect(mocks.listTasks.mock.calls[0]?.[0]).toEqual({
       page: 1,
       pageSize: 20,
       search: undefined,
@@ -163,7 +163,7 @@ describe("AdminTasksPage", () => {
       type: undefined,
       range: "all",
     });
-    expect(mocks.getTaskSummary).toHaveBeenCalledWith({
+    expect(mocks.getTaskSummary.mock.calls[0]?.[0]).toEqual({
       search: undefined,
       type: undefined,
       range: "all",
@@ -187,6 +187,7 @@ describe("AdminTasksPage", () => {
       "custom.unknown_code1",
     );
     expect(within(card).getByText("未分类").parentElement).toHaveTextContent("未分类1");
+    expect(within(card).getByText("失败分类（Top 10）")).toBeInTheDocument();
 
     // 列表
     expect(screen.getByText("共 2 条任务")).toBeInTheDocument();
@@ -221,7 +222,7 @@ describe("AdminTasksPage", () => {
     fireEvent.click(rows[2]!);
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText("upstream 502")).toBeInTheDocument();
-    await waitFor(() => expect(mocks.getTask).toHaveBeenCalledWith(TASK_FAILED.id));
+    await waitFor(() => expect(mocks.getTask.mock.lastCall?.[0]).toBe(TASK_FAILED.id));
     expect(dialog.style.width).toBe("min(560px, 94vw)");
   });
 
@@ -233,7 +234,7 @@ describe("AdminTasksPage", () => {
     expect(viewButtons).toHaveLength(2);
     fireEvent.click(viewButtons[1]!);
 
-    await waitFor(() => expect(mocks.getTask).toHaveBeenCalledWith(TASK_FAILED.id));
+    await waitFor(() => expect(mocks.getTask.mock.lastCall?.[0]).toBe(TASK_FAILED.id));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
@@ -247,7 +248,7 @@ describe("AdminTasksPage", () => {
 
     await waitFor(
       () =>
-        expect(mocks.listTasks).toHaveBeenLastCalledWith({
+        expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
           page: 1,
           pageSize: 20,
           search: "alice",
@@ -257,7 +258,7 @@ describe("AdminTasksPage", () => {
         }),
       { timeout: 1500 },
     );
-    expect(mocks.getTaskSummary).toHaveBeenLastCalledWith({
+    expect(mocks.getTaskSummary.mock.lastCall?.[0]).toEqual({
       search: "alice",
       type: undefined,
       range: "all",
@@ -275,7 +276,7 @@ describe("AdminTasksPage", () => {
 
     await waitFor(
       () =>
-        expect(mocks.listTasks).toHaveBeenLastCalledWith({
+        expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
           page: 1,
           pageSize: 20,
           search: "a".repeat(100),
@@ -300,7 +301,7 @@ describe("AdminTasksPage", () => {
     openSelect("按状态筛选");
     fireEvent.click(screen.getByRole("option", { name: "失败" }));
     await waitFor(() =>
-      expect(mocks.listTasks).toHaveBeenLastCalledWith({
+      expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -315,7 +316,7 @@ describe("AdminTasksPage", () => {
     openSelect("按类型筛选");
     fireEvent.click(screen.getByRole("option", { name: "视频" }));
     await waitFor(() =>
-      expect(mocks.listTasks).toHaveBeenLastCalledWith({
+      expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -325,7 +326,7 @@ describe("AdminTasksPage", () => {
       }),
     );
     await waitFor(() =>
-      expect(mocks.getTaskSummary).toHaveBeenLastCalledWith({
+      expect(mocks.getTaskSummary.mock.lastCall?.[0]).toEqual({
         search: undefined,
         type: "video",
         range: "all",
@@ -335,7 +336,7 @@ describe("AdminTasksPage", () => {
     openSelect("按时间范围筛选");
     fireEvent.click(screen.getByRole("option", { name: "近 7 天" }));
     await waitFor(() =>
-      expect(mocks.listTasks).toHaveBeenLastCalledWith({
+      expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -345,7 +346,7 @@ describe("AdminTasksPage", () => {
       }),
     );
     await waitFor(() =>
-      expect(mocks.getTaskSummary).toHaveBeenLastCalledWith({
+      expect(mocks.getTaskSummary.mock.lastCall?.[0]).toEqual({
         search: undefined,
         type: "video",
         range: "7",
@@ -354,7 +355,7 @@ describe("AdminTasksPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "重置" }));
     await waitFor(() =>
-      expect(mocks.listTasks).toHaveBeenLastCalledWith({
+      expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -363,7 +364,7 @@ describe("AdminTasksPage", () => {
         range: "all",
       }),
     );
-    expect(mocks.getTaskSummary).toHaveBeenLastCalledWith({
+    expect(mocks.getTaskSummary.mock.lastCall?.[0]).toEqual({
       search: undefined,
       type: undefined,
       range: "all",
@@ -382,7 +383,7 @@ describe("AdminTasksPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     await waitFor(() =>
-      expect(mocks.listTasks).toHaveBeenLastCalledWith({
+      expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
         page: 2,
         pageSize: 20,
         search: undefined,
@@ -399,7 +400,7 @@ describe("AdminTasksPage", () => {
     openSelect("每页条数");
     fireEvent.click(screen.getByRole("option", { name: "50 条 / 页" }));
     await waitFor(() =>
-      expect(mocks.listTasks).toHaveBeenLastCalledWith({
+      expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 50,
         search: undefined,
@@ -423,7 +424,7 @@ describe("AdminTasksPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
 
     expect(await screen.findByText("第 1 / 1 页")).toBeInTheDocument();
-    expect(mocks.listTasks).toHaveBeenLastCalledWith({
+    expect(mocks.listTasks.mock.lastCall?.[0]).toEqual({
       page: 1,
       pageSize: 20,
       search: undefined,

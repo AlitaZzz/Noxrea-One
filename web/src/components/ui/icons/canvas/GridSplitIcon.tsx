@@ -27,5 +27,3 @@ export function GridSplitIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default GridSplitIcon;

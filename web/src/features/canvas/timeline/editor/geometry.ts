@@ -44,10 +44,8 @@ export const TIMELINE_TRACK_HEIGHT = 64;
  */
 export const TIMELINE_TEXT_TRACK_HEIGHT = 25;
 /** 音频轨片段高度对齐 OpenCut（50px）；名称条 20px + 波形/音量区 30px。 */
-export const TIMELINE_AUDIO_TRACK_HEIGHT = 50;
+const TIMELINE_AUDIO_TRACK_HEIGHT = 50;
 export const TIMELINE_TRACK_GAP = 6;
-/** 视频轨道行盒高：片段 64px + 上下各 3px 留白（行盒相邻无外边距）。 */
-export const TIMELINE_TRACK_ROW_HEIGHT = TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP;
 /** 片段在行盒内的纵向内缩：上下各 3px，片段在行内上下居中。 */
 export const TIMELINE_TRACK_INSET_Y = TIMELINE_TRACK_GAP / 2;
 
@@ -498,15 +496,6 @@ export interface RulerStep {
 function rulerSteps(fps: TimelineFrameRate): number[] {
   const frame = 1 / frameRateToNumber(fps);
   return [frame, 2 * frame, 5 * frame, 10 * frame, 15 * frame, 1, 2, 5, 10, 15, 30, 60];
-}
-
-/** 标尺刻度：只生成不超过有效跨度的位置，不用 ceil 在跨度外多画一格（model-revision 1.11）。 */
-export function rulerTickSeconds(spanSeconds: number, stepSeconds: number): number[] {
-  if (!Number.isFinite(spanSeconds) || !Number.isFinite(stepSeconds) || stepSeconds <= 0) {
-    return [0];
-  }
-  const count = Math.max(0, Math.floor(Math.max(0, spanSeconds) / stepSeconds));
-  return Array.from({ length: count + 1 }, (_, index) => index * stepSeconds);
 }
 
 /** 标尺步长：取使标签间距 ≥ 60px 的最小档位；小于 1 秒时按帧标注 */

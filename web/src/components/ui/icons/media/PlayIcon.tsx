@@ -23,5 +23,3 @@ export function PlayIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default PlayIcon;

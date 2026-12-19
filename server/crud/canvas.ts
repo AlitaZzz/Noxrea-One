@@ -74,14 +74,14 @@ export async function getProject(id: string, userId: number) {
  * 返回值不含 canvasData：创建接口只下发项目摘要所需列，画布内容由会话握手读取。
  * 空画布没有文件引用，因此不产生 file_refs 行；账本行由后续保存按 hash 按需创建。
  */
-export async function createProject(userId: number, data: { name?: string }) {
+export async function createProject(userId: number, data: { name: string }) {
   return withTransaction(async (tx) => {
     const summary = deriveCanvasSummary({});
     const project = await tx.canvasProject.create({
       data: {
         id: newId(),
         userId,
-        name: data.name ?? "Untitled",
+        name: data.name,
         canvasData: stringifyJson({}),
         nodeCount: summary.nodeCount,
         thumbnailSrc: summary.thumbnailSrc,

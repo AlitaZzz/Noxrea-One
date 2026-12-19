@@ -177,7 +177,7 @@ export default function LightingPanel({ src, nodeId, onClose }: Props) {
         {/* 关闭按钮使用共享 Button 主题样式 */}
         <Button
           variant="ghost"
-          aria-label="close"
+          aria-label={t("common.close")}
           onClick={onClose}
           size="icon-xs"
         >

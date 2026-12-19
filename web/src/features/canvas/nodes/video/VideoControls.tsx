@@ -5,6 +5,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   PauseIcon,
@@ -43,6 +44,7 @@ const VideoControls = memo(function VideoControls({
   toggleMute,
   applyVolume,
 }: VideoControlsProps) {
+  const { t } = useTranslation();
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
 
@@ -80,7 +82,7 @@ const VideoControls = memo(function VideoControls({
         step={0.01}
         value={[Math.min(progress, duration || 1)]}
         disabled={!duration}
-        aria-label="Video progress"
+        aria-label={t("media.videoProgress")}
         className="h-3 w-full"
         onPointerDown={(event) => event.stopPropagation()}
         onValueChange={([value]) => seekTo(value)}
@@ -93,7 +95,7 @@ const VideoControls = memo(function VideoControls({
             size="icon-sm"
             className="video-control-btn shrink-0 text-white hover:text-white/80"
             onClick={(event) => { event.stopPropagation(); togglePlay(); }}
-            aria-label={playing ? "pause" : "play"}
+            aria-label={playing ? t("common.pause") : t("common.play")}
           >
             {playing ? <PauseIcon className="size-5" /> : <PlayIcon className="size-5" />}
           </Button>
@@ -108,7 +110,7 @@ const VideoControls = memo(function VideoControls({
             size="icon-sm"
             className="video-control-btn shrink-0 text-white hover:text-white/80"
             onClick={(event) => { event.stopPropagation(); toggleMute(); }}
-            aria-label={volume === 0 ? "unmute" : "mute"}
+            aria-label={volume === 0 ? t("media.unmute") : t("media.mute")}
           >
             {volume === 0 ? <VolumeMuteIcon className="text-xl" /> : <VolumeUpIcon className="text-xl" />}
           </Button>
@@ -117,7 +119,7 @@ const VideoControls = memo(function VideoControls({
             max={1}
             step={0.01}
             value={[volume]}
-            aria-label="Volume"
+            aria-label={t("media.volume")}
             className="h-3 w-20"
             onPointerDown={(event) => event.stopPropagation()}
             onValueChange={([value]) => applyVolume(value)}

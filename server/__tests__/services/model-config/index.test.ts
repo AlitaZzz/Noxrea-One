@@ -13,9 +13,9 @@ import {
   hostFromBaseUrl,
   loadPresets,
   modelFieldDefaults,
-  normalizeCapability,
   resolveMatchedHost,
 } from "@server/services/model-config/index";
+import { normalizeCapability } from "@leosa/shared/model-config";
 import type { HostMap } from "@server/services/model-config/index";
 
 describe("host 解析", () => {
@@ -56,6 +56,12 @@ describe("getAllowedFields", () => {
 });
 
 describe("getModelParams / modelFieldDefaults", () => {
+  it("text 经归一化后命中 llm 参数配置", () => {
+    const params = getModelParams("unknown.test", "m", "text");
+    expect(params).not.toBeNull();
+    expect(params?.allowedFields).toEqual(["messages", "stream"]);
+  });
+
   it("模型级字段默认值提取", () => {
     const params = getModelParams("api.agnes-ai.cn", "agnes-video-2.5", "video");
     expect(params).not.toBeNull();

@@ -26,5 +26,3 @@ export function DirEyeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirEyeIcon;

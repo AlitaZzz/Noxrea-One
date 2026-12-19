@@ -3,11 +3,17 @@
  * 池过载按「无法体检」吞掉、不使上传失败；截断文件产出 declared/decodable 警告；
  * 探测预算与属主透传给完整解码探测。经 ./ffmpeg 跨模块缝打桩。
  */
+import { Readable } from "node:stream";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ffmpegMocks = vi.hoisted(() => ({
   probeFfmpeg: vi.fn(),
   probeFfmpegDecode: vi.fn(),
+}));
+const storageMocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  sharp: vi.fn(),
 }));
 
 vi.mock("@server/core/config", () => ({
@@ -25,14 +31,22 @@ vi.mock("@server/core/logger/utils", () => ({ logEvent: vi.fn() }));
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 vi.mock("@server/services/storage/service", () => ({
   // 预签名按 key 派生：探测缓存以输入串为键，用例间不得共享条目
-  getStorageBackend: () => ({ presignGet: async (key: string) => `https://signed/${key}` }),
+  getStorageBackend: () => ({
+    presignGet: async (key: string) => `https://signed/${key}`,
+    get: storageMocks.get,
+  }),
 }));
+vi.mock("sharp", () => ({ default: storageMocks.sharp }));
 vi.mock("@server/services/storage/ffmpeg", () => ({
   probeFfmpeg: ffmpegMocks.probeFfmpeg,
   probeFfmpegDecode: ffmpegMocks.probeFfmpegDecode,
 }));
 
-import { probeUploadVideo, probeVideoMeta } from "@server/services/storage/media-probe";
+import {
+  probePersistedMediaMeta,
+  probeUploadVideo,
+  probeVideoMeta,
+} from "@server/services/storage/media-probe";
 import { MediaPoolBusyError } from "@server/services/storage/media-pool";
 
 /** probeFfmpeg 的标准容器信息输出（Duration 10s / 128x720 / 30fps） */
@@ -88,5 +102,67 @@ describe("probeVideoMeta（容器信息探测）", () => {
     ffmpegMocks.probeFfmpeg.mockResolvedValue({ stderr: META_STDERR, killed: true, spawnFailed: false });
 
     await expect(probeVideoMeta("3/ae/killed.mp4")).resolves.toBeNull();
+  });
+});
+
+describe("probePersistedMediaMeta（图片探测走存储后端流）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storageMocks.get.mockReset();
+    storageMocks.sharp.mockReset();
+  });
+
+  it("S3 图片经存储后端 get 拉流成 Buffer 后交给 sharp，不直连预签名 URL fetch", async () => {
+    storageMocks.get.mockResolvedValueOnce(
+      Readable.from([Buffer.from("ab"), Buffer.from("cd")]),
+    );
+    storageMocks.sharp.mockReturnValueOnce({
+      metadata: async () => ({ width: 640, height: 480 }),
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not fetch"));
+
+    const meta = await probePersistedMediaMeta("3/af/image-stream.png", "image/png");
+
+    expect(meta).toEqual({ width: 640, height: 480, duration: null });
+    expect(storageMocks.get).toHaveBeenCalledTimes(1);
+    const [key, opts] = storageMocks.get.mock.calls[0] as [string, { signal: AbortSignal }];
+    expect(key).toBe("3/af/image-stream.png");
+    expect(opts.signal).toBeInstanceOf(AbortSignal);
+    expect(storageMocks.sharp).toHaveBeenCalledTimes(1);
+    const input = storageMocks.sharp.mock.calls[0][0] as unknown;
+    expect(Buffer.isBuffer(input)).toBe(true);
+    expect((input as Buffer).toString()).toBe("abcd");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("EXIF 旋转方向 5-8 时交换宽高，对齐浏览器显示语义", async () => {
+    storageMocks.get.mockResolvedValueOnce(Readable.from([Buffer.from("x")]));
+    storageMocks.sharp.mockReturnValueOnce({
+      metadata: async () => ({ width: 640, height: 480, orientation: 6 }),
+    });
+
+    const meta = await probePersistedMediaMeta("3/af/image-rotated.png", "image/png");
+
+    expect(meta).toEqual({ width: 480, height: 640, duration: null });
+  });
+
+  it("存储后端读取失败时静默返回空元数据，不发起 fetch", async () => {
+    storageMocks.get.mockRejectedValueOnce(new Error("network down"));
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not fetch"));
+
+    await expect(
+      probePersistedMediaMeta("3/af/image-fail.png", "image/png"),
+    ).resolves.toEqual({ width: null, height: null, duration: null });
+    expect(storageMocks.sharp).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("非媒体 MIME 直接返回空元数据，不访问存储", async () => {
+    await expect(
+      probePersistedMediaMeta("3/af/text.txt", "text/plain"),
+    ).resolves.toEqual({ width: null, height: null, duration: null });
+    expect(storageMocks.get).not.toHaveBeenCalled();
   });
 });

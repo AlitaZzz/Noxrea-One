@@ -6,7 +6,6 @@ import {
   PREVIEW_MAX_PIXELS,
   previewBackingSize,
   previewFrameRect,
-  previewImageRequest,
 } from "@/features/canvas/timeline/preview/frame";
 
 describe("previewFrameRect（10.15.4.1.1）", () => {
@@ -140,46 +139,5 @@ describe("capVisualSamplingSize（预览纹理预算 §2）", () => {
     );
     expect(capped).toEqual({ width: 512, height: 256 });
     expect(capped.width * capped.height * 4).toBeLessThanOrEqual(maxBytes);
-  });
-});
-
-describe("previewImageRequest（10.15.4.1.5）", () => {
-  it("按显示宽度向上取档，解码高度保持源比例", () => {
-    expect(previewImageRequest(4000, 2250, 1000)).toEqual({
-      width: 1280,
-      height: 720,
-      thumbnail: true,
-    });
-    expect(previewImageRequest(4000, 2250, 900)).toEqual({
-      width: 960,
-      height: 540,
-      thumbnail: true,
-    });
-    // 高于 2560 的显示宽度按最大档封顶
-    expect(previewImageRequest(6000, 4000, 3000)).toEqual({
-      width: 2560,
-      height: 1707,
-      thumbnail: true,
-    });
-  });
-
-  it("显示宽度不小于源宽时请求原图，不放大、不产生超过源宽的档位", () => {
-    expect(previewImageRequest(640, 360, 900)).toEqual({
-      width: 640,
-      height: 360,
-      thumbnail: false,
-    });
-    // 目标档位会超过源宽时同样回退原图
-    expect(previewImageRequest(100, 50, 90)).toEqual({
-      width: 100,
-      height: 50,
-      thumbnail: false,
-    });
-    // 档位不超过源宽时仍允许使用该档（64 ≤ 100）
-    expect(previewImageRequest(100, 50, 50)).toEqual({
-      width: 64,
-      height: 32,
-      thumbnail: true,
-    });
   });
 });

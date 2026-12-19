@@ -52,6 +52,20 @@ app.use("/api/auth/*", jsonBodyLimit(64 * 1024));
 app.use("/api/admin/*", jsonBodyLimit(256 * 1024));
 app.use("/api/files/access", jsonBodyLimit(64 * 1024));
 app.use("/api/files/video-previews", jsonBodyLimit(64 * 1024));
+// 文件域其余 JSON 端点（直传票据/完成、媒体编辑）请求体同样很小：统一 64KB 上限，
+// 避免绕过全局 JSON 分级上限直接读入任意大请求体；multipart 上传不在此列（有专用流式限流）
+for (const path of [
+  "/api/files/upload-ticket",
+  "/api/files/upload-complete",
+  "/api/files/capture-frame",
+  "/api/files/crop-video",
+  "/api/files/detach-audio",
+  "/api/files/extract-clip",
+  "/api/files/extract-audio-clip",
+  "/api/files/apply-audio-speed",
+]) {
+  app.use(path, jsonBodyLimit(64 * 1024));
+}
 
 // 健康检查（specs/platform/observability-baseline.md 规则 1）：存活与就绪分离，旧 /api/health 已删除
 app.route("/", healthRouter);

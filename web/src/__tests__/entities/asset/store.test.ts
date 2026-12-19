@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   deleteAssetsBatch: vi.fn(),
   updateAssetsBatch: vi.fn(),
   deleteFolder: vi.fn(),
+  createFolder: vi.fn(),
+  updateFolder: vi.fn(),
 }));
 
 vi.mock("@/entities/asset/api", () => ({
@@ -21,19 +23,25 @@ vi.mock("@/entities/asset/api", () => ({
     deleteAssetsBatch: (...args: unknown[]) => mocks.deleteAssetsBatch(...args),
     updateAssetsBatch: (...args: unknown[]) => mocks.updateAssetsBatch(...args),
     deleteFolder: (...args: unknown[]) => mocks.deleteFolder(...args),
+    createFolder: (...args: unknown[]) => mocks.createFolder(...args),
+    updateFolder: (...args: unknown[]) => mocks.updateFolder(...args),
   },
 }));
 
-vi.mock("@/lib/global-notification", () => ({
-  showGlobalNotification: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }),
-  notifyFailure: vi.fn(),
-}));
+vi.mock("@/lib/global-notification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/global-notification")>();
+  return {
+    ...actual,
+    showGlobalNotification: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }),
+  };
+});
 
 vi.mock("@/lib/i18n/config", () => ({
   default: { t: (k: string) => k, exists: () => false },
 }));
 
 import { useAssetsStore } from "@/entities/asset/store";
+import { ApiError } from "@/lib/api/client";
 
 describe("assets store initialize 并发去重", () => {
   beforeEach(() => {
@@ -166,5 +174,79 @@ describe("资产视图失效信号", () => {
     expect(useAssetsStore.getState().folders).toEqual([]);
     expect(useAssetsStore.getState().knownAssetKeys.size).toBe(0);
     expect(useAssetsStore.getState().libraryVersion).toBe(1);
+  });
+});
+
+describe("目录重名冲突语义", () => {
+  beforeEach(() => {
+    mocks.createFolder.mockReset();
+    mocks.updateFolder.mockReset();
+  });
+
+  it("同级目录大小写不敏感本地判重，不发创建请求", async () => {
+    useAssetsStore.setState({
+      folders: [
+        { id: "1", name: "Design", scope: "personal", kind: "normal", createdAt: 0, count: 0 },
+      ],
+    });
+
+    const result = await useAssetsStore.getState().addFolder("design", "personal");
+
+    expect(result).toEqual({ status: "duplicate" });
+    expect(mocks.createFolder).not.toHaveBeenCalled();
+  });
+
+  it("服务端 folder_name_conflict 映射为 duplicate 而非 failed", async () => {
+    useAssetsStore.setState({ folders: [] });
+    mocks.createFolder.mockRejectedValue(
+      new ApiError(409, "conflict", { error: "assets.folder_name_conflict" }),
+    );
+
+    const result = await useAssetsStore.getState().addFolder("Design", "personal");
+
+    expect(result).toEqual({ status: "duplicate" });
+    expect(mocks.createFolder).toHaveBeenCalledWith("Design", "personal", undefined);
+  });
+
+  it("addFolder 成功写入目录，parentId 以数字传给 API", async () => {
+    useAssetsStore.setState({ folders: [] });
+    mocks.createFolder.mockResolvedValue({
+      id: 9,
+      userId: 1,
+      name: "Child",
+      scope: "personal",
+      kind: "normal",
+      parentId: 3,
+      createdAt: "2026-01-01T00:00:00Z",
+      count: 0,
+    });
+
+    const result = await useAssetsStore.getState().addFolder("Child", "personal", "3");
+
+    expect(mocks.createFolder).toHaveBeenCalledWith("Child", "personal", 3);
+    expect(result).toMatchObject({
+      status: "created",
+      folder: { id: "9", parentId: "3", name: "Child" },
+    });
+  });
+
+  it("renameFolder 本地同级大小写不敏感判重；服务端冲突同样映射 duplicate", async () => {
+    useAssetsStore.setState({
+      folders: [
+        { id: "1", name: "Design", scope: "personal", kind: "normal", createdAt: 0, count: 0 },
+        { id: "2", name: "Other", scope: "personal", kind: "normal", createdAt: 0, count: 0 },
+      ],
+    });
+
+    const local = await useAssetsStore.getState().renameFolder("2", "DESIGN");
+    expect(local).toEqual({ status: "duplicate" });
+    expect(mocks.updateFolder).not.toHaveBeenCalled();
+
+    mocks.updateFolder.mockRejectedValue(
+      new ApiError(409, "conflict", { error: "assets.folder_name_conflict" }),
+    );
+    const server = await useAssetsStore.getState().renameFolder("1", "Design");
+    expect(server).toEqual({ status: "duplicate" });
+    expect(mocks.updateFolder).toHaveBeenCalledWith(1, "Design");
   });
 });

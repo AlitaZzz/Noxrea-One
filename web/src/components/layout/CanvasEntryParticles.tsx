@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { useThemeMode } from "@/components/ui/theme-mode";
+import { clamp01 } from "@/lib/utils/number";
 
 const PARTICLE_COUNT = 4200;
 const PARTICLE_COUNT_COMPACT = 2400;
@@ -35,10 +36,6 @@ interface Glyph {
 
 function rand(a: number, b: number) {
   return a + Math.random() * (b - a);
-}
-
-function clamp01(x: number) {
-  return Math.max(0, Math.min(1, x));
 }
 
 function ease(t: number) {

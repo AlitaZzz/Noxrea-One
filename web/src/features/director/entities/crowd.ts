@@ -41,7 +41,7 @@ export class Crowd {
   setVisible(v: boolean) {
     this.visible = v;
     this.root.visible = v;
-    this.members.forEach((m) => { m.visible = v; });
+    this.members.forEach((m) => { m.setVisible(v); });
   }
 
   dispose() { this.members.forEach((m) => m.dispose()); }

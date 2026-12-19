@@ -46,8 +46,11 @@ function userPath(id: number, action?: string): string {
 }
 
 export const adminApi = {
-  overview(range: AdminOverviewRange): Promise<AdminOverviewResponse> {
-    return api<AdminOverviewResponse>(`/api/admin/overview${buildQuery({ range })}`);
+  overview(range: AdminOverviewRange, signal?: AbortSignal): Promise<AdminOverviewResponse> {
+    return api<AdminOverviewResponse>(
+      `/api/admin/overview${buildQuery({ range })}`,
+      signal ? { signal } : undefined,
+    );
   },
 
   getHealth(signal?: AbortSignal): Promise<AdminHealthResponse> {
@@ -58,7 +61,7 @@ export const adminApi = {
     return api<AdminStorageResponse>("/api/admin/storage", signal ? { signal } : undefined);
   },
 
-  listUsers(query: AdminUserListQuery): Promise<AdminUserListResponse> {
+  listUsers(query: AdminUserListQuery, signal?: AbortSignal): Promise<AdminUserListResponse> {
     return api<AdminUserListResponse>(
       `/api/admin/users${buildQuery({
         page: query.page,
@@ -67,11 +70,12 @@ export const adminApi = {
         role: query.role,
         status: query.status,
       })}`,
+      signal ? { signal } : undefined,
     );
   },
 
-  getUser(id: number): Promise<AdminUserDetail> {
-    return api<AdminUserDetail>(userPath(id));
+  getUser(id: number, signal?: AbortSignal): Promise<AdminUserDetail> {
+    return api<AdminUserDetail>(userPath(id), signal ? { signal } : undefined);
   },
 
   setUserActive(id: number, active: boolean): Promise<AdminUserDetail> {
@@ -99,7 +103,7 @@ export const adminApi = {
     return api<AdminUserDetail>(userPath(id, "revoke-sessions"), { method: "POST" });
   },
 
-  listTasks(query: AdminTaskListQuery): Promise<AdminTaskListResponse> {
+  listTasks(query: AdminTaskListQuery, signal?: AbortSignal): Promise<AdminTaskListResponse> {
     return api<AdminTaskListResponse>(
       `/api/admin/tasks${buildQuery({
         page: query.page,
@@ -109,25 +113,33 @@ export const adminApi = {
         type: query.type,
         range: query.range,
       })}`,
+      signal ? { signal } : undefined,
     );
   },
 
-  getTaskSummary(query: AdminTaskSummaryQuery): Promise<AdminTaskSummary> {
+  getTaskSummary(query: AdminTaskSummaryQuery, signal?: AbortSignal): Promise<AdminTaskSummary> {
     return api<AdminTaskSummary>(
       `/api/admin/tasks/summary${buildQuery({
         search: query.search,
         type: query.type,
         range: query.range,
       })}`,
+      signal ? { signal } : undefined,
     );
   },
 
-  getTask(id: string): Promise<AdminTaskDetail> {
-    return api<AdminTaskDetail>(`/api/admin/tasks/${encodeURIComponent(id)}`);
+  getTask(id: string, signal?: AbortSignal): Promise<AdminTaskDetail> {
+    return api<AdminTaskDetail>(
+      `/api/admin/tasks/${encodeURIComponent(id)}`,
+      signal ? { signal } : undefined,
+    );
   },
 
-  getSettings(): Promise<AdminSettingsResponse> {
-    return api<AdminSettingsResponse>("/api/admin/settings");
+  getSettings(signal?: AbortSignal): Promise<AdminSettingsResponse> {
+    return api<AdminSettingsResponse>(
+      "/api/admin/settings",
+      signal ? { signal } : undefined,
+    );
   },
 
   saveSettings(changes: Record<string, string>): Promise<AdminSettingsSaveResponse> {

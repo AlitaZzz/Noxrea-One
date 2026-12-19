@@ -27,5 +27,3 @@ export function ImageToPromptIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ImageToPromptIcon;

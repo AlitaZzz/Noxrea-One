@@ -6,9 +6,9 @@
  */
 import { create } from "zustand";
 
-import { ApiError, UnauthorizedError } from "@/lib/api/client";
+import { UnauthorizedError } from "@/lib/api/client";
 import { resolveApiError } from "@/lib/api/error-message";
-import { showGlobalNotification } from "@/lib/global-notification";
+import { failureMessage, notifyFailure } from "@/lib/global-notification";
 import { setAppLanguage } from "@/lib/i18n/config";
 import { captureSession, changeSession, onSessionChange, SessionChangedError } from "@/lib/session-lifecycle";
 
@@ -33,6 +33,11 @@ let authInitInFlight: Promise<void> | null = null;
 let storageRefreshInFlight: Promise<void> | null = null;
 
 type SessionStatus = "unknown" | "authenticated" | "guest";
+
+/** 账号语言只接受受支持的两种取值，其余按默认中文处理 */
+function appLanguageOf(raw: string): "zh" | "en" {
+  return raw === "en" ? "en" : "zh";
+}
 
 interface UserState {
   /** 当前展示身份：初始来自 leosa-user 展示缓存，/me 或登录/注册成功后为权威值，失效/登出后为 null */
@@ -117,9 +122,7 @@ export const useUserStore = create<UserState>((set, get) => ({
       session.assertCurrent();
     } catch (e) {
       if (e instanceof SessionChangedError) throw e;
-      throw new Error(
-        e instanceof ApiError ? e.message : resolveApiError(null, undefined, "auth.login_failed")
-      );
+      throw new Error(failureMessage(e, "auth.login_failed"));
     }
     if (data?.user) {
       // 登录响应不含存储摘要：置空防止串号，设置弹窗打开时经 refreshStorage 拉新
@@ -146,9 +149,7 @@ export const useUserStore = create<UserState>((set, get) => ({
       session.assertCurrent();
     } catch (e) {
       if (e instanceof SessionChangedError) throw e;
-      throw new Error(
-        e instanceof ApiError ? e.message : resolveApiError(null, undefined, "auth.register_failed")
-      );
+      throw new Error(failureMessage(e, "auth.register_failed"));
     }
     if (data?.user) {
       // 同 login：响应不含存储摘要，置空待 refreshStorage 拉新
@@ -208,9 +209,8 @@ export const useUserStore = create<UserState>((set, get) => ({
     const user = get().user;
     if (!user) return;
     const prev = user[key];
-    // 语言切换唯一入口：i18n 与 localStorage/cookie 由 setAppLanguage 统一处理，
-    // 保存失败时一并回滚，避免「账号偏好已回退、界面语言仍是新值」的分叉
-    if (key === "language") setAppLanguage(value === "en" ? "en" : "zh");
+    // 语言切换由文件末尾的 user store 订阅统一同步 i18n 与 cookie；
+    // 保存失败时同样经订阅回滚，避免「账号偏好已回退、界面语言仍是新值」的分叉
     set({ user: { ...user, [key]: value } });
     try {
       // 前端用 avatarKey / language，后端 updateMeSchema 校验这些字段
@@ -229,13 +229,8 @@ export const useUserStore = create<UserState>((set, get) => ({
       const cur = get().user;
       if (cur && cur[key] === value) {
         set({ user: { ...cur, [key]: prev } });
-        if (key === "language") setAppLanguage(prev === "en" ? "en" : "zh");
       }
-      showGlobalNotification().error({
-        title: e instanceof ApiError ? e.message : resolveApiError(null, undefined, "auth.preference_failed"),
-        placement: "bottomRight",
-        duration: 6,
-      });
+      notifyFailure(e, "auth.preference_failed");
     }
   },
 
@@ -266,6 +261,18 @@ export const useUserStore = create<UserState>((set, get) => ({
 useUserStore.subscribe((state, previous) => {
   if (state.user?.id !== previous.user?.id) {
     changeSession(state.user ? String(state.user.id) : null);
+  }
+  // 账号语言是权威值：会话确认（/me、登录、注册）或已展示账号的语言变化
+  // （偏好保存 / 回滚）时唯一一处同步 i18n 与本地 cookie；展示缓存首次载入
+  // 尚未经 /me 确认时不迁移界面语言。
+  if (state.user) {
+    const sessionConfirmed =
+      state.sessionStatus === "authenticated" && previous.sessionStatus !== "authenticated";
+    const accountLanguageChanged =
+      previous.user !== null && state.user.language !== previous.user.language;
+    if (sessionConfirmed || accountLanguageChanged) {
+      setAppLanguage(appLanguageOf(state.user.language));
+    }
   }
   cacheUser(state.user);
 });

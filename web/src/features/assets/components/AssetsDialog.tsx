@@ -21,11 +21,11 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { TreeSelect } from "@/components/ui/tree-select";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import {
   addAssetsBatch,
   addFolder,
+  ASSET_FOLDER_NAME_MAX_LENGTH,
   type AssetFolder,
   type AssetItem,
   type AssetScope,
@@ -39,8 +39,8 @@ import {
   useAssetFolders,
   useAssetLibrary,
 } from "@/entities/asset";
-import { normalizeFolderId, ROOT_FOLDER_ID, useFolderTree } from "@/features/assets/hooks/use-folder-tree";
-import { splitMatch, useTreeMatchTitle } from "@/features/assets/hooks/use-tree-match";
+import { normalizeFolderId, ROOT_FOLDER_ID } from "@/features/assets/hooks/use-folder-tree";
+import { useTreeMatchTitle } from "@/features/assets/hooks/use-tree-match";
 import { ASSET_CATEGORIES } from "@/lib/constants";
 
 import { downloadAsset } from "../download";
@@ -51,6 +51,7 @@ import AssetGrid from "./AssetGrid";
 import AssetInspector from "./AssetInspector";
 import AssetToolbar from "./AssetToolbar";
 import CreateFolderDialog from "./CreateFolderDialog";
+import FolderTreeSelect from "./FolderTreeSelect";
 
 interface Props {
   open: boolean;
@@ -316,21 +317,6 @@ function AssetsDialog({ open, onOpenChange, onInsertAsset, onInsertAssets }: Pro
   // 用生效搜索词（appliedSearch）而非原始输入：清空搜索时与资产列表同帧切换，避免两者短暂叠加。
   const gridShowFolders = categories.length === 0 && !appliedSearch.trim();
 
-  // 移动弹窗的目标树：与上传弹窗共用 useFolderTree（个人资产库为根 + 普通文件夹递归），
-  // 当前所在位置禁选（待分类视作根目录）。项目 TreeSelect 提供折叠与搜索，目录再多也可扩展。
-  const renderMoveTitle = useCallback((name: string) => {
-    const m = splitMatch(name, moveTreeQuery);
-    if (!m) return <>{name}</>;
-    return (
-      <>
-        {m.pre}
-        <span className="app-tree-match">{m.hit}</span>
-        {m.post}
-      </>
-    );
-  }, [moveTreeQuery]);
-  const moveTreeData = useFolderTree(folders, renderMoveTitle, normalizeFolderId(folders, activeFolderId));
-
   // --- Handlers ---
 
   const handleInsertCanvas = useCallback((asset: AssetItem) => {
@@ -514,7 +500,7 @@ function AssetsDialog({ open, onOpenChange, onInsertAsset, onInsertAssets }: Pro
                     onClick={() => handleBatchInsert(selectedAssets)}
                   >
                     <PlusOutlined className="size-3.5" />
-                    {t("asset.addToCanvas")}（{selectedAssets.length}）
+                    {t("common.withCount", { label: t("asset.addToCanvas"), count: selectedAssets.length })}
                   </Button>
                   <Button type="button" size="sm" variant="ghost" onClick={openBatchMove}>
                     <FolderOutlined className="size-3.5" />
@@ -537,12 +523,12 @@ function AssetsDialog({ open, onOpenChange, onInsertAsset, onInsertAssets }: Pro
                     onClick={() => selectedAssets.forEach(downloadAsset)}
                   >
                     <DownloadOutlined className="size-3.5" />
-                    {t("common.download")}（{selectedAssets.length}）
+                    {t("common.withCount", { label: t("common.download"), count: selectedAssets.length })}
                   </Button>
                   <Separator orientation="vertical" className="mx-1.5 h-[18px] self-center" />
                   <Button type="button" size="sm" variant="destructive" onClick={handleBatchDelete}>
                     <DeleteOutlined className="size-3.5" />
-                    {t("common.delete")}（{selectedIds.size}）
+                    {t("common.withCount", { label: t("common.delete"), count: selectedIds.size })}
                   </Button>
                 </div>
               </CollapsibleContent>
@@ -603,13 +589,13 @@ function AssetsDialog({ open, onOpenChange, onInsertAsset, onInsertAssets }: Pro
           <InputGroup>
             <InputGroupInput
               value={folderRenameValue}
-              onChange={(e) => { setFolderRenameValue(e.target.value.slice(0, 50)); setFolderRenameError(""); }}
+              onChange={(e) => { setFolderRenameValue(e.target.value.slice(0, ASSET_FOLDER_NAME_MAX_LENGTH)); setFolderRenameError(""); }}
               onKeyDown={(e) => { if (e.key === "Enter") void handleRenameFolderConfirm(); }}
-              maxLength={50}
+              maxLength={ASSET_FOLDER_NAME_MAX_LENGTH}
               aria-invalid={folderRenameError ? true : undefined}
             />
             <InputGroupAddon align="inline-end">
-              <InputGroupText>{folderRenameValue.length} / 50</InputGroupText>
+              <InputGroupText>{folderRenameValue.length} / {ASSET_FOLDER_NAME_MAX_LENGTH}</InputGroupText>
             </InputGroupAddon>
           </InputGroup>
               {folderRenameError && <p className="text-sm text-destructive">{folderRenameError}</p>}
@@ -660,18 +646,14 @@ function AssetsDialog({ open, onOpenChange, onInsertAsset, onInsertAssets }: Pro
               <DialogTitle>{t("asset.moveTo")}</DialogTitle>
             </DialogHeader>
             <div className="space-y-2">
-              <TreeSelect
+              <FolderTreeSelect
+                folders={folders}
                 value={batchMoveTarget}
                 onChange={(v) => setBatchMoveTarget(v)}
+                disabledId={normalizeFolderId(folders, activeFolderId)}
                 placeholder={t("asset.folderPickerPlaceholder")}
-                searchPlaceholder={t("asset.folderSearchPlaceholder")}
-                allowClear
-                searchable
-                emptyContent={t("common.noData")}
+                searchQuery={moveTreeQuery}
                 onSearch={onMoveTreeSearch}
-                expandAll
-                popupHeight={280}
-                nodes={moveTreeData}
               />
             </div>
             <DialogFooter>

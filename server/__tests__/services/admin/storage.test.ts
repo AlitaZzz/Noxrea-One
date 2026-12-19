@@ -313,6 +313,17 @@ describe.skipIf(!databaseTestsEnabled)("getAdminStorage（真实 PostgreSQL 库�
     expect(result.topUsers.some((user) => "email" in user)).toBe(false);
   });
 
+  it("未知历史渲染状态计入 renditions.total，但不计入 byStatus 已知状态分解", async () => {
+    const user = await seedUser({ username: "legacy-rendition" });
+    await seedRendition({ userId: user.id, status: "ready" });
+    await seedRendition({ userId: user.id, status: "queued_legacy" });
+
+    const result = await getAdminStorage();
+
+    expect(result.renditions.total).toBe(2);
+    expect(result.renditions.byStatus).toEqual({ pending: 0, running: 0, ready: 1, failed: 0 });
+  });
+
   it("空数据时返回零值与空数组，策略沿用注册表默认值", async () => {
     const result = await getAdminStorage();
 

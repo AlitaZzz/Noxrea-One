@@ -39,5 +39,3 @@ export function UpdateNodeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default UpdateNodeIcon;

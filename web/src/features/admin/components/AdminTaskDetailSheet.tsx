@@ -1,51 +1,28 @@
 "use client";
 
+import { isAdminTaskType } from "@leosa/shared/admin";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ExclamationCircleOutlined } from "@/components/ui/AppIcon";
-import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Skeleton } from "@/components/ui/skeleton";
-import { cn } from "@/lib/utils";
 
 import { adminApi } from "../api";
 import { formatCount, formatIsoDateTime, formatTaskDuration } from "../format";
 import { taskFailureLabel } from "../task-failure";
 import type { AdminTaskDetail } from "../types";
+import { AdminAlert } from "./AdminAlert";
+import {
+  AdminInfoField,
+  AdminSheetSection,
+  AdminSheetSkeleton,
+} from "./AdminDetailSheetPrimitives";
 import { AdminErrorState } from "./AdminErrorState";
-import { isAdminTaskType, TaskStatusBadge } from "./AdminTaskBadges";
+import { TaskStatusBadge } from "./AdminTaskBadges";
 
 interface Props {
   taskId: string | null;
   onClose: () => void;
-}
-
-function SheetSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
-      <h3 className="mb-3 text-xs font-semibold text-muted-foreground">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-function InfoField({
-  label,
-  children,
-  className,
-}: {
-  label: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("min-w-0", className)}>
-      <dt className="text-[11px] leading-4 text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 min-w-0 text-[13px] break-words">{children}</dd>
-    </div>
-  );
 }
 
 function MonoBlock({ children }: { children: string }) {
@@ -62,24 +39,6 @@ function KeyGroup({ label, keys }: { label: string; keys: string[] }) {
     <div className="flex flex-col gap-1.5">
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <MonoBlock>{keys.join("\n")}</MonoBlock>
-    </div>
-  );
-}
-
-function SheetSkeleton() {
-  return (
-    <div className="flex flex-col gap-5">
-      {[0, 1, 2, 3].map((section) => (
-        <div key={section} className="flex flex-col gap-2.5">
-          <Skeleton className="h-3.5 w-20" />
-          {[0, 1, 2].map((row) => (
-            <div key={row} className="flex items-center justify-between gap-4">
-              <Skeleton className="h-3.5 w-16" />
-              <Skeleton className="h-3.5 w-36" />
-            </div>
-          ))}
-        </div>
-      ))}
     </div>
   );
 }
@@ -104,7 +63,7 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
 
   const query = useQuery({
     queryKey: ["admin", "task", taskId],
-    queryFn: () => adminApi.getTask(taskId as string),
+    queryFn: ({ signal }) => adminApi.getTask(taskId as string, signal),
     enabled: taskId !== null,
     staleTime: 0,
   });
@@ -156,7 +115,7 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
 
         <div className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {query.isPending ? (
-            <SheetSkeleton />
+            <AdminSheetSkeleton sections={4} rows={3} />
           ) : query.isError && !detail ? (
             <AdminErrorState
               error={query.error}
@@ -166,20 +125,12 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
           ) : detail ? (
             <>
               {query.isError && (
-                <div
-                  role="alert"
-                  className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-                >
-                  <span>{t("admin.tasks.detail.refreshFailed")}</span>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    loading={query.isFetching}
-                    onClick={() => void query.refetch()}
-                  >
-                    {t("admin.common.retry")}
-                  </Button>
-                </div>
+                <AdminAlert
+                  tone="warning"
+                  title={t("admin.tasks.detail.refreshFailed")}
+                  retrying={query.isFetching}
+                  onRetry={() => void query.refetch()}
+                />
               )}
 
               {detail.status === "failed" && (
@@ -205,75 +156,75 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                 </div>
               )}
 
-              <SheetSection title={t("admin.tasks.detail.overview")}>
+              <AdminSheetSection title={t("admin.tasks.detail.overview")}>
                 <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-                  <InfoField
+                  <AdminInfoField
                     label={t("admin.tasks.detail.taskId")}
                     className="sm:col-span-2"
                   >
                     <span className="font-mono text-xs break-all">{detail.id}</span>
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.typeModel")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.typeModel")}>
                     {typeLabel} · {detail.model ?? "—"}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.protocol")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.protocol")}>
                     {detail.protocol ?? "—"}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.user")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.user")}>
                     @{detail.username}
                     {detail.displayName !== detail.username ? ` · ${detail.displayName}` : ""}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.nodeId")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.nodeId")}>
                     <span className="font-mono text-xs break-all">{detail.nodeId || "—"}</span>
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.retries")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.retries")}>
                     {formatCount(detail.retryCount)}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.duration")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.duration")}>
                     {formatTaskDuration(detail.startedAt, detail.completedAt, t)}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.createdAt")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.createdAt")}>
                     {formatIsoDateTime(detail.createdAt)}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.startedAt")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.startedAt")}>
                     {formatIsoDateTime(detail.startedAt)}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.completedAt")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.completedAt")}>
                     {formatIsoDateTime(detail.completedAt)}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.updatedAt")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.updatedAt")}>
                     {formatIsoDateTime(detail.updatedAt)}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.upstreamMode")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.upstreamMode")}>
                     {upstreamModeLabel}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.upstreamTaskId")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.upstreamTaskId")}>
                     <span className="font-mono text-xs break-all">
                       {detail.upstreamTaskId ?? "—"}
                     </span>
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.asyncPollRoundAttempts")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.asyncPollRoundAttempts")}>
                     {isAsyncMode ? formatCount(detail.asyncPollRoundAttempts) : "—"}
-                  </InfoField>
-                  <InfoField label={t("admin.tasks.detail.nextPollAt")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.nextPollAt")}>
                     {showNextPollAt ? formatIsoDateTime(detail.nextPollAt) : "—"}
-                  </InfoField>
+                  </AdminInfoField>
                 </dl>
-              </SheetSection>
+              </AdminSheetSection>
 
-              <SheetSection title={t("admin.tasks.detail.prompt")}>
+              <AdminSheetSection title={t("admin.tasks.detail.prompt")}>
                 {detail.prompt ? (
                   <MonoBlock>{detail.prompt}</MonoBlock>
                 ) : (
                   <p className="text-xs text-muted-foreground">{t("admin.tasks.detail.noPrompt")}</p>
                 )}
-              </SheetSection>
+              </AdminSheetSection>
 
-              <SheetSection title={t("admin.tasks.detail.config")}>
+              <AdminSheetSection title={t("admin.tasks.detail.config")}>
                 <MonoBlock>{JSON.stringify(detail.config, null, 2)}</MonoBlock>
-              </SheetSection>
+              </AdminSheetSection>
 
-              <SheetSection title={t("admin.tasks.detail.refs")}>
+              <AdminSheetSection title={t("admin.tasks.detail.refs")}>
                 {hasRefs ? (
                   <div className="flex flex-col gap-3">
                     <KeyGroup
@@ -298,9 +249,9 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                 ) : (
                   <p className="text-xs text-muted-foreground">{t("admin.tasks.detail.noRefs")}</p>
                 )}
-              </SheetSection>
+              </AdminSheetSection>
 
-              <SheetSection title={t("admin.tasks.detail.result")}>
+              <AdminSheetSection title={t("admin.tasks.detail.result")}>
                 {hasAnyResult(detail) ? (
                   <div className="flex flex-col gap-3">
                     {detail.resultText ? (
@@ -321,7 +272,7 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                 ) : (
                   <p className="text-xs text-muted-foreground">{t(resultEmptyKey(detail))}</p>
                 )}
-              </SheetSection>
+              </AdminSheetSection>
             </>
           ) : null}
         </div>

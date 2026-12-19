@@ -23,6 +23,7 @@ import path from "path";
 import fs from "fs/promises";
 import { randomUUID } from "crypto";
 
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
 import { StorageTraversalError } from "@server/services/storage/backend";
 import { computeFileHash } from "@server/services/storage/hash";
@@ -41,6 +42,23 @@ import { logger } from "@server/core/logger";
 import type { ErrorCode } from "@server/core/errors/codes";
 import { MediaPoolBusyError } from "@server/services/storage/media-pool";
 import { failMediaBusy } from "../media-busy";
+import { CLIP_MIN_DURATION_S, CLIP_SERVER_MAX_DURATION_S } from "@leosa/shared/media-edit";
+
+/**
+ * 片段截取区间校验（同步截取路由共用）。
+ * zod refine 已保证 end > start；这里按业务语义限宽，1e-6 容差吃掉浮点误差
+ * （前端钳位极限处 end-start 可能是 0.49999999999999994 这类值）。
+ * 返回 null 表示通过，否则返回对应的 422 错误码。
+ */
+export function validateClipRange(
+  start: number,
+  end: number,
+): "clip.invalid_range" | "clip.range_too_long" | null {
+  const duration = end - start;
+  if (duration < CLIP_MIN_DURATION_S - 1e-6) return "clip.invalid_range";
+  if (duration > CLIP_SERVER_MAX_DURATION_S) return "clip.range_too_long";
+  return null;
+}
 
 export interface MediaEditContext<T> {
   /** 请求上下文（响应序列化、query 读取） */
@@ -94,7 +112,7 @@ export interface MediaEditRouteOptions<T> {
  * 媒体处理失败的统一错误映射。
  * 底层细节（ffmpeg 输出、路径、退出码）只进日志，不下发客户端。
  */
-export function mapMediaError(
+function mapMediaError(
   err: unknown,
   info: { sourceKey: string; label: string; failureCode: ErrorCode },
 ): Response {
@@ -171,12 +189,8 @@ export function createMediaEditRoute<T>(opts: MediaEditRouteOptions<T>): Handler
       if (quotaGate) return failCode(409, "media.quota_exceeded", quotaGate);
     }
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return failCode(400, "common.invalid_json");
-    }
+    const body = await readJsonBody(c);
+    if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
     const parsed = opts.schema.safeParse(body);
     if (!parsed.success) {

@@ -22,7 +22,7 @@ import {
  * 从 channelConfig.protocol.endpoints 提取轮询占位符名。
  * 按能力优先读 {capability}.poll（如 image.poll / video.poll），回退通用 poll。
  */
-export function getPollFieldName(
+function getPollFieldName(
   channelConfig?: Record<string, unknown>,
   capability?: string
 ): string | null {

@@ -25,5 +25,3 @@ export function DirSendIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirSendIcon;

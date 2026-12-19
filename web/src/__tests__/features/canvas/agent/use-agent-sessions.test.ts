@@ -519,3 +519,20 @@ describe("delete / rename 生命周期围栏（R-AGENT-03）", () => {
     expect(result.current.chatTitle).toBeNull();
   });
 });
+
+describe("重命名标题共享上限", () => {
+  it("重命名按 trim + 100 码元截断后提交并更新本地标题", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.loadHistory(1);
+    });
+    expect(result.current.chatId).toBe(1);
+
+    await act(async () => {
+      await result.current.renameChat(`  ${"x".repeat(120)}  `);
+    });
+
+    expect(mocks.renameSession).toHaveBeenCalledWith(1, "x".repeat(100), undefined);
+    expect(result.current.chatTitle).toBe("x".repeat(100));
+  });
+});

@@ -8,7 +8,6 @@ import {
   CheckOutlined,
   InfoCircleOutlined,
   SnippetsOutlined,
-  WarningOutlined,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import ConfirmModal from "@/components/ui/ConfirmModal";
@@ -18,8 +17,13 @@ import { cn } from "@/lib/utils";
 
 import { adminApi, adminErrorMessage } from "../api";
 import { formatCount } from "../format";
-import { localizeBilingual, placeholderLabelOf } from "../prompt-templates-meta";
+import {
+  contentLines,
+  localizeBilingual,
+  placeholderLabelOf,
+} from "../prompt-templates-meta";
 import type { AdminFeaturePromptItem } from "../types";
+import { AdminAlert } from "./AdminAlert";
 
 interface Props {
   feature: AdminFeaturePromptItem;
@@ -48,7 +52,7 @@ export function AdminFeaturePromptSheet({ feature, onClose, onSaved }: Props) {
 
   const stats = useMemo(() => {
     const chars = template.length;
-    const lines = template ? template.split("\n").length : 0;
+    const lines = contentLines(template);
     return { chars, lines };
   }, [template]);
 
@@ -208,15 +212,7 @@ export function AdminFeaturePromptSheet({ feature, onClose, onSaved }: Props) {
                 </p>
               </section>
 
-              {serverError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-                >
-                  <WarningOutlined className="mt-0.5 size-4 shrink-0" />
-                  <span className="min-w-0 break-words">{serverError}</span>
-                </div>
-              )}
+              {serverError && <AdminAlert className="mb-0">{serverError}</AdminAlert>}
 
               <section className="min-w-0">
                 <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -258,14 +254,11 @@ export function AdminFeaturePromptSheet({ feature, onClose, onSaved }: Props) {
                     <span>{t("admin.promptTemplates.featureEditor.emptyCheck")}</span>
                   </div>
                 ) : !analysis.valid ? (
-                  <div className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                    <WarningOutlined className="mt-0.5 size-3.5 shrink-0" />
-                    <div className="min-w-0 break-words">
-                      {validationMessages.map((message) => (
-                        <div key={message}>{message}</div>
-                      ))}
-                    </div>
-                  </div>
+                  <AdminAlert className="mb-0">
+                    {validationMessages.map((message) => (
+                      <div key={message}>{message}</div>
+                    ))}
+                  </AdminAlert>
                 ) : (
                   <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
                     <CheckOutlined className="size-3.5 shrink-0" />

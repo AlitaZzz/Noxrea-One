@@ -24,5 +24,3 @@ export function GLMIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default GLMIcon;

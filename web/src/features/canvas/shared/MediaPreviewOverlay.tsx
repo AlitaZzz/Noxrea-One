@@ -7,6 +7,7 @@
 "use client";
 
 import { useCallback, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 
 import { accessFailedFallback, ResolvedImage, ResolvedVideo } from "@/components/media/ResolvedMedia";
 import VideoPlayer from "@/components/media/VideoPlayer";
@@ -62,6 +63,7 @@ interface Props {
 }
 
 export default function MediaPreviewOverlay({ open, items, index, onIndexChange, onClose }: Props) {
+  const { t } = useTranslation();
   const count = items.length;
   const safeIndex = count === 0 ? 0 : Math.max(0, Math.min(index, count - 1));
   const current = items[safeIndex];
@@ -96,8 +98,8 @@ export default function MediaPreviewOverlay({ open, items, index, onIndexChange,
         className="nodrag flex h-screen max-h-screen w-screen max-w-none items-center justify-center overflow-hidden rounded-none bg-card/55 p-0 text-foreground shadow-none backdrop-blur-md ring-0 sm:max-w-none"
         onClick={onClose}
       >
-        <DialogTitle className="sr-only">Media preview</DialogTitle>
-        <DialogDescription className="sr-only">Preview media and use the arrow keys to browse.</DialogDescription>
+        <DialogTitle className="sr-only">{t("node.previewTitle")}</DialogTitle>
+        <DialogDescription className="sr-only">{t("node.previewDescription")}</DialogDescription>
 
         <DialogClose asChild>
           <Button
@@ -106,7 +108,7 @@ export default function MediaPreviewOverlay({ open, items, index, onIndexChange,
             size="icon-lg"
             className="absolute right-5 top-5 rounded-full text-foreground hover:bg-foreground/10 hover:text-foreground"
             onClick={(event) => event.stopPropagation()}
-            aria-label="Close preview"
+            aria-label={t("node.previewClose")}
           >
             <CloseOutlined />
           </Button>
@@ -118,7 +120,7 @@ export default function MediaPreviewOverlay({ open, items, index, onIndexChange,
           size="icon-lg"
           className="absolute right-5 top-[68px] rounded-full text-foreground hover:bg-foreground/10 hover:text-foreground"
           onClick={(event) => { event.stopPropagation(); handleDownload(); }}
-          aria-label="Download media"
+          aria-label={t("node.previewDownloadMedia")}
         >
           <DownloadOutlined />
         </Button>
@@ -131,7 +133,7 @@ export default function MediaPreviewOverlay({ open, items, index, onIndexChange,
               size="icon-lg"
               className="rounded-full text-foreground hover:bg-foreground/10 hover:text-foreground"
               onClick={(event) => { event.stopPropagation(); go(-1); }}
-              aria-label="Previous media"
+              aria-label={t("node.previewPrev")}
             >
               <LeftOutlined />
             </Button>
@@ -166,7 +168,7 @@ export default function MediaPreviewOverlay({ open, items, index, onIndexChange,
               size="icon-lg"
               className="rounded-full text-foreground hover:bg-foreground/10 hover:text-foreground"
               onClick={(event) => { event.stopPropagation(); go(1); }}
-              aria-label="Next media"
+              aria-label={t("node.previewNext")}
             >
               <RightOutlined />
             </Button>

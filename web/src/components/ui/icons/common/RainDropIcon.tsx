@@ -23,5 +23,3 @@ export function RainDropIcon({ className, style, ...props }: ComponentProps<"svg
     </svg>
   );
 }
-
-export default RainDropIcon;

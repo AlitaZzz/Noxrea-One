@@ -3,8 +3,11 @@
  * 处理供应商、模型与能力配置的查询、创建、更新与删除等接口。
  */
 import { Hono } from "hono";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
-import { providerCreateSchema, providerUpdateSchema, maskApiKey } from "@server/schemas/model-config";
+import { parsePositiveInt } from "@server/http/route-params";
+import { providerCreateSchema, providerUpdateSchema } from "@server/schemas/model-config";
+import { maskApiKey } from "@leosa/shared/model-config";
 import { modelInfoCreateSchema, batchSetModelsSchema, updateCapabilitySchema } from "@server/schemas/provider-config";
 import {
   getProviders, createProvider, getProvider, updateProvider, deleteProvider,
@@ -37,12 +40,8 @@ router.post("/api/model-config/providers", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = providerCreateSchema.safeParse(body);
   if (!parsed.success) {
@@ -66,37 +65,14 @@ router.post("/api/model-config/providers", async (c) => {
   );
 });
 
-// GET /api/model-config/providers/:id
-router.get("/api/model-config/providers/:id", async (c) => {
-  const request = c.req.raw;
-  const auth = await authenticateRequest(request);
-  if ("error" in auth) return auth.error;
-
-  const rawId = c.req.param("id");
-  const id = parseInt(rawId, 10);
-  if (isNaN(id)) return failCode(400, "model_config.invalid_provider_id");
-
-  const provider = await getProvider(id, auth.user.id);
-  if (!provider) return failCode(404, "model_config.provider_not_found");
-
-  return c.json(
-    ok({
-      ...provider,
-      apiKey: maskApiKey(provider.apiKey),
-      models: provider.models,
-    })
-  );
-});
-
 // GET /api/model-config/providers/:id/apikey — 按需返回明文 apiKey（不掩码）
 router.get("/api/model-config/providers/:id/apikey", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const rawId = c.req.param("id");
-  const id = parseInt(rawId, 10);
-  if (isNaN(id)) return failCode(400, "model_config.invalid_provider_id");
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "model_config.invalid_provider_id");
 
   const provider = await getProvider(id, auth.user.id);
   if (!provider) return failCode(404, "model_config.provider_not_found");
@@ -110,19 +86,14 @@ router.put("/api/model-config/providers/:id", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const rawId = c.req.param("id");
-  const id = parseInt(rawId, 10);
-  if (isNaN(id)) return failCode(400, "model_config.invalid_provider_id");
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "model_config.invalid_provider_id");
 
   const existing = await getProvider(id, auth.user.id);
   if (!existing) return failCode(404, "model_config.provider_not_found");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = providerUpdateSchema.safeParse(body);
   if (!parsed.success) {
@@ -152,13 +123,12 @@ router.delete("/api/model-config/providers/:id", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const rawId = c.req.param("id");
-  const id = parseInt(rawId, 10);
-  if (isNaN(id)) return failCode(400, "model_config.invalid_provider_id");
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "model_config.invalid_provider_id");
 
   const result = await deleteProvider(id, auth.user.id);
   if (result.count === 0) return failCode(404, "model_config.provider_not_found");
-  return c.json(ok(null, "Provider deleted"));
+  return c.json(ok(null));
 });
 
 // GET /api/model-config/presets
@@ -173,15 +143,11 @@ router.post("/api/model-config/providers/:id/models", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const providerId = parseInt(c.req.param("id"), 10);
-  if (isNaN(providerId)) return failCode(400, "model_config.invalid_provider_id");
+  const providerId = parsePositiveInt(c.req.param("id"));
+  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = modelInfoCreateSchema.safeParse(body);
   if (!parsed.success) {
@@ -203,15 +169,11 @@ router.post("/api/model-config/providers/:id/models/set", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const providerId = parseInt(c.req.param("id"), 10);
-  if (isNaN(providerId)) return failCode(400, "model_config.invalid_provider_id");
+  const providerId = parsePositiveInt(c.req.param("id"));
+  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = batchSetModelsSchema.safeParse(body);
   if (!parsed.success) {
@@ -229,12 +191,14 @@ router.delete("/api/model-config/providers/:id/models/:mid", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const modelId = parseInt(c.req.param("mid"), 10);
-  if (isNaN(modelId)) return failCode(400, "model_config.invalid_model_id");
+  const providerId = parsePositiveInt(c.req.param("id"));
+  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
+  const modelId = parsePositiveInt(c.req.param("mid"));
+  if (modelId === null) return failCode(400, "model_config.invalid_model_id");
 
-  const result = await deleteModel(modelId, auth.user.id);
+  const result = await deleteModel(providerId, modelId, auth.user.id);
   if (result.count === 0) return failCode(404, "model_config.model_not_found");
-  return c.json(ok(null, "Model deleted"));
+  return c.json(ok(null));
 });
 
 // PUT /api/model-config/providers/:id/models/:mid/capability
@@ -243,22 +207,20 @@ router.put("/api/model-config/providers/:id/models/:mid/capability", async (c) =
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const modelId = parseInt(c.req.param("mid"), 10);
-  if (isNaN(modelId)) return failCode(400, "model_config.invalid_model_id");
+  const providerId = parsePositiveInt(c.req.param("id"));
+  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
+  const modelId = parsePositiveInt(c.req.param("mid"));
+  if (modelId === null) return failCode(400, "model_config.invalid_model_id");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = updateCapabilitySchema.safeParse(body);
   if (!parsed.success) {
     return failCode(422, "common.invalid_request");
   }
 
-  const model = await updateModelCapability(modelId, auth.user.id, parsed.data.capabilities);
+  const model = await updateModelCapability(providerId, modelId, auth.user.id, parsed.data.capabilities);
   if (!model) return failCode(404, "model_config.model_not_found");
   return c.json(ok(model));
 });

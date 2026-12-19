@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { runWithRequestContext } from "@server/core/logger/context";
 
 /** 请求 ID 使用的请求头/响应头名称 */
-export const REQUEST_ID_HEADER = "X-Request-Id";
+const REQUEST_ID_HEADER = "X-Request-Id";
 
 /** 允许的客户端请求 ID 字符集，避免换行等字符污染日志 */
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;

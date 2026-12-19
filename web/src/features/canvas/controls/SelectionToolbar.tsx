@@ -50,6 +50,7 @@ import {
 import type { Rect } from "@/features/canvas/shared/geometry";
 import type { CanvasLayoutMode } from "@/features/canvas/shared/layout-modes";
 import { EventNames, SELECTION_LAYOUT_SMART_MAX_UNITS } from "@/lib/constants";
+import { clamp } from "@/lib/utils/number";
 
 /** 工具条与选区包围盒的固定视觉间距（屏幕像素） */
 const SELECTION_TOOLBAR_GAP = 12;
@@ -202,10 +203,6 @@ export interface SelectionToolbarPlacementInput {
 export interface SelectionToolbarPlacement {
   left: number;
   top: number;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
 }
 
 /**

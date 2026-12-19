@@ -22,5 +22,3 @@ export function AgnesIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default AgnesIcon;

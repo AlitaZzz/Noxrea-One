@@ -1,3 +1,4 @@
+import { parsePositivePgIntText } from "@leosa/shared/integer";
 import { getManagedStorageKey, resolveFileUrl } from "@leosa/shared/url";
 
 /** 逻辑 URL 的三段拆分（pathname / search / hash）；托管判定由 hasManagedStorageKey 承担 */
@@ -32,10 +33,7 @@ export function hasManagedStorageKey(value: string | null | undefined): value is
  */
 export function managedFileWidthOf(url: string | null | undefined): number | null {
   if (!hasManagedStorageKey(url)) return null;
-  const raw = splitUrl(url).search.get("w");
-  if (raw === null) return null;
-  const width = Number.parseInt(raw, 10);
-  return Number.isFinite(width) && width > 0 ? width : null;
+  return parsePositivePgIntText(splitUrl(url).search.get("w"));
 }
 
 /**

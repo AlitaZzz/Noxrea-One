@@ -29,5 +29,3 @@ export function PresetIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default PresetIcon;

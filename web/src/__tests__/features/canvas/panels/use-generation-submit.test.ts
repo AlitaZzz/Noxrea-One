@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   submitGenerationTask: vi.fn(),
   cancelGenerationTask: vi.fn(),
   flushAndWait: vi.fn(),
+  notificationError: vi.fn(),
 }));
 
 vi.mock("@/features/canvas/api/generation-api", () => ({
@@ -35,7 +36,7 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
 
 vi.mock("@/components/ui/use-app-feedback", () => ({
   useAppFeedback: () => ({
-    notification: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warning: vi.fn() },
+    notification: { error: mocks.notificationError, info: vi.fn(), success: vi.fn(), warning: vi.fn() },
   }),
 }));
 
@@ -209,7 +210,7 @@ describe("useGenerationSubmit owner 终验通过", () => {
     expect(bindingOf("n1")).toBeUndefined();
   });
 
-  it("请求抛错：failed，不写绑定", async () => {
+  it("请求抛错：failed 返回本地化文案，不写绑定", async () => {
     mocks.submitGenerationTask.mockRejectedValue(new Error("network gone"));
     const { result } = renderHook(() => useGenerationSubmit());
 
@@ -220,7 +221,7 @@ describe("useGenerationSubmit owner 终验通过", () => {
     });
 
     expect(outcome?.status).toBe("failed");
-    expect((outcome as { error?: string }).error).toContain("network gone");
+    expect((outcome as { error?: string }).error).toBe("提交生成任务失败");
     expect(bindingOf("n1")).toBeUndefined();
   });
 });
@@ -400,5 +401,20 @@ describe("预生成快照注册表（Spec: canvas-undo-redo-integrity）", () =>
     const depth = useHistoryStore.getState().undoStack.length;
     popPreGenSnapshot("task-x");
     expect(useHistoryStore.getState().undoStack.length).toBe(depth);
+  });
+});
+
+describe("失败反馈去重", () => {
+  it("notifyFailed 按节点键去重并延长展示时长", () => {
+    const { result } = renderHook(() => useGenerationSubmit());
+    act(() => {
+      result.current.notifyFailed("n1", "upstream boom");
+    });
+    expect(mocks.notificationError).toHaveBeenCalledWith(expect.objectContaining({
+      description: "upstream boom",
+      placement: "bottomRight",
+      duration: 15,
+      key: "generation-failed-n1",
+    }));
   });
 });

@@ -25,5 +25,3 @@ export function VerticalLayoutIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VerticalLayoutIcon;

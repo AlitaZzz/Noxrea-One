@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { ERROR_CODES } from "@server/core/errors/codes";
-import { normalizeCapability } from "@server/services/model-config";
+import { MODEL_CAPABILITIES, normalizeCapability } from "@leosa/shared/model-config";
 import { TASK_STATUSES } from "@leosa/shared";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -86,15 +86,23 @@ describe("前后端契约一致性", () => {
     expect(serverCaps.size, "服务端至少应注册 3 个能力").toBeGreaterThanOrEqual(3);
 
     // 能力名在边界处有一处显式归一化：web/DB 层叫 "text"，服务端生成能力叫 "llm"
-    // （server/services/model-config/index.ts normalizeCapability）。钉住该映射本身，
+    // （@leosa/shared/model-config normalizeCapability）。钉住该映射本身，
     // 再把服务端注册名反算回 web 词汇后比对。
     expect(normalizeCapability("text")).toBe("llm");
     const toWebVocabulary = (cap: string) => (cap === "llm" ? "text" : cap);
 
     const src = webSrc("lib/types/models.ts");
-    const m = /export type ModelCapability = ([^;]+);/.exec(src);
-    expect(m, "web types/models.ts 中找不到 ModelCapability 定义").toBeTruthy();
-    const webCaps = new Set([...m![1].matchAll(/"(\w+)"/g)].map((x) => x[1]));
+    // web 不得本地声明能力联合，能力全集由 shared 单一来源提供
+    expect(
+      /export type ModelCapability\s*=/.test(src),
+      "web types/models.ts 不得本地声明 ModelCapability，应从 @leosa/shared/model-config 转发"
+    ).toBe(false);
+    expect(
+      /["']@leosa\/shared\/model-config["']/.test(src),
+      "web types/models.ts 应从 @leosa/shared/model-config 转发能力类型"
+    ).toBe(true);
+    const webCaps = new Set<string>(MODEL_CAPABILITIES);
+    expect(webCaps.size).toBeGreaterThanOrEqual(3);
 
     const serverAsWeb = new Set([...serverCaps].map(toWebVocabulary));
     expect([...serverAsWeb].sort()).toEqual([...webCaps].sort());

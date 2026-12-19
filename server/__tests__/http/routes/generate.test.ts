@@ -32,7 +32,6 @@ vi.mock("@server/crud/model-config", () => ({
 }));
 vi.mock("@server/services/model-config", () => ({
   getAllowedFields: mocks.getAllowedFields,
-  normalizeCapability: vi.fn((value: string) => value),
   hostFromBaseUrl: vi.fn(() => "example.com"),
   resolveMatchedHost: vi.fn(() => "_default"),
 }));
@@ -225,5 +224,53 @@ describe("存储配额二元门槛（specs/storage/storage-user-quota.md 规则 
 
     expect(response.status).toBe(200);
     expect(mocks.createTask).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
+  beforeEach(() => {
+    mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
+    mocks.getTaskTerminalByIds.mockResolvedValue([]);
+  });
+
+  const postBatch = (body: unknown) =>
+    app.request("/api/generate/tasks/batch-status", {
+      method: "POST",
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it.each([
+    {},
+    { ids: "not-array" },
+    { ids: [1, "task-1"] },
+    { ids: [""] },
+    { ids: Array.from({ length: 101 }, (_, i) => `task-${i}`) },
+  ])("非法载荷 %j 返回 422，不查询任务", async (body) => {
+    const response = await postBatch(body);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ error: "common.invalid_request" });
+    expect(mocks.getTaskTerminalByIds).not.toHaveBeenCalled();
+  });
+
+  it("空 ids 返回空数组，不查询数据库", async () => {
+    const response = await postBatch({ ids: [] });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: [] });
+    expect(mocks.getTaskTerminalByIds).not.toHaveBeenCalled();
+  });
+
+  it("合法 ids（含上限 100 个）按当前用户过滤下推查询", async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `task-${i}`);
+    const response = await postBatch({ ids });
+    expect(response.status).toBe(200);
+    expect(mocks.getTaskTerminalByIds).toHaveBeenCalledWith(ids, { userId: 1 });
+  });
+
+  it("请求体含非有限数（1e400）按非法 JSON 返回 400", async () => {
+    const response = await postBatch('{"ids":[],"extra":1e400}');
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "common.invalid_json" });
+    expect(mocks.getTaskTerminalByIds).not.toHaveBeenCalled();
   });
 });

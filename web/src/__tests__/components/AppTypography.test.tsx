@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Paragraph } from "@/components/ui/typography";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 afterEach(cleanup);
 
 describe("Typography", () => {
@@ -21,7 +23,7 @@ describe("Typography", () => {
     Object.assign(navigator, { clipboard: { writeText } });
     render(<Paragraph copyable={{ text: "copy me" }}>Shown</Paragraph>);
 
-    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.copy" }));
     expect(writeText).toHaveBeenCalledWith("copy me");
   });
 });

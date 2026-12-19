@@ -1,3 +1,5 @@
+import { logger } from "@server/core/logger";
+
 /**
  * SSE 响应辅助。
  * 把 ReadableStream 样板（事件帧编码、心跳保活、客户端断连联动上游取消、
@@ -102,9 +104,10 @@ export function createSseResponse(
       try {
         await task({ emit, signal: upstreamAbort.signal });
       } catch (error) {
+        // 异常详情只进服务端日志，不下发原始 message（与 HTTP failCode 同一约定）
+        logger.error({ err: error }, "SSE stream task failed");
         if (!terminated) {
-          const message = error instanceof Error ? error.message : "Stream failed";
-          emit("error", { error: message });
+          emit("error", { error: "common.internal_error", errorCode: "common.internal_error" });
         }
       } finally {
         close();

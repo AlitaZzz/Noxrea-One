@@ -9,7 +9,10 @@ const { submit, usePromptTemplateCatalog } = vi.hoisted(() => ({
     beginRun: vi.fn(),
     isCurrent: () => true,
     invalidate: vi.fn(),
+    timelineBlocked: null,
     submitWithOwner: vi.fn(),
+    reportBlocked: vi.fn(),
+    notifyFailed: vi.fn(),
   },
   usePromptTemplateCatalog: vi.fn(() => ({ data: undefined })),
 }));

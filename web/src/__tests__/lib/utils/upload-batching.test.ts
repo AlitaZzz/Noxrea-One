@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { oversizeUploadErrorBody, splitUploadBatches } from "@/lib/utils/upload";
+import { oversizeUploadErrorBody, splitUploadBatches, toUploadFile } from "@/lib/utils/upload";
 
 interface Item {
   name: string;
@@ -71,5 +71,28 @@ describe("oversizeUploadErrorBody", () => {
 
   it("两条上限内返回 null", () => {
     expect(oversizeUploadErrorBody(1024, 1, MB)).toBeNull();
+  });
+});
+
+describe("toUploadFile", () => {
+  it("File 原样返回同一对象", () => {
+    const file = new File(["a"], "a.png", { type: "image/png" });
+    expect(toUploadFile(file, "renamed.png")).toBe(file);
+  });
+
+  it("无类型 Blob 转为 File 时保持空 MIME，不伪标为图片", () => {
+    const blob = new Blob(["x"]);
+    expect(blob.type).toBe("");
+    const file = toUploadFile(blob, "clip.bin");
+    expect(file).toBeInstanceOf(File);
+    expect(file.name).toBe("clip.bin");
+    expect(file.type).toBe("");
+  });
+
+  it("带类型的 Blob 保留原 MIME", () => {
+    const blob = new Blob(["x"], { type: "image/webp" });
+    const file = toUploadFile(blob, "x.webp");
+    expect(file.name).toBe("x.webp");
+    expect(file.type).toBe("image/webp");
   });
 });

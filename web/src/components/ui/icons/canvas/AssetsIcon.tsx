@@ -25,5 +25,3 @@ export function AssetsIcon({ className, style }: AssetsIconProps) {
     </svg>
   );
 }
-
-export default AssetsIcon;

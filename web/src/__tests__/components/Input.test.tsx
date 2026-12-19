@@ -12,6 +12,8 @@ import {
   InputGroupText,
 } from "@/components/ui/input-group";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 afterEach(cleanup);
 
 describe("Input", () => {
@@ -60,7 +62,7 @@ describe("Input", () => {
     expect(screen.getByText("5 / 12")).toBeTruthy();
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAttribute("data-slot", "input-group-control");
-    fireEvent.click(screen.getByRole("button", { name: "Clear input" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.clearInput" }));
     expect(onClear).toHaveBeenCalledOnce();
   });
 

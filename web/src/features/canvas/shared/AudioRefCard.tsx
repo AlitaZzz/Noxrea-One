@@ -19,7 +19,8 @@ import { useElementMirror } from "@/lib/use-element-mirror";
 import { useFileAccessUrl } from "@/lib/use-file-access-url";
 
 import { ReferenceIndexBadge, ReferenceRemoveButton } from "./ReferenceCardChrome";
-import { useRevealCanvasNode } from "./reveal-node";
+import { disconnectReferenceEdge, useRevealCanvasNode } from "./reveal-node";
+import { useRefCardDrag } from "./use-ref-card-drag";
 
 export interface AudioRefCardProps {
   /** 上游音频参考（节点 id / 音频引用：存储 key 或外部 URL / 展示名） */
@@ -44,8 +45,13 @@ function AudioRefCard({
   const { t } = useTranslation();
   const reveal = useRevealCanvasNode();
   const [hovered, setHovered] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const { dragOver, dragHandlers } = useRefCardDrag({
+    value: audio.src,
+    kind: "audio",
+    onReorder,
+    onDragStateChange,
+  });
   // signed 地址过期时重新描述一次并让元素重挂（规则 3.6）；stream/外部地址无重试意义
   const { url: audioUrl, retrySigned, reloadToken } = useFileAccessUrl(managedFileUrl(audio.src));
   // 播放态与元素身份绑定：重挂后新元素暂停在 0，不会触发 pause 事件把旧镜像清掉，
@@ -87,39 +93,7 @@ function AudioRefCard({
         const n = s.nodes.find((x) => x.id === audio.id);
         if (n) reveal(n);
       }}
-      onDragStart={(e) => {
-        e.dataTransfer.setData("application/x-ref-audio", audio.src);
-        e.dataTransfer.setData("text/plain", audio.src);
-        e.dataTransfer.effectAllowed = "move";
-        onDragStateChange?.(true);
-        // 锚定卡片中心，保证拖拽图像跟随鼠标
-        e.dataTransfer.setDragImage(e.currentTarget as HTMLElement, 28, 28);
-      }}
-      onDragEnd={() => onDragStateChange?.(false)}
-      onDragEnter={(e) => {
-        // 部分浏览器要求 dragenter 也 preventDefault，否则后续 drop 不会触发
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-      onDragOver={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.dataTransfer.types.includes("application/x-ref-audio")) {
-          e.dataTransfer.dropEffect = "none"; // 仅音频可放到音频位置
-          return;
-        }
-        e.dataTransfer.dropEffect = "move";
-        setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setDragOver(false);
-        const dragged = e.dataTransfer.getData("text/plain");
-        if (!dragged || dragged === audio.src) return;
-        onReorder(dragged, audio.src); // 面板侧按 refAudioOrder 校验，非音频自动忽略
-      }}
+      {...dragHandlers}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
         setHovered(false);
@@ -166,12 +140,7 @@ function AudioRefCard({
       )}
       <ReferenceRemoveButton
         ariaLabel={t("common.delete")}
-        onRemove={() => {
-          const store = useCanvasStore.getState();
-          const edge = store.edges.find((e) => e.target === nodeId && e.source === audio.id);
-          // 断开参考是离散操作：必定压栈
-          if (edge) store.removeEdges([edge.id], { forceHistory: true });
-        }}
+        onRemove={() => disconnectReferenceEdge(nodeId, audio.id)}
       />
       <audio
         key={reloadToken}

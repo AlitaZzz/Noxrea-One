@@ -5,6 +5,8 @@
  * Cache.keys() 维护，不依赖单独的 manifest（避免多标签页写回覆盖）。
  * 缓存不存在或不可写时由 SourceStore 降级为内存 Blob。
  */
+import { throwIfAborted } from "@/lib/file-access/abort";
+
 import type { SourceCacheAdapter } from "./source-store";
 
 const CACHE_PREFIX = "https://leosa.invalid/timeline-source/";
@@ -125,10 +127,6 @@ export class CacheStorageSourceCache implements SourceCacheAdapter {
   }
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-}
-
 function entryUrl(key: string, lastUsed: number, size: number): string {
   return `${CACHE_PREFIX}${lastUsed.toString(36)}.${size.toString(36)}/${encodeURIComponent(key)}`;
 }
@@ -143,10 +141,12 @@ function parseEntryUrl(url: string): CacheEntryMeta | null {
   const lastUsed = Number.parseInt(meta[0]!, 36);
   const size = Number.parseInt(meta[1]!, 36);
   if (!Number.isFinite(lastUsed) || !Number.isFinite(size)) return null;
-  return {
-    url,
-    key: decodeURIComponent(rest.slice(slash + 1)),
-    lastUsed,
-    size,
-  };
+  let key: string;
+  try {
+    key = decodeURIComponent(rest.slice(slash + 1));
+  } catch {
+    // 畸形百分号编码的缓存条目视为无效条目，不阻断其余条目的列举与淘汰
+    return null;
+  }
+  return { url, key, lastUsed, size };
 }

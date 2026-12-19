@@ -8,6 +8,7 @@
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { ASSET_DRAG_TYPE } from "@/entities/asset";
+import { REF_DRAG_MIME } from "@/features/canvas/shared/ref-drag";
 import {
   TIMELINE_SOURCE_DRAG_TYPE,
   TIMELINE_TEXT_DRAG_TYPE,
@@ -15,7 +16,7 @@ import {
 import { createNodesFromFiles } from "@/features/canvas/upload";
 
 /** 参考区缩略图拖拽的自定义标记：携带此类标记的拖拽一律不视为文件上传 */
-const REF_DRAG_TYPES = ["application/x-ref-image", "application/x-ref-video", "application/x-ref-audio"];
+const REF_DRAG_TYPES = [REF_DRAG_MIME.image, REF_DRAG_MIME.video, REF_DRAG_MIME.audio];
 
 function isRefDrag(dt: DataTransfer | null): boolean {
   if (!dt) return false;

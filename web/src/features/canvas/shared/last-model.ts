@@ -8,7 +8,7 @@
 const KEY_PREFIX = "leosa.lastModel.";
 
 /** 读取该能力最近一次选用的模型；不可用（无记录 / 已失效 / localStorage 不可用）返回空串 */
-export function readLastModel(kind: string, allModels: readonly { value: string }[]): string {
+function readLastModel(kind: string, allModels: readonly { value: string }[]): string {
   try {
     const v = localStorage.getItem(KEY_PREFIX + kind);
     if (v && allModels.some((m) => m.value === v)) return v;

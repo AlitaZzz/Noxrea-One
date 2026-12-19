@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { logger } from "@server/core/logger";
 import { closeAllSseConnections, createSseResponse } from "@server/http/sse";
 
 function tick(): Promise<void> {
@@ -40,5 +41,26 @@ describe("createSseResponse", () => {
     expect(upstreamSignal?.aborted).toBe(true);
     expect(onDisconnect).toHaveBeenCalledTimes(1);
     await expect(response.body!.getReader().read()).resolves.toMatchObject({ done: true });
+  });
+});
+
+describe("createSseResponse 任务异常脱敏", () => {
+  it("任务抛错 → 记录日志并下发脱敏 error 事件，不泄漏原始错误文案", async () => {
+    const spy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const failure = new Error("secret internal detail");
+    const response = createSseResponse(new Request("http://localhost/events"), async () => {
+      throw failure;
+    });
+
+    const text = await response.text();
+    expect(text).toBe(
+      'event: error\ndata: {"error":"common.internal_error","errorCode":"common.internal_error"}\n\n',
+    );
+    expect(text).not.toContain("secret internal detail");
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({ err: failure }),
+      "SSE stream task failed",
+    );
+    spy.mockRestore();
   });
 });

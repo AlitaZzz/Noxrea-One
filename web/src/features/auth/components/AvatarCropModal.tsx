@@ -26,6 +26,8 @@ interface Props {
 
 const SIZE = 220; // crop area display size
 const OUTPUT = 200; // output resolution
+const MIN_ZOOM = 0.05;
+const MAX_ZOOM = 3;
 
 export default function AvatarCropModal({ open, file, onDone, onClose }: Props) {
   const { t } = useTranslation();
@@ -50,7 +52,7 @@ export default function AvatarCropModal({ open, file, onDone, onClose }: Props) 
         if (!active) return;
         setImg(i);
         const s = Math.min(i.naturalWidth, i.naturalHeight);
-        const initZoom = SIZE / s;
+        const initZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, SIZE / s));
         prevZoom.current = initZoom;
         setZoom(initZoom);
         const srcW = SIZE / initZoom;
@@ -58,6 +60,11 @@ export default function AvatarCropModal({ open, file, onDone, onClose }: Props) 
           x: (i.naturalWidth - srcW) / 2,
           y: (i.naturalHeight - srcW) / 2,
         });
+      };
+      i.onerror = () => {
+        if (!active) return;
+        setImg(null);
+        message.error(t("auth.avatarLoadFailed"));
       };
       i.src = e.target?.result as string;
     };
@@ -67,7 +74,7 @@ export default function AvatarCropModal({ open, file, onDone, onClose }: Props) 
       reader.abort();
       setImg(null);
     };
-  }, [open, file]);
+  }, [open, file, message, t]);
 
   // When zoom changes, adjust offset to keep center point stable
   useEffect(() => {
@@ -159,8 +166,8 @@ export default function AvatarCropModal({ open, file, onDone, onClose }: Props) 
               <Slider
                 id="avatar-zoom"
                 aria-label={t("common.zoom")}
-                min={0.05}
-                max={3}
+                min={MIN_ZOOM}
+                max={MAX_ZOOM}
                 step={0.01}
                 value={[zoom]}
                 onValueChange={([value]) => { if (value !== undefined) setZoom(value); }}

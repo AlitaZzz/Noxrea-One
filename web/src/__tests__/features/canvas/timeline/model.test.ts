@@ -38,7 +38,6 @@ import {
   type TimelineNodeData,
   type TimelineParseFailure,
   timelineTicksPerFrame,
-  timelineTimeAtSource,
   type TimelineTrack,
   timelineTrackNameFrom,
   type TimelineVideoSource,
@@ -1339,8 +1338,6 @@ describe("布局与时间换算 helper", () => {
     expect(sourceTimeAt(layouts[0], 3)).toBe(8);
     expect(sourceTimeAt(layouts[1], 3)).toBe(0);
     expect(sourceTimeAt(layouts[1], 11)).toBe(4);
-    expect(timelineTimeAtSource(layouts[0], 5)).toBe(1.5);
-    expect(timelineTimeAtSource(layouts[1], 2)).toBe(7);
   });
 
   it("主轨从 0 开始首尾相接，覆盖轨按持久化 start 允许空隙", () => {

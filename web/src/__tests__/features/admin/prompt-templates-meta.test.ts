@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   appendTemplatePosition,
   comparePromptGroups,
+  contentLines,
   createDefaultDraft,
   createDuplicateDraft,
   draftFromTemplate,
@@ -76,6 +77,14 @@ function validDraft(overrides: Partial<PromptTemplateDraft> = {}): PromptTemplat
 }
 
 describe("prompt-templates-meta 基础工具", () => {
+  it("contentLines：空文本记 0 行，其余按换行符计数（含末尾空行）", () => {
+    expect(contentLines("")).toBe(0);
+    expect(contentLines("single")).toBe(1);
+    expect(contentLines("line one\nline two")).toBe(2);
+    expect(contentLines("line one\n")).toBe(2);
+    expect(contentLines("\n")).toBe(2);
+  });
+
   it("localizeBilingual 按语言取双语文本并在缺省时回退", () => {
     expect(localizeBilingual({ zh: "中文", en: "English" }, "zh")).toBe("中文");
     expect(localizeBilingual({ zh: "中文", en: "English" }, "zh-CN")).toBe("中文");

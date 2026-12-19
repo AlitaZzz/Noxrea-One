@@ -11,19 +11,25 @@
  */
 import { randomUUID } from "crypto";
 
+import {
+  DERIVED_UPLOAD_PURPOSE,
+  isValidDerivedIntentId,
+  isValidDerivedProjectId,
+  isValidDerivedTimelineNodeId,
+  type DerivedUploadPurpose,
+} from "@leosa/shared/upload";
 import { prisma } from "@server/core/database/client";
 import { getRequestPathRedis } from "@server/core/redis/client";
 import type { ErrorCode } from "@server/core/errors/codes";
 import { parseJsonObject } from "@server/crud/json-column";
 
-export const DERIVED_UPLOAD_PURPOSE = "timeline-export" as const;
 /** 授权有效期：覆盖一次大文件上传 + complete，过期即失效 */
 export const DERIVED_AUTH_TTL_SECONDS = 15 * 60;
 const KEY_PREFIX = "leosa:upload-derived:auth:";
 
 /** 授权分派结果：derived 授权只豁免固定大小上限，其余校验全部保留 */
 export interface DerivedUploadAuthorization {
-  purpose: typeof DERIVED_UPLOAD_PURPOSE;
+  purpose: DerivedUploadPurpose;
   projectId: string;
   intentId: string;
   timelineNodeId: string;
@@ -45,7 +51,7 @@ export interface IssueDerivedAuthorizationInput {
   timelineNodeId: string;
   intentId: string;
   /** 服务端校验用途与大小策略：前端不可自报 derived */
-  purpose: typeof DERIVED_UPLOAD_PURPOSE;
+  purpose: DerivedUploadPurpose;
 }
 
 /**
@@ -56,7 +62,11 @@ export async function issueDerivedAuthorization(input: IssueDerivedAuthorization
   if (input.purpose !== DERIVED_UPLOAD_PURPOSE) {
     throw new DerivedAuthorizationError(422, "common.invalid_request");
   }
-  if (!isValidIntentId(input.intentId) || !isValidNodeId(input.timelineNodeId) || !isValidProjectId(input.projectId)) {
+  if (
+    !isValidDerivedIntentId(input.intentId) ||
+    !isValidDerivedTimelineNodeId(input.timelineNodeId) ||
+    !isValidDerivedProjectId(input.projectId)
+  ) {
     throw new DerivedAuthorizationError(422, "common.invalid_request");
   }
 
@@ -115,18 +125,6 @@ export async function resolveDerivedAuthorization(
     if (error instanceof DerivedAuthorizationError) throw error;
     throw new DerivedAuthorizationError(403, "upload.authorization_invalid");
   }
-}
-
-function isValidIntentId(value: string): boolean {
-  return /^[A-Za-z0-9_-]{1,128}$/.test(value);
-}
-
-function isValidNodeId(value: string): boolean {
-  return value.length > 0 && value.length <= 200;
-}
-
-function isValidProjectId(value: string): boolean {
-  return value.length > 0 && value.length <= 100;
 }
 
 /**

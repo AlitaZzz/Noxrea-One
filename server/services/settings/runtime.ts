@@ -20,9 +20,9 @@ import { applyTaskWorkerConcurrency } from "@server/services/worker/worker";
 import { applyMediaRenderWorkerConcurrency } from "@server/services/worker/media-render-worker";
 import { rescheduleReconcileSweep } from "@server/services/worker/reconcile";
 
-export const SETTINGS_REFRESH_CHANNEL = "leosa:settings:refresh";
+const SETTINGS_REFRESH_CHANNEL = "leosa:settings:refresh";
 /** 兜底对账周期（设计值，30s）：覆盖 Pub/Sub 断线 / 丢消息与应用外直接改库 */
-export const SETTINGS_RECONCILE_INTERVAL_MS = 30_000;
+const SETTINGS_RECONCILE_INTERVAL_MS = 30_000;
 /** 通知消息只作信号，不携带任何配置值 */
 const REFRESH_SIGNAL = "refresh";
 

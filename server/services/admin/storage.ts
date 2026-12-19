@@ -7,8 +7,19 @@
  * 重启前运行快照仍是旧值，界面据此提示「配置需重启生效」。
  * 不写审计、不改设置、不触发 GC / 迁移、不签发访问 URL、不返回任何存储凭据。
  */
+import {
+  ADMIN_RENDITION_STATUSES,
+  ADMIN_SETTING_KEYS,
+  ADMIN_STORAGE_POLICY_KEYS,
+  isAdminRenditionStatus,
+  type AdminStorageBackend,
+  type AdminStorageGcResult,
+  type AdminStorageRenditionCounts,
+  type AdminStorageUpstreamRefDelivery,
+} from "@leosa/shared/admin";
+
 import { prisma } from "@server/core/database/client";
-import { metrics, type GcResult } from "@server/core/metrics";
+import { metrics } from "@server/core/metrics";
 import { getSetting } from "@server/core/settings";
 import {
   SETTING_DEFS,
@@ -19,27 +30,13 @@ import {
 import {
   readAdminGcLastRun,
   readAdminStorageRuntime,
-  type AdminStorageBackend,
   type AdminStorageDisk,
 } from "./storage-runtime";
 
 const TOP_USERS_LIMIT = 8;
 const FAILED_RENDITIONS_LIMIT = 8;
-const RENDITION_STATUSES = ["pending", "running", "ready", "failed"] as const;
-type RenditionStatus = (typeof RENDITION_STATUSES)[number];
 
-const STORAGE_POLICY_KEYS = [
-  "storage.backend",
-  "storage.upstream_ref_delivery",
-  "storage.quota.default_mb",
-  "storage.gc_dry_run",
-  "storage.gc_grace_hours",
-  "storage.gc_interval_seconds",
-  "storage.gc_startup_delay_seconds",
-  "storage.gc_batch_size",
-  "storage.derived_ttl_hours",
-  "storage.staging_max_age_hours",
-] as const satisfies readonly SettingKey[];
+const STORAGE_POLICY_KEYS = ADMIN_STORAGE_POLICY_KEYS satisfies readonly SettingKey[];
 type StoragePolicyKey = (typeof STORAGE_POLICY_KEYS)[number];
 
 /**
@@ -66,8 +63,6 @@ export interface AdminStorageTopUser {
   fileCount: number;
 }
 
-export type AdminStorageRenditionCounts = Record<RenditionStatus, number>;
-
 export interface AdminStorageFailedRendition {
   id: string;
   sourceKey: string;
@@ -85,7 +80,7 @@ export interface AdminStorageRenditions {
 
 export interface AdminStoragePolicy {
   backend: AdminStorageBackend;
-  upstreamRefDelivery: "signed-url" | "base64";
+  upstreamRefDelivery: AdminStorageUpstreamRefDelivery;
   defaultQuotaMb: number;
   gcDryRun: boolean;
   gcGraceHours: number;
@@ -98,7 +93,7 @@ export interface AdminStoragePolicy {
 
 export interface AdminStorageGc {
   lastRunAt: string | null;
-  lastResult: GcResult | null;
+  lastResult: AdminStorageGcResult | null;
   runsOk: number;
   runsPartial: number;
   runsFailed: number;
@@ -117,10 +112,6 @@ export interface AdminStorageResponse {
   renditions: AdminStorageRenditions;
   policy: AdminStoragePolicy;
   gc: AdminStorageGc;
-}
-
-function isRenditionStatus(status: string): status is RenditionStatus {
-  return (RENDITION_STATUSES as readonly string[]).includes(status);
 }
 
 export async function getAdminStorage(): Promise<AdminStorageResponse> {
@@ -180,21 +171,16 @@ export async function getAdminStorage(): Promise<AdminStorageResponse> {
       : [];
   const userById = new Map(topUserRows.map((user) => [user.id, user]));
 
-  const byStatus: AdminStorageRenditionCounts = {
-    pending: 0,
-    running: 0,
-    ready: 0,
-    failed: 0,
-  };
+  const byStatus = Object.fromEntries(
+    ADMIN_RENDITION_STATUSES.map((status) => [status, 0]),
+  ) as AdminStorageRenditionCounts;
   for (const row of renditionStatusRows) {
-    if (isRenditionStatus(row.status)) {
+    if (isAdminRenditionStatus(row.status)) {
       byStatus[row.status] = row._count._all;
     }
   }
-  const renditionTotal = RENDITION_STATUSES.reduce(
-    (sum, status) => sum + byStatus[status],
-    0,
-  );
+  // 总数取全部状态行（含未知历史状态），已知状态分解仅覆盖注册状态
+  const renditionTotal = renditionStatusRows.reduce((sum, row) => sum + row._count._all, 0);
 
   const lastRun = readAdminGcLastRun();
   const gcCumulative = runtimeSnapshot?.processing.storageGc ?? {
@@ -236,16 +222,25 @@ export async function getAdminStorage(): Promise<AdminStorageResponse> {
       })),
     },
     policy: {
-      backend: savedPolicyValue(savedPolicy, "storage.backend"),
-      upstreamRefDelivery: savedPolicyValue(savedPolicy, "storage.upstream_ref_delivery"),
-      defaultQuotaMb: savedPolicyValue(savedPolicy, "storage.quota.default_mb"),
-      gcDryRun: savedPolicyValue(savedPolicy, "storage.gc_dry_run"),
-      gcGraceHours: savedPolicyValue(savedPolicy, "storage.gc_grace_hours"),
-      gcIntervalSeconds: savedPolicyValue(savedPolicy, "storage.gc_interval_seconds"),
-      gcStartupDelaySeconds: savedPolicyValue(savedPolicy, "storage.gc_startup_delay_seconds"),
-      gcBatchSize: savedPolicyValue(savedPolicy, "storage.gc_batch_size"),
-      derivedTtlHours: savedPolicyValue(savedPolicy, "storage.derived_ttl_hours"),
-      stagingMaxAgeHours: savedPolicyValue(savedPolicy, "storage.staging_max_age_hours"),
+      backend: savedPolicyValue(savedPolicy, ADMIN_SETTING_KEYS.storageBackend),
+      upstreamRefDelivery: savedPolicyValue(
+        savedPolicy,
+        ADMIN_SETTING_KEYS.storageUpstreamRefDelivery,
+      ),
+      defaultQuotaMb: savedPolicyValue(savedPolicy, ADMIN_SETTING_KEYS.storageQuotaDefaultMb),
+      gcDryRun: savedPolicyValue(savedPolicy, ADMIN_SETTING_KEYS.storageGcDryRun),
+      gcGraceHours: savedPolicyValue(savedPolicy, ADMIN_SETTING_KEYS.storageGcGraceHours),
+      gcIntervalSeconds: savedPolicyValue(savedPolicy, ADMIN_SETTING_KEYS.storageGcIntervalSeconds),
+      gcStartupDelaySeconds: savedPolicyValue(
+        savedPolicy,
+        ADMIN_SETTING_KEYS.storageGcStartupDelaySeconds,
+      ),
+      gcBatchSize: savedPolicyValue(savedPolicy, ADMIN_SETTING_KEYS.storageGcBatchSize),
+      derivedTtlHours: savedPolicyValue(savedPolicy, ADMIN_SETTING_KEYS.storageDerivedTtlHours),
+      stagingMaxAgeHours: savedPolicyValue(
+        savedPolicy,
+        ADMIN_SETTING_KEYS.storageStagingMaxAgeHours,
+      ),
     },
     gc: {
       lastRunAt: lastRun?.completedAt ?? null,

@@ -6,16 +6,14 @@
  * 失败媒体产物、GC 试运行开关）、就绪检查摘要（复用 readReadiness）与最近任务。
  * 趋势按 7 / 30 天窗口（含今日），按 generation_tasks(createdAt) 索引范围扫描。
  */
+import type { AdminOverviewRange } from "@leosa/shared/admin";
+
 import { Prisma } from "@server/core/database/generated/client";
 import { prisma } from "@server/core/database/client";
 import { getSetting } from "@server/core/settings";
 import { readReadiness, type ReadyChecks } from "@server/services/health/readiness";
 
-import { utcInclusiveRangeStart } from "./time";
-
-export type OverviewRangeDays = 7 | 30;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { DAY_MS, utcInclusiveRangeStart } from "./time";
 
 export interface OverviewTrendPoint {
   date: string;
@@ -25,7 +23,7 @@ export interface OverviewTrendPoint {
 }
 
 export interface AdminOverviewResponse {
-  rangeDays: OverviewRangeDays;
+  rangeDays: AdminOverviewRange;
   generatedAt: string;
   users: {
     total: number;
@@ -82,7 +80,7 @@ function utcDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<AdminOverviewResponse> {
+export async function getAdminOverview(rangeDays: AdminOverviewRange): Promise<AdminOverviewResponse> {
   const now = new Date();
   // 窗口含今日：起始日 = 今日向前 (rangeDays - 1) 天 00:00 UTC
   const rangeStart = utcInclusiveRangeStart(rangeDays, now);
@@ -90,8 +88,7 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
   const since24h = new Date(now.getTime() - DAY_MS);
 
   const [
-    userTotal,
-    userActive,
+    userStatusRows,
     usersNewInRange,
     previousTotal,
     inFlight,
@@ -104,8 +101,11 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
     recentTaskRows,
     readiness,
   ] = await Promise.all([
-    prisma.user.count(),
-    prisma.user.count({ where: { isActive: true } }),
+    // 单条 GROUP BY 语句读取启用状态分布，避免两次 COUNT 跨快照导致 total ≠ active + disabled
+    prisma.user.groupBy({
+      by: ["isActive"],
+      _count: { _all: true },
+    }),
     prisma.user.count({ where: { createdAt: { gte: rangeStart } } }),
     prisma.generationTask.count({
       where: { createdAt: { gte: previousStart, lt: rangeStart } },
@@ -171,6 +171,8 @@ export async function getAdminOverview(rangeDays: OverviewRangeDays): Promise<Ad
   const failed = trend.reduce((sum, p) => sum + p.failed, 0);
   const totalInRange = trend.reduce((sum, p) => sum + p.total, 0);
   const terminal = succeeded + failed;
+  const userTotal = userStatusRows.reduce((sum, row) => sum + row._count._all, 0);
+  const userActive = userStatusRows.find((row) => row.isActive)?._count._all ?? 0;
 
   return {
     rangeDays,

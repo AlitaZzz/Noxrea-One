@@ -38,5 +38,3 @@ export function SelectIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default SelectIcon;

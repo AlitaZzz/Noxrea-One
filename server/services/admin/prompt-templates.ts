@@ -16,8 +16,8 @@ import {
   analyzePromptPlaceholders,
   comparePromptCatalogGroups,
   comparePromptCatalogTemplates,
-  isPromptMenuSurface,
   normalizePromptPlacements,
+  promptMenuPlacementViolation,
   type PromptIconKey,
   type PromptOutputType,
   type PromptSurface,
@@ -198,12 +198,9 @@ function assertGroupPositionConsistency(
   group: string | null,
   position: number | null,
 ): void {
-  const needsMenuGroup = placements.some((surface) => isPromptMenuSurface(surface));
-  if (needsMenuGroup) {
-    if (group === null || position === null) throw new AdminError(422, "common.invalid_request");
-    return;
+  if (promptMenuPlacementViolation(placements, group, position) !== null) {
+    throw new AdminError(422, "common.invalid_request");
   }
-  if (group !== null || position !== null) throw new AdminError(422, "common.invalid_request");
 }
 
 async function assertGroupExistsTx(tx: DbTx, groupId: string | null): Promise<void> {

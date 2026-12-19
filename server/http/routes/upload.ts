@@ -1,6 +1,7 @@
 /** 文件上传路由：认证、请求体预检、并发租约、multipart 解析和批次约束。 */
 import { Hono } from "hono";
 
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { getSetting } from "@server/core/settings";
 import { failCode, ok } from "@server/core/response";
 import {
@@ -24,7 +25,7 @@ import {
 } from "@server/services/storage/upload-limits";
 import { getStorageBackend } from "@server/services/storage/service";
 import { supportsDirectUpload } from "@server/services/storage/backend";
-import { UPLOAD_FORMATS } from "@server/services/storage/formats";
+import { UPLOAD_FORMATS } from "@leosa/shared/upload";
 import { processUploadBatch } from "@server/services/storage/upload";
 
 const router = new Hono<UploadEnv>();
@@ -53,12 +54,8 @@ router.post(
   // 与上传/票据共用按用户闸门：签发要做画布查询与 Redis 写入，不能成为无成本放大点
   uploadConcurrencyLease(),
   async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return failCode(400, "common.invalid_json");
-    }
+    const body = await readJsonBody(c);
+    if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
     const parsed = derivedPurposeSchema.safeParse(body);
     if (!parsed.success) return failCode(422, "common.invalid_request");
     try {

@@ -26,5 +26,3 @@ export function DirRotateIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirRotateIcon;

@@ -8,6 +8,8 @@
  */
 import os from "node:os";
 
+import type { AdminStorageBackend } from "@leosa/shared/admin";
+
 import { prisma } from "@server/core/database/client";
 import { databasePoolMax } from "@server/core/database/pool";
 import { metrics, type GcResult, type RuntimeMetricsSnapshot } from "@server/core/metrics";
@@ -23,7 +25,6 @@ import { toNumber, withTimeout } from "./stats-util";
 import {
   readAdminGcLastRun,
   readAdminStorageRuntime,
-  type AdminStorageBackend,
   type AdminStorageDisk,
 } from "./storage-runtime";
 

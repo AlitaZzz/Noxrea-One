@@ -27,5 +27,3 @@ export function ChevronDownIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ChevronDownIcon;

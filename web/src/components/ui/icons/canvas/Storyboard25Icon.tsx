@@ -31,5 +31,3 @@ export function Storyboard25Icon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default Storyboard25Icon;

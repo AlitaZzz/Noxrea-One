@@ -24,5 +24,3 @@ export function SmartLayoutIcon({ style, ...props }: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
-
-export default SmartLayoutIcon;

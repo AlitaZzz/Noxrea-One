@@ -5,6 +5,8 @@
  * 错误一律经 failCode 返回错误码，不再下发任何面向调试的文案；
  * 上游原始错误、堆栈等调试信息写入服务端日志并带上请求 ID。
  */
+import type { ErrorCtx } from "@leosa/shared";
+
 import { getRequestContext } from "@server/core/logger/context";
 import type { ErrorCode } from "@server/core/errors/codes";
 
@@ -27,7 +29,7 @@ export function ok<T>(data: T, msg = "success"): UnifiedResponse<T> {
  */
 export interface ErrorPayload {
   error: string;
-  ctx?: Record<string, string | number>;
+  ctx?: ErrorCtx;
   /** 请求 ID，对应服务端日志中的 req 字段，供用户报障时回传 */
   requestId?: string;
 }
@@ -45,7 +47,7 @@ export interface ErrorPayload {
 export function failCode(
   status: number,
   error: ErrorCode,
-  ctx?: Record<string, string | number>,
+  ctx?: ErrorCtx,
   headers?: Record<string, string>
 ): Response {
   const payload: ErrorPayload = { error };

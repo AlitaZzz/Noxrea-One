@@ -4,7 +4,6 @@
  * 目录、资产注入、加载与预览的唯一公共 API；内部文件之间使用相对导入。
  * 测试专用 reset 函数由各内部模块导出，不进入产品公共入口。
  */
-export { ensureFontStylesheet } from "./assets";
 export type {
   FontCategory,
   FontEntry,
@@ -15,7 +14,6 @@ export type {
 } from "./catalog";
 export {
   fontEntry,
-  fontFaceFamily,
   fontGroups,
   fontNearestWeight,
   fontStack,

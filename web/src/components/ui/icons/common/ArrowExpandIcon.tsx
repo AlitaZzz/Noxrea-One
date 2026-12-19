@@ -32,5 +32,3 @@ export function ArrowExpandIcon({ className, style, ...props }: ComponentProps<"
     </svg>
   );
 }
-
-export default ArrowExpandIcon;

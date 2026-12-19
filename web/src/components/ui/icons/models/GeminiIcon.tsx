@@ -21,5 +21,3 @@ export function GeminiIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default GeminiIcon;

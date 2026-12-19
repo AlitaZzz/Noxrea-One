@@ -32,3 +32,10 @@ export function findReferenceNode(
       (n.data as { src?: string }).src === src,
   );
 }
+
+/** 断开 target 节点上来自指定上游节点的连线（离散操作，必定压栈） */
+export function disconnectReferenceEdge(targetNodeId: string, sourceNodeId: string): void {
+  const store = useCanvasStore.getState();
+  const edge = store.edges.find((e) => e.target === targetNodeId && e.source === sourceNodeId);
+  if (edge) store.removeEdges([edge.id], { forceHistory: true });
+}

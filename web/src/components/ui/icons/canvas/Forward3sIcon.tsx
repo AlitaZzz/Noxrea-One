@@ -24,5 +24,3 @@ export function Forward3sIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default Forward3sIcon;

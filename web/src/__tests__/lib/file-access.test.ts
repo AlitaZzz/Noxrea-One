@@ -189,6 +189,12 @@ describe("值域分流", () => {
     // 宽度没有第二个来源：调用方只能在逻辑 URL 上表达档位，避免两处给同一请求不同宽度
     expect(itemsOfCall(0)).toEqual([{ key: KEY, width: 640, download: true, filename: "x.png" }]);
   });
+
+  it("非法 w 不进入描述请求（宽度按严格正整数解析）", async () => {
+    respondSigned("https://signed/a");
+    await resolveMediaUrl(`/api/files/${KEY}?w=abc`);
+    expect(itemsOfCall(0)).toEqual([{ key: KEY }]);
+  });
 });
 
 describe("字节请求凭据（规则 3.1）", () => {

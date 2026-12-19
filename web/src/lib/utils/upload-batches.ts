@@ -6,6 +6,8 @@
  * 发请求前的本地失败（超限 / 会话中止 / 离线）与批次传输结果统一以
  * PromiseSettledResult 交付；失败分类仍由调用方用 classifyUploadError 完成。
  */
+import { DERIVED_UPLOAD_PURPOSE } from "@leosa/shared/upload";
+
 import { resolveApiError } from "@/lib/api/error-message";
 import { captureSession, withSessionSignal } from "@/lib/session-lifecycle";
 import { FALLBACK_UPLOAD_LIMITS, loadUploadLimits } from "@/lib/upload-formats";
@@ -20,10 +22,7 @@ import {
   type UploadProgressValue,
   type UploadResult,
 } from "@/lib/utils/upload";
-import {
-  DERIVED_UPLOAD_PURPOSE,
-  requestDerivedAuthorization,
-} from "@/lib/utils/upload-authorization";
+import { requestDerivedAuthorization } from "@/lib/utils/upload-authorization";
 
 /** 批次驱动终止原因：调用方据此执行批次之外的收尾（预览释放 / 汇总口径）。 */
 export type UploadBatchRunStatus = "completed" | "aborted" | "offline";

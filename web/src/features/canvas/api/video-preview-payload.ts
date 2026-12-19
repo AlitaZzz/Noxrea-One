@@ -4,21 +4,17 @@
  * 编辑面板 Hook 与时间线胶片条代理状态共享同一份契约，避免两处各写一套
  * 字段判断；只校验结构，不解析 URL、不触发请求。
  */
-import type {
-  VideoPreviewProxy,
-  VideoPreviewsPayload,
-  VideoPreviewSprite,
-  VideoPreviewStatus,
+import {
+  isVideoPreviewStatus,
+  type VideoPreviewProxy,
+  type VideoPreviewsPayload,
+  type VideoPreviewSprite,
 } from "./file-api";
 
-function isStatus(value: unknown): value is VideoPreviewStatus {
-  return value === "pending" || value === "running" || value === "ready" || value === "failed";
-}
-
-export function isVideoPreviewProxy(value: unknown): value is VideoPreviewProxy {
+function isVideoPreviewProxy(value: unknown): value is VideoPreviewProxy {
   if (typeof value !== "object" || value === null) return false;
   const item = value as Record<string, unknown>;
-  if (!isStatus(item.status)) return false;
+  if (!isVideoPreviewStatus(item.status)) return false;
   if (item.status === "ready") {
     return (
       typeof item.url === "string" &&
@@ -34,10 +30,10 @@ export function isVideoPreviewProxy(value: unknown): value is VideoPreviewProxy 
   return typeof item.retry_after_ms === "number";
 }
 
-export function isVideoPreviewSprite(value: unknown): value is VideoPreviewSprite {
+function isVideoPreviewSprite(value: unknown): value is VideoPreviewSprite {
   if (typeof value !== "object" || value === null) return false;
   const item = value as Record<string, unknown>;
-  if (!isStatus(item.status)) return false;
+  if (!isVideoPreviewStatus(item.status)) return false;
   if (item.status === "ready") {
     return (
       typeof item.url === "string" &&

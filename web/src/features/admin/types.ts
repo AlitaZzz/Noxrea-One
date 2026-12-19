@@ -2,11 +2,36 @@
  * 管理后台前端类型（对齐 server/services/admin 响应契约，specs/platform/admin-console.md）。
  * 传输层日期均为 ISO 字符串。
  */
+import type { TaskStatus } from "@leosa/shared";
+import type {
+  AdminMediaPoolName,
+  AdminOverviewRange,
+  AdminQueueBreakdown,
+  AdminRole,
+  AdminStorageBackend,
+  AdminStorageGcResult,
+  AdminStorageRenditionCounts,
+  AdminStorageUpstreamRefDelivery,
+  AdminTaskRange,
+  AdminTaskType,
+  AdminTaskUpstreamMode,
+  AdminUserStatus,
+} from "@leosa/shared/admin";
 import type { PromptIconKey, PromptOutputType, PromptSurface } from "@leosa/shared/prompt-catalog";
 
-export type AdminRole = "admin" | "user";
-export type AdminUserStatus = "active" | "disabled";
-export type AdminOverviewRange = 7 | 30;
+export type {
+  AdminOverviewRange,
+  AdminRole,
+  AdminStorageBackend,
+  AdminStorageGcResult,
+  AdminStorageRenditionCounts,
+  AdminStorageUpstreamRefDelivery,
+  AdminTaskRange,
+  AdminTaskType,
+  AdminTaskUpstreamMode,
+  AdminUserStatus,
+};
+export type AdminTaskStatus = TaskStatus;
 
 export interface AdminUserListItem {
   id: number;
@@ -138,15 +163,9 @@ export interface AdminHealthRedis {
   evictedKeys: number | null;
 }
 
-export interface AdminHealthQueueBreakdown {
-  waiting: number | null;
-  active: number | null;
-  delayed: number | null;
-  failed: number | null;
-  completed: number | null;
-}
+export type AdminHealthQueueBreakdown = AdminQueueBreakdown;
 
-export type AdminHealthMediaPoolName = "ffmpeg_heavy" | "ffmpeg_light" | "sharp";
+export type AdminHealthMediaPoolName = AdminMediaPoolName;
 
 export interface AdminHealthMediaPool {
   pool: AdminHealthMediaPoolName;
@@ -268,16 +287,12 @@ export interface AdminSettingsSaveResponse {
   restartRequired: boolean;
 }
 
-export type AdminStorageBackend = "local" | "s3";
-
 export interface AdminStorageDisk {
   totalBytes: number;
   usedBytes: number;
   availableBytes: number;
   usagePercent: number | null;
 }
-
-export type AdminStorageGcResult = "ok" | "partial" | "failed";
 
 export interface AdminStorageTopUser {
   userId: number;
@@ -286,8 +301,6 @@ export interface AdminStorageTopUser {
   usedBytes: number;
   fileCount: number;
 }
-
-export type AdminStorageRenditionCounts = Record<"pending" | "running" | "ready" | "failed", number>;
 
 export interface AdminStorageFailedRendition {
   id: string;
@@ -307,7 +320,7 @@ export interface AdminStorageRenditions {
 export interface AdminStoragePolicy {
   /** 已保存配置（storage.backend）；重启生效 */
   backend: AdminStorageBackend;
-  upstreamRefDelivery: "signed-url" | "base64";
+  upstreamRefDelivery: AdminStorageUpstreamRefDelivery;
   /** 0 表示不限量 */
   defaultQuotaMb: number;
   gcDryRun: boolean;
@@ -344,10 +357,6 @@ export interface AdminStorageResponse {
   policy: AdminStoragePolicy;
   gc: AdminStorageGc;
 }
-
-export type AdminTaskStatus = "pending" | "processing" | "completed" | "failed" | "cancelled";
-export type AdminTaskType = "image" | "video" | "llm";
-export type AdminTaskRange = "all" | "today" | "7" | "30";
 
 export interface AdminTaskListItem {
   id: string;
@@ -396,8 +405,6 @@ export interface AdminTaskSummaryQuery {
   type?: AdminTaskType;
   range: AdminTaskRange;
 }
-
-export type AdminTaskUpstreamMode = "sync" | "async" | "unknown";
 
 export interface AdminTaskDetail {
   id: string;

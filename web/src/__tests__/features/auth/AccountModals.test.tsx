@@ -47,6 +47,61 @@ describe("account modals", () => {
     expect(mocks.feedback.message.error).toHaveBeenCalledWith("保存失败");
   });
 
+  it("rejects a new password shorter than the shared minimum length", async () => {
+    render(<SettingsModal open onClose={vi.fn()} />);
+
+    fireEvent.change(document.getElementById("settings-current-password")!, { target: { value: "old-password" } });
+    fireEvent.change(document.getElementById("settings-new-password")!, { target: { value: "12345" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(mocks.feedback.message.error).toHaveBeenCalledWith("密码至少 6 位"),
+    );
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it("submits a whitespace-only password verbatim when it meets the length rule", async () => {
+    mocks.updateProfile.mockResolvedValueOnce({ id: 1 });
+    render(<SettingsModal open onClose={vi.fn()} />);
+
+    fireEvent.change(document.getElementById("settings-current-password")!, { target: { value: "old-password" } });
+    fireEvent.change(document.getElementById("settings-new-password")!, { target: { value: "      " } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(mocks.updateProfile).toHaveBeenCalledWith({
+        password: "      ",
+        oldPassword: "old-password",
+      }),
+    );
+    expect(mocks.feedback.message.info).not.toHaveBeenCalled();
+  });
+
+  it("rejects a whitespace-only password shorter than the minimum length", async () => {
+    render(<SettingsModal open onClose={vi.fn()} />);
+
+    fireEvent.change(document.getElementById("settings-current-password")!, { target: { value: "old-password" } });
+    fireEvent.change(document.getElementById("settings-new-password")!, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(mocks.feedback.message.error).toHaveBeenCalledWith("密码至少 6 位"),
+    );
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it("requires the current password when changing password", async () => {
+    render(<SettingsModal open onClose={vi.fn()} />);
+
+    fireEvent.change(document.getElementById("settings-new-password")!, { target: { value: "new-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(mocks.feedback.message.error).toHaveBeenCalledWith("修改密码需输入当前密码"),
+    );
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
+  });
+
   it("resets the crop save state when canvas export fails", async () => {
     class MockFileReader {
       result = "data:image/png;base64,mock";
@@ -74,5 +129,94 @@ describe("account modals", () => {
     fireEvent.click(saveButton);
     await waitFor(() => expect(saveButton).not.toBeDisabled());
     expect(mocks.feedback.message.error).toHaveBeenCalledWith("头像保存失败");
+  });
+});
+
+describe("密码字节上限（与共享 auth 契约一致）", () => {
+  it("多字节密码按 UTF-8 字节数拒绝超过 72 字节的新密码", async () => {
+    render(<SettingsModal open onClose={vi.fn()} />);
+
+    fireEvent.change(document.getElementById("settings-current-password")!, { target: { value: "old-password" } });
+    // 25 个中文 = 75 字节（字符数 25 满足最小长度）
+    fireEvent.change(document.getElementById("settings-new-password")!, { target: { value: "中".repeat(25) } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(mocks.feedback.message.error).toHaveBeenCalledWith("密码过长（最多 72 字节）"),
+    );
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it("恰好 72 字节的多字节密码允许提交", async () => {
+    mocks.updateProfile.mockResolvedValueOnce({ id: 1 });
+    render(<SettingsModal open onClose={vi.fn()} />);
+
+    const password = "中".repeat(24); // 72 字节
+    fireEvent.change(document.getElementById("settings-current-password")!, { target: { value: "old-password" } });
+    fireEvent.change(document.getElementById("settings-new-password")!, { target: { value: password } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(mocks.updateProfile).toHaveBeenCalledWith({
+        password,
+        oldPassword: "old-password",
+      }),
+    );
+  });
+});
+
+describe("AvatarCropModal 边界处理", () => {
+  it("图片加载失败时提示错误且不崩溃", async () => {
+    class MockFileReader {
+      result = "data:image/png;base64,mock";
+      onload: ((event: ProgressEvent<FileReader>) => void) | null = null;
+      readAsDataURL() {
+        queueMicrotask(() => this.onload?.({ target: this } as unknown as ProgressEvent<FileReader>));
+      }
+      abort() {}
+    }
+    class MockImage {
+      naturalWidth = 10;
+      naturalHeight = 10;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) { queueMicrotask(() => this.onerror?.()); }
+    }
+    vi.stubGlobal("FileReader", MockFileReader);
+    vi.stubGlobal("Image", MockImage);
+
+    render(<AvatarCropModal open file={new File(["image"], "avatar.png", { type: "image/png" })} onDone={vi.fn()} onClose={vi.fn()} />);
+    await waitFor(() =>
+      expect(mocks.feedback.message.error).toHaveBeenCalledWith("头像图片加载失败"),
+    );
+  });
+
+  it("小图初始缩放被钳制在最大倍率，源裁切窗口不小于 220/3", async () => {
+    class MockFileReader {
+      result = "data:image/png;base64,mock";
+      onload: ((event: ProgressEvent<FileReader>) => void) | null = null;
+      readAsDataURL() {
+        queueMicrotask(() => this.onload?.({ target: this } as unknown as ProgressEvent<FileReader>));
+      }
+      abort() {}
+    }
+    class MockImage {
+      naturalWidth = 10;
+      naturalHeight = 10;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) { queueMicrotask(() => this.onload?.()); }
+    }
+    vi.stubGlobal("FileReader", MockFileReader);
+    vi.stubGlobal("Image", MockImage);
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+
+    render(<AvatarCropModal open file={new File(["image"], "avatar.png", { type: "image/png" })} onDone={vi.fn()} onClose={vi.fn()} />);
+    await waitFor(() => expect(drawImage).toHaveBeenCalled());
+
+    const firstCall = drawImage.mock.calls[0] as unknown[];
+    expect(firstCall[3]).toBeCloseTo(220 / 3, 5);
+    expect(firstCall[4]).toBeCloseTo(220 / 3, 5);
   });
 });

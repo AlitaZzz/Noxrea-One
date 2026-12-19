@@ -3,10 +3,12 @@
  * 每个用户只有一个资产库；「未分类」是后端维护的真实文件夹，不再使用虚拟 ID。
  * 外部只能通过 selectors / commands 访问，store 本身与 DTO 不进入公共 API。
  */
-import { ASSET_BATCH_LIMIT, encodeAssetCursor as encodeSharedAssetCursor } from "@leosa/shared/asset";
+import { ASSET_BATCH_LIMIT, ASSET_PAGE_SIZE, encodeAssetCursor as encodeSharedAssetCursor } from "@leosa/shared/asset";
+import { parsePositivePgIntText } from "@leosa/shared/integer";
 import { toTimestamp } from "@leosa/shared/time";
 import { create } from "zustand";
 
+import { ApiError } from "@/lib/api/client";
 import { notifyFailure } from "@/lib/global-notification";
 import { captureSession, onSessionChange, SessionChangedError } from "@/lib/session-lifecycle";
 import type { MediaType } from "@/types/media";
@@ -65,8 +67,12 @@ function dtoToFolder(dto: AssetFolderDto): AssetFolder {
 }
 
 function toIntId(id: string): number | undefined {
-  const n = parseInt(id, 10);
-  return Number.isNaN(n) ? undefined : n;
+  return parsePositivePgIntText(id) ?? undefined;
+}
+
+/** 目录重名冲突由服务端权威裁决（大小写不敏感 + 并发兜底），映射为 duplicate 而非失败提示 */
+function isFolderNameConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.error === "assets.folder_name_conflict";
 }
 
 /** 把本次操作涉及来源 key 从本地已知集合移除（删除/取消收藏后同步收藏状态）。 */
@@ -109,8 +115,6 @@ async function submitIdBatches(
 }
 
 // --- Shared pagination helper ---
-export const ASSET_PAGE_SIZE = 50;
-
 /** 批量创建结果；重复来源由后端跳过，不计入失败。 */
 export interface AddAssetsBatchResult {
   /** 请求是否成功（HTTP 与业务码均为 200）；失败时 store 已弹出错误提示。 */
@@ -433,6 +437,7 @@ export const useAssetsStore = create<AssetsState>((set, get) => ({
       set((state) => ({ folders: [...state.folders, folder] }));
       return { status: "created", folder };
     } catch (e) {
+      if (isFolderNameConflict(e)) return { status: "duplicate" };
       notifyFailure(e, "asset.folder_create_failed");
       return { status: "failed" };
     }
@@ -462,6 +467,7 @@ export const useAssetsStore = create<AssetsState>((set, get) => ({
       }));
       return { status: "updated" };
     } catch (e) {
+      if (isFolderNameConflict(e)) return { status: "duplicate" };
       notifyFailure(e, "asset.folder_update_failed");
       return { status: "failed" };
     }

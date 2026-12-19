@@ -26,5 +26,3 @@ export function ResetIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ResetIcon;

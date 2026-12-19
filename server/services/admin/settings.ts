@@ -7,11 +7,14 @@
  *   （复用 missingS3ConnectionSettings，缺失键名随错误返回）；业务写入与审计同事务；
  *   事务提交后本进程重读快照并通知其他实例（失败只记日志，不回滚写入）。
  */
+import { ADMIN_SETTING_KEYS } from "@leosa/shared/admin";
+
 import { prisma } from "@server/core/database/client";
-import { withTransaction } from "@server/core/database/transaction";
+import { withTransaction, type DbTx } from "@server/core/database/transaction";
 import { logEvent } from "@server/core/logger/utils";
 import {
   SETTING_DEFS,
+  settingValueText,
   type SettingApplyMode,
   type SettingKey,
   type SettingKind,
@@ -51,12 +54,12 @@ export async function listAdminSettings(): Promise<AdminSettingsResponse> {
 
   const items = SETTING_KEYS.map((key): AdminSettingItem => {
     const def = SETTING_DEFS[key];
-    const raw = stored.get(key) ?? String(def.default);
+    const raw = stored.get(key) ?? settingValueText(def.default);
     return {
       key,
       value: raw,
       configured: raw !== "",
-      default: String(def.default),
+      default: settingValueText(def.default),
       apply: def.apply,
       secret: def.secret,
       kind: def.kind,
@@ -80,6 +83,14 @@ export interface SaveAdminSettingsResult {
   restartRequired: boolean;
 }
 
+/**
+ * 设置保存串行锁：跨实例串行化设置读写事务，保证事务内读到的基线值、
+ * 跨项校验与审计 before/after 都是提交顺序上的最新值（后提交者胜出）。
+ */
+async function lockAdminSettingsTx(tx: DbTx): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('leosa:admin-settings:' || current_database(), 0))) AS admin_settings_lock`;
+}
+
 export async function saveAdminSettings(
   input: SaveAdminSettingsInput,
 ): Promise<SaveAdminSettingsResult> {
@@ -90,7 +101,7 @@ export async function saveAdminSettings(
     .map(([key]) => key)
     .filter((key) => !Object.prototype.hasOwnProperty.call(SETTING_DEFS, key));
   if (unknownKeys.length > 0) {
-    throw new AdminError(422, "admin.settings_invalid", { keys: unknownKeys.join(", ") });
+    throw new AdminError(422, "admin.settings_invalid", { keys: unknownKeys });
   }
 
   const submitted = new Map<SettingKey, string>();
@@ -104,9 +115,11 @@ export async function saveAdminSettings(
   let saved: SettingKey[] = [];
 
   await withTransaction(async (tx) => {
+    await lockAdminSettingsTx(tx);
     const rows = await tx.systemSetting.findMany({ select: { key: true, value: true } });
     const stored = new Map(rows.map((r) => [r.key, r.value]));
-    const rawOf = (key: SettingKey): string => stored.get(key) ?? String(SETTING_DEFS[key].default);
+    const rawOf = (key: SettingKey): string =>
+      stored.get(key) ?? settingValueText(SETTING_DEFS[key].default);
 
     // 1) 逐键按注册表校验并规范化（存规范化文本，与播种 / 读取同一口径）
     const invalidKeys: string[] = [];
@@ -117,25 +130,36 @@ export async function saveAdminSettings(
         invalidKeys.push(key);
         continue;
       }
-      normalized.set(key, String(parsed.data));
+      normalized.set(key, settingValueText(parsed.data));
     }
     if (invalidKeys.length > 0) {
-      throw new AdminError(422, "admin.settings_invalid", { keys: invalidKeys.join(", ") });
+      throw new AdminError(422, "admin.settings_invalid", { keys: invalidKeys });
     }
 
     // 2) 跨项必填校验：候选值 = 本次提交（已规范化）覆盖库中现值
-    const candidateBackend = normalized.get("storage.backend") ?? rawOf("storage.backend");
+    const candidateBackend =
+      normalized.get(ADMIN_SETTING_KEYS.storageBackend) ??
+      rawOf(ADMIN_SETTING_KEYS.storageBackend);
     if (candidateBackend === "s3") {
       const missing = missingS3ConnectionSettings({
-        endpoint: normalized.get("storage.s3.endpoint") ?? rawOf("storage.s3.endpoint"),
-        bucket: normalized.get("storage.s3.bucket") ?? rawOf("storage.s3.bucket"),
-        region: normalized.get("storage.s3.region") ?? rawOf("storage.s3.region"),
-        accessKeyId: normalized.get("storage.s3.access_key_id") ?? rawOf("storage.s3.access_key_id"),
+        endpoint:
+          normalized.get(ADMIN_SETTING_KEYS.storageS3Endpoint) ??
+          rawOf(ADMIN_SETTING_KEYS.storageS3Endpoint),
+        bucket:
+          normalized.get(ADMIN_SETTING_KEYS.storageS3Bucket) ??
+          rawOf(ADMIN_SETTING_KEYS.storageS3Bucket),
+        region:
+          normalized.get(ADMIN_SETTING_KEYS.storageS3Region) ??
+          rawOf(ADMIN_SETTING_KEYS.storageS3Region),
+        accessKeyId:
+          normalized.get(ADMIN_SETTING_KEYS.storageS3AccessKeyId) ??
+          rawOf(ADMIN_SETTING_KEYS.storageS3AccessKeyId),
         secretAccessKey:
-          normalized.get("storage.s3.secret_access_key") ?? rawOf("storage.s3.secret_access_key"),
+          normalized.get(ADMIN_SETTING_KEYS.storageS3SecretAccessKey) ??
+          rawOf(ADMIN_SETTING_KEYS.storageS3SecretAccessKey),
       });
       if (missing.length > 0) {
-        throw new AdminError(422, "admin.s3_settings_missing", { keys: missing.join(", ") });
+        throw new AdminError(422, "admin.s3_settings_missing", { keys: missing });
       }
     }
 

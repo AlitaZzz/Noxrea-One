@@ -5,6 +5,8 @@
 
 "use client";
 
+import { AGENT_SESSION_TITLE_MAX_LENGTH } from "@leosa/shared/agent";
+import { truncateUtf16 } from "@leosa/shared/text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
@@ -16,12 +18,6 @@ import type { ChatMessage, ChatRole } from "@/features/canvas/agent/types";
 import { clearUserActions } from "@/features/canvas/agent/user-action-tracker";
 import { ApiError } from "@/lib/api/client";
 import i18n from "@/lib/i18n/config";
-
-let _seq = 0;
-function uid() {
-  _seq++;
-  return `m_${Date.now()}_${_seq}`;
-}
 
 /** 失败提示优先展示服务端本地化错误（ApiError），无结构化信息时回退固定文案 */
 function agentError(e: unknown, fallback: string): string {
@@ -140,7 +136,7 @@ export function useAgentSessions(opts: {
           if (m.role === "assistant" && !content && visibleToolCalls.length === 0) return [];
 
           const msg: ChatMessage = {
-            id: uid(),
+            id: crypto.randomUUID(),
             role: m.role as ChatRole,
             content,
           };
@@ -160,9 +156,9 @@ export function useAgentSessions(opts: {
         opts.onStopStream();
         opts.onLoadMessages(loaded);
         const found = sessions.find((s) => s.id === sessionId);
-        gate.adopt({ id: sessionId, title: found?.title ?? null });
+        gate.adopt({ id: sessionId, title: found?.title || null });
         setChatId(sessionId);
-        setChatTitle(found?.title ?? null);
+        setChatTitle(found?.title || null);
       } catch (e) {
         // 世代已变的失败静默：用户早已切走，报错提示只是噪音
         if (!gate.isCurrent(gen)) return;
@@ -238,10 +234,12 @@ export function useAgentSessions(opts: {
       // 新对话 / 创建成功）才允许改写标题——迟到响应绝不写进已切换的当前会话
       const gen = gate.generation;
       const renamedId = chatId;
+      const nextTitle = truncateUtf16(title.trim(), AGENT_SESSION_TITLE_MAX_LENGTH);
+      if (!nextTitle) return;
       try {
-        await agentApi.renameSession(renamedId, title, opts.projectId);
+        await agentApi.renameSession(renamedId, nextTitle, opts.projectId);
         if (!gate.isCurrent(gen)) return;
-        setChatTitle(title);
+        setChatTitle(nextTitle);
       } catch (e) {
         // 世代已变的失败静默：用户早已切走，报错提示只是噪音（与 loadHistory 同语义）
         if (!gate.isCurrent(gen)) return;

@@ -5,6 +5,7 @@
  * 全部是纯函数，不持有会话状态、不发请求、不读设备存储。协议变化（新增描述字段、
  * 调整 URL 形态）只改本文件，不会牵动缓存与批次调度。
  */
+import { parsePositivePgIntText } from "@leosa/shared/integer";
 import {
   buildManagedFileQueryUrl,
   getManagedStorageKey,
@@ -96,8 +97,7 @@ export function requestOf(value: string, options: FileAccessOptions): AccessRequ
 
   // 宽度只有一个来源：逻辑 URL 的 `w`（LOD / 缩略图档位由调用方在 URL 上表达）
   const rawWidth = parsed.searchParams.get("w");
-  const parsedWidth = rawWidth === null ? Number.NaN : Number.parseInt(rawWidth, 10);
-  const width = Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : undefined;
+  const width = rawWidth === null ? undefined : (parsePositivePgIntText(rawWidth) ?? undefined);
   const download = options.download ?? parsed.searchParams.has("download");
   const filename = options.filename ?? parsed.searchParams.get("filename") ?? undefined;
 

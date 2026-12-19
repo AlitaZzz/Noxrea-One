@@ -6,7 +6,7 @@
  * 载荷不合法返回 null，调用方按协议错误收敛且不写任何状态。
  */
 import { firstImageSrc } from "@leosa/shared/canvas-summary";
-import { isRecord } from "@leosa/shared/object";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@leosa/shared/object";
 import { toTimestamp } from "@leosa/shared/time";
 
 import { DEFAULT_SNAP_ENABLED, DEFAULT_VIEWPORT } from "@/lib/constants";
@@ -20,14 +20,6 @@ import type { AnyEdge, AnyNode, CanvasProject } from "../types";
  * （节点/边的对象形态、唯一 id、视口数值），否则非法快照会在写摘要之后
  * 才抛错，页面停在重连态且无法自愈。
  */
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 /** 节点最小结构契约：id/type/position/data 是 store 与 React Flow 的硬前置 */
 function isCanvasNode(value: unknown): value is AnyNode {
   if (!isRecord(value)) return false;

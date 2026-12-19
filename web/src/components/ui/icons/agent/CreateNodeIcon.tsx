@@ -40,5 +40,3 @@ export function CreateNodeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default CreateNodeIcon;

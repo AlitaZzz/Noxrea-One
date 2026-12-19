@@ -28,5 +28,3 @@ export function SpeedIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default SpeedIcon;

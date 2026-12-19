@@ -24,5 +24,3 @@ export function GridLayoutIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default GridLayoutIcon;

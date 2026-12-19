@@ -12,6 +12,7 @@
  * 情况时不删内容，孤儿对象交由对账清理（与 persist.ts 语义一致）。
  */
 
+import type { DerivedUploadPurpose } from "@leosa/shared/upload";
 import { createHash, randomUUID } from "crypto";
 
 import { prisma } from "@server/core/database/client";
@@ -110,7 +111,7 @@ export async function createUploadTicket(
     contentType?: string;
     /** 来源标记：只写入 file_object.source，不参与限制分派 */
     source?: "upload" | "derived";
-    derived?: { purpose: "timeline-export"; projectId: string; intentId: string; timelineNodeId: string };
+    derived?: { purpose: DerivedUploadPurpose; projectId: string; intentId: string; timelineNodeId: string };
     derivedAuthorization?: string;
   },
 ): Promise<UploadTicket> {

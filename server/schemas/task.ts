@@ -4,14 +4,18 @@
  */
 import { z } from "zod";
 
+import { GENERATION_COUNT_MAX, GENERATION_COUNT_MIN } from "@leosa/shared";
+import { MODEL_NAME_MAX_LENGTH } from "@leosa/shared/model-config";
 import { fileRefSchema } from "@server/schemas/file-ref";
+import { finiteNumberSchema, pgPositiveIntSchema } from "@server/schemas/primitives";
 
 export const taskCreateSchema = z.object({
   // 模态白名单：与产品能力对齐（音频生成未开放，见 T3 决策）；text 为历史归一化输入
   type: z.enum(["image", "video", "llm", "text"]).optional(),
-  model: z.string().max(200).optional(),
-  providerId: z.number().int().positive().optional(),
+  model: z.string().max(MODEL_NAME_MAX_LENGTH).optional(),
+  providerId: pgPositiveIntSchema.optional(),
   prompt: z.string().optional(),
+  // 自由形态 config：有限数由请求体 JSON 解析层统一拦截（server/http/json-body）
   config: z.record(z.unknown()).optional(),
   // 引用值域与资产 fileKey 同一规则（fileRefSchema）：来自画布媒体节点 src
   // （上传 key / 外部 URL）或资产库，data:/blob: 预览形态不入引用
@@ -23,21 +27,23 @@ export const taskCreateSchema = z.object({
   resolution: z.string().optional(),
   ratio: z.string().optional(),
   quality: z.string().optional(),
-  n: z.number().int().min(1).max(4).optional(),
-  strength: z.number().optional(),
+  n: z.number().int().min(GENERATION_COUNT_MIN).max(GENERATION_COUNT_MAX).optional(),
+  strength: finiteNumberSchema.optional(),
   seed: z.number().int().optional(),
   background: z.string().optional(),
-  seconds: z.number().optional(),
-  frame_rate: z.number().optional(),
+  seconds: finiteNumberSchema.optional(),
+  frame_rate: finiteNumberSchema.optional(),
+  // --- 视频参数（写进 config 的顶层布尔项；此前缺失导致被 zod 默认剥离，前端勾选静默失效） ---
+  generateAudio: z.boolean().optional(),
   // --- LLM 参数 ---
   messages: z.array(z.unknown()).optional(),
-  temperature: z.number().optional(),
-  max_tokens: z.number().int().positive().optional(),
-  top_p: z.number().min(0).max(1).optional(),
+  temperature: finiteNumberSchema.optional(),
+  max_tokens: pgPositiveIntSchema.optional(),
+  top_p: finiteNumberSchema.min(0).max(1).optional(),
   stream: z.boolean().optional(),
   stop: z.union([z.string(), z.array(z.string())]).optional(),
-  frequency_penalty: z.number().optional(),
-  presence_penalty: z.number().optional(),
+  frequency_penalty: finiteNumberSchema.optional(),
+  presence_penalty: finiteNumberSchema.optional(),
   // --- 视频参数 ---
   refMode: z.string().optional(),
 });

@@ -33,5 +33,3 @@ export function NodeDetailIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default NodeDetailIcon;

@@ -27,5 +27,3 @@ export function ImageAnnotationIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ImageAnnotationIcon;

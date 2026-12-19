@@ -24,5 +24,3 @@ export function CharacterFaceThreeViewIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default CharacterFaceThreeViewIcon;

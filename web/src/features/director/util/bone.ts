@@ -28,8 +28,3 @@ export function buildBoneMap(model: THREE.Object3D): Map<string, THREE.Bone> {
   });
   return map;
 }
-
-/** 在骨骼表里按 jointConfig 的 bone 名查找（自动归一化）。 */
-export function findBone(boneMap: Map<string, THREE.Bone>, boneName: string): THREE.Bone | null {
-  return boneMap.get(norm(boneName)) || null;
-}

@@ -8,6 +8,8 @@
 
 "use client";
 
+import { AGENT_SESSION_TITLE_MAX_LENGTH } from "@leosa/shared/agent";
+import { truncateUtf16 } from "@leosa/shared/text";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -31,6 +33,7 @@ import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import i18n from "@/lib/i18n/config";
 import { useModelStore } from "@/lib/model-store";
+import { formatDateTimeYmd,formatDateYmd } from "@/lib/utils/format";
 
 interface Props {
   open: boolean;
@@ -126,13 +129,14 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
     setEditing(true);
   }, [chatTitle]);
   const commitRename = useCallback(() => {
-    const title = titleDraft.trim();
+    const title = truncateUtf16(titleDraft.trim(), AGENT_SESSION_TITLE_MAX_LENGTH);
     if (title) void renameChat(title);
     setEditing(false);
   }, [titleDraft, renameChat]);
 
   const formatRelative = useCallback((iso: string) => {
-    const diff = Date.now() - new Date(iso).getTime();
+    const ts = new Date(iso).getTime();
+    const diff = Date.now() - ts;
     const min = Math.floor(diff / 60000);
     if (min < 1) return i18n.t("agent.timeJustNow");
     if (min < 60) return i18n.t("agent.timeMinutes", { n: min });
@@ -140,9 +144,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
     if (hr < 24) return i18n.t("agent.timeHours", { n: hr });
     const day = Math.floor(hr / 24);
     if (day < 7) return i18n.t("agent.timeDays", { n: day });
-    const d = new Date(iso);
-    const p = (n: number) => `${n}`.padStart(2, "0");
-    return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`;
+    return formatDateYmd(ts);
   }, []);
 
   return (
@@ -164,6 +166,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
             autoFocus
             className="h-8 min-w-40 max-w-60 text-sm font-medium"
             value={titleDraft}
+            maxLength={AGENT_SESSION_TITLE_MAX_LENGTH}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={commitRename}
             onKeyDown={(e) => {
@@ -181,7 +184,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
                 className="h-auto max-w-60 min-w-0 justify-start truncate px-1 text-sm font-medium text-foreground"
                 onClick={startRename}
               >
-                {chatTitle ?? t("agent.newChat")}
+                {chatTitle || t("agent.newChat")}
               </Button>
             </TooltipTrigger><TooltipContent side="bottom">{t("agent.renameTooltip")}</TooltipContent></Tooltip>
             )}
@@ -245,7 +248,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
                         <div className="relative h-8 min-w-11 shrink-0">
                           <Tooltip><TooltipTrigger asChild>
                               <span className="absolute inset-0 flex items-center justify-end pr-1.5 text-xs tabular-nums text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">{formatRelative(s.updatedAt)}</span>
-                            </TooltipTrigger><TooltipContent side="top">{new Date(s.updatedAt).toLocaleString()}</TooltipContent></Tooltip>
+                            </TooltipTrigger><TooltipContent side="top">{formatDateTimeYmd(new Date(s.updatedAt).getTime())}</TooltipContent></Tooltip>
                           <Tooltip><TooltipTrigger asChild>
                               <Button
                                 type="button"

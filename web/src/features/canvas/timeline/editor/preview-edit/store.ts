@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { createExternalStore, type ExternalStore, useExternalStore } from "@/lib/external-store";
 
 import type { PreviewQuad, TransformHandle } from "./geometry";
 
@@ -45,30 +45,12 @@ export const EMPTY_PREVIEW_OVERLAY: PreviewOverlayState = {
   guides: [],
 };
 
-export interface PreviewOverlayStore {
-  get(): PreviewOverlayState;
-  set(value: PreviewOverlayState): void;
-  subscribe(listener: () => void): () => void;
-}
+export type PreviewOverlayStore = ExternalStore<PreviewOverlayState>;
 
 export function createPreviewOverlayStore(): PreviewOverlayStore {
-  let value = EMPTY_PREVIEW_OVERLAY;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => value,
-    set: (next) => {
-      value = next;
-      for (const listener of [...listeners]) listener();
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
+  return createExternalStore(EMPTY_PREVIEW_OVERLAY);
 }
 
 export function usePreviewOverlay(store: PreviewOverlayStore): PreviewOverlayState {
-  return useSyncExternalStore(store.subscribe, store.get, () => EMPTY_PREVIEW_OVERLAY);
+  return useExternalStore(store, EMPTY_PREVIEW_OVERLAY);
 }

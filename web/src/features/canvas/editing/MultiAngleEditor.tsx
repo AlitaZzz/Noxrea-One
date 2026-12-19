@@ -142,7 +142,7 @@ export default function MultiAngleEditor({ src, nodeId, onClose }: Props) {
         </span>
         <Button
           variant="ghost"
-          aria-label="close"
+          aria-label={t("common.close")}
           onClick={onClose}
           size="icon-xs"
         >

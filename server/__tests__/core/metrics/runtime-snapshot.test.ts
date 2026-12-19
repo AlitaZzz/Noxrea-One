@@ -26,7 +26,8 @@ describe("readRuntimeSnapshot", () => {
 
     expect(snapshot.process.startedAt).not.toBeNull();
     const startedMs = Date.parse(snapshot.process.startedAt!);
-    expect(startedMs).toBeLessThanOrEqual(before);
+    // process_start_time_seconds 由 prom-client 按整秒四舍五入，允许最多 500ms 的取整偏差
+    expect(startedMs).toBeLessThanOrEqual(before + 500);
     expect(snapshot.process.uptimeSeconds).not.toBeNull();
     expect(snapshot.process.uptimeSeconds!).toBeGreaterThanOrEqual(0);
     const uptimeMs = snapshot.process.uptimeSeconds! * 1000;

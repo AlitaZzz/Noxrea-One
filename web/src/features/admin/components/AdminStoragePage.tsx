@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  ADMIN_RENDITION_STATUSES,
+  adminErrorCodeSuffix,
+  type AdminRenditionStatus,
+  VIDEO_PREVIEW_ERROR_PREFIX,
+} from "@leosa/shared/admin";
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import Link from "next/link";
@@ -19,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
+import { gcResultLabelOf } from "../admin-labels";
 import { adminApi, adminErrorMessage } from "../api";
 import {
   formatCount,
@@ -29,31 +36,24 @@ import {
 } from "../format";
 import type {
   AdminStorageBackend,
-  AdminStorageGcResult,
   AdminStorageResponse,
   AdminStorageTopUser,
 } from "../types";
+import { AdminAlert } from "./AdminAlert";
 import { AdminErrorState } from "./AdminErrorState";
 import { AdminKpiCard, AdminKpiFoot, AdminKpiFootStat } from "./AdminKpiCard";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
 import { AdminSectionCard } from "./AdminSectionCard";
-import { AdminStaleAlert } from "./AdminStaleAlert";
 
 const STORAGE_QUERY_KEY = ["admin", "storage"] as const;
 
-const RENDITION_STATUSES = ["pending", "running", "ready", "failed"] as const;
-type RenditionStatus = (typeof RENDITION_STATUSES)[number];
-
-const RENDITION_STATUS_COLOR: Record<RenditionStatus, string> = {
+const RENDITION_STATUS_COLOR: Record<AdminRenditionStatus, string> = {
   pending: "bg-muted-foreground/30",
   running: "bg-sky-500",
   ready: "bg-emerald-500",
   failed: "bg-destructive",
 };
-
-const VIDEO_PREVIEW_ERROR_PREFIX = "video_previews.";
-const CODE_SUFFIX_PATTERN = /^[a-z0-9_]+$/;
 
 const CLI_COMMANDS = [
   { command: "npm run storage:audit", descKey: "admin.storage.cli.commands.audit" },
@@ -71,16 +71,10 @@ function backendLabel(backend: AdminStorageBackend | null, t: TFunction): string
   return t("admin.storage.backend.unknown");
 }
 
-function gcResultLabel(result: AdminStorageGcResult | null, t: TFunction): string | null {
-  if (result === null) return null;
-  return t(`admin.storage.gc.result.${result}`);
-}
-
 /** 已知 `video_previews.<suffix>` 错误码返回本地化短标签，其余返回 null 由界面回退原始 code。 */
 function renditionErrorLabel(errorCode: string, t: TFunction): string | null {
-  if (!errorCode.startsWith(VIDEO_PREVIEW_ERROR_PREFIX)) return null;
-  const suffix = errorCode.slice(VIDEO_PREVIEW_ERROR_PREFIX.length);
-  if (!CODE_SUFFIX_PATTERN.test(suffix)) return null;
+  const suffix = adminErrorCodeSuffix(errorCode, VIDEO_PREVIEW_ERROR_PREFIX);
+  if (suffix === null) return null;
   const key = `admin.storage.rendition.error.${suffix}`;
   const label = t(key);
   return label === key ? null : label;
@@ -242,7 +236,7 @@ function RenditionsCard({ data }: { data: AdminStorageResponse["renditions"] }) 
           aria-hidden="true"
           className="flex h-2.5 overflow-hidden rounded-full bg-muted"
         >
-          {RENDITION_STATUSES.map((status) => {
+          {ADMIN_RENDITION_STATUSES.map((status) => {
             const count = byStatus[status];
             if (total <= 0 || count <= 0) return null;
             return (
@@ -255,7 +249,7 @@ function RenditionsCard({ data }: { data: AdminStorageResponse["renditions"] }) 
           })}
         </div>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-4">
-          {RENDITION_STATUSES.map((status) => (
+          {ADMIN_RENDITION_STATUSES.map((status) => (
             <div key={status} className="min-w-0">
               <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <span
@@ -508,7 +502,7 @@ function StorageBody({ data }: { data: AdminStorageResponse }) {
     diskLine = t("admin.storage.kpi.diskUnknown");
   }
 
-  const gcResult = gcResultLabel(gc.lastResult, t);
+  const gcResult = gcResultLabelOf(gc.lastResult, t);
   const gcLastRun =
     gc.lastRunAt && gcResult
       ? t("admin.storage.kpi.gcLastRun", {
@@ -627,6 +621,7 @@ export function AdminStoragePage() {
     queryKey: STORAGE_QUERY_KEY,
     queryFn: ({ signal }) => adminApi.getStorage(signal),
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
   const data = query.data;
@@ -660,15 +655,17 @@ export function AdminStoragePage() {
       ) : data ? (
         <>
           {query.isError ? (
-            <AdminStaleAlert
+            <AdminAlert
+              tone="warning"
               title={t("admin.storage.stale.title")}
-              desc={t("admin.storage.stale.desc", {
+              retrying={query.isFetching}
+              onRetry={() => void query.refetch()}
+            >
+              {t("admin.storage.stale.desc", {
                 error: adminErrorMessage(query.error),
                 time: formatIsoDateTime(data.generatedAt),
               })}
-              retrying={query.isFetching}
-              onRetry={() => void query.refetch()}
-            />
+            </AdminAlert>
           ) : null}
           <StorageBody data={data} />
         </>

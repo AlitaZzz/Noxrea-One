@@ -28,5 +28,3 @@ export function HistoryIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default HistoryIcon;

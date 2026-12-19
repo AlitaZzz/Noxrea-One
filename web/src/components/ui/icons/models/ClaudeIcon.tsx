@@ -21,5 +21,3 @@ export function ClaudeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ClaudeIcon;

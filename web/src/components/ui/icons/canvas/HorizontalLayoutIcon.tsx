@@ -24,5 +24,3 @@ export function HorizontalLayoutIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default HorizontalLayoutIcon;

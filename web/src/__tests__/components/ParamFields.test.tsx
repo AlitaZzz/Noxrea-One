@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ParamFields, { type ParamFieldView, ParamSummary } from "@/components/ui/ParamFields";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 afterEach(cleanup);
 
 const fields: ParamFieldView[] = [{
@@ -69,7 +71,7 @@ describe("generic parameter rendering", () => {
     expect(group).toHaveAttribute("data-variant", "compact");
     expect(group).toHaveClass("min-w-12");
     expect(screen.getByText("s")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Increase value" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "common.increaseValue" })).toBeNull();
 
     // 聚焦后滚轮步进，与面板内的同类字段一致
     act(() => input.focus());

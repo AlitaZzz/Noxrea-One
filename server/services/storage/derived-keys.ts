@@ -42,10 +42,10 @@ export const LEGACY_DERIVED_ROOT_PREFIXES = Object.freeze(["_sprite/", "_proxy/"
 export const RENDITION_ROOT_PREFIX = "_renditions/";
 
 /** 媒体产物种类与输出扩展名（v1 固定；配方校验保证 container/format 与之一致）。 */
-export const RENDITION_KINDS = ["proxy", "sprite"] as const;
+const RENDITION_KINDS = ["proxy", "sprite"] as const;
 export type RenditionKind = (typeof RENDITION_KINDS)[number];
 
-export const RENDITION_EXT_BY_KIND = {
+const RENDITION_EXT_BY_KIND = {
   proxy: "mp4",
   sprite: "webp",
 } as const satisfies Record<RenditionKind, string>;
@@ -68,7 +68,7 @@ const DERIVED_KEY_PATTERNS: Readonly<Record<DerivedTier, RegExp>> = {
  * 捕获组 1 = kind、2 = 源键 stem、3 = digest 前 16 位、4 = 扩展名。
  */
 const RENDITION_KEY_PATTERN = new RegExp(
-  `^${RENDITION_ROOT_PREFIX}(proxy|sprite)/(.+)_([0-9a-f]{16})\\.(mp4|webp)$`,
+  `^${RENDITION_ROOT_PREFIX}(${RENDITION_KINDS.join("|")})/(.+)_([0-9a-f]{16})\\.(mp4|webp)$`,
 );
 
 /**
@@ -113,17 +113,12 @@ export function renditionKeyOf(kind: RenditionKind, sourceKey: string, digest: s
  * `_renditions` key 的内嵌源键 stem；kind/ext 不匹配、digest 段畸形或内嵌 stem
  * 不是合法内容键时返回 null（fail-closed）。
  */
-export function renditionSourceStemOf(key: string): string | null {
+function renditionSourceStemOf(key: string): string | null {
   const m = RENDITION_KEY_PATTERN.exec(key);
   if (!m) return null;
   const kind = m[1] as RenditionKind;
   if (RENDITION_EXT_BY_KIND[kind] !== m[4]) return null;
   return STORAGE_KEY_STEM_PATTERN.test(m[2]) ? m[2] : null;
-}
-
-/** 是否为可读的媒体产物 key（形态合法且内嵌内容 stem 合法）。 */
-export function isRenditionKey(key: string): boolean {
-  return renditionSourceStemOf(key) !== null;
 }
 
 /**

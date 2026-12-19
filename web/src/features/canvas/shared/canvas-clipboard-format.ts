@@ -9,6 +9,8 @@
  *
  * 页面内入口见 specs/canvas/canvas-clipboard.md。
  */
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@leosa/shared/object";
+
 import { acceptsInput } from "@/features/canvas/shared/connection-rules";
 import { parseTimelineData } from "@/features/canvas/timeline/model";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
@@ -73,18 +75,6 @@ export type CanvasClipboardParseResult =
   | { ok: true; payload: CanvasClipboardPayload }
   | { ok: false; reason: CanvasClipboardParseFailure };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function isNonNegativeNumber(value: unknown): value is number {
   return isFiniteNumber(value) && value >= 0;
 }
@@ -117,7 +107,7 @@ function isAllowedMediaRef(value: string): boolean {
 function cloneNodeData(data: unknown): Record<string, unknown> {
   try {
     const cloned = JSON.parse(JSON.stringify(data ?? {})) as unknown;
-    return isPlainObject(cloned) ? cloned : {};
+    return isRecord(cloned) ? cloned : {};
   } catch {
     return {};
   }
@@ -319,7 +309,7 @@ function hasValidOptionalFields(
   if (data.fileSize !== undefined && !isNonNegativeNumber(data.fileSize)) return false;
   if (data.duration !== undefined && !isNonNegativeNumber(data.duration)) return false;
   if (data.hasAudio !== undefined && typeof data.hasAudio !== "boolean") return false;
-  if (data.genSettings !== undefined && !isPlainObject(data.genSettings)) return false;
+  if (data.genSettings !== undefined && !isRecord(data.genSettings)) return false;
   if (data.source !== undefined && !["upload", "generate", "derived"].includes(data.source as string)) {
     return false;
   }
@@ -340,7 +330,7 @@ function hasValidOptionalFields(
   if (data.pendingNaturalSize !== undefined) {
     const size = data.pendingNaturalSize;
     if (
-      !isPlainObject(size) ||
+      !isRecord(size) ||
       !isPositiveNumber(size.width) ||
       !isPositiveNumber(size.height)
     ) {
@@ -348,26 +338,26 @@ function hasValidOptionalFields(
     }
   }
   if (type === NODE_TYPE.DIRECTOR && data.directorState !== undefined) {
-    if (!isPlainObject(data.directorState)) return false;
+    if (!isRecord(data.directorState)) return false;
   }
   return true;
 }
 
 function normalizeClipboardNode(value: unknown): CanvasClipboardNode | null {
-  if (!isPlainObject(value)) return null;
+  if (!isRecord(value)) return null;
   const { id, type, position, style, parentId, data } = value;
   if (!isNonEmptyString(id) || !isCanvasNodeType(type)) return null;
-  if (!isPlainObject(position) || !isFiniteNumber(position.x) || !isFiniteNumber(position.y)) {
+  if (!isRecord(position) || !isFiniteNumber(position.x) || !isFiniteNumber(position.y)) {
     return null;
   }
-  if (!isPlainObject(data)) return null;
+  if (!isRecord(data)) return null;
   if (parentId !== undefined && !isNonEmptyString(parentId)) return null;
   // 组不嵌套：组节点不得有 parentId
   if (type === NODE_TYPE.GROUP && parentId !== undefined) return null;
 
   let normalizedStyle: { width: number; height: number } | undefined;
   if (style !== undefined) {
-    if (!isPlainObject(style)) return null;
+    if (!isRecord(style)) return null;
     if (!isPositiveNumber(style.width) || !isPositiveNumber(style.height)) return null;
     normalizedStyle = { width: style.width, height: style.height };
   }
@@ -406,7 +396,7 @@ export function parseCanvasClipboard(json: string): CanvasClipboardParseResult {
   } catch {
     return { ok: false, reason: "malformed" };
   }
-  if (!isPlainObject(parsed)) return { ok: false, reason: "shape" };
+  if (!isRecord(parsed)) return { ok: false, reason: "shape" };
   if (parsed.kind !== CANVAS_CLIPBOARD_KIND) return { ok: false, reason: "kind" };
   if (parsed.version !== CANVAS_CLIPBOARD_VERSION) return { ok: false, reason: "version" };
   if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
@@ -448,7 +438,7 @@ export function parseCanvasClipboard(json: string): CanvasClipboardParseResult {
   const edgeIds = new Set<string>();
   const pairs = new Set<string>();
   for (const value of parsed.edges) {
-    if (!isPlainObject(value)) return { ok: false, reason: "edges" };
+    if (!isRecord(value)) return { ok: false, reason: "edges" };
     const { id, source, target } = value;
     if (!isNonEmptyString(id) || !isNonEmptyString(source) || !isNonEmptyString(target)) {
       return { ok: false, reason: "edges" };

@@ -2,10 +2,11 @@
  * 资产与文件夹路由。
  * 处理资产、文件夹的查询、创建、更新与批量操作，所有写操作返回最新计数快照。
  */
-import { ASSET_BATCH_LIMIT } from "@leosa/shared/asset";
+import { ASSET_BATCH_LIMIT, parseAssetCursor as parseSharedAssetCursor } from "@leosa/shared/asset";
 import { Hono } from "hono";
-import { z } from "zod";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
+import { parsePositiveInt } from "@server/http/route-params";
 import {
   folderCreateSchema,
   folderUpdateSchema,
@@ -20,18 +21,14 @@ import {
   AssetOperationError,
   getFolders,
   createFolder,
-  getFolder,
   updateFolder,
   deleteFolder,
   getAssets,
-  getAsset,
   updateAsset,
-  deleteAsset,
   deleteAssetsBatch,
   deleteAssetsByFileKeys,
   createAssetsBatch,
   updateAssetsBatch,
-  listFileKeys,
   getAssetLibrarySummary,
 } from "@server/crud/asset";
 import { ok, failCode } from "@server/core/response";
@@ -49,6 +46,12 @@ function handleAssetError(error: unknown): Response | null {
   }
   if (error.code === "folder_not_found") {
     return failCode(404, "assets.folder_not_found");
+  }
+  if (error.code === "folder_name_conflict") {
+    return failCode(409, "assets.folder_name_conflict");
+  }
+  if (error.code === "folder_depth_exceeded") {
+    return failCode(422, "assets.folder_depth_exceeded");
   }
   return failCode(404, "assets.asset_not_found");
 }
@@ -80,12 +83,8 @@ router.post("/api/assets/folders", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = folderCreateSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
@@ -98,33 +97,16 @@ router.post("/api/assets/folders", async (c) => {
   }
 });
 
-router.get("/api/assets/folders/:id", async (c) => {
-  const request = c.req.raw;
-  const auth = await authenticateRequest(request);
-  if ("error" in auth) return auth.error;
-
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return failCode(400, "assets.invalid_folder_id");
-
-  const folder = await getFolder(auth.user.id, id);
-  if (!folder) return failCode(404, "assets.folder_not_found");
-  return c.json(ok(folder));
-});
-
 router.put("/api/assets/folders/:id", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return failCode(400, "assets.invalid_folder_id");
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "assets.invalid_folder_id");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = folderUpdateSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
@@ -142,8 +124,8 @@ router.delete("/api/assets/folders/:id", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return failCode(400, "assets.invalid_folder_id");
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "assets.invalid_folder_id");
 
   try {
     const result = await deleteFolder(auth.user.id, id);
@@ -163,15 +145,24 @@ router.get("/api/assets/items", async (c) => {
   const folderIdRaw = c.req.query("folder_id");
   const cursor = c.req.query("cursor") ?? undefined;
   const limitRaw = c.req.query("limit");
-  const folderId = folderIdRaw ? parseInt(folderIdRaw, 10) : undefined;
-  if (folderId !== undefined && isNaN(folderId)) return failCode(400, "assets.invalid_folder_id");
+  let folderId: number | undefined;
+  if (folderIdRaw) {
+    const parsedFolderId = parsePositiveInt(folderIdRaw);
+    if (parsedFolderId === null) return failCode(400, "assets.invalid_folder_id");
+    folderId = parsedFolderId;
+  }
 
-  // limit 经 zod 校验：NaN 会穿透 Math.min 钳制直达 Prisma take 变成 500，必须在入口拦成 422
+  // cursor 必须是 <毫秒时间戳>_<正整数 id> 严格形态，非法游标在入口拦成 422
+  if (cursor !== undefined && cursor !== "" && !parseSharedAssetCursor(cursor)) {
+    return failCode(422, "common.invalid_request");
+  }
+
+  // limit 严格正整数：NaN/小数/十六进制等不允许静默穿透进 Prisma take
   let limit: number | undefined;
   if (limitRaw) {
-    const parsedLimit = z.coerce.number().int().positive().safeParse(limitRaw);
-    if (!parsedLimit.success) return failCode(422, "common.invalid_request");
-    limit = parsedLimit.data;
+    const parsedLimit = parsePositiveInt(limitRaw);
+    if (parsedLimit === null) return failCode(422, "common.invalid_request");
+    limit = parsedLimit;
   }
 
   const result = await getAssets({
@@ -187,27 +178,13 @@ router.get("/api/assets/items", async (c) => {
   return c.json(ok({ items: result.items, total: result.total, nextCursor: result.nextCursor }));
 });
 
-router.get("/api/assets/items/file-keys", async (c) => {
-  const request = c.req.raw;
-  const auth = await authenticateRequest(request);
-  if ("error" in auth) return auth.error;
-
-  const scope = c.req.query("scope") ?? "personal";
-  const keys = await listFileKeys(auth.user.id, scope);
-  return c.json(ok(keys));
-});
-
 router.post("/api/assets/items", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = assetCreateSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
@@ -222,30 +199,13 @@ router.post("/api/assets/items", async (c) => {
   }
 });
 
-router.get("/api/assets/items/:id", async (c) => {
-  const request = c.req.raw;
-  const auth = await authenticateRequest(request);
-  if ("error" in auth) return auth.error;
-
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return failCode(400, "assets.invalid_asset_id");
-
-  const item = await getAsset(auth.user.id, id);
-  if (!item) return failCode(404, "assets.asset_not_found");
-  return c.json(ok(item));
-});
-
 router.put("/api/assets/items/batch", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = assetBatchUpdateSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
@@ -263,15 +223,11 @@ router.put("/api/assets/items/:id", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return failCode(400, "assets.invalid_asset_id");
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "assets.invalid_asset_id");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = assetUpdateSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
@@ -289,12 +245,8 @@ router.delete("/api/assets/items/batch", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = assetBatchDeleteSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
@@ -313,12 +265,8 @@ router.delete("/api/assets/items/by-file-keys", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = assetDeleteByFileKeysSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
@@ -331,33 +279,13 @@ router.delete("/api/assets/items/by-file-keys", async (c) => {
   }
 });
 
-router.delete("/api/assets/items/:id", async (c) => {
-  const request = c.req.raw;
-  const auth = await authenticateRequest(request);
-  if ("error" in auth) return auth.error;
-
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return failCode(400, "assets.invalid_asset_id");
-
-  try {
-    const result = await deleteAsset(auth.user.id, id);
-    return c.json(ok({ counters: result.counters }));
-  } catch (error) {
-    return handleAssetError(error) ?? failCode(500, "common.internal_error");
-  }
-});
-
 router.post("/api/assets/items/batch", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   // 超出上限时给出可直接行动的提示，而不是笼统的「请求参数不合法」
   if (Array.isArray(body) && body.length > ASSET_BATCH_LIMIT) {

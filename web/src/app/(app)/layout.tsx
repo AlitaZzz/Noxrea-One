@@ -8,30 +8,14 @@
  */
 "use client";
 
-import { useEffect } from "react";
-
-import { initializeSession } from "@/entities/user";
-import { setAppLanguage } from "@/lib/i18n/config";
+import { useSessionBootstrap } from "@/entities/user";
 
 export default function AppLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    let cancelled = false;
-    const init = async () => {
-      const user = await initializeSession();
-      // 取不到用户不在此跳转：token 失效走 401 拦截器，网络故障由页面自行降级
-      if (cancelled || !user) return;
-      // 账号语言是权威值：登录后覆盖本地 cookie 记录，下次进站首帧即对
-      setAppLanguage(user.language === "en" ? "en" : "zh");
-    };
-    void init();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  useSessionBootstrap();
 
   return <>{children}</>;
 }

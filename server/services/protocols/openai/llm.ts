@@ -63,7 +63,7 @@ export class OpenAiLlmProtocol implements ProtocolService {
 }
 
 /** 把单个 OpenAI tool_call 结构规范化为 ProtocolToolCall */
-export function parseToolCall(call: Record<string, unknown>): ProtocolToolCall | null {
+function parseToolCall(call: Record<string, unknown>): ProtocolToolCall | null {
   const fn = call?.function as Record<string, unknown> | undefined;
   const name = fn?.name;
   if (typeof name !== "string" || !name) return null;

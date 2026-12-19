@@ -18,7 +18,8 @@ const { fetchVideoPreviews, readMediaError, networkError, resolveMediaUrlString 
   resolveMediaUrlString: vi.fn((url: string) => Promise.resolve(url)),
 }));
 
-vi.mock("@/features/canvas/api/file-api", () => ({
+vi.mock("@/features/canvas/api/file-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/canvas/api/file-api")>()),
   fetchVideoPreviews,
   readMediaError,
   networkError,

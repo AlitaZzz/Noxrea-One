@@ -39,5 +39,3 @@ export function MoveIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default MoveIcon;

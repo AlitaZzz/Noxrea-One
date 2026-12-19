@@ -2,6 +2,11 @@
  * 模型供应商配置 CRUD。
  * 管理 API 供应商、模型能力与配置项的读写，并处理配置 JSON 字段的反序列化。
  */
+import {
+  DEFAULT_PROVIDER_PROTOCOL,
+  type ModelCapability,
+  type ProviderProtocol,
+} from "@leosa/shared/model-config";
 import { prisma } from "@server/core/database/client";
 import { stringifyJson, parseJsonArray } from "./json-column";
 
@@ -38,7 +43,7 @@ export async function createProvider(data: {
   name: string;
   baseUrl: string;
   apiKey?: string;
-  protocol?: string;
+  protocol?: ProviderProtocol;
 }) {
   const provider = await prisma.modelProvider.create({
     data: {
@@ -46,7 +51,7 @@ export async function createProvider(data: {
       name: data.name,
       baseUrl: data.baseUrl,
       apiKey: data.apiKey ?? "",
-      protocol: data.protocol ?? "openai",
+      protocol: data.protocol ?? DEFAULT_PROVIDER_PROTOCOL,
     },
     include: { models: true },
   });
@@ -60,7 +65,7 @@ export async function updateProvider(
     name?: string;
     baseUrl?: string;
     apiKey?: string;
-    protocol?: string;
+    protocol?: ProviderProtocol;
   }
 ) {
   const existing = await prisma.modelProvider.findFirst({ where: { id, userId } });
@@ -90,7 +95,7 @@ export async function deleteProvider(id: number, userId: number) {
 export async function addModel(
   providerId: number,
   userId: number,
-  data: { name: string; capabilities?: string[] }
+  data: { name: string; capabilities?: ModelCapability[] }
 ) {
   const provider = await prisma.modelProvider.findFirst({ where: { id: providerId, userId } });
   if (!provider) return null;
@@ -108,9 +113,9 @@ export async function addModel(
   };
 }
 
-export async function deleteModel(modelId: number, userId: number) {
+export async function deleteModel(providerId: number, modelId: number, userId: number) {
   return prisma.modelInfo.deleteMany({
-    where: { id: modelId, provider: { userId } },
+    where: { id: modelId, providerId, provider: { userId } },
   });
 }
 
@@ -119,7 +124,7 @@ export async function batchSetModels(
   userId: number,
   models: Array<{
     name: string;
-    capabilities?: string[];
+    capabilities?: ModelCapability[];
   }>
 ) {
   const provider = await prisma.modelProvider.findFirst({ where: { id: providerId, userId } });
@@ -145,12 +150,13 @@ export async function batchSetModels(
 }
 
 export async function updateModelCapability(
+  providerId: number,
   modelId: number,
   userId: number,
-  capabilities: string[]
+  capabilities: ModelCapability[]
 ) {
   const existing = await prisma.modelInfo.findFirst({
-    where: { id: modelId, provider: { userId } },
+    where: { id: modelId, providerId, provider: { userId } },
   });
   if (!existing) return null;
 

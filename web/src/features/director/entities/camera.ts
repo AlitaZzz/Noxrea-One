@@ -61,7 +61,6 @@ export class CameraEntity extends Entity {
   height = 0.2;
   _roll = 0;
   lookTarget = new THREE.Vector3(0, 0, -1);
-  labelEl: HTMLElement | null = null;
 
   constructor(name: string, opts: CameraEntityOpts = {}) {
     const root = new THREE.Group();

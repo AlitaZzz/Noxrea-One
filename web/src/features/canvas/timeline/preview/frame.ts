@@ -4,7 +4,7 @@
  * - 画框：预览区内容盒内按合成比例 `contain` 并居中；一条边贴满可用区域。
  * - backing：画框 CSS 尺寸 × 有效缩放，受 DPR、长边 2560 与总像素 4,000,000 约束。
  */
-import { normalizeResizeWidth } from "@leosa/shared/media-tiers";
+import { isPositiveFinite } from "@/lib/utils/number";
 
 export interface PreviewFrameRect {
   x: number;
@@ -90,17 +90,11 @@ export function capVisualSamplingSize(
   return { width: cappedWidth, height: cappedHeight };
 }
 
-export interface PreviewImageRequest {
-  width: number;
-  height: number;
-  thumbnail: boolean;
-}
-
 const PREVIEW_MAX_DPR = 2;
 export const PREVIEW_MAX_LONG_EDGE = 2560;
 export const PREVIEW_MAX_PIXELS = 4_000_000;
-export const PREVIEW_ZOOM_MIN = 0.25;
-export const PREVIEW_ZOOM_MAX = 16;
+const PREVIEW_ZOOM_MIN = 0.25;
+const PREVIEW_ZOOM_MAX = 16;
 export const PREVIEW_ZOOM_PRESETS = [0.25, 0.5, 0.75, 1, 1.5, 2] as const;
 
 export interface PreviewViewState {
@@ -110,10 +104,6 @@ export interface PreviewViewState {
 }
 
 export const PREVIEW_FIT_VIEW: Readonly<PreviewViewState> = { zoom: 1, panX: 0, panY: 0 };
-
-function isPositiveFinite(value: number): boolean {
-  return Number.isFinite(value) && value > 0;
-}
 
 /**
  * 内容盒内按源比例 contain 并居中的矩形（预览画框、引擎绘制与导出共用）；
@@ -149,13 +139,13 @@ export function previewFrameRect(
   return containRect(stageWidth, stageHeight, compositeWidth, compositeHeight);
 }
 
-export function clampPreviewZoom(zoom: number): number {
+function clampPreviewZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;
   return Math.min(PREVIEW_ZOOM_MAX, Math.max(PREVIEW_ZOOM_MIN, zoom));
 }
 
 /** 平移上限：缩放后的画布矩形必须始终覆盖视口中心。 */
-export function previewPanLimits(
+function previewPanLimits(
   stageWidth: number,
   stageHeight: number,
   frameWidth: number,
@@ -269,34 +259,4 @@ export function previewBackingSize(
     }
   }
   return { width, height };
-}
-
-/**
- * 图片 `?w=` 请求档位（10.15.4.1.5）：
- * `target = min(sourceWidth, round(显示宽度))`，向上取档且不超过源宽；
- * `target >= sourceWidth` 时请求原图。解码高度按源比例取整。
- */
-export function previewImageRequest(
-  sourceWidth: number,
-  sourceHeight: number,
-  displayWidth: number,
-): PreviewImageRequest {
-  const safeWidth = isPositiveFinite(sourceWidth) ? Math.max(1, Math.round(sourceWidth)) : 1;
-  const safeHeight = isPositiveFinite(sourceHeight) ? Math.max(1, Math.round(sourceHeight)) : 1;
-  if (!isPositiveFinite(displayWidth)) {
-    return { width: safeWidth, height: safeHeight, thumbnail: false };
-  }
-  const target = Math.min(safeWidth, Math.max(1, Math.round(displayWidth)));
-  if (target >= safeWidth) {
-    return { width: safeWidth, height: safeHeight, thumbnail: false };
-  }
-  const tier = normalizeResizeWidth(target);
-  if (tier > safeWidth) {
-    return { width: safeWidth, height: safeHeight, thumbnail: false };
-  }
-  return {
-    width: tier,
-    height: Math.max(1, Math.round((tier * safeHeight) / safeWidth)),
-    thumbnail: true,
-  };
 }

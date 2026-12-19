@@ -5,26 +5,12 @@
  */
 "use client";
 
-import { useEffect } from "react";
-
-import { initializeSession } from "@/entities/user";
+import { useSessionBootstrap } from "@/entities/user";
 import { AdminShell } from "@/features/admin";
 import { SettingsModal, UserMenuPopover } from "@/features/auth";
-import { setAppLanguage } from "@/lib/i18n/config";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
-  useEffect(() => {
-    let cancelled = false;
-    const init = async () => {
-      const user = await initializeSession();
-      if (cancelled || !user) return;
-      setAppLanguage(user.language === "en" ? "en" : "zh");
-    };
-    void init();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  useSessionBootstrap();
 
   return (
     <AdminShell accountMenu={UserMenuPopover} accountSettings={SettingsModal}>

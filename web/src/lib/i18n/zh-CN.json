@@ -28,6 +28,8 @@
     "collapse": "收起",
     "cancel": "取消",
     "confirm": "确认",
+    "submit": "提交",
+    "withCount": "{{label}}（{{count}}）",
     "play": "播放",
     "pause": "暂停",
     "stop": "停止",
@@ -42,10 +44,6 @@
     "undo": "撤销",
     "redo": "重做",
     "name": "名称",
-    "generate": "生成",
-    "model": "模型",
-    "size": "尺寸",
-    "results": "结果",
     "frame": "帧",
     "reference": "参考",
     "refImageLabel": "图片{{index}}",
@@ -55,14 +53,24 @@
     "uploading": "正在上传...",
     "verifying": "正在校验...",
     "generating": "生成中...",
-    "enabled": "已启用",
-    "available": "可用（点击启用）",
     "saved": "已保存",
     "zoom": "缩放",
-    "fit": "适应屏幕",
     "noData": "暂无数据",
     "processing": "处理中...",
-    "statusFailed": "失败"
+    "statusFailed": "失败",
+    "loading": "加载中",
+    "clear": "清除",
+    "clearInput": "清除输入",
+    "color": "颜色",
+    "increaseValue": "增加数值",
+    "decreaseValue": "减少数值",
+    "resetToDefault": "重置为默认值",
+    "dragToAdjust": "拖动调整数值",
+    "breadcrumb": "面包屑导航",
+    "more": "更多",
+    "sidebarTitle": "侧边栏",
+    "sidebarMobileDescription": "显示移动端侧边栏。",
+    "toggleSidebar": "切换侧边栏"
   },
   "media": {
     "mute": "静音",
@@ -111,8 +119,6 @@
   "canvas": {
     "sidebar": "画布",
     "sidebarDescription": "浏览画布中的元素和资产。",
-    "openSidebar": "打开侧边栏",
-    "closeSidebar": "收起侧边栏",
     "panel": "面板",
     "tab": {
       "elements": "画布元素",
@@ -120,7 +126,6 @@
     },
     "empty": "画布为空，添加节点开始创作吧",
     "searchPlaceholder": "搜索节点...",
-    "total": "共 {{n}} 个节点",
     "nodesCount": "个节点",
     "minimap": {
       "show": "显示小地图",
@@ -143,8 +148,7 @@
     "presetRemoved": "预设已移除",
     "entering": "正在进入画布",
     "enteringSub": "建立会话 · 恢复内容 · 同步模型",
-    "agentThinking": "thinking",
-    "agentRestoring": "restoring canvas…",
+    "enteringAria": "{{entering}}，{{sub}}",
     "selection": {
       "count": "{{count}} 个节点"
     },
@@ -170,7 +174,6 @@
     "groupWithCount": "编组 {{count}}个节点",
     "groupNamedWithCount": "{{label}} · {{count}}个节点",
     "groupColor": "颜色",
-    "groupColorDefault": "默认",
     "director": "导演台",
     "timeline": "时间线",
     "directorDesc": "3D空间搭建场景并进行多视角截图",
@@ -203,12 +206,23 @@
     "previewFullscreen": "预览",
     "previewPrev": "上一张",
     "previewNext": "下一张",
-    "previewDownload": "下载当前图片",
     "panorama": "全景",
     "panoramaViewSuffix": " (全景 {{view}})",
     "captureFrame": "抽帧",
     "detachAudio": "分离音频",
-    "detachAudioNoTrack": "该视频无音轨"
+    "detachAudioNoTrack": "该视频无音轨",
+    "previewTitle": "媒体预览",
+    "previewDescription": "预览媒体，使用方向键浏览。",
+    "previewClose": "关闭预览",
+    "previewDownloadMedia": "下载媒体",
+    "inspector": {
+      "auto": "自动",
+      "default": "默认",
+      "position": "位置",
+      "rawJson": "原始 JSON",
+      "size": "尺寸",
+      "type": "类型"
+    }
   },
   "generation": {
     "failed": "生成失败，请检查模型配置和网络连接",
@@ -218,15 +232,11 @@
     "imageFailed": "图片生成失败",
     "videoFailed": "视频生成失败",
     "showDetail": "详情",
-    "connectUpstream": "连接上游节点以收集生成输入",
-    "askAi": "询问 AI...",
-    "aspectRatio": "宽高比",
     "promptPlaceholder": "描述你想要生成的图片...",
     "promptPlaceholderVideo": "描述你想要生成的视频...",
     "promptPlaceholderText": "输入提示词，AI 将生成文本内容..."
   },
   "modelConfig": {
-    "title": "模型配置",
     "apiSettings": "API 设置",
     "apiSettingsDescription": "管理供应商、API 密钥和可用模型。",
     "providers": "供应商",
@@ -235,7 +245,6 @@
     "providerAdded": "供应商已添加",
     "fetchModels": "拉取模型",
     "modelsFetched": "模型已拉取",
-    "fetchModelsFailed": "拉取模型失败",
     "noProviders": "暂无供应商",
     "noModels": "暂无模型",
     "noProvidersDesc": "添加供应商以开始使用",
@@ -286,17 +295,14 @@
     "deleteModel": "删除模型"
   },
   "project": {
-    "title": "项目",
     "new": "新建项目",
     "delete": "删除项目",
     "all": "全部项目",
-    "none": "暂无项目",
     "home": "首页",
-    "rename": "重命名",
     "untitled": "未命名",
+    "defaultName": "项目 {{n}}",
     "setCover": "设置封面",
-    "deleteConfirm": "删除「{{name}}」后将无法继续访问，项目中的生成内容也会被全部删除，且不可恢复。确定要删除吗？",
-    "deleteBatch": "删除选中的 {{count}} 个项目后将无法继续访问，其中的生成内容也会被全部删除，且不可恢复。确定要删除吗？"
+    "deleteConfirm": "删除「{{name}}」后将无法继续访问，项目中的生成内容也会被全部删除，且不可恢复。确定要删除吗？"
   },
   "auth": {
     "logout": "退出登录",
@@ -312,12 +318,12 @@
     "saveChanges": "保存修改",
     "clickUpload": "点击上传",
     "cropAvatar": "裁剪头像",
-    "sessionExpired": "登录已过期，请重新登录",
     "keepBlank": "留空保持不变",
     "nothingToSave": "无可保存内容",
     "saveFailed": "保存失败",
     "avatarSaved": "头像已保存",
     "avatarFailed": "头像保存失败",
+    "avatarLoadFailed": "头像图片加载失败",
     "login": {
       "title": "登录",
       "subtitle": "欢迎回到 {{name}}",
@@ -327,8 +333,6 @@
       "password": "密码",
       "usernamePlaceholder": "请输入用户名",
       "passwordPlaceholder": "请输入密码",
-      "noAccount": "还没有账号？",
-      "hasAccount": "已有账号？",
       "registerNow": "立即注册",
       "loginNow": "立即登录",
       "createAccount": "创建账号",
@@ -342,14 +346,12 @@
   },
   "asset": {
     "title": "资产管理",
-    "spaces": "资产空间",
+    "untitled": "未命名",
     "spacePersonal": "个人资产库",
-    "spaceReusable": "系统资产库",
     "search": "搜索资产...",
     "uncategorized": "待分类资产",
     "showParentFolders": "显示父级文件夹",
     "create": "新建",
-    "batchDelete": "批量删除",
     "deleteConfirm": "删除「{{name}}」后将永久删除该资产，且不可恢复。确定要删除吗？",
     "batchDeleteWarn": "删除选中的 {{count}} 项资产将永久删除这些资产，且不可恢复。确定要删除吗？",
     "moveTo": "移动到",
@@ -357,19 +359,10 @@
     "folderSearchPlaceholder": "搜索文件夹...",
     "changeType": "修改类型",
     "empty": "暂无资产",
-    "send": "发送到画布",
-    "changeCover": "修改封面",
     "rename": "重命名",
-    "name": "资产名称",
-    "namePlaceholder": "输入资产名称",
-    "nameRequired": "请输入资产名称",
     "type": "资产类型",
     "typePlaceholder": "请选择类型",
-    "cover": "封面图片",
-    "description": "描述信息",
-    "descPlaceholder": "输入资产描述...",
     "uploadTitle": "上传资产",
-    "dropUpload": "拖放文件或点击上传",
     "formatPrefix": "支持",
     "formatSize": "单个文件不超过 {{limit}} MB",
     "formatGroupImage": "图片",
@@ -480,13 +473,9 @@
     "title": "标注",
     "suffix": " (标注)",
     "color": "颜色",
-    "brushSize": "笔刷大小",
     "textPlaceholder": "输入文字",
     "undo": "撤销",
     "redo": "重做",
-    "save": "保存",
-    "cancel": "取消",
-    "saving": "保存中",
     "mode": {
       "brush": "画笔",
       "rect": "矩形",
@@ -496,7 +485,6 @@
   "panorama": {
     "reset": "重置视角",
     "screenshot": "截图",
-    "multiScreenshot": "多视角截图",
     "view4": "四视角截图",
     "view8": "八视角截图",
     "view12": "十二视角截图",
@@ -504,16 +492,12 @@
     "viewRight": "右侧",
     "viewBack": "后方",
     "viewLeft": "左侧",
-    "exit": "退出全景",
     "aspect": "画面比例",
     "aspectOriginal": "默认（原始比例）",
-    "toggleGrid": "三分构图线",
-    "notEquirect": "该图片可能不是标准全景图（建议 2:1），仍要浏览吗？"
+    "toggleGrid": "三分构图线"
   },
   "crop": {
     "reset": "重置",
-    "confirm": "确认",
-    "cancel": "取消",
     "processing": "正在裁剪视频...",
     "suffix": " (裁剪 {{size}})",
     "aspect": {
@@ -535,9 +519,7 @@
     "bulletList": "无序列表",
     "orderedList": "有序列表",
     "blockquote": "引用",
-    "horizontalRule": "横线",
-    "undo": "撤销",
-    "redo": "重做"
+    "horizontalRule": "横线"
   },
   "shortcuts": {
     "title": "快捷键",
@@ -577,15 +559,13 @@
   },
   "drop": {
     "upload": "拖放文件或点击上传",
-    "video": "拖放视频或点击上传",
-    "audio": "拖放音频或点击上传"
+    "video": "拖放视频或点击上传"
   },
   "capture": {
     "currentFrame": "自定义",
     "firstFrame": "首帧",
     "lastFrame": "尾帧",
     "processing": "正在捕获帧...",
-    "confirm": "截取",
     "loading": "正在生成帧序列...",
     "unavailable": "无法生成帧序列预览",
     "truncated": "源视频数据不完整：标称 {{declared}}，实际仅 {{actual}} 可解码，超出部分已损坏"
@@ -623,7 +603,6 @@
     "uploadFailedAll": "全部文件上传失败",
     "uploadRetry": "重试",
     "uploadDiscard": "移除",
-    "uploadRetryHint": "可在节点上点击重试",
     "dropToAdd": "释放以添加文件",
     "unsupportedType": "不支持的文件类型，仅支持图片、视频和音频",
     "ignoredSome": "已忽略部分不支持的文件，仅支持图片、视频和音频",
@@ -901,7 +880,12 @@
     "charLabels": "角色标签",
     "ground": "地面",
     "opacity": "透明度",
-    "height": "高度"
+    "height": "高度",
+    "panoClear": "清除全景图",
+    "panoLoadFailed": "全景图加载失败",
+    "auto": "自动",
+    "pov": "机位画面",
+    "fovValue": "视野 {{fov}}°"
   },
   "error": {
     "unknown": "未知错误",
@@ -960,7 +944,8 @@
       "password_required": "请输入密码",
       "username_length": "用户名需为 3-50 个字符",
       "password_length": "密码至少 6 位",
-      "preference_failed": "偏好设置保存失败"
+      "preference_failed": "偏好设置保存失败",
+      "password_too_long": "密码过长（最多 72 字节）"
     },
     "model_config": {
       "invalid_provider_id": "供应商 ID 非法",
@@ -1074,7 +1059,6 @@
       "timeout": "调用服务商超时，请稍后重试",
       "poll_timeout": "等待服务商返回结果超时，请稍后重试",
       "network_error": "无法连接服务商，请检查网络后重试",
-      "zombie_timeout": "任务长时间无进展，已达最大重试次数，请重新发起生成",
       "upstream_http_error": "服务商返回错误，请稍后重试",
       "cancelled": "任务已取消",
       "missing_provider_id": "任务缺少供应商配置",
@@ -1085,7 +1069,6 @@
       "submission_uncertain": "已提交给服务商但无法确认是否受理，为避免重复提交已停止重试",
       "download_failed": "生成结果下载失败",
       "interrupted_retry_exhausted": "任务多次执行中断，重试预算已耗尽，请重新发起生成",
-      "interrupted_no_resubmit": "任务执行中断，为避免重复提交已停止重试",
       "reference_unavailable": "参考素材无法读取或已失效，请重新上传后重试"
     },
     "agent": {
@@ -1112,7 +1095,9 @@
       "duplicate_file_key": "该素材已在资产库中",
       "invalid_file_key": "素材引用格式非法，请重新上传",
       "uncategorized_folder_protected": "「待分类资产」目录不可修改或删除",
-      "batch_too_large": "一次最多提交 {{limit}} 个素材，请分批上传"
+      "batch_too_large": "一次最多提交 {{limit}} 个素材，请分批上传",
+      "folder_name_conflict": "同级目录下已存在同名目录",
+      "folder_depth_exceeded": "目录最多支持两层"
     },
     "models": {
       "fetch_failed": "拉取模型列表失败",
@@ -1126,7 +1111,8 @@
       "upstream_rate_limited": "上游接口触发限流（{{host}}），请稍后重试",
       "upstream_server_error": "上游服务异常（{{host}}，HTTP {{status}}）",
       "upstream_fetch_failed": "上游返回错误（{{host}}，HTTP {{status}}）",
-      "upstream_unreachable": "无法连接上游服务 {{host}}，请检查网络或地址是否正确"
+      "upstream_unreachable": "无法连接上游服务 {{host}}，请检查网络或地址是否正确",
+      "upstream_invalid_response": "上游返回的模型列表格式异常（{{host}}）"
     }
   },
   "timeline": {
@@ -1370,7 +1356,8 @@
         "add": "在播放头添加{{label}}关键帧",
         "remove": "删除播放头处的{{label}}关键帧",
         "outside": "播放头不在片段内，动画属性暂不可编辑。"
-      }
+      },
+      "sliderLabel": "{{label}}滑杆"
     },
     "preview": {
       "stage": "预览编辑区",
@@ -1379,8 +1366,6 @@
       "pause": "暂停",
       "playFailed": "播放无法开始。",
       "audioUnavailable": "音频不可用，预览将静音播放。",
-      "sourceError": "素材 {{label}} 无法预览。",
-      "sourceBusy": "素材 {{label}} 的预览图生成繁忙，稍后会重试。",
       "sourceProcessing": "素材 {{label}} 的视频代理处理中，暂不可预览。",
       "sourceProcessingHint": "结构编辑可继续；代理就绪后会自动显示画面。",
       "sourceFailed": "素材 {{label}} 的视频代理处理失败。",
@@ -1390,7 +1375,6 @@
       "blockedUnavailable": "当前素材暂不可预览，播放已暂停。",
       "blockedAudio": "音频源暂不可用，播放已暂停。",
       "dismissBlocked": "关闭播放提示",
-      "dismissError": "关闭提示",
       "exporting": "正在导出",
       "mute": "静音预览监听",
       "unmute": "取消静音预览监听",
@@ -1488,8 +1472,6 @@
         "space": "空格",
         "left": "←",
         "right": "→",
-        "shiftLeft": "Shift+←",
-        "shiftRight": "Shift+→",
         "home": "Home",
         "end": "End",
         "s": "S",
@@ -1504,7 +1486,6 @@
         "drag": "拖拽",
         "modA": "{{mod}}+A",
         "modZ": "{{mod}}+Z",
-        "modShiftZ": "{{mod}}+Shift+Z",
         "redo": "{{mod}}+Shift+Z / {{mod}}+Y",
         "modClick": "{{mod}} / Shift+点击"
       }
@@ -1668,7 +1649,20 @@
     "common": {
       "unlimited": "不限量",
       "retry": "重试",
-      "backToStudio": "返回创作台"
+      "backToStudio": "返回创作台",
+      "gcResult": {
+        "ok": "成功",
+        "partial": "部分成功",
+        "failed": "失败"
+      }
+    },
+    "pagination": {
+      "summary": "显示 {{start}}–{{end}} 条，共 {{total}} 条",
+      "page": "第 {{page}} / {{totalPages}} 页",
+      "pageSize": "每页条数",
+      "pageSizeOption": "{{size}} 条 / 页",
+      "prev": "上一页",
+      "next": "下一页"
     },
     "errors": {
       "loadFailed": "加载失败",
@@ -1807,14 +1801,6 @@
       "noLastLogin": "从未登录",
       "emptyTitle": "没有匹配的用户",
       "emptyDesc": "请调整搜索或筛选条件",
-      "pagination": {
-        "summary": "显示 {{start}}–{{end}} 条，共 {{total}} 条",
-        "page": "第 {{page}} / {{totalPages}} 页",
-        "pageSize": "每页条数",
-        "pageSizeOption": "{{size}} 条 / 页",
-        "prev": "上一页",
-        "next": "下一页"
-      },
       "disableConfirm": {
         "title": "禁用用户 @{{username}}？",
         "content": "禁用后该用户将无法登录，已签发的会话令牌立即失效。历史项目与文件数据保持不变，可随时重新启用。",
@@ -1866,7 +1852,8 @@
         "revokeConfirmTitle": "吊销 @{{username}} 的全部会话？",
         "revokeConfirmContent": "将该用户的 tokenVersion 递增 1，所有已签发令牌在下一个请求即失效，需要重新登录。",
         "revokeConfirm": "吊销会话",
-        "fileCountLabel": "文件对象"
+        "fileCountLabel": "文件对象",
+        "refreshFailed": "刷新用户详情失败，当前显示上次获取的数据，请重试"
       },
       "ofQuota": "配额 {{quota}}"
     },
@@ -1910,7 +1897,6 @@
         "timeout": "请求超时",
         "poll_timeout": "轮询超时",
         "network_error": "网络错误",
-        "zombie_timeout": "长时间无进展",
         "upstream_http_error": "服务商返回错误",
         "cancelled": "任务已取消",
         "missing_provider_id": "缺少供应商配置",
@@ -1921,7 +1907,6 @@
         "submission_uncertain": "提交结果不确定",
         "download_failed": "结果下载失败",
         "interrupted_retry_exhausted": "中断重试耗尽",
-        "interrupted_no_resubmit": "中断后放弃重试",
         "reference_unavailable": "参考素材不可用"
       },
       "summary": {
@@ -1930,7 +1915,7 @@
         "generatedAt": "统计截至 {{time}}",
         "loadFailed": "加载统计失败，请重试",
         "total": "任务总数",
-        "failureTitle": "失败分类（Top 10）",
+        "failureTitle": "失败分类（Top {{limit}}）",
         "noFailures": "当前范围内没有失败任务",
         "uncategorized": "未分类"
       },
@@ -1953,14 +1938,6 @@
       "duration": {
         "hoursMinutes": "{{hours}} 小时 {{minutes}} 分",
         "minutesSeconds": "{{minutes}} 分 {{seconds}} 秒"
-      },
-      "pagination": {
-        "summary": "显示 {{start}}–{{end}} 条，共 {{total}} 条",
-        "page": "第 {{page}} / {{totalPages}} 页",
-        "pageSize": "每页条数",
-        "pageSizeOption": "{{size}} 条 / 页",
-        "prev": "上一页",
-        "next": "下一页"
       },
       "detail": {
         "loading": "正在加载任务详情…",
@@ -2594,10 +2571,7 @@
         "gcRunsFailed": "失败（failed）",
         "gcReclaimed": "累计回收字节数",
         "gcLastRun": "最近一次运行",
-        "gcLastRunUnknown": "未知（进程重启后尚未运行）",
-        "gcResultOk": "成功",
-        "gcResultPartial": "部分成功",
-        "gcResultFailed": "失败"
+        "gcLastRunUnknown": "未知（进程重启后尚未运行）"
       },
       "storage": {
         "title": "存储与启动探测",
@@ -2663,13 +2637,6 @@
         "gcRunsPartial": "部分",
         "gcRunsFailed": "失败",
         "gcReclaimed": "回收"
-      },
-      "gc": {
-        "result": {
-          "ok": "成功",
-          "partial": "部分成功",
-          "failed": "失败"
-        }
       },
       "topUsers": {
         "title": "按用户用量排行",
@@ -3043,7 +3010,8 @@
         "discardContent": "关闭后，功能提示词正文的未保存修改将丢失。",
         "discardConfirm": "放弃修改",
         "keepEditing": "继续编辑"
-      }
+      },
+      "duplicateLabelSuffix": "（副本）"
     }
   }
 }

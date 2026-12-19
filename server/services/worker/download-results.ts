@@ -45,7 +45,7 @@ export interface DownloadOutcome {
  * 剪枝只针对**已完成**的候选：取字节/落盘失败的候选不登记，后续同串候选仍可重试
  * （若在尝试前就登记，剪枝会把一次失败固化成不可重试，错误地丢掉可恢复的产物）。
  */
-export async function downloadResultsWithHeartbeat(
+async function downloadResultsWithHeartbeat(
   taskId: string,
   userId: number,
   urls: string[],

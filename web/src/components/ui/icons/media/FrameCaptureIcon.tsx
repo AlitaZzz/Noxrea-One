@@ -26,5 +26,3 @@ export function FrameCaptureIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default FrameCaptureIcon;

@@ -11,6 +11,10 @@
  */
 "use client";
 
+import {
+  mediaPreviewPollDelay,
+  normalizeMediaPreviewRetryAfterMs,
+} from "@leosa/shared/media-preview";
 import { storageKeyOf } from "@leosa/shared/url";
 import { useCallback, useEffect, useState } from "react";
 
@@ -23,6 +27,7 @@ import {
   type VideoPreviewProxy,
   type VideoPreviewsPayload,
   type VideoPreviewSprite,
+  type VideoPreviewStatus,
 } from "@/features/canvas/api/file-api";
 import { isVideoPreviewsPayload } from "@/features/canvas/api/video-preview-payload";
 import { FRAME_TRACK_WIDTH } from "@/features/canvas/shared/track-metrics";
@@ -32,8 +37,6 @@ import { resolveMediaUrlString } from "@/lib/file-access";
 export interface PreviewError extends MediaRequestError {
   retryable: boolean;
 }
-
-export type VideoPreviewStatus = "pending" | "running" | "ready" | "failed";
 
 export interface VideoProxyPreviewState {
   /** pending = 排队；running = 生成中；ready = 已定论（非 key 源无地址）；failed = 失败 */
@@ -139,9 +142,6 @@ const INITIAL_SPRITE: SpritePreviewState = {
   error: null,
 };
 
-const RETRY_AFTER_FALLBACK_MS = 1_500;
-const POLL_MIN_MS = 1_000;
-const POLL_MAX_MS = 5_000;
 /** 元数据读取超时（ms）：损坏视频可能永久挂起 */
 const META_TIMEOUT = 10_000;
 
@@ -180,18 +180,9 @@ function nextBaseDelay(payload: VideoPreviewsPayload): number | null {
   for (const item of [payload.proxy, payload.sprite]) {
     if (!isPending(item)) continue;
     const value = item.retry_after_ms;
-    delays.push(
-      Number.isFinite(value) && value > 0 ? Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, value)) : RETRY_AFTER_FALLBACK_MS,
-    );
+    delays.push(normalizeMediaPreviewRetryAfterMs(value));
   }
   return delays.length > 0 ? Math.min(...delays) : null;
-}
-
-/** 指数退避 + ±15% 抖动；服务端建议值是起点，不以其为固定节奏 */
-function pollDelay(baseMs: number, attempt: number): number {
-  const exponential = baseMs * 1.5 ** Math.min(attempt, 4);
-  const jittered = exponential * (0.85 + Math.random() * 0.3);
-  return Math.round(Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, jittered)));
 }
 
 /** 预加载雪碧图并读出真实像素尺寸；加载失败返回 null */
@@ -402,7 +393,7 @@ export function useVideoPreviews(videoRef: string): VideoPreviewsState {
       if (baseDelay === null) return;
       timer = setTimeout(() => {
         void run(false);
-      }, pollDelay(baseDelay, pollAttempt++));
+      }, mediaPreviewPollDelay(baseDelay, pollAttempt++));
     };
 
     void run(isRetryRequest);

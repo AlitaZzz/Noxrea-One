@@ -2,8 +2,6 @@
  * Canvas2D 文本绘制：预览栅格化与导出共用。
  * 只消费 `text-layout` 的行盒结果，不重新断行或测量。
  */
-import { fontStack } from "@/lib/fonts";
-
 import type { TimelineTextStyle } from "../model";
 import type {
   TimelineTextColumn,
@@ -12,10 +10,7 @@ import type {
   TimelineTextLine,
   TimelineTextRun,
 } from "./text-layout";
-
-function fontStringOf(style: TimelineTextStyle): string {
-  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize}px ${fontStack(style.fontFamily)}`;
-}
+import { timelineTextFontString } from "./text-style";
 
 function isTransparent(color: string): boolean {
   // 颜色已由 normalizeTimelineTextColor 归一化为 #rrggbb / #rrggbbaa：
@@ -23,7 +18,7 @@ function isTransparent(color: string): boolean {
   return color === "transparent" || (color.length === 9 && color.endsWith("00"));
 }
 
-export function timelineTextBackgroundKey(style: TimelineTextStyle): string {
+function timelineTextBackgroundKey(style: TimelineTextStyle): string {
   return [
     style.backgroundColor,
     style.backgroundPaddingX,
@@ -120,7 +115,7 @@ function drawColumnBackgrounds(
 }
 
 function applyRunStyle(context: CanvasRenderingContext2D, style: TimelineTextStyle): void {
-  context.font = fontStringOf(style);
+  context.font = timelineTextFontString(style);
   (context as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
     `${style.letterSpacing}px`;
   context.fillStyle = style.color;

@@ -33,5 +33,3 @@ export function ConnectNodesIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ConnectNodesIcon;

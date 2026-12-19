@@ -3,14 +3,22 @@
  * 处理生成任务的创建、查询、取消与结果回传等接口。
  */
 import { Hono } from "hono";
+import { z } from "zod";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
 import { taskCreateSchema } from "@server/schemas/task";
 import { createTask, getTask, getTaskTerminalByIds } from "@server/crud/task";
-import { isTerminalTaskStatus } from "@leosa/shared";
+import {
+  GENERATION_COUNT_MAX,
+  GENERATION_COUNT_MIN,
+  TASK_STATUS_BATCH_LIMIT,
+  isTerminalTaskStatus,
+} from "@leosa/shared";
 import { cancelTask, toTerminalState } from "@server/services/tasks/terminal";
 import type { TerminalTaskState } from "@server/services/tasks/terminal-state";
 import { getProvider } from "@server/crud/model-config";
-import { getAllowedFields, normalizeCapability, hostFromBaseUrl, resolveMatchedHost } from "@server/services/model-config";
+import { normalizeCapability } from "@leosa/shared/model-config";
+import { getAllowedFields, hostFromBaseUrl, resolveMatchedHost } from "@server/services/model-config";
 import { taskWatcher } from "@server/services/tasks/watcher";
 import { cancelUpstreamTask } from "@server/services/tasks/upstream-cancel";
 import { reactivateBestEffort, cancelQueuedTask } from "@server/services/worker/queue";
@@ -61,12 +69,8 @@ router.post("/api/generate/task", async (c) => {
     return failRateLimited("common.rate_limited", generateCheck.retryAfterSeconds);
   }
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = taskCreateSchema.safeParse(body);
   if (!parsed.success) {
@@ -145,7 +149,7 @@ router.post("/api/generate/task", async (c) => {
   // 默认值不在此硬编码--需要时由 model-ui.json 模型级 defaults 提供
   // （executor 的 modelDefaults 通道，合并时用户参数优先）
   if (allowedSet.has("n") && typeof config.n === "number") {
-    config.n = Math.max(1, Math.min(4, config.n as number));
+    config.n = Math.max(GENERATION_COUNT_MIN, Math.min(GENERATION_COUNT_MAX, config.n as number));
   }
 
   const prompt = data.prompt ?? (config.prompt as string) ?? "";
@@ -213,7 +217,11 @@ router.on(["POST", "DELETE"], "/api/generate/task/:id/cancel", async (c) => {
   // 终态 no-op 兜底。内部自带 try/catch，失败仅记日志
   await cancelQueuedTask(taskId);
 
-  return c.json(ok(null, "cancelled"));
+  return c.json(ok(null));
+});
+
+const batchStatusBodySchema = z.object({
+  ids: z.array(z.string().min(1)).max(TASK_STATUS_BATCH_LIMIT),
 });
 
 // POST /api/generate/tasks/batch-status
@@ -224,18 +232,13 @@ router.post("/api/generate/tasks/batch-status", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: { ids?: unknown };
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
-  const ids = Array.isArray(body.ids)
-    ? body.ids.filter((v): v is string => typeof v === "string")
-    : [];
+  const parsed = batchStatusBodySchema.safeParse(body);
+  if (!parsed.success) return failCode(422, "common.invalid_request");
+  const ids = parsed.data.ids;
   if (ids.length === 0) return c.json(ok([]));
-  if (ids.length > 100) return failCode(422, "common.invalid_request");
 
   // 归属过滤下推 SQL：只查当前用户的终态行，非本人/非终态行不再拉取+反序列化后丢弃
   const tasks = await getTaskTerminalByIds(ids, { userId: auth.user.id });

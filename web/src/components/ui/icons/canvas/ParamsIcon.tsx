@@ -28,5 +28,3 @@ export function ParamsIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ParamsIcon;

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TreeSelect } from "@/components/ui/tree-select";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
@@ -56,7 +58,7 @@ describe("TreeSelect", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.clear" }));
     expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined);
     expect(screen.queryByRole("tree")).toBeNull();
   });

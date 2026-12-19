@@ -11,7 +11,7 @@ import zhCN from "./zh-CN.json";
 
 export type Lang = "zh" | "en";
 
-export const SUPPORTED_LANGS: Lang[] = ["zh", "en"];
+const SUPPORTED_LANGS: Lang[] = ["zh", "en"];
 
 // 语言持久化在非 httpOnly cookie：服务端根布局可读取并在 SSR 前同步 i18n，
 // 客户端 init 也读同一 cookie —— 两端首帧渲染语言一致，避免水合错配。
@@ -58,6 +58,8 @@ export function syncLanguage(lang: string | undefined) {
 /** 切换语言的唯一入口：换语言的同时写 cookie，保证下次进站首帧即为目标语言 */
 export function setAppLanguage(lang: Lang) {
   void i18n.changeLanguage(lang);
+  // 非 DOM 环境（单元测试 / 后台脚本）只切 i18n，不触碰 cookie
+  if (typeof document === "undefined") return;
   document.cookie = `${LANG_COOKIE}=${lang}; path=/; max-age=31536000; samesite=lax`;
 }
 

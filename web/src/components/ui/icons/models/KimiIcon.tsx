@@ -23,5 +23,3 @@ export function KimiIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default KimiIcon;

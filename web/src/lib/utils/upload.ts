@@ -8,6 +8,8 @@
  * - direct（S3 后端）：逐文件 增量 SHA256 → upload-ticket（秒传短路）→
  *   PUT 预签名 URL → upload-complete（服务端提升复验），字节不经应用服务器。
  */
+import { DERIVED_AUTH_HEADER, type DerivedUploadPurpose } from "@leosa/shared/upload";
+
 import {
   api,
   ApiError,
@@ -22,7 +24,6 @@ import { isAbortError } from "@/lib/file-access/abort";
 import i18n from "@/lib/i18n/config";
 import { captureSession, SessionChangedError } from "@/lib/session-lifecycle";
 import { getUploadMode, invalidateUploadLimits } from "@/lib/upload-formats";
-import { DERIVED_AUTH_HEADER, type DerivedUploadPurpose } from "@/lib/utils/upload-authorization";
 import { computeFileSha256 } from "@/lib/utils/upload-hash";
 
 /** 单个上传失败后的最大重试次数 */
@@ -33,6 +34,15 @@ const PUT_MAX_RETRIES = 2;
 
 /** 直传并发上限：与服务端按用户并发闸门呼应，避免打满排队深度 */
 const DIRECT_CONCURRENCY = 3;
+
+/**
+ * 把上传条目归一为 File：保留真实 MIME，未知类型留空由服务端按内容判定，
+ * 不能伪标成 image/png。
+ */
+export function toUploadFile(blob: Blob, filename: string): File {
+  if (blob instanceof File) return blob;
+  return new File([blob], filename, { type: blob.type || "" });
+}
 
 export interface UploadResult {
   url: string;
@@ -81,7 +91,7 @@ export class UploadBusinessError extends Error {
   /** 服务端错误码（如有）：批次执行层按码执行副作用（如 direct_unavailable 清 limits 缓存） */
   code?: string;
   constructor(detail?: string, code?: string) {
-    super(detail ?? "Upload failed");
+    super(detail ?? i18n.t("error.upload.upload_failed"));
     this.name = "UploadBusinessError";
     this.detail = detail;
     this.code = code;
@@ -191,10 +201,11 @@ export function classifyUploadError(err: unknown): UploadErrorInfo {
   if (err instanceof UnauthorizedError) {
     return { category: "unknown", message: i18n.t("error.session_expired"), retryable: false };
   }
+  // 未归类的异常不透出原始（可能为英文）错误文本，也无可依据的传输语义，不提供重试
   return {
     category: "unknown",
-    message: err instanceof Error ? err.message : i18n.t("error.unknown"),
-    retryable: true,
+    message: i18n.t("error.unknown"),
+    retryable: false,
   };
 }
 

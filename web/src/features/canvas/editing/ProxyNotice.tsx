@@ -10,7 +10,8 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PreviewError, VideoPreviewStatus } from "@/features/canvas/hooks/use-video-previews";
+import type { VideoPreviewStatus } from "@/features/canvas/api/file-api";
+import type { PreviewError } from "@/features/canvas/hooks/use-video-previews";
 
 import { MediaRetryNotice } from "./MediaRetryNotice";
 import { TrackNotice } from "./TrackNotice";

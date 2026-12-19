@@ -27,5 +27,3 @@ export function PanelIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default PanelIcon;

@@ -26,5 +26,3 @@ export function LightingIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default LightingIcon;

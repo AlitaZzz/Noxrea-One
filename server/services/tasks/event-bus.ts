@@ -13,7 +13,7 @@ const globalForBus = globalThis as unknown as {
   __leosaTaskEventBus?: EventEmitter;
 };
 
-export const taskEventBus: EventEmitter =
+const taskEventBus: EventEmitter =
   globalForBus.__leosaTaskEventBus ?? new EventEmitter();
 
 // 订阅者数量 = 挂起的 SSE 连接数，放宽默认 10 的上限避免偶发警告

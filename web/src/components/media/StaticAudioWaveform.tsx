@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { useThemeMode } from "@/components/ui/theme-mode";
 import { drawWaveformBars } from "@/lib/audio-peaks/draw-waveform";
-import { PEAK_BUCKET_SECONDS } from "@/lib/audio-peaks/sample-buckets";
+import { peakBucketSecondsOf } from "@/lib/audio-peaks/sample-buckets";
 import { useAudioPeaks } from "@/lib/audio-peaks/use-audio-peaks";
 import { cn } from "@/lib/utils";
 
@@ -66,7 +66,7 @@ export function StaticAudioWaveform({
       duration: peaks.duration,
       width: cssWidth,
       height: cssHeight,
-      bucketSeconds: PEAK_BUCKET_SECONDS,
+      bucketSeconds: peakBucketSecondsOf(peaks),
       timeAt: (fraction) => fraction * peaks.duration,
       barWidth: BAR_WIDTH,
       barGap: BAR_GAP,

@@ -143,3 +143,17 @@ describe("build（engine）", () => {
     expect(out).toEqual({ mode: "text", aspect_ratio: "16:9" });
   });
 });
+
+describe("build（engine）原型链隔离", () => {
+  it("派生字段查表不命中 constructor，回落 default", () => {
+    const out = build({
+      params: { refMode: "constructor", prompt: "p" },
+      modelName: "agnes-video-2.5",
+      capability: "video",
+      protocol: "openai",
+      baseUrl: "https://api.agnes-ai.cn/v1",
+    });
+
+    expect(out).toEqual({ mode: "text", prompt: "p" });
+  });
+});

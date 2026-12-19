@@ -1,3 +1,4 @@
+import { DEFAULT_UPLOAD_BATCH_MAX_MB } from "@leosa/shared/upload";
 import { existsSync,readFileSync } from "fs";
 import type { NextConfig } from "next";
 import path from "path";
@@ -34,7 +35,7 @@ if (appName) publicEnv["NEXT_PUBLIC_APP_NAME"] = appName;
 // Next 的外部 rewrite 代理会把整个请求体缓冲进内存（proxyClientMaxBodySize，全局生效）。
 // 上传字节改由 App Router 的流式上传路由（src/app/api/files/upload/route.ts）直接转发，
 // 不走 rewrite 代理；这里只需覆盖普通 API 请求，保持普通批次的代理预算，不因 derived 抬高。
-const regularUploadMB = Number(envValue("UPLOAD_BATCH_MAX_MB")) || 128;
+const regularUploadMB = Number(envValue("UPLOAD_BATCH_MAX_MB")) || DEFAULT_UPLOAD_BATCH_MAX_MB;
 
 // 根 .env 中的路由门策略回填到进程环境供 proxy.ts 运行时读取；部署容器的
 // web 入口脚本会从 /data/.env 导出该变量，进程环境变量优先。

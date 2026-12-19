@@ -26,5 +26,3 @@ export function BrushSizeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default BrushSizeIcon;

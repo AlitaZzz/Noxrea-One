@@ -33,7 +33,10 @@ const {
       beginRun: vi.fn(),
       isCurrent: () => true,
       invalidate: vi.fn(),
+      timelineBlocked: null,
       submitWithOwner: vi.fn(),
+      reportBlocked: vi.fn(),
+      notifyFailed: vi.fn(),
     },
     storeState: {
       nodes: [] as Array<{ id: string; data: Record<string, unknown> }>,
@@ -139,6 +142,7 @@ vi.mock("@/features/canvas/hooks/use-video-gen-panel", () => ({
 
 vi.mock("@/features/canvas/panels/use-generation-submit", () => ({
   useGenerationSubmit: () => submit,
+  popPreGenSnapshot: vi.fn(),
 }));
 
 vi.mock("@/features/canvas/api/generation-api", () => ({

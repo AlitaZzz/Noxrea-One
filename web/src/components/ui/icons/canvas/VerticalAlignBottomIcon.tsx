@@ -27,5 +27,3 @@ export function VerticalAlignBottomIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VerticalAlignBottomIcon;

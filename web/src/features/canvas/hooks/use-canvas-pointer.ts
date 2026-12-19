@@ -204,7 +204,7 @@ export function useCanvasPointer({
     if (!node.selected) {
       applySelection(store.nodes, (n) => n.id === node.id, store.setNodes);
     }
-    useContextMenuStore.getState().show(e.clientX, e.clientY, "node", node.id);
+    useContextMenuStore.getState().show(e.clientX, e.clientY, "node");
   }, []);
 
   // Explicitly handle node selection — React Flow's internal click detection

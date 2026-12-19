@@ -11,7 +11,7 @@ import type { NotificationApi } from "@/lib/feedback";
 import { parseRetryAfterMs } from "@/lib/utils/retry-after";
 
 /** 抽帧服务端响应：持久化 key、渲染 URL、尺寸和抽帧时间。 */
-export interface CapturedFrameInfo {
+interface CapturedFrameInfo {
   frame_key: string;
   url: string;
   time: number;
@@ -49,7 +49,12 @@ export interface DetachedMedia {
 }
 
 /** 媒体预览产物状态（specs/media/media-rendition-pipeline.md 规则 4.2） */
-export type VideoPreviewStatus = "pending" | "running" | "ready" | "failed";
+const VIDEO_PREVIEW_STATUSES = ["pending", "running", "ready", "failed"] as const;
+export type VideoPreviewStatus = (typeof VIDEO_PREVIEW_STATUSES)[number];
+export function isVideoPreviewStatus(value: unknown): value is VideoPreviewStatus {
+  return typeof value === "string"
+    && (VIDEO_PREVIEW_STATUSES as readonly string[]).includes(value);
+}
 
 /** 代理就绪载荷：元数据全部来自登记行，地址是逻辑托管 URL */
 export interface VideoPreviewProxyReady {

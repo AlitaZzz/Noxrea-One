@@ -5,6 +5,8 @@
  * 不改动入参。时间边界统一按整数 tick 比较；无法满足规则时返回错误，
  * 由编辑器提示，不做静默修正（model-revision v4：主轨首尾相接，覆盖轨与音频轨按绝对起点）。
  */
+import { clamp } from "@/lib/utils/number";
+
 import {
   cloneTimelineAnimations,
   exceedsTimelineKeyframeLimit,
@@ -192,10 +194,6 @@ export interface TimelineMoveGroupResult {
 
 function fail(reason: TimelineEditError): { ok: false; reason: TimelineEditError } {
   return { ok: false, reason };
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
 }
 
 /** 界面秒值按当前项目帧率量化到最近的 `1/fps`，再换算为整数 tick（规则 3.1）。 */
@@ -769,48 +767,6 @@ export function timelineAudioInsertIndexAtDisplayBoundary(
   return data.tracks.findIndex((track) => track.id === audioTracks[boundary]!.id);
 }
 
-/**
- * 删除文本轨及其片段。文本轨没有音频/主轨语义，删除后可由撤销恢复；
- * 视频/音频轨的删除不在本操作范围（时间线只允许删除文本轨）。
- */
-export function removeTextTrack(data: TimelineNodeData, trackId: string): TimelineEditResult {
-  const track = trackById(data, trackId);
-  if (!track) return fail("track-missing");
-  if (track.kind !== "text") return fail("track-kind");
-  return {
-    ok: true,
-    data: { ...data, tracks: data.tracks.filter((candidate) => candidate.id !== trackId) },
-  };
-}
-
-/** 调整可视覆盖层（视频覆盖轨 + 文本轨）相对顺序；主轨固定最底且不参与排序。 */
-export function moveOverlayTrack(
-  data: TimelineNodeData,
-  trackId: string,
-  direction: -1 | 1,
-): TimelineEditResult {
-  const overlayTracks = data.tracks.filter(
-    (track) => track.kind !== "audio" && !isPrimaryTrack(track),
-  );
-  const index = overlayTracks.findIndex((track) => track.id === trackId);
-  if (index < 0) return fail("track-missing");
-  const target = index + direction;
-  if (target < 0 || target >= overlayTracks.length) return fail("track-missing");
-  const sourceTrack = overlayTracks[index];
-  const targetTrack = overlayTracks[target];
-  return {
-    ok: true,
-    data: {
-      ...data,
-      tracks: data.tracks.map((track) => {
-        if (track.id === sourceTrack.id) return targetTrack;
-        if (track.id === targetTrack.id) return sourceTrack;
-        return track;
-      }),
-    },
-  };
-}
-
 function updateTrack(
   data: TimelineNodeData,
   trackId: string,
@@ -823,15 +779,6 @@ function updateTrack(
     ? { ...next, name: timelineTrackNameFrom(next.name) }
     : next;
   return { ok: true, data: replaceTrack(data, trackId, normalized) };
-}
-
-export function setTrackVolume(data: TimelineNodeData, trackId: string, volume: number): TimelineEditResult {
-  const track = trackById(data, trackId);
-  if (!track) return fail("track-missing");
-  if (track.kind === "text") return fail("track-kind");
-  return updateTrack(data, trackId, (current) => (
-    current.kind === "text" ? current : { ...current, volume: clamp(volume, 0, 1) }
-  ));
 }
 
 export function setTrackMuted(data: TimelineNodeData, trackId: string, muted: boolean): TimelineEditResult {
@@ -849,10 +796,6 @@ export function setTrackHidden(data: TimelineNodeData, trackId: string, hidden: 
   return updateTrack(data, trackId, (current) => (
     current.kind === "video" || current.kind === "text" ? { ...current, hidden } : current
   ));
-}
-
-export function setTrackName(data: TimelineNodeData, trackId: string, name: string): TimelineEditResult {
-  return updateTrack(data, trackId, (track) => ({ ...track, name }));
 }
 
 export function setClipVolume(
@@ -1343,66 +1286,6 @@ export function setVisualClipProperties(
           : { ...track, clips: track.clips.map(updateVisualClip) };
       }),
     },
-  };
-}
-
-/** 可视/文本片段的静态属性补丁：只写指定字段，未指定字段保持不变（auto-key 的静态分支）。 */
-export interface TimelineVisualPropertyPatch {
-  transform?: Partial<TimelineClipTransform>;
-  opacity?: number;
-}
-
-export function setVisualClipPropertyPatch(
-  data: TimelineNodeData,
-  trackId: string,
-  clipId: string,
-  patch: TimelineVisualPropertyPatch,
-): TimelineEditResult {
-  const track = trackById(data, trackId);
-  if (!track || (track.kind !== "video" && track.kind !== "text")) return fail("track-missing");
-  const clip = track.clips.find((candidate) => candidate.id === clipId);
-  if (!clip) return fail("track-missing");
-
-  const applyPatch = <T extends TimelineVisualClip | TimelineTextClip>(current: T): T => {
-    const transform = patch.transform === undefined
-      ? current.transform
-      : clampTimelineClipTransform({ ...current.transform, ...patch.transform });
-    const opacity = patch.opacity === undefined
-      ? current.opacity
-      : clamp(patch.opacity, 0, 1);
-    let changed = opacity !== current.opacity;
-    if (patch.transform !== undefined) {
-      for (const key of Object.keys(patch.transform) as (keyof TimelineClipTransform)[]) {
-        if (transform[key] !== current.transform[key]) changed = true;
-      }
-    }
-    if (!changed) return current;
-    return { ...current, transform, opacity };
-  };
-
-  if (track.kind === "video") {
-    const next = applyPatch(clip as TimelineVisualClip);
-    if (next === clip) return { ok: true, data };
-    return {
-      ok: true,
-      data: replaceTrack(data, trackId, {
-        ...track,
-        clips: track.clips.map((candidate) => (
-          candidate.id === clipId ? next : candidate
-        )),
-      }),
-    };
-  }
-  const next = applyPatch(clip as TimelineTextClip);
-  if (next === clip) return { ok: true, data };
-  return {
-    ok: true,
-    data: replaceTrack(data, trackId, {
-      ...track,
-      clips: track.clips.map((candidate) => (
-        candidate.id === clipId ? next : candidate
-      )),
-    }),
   };
 }
 
@@ -1911,7 +1794,7 @@ export function addClipAt(
 }
 
 /** 新建文本片段：起点/时长按 tick 持久化，内容必须可提交。 */
-export function createTimelineTextClip(
+function createTimelineTextClip(
   text: string,
   start: number,
   duration: number,

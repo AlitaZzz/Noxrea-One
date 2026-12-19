@@ -26,5 +26,3 @@ export function TimelineSplitIcon({ className, style, ...props }: IconProps) {
     </svg>
   );
 }
-
-export default TimelineSplitIcon;

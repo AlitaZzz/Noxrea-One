@@ -5,17 +5,17 @@
  */
 "use client";
 
-import { memo, useState } from "react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedVideo } from "@/components/media/ResolvedMedia";
 import { Card } from "@/components/ui/card";
-import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { NODE_TYPE } from "@/lib/constants";
 
 import { refThumbnailUrl } from "./reference";
 import { ReferenceHoverPreview, ReferenceIndexBadge, ReferenceRemoveButton } from "./ReferenceCardChrome";
-import { findReferenceNode, useRevealCanvasNode } from "./reveal-node";
+import { disconnectReferenceEdge, findReferenceNode, useRevealCanvasNode } from "./reveal-node";
+import { useRefCardDrag } from "./use-ref-card-drag";
 
 export interface VideoRefCardProps {
   /** 参考视频引用（存储 key 或外部 URL），展示时派生访问 URL */
@@ -42,8 +42,13 @@ function VideoRefCard({
 }: VideoRefCardProps) {
   const { t } = useTranslation();
   const reveal = useRevealCanvasNode();
-  const [dragOver, setDragOver] = useState(false);
-  const [dragging, setDragging] = useState(false);
+  const { dragOver, dragging, dragHandlers } = useRefCardDrag({
+    value: src,
+    kind: "video",
+    onReorder,
+    onDragStateChange,
+    dragImageSelector: "video",
+  });
   return (
     <ReferenceHoverPreview
       disabled={dragging || Boolean(dragActive) || dragOver}
@@ -57,42 +62,7 @@ function VideoRefCard({
           const n = findReferenceNode(nodeId, NODE_TYPE.VIDEO, src);
           if (n) reveal(n);
         }}
-        onDragStart={(e) => {
-          e.dataTransfer.setData("application/x-ref-video", src);
-          e.dataTransfer.setData("text/plain", src);
-          e.dataTransfer.effectAllowed = "move";
-          setDragging(true);
-          onDragStateChange?.(true);
-          const el = (e.currentTarget as HTMLElement).querySelector("video");
-          if (el) e.dataTransfer.setDragImage(el, 28, 28);
-        }}
-        onDragEnd={() => {
-          setDragging(false);
-          onDragStateChange?.(false);
-        }}
-        onDragEnter={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!e.dataTransfer.types.includes("application/x-ref-video")) {
-            e.dataTransfer.dropEffect = "none";
-            return;
-          }
-          e.dataTransfer.dropEffect = "move";
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setDragOver(false);
-          const dragged = e.dataTransfer.getData("text/plain");
-          if (!dragged || dragged === src) return;
-          onReorder(dragged, src);
-        }}
+        {...dragHandlers}
       >
         <ResolvedVideo
           value={refThumbnailUrl(src, "video")}
@@ -107,13 +77,8 @@ function VideoRefCard({
         <ReferenceRemoveButton
           ariaLabel={t("common.delete")}
           onRemove={() => {
-            const store = useCanvasStore.getState();
-            const edge = store.edges.find((e) => {
-              if (e.target !== nodeId) return false;
-              const srcNode = store.nodes.find((n) => n.id === e.source);
-              return srcNode && srcNode.type === NODE_TYPE.VIDEO && (srcNode.data as { src?: string }).src === src;
-            });
-            if (edge) store.removeEdges([edge.id], { forceHistory: true });
+            const n = findReferenceNode(nodeId, NODE_TYPE.VIDEO, src);
+            if (n) disconnectReferenceEdge(nodeId, n.id);
           }}
         />
       </Card>

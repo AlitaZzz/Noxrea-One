@@ -9,6 +9,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("@/features/canvas/shared/reveal-node", () => ({
+  disconnectReferenceEdge: vi.fn(),
   findReferenceNode: vi.fn(),
   useRevealCanvasNode: () => vi.fn(),
 }));

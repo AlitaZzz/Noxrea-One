@@ -54,6 +54,7 @@ import {
   type TimelineTextStyle,
   type TimelineTextVerticalAlign,
 } from "@/features/canvas/timeline/model";
+import { styleAt } from "@/features/canvas/timeline/text/text-style";
 import {
   fontNearestWeight,
   fontSupportsStyle,
@@ -147,7 +148,7 @@ function hasRangeStyle(
   );
 }
 
-export const TIMELINE_TEXT_GROUP_IDS = {
+const TIMELINE_TEXT_GROUP_IDS = {
   content: "content",
   typography: "typography",
   spacing: "spacing",
@@ -157,17 +158,6 @@ export const TIMELINE_TEXT_GROUP_IDS = {
 export const TIMELINE_TEXT_DEFAULT_OPEN_GROUPS: readonly string[] = [
   TIMELINE_TEXT_GROUP_IDS.content,
 ];
-
-function styleAt(
-  offset: number,
-  base: TimelineTextStyle,
-  ranges: readonly TimelineTextRangeStyle[],
-): TimelineTextStyle {
-  for (const range of ranges) {
-    if (offset >= range.start && offset < range.end) return { ...base, ...range.style };
-  }
-  return base;
-}
 
 /** 选区覆盖的逐段生效样式；无选区返回 null。混合值由调用方按字段比较。 */
 function selectionStylesOf(

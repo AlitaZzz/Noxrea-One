@@ -12,7 +12,13 @@
  *   角色由 admin 鉴权逐次查库，无需失效快照；配额下一请求读取库值，无需失效快照。
  * - 凭证边界：不读取 / 返回密码哈希，不提供密码重置；吊销会话仅递增 tokenVersion。
  */
-import { MAX_QUOTA_MB, quotaMbToBytes } from "@leosa/shared/quota";
+import {
+  MAX_QUOTA_MB,
+  quotaMbToBytes,
+  quotaMbToBytesBigInt,
+  resolveEffectiveQuota,
+} from "@leosa/shared/quota";
+import type { AdminRole, AdminUserStatus } from "@leosa/shared/admin";
 import { invalidateAuthSnapshot } from "@server/core/auth/snapshot";
 import { prisma } from "@server/core/database/client";
 import type { Prisma, User } from "@server/core/database/generated/client";
@@ -27,8 +33,8 @@ export interface AdminUserListParams {
   page: number;
   pageSize: number;
   search?: string;
-  role?: "admin" | "user";
-  status?: "active" | "disabled";
+  role?: AdminRole;
+  status?: AdminUserStatus;
 }
 
 export interface AdminUserListItem {
@@ -91,16 +97,6 @@ function toNumberOrNull(value: bigint | null | undefined): number | null {
   return value === null || value === undefined ? null : Number(value);
 }
 
-/** 生效配额与来源：COALESCE(users.quota_bytes, 全局默认)，0 视为不限量（序列化为 null） */
-function resolveQuota(quotaOverrideBytes: number | null, globalBytes: number): {
-  effectiveQuotaBytes: number | null;
-  quotaSource: "override" | "global";
-} {
-  const source = quotaOverrideBytes !== null ? "override" : "global";
-  const effective = quotaOverrideBytes !== null ? quotaOverrideBytes : globalBytes;
-  return { effectiveQuotaBytes: effective > 0 ? effective : null, quotaSource: source };
-}
-
 export async function listAdminUsers(params: AdminUserListParams): Promise<AdminUserListResponse> {
   const search = params.search?.trim();
   const where: Prisma.UserWhereInput = {};
@@ -158,7 +154,10 @@ export async function listAdminUsers(params: AdminUserListParams): Promise<Admin
 
   const items = rows.map((row): AdminUserListItem => {
     const quotaOverrideBytes = toNumberOrNull(row.quotaBytes);
-    const { effectiveQuotaBytes, quotaSource } = resolveQuota(quotaOverrideBytes, globalBytes);
+    const { effectiveQuotaBytes, quotaSource } = resolveEffectiveQuota(
+      quotaOverrideBytes,
+      globalBytes,
+    );
     return {
       id: row.id,
       username: row.username,
@@ -198,7 +197,10 @@ export async function getAdminUserDetail(userId: number): Promise<AdminUserDetai
   const globalQuotaMb = getSetting("storage.quota.default_mb");
   const globalBytes = quotaMbToBytes(globalQuotaMb);
   const quotaOverrideBytes = toNumberOrNull(user.quotaBytes);
-  const { effectiveQuotaBytes, quotaSource } = resolveQuota(quotaOverrideBytes, globalBytes);
+  const { effectiveQuotaBytes, quotaSource } = resolveEffectiveQuota(
+    quotaOverrideBytes,
+    globalBytes,
+  );
 
   return {
     id: user.id,
@@ -278,7 +280,7 @@ export async function setAdminUserActive(
 }
 
 export async function setAdminUserRole(
-  input: AdminUserActionInput & { role: "admin" | "user" },
+  input: AdminUserActionInput & { role: AdminRole },
 ): Promise<AdminUserDetail> {
   const { operatorId, targetId, role, ip } = input;
 
@@ -322,8 +324,7 @@ export async function setAdminUserQuota(
   ) {
     throw new AdminError(422, "admin.quota_invalid", { max: MAX_QUOTA_MB });
   }
-  const nextBytes: bigint | null =
-    quotaMb === null ? null : BigInt(quotaMb) * BigInt(1024 * 1024);
+  const nextBytes: bigint | null = quotaMb === null ? null : quotaMbToBytesBigInt(quotaMb);
 
   await withUserWriteTx(targetId, async (tx) => {
     const target = await tx.user.findUnique({ where: { id: targetId } });

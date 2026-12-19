@@ -25,5 +25,3 @@ export function TextToVideoIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default TextToVideoIcon;

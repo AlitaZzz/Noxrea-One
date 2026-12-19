@@ -207,6 +207,11 @@ describe("概览路由", () => {
     const second = await request("/api/admin/overview?range=30");
     expect(second.res.status).toBe(200);
     expect(mocks.getOverview).toHaveBeenLastCalledWith(30);
+
+    // 空串 range 与其他列表接口一致按未提供处理，回落默认值 7
+    const empty = await request("/api/admin/overview?range=");
+    expect(empty.res.status).toBe(200);
+    expect(mocks.getOverview).toHaveBeenLastCalledWith(7);
   });
 
   it("非法 range → 422 common.invalid_request，不调用服务层", async () => {
@@ -504,7 +509,7 @@ describe("系统设置路由", () => {
     expect(mocks.saveSettings).not.toHaveBeenCalled();
 
     mocks.saveSettings.mockRejectedValueOnce(
-      new AdminError(422, "admin.settings_invalid", { keys: "worker.max_concurrency" }),
+      new AdminError(422, "admin.settings_invalid", { keys: ["worker.max_concurrency"] }),
     );
     const invalid = await request("/api/admin/settings", {
       method: "PUT",
@@ -513,7 +518,7 @@ describe("系统设置路由", () => {
     expect(invalid.res.status).toBe(422);
     expect(invalid.body).toEqual({
       error: "admin.settings_invalid",
-      ctx: { keys: "worker.max_concurrency" },
+      ctx: { keys: ["worker.max_concurrency"] },
     });
   });
 });

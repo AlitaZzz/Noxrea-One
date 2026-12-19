@@ -48,6 +48,7 @@ import { computeNodeSize, loadMediaDimensions } from "@/lib/utils/image-utils";
 import {
   classifyUploadError,
   isOffline,
+  toUploadFile,
   UPLOAD_MAX_RETRIES,
   type UploadErrorInfo,
   type UploadProgressValue,
@@ -109,11 +110,6 @@ function createProgressReporter(nodeId: string, version: number): ProgressReport
  */
 export function detectMediaKind(blob: Blob, filename?: string): MediaKind | null {
   return kindOfBlob(blob, filename);
-}
-
-function toFile(item: UploadItem): File {
-  if (item.blob instanceof File) return item.blob;
-  return new File([item.blob], item.filename, { type: item.blob.type || "image/png" });
 }
 
 /** 释放一批任务的 blob 预览 URL（previewUrl 可为空：音频不创建预览） */
@@ -261,7 +257,7 @@ export async function runMediaUpload(plan: UploadPlan): Promise<UploadHandle> {
       itemIndex: i,
       item,
       kind,
-      file: toFile(item),
+      file: toUploadFile(item.blob, item.filename),
       label: item.label ?? stripMediaExtension(item.filename),
       nw,
       nh,
@@ -298,7 +294,7 @@ export async function runMediaUpload(plan: UploadPlan): Promise<UploadHandle> {
           ? abs.x - anchor.gap
           : abs.x + ((a.style?.width as number) || DEFAULT_NODE_WIDTH) + anchor.gap,
         y: abs.y,
-        h: (a.style?.height as number) || DEFAULT_NODE_WIDTH,
+        h: (a.style?.height as number) || DEFAULT_NODE_CONTENT_HEIGHT,
       };
     }
   }
@@ -721,7 +717,7 @@ export async function retryNodeUpload(nodeId: string): Promise<boolean> {
   const reporter = createProgressReporter(nodeId, version);
   try {
     const result = await uploadWithRetry(
-      toFile(ctx.item),
+      toUploadFile(ctx.item.blob, ctx.item.filename),
       (progress) => {
         if (session.signal.aborted) return;
         if (!isCurrentUpload(findNode(nodeId), version)) return;

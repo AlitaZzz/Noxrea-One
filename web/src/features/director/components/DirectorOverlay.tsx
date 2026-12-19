@@ -48,7 +48,9 @@ export default function DirectorOverlay({ initialState, onSaveState, onCreateIma
   const transformMode = useDirectorStore((s) => s.transformMode);
   const cameraView = useDirectorStore((s) => s.cameraView);
   const entities = useDirectorStore((s) => s.entities);
-  const entityName = entities.find((e) => e.id === selectedId)?.name || "";
+  const selectedEntity = entities.find((e) => e.id === selectedId)
+    ?? entities.flatMap((e) => e._members ?? []).find((m) => m.id === selectedId);
+  const entityName = selectedEntity?.name || "";
 
   const tfLabel = { translate: t("director.tf.move"), rotate: t("director.tf.rotate"), scale: t("director.tf.scale") }[transformMode] || "";
 

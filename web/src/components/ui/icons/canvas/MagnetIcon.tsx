@@ -28,5 +28,3 @@ export function MagnetIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default MagnetIcon;

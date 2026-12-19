@@ -29,5 +29,3 @@ export function UnlinkIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default UnlinkIcon;

@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { CheckOutlined, CloseOutlined, ExclamationCircleOutlined, InfoCircleOutlined, WarningOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
@@ -57,6 +58,7 @@ function FeedbackViewport({
   onDismissMessage: (id: string) => void;
   onDismissNotification: (id: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className="pointer-events-none fixed right-4 bottom-4 z-[1400] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
@@ -76,7 +78,7 @@ function FeedbackViewport({
               variant="ghost"
               size="icon-xs"
               className="ml-auto shrink-0 text-muted-foreground"
-              aria-label="Close"
+              aria-label={t("common.close")}
               onClick={() => onDismissMessage(item.id)}
             >
               <CloseOutlined />
@@ -101,7 +103,7 @@ function FeedbackViewport({
               variant="ghost"
               size="icon-xs"
               className="ml-auto shrink-0 text-muted-foreground"
-              aria-label="Close"
+              aria-label={t("common.close")}
               onClick={() => onDismissNotification(item.id)}
             >
               <CloseOutlined />

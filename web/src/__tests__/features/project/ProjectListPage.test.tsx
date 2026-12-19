@@ -120,6 +120,48 @@ describe("项目卡片整卡跳转", () => {
   });
 });
 
+describe("项目重命名校验", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.flushPendingCanvasSaves.mockResolvedValue(undefined);
+  });
+
+  function openRename(): HTMLInputElement {
+    fireEvent.keyDown(screen.getByRole("button", { name: "common.moreActions" }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "common.rename" }));
+    return screen.getByRole("textbox") as HTMLInputElement;
+  }
+
+  it("重命名输入框带服务端名称上限 maxLength", () => {
+    renderPage();
+    expect(openRename().maxLength).toBe(200);
+  });
+
+  it("超过服务端上限或纯空白的名称失焦时不提交重命名", () => {
+    renderPage();
+
+    const input = openRename();
+    fireEvent.change(input, { target: { value: "x".repeat(201) } });
+    fireEvent.blur(input);
+    expect(mocks.renameProject).not.toHaveBeenCalled();
+
+    const blank = openRename();
+    fireEvent.change(blank, { target: { value: "   " } });
+    fireEvent.blur(blank);
+    expect(mocks.renameProject).not.toHaveBeenCalled();
+  });
+
+  it("合法名称去掉首尾空白后提交", () => {
+    renderPage();
+
+    const input = openRename();
+    fireEvent.change(input, { target: { value: "  新名称  " } });
+    fireEvent.blur(input);
+
+    expect(mocks.renameProject).toHaveBeenCalledWith("p1", "新名称");
+  });
+});
+
 describe("新建项目", () => {
   beforeEach(() => {
     vi.clearAllMocks();

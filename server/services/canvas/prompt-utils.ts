@@ -5,7 +5,9 @@
  */
 
 export const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+const NUMERIC_TEXT = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 export const num = (value: string | undefined, fallback: number) => {
+  if (value === undefined || !NUMERIC_TEXT.test(value)) return fallback;
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 };

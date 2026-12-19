@@ -26,5 +26,3 @@ export function RedoIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default RedoIcon;

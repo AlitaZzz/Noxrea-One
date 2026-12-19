@@ -32,5 +32,3 @@ export function NineGridIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default NineGridIcon;

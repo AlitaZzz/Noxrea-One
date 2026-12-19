@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { ASSET_DRAG_TYPE, type AssetItem } from "@/entities/asset";
 import { resolveMediaUrlString } from "@/lib/file-access";
+import { formatDateYmd } from "@/lib/utils/format";
 
 interface Props {
   asset: AssetItem;
@@ -141,11 +142,6 @@ export default function AssetCard({
     if (selectable) onSelect?.(asset);
     else onInsertCanvas?.(asset);
   };
-  const formatDate = (ts: number) => {
-    const d = new Date(ts);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  };
-
   const isVideo = asset.mediaType === "video";
   const isAudio = asset.mediaType === "audio";
 
@@ -234,7 +230,7 @@ export default function AssetCard({
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end gap-1 bg-black/55 px-2 py-1.5 text-white">
           <div className="min-w-0 flex-1">
             <div className="truncate text-xs font-medium">{asset.name}</div>
-            <div className="mt-0.5 text-[10px] text-white/70">{formatDate(asset.createdAt)}</div>
+            <div className="mt-0.5 text-[10px] text-white/70">{formatDateYmd(asset.createdAt)}</div>
           </div>
           {isAudio && (
             <Tooltip>

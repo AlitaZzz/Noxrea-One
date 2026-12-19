@@ -18,6 +18,8 @@ import {
 } from "@leosa/shared/prompt-catalog";
 import type { TFunction } from "i18next";
 
+import i18n from "@/lib/i18n/config";
+
 import type {
   AdminPromptBilingualText,
   AdminPromptTemplate,
@@ -72,6 +74,11 @@ const PROMPT_TEMPLATE_VALIDATION_ORDER: readonly PromptTemplateValidationField[]
 export function localizeBilingual(text: AdminPromptBilingualText, language: string): string {
   if (language.toLowerCase().startsWith("en")) return text.en || text.zh;
   return text.zh || text.en;
+}
+
+/** 提示词正文行数：空文本记 0 行，否则按换行符计行。 */
+export function contentLines(text: string): number {
+  return text ? text.split("\n").length : 0;
 }
 
 export function comparePromptGroups(
@@ -200,10 +207,12 @@ export function createDuplicateDraft(
   templates: readonly AdminPromptTemplate[],
 ): PromptTemplateDraft {
   const draft = draftFromTemplate(source, templates);
+  const zhSuffix = i18n.getFixedT("zh")("admin.promptTemplates.duplicateLabelSuffix");
+  const enSuffix = i18n.getFixedT("en")("admin.promptTemplates.duplicateLabelSuffix");
   return {
     ...draft,
     id: "",
-    label: { zh: `${source.label.zh}（副本）`, en: `${source.label.en} Copy` },
+    label: { zh: `${source.label.zh}${zhSuffix}`, en: `${source.label.en}${enSuffix}` },
     position: draft.group ? appendTemplatePosition(templates, draft.group) : null,
     isBuiltin: false,
   };

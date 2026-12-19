@@ -1,10 +1,21 @@
 "use client";
 
+import { isTaskStatus,TASK_STATUSES, type TaskStatus } from "@leosa/shared";
+import {
+  ADMIN_FAILURE_CODE_LIMIT,
+  ADMIN_TASK_RANGE_DEFAULT,
+  ADMIN_TASK_RANGES,
+  ADMIN_TASK_TYPES,
+  type AdminTaskRange,
+  type AdminTaskType,
+  isAdminTaskRange,
+  isAdminTaskType,
+} from "@leosa/shared/admin";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LeftOutlined, RightOutlined, UndoOutlined } from "@/components/ui/AppIcon";
+import { UndoOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,33 +30,22 @@ import {
   shortTaskId,
 } from "../format";
 import { useAdminListSearch } from "../hooks/use-admin-list-search";
+import { useAdminPagination } from "../hooks/use-admin-pagination";
 import { taskFailureLabel } from "../task-failure";
-import type {
-  AdminTaskRange,
-  AdminTaskStatus,
-  AdminTaskSummary,
-  AdminTaskType,
-} from "../types";
+import type { AdminTaskSummary } from "../types";
+import { AdminAlert } from "./AdminAlert";
 import { AdminErrorState } from "./AdminErrorState";
+import { AdminListPagination } from "./AdminListPagination";
 import { AdminListSearchField } from "./AdminListSearchField";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
 import { TaskStatusBadge, TaskTypeBadge } from "./AdminTaskBadges";
 import { AdminTaskDetailSheet } from "./AdminTaskDetailSheet";
 
-type StatusFilter = "all" | AdminTaskStatus;
+type StatusFilter = "all" | TaskStatus;
 type TypeFilter = "all" | AdminTaskType;
 
-const PAGE_SIZES = [10, 20, 50] as const;
-const STATUS_OPTIONS: readonly AdminTaskStatus[] = [
-  "pending",
-  "processing",
-  "completed",
-  "failed",
-  "cancelled",
-];
-const TYPE_OPTIONS: readonly AdminTaskType[] = ["image", "video", "llm"];
-const RANGE_OPTIONS: readonly Exclude<AdminTaskRange, "all">[] = ["today", "7", "30"];
+const RANGE_OPTIONS = ADMIN_TASK_RANGES.filter((range) => range !== "all");
 
 function TableSkeletonRows() {
   return (
@@ -188,31 +188,23 @@ function TaskSummaryCard({
           ))}
         </div>
       ) : !data ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-xs text-destructive"
-        >
-          <span>{t("admin.tasks.summary.loadFailed")}</span>
-          <Button variant="ghost" size="xs" loading={retrying} onClick={onRetry}>
-            {t("admin.common.retry")}
-          </Button>
+        <div className="border-t px-4 py-3">
+          <AdminAlert className="mb-0" retrying={retrying} onRetry={onRetry}>
+            {t("admin.tasks.summary.loadFailed")}
+          </AdminAlert>
         </div>
       ) : (
         <>
           {staleError && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive"
-            >
-              <span>{t("admin.tasks.summary.loadFailed")}</span>
-              <Button variant="ghost" size="xs" loading={retrying} onClick={onRetry}>
-                {t("admin.common.retry")}
-              </Button>
+            <div className="border-t px-4 py-3">
+              <AdminAlert className="mb-0" retrying={retrying} onRetry={onRetry}>
+                {t("admin.tasks.summary.loadFailed")}
+              </AdminAlert>
             </div>
           )}
           <div className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-3 xl:grid-cols-6">
             <SummaryStat label={t("admin.tasks.summary.total")} value={data.total} emphasis />
-            {STATUS_OPTIONS.map((status) => (
+            {TASK_STATUSES.map((status) => (
               <SummaryStat
                 key={status}
                 label={t(`admin.tasks.status.${status}`)}
@@ -222,7 +214,7 @@ function TaskSummaryCard({
           </div>
           <div className="border-t px-4 py-3">
             <div className="mb-2 text-xs font-medium text-muted-foreground">
-              {t("admin.tasks.summary.failureTitle")}
+              {t("admin.tasks.summary.failureTitle", { limit: ADMIN_FAILURE_CODE_LIMIT })}
             </div>
             {data.failureCodes.length === 0 ? (
               <p className="text-xs text-muted-foreground">
@@ -251,12 +243,12 @@ export function AdminTasksPage() {
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [rangeFilter, setRangeFilter] = useState<AdminTaskRange>("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const [rangeFilter, setRangeFilter] = useState<AdminTaskRange>(ADMIN_TASK_RANGE_DEFAULT);
+  const { page, setPage, pageSize, changePageSize, resetPage, clampPage } =
+    useAdminPagination();
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
 
-  const handleSearchCommit = useCallback(() => setPage(1), []);
+  const handleSearchCommit = useCallback(() => resetPage(), [resetPage]);
   const {
     input: searchInput,
     setInput: setSearchInput,
@@ -272,15 +264,18 @@ export function AdminTasksPage() {
       "list",
       { page, pageSize, search, status: statusFilter, type: typeFilter, range: rangeFilter },
     ],
-    queryFn: () =>
-      adminApi.listTasks({
-        page,
-        pageSize,
-        search: search || undefined,
-        status: statusFilter === "all" ? undefined : statusFilter,
-        type: typeFilter === "all" ? undefined : typeFilter,
-        range: rangeFilter,
-      }),
+    queryFn: ({ signal }) =>
+      adminApi.listTasks(
+        {
+          page,
+          pageSize,
+          search: search || undefined,
+          status: statusFilter === "all" ? undefined : statusFilter,
+          type: typeFilter === "all" ? undefined : typeFilter,
+          range: rangeFilter,
+        },
+        signal,
+      ),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
@@ -288,20 +283,19 @@ export function AdminTasksPage() {
   // 统计数据不受状态筛选与分页影响，只跟随搜索 / 类型 / 时间范围
   const summaryQuery = useQuery({
     queryKey: ["admin", "tasks", "summary", { search, type: typeFilter, range: rangeFilter }],
-    queryFn: () =>
-      adminApi.getTaskSummary({
-        search: search || undefined,
-        type: typeFilter === "all" ? undefined : typeFilter,
-        range: rangeFilter,
-      }),
+    queryFn: ({ signal }) =>
+      adminApi.getTaskSummary(
+        {
+          search: search || undefined,
+          type: typeFilter === "all" ? undefined : typeFilter,
+          range: rangeFilter,
+        },
+        signal,
+      ),
     placeholderData: keepPreviousData,
   });
 
-  // 数据量变化导致当前页越界时回退到末页（同用户管理页）
-  if (data) {
-    const maxPage = Math.max(1, Math.ceil(data.total / pageSize));
-    if (page > maxPage) setPage(maxPage);
-  }
+  if (data) clampPage(data.total);
 
   const refreshing = query.isFetching || summaryQuery.isFetching;
   const refreshAll = () => {
@@ -312,8 +306,8 @@ export function AdminTasksPage() {
     resetSearch();
     setStatusFilter("all");
     setTypeFilter("all");
-    setRangeFilter("all");
-    setPage(1);
+    setRangeFilter(ADMIN_TASK_RANGE_DEFAULT);
+    resetPage();
   };
 
   const hasActiveFilters =
@@ -322,9 +316,6 @@ export function AdminTasksPage() {
     typeFilter !== "all" ||
     rangeFilter !== "all";
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const end = Math.min(total, page * pageSize);
   const items = data?.items ?? [];
 
   return (
@@ -361,8 +352,8 @@ export function AdminTasksPage() {
           <Select
             value={statusFilter}
             onValueChange={(value) => {
-              if (value === "all" || (STATUS_OPTIONS as readonly string[]).includes(value)) {
-                setStatusFilter(value as StatusFilter);
+              if (value === "all" || isTaskStatus(value)) {
+                setStatusFilter(value);
                 setPage(1);
               }
             }}
@@ -376,7 +367,7 @@ export function AdminTasksPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("admin.tasks.allStatuses")}</SelectItem>
-              {STATUS_OPTIONS.map((status) => (
+              {TASK_STATUSES.map((status) => (
                 <SelectItem key={status} value={status}>
                   {t(`admin.tasks.status.${status}`)}
                 </SelectItem>
@@ -387,8 +378,8 @@ export function AdminTasksPage() {
           <Select
             value={typeFilter}
             onValueChange={(value) => {
-              if (value === "all" || (TYPE_OPTIONS as readonly string[]).includes(value)) {
-                setTypeFilter(value as TypeFilter);
+              if (value === "all" || isAdminTaskType(value)) {
+                setTypeFilter(value);
                 setPage(1);
               }
             }}
@@ -402,7 +393,7 @@ export function AdminTasksPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("admin.tasks.allTypes")}</SelectItem>
-              {TYPE_OPTIONS.map((type) => (
+              {ADMIN_TASK_TYPES.map((type) => (
                 <SelectItem key={type} value={type}>
                   {t(`admin.tasks.type.${type}`)}
                 </SelectItem>
@@ -413,11 +404,8 @@ export function AdminTasksPage() {
           <Select
             value={rangeFilter}
             onValueChange={(value) => {
-              if (
-                value === "all" ||
-                (RANGE_OPTIONS as readonly string[]).includes(value)
-              ) {
-                setRangeFilter(value as AdminTaskRange);
+              if (isAdminTaskRange(value)) {
+                setRangeFilter(value);
                 setPage(1);
               }
             }}
@@ -501,14 +489,14 @@ export function AdminTasksPage() {
         ) : (
           <>
             {query.isError && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive"
-              >
-                <span>{adminErrorMessage(query.error)}</span>
-                <Button variant="ghost" size="xs" onClick={() => void query.refetch()}>
-                  {t("admin.common.retry")}
-                </Button>
+              <div className="border-b px-4 py-3">
+                <AdminAlert
+                  className="mb-0"
+                  retrying={query.isFetching}
+                  onRetry={() => void query.refetch()}
+                >
+                  {adminErrorMessage(query.error)}
+                </AdminAlert>
               </div>
             )}
             <div className="scrollbar-ui overflow-x-auto">
@@ -629,63 +617,14 @@ export function AdminTasksPage() {
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">
-                {t("admin.tasks.pagination.summary", {
-                  start,
-                  end,
-                  total: formatCount(total),
-                })}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  value={String(pageSize)}
-                  onValueChange={(value) => {
-                    const next = Number(value);
-                    if (next === 10 || next === 20 || next === 50) {
-                      setPageSize(next);
-                      setPage(1);
-                    }
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="w-[116px] text-xs"
-                    aria-label={t("admin.tasks.pagination.pageSize")}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PAGE_SIZES.map((size) => (
-                      <SelectItem key={size} value={String(size)} className="text-xs">
-                        {t("admin.tasks.pagination.pageSizeOption", { size })}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <span className="px-1 whitespace-nowrap tabular-nums">
-                  {t("admin.tasks.pagination.page", { page, totalPages })}
-                </span>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={t("admin.tasks.pagination.prev")}
-                  disabled={page <= 1 || query.isFetching}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                >
-                  <LeftOutlined />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={t("admin.tasks.pagination.next")}
-                  disabled={page >= totalPages || query.isFetching}
-                  onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-                >
-                  <RightOutlined />
-                </Button>
-              </div>
-            </div>
+            <AdminListPagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              fetching={query.isFetching}
+              onPageChange={setPage}
+              onPageSizeChange={changePageSize}
+            />
           </>
         )}
       </Card>

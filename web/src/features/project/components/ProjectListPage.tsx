@@ -6,6 +6,7 @@
 
 "use client";
 
+import { PROJECT_NAME_MAX_LENGTH } from "@leosa/shared/project";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ComponentType, useEffect, useRef, useState } from "react";
@@ -31,6 +32,7 @@ import {
   useProjects,
 } from "@/entities/project";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
+import { formatDateTimeYmd } from "@/lib/utils/format";
 import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
 
 // 固定信息区高度，让空列表首帧与项目数据加载后的网格行保持同一尺寸。
@@ -128,9 +130,11 @@ export default function ProjectListPage({
     router.push(`/canvas/${project.id}`);
   };
 
-  const formatDate = (ts: number) => {
-    const d = new Date(ts);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  /** 提交重命名：去空白后必须非空且不超过服务端上限，否则视为取消（不触发乐观更新与回滚） */
+  const commitRename = (projectId: string, rawName: string) => {
+    const nextName = rawName.trim();
+    if (!nextName || nextName.length > PROJECT_NAME_MAX_LENGTH) return;
+    renameProject(projectId, nextName);
   };
 
   return (
@@ -179,7 +183,7 @@ export default function ProjectListPage({
                   className="h-full w-full object-cover"
                   fallback={(
                     <span className="flex size-full items-center justify-center bg-primary text-primary-foreground">
-                      {(user?.username || "U")[0].toUpperCase()}
+                      {(user?.username || t("auth.defaultUser"))[0].toUpperCase()}
                     </span>
                   )}
                 />
@@ -244,8 +248,9 @@ export default function ProjectListPage({
                       ref={editInputRef}
                       className="relative z-10 flex-1 min-w-0 text-sm font-medium"
                       value={editName}
+                      maxLength={PROJECT_NAME_MAX_LENGTH}
                       onChange={(e) => setEditName(e.target.value)}
-                      onBlur={() => { if (editName.trim()) renameProject(p.id, editName.trim()); setEditingId(null); }}
+                      onBlur={() => { commitRename(p.id, editName); setEditingId(null); }}
                       onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
                     />
                   ) : (
@@ -270,7 +275,7 @@ export default function ProjectListPage({
                       <DropdownMenuItem
                         onSelect={() => {
                           if (editingId === p.id) {
-                            if (editName.trim()) renameProject(p.id, editName.trim());
+                            commitRename(p.id, editName);
                             setEditingId(null);
                           } else {
                             setEditingId(p.id);
@@ -293,7 +298,7 @@ export default function ProjectListPage({
                   <div className="min-w-0 text-xs text-muted-foreground">
                     <div className="flex items-center gap-1 truncate">
                       <ClockCircleOutlined className="shrink-0 text-[10px]" />
-                      <span className="truncate">{formatDate(p.updatedAt)}</span>
+                      <span className="truncate">{formatDateTimeYmd(p.updatedAt)}</span>
                     </div>
                     <div className="mt-0.5 truncate">
                       {p.nodeCount}{t("canvas.nodesCount")}

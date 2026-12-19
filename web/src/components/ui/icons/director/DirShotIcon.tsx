@@ -26,5 +26,3 @@ export function DirShotIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirShotIcon;

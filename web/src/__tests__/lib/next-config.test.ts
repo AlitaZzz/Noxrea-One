@@ -1,3 +1,4 @@
+import { DEFAULT_UPLOAD_BATCH_MAX_MB } from "@leosa/shared/upload";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const rootEnv = vi.hoisted(() => ({ content: "" }));
@@ -37,6 +38,15 @@ describe("Next 配置与服务端环境一致性", () => {
     });
     // 上传路由处理器运行时读取同一目标：根 .env 解析结果回填进进程环境。
     expect(process.env.WEB_API_ORIGIN).toBe("http://runtime-backend:4000");
+  });
+
+  it("未配置批次上限时代理预算取共享默认批次上限", async () => {
+    rootEnv.content = "";
+    vi.stubEnv("UPLOAD_BATCH_MAX_MB", "");
+    const { default: config } = await import("../../../next.config");
+    expect(config.experimental?.proxyClientMaxBodySize).toBe(
+      `${DEFAULT_UPLOAD_BATCH_MAX_MB + 5}mb`,
+    );
   });
 
   it("WEB_API_ORIGIN 缺省时代理目标随 API_PORT 推导", async () => {

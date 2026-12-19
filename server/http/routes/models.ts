@@ -3,14 +3,24 @@
  * 提供模型列表查询与按能力过滤等接口，含跨域模型代理转发。
  */
 import { Hono } from "hono";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
+import { parsePositiveInt } from "@server/http/route-params";
 import { resolveAndValidate } from "@server/core/ssrf";
 import { fetchWithTimeout } from "@server/core/http-client";
 import { getProvider } from "@server/crud/model-config";
 import { logger } from "@server/core/logger";
 import { ok, failCode } from "@server/core/response";
-import { stripTrailingSlash } from "@leosa/shared/url";
+import { isHttpUrl, stripTrailingSlash } from "@leosa/shared/url";
+import { z } from "zod";
 import type { ErrorCode } from "@server/core/errors/codes";
+import { PROVIDER_API_KEY_MAX_LENGTH, PROVIDER_BASE_URL_MAX_LENGTH } from "@leosa/shared/model-config";
+
+const modelListBodySchema = z.object({
+  providerId: z.unknown().optional(),
+  baseUrl: z.string().max(PROVIDER_BASE_URL_MAX_LENGTH).optional(),
+  apiKey: z.string().max(PROVIDER_API_KEY_MAX_LENGTH).optional(),
+});
 
 const router = new Hono();
 
@@ -59,28 +69,30 @@ router.post("/api/models/list", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
-  const { providerId, baseUrl: rawBaseUrl, apiKey: rawApiKey } = body as {
-    providerId?: number | string;
-    baseUrl?: string;
-    apiKey?: string;
-  };
+  const parsedBody = modelListBodySchema.safeParse(body);
+  if (!parsedBody.success) return failCode(422, "common.invalid_request");
+  const { providerId, baseUrl: rawBaseUrl, apiKey: rawApiKey } = parsedBody.data;
 
   let baseUrl: string;
   let apiKey: string | undefined;
 
-  if (providerId) {
-    const provider = await getProvider(Number(providerId), auth.user.id);
+  if (providerId !== undefined && providerId !== null && providerId !== "") {
+    const parsedProviderId =
+      typeof providerId === "number"
+        ? parsePositiveInt(String(providerId))
+        : typeof providerId === "string"
+          ? parsePositiveInt(providerId)
+          : null;
+    if (parsedProviderId === null) return failCode(400, "model_config.invalid_provider_id");
+    const provider = await getProvider(parsedProviderId, auth.user.id);
     if (!provider) return failCode(404, "models.provider_not_found");
     baseUrl = provider.baseUrl;
     apiKey = provider.apiKey || undefined;
   } else if (rawBaseUrl) {
+    if (!isHttpUrl(rawBaseUrl)) return failCode(422, "common.invalid_request");
     baseUrl = rawBaseUrl;
     apiKey = rawApiKey;
   } else {
@@ -113,7 +125,15 @@ router.post("/api/models/list", async (c) => {
           ? raw
           : typeof raw === "object" && raw !== null && "data" in raw && Array.isArray(raw.data)
             ? raw.data
-            : [];
+            : null;
+        if (!models) {
+          // 结构异常不能当成空列表下发：前端会据此清空该供应商已有的模型与能力配置
+          logger.warn(
+            { host: hostname, baseUrl: modelListUrl },
+            "Upstream returned an invalid model list payload"
+          );
+          return failCode(502, "models.upstream_invalid_response", { host: hostname });
+        }
         return c.json(ok(models));
       }
       const errBody = await response.text().catch(() => "");

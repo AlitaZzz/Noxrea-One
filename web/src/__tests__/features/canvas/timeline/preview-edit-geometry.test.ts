@@ -5,20 +5,18 @@ import {
   baseRectOf,
   canvasSnapLines,
   cornerScaleFactor,
-  documentPointToScreen,
   edgeScaleFactor,
+  geometryOfRect,
   hitTestHandle,
   moveTransform,
   pointInQuad,
   previewSpaceScale,
   rotateTransform,
-  scaleTransform,
   screenPointToDocument,
   shortestAngleDelta,
   snapMove,
   transformedQuad,
   transformHandles,
-  visualGeometryOf,
 } from "@/features/canvas/timeline/editor/preview-edit/geometry";
 import {
   createTimelineClipTransform,
@@ -66,11 +64,8 @@ describe("预览编辑几何：基础矩形与变换四边形", () => {
     expect(quad[3]!.x).toBeCloseTo(430, 6);
     expect(quad[3]!.y).toBeCloseTo(-370, 6);
 
-    const geometry = visualGeometryOf(
-      1920,
-      1080,
-      800,
-      400,
+    const geometry = geometryOfRect(
+      baseRectOf(1920, 1080, 800, 400),
       transformOf({ positionX: 30, positionY: -20, scaleX: 1.5, scaleY: 0.5, rotate: 90 }),
     );
     // 800×400 在 1920×1080 画布内按宽度 contain：基础矩形 1920×960，中心 (960,540)
@@ -102,14 +97,10 @@ describe("预览编辑几何：屏幕/文档坐标与手柄", () => {
       x: 960,
       y: 540,
     });
-    expect(documentPointToScreen({ x: 960, y: 540 }, frame, 1920)).toEqual({
-      x: 490,
-      y: 290,
-    });
   });
 
   it("四角、左/右/上/底边手柄与旋转手柄位置（旋转偏移按屏幕像素换算）", () => {
-    const geometry = visualGeometryOf(1000, 1000, 1000, 1000, createTimelineClipTransform());
+    const geometry = geometryOfRect(baseRectOf(1000, 1000, 1000, 1000), createTimelineClipTransform());
     const handles = transformHandles(geometry, createTimelineClipTransform(), 0.5);
     const byKind = Object.fromEntries(handles.map((handle) => [handle.kind, handle.point]));
 
@@ -126,7 +117,7 @@ describe("预览编辑几何：屏幕/文档坐标与手柄", () => {
   });
 
   it("手柄命中按屏幕半径换算，取最近的手柄", () => {
-    const geometry = visualGeometryOf(1000, 1000, 1000, 1000, createTimelineClipTransform());
+    const geometry = geometryOfRect(baseRectOf(1000, 1000, 1000, 1000), createTimelineClipTransform());
     const handles = transformHandles(geometry, createTimelineClipTransform(), 0.5);
 
     expect(hitTestHandle({ x: 500, y: -60 }, handles, 0.5)?.kind).toBe("rotate");
@@ -210,12 +201,6 @@ describe("预览编辑几何：缩放与旋转", () => {
       .toBeCloseTo(-0.5, 9);
     expect(edgeScaleFactor("edge-right", { x: 100, y: 100 }, center, start, baseRect))
       .toBeCloseTo(-0.5, 9);
-
-    expect(scaleTransform(start, 0.001, 2000)).toEqual({
-      ...start,
-      scaleX: 0.01,
-      scaleY: 5,
-    });
   });
 
   it("角度差走最短路径，旋转按 90° 吸附并可归一化", () => {

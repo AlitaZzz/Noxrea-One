@@ -9,50 +9,37 @@
 import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import ModelParamFields from "@/components/model/ModelParamFields";
 import { ModelSelector } from "@/components/model/ModelSelector";
 import { fieldDefaults, hasField, toParamFieldViews } from "@/components/model/param-fields";
-import { ParamsIcon } from "@/components/ui/AppIcon";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import IconActionButton from "@/components/ui/IconActionButton";
-import { ParamSummary } from "@/components/ui/ParamFields";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import WheelGuard from "@/components/ui/WheelGuard";
 import { generationApi } from "@/features/canvas/api/generation-api";
 import { useNodeGenerating } from "@/features/canvas/hooks/use-node-generating";
 import { useNodeUpstreamRefs } from "@/features/canvas/hooks/use-node-upstream-refs";
 import { createImageNode } from "@/features/canvas/node-defaults";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import type { ImageGenSettings, MediaGenFields } from "@/features/canvas/types";
+import type { ImageGenSettings } from "@/features/canvas/types";
 import { useRefUpload } from "@/features/canvas/upload";
 import { useModelStore } from "@/lib/model-store";
 
 import { useGenSettings, writeGenSettings } from "../shared/gen-settings";
+import GenerationParamsPopover from "../shared/GenerationParamsPopover";
 import GenerationRefChrome from "../shared/GenerationRefChrome";
-import ImageRefCard from "../shared/ImageRefCard";
+import { buildGenerationRefGroups } from "../shared/GenerationRefGroups";
 import { recordLastModel, resolveModelKey } from "../shared/last-model";
 import MentionPrompt from "../shared/MentionPrompt";
 import { modelsForCapability } from "../shared/model-catalog";
 import PanelPresetMenu from "../shared/PanelPresetMenu";
-import {
-  expandPresetTokens,
-  hasPromptMenuEntries,
-  localizeText,
-  presetTokenOf,
-  replacePresetToken,
-  usePromptTemplateCatalog,
-} from "../shared/prompt-presets";
+import { hasPromptMenuEntries, usePromptTemplateCatalog } from "../shared/prompt-presets";
 import { applyRatioToNode } from "../shared/ratio-size";
 import { EMPTY_ORDER, mergeOrder, swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import type { ReferenceItem } from "../shared/reference";
-import { applySelection } from "../shared/selection";
-import TextRefChip from "../shared/TextRefChip";
-import { spawnPromptDerivedNode } from "../upload/derived-node";
+import { applyGenerationPreset } from "./apply-generation-preset";
+import { cancelGeneration } from "./generation-cancel";
+import { runGeneration } from "./run-generation";
 import { useGenerationPanelState } from "./use-generation-panel-state";
-import { popPreGenSnapshot, useGenerationSubmit } from "./use-generation-submit";
+import { useGenerationSubmit } from "./use-generation-submit";
 
 interface Props {
   nodeId: string;
@@ -151,8 +138,7 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
   // ── 生成提交：ownership fencing 收口在 useGenerationSubmit（GEN-01）──
   // owner = 画布项目 + 目标节点 + 提交世代；owner 失效（取消 / 新一轮 / 卸载 /
   // 切项目 / 节点已删）时迟到的 taskId 会被静默取消，绝不写绑定
-  const { notification } = useAppFeedback();
-  const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked } =
+  const { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked, notifyFailed } =
     useGenerationSubmit({ requiresTimelineSync: true });
   const { submitting, setSubmitting, isRefDragging, setIsRefDragging, presetMenuOpen, setPresetMenuOpen } =
     useGenerationPanelState(nodeId, active, invalidate);
@@ -169,134 +155,54 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
     if (!entry) return;
     const provider = providers.find((c) => c.id === entry.providerId);
     if (!provider) return;
-
-    // 任务创建前置：拿到真实 taskId 之前不写 taskBinding，杜绝空 taskId 中间态
-    // 被自动保存落库（刷新后监控扫描按 taskId 过滤会跳过该节点，遮罩永久卡死）。
-    // 提交期间按钮取消态由 submitting 驱动；owner 失效时 submitWithOwner 会
-    // 主动取消已创建的后端任务，不产生孤儿任务。
-    const runId = beginRun();
-    setSubmitting(true);
-    // preset 令牌在提交前展开为模板全文（任务记录保存可读全文；模板热更新每次生效）
-    try {
-      const submittedPrompt = await expandPresetTokens(finalPrompt);
-      if (!isCurrent(runId)) return;
-      const outcome = await submitWithOwner({
-        runId,
+    await runGeneration({
+      nodeId,
+      prompt: finalPrompt,
+      setSubmitting,
+      beginRun,
+      isCurrent,
+      submitWithOwner,
+      reportBlocked,
+      notifyFailed,
+      buildRequest: (submittedPrompt) => generationApi.submitGenerationTask({
+        type: "image",
+        prompt: submittedPrompt.trim(),
+        model: entry.name,
+        providerId: entry.providerId,
+        quality: hasField(fields, "quality") ? quality : undefined,
+        resolution: hasField(fields, "resolution") ? resolution : undefined,
+        ratio: hasField(fields, "ratio") ? ratio : undefined,
+        n: hasField(fields, "n") ? n : undefined,
+        refImages: refOrder.length > 0 ? refOrder : undefined,
         nodeId,
-        request: () => generationApi.submitGenerationTask({
-          type: "image",
-          prompt: submittedPrompt.trim(),
-          model: entry.name,
-          providerId: entry.providerId,
-          quality: hasField(fields, "quality") ? quality : undefined,
-          resolution: hasField(fields, "resolution") ? resolution : undefined,
-          ratio: hasField(fields, "ratio") ? ratio : undefined,
-          n: hasField(fields, "n") ? n : undefined,
-          refImages: refOrder.length > 0 ? refOrder : undefined,
-          nodeId,
-        }),
-      });
-
-      if (!isCurrent(runId)) return;
-      if (outcome.status === "blocked") {
-        reportBlocked(outcome.reason, nodeId);
-        return;
-      }
-      if (outcome.status === "failed") {
-        notification.error({
-          title: i18n.t("generation.failed"),
-          description: outcome.error,
-          placement: "bottomRight",
-          duration: 15,
-          key: `generation-failed-${nodeId}`,
-        });
-      }
-      // stale：owner 已失效，任务已被静默取消，不提示不写状态
-    } catch (error: unknown) {
-      if (!isCurrent(runId)) return;
-      notification.error({
-        title: i18n.t("generation.failed"),
-        description: error instanceof Error ? error.message : "",
-        placement: "bottomRight",
-        duration: 15,
-        key: `generation-failed-${nodeId}`,
-      });
-    } finally {
-      // 仅当自己仍是最新一轮时复位：被取消的轮次由 handleCancel 复位，
-      // 避免旧流程收尾误关新一轮提交的取消态
-      if (isCurrent(runId)) setSubmitting(false);
-    }
+      }),
+    });
   };
 
-  const handleCancel = () => {
-    // 取消分两种：生成中（binding 处于进行中态）才取消后端任务并回滚本轮快照；
-    // 提交在途（本轮 binding 尚未写入，节点上至多是上一轮已结束任务的遗留绑定）
-    // 只需失效提交流程——误清会删掉上一轮 succeeded 绑定、误弹上一轮的快照
-    // 丢一步撤销历史。孤儿任务由 submitWithOwner 检测 owner 失效后主动取消
-    invalidate();
-    if (isGenerating) {
-      const node = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
-      const tid = (node?.data as MediaGenFields)?.taskBinding?.taskId;
-      if (tid) {
-        generationApi.cancelGenerationTask(tid).catch(() => {});
-        popPreGenSnapshot(tid);
-      }
-      useCanvasStore.getState().updateNodeData(nodeId, {
-        taskBinding: undefined,
-      }, undefined, { skipHistory: true });
-      markDirtyImmediate();
-    }
-    setSubmitting(false);
-  };
+  const handleCancel = () => cancelGeneration({ nodeId, isGenerating, invalidate, setSubmitting });
 
   // ── 预设：空节点改写本节点提示词；有图节点派生子节点承载（源图只读），选中态跟随 ──
   const handleApplyPreset = useCallback((presetId: string) => {
-    const store = useCanvasStore.getState();
-    const node = store.nodes.find((n) => n.id === nodeId);
-    if (!node) return;
-
-    if ((node.data as { src?: string }).src) {
-      const preset = presets.find((p) => p.id === presetId);
-      const created = spawnPromptDerivedNode(nodeId, presetTokenOf(presetId), createImageNode, store, {
-        label: preset ? localizeText(preset.label, i18n.language) : presetId,
-      });
-      if (!created) return;
-      markDirtyImmediate();
-      // 单选切到派生节点：派生节点不挂生成面板（genTarget 只认非 upload/derived），
-      // 面板随目标失效隐藏，编辑器内容仍留在源节点上
-      applySelection(store.getNodes(), (n) => n.id === created.id, store.setNodes);
-    } else {
-      setPrompt(replacePresetToken(prompt, presetId));
-    }
-  }, [nodeId, prompt, setPrompt, i18n, presets]);
-
-  // 参考区分组（文本 → 音频 → 图片 → 视频）：只收集非空组，渲染时组间插竖线分隔。
-  // 图片节点上游只有文本与图片，故最多两组。
-  const refGroups: { key: string; content: React.ReactNode }[] = [];
-  if (upstreamTexts.length > 0) {
-    refGroups.push({
-      key: "text",
-      content: upstreamTexts.map((txt) => (
-        <TextRefChip key={`text-${txt.id}`} id={txt.id} content={txt.content} nodeId={nodeId} />
-      )),
+    applyGenerationPreset({
+      nodeId,
+      presetId,
+      prompt,
+      presets,
+      language: i18n.language,
+      setPrompt,
+      createNode: createImageNode,
     });
-  }
-  if (refOrder.length > 0) {
-    refGroups.push({
-      key: "image",
-      content: refOrder.map((img, i) => (
-        <ImageRefCard
-          key={img}
-          src={img}
-          nodeId={nodeId}
-          index={i}
-          onReorder={handleImageReorder}
-          onDragStateChange={setIsRefDragging}
-          dragActive={isRefDragging}
-        />
-      )),
-    });
-  }
+  }, [nodeId, prompt, setPrompt, i18n.language, presets]);
+
+  // 参考区分组（文本 → 图片）：图片节点上游只有文本与图片，最多两组；
+  // 只收集非空组，渲染时组间插竖线分隔。
+  const refGroups = buildGenerationRefGroups({
+    nodeId,
+    texts: upstreamTexts,
+    isRefDragging,
+    onRefDragStateChange: setIsRefDragging,
+    image: { order: refOrder, onReorder: handleImageReorder },
+  });
 
   return (
     <>
@@ -322,17 +228,13 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
             placeholder={t("modelConfig.selectModel")}
           />
           <Separator orientation="vertical" className="h-7 self-center" />
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button size="sm" variant="ghost" className="shrink-0 gap-1">
-                <ParamsIcon className="size-4 shrink-0" />
-                <ParamSummary fields={fieldViews} values={fieldValues} />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent side="bottom" align="start" className="w-[360px] max-w-[calc(100vw-2rem)] p-3">
-              <ModelParamFields hasModel={Boolean(modelKey)} fields={modelParams ? fieldViews : null} values={fieldValues} onChange={setField} />
-            </PopoverContent>
-          </Popover>
+          <GenerationParamsPopover
+            hasModel={Boolean(modelKey)}
+            fields={modelParams ? fieldViews : null}
+            summaryFields={fieldViews}
+            values={fieldValues}
+            onChange={setField}
+          />
           <PanelPresetMenu
             catalog={promptTemplateCatalog}
             open={presetMenuOpen}

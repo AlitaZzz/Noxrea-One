@@ -1,10 +1,16 @@
 "use client";
 
+import {
+  type AdminRole,
+  type AdminUserStatus,
+  isAdminRole,
+  isAdminUserStatus,
+} from "@leosa/shared/admin";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LeftOutlined, RightOutlined, UndoOutlined } from "@/components/ui/AppIcon";
+import { UndoOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
@@ -17,8 +23,11 @@ import { useSessionUser } from "@/entities/user";
 import { adminApi, adminErrorMessage } from "../api";
 import { formatCount, formatIsoDateTime, formatStorageBytes } from "../format";
 import { useAdminListSearch } from "../hooks/use-admin-list-search";
-import type { AdminRole, AdminUserDetail, AdminUserListItem, AdminUserStatus } from "../types";
+import { useAdminPagination } from "../hooks/use-admin-pagination";
+import type { AdminUserDetail, AdminUserListItem } from "../types";
+import { AdminAlert } from "./AdminAlert";
 import { AdminErrorState } from "./AdminErrorState";
+import { AdminListPagination } from "./AdminListPagination";
 import { AdminListSearchField } from "./AdminListSearchField";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
@@ -27,8 +36,6 @@ import { AdminUserDetailSheet } from "./AdminUserDetailSheet";
 
 type RoleFilter = "all" | AdminRole;
 type StatusFilter = "all" | AdminUserStatus;
-
-const PAGE_SIZES = [10, 20, 50] as const;
 
 function TableSkeletonRows() {
   return (
@@ -79,14 +86,14 @@ export function AdminUsersPage() {
 
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const { page, setPage, pageSize, changePageSize, resetPage, clampPage } =
+    useAdminPagination();
 
   const [detailUserId, setDetailUserId] = useState<number | null>(null);
   const [pendingDisable, setPendingDisable] = useState<AdminUserListItem | null>(null);
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
 
-  const handleSearchCommit = useCallback(() => setPage(1), []);
+  const handleSearchCommit = useCallback(() => resetPage(), [resetPage]);
   const {
     input: searchInput,
     setInput: setSearchInput,
@@ -97,24 +104,21 @@ export function AdminUsersPage() {
 
   const query = useQuery({
     queryKey: ["admin", "users", { page, pageSize, search, role: roleFilter, status: statusFilter }],
-    queryFn: () =>
-      adminApi.listUsers({
-        page,
-        pageSize,
-        search: search || undefined,
-        role: roleFilter === "all" ? undefined : roleFilter,
-        status: statusFilter === "all" ? undefined : statusFilter,
-      }),
+    queryFn: ({ signal }) =>
+      adminApi.listUsers(
+        {
+          page,
+          pageSize,
+          search: search || undefined,
+          role: roleFilter === "all" ? undefined : roleFilter,
+          status: statusFilter === "all" ? undefined : statusFilter,
+        },
+        signal,
+      ),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
-
-  // 数据量变化（如筛选或状态翻转）导致当前页越界时回退到末页：
-  // 渲染期按官方模式调整同组件状态，React 会立即以新页码重渲染，不会提交越界页
-  if (data) {
-    const maxPage = Math.max(1, Math.ceil(data.total / pageSize));
-    if (page > maxPage) setPage(maxPage);
-  }
+  if (data) clampPage(data.total);
 
   const handleUserChanged = async (detail: AdminUserDetail): Promise<void> => {
     queryClient.setQueryData(["admin", "user", detail.id], detail);
@@ -164,14 +168,11 @@ export function AdminUsersPage() {
     resetSearch();
     setRoleFilter("all");
     setStatusFilter("all");
-    setPage(1);
+    resetPage();
   };
 
   const hasActiveFilters = searchActive || roleFilter !== "all" || statusFilter !== "all";
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const end = Math.min(total, page * pageSize);
   const items = data?.items ?? [];
 
   return (
@@ -200,7 +201,7 @@ export function AdminUsersPage() {
           <Select
             value={roleFilter}
             onValueChange={(value) => {
-              if (value === "all" || value === "admin" || value === "user") {
+              if (value === "all" || isAdminRole(value)) {
                 setRoleFilter(value);
                 setPage(1);
               }
@@ -223,7 +224,7 @@ export function AdminUsersPage() {
           <Select
             value={statusFilter}
             onValueChange={(value) => {
-              if (value === "all" || value === "active" || value === "disabled") {
+              if (value === "all" || isAdminUserStatus(value)) {
                 setStatusFilter(value);
                 setPage(1);
               }
@@ -302,14 +303,14 @@ export function AdminUsersPage() {
         ) : (
           <>
             {query.isError && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive"
-              >
-                <span>{adminErrorMessage(query.error)}</span>
-                <Button variant="ghost" size="xs" onClick={() => void query.refetch()}>
-                  {t("admin.common.retry")}
-                </Button>
+              <div className="border-b px-4 py-3">
+                <AdminAlert
+                  className="mb-0"
+                  retrying={query.isFetching}
+                  onRetry={() => void query.refetch()}
+                >
+                  {adminErrorMessage(query.error)}
+                </AdminAlert>
               </div>
             )}
             <div className="scrollbar-ui overflow-x-auto">
@@ -489,63 +490,14 @@ export function AdminUsersPage() {
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">
-                {t("admin.users.pagination.summary", {
-                  start,
-                  end,
-                  total: formatCount(total),
-                })}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  value={String(pageSize)}
-                  onValueChange={(value) => {
-                    const next = Number(value);
-                    if (next === 10 || next === 20 || next === 50) {
-                      setPageSize(next);
-                      setPage(1);
-                    }
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="w-[116px] text-xs"
-                    aria-label={t("admin.users.pagination.pageSize")}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PAGE_SIZES.map((size) => (
-                      <SelectItem key={size} value={String(size)} className="text-xs">
-                        {t("admin.users.pagination.pageSizeOption", { size })}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <span className="px-1 whitespace-nowrap tabular-nums">
-                  {t("admin.users.pagination.page", { page, totalPages })}
-                </span>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={t("admin.users.pagination.prev")}
-                  disabled={page <= 1 || query.isFetching}
-                  onClick={() => setPage((prev) => Math.max(1, prev - 1))}
-                >
-                  <LeftOutlined />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={t("admin.users.pagination.next")}
-                  disabled={page >= totalPages || query.isFetching}
-                  onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
-                >
-                  <RightOutlined />
-                </Button>
-              </div>
-            </div>
+            <AdminListPagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              fetching={query.isFetching}
+              onPageChange={setPage}
+              onPageSizeChange={changePageSize}
+            />
           </>
         )}
       </Card>

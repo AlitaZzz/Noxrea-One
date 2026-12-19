@@ -117,4 +117,18 @@ describe("CacheStorageSourceCache", () => {
     const blob = await second.get("a");
     expect(await blob?.text()).toBe("a");
   });
+  it("畸形百分号编码的缓存条目被跳过，不阻断读取、写入与淘汰", async () => {
+    const storage = new FakeCacheStorage();
+    const raw = (await storage.open("leosa-timeline-source-v1")) as unknown as FakeCache;
+    await raw.put("https://leosa.invalid/timeline-source/1.1/%E0%A4%A", new Response("bad"));
+    const { cache } = adapter(storage, { maxEntries: 1 });
+
+    await cache.put("good", new Blob(["good"]));
+    expect(await (await cache.get("good"))?.text()).toBe("good");
+
+    await cache.put("next", new Blob(["next"]));
+    expect(await cache.get("good")).toBeNull();
+    expect(await (await cache.get("next"))?.text()).toBe("next");
+  });
+
 });

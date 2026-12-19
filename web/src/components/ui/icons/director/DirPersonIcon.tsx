@@ -26,5 +26,3 @@ export function DirPersonIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirPersonIcon;

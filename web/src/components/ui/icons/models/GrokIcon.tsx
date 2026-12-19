@@ -23,5 +23,3 @@ export function GrokIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default GrokIcon;

@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NumberInput } from "@/components/ui/number-input";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 afterEach(cleanup);
 
 // jsdom 未实现 PointerEvent；Testing Library 回退到 Event 会丢失 clientX/button。
@@ -49,11 +51,11 @@ describe("NumberInput", () => {
     }
     render(<Harness />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Increase value" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.increaseValue" }));
     expect(onChange).toHaveBeenLastCalledWith(1.1);
-    fireEvent.click(screen.getByRole("button", { name: "Increase value" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.increaseValue" }));
     expect(onChange).toHaveBeenLastCalledWith(1.2);
-    fireEvent.click(screen.getByRole("button", { name: "Increase value" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.increaseValue" }));
     expect(onChange).toHaveBeenLastCalledWith(1.2);
   });
 
@@ -499,9 +501,9 @@ describe("NumberInput compact", () => {
     expect(input.value).toBe("45");
     expect(screen.getByText("°")).toBeInTheDocument();
     // 紧凑形态不渲染步进、拖拽手柄与重置
-    expect(screen.queryByRole("button", { name: "Increase value" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Drag to adjust value" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "common.increaseValue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "common.dragToAdjust" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "common.resetToDefault" })).toBeNull();
   });
 
   it("shows a visible keyboard focus ring instead of the borderless ring-0", () => {

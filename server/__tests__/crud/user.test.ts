@@ -11,6 +11,7 @@ import { makeUser } from "../helpers/user-fixture";
 
 let prisma: PrismaClient | null = null;
 let createUser: typeof import("@server/crud/user").createUser = null!;
+let getUserByUsername: typeof import("@server/crud/user").getUserByUsername = null!;
 let isUsernameTakenError: typeof import("@server/crud/user").isUsernameTakenError = null!;
 let touchLastLogin: typeof import("@server/crud/user").touchLastLogin = null!;
 let toPublicUser: typeof import("@server/crud/user").toPublicUser = null!;
@@ -23,6 +24,7 @@ beforeAll(async () => {
   const crud = await import("@server/crud/user");
   prisma = client.prisma;
   createUser = crud.createUser;
+  getUserByUsername = crud.getUserByUsername;
   isUsernameTakenError = crud.isUsernameTakenError;
   touchLastLogin = crud.touchLastLogin;
   toPublicUser = crud.toPublicUser;
@@ -84,6 +86,14 @@ describe.skipIf(!databaseTestsEnabled)("用户表升级（真实 PostgreSQL 库�
     const u3 = await createUser({ username: "null-mail-2", hashedPassword: "h" });
     expect(u2.email).toBeNull();
     expect(u3.email).toBeNull();
+  });
+
+  it("用户名写入与查询统一归一化：去首尾空白并转小写", async () => {
+    const user = await createUser({ username: "  Trim-User  ", hashedPassword: "h" });
+    expect(user.username).toBe("trim-user");
+
+    const found = await getUserByUsername("  TRIM-USER ");
+    expect(found?.id).toBe(user.id);
   });
 
   it("touchLastLogin 写入最后登录时间", async () => {

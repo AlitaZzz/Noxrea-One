@@ -6,7 +6,6 @@ const fetchAssetPage = vi.hoisted(() => vi.fn());
 const encodeAssetCursor = vi.hoisted(() => vi.fn());
 
 vi.mock("@/entities/asset/store", () => ({
-  ASSET_PAGE_SIZE: 50,
   encodeAssetCursor,
   fetchAssetPage,
   // Hook 订阅库版本以触发失效重载；本文件只测请求竞态，版本保持恒定。

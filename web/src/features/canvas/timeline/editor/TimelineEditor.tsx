@@ -68,7 +68,6 @@ import {
   buildPreviewDescriptor,
   type PreviewVisualOverride,
 } from "@/features/canvas/timeline/editor/preview-descriptor";
-import type { TimelinePreviewErrorNotice } from "@/features/canvas/timeline/editor/preview-error-notice";
 import { commitTimelineOutputNode } from "@/features/canvas/timeline/export/output-node";
 import {
   buildTimelineExportPlan,
@@ -316,7 +315,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   const [playheadState, setPlayheadState] = useState(0);
   const audioGraphAvailable: boolean | null = null;
   const [failedSourceIds, setFailedSourceIds] = useState<ReadonlySet<string>>(new Set());
-  const [previewError, setPreviewError] = useState<TimelinePreviewErrorNotice | null>(null);
   /** 当前播放头视频源的编辑状态；用于预览占位/处理中提示。 */
   const [editSourceState, setEditSourceState] = useState<EditSourceState | null>(null);
   /** 播放因编辑源未就绪/失败被拒绝或暂停；提示后由用户继续。 */
@@ -3584,21 +3582,6 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
                       className="text-white hover:bg-white/15 hover:text-white"
                       aria-label={t("timeline.preview.dismissBlocked")}
                       onClick={() => setPlaybackBlocked(null)}
-                    >
-                      ×
-                    </Button>
-                  </div>
-                )}
-                {previewError && !exporting && (
-                  <div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-3 rounded-md bg-destructive/95 px-3 py-2 text-xs text-white">
-                    <span>{previewError.message}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      className="text-white hover:bg-white/15 hover:text-white"
-                      aria-label={t("timeline.preview.dismissError")}
-                      onClick={() => setPreviewError(null)}
                     >
                       ×
                     </Button>

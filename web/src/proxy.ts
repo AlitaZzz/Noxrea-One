@@ -1,3 +1,4 @@
+import { AUTH_COOKIE_NAME } from "@leosa/shared/auth";
 import { type NextRequest,NextResponse } from "next/server";
 
 import { backendOrigin } from "@/lib/backend-origin";
@@ -20,8 +21,6 @@ import { USER_COOKIE } from "@/lib/user-cookie-name";
  * 设为 fail-closed 则后端不可达按未登录处理（安全优先，后端故障期间页面不可用）。
  * 签名校验本身仍在后端逐请求进行。
  */
-const TOKEN_COOKIE = "leosa-auth-token";
-
 /** 后端实测校验超时：超过按后端故障处理，不阻塞整页加载 */
 const BACKEND_CHECK_TIMEOUT_MS = 2000;
 
@@ -63,7 +62,7 @@ async function readRole(res: Response): Promise<string | null> {
 async function backendVerdict(token: string): Promise<BackendVerdict | null> {
   try {
     const res = await fetch(`${backendOrigin()}/api/auth/me`, {
-      headers: { cookie: `${TOKEN_COOKIE}=${token}` },
+      headers: { cookie: `${AUTH_COOKIE_NAME}=${token}` },
       cache: "no-store",
       signal: AbortSignal.timeout(BACKEND_CHECK_TIMEOUT_MS),
     });
@@ -95,7 +94,7 @@ function unauthenticatedResponse(req: NextRequest, pathname: string): NextRespon
 }
 
 export async function proxy(req: NextRequest) {
-  const rawToken = req.cookies.get(TOKEN_COOKIE)?.value;
+  const rawToken = req.cookies.get(AUTH_COOKIE_NAME)?.value;
   const token = rawToken && !tokenExpired(rawToken) ? rawToken : null;
   const { pathname } = req.nextUrl;
 
@@ -106,7 +105,7 @@ export async function proxy(req: NextRequest) {
       // 已吊销：清掉 httpOnly cookie（服务端下发 Set-Cookie 可以做到）与展示缓存，
       // 按「未登录」处理，避免 valid 页面与 401 拦截器互相弹跳
       const res = unauthenticatedResponse(req, pathname);
-      res.cookies.set(TOKEN_COOKIE, "", { path: "/", maxAge: 0 });
+      res.cookies.set(AUTH_COOKIE_NAME, "", { path: "/", maxAge: 0 });
       return expireUserCookie(res);
     }
 

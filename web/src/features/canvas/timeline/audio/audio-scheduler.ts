@@ -25,6 +25,7 @@ import {
   rangeOnlyFetch,
   rangeRetryDelay,
 } from "@/lib/media/range-fetch";
+import { clamp } from "@/lib/utils/number";
 
 import {
   evaluateTimelineChannel,
@@ -94,10 +95,6 @@ function isAuthFailure(error: unknown): boolean {
     current = current instanceof Error ? current.cause : null;
   }
   return false;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 /** 解码会话按「源 + 播放变体」隔离；原源与代理不得复用同一个 sink。 */

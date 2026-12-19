@@ -12,6 +12,7 @@ import { kindOfBlob } from "@/lib/upload-formats";
 import {
   classifyUploadError,
   isOffline,
+  toUploadFile,
   type UploadErrorInfo,
   UploadOfflineError,
   type UploadProgressValue,
@@ -54,12 +55,6 @@ interface PreparedRawItem {
   file: File;
 }
 
-function toFile(item: RawUploadItem): File {
-  if (item.blob instanceof File) return item.blob;
-  // 保持真实 MIME；未知类型留空，由服务端按内容判定，不能伪标成 image/png
-  return new File([item.blob], item.filename, { type: item.blob.type || "" });
-}
-
 function unsupportedError(): UploadErrorInfo {
   return { category: "unsupported", message: i18n.t("error.upload.unsupported_type"), retryable: false };
 }
@@ -85,7 +80,7 @@ export async function uploadMany(
       outcomes[index] = { result: null, error: unsupportedError() };
       continue;
     }
-    prepared.push({ index, file: toFile(item) });
+    prepared.push({ index, file: toUploadFile(item.blob, item.filename) });
   }
   if (prepared.length === 0) return { outcomes };
 

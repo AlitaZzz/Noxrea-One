@@ -2,10 +2,11 @@
 import "@/lib/i18n/config";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminSettingsResponse } from "@/features/admin/types";
+import { ApiError } from "@/lib/api/client";
 
 const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
@@ -84,6 +85,7 @@ const settingsFixture: AdminSettingsResponse = {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   mocks.searchParams = new URLSearchParams("tab=storage");
 });
 
@@ -358,5 +360,269 @@ describe("AdminSettingsPage", () => {
     await waitFor(() => expect(ttlInput.value).toBe("1440"));
     expect(screen.getByRole("button", { name: "保存修改" })).toBeEnabled();
     expect(screen.queryByText("请先修正标红的设置项")).toBeNull();
+  });
+
+  it("小数设置提交与失焦显示使用十进制展开文本，不产生科学计数法", async () => {
+    mocks.searchParams = new URLSearchParams("tab=worker");
+    mocks.getSettings.mockResolvedValue({
+      hotCount: 1,
+      restartCount: 0,
+      items: [
+        {
+          key: "worker.async_poll_initial_delay_seconds",
+          value: "0.5",
+          configured: true,
+          default: "0.5",
+          apply: "hot",
+          secret: false,
+          kind: "number",
+          numeric: { integer: false, min: 0, minExclusive: true, max: 86_400 },
+        },
+      ],
+    } satisfies AdminSettingsResponse);
+    mocks.saveSettings.mockResolvedValue({
+      saved: ["worker.async_poll_initial_delay_seconds"],
+      restartRequired: false,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    const input = (await screen.findByLabelText("异步轮询首次延迟")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "0.0000001" } });
+    expect(screen.getByText("已修改")).toBeInTheDocument();
+    fireEvent.blur(input);
+    await waitFor(() => expect(input.value).toBe("0.0000001"));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(mocks.saveSettings).toHaveBeenCalledWith({
+        "worker.async_poll_initial_delay_seconds": "0.0000001",
+      }),
+    );
+  });
+
+  it("服务端 422 返回数组型 ctx.keys 时标记对应行无效并保留草稿，修改后清除标记", async () => {
+    mocks.searchParams = new URLSearchParams("tab=storage");
+    mocks.getSettings.mockResolvedValue({
+      hotCount: 0,
+      restartCount: 1,
+      items: [
+        {
+          key: "storage.s3.prefix",
+          value: "old/",
+          configured: true,
+          default: "",
+          apply: "restart",
+          secret: false,
+          kind: "text",
+        },
+      ],
+    } satisfies AdminSettingsResponse);
+    mocks.saveSettings.mockRejectedValueOnce(
+      new ApiError(422, "设置值非法：storage.s3.prefix", {
+        error: "admin.settings_invalid",
+        ctx: { keys: ["storage.s3.prefix"] },
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    const input = (await screen.findByLabelText("对象 Key 前缀")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "new/" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
+    expect(screen.getByText("值无效")).toBeInTheDocument();
+    expect(input.value).toBe("new/");
+    expect(mocks.feedback.notification.error).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "设置保存被拒绝" }),
+    );
+
+    fireEvent.change(input, { target: { value: "newer/" } });
+    await waitFor(() => expect(input).not.toHaveAttribute("aria-invalid", "true"));
+    expect(screen.queryByText("值无效")).toBeNull();
+  });
+
+  it("枚举默认值按当前语言渲染；布尔开关切换后可保存", async () => {
+    mocks.searchParams = new URLSearchParams("tab=storage");
+    mocks.getSettings.mockResolvedValue({
+      hotCount: 1,
+      restartCount: 1,
+      items: [
+        {
+          key: "storage.gc_dry_run",
+          value: "true",
+          configured: true,
+          default: "true",
+          apply: "hot",
+          secret: false,
+          kind: "boolean",
+        },
+        {
+          key: "storage.backend",
+          value: "s3",
+          configured: true,
+          default: "local",
+          apply: "restart",
+          secret: false,
+          kind: "enum",
+          options: ["local", "s3"],
+        },
+      ],
+    } satisfies AdminSettingsResponse);
+    mocks.saveSettings.mockResolvedValue({
+      saved: ["storage.gc_dry_run"],
+      restartRequired: false,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    const toggle = await screen.findByRole("switch", { name: "试运行模式" });
+    expect(toggle).toBeChecked();
+    expect(screen.getByText("默认 已开启")).toBeInTheDocument();
+    // 枚举默认值 local 渲染为本地化选项文案而不是裸值
+    expect(screen.getByText("默认 local（本地盘）")).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() =>
+      expect(mocks.saveSettings).toHaveBeenCalledWith({ "storage.gc_dry_run": "false" }),
+    );
+  });
+
+  it("保存进行中禁用重新载入 / 输入 / 撤销，并阻止重复提交；完成后恢复", async () => {
+    mocks.searchParams = new URLSearchParams("tab=auth");
+    mocks.getSettings.mockResolvedValue(settingsFixture);
+    let resolveSave: (value: { saved: string[]; restartRequired: boolean }) => void = () => {};
+    mocks.saveSettings.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    const ttlInput = (await screen.findByLabelText("登录态有效期")) as HTMLInputElement;
+    fireEvent.change(ttlInput, { target: { value: "60" } });
+    fireEvent.blur(ttlInput);
+    const saveButton = await waitFor(() => {
+      const button = screen.getByRole("button", { name: "保存修改" });
+      expect(button).toBeEnabled();
+      return button;
+    });
+
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(mocks.saveSettings).toHaveBeenCalledTimes(1));
+
+    expect(ttlInput).toBeDisabled();
+    expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /重新载入/ })).toBeDisabled();
+    expect(saveButton).toBeDisabled();
+    expect(saveButton).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(saveButton);
+    expect(mocks.saveSettings).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSave({ saved: ["auth.token_ttl_minutes"], restartRequired: false });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /重新载入/ })).not.toBeDisabled(),
+    );
+    expect(ttlInput).not.toBeDisabled();
+    // 保存成功后草稿清空，保存栏随之收起；再次编辑时按钮重新可用
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+    fireEvent.change(ttlInput, { target: { value: "61" } });
+    fireEvent.blur(ttlInput);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "保存修改" })).toBeEnabled(),
+    );
+  });
+
+  it("重新载入进行中禁用刷新与设置控件，重复点击不发起第二次请求", async () => {
+    mocks.searchParams = new URLSearchParams("tab=auth");
+    let resolveReload: (value: AdminSettingsResponse) => void = () => {};
+    mocks.getSettings
+      .mockResolvedValueOnce(settingsFixture)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveReload = resolve;
+        }),
+      );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByLabelText("登录态有效期");
+    const reloadButton = screen.getByRole("button", { name: "重新载入" });
+    fireEvent.click(reloadButton);
+    await waitFor(() => expect(mocks.getSettings).toHaveBeenCalledTimes(2));
+
+    expect(reloadButton).toBeDisabled();
+    expect(screen.getByLabelText("登录态有效期")).toBeDisabled();
+    fireEvent.click(reloadButton);
+    expect(mocks.getSettings).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveReload(settingsFixture);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "重新载入" })).not.toBeDisabled(),
+    );
+    expect(screen.getByLabelText("登录态有效期")).not.toBeDisabled();
+  });
+
+  it("未知键归入「其他」页签；切换页签用 replaceState 同步 ?tab", async () => {
+    const replaceSpy = vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
+    mocks.searchParams = new URLSearchParams();
+    mocks.getSettings.mockResolvedValue({
+      hotCount: 1,
+      restartCount: 0,
+      items: [
+        {
+          key: "future.unknown_key",
+          value: "value",
+          configured: true,
+          default: "",
+          apply: "hot",
+          secret: false,
+          kind: "text",
+        },
+      ],
+    } satisfies AdminSettingsResponse);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AdminSettingsPage />
+      </QueryClientProvider>,
+    );
+
+    const otherTab = await screen.findByRole("tab", { name: /其他/ });
+    fireEvent.mouseDown(otherTab, { button: 0 });
+    await waitFor(() => expect(otherTab).toHaveAttribute("aria-selected", "true"));
+    expect(screen.getByRole("textbox", { name: "future.unknown_key" })).toBeInTheDocument();
+    expect(replaceSpy).toHaveBeenCalled();
+    const lastCall = replaceSpy.mock.calls.at(-1);
+    expect(String(lastCall?.[2])).toContain("tab=other");
+    replaceSpy.mockRestore();
   });
 });

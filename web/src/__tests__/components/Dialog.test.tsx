@@ -10,6 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 afterEach(cleanup);
 
 describe("Dialog", () => {
@@ -32,7 +34,7 @@ describe("Dialog", () => {
     expect(dialog.className).not.toContain("-translate-x-1/2");
     expect(document.querySelector('[data-slot="dialog-positioner"]')).toHaveClass("fixed", "place-items-center");
     expect(document.querySelector('[data-slot="dialog-positioner"]')).toHaveStyle({ zIndex: "1000" });
-    const closeButton = screen.getByRole("button", { name: "Close" });
+    const closeButton = screen.getByRole("button", { name: "common.close" });
     expect(closeButton.dataset.slot).toBe("dialog-close");
     expect(closeButton.dataset.variant).toBe("ghost");
     expect(closeButton.dataset.size).toBe("icon-sm");

@@ -26,6 +26,7 @@ import { generationApi } from "@/features/canvas/api/generation-api";
 import { flushAndWait, getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { HistorySnapshot } from "@/features/canvas/types";
+import { ApiError } from "@/lib/api/client";
 import { parseErrorBody, resolveApiError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
 
@@ -172,7 +173,10 @@ export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } 
         await flushAndWait();
         return { status: "submitted" };
       } catch (e: unknown) {
-        return { status: "failed", error: e instanceof Error ? e.message : "Failed to submit task" };
+        return {
+          status: "failed",
+          error: e instanceof ApiError ? e.message : i18n.t("error.generate.submit_failed"),
+        };
       }
     },
     [blockedReason, isCurrent]
@@ -188,5 +192,24 @@ export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } 
     });
   }, [notification, t]);
 
-  return { beginRun, isCurrent, invalidate, timelineBlocked, submitWithOwner, reportBlocked };
+  /** 生成失败反馈：同节点同来源按键去重，详细错误延长展示（三面板共用）。 */
+  const notifyFailed = useCallback((nodeId: string, description: string) => {
+    notification.error({
+      title: t("generation.failed"),
+      description,
+      placement: "bottomRight",
+      duration: 15,
+      key: `generation-failed-${nodeId}`,
+    });
+  }, [notification, t]);
+
+  return {
+    beginRun,
+    isCurrent,
+    invalidate,
+    timelineBlocked,
+    submitWithOwner,
+    reportBlocked,
+    notifyFailed,
+  };
 }

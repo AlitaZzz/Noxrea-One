@@ -27,5 +27,3 @@ export function ClipTrimIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ClipTrimIcon;

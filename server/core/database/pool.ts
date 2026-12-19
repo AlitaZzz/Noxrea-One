@@ -3,10 +3,10 @@
  * DATABASE_URL 与连接池上限同属数据库层引导配置，因此这里直接读取 env，
  * 避免数据库客户端依赖完整业务配置（配置缺失时仍能给出明确的 DATABASE_POOL_MAX 错误）。
  */
-import { parseIntegerText } from "@server/core/numeric-text";
+import { parseIntegerText } from "@leosa/shared/numeric-text";
 
 /** node-postgres 的默认连接池上限；显式配置时以 DATABASE_POOL_MAX 为准。 */
-export const DEFAULT_DATABASE_POOL_MAX = 10;
+const DEFAULT_DATABASE_POOL_MAX = 10;
 
 const INVALID_DATABASE_POOL_MAX =
   "DATABASE_POOL_MAX must be a positive integer written as plain digits within the safe integer range.";

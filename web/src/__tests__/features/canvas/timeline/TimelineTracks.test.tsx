@@ -22,10 +22,10 @@ import {
 } from "@/features/canvas/timeline/editor/filmstrip-runtime";
 import {
   TIMELINE_GUTTER_PX,
+  TIMELINE_TRACK_GAP,
   TIMELINE_TRACK_HEADER_WIDTH,
   TIMELINE_TRACK_HEIGHT,
   TIMELINE_TRACK_INSET_Y,
-  TIMELINE_TRACK_ROW_HEIGHT,
 } from "@/features/canvas/timeline/editor/geometry";
 import {
   endTimelineDrag,
@@ -61,10 +61,11 @@ import {
   moveClipsToTrack,
   moveClipToIndex,
   moveClipToTrack,
-  setTrackName,
   trimClip,
 } from "@/features/canvas/timeline/operations";
 import { rememberTimelineVideoDisplaySize } from "@/features/canvas/timeline/source-probe";
+
+const TIMELINE_TRACK_ROW_HEIGHT = TIMELINE_TRACK_HEIGHT + TIMELINE_TRACK_GAP;
 
 /**
  * 指针默认落在第一条轨道行盒中心（y=35）。视频顶部新建轨热区为 0–12px
@@ -5560,9 +5561,13 @@ describe("TimelineTracks 轨道头（规则 10.19）", () => {
 
   it("自定义轨道名经 Tooltip 展示，不输出原生 title", async () => {
     const { data, trackId } = withSource(10);
-    const renamed = setTrackName(data, trackId, "主画面");
-    if (!renamed.ok) throw new Error("rename failed");
-    renderTracks(renamed.data);
+    const renamed = {
+      ...data,
+      tracks: data.tracks.map((track) => (
+        track.id === trackId ? { ...track, name: "主画面" } : track
+      )),
+    };
+    renderTracks(renamed);
 
     const mute = screen.getByRole("button", { name: "静音 视频轨 1 主画面" });
     expect(screen.queryByTitle("视频轨 1 主画面")).toBeNull();

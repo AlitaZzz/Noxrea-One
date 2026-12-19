@@ -4,11 +4,18 @@
  */
 import { z } from "zod";
 
+import {
+  DERIVED_INTENT_ID_PATTERN,
+  DERIVED_PROJECT_ID_MAX_LENGTH,
+  DERIVED_TIMELINE_NODE_ID_MAX_LENGTH,
+  DERIVED_UPLOAD_PURPOSE,
+} from "@leosa/shared/upload";
+
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 
-const purpose = z.literal("timeline-export");
-const intentId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-const nodeId = z.string().min(1).max(200);
+const purpose = z.literal(DERIVED_UPLOAD_PURPOSE);
+const intentId = z.string().regex(DERIVED_INTENT_ID_PATTERN);
+const nodeId = z.string().min(1).max(DERIVED_TIMELINE_NODE_ID_MAX_LENGTH);
 const token = z.string().min(1).max(200);
 
 /** derived 用途标识由服务端校验；它只是「申请使用专用通道」的请求，不构成提权凭据。 */
@@ -16,7 +23,7 @@ export const derivedPurposeSchema = z.object({
   purpose,
   intent_id: intentId,
   timeline_node_id: nodeId,
-  project_id: z.string().min(1).max(100),
+  project_id: z.string().min(1).max(DERIVED_PROJECT_ID_MAX_LENGTH),
 });
 
 export const uploadTicketSchema = z.object({

@@ -28,6 +28,8 @@
     "collapse": "Collapse",
     "cancel": "Cancel",
     "confirm": "OK",
+    "submit": "Submit",
+    "withCount": "{{label}} ({{count}})",
     "play": "Play",
     "pause": "Pause",
     "stop": "Stop",
@@ -42,10 +44,6 @@
     "undo": "Undo",
     "redo": "Redo",
     "name": "Name",
-    "generate": "Generate",
-    "model": "Model",
-    "size": "Size",
-    "results": "Results",
     "frame": "Frame",
     "reference": "Reference",
     "refImageLabel": "Image {{index}}",
@@ -55,14 +53,24 @@
     "uploading": "Uploading...",
     "verifying": "Verifying...",
     "generating": "Generating...",
-    "enabled": "Enabled",
-    "available": "Available (click to enable)",
     "saved": "Saved",
     "zoom": "Zoom",
-    "fit": "Fit to Screen",
     "noData": "No data",
     "processing": "Processing...",
-    "statusFailed": "Failed"
+    "statusFailed": "Failed",
+    "loading": "Loading",
+    "clear": "Clear",
+    "clearInput": "Clear input",
+    "color": "Color",
+    "increaseValue": "Increase value",
+    "decreaseValue": "Decrease value",
+    "resetToDefault": "Reset to default",
+    "dragToAdjust": "Drag to adjust value",
+    "breadcrumb": "Breadcrumb",
+    "more": "More",
+    "sidebarTitle": "Sidebar",
+    "sidebarMobileDescription": "Displays the mobile sidebar.",
+    "toggleSidebar": "Toggle sidebar"
   },
   "media": {
     "mute": "Mute",
@@ -111,8 +119,6 @@
   "canvas": {
     "sidebar": "Canvas",
     "sidebarDescription": "Browse the elements and assets on this canvas.",
-    "openSidebar": "Open Sidebar",
-    "closeSidebar": "Close Sidebar",
     "panel": "Panel",
     "tab": {
       "elements": "Elements",
@@ -120,7 +126,6 @@
     },
     "empty": "Canvas is empty, add nodes to get started",
     "searchPlaceholder": "Search nodes...",
-    "total": "{{n}} nodes total",
     "nodesCount": " nodes",
     "minimap": {
       "show": "Show Minimap",
@@ -143,8 +148,7 @@
     "presetRemoved": "Preset removed",
     "entering": "Entering canvas",
     "enteringSub": "Establishing session · Restoring content · Syncing models",
-    "agentThinking": "thinking",
-    "agentRestoring": "restoring canvas…",
+    "enteringAria": "{{entering}}, {{sub}}",
     "selection": {
       "count": "{{count}} nodes"
     },
@@ -170,7 +174,6 @@
     "groupWithCount": "Group of {{count}} nodes",
     "groupNamedWithCount": "{{label}} · {{count}} nodes",
     "groupColor": "Color",
-    "groupColorDefault": "Default",
     "director": "Director",
     "timeline": "Timeline",
     "directorDesc": "Build 3D scenes and multi-angle capture",
@@ -203,12 +206,23 @@
     "previewFullscreen": "Preview",
     "previewPrev": "Previous",
     "previewNext": "Next",
-    "previewDownload": "Download Current",
     "panorama": "Panorama",
     "panoramaViewSuffix": " (Panorama {{view}})",
     "captureFrame": "Extract frame",
     "detachAudio": "Detach Audio",
-    "detachAudioNoTrack": "This video has no audio track"
+    "detachAudioNoTrack": "This video has no audio track",
+    "previewTitle": "Media preview",
+    "previewDescription": "Preview media and use the arrow keys to browse.",
+    "previewClose": "Close preview",
+    "previewDownloadMedia": "Download media",
+    "inspector": {
+      "auto": "Auto",
+      "default": "Default",
+      "position": "Position",
+      "rawJson": "Raw JSON",
+      "size": "Size",
+      "type": "Type"
+    }
   },
   "generation": {
     "failed": "Generation failed. Check model config and network connection.",
@@ -218,15 +232,11 @@
     "imageFailed": "Image generation failed",
     "videoFailed": "Video generation failed",
     "showDetail": "Details",
-    "connectUpstream": "Connect upstream nodes to collect inputs for generation",
-    "askAi": "Ask AI...",
-    "aspectRatio": "Aspect Ratio",
     "promptPlaceholder": "Describe the image you want to generate...",
     "promptPlaceholderVideo": "Describe the video you want to generate...",
     "promptPlaceholderText": "Enter your prompt, AI will generate text..."
   },
   "modelConfig": {
-    "title": "Model Configuration",
     "apiSettings": "API Settings",
     "apiSettingsDescription": "Manage providers, API keys, and available models.",
     "providers": "Providers",
@@ -235,7 +245,6 @@
     "providerAdded": "Provider added",
     "fetchModels": "Fetch Models",
     "modelsFetched": "Models fetched",
-    "fetchModelsFailed": "Failed to fetch models",
     "noProviders": "No providers",
     "noModels": "No models",
     "noProvidersDesc": "Add a provider to get started",
@@ -286,17 +295,14 @@
     "deleteModel": "Delete model"
   },
   "project": {
-    "title": "Projects",
     "new": "New Project",
     "delete": "Delete Project",
     "all": "All Projects",
-    "none": "No projects yet",
     "home": "Home",
-    "rename": "Rename",
     "untitled": "Untitled",
+    "defaultName": "Project {{n}}",
     "setCover": "Set cover",
-    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this project, and all generated content in it will be permanently deleted. This cannot be undone. Continue?",
-    "deleteBatch": "Deleting {{count}} selected projects will remove access permanently, and all generated content in them will be permanently deleted. This cannot be undone. Continue?"
+    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this project, and all generated content in it will be permanently deleted. This cannot be undone. Continue?"
   },
   "auth": {
     "logout": "Logout",
@@ -312,12 +318,12 @@
     "saveChanges": "Save Changes",
     "clickUpload": "Click to upload",
     "cropAvatar": "Crop Avatar",
-    "sessionExpired": "Session expired, please log in again",
     "keepBlank": "Leave blank to keep unchanged",
     "nothingToSave": "Nothing to save",
     "saveFailed": "Save failed",
     "avatarSaved": "Avatar saved",
     "avatarFailed": "Avatar save failed",
+    "avatarLoadFailed": "Failed to load avatar image",
     "login": {
       "title": "Login",
       "subtitle": "Welcome back to {{name}}",
@@ -327,8 +333,6 @@
       "password": "Password",
       "usernamePlaceholder": "Enter username",
       "passwordPlaceholder": "Enter password",
-      "noAccount": "Don't have an account?",
-      "hasAccount": "Already have an account?",
       "registerNow": "Register now",
       "loginNow": "Login now",
       "createAccount": "Create Account",
@@ -342,14 +346,12 @@
   },
   "asset": {
     "title": "Asset Management",
-    "spaces": "Asset Spaces",
+    "untitled": "Untitled",
     "spacePersonal": "Personal Library",
-    "spaceReusable": "System Library",
     "search": "Search assets...",
     "uncategorized": "Uncategorized",
     "showParentFolders": "Show parent folders",
     "create": "New",
-    "batchDelete": "Batch Delete",
     "deleteConfirm": "Deleting \"{{name}}\" will permanently delete this asset, and this cannot be undone. Continue?",
     "batchDeleteWarn": "Deleting the selected {{count}} assets will permanently delete them, and this cannot be undone. Continue?",
     "moveTo": "Move To",
@@ -357,19 +359,10 @@
     "folderSearchPlaceholder": "Search folders...",
     "changeType": "Change Type",
     "empty": "No assets yet",
-    "send": "Send to Canvas",
-    "changeCover": "Change Cover",
     "rename": "Rename",
-    "name": "Asset Name",
-    "namePlaceholder": "Enter asset name",
-    "nameRequired": "Please enter asset name",
     "type": "Asset Type",
     "typePlaceholder": "Please select a type",
-    "cover": "Cover Image",
-    "description": "Description",
-    "descPlaceholder": "Enter asset description...",
     "uploadTitle": "Upload Assets",
-    "dropUpload": "Drop files or click to upload",
     "formatPrefix": "Supports",
     "formatSize": "Max {{limit}} MB per file",
     "formatGroupImage": "Images",
@@ -480,13 +473,9 @@
     "title": "Annotate",
     "suffix": " (Annotated)",
     "color": "Color",
-    "brushSize": "Brush Size",
     "textPlaceholder": "Type text",
     "undo": "Undo",
     "redo": "Redo",
-    "save": "Save",
-    "cancel": "Cancel",
-    "saving": "Saving",
     "mode": {
       "brush": "Brush",
       "rect": "Rectangle",
@@ -496,7 +485,6 @@
   "panorama": {
     "reset": "Reset View",
     "screenshot": "Screenshot",
-    "multiScreenshot": "Multi-View Screenshot",
     "view4": "4-View Screenshot",
     "view8": "8-View Screenshot",
     "view12": "12-View Screenshot",
@@ -504,16 +492,12 @@
     "viewRight": "Right",
     "viewBack": "Back",
     "viewLeft": "Left",
-    "exit": "Exit Panorama",
     "aspect": "Aspect Ratio",
     "aspectOriginal": "Original",
-    "toggleGrid": "Rule of Thirds Grid",
-    "notEquirect": "This image may not be a standard panorama (2:1 recommended). View anyway?"
+    "toggleGrid": "Rule of Thirds Grid"
   },
   "crop": {
     "reset": "Reset",
-    "confirm": "Confirm",
-    "cancel": "Cancel",
     "processing": "Cropping video...",
     "suffix": " (crop {{size}})",
     "aspect": {
@@ -535,9 +519,7 @@
     "bulletList": "Bullet List",
     "orderedList": "Ordered List",
     "blockquote": "Blockquote",
-    "horizontalRule": "Horizontal Rule",
-    "undo": "Undo",
-    "redo": "Redo"
+    "horizontalRule": "Horizontal Rule"
   },
   "shortcuts": {
     "title": "Shortcuts",
@@ -577,15 +559,13 @@
   },
   "drop": {
     "upload": "Drop image or click Upload",
-    "video": "Drop video or click Upload",
-    "audio": "Drop audio or click Upload"
+    "video": "Drop video or click Upload"
   },
   "capture": {
     "currentFrame": "Custom",
     "firstFrame": "First frame",
     "lastFrame": "Last frame",
     "processing": "Capturing frame...",
-    "confirm": "Capture",
     "loading": "Generating frame strip...",
     "unavailable": "Frame preview unavailable",
     "truncated": "Source video is incomplete: claims {{declared}} but only {{actual}} is decodable; the rest is corrupt"
@@ -623,7 +603,6 @@
     "uploadFailedAll": "All files failed to upload",
     "uploadRetry": "Retry",
     "uploadDiscard": "Remove",
-    "uploadRetryHint": "You can retry from the node",
     "dropToAdd": "Drop to add files",
     "unsupportedType": "Unsupported file type. Only images, videos and audios are supported",
     "ignoredSome": "Some unsupported files were ignored. Only images, videos and audios are supported",
@@ -901,7 +880,12 @@
     "charLabels": "Character labels",
     "ground": "Ground",
     "opacity": "Opacity",
-    "height": "Height"
+    "height": "Height",
+    "panoClear": "Clear panorama",
+    "panoLoadFailed": "Failed to load panorama",
+    "auto": "Auto",
+    "pov": "POV",
+    "fovValue": "FOV {{fov}}°"
   },
   "error": {
     "unknown": "Unknown error",
@@ -960,7 +944,8 @@
       "password_required": "Please enter your password",
       "username_length": "Username must be 3-50 characters",
       "password_length": "Password must be at least 6 characters",
-      "preference_failed": "Failed to save the preference"
+      "preference_failed": "Failed to save the preference",
+      "password_too_long": "Password is too long (max 72 bytes)"
     },
     "model_config": {
       "invalid_provider_id": "Invalid provider ID",
@@ -1074,7 +1059,6 @@
       "timeout": "The provider request timed out, please try again later",
       "poll_timeout": "Timed out waiting for the provider result, please try again later",
       "network_error": "Cannot reach the provider, please check your connection",
-      "zombie_timeout": "The task made no progress and exceeded the maximum number of retries, please generate again.",
       "upstream_http_error": "Provider returned an error, please try again later",
       "cancelled": "Task cancelled",
       "missing_provider_id": "The task is missing provider configuration",
@@ -1085,7 +1069,6 @@
       "submission_uncertain": "The request was sent to the provider, but acceptance could not be confirmed; retries were stopped to avoid duplicate submissions",
       "download_failed": "Failed to download the generated result",
       "interrupted_retry_exhausted": "The task was interrupted repeatedly and ran out of retry budget; please generate again",
-      "interrupted_no_resubmit": "The task was interrupted; retries were stopped to avoid duplicate upstream submissions",
       "reference_unavailable": "A reference input could not be read or is no longer available; please upload it again"
     },
     "agent": {
@@ -1112,7 +1095,9 @@
       "duplicate_file_key": "This asset is already in the library",
       "invalid_file_key": "Invalid asset reference, please re-upload",
       "uncategorized_folder_protected": "The uncategorized folder cannot be renamed or deleted",
-      "batch_too_large": "Up to {{limit}} assets per request, please upload in batches"
+      "batch_too_large": "Up to {{limit}} assets per request, please upload in batches",
+      "folder_name_conflict": "A folder with this name already exists at this level",
+      "folder_depth_exceeded": "Folders support at most two levels"
     },
     "models": {
       "fetch_failed": "Failed to fetch models",
@@ -1126,7 +1111,8 @@
       "upstream_rate_limited": "Upstream rate limit reached ({{host}}), please retry later",
       "upstream_server_error": "Upstream service error ({{host}}, HTTP {{status}})",
       "upstream_fetch_failed": "Upstream returned an error ({{host}}, HTTP {{status}})",
-      "upstream_unreachable": "Cannot reach upstream {{host}}, please check the network or the address"
+      "upstream_unreachable": "Cannot reach upstream {{host}}, please check the network or the address",
+      "upstream_invalid_response": "Upstream returned an invalid model list ({{host}})"
     }
   },
   "timeline": {
@@ -1370,7 +1356,8 @@
         "add": "Add a {{label}} keyframe at the playhead",
         "remove": "Remove the {{label}} keyframe at the playhead",
         "outside": "The playhead is outside the clip; animated properties cannot be edited."
-      }
+      },
+      "sliderLabel": "{{label}} slider"
     },
     "preview": {
       "stage": "Preview editing area",
@@ -1379,8 +1366,6 @@
       "pause": "Pause",
       "playFailed": "Playback could not start.",
       "audioUnavailable": "Audio is unavailable; preview is silent.",
-      "sourceError": "Source {{label}} cannot be previewed.",
-      "sourceBusy": "Preview for {{label}} is busy. Retrying shortly.",
       "sourceProcessing": "Video proxy for {{label}} is processing; preview is not available yet.",
       "sourceProcessingHint": "Structural editing stays available; the frame appears when the proxy is ready.",
       "sourceFailed": "Video proxy for {{label}} failed.",
@@ -1390,7 +1375,6 @@
       "blockedUnavailable": "The current source cannot be previewed; playback paused.",
       "blockedAudio": "The audio source is unavailable; playback paused.",
       "dismissBlocked": "Dismiss playback notice",
-      "dismissError": "Dismiss",
       "exporting": "Exporting",
       "mute": "Mute preview monitoring",
       "unmute": "Unmute preview monitoring",
@@ -1488,8 +1472,6 @@
         "space": "Space",
         "left": "←",
         "right": "→",
-        "shiftLeft": "Shift+←",
-        "shiftRight": "Shift+→",
         "home": "Home",
         "end": "End",
         "s": "S",
@@ -1504,7 +1486,6 @@
         "drag": "Drag",
         "modA": "{{mod}}+A",
         "modZ": "{{mod}}+Z",
-        "modShiftZ": "{{mod}}+Shift+Z",
         "redo": "{{mod}}+Shift+Z / {{mod}}+Y",
         "modClick": "{{mod}} / Shift+Click"
       }
@@ -1668,7 +1649,20 @@
     "common": {
       "unlimited": "Unlimited",
       "retry": "Retry",
-      "backToStudio": "Back to studio"
+      "backToStudio": "Back to studio",
+      "gcResult": {
+        "ok": "Succeeded",
+        "partial": "Partial",
+        "failed": "Failed"
+      }
+    },
+    "pagination": {
+      "summary": "Showing {{start}}–{{end}} of {{total}}",
+      "page": "Page {{page}} / {{totalPages}}",
+      "pageSize": "Rows per page",
+      "pageSizeOption": "{{size}} / page",
+      "prev": "Previous page",
+      "next": "Next page"
     },
     "errors": {
       "loadFailed": "Failed to load",
@@ -1807,14 +1801,6 @@
       "noLastLogin": "Never",
       "emptyTitle": "No matching users",
       "emptyDesc": "Adjust the search or filters",
-      "pagination": {
-        "summary": "Showing {{start}}–{{end}} of {{total}}",
-        "page": "Page {{page}} / {{totalPages}}",
-        "pageSize": "Rows per page",
-        "pageSizeOption": "{{size}} / page",
-        "prev": "Previous page",
-        "next": "Next page"
-      },
       "disableConfirm": {
         "title": "Disable @{{username}}?",
         "content": "The user will no longer be able to sign in, and all issued session tokens take effect as revoked immediately. Projects and files are kept and the account can be re-enabled at any time.",
@@ -1866,7 +1852,8 @@
         "revokeConfirmTitle": "Revoke all sessions for @{{username}}?",
         "revokeConfirmContent": "Increments the user's tokenVersion by 1. Every issued token becomes invalid on the next request and the user must sign in again.",
         "revokeConfirm": "Revoke sessions",
-        "fileCountLabel": "File objects"
+        "fileCountLabel": "File objects",
+        "refreshFailed": "Failed to refresh user details. Showing the last fetched data. Please retry."
       },
       "ofQuota": "of {{quota}}"
     },
@@ -1910,7 +1897,6 @@
         "timeout": "Request timeout",
         "poll_timeout": "Poll timeout",
         "network_error": "Network error",
-        "zombie_timeout": "Stalled",
         "upstream_http_error": "Provider error",
         "cancelled": "Task cancelled",
         "missing_provider_id": "Missing provider config",
@@ -1921,7 +1907,6 @@
         "submission_uncertain": "Submission uncertain",
         "download_failed": "Result download failed",
         "interrupted_retry_exhausted": "Retries exhausted after interruption",
-        "interrupted_no_resubmit": "Interrupted, no resubmit",
         "reference_unavailable": "Reference input unavailable"
       },
       "summary": {
@@ -1930,7 +1915,7 @@
         "generatedAt": "As of {{time}}",
         "loadFailed": "Failed to load statistics. Please retry.",
         "total": "Total tasks",
-        "failureTitle": "Failure categories (Top 10)",
+        "failureTitle": "Failure categories (Top {{limit}})",
         "noFailures": "No failed tasks in the current scope",
         "uncategorized": "Uncategorized"
       },
@@ -1953,14 +1938,6 @@
       "duration": {
         "hoursMinutes": "{{hours}}h {{minutes}}m",
         "minutesSeconds": "{{minutes}}m {{seconds}}s"
-      },
-      "pagination": {
-        "summary": "Showing {{start}}–{{end}} of {{total}}",
-        "page": "Page {{page}} / {{totalPages}}",
-        "pageSize": "Rows per page",
-        "pageSizeOption": "{{size}} / page",
-        "prev": "Previous page",
-        "next": "Next page"
       },
       "detail": {
         "loading": "Loading task details…",
@@ -2594,10 +2571,7 @@
         "gcRunsFailed": "Failed (failed)",
         "gcReclaimed": "Reclaimed bytes",
         "gcLastRun": "Last run",
-        "gcLastRunUnknown": "Unknown (not run since process restart)",
-        "gcResultOk": "Succeeded",
-        "gcResultPartial": "Partial",
-        "gcResultFailed": "Failed"
+        "gcLastRunUnknown": "Unknown (not run since process restart)"
       },
       "storage": {
         "title": "Storage and startup probe",
@@ -2663,13 +2637,6 @@
         "gcRunsPartial": "Partial",
         "gcRunsFailed": "Failed",
         "gcReclaimed": "Reclaimed"
-      },
-      "gc": {
-        "result": {
-          "ok": "Succeeded",
-          "partial": "Partial",
-          "failed": "Failed"
-        }
       },
       "topUsers": {
         "title": "Storage usage by user",
@@ -3043,7 +3010,8 @@
         "discardContent": "Closing will discard unsaved changes to the feature prompt body.",
         "discardConfirm": "Discard changes",
         "keepEditing": "Keep editing"
-      }
+      },
+      "duplicateLabelSuffix": " Copy"
     }
   }
 }

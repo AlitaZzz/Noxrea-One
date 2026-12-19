@@ -20,7 +20,6 @@ import {
   promptTemplateIconOf,
   SwapOutlined,
   Wand2,
-  WarningOutlined,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -45,6 +44,7 @@ import { adminApi, adminErrorMessage } from "../api";
 import { formatCount } from "../format";
 import {
   appendTemplatePosition,
+  contentLines,
   createDefaultDraft,
   createDuplicateDraft,
   draftFromTemplate,
@@ -66,6 +66,7 @@ import type {
   AdminPromptTemplate,
   AdminPromptTemplateGroup,
 } from "../types";
+import { AdminAlert } from "./AdminAlert";
 
 interface Props {
   mode: PromptTemplateEditorMode;
@@ -119,10 +120,6 @@ interface PreviewTemplate {
   iconKey: string;
   placements: PromptSurface[];
   isDraft: boolean;
-}
-
-function contentLines(text: string): number {
-  return text ? text.split("\n").length : 0;
 }
 
 function previewEntryLabel(
@@ -1113,7 +1110,6 @@ export function AdminPromptTemplateEditorSheet({
                                         <span
                                           key={`${entry.id}-${entry.isDraft ? "draft" : "saved"}`}
                                           aria-label={entryLabel}
-                                          title={entryLabel}
                                           className={cn(
                                             "inline-flex size-8 shrink-0 items-center justify-center rounded-md border bg-background shadow-xs",
                                             entry.isDraft &&
@@ -1227,9 +1223,6 @@ export function AdminPromptTemplateEditorSheet({
                                                                 style={style}
                                                                 {...handleProps}
                                                                 data-draft-entry="true"
-                                                                title={t(
-                                                                  "admin.promptTemplates.editor.preview.reorderHint",
-                                                                )}
                                                                 className={cn(
                                                                   "flex min-w-0 touch-none items-start gap-1.5 rounded-md border border-primary bg-primary/5 px-1.5 py-1.5",
                                                                   saving
@@ -1238,6 +1231,11 @@ export function AdminPromptTemplateEditorSheet({
                                                                   isDragging && "invisible",
                                                                 )}
                                                               >
+                                                                <span className="sr-only">
+                                                                  {t(
+                                                                    "admin.promptTemplates.editor.preview.reorderHint",
+                                                                  )}
+                                                                </span>
                                                                 <MenuEntryBody
                                                                   iconKey={entry.iconKey}
                                                                   label={itemLabel}
@@ -1328,12 +1326,8 @@ export function AdminPromptTemplateEditorSheet({
           </div>
 
           {serverError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 border-t border-destructive/30 bg-destructive/5 px-5 py-2.5 text-xs text-destructive"
-            >
-              <WarningOutlined className="mt-0.5 size-4 shrink-0" />
-              <span className="min-w-0 break-words">{serverError}</span>
+            <div className="border-t px-5 py-3">
+              <AdminAlert className="mb-0">{serverError}</AdminAlert>
             </div>
           )}
 

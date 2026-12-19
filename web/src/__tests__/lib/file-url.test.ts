@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { managedFileUrl, withManagedFileWidth } from "@/lib/file-url";
+import {
+  hasManagedStorageKey,
+  managedFileUrl,
+  managedFileWidthOf,
+  withManagedFileWidth,
+} from "@/lib/file-url";
 
 const HASH = "a".repeat(64);
 const KEY = `1/${HASH.slice(0, 2)}/${HASH}.png`;
@@ -62,5 +67,48 @@ describe("managed file URLs", () => {
 
     expect(withManagedFileWidth(url, 320)).toBe(url);
     expect(withManagedFileWidth("/proxy/api/files/abc.png", 320)).toBe("/proxy/api/files/abc.png");
+  });
+});
+
+describe("managedFileWidthOf（严格 w 参数解析）", () => {
+  it("托管 URL 上的严格正整数 w 返回数值", () => {
+    expect(managedFileWidthOf("/api/files/abc.png?w=320")).toBe(320);
+    expect(managedFileWidthOf("/api/files/abc.png?download=1&w=1920")).toBe(1920);
+    expect(managedFileWidthOf("/api/files/abc.png?w=000320")).toBe(320);
+  });
+
+  it.each(["abc", "0", "-1", "1.5", "2147483648", "320abc", "", " 320", "320 "])(
+    "非法 w=%j 返回 null",
+    (w) => {
+      expect(managedFileWidthOf(`/api/files/abc.png?w=${encodeURIComponent(w)}`)).toBeNull();
+    },
+  );
+
+  it("无 w、非托管值、畸形托管路径与裸存储 key 返回 null", () => {
+    expect(managedFileWidthOf("/api/files/abc.png")).toBeNull();
+    expect(managedFileWidthOf("/api/files/abc.png?w=320")).toBe(320);
+    expect(managedFileWidthOf("https://cdn.example.com/abc.png?w=320")).toBeNull();
+    expect(managedFileWidthOf("/api/files/%zz?w=320")).toBeNull();
+    expect(managedFileWidthOf(KEY)).toBeNull();
+    expect(managedFileWidthOf(null)).toBeNull();
+    expect(managedFileWidthOf(undefined)).toBeNull();
+  });
+
+  it("withManagedFileWidth 覆盖已有 w 并保留其他查询参数与 hash", () => {
+    expect(withManagedFileWidth("/api/files/abc.png?w=100&download=1#preview", 480)).toBe(
+      "/api/files/abc.png?w=480&download=1#preview",
+    );
+  });
+});
+
+describe("hasManagedStorageKey（与访问解析层同判定）", () => {
+  it("只认站内托管路径；畸形编码、空 key、绝对 URL 与裸 key 均不认", () => {
+    expect(hasManagedStorageKey("/api/files/abc.png")).toBe(true);
+    expect(hasManagedStorageKey("/api/files/abc.png?w=320#x")).toBe(true);
+    expect(hasManagedStorageKey("/api/files/%zz")).toBe(false);
+    expect(hasManagedStorageKey("/api/files/")).toBe(false);
+    expect(hasManagedStorageKey("https://cdn.example.com/api/files/abc.png")).toBe(false);
+    expect(hasManagedStorageKey(KEY)).toBe(false);
+    expect(hasManagedStorageKey(null)).toBe(false);
   });
 });

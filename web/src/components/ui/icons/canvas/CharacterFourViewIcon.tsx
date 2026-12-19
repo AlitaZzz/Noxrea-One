@@ -25,5 +25,3 @@ export function CharacterFourViewIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default CharacterFourViewIcon;

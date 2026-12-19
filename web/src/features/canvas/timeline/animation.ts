@@ -28,13 +28,6 @@ type VolumeAnimatedClip = {
   volume: number;
   animations?: TimelineClipAnimations;
 };
-type ChannelValueClip = {
-  transform?: TimelineClipTransform;
-  opacity?: number;
-  volume?: number;
-  animations?: TimelineClipAnimations;
-};
-
 /** 音量自动化采样频率：预览排程与导出共用，不得出现两套采样口径（规则 5.6、6.3）。 */
 export const TIMELINE_GAIN_AUTOMATION_SAMPLE_HZ = 60;
 
@@ -72,18 +65,6 @@ export function evaluateTimelineChannel(
     return normalizeTimelineRotation(from.value + rotationDelta(from.value, to.value) * progress);
   }
   return from.value + (to.value - from.value) * progress;
-}
-
-export function evaluateClipChannel(
-  clip: { animations?: TimelineClipAnimations },
-  channel: TimelineAnimatableChannel,
-  localTick: number,
-): number | undefined {
-  return evaluateTimelineChannel(
-    clip.animations?.[channel],
-    localTick,
-    channel === "transform.rotate",
-  );
 }
 
 /** 解析片段在局部 tick 处的变换：有动画的通道取求值，其余取静态值。 */
@@ -137,45 +118,12 @@ export function timelineClipLocalTick(
   return timelineTick - timelineTicks(clip.start);
 }
 
-/** 通道在局部 tick 处的生效值（有动画取求值，否则静态）；无该静态字段返回 undefined。 */
-export function timelineClipChannelValue(
-  clip: ChannelValueClip,
-  channel: TimelineAnimatableChannel,
-  localTick: number,
-): number | undefined {
-  switch (channel) {
-    case "transform.positionX":
-    case "transform.positionY":
-    case "transform.scaleX":
-    case "transform.scaleY":
-    case "transform.rotate": {
-      if (!clip.transform) return undefined;
-      const animated = evaluateTimelineChannel(
-        clip.animations?.[channel],
-        localTick,
-        channel === "transform.rotate",
-      );
-      if (animated !== undefined) return animated;
-      const property = channel.slice("transform.".length) as keyof TimelineClipTransform;
-      return clip.transform[property];
-    }
-    case "opacity": {
-      if (clip.opacity === undefined) return undefined;
-      return evaluateTimelineChannel(clip.animations?.opacity, localTick) ?? clip.opacity;
-    }
-    case "volume": {
-      if (clip.volume === undefined) return undefined;
-      return evaluateTimelineChannel(clip.animations?.volume, localTick) ?? clip.volume;
-    }
-  }
-}
-
 function cloneKeyframes(keyframes: readonly TimelineKeyframe[]): TimelineKeyframe[] {
   return keyframes.map((keyframe) => ({ ...keyframe }));
 }
 
 /** 归一化：删除空通道；无通道时返回 undefined。 */
-export function normalizeTimelineAnimations(
+function normalizeTimelineAnimations(
   animations: TimelineClipAnimations,
 ): TimelineClipAnimations | undefined {
   const next: TimelineClipAnimations = {};

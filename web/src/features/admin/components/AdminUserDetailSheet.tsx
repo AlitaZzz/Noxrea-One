@@ -1,6 +1,7 @@
 "use client";
 
-import { MAX_QUOTA_MB } from "@leosa/shared/quota";
+import { isAdminRole } from "@leosa/shared/admin";
+import { MAX_QUOTA_MB, quotaBytesToMb } from "@leosa/shared/quota";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,6 @@ import { NumberInput } from "@/components/ui/number-input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 
@@ -28,6 +28,12 @@ import {
   quotaUsagePercent,
 } from "../format";
 import type { AdminUserDetail } from "../types";
+import { AdminAlert } from "./AdminAlert";
+import {
+  AdminInfoField,
+  AdminSheetSection,
+  AdminSheetSkeleton,
+} from "./AdminDetailSheetPrimitives";
 import { AdminErrorState } from "./AdminErrorState";
 import { AdminRoleBadge, AdminUserStatusBadge } from "./AdminUserBadges";
 
@@ -42,29 +48,11 @@ interface Props {
 type BusyAction = "active" | "role" | "quota" | "revoke" | null;
 
 function quotaTextOf(quotaBytes: number | null): string {
-  return quotaBytes !== null ? String(Math.round(quotaBytes / (1024 * 1024))) : "";
+  return quotaBytes !== null ? String(quotaBytesToMb(quotaBytes)) : "";
 }
 
 function isValidQuotaDraft(value: number | null): boolean {
   return value !== null && Number.isSafeInteger(value) && value >= 0 && value <= MAX_QUOTA_MB;
-}
-
-function SheetSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
-      <h3 className="mb-3 text-xs font-semibold text-muted-foreground">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-function InfoField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[11px] leading-4 text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 min-w-0 text-[13px]">{children}</dd>
-    </div>
-  );
 }
 
 function StatBox({ label, value, sub }: { label: string; value: ReactNode; sub?: string }) {
@@ -73,24 +61,6 @@ function StatBox({ label, value, sub }: { label: string; value: ReactNode; sub?:
       <div className="truncate text-[11px] text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-base font-semibold tabular-nums">{value}</div>
       {sub ? <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{sub}</div> : null}
-    </div>
-  );
-}
-
-function SheetSkeleton() {
-  return (
-    <div className="flex flex-col gap-5">
-      {[0, 1, 2].map((section) => (
-        <div key={section} className="flex flex-col gap-2.5">
-          <Skeleton className="h-3.5 w-20" />
-          {[0, 1, 2, 3].map((row) => (
-            <div key={row} className="flex items-center justify-between gap-4">
-              <Skeleton className="h-3.5 w-16" />
-              <Skeleton className="h-3.5 w-32" />
-            </div>
-          ))}
-        </div>
-      ))}
     </div>
   );
 }
@@ -106,7 +76,7 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
 
   const query = useQuery({
     queryKey: ["admin", "user", userId],
-    queryFn: () => adminApi.getUser(userId as number),
+    queryFn: ({ signal }) => adminApi.getUser(userId as number, signal),
     enabled: userId !== null,
     staleTime: 0,
   });
@@ -128,6 +98,20 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
 
   const unlimitedLabel = t("admin.common.unlimited");
 
+  /** 操作失败后以服务端状态为准：重新拉取详情并刷新列表，刷新失败显式提示。 */
+  const refreshAfterFailure = async () => {
+    const [detailRefresh] = await Promise.all([
+      query.refetch(),
+      queryClient.invalidateQueries({ queryKey: ["admin", "users"] }),
+    ]);
+    if (detailRefresh.isError) {
+      notification.error({
+        title: t("admin.errors.loadFailed"),
+        description: adminErrorMessage(detailRefresh.error),
+      });
+    }
+  };
+
   const runAction = async (
     action: Exclude<BusyAction, null>,
     run: () => Promise<AdminUserDetail>,
@@ -136,21 +120,27 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
     if (busy !== null) return null;
     setBusy(action);
     try {
-      const updated = await run();
-      await onChanged(updated);
+      let updated: AdminUserDetail;
+      try {
+        updated = await run();
+      } catch (error) {
+        notification.error({
+          title: t("admin.errors.actionFailed"),
+          description: adminErrorMessage(error),
+        });
+        await refreshAfterFailure();
+        return null;
+      }
       message.success(successMessage);
+      try {
+        await onChanged(updated);
+      } catch (error) {
+        notification.error({
+          title: t("admin.errors.loadFailed"),
+          description: adminErrorMessage(error),
+        });
+      }
       return updated;
-    } catch (error) {
-      notification.error({
-        title: t("admin.errors.actionFailed"),
-        description: adminErrorMessage(error),
-      });
-      // 写失败后以服务端状态为准：重新拉取详情并刷新列表
-      await Promise.allSettled([
-        query.refetch(),
-        queryClient.invalidateQueries({ queryKey: ["admin", "users"] }),
-      ]);
-      return null;
     } finally {
       setBusy(null);
     }
@@ -172,18 +162,18 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
   const handleConfirmDisable = () => {
     if (!detail) return;
     void (async () => {
-      const updated = await runAction(
+      await runAction(
         "active",
         () => adminApi.setUserActive(detail.id, false),
         t("admin.users.messages.disabled", { username: detail.username }),
       );
-      if (updated) setDisableConfirmOpen(false);
+      // 与列表页一致：操作完成即关闭确认框；失败时由详情区提示错误并展示服务端最新状态
+      setDisableConfirmOpen(false);
     })();
   };
 
   const handleRoleChange = (value: string) => {
-    if (!detail || busy !== null || value === detail.role) return;
-    if (value !== "admin" && value !== "user") return;
+    if (!detail || busy !== null || !isAdminRole(value) || value === detail.role) return;
     void runAction(
       "role",
       () => adminApi.setUserRole(detail.id, value),
@@ -256,7 +246,7 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
 
         <div className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {query.isPending ? (
-            <SheetSkeleton />
+            <AdminSheetSkeleton sections={3} rows={4} />
           ) : query.isError && !detail ? (
             <AdminErrorState
               error={query.error}
@@ -265,28 +255,38 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
             />
           ) : detail ? (
             <>
-              <SheetSection title={t("admin.users.detail.basic")}>
+              {query.isError && (
+                <AdminAlert
+                  tone="warning"
+                  title={t("admin.users.detail.refreshFailed")}
+                  retrying={query.isFetching}
+                  onRetry={() => void query.refetch()}
+                >
+                  {adminErrorMessage(query.error)}
+                </AdminAlert>
+              )}
+              <AdminSheetSection title={t("admin.users.detail.basic")}>
                 <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-                  <InfoField label={t("admin.users.detail.userId")}>
+                  <AdminInfoField label={t("admin.users.detail.userId")}>
                     <span className="font-mono text-xs">#{detail.id}</span>
-                  </InfoField>
-                  <InfoField label={t("admin.users.detail.username")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.users.detail.username")}>
                     <span className="block truncate">@{detail.username}</span>
-                  </InfoField>
-                  <InfoField label={t("admin.users.detail.displayName")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.users.detail.displayName")}>
                     <span className="block truncate">{detail.displayName}</span>
-                  </InfoField>
-                  <InfoField label={t("admin.users.detail.email")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.users.detail.email")}>
                     <span className="block truncate">
                       {detail.email ?? (
                         <span className="text-muted-foreground">{t("admin.users.noEmail")}</span>
                       )}
                     </span>
-                  </InfoField>
-                  <InfoField label={t("admin.users.detail.createdAt")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.users.detail.createdAt")}>
                     <span className="tabular-nums">{formatIsoDateTime(detail.createdAt)}</span>
-                  </InfoField>
-                  <InfoField label={t("admin.users.detail.lastLogin")}>
+                  </AdminInfoField>
+                  <AdminInfoField label={t("admin.users.detail.lastLogin")}>
                     <span className="tabular-nums">
                       {detail.lastLoginAt ? (
                         formatIsoDateTime(detail.lastLoginAt)
@@ -294,11 +294,11 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
                         <span className="text-muted-foreground">{t("admin.users.noLastLogin")}</span>
                       )}
                     </span>
-                  </InfoField>
+                  </AdminInfoField>
                 </dl>
-              </SheetSection>
+              </AdminSheetSection>
 
-              <SheetSection title={t("admin.users.detail.usage")}>
+              <AdminSheetSection title={t("admin.users.detail.usage")}>
                 {(() => {
                   const quotaPct = quotaUsagePercent(detail.usedBytes, detail.effectiveQuotaBytes);
                   return (
@@ -353,9 +353,9 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
                     value={formatCount(detail.fileCount)}
                   />
                 </div>
-              </SheetSection>
+              </AdminSheetSection>
 
-              <SheetSection title={t("admin.users.detail.actions")}>
+              <AdminSheetSection title={t("admin.users.detail.actions")}>
                 <div className="flex flex-col gap-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -489,7 +489,7 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
                     <span>{t("admin.users.detail.auditHint")}</span>
                   </div>
                 </div>
-              </SheetSection>
+              </AdminSheetSection>
 
               <ConfirmModal
                 global

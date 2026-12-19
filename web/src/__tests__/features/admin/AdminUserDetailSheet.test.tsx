@@ -3,10 +3,11 @@ import "@/lib/i18n/config";
 
 import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminUserDetail } from "@/features/admin/types";
+import { ApiError } from "@/lib/api/client";
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -66,11 +67,21 @@ function detailWithQuota(
   };
 }
 
-function renderSheet(currentUserId = 22) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const onChanged = vi.fn(async (detail: AdminUserDetail) => {
-    queryClient.setQueryData(["admin", "user", detail.id], detail);
-  });
+function renderSheet(
+  currentUserId = 22,
+  options: {
+    queryClient?: QueryClient;
+    onChanged?: (detail: AdminUserDetail) => Promise<void> | void;
+  } = {},
+) {
+  const queryClient =
+    options.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onChanged = vi.fn(
+    options.onChanged ??
+      (async (detail: AdminUserDetail) => {
+        queryClient.setQueryData(["admin", "user", detail.id], detail);
+      }),
+  );
   render(
     <QueryClientProvider client={queryClient}>
       <AdminUserDetailSheet
@@ -81,7 +92,7 @@ function renderSheet(currentUserId = 22) {
       />
     </QueryClientProvider>,
   );
-  return { onChanged };
+  return { onChanged, queryClient };
 }
 
 function openSelect(name: string) {
@@ -270,5 +281,88 @@ describe("AdminUserDetailSheet", () => {
     expect(content.getByText("注册时间")).toBeInTheDocument();
     expect(content.getByText("最后登录")).toBeInTheDocument();
     expect(content.getAllByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toHaveLength(2);
+  });
+
+  it("详情请求携带 AbortSignal；已有数据刷新失败时保留详情并提示刷新失败，可重试", async () => {
+    mocks.getUser
+      .mockResolvedValueOnce(detailWithQuota(15 * 1024 * 1024))
+      .mockRejectedValueOnce(new ApiError(503, "详情服务异常"))
+      .mockResolvedValueOnce(detailWithQuota(20 * 1024 * 1024));
+    const { queryClient } = renderSheet();
+
+    const input = (await screen.findByLabelText("专属存储配额（MB）")) as HTMLInputElement;
+    expect(input.value).toBe("15");
+    expect(mocks.getUser.mock.calls[0]?.[1]).toBeInstanceOf(AbortSignal);
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["admin", "user", 23] });
+    });
+
+    expect(
+      await screen.findByText("刷新用户详情失败，当前显示上次获取的数据，请重试"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("详情服务异常")).toBeInTheDocument();
+    expect(input.value).toBe("15");
+
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(input.value).toBe("20"));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("刷新用户详情失败，当前显示上次获取的数据，请重试"),
+      ).toBeNull(),
+    );
+  });
+
+  it("操作失败后以服务端状态重新拉取详情；重新拉取也失败时提示加载失败并保留旧数据", async () => {
+    mocks.getUser
+      .mockResolvedValueOnce(detailWithQuota(15 * 1024 * 1024))
+      .mockRejectedValueOnce(new ApiError(503, "详情刷新异常"));
+    mocks.setUserActive.mockRejectedValueOnce(new ApiError(500, "写入失败"));
+    renderSheet();
+
+    const statusSwitch = await screen.findByRole("switch", { name: "账号状态" });
+    expect(statusSwitch).toHaveAttribute("data-state", "checked");
+    fireEvent.click(statusSwitch);
+    fireEvent.click(await screen.findByRole("button", { name: "禁用用户" }));
+
+    await waitFor(() =>
+      expect(mocks.feedback.notification.error).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "操作失败", description: "写入失败" }),
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.feedback.notification.error).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "加载失败", description: "详情刷新异常" }),
+      ),
+    );
+    await waitFor(() => expect(mocks.getUser).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText("刷新用户详情失败，当前显示上次获取的数据，请重试"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "账号状态" })).toHaveAttribute(
+      "data-state",
+      "checked",
+    );
+  });
+
+  it("写操作成功但列表同步回调失败时提示加载失败，仍保留成功提示", async () => {
+    const disabled = detailWithQuota(15 * 1024 * 1024, { isActive: false });
+    const enabled = detailWithQuota(15 * 1024 * 1024, { isActive: true });
+    mocks.getUser.mockResolvedValue(disabled);
+    mocks.setUserActive.mockResolvedValue(enabled);
+    const onChanged = vi.fn(async () => {
+      throw new ApiError(503, "列表刷新失败");
+    });
+    renderSheet(22, { onChanged });
+
+    fireEvent.click(await screen.findByRole("switch", { name: "账号状态" }));
+
+    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(23, true));
+    expect(mocks.feedback.message.success).toHaveBeenCalledWith("已启用 @walkuser01");
+    await waitFor(() =>
+      expect(mocks.feedback.notification.error).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "加载失败", description: "列表刷新失败" }),
+      ),
+    );
   });
 });

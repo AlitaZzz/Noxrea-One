@@ -24,5 +24,3 @@ export function KlingIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default KlingIcon;

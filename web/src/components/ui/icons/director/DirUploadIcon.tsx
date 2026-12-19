@@ -25,5 +25,3 @@ export function DirUploadIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirUploadIcon;

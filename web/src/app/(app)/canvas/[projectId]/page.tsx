@@ -30,6 +30,7 @@ import { UserMenuPopover } from "@/features/auth";
 import {
   type CanvasPorts,
   CanvasRoot,
+  CanvasShortcutsHelp,
   type CanvasSlots,
   flushCanvasSave,
   preloadCanvasPromptTemplates,
@@ -39,7 +40,6 @@ import {
 } from "@/features/canvas";
 import { ApiSettingsDrawer } from "@/features/settings";
 import { useModelStore } from "@/lib/model-store";
-import { modKey } from "@/lib/platform";
 import type { UserMenuItem } from "@/types/user-menu";
 
 const DirectorOverlay = dynamic(
@@ -261,46 +261,7 @@ export default function CanvasPage({
           <DialogHeader>
             <DialogTitle>{t("shortcuts.title")}</DialogTitle>
           </DialogHeader>
-          {(() => {
-            const kb = (v: string) => <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{v}</kbd>;
-            const row = (key: string, desc: string) => <div>{kb(key)} {desc}</div>;
-            return (
-              <div className="space-y-3 text-foreground">
-                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("shortcuts.zoom")}</div>
-                <div className="grid grid-cols-2 gap-1.5 text-sm">
-                  {row("Scroll", t("shortcuts.desc.scroll"))}
-                  {row(t("shortcuts.key.spaceDrag"), t("shortcuts.desc.pan"))}
-                  {row(t("shortcuts.key.middleDrag"), t("shortcuts.desc.pan"))}
-                  {row(modKey("="), t("shortcuts.desc.zoomin"))}
-                  {row(modKey("-"), t("shortcuts.desc.zoomout"))}
-                  {row(modKey("0"), t("shortcuts.desc.reset"))}
-                  {row(modKey("M"), t("shortcuts.desc.minimap"))}
-                </div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("shortcuts.edit")}</div>
-                <div className="grid grid-cols-2 gap-1.5 text-sm">
-                  {row(t("shortcuts.key.drag"), t("shortcuts.desc.selectRegion"))}
-                  {row(modKey("A"), t("shortcuts.desc.selectall"))}
-                  {row(t("shortcuts.key.shiftClick"), t("shortcuts.desc.multiselect"))}
-                  {row(modKey("C"), t("shortcuts.desc.copy"))}
-                  {row(modKey("V"), t("shortcuts.desc.paste"))}
-                  {row("Delete", t("shortcuts.desc.delete"))}
-                  {row("Escape", t("shortcuts.desc.esc"))}
-                </div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("shortcuts.group")}</div>
-                <div className="grid grid-cols-2 gap-1.5 text-sm">
-                  {row(modKey("G"), t("shortcuts.desc.group"))}
-                  {row(modKey("Shift+G"), t("shortcuts.desc.ungroup"))}
-                  {row(modKey("Z"), t("shortcuts.desc.undo"))}
-                  {row(modKey("Shift+Z"), t("shortcuts.desc.redo"))}
-                </div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("shortcuts.other")}</div>
-                <div className="space-y-1 text-xs text-muted-foreground">
-                  <div>? — {t("shortcuts.desc.help")}</div>
-                  <div>{t("drop.upload")}</div>
-                </div>
-              </div>
-            );
-          })()}
+          <CanvasShortcutsHelp layout="dialog" />
         </DialogContent>
       </Dialog>
 

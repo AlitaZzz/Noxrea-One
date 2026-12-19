@@ -102,18 +102,3 @@ export function selectedVisualTargets(
   }
   return targets;
 }
-
-export function findVisualTarget(
-  data: TimelineNodeData,
-  ref: TimelineClipRef,
-  time: number,
-): PreviewVisualTarget | null {
-  const layout = timelineLayout(data);
-  for (const trackLayout of layout.tracks) {
-    if (trackLayout.kind !== "video" || isTrackHidden(trackLayout.track)) continue;
-    if (trackLayout.track.id !== ref.trackId) continue;
-    const clipLayout = trackLayout.clips.find((candidate) => candidate.clip.id === ref.clipId);
-    if (clipLayout) return targetOf(data, clipLayout, time);
-  }
-  return null;
-}

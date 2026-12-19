@@ -40,5 +40,3 @@ export function MapPinIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default MapPinIcon;

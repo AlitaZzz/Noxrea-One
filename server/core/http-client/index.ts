@@ -19,7 +19,7 @@ import { getSsrfAgent } from "@server/core/ssrf";
 export type HttpTimeoutScene = "dl" | "poll" | "api";
 
 /** 按场景获取超时（毫秒） */
-export function getSceneTimeout(scene: HttpTimeoutScene): number {
+function getSceneTimeout(scene: HttpTimeoutScene): number {
   switch (scene) {
     case "dl":   return secondsToMs(getSetting("http.download_timeout_seconds"));
     case "poll": return secondsToMs(getSetting("http.poll_timeout_seconds"));
@@ -44,7 +44,7 @@ export class HttpTimeoutError extends Error {
 let proxyAgent: ProxyAgent | null = null;
 
 /** 获取代理 dispatcher（仅在配置了出网代理时生效） */
-export function getProxyDispatcher(): unknown {
+function getProxyDispatcher(): unknown {
   if (!isProxyRoutingEnabled()) return undefined;
   proxyAgent ??= new ProxyAgent(getSetting("network.outbound_proxy_url"));
   return proxyAgent;

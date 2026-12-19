@@ -36,10 +36,16 @@ import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
-import type { AssetItem } from "@/entities/asset";
+import {
+  ASSET_MAX_TAGS,
+  ASSET_NAME_MAX_LENGTH,
+  ASSET_PROMPT_MAX_LENGTH,
+  ASSET_TAG_MAX_LENGTH,
+  type AssetItem,
+} from "@/entities/asset";
 import { ASSET_CATEGORIES } from "@/lib/constants";
 import { MOD_KEY } from "@/lib/platform";
-import { formatBytes, formatTime } from "@/lib/utils/format";
+import { formatBytes, formatDateTimeYmd, formatTime } from "@/lib/utils/format";
 import { copyText } from "@/lib/utils/text-export";
 
 import { downloadAsset } from "../download";
@@ -61,21 +67,6 @@ interface Props {
   onUpdateTags: (asset: AssetItem, tags: string[]) => Promise<boolean>;
   /** 持久化提示词编辑；返回是否成功，失败时保留编辑态。 */
   onUpdatePrompt: (asset: AssetItem, prompt: string) => Promise<boolean>;
-}
-
-/** 单个标签的最大长度，与服务端 zod 校验保持一致。 */
-const MAX_TAG_LENGTH = 20;
-
-/** 每个素材允许的标签数量上限，与服务端 zod 校验保持一致。 */
-const MAX_TAGS = 6;
-
-/** 提示词最大长度，与服务端 assetCreateSchema 的上限保持一致。 */
-const MAX_PROMPT_LENGTH = 10000;
-
-function formatDateTime(ts: number) {
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 function typeLabelKey(type: string): string | undefined {
@@ -156,7 +147,7 @@ function TagEditor({
   const commit = async () => {
     const tag = value.trim();
     if (!tag || busy) return;
-    if (asset.tags.length >= MAX_TAGS) return;
+    if (asset.tags.length >= ASSET_MAX_TAGS) return;
     if (asset.tags.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
       setAdding(false);
       setValue("");
@@ -207,7 +198,7 @@ function TagEditor({
             ref={inputRef}
             value={value}
             placeholder={placeholder}
-            maxLength={MAX_TAG_LENGTH}
+            maxLength={ASSET_TAG_MAX_LENGTH}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void commit();
@@ -216,13 +207,13 @@ function TagEditor({
             onBlur={cancel}
             className="h-7 w-[100px] bg-popover text-xs"
           />
-        ) : asset.tags.length >= MAX_TAGS ? (
+        ) : asset.tags.length >= ASSET_MAX_TAGS ? (
           <Tooltip><TooltipTrigger asChild>
               <span className="inline-flex cursor-not-allowed items-center gap-1 rounded-md border border-dashed border-border px-2 py-0.5 text-xs text-muted-foreground opacity-40">
                 <PlusOutlined className="size-3" />
                 {addLabel}
               </span>
-            </TooltipTrigger><TooltipContent>{t("asset.tagLimit", { max: MAX_TAGS })}</TooltipContent></Tooltip>
+            </TooltipTrigger><TooltipContent>{t("asset.tagLimit", { max: ASSET_MAX_TAGS })}</TooltipContent></Tooltip>
         ) : (
           <Button
             type="button"
@@ -355,7 +346,7 @@ function PromptEditor({
         <Textarea
           autoFocus
           value={value}
-          maxLength={MAX_PROMPT_LENGTH}
+          maxLength={ASSET_PROMPT_MAX_LENGTH}
           disabled={busy}
           placeholder={placeholder}
           onChange={(e) => setValue(e.target.value)}
@@ -441,7 +432,7 @@ export default function AssetInspector({
           <Input
             autoFocus
             value={nameValue}
-            maxLength={100}
+            maxLength={ASSET_NAME_MAX_LENGTH}
             disabled={renameSaving}
             onChange={(e) => setNameValue(e.target.value)}
             onFocus={(e) => e.target.select()}
@@ -520,8 +511,8 @@ export default function AssetInspector({
               {folderPath && (
                 <MetaRow label={t("asset.locationLabel")} value={folderPath} />
               )}
-              <MetaRow label={t("asset.createdAtLabel")} value={formatDateTime(single.createdAt)} />
-              <MetaRow label={t("asset.updatedAtLabel")} value={formatDateTime(single.updatedAt)} />
+              <MetaRow label={t("asset.createdAtLabel")} value={formatDateTimeYmd(single.createdAt)} />
+              <MetaRow label={t("asset.updatedAtLabel")} value={formatDateTimeYmd(single.updatedAt)} />
             </div>
             <TagEditor
               asset={single}

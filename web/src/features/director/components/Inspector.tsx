@@ -109,9 +109,9 @@ function CameraAttr({ entity, ent, entities, runtime }: CameraAttrProps) {
   return (
     <div>
       <Card className="relative mb-[15px] aspect-video overflow-hidden rounded-[10px] border-border bg-black p-0 shadow-none">
-        {previewUrl ? <img src={previewUrl} className="w-full h-full object-cover" alt="POV" /> : <div className="text-[10px] text-white/20 text-center pt-12">POV</div>}
+        {previewUrl ? <img src={previewUrl} className="w-full h-full object-cover" alt={t("director.pov")} /> : <div className="text-[10px] text-white/20 text-center pt-12">{t("director.pov")}</div>}
         <div className="absolute left-[7px] top-[7px] select-none rounded-md bg-black/60 px-2 py-[3px] text-xs tabular-nums text-white">
-          FOV {Math.round(ent.cam?.fov || 40)}°
+          {t("director.fovValue", { fov: Math.round(ent.cam?.fov || 40) })}
         </div>
         {/* 原生 title 换成系统 Tooltip */}
         <Tooltip><TooltipTrigger asChild>
@@ -185,7 +185,7 @@ function CameraAttr({ entity, ent, entities, runtime }: CameraAttrProps) {
       </div>
       <Dialog open={Boolean(modalUrl)} onOpenChange={(open) => { if (!open) setModalUrl(""); }}>
         <DialogContent className="w-auto max-w-[90vw] gap-3 p-3 sm:max-w-[90vw]">
-          <img src={modalUrl} className="block max-h-[78vh] max-w-[86vw] rounded-lg" alt="POV" />
+          <img src={modalUrl} className="block max-h-[78vh] max-w-[86vw] rounded-lg" alt={t("director.pov")} />
           <DialogTitle className="text-sm font-medium">
             {t("director.fovModalTitle", { name: ent.name, fov: Math.round(ent.cam?.fov || 40) })}
           </DialogTitle>

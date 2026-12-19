@@ -131,63 +131,6 @@ export function classifyError(
   return ["unknown_error", false];
 }
 
-/**
- * 脱敏 body 日志输出（禁止泄漏 apiKey 和大 body）
- * 响应体摘要
- */
-export function summarizeBody(body: unknown, maxLen = 200): unknown {
-  if (!body || typeof body !== "object") return body;
-
-  const sanitized: Record<string, unknown> = {};
-
-  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
-    const lower = k.toLowerCase();
-    if (
-      lower.includes("api_key") ||
-      lower.includes("apikey") ||
-      lower === "authorization"
-    ) {
-      sanitized[k] = "***";
-    } else if (typeof v === "string") {
-      // base64 data URL → 占位
-      if (v.startsWith("data:")) {
-        sanitized[k] = `data:...(${v.length} chars)`;
-      } else if (v.length > maxLen) {
-        sanitized[k] = v.slice(0, maxLen) + "...";
-      } else {
-        sanitized[k] = v;
-      }
-    } else if (Array.isArray(v)) {
-      // 数组中的 base64 也脱敏
-      sanitized[k] = v.map((item) => {
-        if (typeof item === "string" && item.startsWith("data:")) {
-          return `data:...(${item.length} chars)`;
-        }
-        if (typeof item === "object" && item) {
-          return summarizeBody(item, maxLen);
-        }
-        return item;
-      });
-    } else if (typeof v === "object" && v) {
-      sanitized[k] = summarizeBody(v, maxLen);
-    } else {
-      sanitized[k] = v;
-    }
-  }
-
-  return sanitized;
-}
-
-/**
- * 截断长文本日志
- * 文本摘要
- */
-export function summarizeText(text: string | null | undefined): string {
-  if (!text) return "";
-  if (text.length <= 80) return text;
-  return text.slice(0, 77) + "...";
-}
-
 /** 未知错误的单行摘要：优先 message 并截断到 200 字符，供日志与落库字段使用 */
 export function errText(err: unknown): string {
   const msg = (err as Error)?.message;

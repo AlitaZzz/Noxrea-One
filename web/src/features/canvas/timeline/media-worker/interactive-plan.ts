@@ -4,8 +4,8 @@
  */
 
 export const INTERACTIVE_FRAME_EPSILON = 1e-6;
-export const COARSE_SAMPLE_STEP_SECONDS = 0.5;
-export const COARSE_MIN_INTERVAL_MS = 60;
+const COARSE_SAMPLE_STEP_SECONDS = 0.5;
+const COARSE_MIN_INTERVAL_MS = 60;
 
 /**
  * 选中采样流起点；关键帧严格位于当前画面与目标之间时从关键帧开始。

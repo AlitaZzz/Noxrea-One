@@ -8,6 +8,11 @@
  * 新增错误码流程：先在此登记 → 再补充 zh-CN / en-US 双语文案。
  * 未登记的错误码会因类型约束无法通过编译，避免漏翻。
  */
+import {
+  GENERATION_ERROR_PREFIX,
+  VIDEO_PREVIEW_ERROR_PREFIX,
+} from "@leosa/shared/admin";
+
 export const ERROR_CODES = [
   // ── 通用 ──
   /** 请求体不是合法 JSON */
@@ -58,6 +63,8 @@ export const ERROR_CODES = [
   "models.upstream_fetch_failed",
   /** 无法连接上游服务 */
   "models.upstream_unreachable",
+  /** 上游返回的模型列表结构异常 */
+  "models.upstream_invalid_response",
 
   // ── 供应商配置 ──
   /** 供应商 ID 非法 */
@@ -98,6 +105,10 @@ export const ERROR_CODES = [
   "assets.invalid_file_key",
   /** 系统「未分类」目录不可修改或删除 */
   "assets.uncategorized_folder_protected",
+  /** 同级目录下已存在同名目录（大小写不敏感） */
+  "assets.folder_name_conflict",
+  /** 目录层级超过两层上限 */
+  "assets.folder_depth_exceeded",
   /** 单次提交的素材数量超过上限 */
   "assets.batch_too_large",
 
@@ -115,25 +126,33 @@ export const ERROR_CODES = [
 
   // ── 生成任务执行（异步，错误码经 SSE 传给前端，不落库） ──
   /** 调用上游超时 */
-  "generation.timeout",
+  `${GENERATION_ERROR_PREFIX}timeout`,
   /** 轮询上游任务超时 */
-  "generation.poll_timeout",
+  `${GENERATION_ERROR_PREFIX}poll_timeout`,
   /** 无法连接上游服务 */
-  "generation.network_error",
+  `${GENERATION_ERROR_PREFIX}network_error`,
   /** 上游返回 HTTP 错误且未给出可读说明 */
-  "generation.upstream_http_error",
+  `${GENERATION_ERROR_PREFIX}upstream_http_error`,
   /** 上游既未返回结果也未返回任务 ID，且未给出可读说明 */
-  "generation.upstream_no_result",
+  `${GENERATION_ERROR_PREFIX}upstream_no_result`,
   /** 任务已被取消 */
-  "generation.cancelled",
+  `${GENERATION_ERROR_PREFIX}cancelled`,
   /** 任务缺少供应商配置 */
-  "generation.missing_provider_id",
+  `${GENERATION_ERROR_PREFIX}missing_provider_id`,
   /** 供应商不存在或已被删除 */
-  "generation.provider_not_found",
+  `${GENERATION_ERROR_PREFIX}provider_not_found`,
   /** 供应商地址被 SSRF 防护拦截 */
-  "generation.ssrf_blocked",
+  `${GENERATION_ERROR_PREFIX}ssrf_blocked`,
   /** 未知的生成能力类型 */
-  "generation.unknown_capability",
+  `${GENERATION_ERROR_PREFIX}unknown_capability`,
+  /** 上游提交结果不确定（无法确认是否已受理），不自动重发 */
+  `${GENERATION_ERROR_PREFIX}submission_uncertain`,
+  /** 任务多次中断，重试预算已耗尽 */
+  `${GENERATION_ERROR_PREFIX}interrupted_retry_exhausted`,
+  /** 生成结果下载失败 */
+  `${GENERATION_ERROR_PREFIX}download_failed`,
+  /** 参考素材无法读取或已失效 */
+  `${GENERATION_ERROR_PREFIX}reference_unavailable`,
 
   // ── 生成任务接口（同步 HTTP） ──
   /** 缺少 providerId */
@@ -213,25 +232,25 @@ export const ERROR_CODES = [
 
   // ── 视频预览产物（代理 / 雪碧图登记表）──
   /** 源键不是合法内容键（外部 URL、派生键或畸形值） */
-  "video_previews.invalid_source",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}invalid_source`,
   /** 源文件不是视频（MIME 与扩展名均不指向视频） */
-  "video_previews.source_not_video",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}source_not_video`,
   /** 活跃媒体配方缺失或非法（部署/播种异常，非用户输入问题） */
-  "video_previews.profile_invalid",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}profile_invalid`,
   /** 登记行的 rendererVersion 与当前代码不一致，旧任务不得继续渲染 */
-  "video_previews.renderer_changed",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}renderer_changed`,
   /** 代理渲染失败（ffmpeg 异常或输出探测失败） */
-  "video_previews.proxy_failed",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}proxy_failed`,
   /** ready 行的元数据缺失或非法，无法给出可用地址 */
-  "video_previews.metadata_invalid",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}metadata_invalid`,
   /** 源对象已不可读（被删除或存储故障） */
-  "video_previews.source_unavailable",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}source_unavailable`,
   /** 代理对象缺失：重新排队生成 */
-  "video_previews.proxy_missing",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}proxy_missing`,
   /** 单次渲染超过配方超时 */
-  "video_previews.render_timeout",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}render_timeout`,
   /** 渲染失败（雪碧图或未分类的渲染异常） */
-  "video_previews.render_failed",
+  `${VIDEO_PREVIEW_ERROR_PREFIX}render_failed`,
 
   // ── 音视频分离 ──
   /** 源视频不含音轨，无法分离 */
@@ -306,6 +325,8 @@ export const ERROR_CODES = [
   "auth.register_rate_limited",
   /** 当前密码不正确 */
   "auth.current_password_incorrect",
+  /** 密码超过 bcrypt 72 字节上限 */
+  "auth.password_too_long",
   /** 用户不存在 */
   "auth.user_not_found",
 ] as const;

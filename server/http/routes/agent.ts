@@ -5,8 +5,11 @@
  */
 import { Hono } from "hono";
 import { z } from "zod";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
+import { parsePositiveInt } from "@server/http/route-params";
 import { fileRefSchema } from "@server/schemas/file-ref";
+import { AGENT_SESSION_TITLE_MAX_LENGTH, deriveAgentSessionTitle } from "@leosa/shared/agent";
 import { ok, failCode } from "@server/core/response";
 import { createSseResponse } from "@server/http/sse";
 import { agentToolRegistry } from "@server/services/agent/tools/registry";
@@ -46,7 +49,7 @@ function assertProjectBinding(
 
 const createSessionSchema = z.object({
   projectId: z.string().nullable().optional(),
-  title: z.string().optional(),
+  title: z.string().trim().min(1).max(AGENT_SESSION_TITLE_MAX_LENGTH).optional(),
 });
 
 router.post("/api/agent/sessions", async (c) => {
@@ -54,12 +57,8 @@ router.post("/api/agent/sessions", async (c) => {
   if ("error" in auth) return auth.error;
   const userId = auth.user.id;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
   const parsed = createSessionSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
   const session = await createSession({
@@ -84,36 +83,19 @@ router.get("/api/agent/sessions", async (c) => {
   return c.json(ok(sessions));
 });
 
-router.get("/api/agent/sessions/:id", async (c) => {
-  const auth = await authenticateRequest(c.req.raw);
-  if ("error" in auth) return auth.error;
-  const userId = auth.user.id;
-
-  const id = Number(c.req.param("id"));
-  const session = await getSession(id, userId);
-  if (!session) return failCode(404, "agent.session_not_found");
-  // 项目绑定：与 messages / stream 同一防线（R-AGENT-03），
-  // 项目级会话不允许凭 userId 跨项目读取
-  if (!assertProjectBinding(session, c.req.query("projectId") || undefined)) {
-    return failCode(403, "agent.session_project_mismatch");
-  }
-  return c.json(ok(session));
+const renameSchema = z.object({
+  title: z.string().trim().min(1).max(AGENT_SESSION_TITLE_MAX_LENGTH),
 });
-
-const renameSchema = z.object({ title: z.string().min(1) });
 
 router.patch("/api/agent/sessions/:id", async (c) => {
   const auth = await authenticateRequest(c.req.raw);
   if ("error" in auth) return auth.error;
   const userId = auth.user.id;
 
-  const id = Number(c.req.param("id"));
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "agent.session_id_required");
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
   const parsed = renameSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
   const session = await getSession(id, userId);
@@ -131,7 +113,8 @@ router.delete("/api/agent/sessions/:id", async (c) => {
   if ("error" in auth) return auth.error;
   const userId = auth.user.id;
 
-  const id = Number(c.req.param("id"));
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "agent.session_id_required");
   const session = await getSession(id, userId);
   if (!session) return failCode(404, "agent.session_not_found");
   // 项目绑定：删除前校验会话归属（R-AGENT-03）
@@ -147,7 +130,8 @@ router.get("/api/agent/sessions/:id/messages", async (c) => {
   if ("error" in auth) return auth.error;
   const userId = auth.user.id;
 
-  const id = Number(c.req.param("id"));
+  const id = parsePositiveInt(c.req.param("id"));
+  if (id === null) return failCode(400, "agent.session_id_required");
   const session = await getSession(id, userId);
   if (!session) return failCode(404, "agent.session_not_found");
   // 项目绑定：客户端声明当前项目，与服务端归属比对
@@ -232,21 +216,19 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
   if ("error" in auth) return auth.error;
   const userId = auth.user.id;
 
-  const sessionId = Number(c.req.param("id"));
-  if (!sessionId || Number.isNaN(sessionId)) return failCode(400, "agent.session_id_required");
+  const sessionId = parsePositiveInt(c.req.param("id"));
+  if (sessionId === null) return failCode(400, "agent.session_id_required");
 
   const session = await getSession(sessionId, userId);
   if (!session) return failCode(404, "agent.session_not_found");
 
-  const providerId = c.req.query("providerId");
+  const providerIdRaw = c.req.query("providerId");
+  const providerId = providerIdRaw ? parsePositiveInt(providerIdRaw) : undefined;
+  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
   const model = c.req.query("model");
 
-  let payload: unknown;
-  try {
-    payload = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const payload = await readJsonBody(c);
+  if (payload === INVALID_JSON) return failCode(400, "common.invalid_json");
   const parsed = streamSchema.safeParse(payload);
   if (!parsed.success) return failCode(422, "common.invalid_request");
 
@@ -278,9 +260,12 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
         content: userContent,
         refImages: parsed.data.refImages,
       });
-      if (history.length === 0 && userContent) {
-        // 首条消息：按内容设置标题（截断，防止长消息撑爆会话列表）
-        await renameSession(sessionId, userId, userContent.slice(0, 30));
+      if (history.length === 0) {
+        // 首条消息：按内容设置标题（去空白 + 不拆代理对截断，与前端创建会话共用同一规则）
+        const autoTitle = deriveAgentSessionTitle(userContent);
+        if (autoTitle) {
+          await renameSession(sessionId, userId, autoTitle);
+        }
       }
 
       const incoming: IncomingMessage[] = [
@@ -300,7 +285,7 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
 
       const result = await runCompletionStream({
         messages,
-        providerId: providerId ? Number(providerId) : undefined,
+        providerId,
         model: model ?? undefined,
         userId,
         agent: true,
@@ -348,18 +333,14 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
   if ("error" in auth) return auth.error;
   const userId = auth.user.id;
 
-  const sessionId = Number(c.req.param("id"));
-  if (!sessionId || Number.isNaN(sessionId)) return failCode(400, "agent.session_id_required");
+  const sessionId = parsePositiveInt(c.req.param("id"));
+  if (sessionId === null) return failCode(400, "agent.session_id_required");
 
   const session = await getSession(sessionId, userId);
   if (!session) return failCode(404, "agent.session_not_found");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
   const parsed = toolResultSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
 
@@ -368,7 +349,9 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
     return failCode(403, "agent.session_project_mismatch");
   }
 
-  const providerId = c.req.query("providerId");
+  const providerIdRaw = c.req.query("providerId");
+  const providerId = providerIdRaw ? parsePositiveInt(providerIdRaw) : undefined;
+  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
   const model = c.req.query("model");
 
   return createSseResponse(c.req.raw, async ({ emit, signal }) => {
@@ -414,7 +397,7 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
 
       const result = await runCompletionStream({
         messages,
-        providerId: providerId ? Number(providerId) : undefined,
+        providerId,
         model: model ?? undefined,
         userId,
         agent: true,

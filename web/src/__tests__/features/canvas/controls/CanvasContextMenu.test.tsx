@@ -49,7 +49,7 @@ describe("CanvasContextMenu", () => {
       />,
     );
 
-    act(() => useContextMenuStore.getState().show(120, 240, kind, "node-1"));
+    act(() => useContextMenuStore.getState().show(120, 240, kind));
 
     await waitFor(() => expect(screen.getByRole("menu")).toBeTruthy());
   });

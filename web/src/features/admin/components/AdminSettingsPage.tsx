@@ -1,5 +1,7 @@
 "use client";
 
+import { ADMIN_SETTING_KEYS } from "@leosa/shared/admin";
+import { formatPlainDecimal } from "@leosa/shared/numeric-text";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
@@ -35,6 +37,7 @@ import {
   settingUnitOf,
 } from "../settings-meta";
 import type { AdminSettingItem, AdminSettingsResponse } from "../types";
+import { AdminAlert } from "./AdminAlert";
 import { AdminErrorState } from "./AdminErrorState";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
@@ -66,7 +69,7 @@ function dirtyValueOf(item: AdminSettingItem, draft: string): string | null {
     const value = numericDraftValue(item, draft);
     if (value === null) return null;
     const baseline = parseFiniteNumber(item.value);
-    return baseline !== null && value === baseline ? null : String(value);
+    return baseline !== null && value === baseline ? null : formatPlainDecimal(value);
   }
   return draft === item.value ? null : draft;
 }
@@ -80,13 +83,11 @@ function parseTabParam(tab: string | null): AdminSettingsTabId | null {
 }
 
 function extractInvalidKeys(error: unknown): Set<string> {
-  if (error instanceof ApiError && error.status === 422 && typeof error.ctx?.keys === "string") {
-    return new Set(
-      error.ctx.keys
-        .split(",")
-        .map((key) => key.trim())
-        .filter(Boolean),
-    );
+  if (error instanceof ApiError && error.status === 422) {
+    const keys = error.ctx?.keys;
+    if (Array.isArray(keys)) {
+      return new Set(keys.filter((key): key is string => typeof key === "string"));
+    }
   }
   return new Set();
 }
@@ -141,6 +142,9 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
     if (item.secret) return null;
     if (item.kind === "boolean") {
       return item.default === "true" ? t("admin.settings.on") : t("admin.settings.off");
+    }
+    if (item.kind === "enum") {
+      return t(`admin.settings.enumOptions.${item.default}`, { defaultValue: item.default });
     }
     return item.default === "" ? t("admin.settings.empty") : item.default;
   })();
@@ -220,9 +224,10 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
         className="h-8 w-full [&>input]:h-8 [&>input]:text-[13px] [&>input]:tabular-nums"
         onDraftChange={onChange}
         onPressEnter={(event) => event.currentTarget.blur()}
+        formatValue={formatPlainDecimal}
         onCommit={(next) => {
           // 非法或空草稿在失焦时回到当前基线值，避免保留无法保存的输入
-          onChange(next === null ? item.value : String(next));
+          onChange(next === null ? item.value : formatPlainDecimal(next));
         }}
         onDraftCancel={() => onChange(item.value)}
       />
@@ -326,7 +331,7 @@ export function AdminSettingsPage() {
 
   const query = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
-    queryFn: () => adminApi.getSettings(),
+    queryFn: ({ signal }) => adminApi.getSettings(signal),
     // 后台重拉会重置未保存草稿：窗口焦点 / 断线重连不自动刷新
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -461,7 +466,10 @@ export function AdminSettingsPage() {
     }
   };
 
+  const busy = saving || reloading;
+
   const handleReloadClick = () => {
+    if (busy) return;
     if (dirtyCount > 0) {
       setReloadConfirmOpen(true);
       return;
@@ -470,13 +478,14 @@ export function AdminSettingsPage() {
   };
 
   const handleUndo = () => {
+    if (busy) return;
     setEditState({ revision: dataRevision, values: EMPTY_EDITS });
     setInvalidState({ revision: dataRevision, keys: EMPTY_KEY_SET });
     message.success(t("admin.settings.undoSuccess"));
   };
 
   const submitSave = async (changes: Record<string, string>) => {
-    if (saving || Object.keys(changes).length === 0) return;
+    if (busy || Object.keys(changes).length === 0) return;
     setSaving(true);
     try {
       const result = await adminApi.saveSettings(changes);
@@ -527,8 +536,8 @@ export function AdminSettingsPage() {
   };
 
   const handleSaveClick = () => {
-    if (dirtyCount === 0 || saving || saveLocked || hasInvalidDrafts) return;
-    if (dirtyChanges["storage.backend"] !== undefined) {
+    if (dirtyCount === 0 || busy || saveLocked || hasInvalidDrafts) return;
+    if (dirtyChanges[ADMIN_SETTING_KEYS.storageBackend] !== undefined) {
       setBackendConfirmOpen(true);
       return;
     }
@@ -536,12 +545,13 @@ export function AdminSettingsPage() {
   };
 
   const handleConfirmBackendSave = () => {
+    if (busy) return;
     const changes = dirtyChanges;
     setBackendConfirmOpen(false);
     void submitSave(changes);
   };
 
-  const controlsDisabled = saving || reloading;
+  const controlsDisabled = busy;
 
   return (
     <div>
@@ -556,7 +566,7 @@ export function AdminSettingsPage() {
           <AdminRefreshButton
             label={t(reloading ? "admin.settings.reloading" : "admin.settings.reload")}
             busy={reloading}
-            disabled={!data || saving}
+            disabled={!data || saving || reloading}
             onClick={handleReloadClick}
           />
         }
@@ -573,20 +583,14 @@ export function AdminSettingsPage() {
       ) : data ? (
         <>
           {query.isError && (
-            <div
-              role="alert"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            <AdminAlert
+              retrying={reloading}
+              onRetry={() => {
+                if (!busy) void reloadFromServer(true);
+              }}
             >
-              <span>{adminErrorMessage(query.error)}</span>
-              <Button
-                variant="ghost"
-                size="xs"
-                disabled={reloading || saving}
-                onClick={() => void reloadFromServer(true)}
-              >
-                {t("admin.common.retry")}
-              </Button>
-            </div>
+              {adminErrorMessage(query.error)}
+            </AdminAlert>
           )}
 
           <div className="mb-4 flex items-start gap-2.5 rounded-xl border bg-muted/30 px-4 py-3 text-xs leading-relaxed">
@@ -682,12 +686,12 @@ export function AdminSettingsPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Button variant="ghost" size="sm" disabled={saving} onClick={handleUndo}>
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={handleUndo}>
                     {t("admin.settings.undo")}
                   </Button>
                   <Button
                     size="sm"
-                    disabled={saving || saveLocked || hasInvalidDrafts}
+                    disabled={busy || saveLocked || hasInvalidDrafts}
                     loading={saving}
                     onClick={handleSaveClick}
                   >

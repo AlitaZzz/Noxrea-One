@@ -1,6 +1,14 @@
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  ADMIN_OVERVIEW_DEFAULT_RANGE,
+  ADMIN_OVERVIEW_RANGES,
+  type AdminOverviewRange,
+  adminOverviewRangeQuery,
+  isAdminTaskType,
+  parseAdminOverviewRange,
+} from "@leosa/shared/admin";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,13 +37,14 @@ import {
   formatStorageBytes,
   shortTaskId,
 } from "../format";
-import type { AdminOverviewRange, AdminOverviewResponse } from "../types";
+import type { AdminOverviewResponse } from "../types";
+import { AdminAlert } from "./AdminAlert";
 import { AdminErrorState } from "./AdminErrorState";
 import { AdminKpiCard, AdminKpiFoot, AdminKpiFootStat } from "./AdminKpiCard";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
 import { AdminSectionCard } from "./AdminSectionCard";
-import { isAdminTaskType, TaskStatusBadge, TaskTypeBadge } from "./AdminTaskBadges";
+import { TaskStatusBadge, TaskTypeBadge } from "./AdminTaskBadges";
 import { AdminTrendChart } from "./AdminTrendChart";
 
 type Severity = "ok" | "warn" | "bad";
@@ -479,12 +488,12 @@ function OverviewBody({ data }: { data: AdminOverviewResponse }) {
 
 export function AdminOverviewPage() {
   const { t } = useTranslation();
-  const [range, setRange] = useState<AdminOverviewRange>(30);
+  const [range, setRange] = useState<AdminOverviewRange>(ADMIN_OVERVIEW_DEFAULT_RANGE);
 
+  // 不同范围各自缓存；切换范围时不沿用旧范围数据，避免新范围请求失败时把旧数据当新范围展示
   const query = useQuery({
     queryKey: ["admin", "overview", range],
-    queryFn: () => adminApi.overview(range),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => adminApi.overview(range, signal),
   });
 
   const data = query.data;
@@ -506,17 +515,21 @@ export function AdminOverviewPage() {
               size="sm"
               spacing={0}
               aria-label={t("admin.overview.rangeLabel")}
-              value={String(range)}
+              value={adminOverviewRangeQuery(range)}
               onValueChange={(value) => {
-                if (value === "7" || value === "30") setRange(Number(value) as AdminOverviewRange);
+                const next = parseAdminOverviewRange(value);
+                if (next !== null) setRange(next);
               }}
             >
-              <ToggleGroupItem value="7" className="px-2.5 text-xs">
-                {t("admin.overview.range7")}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="30" className="px-2.5 text-xs">
-                {t("admin.overview.range30")}
-              </ToggleGroupItem>
+              {ADMIN_OVERVIEW_RANGES.map((option) => (
+                <ToggleGroupItem
+                  key={option}
+                  value={adminOverviewRangeQuery(option)}
+                  className="px-2.5 text-xs"
+                >
+                  {t(`admin.overview.range${option}`)}
+                </ToggleGroupItem>
+              ))}
             </ToggleGroup>
             <AdminRefreshButton
               label={t("admin.overview.refresh")}
@@ -538,15 +551,13 @@ export function AdminOverviewPage() {
       ) : data ? (
         <>
           {query.isError && (
-            <div
-              role="alert"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            <AdminAlert
+              className="mb-4"
+              retrying={query.isFetching}
+              onRetry={() => void query.refetch()}
             >
-              <span>{adminErrorMessage(query.error)}</span>
-              <Button variant="ghost" size="xs" onClick={() => void query.refetch()}>
-                {t("admin.common.retry")}
-              </Button>
-            </div>
+              {adminErrorMessage(query.error)}
+            </AdminAlert>
           )}
           <OverviewBody data={data} />
         </>

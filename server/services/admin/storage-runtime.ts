@@ -5,6 +5,8 @@
  */
 import fs from "node:fs/promises";
 
+import type { AdminStorageBackend } from "@leosa/shared/admin";
+
 import {
   getStorageGcLastRun,
   type StorageGcLastRun,
@@ -14,8 +16,6 @@ import { storageRuntimeInfo } from "@server/services/storage/service";
 import { toNumber, withTimeout } from "./stats-util";
 
 const STAT_QUERY_TIMEOUT_MS = 1_500;
-
-export type AdminStorageBackend = "local" | "s3";
 
 export interface AdminStorageDisk {
   totalBytes: number;

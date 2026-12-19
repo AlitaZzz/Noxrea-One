@@ -1,21 +1,10 @@
 /**
  * 管理后台展示格式化工具（纯函数，无 React 依赖）。
  */
+import { quotaMbToBytes } from "@leosa/shared/quota";
 import type { TFunction } from "i18next";
 
-const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
-
-/** 正有限字节数 → 人类可读文本（B 至 PB；≥100 取整，其余保留一位小数）。 */
-function formatByteSize(bytes: number): string {
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
-    value /= 1024;
-    unitIndex++;
-  }
-  const text = unitIndex === 0 || value >= 100 ? String(Math.round(value)) : value.toFixed(1);
-  return `${text} ${BYTE_UNITS[unitIndex]}`;
-}
+import { formatByteSize, formatDateTimeYmd } from "@/lib/utils/format";
 
 /** 字节格式化：0 / 空值 / 非法值显式显示 0 B。 */
 export function formatStorageBytes(bytes: number | null | undefined): string {
@@ -28,7 +17,7 @@ export function formatStorageBytes(bytes: number | null | undefined): string {
 /** 配额 MB 展示；0 表示不限量，由调用方提供不限量文案。 */
 export function formatQuotaMb(quotaMb: number, unlimitedLabel: string): string {
   if (quotaMb <= 0) return unlimitedLabel;
-  return formatByteSize(quotaMb * 1024 * 1024);
+  return formatByteSize(quotaMbToBytes(quotaMb));
 }
 
 /** 配额字节展示；null 或 0 视为不限量。 */
@@ -42,9 +31,7 @@ export function formatIsoDateTime(iso: string | null | undefined, fallback = "�
   if (!iso) return fallback;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return fallback;
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return formatDateTimeYmd(ms) || fallback;
 }
 
 /** 秒数偏差 → 两位小数文本；近零归零，避免出现 -0.00。 */
@@ -97,7 +84,7 @@ export function quotaUsagePercent(usedBytes: number, quotaBytes: number | null):
   return (usedBytes / quotaBytes) * 100;
 }
 
-export interface DeltaSummary {
+interface DeltaSummary {
   direction: "up" | "down" | "flat";
   /** 变化比例绝对值（0..1）；previous = 0 且 current > 0 时为 null（纯新增） */
   ratio: number | null;

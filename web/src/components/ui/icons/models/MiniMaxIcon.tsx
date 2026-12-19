@@ -22,5 +22,3 @@ export function MiniMaxIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default MiniMaxIcon;

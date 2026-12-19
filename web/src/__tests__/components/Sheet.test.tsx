@@ -11,6 +11,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
+
 afterEach(cleanup);
 
 describe("Sheet", () => {
@@ -45,7 +47,7 @@ describe("Sheet", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText("Settings")).toBeTruthy();
     expect(screen.getByText("Account settings")).toBeTruthy();
-    const defaultCloseButton = screen.getByRole("button", { name: "Close" });
+    const defaultCloseButton = screen.getByRole("button", { name: "common.close" });
     expect(defaultCloseButton.className).toContain("size-7");
     expect(defaultCloseButton.className).toContain("top-3");
     expect(defaultCloseButton.className).toContain("right-3");

@@ -22,5 +22,3 @@ export function Grid12Icon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default Grid12Icon;

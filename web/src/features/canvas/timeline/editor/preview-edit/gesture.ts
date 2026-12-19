@@ -93,7 +93,7 @@ export interface PreviewGestureInput {
 }
 
 /** 起拖阈值：任一轴位移超过 0.5 文档像素才进入拖移（spec §4.1）。 */
-export const PREVIEW_DRAG_THRESHOLD_DOCUMENT_PX = 0.5;
+const PREVIEW_DRAG_THRESHOLD_DOCUMENT_PX = 0.5;
 
 export function beginPreviewGesture(input: PreviewGestureInput): PreviewGestureSession {
   const baseRect = input.primary.baseRect;

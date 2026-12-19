@@ -24,5 +24,3 @@ export function FluxIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default FluxIcon;

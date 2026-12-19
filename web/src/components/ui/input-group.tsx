@@ -3,6 +3,7 @@
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import * as React from "react"
+import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -145,8 +146,9 @@ function InputGroupTextarea({
 }
 
 function InputGroupClearButton({ onClear, ...props }: Omit<React.ComponentProps<typeof InputGroupButton>, "onClick" | "aria-label"> & { onClear: () => void }) {
+  const { t } = useTranslation()
   return (
-    <InputGroupButton type="button" size="icon-xs" aria-label="Clear input" onClick={onClear} {...props}>
+    <InputGroupButton type="button" size="icon-xs" aria-label={t("common.clearInput")} onClick={onClear} {...props}>
       <span aria-hidden="true">×</span>
     </InputGroupButton>
   )

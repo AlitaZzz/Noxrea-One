@@ -11,6 +11,7 @@
  * 解码或缓存，块内容只由片段宽度与源宽高决定。
  */
 import { TIMELINE_TICKS_PER_SECOND, timelineTicks } from "@/features/canvas/timeline/model";
+import { isPositiveFinite } from "@/lib/utils/number";
 
 import { TIMELINE_TRACK_HEIGHT } from "./geometry";
 
@@ -100,10 +101,6 @@ export interface FilmstripPlanInput {
    */
   visibleStart?: number;
   visibleEnd?: number;
-}
-
-function isPositiveFinite(value: number | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
 export function filmstripCacheKey(

@@ -187,3 +187,23 @@ describe("uploadBatchWithRetry", () => {
     expect(call[4]).toEqual({ "x-leosa-derived-authorization": "server-issued" });
   });
 });
+
+describe("classifyUploadError", () => {
+  it("未知异常归为 unknown，不暴露原始文本且不可重试", () => {
+    const info = classifyUploadError(new Error("secret raw detail"));
+    expect(info).toEqual({ category: "unknown", message: "error.unknown", retryable: false });
+    expect(info.message).not.toContain("secret raw detail");
+  });
+
+  it("传输错误保留类别与可重试语义", () => {
+    expect(classifyUploadError(new UploadTransportError("network", "network down"))).toEqual({
+      category: "network",
+      message: "network down",
+      retryable: true,
+    });
+    expect(classifyUploadError(new UploadTransportError("http", "bad request", 400))).toMatchObject({
+      category: "http",
+      retryable: false,
+    });
+  });
+});

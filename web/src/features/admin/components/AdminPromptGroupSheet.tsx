@@ -27,7 +27,6 @@ import { adminApi, adminErrorMessage } from "../api";
 import { formatCount } from "../format";
 import { localizeBilingual, sortPromptGroups } from "../prompt-templates-meta";
 import type { AdminPromptTemplate, AdminPromptTemplateGroup } from "../types";
-import { AdminErrorState } from "./AdminErrorState";
 import { PromptSurfaceChip } from "./PromptSurfaceChip";
 
 interface Props {
@@ -35,9 +34,6 @@ interface Props {
   templates: readonly AdminPromptTemplate[];
   onClose: () => void;
   onChanged: () => Promise<void> | void;
-  error?: unknown;
-  onRetry?: () => void;
-  retrying?: boolean;
 }
 
 interface GroupDraft {
@@ -73,9 +69,6 @@ export function AdminPromptGroupSheet({
   templates,
   onClose,
   onChanged,
-  error,
-  onRetry,
-  retrying = false,
 }: Props) {
   const { t, i18n } = useTranslation();
   const { message, notification } = useAppFeedback();
@@ -231,266 +224,259 @@ export function AdminPromptGroupSheet({
                 </div>
               </div>
 
-              {error ? (
-                <AdminErrorState error={error} onRetry={onRetry} retrying={retrying} />
-              ) : (
-                <>
-                  {editing && (
-                    <section className="rounded-lg border p-3.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-[13px] font-medium">
-                          {t(
-                            editing.mode === "create"
-                              ? "admin.promptTemplates.groups.createTitle"
-                              : "admin.promptTemplates.groups.editTitle",
-                          )}
-                        </h3>
-                        {editing.mode === "edit" && editing.id && (
-                          <code className="font-mono text-[11px] break-all text-muted-foreground">
-                            {editing.id}
-                          </code>
-                        )}
-                      </div>
-                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="min-w-0">
-                          <label
-                            htmlFor="prompt-group-zh"
-                            className="mb-1 block text-xs font-medium"
-                          >
-                            {t("admin.promptTemplates.groups.nameZh")}
-                          </label>
-                          <Input
-                            id="prompt-group-zh"
-                            value={editing.draft.zh}
-                            autoComplete="off"
-                            placeholder={t("admin.promptTemplates.groups.nameZhPlaceholder")}
-                            className="h-8 text-[13px]"
-                            onChange={(event) => updateDraft({ zh: event.target.value })}
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <label
-                            htmlFor="prompt-group-en"
-                            className="mb-1 block text-xs font-medium"
-                          >
-                            {t("admin.promptTemplates.groups.nameEn")}
-                          </label>
-                          <Input
-                            id="prompt-group-en"
-                            value={editing.draft.en}
-                            autoComplete="off"
-                            placeholder={t("admin.promptTemplates.groups.nameEnPlaceholder")}
-                            className="h-8 text-[13px]"
-                            onChange={(event) => updateDraft({ en: event.target.value })}
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <label
-                            htmlFor="prompt-group-column"
-                            className="mb-1 block text-xs font-medium"
-                          >
-                            {t("admin.promptTemplates.groups.column")}
-                          </label>
-                          <Input
-                            id="prompt-group-column"
-                            type="number"
-                            min={1}
-                            max={PROMPT_CATALOG_ORDER_MAX}
-                            step={1}
-                            inputMode="numeric"
-                            value={editing.draft.column}
-                            className="h-8 text-[13px] tabular-nums"
-                            onChange={(event) => updateDraft({ column: event.target.value })}
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <label
-                            htmlFor="prompt-group-order"
-                            className="mb-1 block text-xs font-medium"
-                          >
-                            {t("admin.promptTemplates.groups.order")}
-                          </label>
-                          <Input
-                            id="prompt-group-order"
-                            type="number"
-                            min={1}
-                            max={PROMPT_CATALOG_ORDER_MAX}
-                            step={1}
-                            inputMode="numeric"
-                            value={editing.draft.order}
-                            className="h-8 text-[13px] tabular-nums"
-                            onChange={(event) => updateDraft({ order: event.target.value })}
-                          />
-                        </div>
-                      </div>
-                      {formError && (
-                        <div
-                          role="alert"
-                          className="mt-2.5 flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-destructive"
-                        >
-                          <WarningOutlined className="mt-0.5 size-3.5 shrink-0" />
-                          <span className="min-w-0 break-words">{formError}</span>
-                        </div>
-                      )}
-                      <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                        {t("admin.promptTemplates.groups.formHint")}
-                      </p>
-                      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={saving}
-                          onClick={() => {
-                            setEditing(null);
-                            setFormError(null);
-                          }}
-                        >
-                          {t("admin.promptTemplates.groups.cancel")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          loading={saving}
-                          disabled={saving}
-                          onClick={() => void handleSave()}
-                        >
-                          {t("admin.promptTemplates.groups.save")}
-                        </Button>
-                      </div>
-                    </section>
+            {editing && (
+              <section className="rounded-lg border p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[13px] font-medium">
+                    {t(
+                      editing.mode === "create"
+                        ? "admin.promptTemplates.groups.createTitle"
+                        : "admin.promptTemplates.groups.editTitle",
+                    )}
+                  </h3>
+                  {editing.mode === "edit" && editing.id && (
+                    <code className="font-mono text-[11px] break-all text-muted-foreground">
+                      {editing.id}
+                    </code>
                   )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {t("admin.promptTemplates.groups.count", {
-                        count: formatCount(sortedGroups.length),
-                      })}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="default"
-                      disabled={editing !== null || saving}
-                      onClick={startCreate}
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="prompt-group-zh"
+                      className="mb-1 block text-xs font-medium"
                     >
-                      <PlusOutlined />
-                      {t("admin.promptTemplates.groups.add")}
-                    </Button>
+                      {t("admin.promptTemplates.groups.nameZh")}
+                    </label>
+                    <Input
+                      id="prompt-group-zh"
+                      value={editing.draft.zh}
+                      autoComplete="off"
+                      placeholder={t("admin.promptTemplates.groups.nameZhPlaceholder")}
+                      className="h-8 text-[13px]"
+                      onChange={(event) => updateDraft({ zh: event.target.value })}
+                    />
                   </div>
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="prompt-group-en"
+                      className="mb-1 block text-xs font-medium"
+                    >
+                      {t("admin.promptTemplates.groups.nameEn")}
+                    </label>
+                    <Input
+                      id="prompt-group-en"
+                      value={editing.draft.en}
+                      autoComplete="off"
+                      placeholder={t("admin.promptTemplates.groups.nameEnPlaceholder")}
+                      className="h-8 text-[13px]"
+                      onChange={(event) => updateDraft({ en: event.target.value })}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="prompt-group-column"
+                      className="mb-1 block text-xs font-medium"
+                    >
+                      {t("admin.promptTemplates.groups.column")}
+                    </label>
+                    <Input
+                      id="prompt-group-column"
+                      type="number"
+                      min={1}
+                      max={PROMPT_CATALOG_ORDER_MAX}
+                      step={1}
+                      inputMode="numeric"
+                      value={editing.draft.column}
+                      className="h-8 text-[13px] tabular-nums"
+                      onChange={(event) => updateDraft({ column: event.target.value })}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="prompt-group-order"
+                      className="mb-1 block text-xs font-medium"
+                    >
+                      {t("admin.promptTemplates.groups.order")}
+                    </label>
+                    <Input
+                      id="prompt-group-order"
+                      type="number"
+                      min={1}
+                      max={PROMPT_CATALOG_ORDER_MAX}
+                      step={1}
+                      inputMode="numeric"
+                      value={editing.draft.order}
+                      className="h-8 text-[13px] tabular-nums"
+                      onChange={(event) => updateDraft({ order: event.target.value })}
+                    />
+                  </div>
+                </div>
+                {formError && (
+                  <div
+                    role="alert"
+                    className="mt-2.5 flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-destructive"
+                  >
+                    <WarningOutlined className="mt-0.5 size-3.5 shrink-0" />
+                    <span className="min-w-0 break-words">{formError}</span>
+                  </div>
+                )}
+                <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                  {t("admin.promptTemplates.groups.formHint")}
+                </p>
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => {
+                      setEditing(null);
+                      setFormError(null);
+                    }}
+                  >
+                    {t("admin.promptTemplates.groups.cancel")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    loading={saving}
+                    disabled={saving}
+                    onClick={() => void handleSave()}
+                  >
+                    {t("admin.promptTemplates.groups.save")}
+                  </Button>
+                </div>
+              </section>
+            )}
 
-                  <div className="flex flex-col gap-2.5">
-                    {sortedGroups.map((group) => {
-                      const surfaces = surfacesOfGroup(group.id, templates);
-                      const deleteDisabled = group.isBuiltin || group.templateCount > 0;
-                      const deleteHint = group.isBuiltin
-                        ? t("admin.promptTemplates.groups.builtinDeleteHint")
-                        : group.templateCount > 0
-                          ? t("admin.promptTemplates.groups.inUseHint")
-                          : null;
-                      const displayName = localizeBilingual(group.label, i18n.language);
-                      return (
-                        <div key={group.id} className="rounded-lg border p-3.5">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                <span className="text-[13px] font-medium break-words">
-                                  {group.label.zh}
-                                </span>
-                                <span className="text-xs break-words text-muted-foreground">
-                                  {group.label.en}
-                                </span>
-                              </div>
-                              <div className="mt-0.5 font-mono text-[11px] break-all text-muted-foreground">
-                                {group.id}
-                              </div>
-                            </div>
-                            <Badge
-                              variant={group.isBuiltin ? "secondary" : "outline"}
-                              className="gap-1"
-                            >
-                              {group.isBuiltin && <LockOutlined className="size-3" />}
-                              {t(
-                                group.isBuiltin
-                                  ? "admin.promptTemplates.groups.builtin"
-                                  : "admin.promptTemplates.groups.custom",
-                              )}
-                            </Badge>
-                          </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">
+                {t("admin.promptTemplates.groups.count", {
+                  count: formatCount(sortedGroups.length),
+                })}
+              </span>
+              <Button
+                size="sm"
+                variant="default"
+                disabled={editing !== null || saving}
+                onClick={startCreate}
+              >
+                <PlusOutlined />
+                {t("admin.promptTemplates.groups.add")}
+              </Button>
+            </div>
 
-                          <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                            <span>
-                              {t("admin.promptTemplates.groups.columnMeta", {
-                                column: group.column,
-                              })}
-                            </span>
-                            <span>
-                              {t("admin.promptTemplates.groups.orderMeta", {
-                                order: group.order,
-                              })}
-                            </span>
-                            <span>
-                              {t("admin.promptTemplates.groups.templateCount", {
-                                count: formatCount(group.templateCount),
-                              })}
-                            </span>
-                          </div>
-
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            {surfaces.length > 0 ? (
-                              surfaces.map((surface) => (
-                                <PromptSurfaceChip key={surface} surface={surface} />
-                              ))
-                            ) : (
-                              <span className="text-[11px] text-muted-foreground">
-                                {t("admin.promptTemplates.groups.noSurfaces")}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
-                            <div className="min-w-0 text-[11px] text-muted-foreground">
-                              {deleteHint ? (
-                                <span className="break-words">{deleteHint}</span>
-                              ) : null}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                disabled={saving || deleting}
-                                onClick={() => startEdit(group)}
-                              >
-                                <EditOutlined />
-                                {t("admin.promptTemplates.actions.edit")}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                className={
-                                  deleteDisabled ? undefined : "text-destructive hover:text-destructive"
-                                }
-                                disabled={deleteDisabled || saving || deleting}
-                                aria-label={
-                                  deleteDisabled
-                                    ? t("admin.promptTemplates.groups.deleteDisabledAria", {
-                                        name: displayName,
-                                      })
-                                    : t("admin.promptTemplates.groups.deleteAria", {
-                                        name: displayName,
-                                      })
-                                }
-                                title={deleteHint ?? undefined}
-                                onClick={() => setDeleteTarget(group)}
-                              >
-                                {deleteDisabled ? <LockOutlined /> : <DeleteOutlined />}
-                                {t("admin.promptTemplates.actions.delete")}
-                              </Button>
-                            </div>
-                          </div>
+            <div className="flex flex-col gap-2.5">
+              {sortedGroups.map((group) => {
+                const surfaces = surfacesOfGroup(group.id, templates);
+                const deleteDisabled = group.isBuiltin || group.templateCount > 0;
+                const deleteHint = group.isBuiltin
+                  ? t("admin.promptTemplates.groups.builtinDeleteHint")
+                  : group.templateCount > 0
+                    ? t("admin.promptTemplates.groups.inUseHint")
+                    : null;
+                const displayName = localizeBilingual(group.label, i18n.language);
+                return (
+                  <div key={group.id} className="rounded-lg border p-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="text-[13px] font-medium break-words">
+                            {group.label.zh}
+                          </span>
+                          <span className="text-xs break-words text-muted-foreground">
+                            {group.label.en}
+                          </span>
                         </div>
-                      );
-                    })}
+                        <div className="mt-0.5 font-mono text-[11px] break-all text-muted-foreground">
+                          {group.id}
+                        </div>
+                      </div>
+                      <Badge
+                        variant={group.isBuiltin ? "secondary" : "outline"}
+                        className="gap-1"
+                      >
+                        {group.isBuiltin && <LockOutlined className="size-3" />}
+                        {t(
+                          group.isBuiltin
+                            ? "admin.promptTemplates.groups.builtin"
+                            : "admin.promptTemplates.groups.custom",
+                        )}
+                      </Badge>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                      <span>
+                        {t("admin.promptTemplates.groups.columnMeta", {
+                          column: group.column,
+                        })}
+                      </span>
+                      <span>
+                        {t("admin.promptTemplates.groups.orderMeta", {
+                          order: group.order,
+                        })}
+                      </span>
+                      <span>
+                        {t("admin.promptTemplates.groups.templateCount", {
+                          count: formatCount(group.templateCount),
+                        })}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {surfaces.length > 0 ? (
+                        surfaces.map((surface) => (
+                          <PromptSurfaceChip key={surface} surface={surface} />
+                        ))
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground">
+                          {t("admin.promptTemplates.groups.noSurfaces")}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
+                      <div className="min-w-0 text-[11px] text-muted-foreground">
+                        {deleteHint ? (
+                          <span className="break-words">{deleteHint}</span>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          disabled={saving || deleting}
+                          onClick={() => startEdit(group)}
+                        >
+                          <EditOutlined />
+                          {t("admin.promptTemplates.actions.edit")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          className={
+                            deleteDisabled ? undefined : "text-destructive hover:text-destructive"
+                          }
+                          disabled={deleteDisabled || saving || deleting}
+                          aria-label={
+                            deleteDisabled
+                              ? t("admin.promptTemplates.groups.deleteDisabledAria", {
+                                  name: displayName,
+                                })
+                              : t("admin.promptTemplates.groups.deleteAria", {
+                                  name: displayName,
+                                })
+                          }
+                          onClick={() => setDeleteTarget(group)}
+                        >
+                          {deleteDisabled ? <LockOutlined /> : <DeleteOutlined />}
+                          {t("admin.promptTemplates.actions.delete")}
+                        </Button>
+                      </div>
+                    </div>
                   </div>
-                </>
-              )}
+                );
+              })}
+            </div>
             </div>
           </div>
 

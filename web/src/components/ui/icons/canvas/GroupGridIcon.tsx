@@ -24,5 +24,3 @@ export function GroupGridIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default GroupGridIcon;

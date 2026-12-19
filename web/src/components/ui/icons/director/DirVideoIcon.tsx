@@ -26,5 +26,3 @@ export function DirVideoIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirVideoIcon;

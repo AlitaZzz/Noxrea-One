@@ -21,5 +21,3 @@ export function PanoramaIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default PanoramaIcon;

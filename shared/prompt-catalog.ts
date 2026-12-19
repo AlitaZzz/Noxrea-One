@@ -47,6 +47,26 @@ export function normalizePromptPlacements(placements: readonly PromptSurface[]):
   return PROMPT_SURFACE_IDS.filter((id) => placements.includes(id));
 }
 
+export type PromptMenuPlacementViolation = "group_required" | "position_required" | "unexpected";
+
+/**
+ * 分组与组内位置和投放入口的一致性规则：
+ * 有任一预设菜单投放时必须同时提供 group 与 position；仅工具栏/未投放时必须同时为 null。
+ * 服务端请求校验与管理端写入服务共用本规则，避免两处判定漂移。
+ */
+export function promptMenuPlacementViolation(
+  placements: readonly PromptSurface[],
+  group: string | null,
+  position: number | null,
+): PromptMenuPlacementViolation | null {
+  if (placements.some((surface) => isPromptMenuSurface(surface))) {
+    if (group === null) return "group_required";
+    if (position === null) return "position_required";
+    return null;
+  }
+  return group !== null || position !== null ? "unexpected" : null;
+}
+
 export interface PromptCatalogGroupOrderable {
   id: string;
   column: number;
@@ -143,27 +163,45 @@ function braceRunEnd(template: string, start: number, brace: "{" | "}"): number 
   return end;
 }
 
-/**
- * 分析功能提示词正文中的 {{name}} 占位符。
- * 契约要求：正文非空、合法占位符集合与 required 完全一致、无畸形占位符片段。
- *
- * 从左到右单遍扫描：仅当左花括号恰为 `{{`、中间为合法 name、右花括号恰为 `}}`
- * 时计为占位符；其余任何花括号片段（三花括号、多余括号、非法字符、未闭合等）都
- * 计入 malformed，避免插值后残留花括号。
- */
-export function analyzePromptPlaceholders(
-  template: string,
-  required: readonly string[],
-): PromptPlaceholderAnalysis {
-  const names: string[] = [];
-  const malformed: string[] = [];
-  const seen = new Set<string>();
+export interface PromptPlaceholderSegment {
+  /** placeholder = 合法 {{name}}；malformed = 非法花括号片段；text = 其余正文 */
+  kind: "text" | "placeholder" | "malformed";
+  text: string;
+}
 
+function pushSegment(
+  segments: PromptPlaceholderSegment[],
+  kind: PromptPlaceholderSegment["kind"],
+  text: string,
+): void {
+  if (!text) return;
+  // 不合并相邻同类型片段：相邻占位符（{{a}}{{b}}）必须各自成段，
+  // 否则 analyzePromptPlaceholders 按 segment.text 取名字时会把两段拼成一个非法名。
+  segments.push({ kind, text });
+}
+
+/**
+ * 按占位符语法切分正文（从左到右单遍扫描）：
+ * 仅当左花括号恰为 `{{`、中间为合法 name、右花括号恰为 `}}` 时计为占位符；
+ * 其余任何花括号片段（三花括号、多余括号、非法字符、未闭合等）都归为 malformed。
+ * 校验与高亮共用本函数，避免展示与服务端规则漂移。
+ */
+export function splitPromptPlaceholders(template: string): PromptPlaceholderSegment[] {
+  const segments: PromptPlaceholderSegment[] = [];
   let i = 0;
   while (i < template.length) {
     const ch = template[i];
     if (ch !== "{" && ch !== "}") {
-      i += 1;
+      let textEnd = i + 1;
+      while (
+        textEnd < template.length &&
+        template[textEnd] !== "{" &&
+        template[textEnd] !== "}"
+      ) {
+        textEnd += 1;
+      }
+      pushSegment(segments, "text", template.slice(i, textEnd));
+      i = textEnd;
       continue;
     }
 
@@ -180,11 +218,7 @@ export function analyzePromptPlaceholders(
         if (nameEnd > openEnd && template.startsWith("}}", nameEnd)) {
           const closeEnd = braceRunEnd(template, nameEnd, "}");
           if (closeEnd - nameEnd === 2) {
-            const name = template.slice(openEnd, nameEnd);
-            if (!seen.has(name)) {
-              seen.add(name);
-              names.push(name);
-            }
+            pushSegment(segments, "placeholder", template.slice(i, closeEnd));
             i = closeEnd;
             continue;
           }
@@ -202,14 +236,39 @@ export function analyzePromptPlaceholders(
       if (end < template.length && template[end] === "}") {
         end = braceRunEnd(template, end, "}");
       }
-      malformed.push(template.slice(i, end).trimEnd());
+      pushSegment(segments, "malformed", template.slice(i, end));
       i = end;
       continue;
     }
 
     const closeEnd = braceRunEnd(template, i, "}");
-    malformed.push(template.slice(i, closeEnd));
+    pushSegment(segments, "malformed", template.slice(i, closeEnd));
     i = closeEnd;
+  }
+  return segments;
+}
+
+/**
+ * 分析功能提示词正文中的 {{name}} 占位符。
+ * 契约要求：正文非空、合法占位符集合与 required 完全一致、无畸形占位符片段。
+ */
+export function analyzePromptPlaceholders(
+  template: string,
+  required: readonly string[],
+): PromptPlaceholderAnalysis {
+  const names: string[] = [];
+  const malformed: string[] = [];
+  const seen = new Set<string>();
+  for (const segment of splitPromptPlaceholders(template)) {
+    if (segment.kind === "placeholder") {
+      const name = segment.text.slice(2, -2);
+      if (!seen.has(name)) {
+        seen.add(name);
+        names.push(name);
+      }
+    } else if (segment.kind === "malformed") {
+      malformed.push(segment.text.trimEnd());
+    }
   }
 
   const requiredSet = new Set(required);

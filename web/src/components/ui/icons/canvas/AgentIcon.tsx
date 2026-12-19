@@ -24,5 +24,3 @@ export function AgentIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default AgentIcon;

@@ -26,16 +26,22 @@ vi.mock("@/entities/user/api", () => ({
   },
 }));
 
-vi.mock("@/lib/global-notification", () => ({
-  showGlobalNotification: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }),
-}));
+vi.mock("@/lib/global-notification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/global-notification")>();
+  return {
+    ...actual,
+    showGlobalNotification: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }),
+  };
+});
 
 vi.mock("@/lib/i18n/config", () => ({
   default: { t: (k: string) => k, exists: () => false },
+  setAppLanguage: vi.fn(),
 }));
 
 import { useUserStore } from "@/entities/user/store";
 import { UnauthorizedError } from "@/lib/api/client";
+import { setAppLanguage } from "@/lib/i18n/config";
 
 import { PUBLIC_USER } from "./fixtures";
 
@@ -268,5 +274,38 @@ describe("cacheUser cookie 写端收口", () => {
     });
     expect(doc.cookie).toContain("leosa-user=; path=/; max-age=0");
     expect(mocks.logout).not.toHaveBeenCalled();
+  });
+});
+
+describe("账号语言同步", () => {
+  beforeEach(() => {
+    useUserStore.setState({ user: null, sessionStatus: "unknown" });
+    vi.mocked(setAppLanguage).mockClear();
+  });
+
+  it("会话确认后按账号语言同步到 i18n", () => {
+    useUserStore.setState({ user: { ...USER, language: "en" }, sessionStatus: "authenticated" });
+    expect(setAppLanguage).toHaveBeenCalledWith("en");
+  });
+
+  it("账号语言变化时重新同步，未支持取值回落中文", () => {
+    useUserStore.setState({ user: { ...USER, language: "zh" }, sessionStatus: "authenticated" });
+    useUserStore.setState({ user: { ...USER, language: "en" } });
+    useUserStore.setState({ user: { ...USER, language: "fr" } });
+    expect(vi.mocked(setAppLanguage).mock.calls.map((call) => call[0])).toEqual(["zh", "en", "zh"]);
+  });
+
+  it("未确认会话时不按展示缓存语言切换界面", () => {
+    useUserStore.setState({ user: { ...USER, language: "en" }, sessionStatus: "unknown" });
+    expect(setAppLanguage).not.toHaveBeenCalled();
+  });
+
+  it("保存语言偏好只经订阅同步一次 i18n", async () => {
+    useUserStore.setState({ user: { ...USER, language: "zh" }, sessionStatus: "authenticated" });
+    vi.mocked(setAppLanguage).mockClear();
+
+    await useUserStore.getState().savePreference("language", "en");
+
+    expect(vi.mocked(setAppLanguage).mock.calls).toEqual([["en"]]);
   });
 });

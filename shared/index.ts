@@ -14,6 +14,11 @@ export const frameSelectionSchema = z.discriminatedUnion("kind", [
 ]);
 export type FrameSelection = z.infer<typeof frameSelectionSchema>;
 
+/** 结构化错误响应 ctx 的插值值：字符串 / 数值 / 字符串数组（如 keys 列表） */
+export type ErrorCtxValue = string | number | string[];
+/** 结构化错误响应 ctx：i18n 文案插值参数 */
+export type ErrorCtx = Record<string, ErrorCtxValue>;
+
 // ── 生成任务状态 ──
 // zod schema 为唯一来源，状态全集与类型均由它派生
 
@@ -32,6 +37,11 @@ export type TaskStatus = z.infer<typeof taskStatusSchema>;
 /** 任务状态全集（运行时常量） */
 export const TASK_STATUSES = taskStatusSchema.options;
 
+/** 任务状态守卫：未知字符串收敛为 false */
+export function isTaskStatus(value: string): value is TaskStatus {
+  return taskStatusSchema.safeParse(value).success;
+}
+
 /** 终态子集：终态判断、事件广播与对账接口的共同契约 */
 export const TASK_TERMINAL_STATUSES = ["completed", "failed", "cancelled"] as const;
 
@@ -42,3 +52,10 @@ export type TerminalTaskStatus = (typeof TASK_TERMINAL_STATUSES)[number];
 export function isTerminalTaskStatus(status: string): status is TerminalTaskStatus {
   return (TASK_TERMINAL_STATUSES as readonly string[]).includes(status);
 }
+
+/** 批量查询任务状态（POST /api/generate/tasks/batch-status）单次请求的 taskId 数量上限；前端按此分批 */
+export const TASK_STATUS_BATCH_LIMIT = 100;
+
+/** 生成数量参数 n 的取值范围（请求 schema 与服务端收窄共用同一契约） */
+export const GENERATION_COUNT_MIN = 1;
+export const GENERATION_COUNT_MAX = 4;

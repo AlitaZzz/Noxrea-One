@@ -4,6 +4,8 @@
  * 资产变更与文件夹计数在同一事务内执行，保证数据与计数一致。
  */
 import {
+  ASSET_LIST_DEFAULT_LIMIT,
+  ASSET_LIST_MAX_LIMIT,
   encodeAssetCursor as encodeSharedAssetCursor,
   parseAssetCursor as parseSharedAssetCursor,
 } from "@leosa/shared/asset";
@@ -29,6 +31,8 @@ export class AssetOperationError extends Error {
       | "asset_not_found"
       | "invalid_file_key"
       | "uncategorized_folder_protected"
+      | "folder_name_conflict"
+      | "folder_depth_exceeded"
   ) {
     super(code);
   }
@@ -52,7 +56,7 @@ export interface DeletedAssetRow {
  * 资产行删除的账本不变量（唯一实现）：先按主键删除并取得**实际删除行**，
  * 再按实际删除集清引用账本（账本层按 hash 聚合递减 file_objects 计数），
  * 最后按实际删除行聚合递减目录直属计数。
- * deleteAsset / deleteAssetsBatch / deleteAssetsByFileKeys 共用，保证
+ * deleteAssetsBatch / deleteAssetsByFileKeys 共用，保证
  * 「资产删除同步账本」只有一套规则。
  *
  * 不能先按调用方快照清账再按谓词删行：并发删除同一资产时，后到事务的 DELETE
@@ -330,11 +334,6 @@ export async function getFolders(userId: number, scope = "personal") {
   return folders.map(serializeFolder);
 }
 
-export async function getFolder(userId: number, id: number) {
-  const folder = await prisma.assetFolder.findFirst({ where: { id, userId } });
-  return folder ? serializeFolder(folder) : null;
-}
-
 export async function createFolder(
   userId: number,
   data: { name: string; scope?: string; parentId?: number | null }
@@ -348,7 +347,22 @@ export async function createFolder(
       if (parentFolder.kind === "uncategorized") {
         throw new AssetOperationError("uncategorized_folder_protected");
       }
+      // 目录最多两层：父目录若已有父级，再建子目录即第三层
+      if (parentFolder.parentId != null) {
+        throw new AssetOperationError("folder_depth_exceeded");
+      }
     }
+
+    const sibling = await tx.assetFolder.findFirst({
+      where: {
+        userId,
+        scope,
+        parentId: data.parentId ?? null,
+        name: { equals: data.name, mode: "insensitive" },
+      },
+      select: { id: true },
+    });
+    if (sibling) throw new AssetOperationError("folder_name_conflict");
 
     const folder = await tx.assetFolder.create({
       data: {
@@ -370,6 +384,18 @@ export async function updateFolder(userId: number, id: number, name: string) {
     if (folder.kind === "uncategorized") {
       throw new AssetOperationError("uncategorized_folder_protected");
     }
+
+    const sibling = await tx.assetFolder.findFirst({
+      where: {
+        userId,
+        scope: folder.scope,
+        parentId: folder.parentId,
+        name: { equals: name, mode: "insensitive" },
+        id: { not: id },
+      },
+      select: { id: true },
+    });
+    if (sibling) throw new AssetOperationError("folder_name_conflict");
 
     const updated = await tx.assetFolder.update({
       where: { id },
@@ -517,7 +543,7 @@ export async function getAssets(params: {
       }
     : baseWhere;
 
-  const take = Math.min(params.limit ?? 20, 200);
+  const take = Math.min(params.limit ?? ASSET_LIST_DEFAULT_LIMIT, ASSET_LIST_MAX_LIMIT);
   // 多取一条用于判断是否还有下一页，并据此生成下一游标。
   const [rows, total] = await Promise.all([
     prisma.assetItem.findMany({
@@ -534,13 +560,6 @@ export async function getAssets(params: {
   const metas = await mediaMetaMapFor(prisma, params.userId, page);
 
   return { items: page.map((row) => withMediaMeta(deserializeAsset(row), metas)), total, nextCursor };
-}
-
-export async function getAsset(userId: number, id: number) {
-  const item = await prisma.assetItem.findFirst({ where: { id, userId } });
-  if (!item) return null;
-  const metas = await mediaMetaMapFor(prisma, userId, [item]);
-  return withMediaMeta(deserializeAsset(item), metas);
 }
 
 /** 批量创建时单行插入的精确值域：默认值由调用方给出，原语不做业务默认。 */
@@ -605,7 +624,7 @@ export async function insertAssetItemRowTx(
 export async function createAssetsBatch(
   items: Array<{
     userId: number;
-    name?: string;
+    name: string;
     type?: string;
     mediaType?: string;
     fileKey?: string | null;
@@ -694,7 +713,7 @@ export async function createAssetsBatch(
         scope,
         fileKey: item.fileKey ?? null,
         sourceType: item.sourceType ?? "",
-        name: item.name ?? "Untitled",
+        name: item.name,
         type: item.type ?? "other",
         mediaType: item.mediaType ?? "",
         description: item.description ?? "",
@@ -883,22 +902,6 @@ export async function updateAssetsBatch(
   });
 }
 
-export async function deleteAsset(userId: number, id: number) {
-  return withUserWriteTx(userId, async (tx) => {
-    const current = await tx.assetItem.findFirst({ where: { id, userId } });
-    if (!current) throw new AssetOperationError("asset_not_found");
-
-    // 资产删除统一走 deleteAssetItemsTx：先删行取实际删除集，再清账本与目录计数。
-    const deleted = await deleteAssetItemsTx(tx, [{ id: current.id, userId }]);
-    if (deleted.length === 0) throw new AssetOperationError("asset_not_found");
-
-    return {
-      item: withMediaMeta(deserializeAsset(current), await mediaMetaMapFor(tx, userId, [current])),
-      counters: await readCounters(tx, userId, current.scope),
-    };
-  });
-}
-
 export async function deleteAssetsBatch(userId: number, ids: number[]) {
   return withUserWriteTx(userId, async (tx) => {
     const currentItems = await tx.assetItem.findMany({
@@ -951,7 +954,7 @@ export async function deleteAssetsByFileKeys(userId: number, fileKeys: string[])
   });
 }
 
-export async function listFileKeys(userId: number, scope = "personal") {
+async function listFileKeys(userId: number, scope = "personal") {
   const items = await prisma.assetItem.findMany({
     where: { userId, scope, fileKey: { not: null } },
     select: { fileKey: true },

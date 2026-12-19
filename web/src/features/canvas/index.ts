@@ -4,6 +4,7 @@
  * 只导出页面组合所需的组件、hook、函数与公开类型；不导出 store、
  * 内部组件或内部 hook。
  */
+export { CanvasShortcutsHelp } from "./controls/CanvasShortcutsHelp";
 export { flushCanvasSave } from "./persistence/save-manager";
 export { default as CanvasRoot } from "./root/CanvasRoot";
 export type { CanvasPorts, CanvasRootProps, CanvasSlots } from "./root/contracts";

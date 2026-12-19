@@ -56,7 +56,6 @@ import {
   Minus as LucideMinus,
   MoreHorizontal as LucideMoreHorizontal,
   MousePointer2 as LucideMousePointer2,
-  Pause as LucidePause,
   Pencil as LucidePencil,
   Plus as LucidePlus,
   Quote as LucideQuote,
@@ -150,11 +149,9 @@ export * from './icons/canvas/PanoramaIcon';
 export * from './icons/canvas/ParamsIcon';
 export * from './icons/canvas/PresetIcon';
 export * from './icons/canvas/ProductThreeViewIcon';
-export * from './icons/canvas/RatioIcon';
 export * from './icons/canvas/RedoIcon';
 export * from './icons/canvas/ResetIcon';
 export * from './icons/canvas/ResizeCornerIcon';
-export * from './icons/canvas/SendToCanvasIcon';
 export * from './icons/canvas/ShortcutIcon';
 export * from './icons/canvas/SmartEditBrushToolIcon';
 export * from './icons/canvas/SmartLayoutIcon';
@@ -172,7 +169,6 @@ export * from './icons/canvas/VerticalAlignBottomIcon';
 export * from './icons/canvas/VerticalAlignMiddleIcon';
 export * from './icons/canvas/VerticalAlignTopIcon';
 export * from './icons/canvas/VerticalLayoutIcon';
-export * from './icons/canvas/ZoomIcon';
 export * from './icons/common/ArrowExpandIcon';
 export * from './icons/common/ChevronDownIcon';
 export * from './icons/common/EyeIcon';
@@ -193,7 +189,6 @@ export * from './icons/director/DirGroupIcon';
 export * from './icons/director/DirImageIcon';
 export * from './icons/director/DirMoveIcon';
 export * from './icons/director/DirPersonIcon';
-export * from './icons/director/DirPointerIcon';
 export * from './icons/director/DirRotateIcon';
 export * from './icons/director/DirScaleIcon';
 export * from './icons/director/DirSendIcon';
@@ -298,7 +293,6 @@ const LockOutlined = adaptIcon(LucideLock);
 const MinusOutlined = adaptIcon(LucideMinus);
 const PartitionOutlined = adaptIcon(LucideWaypoints);
 const PauseCircleFilled = adaptIcon(LucideCirclePause);
-const PauseOutlined = adaptIcon(LucidePause);
 const PictureOutlined = adaptIcon(LucideImage);
 const PlayCircleFilled = adaptIcon(LucideCirclePlay);
 const PlayCircleOutlined = adaptIcon(LucideCirclePlay);
@@ -384,7 +378,7 @@ export {
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
   Heading3, HealthOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
-  MinusOutlined, PartitionOutlined, PauseCircleFilled, PauseOutlined, PictureOutlined,
+  MinusOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
   SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, SpeedOutlined, StarFilled, StarOutlined, StepBackwardOutlined,

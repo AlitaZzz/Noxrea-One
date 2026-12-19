@@ -6,6 +6,7 @@
 
 "use client";
 
+import { truncateUtf16 } from "@leosa/shared/text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,7 +20,6 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { Label } from "@/components/ui/label";
 import { CircularProgress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TreeSelect } from "@/components/ui/tree-select";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import {
   type AddAssetsBatchResult,
@@ -29,20 +29,14 @@ import {
   type CreateAssetInput,
   uploadMany,
 } from "@/entities/asset";
-import { normalizeFolderId, ROOT_FOLDER_ID, useFolderTree } from "@/features/assets/hooks/use-folder-tree";
-import { splitMatch, useTreeMatchTitle } from "@/features/assets/hooks/use-tree-match";
+import { normalizeFolderId, ROOT_FOLDER_ID } from "@/features/assets/hooks/use-folder-tree";
+import { useTreeMatchTitle } from "@/features/assets/hooks/use-tree-match";
+import { ASSET_TYPE_OPTIONS } from "@/lib/constants";
 import { expandAccept } from "@/lib/upload-formats";
 import { kindOfBlob, loadUploadLimits, type UploadLimits } from "@/lib/upload-formats";
 import { isOffline } from "@/lib/utils/upload";
 
-const ASSET_TYPE_OPTIONS: { value: AssetType; labelKey: string }[] = [
-  { value: "character", labelKey: "asset.cat.character" },
-  { value: "scene", labelKey: "asset.cat.scene" },
-  { value: "object", labelKey: "asset.cat.object" },
-  { value: "style", labelKey: "asset.cat.style" },
-  { value: "audio", labelKey: "asset.cat.audio" },
-  { value: "other", labelKey: "asset.cat.other" },
-];
+import FolderTreeSelect from "./FolderTreeSelect";
 
 interface UploadFile {
   id: string;
@@ -56,18 +50,14 @@ interface UploadFile {
 }
 
 
-function uid() {
-  return `up_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-}
-
 /**
  * 由文件名推导资产名。
  * 服务端要求 1–200 字符：去掉扩展名为空（如 ".png"）或超长时兜底，否则整批会因单个字段被拒。
  */
-function deriveAssetName(fileName: string): string {
+function deriveAssetName(fileName: string, untitledFallback: string): string {
   const base = fileName.replace(/\.[^.]+$/, "").trim();
-  const fallback = base || fileName.trim() || "Untitled";
-  return fallback.slice(0, ASSET_NAME_MAX_LENGTH);
+  const fallback = base || fileName.trim() || untitledFallback;
+  return truncateUtf16(fallback, ASSET_NAME_MAX_LENGTH);
 }
 
 interface Props {
@@ -169,7 +159,7 @@ export default function AssetCreateDialog({ open, onClose, onCreate, folders, de
     }
 
     const entries: UploadFile[] = list.map((file) => ({
-      id: uid(),
+      id: crypto.randomUUID(),
       file,
       previewUrl: trackUrl(URL.createObjectURL(file)),
       key: null,
@@ -267,7 +257,7 @@ export default function AssetCreateDialog({ open, onClose, onCreate, folders, de
     const inputs: CreateAssetInput[] = doneFiles.map((f) => {
       const kind = kindOfBlob(f.file, f.file.name);
       return {
-        name: deriveAssetName(f.file.name),
+        name: deriveAssetName(f.file.name, t("asset.untitled")),
         type: category,
         mediaType: kind === "video" ? "video" : kind === "audio" ? "audio" : "image",
         description: "",
@@ -312,21 +302,6 @@ export default function AssetCreateDialog({ open, onClose, onCreate, folders, de
       : expandAccept("image/*,video/*,audio/*"),
     [limits],
   );
-
-  // 保存位置树：与移动弹窗共用 useFolderTree（个人资产库为根 + 普通文件夹递归），
-  // 可搜索折叠 TreeSelect，命中片段白色高亮。
-  const renderFolderTitle = useCallback((name: string) => {
-    const m = splitMatch(name, folderTreeQuery);
-    if (!m) return <>{name}</>;
-    return (
-      <>
-        {m.pre}
-        <span className="app-tree-match">{m.hit}</span>
-        {m.post}
-      </>
-    );
-  }, [folderTreeQuery]);
-  const folderTreeData = useFolderTree(folders, renderFolderTitle);
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) { reset(); onClose(); } }}>
@@ -452,18 +427,13 @@ export default function AssetCreateDialog({ open, onClose, onCreate, folders, de
             <Label className="mb-2 block text-xs text-muted-foreground">
               {t("asset.saveLocation")} <span className="text-destructive">*</span>
             </Label>
-          <TreeSelect
+          <FolderTreeSelect
+              folders={folders}
               value={saveFolderId}
               onChange={(v) => setSaveFolderId(v ?? null)}
               placeholder={t("asset.saveLocationPlaceholder")}
-              searchPlaceholder={t("asset.folderSearchPlaceholder")}
-              allowClear
-              searchable
-              emptyContent={t("common.noData")}
+              searchQuery={folderTreeQuery}
               onSearch={onTreeSearch}
-              expandAll
-              popupHeight={280}
-              nodes={folderTreeData}
             />
           </div>
 

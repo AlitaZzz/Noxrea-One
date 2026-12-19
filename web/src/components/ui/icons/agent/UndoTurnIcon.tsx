@@ -39,5 +39,3 @@ export function UndoTurnIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default UndoTurnIcon;

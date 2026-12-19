@@ -27,5 +27,3 @@ export function GroupIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default GroupIcon;

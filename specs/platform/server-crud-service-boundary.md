@@ -113,7 +113,7 @@
 | 路由文件 | 允许导入的 `crud` 符号 | 归属与理由 |
 | --- | --- | --- |
 | `agent.ts` | `createSession`、`listSessions`、`getSession`、`renameSession`、`deleteSession`、`createMessage`、`listMessages`、`touchSession`、`PersistedToolCall`（类型） | Agent 会话/消息单聚合读写；`createSession` 同事务内只读校验项目归属 |
-| `assets.ts` | `AssetOperationError`、`getFolders`、`createFolder`、`getFolder`、`updateFolder`、`deleteFolder`、`getAssets`、`getAsset`、`updateAsset`、`deleteAsset`、`deleteAssetsBatch`、`deleteAssetsByFileKeys`、`createAssetsBatch`、`updateAssetsBatch`、`listFileKeys`、`getAssetLibrarySummary` | 资产/目录单聚合读写与聚合内错误；账本为事务内引用完整性原语 |
+| `assets.ts` | `AssetOperationError`、`getFolders`、`createFolder`、`updateFolder`、`deleteFolder`、`getAssets`、`updateAsset`、`deleteAssetsBatch`、`deleteAssetsByFileKeys`、`createAssetsBatch`、`updateAssetsBatch`、`getAssetLibrarySummary` | 资产/目录单聚合读写与聚合内错误；账本为事务内引用完整性原语 |
 | `auth.ts` | `getUserByUsername`、`getUserById`、`createUser`、`isUsernameTakenError`、`touchLastLogin`、`toPublicUser` | 用户单聚合读写、唯一键错误判定与聚合投影；`updateUser`/`UserAvatarKeyError` 与 `changePassword` 走 service |
 | `canvas.ts` | `getProjects`、`createProject`、`getProject`、`deleteProject`、`projectExists` | 画布单聚合读/建/删；建删同事务仅写宿主聚合，删除回收引用账本、创建空画布不写账本；更新写走 service |
 | `generate.ts` | `createTask`、`getTask`、`getTaskTerminalByIds`、`getProvider` | 任务/模型配置单聚合读写；终态编排、取消与终态投影走 service |

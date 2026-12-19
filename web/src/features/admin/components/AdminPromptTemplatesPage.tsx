@@ -8,6 +8,7 @@ import {
   PROMPT_SURFACE_IDS,
   type PromptOutputType,
   type PromptSurface,
+  splitPromptPlaceholders,
 } from "@leosa/shared/prompt-catalog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useRef, useState } from "react";
@@ -25,7 +26,6 @@ import {
   PictureOutlined,
   PlusOutlined,
   promptTemplateIconOf,
-  SearchOutlined,
   SnippetsOutlined,
   Type,
   UndoOutlined,
@@ -35,7 +35,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -45,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { adminApi, adminErrorMessage } from "../api";
 import { formatCount } from "../format";
 import {
+  contentLines,
   localizeBilingual,
   outputLabelOf,
   type PromptTemplateEditorMode,
@@ -53,8 +53,10 @@ import {
   templateMatchesQuery,
 } from "../prompt-templates-meta";
 import type { AdminFeaturePromptItem, AdminPromptTemplate } from "../types";
+import { AdminAlert } from "./AdminAlert";
 import { AdminErrorState } from "./AdminErrorState";
 import { AdminFeaturePromptSheet } from "./AdminFeaturePromptSheet";
+import { AdminListSearchField } from "./AdminListSearchField";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminPromptGroupSheet } from "./AdminPromptGroupSheet";
 import { AdminPromptTemplateEditorSheet } from "./AdminPromptTemplateEditorSheet";
@@ -75,19 +77,14 @@ interface EditorState {
   session: number;
 }
 
-function contentLines(text: string): number {
-  return text ? text.split("\n").length : 0;
-}
-
 function highlightPlaceholders(text: string) {
-  const parts = text.split(/(\{\{[A-Za-z0-9_]+\}\})/g);
-  return parts.map((part, index) =>
-    /^\{\{[A-Za-z0-9_]+\}\}$/.test(part) ? (
+  return splitPromptPlaceholders(text).map((segment, index) =>
+    segment.kind === "placeholder" ? (
       <span key={index} className="rounded bg-primary/10 px-0.5 font-medium text-primary">
-        {part}
+        {segment.text}
       </span>
     ) : (
-      <span key={index}>{part}</span>
+      <span key={index}>{segment.text}</span>
     ),
   );
 }
@@ -157,12 +154,12 @@ export function AdminPromptTemplatesPage() {
 
   const templatesQuery = useQuery({
     queryKey: PROMPT_TEMPLATES_QUERY_KEY,
-    queryFn: () => adminApi.listPromptTemplates(),
+    queryFn: ({ signal }) => adminApi.listPromptTemplates(signal),
     staleTime: 0,
   });
   const featuresQuery = useQuery({
     queryKey: FEATURE_PROMPTS_QUERY_KEY,
-    queryFn: () => adminApi.listFeaturePrompts(),
+    queryFn: ({ signal }) => adminApi.listFeaturePrompts(signal),
     staleTime: 0,
   });
 
@@ -350,16 +347,12 @@ export function AdminPromptTemplatesPage() {
     return (
       <Card className="min-w-0 gap-0 overflow-hidden py-0 shadow-none">
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-          <div className="relative min-w-[200px] flex-1 sm:max-w-[300px]">
-            <SearchOutlined className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sm text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={t("admin.promptTemplates.toolbar.searchPlaceholder")}
-              aria-label={t("admin.promptTemplates.toolbar.searchLabel")}
-              className="h-8 pl-8 text-[13px]"
-            />
-          </div>
+          <AdminListSearchField
+            value={search}
+            onChange={setSearch}
+            placeholder={t("admin.promptTemplates.toolbar.searchPlaceholder")}
+            ariaLabel={t("admin.promptTemplates.toolbar.searchLabel")}
+          />
 
           <Select
             value={activeGroupFilter}
@@ -458,14 +451,14 @@ export function AdminPromptTemplatesPage() {
         </div>
 
         {templatesQuery.isError && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive"
-          >
-            <span>{adminErrorMessage(templatesQuery.error)}</span>
-            <Button variant="ghost" size="xs" onClick={() => void templatesQuery.refetch()}>
-              {t("admin.common.retry")}
-            </Button>
+          <div className="border-b px-4 py-3">
+            <AdminAlert
+              className="mb-0"
+              retrying={templatesQuery.isFetching}
+              onRetry={() => void templatesQuery.refetch()}
+            >
+              {adminErrorMessage(templatesQuery.error)}
+            </AdminAlert>
           </div>
         )}
 
@@ -675,11 +668,6 @@ export function AdminPromptTemplatesPage() {
                                   ? t("admin.promptTemplates.table.deleteBuiltinAria")
                                   : t("admin.promptTemplates.actions.delete")
                               }
-                              title={
-                                template.isBuiltin
-                                  ? t("admin.promptTemplates.table.deleteBuiltinAria")
-                                  : undefined
-                              }
                               onClick={() => setPendingDelete(template)}
                             >
                               {template.isBuiltin ? <LockOutlined /> : <DeleteOutlined />}
@@ -774,14 +762,14 @@ export function AdminPromptTemplatesPage() {
         </div>
 
         {featuresQuery.isError && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive"
-          >
-            <span>{adminErrorMessage(featuresQuery.error)}</span>
-            <Button variant="ghost" size="xs" onClick={() => void featuresQuery.refetch()}>
-              {t("admin.common.retry")}
-            </Button>
+          <div className="border-b px-4 py-3">
+            <AdminAlert
+              className="mb-0"
+              retrying={featuresQuery.isFetching}
+              onRetry={() => void featuresQuery.refetch()}
+            >
+              {adminErrorMessage(featuresQuery.error)}
+            </AdminAlert>
           </div>
         )}
 
@@ -1048,9 +1036,6 @@ export function AdminPromptTemplatesPage() {
           templates={templates}
           onClose={() => setGroupSheetOpen(false)}
           onChanged={refreshCatalog}
-          error={templatesQuery.isError && !data ? templatesQuery.error : undefined}
-          onRetry={() => void templatesQuery.refetch()}
-          retrying={templatesQuery.isFetching}
         />
       )}
 

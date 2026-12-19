@@ -26,5 +26,3 @@ export function DirScaleIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirScaleIcon;

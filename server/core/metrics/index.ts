@@ -9,6 +9,7 @@
  *
  * 子系统只调用具名 helper，不自己拼标签或 new 指标。
  */
+import type { AdminStorageGcResult } from "@leosa/shared/admin";
 import {
   collectDefaultMetrics,
   Counter,
@@ -102,7 +103,7 @@ export type PresignResult = "ok" | "failed";
  * 完全漏报（失败只落在日志里，而日志不聚合）。`partial` 因此必须是一个可告警的
  * 终态，而不是被 `ok` 吞掉。
  */
-export type GcResult = "ok" | "partial" | "failed";
+export type GcResult = AdminStorageGcResult;
 
 /** HTTP 方法标签的有界集合：未知方法归入 OTHER，避免任意字符串成为标签 */
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;

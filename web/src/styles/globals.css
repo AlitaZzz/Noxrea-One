@@ -11,12 +11,6 @@
   box-shadow: none;
 }
 
-/* ===== Animations ===== */
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 /* 视频节点：底部渐变遮罩，保证纯白/浅色视频下控件可见。
    行业通用 scrim：底部最黑（约 0.7），向上过渡到透明，覆盖控件区域。 */
 .video-controls-scrim {
@@ -49,12 +43,6 @@
 .video-control-btn:focus-visible {
   border-color: rgba(255, 255, 255, 0.4);
   --tw-ring-color: rgba(255, 255, 255, 0.5);
-}
-
-/* 登录页：背景光雾缓慢漂移 */
-@keyframes drift {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  100% { transform: translate3d(4%, -3%, 0) scale(1.12); }
 }
 
 /* shadcn semantic theme tokens. The root .dark class selects the dark palette
@@ -715,22 +703,6 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
 .react-flow:not([data-interaction="dragging-nodes"]):not([data-interaction="box-selecting"]) .react-flow__handle.batch-connect-handle {
   opacity: 1 !important;
   pointer-events: auto;
-}
-
-/* Tech grid animations */
-@keyframes grid-scan {
-  0% { transform: translateY(0); }
-  100% { transform: translateY(30px); }
-}
-@keyframes scan-line {
-  0% { top: 0%; opacity: 0; }
-  10% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { top: 100%; opacity: 0; }
-}
-@keyframes spin-slow {
-  0% { transform: rotate(45deg); }
-  100% { transform: rotate(405deg); }
 }
 
 /* 上传中模糊预览背景的呼吸动画 */

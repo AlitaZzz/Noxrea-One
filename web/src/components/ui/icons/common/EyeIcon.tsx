@@ -26,5 +26,3 @@ export function EyeIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default EyeIcon;

@@ -69,7 +69,7 @@ export function build(input: BuildInput): Record<string, unknown> {
   const derived = resolveDerivedFields(host, input.modelName, input.capability);
   for (const [field, dspec] of Object.entries(derived ?? {})) {
     const src = String(input.params[dspec.source] ?? "");
-    const mapped = dspec.table?.[src] ?? dspec.default;
+    const mapped = dspec.table && Object.hasOwn(dspec.table, src) ? dspec.table[src] : dspec.default;
     if (mapped !== undefined) setNested(result, field, mapped);
   }
 

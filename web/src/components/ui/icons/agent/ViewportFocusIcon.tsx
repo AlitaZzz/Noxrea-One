@@ -33,5 +33,3 @@ export function ViewportFocusIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ViewportFocusIcon;

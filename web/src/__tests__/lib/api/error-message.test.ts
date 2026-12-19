@@ -2,16 +2,24 @@
  * resolveApiError 单元测试：api() 失败抛 ApiError 前都要能拿到非空文案。
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const i18nMock = vi.hoisted(() => ({
+  t: vi.fn((key: string) => key),
+  exists: vi.fn(() => false),
+}));
 
 vi.mock("@/lib/i18n/config", () => ({
-  default: {
-    t: (k: string) => k,
-    exists: () => false,
-  },
+  default: { t: i18nMock.t, exists: i18nMock.exists },
 }));
 
 import { resolveApiError } from "@/lib/api/error-message";
+
+beforeEach(() => {
+  i18nMock.t.mockClear();
+  i18nMock.exists.mockReset();
+  i18nMock.exists.mockReturnValue(false);
+});
 
 describe("resolveApiError", () => {
   it("响应缺失（null）时不抛异常且回退到兜底文案", () => {
@@ -34,5 +42,21 @@ describe("resolveApiError", () => {
 
   it("错误体带 ctx 插值参数时不抛异常", () => {
     expect(() => resolveApiError({ error: "x", ctx: { status: 502 } }, undefined, "models.fetch_failed")).not.toThrow();
+  });
+
+  it("数组型 ctx 按可读分隔符拼接后再参与 i18n 插值", () => {
+    i18nMock.exists.mockReturnValueOnce(true);
+
+    const message = resolveApiError({
+      error: "admin.settings_invalid",
+      ctx: { keys: ["worker.max_concurrency", "storage.gc_dry_run"], max: 5 },
+    });
+
+    expect(message).toBe("error.admin.settings_invalid");
+    expect(i18nMock.t).toHaveBeenCalledWith("error.admin.settings_invalid", {
+      keys: "worker.max_concurrency, storage.gc_dry_run",
+      max: 5,
+      defaultValue: "error.unknown",
+    });
   });
 });

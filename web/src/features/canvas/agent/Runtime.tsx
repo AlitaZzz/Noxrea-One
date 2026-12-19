@@ -31,10 +31,6 @@ export interface CanvasAgentRuntime {
 
 let runtime: CanvasAgentRuntime | null = null;
 
-export function setCanvasAgentRuntime(r: CanvasAgentRuntime | null): void {
-  runtime = r;
-}
-
 export function getCanvasAgentRuntime(): CanvasAgentRuntime | null {
   return runtime;
 }

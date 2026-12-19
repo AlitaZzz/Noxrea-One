@@ -6,7 +6,7 @@
  */
 import { prisma } from "@server/core/database/client";
 import { errText, logEvent } from "@server/core/logger/utils";
-import { SETTING_DEFS, type SettingKey, type SettingValue } from "./registry";
+import { SETTING_DEFS, settingValueText, type SettingKey, type SettingValue } from "./registry";
 import { missingS3ConnectionSettings } from "./s3";
 
 type Snapshot = { readonly [K in SettingKey]: SettingValue<K> };
@@ -92,11 +92,11 @@ export async function initSettings(): Promise<void> {
         prisma.systemSetting.upsert({
           where: { key },
           update: {},
-          create: { key, value: String(SETTING_DEFS[key].default) },
+          create: { key, value: settingValueText(SETTING_DEFS[key].default) },
         }),
       ),
     );
-    for (const key of missing) stored.set(key, String(SETTING_DEFS[key].default));
+    for (const key of missing) stored.set(key, settingValueText(SETTING_DEFS[key].default));
     logEvent("settings", { stage: "seeded", keys: missing });
     const seededRows = await prisma.systemSetting.findMany({
       select: { key: true, value: true, updatedAt: true },

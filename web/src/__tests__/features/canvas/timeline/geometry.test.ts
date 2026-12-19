@@ -14,7 +14,6 @@ import {
   hitTestTimelineTrackRow,
   pixelsPerSecondToZoomSlider,
   resolveTimelineInsertionSide,
-  rulerTickSeconds,
   scrollLeftForZoom,
   scrollLeftToFollow,
   scrollLeftToReveal,
@@ -358,12 +357,6 @@ describe("量化与吸附", () => {
       TIMELINE_DEFAULT_FRAME_RATE,
       "frame",
     )).toEqual({ seconds: 1, guideSeconds: 1 });
-  });
-
-  it("标尺刻度只生成不超过有效跨度的位置", () => {
-    expect(rulerTickSeconds(23.8, 5)).toEqual([0, 5, 10, 15, 20]);
-    expect(rulerTickSeconds(10, 5)).toEqual([0, 5, 10]);
-    expect(rulerTickSeconds(0, 5)).toEqual([0]);
   });
 
   it("吸附目标包含 0、播放头与全部片段边缘", () => {

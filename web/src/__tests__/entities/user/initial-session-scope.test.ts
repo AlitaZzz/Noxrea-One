@@ -19,10 +19,13 @@ vi.mock("@/entities/user/api", () => ({
   },
 }));
 
-vi.mock("@/lib/global-notification", () => ({
-  showGlobalNotification: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }),
-  notifyFailure: () => undefined,
-}));
+vi.mock("@/lib/global-notification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/global-notification")>();
+  return {
+    ...actual,
+    showGlobalNotification: () => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() }),
+  };
+});
 
 vi.mock("@/lib/i18n/config", () => ({
   default: { t: (key: string) => key, exists: () => false },

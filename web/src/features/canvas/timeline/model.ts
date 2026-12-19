@@ -25,6 +25,7 @@
 import { isStorageKey } from "@leosa/shared/url";
 
 import { type FontFamily, type FontWeight, isFontFamily } from "@/lib/fonts";
+import { isPositiveFinite } from "@/lib/utils/number";
 import { getUtf8ByteLength, truncateUtf8 } from "@/lib/utils/utf8";
 
 import { isTimelineBlendMode, type TimelineBlendMode } from "./blend-mode";
@@ -49,7 +50,6 @@ export const TIMELINE_TRANSFORM_SCALE_MIN = 0.01 as const;
 export const TIMELINE_TRANSFORM_SCALE_MAX = 5 as const;
 /** 固定时间基：所有持久化片段边界必须是 1/120000 秒的整数倍。 */
 export const TIMELINE_TICKS_PER_SECOND = 120_000 as const;
-export const TIMELINE_TICK_SECONDS = 1 / TIMELINE_TICKS_PER_SECOND;
 export const TIMELINE_MAX_CLIPS = 400;
 const TIMELINE_MAX_LABEL_BYTES = 240;
 const TIMELINE_MAX_LABEL_CHARS = 80;
@@ -62,10 +62,10 @@ export const TIMELINE_DEFAULT_IMAGE_DURATION = 5;
 export const TIMELINE_DEFAULT_TEXT_DURATION = 5;
 
 /** 文本片段上限：10,000 码点或 64 KiB UTF-8，先到者为准。 */
-export const TIMELINE_TEXT_MAX_CODE_POINTS = 10_000;
-export const TIMELINE_TEXT_MAX_BYTES = 64 * 1024;
+const TIMELINE_TEXT_MAX_CODE_POINTS = 10_000;
+const TIMELINE_TEXT_MAX_BYTES = 64 * 1024;
 /** 时间线默认字体：固定为非中文无衬线 `inter`（时间线文本 Spec 第 4 节第 8 条）。 */
-export const DEFAULT_TIMELINE_TEXT_FONT_FAMILY: FontFamily = "inter";
+const DEFAULT_TIMELINE_TEXT_FONT_FAMILY: FontFamily = "inter";
 /** 文本盒宽技术保护上限（文档像素）：与文档尺寸无关，只用于阻止病态数值。 */
 export const TIMELINE_TEXT_BOX_WIDTH_MAX = 100_000 as const;
 export const TIMELINE_TEXT_BOX_WIDTH_MIN = 1;
@@ -289,7 +289,7 @@ export const TIMELINE_MAX_KEYFRAMES_PER_CHANNEL = 256;
 export const TIMELINE_MAX_KEYFRAMES_PER_CLIP = 1024;
 
 /** 可动画通道；值与对应静态字段同域（位置像素、缩放倍数、旋转角度、0–1、dB）。 */
-export const TIMELINE_ANIMATABLE_CHANNELS = [
+const TIMELINE_ANIMATABLE_CHANNELS = [
   "transform.positionX",
   "transform.positionY",
   "transform.scaleX",
@@ -321,7 +321,7 @@ export interface TimelineClipTransform {
   rotate: number;
 }
 
-export const DEFAULT_TIMELINE_CLIP_TRANSFORM: Readonly<TimelineClipTransform> = {
+const DEFAULT_TIMELINE_CLIP_TRANSFORM: Readonly<TimelineClipTransform> = {
   positionX: 0,
   positionY: 0,
   scaleX: 1,
@@ -482,10 +482,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isFinitePositive(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-
 function isUnitInterval(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
@@ -588,102 +584,12 @@ export function createTimelineTextStyle(documentHeight = 1080): TimelineTextStyl
   };
 }
 
-function clampNumber(value: number, min: number, max: number, fallback: number): number {
-  return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
-}
-
-/** 把编辑输入钳制到合法文本样式范围；字体 token 非法时回退默认字体。 */
-export function clampTimelineTextStyle(style: TimelineTextStyle): TimelineTextStyle {
-  const defaults = createTimelineTextStyle();
-  const fontWeight = Math.min(900, Math.max(100, Math.round(style.fontWeight / 100) * 100)) as FontWeight;
-  const writingMode: TimelineTextWritingMode = style.writingMode === "vertical" ? "vertical" : "horizontal";
-  const textAlign: TimelineTextAlign =
-    writingMode === "vertical"
-      ? "center"
-      : style.textAlign === "left" || style.textAlign === "right"
-        ? style.textAlign
-        : "center";
-  const verticalAlign: TimelineTextVerticalAlign =
-    writingMode === "horizontal"
-      ? "middle"
-      : style.verticalAlign === "top" || style.verticalAlign === "bottom"
-        ? style.verticalAlign
-        : "middle";
-  return {
-    fontFamily: isFontFamily(style.fontFamily) ? style.fontFamily : defaults.fontFamily,
-    fontSize: clampNumber(style.fontSize, TIMELINE_TEXT_FONT_SIZE_MIN, TIMELINE_TEXT_FONT_SIZE_MAX, defaults.fontSize),
-    fontWeight,
-    fontStyle: style.fontStyle === "italic" ? "italic" : "normal",
-    color: normalizeTimelineTextColor(style.color) ?? defaults.color,
-    writingMode,
-    textAlign,
-    verticalAlign,
-    lineHeight: clampNumber(style.lineHeight, TIMELINE_TEXT_LINE_HEIGHT_MIN, TIMELINE_TEXT_LINE_HEIGHT_MAX, defaults.lineHeight),
-    letterSpacing: clampNumber(
-      style.letterSpacing,
-      TIMELINE_TEXT_LETTER_SPACING_MIN,
-      TIMELINE_TEXT_LETTER_SPACING_MAX,
-      0,
-    ),
-    textDecoration: style.textDecoration === "underline" || style.textDecoration === "line-through"
-      ? style.textDecoration
-      : "none",
-    backgroundColor: normalizeTimelineTextColor(style.backgroundColor, true) ?? "transparent",
-    backgroundPaddingX: clampNumber(
-      style.backgroundPaddingX,
-      0,
-      TIMELINE_TEXT_BACKGROUND_PADDING_MAX,
-      0,
-    ),
-    backgroundPaddingY: clampNumber(
-      style.backgroundPaddingY,
-      0,
-      TIMELINE_TEXT_BACKGROUND_PADDING_MAX,
-      0,
-    ),
-    backgroundRadius: clampNumber(
-      style.backgroundRadius,
-      0,
-      TIMELINE_TEXT_BACKGROUND_RADIUS_MAX,
-      0,
-    ),
-    backgroundOffsetX: clampNumber(
-      style.backgroundOffsetX,
-      -TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
-      TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
-      0,
-    ),
-    backgroundOffsetY: clampNumber(
-      style.backgroundOffsetY,
-      -TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
-      TIMELINE_TEXT_BACKGROUND_OFFSET_MAX,
-      0,
-    ),
-    strokeColor: normalizeTimelineTextColor(style.strokeColor) ?? defaults.strokeColor,
-    strokeWidth: clampNumber(style.strokeWidth, 0, TIMELINE_TEXT_STROKE_WIDTH_MAX, 0),
-    shadowColor: normalizeTimelineTextColor(style.shadowColor) ?? defaults.shadowColor,
-    shadowBlur: clampNumber(style.shadowBlur, 0, TIMELINE_TEXT_SHADOW_BLUR_MAX, 0),
-    shadowOffsetX: clampNumber(
-      style.shadowOffsetX,
-      -TIMELINE_TEXT_SHADOW_OFFSET_MAX,
-      TIMELINE_TEXT_SHADOW_OFFSET_MAX,
-      0,
-    ),
-    shadowOffsetY: clampNumber(
-      style.shadowOffsetY,
-      -TIMELINE_TEXT_SHADOW_OFFSET_MAX,
-      TIMELINE_TEXT_SHADOW_OFFSET_MAX,
-      0,
-    ),
-  };
-}
-
 /** 存储文本规范化：CRLF/CR -> LF、NBSP -> 空格、去掉尾部换行。幂等。 */
 export function normalizeTimelineText(value: string): string {
   return value.replace(/\r\n?/g, "\n").replace(/ /g, " ").replace(/\n+$/u, "");
 }
 
-export function timelineTextWithinLimit(value: string): boolean {
+function timelineTextWithinLimit(value: string): boolean {
   return (
     Array.from(value).length <= TIMELINE_TEXT_MAX_CODE_POINTS &&
     getUtf8ByteLength(value) <= TIMELINE_TEXT_MAX_BYTES
@@ -777,18 +683,6 @@ export function normalizeTimelineTextRanges(
   return merged.filter((range) => range.end > range.start);
 }
 
-/** 区间样式在指定码元位置的有效 patch（仅该位置所在的单个区间）。 */
-export function timelineTextRangeAt(
-  ranges: readonly TimelineTextRangeStyle[] | undefined,
-  offset: number,
-): TimelineTextRangeStyle | null {
-  if (!ranges) return null;
-  for (const range of ranges) {
-    if (offset >= range.start && offset < range.end) return range;
-  }
-  return null;
-}
-
 function parseTransform(value: unknown): TimelineClipTransform | null {
   if (!isRecord(value)) return null;
   const { positionX, positionY, scaleX, scaleY, rotate } = value;
@@ -818,7 +712,7 @@ function isByteLimitedText(value: unknown, maxBytes: number): value is string {
 }
 
 /** 持久化时间值是否对齐到 1/120000 秒；按秒比较，避免长时间线的浮点换算误判。 */
-export function isAlignedToTick(value: number): boolean {
+function isAlignedToTick(value: number): boolean {
   return Math.abs(value - timelineTicks(value) / TIMELINE_TICKS_PER_SECOND) <= TICK_EPSILON;
 }
 
@@ -857,7 +751,7 @@ export function sourceUsableDuration(source: TimelineVideoSource | TimelineAudio
  * 再按 `TIMELINE_PRESETS` 声明顺序（前者已稳定，故只在严格更大面积时替换）。
  */
 export function nearestTimelinePreset(width: number, height: number): TimelinePreset | null {
-  if (!isFinitePositive(width) || !isFinitePositive(height)) return null;
+  if (!isPositiveFinite(width) || !isPositiveFinite(height)) return null;
   const sourceAspect = width / height;
   let best: TimelinePreset | null = null;
   let bestDistance = Number.POSITIVE_INFINITY;
@@ -911,7 +805,7 @@ function parseSource(value: unknown, ctx: { ids: Set<string>; srcs: Set<string> 
       const hasAudio = value.hasAudio;
       const width = value.width;
       const height = value.height;
-      if (!isFinitePositive(duration)) return null;
+      if (!isPositiveFinite(duration)) return null;
       if (channels !== 0 && channels !== 1 && channels !== 2) return null;
       if (typeof hasAudio !== "boolean" || hasAudio !== (channels > 0)) return null;
       if (typeof width !== "number" || !Number.isInteger(width) || width <= 0) return null;
@@ -921,7 +815,7 @@ function parseSource(value: unknown, ctx: { ids: Set<string>; srcs: Set<string> 
     case "audio": {
       const duration = value.duration;
       const channels = value.channels;
-      if (!isFinitePositive(duration)) return null;
+      if (!isPositiveFinite(duration)) return null;
       if (channels !== 1 && channels !== 2) return null;
       if (value.hasAudio !== true) return null;
       return { ...base, kind: "audio", duration, hasAudio: true, channels };
@@ -982,14 +876,6 @@ export function anyClipDurationTicks(clip: TimelineAnyClip, source?: TimelineSou
 
 export function isVisualTrack(track: TimelineTrack): track is TimelineVideoTrack {
   return track.kind === "video";
-}
-
-export function isAudioTrack(track: TimelineTrack): track is TimelineAudioTrack {
-  return track.kind === "audio";
-}
-
-export function isTextTrack(track: TimelineTrack): track is TimelineTextTrack {
-  return track.kind === "text";
 }
 
 /**
@@ -1230,11 +1116,6 @@ export function sourceTimeAt(layout: TimelineClipLayout, timelineTime: number): 
   return (
     layout.clip.in + (timelineTime - timelineSeconds(layout.startTick)) * clipRate(layout.clip)
   );
-}
-
-/** 源内时间 -> 时间线时刻（`sourceTimeAt` 的逆映射）；调用方负责把源时间钳制到 `[in, out]` */
-export function timelineTimeAtSource(layout: TimelineClipLayout, sourceTime: number): number {
-  return timelineSeconds(layout.startTick) + (sourceTime - layout.clip.in) / clipRate(layout.clip);
 }
 
 /** 播放头是否落在片段区间内（按帧量化比较，右端开区间） */

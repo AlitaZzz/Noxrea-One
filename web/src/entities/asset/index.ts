@@ -19,7 +19,14 @@ export type {
 export type { RawUploadItem, RawUploadSummary } from "./upload";
 
 // ── 常量 ──
-export { ASSET_DRAG_TYPE, ASSET_NAME_MAX_LENGTH } from "./constants";
+export {
+  ASSET_DRAG_TYPE,
+  ASSET_FOLDER_NAME_MAX_LENGTH,
+  ASSET_MAX_TAGS,
+  ASSET_NAME_MAX_LENGTH,
+  ASSET_PROMPT_MAX_LENGTH,
+  ASSET_TAG_MAX_LENGTH,
+} from "./constants";
 
 // ── 读取 ──
 export {

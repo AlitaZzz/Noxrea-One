@@ -184,7 +184,8 @@ export async function runCompletionStream(args: {
     if (!resp.ok) {
       const txt = await resp.text().catch(() => "");
       logEvent("chat.stream", { stage: "upstream_error", status: resp.status, body: txt.slice(0, 200), elapsedMs: elapsed() });
-      return { ok: false, error: `upstream ${resp.status}: ${txt.slice(0, 200)}`, errorCode: "agent.upstream_failed" };
+      // 上游响应体只进服务端日志，不随 SSE 下发原始内容；客户端按 errorCode 本地化
+      return { ok: false, error: "agent.upstream_failed", errorCode: "agent.upstream_failed" };
     }
 
     const reader = resp.body!.getReader();
@@ -231,7 +232,7 @@ export async function runCompletionStream(args: {
     return { ok: true, text: full, ...(toolCalls.length ? { toolCalls } : {}) };
   } catch (e) {
     logEvent("chat.stream", { stage: "exception", error: String(e), elapsedMs: elapsed() });
-    return { ok: false, error: String(e), errorCode: "agent.upstream_failed" };
+    return { ok: false, error: "agent.upstream_failed", errorCode: "agent.upstream_failed" };
   }
 }
 

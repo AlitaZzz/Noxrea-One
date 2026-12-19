@@ -4,7 +4,8 @@
  * 头部或全量解码判定完整性），全部 best-effort：拿不到返回 null，由调用方兜底。
  */
 
-import { mediaSourceInput, resolveMediaSource, type MediaSource } from "./media-source";
+import { mediaSourceInput, resolveMediaSource } from "./media-source";
+import { getStorageBackend } from "./service";
 import { isVideoExt } from "./formats";
 import { extOfName } from "./mime";
 import { probeFfmpeg, probeFfmpegDecode } from "./ffmpeg";
@@ -57,15 +58,23 @@ export interface PersistedMediaMeta {
   duration: number | null;
 }
 
+/** 远程图片探测读取超时：只读元数据头，不能因存储端点无响应而无限挂起请求 */
+const PROBE_IMAGE_READ_TIMEOUT_MS = 30_000;
+
 /**
  * sharp 输入取用：sharp 只接受路径 / Buffer，不接受 URL 字符串。
- * S3 短操作探测把预签名 GET URL 拉成 Buffer（图片体积受上传上限约束，内存可控）。
+ * 远程对象经存储后端读取流（由后端超时与信号约束）收成 Buffer，不再直连预签名 URL 裸 fetch
+ * （图片体积受上传上限约束，内存可控）。
  */
-async function probeSharpInput(source: MediaSource): Promise<string | Buffer> {
-  if (source.kind === "path") return source.path;
-  const res = await fetch(source.url);
-  if (!res.ok) throw new Error(`Probe fetch failed with ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+async function readStorageImage(storageKey: string): Promise<Buffer> {
+  const stream = await getStorageBackend().get(storageKey, {
+    signal: AbortSignal.timeout(PROBE_IMAGE_READ_TIMEOUT_MS),
+  });
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+  }
+  return Buffer.concat(chunks);
 }
 
 export async function probePersistedMediaMeta(
@@ -80,12 +89,13 @@ export async function probePersistedMediaMeta(
   try {
     // 探测只读元数据 / 容器头，不值得把远程文件整体下载到工作区：
     // ffmpeg 原生支持 URL 输入（S3 后端经 resolveMediaSource 给预签名 GET）；
-    // sharp 不接受 URL，S3 下经 probeSharpInput 拉成 Buffer；本地后端给绝对路径。
+    // sharp 不接受 URL，S3 下经存储后端读流收成 Buffer；本地后端给绝对路径。
     // 探测失败一律静默 empty
     const source = await resolveMediaSource(storageKey);
     const input = mediaSourceInput(source);
     if (isImage) {
-      const dims = await probeImageMeta(await probeSharpInput(source));
+      const imageInput = source.kind === "path" ? source.path : await readStorageImage(storageKey);
+      const dims = await probeImageMeta(imageInput);
       return dims ? { ...empty, width: dims.width, height: dims.height } : empty;
     }
     if (isVideo) {
@@ -110,7 +120,7 @@ const FFMPEG_PROBE_TIMEOUT_MS = 10_000;
  * 探测音频文件时长（spawn ffmpeg 解析容器信息，只读头部）。
  * 拿不到（文件缺失 / 非音频 / 解析失败）返回 null，由调用方兜底。
  */
-export async function probeAudioDuration(audioPath: string): Promise<number | null> {
+async function probeAudioDuration(audioPath: string): Promise<number | null> {
   // 只给 -i 不给输出文件：ffmpeg 会带错误码退出，但容器信息照常打到 stderr
   const { stderr, killed, spawnFailed } = await probeFfmpeg(
     ["-i", audioPath],

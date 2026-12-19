@@ -5,11 +5,14 @@
  * + 逐次查库读取 role），未登录 401、非 admin 403；数据库不可达时由全局错误处理返回 5xx。
  * 写接口按目标状态语义设计（PUT 目标状态 / POST 动作），全部操作写审计（服务层同事务）。
  */
+import { parseAdminOverviewRange } from "@leosa/shared/admin";
 import { Hono, type Context } from "hono";
 import type { ZodType } from "zod";
 
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { failCode, ok } from "@server/core/response";
 import { requireAdmin } from "@server/http/middleware/admin-auth";
+import { parsePositiveInt } from "@server/http/route-params";
 import { requestRateLimitIp } from "@server/http/request-ip";
 import {
   adminFeaturePromptUpdateSchema,
@@ -27,7 +30,7 @@ import {
 } from "@server/schemas/admin";
 import { adminErrorResponse } from "@server/services/admin/errors";
 import { getAdminHealth } from "@server/services/admin/health";
-import { getAdminOverview, type OverviewRangeDays } from "@server/services/admin/overview";
+import { getAdminOverview } from "@server/services/admin/overview";
 import {
   createAdminPromptTemplate,
   createAdminPromptTemplateGroup,
@@ -61,23 +64,11 @@ async function parseJsonBody<T>(
   c: Context,
   schema: ZodType<T>,
 ): Promise<{ data: T } | { error: Response }> {
-  let raw: unknown;
-  try {
-    raw = await c.req.json();
-  } catch {
-    return { error: failCode(400, "common.invalid_json") };
-  }
+  const raw = await readJsonBody(c);
+  if (raw === INVALID_JSON) return { error: failCode(400, "common.invalid_json") };
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return { error: failCode(422, "common.invalid_request") };
   return { data: parsed.data };
-}
-
-/** 路径参数中的用户 id：必须是 PostgreSQL integer 范围内的正整数 */
-function parseTargetUserId(c: Context): number | null {
-  const raw = c.req.param("id");
-  if (!raw || !/^\d+$/.test(raw)) return null;
-  const id = Number(raw);
-  return Number.isSafeInteger(id) && id >= 1 && id <= 2_147_483_647 ? id : null;
 }
 
 /** 路径参数中的任务 id：非空且不超过 128 字符（实际值是否为 UUID 由查找结果决定） */
@@ -86,15 +77,26 @@ function parseTaskId(c: Context): string | null {
   return raw.length > 0 && raw.length <= 128 ? raw : null;
 }
 
+/** 读取白名单查询参数，空串按未提供处理（与 schema 缺省值一致）。 */
+function pickQuery(c: Context, keys: readonly string[]): Record<string, string> {
+  const query: Record<string, string> = {};
+  for (const key of keys) {
+    const value = c.req.query(key);
+    if (value !== undefined && value !== "") query[key] = value;
+  }
+  return query;
+}
+
 // ── 概览 ──
 
 router.get("/api/admin/overview", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const parsed = adminOverviewQuerySchema.safeParse({ range: c.req.query("range") });
+  const parsed = adminOverviewQuerySchema.safeParse(pickQuery(c, ["range"]));
   if (!parsed.success) return failCode(422, "common.invalid_request");
-  const rangeDays: OverviewRangeDays = parsed.data.range === "30" ? 30 : 7;
+  const rangeDays = parseAdminOverviewRange(parsed.data.range);
+  if (rangeDays === null) return failCode(422, "common.invalid_request");
   return c.json(ok(await getAdminOverview(rangeDays)));
 });
 
@@ -122,12 +124,9 @@ router.get("/api/admin/users", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const query: Record<string, string> = {};
-  for (const key of ["page", "pageSize", "search", "role", "status"] as const) {
-    const value = c.req.query(key);
-    if (value !== undefined && value !== "") query[key] = value;
-  }
-  const parsed = adminUserListQuerySchema.safeParse(query);
+  const parsed = adminUserListQuerySchema.safeParse(
+    pickQuery(c, ["page", "pageSize", "search", "role", "status"]),
+  );
   if (!parsed.success) return failCode(422, "common.invalid_request");
   return c.json(ok(await listAdminUsers(parsed.data)));
 });
@@ -136,7 +135,7 @@ router.get("/api/admin/users/:id", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parseTargetUserId(c);
+  const targetId = parsePositiveInt(c.req.param("id"));
   if (targetId === null) return failCode(422, "common.invalid_request");
   try {
     return c.json(ok(await getAdminUserDetail(targetId)));
@@ -149,7 +148,7 @@ router.put("/api/admin/users/:id/active", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parseTargetUserId(c);
+  const targetId = parsePositiveInt(c.req.param("id"));
   if (targetId === null) return failCode(422, "common.invalid_request");
   const body = await parseJsonBody(c, adminUserActiveSchema);
   if ("error" in body) return body.error;
@@ -171,7 +170,7 @@ router.put("/api/admin/users/:id/role", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parseTargetUserId(c);
+  const targetId = parsePositiveInt(c.req.param("id"));
   if (targetId === null) return failCode(422, "common.invalid_request");
   const body = await parseJsonBody(c, adminUserRoleSchema);
   if ("error" in body) return body.error;
@@ -193,7 +192,7 @@ router.put("/api/admin/users/:id/quota", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parseTargetUserId(c);
+  const targetId = parsePositiveInt(c.req.param("id"));
   if (targetId === null) return failCode(422, "common.invalid_request");
   const body = await parseJsonBody(c, adminUserQuotaSchema);
   if ("error" in body) return body.error;
@@ -215,7 +214,7 @@ router.post("/api/admin/users/:id/revoke-sessions", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parseTargetUserId(c);
+  const targetId = parsePositiveInt(c.req.param("id"));
   if (targetId === null) return failCode(422, "common.invalid_request");
 
   try {
@@ -236,12 +235,9 @@ router.get("/api/admin/tasks", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const query: Record<string, string> = {};
-  for (const key of ["page", "pageSize", "search", "status", "type", "range"] as const) {
-    const value = c.req.query(key);
-    if (value !== undefined && value !== "") query[key] = value;
-  }
-  const parsed = adminTaskListQuerySchema.safeParse(query);
+  const parsed = adminTaskListQuerySchema.safeParse(
+    pickQuery(c, ["page", "pageSize", "search", "status", "type", "range"]),
+  );
   if (!parsed.success) return failCode(422, "common.invalid_request");
   return c.json(ok(await listAdminTasks(parsed.data)));
 });
@@ -251,12 +247,9 @@ router.get("/api/admin/tasks/summary", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const query: Record<string, string> = {};
-  for (const key of ["search", "type", "range"] as const) {
-    const value = c.req.query(key);
-    if (value !== undefined && value !== "") query[key] = value;
-  }
-  const parsed = adminTaskSummaryQuerySchema.safeParse(query);
+  const parsed = adminTaskSummaryQuerySchema.safeParse(
+    pickQuery(c, ["search", "type", "range"]),
+  );
   if (!parsed.success) return failCode(422, "common.invalid_request");
   return c.json(ok(await getAdminTaskSummary(parsed.data)));
 });

@@ -22,5 +22,3 @@ export function HappyHorseIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default HappyHorseIcon;

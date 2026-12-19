@@ -14,6 +14,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
+import { globalFeedback } from "@/lib/feedback";
 import { changeSession } from "@/lib/session-lifecycle";
 
 const mocks = vi.hoisted(() => ({
@@ -21,7 +22,6 @@ const mocks = vi.hoisted(() => ({
   deleteProject: vi.fn(),
   listProjects: vi.fn(),
   updateProject: vi.fn(),
-  notify: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
 vi.mock("@/entities/project/api", () => ({
@@ -31,16 +31,19 @@ vi.mock("@/entities/project/api", () => ({
   updateProject: (...args: unknown[]) => mocks.updateProject(...args),
 }));
 
-vi.mock("@/lib/global-notification", () => ({
-  showGlobalNotification: () => mocks.notify,
-}));
-
 vi.mock("@/lib/i18n/config", () => ({
-  default: { t: (k: string) => k, exists: () => false },
+  default: {
+    // 模拟真实 i18n 插值，锁定默认名走 project.defaultName + { n }
+    t: (k: string, opts?: { n?: number }) =>
+      k === "project.defaultName" ? `项目 ${opts?.n}` : k,
+    exists: () => false,
+  },
 }));
 
 import { getProjectRevision } from "@/entities/project";
 import { useProjectStore } from "@/entities/project/store";
+
+const notifyError = vi.spyOn(globalFeedback.notification, "error").mockImplementation(() => {});
 
 const seed = () => {
   useProjectStore.setState({
@@ -59,7 +62,7 @@ describe("project store 删除与列表", () => {
     mocks.deleteProject.mockReset();
     mocks.listProjects.mockReset();
     mocks.updateProject.mockReset();
-    mocks.notify.error.mockReset();
+    notifyError.mockClear();
     seed();
   });
 
@@ -74,7 +77,7 @@ describe("project store 删除与列表", () => {
       expect(project?.revision).toBe(6);
     });
     expect(mocks.updateProject).toHaveBeenCalledWith("p1", { name: "A2" });
-    expect(mocks.notify.error).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
   });
 
   it("重命名失败时回滚本地名称并提示错误", async () => {
@@ -82,7 +85,7 @@ describe("project store 删除与列表", () => {
 
     useProjectStore.getState().renameProject("p1", "A2");
 
-    await vi.waitFor(() => expect(mocks.notify.error).toHaveBeenCalled());
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
     const project = useProjectStore.getState().projects.find((p) => p.id === "p1");
     expect(project?.name).toBe("A");
     expect(project?.revision).toBe(1);
@@ -100,7 +103,7 @@ describe("project store 删除与列表", () => {
       expect(project?.thumbnail).toBe(cover);
     });
     expect(mocks.updateProject).toHaveBeenCalledWith("p1", { coverKey: cover });
-    expect(mocks.notify.error).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
   });
 
   it("改封面失败时回滚并提示错误", async () => {
@@ -113,7 +116,7 @@ describe("project store 删除与列表", () => {
 
     useProjectStore.getState().updateCover("p1", "1/ab/new.png");
 
-    await vi.waitFor(() => expect(mocks.notify.error).toHaveBeenCalled());
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
     const project = useProjectStore.getState().projects.find((p) => p.id === "p1");
     expect(project?.coverKey).toBe("/old.png");
     expect(project?.thumbnail).toBe("/old.png");
@@ -123,7 +126,7 @@ describe("project store 删除与列表", () => {
     mocks.deleteProject.mockRejectedValue(new ApiError(500, "服务内部错误"));
 
     useProjectStore.getState().deleteProject("p1");
-    await vi.waitFor(() => expect(mocks.notify.error).toHaveBeenCalled());
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
 
     await vi.waitFor(() => {
       expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
@@ -138,7 +141,7 @@ describe("project store 删除与列表", () => {
     await vi.waitFor(() => {
       expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(["p2", "p3"]);
     });
-    expect(mocks.notify.error).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
   });
 
   it("拉取列表失败时保留现有列表", async () => {
@@ -162,11 +165,11 @@ describe("project store 删除与列表", () => {
 describe("project store 创建", () => {
   beforeEach(() => {
     mocks.createProject.mockReset();
-    mocks.notify.error.mockReset();
+    notifyError.mockClear();
     seed();
   });
 
-  it("默认名按当前列表长度生成，成功后写入 activeProjectId 且只返回摘要", async () => {
+  it("默认名经 i18n 按当前列表长度生成，成功后写入 activeProjectId 且只返回摘要", async () => {
     mocks.createProject.mockResolvedValue({
       id: "p9",
       name: "Project 4",
@@ -179,7 +182,7 @@ describe("project store 创建", () => {
     const project = await useProjectStore.getState().createProject();
     if (!project) throw new Error("创建成功应返回项目摘要");
 
-    expect(mocks.createProject).toHaveBeenCalledWith("Project 4");
+    expect(mocks.createProject).toHaveBeenCalledWith("项目 4");
     expect(project).toMatchObject({ id: "p9", name: "Project 4", revision: 1, nodeCount: 0 });
     expect("nodes" in project).toBe(false);
     expect(useProjectStore.getState().activeProjectId).toBe("p9");
@@ -206,7 +209,7 @@ describe("project store 创建", () => {
 
     await expect(useProjectStore.getState().createProject()).resolves.toBeNull();
 
-    expect(mocks.notify.error.mock.calls[0]?.[0]).toMatchObject({ title: "boom" });
+    expect(notifyError.mock.calls[0]?.[0]).toMatchObject({ title: "boom" });
     expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
     expect(useProjectStore.getState().activeProjectId).toBe("p1");
   });
@@ -216,7 +219,7 @@ describe("project store 创建", () => {
 
     await expect(useProjectStore.getState().createProject()).resolves.toBeNull();
 
-    expect(mocks.notify.error.mock.calls[0]?.[0]).toMatchObject({
+    expect(notifyError.mock.calls[0]?.[0]).toMatchObject({
       title: "error.project.create_failed",
     });
   });
@@ -237,7 +240,7 @@ describe("project store 创建", () => {
     });
 
     await expect(pending).resolves.toBeNull();
-    expect(mocks.notify.error).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
     expect(useProjectStore.getState().projects.some((p) => p.id === "p9")).toBe(false);
   });
 });

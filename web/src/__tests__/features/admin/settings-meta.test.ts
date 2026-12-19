@@ -15,7 +15,6 @@ import {
   type AdminSettingsUnit,
   isAdminSettingsTabId,
   isValidSettingNumber,
-  settingGroupOf,
   settingTabOf,
   settingUnitOf,
 } from "@/features/admin/settings-meta";
@@ -105,13 +104,11 @@ describe("settings-meta 与注册表一致性", () => {
 
     for (const entry of flattened) {
       expect(settingTabOf(entry.key)).toBe(entry.tab);
-      expect(settingGroupOf(entry.key)).toBe(entry.group);
     }
   });
 
-  it("未知键回退「其他」页签与 null 分组；页签 id 类型守卫", () => {
+  it("未知键回退「其他」页签；页签 id 类型守卫", () => {
     expect(settingTabOf("unknown.key")).toBe("other");
-    expect(settingGroupOf("unknown.key")).toBeNull();
     expect(settingUnitOf("unknown.key")).toBeNull();
 
     expect(isAdminSettingsTabId("storage")).toBe(true);

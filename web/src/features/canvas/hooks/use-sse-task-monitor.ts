@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { isTerminalTaskStatus } from "@leosa/shared";
+import { isTerminalTaskStatus, TASK_STATUS_BATCH_LIMIT } from "@leosa/shared";
 import { createElement, useEffect, useRef } from "react";
 
 import TaskErrorDetail from "@/components/ui/TaskErrorDetail";
@@ -16,7 +16,6 @@ import { discardPreGenSnapshot, popPreGenSnapshot } from "@/features/canvas/pane
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
 import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { MediaGenFields } from "@/features/canvas/types";
-import { TASK_STATUS_BATCH_SIZE } from "@/lib/constants";
 import type { NotificationApi, NotificationOptions } from "@/lib/feedback";
 import { resolveMediaUrlString } from "@/lib/file-access";
 import i18n from "@/lib/i18n/config";
@@ -291,14 +290,14 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
       }
       if (watching.length === 0) return;
       try {
-        // 服务端单次查询上限 TASK_STATUS_BATCH_SIZE：超出的 id 分批并行请求后合并。
+        // 服务端单次查询上限 TASK_STATUS_BATCH_LIMIT：超出的 id 分批并行请求后合并。
         // 单块失败只跳过该块——SSE 已死的场景下对账是唯一恢复路径，
         // 一次瞬时 502 不能把已拿到的其余块结果一并丢掉。
         const ids = [...new Set(watching.map(w => w.taskId))];
         const byId = new Map<string, TaskStatusEvent>();
         const chunkResults = await Promise.allSettled(
-          Array.from({ length: Math.ceil(ids.length / TASK_STATUS_BATCH_SIZE) }, (_, i) =>
-            generationApi.fetchTasksStatus(ids.slice(i * TASK_STATUS_BATCH_SIZE, (i + 1) * TASK_STATUS_BATCH_SIZE))
+          Array.from({ length: Math.ceil(ids.length / TASK_STATUS_BATCH_LIMIT) }, (_, i) =>
+            generationApi.fetchTasksStatus(ids.slice(i * TASK_STATUS_BATCH_LIMIT, (i + 1) * TASK_STATUS_BATCH_LIMIT))
           )
         );
         if (disposed) return;

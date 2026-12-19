@@ -14,8 +14,6 @@ import {
   addTimelineTrack,
   moveClip,
   moveClipToTrack,
-  moveOverlayTrack,
-  removeTextTrack,
   setTextClipContent,
   setTextClipStyle,
   setTextRangeStyle,
@@ -233,24 +231,10 @@ describe("时间线文本操作", () => {
     expectFail(splitClip(split.data, trackId, clips[0]!.id, 5), "invalid-time");
   });
 
-  it("文本轨可隐藏、排序并删除；删除非文本轨返回 track-kind", () => {
+  it("文本轨可隐藏", () => {
     const { data, trackId } = withText();
     const hidden = expectOk(setTrackHidden(data, trackId, true));
     expect(textTrackOf(hidden.data, trackId).hidden).toBe(true);
-
-    const added = expectOk(addTimelineTrack(data, "text"));
-    const topTrackId = added.data.tracks.filter((track) => track.kind === "text")
-      .find((track) => track.id !== trackId)!.id;
-    const reordered = expectOk(moveOverlayTrack(added.data, trackId, 1));
-    const visualIds = reordered.data.tracks
-      .filter((track) => track.kind !== "audio" && !(track.kind === "video" && track.role === "primary"))
-      .map((track) => track.id);
-    expect(visualIds).toEqual([topTrackId, trackId]);
-
-    const removed = expectOk(removeTextTrack(reordered.data, trackId));
-    expect(removed.data.tracks.some((track) => track.id === trackId)).toBe(false);
-    expectValid(removed.data);
-    expectFail(removeTextTrack(removed.data, removed.data.tracks[0]!.id), "track-kind");
   });
 });
 

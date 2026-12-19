@@ -3,6 +3,7 @@
 
 import { cn } from "cn";
 import type { ChangeEvent, CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { AppControlSize } from "@/components/ui/control-types";
 
@@ -35,6 +36,7 @@ export function ColorPicker({
   className,
   style,
 }: ColorPickerProps) {
+  const { t } = useTranslation();
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     if (disabled) return;
     const nextColor = event.target.value;
@@ -45,7 +47,7 @@ export function ColorPicker({
   return (
     <input
       type="color"
-      aria-label="Color"
+      aria-label={t("common.color")}
       value={toHexValue(value)}
       disabled={disabled}
       className={cn(

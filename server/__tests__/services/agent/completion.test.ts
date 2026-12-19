@@ -301,7 +301,7 @@ describe("runCompletionStream", () => {
     expect((result as { toolCalls?: unknown }).toolCalls).toBeUndefined();
   });
 
-  it("上游非 2xx → agent.upstream_failed 且透出上游文案", async () => {
+  it("上游非 2xx → agent.upstream_failed，不回传上游原始文案", async () => {
     mocks.fetchWithTimeout.mockResolvedValueOnce(
       new Response("boom, quota exceeded", { status: 500 })
     );
@@ -315,8 +315,9 @@ describe("runCompletionStream", () => {
       errorCode: "agent.upstream_failed",
     });
     if (result.ok) return;
-    expect(result.error).toContain("upstream 500");
-    expect(result.error).toContain("quota exceeded");
+    expect(result.error).toBe("agent.upstream_failed");
+    expect(result.error).not.toContain("upstream 500");
+    expect(result.error).not.toContain("quota exceeded");
   });
 
   it("fetch 抛错（网络/超时）→ agent.upstream_failed", async () => {
@@ -327,6 +328,9 @@ describe("runCompletionStream", () => {
       onDelta: () => {},
     });
     expect(result).toMatchObject({ ok: false, errorCode: "agent.upstream_failed" });
+    if (result.ok) return;
+    expect(result.error).toBe("agent.upstream_failed");
+    expect(result.error).not.toContain("timeout");
   });
 
   it("build 失败不发起 fetch 且透传错误码", async () => {

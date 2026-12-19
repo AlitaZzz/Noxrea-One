@@ -25,5 +25,3 @@ export function DirExpandIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirExpandIcon;

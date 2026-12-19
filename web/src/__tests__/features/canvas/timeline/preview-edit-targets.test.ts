@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   displayedVisualTargets,
-  findVisualTarget,
   selectedVisualTargets,
 } from "@/features/canvas/timeline/editor/preview-edit/targets";
 import {
@@ -166,15 +165,6 @@ describe("预览可编辑目标", () => {
     ], 5);
     expect(targets.map((target) => target.clipId)).toEqual(["c1", "c2"]);
     expect(selectedVisualTargets(data, [], 5)).toEqual([]);
-  });
-
-  it("按引用查找目标；隐藏轨与缺失片段返回 null", () => {
-    const data = fixture();
-    expect(findVisualTarget(data, { trackId: "t-overlay", clipId: "c2" }, 5)?.displayWidth)
-      .toBe(1080);
-    expect(findVisualTarget(data, { trackId: "t-hidden", clipId: "c3" }, 5)).toBeNull();
-    expect(findVisualTarget(data, { trackId: "t-primary", clipId: "missing" }, 5)).toBeNull();
-    expect(findVisualTarget(data, { trackId: "missing", clipId: "c1" }, 5)).toBeNull();
   });
 });
 

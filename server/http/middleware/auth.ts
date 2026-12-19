@@ -13,9 +13,8 @@ import { getSetting } from "@server/core/settings";
 import { decodeAccessToken } from "@server/core/auth/jwt";
 import { readAuthSnapshot } from "@server/core/auth/snapshot";
 import { failCode } from "@server/core/response";
-
-/** 鉴权 cookie 名：与 Next proxy.ts 的路由门共用 */
-export const AUTH_COOKIE = "leosa-auth-token";
+import { parsePositiveInt } from "@server/http/route-params";
+import { AUTH_COOKIE_NAME } from "@leosa/shared/auth";
 
 /**
  * cookie 有效期与 JWT 过期时长保持一致：cookie 只是 JWT 的载体，
@@ -42,7 +41,7 @@ function requestIsHttps(c: Context): boolean {
 
 /** 签发鉴权 cookie 的唯一入口（maxAge 传 0 即过期清除，供登出使用） */
 export function setAuthCookie(c: Context, token: string, maxAgeS = authCookieMaxAgeS()) {
-  setCookie(c, AUTH_COOKIE, token, { ...AUTH_COOKIE_OPTS, secure: requestIsHttps(c), maxAge: maxAgeS });
+  setCookie(c, AUTH_COOKIE_NAME, token, { ...AUTH_COOKIE_OPTS, secure: requestIsHttps(c), maxAge: maxAgeS });
 }
 
 /**
@@ -63,7 +62,7 @@ function extractToken(request: Request): string | null {
 
   const cookie = request.headers.get("Cookie");
   if (!cookie) return null;
-  const match = cookie.match(new RegExp(`(?:^|;\\s*)${AUTH_COOKIE}=([^;]*)`));
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)${AUTH_COOKIE_NAME}=([^;]*)`));
   if (!match) return null;
   // JWT 本身无需百分号编码，但浏览器可能发来畸形编码值；decode 失败按原值尝试，
   // 让后续 JWT 校验返回 401 而非在此抛 URIError 导致整个接口 500
@@ -92,8 +91,8 @@ export async function authenticateRequest(
     return { error: failCode(401, "auth.token_invalid") };
   }
 
-  const userId = parseInt(payload.sub, 10);
-  if (isNaN(userId)) {
+  const userId = parsePositiveInt(payload.sub);
+  if (userId === null) {
     return { error: failCode(401, "auth.token_invalid") };
   }
 

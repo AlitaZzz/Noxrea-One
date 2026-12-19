@@ -35,5 +35,3 @@ export function SmartEditBrushToolIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default SmartEditBrushToolIcon;

@@ -187,6 +187,20 @@ describe("GET /api/files/*", () => {
     expect(res.headers.get("Content-Type")).toBe("image/webp");
   });
 
+  it.each(["100abc", "1.5", "0", "-5", "%20"])(
+    "非法 w=%s 不触发派生缩放，按未传宽度返回原图",
+    async (raw) => {
+      await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
+
+      const res = await router.request(`/api/files/${OWN_KEY}?w=${raw}`);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("image/png");
+      expect(mocks.getResizedWebP).not.toHaveBeenCalled();
+    },
+  );
+
   // 回归：下载名的扩展名必须取自实际服务的字节（派生读是 .webp），不是请求 key 的扩展名；
   // 否则 `photo.png` 会叠成 `photo.png.webp`（filename 缺省时同理）
   it("派生读的下载名以实际字节扩展名为准，不叠加源扩展名", async () => {

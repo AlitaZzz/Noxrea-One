@@ -67,6 +67,49 @@ describe("StaticAudioWaveform", () => {
     expect(fillStyles.at(-1)).toBe("rgb(9, 9, 9)");
   });
 
+  it("按峰值记录自身的桶宽映射时间，兼容非 64ms 的降分辨率记录", () => {
+    audioPeaks.peaks = {
+      duration: 100,
+      channels: [new Float32Array([0, 1, 0, 0, 0, 0, 0, 0, 0, 0])],
+    };
+    const fillRect = vi.fn();
+    const context = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect,
+      fillStyle: "",
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as CanvasRenderingContext2D,
+    );
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      () => ({ color: "rgb(1, 2, 3)" }) as CSSStyleDeclaration,
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 30,
+      height: 20,
+      top: 0,
+      left: 0,
+      right: 30,
+      bottom: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    render(
+      <ThemeModeProvider theme="dark">
+        <StaticAudioWaveform src="audio.mp3" />
+      </ThemeModeProvider>,
+    );
+
+    const heights = fillRect.mock.calls.map((call) => call[3] as number);
+    expect(heights.length).toBeGreaterThan(1);
+    // 正确桶宽（100s / 10 桶 = 10s）下第 2 桶的振幅 1 会在 x=3 处画出高条；
+    // 若仍按 64ms 计算，所有 x 都会钳到最后一桶（振幅 0），只剩 1px 底线
+    expect(heights.some((height) => height > 1)).toBe(true);
+  });
+
   it("峰值变为不可用时清空画布，不保留上一源的波形", () => {
     audioPeaks.peaks = {
       duration: 1,

@@ -22,5 +22,3 @@ export function OpenAIIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default OpenAIIcon;

@@ -29,5 +29,3 @@ export function LightCorrectionIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default LightCorrectionIcon;

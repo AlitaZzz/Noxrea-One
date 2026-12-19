@@ -14,14 +14,14 @@ import {
   DerivedAuthorizationError,
   resolveDerivedAuthorization,
 } from "@server/services/storage/upload-authorization";
-import { DERIVED_AUTH_HEADER } from "@server/services/storage/upload-authorization-contract";
+import { DERIVED_AUTH_HEADER, type DerivedUploadPurpose } from "@leosa/shared/upload";
 
 export type UploadEnv = {
   Variables: {
     uploadUser: AuthUser;
     /** 已通过服务端校验的 derived 授权；未核验前不得放宽任何限制 */
     derivedAuthorization: {
-      purpose: "timeline-export";
+      purpose: DerivedUploadPurpose;
       projectId: string;
       intentId: string;
       timelineNodeId: string;

@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { createExternalStore, type ExternalStore, useExternalStore } from "@/lib/external-store";
 
 export interface ClipVolumePreview {
   trackId: string;
@@ -14,30 +14,12 @@ export interface ClipVolumePreview {
   db: number;
 }
 
-export interface ClipVolumePreviewStore {
-  get(): ClipVolumePreview | null;
-  set(value: ClipVolumePreview | null): void;
-  subscribe(listener: () => void): () => void;
-}
+export type ClipVolumePreviewStore = ExternalStore<ClipVolumePreview | null>;
 
 export function createClipVolumePreviewStore(): ClipVolumePreviewStore {
-  let value: ClipVolumePreview | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => value,
-    set: (next) => {
-      value = next;
-      for (const listener of [...listeners]) listener();
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
+  return createExternalStore<ClipVolumePreview | null>(null);
 }
 
 export function useClipVolumePreview(store: ClipVolumePreviewStore): ClipVolumePreview | null {
-  return useSyncExternalStore(store.subscribe, store.get, () => null);
+  return useExternalStore(store, null);
 }

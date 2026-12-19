@@ -27,5 +27,3 @@ export function VerticalAlignTopIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VerticalAlignTopIcon;

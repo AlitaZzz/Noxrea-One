@@ -25,5 +25,3 @@ export function DirFrameIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirFrameIcon;

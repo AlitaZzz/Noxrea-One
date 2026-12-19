@@ -3,6 +3,7 @@
  * 处理画布工程的查询、创建、更新与删除等接口。
  */
 import { Hono } from "hono";
+import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
 import { canvasCreateSchema, canvasDeltaSchema, canvasUpdateSchema } from "@server/schemas/canvas";
 import {
@@ -108,12 +109,8 @@ router.post("/api/canvas/projects", async (c) => {
   const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = canvasCreateSchema.safeParse(body);
   if (!parsed.success) {
@@ -134,12 +131,8 @@ router.put("/api/canvas/projects/:id", async (c) => {
   const id = c.req.param("id");
   if (!isValidId(id)) return failCode(400, "canvas.invalid_project_id");
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
   const parsed = canvasUpdateSchema.safeParse(body);
   if (!parsed.success) {
@@ -196,12 +189,8 @@ router.patch("/api/canvas/projects/:id", async (c) => {
   if ("error" in auth) return auth.error;
   const id = c.req.param("id");
   if (!isValidId(id)) return failCode(400, "canvas.invalid_project_id");
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return failCode(400, "common.invalid_json");
-  }
+  const body = await readJsonBody(c);
+  if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
   const parsed = canvasDeltaSchema.safeParse(body);
   if (!parsed.success) return failCode(422, "common.invalid_request");
   try {
@@ -310,7 +299,7 @@ router.delete("/api/canvas/projects/:id", async (c) => {
   // 在室连接的后续断开回调因房间不存在而幂等跳过
   destroyRoom(id);
 
-  return c.json(ok(null, "Project deleted"));
+  return c.json(ok(null));
 });
 
 export { router };

@@ -13,7 +13,11 @@
  */
 import { prisma } from "@server/core/database/client";
 import { getSetting } from "@server/core/settings";
-import { quotaMbToBytes } from "@leosa/shared/quota";
+import {
+  quotaDisplayBytes,
+  quotaMbToBytes,
+  resolveQuotaBytes,
+} from "@leosa/shared/quota";
 
 /**
  * 超限上下文载荷：随 409 响应下发，前端据此准确提示。
@@ -51,8 +55,10 @@ export async function getQuotaBytes(userId: number): Promise<number> {
     select: { quotaBytes: true },
   });
   const override = row?.quotaBytes;
-  if (override !== null && override !== undefined) return Number(override);
-  return quotaMbToBytes(getSetting("storage.quota.default_mb"));
+  return resolveQuotaBytes(
+    override !== null && override !== undefined ? Number(override) : null,
+    quotaMbToBytes(getSetting("storage.quota.default_mb")),
+  );
 }
 
 /**
@@ -98,5 +104,5 @@ export async function findQuotaGateViolation(userId: number): Promise<QuotaExcee
 /** me 响应的 storage 摘要（GET/PUT /api/auth/me 共用）：不限量序列化为 null */
 export async function getStorageSummary(userId: number): Promise<StorageSummary> {
   const [usedBytes, quotaBytes] = await Promise.all([getUserUsage(userId), getQuotaBytes(userId)]);
-  return { usedBytes, quotaBytes: quotaBytes > 0 ? quotaBytes : null };
+  return { usedBytes, quotaBytes: quotaDisplayBytes(quotaBytes) };
 }

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MediaPreviewOverlay from "@/features/canvas/shared/MediaPreviewOverlay";
+vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock"));
 vi.mock("@/lib/use-file-access-url", () => import("@/__tests__/test-utils/file-access-mock"));
 
 afterEach(cleanup);
@@ -28,7 +29,7 @@ describe("MediaPreviewOverlay", () => {
     );
 
     expect(screen.getByRole("dialog")).toBeTruthy();
-    const nextButton = screen.getByRole("button", { name: "Next media" });
+    const nextButton = screen.getByRole("button", { name: "node.previewNext" });
     expect(nextButton.className).not.toContain("active:!");
     expect(nextButton.parentElement?.className).toContain("top-1/2");
     expect(nextButton.parentElement?.className).toContain("-translate-y-1/2");

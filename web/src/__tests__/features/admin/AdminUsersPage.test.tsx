@@ -109,13 +109,14 @@ function defaultList() {
 
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <AdminUsersPage />
       </TooltipProvider>
     </QueryClientProvider>,
   );
+  return { queryClient, ...result };
 }
 
 function rowOf(username: string): HTMLElement {
@@ -148,7 +149,7 @@ describe("AdminUsersPage", () => {
     renderPage();
 
     expect(await screen.findByText(/@bob/)).toBeInTheDocument();
-    expect(mocks.listUsers).toHaveBeenCalledWith({
+    expect(mocks.listUsers.mock.calls[0]?.[0]).toEqual({
       page: 1,
       pageSize: 20,
       search: undefined,
@@ -171,7 +172,7 @@ describe("AdminUsersPage", () => {
 
     fireEvent.click(rowOf("admin"));
 
-    await waitFor(() => expect(mocks.getUser).toHaveBeenCalledWith(ADMIN_USER.id));
+    await waitFor(() => expect(mocks.getUser.mock.calls[0]?.[0]).toBe(ADMIN_USER.id));
     expect(await screen.findByRole("switch", { name: "账号状态" })).toBeDisabled();
     expect(screen.getByText("当前登录的管理员账号不能禁用或降级自己")).toBeInTheDocument();
   });
@@ -183,7 +184,7 @@ describe("AdminUsersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     await waitFor(() =>
-      expect(mocks.listUsers).toHaveBeenLastCalledWith({
+      expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
         page: 2,
         pageSize: 20,
         search: undefined,
@@ -202,7 +203,7 @@ describe("AdminUsersPage", () => {
     expect(input.value).toHaveLength(100);
     await waitFor(
       () =>
-        expect(mocks.listUsers).toHaveBeenLastCalledWith({
+        expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
           page: 1,
           pageSize: 20,
           search: "a".repeat(100),
@@ -214,7 +215,7 @@ describe("AdminUsersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "重置" }));
     await waitFor(() =>
-      expect(mocks.listUsers).toHaveBeenLastCalledWith({
+      expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -228,7 +229,7 @@ describe("AdminUsersPage", () => {
     fireEvent.change(input, { target: { value: "  bob  " } });
     await waitFor(
       () =>
-        expect(mocks.listUsers).toHaveBeenLastCalledWith({
+        expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
           page: 1,
           pageSize: 20,
           search: "bob",
@@ -242,7 +243,7 @@ describe("AdminUsersPage", () => {
     fireEvent.change(input, { target: { value: "   " } });
     await waitFor(
       () =>
-        expect(mocks.listUsers).toHaveBeenLastCalledWith({
+        expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
           page: 1,
           pageSize: 20,
           search: undefined,
@@ -262,7 +263,7 @@ describe("AdminUsersPage", () => {
     openSelect("按角色筛选");
     fireEvent.click(screen.getByRole("option", { name: "管理员" }));
     await waitFor(() =>
-      expect(mocks.listUsers).toHaveBeenLastCalledWith({
+      expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -274,7 +275,7 @@ describe("AdminUsersPage", () => {
     openSelect("按状态筛选");
     fireEvent.click(screen.getByRole("option", { name: "已禁用" }));
     await waitFor(() =>
-      expect(mocks.listUsers).toHaveBeenLastCalledWith({
+      expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -285,7 +286,7 @@ describe("AdminUsersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "重置" }));
     await waitFor(() =>
-      expect(mocks.listUsers).toHaveBeenLastCalledWith({
+      expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 20,
         search: undefined,
@@ -296,7 +297,7 @@ describe("AdminUsersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     await waitFor(() =>
-      expect(mocks.listUsers).toHaveBeenLastCalledWith({
+      expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
         page: 2,
         pageSize: 20,
         search: undefined,
@@ -308,7 +309,7 @@ describe("AdminUsersPage", () => {
     openSelect("每页条数");
     fireEvent.click(screen.getByRole("option", { name: "50 条 / 页" }));
     await waitFor(() =>
-      expect(mocks.listUsers).toHaveBeenLastCalledWith({
+      expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
         page: 1,
         pageSize: 50,
         search: undefined,
@@ -388,5 +389,44 @@ describe("AdminUsersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /重试/ }));
     expect(await screen.findByText(/@bob/)).toBeInTheDocument();
+  });
+
+  it("列表请求携带 AbortSignal；已有数据刷新失败时保留旧列表并提示错误，可重试", async () => {
+    mocks.listUsers
+      .mockResolvedValueOnce({ items: USERS, total: USERS.length })
+      .mockRejectedValueOnce(new ApiError(503, "列表服务异常"))
+      .mockImplementation(defaultList);
+    renderPage();
+
+    expect(await screen.findByText(/@bob/)).toBeInTheDocument();
+    expect(mocks.listUsers.mock.calls[0]?.[1]).toBeInstanceOf(AbortSignal);
+    fireEvent.click(screen.getByRole("button", { name: "刷新数据" }));
+
+    expect(await screen.findByText("列表服务异常")).toBeInTheDocument();
+    expect(screen.getByText(/@bob/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(screen.queryByText("列表服务异常")).toBeNull());
+    expect(screen.getByText(/@bob/)).toBeInTheDocument();
+  });
+
+  it("数据量变化导致当前页越界时自动回退到末页", async () => {
+    mocks.listUsers
+      .mockResolvedValueOnce({ items: USERS, total: 25 })
+      .mockResolvedValueOnce({ items: [], total: 5 })
+      .mockResolvedValue({ items: USERS, total: 5 });
+    renderPage();
+
+    expect(await screen.findByText("第 1 / 2 页")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+
+    expect(await screen.findByText("第 1 / 1 页")).toBeInTheDocument();
+    expect(mocks.listUsers.mock.lastCall?.[0]).toEqual({
+      page: 1,
+      pageSize: 20,
+      search: undefined,
+      role: undefined,
+      status: undefined,
+    });
   });
 });

@@ -5,6 +5,7 @@
  * apiRaw（原始 Response）与 apiStream（流式）等底层能力与全局 401 处理。
  * 具体业务接口请使用同目录下的 *-api.ts 模块。
  */
+import type { ErrorCtx } from "@leosa/shared";
 import { isRecord } from "@leosa/shared/object";
 
 import type { ApiErrorBody } from "@/lib/api/error-message";
@@ -14,7 +15,7 @@ import { captureSession, onSessionChange } from "@/lib/session-lifecycle";
 import { uploadRetryAfterMs } from "@/lib/utils/retry-after";
 
 // 同源请求：/api/* 由 next.config.ts 的 rewrites 透明代理至 server/ 的 Hono 服务
-export const BASE = "";
+const BASE = "";
 
 // ── 全局 401 处理 ──
 // 凭据存于 httpOnly cookie（服务端登录/注册时 Set-Cookie 下发），
@@ -86,7 +87,7 @@ async function handleUnauthorized() {
 }
 
 /** 检查 HTTP 状态码，401 时触发全局登出流程。返回 true 表示已处理。 */
-export function checkUnauthorized(status: number): boolean {
+function checkUnauthorized(status: number): boolean {
   if (status === 401) {
     handleUnauthorized();
     return true;
@@ -102,7 +103,7 @@ export function checkUnauthorized(status: number): boolean {
 export class ApiError extends Error {
   readonly status: number;
   readonly error?: string;
-  readonly ctx?: Record<string, string | number>;
+  readonly ctx?: ErrorCtx;
   readonly requestId?: string;
 
   constructor(status: number, message: string, body: ApiErrorBody | null = null) {
@@ -161,9 +162,9 @@ export async function api<T = unknown>(
  * 多大的文件都不会被误杀；一旦连接挂起（既不成功也不失败）则主动中止并报错。
  */
 /** 请求体传输阶段：连续这么久没有任何字节推进即判定连接挂起 */
-export const UPLOAD_IDLE_TIMEOUT_MS = 30_000;
+const UPLOAD_IDLE_TIMEOUT_MS = 30_000;
 /** 请求体发完后等待服务端响应的上限（写盘 / 后处理不应让前端无限等待） */
-export const UPLOAD_RESPONSE_TIMEOUT_MS = 60_000;
+const UPLOAD_RESPONSE_TIMEOUT_MS = 60_000;
 /** 空闲检测轮询间隔 */
 const UPLOAD_WATCH_INTERVAL_MS = 1_000;
 

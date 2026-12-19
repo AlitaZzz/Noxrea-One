@@ -11,6 +11,18 @@ import type {
 } from "@/features/admin/types";
 import { ApiError } from "@/lib/api/client";
 
+/**
+ * 抽屉同时提供右上角图标关闭与底部「关闭」按钮，两者可访问名称相同；
+ * 需要点击底部按钮（触发未保存确认等业务路径）时按 outline 样式区分。
+ */
+function footerCloseButton(container: HTMLElement = document.body): HTMLElement {
+  const button = within(container)
+    .getAllByRole("button", { name: "关闭" })
+    .find((candidate) => candidate.dataset.variant === "outline");
+  if (!button) throw new Error("footer close button not found");
+  return button;
+}
+
 const mocks = vi.hoisted(() => ({
   createPromptTemplate: vi.fn(),
   updatePromptTemplate: vi.fn(),
@@ -466,7 +478,8 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     expect(isBefore(customLabel, draftLabel)).toBe(true);
     const draftEntry = draftMenuItemEntryIn(imageSurface);
     expect(draftEntry).not.toHaveAttribute("draggable");
-    expect(draftEntry).toHaveAttribute("title", "拖动实时调整预设菜单中的位置");
+    expect(draftEntry).not.toHaveAttribute("title");
+    expect(within(draftEntry).getByText("拖动实时调整预设菜单中的位置")).toHaveClass("sr-only");
     expect(within(draftEntry).queryAllByRole("button")).toHaveLength(0);
   });
 
@@ -584,8 +597,8 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     const scrollContainer = screen.getByLabelText("模板正文").closest(".overflow-y-auto");
     expect(scrollContainer).not.toBeNull();
     expect(scrollContainer).not.toContainElement(serverAlert);
-    expect(scrollContainer?.nextElementSibling).toBe(serverAlert);
-    expect(serverAlert.nextElementSibling).toContainElement(
+    expect(scrollContainer?.nextElementSibling).toContainElement(serverAlert);
+    expect(scrollContainer?.nextElementSibling?.nextElementSibling).toContainElement(
       screen.getByRole("button", { name: "保存模板" }),
     );
     expect(onSaved).not.toHaveBeenCalled();
@@ -601,7 +614,7 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     const { onClose } = renderSheet();
 
     // 未改动时关闭直接关闭
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(onClose).toHaveBeenCalledTimes(1);
     onClose.mockClear();
 
@@ -609,7 +622,7 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     expect(screen.getByText("未保存")).toBeInTheDocument();
     expect(screen.getByText("有未保存的修改")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
 
@@ -620,7 +633,7 @@ describe("AdminPromptTemplateEditorSheet 新建", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -747,7 +760,7 @@ describe("AdminPromptTemplateEditorSheet 编辑与副本", () => {
     expect(screen.queryByRole("combobox", { name: "预设菜单分组" })).not.toBeInTheDocument();
     expect(screen.queryByText("未保存")).not.toBeInTheDocument();
     expect(screen.queryByText("有未保存的修改")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(footerCloseButton());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
   });

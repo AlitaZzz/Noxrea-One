@@ -51,5 +51,3 @@ export function TimelineFilmIcon({ className, style, ...props }: IconProps) {
     </svg>
   );
 }
-
-export default TimelineFilmIcon;

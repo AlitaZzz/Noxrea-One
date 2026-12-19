@@ -21,7 +21,7 @@ import type { AnyNode } from "@/features/canvas/types";
 const FALLBACK_SIZE = 200;
 
 /** 计算节点的几何中心（世界坐标）。尺寸缺省时回退到一个合理猜测。 */
-export function getNodeCenter(node: AnyNode): { x: number; y: number } {
+function getNodeCenter(node: AnyNode): { x: number; y: number } {
   const width =
     node.measured?.width ?? ((node.width as number | undefined) ?? FALLBACK_SIZE);
   const height =

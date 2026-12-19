@@ -25,5 +25,3 @@ export function SpinnerIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default SpinnerIcon;

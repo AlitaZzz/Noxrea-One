@@ -25,5 +25,3 @@ export function VideoRefIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default VideoRefIcon;

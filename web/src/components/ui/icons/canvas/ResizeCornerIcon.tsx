@@ -24,5 +24,3 @@ export function ResizeCornerIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default ResizeCornerIcon;

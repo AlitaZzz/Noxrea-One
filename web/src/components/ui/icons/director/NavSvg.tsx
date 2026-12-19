@@ -30,5 +30,3 @@ export function NavSvg({ children, className, style }: NavSvgProps) {
     </svg>
   );
 }
-
-export default NavSvg;

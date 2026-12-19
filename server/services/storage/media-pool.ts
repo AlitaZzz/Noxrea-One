@@ -9,6 +9,10 @@
  * 轻型池（单帧、流拷贝）与 sharp 池不按用户限额：单个任务短、等待时限小。
  */
 
+import {
+  ADMIN_MEDIA_POOL_NAMES,
+  type AdminMediaPoolName,
+} from "@leosa/shared/admin";
 import { secondsToMs } from "@server/core/duration";
 import { getSetting, type SettingKey } from "@server/core/settings";
 import {
@@ -20,7 +24,7 @@ import {
 } from "@server/core/ratelimit/concurrency";
 import { logEvent } from "@server/core/logger/utils";
 
-export type MediaPoolName = "ffmpeg_heavy" | "ffmpeg_light" | "sharp";
+export type MediaPoolName = AdminMediaPoolName;
 
 /** 过载被拒时所处的准入阶段：user = 个人名额阶段（429），global = 全局槽位阶段（503） */
 export type MediaPoolScope = "user" | "global";
@@ -92,7 +96,7 @@ export interface MediaPoolSnapshot {
   capacity: number;
 }
 
-const MEDIA_POOL_NAMES: readonly MediaPoolName[] = ["ffmpeg_heavy", "ffmpeg_light", "sharp"];
+const MEDIA_POOL_NAMES = ADMIN_MEDIA_POOL_NAMES;
 
 /**
  * 三个媒体并发池的只读快照（健康页展示）。未创建过的池不因读取而懒建：

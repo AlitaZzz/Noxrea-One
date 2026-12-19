@@ -26,5 +26,3 @@ export function DirCameraIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default DirCameraIcon;

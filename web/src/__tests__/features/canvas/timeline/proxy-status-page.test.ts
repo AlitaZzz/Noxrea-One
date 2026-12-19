@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/features/canvas/api/file-api", () => ({
+vi.mock("@/features/canvas/api/file-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/canvas/api/file-api")>()),
   fetchVideoPreviews: vi.fn(),
 }));
 

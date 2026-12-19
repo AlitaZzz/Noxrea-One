@@ -12,6 +12,10 @@
 "use client";
 
 import {
+  mediaPreviewPollDelay,
+  normalizeMediaPreviewRetryAfterMs,
+} from "@leosa/shared/media-preview";
+import {
   createContext,
   useCallback,
   useContext,
@@ -44,10 +48,6 @@ import {
 } from "../source/proxy-status-page";
 import { clearSpriteImages } from "../source/sprite-image-cache";
 import type { FilmstripSourceFailureReason } from "./filmstrip-runtime";
-
-const POLL_MIN_MS = 1_000;
-const POLL_MAX_MS = 5_000;
-const RETRY_AFTER_FALLBACK_MS = 1_500;
 
 export interface ProxySourceSelection {
   /** 当前编辑源；null 表示代理未就绪/失败，消费方显示占位 */
@@ -85,18 +85,6 @@ interface ProxyEntry {
 }
 
 type ProxyOutcome = PageProxyOutcome;
-
-function pollDelay(baseMs: number, attempt: number): number {
-  const exponential = baseMs * 1.5 ** Math.min(attempt, 4);
-  const jittered = exponential * (0.85 + Math.random() * 0.3);
-  return Math.round(Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, jittered)));
-}
-
-function retryAfterOf(retryAfterMs: number): number {
-  return Number.isFinite(retryAfterMs) && retryAfterMs > 0
-    ? Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, retryAfterMs))
-    : RETRY_AFTER_FALLBACK_MS;
-}
 
 function sameSelection(
   left: ProxySourceSelection | null,
@@ -599,7 +587,7 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
         this.notify(entry);
         // 代理已可编辑、雪碧图仍在生成：继续轮询同一接口，就绪后胶片条原位切换
         if (outcome.spriteStatus === "pending") {
-          this.schedulePoll(entry, retryAfterOf(outcome.spriteRetryAfterMs));
+          this.schedulePoll(entry, normalizeMediaPreviewRetryAfterMs(outcome.spriteRetryAfterMs));
         }
         return;
       }
@@ -616,7 +604,7 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
       case "pending": {
         entry.status = "pending";
         this.notify(entry);
-        this.schedulePoll(entry, retryAfterOf(outcome.retryAfterMs));
+        this.schedulePoll(entry, normalizeMediaPreviewRetryAfterMs(outcome.retryAfterMs));
         return;
       }
       case "request-failed": {
@@ -648,7 +636,7 @@ export class TimelineProxySources implements ProxyMediaStatusProvider {
     if (this.disposed || entry.requestUsers === 0 || entry.pollTimer !== null || this.pageHidden) {
       return;
     }
-    const delay = pollDelay(retryAfterMs, entry.pollAttempt);
+    const delay = mediaPreviewPollDelay(retryAfterMs, entry.pollAttempt);
     entry.pollAttempt += 1;
     this.stats.increment("filmstrip.proxy.poll");
     entry.pollTimer = setTimeout(() => {

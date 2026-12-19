@@ -24,5 +24,3 @@ export function Back5sIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default Back5sIcon;

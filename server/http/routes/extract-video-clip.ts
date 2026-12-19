@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { extractVideoClip } from "@server/services/storage/media-ops";
 import { ok, failCode } from "@server/core/response";
-import { createMediaEditRoute, persistDerived } from "./media-edit";
+import { createMediaEditRoute, persistDerived, validateClipRange } from "./media-edit";
 import path from "path";
 
 const extractClipSchema = z
@@ -19,10 +19,6 @@ const extractClipSchema = z
     end: z.number().finite(),
   })
   .refine((d) => d.end > d.start, { message: "invalid range" });
-
-/** 区间下限（s）：短于此视为误操作；上限为同步请求封顶（前端轨道可选拖满全片） */
-const MIN_CLIP_DURATION_S = 0.5;
-const MAX_CLIP_DURATION_S = 600;
 
 const router = new Hono();
 
@@ -34,14 +30,8 @@ router.post(
     name: "clip",
     failureCode: "clip.extract_failed",
     async run({ c, data, sourceInput, userId, signal, tmpDir }) {
-      // zod refine 已保证 end > start，这里再按业务语义限宽（1e-6 容差吃掉浮点误差：
-      // 前端钳位极限处 end-start 可能是 0.49999999999999994 这类值）
-      if (data.end - data.start < MIN_CLIP_DURATION_S - 1e-6) {
-        return failCode(422, "clip.invalid_range");
-      }
-      if (data.end - data.start > MAX_CLIP_DURATION_S) {
-        return failCode(422, "clip.range_too_long");
-      }
+      const rangeError = validateClipRange(data.start, data.end);
+      if (rangeError) return failCode(422, rangeError);
 
       const clip = await extractVideoClip(
         sourceInput,

@@ -3,7 +3,7 @@
  */
 import { api } from "@/lib/api/client";
 
-export interface PromptTemplateResult {
+interface PromptTemplateResult {
   type: string;
   template: string;
 }

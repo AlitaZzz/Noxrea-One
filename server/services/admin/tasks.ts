@@ -5,6 +5,13 @@
  * 不提供取消 / 重试 / 删除，不写审计，不触碰任务状态机、队列与 SSE。
  */
 import { TASK_STATUSES, type TaskStatus } from "@leosa/shared";
+import {
+  ADMIN_FAILURE_CODE_LIMIT,
+  ADMIN_PROMPT_PREVIEW_MAX_LENGTH,
+  type AdminTaskRange,
+  type AdminTaskType,
+  type AdminTaskUpstreamMode,
+} from "@leosa/shared/admin";
 
 import { parseJsonArray, parseJsonObject } from "@server/crud/json-column";
 import { prisma } from "@server/core/database/client";
@@ -12,13 +19,6 @@ import type { Prisma } from "@server/core/database/generated/client";
 
 import { AdminError } from "./errors";
 import { utcDayStart, utcInclusiveRangeStart } from "./time";
-
-export type AdminTaskType = "image" | "video" | "llm";
-export type AdminTaskRange = "all" | "today" | "7" | "30";
-export type AdminTaskUpstreamMode = "sync" | "async" | "unknown";
-
-const PROMPT_PREVIEW_MAX_LENGTH = 120;
-const FAILURE_CODE_LIMIT = 10;
 
 export interface AdminTaskScopeParams {
   search?: string;
@@ -176,8 +176,8 @@ function taskScopeWhere(
 function promptPreview(prompt: string): string {
   const normalized = prompt.replace(/\s+/g, " ").trim();
   const chars = Array.from(normalized);
-  if (chars.length <= PROMPT_PREVIEW_MAX_LENGTH) return normalized;
-  return `${chars.slice(0, PROMPT_PREVIEW_MAX_LENGTH).join("")}…`;
+  if (chars.length <= ADMIN_PROMPT_PREVIEW_MAX_LENGTH) return normalized;
+  return `${chars.slice(0, ADMIN_PROMPT_PREVIEW_MAX_LENGTH).join("")}…`;
 }
 
 function compareFailureCodes(a: AdminTaskFailureCode, b: AdminTaskFailureCode): number {
@@ -250,7 +250,8 @@ export async function getAdminTaskSummary(
       byStatus[row.status as TaskStatus] = row._count._all;
     }
   }
-  const total = TASK_STATUSES.reduce((sum, status) => sum + byStatus[status], 0);
+  // total 取全部状态行（含历史 / 未知状态），避免新增状态未登记时与列表 total 口径不一致
+  const total = statusRows.reduce((sum, row) => sum + row._count._all, 0);
 
   const failureCodes = failureRows
     .map((row): AdminTaskFailureCode => ({
@@ -258,7 +259,7 @@ export async function getAdminTaskSummary(
       count: row._count._all,
     }))
     .sort(compareFailureCodes)
-    .slice(0, FAILURE_CODE_LIMIT);
+    .slice(0, ADMIN_FAILURE_CODE_LIMIT);
 
   return {
     generatedAt: now,

@@ -37,6 +37,8 @@ export interface SceneState {
   panoActive: boolean;
   panoRot: number;
   panoRadius: number;
+  /** 全景图快照引用值（存储 key 或外部 URL）；未设置时省略 */
+  panoSrc?: string;
 }
 
 /** 实体快照：画布节点数据与导演台恢复状态共用的扁平结构。 */

@@ -34,5 +34,3 @@ export function CanvasStateIcon({ className, style }: IconProps) {
     </svg>
   );
 }
-
-export default CanvasStateIcon;
