@@ -1,8 +1,8 @@
 # ============================================================
 # Leosa - 三镜像构建（数据库为外置 PostgreSQL，见 docker-compose.nas.yml）
-#   - gateway : Nginx 网关，唯一对外入口 3000 -> web:3000（页面）/ api:4000（API）
+#   - gateway : Nginx 网关，唯一对外入口 3000 -> web:3000（页面）/ api:9211（API）
 #   - web     : Next.js SSR（next start），容器内 3000（仅容器网络）
-#   - api     : Hono HTTP + Worker，容器内 4000（仅容器网络）
+#   - api     : Hono HTTP + Worker，容器内 9211（仅容器网络）
 # 构建目标：--target gateway / --target web / --target api
 # ============================================================
 
@@ -40,7 +40,7 @@ WORKDIR /app
 
 # 应用名在构建期注入；WEB_API_ORIGIN 为 Next 内部 rewrite 目标（容器网络指向 api）。
 # 生产 /api 由 Nginx 网关直连 api，Next 服务端路由门运行时同样读取 WEB_API_ORIGIN。
-ARG WEB_API_ORIGIN=http://api:4000
+ARG WEB_API_ORIGIN=http://api:9211
 ARG WEB_APP_NAME=Leosa
 
 RUN printf 'WEB_APP_NAME=%s\n' "$WEB_APP_NAME" > .env \
@@ -70,10 +70,10 @@ RUN chmod +x /app/docker-entrypoint.sh
 VOLUME ["/data"]
 
 # 仅容器网络内暴露（由 Nginx 网关 /api 直连；不直接对外映射端口）
-EXPOSE 4000
+EXPOSE 9211
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=12 \
-    CMD node -e "fetch('http://127.0.0.1:4000/api/health/live').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+    CMD node -e "fetch('http://127.0.0.1:9211/api/health/live').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
 
@@ -108,7 +108,7 @@ FROM nginx:1.29-alpine AS gateway
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-# 唯一对外入口：页面/静态资源反代 web:3000，/api 反代 api:4000
+# 唯一对外入口：页面/静态资源反代 web:3000，/api 反代 api:9211
 EXPOSE 3000
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=6 \

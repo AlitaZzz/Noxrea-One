@@ -31,7 +31,7 @@ const configSchema = z.object({
   METRICS_TOKEN: z.string().default(""),
 
   // HTTP Server（Hono 监听地址；前端代理目标见 web/next.config.ts 的 WEB_API_ORIGIN）
-  API_PORT: z.coerce.number().int().positive().default(4000),
+  API_PORT: z.coerce.number().int().positive().default(9211),
   API_HOST: z.string().default("0.0.0.0"),
 
   // Upload：批次总大小上限与 Next 代理层（proxyClientMaxBodySize）共用同一 env 来源，故不入库

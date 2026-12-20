@@ -34,7 +34,7 @@ jobs:
             target: web
             build_args: |
               WEB_APP_NAME=Leosa
-              WEB_API_ORIGIN=http://api:4000
+              WEB_API_ORIGIN=http://api:9211
           - image: ghcr.io/alitazzz/leosa-gateway
             target: gateway
             build_args: ""

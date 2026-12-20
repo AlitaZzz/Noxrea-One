@@ -25,7 +25,7 @@ function uploadRequest(): Request {
 
 describe("中转上传流式路由", () => {
   it("以流式请求体转发到后端，剔除逐跳与缓冲相关头", async () => {
-    vi.stubEnv("WEB_API_ORIGIN", "http://backend:4000/");
+    vi.stubEnv("WEB_API_ORIGIN", "http://backend:9211/");
     const upstreamBody = JSON.stringify({ code: 0, data: {} });
     const fetchMock = vi.fn<
       (target: string, init?: RequestInit & { duplex?: string }) => Promise<Response>
@@ -45,7 +45,7 @@ describe("中转上传流式路由", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [target, init] = fetchMock.mock.calls[0]!;
     if (!init) throw new Error("fetch 未收到请求参数");
-    expect(target).toBe("http://backend:4000/api/files/upload?source=derived");
+    expect(target).toBe("http://backend:9211/api/files/upload?source=derived");
     expect(init.method).toBe("POST");
     expect(init.duplex).toBe("half");
     // 同一个流对象交给 fetch：没有整段读入或复制
@@ -81,7 +81,7 @@ describe("中转上传流式路由", () => {
   });
 
   it("客户端中断时返回 499，不把会话结束当服务端故障", async () => {
-    vi.stubEnv("WEB_API_ORIGIN", "http://backend:4000");
+    vi.stubEnv("WEB_API_ORIGIN", "http://backend:9211");
     const controller = new AbortController();
     const request = new Request("http://web.local/api/files/upload", {
       method: "POST",

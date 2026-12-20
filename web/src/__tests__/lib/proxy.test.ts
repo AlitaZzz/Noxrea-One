@@ -87,7 +87,7 @@ describe("路由门两级校验", () => {
   });
 
   it("后端实测直连内部 API 源地址，不绕行请求的公开 origin", async () => {
-    vi.stubEnv("WEB_API_ORIGIN", "http://api:4000/");
+    vi.stubEnv("WEB_API_ORIGIN", "http://api:9211/");
     fetchMock.mockResolvedValue({ status: 200 });
     const { proxy } = await loadProxy("fail-open");
 
@@ -95,7 +95,7 @@ describe("路由门两级校验", () => {
 
     expect(res.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]![0]).toBe("http://api:4000/api/auth/me");
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://api:9211/api/auth/me");
   });
 
   it("后端 revoked：清 httpOnly cookie 与展示缓存并跳 /login", async () => {

@@ -34,7 +34,7 @@ fi
 export WEB_AUTH_GATE_MODE="$auth_gate_mode"
 # 服务端路由门（proxy.ts）与内部 rewrite 的后端目标默认指向 compose 服务名；
 # 其它编排可在容器环境显式覆盖。
-export WEB_API_ORIGIN="${WEB_API_ORIGIN:-http://api:4000}"
+export WEB_API_ORIGIN="${WEB_API_ORIGIN:-http://api:9211}"
 echo "== Leosa web (Next.js): WEB_AUTH_GATE_MODE=${auth_gate_mode}, api=${WEB_API_ORIGIN} =="
 
 exec npm -w web run start -- -H 0.0.0.0 -p 3000

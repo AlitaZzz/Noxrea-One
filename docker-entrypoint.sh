@@ -34,7 +34,7 @@ DATABASE_URL="${DATABASE_URL}"
 REDIS_URL="${REDIS_URL}"
 
 # ---------- 后端：服务 ----------
-# 容器内 API 监听 0.0.0.0:4000，与 Nginx 网关 /api 反代目标 http://api:4000 一致，不提供配置
+# 容器内 API 监听 0.0.0.0:9211，与 Nginx 网关 /api 反代目标 http://api:9211 一致，不提供配置
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
 # ---------- 后端：路径 ----------
@@ -58,7 +58,7 @@ UPLOAD_BATCH_MAX_MB="${UPLOAD_BATCH_MAX_MB:-128}"
 # 由 web 容器启动时读取本文件生效，修改后重启 web 容器
 WEB_AUTH_GATE_MODE="${WEB_AUTH_GATE_MODE:-fail-open}"
 # 应用名 WEB_APP_NAME 在 web 镜像构建期固化（Dockerfile ARG），此处修改无效；
-# WEB_API_ORIGIN 由 compose 注入 web 容器（http://api:4000），不从此文件读取
+# WEB_API_ORIGIN 由 compose 注入 web 容器（http://api:9211），不从此文件读取
 EOF
   echo "== 已生成初始配置 /data/.env（JWT_SECRET_KEY 已自动生成并持久化）=="
 fi
@@ -77,7 +77,7 @@ set +a
 # 默认值（环境变量优先）
 # ------------------------------------------------------------
 export LOG_LEVEL="${LOG_LEVEL:-INFO}"
-export API_PORT=4000
+export API_PORT=9211
 export API_HOST=0.0.0.0
 export UPLOAD_DIR="${UPLOAD_DIR:-/data/uploads}"
 export FFMPEG_PATH="${FFMPEG_PATH:-/usr/bin}"

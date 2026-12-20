@@ -72,7 +72,7 @@
 | `JWT_SECRET_KEY`、`ALLOW_INSECURE_SECRETS` | 密钥不与它所保护的数据存放在同一处；占位密钥校验发生在启动最早期 |
 | `JWT_ALGORITHM` | 与密钥类型强绑定，修改会使全部登录态失效，且只有 HS256 有意义；不作为可调参数 |
 | `LOG_LEVEL` | logger 与数据库层在加载期就读取，早于数据库可用 |
-| `API_HOST`、`API_PORT`（原 `SERVER_HOST`、`SERVER_PORT`） | 监听地址，属部署拓扑；Docker 镜像内固定为 `0.0.0.0:4000`，不读取 |
+| `API_HOST`、`API_PORT`（原 `SERVER_HOST`、`SERVER_PORT`） | 监听地址，属部署拓扑；Docker 镜像内固定为 `0.0.0.0:9211`，不读取 |
 | `UPLOAD_DIR`、`FFMPEG_PATH`、`RESOURCES_DIR` | 与数据卷 / 镜像路径绑定；`UPLOAD_DIR` 在模块加载期解析；落库后一旦与实际挂载不一致会导致已存文件不可定位 |
 | `UPLOAD_BATCH_MAX_MB` | 同时被 Next 代理层（`proxyClientMaxBodySize`，启动期固化）和 Hono 校验使用，必须保持单一来源；落库会出现两处不一致，故保留 env |
 | `WEB_APP_NAME`、`WEB_API_ORIGIN`、`WEB_AUTH_GATE_MODE`（原 `APP_NAME`、`SERVER_URL`、`AUTH_GATE_MODE`） | 由前端构建 / Next 运行时直接读取，前端不访问后端数据库；命名见 [env-config-layout.md](env-config-layout.md) |

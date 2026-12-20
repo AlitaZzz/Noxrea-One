@@ -1,6 +1,6 @@
 # NAS 部署用：直接从 GitHub 容器仓库拉取现成镜像（无需在 NAS 上构建）
 # 架构：五容器 —— PostgreSQL 17 + Redis 7（任务队列与分布式限流）
-#       + api（Hono + Worker 4000）+ web（Next.js SSR 3000）+ gateway（Nginx 网关 3000）
+#       + api（Hono + Worker 9211）+ web（Next.js SSR 3000）+ gateway（Nginx 网关 3000）
 #       gateway 是唯一对外入口：页面/静态资源 -> web，/api -> api；web / api 仅容器网络内可达
 # 数据持久化到 NAS 宿主机目录 /share/Container/leosa（PG 数据 + Redis AOF + 上传文件 + 配置）
 # 配置文件：首次启动前只需在 /share/Container/leosa/.env 写 POSTGRES_PASSWORD=... 与 REDIS_PASSWORD=...，
@@ -99,7 +99,7 @@ services:
     environment:
       # Next 服务端路由门（proxy.ts）与内部 /api rewrite 直连后端容器；
       # 生产浏览器侧 /api 请求由 gateway 直接转发到 api，不经过 web
-      WEB_API_ORIGIN: http://api:4000
+      WEB_API_ORIGIN: http://api:9211
     volumes:
       # 只读挂载：启动入口仅读取 .env 中的 WEB_AUTH_GATE_MODE
       - /share/Container/leosa:/data:ro
@@ -116,7 +116,7 @@ services:
       web:
         condition: service_healthy
     ports:
-      # 唯一对外端口：Nginx 网关（页面/静态资源 -> web:3000，/api -> api:4000）
+      # 唯一对外端口：Nginx 网关（页面/静态资源 -> web:3000，/api -> api:9211）
       - "3000:3000"
     restart: unless-stopped
     networks:

@@ -72,7 +72,7 @@ const nextConfig: NextConfig = {
   // 目标在 `next build` 时固化进 routes-manifest：默认随后端端口 API_PORT 推导（同机），
   // 分开部署时用 WEB_API_ORIGIN 指向远程 Hono 地址
   async rewrites() {
-    const apiPort = envValue("API_PORT") || "4000";
+    const apiPort = envValue("API_PORT") || "9211";
     const backendUrl = (envValue("WEB_API_ORIGIN") || `http://localhost:${apiPort}`).replace(/\/$/, "");
     // 根 .env 只由本文件解析（Next 仅自动加载 web/.env）；上传路由处理器与
     // proxy.ts 运行时需要同一目标，因此把解析结果回填到进程环境（运行期已有的

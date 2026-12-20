@@ -23,7 +23,7 @@
 
 ## 业务规则与技术方案
 
-1. **生产流量**：浏览器 → `gateway`（Nginx，唯一对外 `3000`）。`/api/*` 直接转发 `api:4000`；其余路径（页面、RSC、`/_next/static`、favicon、公共资源）转发 `web:3000`（Next `next start`）。
+1. **生产流量**：浏览器 → `gateway`（Nginx，唯一对外 `3000`）。`/api/*` 直接转发 `api:9211`；其余路径（页面、RSC、`/_next/static`、favicon、公共资源）转发 `web:3000`（Next `next start`）。
 2. **网关代理语义**：
    - 透传 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`；`proxy_http_version 1.1` 且清空 `Connection` 以复用上游长连接。
    - `/api/files/upload`：`client_max_body_size 0`、关闭请求/响应缓冲，长度/格式由后端校验；`/api/files/`：不缓冲请求与响应，Range 直接透传；三组 SSE（agent stream/tool-result、canvas events、generate stream）：关闭响应缓冲/缓存/压缩并设置 3600s 读写超时；其余 `/api/` 普通请求体上限 `16m`。
@@ -31,12 +31,12 @@
 3. **路由门鉴权**：保留 `proxy.ts` 两级校验（本地 JWT exp 解码 + 后端 `/api/auth/me` 实测）与 `WEB_AUTH_GATE_MODE`（`fail-open` 默认 / `fail-closed`）。服务端后端实测与上传中转必须调用 `backendOrigin()` 返回的内部源地址，禁止使用请求的公开 origin，避免在网关拆分布局下经公网回环或不可达。
 4. **Next 内部 rewrite 与上传路由**：保留 `next.config.ts` 的 fallback `/api/:path*` rewrite 与 `app/api/files/upload/route.ts`，用于本地 `next dev`、`next start` 直连以及非网关直连 Next 的部署；生产网关下 `/api` 不经过 Next。
 5. **运行期配置**：
-   - `WEB_APP_NAME` 与 Next rewrite 目标 `WEB_API_ORIGIN` 在 `web` 镜像构建期固化（Dockerfile ARG，默认 `http://api:4000`）；`web` 容器运行期环境变量 `WEB_API_ORIGIN=http://api:4000` 供 `proxy.ts` 路由门访问后端。
+   - `WEB_APP_NAME` 与 Next rewrite 目标 `WEB_API_ORIGIN` 在 `web` 镜像构建期固化（Dockerfile ARG，默认 `http://api:9211`）；`web` 容器运行期环境变量 `WEB_API_ORIGIN=http://api:9211` 供 `proxy.ts` 路由门访问后端。
    - `WEB_AUTH_GATE_MODE`：本地由 `next.config.ts` 从根 `.env` 回填（进程环境优先）；容器由 `docker-web-entrypoint.sh` 启动时读取 `/data/.env`（只读挂载，由 api 首次启动生成），仅 `fail-closed` 生效，其余回落 `fail-open`。修改 `/data/.env` 后重启 `web` 容器。
 6. **容器与编排**：
    - `api` 容器入口仅执行 `npm run server`（初始化 `/data/.env`、等待 PG/Redis、执行迁移）；健康检查 `/api/health/live`。
    - `web` 容器监听 `0.0.0.0:3000`，不映射宿主端口；健康检查 `GET /login` 返回 2xx。
-   - `gateway` 基于 `nginx:1.29-alpine`，通过 compose 服务名 `web:3000` / `api:4000` 解析上游；仅 `gateway` 映射 `3000:3000`。
+   - `gateway` 基于 `nginx:1.29-alpine`，通过 compose 服务名 `web:3000` / `api:9211` 解析上游；仅 `gateway` 映射 `3000:3000`。
    - `gateway` 直连 `api` 后后端看到的对端 IP 为网关容器 IP；按真实客户端 IP 限流需在 `network.trusted_proxy_cidrs` 配置网关所在容器网段。
 7. **镜像与发布**：Dockerfile 共用 `deps` 安装与 Linux 原生包补齐；`builder` 构建 Next 产物；`web` 与 `api` 为 Node 运行镜像（`api` 安装 ffmpeg）；`gateway` 为 Nginx 镜像。CI 矩阵分别推送 `ghcr.io/alitazzz/leosa-api`、`leosa-web`、`leosa-gateway`。
 
@@ -57,7 +57,7 @@
 
 ## 已确认决策（2026-12-16）
 
-1. 确认采用 `gateway` / `web` / `api` 三容器拆分：Nginx 网关直连 `api:4000`，Next 只承接页面与静态资源；不恢复单应用容器整体反代。
+1. 确认采用 `gateway` / `web` / `api` 三容器拆分：Nginx 网关直连 `api:9211`，Next 只承接页面与静态资源；不恢复单应用容器整体反代。
 2. 确认网关端口沿用 `3000:3000`，compose 服务名沿用 `web` / `api` 的约定。
 
 ## 当前状态
@@ -74,8 +74,8 @@
 
 - 修复构建上下文与构建前端问题：`.dockerignore` 增加 `.claude`、`web/.claude`、`reference`，构建上下文由约 1.07GB 降至 99.23MB，避免本地开发/参考文件被 `COPY . .` 打入生产镜像；`Dockerfile` 移除本仓库未使用的 `# syntax=docker/dockerfile:1` 远程前端依赖（本地代理环境下 BuildKit 远程解析超时，标准 Dockerfile 语法无需该指令）。
 - 三目标镜像均构建成功：`leosa-gateway:verify` 92.6MB、`leosa-api:verify` 3.8GB、`leosa-web:verify` 2.52GB；`gateway` 容器内 `nginx -t` 通过。
-- 使用与生产同构的五服务本地 compose（服务名 `postgres` / `redis` / `api` / `web` / `gateway`，随机生成的库/Redis 密码，NAS 路径与外部网络改为本地卷与默认网络；因本机 3000 端口被其他会话占用，仅把 gateway 宿主端口改为 `3100:3000`）启动，五服务全部 healthy；仅 gateway 发布宿主端口，api / web 未发布宿主端口；web 入口日志确认 `WEB_AUTH_GATE_MODE=fail-open, api=http://api:4000`。
-- HTTP 端到端检查 50 项全部通过：`/api/health/live` 200 且 `Server: nginx`、`/api/health/ready` 200（database / redis 均 true）；`/login` SSR 返回 Leosa 页面与 `/_next/static` 资源 200；`/canvas` 307 → `/project`；未登录访问 `/project`、`/` 均 307 → `/login`；经网关注册、错误密码 401、登录下发 HttpOnly `leosa-auth-token`、`/api/auth/me` 200、带 cookie 访问 `/project` 200 且 `/` 307 → `/project`；修改密码后旧 cookie 调用 `/api/auth/me` 401、访问 `/project` 307 → `/login` 并清除 cookie（证明路由门通过内部 `api:4000` 实测后端）、新 cookie 访问 `/project` 200；创建画布项目 200，SSE 连接收到 `event: handshake` 且连接保持期间无缓冲；PNG 上传 200，Range 请求返回 206 与正确 `Content-Range`；17MiB 文件经 `/api/files/upload` 上传 200，普通 `/api/` 17MiB 请求被 Nginx 拒绝为 413。
+- 使用与生产同构的五服务本地 compose（服务名 `postgres` / `redis` / `api` / `web` / `gateway`，随机生成的库/Redis 密码，NAS 路径与外部网络改为本地卷与默认网络；因本机 3000 端口被其他会话占用，仅把 gateway 宿主端口改为 `3100:3000`）启动，五服务全部 healthy；仅 gateway 发布宿主端口，api / web 未发布宿主端口；web 入口日志确认 `WEB_AUTH_GATE_MODE=fail-open, api=http://api:9211`。
+- HTTP 端到端检查 50 项全部通过：`/api/health/live` 200 且 `Server: nginx`、`/api/health/ready` 200（database / redis 均 true）；`/login` SSR 返回 Leosa 页面与 `/_next/static` 资源 200；`/canvas` 307 → `/project`；未登录访问 `/project`、`/` 均 307 → `/login`；经网关注册、错误密码 401、登录下发 HttpOnly `leosa-auth-token`、`/api/auth/me` 200、带 cookie 访问 `/project` 200 且 `/` 307 → `/project`；修改密码后旧 cookie 调用 `/api/auth/me` 401、访问 `/project` 307 → `/login` 并清除 cookie（证明路由门通过内部 `api:9211` 实测后端）、新 cookie 访问 `/project` 200；创建画布项目 200，SSE 连接收到 `event: handshake` 且连接保持期间无缓冲；PNG 上传 200，Range 请求返回 206 与正确 `Content-Range`；17MiB 文件经 `/api/files/upload` 上传 200，普通 `/api/` 17MiB 请求被 Nginx 拒绝为 413。
 - 无头 Chrome 经网关浏览器走查通过：`/login` 完成 SSR 与水合，标题 `Leosa` 且表单字段齐全；填写并提交真实登录表单后客户端跳转 `/project`；硬刷新 `/project` 保持已登录且页面内容正常；全程无 console error / warning、无未捕获异常、无 4xx/5xx 响应或失败请求。
 - 验证后已停止并删除本地验证用容器、网络、数据卷与 `leosa-*-verify` 镜像；验证脚本与凭据均在仓库外临时目录，未进入版本控制。
 - 提交与验收：2026-12-17 用户确认验收并授权提交推送；提交 `ab95975b`（`refactor(web): 恢复 Next.js 并引入 Nginx 三容器部署`）已推送到 `origin/main`，工作区干净。提交前再次串行执行 typecheck、lint、spec-links、server 全量 Vitest 与 web 全量 Vitest，全部通过（lint 为 0 error / 9 个存量 warning）。用户确认验收后，本 Spec 状态更新为「已实现」。
