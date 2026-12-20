@@ -16,11 +16,17 @@ import { parsePositiveInt } from "@server/http/route-params";
 import { requestRateLimitIp } from "@server/http/request-ip";
 import {
   adminAuditLogListQuerySchema,
+  adminCatalogSelectionSchema,
+  adminChannelCreateSchema,
+  adminChannelModelSaveSchema,
+  adminChannelUpdateSchema,
   adminFeaturePromptUpdateSchema,
   adminOverviewQuerySchema,
   adminPromptTemplateCreateSchema,
   adminPromptTemplateGroupSchema,
   adminPromptTemplateUpdateSchema,
+  adminPublicModelCreateSchema,
+  adminPublicModelUpdateSchema,
   adminSettingsSaveSchema,
   adminTaskListQuerySchema,
   adminTaskSummaryQuerySchema,
@@ -30,6 +36,19 @@ import {
   adminUserRoleSchema,
 } from "@server/schemas/admin";
 import { getAdminAuditLog, listAdminAuditLogs } from "@server/services/admin/audit-log-viewer";
+import {
+  applyAdminChannelCatalogSelection,
+  createAdminChannel,
+  createAdminPublicModel,
+  deleteAdminChannel,
+  deleteAdminChannelModel,
+  deleteAdminPublicModel,
+  getAdminChannelsSnapshot,
+  refreshAdminChannelCatalog,
+  updateAdminChannel,
+  updateAdminChannelModel,
+  updateAdminPublicModel,
+} from "@server/services/admin/channels";
 import { adminErrorResponse } from "@server/services/admin/errors";
 import { getAdminHealth } from "@server/services/admin/health";
 import { getAdminOverview } from "@server/services/admin/overview";
@@ -73,10 +92,10 @@ async function parseJsonBody<T>(
   return { data: parsed.data };
 }
 
-/** 路径参数中的任务 id：非空且不超过 128 字符（实际值是否为 UUID 由查找结果决定） */
-function parseTaskId(c: Context): string | null {
+/** 路径参数中的实体 id：非空且不超过给定最大长度（任务 id 上限 128，其余实体 id 上限 64），实际值是否存在由服务层查找决定 */
+function parseIdParam(c: Context, maxLength: number): string | null {
   const raw = c.req.param("id")?.trim() ?? "";
-  return raw.length > 0 && raw.length <= 128 ? raw : null;
+  return raw.length > 0 && raw.length <= maxLength ? raw : null;
 }
 
 /** 读取白名单查询参数：重复值返回 null 由路由拒绝，空串按未提供处理，单值与 schema 缺省值对齐。 */
@@ -312,7 +331,7 @@ router.get("/api/admin/tasks/:id", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const taskId = parseTaskId(c);
+  const taskId = parseIdParam(c, 128);
   if (taskId === null) return failCode(422, "common.invalid_request");
   try {
     return c.json(ok(await getAdminTaskDetail(taskId)));
@@ -481,6 +500,225 @@ router.put("/api/admin/prompt-feature-prompts/:id", async (c) => {
       { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
       c.req.param("id"),
       body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+// ── 渠道与模型（specs/platform/admin-channels-models.md） ──
+
+const CHANNELS_ROUTE_ID_MAX = 64;
+
+router.get("/api/admin/channels/snapshot", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  // 快照含渠道连接配置（掩码凭据）与完整映射配置：禁止浏览器 / 中间缓存留存。
+  c.header("Cache-Control", "no-store");
+  return c.json(ok(await getAdminChannelsSnapshot()));
+});
+
+router.post("/api/admin/channels", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const body = await parseJsonBody(c, adminChannelCreateSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await createAdminChannel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.put("/api/admin/channels/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+  const body = await parseJsonBody(c, adminChannelUpdateSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await updateAdminChannel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      id,
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.delete("/api/admin/channels/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+
+  try {
+    const result = await deleteAdminChannel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      id,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.post("/api/admin/channels/:id/catalog/refresh", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+
+  try {
+    return c.json(ok(await refreshAdminChannelCatalog(id)));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.put("/api/admin/channels/:id/catalog-selection", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+  const body = await parseJsonBody(c, adminCatalogSelectionSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await applyAdminChannelCatalogSelection(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      id,
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.put("/api/admin/channel-models/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+  const body = await parseJsonBody(c, adminChannelModelSaveSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await updateAdminChannelModel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      id,
+      {
+        upstreamModelKey: body.data.upstreamModelKey,
+        capability: body.data.capability,
+        protocol: body.data.protocol,
+        enabled: body.data.enabled,
+        paramSchema: body.data.paramSchema,
+        videoModes: body.data.videoModes,
+        executionConfig: body.data.executionConfig,
+      },
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.delete("/api/admin/channel-models/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+
+  try {
+    const result = await deleteAdminChannelModel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      id,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.post("/api/admin/public-models", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const body = await parseJsonBody(c, adminPublicModelCreateSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await createAdminPublicModel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.put("/api/admin/public-models/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+  const body = await parseJsonBody(c, adminPublicModelUpdateSchema);
+  if ("error" in body) return body.error;
+
+  try {
+    const result = await updateAdminPublicModel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      id,
+      body.data,
+    );
+    return c.json(ok(result));
+  } catch (err) {
+    return adminErrorResponse(err);
+  }
+});
+
+router.delete("/api/admin/public-models/:id", async (c) => {
+  const auth = await requireAdmin(c.req.raw);
+  if ("error" in auth) return auth.error;
+
+  c.header("Cache-Control", "no-store");
+  const id = parseIdParam(c, CHANNELS_ROUTE_ID_MAX);
+  if (id === null) return failCode(422, "common.invalid_request");
+
+  try {
+    const result = await deleteAdminPublicModel(
+      { operatorId: auth.user.id, ip: requestRateLimitIp(c) },
+      id,
     );
     return c.json(ok(result));
   } catch (err) {

@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
 import {
+  ApiOutlined,
   ChevronDownIcon,
   DatabaseOutlined,
   HealthOutlined,
@@ -67,6 +68,7 @@ const NAV_GROUPS: ReadonlyArray<{ labelKey: string; items: readonly AdminNavItem
     labelKey: "admin.nav.group.configuration",
     items: [
       { href: "/admin/settings", labelKey: "admin.nav.settings", icon: SettingOutlined },
+      { href: "/admin/channels", labelKey: "admin.nav.channels", icon: ApiOutlined },
       {
         href: "/admin/prompt-templates",
         labelKey: "admin.nav.promptTemplates",

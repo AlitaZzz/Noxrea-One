@@ -5,7 +5,7 @@
  * before / after 只保存脱敏摘要：密钥字段值以 REDACTED 占位，明文不得进入审计与日志。
  */
 import type { AdminAuditAction, AdminAuditTargetType } from "@leosa/shared/admin";
-import type { Prisma } from "@server/core/database/generated/client";
+import { Prisma } from "@server/core/database/generated/client";
 import type { DbTx } from "@server/core/database/transaction";
 
 export type { AdminAuditAction, AdminAuditTargetType };
@@ -18,9 +18,15 @@ export interface AdminAuditInput {
   action: AdminAuditAction;
   targetType: AdminAuditTargetType;
   targetId: string;
-  before: Record<string, unknown>;
-  after: Record<string, unknown>;
+  /** 创建操作为 null；其余为脱敏后的变更前摘要 */
+  before: Record<string, unknown> | null;
+  /** 删除操作为 null；其余为脱敏后的变更后摘要 */
+  after: Record<string, unknown> | null;
   ip: string | null;
+}
+
+function auditJsonValue(value: Record<string, unknown> | null): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  return value === null ? Prisma.DbNull : (value as Prisma.InputJsonValue);
 }
 
 export async function writeAdminAuditTx(tx: DbTx, input: AdminAuditInput): Promise<void> {
@@ -30,8 +36,8 @@ export async function writeAdminAuditTx(tx: DbTx, input: AdminAuditInput): Promi
       action: input.action,
       targetType: input.targetType,
       targetId: input.targetId,
-      before: input.before as Prisma.InputJsonValue,
-      after: input.after as Prisma.InputJsonValue,
+      before: auditJsonValue(input.before),
+      after: auditJsonValue(input.after),
       ip: input.ip,
     },
   });

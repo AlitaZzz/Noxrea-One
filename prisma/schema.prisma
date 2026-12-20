@@ -417,8 +417,8 @@ model SystemSetting {
 model AdminAuditLog {
   id         Int      @id @default(autoincrement())
   operatorId Int      @map("operator_id")
-  action     String   @map("action") // settings.save | user.disable | user.enable | user.role_change | user.quota_override_set | user.quota_override_clear | user.revoke_sessions | prompt_template.create | prompt_template.update | prompt_template.reorder | prompt_template.delete | prompt_template_group.create | prompt_template_group.update | prompt_template_group.delete | prompt_feature_prompt.update
-  targetType String   @map("target_type") // settings | user | prompt_template | prompt_template_group | prompt_feature_prompt
+  action     String   @map("action") // settings.save | user.disable | user.enable | user.role_change | user.quota_override_set | user.quota_override_clear | user.revoke_sessions | prompt_template.create | prompt_template.update | prompt_template.reorder | prompt_template.delete | prompt_template_group.create | prompt_template_group.update | prompt_template_group.delete | prompt_feature_prompt.update | channel.create | channel.update | channel.delete | channel_model.create | channel_model.update | channel_model.delete | public_model.create | public_model.update | public_model.delete
+  targetType String   @map("target_type") // settings | user | prompt_template | prompt_template_group | prompt_feature_prompt | channel | channel_model | public_model
   targetId   String   @map("target_id")
   before     Json?    @map("before")
   after      Json?    @map("after")
@@ -500,4 +500,109 @@ model FeaturePrompt {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("feature_prompts")
+}
+
+// ──────────────────────────────────────────
+// 18. Channel（上游渠道，specs/platform/admin-channels-models.md 规则 2）
+// ──────────────────────────────────────────
+model Channel {
+  id              String    @id @map("id") // ch_<随机串>，创建后不可变
+  name            String    @map("name")
+  baseUrl         String    @map("base_url")
+  apiKey          String    @default("") @map("api_key") // 明文列（D2）；接口只回掩码
+  enabled         Boolean   @default(true) @map("enabled")
+  proxyUrl        String    @default("") @map("proxy_url") // 仅 http(s) 代理地址；空串表示未配置
+  headers         String    @default("[]") @map("headers") // JSON TEXT：{ name, value }[]
+  catalog         String    @default("[]") @map("catalog") // JSON TEXT：{ key, capability }[]
+  catalogSyncedAt DateTime? @map("catalog_synced_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  channelModels ChannelModel[]
+
+  @@map("channels")
+}
+
+// ──────────────────────────────────────────
+// 19. ChannelModel（渠道模型：协议、前台能力与执行配置）
+// ──────────────────────────────────────────
+model ChannelModel {
+  id               String   @id @map("id") // cm_<随机串>
+  channelId        String   @map("channel_id")
+  upstreamModelKey String   @map("upstream_model_key")
+  capability       String   @map("capability") // image | video | text
+  protocol         String   @map("protocol") // 内置协议目录 id
+  enabled          Boolean  @default(true) @map("enabled")
+  paramSchema      String   @map("param_schema") // JSON TEXT：{ version: 1, fields: ParamField[] }
+  videoModes       String?  @map("video_modes") // JSON TEXT：仅 video 非空 { supported, default, limits }
+  executionConfig  String   @map("execution_config") // JSON TEXT：{ version: 1, endpoints, mappings, constants, refDelivery }
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  channel         Channel          @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  executionRoutes ExecutionRoute[]
+
+  @@unique([channelId, upstreamModelKey])
+  @@map("channel_models")
+}
+
+// ──────────────────────────────────────────
+// 20. PublicModel（对外模型：用户端一级菜单分组）
+// ──────────────────────────────────────────
+model PublicModel {
+  id          String   @id @map("id") // mdl_<随机串>
+  code        String   @unique @map("code") // 小写规范化后存储，创建后不可变
+  name        String   @map("name")
+  capability  String   @map("capability") // image | video | text
+  enabled     Boolean  @default(true) @map("enabled")
+  sortOrder   Int      @map("sort_order")
+  description String   @default("") @map("description")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  options ModelOption[]
+
+  @@map("public_models")
+}
+
+// ──────────────────────────────────────────
+// 21. ModelOption（前台选项：对外模型下的用户可见二级菜单项）
+// ──────────────────────────────────────────
+model ModelOption {
+  id          String   @id @map("id") // opt_<随机串>
+  modelId     String   @map("model_id")
+  name        String   @map("name")
+  description String   @default("") @map("description")
+  tags        String   @default("[]") @map("tags") // JSON TEXT：string[]
+  sortOrder   Int      @map("sort_order")
+  enabled     Boolean  @default(true) @map("enabled")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  model           PublicModel      @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  executionRoutes ExecutionRoute[]
+
+  @@index([modelId, sortOrder, id])
+  @@map("model_options")
+}
+
+// ──────────────────────────────────────────
+// 22. ExecutionRoute（执行线路：前台选项绑定渠道模型，优先级、权重、启停）
+// ──────────────────────────────────────────
+model ExecutionRoute {
+  id             String   @id @map("id") // rt_<随机串>
+  optionId       String   @map("option_id")
+  channelModelId String   @map("channel_model_id")
+  priority       Int      @map("priority")
+  weight         Int      @map("weight")
+  enabled        Boolean  @default(true) @map("enabled")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  option       ModelOption  @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  channelModel ChannelModel @relation(fields: [channelModelId], references: [id], onDelete: Restrict)
+
+  @@index([optionId])
+  @@index([channelModelId])
+  @@map("execution_routes")
 }

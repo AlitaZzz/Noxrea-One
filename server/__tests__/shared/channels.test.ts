@@ -1,0 +1,1638 @@
+/**
+ * shared/channels 纯函数契约测试（specs/platform/admin-channels-models.md 验收标准 8）：
+ * 协议目录与模板、规范化、预设与默认 schema、视频模式、能力交集、映射覆盖、请求预览与校验。
+ */
+import { describe, expect, it } from "vitest";
+
+import {
+  CANONICAL_FIELDS,
+  PROTOCOL_CATALOG,
+  SCHEMA_PRESETS,
+  VIDEO_MODES,
+  appendContentItems,
+  buildChannelModelPreview,
+  buildExecutionTemplate,
+  channelCapabilityOf,
+  contentRoleTokensFor,
+  coverageForChannelModel,
+  defaultCatalogProtocols,
+  defaultChannelSchema,
+  defaultProtocolForCapability,
+  defaultRefDelivery,
+  defaultVideoBranchKind,
+  defaultVideoModes,
+  executionTemplateLabel,
+  inferCapabilityFromModelKey,
+  intersectCapabilitySchema,
+  intersectVideoModes,
+  mappingCoverage,
+  mappingKindOptionsFor,
+  normalizeExecutionConfig,
+  normalizeMapping,
+  normalizeProtocolId,
+  normalizeRatioKey,
+  normalizeRefDelivery,
+  normalizeTags,
+  normalizeVideoModes,
+  optionCapabilityReport,
+  optionDescriptionOf,
+  optionTagsOf,
+  optionTiers,
+  optionValueForSchema,
+  parseChannelHeadersText,
+  protocolEndpointDefaults,
+  protocolExecutionHint,
+  protocolReferenceLayout,
+  refDeliveryKindsFor,
+  schemaCanonicalFields,
+  schemaFieldByKey,
+  schemaFromPreset,
+  schemaPresetKeyFor,
+  schemaOptionSuggestions,
+  schemaFieldSeed,
+  sortSchemaOptionValues,
+  suggestPixelDimensions,
+  validateChannelFields,
+  validateChannelModelFields,
+  validatePublicModelCode,
+  validatePublicModelFields,
+  validateVideoModesInput,
+  videoModeLabel,
+  videoModeMaxImages,
+  videoModeRoles,
+  videoModeSources,
+  withPreservedSchemaSelections,
+  type ChannelModelRecord,
+  type ChannelRecord,
+  type ExecutionConfig,
+  type ExecutionMapping,
+  type ExecutionRouteRecord,
+  type ModelOptionRecord,
+  type ParamSchema,
+  type VideoModes,
+} from "@leosa/shared/channels";
+
+// ── 测试夹具 ──
+
+function makeChannel(overrides: Partial<ChannelRecord> = {}): ChannelRecord {
+  return {
+    id: "ch_1",
+    name: "渠道一",
+    baseUrl: "https://api.example.com/v1",
+    apiKeyMask: "sk-1****7890",
+    hasApiKey: true,
+    enabled: true,
+    proxyUrl: "",
+    headers: [],
+    catalog: [],
+    catalogSyncedAt: null,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeChannelModel(overrides: Partial<ChannelModelRecord> & { channelId?: string } = {}): ChannelModelRecord {
+  const capability = overrides.capability ?? "image";
+  const upstreamModelKey = overrides.upstreamModelKey ?? "gpt-image-1";
+  const protocol = overrides.protocol ?? normalizeProtocolId(null, capability);
+  return {
+    id: "cm_1",
+    channelId: overrides.channelId ?? "ch_1",
+    upstreamModelKey,
+    capability,
+    protocol,
+    enabled: true,
+    paramSchema: defaultChannelSchema(capability, upstreamModelKey),
+    videoModes: capability === "video" ? defaultVideoModes() : null,
+    executionConfig: buildExecutionTemplate(protocol, capability, upstreamModelKey),
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeRoute(overrides: Partial<ExecutionRouteRecord> = {}): ExecutionRouteRecord {
+  return { id: "rt_1", channelModelId: "cm_1", priority: 2, weight: 100, enabled: true, ...overrides };
+}
+
+function makeOption(overrides: Partial<ModelOptionRecord> = {}): ModelOptionRecord {
+  return {
+    id: "opt_1",
+    name: "默认",
+    description: "",
+    tags: [],
+    sortOrder: 1,
+    enabled: true,
+    routes: [makeRoute()],
+    ...overrides,
+  };
+}
+
+function makeImageSchema(ratioOptions: (string | number)[], resolutionOptions: (string | number)[] = ["1k"]): ParamSchema {
+  return schemaFromPreset("image_standard", {
+    ratio: { options: ratioOptions, default: ratioOptions[0] },
+    resolution: { options: resolutionOptions, default: resolutionOptions[0] },
+  });
+}
+
+// ── 协议目录与模板 ──
+
+describe("PROTOCOL_CATALOG 与协议辅助函数", () => {
+  it("目录包含 5 个内置协议，各自能力、状态、执行形态与素材布局与规则 3 一致", () => {
+    expect(PROTOCOL_CATALOG.map((p) => p.id)).toEqual(["openai-image", "openai-video", "openai-chat", "ark-image", "ark-video"]);
+    const byId = Object.fromEntries(PROTOCOL_CATALOG.map((p) => [p.id, p]));
+    expect(byId["openai-image"]).toMatchObject({ capability: "image", status: "live", execution: "auto", referenceLayout: "field" });
+    expect(byId["openai-video"]).toMatchObject({ capability: "video", status: "live", execution: "auto", referenceLayout: "field" });
+    expect(byId["openai-chat"]).toMatchObject({ capability: "text", status: "live", execution: "sync", referenceLayout: "field" });
+    expect(byId["ark-image"]).toMatchObject({ capability: "image", status: "planned", execution: "sync", referenceLayout: "field" });
+    expect(byId["ark-video"]).toMatchObject({ capability: "video", status: "planned", execution: "async", referenceLayout: "content" });
+  });
+
+  it("normalizeProtocolId：缺失、未知或能力不匹配时回落该能力的默认已接入协议", () => {
+    expect(normalizeProtocolId(null, "image")).toBe("openai-image");
+    expect(normalizeProtocolId("unknown", "video")).toBe("openai-video");
+    expect(normalizeProtocolId("openai-image", "video")).toBe("openai-video");
+    expect(normalizeProtocolId(null, "text")).toBe("openai-chat");
+    expect(normalizeProtocolId(undefined)).toBe("openai-image");
+    // 规划中协议是合法的已声明协议，不回落
+    expect(normalizeProtocolId("ark-video", "video")).toBe("ark-video");
+    expect(normalizeProtocolId("ark-image", "image")).toBe("ark-image");
+    expect(defaultProtocolForCapability("image")).toBe("openai-image");
+    expect(defaultCatalogProtocols()).toEqual({ image: "openai-image", video: "openai-video", text: "openai-chat" });
+  });
+
+  it("protocolEndpointDefaults 只取 fill=true 的端点；protocolReferenceLayout 与执行提示", () => {
+    expect(protocolEndpointDefaults("openai-image")).toEqual({
+      "image.generations": "/images/generations",
+      "image.edits": "/images/edits",
+    });
+    expect(protocolEndpointDefaults("openai-video")).toEqual({ "video.generations": "/videos" });
+    expect(protocolEndpointDefaults("openai-chat")).toEqual({ "text.completions": "/chat/completions" });
+    expect(protocolEndpointDefaults("ark-video")).toEqual({
+      "video.generations": "/contents/generations/tasks",
+      "video.poll": "/contents/generations/tasks/{task_id}",
+    });
+    expect(protocolEndpointDefaults("ark-image")).toEqual({ "image.generations": "/images/generations" });
+    expect(protocolReferenceLayout("ark-video")).toBe("content");
+    expect(protocolReferenceLayout("openai-video")).toBe("field");
+    expect(protocolReferenceLayout("missing")).toBe("field");
+    expect(protocolExecutionHint("ark-video")).toContain("异步任务");
+    expect(protocolExecutionHint("openai-chat")).toContain("同步返回");
+    expect(protocolExecutionHint("openai-image")).not.toContain("<b>");
+    expect(protocolExecutionHint("openai-image")).toContain("同步 / 异步由上游响应决定");
+  });
+
+  it("buildExecutionTemplate：openai-image 按上游模型区分像素尺寸与比例模式", () => {
+    const gpt = buildExecutionTemplate("openai-image", "image", "gpt-image-1");
+    expect(gpt.version).toBe(1);
+    expect(gpt.endpoints).toEqual({ "image.generations": "/images/generations", "image.edits": "/images/edits" });
+    expect(gpt.constants).toEqual({});
+    expect(gpt.refDelivery).toEqual(defaultRefDelivery());
+    expect(gpt.mappings).toEqual([
+      { source: "ratio", target: "size", kind: "single", sizeMode: "pixels", sizeTable: {} },
+      { source: "resolution", target: "", kind: "single" },
+      { source: "quality", target: "quality", kind: "single" },
+      { source: "n", target: "n", kind: "single" },
+      { source: "refImages", target: "image_urls", kind: "array" },
+    ]);
+    const generic = buildExecutionTemplate("openai-image", "image", "seedream-4");
+    expect(generic.mappings[0]).toEqual({ source: "ratio", target: "size", kind: "single", sizeMode: "ratio" });
+    expect(generic.mappings[1]).toEqual({ source: "resolution", target: "resolution", kind: "single" });
+  });
+
+  it("buildExecutionTemplate：ark-image / ark-video / openai-chat 模板", () => {
+    const arkImage = buildExecutionTemplate("ark-image", "image", "doubao-seedream");
+    expect(arkImage.endpoints).toEqual({ "image.generations": "/images/generations" });
+    expect(arkImage.mappings.map((m) => [m.source, m.target, m.kind])).toEqual([
+      ["ratio", "size", "single"],
+      ["resolution", "", "single"],
+      ["quality", "", "single"],
+      ["n", "", "single"],
+      ["refImages", "image", "array"],
+    ]);
+    expect(arkImage.mappings[0]).toMatchObject({ sizeMode: "pixels", sizeTable: {} });
+
+    const arkVideo = buildExecutionTemplate("ark-video", "video", "doubao-seedance");
+    expect(arkVideo.endpoints).toEqual({
+      "video.generations": "/contents/generations/tasks",
+      "video.poll": "/contents/generations/tasks/{task_id}",
+    });
+    expect(arkVideo.mappings.find((m) => m.source === "generateAudio")).toEqual({
+      source: "generateAudio",
+      target: "generate_audio",
+      kind: "single",
+      omitFalse: true,
+    });
+    expect(arkVideo.mappings.find((m) => m.source === "videoMode")).toEqual({ source: "videoMode", target: "", kind: "single" });
+    for (const [source, target] of [["refImages", "image_url"], ["refVideos", "video_url"], ["refAudios", "audio_url"]] as const) {
+      expect(arkVideo.mappings.find((m) => m.source === source)).toEqual({ source, target, kind: "content[]" });
+    }
+
+    const chat = buildExecutionTemplate("openai-chat", "text", "gpt-4o");
+    expect(chat.endpoints).toEqual({ "text.completions": "/chat/completions" });
+    expect(chat.mappings).toEqual([
+      { source: "temperature", target: "temperature", kind: "single" },
+      { source: "maxTokens", target: "max_tokens", kind: "single" },
+      { source: "stream", target: "stream", kind: "single" },
+    ]);
+  });
+
+  it("buildExecutionTemplate：openai-video 模式分派模板与默认分支结构", () => {
+    const tpl = buildExecutionTemplate("openai-video", "video", "sora-2");
+    const bySource = Object.fromEntries(tpl.mappings.map((m) => [m.source, m]));
+    expect(bySource.ratio).toEqual({ source: "ratio", target: "size", kind: "single", sizeMode: "ratio" });
+    expect(bySource.videoMode).toMatchObject({ target: "mode", valueMap: { first_last_frame: "first_last" } });
+    expect(bySource.refImages?.kind).toBe("byVideoMode");
+    expect(bySource.refImages?.byVideoMode).toEqual({
+      image_to_video: { target: "first_frame_image", kind: "slot:first" },
+      first_last_frame: { target: "", kind: "pair", pair: ["first_frame_image", "last_frame_image"] },
+      omni_reference: { target: "image_urls", kind: "array" },
+      video_edit: { target: "image_urls", kind: "array" },
+      video_to_video: { target: "image_urls", kind: "array" },
+    });
+    expect(bySource.refVideos?.byVideoMode).toEqual({
+      omni_reference: { target: "video_urls", kind: "array" },
+      video_extend: { target: "video_url", kind: "slot:first" },
+      video_edit: { target: "video_url", kind: "slot:first" },
+      video_to_video: { target: "video_url", kind: "slot:first" },
+    });
+    expect(bySource.refAudios?.byVideoMode).toEqual({ omni_reference: { target: "audio_urls", kind: "array" } });
+    expect(defaultVideoBranchKind("image_to_video", "refImages")).toBe("slot:first");
+    expect(defaultVideoBranchKind("first_last_frame", "refImages")).toBe("pair");
+    expect(defaultVideoBranchKind("omni_reference", "refImages")).toBe("array");
+    expect(defaultVideoBranchKind("omni_reference", "refVideos")).toBe("array");
+    expect(defaultVideoBranchKind("video_extend", "refVideos")).toBe("slot:first");
+    expect(defaultVideoBranchKind("omni_reference", "refAudios")).toBe("array");
+  });
+
+  it("normalizeMapping / normalizeExecutionConfig：补齐缺省结构并合并端点", () => {
+    const normalized = normalizeMapping({ source: "ratio", target: "size", kind: "single" });
+    expect(normalized.sizeMode).toBe("ratio");
+    expect(normalizeMapping({ source: "ratio", target: "size", kind: "single", sizeMode: "pixels", sizeTable: [] as never }).sizeTable).toEqual({});
+    const badMap = normalizeMapping({ source: "quality", target: "q", kind: "single", valueMap: ["x"] as never });
+    expect(badMap.valueMap).toBeUndefined();
+
+    const merged = normalizeExecutionConfig(
+      { version: 1, endpoints: { "image.poll": "/poll/{task_id}" }, constants: { seed: 1 }, refDelivery: { image: "base64", video: "inherit", audio: "inherit" } },
+      "image",
+      "openai-image",
+      "m",
+    );
+    expect(merged.endpoints).toEqual({
+      "image.generations": "/images/generations",
+      "image.edits": "/images/edits",
+      "image.poll": "/poll/{task_id}",
+    });
+    expect(merged.constants).toEqual({ seed: 1 });
+    expect(merged.refDelivery.image).toBe("base64");
+    // 未提供 config 时回落模板
+    expect(normalizeExecutionConfig(null, "text", "openai-chat", "m").mappings).toHaveLength(3);
+  });
+
+  it("executionTemplateLabel 区分各协议模板", () => {
+    expect(executionTemplateLabel("openai-chat", "text", "gpt-4o")).toBe("OpenAI 文本 · 对话模板");
+    expect(executionTemplateLabel("ark-video", "video", "m")).toBe("火山方舟视频 · content[] 模式分派模板");
+    expect(executionTemplateLabel("ark-image", "image", "m")).toBe("火山方舟图片 · 像素尺寸模板");
+    expect(executionTemplateLabel("openai-video", "video", "m")).toBe("OpenAI 视频 · 模式分派模板");
+    expect(executionTemplateLabel("openai-image", "image", "gpt-image-1")).toBe("OpenAI 图片 · 像素尺寸模板");
+    expect(executionTemplateLabel("openai-image", "image", "flux-1")).toBe("OpenAI 图片 · 标准参数模板");
+  });
+});
+
+// ── 预设与默认 schema ──
+
+describe("字段 schema 预设与默认 schema", () => {
+  it("schemaCanonicalFields(video) 不含由视频模式管理的字段", () => {
+    expect(schemaCanonicalFields("video").map((f) => f.key)).toEqual(["ratio", "resolution", "seconds", "generateAudio"]);
+    expect(schemaCanonicalFields("image").map((f) => f.key)).toEqual(["quality", "resolution", "ratio", "n", "refImages"]);
+    expect(CANONICAL_FIELDS.video.map((f) => f.key)).toEqual([
+      "ratio", "resolution", "seconds", "generateAudio", "videoMode", "refImages", "refVideos", "refAudios",
+    ]);
+    expect(CANONICAL_FIELDS.video.find((f) => f.key === "resolution")?.options).toEqual(["480p", "720p", "1080p", "2k"]);
+  });
+
+  it("schemaFromPreset：image / video 的 ratio 与 resolution 种子清空选项且无默认值", () => {
+    const schema = schemaFromPreset("image_standard");
+    expect(schema.version).toBe(1);
+    expect(schema.fields.map((f) => f.key)).toEqual(["resolution", "ratio", "n", "refImages"]);
+    const ratio = schemaFieldByKey(schema, "ratio")!;
+    expect(ratio.options).toEqual([]);
+    expect("default" in ratio).toBe(false);
+    expect(schemaFieldByKey(schema, "resolution")).toMatchObject({ options: [] });
+    expect(schemaFieldByKey(schema, "n")).toMatchObject({ default: 1, options: [1, 2, 4] });
+    expect(schemaFromPreset("no_such_preset").fields.map((f) => f.key)).toEqual(SCHEMA_PRESETS.image_standard!.keys);
+    expect(schemaFieldSeed("image", "ratio")).toMatchObject({ options: [] });
+    expect(schemaFieldSeed("text", "temperature")?.default).toBe(0.7);
+  });
+
+  it("schemaFromPreset 应用 overrides；schemaPresetKeyFor 精确匹配与 custom", () => {
+    const schema = schemaFromPreset("video_standard", {
+      ratio: { options: ["16:9", "9:16"], default: "16:9" },
+      resolution: { options: ["720p", "1080p"], default: "720p" },
+    });
+    expect(schemaFieldByKey(schema, "ratio")).toMatchObject({ options: ["16:9", "9:16"], default: "16:9" });
+    expect(schemaPresetKeyFor(schema, "video")).toBe("custom");
+    expect(schemaPresetKeyFor(schemaFromPreset("text_chat"), "text")).toBe("text_chat");
+    expect(schemaPresetKeyFor(schemaFromPreset("image_gpt"), "image")).toBe("image_gpt");
+    expect(schemaPresetKeyFor(schemaFromPreset("image_gpt"), "image")).not.toBe("image_standard");
+  });
+
+  it("withPreservedSchemaSelections 切换预设时保留已选比例 / 分辨率与仍在选项内的默认值", () => {
+    const previous = schemaFromPreset("image_standard", {
+      ratio: { options: ["16:9", "9:16"], default: "9:16" },
+      resolution: { options: ["1k", "2k"], default: "2k" },
+    });
+    const next = withPreservedSchemaSelections(schemaFromPreset("image_gpt"), previous);
+    expect(schemaFieldByKey(next, "ratio")).toMatchObject({ options: ["16:9", "9:16"], default: "9:16" });
+    expect(schemaFieldByKey(next, "resolution")).toMatchObject({ options: ["1k", "2k"], default: "2k" });
+    expect(schemaFieldByKey(next, "quality")).toMatchObject({ default: "auto" });
+  });
+
+  it("schemaOptionSuggestions / sortSchemaOptionValues 按候选池顺序输出", () => {
+    const ratio = CANONICAL_FIELDS.image.find((f) => f.key === "ratio")!;
+    const suggestions = schemaOptionSuggestions(ratio);
+    expect(suggestions.slice(0, 7)).toEqual(["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"]);
+    expect(suggestions).toContain("21:9");
+    expect(sortSchemaOptionValues(ratio, ["9:16", "custom-x", "1:1", "16:9"])).toEqual(["1:1", "16:9", "9:16", "custom-x"]);
+  });
+
+  it("defaultChannelSchema 按能力给出默认前台能力，图片默认覆盖完整比例与分辨率候选池", () => {
+    const text = defaultChannelSchema("text", "gpt-4o");
+    expect(text.fields.map((f) => f.key)).toEqual(["temperature", "maxTokens", "stream"]);
+
+    const video = defaultChannelSchema("video", "seedance-2");
+    expect(schemaFieldByKey(video, "ratio")).toMatchObject({
+      options: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+      default: "16:9",
+    });
+    expect(schemaFieldByKey(video, "resolution")).toMatchObject({ options: ["480p", "720p", "1080p", "2k"], default: "720p" });
+    expect(schemaFieldByKey(video, "seconds")).toMatchObject({ min: 4, max: 30, step: 1, default: 5 });
+
+    const fullImageRatios = [
+      "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16",
+      "5:4", "4:5", "2:1", "1:2", "3:1", "1:3", "21:9", "9:21",
+    ];
+    const canonicalRatio = CANONICAL_FIELDS.image.find((f) => f.key === "ratio")!;
+    expect(schemaOptionSuggestions(canonicalRatio)).toEqual(fullImageRatios);
+
+    const gpt = defaultChannelSchema("image", "gpt-image-1");
+    expect(gpt.fields.map((f) => f.key)).toEqual(["quality", "resolution", "ratio", "n", "refImages"]);
+    expect(schemaFieldByKey(gpt, "ratio")).toMatchObject({ options: fullImageRatios, default: "1:1" });
+    expect(schemaFieldByKey(gpt, "resolution")).toMatchObject({ options: ["1k", "2k", "4k"], default: "1k" });
+
+    const seedream = defaultChannelSchema("image", "Seedream-4.0");
+    expect(seedream.fields.map((f) => f.key)).toEqual(["resolution", "ratio", "n", "refImages"]);
+    expect(schemaFieldByKey(seedream, "ratio")).toMatchObject({ options: fullImageRatios, default: "1:1" });
+    expect(schemaFieldByKey(seedream, "resolution")).toMatchObject({ options: ["1k", "2k", "4k"], default: "1k" });
+
+    const generic = defaultChannelSchema("image", "flux-pro");
+    expect(generic.fields.map((f) => f.key)).toEqual(["resolution", "ratio", "n", "refImages"]);
+    expect(schemaFieldByKey(generic, "ratio")).toMatchObject({ options: fullImageRatios, default: "1:1" });
+    expect(schemaFieldByKey(generic, "resolution")).toMatchObject({ options: ["1k", "2k", "4k"], default: "1k" });
+  });
+});
+
+// ── 像素尺寸与选项顺序 ──
+
+describe("像素尺寸换算与选项值归一", () => {
+  it("suggestPixelDimensions：查表、未知比例按长边取整、未知分辨率档位估算", () => {
+    expect(suggestPixelDimensions("1k", "16:9")).toEqual({ width: 1536, height: 864 });
+    expect(suggestPixelDimensions("2k", "16:9")).toEqual({ width: 2048, height: 1152 });
+    expect(suggestPixelDimensions("4k", "9:16")).toEqual({ width: 2160, height: 3840 });
+    expect(suggestPixelDimensions("1k", "1:4")).toEqual({ width: 384, height: 1536 });
+    expect(suggestPixelDimensions("1080p", "16:9")).toEqual({ width: 1920, height: 1088 });
+    expect(suggestPixelDimensions("2k", "bad")).toEqual({ width: 0, height: 0 });
+  });
+
+  it("normalizeRatioKey / optionValueForSchema", () => {
+    expect(normalizeRatioKey(" 16：9 ")).toBe("16:9");
+    expect(normalizeRatioKey("016:09")).toBe("16:9");
+    expect(normalizeRatioKey("0:1")).toBe("");
+    expect(normalizeRatioKey("abc")).toBe("");
+    expect(optionValueForSchema({ key: "ratio", options: [] }, null, " 3：2 ")).toBe("3:2");
+    expect(optionValueForSchema({ key: "resolution", options: [] }, null, "2K")).toBe("2k");
+    expect(optionValueForSchema({ key: "resolution", options: [] }, null, "1080P")).toBe("1080p");
+    expect(optionValueForSchema({ key: "n", options: [1, 2, 4] }, { options: [] }, "4")).toBe(4);
+    expect(optionValueForSchema({ key: "quality", options: ["auto", "high"] }, { options: [] }, " high ")).toBe("high");
+  });
+});
+
+// ── 视频模式 ──
+
+describe("视频模式注册表与归一化", () => {
+  it("VIDEO_MODES 7 种固定顺序，角色与上限声明符合规则 4", () => {
+    expect(VIDEO_MODES.map((m) => m.key)).toEqual([
+      "text_to_video", "image_to_video", "first_last_frame", "omni_reference", "video_extend", "video_edit", "video_to_video",
+    ]);
+    expect(videoModeLabel("unknown")).toBe("unknown");
+    expect(videoModeLabel("")).toBe("未知模式");
+    expect(videoModeRoles("first_last_frame").map((r) => [r.key, r.source, r.required])).toEqual([
+      ["first_frame", "refImages", true],
+      ["last_frame", "refImages", true],
+    ]);
+    expect(videoModeRoles("omni_reference").map((r) => r.key)).toEqual(["reference_image", "reference_video", "reference_audio"]);
+    expect(videoModeSources("video_edit")).toEqual(["refVideos", "refImages"]);
+    expect(videoModeMaxImages(null, "image_to_video")).toBe(1);
+    expect(videoModeMaxImages(null, "omni_reference")).toBe(10);
+    expect(videoModeMaxImages({ supported: ["omni_reference"], default: "omni_reference", limits: { omni_reference: { maxImages: 16 } } }, "omni_reference")).toBe(16);
+    expect(videoModeMaxImages(null, "text_to_video")).toBe(0);
+  });
+
+  it("normalizeVideoModes：过滤未知、去重、按内置顺序排列、默认兜底与上限范围校验", () => {
+    expect(defaultVideoModes()).toEqual({ supported: ["text_to_video", "image_to_video"], default: "image_to_video", limits: {} });
+    expect(normalizeVideoModes(null)).toEqual(defaultVideoModes());
+    expect(normalizeVideoModes({ supported: [] })).toEqual(defaultVideoModes());
+
+    const normalized = normalizeVideoModes({
+      supported: ["video_to_video", "image_to_video", "nope", "omni_reference", "image_to_video", "text_to_video"],
+      default: "video_to_video",
+      limits: {
+        omni_reference: { maxImages: 30 },
+        video_to_video: { maxImages: 11 },
+        video_edit: { maxImages: 3 },
+        image_to_video: { maxImages: 5 },
+        text_to_video: { maxImages: 1 },
+      },
+    });
+    expect(normalized.supported).toEqual(["text_to_video", "image_to_video", "omni_reference", "video_to_video"]);
+    expect(normalized.default).toBe("video_to_video");
+    // 仅保留已选、可配置且在范围内的模式：video_to_video 上限 11 超出 1–10 丢弃；video_edit 未选丢弃
+    expect(normalized.limits).toEqual({ omni_reference: { maxImages: 30 } });
+
+    expect(normalizeVideoModes({ supported: ["text_to_video"], default: "omni_reference" }).default).toBe("text_to_video");
+  });
+});
+
+// ── 交集与差异 ──
+
+describe("intersectCapabilitySchema / intersectVideoModes / optionCapabilityReport", () => {
+  it("select 选项取交集（按基准顺序），默认值按一致 → 基准 → 交集首项回落", () => {
+    const a = makeImageSchema(["1:1", "16:9", "9:16"], ["1k", "2k"]);
+    const b = makeImageSchema(["9:16", "1:1", "4:3"], ["2k", "1k"]);
+    const result = intersectCapabilitySchema([{ schema: a, videoModes: null }, { schema: b, videoModes: null }]);
+    const ratio = schemaFieldByKey(result, "ratio")!;
+    expect(ratio.options).toEqual(["1:1", "9:16"]);
+    // 两者默认分别是 1:1 与 9:16（不一致）→ 取基准默认 1:1（在交集内）
+    expect(ratio.default).toBe("1:1");
+    expect(schemaFieldByKey(result, "resolution")).toMatchObject({ options: ["1k", "2k"], default: "1k" });
+    // n 与 refImages 两条来源一致，保留
+    expect(schemaFieldByKey(result, "n")).toMatchObject({ options: [1, 2, 4], default: 1 });
+    expect(schemaFieldByKey(result, "refImages")).toBeTruthy();
+  });
+
+  it("字段须每条来源都开放，空交集弃用字段", () => {
+    const a = schemaFromPreset("image_standard", { ratio: { options: ["1:1"], default: "1:1" }, resolution: { options: ["1k"], default: "1k" } });
+    const b = schemaFromPreset("image_gpt", { ratio: { options: ["16:9"], default: "16:9" }, resolution: { options: ["1k"], default: "1k" } });
+    const result = intersectCapabilitySchema([{ schema: a, videoModes: null }, { schema: b, videoModes: null }]);
+    // ratio 空交集弃用；quality 仅 b 开放弃用；resolution / n / refImages 保留
+    expect(result.fields.map((f) => f.key)).toEqual(["resolution", "n", "refImages"]);
+    expect(intersectCapabilitySchema([])).toEqual({ version: 1, fields: [] });
+  });
+
+  it("slider / number：取窄范围与最大步长，默认值回落、clamp 并步长对齐（toFixed(6)）", () => {
+    const mk = (min: number, max: number, step: number, def: number) =>
+      schemaFromPreset("text_chat", { temperature: { min, max, step, default: def } });
+    const same = intersectCapabilitySchema([
+      { schema: mk(0, 2, 0.1, 0.7), videoModes: null },
+      { schema: mk(0, 2, 0.1, 0.7), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(same, "temperature")).toMatchObject({ min: 0, max: 2, step: 0.1, default: 0.7 });
+
+    const narrowed = intersectCapabilitySchema([
+      { schema: mk(0, 2, 0.1, 0.7), videoModes: null },
+      { schema: mk(0, 1.5, 0.1, 0.3), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(narrowed, "temperature")).toMatchObject({ min: 0, max: 1.5, step: 0.1, default: 0.7 });
+
+    // 缺省值都不相同且 A 的默认值不在交集范围 → 取首个落在范围内的来源默认值
+    const pick = intersectCapabilitySchema([
+      { schema: mk(4, 30, 1, 4), videoModes: null },
+      { schema: mk(10, 20, 1, 12), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(pick, "temperature")).toMatchObject({ min: 10, max: 20, step: 1, default: 12 });
+
+    // 对齐后超过 max 时回退到 floor
+    const floor = intersectCapabilitySchema([
+      { schema: mk(0, 10, 1, 10), videoModes: null },
+      { schema: mk(0, 9.5, 1, 9.5), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(floor, "temperature")?.default).toBe(9);
+
+    // min > max 弃用字段
+    const dropped = intersectCapabilitySchema([
+      { schema: mk(4, 5, 1, 5), videoModes: null },
+      { schema: mk(6, 10, 1, 6), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(dropped, "temperature")).toBeNull();
+
+    // number 字段同样处理；非有限值弃用
+    const bad = intersectCapabilitySchema([
+      { schema: schemaFromPreset("text_chat"), videoModes: null },
+      { schema: schemaFromPreset("text_chat", { maxTokens: { max: Number.NaN } }), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(bad, "maxTokens")).toBeNull();
+    expect(schemaFieldByKey(bad, "temperature")).toBeTruthy();
+  });
+
+  it("switch：默认值一致沿用，否则为 false", () => {
+    const same = intersectCapabilitySchema([
+      { schema: schemaFromPreset("text_chat"), videoModes: null },
+      { schema: schemaFromPreset("text_chat"), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(same, "stream")?.default).toBe(true);
+    const diff = intersectCapabilitySchema([
+      { schema: schemaFromPreset("text_chat"), videoModes: null },
+      { schema: schemaFromPreset("text_chat", { stream: { default: false } }), videoModes: null },
+    ]);
+    expect(schemaFieldByKey(diff, "stream")?.default).toBe(false);
+  });
+
+  it("intersectVideoModes：共同支持的顺序、默认回落与上限取最小", () => {
+    const empty = intersectVideoModes([]);
+    expect(empty).toEqual({ supported: [], default: "", limits: {} });
+
+    const a: VideoModes = { supported: ["text_to_video", "image_to_video", "omni_reference"], default: "omni_reference", limits: { omni_reference: { maxImages: 10 } } };
+    const b: VideoModes = { supported: ["omni_reference", "text_to_video", "image_to_video", "first_last_frame"], default: "image_to_video", limits: { omni_reference: { maxImages: 6 } } };
+    const result = intersectVideoModes([
+      { schema: { version: 1, fields: [] }, videoModes: a },
+      { schema: { version: 1, fields: [] }, videoModes: b },
+    ]);
+    expect(result.supported).toEqual(["text_to_video", "image_to_video", "omni_reference"]);
+    // 来源默认值不一致 → 取首个落在交集内的来源默认模式（a 的 omni_reference）
+    expect(result.default).toBe("omni_reference");
+    expect(result.limits).toEqual({ omni_reference: { maxImages: 6 } });
+
+    // 首个来源的默认模式不在交集内 → 继续向后取首个落在交集内的来源默认模式
+    const firstOutside = intersectVideoModes([
+      { schema: { version: 1, fields: [] }, videoModes: a },
+      { schema: { version: 1, fields: [] }, videoModes: { supported: ["image_to_video", "text_to_video"], default: "image_to_video", limits: {} } },
+    ]);
+    expect(firstOutside.supported).toEqual(["text_to_video", "image_to_video"]);
+    expect(firstOutside.default).toBe("image_to_video");
+
+    expect(
+      intersectVideoModes([
+        { schema: { version: 1, fields: [] }, videoModes: { supported: ["text_to_video"], default: "text_to_video", limits: {} } },
+        { schema: { version: 1, fields: [] }, videoModes: { supported: ["image_to_video"], default: "image_to_video", limits: {} } },
+      ]),
+    ).toEqual({ supported: [], default: "", limits: {} });
+  });
+
+  it("optionCapabilityReport：多来源给出差异说明；单来源无差异", () => {
+    const ch = makeChannel();
+    const schema1 = schemaFromPreset("video_standard", {
+      ratio: { options: ["16:9", "9:16"], default: "16:9" },
+      resolution: { options: ["720p", "1080p"], default: "720p" },
+      seconds: { min: 4, max: 15, step: 1, default: 5 },
+    });
+    const schema2 = schemaFromPreset("video_standard", {
+      ratio: { options: ["16:9", "1:1"], default: "16:9" },
+      resolution: { options: ["720p"], default: "720p" },
+      seconds: { min: 5, max: 30, step: 1, default: 5 },
+    });
+    const cm1 = makeChannelModel({
+      id: "cm_1", capability: "video", protocol: "openai-video", upstreamModelKey: "v1",
+      paramSchema: schema1, videoModes: { supported: ["text_to_video", "image_to_video"], default: "image_to_video", limits: {} },
+    });
+    const cm2 = makeChannelModel({
+      id: "cm_2", capability: "video", protocol: "openai-video", upstreamModelKey: "v2",
+      paramSchema: schema2, videoModes: { supported: ["text_to_video", "image_to_video", "first_last_frame"], default: "image_to_video", limits: {} },
+    });
+    const graph = { channels: [ch], channelModels: [cm1, cm2] };
+    const routes = [makeRoute({ id: "rt_1", channelModelId: "cm_1" }), makeRoute({ id: "rt_2", channelModelId: "cm_2", priority: 1 })];
+    const report = optionCapabilityReport("video", routes, graph);
+    expect(report.sources).toHaveLength(2);
+    expect(report.schema.fields.find((f) => f.key === "ratio")?.options).toEqual(["16:9"]);
+    expect(report.schema.fields.find((f) => f.key === "resolution")?.options).toEqual(["720p"]);
+    expect(report.schema.fields.find((f) => f.key === "seconds")).toMatchObject({ min: 5, max: 15, step: 1, default: 5 });
+    expect(report.videoModes?.supported).toEqual(["text_to_video", "image_to_video"]);
+
+    const diff1 = report.diffs.find((d) => d.cm.id === "cm_1");
+    const diff2 = report.diffs.find((d) => d.cm.id === "cm_2");
+    expect(diff1?.notes).toEqual([
+      "画幅比例未勾选 1:1",
+      "时长上限 15（其他线路 30）",
+      "未开放视频模式 首尾帧",
+    ]);
+    expect(diff2?.notes).toEqual([
+      "画幅比例未勾选 9:16",
+      "清晰度未勾选 1080p",
+      "时长下限 5（其他线路 4）",
+    ]);
+    expect(diff2?.notes.join("|")).not.toContain("未开放视频模式");
+
+    // 缺少字段的来源给出「未开放字段」
+    const cm3 = makeChannelModel({
+      id: "cm_3", capability: "image", upstreamModelKey: "i1",
+      paramSchema: schemaFromPreset("image_standard", { ratio: { options: ["1:1"], default: "1:1" }, resolution: { options: ["1k"], default: "1k" } }),
+      videoModes: null,
+    });
+    const cm4 = makeChannelModel({
+      id: "cm_4", capability: "image", upstreamModelKey: "i2",
+      paramSchema: schemaFromPreset("image_gpt", { ratio: { options: ["1:1"], default: "1:1" }, resolution: { options: ["1k"], default: "1k" } }),
+      videoModes: null,
+    });
+    const imageReport = optionCapabilityReport("image", [makeRoute({ id: "rt_3", channelModelId: "cm_3" }), makeRoute({ id: "rt_4", channelModelId: "cm_4" })], {
+      channels: [ch],
+      channelModels: [cm3, cm4],
+    });
+    expect(imageReport.diffs.find((d) => d.cm.id === "cm_3")?.notes).toEqual(["未开放字段「质量」"]);
+    expect(imageReport.diffs.find((d) => d.cm.id === "cm_4")).toBeUndefined();
+
+    // 单来源无差异
+    const single = optionCapabilityReport("video", [routes[0]!], graph);
+    expect(single.diffs).toEqual([]);
+  });
+});
+
+// ── 规则与覆盖 ──
+
+describe("生效判定、分档与映射覆盖", () => {
+  it("routeEffective / optionTiers / 权重占比 / 默认线路", () => {
+    const channel = makeChannel();
+    const cm = makeChannelModel({ id: "cm_1" });
+    const graph = { channels: [channel], channelModels: [cm] };
+    const option = makeOption({
+      routes: [
+        makeRoute({ id: "rt_a", priority: 2, weight: 300 }),
+        makeRoute({ id: "rt_b", priority: 2, weight: 100 }),
+        makeRoute({ id: "rt_c", priority: 1, weight: 50 }),
+        makeRoute({ id: "rt_off", priority: 5, weight: 10, enabled: false }),
+      ],
+    });
+    const { effective, tiers } = optionTiers(option.routes, "image", option, graph);
+    expect(effective.map((r) => r.id)).toEqual(["rt_a", "rt_b", "rt_c"]);
+    expect(tiers.map((t) => t.priority)).toEqual([2, 1]);
+    expect(tiers[0]!.items.map((it) => it.percent)).toEqual([75, 25]);
+    expect(tiers[1]!.items[0]!.percent).toBe(100);
+
+    // 能力不匹配或渠道停用 → 不生效
+    expect(optionTiers(option.routes, "video", option, graph).effective).toEqual([]);
+    expect(optionTiers(option.routes, "image", { ...option, enabled: false }, graph).effective).toEqual([]);
+    expect(optionTiers(option.routes, "image", option, { channels: [{ ...channel, enabled: false }], channelModels: [cm] }).effective).toEqual([]);
+  });
+
+  it("coverageForChannelModel：按自身开放字段与视频模式检查映射覆盖", () => {
+    // gpt-image 默认：pixels 模式消费 resolution；quality / n / refImages 均有目标 → 完整
+    const gpt = makeChannelModel({ capability: "image", upstreamModelKey: "gpt-image-1" });
+    expect(coverageForChannelModel(gpt).complete).toBe(true);
+
+    const brokenImage: ChannelModelRecord = {
+      ...gpt,
+      executionConfig: {
+        ...gpt.executionConfig,
+        mappings: gpt.executionConfig.mappings.map((m) => (m.source === "quality" || m.source === "refImages" ? { ...m, target: "" } : m)),
+      },
+    };
+    const cov = coverageForChannelModel(brokenImage);
+    expect(cov.complete).toBe(false);
+    expect(cov.missing.map((m) => m.key)).toEqual(["quality", "refImages"]);
+    expect(cov.missing.map((m) => m.label)).toEqual(["质量 (quality)", "参考图 (refImages)"]);
+
+    // video 模式素材缺项：label 为「模式 · 素材源」
+    const baseVideoCm = makeChannelModel({
+      capability: "video",
+      protocol: "openai-video",
+      upstreamModelKey: "sora-2",
+      videoModes: { supported: ["text_to_video", "image_to_video", "omni_reference", "first_last_frame"], default: "image_to_video", limits: {} },
+    });
+    const videoCm: ChannelModelRecord = {
+      ...baseVideoCm,
+      executionConfig: {
+        ...baseVideoCm.executionConfig,
+        mappings: baseVideoCm.executionConfig.mappings
+          .filter((m) => m.source !== "refVideos" && m.source !== "refAudios")
+          .map((m) =>
+            m.source === "refImages" && m.kind === "byVideoMode"
+              ? { ...m, byVideoMode: { image_to_video: { target: "first_frame_image", kind: "slot:first" } } }
+              : m,
+          ),
+      },
+    };
+    expect(coverageForChannelModel(videoCm).missing.map((m) => m.label)).toEqual([
+      "首尾帧 · 参考图",
+      "全能参考 · 参考图",
+      "全能参考 · 参考视频",
+      "全能参考 · 参考音频",
+    ]);
+    const keys = coverageForChannelModel(videoCm).missing.map((m) => m.key);
+    expect(keys).toEqual(["first_last_frame:refImages", "omni_reference:refImages", "omni_reference:refVideos", "omni_reference:refAudios"]);
+
+    // mappingCoverage 直接调用：byVideoMode 仅看对应模式分支；非视频不检查模式
+    const cov2 = mappingCoverage(
+      {
+        capability: "video",
+        executionConfig: {
+          ...videoCm.executionConfig,
+          mappings: [
+            { source: "refImages", target: "", kind: "byVideoMode", byVideoMode: { image_to_video: { target: "first_frame_image", kind: "slot:first" } } },
+          ],
+        },
+      },
+      schemaCanonicalFields("video"),
+      ["image_to_video", "omni_reference"],
+    );
+    expect(cov2.missing.map((m) => m.key)).toEqual([
+      "ratio", "resolution", "seconds", "generateAudio",
+      "omni_reference:refImages", "omni_reference:refVideos", "omni_reference:refAudios",
+    ]);
+    expect(mappingCoverage(null, [], undefined)).toEqual({ missing: [], complete: true });
+  });
+
+  it("optionTagsOf / optionDescriptionOf / normalizeTags", () => {
+    expect(normalizeTags("高清, 快速，高清、Fast ,, fast")).toEqual(["高清", "快速", "Fast"]);
+    expect(normalizeTags([" a ", "A", "", "b"])).toEqual(["a", "b"]);
+    expect(optionTagsOf({ tags: ["x", "y"] } as ModelOptionRecord)).toEqual(["x", "y"]);
+    expect(optionDescriptionOf({ description: "  说明  " } as ModelOptionRecord)).toBe("说明");
+    expect(optionDescriptionOf(null)).toBe("");
+  });
+
+  it("inferCapabilityFromModelKey：先 video 再 image 否则 text", () => {
+    expect(inferCapabilityFromModelKey("sora-2")).toBe("video");
+    expect(inferCapabilityFromModelKey("veo-3.0-generate")).toBe("video");
+    expect(inferCapabilityFromModelKey("doubao-seedance-1.5-pro")).toBe("video");
+    expect(inferCapabilityFromModelKey("gpt-image-1")).toBe("image");
+    expect(inferCapabilityFromModelKey("doubao-seedream-4-0")).toBe("image");
+    expect(inferCapabilityFromModelKey("SD-XL")).toBe("image");
+    expect(inferCapabilityFromModelKey("nano-banana")).toBe("image");
+    expect(inferCapabilityFromModelKey("gpt-4o")).toBe("text");
+    expect(inferCapabilityFromModelKey("deepseek-chat")).toBe("text");
+    // video 优先于 image
+    expect(inferCapabilityFromModelKey("grok-imagine-video")).toBe("video");
+    expect(inferCapabilityFromModelKey("")).toBe("text");
+  });
+
+  it("contentRoleTokensFor：输入视频按 reference_video，仅统计开放模式", () => {
+    expect(contentRoleTokensFor("refVideos")).toEqual(["reference_video"]);
+    expect(contentRoleTokensFor("refVideos", { capability: "video", videoModes: { supported: ["text_to_video", "image_to_video"], default: "image_to_video", limits: {} } })).toEqual([]);
+    expect(contentRoleTokensFor("refVideos", { capability: "video", videoModes: { supported: ["video_extend"], default: "video_extend", limits: {} } })).toEqual(["reference_video"]);
+    expect(contentRoleTokensFor("refImages", { capability: "video", videoModes: { supported: ["first_last_frame"], default: "first_last_frame", limits: {} } })).toEqual(["first_frame", "last_frame"]);
+  });
+
+  it("channelCapabilityOf：缺失 schema 回落默认，非 video 无 videoModes", () => {
+    const cm = makeChannelModel({ capability: "image", upstreamModelKey: "seedream-3", paramSchema: undefined as unknown as ParamSchema });
+    expect(schemaFieldByKey(channelCapabilityOf(cm).schema, "ratio")?.default).toBe("1:1");
+    expect(channelCapabilityOf(cm).videoModes).toBeNull();
+    const text = makeChannelModel({ capability: "text", upstreamModelKey: "gpt-4o" });
+    expect(channelCapabilityOf(text).videoModes).toBeNull();
+    const video = makeChannelModel({ capability: "video", protocol: "openai-video", upstreamModelKey: "seedance" });
+    expect(channelCapabilityOf(video).videoModes).toEqual(defaultVideoModes());
+  });
+});
+
+// ── 请求预览 ──
+
+describe("buildChannelModelPreview", () => {
+  const baseUrl = "https://api.example.com/v1/";
+
+  it("text：默认模板下生成 chat completions 请求，无警告", () => {
+    const cm = makeChannelModel({ capability: "text", protocol: "openai-chat", upstreamModelKey: "gpt-4o" });
+    const preview = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: cm.paramSchema,
+      videoModes: null,
+      executionConfig: cm.executionConfig,
+    });
+    expect(preview.endpointKey).toBe("text.completions");
+    expect(preview.url).toBe("https://api.example.com/v1/chat/completions");
+    expect(preview.method).toBe("POST");
+    expect(preview.videoMode).toBeNull();
+    expect(preview.body).toEqual({
+      model: "gpt-4o",
+      messages: [{ role: "user", content: "用三句话介绍杭州的秋天。" }],
+      temperature: 0.7,
+      max_tokens: 4096,
+      stream: true,
+    });
+    expect(preview.warnings).toEqual([]);
+    expect(preview.sampleSummary).toBe("temperature=0.7 · maxTokens=4096 · stream=true");
+    expect(preview.refDeliverySummary).toBe("");
+    expect(preview.modelName).toBe("gpt-4o");
+  });
+
+  it("image：比例模式按字段映射写入，带参考图时走 image.edits", () => {
+    const cm = makeChannelModel({ capability: "image", upstreamModelKey: "seedream-4" });
+    const preview = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: schemaFromPreset("image_standard", {
+        ratio: { options: ["1:1", "16:9"], default: "9:16" },
+        resolution: { options: ["1k", "2k"], default: "1k" },
+      }),
+      videoModes: null,
+      executionConfig: cm.executionConfig,
+    });
+    expect(preview.endpointKey).toBe("image.edits");
+    expect(preview.url).toBe("https://api.example.com/v1/images/edits");
+    expect(preview.videoMode).toBeNull();
+    expect(preview.body).toEqual({
+      model: "seedream-4",
+      prompt: "一只在窗边打盹的橘猫，电影感光线",
+      size: "9:16",
+      resolution: "1k",
+      n: 1,
+      image_urls: ["https://cdn.example.com/ref-1.png", "https://cdn.example.com/ref-2.png"],
+    });
+    expect(preview.warnings).toEqual([]);
+    expect(preview.refDeliverySummary).toBe("参考图片：跟随系统（URL）");
+    expect(preview.sampleSummary).toBe(
+      "resolution=1k · ratio=9:16 · n=1 · refImages=[2 项]",
+    );
+  });
+
+  it("image：无 refImages 字段时走 image.generations；端点覆盖为绝对地址时原样输出", () => {
+    const cm = makeChannelModel({ capability: "image", upstreamModelKey: "flux-pro" });
+    const schema = schemaFromPreset("image_standard", {
+      ratio: { options: ["1:1"], default: "1:1" },
+      resolution: { options: ["1k"], default: "1k" },
+    });
+    const withoutRef = { ...schema, fields: schema.fields.filter((f) => f.key !== "refImages") };
+    const preview = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: withoutRef,
+      videoModes: null,
+      executionConfig: cm.executionConfig,
+    });
+    expect(preview.endpointKey).toBe("image.generations");
+    expect(preview.url).toBe("https://api.example.com/v1/images/generations");
+    // refImages 字段不在 schema 中，不影响已消费判定
+    expect(preview.warnings).toEqual([]);
+
+    const absolute = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: withoutRef,
+      videoModes: null,
+      executionConfig: { ...cm.executionConfig, endpoints: { ...cm.executionConfig.endpoints, "image.generations": "https://other.example.com/gen" } },
+    });
+    expect(absolute.url).toBe("https://other.example.com/gen");
+    const empty = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: withoutRef,
+      videoModes: null,
+      executionConfig: { ...cm.executionConfig, endpoints: { "image.generations": "" } },
+    });
+    expect(empty.url).toBe("（未配置端点）");
+  });
+
+  it("image：pixels 模式查 sizeTable，缺单元格与未覆盖组合给出警告", () => {
+    const cm = makeChannelModel({ capability: "image", upstreamModelKey: "gpt-image-1" });
+    const schema = schemaFromPreset("image_gpt", {
+      ratio: { options: ["1:1", "3:2"], default: "1:1" },
+      resolution: { options: ["1k"], default: "1k" },
+    });
+    const emptyPreview = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: schema,
+      videoModes: null,
+      executionConfig: cm.executionConfig,
+    });
+    expect(emptyPreview.body).not.toHaveProperty("size");
+    expect(emptyPreview.endpointKey).toBe("image.edits");
+    expect(emptyPreview.warnings).toEqual([
+      "像素尺寸对照未覆盖当前模型配置的 2 个「分辨率 × 比例」组合：1K 1:1、1K 3:2。",
+    ]);
+    expect(emptyPreview.refDeliverySummary).toBe("参考图片：跟随系统（URL）");
+
+    const filledConfig: ExecutionConfig = {
+      ...cm.executionConfig,
+      mappings: cm.executionConfig.mappings.map((m) =>
+        m.source === "ratio"
+          ? {
+              ...m,
+              sizeTable: {
+                "1k": {
+                  "1:1": suggestPixelDimensions("1k", "1:1"),
+                  "3:2": suggestPixelDimensions("1k", "3:2"),
+                },
+              },
+            }
+          : m,
+      ),
+    };
+    const okPreview = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: schema,
+      videoModes: null,
+      executionConfig: filledConfig,
+    });
+    expect(okPreview.body.size).toBe("1024x1024");
+    expect(okPreview.body).not.toHaveProperty("resolution");
+    expect(okPreview.body.quality).toBe("auto");
+    expect(okPreview.warnings).toEqual([]);
+
+    // 单元格不完整：给出两段警告（不完整 + 未覆盖跳过已存在但不完整的键）
+    const brokenConfig: ExecutionConfig = {
+      ...filledConfig,
+      mappings: filledConfig.mappings.map((m) =>
+        m.source === "ratio" ? { ...m, sizeTable: { "1k": { "1:1": { width: 1024, height: 1024 }, "3:2": { width: 0, height: 0 } } } } : m,
+      ),
+    };
+    const brokenPreview = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: schema,
+      videoModes: null,
+      executionConfig: brokenConfig,
+    });
+    expect(brokenPreview.body.size).toBe("1024x1024");
+    expect(brokenPreview.warnings).toEqual(["像素尺寸对照宽高未填写完整：1K 3:2。"]);
+  });
+
+  it("video（openai-video）：按预览模式选择 byVideoMode 分支并套用 valueMap", () => {
+    const cm = makeChannelModel({
+      capability: "video",
+      protocol: "openai-video",
+      upstreamModelKey: "sora-2",
+      videoModes: {
+        supported: ["text_to_video", "image_to_video", "first_last_frame", "omni_reference"],
+        default: "image_to_video",
+        limits: { omni_reference: { maxImages: 3 } },
+      },
+    });
+    const make = (previewVideoMode?: string) =>
+      buildChannelModelPreview({
+        channelId: cm.channelId,
+        baseUrl,
+        upstreamModelKey: cm.upstreamModelKey,
+        capability: cm.capability,
+        protocol: cm.protocol,
+        paramSchema: cm.paramSchema,
+        videoModes: cm.videoModes,
+        executionConfig: cm.executionConfig,
+        previewVideoMode,
+      });
+
+    const i2v = make();
+    expect(i2v.videoMode).toBe("image_to_video");
+    expect(i2v.endpointKey).toBe("video.generations");
+    expect(i2v.url).toBe("https://api.example.com/v1/videos");
+    expect(i2v.body).toEqual({
+      model: "sora-2",
+      prompt: "一只在窗边打盹的橘猫，电影感光线",
+      size: "16:9",
+      resolution: "720p",
+      duration: 5,
+      generate_audio: false,
+      mode: "image_to_video",
+      first_frame_image: "https://cdn.example.com/ref-1.png",
+    });
+    expect(i2v.warnings).toEqual([]);
+    expect(i2v.sampleSummary).toBe("videoMode=image_to_video（图生视频） · ratio=16:9 · resolution=720p · seconds=5 · generateAudio=false · refImages=[1 项]");
+    expect(i2v.refDeliverySummary).toBe("参考图片：跟随系统（URL） · 参考视频：跟随系统（URL） · 参考音频：跟随系统（URL）");
+
+    const flf = make("first_last_frame");
+    expect(flf.body.mode).toBe("first_last");
+    expect(flf.body.first_frame_image).toBe("https://cdn.example.com/ref-1.png");
+    expect(flf.body.last_frame_image).toBe("https://cdn.example.com/ref-2.png");
+    expect(flf.warnings).toEqual([]);
+
+    const omni = make("omni_reference");
+    expect(omni.body.mode).toBe("omni_reference");
+    expect(omni.body.image_urls).toEqual(["https://cdn.example.com/ref-1.png", "https://cdn.example.com/ref-2.png"]);
+    expect(omni.body.video_urls).toEqual(["https://cdn.example.com/ref-1.mp4"]);
+    expect(omni.body.audio_urls).toEqual(["https://cdn.example.com/ref-1.mp3"]);
+    expect(omni.warnings).toEqual([]);
+
+    const t2v = make("text_to_video");
+    expect(t2v.body).not.toHaveProperty("first_frame_image");
+    expect(t2v.body).not.toHaveProperty("image_urls");
+    expect(t2v.warnings).toEqual([]);
+
+    // 不可选的模式回落默认
+    expect(make("video_to_video").videoMode).toBe("image_to_video");
+  });
+
+  it("video（ark-video content[]）：按模式角色追加 content 项，role 可被 valueMap 覆盖，omitFalse 跳过 false", () => {
+    const baseCm = makeChannelModel({
+      capability: "video",
+      protocol: "ark-video",
+      upstreamModelKey: "doubao-seedance-1-5-pro",
+      videoModes: { supported: ["omni_reference", "video_extend"], default: "omni_reference", limits: { omni_reference: { maxImages: 4 } } },
+    });
+    const preview = buildChannelModelPreview({
+      channelId: baseCm.channelId,
+      baseUrl,
+      upstreamModelKey: baseCm.upstreamModelKey,
+      capability: baseCm.capability,
+      protocol: baseCm.protocol,
+      paramSchema: baseCm.paramSchema,
+      videoModes: baseCm.videoModes,
+      executionConfig: baseCm.executionConfig,
+      previewVideoMode: "omni_reference",
+    });
+    expect(preview.endpointKey).toBe("video.generations");
+    expect(preview.url).toBe("https://api.example.com/v1/contents/generations/tasks");
+    expect(preview.body).toEqual({
+      model: "doubao-seedance-1-5-pro",
+      ratio: "16:9",
+      resolution: "720p",
+      duration: 5,
+      content: [
+        { type: "text", text: "一只在窗边打盹的橘猫，电影感光线" },
+        { type: "image_url", image_url: { url: "https://cdn.example.com/ref-1.png" }, role: "reference_image" },
+        { type: "image_url", image_url: { url: "https://cdn.example.com/ref-2.png" }, role: "reference_image" },
+        { type: "video_url", video_url: { url: "https://cdn.example.com/ref-1.mp4" }, role: "reference_video" },
+        { type: "audio_url", audio_url: { url: "https://cdn.example.com/ref-1.mp3" }, role: "reference_audio" },
+      ],
+    });
+    expect(preview.body).not.toHaveProperty("prompt");
+    expect(preview.body).not.toHaveProperty("generate_audio");
+    expect(preview.warnings).toEqual([]);
+
+    // 待处理视频按 reference_video 发送，且 role 可由 valueMap 覆盖
+    const overrideConfig: ExecutionConfig = {
+      ...baseCm.executionConfig,
+      mappings: baseCm.executionConfig.mappings.map((m) =>
+        m.source === "refVideos" ? { ...m, valueMap: { reference_video: "video_ref" } } : m,
+      ),
+    };
+    const extend = buildChannelModelPreview({
+      channelId: baseCm.channelId,
+      baseUrl,
+      upstreamModelKey: baseCm.upstreamModelKey,
+      capability: baseCm.capability,
+      protocol: baseCm.protocol,
+      paramSchema: baseCm.paramSchema,
+      videoModes: baseCm.videoModes,
+      executionConfig: overrideConfig,
+      previewVideoMode: "video_extend",
+    });
+    expect(extend.body.content).toEqual([
+      { type: "text", text: "一只在窗边打盹的橘猫，电影感光线" },
+      { type: "video_url", video_url: { url: "https://cdn.example.com/ref-1.mp4" }, role: "video_ref" },
+    ]);
+    expect(extend.warnings).toEqual([]);
+
+    // generateAudio 为 true 时下发
+    const schemaWithAudio = schemaFromPreset("video_standard", {
+      ratio: { options: ["16:9"], default: "16:9" },
+      resolution: { options: ["720p"], default: "720p" },
+      generateAudio: { default: true },
+    });
+    const withAudio = buildChannelModelPreview({
+      channelId: baseCm.channelId,
+      baseUrl,
+      upstreamModelKey: baseCm.upstreamModelKey,
+      capability: baseCm.capability,
+      protocol: baseCm.protocol,
+      paramSchema: schemaWithAudio,
+      videoModes: baseCm.videoModes,
+      executionConfig: baseCm.executionConfig,
+      previewVideoMode: "video_extend",
+    });
+    expect(withAudio.body.generate_audio).toBe(true);
+  });
+
+  it("常量（constants）合并规则与非法 JSON 警告", () => {
+    const cm = makeChannelModel({ capability: "text", protocol: "openai-chat", upstreamModelKey: "gpt-4o" });
+    const make = (constantsText: string) =>
+      buildChannelModelPreview({
+        channelId: cm.channelId,
+        baseUrl,
+        upstreamModelKey: cm.upstreamModelKey,
+        capability: cm.capability,
+        protocol: cm.protocol,
+        paramSchema: cm.paramSchema,
+        videoModes: null,
+        executionConfig: cm.executionConfig,
+        constantsText,
+      });
+    const merged = make('{"top_p": 0.9, "seed": 7}');
+    expect(merged.body.top_p).toBe(0.9);
+    expect(merged.body.seed).toBe(7);
+    expect(merged.body.model).toBe("gpt-4o");
+    expect(merged.warnings).toEqual([]);
+
+    expect(make("{bad").warnings).toEqual(["固定字段 JSON 无法解析，预览已忽略。"]);
+    expect(make("[1,2]").warnings).toEqual(["固定字段必须是 JSON 对象。"]);
+    expect(make("   ").warnings).toEqual([]);
+  });
+
+  it("警告：未映射字段、素材源缺映射 / 分支、pair 字段名不完整", () => {
+    const cm = makeChannelModel({ capability: "text", protocol: "openai-chat", upstreamModelKey: "gpt-4o" });
+    const unmapped = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: cm.paramSchema,
+      videoModes: null,
+      executionConfig: { ...cm.executionConfig, mappings: cm.executionConfig.mappings.filter((m) => m.source !== "stream") },
+    });
+    expect(unmapped.warnings).toEqual(["前台字段「流式输出 (stream)」未配置映射，不会下发到上游。"]);
+
+    // byVideoMode 分支目标为空 → 警告；素材源缺映射 → 警告
+    const videoCm = makeChannelModel({
+      capability: "video",
+      protocol: "openai-video",
+      upstreamModelKey: "sora-2",
+      videoModes: { supported: ["omni_reference"], default: "omni_reference", limits: { omni_reference: { maxImages: 2 } } },
+    });
+    const config: ExecutionConfig = {
+      ...videoCm.executionConfig,
+      mappings: videoCm.executionConfig.mappings
+        .filter((m) => m.source !== "refVideos" && m.source !== "refAudios")
+        .map((m) =>
+          m.source === "refImages" && m.kind === "byVideoMode"
+            ? { ...m, byVideoMode: { ...(m.byVideoMode ?? {}), omni_reference: { target: "", kind: "array" } } }
+            : m,
+        ),
+    };
+    const preview = buildChannelModelPreview({
+      channelId: videoCm.channelId,
+      baseUrl,
+      upstreamModelKey: videoCm.upstreamModelKey,
+      capability: videoCm.capability,
+      protocol: videoCm.protocol,
+      paramSchema: videoCm.paramSchema,
+      videoModes: videoCm.videoModes,
+      executionConfig: config,
+      previewVideoMode: "omni_reference",
+    });
+    expect(preview.warnings).toEqual([
+      "视频模式「全能参考」未配置「参考图」的分派分支（或上游字段为空），不会下发。",
+      "视频模式「全能参考」需要「参考视频」，但该字段未配置映射，不会下发。",
+      "视频模式「全能参考」需要「参考音频」，但该字段未配置映射，不会下发。",
+    ]);
+
+    // 三个素材源映射均缺失 → 逐项提示需要但未配置映射
+    const noRefs = buildChannelModelPreview({
+      channelId: videoCm.channelId,
+      baseUrl,
+      upstreamModelKey: videoCm.upstreamModelKey,
+      capability: videoCm.capability,
+      protocol: videoCm.protocol,
+      paramSchema: videoCm.paramSchema,
+      videoModes: videoCm.videoModes,
+      executionConfig: {
+        ...videoCm.executionConfig,
+        mappings: videoCm.executionConfig.mappings.filter((m) => !["refImages", "refVideos", "refAudios"].includes(m.source)),
+      },
+      previewVideoMode: "omni_reference",
+    });
+    expect(noRefs.warnings).toEqual([
+      "视频模式「全能参考」需要「参考图」，但该字段未配置映射，不会下发。",
+      "视频模式「全能参考」需要「参考视频」，但该字段未配置映射，不会下发。",
+      "视频模式「全能参考」需要「参考音频」，但该字段未配置映射，不会下发。",
+    ]);
+
+    // 顶层 pair 字段名不完整
+    const pairCm = makeChannelModel({
+      capability: "video",
+      protocol: "openai-video",
+      upstreamModelKey: "sora-2",
+      videoModes: { supported: ["first_last_frame"], default: "first_last_frame", limits: {} },
+    });
+    const pairMapping: ExecutionMapping = { source: "refImages", target: "", kind: "pair", pair: ["first_frame_image", ""] };
+    const pairPreview = buildChannelModelPreview({
+      channelId: pairCm.channelId,
+      baseUrl,
+      upstreamModelKey: pairCm.upstreamModelKey,
+      capability: pairCm.capability,
+      protocol: pairCm.protocol,
+      paramSchema: pairCm.paramSchema,
+      videoModes: pairCm.videoModes,
+      executionConfig: {
+        ...pairCm.executionConfig,
+        endpoints: { ...pairCm.executionConfig.endpoints },
+        constants: {},
+        refDelivery: defaultRefDelivery(),
+        mappings: [pairMapping],
+      },
+    });
+    expect(pairPreview.body.first_frame_image).toBe("https://cdn.example.com/ref-1.png");
+    expect(pairPreview.body).not.toHaveProperty("last_frame_image");
+    expect(pairPreview.warnings).toContain("「refImages」的首尾帧字段名未填写完整，不会完整下发。");
+    expect(pairPreview.warnings).toContain("前台字段「画幅比例 (ratio)」未配置映射，不会下发到上游。");
+  });
+
+  it("参考素材发送方式摘要：覆盖为 Base64 时按类别展示", () => {
+    const cm = makeChannelModel({ capability: "image", upstreamModelKey: "seedream-4" });
+    const preview = buildChannelModelPreview({
+      channelId: cm.channelId,
+      baseUrl,
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: cm.paramSchema,
+      videoModes: null,
+      executionConfig: { ...cm.executionConfig, refDelivery: { image: "base64", video: "inherit", audio: "inherit" } },
+    });
+    expect(preview.refDeliverySummary).toBe("参考图片：覆盖为 Base64");
+    expect(refDeliveryKindsFor("image")).toEqual(["image"]);
+    expect(refDeliveryKindsFor("video")).toEqual(["image", "video", "audio"]);
+    expect(refDeliveryKindsFor("text")).toEqual([]);
+    expect(normalizeRefDelivery({ image: "url", video: "bogus" })).toEqual({ image: "url", video: "inherit", audio: "inherit" });
+  });
+
+  it("appendContentItems：按模式角色匹配并支持 valueMap 覆盖 role", () => {
+    const body: Record<string, unknown> = { content: [] };
+    appendContentItems(body, { source: "refImages", target: "image_url", kind: "content[]", valueMap: { last_frame: "end_frame" } }, ["a.png", "b.png"], "first_last_frame");
+    expect(body.content).toEqual([
+      { type: "image_url", image_url: { url: "a.png" }, role: "first_frame" },
+      { type: "image_url", image_url: { url: "b.png" }, role: "end_frame" },
+    ]);
+    // 目标为空不下发
+    const body2: Record<string, unknown> = { content: [] };
+    appendContentItems(body2, { source: "refImages", target: "", kind: "content[]" }, ["a.png"], "image_to_video");
+    expect(body2.content).toEqual([]);
+  });
+});
+
+// ── 校验 ──
+
+describe("validateChannelFields / parseChannelHeadersText", () => {
+  const valid = { name: " 渠道 ", baseUrl: "https://api.example.com/v1", apiKey: "sk-test-1234567890", proxyUrl: "", headers: [] };
+
+  it("合法输入通过；新建必填 API Key，编辑可留空", () => {
+    expect(validateChannelFields(valid, "create")).toBeNull();
+    expect(validateChannelFields({ ...valid, apiKey: "" }, "create")).toEqual({ code: "api_key.required" });
+    expect(validateChannelFields({ ...valid, apiKey: "" }, "update")).toBeNull();
+    expect(validateChannelFields({ ...valid, apiKey: "   " }, "update")).toBeNull();
+    expect(validateChannelFields({ ...valid, proxyUrl: "http://127.0.0.1:7890" }, "create")).toBeNull();
+  });
+
+  it("名称、地址、代理与请求头约束", () => {
+    expect(validateChannelFields({ ...valid, name: "  " }, "create")).toEqual({ code: "name.required" });
+    expect(validateChannelFields({ ...valid, name: "x".repeat(65) }, "create")).toEqual({ code: "name.too_long", params: { max: 64 } });
+    expect(validateChannelFields({ ...valid, baseUrl: "ftp://a.com" }, "create")).toEqual({ code: "base_url.invalid" });
+    expect(validateChannelFields({ ...valid, baseUrl: "https://" }, "create")).toEqual({ code: "base_url.invalid" });
+    expect(validateChannelFields({ ...valid, baseUrl: "https://a.com/" + "x".repeat(520) }, "create")).toEqual({ code: "base_url.too_long", params: { max: 512 } });
+    expect(validateChannelFields({ ...valid, proxyUrl: "socks5://127.0.0.1:1080" }, "create")).toEqual({ code: "proxy_url.invalid" });
+    expect(validateChannelFields({ ...valid, apiKey: "k".repeat(4097) }, "create")).toEqual({ code: "api_key.too_long" });
+    expect(validateChannelFields({ ...valid, headers: [{ name: "Host", value: "evil" }] }, "create")).toEqual({ code: "headers.name_forbidden", params: { name: "Host" } });
+    expect(validateChannelFields({ ...valid, headers: [{ name: "content-length", value: "1" }] }, "create")).toEqual({ code: "headers.name_forbidden", params: { name: "content-length" } });
+    expect(validateChannelFields({ ...valid, headers: [{ name: "X Bad", value: "1" }] }, "create")?.code).toBe("headers.name_invalid");
+    expect(validateChannelFields({ ...valid, headers: [{ name: "X-Ok", value: "a\r\nb" }] }, "create")).toEqual({ code: "headers.value_invalid", params: { name: "X-Ok" } });
+    expect(validateChannelFields({ ...valid, headers: Array.from({ length: 33 }, (_, i) => ({ name: `X-H${i}`, value: "1" })) }, "create")).toEqual({ code: "headers.too_many", params: { max: 32 } });
+    expect(validateChannelFields({ ...valid, headers: [{ name: "X-Ok", value: "Bearer 1" }] }, "create")).toBeNull();
+  });
+
+  it("parseChannelHeadersText 解析 JSON 数组文本，形状不符返回 headers.format", () => {
+    expect(parseChannelHeadersText("  ")).toEqual({ headers: [] });
+    expect(parseChannelHeadersText('[{"name":"X-A","value":"1"}]')).toEqual({ headers: [{ name: "X-A", value: "1" }] });
+    expect(parseChannelHeadersText("[oops")).toEqual({ error: { code: "headers.format" } });
+    expect(parseChannelHeadersText('{"name":"X-A","value":"1"}')).toEqual({ error: { code: "headers.format" } });
+    expect(parseChannelHeadersText('[{"name":"X-A"}]')).toEqual({ error: { code: "headers.format" } });
+  });
+});
+
+describe("validateChannelModelFields / validateVideoModesInput", () => {
+  const textModel = () => {
+    const template = buildExecutionTemplate("openai-chat", "text", "gpt-4o");
+    return {
+      upstreamModelKey: "gpt-4o",
+      capability: "text" as const,
+      protocol: "openai-chat",
+      enabled: true,
+      paramSchema: schemaFromPreset("text_chat"),
+      videoModes: null,
+      executionConfig: template,
+    };
+  };
+
+  it("合法 text / video 模型通过；协议与能力不匹配、字段非法被拒", () => {
+    expect(validateChannelModelFields(textModel())).toBeNull();
+    expect(validateChannelModelFields({ ...textModel(), upstreamModelKey: "  " })).toEqual({ code: "channel_model.key_required" });
+    expect(validateChannelModelFields({ ...textModel(), upstreamModelKey: "k".repeat(129) })).toEqual({ code: "channel_model.key_too_long", params: { max: 128 } });
+    expect(validateChannelModelFields({ ...textModel(), protocol: "openai-image" })).toEqual({ code: "channel_model.protocol_invalid" });
+    expect(validateChannelModelFields({ ...textModel(), videoModes: defaultVideoModes() })).toEqual({ code: "video.modes_not_allowed" });
+
+    const withManaged = { version: 1 as const, fields: [{ key: "videoMode", label: "视频模式", type: "select" as const, options: ["text_to_video"], default: "text_to_video" }] };
+    expect(validateChannelModelFields({ ...textModel(), capability: "video", protocol: "openai-video", paramSchema: withManaged, videoModes: defaultVideoModes(), executionConfig: buildExecutionTemplate("openai-video", "video", "m") })?.code).toBe("param.field_invalid");
+  });
+
+  it("paramSchema：类型一致性、选项、默认值、范围、步长与重复字段", () => {
+    const model = textModel();
+    const imageModel = {
+      upstreamModelKey: "gpt-image-1",
+      capability: "image" as const,
+      protocol: "openai-image",
+      enabled: true,
+      paramSchema: schemaFromPreset("image_standard", {
+        ratio: { options: ["1:1"], default: "1:1" },
+        resolution: { options: ["1k"], default: "1k" },
+      }),
+      videoModes: null,
+      executionConfig: buildExecutionTemplate("openai-image", "image", "gpt-image-1"),
+    };
+    const badSelect = schemaFromPreset("image_standard");
+    badSelect.fields = [{ key: "ratio", label: "画幅比例", type: "select", options: [], default: "1:1" }];
+    expect(validateChannelModelFields({ ...imageModel, paramSchema: badSelect })?.code).toBe("param.options_empty");
+
+    const badDefault = schemaFromPreset("image_standard");
+    badDefault.fields = [{ key: "ratio", label: "画幅比例", type: "select", options: ["1:1", "16:9"], default: "3:2" }];
+    expect(validateChannelModelFields({ ...imageModel, paramSchema: badDefault })?.code).toBe("param.default_invalid");
+
+    const dupOptions = schemaFromPreset("image_standard");
+    dupOptions.fields = [{ key: "quality", label: "质量", type: "segmented", options: ["auto", "auto"], default: "auto" }];
+    expect(validateChannelModelFields({ ...imageModel, paramSchema: dupOptions })?.code).toBe("param.options_duplicate");
+
+    const badOptions = schemaFromPreset("image_standard");
+    badOptions.fields = [{ key: "quality", label: "质量", type: "segmented", options: ["", "auto"], default: "auto" }];
+    expect(validateChannelModelFields({ ...imageModel, paramSchema: badOptions })?.code).toBe("param.options_invalid");
+
+    const badRange = schemaFromPreset("text_chat");
+    badRange.fields = [{ key: "temperature", label: "温度", type: "slider", min: 2, max: 1, step: 0.1, default: 1.5 }];
+    expect(validateChannelModelFields({ ...model, paramSchema: badRange })?.code).toBe("param.range_invalid");
+
+    const badStep = schemaFromPreset("text_chat");
+    badStep.fields = [{ key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0, default: 1 }];
+    expect(validateChannelModelFields({ ...model, paramSchema: badStep })?.code).toBe("param.step_invalid");
+
+    const badUnit = schemaFromPreset("text_chat");
+    badUnit.fields = [{ key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 1, unit: 5 as unknown as string }];
+    expect(validateChannelModelFields({ ...model, paramSchema: badUnit })?.code).toBe("param.schema_invalid");
+
+    const badSwitch = schemaFromPreset("text_chat");
+    badSwitch.fields = [{ key: "stream", label: "流式", type: "switch", default: "yes" as unknown as boolean }];
+    expect(validateChannelModelFields({ ...model, paramSchema: badSwitch })?.code).toBe("param.default_invalid");
+
+    const dupField = schemaFromPreset("text_chat");
+    dupField.fields = [...dupField.fields, { key: "stream", label: "流式输出", type: "switch", default: true }];
+    expect(validateChannelModelFields({ ...model, paramSchema: dupField })?.code).toBe("param.field_duplicate");
+
+    // 字段 type 必须与规范字段声明一致
+    const wrongType = schemaFromPreset("text_chat");
+    wrongType.fields = [{ key: "stream", label: "流式输出", type: "select", options: ["a"], default: "a" }];
+    expect(validateChannelModelFields({ ...model, paramSchema: wrongType })).toEqual({
+      code: "param.type_invalid",
+      params: { field: "流式输出" },
+    });
+    const wrongImageType = schemaFromPreset("image_standard");
+    wrongImageType.fields = [{ key: "ratio", label: "画幅比例", type: "switch", default: false }];
+    expect(validateChannelModelFields({ ...imageModel, paramSchema: wrongImageType })).toEqual({
+      code: "param.type_invalid",
+      params: { field: "画幅比例" },
+    });
+  });
+
+  it("videoModes：video 必填、supported 非空、default ∈ supported、上限范围整数", () => {
+    expect(validateVideoModesInput("video", null)).toEqual({ code: "video.modes_required" });
+    expect(validateVideoModesInput("video", { supported: [], default: "x" })).toEqual({ code: "video.modes_required" });
+    expect(validateVideoModesInput("video", { supported: ["text_to_video"], default: "image_to_video" })).toEqual({ code: "video.default_invalid" });
+    expect(validateVideoModesInput("video", { supported: ["omni_reference"], default: "omni_reference", limits: {} })).toBeNull();
+    expect(validateVideoModesInput("video", { supported: ["omni_reference"], default: "omni_reference", limits: { omni_reference: { maxImages: 1 } } })).toBeNull();
+    expect(validateVideoModesInput("video", { supported: ["omni_reference"], default: "omni_reference", limits: { omni_reference: { maxImages: 31 } } })).toEqual({ code: "video.limit_invalid", params: { mode: "全能参考", min: 1, max: 30 } });
+    expect(validateVideoModesInput("video", { supported: ["omni_reference"], default: "omni_reference", limits: { omni_reference: { maxImages: 2.5 } } })?.code).toBe("video.limit_invalid");
+    expect(validateVideoModesInput("text", null)).toBeNull();
+    expect(validateVideoModesInput("text", defaultVideoModes())).toEqual({ code: "video.modes_not_allowed" });
+  });
+
+  it("executionConfig：端点键与取值、常量、重复 source 与未知字段", () => {
+    const base = buildExecutionTemplate("openai-chat", "text", "gpt-4o");
+    const model = { ...textModel(), executionConfig: base };
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, endpoints: { "bad.key": "/x" } } })?.code).toBe("exec.endpoint_key_invalid");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, endpoints: { "text.completions": "relative/path" } } })?.code).toBe("exec.endpoint_value_invalid");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, endpoints: { "text.completions": "https://other.example.com/chat" } } })).toBeNull();
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, constants: [] as never } })?.code).toBe("exec.constants_invalid");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, constants: null as never } })?.code).toBe("exec.constants_invalid");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, endpoints: { "text.completions": "/" + "x".repeat(512) } } })?.code).toBe("exec.endpoint_value_invalid");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [...base.mappings, base.mappings[0]!] } })?.code).toBe("exec.mapping_source_duplicate");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [{ source: "nope", target: "x", kind: "single" }] } })?.code).toBe("exec.mapping_source_invalid");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [{ source: "temperature", target: "t", kind: "array" }] } })?.code).toBe("exec.mapping_kind_invalid");
+    expect(validateChannelModelFields({ ...model, executionConfig: { ...base, mappings: [{ source: "temperature", target: "t", kind: "single", valueMap: { a: 1 as unknown as string } }] } })?.code).toBe("exec.mapping_value_map_invalid");
+  });
+
+  it("映射结构：图片 / 视频素材类型限制、content[] 布局、pair 与 byVideoMode 分支", () => {
+    strictEqual(mappingKindOptionsFor("image", "refImages", "field"), ["array", "array[].image_url", "slot:first"]);
+    strictEqual(mappingKindOptionsFor("image", "refImages", "content"), ["array", "array[].image_url", "slot:first"]);
+    strictEqual(mappingKindOptionsFor("video", "refImages", "field"), ["array", "array[].image_url", "slot:first", "slot:last", "pair", "role:first-last", "byVideoMode"]);
+    strictEqual(mappingKindOptionsFor("video", "refImages", "content"), ["content[]"]);
+    strictEqual(mappingKindOptionsFor("video", "refVideos", "field"), ["byVideoMode", "array", "array[].video_url", "slot:first", "single"]);
+    strictEqual(mappingKindOptionsFor("video", "refAudios", "content"), ["content[]"]);
+    strictEqual(mappingKindOptionsFor("video", "ratio", "content"), ["single"]);
+
+    // image 的 refImages 使用 content[] → 非法（非 content 布局）
+    const imageCm = makeChannelModel({ capability: "image", upstreamModelKey: "seedream-4" });
+    strictEqual(
+      validateChannelModelFields({
+        upstreamModelKey: imageCm.upstreamModelKey,
+        capability: "image",
+        protocol: "openai-image",
+        enabled: true,
+        paramSchema: imageCm.paramSchema,
+        videoModes: null,
+        executionConfig: {
+          ...imageCm.executionConfig,
+          mappings: imageCm.executionConfig.mappings.map((m) => (m.source === "refImages" ? { ...m, kind: "content[]" } : m)),
+        },
+      })?.code,
+      "exec.content_layout_invalid",
+    );
+
+    // ark-video（content 布局）三个素材源必须为 content[]
+    const arkCm = makeChannelModel({
+      capability: "video",
+      protocol: "ark-video",
+      upstreamModelKey: "seedance",
+      videoModes: defaultVideoModes(),
+    });
+    const toWrite = (cm: ChannelModelRecord) => ({
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      enabled: cm.enabled,
+      paramSchema: cm.paramSchema,
+      videoModes: cm.videoModes,
+      executionConfig: cm.executionConfig,
+    });
+    expect(validateChannelModelFields(toWrite(arkCm))).toBeNull();
+    strictEqual(
+      validateChannelModelFields({
+        ...toWrite(arkCm),
+        executionConfig: {
+          ...arkCm.executionConfig,
+          mappings: arkCm.executionConfig.mappings.map((m) => (m.source === "refImages" ? { ...m, kind: "array" } : m)),
+        },
+      })?.code,
+      "exec.mapping_kind_invalid",
+    );
+
+    // 字段布局（openai-video）不得使用 content[]
+    const openaiVideo = makeChannelModel({ capability: "video", protocol: "openai-video", upstreamModelKey: "sora", videoModes: defaultVideoModes() });
+    expect(validateChannelModelFields(toWrite(openaiVideo))).toBeNull();
+    strictEqual(
+      validateChannelModelFields({
+        ...toWrite(openaiVideo),
+        executionConfig: {
+          ...openaiVideo.executionConfig,
+          mappings: openaiVideo.executionConfig.mappings.map((m) => (m.source === "refImages" ? { ...m, kind: "content[]", byVideoMode: undefined } : m)),
+        },
+      })?.code,
+      "exec.content_layout_invalid",
+    );
+    // byVideoMode 分支 kind 非法
+    strictEqual(
+      validateChannelModelFields({
+        ...toWrite(openaiVideo),
+        executionConfig: {
+          ...openaiVideo.executionConfig,
+          mappings: openaiVideo.executionConfig.mappings.map((m) =>
+            m.source === "refImages" ? { ...m, byVideoMode: { image_to_video: { target: "x", kind: "content[]" } } } : m,
+          ),
+        },
+      })?.code,
+      "exec.mapping_branch_invalid",
+    );
+    // 顶层 pair 长度必须为 2
+    strictEqual(
+      validateChannelModelFields({
+        ...toWrite(openaiVideo),
+        executionConfig: {
+          ...openaiVideo.executionConfig,
+          mappings: openaiVideo.executionConfig.mappings.map((m) =>
+            m.source === "refImages" ? { source: "refImages", target: "", kind: "pair", pair: ["only"] } : m,
+          ),
+        },
+      })?.code,
+      "exec.mapping_pair_invalid",
+    );
+  });
+
+  it("像素尺寸对照：有目标时至少一个有效单元格且所有单元格宽高合法", () => {
+    const gpt = makeChannelModel({ capability: "image", upstreamModelKey: "gpt-image-1" });
+    const input = {
+      upstreamModelKey: gpt.upstreamModelKey,
+      capability: "image" as const,
+      protocol: "openai-image",
+      enabled: true,
+      paramSchema: gpt.paramSchema,
+      videoModes: null,
+    };
+    expect(validateChannelModelFields({ ...input, executionConfig: gpt.executionConfig })?.code).toBe("exec.size_table_empty");
+    // 无目标时不要求单元格
+    expect(
+      validateChannelModelFields({
+        ...input,
+        executionConfig: {
+          ...gpt.executionConfig,
+          mappings: gpt.executionConfig.mappings.map((m) => (m.source === "ratio" ? { ...m, target: "" } : m)),
+        },
+      }),
+    ).toBeNull();
+    // 合法单元格
+    expect(
+      validateChannelModelFields({
+        ...input,
+        executionConfig: {
+          ...gpt.executionConfig,
+          mappings: gpt.executionConfig.mappings.map((m) =>
+            m.source === "ratio" ? { ...m, sizeTable: { "1k": { "1:1": { width: 1024, height: 1024 } } } } : m,
+          ),
+        },
+      }),
+    ).toBeNull();
+    // 宽高越界 / 非整数
+    for (const cell of [{ width: 0, height: 1024 }, { width: 1024, height: 16385 }, { width: 10.5, height: 10 }]) {
+      strictEqual(
+        validateChannelModelFields({
+          ...input,
+          executionConfig: {
+            ...gpt.executionConfig,
+            mappings: gpt.executionConfig.mappings.map((m) =>
+              m.source === "ratio" ? { ...m, sizeTable: { "1k": { "1:1": cell } } } : m,
+            ),
+          },
+        })?.code,
+        "exec.size_cell_invalid",
+      );
+    }
+  });
+});
+
+describe("validatePublicModelFields / validatePublicModelCode", () => {
+  const baseModel = () => ({
+    name: "GPT Image 1",
+    capability: "image" as const,
+    enabled: true,
+    description: "说明",
+    options: [
+      {
+        name: "默认",
+        description: "",
+        tags: ["高清"],
+        sortOrder: 1,
+        enabled: true,
+        routes: [{ channelModelId: "cm_1", priority: 2, weight: 100, enabled: true }],
+      },
+    ],
+  });
+
+  it("合法模型通过；名称、说明与编码校验", () => {
+    expect(validatePublicModelFields(baseModel())).toBeNull();
+    expect(validatePublicModelFields({ ...baseModel(), options: [] })).toBeNull();
+    expect(validatePublicModelFields({ ...baseModel(), name: " " })).toEqual({ code: "public.name_required" });
+    expect(validatePublicModelFields({ ...baseModel(), name: "x".repeat(65) })).toEqual({ code: "public.name_too_long", params: { max: 64 } });
+    expect(validatePublicModelFields({ ...baseModel(), description: "x".repeat(201) })).toEqual({ code: "public.description_too_long", params: { max: 200 } });
+    expect(validatePublicModelCode(" GPT-Image.1 ")).toBeNull();
+    expect(validatePublicModelCode("Bad Code")).toEqual({ code: "public.code_invalid" });
+    expect(validatePublicModelCode("-start")).toEqual({ code: "public.code_invalid" });
+    expect(validatePublicModelCode("")).toEqual({ code: "public.code_invalid" });
+    expect(validatePublicModelCode("a".repeat(65))).toEqual({ code: "public.code_invalid" });
+  });
+
+  it("选项与线路校验", () => {
+    const withOption = (patch: Record<string, unknown>) => {
+      const m = baseModel();
+      return { ...m, options: [{ ...m.options[0]!, ...patch }] };
+    };
+    expect(validatePublicModelFields(withOption({ name: "" }))?.code).toBe("option.name_required");
+    expect(validatePublicModelFields(withOption({ name: "x".repeat(41) }))?.code).toBe("option.name_too_long");
+    expect(validatePublicModelFields(withOption({ description: "x".repeat(81) }))?.code).toBe("option.description_too_long");
+    expect(validatePublicModelFields(withOption({ tags: ["a", "b", "c", "d", "e"] }))?.code).toBe("option.tags_too_many");
+    expect(validatePublicModelFields(withOption({ tags: ["123456789"] }))?.code).toBe("option.tag_too_long");
+    expect(validatePublicModelFields(withOption({ sortOrder: 0 }))?.code).toBe("option.sort_invalid");
+    expect(validatePublicModelFields(withOption({ sortOrder: 10000 }))?.code).toBe("option.sort_invalid");
+    expect(validatePublicModelFields(withOption({ sortOrder: 1.5 }))?.code).toBe("option.sort_invalid");
+    expect(validatePublicModelFields(withOption({ routes: [] }))?.code).toBe("route.required");
+
+    const dupNames = baseModel();
+    dupNames.options = [dupNames.options[0]!, { ...dupNames.options[0]!, name: " 默认 ", routes: [{ channelModelId: "cm_2", priority: 1, weight: 1, enabled: true }] }];
+    expect(validatePublicModelFields(dupNames)).toEqual({ code: "option.name_duplicate", params: { name: "默认" } });
+
+    const dupModel = baseModel();
+    dupModel.options = [dupModel.options[0]!, { name: "备用", description: "", tags: [], sortOrder: 2, enabled: true, routes: [{ channelModelId: "cm_1", priority: 1, weight: 1, enabled: true }] }];
+    expect(validatePublicModelFields(dupModel)).toEqual({ code: "route.duplicate_model" });
+
+    expect(validatePublicModelFields(withOption({ routes: [{ channelModelId: "cm_1", priority: 0, weight: 1, enabled: true }] }))?.code).toBe("route.priority_invalid");
+    expect(validatePublicModelFields(withOption({ routes: [{ channelModelId: "cm_1", priority: 1, weight: 0, enabled: true }] }))?.code).toBe("route.weight_invalid");
+    expect(validatePublicModelFields(withOption({ routes: [{ channelModelId: "cm_1", priority: 1, weight: 1000001, enabled: true }] }))?.code).toBe("route.weight_invalid");
+  });
+});
+
+function strictEqual<T>(actual: T, expected: T): void {
+  expect(actual).toEqual(expected);
+}

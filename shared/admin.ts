@@ -70,6 +70,15 @@ export const ADMIN_AUDIT_ACTIONS = [
   "prompt_template_group.update",
   "prompt_template_group.delete",
   "prompt_feature_prompt.update",
+  "channel.create",
+  "channel.update",
+  "channel.delete",
+  "channel_model.create",
+  "channel_model.update",
+  "channel_model.delete",
+  "public_model.create",
+  "public_model.update",
+  "public_model.delete",
 ] as const;
 export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
 export function isAdminAuditAction(value: string): value is AdminAuditAction {
@@ -83,6 +92,9 @@ export const ADMIN_AUDIT_TARGET_TYPES = [
   "prompt_template",
   "prompt_template_group",
   "prompt_feature_prompt",
+  "channel",
+  "channel_model",
+  "public_model",
 ] as const;
 export type AdminAuditTargetType = (typeof ADMIN_AUDIT_TARGET_TYPES)[number];
 export function isAdminAuditTargetType(value: string): value is AdminAuditTargetType {

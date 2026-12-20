@@ -2,6 +2,12 @@
  * 管理后台 HTTP 接口封装（/api/admin/*）。
  * 所有错误均抛出 ApiError（message 已本地化）；写操作不自动重试。
  */
+import type {
+  CatalogSelectionInput,
+  ChannelModelWriteInput,
+  ChannelsSnapshot,
+} from "@leosa/shared/channels";
+
 import { api, ApiError } from "@/lib/api/client";
 import i18n from "@/lib/i18n/config";
 
@@ -9,6 +15,13 @@ import type {
   AdminAuditLogDetail,
   AdminAuditLogListQuery,
   AdminAuditLogListResponse,
+  AdminCatalogSelectionResponse,
+  AdminChannelCatalogRefreshResponse,
+  AdminChannelCreateInput,
+  AdminChannelModelResponse,
+  AdminChannelResponse,
+  AdminChannelUpdateInput,
+  AdminEntityDeleteResponse,
   AdminFeaturePromptResponse,
   AdminFeaturePromptsResponse,
   AdminHealthResponse,
@@ -21,6 +34,9 @@ import type {
   AdminPromptTemplateSaveResponse,
   AdminPromptTemplatesResponse,
   AdminPromptTemplateWriteInput,
+  AdminPublicModelCreateInput,
+  AdminPublicModelResponse,
+  AdminPublicModelUpdateInput,
   AdminRole,
   AdminSettingsResponse,
   AdminSettingsSaveResponse,
@@ -249,6 +265,98 @@ export const adminApi = {
         body: JSON.stringify({ template }),
       },
     );
+  },
+
+  getChannelsSnapshot(signal?: AbortSignal): Promise<ChannelsSnapshot> {
+    return api<ChannelsSnapshot>(
+      "/api/admin/channels/snapshot",
+      signal ? { signal } : undefined,
+    );
+  },
+
+  createChannel(input: AdminChannelCreateInput): Promise<AdminChannelResponse> {
+    return api<AdminChannelResponse>("/api/admin/channels", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateChannel(id: string, input: AdminChannelUpdateInput): Promise<AdminChannelResponse> {
+    return api<AdminChannelResponse>(`/api/admin/channels/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteChannel(id: string): Promise<AdminEntityDeleteResponse> {
+    return api<AdminEntityDeleteResponse>(`/api/admin/channels/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  refreshChannelCatalog(id: string): Promise<AdminChannelCatalogRefreshResponse> {
+    return api<AdminChannelCatalogRefreshResponse>(
+      `/api/admin/channels/${encodeURIComponent(id)}/catalog/refresh`,
+      { method: "POST" },
+    );
+  },
+
+  applyCatalogSelection(
+    id: string,
+    input: CatalogSelectionInput,
+  ): Promise<AdminCatalogSelectionResponse> {
+    return api<AdminCatalogSelectionResponse>(
+      `/api/admin/channels/${encodeURIComponent(id)}/catalog-selection`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  updateChannelModel(
+    id: string,
+    input: ChannelModelWriteInput,
+  ): Promise<AdminChannelModelResponse> {
+    return api<AdminChannelModelResponse>(
+      `/api/admin/channel-models/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  deleteChannelModel(id: string): Promise<AdminEntityDeleteResponse> {
+    return api<AdminEntityDeleteResponse>(`/api/admin/channel-models/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  createPublicModel(input: AdminPublicModelCreateInput): Promise<AdminPublicModelResponse> {
+    return api<AdminPublicModelResponse>("/api/admin/public-models", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updatePublicModel(
+    id: string,
+    input: AdminPublicModelUpdateInput,
+  ): Promise<AdminPublicModelResponse> {
+    return api<AdminPublicModelResponse>(
+      `/api/admin/public-models/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  deletePublicModel(id: string): Promise<AdminEntityDeleteResponse> {
+    return api<AdminEntityDeleteResponse>(`/api/admin/public-models/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   },
 };
 

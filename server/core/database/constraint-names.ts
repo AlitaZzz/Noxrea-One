@@ -7,3 +7,12 @@
 
 /** users.username @unique（迁移 20261015061549_baseline） */
 export const USERS_USERNAME_KEY = "users_username_key";
+
+/** channel_models.(channel_id, upstream_model_key) @unique（迁移 20261220070419_admin-channels-models） */
+export const CHANNEL_MODELS_CHANNEL_UPSTREAM_KEY = "channel_models_channel_id_upstream_model_key_key";
+
+/** public_models.code @unique（迁移 20261220070419_admin-channels-models） */
+export const PUBLIC_MODELS_CODE_KEY = "public_models_code_key";
+
+/** model_options (model_id, lower(name)) 函数唯一索引（迁移 20261220070419_admin-channels-models） */
+export const MODEL_OPTIONS_MODEL_LOWER_NAME_KEY = "model_options_model_id_lower_name_key";

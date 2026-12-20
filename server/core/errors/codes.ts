@@ -309,6 +309,32 @@ export const ERROR_CODES = [
   "admin.prompt_template_group_in_use",
   /** 功能提示词不存在 */
   "admin.prompt_feature_prompt_not_found",
+  /** 渠道不存在 */
+  "admin.channel_not_found",
+  /** 渠道下仍有被执行的线路引用的渠道模型，不可删除 */
+  "admin.channel_in_use",
+  /** 拉取上游模型目录失败 */
+  "admin.channel_catalog_failed",
+  /** 渠道模型不存在 */
+  "admin.channel_model_not_found",
+  /** 渠道模型仍被执行线路引用，不可移出或删除 */
+  "admin.channel_model_in_use",
+  /** 同一渠道下已存在相同上游模型 ID 的渠道模型 */
+  "admin.channel_model_key_conflict",
+  /** 渠道模型已绑定执行线路，不可变更能力 */
+  "admin.channel_model_capability_locked",
+  /** 对外模型不存在 */
+  "admin.public_model_not_found",
+  /** 对外模型编码已存在 */
+  "admin.public_model_code_conflict",
+  /** 同一对外模型下前台选项名称重复（大小写不敏感） */
+  "admin.public_model_option_conflict",
+  /** 对外模型存在执行线路，不可变更能力 */
+  "admin.public_model_capability_locked",
+  /** 同一对外模型中同一渠道模型只能绑定一条执行线路 */
+  "admin.route_model_conflict",
+  /** 执行线路绑定的渠道模型不存在或能力与对外模型不一致 */
+  "admin.route_capability_mismatch",
 
   // ── 认证 ──
   /** 未携带登录凭证 */

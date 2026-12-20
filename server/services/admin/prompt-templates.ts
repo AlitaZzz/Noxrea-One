@@ -31,12 +31,10 @@ import {
   type BilingualPromptText,
 } from "@server/services/canvas/feature-prompts";
 import { writeAdminAuditTx } from "./audit";
+import type { AdminWriteContext } from "./context";
 import { AdminError } from "./errors";
 
-export interface AdminWriteContext {
-  operatorId: number;
-  ip: string | null;
-}
+export type { AdminWriteContext } from "./context";
 
 export type AdminBilingualText = BilingualPromptText;
 

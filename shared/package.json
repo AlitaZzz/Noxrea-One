@@ -59,6 +59,10 @@
       "types": "./admin.ts",
       "default": "./admin.ts"
     },
+    "./channels": {
+      "types": "./channels.ts",
+      "default": "./channels.ts"
+    },
     "./upload": {
       "types": "./upload.ts",
       "default": "./upload.ts"

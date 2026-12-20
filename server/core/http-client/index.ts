@@ -128,7 +128,9 @@ function withBodyWatchdog(
 /** 带完整生命周期超时的 fetch，支持可选的系统代理 */
 export async function fetchWithTimeout(
   url: string,
-  options: RequestInit & {
+  // 排除 RequestInit 自带的 dispatcher（来自 Node 全局 fetch 的 undici-types 类型，
+  // 与项目依赖的 undici 包类型不一致）；自定义代理 dispatcher 统一走下方显式字段
+  options: Omit<RequestInit, "dispatcher"> & {
     timeoutMs?: number;
     scene?: HttpTimeoutScene;
     dispatcher?: unknown;

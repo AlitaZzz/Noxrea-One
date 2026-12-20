@@ -19,6 +19,15 @@ import type {
   AdminTaskUpstreamMode,
   AdminUserStatus,
 } from "@leosa/shared/admin";
+import type {
+  ChannelCapability,
+  ChannelCatalogEntry,
+  ChannelHeader,
+  ChannelModelRecord,
+  ChannelRecord,
+  PublicModelRecord,
+  PublicOptionInput,
+} from "@leosa/shared/channels";
 import type { PromptIconKey, PromptOutputType, PromptSurface } from "@leosa/shared/prompt-catalog";
 
 export type {
@@ -560,4 +569,67 @@ export interface AdminFeaturePromptsResponse {
 
 export interface AdminFeaturePromptResponse {
   prompt: AdminFeaturePromptItem;
+}
+
+// ── 渠道与模型（specs/platform/admin-channels-models.md） ──
+
+export interface AdminChannelCreateInput {
+  name: string;
+  baseUrl: string;
+  apiKey?: string;
+  enabled?: boolean;
+  proxyUrl?: string;
+  headers?: ChannelHeader[];
+}
+
+export interface AdminChannelUpdateInput {
+  name: string;
+  baseUrl: string;
+  /** 留空保持原值 */
+  apiKey?: string;
+  enabled: boolean;
+  proxyUrl: string;
+  headers: ChannelHeader[];
+}
+
+export interface AdminChannelResponse {
+  channel: ChannelRecord;
+}
+
+export interface AdminChannelCatalogRefreshResponse {
+  catalog: ChannelCatalogEntry[];
+  catalogSyncedAt: string;
+}
+
+export interface AdminCatalogSelectionResponse {
+  added: ChannelModelRecord[];
+  removedIds: string[];
+}
+
+export interface AdminChannelModelResponse {
+  channelModel: ChannelModelRecord;
+}
+
+export interface AdminPublicModelCreateInput {
+  code: string;
+  name: string;
+  capability: ChannelCapability;
+  enabled?: boolean;
+  description?: string;
+}
+
+export interface AdminPublicModelUpdateInput {
+  name: string;
+  capability: ChannelCapability;
+  enabled: boolean;
+  description: string;
+  options: PublicOptionInput[];
+}
+
+export interface AdminPublicModelResponse {
+  publicModel: PublicModelRecord;
+}
+
+export interface AdminEntityDeleteResponse {
+  id: string;
 }

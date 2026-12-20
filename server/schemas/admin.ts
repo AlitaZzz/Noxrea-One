@@ -28,6 +28,7 @@ import {
   normalizePromptPlacements,
   promptMenuPlacementViolation,
 } from "@leosa/shared/prompt-catalog";
+import { MODEL_CAPABILITIES } from "@leosa/shared/channels";
 import { z } from "zod";
 
 import { strictPositiveIntQuerySchema } from "@server/schemas/primitives";
@@ -165,4 +166,87 @@ export const adminPromptTemplateGroupSchema = z.object({
 
 export const adminFeaturePromptUpdateSchema = z.object({
   template: z.string().refine((value) => value.trim().length > 0),
+});
+
+// ── 渠道与模型（specs/platform/admin-channels-models.md 规则 5–7、9） ──
+// 仅约束传输形态；字段长度 / 取值域 / 结构约束由共享校验函数在服务层复核（失败统一 422）。
+
+const channelCapabilitySchema = z.enum(MODEL_CAPABILITIES);
+
+const channelHeaderInputSchema = z.object({
+  name: z.string(),
+  value: z.string(),
+});
+
+export const adminChannelCreateSchema = z.object({
+  name: z.string(),
+  baseUrl: z.string(),
+  apiKey: z.string().optional(),
+  enabled: z.boolean().optional(),
+  proxyUrl: z.string().optional(),
+  headers: z.array(channelHeaderInputSchema).optional(),
+});
+
+export const adminChannelUpdateSchema = z.object({
+  name: z.string(),
+  baseUrl: z.string(),
+  apiKey: z.string().optional(),
+  enabled: z.boolean(),
+  proxyUrl: z.string(),
+  headers: z.array(channelHeaderInputSchema),
+});
+
+export const adminCatalogSelectionSchema = z.object({
+  protocols: z.record(z.string(), z.string()).optional(),
+  add: z.array(
+    z.object({
+      key: z.string(),
+      capability: channelCapabilitySchema,
+    }),
+  ),
+  remove: z.array(z.string()),
+});
+
+export const adminChannelModelSaveSchema = z.object({
+  upstreamModelKey: z.string(),
+  capability: channelCapabilitySchema,
+  protocol: z.string(),
+  enabled: z.boolean(),
+  paramSchema: z.unknown(),
+  videoModes: z.unknown().optional(),
+  executionConfig: z.unknown(),
+});
+
+export const adminPublicModelCreateSchema = z.object({
+  code: z.string(),
+  name: z.string(),
+  capability: channelCapabilitySchema,
+  enabled: z.boolean().optional(),
+  description: z.string().optional(),
+});
+
+const publicRouteInputSchema = z.object({
+  id: z.string().optional(),
+  channelModelId: z.string(),
+  priority: z.number(),
+  weight: z.number(),
+  enabled: z.boolean(),
+});
+
+const publicOptionInputSchema = z.object({
+  id: z.string().optional(),
+  name: z.string(),
+  description: z.string(),
+  tags: z.array(z.string()),
+  sortOrder: z.number(),
+  enabled: z.boolean(),
+  routes: z.array(publicRouteInputSchema),
+});
+
+export const adminPublicModelUpdateSchema = z.object({
+  name: z.string(),
+  capability: channelCapabilitySchema,
+  enabled: z.boolean(),
+  description: z.string(),
+  options: z.array(publicOptionInputSchema),
 });

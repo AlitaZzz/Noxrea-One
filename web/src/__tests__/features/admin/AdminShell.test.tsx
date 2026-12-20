@@ -151,6 +151,7 @@ describe("AdminShell", () => {
     ["/admin/tasks", "资源", "生成任务"],
     ["/admin/storage", "资源", "存储与文件"],
     ["/admin/settings", "配置", "系统设置"],
+    ["/admin/channels", "配置", "渠道与模型"],
     ["/admin/prompt-templates", "配置", "提示词模板"],
   ])("顶栏面包屑在 %s 显示分组 %s 与当前页 %s", (pathname, group, page) => {
     mocks.pathname = pathname;
@@ -186,11 +187,16 @@ describe("AdminShell", () => {
       "/admin/storage",
     );
     const settingsLink = screen.getByRole("link", { name: "系统设置" });
+    const channelsLink = screen.getByRole("link", { name: "渠道与模型" });
     const promptTemplatesLink = screen.getByRole("link", { name: "提示词模板" });
     expect(settingsLink).toHaveAttribute("href", "/admin/settings");
+    expect(channelsLink).toHaveAttribute("href", "/admin/channels");
     expect(promptTemplatesLink).toHaveAttribute("href", "/admin/prompt-templates");
     expect(
-      settingsLink.compareDocumentPosition(promptTemplatesLink) &
+      settingsLink.compareDocumentPosition(channelsLink) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      channelsLink.compareDocumentPosition(promptTemplatesLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(activeLink).toHaveAttribute("aria-current", "page");
