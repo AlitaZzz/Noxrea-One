@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   findMany: vi.fn(),
   findUnique: vi.fn(),
+  createUpstreamRequest: vi.fn(),
+  deleteManyUpstreamRequests: vi.fn(),
+  withTransaction: vi.fn(),
   logEvent: vi.fn(),
 }));
 
@@ -24,6 +27,9 @@ vi.mock("@server/core/database/client", () => ({
     },
   },
 }));
+vi.mock("@server/core/database/transaction", () => ({
+  withTransaction: mocks.withTransaction,
+}));
 vi.mock("@server/core/logger/utils", () => ({
   logEvent: mocks.logEvent,
   errText: (err: unknown) => String(err),
@@ -36,6 +42,7 @@ import {
   claimPendingTask,
   acceptUpstreamTask,
   takeSubmissionGate,
+  releaseUnsentSubmission,
   takeOverInterruptedTask,
   deferPollTick,
   findReconcileCandidates,
@@ -86,6 +93,17 @@ beforeEach(() => {
   mocks.update.mockResolvedValue(makeRow());
   mocks.findMany.mockResolvedValue([]);
   mocks.findUnique.mockResolvedValue(null);
+  mocks.createUpstreamRequest.mockResolvedValue({});
+  mocks.deleteManyUpstreamRequests.mockResolvedValue({ count: 1 });
+  mocks.withTransaction.mockImplementation((fn: (tx: unknown) => Promise<unknown>) =>
+    fn({
+      generationTask: { updateMany: mocks.updateMany },
+      generationTaskUpstreamRequest: {
+        create: mocks.createUpstreamRequest,
+        deleteMany: mocks.deleteManyUpstreamRequests,
+      },
+    })
+  );
 });
 
 describe("touchTaskHeartbeat", () => {
@@ -165,10 +183,20 @@ describe("acceptUpstreamTask（异步受理落库）", () => {
 });
 
 describe("takeSubmissionGate（提交闸门）", () => {
-  it("命中 → not_sent 置 in_flight，谓词含所有权令牌与闸门状态", async () => {
+  const UPSTREAM_REQUEST = {
+    attemptIndex: 0,
+    method: "POST",
+    url: "https://up.test/v1/images/generations",
+    body: { model: "img-a", prompt: "a cat", size: "1024x1024" },
+  };
+
+  it("命中 → 同一事务内 not_sent 置 in_flight 并插入请求记录，谓词含所有权令牌与闸门状态", async () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
 
-    await expect(takeSubmissionGate("task-1", STARTED_AT)).resolves.toBe(true);
+    await expect(
+      takeSubmissionGate("task-1", STARTED_AT, UPSTREAM_REQUEST)
+    ).resolves.toBe(true);
+    expect(mocks.withTransaction).toHaveBeenCalledTimes(1);
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: {
         id: "task-1",
@@ -178,12 +206,61 @@ describe("takeSubmissionGate（提交闸门）", () => {
       },
       data: { submissionState: "in_flight", updatedAt: expect.any(Date) },
     });
+    expect(mocks.createUpstreamRequest).toHaveBeenCalledWith({
+      data: { taskId: "task-1", ...UPSTREAM_REQUEST },
+    });
+    expect(mocks.updateMany.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.createUpstreamRequest.mock.invocationCallOrder[0]!
+    );
   });
 
-  it("未命中（已失权或闸门已被占）→ false", async () => {
+  it("未命中（已失权或闸门已被占）→ false，不插入请求记录", async () => {
     mocks.updateMany.mockResolvedValue({ count: 0 });
 
-    await expect(takeSubmissionGate("task-1", STARTED_AT)).resolves.toBe(false);
+    await expect(
+      takeSubmissionGate("task-1", STARTED_AT, UPSTREAM_REQUEST)
+    ).resolves.toBe(false);
+    expect(mocks.createUpstreamRequest).not.toHaveBeenCalled();
+  });
+
+  it("请求记录插入失败时错误上抛（事务回滚由真实库测试覆盖）", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.createUpstreamRequest.mockRejectedValue(new Error("insert failed"));
+
+    await expect(
+      takeSubmissionGate("task-1", STARTED_AT, UPSTREAM_REQUEST)
+    ).rejects.toThrow("insert failed");
+  });
+});
+
+describe("releaseUnsentSubmission（闸门后未发送回退）", () => {
+  it("命中 → in_flight 回退 not_sent 并删除同尝试请求记录", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(releaseUnsentSubmission("task-1", STARTED_AT, 2)).resolves.toBe(true);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "task-1",
+        status: "processing",
+        startedAt: STARTED_AT,
+        submissionState: "in_flight",
+        upstreamTaskId: null,
+      },
+      data: { submissionState: "not_sent", updatedAt: expect.any(Date) },
+    });
+    expect(mocks.deleteManyUpstreamRequests).toHaveBeenCalledWith({
+      where: { taskId: "task-1", attemptIndex: 2 },
+    });
+    expect(mocks.updateMany.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.deleteManyUpstreamRequests.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("所有权丢失 / 状态不匹配（count 为 0）→ false 且不删除请求记录", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(releaseUnsentSubmission("task-1", STARTED_AT, 0)).resolves.toBe(false);
+    expect(mocks.deleteManyUpstreamRequests).not.toHaveBeenCalled();
   });
 });
 

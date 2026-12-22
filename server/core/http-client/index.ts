@@ -29,7 +29,7 @@ function getSceneTimeout(scene: HttpTimeoutScene): number {
 
 /**
  * 统一超时错误：name=TimeoutError + undici 风格 code，
- * 上层（sync-fetch 的失败分类、download 的可重试判定）据此识别超时而无需感知本模块的定时器实现。
+ * 上层失败分类与 download 的可重试判定据此识别超时而无需感知本模块的定时器实现。
  */
 export class HttpTimeoutError extends Error {
   readonly code: string;

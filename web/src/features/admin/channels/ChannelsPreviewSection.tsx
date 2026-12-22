@@ -119,7 +119,8 @@ function activePreviewVideoMode(videoModes: VideoModes | null, wanted: string): 
 
 /** 前台预览（只读模拟用户侧模型选择器、参数表单与调用解析）。 */
 export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapshot }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
   const [capability, setCapability] = useState<ChannelCapability>("image");
   const [selections, setSelections] = useState<
     Partial<Record<ChannelCapability, { modelId: string; optionId: string }>>
@@ -220,7 +221,7 @@ export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapsho
       const cm = channelModelById(snapshot, item.channelModelId);
       if (!cm) continue;
       const ch = channelById(snapshot, cm.channelId);
-      const coverage = coverageForChannelModel(cm);
+      const coverage = coverageForChannelModel(cm, locale);
       if (!coverage.complete) {
         warnings.push(
           `${ch ? ch.name : String(t("admin.channels.common.unknownChannel"))} · ${cm.upstreamModelKey} ${t("admin.channels.preview.unmapped", { names: coverage.missing.map((field) => field.label || field.key).join("、") })}`,
@@ -559,7 +560,7 @@ export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapsho
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                         <dt className="shrink-0 text-muted-foreground">{t("admin.channels.preview.rowCapability")}</dt>
                         <dd className="min-w-0 text-right break-words">
-                          {capabilitySummaryText(t, derived, model.capability)}
+                          {capabilitySummaryText(t, derived, model.capability, locale)}
                         </dd>
                       </div>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">

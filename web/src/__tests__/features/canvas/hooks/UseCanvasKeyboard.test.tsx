@@ -91,7 +91,6 @@ afterEach(cleanup);
 // 快捷键需要页面注入的 ports（`?` 打开快捷键说明）；其余能力用 no-op 满足契约。
 const ports = {
   onOpenAssets: vi.fn(),
-  onOpenSettings: vi.fn(),
   onOpenShortcuts: vi.fn(),
   onOpenDirector: vi.fn(),
 };

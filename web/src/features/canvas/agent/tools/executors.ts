@@ -11,6 +11,14 @@
  */
 "use client";
 
+import {
+  IMAGE_AUTO_RATIO,
+  liveVideoModeKeys,
+  parameterFieldsOf,
+  resolveDisplayVideoMode,
+  videoMaterialCounts,
+} from "@leosa/shared/channels";
+
 import { getCanvasAgentRuntime } from "@/features/canvas/agent/Runtime";
 import { serializeCanvasState } from "@/features/canvas/agent/tools/canvas-state";
 import type { AgentToolCall, AgentToolResult } from "@/features/canvas/agent/types";
@@ -32,7 +40,7 @@ import { isGroupNode, memberParentId } from "@/features/canvas/shared/group-memb
 import { resolveModelKey } from "@/features/canvas/shared/last-model";
 import { modelsForCapability } from "@/features/canvas/shared/model-catalog";
 import { applyRatioToNode, ratioToNodeSize } from "@/features/canvas/shared/ratio-size";
-import { allowedRefModesFor, resolveRefMode } from "@/features/canvas/shared/ref-modes";
+import { collectLiveRefs } from "@/features/canvas/shared/ref-order";
 import { applySelection } from "@/features/canvas/shared/selection";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
 import { computeTidyLayout } from "@/features/canvas/shared/tidy-layout";
@@ -45,7 +53,7 @@ import {
 import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode, ImageGenSettings, TextGenSettings, TextNodeData, VideoGenSettings } from "@/features/canvas/types";
 import { canConnect, NODE_TYPE, VALID_CONNECTION_OUTPUTS } from "@/lib/constants";
-import { useModelStore } from "@/lib/model-store";
+import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import type { ModelCapability } from "@/lib/types/models";
 
 // ── 工厂表 ──
@@ -159,7 +167,7 @@ function execCreateNode(args: ToolArgs): ExecOutcome {
   // connectTo 跟随各自节点收集：条目被跳过时 created 与 items 不再按序对齐，
   // 事后用 items[i] 反查会把连线接到错误的节点上
   const pendingConnects: Array<{ source: AnyNode; targets: string[] }> = [];
-  // params 同样延后处理：refMode 的合法范围取决于上游参考，须在连线表确定后统一应用
+  // params 同样延后处理：videoMode 的合法范围取决于上游参考，须在连线表确定后统一应用
   const pendingParams: Array<{ node: AnyNode; rawParams: Record<string, unknown>; index: number }> = [];
   const anchor = getViewportCenter();
   const lines: string[] = [];
@@ -257,7 +265,7 @@ function execCreateNode(args: ToolArgs): ExecOutcome {
     }
   }
 
-  // params 统一应用（连线表确定后）：refMode 合法范围取决于上游参考，
+  // params 统一应用（连线表确定后）：videoMode 合法范围取决于上游参考，
   // 同批次 connectTo 产生的连线以 ctx 传入参与推导；ratio 占位尺寸在此落定，供后续布局取 nodeSize
   if (pendingParams.length > 0) {
     const storeNow = useCanvasStore.getState();
@@ -331,7 +339,7 @@ function execCreateNode(args: ToolArgs): ExecOutcome {
 
 // ── agent 参数写入校验 ──
 
-/** 节点类型 → 模型参数 capability（与生成面板 findModelParams 取参一致） */
+/** 节点类型 → 模型参数 capability（与生成面板共用同一目录口径） */
 const NODE_PARAM_CAPABILITY: Partial<Record<CanvasNodeType, ModelCapability>> = {
   [NODE_TYPE.IMAGE]: "image",
   [NODE_TYPE.VIDEO]: "video",
@@ -345,22 +353,23 @@ const PROMPT_NODE_TYPES = new Set<CanvasNodeType>([
   NODE_TYPE.VIDEO,
 ]);
 
-/** 解析 "W:H" 为宽高比数值；"adaptive" 等非比例串返回 null（导出供测试锁定） */
+/** 解析 "W:H" 为宽高比数值；"adaptive" / "auto" 等非数字比例串返回 null（导出供测试锁定） */
 export function parseRatioValue(v: string): number | null {
+  if (v === IMAGE_AUTO_RATIO) return null;
   const m = /^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/.exec(v);
   return m && Number(m[2]) > 0 ? Number(m[1]) / Number(m[2]) : null;
 }
 
 /**
  * 校验 agent 传入的 params，返回 [可写入 genSettings 的字段, 给模型的提示行]。
- * 以当前生效模型（与面板同一回退链：modelKey → 最近使用 → 该能力第一个可用）的
- * 模型配置为唯一依据，两类参数：
- * - fields 白名单参数：有 options 的字段只接受合法档位，ratio 不匹配时选宽高比
- *   最接近的档位；无 options 的数值字段按 min/max 收敛；其余直接写入。
- * - capabilities 能力声明参数（当前仅 video 的 refMode）：合法值 = 模型声明选项
- *   ∩ 上游参考推导范围，收敛规则与视频面板共用 shared/ref-modes。
- * 校验不可进行（类型不支持 / 无模型 / 无参数配置）时返回空 patch 与说明行。
- * ctx 供 create_node 传入尚未落库的批次节点与连线（refMode 依赖同批次连线的上游参考）；
+ * 以当前生效选项（与面板同一回退链：modelKey → 最近使用 → 该能力目录首项）的
+ * 目录 schema / videoModes 为唯一依据：
+ * - 目录 schema 参数（ParamField.key）：有 options 的字段只接受合法档位，ratio 不匹配时
+ *   选宽高比最接近的档位；无 options 的数值字段按 min/max 收敛；其余直接写入。
+ * - videoMode（仅 video）：合法值 = 目录选项 videoModes 的 live 交集 ∩ 当前素材可用模式，
+ *   收敛规则与视频面板共用 @leosa/shared/channels（resolveDisplayVideoMode）。
+ * 校验不可进行（类型不支持 / 无模型 / 无参数与视频模式配置）时返回空 patch 与说明行。
+ * ctx 供 create_node 传入尚未落库的批次节点与连线（videoMode 依赖同批次连线的上游参考）；
  * 缺省时读当前画布状态。
  */
 function applyAgentParams(
@@ -372,37 +381,54 @@ function applyAgentParams(
   if (!capability) return [{}, ["该节点类型不支持设置生成参数"]];
   const gs = (node.data as { genSettings?: { modelKey?: string } } | undefined)?.genSettings;
 
-  const { providers, findModelParams } = useModelStore.getState();
-  const allModels = modelsForCapability(providers, capability);
+  const { models } = useModelCatalogStore.getState();
+  const allModels = modelsForCapability(models, capability);
   if (allModels.length === 0) return [{}, ["没有可用的生成模型，未设置参数"]];
 
   const key = resolveModelKey(gs?.modelKey, capability, allModels);
   const entry = allModels.find((m) => m.value === key) ?? allModels[0];
-  const modelParams = findModelParams(entry.providerId, entry.name, capability);
-  const fields = modelParams?.fields ?? [];
-  const refModeOptions = modelParams?.capabilities?.refMode?.options;
-  const hasRefMode = refModeOptions != null && refModeOptions.length > 0;
-  if (fields.length === 0 && !hasRefMode) return [{}, [`模型 ${entry.name} 无参数配置，未设置参数`]];
+  const fields = parameterFieldsOf(entry.schema);
+  const videoModes = capability === "video" ? entry.videoModes : null;
+  const liveModes = liveVideoModeKeys(videoModes);
+  const hasVideoModes = liveModes.length > 0;
+  if (fields.length === 0 && !hasVideoModes) {
+    return [{}, [`模型 ${entry.modelName} 无参数配置，未设置参数`]];
+  }
 
   const patch: Record<string, unknown> = {};
   const lines: string[] = [];
   for (const [name, raw] of Object.entries(params)) {
-    // 能力声明型参数：不在 fields 白名单，选项来自模型 capabilities 并结合上游参考收敛
-    if (name === "refMode") {
-      if (capability !== "video" || !hasRefMode) {
+    if (name === "videoMode") {
+      if (capability !== "video" || !hasVideoModes) {
         lines.push(`参数 ${name}：当前模型不支持，已跳过`);
         continue;
       }
       const refs = ctx ?? useCanvasStore.getState();
-      const allowed = allowedRefModesFor(node.id, refs.nodes, refs.edges);
+      const live = collectLiveRefs(refs.nodes, refs.edges, node.id);
+      const counts = videoMaterialCounts({
+        refImages: live.refOrder,
+        refVideos: live.refVideoOrder,
+        refAudios: live.refAudioOrder,
+      });
       const desired = typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined;
-      const { value, note } = resolveRefMode(desired, refModeOptions, allowed);
-      patch[name] = value;
-      if (note) lines.push(`参数 ${name}：${note}`);
-      else if (!desired) lines.push(`参数 ${name}：需要字符串，已用 ${value}`);
+      const value = resolveDisplayVideoMode(videoModes, desired, counts);
+      if (value === null) {
+        lines.push(`参数 ${name}：当前素材没有可用的视频模式，已跳过`);
+        continue;
+      }
+      patch.videoMode = value;
+      if (!desired) {
+        lines.push(`参数 ${name}：需要字符串，已用 ${value}`);
+      } else if (desired !== value) {
+        lines.push(
+          liveModes.includes(desired)
+            ? `参数 ${name}：当前上游参考不支持 ${desired}，已用 ${value}`
+            : `参数 ${name}：值 ${desired} 不支持，已用 ${value}`,
+        );
+      }
       continue;
     }
-    const field = fields.find((f) => f.name === name);
+    const field = fields.find((f) => f.key === name);
     if (!field) {
       lines.push(`参数 ${name}：当前模型不支持，已跳过`);
       continue;

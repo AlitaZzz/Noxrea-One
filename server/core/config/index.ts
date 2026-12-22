@@ -41,8 +41,6 @@ const configSchema = z.object({
   UPLOAD_DERIVED_BODY_MAX_MB: z.coerce.number().int().positive().default(1024),
   // 上传文件根目录（相对项目根，或绝对路径）
   UPLOAD_DIR: z.string().default("data/uploads"),
-  /** 资源目录（模型配置等 JSON 资源根目录），相对项目根或绝对路径；Docker 指向 /data/resources */
-  RESOURCES_DIR: z.string().default("server/resources"),
 
   // Dev escape
   ALLOW_INSECURE_SECRETS: z

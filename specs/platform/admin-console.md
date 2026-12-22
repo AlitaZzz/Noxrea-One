@@ -1,6 +1,6 @@
 # 管理后台（Admin Console）
 
-状态：已实现（2026-12-17 用户确认验收并更新状态；首期：概览 / 用户管理 / 系统设置，以及扩展：系统健康 / 生成任务 / 存储与文件（D12 / D13 / D15 / D16）均已实现并提交推送。决策 D1–D16 见「已确认决策」；后续版本「模型资源页」尚未立项；2026-12-18 同步配置组新增「提示词模板」页，其实现与契约见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)；2026-12-18 用户管理页审计根因修复及同类页面同步已由用户确认验收，并随 `f2958361` 提交推送，状态保持「已实现」；2026-12-20 管理后台原型「渠道与模型」页按三层链路与视频模式多选重构（仅原型与文档，未实现、不涉及业务代码与数据库，状态保持「已实现」）；同日再按能力拆分内置只读协议目录（OpenAI 图片 / 视频 / 文本已接入，火山方舟图片 / 视频规划中，端点键名与后端统一；仅原型与文档，状态保持「已实现」）；同日修复参考视频 / 参考音频映射行缺少上游字段输入的问题（按视频模式分派的映射列出全部使用该素材源的模式，content[] 参考素材行可填写 content 项字段名并按素材角色覆盖 role；仅原型与文档）；同日再按「前台能力归属渠道模型」修订：渠道模型承载并编辑前台参数 schema 与视频模式，对外模型只保留目录 / 前台选项 / 执行线路，同选项多线路能力取交集并提示差异，映射覆盖与请求预览按渠道模型自身配置（仅原型与文档，未修改业务代码与数据库，状态保持「已实现」）；同日再修订原型布局与交互（页头主操作与标题同行右对齐、1280 宽度下三张列表不横向溢出、三个抽屉的校验错误固定显示在标题下方、渠道模型抽屉「前台能力」计数与底部「收起参数」；仅原型与文档，未修改业务代码与数据库，状态保持「已实现」）；同日按用户指示正式立项「渠道与模型」，建立正式 Spec [admin-channels-models.md](admin-channels-models.md)（状态「待确认」，渠道与模型的产品规则、数据模型与接口契约以该 Spec 为准；尚未修改业务代码与数据库，本 Spec 状态保持「已实现」））
+状态：已实现（2026-12-17 用户确认验收并更新状态；首期：概览 / 用户管理 / 系统设置，以及扩展：系统健康 / 生成任务 / 存储与文件（D12 / D13 / D15 / D16）均已实现并提交推送。决策 D1–D16 见「已确认决策」；后续版本「模型资源页」尚未立项；2026-12-18 同步配置组新增「提示词模板」页，其实现与契约见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)；2026-12-18 用户管理页审计根因修复及同类页面同步已由用户确认验收，并随 `f2958361` 提交推送，状态保持「已实现」；2026-12-20 管理后台原型「渠道与模型」页按三层链路与视频模式多选重构（仅原型与文档，未实现、不涉及业务代码与数据库，状态保持「已实现」）；同日再按能力拆分内置只读协议目录（OpenAI 图片 / 视频 / 文本已接入，火山方舟图片 / 视频规划中，端点键名与后端统一；仅原型与文档，状态保持「已实现」）；同日修复参考视频 / 参考音频映射行缺少上游字段输入的问题（按视频模式分派的映射列出全部使用该素材源的模式，content[] 参考素材行可填写 content 项字段名并按素材角色覆盖 role；仅原型与文档）；同日再按「前台能力归属渠道模型」修订：渠道模型承载并编辑前台参数 schema 与视频模式，对外模型只保留目录 / 前台选项 / 执行线路，同选项多线路能力取交集并提示差异，映射覆盖与请求预览按渠道模型自身配置（仅原型与文档，未修改业务代码与数据库，状态保持「已实现」）；同日再修订原型布局与交互（页头主操作与标题同行右对齐、1280 宽度下三张列表不横向溢出、三个抽屉的校验错误固定显示在标题下方、渠道模型抽屉「前台能力」计数与底部「收起参数」；仅原型与文档，未修改业务代码与数据库，状态保持「已实现」）；同日按用户指示正式立项「渠道与模型」，建立正式 Spec [admin-channels-models.md](admin-channels-models.md)（状态「待确认」，渠道与模型的产品规则、数据模型与接口契约以该 Spec 为准；尚未修改业务代码与数据库，本 Spec 状态保持「已实现」）；2026-12-21 渠道与模型页 `/admin/channels` 已按 [admin-channels-models.md](admin-channels-models.md) 实现并加入配置组导航、旧模型资源页已下线删除，规则、实现与验收进度见该 Spec（当前工作区未提交，待用户验收），本 Spec 状态保持「已实现」）
 
 ## 目标
 
@@ -40,16 +40,16 @@
 
 后续版本（入口不加入导航）：
 
-- 渠道与模型 `/admin/channels`：2026-12-20 原型新增入口（配置组），按「渠道 → 渠道模型 → 对外模型 / 前台选项 / 执行线路」链路重构；产品规则、数据模型与接口契约见 [admin-channels-models.md](admin-channels-models.md)（状态「待确认」，尚未实现、暂不加入正式导航），原型位于 `.claude/admin-console-prototype/` 作为页面设计参考；前台预览为页内第 4 步，不单独设入口。
-- 模型资源页 `/admin/resources`：`server/resources/*.json`（模型 UI、供应商预设）只读展示。
+- 渠道与模型 `/admin/channels`（配置组）：2026-12-21 已实现并加入正式导航（位于系统设置之后、提示词模板之前），按「渠道 → 渠道模型 → 对外模型 / 前台选项 / 执行线路」链路组织；产品规则、数据模型与接口契约见 [admin-channels-models.md](admin-channels-models.md)（工作区未提交，待用户验收）；前台预览为页内第 4 步，不单独设入口。
+- 模型资源页 `/admin/resources`：已随阶段 B 下线并删除，不再提供入口或后续版本。
 
 ## 非目标
 
 - 不引入计费、充值、兑换码、推广、支付、公告、插件市场、MCP、电商 Agent、邮件服务、登录日志等参考项目（open-ai-canvas-main）中存在、但 NoxreaOne 当前没有对应业务域的功能。
 - 不改变现有用户端（画布 / 项目 / 设置弹窗）的视觉与交互（唯一例外：账号菜单新增仅管理员可见的「管理后台」项）。
-- 首期不改变 `model_providers` 按用户归属的现状，也不引入平台级「渠道与模型」的数据模型或接口；平台级「渠道与模型」已于 2026-12-20 立项并建立正式 Spec [admin-channels-models.md](admin-channels-models.md)（状态「待确认」，尚未实现；用户端生成链路切换的安排见该 Spec 的范围与待确认事项）。
+- 首期不改变 `model_providers` 按用户归属的现状，也不引入平台级「渠道与模型」的数据模型或接口；平台级「渠道与模型」已于 2026-12-20 立项并建立正式 Spec [admin-channels-models.md](admin-channels-models.md)，现已按该 Spec 实现并切换用户端生成链路（工作区未提交，待用户验收）。
 - 不迁移 `system_settings` 现有存储结构，不调整注册表键名与校验规则（可为密钥字段与数值约束新增元数据，见「技术影响」）。
-- 系统健康已按 D12 / D13 纳入；生成任务页已按 D15 纳入（只读，不提供任务取消 / 重试 / 删除）；存储与文件页已按 D16 纳入（只读观测，不提供立即运行审计 / GC、修改策略、删除对象或迁移后端等写操作，破坏性清理与迁移保持 CLI）；模型资源页尚未立项（见「范围·后续版本」）。系统健康页不提供清理缓存、调整并发上限等写操作，也不托管告警规则。
+- 系统健康已按 D12 / D13 纳入；生成任务页已按 D15 纳入（只读，不提供任务取消 / 重试 / 删除）；存储与文件页已按 D16 纳入（只读观测，不提供立即运行审计 / GC、修改策略、删除对象或迁移后端等写操作，破坏性清理与迁移保持 CLI）；模型资源页已随阶段 B 下线并删除（见「范围·后续版本」）。系统健康页不提供清理缓存、调整并发上限等写操作，也不托管告警规则。
 - 不建立独立 admin 设计系统或 token 防火墙（已确认，D9）：管理端沿用现有 shadcn neutral 组件与设计 token，仅通过独立路由组布局与导航做结构隔离。
 - 不提供管理员在后台查看 / 设置用户密码或重置密码（已确认，D8）：后台仅可吊销会话；密码修改由用户本人在账号设置完成（校验旧密码）；忘记密码的恢复不在后台范围（运维离线处理）；面向用户的密码自助找回（已验证邮箱的一次性重置链接 / 验证码）另立 Spec，不属于本管理后台。
 
@@ -66,8 +66,7 @@
 - 存储配额（[server/services/storage/quota.ts](../../server/services/storage/quota.ts)）：仅全局默认 `storage.quota.default_mb`（0 = 不限量），无按用户覆盖；[storage-user-quota.md](../storage/storage-user-quota.md) 规则 2「配额值承载（已确认决策 2）」预留了 `users.quota_bytes BIGINT NULL`（NULL = 跟随全局，`COALESCE(user, global)`）形状并注明「实现与写入口随管理端阶段交付」，当前未迁移该列。
 - 密码与凭证（[server/services/user/change-password.ts](../../server/services/user/change-password.ts)、[server/http/routes/auth.ts](../../server/http/routes/auth.ts)）：密码以 bcrypt 哈希存储；用户改密只能经账号设置（校验旧密码）完成，改密后递增 `tokenVersion` 并经 `invalidateAuthSnapshot` 使旧令牌立即失效；不存在任何密码重置 / 找回接口或脚本；`User.emailVerifiedAt` 字段存在但邮箱验证流程尚未落地（schema 注释：email「不用于登录或找回密码」）。
 - 维护命令：`npm run storage:provider-check` / `storage:audit` / `storage:gc` / `storage:migrate` / `storage:purge-legacy-*`。
-- 模型资源：`server/resources/model-ui.json`、`provider-presets.json`（4 个预设：Exellome / APIMart / Agnes / FHL），按文件修改时间热更新。提示词模板与功能提示词已改为 PostgreSQL 存储（迁移播种，见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md) 规则 1「数据模型、迁移播种与内置保护」），不属于模型资源页。
-- 服务端现有路由（`server/http/routes/`）中没有任何 `/api/admin/*` 接口。
+- 模型资源（现状盘点已同步）：原 `server/resources/model-ui.json`、`provider-presets.json` 及模型资源页 `/admin/resources` 已随 [admin-channels-models.md](admin-channels-models.md) 阶段 B 下线并删除，渠道 / 渠道模型 / 对外模型改由管理后台 `/admin/channels` 配置（PostgreSQL）；提示词模板与功能提示词同样为 PostgreSQL 存储（迁移播种，见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md) 规则 1「数据模型、迁移播种与内置保护」）。
 - 网关（[nginx.conf](../../nginx.conf)）：只按 `/api/` 与 `/` 分流到 api / web，`location /` 覆盖 `/admin`，`location /api/` 覆盖 `/api/admin/*`；后台不涉及网关改动。
 - 前端技术栈：Next.js 16 + React 19 + Tailwind CSS 4 + shadcn（radix-vega / neutral，`web/components.json`），根布局挂载 `CachedUserProvider`、`AppProviders`、`I18nProvider`，`(app)/layout.tsx` 负责会话恢复与语言同步。
 
@@ -106,14 +105,13 @@
 | 扩展（D16） | 资源 | 存储与文件 | `/admin/storage` | 新增只读接口 `GET /api/admin/storage`：`file_objects` 聚合与 Top 用户用量、`media_renditions` 状态统计与近期失败、运行后端与本地磁盘、GC 状态与存储 / 回收策略摘要；仅只读，无写操作 |
 | 首期 | 配置 | 系统设置 | `/admin/settings` | 63 个注册表键的分组读写（新增 admin 读写接口 + 跨项校验；保存即热更新、重启生效键逐键标注；写审计） |
 | 2026-12-18 新增 | 配置 | 提示词模板 | `/admin/prompt-templates` | 画布模板、全局分组与功能提示词正文管理（PostgreSQL 存储；写审计；契约见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)） |
-| 2026-12-20 立项（待确认，未实现） | 配置 | 渠道与模型 | `/admin/channels` | 见 [admin-channels-models.md](admin-channels-models.md)（渠道 → 渠道模型 → 对外模型 / 前台选项 / 执行线路；数据模型、接口契约与页面规则以该 Spec 为准） |
-| 后续 | 配置 | 模型资源 | `/admin/resources` | `server/resources/*.json` 只读摘要（仅模型 UI 与供应商预设） |
+| 2026-12-21 已实现（工作区未提交，待验收） | 配置 | 渠道与模型 | `/admin/channels` | 见 [admin-channels-models.md](admin-channels-models.md)（渠道 → 渠道模型 → 对外模型 / 前台选项 / 执行线路；数据模型、接口契约与页面规则以该 Spec 为准） |
 
-首期导航包含「概览 / 用户管理 / 系统设置」三个入口；系统健康于 2026-12-17 按 D12 实现并加入运营组导航（展示范围按 D13 调整）；生成任务页按 D15 实现并加入资源组导航（位于用户管理之后）；存储与文件页按 D16 实现并加入资源组导航（位于生成任务之后）；提示词模板页于 2026-12-18 加入配置组导航（位于系统设置之后，详见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)）；审计日志页于 2026-12-20 加入运营组导航（位于概览之后、系统健康之前，详见 [admin-audit-log-viewer.md](admin-audit-log-viewer.md)）；「渠道与模型」为 2026-12-20 原型新增入口（原型配置组，位于系统设置之后、提示词模板之前；原型中「前台预览」不单独设入口，作为该页步骤条第 4 步），已建立正式 Spec [admin-channels-models.md](admin-channels-models.md)（状态「待确认」），尚未实现、暂不加入正式导航；模型资源入口在对应版本实现后再加入导航。原型页保留作为页面设计参考。
+首期导航包含「概览 / 用户管理 / 系统设置」三个入口；系统健康于 2026-12-17 按 D12 实现并加入运营组导航（展示范围按 D13 调整）；生成任务页按 D15 实现并加入资源组导航（位于用户管理之后）；存储与文件页按 D16 实现并加入资源组导航（位于生成任务之后）；提示词模板页于 2026-12-18 加入配置组导航（位于系统设置之后，详见 [prompt-template-catalog.md](../canvas/prompt-template-catalog.md)）；审计日志页于 2026-12-20 加入运营组导航（位于概览之后、系统健康之前，详见 [admin-audit-log-viewer.md](admin-audit-log-viewer.md)）；渠道与模型页于 2026-12-21 按 [admin-channels-models.md](admin-channels-models.md) 实现并加入配置组导航（位于系统设置之后、提示词模板之前；前台预览为页内第 4 步，不单独设入口；工作区未提交，待用户验收）；模型资源入口已随阶段 B 删除，不再纳入导航。 `.claude/admin-console-prototype/` 保留作为页面设计参考。
 
 ### 渠道与模型页（正式 Spec：[admin-channels-models.md](admin-channels-models.md)）
 
-2026-12-20 原型的信息架构、业务规则、数据模型与接口契约已迁入 [admin-channels-models.md](admin-channels-models.md)（状态「待确认」），本节不再重复定义；原型文件 `.claude/admin-console-prototype/` 保留作为页面设计参考。该页尚未实现，正式导航暂不加入。
+2026-12-20 原型的信息架构、业务规则、数据模型与接口契约已迁入 [admin-channels-models.md](admin-channels-models.md)，本节不再重复定义；该页已于 2026-12-21 按 Spec 实现并加入正式导航（工作区未提交，待用户验收），状态与验收进度以该 Spec 为准；原型文件 `.claude/admin-console-prototype/` 保留作为页面设计参考。
 
 ## 业务规则（已确认）
 
@@ -151,11 +149,11 @@
     - 时间范围：`range = all | today | 7 | 30`，按 `createdAt` 及 UTC 自然日窗口（与概览一致：`today` 为 UTC 今日 00:00 起；`7` / `30` 为含今日的最近 7 / 30 个 UTC 日；`all` 不设下界）。
     - 列表与筛选：`GET /api/admin/tasks`，服务端分页与筛选；查询参数 `page`（≥1，默认 1）、`pageSize`（1–100，默认 20）、`search`（去首尾空白，≤100 字符）、`status`、`type`、`range`；搜索不区分大小写匹配任务 ID、提示词、模型、用户 `username` / `displayName`；排序固定 `createdAt DESC, id DESC`；列表项只返回摘要 `id、username、type、model、status、retryCount、promptPreview（空白折叠并截断为最多 120 字符 + …）、createdAt、startedAt、completedAt`，不返回提示词全文、`config`、参考素材与结果。
     - 状态统计：`GET /api/admin/tasks/summary`，参数 `search`、`type`、`range`（不含 `status`，状态分布不随单状态筛选归零）；返回 `generatedAt`、`total`、`byStatus`（五种已登记状态计数，缺省 0）与 `failureCodes`（仅 `status = failed` 的任务按 `errorCode` 聚合，`null` 表示未分类，按 count 降序、code 升序、null 在后，最多 `ADMIN_FAILURE_CODE_LIMIT` = 10 项，界面标题参数化显示该上限）；`total` 取筛选范围内全部状态行（含未登记的历史 / 未知状态），与列表接口 `total` 口径一致，未知状态不进入 `byStatus` 分解；分页与 `status` 不影响统计。失败分类在界面展示管理后台本地化短标签（`admin.tasks.failure.<去掉 generation. 前缀后的 code>`，例如「提交结果不确定」），未收录或非 `generation.` 命名空间的码回退原始 code；已收录码的标签提供 Tooltip 显示原始 code，未分类直接显示「未分类」。列表与统计共用同一筛选条件构造器，避免口径漂移。
-    - 详情：`GET /api/admin/tasks/:id`（`:id` 去空白后 1–128 字符，否则 422；不存在返回 404 `admin.task_not_found`）；返回只读快照 `id、username、displayName、nodeId、type、model、protocol、prompt、config（解析后对象）、refImages / refAudios / refVideos（解析后 key 数组）、resultUrls（存储 key 数组，不签发访问 URL）、resultText、status、error、errorCode、retryCount、upstreamMode、upstreamTaskId、nextPollAt、asyncPollRoundAttempts、startedAt、completedAt、createdAt、updatedAt`；`upstreamMode` 为查询时派生字段（不落库）：`upstreamTaskId` 非空 → `async`（上游已受理异步任务，含终态与重入队等待）；否则 `status = completed` → `sync`（同步返回）；其余 → `unknown`（未提交、同步等待或未进入异步受理即失败 / 取消，无法判定）；`asyncPollRoundAttempts` 取库中当轮轮询计数（重入队时归零，不代表任务累计轮询次数）；不返回用户 email、密码哈希等账号字段，不返回任何供应商密钥；内部提交闸门 `submissionState` 不返回（提交后恒为 `in_flight`，不代表任务当前状态）。
-    - 详情展示：失败任务显示失败分类（已知 `generation.` 码显示本地化短标签并以弱化等宽字样保留原始 `errorCode` 供核对，未知码回退原文，空值显示未分类；存在 `error.${errorCode}` 翻译时另显示本地化说明）与 `error` 原文；提示词与配置 JSON 使用保留空白、可滚动的只读代码块；参考素材与结果按 key 原文列出，无结果时按状态给出空态文案；任务状态仅在抽屉标题旁以任务状态徽章展示，概览不重复展示状态；概览字段含上游调用方式（同步返回 / 异步轮询 / 未确定）、创建 / 本轮开始 / 完成 / 更新时间、本轮耗时、上游任务 ID、重试次数、本轮异步轮询次数与下次轮询时间；本轮异步轮询次数仅异步轮询展示数值、其余显示 `—`；下次轮询时间仅在异步轮询且 `status = processing` 时展示，其余显示 `—`（`nextPollAt` 在终态写入与重入队 `pending` 时均清空，界面仍按状态门控以兼容历史数据）。
+    - 详情：`GET /api/admin/tasks/:id`（`:id` 去空白后 1–128 字符，否则 422；不存在返回 404 `admin.task_not_found`）；返回只读快照 `id、username、displayName、nodeId、type、model、protocol、prompt、config（解析后对象）、refImages / refAudios / refVideos（解析后 key 数组）、resultUrls（存储 key 数组，不签发访问 URL）、resultText、status、error、errorCode、retryCount、upstreamMode、upstreamTaskId、nextPollAt、asyncPollRoundAttempts、upstreamRequests（只读上游请求记录列表；结构、降级与边界见 [admin-task-upstream-request.md](admin-task-upstream-request.md) 规则 6「管理接口契约」与规则 4「脱敏与安全边界（写入时单一实现）」）、startedAt、completedAt、createdAt、updatedAt`；`upstreamMode` 为查询时派生字段（不落库）：`upstreamTaskId` 非空 → `async`（上游已受理异步任务，含终态与重入队等待）；否则 `status = completed` → `sync`（同步返回）；其余 → `unknown`（未提交、同步等待或未进入异步受理即失败 / 取消，无法判定）；`asyncPollRoundAttempts` 取库中当轮轮询计数（重入队时归零，不代表任务累计轮询次数）；不返回用户 email、密码哈希等账号字段，不返回任何供应商密钥；内部提交闸门 `submissionState` 不返回（提交后恒为 `in_flight`，不代表任务当前状态）。
+    - 详情展示：失败任务显示失败分类（已知 `generation.` 码显示本地化短标签并以弱化等宽字样保留原始 `errorCode` 供核对，未知码回退原文，空值显示未分类；存在 `error.${errorCode}` 翻译时另显示本地化说明）与 `error` 原文；提示词与配置 JSON 使用保留空白、可滚动的只读代码块；上游请求记录在「参数配置」与「参考素材」之间以只读分区展示（展示内容与空态口径见 [admin-task-upstream-request.md](admin-task-upstream-request.md) 规则 7「界面展示」）；参考素材与结果按 key 原文列出，无结果时按状态给出空态文案；任务状态仅在抽屉标题旁以任务状态徽章展示，概览不重复展示状态；概览字段含上游调用方式（同步返回 / 异步轮询 / 未确定）、创建 / 本轮开始 / 完成 / 更新时间、本轮耗时、上游任务 ID、重试次数、本轮异步轮询次数与下次轮询时间；本轮异步轮询次数仅异步轮询展示数值、其余显示 `—`；下次轮询时间仅在异步轮询且 `status = processing` 时展示，其余显示 `—`（`nextPollAt` 在终态写入与重入队 `pending` 时均清空，界面仍按状态门控以兼容历史数据）。
     - 页面交互：筛选区含搜索（300ms 防抖）、状态、类型、时间范围与重置；分页与每页条数（10 / 20 / 50，默认 20，页码越界回退末页）复用与用户管理页相同的 `AdminListPagination` / `useAdminPagination` 与 `@leosa/shared/admin` 分页契约；列表 / 统计 / 详情请求均携带 `AbortSignal` 取消被替换的旧请求；行点击或「查看」打开右侧详情抽屉（最大宽 560px、窄屏 94vw，切换任务重新挂载清理局部状态）；列表刷新失败保留旧数据时统一使用共享 `AdminAlert`（可选标题 + 重试）；加载 / 空 / 错误 / 刷新失败态同用户管理页；列表与统计均可手动刷新；未知任务类型回退原始值与默认图标。
     - 索引与性能：新增迁移将 `generation_tasks` 的 `(status)` 单列索引替换为 `(status, createdAt)` 复合索引（`(status)` 是复合索引最左前缀故冗余），支撑按状态 + 时间倒序筛选；默认时间倒序与时间范围走既有 `(createdAt)` 索引；不改表字段与数据。`search` 的 `ILIKE %…%` 对提示词 / 模型为非索引扫描，仅用于低频管理员查询，不引入 `pg_trgm` 扩展。
-    - 权限与边界：全部 `/api/admin/tasks*` 接口走 `requireAdmin`（规则 1）；只读不写审计；不修改任务状态机、队列、SSE 与用户侧路由。`prompt`、`config`、`error`、结果 key 视为管理员可见诊断数据原样返回，但不得包含账号凭证。
+    - 权限与边界：全部 `/api/admin/tasks*` 接口走 `requireAdmin`（规则 1）；只读不写审计；不修改任务状态机、队列、SSE 与用户侧路由。`prompt`、`config`、`error`、结果 key 视为管理员可见诊断数据原样返回，但不得包含账号凭证；`upstreamRequests` 同属管理员可见只读诊断数据，详情响应统一 `Cache-Control: no-store`，其捕获与脱敏及用户侧不返回边界见 [admin-task-upstream-request.md](admin-task-upstream-request.md) 规则 4「脱敏与安全边界（写入时单一实现）」与规则 6「管理接口契约」。
 13. 存储与文件只读页（D16，只读）：
     - 页面与导航：`/admin/storage` 加入「资源」组导航（位于生成任务之后；`NAV_GROUPS` 为侧栏与面包屑单一来源，面包屑「资源 / 存储与文件」）；页面只读，不提供立即运行审计 / GC、修改策略、删除对象、迁移后端等任何写入口，不调用维护脚本、队列或存储写路径。
     - 快照接口：新增 `GET /api/admin/storage`（admin 鉴权同规则 1，无查询参数，只读不写审计），返回请求时只读快照 `generatedAt` 与下列字段；附加运行态（磁盘读取、GC 最近运行、进程内指标）单项失败只使对应字段为 `null` / 缺省值，不影响其他 SQL 聚合结果；不新增表、索引或迁移。
@@ -204,7 +202,7 @@
   - 提示词模板：`contentLines` 抽到 `prompt-templates-meta.ts` 共用；工具栏搜索复用 `AdminListSearchField`；`AdminPromptGroupSheet` 移除 `error` / `onRetry` / `retrying` 属性（错误态由页面层统一处理）；错误提示统一为 `AdminAlert`；移除界面原生 `title` 属性，拖拽排序提示改为 `sr-only` 可访问文本。
   - 前端公共件：新增 `AdminAlert`（错误 / 过期两种语气，可选标题与重试，替代并删除 `AdminStaleAlert`）、`AdminDetailSheetPrimitives`（`AdminSheetSection` / `AdminInfoField` / `AdminSheetSkeleton`，用户 / 任务详情抽屉共用）、`AdminListPagination`、`useAdminPagination` 与 `admin-labels.gcResultLabelOf`（健康 / 存储 GC 结果共用）；`web/src/lib/api/error-message.ts` 对数组型 `ctx` 以 `", "` 拼接后参与 i18n 插值；中英文 i18n 同步统一分页 / GC 结果 / 刷新失败文案并删除重复键。
 - 后续版本（不阻塞首期）：
-  - 模型资源页面的路由与接口。
+  - 原模型资源页面的路由与接口已随阶段 B 下线删除，不再实施。
 
 ## 数据与接口缺口（已验证事实）
 

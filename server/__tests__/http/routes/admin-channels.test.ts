@@ -383,7 +383,7 @@ describe("目录刷新与选择路由", () => {
     expect(failed.body).toEqual({ error: "admin.channel_catalog_failed" });
   });
 
-  it("PUT channels/:id/catalog-selection：透传 protocols/add/remove，剥离未知字段", async () => {
+  it("PUT channels/:id/catalog-selection：透传 add/remove，剥离 protocols 等未知字段", async () => {
     const { res, body } = await request("/api/admin/channels/ch_1/catalog-selection", {
       method: "PUT",
       body: JSON.stringify({
@@ -395,7 +395,6 @@ describe("目录刷新与选择路由", () => {
     });
     expect(res.status).toBe(200);
     expect(mocks.applyCatalogSelection).toHaveBeenCalledWith(CTX, "ch_1", {
-      protocols: { image: "ark-image", text: "openai-chat" },
       add: [{ key: "model-a", capability: "image" }],
       remove: ["cm_old"],
     });
@@ -407,7 +406,6 @@ describe("目录刷新与选择路由", () => {
     ["缺 add", JSON.stringify({ remove: [] })],
     ["capability 非法", JSON.stringify({ add: [{ key: "k", capability: "audio" }], remove: [] })],
     ["remove 非字符串", JSON.stringify({ add: [], remove: [1] })],
-    ["protocols 值非字符串", JSON.stringify({ protocols: { image: 1 }, add: [], remove: [] })],
   ])("PUT channels/:id/catalog-selection 校验失败（%s）", async (_label, body) => {
     const { res, body: payload } = await request("/api/admin/channels/ch_1/catalog-selection", {
       method: "PUT",

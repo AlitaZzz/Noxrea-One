@@ -47,8 +47,8 @@ import { NODE_TYPE } from "@/lib/constants";
 const uid = createNodeId;
 
 /**
- * 空媒体节点占位框尺寸：跟随当前默认模型的默认比例（model-ui.json 为唯一
- * 默认值来源，经 resolveModelDefaultField 解析）；"adaptive" 或参数未就绪
+ * 空媒体节点占位框尺寸：跟随当前默认选项的默认比例（平台模型目录 schema 为唯一
+ * 默认值来源，经 resolveModelDefaultField 解析）；"adaptive" / "auto" 或目录未就绪
  * 返回 null，由调用方回退到结构默认尺寸。有内容节点不适用（尺寸由真实分辨率决定）。
  */
 function placeholderStyleFor(kind: "image" | "video"): { width: number; height: number } | null {
@@ -66,7 +66,7 @@ export function createTextNode(position: { x: number; y: number }): TextNode {
       content: "",
       plainText: "",
       createdAt: Date.now(),
-      genSettings: { kind: "text", prompt: "", modelKey: "", refOrder: [], refAudioOrder: [], refVideoOrder: [] } satisfies TextGenSettings,
+      genSettings: { kind: "text", prompt: "", modelKey: "", refOrder: [] } satisfies TextGenSettings,
     } as TextNodeData,
     style: {
       width: TEXT_NODE_DEFAULT_WIDTH,
@@ -92,8 +92,7 @@ export function createImageNode(
       naturalWidth: DEFAULT_NODE_WIDTH,
       naturalHeight: DEFAULT_NODE_CONTENT_HEIGHT,
       createdAt: Date.now(),
-      // 参数字段（quality/resolution/ratio/n）不预置空值：未设置的参数不持久化，
-      // 由生成面板回退到当前模型默认值
+      // 参数字段不预置空值：未设置的参数不持久化，由生成面板回退到当前选项的目录默认值
       genSettings: { kind: "image", prompt: "", modelKey: "", refOrder: [] } satisfies ImageGenSettings,
     } as ImageNodeData,
     style: (src ? null : placeholderStyleFor("image")) ?? { width: DEFAULT_NODE_WIDTH, height: DEFAULT_NODE_HEIGHT },

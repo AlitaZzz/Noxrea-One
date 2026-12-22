@@ -122,43 +122,115 @@ describe("AdminAuditLogsPage", () => {
     expect(mocks.getAuditLog).toHaveBeenCalledWith(17, expect.any(AbortSignal));
   });
 
-  it("筛选参数提交到服务端，重置恢复默认", async () => {
+  it("日期范围选择提交到服务端，重置恢复默认", async () => {
     renderPage();
     await screen.findByText("@alice");
 
-    fireEvent.click(screen.getByRole("button", { name: "开始时间（UTC）" }));
-    fireEvent.change(await screen.findByRole("textbox", { name: "开始时间（UTC）" }), {
-      target: { value: "2026-12-19 00:00" },
-    });
+    const now = new Date();
+    const year = now.getFullYear();
+    const monthIndex = now.getMonth();
+    const yearMonth = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+    const utcMidnight = (day: number) =>
+      new Date(Date.UTC(year, monthIndex, day)).toISOString();
 
+    fireEvent.click(screen.getByRole("button", { name: "日期范围（UTC）" }));
+    await waitFor(() => expect(screen.getAllByRole("grid")).toHaveLength(2));
+    fireEvent.click(within(screen.getAllByRole("grid")[0]!).getByText("10", { selector: "button" }));
+
+    // 首次点击选择单日：from 为当日零点，to 为次日零点（结束日期含当天）。
     await waitFor(() => {
       const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
-      expect(last?.from).toBe("2026-12-19T00:00:00.000Z");
+      expect(last?.from).toBe(utcMidnight(10));
+      expect(last?.to).toBe(utcMidnight(11));
     });
+    expect(screen.getByRole("button", { name: "日期范围（UTC）" })).toHaveTextContent(
+      `${yearMonth}-10`,
+    );
+    expect(screen.getByRole("button", { name: "日期范围（UTC）" })).not.toHaveTextContent(
+      "日期范围（UTC）",
+    );
 
+    // React Query 更新会替换日历节点，需在状态稳定后重新同步查询再点击。
+    fireEvent.click(within(screen.getAllByRole("grid")[0]!).getByText("15", { selector: "button" }));
+    await waitFor(() => {
+      const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
+      expect(last?.from).toBe(utcMidnight(10));
+      expect(last?.to).toBe(utcMidnight(16));
+    });
+    expect(screen.getByRole("button", { name: "日期范围（UTC）" })).toHaveTextContent(
+      `${yearMonth}-10 – ${yearMonth}-15`,
+    );
+
+    // 完整范围内点击较晚日期调整结束日，保留开始日。
+    fireEvent.click(within(screen.getAllByRole("grid")[0]!).getByText("12", { selector: "button" }));
+    await waitFor(() => {
+      const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
+      expect(last?.from).toBe(utcMidnight(10));
+      expect(last?.to).toBe(utcMidnight(13));
+    });
+    expect(screen.getByRole("button", { name: "日期范围（UTC）" })).toHaveTextContent(
+      `${yearMonth}-10 – ${yearMonth}-12`,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
     fireEvent.click(screen.getByRole("button", { name: "重置" }));
     await waitFor(() => {
       const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
       expect(last?.from).toBeUndefined();
+      expect(last?.to).toBeUndefined();
     });
+    expect(screen.getByRole("button", { name: "日期范围（UTC）" })).toHaveTextContent("日期范围（UTC）");
   });
 
-  it("非法日期文本显示错误且不提交筛选", async () => {
+  it("弹层清空同时清除日期范围并禁用清空按钮", async () => {
     renderPage();
     await screen.findByText("@alice");
-    const callsBeforeInput = mocks.listAuditLogs.mock.calls.length;
 
-    fireEvent.click(screen.getByRole("button", { name: "结束时间（UTC）" }));
-    fireEvent.change(await screen.findByRole("textbox", { name: "结束时间（UTC）" }), {
-      target: { value: "2026-13-01 00:00" },
+    const now = new Date();
+    const year = now.getFullYear();
+    const monthIndex = now.getMonth();
+
+    fireEvent.click(screen.getByRole("button", { name: "日期范围（UTC）" }));
+    await waitFor(() => expect(screen.getAllByRole("grid")).toHaveLength(2));
+    fireEvent.click(within(screen.getAllByRole("grid")[0]!).getByText("10", { selector: "button" }));
+    await waitFor(() => {
+      const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
+      expect(last?.from).toBe(new Date(Date.UTC(year, monthIndex, 10)).toISOString());
     });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("请输入有效的 UTC 日期时间");
-    const textbox = screen.getByRole("textbox", { name: "结束时间（UTC）" });
-    expect(textbox).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: "结束时间（UTC）" })).toHaveTextContent("2026-13-01 00:00");
-    expect(mocks.listAuditLogs).toHaveBeenCalledTimes(callsBeforeInput);
-    expect(mocks.listAuditLogs.mock.calls.at(-1)?.[0]?.to).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "清空" }));
+    await waitFor(() => {
+      const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
+      expect(last?.from).toBeUndefined();
+      expect(last?.to).toBeUndefined();
+    });
+    expect(screen.getByRole("button", { name: "日期范围（UTC）" })).toHaveTextContent("日期范围（UTC）");
+    expect(screen.getByRole("button", { name: "清空" })).toBeDisabled();
+  });
+
+  it("月末选择结束日期时 to 为下月一日零点", async () => {
+    renderPage();
+    await screen.findByText("@alice");
+
+    const now = new Date();
+    const year = now.getFullYear();
+    const monthIndex = now.getMonth();
+    const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+    const nextMonth = new Date(year, monthIndex + 1, 1);
+    const expectedTo = new Date(
+      Date.UTC(nextMonth.getFullYear(), nextMonth.getMonth(), 1),
+    ).toISOString();
+
+    fireEvent.click(screen.getByRole("button", { name: "日期范围（UTC）" }));
+    await waitFor(() => expect(screen.getAllByRole("grid")).toHaveLength(2));
+    fireEvent.click(
+      within(screen.getAllByRole("grid")[0]!).getByText(String(lastDay), { selector: "button" }),
+    );
+    await waitFor(() => {
+      const last = mocks.listAuditLogs.mock.calls.at(-1)?.[0];
+      expect(last?.from).toBe(new Date(Date.UTC(year, monthIndex, lastDay)).toISOString());
+      expect(last?.to).toBe(expectedTo);
+    });
   });
 
   it("动作和目标类型按界面语言显示，详情保留机器码", async () => {
@@ -166,6 +238,7 @@ describe("AdminAuditLogsPage", () => {
     renderPage();
     expect(await screen.findByText("Disable user")).toBeInTheDocument();
     expect(screen.getByText("User")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Date range (UTC)" })).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole("button", { name: "View" })[0]!);
     expect(await screen.findByText("Audit record #17")).toBeInTheDocument();

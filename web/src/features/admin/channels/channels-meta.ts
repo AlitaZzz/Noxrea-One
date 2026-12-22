@@ -1,8 +1,13 @@
 import {
   canonicalField,
   type ChannelCapability,
+  type CustomParamFieldType,
+  isImageAutoRatio,
+  localizedFieldLabel,
+  localizedOptionLabel,
   MODEL_CAPABILITY_META,
   type ParamField,
+  type ParamFieldType,
   type ParamSchema,
   PROTOCOL_EXECUTION_LABELS,
   type ProtocolDefinition,
@@ -10,6 +15,7 @@ import {
   protocolExecutionHint,
   REF_DELIVERY_SHORT_LABELS,
   REF_KIND_LABELS,
+  type RefDeliveryKind,
   type RefKind,
   type ValidationIssue,
   VIDEO_INPUT_ROLES,
@@ -23,6 +29,52 @@ import {
 import type { TFunction } from "i18next";
 
 export const CAPABILITIES: readonly ChannelCapability[] = ["image", "video", "text"];
+
+/** 管理端 schema 选项显示文案：自定义选项标签优先，其次图片 ratio 的 auto 特判，其余原值。 */
+export function schemaOptionLabel(
+  t: TFunction,
+  capability: ChannelCapability,
+  fieldKey: string,
+  option: unknown,
+  field?: Pick<ParamField, "optionLabels"> | null,
+  locale = "zh",
+): string {
+  const dataLabel = localizedOptionLabel(field ?? {}, option, locale);
+  if (dataLabel !== undefined) return dataLabel;
+  if (capability === "image" && fieldKey === "ratio" && isImageAutoRatio(option)) {
+    return String(t("param.auto", { defaultValue: "自动" }));
+  }
+  return String(option);
+}
+
+/** 字段显示名称：带数据标签的自定义字段按当前语言解析，其余沿用内置 i18n 约定。 */
+export function schemaFieldLabel(
+  t: TFunction,
+  capability: ChannelCapability,
+  field: Pick<ParamField, "key" | "label" | "labels">,
+  locale = "zh",
+): string {
+  if (field.labels) return localizedFieldLabel(field, locale);
+  return canonicalFieldLabel(t, capability, field.key) || field.label || field.key;
+}
+
+/** 自定义参数控件类型显示名。 */
+export function customParamTypeLabel(t: TFunction, type: CustomParamFieldType | ParamFieldType): string {
+  const fallback: Record<string, string> = {
+    select: "下拉选择",
+    segmented: "分段选择",
+    switch: "开关",
+    number: "数字",
+    slider: "滑块",
+    text: "单行文本",
+    textarea: "多行文本",
+  };
+  return String(
+    t(`admin.channels.customParamTypes.${type}`, {
+      defaultValue: fallback[type] ?? type,
+    }),
+  );
+}
 
 /** 能力中文名（i18n 优先，缺省回落共享元数据）。 */
 export function capabilityLabel(t: TFunction, capability: ChannelCapability): string {
@@ -106,8 +158,8 @@ export function refKindShortLabel(t: TFunction, kind: RefKind): string {
   return String(t(`admin.channels.refKindShort.${kind}`, { defaultValue: short }));
 }
 
-export function refDeliveryShortLabel(t: TFunction, value: string): string {
-  return String(t(`admin.channels.refDeliveryShort.${value}`, { defaultValue: REF_DELIVERY_SHORT_LABELS[value] ?? value }));
+export function refDeliveryShortLabel(t: TFunction, value: RefDeliveryKind): string {
+  return String(t(`admin.channels.refDeliveryShort.${value}`, { defaultValue: REF_DELIVERY_SHORT_LABELS[value] }));
 }
 
 export function protocolLabelOf(t: TFunction, protocol: ProtocolDefinition): string {
@@ -202,9 +254,10 @@ export function capabilityFieldParts(
   t: TFunction,
   capability: ChannelCapability,
   fields: readonly ParamField[] | null | undefined,
+  locale = "zh",
 ): string[] {
   return (fields ?? []).map((field) => {
-    const label = canonicalFieldLabel(t, capability, field.key) || field.label || field.key;
+    const label = schemaFieldLabel(t, capability, field, locale) || field.label || field.key;
     if (field.type === "slider" || field.type === "number") {
       return `${label} ${field.min ?? "—"}–${field.max ?? "—"}${field.unit ?? ""}`;
     }
@@ -220,9 +273,10 @@ export function capabilitySummaryText(
   t: TFunction,
   report: { schema: ParamSchema | null | undefined; videoModes: VideoModes | null | undefined },
   capability: ChannelCapability,
+  locale = "zh",
 ): string {
   const parts: string[] = [];
-  const fieldText = capabilityFieldParts(t, capability, report.schema?.fields).join(" · ");
+  const fieldText = capabilityFieldParts(t, capability, report.schema?.fields, locale).join(" · ");
   if (fieldText) parts.push(fieldText);
   const modes = capability === "video" ? report.videoModes : null;
   if (modes) {

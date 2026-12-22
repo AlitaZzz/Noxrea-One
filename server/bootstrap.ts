@@ -62,13 +62,6 @@ export async function bootstrap(): Promise<void> {
   await initRateLimit();
   logEvent("bootstrap", { stage: "rate_limit_ready" });
 
-  // 6. initGateway（懒加载，避免循环依赖）
-  // 初始化失败直接让进程崩溃：注册表缺失意味着所有协议/能力路由不可用，
-  // 静默跳过只会让第一个请求才暴露问题
-  const { initGateway } = await import("@server/services/gateway/registry");
-  initGateway();
-  logEvent("bootstrap", { stage: "gateway_initialized" });
-
   // 7. 存储层：按 `storage.backend` 设置构建进程级后端单例（不支持热切换，
   //    参数变更重启生效）。s3 后端启动即做六项能力探测（连通/写/读/回读/覆盖头/CORS），
   //    致命项失败直接抛错终止启动——禁止静默降级到 local，也禁止带病进入服务态

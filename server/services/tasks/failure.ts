@@ -11,8 +11,7 @@
  *
  * 上游响应结构不可控（各渠道状态字段名、层级、错误形态各异且无契约），
  * 失败信号的解释统一收敛在本模块：状态词表、整树证据扫描与可读文案提取。
- * 提交路径（manager）、轮询 4xx 路径（poll-loop）与协议层判定
- * （openai/shared 的 parseScanPollResult）共享同一套规则，不得各自实现。
+ * 平台执行（提交）、轮询与协议解析共享同一套规则，不得各自实现。
  */
 
 // ---------- 上游状态词表 ----------
@@ -164,47 +163,9 @@ export class GenerationFailureError extends Error {
   }
 }
 
-/** 从任意异常中提取错误码（仅 GenerationFailureError 携带）。 */
-export function extractFailureCode(err: unknown): { code?: string } {
-  if (err instanceof GenerationFailureError) {
-    return { code: err.errorCode };
-  }
-  return {};
-}
-
-/**
- * 上游已受理异步生成（upstreamTaskId 已落库、首个轮询到期时间已写入），
- * 本执行段的职责到此结束——后续轮询由 BullMQ 延迟 tick 逐次驱动
- * （specs/platform/task-queue-bullmq.md 规则 1：不在 handler 内长驻轮询）。
- * 能力服务收到该信号时抛出；executor 捕获后经 moveToDelayed 原位调度首 tick
- * 并结束本次执行，不写任何终态（任务处于 processing，轮询段语义）。
- * nextPollAt 为首 tick 延迟的单源：队列 delay 由它推算，禁止再读设置重复换算。
- */
-export class GenerationAsyncDispatchedError extends Error {
-  constructor(public readonly nextPollAt: Date) {
-    super("Upstream accepted the task, polling handed to delayed ticks");
-    this.name = "GenerationAsyncDispatchedError";
-    Object.setPrototypeOf(this, GenerationAsyncDispatchedError.prototype);
-  }
-}
-
-/**
- * 提交闸门拒绝（specs/platform/task-queue-bullmq.md 规则 3）：已失权或闸门已被占——
- * 终止且不提交上游，不写任何终态。由提交点（manager / LLM 能力）抛出，
- * executor 捕获后静默结束本次执行。
- */
-export class GenerationGateRejectedError extends Error {
-  constructor() {
-    super("Submission gate rejected: ownership lost or gate already taken");
-    this.name = "GenerationGateRejectedError";
-    Object.setPrototypeOf(this, GenerationGateRejectedError.prototype);
-  }
-}
-
 /**
  * 上游错误的统一翻译：「上游自带可读文案时原样回传（不附错误码，前端原样展示）；
- * 取不到时回退兜底文案 + 错误码（由前端本地化）」。该规则此前在 manager、
- * audio、llm 中各自实现，统一收敛于此。
+ * 取不到时回退兜底文案 + 错误码（由前端本地化）」。
  */
 export function failFromUpstream(
   upstreamMsg: string,
@@ -215,16 +176,24 @@ export function failFromUpstream(
     : { error: fallback.message, errorCode: fallback.code };
 }
 
-/**
- * 任务已被用户取消（DB 中任务已是 cancelled 终态）。
- * 能力服务收到上游返回的取消信号时抛出；executor 捕获后直接结束本次执行，
- * 不写任何终态——失败终态守卫本会拒绝 cancelled 行，显式抛错让「无需写入」
- * 成为意图而非碰巧。
- */
-export class GenerationCancelledError extends Error {
-  constructor() {
-    super("Task cancelled by user");
-    this.name = "GenerationCancelledError";
-    Object.setPrototypeOf(this, GenerationCancelledError.prototype);
-  }
+/** HTTP 非 2xx 的统一翻译：优先上游可读文案，否则回退状态码 + generation.upstream_http_error */
+export function httpUpstreamFailure(
+  status: number,
+  errText: string
+): { error: string; errorCode?: string } {
+  return failFromUpstream(extractUpstreamMessage(errText), {
+    message: `HTTP ${status}`,
+    code: "generation.upstream_http_error",
+  });
+}
+
+/** 响应既无结果内容的统一判失败：优先上游失败文案，否则回退场景文案 + generation.upstream_no_result */
+export function noUpstreamResult(
+  data: unknown,
+  fallbackMessage: string
+): { error: string; errorCode?: string } {
+  return failFromUpstream(extractUpstreamMessage(data), {
+    message: fallbackMessage,
+    code: "generation.upstream_no_result",
+  });
 }

@@ -3,10 +3,10 @@
  *
  * - 读取：useGenSettings 响应式订阅节点 genSettings；
  * - 写入：writeGenSettings 合并 patch 后在**同一次写入**内完成归一化
- *   （悬空 modelKey / 字段越界 / refMode 非法），面板挂载不再产生任何写回；
+ *   （悬空 optionId / 字段越界 / videoMode 非法），面板挂载不再产生任何写回；
  * - 排序偏好：ref-order 的拖拽 / 重连事件直接写同一字段（skipHistory）。
- *   该模块位于归一化依赖链下游（gen-settings → gen-settings-normalize →
- *   ref-modes → ref-order），不能反向依赖本模块；排序字段不参与归一化。
+ *   该模块位于归一化依赖链下游（gen-settings → gen-settings-normalize → ref-order），
+ *   不能反向依赖本模块；排序字段不参与归一化。
  * - 画布级：normalizeCanvasGenSettings 在模型目录或连线连通关系变化时一次性处理
  *   全画布，纠偏不再依赖「节点恰好被选中」。
  *
@@ -15,7 +15,7 @@
 
 "use client";
 
-import { useModelStore } from "@/lib/model-store";
+import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import type { ModelCapability } from "@/lib/types/models";
 
 import { markDirtyImmediate, useCanvasStore } from "../stores/canvas-store";
@@ -47,8 +47,8 @@ function contextFor(
   nodes: readonly AnyNode[],
   edges: ReadonlyArray<{ source: string; target: string }>,
 ): GenSettingsContext {
-  const { providers, findModelParams } = useModelStore.getState();
-  return { models: modelsForCapability(providers, kind), findModelParams, nodes, edges };
+  const { models } = useModelCatalogStore.getState();
+  return { models: modelsForCapability(models, kind), nodes, edges };
 }
 
 /**
@@ -90,9 +90,9 @@ export function writeGenSettings(nodeId: string, patch: Record<string, unknown>)
  */
 export function normalizeCanvasGenSettings(options: { placeholder: boolean }): void {
   const store = useCanvasStore.getState();
-  const modelState = useModelStore.getState();
+  const modelState = useModelCatalogStore.getState();
   // 模型目录未就绪：保持现状，等 initialize 写入目录后再归一化
-  if (modelState.providers.length === 0) return;
+  if (modelState.models.length === 0) return;
 
   const contexts = new Map<ModelCapability, GenSettingsContext>();
   const patches = new Map<string, NonNullable<ReturnType<typeof normalizeGenSettings>>>();

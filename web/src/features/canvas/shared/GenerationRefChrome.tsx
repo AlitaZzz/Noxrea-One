@@ -30,9 +30,11 @@ interface Props {
   active: boolean;
   groups: readonly GenerationRefGroup[];
   onUpload: () => void;
+  /** 是否展示加号上传入口（所选模型不支持参考图时隐藏） */
+  allowUpload?: boolean;
 }
 
-export default function GenerationRefChrome({ active, groups, onUpload }: Props) {
+export default function GenerationRefChrome({ active, groups, onUpload, allowUpload = true }: Props) {
   const { t } = useTranslation();
   if (!active) return null;
   return (
@@ -58,20 +60,22 @@ export default function GenerationRefChrome({ active, groups, onUpload }: Props)
         </Fragment>
       ))}
       {/* 添加参考：方形加号占位，与参考缩略图同行 */}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="size-14 shrink-0 rounded-md border-dashed p-0"
-            onClick={onUpload}
-          >
-            <PlusOutlined className="size-5" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t("common.reference")}</TooltipContent>
-      </Tooltip>
+      {allowUpload ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-14 shrink-0 rounded-md border-dashed p-0"
+              onClick={onUpload}
+            >
+              <PlusOutlined className="size-5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{t("common.reference")}</TooltipContent>
+        </Tooltip>
+      ) : null}
     </div>
   );
 }

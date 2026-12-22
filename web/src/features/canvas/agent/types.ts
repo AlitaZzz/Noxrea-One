@@ -10,9 +10,10 @@ export interface StreamAgentOptions {
   sessionId: number;
   /** 当前项目 ID：服务端校验会话的项目绑定（项目级会话不允许跨项目使用） */
   projectId?: string;
-  modelId: string;
-  /** 供应商 id（providerId/modelName 稳定键的前半），缺省时由后端按模型名解析 */
-  providerId?: string;
+  /** 对外模型 code（与 optionId 必须同时提供） */
+  model: string;
+  /** 前台选项 id（与 model 必须同时提供） */
+  optionId: string;
   content: string;
   refImages?: string[];
   /** 序列化的画布状态快照（随用户消息与工具续轮发送，始终为最新状态） */
@@ -28,8 +29,10 @@ export interface ToolResultOptions {
   sessionId: number;
   /** 当前项目 ID：服务端校验会话的项目绑定（项目级会话不允许跨项目使用） */
   projectId?: string;
-  modelId: string;
-  providerId?: string;
+  /** 对外模型 code（与 optionId 必须同时提供） */
+  model: string;
+  /** 前台选项 id（与 model 必须同时提供） */
+  optionId: string;
   /** 本轮执行的全部工具结果 */
   results: Array<{ toolCallId: string; result: string }>;
   /** 序列化的画布状态快照（续轮重发，模型始终看到执行后的最新状态） */

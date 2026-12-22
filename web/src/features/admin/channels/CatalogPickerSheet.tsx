@@ -5,10 +5,9 @@ import {
   type ChannelCapability,
   type ChannelRecord,
   type ChannelsSnapshot,
+  defaultProtocolForCapability,
   executionTemplateLabel,
   isChannelCapability,
-  normalizeProtocolId,
-  protocolsForCapability,
   routesOfChannelModel,
 } from "@leosa/shared/channels";
 import { useState } from "react";
@@ -31,8 +30,10 @@ import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { cn } from "@/lib/utils";
 
 import { adminApi, adminErrorMessage } from "../api";
+import { AdminFieldError } from "../components/AdminFieldError";
 import { AdminListSearchField } from "../components/AdminListSearchField";
 import { formatCount, formatIsoDateTime } from "../format";
+import { useAdminFieldFocus } from "../hooks/use-admin-field-focus";
 import {
   type CatalogPickerItem,
   catalogPickerItems,
@@ -42,15 +43,10 @@ import {
   newCatalogPickerState,
   refreshAfterWriteConflict,
 } from "./channels-drafts";
-import {
-  CAPABILITIES,
-  capabilityLabel,
-  protocolOptionLabel,
-} from "./channels-meta";
+import { CAPABILITIES, capabilityLabel } from "./channels-meta";
 import {
   CapabilityBadge,
   FieldLabel,
-  FormHint,
   InfoNote,
   SheetErrorSlot,
 } from "./ChannelsUi";
@@ -69,7 +65,7 @@ export interface CatalogPickerSheetProps {
   onSnapshotChanged: () => Promise<void>;
 }
 
-/** 选择上游模型抽屉：从上游目录批量加入 / 移出渠道模型，按能力选择加入协议。 */
+/** 选择上游模型抽屉：从上游目录批量加入 / 移出渠道模型，协议统一在渠道模型抽屉调整。 */
 export function CatalogPickerSheet({
   open,
   channel,
@@ -80,8 +76,10 @@ export function CatalogPickerSheet({
 }: CatalogPickerSheetProps) {
   const { t } = useTranslation();
   const { message } = useAppFeedback();
+  const focusField = useAdminFieldFocus();
   const [picker, setPicker] = useState<CatalogPickerState>(() => newCatalogPickerState(channel));
   const [manualInput, setManualInput] = useState("");
+  const [manualError, setManualError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -206,25 +204,32 @@ export function CatalogPickerSheet({
     }
   };
 
+  const failManualAdd = (message: string) => {
+    setManualError(message);
+    focusField("catalog-manual-input");
+  };
+
   const handleManualAdd = () => {
     if (busy) return;
     const key = manualInput.trim();
     if (!key) {
-      message.error(String(t("admin.channels.catalogPicker.manualEmpty")));
+      failManualAdd(String(t("admin.channels.catalogPicker.manualEmpty")));
       return;
     }
     if (existingByKey.has(key)) {
-      message.error(String(t("admin.channels.catalogPicker.manualExisting")));
+      failManualAdd(String(t("admin.channels.catalogPicker.manualExisting")));
       return;
     }
     if (picker.catalog.some((item) => item.key === key)) {
-      message.error(String(t("admin.channels.catalogPicker.manualInCatalog")));
+      failManualAdd(String(t("admin.channels.catalogPicker.manualInCatalog")));
       return;
     }
     if (picker.manual.some((item) => item.key === key) || picker.selected.includes(key)) {
-      message.error(String(t("admin.channels.catalogPicker.manualDuplicate")));
+      failManualAdd(String(t("admin.channels.catalogPicker.manualDuplicate")));
       return;
     }
+    setManualError(null);
+    setError(null);
     const nextPicker: CatalogPickerState = {
       ...picker,
       manual: [...picker.manual, { key, capability: picker.manualCapability }],
@@ -262,7 +267,6 @@ export function CatalogPickerSheet({
     setError(null);
     try {
       const result = await adminApi.applyCatalogSelection(channel.id, {
-        protocols: picker.protocols,
         add,
         remove,
       });
@@ -313,77 +317,28 @@ export function CatalogPickerSheet({
           <div className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <InfoNote className="mb-3">{t("admin.channels.catalogPicker.info")}</InfoNote>
 
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div className="grid min-w-[260px] flex-1 gap-2 sm:grid-cols-3">
-                {CAPABILITIES.map((capability) => {
-                  const label = String(
-                    t("admin.channels.catalogPicker.protocolLabel", {
-                      capability: capabilityLabel(t, capability),
-                    }),
-                  );
-                  const current = normalizeProtocolId(picker.protocols[capability], capability);
-                  return (
-                    <div key={capability} className="min-w-0">
-                      <FieldLabel htmlFor={`catalog-protocol-${capability}`} className="text-[11px]">
-                        {label}
-                      </FieldLabel>
-                      <Select
-                        value={current}
-                        disabled={busy}
-                        onValueChange={(value) =>
-                          setPicker((prev) => ({
-                            ...prev,
-                            protocols: {
-                              ...prev.protocols,
-                              [capability]: normalizeProtocolId(value, capability),
-                            },
-                          }))
-                        }
-                      >
-                        <SelectTrigger
-                          id={`catalog-protocol-${capability}`}
-                          size="sm"
-                          className="w-full text-xs"
-                          aria-label={label}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {protocolsForCapability(capability).map((protocol) => (
-                            <SelectItem key={protocol.id} value={protocol.id}>
-                              {protocolOptionLabel(t, protocol)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  );
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-muted-foreground">
+                {t("admin.channels.catalogPicker.syncLine", {
+                  count: formatCount(picker.catalog.length),
+                  syncedAt: formatIsoDateTime(
+                    picker.syncedAt,
+                    String(t("admin.channels.channelSheet.neverSynced")),
+                  ),
                 })}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-muted-foreground">
-                  {t("admin.channels.catalogPicker.syncLine", {
-                    count: formatCount(picker.catalog.length),
-                    syncedAt: formatIsoDateTime(
-                      picker.syncedAt,
-                      String(t("admin.channels.channelSheet.neverSynced")),
-                    ),
-                  })}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  loading={refreshing}
-                  disabled={busy}
-                  onClick={() => void handleRefresh()}
-                >
-                  {!refreshing && <ReloadOutlined className="size-3.5" />}
-                  {t("admin.channels.catalogPicker.refresh")}
-                </Button>
-              </div>
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                loading={refreshing}
+                disabled={busy}
+                onClick={() => void handleRefresh()}
+              >
+                {!refreshing && <ReloadOutlined className="size-3.5" />}
+                {t("admin.channels.catalogPicker.refresh")}
+              </Button>
             </div>
-            <FormHint className="mt-2">{t("admin.channels.catalogPicker.protocolHint")}</FormHint>
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <AdminListSearchField
@@ -479,7 +434,7 @@ export function CatalogPickerSheet({
                     : String(
                         t("admin.channels.catalogPicker.metaTemplate", {
                           template: executionTemplateLabel(
-                            picker.protocols[item.capability],
+                            defaultProtocolForCapability(item.capability),
                             item.capability,
                             item.key,
                           ),
@@ -562,7 +517,12 @@ export function CatalogPickerSheet({
                     value={manualInput}
                     placeholder={String(t("admin.channels.catalogPicker.manualPlaceholder"))}
                     autoComplete="off"
-                    onChange={(event) => setManualInput(event.target.value)}
+                    aria-invalid={manualError ? true : undefined}
+                    aria-describedby={manualError ? "catalog-manual-input-error" : undefined}
+                    onChange={(event) => {
+                      setManualInput(event.target.value);
+                      setManualError(null);
+                    }}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                       event.preventDefault();
@@ -611,6 +571,11 @@ export function CatalogPickerSheet({
                   {t("admin.channels.catalogPicker.manualAddButton")}
                 </Button>
               </div>
+              <AdminFieldError
+                id="catalog-manual-input-error"
+                message={manualError}
+                className="mt-2"
+              />
             </div>
           </div>
 

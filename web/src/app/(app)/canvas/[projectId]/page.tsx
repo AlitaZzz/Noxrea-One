@@ -1,6 +1,6 @@
 /**
  * 画布页面（/canvas/[projectId]）。
- * 页面是唯一的组合根：持有画布会话、加载门、页面壳浮层（资产库、设置、
+ * 页面是唯一的组合根：持有画布会话、加载门、页面壳浮层（资产库、
  * 快捷键、Director、退出 / 删除确认）与项目操作；画布本身通过 `CanvasRoot`
  * 的 ports / slots 契约装配，不反向依赖其它 feature。
  *
@@ -38,8 +38,7 @@ import {
   useDirectorBridge,
   useSessionExpired,
 } from "@/features/canvas";
-import { ApiSettingsDrawer } from "@/features/settings";
-import { useModelStore } from "@/lib/model-store";
+import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import type { UserMenuItem } from "@/types/user-menu";
 
 const DirectorOverlay = dynamic(
@@ -65,7 +64,7 @@ export default function CanvasPage({
   // 会话过期（画布编辑权被其他页面实例取得）：唯一出口是刷新页面
   const sessionExpired = useSessionExpired();
 
-  // 持久化设置（模型库 / 素材库 / 预设目录）的加载态：与会话并行就绪，
+  // 持久化数据（模型目录 / 素材库 / 预设目录）的加载态：与会话并行就绪，
   // 全部就绪才放行画布——面板与 chip 挂载时数据必然齐，不存在空态竞态；
   // 失败停在 loading 显示重试（网络恢复后可继续），不带着空数据进画布
   const [settingsStatus, setSettingsStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -78,15 +77,12 @@ export default function CanvasPage({
 
   // 页面壳开关：全部由 page 持有，折算为 inputBlocked 后交给画布阻断输入。
   const [assetsOpen, setAssetsOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsVisible, setShortcutsVisible] = useState(false);
   const [directorNodeId, setDirectorNodeId] = useState<string | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const openAssets = useCallback(() => setAssetsOpen(true), []);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const openShortcuts = useCallback(() => setShortcutsVisible(true), []);
   const openDirector = useCallback((nodeId: string) => setDirectorNodeId(nodeId), []);
   const closeDirector = useCallback(() => setDirectorNodeId(null), []);
@@ -95,8 +91,8 @@ export default function CanvasPage({
   const closeDeleteConfirm = useCallback(() => setDeleteConfirmOpen(false), []);
 
   const ports = useMemo<CanvasPorts>(
-    () => ({ onOpenAssets: openAssets, onOpenSettings: openSettings, onOpenShortcuts: openShortcuts, onOpenDirector: openDirector }),
-    [openAssets, openDirector, openSettings, openShortcuts],
+    () => ({ onOpenAssets: openAssets, onOpenShortcuts: openShortcuts, onOpenDirector: openDirector }),
+    [openAssets, openDirector, openShortcuts],
   );
 
   // URL 是项目身份的真相源：同步进 store 作为激活会话标记
@@ -115,12 +111,12 @@ export default function CanvasPage({
     }
   }, [router, session]);
 
-  // 纯拉取（不碰 React state，结果由调用方决定去向）：模型库 / 素材库 / 预设目录并行拉齐。
+  // 纯拉取（不碰 React state，结果由调用方决定去向）：模型目录 / 素材库 / 预设目录并行拉齐。
   // 两条 initialize 内部吞异常，以 initialized 表达成败（失败保持 false 以允许重试）；
   // 预设目录的可用性判据由 preloadCanvasPromptTemplates 统一表达。
   const loadSettings = useCallback(async (): Promise<"ready" | "failed"> => {
     const ready = await Promise.all([
-      useModelStore.getState().initialize().then(() => useModelStore.getState().initialized),
+      useModelCatalogStore.getState().initialize().then(() => useModelCatalogStore.getState().initialized),
       initializeAssets().then(() => getAssetsInitialized()),
       preloadCanvasPromptTemplates(queryClient),
     ]);
@@ -233,12 +229,12 @@ export default function CanvasPage({
   );
 
   // 页面壳任一浮层打开即阻断画布输入；画布内部编辑面板由 canvas 自行合并。
-  const inputBlocked = assetsOpen || settingsOpen || shortcutsVisible || directorNodeId !== null || logoutConfirmOpen || deleteConfirmOpen;
+  const inputBlocked = assetsOpen || shortcutsVisible || directorNodeId !== null || logoutConfirmOpen || deleteConfirmOpen;
 
   // Director 桥：节点身份由页面持有，快照读写与出图落位由 canvas 负责。
   const director = useDirectorBridge(directorNodeId);
 
-  // 加载门：会话 ready（租约 + 初始内容就绪）、持久化设置齐备且入场动画已落定才放行画布。
+  // 加载门：会话 ready（租约 + 初始内容就绪）、持久化数据齐备且入场动画已落定才放行画布。
   // 画布主体存入 stage：过期弹窗渲染在 return 顶层（加载门之外）——加载期间
   // 编辑权被其他实例取得（SPA 返回遇上 superseded 只收 evict）时，弹窗必须
   // 已可见，而不是被加载门挡住导致永久悬置
@@ -274,8 +270,6 @@ export default function CanvasPage({
           onClose={closeDirector}
         />
       )}
-
-      <ApiSettingsDrawer open={settingsOpen} onClose={closeSettings} />
 
       <DestructiveConfirmModal
         open={deleteConfirmOpen}

@@ -42,6 +42,7 @@ import {
   FolderPlus as LucideFolderPlus,
   Gauge as LucideGauge,
   Grid2X2 as LucideGrid2X2,
+  GripVertical as LucideGripVertical,
   Heading1 as LucideHeading1,
   Heading2 as LucideHeading2,
   Heading3 as LucideHeading3,
@@ -287,6 +288,7 @@ const FolderOpenOutlined = adaptIcon(LucideFolderOpen);
 const FolderOutlined = adaptIcon(LucideFolder);
 const FontSizeOutlined = adaptIcon(LucideType);
 const HealthOutlined = adaptIcon(LucideActivity);
+const HolderOutlined = adaptIcon(LucideGripVertical);
 const FullscreenOutlined = adaptIcon(LucideMaximize);
 const InfoCircleOutlined = adaptIcon(LucideInfo);
 const LeftOutlined = adaptIcon(LucideChevronLeft);
@@ -379,7 +381,7 @@ export {
   DatabaseOutlined, DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
-  Heading3, HealthOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
+  Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
   MinusOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,

@@ -88,7 +88,7 @@ export function swapOrderItems(
 /**
  * 写入参考排序偏好（事件驱动持久化：拖拽排序等离散操作时调用）。
  * 直接写节点 genSettings；排序不污染 undo 栈（skipHistory），保存由 saveManager 合并落盘。
- * 本模块位于归一化依赖链下游（ref-modes → ref-order），不能反向依赖
+ * 本模块位于归一化依赖链下游（gen-settings-normalize → ref-order），不能反向依赖
  * writeGenSettings；排序字段不参与归一化。
  */
 export function writeOrderPref(
@@ -103,7 +103,7 @@ export function writeOrderPref(
 }
 
 /** 从当前 nodes/edges 派生某节点的三类实时参考 src 列表（与面板派生逻辑一致，含 src 去重）。
- *  供参考方式（refMode）可用范围推导等下游共享（见 shared/ref-modes） */
+ *  供视频模式素材数量推导（gen-settings-normalize / 画布 Agent）等下游共享 */
 export function collectLiveRefs(
   nodes: readonly AnyNode[],
   edges: ReadonlyArray<{ source: string; target: string }>,

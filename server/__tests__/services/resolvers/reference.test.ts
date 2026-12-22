@@ -1,6 +1,7 @@
 /**
- * 参考素材解析单测（specs/storage/storage-s3-backend.md 规则 12 双凭据）：
- * signed-url / base64 单一开关分发、S3 预签名直连、local 后端应用层签名 URL、
+ * 参考素材解析单测（specs/platform/admin-channels-models.md 规则 12/15）：
+ * 交付形态由执行快照的 refDelivery 入参决定（url / base64）：
+ * url 分发走 S3 预签名直连或 local 后端应用层签名 URL，
  * 签发不能成立明确失败（不静默回退）、1:1 同序契约与读取失败上抛。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,7 +56,7 @@ let fixtureFile = "";
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  resetTestSettings({ "storage.upstream_ref_delivery": "signed-url" });
+  resetTestSettings({});
   if (!fixtureFile) {
     fixtureFile = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "reference-")), "asset.png");
     await fs.writeFile(fixtureFile, CONTENT);
@@ -79,13 +80,13 @@ async function expectRefUnavailable(promise: Promise<unknown>, messageFragment: 
 describe("resolveRefImages（规则 12）", () => {
   it("data: URL 直接透传，不触碰后端", async () => {
     mocks.backend = {};
-    const out = await resolveRefImages(["data:image/png;base64,AAA"]);
+    const out = await resolveRefImages(["data:image/png;base64,AAA"], "url");
     expect(out).toEqual(["data:image/png;base64,AAA"]);
   });
 
   it("signed-url 分发：S3 后端即时预签名，不读本机文件", async () => {
     mocks.backend = { presignGet: vi.fn(async (key: string) => `https://s3.example/${key}?sig=1`) };
-    const out = await resolveRefImages([KEY]);
+    const out = await resolveRefImages([KEY], "url");
     expect(out).toEqual([`https://s3.example/${KEY}?sig=1`]);
     expect(mocks.acquire).not.toHaveBeenCalled();
   });
@@ -96,22 +97,21 @@ describe("resolveRefImages（规则 12）", () => {
       return `https://s3.example/${key}?sig=1`;
     });
     mocks.backend = { presignGet };
-    await resolveRefImages([KEY]);
+    await resolveRefImages([KEY], "url");
     const opts = presignGet.mock.calls[0]![1] as { windowSeconds?: number } | undefined;
     expect(opts?.windowSeconds).toBeUndefined();
   });
 
   it("base64 分发：读本机文件转 data URL", async () => {
-    resetTestSettings({ "storage.upstream_ref_delivery": "base64" });
     mocks.backend = {};
-    const out = await resolveRefImages([KEY]);
+    const out = await resolveRefImages([KEY], "base64");
     expect(out).toEqual([`data:image/png;base64,${Buffer.from(CONTENT).toString("base64")}`]);
   });
 
   it("local 后端：public_base_url + 应用层 HMAC 签名 URL（签名与 key 绑定）", async () => {
     resetTestSettings({ "network.public_base_url": "https://app.example/" });
     mocks.backend = {};
-    const out = await resolveRefImages([KEY]);
+    const out = await resolveRefImages([KEY], "url");
 
     const url = out[0];
     expect(url).toMatch(/^https:\/\/app\.example\/api\/files\//);
@@ -125,16 +125,16 @@ describe("resolveRefImages（规则 12）", () => {
   it("local 后端未配 public_base_url：signed-url 模式明确失败并指明配置动作，不回退 base64", async () => {
     resetTestSettings({ "network.public_base_url": "" });
     mocks.backend = {};
-    await expectRefUnavailable(resolveRefImages([KEY]), "public_base_url");
+    await expectRefUnavailable(resolveRefImages([KEY], "url"), "public_base_url");
   });
 
-  it("预签名操作失败：明确失败并指明配置动作，不静默改走 base64（交付形态由设置决定）", async () => {
+  it("预签名操作失败：明确失败并指明配置动作，不静默改走 base64（交付形态由线路/系统设置决定）", async () => {
     mocks.backend = {
       presignGet: vi.fn(async () => {
         throw new Error("gateway down");
       }),
     };
-    await expectRefUnavailable(resolveRefImages([KEY]), "storage.s3 凭据");
+    await expectRefUnavailable(resolveRefImages([KEY], "url"), "storage.s3 凭据");
   });
 
   it("local 后端签名操作失败：同样明确失败并指明配置动作（「一律」契约完整）", async () => {
@@ -143,28 +143,28 @@ describe("resolveRefImages（规则 12）", () => {
     mocks.signFileUrlParams.mockImplementation(() => {
       throw new Error("kdf down");
     });
-    await expectRefUnavailable(resolveRefImages([KEY]), "storage.upstream_ref_delivery");
+    await expectRefUnavailable(resolveRefImages([KEY], "url"), "参考素材发送方式");
   });
 
   it("外链 URL 原样透传", async () => {
     mocks.backend = {};
-    const out = await resolveRefImages(["https://cdn.example/pic.jpg"]);
+    const out = await resolveRefImages(["https://cdn.example/pic.jpg"], "url");
     expect(out).toEqual(["https://cdn.example/pic.jpg"]);
   });
 
   it("混合列表返回严格等长同序（消费方按下标对位的契约）", async () => {
     mocks.backend = { presignGet: vi.fn(async (key: string) => `https://s3.example/${key}`) };
     const input = ["data:image/png;base64,AAA", KEY, "https://cdn.example/pic.jpg"];
-    const out = await resolveRefImages(input);
+    const out = await resolveRefImages(input, "url");
     expect(out).toHaveLength(3);
     expect(out[0]).toBe(input[0]);
     expect(out[1]).toBe(`https://s3.example/${KEY}`);
     expect(out[2]).toBe(input[2]);
   });
 
-  it("存储素材读取失败：抛 GenerationFailureError（损坏引用早失败，不喂给上游）", async () => {
+  it("base64 交付读取失败（含路径穿越）：抛 GenerationFailureError 且错误码为 reference_unavailable", async () => {
     mocks.backend = {};
     mocks.acquire.mockRejectedValue(new StorageTraversalError(KEY));
-    await expect(resolveRefImages([KEY])).rejects.toBeInstanceOf(GenerationFailureError);
+    await expectRefUnavailable(resolveRefImages([KEY], "base64"), "参考素材读取失败");
   });
 });

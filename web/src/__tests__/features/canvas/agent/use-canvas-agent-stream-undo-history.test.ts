@@ -100,7 +100,7 @@ describe("Agent 回合撤销快照时序", () => {
     });
     mocks.streamAgent.mockResolvedValue(sseResponse(moveNodeFrame("n1")));
 
-    const { result } = renderHook(() => useCanvasAgentStream("model", "p1", "prov"));
+    const { result } = renderHook(() => useCanvasAgentStream("model", "opt", "p1"));
     await act(async () => {
       await result.current.sendChat("把 n1 挪到 500,500");
     });
@@ -139,7 +139,7 @@ describe("Agent 回合撤销快照时序", () => {
     mocks.streamAgent.mockResolvedValue(sseResponse(moveNodeFrame("")));
     mocks.submitToolResults.mockResolvedValue(sseResponse(doneEmptyFrame));
 
-    const { result } = renderHook(() => useCanvasAgentStream("model", "p1", "prov"));
+    const { result } = renderHook(() => useCanvasAgentStream("model", "opt", "p1"));
     await act(async () => {
       await result.current.sendChat("移动节点");
     });
@@ -158,7 +158,7 @@ describe("Agent 回合撤销快照时序", () => {
       .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveA = resolve; }))
       .mockResolvedValueOnce(sseResponse(doneEmptyFrame));
 
-    const { result } = renderHook(() => useCanvasAgentStream("model", "p1", "prov"));
+    const { result } = renderHook(() => useCanvasAgentStream("model", "opt", "p1"));
     let aPromise!: Promise<void>;
     await act(async () => {
       aPromise = result.current.sendChat("A");

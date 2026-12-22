@@ -31,7 +31,7 @@ const createNodeItemSchema = z.object({
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      'image/video 节点的生成参数键值对（image: quality/resolution/ratio/n；video: resolution/ratio/seconds/generateAudio/n/refMode，refMode 取 text/image/first-last/full 须与上游连线相符），如 {"ratio":"9:16"}'
+      'image/video 节点的生成参数键值对（以当前模型目录选项 schema 为准，常见如 quality/resolution/ratio/n/seconds/generateAudio；video 另可传 videoMode：text_to_video=文生视频、image_to_video=图生视频、first_last_frame=首尾帧、omni_reference=全能参考，须与上游连线素材相符），如 {"ratio":"9:16"}'
     ),
   connectTo: z
     .array(z.string())
@@ -55,7 +55,7 @@ const CREATE_NODE_TOOL: AgentToolDefinition = {
     "video=视频节点（prompt 为生成提示词）；audio=音频节点（prompt 预留）；director=导演台；group=编组容器（title 为组名）。\n" +
     "image/video 节点只预填提示词，不会自动生成内容，用户会自行点击生成——不要在文字里复述提示词。\n" +
     "用户提到生成参数（比例、分辨率、时长、张数等）时，image/video 节点必须在创建时通过 params 传入（如 {\"ratio\":\"9:16\"}），" +
-    "不要把参数写进提示词文本，也不要只口头声称已设置。参数按当前模型配置校验：不支持的值自动取最接近档位（ratio）或默认值，结果中会逐项说明。\n" +
+    "不要把参数写进提示词文本，也不要只口头声称已设置。参数按当前模型目录选项的 schema / 视频模式校验：不支持的值自动取最接近档位（ratio）或默认值，结果中会逐项说明。\n" +
     "connectTo：创建后要与哪些节点连线，值为已存在节点的 id，或同批次节点的序号（\"1\" 表示本批次第 1 个）。\n" +
     "连线方向即数据流向，须符合画布规则（不合法的连线会被拒绝）：text→text/image/video/audio；image→text/image/video；video→text/video；audio→text/audio/video。\n" +
     "返回结果会给出每个新节点分配到的 id，后续更新/连线必须引用这些 id。",
@@ -72,10 +72,10 @@ const UPDATE_NODE_TOOL: AgentToolDefinition = {
   description:
     "更新一个已存在节点的内容。优先于「删了重建」：修改文本正文、修改生成提示词、改标题、设置生成参数都应使用本工具。\n" +
     "text 节点用 content 更新正文；image/video 节点用 prompt 更新生成提示词；title 更新标题（传空字符串清除标题）；\n" +
-    "params 设置生成参数（如 {\"ratio\":\"9:16\"}，image 支持 quality/resolution/ratio/n，" +
-    "video 支持 resolution/ratio/seconds/generateAudio/n/refMode，以实际模型配置为准）。\n" +
-    "video 的 refMode 为参考方式：text=文生视频、image=图生视频、first-last=首尾帧、full=全能参考；" +
-    "须与上游连线和模型能力相符（如无任何图片上游时不能指定 image/first-last），不符时自动收敛到最近可用值并在结果中说明。\n" +
+    "params 设置生成参数（如 {\"ratio\":\"9:16\"}，以当前模型目录选项 schema 为准：image 常见 quality/resolution/ratio/n，" +
+    "video 常见 resolution/ratio/seconds/generateAudio，另可传 videoMode）。\n" +
+    "video 的 videoMode 为视频生成模式：text_to_video=文生视频、image_to_video=图生视频、first_last_frame=首尾帧、omni_reference=全能参考；" +
+    "须与上游连线素材相符（无图片/视频/音频素材时只能 text_to_video；1 张图片才可用 image_to_video；2 张图片才可用 first_last_frame；含视频或音频时只能 omni_reference），不符时自动收敛到最近可用值并在结果中说明。\n" +
     "参数会按当前模型可用选项校验：不支持的值自动取最接近档位（ratio）或默认值，结果中会逐项说明。",
   zodSchema: z.object({
     intent: intentSchema,
@@ -87,7 +87,7 @@ const UPDATE_NODE_TOOL: AgentToolDefinition = {
       .record(z.string(), z.unknown())
       .optional()
       .describe(
-        '生成参数键值对（image: quality/resolution/ratio/n；video: resolution/ratio/seconds/generateAudio/n/refMode，refMode 取 text/image/first-last/full 须与上游连线相符），如 {"ratio":"9:16"}'
+        '生成参数键值对（以当前模型目录选项 schema 为准，常见如 quality/resolution/ratio/n/seconds/generateAudio；video 另可传 videoMode：text_to_video=文生视频、image_to_video=图生视频、first_last_frame=首尾帧、omni_reference=全能参考，须与上游连线素材相符），如 {"ratio":"9:16"}'
       ),
   }),
   execute: "client",

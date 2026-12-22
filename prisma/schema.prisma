@@ -62,10 +62,13 @@ model GenerationTask {
   nodeId         String    @map("node_id")
 
   type           String    @map("type") // 权威模态字段：image | video | llm
-  model          String?   @map("model")
-  protocol       String?   @map("protocol") // 落库值来自 channel.protocol，仅供记录可读；恢复轮询仍以 task.protocol ?? channel.protocol 链为准
+  model          String?   @map("model") // 对外模型公开标识（code）
+  protocol       String?   @map("protocol") // 平台协议 id（admin-channels-models 规则 14；提交前可空）
+  optionId       String?   @map("option_id") // 对外模型选项 id；NULL 表示旧格式任务（规则 14/18）
+  // JSON TEXT：平台执行快照（线路/渠道连接/协议/executionConfig/尝试记录；仅服务端执行使用，不对外返回）
+  executionSnapshot String? @map("execution_snapshot")
   prompt         String    @default("") @map("prompt")
-  config         String    @default("{}") @map("config") // JSON TEXT
+  config         String    @default("{}") @map("config") // JSON TEXT：仅用户参数（含 videoMode）
 
   refImages      String?   @map("ref_images") // JSON TEXT：参考图 key 数组
   refAudios      String?   @map("ref_audios") // JSON TEXT：参考音频 key 数组
@@ -96,7 +99,8 @@ model GenerationTask {
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
 
   // 关系
-  user User @relation(fields: [userId], references: [id])
+  user             User                             @relation(fields: [userId], references: [id])
+  upstreamRequests GenerationTaskUpstreamRequest[]
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
@@ -533,7 +537,7 @@ model ChannelModel {
   capability       String   @map("capability") // image | video | text
   protocol         String   @map("protocol") // 内置协议目录 id
   enabled          Boolean  @default(true) @map("enabled")
-  paramSchema      String   @map("param_schema") // JSON TEXT：{ version: 1, fields: ParamField[] }
+  paramSchema      String   @map("param_schema") // JSON TEXT：{ version: 1, fields: ParamField[], customFields?: CustomParamField[], fieldOrder?: string[] }
   videoModes       String?  @map("video_modes") // JSON TEXT：仅 video 非空 { supported, default, limits }
   executionConfig  String   @map("execution_config") // JSON TEXT：{ version: 1, endpoints, mappings, constants, refDelivery }
   createdAt        DateTime @default(now()) @map("created_at")
@@ -605,4 +609,22 @@ model ExecutionRoute {
   @@index([optionId])
   @@index([channelModelId])
   @@map("execution_routes")
+}
+
+// ──────────────────────────────────────────
+// 23. GenerationTaskUpstreamRequest（生成任务每次提交尝试的上游请求记录，
+// specs/platform/admin-task-upstream-request.md）
+// ──────────────────────────────────────────
+model GenerationTaskUpstreamRequest {
+  taskId       String   @map("task_id")
+  attemptIndex Int      @map("attempt_index")
+  method       String   @map("method")
+  url          String   @map("url")
+  body         Json     @map("body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  task GenerationTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, attemptIndex])
+  @@map("generation_task_upstream_requests")
 }

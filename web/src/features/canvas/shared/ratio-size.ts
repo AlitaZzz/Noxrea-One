@@ -1,3 +1,5 @@
+import { IMAGE_AUTO_RATIO } from "@leosa/shared/channels";
+
 import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { NODE_DISPLAY_MAX } from "@/lib/constants";
 import { computeNodeSize } from "@/lib/utils/image-utils";
@@ -10,7 +12,7 @@ import { mediaNodeHasContent } from "./gen-settings-node";
  * 设计约定：
  * - 仅当节点无内容（src 为空）时生效：面板的 ratio 语义是"下一次生成"的参数，
  *   节点已有内容时改比例会破坏现有图片的显示，故跳过；
- * - "adaptive" 表示自适应、无确定比例，跳过；
+ * - "adaptive"（自适应）与图片 "auto"（自动尺寸）无确定比例，跳过；
  * - 尺寸换算：比例长边归一到 NODE_DISPLAY_MAX 后走 computeNodeSize。
  *   computeNodeSize 只缩不放，虚拟自然尺寸必须先放大到长边 600，
  *   否则 1:1 / 2:3 / 4:3 等会落在原始小尺寸上（只有 16:9 / 9:16 正常）。
@@ -33,10 +35,10 @@ const transitionTimers = new Map<string, ReturnType<typeof setTimeout>>();
  * 仅用于生成前占位框：节点大小只由所选比例决定，不由真实分辨率决定
  * （computeNodeSize 内部只缩不放、长边归一到 600）。
  * 生成完成后节点尺寸由真实分辨率决定（见 use-sse-task-monitor），不再经过此函数。
- * 解析失败或 "adaptive"（无确定比例）返回 null。
+ * 解析失败或 "adaptive" / "auto"（无确定比例）返回 null。
  */
 export function ratioToNodeSize(ratio: string): { width: number; height: number } | null {
-  if (!ratio || ratio === "adaptive") return null;
+  if (!ratio || ratio === "adaptive" || ratio === IMAGE_AUTO_RATIO) return null;
   const [w, h] = ratio.split(":").map(Number);
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
   // 长边归一到 NODE_DISPLAY_MAX，再走 computeNodeSize（补标题栏高度）

@@ -4,15 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(), me: vi.fn(), login: vi.fn(), updateMe: vi.fn(), bootstrap: vi.fn(), createAsset: vi.fn(),
-  createAssetsBatch: vi.fn(), fetchProviders: vi.fn(), deleteProject: vi.fn(), notify: vi.fn(), language: vi.fn(),
+  createAssetsBatch: vi.fn(), fetchModelCatalog: vi.fn(), deleteProject: vi.fn(), notify: vi.fn(), language: vi.fn(),
 }));
 vi.mock("@/lib/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/client")>();
   return { ...actual, api: mocks.api };
 });
-vi.mock("@/lib/api/model-api", () => ({ modelApi: {
-  fetchProviders: mocks.fetchProviders, fetchPresets: async () => [], fetchModelParams: async () => ({}),
-} }));
+vi.mock("@/lib/api/model-catalog-api", () => ({ fetchModelCatalog: mocks.fetchModelCatalog }));
 vi.mock("@/lib/global-notification", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/global-notification")>();
   return { ...actual, showGlobalNotification: () => ({ error: mocks.notify }) };
@@ -31,7 +29,7 @@ import {
   useActiveProjectId, useProjects,
 } from "@/entities/project";
 import { initializeSession, login, logout, savePreference, useSessionUser } from "@/entities/user";
-import { useModelStore } from "@/lib/model-store";
+import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import { SessionChangedError } from "@/lib/session-lifecycle";
 
 const userA = { id: 1, username: "a", avatarKey: null, theme: "dark", language: "zh" };
@@ -87,13 +85,29 @@ afterEach(async () => {
 });
 
 describe("account-owned state lifetime", () => {
-  it("clears folders, saved URLs, model secrets and project state synchronously on logout", async () => {
+  it("clears folders, saved URLs, model catalog and project state synchronously on logout", async () => {
     mocks.bootstrap.mockResolvedValue(summary(101));
     const { result } = renderHook(() => useAccountState());
     await act(async () => { await initializeAssets(); });
     expect(result.current.folders.map((folder) => folder.id)).toEqual(["101"]);
     act(() => {
-      useModelStore.setState({ initialized: true, providers: [{ id: "a", name: "A", baseUrl: "", apiKey: "secret", models: [] }] });
+      useModelCatalogStore.setState({
+        initialized: true,
+        models: [{
+          code: "text-model",
+          name: "文本模型",
+          capability: "text",
+          description: "",
+          options: [{
+            id: "opt-text",
+            name: "默认",
+            description: "",
+            tags: [],
+            schema: { version: 1, fields: [] },
+            videoModes: null,
+          }],
+        }],
+      });
       activateProject("a");
     });
     expect(result.current.activeProjectId).toBe("a");
@@ -103,7 +117,11 @@ describe("account-owned state lifetime", () => {
     expect(result.current.assetsInitialized).toBe(false);
     expect(result.current.libraryVersion).toBe(0);
     expect(result.current.knownAssetKeys.size).toBe(0);
-    expect(useModelStore.getState()).toMatchObject({ providers: [], initialized: false, modelParamsCache: {} });
+    expect(useModelCatalogStore.getState()).toMatchObject({
+      models: [],
+      initialized: false,
+      initializeFailed: false,
+    });
     expect(result.current.activeProjectId).toBeNull();
     await act(async () => { await pending; });
     mocks.login.mockResolvedValue({ user: userB });
@@ -153,26 +171,45 @@ describe("account-owned state lifetime", () => {
     expect(mocks.notify).not.toHaveBeenCalled();
   });
 
-  it("discards old model initialization responses, including failures", async () => {
+  it("discards old model catalog initialization responses, including failures", async () => {
     const a = deferred<unknown>();
-    mocks.fetchProviders.mockReturnValueOnce(a.promise).mockResolvedValueOnce([]);
-    const pendingA = useModelStore.getState().initialize();
+    mocks.fetchModelCatalog.mockReturnValueOnce(a.promise).mockResolvedValueOnce({ models: [] });
+    const pendingA = useModelCatalogStore.getState().initialize();
     await switchToB();
-    await useModelStore.getState().initialize();
+    await useModelCatalogStore.getState().initialize();
     a.reject(new Error("old network error"));
     await pendingA;
-    expect(useModelStore.getState()).toMatchObject({ providers: [], initialized: true, initializeFailed: false });
+    expect(useModelCatalogStore.getState()).toMatchObject({
+      models: [],
+      initialized: true,
+      initializeFailed: false,
+    });
   });
 
-  it("does not copy A's model secrets into B from a late successful response", async () => {
-    const providers = deferred<unknown>();
-    mocks.fetchProviders.mockReturnValueOnce(providers.promise).mockResolvedValueOnce([]);
-    const pendingA = useModelStore.getState().initialize();
+  it("does not copy A's model catalog into B from a late successful response", async () => {
+    const catalog = deferred<unknown>();
+    mocks.fetchModelCatalog.mockReturnValueOnce(catalog.promise).mockResolvedValueOnce({ models: [] });
+    const pendingA = useModelCatalogStore.getState().initialize();
     await switchToB();
-    await useModelStore.getState().initialize();
-    providers.resolve([{ id: "a", name: "A", baseUrl: "", apiKey: "secret", models: [] }]);
+    await useModelCatalogStore.getState().initialize();
+    catalog.resolve({
+      models: [{
+        code: "text-model",
+        name: "文本模型",
+        capability: "text",
+        description: "",
+        options: [{
+          id: "opt-text",
+          name: "默认",
+          description: "",
+          tags: [],
+          schema: { version: 1, fields: [] },
+          videoModes: null,
+        }],
+      }],
+    });
     await pendingA;
-    expect(useModelStore.getState().providers).toEqual([]);
+    expect(useModelCatalogStore.getState().models).toEqual([]);
   });
 
   it("does not restore A's optimistically deleted projects after B logs in", async () => {

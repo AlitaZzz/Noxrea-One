@@ -6,6 +6,7 @@
 import { isStorageKey, buildManagedFileUrl, stripTrailingSlash } from "@leosa/shared/url";
 import { logEvent } from "@server/core/logger/utils";
 import { getSetting } from "@server/core/settings";
+
 import fs from "fs/promises";
 import path from "path";
 import { StorageTraversalError } from "@server/services/storage/backend";
@@ -18,6 +19,9 @@ import { GenerationFailureError } from "@server/services/tasks/failure";
 
 /** 规则 12 交付失败统一错误码：参考素材无法按选定形态交付上游（落库供失败分类与统计） */
 const REFERENCE_UNAVAILABLE = "generation.reference_unavailable";
+
+/** 参考素材发送方式（快照内已把 inherit 解析为 url / base64） */
+export type RefDeliveryMode = "url" | "base64";
 
 /**
  * 将存储 key 引用的素材转为完整的 data: URL（base64）。
@@ -79,7 +83,7 @@ function signedUrlFailure(key: string, reason: unknown, hint: string): never {
     error: reason instanceof Error ? reason.message : String(reason),
   });
   throw new GenerationFailureError(
-    `参考素材签名失败: ${key}（${hint}，或将 storage.upstream_ref_delivery 改为 base64）`,
+    `参考素材签名失败: ${key}（${hint}，或将线路的参考素材发送方式改为内嵌 Base64）`,
     REFERENCE_UNAVAILABLE,
   );
 }
@@ -88,7 +92,8 @@ function signedUrlFailure(key: string, reason: unknown, hint: string): never {
  * 规则 12：引用 key 即时签发为短期签名 URL。
  * - S3 后端：presignGet 直连 bucket（前提端点对上游可达，见规则 12）；
  * - local 后端：应用层 HMAC 签名 + public_base_url 拼绝对地址。
- * 交付形态仅由 storage.upstream_ref_delivery 单一开关决定；signed-url 模式下
+ * 交付形态由线路 executionConfig.refDelivery 决定（inherit 时跟随系统设置
+ * storage.upstream_ref_delivery，快照生成时解析为 url / base64）；signed-url 模式下
  * 签发不能成立（S3 签名故障 / local 未配 public_base_url / 签名操作故障）
  * 一律明确失败——与读取失败同一哲学：不静默改变载荷契约，错误信息指明配置动作。
  * TTL 使用 `CAPABILITY_URL_TTL_SECONDS`（常量 1h，覆盖上游拉取窗口；
@@ -123,9 +128,10 @@ async function upstreamSignedUrl(key: string): Promise<string> {
 /**
  * 参考素材通用解析（对齐 Python resolve_refs 三档策略 + storage-s3-backend 规则 12 双凭据）：
  * 1) data: URL → 直接透传
- * 2) 存储 key（任务 ref* 列持久化的托管引用形态）→ 按 `storage.upstream_ref_delivery`
- *    单一开关：signed-url（默认）即时签发短期签名 URL（S3 直连 bucket，local 拼
- *    public_base_url）；base64 读本机磁盘转 data URL。交付形态仅由设置决定，
+ * 2) 存储 key（任务 ref* 列持久化的托管引用形态）→ 按快照内的交付形态：
+ *    signed-url 即时签发短期签名 URL（S3 直连 bucket，local 拼 public_base_url）；
+ *    base64 读本机磁盘转 data URL。交付形态由线路 executionConfig.refDelivery 决定
+ *    （inherit 时跟随系统设置 storage.upstream_ref_delivery，快照生成时解析），
  *    signed-url 模式下签发不能成立（S3 签名故障 / local 未配 public_base_url /
  *    签名操作故障）一律明确失败，绝不静默回退另一形态。
  * 3) 外链 URL → 透传原串
@@ -133,9 +139,12 @@ async function upstreamSignedUrl(key: string): Promise<string> {
  * 签名 URL 不入库不持久化：解析发生在每次提交/重试时，天然即时重签。
  *
  * 契约：返回数组与输入严格等长同序（1:1）——任一 URL 解析失败即抛错，绝不静默跳过。
- * 消费方（如 llm 的 resolveMessageImages）依赖此契约按下标对位回写，非空断言因此成立。
+ * 消费方（如 Agent 的 resolveMessageImages）依赖此契约按下标对位回写，非空断言因此成立。
  */
-async function resolveRefList(urls: string[]): Promise<string[]> {
+async function resolveRefList(
+  urls: string[],
+  delivery: RefDeliveryMode,
+): Promise<string[]> {
   if (!urls || urls.length === 0) return [];
 
   const resolved: string[] = [];
@@ -147,9 +156,9 @@ async function resolveRefList(urls: string[]): Promise<string[]> {
       continue;
     }
 
-    // 存储 key：交付形态仅由单一开关决定，签发不能成立一律明确失败（详见 upstreamSignedUrl）
+    // 存储 key：按线路快照的 refDelivery 解析；签发 / 读取不能成立一律明确失败
     if (isStorageKey(url)) {
-      if (getSetting("storage.upstream_ref_delivery") === "signed-url") {
+      if (delivery === "url") {
         resolved.push(await upstreamSignedUrl(url));
         continue;
       }
@@ -165,16 +174,16 @@ async function resolveRefList(urls: string[]): Promise<string[]> {
 }
 
 /** 解析参考图列表 */
-export function resolveRefImages(urls: string[]): Promise<string[]> {
-  return resolveRefList(urls);
+export function resolveRefImages(urls: string[], delivery: RefDeliveryMode): Promise<string[]> {
+  return resolveRefList(urls, delivery);
 }
 
 /** 解析参考音频列表 */
-export function resolveRefAudio(urls: string[]): Promise<string[]> {
-  return resolveRefList(urls);
+export function resolveRefAudio(urls: string[], delivery: RefDeliveryMode): Promise<string[]> {
+  return resolveRefList(urls, delivery);
 }
 
 /** 解析参考视频列表 */
-export function resolveRefVideo(urls: string[]): Promise<string[]> {
-  return resolveRefList(urls);
+export function resolveRefVideo(urls: string[], delivery: RefDeliveryMode): Promise<string[]> {
+  return resolveRefList(urls, delivery);
 }

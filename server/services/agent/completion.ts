@@ -1,65 +1,76 @@
 /**
- * Agent 上游调用层。
- * 封装从 chat 抽离的上游 LLM 调用逻辑：解析可用渠道、组装上游请求、
- * 执行流式补全，并累积 tool_call 结果。
+ * Agent 上游调用层（specs/platform/admin-channels-models.md 规则 12/15/16）。
+ * 统一平台运行时：按目录 text 选项选路（档位 + 权重随机 + 冷却），
+ * 每次尝试固化当次线路配置，使用 openai-chat 协议与线路执行配置；
+ * 仅在上游 2xx 流式响应开始前允许冷却切换，开始输出后中断不切换。
  */
-
-import type { ProtocolService, ProtocolToolCall } from "@server/services/protocols/base";
-import { getProtocol } from "@server/services/protocols/base";
-import { getProvider, getProviders } from "@server/crud/model-config";
-import "@server/services/agent/tools/definitions"; // 触发工具注册（副作用）
-import { agentToolRegistry } from "@server/services/agent/tools/registry";
-import { fetchWithTimeout, getWorkerApiTimeout } from "@server/core/http-client";
-import { resolveRefImages } from "@server/services/resolvers/reference";
+import { cloneData, resolveChannelModelEndpoint } from "@leosa/shared/channels";
+import { getWorkerApiTimeout } from "@server/core/http-client";
 import { logEvent } from "@server/core/logger/utils";
-
+import { agentToolRegistry } from "@server/services/agent/tools/registry";
+import "@server/services/agent/tools/definitions"; // 触发工具注册（副作用）
 import type { AgentMessage } from "@server/services/agent/context-builder";
+import { resolveSubmitTarget } from "@server/services/platform/catalog";
+import { isCooldownStatus, recordRouteCooldown } from "@server/services/platform/cooldown";
+import {
+  buildChannelRequestHeaders,
+  createChannelDispatcher,
+  fetchChannel,
+  validateChannelTarget,
+} from "@server/services/platform/outbound";
+import {
+  extractChatCompletionText,
+  extractChatToolCalls,
+  extractSseDelta,
+  ToolCallAccumulator,
+  type ProtocolToolCall,
+} from "@server/services/platform/protocols";
+import { selectRouteForOption } from "@server/services/platform/scheduler";
+import {
+  buildExecutionSnapshot,
+  type ExecutionSnapshot,
+} from "@server/services/platform/snapshot";
+import { resolveRefImages } from "@server/services/resolvers/reference";
+import { GenerationFailureError } from "@server/services/tasks/failure";
 
-/** 供应商解析：按 providerId 精确查找，否则按 model 名称匹配，最后回退第一个 */
-export async function resolveProvider(userId: number, providerId?: number, model?: string) {
-  if (providerId) {
-    return getProvider(providerId, userId);
-  }
-  const providers = await getProviders(userId);
-  const modelName = model?.trim();
-  if (modelName && providers.length) {
-    const matched = providers.find((p) => p.models.some((m: { name: string }) => m.name === modelName));
-    if (matched) return matched;
-  }
-  return providers[0] ?? null;
-}
-
-export type BuildResult =
-  | { ok: true; url: string; method: string; headers: Record<string, string>; body: unknown; protocol: ProtocolService; providerName: string }
+export type RunResult =
+  | { ok: true; text: string; toolCalls?: ProtocolToolCall[] }
   | { ok: false; error: string; errorCode?: string };
 
-/** 构造上游请求：解析参考图、注入 stream:true、按协议组装 body */
-export async function buildUpstream(args: {
-  messages: AgentMessage[];
-  providerId?: number;
-  model?: string;
-  userId: number;
-  /** 是否注入 Agent 工具（按协议能力声明判断） */
-  agent?: boolean;
-}): Promise<BuildResult> {
-  const requestedModel = args.model?.trim() || undefined;
-  const provider = await resolveProvider(args.userId, args.providerId, requestedModel);
-  if (!provider) {
-    return { ok: false, error: "no available provider", errorCode: "agent.provider_not_found" };
-  }
+/** 流式 body 空闲超时：fetchWithTimeout 的 headers 超时之后、响应体逐块读取的空闲保护 */
+const STREAM_IDLE_TIMEOUT_MS = 120_000;
 
-  const protocol = getProtocol(provider.protocol);
-  if (!protocol?.buildLlmRequest) {
-    return {
-      ok: false,
-      error: `protocol ${provider.protocol} not support llm`,
-      errorCode: "agent.upstream_failed",
-    };
-  }
+function readWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<{ done: boolean; value?: Uint8Array }> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reader.cancel().catch(() => {});
+      reject(new Error(`upstream stream idle: no data for ${STREAM_IDLE_TIMEOUT_MS / 1000}s`));
+    }, STREAM_IDLE_TIMEOUT_MS);
+    reader.read().then(
+      (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
 
+function failureResult(errorCode: "agent.upstream_failed" | "agent.model_unavailable"): RunResult {
+  return { ok: false, error: errorCode, errorCode };
+}
+
+async function buildUpstreamMessages(
+  messages: AgentMessage[],
+  snapshot: ExecutionSnapshot,
+): Promise<Array<Record<string, unknown>>> {
   const upstreamMessages: Array<Record<string, unknown>> = [];
-  for (const m of args.messages) {
-    // 工具执行结果消息
+  for (const m of messages) {
     if (m.role === "tool") {
       upstreamMessages.push({
         role: "tool",
@@ -68,8 +79,6 @@ export async function buildUpstream(args: {
       });
       continue;
     }
-
-    // assistant 发起的工具调用需原样回填，否则上游会拒绝后续 tool 消息
     if (m.role === "assistant" && m.toolCalls?.length) {
       upstreamMessages.push({
         role: "assistant",
@@ -82,9 +91,8 @@ export async function buildUpstream(args: {
       });
       continue;
     }
-
-    if (m.images && m.images.length > 0 && protocol.capabilities?.supportsImageParts) {
-      const resolved = await resolveRefImages(m.images);
+    if (m.images && m.images.length > 0) {
+      const resolved = await resolveRefImages(m.images, snapshot.refDelivery.image);
       const content: Array<Record<string, unknown>> = [{ type: "text", text: m.content }];
       for (const url of resolved) {
         content.push({ type: "image_url", image_url: { url } });
@@ -94,228 +102,359 @@ export async function buildUpstream(args: {
       upstreamMessages.push({ role: m.role, content: m.content });
     }
   }
+  return upstreamMessages;
+}
+
+type AttemptOutcome = { kind: "switch" } | { kind: "result"; result: RunResult };
+
+async function runChatAttempt(input: {
+  snapshot: ExecutionSnapshot;
+  messages: AgentMessage[];
+  agent: boolean;
+  signal?: AbortSignal;
+  onDelta: (delta: string) => void;
+  startedAt: number;
+}): Promise<AttemptOutcome> {
+  const { snapshot, messages, agent, signal, onDelta, startedAt } = input;
+  const elapsed = () => Date.now() - startedAt;
+  const optionId = snapshot.option.id;
+
+  let upstreamMessages: Array<Record<string, unknown>>;
+  try {
+    upstreamMessages = await buildUpstreamMessages(messages, snapshot);
+  } catch (err: unknown) {
+    const code = err instanceof GenerationFailureError ? err.errorCode : undefined;
+    logEvent("chat.stream", {
+      level: "warn",
+      stage: "reference_failed",
+      optionId,
+      errorCode: code ?? null,
+    });
+    return { kind: "result", result: failureResult("agent.upstream_failed") };
+  }
+
+  const endpoint = resolveChannelModelEndpoint({
+    capability: "text",
+    executionConfig: snapshot.executionConfig,
+    baseUrl: snapshot.channel.baseUrl,
+    hasRefImages: false,
+  });
+  if (!endpoint.url) {
+    logEvent("chat.stream", {
+      level: "warn",
+      stage: "endpoint_missing",
+      optionId,
+      endpointKey: endpoint.endpointKey,
+    });
+    return { kind: "result", result: failureResult("agent.upstream_failed") };
+  }
 
   const body: Record<string, unknown> = {
-    model: requestedModel ?? provider.models?.[0]?.name ?? "",
+    ...cloneData(snapshot.executionConfig.constants ?? {}),
+    model: snapshot.upstreamModelKey,
     messages: upstreamMessages,
     stream: true,
   };
-
-  if (args.agent && protocol.capabilities?.supportsTools) {
+  if (agent) {
     body.tools = agentToolRegistry.getOpenAiTools();
     body.tool_choice = "auto";
     body.parallel_tool_calls = false;
   }
 
-  const req = protocol.buildLlmRequest(provider.baseUrl, provider.apiKey, body);
-  return {
-    ok: true,
-    url: req.url,
-    method: req.method,
-    headers: req.headers,
-    body: req.body,
-    protocol,
-    providerName: provider.name,
-  };
-}
-
-export type RunResult =
-  | { ok: true; text: string; toolCalls?: ProtocolToolCall[] }
-  | { ok: false; error: string; errorCode?: string };
-
-/**
- * 流式 body 空闲超时：fetchWithTimeout 的超时只覆盖「等响应头」阶段，
- * 响应头返回后 body 读取无任何保护--上游 200 但长时间不推数据时
- * reader.read() 会永久挂起，前端表现为一直「思考中」。
- */
-const STREAM_IDLE_TIMEOUT_MS = 120_000;
-
-function readWithIdleTimeout(
-  reader: ReadableStreamDefaultReader<Uint8Array>
-): Promise<{ done: boolean; value?: Uint8Array }> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reader.cancel().catch(() => {});
-      reject(new Error(`upstream stream idle: no data for ${STREAM_IDLE_TIMEOUT_MS / 1000}s`));
-    }, STREAM_IDLE_TIMEOUT_MS);
-    reader.read().then(
-      (r) => { clearTimeout(timer); resolve(r); },
-      (e) => { clearTimeout(timer); reject(e); }
-    );
-  });
-}
-
-/** 流式调用：逐 chunk 推 delta、累积 tool_calls */
-export async function runCompletionStream(args: {
-  messages: AgentMessage[];
-  providerId?: number;
-  model?: string;
-  userId: number;
-  agent?: boolean;
-  signal?: AbortSignal;
-  onDelta: (delta: string) => void;
-}): Promise<RunResult> {
-  const startedAt = Date.now();
-  const elapsed = () => Date.now() - startedAt;
-  const model = args.model?.trim() || undefined;
-
-  const built = await buildUpstream({ ...args, model });
-  if (!built.ok) {
-    logEvent("chat.stream", { stage: "build_failed", model: model ?? null, error: built.error });
-    return { ok: false, error: built.error, errorCode: built.errorCode };
+  let dispatcher: ReturnType<typeof createChannelDispatcher>;
+  try {
+    await validateChannelTarget(endpoint.url);
+    dispatcher = createChannelDispatcher(snapshot.channel.proxyUrl);
+  } catch (err: unknown) {
+    logEvent("chat.stream", {
+      level: "warn",
+      stage: "outbound_rejected",
+      optionId,
+      errorName: err instanceof Error ? err.name : "unknown",
+    });
+    return { kind: "result", result: failureResult("agent.upstream_failed") };
   }
 
-  // B4 修复：provider 信息由 buildUpstream 随结果透传，不再二次查库
-  logEvent("chat.stream", {
-    stage: "upstream_start",
-    provider: built.providerName,
-    protocol: built.protocol.name,
-    model: model ?? null,
-    messages: args.messages.length,
-    agent: args.agent ?? false,
-  });
-
   try {
-    const resp = await fetchWithTimeout(built.url, {
-      method: built.method,
-      headers: built.headers,
-      body: JSON.stringify(built.body),
-      timeoutMs: getWorkerApiTimeout(),
-      ...(args.signal ? { signal: args.signal } : {}),
+    logEvent("chat.stream", {
+      stage: "upstream_start",
+      model: snapshot.publicModel.code,
+      optionId,
+      protocol: snapshot.protocol,
+      channelModelId: snapshot.channelModelId,
+      messages: messages.length,
+      agent,
     });
-    logEvent("chat.stream", { stage: "upstream_headers", status: resp.status, elapsedMs: elapsed() });
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => "");
-      logEvent("chat.stream", { stage: "upstream_error", status: resp.status, body: txt.slice(0, 200), elapsedMs: elapsed() });
-      // 上游响应体只进服务端日志，不随 SSE 下发原始内容；客户端按 errorCode 本地化
-      return { ok: false, error: "agent.upstream_failed", errorCode: "agent.upstream_failed" };
+
+    let resp: Response;
+    try {
+      resp = await fetchChannel({
+        url: endpoint.url,
+        method: "POST",
+        headers: buildChannelRequestHeaders(snapshot.channel),
+        body,
+        dispatcher: dispatcher.dispatcher,
+        timeoutMs: getWorkerApiTimeout(),
+        signal,
+      });
+    } catch (err: unknown) {
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "exception",
+        optionId,
+        errorName: err instanceof Error ? err.name : "unknown",
+        elapsedMs: elapsed(),
+      });
+      return { kind: "result", result: failureResult("agent.upstream_failed") };
     }
 
-    const reader = resp.body!.getReader();
+    logEvent("chat.stream", { stage: "upstream_headers", status: resp.status, elapsedMs: elapsed() });
+
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "upstream_error",
+        status: resp.status,
+        // 上游错误正文可能回显签名 URL 或用户输入，只记录长度，不写入日志
+        bodyLength: txt.length,
+        elapsedMs: elapsed(),
+      });
+      if (isCooldownStatus(resp.status)) {
+        await recordRouteCooldown({
+          status: resp.status,
+          channelId: snapshot.channelId,
+          channelModelId: snapshot.channelModelId,
+          retryAfter: resp.headers.get("retry-after"),
+        });
+        return { kind: "switch" };
+      }
+      return { kind: "result", result: failureResult("agent.upstream_failed") };
+    }
+
+    // 已收到上游 2xx：此后的任何失败都不再切换线路
+    if (!resp.body) {
+      return { kind: "result", result: failureResult("agent.upstream_failed") };
+    }
+    const reader = resp.body.getReader();
     const decoder = new TextDecoder();
+    let mode: "unknown" | "json" | "sse" = "unknown";
+    let raw = "";
     let buffer = "";
     let full = "";
     let firstDeltaLogged = false;
+    let stoppedByDone = false;
     const toolAcc = new ToolCallAccumulator();
 
-    while (true) {
-      const { done, value } = await readWithIdleTimeout(reader);
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
+    const processLine = (rawLine: string): boolean => {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return false;
+      const data = line.slice(5).trim();
+      if (!data) return false;
+      if (data === "[DONE]") return true;
+      const delta = extractSseDelta(data);
+      if (delta) {
+        if (!firstDeltaLogged) {
+          firstDeltaLogged = true;
+          logEvent("chat.stream", { stage: "first_delta", elapsedMs: elapsed() });
+        }
+        full += delta;
+        onDelta(delta);
+      }
+      if (agent) toolAcc.feed(data);
+      return false;
+    };
+    const consumeSse = (chunk: string): boolean => {
+      buffer += chunk;
       let nl: number;
       while ((nl = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, nl).trim();
+        const line = buffer.slice(0, nl);
         buffer = buffer.slice(nl + 1);
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (data === "[DONE]") continue;
-
-        const delta = extractDelta(data);
-        if (delta) {
-          if (!firstDeltaLogged) {
-            firstDeltaLogged = true;
-            logEvent("chat.stream", { stage: "first_delta", elapsedMs: elapsed() });
-          }
-          full += delta;
-          args.onDelta(delta);
-        }
-
-        if (args.agent) toolAcc.feed(data);
+        if (processLine(line)) return true;
       }
+      return false;
+    };
+
+    try {
+      for (;;) {
+        const { done, value } = await readWithIdleTimeout(reader);
+        if (done) break;
+        if (!value) continue;
+        const decoded = decoder.decode(value, { stream: true });
+        raw += decoded;
+        if (mode === "unknown") {
+          const trimmed = raw.replace(/^\s+/, "");
+          if (!trimmed) continue;
+          if (trimmed[0] === "{" || trimmed[0] === "[") {
+            mode = "json";
+            continue;
+          }
+          mode = "sse";
+          if (consumeSse(raw)) {
+            stoppedByDone = true;
+            break;
+          }
+          continue;
+        }
+        if (mode === "sse" && consumeSse(decoded)) {
+          stoppedByDone = true;
+          break;
+        }
+      }
+      if (!stoppedByDone) {
+        const tail = decoder.decode();
+        if (mode === "unknown" || mode === "json") {
+          raw += tail;
+        } else {
+          const hitDone = tail ? consumeSse(tail) : false;
+          if (!hitDone && buffer.trim()) processLine(buffer);
+        }
+      }
+    } catch (err: unknown) {
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "stream_interrupted",
+        optionId,
+        errorName: err instanceof Error ? err.name : "unknown",
+        elapsedMs: elapsed(),
+      });
+      return { kind: "result", result: failureResult("agent.upstream_failed") };
+    } finally {
+      if (stoppedByDone) await reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
 
-    const toolCalls = toolAcc.finish();
+    if (mode === "json") {
+      let data: unknown;
+      try {
+        data = JSON.parse(raw) as unknown;
+      } catch {
+        return { kind: "result", result: failureResult("agent.upstream_failed") };
+      }
+      const text = extractChatCompletionText(data);
+      const toolCalls = agent ? extractChatToolCalls(data) : [];
+      if (!text && toolCalls.length === 0) {
+        logEvent("chat.stream", {
+          level: "warn",
+          stage: "upstream_empty",
+          optionId,
+          elapsedMs: elapsed(),
+        });
+        return { kind: "result", result: failureResult("agent.upstream_failed") };
+      }
+      if (text) onDelta(text);
+      logEvent("chat.stream", {
+        stage: "upstream_done",
+        textLen: text.length,
+        toolCalls: toolCalls.length,
+        elapsedMs: elapsed(),
+      });
+      return {
+        kind: "result",
+        result: { ok: true, text, ...(toolCalls.length ? { toolCalls } : {}) },
+      };
+    }
+
+    const toolCalls = agent ? toolAcc.finish() : [];
+    if (!full && toolCalls.length === 0) {
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "upstream_empty",
+        optionId,
+        elapsedMs: elapsed(),
+      });
+      return { kind: "result", result: failureResult("agent.upstream_failed") };
+    }
     logEvent("chat.stream", {
       stage: "upstream_done",
       textLen: full.length,
       toolCalls: toolCalls.length,
       elapsedMs: elapsed(),
     });
-    return { ok: true, text: full, ...(toolCalls.length ? { toolCalls } : {}) };
-  } catch (e) {
-    logEvent("chat.stream", { stage: "exception", error: String(e), elapsedMs: elapsed() });
-    return { ok: false, error: "agent.upstream_failed", errorCode: "agent.upstream_failed" };
+    return {
+      kind: "result",
+      result: { ok: true, text: full, ...(toolCalls.length ? { toolCalls } : {}) },
+    };
+  } finally {
+    await dispatcher.close();
   }
 }
 
-/**
- * 累积上游流式返回的 tool_calls 分片。
- *
- * OpenAI 流式协议里 tool_calls 是按 index 增量下发的：
- * 第一片带 id/function.name，后续片只带 function.arguments 的字符串增量。
- */
-class ToolCallAccumulator {
-  private slots = new Map<number, { id: string; name: string; argsText: string }>();
+export async function runCompletionStream(args: {
+  messages: AgentMessage[];
+  model: string;
+  optionId: string;
+  agent?: boolean;
+  signal?: AbortSignal;
+  onDelta: (delta: string) => void;
+}): Promise<RunResult> {
+  const startedAt = Date.now();
+  const attempted = new Set<string>();
+  const agent = args.agent ?? false;
 
-  feed(data: string): void {
-    let json: Record<string, unknown>;
-    try {
-      json = JSON.parse(data);
-    } catch {
-      return;
-    }
-
-    const choices = json?.choices as Array<Record<string, unknown>> | undefined;
-    if (!Array.isArray(choices)) return;
-
-    for (const choice of choices) {
-      const delta = choice?.delta as Record<string, unknown> | undefined;
-      const calls = delta?.tool_calls as Array<Record<string, unknown>> | undefined;
-      if (!Array.isArray(calls)) continue;
-
-      for (const call of calls) {
-        const index = typeof call.index === "number" ? call.index : 0;
-        const slot = this.slots.get(index) ?? { id: "", name: "", argsText: "" };
-
-        if (typeof call.id === "string" && call.id) slot.id = call.id;
-        const fn = call.function as Record<string, unknown> | undefined;
-        if (typeof fn?.name === "string" && fn.name) slot.name = fn.name;
-        if (typeof fn?.arguments === "string") slot.argsText += fn.arguments;
-
-        this.slots.set(index, slot);
-      }
-    }
-  }
-
-  finish(): ProtocolToolCall[] {
-    const result: ProtocolToolCall[] = [];
-    for (const [index, slot] of [...this.slots.entries()].sort((a, b) => a[0] - b[0])) {
-      if (!slot.name) continue;
-      let parsedArgs: Record<string, unknown> = {};
-      if (slot.argsText.trim()) {
-        try {
-          const parsed = JSON.parse(slot.argsText);
-          if (parsed && typeof parsed === "object") parsedArgs = parsed as Record<string, unknown>;
-        } catch {
-          parsedArgs = {};
-        }
-      }
-      result.push({
-        id: slot.id || `call_${slot.name}_${index}_${Date.now()}`,
-        name: slot.name,
-        args: parsedArgs,
+  for (;;) {
+    const target = await resolveSubmitTarget({
+      type: "llm",
+      model: args.model,
+      optionId: args.optionId,
+    });
+    if (!target) {
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "model_unavailable",
+        model: args.model,
+        optionId: args.optionId,
       });
+      return failureResult("agent.model_unavailable");
     }
-    return result;
-  }
-}
+    const selection = await selectRouteForOption({
+      graph: target.graph,
+      option: target.option,
+      capability: "text",
+      excludedRouteIds: attempted,
+    });
+    if (!selection.route) {
+      const errorCode = attempted.size === 0 ? "agent.model_unavailable" : "agent.upstream_failed";
+      logEvent("chat.stream", {
+        level: "warn",
+        stage: "route_unavailable",
+        model: args.model,
+        optionId: args.optionId,
+        errorCode,
+      });
+      return failureResult(errorCode);
+    }
+    const route = selection.route;
+    const snapshot = buildExecutionSnapshot({
+      graph: target.graph,
+      model: target.model,
+      option: target.option,
+      route,
+      capability: "text",
+      videoMode: null,
+      attempts: [],
+    });
+    if (!snapshot) {
+      return failureResult("agent.model_unavailable");
+    }
 
-/** 从上游 SSE data 行提取增量文本，按协议分支 */
-function extractDelta(data: string): string {
-  let json: Record<string, unknown>;
-  try {
-    json = JSON.parse(data);
-  } catch {
-    return "";
-  }
+    const outcome = await runChatAttempt({
+      snapshot,
+      messages: args.messages,
+      agent,
+      signal: args.signal,
+      onDelta: args.onDelta,
+      startedAt,
+    });
+    if (outcome.kind === "result") return outcome.result;
 
-  // OpenAI 流式格式（choices[].delta.content）；ark 未注册 LLM，到不了这里
-  const choices = json?.choices as Array<Record<string, unknown>> | undefined;
-  if (Array.isArray(choices)) {
-    const delta = (choices[0]?.delta as Record<string, unknown> | undefined)?.content;
-    if (typeof delta === "string") return delta;
+    attempted.add(route.id);
+    logEvent("chat.stream", {
+      level: "warn",
+      stage: "route_switched",
+      optionId: args.optionId,
+      routeId: route.id,
+      attempted: attempted.size,
+    });
   }
-
-  return "";
 }

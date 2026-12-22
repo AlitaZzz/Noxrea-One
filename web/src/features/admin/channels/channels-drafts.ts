@@ -1,6 +1,6 @@
 import {
+  CANONICAL_FIELDS,
   type ChannelCapability,
-  channelCapabilityOf,
   type ChannelCatalogEntry,
   type ChannelModelRecord,
   type ChannelModelWriteInput,
@@ -8,7 +8,9 @@ import {
   type ChannelsGraph,
   type ChannelsSnapshot,
   cloneData,
-  defaultCatalogProtocols,
+  type CustomParamField,
+  defaultChannelSchema,
+  effectiveParamSchemaFieldOrder,
   type ExecutionConfig,
   type ExecutionRouteRecord,
   type ModelOptionRecord,
@@ -25,6 +27,8 @@ import {
   type PublicModelRecord,
   type PublicModelWriteInput,
   routeEffective,
+  schemaCanonicalFields,
+  schemaFieldSeed,
   type VideoModes,
 } from "@leosa/shared/channels";
 
@@ -61,14 +65,13 @@ export function channelDraftOf(channel: ChannelRecord): ChannelDraft {
 
 // ── 选择上游模型草稿 ──
 
-export interface CatalogManualEntry {
+interface CatalogManualEntry {
   key: string;
   capability: ChannelCapability;
 }
 
 export interface CatalogPickerState {
   channelId: string;
-  protocols: Record<ChannelCapability, string>;
   selected: string[];
   removed: string[];
   manual: CatalogManualEntry[];
@@ -83,7 +86,6 @@ export interface CatalogPickerState {
 export function newCatalogPickerState(channel: ChannelRecord): CatalogPickerState {
   return {
     channelId: channel.id,
-    protocols: defaultCatalogProtocols(),
     selected: [],
     removed: [],
     manual: [],
@@ -164,7 +166,10 @@ export function channelModelDraftOf(cm: ChannelModelRecord): ChannelModelDraft {
   const capability: ChannelCapability = cm.capability ?? "image";
   const protocol = normalizeProtocolId(cm.protocol, capability);
   const executionConfig = normalizeExecutionConfig(cm.executionConfig, capability, protocol, cm.upstreamModelKey);
-  const cap = channelCapabilityOf(cm);
+  const rawSchema =
+    cm.paramSchema && Array.isArray(cm.paramSchema.fields)
+      ? cm.paramSchema
+      : defaultChannelSchema(capability, cm.upstreamModelKey);
   return {
     id: cm.id,
     channelId: cm.channelId,
@@ -172,11 +177,158 @@ export function channelModelDraftOf(cm: ChannelModelRecord): ChannelModelDraft {
     capability,
     protocol,
     enabled: cm.enabled,
-    paramSchema: cloneData(cap.schema),
+    paramSchema: cloneData(rawSchema),
     videoModes: capability === "video" ? normalizeVideoModes(cm.videoModes) : null,
     executionConfig,
     constantsText: JSON.stringify(executionConfig.constants ?? {}, null, 2),
   };
+}
+
+/** 当前草稿的生效字段顺序（内置规范字段与本地自定义字段混排，受 fieldOrder 控制）。 */
+export function schemaFieldOrderOf(
+  draft: Pick<ChannelModelDraft, "capability" | "paramSchema">,
+): string[] {
+  return effectiveParamSchemaFieldOrder(draft.capability, draft.paramSchema);
+}
+
+/** 启用或关闭内置规范字段：追加到生效顺序末尾 / 从顺序移除；schema.fields 仍按规范字段顺序存储。 */
+export function toggleCanonicalField(
+  draft: ChannelModelDraft,
+  key: string,
+  enabled: boolean,
+): ChannelModelDraft {
+  const next = cloneData(draft);
+  const order = effectiveParamSchemaFieldOrder(next.capability, next.paramSchema);
+  const index = next.paramSchema.fields.findIndex((field) => field.key === key);
+  if (enabled) {
+    if (index >= 0) return draft;
+    const seed = schemaFieldSeed(next.capability, key);
+    if (!seed) return draft;
+    next.paramSchema.fields.push(seed);
+    const canonicalOrder = schemaCanonicalFields(next.capability).map((field) => field.key);
+    next.paramSchema.fields.sort((a, b) => canonicalOrder.indexOf(a.key) - canonicalOrder.indexOf(b.key));
+    if (!order.includes(key)) order.push(key);
+  } else {
+    if (index < 0) return draft;
+    next.paramSchema.fields.splice(index, 1);
+    const filtered = order.filter((item) => item !== key);
+    order.length = 0;
+    order.push(...filtered);
+  }
+  next.paramSchema.fieldOrder = order;
+  return next;
+}
+
+/** 新增本地自定义参数：完整定义追加到 customFields 末尾，key 追加到 fieldOrder 末尾。 */
+export function addCustomParamField(
+  draft: ChannelModelDraft,
+  field: CustomParamField,
+): ChannelModelDraft {
+  const next = cloneData(draft);
+  const customFields = Array.isArray(next.paramSchema.customFields) ? next.paramSchema.customFields.slice() : [];
+  if (customFields.some((item) => item.key === field.key)) return draft;
+  const order = effectiveParamSchemaFieldOrder(next.capability, next.paramSchema);
+  customFields.push(cloneData(field));
+  next.paramSchema.customFields = customFields;
+  if (!order.includes(field.key)) order.push(field.key);
+  next.paramSchema.fieldOrder = order;
+  return next;
+}
+
+/** 编辑本地自定义参数：保留 customFields 位置；修改 key 时同步替换 fieldOrder 中的位置，新增 key 追加到末尾。 */
+export function updateCustomParamField(
+  draft: ChannelModelDraft,
+  previousKey: string,
+  field: CustomParamField,
+): ChannelModelDraft {
+  const next = cloneData(draft);
+  const customFields = Array.isArray(next.paramSchema.customFields) ? next.paramSchema.customFields : [];
+  const index = customFields.findIndex((item) => item.key === previousKey);
+  if (index < 0) return draft;
+  if (field.key !== previousKey && customFields.some((item, position) => position !== index && item.key === field.key)) {
+    return draft;
+  }
+  const order = effectiveParamSchemaFieldOrder(next.capability, next.paramSchema).map((key) =>
+    key === previousKey ? field.key : key,
+  );
+  customFields[index] = cloneData(field);
+  next.paramSchema.customFields = customFields;
+  if (!order.includes(field.key)) order.push(field.key);
+  next.paramSchema.fieldOrder = order;
+  return next;
+}
+
+/** 删除本地自定义参数：从 customFields 与 fieldOrder 中移除（不涉及映射）。 */
+export function removeCustomParamField(draft: ChannelModelDraft, key: string): ChannelModelDraft {
+  const next = cloneData(draft);
+  const customFields = (next.paramSchema.customFields ?? []).filter((item) => item.key !== key);
+  if (customFields.length > 0) next.paramSchema.customFields = customFields;
+  else delete next.paramSchema.customFields;
+  next.paramSchema.fieldOrder = effectiveParamSchemaFieldOrder(next.capability, next.paramSchema).filter(
+    (item) => item !== key,
+  );
+  return next;
+}
+
+/** 切换能力时重建默认内置字段与顺序，同时保留本地自定义字段定义及其相对顺序。 */
+export function replaceSchemaForCapability(
+  previousSchema: ParamSchema,
+  previousCapability: ChannelCapability,
+  capability: ChannelCapability,
+  upstreamModelKey: string,
+): ParamSchema {
+  const next = defaultChannelSchema(capability, upstreamModelKey);
+  const customFields = Array.isArray(previousSchema.customFields) ? previousSchema.customFields : [];
+  if (customFields.length === 0) return next;
+  const customKeys = new Set(customFields.map((field) => field.key));
+  const previousOrder = effectiveParamSchemaFieldOrder(previousCapability, previousSchema).filter((key) =>
+    customKeys.has(key),
+  );
+  const orderedCustomKeys = [...previousOrder, ...customFields.map((field) => field.key).filter((key) => !previousOrder.includes(key))];
+  next.customFields = cloneData(customFields);
+  next.fieldOrder = [...next.fields.map((field) => field.key), ...orderedCustomKeys];
+  return next;
+}
+
+/** 将字段移动到生效顺序中的目标下标（最终位置）；越界钳制，顺序不变时返回原草稿。 */
+export function moveSchemaField(
+  draft: ChannelModelDraft,
+  key: string,
+  targetIndex: number,
+): ChannelModelDraft {
+  const order = effectiveParamSchemaFieldOrder(draft.capability, draft.paramSchema);
+  const currentIndex = order.indexOf(key);
+  if (currentIndex < 0 || !Number.isFinite(targetIndex)) return draft;
+  const target = Math.min(Math.max(Math.trunc(targetIndex), 0), order.length - 1);
+  if (target === currentIndex) return draft;
+  const nextOrder = order.filter((item) => item !== key);
+  nextOrder.splice(target, 0, key);
+  if (nextOrder.every((item, position) => item === order[position])) return draft;
+  const next = cloneData(draft);
+  next.paramSchema.fieldOrder = nextOrder;
+  return next;
+}
+
+/** 按步长移动字段（上移 / 下移按钮）；越界时返回原草稿。 */
+export function moveSchemaFieldBy(
+  draft: ChannelModelDraft,
+  key: string,
+  delta: number,
+): ChannelModelDraft {
+  const order = effectiveParamSchemaFieldOrder(draft.capability, draft.paramSchema);
+  const currentIndex = order.indexOf(key);
+  if (currentIndex < 0) return draft;
+  const target = currentIndex + delta;
+  if (target < 0 || target >= order.length) return draft;
+  return moveSchemaField(draft, key, target);
+}
+
+/** 复制执行配置时只保留内置规范字段映射（自定义参数不走映射）。 */
+export function filterMappingsForDraft(
+  draft: ChannelModelDraft,
+): NonNullable<ExecutionConfig["mappings"]> {
+  const canonical = new Set((CANONICAL_FIELDS[draft.capability] ?? []).map((field) => field.key));
+  return (draft.executionConfig.mappings ?? []).filter((mapping) => canonical.has(mapping.source));
 }
 
 /** 「固定上游字段（JSON）」文本框 → 普通对象；非对象或非法 JSON 返回 null。 */
@@ -255,7 +407,7 @@ export interface PublicModelDraft {
 
 let draftKeySeq = 0;
 
-export function nextDraftKey(prefix: string): string {
+function nextDraftKey(prefix: string): string {
   draftKeySeq += 1;
   return `${prefix}_${draftKeySeq}`;
 }
@@ -338,7 +490,7 @@ export function draftBoundChannelModelIds(draft: Pick<PublicModelDraft, "options
 }
 
 /** 草稿线路转规则计算用的执行线路记录（id 用草稿 key）。 */
-export function draftRouteRecord(route: PublicRouteDraft): ExecutionRouteRecord {
+function draftRouteRecord(route: PublicRouteDraft): ExecutionRouteRecord {
   return {
     id: route.key,
     channelModelId: route.channelModelId,
@@ -361,7 +513,7 @@ export function draftOptionRecord(option: PublicOptionDraft): ModelOptionRecord 
   };
 }
 
-export interface DraftOptionTiers {
+interface DraftOptionTiers {
   effective: ExecutionRouteRecord[];
   tiers: OptionTier[];
 }
@@ -388,7 +540,7 @@ export function draftOptionEffectiveRoutes(
     .filter((route) => routeEffective(route, capability, probe, graph));
 }
 
-export interface DraftEffectiveOption extends DraftOptionTiers {
+interface DraftEffectiveOption extends DraftOptionTiers {
   option: PublicOptionDraft;
 }
 

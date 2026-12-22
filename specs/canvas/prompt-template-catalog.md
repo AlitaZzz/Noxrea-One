@@ -25,7 +25,7 @@
 ## 非目标
 
 - 不保留 `server/resources/prompt-template.json` 运行时读取、文件修改热更新或 JSON 容错回退；不迁移旧 JSON 中的 `kind`、`target`、分组 `target`、动态条目结构或任何旧字段；不保留 `systemRef` 以及原型迭代中出现过的 `image-generation-panel` / `text-generation-panel` / `image-node-toolbar-menu` 临时入口 ID。
-- 不把提示词模板放进模型资源页 `/admin/resources`；模型资源只保留 `model-ui.json` 与 `provider-presets.json`。
+- 不把提示词模板放进模型资源页 `/admin/resources`；模型配置与模型资源已迁至管理后台渠道与模型（PostgreSQL，见 [admin-channels-models.md](../platform/admin-channels-models.md)），原 `model-ui.json` 与 `provider-presets.json` 已删除。
 - 首期不做模板/分组的启用与停用、版本历史、回滚、审批、A/B 测试、按用户自定义或按用户覆盖；不支持普通画布用户保存个人模板（所有模板均为管理员维护的全局目录）。
 - 不提供投放入口的增删改；投放入口集合由代码固定为四项（图片预设菜单、图片节点工具栏、视频预设菜单、视频节点工具栏），不新增其它节点类型或入口。
 - 不新增图标库、图标上传或自定义图标；模板图标只能从项目现有画布图标中选择。
@@ -264,7 +264,7 @@
 
 ### 8. 运行时文件与部署清理
 
-- 删除 `server/resources/prompt-template.json`；`server/http/routes/canvas.ts` 不再导入或调用 `loadJson` 读取提示词；`server/resources/` 仅保留模型资源文件 `model-ui.json`、`provider-presets.json`。
+- 删除 `server/resources/prompt-template.json`；`server/http/routes/canvas.ts` 不再导入或调用 `loadJson` 读取提示词；当时保留的模型资源文件 `model-ui.json`、`provider-presets.json` 已随阶段 B 迁至数据库管理后台并删除（[admin-channels-models.md](../platform/admin-channels-models.md) 规则 18「旧体系下线与切换」），`server/resources/` 已不存在。
 - 更新提及 `prompt-template.json` 的注释（`server/services/canvas/lighting-prompt.ts`、`angle-prompt.ts`、`web/src/features/canvas/shared/prompt-presets.ts` 等），改为说明模板来自数据库；不保留过时路径。
 - 模型资源页不展示提示词模板；`docker-entrypoint.sh` 的资源播种逻辑保持不变，仅因文件删除不再复制提示词模板；已部署数据卷中的旧 `prompt-template.json` 不再被代码读取，不做兼容或清理脚本。
 - 迁移 SQL 是内置数据唯一事实源；全新环境与既有环境必须在 `prisma migrate deploy` 成功后启动应用，迁移失败不得启动。
@@ -313,7 +313,7 @@
 
 1. 全新数据库仅执行全部迁移（应用未启动）后：`prompt_template_groups` 有 5 行且全部 `is_builtin = true`、`column` / `sort_order` 与规则 1 表一致且无 `target` 列；`prompt_templates` 有 11 行且全部 `is_builtin = true`（不含已移除的 `expand`），`id / output_type / icon_key` 与规则 1 表一致，`group_id` / `sort_order` 可空且 10 个图片模板分组/排序有值、`reverse` 为空，双语名称/说明/正文与迁移前 JSON 逐条一致（`characterFourView` 满足 `canvas-character-four-view-preset.md` 规则 1）；`prompt_templates_group_order_pair_check` 拒绝仅一项有值；`prompt_template_placements` 共 12 条：10 个图片模板为 `image-preset-menu`，`reverse`（`text`）同时为 `image-node-toolbar` 与 `video-node-toolbar`，无 `expand` 行或投放；`output_type` CHECK 接受 `video`；`surface` CHECK 仅接受四个新入口，旧值 `preset-menu` / `image-node-toolbar-quick` 被拒绝；`prompt_template_placements_single_surface_key` 已被 D17 迁移删除，四项入口均可插入多个模板（同一模板同一入口重复仍受主键约束）；既有库依次应用清理、映射、可选分组、多模板与移除 `expand` 迁移后：文本模板的旧 `preset-menu` 投放被移除（含自定义文本模板），既有图片模板 `preset-menu` → `image-preset-menu`、`image-node-toolbar-quick` → `image-node-toolbar`，`reverse` 补种 `video-node-toolbar` 且保留 `image-node-toolbar`，无任何预设菜单投放的模板（含仅工具栏/未投放的自定义模板）`group_id` / `sort_order` 被清空，内置 `expand` 行被删除且其投放级联清理、触发器恢复启用，原业务数据其余不受影响；`feature_prompts` 有 `lighting`、`angle` 两行。
 2. 管理接口删除内置模板返回 409 `admin.prompt_template_builtin_protected`，删除内置分组返回 409 `admin.prompt_template_group_builtin_protected`；直接 SQL 删除内置行、修改任意行的 `is_builtin` / `id` / 模板 `output_type`、删除功能提示词均失败；允许的字段更新不受触发器影响。
-3. 仓库中不再存在 `server/resources/prompt-template.json`；`server/http/routes/canvas.ts` 不再通过 `loadJson` 读取提示词；`server/resources/` 仅保留 `model-ui.json`、`provider-presets.json`；不再存在 `systemRef`、`kind`、`target`（模板/分组）旧契约字段。
+3. 仓库中不再存在 `server/resources/prompt-template.json`（模型资源文件 `model-ui.json`、`provider-presets.json` 亦已随 [admin-channels-models.md](../platform/admin-channels-models.md) 规则 18「旧体系下线与切换」删除）；`server/http/routes/canvas.ts` 不再通过 `loadJson` 读取提示词；不再存在 `systemRef`、`kind`、`target`（模板/分组）旧契约字段。
 4. `GET /api/canvas/prompt-templates` 从数据库返回全部 11 条内置画布模板（含管理员创建但未投放的模板；不含已移除的 `expand`）、含至少一个模板的 4 个分组（`view` / `storyboard` / `light` / `timeline`，`prompt` 无菜单条目不出现）、按规则 5 排序及新字段形状（`outputType / placements / iconKey`，`reverse` 的 `group` / `order` 为 `null` 且排在末尾），不返回功能提示词与管理字段；通过管理接口修改某模板或分组后下一次请求返回新内容；未登录 401。
 5. `GET /api/canvas/prompt-template?type=lighting` / `angle` 从数据库正文插值且无残留 `{{...}}`；`type=reverse`、`type=characterFourView` 及任一管理员创建但未投放的模板返回原正文，已移除的 `type=expand` 返回 404 `canvas.template_not_found`；缺 `type` 返回 400 `canvas.missing_type_param`，不存在返回 404 `canvas.template_not_found`；未登录 401；创建自定义模板时无需也不接收调用方 ID，服务端返回 `tpl_<22 位 base64url>` 且不可通过更新修改，请求体伪造的 `id`（含 `lighting` / `angle` 或已有内置 ID）被忽略。
 6. 画布菜单投影只按 `placements` 入口过滤、不按 `outputType` 限制：`image-preset-menu` 在图片生成面板与图片节点工具栏「创作」菜单显示完全相同的目录（任意产物类型，已投放到该入口且已分组），`video-preset-menu` 在视频生成面板与视频节点工具栏「创作」菜单显示完全相同的目录（各自同一选择器与 `PresetMenuContent`）；例如文本或视频模板投放到图片预设菜单会出现在该菜单，但文本节点生成面板不渲染预设菜单、不订阅目录；图片与视频菜单互不自动混入，管理端四项入口对任意产物类型均可勾选且切换产物类型保留投放；视频生成面板提供视频预设菜单（空节点写入本节点提示词，有视频源时派生视频子节点承载 `@[preset:<id>]`），提交前展开令牌（图片/文本面板保持既有行为）；对应入口投影后无预设时不渲染预设入口（生成面板连同前置分隔符隐藏，节点工具栏「创作」入口隐藏，不挂载空浮层；目录刷新变空时关闭已打开菜单且预设恢复后不自动重开），工具栏快捷按钮与预设菜单入口各自按对应入口独立判定；未投放模板、只占用工具栏的模板、未分组异常条目与引用不存在分组的异常条目不进入预设菜单；图标按 `iconKey` 显示现有项目图标，未知键回退 `wand`。

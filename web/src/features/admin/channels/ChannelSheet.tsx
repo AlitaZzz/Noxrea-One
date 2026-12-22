@@ -6,6 +6,7 @@ import {
   parseChannelHeadersText,
   routesOfChannelModel,
   validateChannelFields,
+  type ValidationIssue,
 } from "@leosa/shared/channels";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,12 +28,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 
 import { adminApi, adminErrorMessage } from "../api";
+import { AdminFieldError } from "../components/AdminFieldError";
 import { formatCount, formatIsoDateTime } from "../format";
+import { useAdminFieldFocus } from "../hooks/use-admin-field-focus";
 import {
   type ChannelDraft,
-  channelDraftOf,
   channelModelsOfChannel,
-  newChannelDraft,
   refreshAfterWriteConflict,
 } from "./channels-drafts";
 import { validationMessage } from "./channels-meta";
@@ -45,11 +46,39 @@ import {
   SheetErrorSlot,
 } from "./ChannelsUi";
 
+type ChannelField = "name" | "baseUrl" | "apiKey" | "proxyUrl" | "headersText";
+
+interface ChannelFieldError {
+  field: ChannelField;
+  message: string;
+}
+
+const CHANNEL_FIELD_ELEMENT_IDS: Record<ChannelField, string> = {
+  name: "channel-name",
+  baseUrl: "channel-base-url",
+  apiKey: "channel-api-key",
+  proxyUrl: "channel-proxy",
+  headersText: "channel-headers",
+};
+
+const ADVANCED_CHANNEL_FIELDS: ReadonlySet<ChannelField> = new Set(["proxyUrl", "headersText"]);
+
+function channelFieldOfIssue(issue: ValidationIssue): ChannelField {
+  if (issue.code.startsWith("proxy_url.")) return "proxyUrl";
+  if (issue.code.startsWith("headers.")) return "headersText";
+  if (issue.code.startsWith("base_url.")) return "baseUrl";
+  if (issue.code.startsWith("api_key.")) return "apiKey";
+  return "name";
+}
+
 export interface ChannelSheetProps {
   open: boolean;
   mode: "create" | "edit";
   channel: ChannelRecord | null;
   snapshot: ChannelsSnapshot | null;
+  /** 受控草稿：由父组件持有，便于跳转选择上游模型后返回时保留未保存编辑 */
+  draft: ChannelDraft;
+  onDraftChange: (patch: Partial<ChannelDraft>) => void;
   onOpenChange: (open: boolean) => void;
   onPickModels: () => void;
   onManageModels: (channelId: string) => void;
@@ -64,6 +93,8 @@ export function ChannelSheet({
   mode,
   channel,
   snapshot,
+  draft,
+  onDraftChange,
   onOpenChange,
   onPickModels,
   onManageModels,
@@ -73,21 +104,43 @@ export function ChannelSheet({
 }: ChannelSheetProps) {
   const { t } = useTranslation();
   const { message } = useAppFeedback();
+  const focusField = useAdminFieldFocus();
   const editingChannel = mode === "edit" ? channel : null;
   const isEdit = editingChannel !== null;
-  const [draft, setDraft] = useState<ChannelDraft>(() =>
-    editingChannel ? channelDraftOf(editingChannel) : newChannelDraft(),
-  );
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<ChannelFieldError | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const busy = saving || deleting;
   const update = (patch: Partial<ChannelDraft>) => {
-    setDraft((prev) => ({ ...prev, ...patch }));
-    setError(null);
+    onDraftChange(patch);
+    setActionError(null);
+    setFieldError((prev) => {
+      if (!prev) return prev;
+      const touched = (Object.keys(patch) as (keyof ChannelDraft)[]).some(
+        (key) => key === prev.field && patch[key] !== undefined,
+      );
+      return touched ? null : prev;
+    });
+  };
+
+  const failField = (field: ChannelField, message: string) => {
+    setFieldError({ field, message });
+    if (ADVANCED_CHANNEL_FIELDS.has(field)) setAdvancedOpen(true);
+    focusField(CHANNEL_FIELD_ELEMENT_IDS[field]);
+  };
+
+  const errorFor = (field: ChannelField) =>
+    fieldError?.field === field ? fieldError.message : null;
+  const errorProps = (field: ChannelField) => {
+    const message = errorFor(field);
+    return {
+      "aria-invalid": message ? true : undefined,
+      "aria-describedby": message ? `${CHANNEL_FIELD_ELEMENT_IDS[field]}-error` : undefined,
+    };
   };
 
   const cms = editingChannel && snapshot ? channelModelsOfChannel(snapshot, editingChannel.id) : [];
@@ -103,46 +156,52 @@ export function ChannelSheet({
 
   const handleSave = async () => {
     if (busy) return;
+    setActionError(null);
+    const mode = editingChannel ? "update" : "create";
+    const fields = {
+      name: draft.name.trim(),
+      baseUrl: draft.baseUrl.trim(),
+      apiKey: draft.apiKey.trim(),
+      proxyUrl: draft.proxyUrl.trim(),
+    };
+    const baseIssue = validateChannelFields({ ...fields, headers: [] }, mode);
+    if (baseIssue) {
+      failField(channelFieldOfIssue(baseIssue), validationMessage(t, baseIssue));
+      return;
+    }
     const headersParsed = parseChannelHeadersText(draft.headersText);
     if ("error" in headersParsed) {
-      setError(validationMessage(t, headersParsed.error));
+      failField("headersText", validationMessage(t, headersParsed.error));
       return;
     }
     const headers = headersParsed.headers;
-    const name = draft.name.trim();
-    const baseUrl = draft.baseUrl.trim();
-    const apiKey = draft.apiKey.trim();
-    const proxyUrl = draft.proxyUrl.trim();
-    const issue = validateChannelFields(
-      { name, baseUrl, apiKey, proxyUrl, headers },
-      editingChannel ? "update" : "create",
-    );
+    const issue = validateChannelFields({ ...fields, headers }, mode);
     if (issue) {
-      setError(validationMessage(t, issue));
+      failField(channelFieldOfIssue(issue), validationMessage(t, issue));
       return;
     }
+    setFieldError(null);
     setSaving(true);
-    setError(null);
     try {
       if (editingChannel) {
         await adminApi.updateChannel(editingChannel.id, {
-          name,
-          baseUrl,
-          apiKey: apiKey || undefined,
+          name: fields.name,
+          baseUrl: fields.baseUrl,
+          apiKey: fields.apiKey || undefined,
           enabled: draft.enabled,
-          proxyUrl,
+          proxyUrl: fields.proxyUrl,
           headers,
         });
         await onSaved();
-        message.success(String(t("admin.channels.messages.channelSaved", { name })));
+        message.success(String(t("admin.channels.messages.channelSaved", { name: fields.name })));
         onOpenChange(false);
       } else {
         const result = await adminApi.createChannel({
-          name,
-          baseUrl,
-          apiKey,
+          name: fields.name,
+          baseUrl: fields.baseUrl,
+          apiKey: fields.apiKey,
           enabled: draft.enabled,
-          proxyUrl,
+          proxyUrl: fields.proxyUrl,
           headers,
         });
         await onCreated(result.channel);
@@ -151,7 +210,7 @@ export function ChannelSheet({
         );
       }
     } catch (err) {
-      setError(adminErrorMessage(err));
+      setActionError(adminErrorMessage(err));
       await refreshAfterWriteConflict(err, onSaved);
     } finally {
       setSaving(false);
@@ -161,17 +220,17 @@ export function ChannelSheet({
   const requestDelete = () => {
     if (!editingChannel || busy) return;
     if (usedCount > 0) {
-      setError(String(t("admin.channels.channelSheet.inUseError", { count: usedCount })));
+      setActionError(String(t("admin.channels.channelSheet.inUseError", { count: usedCount })));
       return;
     }
-    setError(null);
+    setActionError(null);
     setConfirmDeleteOpen(true);
   };
 
   const handleDelete = async () => {
     if (!editingChannel || deleting) return;
     setDeleting(true);
-    setError(null);
+    setActionError(null);
     try {
       await adminApi.deleteChannel(editingChannel.id);
       setConfirmDeleteOpen(false);
@@ -182,7 +241,7 @@ export function ChannelSheet({
       onOpenChange(false);
     } catch (err) {
       setConfirmDeleteOpen(false);
-      setError(adminErrorMessage(err));
+      setActionError(adminErrorMessage(err));
       await refreshAfterWriteConflict(err, onSaved);
     } finally {
       setDeleting(false);
@@ -217,7 +276,7 @@ export function ChannelSheet({
             </SheetDescription>
           </SheetHeader>
 
-          <SheetErrorSlot error={error} />
+          <SheetErrorSlot error={actionError} />
 
           <div className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <DrawerSection
@@ -235,8 +294,10 @@ export function ChannelSheet({
                     value={draft.name}
                     placeholder={String(t("admin.channels.channelSheet.namePlaceholder"))}
                     autoComplete="off"
+                    {...errorProps("name")}
                     onChange={(event) => update({ name: event.target.value })}
                   />
+                  <AdminFieldError id="channel-name-error" message={errorFor("name")} />
                 </div>
                 <div className="min-w-0">
                   <FieldLabel htmlFor="channel-enabled">{t("admin.channels.channelSheet.statusLabel")}</FieldLabel>
@@ -265,8 +326,10 @@ export function ChannelSheet({
                     value={draft.baseUrl}
                     placeholder={String(t("admin.channels.channelSheet.baseUrlPlaceholder"))}
                     autoComplete="off"
+                    {...errorProps("baseUrl")}
                     onChange={(event) => update({ baseUrl: event.target.value })}
                   />
+                  <AdminFieldError id="channel-base-url-error" message={errorFor("baseUrl")} />
                   <FormHint className="mt-1">{t("admin.channels.channelSheet.baseUrlHint")}</FormHint>
                 </div>
                 <div className="min-w-0 sm:col-span-2">
@@ -288,8 +351,10 @@ export function ChannelSheet({
                         : String(t("admin.channels.channelSheet.apiKeyPlaceholderCreate"))
                     }
                     autoComplete="new-password"
+                    {...errorProps("apiKey")}
                     onChange={(event) => update({ apiKey: event.target.value })}
                   />
+                  <AdminFieldError id="channel-api-key-error" message={errorFor("apiKey")} />
                   <FormHint className="mt-1">{t("admin.channels.channelSheet.apiKeyHint")}</FormHint>
                 </div>
               </div>
@@ -319,8 +384,10 @@ export function ChannelSheet({
                         value={draft.proxyUrl}
                         placeholder={String(t("admin.channels.channelSheet.proxyPlaceholder"))}
                         autoComplete="off"
+                        {...errorProps("proxyUrl")}
                         onChange={(event) => update({ proxyUrl: event.target.value })}
                       />
+                      <AdminFieldError id="channel-proxy-error" message={errorFor("proxyUrl")} />
                       <FormHint className="mt-1">{t("admin.channels.channelSheet.proxyHint")}</FormHint>
                     </div>
                     <div className="min-w-0">
@@ -333,8 +400,10 @@ export function ChannelSheet({
                         className="font-mono text-xs"
                         value={draft.headersText}
                         placeholder={'[{"name":"X-Tenant","value":"tenant-a"}]'}
+                        {...errorProps("headersText")}
                         onChange={(event) => update({ headersText: event.target.value })}
                       />
+                      <AdminFieldError id="channel-headers-error" message={errorFor("headersText")} />
                       <FormHint className="mt-1">{t("admin.channels.channelSheet.headersHint")}</FormHint>
                     </div>
                   </div>

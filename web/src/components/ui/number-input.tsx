@@ -156,8 +156,14 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
   // 受控回写会在下一次键入时把用户可见文本抹掉（数字被"吃掉"）。
   // 聚焦显示键入原文、失焦显示规范化值，是受控数字输入的标准解法。
   const [draft, setDraft] = React.useState<string | null>(null)
-  // 受控属主当前持有的值：区分「属主采纳了草稿上报值」与「外部改值（如联动滑杆）」
-  const emittedRef = React.useRef<number | null>(value ?? null)
+  // 上一次提交观察到的受控值：只有 value 真正变化才触发外部改值处理（草稿提交本身不算）
+  const lastValueRef = React.useRef<number | null>(value ?? null)
+  // 本次上报仍在等待属主回写：属主可能按 schema 归一化（夹取 / 回退默认值）或忽略上报，
+  // 这类回写不是外部改值，不得清空用户正在键入的草稿。
+  const awaitingOwnerRef = React.useRef(false)
+  // 每次上报后强制一次提交，让 layout effect 在同一个事件循环内吸收属主的同步回写或忽略，
+  // 不依赖微任务时机（否则同一 tick 内的外部联动改值会被误判为属主归一化）。
+  const [emitTick, setEmitTick] = React.useState(0)
   // 只有发生过键入、步进或拖动才在失焦时提交，避免纯焦点切换产生空提交。
   const editedRef = React.useRef(false)
   // Escape 已取消本次编辑；随后的 blur 不得再提交。
@@ -176,13 +182,25 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     validate ? !validate(next) : isOutOfRange(next, min, max)
   )
 
-  // 外部改值（≠ 草稿上报值）→ 放弃草稿，跟随外部值
-  React.useEffect(() => {
-    if (value === emittedRef.current) return
-    emittedRef.current = value ?? null
+  // 每次提交时结算受控值变化：仍处于本次上报的提交（属主采纳 / 归一化 / 忽略）保留草稿；
+  // 上报结算后的非上报改值（外部联动）才放弃草稿并跟随外部值。
+  React.useLayoutEffect(() => {
+    const nextValue = value ?? null
+    const changed = nextValue !== lastValueRef.current
+    const awaitingOwner = awaitingOwnerRef.current
+    awaitingOwnerRef.current = false
+    if (!changed) return
+    lastValueRef.current = nextValue
+    if (awaitingOwner) return
     editedRef.current = false
     setDraft(null)
-  }, [value])
+  }, [value, emitTick])
+
+  const emitChange = (next: number | null) => {
+    awaitingOwnerRef.current = true
+    setEmitTick((tick) => tick + 1)
+    onChange?.(next)
+  }
 
   // 组件卸载时终止在途拖动，并通知属主取消瞬态预览。
   React.useEffect(() => () => {
@@ -196,7 +214,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     stopScrubRef.current?.()
     if (editedRef.current) {
       setDraft(null)
-      emittedRef.current = value ?? null
+      awaitingOwnerRef.current = false
       editedRef.current = false
       onDraftCancel?.()
     }
@@ -208,10 +226,9 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       : clampDraftPrecision(event.target.value, precision)
     setDraft(raw)
     const parsed = parseDraft(raw)
-    emittedRef.current = parsed
     editedRef.current = true
     onDraftChange?.(raw)
-    onChange?.(parsed)
+    emitChange(parsed)
   }
 
   const handleFocus = (event: React.FocusEvent<HTMLInputElement>) => {
@@ -228,7 +245,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       suppressCommitRef.current = false
       if (editedRef.current) {
         editedRef.current = false
-        emittedRef.current = value ?? null
+        awaitingOwnerRef.current = false
         onDraftCancel?.()
       }
       return
@@ -256,12 +273,11 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     if (disabled) return
     const current = currentStepValue()
     const next = stepValue(current, direction, step, min, max)
-    emittedRef.current = next
     editedRef.current = true
     // 按钮与 ↑/↓ 键不经过 handleChange，直接把步进结果作为草稿立即显示
     setDraft(String(next))
     onDraftChange?.(String(next))
-    onChange?.(next)
+    emitChange(next)
   }
 
   // 滚轮步进：与上下步进/拖拽共用 stepValue 的精度与钳位；仅在输入框聚焦时响应，
@@ -307,7 +323,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
     if (event.key === "Escape") {
       event.preventDefault()
       setDraft(null)
-      emittedRef.current = value ?? null
+      awaitingOwnerRef.current = false
       editedRef.current = false
       suppressCommitRef.current = true
       onDraftCancel?.()
@@ -381,7 +397,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       cleanup()
       if (!commit) {
         setDraft(null)
-        emittedRef.current = value ?? null
+        awaitingOwnerRef.current = false
         editedRef.current = false
         onScrubCancel?.()
         return
@@ -410,7 +426,6 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(functio
       cumulativeDelta += delta * scrubSensitivity
       const next = clamp(snapValue(startValue + cumulativeDelta, step), min, max)
       lastValue = next
-      emittedRef.current = next
       editedRef.current = true
       setDraft(String(next))
       onDraftChange?.(String(next))

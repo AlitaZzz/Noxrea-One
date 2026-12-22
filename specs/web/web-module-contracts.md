@@ -6,7 +6,7 @@
 
 2026-11-04 的前端结构盘点确认：`web/eslint.config.mjs` 目前只把 `app / feature / ui / store / lib` 作为 `boundaries` 元素类型，`feature → feature` 被整体放行；`features/*/index.ts` 也没有承担“模块契约”职责。
 
-已验证的现状：
+已验证的现状（2026-11-04 盘点记录；其中 `features/settings`、`lib/model-store`、`features/model` 等历史路径已随平台模型目录切换删除或迁移，当前模型目录状态由 `lib/model-catalog-store` 承载、模型 UI 位于 `components/model`）：
 
 - `features/assets/index.ts`、`features/auth/index.ts`、`features/director/index.ts` 直接导出 store（`useAssetsStore`、`useAuthStore`、`useDirectorStore`）以及内部组件，调用方拿到的是实现而不是行为契约。
 - 跨 feature 深导入普遍存在：`features/settings/ApiSettingsModels.tsx` 导入 `features/model/ModelIcon`；`features/canvas/controls/ProjectToolbar.tsx` 导入 `features/auth/components/UserMenuPopover`；`features/canvas/controls/CanvasControls.tsx` 导入 `features/auth/store`；`features/canvas/explorer/CanvasExplorer.tsx` 深导入 assets 组件、store、hook；`features/canvas/nodes/*` 直接读 assets/store；`features/canvas/stores/canvas-store.ts` 依赖 `features/project/save-manager`。
@@ -16,7 +16,7 @@
 - `features/assets` 仍反向依赖 canvas，且此前的迁移范围未覆盖：`AssetCreateDialog` 使用 canvas `runMediaUpload` 的 raw sink 与 `pick-files` 的 `expandAccept` 完成批量原始上传；`AssetInspector` 使用 canvas `VideoPlayer` 与 `AudioWaveform` 做预览。前者是无画布副作用的“Blob → 远程引用”上传，后者是可共享的媒体播放 UI；仅迁移 `uploadOne`、`AssetsDialog` 插入回调和 `createAssetNode` 不足以让 assets 脱离 canvas。
 - `providers/BatchConnectContext.tsx` 位于 app 级 Provider 目录，却直接导入 `features/canvas/controls/use-batch-connect-drag`，说明 app 组合层与 feature 内部边界尚未建立。
 - `web/src/app/(app)/canvas/[projectId]/page.tsx`、`web/src/providers/AppProviders.tsx` 等 app 层代码也直接导入 feature 内部模块；页面与 Provider 实际承担了越过契约的装配。
-- `lib/model-store` 当前承载模型库业务状态，是 shared 层中的存量例外；本期不扩大迁移范围，后续按 `entities/model` 评估。`features/model` 本身只有模型选择/参数 UI 与纯函数、不持有状态，应作为 shared UI 下沉 `components/model`，否则 canvas 无法在 feature 隔离规则下继续使用。
+- `lib/model-store` 当前承载模型库业务状态，是 shared 层中的存量例外；本期不扩大迁移范围，后续按 `entities/model` 评估。`features/model` 本身只有模型选择/参数 UI 与纯函数、不持有状态，应作为 shared UI 下沉 `components/model`，否则 canvas 无法在 feature 隔离规则下继续使用（已随平台模型目录切换完成）。
 
 这套模型在 canvas 上已经形成耦合枢纽；历史讨论中的“方案 A / 方案 B”不再作为备选。本 Spec 定义目标架构与执行规则；canvas 作为第一个试点，按本 Spec 落地。
 
@@ -71,10 +71,10 @@
 | `features/assets` | feature | 资产库 UI、上传/创建/选择流程；上传走 `entities/asset` 的 `uploadMany` / `uploadOne`，媒体预览走 `components/media`；不导入 canvas |
 | `features/auth` | feature | 登录、用户菜单、账号设置 UI；消费 `entities/user` 与 `entities/asset` 上传命令；不导入 canvas |
 | `features/project` | feature | 项目列表/创建/重命名/删除 UI；消费 `entities/project`（项目摘要与命令）、`entities/asset`（`uploadMany` 封面上传）与 `entities/user`（`useCurrentUser` / `logout` / `savePreference`）；`ProjectListPage` 通过 app 注入的 `flushPendingCanvasSaves: () => Promise<void>` 等待画布保存，并通过 `accountMenu: ComponentType<UserMenuProps>` / `accountSettings: ComponentType<AccountSettingsProps>` 注入账户菜单与账号设置弹窗（两个类型定义在 shared `src/types/user-menu.ts`）；不导入 canvas |
-| `features/settings` | feature | API/模型设置 UI；消费 `components/model` 与 `lib/model-store`（存量模型库状态）；不导入 canvas store |
+| `features/admin` | feature | 管理后台 UI（渠道与模型、系统设置、任务、用户、审计、存储、健康等）；消费 `components/model` 与 `lib/model-catalog-store`（平台模型目录状态）；不导入 canvas 内部 |
 | `features/director` | feature | 导演 Overlay/Inspector/场景面板与 3D runtime；消费 `entities/director` 的可序列化类型；通过公开 props / page 级 `useDirectorBridge` 使用画布命令，不导入 canvas |
 | `components/media` | shared | 由 `features/media` 与 canvas 的 `VideoPlayer` / `AudioWaveform` / `media-playback` / `useAudioWaveformInstance` 下沉组成的媒体渲染层，含通用媒体悬浮解析 `ResolvedHoverMedia` 与资产/画布共用的 `MediaHoverPreview`（入参只含展示数据，不含资产类型）；`AudioWaveform` 的播放注册/截取锁/`nodrag` 只经可选 props 注入，shared 不感知画布；不依赖任何 feature/entity，`MediaType` 读 shared `src/types/media.ts` |
-| `components/model` | shared | 由 `features/model` 下沉的 `ModelSelector` / `ModelParamFields` / `ModelIcon` / `param-fields` 纯 UI 与纯函数；不依赖 feature/entity。模型库状态仍在 `lib/model-store`（存量例外） |
+| `components/model` | shared | 由 `features/model` 下沉的 `ModelSelector` / `ModelParamFields` / `ModelIcon` / `param-fields` 纯 UI 与纯函数；不依赖 feature/entity。模型目录状态由 `lib/model-catalog-store` 承载，不在此层 |
 | `components/ui/theme-mode` | shared | 主题模式 Context：app 组合根挂载 `ThemeModeProvider`，业务层用 `useThemeMode()` 读取明暗模式（画布据此设置 React Flow `colorMode`）；用户设置来源仍在 `entities/user`，shared 不反向依赖 feature/entity，也不持有设置状态 |
 | `components/layout` | app | 页面壳布局与画布加载门 `CanvasLoader`；不导入 feature 内部 |
 
@@ -232,7 +232,7 @@ export function uploadOne(
 3. **Entity 与画布文档归属**：先拆 `entities/project`（项目摘要/列表/`activeProjectId`/revision/项目命令/`runProjectWrite`）与 canvas（画布文档类型、`useCanvasSession`、`save-manager`、`canvas-lease`、`session-expired-store`）；`ProjectListPage` 的 flush 改为 app 注入。`adoptProject` 按“canvas 校验 → entity 摘要 upsert → canvas 恢复”拆分。再按 `asset → user → director` 迁移领域实现与公共 API；`director` 只迁可序列化类型，运行态实体类与 store 留在 feature。feature UI 改为消费 entity。每步更新调用方，不保留旧 store 导出。
 4. **试点组合**：canvas 按 `specs/canvas/canvas-root-decomposition.md` 完成 app 页面组合、`CanvasRoot` 拆分、ports/slots 注入、`CanvasLoader` 上移与 director bridge；清零 canvas/entities 相关基线。
 5. **收口**：删除旧 barrel 导出、深导入、`export *` 与死代码；收紧 lint；把 `web/AGENTS.md` 更新为最终规则。
-6. **后续**：其它 feature 按同一规则逐个迁移，基线只能缩小；每次迁移单独 Spec/PR，不夹带无关重构。`features/project` 的账户菜单/`SettingsModal` 依赖 auth 等非 canvas 存量项，若未提前迁移则进入基线、由各自迁移删除（本次已提前改为 app 注入，见「当前状态」）；`features/settings/ApiSettingsModels` 随 `features/model` 下沉直接改依赖 `components/model`，`features/settings/ApiSettingsDrawer` 对 canvas store 的依赖在 canvas 试点中清除。
+6. **后续**：其它 feature 按同一规则逐个迁移，基线只能缩小；每次迁移单独 Spec/PR，不夹带无关重构。`features/project` 的账户菜单/`SettingsModal` 依赖 auth 等非 canvas 存量项，若未提前迁移则进入基线、由各自迁移删除（本次已提前改为 app 注入，见「当前状态」）。
 
 每一阶段必须保持 `cd web && npx tsc --noEmit`、`npm run lint`、`npx vitest run`（单 worker、串行）通过；根目录 Vitest 只收集 server 测试，web 测试必须在 `web/` 下执行。
 
@@ -258,7 +258,7 @@ export function uploadOne(
 | `entities/project` 导出/重写画布保存传输，或 canvas 重写项目元数据 API | 视为契约重复；元数据 API 留 entity，原始保存传输留 canvas |
 | `entities/user` 导出 `useAuthStore`，或调用方继续深导入 auth store | 视为契约泄漏；改用 entity 公共 Hook/命令 |
 | `entities/director` 导入 Three.js 实体类或导出 store/UI | 视为层级违规；entity 只保留可序列化类型与纯不变量 |
-| `features/project` / `features/director` / `features/auth` / `features/assets` / `features/settings` 导入 canvas 内部 | 视为边界违规；project 走 app 注入 flush，director 走公开 props / `useDirectorBridge`，auth/assets 原始上传走 `entities/asset`，资产预览走 `components/media`，settings 的 `settingsOpen` 归 page 并计入 `inputBlocked` |
+| `features/project` / `features/director` / `features/auth` / `features/assets` / `features/admin` 导入 canvas 内部 | 视为边界违规；project 走 app 注入 flush，director 走公开 props / `useDirectorBridge`，auth/assets 原始上传走 `entities/asset`，资产预览走 `components/media` |
 | `features/assets` 继续使用 canvas `runMediaUpload` / `expandAccept` / `VideoPlayer` / `AudioWaveform` | 视为边界违规；批量上传走 `entities/asset.uploadMany`，`expandAccept` 走 `lib/upload-formats`，预览走 `components/media` |
 | canvas `UploadSink` 保留 raw sink，或 `entities/asset` 复制画布上传管道 | 视为重复实现；raw 批量上传只归 entity，canvas 只保留节点/替换/派生语义 |
 | `components/media/AudioWaveform` 导入 canvas 播放注册表/截取锁/`clip-range`，或硬编码 `nodrag` | 视为反向依赖；播放注册、截取锁与 `nodrag` 通过 props 注入，`clamp01` 走 `lib/utils/number` |
@@ -276,14 +276,14 @@ export function uploadOne(
 3. 所有被 canvas 使用的跨模块数据只经 `entities/*` 公共 API；所有跨 feature UI 能力只经 app 注入的 slots/ports。
 4. `features/canvas/index.ts` 只导出页面级 canvas 契约：`CanvasRoot`、公开 props 类型、`useCanvasSession`、`useSessionExpired`、`preloadCanvasPromptTemplates`、`useDirectorBridge`、`flushCanvasSave`，签名与“模块归属”表一致；不导出 store、内部 hook/组件。
 5. `entities/*/index.ts` 只导出领域类型、读取 Hook/selector、命令与纯函数；不导出视觉组件/store/setter；无视觉基础设施由 app 挂载。
-6. app 页面是唯一页面组合根；`CanvasRoot` 不导入 auth/assets/project/settings；`providers` 不导入 canvas 内部；页面通过 `components/layout/CanvasLoader` 与 canvas 公开 hook/函数装配加载门。
+6. app 页面是唯一页面组合根；`CanvasRoot` 不导入 auth/assets/project/admin；`providers` 不导入 canvas 内部；页面通过 `components/layout/CanvasLoader` 与 canvas 公开 hook/函数装配加载门。
 7. `specs/canvas/canvas-root-decomposition.md` 的验收标准全部通过，且其边界验收引用本 Spec。
 8. 新增公共 API 契约测试：entity 命令/selector 的成功、失败、边界路径；feature 公共组件的公开 props 行为；不依赖内部快照。
 9. `cd web && npx tsc --noEmit`、`npm run lint`、`npx vitest run`（单 worker、串行）通过。
 10. 无新增 `any`、`eslint-disable`、兼容导出、旧路径转发或死代码。
 11. 用户可见行为、接口契约、持久化数据与性能特征不变；canvas 试点按 canvas Spec 的性能基线验收。
 12. 确认后 `web/AGENTS.md` 同步为最终规则；文档与 lint/测试规则一致。
-13. `features/project` / `features/director` / `features/auth` / `features/settings` 不再导入 canvas 内部；`ProjectListPage` 的 flush、导演台画布命令、头像上传、API 设置开关分别走 app 注入、entity 契约或 page 的 `settingsOpen` / `inputBlocked`。
+13. `features/project` / `features/director` / `features/auth` / `features/assets` / `features/admin` 不再导入 canvas 内部；`ProjectListPage` 的 flush、导演台画布命令、头像上传分别走 app 注入、entity 契约或 page 的 `inputBlocked`。
 14. 画布文档类型、会话与保存编排只存在于 `features/canvas`；`entities/project` 不导入 canvas 类型，`features/project` 不持有画布文档状态。
 15. `app/(app)/project/page.tsx` 是 `"use client"` 组合根或经最小客户端桥注入 `flushCanvasSave`；Server Component 不向 Client Component 传函数 prop。
 16. 项目域只有一份写互斥：`entities/project.runProjectWrite` 为唯一实例；改名/封面与 canvas 保存都经它串行化；调用链中不存在第二个 `SaveMutex` 或等价队列。

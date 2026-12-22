@@ -10,7 +10,7 @@
 
 import { isRecord } from "@leosa/shared/object";
 
-import type { ProtocolToolCall } from "@server/services/protocols/base";
+import type { ProtocolToolCall } from "@server/services/platform/protocols";
 
 /** 组装后发给上游的消息条目 */
 export type AgentMessage = {

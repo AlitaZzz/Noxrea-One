@@ -135,6 +135,10 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
   const dirty = isDirty(item, draft);
   const numericDraftInvalid = item.kind === "number" && !isNumericDraftValid(item, draft);
   const showInvalid = invalid || numericDraftInvalid;
+  const errorId = `setting-${item.key}-error`;
+  const errorProps = showInvalid
+    ? { "aria-invalid": true, "aria-describedby": errorId }
+    : { "aria-invalid": undefined, "aria-describedby": undefined };
   const unit = settingUnitOf(item.key);
   const unitLabel = unit ? t(`admin.settings.units.${unit}`) : null;
 
@@ -163,7 +167,7 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
             : t("admin.settings.secretUnconfiguredPlaceholder")
         }
         aria-label={label}
-        aria-invalid={showInvalid || undefined}
+        {...errorProps}
         className="h-8 w-full text-[13px] md:w-[236px]"
         inputClassName="h-8 text-[13px]"
         showLabel={t("auth.login.showPassword")}
@@ -181,7 +185,7 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
           checked={draft === "true"}
           disabled={disabled}
           aria-label={label}
-          aria-invalid={showInvalid || undefined}
+          {...errorProps}
           onCheckedChange={(checked) => onChange(checked ? "true" : "false")}
         />
       </div>
@@ -195,7 +199,7 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
           size="sm"
           className="w-full text-[13px] md:w-[236px]"
           aria-label={label}
-          aria-invalid={showInvalid || undefined}
+          {...errorProps}
         >
           <SelectValue />
         </SelectTrigger>
@@ -219,7 +223,7 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
         controls={false}
         disabled={disabled}
         aria-label={label}
-        aria-invalid={showInvalid || undefined}
+        {...errorProps}
         suffix={unitLabel ?? undefined}
         className="h-8 w-full [&>input]:h-8 [&>input]:text-[13px] [&>input]:tabular-nums"
         onDraftChange={onChange}
@@ -240,7 +244,7 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
         value={draft}
         disabled={disabled}
         aria-label={label}
-        aria-invalid={showInvalid || undefined}
+        {...errorProps}
         className="h-8 w-full text-[13px] md:w-[236px]"
         onChange={(event) => onChange(event.target.value)}
       />
@@ -266,7 +270,11 @@ function SettingRow({ item, draft, invalid, disabled, onChange }: SettingRowProp
             <Badge variant="outline">{t("admin.settings.secretConfigured")}</Badge>
           )}
           {showInvalid && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-destructive">
+            <span
+              id={errorId}
+              role="alert"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-destructive"
+            >
               <ExclamationCircleOutlined className="size-3.5" />
               {t("admin.settings.invalidValue")}
             </span>

@@ -5,6 +5,7 @@
  * select_nodes 锁定选中写入走 applySelection 的契约（只克隆选中态变化的
  * 节点，选区未变时不写回 store）。
  */
+import type { PublicModelCatalogEntry } from "@leosa/shared/channels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { executeCanvasToolCall, fillNodeData, parseRatioValue } from "@/features/canvas/agent/tools/executors";
@@ -19,6 +20,7 @@ import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
+import { useModelCatalogStore } from "@/lib/model-catalog-store";
 
 // 执行器写回会触发保存意图；桩掉保存器方法以隔离计时器与网络，订阅链保持真实
 beforeEach(() => {
@@ -184,6 +186,82 @@ describe("select_nodes", () => {
     expect(result.content).toBe("所有节点都不存在：x");
     expect(useCanvasStore.getState().nodes).toBe(nodes);
     expect(saveManager.markDirtyImmediate).not.toHaveBeenCalled();
+  });
+});
+
+describe("update_node 图片 ratio auto 参数", () => {
+  const catalog: PublicModelCatalogEntry[] = [{
+    code: "img",
+    name: "Image",
+    capability: "image",
+    description: "",
+    options: [{
+      id: "opt-auto",
+      name: "默认",
+      description: "",
+      tags: [],
+      schema: {
+        version: 1,
+        fields: [
+          { key: "ratio", label: "画幅比例", type: "select", options: ["1:1", "16:9", "auto"], default: "auto" },
+        ],
+      },
+      videoModes: null,
+    }],
+  }];
+
+  function setup() {
+    const node = createImageNode(at, "https://cdn.example/a.png");
+    (node.data as { genSettings?: Record<string, unknown> }).genSettings = {
+      kind: "image",
+      prompt: "",
+      modelKey: "opt-auto",
+      refOrder: [],
+    };
+    node.style = { width: 320, height: 240 };
+    useCanvasStore.setState({ nodes: [node], edges: [] });
+    return node;
+  }
+
+  it("精确命中 schema 声明的 auto：写入 auto 且不改节点尺寸", () => {
+    const previous = useModelCatalogStore.getState().models;
+    useModelCatalogStore.setState({ models: catalog });
+    try {
+      const node = setup();
+      const result = executeCanvasToolCall({
+        id: "auto-1",
+        name: "update_node",
+        args: { nodeId: node.id, params: { ratio: "auto" } },
+      });
+      expect(result.failed).toBeFalsy();
+      const next = useCanvasStore.getState().nodes[0]!;
+      expect((next.data as { genSettings?: { ratio?: string } }).genSettings?.ratio).toBe("auto");
+      const style = next.style as { width?: number; height?: number } | undefined;
+      expect(style).toMatchObject({ width: 320, height: 240 });
+      expect(JSON.stringify(style)).not.toContain("transition");
+      expect(result.content).not.toContain("不支持");
+    } finally {
+      useModelCatalogStore.setState({ models: previous });
+    }
+  });
+
+  it("非精确比例最近匹配只在数字比例中计算，不会选中 auto", () => {
+    const previous = useModelCatalogStore.getState().models;
+    useModelCatalogStore.setState({ models: catalog });
+    try {
+      const node = setup();
+      const result = executeCanvasToolCall({
+        id: "auto-2",
+        name: "update_node",
+        args: { nodeId: node.id, params: { ratio: "21:9" } },
+      });
+      expect(result.failed).toBeFalsy();
+      const next = useCanvasStore.getState().nodes[0]!;
+      expect((next.data as { genSettings?: { ratio?: string } }).genSettings?.ratio).toBe("16:9");
+      expect(result.content).toContain("已选最接近的 16:9");
+    } finally {
+      useModelCatalogStore.setState({ models: previous });
+    }
   });
 });
 

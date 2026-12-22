@@ -1,12 +1,13 @@
 /**
- * 生成任务路由。
- * 处理生成任务的创建、查询、取消与结果回传等接口。
+ * 生成任务路由（specs/platform/admin-channels-models.md 规则 13/14/15）。
+ * 创建任务校验基础字段 → 目录提交目标与参数/视频模式/素材；查询、取消、batch-status
+ * 与 SSE 对用户保持既有字段形状，config 仅返回用户参数（不含快照/渠道/凭据）。
  */
 import { Hono } from "hono";
 import { z } from "zod";
 import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
-import { taskCreateSchema } from "@server/schemas/task";
+import { generateTaskSchema } from "@server/schemas/generate-task";
 import { createTask, getTask, getTaskTerminalByIds } from "@server/crud/task";
 import {
   TASK_STATUS_BATCH_LIMIT,
@@ -14,9 +15,8 @@ import {
 } from "@leosa/shared";
 import { cancelTask, toTerminalState } from "@server/services/tasks/terminal";
 import type { TerminalTaskState } from "@server/services/tasks/terminal-state";
-import { getProvider } from "@server/crud/model-config";
-import { normalizeCapability } from "@leosa/shared/model-config";
-import { getAllowedFields, hostFromBaseUrl, resolveMatchedHost } from "@server/services/model-config";
+import { validateGenerateSubmission } from "@server/services/platform/submission";
+import { publicTaskConfig } from "@server/utils/task-config";
 import { taskWatcher } from "@server/services/tasks/watcher";
 import { cancelUpstreamTask } from "@server/services/tasks/upstream-cancel";
 import { reactivateBestEffort, cancelQueuedTask } from "@server/services/worker/queue";
@@ -30,29 +30,9 @@ import { checkGenerateRateLimit } from "@server/core/ratelimit";
 
 const router = new Hono();
 
-/** 生成任务业务参数字段的统一校验器（与顶层 taskCreateSchema 同源，config 不得绕过） */
-const taskFieldSchemas = new Map<string, z.ZodTypeAny>(
-  Object.entries(taskCreateSchema.shape),
-);
-/** 不属于业务参数 config 的内部/独立列字段：禁止 config 透传覆盖 */
-const NON_CONFIG_FIELDS = new Set([
-  "type",
-  "model",
-  "providerId",
-  "config",
-  "nodeId",
-  "refImages",
-  "refAudios",
-  "refVideos",
-]);
-
 /**
  * 终态回填 payload 的统一映射：SSE 快照、SSE 推送与 batch-status 对账三处共用，
- * 保证同一任务的字段形状不会随入口漂移。
- * resultUrls 为 key 派生的访问 URL（渲染用）；resultKeys 为存储 key 原值，
- * 前端节点 data.src 等持久化字段写 key（specs/storage/storage-reference-key-unification.md）。
- * 产物大小由服务端 stat 落盘文件直接给出（与 key 逐位对齐，缺失/探测失败为 null），
- * 前端据此回填节点 data.fileSize，无需二次探测。
+ * 保证同一任务的字段形状不会随入口漂移。config 只暴露用户参数。
  */
 async function toTaskPayload(state: TerminalTaskState) {
   const resultSizes = state.resultUrls
@@ -77,7 +57,7 @@ async function toTaskPayload(state: TerminalTaskState) {
     error: state.error,
     errorCode: state.errorCode,
     prompt: state.prompt,
-    config: state.config || undefined,
+    config: publicTaskConfig(state.config) ?? {},
   };
 }
 
@@ -95,74 +75,37 @@ router.post("/api/generate/task", async (c) => {
   const body = await readJsonBody(c);
   if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
 
-  const parsed = taskCreateSchema.safeParse(body);
+  const parsed = generateTaskSchema.safeParse(body);
   if (!parsed.success) {
     return failCode(422, "common.invalid_request");
   }
-
   const data = parsed.data;
 
-  // 入口阶段日志：收到生成请求（对标外部服务的"收到直连参数转译请求"）
-  // 原样回显前端传来的全部字段与值，便于核对请求入参
   logEvent("http.generate", {
     banner: true,
     bannerTitle: "收到生成请求",
     stage: "received",
-    payload: data,
+    type: data.type,
+    model: data.model,
+    optionId: data.optionId,
+    paramKeys: Object.keys(data.params ?? {}),
+    refImageCount: data.refImages?.length ?? 0,
+    refAudioCount: data.refAudios?.length ?? 0,
+    refVideoCount: data.refVideos?.length ?? 0,
   });
 
-  // 模态：以 type 为准，并归一化 text → llm
-  const capability = normalizeCapability(data.type ?? "image");
-  const model = data.model ?? "";
-
-  if (!data.providerId) {
-    return failCode(400, "generate.provider_id_required");
+  const validated = await validateGenerateSubmission(data);
+  if (!validated.ok) {
+    logEvent("http.generate", {
+      level: "warn",
+      stage: "rejected",
+      errorCode: validated.errorCode,
+      model: data.model,
+      optionId: data.optionId,
+      type: data.type,
+    });
+    return failCode(validated.status, validated.errorCode);
   }
-  const provider = await getProvider(data.providerId, auth.user.id);
-  if (!provider) {
-    return failCode(400, "generate.provider_not_found");
-  }
-  if (!provider.protocol) {
-    return failCode(400, "generate.provider_protocol_missing");
-  }
-  const providerProtocol = provider.protocol;
-
-  const resolvedHost = resolveMatchedHost(provider.baseUrl);
-  logEvent("http.generate", {
-    stage: "vendor-resolve",
-    providerId: provider.id,
-    protocol: providerProtocol,
-    baseUrl: provider.baseUrl,
-    resolvedHost,
-    matchedVendor: resolvedHost !== "_default",
-  });
-  const allowedFields = getAllowedFields(hostFromBaseUrl(provider.baseUrl), model, capability);
-
-  // config 白名单构建：内部字段固定注入，业务字段仅放行 allowedFields 内的键。
-  // 顶层业务字段与 data.config 同名字段统一按 taskCreateSchema 对应字段校验器校验：
-  // 顶层已校验值优先，config 仅补齐缺失字段，不能绕过类型/范围或覆盖内部字段。
-  const config: Record<string, unknown> = {};
-  if (data.providerId) config.providerId = data.providerId;
-  if (data.model) config.model = data.model;
-
-  const allowedSet = new Set(allowedFields);
-  const topLevel = data as Record<string, unknown>;
-  const rawConfig = data.config ?? {};
-  for (const key of allowedSet) {
-    if (NON_CONFIG_FIELDS.has(key)) continue;
-    const fieldSchema = taskFieldSchemas.get(key);
-    if (!fieldSchema) continue;
-
-    const candidate = topLevel[key] !== undefined ? topLevel[key] : rawConfig[key];
-    if (candidate === undefined || candidate === null) continue;
-    const fieldParsed = fieldSchema.safeParse(candidate);
-    if (!fieldParsed.success) {
-      return failCode(422, "common.invalid_request");
-    }
-    config[key] = fieldParsed.data;
-  }
-
-  const prompt = data.prompt ?? (typeof config.prompt === "string" ? config.prompt : "");
 
   // 存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）：生成结果产出大小不可预知，
   // 提交时按「配额启用且已无余量」拒绝；不限量配置下永不触发
@@ -171,12 +114,11 @@ router.post("/api/generate/task", async (c) => {
 
   const task = await createTask({
     userId: auth.user.id,
-    type: capability,
-    // 协议单源：恒取 provider.protocol，客户端不再可覆写（堵请求形态漂移）
-    protocol: providerProtocol ?? undefined,
-    model: data.model ?? undefined,
-    prompt,
-    config,
+    type: data.type,
+    model: validated.modelCode,
+    optionId: validated.optionId,
+    prompt: validated.prompt,
+    config: validated.config,
     refImages: data.refImages,
     refAudios: data.refAudios,
     refVideos: data.refVideos,
@@ -187,8 +129,7 @@ router.post("/api/generate/task", async (c) => {
   // 由对账清扫按心跳逾期重激活自愈。用户侧任务始终创建成功
   await reactivateBestEffort(task.id, { channel: "http.generate", stage: "enqueue_failed" });
 
-  // 对外契约只暴露任务 ID；内部队列字段（submissionState / startedAt / nextPollAt /
-  // asyncPollAttempts 等）不是客户端契约，不得随整行响应泄露
+  // 对外契约只暴露任务 ID；内部队列字段不是客户端契约，不得随整行响应泄露
   return c.json(ok({ id: task.id }));
 });
 
@@ -212,15 +153,10 @@ router.on(["POST", "DELETE"], "/api/generate/task/:id/cancel", async (c) => {
   const cancelled = await cancelTask(taskId);
   if (!cancelled) return failCode(400, "generate.task_already_finished");
 
-  // 本地终态已落库：best-effort 取消上游（协议未声明取消能力或失败只记日志）
+  // 本地终态已落库：best-effort 取消上游（当前 live 协议均无取消能力，仅记录跳过原因）
   await cancelUpstreamTask({
     taskId: task.id,
-    userId: task.userId,
     upstreamTaskId: task.upstreamTaskId,
-    protocol: task.protocol,
-    capability: task.type,
-    model: task.model,
-    providerId: (task.config as Record<string, unknown> | null)?.providerId,
   });
 
   // 队列侧：waiting/delayed job 尽力移除（规则 6）；active 不动，handler 读到

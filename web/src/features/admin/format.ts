@@ -43,42 +43,51 @@ export function formatAuditUtcDateTime(iso: string | null | undefined, fallback 
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
 }
 
-/** 审计筛选的 UTC 文本 `YYYY-MM-DD HH:mm` → ISO 8601；空值或非法值不发送。 */
-export function parseAuditUtcInput(value: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value.trim());
+export interface AuditUtcDateRange {
+  from?: string;
+  to?: string;
+}
+
+/** 审计筛选的 UTC 日期文本 `YYYY-MM-DD` → UTC 零点 Date；空值或非法值返回 null。 */
+export function parseAuditUtcDate(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return null;
-  const [, yearText, monthText, dayText, hourText, minuteText] = match;
+  const [, yearText, monthText, dayText] = match;
   const year = Number(yearText);
   const month = Number(monthText);
   const day = Number(dayText);
-  const hour = Number(hourText);
-  const minute = Number(minuteText);
   const date = new Date(0);
-  // Date.UTC(0..99) 会映射到 1900..1999；先设置四位年份再填日期时间。
+  // Date.UTC(0..99) 会映射到 1900..1999；先设置四位年份再填日期。
   date.setUTCFullYear(year, month - 1, day);
-  date.setUTCHours(hour, minute, 0, 0);
+  date.setUTCHours(0, 0, 0, 0);
   if (
     date.getUTCFullYear() !== year ||
     date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day ||
-    date.getUTCHours() !== hour ||
-    date.getUTCMinutes() !== minute
+    date.getUTCDate() !== day
   ) {
     return null;
   }
   return date;
 }
 
-/** 审计筛选的 UTC 文本 → ISO 8601；空值或非法值不发送。 */
-export function toAuditUtcIso(value: string): string | undefined {
-  const date = parseAuditUtcInput(value);
-  return date ? date.toISOString() : undefined;
-}
-
-/** Date → 审计筛选的 UTC 文本 `YYYY-MM-DD HH:mm`。 */
-export function formatAuditUtcInput(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
+/** 审计 UTC 日期范围 → 半开区间 ISO 边界：from 为开始日 00:00，to 为结束日次日 00:00（结束日期含当天）。 */
+export function toAuditUtcDateRangeIso(range: AuditUtcDateRange): {
+  from?: string;
+  to?: string;
+} {
+  const fromDate = range.from ? parseAuditUtcDate(range.from) : null;
+  const toDate = range.to ? parseAuditUtcDate(range.to) : null;
+  if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
+    return {};
+  }
+  const toExclusive = toDate ? new Date(toDate.getTime()) : null;
+  if (toExclusive) {
+    toExclusive.setUTCDate(toExclusive.getUTCDate() + 1);
+  }
+  return {
+    from: fromDate?.toISOString(),
+    to: toExclusive?.toISOString(),
+  };
 }
 
 /** 秒数偏差 → 两位小数文本；近零归零，避免出现 -0.00。 */

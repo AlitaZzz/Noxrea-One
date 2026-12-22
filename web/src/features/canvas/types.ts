@@ -29,6 +29,7 @@ interface BaseGenSettings {
   /** 判别字段：标识生成类型 */
   kind: string;
   prompt: string;
+  /** 前台选项 id（业务含义见 specs/platform/admin-channels-models.md 规则 17） */
   modelKey: string;
   refOrder: string[];
 }
@@ -36,16 +37,16 @@ interface BaseGenSettings {
 /** 文本生成设置 */
 export interface TextGenSettings extends BaseGenSettings {
   kind: "text";
-  /** 参考音频顺序（上游 AUDIO 节点 src），仅持久化排序偏好 */
-  refAudioOrder?: string[];
-  /** 参考视频顺序（上游 VIDEO 节点 src），仅持久化排序偏好 */
-  refVideoOrder?: string[];
+  /** 目录 schema 参数字段（仅持久化用户实际设置过的值；未设置时回退目录默认值） */
+  temperature?: number;
+  maxTokens?: number;
+  stream?: boolean;
 }
 
 /** 图片生成设置 */
 export interface ImageGenSettings extends BaseGenSettings {
   kind: "image";
-  /** 参数字段只持久化用户实际设置过的值；未设置时由面板回退到当前模型默认值 */
+  /** 目录 schema 参数字段：只持久化用户实际设置过的值；未设置时由面板回退到当前选项默认值 */
   quality?: string;
   resolution?: string;
   ratio?: string;
@@ -62,9 +63,8 @@ export interface VideoGenSettings extends BaseGenSettings {
   refAudioOrder: string[];
   /** 参考视频顺序（上游 VIDEO 节点 src） */
   refVideoOrder: string[];
-  /** 参考方式：none/first/first-last/full，空或 none = 文生视频 */
-  refMode?: string;
-  n?: number;
+  /** 视频模式（目录交集 videoModes 中的 live 模式 key） */
+  videoMode?: string;
 }
 
 /** 生成设置判别联合：文本 / 图片 / 视频（音频生成未开放，仅保留节点形态） */

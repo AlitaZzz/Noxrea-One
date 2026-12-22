@@ -83,10 +83,6 @@
       "types": "./auth.ts",
       "default": "./auth.ts"
     },
-    "./model-config": {
-      "types": "./model-config.ts",
-      "default": "./model-config.ts"
-    },
     "./media-edit": {
       "types": "./media-edit.ts",
       "default": "./media-edit.ts"

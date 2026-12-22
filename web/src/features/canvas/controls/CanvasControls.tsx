@@ -1,7 +1,7 @@
 /**
  * 画布右下角控制条。
  * 提供缩放调节、适应视图、主题与语言切换、吸附总开关，
- * 以及资产库 / 渠道配置 / 侧边栏的打开入口；偏好项变更会同步保存到用户配置。
+ * 以及资产库 / 侧边栏的打开入口；偏好项变更会同步保存到用户配置。
  */
 "use client";
 
@@ -10,7 +10,6 @@ import { memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  ApiOutlined,
   ExpandOutlined,
   ThemeModeIcon,
   ZoomInOutlined,
@@ -96,7 +95,7 @@ function ThemeToggle() {
 function CanvasControls() {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   const { t } = useTranslation();
-  const { onOpenSettings, onOpenAssets } = useCanvasPorts();
+  const { onOpenAssets } = useCanvasPorts();
   const { explorerOpen, toggleExplorer } = useCanvasShell();
 
   const viewport = useViewport();
@@ -178,11 +177,6 @@ function CanvasControls() {
       <ThemeToggle />
       {/* Language toggle */}
       <LanguageToggle />
-
-      {/* API Settings */}
-      <Tooltip><TooltipTrigger asChild>
-          <Button size="icon-sm" variant="ghost" onClick={onOpenSettings}><ApiOutlined /></Button>
-        </TooltipTrigger><TooltipContent>{t("modelConfig.apiSettings")}</TooltipContent></Tooltip>
 
       {/* My Assets */}
       <Tooltip><TooltipTrigger asChild>

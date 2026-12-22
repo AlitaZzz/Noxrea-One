@@ -66,12 +66,18 @@ export async function renameSession(sessionId: number, title: string, projectId?
 // ── 流式对话 ──
 
 /** 发起流式对话，返回原始 Response（SSE）。 */
-/** 查询参数只携带非空值：空模型名不上送，由服务端回退供应商默认模型 */
-function agentStreamQuery(opts: { modelId: string; providerId?: string }): string {
+/**
+ * 查询参数：model（对外模型 code）与 optionId 必须同时提供或同时省略；
+ * 均省略时由服务端取排序最前可用文本选项，只有一项时不完整、不上送。
+ */
+function agentStreamQuery(opts: { model: string; optionId: string }): string {
   const params = new URLSearchParams();
-  const model = opts.modelId.trim();
-  if (model) params.set("model", model);
-  if (opts.providerId) params.set("providerId", opts.providerId);
+  const model = opts.model.trim();
+  const optionId = opts.optionId.trim();
+  if (model && optionId) {
+    params.set("model", model);
+    params.set("optionId", optionId);
+  }
   const qs = params.toString();
   return qs ? `?${qs}` : "";
 }

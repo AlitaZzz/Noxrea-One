@@ -6,7 +6,7 @@
  * 参数 schema 单一来源：注册时只写 zod schema，LLM function-calling 的
  * JSON Schema（getOpenAiTools）与运行时校验（validateArgs）都由它派生。
  *
- * 本文件属于 agent 模块，与 capabilities/llm（前端 text 节点纯文本能力）完全解耦。
+ * 本文件属于 agent 模块，与画布生成链路（平台提交执行运行时）完全解耦。
  */
 import { z } from "zod/v4";
 

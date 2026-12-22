@@ -35,7 +35,7 @@
 | 前端 | `AUTH_GATE_MODE` | `WEB_AUTH_GATE_MODE` | 路由门在后端不可达时的放行策略 |
 | 前端 | `APP_NAME` | `WEB_APP_NAME` | 浏览器端应用名（构建期固化，映射为 `NEXT_PUBLIC_APP_NAME`）；从后端 config 中删除 |
 | 共用 | `UPLOAD_BATCH_MAX_MB` | 不变 | 后端批次校验与前端代理请求体上限共用同一来源 |
-| 后端 | 其余（`DATABASE_URL`、`DB_TIMEOUT`、`JWT_SECRET_KEY`、`JWT_ALGORITHM`、`ALLOW_INSECURE_SECRETS`、`LOG_LEVEL`、`UPLOAD_DIR`、`FFMPEG_PATH`、`RESOURCES_DIR`） | 不变 | 仅重新归入「后端」分区 |
+| 后端 | 其余（`DATABASE_URL`、`DB_TIMEOUT`、`JWT_SECRET_KEY`、`JWT_ALGORITHM`、`ALLOW_INSECURE_SECRETS`、`LOG_LEVEL`、`UPLOAD_DIR`、`FFMPEG_PATH`） | 不变 | 仅重新归入「后端」分区（`RESOURCES_DIR` 已随阶段 B 删除 JSON 模型资源而移除） |
 | 后端 | `REDIS_URL`（task-queue-bullmq.md 新增） | — | 任务队列与分布式限流共用的 Redis 连接串（必填，启动探测失败即启动失败；两类键按前缀隔离）；归属「后端」分区，通用外部约定名不另起前缀 |
 
 命名规则：后端监听用 `API_*`（它就是 API 服务）；前端 Next 进程读取的变量统一 `WEB_*` 前缀，变量名即表明由哪个进程读取；`DATABASE_URL` 等通用/外部约定名保持不变。

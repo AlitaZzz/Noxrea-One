@@ -64,7 +64,7 @@
 - `server/services/canvas/{extract-hashes,project-summary}.ts` 中纯函数的归位。
 - `server/services/canvas/project-write.ts`、`server/services/user/update-profile.ts`、`server/services/tasks/terminal.ts` 等新用例模块。
 - `server/core/bootstrap.ts` 的移动与 `server/index.ts` 导入更新。
-- `server/http/routes/{agent,assets,auth,canvas,generate,model-config,models}.ts` 的导入核对；其中 `agent`、`model-config`、`models` 只登记白名单，不改变行为或拆分模块。
+- `server/http/routes/{agent,assets,auth,canvas,generate,models}.ts` 的导入核对；其中 `agent`、`models` 只登记白名单，不改变行为或拆分模块（`model-config.ts` 与 `models.ts` 的旧模型配置展示已于阶段 B 按 [admin-channels-models.md](admin-channels-models.md) 规则 18「旧体系下线与切换（阶段 B）」删除，当前白名单为 5 个路由文件；`models.ts` 现为只读用户模型目录 `GET /api/models`，不导入 `crud`）。
 - 受影响的 `server/__tests__` 路径与 mock；新增架构边界测试。
 
 ## 非目标
@@ -75,7 +75,7 @@
 - 不把 `crud` 重命名为 `repository`，不引入新的 ORM/查询框架。
 - 不把所有 `crud` 写操作迁到 `services`；`crud` 仍可承担单聚合事务写入。
 - 不重写 `crud/asset` 的资产聚合逻辑；本期只消除其 `services` 依赖。
-- 不为 `agent`、`model-config`、`models` 路由新增 service；这些路由的单聚合读写保留在 `crud`，只纳入白名单。
+- 不为 `agent` 路由新增 service；会话/消息单聚合读写保留在 `crud`，只纳入白名单（`model-config` 路由已于阶段 B 删除；`models` 已改为只读目录路由，经 `services/platform/catalog.ts` 读取，不再直连 `crud`）。
 - 不改动队列、网关、Agent、存储后端的内部实现。
 - 不保留旧路径的兼容导出；所有调用方直接迁移。
 
@@ -116,9 +116,7 @@
 | `assets.ts` | `AssetOperationError`、`getFolders`、`createFolder`、`updateFolder`、`deleteFolder`、`getAssets`、`updateAsset`、`deleteAssetsBatch`、`deleteAssetsByFileKeys`、`createAssetsBatch`、`updateAssetsBatch`、`getAssetLibrarySummary` | 资产/目录单聚合读写与聚合内错误；账本为事务内引用完整性原语 |
 | `auth.ts` | `getUserByUsername`、`getUserById`、`createUser`、`isUsernameTakenError`、`touchLastLogin`、`toPublicUser` | 用户单聚合读写、唯一键错误判定与聚合投影；`updateUser`/`UserAvatarKeyError` 与 `changePassword` 走 service |
 | `canvas.ts` | `getProjects`、`createProject`、`getProject`、`deleteProject`、`projectExists` | 画布单聚合读/建/删；建删同事务仅写宿主聚合，删除回收引用账本、创建空画布不写账本；更新写走 service |
-| `generate.ts` | `createTask`、`getTask`、`getTaskTerminalByIds`、`getProvider` | 任务/模型配置单聚合读写；终态编排、取消与终态投影走 service |
-| `model-config.ts` | `getProviders`、`createProvider`、`getProvider`、`updateProvider`、`deleteProvider`、`addModel`、`batchSetModels`、`deleteModel`、`updateModelCapability` | `provider`/`model` 同一模型配置聚合成组读写 |
-| `models.ts` | `getProvider` | 模型配置单聚合读 |
+| `generate.ts` | `createTask`、`getTask`、`getTaskTerminalByIds` | 任务单聚合读写；终态编排、取消、目录解析与终态投影走 service |
 
 白名单规则：
 
@@ -222,12 +220,12 @@
 - 定位：`crud/asset` 负责资产聚合的持久化与事务内不变量（目录归属、受保护目录、资产存在性、文件 key 合法性、账本清理、目录计数递减）；这些错误是聚合内不变量错误，由 `http/routes/assets.ts` 映射为 HTTP 错误。
 - 本期不把资产写用例拆到 `services/assets`：消除账本反向依赖后，`crud/asset` 不再导入 `services`，其职责与 `crud` 定义一致。若未来资产操作需要调用存储后端、GC、外部媒体处理或多聚合编排，再将对应用例上移到 `services/assets`，并把错误类型随用例迁移；不得为拆分而拆分。
 
-### 7. Agent / 模型配置 / 模型路由保留单聚合直连
+### 7. Agent 路由保留单聚合直连
 
-- `http/routes/agent.ts`、`model-config.ts`、`models.ts` 继续直接调用 `crud/agent`、`crud/model-config`；这些是会话/消息与 provider/model 单聚合读写，不需要新增 service。
+- `http/routes/agent.ts` 继续直接调用 `crud/agent`；这些是会话/消息单聚合读写，不需要新增 service。
 - `createSession` 在创建会话的同一事务内只读校验 `canvasProject` 归属，属于聚合创建的父级引用校验；若未来增加配额扣减、队列投递、事件发布或跨聚合写入，必须把整个用例上移到 `services/agent`，路由改为只调用 service。
-- `batchSetModels` 的批量替换属于同一模型配置聚合成组写入，保留在 `crud`；不得因为“批量”二字拆成 service。
-- 以上符号全部登记在白名单；架构测试对这三个路由文件同样逐个符号校验。
+- 原 `model-config.ts`、`models.ts` 的旧模型配置白名单与 `crud/model-config` 已于阶段 B 随 [admin-channels-models.md](admin-channels-models.md) 规则 18「旧体系下线与切换（阶段 B）」删除；用户模型目录 `models.ts` 经 `services/platform/catalog.ts` 只读运行时目录，不直连 `crud`。
+- `agent.ts` 的符号全部登记在白名单；架构测试对该路由文件逐个符号校验。
 
 ## 错误分类与 HTTP 映射
 
@@ -284,7 +282,7 @@
 - 新增 `server/services/canvas/project-write.ts`、`server/services/user/update-profile.ts`、`server/services/tasks/terminal.ts`、`server/services/tasks/terminal-state.ts`、`server/utils/canvas-hashes.ts`、`server/utils/canvas-summary.ts`、`server/utils/canvas-delta.ts`、`server/bootstrap.ts`。
 - 新增 `server/core/database/transaction.ts`，导出 `withTransaction` 与 `DbTx`；迁移涉及的 `crud` 原语按 `*Tx` 约定调整签名。`crud/canvas` 新增 `getProjectRowForWriteTx(tx, id, userId)`、`updateProjectRowTx(tx, row, patch): Promise<ProjectRow | null>`、`getProjectRevision(id, userId)`；`crud/user` 新增 `updateUserFieldsTx(tx, id, fields: UpdatableUserFields)`；`crud/file` 新增 `hasFileObjectTx(tx, userId, hash)`，并将 `adjustFileRefCount` 更名为 `adjustFileRefCountTx`；`crud/file-ref-ledger` 导出 `replaceSourceFileRefsTx` / `replaceSourceFileRefTx` / `removeSourceFileRefsTx` / `removeSourceFileRefsBatchTx`。
 - 删除/迁移 `server/services/storage/file-ref-ledger.ts`、`server/services/canvas/extract-hashes.ts`、`server/services/canvas/project-summary.ts`、`server/core/bootstrap.ts` 的原位置实现。
-- 修改 `crud/{asset,canvas,task,user}.ts`、`http/routes/{agent,assets,auth,canvas,generate,model-config,models}.ts`、`server/index.ts` 及相关测试；`agent`/`model-config`/`models` 路由只核对导入并登记白名单，不改变行为。
+- 修改 `crud/{asset,canvas,task,user}.ts`、`http/routes/{agent,assets,auth,canvas,generate,models}.ts`、`server/index.ts` 及相关测试；`agent`/`models` 路由只核对导入并登记白名单，不改变行为。
 - 新增 `server/__tests__/architecture/layer-boundaries.test.ts`，扫描静态 `import`/`export ... from`/动态 `import()` 说明符，排除 `__tests__`、`generated` 与组装根；优先使用 TypeScript AST 或成熟边界工具（如 `dependency-cruiser` / `eslint-plugin-boundaries`），不要用正则。必须处理 `import type`、`export * from`、路径别名、Windows 路径与无法解析的说明符；无法解析时 fail-closed。`http → crud` 白名单按 `Record<routeFile, ReadonlySet<symbol>>` 显式维护；namespace/default 导入与 re-export 直接判违规，不尝试推断符号。
 - 不新增运行时依赖；若引入边界检查工具，只作为 devDependency 并单独说明。不改变构建产物；不改变 Prisma schema 或迁移历史。
 - 测试迁移后，原有测试数量不减少；新增架构测试、迁移用例定向测试与行为 characterization tests（lease bypass、revision conflict、cover key、avatar 回滚、terminal 守卫/广播时序）。
@@ -343,7 +341,7 @@
 17. 叶子模块规则由架构测试覆盖：`utils`/`schemas` 不依赖 `crud`/`services`/`http`，`shared` 不依赖 server，`import type` 同规则。
 18. 迁移按“迁移顺序与验证”一节推进，每一步服务端测试保持绿；每一步单独可回滚，不出现中间态双实现或旧路径兼容导出。
 19. 日志 channel/stage/字段、事件广播次数与提交后副作用语义无变化；`updateUser` 仅在 `isActive` 出现在更新字段时失效快照，且提交后失败语义与现状一致。
-20. 白名单与实际导入逐项一致：7 个路由文件的实际 `crud` 导入集合等于「`http → crud` 白名单」表格；不存在未登记符号、未使用白名单项或模块级放行；`agent`/`assets`/`model-config`/`models` 未新增仅为转发的 service 包装。
+20. 白名单与实际导入逐项一致：路由文件（阶段 B 后为 `agent` / `assets` / `auth` / `canvas` / `generate` 5 个）的实际 `crud` 导入集合等于「`http → crud` 白名单」表格；不存在未登记符号、未使用白名单项或模块级放行；`agent`/`assets` 未新增仅为转发的 service 包装。
 21. 聚合边界可验证：`createSession` 在事务内只读校验项目归属，不写 `canvasProject`；`createProject` 只写项目行（空画布无引用，不写账本），`deleteProject` 的项目删除与账本回收在同一事务内且回滚一致；`crud` 内无外部 I/O、事件发布或队列投递。
 22. `services/canvas/project-write.ts` 与 `services/user/update-profile.ts` 不直接调用 `tx.canvasProject.*`、`tx.user.*`、`tx.fileObject.*`；分别经 `getProjectRowForWriteTx`/`updateProjectRowTx`/`getProjectRevision` 与 `updateUserFieldsTx`/`hasFileObjectTx` 组合，事务内单表 SQL 全部留在 `crud`；`updateProjectRowTx(tx, row, patch)`（`patch` 类型为导出的 `ProjectWritePatch`）只接受同事务 `getProjectRowForWriteTx` 返回的行，按 `row.id` 单条写入、返回完整且 `canvasData` 已解析的更新行，`P2025` → `null`，不做 revision 冲突判定、不解析/校验 `coverKey`、不写账本、不抛业务错误；`applyCanvasDelta` 只存在于 `server/utils/canvas-delta.ts`，其节点/边合并、删除优先、重复新 id 追加与 `!== undefined` 覆盖语义由纯函数测试逐项锁定；全量/增量内容写在写行前统一判定 `row.revision !== baseRevision`，`revision` 由 `updateProjectRowTx` 以 `{ increment: 1 }` 原子递增，不使用事务内读到的绝对值。
 23. 账本原语导出与调用方一致：`crud/file-ref-ledger.ts` 只导出 `replaceSourceFileRefsTx`、`replaceSourceFileRefTx`、`removeSourceFileRefsTx`、`removeSourceFileRefsBatchTx`；`crud/asset.ts` 的批量删除使用 `removeSourceFileRefsBatchTx`，`crud/canvas.ts` 只在 `deleteProject` 使用账本（`createProject` 空画布无引用，不写账本），`crud/user.ts` 迁移后不再导入账本，各调用方无旧名导入、无转发导出；`removeSourceFileRefsTx` 委托批量实现；`crud/file.ts` 的引用计数增减原语更名 `adjustFileRefCountTx` 并同步账本内部调用与直测。
@@ -375,6 +373,7 @@
 - 2026-11-04 三次修订：依据二次审核结论修正——`updateProjectRowTx` 改为接收同事务 `getProjectRowForWriteTx` 的行、按 `row.id` 单条写入并返回完整解析行（`P2025` → `null` 映射 404），补全 `updateProjectDelta` 与元数据/封面的固定流程（封面 key 由 service 严格解析，内容与封面同事务）；`applyCanvasDelta` 明确删除优先、重复新 id 追加、`!== undefined` 覆盖（含 `agentModel: null`）等现状语义；账本调用方收敛为 `crud/asset`、`crud/canvas`（仅创建/删除）、`services/canvas/project-write`、`services/user/update-profile`，`crud/user` 不再调用；头像校验链补全 `hashFromStorageKey` → `isKeyOwner` → `hasFileObjectTx`；`writeTaskTerminal` 明确业务字段入参、crud 内 JSON 序列化与时间戳、反序列化返回投影及 `ownership` 语义；`crud/file` 的 `adjustFileRefCount` 更名 `adjustFileRefCountTx`。同步更新验收 22、23。
 - 2026-11-04 四次修订：依据审核结论修正——元数据流程仅在 `coverKey !== undefined` 时解析并写封面账本，`coverKey === null` 清空且不解析；`updateProjectRowTx` 返回 `null` 时在写封面账本前早退；全量/增量内容写统一做 revision 冲突判定；`revision` 改为 `{ increment: 1 }` 原子递增；内容账本明确 `!hashCountsEqual` 短路。
 - 2026-11-04 用户确认本 Spec（含上述十二项事项）；确认范围为业务规则、接口契约与技术方案，不含数据库变更、生产部署、提交或推送授权；状态改为「已确认」。尚未开始实现，未执行测试。
+- 2026-12-21（阶段 B，工作区未提交）：按 [admin-channels-models.md](admin-channels-models.md) 规则 18「旧体系下线与切换（阶段 B）」同步删除旧 `model-config.ts` / `models.ts` 白名单与 `generate.ts` 的 `getProvider` 登记，`crud/model-config.ts` 已删除，当前白名单为 `agent` / `assets` / `auth` / `canvas` / `generate` 5 个路由文件；`models.ts` 改为只读目录路由（`services/platform/catalog.ts`），`generate.ts` 经 `services/platform/submission.ts` 解析提交目标。架构测试 `layer-boundaries.test.ts` 与 Spec 表格已同步。
 - 2026-11-05 根因修复（工作区未提交）：补全密码修改的 service 边界——`crud/user.setUserPassword` 更名为 `updateUserPasswordTx(tx, id, hashedPassword)` 并移除提交后鉴权快照失效调用，新增 `services/user/change-password.ts` 组合「单表写入 → 失效鉴权快照」，`http/routes/auth.ts` 改为从 service 导入 `changePassword` 与 `UpdatableUserFields`；`http → crud` 白名单同步删除这些符号。新增路由测试覆盖旧密码校验、用户不存在、头像 422 与密码更新后重签会话。
 - 2026-11-05 原子性修复（工作区未提交）：`changePassword(id, hashedPassword, profile)` 在单事务内复用 `updateUserTx` 写画像、再经 `updateUserPasswordTx` 写密码，任一失败整体回滚；`PUT /api/auth/me` 先校验旧密码、再计算新哈希，头像引用非法返回 422 且不产生任何写入，cookie 仅在提交后重读用户时重签。回归用例：`services/user/change-password.test.ts`（画像+密码同事务、失败不失效）、`http/routes/auth.test.ts`（头像失败不落库、失败不重签）。状态保持「已确认」，实现代码未提交。
 - 2026-11-04 实施完成（工作区未提交）：按「迁移顺序与验证」完成全部 8 步——架构基线测试、纯函数下沉至 `server/utils/{canvas-hashes,canvas-summary,canvas-delta}.ts`、引用账本下沉至 `server/crud/file-ref-ledger.ts`、任务终态拆分至 `server/services/tasks/{terminal,terminal-state}.ts`、用户更新拆分至 `server/services/user/update-profile.ts`、画布写拆分至 `server/services/canvas/project-write.ts`、`server/core/bootstrap.ts` 移至 `server/bootstrap.ts`，并删除剩余迁移豁免。用户更新测试按「mock 与真实库不可共存于同一文件」拆为 `services/user/{update-profile,update-profile-ledger}.test.ts`，均位于 service 层测试目录，原断言与真实库条件保留。验证结果：`npx tsc --noEmit` 通过；`npm run lint` 0 error（仅 6 个既有 web `<img>` warning）；`npx vitest run --maxWorkers=1` 106 个测试文件、1251 个测试通过，3 个依赖真实 Redis/S3 的集成测试文件跳过。首次全量运行曾因此前 120s 超时用例遗留的 PostgreSQL 会话与 advisory lock 出现 3 个超时；清理测试库孤儿会话后单跑与全量重跑均通过（环境残留，非代码缺陷）。状态保持「已确认」：实现代码尚未提交（提交需用户确认），验收项待用户走查确认后方可改为「已实现」。

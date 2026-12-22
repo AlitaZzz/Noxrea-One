@@ -7,40 +7,37 @@ import {
   channelModelById,
   type ChannelsSnapshot,
   cloneData,
-  defaultChannelSchema,
-  defaultProtocolForCapability,
   defaultVideoModes,
   draftVideoModes,
   isChannelCapability,
-  MODEL_CAPABILITIES,
   normalizeProtocolId,
   normalizeVideoModes,
   protocolById,
-  protocolsForCapability,
-  SCHEMA_PRESETS,
-  schemaPresetKeyFor,
+  schemaFieldByKey,
   validateChannelModelFields,
+  type ValidationIssue,
+  VIDEO_MODES,
+  videoModeByKey,
 } from "@leosa/shared/channels";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  ArrowLeftOutlined,
-  CaretDownOutlined,
-  CaretUpOutlined,
-} from "@/components/ui/AppIcon";
-import { Badge } from "@/components/ui/badge";
+import { ArrowLeftOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Switch } from "@/components/ui/switch";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
-import { cn } from "@/lib/utils";
 
 import { adminApi, adminErrorMessage } from "../api";
-import { ChannelMappingEditor } from "./ChannelMappingEditor";
+import { useAdminFieldFocus } from "../hooks/use-admin-field-focus";
+import {
+  CHANNEL_BASIC_FIELD_IDS,
+  type ChannelAdvancedFieldError,
+  ChannelBasicTab,
+  type ChannelModelBasicField,
+} from "./ChannelBasicTab";
+import { ChannelMappingEditor, type ChannelMappingFieldError } from "./ChannelMappingEditor";
+import { ChannelRequestPreview } from "./ChannelRequestPreview";
 import {
   bindingModelsOf,
   buildChannelModelWriteInput,
@@ -48,27 +45,22 @@ import {
   channelModelDraftOf,
   parseConstantsText,
   refreshAfterWriteConflict,
+  replaceSchemaForCapability,
 } from "./channels-drafts";
 import {
-  capabilityLabel,
-  protocolExecutionLabel,
+  canonicalFieldLabel,
   protocolLabelOf,
-  protocolLayoutLabel,
-  protocolOptionLabel,
-  protocolSummaryOf,
   validationMessage,
   videoModeLabelOf,
 } from "./channels-meta";
-import { ChannelSchemaEditor, type DraftUpdater } from "./ChannelSchemaEditor";
 import {
-  CapabilityBadge,
-  DrawerSection,
-  EntityStatusBadge,
-  FieldLabel,
-  FormHint,
-  ProtocolBadge,
-  SheetErrorSlot,
-} from "./ChannelsUi";
+  ChannelSchemaEditor,
+  type ChannelSchemaFieldError,
+  type ChannelVideoModesError,
+  type DraftUpdater,
+  type LocalSchemaError,
+} from "./ChannelSchemaEditor";
+import { CapabilityBadge, EntityStatusBadge, ProtocolBadge, SheetErrorSlot } from "./ChannelsUi";
 
 export interface ChannelModelSheetProps {
   open: boolean;
@@ -78,7 +70,17 @@ export interface ChannelModelSheetProps {
   onSaved: () => Promise<void>;
 }
 
-/** 渠道模型抽屉：上游模型 / 能力 / 协议、前台能力、参数映射、参考素材与请求预览。 */
+type SheetTab = "basic" | "capability" | "mapping" | "preview";
+
+type ModelSaveError =
+  | { scope: "basic"; field: ChannelModelBasicField; message: string }
+  | { scope: "schema"; fieldKey: string | null; message: string }
+  | { scope: "videoModes"; modeKey: string | null; message: string }
+  | { scope: "mapping"; source: string | null; message: string }
+  | { scope: "advanced"; kind: "constants" | "endpoint" | "endpoints"; endpointKey?: string; message: string }
+  | { scope: "refDelivery"; message: string };
+
+/** 渠道模型抽屉：固定头部 / 页签切换「基本」「前台能力」「参数映射」「请求预览」/ 固定底部保存栏。 */
 export function ChannelModelSheet({
   open,
   channelModelId,
@@ -88,38 +90,267 @@ export function ChannelModelSheet({
 }: ChannelModelSheetProps) {
   const { t } = useTranslation();
   const { message } = useAppFeedback();
+  const focusField = useAdminFieldFocus();
   const [draft, setDraft] = useState<ChannelModelDraft | null>(() => {
     const record = channelModelById(snapshot, channelModelId);
     return record ? channelModelDraftOf(record) : null;
   });
-  const [showSchema, setShowSchema] = useState(false);
+  const [activeTab, setActiveTab] = useState<SheetTab>("basic");
+  const [openFields, setOpenFields] = useState<Set<string>>(() => new Set());
+  const [localSchemaError, setLocalSchemaError] = useState<LocalSchemaError | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [copyFromId, setCopyFromId] = useState("");
+  const [previewVideoMode, setPreviewVideoMode] = useState("");
+  const [fieldError, setFieldError] = useState<ModelSaveError | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   if (!draft) return null;
 
+  const localCustomFields = Array.isArray(draft.paramSchema.customFields) ? draft.paramSchema.customFields : [];
+  const localCustomKeys = new Set(localCustomFields.map((field) => field.key));
+
   const updateDraft: DraftUpdater = (updater) => {
     setDraft((prev) => (prev ? updater(prev) : prev));
-    setError(null);
+    setActionError(null);
+  };
+
+  const updateSchemaDraft: DraftUpdater = (updater) => {
+    setDraft((prev) => (prev ? updater(prev) : prev));
+    setActionError(null);
+    setFieldError((prev) =>
+      prev && (prev.scope === "schema" || prev.scope === "videoModes") ? null : prev,
+    );
+  };
+
+  const updateMappingDraft: DraftUpdater = (updater) => {
+    setDraft((prev) => (prev ? updater(prev) : prev));
+    setActionError(null);
+    setFieldError((prev) =>
+      prev && (prev.scope === "mapping" || prev.scope === "advanced" || prev.scope === "refDelivery")
+        ? null
+        : prev,
+    );
+  };
+
+  const updateAdvancedDraft: DraftUpdater = (updater) => {
+    setDraft((prev) => (prev ? updater(prev) : prev));
+    setActionError(null);
+    setFieldError((prev) => (prev?.scope === "advanced" ? null : prev));
+  };
+
+  const updateRefDeliveryDraft: DraftUpdater = (updater) => {
+    setDraft((prev) => (prev ? updater(prev) : prev));
+    setActionError(null);
+    setFieldError((prev) => (prev?.scope === "refDelivery" ? null : prev));
+  };
+
+  const failField = (error: ModelSaveError) => {
+    setActionError(null);
+    setFieldError(error);
+    let targetId: string;
+    switch (error.scope) {
+      case "basic":
+        setActiveTab("basic");
+        targetId = CHANNEL_BASIC_FIELD_IDS[error.field];
+        break;
+      case "schema": {
+        setActiveTab("capability");
+        const fieldKey = error.fieldKey;
+        const hasField = Boolean(
+          fieldKey && (schemaFieldByKey(draft.paramSchema, fieldKey) || localCustomKeys.has(fieldKey)),
+        );
+        if (fieldKey && hasField) {
+          setOpenFields((prev) => {
+            if (prev.has(fieldKey)) return prev;
+            const next = new Set(prev);
+            next.add(fieldKey);
+            return next;
+          });
+          targetId = `cm-schema-field-${fieldKey}`;
+        } else {
+          targetId = "cm-schema-preset";
+        }
+        break;
+      }
+      case "videoModes": {
+        setActiveTab("capability");
+        const mode = error.modeKey ? videoModeByKey(error.modeKey) : null;
+        const supported =
+          draft.capability === "video" && error.modeKey
+            ? (draftVideoModes(draft)?.supported ?? []).includes(error.modeKey)
+            : false;
+        targetId =
+          error.modeKey && supported && mode?.imageLimit.kind === "configurable"
+            ? `cm-video-mode-${error.modeKey}-max`
+            : "cm-video-modes";
+        break;
+      }
+      case "mapping": {
+        setActiveTab("mapping");
+        const source = error.source;
+        const hasRow =
+          source !== null &&
+          (CANONICAL_FIELDS[draft.capability] ?? []).some((field) => field.key === source);
+        targetId = hasRow ? `cm-mapping-row-${source}` : "cm-mapping-section";
+        break;
+      }
+      case "advanced": {
+        setActiveTab("basic");
+        setAdvancedOpen(true);
+        if (error.kind === "constants") {
+          targetId = "cm-constants";
+        } else if (error.kind === "endpoint" && error.endpointKey) {
+          targetId = `cm-endpoint-${error.endpointKey}`;
+        } else {
+          targetId = "cm-endpoints";
+        }
+        break;
+      }
+      case "refDelivery":
+        setActiveTab("basic");
+        targetId = "cm-ref-delivery-section";
+        break;
+    }
+    focusField(targetId);
+  };
+
+  const errorOfIssue = (issue: ValidationIssue): ModelSaveError => {
+    const message = validationMessage(t, issue);
+    const code = issue.code;
+    if (code.startsWith("channel_model.")) {
+      if (code === "channel_model.capability_invalid") {
+        return { scope: "basic", field: "capability", message };
+      }
+      if (code === "channel_model.protocol_invalid") {
+        return { scope: "basic", field: "protocol", message };
+      }
+      return { scope: "basic", field: "key", message };
+    }
+    if (code.startsWith("param.")) {
+      const keyParam = issue.params?.key;
+      if (
+        typeof keyParam === "string" &&
+        (schemaFieldByKey(draft.paramSchema, keyParam) || localCustomKeys.has(keyParam))
+      ) {
+        return { scope: "schema", fieldKey: keyParam, message };
+      }
+      const labelParam = issue.params?.field;
+      if (typeof labelParam === "string") {
+        const custom = localCustomFields.find(
+          (field) =>
+            field.key === labelParam ||
+            field.labelZh === labelParam ||
+            field.labelEn === labelParam,
+        );
+        if (custom) return { scope: "schema", fieldKey: custom.key, message };
+        const fromSchema = draft.paramSchema?.fields?.find(
+          (field) => field.label === labelParam || field.key === labelParam,
+        )?.key;
+        if (fromSchema && schemaFieldByKey(draft.paramSchema, fromSchema)) {
+          return { scope: "schema", fieldKey: fromSchema, message };
+        }
+        const canonical = (CANONICAL_FIELDS[draft.capability] ?? []).find(
+          (field) =>
+            field.label === labelParam ||
+            field.key === labelParam ||
+            canonicalFieldLabel(t, draft.capability, field.key) === labelParam,
+        );
+        if (canonical && schemaFieldByKey(draft.paramSchema, canonical.key)) {
+          return { scope: "schema", fieldKey: canonical.key, message };
+        }
+      }
+      return { scope: "schema", fieldKey: null, message };
+    }
+    if (code.startsWith("custom_param.")) {
+      const keyParam = issue.params?.key;
+      if (typeof keyParam === "string" && localCustomKeys.has(keyParam)) {
+        return { scope: "schema", fieldKey: keyParam, message };
+      }
+      return { scope: "schema", fieldKey: null, message };
+    }
+    if (code.startsWith("video.")) {
+      if (draft.capability !== "video") {
+        return { scope: "schema", fieldKey: null, message };
+      }
+      if (code === "video.limit_invalid") {
+        const modeParam = issue.params?.mode;
+        const mode = VIDEO_MODES.find(
+          (item) =>
+            item.label === modeParam ||
+            item.key === modeParam ||
+            videoModeLabelOf(t, item.key) === modeParam,
+        );
+        if (mode) return { scope: "videoModes", modeKey: mode.key, message };
+      }
+      return { scope: "videoModes", modeKey: null, message };
+    }
+    if (code === "exec.constants_invalid") {
+      return { scope: "advanced", kind: "constants", message };
+    }
+    if (code === "exec.endpoints_invalid") {
+      return { scope: "advanced", kind: "endpoints", message };
+    }
+    if (code === "exec.endpoint_key_invalid" || code === "exec.endpoint_value_invalid") {
+      const endpointKey = issue.params?.key;
+      const exists =
+        typeof endpointKey === "string" &&
+        (protocolById(draft.protocol)?.endpoints ?? []).some((endpoint) => endpoint.key === endpointKey);
+      return exists
+        ? { scope: "advanced", kind: "endpoint", endpointKey: String(endpointKey), message }
+        : { scope: "advanced", kind: "endpoints", message };
+    }
+    if (code === "exec.ref_delivery_invalid") {
+      return { scope: "refDelivery", message };
+    }
+    if (code === "exec.size_table_empty" || code === "exec.size_cell_invalid") {
+      const hasRatio = (CANONICAL_FIELDS[draft.capability] ?? []).some((field) => field.key === "ratio");
+      return { scope: "mapping", source: hasRatio ? "ratio" : null, message };
+    }
+    if (code.startsWith("exec.")) {
+      const source = issue.params?.source;
+      const hasRow =
+        typeof source === "string" &&
+        (CANONICAL_FIELDS[draft.capability] ?? []).some((field) => field.key === source);
+      return { scope: "mapping", source: hasRow ? String(source) : null, message };
+    }
+    return { scope: "mapping", source: null, message };
   };
 
   const channel = channelById(snapshot, draft.channelId);
-  const protocol =
-    protocolById(draft.protocol) ?? protocolById(defaultProtocolForCapability(draft.capability));
-  const draftVm = draft.capability === "video" ? draftVideoModes(draft) : null;
-  const managedKeys = new Set(
-    (CANONICAL_FIELDS[draft.capability] ?? []).filter((field) => field.managedByModes).map((field) => field.key),
-  );
-  const capabilityFields = (draft.paramSchema?.fields ?? []).filter((field) => !managedKeys.has(field.key));
-  const presetKey = schemaPresetKeyFor(draft.paramSchema, draft.capability);
-  const presetLabel =
-    presetKey === "custom"
-      ? String(t("admin.channels.schemaEditor.presetCustom"))
-      : (SCHEMA_PRESETS[presetKey]?.label ?? String(t("admin.channels.schemaEditor.presetCustom")));
+
+  const basicError = (field: ChannelModelBasicField) =>
+    fieldError?.scope === "basic" && fieldError.field === field ? fieldError.message : null;
+  const schemaFieldError: ChannelSchemaFieldError | null =
+    fieldError?.scope === "schema"
+      ? { fieldKey: fieldError.fieldKey, message: fieldError.message }
+      : null;
+  const videoModesError: ChannelVideoModesError | null =
+    fieldError?.scope === "videoModes"
+      ? { modeKey: fieldError.modeKey, message: fieldError.message }
+      : null;
+  const mappingError: ChannelMappingFieldError | null =
+    fieldError?.scope === "mapping"
+      ? { source: fieldError.source, message: fieldError.message }
+      : null;
+  const advancedError: ChannelAdvancedFieldError | null =
+    fieldError?.scope === "advanced"
+      ? {
+          kind: fieldError.kind,
+          ...(fieldError.endpointKey !== undefined ? { endpointKey: fieldError.endpointKey } : {}),
+          message: fieldError.message,
+        }
+      : null;
+  const refDeliveryError = fieldError?.scope === "refDelivery" ? fieldError.message : null;
 
   const changeCapability = (value: string) => {
     if (!isChannelCapability(value)) return;
+    setFieldError((prev) => (prev?.scope === "basic" && prev.field === "key" ? prev : null));
+    setOpenFields(new Set());
+    setLocalSchemaError(null);
+    setCopyFromId("");
+    setPreviewVideoMode("");
     updateDraft((prev) => {
       if (prev.capability === value) return prev;
       const next = cloneData(prev);
@@ -127,7 +358,12 @@ export function ChannelModelSheet({
       next.protocol = normalizeProtocolId(next.protocol, value);
       next.executionConfig = buildExecutionTemplate(next.protocol, value, next.upstreamModelKey);
       next.constantsText = JSON.stringify(next.executionConfig.constants ?? {}, null, 2);
-      next.paramSchema = defaultChannelSchema(value, next.upstreamModelKey);
+      next.paramSchema = replaceSchemaForCapability(
+        prev.paramSchema,
+        prev.capability,
+        value,
+        next.upstreamModelKey,
+      );
       next.videoModes = value === "video" ? normalizeVideoModes(defaultVideoModes()) : null;
       return next;
     });
@@ -144,6 +380,8 @@ export function ChannelModelSheet({
         }),
       ),
     );
+    setFieldError((prev) => (prev?.scope === "basic" && prev.field === "key" ? prev : null));
+    setCopyFromId("");
     updateDraft((prev) => {
       const next = cloneData(prev);
       next.protocol = protocolId;
@@ -158,7 +396,11 @@ export function ChannelModelSheet({
     const current = draft;
     const key = current.upstreamModelKey.trim();
     if (!key) {
-      setError(String(t("admin.channels.channelModelSheet.keyRequired")));
+      failField({
+        scope: "basic",
+        field: "key",
+        message: String(t("admin.channels.channelModelSheet.keyRequired")),
+      });
       return;
     }
     if (
@@ -166,41 +408,52 @@ export function ChannelModelSheet({
         (cm) => cm.id !== current.id && cm.channelId === current.channelId && cm.upstreamModelKey === key,
       )
     ) {
-      setError(String(t("admin.channels.channelModelSheet.keyDuplicate", { key })));
+      failField({
+        scope: "basic",
+        field: "key",
+        message: String(t("admin.channels.channelModelSheet.keyDuplicate", { key })),
+      });
       return;
     }
     const bindings = bindingModelsOf(snapshot, current.id);
     const incompatible = bindings.filter((model) => model.capability !== current.capability);
     if (incompatible.length) {
-      setError(
-        String(
+      failField({
+        scope: "basic",
+        field: "capability",
+        message: String(
           t("admin.channels.channelModelSheet.capabilityLocked", {
             names: incompatible.map((model) => model.name).join("、"),
           }),
         ),
-      );
+      });
       return;
     }
     const constants = parseConstantsText(current.constantsText);
     if (!constants) {
-      setError(String(t("admin.channels.channelModelSheet.constantsInvalid")));
+      failField({
+        scope: "advanced",
+        kind: "constants",
+        message: String(t("admin.channels.channelModelSheet.constantsInvalid")),
+      });
       return;
     }
     const payload = buildChannelModelWriteInput(current, constants);
     const issue = validateChannelModelFields(payload);
     if (issue) {
-      setError(validationMessage(t, issue));
+      failField(errorOfIssue(issue));
       return;
     }
     setSaving(true);
-    setError(null);
+    setActionError(null);
+    setFieldError(null);
     try {
       await adminApi.updateChannelModel(current.id, payload);
       await onSaved();
       message.success(String(t("admin.channels.messages.channelModelSaved", { key })));
       onClose();
     } catch (err) {
-      setError(adminErrorMessage(err));
+      setActionError(adminErrorMessage(err));
       await refreshAfterWriteConflict(err, onSaved);
     } finally {
       setSaving(false);
@@ -215,7 +468,7 @@ export function ChannelModelSheet({
         if (!nextOpen) onClose();
       }}
     >
-      <SheetContent side="right" width="min(880px, 100vw)" className="gap-0 p-0">
+      <SheetContent side="right" width="min(980px, 96vw)" className="gap-0 p-0">
         <SheetHeader className="gap-1 border-b px-5 py-4 pr-12">
           <SheetTitle className="text-base">
             <span className="flex flex-wrap items-center gap-2">
@@ -233,247 +486,112 @@ export function ChannelModelSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <SheetErrorSlot error={error} />
+        <SheetErrorSlot error={actionError} />
 
-        <div className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <DrawerSection
-            label={t("admin.channels.channelModelSheet.basicLabel")}
-            title={t("admin.channels.channelModelSheet.basicTitle")}
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as SheetTab)}
+          className="flex min-h-0 flex-1 flex-col gap-0"
+        >
+          <div className="shrink-0 border-b px-5 py-2">
+            <TabsList
+              variant="line"
+              aria-label={String(t("admin.channels.channelModelSheet.tabsAria"))}
+            >
+              <TabsTrigger value="basic">{t("admin.channels.channelModelSheet.tabBasic")}</TabsTrigger>
+              <TabsTrigger value="capability">
+                {t("admin.channels.channelModelSheet.tabCapability")}
+              </TabsTrigger>
+              <TabsTrigger value="mapping">{t("admin.channels.channelModelSheet.tabMapping")}</TabsTrigger>
+              <TabsTrigger value="preview">{t("admin.channels.channelModelSheet.tabPreview")}</TabsTrigger>
+            </TabsList>
+          </div>
+
+          <TabsContent
+            value="basic"
+            className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4"
           >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0">
-                <FieldLabel htmlFor="cm-upstream-key" required>
-                  {t("admin.channels.channelModelSheet.upstreamKeyLabel")}
-                </FieldLabel>
-                <Input
-                  id="cm-upstream-key"
-                  type="text"
-                  className="font-mono text-xs"
-                  value={draft.upstreamModelKey}
-                  autoComplete="off"
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    updateDraft((prev) => ({ ...prev, upstreamModelKey: value }));
-                  }}
-                />
-                <FormHint className="mt-1">{t("admin.channels.channelModelSheet.upstreamKeyHint")}</FormHint>
-              </div>
-              <div className="min-w-0">
-                <FieldLabel htmlFor="cm-capability">{t("admin.channels.channelModelSheet.capabilityLabel")}</FieldLabel>
-                <Select value={draft.capability} onValueChange={changeCapability}>
-                  <SelectTrigger
-                    id="cm-capability"
-                    className="w-full text-xs"
-                    aria-label={String(t("admin.channels.channelModelSheet.capabilityLabel"))}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MODEL_CAPABILITIES.map((capability) => (
-                      <SelectItem key={capability} value={capability}>
-                        {capabilityLabel(t, capability)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormHint className="mt-1">{t("admin.channels.channelModelSheet.capabilityHint")}</FormHint>
-              </div>
-              <div className="min-w-0">
-                <FieldLabel htmlFor="cm-protocol">{t("admin.channels.channelModelSheet.protocolLabel")}</FieldLabel>
-                <Select value={draft.protocol} onValueChange={changeProtocol}>
-                  <SelectTrigger
-                    id="cm-protocol"
-                    className="w-full text-xs"
-                    aria-label={String(t("admin.channels.channelModelSheet.protocolLabel"))}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {protocolsForCapability(draft.capability).map((item) => (
-                      <SelectItem key={item.id} value={item.id}>
-                        {protocolOptionLabel(t, item)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormHint className="mt-1">{t("admin.channels.channelModelSheet.protocolHint")}</FormHint>
-              </div>
-              <div className="min-w-0">
-                <FieldLabel htmlFor="cm-enabled">{t("admin.channels.channelModelSheet.statusLabel")}</FieldLabel>
-                <div className="flex h-9 items-center gap-2">
-                  <Switch
-                    id="cm-enabled"
-                    checked={draft.enabled}
-                    aria-label={String(t("admin.channels.channelModelSheet.enabledAria"))}
-                    onCheckedChange={(checked) =>
-                      updateDraft((prev) => ({ ...prev, enabled: checked }))
-                    }
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    {draft.enabled
-                      ? t("admin.channels.channelModelSheet.enabledOn")
-                      : t("admin.channels.channelModelSheet.enabledOff")}
-                  </span>
-                </div>
-              </div>
-              {protocol ? (
-                <div
-                  className={cn(
-                    "min-w-0 rounded-lg border px-3 py-2.5 sm:col-span-2",
-                    protocol.status !== "live" && "border-amber-500/35 bg-amber-500/5",
-                  )}
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <ProtocolBadge protocol={protocol.id} />
-                    <Badge variant="outline" className="font-normal">
-                      {protocolExecutionLabel(t, protocol)}
-                    </Badge>
-                    {protocol.referenceLayout === "content" ? (
-                      <Badge variant="outline" className="font-normal">
-                        {protocolLayoutLabel(t, protocol)}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <FormHint className="mt-1.5">{protocolSummaryOf(t, protocol)}</FormHint>
-                  {protocol.status !== "live" ? (
-                    <FormHint className="mt-1 text-amber-700 dark:text-amber-300">
-                      {t("admin.channels.protocolInfo.planned")}
-                    </FormHint>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          </DrawerSection>
+            <ChannelBasicTab
+              draft={draft}
+              systemRefDelivery={snapshot.systemRefDelivery}
+              keyError={basicError("key")}
+              capabilityError={basicError("capability")}
+              protocolError={basicError("protocol")}
+              refDeliveryError={refDeliveryError}
+              advancedError={advancedError}
+              advancedOpen={advancedOpen}
+              onAdvancedOpenChange={(nextOpen) => {
+                setAdvancedOpen(nextOpen);
+                if (!nextOpen) {
+                  setFieldError((prev) => (prev?.scope === "advanced" ? null : prev));
+                }
+              }}
+              onKeyChange={(value) => {
+                setFieldError((prev) =>
+                  prev?.scope === "basic" && prev.field === "key" ? null : prev,
+                );
+                updateDraft((prev) => ({ ...prev, upstreamModelKey: value }));
+              }}
+              onCapabilityChange={changeCapability}
+              onProtocolChange={changeProtocol}
+              onEnabledChange={(checked) => updateDraft((prev) => ({ ...prev, enabled: checked }))}
+              updateRefDeliveryDraft={updateRefDeliveryDraft}
+              updateAdvancedDraft={updateAdvancedDraft}
+            />
+          </TabsContent>
 
-          <DrawerSection
-            label={t("admin.channels.channelModelSheet.capabilitySectionLabel")}
-            title={
-              <span>
-                {t("admin.channels.channelModelSheet.capabilitySectionTitle", {
-                  count: capabilityFields.length,
-                })}
-                {draftVm
-                  ? ` · ${String(
-                      t("admin.channels.channelModelSheet.modesCount", {
-                        count: draftVm.supported.length,
-                      }),
-                    )}`
-                  : ""}
-              </span>
-            }
-            actions={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-expanded={showSchema}
-                onClick={() => setShowSchema((prev) => !prev)}
-              >
-                {showSchema ? <CaretUpOutlined className="size-3.5" /> : <CaretDownOutlined className="size-3.5" />}
-                {showSchema
-                  ? t("admin.channels.channelModelSheet.collapseSchema")
-                  : t("admin.channels.channelModelSheet.editSchema")}
-              </Button>
-            }
+          <TabsContent
+            value="capability"
+            className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4"
           >
-            <div className="space-y-2 rounded-lg border bg-muted/20 px-3 py-2.5">
-              {draftVm ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground">
-                    {t("admin.channels.channelModelSheet.videoModesSummary")}
-                  </span>
-                  {draftVm.supported.map((key) => (
-                    <span
-                      key={key}
-                      className={cn(
-                        "rounded-md border px-1.5 py-0.5 text-[11px]",
-                        draftVm.default === key
-                          ? "border-primary/40 bg-primary/10 font-medium text-foreground"
-                          : "bg-background text-muted-foreground",
-                      )}
-                    >
-                      {videoModeLabelOf(t, key)}
-                      {draftVm.default === key
-                        ? ` · ${String(t("admin.channels.channelModelSheet.defaultSuffix"))}`
-                        : ""}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {capabilityFields.length ? (
-                  capabilityFields.map((field) => (
-                    <span
-                      key={field.key}
-                      className="rounded-md border bg-background px-1.5 py-0.5 font-mono text-[11px]"
-                    >
-                      {field.key}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">
-                    {t("admin.channels.channelModelSheet.noSchemaFields")}
-                  </span>
-                )}
-              </div>
-              <FormHint>
-                {draftVm
-                  ? String(
-                      t("admin.channels.channelModelSheet.schemaHintWithModes", {
-                        preset: presetLabel,
-                        defaultMode: videoModeLabelOf(t, draftVm.default),
-                      }),
-                    )
-                  : String(t("admin.channels.channelModelSheet.schemaHint", { preset: presetLabel }))}
-              </FormHint>
-            </div>
-            {showSchema ? (
-              <div className="mt-3">
-                <ChannelSchemaEditor
-                  draft={draft}
-                  updateDraft={updateDraft}
-                  onError={setError}
-                  onCollapse={() => setShowSchema(false)}
-                />
-                <Collapsible open={jsonOpen} onOpenChange={setJsonOpen} className="mt-3">
-                  <CollapsibleTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      <span>{t("admin.channels.channelModelSheet.jsonTitle")}</span>
-                      <CaretDownOutlined
-                        className={
-                          jsonOpen ? "size-3.5 rotate-180 transition-transform" : "size-3.5 transition-transform"
-                        }
-                      />
-                    </button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down">
-                    <pre className="scrollbar-ui mt-2 max-h-[280px] overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-[11px] leading-relaxed">
-                      {JSON.stringify(draft.paramSchema, null, 2)}
-                    </pre>
-                  </CollapsibleContent>
-                </Collapsible>
-              </div>
-            ) : null}
-          </DrawerSection>
+            <ChannelSchemaEditor
+              draft={draft}
+              updateDraft={updateSchemaDraft}
+              schemaFieldError={schemaFieldError}
+              videoModesError={videoModesError}
+              localError={localSchemaError}
+              onLocalErrorChange={setLocalSchemaError}
+              openFields={openFields}
+              onOpenFieldsChange={setOpenFields}
+            />
+          </TabsContent>
 
-          <ChannelMappingEditor
-            draft={draft}
-            updateDraft={updateDraft}
-            channelModels={snapshot.channelModels}
-            channels={snapshot.channels}
-            channelBaseUrl={channel?.baseUrl ?? ""}
-            onMessage={(kind, text) => {
-              if (kind === "success") message.success(text);
-              else if (kind === "info") message.info(text);
-              else message.error(text);
-            }}
-          />
-        </div>
+          <TabsContent
+            value="mapping"
+            className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          >
+            <ChannelMappingEditor
+              draft={draft}
+              updateDraft={updateMappingDraft}
+              channelModels={snapshot.channelModels}
+              channels={snapshot.channels}
+              copyFromId={copyFromId}
+              onCopyFromIdChange={setCopyFromId}
+              mappingError={mappingError}
+              onMessage={(kind, text) => {
+                if (kind === "success") message.success(text);
+                else message.info(text);
+              }}
+            />
+          </TabsContent>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t px-5 py-3">
+          <TabsContent
+            value="preview"
+            className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          >
+            <ChannelRequestPreview
+              draft={draft}
+              channelBaseUrl={channel?.baseUrl ?? ""}
+              systemRefDelivery={snapshot.systemRefDelivery}
+              previewVideoMode={previewVideoMode}
+              onPreviewVideoModeChange={setPreviewVideoMode}
+              jsonOpen={jsonOpen}
+              onJsonOpenChange={setJsonOpen}
+            />
+          </TabsContent>
+        </Tabs>
+
+        <SheetFooter className="mt-0 flex-row items-center justify-between gap-2 border-t px-5 py-3">
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             <ArrowLeftOutlined className="size-3.5" />
             {t("admin.channels.channelModelSheet.back")}
@@ -481,7 +599,7 @@ export function ChannelModelSheet({
           <Button type="button" loading={saving} disabled={saving} onClick={() => void handleSave()}>
             {t("admin.channels.channelModelSheet.save")}
           </Button>
-        </div>
+        </SheetFooter>
       </SheetContent>
     </Sheet>
   );

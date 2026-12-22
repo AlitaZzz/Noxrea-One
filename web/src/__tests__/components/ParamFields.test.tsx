@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ParamFields, { type ParamFieldView, ParamSummary } from "@/components/ui/ParamFields";
@@ -81,6 +81,45 @@ describe("generic parameter rendering", () => {
     expect(onChange).toHaveBeenCalledWith("seconds", 6);
   });
 
+  it("renders auto ratio inside the ratio grid with the same tile style and an approximate-ratio icon", () => {
+    const onChange = vi.fn();
+    const ratioField: ParamFieldView = {
+      name: "ratio", type: "ratio", label: "Ratio",
+      options: [
+        { value: "auto", label: "Auto", ratioIcon: "auto", description: "Size is determined by the model" },
+        ...["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"].map((value) => {
+          const [width, height] = value.split(":").map(Number);
+          return { value, label: value, aspectRatio: { width, height } };
+        }),
+      ],
+      formatValue: (value) => (value === "auto" ? "Auto" : String(value)),
+    };
+    const { rerender } = render(<ParamFields fields={[ratioField]} values={{ ratio: "16:9" }} onChange={onChange} />);
+
+    const groups = screen.getAllByRole("radiogroup");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveStyle({ "grid-template-columns": "repeat(5, minmax(0, 1fr))" });
+    const autoRadio = within(groups[0]).getByRole("radio", { name: "Auto" });
+    const ratioRadio = within(groups[0]).getByRole("radio", { name: "16:9" });
+    expect(autoRadio.className).toBe(ratioRadio.className);
+    expect(autoRadio).toHaveClass("min-h-12", "flex-col", "gap-1");
+    expect(autoRadio.querySelector("svg")).not.toBeNull();
+    expect(autoRadio.querySelector("span[style]")).toBeNull();
+    expect(ratioRadio.querySelector("span[style]")).not.toBeNull();
+    expect(ratioRadio).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText("Size is determined by the model")).toBeNull();
+
+    fireEvent.click(autoRadio);
+    expect(onChange).toHaveBeenCalledWith("ratio", "auto");
+
+    rerender(<ParamFields fields={[ratioField]} values={{ ratio: "auto" }} onChange={onChange} />);
+    expect(screen.getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "16:9" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("Size is determined by the model")).toBeInTheDocument();
+    expect(screen.getAllByRole("radiogroup")).toHaveLength(1);
+    expect(screen.getByRole("radiogroup")).toHaveStyle({ "grid-template-columns": "repeat(5, minmax(0, 1fr))" });
+  });
+
   it("keeps longer select lists as a Select", () => {
     const field: ParamFieldView = {
       ...clarityField,
@@ -89,5 +128,54 @@ describe("generic parameter rendering", () => {
     render(<ParamFields fields={[field]} values={{ clarity: "One" }} onChange={vi.fn()} />);
     expect(screen.getByRole("combobox")).toBeInTheDocument();
     expect(screen.queryByRole("group")).toBeNull();
+  });
+
+  it("renders single-line text fields as an Input and emits strings including empty values and spaces", () => {
+    const onChange = vi.fn();
+    const textField: ParamFieldView = {
+      name: "suffix",
+      type: "text",
+      label: "后缀",
+      maxLength: 12,
+      defaultValue: "默认",
+      formatValue: (value) => String(value),
+    };
+    render(<ParamFields fields={[textField]} values={{ suffix: "abc" }} onChange={onChange} />);
+    const input = screen.getByRole("textbox", { name: "后缀" }) as HTMLInputElement;
+    expect(input.tagName).toBe("INPUT");
+    expect(input).toHaveAttribute("type", "text");
+    expect(input).toHaveAttribute("maxlength", "12");
+    expect(input.value).toBe("abc");
+
+    fireEvent.change(input, { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith("suffix", "");
+    fireEvent.change(input, { target: { value: " a b " } });
+    expect(onChange).toHaveBeenLastCalledWith("suffix", " a b ");
+  });
+
+  it("renders textarea fields as a three-row Textarea and falls back to the default when value is not a string", () => {
+    const onChange = vi.fn();
+    const textareaField: ParamFieldView = {
+      name: "negativePrompt",
+      type: "textarea",
+      label: "负向提示",
+      maxLength: 200,
+      defaultValue: "无",
+      formatValue: (value) => String(value),
+    };
+    const { rerender } = render(
+      <ParamFields fields={[textareaField]} values={{ negativePrompt: "第一行\n第二行" }} onChange={onChange} />,
+    );
+    const textarea = screen.getByRole("textbox", { name: "负向提示" });
+    expect(textarea.tagName).toBe("TEXTAREA");
+    expect(textarea).toHaveAttribute("rows", "3");
+    expect(textarea).toHaveAttribute("maxlength", "200");
+    expect(textarea).toHaveValue("第一行\n第二行");
+
+    fireEvent.change(textarea, { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith("negativePrompt", "");
+
+    rerender(<ParamFields fields={[textareaField]} values={{ negativePrompt: 42 }} onChange={onChange} />);
+    expect(screen.getByRole("textbox", { name: "负向提示" })).toHaveValue("无");
   });
 });

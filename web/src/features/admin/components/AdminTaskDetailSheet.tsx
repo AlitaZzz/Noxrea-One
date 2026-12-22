@@ -55,7 +55,7 @@ function hasAnyResult(detail: AdminTaskDetail): boolean {
 }
 
 /**
- * 生成任务只读详情抽屉：失败分类、任务概览、提示词、参数配置、参考素材与结果。
+ * 生成任务只读详情抽屉：失败分类、任务概览、提示词、参数配置、上游请求、参考素材与结果。
  * 不提供任何写操作；调用方按 `taskId` 设置 `key`，切换任务时重新挂载清理状态。
  */
 export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
@@ -222,6 +222,37 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
 
               <AdminSheetSection title={t("admin.tasks.detail.config")}>
                 <MonoBlock>{JSON.stringify(detail.config, null, 2)}</MonoBlock>
+              </AdminSheetSection>
+
+              <AdminSheetSection title={t("admin.tasks.detail.upstreamRequests")}>
+                {detail.upstreamRequests.length > 0 ? (
+                  <div className="flex flex-col gap-3">
+                    {detail.upstreamRequests.map((request) => (
+                      <div
+                        key={request.attemptIndex}
+                        className="flex min-w-0 flex-col gap-1.5"
+                      >
+                        <div className="text-[11px] font-medium text-muted-foreground">
+                          {t("admin.tasks.detail.upstreamRequestAttempt", {
+                            index: formatCount(request.attemptIndex + 1),
+                          })}
+                        </div>
+                        <MonoBlock>{`${request.method} ${request.url}`}</MonoBlock>
+                        <div className="text-[11px] text-muted-foreground">
+                          {t("admin.tasks.detail.upstreamRequestBody")}
+                        </div>
+                        <MonoBlock>
+                          {JSON.stringify(request.body, null, 2) ?? "null"}
+                        </MonoBlock>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    <p>{t("admin.tasks.detail.noUpstreamRequests")}</p>
+                    <p>{t("admin.tasks.detail.noUpstreamRequestsHint")}</p>
+                  </div>
+                )}
               </AdminSheetSection>
 
               <AdminSheetSection title={t("admin.tasks.detail.refs")}>

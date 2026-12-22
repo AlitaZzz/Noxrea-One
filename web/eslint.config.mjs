@@ -141,7 +141,6 @@ const eslintConfig = defineConfig([
       "src/entities/asset/upload.ts",
       "src/entities/user/store.ts",
       "src/entities/project/store.ts",
-      "src/lib/model-store.ts",
       "src/lib/utils/download.ts",
       "src/features/canvas/upload/upload-pipeline.ts",
     ],

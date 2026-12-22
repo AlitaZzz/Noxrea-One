@@ -28,7 +28,6 @@ type Layer =
   | "utils"
   | "schemas"
   | "assembly"
-  | "resources"
   | "shared"
   | "other";
 
@@ -85,19 +84,7 @@ const CRUD_ROUTE_WHITELIST: Readonly<Record<string, ReadonlySet<string>>> = {
     "toPublicUser",
   ]),
   "canvas.ts": new Set(["getProjects", "createProject", "getProject", "deleteProject", "projectExists"]),
-  "generate.ts": new Set(["createTask", "getTask", "getTaskTerminalByIds", "getProvider"]),
-  "model-config.ts": new Set([
-    "getProviders",
-    "createProvider",
-    "getProvider",
-    "updateProvider",
-    "deleteProvider",
-    "addModel",
-    "batchSetModels",
-    "deleteModel",
-    "updateModelCapability",
-  ]),
-  "models.ts": new Set(["getProvider"]),
+  "generate.ts": new Set(["createTask", "getTask", "getTaskTerminalByIds"]),
 };
 
 /**
@@ -112,8 +99,7 @@ const ALLOWED_TARGETS: Readonly<Record<Layer, ReadonlySet<Layer>>> = {
   core: new Set<Layer>(["core", "schemas", "utils", "shared"]),
   utils: new Set<Layer>(["utils", "core", "schemas", "shared"]),
   schemas: new Set<Layer>(["schemas", "shared"]),
-  assembly: new Set<Layer>(["assembly", "http", "services", "crud", "core", "utils", "schemas", "resources", "shared"]),
-  resources: new Set<Layer>(["resources"]),
+  assembly: new Set<Layer>(["assembly", "http", "services", "crud", "core", "utils", "schemas", "shared"]),
   shared: new Set<Layer>(["shared"]),
   // 未归入任何层的 server 文件先按 fail-closed 处理：只能与同类文件互相引用
   other: new Set<Layer>(["other"]),
@@ -131,7 +117,6 @@ function layerOf(root: string, abs: string): Layer {
   if (rel.startsWith("server/core/")) return "core";
   if (rel.startsWith("server/utils/")) return "utils";
   if (rel.startsWith("server/schemas/")) return "schemas";
-  if (rel.startsWith("server/resources/")) return "resources";
   if (rel.startsWith("shared/")) return "shared";
   return "other";
 }
@@ -356,8 +341,6 @@ describe("架构边界：检查器负例", () => {
     "server/services/bootstrap-consumer.ts": 'import { bootstrap } from "@server/bootstrap";\nvoid bootstrap;\n',
     "server/core/service-consumer.ts": 'import "@server/services/http-consumer";\n',
     "server/utils/crud-consumer.ts": 'import "@server/crud/canvas";\n',
-    "server/resources/data.json": "{}\n",
-    "server/crud/resources-consumer.ts": 'import data from "@server/resources/data.json";\nvoid data;\n',
     "server/core/database/client.ts": "export const prisma = {};\n",
     "server/core/logger.ts": "export const logger = {};\n",
     "server/utils/db-consumer.ts": 'import { prisma } from "@server/core/database/client";\nvoid prisma;\n',
@@ -399,8 +382,7 @@ describe("架构边界：检查器负例", () => {
     expect(has((v) => v.file === "server/index.ts")).toBe(false);
   });
 
-  it("允许集闭包覆盖原禁止表未登记的边（crud→resources、未分类文件）", () => {
-    expect(has((v) => v.file === "server/crud/resources-consumer.ts" && v.rule === "layer" && v.targetLayer === "resources")).toBe(true);
+  it("允许集闭包覆盖未分类 server 文件", () => {
     expect(has((v) => v.file === "server/misc.ts" && v.rule === "layer" && v.targetLayer === "core")).toBe(true);
   });
 

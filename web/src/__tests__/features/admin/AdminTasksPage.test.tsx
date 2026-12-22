@@ -97,6 +97,7 @@ const DETAIL: AdminTaskDetail = {
   upstreamTaskId: "up-1",
   nextPollAt: null,
   asyncPollRoundAttempts: 0,
+  upstreamRequests: [],
   startedAt: "2026-12-16T08:00:01.000Z",
   completedAt: "2026-12-16T08:00:31.000Z",
   createdAt: "2026-12-16T08:00:00.000Z",

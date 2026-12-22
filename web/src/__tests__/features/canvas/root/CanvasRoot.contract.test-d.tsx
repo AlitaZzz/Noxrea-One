@@ -9,7 +9,6 @@ import { CanvasRoot } from "@/features/canvas";
 
 const ports: CanvasPorts = {
   onOpenAssets() {},
-  onOpenSettings() {},
   onOpenShortcuts() {},
   onOpenDirector() {},
 };

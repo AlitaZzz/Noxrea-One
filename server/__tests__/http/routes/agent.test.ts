@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   touchSession: vi.fn(),
   renameSession: vi.fn(),
   runCompletionStream: vi.fn(),
+  resolveAgentSelection: vi.fn(),
 }));
 
 vi.mock("@server/http/middleware/auth", () => ({
@@ -27,12 +28,16 @@ vi.mock("@server/crud/agent", () => ({
 vi.mock("@server/services/agent/completion", () => ({
   runCompletionStream: mocks.runCompletionStream,
 }));
+vi.mock("@server/services/platform/catalog", () => ({
+  resolveAgentSelection: mocks.resolveAgentSelection,
+}));
 
 import { router } from "@server/http/routes/agent";
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
+  mocks.resolveAgentSelection.mockResolvedValue({ model: "text-public", optionId: "opt-1" });
 });
 
 describe("Agent 请求校验", () => {
@@ -266,7 +271,7 @@ describe("Agent 项目绑定（R-AGENT-01 第二道防线）", () => {
   });
 });
 
-describe("Agent 路径参数与 providerId 严格解析", () => {
+describe("Agent 路径参数严格解析", () => {
   const invalidIds = ["12abc", "0", "-1", "1.5", "%20"];
   const BOUND = { id: 1, userId: 1, projectId: "pA" };
 
@@ -326,71 +331,91 @@ describe("Agent 路径参数与 providerId 严格解析", () => {
     expect(mocks.runCompletionStream).not.toHaveBeenCalled();
   });
 
-  it.each(["12abc", "0", "-1", "1.5", "%20"])(
-    "stream 非法 providerId=%s 返回 400，不建流",
-    async (raw) => {
+  it.each(["only-model", "only-optionId", "invalid-pair"])(
+    "stream 模型选择非法（%s → 解析 null）返回 400 agent.model_unavailable，不建流不落消息",
+    async () => {
       mocks.getSession.mockResolvedValue(BOUND);
-      const response = await router.request(`/api/agent/sessions/1/stream?providerId=${raw}`, {
-        method: "POST",
-        body: JSON.stringify({ content: "hi", projectId: "pA" }),
-        headers: { "Content-Type": "application/json" },
-      });
-      expect(response.status).toBe(400);
-      expect(response.headers.get("Content-Type")).toContain("application/json");
-      expect(await response.json()).toMatchObject({ error: "model_config.invalid_provider_id" });
-      expect(mocks.runCompletionStream).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(["12abc", "0", "-1", "1.5", "%20"])(
-    "tool-result 非法 providerId=%s 返回 400，不建流",
-    async (raw) => {
-      mocks.getSession.mockResolvedValue(BOUND);
+      mocks.resolveAgentSelection.mockResolvedValueOnce(null);
       const response = await router.request(
-        `/api/agent/sessions/1/tool-result?providerId=${raw}`,
+        "/api/agent/sessions/1/stream?model=text-public&optionId=opt-x",
         {
           method: "POST",
-          body: JSON.stringify({ results: [{ toolCallId: "c1", result: "ok" }], projectId: "pA" }),
+          body: JSON.stringify({ content: "hi", projectId: "pA" }),
           headers: { "Content-Type": "application/json" },
         },
       );
       expect(response.status).toBe(400);
       expect(response.headers.get("Content-Type")).toContain("application/json");
-      expect(await response.json()).toMatchObject({ error: "model_config.invalid_provider_id" });
+      expect(await response.json()).toMatchObject({ error: "agent.model_unavailable" });
+      expect(mocks.createMessage).not.toHaveBeenCalled();
       expect(mocks.runCompletionStream).not.toHaveBeenCalled();
     },
   );
 
-  it("合法 providerId 透传为数字给补全链路", async () => {
+  it.each([
+    ["?model=text-public", { model: "text-public" }],
+    ["?optionId=opt-2", { optionId: "opt-2" }],
+    ["?model=text-public&optionId=opt-2", { model: "text-public", optionId: "opt-2" }],
+    ["", {}],
+  ])("stream 查询 %s 原样（trim 后）交给目录解析，成对由解析器裁决", async (query, expected) => {
     mocks.getSession.mockResolvedValue(BOUND);
-    const response = await router.request("/api/agent/sessions/1/stream?providerId=5&model=m1", {
+    mocks.resolveAgentSelection.mockResolvedValueOnce(null);
+    const response = await router.request(`/api/agent/sessions/1/stream${query}`, {
       method: "POST",
       body: JSON.stringify({ content: "hi", projectId: "pA" }),
       headers: { "Content-Type": "application/json" },
     });
-    expect(response.status).toBe(200);
-    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
-    expect(mocks.runCompletionStream).toHaveBeenCalledWith(
-      expect.objectContaining({ providerId: 5, model: "m1" }),
-    );
+    expect(response.status).toBe(400);
+    expect(mocks.resolveAgentSelection).toHaveBeenCalledWith(expected);
   });
 
-  it("stream 空白 model 归一为 undefined，不把空串透传给上游", async () => {
+  it("stream 携带 model+optionId（前后空白被 trim）时把解析结果透传给补全链路", async () => {
     mocks.getSession.mockResolvedValue(BOUND);
-    const response = await router.request("/api/agent/sessions/1/stream?providerId=5&model=%20%20", {
-      method: "POST",
-      body: JSON.stringify({ content: "hi", projectId: "pA" }),
-      headers: { "Content-Type": "application/json" },
-    });
-    expect(response.status).toBe(200);
-    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
-    expect(mocks.runCompletionStream.mock.calls[0][0].model).toBeUndefined();
-  });
-
-  it("tool-result model 前后空白被 trim 后透传", async () => {
-    mocks.getSession.mockResolvedValue(BOUND);
+    mocks.resolveAgentSelection.mockResolvedValueOnce({ model: "text-public", optionId: "opt-2" });
     const response = await router.request(
-      "/api/agent/sessions/1/tool-result?providerId=5&model=%20m1%20",
+      "/api/agent/sessions/1/stream?model=%20text-public%20&optionId=%20opt-2%20",
+      {
+        method: "POST",
+        body: JSON.stringify({ content: "hi", projectId: "pA" }),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(mocks.resolveAgentSelection).toHaveBeenCalledWith({
+      model: "text-public",
+      optionId: "opt-2",
+    });
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
+    expect(mocks.runCompletionStream).toHaveBeenCalledWith(expect.objectContaining({
+      model: "text-public",
+      optionId: "opt-2",
+      agent: true,
+    }));
+    const callArg = mocks.runCompletionStream.mock.calls[0]![0];
+    expect(callArg).not.toHaveProperty("providerId");
+  });
+
+  it("stream 省略 model 与 optionId 时使用目录解析出的首项默认选项", async () => {
+    mocks.getSession.mockResolvedValue(BOUND);
+    const response = await router.request("/api/agent/sessions/1/stream", {
+      method: "POST",
+      body: JSON.stringify({ content: "hi", projectId: "pA" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.resolveAgentSelection).toHaveBeenCalledWith({});
+    await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
+    expect(mocks.runCompletionStream).toHaveBeenCalledWith(expect.objectContaining({
+      model: "text-public",
+      optionId: "opt-1",
+    }));
+  });
+
+  it("tool-result 同样校验并透传 model+optionId；解析失败返回 400 不建流", async () => {
+    mocks.getSession.mockResolvedValue(BOUND);
+    mocks.resolveAgentSelection.mockResolvedValueOnce(null);
+    const rejected = await router.request(
+      "/api/agent/sessions/1/tool-result?model=text-public",
       {
         method: "POST",
         body: JSON.stringify({
@@ -400,9 +425,34 @@ describe("Agent 路径参数与 providerId 严格解析", () => {
         headers: { "Content-Type": "application/json" },
       },
     );
-    expect(response.status).toBe(200);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({ error: "agent.model_unavailable" });
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.runCompletionStream).not.toHaveBeenCalled();
+
+    mocks.resolveAgentSelection.mockResolvedValueOnce({ model: "text-public", optionId: "opt-2" });
+    const accepted = await router.request(
+      "/api/agent/sessions/1/tool-result?model=%20text-public%20&optionId=%20opt-2%20",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          results: [{ toolCallId: "c1", result: "ok" }],
+          projectId: "pA",
+        }),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    expect(accepted.status).toBe(200);
+    expect(mocks.resolveAgentSelection).toHaveBeenLastCalledWith({
+      model: "text-public",
+      optionId: "opt-2",
+    });
     await vi.waitFor(() => expect(mocks.runCompletionStream).toHaveBeenCalledTimes(1));
-    expect(mocks.runCompletionStream.mock.calls[0][0].model).toBe("m1");
+    expect(mocks.runCompletionStream).toHaveBeenCalledWith(expect.objectContaining({
+      model: "text-public",
+      optionId: "opt-2",
+      agent: true,
+    }));
   });
 });
 

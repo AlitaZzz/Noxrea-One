@@ -1,16 +1,24 @@
 /**
  * 视频生成面板，挂在视频节点下方。
- * 负责提示词输入（支持 @ 引用与首尾帧图片）、模型与分辨率 / 比例 / 时长 / 音频等参数配置，
+ * 负责提示词输入（支持 @ 引用与首尾帧图片）、模型选项选择、视频模式与目录 schema 参数配置，
  * 提交异步生成任务并把参数持久化到节点数据。
  */
 
 "use client";
 
+import {
+  liveVideoModeKeys,
+  resolveDisplayVideoMode,
+  videoMaterialCounts,
+  videoModeLabel,
+  videoModeMaxImages,
+  videoModeSelectableForMaterials,
+  videoModeUsesSource,
+} from "@leosa/shared/channels";
 import { Fragment, memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelSelector } from "@/components/model/ModelSelector";
-import { fieldDefaults, hasField, toParamFieldViews } from "@/components/model/param-fields";
 import {
   DownOutlined,
   TextToVideoIcon,
@@ -30,23 +38,20 @@ import { useVideoGenPanel } from "@/features/canvas/hooks/use-video-gen-panel";
 import { createVideoNode } from "@/features/canvas/node-defaults";
 import type { VideoGenSettings } from "@/features/canvas/types";
 import { useRefUpload } from "@/features/canvas/upload";
-import { useModelStore } from "@/lib/model-store";
 
 import { useGenSettings, writeGenSettings } from "../shared/gen-settings";
 import GenerationParamsPopover from "../shared/GenerationParamsPopover";
 import GenerationRefChrome from "../shared/GenerationRefChrome";
 import { buildGenerationRefGroups } from "../shared/GenerationRefGroups";
-import { recordLastModel, resolveModelKey } from "../shared/last-model";
+import { recordLastModel } from "../shared/last-model";
 import MentionPrompt from "../shared/MentionPrompt";
-import { modelsForCapability } from "../shared/model-catalog";
 import PanelPresetMenu from "../shared/PanelPresetMenu";
 import { hasPromptMenuEntries, usePromptTemplateCatalog } from "../shared/prompt-presets";
-import { applyRatioToNode } from "../shared/ratio-size";
-import { deriveAllowedRefModes, resolveRefMode } from "../shared/ref-modes";
 import { swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import { applyGenerationPreset } from "./apply-generation-preset";
 import { cancelGeneration } from "./generation-cancel";
 import { runGeneration } from "./run-generation";
+import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
 import { useGenerationPanelState } from "./use-generation-panel-state";
 import { useGenerationSubmit } from "./use-generation-submit";
 
@@ -56,75 +61,44 @@ interface Props {
   active: boolean;
 }
 
+function videoModeIcon(mode: string) {
+  if (mode === "text_to_video") return <TextToVideoIcon className="size-3.5 shrink-0" />;
+  if (mode === "image_to_video") return <VideoCameraIcon className="size-3.5 shrink-0" />;
+  if (mode === "first_last_frame") return <VideoFrameIcon className="size-3.5 shrink-0" />;
+  if (mode === "omni_reference") return <VideoRefIcon className="size-3.5 shrink-0" />;
+  return undefined;
+}
+
 const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active }: Props) {
   const { t, i18n } = useTranslation();
-  const providers = useModelStore((s) => s.providers);
-  const allModels = useMemo(() => modelsForCapability(providers, "video"), [providers]);
 
   // ── 受控模式：genSettings 是唯一数据源 ──
   // useGenSettings 反应式读取，外部写入（画布 Agent update_node 等）即时可见；
   // 编辑经 writeGenSettings 立即写回（skipHistory：连续编辑不压 undo 栈，保存由 SaveManager 合并）。
-  // 未持久化的字段回退到当前模型的默认值。
+  // 未持久化的字段回退到当前选项的目录默认值。
   const genSettings = useGenSettings(nodeId, active) as Partial<VideoGenSettings> | undefined;
-  const modelKey = resolveModelKey(genSettings?.modelKey, "video", allModels);
-
-  // 查找当前模型的参数配置（params + defaults + constraints）
-  const modelParams = useModelStore((state) => {
-    const entry = allModels.find((m) => m.value === modelKey);
-    return entry ? state.findModelParams(entry.providerId, entry.name, "video") : null;
-  });
-
-  const defaults = useMemo(
-    () => (Array.isArray(modelParams?.fields) ? fieldDefaults(modelParams.fields) : {}),
-    [modelParams]
-  );
   const prompt = genSettings?.prompt ?? "";
-  // 未就绪不落值：params 缓存未到达时 defaults 为空、fields 为空（参数区本就不渲染），
-  // 字段保持 undefined，等缓存到达后由 defaults 物化——不硬编码兜底值，杜绝
-  // 「错误兜底值被渲染一瞬再被改写」的双写与闪烁
-  const resolution = genSettings?.resolution ?? (defaults.resolution as string | undefined);
-  const ratio = genSettings?.ratio ?? (defaults.ratio as string | undefined);
-  const seconds = genSettings?.seconds ?? (defaults.seconds as number | undefined);
-  const generateAudio = genSettings?.generateAudio ?? (defaults.generateAudio as boolean | undefined);
-  const n = genSettings?.n ?? (defaults.n as number | undefined);
+  const { modelKey, selected, groups, fields, defaults } =
+    useGenerationCatalog("video", genSettings?.modelKey);
+  const { fieldViews, fieldValues, setField, submitParams } = useGenerationFieldState(
+    nodeId,
+    fields,
+    genSettings as Record<string, unknown> | undefined,
+    defaults,
+  );
 
-  // write-through setters：保持旧签名，编辑立即落 store
+  // write-through setters：编辑立即落 store
   const setPrompt = useCallback((v: string) => writeGenSettings(nodeId, { prompt: v }), [nodeId]);
-  const setModelKey = useCallback((v: string) => writeGenSettings(nodeId, { modelKey: v }), [nodeId]);
 
   // 预设目录来自后端（与视频节点创作菜单同一份数据源），按 video-preset-menu 投放入口投影
   const { data: promptTemplateCatalog } = usePromptTemplateCatalog("video-preset-menu");
   const presets = useMemo(() => promptTemplateCatalog?.entries ?? [], [promptTemplateCatalog]);
 
-  // capabilities 能力声明：refMode 选项由模型声明，未声明则不渲染（不支持参考）
-  const refModeOptions = useMemo(
-    () => modelParams?.capabilities?.refMode?.options ?? [],
-    [modelParams?.capabilities?.refMode?.options],
-  );
-
-  // fields 为唯一数据源：渲染控件 + 默认值
-  const fields = Array.isArray(modelParams?.fields) ? modelParams.fields : [];
-  const fieldViews = toParamFieldViews(fields, t);
-  const fieldValues: Record<string, unknown> = { resolution, ratio, seconds, generateAudio, n };
-  const setField = (name: string, value: unknown) => {
-    if (name === "resolution") writeGenSettings(nodeId, { resolution: value });
-    else if (name === "ratio") {
-      writeGenSettings(nodeId, { ratio: value });
-      // 空节点占位框跟随所选比例（已有内容 / adaptive 跳过）
-      applyRatioToNode(nodeId, value as string);
-    }
-    else if (name === "seconds") writeGenSettings(nodeId, { seconds: value });
-    else if (name === "generateAudio") writeGenSettings(nodeId, { generateAudio: value });
-    else if (name === "n") writeGenSettings(nodeId, { n: value });
-  };
-
-  // 模型切换 / 持久化值越界的纠偏与空节点占位比例统一在数据层完成
+  // 模型切换 / 字段越界的纠偏与空节点占位比例统一在数据层完成
   // （writeGenSettings 写入口 + 画布级归一化），挂载面板不再写回节点数据。
 
   const selectModel = (value: string) => {
-    // 字段纠偏由数据层统一处理：切换模型后 writeGenSettings 会按新模型
-    // 把不属于 options 的持久化值收敛到字段默认值，这里不再重复一份
-    setModelKey(value);
+    writeGenSettings(nodeId, { modelKey: value });
     recordLastModel("video", value);
   };
 
@@ -152,28 +126,41 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
     if (next) writeOrderPref(nodeId, { refVideoOrder: next });
   }, [refVideoOrder, nodeId]);
 
-  // 参考模式可用范围（与画布 Agent 参数校验共用 shared/ref-modes 的推导规则）：
-  //   视频或音频 → 仅全能参考；1 张图 → 图生/全能；2 张图 → 首尾帧/全能；≥3 张图 → 仅全能参考；无图/视频/音频（仅文本或空）→ 只能文生视频
-  const allowedRefModes = useMemo(
-    () => deriveAllowedRefModes({ refOrder, refAudioOrder: audioOrder, refVideoOrder }),
-    [refOrder, audioOrder, refVideoOrder],
+  // 视频模式：仅展示目录选项 videoModes（已按用户可用线路求交集）中的 live 模式；
+  // 生效值按「期望值可用则保留 → 交集 default → 当前素材可用模式 → 文生视频」解析。
+  // genSettings.videoMode 是持久化偏好，展示与提交统一使用解析后的生效值。
+  const videoModes = selected?.videoModes ?? null;
+  const liveModes = useMemo(() => liveVideoModeKeys(videoModes), [videoModes]);
+  const materialCounts = useMemo(
+    () => videoMaterialCounts({
+      refImages: refOrder,
+      refVideos: refVideoOrder,
+      refAudios: audioOrder,
+    }),
+    [refOrder, refVideoOrder, audioOrder],
   );
+  const videoMode = resolveDisplayVideoMode(videoModes, genSettings?.videoMode, materialCounts);
+  const noAvailableVideoMode = Boolean(selected) && videoMode === null;
 
-  // 参考方式（text = 文生视频）：genSettings.refMode 是持久化偏好，生效值按
-  // 「上游参考推导 ∩ 模型能力声明」派生（resolveRefMode 幂等）；挂载或选中时不写回节点，
-  // 用户主动选择才经 setRefMode 落库，展示与提交统一使用收敛后的生效值。
-  const refMode = useMemo(
-    () => resolveRefMode(genSettings?.refMode || "full", refModeOptions, allowedRefModes).value,
-    [genSettings?.refMode, refModeOptions, allowedRefModes],
-  );
-  const setRefMode = useCallback((v: string) => writeGenSettings(nodeId, { refMode: v }), [nodeId]);
-
-  /** 模式不可用时的禁用原因（挂菜单项 Tooltip）：按模式本身的要求给静态文案。
-      refModeOptions 来自模型能力声明，可能出现四个标准模式之外的自定义值——
-      无对应文案时返回 undefined，不显示 Tooltip（而不是把 i18n key 串暴露给用户） */
-  const refModeDisabledReason = (m: string): string | undefined => {
-    const key = `video.refModeDisabled.${m}`;
-    return i18n.exists(key) ? i18n.t(key) : undefined;
+  /** 模式不可用时的禁用原因（挂菜单项 Tooltip）：按模式要求与当前素材给静态文案 */
+  const videoModeDisabledReason = (mode: string): string | undefined => {
+    if (mode === "text_to_video") return t("video.videoModeDisabled.text_to_video");
+    if (mode === "image_to_video" || mode === "first_last_frame") {
+      if (materialCounts.videos > 0 || materialCounts.audios > 0) {
+        return t("video.videoModeDisabled.materialsOnlyOmni");
+      }
+      return t(`video.videoModeDisabled.${mode}`);
+    }
+    if (mode === "omni_reference") {
+      const total = materialCounts.images + materialCounts.videos + materialCounts.audios;
+      if (total === 0) return t("video.videoModeDisabled.omni_reference");
+      const max = videoModeMaxImages(videoModes, mode);
+      if (materialCounts.images > max) {
+        return t("video.videoModeDisabled.omniTooManyImages", { max });
+      }
+      return undefined;
+    }
+    return undefined;
   };
 
   // ── 生成提交：ownership fencing 收口在 useGenerationSubmit（GEN-01）──
@@ -200,7 +187,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
 
   /**
    * 参考区添加：上传图片 -> 新建参考节点并自动连到当前生成节点。
-   * 参考连上后 allowedRefModes 会包含 full，生效的参考方式由派生规则自动切出「文生视频」。
+   * 参考连上后 videoMode 生效值按素材可用性自动切换。
    */
   const handleRefUpload = useRefUpload(nodeId);
 
@@ -218,14 +205,11 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
   }, [nodeId, prompt, setPrompt, i18n.language, presets]);
 
   const hasPromptInput = Boolean(prompt.trim()) || upstreamTexts.length > 0;
+  const canGenerate = hasPromptInput && Boolean(modelKey) && Boolean(selected) && videoMode !== null;
 
   const handleGenerate = async () => {
-    if (!hasPromptInput || !modelKey || isGenerating || submitting) return;
-    const entry = allModels.find((m) => m.value === modelKey);
-    if (!entry) return;
-    const provider = providers.find((c) => c.id === entry.providerId);
-    if (!provider) return;
-    const isTextToVideo = refMode === "text";
+    if (!canGenerate || !selected || !videoMode || isGenerating || submitting) return;
+    const submitParamsSnapshot = submitParams();
     await runGeneration({
       nodeId,
       prompt: finalPrompt,
@@ -237,18 +221,14 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
       notifyFailed,
       buildRequest: (submittedPrompt) => generationApi.submitGenerationTask({
         type: "video",
+        model: selected.modelCode,
+        optionId: selected.optionId,
         prompt: submittedPrompt.trim(),
-        model: entry.name,
-        providerId: entry.providerId,
-        resolution: hasField(fields, "resolution") ? resolution : undefined,
-        ratio: hasField(fields, "ratio") ? ratio : undefined,
-        seconds: hasField(fields, "seconds") ? seconds : undefined,
-        generateAudio: hasField(fields, "generateAudio") ? generateAudio : undefined,
-        n: hasField(fields, "n") ? n : undefined,
-        refImages: !isTextToVideo && refOrder.length > 0 ? refOrder : undefined,
-        refAudios: !isTextToVideo && audioOrder.length > 0 ? audioOrder : undefined,
-        refVideos: !isTextToVideo && refVideoOrder.length > 0 ? refVideoOrder : undefined,
-        refMode: refMode || undefined,
+        params: submitParamsSnapshot,
+        videoMode,
+        refImages: videoModeUsesSource(videoMode, "refImages") && refOrder.length > 0 ? refOrder : undefined,
+        refAudios: videoModeUsesSource(videoMode, "refAudios") && audioOrder.length > 0 ? audioOrder : undefined,
+        refVideos: videoModeUsesSource(videoMode, "refVideos") && refVideoOrder.length > 0 ? refVideoOrder : undefined,
         nodeId,
       }),
     });
@@ -276,51 +256,58 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
         {active && (
         <div className="flex items-center gap-2">
           <ModelSelector
-            models={allModels}
+            groups={groups}
             value={modelKey}
             onValueChange={selectModel}
             placeholder={t("modelConfig.selectModel")}
           />
           <Separator orientation="vertical" className="h-7 self-center" />
-          {refModeOptions.length > 0 && (
+          {noAvailableVideoMode ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  className="max-w-[220px] cursor-not-allowed text-xs text-muted-foreground"
+                  aria-disabled
+                >
+                  {t("video.noAvailableMode")}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{t("video.noAvailableMode")}</TooltipContent>
+            </Tooltip>
+          ) : liveModes.length > 0 && videoMode !== null && (
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <Button size="sm" variant="ghost" className="w-[120px] justify-between gap-1.5">
                   <span className="flex min-w-0 items-center gap-1.5 truncate">
-                    {refMode === "full" && <VideoRefIcon className="size-3.5 shrink-0" />}
-                    {refMode === "first-last" && <VideoFrameIcon className="size-3.5 shrink-0" />}
-                    {refMode === "image" && <VideoCameraIcon className="size-3.5 shrink-0" />}
-                    {refMode === "text" && <TextToVideoIcon className="size-3.5 shrink-0" />}
-                    {t(`video.refMode.${refMode}`)}
+                    {videoModeIcon(videoMode)}
+                    <span className="truncate">
+                      {t(`video.videoMode.${videoMode}`, { defaultValue: videoModeLabel(videoMode) })}
+                    </span>
                   </span>
                   <DownOutlined className="size-3 shrink-0 text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="bottom" align="start">
-                <DropdownMenuLabel>{t("video.refModeTitle")}</DropdownMenuLabel>
-                {refModeOptions.map((m: string) => {
-                  const allowed = allowedRefModes.includes(m);
-                  const modeIcon =
-                    m === "full" ? <VideoRefIcon className="size-3.5 shrink-0" />
-                    : m === "first-last" ? <VideoFrameIcon className="size-3.5 shrink-0" />
-                    : m === "image" ? <VideoCameraIcon className="size-3.5 shrink-0" />
-                    : m === "text" ? <TextToVideoIcon className="size-3.5 shrink-0" />
-                    : undefined;
-                  const disabledReason = !allowed ? refModeDisabledReason(m) : undefined;
+                <DropdownMenuLabel>{t("video.videoModeTitle")}</DropdownMenuLabel>
+                {liveModes.map((m) => {
+                  const allowed = videoModeSelectableForMaterials(m, videoModes, materialCounts);
+                  const disabledReason = !allowed ? videoModeDisabledReason(m) : undefined;
                   const item = (
                     <DropdownMenuItem
                       aria-disabled={!allowed || undefined}
-                      className={`${m === refMode ? "bg-accent text-accent-foreground" : ""} ${!allowed ? "cursor-not-allowed opacity-50" : ""}`}
+                      className={`${m === videoMode ? "bg-accent text-accent-foreground" : ""} ${!allowed ? "cursor-not-allowed opacity-50" : ""}`}
                       onSelect={(event) => {
                         if (!allowed) {
                           event.preventDefault();
                           return;
                         }
-                        setRefMode(m);
+                        writeGenSettings(nodeId, { videoMode: m });
                       }}
                     >
-                      {modeIcon}
-                      {t(`video.refMode.${m}`)}
+                      {videoModeIcon(m)}
+                      <span className="truncate">
+                        {t(`video.videoMode.${m}`, { defaultValue: videoModeLabel(m) })}
+                      </span>
                     </DropdownMenuItem>
                   );
                   return disabledReason ? (
@@ -335,12 +322,12 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {refModeOptions.length > 0 && (
+          {liveModes.length > 0 && (
             <Separator orientation="vertical" className="h-7 self-center" />
           )}
           <GenerationParamsPopover
-            hasModel={Boolean(modelKey)}
-            fields={modelParams ? fieldViews : null}
+            hasModel={Boolean(selected)}
+            fields={fieldViews}
             summaryFields={fieldViews}
             values={fieldValues}
             onChange={setField}
@@ -354,7 +341,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
           <div className="flex-1" />
           <IconActionButton
             cancel={isGenerating || submitting}
-            disabled={!isGenerating && !submitting && (Boolean(timelineBlocked) || !hasPromptInput || !modelKey)}
+            disabled={!isGenerating && !submitting && (Boolean(timelineBlocked) || !canGenerate)}
             title={timelineBlocked ?? undefined}
             onClick={isGenerating || submitting ? handleCancel : handleGenerate}
           />

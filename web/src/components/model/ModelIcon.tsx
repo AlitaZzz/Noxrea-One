@@ -2,8 +2,8 @@
  * 模型品牌图标。
  * 按模型名（支持 "provider/model" 整串）匹配品牌图标，未命中时回退到通用机器人图标。
  *
- * 归属说明：品牌映射表是模型领域知识，被 settings（配置）与 canvas（使用）共同消费，
- * 因此放在中立的共享层 components/model，避免 settings 与 canvas 互相依赖。
+ * 归属说明：品牌映射表是模型领域知识，被管理后台渠道配置与前台模型选择器
+ * （canvas 各生成面板 / Agent）共同消费，因此放在中立的共享层 components/model。
  */
 import type { ComponentType, CSSProperties } from "react";
 

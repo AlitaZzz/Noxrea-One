@@ -2,8 +2,8 @@
  * 错误码字典（服务端唯一真源）。
  *
  * 命名采用「点分域前缀 + snake_case」，与前端 i18n 中 error 命名空间的嵌套 key
- * 一一对应：错误码 `models.upstream_unauthorized` 对应文案 key
- * `error.models.upstream_unauthorized`。
+ * 一一对应：错误码 `generation.upstream_http_error` 对应文案 key
+ * `error.generation.upstream_http_error`。
  *
  * 新增错误码流程：先在此登记 → 再补充 zh-CN / en-US 双语文案。
  * 未登记的错误码会因类型约束无法通过编译，避免漏翻。
@@ -37,44 +37,6 @@ export const ERROR_CODES = [
   "common.internal_error",
   /** 请求体超过体积上限 */
   "common.body_too_large",
-
-  // ── 模型 ──
-  /** 拉取模型列表失败 */
-  "models.fetch_failed",
-  /** 供应商不存在 */
-  "models.provider_not_found",
-  /** 本地未找到该供应商 */
-  "models.provider_not_found_in_store",
-  /** 供应商未配置基础 URL */
-  "models.provider_no_base_url",
-  /** 缺少 providerId 或 baseUrl */
-  "models.provider_id_or_base_url_required",
-  /** 上游鉴权失败 */
-  "models.upstream_unauthorized",
-  /** 上游拒绝访问 */
-  "models.upstream_forbidden",
-  /** 上游接口不存在 */
-  "models.upstream_not_found",
-  /** 上游触发限流 */
-  "models.upstream_rate_limited",
-  /** 上游服务异常（5xx） */
-  "models.upstream_server_error",
-  /** 上游返回错误（其余 4xx） */
-  "models.upstream_fetch_failed",
-  /** 无法连接上游服务 */
-  "models.upstream_unreachable",
-  /** 上游返回的模型列表结构异常 */
-  "models.upstream_invalid_response",
-
-  // ── 供应商配置 ──
-  /** 供应商 ID 非法 */
-  "model_config.invalid_provider_id",
-  /** 供应商不存在 */
-  "model_config.provider_not_found",
-  /** 模型 ID 非法 */
-  "model_config.invalid_model_id",
-  /** 模型不存在 */
-  "model_config.model_not_found",
 
   // ── 画布 ──
   /** 缺少 type 查询参数 */
@@ -119,8 +81,8 @@ export const ERROR_CODES = [
   "agent.session_project_mismatch",
   /** 缺少 sessionId */
   "agent.session_id_required",
-  /** 未找到可用的模型供应商 */
-  "agent.provider_not_found",
+  /** 所选或默认模型 / 线路不可用 */
+  "agent.model_unavailable",
   /** 上游模型调用失败 */
   "agent.upstream_failed",
 
@@ -137,10 +99,14 @@ export const ERROR_CODES = [
   `${GENERATION_ERROR_PREFIX}upstream_no_result`,
   /** 任务已被取消 */
   `${GENERATION_ERROR_PREFIX}cancelled`,
-  /** 任务缺少供应商配置 */
-  `${GENERATION_ERROR_PREFIX}missing_provider_id`,
-  /** 供应商不存在或已被删除 */
-  `${GENERATION_ERROR_PREFIX}provider_not_found`,
+  /** 执行时对外模型 / 选项 / 渠道或渠道模型已停用或不可用 */
+  `${GENERATION_ERROR_PREFIX}model_unavailable`,
+  /** 执行时选项内无未冷却的用户可用线路 */
+  `${GENERATION_ERROR_PREFIX}route_unavailable`,
+  /** 渠道模型未配置所需生成端点 */
+  `${GENERATION_ERROR_PREFIX}endpoint_missing`,
+  /** 旧格式任务（无平台选项）不再支持执行 */
+  `${GENERATION_ERROR_PREFIX}legacy_task_unsupported`,
   /** 供应商地址被 SSRF 防护拦截 */
   `${GENERATION_ERROR_PREFIX}ssrf_blocked`,
   /** 未知的生成能力类型 */
@@ -155,18 +121,20 @@ export const ERROR_CODES = [
   `${GENERATION_ERROR_PREFIX}reference_unavailable`,
 
   // ── 生成任务接口（同步 HTTP） ──
-  /** 缺少 providerId */
-  "generate.provider_id_required",
-  /** 供应商不存在 */
-  "generate.provider_not_found",
-  /** 供应商未配置协议 */
-  "generate.provider_protocol_missing",
+  /** 所选模型或前台选项当前不可用 */
+  "generate.model_unavailable",
+  /** 参数字段、视频模式或参考素材不合法 */
+  "generate.invalid_params",
   /** 任务不存在 */
   "generate.task_not_found",
   /** 任务已处于终态 */
   "generate.task_already_finished",
   /** 用户存储配额已满，无法发起新的生成任务 */
   "generate.quota_exceeded",
+
+  // ── 参数配置 ──
+  /** 参数选项值不合法（如图片比例只允许正数 W:H 或 auto） */
+  "param.options_invalid",
 
   // ── 上传 ──
   /** 表单数据解析失败 */

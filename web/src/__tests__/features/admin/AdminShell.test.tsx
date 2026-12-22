@@ -192,6 +192,7 @@ describe("AdminShell", () => {
     expect(settingsLink).toHaveAttribute("href", "/admin/settings");
     expect(channelsLink).toHaveAttribute("href", "/admin/channels");
     expect(promptTemplatesLink).toHaveAttribute("href", "/admin/prompt-templates");
+    expect(screen.queryByRole("link", { name: "自定义参数" })).not.toBeInTheDocument();
     expect(
       settingsLink.compareDocumentPosition(channelsLink) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -213,6 +214,15 @@ describe("AdminShell", () => {
     expect(link).toHaveAttribute("aria-current", "page");
     expect(link).toHaveAttribute("data-active", "true");
     expect(screen.getByRole("link", { name: "系统设置" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("已移除的全局自定义参数路由按未知路由处理，不渲染面包屑与导航项", () => {
+    mocks.pathname = "/admin/custom-param-fields";
+    const { container } = renderShell();
+    const header = container.querySelector("header");
+    expect(header).not.toBeNull();
+    expect(within(header!).queryByRole("navigation")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "自定义参数" })).not.toBeInTheDocument();
   });
 
   it("仅折叠导航显示 Tooltip，侧栏与账号按钮不额外添加提示且无原生 title", async () => {

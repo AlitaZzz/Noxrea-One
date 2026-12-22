@@ -31,8 +31,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 
 import {
-  canonicalFieldLabel,
   refKindShortLabel,
+  schemaFieldLabel,
+  schemaOptionLabel,
   videoModeLabelOf,
   videoRoleLabel,
   videoSourceLabelOf,
@@ -146,8 +147,9 @@ function FieldPreview({
   capability: ChannelCapability;
   field: ParamField;
 }) {
-  const { t } = useTranslation();
-  const label = canonicalFieldLabel(t, capability, field.key) || field.label || field.key;
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const label = schemaFieldLabel(t, capability, field, locale);
   let control: ReactNode;
   if (field.type === "select" || field.type === "segmented") {
     const options = field.options ?? [];
@@ -163,7 +165,7 @@ function FieldPreview({
                 active ? "border-primary bg-primary/10 font-medium text-primary" : "bg-background text-muted-foreground",
               )}
             >
-              {String(option)}
+              {schemaOptionLabel(t, capability, field.key, option, field, locale)}
             </span>
           );
         })}
@@ -209,6 +211,26 @@ function FieldPreview({
         </span>
         {field.default ? t("admin.channels.schemaPreview.switchOn") : t("admin.channels.schemaPreview.switchOff")}
       </span>
+    );
+  } else if (field.type === "text" || field.type === "textarea") {
+    const text = typeof field.default === "string" ? field.default : "";
+    control = (
+      <div className="space-y-1">
+        <div
+          className={cn(
+            "rounded-md border bg-background px-2 py-1.5 text-xs",
+            field.type === "textarea" ? "min-h-[44px] whitespace-pre-wrap break-words" : "truncate",
+            !text && "text-muted-foreground",
+          )}
+        >
+          {text || "—"}
+        </div>
+        {typeof field.maxLength === "number" ? (
+          <div className="text-[11px] text-muted-foreground">
+            {t("admin.channels.schemaPreview.maxLength", { count: field.maxLength })}
+          </div>
+        ) : null}
+      </div>
     );
   } else if (field.type === "refImages" || field.type === "refVideos" || field.type === "refAudios") {
     const kind = field.type === "refImages" ? "image" : field.type === "refVideos" ? "video" : "audio";

@@ -1,4 +1,5 @@
 import { prisma } from "@server/core/database/client";
+import { withTransaction, type DbTx } from "@server/core/database/transaction";
 import { Prisma } from "@server/core/database/generated/client";
 import { TASK_TERMINAL_STATUSES, type TerminalTaskStatus } from "@leosa/shared";
 import { stringifyJson, parseJsonObject, parseJsonArray } from "./json-column";
@@ -28,6 +29,7 @@ export async function createTask(data: {
   type?: string;
   protocol?: string;
   model?: string;
+  optionId?: string;
   prompt?: string;
   config?: Record<string, unknown>;
   refImages?: string[];
@@ -44,6 +46,7 @@ export async function createTask(data: {
       type: data.type ?? "image",
       protocol: data.protocol ?? null,
       model: data.model ?? null,
+      optionId: data.optionId ?? null,
       prompt: data.prompt ?? "",
       config: stringifyJson(data.config ?? {}),
       refImages: data.refImages ? stringifyJson(data.refImages) : null,
@@ -53,6 +56,52 @@ export async function createTask(data: {
     },
   });
   return deserializeTask(task);
+}
+
+/**
+ * 固化本次提交的执行快照与协议 id（规则 14）：所有权 + 闸门守卫下写入，
+ * submissionState 保持 not_sent，随后由 takeSubmissionGate 抢闸后才发送上游请求。
+ */
+export async function stageTaskSnapshot(
+  id: string,
+  startedAt: Date | null,
+  snapshot: string,
+  protocol: string
+): Promise<boolean> {
+  const res = await prisma.generationTask.updateMany({
+    where: { id, status: "processing", startedAt, submissionState: "not_sent" },
+    data: { executionSnapshot: snapshot, protocol, updatedAt: new Date() },
+  });
+  return res.count === 1;
+}
+
+/**
+ * 明确拒绝后同事务换路（规则 14）：在同一带所有权与 in_flight 守卫的更新中写入
+ * 新线路快照与协议、把 submissionState 重置为 not_sent，成功后调用方才可发起下一次提交。
+ * 更新前中断保持 in_flight（恢复按 submission_uncertain 失败，绝不重复提交）。
+ */
+export async function advanceTaskRoute(
+  id: string,
+  startedAt: Date | null,
+  snapshot: string,
+  protocol: string
+): Promise<boolean> {
+  const res = await prisma.generationTask.updateMany({
+    where: {
+      id,
+      status: "processing",
+      startedAt,
+      submissionState: "in_flight",
+      upstreamTaskId: null,
+    },
+    data: {
+      executionSnapshot: snapshot,
+      protocol,
+      submissionState: "not_sent",
+      updatedAt: new Date(),
+    },
+  });
+  return res.count === 1;
 }
 
 export async function getTask(id: string) {
@@ -172,27 +221,92 @@ export async function requeueProcessingAsyncTask(
   return count > 0;
 }
 
+export interface TaskUpstreamRequestRecordInput {
+  attemptIndex: number;
+  method: string;
+  url: string;
+  body: Prisma.InputJsonValue | null;
+}
+
+/**
+ * 事务内原语：写入一条通过提交闸门的尝试请求记录
+ * （specs/platform/admin-task-upstream-request.md 规则 3）。
+ * 只允许与闸门更新处于同一事务，不在事务外单独调用。
+ */
+export async function createTaskUpstreamRequestTx(
+  tx: DbTx,
+  taskId: string,
+  record: TaskUpstreamRequestRecordInput
+): Promise<void> {
+  await tx.generationTaskUpstreamRequest.create({
+    data: {
+      taskId,
+      attemptIndex: record.attemptIndex,
+      method: record.method,
+      url: record.url,
+      body: record.body === null ? Prisma.JsonNull : record.body,
+    },
+  });
+}
+
 /**
  * 提交闸门（唯一位置 = 上游提交所有路径的单点，位于请求发出前的同步段）。
  * 条件更新同时回答两个问题：本执行者认领时写入的 startedAt 令牌是否仍然有效
  * （所有权），以及本次提交是否已被派发（submissionState 仍是 not_sent）。CAS
  * 失败 = 已失权或闸门已被占——终止且不提交上游。双提交被结构性排除：第二个
  * 执行者不可能通过同一道闸门。
+ *
+ * 闸门通过时在同一事务内插入本次上游请求记录（规则 3）：更新命中后才插入，
+ * 插入失败或提交失败整体回滚为 not_sent，调用方不发送上游请求。
  */
 export async function takeSubmissionGate(
   id: string,
-  expectedStartedAt: Date | null
+  expectedStartedAt: Date | null,
+  upstreamRequest: TaskUpstreamRequestRecordInput
 ): Promise<boolean> {
-  const res = await prisma.generationTask.updateMany({
-    where: {
-      id,
-      status: "processing",
-      startedAt: expectedStartedAt,
-      submissionState: "not_sent",
-    },
-    data: { submissionState: "in_flight", updatedAt: new Date() },
+  return withTransaction(async (tx) => {
+    const res = await tx.generationTask.updateMany({
+      where: {
+        id,
+        status: "processing",
+        startedAt: expectedStartedAt,
+        submissionState: "not_sent",
+      },
+      data: { submissionState: "in_flight", updatedAt: new Date() },
+    });
+    if (res.count !== 1) return false;
+    await createTaskUpstreamRequestTx(tx, id, upstreamRequest);
+    return true;
   });
-  return res.count === 1;
+}
+
+/**
+ * 闸门通过后、fetch 发起前被中止：此时上游请求确定未发出，回退闸门并删除同事务
+ * 写入的请求记录，让任务保持 not_sent 由恢复扫描安全接管（不按 submission_uncertain 失败）。
+ * 所有权条件仍守卫 startedAt：任务已被取消或转移时不做回退。
+ */
+export async function releaseUnsentSubmission(
+  id: string,
+  expectedStartedAt: Date | null,
+  attemptIndex: number
+): Promise<boolean> {
+  return withTransaction(async (tx) => {
+    const res = await tx.generationTask.updateMany({
+      where: {
+        id,
+        status: "processing",
+        startedAt: expectedStartedAt,
+        submissionState: "in_flight",
+        upstreamTaskId: null,
+      },
+      data: { submissionState: "not_sent", updatedAt: new Date() },
+    });
+    if (res.count !== 1) return false;
+    await tx.generationTaskUpstreamRequest.deleteMany({
+      where: { taskId: id, attemptIndex },
+    });
+    return true;
+  });
 }
 
 /**

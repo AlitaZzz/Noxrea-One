@@ -29,8 +29,25 @@ import {
 import { buildAgentMessages, buildCanvasSystem, buildUserActionSystem } from "@server/services/agent/context-builder";
 import type { IncomingMessage, HistoryMessage } from "@server/services/agent/context-builder";
 import { runCompletionStream } from "@server/services/agent/completion";
+import { resolveAgentSelection, type AgentSelection } from "@server/services/platform/catalog";
 
 const router = new Hono();
+
+/**
+ * 解析 Agent 模型选择查询参数（规则 16）：model（对外模型 code）与 optionId
+ * 须同时提供或同时省略；同时提供必须指向目录中可用 text 前台选项，否则返回 null
+ * （路由在建 SSE 前映射为 400 agent.model_unavailable）。
+ */
+async function readAgentSelection(c: {
+  req: { query: (key: string) => string | undefined };
+}): Promise<AgentSelection | null> {
+  const rawModel = c.req.query("model");
+  const rawOptionId = c.req.query("optionId");
+  const input: { model?: string; optionId?: string } = {};
+  if (rawModel !== undefined) input.model = rawModel.trim();
+  if (rawOptionId !== undefined) input.optionId = rawOptionId.trim();
+  return resolveAgentSelection(input);
+}
 
 // ── 会话 CRUD ──
 
@@ -222,10 +239,8 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
   const session = await getSession(sessionId, userId);
   if (!session) return failCode(404, "agent.session_not_found");
 
-  const providerIdRaw = c.req.query("providerId");
-  const providerId = providerIdRaw ? parsePositiveInt(providerIdRaw) : undefined;
-  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
-  const model = c.req.query("model")?.trim() || undefined;
+  const selection = await readAgentSelection(c);
+  if (!selection) return failCode(400, "agent.model_unavailable");
 
   const payload = await readJsonBody(c);
   if (payload === INVALID_JSON) return failCode(400, "common.invalid_json");
@@ -247,7 +262,8 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
       logEvent("agent.stream", {
         stage: "received",
         sessionId,
-        model: model ?? null,
+        model: selection.model,
+        optionId: selection.optionId,
         history: history.length,
         hasCanvasState: parsed.data.canvasState != null,
       });
@@ -285,9 +301,8 @@ router.post("/api/agent/sessions/:id/stream", async (c) => {
 
       const result = await runCompletionStream({
         messages,
-        providerId,
-        model,
-        userId,
+        model: selection.model,
+        optionId: selection.optionId,
         agent: true,
         signal,
         onDelta: (delta: string) => emit("delta", { delta }),
@@ -339,6 +354,9 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
   const session = await getSession(sessionId, userId);
   if (!session) return failCode(404, "agent.session_not_found");
 
+  const selection = await readAgentSelection(c);
+  if (!selection) return failCode(400, "agent.model_unavailable");
+
   const body = await readJsonBody(c);
   if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
   const parsed = toolResultSchema.safeParse(body);
@@ -348,11 +366,6 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
   if (!assertProjectBinding(session, parsed.data.projectId)) {
     return failCode(403, "agent.session_project_mismatch");
   }
-
-  const providerIdRaw = c.req.query("providerId");
-  const providerId = providerIdRaw ? parsePositiveInt(providerIdRaw) : undefined;
-  if (providerId === null) return failCode(400, "model_config.invalid_provider_id");
-  const model = c.req.query("model")?.trim() || undefined;
 
   return createSseResponse(c.req.raw, async ({ emit, signal }) => {
       const history: HistoryMessage[] = await listMessages(sessionId);
@@ -397,9 +410,8 @@ router.post("/api/agent/sessions/:id/tool-result", async (c) => {
 
       const result = await runCompletionStream({
         messages,
-        providerId,
-        model,
-        userId,
+        model: selection.model,
+        optionId: selection.optionId,
         agent: true,
         signal,
         onDelta: (delta: string) => emit("delta", { delta }),

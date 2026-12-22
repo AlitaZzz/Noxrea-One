@@ -159,6 +159,14 @@ export const ADMIN_TASK_RANGE_DEFAULT: AdminTaskRange = "all";
 
 export type AdminTaskUpstreamMode = "sync" | "async" | "unknown";
 
+/** 生成任务一次提交尝试的上游请求（已脱敏；specs/platform/admin-task-upstream-request.md） */
+export interface AdminTaskUpstreamRequest {
+  attemptIndex: number;
+  method: string;
+  url: string;
+  body: unknown;
+}
+
 /** 任务摘要失败分类返回条数上限 */
 export const ADMIN_FAILURE_CODE_LIMIT = 10;
 /** 任务列表提示词摘要长度上限（Unicode 码点，超长追加 …） */

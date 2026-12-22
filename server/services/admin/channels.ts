@@ -16,16 +16,21 @@ import {
   CHANNEL_CATALOG_MAX_ENTRIES,
   cloneData,
   defaultChannelSchema,
+  defaultProtocolForCapability,
   defaultVideoModes,
+  effectiveParamSchemaFieldOrder,
   inferCapabilityFromModelKey,
   isChannelCapability,
+  maskApiKey,
+  normalizeCustomParamField,
   normalizeMapping,
-  normalizeProtocolId,
   normalizePublicModelCode,
   normalizeRefDelivery,
   normalizeTags,
   normalizeVideoModes,
   protocolById,
+  sameOption,
+  schemaCanonicalFields,
   validateChannelFields,
   validateChannelModelFields,
   validatePublicModelCode,
@@ -41,7 +46,6 @@ import {
   type ChannelsSnapshot,
   type ExecutionConfig,
   type ExecutionMapping,
-  type ModelOptionRecord,
   type ParamField,
   type ParamSchema,
   type PublicModelRecord,
@@ -51,9 +55,8 @@ import {
   type VideoModeBranch,
   type VideoModes,
 } from "@leosa/shared/channels";
-import { maskApiKey } from "@leosa/shared/model-config";
+import { isRecord } from "@leosa/shared/object";
 import { stripTrailingSlash } from "@leosa/shared/url";
-import { ProxyAgent } from "undici";
 
 import { prisma } from "@server/core/database/client";
 import {
@@ -65,12 +68,29 @@ import { isUniqueConstraintViolation } from "@server/core/database/errors";
 import {
   Prisma,
   type Channel,
-  type ChannelModel,
 } from "@server/core/database/generated/client";
 import { withTransaction, type DbTx } from "@server/core/database/transaction";
-import { fetchWithTimeout } from "@server/core/http-client";
 import { logger } from "@server/core/logger";
-import { resolveAndValidate } from "@server/core/ssrf";
+import { getSetting } from "@server/core/settings";
+import {
+  buildChannelRequestHeaders,
+  createChannelDispatcher,
+  fetchChannel,
+  validateChannelTarget,
+} from "@server/services/platform/outbound";
+import {
+  clearCooldownForChannelModel,
+  clearCooldownsForChannel,
+} from "@server/services/platform/cooldown";
+import {
+  parseCatalog,
+  parseHeaders,
+  toChannelModelRecord,
+  toChannelRecord,
+  toPublicModelRecord,
+} from "@server/utils/channel-config";
+
+import { PUBLIC_MODEL_INCLUDE } from "@server/crud/platform-config";
 
 import { writeAdminAuditTx } from "./audit";
 import type { AdminWriteContext } from "./context";
@@ -84,18 +104,6 @@ const CATALOG_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 
 // ── 基础工具 ──
 
-function plainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function parseJsonUnknown(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return null;
-  }
-}
-
 function randomId(prefix: string): string {
   return `${prefix}_${randomBytes(12).toString("base64url")}`;
 }
@@ -108,98 +116,7 @@ function isRecordNotFound(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025";
 }
 
-function stringRecord(value: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item === "string") out[key] = item;
-  }
-  return out;
-}
-
-// ── 行解析与序列化 ──
-
-function parseHeaders(text: string): ChannelHeader[] {
-  const parsed = parseJsonUnknown(text);
-  if (!Array.isArray(parsed)) return [];
-  const out: ChannelHeader[] = [];
-  for (const item of parsed) {
-    if (!plainRecord(item)) continue;
-    if (typeof item.name !== "string" || typeof item.value !== "string") continue;
-    out.push({ name: item.name, value: item.value });
-  }
-  return out;
-}
-
-function parseCatalog(text: string): ChannelCatalogEntry[] {
-  const parsed = parseJsonUnknown(text);
-  if (!Array.isArray(parsed)) return [];
-  const out: ChannelCatalogEntry[] = [];
-  for (const item of parsed) {
-    if (!plainRecord(item)) continue;
-    if (typeof item.key !== "string" || !isChannelCapability(item.capability)) continue;
-    out.push({ key: item.key, capability: item.capability });
-  }
-  return out;
-}
-
-function parseTags(text: string): string[] {
-  const parsed = parseJsonUnknown(text);
-  return Array.isArray(parsed) ? normalizeTags(parsed) : [];
-}
-
-function parseParamSchema(text: string, capability: ChannelCapability, upstreamModelKey: string): ParamSchema {
-  const parsed = parseJsonUnknown(text);
-  if (plainRecord(parsed) && parsed.version === 1 && Array.isArray(parsed.fields)) {
-    return { version: 1, fields: cloneData(parsed.fields) as ParamField[] };
-  }
-  return defaultChannelSchema(capability, upstreamModelKey);
-}
-
-function parseVideoModes(text: string | null, capability: ChannelCapability): VideoModes | null {
-  if (capability !== "video") return null;
-  if (text === null) return defaultVideoModes();
-  const parsed = parseJsonUnknown(text);
-  return parsed === null ? defaultVideoModes() : normalizeVideoModes(parsed);
-}
-
-function parseExecutionConfig(
-  text: string,
-  capability: ChannelCapability,
-  protocol: string,
-  upstreamModelKey: string,
-): ExecutionConfig {
-  const parsed = parseJsonUnknown(text);
-  if (plainRecord(parsed) && parsed.version === 1) {
-    const mappings = Array.isArray(parsed.mappings)
-      ? (parsed.mappings as ExecutionMapping[]).map((mapping) => normalizeMapping(mapping))
-      : [];
-    return {
-      version: 1,
-      endpoints: plainRecord(parsed.endpoints) ? stringRecord(parsed.endpoints) : {},
-      mappings,
-      constants: plainRecord(parsed.constants) ? cloneData(parsed.constants) : {},
-      refDelivery: normalizeRefDelivery(parsed.refDelivery),
-    };
-  }
-  return buildExecutionTemplate(protocol, capability, upstreamModelKey);
-}
-
-function serializeChannel(row: Channel): ChannelRecord {
-  return {
-    id: row.id,
-    name: row.name,
-    baseUrl: row.baseUrl,
-    apiKeyMask: maskApiKey(row.apiKey),
-    hasApiKey: row.apiKey.length > 0,
-    enabled: row.enabled,
-    proxyUrl: row.proxyUrl,
-    headers: parseHeaders(row.headers),
-    catalog: parseCatalog(row.catalog),
-    catalogSyncedAt: row.catalogSyncedAt ? row.catalogSyncedAt.toISOString() : null,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
+// ── 行解析与序列化（共用 utils/channel-config） ──
 
 function channelAuditSnapshot(row: Channel): Record<string, unknown> {
   const headers = parseHeaders(row.headers);
@@ -216,23 +133,6 @@ function channelAuditSnapshot(row: Channel): Record<string, unknown> {
   };
 }
 
-function serializeChannelModel(row: ChannelModel): ChannelModelRecord {
-  const capability: ChannelCapability = isChannelCapability(row.capability) ? row.capability : "text";
-  return {
-    id: row.id,
-    channelId: row.channelId,
-    upstreamModelKey: row.upstreamModelKey,
-    capability,
-    protocol: row.protocol,
-    enabled: row.enabled,
-    paramSchema: parseParamSchema(row.paramSchema, capability, row.upstreamModelKey),
-    videoModes: parseVideoModes(row.videoModes, capability),
-    executionConfig: parseExecutionConfig(row.executionConfig, capability, row.protocol, row.upstreamModelKey),
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 function channelModelAuditSnapshot(record: ChannelModelRecord): Record<string, unknown> {
   return {
     upstreamModelKey: record.upstreamModelKey,
@@ -242,52 +142,6 @@ function channelModelAuditSnapshot(record: ChannelModelRecord): Record<string, u
     paramSchema: record.paramSchema,
     videoModes: record.videoModes,
     executionConfig: record.executionConfig,
-  };
-}
-
-const PUBLIC_MODEL_INCLUDE = {
-  options: {
-    orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-    include: {
-      executionRoutes: {
-        orderBy: [{ priority: "desc" }, { id: "asc" }],
-      },
-    },
-  },
-} satisfies Prisma.PublicModelInclude;
-
-type PublicModelRow = Prisma.PublicModelGetPayload<{ include: typeof PUBLIC_MODEL_INCLUDE }>;
-
-function serializeOption(option: PublicModelRow["options"][number]): ModelOptionRecord {
-  return {
-    id: option.id,
-    name: option.name,
-    description: option.description,
-    tags: parseTags(option.tags),
-    sortOrder: option.sortOrder,
-    enabled: option.enabled,
-    routes: option.executionRoutes.map((route) => ({
-      id: route.id,
-      channelModelId: route.channelModelId,
-      priority: route.priority,
-      weight: route.weight,
-      enabled: route.enabled,
-    })),
-  };
-}
-
-function serializePublicModel(row: PublicModelRow): PublicModelRecord {
-  return {
-    id: row.id,
-    code: row.code,
-    name: row.name,
-    capability: isChannelCapability(row.capability) ? row.capability : "text",
-    enabled: row.enabled,
-    sortOrder: row.sortOrder,
-    description: row.description,
-    options: row.options.map(serializeOption),
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -354,9 +208,11 @@ export async function getAdminChannelsSnapshot(): Promise<ChannelsSnapshot> {
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
   return {
-    channels: channels.map(serializeChannel),
-    channelModels: channelModels.map(serializeChannelModel),
-    publicModels: publicModels.map(serializePublicModel),
+    // 与 buildExecutionSnapshot 读取同一运行时快照，界面 / 预览与执行解析的 inherit 保持一致
+    systemRefDelivery: getSetting("storage.upstream_ref_delivery"),
+    channels: channels.map((row) => toChannelRecord(row, maskApiKey)),
+    channelModels: channelModels.map((row) => toChannelModelRecord(row)),
+    publicModels: publicModels.map((row) => toPublicModelRecord(row)),
   };
 }
 
@@ -429,7 +285,7 @@ export async function createAdminChannel(
       after: channelAuditSnapshot(row),
       ip: ctx.ip,
     });
-    created = serializeChannel(row);
+    created = toChannelRecord(row, maskApiKey);
   });
   return { channel: created! };
 }
@@ -442,6 +298,7 @@ export async function updateAdminChannel(
   if (validateChannelFields(input, "update")) throw new AdminError(422, "common.invalid_request");
   const fields = normalizedChannelFields(input);
   let updated: ChannelRecord | null = null;
+  let memberIds: string[] = [];
   await withTransaction(async (tx) => {
     await lockChannelRowTx(tx, id);
     const existing = await tx.channel.findUnique({ where: { id } });
@@ -459,6 +316,11 @@ export async function updateAdminChannel(
         headers: JSON.stringify(fields.headers),
       },
     });
+    const members = await tx.channelModel.findMany({
+      where: { channelId: id },
+      select: { id: true },
+    });
+    memberIds = members.map((member) => member.id);
     await writeAdminAuditTx(tx, {
       operatorId: ctx.operatorId,
       action: "channel.update",
@@ -468,8 +330,9 @@ export async function updateAdminChannel(
       after: channelAuditSnapshot(row),
       ip: ctx.ip,
     });
-    updated = serializeChannel(row);
+    updated = toChannelRecord(row, maskApiKey);
   });
+  await clearCooldownsForChannel(id, memberIds);
   return { channel: updated! };
 }
 
@@ -539,6 +402,12 @@ async function readResponseTextLimited(response: Response, maxBytes: number): Pr
   return Buffer.concat(chunks, total).toString("utf8");
 }
 
+function catalogCapabilityOf(item: Record<string, unknown>, key: string): ChannelCapability {
+  const modelType = typeof item.model_type === "string" ? item.model_type.trim().toLowerCase() : "";
+  if (modelType === "text" || modelType === "image" || modelType === "video") return modelType;
+  return inferCapabilityFromModelKey(key);
+}
+
 function parseUpstreamCatalogPayload(text: string): ChannelCatalogEntry[] | null {
   let raw: unknown;
   try {
@@ -548,7 +417,7 @@ function parseUpstreamCatalogPayload(text: string): ChannelCatalogEntry[] | null
   }
   const list = Array.isArray(raw)
     ? raw
-    : plainRecord(raw) && Array.isArray(raw.data)
+    : isRecord(raw) && Array.isArray(raw.data)
       ? raw.data
       : null;
   if (!list) return null;
@@ -556,11 +425,11 @@ function parseUpstreamCatalogPayload(text: string): ChannelCatalogEntry[] | null
   const entries: ChannelCatalogEntry[] = [];
   for (const item of list) {
     if (entries.length >= CHANNEL_CATALOG_MAX_ENTRIES) break;
-    if (!plainRecord(item) || typeof item.id !== "string") continue;
+    if (!isRecord(item) || typeof item.id !== "string") continue;
     const key = item.id.trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    entries.push({ key, capability: inferCapabilityFromModelKey(key) });
+    entries.push({ key, capability: catalogCapabilityOf(item, key) });
   }
   return entries;
 }
@@ -575,25 +444,25 @@ export async function refreshAdminChannelCatalog(id: string): Promise<AdminChann
   if (!channel) throw new AdminError(404, "admin.channel_not_found");
   const url = `${stripTrailingSlash(channel.baseUrl)}/models`;
   let host = "";
-  let proxyAgent: ProxyAgent | null = null;
   let catalog: ChannelCatalogEntry[];
+  let dispatcher: ReturnType<typeof createChannelDispatcher> | null = null;
   try {
-    const parsedUrl = new URL(url);
-    host = parsedUrl.hostname;
-    await resolveAndValidate(parsedUrl.hostname);
-    const headers = new Headers();
-    headers.set("Authorization", `Bearer ${channel.apiKey}`);
-    headers.set("Accept", "application/json");
-    for (const header of parseHeaders(channel.headers)) {
-      // 在默认头之后应用，可覆盖默认头（Headers.set 大小写不敏感替换）
-      headers.set(header.name, header.value);
-    }
-    if (channel.proxyUrl) proxyAgent = new ProxyAgent(channel.proxyUrl);
-    const response = await fetchWithTimeout(url, {
+    host = new URL(url).hostname;
+    await validateChannelTarget(url);
+    dispatcher = createChannelDispatcher(channel.proxyUrl);
+    const headers = buildChannelRequestHeaders(
+      {
+        apiKey: channel.apiKey,
+        headers: parseHeaders(channel.headers),
+      },
+      { defaults: { Accept: "application/json" } },
+    );
+    const response = await fetchChannel({
+      url,
       method: "GET",
       headers,
       scene: "api",
-      ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
+      dispatcher: dispatcher.dispatcher,
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -623,7 +492,7 @@ export async function refreshAdminChannelCatalog(id: string): Promise<AdminChann
     );
     throw new AdminError(502, "admin.channel_catalog_failed");
   } finally {
-    if (proxyAgent) await proxyAgent.close().catch(() => {});
+    if (dispatcher) await dispatcher.close();
   }
 
   const syncedAt = new Date();
@@ -646,14 +515,6 @@ export interface AdminCatalogSelectionResult {
   removedIds: string[];
 }
 
-function selectionProtocols(raw: Record<string, string> | undefined): Partial<Record<ChannelCapability, string>> {
-  const out: Partial<Record<ChannelCapability, string>> = {};
-  for (const [key, value] of Object.entries(raw ?? {})) {
-    if (isChannelCapability(key)) out[key] = value;
-  }
-  return out;
-}
-
 export async function applyAdminChannelCatalogSelection(
   ctx: AdminWriteContext,
   channelId: string,
@@ -672,7 +533,6 @@ export async function applyAdminChannelCatalogSelection(
     if (!value || value.length > ENTITY_ID_MAX) throw new AdminError(422, "common.invalid_request");
     if (!removeIds.includes(value)) removeIds.push(value);
   }
-  const protocols = selectionProtocols(input.protocols);
   const added: ChannelModelRecord[] = [];
   const removedIds: string[] = [];
 
@@ -694,7 +554,7 @@ export async function applyAdminChannelCatalogSelection(
           select: { id: true },
         });
         if (reference) throw new AdminError(409, "admin.channel_model_in_use");
-        const before = channelModelAuditSnapshot(serializeChannelModel(row));
+        const before = channelModelAuditSnapshot(toChannelModelRecord(row));
         await tx.channelModel.delete({ where: { id: removeId } });
         await writeAdminAuditTx(tx, {
           operatorId: ctx.operatorId,
@@ -713,7 +573,7 @@ export async function applyAdminChannelCatalogSelection(
       for (const item of additions) {
         // 同渠道已存在相同 upstreamModelKey（精确匹配）时跳过
         if (existingKeys.has(item.key)) continue;
-        const protocol = normalizeProtocolId(protocols[item.capability], item.capability);
+        const protocol = defaultProtocolForCapability(item.capability);
         const id = randomId("cm");
         const row = await tx.channelModel.create({
           data: {
@@ -728,7 +588,7 @@ export async function applyAdminChannelCatalogSelection(
             executionConfig: JSON.stringify(buildExecutionTemplate(protocol, item.capability, item.key)),
           },
         });
-        const record = serializeChannelModel(row);
+        const record = toChannelModelRecord(row);
         await writeAdminAuditTx(tx, {
           operatorId: ctx.operatorId,
           action: "channel_model.create",
@@ -765,41 +625,58 @@ export interface AdminChannelModelSaveInput {
   executionConfig: unknown;
 }
 
-/** 按字段类型仅保留适用属性（校验已保证 type 与规范字段一致且适用属性合法），非适用输入一律丢弃 */
-function normalizeParamSchemaForSave(schema: ParamSchema): ParamSchema {
-  return {
-    version: 1,
-    fields: schema.fields.map((field) => {
-      const out: ParamField = {
-        key: field.key,
-        label: typeof field.label === "string" && field.label ? field.label : field.key,
-        type: field.type,
-      };
-      if (field.type === "select" || field.type === "segmented") {
-        out.options = [...(field.options ?? [])];
-        if (field.default !== undefined) out.default = field.default;
-      } else if (field.type === "slider" || field.type === "number") {
-        if (field.min !== undefined) out.min = field.min;
-        if (field.max !== undefined) out.max = field.max;
-        if (field.step !== undefined) out.step = field.step;
-        if (field.default !== undefined) out.default = field.default;
-        if (typeof field.unit === "string") out.unit = field.unit;
-      } else if (field.type === "switch") {
-        if (field.default !== undefined) out.default = field.default;
+/**
+ * 按字段类型仅保留适用属性（校验已保证 type 与规范字段一致且适用属性合法），非适用输入一律丢弃。
+ * 始终写出覆盖全部已启用字段的 fieldOrder（输入缺失时按默认顺序生成），fields 按规范顺序存储，customFields 保留输入顺序。
+ */
+function normalizeParamSchemaForSave(
+  schema: ParamSchema,
+  capability: ChannelCapability,
+): ParamSchema {
+  const fieldOrder = effectiveParamSchemaFieldOrder(capability, schema);
+  const canonicalIndex = new Map(schemaCanonicalFields(capability).map((field, index) => [field.key, index]));
+  const fields = schema.fields.map((field) => {
+    const normalized: ParamField = {
+      key: field.key,
+      label: typeof field.label === "string" && field.label ? field.label : field.key,
+      type: field.type,
+    };
+    if (field.type === "select" || field.type === "segmented") {
+      normalized.options = [...(field.options ?? [])];
+      if (field.default !== undefined) {
+        // 校验按 sameOption 允许跨类型匹配，落库统一规范为选项的实际值，保证运行期与前台严格比较一致
+        normalized.default = normalized.options.find((option) => sameOption(option, field.default)) ?? field.default;
       }
-      return out;
-    }),
-  };
+    } else if (field.type === "slider" || field.type === "number") {
+      if (field.min !== undefined) normalized.min = field.min;
+      if (field.max !== undefined) normalized.max = field.max;
+      if (field.step !== undefined) normalized.step = field.step;
+      if (field.default !== undefined) normalized.default = field.default;
+      if (typeof field.unit === "string") normalized.unit = field.unit;
+    } else if (field.type === "switch") {
+      if (field.default !== undefined) normalized.default = field.default;
+    }
+    return normalized;
+  });
+  fields.sort(
+    (a, b) => (canonicalIndex.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (canonicalIndex.get(b.key) ?? Number.MAX_SAFE_INTEGER),
+  );
+  const out: ParamSchema = { version: 1, fields, fieldOrder };
+  const customFields = (Array.isArray(schema.customFields) ? schema.customFields : []).map((raw) =>
+    normalizeCustomParamField(raw),
+  );
+  if (customFields.length > 0) out.customFields = customFields;
+  return out;
 }
 
-function trimmedPair(pair: unknown): string[] | undefined {
-  if (!Array.isArray(pair) || pair.length !== 2) return undefined;
-  return [String(pair[0] ?? "").trim(), String(pair[1] ?? "").trim()];
+function trimmedPair(pair: readonly string[] | undefined): string[] | undefined {
+  if (!pair || pair.length !== 2) return undefined;
+  return [pair[0].trim(), pair[1].trim()];
 }
 
 function cleanBranch(branch: VideoModeBranch): VideoModeBranch {
   const kind = branch.kind === undefined || branch.kind === "" ? "array" : branch.kind;
-  const out: VideoModeBranch = { target: String(branch.target ?? "").trim(), kind };
+  const out: VideoModeBranch = { target: branch.target.trim(), kind };
   if (kind === "pair") {
     const pair = trimmedPair(branch.pair);
     if (pair) out.pair = pair;
@@ -809,12 +686,12 @@ function cleanBranch(branch: VideoModeBranch): VideoModeBranch {
 
 function cleanSizeTable(table: unknown): SizeTable {
   const out: SizeTable = {};
-  if (!plainRecord(table)) return out;
+  if (!isRecord(table)) return out;
   for (const [resolution, row] of Object.entries(table)) {
-    if (!plainRecord(row)) continue;
+    if (!isRecord(row)) continue;
     const cells: Record<string, SizeCell> = {};
     for (const [ratio, cell] of Object.entries(row)) {
-      if (!plainRecord(cell)) continue;
+      if (!isRecord(cell)) continue;
       const width = cell.width;
       const height = cell.height;
       if (
@@ -832,7 +709,7 @@ function cleanSizeTable(table: unknown): SizeTable {
 function cleanMappingForSave(mapping: ExecutionMapping): ExecutionMapping {
   const out: ExecutionMapping = {
     source: mapping.source,
-    target: String(mapping.target ?? "").trim(),
+    target: typeof mapping.target === "string" ? mapping.target.trim() : "",
     kind: mapping.kind,
   };
   if (mapping.kind === "pair") {
@@ -883,21 +760,8 @@ export async function updateAdminChannelModel(
     videoModes: input.videoModes as VideoModes | null | undefined,
     executionConfig: input.executionConfig as ExecutionConfig,
   };
-  if (validateChannelModelFields(raw)) throw new AdminError(422, "common.invalid_request");
-
   const capability = input.capability;
-  const key = input.upstreamModelKey.trim();
-  const protocol = protocolById(input.protocol)!.id;
-  const paramSchema = normalizeParamSchemaForSave(raw.paramSchema);
-  const videoModes: VideoModes | null = capability === "video" ? normalizeVideoModes(raw.videoModes) : null;
-  const config = raw.executionConfig;
-  const executionConfig: ExecutionConfig = {
-    version: 1,
-    endpoints: cleanEndpoints(config.endpoints),
-    mappings: config.mappings.map(cleanMappingForSave),
-    constants: cloneData(config.constants),
-    refDelivery: normalizeRefDelivery(config.refDelivery),
-  };
+  const key = String(input.upstreamModelKey ?? "").trim();
 
   let saved: ChannelModelRecord | null = null;
   try {
@@ -915,6 +779,23 @@ export async function updateAdminChannelModel(
       if (modelLock.length === 0) throw new AdminError(404, "admin.channel_model_not_found");
       const existing = await tx.channelModel.findUnique({ where: { id } });
       if (!existing) throw new AdminError(404, "admin.channel_model_not_found");
+
+      const validationIssue = validateChannelModelFields(raw);
+      if (validationIssue) {
+        if (validationIssue.code === "param.options_invalid") throw new AdminError(422, "param.options_invalid");
+        throw new AdminError(422, "common.invalid_request");
+      }
+      const protocol = protocolById(input.protocol)!.id;
+      const paramSchema = normalizeParamSchemaForSave(raw.paramSchema, capability);
+      const videoModes: VideoModes | null = capability === "video" ? normalizeVideoModes(raw.videoModes) : null;
+      const config = raw.executionConfig;
+      const executionConfig: ExecutionConfig = {
+        version: 1,
+        endpoints: cleanEndpoints(config.endpoints),
+        mappings: config.mappings.map(cleanMappingForSave),
+        constants: cloneData(config.constants),
+        refDelivery: normalizeRefDelivery(config.refDelivery),
+      };
 
       if (existing.capability !== capability) {
         const boundModels = await tx.$queryRaw<{ capability: string }[]>`
@@ -935,7 +816,7 @@ export async function updateAdminChannelModel(
       });
       if (conflict) throw new AdminError(409, "admin.channel_model_key_conflict");
 
-      const before = channelModelAuditSnapshot(serializeChannelModel(existing));
+      const before = channelModelAuditSnapshot(toChannelModelRecord(existing));
       const row = await tx.channelModel.update({
         where: { id },
         data: {
@@ -948,7 +829,7 @@ export async function updateAdminChannelModel(
           executionConfig: JSON.stringify(executionConfig),
         },
       });
-      const record = serializeChannelModel(row);
+      const record = toChannelModelRecord(row);
       await writeAdminAuditTx(tx, {
         operatorId: ctx.operatorId,
         action: "channel_model.update",
@@ -966,6 +847,7 @@ export async function updateAdminChannelModel(
     }
     throw err;
   }
+  await clearCooldownForChannelModel(id);
   return { channelModel: saved! };
 }
 
@@ -984,7 +866,7 @@ export async function deleteAdminChannelModel(ctx: AdminWriteContext, id: string
         select: { id: true },
       });
       if (reference) throw new AdminError(409, "admin.channel_model_in_use");
-      const before = channelModelAuditSnapshot(serializeChannelModel(existing));
+      const before = channelModelAuditSnapshot(toChannelModelRecord(existing));
       await tx.channelModel.delete({ where: { id } });
       await writeAdminAuditTx(tx, {
         operatorId: ctx.operatorId,
@@ -1050,7 +932,7 @@ export async function createAdminPublicModel(
         },
         include: PUBLIC_MODEL_INCLUDE,
       });
-      const record = serializePublicModel(row);
+      const record = toPublicModelRecord(row);
       await writeAdminAuditTx(tx, {
         operatorId: ctx.operatorId,
         action: "public_model.create",
@@ -1239,7 +1121,7 @@ export async function updateAdminPublicModel(
         }
       }
 
-      const beforeRecord = serializePublicModel(existing);
+      const beforeRecord = toPublicModelRecord(existing);
       await tx.publicModel.update({
         where: { id },
         data: {
@@ -1250,7 +1132,7 @@ export async function updateAdminPublicModel(
         },
       });
       const row = await tx.publicModel.findUniqueOrThrow({ where: { id }, include: PUBLIC_MODEL_INCLUDE });
-      const record = serializePublicModel(row);
+      const record = toPublicModelRecord(row);
       await writeAdminAuditTx(tx, {
         operatorId: ctx.operatorId,
         action: "public_model.update",
@@ -1277,7 +1159,7 @@ export async function deleteAdminPublicModel(ctx: AdminWriteContext, id: string)
     if (lockRows.length === 0) throw new AdminError(404, "admin.public_model_not_found");
     const existing = await tx.publicModel.findUnique({ where: { id }, include: PUBLIC_MODEL_INCLUDE });
     if (!existing) throw new AdminError(404, "admin.public_model_not_found");
-    const before = publicModelAuditSnapshot(serializePublicModel(existing));
+    const before = publicModelAuditSnapshot(toPublicModelRecord(existing));
     await tx.publicModel.delete({ where: { id } });
     await writeAdminAuditTx(tx, {
       operatorId: ctx.operatorId,

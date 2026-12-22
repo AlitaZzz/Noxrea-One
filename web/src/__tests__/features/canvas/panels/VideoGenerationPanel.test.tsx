@@ -3,12 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type { ParamField, PublicModelCatalogEntry, VideoModes } from "@/lib/types/models";
 
 // 与真实 useGenerationSubmit 一致：回调在 hook 内 useCallback 稳定，
 // 面板的「隐藏 / 目标切换」重置 effect 以 invalidate 为依赖，每次渲染换新函数
 // 会让该 effect 反复执行并关掉受控浮层。
 const {
-  writeGenSettings, modelState, submit, storeState, spawnPromptDerivedNode,
+  writeGenSettings, catalogState, submit, storeState, spawnPromptDerivedNode,
   submitGenerationTask, cancelGenerationTask, apiMock, panelState, promptCatalogState,
   promptCatalogSurface, defaultVideoCatalog,
 } = vi.hoisted(() => {
@@ -28,7 +29,9 @@ const {
   };
   return {
     writeGenSettings: vi.fn(),
-    modelState: { hasModels: true, paramsAvailable: true },
+    catalogState: {
+      models: [] as PublicModelCatalogEntry[],
+    },
     submit: {
       beginRun: vi.fn(),
       isCurrent: () => true,
@@ -47,7 +50,14 @@ const {
     submitGenerationTask: vi.fn(),
     cancelGenerationTask: vi.fn(),
     apiMock: vi.fn(),
-    panelState: { prompt: "prompt", upstreamTexts: [] as Array<{ id: string; content: string }> },
+    panelState: {
+      prompt: "prompt",
+      upstreamTexts: [] as Array<{ id: string; content: string }>,
+      videoMode: undefined as string | undefined,
+      refOrder: [] as string[],
+      audioOrder: [] as string[],
+      refVideoOrder: [] as string[],
+    },
     promptCatalogSurface: vi.fn(),
     promptCatalogState: {
       catalog: defaultVideoCatalog,
@@ -66,29 +76,22 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/lib/api/client", () => ({ api: apiMock }));
 
-vi.mock("@/lib/model-store", () => {
-  const currentState = () => ({
-    providers: modelState.hasModels ? [{
-      id: "provider",
-      name: "Provider",
-      models: [{ id: "video-model", name: "video-model", capabilities: ["video"] }],
-    }] : [],
-    findModelParams: () => modelState.paramsAvailable ? ({
-      fields: [],
-      capabilities: { refMode: { options: ["text", "full"] } },
-    }) : null,
-    modelParamsCache: {},
-  });
+vi.mock("@/lib/model-catalog-store", () => {
+  const currentState = () => ({ models: catalogState.models });
   return {
-    useModelStore: Object.assign(
-      (selector: (value: unknown) => unknown) => selector(currentState()),
-      { getState: () => currentState() },
+    useModelCatalogStore: Object.assign(
+      (selector: (value: ReturnType<typeof currentState>) => unknown) => selector(currentState()),
+      { getState: currentState },
     ),
   };
 });
 
 vi.mock("@/features/canvas/shared/gen-settings", () => ({
-  useGenSettings: () => ({ modelKey: "provider/video-model", prompt: panelState.prompt, refMode: "text" }),
+  useGenSettings: () => ({
+    modelKey: "opt-video",
+    prompt: panelState.prompt,
+    videoMode: panelState.videoMode,
+  }),
   writeGenSettings,
 }));
 
@@ -123,15 +126,16 @@ vi.mock("@/features/canvas/shared/ref-order", () => ({
 }));
 
 vi.mock("@/features/canvas/shared/last-model", () => ({
-  resolveModelKey: (_value: unknown, _capability: unknown, models: { value: string }[]) => models[0]?.value ?? "",
+  resolveModelKey: (persisted: string | undefined, _capability: unknown, models: { value: string }[]) =>
+    persisted && models.some((m) => m.value === persisted) ? persisted : models[0]?.value ?? "",
   recordLastModel: vi.fn(),
 }));
 
 vi.mock("@/features/canvas/hooks/use-video-gen-panel", () => ({
   useVideoGenPanel: () => ({
-    refOrder: [],
-    audioOrder: [],
-    refVideoOrder: [],
+    refOrder: panelState.refOrder,
+    audioOrder: panelState.audioOrder,
+    refVideoOrder: panelState.refVideoOrder,
     upstreamTexts: panelState.upstreamTexts,
     upstreamAudio: [],
     references: [],
@@ -188,7 +192,9 @@ vi.mock("@/components/ui/use-app-feedback", () => ({
 }));
 
 vi.mock("@/components/ui/IconActionButton", () => ({
-  default: ({ onClick }: { onClick?: () => void }) => <button type="button" onClick={onClick}>generate</button>,
+  default: ({ disabled, onClick }: { disabled?: boolean; onClick?: () => void }) => (
+    <button type="button" disabled={disabled} onClick={onClick}>generate</button>
+  ),
 }));
 
 vi.mock("@/components/ui/ParamFields", () => ({
@@ -196,18 +202,64 @@ vi.mock("@/components/ui/ParamFields", () => ({
   ParamSummary: () => null,
 }));
 
-vi.mock("@/features/canvas/shared/ratio-size", () => ({ applyRatioToNode: vi.fn() }));
+vi.mock("@/features/canvas/shared/ratio-size", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/canvas/shared/ratio-size")>()),
+  applyRatioToNode: vi.fn(),
+}));
 
 import VideoGenerationPanel from "@/features/canvas/panels/VideoGenerationPanel";
+
+const VIDEO_MODES: VideoModes = {
+  supported: ["text_to_video", "image_to_video", "first_last_frame", "omni_reference"],
+  default: "image_to_video",
+  limits: { omni_reference: { maxImages: 4 } },
+};
+
+const DEFAULT_VIDEO_FIELDS: ParamField[] = [
+  { key: "resolution", label: "清晰度", type: "select", options: ["480p", "720p", "1080p"], default: "720p" },
+  { key: "ratio", label: "比例", type: "select", options: ["16:9", "9:16"], default: "16:9" },
+  { key: "seconds", label: "时长", type: "slider", min: 4, max: 30, step: 1, default: 5 },
+  { key: "generateAudio", label: "生成音频", type: "switch", default: false },
+];
+
+function videoModel(over: { fields?: ParamField[]; videoModes?: VideoModes | null } = {}): PublicModelCatalogEntry {
+  return {
+    code: "video-model",
+    name: "Video Model",
+    capability: "video",
+    description: "",
+    options: [{
+      id: "opt-video",
+      name: "默认",
+      description: "通用视频",
+      tags: [],
+      schema: { version: 1, fields: over.fields ?? DEFAULT_VIDEO_FIELDS },
+      videoModes: over.videoModes === undefined ? VIDEO_MODES : over.videoModes,
+    }],
+  };
+}
 
 function setVideoCatalog(catalog: typeof promptCatalogState.catalog) {
   promptCatalogState.catalog = catalog;
   promptCatalogState.listeners.forEach((listener) => listener());
 }
 
+function renderPanel() {
+  return render(
+    <TooltipProvider>
+      <VideoGenerationPanel nodeId="video-node" active />
+    </TooltipProvider>,
+  );
+}
+
 beforeEach(() => {
   panelState.prompt = "prompt";
   panelState.upstreamTexts = [];
+  panelState.videoMode = undefined;
+  panelState.refOrder = [];
+  panelState.audioOrder = [];
+  panelState.refVideoOrder = [];
+  catalogState.models = [videoModel()];
   promptCatalogState.catalog = defaultVideoCatalog;
   storeState.nodes = [];
   storeState.setNodes.mockReset();
@@ -217,83 +269,119 @@ beforeEach(() => {
   submit.beginRun.mockReset();
   submit.invalidate.mockReset();
   submit.submitWithOwner.mockReset();
+  writeGenSettings.mockReset();
   apiMock.mockReset();
 });
 
 afterEach(() => {
   cleanup();
-  writeGenSettings.mockClear();
-  modelState.hasModels = true;
-  modelState.paramsAvailable = true;
 });
 
 describe("VideoGenerationPanel parameter availability", () => {
   it.each([
-    { hasModels: false, paramsAvailable: true, message: "modelConfig.selectModelForParams" },
-    { hasModels: true, paramsAvailable: false, message: "modelConfig.paramsUnavailable" },
-    { hasModels: true, paramsAvailable: true, message: "modelConfig.emptyParams" },
-  ])("shows $message for the actual model and configuration state", ({ hasModels, paramsAvailable, message }) => {
-    Object.assign(modelState, { hasModels, paramsAvailable });
-    const { container } = render(
-      <TooltipProvider>
-        <VideoGenerationPanel nodeId="video-node" active />
-      </TooltipProvider>,
-    );
+    { hasModels: false, fields: DEFAULT_VIDEO_FIELDS, message: "modelConfig.selectModelForParams" },
+    { hasModels: true, fields: [], message: "modelConfig.emptyParams" },
+  ])("shows $message for the actual catalog state", ({ hasModels, fields, message }) => {
+    catalogState.models = hasModels ? [videoModel({ fields })] : [];
+    const { container } = renderPanel();
     const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
     fireEvent.click(trigger);
     expect(screen.getByRole("status")).toHaveTextContent(message);
     expect(writeGenSettings).not.toHaveBeenCalled();
   });
+
+  it("renders parameter controls when the selected option exposes schema fields", () => {
+    const { container } = renderPanel();
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(writeGenSettings).not.toHaveBeenCalled();
+  });
 });
 
-describe("VideoGenerationPanel reference mode menu", () => {
-  it("keeps an unavailable mode open and unchanged on Enter", () => {
-    render(
-      <TooltipProvider>
-        <VideoGenerationPanel nodeId="video-node" active />
-      </TooltipProvider>,
-    );
-
-    const trigger = screen.getByRole("button", { name: /video\.refMode\.text/ });
+describe("VideoGenerationPanel video mode menu", () => {
+  it("shows live catalog modes, disables unavailable ones and ignores selection attempts", () => {
+    renderPanel();
+    const trigger = screen.getByRole("button", { name: /video\.videoMode\.text_to_video/ });
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
 
-    const unavailable = screen.getByRole("menuitem", { name: "video.refMode.full" });
+    expect(screen.getByRole("menuitem", { name: "video.videoMode.text_to_video" }))
+      .toHaveClass("bg-accent", "text-accent-foreground");
+    const unavailable = screen.getByRole("menuitem", { name: "video.videoMode.image_to_video" });
     expect(unavailable).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "video.videoMode.omni_reference" }))
+      .toHaveAttribute("aria-disabled", "true");
 
+    fireEvent.click(unavailable);
     fireEvent.keyDown(unavailable, { key: "Enter" });
 
-    expect(writeGenSettings).not.toHaveBeenCalledWith("video-node", { refMode: "full" });
+    expect(writeGenSettings).not.toHaveBeenCalledWith("video-node", { videoMode: "image_to_video" });
     expect(screen.getByRole("menu")).toBeTruthy();
   });
 
-  it("keeps an unavailable mode open and unchanged on pointer selection", () => {
-    render(
-      <TooltipProvider>
-        <VideoGenerationPanel nodeId="video-node" active />
-      </TooltipProvider>,
-    );
-
-    const trigger = screen.getByRole("button", { name: /video\.refMode\.text/ });
+  it("enables image_to_video and omni_reference with one image and writes the selected mode", () => {
+    panelState.refOrder = ["blob:image-1"];
+    renderPanel();
+    const trigger = screen.getByRole("button", { name: /video\.videoMode\.image_to_video/ });
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    const unavailable = screen.getByRole("menuitem", { name: "video.refMode.full" });
 
-    fireEvent.click(unavailable);
+    expect(screen.getByRole("menuitem", { name: "video.videoMode.text_to_video" }))
+      .toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "video.videoMode.first_last_frame" }))
+      .toHaveAttribute("aria-disabled", "true");
+    const omni = screen.getByRole("menuitem", { name: "video.videoMode.omni_reference" });
+    expect(omni).not.toHaveAttribute("aria-disabled");
 
-    expect(writeGenSettings).not.toHaveBeenCalledWith("video-node", { refMode: "full" });
-    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.click(omni);
+    expect(writeGenSettings).toHaveBeenCalledWith("video-node", { videoMode: "omni_reference" });
+  });
+
+  it("resolves an unavailable persisted mode to a material-compatible mode", () => {
+    panelState.refOrder = ["blob:image-1", "blob:image-2"];
+    panelState.videoMode = "text_to_video";
+    renderPanel();
+    expect(screen.getByRole("button", { name: /video\.videoMode\.first_last_frame/ })).toBeTruthy();
+  });
+
+  it("shows no available mode state and disables generation when materials fit no supported mode", () => {
+    panelState.refOrder = ["1", "2", "3", "4", "5"].map((n) => `blob:image-${n}`);
+    renderPanel();
+    expect(screen.getByText("video.noAvailableMode")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /video\.videoMode\./ })).toBeNull();
+    expect(screen.getByRole("button", { name: "generate" })).toBeDisabled();
+  });
+});
+
+describe("VideoGenerationPanel submission", () => {
+  it("submits model code, optionId, schema params, videoMode and only mode-used refs", async () => {
+    panelState.refOrder = ["blob:image-1"];
+    submit.submitWithOwner.mockImplementationOnce(
+      async ({ request }: { request: () => Promise<unknown> }) => {
+        await request();
+        return { status: "ok" };
+      },
+    );
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "generate" }));
+
+    await waitFor(() => expect(submitGenerationTask).toHaveBeenCalledTimes(1));
+    expect(submitGenerationTask.mock.calls[0][0]).toEqual({
+      type: "video",
+      model: "video-model",
+      optionId: "opt-video",
+      prompt: "prompt",
+      params: { resolution: "720p", ratio: "16:9", seconds: 5, generateAudio: false },
+      videoMode: "image_to_video",
+      refImages: ["blob:image-1"],
+      nodeId: "video-node",
+    });
   });
 });
 
 describe("VideoGenerationPanel presets", () => {
-  function renderPanel() {
-    return render(
-      <TooltipProvider>
-        <VideoGenerationPanel nodeId="video-node" active />
-      </TooltipProvider>,
-    );
-  }
   function openPresetMenu(container: HTMLElement) {
-    // 面板内两个 dialog 触发器：参数浮层在前，预设浮层在后
+    // 面板内两个 dialog 触发器：参数浮层在前，预设浮层在后（模式选择器是 menu 触发器）
     const triggers = container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]');
     expect(triggers).toHaveLength(2);
     fireEvent.click(triggers[1]!);
@@ -358,6 +446,8 @@ describe("VideoGenerationPanel presets", () => {
     await waitFor(() => expect(submitGenerationTask).toHaveBeenCalledTimes(1));
     expect(submitGenerationTask).toHaveBeenCalledWith(expect.objectContaining({
       type: "video",
+      model: "video-model",
+      optionId: "opt-video",
       prompt: "VIDEO BODY",
     }));
   });

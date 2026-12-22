@@ -11,10 +11,12 @@ import {
   type AdminTaskRange,
   type AdminTaskType,
   type AdminTaskUpstreamMode,
+  type AdminTaskUpstreamRequest,
 } from "@leosa/shared/admin";
 
 import { parseJsonArray, parseJsonObject } from "@server/crud/json-column";
 import { prisma } from "@server/core/database/client";
+import { publicTaskConfig } from "@server/utils/task-config";
 import type { Prisma } from "@server/core/database/generated/client";
 
 import { AdminError } from "./errors";
@@ -92,6 +94,7 @@ export interface AdminTaskDetail {
   completedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  upstreamRequests: AdminTaskUpstreamRequest[];
 }
 
 const LIST_TASK_SELECT = {
@@ -132,6 +135,10 @@ const DETAIL_TASK_SELECT = {
   createdAt: true,
   updatedAt: true,
   user: { select: { username: true, displayName: true } },
+  upstreamRequests: {
+    select: { attemptIndex: true, method: true, url: true, body: true },
+    orderBy: { attemptIndex: "asc" },
+  },
 } as const satisfies Prisma.GenerationTaskSelect;
 
 function taskRangeStart(range: AdminTaskRange, now: Date): Date | null {
@@ -283,6 +290,39 @@ function taskUpstreamMode(
   return "unknown";
 }
 
+/**
+ * 上游请求记录读取侧白名单投影（specs/platform/admin-task-upstream-request.md 规则 3/6）：
+ * 只输出契约字段；结构异常条目（缺失 / 类型不符 / 非对象）跳过，避免详情接口 500，
+ * 也不把数据库原始行或未知字段透传给前端。
+ */
+export function projectAdminTaskUpstreamRequests(
+  rows: readonly unknown[] | null | undefined,
+): AdminTaskUpstreamRequest[] {
+  if (!Array.isArray(rows)) return [];
+  const projected: AdminTaskUpstreamRequest[] = [];
+  for (const entry of rows) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    const { attemptIndex, method, url } = row;
+    if (
+      typeof attemptIndex !== "number" ||
+      !Number.isInteger(attemptIndex) ||
+      attemptIndex < 0 ||
+      typeof method !== "string" ||
+      method.length === 0 ||
+      typeof url !== "string" ||
+      url.length === 0 ||
+      !("body" in row) ||
+      row.body === undefined
+    ) {
+      continue;
+    }
+    projected.push({ attemptIndex, method, url, body: row.body });
+  }
+  projected.sort((a, b) => a.attemptIndex - b.attemptIndex);
+  return projected;
+}
+
 export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetail> {
   const row = await prisma.generationTask.findUnique({
     where: { id: taskId },
@@ -299,7 +339,7 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
     model: row.model,
     protocol: row.protocol,
     prompt: row.prompt,
-    config: parseJsonObject(row.config),
+    config: publicTaskConfig(parseJsonObject(row.config)) ?? {},
     refImages: parseJsonArray(row.refImages),
     refAudios: parseJsonArray(row.refAudios),
     refVideos: parseJsonArray(row.refVideos),
@@ -317,5 +357,6 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
     completedAt: row.completedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    upstreamRequests: projectAdminTaskUpstreamRequests(row.upstreamRequests),
   };
 }

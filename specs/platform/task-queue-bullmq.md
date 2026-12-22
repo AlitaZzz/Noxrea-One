@@ -44,7 +44,7 @@
 - 前端任何改动；客户端请求幂等键（另案——参考项目以 `CreationSubmissionID uniqueIndex` 在 schema 层实现重复提交返回既有任务，属创建 API 契约变更，与队列正确性正交，维持另案）。
 - per-user 创建侧限流（另案）。多实例部署本身（能力解锁，不做形态变更）。Redis HA（哨兵/集群另议）。
 - bull-board 面板（可选后续）。media-processing 第三阶段迁移。运行镜像 Node 版本调整（node:22 满足 engines ≥ 18）。
-- 计费/预扣系统（不存在）；多供应商路由切换（参考项目 DispatchState 中的 `rejected_no_job` 换路语义在本项目无消费方，不引入）。
+- 计费/预扣系统（不存在）。多供应商路由切换与冷却：阶段 B 起由平台运行时实现，权威规则见 [admin-channels-models.md](admin-channels-models.md) 规则 12「调度、冷却与执行快照（阶段 B）」，本文不重复定义。
 
 ## 业务规则
 
@@ -52,15 +52,19 @@
 
 Redis job 载荷仅 `{ taskId }`。handler 每次执行从 DB 加载任务：
 
-- `pending` → CAS 认领（`updateMany where id & status=pending → processing, startedAt=now`）→ 执行段（提交闸门位于上游提交点内，见规则 3）：执行段内先按 `upstreamTaskId` 分派——已有（轮询预算重入队恢复的会话）→ 轮询尝试路径；未有 → 上游提交路径。同步路径直接产出终态；异步路径在上游受理后持久化 `upstreamTaskId`、写入首个 `nextPollAt` 并**将当前 job 原位 `moveToDelayed` 至该时刻后退出**（DelayedError 收尾，规则 2）——不在 handler 内长驻轮询；
-- `processing && upstreamTaskId` → **单次轮询尝试**：一次 `pollUpstreamTask`——completed → finalize + 终态写入；failed → 终态写入；仍在生成 → 写 `nextPollAt = now + 间隔（含退避）`、预算计数 +1 并将当前 job 原位 `moveToDelayed` 至 `nextPollAt`；预算/超时耗尽 → 沿用 `requeueProcessingAsyncTask` 语义（重置 pending、清空当轮 `startedAt` / `nextPollAt`、`retryCount+1` 对 `worker.max_retries`、`asyncPollAttempts` 归零）并原位 `moveToDelayed(now)` 立即重跑（重新认领写入新 `startedAt`，新会话首轮由 handler 按 pending+upstreamTaskId 分派，首个 tick 写入新 `nextPollAt`，绝不重提上游）。轮询尝试不持有租约（对上游是只读 GET，无计费副作用；终态写入沿用 startedAt 守卫，重复 tick 由守卫收口）；
+- `pending` → CAS 认领（`updateMany where id & status=pending → processing, startedAt=now`）→ 执行段（提交闸门位于上游提交点内，见规则 3）：认领后若任务为旧格式（`option_id` 为空，[admin-channels-models.md](admin-channels-models.md) 规则 14「数据模型、执行快照与提交闸门（阶段 B）」），直接失败 `generation.legacy_task_unsupported`，不调用上游；否则按 `upstreamTaskId` 分派——已有（轮询预算重入队恢复的会话）→ 平台单次轮询尝试（`server/services/platform/poll.ts`）；未有 → 平台提交执行（`server/services/platform/execution.ts`：校验目录可用性 → 选路与冷却 → 固化快照 → 提交闸门 → 上游请求）。同步路径直接产出终态；异步路径在上游受理后持久化 `upstreamTaskId`、写入首个 `nextPollAt` 并**将当前 job 原位 `moveToDelayed` 至该时刻后退出**（DelayedError 收尾，规则 2）——不在 handler 内长驻轮询；上游明确拒绝且可换路时在同一执行段内按规则 14 切换后备线路重新提交，不重新入队；
+- `processing && upstreamTaskId` → **单次轮询尝试**：按任务执行快照中的渠道连接与协议配置执行一次远程查询（`runPlatformPollAttempt`，不读取当前渠道配置）——completed → finalize + 终态写入；failed → 终态写入；仍在生成 → 写 `nextPollAt = now + 间隔（含退避）`、预算计数 +1 并将当前 job 原位 `moveToDelayed` 至 `nextPollAt`；预算/超时耗尽 → 沿用 `requeueProcessingAsyncTask` 语义（重置 pending、清空当轮 `startedAt` / `nextPollAt`、`retryCount+1` 对 `worker.max_retries`、`asyncPollAttempts` 归零）并原位 `moveToDelayed(now)` 立即重跑（重新认领写入新 `startedAt`，新会话首轮由 handler 按 pending+upstreamTaskId 分派，首个 tick 写入新 `nextPollAt`，绝不重提上游）。轮询尝试不持有租约（对上游是只读 GET，无计费副作用；终态写入沿用 startedAt 守卫，重复 tick 由守卫收口）；快照缺失 / 损坏失败（不轮询、不重提）；旧格式任务（`option_id` 为空）直接失败 `generation.legacy_task_unsupported`；
 - `processing && !upstreamTaskId`（stalled 重跑或清扫重激活的 job 进入）：
   - `submissionState=in_flight` 且租约过期 ⇒ 判失败 `generation.submission_uncertain`（提交在途中断——可能已发出，绝不重发）；
-  - `submissionState=not_sent` 且租约过期 ⇒ 先查中断重试预算（`retryCount >= worker.max_retries` ⇒ 判失败「中断重试预算耗尽」，不重提上游）；预算内 ⇒ 执行**接管 CAS**（`where status=processing & submissionState=not_sent & 租约过期 → startedAt=now, retryCount+1`）：成功则进入执行段（闸门未占，可安全提交）；失败则本轮跳过；
+  - `submissionState=not_sent` 且租约过期 ⇒ 先查中断重试预算（`retryCount >= worker.max_retries` ⇒ 判失败「中断重试预算耗尽」，不重提上游）；预算内 ⇒ 执行**接管 CAS**（`where status=processing & submissionState=not_sent & 租约过期 → startedAt=now, retryCount+1`）：成功则进入执行段（闸门未占，可安全提交；若已有执行快照则沿用/续用，见规则 3）；失败则本轮跳过；
   - 租约未过期 ⇒ 本轮跳过——不凭一次读到的状态写他实例的任务；
 - 终态 → job no-op 完成。
 
-handler 对业务失败**一律自行写 DB 终态并正常完成 job**，不依赖 BullMQ 重试。失败分类按**性质**定义并泛化：上游明确拒绝 = 拿到了上游明确应答的失败（4xx 且非 408/425——参考项目 safe-rejection 集合 401/403/404/429 为其子集），沿用现行失败 errorCode；网络类模糊失败（超时/连接中断/进程死亡，含 408/425/5xx——无法排除上游已受理）且闸门已过 ⇒ `generation.submission_uncertain`（取代现行 `generation.interrupted_no_resubmit`，语义更精确：从「处理中断」收窄为「提交结果不确定」）。泛化依据：两类失败均**绝不自动重发**，误分类影响面仅止于对外文案与错误码统计，不触及提交安全性。
+handler 对业务失败**一律自行写 DB 终态并正常完成 job**，不依赖 BullMQ 重试。失败分类按**性质**定义：
+
+- 拿到上游明确应答的拒绝（4xx 且非 408/425）：按 [admin-channels-models.md](admin-channels-models.md) 规则 12「调度、冷却与执行快照（阶段 B）」触发冷却与后备切换的（401 / 403 / 404 / 429）先记录线路冷却，再在同一执行段内切换未尝试的后备线路重新提交；其余明确拒绝（如 400 / 422）不冷却、不切换，任务按上游拒绝失败（保留可读上游说明，无说明时 `generation.upstream_http_error`）；全部候选均拒绝或无可用后备时按最后一次上游拒绝失败；
+- 网络类模糊失败（超时/连接中断/进程死亡，含 408/425/5xx/3xx——无法排除上游已受理）且闸门已过 ⇒ 保持 `in_flight` 并失败 `generation.submission_uncertain`（不冷却任何线路、不切换后备、绝不自动重发）；
+- 上游受理（同步产物或异步 `upstreamTaskId`）后的轮询 / 下载失败不切换线路、不重新提交上游，沿用既有失败收口。
 
 ### 2. job 生命周期与重入队
 
@@ -73,9 +77,11 @@ handler 对业务失败**一律自行写 DB 终态并正常完成 job**，不依
 ### 3. 所有权、提交闸门与心跳覆盖
 
 - **认领即租约**：CAS 认领写入的 `startedAt` 是所有权令牌；`updatedAt`（30s 心跳推进）是**执行段**租约新鲜度。
-- **提交闸门（唯一位置 = 上游提交点内、请求发出前）**：执行一次条件更新——`where id & status=processing & startedAt=令牌 & submissionState='not_sent' → submissionState='in_flight'`（touch updatedAt）。失败 ⇒ 已失权或闸门已被占，终止且不提交上游（能力层抛闸门错误，executor 静默收口、不写任何终态）。该 CAS 同时回答两个问题：我是否仍是所有者、本次提交是否已被派发——**双提交被结构性排除**（第二个执行者不可能通过同一闸门），而非仅压缩窗口。参考项目实证：同构 CAS（`MarkRouteAttemptDispatching`）+ 失败即停。闸门覆盖**所有**上游提交：轮询型路径（image/video）落在 `TaskManager.submitAndWait` 的 fetch 前，文本路径（LLM，直连 fetch 不经 submitAndWait）落在其 fetch 前——同一语义位置（每条提交路径的发送点前各一），引用解析/管线构建等前置 await 全部退到闸门前，`in_flight` 之后的窗口仅剩同步代码。文本无 `upstreamTaskId`，流式成功即直接写终态。
-- **残余风险处置（行业边界，设计定案）**：闸门通过后、上游响应前的失权在途提交 = **单次**孤儿提交计费（双提交已被闸门结构性排除）。处置沿用参考项目同构形态：失败终态区分「上游明确拒绝」与 `generation.submission_uncertain`（模糊失败）并留痕可查、**绝不自动重发**；计费系统上线后对应账务「不确定」显式态（参考项目 `MarkBillingUncertain`，仅未发出的预扣可退）。上游接口无幂等键 ⇒ 该残余为行业边界，任何提交方系统均无法消除，非本 Spec 待决事项。
-- **提交结果落库**：`markTaskProcessing` 的 startedAt 守卫 + 重试保留；守卫拒绝时执行者退出、结果丢弃。
+- **提交前快照与选路（阶段 B）**：每次提交前（首次提交与明确拒绝后的换路），平台运行时按 [admin-channels-models.md](admin-channels-models.md) 规则 12「调度、冷却与执行快照（阶段 B）」与规则 14「数据模型、执行快照与提交闸门（阶段 B）」校验对外模型 / 选项 / 渠道 / 渠道模型仍启用、筛选未冷却候选并固化线路快照，再以 `stageTaskSnapshot`（`where id & status=processing & startedAt=令牌 & submissionState='not_sent'`，同一更新写入 `executionSnapshot` 与 `protocol`）确认所有权；阶段化被守卫拒绝（失权 / 取消 / 闸门已占）时静默收口，不发请求、不写终态。已有快照恢复时先校验快照对应实体仍启用，冻结线路冷却则按规则 12 换路重新固化；校验失败按目录不可用 / 线路不可用失败。
+- **提交闸门（唯一位置 = 上游提交点内、请求发出前）**：执行一次条件更新——`where id & status=processing & startedAt=令牌 & submissionState='not_sent' → submissionState='in_flight'`（touch updatedAt）。失败 ⇒ 已失权或闸门已被占，关闭本次出站 dispatcher、终止且不提交上游、不写任何终态。该 CAS 同时回答两个问题：我是否仍是所有者、本次提交是否已被派发——**双提交被结构性排除**（第二个执行者不可能通过同一闸门），而非仅压缩窗口。参考项目实证：同构 CAS（`MarkRouteAttemptDispatching`）+ 失败即停。闸门覆盖**所有**上游提交：图片 / 视频 / 文本提交统一经平台执行段（`server/services/platform/execution.ts` 的 `runAttempt`），在 fetch 发送前执行；请求体构建、参考素材解析、出站目标校验、dispatcher 创建等前置 await 全部退到闸门前，`in_flight` 之后的窗口仅剩 fetch。文本无 `upstreamTaskId`，成功（非流式或 SSE 累积）即直接写终态。
+- **明确拒绝后的换路写入**：触发冷却的明确拒绝（401 / 403 / 404 / 429，规则 12）在记录线路冷却后，以 `advanceTaskRoute` 一条带所有权与 `in_flight` 守卫的更新（`where id & status=processing & startedAt=令牌 & submissionState='in_flight' & upstreamTaskId IS NULL`）写入后备线路快照、更新 `protocol` 并重置 `submissionState='not_sent'`，在同一执行段内继续下一次提交；守卫拒绝（失权 / 取消 / 已受理）时不发下一请求、不写终态。进程若在该更新前中断，按 `in_flight` 过期失败 `generation.submission_uncertain`；更新后中断按 `not_sent` 过期接管语义从新快照继续。
+- **残余风险处置（行业边界，设计定案）**：闸门通过后、上游响应前的失权在途提交 = **单次**孤儿提交计费（双提交已被闸门结构性排除）。处置沿用参考项目同构形态：失败终态区分「上游明确拒绝（或换路耗尽 / 无后备）」与 `generation.submission_uncertain`（模糊失败）并留痕可查、**绝不自动重发**（换路只在上游明确拒绝后发往不同线路，不对结果不确定的同一线路重发）；计费系统上线后对应账务「不确定」显式态（参考项目 `MarkBillingUncertain`，仅未发出的预扣可退）。上游接口无幂等键 ⇒ 该残余为行业边界，任何提交方系统均无法消除，非本 Spec 待决事项。
+- **提交结果落库**：快照阶段化、换路、异步受理落库（`stageTaskSnapshot` / `advanceTaskRoute` / `acceptUpstreamTask`）均沿用 startedAt 所有权守卫；守卫拒绝时执行者退出、结果丢弃。
 - **心跳覆盖不变量（收窄至执行段）**：执行段内所有阶段（上游提交 / 同步结果等待 / 结果下载 finalize）心跳周期必须 ≪ 租约阈值（提交段由 `api_timeout(240s) ≪ stuck_timeout(15min)` 界定）；轮询段**不持有租约、无心跳**（tick 调度即存活信号，`nextPollAt` 未到期 = 正常等待；到期 + 无 live job = 清扫重激活）。新增**执行段**阶段必须满足同一不变量。
 - 终态写入：既有 startedAt 守卫不变（旧执行者迟到写入天然被拒）；终态写入同时清空 `nextPollAt`（保持「null = 未进入轮询等待」的字段不变量）。
 
@@ -84,7 +90,7 @@ handler 对业务失败**一律自行写 DB 终态并正常完成 job**，不依
 - **废止启动期全局恢复扫描**（`recoverProcessingTasks` 语义删除）：进程死亡恢复由 BullMQ stalled 按 job 粒度完成（重跑 → 规则 1 分派）。
 - **对账清扫**（周期 = `worker.zombie_scan_interval_seconds`）只做两类事（每类都以「Redis 无 live job」为前置，job 存活 ⇒ 跳过）：
   1. `pending` 且停留超阈值 ⇒ 重激活；
-  2. `processing` 且（执行段租约过期（`updatedAt < stuck 阈值`，未持 `upstreamTaskId` 的行）**或**（已持 `upstreamTaskId` 的行）`nextPollAt <= now`（tick 逾期））⇒ 重激活——后续处置由 handler 按规则 1 分派（闸门分类 / 轮询续 tick）。**不触碰新鲜行**——执行段活跃行每 30s 心跳、轮询等待行 `nextPollAt` 未到期，永不被误判。
+  2. `processing` 且（执行段租约过期（`updatedAt < stuck 阈值`，未持 `upstreamTaskId` 的行）**或**（已持 `upstreamTaskId` 的行）`nextPollAt <= now`（tick 逾期））⇒ 重激活——后续处置由 handler 按规则 1 与平台运行时快照语义分派（`in_flight` 过期失败 `submission_uncertain` / `not_sent` 过期受预算约束接管续提交 / 轮询续 tick；旧格式行 `option_id` 为空重激活后直接失败 `generation.legacy_task_unsupported`）。**不触碰新鲜行**——执行段活跃行每 30s 心跳、轮询等待行 `nextPollAt` 未到期，永不被误判。
 - 切换瞬间：新 Era 在途任务由 stalled 重跑收口；**旧 Era 遗留 `processing` 行（Redis 无对应 job）由清扫收口**：已持 `upstreamTaskId` 的最坏延迟 ≤ 轮询间隔 + 扫描周期；未持的最坏延迟 ≤ `stuck_timeout_minutes`。无数据迁移。
 
 ### 5. 设置映射
@@ -99,7 +105,7 @@ handler 对业务失败**一律自行写 DB 终态并正常完成 job**，不依
 | `worker.async_poll_*` | 不变（间隔/退避/预算在 tick 调度中逐次生效） |
 | ~~`worker.poll_interval_seconds` / `poll_check_interval_ms`~~ | **删除** |
 
-BullMQ 侧参数（工程常量）：`lockDuration=30s`（自动续约 15s）、`stalledInterval=30s`、`maxStalledCount=2`、`attempts=3`（仅覆盖 stalled 重跑与基础设施级瞬断；业务失败不触发——规则 1）。执行段 DB 心跳 30s 不变；轮询段无心跳。`GenerationAsyncDispatchedError` 路径（实现期更名，语义同原 `GenerationRequeuedError`；携带已落库的 `nextPollAt` 作为首 tick 延迟单源）：executor 经原位延迟原语推进首 tick 后抛 `DelayedError` 结束本次执行（job 进入 delayed，不被 finalize），与 BullMQ 重试无叠加。
+BullMQ 侧参数（工程常量）：`lockDuration=30s`（自动续约 15s）、`stalledInterval=30s`、`maxStalledCount=2`、`attempts=3`（仅覆盖 stalled 重跑与基础设施级瞬断；业务失败不触发——规则 1）。执行段 DB 心跳 30s 不变；轮询段无心跳。`GenerationAsyncDispatchedError` 路径（实现期更名，语义同原 `GenerationRequeuedError`；携带已落库的 `nextPollAt` 作为首 tick 延迟单源）：平台提交执行段经原位延迟原语推进首 tick 后抛 `DelayedError` 结束本次执行（job 进入 delayed，不被 finalize），与 BullMQ 重试无叠加。
 
 ### 6. 取消与 remove 矩阵
 
@@ -112,7 +118,7 @@ DB-first 取消不变（`cancelTask` 先行）。队列侧：
 | processing 轮询段（job delayed） | `job.remove()` 尽力而为（delayed job 可干净移除）；handler 读到终态 no-op、不再续 tick 兜底 |
 | 重置 pending（轮询预算） | 规则 2 重激活 |
 
-清扫只扫 `pending`/`processing` 非 `cancelled` 行——终态天然不被重入队；remove 与 DB 取消的竞态由「DB-first + handler 终态 no-op」收口，无复活路径。
+清扫只扫 `pending`/`processing` 非 `cancelled` 行——终态天然不被重入队；remove 与 DB 取消的竞态由「DB-first + handler 终态 no-op」收口，无复活路径。取消上游（best-effort，仅当任务有 `upstreamTaskId` 且协议支持取消）按任务执行快照中的渠道连接与协议配置发起，不读取当前渠道配置（[admin-channels-models.md](admin-channels-models.md) 规则 13「用户模型目录与生成提交契约（阶段 B）」）；快照缺失、损坏或协议不支持取消时跳过并记日志。
 
 ### 7. 创建语义与 outbox 边界
 
@@ -193,3 +199,4 @@ DB-first 取消不变（`cancelTask` 先行）。队列侧：
   - 验证（已验证事实）：`npx tsc --noEmit`、`npm run lint:server` 通过；全量 server Vitest 117 文件 / 1320 通过 / 14 跳过（单 worker、串行，107.85s），此前「超时用例卡死后续文件」未复现；`file-ref-ledger-bulk` 7/7（5 万用例 16.5s）；真 Redis 队列集成 9/9（`TEST_REDIS_URL` 指向专用 DB index 15，含自调度与 stalled 接管）；真 Redis 限流集成 2/2。
   - 未新增队列集成用例：验收 4 的「pending 行 + 无 live job → 清扫重激活」由 `reactivateTask` 真 Redis 集成、`reconcileSweep` 单测与 crud 候选查询测试分段覆盖；运行期 Redis 停机排水仍受共享开发库限制，未构造隔离演练。
 - 2026-12-18（工作区未提交）：字段不变量收紧——`requeueProcessingAsyncTask` 重入队时清空当轮 `startedAt` / `nextPollAt`（并保持 `asyncPollAttempts` 归零），`writeTaskTerminal` 终态写入时清空 `nextPollAt`；规则 1 / 3 已同步。未新增数据库列或迁移；crud/task、worker/poll-attempt、worker/handler、tasks/terminal 定向测试通过。
+- 2026-12-21（阶段 B，工作区未提交）：按 [admin-channels-models.md](admin-channels-models.md) 规则 12「调度、冷却与执行快照（阶段 B）」、规则 14「数据模型、执行快照与提交闸门（阶段 B）」同步修订规则 1–4、规则 6 与「非目标」——handler 分派改由平台运行时（`server/services/platform/execution.ts` / `poll.ts` / `snapshot.ts` / `cooldown.ts`）承接；401/403/404/429 明确拒绝记录冷却并在同执行段内经 `advanceTaskRoute` 切换后备线路；其余明确拒绝直接失败；结果不确定保持 `in_flight` 失败 `generation.submission_uncertain` 不换路不重发；旧格式任务（`option_id` 为空）直接失败 `generation.legacy_task_unsupported`；取消读取快照；渠道调度权威规则归 `admin-channels-models.md` 规则 12。原 executor / poll-attempt / TaskManager 已删除，替换为平台运行时与 `prepareFreshSnapshot` / `resumeSnapshot` / `runAttempt` / `runPlatformPollAttempt`。验证与验收状态见 `admin-channels-models.md`「当前状态」。

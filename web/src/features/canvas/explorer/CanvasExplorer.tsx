@@ -250,7 +250,7 @@ function GroupItem({ group, members, selected, collapsed, onToggle, selectedNode
   return (
     <Collapsible open={!collapsed} onOpenChange={onToggle} className="mb-1">
       <div className="relative flex items-center gap-2 px-2">
-        {/* 选中竖条：与画布节点 --ring 选中描边同色（约定同 ApiSettingsDrawer） */}
+        {/* 选中竖条：与画布节点 --ring 选中描边同色（与全局 --ring 选中描边同源） */}
         {selected && (
           <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-ring" />
         )}
@@ -405,7 +405,7 @@ function ElementItemImpl(props: ElementItemProps) {
         paddingRight: 8,
       }}
     >
-      {/* 选中竖条：与画布节点 --ring 选中描边同色（约定同 ApiSettingsDrawer） */}
+      {/* 选中竖条：与画布节点 --ring 选中描边同色（与全局 --ring 选中描边同源） */}
       {selected && (
         <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-ring" />
       )}

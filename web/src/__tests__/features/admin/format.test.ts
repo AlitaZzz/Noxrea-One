@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import {
   computeDelta,
   formatAuditUtcDateTime,
-  formatAuditUtcInput,
   formatClockSkewSeconds,
   formatCount,
   formatDayLabel,
@@ -19,10 +18,11 @@ import {
   formatRatioPercent,
   formatStorageBytes,
   formatTaskDuration,
+  parseAuditUtcDate,
   parseFiniteNumber,
   quotaUsagePercent,
   shortTaskId,
-  toAuditUtcIso,
+  toAuditUtcDateRangeIso,
 } from "@/features/admin/format";
 import i18n from "@/lib/i18n/config";
 
@@ -82,18 +82,39 @@ describe("时间与比例格式化", () => {
     expect(formatAuditUtcDateTime("2026-12-19T10:00:05.123Z")).toBe("2026-12-19 10:00");
   });
 
-  it("formatAuditUtcInput：Date 按 UTC 格式化为筛选输入文本", () => {
-    expect(formatAuditUtcInput(new Date("2026-12-19T10:00:05.000Z"))).toBe("2026-12-19 10:00");
+  it("parseAuditUtcDate：严格解析 UTC 日期文本，非法日期返回 null", () => {
+    expect(parseAuditUtcDate("2026-12-19")?.toISOString()).toBe("2026-12-19T00:00:00.000Z");
+    expect(parseAuditUtcDate("0000-01-01")?.toISOString()).toBe("0000-01-01T00:00:00.000Z");
+    expect(parseAuditUtcDate("0001-01-01")?.toISOString()).toBe("0001-01-01T00:00:00.000Z");
+    expect(parseAuditUtcDate("2026-02-29")).toBeNull();
+    expect(parseAuditUtcDate("2026-02-30")).toBeNull();
+    expect(parseAuditUtcDate("2026-12-19 00:00")).toBeNull();
+    expect(parseAuditUtcDate("not-a-date")).toBeNull();
   });
 
-  it("toAuditUtcIso：UTC 文本按 UTC 转换，空值与非法值不发送", () => {
-    expect(toAuditUtcIso("")).toBeUndefined();
-    expect(toAuditUtcIso("not-a-date")).toBeUndefined();
-    expect(toAuditUtcIso("2026-02-30 00:00")).toBeUndefined();
-    expect(toAuditUtcIso("0001-02-29 00:00")).toBeUndefined();
-    expect(toAuditUtcIso("2026-12-19 00:00")).toBe("2026-12-19T00:00:00.000Z");
-    expect(toAuditUtcIso("0000-01-01 00:00")).toBe("0000-01-01T00:00:00.000Z");
-    expect(toAuditUtcIso("0001-01-01 00:00")).toBe("0001-01-01T00:00:00.000Z");
+  it("toAuditUtcDateRangeIso：结束日期含当天，转换为次日 00:00 UTC 的排他 to", () => {
+    expect(toAuditUtcDateRangeIso({})).toEqual({ from: undefined, to: undefined });
+    expect(toAuditUtcDateRangeIso({ from: "2026-12-19" })).toEqual({
+      from: "2026-12-19T00:00:00.000Z",
+      to: undefined,
+    });
+    expect(toAuditUtcDateRangeIso({ to: "2026-12-21" })).toEqual({
+      from: undefined,
+      to: "2026-12-22T00:00:00.000Z",
+    });
+    expect(toAuditUtcDateRangeIso({ from: "2026-12-19", to: "2026-12-21" })).toEqual({
+      from: "2026-12-19T00:00:00.000Z",
+      to: "2026-12-22T00:00:00.000Z",
+    });
+    expect(toAuditUtcDateRangeIso({ from: "2026-12-19", to: "2026-12-19" })).toEqual({
+      from: "2026-12-19T00:00:00.000Z",
+      to: "2026-12-20T00:00:00.000Z",
+    });
+    expect(toAuditUtcDateRangeIso({ from: "2026-12-21", to: "2026-12-19" })).toEqual({});
+    expect(toAuditUtcDateRangeIso({ from: "bad", to: "bad" })).toEqual({
+      from: undefined,
+      to: undefined,
+    });
   });
 
   it("formatClockSkewSeconds：两位小数输出，近零归零避免 -0.00", () => {

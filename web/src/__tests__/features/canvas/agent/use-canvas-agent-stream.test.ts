@@ -107,10 +107,10 @@ describe("useCanvasAgentStream", () => {
   it("error 事件：errorCode 走本地化文案而非上游原文（T16）", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     mocks.streamAgent.mockResolvedValue(
-      sseResponse([`event: error\ndata: ${JSON.stringify({ error: "raw boom", errorCode: "agent.provider_not_found" })}\n\n`]),
+      sseResponse([`event: error\ndata: ${JSON.stringify({ error: "raw boom", errorCode: "agent.model_unavailable" })}\n\n`]),
     );
 
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
     await act(async () => {
       await result.current.sendChat("hi");
     });
@@ -119,7 +119,7 @@ describe("useCanvasAgentStream", () => {
     const last = result.current.messages.at(-1);
     expect(last?.role).toBe("assistant");
     expect(last?.error).toBe(true);
-    expect(last?.content).toBe(`⚠ ${i18n.t("error.agent.provider_not_found")}`);
+    expect(last?.content).toBe(`⚠ ${i18n.t("error.agent.model_unavailable")}`);
     expect(last?.content).not.toContain("raw boom");
   });
 
@@ -132,7 +132,7 @@ describe("useCanvasAgentStream", () => {
     );
     mocks.submitToolResults.mockResolvedValue(sseResponse(doneFrame([])));
 
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
     await act(async () => {
       await result.current.sendChat("hi");
     });
@@ -171,7 +171,7 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
   it("场景A：stop → send B → A 的响应与 finally 迟到，B 的流式状态与占位不被污染", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     const defs = mockDeferredStreams(mocks.streamAgent);
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
 
     await startTurnAwaitingStream(result, "A");
     expect(result.current.isStreaming).toBe(true);
@@ -209,7 +209,7 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
   it("场景B：A 的迟到错误不得显示到 B，B 继续正常工作", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     const defs = mockDeferredStreams(mocks.streamAgent);
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
 
     const a = controllableSse();
     await startTurnAwaitingStream(result, "A");
@@ -249,7 +249,7 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
   it("场景B'：A 的请求 promise 迟到 reject（非流内错误）同样不得显示到 B", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     const defs = mockDeferredStreams(mocks.streamAgent);
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
 
     await startTurnAwaitingStream(result, "A");
 
@@ -281,7 +281,7 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
   it("场景C：B 完成后 A 的 finally 才进入，B 的最终状态零变化且无残留锁", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     const defs = mockDeferredStreams(mocks.streamAgent);
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
 
     await startTurnAwaitingStream(result, "A");
     act(() => result.current.stopStream());
@@ -324,7 +324,7 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     const streamDefs = mockDeferredStreams(mocks.streamAgent);
     const toolDefs = mockDeferredStreams(mocks.submitToolResults);
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
 
     // A round1：message_user 工具 → 回传 submitToolResults（挂起）
     await act(async () => {
@@ -374,7 +374,7 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
   it("newChat 使在途回合失格：旧回合迟到响应不得污染后续对话", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     const defs = mockDeferredStreams(mocks.streamAgent);
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
 
     await startTurnAwaitingStream(result, "A");
     act(() => result.current.newChat());
@@ -405,13 +405,32 @@ describe("useCanvasAgentStream 回合世代隔离（AGENT-06）", () => {
   it("重入守卫：流式进行中再次 sendChat 不开启第二个回合", async () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     mockDeferredStreams(mocks.streamAgent);
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
 
     await startTurnAwaitingStream(result, "A");
     await startTurnAwaitingStream(result, "B");
 
     expect(result.current.messages.filter((m) => m.role === "user")).toHaveLength(1);
     expect(mocks.streamAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("组件卸载时中止在途请求并使回合失格", async () => {
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    const defs = mockDeferredStreams(mocks.streamAgent);
+    const { result, unmount } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+
+    await startTurnAwaitingStream(result, "hi");
+    expect(mocks.streamAgent).toHaveBeenCalledTimes(1);
+    const signal = (mocks.streamAgent.mock.calls[0]![0] as { signal?: AbortSignal }).signal;
+    expect(signal?.aborted).toBe(false);
+
+    unmount();
+    expect(signal?.aborted).toBe(true);
+
+    // 迟到的 abort 拒绝不得抛出未处理异常，也不得回写已卸载组件的状态
+    await act(async () => {
+      defs[0].reject(new DOMException("Aborted", "AbortError"));
+    });
   });
 });
 
@@ -420,7 +439,7 @@ describe("会话自动标题共享规则", () => {
     mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
     mocks.streamAgent.mockResolvedValue(sseResponse(doneFrame([])));
 
-    const { result } = renderHook(() => useCanvasAgentStream("model-x"), { wrapper: TestFeedbackProvider });
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
     await act(async () => {
       await result.current.sendChat(`  ${"a".repeat(29)}😀  `);
     });

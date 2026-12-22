@@ -11,6 +11,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const mocks = vi.hoisted(() => ({
   resolveAndValidate: vi.fn(),
   fetchWithTimeout: vi.fn(),
+  clearCooldownsForChannel: vi.fn(),
+  clearCooldownForChannelModel: vi.fn(),
   auditCallCount: 0,
   auditFailAtCall: null as number | null,
 }));
@@ -18,9 +20,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@server/core/ssrf", () => ({
   resolveAndValidate: mocks.resolveAndValidate,
 }));
+vi.mock("@server/services/platform/cooldown", () => ({
+  clearCooldownsForChannel: mocks.clearCooldownsForChannel,
+  clearCooldownForChannelModel: mocks.clearCooldownForChannelModel,
+}));
 vi.mock("@server/core/http-client", () => ({
   fetchWithTimeout: mocks.fetchWithTimeout,
 }));
+vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 vi.mock("@server/services/admin/audit", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@server/services/admin/audit")>();
   return {
@@ -64,6 +71,7 @@ import {
 } from "@server/services/admin/channels";
 import { AdminError } from "@server/services/admin/errors";
 import { currentXid, waitForXidLock, type Settled } from "../../helpers/pg-locks";
+import { resetTestSettings } from "../../helpers/settings";
 import { databaseTestsEnabled, setupTestDatabase, testDatabaseUrl } from "../../helpers/test-database";
 
 const CTX = { operatorId: 7, ip: "198.51.100.7" };
@@ -81,12 +89,15 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
+  resetTestSettings();
   await prisma.publicModel.deleteMany();
   await prisma.channelModel.deleteMany();
   await prisma.channel.deleteMany();
   await prisma.adminAuditLog.deleteMany();
   mocks.resolveAndValidate.mockReset().mockResolvedValue(undefined);
   mocks.fetchWithTimeout.mockReset();
+  mocks.clearCooldownsForChannel.mockReset().mockResolvedValue(undefined);
+  mocks.clearCooldownForChannelModel.mockReset().mockResolvedValue(undefined);
   mocks.auditCallCount = 0;
   mocks.auditFailAtCall = null;
   warnSpy = vi.spyOn(logger, "warn").mockImplementation((() => undefined) as never);
@@ -135,15 +146,9 @@ async function expectAdminError(promise: Promise<unknown>, status: number, code:
   return error as AdminError;
 }
 
-async function addChannelModel(
-  channelId: string,
-  key: string,
-  capability: ChannelCapability,
-  protocol?: string,
-) {
+async function addChannelModel(channelId: string, key: string, capability: ChannelCapability) {
   await clearAudits();
   const result = await applyAdminChannelCatalogSelection(CTX, channelId, {
-    ...(protocol ? { protocols: { [capability]: protocol } as Partial<Record<ChannelCapability, string>> } : {}),
     add: [{ key, capability }],
     remove: [],
   });
@@ -268,6 +273,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道快照（真实 PostgreSQL 库）"
 
     const snapshot = await getAdminChannelsSnapshot();
 
+    expect(snapshot.systemRefDelivery).toBe("signed-url");
     expect(snapshot.channels.map((c) => c.id)).toEqual([chB.id, chA.id]);
     for (const c of snapshot.channels) {
       expect(c).not.toHaveProperty("apiKey");
@@ -292,6 +298,12 @@ describe.skipIf(!databaseTestsEnabled)("渠道快照（真实 PostgreSQL 库）"
     const m2Snap = snapshot.publicModels[1]!;
     expect(m2Snap.options.map((o) => o.name)).toEqual(["High", "Low"]);
     expect(m2Snap.options[0]!.routes.map((r) => r.channelModelId)).toEqual([cmC.id, cmB.id]);
+  });
+
+  it("快照 systemRefDelivery 取当前生效的系统设置（base64）", async () => {
+    resetTestSettings({ "storage.upstream_ref_delivery": "base64" });
+    const snapshot = await getAdminChannelsSnapshot();
+    expect(snapshot.systemRefDelivery).toBe("base64");
   });
 });
 
@@ -468,6 +480,64 @@ describe.skipIf(!databaseTestsEnabled)("渠道 CRUD（真实 PostgreSQL 库）",
     expect(serialized).not.toContain("127.0.0.1:7890");
   });
 
+  it("保存渠道后清除该渠道及其下属渠道模型的冷却；保存失败不清除", async () => {
+    const channel = await seedChannel();
+    const imageModel = await addChannelModel(channel.id, "gpt-image-1", "image");
+    const videoModel = await addChannelModel(channel.id, "sora-2", "video");
+    mocks.clearCooldownsForChannel.mockClear();
+
+    await updateAdminChannel(CTX, channel.id, {
+      name: "Repaired",
+      baseUrl: "https://repaired.example/v1",
+      enabled: true,
+      proxyUrl: "",
+      headers: [],
+    });
+    expect(mocks.clearCooldownsForChannel).toHaveBeenCalledTimes(1);
+    const [clearedChannelId, clearedModelIds] = mocks.clearCooldownsForChannel.mock.calls[0] as [
+      string,
+      string[],
+    ];
+    expect(clearedChannelId).toBe(channel.id);
+    expect([...clearedModelIds].sort()).toEqual([imageModel.id, videoModel.id].sort());
+
+    mocks.clearCooldownsForChannel.mockClear();
+    await expectAdminError(
+      updateAdminChannel(CTX, channel.id, {
+        name: "A",
+        baseUrl: "javascript:alert(1)",
+        enabled: true,
+        proxyUrl: "",
+        headers: [],
+      }),
+      422,
+      "common.invalid_request",
+    );
+    await expectAdminError(
+      updateAdminChannel(CTX, "ch_missing", {
+        name: "A",
+        baseUrl: "https://a.example",
+        enabled: true,
+        proxyUrl: "",
+        headers: [],
+      }),
+      404,
+      "admin.channel_not_found",
+    );
+    mocks.auditFailAtCall = mocks.auditCallCount + 1;
+    await expect(
+      updateAdminChannel(CTX, channel.id, {
+        name: "Repaired",
+        baseUrl: "https://repaired.example/v1",
+        enabled: true,
+        proxyUrl: "",
+        headers: [],
+      }),
+    ).rejects.toThrow("audit write failed");
+    mocks.auditFailAtCall = null;
+    expect(mocks.clearCooldownsForChannel).not.toHaveBeenCalled();
+  });
+
   it("编辑渠道：不存在 404、非法字段 422 且不改动原记录", async () => {
     await expectAdminError(
       updateAdminChannel(CTX, "ch_missing", {
@@ -572,9 +642,10 @@ describe.skipIf(!databaseTestsEnabled)("上游目录刷新（真实 PostgreSQL �
     expect(url).toBe("https://api.mark.example/v1/models");
     expect(init.method).toBe("GET");
     expect(init.scene).toBe("api");
-    expect(init.headers).toBeInstanceOf(Headers);
-    expect(init.headers.get("authorization")).toBe(`Bearer ${SECRET_KEY}`);
-    expect(init.headers.get("accept")).toBe("application/json");
+    expect(init.headers).toEqual({
+      Accept: "application/json",
+      Authorization: `Bearer ${SECRET_KEY}`,
+    });
     expect(init).not.toHaveProperty("dispatcher");
 
     const row = await prisma.channel.findUniqueOrThrow({ where: { id: channel.id } });
@@ -588,6 +659,7 @@ describe.skipIf(!databaseTestsEnabled)("上游目录刷新（真实 PostgreSQL �
       baseUrl: "https://api.other.example",
       headers: [
         { name: "authorization", value: "Token custom-token" },
+        { name: "accept", value: "application/vnd.custom+json" },
         { name: "X-Custom", value: "trace-1" },
       ],
     });
@@ -598,9 +670,40 @@ describe.skipIf(!databaseTestsEnabled)("上游目录刷新（真实 PostgreSQL �
     expect(result.catalog).toEqual([{ key: "flux-pro", capability: "image" }]);
     const [url, init] = mocks.fetchWithTimeout.mock.calls[0]!;
     expect(url).toBe("https://api.other.example/models");
-    expect(init.headers.get("authorization")).toBe("Token custom-token");
-    expect(init.headers.get("accept")).toBe("application/json");
-    expect(init.headers.get("x-custom")).toBe("trace-1");
+    expect(init.headers).toEqual({
+      accept: "application/vnd.custom+json",
+      authorization: "Token custom-token",
+      "X-Custom": "trace-1",
+    });
+  });
+
+  it("能力优先取上游 model_type，缺失或无效时回落名称启发式", async () => {
+    const channel = await seedChannel();
+    mocks.fetchWithTimeout.mockResolvedValueOnce(
+      jsonResponse({
+        data: [
+          { id: "Mystery-1", model_type: " Image " },
+          { id: "gpt-image-1", model_type: "VIDEO" },
+          { id: "mystery-2", model_type: "text" },
+          { id: "Nano Banana 3 1k" },
+          { id: "intro-video-01" },
+          { id: "audio-only", model_type: "audio" },
+          { id: "numeric-type", model_type: 5 },
+        ],
+      }),
+    );
+
+    const result = await refreshAdminChannelCatalog(channel.id);
+
+    expect(result.catalog).toEqual([
+      { key: "Mystery-1", capability: "image" },
+      { key: "gpt-image-1", capability: "video" },
+      { key: "mystery-2", capability: "text" },
+      { key: "Nano Banana 3 1k", capability: "image" },
+      { key: "intro-video-01", capability: "video" },
+      { key: "audio-only", capability: "text" },
+      { key: "numeric-type", capability: "text" },
+    ]);
   });
 
   it("超过 2000 条按上游顺序截断并保存 2000 条", async () => {
@@ -736,12 +839,11 @@ describe.skipIf(!databaseTestsEnabled)("上游目录刷新（真实 PostgreSQL �
 // ── 渠道模型：批量应用 ──
 
 describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 PostgreSQL 库）", () => {
-  it("加入：套用默认 schema、协议模板与默认视频模式，逐个写审计（before=null）", async () => {
+  it("加入：套用默认 schema、各能力默认协议模板与默认视频模式，逐个写审计（before=null）", async () => {
     const channel = await seedChannel();
     await clearAudits();
 
     const result = await applyAdminChannelCatalogSelection(CTX, channel.id, {
-      protocols: { image: "ark-image" },
       add: [
         { key: "  gpt-image-1  ", capability: "image" },
         { key: "seedance-1", capability: "video" },
@@ -758,10 +860,10 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 Postgr
     expect(image.id).toMatch(/^cm_[A-Za-z0-9_-]{16}$/);
     expect(image.channelId).toBe(channel.id);
     expect(image.upstreamModelKey).toBe("gpt-image-1");
-    expect(image.protocol).toBe("ark-image");
+    expect(image.protocol).toBe("openai-image");
     expect(image.enabled).toBe(true);
     expect(image.paramSchema).toEqual(defaultChannelSchema("image", "gpt-image-1"));
-    expect(image.executionConfig).toEqual(buildExecutionTemplate("ark-image", "image", "gpt-image-1"));
+    expect(image.executionConfig).toEqual(buildExecutionTemplate("openai-image", "image", "gpt-image-1"));
     expect(image.videoModes).toBeNull();
 
     const video = byCapability.get("video")!;
@@ -800,7 +902,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 Postgr
     }
   });
 
-  it("同渠道已存在相同上游模型 ID（区分大小写）跳过；协议非法或能力不匹配回落默认协议", async () => {
+  it("同渠道已存在相同上游模型 ID（区分大小写）跳过；新模型使用各能力默认协议", async () => {
     const channel = await seedChannel();
     await applyAdminChannelCatalogSelection(CTX, channel.id, {
       add: [{ key: "gpt-image-1", capability: "image" }],
@@ -809,7 +911,6 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 Postgr
     await clearAudits();
 
     const result = await applyAdminChannelCatalogSelection(CTX, channel.id, {
-      protocols: { image: "openai-video", text: "unknown-protocol" },
       add: [
         { key: "gpt-image-1", capability: "image" },
         { key: "GPT-Image-1", capability: "image" },
@@ -924,6 +1025,34 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 Postgr
 // ── 渠道模型：保存 / 删除 ──
 
 describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 PostgreSQL 库）", () => {
+  it("保存渠道模型后清除该渠道模型冷却；保存失败不清除", async () => {
+    const channel = await seedChannel();
+    const cm = await addChannelModel(channel.id, "deepseek-chat", "text");
+    mocks.clearCooldownForChannelModel.mockClear();
+
+    await updateAdminChannelModel(CTX, cm.id, savePayload(cm, { enabled: false }));
+    expect(mocks.clearCooldownForChannelModel).toHaveBeenCalledTimes(1);
+    expect(mocks.clearCooldownForChannelModel).toHaveBeenCalledWith(cm.id);
+
+    mocks.clearCooldownForChannelModel.mockClear();
+    await expectAdminError(
+      updateAdminChannelModel(CTX, cm.id, savePayload(cm, { protocol: "unknown-protocol" })),
+      422,
+      "common.invalid_request",
+    );
+    await expectAdminError(
+      updateAdminChannelModel(CTX, "cm_missing", savePayload(cm)),
+      404,
+      "admin.channel_model_not_found",
+    );
+    mocks.auditFailAtCall = mocks.auditCallCount + 1;
+    await expect(updateAdminChannelModel(CTX, cm.id, savePayload(cm))).rejects.toThrow(
+      "audit write failed",
+    );
+    mocks.auditFailAtCall = null;
+    expect(mocks.clearCooldownForChannelModel).not.toHaveBeenCalled();
+  });
+
   it("整对象替换：归一化 paramSchema / executionConfig、非 video 存 NULL、审计前后完整配置", async () => {
     const channel = await seedChannel();
     const cm = await addChannelModel(channel.id, "gpt-image-1", "image");
@@ -981,10 +1110,11 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
     expect(channelModel.paramSchema).toEqual({
       version: 1,
       fields: [
-        { key: "ratio", label: "ratio", type: "select", options: ["16:9", "9:16"], default: "16:9" },
         { key: "resolution", label: "清晰度", type: "select", options: ["1k", "2k"], default: "1k" },
+        { key: "ratio", label: "ratio", type: "select", options: ["16:9", "9:16"], default: "16:9" },
         { key: "refImages", label: "参考图", type: "refImages" },
       ],
+      fieldOrder: ["ratio", "resolution", "refImages"],
     });
     expect(channelModel.executionConfig).toEqual({
       version: 1,
@@ -1066,6 +1196,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
         { key: "temperature", label: "温度", type: "slider", min: 0, max: 2, step: 0.1, default: 0.7, unit: "度" },
         { key: "stream", label: "流式输出", type: "switch", default: true },
       ],
+      fieldOrder: ["temperature", "stream"],
     });
     expect(await audits()).toHaveLength(1);
     await clearAudits();
@@ -1105,6 +1236,28 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
     expect(await audits()).toHaveLength(0);
   });
 
+  it("保存：select / segmented 默认值与选项按 sameOption 跨类型匹配时规范为选项的实际值", async () => {
+    const channel = await seedChannel();
+    const cm = await addChannelModel(channel.id, "flux-pro", "image");
+    await clearAudits();
+
+    const { channelModel } = await updateAdminChannelModel(
+      CTX,
+      cm.id,
+      savePayload(cm, {
+        paramSchema: {
+          version: 1,
+          fields: [{ key: "n", label: "数量", type: "segmented", options: ["1", "2"], default: 1 }],
+        },
+      }),
+    );
+    expect(channelModel.paramSchema).toEqual({
+      version: 1,
+      fields: [{ key: "n", label: "数量", type: "segmented", options: ["1", "2"], default: "1" }],
+      fieldOrder: ["n"],
+    });
+  });
+
   it("视频渠道模型：videoModes 规范化存储（内置顺序、丢弃未知、limits 仅保留可配置模式）", async () => {
     const channel = await seedChannel();
     const cm = await addChannelModel(channel.id, "sora-2", "video");
@@ -1138,7 +1291,15 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
 
   it("content[] 素材布局协议（ark-video）：素材源必须为 content[]，target 去空白保留 content[]", async () => {
     const channel = await seedChannel();
-    const cm = await addChannelModel(channel.id, "doubao-seedance-1", "video", "ark-video");
+    const base = await addChannelModel(channel.id, "doubao-seedance-1", "video");
+    const { channelModel: cm } = await updateAdminChannelModel(
+      CTX,
+      base.id,
+      savePayload(base, {
+        protocol: "ark-video",
+        executionConfig: buildExecutionTemplate("ark-video", "video", "doubao-seedance-1"),
+      }),
+    );
     expect(cm.protocol).toBe("ark-video");
     expect(
       cm.executionConfig.mappings.filter((m) => m.source.startsWith("ref")).every((m) => m.kind === "content[]"),
@@ -1427,6 +1588,76 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
     }
 
     expect(await prisma.channelModel.findMany({ orderBy: { id: "asc" } })).toEqual(dbBefore);
+    expect(await audits()).toHaveLength(0);
+  });
+
+  it("图片 ratio 自动尺寸：保存 auto 选项与默认值；非法选项返回 422 param.options_invalid；像素表不接受 auto 单元格", async () => {
+    const channel = await seedChannel();
+    const cm = await addChannelModel(channel.id, "flux-pro", "image");
+    await clearAudits();
+    const ratioOptions = (cm.paramSchema.fields.find((f) => f.key === "ratio")?.options ?? []) as string[];
+    const withRatio = (patch: { options: unknown[]; default: unknown }) => ({
+      ...cm.paramSchema,
+      fields: cm.paramSchema.fields.map((f) =>
+        f.key === "ratio" ? ({ ...f, options: patch.options, default: patch.default } as typeof f) : f,
+      ),
+    });
+
+    // 合法：追加 auto 并设为默认值
+    const saved = await updateAdminChannelModel(
+      CTX,
+      cm.id,
+      savePayload(cm, { paramSchema: withRatio({ options: [...ratioOptions, "auto"], default: "auto" }) }),
+    );
+    expect(saved.channelModel.paramSchema.fields.find((f) => f.key === "ratio")).toMatchObject({
+      options: [...ratioOptions, "auto"],
+      default: "auto",
+    });
+    expect(await audits()).toHaveLength(1);
+    await clearAudits();
+
+    // 非法非比例字符串 → 422 param.options_invalid，不落库不写审计
+    for (const bad of ["foo", "Auto", "0:1", "adaptive"]) {
+      await expectAdminError(
+        updateAdminChannelModel(
+          CTX,
+          cm.id,
+          savePayload(saved.channelModel, {
+            paramSchema: withRatio({ options: [...ratioOptions, "auto", bad], default: "auto" }),
+          }),
+        ),
+        422,
+        "param.options_invalid",
+      );
+    }
+    expect(
+      (await prisma.channelModel.findUniqueOrThrow({ where: { id: cm.id } })).paramSchema,
+    ).not.toContain("foo");
+    expect(await audits()).toHaveLength(0);
+
+    // 映射像素表含 auto 单元格 → 422 common.invalid_request（由共享映射校验返回 exec.size_cell_invalid）
+    await expectAdminError(
+      updateAdminChannelModel(
+        CTX,
+        cm.id,
+        savePayload(saved.channelModel, {
+          executionConfig: {
+            ...saved.channelModel.executionConfig,
+            mappings: saved.channelModel.executionConfig.mappings.map((m) =>
+              m.source === "ratio"
+                ? {
+                    ...m,
+                    sizeMode: "pixels",
+                    sizeTable: { "1k": { "1:1": { width: 1024, height: 1024 }, auto: { width: 1024, height: 1024 } } },
+                  }
+                : m,
+            ),
+          },
+        }),
+      ),
+      422,
+      "common.invalid_request",
+    );
     expect(await audits()).toHaveLength(0);
   });
 

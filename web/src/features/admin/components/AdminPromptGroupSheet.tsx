@@ -25,8 +25,10 @@ import { useAppFeedback } from "@/components/ui/use-app-feedback";
 
 import { adminApi, adminErrorMessage } from "../api";
 import { formatCount } from "../format";
+import { useAdminFieldFocus } from "../hooks/use-admin-field-focus";
 import { localizeBilingual, sortPromptGroups } from "../prompt-templates-meta";
 import type { AdminPromptTemplate, AdminPromptTemplateGroup } from "../types";
+import { AdminFieldError } from "./AdminFieldError";
 import { PromptSurfaceChip } from "./PromptSurfaceChip";
 
 interface Props {
@@ -48,6 +50,20 @@ interface EditingState {
   id: string | null;
   draft: GroupDraft;
 }
+
+type GroupField = keyof GroupDraft;
+
+interface GroupFieldError {
+  field: GroupField;
+  message: string;
+}
+
+const GROUP_FIELD_IDS: Record<GroupField, string> = {
+  zh: "prompt-group-zh",
+  en: "prompt-group-en",
+  column: "prompt-group-column",
+  order: "prompt-group-order",
+};
 
 function nextColumnOrder(groups: readonly AdminPromptTemplateGroup[]): number {
   const max = groups.reduce((current, group) => Math.max(current, group.order), 0);
@@ -72,17 +88,24 @@ export function AdminPromptGroupSheet({
 }: Props) {
   const { t, i18n } = useTranslation();
   const { message, notification } = useAppFeedback();
+  const focusField = useAdminFieldFocus();
 
   const [editing, setEditing] = useState<EditingState | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<GroupFieldError | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminPromptTemplateGroup | null>(null);
 
   const sortedGroups = sortPromptGroups(groups);
 
+  const clearErrors = () => {
+    setFieldError(null);
+    setServerError(null);
+  };
+
   const startCreate = () => {
-    setFormError(null);
+    clearErrors();
     setEditing({
       mode: "create",
       id: null,
@@ -96,7 +119,7 @@ export function AdminPromptGroupSheet({
   };
 
   const startEdit = (group: AdminPromptTemplateGroup) => {
-    setFormError(null);
+    clearErrors();
     setEditing({
       mode: "edit",
       id: group.id,
@@ -111,12 +134,39 @@ export function AdminPromptGroupSheet({
 
   const updateDraft = (patch: Partial<GroupDraft>) => {
     setEditing((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch } } : prev));
-    setFormError(null);
+    setServerError(null);
+    setFieldError((prev) => {
+      if (!prev) return prev;
+      const changed = (Object.keys(patch) as GroupField[]).some(
+        (field) => field === prev.field && patch[field] !== undefined,
+      );
+      return changed ? null : prev;
+    });
   };
 
-  const validateDraft = (draft: GroupDraft): string | null => {
-    if (!draft.zh.trim()) return t("admin.promptTemplates.groups.validation.zhRequired");
-    if (!draft.en.trim()) return t("admin.promptTemplates.groups.validation.enRequired");
+  const fieldErrorFor = (field: GroupField) =>
+    fieldError?.field === field ? fieldError.message : null;
+  const fieldErrorProps = (field: GroupField) => {
+    const message = fieldErrorFor(field);
+    return {
+      "aria-invalid": message ? true : undefined,
+      "aria-describedby": message ? `${GROUP_FIELD_IDS[field]}-error` : undefined,
+    };
+  };
+
+  const validateDraft = (draft: GroupDraft): GroupFieldError | null => {
+    if (!draft.zh.trim()) {
+      return {
+        field: "zh",
+        message: t("admin.promptTemplates.groups.validation.zhRequired"),
+      };
+    }
+    if (!draft.en.trim()) {
+      return {
+        field: "en",
+        message: t("admin.promptTemplates.groups.validation.enRequired"),
+      };
+    }
     const column = Number(draft.column);
     if (
       !draft.column.trim() ||
@@ -124,7 +174,10 @@ export function AdminPromptGroupSheet({
       column < 1 ||
       column > PROMPT_CATALOG_ORDER_MAX
     ) {
-      return t("admin.promptTemplates.groups.validation.columnInvalid");
+      return {
+        field: "column",
+        message: t("admin.promptTemplates.groups.validation.columnInvalid"),
+      };
     }
     const order = Number(draft.order);
     if (
@@ -133,7 +186,10 @@ export function AdminPromptGroupSheet({
       order < 1 ||
       order > PROMPT_CATALOG_ORDER_MAX
     ) {
-      return t("admin.promptTemplates.groups.validation.orderInvalid");
+      return {
+        field: "order",
+        message: t("admin.promptTemplates.groups.validation.orderInvalid"),
+      };
     }
     return null;
   };
@@ -142,7 +198,9 @@ export function AdminPromptGroupSheet({
     if (!editing || saving) return;
     const validation = validateDraft(editing.draft);
     if (validation) {
-      setFormError(validation);
+      setServerError(null);
+      setFieldError(validation);
+      focusField(GROUP_FIELD_IDS[validation.field]);
       return;
     }
     const payload = {
@@ -151,7 +209,7 @@ export function AdminPromptGroupSheet({
       order: Number(editing.draft.order),
     };
     setSaving(true);
-    setFormError(null);
+    clearErrors();
     try {
       if (editing.mode === "edit" && editing.id) {
         await adminApi.updatePromptTemplateGroup(editing.id, payload);
@@ -164,7 +222,7 @@ export function AdminPromptGroupSheet({
       );
       setEditing(null);
     } catch (err) {
-      setFormError(adminErrorMessage(err));
+      setServerError(adminErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -184,7 +242,7 @@ export function AdminPromptGroupSheet({
       );
       if (editing?.id === target.id) {
         setEditing(null);
-        setFormError(null);
+        clearErrors();
       }
       setDeleteTarget(null);
     } catch (err) {
@@ -254,8 +312,10 @@ export function AdminPromptGroupSheet({
                       autoComplete="off"
                       placeholder={t("admin.promptTemplates.groups.nameZhPlaceholder")}
                       className="h-8 text-[13px]"
+                      {...fieldErrorProps("zh")}
                       onChange={(event) => updateDraft({ zh: event.target.value })}
                     />
+                    <AdminFieldError id="prompt-group-zh-error" message={fieldErrorFor("zh")} />
                   </div>
                   <div className="min-w-0">
                     <label
@@ -270,8 +330,10 @@ export function AdminPromptGroupSheet({
                       autoComplete="off"
                       placeholder={t("admin.promptTemplates.groups.nameEnPlaceholder")}
                       className="h-8 text-[13px]"
+                      {...fieldErrorProps("en")}
                       onChange={(event) => updateDraft({ en: event.target.value })}
                     />
+                    <AdminFieldError id="prompt-group-en-error" message={fieldErrorFor("en")} />
                   </div>
                   <div className="min-w-0">
                     <label
@@ -289,8 +351,10 @@ export function AdminPromptGroupSheet({
                       inputMode="numeric"
                       value={editing.draft.column}
                       className="h-8 text-[13px] tabular-nums"
+                      {...fieldErrorProps("column")}
                       onChange={(event) => updateDraft({ column: event.target.value })}
                     />
+                    <AdminFieldError id="prompt-group-column-error" message={fieldErrorFor("column")} />
                   </div>
                   <div className="min-w-0">
                     <label
@@ -308,17 +372,19 @@ export function AdminPromptGroupSheet({
                       inputMode="numeric"
                       value={editing.draft.order}
                       className="h-8 text-[13px] tabular-nums"
+                      {...fieldErrorProps("order")}
                       onChange={(event) => updateDraft({ order: event.target.value })}
                     />
+                    <AdminFieldError id="prompt-group-order-error" message={fieldErrorFor("order")} />
                   </div>
                 </div>
-                {formError && (
+                {serverError && (
                   <div
                     role="alert"
                     className="mt-2.5 flex items-start gap-1.5 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-destructive"
                   >
                     <WarningOutlined className="mt-0.5 size-3.5 shrink-0" />
-                    <span className="min-w-0 break-words">{formError}</span>
+                    <span className="min-w-0 break-words">{serverError}</span>
                   </div>
                 )}
                 <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
@@ -331,7 +397,7 @@ export function AdminPromptGroupSheet({
                     disabled={saving}
                     onClick={() => {
                       setEditing(null);
-                      setFormError(null);
+                      clearErrors();
                     }}
                   >
                     {t("admin.promptTemplates.groups.cancel")}

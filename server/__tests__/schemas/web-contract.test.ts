@@ -7,17 +7,21 @@
  * 2. 错误码：server/core/errors/codes.ts 的 ERROR_CODES ↔ web i18n error 命名空间
  *    （codes.ts 头部约定：每个登记码必须有 zh-CN / en-US 双语文案，否则前端退回
  *    通用兜底并在开发环境告警）
- * 3. 能力名：server capabilities 各 service 的 registerCapability ↔ web types/models.ts
- *    的 ModelCapability（边界经 normalizeCapability 的 text↔llm 归一化）
+ * 3. 能力名与协议：@leosa/shared/channels 的能力全集 / 协议目录 ↔ web types/models.ts 转发
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { ERROR_CODES } from "@server/core/errors/codes";
-import { MODEL_CAPABILITIES, normalizeCapability } from "@leosa/shared/model-config";
+import {
+  MODEL_CAPABILITIES as CHANNEL_CAPABILITIES,
+  PROTOCOL_CATALOG,
+  MODEL_CAPABILITY_META,
+  liveVideoModeKeys,
+} from "@leosa/shared/channels";
 import { TASK_STATUSES } from "@leosa/shared";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,43 +72,39 @@ describe("前后端契约一致性", () => {
     }
   });
 
-  it("注册的能力名经 text↔llm 归一化后与 web ModelCapability 一致", () => {
-    const capsDir = path.join(repoRoot, "server/services/capabilities");
-    const serverCaps = new Set<string>();
-    for (const entry of readdirSync(capsDir)) {
-      const serviceSrc = (() => {
-        try {
-          return readFileSync(path.join(capsDir, entry, "service.ts"), "utf-8");
-        } catch {
-          return null; // 非 capability 目录
-        }
-      })();
-      if (!serviceSrc) continue;
-      for (const m of serviceSrc.matchAll(/registerCapability\("(\w+)"/g)) serverCaps.add(m[1]);
-    }
-    // 音频生成能力未开放已拆除（2026-09-27 T3 决策），现存能力：image / video / llm
-    expect(serverCaps.size, "服务端至少应注册 3 个能力").toBeGreaterThanOrEqual(3);
-
-    // 能力名在边界处有一处显式归一化：web/DB 层叫 "text"，服务端生成能力叫 "llm"
-    // （@leosa/shared/model-config normalizeCapability）。钉住该映射本身，
-    // 再把服务端注册名反算回 web 词汇后比对。
-    expect(normalizeCapability("text")).toBe("llm");
-    const toWebVocabulary = (cap: string) => (cap === "llm" ? "text" : cap);
-
+  it("web 模型类型仅转发 shared 能力与目录契约，不本地重复声明", () => {
     const src = webSrc("lib/types/models.ts");
     // web 不得本地声明能力联合，能力全集由 shared 单一来源提供
     expect(
       /export type ModelCapability\s*=/.test(src),
-      "web types/models.ts 不得本地声明 ModelCapability，应从 @leosa/shared/model-config 转发"
+      "web types/models.ts 不得本地声明 ModelCapability，应从 @leosa/shared 转发"
     ).toBe(false);
     expect(
-      /["']@leosa\/shared\/model-config["']/.test(src),
-      "web types/models.ts 应从 @leosa/shared/model-config 转发能力类型"
+      /export type \{[^}]*\bModelCapability\b[^}]*\} from "@leosa\/shared\/channels";/s.test(src),
+      "web types/models.ts 应从 @leosa/shared/channels 转发能力类型"
     ).toBe(true);
-    const webCaps = new Set<string>(MODEL_CAPABILITIES);
-    expect(webCaps.size).toBeGreaterThanOrEqual(3);
+    expect([...CHANNEL_CAPABILITIES].sort()).toEqual(["image", "text", "video"]);
+    expect(Object.keys(MODEL_CAPABILITY_META).sort()).toEqual(["image", "text", "video"]);
+  });
 
-    const serverAsWeb = new Set([...serverCaps].map(toWebVocabulary));
-    expect([...serverAsWeb].sort()).toEqual([...webCaps].sort());
+  it("live 协议每个能力恰有一个；前台视频模式仅暴露 live 子集", () => {
+    for (const capability of CHANNEL_CAPABILITIES) {
+      const live = PROTOCOL_CATALOG.filter(
+        (protocol) => protocol.capability === capability && protocol.status === "live",
+      );
+      expect(live.map((protocol) => protocol.id)).toHaveLength(1);
+    }
+    expect(
+      PROTOCOL_CATALOG.filter((protocol) => protocol.status === "live")
+        .map((protocol) => protocol.id)
+        .sort(),
+    ).toEqual(["openai-chat", "openai-image", "openai-video"]);
+    expect(
+      liveVideoModeKeys({
+        supported: ["video_extend", "text_to_video", "image_to_video", "video_edit"],
+        default: "text_to_video",
+        limits: {},
+      }),
+    ).toEqual(["text_to_video", "image_to_video"]);
   });
 });

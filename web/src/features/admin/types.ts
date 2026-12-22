@@ -17,6 +17,7 @@ import type {
   AdminTaskRange,
   AdminTaskType,
   AdminTaskUpstreamMode,
+  AdminTaskUpstreamRequest,
   AdminUserStatus,
 } from "@leosa/shared/admin";
 import type {
@@ -42,6 +43,7 @@ export type {
   AdminTaskRange,
   AdminTaskType,
   AdminTaskUpstreamMode,
+  AdminTaskUpstreamRequest,
   AdminUserStatus,
 };
 export type AdminTaskStatus = TaskStatus;
@@ -476,6 +478,8 @@ export interface AdminTaskDetail {
   nextPollAt: string | null;
   /** 当轮异步轮询已执行次数（重入队时归零） */
   asyncPollRoundAttempts: number;
+  /** 已脱敏的提交尝试请求记录（按 attemptIndex 升序，旧任务为空数组） */
+  upstreamRequests: AdminTaskUpstreamRequest[];
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;

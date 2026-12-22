@@ -41,7 +41,7 @@ describe("resolveApiError", () => {
   });
 
   it("错误体带 ctx 插值参数时不抛异常", () => {
-    expect(() => resolveApiError({ error: "x", ctx: { status: 502 } }, undefined, "models.fetch_failed")).not.toThrow();
+    expect(() => resolveApiError({ error: "x", ctx: { status: 502 } }, undefined, "generation.upstream_http_error")).not.toThrow();
   });
 
   it("数组型 ctx 按可读分隔符拼接后再参与 i18n 插值", () => {

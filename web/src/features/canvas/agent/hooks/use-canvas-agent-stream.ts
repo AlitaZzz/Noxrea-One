@@ -25,7 +25,7 @@
 "use client";
 
 import { deriveAgentSessionTitle } from "@leosa/shared/agent";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { agentApi } from "@/features/canvas/agent/api";
 import { useAgentSessions } from "@/features/canvas/agent/hooks/use-agent-sessions";
@@ -68,7 +68,7 @@ const FRONTEND_READ_TIMEOUT_MS = 120_000;
  * 高层对话封装：管理消息 + SSE 解析 + 工具续轮。
  * 会话管理委托给 useAgentSessions，本 hook 只关注消息流和工具续轮。
  */
-export function useCanvasAgentStream(modelId: string, projectId?: string, providerId?: string) {
+export function useCanvasAgentStream(model: string, optionId: string, projectId?: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
 
@@ -161,6 +161,9 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
     clearPendingPlaceholders();
     respondToConfirm({ approved: false });
   }, [clearPendingPlaceholders, respondToConfirm]);
+
+  // 组件卸载时中止在途请求并使回合失格，避免卸载后的响应/续轮继续消费
+  useEffect(() => () => stopStream(), [stopStream]);
 
   const sessions = useAgentSessions({
     onClearMessages: () => setMessages([]),
@@ -321,8 +324,8 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
         const res = await agentApi.streamAgent({
           sessionId,
           projectId,
-          modelId,
-          providerId,
+          model,
+          optionId,
           content: trimmed,
           canvasState: serializeCanvasState(),
           // 自上一条消息以来用户在画布上的操作 diff（取走即清空）
@@ -466,8 +469,8 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
           const res2 = await agentApi.submitToolResults({
             sessionId,
             projectId,
-            modelId,
-            providerId,
+            model,
+            optionId,
             results: results.map((r) => ({ toolCallId: r.toolCallId, result: r.content })),
             // 续轮重发最新快照：工具刚改过画布，模型必须基于执行后的状态续做
             canvasState: serializeCanvasState(),
@@ -517,7 +520,7 @@ export function useCanvasAgentStream(modelId: string, projectId?: string, provid
         }
       }
     },
-    [appendMessage, patchNote, clearPendingPlaceholders, sessions, runStream, modelId, providerId, projectId, requestConfirmation]
+    [appendMessage, patchNote, clearPendingPlaceholders, sessions, runStream, model, optionId, projectId, requestConfirmation]
   );
 
   return {

@@ -19,12 +19,13 @@ import {
   protocolById,
   PUBLIC_MODEL_DESCRIPTION_MAX,
   type PublicModelRecord,
+  type PublicModelValidationLocation,
   ROUTE_PRIORITY_MAX,
   ROUTE_PRIORITY_MIN,
   ROUTE_WEIGHT_MAX,
   ROUTE_WEIGHT_MIN,
   validatePublicModelCode,
-  validatePublicModelFields,
+  validatePublicModelFieldsWithLocation,
 } from "@leosa/shared/channels";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -51,7 +52,9 @@ import { cn } from "@/lib/utils";
 
 import { adminApi, adminErrorMessage } from "../api";
 import { AdminAlert } from "../components/AdminAlert";
+import { AdminFieldError } from "../components/AdminFieldError";
 import { parseFiniteNumber } from "../format";
+import { useAdminFieldFocus } from "../hooks/use-admin-field-focus";
 import {
   buildPublicModelWriteInput,
   draftBoundChannelModelIds,
@@ -70,10 +73,11 @@ import {
   sortedDraftOptions,
 } from "./channels-drafts";
 import {
-  canonicalFieldLabel,
   capabilityLabel,
   protocolLabelOf,
   publicModelDeleteContent,
+  schemaFieldLabel,
+  schemaOptionLabel,
   validationMessage,
   videoModeLabelOf,
 } from "./channels-meta";
@@ -108,6 +112,43 @@ const RULE_KEYS = [
   "admin.channels.publicModelSheet.rules.snapshot",
 ] as const;
 
+type PublicModelFieldName = "code" | "name" | "capability" | "description";
+type PublicOptionField = "name" | "description" | "tags" | "sortOrder" | "routes";
+type PublicRouteErrorField = "priority" | "weight" | "duplicate";
+
+type PublicModelFieldError =
+  | { scope: "model"; field: PublicModelFieldName; message: string }
+  | { scope: "option"; optionKey: string; field: PublicOptionField; message: string }
+  | { scope: "route"; optionKey: string; routeKey: string; field: PublicRouteErrorField; message: string }
+  | { scope: "routeAdd"; optionKey: string; message: string };
+
+interface OptionCardRouteError {
+  field: PublicRouteErrorField;
+  message: string;
+}
+
+const MODEL_FIELD_IDS: Record<PublicModelFieldName, string> = {
+  code: "model-code",
+  name: "model-name",
+  capability: "model-capability",
+  description: "model-description",
+};
+
+const OPTION_FIELD_SUFFIX: Record<Exclude<PublicOptionField, "routes">, string> = {
+  name: "name",
+  description: "desc",
+  tags: "tags",
+  sortOrder: "sort",
+};
+
+function optionFieldId(optionKey: string, field: Exclude<PublicOptionField, "routes">): string {
+  return `model-option-${optionKey}-${OPTION_FIELD_SUFFIX[field]}`;
+}
+
+function routeCardId(routeKey: string): string {
+  return `model-route-${routeKey}`;
+}
+
 /** 前台开放能力（生效线路渠道模型能力交集）区块。 */
 function OptionCapabilityBlock({
   option,
@@ -118,7 +159,8 @@ function OptionCapabilityBlock({
   capability: ChannelCapability;
   snapshot: ChannelsSnapshot;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
   const effective = draftOptionEffectiveRoutes(option, capability, snapshot);
   const report = optionCapabilityReport(capability, effective, snapshot);
   if (!report.sources.length) return null;
@@ -156,21 +198,32 @@ function OptionCapabilityBlock({
             } else if (field.type === "select" || field.type === "segmented") {
               valueText = String(
                 t("admin.channels.publicModelSheet.capSelectLine", {
-                  options: (field.options ?? []).join(" / "),
-                  defaultValue: field.default,
+                  options: (field.options ?? [])
+                    .map((option) => schemaOptionLabel(t, capability, field.key, option, field, locale))
+                    .join(" / "),
+                  defaultValue: field.default === undefined
+                    ? ""
+                    : schemaOptionLabel(t, capability, field.key, field.default, field, locale),
                 }),
               );
             } else if (field.type === "switch") {
               valueText = field.default
                 ? String(t("admin.channels.publicModelSheet.capSwitchOn"))
                 : String(t("admin.channels.publicModelSheet.capSwitchOff"));
+            } else if (field.type === "text" || field.type === "textarea") {
+              valueText = String(
+                t("admin.channels.publicModelSheet.capTextLine", {
+                  maxLength: field.maxLength ?? "—",
+                  defaultValue: String(field.default ?? ""),
+                }),
+              );
             } else {
               valueText = String(t("admin.channels.publicModelSheet.capRefLine"));
             }
             return (
               <div key={field.key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
                 <span className="min-w-0">
-                  {canonicalFieldLabel(t, capability, field.key)}{" "}
+                  {schemaFieldLabel(t, capability, field, locale)}{" "}
                   <span className="font-mono text-[10px] text-muted-foreground">{field.key}</span>
                 </span>
                 <span className="text-[11px] text-muted-foreground">{valueText}</span>
@@ -437,6 +490,9 @@ function OptionCard({
   isDefault,
   available,
   selectedCmId,
+  optionError,
+  routeErrors,
+  routeAddError,
   onSelectCm,
   onUpdate,
   onRemove,
@@ -451,6 +507,9 @@ function OptionCard({
   isDefault: boolean;
   available: readonly ChannelModelRecord[];
   selectedCmId: string;
+  optionError: { field: PublicOptionField; message: string } | null;
+  routeErrors: Readonly<Record<string, OptionCardRouteError>>;
+  routeAddError: string | null;
   onSelectCm: (cmId: string) => void;
   onUpdate: (patch: Partial<PublicOptionDraft>) => void;
   onRemove: () => void;
@@ -459,7 +518,8 @@ function OptionCard({
   onRemoveRoute: (routeKey: string) => void;
   onOpenChannelModel: (cmId: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
   const orderedRoutes = option.routes
     .slice()
     .sort(
@@ -472,6 +532,17 @@ function OptionCard({
   tiers.forEach((tier, index) => {
     for (const item of tier.items) tierByRoute.set(item.route.id, { index, percent: item.percent });
   });
+  const optionErrorFor = (field: PublicOptionField) =>
+    optionError?.field === field ? optionError.message : null;
+  const optionFieldErrorProps = (field: Exclude<PublicOptionField, "routes">) => {
+    const message = optionErrorFor(field);
+    return {
+      "aria-invalid": message ? true : undefined,
+      "aria-describedby": message ? `${optionFieldId(option.key, field)}-error` : undefined,
+    };
+  };
+  const routesError = optionErrorFor("routes");
+  const routeAddErrorId = `model-option-${option.key}-route-add-error`;
   return (
     <div className={cn("space-y-3 rounded-lg border p-3", !option.enabled && "bg-muted/20")}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -480,15 +551,23 @@ function OptionCard({
             <span className="rounded-md border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
               #{option.sortOrder || "—"}
             </span>
-            <Input
-              type="text"
-              className="h-8 max-w-[280px] min-w-[160px] flex-1 text-xs"
-              value={option.name}
-              placeholder={String(t("admin.channels.publicModelSheet.optionNamePlaceholder"))}
-              aria-label={String(t("admin.channels.publicModelSheet.optionNameAria"))}
-              autoComplete="off"
-              onChange={(event) => onUpdate({ name: event.target.value })}
-            />
+            <div className="min-w-[160px] max-w-[280px] flex-1">
+              <Input
+                id={optionFieldId(option.key, "name")}
+                type="text"
+                className="h-8 w-full text-xs"
+                value={option.name}
+                placeholder={String(t("admin.channels.publicModelSheet.optionNamePlaceholder"))}
+                aria-label={String(t("admin.channels.publicModelSheet.optionNameAria"))}
+                autoComplete="off"
+                {...optionFieldErrorProps("name")}
+                onChange={(event) => onUpdate({ name: event.target.value })}
+              />
+              <AdminFieldError
+                id={`${optionFieldId(option.key, "name")}-error`}
+                message={optionErrorFor("name")}
+              />
+            </div>
             {isDefault ? (
               <Badge className="border border-sky-500/30 bg-sky-500/10 font-normal text-sky-700 dark:text-sky-300">
                 {t("admin.channels.publicModelSheet.defaultBadge")}
@@ -500,53 +579,77 @@ function OptionCard({
               offLabel={String(t("admin.channels.publicModelSheet.visibleOff"))}
             />
           </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex items-center gap-1.5">
-              <span className="text-[11px] text-muted-foreground">
-                {t("admin.channels.publicModelSheet.sortLabel")}
-              </span>
-              <NumberInput
-                controls={false}
-                precision={0}
-                min={OPTION_SORT_MIN}
-                max={OPTION_SORT_MAX}
-                step={1}
-                className="h-7 w-20 [&>input]:h-7 [&>input]:px-2 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
-                value={parseFiniteNumber(option.sortOrder)}
-                aria-label={String(t("admin.channels.publicModelSheet.sortAria"))}
-                onChange={(parsed) => onUpdate({ sortOrder: parsed === null ? "" : String(parsed) })}
+          <div className="flex flex-wrap items-start gap-2">
+            <div className="space-y-1">
+              <label className="flex items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">
+                  {t("admin.channels.publicModelSheet.sortLabel")}
+                </span>
+                <NumberInput
+                  id={optionFieldId(option.key, "sortOrder")}
+                  controls={false}
+                  precision={0}
+                  min={OPTION_SORT_MIN}
+                  max={OPTION_SORT_MAX}
+                  step={1}
+                  className="h-7 w-20 [&>input]:h-7 [&>input]:px-2 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
+                  value={parseFiniteNumber(option.sortOrder)}
+                  aria-label={String(t("admin.channels.publicModelSheet.sortAria"))}
+                  {...optionFieldErrorProps("sortOrder")}
+                  onChange={(parsed) => onUpdate({ sortOrder: parsed === null ? "" : String(parsed) })}
+                />
+              </label>
+              <AdminFieldError
+                id={`${optionFieldId(option.key, "sortOrder")}-error`}
+                message={optionErrorFor("sortOrder")}
               />
-            </label>
-            <label className="flex min-w-[180px] flex-1 items-center gap-1.5">
+            </div>
+            <div className="min-w-[180px] flex-1 space-y-1">
+              <label className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-[11px] text-muted-foreground">
+                  {t("admin.channels.publicModelSheet.tagsLabel")}
+                </span>
+                <Input
+                  id={optionFieldId(option.key, "tags")}
+                  type="text"
+                  className="h-7 text-xs"
+                  value={option.tagsText}
+                  placeholder={String(t("admin.channels.publicModelSheet.tagsPlaceholder"))}
+                  aria-label={String(t("admin.channels.publicModelSheet.tagsAria"))}
+                  autoComplete="off"
+                  {...optionFieldErrorProps("tags")}
+                  onChange={(event) => onUpdate({ tagsText: event.target.value })}
+                />
+              </label>
+              <AdminFieldError
+                id={`${optionFieldId(option.key, "tags")}-error`}
+                message={optionErrorFor("tags")}
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label className="flex items-center gap-1.5">
               <span className="shrink-0 text-[11px] text-muted-foreground">
-                {t("admin.channels.publicModelSheet.tagsLabel")}
+                {t("admin.channels.publicModelSheet.descLabel")}
               </span>
               <Input
+                id={optionFieldId(option.key, "description")}
                 type="text"
                 className="h-7 text-xs"
-                value={option.tagsText}
-                placeholder={String(t("admin.channels.publicModelSheet.tagsPlaceholder"))}
-                aria-label={String(t("admin.channels.publicModelSheet.tagsAria"))}
+                maxLength={OPTION_DESC_MAX}
+                value={option.description}
+                placeholder={String(t("admin.channels.publicModelSheet.descPlaceholder"))}
+                aria-label={String(t("admin.channels.publicModelSheet.descAria"))}
                 autoComplete="off"
-                onChange={(event) => onUpdate({ tagsText: event.target.value })}
+                {...optionFieldErrorProps("description")}
+                onChange={(event) => onUpdate({ description: event.target.value })}
               />
             </label>
-          </div>
-          <label className="flex items-center gap-1.5">
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              {t("admin.channels.publicModelSheet.descLabel")}
-            </span>
-            <Input
-              type="text"
-              className="h-7 text-xs"
-              maxLength={OPTION_DESC_MAX}
-              value={option.description}
-              placeholder={String(t("admin.channels.publicModelSheet.descPlaceholder"))}
-              aria-label={String(t("admin.channels.publicModelSheet.descAria"))}
-              autoComplete="off"
-              onChange={(event) => onUpdate({ description: event.target.value })}
+            <AdminFieldError
+              id={`${optionFieldId(option.key, "description")}-error`}
+              message={optionErrorFor("description")}
             />
-          </label>
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Switch
@@ -588,6 +691,8 @@ function OptionCard({
               const capMismatch = cm !== null && cm.capability !== capability;
               const active = effective.some((item) => item.id === route.key);
               const info = tierByRoute.get(route.key);
+              const routeError = routeErrors[route.key] ?? null;
+              const routeErrorId = `${routeCardId(route.key)}-error`;
               let tierTag = "";
               if (active && multi && info) {
                 const label =
@@ -601,9 +706,13 @@ function OptionCard({
               return (
                 <div
                   key={route.key}
+                  id={routeCardId(route.key)}
+                  tabIndex={-1}
+                  aria-describedby={routeError ? routeErrorId : undefined}
                   className={cn(
-                    "space-y-1.5 rounded-md border bg-background px-2.5 py-2",
+                    "space-y-1.5 rounded-md border bg-background px-2.5 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     !route.enabled && "opacity-75",
+                    routeError && "border-destructive/50",
                   )}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -629,7 +738,9 @@ function OptionCard({
                             {t("admin.channels.publicModelSheet.capMismatch")}
                           </Badge>
                         ) : cm ? (
-                          <CoverageBadge coverage={coverageForChannelModel(cm)} />
+                          <CoverageBadge
+                            coverage={coverageForChannelModel(cm, locale)}
+                          />
                         ) : null}
                         {!route.enabled ? (
                           <Badge variant="secondary" className="font-normal text-muted-foreground">
@@ -688,6 +799,7 @@ function OptionCard({
                         <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span>{t("admin.channels.publicModelSheet.priorityLabel")}</span>
                           <NumberInput
+                            id={`${routeCardId(route.key)}-priority`}
                             controls={false}
                             precision={0}
                             min={ROUTE_PRIORITY_MIN}
@@ -696,12 +808,15 @@ function OptionCard({
                             className="h-6 w-[76px] [&>input]:h-6 [&>input]:px-1.5 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
                             value={parseFiniteNumber(route.priority)}
                             aria-label={String(t("admin.channels.publicModelSheet.priorityAria"))}
+                            aria-invalid={routeError?.field === "priority" ? true : undefined}
+                            aria-describedby={routeError?.field === "priority" ? routeErrorId : undefined}
                             onChange={(parsed) => onUpdateRoute(route.key, { priority: parsed === null ? "" : String(parsed) })}
                           />
                         </label>
                         <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span>{t("admin.channels.publicModelSheet.weightLabel")}</span>
                           <NumberInput
+                            id={`${routeCardId(route.key)}-weight`}
                             controls={false}
                             precision={0}
                             min={ROUTE_WEIGHT_MIN}
@@ -710,6 +825,8 @@ function OptionCard({
                             className="h-6 w-[76px] [&>input]:h-6 [&>input]:px-1.5 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
                             value={parseFiniteNumber(route.weight)}
                             aria-label={String(t("admin.channels.publicModelSheet.weightAria"))}
+                            aria-invalid={routeError?.field === "weight" ? true : undefined}
+                            aria-describedby={routeError?.field === "weight" ? routeErrorId : undefined}
                             onChange={(parsed) => onUpdateRoute(route.key, { weight: parsed === null ? "" : String(parsed) })}
                           />
                         </label>
@@ -720,6 +837,7 @@ function OptionCard({
                       </span>
                     )}
                   </div>
+                  <AdminFieldError id={routeErrorId} message={routeError?.message ?? null} />
                 </div>
               );
             })}
@@ -733,16 +851,19 @@ function OptionCard({
           {available.length ? (
             <Select value={selectedCmId} onValueChange={onSelectCm}>
               <SelectTrigger
+                id={`model-option-${option.key}-cm-select`}
                 size="sm"
                 className="min-w-[200px] flex-1 text-xs"
                 aria-label={String(t("admin.channels.publicModelSheet.selectCmAria"))}
+                aria-invalid={routeAddError ? true : undefined}
+                aria-describedby={routeAddError ? routeAddErrorId : undefined}
               >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {available.map((cm) => {
                   const ch = channelById(snapshot, cm.channelId);
-                  const cov = coverageForChannelModel(cm);
+                  const cov = coverageForChannelModel(cm, locale);
                   const covLabel = cov.complete
                     ? String(t("admin.channels.mapping.complete"))
                     : String(t("admin.channels.mapping.missingCount", { count: cov.missing.length }));
@@ -757,9 +878,12 @@ function OptionCard({
           ) : (
             <Select value="" disabled>
               <SelectTrigger
+                id={`model-option-${option.key}-cm-select`}
                 size="sm"
                 className="min-w-[200px] flex-1 text-xs"
                 aria-label={String(t("admin.channels.publicModelSheet.selectCmAria"))}
+                aria-invalid={routeAddError ? true : undefined}
+                aria-describedby={routeAddError ? routeAddErrorId : undefined}
               >
                 <SelectValue placeholder={String(t("admin.channels.publicModelSheet.noAvailableCm"))} />
               </SelectTrigger>
@@ -767,16 +891,24 @@ function OptionCard({
             </Select>
           )}
           <Button
+            id={`model-option-${option.key}-add-route`}
             type="button"
             variant="outline"
             size="sm"
             disabled={!available.length}
+            aria-invalid={routesError ? true : undefined}
+            aria-describedby={routesError ? `model-option-${option.key}-routes-error` : undefined}
             onClick={onAddRoute}
           >
             <PlusOutlined className="size-3.5" />
             {t("admin.channels.publicModelSheet.addRoute")}
           </Button>
         </div>
+        <AdminFieldError
+          id={`model-option-${option.key}-routes-error`}
+          message={routesError}
+        />
+        <AdminFieldError id={routeAddErrorId} message={routeAddError} />
       </div>
     </div>
   );
@@ -795,10 +927,12 @@ export function PublicModelSheet({
 }: PublicModelSheetProps) {
   const { t } = useTranslation();
   const { message } = useAppFeedback();
+  const focusField = useAdminFieldFocus();
   const [draft, setDraft] = useState<PublicModelDraft>(() =>
     mode === "edit" && model ? publicModelDraftOf(model) : newPublicModelDraft(),
   );
-  const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<PublicModelFieldError | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -806,7 +940,9 @@ export function PublicModelSheet({
 
   const busy = saving || deleting;
   const isEdit = draft.id !== null;
-  const capabilityLocked = draft.options.some((option) => option.routes.length > 0);
+  // 服务端按已保存线路判定能力锁定：已持有线路即锁定，草稿中新增线路同样不可再切换能力
+  const persistedHasRoutes = model?.options.some((option) => option.routes.length > 0) ?? false;
+  const capabilityLocked = persistedHasRoutes || draft.options.some((option) => option.routes.length > 0);
   const boundIds = draftBoundChannelModelIds(draft);
   const available = snapshot.channelModels.filter((cm) => {
     if (cm.capability !== draft.capability || !cm.enabled) return false;
@@ -817,28 +953,141 @@ export function PublicModelSheet({
   const entries = effectiveDraftOptions(draft, snapshot);
   const defaultKey = entries[0]?.option.key ?? null;
 
-  const update = (mutate: (prev: PublicModelDraft) => PublicModelDraft) => {
-    setDraft((prev) => mutate(prev));
-    setError(null);
+  const clearFieldError = (predicate: (error: PublicModelFieldError) => boolean) => {
+    setFieldError((prev) => (prev && predicate(prev) ? null : prev));
   };
+
+  const modelError = (field: PublicModelFieldName) =>
+    fieldError?.scope === "model" && fieldError.field === field ? fieldError.message : null;
+  const modelErrorProps = (field: PublicModelFieldName) => {
+    const message = modelError(field);
+    return {
+      "aria-invalid": message ? true : undefined,
+      "aria-describedby": message ? `${MODEL_FIELD_IDS[field]}-error` : undefined,
+    };
+  };
+
+  const updateModelField = (field: "code" | "name" | "description", value: string) => {
+    setDraft((prev) => ({ ...prev, [field]: value }));
+    setActionError(null);
+    clearFieldError((error) => error.scope === "model" && error.field === field);
+  };
+
   const updateOption = (optionKey: string, patch: Partial<PublicOptionDraft>) => {
-    update((prev) => ({
+    setDraft((prev) => ({
       ...prev,
       options: prev.options.map((option) => (option.key === optionKey ? { ...option, ...patch } : option)),
     }));
+    setActionError(null);
+    setFieldError((prev) => {
+      if (!prev || prev.scope === "model" || prev.optionKey !== optionKey) return prev;
+      if (prev.scope === "option") {
+        if (patch.name !== undefined && prev.field === "name") return null;
+        if (patch.description !== undefined && prev.field === "description") return null;
+        if (patch.tagsText !== undefined && prev.field === "tags") return null;
+        if (patch.sortOrder !== undefined && prev.field === "sortOrder") return null;
+        if (patch.routes !== undefined && prev.field === "routes") return null;
+      }
+      if (prev.scope === "routeAdd" && patch.routes !== undefined) return null;
+      return prev;
+    });
   };
+
   const addOption = () => {
-    update((prev) => {
+    setDraft((prev) => {
       const maxOrder = prev.options.reduce((max, option) => {
         const value = Number(option.sortOrder);
         return Number.isFinite(value) ? Math.max(max, value) : max;
       }, 0);
       return { ...prev, options: [...prev.options, newPublicOptionDraft(Math.floor(maxOrder) + 1)] };
     });
+    setActionError(null);
   };
+
   const removeOption = (optionKey: string) => {
-    update((prev) => ({ ...prev, options: prev.options.filter((option) => option.key !== optionKey) }));
+    setDraft((prev) => ({ ...prev, options: prev.options.filter((option) => option.key !== optionKey) }));
+    setActionError(null);
+    clearFieldError((error) => error.scope !== "model" && error.optionKey === optionKey);
   };
+
+  const selectCm = (optionKey: string, cmId: string) => {
+    setSelectedCmByOption((prev) => ({ ...prev, [optionKey]: cmId }));
+    setActionError(null);
+    clearFieldError((error) => error.scope === "routeAdd" && error.optionKey === optionKey);
+  };
+
+  const failField = (error: PublicModelFieldError) => {
+    setActionError(null);
+    setFieldError(error);
+    let target: string;
+    switch (error.scope) {
+      case "model":
+        target = MODEL_FIELD_IDS[error.field];
+        break;
+      case "option":
+        target =
+          error.field === "routes"
+            ? `model-option-${error.optionKey}-add-route`
+            : optionFieldId(error.optionKey, error.field);
+        break;
+      case "route":
+        target =
+          error.field === "duplicate"
+            ? routeCardId(error.routeKey)
+            : `${routeCardId(error.routeKey)}-${error.field}`;
+        break;
+      case "routeAdd":
+        target = `model-option-${error.optionKey}-cm-select`;
+        break;
+    }
+    if (!document.getElementById(target) && error.scope === "route") {
+      target = routeCardId(error.routeKey);
+    }
+    focusField(target);
+  };
+
+  const errorOfIssue = (located: PublicModelValidationLocation): PublicModelFieldError => {
+    const { issue, optionIndex, routeIndex } = located;
+    const message = validationMessage(t, issue);
+    const code = issue.code;
+    if (code === "public.code_invalid") return { scope: "model", field: "code", message };
+    if (code === "public.capability_invalid") {
+      return { scope: "model", field: "capability", message };
+    }
+    if (code === "public.description_too_long") {
+      return { scope: "model", field: "description", message };
+    }
+    if (code.startsWith("public.")) return { scope: "model", field: "name", message };
+    const option = optionIndex !== null ? draft.options[optionIndex] : undefined;
+    if (!option) return { scope: "model", field: "name", message };
+    if (code === "route.required") {
+      return { scope: "option", optionKey: option.key, field: "routes", message };
+    }
+    if (code.startsWith("route.")) {
+      const route = routeIndex !== null ? option.routes[routeIndex] : undefined;
+      if (!route) {
+        return { scope: "option", optionKey: option.key, field: "routes", message };
+      }
+      const field: PublicRouteErrorField =
+        code === "route.priority_invalid"
+          ? "priority"
+          : code === "route.weight_invalid"
+            ? "weight"
+            : "duplicate";
+      return { scope: "route", optionKey: option.key, routeKey: route.key, field, message };
+    }
+    if (code === "option.description_too_long") {
+      return { scope: "option", optionKey: option.key, field: "description", message };
+    }
+    if (code === "option.tags_too_many" || code === "option.tag_too_long") {
+      return { scope: "option", optionKey: option.key, field: "tags", message };
+    }
+    if (code === "option.sort_invalid") {
+      return { scope: "option", optionKey: option.key, field: "sortOrder", message };
+    }
+    return { scope: "option", optionKey: option.key, field: "name", message };
+  };
+
   const addRoute = (optionKey: string) => {
     const option = draft.options.find((item) => item.key === optionKey);
     if (!option) return;
@@ -849,11 +1098,23 @@ export function PublicModelSheet({
     if (!cmId) return;
     const cm = channelModelById(snapshot, cmId);
     if (!cm || cm.capability !== draft.capability) {
-      setError(String(t("admin.channels.publicModelSheet.capabilityMismatchError")));
+      setActionError(null);
+      setFieldError({
+        scope: "routeAdd",
+        optionKey,
+        message: String(t("admin.channels.publicModelSheet.capabilityMismatchError")),
+      });
+      focusField(`model-option-${optionKey}-cm-select`);
       return;
     }
     if (draftBoundChannelModelIds(draft).has(cmId)) {
-      setError(String(t("admin.channels.publicModelSheet.routeDuplicateError")));
+      setActionError(null);
+      setFieldError({
+        scope: "routeAdd",
+        optionKey,
+        message: String(t("admin.channels.publicModelSheet.routeDuplicateError")),
+      });
+      focusField(`model-option-${optionKey}-cm-select`);
       return;
     }
     const priority = option.routes.length
@@ -868,12 +1129,13 @@ export function PublicModelSheet({
       routes: [...option.routes, newPublicRouteDraft(cmId, priority)],
     });
   };
+
   const updateRoute = (
     optionKey: string,
     routeKey: string,
     patch: Partial<PublicRouteDraft>,
   ) => {
-    update((prev) => ({
+    setDraft((prev) => ({
       ...prev,
       options: prev.options.map((option) =>
         option.key === optionKey
@@ -886,9 +1148,19 @@ export function PublicModelSheet({
           : option,
       ),
     }));
+    setActionError(null);
+    setFieldError((prev) => {
+      if (prev?.scope !== "route" || prev.optionKey !== optionKey || prev.routeKey !== routeKey) {
+        return prev;
+      }
+      if (patch.priority !== undefined && prev.field === "priority") return null;
+      if (patch.weight !== undefined && prev.field === "weight") return null;
+      return prev;
+    });
   };
+
   const removeRoute = (optionKey: string, routeKey: string) => {
-    update((prev) => ({
+    setDraft((prev) => ({
       ...prev,
       options: prev.options.map((option) =>
         option.key === optionKey
@@ -896,6 +1168,12 @@ export function PublicModelSheet({
           : option,
       ),
     }));
+    setActionError(null);
+    setFieldError((prev) =>
+      prev?.scope === "route" && prev.optionKey === optionKey && prev.routeKey === routeKey
+        ? null
+        : prev,
+    );
   };
 
   const handleSave = async () => {
@@ -903,27 +1181,36 @@ export function PublicModelSheet({
     const code = normalizePublicModelCode(draft.code);
     if (!isEdit) {
       if (!code) {
-        setError(String(t("admin.channels.publicModelSheet.codeRequired")));
+        failField({
+          scope: "model",
+          field: "code",
+          message: String(t("admin.channels.publicModelSheet.codeRequired")),
+        });
         return;
       }
       const codeIssue = validatePublicModelCode(code);
       if (codeIssue) {
-        setError(validationMessage(t, codeIssue));
+        failField({ scope: "model", field: "code", message: validationMessage(t, codeIssue) });
         return;
       }
     }
     const input = buildPublicModelWriteInput(draft);
     if (!input.name) {
-      setError(String(t("admin.channels.publicModelSheet.nameRequired")));
+      failField({
+        scope: "model",
+        field: "name",
+        message: String(t("admin.channels.publicModelSheet.nameRequired")),
+      });
       return;
     }
-    const issue = validatePublicModelFields(input);
-    if (issue) {
-      setError(validationMessage(t, issue));
+    const located = validatePublicModelFieldsWithLocation(input);
+    if (located) {
+      failField(errorOfIssue(located));
       return;
     }
     setSaving(true);
-    setError(null);
+    setActionError(null);
+    setFieldError(null);
     try {
       if (isEdit && draft.id) {
         await adminApi.updatePublicModel(draft.id, {
@@ -951,7 +1238,7 @@ export function PublicModelSheet({
         onCreated(result.publicModel);
       }
     } catch (err) {
-      setError(adminErrorMessage(err));
+      setActionError(adminErrorMessage(err));
       await refreshAfterWriteConflict(err, onSnapshotChanged);
     } finally {
       setSaving(false);
@@ -961,7 +1248,7 @@ export function PublicModelSheet({
   const handleDelete = async () => {
     if (!draft.id || deleting) return;
     setDeleting(true);
-    setError(null);
+    setActionError(null);
     try {
       await adminApi.deletePublicModel(draft.id);
       setConfirmDeleteOpen(false);
@@ -976,7 +1263,7 @@ export function PublicModelSheet({
       onOpenChange(false);
     } catch (err) {
       setConfirmDeleteOpen(false);
-      setError(adminErrorMessage(err));
+      setActionError(adminErrorMessage(err));
       await refreshAfterWriteConflict(err, onSnapshotChanged);
     } finally {
       setDeleting(false);
@@ -1023,7 +1310,7 @@ export function PublicModelSheet({
             </SheetDescription>
           </SheetHeader>
 
-          <SheetErrorSlot error={error} />
+          <SheetErrorSlot error={actionError} />
 
           <div className="scrollbar-ui scrollbar-ui-stable min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <DrawerSection
@@ -1043,11 +1330,13 @@ export function PublicModelSheet({
                     disabled={isEdit}
                     placeholder={String(t("admin.channels.publicModelSheet.codePlaceholder"))}
                     autoComplete="off"
+                    {...modelErrorProps("code")}
                     onChange={(event) => {
                       const value = event.target.value;
-                      if (!isEdit) update((prev) => ({ ...prev, code: value }));
+                      if (!isEdit) updateModelField("code", value);
                     }}
                   />
+                  <AdminFieldError id="model-code-error" message={modelError("code")} />
                   <FormHint className="mt-1">
                     {isEdit
                       ? t("admin.channels.publicModelSheet.codeHintEdit")
@@ -1064,11 +1353,13 @@ export function PublicModelSheet({
                     value={draft.name}
                     placeholder={String(t("admin.channels.publicModelSheet.namePlaceholder"))}
                     autoComplete="off"
+                    {...modelErrorProps("name")}
                     onChange={(event) => {
                       const value = event.target.value;
-                      update((prev) => ({ ...prev, name: value }));
+                      updateModelField("name", value);
                     }}
                   />
+                  <AdminFieldError id="model-name-error" message={modelError("name")} />
                 </div>
                 <div className="min-w-0">
                   <FieldLabel htmlFor="model-capability">
@@ -1079,13 +1370,16 @@ export function PublicModelSheet({
                     disabled={capabilityLocked}
                     onValueChange={(value) => {
                       if (!isChannelCapability(value)) return;
-                      update((prev) => ({ ...prev, capability: value }));
+                      setDraft((prev) => ({ ...prev, capability: value }));
+                      setActionError(null);
+                      clearFieldError((error) => error.scope === "model" && error.field === "capability");
                     }}
                   >
                     <SelectTrigger
                       id="model-capability"
                       className="w-full text-xs"
                       aria-label={String(t("admin.channels.publicModelSheet.capabilityLabel"))}
+                      {...modelErrorProps("capability")}
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -1097,6 +1391,7 @@ export function PublicModelSheet({
                       ))}
                     </SelectContent>
                   </Select>
+                  <AdminFieldError id="model-capability-error" message={modelError("capability")} />
                   <FormHint className="mt-1">{t("admin.channels.publicModelSheet.capabilityHint")}</FormHint>
                 </div>
                 <div className="min-w-0">
@@ -1108,7 +1403,10 @@ export function PublicModelSheet({
                       id="model-enabled"
                       checked={draft.enabled}
                       aria-label={String(t("admin.channels.publicModelSheet.enabledAria"))}
-                      onCheckedChange={(checked) => update((prev) => ({ ...prev, enabled: checked }))}
+                      onCheckedChange={(checked) => {
+                        setDraft((prev) => ({ ...prev, enabled: checked }));
+                        setActionError(null);
+                      }}
                     />
                     <span className="text-xs text-muted-foreground">
                       {draft.enabled
@@ -1128,11 +1426,13 @@ export function PublicModelSheet({
                     value={draft.description}
                     placeholder={String(t("admin.channels.publicModelSheet.descriptionPlaceholder"))}
                     autoComplete="off"
+                    {...modelErrorProps("description")}
                     onChange={(event) => {
                       const value = event.target.value;
-                      update((prev) => ({ ...prev, description: value }));
+                      updateModelField("description", value);
                     }}
                   />
+                  <AdminFieldError id="model-description-error" message={modelError("description")} />
                 </div>
               </div>
             </DrawerSection>
@@ -1161,6 +1461,21 @@ export function PublicModelSheet({
                       )
                         ? selectedCmByOption[option.key]
                         : (available[0]?.id ?? "");
+                      const optionError =
+                        fieldError?.scope === "option" && fieldError.optionKey === option.key
+                          ? { field: fieldError.field, message: fieldError.message }
+                          : null;
+                      const routeErrors: Record<string, OptionCardRouteError> = {};
+                      if (fieldError?.scope === "route" && fieldError.optionKey === option.key) {
+                        routeErrors[fieldError.routeKey] = {
+                          field: fieldError.field,
+                          message: fieldError.message,
+                        };
+                      }
+                      const routeAddError =
+                        fieldError?.scope === "routeAdd" && fieldError.optionKey === option.key
+                          ? fieldError.message
+                          : null;
                       return (
                         <OptionCard
                           key={option.key}
@@ -1170,9 +1485,10 @@ export function PublicModelSheet({
                           isDefault={option.key === defaultKey}
                           available={available}
                           selectedCmId={selectedCmId}
-                          onSelectCm={(cmId) =>
-                            setSelectedCmByOption((prev) => ({ ...prev, [option.key]: cmId }))
-                          }
+                          optionError={optionError}
+                          routeErrors={routeErrors}
+                          routeAddError={routeAddError}
+                          onSelectCm={(cmId) => selectCm(option.key, cmId)}
                           onUpdate={(patch) => updateOption(option.key, patch)}
                           onRemove={() => removeOption(option.key)}
                           onAddRoute={() => addRoute(option.key)}
@@ -1213,7 +1529,7 @@ export function PublicModelSheet({
                 className="text-destructive hover:text-destructive"
                 disabled={busy}
                 onClick={() => {
-                  setError(null);
+                  setActionError(null);
                   setConfirmDeleteOpen(true);
                 }}
               >

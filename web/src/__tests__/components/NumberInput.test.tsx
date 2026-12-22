@@ -165,6 +165,96 @@ describe("NumberInput", () => {
     // 聚焦期间外部改值（联动滑杆等）→ 草稿放弃，跟随外部值
     fireEvent.click(screen.getByRole("button", { name: "external" }));
     expect(input.value).toBe("2.5");
+
+    // 属主采纳本次上报后立刻外部改值（同一事件循环）→ 不能把外部值误判为归一化回写
+    fireEvent.change(input, { target: { value: "3" } });
+    expect(input.value).toBe("3");
+    fireEvent.click(screen.getByRole("button", { name: "external" }));
+    expect(input.value).toBe("2.5");
+  });
+
+  it("clears the owner-response wait when the owner ignores an emission", () => {
+    function Harness() {
+      const [value, setValue] = useState<number | null>(1);
+      return (
+        <>
+          <NumberInput aria-label="Amount" value={value} controls={false} onChange={() => undefined} />
+          <button type="button" onClick={() => setValue(3)}>external</button>
+        </>
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: "5" } });
+    expect(input.value).toBe("5");
+    fireEvent.click(screen.getByRole("button", { name: "external" }));
+    expect(input.value).toBe("3");
+  });
+
+  it("keeps the typed draft when the owner normalizes the emitted value (clamp)", () => {
+    const onChange = vi.fn();
+    function Harness() {
+      const [value, setValue] = useState<number | null>(5);
+      return (
+        <NumberInput
+          aria-label="Amount"
+          value={value}
+          min={0}
+          max={10}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next === null ? null : Math.min(Math.max(next, 0), 10));
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: "15" } });
+    expect(onChange).toHaveBeenLastCalledWith(15);
+    // 属主夹取回写 10 属于本次上报的归一化，不得抹掉正在输入的 "15"
+    expect(input.value).toBe("15");
+
+    fireEvent.blur(input);
+    expect(input.value).toBe("10");
+  });
+
+  it("keeps non-numeric draft while the owner falls back to a default", async () => {
+    const onChange = vi.fn();
+    function Harness() {
+      const [value, setValue] = useState<number | null>(2);
+      return (
+        <>
+          <NumberInput
+            aria-label="Amount"
+            value={value}
+            controls={false}
+            onChange={(next) => {
+              onChange(next);
+              setValue(next ?? 7);
+            }}
+          />
+          <button type="button" onClick={() => setValue(9)}>external</button>
+        </>
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: "abc" } });
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(input.value).toBe("abc");
+
+    fireEvent.blur(input);
+    expect(input.value).toBe("7");
+
+    fireEvent.change(input, { target: { value: "x" } });
+    expect(input.value).toBe("x");
+    await Promise.resolve();
+    fireEvent.click(screen.getByRole("button", { name: "external" }));
+    expect(input.value).toBe("9");
   });
 
   it("selects the whole value on focus when requested", () => {

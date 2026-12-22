@@ -17,7 +17,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 
 import { adminApi, adminErrorMessage } from "../api";
-import { formatAuditUtcDateTime, formatCount, toAuditUtcIso } from "../format";
+import {
+  type AuditUtcDateRange,
+  formatAuditUtcDateTime,
+  formatCount,
+  toAuditUtcDateRangeIso,
+} from "../format";
 import { useAdminListSearch } from "../hooks/use-admin-list-search";
 import { useAdminPagination } from "../hooks/use-admin-pagination";
 import type { AdminAuditAction, AdminAuditTargetType } from "../types";
@@ -28,7 +33,7 @@ import { AdminListPagination } from "./AdminListPagination";
 import { AdminListSearchField } from "./AdminListSearchField";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AdminRefreshButton } from "./AdminRefreshButton";
-import { UtcDateTimePicker } from "./UtcDateTimePicker";
+import { UtcDateRangePicker } from "./UtcDateRangePicker";
 
 type ActionFilter = "all" | AdminAuditAction;
 type TargetTypeFilter = "all" | AdminAuditTargetType;
@@ -73,8 +78,7 @@ export function AdminAuditLogsPage() {
 
   const [actionFilter, setActionFilter] = useState<ActionFilter>("all");
   const [targetTypeFilter, setTargetTypeFilter] = useState<TargetTypeFilter>("all");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [dateRange, setDateRange] = useState<AuditUtcDateRange>({});
   const { page, setPage, pageSize, changePageSize, resetPage, clampPage } = useAdminPagination();
   const [detailId, setDetailId] = useState<number | null>(null);
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -88,9 +92,8 @@ export function AdminAuditLogsPage() {
     active: searchActive,
   } = useAdminListSearch({ onCommit: handleSearchCommit });
 
-  // 非法日期不进入 queryKey，避免产生不同缓存条目；字段值仍保留在输入框中就地提示。
-  const queryFrom = toAuditUtcIso(from);
-  const queryTo = toAuditUtcIso(to);
+  // 日期范围转换为半开区间 UTC ISO 边界：from 为开始日零点，to 为结束日次日零点（结束日期含当天）。
+  const { from: queryFrom, to: queryTo } = toAuditUtcDateRangeIso(dateRange);
   const query = useQuery({
     queryKey: [
       "admin",
@@ -135,8 +138,7 @@ export function AdminAuditLogsPage() {
     resetSearch();
     setActionFilter("all");
     setTargetTypeFilter("all");
-    setFrom("");
-    setTo("");
+    setDateRange({});
     resetPage();
   };
 
@@ -218,23 +220,12 @@ export function AdminAuditLogsPage() {
             </SelectContent>
           </Select>
 
-          <UtcDateTimePicker
-            value={from}
-            onChange={(value) => {
-              setFrom(value);
+          <UtcDateRangePicker
+            value={dateRange}
+            onChange={(range) => {
+              setDateRange(range);
               setPage(1);
             }}
-            label={t("admin.audit.fromFilter")}
-            placeholder={t("admin.audit.fromPlaceholder")}
-          />
-          <UtcDateTimePicker
-            value={to}
-            onChange={(value) => {
-              setTo(value);
-              setPage(1);
-            }}
-            label={t("admin.audit.toFilter")}
-            placeholder={t("admin.audit.toPlaceholder")}
           />
 
           {hasActiveFilters && (

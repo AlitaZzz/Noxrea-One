@@ -197,7 +197,6 @@ export const adminChannelUpdateSchema = z.object({
 });
 
 export const adminCatalogSelectionSchema = z.object({
-  protocols: z.record(z.string(), z.string()).optional(),
   add: z.array(
     z.object({
       key: z.string(),

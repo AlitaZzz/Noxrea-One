@@ -130,7 +130,13 @@ beforeEach(() => {
     byStatus: { pending: 0, processing: 0, completed: 0, failed: 0, cancelled: 0 },
     failureCodes: [],
   });
-  mocks.getTaskDetail.mockResolvedValue({ id: "task-1", marker: "task" });
+  mocks.getTaskDetail.mockResolvedValue({
+    id: "task-1",
+    marker: "task",
+    upstreamRequests: [
+      { attemptIndex: 0, method: "POST", url: "https://up.test/v1/images/generations", body: { size: "2048x1152" } },
+    ],
+  });
   mocks.listPromptTemplates.mockResolvedValue({ groups: [], templates: [] });
   mocks.createPromptTemplate.mockResolvedValue({ template: { id: "custom" } });
   mocks.updatePromptTemplate.mockResolvedValue({ template: { id: "reverse" } });
@@ -675,9 +681,16 @@ describe("生成任务只读路由", () => {
     const ok = await request("/api/admin/tasks/task-1");
     expect(ok.res.status).toBe(200);
     expect(mocks.getTaskDetail).toHaveBeenLastCalledWith("task-1");
+    expect(ok.res.headers.get("cache-control")).toBe("no-store");
     expect(ok.body).toEqual({
       code: 200,
-      data: { id: "task-1", marker: "task" },
+      data: {
+        id: "task-1",
+        marker: "task",
+        upstreamRequests: [
+          { attemptIndex: 0, method: "POST", url: "https://up.test/v1/images/generations", body: { size: "2048x1152" } },
+        ],
+      },
       msg: "success",
     });
 

@@ -2,13 +2,20 @@
  * 管理后台「渠道与模型」前后端共享契约（specs/platform/admin-channels-models.md 规则 3、4、8）。
  * 只包含常量、类型、规范化、校验、能力交集、映射覆盖与请求预览等纯函数，不依赖任何运行环境。
  */
-import type { ModelCapability } from "./model-config";
+import { isRecord } from "./object";
 
 // ── 能力与界面元数据 ──
 
 /** 能力值域（界面展示顺序：图片 / 视频 / 文本） */
 export const MODEL_CAPABILITIES = ["image", "video", "text"] as const;
-export type ChannelCapability = ModelCapability;
+export type ChannelCapability = (typeof MODEL_CAPABILITIES)[number];
+export type ModelCapability = ChannelCapability;
+
+/** 掩码 apiKey：保留前 4 后 4 位，中间用等长 * 填充，保持原始长度；短于等于 8 位整体掩码 */
+export function maskApiKey(key: string): string {
+  if (!key || key.length <= 8) return "********";
+  return `${key.slice(0, 4)}${"*".repeat(key.length - 8)}${key.slice(-4)}`;
+}
 
 export function isChannelCapability(value: unknown): value is ChannelCapability {
   return typeof value === "string" && (MODEL_CAPABILITIES as readonly string[]).includes(value);
@@ -93,6 +100,8 @@ export interface PublicModelRecord {
 }
 
 export interface ChannelsSnapshot {
+  /** 当前生效的系统参考素材发送方式（与执行快照同一来源） */
+  systemRefDelivery: RefDeliveryKind;
   channels: ChannelRecord[];
   channelModels: ChannelModelRecord[];
   publicModels: PublicModelRecord[];
@@ -108,11 +117,19 @@ export type ParamFieldType =
   | "slider"
   | "switch"
   | "number"
+  | "text"
+  | "textarea"
   | "refImages"
   | "refVideos"
   | "refAudios";
 
 export type ParamFieldValue = string | number | boolean;
+
+/** 双语标签（zh / en） */
+export interface BilingualLabel {
+  zh: string;
+  en: string;
+}
 
 export interface ParamField {
   key: string;
@@ -124,6 +141,11 @@ export interface ParamField {
   max?: number;
   step?: number;
   unit?: string;
+  maxLength?: number;
+  /** 自定义字段的双语名称（内置字段不设置） */
+  labels?: BilingualLabel;
+  /** 自定义字段选项的双语名称，键为 String(option) */
+  optionLabels?: Record<string, BilingualLabel>;
   /** 由视频模式统一管理，仅用于上游映射，不出现在前台参数字段勾选与预设中 */
   managedByModes?: boolean;
 }
@@ -131,6 +153,39 @@ export interface ParamField {
 export interface ParamSchema {
   version: 1;
   fields: ParamField[];
+  /** 模型本地的自定义参数完整定义，按数组顺序作为默认展示顺序 */
+  customFields?: CustomParamField[];
+  /** 前台字段统一展示顺序（内置规范字段与本地自定义字段混排）；缺失时按默认顺序 */
+  fieldOrder?: string[];
+}
+
+// ── 自定义参数（模型本地完整定义） ──
+
+export const CUSTOM_PARAM_TYPES = ["select", "segmented", "switch", "number", "slider", "text", "textarea"] as const;
+export type CustomParamFieldType = (typeof CUSTOM_PARAM_TYPES)[number];
+
+export interface CustomParamOption {
+  value: string | number;
+  labelZh?: string;
+  labelEn?: string;
+}
+
+export interface CustomParamField {
+  key: string;
+  labelZh: string;
+  labelEn: string;
+  type: CustomParamFieldType;
+  options?: CustomParamOption[];
+  default: ParamFieldValue;
+  maxLength?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+}
+
+export function isCustomParamFieldType(value: unknown): value is CustomParamFieldType {
+  return typeof value === "string" && (CUSTOM_PARAM_TYPES as readonly string[]).includes(value);
 }
 
 // ── 视频模式 ──
@@ -291,16 +346,24 @@ export function defaultVideoBranchKind(modeKey: string, sourceKey: string): stri
 // ── 前台语义字段、预设与像素尺寸 ──
 
 /** 视频分辨率候选池：每个渠道模型在「前台能力」中勾选自己支持的档位（480p–2k）。 */
-export const VIDEO_RESOLUTION_OPTIONS = ["480p", "720p", "1080p", "2k"];
+const VIDEO_RESOLUTION_OPTIONS = ["480p", "720p", "1080p", "2k"];
 
 /** 图片分辨率候选池：每个渠道模型在「前台能力」中勾选自己支持的档位（1k–4k）。 */
-export const IMAGE_RESOLUTION_OPTIONS = ["1k", "2k", "4k"];
+const IMAGE_RESOLUTION_OPTIONS = ["1k", "2k", "4k"];
+
+/** 图片自动尺寸特殊值：仅用于图片 ratio，不参与数字比例 / 像素 / 画布计算，请求构建时原样透传。 */
+export const IMAGE_AUTO_RATIO = "auto";
+
+/** 是否为图片自动尺寸值（严格小写字面量）。 */
+export function isImageAutoRatio(value: unknown): boolean {
+  return value === IMAGE_AUTO_RATIO;
+}
 
 export const CANONICAL_FIELDS: Record<ChannelCapability, readonly ParamField[]> = {
   image: [
     { key: "quality", label: "质量", type: "segmented", options: ["auto", "high", "medium", "low"], default: "auto" },
     { key: "resolution", label: "清晰度", type: "select", options: [...IMAGE_RESOLUTION_OPTIONS], default: "1k" },
-    { key: "ratio", label: "画幅比例", type: "select", options: ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"], default: "9:16" },
+    { key: "ratio", label: "画幅比例", type: "select", options: [IMAGE_AUTO_RATIO, "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"], default: "9:16" },
     { key: "n", label: "生成数量", type: "segmented", options: [1, 2, 4], default: 1 },
     { key: "refImages", label: "参考图", type: "refImages" },
   ],
@@ -330,7 +393,7 @@ export function canonicalField(capability: ChannelCapability, key: string): Para
   return (CANONICAL_FIELDS[capability] ?? []).find((f) => f.key === key) ?? null;
 }
 
-export function canonicalFieldDefault(capability: ChannelCapability, key: string): ParamFieldValue | undefined {
+function canonicalFieldDefault(capability: ChannelCapability, key: string): ParamFieldValue | undefined {
   return canonicalField(capability, key)?.default;
 }
 
@@ -347,7 +410,7 @@ export const SCHEMA_PRESETS: Record<string, SchemaPresetDefinition> = {
   text_chat: { label: "文本 · 对话", capability: "text", keys: ["temperature", "maxTokens", "stream"] },
 };
 
-export const PIXEL_SIZE_TABLE: Record<string, string> = {
+const PIXEL_SIZE_TABLE: Record<string, string> = {
   "1:1|1k": "1024x1024", "1:1|2k": "2048x2048", "1:1|4k": "2880x2880",
   "3:2|1k": "1536x1024", "3:2|2k": "2048x1360", "3:2|4k": "3520x2336",
   "2:3|1k": "1024x1536", "2:3|2k": "1360x2048", "2:3|4k": "2336x3520",
@@ -365,7 +428,7 @@ export const PIXEL_SIZE_TABLE: Record<string, string> = {
   "9:21|1k": "864x2016", "9:21|2k": "1152x2688", "9:21|4k": "1648x3840",
 };
 
-export const PIXEL_RATIO_ORDER: string[] = [...new Set(Object.keys(PIXEL_SIZE_TABLE).map((key) => key.split("|")[0]!))];
+const PIXEL_RATIO_ORDER: string[] = [...new Set(Object.keys(PIXEL_SIZE_TABLE).map((key) => key.split("|")[0]!))];
 
 /** 视频默认前台能力选项：比例与分辨率候选池（管理员按上游模型实际支持取消勾选） */
 const DEFAULT_VIDEO_SCHEMA_OPTIONS = {
@@ -393,23 +456,59 @@ export function sameOption(a: unknown, b: unknown): boolean {
   return String(a) === String(b);
 }
 
-export function parsePixelSize(value: unknown): { width: number; height: number } | null {
+function parsePixelSize(value: unknown): { width: number; height: number } | null {
   const m = String(value ?? "").match(/^(\d+)x(\d+)$/i);
   return m ? { width: Number(m[1]), height: Number(m[2]) } : null;
 }
 
+function greatestCommonDivisor(a: number, b: number): number {
+  let x = a;
+  let y = b;
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+
+/** 行业惯用画幅名称：数值等价但名称并非数学最简比例，规范化统一保留惯用写法 */
+const RATIO_DISPLAY_LABELS: Record<string, string> = {
+  "7:3": "21:9",
+  "3:7": "9:21",
+};
+
+/** 正数数字比例规范化为标准画幅名称（4:2 → 2:1、42:18 → 21:9）；auto 等特殊值返回空串。 */
 export function normalizeRatioKey(value: unknown): string {
   const raw = String(value ?? "").trim().replace(/：/g, ":");
   const m = raw.match(/^(\d+):(\d+)$/);
-  if (!m || Number(m[1]) <= 0 || Number(m[2]) <= 0) return "";
-  return `${Number(m[1])}:${Number(m[2])}`;
+  if (!m) return "";
+  const width = Number(m[1]);
+  const height = Number(m[2]);
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return "";
+  const divisor = greatestCommonDivisor(width, height);
+  const reduced = `${width / divisor}:${height / divisor}`;
+  return RATIO_DISPLAY_LABELS[reduced] ?? reduced;
+}
+
+/** 是否为 normalizeRatioKey 产出的规范比例写法（拒绝空串、auto、带空白或未约分写法） */
+function isCanonicalRatioKey(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const canonical = normalizeRatioKey(value);
+  return canonical !== "" && canonical === value;
+}
+
+/** 像素表比例列 key：数字比例统一为最简形式，非数字值（auto 等）保持原样以参与完整性检查 */
+function pixelRatioKey(ratio: unknown): string {
+  return normalizeRatioKey(ratio) || String(ratio ?? "");
 }
 
 export function suggestPixelDimensions(resolution: unknown, ratio: unknown): { width: number; height: number } {
-  const key = `${String(ratio)}|${String(resolution ?? "").toLowerCase()}`;
+  const canonicalRatio = normalizeRatioKey(ratio);
+  const key = `${canonicalRatio || String(ratio)}|${String(resolution ?? "").toLowerCase()}`;
   const known = parsePixelSize(PIXEL_SIZE_TABLE[key]);
   if (known) return known;
-  const m = String(ratio ?? "").match(/^(\d+):(\d+)$/);
+  const m = canonicalRatio.match(/^(\d+):(\d+)$/);
   if (!m) return { width: 0, height: 0 };
   const rw = Number(m[1]);
   const rh = Number(m[2]);
@@ -429,7 +528,7 @@ export function suggestPixelDimensions(resolution: unknown, ratio: unknown): { w
 }
 
 /** 比例与分辨率由每个渠道模型自己勾选，预设只决定包含哪些字段，不预置固定选项。 */
-export const SCHEMA_OPTION_SELECTION_KEYS: ReadonlySet<string> = new Set(["ratio", "resolution"]);
+const SCHEMA_OPTION_SELECTION_KEYS: ReadonlySet<string> = new Set(["ratio", "resolution"]);
 
 export function schemaFieldSeed(capability: ChannelCapability, key: string): ParamField | null {
   const canonical = canonicalField(capability, key);
@@ -456,10 +555,14 @@ export function schemaFromPreset(presetKey: string, overrides: Record<string, Pa
 }
 
 export function schemaPresetKeyFor(schema: ParamSchema | null | undefined, capability: ChannelCapability): string {
+  if ((schema?.customFields ?? []).length > 0) return "custom";
   const current = JSON.stringify(schema?.fields ?? []);
+  const currentOrder = storedSchemaFieldOrder(schema);
   for (const [key, preset] of Object.entries(SCHEMA_PRESETS)) {
     if (preset.capability !== capability) continue;
-    if (JSON.stringify(schemaFromPreset(key).fields) === current) return key;
+    if (JSON.stringify(schemaFromPreset(key).fields) !== current) continue;
+    if (currentOrder.length !== preset.keys.length) continue;
+    if (currentOrder.every((fieldKey, index) => fieldKey === preset.keys[index])) return key;
   }
   return "custom";
 }
@@ -468,26 +571,86 @@ export function schemaFieldByKey(schema: ParamSchema | null | undefined, key: st
   return (schema?.fields ?? []).find((f) => f.key === key) ?? null;
 }
 
+/** 已存储 schema 的生效 key 顺序：显式 fieldOrder 中仍启用的 key 在前，其余按内置字段与本地自定义字段顺序补齐。 */
+function storedSchemaFieldOrder(schema: ParamSchema | null | undefined): string[] {
+  const fallback: string[] = [];
+  const addFallback = (key: unknown) => {
+    if (typeof key === "string" && key && !fallback.includes(key)) fallback.push(key);
+  };
+  for (const field of Array.isArray(schema?.fields) ? schema!.fields : []) addFallback(field?.key);
+  for (const custom of Array.isArray(schema?.customFields) ? schema!.customFields! : []) addFallback(custom?.key);
+  const enabled = new Set(fallback);
+  const out: string[] = [];
+  if (Array.isArray(schema?.fieldOrder)) {
+    for (const key of schema.fieldOrder) {
+      if (typeof key === "string" && enabled.has(key) && !out.includes(key)) out.push(key);
+    }
+  }
+  for (const key of fallback) {
+    if (!out.includes(key)) out.push(key);
+  }
+  return out;
+}
+
 export function withPreservedSchemaSelections(nextSchema: ParamSchema, previousSchema: ParamSchema | null | undefined): ParamSchema {
   for (const key of SCHEMA_OPTION_SELECTION_KEYS) {
     const previous = schemaFieldByKey(previousSchema, key);
     const next = schemaFieldByKey(nextSchema, key);
     if (!previous || !next || !Array.isArray(previous.options) || !previous.options.length) continue;
-    next.options = cloneData(previous.options);
-    if (previous.default !== undefined && previous.options.some((o) => sameOption(o, previous.default))) next.default = previous.default;
+    const options = cloneData(previous.options);
+    next.options = options;
+    if (previous.default !== undefined) {
+      const matched = options.find((option) => sameOption(option, previous.default));
+      if (matched !== undefined) next.default = matched;
+    }
+  }
+  // 切换内置预设时保留当前模型本地的自定义字段完整定义
+  const customFields = previousSchema?.customFields;
+  if (customFields && customFields.length > 0) nextSchema.customFields = cloneData(customFields);
+  else delete nextSchema.customFields;
+  if (previousSchema) {
+    // 保留仍启用字段（内置与自定义混排）的原相对顺序，新预设新增字段按预设顺序追加到末尾
+    const nextFieldKeys = nextSchema.fields.map((field) => field.key);
+    const enabled = new Set<string>([
+      ...nextFieldKeys,
+      ...(nextSchema.customFields ?? []).map((custom) => custom.key),
+    ]);
+    const order: string[] = [];
+    const seen = new Set<string>();
+    for (const key of storedSchemaFieldOrder(previousSchema)) {
+      if (enabled.has(key) && !seen.has(key)) {
+        seen.add(key);
+        order.push(key);
+      }
+    }
+    for (const key of nextFieldKeys) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        order.push(key);
+      }
+    }
+    nextSchema.fieldOrder = order;
   }
   return nextSchema;
 }
 
-export function schemaOptionSuggestions(canonical: ParamField): (string | number)[] {
+export function schemaOptionSuggestions(canonical: ParamField, capability: ChannelCapability): (string | number)[] {
   const base = Array.isArray(canonical.options) ? canonical.options.slice() : [];
-  if (canonical.key === "ratio") return uniqueValues([...base, ...PIXEL_RATIO_ORDER]);
+  if (canonical.key === "ratio" && capability === "image") {
+    const numeric = base.filter((o) => !isImageAutoRatio(o));
+    const auto = base.filter((o) => isImageAutoRatio(o));
+    return uniqueValues([...auto, ...numeric, ...PIXEL_RATIO_ORDER]);
+  }
   return uniqueValues(base);
 }
 
 /** 勾选后的选项按候选池顺序排列（自定义值保持添加顺序），前台选项顺序不随点击先后变化 */
-export function sortSchemaOptionValues(canonical: ParamField, selected: readonly (string | number)[]): (string | number)[] {
-  const order = schemaOptionSuggestions(canonical);
+export function sortSchemaOptionValues(
+  canonical: ParamField,
+  selected: readonly (string | number)[],
+  capability: ChannelCapability,
+): (string | number)[] {
+  const order = schemaOptionSuggestions(canonical, capability);
   const rank = (value: string | number) => {
     const index = order.findIndex((o) => sameOption(o, value));
     return index < 0 ? order.length : index;
@@ -498,11 +661,14 @@ export function sortSchemaOptionValues(canonical: ParamField, selected: readonly
     .map((item) => item.value);
 }
 
-/** 图片默认前台能力：完整候选池（全部比例 × 1k/2k/4k），管理员按上游模型实际支持取消勾选 */
+/** 图片默认前台能力：完整候选池（全部数字比例 × 1k/2k/4k；auto 需管理员按渠道模型显式勾选） */
 function defaultImageSchemaOverrides(): Record<string, Partial<ParamField>> {
   const ratio = canonicalField("image", "ratio");
   return {
-    ratio: { options: ratio ? schemaOptionSuggestions(ratio) : [], default: "1:1" },
+    ratio: {
+      options: ratio ? schemaOptionSuggestions(ratio, "image").filter((o) => !isImageAutoRatio(o)) : [],
+      default: "1:1",
+    },
     resolution: { options: [...IMAGE_RESOLUTION_OPTIONS], default: "1k" },
   };
 }
@@ -521,16 +687,396 @@ export function defaultChannelSchema(capability: ChannelCapability, upstreamMode
   return schemaFromPreset(preset, defaultImageSchemaOverrides());
 }
 
+// ── 自定义参数（模型本地）校验、归一化与生效 schema 物化 ──
+
+export const CUSTOM_PARAM_KEY_PATTERN = /^[a-z][a-zA-Z0-9_]{0,39}$/;
+const CUSTOM_PARAM_LABEL_MAX = 32;
+const CUSTOM_PARAM_OPTION_COUNT_MAX = 50;
+const CUSTOM_PARAM_OPTION_STRING_MAX = 64;
+const CUSTOM_PARAM_OPTION_INT_MAX = 2147483647;
+const CUSTOM_PARAM_TEXT_MAX_LENGTH = 8192;
+const CUSTOM_PARAM_UNIT_MAX = 16;
+
+const UNSAFE_PATH_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "prototype", "constructor"]);
+
+const CUSTOM_PARAM_RESERVED_KEYS: ReadonlySet<string> = new Set([
+  ...MODEL_CAPABILITIES.flatMap((capability) => (CANONICAL_FIELDS[capability] ?? []).map((field) => field.key)),
+  "model",
+  "prompt",
+  "messages",
+  "content",
+  ...UNSAFE_PATH_SEGMENTS,
+]);
+
+export interface CustomParamFieldInputLike {
+  key?: unknown;
+  labelZh?: unknown;
+  labelEn?: unknown;
+  type?: unknown;
+  options?: unknown;
+  default?: unknown;
+  maxLength?: unknown;
+  min?: unknown;
+  max?: unknown;
+  step?: unknown;
+  unit?: unknown;
+}
+
+type CustomParamFieldTypeConfig = Pick<CustomParamField, "default" | "options" | "maxLength" | "min" | "max" | "step" | "unit">;
+
+interface ParsedCustomParamConfig {
+  config?: CustomParamFieldTypeConfig;
+  issues: ValidationIssue[];
+}
+
+function characterLength(value: string): number {
+  return Array.from(value).length;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function customParamFieldDisplayName(input: CustomParamFieldInputLike): string {
+  const labelZh = typeof input.labelZh === "string" ? input.labelZh.trim() : "";
+  const labelEn = typeof input.labelEn === "string" ? input.labelEn.trim() : "";
+  const key = typeof input.key === "string" ? input.key.trim() : "";
+  return labelZh || labelEn || key || "?";
+}
+
+interface ParsedCustomParamField {
+  definition?: CustomParamField;
+  issues: ValidationIssue[];
+}
+
+/** 单次完成自定义字段的 key/标签校验、类型配置解析与归一化（校验、归一化与读取共用） */
+function parseCustomParamFieldDefinition(input: CustomParamFieldInputLike): ParsedCustomParamField {
+  const issues: ValidationIssue[] = [];
+  const key = typeof input.key === "string" ? input.key.trim() : "";
+  if (!key || !CUSTOM_PARAM_KEY_PATTERN.test(key)) issues.push(issue("custom_param.key_invalid"));
+  else if (CUSTOM_PARAM_RESERVED_KEYS.has(key)) issues.push(issue("custom_param.key_reserved"));
+  const labelZh = typeof input.labelZh === "string" ? input.labelZh.trim() : "";
+  const labelEn = typeof input.labelEn === "string" ? input.labelEn.trim() : "";
+  if (!labelZh || characterLength(labelZh) > CUSTOM_PARAM_LABEL_MAX) {
+    issues.push(issue("custom_param.label_invalid", { field: "labelZh" }));
+  }
+  if (!labelEn || characterLength(labelEn) > CUSTOM_PARAM_LABEL_MAX) {
+    issues.push(issue("custom_param.label_invalid", { field: "labelEn" }));
+  }
+  if (!isCustomParamFieldType(input.type)) {
+    issues.push(issue("param.type_invalid", { field: customParamFieldDisplayName(input) }));
+    return { issues };
+  }
+  const type = input.type;
+  const parsed = parseCustomParamTypeConfig(type, input);
+  issues.push(...parsed.issues);
+  const config = parsed.config;
+  if (issues.length || !config) return { issues };
+  const base = { key, labelZh, labelEn };
+  if (type === "select" || type === "segmented") {
+    return { issues, definition: { ...base, type, options: config.options ?? [], default: config.default } };
+  }
+  if (type === "number" || type === "slider") {
+    return {
+      issues,
+      definition: {
+        ...base,
+        type,
+        default: config.default,
+        min: config.min,
+        max: config.max,
+        step: config.step,
+        ...(config.unit !== undefined ? { unit: config.unit } : {}),
+      },
+    };
+  }
+  if (type === "text" || type === "textarea") {
+    return { issues, definition: { ...base, type, maxLength: config.maxLength, default: config.default } };
+  }
+  return { issues, definition: { ...base, type, default: config.default } };
+}
+
+/** 校验单个模型本地自定义字段；返回全部可定位问题（空数组表示通过）。 */
+export function validateCustomParamField(input: CustomParamFieldInputLike): ValidationIssue[] {
+  return parseCustomParamFieldDefinition(input).issues;
+}
+
+/** 在已通过校验的前提下归一化本地自定义字段（trim 文本、按类型仅保留适用属性、默认值对齐实际选项值）。 */
+export function normalizeCustomParamField(input: CustomParamFieldInputLike): CustomParamField {
+  const { definition, issues } = parseCustomParamFieldDefinition(input);
+  if (!definition) throw new Error(`Invalid custom param field: ${issues[0]!.code}`);
+  return definition;
+}
+
+/** 读取已存 JSON 中的本地自定义字段：合法则返回归一化结果，旧全局绑定格式或非法条目返回 null（读取时忽略）。 */
+export function parseCustomParamField(raw: unknown): CustomParamField | null {
+  if (!isRecord(raw)) return null;
+  return parseCustomParamFieldDefinition(raw as CustomParamFieldInputLike).definition ?? null;
+}
+
+function parseCustomParamTypeConfig(
+  type: CustomParamFieldType,
+  input: CustomParamFieldInputLike,
+): ParsedCustomParamConfig {
+  const field = customParamFieldDisplayName(input);
+  if (type === "select" || type === "segmented") {
+    const rawOptions = input.options;
+    if (!Array.isArray(rawOptions) || rawOptions.length === 0) {
+      return { issues: [issue("param.options_empty", { field })] };
+    }
+    if (rawOptions.length > CUSTOM_PARAM_OPTION_COUNT_MAX) {
+      return { issues: [issue("param.options_invalid", { field })] };
+    }
+    const options: CustomParamOption[] = [];
+    let valueKind: "string" | "number" | null = null;
+    for (let i = 0; i < rawOptions.length; i += 1) {
+      const item = rawOptions[i];
+      if (!isRecord(item)) return { issues: [issue("param.options_invalid", { field, index: i })] };
+      const rawValue = item.value;
+      let value: string | number;
+      if (typeof rawValue === "string") {
+        if (valueKind === "number") return { issues: [issue("param.options_invalid", { field, index: i })] };
+        valueKind = "string";
+        const trimmed = rawValue.trim();
+        if (!trimmed || characterLength(trimmed) > CUSTOM_PARAM_OPTION_STRING_MAX || UNSAFE_PATH_SEGMENTS.has(trimmed)) {
+          return { issues: [issue("param.options_invalid", { field, index: i })] };
+        }
+        value = trimmed;
+      } else if (typeof rawValue === "number") {
+        if (valueKind === "string") return { issues: [issue("param.options_invalid", { field, index: i })] };
+        valueKind = "number";
+        if (!Number.isSafeInteger(rawValue) || rawValue < 1 || rawValue > CUSTOM_PARAM_OPTION_INT_MAX) {
+          return { issues: [issue("param.options_invalid", { field, index: i })] };
+        }
+        value = rawValue;
+      } else {
+        return { issues: [issue("param.options_invalid", { field, index: i })] };
+      }
+      const rawZh = item.labelZh;
+      const rawEn = item.labelEn;
+      if (rawZh !== undefined && rawZh !== null && typeof rawZh !== "string") {
+        return { issues: [issue("custom_param.option_label_invalid", { position: i + 1, index: i, field: "labelZh" })] };
+      }
+      if (rawEn !== undefined && rawEn !== null && typeof rawEn !== "string") {
+        return { issues: [issue("custom_param.option_label_invalid", { position: i + 1, index: i, field: "labelEn" })] };
+      }
+      const labelZh = typeof rawZh === "string" ? rawZh.trim() : "";
+      const labelEn = typeof rawEn === "string" ? rawEn.trim() : "";
+      if (labelZh || labelEn) {
+        if (!labelZh || characterLength(labelZh) > CUSTOM_PARAM_LABEL_MAX) {
+          return { issues: [issue("custom_param.option_label_invalid", { position: i + 1, index: i, field: "labelZh" })] };
+        }
+        if (!labelEn || characterLength(labelEn) > CUSTOM_PARAM_LABEL_MAX) {
+          return { issues: [issue("custom_param.option_label_invalid", { position: i + 1, index: i, field: "labelEn" })] };
+        }
+        options.push({ value, labelZh, labelEn });
+      } else {
+        options.push({ value });
+      }
+    }
+    const seen = new Set<string>();
+    for (let i = 0; i < options.length; i += 1) {
+      const key = String(options[i]!.value);
+      if (seen.has(key)) return { issues: [issue("param.options_duplicate", { field, index: i })] };
+      seen.add(key);
+    }
+    if (input.default === undefined || input.default === null) {
+      return { issues: [issue("param.default_invalid", { field })] };
+    }
+    const wanted = typeof input.default === "string" ? input.default.trim() : input.default;
+    const matched = options.find((option) => sameOption(option.value, wanted));
+    if (!matched) return { issues: [issue("param.default_invalid", { field })] };
+    return { config: { options, default: matched.value }, issues: [] };
+  }
+  if (type === "switch") {
+    if (typeof input.default !== "boolean") return { issues: [issue("param.default_invalid", { field })] };
+    return { config: { default: input.default }, issues: [] };
+  }
+  if (type === "number" || type === "slider") {
+    const issues: ValidationIssue[] = [];
+    if (
+      !isFiniteNumber(input.min) ||
+      !isFiniteNumber(input.max) ||
+      !isFiniteNumber(input.default) ||
+      input.min > input.max ||
+      input.default < input.min ||
+      input.default > input.max
+    ) {
+      issues.push(issue("param.range_invalid", { field }));
+    }
+    if (!isFiniteNumber(input.step) || input.step <= 0) issues.push(issue("param.step_invalid", { field }));
+    let unit: string | undefined;
+    if (input.unit !== undefined) {
+      if (typeof input.unit !== "string") {
+        issues.push(issue("param.schema_invalid", { field }));
+      } else {
+        const trimmed = input.unit.trim();
+        if (!trimmed || characterLength(trimmed) > CUSTOM_PARAM_UNIT_MAX) {
+          issues.push(issue("param.schema_invalid", { field }));
+        } else {
+          unit = trimmed;
+        }
+      }
+    }
+    if (issues.length) return { issues };
+    return {
+      config: {
+        default: input.default as number,
+        min: input.min as number,
+        max: input.max as number,
+        step: input.step as number,
+        ...(unit !== undefined ? { unit } : {}),
+      },
+      issues,
+    };
+  }
+  if (type === "text" || type === "textarea") {
+    if (
+      typeof input.maxLength !== "number" ||
+      !Number.isInteger(input.maxLength) ||
+      input.maxLength < 1 ||
+      input.maxLength > CUSTOM_PARAM_TEXT_MAX_LENGTH
+    ) {
+      return { issues: [issue("custom_param.max_length_invalid", { field: "maxLength" })] };
+    }
+    if (typeof input.default !== "string" || characterLength(input.default) > input.maxLength) {
+      return { issues: [issue("param.default_invalid", { field })] };
+    }
+    return { config: { maxLength: input.maxLength, default: input.default }, issues: [] };
+  }
+  return { issues: [issue("param.type_invalid", { field })] };
+}
+
+interface MaterializedSchemaParts {
+  fallbackOrder: string[];
+  byKey: Map<string, ParamField>;
+}
+
+/** 本地自定义字段 → 完整 ParamField（标签取双语定义，选项标签按实际选项值建立映射） */
+function customParamFieldToParamField(definition: CustomParamField): ParamField {
+  const field: ParamField = {
+    key: definition.key,
+    label: definition.labelZh,
+    labels: { zh: definition.labelZh, en: definition.labelEn },
+    type: definition.type,
+    default: definition.default,
+  };
+  if (definition.type === "select" || definition.type === "segmented") {
+    const options = definition.options ?? [];
+    field.options = options.map((option) => option.value);
+    const optionLabels: Record<string, BilingualLabel> = {};
+    for (const option of options) {
+      // 校验保证选项标签成对存在且非空，未配置标签时两者均为 undefined
+      if (option.labelZh === undefined || option.labelEn === undefined) continue;
+      optionLabels[String(option.value)] = { zh: option.labelZh, en: option.labelEn };
+    }
+    if (Object.keys(optionLabels).length > 0) field.optionLabels = optionLabels;
+  } else if (definition.type === "number" || definition.type === "slider") {
+    field.min = definition.min;
+    field.max = definition.max;
+    field.step = definition.step;
+    if (definition.unit !== undefined) field.unit = definition.unit;
+  } else if (definition.type === "text" || definition.type === "textarea") {
+    field.maxLength = definition.maxLength;
+  }
+  return field;
+}
+
+function materializeSchemaParts(
+  capability: ChannelCapability,
+  schema: ParamSchema | null | undefined,
+): MaterializedSchemaParts {
+  const rawBaseFields = schema && Array.isArray(schema.fields)
+    ? schema.fields
+    : defaultChannelSchema(capability).fields;
+  const byKey = new Map<string, ParamField>();
+  const fallbackOrder: string[] = [];
+  for (const raw of rawBaseFields) {
+    if (!raw || typeof raw.key !== "string" || byKey.has(raw.key)) continue;
+    byKey.set(raw.key, cloneData(raw));
+    fallbackOrder.push(raw.key);
+  }
+  const rawCustomFields = Array.isArray(schema?.customFields) ? schema!.customFields! : [];
+  for (const raw of rawCustomFields) {
+    const definition = parseCustomParamField(raw);
+    if (!definition || byKey.has(definition.key)) continue;
+    byKey.set(definition.key, customParamFieldToParamField(definition));
+    fallbackOrder.push(definition.key);
+  }
+  return { fallbackOrder, byKey };
+}
+
+/** 计算生效顺序：显式 fieldOrder 中仍启用的 key 在前（丢弃未知、未启用与重复项），未列出的按默认顺序补到末尾。 */
+function applySchemaFieldOrder(fallbackOrder: readonly string[], explicit: unknown): string[] {
+  const enabled = new Set(fallbackOrder);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(explicit)) {
+    for (const key of explicit) {
+      if (typeof key !== "string" || !enabled.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  for (const key of fallbackOrder) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+/** 当前 schema 的生效字段 key 顺序（与 materializeParamSchema 输出一致，受 fieldOrder 控制）。 */
+export function effectiveParamSchemaFieldOrder(
+  capability: ChannelCapability,
+  schema: ParamSchema | null | undefined,
+): string[] {
+  const parts = materializeSchemaParts(capability, schema);
+  return applySchemaFieldOrder(parts.fallbackOrder, schema?.fieldOrder);
+}
+
+/**
+ * 生效 schema 物化：按 fieldOrder 输出有序 fields（仅在字段顺序与集合内生效，缺失时内置字段在前、本地自定义字段按 customFields 数组顺序在后）。
+ * 结果不包含 customFields 定义、fieldOrder 与全局定义元数据。
+ */
+export function materializeParamSchema(
+  capability: ChannelCapability,
+  schema: ParamSchema | null | undefined,
+): ParamSchema {
+  const parts = materializeSchemaParts(capability, schema);
+  const order = applySchemaFieldOrder(parts.fallbackOrder, schema?.fieldOrder);
+  return {
+    version: 1,
+    fields: order.map((key) => parts.byKey.get(key)!).filter(Boolean),
+  };
+}
+
+/** 按当前界面语言解析字段名称：自定义字段优先数据标签，缺失回落既有 i18n 约定 */
+export function localizedFieldLabel(field: Pick<ParamField, "label" | "labels">, locale: string): string {
+  const key = String(locale || "").toLowerCase().startsWith("en") ? "en" : "zh";
+  return field.labels?.[key] || field.label;
+}
+
+/** 按当前界面语言解析选项标签；无自定义双语标签时返回 undefined，由调用方沿用既有回退 */
+export function localizedOptionLabel(field: Pick<ParamField, "optionLabels">, option: unknown, locale: string): string | undefined {
+  const key = String(locale || "").toLowerCase().startsWith("en") ? "en" : "zh";
+  const labels = field.optionLabels;
+  if (!labels) return undefined;
+  const optionKey = String(option);
+  if (!Object.prototype.hasOwnProperty.call(labels, optionKey)) return undefined;
+  return labels[optionKey]?.[key] || undefined;
+}
+
 // ── 参考素材发送方式 ──
 
-/** 演示系统设置为「签名 URL」；模型可逐类覆盖 */
-export const SYSTEM_REF_DELIVERY = "signed-url";
 export type RefKind = "image" | "video" | "audio";
 export type RefDeliveryChoice = "inherit" | "url" | "base64";
+/** 实际发送方式（系统设置 storage.upstream_ref_delivery 的取值域） */
+export type RefDeliveryKind = "signed-url" | "base64";
 export type RefDelivery = Record<RefKind, RefDeliveryChoice>;
 export const REF_KINDS: readonly RefKind[] = ["image", "video", "audio"];
 export const REF_KIND_LABELS: Record<RefKind, string> = { image: "参考图片", video: "参考视频", audio: "参考音频" };
-export const REF_DELIVERY_SHORT_LABELS: Record<string, string> = { "signed-url": "URL", base64: "Base64" };
+export const REF_DELIVERY_SHORT_LABELS: Record<RefDeliveryKind, string> = { "signed-url": "URL", base64: "Base64" };
 
 export function defaultRefDelivery(): RefDelivery {
   return { image: "inherit", video: "inherit", audio: "inherit" };
@@ -546,10 +1092,13 @@ export function normalizeRefDelivery(value: unknown): RefDelivery {
   return out;
 }
 
-export function refDeliveryKind(value: RefDeliveryChoice | undefined): string {
+function refDeliveryKind(
+  value: RefDeliveryChoice | undefined,
+  systemDefault: RefDeliveryKind,
+): RefDeliveryKind {
   if (value === "url") return "signed-url";
   if (value === "base64") return "base64";
-  return SYSTEM_REF_DELIVERY;
+  return systemDefault;
 }
 
 export function refDeliveryKindsFor(capability: ChannelCapability): RefKind[] {
@@ -614,7 +1163,7 @@ export const PROTOCOL_CATALOG: readonly ProtocolDefinition[] = [
     referenceLayout: "field",
     summary: "OpenAI Videos 兼容接口：请求体走字段映射；上游直接返回产物即同步完成，返回任务 ID 时再按异步轮询地址查询。",
     endpoints: [
-      { key: "video.generations", label: "视频生成", default: "/videos", fill: true },
+      { key: "video.generations", label: "视频生成", default: "/videos/generations", fill: true },
       { key: "video.poll", label: "视频异步轮询（可选）", default: "/tasks/{task_id}", fill: false, hint: "仅当上游返回任务 ID 时调用；留空使用协议默认 /tasks/{task_id}。" },
     ],
   },
@@ -686,15 +1235,7 @@ export function normalizeProtocolId(protocol: string | null | undefined, capabil
   return defaultProtocolForCapability(capability ?? "image");
 }
 
-export function defaultCatalogProtocols(): Record<ChannelCapability, string> {
-  return {
-    image: defaultProtocolForCapability("image"),
-    video: defaultProtocolForCapability("video"),
-    text: defaultProtocolForCapability("text"),
-  };
-}
-
-export function protocolName(protocol: string | null | undefined): string {
+function protocolName(protocol: string | null | undefined): string {
   const found = protocolById(protocol);
   return found ? found.label : String(protocol || "—");
 }
@@ -771,7 +1312,7 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
         ...base,
         mappings: [
           baseMapping("ratio", "size", { sizeMode: "pixels", sizeTable: {} }),
-          baseMapping("resolution", ""),
+          baseMapping("resolution", "resolution"),
           baseMapping("quality", "quality"),
           baseMapping("n", "n"),
           baseMapping("refImages", "image_urls", { kind: "array" }),
@@ -893,26 +1434,33 @@ export function normalizeExecutionConfig(
 // ── 上游目录能力启发式 ──
 
 const VIDEO_MODEL_KEYWORDS = [
-  "sora", "veo", "kling", "seedance", "seaweed", "hailuo", "minimax-video", "runway", "gen-3", "gen-4",
+  "video", "sora", "veo", "kling", "seedance", "seaweed", "hailuo", "minimax-video", "runway", "gen-3", "gen-4",
   "pika", "luma-ray", "vidu", "pixverse", "cogvideo", "mochi", "ltx", "framepack", "skyreels",
   "hunyuan-video", "t2v", "i2v", "kf2v", "s2v", "vace", "grok-imagine-video", "jimeng-video", "marey",
 ] as const;
 
 const IMAGE_MODEL_KEYWORDS = [
-  "image", "dall-e", "flux", "seedream", "seededit", "nano-banana", "ideogram", "midjourney", "recraft",
+  "image", "dall-e", "dalle", "flux", "seedream", "seededit", "banana", "ideogram", "midjourney", "recraft",
   "stable-diffusion", "sdxl", "kolors", "hunyuan-image", "hunyuan-dit", "wanx", "t2i", "cogview",
   "qwen-image", "step-1x", "imagen", "luma-photon", "playground", "krea", "hidream", "auraflow",
   "z-image", "chroma", "lumina", "sana", "pixart", "grok-imagine-image",
 ] as const;
 
+function normalizeModelKeyForMatch(key: string): string {
+  return String(key || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 /**
- * 上游目录条目能力启发式（小写匹配，先 video 再 image 否则 text）。
+ * 上游目录条目能力启发式（小写并将分隔符归一为 `-`，先 video 再 image 否则 text）。
  * 仅用于选择器筛选与默认能力，不约束加入后可编辑的能力。
  */
 export function inferCapabilityFromModelKey(key: string): ChannelCapability {
-  const lower = String(key || "").toLowerCase();
-  if (VIDEO_MODEL_KEYWORDS.some((kw) => lower.includes(kw))) return "video";
-  if (lower.startsWith("sd-") || IMAGE_MODEL_KEYWORDS.some((kw) => lower.includes(kw))) return "image";
+  const normalized = normalizeModelKeyForMatch(key);
+  if (VIDEO_MODEL_KEYWORDS.some((kw) => normalized.includes(kw))) return "video";
+  if (normalized.startsWith("sd-") || IMAGE_MODEL_KEYWORDS.some((kw) => normalized.includes(kw))) return "image";
   return "text";
 }
 
@@ -964,9 +1512,30 @@ export function routeEffective(
   return Boolean(route.enabled && option.enabled && cm.enabled && channel?.enabled);
 }
 
+/** 用户可用线路（规则 12/D8）：生效线路且渠道模型协议 status === "live" */
+function routeUserAvailable(
+  route: ExecutionRouteRecord,
+  capability: ChannelCapability,
+  option: Pick<ModelOptionRecord, "enabled">,
+  graph: ChannelsGraph,
+): boolean {
+  if (!routeEffective(route, capability, option, graph)) return false;
+  const cm = channelModelById(graph, route.channelModelId);
+  return protocolById(cm?.protocol)?.status === "live";
+}
+
+/** 选项内用户可用线路（进入用户目录与调度的候选集合） */
+export function userAvailableRoutesOfOption(
+  option: Pick<ModelOptionRecord, "enabled" | "routes">,
+  capability: ChannelCapability,
+  graph: ChannelsGraph,
+): ExecutionRouteRecord[] {
+  return (option.routes ?? []).filter((route) => routeUserAvailable(route, capability, option, graph));
+}
+
 export const OPTION_DESC_MAX = 80;
-export const OPTION_TAG_MAX_COUNT = 4;
-export const OPTION_TAG_MAX_LENGTH = 8;
+const OPTION_TAG_MAX_COUNT = 4;
+const OPTION_TAG_MAX_LENGTH = 8;
 export const CATALOG_BULK_CONFIRM_THRESHOLD = 20;
 export const CHANNEL_CATALOG_MAX_ENTRIES = 2000;
 
@@ -1098,9 +1667,11 @@ export function channelCapabilityOf(
   cm: Pick<ChannelModelRecord, "capability" | "paramSchema" | "videoModes" | "upstreamModelKey"> | null | undefined,
 ): { schema: ParamSchema; videoModes: VideoModes | null } {
   const capability = cm?.capability ?? "image";
-  const schema = cm && cm.paramSchema && Array.isArray(cm.paramSchema.fields)
+  const rawSchema = cm && cm.paramSchema && Array.isArray(cm.paramSchema.fields)
     ? cm.paramSchema
     : defaultChannelSchema(capability, cm?.upstreamModelKey);
+  // 返回实时物化的生效 schema（含本地自定义字段）；需要原始草稿时直接读取 cm.paramSchema
+  const schema = materializeParamSchema(capability, rawSchema);
   const videoModes = capability === "video" ? normalizeVideoModes(cm?.videoModes) : null;
   return { schema, videoModes };
 }
@@ -1119,15 +1690,32 @@ export function intersectCapabilitySchema(sources: readonly CapabilitySource[]):
     const parts = sources.map((s) => schemaFieldByKey(s.schema, base.key));
     if (parts.some((p) => !p)) continue;
     const resolved = parts as ParamField[];
+    // 本地自定义字段不再保证同 key 同类型：跨来源类型不一致时弃用该字段
+    if (resolved.some((p) => p.type !== base.type)) continue;
     if (base.type === "select" || base.type === "segmented") {
       const lists = resolved.map((p) => (Array.isArray(p.options) ? p.options : []));
       const common = lists[0]!.filter((value) => lists.every((arr) => arr.some((o) => sameOption(o, value))));
       if (!common.length) continue;
       const defaults = resolved.map((p) => p.default);
-      const fallback = defaults.every((d) => sameOption(d, defaults[0])) && common.some((o) => sameOption(o, defaults[0]))
-        ? defaults[0]!
-        : (common.some((o) => sameOption(o, base.default)) ? base.default! : common[0]!);
-      fields.push({ ...cloneData(base), options: cloneData(common), default: cloneData(fallback) });
+      const sameDefaults = defaults.every((d) => sameOption(d, defaults[0]));
+      const fallback = (sameDefaults ? common.find((o) => sameOption(o, defaults[0])) : undefined)
+        ?? common.find((o) => sameOption(o, base.default))
+        ?? common[0]!;
+      const next = { ...cloneData(base), options: cloneData(common), default: cloneData(fallback) };
+      if (base.optionLabels) {
+        const optionLabels: Record<string, BilingualLabel> = {};
+        for (const option of common) {
+          const optionKey = String(option);
+          if (Object.prototype.hasOwnProperty.call(base.optionLabels, optionKey)) {
+            optionLabels[optionKey] = cloneData(base.optionLabels[optionKey]!);
+          }
+        }
+        if (Object.keys(optionLabels).length > 0) next.optionLabels = optionLabels;
+        else delete next.optionLabels;
+      } else {
+        delete next.optionLabels;
+      }
+      fields.push(next);
     } else if (base.type === "slider" || base.type === "number") {
       const nums = resolved.map((p) => ({ min: Number(p.min), max: Number(p.max), step: Number(p.step), default: Number(p.default) }));
       if (nums.some((n) => ![n.min, n.max, n.step, n.default].every(Number.isFinite))) continue;
@@ -1144,6 +1732,22 @@ export function intersectCapabilitySchema(sources: readonly CapabilitySource[]):
     } else if (base.type === "switch") {
       const sameDefault = resolved.every((p) => Boolean(p.default) === Boolean(resolved[0]!.default));
       fields.push({ ...cloneData(base), default: sameDefault ? Boolean(resolved[0]!.default) : false });
+    } else if (base.type === "text" || base.type === "textarea") {
+      // 文本类字段取各来源最小 maxLength；默认值优先首个来源，超出交集上限时按来源顺序取首个合法默认值，均超出则按字符截断
+      const lengths = resolved
+        .map((p) => p.maxLength)
+        .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+      const maxLength = lengths.length ? Math.min(...lengths) : undefined;
+      const next = cloneData(base);
+      if (maxLength !== undefined) next.maxLength = maxLength;
+      else delete next.maxLength;
+      if (maxLength !== undefined && typeof next.default === "string" && characterLength(next.default) > maxLength) {
+        const fit = resolved.find(
+          (p) => typeof p.default === "string" && characterLength(p.default) <= maxLength,
+        );
+        next.default = fit ? fit.default : Array.from(next.default).slice(0, maxLength).join("");
+      }
+      fields.push(next);
     } else {
       fields.push(cloneData(base));
     }
@@ -1239,7 +1843,7 @@ export function optionCapabilityReport(
 
 // ── 映射覆盖 ──
 
-export function branchHasTarget(branch: VideoModeBranch | null | undefined): boolean {
+function branchHasTarget(branch: VideoModeBranch | null | undefined): boolean {
   if (!branch) return false;
   if (branch.kind === "pair") return Array.isArray(branch.pair) && branch.pair.some(Boolean);
   return Boolean(branch.target);
@@ -1255,13 +1859,13 @@ export function mappingHasTarget(m: ExecutionMapping | null | undefined): boolea
   return Boolean(m.target);
 }
 
-export function mappingHasTargetForMode(m: ExecutionMapping | null | undefined, modeKey: string): boolean {
+function mappingHasTargetForMode(m: ExecutionMapping | null | undefined, modeKey: string): boolean {
   if (!m) return false;
   if (m.kind === "byVideoMode") return branchHasTarget(m.byVideoMode?.[modeKey]);
   return mappingHasTarget(m);
 }
 
-export function consumedSourcesOf(cm: Pick<ChannelModelRecord, "executionConfig"> | null | undefined): Set<string> {
+function consumedSourcesOf(cm: Pick<ChannelModelRecord, "executionConfig"> | null | undefined): Set<string> {
   const set = new Set<string>();
   for (const m of cm?.executionConfig?.mappings ?? []) {
     if (mappingHasTarget(m)) set.add(m.source);
@@ -1283,14 +1887,21 @@ export interface MappingCoverage {
 /** 参数映射覆盖检查：基础字段 + 视频模型已声明模式各自所需的素材映射分支 */
 export function mappingCoverage(
   cm: Pick<ChannelModelRecord, "capability" | "executionConfig"> | null | undefined,
-  schemaFields: readonly Pick<ParamField, "key" | "label">[] | null | undefined,
+  schemaFields: readonly Pick<ParamField, "key" | "label" | "labels">[] | null | undefined,
   videoModeKeys?: readonly string[],
+  locale = "zh",
 ): MappingCoverage {
   const consumed = consumedSourcesOf(cm);
   const missing: MappingCoverageItem[] = [];
+  // 映射覆盖只统计内置规范字段；本地自定义字段按 key 顶层原样透传，不产生映射缺项
+  const canonicalKeys = cm
+    ? new Set((CANONICAL_FIELDS[cm.capability] ?? []).map((f) => f.key))
+    : new Set(MODEL_CAPABILITIES.flatMap((cap) => (CANONICAL_FIELDS[cap] ?? []).map((f) => f.key)));
   for (const f of schemaFields ?? []) {
+    if (!canonicalKeys.has(f.key)) continue;
     if (consumed.has(f.key)) continue;
-    missing.push({ key: f.key, label: `${f.label || f.key} (${f.key})` });
+    const label = localizedFieldLabel(f, locale);
+    missing.push({ key: f.key, label: `${label || f.key} (${f.key})` });
   }
   if (cm && cm.capability === "video" && Array.isArray(videoModeKeys)) {
     const mappings = cm.executionConfig?.mappings ?? [];
@@ -1308,11 +1919,14 @@ export function mappingCoverage(
 }
 
 /** 渠道模型映射覆盖：按其自身开放的前台字段与视频模式检查，不依赖绑定的对外模型 */
-export function coverageForChannelModel(cm: Pick<ChannelModelRecord, "capability" | "executionConfig" | "paramSchema" | "videoModes" | "upstreamModelKey"> | null | undefined): MappingCoverage {
+export function coverageForChannelModel(
+  cm: Pick<ChannelModelRecord, "capability" | "executionConfig" | "paramSchema" | "videoModes" | "upstreamModelKey"> | null | undefined,
+  locale = "zh",
+): MappingCoverage {
   const cap = channelCapabilityOf(cm);
   const fields = cap.schema?.fields ?? [];
   const videoModeKeys = cm?.capability === "video" ? (cap.videoModes?.supported ?? []) : undefined;
-  return mappingCoverage(cm, fields, videoModeKeys);
+  return mappingCoverage(cm, fields, videoModeKeys, locale);
 }
 
 export function executionTemplateLabel(protocol: string | null | undefined, capability: ChannelCapability, upstreamModelKey: string): string {
@@ -1362,7 +1976,7 @@ export function draftVideoModes(draft: { capability?: ChannelCapability | null; 
   return vm;
 }
 
-export function draftSchemaField(
+function draftSchemaField(
   draft: { paramSchema?: ParamSchema | null },
   key: string,
 ): ParamField | null {
@@ -1442,7 +2056,7 @@ export function ensureByVideoModeBranch(mapping: ExecutionMapping, sourceKey: st
   return mapping.byVideoMode[modeKey]!;
 }
 
-export function mappedValueFor(mapping: { valueMap?: Record<string, string> } | null | undefined, value: unknown): unknown {
+function mappedValueFor(mapping: { valueMap?: Record<string, string> } | null | undefined, value: unknown): unknown {
   const map = mapping?.valueMap;
   if (!map) return value;
   const key = String(value);
@@ -1451,12 +2065,12 @@ export function mappedValueFor(mapping: { valueMap?: Record<string, string> } | 
 }
 
 export function pixelSizeFor(mapping: ExecutionMapping | null | undefined, resolution: unknown, ratio: unknown): SizeCell | null {
-  return mapping?.sizeTable?.[String(resolution)]?.[String(ratio)] ?? null;
+  return mapping?.sizeTable?.[String(resolution)]?.[pixelRatioKey(ratio)] ?? null;
 }
 
 export function hasPixelCell(mapping: ExecutionMapping | null | undefined, resolution: unknown, ratio: unknown): boolean {
   const row = mapping?.sizeTable?.[String(resolution)];
-  return Boolean(row && typeof row === "object" && Object.prototype.hasOwnProperty.call(row, String(ratio)));
+  return Boolean(row && typeof row === "object" && Object.prototype.hasOwnProperty.call(row, pixelRatioKey(ratio)));
 }
 
 export function ensurePixelTable(mapping: ExecutionMapping): SizeTable {
@@ -1467,7 +2081,7 @@ export function ensurePixelTable(mapping: ExecutionMapping): SizeTable {
 export function setPixelCell(mapping: ExecutionMapping, resolution: unknown, ratio: unknown, width: number, height: number): void {
   const table = ensurePixelTable(mapping);
   const res = String(resolution);
-  const key = String(ratio);
+  const key = pixelRatioKey(ratio);
   if (!table[res] || typeof table[res] !== "object") table[res] = {};
   table[res]![key] = { width, height };
 }
@@ -1475,7 +2089,7 @@ export function setPixelCell(mapping: ExecutionMapping, resolution: unknown, rat
 export function removePixelCell(mapping: ExecutionMapping, resolution: unknown, ratio: unknown): void {
   const table = ensurePixelTable(mapping);
   const res = String(resolution);
-  const key = String(ratio);
+  const key = pixelRatioKey(ratio);
   if (!table[res] || typeof table[res] !== "object") return;
   delete table[res]![key];
   if (!Object.keys(table[res]!).length) delete table[res];
@@ -1549,20 +2163,34 @@ export function appendContentItems(
   });
 }
 
-export function setNestedValue(obj: Record<string, unknown>, path: string, value: unknown): void {
-  const parts = String(path ?? "").split(".").map((s) => s.trim()).filter(Boolean);
-  if (!parts.length) return;
+function mappingPathParts(path: string): string[] {
+  return path.split(".").map((segment) => segment.trim()).filter(Boolean);
+}
+
+function isSafeMappingPath(path: string): boolean {
+  return mappingPathParts(path).every((segment) => !UNSAFE_PATH_SEGMENTS.has(segment));
+}
+
+function setNestedValue(obj: Record<string, unknown>, path: string, value: unknown): void {
+  const parts = mappingPathParts(String(path ?? ""));
+  if (!parts.length || parts.some((part) => UNSAFE_PATH_SEGMENTS.has(part))) return;
   let cur: Record<string, unknown> = obj;
   for (let i = 0; i < parts.length - 1; i += 1) {
     const key = parts[i]!;
-    const next = cur[key];
+    const own = Object.prototype.hasOwnProperty.call(cur, key);
+    const next = own ? cur[key] : undefined;
     if (!next || typeof next !== "object" || Array.isArray(next)) cur[key] = {};
     cur = cur[key] as Record<string, unknown>;
   }
-  cur[parts[parts.length - 1]!] = value;
+  Object.defineProperty(cur, parts[parts.length - 1]!, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
 }
 
-export function applyKindToBody(
+function applyKindToBody(
   body: Record<string, unknown>,
   target: string | null | undefined,
   kind: string,
@@ -1634,7 +2262,7 @@ function sampleRefValueForSource(sourceKey: string, count: number): string[] {
   return Array.from({ length: n }, (_, i) => `https://cdn.example.com/ref-${i + 1}.mp3`);
 }
 
-export function videoModeSampleCount(videoModes: VideoModes | null | undefined, modeKey: string, sourceKey: string): number {
+function videoModeSampleCount(videoModes: VideoModes | null | undefined, modeKey: string, sourceKey: string): number {
   const roles = videoModeRoles(modeKey).filter((r) => r.source === sourceKey);
   if (!roles.length) return 0;
   if (sourceKey !== "refImages") return 1;
@@ -1658,6 +2286,8 @@ export interface ChannelModelPreviewInput {
   constantsText?: string;
   /** 预览选中的视频模式（仅当在渠道模型开放的模式内时生效） */
   previewVideoMode?: string | null;
+  /** 当前生效的系统参考素材发送方式（快照中的 systemRefDelivery） */
+  systemRefDelivery: RefDeliveryKind;
 }
 
 export interface ChannelModelPreview {
@@ -1672,46 +2302,92 @@ export interface ChannelModelPreview {
   modelName: string;
 }
 
-export function buildChannelModelPreview(draft: ChannelModelPreviewInput): ChannelModelPreview {
-  const schema = draft.paramSchema || defaultChannelSchema(draft.capability, draft.upstreamModelKey);
-  const canonicalAll = CANONICAL_FIELDS[draft.capability] ?? [];
+export interface ChannelModelRequestBodyInput {
+  capability: ChannelCapability;
+  protocol: string;
+  upstreamModelKey: string;
+  paramSchema?: ParamSchema | null;
+  videoModes?: VideoModes | null;
+  executionConfig: ExecutionConfig;
+  /** 视频模式（仅 video；调用方传入已选定的有效模式） */
+  videoMode?: string | null;
+  /** 提示词 */
+  prompt: string;
+  /** 字段与素材源取值：字段 key → 值（素材源值为 URL 数组） */
+  values: Record<string, unknown>;
+  /** 固定字段对象；缺省取 executionConfig.constants */
+  constants?: Record<string, unknown>;
+}
+
+export interface ChannelModelRequestBody {
+  body: Record<string, unknown>;
+  warnings: string[];
+  /** 实际生效的视频模式（仅 video） */
+  videoMode: string | null;
+}
+
+/** 按执行配置把参数与素材源值编译为上游请求体（管理端预览与平台运行时共用） */
+export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput): ChannelModelRequestBody {
+  const schema = input.paramSchema || defaultChannelSchema(input.capability, input.upstreamModelKey);
+  const canonicalAll = CANONICAL_FIELDS[input.capability] ?? [];
   const managedKeys = new Set(canonicalAll.filter((c) => c.managedByModes).map((c) => c.key));
   const fields = (schema.fields ?? []).filter((f) => !managedKeys.has(f.key));
-  const values: Record<string, unknown> = {};
-  for (const f of fields) values[f.key] = sampleValueForField(f);
-  const videoModes = draft.capability === "video" ? draftVideoModes(draft) : null;
-  const modeKey = videoModes ? resolvePreviewVideoMode(videoModes, draft.previewVideoMode) : "";
-  if (videoModes && modeKey) {
-    values.videoMode = modeKey;
-    for (const sourceKey of videoModeSources(modeKey)) {
-      const count = videoModeSampleCount(videoModes, modeKey, sourceKey);
-      if (count > 0) values[sourceKey] = sampleRefValueForSource(sourceKey, count);
-    }
-  }
-  const prompt = draft.capability === "text" ? "用三句话介绍杭州的秋天。" : "一只在窗边打盹的橘猫，电影感光线";
-  const contentLayout = draft.capability === "video" && protocolReferenceLayout(draft.protocol) === "content";
+  const videoModes = input.capability === "video" ? draftVideoModes(input) : null;
+  const modeKey = videoModes ? resolvePreviewVideoMode(videoModes, input.videoMode) : "";
+  const values: Record<string, unknown> = { ...input.values };
+  if (videoModes && modeKey) values.videoMode = modeKey;
   const warnings: string[] = [];
   const body: Record<string, unknown> = {};
-  const constantsText = draft.constantsText ?? JSON.stringify(draft.executionConfig.constants ?? {}, null, 2);
-  if (constantsText.trim()) {
-    try {
-      const parsed: unknown = JSON.parse(constantsText);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) Object.assign(body, cloneData(parsed));
-      else warnings.push("固定字段必须是 JSON 对象。");
-    } catch {
-      warnings.push("固定字段 JSON 无法解析，预览已忽略。");
+  // 本地自定义参数：key 即上游请求体顶层字段名，原样透传；先写，后续 constants / 结构字段 / 内置映射可覆盖
+  for (const f of fields) {
+    if (!f.labels) continue;
+    const value = values[f.key];
+    if (value === undefined) continue;
+    if (UNSAFE_PATH_SEGMENTS.has(f.key)) continue;
+    Object.defineProperty(body, f.key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  const constants = input.constants ?? input.executionConfig.constants ?? {};
+  if (constants && typeof constants === "object" && !Array.isArray(constants)) {
+    for (const [key, value] of Object.entries(cloneData(constants) as Record<string, unknown>)) {
+      if (UNSAFE_PATH_SEGMENTS.has(key)) continue;
+      Object.defineProperty(body, key, { value, writable: true, enumerable: true, configurable: true });
     }
   }
-  body.model = draft.upstreamModelKey || "upstream-model";
-  if (draft.capability === "text") body.messages = [{ role: "user", content: prompt }];
-  else if (contentLayout) body.content = [{ type: "text", text: prompt }];
-  else body.prompt = prompt;
-  const mappings = draft.executionConfig.mappings ?? [];
-  const consumed = consumedSourcesOf({ executionConfig: draft.executionConfig });
+  body.model = input.upstreamModelKey || "upstream-model";
+  if (input.capability === "text") {
+    const textRefs = Array.isArray(values.refImages)
+      ? (values.refImages as unknown[]).filter((item): item is string => typeof item === "string" && item.length > 0)
+      : [];
+    if (textRefs.length > 0 && input.protocol === "openai-chat") {
+      body.messages = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: input.prompt },
+            ...textRefs.map((url) => ({ type: "image_url", image_url: { url } })),
+          ],
+        },
+      ];
+    } else {
+      body.messages = [{ role: "user", content: input.prompt }];
+    }
+  } else if (input.capability === "video" && protocolReferenceLayout(input.protocol) === "content") {
+    body.content = [{ type: "text", text: input.prompt }];
+  } else {
+    body.prompt = input.prompt;
+  }
+  const mappings = input.executionConfig.mappings ?? [];
+  const consumed = consumedSourcesOf({ executionConfig: input.executionConfig });
   for (const m of mappings) {
-    const field = fields.find((f) => f.key === m.source) ?? null;
-    const canonical = field ?? canonicalAll.find((c) => c.key === m.source) ?? null;
+    // 映射只服务内置规范字段；本地自定义参数不进入 mappings（顶层原样透传），其他非内置 source 直接忽略
+    const canonical = canonicalAll.find((c) => c.key === m.source) ?? null;
     if (!canonical) continue;
+    const field = fields.find((f) => f.key === m.source) ?? null;
     const isRefSource = m.source === "refImages" || m.source === "refVideos" || m.source === "refAudios";
     if (m.kind === "byVideoMode") {
       if (!videoModes || !modeKey) continue;
@@ -1720,6 +2396,8 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
       if (!branch || !branchHasTarget(branch)) continue;
       const branchKind = branch.kind ?? "array";
       const sourceValue = values[m.source];
+      // 本次未提供该素材源（如无参考图 / 无参考视频）：不下发任何映射字段
+      if (sourceValue === undefined) continue;
       if (branchKind === "pair") {
         const arr = Array.isArray(sourceValue) ? sourceValue : [];
         const pair = branch.pair ?? [];
@@ -1731,20 +2409,27 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
       }
       continue;
     }
-    if (draft.capability === "video" && isRefSource && videoModes && modeKey && !videoModeUsesSource(modeKey, m.source)) continue;
+    if (input.capability === "video" && isRefSource && videoModes && modeKey && !videoModeUsesSource(modeKey, m.source)) continue;
     if (m.kind === "content[]") {
-      if (contentLayout && isRefSource && videoModes && modeKey) appendContentItems(body, m, values[m.source], modeKey);
+      if (input.capability === "video" && protocolReferenceLayout(input.protocol) === "content" && isRefSource && videoModes && modeKey) {
+        appendContentItems(body, m, values[m.source], modeKey);
+      }
       continue;
     }
     if (m.kind !== "pair" && !m.target) continue;
     if (m.kind === "pair" && (!Array.isArray(m.pair) || !m.pair[0] || !m.pair[1])) {
       warnings.push(`「${m.source}」的首尾帧字段名未填写完整，不会完整下发。`);
     }
-    let outValue = mappedValueFor(m, values[m.source]);
+    const ratioValue = m.source === "ratio" ? values.ratio : undefined;
+    const autoRatio = input.capability === "image" && m.source === "ratio" && isImageAutoRatio(ratioValue);
+    // 图片自动尺寸原样透传到映射目标字段，跳过像素表与 valueMap（规则 19）
+    let outValue = autoRatio ? IMAGE_AUTO_RATIO : mappedValueFor(m, values[m.source]);
     if (m.omitFalse && outValue === false) continue;
-    if (m.source === "ratio" && m.sizeMode === "pixels") {
-      const ratio = values.ratio ?? canonicalFieldDefault(draft.capability, "ratio");
-      const resolution = values.resolution ?? canonicalFieldDefault(draft.capability, "resolution");
+    if (m.source === "ratio" && m.sizeMode === "pixels" && !autoRatio) {
+      const ratio = ratioValue;
+      const resolution = values.resolution;
+      // 像素尺寸只能由实际提交的比例 / 分辨率换算；字段未开放或未提供时不下发，也不回落到规范默认值
+      if (ratio === undefined || resolution === undefined) continue;
       const cell = pixelSizeFor(m, resolution, ratio);
       if (!cell || !cell.width || !cell.height) {
         const ratioOptions = ((field?.options as unknown[] | undefined) ?? []).map(normalizeRatioKey).filter(Boolean);
@@ -1753,6 +2438,8 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
       }
       outValue = `${cell.width}x${cell.height}`;
     }
+    // 未提供的字段（例如未开放或本次为空的素材源）不写入上游请求体
+    if (outValue === undefined) continue;
     applyKindToBody(body, m.target, m.kind || "single", m.pair, outValue);
   }
   const pixelMapping = mappings.find((m) => m.source === "ratio" && m.sizeMode === "pixels" && mappingHasTarget(m));
@@ -1762,12 +2449,15 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
     const modelRatios = ((ratioField?.options as unknown[] | undefined) ?? []).map(normalizeRatioKey).filter(Boolean);
     const resOptions = resField && Array.isArray(resField.options) && resField.options.length
       ? resField.options.map(String)
-      : [String(resField?.default ?? canonicalFieldDefault(draft.capability, "resolution") ?? "1k")];
+      : resField?.default != null && String(resField.default).trim()
+        ? [String(resField.default)]
+        : [];
     const incomplete: string[] = [];
     const invalidKeys = new Set<string>();
     for (const [res, row] of Object.entries(pixelMapping.sizeTable ?? {})) {
       if (!row || typeof row !== "object") continue;
       for (const [ratio, cell] of Object.entries(row)) {
+        if (input.capability === "image" && isImageAutoRatio(ratio)) continue;
         if (!cell || !(cell.width > 0) || !(cell.height > 0)) {
           incomplete.push(`${String(res).toUpperCase()} ${ratio}`);
           invalidKeys.add(`${res}|${ratio}`);
@@ -1789,6 +2479,7 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
     }
   }
   for (const f of fields) {
+    if (f.labels) continue;
     if (!consumed.has(f.key)) warnings.push(`前台字段「${f.label || f.key} (${f.key})」未配置映射，不会下发到上游。`);
   }
   if (videoModes && modeKey) {
@@ -1804,16 +2495,121 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
       }
     }
   }
-  const endpoints = draft.executionConfig.endpoints ?? {};
+  return { body, warnings, videoMode: videoModes && modeKey ? modeKey : null };
+}
+
+export interface ChannelModelEndpointInput {
+  capability: ChannelCapability;
+  executionConfig: Pick<ExecutionConfig, "endpoints">;
+  baseUrl: string;
+  /** 本次是否带参考图（image 且有参考图时优先选择 image.edits） */
+  hasRefImages?: boolean;
+}
+
+export interface ChannelModelEndpointResolution {
+  endpointKey: string;
+  /** 配置的原始端点值（未配置时为空串） */
+  endpointPath: string;
+  /** 拼接后的完整请求地址（未配置时为空串） */
+  url: string;
+}
+
+/** 按规则 15 选择本次生成端点并拼出完整地址 */
+export function resolveChannelModelEndpoint(input: ChannelModelEndpointInput): ChannelModelEndpointResolution {
+  const endpoints = input.executionConfig.endpoints ?? {};
   let endpointKey: string;
-  if (draft.capability === "image") endpointKey = fields.some((f) => f.key === "refImages") && endpoints["image.edits"] ? "image.edits" : "image.generations";
-  else if (draft.capability === "video") endpointKey = "video.generations";
-  else endpointKey = "text.completions";
-  const endpointPath = endpoints[endpointKey] || "";
-  const baseUrl = String(draft.baseUrl || "").replace(/\/+$/, "");
-  const url = endpointPath
-    ? (/^https?:\/\//i.test(endpointPath) ? endpointPath : `${baseUrl}${endpointPath.startsWith("/") ? "" : "/"}${endpointPath}`)
-    : "（未配置端点）";
+  if (input.capability === "image") {
+    const editsPath = String(endpoints["image.edits"] ?? "").trim();
+    endpointKey = input.hasRefImages && editsPath ? "image.edits" : "image.generations";
+  } else if (input.capability === "video") {
+    endpointKey = "video.generations";
+  } else {
+    endpointKey = "text.completions";
+  }
+  const endpointPath = String(endpoints[endpointKey] ?? "").trim();
+  if (!endpointPath) return { endpointKey, endpointPath: "", url: "" };
+  const baseUrl = String(input.baseUrl || "").replace(/\/+$/, "");
+  const url = /^https?:\/\//i.test(endpointPath)
+    ? endpointPath
+    : `${baseUrl}${endpointPath.startsWith("/") ? "" : "/"}${endpointPath}`;
+  return { endpointKey, endpointPath, url };
+}
+
+export interface ChannelModelPollUrlInput {
+  baseUrl: string;
+  upstreamTaskId: string;
+  upstreamModelKey?: string;
+  protocol: string;
+  /** 渠道模型 executionConfig.endpoints 中对应的 *.poll 配置值 */
+  endpointValue?: string | null;
+}
+
+/** 轮询地址解析：配置值支持绝对地址（替换占位符）、含占位符路径、纯路径段；为空回落协议默认轮询端点 */
+export function resolveChannelModelPollUrl(input: ChannelModelPollUrlInput): string {
+  const base = String(input.baseUrl || "").replace(/\/+$/, "");
+  const fill = (path: string) =>
+    path.replace(/\{([^}]+)\}/g, (_, name: string) =>
+      name === "model" ? (input.upstreamModelKey ?? "") : input.upstreamTaskId,
+    );
+  const custom = String(input.endpointValue ?? "").trim();
+  if (custom) {
+    if (/^https?:\/\//i.test(custom)) return fill(custom);
+    if (/\{[^}]+\}/.test(custom)) return `${base}${custom.startsWith("/") ? "" : "/"}${fill(custom)}`;
+    return `${base}${custom.startsWith("/") ? "" : "/"}${custom}/${input.upstreamTaskId}`;
+  }
+  const protocol = protocolById(input.protocol);
+  const pollKey = protocol?.capability === "video" ? "video.poll" : protocol?.capability === "image" ? "image.poll" : "";
+  const fallback = protocol?.endpoints.find((ep) => ep.key === pollKey)?.default ?? "/tasks/{task_id}";
+  return fill(`${base}${fallback.startsWith("/") ? "" : "/"}${fallback}`);
+}
+
+export function buildChannelModelPreview(draft: ChannelModelPreviewInput): ChannelModelPreview {
+  const rawSchema = draft.paramSchema || defaultChannelSchema(draft.capability, draft.upstreamModelKey);
+  const schema = materializeParamSchema(draft.capability, rawSchema);
+  const canonicalAll = CANONICAL_FIELDS[draft.capability] ?? [];
+  const managedKeys = new Set(canonicalAll.filter((c) => c.managedByModes).map((c) => c.key));
+  const fields = (schema.fields ?? []).filter((f) => !managedKeys.has(f.key));
+  const values: Record<string, unknown> = {};
+  for (const f of fields) values[f.key] = sampleValueForField(f);
+  const videoModes = draft.capability === "video" ? draftVideoModes(draft) : null;
+  const modeKey = videoModes ? resolvePreviewVideoMode(videoModes, draft.previewVideoMode) : "";
+  if (videoModes && modeKey) {
+    for (const sourceKey of videoModeSources(modeKey)) {
+      const count = videoModeSampleCount(videoModes, modeKey, sourceKey);
+      if (count > 0) values[sourceKey] = sampleRefValueForSource(sourceKey, count);
+    }
+  }
+  const prompt = draft.capability === "text" ? "用三句话介绍杭州的秋天。" : "一只在窗边打盹的橘猫，电影感光线";
+  const constantsWarnings: string[] = [];
+  let constants: Record<string, unknown> = {};
+  const constantsText = draft.constantsText ?? JSON.stringify(draft.executionConfig.constants ?? {}, null, 2);
+  if (constantsText.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(constantsText);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) constants = parsed as Record<string, unknown>;
+      else constantsWarnings.push("固定字段必须是 JSON 对象。");
+    } catch {
+      constantsWarnings.push("固定字段 JSON 无法解析，预览已忽略。");
+    }
+  }
+  const built = buildChannelModelRequestBody({
+    capability: draft.capability,
+    protocol: draft.protocol,
+    upstreamModelKey: draft.upstreamModelKey,
+    paramSchema: schema,
+    videoModes: draft.videoModes,
+    executionConfig: draft.executionConfig,
+    videoMode: modeKey || null,
+    prompt,
+    values,
+    constants,
+  });
+  const resolved = resolveChannelModelEndpoint({
+    capability: draft.capability,
+    executionConfig: draft.executionConfig,
+    baseUrl: draft.baseUrl,
+    hasRefImages: fields.some((f) => f.key === "refImages"),
+  });
   const summaryParts: string[] = [];
   if (videoModes && modeKey) summaryParts.push(`videoMode=${modeKey}（${videoModeLabel(modeKey)}）`);
   for (const f of fields) {
@@ -1830,20 +2626,202 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
   const refDelivery = normalizeRefDelivery(draft.executionConfig.refDelivery);
   const refDeliverySummary = refDeliveryKindsFor(draft.capability).map((kind) => {
     const configured = refDelivery[kind];
-    const effective = REF_DELIVERY_SHORT_LABELS[refDeliveryKind(configured)] ?? "";
+    const effective = REF_DELIVERY_SHORT_LABELS[refDeliveryKind(configured, draft.systemRefDelivery)];
     return `${REF_KIND_LABELS[kind]}：${configured === "inherit" ? `跟随系统（${effective}）` : `覆盖为 ${effective}`}`;
   }).join(" · ");
   return {
-    url,
+    url: resolved.url || "（未配置端点）",
     method: "POST",
-    endpointKey,
-    body,
-    warnings,
+    endpointKey: resolved.endpointKey,
+    body: built.body,
+    warnings: [...constantsWarnings, ...built.warnings],
     sampleSummary,
     refDeliverySummary,
-    videoMode: videoModes && modeKey ? modeKey : null,
+    videoMode: built.videoMode,
     modelName: draft.upstreamModelKey || "未命名渠道模型",
   };
+}
+
+// ── 用户模型目录 DTO 与提交校验（规则 13、17） ──
+
+export interface CatalogOption {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  schema: ParamSchema;
+  videoModes: VideoModes | null;
+}
+
+export interface PublicModelCatalogEntry {
+  code: string;
+  name: string;
+  capability: ChannelCapability;
+  description: string;
+  options: CatalogOption[];
+}
+
+export interface VideoMaterialCounts {
+  images: number;
+  videos: number;
+  audios: number;
+}
+
+export function videoMaterialCounts(refs: {
+  refImages?: readonly unknown[] | null;
+  refVideos?: readonly unknown[] | null;
+  refAudios?: readonly unknown[] | null;
+}): VideoMaterialCounts {
+  return {
+    images: refs.refImages?.length ?? 0,
+    videos: refs.refVideos?.length ?? 0,
+    audios: refs.refAudios?.length ?? 0,
+  };
+}
+
+/** 交集 videoModes 中前台已有入口（status=live）的模式，保持 supported 顺序 */
+export function liveVideoModeKeys(videoModes: VideoModes | null | undefined): string[] {
+  return (videoModes?.supported ?? []).filter((key) => videoModeByKey(key)?.status === "live");
+}
+
+/** 按规则 13 校验给定视频模式与素材数量是否匹配（omni_reference 不强制至少一项素材） */
+export function videoModeMatchesMaterials(
+  modeKey: string,
+  videoModes: VideoModes | null | undefined,
+  counts: VideoMaterialCounts,
+): boolean {
+  const mode = videoModeByKey(modeKey);
+  if (!mode || mode.status !== "live") return false;
+  if (modeKey === "text_to_video") return counts.images === 0 && counts.videos === 0 && counts.audios === 0;
+  if (modeKey === "image_to_video") return counts.images === 1 && counts.videos === 0 && counts.audios === 0;
+  if (modeKey === "first_last_frame") return counts.images === 2 && counts.videos === 0 && counts.audios === 0;
+  if (modeKey === "omni_reference") {
+    const max = videoModeMaxImages(videoModes, modeKey);
+    return counts.images <= max;
+  }
+  const sources = videoModeSources(modeKey);
+  if (counts.images > 0 && !sources.includes("refImages")) return false;
+  if (counts.videos > 0 && !sources.includes("refVideos")) return false;
+  if (counts.audios > 0 && !sources.includes("refAudios")) return false;
+  for (const role of videoModeRoles(modeKey)) {
+    if (!role.required) continue;
+    const count = role.source === "refImages" ? counts.images : role.source === "refVideos" ? counts.videos : counts.audios;
+    if (count <= 0) return false;
+  }
+  return true;
+}
+
+/** 前台选择器可用性：无素材时仅文生视频可选，全能参考需至少一项素材 */
+export function videoModeSelectableForMaterials(
+  modeKey: string,
+  videoModes: VideoModes | null | undefined,
+  counts: VideoMaterialCounts,
+): boolean {
+  if (modeKey === "omni_reference" && counts.images + counts.videos + counts.audios === 0) return false;
+  return videoModeMatchesMaterials(modeKey, videoModes, counts);
+}
+
+/**
+ * 前台视频模式回退（规则 17）：期望值可用则保留；否则按 交集 default（可用时）→ 当前素材可用模式 → 文生视频 顺序解析。
+ * 无可选模式时返回 null（界面应提示无可用视频模式并禁用生成）。
+ */
+export function resolveDisplayVideoMode(
+  videoModes: VideoModes | null | undefined,
+  desired: string | null | undefined,
+  counts: VideoMaterialCounts,
+): string | null {
+  const live = liveVideoModeKeys(videoModes);
+  if (!live.length) return null;
+  const selectable = live.filter((key) => videoModeSelectableForMaterials(key, videoModes, counts));
+  if (desired && selectable.includes(desired)) return desired;
+  const def = videoModes?.default ?? "";
+  if (selectable.includes(def)) return def;
+  if (selectable.includes("text_to_video")) return "text_to_video";
+  return selectable[0] ?? null;
+}
+
+export type VideoSubmissionResolution =
+  | { ok: true; videoMode: string }
+  | { ok: false; reason: "modes_empty" | "invalid_mode" | "materials" };
+
+/** 按规则 13 校验提交的视频模式（省略取交集 default，且必须是 live 模式并匹配素材数量） */
+export function resolveVideoSubmissionMode(
+  videoModes: VideoModes | null | undefined,
+  requested: string | null | undefined,
+  counts: VideoMaterialCounts,
+): VideoSubmissionResolution {
+  const live = liveVideoModeKeys(videoModes);
+  if (!live.length) return { ok: false, reason: "modes_empty" };
+  let mode: string;
+  if (requested !== undefined && requested !== null) {
+    if (!live.includes(requested)) return { ok: false, reason: "invalid_mode" };
+    mode = requested;
+  } else {
+    const def = videoModes?.default ?? "";
+    if (!live.includes(def)) return { ok: false, reason: "modes_empty" };
+    mode = def;
+  }
+  if (!videoModeMatchesMaterials(mode, videoModes, counts)) return { ok: false, reason: "materials" };
+  return { ok: true, videoMode: mode };
+}
+
+/** 可作为前台参数提交的字段（排除由视频模式管理的字段与素材字段） */
+export function parameterFieldsOf(schema: ParamSchema | null | undefined): ParamField[] {
+  return (schema?.fields ?? []).filter((field) => !field.managedByModes && !isRefField(field));
+}
+
+export function schemaAllowsRefImages(schema: ParamSchema | null | undefined): boolean {
+  return schemaFieldByKey(schema, "refImages") !== null;
+}
+
+function validParamValue(field: ParamField, value: unknown): boolean {
+  if (field.type === "switch") return typeof value === "boolean";
+  if (field.type === "number" || field.type === "slider") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return false;
+    if (field.min !== undefined && value < field.min) return false;
+    if (field.max !== undefined && value > field.max) return false;
+    return true;
+  }
+  if (field.type === "text" || field.type === "textarea") {
+    if (typeof value !== "string") return false;
+    if (typeof field.maxLength === "number" && characterLength(value) > field.maxLength) return false;
+    return true;
+  }
+  if (field.type === "refImages" || field.type === "refVideos" || field.type === "refAudios") {
+    return Array.isArray(value) && value.every((item) => typeof item === "string");
+  }
+  const options = Array.isArray(field.options) ? field.options : [];
+  if (options.length > 0) return options.some((option) => option === value);
+  return typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+}
+
+export interface ParamNormalizationResult {
+  ok: boolean;
+  /** 规范化后的字段值（缺失字段已应用 schema 默认值） */
+  values: Record<string, unknown>;
+  /** 校验失败时的字段 key */
+  field?: string;
+}
+
+/** 按选项交集 schema 严格校验并规范化参数（规则 13：未知键、类型不符、越界、非法选项/布尔一律拒绝） */
+export function normalizeSchemaParams(
+  schema: ParamSchema | null | undefined,
+  raw: Record<string, unknown>,
+): ParamNormalizationResult {
+  const fields = parameterFieldsOf(schema);
+  const byKey = new Map(fields.map((field) => [field.key, field]));
+  for (const key of Object.keys(raw)) {
+    if (!byKey.has(key)) return { ok: false, values: {}, field: key };
+  }
+  const values: Record<string, unknown> = {};
+  for (const field of fields) {
+    const has = Object.prototype.hasOwnProperty.call(raw, field.key);
+    const value = has ? raw[field.key] : field.default;
+    if (value === undefined) continue;
+    if (!validParamValue(field, value)) return { ok: false, values: {}, field: field.key };
+    values[field.key] = value;
+  }
+  return { ok: true, values };
 }
 
 // ── 校验（服务端与界面共用；返回第一个问题，界面本地化为提示文案） ──
@@ -1867,10 +2845,10 @@ const MAPPING_TARGET_MAX = 256;
 const ENDPOINT_VALUE_MAX = 512;
 const SIZE_CELL_MAX = 16384;
 export const PUBLIC_MODEL_CODE_MAX = 64;
-export const PUBLIC_MODEL_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
-export const PUBLIC_MODEL_NAME_MAX = 64;
+const PUBLIC_MODEL_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+const PUBLIC_MODEL_NAME_MAX = 64;
 export const PUBLIC_MODEL_DESCRIPTION_MAX = 200;
-export const OPTION_NAME_MAX = 40;
+const OPTION_NAME_MAX = 40;
 export const OPTION_SORT_MIN = 1;
 export const OPTION_SORT_MAX = 9999;
 export const ROUTE_PRIORITY_MIN = 1;
@@ -1886,10 +2864,6 @@ function isHttpUrl(value: string): boolean {
   } catch {
     return false;
   }
-}
-
-function plainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function issue(code: string, params?: Record<string, string | number>): ValidationIssue {
@@ -1966,7 +2940,6 @@ export interface ChannelCatalogPick {
 
 /** 选择上游模型批量应用的入参（规则 6） */
 export interface CatalogSelectionInput {
-  protocols?: Partial<Record<ChannelCapability, string>>;
   add: ChannelCatalogPick[];
   remove: string[];
 }
@@ -1981,12 +2954,15 @@ export interface ChannelModelWriteInput {
   executionConfig: ExecutionConfig;
 }
 
-function validateParamSchema(capability: ChannelCapability, schema: unknown): ValidationIssue | null {
-  if (!plainObject(schema) || schema.version !== 1 || !Array.isArray(schema.fields)) return issue("param.schema_invalid");
+function validateParamSchema(
+  capability: ChannelCapability,
+  schema: unknown,
+): ValidationIssue | null {
+  if (!isRecord(schema) || schema.version !== 1 || !Array.isArray(schema.fields)) return issue("param.schema_invalid");
   const canonicalByKey = new Map(schemaCanonicalFields(capability).map((f) => [f.key, f]));
   const seen = new Set<string>();
   for (const raw of schema.fields) {
-    if (!plainObject(raw)) return issue("param.schema_invalid");
+    if (!isRecord(raw)) return issue("param.schema_invalid");
     const field = raw as unknown as ParamField;
     const key = typeof field.key === "string" ? field.key : "";
     const label = typeof field.label === "string" && field.label ? field.label : key;
@@ -2000,7 +2976,12 @@ function validateParamSchema(capability: ChannelCapability, schema: unknown): Va
       if (!options.length) return issue("param.options_empty", { field: label });
       const validOption = (o: unknown) =>
         (typeof o === "string" && o.trim().length > 0) || (typeof o === "number" && Number.isInteger(o) && o > 0);
-      if (!options.every(validOption)) return issue("param.options_invalid", { field: label });
+      if (capability === "image" && key === "ratio") {
+        const validImageRatio = (o: unknown) => isImageAutoRatio(o) || isCanonicalRatioKey(o);
+        if (!options.every(validImageRatio)) return issue("param.options_invalid", { field: label });
+      } else if (!options.every(validOption)) {
+        return issue("param.options_invalid", { field: label });
+      }
       for (let i = 0; i < options.length; i += 1) {
         for (let j = i + 1; j < options.length; j += 1) {
           if (sameOption(options[i], options[j])) return issue("param.options_duplicate", { field: label });
@@ -2028,6 +3009,32 @@ function validateParamSchema(capability: ChannelCapability, schema: unknown): Va
       return issue("param.schema_invalid");
     }
   }
+  if (schema.customFields !== undefined) {
+    if (!Array.isArray(schema.customFields)) return issue("param.schema_invalid");
+    for (const raw of schema.customFields) {
+      if (!isRecord(raw)) return issue("param.schema_invalid");
+      const fieldIssues = validateCustomParamField(raw as CustomParamFieldInputLike);
+      if (fieldIssues.length > 0) return fieldIssues[0]!;
+      const key = typeof raw.key === "string" ? raw.key.trim() : "";
+      if (seen.has(key)) return issue("param.field_duplicate", { key });
+      seen.add(key);
+    }
+  }
+  if (schema.fieldOrder !== undefined) {
+    if (!Array.isArray(schema.fieldOrder)) return issue("param.field_order_invalid");
+    const orderSeen = new Set<string>();
+    for (const rawKey of schema.fieldOrder) {
+      if (
+        typeof rawKey !== "string" ||
+        !seen.has(rawKey) ||
+        orderSeen.has(rawKey)
+      ) {
+        return issue("param.field_order_invalid");
+      }
+      orderSeen.add(rawKey);
+    }
+    if (orderSeen.size !== seen.size) return issue("param.field_order_invalid");
+  }
   return null;
 }
 
@@ -2037,17 +3044,17 @@ export function validateVideoModesInput(capability: ChannelCapability, raw: unkn
     if (raw !== undefined && raw !== null) return issue("video.modes_not_allowed");
     return null;
   }
-  if (!plainObject(raw)) return issue("video.modes_required");
+  if (!isRecord(raw)) return issue("video.modes_required");
   const supportedRaw = Array.isArray(raw.supported) ? raw.supported : [];
   const supported = supportedRaw.filter((k): k is string => typeof k === "string" && Boolean(videoModeByKey(k)));
   if (!supported.length) return issue("video.modes_required");
   if (typeof raw.default !== "string" || !supported.includes(raw.default)) return issue("video.default_invalid");
-  const limits = plainObject(raw.limits) ? raw.limits : {};
+  const limits = isRecord(raw.limits) ? raw.limits : {};
   for (const key of uniqueValues(supported)) {
     const mode = videoModeByKey(key);
     if (!mode || mode.imageLimit.kind !== "configurable") continue;
     const entry = limits[key];
-    const current = entry !== undefined ? Number(plainObject(entry) ? entry.maxImages : undefined) : mode.imageLimit.default;
+    const current = entry !== undefined ? Number(isRecord(entry) ? entry.maxImages : undefined) : mode.imageLimit.default;
     if (!Number.isInteger(current) || current < mode.imageLimit.min || current > mode.imageLimit.max) {
       return issue("video.limit_invalid", { mode: mode.label, min: mode.imageLimit.min, max: mode.imageLimit.max });
     }
@@ -2075,8 +3082,13 @@ export function mappingKindOptionsFor(capability: ChannelCapability, fieldKey: s
 
 const REF_SOURCE_KEYS: ReadonlySet<string> = new Set(["refImages", "refVideos", "refAudios"]);
 
-function validateMapping(raw: unknown, capability: ChannelCapability, capabilityFields: ReadonlySet<string>, referenceLayout: ProtocolReferenceLayout): ValidationIssue | null {
-  if (!plainObject(raw)) return issue("exec.mappings_invalid");
+function validateMapping(
+  raw: unknown,
+  capability: ChannelCapability,
+  capabilityFields: ReadonlySet<string>,
+  referenceLayout: ProtocolReferenceLayout,
+): ValidationIssue | null {
+  if (!isRecord(raw)) return issue("exec.mappings_invalid");
   const m = raw as unknown as ExecutionMapping;
   const source = typeof m.source === "string" ? m.source : "";
   if (!capabilityFields.has(source)) return issue("exec.mapping_source_invalid", { source: source || "?" });
@@ -2086,34 +3098,50 @@ function validateMapping(raw: unknown, capability: ChannelCapability, capability
     if (kind === "content[]" && REF_SOURCE_KEYS.has(source)) return issue("exec.content_layout_invalid", { source });
     return issue("exec.mapping_kind_invalid", { source });
   }
+  if (m.target !== undefined && typeof m.target !== "string") return issue("exec.mapping_target_invalid", { source });
   const target = typeof m.target === "string" ? m.target.trim() : "";
   if (target.length > MAPPING_TARGET_MAX) return issue("exec.mapping_target_too_long", { source });
+  if (target && !isSafeMappingPath(target)) return issue("exec.mapping_target_invalid", { source });
   if (kind === "pair") {
     const pair = m.pair;
     if (!Array.isArray(pair) || pair.length !== 2 || pair.some((p) => typeof p !== "string")) {
       return issue("exec.mapping_pair_invalid", { source });
     }
+    if (pair.some((p) => p.trim().length > MAPPING_TARGET_MAX || !isSafeMappingPath(p))) {
+      return issue("exec.mapping_target_invalid", { source });
+    }
   }
   if (kind === "byVideoMode") {
-    if (!plainObject(m.byVideoMode)) return issue("exec.mapping_branch_invalid", { source });
+    if (!isRecord(m.byVideoMode)) return issue("exec.mapping_branch_invalid", { source });
     const branchKinds = allowed.filter((k) => k !== "byVideoMode");
     for (const [modeKey, branch] of Object.entries(m.byVideoMode as Record<string, unknown>)) {
-      if (!modeKey || modeKey.length > 64 || !plainObject(branch)) return issue("exec.mapping_branch_invalid", { source });
+      if (!modeKey || !videoModeByKey(modeKey) || !isRecord(branch)) return issue("exec.mapping_branch_invalid", { source });
       const b = branch as Record<string, unknown>;
       const branchKind = b.kind === undefined || b.kind === "" ? "array" : b.kind;
       if (typeof branchKind !== "string" || !branchKinds.includes(branchKind)) {
         return issue("exec.mapping_branch_invalid", { source });
       }
-      if (typeof b.target !== "string" || b.target.trim().length > MAPPING_TARGET_MAX) return issue("exec.mapping_branch_invalid", { source });
+      if (typeof b.target !== "string") return issue("exec.mapping_branch_invalid", { source });
+      const branchTarget = b.target.trim();
+      if (branchTarget.length > MAPPING_TARGET_MAX) return issue("exec.mapping_branch_invalid", { source });
+      if (branchTarget && !isSafeMappingPath(branchTarget)) return issue("exec.mapping_target_invalid", { source });
       if (branchKind === "pair") {
         if (!Array.isArray(b.pair) || b.pair.length !== 2 || b.pair.some((p) => typeof p !== "string")) {
           return issue("exec.mapping_branch_invalid", { source });
+        }
+        if (b.pair.some((p) => p.trim().length > MAPPING_TARGET_MAX || !isSafeMappingPath(p))) {
+          return issue("exec.mapping_target_invalid", { source });
         }
       }
     }
   }
   if (m.valueMap !== undefined) {
-    if (!plainObject(m.valueMap) || Object.values(m.valueMap as Record<string, unknown>).some((v) => typeof v !== "string")) {
+    if (
+      !isRecord(m.valueMap) ||
+      Object.entries(m.valueMap as Record<string, unknown>).some(
+        ([key, value]) => typeof value !== "string" || UNSAFE_PATH_SEGMENTS.has(key),
+      )
+    ) {
       return issue("exec.mapping_value_map_invalid", { source });
     }
   }
@@ -2122,14 +3150,17 @@ function validateMapping(raw: unknown, capability: ChannelCapability, capability
     const sizeMode = m.sizeMode;
     if (sizeMode !== undefined && sizeMode !== "ratio" && sizeMode !== "pixels") return issue("exec.mappings_invalid");
     if (sizeMode === "pixels") {
-      if (m.sizeTable !== undefined && !plainObject(m.sizeTable)) return issue("exec.size_table_empty");
+      if (m.sizeTable !== undefined && !isRecord(m.sizeTable)) return issue("exec.size_table_empty");
       if (mappingHasTarget(m)) {
-        const table = plainObject(m.sizeTable) ? (m.sizeTable as Record<string, unknown>) : {};
+        const table = isRecord(m.sizeTable) ? (m.sizeTable as Record<string, unknown>) : {};
         let cells = 0;
         for (const [res, row] of Object.entries(table)) {
-          if (!plainObject(row)) return issue("exec.size_cell_invalid", { cell: `${res}` });
+          if (!isRecord(row)) return issue("exec.size_cell_invalid", { cell: `${res}` });
           for (const [ratio, cell] of Object.entries(row)) {
-            if (!plainObject(cell)) return issue("exec.size_cell_invalid", { cell: `${res.toUpperCase()} ${ratio}` });
+            if (!isCanonicalRatioKey(ratio)) {
+              return issue("exec.size_cell_invalid", { cell: `${res.toUpperCase()} ${ratio}` });
+            }
+            if (!isRecord(cell)) return issue("exec.size_cell_invalid", { cell: `${res.toUpperCase()} ${ratio}` });
             const width = (cell as Record<string, unknown>).width;
             const height = (cell as Record<string, unknown>).height;
             if (
@@ -2154,11 +3185,11 @@ function validateExecutionConfigInput(
   protocolId: string,
   config: unknown,
 ): ValidationIssue | null {
-  if (!plainObject(config) || config.version !== 1) return issue("exec.config_invalid");
+  if (!isRecord(config) || config.version !== 1) return issue("exec.config_invalid");
   const protocol = protocolById(protocolId);
   const endpointKeys = new Set((protocol?.endpoints ?? []).map((e) => e.key));
   const endpoints = config.endpoints;
-  if (!plainObject(endpoints)) return issue("exec.endpoints_invalid");
+  if (!isRecord(endpoints)) return issue("exec.endpoints_invalid");
   for (const [key, value] of Object.entries(endpoints)) {
     if (!endpointKeys.has(key)) return issue("exec.endpoint_key_invalid", { key });
     if (typeof value !== "string") return issue("exec.endpoint_value_invalid", { key });
@@ -2169,9 +3200,9 @@ function validateExecutionConfigInput(
     }
   }
   const constants = config.constants;
-  if (!plainObject(constants)) return issue("exec.constants_invalid");
+  if (!isRecord(constants)) return issue("exec.constants_invalid");
   const refDelivery = config.refDelivery;
-  if (refDelivery !== undefined && !plainObject(refDelivery)) return issue("exec.ref_delivery_invalid");
+  if (refDelivery !== undefined && !isRecord(refDelivery)) return issue("exec.ref_delivery_invalid");
   const mappings = config.mappings;
   if (!Array.isArray(mappings)) return issue("exec.mappings_invalid");
   const capabilityFields = new Set((CANONICAL_FIELDS[capability] ?? []).map((f) => f.key));
@@ -2183,6 +3214,57 @@ function validateExecutionConfigInput(
     const source = (raw as ExecutionMapping).source;
     if (seenSources.has(source)) return issue("exec.mapping_source_duplicate", { source });
     seenSources.add(source);
+  }
+  return null;
+}
+
+/** 内置映射写入的请求体顶层字段名（取路径首段；pair 取两个目标；byVideoMode 取每个分支；content[] 项内 target 不占顶层） */
+function builtinMappingTopLevelNames(mappings: readonly ExecutionMapping[] | null | undefined): string[] {
+  const names: string[] = [];
+  const addPath = (path: unknown) => {
+    if (typeof path !== "string") return;
+    const first = mappingPathParts(path)[0];
+    if (first && !UNSAFE_PATH_SEGMENTS.has(first)) names.push(first);
+  };
+  for (const m of mappings ?? []) {
+    if (!m || typeof m !== "object") continue;
+    if (m.kind === "content[]") continue;
+    if (m.kind === "byVideoMode") {
+      for (const branch of Object.values(m.byVideoMode ?? {})) {
+        if (!branch || typeof branch !== "object") continue;
+        if ((branch.kind ?? "array") === "pair") {
+          if (Array.isArray(branch.pair)) branch.pair.forEach(addPath);
+        } else {
+          addPath(branch.target);
+        }
+      }
+      continue;
+    }
+    if (m.kind === "pair") {
+      if (Array.isArray(m.pair)) m.pair.forEach(addPath);
+      continue;
+    }
+    addPath(m.target);
+  }
+  return names;
+}
+
+/** 自定义参数 key 与固定字段 / 内置映射顶层目标的冲突校验（规则 3） */
+function validateCustomParamKeyConflicts(
+  schema: ParamSchema,
+  executionConfig: ExecutionConfig,
+): ValidationIssue | null {
+  const customKeys = new Set<string>();
+  for (const raw of Array.isArray(schema?.customFields) ? schema.customFields : []) {
+    if (raw && typeof raw.key === "string" && raw.key.trim()) customKeys.add(raw.key.trim());
+  }
+  if (!customKeys.size) return null;
+  const constants = isRecord(executionConfig.constants) ? executionConfig.constants : {};
+  for (const key of Object.keys(constants)) {
+    if (key && customKeys.has(key)) return issue("custom_param.key_conflict", { key });
+  }
+  for (const name of builtinMappingTopLevelNames(executionConfig.mappings)) {
+    if (customKeys.has(name)) return issue("custom_param.key_conflict", { key: name });
   }
   return null;
 }
@@ -2199,7 +3281,9 @@ export function validateChannelModelFields(input: ChannelModelWriteInput): Valid
   if (schemaIssue) return schemaIssue;
   const videoIssue = validateVideoModesInput(input.capability, input.videoModes ?? null);
   if (videoIssue) return videoIssue;
-  return validateExecutionConfigInput(input.capability, protocol.id, input.executionConfig);
+  const execIssue = validateExecutionConfigInput(input.capability, protocol.id, input.executionConfig);
+  if (execIssue) return execIssue;
+  return validateCustomParamKeyConflicts(input.paramSchema, input.executionConfig);
 }
 
 export interface PublicRouteInput {
@@ -2228,48 +3312,79 @@ export interface PublicModelWriteInput {
   options: PublicOptionInput[];
 }
 
-/** 对外模型聚合保存的请求内校验（规则 7）；编码唯一、渠道模型存在性与能力匹配等由服务层判定。 */
-export function validatePublicModelFields(input: PublicModelWriteInput): ValidationIssue | null {
+export interface PublicModelValidationLocation {
+  issue: ValidationIssue;
+  optionIndex: number | null;
+  routeIndex: number | null;
+}
+
+/** 对外模型聚合保存的字段校验（规则 7），同时返回首个问题所在的选项/线路下标。 */
+export function validatePublicModelFieldsWithLocation(
+  input: PublicModelWriteInput,
+): PublicModelValidationLocation | null {
+  const atModel = (found: ValidationIssue): PublicModelValidationLocation => ({
+    issue: found,
+    optionIndex: null,
+    routeIndex: null,
+  });
   const name = String(input.name ?? "").trim();
-  if (!name) return issue("public.name_required");
-  if (name.length > PUBLIC_MODEL_NAME_MAX) return issue("public.name_too_long", { max: PUBLIC_MODEL_NAME_MAX });
-  if (!isChannelCapability(input.capability)) return issue("public.capability_invalid");
+  if (!name) return atModel(issue("public.name_required"));
+  if (name.length > PUBLIC_MODEL_NAME_MAX) return atModel(issue("public.name_too_long", { max: PUBLIC_MODEL_NAME_MAX }));
+  if (!isChannelCapability(input.capability)) return atModel(issue("public.capability_invalid"));
   if (String(input.description ?? "").trim().length > PUBLIC_MODEL_DESCRIPTION_MAX) {
-    return issue("public.description_too_long", { max: PUBLIC_MODEL_DESCRIPTION_MAX });
+    return atModel(issue("public.description_too_long", { max: PUBLIC_MODEL_DESCRIPTION_MAX }));
   }
   const optionNames = new Set<string>();
   const usedModels = new Set<string>();
-  for (const option of input.options ?? []) {
+  const options = input.options ?? [];
+  for (let optionIndex = 0; optionIndex < options.length; optionIndex += 1) {
+    const option = options[optionIndex];
+    const atOption = (found: ValidationIssue): PublicModelValidationLocation => ({
+      issue: found,
+      optionIndex,
+      routeIndex: null,
+    });
     const optionName = String(option.name ?? "").trim();
-    if (!optionName) return issue("option.name_required");
-    if (optionName.length > OPTION_NAME_MAX) return issue("option.name_too_long", { max: OPTION_NAME_MAX });
+    if (!optionName) return atOption(issue("option.name_required"));
+    if (optionName.length > OPTION_NAME_MAX) return atOption(issue("option.name_too_long", { max: OPTION_NAME_MAX }));
     const nameKey = optionName.toLowerCase();
-    if (optionNames.has(nameKey)) return issue("option.name_duplicate", { name: optionName });
+    if (optionNames.has(nameKey)) return atOption(issue("option.name_duplicate", { name: optionName }));
     optionNames.add(nameKey);
     if (String(option.description ?? "").trim().length > OPTION_DESC_MAX) {
-      return issue("option.description_too_long", { max: OPTION_DESC_MAX });
+      return atOption(issue("option.description_too_long", { max: OPTION_DESC_MAX }));
     }
     const tags = normalizeTags(option.tags);
-    if (tags.length > OPTION_TAG_MAX_COUNT) return issue("option.tags_too_many", { max: OPTION_TAG_MAX_COUNT });
+    if (tags.length > OPTION_TAG_MAX_COUNT) return atOption(issue("option.tags_too_many", { max: OPTION_TAG_MAX_COUNT }));
     const longTag = tags.find((tag) => tag.length > OPTION_TAG_MAX_LENGTH);
-    if (longTag) return issue("option.tag_too_long", { tag: longTag, max: OPTION_TAG_MAX_LENGTH });
+    if (longTag) return atOption(issue("option.tag_too_long", { tag: longTag, max: OPTION_TAG_MAX_LENGTH }));
     if (!Number.isInteger(option.sortOrder) || option.sortOrder < OPTION_SORT_MIN || option.sortOrder > OPTION_SORT_MAX) {
-      return issue("option.sort_invalid");
+      return atOption(issue("option.sort_invalid"));
     }
     const routes = option.routes ?? [];
-    if (!routes.length) return issue("route.required", { option: optionName });
-    for (const route of routes) {
-      if (usedModels.has(route.channelModelId)) return issue("route.duplicate_model");
+    if (!routes.length) return atOption(issue("route.required", { option: optionName }));
+    for (let routeIndex = 0; routeIndex < routes.length; routeIndex += 1) {
+      const route = routes[routeIndex];
+      const atRoute = (found: ValidationIssue): PublicModelValidationLocation => ({
+        issue: found,
+        optionIndex,
+        routeIndex,
+      });
+      if (usedModels.has(route.channelModelId)) return atRoute(issue("route.duplicate_model"));
       usedModels.add(route.channelModelId);
       if (!Number.isInteger(route.priority) || route.priority < ROUTE_PRIORITY_MIN || route.priority > ROUTE_PRIORITY_MAX) {
-        return issue("route.priority_invalid");
+        return atRoute(issue("route.priority_invalid"));
       }
       if (!Number.isInteger(route.weight) || route.weight < ROUTE_WEIGHT_MIN || route.weight > ROUTE_WEIGHT_MAX) {
-        return issue("route.weight_invalid");
+        return atRoute(issue("route.weight_invalid"));
       }
     }
   }
   return null;
+}
+
+/** 对外模型聚合保存的请求内校验（规则 7）；编码唯一、渠道模型存在性与能力匹配等由服务层判定。 */
+export function validatePublicModelFields(input: PublicModelWriteInput): ValidationIssue | null {
+  return validatePublicModelFieldsWithLocation(input)?.issue ?? null;
 }
 
 /** 对外模型编码规范化：去空白并转小写 */

@@ -1,6 +1,8 @@
 /**
  * 生成任务（视频 / 文本 / 图片）相关 API 封装。
  * 提交、取消与流式监听共用 /api/generate/task 端点，按 type 区分业务。
+ * 提交请求体遵循 specs/platform/admin-channels-models.md 规则 13：
+ * model 为对外模型 code，optionId 为前台选项 id，params 仅包含 schema 参数。
  */
 import type { TaskStatus } from "@leosa/shared";
 
@@ -8,26 +10,19 @@ import { api, apiRaw, apiStream } from "@/lib/api/client";
 
 export interface SubmitGenerationTaskBody {
   type: "video" | "image" | "llm";
-  prompt: string;
+  /** 对外模型 code */
   model: string;
-  providerId: string;
-  nodeId: string;
-  // image / video 业务字段（llm 无这些 UI 参数）
-  quality?: string;
-  resolution?: string;
-  ratio?: string;
-  n?: number;
-  // 任务级参考图：image 直接映射上游字段；llm 由 service 归一化注入 messages
+  /** 前台选项 id */
+  optionId: string;
+  prompt?: string;
+  /** 用户参数（仅交集 schema 的非素材、非视频模式管理字段） */
+  params?: Record<string, unknown>;
+  /** 视频模式（仅 video，live 且匹配参考素材） */
+  videoMode?: string;
   refImages?: string[];
-  // video 业务字段
-  seconds?: number;
-  generateAudio?: boolean;
   refAudios?: string[];
   refVideos?: string[];
-  refMode?: string;
-  // llm 业务字段
-  messages?: unknown[];
-  stream?: boolean;
+  nodeId?: string;
 }
 
 /** 提交生成任务，返回原始 Response（调用方解析 data.id）。 */

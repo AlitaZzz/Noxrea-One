@@ -67,6 +67,7 @@ import type {
   AdminPromptTemplateGroup,
 } from "../types";
 import { AdminAlert } from "./AdminAlert";
+import { AdminFieldError } from "./AdminFieldError";
 
 interface Props {
   mode: PromptTemplateEditorMode;
@@ -99,17 +100,6 @@ const DISPLAY_TAB_FIELDS: ReadonlySet<PromptTemplateValidationField> = new Set([
   "descriptionZh",
   "descriptionEn",
 ]);
-
-const FIELD_ERROR_CLASS = "mt-1 text-[11px] leading-snug text-destructive";
-
-function FieldError({ id, message }: { id: string; message?: string }) {
-  if (!message) return null;
-  return (
-    <p id={id} role="alert" className={FIELD_ERROR_CLASS}>
-      {message}
-    </p>
-  );
-}
 
 interface PreviewTemplate {
   id: string;
@@ -701,7 +691,7 @@ export function AdminPromptTemplateEditorSheet({
                     ))}
                   </SelectContent>
                 </Select>
-                <FieldError id="prompt-editor-output-error" message={outputTypeError} />
+                <AdminFieldError id="prompt-editor-output-error" message={outputTypeError} />
                 <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
                   {t("admin.promptTemplates.editor.outputTypeHint")}
                 </p>
@@ -736,7 +726,7 @@ export function AdminPromptTemplateEditorSheet({
                         ))}
                       </SelectContent>
                     </Select>
-                    <FieldError id="prompt-editor-group-error" message={groupError} />
+                    <AdminFieldError id="prompt-editor-group-error" message={groupError} />
                   </div>
                 </>
               ) : (
@@ -839,7 +829,7 @@ export function AdminPromptTemplateEditorSheet({
                     <span>{t("admin.promptTemplates.editor.bodyFootnote")}</span>
                   </div>
                 </div>
-                <FieldError id="prompt-editor-template-error" message={templateError} />
+                <AdminFieldError id="prompt-editor-template-error" message={templateError} />
               </section>
 
               <aside className="min-w-0">
@@ -913,7 +903,7 @@ export function AdminPromptTemplateEditorSheet({
                             })}
                           </div>
                         </div>
-                        <FieldError id="prompt-editor-icon-error" message={iconKeyError} />
+                        <AdminFieldError id="prompt-editor-icon-error" message={iconKeyError} />
                         <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
                           {t("admin.promptTemplates.editor.display.iconHint")}
                         </p>
@@ -940,7 +930,7 @@ export function AdminPromptTemplateEditorSheet({
                             setField("label", { ...draft.label, zh: event.target.value })
                           }
                         />
-                        <FieldError id="prompt-editor-label-zh-error" message={labelZhError} />
+                        <AdminFieldError id="prompt-editor-label-zh-error" message={labelZhError} />
                       </div>
                       <div className="min-w-0" ref={focusHandler("labelEn")}>
                         <label
@@ -963,7 +953,7 @@ export function AdminPromptTemplateEditorSheet({
                             setField("label", { ...draft.label, en: event.target.value })
                           }
                         />
-                        <FieldError id="prompt-editor-label-en-error" message={labelEnError} />
+                        <AdminFieldError id="prompt-editor-label-en-error" message={labelEnError} />
                       </div>
                       <div className="min-w-0" ref={focusHandler("descriptionZh")}>
                         <label
@@ -989,7 +979,7 @@ export function AdminPromptTemplateEditorSheet({
                             })
                           }
                         />
-                        <FieldError
+                        <AdminFieldError
                           id="prompt-editor-desc-zh-error"
                           message={descriptionZhError}
                         />
@@ -1018,7 +1008,7 @@ export function AdminPromptTemplateEditorSheet({
                             })
                           }
                         />
-                        <FieldError
+                        <AdminFieldError
                           id="prompt-editor-desc-en-error"
                           message={descriptionEnError}
                         />
@@ -1045,7 +1035,7 @@ export function AdminPromptTemplateEditorSheet({
                         }
                         className="flex flex-col gap-2.5 outline-none"
                       >
-                        <FieldError
+                        <AdminFieldError
                           id="prompt-editor-position-error"
                           message={positionError}
                         />

@@ -28,11 +28,11 @@ import ConfirmCard from "@/features/canvas/agent/components/ConfirmCard";
 import { useCanvasAgentStream } from "@/features/canvas/agent/hooks/use-canvas-agent-stream";
 import { createSectionGrouper } from "@/features/canvas/agent/utils/group-sections";
 import { hasGeneratingNode, undoAction } from "@/features/canvas/shared/canvas-edit-actions";
-import { modelsForCapability } from "@/features/canvas/shared/model-catalog";
+import { modelsForCapability, toModelSelectorGroups } from "@/features/canvas/shared/model-catalog";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import i18n from "@/lib/i18n/config";
-import { useModelStore } from "@/lib/model-store";
+import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import { formatDateTimeYmd,formatDateYmd } from "@/lib/utils/format";
 
 interface Props {
@@ -45,12 +45,12 @@ interface Props {
 function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
   const { t } = useTranslation();
   const { message } = useAppFeedback();
-  const providers = useModelStore((s) => s.providers);
-  const initialize = useModelStore((s) => s.initialize);
-  const initializeFailed = useModelStore((s) => s.initializeFailed);
-  // 与生成面板共用模型目录口径（稳定键 providerId/modelName，按稳定键去重），
-  // 避免同名模型在不同供应商间选错渠道
-  const modelOptions = modelsForCapability(providers, "text");
+  const catalog = useModelCatalogStore((s) => s.models);
+  const initialize = useModelCatalogStore((s) => s.initialize);
+  const initializeFailed = useModelCatalogStore((s) => s.initializeFailed);
+  // 与生成面板共用目录口径：稳定键为前台选项 id（optionId）
+  const modelOptions = useMemo(() => modelsForCapability(catalog, "text"), [catalog]);
+  const modelGroups = useMemo(() => toModelSelectorGroups(modelOptions), [modelOptions]);
 
   const agentModel = useCanvasStore((s) => s.agentModel);
   const setAgentModel = useCanvasStore((s) => s.setAgentModel);
@@ -59,7 +59,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
     messages, isStreaming, sendChat, stopStream, newChat,
     chatTitle, renameChat, sessions, loadSessions, loadHistory, deleteChat,
     pendingConfirm, respondToConfirm, lastTurnUndo,
-  } = useCanvasAgentStream(activeOption?.name ?? "", projectId, activeOption?.providerId);
+  } = useCanvasAgentStream(activeOption?.modelCode ?? "", activeOption?.optionId ?? "", projectId);
   const historyVersion = useHistoryStore((s) => s.version);
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -350,7 +350,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
                 </Button>
               ) : (
                 <ModelSelector
-                  models={modelOptions}
+                  groups={modelGroups}
                   value={activeOption?.value}
                   onValueChange={setAgentModel}
                   placeholder={t("modelConfig.selectModel")}

@@ -2,7 +2,7 @@
  * 画布页面级公共契约（`specs/canvas/canvas-root-decomposition.md`）。
  *
  * 页面（app 层）只通过本契约与 `CanvasRoot` 交互：项目身份、对外端口与
- * 外部 UI 插槽全部显式注入，画布不反向依赖 settings / assets / auth / project。
+ * 外部 UI 插槽全部显式注入，画布不反向依赖 assets / auth / project。
  */
 import type { ReactElement, ReactNode } from "react";
 
@@ -12,8 +12,6 @@ import type { AssetItem } from "@/entities/asset";
 export interface CanvasPorts {
   /** 打开资产库弹窗（显隐由页面持有）。 */
   onOpenAssets: () => void;
-  /** 打开渠道配置抽屉（显隐由页面持有）。 */
-  onOpenSettings: () => void;
   /** 打开快捷键说明弹窗（显隐由页面持有）。 */
   onOpenShortcuts: () => void;
   /** 打开指定 Director 节点的全屏编辑器。 */

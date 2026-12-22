@@ -14,6 +14,7 @@ import {
   getAdminTaskDetail,
   getAdminTaskSummary,
   listAdminTasks,
+  projectAdminTaskUpstreamRequests,
 } from "@server/services/admin/tasks";
 
 let prisma: PrismaClient = null!;
@@ -67,6 +68,8 @@ interface SeedTask {
   upstreamTaskId?: string | null;
   nextPollAt?: Date | null;
   asyncPollAttempts?: number;
+  optionId?: string | null;
+  executionSnapshot?: string | null;
 }
 
 async function seedTask(input: SeedTask) {
@@ -96,6 +99,10 @@ async function seedTask(input: SeedTask) {
       ...(input.nextPollAt !== undefined ? { nextPollAt: input.nextPollAt } : {}),
       ...(input.asyncPollAttempts !== undefined
         ? { asyncPollAttempts: input.asyncPollAttempts }
+        : {}),
+      ...(input.optionId !== undefined ? { optionId: input.optionId } : {}),
+      ...(input.executionSnapshot !== undefined
+        ? { executionSnapshot: input.executionSnapshot }
         : {}),
     },
   });
@@ -594,6 +601,7 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       completedAt,
       createdAt,
       updatedAt: detail.updatedAt,
+      upstreamRequests: [],
     });
     expect(detail.updatedAt).toBeInstanceOf(Date);
     const serialized = JSON.stringify(detail);
@@ -601,6 +609,70 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
     expect(serialized).not.toContain("hashed-secret-value");
     expect(serialized).not.toContain("hashedPassword");
     expect(serialized).not.toContain("email");
+  });
+
+  it("不返回执行快照原文与渠道凭据，config 仅投影用户参数", async () => {
+    const user = await seedUser({ username: "carol" });
+    await seedTask({
+      id: "task-platform",
+      userId: user.id,
+      type: "image",
+      status: "processing",
+      model: "img-public",
+      protocol: "openai-image",
+      optionId: "opt-fast",
+      prompt: "a lighthouse",
+      config: JSON.stringify({
+        videoMode: "image_to_video",
+        ratio: "16:9",
+        providerId: "legacy-provider",
+        model: "legacy-model",
+      }),
+      executionSnapshot: JSON.stringify({
+        version: 1,
+        publicModel: { id: "pm_1", code: "img-public", name: "Public" },
+        option: { id: "opt-fast", name: "Fast" },
+        capability: "image",
+        protocol: "openai-image",
+        upstreamModelKey: "upstream-secret-model",
+        executionConfig: { endpoints: { "image.generations": "/secret-endpoint" } },
+        route: { id: "rt_1", priority: 10, weight: 1 },
+        channelModelId: "cm_1",
+        channelId: "ch_1",
+        channel: {
+          baseUrl: "https://internal-channel.invalid/v1",
+          apiKey: "sk-super-secret",
+          headers: [{ name: "X-Custom-Auth", value: "header-secret" }],
+          proxyUrl: "http://user:proxy-secret@proxy.invalid:8080",
+        },
+        refDelivery: { image: "inherit", video: "inherit", audio: "inherit" },
+        attempts: [],
+      }),
+    });
+
+    const detail = await getAdminTaskDetail("task-platform");
+
+    expect(detail.model).toBe("img-public");
+    expect(detail.protocol).toBe("openai-image");
+    expect(detail.config).toEqual({ videoMode: "image_to_video", ratio: "16:9" });
+    const serialized = JSON.stringify(detail);
+    for (const secret of [
+      "executionSnapshot",
+      "execution_snapshot",
+      "sk-super-secret",
+      "header-secret",
+      "proxy-secret",
+      "internal-channel.invalid",
+      "X-Custom-Auth",
+      "upstream-secret-model",
+      "secret-endpoint",
+      "legacy-provider",
+      "legacy-model",
+      "cm_1",
+      "ch_1",
+    ]) {
+      expect(serialized, secret).not.toContain(secret);
+    }
   });
 
   it("displayName 为空时回退 username；JSON 列损坏或为空时降级为空对象 / 空数组", async () => {
@@ -662,6 +734,58 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
     expect((await getAdminTaskDetail("task-cancelled-async")).upstreamMode).toBe("async");
   });
 
+  it("返回按 attemptIndex 升序的 upstreamRequests，仅含白名单字段且不含 created_at", async () => {
+    const user = await seedUser({ username: "up-user" });
+    await seedTask({ id: "task-upstream", userId: user.id, type: "image", status: "failed" });
+    await prisma.generationTaskUpstreamRequest.create({
+      data: {
+        taskId: "task-upstream",
+        attemptIndex: 2,
+        method: "POST",
+        url: "https://fallback.test/v1/images/generations?region=cn",
+        body: { model: "img-b", prompt: "a cat", size: "2048x1152" },
+      },
+    });
+    await prisma.generationTaskUpstreamRequest.create({
+      data: {
+        taskId: "task-upstream",
+        attemptIndex: 0,
+        method: "POST",
+        url: "https://first.test/v1/images/generations",
+        body: {
+          model: "img-a",
+          prompt: "a cat",
+          image_urls: ["[storage-ref image #1: signed-url omitted]"],
+        },
+      },
+    });
+
+    const detail = await getAdminTaskDetail("task-upstream");
+
+    expect(detail.upstreamRequests).toEqual([
+      {
+        attemptIndex: 0,
+        method: "POST",
+        url: "https://first.test/v1/images/generations",
+        body: {
+          model: "img-a",
+          prompt: "a cat",
+          image_urls: ["[storage-ref image #1: signed-url omitted]"],
+        },
+      },
+      {
+        attemptIndex: 2,
+        method: "POST",
+        url: "https://fallback.test/v1/images/generations?region=cn",
+        body: { model: "img-b", prompt: "a cat", size: "2048x1152" },
+      },
+    ]);
+    for (const item of detail.upstreamRequests) {
+      expect(Object.keys(item).sort()).toEqual(["attemptIndex", "body", "method", "url"]);
+      expect(item).not.toHaveProperty("createdAt");
+    }
+  });
+
   it("任务不存在返回 404 admin.task_not_found", async () => {
     let caught: unknown;
     try {
@@ -670,5 +794,32 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       caught = err;
     }
     expectAdminError(caught, 404, "admin.task_not_found");
+  });
+});
+
+describe("projectAdminTaskUpstreamRequests（读取侧白名单投影）", () => {
+  it("跳过缺失 / 类型不符 / 非对象条目，按 attemptIndex 升序且丢弃未知字段", () => {
+    const updatedAt = new Date("2026-12-10T08:00:13.000Z");
+    const projected = projectAdminTaskUpstreamRequests([
+      { attemptIndex: 1, method: "POST", url: "https://up.test/1", body: { ok: true }, extra: "leak", createdAt: updatedAt },
+      { attemptIndex: -1, method: "POST", url: "https://up.test/negative", body: {} },
+      { attemptIndex: 2, method: 42, url: "https://up.test/bad-method", body: {} },
+      { attemptIndex: 3, method: "POST", url: "", body: {} },
+      { attemptIndex: 4, method: "POST", url: "https://up.test/no-body" },
+      { attemptIndex: 1.5, method: "POST", url: "https://up.test/fraction", body: {} },
+      null,
+      "garbage",
+      [],
+      { attemptIndex: 0, method: "POST", url: "https://up.test/0", body: null, taskId: "task-weird" },
+    ]);
+
+    expect(projected).toEqual([
+      { attemptIndex: 0, method: "POST", url: "https://up.test/0", body: null },
+      { attemptIndex: 1, method: "POST", url: "https://up.test/1", body: { ok: true } },
+    ]);
+    expect(JSON.stringify(projected)).not.toContain("leak");
+    expect(JSON.stringify(projected)).not.toContain("task-weird");
+    expect(projectAdminTaskUpstreamRequests(null)).toEqual([]);
+    expect(projectAdminTaskUpstreamRequests("not-array" as unknown as unknown[])).toEqual([]);
   });
 });

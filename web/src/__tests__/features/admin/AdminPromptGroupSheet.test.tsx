@@ -208,22 +208,36 @@ describe("AdminPromptGroupSheet 新建与编辑", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "保存分组" }));
     expect(screen.getByRole("alert")).toHaveTextContent("请填写中文名称。");
+    expect(zh).toHaveAttribute("aria-invalid", "true");
+    expect(zh).toHaveAttribute("aria-describedby", "prompt-group-zh-error");
+    expect(document.activeElement).toBe(zh);
+    expect(en).not.toHaveAttribute("aria-invalid");
     expect(mocks.createPromptTemplateGroup).not.toHaveBeenCalled();
 
     fireEvent.change(zh, { target: { value: "  镜头语言  " } });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(zh).not.toHaveAttribute("aria-invalid");
     fireEvent.click(screen.getByRole("button", { name: "保存分组" }));
     expect(screen.getByRole("alert")).toHaveTextContent("请填写 English name。");
+    expect(en).toHaveAttribute("aria-invalid", "true");
+    expect(document.activeElement).toBe(en);
 
     fireEvent.change(en, { target: { value: "  Camera Language  " } });
     fireEvent.change(column, { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "保存分组" }));
     expect(screen.getByRole("alert")).toHaveTextContent("所在列须为 1–2147483647 的整数。");
+    expect(column).toHaveAttribute("aria-invalid", "true");
+    expect(column).toHaveAttribute("aria-describedby", "prompt-group-column-error");
+    expect(document.activeElement).toBe(column);
 
     fireEvent.change(column, { target: { value: "2" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.change(order, { target: { value: "1.5" } });
     fireEvent.click(screen.getByRole("button", { name: "保存分组" }));
     expect(screen.getByRole("alert")).toHaveTextContent("列内顺序须为 1–2147483647 的整数。");
+    expect(order).toHaveAttribute("aria-invalid", "true");
+    expect(order).toHaveAttribute("aria-describedby", "prompt-group-order-error");
+    expect(document.activeElement).toBe(order);
 
     fireEvent.change(order, { target: { value: "6" } });
     fireEvent.click(screen.getByRole("button", { name: "保存分组" }));
@@ -295,6 +309,7 @@ describe("AdminPromptGroupSheet 新建与编辑", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存分组" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("分组名称不合法");
+    expect(screen.getByLabelText("中文名称")).not.toHaveAttribute("aria-invalid");
     expect(screen.getByRole("heading", { name: "编辑分组" })).toBeInTheDocument();
     expect(mocks.feedback.message.success).not.toHaveBeenCalled();
     expect(onChanged).not.toHaveBeenCalled();

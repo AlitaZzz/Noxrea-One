@@ -86,22 +86,22 @@
   },
   "param": {
     "quality": "Quality",
+    "resolution": "Resolution",
     "ratio": "Ratio",
     "n": "Count",
-    "clarity": "Clarity",
-    "duration": "Duration",
-    "numFrames": "Frames",
-    "frameRate": "Frame Rate",
-    "audio": "Generate Audio",
+    "seconds": "Duration",
+    "generateAudio": "Generate Audio",
+    "temperature": "Temperature",
+    "maxTokens": "Max Tokens",
+    "stream": "Stream Output",
     "on": "On",
     "off": "Off",
-    "onShort": "Audio",
-    "offShort": "Muted",
     "adaptive": "Auto",
+    "auto": "Auto",
+    "autoHint": "Size is determined by the model",
     "unit": {
-      "n": "img",
       "seconds": "s",
-      "numFrames": "frames"
+      "maxTokens": "tokens"
     },
     "options": {
       "quality": {
@@ -234,65 +234,16 @@
     "showDetail": "Details",
     "promptPlaceholder": "Describe the image you want to generate...",
     "promptPlaceholderVideo": "Describe the video you want to generate...",
-    "promptPlaceholderText": "Enter your prompt, AI will generate text..."
+    "promptPlaceholderText": "Enter your prompt, AI will generate text...",
+    "refImagesUnsupported": "This model does not support reference images. Remove connected reference images or switch models."
   },
   "modelConfig": {
-    "apiSettings": "API Settings",
-    "apiSettingsDescription": "Manage providers, API keys, and available models.",
-    "providers": "Providers",
-    "addProvider": "Add Provider",
-    "providerUpdated": "Provider updated",
-    "providerAdded": "Provider added",
-    "fetchModels": "Fetch Models",
-    "modelsFetched": "Models fetched",
-    "noProviders": "No providers",
-    "noModels": "No models",
-    "noProvidersDesc": "Add a provider to get started",
-    "noModelsDesc": "Click Fetch to pull models, or add manually",
-    "addModel": "Add Model",
-    "baseUrl": "Base URL",
-    "apiKey": "API Key",
-    "apiKeyKeepBlank": "Leave blank to keep unchanged",
-    "saveChanges": "Save Changes",
-    "apiKeyFetchFailed": "Failed to fetch API key",
-    "apiKeyCopied": "Copied to clipboard",
-    "apiKeyCopyFailed": "Copy failed",
-    "searchModel": "Search models",
-    "myApi": "My API",
-    "preset": "Preset",
-    "addModelPlaceholder": "Add model name manually...",
-    "protocolLabel": "Protocol",
-    "deleteProvider": "Delete Provider",
-    "deleteProviderConfirm": "Deleting \"{{name}}\" will also delete its {{count}} model(s), and this cannot be undone. Continue?",
-    "protocol": {
-      "openai": "OpenAI",
-      "ark": "Ark"
-    },
-    "cap": {
-      "text": "Text",
-      "image": "Image",
-      "video": "Video"
-    },
-    "back": "Back",
-    "editProvider": "Edit Provider",
-    "enabledCount": "{{enabled}} of {{total}} model(s) enabled",
     "selectModel": "Select model",
     "emptyModels": "No models available",
     "selectModelForParams": "Select a model to adjust parameters",
-    "paramsUnavailable": "Parameter configuration is currently unavailable",
     "emptyParams": "No adjustable parameters",
-    "filterAll": "All",
-    "batch": "Batch actions",
-    "batchSelectShown": "Enable all shown",
-    "batchClearShown": "Clear current capability",
-    "batchNeedFilter": "Filter by capability to batch-edit",
-    "enabled": "Enabled",
-    "available": "Available",
-    "noMatchModels": "No matching models",
-    "copy": "Copy",
-    "reveal": "Reveal key",
-    "hide": "Hide",
-    "deleteModel": "Delete model"
+    "optionCount": "{{count}} options",
+    "modelGroupsAria": "Model groups"
   },
   "project": {
     "new": "New Project",
@@ -688,19 +639,22 @@
     }
   },
   "video": {
-    "refModeTitle": "Video Mode",
-    "refMode": {
-      "text": "Text-to-Video",
-      "image": "Image-to-Video",
-      "first-last": "First+Last",
-      "full": "Full Reference"
+    "videoModeTitle": "Video Generation Mode",
+    "videoMode": {
+      "text_to_video": "Text to Video",
+      "image_to_video": "Image to Video",
+      "first_last_frame": "First & Last Frame",
+      "omni_reference": "Omni Reference"
     },
-    "refModeDisabled": {
-      "text": "Media inputs connected. Text-to-Video is unavailable.",
-      "image": "Connect 1 image node.",
-      "first-last": "Connect 2 image nodes.",
-      "full": "Connect 1 image or video node."
-    }
+    "videoModeDisabled": {
+      "text_to_video": "Media inputs are connected, so text-to-video is unavailable.",
+      "image_to_video": "Connect 1 image",
+      "first_last_frame": "Connect 2 images",
+      "omni_reference": "Connect at least 1 reference item",
+      "omniTooManyImages": "Reference images can be at most {{max}}",
+      "materialsOnlyOmni": "The current reference materials only support omni reference"
+    },
+    "noAvailableMode": "No video mode is available. Add reference materials or switch models."
   },
   "director": {
     "sentToCanvas": "Sent to canvas: {{name}}",
@@ -961,21 +915,6 @@
       "preference_failed": "Failed to save the preference",
       "password_too_long": "Password is too long (max 72 bytes)"
     },
-    "model_config": {
-      "invalid_provider_id": "Invalid provider ID",
-      "provider_not_found": "Provider not found",
-      "invalid_model_id": "Invalid model ID",
-      "model_not_found": "Model not found",
-      "api_key_fetch_failed": "Failed to fetch the API key",
-      "provider_add_failed": "Failed to add the provider",
-      "provider_update_failed": "Failed to update the provider",
-      "provider_delete_failed": "Failed to delete the provider",
-      "provider_fetch_failed": "Failed to load the provider list",
-      "model_add_failed": "Failed to add the model",
-      "model_delete_failed": "Failed to delete the model",
-      "model_capability_failed": "Failed to update the model capability",
-      "models_set_failed": "Failed to update models in bulk"
-    },
     "project": {
       "create_failed": "Failed to create the project",
       "rename_failed": "Failed to rename the project",
@@ -1060,9 +999,8 @@
       "failed": "Audio speed change failed, please retry"
     },
     "generate": {
-      "provider_id_required": "providerId is required",
-      "provider_not_found": "Provider not found",
-      "provider_protocol_missing": "Provider has no protocol configured",
+      "model_unavailable": "The selected model or option is unavailable; please choose again",
+      "invalid_params": "Invalid generation parameters; please check and try again",
       "task_not_found": "Task not found",
       "task_already_finished": "Task already finished",
       "quota_exceeded": "Storage quota is full. New content cannot be added",
@@ -1070,14 +1008,19 @@
       "no_task_id": "The server did not return a task ID",
       "timeline_not_synced": "Generate blocked: sync the current timeline changes to the node first."
     },
+    "param": {
+      "options_invalid": "Invalid parameter option value. Please check and try again."
+    },
     "generation": {
       "timeout": "The provider request timed out, please try again later",
       "poll_timeout": "Timed out waiting for the provider result, please try again later",
       "network_error": "Cannot reach the provider, please check your connection",
       "upstream_http_error": "Provider returned an error, please try again later",
       "cancelled": "Task cancelled",
-      "missing_provider_id": "The task is missing provider configuration",
-      "provider_not_found": "Provider not found or has been removed",
+      "model_unavailable": "The model or option is no longer available",
+      "route_unavailable": "No generation route is currently available; please try again later",
+      "endpoint_missing": "The channel endpoint is not configured; contact the administrator",
+      "legacy_task_unsupported": "This task uses an unsupported legacy format; please generate again",
       "ssrf_blocked": "The provider address is blocked by security policy",
       "unknown_capability": "Unknown generation capability",
       "upstream_no_result": "The provider returned neither a result nor a task ID",
@@ -1090,7 +1033,7 @@
       "session_not_found": "Session not found",
       "session_project_mismatch": "Session does not belong to the current project, please refresh",
       "session_id_required": "sessionId is required",
-      "provider_not_found": "No available model provider",
+      "model_unavailable": "No text model is currently available",
       "upstream_failed": "Model call failed, please try again later",
       "request_failed": "Request failed"
     },
@@ -1113,21 +1056,6 @@
       "batch_too_large": "Up to {{limit}} assets per request, please upload in batches",
       "folder_name_conflict": "A folder with this name already exists at this level",
       "folder_depth_exceeded": "Folders support at most two levels"
-    },
-    "models": {
-      "fetch_failed": "Failed to fetch models",
-      "provider_not_found": "Provider not found",
-      "provider_not_found_in_store": "Provider not found in local store",
-      "provider_no_base_url": "This provider has no base URL configured, please update it first",
-      "provider_id_or_base_url_required": "providerId or baseUrl is required",
-      "upstream_unauthorized": "Upstream rejected the credentials ({{host}}), please check the API key",
-      "upstream_forbidden": "Upstream denied access ({{host}}), please check the key permissions",
-      "upstream_not_found": "Upstream models endpoint not found ({{host}}), please check the base URL",
-      "upstream_rate_limited": "Upstream rate limit reached ({{host}}), please retry later",
-      "upstream_server_error": "Upstream service error ({{host}}, HTTP {{status}})",
-      "upstream_fetch_failed": "Upstream returned an error ({{host}}, HTTP {{status}})",
-      "upstream_unreachable": "Cannot reach upstream {{host}}, please check the network or the address",
-      "upstream_invalid_response": "Upstream returned an invalid model list ({{host}})"
     }
   },
   "timeline": {
@@ -1882,11 +1810,9 @@
       "searchLabel": "Search audit logs",
       "actionFilter": "Filter by action",
       "targetTypeFilter": "Filter by target type",
-      "fromFilter": "Start time (UTC)",
-      "toFilter": "End time (UTC)",
-      "fromPlaceholder": "Start time (UTC)",
-      "toPlaceholder": "End time (UTC, exclusive)",
-      "invalidDate": "Enter a valid UTC date and time as YYYY-MM-DD HH:mm",
+      "rangeFilter": "Date range (UTC)",
+      "rangePlaceholder": "Date range (UTC)",
+      "rangeClear": "Clear",
       "allActions": "All actions",
       "allTargetTypes": "All target types",
       "reset": "Reset",
@@ -2001,8 +1927,10 @@
         "network_error": "Network error",
         "upstream_http_error": "Provider error",
         "cancelled": "Task cancelled",
-        "missing_provider_id": "Missing provider config",
-        "provider_not_found": "Provider not found",
+        "model_unavailable": "Model or option unavailable",
+        "route_unavailable": "No available route",
+        "endpoint_missing": "Channel endpoint missing",
+        "legacy_task_unsupported": "Legacy task unsupported",
         "ssrf_blocked": "Blocked by security policy",
         "unknown_capability": "Unknown capability",
         "upstream_no_result": "No provider result",
@@ -2066,6 +1994,11 @@
         "prompt": "Prompt",
         "noPrompt": "No prompt provided",
         "config": "Configuration (JSON)",
+        "upstreamRequests": "Upstream requests",
+        "upstreamRequestAttempt": "Attempt {{index}}",
+        "upstreamRequestBody": "Request body (JSON)",
+        "noUpstreamRequests": "No upstream requests recorded",
+        "noUpstreamRequestsHint": "Only requests that reached the submission and send stage are recorded; historical tasks are not backfilled.",
         "refs": "Reference inputs",
         "noRefs": "No reference inputs",
         "refImages": "Reference images ({{count}})",
@@ -3233,12 +3166,10 @@
       },
       "catalogPicker": {
         "title": "Pick upstream models",
-        "desc": "Select models from the upstream catalog; selected models become channel models in bulk using the chosen protocol.",
-        "info": "After syncing the upstream catalog, check the models to add; added models can be unchecked to remove them (models referenced by execution routes cannot be removed). New models use the default mapping template for the protocol of their capability and can be refined in Channel models.",
-        "protocolLabel": "{{capability}} protocol",
-        "protocolHint": "Newly added channel models use the default mapping template of the protocol for their capability; existing channel models keep their protocol and configuration.",
+        "desc": "Select models from the upstream catalog; selected models become channel models in bulk.",
+        "info": "After syncing upstream models, check the models to add; added models can be unchecked to remove them (models referenced by execution routes cannot be removed). New models use the default protocol template for their capability; adjust protocol and mapping in Channel models.",
         "syncLine": "Upstream catalog: {{count}} · synced {{syncedAt}}",
-        "refresh": "Sync upstream catalog",
+        "refresh": "Sync upstream models",
         "searchPlaceholder": "Search model key",
         "searchAria": "Search upstream models",
         "capabilityFilterAria": "Filter by capability",
@@ -3261,7 +3192,7 @@
         "metaExisting": "Channel model exists",
         "metaLocked": "Referenced by {{count}} execution routes; cannot be removed",
         "metaTemplate": "Will be created from the \"{{template}}\" template",
-        "empty": "The upstream catalog is empty. Click Sync upstream catalog, or add a model key manually below.",
+        "empty": "The upstream model list is empty. Click Sync upstream models, or add a model key manually below.",
         "emptyFiltered": "No models match the current filters.",
         "manualLabel": "Add model key manually",
         "manualPlaceholder": "Model key not returned by the upstream catalog",
@@ -3281,7 +3212,7 @@
         "confirmRemove": "Remove {{count}}",
         "confirmBoth": "Add {{add}} and remove {{remove}}",
         "bulkTitle": "Add {{count}} models in bulk?",
-        "bulkContent": "Multiple channel models will be created at once, each using the default mapping template for its capability's protocol. You can adjust params and mappings individually in Channel models afterwards.",
+        "bulkContent": "Multiple channel models will be created at once, each using the default mapping template for its capability's default protocol. You can adjust protocol, params, and mappings individually in Channel models afterwards.",
         "bulkConfirm": "Add {{count}}"
       },
       "channelModels": {
@@ -3319,7 +3250,11 @@
       "channelModelSheet": {
         "desc": "Channel model execution config",
         "untitled": "Untitled model",
-        "basicLabel": "Basic",
+        "tabsAria": "Channel model configuration tabs",
+        "tabBasic": "Basic",
+        "tabCapability": "User-facing capability",
+        "tabMapping": "Parameter mapping",
+        "tabPreview": "Request preview",
         "basicTitle": "Model & protocol",
         "upstreamKeyLabel": "Upstream model key",
         "upstreamKeyHint": "The model identifier sent upstream (model field); unique within the channel.",
@@ -3331,14 +3266,23 @@
         "enabledAria": "Channel model enabled status",
         "enabledOn": "Enabled",
         "enabledOff": "Disabled",
-        "capabilitySectionLabel": "User-facing capability",
-        "capabilitySectionTitle": "{{count}} params exposed",
-        "modesCount": "{{count}} video modes",
-        "editSchema": "Edit capability",
-        "collapseSchema": "Collapse capability",
-        "videoModesSummary": "Video modes",
-        "defaultSuffix": "default",
-        "noSchemaFields": "No user-facing params exposed",
+        "capabilityTitle": "Exposed params",
+        "capabilityCount": "{{count}} items",
+        "openFieldsHint": "Drag the handle or use move up / down to reorder how params appear to users; uncheck to remove a param.",
+        "openFieldsEmptyTitle": "No params exposed yet",
+        "openFieldsEmptyDesc": "Pick params to expose from \"Available params\" below.",
+        "addParamsTitle": "Available params",
+        "addParamsHint": "Click Add to append a param to the end of the exposed list and expand its config.",
+        "addParamsBuiltin": "Built-in params",
+        "addParamsCustom": "Custom params",
+        "addParamsAria": "Add {{label}}",
+        "addParamsBuiltinEmpty": "All built-in params are exposed",
+        "addParamsCustomEmptyTitle": "No custom params yet",
+        "dragHandleAria": "Drag to reorder {{label}}",
+        "moveUpAria": "Move {{label}} up",
+        "moveDownAria": "Move {{label}} down",
+        "fieldConfigAria": "Configure {{label}}",
+        "fieldConfigToggle": "Configure",
         "schemaHint": "Current preset: {{preset}}",
         "schemaHintWithModes": "Current preset: {{preset}} · default video mode: {{defaultMode}}",
         "jsonTitle": "View JSON schema",
@@ -3350,9 +3294,7 @@
         "save": "Save config"
       },
       "mapping": {
-        "sectionLabel": "Mapping",
         "sectionTitle": "Front-end params to upstream request mapping",
-        "applyTemplate": "Apply default template",
         "contentLayoutInfo": "This protocol uses content[] item layout: reference materials are merged into the content array of the topic field, each item composed of a role and its field; the mapping table only configures the target field and role values.",
         "copyFrom": "Copy config from another channel model",
         "copyEmpty": "No channel models with the same capability and protocol to copy from",
@@ -3398,7 +3340,6 @@
           "pixels": "Pixel size table"
         },
         "refDelivery": {
-          "sectionLabel": "Reference materials",
           "sectionTitle": "Reference delivery",
           "inherit": "Follow system default ({{current}})",
           "url": "Always send signed URLs",
@@ -3412,7 +3353,6 @@
           "constantsHint": "Fixed fields merged into the top level of every request body, e.g. {\"response_format\":\"url\"}; they do not change with user input."
         },
         "preview": {
-          "label": "Request preview",
           "title": "Sample request from current config",
           "hint": "Generated from the current mapping and a sample user input; for checking the request structure only.",
           "videoModeLabel": "Preview video mode",
@@ -3427,8 +3367,6 @@
           "ratioCount": "{{count}} ratios",
           "notEnabled": "Not enabled",
           "ratiosAria": "{{resolution}} available ratios",
-          "selectedAria": "selected, click to remove",
-          "unselectedAria": "not selected, click to add",
           "width": "W",
           "height": "H",
           "emptyHint": "No ratio options exposed yet; expose aspect ratios in User-facing capability or add custom ratios below.",
@@ -3451,7 +3389,8 @@
           "byVideoMode": "Dispatch by video mode",
           "content": "content[] items",
           "imageSlotFirst": "Single image (first one)"
-        }
+        },
+        "customParamsInfo": "Custom params are passed through as top-level request fields under their exact keys; no mapping is needed."
       },
       "schemaEditor": {
         "add": "Add",
@@ -3459,7 +3398,6 @@
         "addOptionAria": "Add {{label}} option",
         "addOptionPlaceholder": "Enter option values, separated by commas",
         "addRatioPlaceholder": "Enter a ratio, e.g. 21:9",
-        "collapse": "Collapse editor",
         "defaultAria": "{{label}} default",
         "defaultMode": "Default",
         "defaultOff": "Off",
@@ -3467,9 +3405,7 @@
         "defaultOnAria": "Default on/off",
         "defaultPrefix": "Default",
         "defaultValue": "Default",
-        "fieldsHint": "Check the params to expose to users and configure options, ranges, or defaults; unchecked params never appear in the user form or request.",
         "fixedImages": "Fixed at {{count}}",
-        "footHint": "After changing user-facing capabilities, verify the generated request structure in Request preview below.",
         "keepOneMode": "Keep at least one video mode",
         "materialPrefix": "Materials: ",
         "max": "Max",
@@ -3485,7 +3421,6 @@
         "pickOptionsFirst": "Select options first",
         "presetCustom": "Custom",
         "presetLabel": "Param preset",
-        "previewLabel": "Form preview",
         "previewTitle": "User form preview",
         "promptOnly": "Prompt only",
         "ratioInvalid": "Invalid ratio; enter a ratio like 16:9",
@@ -3494,8 +3429,74 @@
         "requiredSuffix": "*",
         "setDefaultMode": "Set as default",
         "videoModesHint": "Check supported video modes and set a default; planned modes ({{planned}}) can be configured ahead but are not available to users yet.",
-        "videoModesLabel": "Video modes",
-        "videoModesTitle": "Supported video modes"
+        "videoModesTitle": "Supported video modes",
+        "custom": {
+          "title": "Custom params",
+          "new": "Add custom param",
+          "emptyDesc": "Click \"Add custom param\" to add a field specific to this model; once saved it is available in the user form and passed through by its exact key.",
+          "edit": "Edit",
+          "delete": "Delete",
+          "transparentHint": "Passed through as a top-level request field under its exact key; no mapping needed.",
+          "summary": {
+            "options": "Options: {{options}}",
+            "default": "Default {{value}}",
+            "numeric": "{{min}}–{{max}}{{unit}} · step {{step}} · default {{defaultValue}}",
+            "switchOn": "Default on",
+            "switchOff": "Default off",
+            "maxLength": "Max {{maxLength}} chars"
+          },
+          "form": {
+            "titleCreate": "Add custom param",
+            "titleEdit": "Edit custom param",
+            "description": "The definition belongs only to this channel model; saving writes it to the draft, and it is saved together with the model.",
+            "key": "Field key",
+            "keyPlaceholder": "e.g. output_format",
+            "keyHint": "1–40 characters, starting with a lowercase letter, containing only letters, digits, and underscores; must not collide with built-in fields or reserved names.",
+            "type": "Control type",
+            "typeHint": "Changing the type resets type-specific configuration.",
+            "labelZh": "Chinese name",
+            "labelEn": "English name",
+            "labelZhPlaceholder": "e.g. 输出格式",
+            "labelEnPlaceholder": "e.g. Output format",
+            "labelHint": "Both Chinese and English names are required, 1–32 characters each.",
+            "optionsLabel": "Options",
+            "optionsNumeric": "Option values are positive integers",
+            "optionIndex": "Option {{index}}",
+            "removeOption": "Remove option {{index}}",
+            "optionValue": "Value",
+            "optionValuePlaceholder": "e.g. png",
+            "optionLabelZh": "Chinese label (optional)",
+            "optionLabelEn": "English label (optional)",
+            "optionLabelZhPlaceholder": "e.g. PNG 图片",
+            "optionLabelEnPlaceholder": "e.g. PNG image",
+            "addOption": "Add option",
+            "optionsHint": "At least 1 and at most 50 options; values must all be text or all be positive integers and unique. Both labels may be omitted; when provided they must be given together (1–32 characters each).",
+            "defaultOption": "Default option",
+            "defaultOptionPlaceholder": "Select a default",
+            "optionFallback": "Option {{index}}",
+            "switchDefault": "Default on",
+            "switchOn": "On",
+            "switchOff": "Off",
+            "switchHint": "Used when a new request omits this param.",
+            "min": "Min",
+            "max": "Max",
+            "step": "Step",
+            "defaultNumber": "Default",
+            "unit": "Unit (optional)",
+            "unitPlaceholder": "e.g. s",
+            "numericHint": "Min ≤ max, default must be within range, step must be greater than 0, and unit at most 16 characters.",
+            "maxLength": "Max length",
+            "maxLengthHint": "A positive integer from 1 to 8192.",
+            "defaultText": "Default text",
+            "defaultTextPlaceholder": "May be an empty string",
+            "defaultTextareaPlaceholder": "Enter default text",
+            "textCount": "{{count}} / {{maxLength}} chars",
+            "defaultHint": "Default text is preserved verbatim (whitespace is not trimmed) and must not exceed max length.",
+            "cancel": "Cancel",
+            "saveCreate": "Add",
+            "saveEdit": "Save"
+          }
+        }
       },
       "schemaPreview": {
         "empty": "No user-facing params exposed yet",
@@ -3516,7 +3517,8 @@
         "switchOn": "On",
         "videoModesAria": "Video modes",
         "videoModesCount": "{{count}} available",
-        "videoModesLabel": "Video modes"
+        "videoModesLabel": "Video modes",
+        "maxLength": "Up to {{count}} characters"
       },
       "previewPanel": {
         "none": "None",
@@ -3835,7 +3837,8 @@
         "visibleOff": "Hidden",
         "visibleOn": "Shown",
         "weightAria": "Weight",
-        "weightLabel": "Weight"
+        "weightLabel": "Weight",
+        "capTextLine": "Max {{maxLength}} chars · default \"{{defaultValue}}\""
       },
       "preview": {
         "analysisSub": "No enabled public models for this capability",
@@ -3908,8 +3911,8 @@
       },
       "messages": {
         "catalogAdded": "Channel models added: {{count}}",
-        "catalogAddedHint": ", using the selected protocol's default template for the new models; you can continue editing their mapping.",
-        "catalogRefreshed": "Upstream catalog synced: {{count}} models",
+        "catalogAddedHint": ", new models use the default protocol template; you can continue editing their protocol and mapping.",
+        "catalogRefreshed": "Upstream models synced: {{count}}",
         "catalogRemoved": "Channel models removed: {{count}}",
         "channelCreated": "Channel \"{{name}}\" created",
         "channelDeleted": "Channel \"{{name}}\" deleted",
@@ -3920,8 +3923,7 @@
         "protocolSwitched": "Switched to {{protocol}}; execution config reset to the default template",
         "publicModelCreated": "Public model \"{{name}}\" created",
         "publicModelDeleted": "Public model \"{{name}}\" deleted",
-        "publicModelSaved": "Public model \"{{name}}\" saved",
-        "templateApplied": "Applied the default mapping template for {{protocol}}"
+        "publicModelSaved": "Public model \"{{name}}\" saved"
       },
       "validation": {
         "api_key_required": "Enter an API key",
@@ -3943,6 +3945,7 @@
         "exec_mapping_pair_invalid": "\"{{source}}\" requires both first and last frame field names",
         "exec_mapping_source_duplicate": "Duplicate mapping rows for \"{{source}}\"",
         "exec_mapping_source_invalid": "\"{{source}}\" is not a user-facing field of this capability",
+        "exec_mapping_target_invalid": "Invalid upstream field path for \"{{source}}\"",
         "exec_mapping_target_too_long": "Upstream field for \"{{source}}\" is too long (max 256 characters)",
         "exec_mapping_value_map_invalid": "Invalid upstream value map for \"{{source}}\"",
         "exec_mappings_invalid": "Invalid mappings format",
@@ -3966,6 +3969,7 @@
         "param_default_invalid": "Default value of \"{{field}}\" is not among its options",
         "param_field_duplicate": "Duplicate user-facing field: {{key}}",
         "param_field_invalid": "Unknown user-facing field: {{key}}",
+        "param_field_order_invalid": "Invalid field order: it must list every enabled field exactly once",
         "param_options_duplicate": "\"{{field}}\" has duplicate options",
         "param_options_empty": "\"{{field}}\" needs at least one option",
         "param_options_invalid": "\"{{field}}\" has invalid option values",
@@ -3988,7 +3992,22 @@
         "video_limit_invalid": "\"{{mode}}\" max reference images must be an integer between {{min}} and {{max}}",
         "video_modes_not_allowed": "Only the video capability can configure video modes",
         "video_modes_required": "The video capability needs at least one video mode",
-        "fallback": "Validation failed; check your input"
+        "fallback": "Validation failed; check your input",
+        "custom_param_key_invalid": "Field key must start with a lowercase letter, contain only letters, digits, and underscores, and be 1–40 characters long",
+        "custom_param_key_reserved": "Field key collides with a built-in field or reserved name; choose another",
+        "custom_param_label_invalid": "Both Chinese and English names are required and at most 32 characters each",
+        "custom_param_option_label_invalid": "Option {{position}} must provide both Chinese and English labels, each 1–32 characters",
+        "custom_param_max_length_invalid": "Max length must be an integer from 1 to 8192",
+        "custom_param_key_conflict": "Field key conflicts with a fixed upstream field or a top-level field written by parameter mappings; choose another"
+      },
+      "customParamTypes": {
+        "select": "Select",
+        "segmented": "Segmented",
+        "switch": "Switch",
+        "number": "Number",
+        "slider": "Slider",
+        "text": "Single-line text",
+        "textarea": "Multi-line text"
       }
     }
   }

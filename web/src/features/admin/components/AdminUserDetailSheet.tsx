@@ -432,6 +432,7 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
                         placeholder={t("admin.users.detail.quotaPlaceholder")}
                         aria-label={t("admin.users.detail.quotaInputLabel")}
                         aria-invalid={quotaShowInvalid || undefined}
+                        aria-describedby={quotaShowInvalid ? "user-quota-error" : undefined}
                         className="h-8 w-[150px] shrink-0 [&>input]:h-8 [&>input]:text-sm [&>input]:tabular-nums"
                         onDraftChange={setQuotaDraft}
                         onPressEnter={(event) => event.currentTarget.blur()}
@@ -458,7 +459,7 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
                       </Button>
                     </div>
                     {quotaShowInvalid && (
-                      <div className="mt-1.5 text-xs text-destructive">
+                      <div id="user-quota-error" role="alert" className="mt-1.5 text-xs text-destructive">
                         {t("admin.users.detail.quotaInvalid", { max: MAX_QUOTA_MB })}
                       </div>
                     )}

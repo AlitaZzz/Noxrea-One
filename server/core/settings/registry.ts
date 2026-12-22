@@ -316,7 +316,7 @@ export const SETTING_DEFS = {
   "storage.s3.endpoint": httpUrlOrEmpty(RESTART),
   "storage.s3.bucket": text("", RESTART),
   "storage.s3.region": text("", RESTART),
-  /** 凭据与 model_providers.api_key 同级明文存库（项目已确认的密钥处理基准）；后台默认掩码展示 */
+  /** 凭据明文存库（与渠道 API Key 相同的密钥处理基准）；后台默认掩码展示 */
   "storage.s3.access_key_id": text("", { ...RESTART, ...SECRET }),
   "storage.s3.secret_access_key": text("", { ...RESTART, ...SECRET }),
   /**

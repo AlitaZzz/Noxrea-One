@@ -2,7 +2,7 @@
 import "@/lib/i18n/config";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminTaskDetail } from "@/features/admin/types";
@@ -49,6 +49,7 @@ function detailBase(overrides: Partial<AdminTaskDetail> = {}): AdminTaskDetail {
     upstreamTaskId: "up-123",
     nextPollAt: "2026-12-10T08:00:30.000Z",
     asyncPollRoundAttempts: 4,
+    upstreamRequests: [],
     startedAt: "2026-12-10T08:00:01.000Z",
     completedAt: "2026-12-10T08:00:13.000Z",
     createdAt: "2026-12-10T08:00:00.000Z",
@@ -303,6 +304,90 @@ describe("AdminTaskDetailSheet", () => {
     renderSheet(`task-${status}`);
 
     expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+
+  it("上游请求分区位于参数配置与参考素材之间，只读展示全部尝试、方法 URL 与格式化请求体", async () => {
+    const upstreamRequests = [
+      {
+        attemptIndex: 0,
+        method: "POST",
+        url: "https://primary.example.com/v1/images/generations?key=%5Bredacted%5D",
+        body: { model: "img-a", prompt: "a cat", size: "2048x1152" },
+      },
+      {
+        attemptIndex: 1,
+        method: "POST",
+        url: "https://backup.example.com/v1/images/generations",
+        body: {
+          model: "img-a",
+          prompt: "a cat",
+          refs: ["[storage-ref image #1: signed-url omitted]"],
+        },
+      },
+    ];
+    mocks.getTask.mockResolvedValue(detailBase({ upstreamRequests }));
+    renderSheet("task-upstream");
+
+    const heading = await screen.findByText("上游请求");
+    expect(heading.tagName).toBe("H3");
+    expect([...document.querySelectorAll("h3")].map((node) => node.textContent)).toEqual([
+      "任务概览",
+      "提示词",
+      "参数配置（JSON）",
+      "上游请求",
+      "参考素材",
+      "生成结果",
+    ]);
+
+    const section = heading.closest("section");
+    expect(section).not.toBeNull();
+    const scoped = within(section as HTMLElement);
+    expect(
+      [...(section as HTMLElement).querySelectorAll("div")].filter((node) =>
+        /^第 \d+ 次尝试$/.test(node.textContent ?? ""),
+      ),
+    ).toHaveLength(2);
+    expect(scoped.getByText("第 1 次尝试")).toBeInTheDocument();
+    expect(scoped.getByText("第 2 次尝试")).toBeInTheDocument();
+    expect(scoped.getAllByText("请求体（JSON）")).toHaveLength(2);
+
+    const firstUrl = scoped.getByText(
+      "POST https://primary.example.com/v1/images/generations?key=%5Bredacted%5D",
+    );
+    expect(firstUrl.tagName).toBe("PRE");
+    expect(firstUrl.className).toContain("whitespace-pre-wrap");
+    expect(firstUrl.className).toContain("break-words");
+    expect(firstUrl.className).toContain("overflow-auto");
+    expect(firstUrl.className).toContain("max-h-64");
+    expect(firstUrl.parentElement?.className).toContain("min-w-0");
+    expect(
+      scoped.getByText("POST https://backup.example.com/v1/images/generations").tagName,
+    ).toBe("PRE");
+
+    const bodyBlocks = scoped.getAllByText(/"model": "img-a"/);
+    expect(bodyBlocks).toHaveLength(2);
+    expect(bodyBlocks[0].tagName).toBe("PRE");
+    expect(bodyBlocks[0].textContent).toBe(JSON.stringify(upstreamRequests[0].body, null, 2));
+    expect(bodyBlocks[1].textContent).toBe(JSON.stringify(upstreamRequests[1].body, null, 2));
+    expect(bodyBlocks[1].textContent).toContain("[storage-ref image #1: signed-url omitted]");
+
+    // 严格只读：无操作按钮、链接或原生 title
+    expect(scoped.queryAllByRole("button")).toHaveLength(0);
+    expect(scoped.queryAllByRole("link")).toHaveLength(0);
+    expect((section as HTMLElement).querySelectorAll("[title]")).toHaveLength(0);
+  });
+
+  it("无上游请求记录时显示空态与历史任务不追溯口径", async () => {
+    mocks.getTask.mockResolvedValue(detailBase({ upstreamRequests: [] }));
+    renderSheet("task-no-upstream");
+
+    expect(await screen.findByText("暂无上游请求记录")).toBeInTheDocument();
+    expect(screen.getByText("仅记录进入提交发送阶段的请求；历史任务不追溯。")).toBeInTheDocument();
+    const section = screen.getByText("上游请求").closest("section");
+    expect(section).not.toBeNull();
+    const scoped = within(section as HTMLElement);
+    expect(scoped.queryAllByRole("button")).toHaveLength(0);
+    expect((section as HTMLElement).querySelectorAll("[title]")).toHaveLength(0);
   });
 
   it("详情不存在时显示加载失败态与错误信息", async () => {

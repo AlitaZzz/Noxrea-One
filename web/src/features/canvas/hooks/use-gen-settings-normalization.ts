@@ -2,8 +2,8 @@
  * 画布级生成设置归一化调度。
  *
  * 选中只是查看，不能在面板挂载时写回节点数据；纠偏统一由本 hook 在数据源变化时触发：
- * - 模型目录（供应商 / 模型 / 参数缓存）变化：全画布归一化，含空节点占位比例；
- * - 连线连通关系变化：只归一化设置值（refMode 可用范围随上游参考变化），不重排占位框。
+ * - 模型目录变化：全画布归一化，含空节点占位比例；
+ * - 连线连通关系变化：只归一化设置值（videoMode 可用范围随上游参考变化），不重排占位框。
  *
  * 归一化幂等：无变化的节点不会被写回，也不会标脏项目。
  */
@@ -12,7 +12,7 @@
 
 import { useEffect } from "react";
 
-import { useModelStore } from "@/lib/model-store";
+import { useModelCatalogStore } from "@/lib/model-catalog-store";
 
 import { normalizeCanvasGenSettings } from "../shared/gen-settings";
 import { useCanvasStore } from "../stores/canvas-store";
@@ -34,13 +34,12 @@ function edgeTopologyKey(edges: ReadonlyArray<{ source: string; target: string }
 }
 
 export function useGenSettingsNormalization(): void {
-  const providers = useModelStore((s) => s.providers);
-  const modelParamsCache = useModelStore((s) => s.modelParamsCache);
+  const models = useModelCatalogStore((s) => s.models);
   const edgeTopology = useCanvasStore((s) => edgeTopologyKey(s.edges));
 
   useEffect(() => {
     normalizeCanvasGenSettings({ placeholder: true });
-  }, [providers, modelParamsCache]);
+  }, [models]);
 
   useEffect(() => {
     normalizeCanvasGenSettings({ placeholder: false });

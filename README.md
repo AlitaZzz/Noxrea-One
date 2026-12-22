@@ -12,15 +12,16 @@ Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布
 
 ### AI 生成
 
-- 支持 LLM、图像、音频、视频四类能力。
-- 生成任务由后端 Worker 管理，具备并发控制、超时、重试、取消与断线恢复机制。
+- 支持文本（LLM）、图像、视频三类生成能力，由平台模型目录按能力提供。
+- 生成任务由后端 Worker 与队列管理，具备并发控制、超时、提交闸门、失败换路、冷却与断线恢复机制。
 - 前端通过 SSE 获取任务进度，避免长请求阻塞界面。
 
-### 模型与供应商配置
+### 模型与渠道配置
 
-- 可在后端保存多个模型供应商、基础地址、协议、模型与能力配置。
-- API Key 只通过专有接口按需读取，前端界面与后端参数构建共享同一份模型 UI 配置。
-- 内置 OpenAI 协议适配结构，参数映射通过 JSON 配置驱动。
+- 管理后台 `/admin/channels` 集中维护「渠道 → 渠道模型 → 对外模型 / 前台选项 / 执行线路」配置，支持上游模型目录同步、协议执行模板、参数 schema 与视频模式。
+- 用户端通过只读模型目录按能力展示两级模型 / 选项选择器，生成参数与校验由目录 schema 驱动。
+- API Key 仅保存于服务端，管理接口只返回掩码；参考素材可按线路配置为签名 URL 或 Base64 发送。
+- 平台统一出站层负责 SSRF 校验、逐跳重定向校验、代理与请求头合并。
 
 ### 素材与文件
 
@@ -37,10 +38,10 @@ Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布
 
 | 层级 | 技术 | 说明 |
 | --- | --- | --- |
-| 前端 | Next.js、React、TypeScript | 画布、项目管理、设置中心与登录界面 |
+| 前端 | Next.js、React、TypeScript | 画布、项目管理、管理后台与登录界面 |
 | 后端 | Hono、TypeScript | REST API、SSE、文件与媒体处理 |
 | 数据库 | Prisma、PostgreSQL | 用户、项目、任务、模型、素材与 Agent 数据；开发与部署统一使用外置 PostgreSQL |
-| 模型网关 | Hono Services | 能力路由、协议适配、参数映射与任务执行 |
+| 模型平台 | Hono Services | 渠道与模型目录、协议请求构建、调度冷却、统一出站、任务执行与轮询 |
 | 媒体处理 | FFmpeg、Sharp | 视频抽帧、音频分离与图像处理 |
 | 部署 | Docker、Nginx、Node.js 22.12+ | Nginx 网关（唯一对外 3000）→ `web`（Next.js SSR 3000）与 `api`（Hono + Worker 9211），数据库外置 PostgreSQL，`/data` 持久化数据 |
 
@@ -51,10 +52,10 @@ Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布
 ```text
 .
 ├── web/                  # Next.js 前端
-├── server/               # Hono 后端、能力服务与协议适配
-│   ├── http/routes/      # API 路由
-│   ├── services/         # 模型网关、任务 Worker、存储与 Agent 服务
-│   └── resources/        # 模型 UI、供应商预设、Prompt 与技能配置
+├── server/               # Hono 后端、平台运行时与协议适配
+│   ├── http/routes/      # API 路由（含 /api/admin/* 管理接口）
+│   └── services/         # 平台运行时（渠道 / 模型 / 执行 / 出站）、任务 Worker、存储与 Agent 服务
+├── shared/               # 前后端共享契约与纯函数（channels / admin 等）
 ├── prisma/               # Prisma schema 与迁移
 ├── data/                 # 本地运行时数据（已 gitignore）
 │   └── uploads/          # 本地上传文件
@@ -161,7 +162,6 @@ Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布
 | `UPLOAD_BATCH_MAX_MB` | 单次批量上传总大小上限，默认 `128` MiB（配置键沿用 MB 命名；后端校验与本地 Next 开发代理共用；生产 Nginx 网关上传入口不设固定长度上限，修改后重启 `api` 即可） |
 | `UPLOAD_DERIVED_BODY_MAX_MB` | 时间线导出产物（derived 授权）中转上传的独立请求体上限，默认 `1024` MiB；只影响服务端中转（filesystem）模式，普通上传批次与 S3 直传不受此值影响 |
 | `FFMPEG_PATH` | `ffmpeg` 和 `ffprobe` 所在目录，默认 `bin` |
-| `RESOURCES_DIR` | 模型配置、Prompt 与技能资源目录 |
 | `LOG_LEVEL` | 日志级别，可选 `DEBUG`、`INFO`、`WARN`、`ERROR` |
 | `METRICS_ENABLED` | 是否暴露 `GET /metrics`，默认 `false`（关闭时返回 404）；只接受 `true` / `false` / `1` / `0` |
 | `METRICS_TOKEN` | `/metrics` 的 Bearer token；`METRICS_ENABLED` 开启时必填，否则启动失败 |
@@ -280,7 +280,6 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 | --- | --- |
 | `/data/.env` | 运行配置 |
 | `/data/uploads` | 上传与生成结果 |
-| `/data/resources` | 模型配置、Prompt 模板与技能文件 |
 
 数据库在外置 PostgreSQL 中（compose 示例使用独立数据卷），不落在 `/data` 卷内。Redis 数据（AOF）落在数据卷的 `redisdata` 子目录。
 
@@ -397,16 +396,9 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 - [ ] 回滚演练：改回 `backend=local` 重启即恢复（冷启动场景本地无历史包袱；`storage:migrate s3-to-local` 保留为运行期回滚路径）
 - [ ] 72 小时观察期（GC 每日周期至少三轮）后判定切换完成；全量 `storage:audit` 基线留档
 
-## 资源与模型配置
+## 渠道与模型配置
 
-后端运行期读取以下资源：
-
-| 文件或目录 | 用途 |
-| --- | --- |
-| `server/resources/model-ui.json` | 定义各能力可编辑的参数、默认值、选项和请求字段映射 |
-| `server/resources/provider-presets.json` | 保存常用供应商预设 |
-
-模型供应商和模型能力主要通过 Web 设置中心配置；画布提示词模板与功能提示词存储在 PostgreSQL（由迁移播种和管理后台维护），不属于 JSON 资源。JSON 资源适合维护参数结构与供应商预设，`RESOURCES_DIR` 指向的 JSON 配置支持按文件修改时间热更新。
+渠道、渠道模型、对外模型 / 前台选项 / 执行线路与用户可见模型目录统一由管理后台「渠道与模型」页（`/admin/channels`）配置，数据存储在 PostgreSQL；协议目录、请求构建与调度冷却规则见 [`specs/platform/admin-channels-models.md`](specs/platform/admin-channels-models.md)。用户端只读取 `GET /api/models` 返回的可用目录，不再配置或读取本地供应商 / 模型 JSON 资源。画布提示词模板与功能提示词同样存储在 PostgreSQL（迁移播种）。
 
 ## API 概览
 
@@ -415,7 +407,8 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 - `auth`：注册、登录与会话
 - `canvas`：画布项目与节点数据
 - `upload` / `files` / `assets`：文件上传（本地中转或 S3 预签名直传）、文件访问（会话或签名 URL 凭据）与素材管理
-- `model-config`、`models`、`model-params`：供应商、模型、能力与参数配置
+- `models`：当前用户可用的对外模型与前台选项目录（`GET /api/models`）
+- `admin`：管理后台接口（渠道、渠道模型、对外模型、任务与系统运维只读查询等）
 - `generate`：生成任务创建、状态查询、取消与 SSE 订阅
 - `agent`：Agent 会话、消息、技能与工具结果
 - `capture-frame`、`detach-audio`、`video-previews`：媒体处理与预览产物能力
@@ -428,7 +421,6 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 - 后端路由位于 `server/http/routes`，业务能力放在 `server/services`，请求校验放在 `server/schemas`。
 - 前端按 `features` 组织业务模块，通用组件放在 `web/src/components`。
 - 新增数据模型时同步更新 `prisma/schema.prisma`，并用 `npm run db:migrate:new -- <name>` 生成迁移，审阅 SQL 后执行 `npm run db:migrate:deploy` 应用。
-- 新增模型参数时优先通过 `model-ui.json` 定义字段与映射，避免在界面和后端重复硬编码。
 
 ## 贡献流程
 

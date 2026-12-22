@@ -231,6 +231,10 @@ export function AdminFeaturePromptSheet({ feature, onClose, onSaved }: Props) {
                     value={template}
                     spellCheck={false}
                     aria-label={t("admin.promptTemplates.featureEditor.bodyAria")}
+                    aria-invalid={template.trim() && !analysis.valid ? true : undefined}
+                    aria-describedby={
+                      template.trim() && !analysis.valid ? "feature-prompt-validation" : undefined
+                    }
                     className="min-h-[300px] resize-y rounded-none border-0 font-mono text-[13px] leading-relaxed shadow-none focus-visible:ring-0"
                     onChange={(event) => handleTemplateChange(event.target.value)}
                   />
@@ -247,7 +251,7 @@ export function AdminFeaturePromptSheet({ feature, onClose, onSaved }: Props) {
                 </div>
               </section>
 
-              <div aria-live="polite">
+              <div id="feature-prompt-validation" aria-live="polite">
                 {!template.trim() ? (
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <InfoCircleOutlined className="size-3.5 shrink-0" />

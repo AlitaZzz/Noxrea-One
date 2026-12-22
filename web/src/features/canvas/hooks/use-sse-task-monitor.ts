@@ -212,7 +212,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
       // 为什么不能在这里「节点消失即取消」：
       // 1. 切换项目时旧项目任务同样从画布消失（binding 随项目数据持久化，
       //    切回后继续消费），按消失取消会误杀正常任务；
-      // 2. 上游 provider 普遍无取消能力（见 server/services/protocols/*，R4），
+      // 2. 平台协议当前均未声明取消端点（见 server/services/platform/protocols.ts），
       //    processing 阶段取消省不回积分，只会毁掉撤销复活的能力；
       // 3. 该语义与参考实现 open-ai-canvas-main 一致（其节点删除只清 UI 态，
       //    "A historical taskId is not a lock"）。

@@ -9,13 +9,11 @@ import { requestId } from "./middleware/request-id";
 import { observability } from "./middleware/observability";
 import { jsonBodyLimit } from "./middleware/body-limit";
 import { router as authRouter } from "./routes/auth";
-import { router as modelConfigRouter } from "./routes/model-config";
 import { router as canvasRouter } from "./routes/canvas";
 import { router as assetsRouter } from "./routes/assets";
 import { router as generateRouter } from "./routes/generate";
 import { router as agentRouter } from "./routes/agent";
 import { router as modelsRouter } from "./routes/models";
-import { router as modelParamsRouter } from "./routes/model-params";
 import { router as captureFrameRouter } from "./routes/capture-frame";
 import { router as videoPreviewsRouter } from "./routes/video-previews";
 import { router as detachAudioRouter } from "./routes/detach-audio";
@@ -39,14 +37,12 @@ app.use("*", requestId());
 app.use("*", observability());
 
 // JSON 请求体分级上限：画布与 Agent 携带整份画布快照（10MB），资产批量次之（2MB），
-// 模型配置/生成任务最小（1MB），认证与文件描述请求体很小（64KB）。
+// 生成任务最小（1MB），认证与文件描述请求体很小（64KB）。
 // /api/files/* 字节路径不设全局上限：上传走 multipart 且有 upload.max_file_mb 专用校验。
 app.use("/api/canvas/*", jsonBodyLimit(10 * 1024 * 1024));
 app.use("/api/agent/*", jsonBodyLimit(10 * 1024 * 1024));
 app.use("/api/assets/*", jsonBodyLimit(2 * 1024 * 1024));
 app.use("/api/generate/*", jsonBodyLimit(1024 * 1024));
-app.use("/api/model-config/*", jsonBodyLimit(1024 * 1024));
-app.use("/api/models/*", jsonBodyLimit(1024 * 1024));
 app.use("/api/auth/*", jsonBodyLimit(64 * 1024));
 // 管理后台：设置批量保存等写请求体较小，256KB 足够
 app.use("/api/admin/*", jsonBodyLimit(256 * 1024));
@@ -74,13 +70,11 @@ app.route("/", metricsRouter);
 
 // 路由注册（具体路径优先于通配符 /api/files/*）
 app.route("/", authRouter);
-app.route("/", modelConfigRouter);
 app.route("/", canvasRouter);
 app.route("/", assetsRouter);
 app.route("/", generateRouter);
 app.route("/", agentRouter);
 app.route("/", modelsRouter);
-app.route("/", modelParamsRouter);
 app.route("/", captureFrameRouter);
 app.route("/", videoPreviewsRouter);
 app.route("/", detachAudioRouter);

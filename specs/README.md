@@ -96,6 +96,8 @@
 - [admin-audit-log-viewer.md](platform/admin-audit-log-viewer.md)：管理后台审计日志查看（Admin Audit Log Viewer）
 - [admin-channels-models.md](platform/admin-channels-models.md)：管理后台渠道与模型（Admin Channels & Models）
 - [admin-console.md](platform/admin-console.md)：管理后台（Admin Console）
+- [admin-custom-param-fields.md](platform/admin-custom-param-fields.md)：自定义参数字段与渠道透传（Admin Custom Param Fields）
+- [admin-task-upstream-request.md](platform/admin-task-upstream-request.md)：生成任务上游请求记录（Admin Task Upstream Request）
 - [auth-request-verification.md](platform/auth-request-verification.md)：请求鉴权与吊销（Auth Request Verification）
 - [env-config-layout.md](platform/env-config-layout.md)：Env Config Layout
 - [observability-baseline.md](platform/observability-baseline.md)：可观测性基线（Observability Baseline）

@@ -1,5 +1,7 @@
 /**
- * 任务 job 处理器测试（specs/platform/task-queue-bullmq.md 规则 1 分派矩阵）：
+ * 任务 job 处理器测试（specs/platform/task-queue-bullmq.md 规则 1 分派矩阵；
+ * specs/platform/admin-channels-models.md 规则 14/18 平台运行时与旧任务处置）：
+ * 旧格式任务 option_id 为空 → failLegacyTask（不提交不轮询）；
  * pending 认领后按 upstreamTaskId 分派、processing+upstreamTaskId 直入轮询段、
  * processing+未受理的租约新鲜跳过 / in_flight 过期判 submission_uncertain /
  * not_sent 过期接管重提 / 预算耗尽判失败、终态 no-op。
@@ -13,8 +15,9 @@ const mocks = vi.hoisted(() => ({
   safeFailTask: vi.fn(),
   stuckLeaseCutoff: vi.fn(),
   getSetting: vi.fn(),
-  executeSubmissionPhase: vi.fn(),
-  runPollAttempt: vi.fn(),
+  executePlatformSubmission: vi.fn(),
+  runPlatformPollAttempt: vi.fn(),
+  failLegacyTask: vi.fn(),
   logEvent: vi.fn(),
 }));
 
@@ -28,11 +31,12 @@ vi.mock("@server/services/tasks/terminal", () => ({
   safeFailTask: mocks.safeFailTask,
 }));
 vi.mock("@server/core/settings", () => ({ getSetting: mocks.getSetting }));
-vi.mock("@server/services/worker/executor", () => ({
-  executeSubmissionPhase: mocks.executeSubmissionPhase,
+vi.mock("@server/services/platform/execution", () => ({
+  executePlatformSubmission: mocks.executePlatformSubmission,
+  failLegacyTask: mocks.failLegacyTask,
 }));
-vi.mock("@server/services/worker/poll-attempt", () => ({
-  runPollAttempt: mocks.runPollAttempt,
+vi.mock("@server/services/platform/poll", () => ({
+  runPlatformPollAttempt: mocks.runPlatformPollAttempt,
 }));
 vi.mock("@server/core/logger/utils", () => ({
   logEvent: mocks.logEvent,
@@ -59,7 +63,8 @@ function makeTask(overrides: Partial<Record<string, unknown>> = {}): HydratedGen
     upstreamTaskId: null,
     submissionState: "not_sent",
     retryCount: 0,
-    config: { providerId: 7 },
+    optionId: "opt-1",
+    config: {},
     ...overrides,
   } as unknown as HydratedGenerationTask;
 }
@@ -71,8 +76,9 @@ beforeEach(() => {
     if (key === "worker.max_retries") return 2;
     throw new Error(`unexpected getSetting(${key})`);
   });
-  mocks.executeSubmissionPhase.mockResolvedValue(undefined);
-  mocks.runPollAttempt.mockResolvedValue(undefined);
+  mocks.executePlatformSubmission.mockResolvedValue(undefined);
+  mocks.runPlatformPollAttempt.mockResolvedValue(undefined);
+  mocks.failLegacyTask.mockResolvedValue(undefined);
   mocks.safeFailTask.mockResolvedValue({ id: "task-1" });
 });
 
@@ -87,7 +93,42 @@ describe("processTaskJob", () => {
     mocks.getTask.mockResolvedValue(makeTask({ status: "failed" }));
     await processTaskJob("task-1", new AbortController().signal, CTX);
     expect(mocks.claimPendingTask).not.toHaveBeenCalled();
-    expect(mocks.runPollAttempt).not.toHaveBeenCalled();
+    expect(mocks.runPlatformPollAttempt).not.toHaveBeenCalled();
+    expect(mocks.failLegacyTask).not.toHaveBeenCalled();
+  });
+
+  it("旧格式任务（option_id 为 NULL）pending → 认领后 failLegacyTask，不提交不轮询", async () => {
+    const claimed = makeTask({ status: "pending", optionId: null });
+    mocks.getTask.mockResolvedValue(makeTask({ status: "pending", optionId: null }));
+    mocks.claimPendingTask.mockResolvedValue(claimed);
+
+    await processTaskJob("task-1", new AbortController().signal, CTX);
+
+    expect(mocks.claimPendingTask).toHaveBeenCalledWith("task-1");
+    expect(mocks.failLegacyTask).toHaveBeenCalledWith(claimed);
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
+    expect(mocks.runPlatformPollAttempt).not.toHaveBeenCalled();
+  });
+
+  it("旧格式任务 pending 认领失败 → 不写终态", async () => {
+    mocks.getTask.mockResolvedValue(makeTask({ status: "pending", optionId: null }));
+    mocks.claimPendingTask.mockResolvedValue(null);
+
+    await processTaskJob("task-1", new AbortController().signal, CTX);
+
+    expect(mocks.failLegacyTask).not.toHaveBeenCalled();
+  });
+
+  it("旧格式任务 processing（即使带 upstreamTaskId）→ 直接 failLegacyTask，不轮询不接管", async () => {
+    const task = makeTask({ optionId: null, upstreamTaskId: "up-legacy", updatedAt: STALE_UPDATED_AT() });
+    mocks.getTask.mockResolvedValue(task);
+
+    await processTaskJob("task-1", new AbortController().signal, CTX);
+
+    expect(mocks.failLegacyTask).toHaveBeenCalledWith(task);
+    expect(mocks.runPlatformPollAttempt).not.toHaveBeenCalled();
+    expect(mocks.takeOverInterruptedTask).not.toHaveBeenCalled();
+    expect(mocks.safeFailTask).not.toHaveBeenCalled();
   });
 
   it("pending 无 upstreamTaskId → CAS 认领后进提交段", async () => {
@@ -99,8 +140,8 @@ describe("processTaskJob", () => {
     await processTaskJob("task-1", signal, CTX);
 
     expect(mocks.claimPendingTask).toHaveBeenCalledWith("task-1");
-    expect(mocks.executeSubmissionPhase).toHaveBeenCalledWith(claimed, signal, CTX);
-    expect(mocks.runPollAttempt).not.toHaveBeenCalled();
+    expect(mocks.executePlatformSubmission).toHaveBeenCalledWith(claimed, signal, CTX);
+    expect(mocks.runPlatformPollAttempt).not.toHaveBeenCalled();
   });
 
   it("pending 带 upstreamTaskId（轮询预算重入队恢复）→ 认领后进轮询段，绝不重提", async () => {
@@ -110,8 +151,8 @@ describe("processTaskJob", () => {
 
     await processTaskJob("task-1", new AbortController().signal, CTX);
 
-    expect(mocks.executeSubmissionPhase).not.toHaveBeenCalled();
-    expect(mocks.runPollAttempt).toHaveBeenCalledWith(claimed, expect.any(AbortSignal), CTX);
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
+    expect(mocks.runPlatformPollAttempt).toHaveBeenCalledWith(claimed, expect.any(AbortSignal), CTX);
   });
 
   it("pending 认领失败（输给其他实例）→ no-op", async () => {
@@ -120,7 +161,7 @@ describe("processTaskJob", () => {
 
     await processTaskJob("task-1", new AbortController().signal, CTX);
 
-    expect(mocks.executeSubmissionPhase).not.toHaveBeenCalled();
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
   });
 
   it("processing + 已受理 → 直接单次轮询尝试", async () => {
@@ -130,8 +171,8 @@ describe("processTaskJob", () => {
     const signal = new AbortController().signal;
     await processTaskJob("task-1", signal, CTX);
 
-    expect(mocks.runPollAttempt).toHaveBeenCalledWith(task, signal, CTX);
-    expect(mocks.executeSubmissionPhase).not.toHaveBeenCalled();
+    expect(mocks.runPlatformPollAttempt).toHaveBeenCalledWith(task, signal, CTX);
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
   });
 
   it("processing + 未受理 + 租约新鲜（他实例执行者在途）→ 跳过", async () => {
@@ -139,7 +180,7 @@ describe("processTaskJob", () => {
 
     await processTaskJob("task-1", new AbortController().signal, CTX);
 
-    expect(mocks.executeSubmissionPhase).not.toHaveBeenCalled();
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
     expect(mocks.takeOverInterruptedTask).not.toHaveBeenCalled();
     expect(mocks.safeFailTask).not.toHaveBeenCalled();
   });
@@ -152,7 +193,7 @@ describe("processTaskJob", () => {
     await processTaskJob("task-1", new AbortController().signal, CTX);
 
     expect(mocks.takeOverInterruptedTask).not.toHaveBeenCalled();
-    expect(mocks.executeSubmissionPhase).not.toHaveBeenCalled();
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
     expect(mocks.safeFailTask).toHaveBeenCalledWith(
       "task-1",
       expect.objectContaining({ errorCode: "generation.submission_uncertain" }),
@@ -169,7 +210,7 @@ describe("processTaskJob", () => {
     await processTaskJob("task-1", signal, CTX);
 
     expect(mocks.takeOverInterruptedTask).toHaveBeenCalledWith("task-1", LEASE_CUTOFF, 2);
-    expect(mocks.executeSubmissionPhase).toHaveBeenCalledWith(taken, signal, CTX);
+    expect(mocks.executePlatformSubmission).toHaveBeenCalledWith(taken, signal, CTX);
     expect(mocks.safeFailTask).not.toHaveBeenCalled();
   });
 
@@ -179,7 +220,7 @@ describe("processTaskJob", () => {
 
     await processTaskJob("task-1", new AbortController().signal, CTX);
 
-    expect(mocks.executeSubmissionPhase).not.toHaveBeenCalled();
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
     expect(mocks.safeFailTask).toHaveBeenCalledWith(
       "task-1",
       expect.objectContaining({ errorCode: "generation.interrupted_retry_exhausted" }),
@@ -194,6 +235,6 @@ describe("processTaskJob", () => {
     await processTaskJob("task-1", new AbortController().signal, CTX);
 
     expect(mocks.safeFailTask).not.toHaveBeenCalled();
-    expect(mocks.executeSubmissionPhase).not.toHaveBeenCalled();
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
   });
 });

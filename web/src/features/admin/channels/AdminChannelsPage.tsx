@@ -53,7 +53,12 @@ import { AdminRefreshButton } from "../components/AdminRefreshButton";
 import { formatCount } from "../format";
 import { CatalogPickerSheet } from "./CatalogPickerSheet";
 import { ChannelModelSheet } from "./ChannelModelSheet";
-import { refreshAfterWriteConflict } from "./channels-drafts";
+import {
+  type ChannelDraft,
+  channelDraftOf,
+  newChannelDraft,
+  refreshAfterWriteConflict,
+} from "./channels-drafts";
 import {
   capabilityFieldParts,
   capabilityLabel,
@@ -86,6 +91,7 @@ interface ChannelSheetState {
 interface CatalogSheetState {
   key: number;
   channelId: string;
+  returnTo: "list" | "channel";
 }
 
 interface ChannelModelSheetState {
@@ -192,7 +198,8 @@ function nextSheetKey(): number {
 
 /** 渠道与模型管理页（specs/platform/admin-channels-models.md 规则 11）。 */
 export function AdminChannelsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
   const { message } = useAppFeedback();
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -219,6 +226,8 @@ export function AdminChannelsPage() {
   const [pmStatus, setPmStatus] = useState<StatusFilter>("all");
 
   const [channelSheet, setChannelSheet] = useState<ChannelSheetState | null>(null);
+  // 渠道抽屉草稿由页面持有：跳转「选择上游模型」再返回时不丢失未保存编辑
+  const [channelDraft, setChannelDraft] = useState<ChannelDraft | null>(null);
   const [catalogSheet, setCatalogSheet] = useState<CatalogSheetState | null>(null);
   const [channelModelSheet, setChannelModelSheet] = useState<ChannelModelSheetState | null>(null);
   const [publicSheet, setPublicSheet] = useState<PublicSheetState | null>(null);
@@ -255,6 +264,7 @@ export function AdminChannelsPage() {
             onClick={() => {
               setActionError(null);
               setChannelSheet({ key: nextSheetKey(), mode: "create", channelId: null });
+              setChannelDraft(newChannelDraft());
             }}
           >
             <PlusOutlined />
@@ -383,19 +393,34 @@ export function AdminChannelsPage() {
   // ── 抽屉与列表操作 ──
   const openEditChannel = (channelId: string) => {
     setActionError(null);
+    const channel = channelById(snapshot, channelId);
     setChannelSheet({ key: nextSheetKey(), mode: "edit", channelId });
+    setChannelDraft(channel ? channelDraftOf(channel) : null);
   };
-  const openCatalogFor = (channelId: string) => {
-    setActionError(null);
+  const closeChannelSheet = () => {
     setChannelSheet(null);
-    setCatalogSheet({ key: nextSheetKey(), channelId });
+    setChannelDraft(null);
   };
-  const closeCatalogToChannel = (channelId: string) => {
+  const openCatalogFor = (channelId: string, returnTo: "list" | "channel") => {
+    setActionError(null);
+    if (returnTo === "list") setChannelDraft(null);
+    setChannelSheet(null);
+    setCatalogSheet({ key: nextSheetKey(), channelId, returnTo });
+  };
+  const closeCatalog = () => {
+    if (!catalogSheet) return;
+    const { channelId, returnTo } = catalogSheet;
     setCatalogSheet(null);
-    setChannelSheet({ key: nextSheetKey(), mode: "edit", channelId });
+    if (returnTo === "channel") {
+      if (!channelDraft) {
+        const channel = channelById(snapshot, channelId);
+        setChannelDraft(channel ? channelDraftOf(channel) : null);
+      }
+      setChannelSheet({ key: nextSheetKey(), mode: "edit", channelId });
+    }
   };
   const handleManageModels = (channelId: string) => {
-    setChannelSheet(null);
+    closeChannelSheet();
     selectStep("channelModels");
     setCmChannel(channelId);
     setCmCapability("all");
@@ -404,7 +429,7 @@ export function AdminChannelsPage() {
   };
   const handleChannelCreated = async () => {
     await refreshSnapshot();
-    setChannelSheet(null);
+    closeChannelSheet();
   };
   const openChannelModel = (channelModelId: string) => {
     setActionError(null);
@@ -486,7 +511,12 @@ export function AdminChannelsPage() {
       report: optionCapabilityReport(model.capability, entry.effective, snapshot),
     }));
     const primary = items[0]!;
-    const fieldParts = capabilityFieldParts(t, model.capability, primary.report.schema.fields);
+    const fieldParts = capabilityFieldParts(
+      t,
+      model.capability,
+      primary.report.schema.fields,
+      locale,
+    );
     const vm = model.capability === "video" ? primary.report.videoModes : null;
     const hasDiffs = primary.report.diffs.length > 0;
     const subParts: string[] = [];
@@ -536,7 +566,7 @@ export function AdminChannelsPage() {
               {items
                 .map(
                   ({ option, report }) =>
-                    `${optionDisplayName(option)}：${capabilitySummaryText(t, report, model.capability)}`,
+                    `${optionDisplayName(option)}：${capabilitySummaryText(t, report, model.capability, locale)}`,
                 )
                 .join("\n")}
             </TooltipContent>
@@ -831,7 +861,7 @@ export function AdminChannelsPage() {
                           className="h-7 px-2 text-xs"
                           onClick={(event) => {
                             event.stopPropagation();
-                            openCatalogFor(channel.id);
+                            openCatalogFor(channel.id, "list");
                           }}
                         >
                           <PlusOutlined className="size-3.5" />
@@ -998,7 +1028,7 @@ export function AdminChannelsPage() {
                 const channel = channelById(snapshot, cm.channelId);
                 const capConfig = channelCapabilityOf(cm);
                 const capFields = capConfig.schema.fields ?? [];
-                const coverage = coverageForChannelModel(cm);
+                const coverage = coverageForChannelModel(cm, locale);
                 const mappedCount = (cm.executionConfig?.mappings ?? []).filter(mappingHasTarget).length;
                 const endpointCount = Object.keys(cm.executionConfig?.endpoints ?? {}).length;
                 const routes = routesOfChannelModel(snapshot, cm.id);
@@ -1506,7 +1536,7 @@ export function AdminChannelsPage() {
       {step === "publicModels" ? renderPublicModelsStep() : null}
       {step === "preview" ? <ChannelsPreviewSection snapshot={snapshot} /> : null}
 
-      {channelSheet ? (
+      {channelSheet && channelDraft ? (
         <ChannelSheet
           key={`channel-${channelSheet.key}`}
           open
@@ -1515,11 +1545,15 @@ export function AdminChannelsPage() {
             channelSheet.channelId ? channelById(snapshot, channelSheet.channelId) : null
           }
           snapshot={snapshot}
+          draft={channelDraft}
+          onDraftChange={(patch) => {
+            setChannelDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+          }}
           onOpenChange={(nextOpen) => {
-            if (!nextOpen) setChannelSheet(null);
+            if (!nextOpen) closeChannelSheet();
           }}
           onPickModels={() => {
-            if (channelSheet.channelId) openCatalogFor(channelSheet.channelId);
+            if (channelSheet.channelId) openCatalogFor(channelSheet.channelId, "channel");
           }}
           onManageModels={handleManageModels}
           onCreated={handleChannelCreated}
@@ -1534,8 +1568,8 @@ export function AdminChannelsPage() {
           open
           channel={catalogChannel}
           snapshot={snapshot}
-          onClose={() => closeCatalogToChannel(catalogSheet.channelId)}
-          onApplied={() => closeCatalogToChannel(catalogSheet.channelId)}
+          onClose={closeCatalog}
+          onApplied={closeCatalog}
           onSnapshotChanged={refreshSnapshot}
         />
       ) : null}

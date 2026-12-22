@@ -2,7 +2,7 @@
  * 节点数据访问与 genSettings 投影（纯函数，不依赖 store）。
  *
  * 单独成模块是为了保持依赖方向：gen-settings（store 读写入口）→
- * gen-settings-normalize → ref-modes → ref-order，而 ref-order 也需要同一份
+ * gen-settings-normalize → ref-order，而 ref-order 也需要同一份
  * 「节点类型 → 生成能力」映射与 genSettings 投影。放在最底层，上下游都从这里
  * 取，避免重复定义，也避免 ref-order 反向依赖归一化模块。
  */

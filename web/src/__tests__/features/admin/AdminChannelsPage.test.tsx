@@ -8,6 +8,7 @@ import {
   type ChannelModelWriteInput,
   type ChannelRecord,
   type ChannelsSnapshot,
+  type CustomParamField,
   defaultChannelSchema,
   defaultVideoModes,
   type ExecutionRouteRecord,
@@ -319,6 +320,7 @@ const PM_DISABLED = publicModel({
 });
 
 const SNAPSHOT: ChannelsSnapshot = {
+  systemRefDelivery: "base64",
   channels: [CH_APIMART, CH_BETA, CH_GAMMA, CH_BULK],
   channelModels: [
     CM_IMG_GPT,
@@ -333,6 +335,7 @@ const SNAPSHOT: ChannelsSnapshot = {
 };
 
 const EMPTY_SNAPSHOT: ChannelsSnapshot = {
+  systemRefDelivery: "signed-url",
   channels: [],
   channelModels: [],
   publicModels: [],
@@ -668,19 +671,33 @@ describe("AdminChannelsPage 渠道抽屉", () => {
 
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("请输入渠道名称")).toBeInTheDocument();
+    const nameInput = byId<HTMLInputElement>("channel-name");
+    expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    expect(nameInput).toHaveAttribute("aria-describedby", "channel-name-error");
+    expect(byId("channel-name-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(nameInput);
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
 
-    fireEvent.change(byId("channel-name"), { target: { value: "DeepSeek 网关" } });
+    fireEvent.change(nameInput, { target: { value: "DeepSeek 网关" } });
+    expect(document.getElementById("channel-name-error")).toBeNull();
+    expect(nameInput).not.toHaveAttribute("aria-invalid");
     fireEvent.change(byId("channel-base-url"), { target: { value: "ftp://bad" } });
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(
       await screen.findByText("Base URL 必须是有效的 http / https 地址"),
     ).toBeInTheDocument();
+    const baseUrlInput = byId<HTMLInputElement>("channel-base-url");
+    expect(baseUrlInput).toHaveAttribute("aria-invalid", "true");
+    expect(document.activeElement).toBe(baseUrlInput);
 
-    fireEvent.change(byId("channel-base-url"), {
+    fireEvent.change(baseUrlInput, {
       target: { value: "https://api.deepseek.com" },
     });
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("请输入 API Key")).toBeInTheDocument();
+    const apiKeyInput = byId<HTMLInputElement>("channel-api-key");
+    expect(apiKeyInput).toHaveAttribute("aria-invalid", "true");
+    expect(document.activeElement).toBe(apiKeyInput);
 
     fireEvent.change(byId("channel-api-key"), { target: { value: "sk-deepseek-123" } });
     expect(document.getElementById("channel-proxy")).toBeNull();
@@ -724,6 +741,49 @@ describe("AdminChannelsPage 渠道抽屉", () => {
     );
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
     await waitForClosedDialogs();
+  });
+
+  it("保存时自动展开高级连接设置并定位到无效字段，服务端失败保留在顶部错误槽位", async () => {
+    renderPage();
+    await waitForChannelsData();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建渠道" }));
+    fireEvent.change(byId("channel-name"), { target: { value: "高级字段渠道" } });
+    fireEvent.change(byId("channel-base-url"), { target: { value: "https://api.example.com" } });
+    fireEvent.change(byId("channel-api-key"), { target: { value: "sk-test" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "高级连接设置（代理 / 自定义请求头）" }),
+    );
+    fireEvent.change(byId("channel-headers"), { target: { value: "{bad" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "高级连接设置（代理 / 自定义请求头）" }),
+    );
+    expect(document.getElementById("channel-headers")).toBeNull();
+
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
+    expect(
+      await screen.findByText("自定义请求头必须是 JSON 数组，每项包含 name 与 value 字符串"),
+    ).toBeInTheDocument();
+    const headers = byId<HTMLTextAreaElement>("channel-headers");
+    expect(headers).toHaveAttribute("aria-invalid", "true");
+    expect(headers).toHaveAttribute("aria-describedby", "channel-headers-error");
+    expect(byId("channel-headers-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(headers);
+    expect(mocks.createChannel).not.toHaveBeenCalled();
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+
+    fireEvent.change(headers, {
+      target: { value: '[{"name":"X-Tenant","value":"tenant-a"}]' },
+    });
+    expect(document.getElementById("channel-headers-error")).toBeNull();
+    expect(headers).not.toHaveAttribute("aria-invalid");
+    mocks.createChannel.mockRejectedValueOnce(new ApiError(500, "渠道服务异常"));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
+
+    const alert = await within(activeDialog()).findByRole("alert");
+    expect(alert).toHaveTextContent("渠道服务异常");
+    expect(byId("channel-name")).not.toHaveAttribute("aria-invalid");
+    expect(document.getElementById("channel-name-error")).toBeNull();
   });
 
   it("编辑渠道展示模型摘要与引用锁定，并可跳转管理模型", async () => {
@@ -858,15 +918,18 @@ describe("AdminChannelsPage 渠道抽屉", () => {
 // ── E. 选择上游模型 ──
 
 describe("AdminChannelsPage 选择上游模型", () => {
-  it("展示目录勾选状态、协议切换与差异提交", async () => {
+  it("展示目录勾选状态、默认模板与差异提交", async () => {
     renderPage();
     await waitForChannelsData();
 
     fireEvent.click(within(rowOf("APIMart 主站")).getByRole("button", { name: "选择上游模型" }));
     expect(activeDialog()).toHaveTextContent(
-      "APIMart 主站 · 从上游目录勾选需要接入的模型；勾选后按所选协议批量生成渠道模型。",
+      "APIMart 主站 · 从上游目录勾选需要接入的模型；勾选后批量生成渠道模型。",
     );
     expect(activeDialog()).toHaveTextContent("上游目录 5 个 · 同步于");
+    expect(screen.queryByRole("combobox", { name: "图片协议" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "视频协议" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "文本协议" })).toBeNull();
 
     const gptCheckbox = screen.getByRole("checkbox", { name: "选择 gpt-image-1" });
     expect(gptCheckbox).toBeChecked();
@@ -902,11 +965,6 @@ describe("AdminChannelsPage 选择上游模型", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认添加" })).toBeDisabled();
 
-    selectOption("视频协议", "火山方舟视频（ark-video） · 规划中");
-    expect(catalogItemRow("sora-2")).toHaveTextContent(
-      "将按「火山方舟视频 · content[] 模式分派模板」模板创建",
-    );
-
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 sora-2" }));
     expect(within(catalogItemRow("sora-2")).getByText("待加入")).toBeInTheDocument();
 
@@ -925,8 +983,8 @@ describe("AdminChannelsPage 选择上游模型", () => {
           id: "cm_new",
           channelId: "ch_apimart",
           upstreamModelKey: "sora-2",
-          protocol: "ark-video",
-          executionConfig: buildExecutionTemplate("ark-video", "video", "sora-2"),
+          protocol: "openai-video",
+          executionConfig: buildExecutionTemplate("openai-video", "video", "sora-2"),
         },
       ],
       removedIds: ["cm_img2"],
@@ -935,22 +993,69 @@ describe("AdminChannelsPage 选择上游模型", () => {
 
     await waitFor(() => expect(mocks.applyCatalogSelection).toHaveBeenCalledTimes(1));
     expect(mocks.applyCatalogSelection).toHaveBeenCalledWith("ch_apimart", {
-      protocols: { image: "openai-image", video: "ark-video", text: "openai-chat" },
       add: [{ key: "sora-2", capability: "video" }],
       remove: ["cm_img2"],
     });
     await waitFor(() =>
       expect(mocks.feedback.message.success).toHaveBeenCalledWith(
-        "已加入 1 个渠道模型，已移除 1 个渠道模型，新模型已按所选协议套用默认模板，可继续配置映射。",
+        "已加入 1 个渠道模型，已移除 1 个渠道模型，新模型已按默认协议套用模板，可在「渠道模型」中继续调整协议与映射。",
       ),
     );
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
+    await waitForClosedDialogs();
+    expect(screen.queryByText(/渠道连接与凭据配置/)).toBeNull();
+    expect(screen.getByText("APIMart 主站")).toBeInTheDocument();
+  });
+
+  it("从渠道列表关闭选择上游模型后停留在列表页", async () => {
+    renderPage();
+    await waitForChannelsData();
+
+    fireEvent.click(within(rowOf("APIMart 主站")).getByRole("button", { name: "选择上游模型" }));
+    expect(activeDialog()).toHaveTextContent("选择上游模型");
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "取消" }));
+
+    await waitForClosedDialogs();
+    expect(screen.queryByText(/渠道连接与凭据配置/)).toBeNull();
+    expect(screen.getByText("APIMart 主站")).toBeInTheDocument();
+  });
+
+  it("从渠道抽屉关闭选择上游模型后返回渠道抽屉", async () => {
+    renderPage();
+    await waitForChannelsData();
+
+    fireEvent.click(rowOf("APIMart 主站"));
+    expect(activeDialog()).toHaveTextContent("ch_apimart · 渠道连接与凭据配置");
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "选择上游模型" }));
+    expect(activeDialog()).toHaveTextContent(
+      "APIMart 主站 · 从上游目录勾选需要接入的模型；勾选后批量生成渠道模型。",
+    );
+
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "取消" }));
+
     await waitFor(() =>
       expect(activeDialog()).toHaveTextContent("ch_apimart · 渠道连接与凭据配置"),
     );
+    expect(screen.queryByText(/从上游目录勾选需要接入的模型/)).toBeNull();
   });
 
-  it("同步上游目录成功后刷新候选与模板说明", async () => {
+  it("从渠道抽屉打开选择上游模型并返回后保留未保存草稿", async () => {
+    renderPage();
+    await waitForChannelsData();
+
+    fireEvent.click(rowOf("APIMart 主站"));
+    fireEvent.change(byId("channel-name"), { target: { value: "未保存的渠道名" } });
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "选择上游模型" }));
+    expect(activeDialog()).toHaveTextContent("选择上游模型");
+
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(activeDialog()).toHaveTextContent("ch_apimart · 渠道连接与凭据配置"),
+    );
+    expect(byId("channel-name")).toHaveValue("未保存的渠道名");
+  });
+
+  it("同步上游模型成功后刷新候选与模板说明", async () => {
     renderPage();
     await waitForChannelsData();
 
@@ -963,7 +1068,7 @@ describe("AdminChannelsPage 选择上游模型", () => {
       ],
       catalogSyncedAt: "2026-12-20T01:00:00.000Z",
     });
-    fireEvent.click(screen.getByRole("button", { name: "同步上游目录" }));
+    fireEvent.click(screen.getByRole("button", { name: "同步上游模型" }));
 
     expect(
       await screen.findByRole("checkbox", { name: "选择 veo-3" }),
@@ -973,18 +1078,18 @@ describe("AdminChannelsPage 选择上游模型", () => {
     expect(activeDialog()).toHaveTextContent("上游目录 3 个 · 同步于");
     expect(screen.getByText("显示 6 / 6")).toBeInTheDocument();
     await waitFor(() =>
-      expect(mocks.feedback.message.success).toHaveBeenCalledWith("已同步上游目录，共 3 个模型"),
+      expect(mocks.feedback.message.success).toHaveBeenCalledWith("已同步上游模型，共 3 个"),
     );
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
   });
 
-  it("同步上游目录失败时在抽屉内提示错误", async () => {
+  it("同步上游模型失败时在抽屉内提示错误", async () => {
     renderPage();
     await waitForChannelsData();
 
     fireEvent.click(within(rowOf("APIMart 主站")).getByRole("button", { name: "选择上游模型" }));
     mocks.refreshChannelCatalog.mockRejectedValueOnce(new ApiError(502, "目录刷新失败"));
-    fireEvent.click(screen.getByRole("button", { name: "同步上游目录" }));
+    fireEvent.click(screen.getByRole("button", { name: "同步上游模型" }));
 
     expect(await screen.findByText("目录刷新失败")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "选择 gpt-image-1" })).toBeInTheDocument();
@@ -1000,15 +1105,20 @@ describe("AdminChannelsPage 选择上游模型", () => {
     const manualInput = byId<HTMLInputElement>("catalog-manual-input");
 
     fireEvent.click(addButton);
-    expect(mocks.feedback.message.error).toHaveBeenLastCalledWith("请输入模型 key");
+    expect(byId("catalog-manual-input-error")).toHaveTextContent("请输入模型 key");
+    expect(manualInput).toHaveAttribute("aria-invalid", "true");
+    expect(manualInput).toHaveAttribute("aria-describedby", "catalog-manual-input-error");
+    expect(document.activeElement).toBe(manualInput);
 
     fireEvent.change(manualInput, { target: { value: "gpt-image-1" } });
+    expect(document.getElementById("catalog-manual-input-error")).toBeNull();
+    expect(manualInput).not.toHaveAttribute("aria-invalid");
     fireEvent.click(addButton);
-    expect(mocks.feedback.message.error).toHaveBeenLastCalledWith("该模型已加入当前渠道");
+    expect(byId("catalog-manual-input-error")).toHaveTextContent("该模型已加入当前渠道");
 
     fireEvent.change(manualInput, { target: { value: "sora-2" } });
     fireEvent.click(addButton);
-    expect(mocks.feedback.message.error).toHaveBeenLastCalledWith(
+    expect(byId("catalog-manual-input-error")).toHaveTextContent(
       "该模型已在上游目录中，请直接勾选",
     );
 
@@ -1018,6 +1128,7 @@ describe("AdminChannelsPage 选择上游模型", () => {
       "已添加模型 custom-model-x 到待加入列表",
     );
     expect(manualInput).toHaveValue("");
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "选择 custom-model-x" })).toBeChecked();
     expect(within(catalogItemRow("custom-model-x")).getByText("手动添加")).toBeInTheDocument();
     expect(within(catalogItemRow("custom-model-x")).getByText("待加入")).toBeInTheDocument();
@@ -1027,9 +1138,10 @@ describe("AdminChannelsPage 选择上游模型", () => {
 
     fireEvent.change(manualInput, { target: { value: "custom-model-x" } });
     fireEvent.click(addButton);
-    expect(mocks.feedback.message.error).toHaveBeenLastCalledWith(
+    expect(byId("catalog-manual-input-error")).toHaveTextContent(
       "该模型已存在或已在待加入列表中",
     );
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "全选可加入的 2 个" }));
     expect(screen.getByRole("button", { name: "取消全选" })).toBeInTheDocument();
@@ -1060,7 +1172,7 @@ describe("AdminChannelsPage 选择上游模型", () => {
     expect(screen.getByText("批量加入 25 个模型？")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "将一次性创建多个渠道模型，每个模型按对应能力的协议套用默认映射模板；创建后可在「渠道模型」中逐个调整参数与映射。",
+        "将一次性创建多个渠道模型，每个模型按对应能力的默认协议套用默认映射模板；创建后可在「渠道模型」中逐个调整协议、参数与映射。",
       ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认加入 25 个" }));
@@ -1089,7 +1201,7 @@ describe("AdminChannelsPage 渠道模型列表", () => {
     expect(gpt.getByText("OpenAI 图片")).toBeInTheDocument();
     expect(gpt.getByText("开放 5 项参数")).toBeInTheDocument();
     expect(gpt.getByText("映射完整")).toBeInTheDocument();
-    expect(gpt.getByText("已映射 4 个字段")).toBeInTheDocument();
+    expect(gpt.getByText("已映射 5 个字段")).toBeInTheDocument();
     expect(gpt.getByText("2 个端点覆盖")).toBeInTheDocument();
     expect(gpt.getByText("GPT Image、Legacy Image")).toBeInTheDocument();
     expect(gpt.getByText("被 2 条执行线路引用")).toBeInTheDocument();
@@ -1225,7 +1337,7 @@ describe("AdminChannelsPage 渠道模型列表", () => {
 // ── G. 渠道模型抽屉 ──
 
 describe("AdminChannelsPage 渠道模型抽屉", () => {
-  it("编辑视频渠道模型的前台能力、默认模板与映射后保存", async () => {
+  it("编辑视频渠道模型的前台能力与映射后保存", async () => {
     renderPage();
     await waitForChannelsData();
     openStep(1);
@@ -1238,12 +1350,22 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
       "规划中协议：当前仅支持配置与请求预览，保存后不会被执行。",
     );
     expect(byId<HTMLInputElement>("cm-upstream-key")).toHaveValue("seedance-2.0");
-    expect(activeDialog()).toHaveTextContent("开放 4 项参数 · 2 个视频模式");
-    expect(activeDialog()).toHaveTextContent("图生视频 · 默认");
-    expect(activeDialog()).toHaveTextContent("当前预设：自定义 · 默认视频模式：图生视频");
+    expect(tabOf("基本")).toHaveAttribute("data-state", "active");
 
-    fireEvent.click(screen.getByRole("button", { name: "编辑前台能力" }));
-    expect(screen.getByRole("button", { name: "收起前台能力" })).toHaveAttribute(
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    expect(activeDialog()).toHaveTextContent("当前预设：自定义 · 默认视频模式：图生视频");
+    expect(activeDialog()).toHaveTextContent("4 项");
+    expect(screen.getByRole("checkbox", { name: "图生视频" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "配置 生成音频" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByRole("spinbutton", { name: "时长 最小值" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "配置 时长" }));
+    expect(screen.getByRole("button", { name: "配置 时长" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
@@ -1252,21 +1374,17 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(minSeconds).toHaveValue("4");
     expect(screen.getByRole("spinbutton", { name: "时长 最大值" })).toHaveValue("30");
     fireEvent.click(screen.getByRole("checkbox", { name: "生成音频" }));
-    expect(activeDialog()).toHaveTextContent("开放 3 项参数 · 2 个视频模式");
+    expect(document.getElementById("cm-schema-field-generateAudio")).toBeNull();
+    expect(screen.getByRole("button", { name: "添加 生成音频" })).toBeInTheDocument();
+    expect(activeDialog()).toHaveTextContent("3 项");
     fireEvent.click(screen.getByRole("checkbox", { name: "首尾帧" }));
-    expect(activeDialog()).toHaveTextContent("开放 3 项参数 · 3 个视频模式");
+    expect(screen.getByRole("checkbox", { name: "首尾帧" })).toHaveAttribute("aria-checked", "true");
 
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     const ratioInput = screen.getByRole("textbox", { name: "画幅比例 上游字段" });
     expect(ratioInput).toHaveValue("ratio");
+    expect(screen.queryByRole("button", { name: "套用默认模板" })).toBeNull();
     fireEvent.change(ratioInput, { target: { value: "aspect_ratio" } });
-    fireEvent.click(screen.getByRole("button", { name: "套用默认模板" }));
-    expect(mocks.feedback.message.success).toHaveBeenLastCalledWith(
-      "已套用「火山方舟视频」默认映射模板",
-    );
-    expect(screen.getByRole("textbox", { name: "画幅比例 上游字段" })).toHaveValue("ratio");
-    fireEvent.change(screen.getByRole("textbox", { name: "画幅比例 上游字段" }), {
-      target: { value: "aspect_ratio" },
-    });
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_VID_SEEDANCE });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -1298,6 +1416,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
       "resolution",
       "seconds",
     ]);
+    expect(payload.paramSchema.fieldOrder).toEqual(["ratio", "resolution", "seconds"]);
     expect(
       payload.executionConfig.mappings.find((mapping) => mapping.source === "ratio"),
     ).toMatchObject({ source: "ratio", target: "aspect_ratio", kind: "single" });
@@ -1308,15 +1427,37 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
   });
 
+  it("参考素材发送方式跟随快照中的系统默认值并同步到提示与预览", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("gpt-image-1"));
+    expect(screen.getByRole("combobox", { name: "参考图片" })).toHaveTextContent(
+      "跟随系统默认（Base64）",
+    );
+    expect(activeDialog()).toHaveTextContent("系统默认发送方式为 Base64");
+    fireEvent.mouseDown(tabOf("请求预览"), { button: 0 });
+    expect(activeDialog()).toHaveTextContent("参考图片：跟随系统（Base64）");
+
+    fireEvent.mouseDown(tabOf("基本"), { button: 0 });
+    selectOption("参考图片", "始终发送签名 URL");
+    expect(screen.getByRole("combobox", { name: "参考图片" })).toHaveTextContent("始终发送签名 URL");
+    fireEvent.mouseDown(tabOf("请求预览"), { button: 0 });
+    expect(activeDialog()).toHaveTextContent("参考图片：覆盖为 URL");
+  });
+
   it("图片渠道模型默认开放完整比例与清晰度候选池，像素尺寸使用共享 NumberInput 编辑", async () => {
     renderPage();
     await waitForChannelsData();
     openStep(1);
 
     fireEvent.click(rowOf("gpt-image-1"));
-    expect(activeDialog()).toHaveTextContent("开放 5 项参数");
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    expect(activeDialog()).toHaveTextContent("5 项");
     expect(activeDialog()).toHaveTextContent("当前预设：自定义");
 
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     const upstreamFieldInputs = screen
       .getAllByRole("textbox")
       .filter((element) => element.getAttribute("aria-label")?.endsWith(" 上游字段"));
@@ -1337,11 +1478,16 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(screen.queryByRole("textbox", { name: "生成数量 1 上游取值" })).toBeNull();
     const resolutionInput = screen.getByRole("textbox", { name: "清晰度 上游字段" });
     expect(resolutionInput).toHaveAttribute("placeholder", "如 resolution");
+    expect(resolutionInput).toHaveValue("resolution");
+    expect(
+      screen.queryByText(/清晰度同时是「画幅比例」行「像素尺寸对照」的档位/),
+    ).toBeNull();
     const ratioInput = screen.getByRole("textbox", { name: "画幅比例 上游字段" });
     expect(ratioInput).toHaveAttribute("placeholder", "如 size、model");
     const ratioRow = ratioInput.closest(".border-t");
     expect(ratioRow).not.toBeNull();
     expect(within(ratioRow as HTMLElement).queryByText("上游取值")).toBeNull();
+    fireEvent.change(resolutionInput, { target: { value: "" } });
     expect(
       screen.getByText(
         "清晰度同时是「画幅比例」行「像素尺寸对照」的档位：前台选择该清晰度与比例后，按对照表换算为像素尺寸发送。此处留空不会单独发送清晰度字段；若上游还需单独接收清晰度参数，可填写上游字段名（如 resolution），前台取值将原样发送。",
@@ -1358,16 +1504,36 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
 
     for (const resolution of ["1k", "2k", "4k"]) {
       const group = screen.getByRole("group", { name: `${resolution} 可选比例` });
-      expect(within(group).getAllByRole("button")).toHaveLength(15);
+      expect(within(group).getAllByRole("checkbox")).toHaveLength(15);
+      const card = group.closest('[data-slot="card"]');
+      expect(card).not.toBeNull();
+      expect(card).toHaveClass("bg-card");
+      expect(within(card as HTMLElement).getByText("未启用")).toBeInTheDocument();
     }
-    expect(screen.getByRole("button", { name: "1k 21:9 未勾选，点击添加" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "1k 21:9" })).toHaveAttribute("aria-checked", "false");
     expect(activeDialog()).toHaveTextContent("4K");
 
-    fireEvent.click(screen.getByRole("button", { name: "1k 16:9 未勾选，点击添加" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "1k 16:9" }));
+    const selectedCheckbox = screen.getByRole("checkbox", { name: "1k 16:9" });
+    expect(selectedCheckbox).toHaveAttribute("data-slot", "checkbox");
+    expect(selectedCheckbox).toHaveAttribute("data-state", "checked");
+    expect(selectedCheckbox).toHaveAttribute("aria-checked", "true");
+    const oneKCard = screen.getByRole("group", { name: "1k 可选比例" }).closest('[data-slot="card"]') as HTMLElement;
+    expect(within(oneKCard).getByText("1 个比例")).toBeInTheDocument();
+    const firstWidth = screen.getByRole("spinbutton", { name: "1k 16:9 宽" });
+    expect(firstWidth).toHaveAttribute("type", "text");
+    expect(firstWidth).toHaveAttribute("inputmode", "decimal");
+    expect(firstWidth).toHaveValue("1536");
+    expect(screen.getByRole("spinbutton", { name: "1k 16:9 高" })).toHaveValue("864");
+
+    fireEvent.click(selectedCheckbox);
+    expect(screen.queryByRole("spinbutton", { name: "1k 16:9 宽" })).toBeNull();
+    expect(within(oneKCard).getByText("未启用")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "1k 16:9" })).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "1k 16:9" }));
     const width = screen.getByRole("spinbutton", { name: "1k 16:9 宽" });
     const height = screen.getByRole("spinbutton", { name: "1k 16:9 高" });
-    expect(width).toHaveAttribute("type", "text");
-    expect(width).toHaveAttribute("inputmode", "decimal");
     expect(width).toHaveValue("1536");
     expect(height).toHaveValue("864");
 
@@ -1375,6 +1541,18 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.change(height, { target: { value: "900" } });
     expect(width).toHaveValue("1600");
     expect(height).toHaveValue("900");
+
+    const customRatioInput = within(oneKCard).getByLabelText("1k 自定义比例");
+    fireEvent.change(customRatioInput, { target: { value: "abc" } });
+    fireEvent.click(within(oneKCard).getByRole("button", { name: "添加" }));
+    expect(await screen.findByText("比例格式无效，请输入形如 16:9 的比例")).toBeInTheDocument();
+    expect(customRatioInput).toHaveAttribute("aria-invalid", "true");
+    expect(customRatioInput).toHaveAttribute("aria-describedby", "cm-pixel-custom-1k-error");
+    expect(byId("cm-pixel-custom-1k-error")).toHaveAttribute("role", "alert");
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+    fireEvent.change(customRatioInput, { target: { value: "" } });
+    expect(document.getElementById("cm-pixel-custom-1k-error")).toBeNull();
+    expect(customRatioInput).not.toHaveAttribute("aria-invalid");
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -1401,12 +1579,87 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     await waitForClosedDialogs();
   });
 
+  it("图片渠道模型勾选自动并设为默认值：候选首位与预览本地化，像素对照不出现 auto 列", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("gpt-image-1"));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "配置 画幅比例" }));
+
+    const ratioAddInput = screen.getByLabelText("添加画幅比例选项");
+    fireEvent.change(ratioAddInput, { target: { value: "foo" } });
+    fireEvent.click(within(byId("cm-schema-field-ratio")).getByRole("button", { name: "添加" }));
+    expect(await screen.findByText("比例格式无效，请输入形如 16:9 的比例")).toBeInTheDocument();
+    expect(ratioAddInput).toHaveAttribute("aria-invalid", "true");
+    expect(ratioAddInput).toHaveAttribute("aria-describedby", "cm-schema-field-ratio-error");
+    expect(byId("cm-schema-field-ratio-error")).toHaveAttribute("role", "alert");
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+    fireEvent.change(ratioAddInput, { target: { value: "" } });
+    expect(document.getElementById("cm-schema-field-ratio-error")).toBeNull();
+    expect(ratioAddInput).not.toHaveAttribute("aria-invalid");
+
+    // 候选池首位显示本地化「自动」，不显示原始 auto 按钮；默认不勾选
+    const ratioOptions = screen.getByRole("group", { name: "画幅比例选项" });
+    const ratioButtons = within(ratioOptions).getAllByRole("button");
+    expect(ratioButtons).toHaveLength(16);
+    expect(ratioButtons[0]).toHaveTextContent("自动");
+    expect(within(ratioOptions).queryByRole("button", { name: "auto" })).toBeNull();
+    const autoChoice = within(ratioOptions).getByRole("button", { name: "自动" });
+    expect(autoChoice).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("combobox", { name: "画幅比例默认值" })).toHaveTextContent("1:1");
+
+    fireEvent.click(autoChoice);
+    expect(within(ratioOptions).getByRole("button", { name: "自动" })).toHaveAttribute("aria-pressed", "true");
+    // 勾选后默认值仍保持 1:1，自动按候选池顺序位于选项首位
+    expect(screen.getByRole("combobox", { name: "画幅比例默认值" })).toHaveTextContent("1:1");
+    // 前台表单预览同步显示本地化「自动」
+    expect(screen.getAllByText("自动").length).toBeGreaterThanOrEqual(2);
+
+    selectOption("画幅比例默认值", "自动");
+    expect(screen.getByRole("combobox", { name: "画幅比例默认值" })).toHaveTextContent("自动");
+
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+    // 像素尺寸对照仍只有 15 个数字比例，无 auto 列
+    for (const resolution of ["1k", "2k", "4k"]) {
+      const group = screen.getByRole("group", { name: `${resolution} 可选比例` });
+      expect(within(group).getAllByRole("checkbox")).toHaveLength(15);
+      expect(within(group).queryByRole("checkbox", { name: /auto|自动/i })).toBeNull();
+    }
+    // 像素尺寸对照仍不因勾选 auto 增加列
+    expect(
+      within(screen.getByRole("group", { name: "1k 可选比例" })).getAllByRole("checkbox"),
+    ).toHaveLength(15);
+
+    // 补一个数字比例像素单元格以满足保存校验
+    fireEvent.click(screen.getByRole("checkbox", { name: "1k 1:1" }));
+
+    mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
+    const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
+    const ratioField = payload.paramSchema.fields.find((field) => field.key === "ratio");
+    expect(ratioField?.options).toHaveLength(16);
+    expect(ratioField?.options?.[0]).toBe("auto");
+    expect(ratioField?.options?.[1]).toBe("1:1");
+    expect(ratioField?.default).toBe("auto");
+    expect(
+      payload.executionConfig.mappings.find((mapping) => mapping.source === "ratio")?.sizeTable,
+    ).toEqual({ "1k": { "1:1": { width: 1024, height: 1024 } } });
+    await waitFor(() =>
+      expect(mocks.feedback.message.success).toHaveBeenCalledWith("已保存渠道模型 gpt-image-1"),
+    );
+    await waitForClosedDialogs();
+  });
+
   it("普通参数按原值发送，视频模式保留上游取值改写", async () => {
     renderPage();
     await waitForChannelsData();
     openStep(1);
 
     fireEvent.click(rowOf("veo-3"));
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     const ratioRow = screen.getByRole("textbox", { name: "画幅比例 上游字段" }).closest(".border-t");
     expect(ratioRow).not.toBeNull();
     expect(within(ratioRow as HTMLElement).queryByText("上游取值")).toBeNull();
@@ -1422,6 +1675,14 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(
       screen.getByText("留空表示上游取值与前台取值一致；填写后按对应值替换发送。"),
     ).toBeInTheDocument();
+
+    fireEvent.mouseDown(tabOf("基本"), { button: 0 });
+    fireEvent.click(
+      screen.getByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" }),
+    );
+    expect(byId<HTMLInputElement>("cm-endpoint-video.generations")).toHaveValue(
+      "/videos/generations",
+    );
   });
 
   it("可配置视频模式最多参考图使用共享 NumberInput，越界时提示并回显合法值", async () => {
@@ -1430,7 +1691,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     openStep(1);
 
     fireEvent.click(rowOf("seedance-2.0"));
-    fireEvent.click(screen.getByRole("button", { name: "编辑前台能力" }));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
     fireEvent.click(screen.getByRole("checkbox", { name: "全能参考" }));
 
     const maxImages = screen.getByRole("spinbutton", { name: "全能参考最多参考图数量" });
@@ -1445,7 +1706,17 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(
       await screen.findByText("「全能参考」最多参考图数量需为 1–30 的整数"),
     ).toBeInTheDocument();
+    expect(byId("cm-video-mode-omni_reference-error")).toHaveAttribute("role", "alert");
+    expect(maxImages).toHaveAttribute("aria-invalid", "true");
+    expect(maxImages).toHaveAttribute(
+      "aria-describedby",
+      "cm-video-mode-omni_reference-error",
+    );
     expect(maxImages).toHaveValue("31");
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+    fireEvent.change(maxImages, { target: { value: "12" } });
+    expect(document.getElementById("cm-video-mode-omni_reference-error")).toBeNull();
+    expect(maxImages).not.toHaveAttribute("aria-invalid");
     fireEvent.blur(maxImages);
     expect(maxImages).toHaveValue("12");
   });
@@ -1456,10 +1727,16 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     openStep(1);
 
     fireEvent.click(rowOf("gpt-image-1"));
-    expect(activeDialog()).toHaveTextContent("开放 5 项参数");
     expect(activeDialog().textContent).not.toContain("规划中协议");
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    expect(activeDialog()).toHaveTextContent("5 项");
+    fireEvent.mouseDown(tabOf("基本"), { button: 0 });
 
     selectOption("协议", "火山方舟图片（ark-image） · 规划中");
+    // Radix Select 关闭后会在下一轮宏任务把焦点还给触发器，先等它完成再触发保存校验。
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "协议" })),
+    );
     expect(mocks.feedback.message.success).toHaveBeenLastCalledWith(
       "已切换为「火山方舟图片」，执行配置已重置为默认模板",
     );
@@ -1470,20 +1747,37 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.change(byId("cm-upstream-key"), { target: { value: "doubao-seedream" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect(await screen.findByText("当前渠道已存在模型 doubao-seedream")).toBeInTheDocument();
+    const keyInput = byId<HTMLInputElement>("cm-upstream-key");
+    expect(keyInput).toHaveAttribute("aria-invalid", "true");
+    expect(keyInput).toHaveAttribute("aria-describedby", "cm-upstream-key-error");
+    expect(byId("cm-upstream-key-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(keyInput);
     expect(mocks.updateChannelModel).not.toHaveBeenCalled();
 
-    fireEvent.change(byId("cm-upstream-key"), { target: { value: "" } });
+    fireEvent.change(keyInput, { target: { value: "" } });
+    expect(document.getElementById("cm-upstream-key-error")).toBeNull();
+    expect(keyInput).not.toHaveAttribute("aria-invalid");
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect(await screen.findByText("请输入上游模型 Key")).toBeInTheDocument();
+    expect(keyInput).toHaveAttribute("aria-invalid", "true");
+    expect(document.activeElement).toBe(keyInput);
 
-    fireEvent.change(byId("cm-upstream-key"), { target: { value: "gpt-image-1" } });
+    fireEvent.change(keyInput, { target: { value: "gpt-image-1" } });
     selectOption("能力", "视频");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "能力" })),
+    );
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect(
       await screen.findByText(
         "该模型被对外模型引用（GPT Image、Legacy Image），无法切换为不匹配的能力；请先在对外模型中移除引用。",
       ),
     ).toBeInTheDocument();
+    const capabilityTrigger = screen.getByRole("combobox", { name: "能力" });
+    expect(capabilityTrigger).toHaveAttribute("aria-invalid", "true");
+    expect(capabilityTrigger).toHaveAttribute("aria-describedby", "cm-capability-error");
+    expect(byId("cm-capability-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(capabilityTrigger);
     expect(mocks.updateChannelModel).not.toHaveBeenCalled();
   });
 
@@ -1500,22 +1794,38 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(screen.getByRole("combobox", { name: "协议" })).toHaveTextContent(
       "OpenAI 文本（openai-chat）",
     );
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
     expect(activeDialog()).toHaveTextContent("当前预设：文本 · 对话");
+    fireEvent.mouseDown(tabOf("基本"), { button: 0 });
 
     fireEvent.click(
       screen.getByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" }),
     );
     const constants = byId<HTMLTextAreaElement>("cm-constants");
     fireEvent.change(constants, { target: { value: "[]" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" }),
+    );
+    expect(document.getElementById("cm-constants")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect(
       await screen.findByText("固定上游字段必须是 JSON 对象（字符串值）。"),
     ).toBeInTheDocument();
+    const constantsAgain = byId<HTMLTextAreaElement>("cm-constants");
+    expect(constantsAgain).toHaveAttribute("aria-invalid", "true");
+    expect(constantsAgain).toHaveAttribute("aria-describedby", "cm-constants-error");
+    expect(byId("cm-constants-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(constantsAgain);
     expect(mocks.updateChannelModel).not.toHaveBeenCalled();
 
-    fireEvent.change(constants, { target: { value: '{"source":"admin"}' } });
-    fireEvent.click(enabledSwitch);
-    expect(enabledSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.change(constantsAgain, { target: { value: '{"source":"admin"}' } });
+    expect(document.getElementById("cm-constants-error")).toBeNull();
+    expect(constantsAgain).not.toHaveAttribute("aria-invalid");
+    fireEvent.click(screen.getByRole("switch", { name: "渠道模型启用状态" }));
+    expect(screen.getByRole("switch", { name: "渠道模型启用状态" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_TXT });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -1550,6 +1860,388 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     );
     await waitForClosedDialogs();
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("保存时自动展开前台能力并定位到无效字段，修改后清除错误", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("seedance-2.0"));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    const secondsConfig = screen.getByRole("button", { name: "配置 时长" });
+    expect(secondsConfig).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("spinbutton", { name: "时长 最小值" })).toBeNull();
+    fireEvent.click(secondsConfig);
+    expect(secondsConfig).toHaveAttribute("aria-expanded", "true");
+    fireEvent.change(screen.getByRole("spinbutton", { name: "时长 最小值" }), {
+      target: { value: "50" },
+    });
+    fireEvent.click(secondsConfig);
+    expect(secondsConfig).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("spinbutton", { name: "时长 最小值" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    expect(await screen.findByText("「时长」的范围或默认值无效")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "配置 时长" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const field = byId("cm-schema-field-seconds");
+    expect(field).toHaveAttribute("aria-describedby", "cm-schema-field-seconds-error");
+    expect(byId("cm-schema-field-seconds-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(field);
+    const minSeconds = screen.getByRole("spinbutton", { name: "时长 最小值" });
+    expect(minSeconds).toHaveAttribute("aria-invalid", "true");
+    expect(minSeconds).toHaveAttribute("aria-describedby", "cm-schema-field-seconds-error");
+    expect(mocks.updateChannelModel).not.toHaveBeenCalled();
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+
+    fireEvent.change(minSeconds, { target: { value: "4" } });
+    expect(document.getElementById("cm-schema-field-seconds-error")).toBeNull();
+    expect(field).not.toHaveAttribute("aria-describedby");
+    expect(minSeconds).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("保存时在映射行内展示错误并聚焦对应映射行", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("seedance-2.0"));
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+    const ratioInput = screen.getByRole("textbox", { name: "画幅比例 上游字段" });
+    fireEvent.change(ratioInput, { target: { value: "__proto__.polluted" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+
+    expect(await screen.findByText("「ratio」的上游字段路径无效")).toBeInTheDocument();
+    const row = byId("cm-mapping-row-ratio");
+    expect(row).toHaveAttribute("aria-describedby", "cm-mapping-row-ratio-error");
+    expect(byId("cm-mapping-row-ratio-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(row);
+    expect(ratioInput).toHaveAttribute("aria-invalid", "true");
+    expect(ratioInput).toHaveAttribute("aria-describedby", "cm-mapping-row-ratio-error");
+    expect(mocks.updateChannelModel).not.toHaveBeenCalled();
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+
+    fireEvent.change(ratioInput, { target: { value: "ratio" } });
+    expect(document.getElementById("cm-mapping-row-ratio-error")).toBeNull();
+    expect(row).not.toHaveAttribute("aria-describedby");
+    expect(ratioInput).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("图片渠道模型在抽屉内新增本地自定义参数，请求预览顶层透传且映射页签仅内置字段", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("gpt-image-1"));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+
+    fireEvent.click(screen.getByRole("button", { name: "新增自定义参数" }));
+    const dialog = screen.getAllByRole("dialog").at(-1)!;
+    expect(within(dialog).getByText("新增自定义参数")).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("字段键"), {
+      target: { value: "output_format" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("中文名称"), {
+      target: { value: "输出格式" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("英文名称"), {
+      target: { value: "Output format" },
+    });
+
+    const optionValues = () => within(dialog).getAllByLabelText("选项值");
+    const optionZhLabels = () => within(dialog).getAllByLabelText("中文标签（可选）");
+    const optionEnLabels = () => within(dialog).getAllByLabelText("英文标签（可选）");
+    fireEvent.change(optionValues()[0]!, { target: { value: "png" } });
+    fireEvent.change(optionZhLabels()[0]!, { target: { value: "PNG 图片" } });
+    fireEvent.change(optionEnLabels()[0]!, { target: { value: "PNG image" } });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加选项" }));
+    fireEvent.change(optionValues()[1]!, { target: { value: "jpg" } });
+    fireEvent.change(optionZhLabels()[1]!, { target: { value: "JPG 图片" } });
+    fireEvent.change(optionEnLabels()[1]!, { target: { value: "JPG image" } });
+
+    const defaultOptionTrigger = within(dialog).getByRole("combobox", { name: "默认选项" });
+    fireEvent.pointerDown(defaultOptionTrigger, { button: 0, pointerType: "mouse" });
+    fireEvent.click(defaultOptionTrigger);
+    fireEvent.click(screen.getByRole("option", { name: "JPG 图片" }));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+
+    const sheet = activeDialog();
+    expect(within(sheet).getByRole("button", { name: "配置 输出格式" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(byId("cm-schema-field-output_format")).toHaveTextContent(
+      "PNG 图片 (png) / JPG 图片 (jpg)",
+    );
+    expect(sheet).toHaveTextContent("6 项");
+
+    fireEvent.mouseDown(tabOf("请求预览"), { button: 0 });
+    const preview = activeDialog().querySelector("pre");
+    expect(preview).not.toBeNull();
+    expect(preview?.textContent).toContain('"output_format": "jpg"');
+
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+    expect(activeDialog()).toHaveTextContent(
+      "自定义参数按字段名原样透传到上游请求体顶层，无需映射配置。",
+    );
+    expect(document.getElementById("cm-mapping-row-output_format")).toBeNull();
+
+    // gpt-image-1 模板使用像素尺寸对照，至少填写一个像素单元格才能通过保存校验
+    fireEvent.click(screen.getByRole("checkbox", { name: "1k 1:1" }));
+    mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+
+    await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
+    expect(mocks.updateChannelModel.mock.calls[0]![0]).toBe("cm_img1");
+    const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
+    expect(payload.paramSchema.customFields).toEqual([
+      {
+        key: "output_format",
+        labelZh: "输出格式",
+        labelEn: "Output format",
+        type: "select",
+        options: [
+          { value: "png", labelZh: "PNG 图片", labelEn: "PNG image" },
+          { value: "jpg", labelZh: "JPG 图片", labelEn: "JPG image" },
+        ],
+        default: "jpg",
+      },
+    ]);
+    expect(payload.paramSchema.fields.map((field) => field.key)).toEqual([
+      "quality",
+      "resolution",
+      "ratio",
+      "n",
+      "refImages",
+    ]);
+    expect(payload.paramSchema.fieldOrder).toEqual([
+      "quality",
+      "resolution",
+      "ratio",
+      "n",
+      "refImages",
+      "output_format",
+    ]);
+    expect(
+      payload.executionConfig.mappings.every((mapping) => mapping.source !== "output_format"),
+    ).toBe(true);
+    await waitFor(() =>
+      expect(mocks.feedback.message.success).toHaveBeenCalledWith("已保存渠道模型 gpt-image-1"),
+    );
+    await waitForClosedDialogs();
+    expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("编辑自定义参数修改字段键同步 fieldOrder，删除后从草稿移除并清理保存入参", async () => {
+    const customField: CustomParamField = {
+      key: "output_format",
+      labelZh: "输出格式",
+      labelEn: "Output format",
+      type: "select",
+      options: [
+        { value: "png", labelZh: "PNG 图片", labelEn: "PNG image" },
+        { value: "jpg", labelZh: "JPG 图片", labelEn: "JPG image" },
+      ],
+      default: "png",
+    };
+    mocks.getChannelsSnapshot.mockResolvedValue({
+      ...SNAPSHOT,
+      channelModels: SNAPSHOT.channelModels.map((cm) =>
+        cm.id === "cm_img1"
+          ? {
+              ...cm,
+              paramSchema: {
+                ...cm.paramSchema,
+                customFields: [customField],
+                fieldOrder: [
+                  ...cm.paramSchema.fields.map((field) => field.key),
+                  "output_format",
+                ],
+              },
+            }
+          : cm,
+      ),
+    });
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("gpt-image-1"));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+
+    const configButton = screen.getByRole("button", { name: "配置 输出格式" });
+    if (configButton.getAttribute("aria-expanded") !== "true") {
+      fireEvent.click(configButton);
+    }
+    fireEvent.click(
+      within(byId("cm-schema-field-output_format")).getByRole("button", { name: "编辑" }),
+    );
+    const dialog = screen.getAllByRole("dialog").at(-1)!;
+    expect(within(dialog).getByText("编辑自定义参数")).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("字段键"), {
+      target: { value: "image_format" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("中文名称"), {
+      target: { value: "图片格式" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+
+    expect(document.getElementById("cm-schema-field-output_format")).toBeNull();
+    const renamedCard = byId("cm-schema-field-image_format");
+    expect(renamedCard).toHaveTextContent("图片格式");
+    expect(screen.getByRole("button", { name: "配置 图片格式" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    fireEvent.click(within(renamedCard).getByRole("button", { name: "删除" }));
+    expect(document.getElementById("cm-schema-field-image_format")).toBeNull();
+    expect(screen.queryByText("图片格式")).toBeNull();
+
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+    fireEvent.click(screen.getByRole("checkbox", { name: "1k 1:1" }));
+    mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+
+    await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
+    const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
+    expect(payload.paramSchema.customFields).toBeUndefined();
+    expect(payload.paramSchema.fieldOrder).toEqual([
+      "quality",
+      "resolution",
+      "ratio",
+      "n",
+      "refImages",
+    ]);
+  });
+
+  it("自定义参数弹窗校验字段键冲突、展示内联错误并聚焦字段", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("gpt-image-1"));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "新增自定义参数" }));
+    const dialog = screen.getAllByRole("dialog").at(-1)!;
+
+    const keyInput = within(dialog).getByLabelText("字段键");
+    fireEvent.change(keyInput, { target: { value: "quality" } });
+    fireEvent.change(within(dialog).getByLabelText("中文名称"), {
+      target: { value: "质量" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("英文名称"), {
+      target: { value: "Quality" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("选项值"), { target: { value: "auto" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加" }));
+
+    expect(
+      await within(dialog).findByText("字段键与内置字段或保留名冲突，请更换"),
+    ).toBeInTheDocument();
+    expect(keyInput).toHaveAttribute("aria-invalid", "true");
+    expect(byId("cm-custom-param-key-error")).toHaveAttribute("role", "alert");
+    await waitFor(() => expect(document.activeElement).toBe(keyInput));
+    expect(mocks.updateChannelModel).not.toHaveBeenCalled();
+
+    fireEvent.change(keyInput, { target: { value: "output_format" } });
+    expect(within(dialog).queryByText("字段键与内置字段或保留名冲突，请更换")).toBeNull();
+    expect(keyInput).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("前台能力页：上移 / 下移与移除 / 添加维护 fieldOrder，切换页签保留未保存输入与展开状态", async () => {
+    const openFieldIds = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('[id^="cm-schema-field-"]'))
+        .map((element) => element.id)
+        .filter((id) => !id.endsWith("-error"));
+    const openMappingRowIds = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('[id^="cm-mapping-row-"]'))
+        .map((element) => element.id)
+        .filter((id) => !id.endsWith("-error"));
+
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+
+    fireEvent.click(rowOf("seedance-2.0"));
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    expect(openFieldIds()).toEqual([
+      "cm-schema-field-ratio",
+      "cm-schema-field-resolution",
+      "cm-schema-field-seconds",
+      "cm-schema-field-generateAudio",
+    ]);
+    expect(screen.getByRole("button", { name: "上移 画幅比例" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "下移 生成音频" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "上移 时长" }));
+    expect(openFieldIds()).toEqual([
+      "cm-schema-field-ratio",
+      "cm-schema-field-seconds",
+      "cm-schema-field-resolution",
+      "cm-schema-field-generateAudio",
+    ]);
+
+    // 取消勾选即移除，添加按钮重新追加到末尾并自动展开配置
+    fireEvent.click(screen.getByRole("checkbox", { name: "生成音频" }));
+    expect(openFieldIds()).toEqual([
+      "cm-schema-field-ratio",
+      "cm-schema-field-seconds",
+      "cm-schema-field-resolution",
+    ]);
+    expect(activeDialog()).toHaveTextContent("3 项");
+    fireEvent.click(screen.getByRole("button", { name: "添加 生成音频" }));
+    expect(openFieldIds()).toEqual([
+      "cm-schema-field-ratio",
+      "cm-schema-field-seconds",
+      "cm-schema-field-resolution",
+      "cm-schema-field-generateAudio",
+    ]);
+    expect(screen.getByRole("button", { name: "配置 生成音频" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+    expect(openMappingRowIds().slice(0, 4)).toEqual([
+      "cm-mapping-row-ratio",
+      "cm-mapping-row-seconds",
+      "cm-mapping-row-resolution",
+      "cm-mapping-row-generateAudio",
+    ]);
+
+    fireEvent.mouseDown(tabOf("基本"), { button: 0 });
+    fireEvent.change(byId("cm-upstream-key"), { target: { value: "seedance-2.0-v2" } });
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    expect(screen.getByRole("button", { name: "配置 生成音频" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    fireEvent.mouseDown(tabOf("基本"), { button: 0 });
+    expect(byId<HTMLInputElement>("cm-upstream-key")).toHaveValue("seedance-2.0-v2");
+
+    mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_VID_SEEDANCE });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
+    expect(mocks.updateChannelModel.mock.calls[0]![0]).toBe("cm_vid1");
+    const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
+    expect(payload.upstreamModelKey).toBe("seedance-2.0-v2");
+    expect(payload.paramSchema.fieldOrder).toEqual([
+      "ratio",
+      "seconds",
+      "resolution",
+      "generateAudio",
+    ]);
+    await waitForClosedDialogs();
   });
 });
 
@@ -1678,20 +2370,38 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
 
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("请输入模型编码")).toBeInTheDocument();
+    const codeInput = byId<HTMLInputElement>("model-code");
+    expect(codeInput).toHaveAttribute("aria-invalid", "true");
+    expect(codeInput).toHaveAttribute("aria-describedby", "model-code-error");
+    expect(byId("model-code-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(codeInput);
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
 
-    fireEvent.change(byId("model-code"), { target: { value: "Bad Code!" } });
+    fireEvent.change(codeInput, { target: { value: "Bad Code!" } });
+    expect(document.getElementById("model-code-error")).toBeNull();
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(
       await screen.findByText(
         "模型编码无效：需以小写字母或数字开头，仅含小写字母、数字、点、横线、下划线，且不超过 64 个字符",
       ),
     ).toBeInTheDocument();
+    expect(byId("model-code-error")).toHaveAttribute("role", "alert");
+    expect(codeInput).toHaveAttribute("aria-invalid", "true");
+    expect(document.activeElement).toBe(codeInput);
 
-    fireEvent.change(byId("model-code"), { target: { value: "Seedance-Lite" } });
+    fireEvent.change(codeInput, { target: { value: "Seedance-Lite" } });
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("请输入模型名称")).toBeInTheDocument();
+    const nameInput = byId<HTMLInputElement>("model-name");
+    expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    expect(nameInput).toHaveAttribute("aria-describedby", "model-name-error");
+    expect(byId("model-name-error")).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(nameInput);
+    expect(mocks.createPublicModel).not.toHaveBeenCalled();
 
-    fireEvent.change(byId("model-name"), { target: { value: "Seedance Lite" } });
+    fireEvent.change(nameInput, { target: { value: "Seedance Lite" } });
+    expect(document.getElementById("model-name-error")).toBeNull();
+    expect(nameInput).not.toHaveAttribute("aria-invalid");
     selectOption("能力", "视频");
     fireEvent.change(byId("model-description"), { target: { value: "轻量视频模型" } });
 
@@ -1732,6 +2442,27 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
     ).toBeInTheDocument();
     expect(byId<HTMLInputElement>("model-code")).toBeDisabled();
     expect(byId<HTMLInputElement>("model-code")).toHaveValue("seedance-lite");
+  });
+
+  it("对外模型已有保存线路时，清空草稿线路后仍锁定能力选择", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(2);
+
+    fireEvent.click(rowOf("Seedance 2.0"));
+    expect(screen.getByRole("combobox", { name: "能力" })).toBeDisabled();
+
+    for (const name of ["标准", "快速"]) {
+      for (;;) {
+        const removeButtons = within(optionCardOf(name)).queryAllByRole("button", {
+          name: "移除此执行线路",
+        });
+        if (!removeButtons.length) break;
+        fireEvent.click(removeButtons[0]!);
+      }
+    }
+
+    expect(screen.getByRole("combobox", { name: "能力" })).toBeDisabled();
   });
 
   it("编辑对外模型展示线路分档，添加同档线路后调整优先级并保存", async () => {
@@ -1876,11 +2607,20 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
 
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("请输入前台选项名称")).toBeInTheDocument();
-
     const backupName = screen
       .getAllByLabelText("前台选项名称")
       .find((element) => (element as HTMLInputElement).value === "")!;
+    expect(backupName).toHaveAttribute("aria-invalid", "true");
+    const optionNameErrorId = backupName.getAttribute("aria-describedby");
+    expect(optionNameErrorId).toMatch(/^model-option-.+-name-error$/);
+    expect(byId(optionNameErrorId!)).toHaveTextContent("请输入前台选项名称");
+    expect(byId(optionNameErrorId!)).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(backupName);
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+
     fireEvent.change(backupName, { target: { value: "备用" } });
+    expect(document.getElementById(optionNameErrorId!)).toBeNull();
+    expect(backupName).not.toHaveAttribute("aria-invalid");
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(
       await screen.findByText("前台选项「备用」至少需要一条执行线路"),
@@ -1890,7 +2630,16 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
     expect(within(backupCard).queryByText("前台默认")).toBeNull();
     const addRouteButton = within(backupCard).getByRole("button", { name: "添加线路" });
     expect(addRouteButton).toBeEnabled();
+    expect(addRouteButton).toHaveAttribute("aria-invalid", "true");
+    const routesErrorId = addRouteButton.getAttribute("aria-describedby");
+    expect(routesErrorId).toMatch(/^model-option-.+-routes-error$/);
+    expect(byId(routesErrorId!)).toHaveAttribute("role", "alert");
+    expect(byId(routesErrorId!)).toHaveTextContent("前台选项「备用」至少需要一条执行线路");
+    expect(document.activeElement).toBe(addRouteButton);
+    expect(mocks.updatePublicModel).not.toHaveBeenCalled();
     fireEvent.click(addRouteButton);
+    expect(document.getElementById(routesErrorId!)).toBeNull();
+    expect(addRouteButton).not.toHaveAttribute("aria-invalid");
 
     expect(backupCard).toHaveTextContent("APIMart 主站›doubao-seedream");
     expect(within(backupCard).getByText("仅一条线路，无需配置优先级与权重")).toBeInTheDocument();
@@ -1942,6 +2691,36 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
     );
     await waitForClosedDialogs();
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("校验线路优先级并在对应线路字段下展示错误，修改后清除", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(2);
+
+    fireEvent.click(rowOf("Seedance 2.0"));
+    const stdCard = optionCardOf("标准");
+    const priorityInput = within(routeCardOf(stdCard, "seedance-2.0")).getByRole("spinbutton", {
+      name: "优先级",
+    });
+    fireEvent.change(priorityInput, { target: { value: "0" } });
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
+
+    expect(
+      await screen.findByText("执行线路优先级需为 1–9999 的整数"),
+    ).toBeInTheDocument();
+    expect(priorityInput).toHaveAttribute("aria-invalid", "true");
+    const errorId = priorityInput.getAttribute("aria-describedby");
+    expect(errorId).toMatch(/^model-route-.+-error$/);
+    expect(byId(errorId!)).toHaveTextContent("执行线路优先级需为 1–9999 的整数");
+    expect(byId(errorId!)).toHaveAttribute("role", "alert");
+    expect(document.activeElement).toBe(priorityInput);
+    expect(mocks.updatePublicModel).not.toHaveBeenCalled();
+    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
+
+    fireEvent.change(priorityInput, { target: { value: "1" } });
+    expect(document.getElementById(errorId!)).toBeNull();
+    expect(priorityInput).not.toHaveAttribute("aria-invalid");
   });
 
   it("在对外模型抽屉内删除模型并提示连带删除数量", async () => {
