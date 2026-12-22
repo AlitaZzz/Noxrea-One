@@ -1,6 +1,6 @@
 # 灵感订阅来源与灵感大厅（Inspiration Hub）
 
-状态：已确认（2026-12-22 起草；同日用户确认「都按你建议的来，回写 Spec」，D1–D11 与同步 Worker 启动方式均按推荐方案确认并回写规则；同日按「开始实现」完成实现与验证；同日用户确认「扩展并实现」新增 `haohaoxue_prompts` 与 `youmind_readmes` 两类来源适配器并完成实现（D12）；进度见「当前状态」，待用户验收且代码提交后由用户设为「已实现」；当前工作区未提交。）
+状态：已实现（2026-12-22 起草；同日用户确认「都按你建议的来，回写 Spec」，D1–D11 与同步 Worker 启动方式均按推荐方案确认并回写规则；同日按「开始实现」完成实现与验证；同日用户确认「扩展并实现」新增 `haohaoxue_prompts` 与 `youmind_readmes` 两类来源适配器并完成实现（D12）；2026-12-23 完成人工验收走查，实现随提交 `86e34c5f` 合并推送至 `main`，同日用户将状态设为「已实现」；进度见「当前状态」。）
 
 ## 目标
 
@@ -254,20 +254,20 @@
 
 目前无阻塞实现的待确认事项。2026-12-22 用户确认「都按你建议的来，回写 Spec」，D1–D11 全部按推荐方案确认并回写为正式规则与决策记录。实现中如发现与代码、技术约束或业务逻辑冲突，按 `AGENTS.md` 十二.4 暂停受影响部分并更新 Spec 重新确认。
 
-- 实现中调整（待用户验收确认）：`haohaoxue_prompts` 297 条封面在已确认的「封面并发 4、运行总超时 5 分钟」下，原「整批封面完成后统一 Tx2 落库」会在 5 分钟超时后丢失全部已完成进度（297 条保持 `pending`，下次重试重复全量下载）。未改动已确认常量，已将封面结果改为逐张即时持久化（运行超时 / 中断保留已完成封面，未完成条目由后续同步继续），并补充中断回归测试；同步更新规则 3 / 5 与技术影响。
+- 实现中调整（已确认）：`haohaoxue_prompts` 297 条封面在已确认的「封面并发 4、运行总超时 5 分钟」下，原「整批封面完成后统一 Tx2 落库」会在 5 分钟超时后丢失全部已完成进度（297 条保持 `pending`，下次重试重复全量下载）。未改动已确认常量，已将封面结果改为逐张即时持久化（运行超时 / 中断保留已完成封面，未完成条目由后续同步继续），并补充中断回归测试；同步更新规则 3 / 5 与技术影响。
 
 ## 当前状态
 
-- 状态：**已确认**（2026-12-22 起草；同日用户确认后回写规则；同日用户指示「开始实现」完成实现与自检；同日用户确认「扩展并实现」后按 D12 扩展并实现 `haohaoxue_prompts` / `youmind_readmes`；待用户验收且代码提交后由用户设为「已实现」）。
-- 已完成实现（工作区未提交）：三张表与迁移 `20261222132924_add-inspiration-hub`；共享契约（`shared/inspirations.ts`、审计动作与目标类型）；五类适配器（含 `haohaoxue_prompts` 与 `youmind_readmes`）、文本清洗、受控 HTTP / SSRF 校验、封面转码与生命周期、同步服务（封面逐张即时持久化）、队列 `inspiration-sync`、调度器、Worker 与孤立封面清理；管理接口与管理后台 `/admin/inspirations`（来源管理、试抓取、立即同步、运行记录、只读条目视图）；前台接口与 `/inspirations` 灵感大厅、项目页入口及 `proxy.ts` 鉴权匹配；README 与管理后台 / 存储切换文档同步。
+- 状态：**已实现**（2026-12-22 起草；同日用户确认后回写规则；同日用户指示「开始实现」完成实现与自检；同日用户确认「扩展并实现」后按 D12 扩展并实现 `haohaoxue_prompts` / `youmind_readmes`；2026-12-23 完成人工验收走查，实现随提交 `86e34c5f` 合并推送至 `main`，同日用户将状态设为「已实现」）。
+- 已完成实现（提交 `86e34c5f`，已合并推送至 `main`）：三张表与迁移 `20261222132924_add-inspiration-hub`；共享契约（`shared/inspirations.ts`、审计动作与目标类型）；五类适配器（含 `haohaoxue_prompts` 与 `youmind_readmes`）、文本清洗、受控 HTTP / SSRF 校验、封面转码与生命周期、同步服务（封面逐张即时持久化）、队列 `inspiration-sync`、调度器、Worker 与孤立封面清理；管理接口与管理后台 `/admin/inspirations`（来源管理、试抓取、立即同步、运行记录、只读条目视图）；前台接口与 `/inspirations` 灵感大厅、项目页入口及 `proxy.ts` 鉴权匹配；README 与管理后台 / 存储切换文档同步。
 - 已验证事实：
   - 开发库已执行 `npm run db:migrate:deploy`，应用 `20261222132924_add-inspiration-hub`（15 migrations）。
   - 串行检查通过：`npm run typecheck`；`npm run lint`（0 error，9 条既有 warning）；`npm run test:server`（184 passed / 3 skipped，2454 passed / 14 skipped）；web 全量测试（395 files / 4077 tests passed）；`npm run check:spec-links`；`git diff --check`；扩展两类适配器与逐张即时持久化的定向测试通过（adapters 20、shared 10、admin service 11、route 11、architecture 5、sync 11、web 3 文件 39）。
-  - 2026-12-23 代码审查修正（工作区未提交，不改变已确认业务规则）：共享封面 key 删除前检查 DB 引用；无封面运行同样检查中止并在适配器返回后检查中止；RSS / Atom 署名只解码一次、Atom `source_url` 不再回退 enclosure 链接；YouMind 逐 README 校验至少产生一条有效条目；滞留运行清扫按 id 游标分页处理全部记录（>500 条不再饥饿）；默认 tags / readmeUrls 先按归一化口径去重再校验数量；清理未使用导出、统一 id 前缀与间隔选项常量来源；补充对应回归测试（adapters 23、shared 11、sync 14）。
+  - 2026-12-23 代码审查修正（随提交 `86e34c5f` 合入 `main`，不改变已确认业务规则）：共享封面 key 删除前检查 DB 引用；无封面运行同样检查中止并在适配器返回后检查中止；RSS / Atom 署名只解码一次、Atom `source_url` 不再回退 enclosure 链接；YouMind 逐 README 校验至少产生一条有效条目；滞留运行清扫按 id 游标分页处理全部记录（>500 条不再饥饿）；默认 tags / readmeUrls 先按归一化口径去重再校验数量；清理未使用导出、统一 id 前缀与间隔选项常量来源；补充对应回归测试（adapters 23、shared 11、sync 14）。
   - 真实上游试抓取（管理 API，2026-12-22）：`haohaoxue_prompts`（`https://www.haohaoxue.com/prompts/`）`total=297 accepted=297 skipped=0`；`youmind_readmes`（2 个 README_zh.md）`total=255 accepted=255 skipped=0`；两者与参考项目静态目录的 297 / 255 条计数一致。
   - 开发库真实同步（开发环境 NAS PostgreSQL / MinIO 桶 `leosa`，未触碰生产数据）：启用来源 3 个——`awesome-seedance`（`src_CzL4d2hD8qHrQ_t8`，500 条，封面 ready 497 / none 3）；好好学 AI（`src_q_QdCoPTYblY903f`，`haohaoxue_prompts`，297 条，封面 ready 297 / failed 0 / pending 0，成功运行约 240s，曾 2 次 300s 超时后由逐张即时持久化修复收敛）；YouMind 提示词库（`src_zyRt_lQEskM-uhkZ`，`youmind_readmes`，255 条，封面 ready 254 / failed 1 / pending 0，失败条目 externalId `6847` 重试后仍上游 `fetch_timeout`，保留占位）。
   - 真实浏览器走查（开发环境，MinIO 桶 `leosa`；使用公开 RSS 源 designboom 10 条与镜像封面）：管理端新建校验、RSS 试抓取（只读摘要 / 预览 / 首条 JSON）、创建触发同步、10 条条目与 10 个 WebP 封面就绪、运行记录（新建 / 手动各 1 条成功）、条目只读筛选、编辑保存、停用后前台隐藏（无启用来源空态）、重新启用恢复展示、删除二次确认（取消 / 确认）、删除后条目与 `inspirations/` 前缀对象清空、封面接口 `image/webp` / `Cache-Control: private, max-age=31536000, immutable` / `X-Content-Type-Options: nosniff`、未登录 401、删除后封面 404；审计日志产生 `inspiration_source.create/update/disable/enable/sync/delete` 且摘要仅 host + path。
   - 前台走查：桌面明暗主题、卡片 / 来源 / 分类 / 类型分面、搜索防抖与筛选空态重置、详情按需加载 prompt、许可与署名展示、单复制按钮与复制成功反馈、查看原帖 `target=_blank` + `rel=noopener noreferrer`、无「填入创作」、Esc 关闭、移动端 390px 单列与筛选行横向滚动且页面无横向溢出、项目页「灵感大厅」入口。
   - 2026-12-23 人工验收走查（开发环境，未修改代码）：管理端验证新建校验、RSS 只读试抓取（designboom）、保存后自动 `create` 同步、并发手动同步 409、立即同步、编辑保存、停用立即隐藏与重新启用后 tick 自动调度、删除二次确认与级联清理、运行记录、只读条目筛选、参数 422、试抓取第 11 次 429、未登录 401 与审计详情脱敏（仅 host + path）；前台验证 1,052 条 / 3 个来源加载、搜索「京都」11 条且来源 / 分类 / 类型分面联动、来源筛选、空态重置、服务端分页第 2 页、详情按需请求 `prompt`、「查看原帖 + 复制」顺序、纯文本复制与约 3 秒成功反馈、Esc / 关闭按钮 / 遮罩关闭、仅自有封面 URL 且停用来源 / 未就绪封面返回 404、项目页入口与返回、明暗主题切换、390px 移动端单列与筛选横向滚动且页面无横向溢出；公开列表 / 详情响应仅含公开投影字段（无 `cover_key` / `content_hash` / `originalImageUrl` / 来源配置，列表不含 `prompt`），列表 / 详情缓存头 `private, max-age=30`，封面 `private, max-age=31536000, immutable`。验收用临时来源已删除，开发库保留原有 3 个来源 / 1,052 条（验收产生的审计日志按审计不可变留存）。
-- 尚未完成 / 待确认：用户验收确认；代码提交（待用户明确确认）后方可将状态改为「已实现」。本轮验收使用运行中的开发前后端服务（未重启或终止用户进程）；`seedance_cases` 与 `json_feed` 真实远端抓取未在浏览器逐类走查（由服务端单元 / 集成测试覆盖），扩展两类已完成真实试抓取与开发库同步，管理后台新建两类来源表单由前端测试覆盖，未在浏览器逐类点按走查。
+- 验收与交付说明：2026-12-23 用户将状态设为「已实现」；实现代码随提交 `86e34c5f` 合并推送至 `main`。本轮验收使用运行中的开发前后端服务（未重启或终止用户进程）；`seedance_cases` 与 `json_feed` 真实远端抓取未在浏览器逐类走查（由服务端单元 / 集成测试覆盖），扩展两类已完成真实试抓取与开发库同步，管理后台新建两类来源表单由前端测试覆盖，未在浏览器逐类点按走查。
 - 范围外发现（未修改）：`npm run storage:audit` 与存储迁移工具当前不认识 `inspirations/` 前缀，会将其列为未知对象并导致审计退出码非 0；README 已如实说明该前缀只读列为人工清单、不自动删除，是否将 `inspirations/` 纳入存储审计 / 迁移对账需另行确认。
