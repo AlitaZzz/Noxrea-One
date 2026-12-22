@@ -18,6 +18,15 @@ import {
   stopMediaRenderSweep,
 } from "@server/services/worker/media-render-sweeper";
 import { closeMediaQueue } from "@server/services/worker/media-queue";
+import {
+  startInspirationWorker,
+  stopInspirationWorker,
+} from "@server/services/inspiration/worker";
+import {
+  startInspirationSweep,
+  stopInspirationSweep,
+} from "@server/services/inspiration/scheduler";
+import { closeInspirationQueue } from "@server/services/inspiration/queue";
 import { closeDatabase } from "@server/core/database/client";
 import { secondsToMs } from "@server/core/duration";
 import { closeRateLimit } from "@server/core/ratelimit";
@@ -42,11 +51,13 @@ async function main(): Promise<void> {
   // 2. 启动 HTTP 服务器
   await startServer();
 
-  // 3. 启动 Worker 与清扫（异步，不阻塞事件循环）：生成任务、媒体产物渲染、两条清扫
+  // 3. 启动 Worker 与清扫（异步，不阻塞事件循环）：生成任务、媒体产物渲染、灵感同步、各清扫
   startTaskWorker();
   startReconcileSweep();
   startMediaRenderWorker();
   startMediaRenderSweep();
+  startInspirationWorker();
+  startInspirationSweep();
 
   // 4. 优雅停机（规则 9：先 HTTP 后 Worker，再队列与数据库）
   let shuttingDown = false;
@@ -62,9 +73,10 @@ async function main(): Promise<void> {
     await closeRateLimit();
     await closeRequestPathRedis();
 
-    // 4b. 停止两个清扫定时器（停机期间不再发起重激活 / 重置停滞行）
+    // 4b. 停止清扫定时器（停机期间不再发起重激活 / 重置停滞行 / 灵感调度）
     stopReconcileSweep();
     stopMediaRenderSweep();
+    stopInspirationSweep();
 
     // 4c. Worker 排空：停止接新 job → drain 窗口 → 超时 abort 在途 → 有界等待 → 强制关闭。
     //     两个 Worker 各自有界排空，串行执行；这里只设更大的进程退出兜底时限
@@ -77,12 +89,17 @@ async function main(): Promise<void> {
       stopMediaRenderWorker(),
       new Promise<void>((r) => setTimeout(r, exitBound)),
     ]);
+    await Promise.race([
+      stopInspirationWorker(),
+      new Promise<void>((r) => setTimeout(r, exitBound)),
+    ]);
 
     taskWatcher.dispose();
 
     // 4d. 关闭队列连接并断开数据库
     await closeTaskQueue();
     await closeMediaQueue();
+    await closeInspirationQueue();
     await closeDatabase();
     logEvent("server", { stage: "shutdown_complete" });
     process.exit(0);

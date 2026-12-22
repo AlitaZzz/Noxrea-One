@@ -15,6 +15,7 @@ import {
   SettingOutlined,
   SnippetsOutlined,
   SpeedOutlined,
+  StarOutlined,
   UserOutlined,
 } from "@/components/ui/AppIcon";
 import {
@@ -73,6 +74,11 @@ const NAV_GROUPS: ReadonlyArray<{ labelKey: string; items: readonly AdminNavItem
         href: "/admin/prompt-templates",
         labelKey: "admin.nav.promptTemplates",
         icon: SnippetsOutlined,
+      },
+      {
+        href: "/admin/inspirations",
+        labelKey: "admin.nav.inspirations",
+        icon: StarOutlined,
       },
     ],
   },

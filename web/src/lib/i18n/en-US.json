@@ -253,7 +253,8 @@
     "untitled": "Untitled",
     "defaultName": "Project {{n}}",
     "setCover": "Set cover",
-    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this project, and all generated content in it will be permanently deleted. This cannot be undone. Continue?"
+    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this project, and all generated content in it will be permanently deleted. This cannot be undone. Continue?",
+    "inspirationHall": "Inspiration Hall"
   },
   "auth": {
     "logout": "Logout",
@@ -1056,6 +1057,26 @@
       "batch_too_large": "Up to {{limit}} assets per request, please upload in batches",
       "folder_name_conflict": "A folder with this name already exists at this level",
       "folder_depth_exceeded": "Folders support at most two levels"
+    },
+    "inspiration": {
+      "validation_failed": "Some fields are invalid. Check the highlighted fields.",
+      "source_not_found": "Inspiration source not found or already deleted",
+      "source_busy": "A sync for this source is already queued or running. Try again later.",
+      "entry_not_found": "Inspiration entry not found or unavailable",
+      "cover_not_found": "Cover not found or unavailable",
+      "test_fetch_rate_limited": "Too many test fetches. Try again in {{retryAfterSeconds}} seconds.",
+      "invalid_url": "Invalid URL. Only http/https URLs without credentials are allowed.",
+      "fetch_timeout": "Fetch timed out. Check the source URL or try again later.",
+      "fetch_failed": "Fetch failed. Check that the source URL is reachable.",
+      "fetch_blocked": "The target address was blocked by the security policy (private or restricted address).",
+      "response_too_large": "The response exceeds the 10 MiB limit.",
+      "invalid_payload": "The response could not be parsed. Make sure the source type matches the URL.",
+      "xml_unsafe": "XML contains disallowed DOCTYPE / ENTITY declarations and was rejected.",
+      "too_many_redirects": "Too many redirects (maximum 3).",
+      "timeout": "Sync run timed out",
+      "stale_timeout": "Sync run stalled and was marked failed",
+      "source_disabled": "The source is disabled; this sync was skipped",
+      "internal_error": "Unexpected error during sync"
     }
   },
   "timeline": {
@@ -1575,7 +1596,8 @@
       "channels": "Channels & models",
       "health": "System health",
       "auditLogs": "Audit logs",
-      "promptTemplates": "Prompt Templates"
+      "promptTemplates": "Prompt Templates",
+      "inspirations": "Inspiration sources"
     },
     "shell": {
       "brand": "Leosa",
@@ -1842,7 +1864,13 @@
         "channel_model.delete": "Delete channel model",
         "public_model.create": "Create public model",
         "public_model.update": "Update public model",
-        "public_model.delete": "Delete public model"
+        "public_model.delete": "Delete public model",
+        "inspiration_source.create": "Create inspiration source",
+        "inspiration_source.update": "Update inspiration source",
+        "inspiration_source.enable": "Enable inspiration source",
+        "inspiration_source.disable": "Disable inspiration source",
+        "inspiration_source.delete": "Delete inspiration source",
+        "inspiration_source.sync": "Trigger inspiration source sync"
       },
       "targetType": {
         "settings": "System settings",
@@ -1852,7 +1880,8 @@
         "prompt_feature_prompt": "Feature prompt",
         "channel": "Channel",
         "channel_model": "Channel model",
-        "public_model": "Public model"
+        "public_model": "Public model",
+        "inspiration_source": "Inspiration source"
       },
       "columns": {
         "id": "ID",
@@ -4009,6 +4038,328 @@
         "text": "Single-line text",
         "textarea": "Multi-line text"
       }
+    },
+    "inspirations": {
+      "title": "Inspiration sources",
+      "descriptionBase": "Manage subscription sources and sync for the inspiration hall",
+      "descriptionWithCounts": "Manage subscription sources and sync for the inspiration hall · {{sources}} sources · {{entries}} entries",
+      "tabsLabel": "Inspiration source views",
+      "tabs": {
+        "sources": "Sources",
+        "entries": "Entries"
+      },
+      "kinds": {
+        "seedance_cases": "Seedance cases",
+        "json_feed": "JSON Feed",
+        "rss_atom": "RSS / Atom",
+        "haohaoxue_prompts": "Haohaoxue AI prompts",
+        "youmind_readmes": "YouMind prompt library"
+      },
+      "kindDescriptions": {
+        "seedance_cases": "Fetch and merge a case list with a taxonomy table for Seedance case sites",
+        "json_feed": "Read a JSON feed (an array or an object with items / entries)",
+        "rss_atom": "Parse RSS 2.0 / Atom feeds",
+        "haohaoxue_prompts": "Parse prompt data embedded in a Haohaoxue AI page, including categories and images",
+        "youmind_readmes": "Parse YouMind README_zh.md files for image prompts, covers, and authors"
+      },
+      "modes": {
+        "image": "Image",
+        "video": "Video",
+        "text": "Text"
+      },
+      "triggers": {
+        "schedule": "Scheduled",
+        "manual": "Manual sync",
+        "create": "Created"
+      },
+      "runStatuses": {
+        "queued": "Queued",
+        "running": "Running",
+        "success": "Success",
+        "failed": "Failed",
+        "skipped": "Skipped"
+      },
+      "coverStatuses": {
+        "none": "None",
+        "pending": "Pending",
+        "ready": "Ready",
+        "failed": "Failed"
+      },
+      "intervals": {
+        "60": "Every 1 hour",
+        "360": "Every 6 hours",
+        "720": "Every 12 hours",
+        "1440": "Every 24 hours",
+        "label": "Sync interval",
+        "option": "Every {{minutes}} minutes"
+      },
+      "actions": {
+        "create": "New source",
+        "refresh": "Refresh data",
+        "edit": "Edit",
+        "delete": "Delete",
+        "syncNow": "Sync now",
+        "syncing": "Syncing…",
+        "viewRuns": "Run history",
+        "testFetch": "Test fetch",
+        "testing": "Fetching…"
+      },
+      "messages": {
+        "created": "Created inspiration source \"{{name}}\"",
+        "saved": "Saved inspiration source \"{{name}}\"",
+        "deleted": "Deleted inspiration source \"{{name}}\" ({{count}} entries removed)",
+        "syncQueued": "Queued a manual sync for \"{{name}}\"",
+        "syncBusy": "A sync for this source is already queued or running"
+      },
+      "sources": {
+        "columns": {
+          "source": "Source",
+          "status": "Status",
+          "sync": "Sync",
+          "entries": "Entries",
+          "defaults": "Defaults",
+          "actions": "Actions"
+        },
+        "enabled": "Enabled",
+        "disabled": "Disabled",
+        "entryCount": "{{count}} entries",
+        "lastSuccess": "Last success: {{time}}",
+        "neverSynced": "Never synced successfully",
+        "nextSync": "Next sync: {{time}}",
+        "noSchedule": "Not scheduled",
+        "lastRun": "Last run: {{status}} · {{time}}",
+        "lastError": "Last error: {{message}}",
+        "noError": "No errors",
+        "defaultsLine": "{{mode}} · {{category}}",
+        "defaultsTags": "Default tags: {{tags}}",
+        "emptyTitle": "No inspiration sources",
+        "emptyDesc": "Create and enable a subscription source to trigger its first sync immediately.",
+        "emptyFilteredTitle": "No matching sources",
+        "emptyFilteredDesc": "Adjust the search or status filter and try again.",
+        "searchPlaceholder": "Search source name, type, or ID",
+        "searchLabel": "Search inspiration sources",
+        "statusFilter": "Filter by status",
+        "allStatuses": "All statuses",
+        "enabledOnly": "Enabled",
+        "disabledOnly": "Disabled",
+        "count": "{{count}} sources",
+        "reset": "Reset",
+        "disabledHint": "Enable the source to sync manually"
+      },
+      "delete": {
+        "title": "Delete inspiration source \"{{name}}\"?",
+        "content": "This removes {{count}} entries and all run history for the source. Its content will no longer appear in the inspiration hall. This cannot be undone.",
+        "confirm": "Delete source"
+      },
+      "sheet": {
+        "createTitle": "New inspiration source",
+        "editTitle": "Edit inspiration source",
+        "createDesc": "Configure feed URLs, sync frequency, and default fields. Save, then use Test fetch to confirm parsing.",
+        "editDesc": "Changes take effect on save. Disabling hides the source content from the inspiration hall immediately.",
+        "basicLabel": "Basics",
+        "basicTitle": "Source name and type",
+        "nameLabel": "Name",
+        "namePlaceholder": "e.g. Seedance featured cases",
+        "kindLabel": "Source type",
+        "configLabel": "Fetch configuration",
+        "configTitle": "Feed URLs",
+        "casesUrlLabel": "Case list URL",
+        "casesUrlPlaceholder": "https://example.com/api/cases",
+        "casesUrlHint": "URL returning the case list JSON",
+        "taxonomyUrlLabel": "Taxonomy URL",
+        "taxonomyUrlPlaceholder": "https://example.com/api/taxonomy",
+        "taxonomyUrlHint": "URL returning the taxonomy JSON used to resolve category names",
+        "pageUrlLabel": "Page URL",
+        "pageUrlPlaceholder": "https://www.haohaoxue.com/prompts/",
+        "pageUrlHint": "Haohaoxue AI prompts page URL whose HTML embeds the prompt JSON data. Site content remains the property of its original authors; confirm compliance before enabling.",
+        "readmeUrlsLabel": "README URLs (one per line)",
+        "readmeUrlsPlaceholder": "https://raw.githubusercontent.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts/main/README_zh.md\nhttps://raw.githubusercontent.com/YouMind-OpenLab/awesome-gpt-image-2/main/README_zh.md",
+        "readmeUrlsHint": "One raw README_zh.md URL per line, up to {{count}} URLs. Entries are deduplicated across files by ID and title.",
+        "feedUrlLabel": "Feed URL",
+        "feedUrlPlaceholderJson": "https://example.com/feed.json",
+        "feedUrlPlaceholderRss": "https://example.com/feed.xml",
+        "feedUrlHintJson": "JSON feed URL. Only credential-free http/https URLs are allowed.",
+        "feedUrlHintRss": "RSS 2.0 or Atom feed URL. Only credential-free http/https URLs are allowed.",
+        "urlHint": "Only credential-free http/https URLs are allowed. Query strings are stripped from audit logs.",
+        "scheduleLabel": "Schedule",
+        "scheduleTitle": "Status and sync interval",
+        "enabledLabel": "Enable source",
+        "enabledOn": "Visible in the inspiration hall and synced automatically",
+        "enabledOff": "Hidden from the inspiration hall immediately; automatic sync stops",
+        "intervalLabel": "Sync interval",
+        "intervalHint": "Automatic sync runs at least 1 hour apart. Manual sync ignores the interval.",
+        "defaultsLabel": "Defaults",
+        "defaultsTitle": "Fallback values for missing fields",
+        "defaultModeLabel": "Default type",
+        "defaultCategoryLabel": "Default category",
+        "defaultCategoryPlaceholder": "Shown as \"Uncategorized\" when empty",
+        "defaultTagsLabel": "Default tags",
+        "defaultTagsPlaceholder": "Separate tags with commas or new lines",
+        "defaultTagsHint": "Up to {{count}} tags, {{length}} characters each, deduplicated case-insensitively.",
+        "defaultCreditLabel": "Default credit",
+        "defaultCreditPlaceholder": "Used when the upstream provides no credit",
+        "defaultLicenseLabel": "Default license",
+        "defaultLicensePlaceholder": "e.g. CC BY 4.0",
+        "testLabel": "Test fetch",
+        "testTitle": "Read-only test fetch with the current config",
+        "testDesc": "Nothing is written to the database or stored as covers; only a parse summary and previews are returned.",
+        "testResultTitle": "Test fetch result",
+        "testSummary": "{{total}} total · {{accepted}} accepted · {{skipped}} skipped",
+        "testTruncated": "More entries than the limit; only the first {{max}} were kept.",
+        "testNoEntries": "No valid entries were parsed. Check the URLs and source type.",
+        "testPreviewsTitle": "Preview (up to {{count}})",
+        "testFirstJsonTitle": "First normalized entry",
+        "testHasCover": "Has cover",
+        "testNoCover": "No cover",
+        "testRateLimitHint": "Each admin can test fetch up to 10 times per minute.",
+        "cancel": "Cancel",
+        "save": "Save",
+        "create": "Create source",
+        "saving": "Saving…",
+        "untitled": "Untitled source",
+        "fieldErrorSummary": "Fix the following fields: {{fields}}",
+        "noSourceUrl": "No source link"
+      },
+      "validation": {
+        "name_required": "Enter a source name",
+        "name_too_long": "Name must be at most {{max}} characters",
+        "kind_invalid": "Invalid source type",
+        "casesUrl_required": "Enter the case list URL",
+        "taxonomyUrl_required": "Enter the taxonomy URL",
+        "feedUrl_required": "Enter the feed URL",
+        "pageUrl_required": "Enter the page URL",
+        "readmeUrls_required": "Enter at least one README URL",
+        "readmeUrls_too_many": "At most {{max}} README URLs are allowed",
+        "readmeUrls_invalid": "Invalid README URLs",
+        "url_too_long": "URL must be at most {{max}} characters",
+        "url_invalid": "Enter a credential-free http/https URL",
+        "interval_invalid": "Invalid sync interval",
+        "default_mode_invalid": "Invalid default type",
+        "default_category_too_long": "Default category must be at most {{max}} characters",
+        "default_tags_invalid": "Invalid default tags",
+        "default_tags_too_many": "At most {{max}} default tags are allowed",
+        "default_tag_too_long": "Each tag must be at most {{max}} characters",
+        "default_credit_too_long": "Default credit must be at most {{max}} characters",
+        "default_license_too_long": "Default license must be at most {{max}} characters",
+        "fallback": "Invalid field value"
+      },
+      "runs": {
+        "title": "Run history",
+        "desc": "Sync runs for \"{{name}}\" from the last 50 runs or 30 days",
+        "columns": {
+          "createdAt": "Created",
+          "trigger": "Trigger",
+          "status": "Status",
+          "duration": "Duration",
+          "created": "Created",
+          "updated": "Updated",
+          "skipped": "Skipped",
+          "absent": "Absent",
+          "error": "Error"
+        },
+        "durationMs": "{{ms}} ms",
+        "durationSeconds": "{{seconds}} s",
+        "noError": "—",
+        "emptyTitle": "No runs yet",
+        "emptyDesc": "Run history appears here after a sync is triggered.",
+        "loadError": "Failed to load run history",
+        "count": "{{count}} runs"
+      },
+      "entries": {
+        "columns": {
+          "entry": "Entry",
+          "source": "Source",
+          "mode": "Type",
+          "category": "Category",
+          "cover": "Cover",
+          "signature": "Credit / License",
+          "publishedAt": "Published",
+          "firstSeenAt": "First seen",
+          "link": "Source link"
+        },
+        "sourceFilter": "Filter by source",
+        "modeFilter": "Filter by type",
+        "coverFilter": "Filter by cover status",
+        "allSources": "All sources",
+        "allModes": "All types",
+        "allCoverStatuses": "All cover statuses",
+        "reset": "Reset",
+        "count": "{{count}} entries",
+        "coverAttempts": "Failed {{count}} times",
+        "tagsMore": "+{{count}}",
+        "noCredit": "—",
+        "sourceLink": "View source",
+        "emptyTitle": "No inspiration entries",
+        "emptyDesc": "Entries appear here after a source syncs successfully.",
+        "emptyFilteredTitle": "No matching entries",
+        "emptyFilteredDesc": "Adjust the filters and try again.",
+        "readOnlyNote": "The entries view is read-only. Entries cannot be edited, hidden, or deleted; delete the source to remove them."
+      }
+    }
+  },
+  "inspirations": {
+    "title": "Inspiration Hall",
+    "subtitle": "Browse image, video, and text ideas synced from subscription sources",
+    "backToProjects": "Back to projects",
+    "accountMenu": "Account menu",
+    "searchPlaceholder": "Search titles, descriptions, prompts, tags, or sources…",
+    "searchLabel": "Search inspiration",
+    "clearSearch": "Clear search",
+    "filters": {
+      "sourceLabel": "Filter by source",
+      "categoryLabel": "Filter by category",
+      "modeLabel": "Filter by type",
+      "all": "All"
+    },
+    "modes": {
+      "image": "Image",
+      "video": "Video",
+      "text": "Text"
+    },
+    "resultSummary": "{{total}} ideas · from {{sources}} sources",
+    "resultSummaryFiltered": "{{total}} filtered ideas · from {{sources}} sources",
+    "resetFilters": "Reset filters",
+    "card": {
+      "viewDetail": "View inspiration: {{title}}",
+      "coverPlaceholder": "Cover unavailable",
+      "publishedAt": "{{time}}",
+      "source": "Source: {{name}}"
+    },
+    "detail": {
+      "title": "Inspiration details",
+      "loading": "Loading prompt…",
+      "loadError": "Failed to load inspiration details",
+      "retry": "Retry",
+      "promptTitle": "Prompt",
+      "promptEmpty": "This inspiration has no prompt.",
+      "viewOriginal": "View original",
+      "copyPrompt": "Copy",
+      "copied": "Prompt copied",
+      "copyFailed": "Copy failed. Select the prompt text and copy it manually.",
+      "license": "License",
+      "credit": "Credit",
+      "category": "Category",
+      "tags": "Tags",
+      "source": "Source",
+      "publishedAt": "Published"
+    },
+    "empty": {
+      "noSourcesTitle": "No inspiration sources yet",
+      "noSourcesDesc": "An administrator has not enabled any inspiration subscription sources yet. Content will appear here once one is enabled.",
+      "noEntriesTitle": "No inspiration content yet",
+      "noEntriesDesc": "Enabled sources have not synced any content yet. Check back later.",
+      "filteredTitle": "No matching inspiration",
+      "filteredDesc": "Try another keyword or reset the filters.",
+      "reset": "Reset filters"
+    },
+    "errors": {
+      "loadFailed": "Failed to load inspiration"
+    },
+    "pagination": {
+      "summary": "{{start}}–{{end}} of {{total}}",
+      "prev": "Previous",
+      "next": "Next",
+      "page": "Page {{page}} / {{totalPages}}"
     }
   }
 }

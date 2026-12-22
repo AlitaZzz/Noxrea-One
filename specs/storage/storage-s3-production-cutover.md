@@ -46,7 +46,7 @@
    - **TLS（生产新增硬门槛，已确认决策 3）**：反向代理统一终止 https——应用与 bucket 两个地址经同一代理出 https，浏览器 mixed-content 从根上消除；`storage.s3.endpoint` 填代理后公网地址，SigV4 签名含 Host 头、代理必须原样透传 Host（核对单项）。**2026-10-24**：`storage.s3.delivery=proxy` 已随键删除；TLS 不成立的处置只能是改用 `storage.backend=local`，不得以代理回流绕过（读路径已无该模式）。
    - **CORS**：`AllowedOrigins` 为生产域名（含应用实际 scheme），方法/头/暴露头按上游清单；演练桶 CORS 不得复用照抄。
    - **服务端加密**：bucket 不启用 SSE-KMS / SSE-C（否则迁移校验与 ETag 前提降级，需走降级路径并告警）。
-   - **lifecycle**：仅派生命名空间可配过期；主对象前缀禁止任何 lifecycle。
+   - **lifecycle**：仅派生命名空间可配过期；主对象前缀与 `_renditions/` 禁止任何 lifecycle；`inspirations/`（灵感封面，独立于用户文件账本）必须排除或对齐，由灵感域自行管理生命周期，要求见 [inspiration-hub.md](../platform/inspiration-hub.md) 规则 5「封面镜像与存储生命周期」。
    - **公网可达性**：bucket endpoint 须自浏览器与上游 AI 网络可达（浏览器直连读 + 直传写 + 上游签名 URL 拉取三链路）。**2026-10-24**：读链路的 app 代理模式已删除，浏览器不可达即 S3 后端不成立——处置只有改用 `storage.backend=local`（部署方显式决策并记录）；上游链路仍可显式改配 `storage.upstream_ref_delivery=base64`。均为显式设置，无自动兜底。
 3. **凭据与配置**：生产 access key 为专用最小权限用户（仅本 bucket 读写）；凭据按 `model_providers.api_key` 同级明文落 `system_settings`（既有基准）；`storage.s3.*` 逐项填写生产值，`storage.backend` 切换重启生效；启动探测（HeadBucket）失败即启动失败，运维语义 =「检查端点/凭据/CORS 前置或临时改回 local 恢复服务」。
 4. **冷启动主流程（已确认决策 2）**：生产空桶直接以 `backend=s3` 起服务——无存量数据则迁移脚本不进主流程；顺序为「建桶清单核验 → 生产凭据与连接配置入库 → 起服务（探测通过）→ 生产验收清单 → 72 小时观察期」。dev/演练数据不进生产。

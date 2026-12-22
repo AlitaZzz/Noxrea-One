@@ -63,6 +63,10 @@
       "types": "./channels.ts",
       "default": "./channels.ts"
     },
+    "./inspirations": {
+      "types": "./inspirations.ts",
+      "default": "./inspirations.ts"
+    },
     "./upload": {
       "types": "./upload.ts",
       "default": "./upload.ts"

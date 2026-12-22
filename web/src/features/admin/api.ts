@@ -7,6 +7,18 @@ import type {
   ChannelModelWriteInput,
   ChannelsSnapshot,
 } from "@leosa/shared/channels";
+import type {
+  InspirationAdminEntryListResponse,
+  InspirationCoverStatus,
+  InspirationMode,
+  InspirationSourceDeleteResponse,
+  InspirationSourceListResponse,
+  InspirationSourceRecord,
+  InspirationSourceWriteInput,
+  InspirationSyncRunListResponse,
+  InspirationSyncStartResponse,
+  InspirationTestFetchResult,
+} from "@leosa/shared/inspirations";
 
 import { api, ApiError } from "@/lib/api/client";
 import i18n from "@/lib/i18n/config";
@@ -357,6 +369,92 @@ export const adminApi = {
     return api<AdminEntityDeleteResponse>(`/api/admin/public-models/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
+  },
+
+  listInspirationSources(signal?: AbortSignal): Promise<InspirationSourceListResponse> {
+    return api<InspirationSourceListResponse>(
+      "/api/admin/inspirations/sources",
+      signal ? { signal } : undefined,
+    );
+  },
+
+  createInspirationSource(input: InspirationSourceWriteInput): Promise<InspirationSourceRecord> {
+    return api<InspirationSourceRecord>("/api/admin/inspirations/sources", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateInspirationSource(
+    id: string,
+    input: InspirationSourceWriteInput,
+  ): Promise<InspirationSourceRecord> {
+    return api<InspirationSourceRecord>(
+      `/api/admin/inspirations/sources/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  deleteInspirationSource(id: string): Promise<InspirationSourceDeleteResponse> {
+    return api<InspirationSourceDeleteResponse>(
+      `/api/admin/inspirations/sources/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  startInspirationSourceSync(id: string): Promise<InspirationSyncStartResponse> {
+    return api<InspirationSyncStartResponse>(
+      `/api/admin/inspirations/sources/${encodeURIComponent(id)}/sync`,
+      { method: "POST" },
+    );
+  },
+
+  testFetchInspirationSource(
+    input: InspirationSourceWriteInput,
+  ): Promise<InspirationTestFetchResult> {
+    return api<InspirationTestFetchResult>("/api/admin/inspirations/sources/test-fetch", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  listInspirationSourceRuns(
+    id: string,
+    query: { page: number; pageSize: number },
+    signal?: AbortSignal,
+  ): Promise<InspirationSyncRunListResponse> {
+    return api<InspirationSyncRunListResponse>(
+      `/api/admin/inspirations/sources/${encodeURIComponent(id)}/runs${buildQuery({
+        page: query.page,
+        pageSize: query.pageSize,
+      })}`,
+      signal ? { signal } : undefined,
+    );
+  },
+
+  listInspirationEntries(
+    query: {
+      page: number;
+      pageSize: number;
+      source?: string;
+      mode?: InspirationMode;
+      coverStatus?: InspirationCoverStatus;
+    },
+    signal?: AbortSignal,
+  ): Promise<InspirationAdminEntryListResponse> {
+    return api<InspirationAdminEntryListResponse>(
+      `/api/admin/inspirations/entries${buildQuery({
+        page: query.page,
+        pageSize: query.pageSize,
+        source: query.source,
+        mode: query.mode,
+        coverStatus: query.coverStatus,
+      })}`,
+      signal ? { signal } : undefined,
+    );
   },
 };
 

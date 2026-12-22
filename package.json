@@ -52,6 +52,7 @@
     "@streamparser/json": "^0.0.26",
     "bcryptjs": "^2.4.3",
     "bullmq": "^6.3.17",
+    "fast-xml-parser": "^5.12.1",
     "hono": "^4.12.33",
     "ioredis": "^6.0.0",
     "ipaddr.js": "^2.5.0",

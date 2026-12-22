@@ -246,6 +246,36 @@ export const ERROR_CODES = [
   /** 变速处理失败 */
   "speed.failed",
 
+  // ── 灵感大厅（specs/platform/inspiration-hub.md） ──
+  /** 灵感来源表单校验未通过（ctx.fields 列出 field:code） */
+  "inspiration.validation_failed",
+  /** 灵感来源不存在 */
+  "inspiration.source_not_found",
+  /** 来源已有排队中或运行中的同步 */
+  "inspiration.source_busy",
+  /** 灵感条目不存在或所属来源已停用 */
+  "inspiration.entry_not_found",
+  /** 封面不存在或未就绪 */
+  "inspiration.cover_not_found",
+  /** 试抓取请求过于频繁（每管理员每分钟 10 次） */
+  "inspiration.test_fetch_rate_limited",
+  /** 抓取地址非法（非 http(s) 或包含凭据） */
+  "inspiration.invalid_url",
+  /** 出站抓取超时 */
+  "inspiration.fetch_timeout",
+  /** 出站抓取失败（网络错误或上游非 2xx） */
+  "inspiration.fetch_failed",
+  /** 出站目标被 SSRF 防护拒绝 */
+  "inspiration.fetch_blocked",
+  /** 上游响应体超过大小上限 */
+  "inspiration.response_too_large",
+  /** 上游响应格式无法解析 */
+  "inspiration.invalid_payload",
+  /** XML 文档包含 DOCTYPE / ENTITY，拒绝解析 */
+  "inspiration.xml_unsafe",
+  /** 重定向次数超过上限 */
+  "inspiration.too_many_redirects",
+
   // ── 管理后台 ──
   /** 需要管理员权限 */
   "admin.forbidden",

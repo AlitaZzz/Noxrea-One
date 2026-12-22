@@ -13,7 +13,7 @@ import { type ComponentType, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
-import { CheckOutlined, ChevronDownIcon, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOpenOutlined, PictureOutlined, PlusOutlined } from "@/components/ui/AppIcon";
+import { CheckOutlined, ChevronDownIcon, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOpenOutlined, PictureOutlined, PlusOutlined, StarOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
@@ -141,9 +141,15 @@ export default function ProjectListPage({
     <div className="ui-select-none h-full overflow-y-auto p-6 text-foreground md:p-10">
       {/* Header */}
       <div className="flex items-center justify-between mb-8 max-w-6xl mx-auto">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-lg font-semibold m-0">{t("project.all")}</h1>
           <span className="text-sm text-muted-foreground">{projects.length}</span>
+          <Button type="button" variant="ghost" size="sm" asChild>
+            <Link href="/inspirations" className="gap-1.5 text-muted-foreground hover:text-foreground">
+              <StarOutlined />
+              {t("project.inspirationHall")}
+            </Link>
+          </Button>
         </div>
 
         <AccountMenu

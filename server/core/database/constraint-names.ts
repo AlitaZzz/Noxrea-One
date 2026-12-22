@@ -16,3 +16,9 @@ export const PUBLIC_MODELS_CODE_KEY = "public_models_code_key";
 
 /** model_options (model_id, lower(name)) 函数唯一索引（迁移 20261220070419_admin-channels-models） */
 export const MODEL_OPTIONS_MODEL_LOWER_NAME_KEY = "model_options_model_id_lower_name_key";
+
+/** inspiration_entries (source_id, external_id) @unique（迁移 20261222132924_add-inspiration-hub） */
+export const INSPIRATION_ENTRIES_SOURCE_EXTERNAL_KEY = "inspiration_entries_source_id_external_id_key";
+
+/** inspiration_sync_runs 同来源活跃运行部分唯一索引（迁移 20261222132924_add-inspiration-hub） */
+export const INSPIRATION_SYNC_RUNS_ACTIVE_SOURCE_KEY = "inspiration_sync_runs_active_source_key";

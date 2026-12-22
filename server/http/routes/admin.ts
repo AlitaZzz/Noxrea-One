@@ -6,13 +6,13 @@
  * 写接口按目标状态语义设计（PUT 目标状态 / POST 动作），全部操作写审计（服务层同事务）。
  */
 import { parseAdminOverviewRange } from "@leosa/shared/admin";
-import { Hono, type Context } from "hono";
-import type { ZodType } from "zod";
+import { Hono } from "hono";
 
-import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { failCode, ok } from "@server/core/response";
 import { requireAdmin } from "@server/http/middleware/admin-auth";
-import { parsePositiveInt } from "@server/http/route-params";
+import { pickQuery } from "@server/http/query-params";
+import { parseJsonBody } from "@server/http/request-body";
+import { parseIdParam, parsePositiveInt } from "@server/http/route-params";
 import { requestRateLimitIp } from "@server/http/request-ip";
 import {
   adminAuditLogListQuerySchema,
@@ -80,40 +80,6 @@ import {
 } from "@server/services/admin/users";
 
 const router = new Hono();
-
-async function parseJsonBody<T>(
-  c: Context,
-  schema: ZodType<T>,
-): Promise<{ data: T } | { error: Response }> {
-  const raw = await readJsonBody(c);
-  if (raw === INVALID_JSON) return { error: failCode(400, "common.invalid_json") };
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) return { error: failCode(422, "common.invalid_request") };
-  return { data: parsed.data };
-}
-
-/** 路径参数中的实体 id：非空且不超过给定最大长度（任务 id 上限 128，其余实体 id 上限 64），实际值是否存在由服务层查找决定 */
-function parseIdParam(c: Context, maxLength: number): string | null {
-  const raw = c.req.param("id")?.trim() ?? "";
-  return raw.length > 0 && raw.length <= maxLength ? raw : null;
-}
-
-/** 读取白名单查询参数：重复值返回 null 由路由拒绝，空串按未提供处理，单值与 schema 缺省值对齐。 */
-function pickQuery(c: Context, keys: readonly string[]): Record<string, string> | null {
-  const query: Record<string, string> = {};
-  for (const key of keys) {
-    const values = c.req.queries(key);
-    if (!values) continue;
-    if (values.length > 1) return null;
-    const value = values[0]!;
-    if (value !== "") query[key] = value;
-  }
-  // 数组式写法（如 action[]=a）不会被 c.req.queries(key) 识别，必须显式拒绝，避免静默丢失筛选。
-  for (const [key] of new URL(c.req.url).searchParams.entries()) {
-    if (key.endsWith("[]")) return null;
-  }
-  return query;
-}
 
 // ── 概览 ──
 

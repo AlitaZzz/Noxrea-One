@@ -8,6 +8,9 @@ import type { Prisma } from "./generated/client";
 
 export type DbTx = Prisma.TransactionClient;
 
-export function withTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
-  return prisma.$transaction(fn);
+export function withTransaction<T>(
+  fn: (tx: DbTx) => Promise<T>,
+  options?: { maxWait?: number; timeout?: number },
+): Promise<T> {
+  return options ? prisma.$transaction(fn, options) : prisma.$transaction(fn);
 }

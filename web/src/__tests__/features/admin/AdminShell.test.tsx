@@ -153,6 +153,7 @@ describe("AdminShell", () => {
     ["/admin/settings", "配置", "系统设置"],
     ["/admin/channels", "配置", "渠道与模型"],
     ["/admin/prompt-templates", "配置", "提示词模板"],
+    ["/admin/inspirations", "配置", "灵感来源"],
   ])("顶栏面包屑在 %s 显示分组 %s 与当前页 %s", (pathname, group, page) => {
     mocks.pathname = pathname;
     const { container } = renderShell();
@@ -189,15 +190,21 @@ describe("AdminShell", () => {
     const settingsLink = screen.getByRole("link", { name: "系统设置" });
     const channelsLink = screen.getByRole("link", { name: "渠道与模型" });
     const promptTemplatesLink = screen.getByRole("link", { name: "提示词模板" });
+    const inspirationsLink = screen.getByRole("link", { name: "灵感来源" });
     expect(settingsLink).toHaveAttribute("href", "/admin/settings");
     expect(channelsLink).toHaveAttribute("href", "/admin/channels");
     expect(promptTemplatesLink).toHaveAttribute("href", "/admin/prompt-templates");
+    expect(inspirationsLink).toHaveAttribute("href", "/admin/inspirations");
     expect(screen.queryByRole("link", { name: "自定义参数" })).not.toBeInTheDocument();
     expect(
       settingsLink.compareDocumentPosition(channelsLink) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
       channelsLink.compareDocumentPosition(promptTemplatesLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      promptTemplatesLink.compareDocumentPosition(inspirationsLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(activeLink).toHaveAttribute("aria-current", "page");

@@ -628,3 +628,89 @@ model GenerationTaskUpstreamRequest {
   @@id([taskId, attemptIndex])
   @@map("generation_task_upstream_requests")
 }
+
+// ──────────────────────────────────────────
+// 24. InspirationSource（灵感订阅来源，specs/platform/inspiration-hub.md 规则 1）
+// ──────────────────────────────────────────
+model InspirationSource {
+  id              String    @id @map("id") // src_<随机串>，创建后不可变
+  name            String    @map("name")
+  kind            String    @map("kind") // seedance_cases | json_feed | rss_atom
+  config          String    @map("config") // JSON TEXT：抓取地址配置
+  enabled         Boolean   @default(true) @map("enabled")
+  intervalMinutes Int       @default(360) @map("interval_minutes")
+  defaults        String    @map("defaults") // JSON TEXT：{ mode, category, tags, credit, license }
+  lastAttemptAt   DateTime? @map("last_attempt_at")
+  lastSuccessAt   DateTime? @map("last_success_at")
+  nextSyncAt      DateTime? @map("next_sync_at")
+  lastError       String?   @map("last_error") // JSON TEXT：{ code, message, at } | NULL
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  entries InspirationEntry[]
+  syncRuns InspirationSyncRun[]
+
+  @@map("inspiration_sources")
+}
+
+// ──────────────────────────────────────────
+// 25. InspirationEntry（归一化灵感条目，specs/platform/inspiration-hub.md 规则 2 / 4）
+// ──────────────────────────────────────────
+model InspirationEntry {
+  id               String    @id @map("id") // ent_<随机串>
+  sourceId         String    @map("source_id")
+  externalId       String    @map("external_id")
+  mode             String    @map("mode") // image | video | text
+  title            String    @map("title")
+  description      String    @map("description")
+  prompt           String    @map("prompt")
+  originalImageUrl String?   @map("original_image_url")
+  coverKey         String?   @map("cover_key")
+  coverStatus      String    @default("none") @map("cover_status") // none | pending | ready | failed
+  coverAttempts    Int       @default(0) @map("cover_attempts")
+  category         String    @map("category")
+  tags             String    @default("[]") @map("tags") // JSON TEXT：string[]
+  ratio            String?   @map("ratio")
+  credit           String?   @map("credit")
+  license          String?   @map("license")
+  sourceUrl        String?   @map("source_url")
+  publishedAt      DateTime? @map("published_at")
+  firstSeenAt      DateTime  @map("first_seen_at")
+  lastSeenAt       DateTime  @map("last_seen_at")
+  contentHash      String    @map("content_hash")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  source InspirationSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, externalId])
+  @@index([sourceId])
+  @@index([category])
+  @@index([mode])
+  @@map("inspiration_entries")
+}
+
+// ──────────────────────────────────────────
+// 26. InspirationSyncRun（灵感来源同步运行记录，specs/platform/inspiration-hub.md 规则 3）
+// ──────────────────────────────────────────
+model InspirationSyncRun {
+  id           String    @id @map("id") // run_<随机串>
+  sourceId     String    @map("source_id")
+  trigger      String    @map("trigger") // schedule | manual | create
+  status       String    @map("status") // queued | running | success | failed | skipped
+  startedAt    DateTime? @map("started_at")
+  finishedAt   DateTime? @map("finished_at")
+  durationMs   Int?      @map("duration_ms")
+  created      Int       @default(0) @map("created")
+  updated      Int       @default(0) @map("updated")
+  skipped      Int       @default(0) @map("skipped")
+  absent       Int       @default(0) @map("absent")
+  errorCode    String?   @map("error_code")
+  errorMessage String?   @map("error_message")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  source InspirationSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId, createdAt])
+  @@map("inspiration_sync_runs")
+}

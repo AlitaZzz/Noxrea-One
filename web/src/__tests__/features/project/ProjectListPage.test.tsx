@@ -74,6 +74,20 @@ function renderPage() {
   );
 }
 
+describe("灵感大厅入口", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.flushPendingCanvasSaves.mockResolvedValue(undefined);
+  });
+
+  it("头部提供进入灵感大厅的链接", () => {
+    renderPage();
+
+    const link = screen.getByRole("link", { name: "project.inspirationHall" });
+    expect(link.getAttribute("href")).toBe("/inspirations");
+  });
+});
+
 describe("项目卡片整卡跳转", () => {
   beforeEach(() => {
     vi.clearAllMocks();

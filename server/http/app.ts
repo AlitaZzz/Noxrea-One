@@ -27,6 +27,8 @@ import { router as metricsRouter } from "./routes/metrics";
 import { router as uploadDirectRouter } from "./routes/upload-direct";
 import { router as filesRouter } from "./routes/files";
 import { router as adminRouter } from "./routes/admin";
+import { router as adminInspirationsRouter } from "./routes/admin-inspirations";
+import { router as inspirationsRouter } from "./routes/inspirations";
 
 // Hono 应用实例
 const app = new Hono();
@@ -86,7 +88,10 @@ app.route("/", uploadRouter);
 app.route("/", uploadDirectRouter);
 // 文件路由：GET /api/files/* 返回字节，POST /api/files/access 返回访问描述（同一 router，靠方法区分）
 app.route("/", filesRouter);
+// 灵感大厅前台接口（specs/platform/inspiration-hub.md）：每条路由自行执行登录鉴权
+app.route("/", inspirationsRouter);
 // 管理后台路由（specs/platform/admin-console.md）：/api/admin/* 在路由内逐接口执行 admin 鉴权
+app.route("/", adminInspirationsRouter);
 app.route("/", adminRouter);
 
 // 404

@@ -12,3 +12,4 @@ export { AdminShell } from "./components/AdminShell";
 export { AdminStoragePage } from "./components/AdminStoragePage";
 export { AdminTasksPage } from "./components/AdminTasksPage";
 export { AdminUsersPage } from "./components/AdminUsersPage";
+export { AdminInspirationsPage } from "./inspirations/AdminInspirationsPage";

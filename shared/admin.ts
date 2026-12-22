@@ -79,6 +79,12 @@ export const ADMIN_AUDIT_ACTIONS = [
   "public_model.create",
   "public_model.update",
   "public_model.delete",
+  "inspiration_source.create",
+  "inspiration_source.update",
+  "inspiration_source.enable",
+  "inspiration_source.disable",
+  "inspiration_source.delete",
+  "inspiration_source.sync",
 ] as const;
 export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
 export function isAdminAuditAction(value: string): value is AdminAuditAction {
@@ -95,6 +101,7 @@ export const ADMIN_AUDIT_TARGET_TYPES = [
   "channel",
   "channel_model",
   "public_model",
+  "inspiration_source",
 ] as const;
 export type AdminAuditTargetType = (typeof ADMIN_AUDIT_TARGET_TYPES)[number];
 export function isAdminAuditTargetType(value: string): value is AdminAuditTargetType {

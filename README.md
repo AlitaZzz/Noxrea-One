@@ -29,6 +29,12 @@ Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布
 - 文件按用户与内容哈希去重，并通过引用计数管理生命周期。
 - 上传、视频抽帧、音频分离、视频代理与帧预览等媒体处理能力由后端统一提供。
 
+### 灵感大厅
+
+- 管理后台 `/admin/inspirations` 维护订阅来源（Seedance 案例 / JSON Feed / RSS / Atom / 好好学 AI 提示词 / YouMind 提示词库），支持定时与手动同步、只读试抓取、运行记录与只读条目视图。
+- 登录用户通过 `/inspirations` 浏览已启用来源的灵感，支持搜索、来源 / 分类 / 类型筛选、分页、详情弹窗、复制提示词与跳转原帖。
+- 封面仅镜像缩略图至对象存储 `inspirations/covers/` 前缀，独立于用户文件账本与配额；规则见 [`specs/platform/inspiration-hub.md`](specs/platform/inspiration-hub.md)。
+
 ### Agent
 
 - 每个画布项目可以维护独立的 Agent 会话。
@@ -351,7 +357,8 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
    - `ExposeHeaders`：`Content-Length`、`Content-Range`、`Content-Type`（浏览器侧不消费 ETag：客户端哈希本地计算，复验以服务端重算为准）；
    - `MaxAgeSeconds`：86400。
    - 配置入口：MinIO 用 `mc cors set` / 控制台，R2 与各云 S3 网关用各自仪表盘 / API。
-2. **lifecycle 规则（可选）**：可按前缀自动过期替代 `_cache` / `_posters` 的代码内 30 天 TTL 清扫；**禁止**对主对象前缀与 `_renditions/` 配置 lifecycle（主对象删除只能由引用计数 GC 驱动，媒体在册产物不得按龄消失）。
+2. **lifecycle 规则（可选）**：可按前缀自动过期替代 `_cache` / `_posters` 的代码内 30 天 TTL 清扫；**禁止**对主对象前缀、`_renditions/` 与 `inspirations/` 配置 lifecycle（主对象删除只能由引用计数 GC 驱动，媒体在册产物不得按龄消失；`inspirations/` 封面由灵感域同步替换与 24h 孤立清理自行管理，lifecycle 若配置必须排除该前缀，详见 [`specs/platform/inspiration-hub.md`](specs/platform/inspiration-hub.md) 规则 5「封面镜像与存储生命周期」）。
+   - `inspirations/` 前缀不写入 `file_objects` / `file_refs`，不计入用户配额，不参与现有用户文件 GC；备份责任随整个 bucket。`npm run storage:audit` 与存储迁移工具当前将该前缀按未知形态列入人工清单（只读列举、不自动删除），不作为用户文件账本的一部分。
 3. **服务端加密**：bucket 不得启用 SSE-KMS / SSE-C（MinIO/R2 默认关闭）；启用会使 ETag≠MD5，迁移校验自动降级为 size 比对 + 重读哈希并告警（直传复验以服务端重算 SHA256 为准，不受影响）。
 
 ### 对账与维护
@@ -374,7 +381,7 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 
 - [ ] 反向代理统一终止 https：应用与 bucket 两个地址经同一代理出 https（消除 mixed-content）；代理**原样透传 `Host` 头**（SigV4 预签名校验依赖）；`storage.s3.endpoint` 填代理后公网地址
 - [ ] 生产凭据全新签发：专用最小权限用户（仅本 bucket 读写），与任何演练值（用户名 / 密钥 / 端点 / 桶名）零关联
-- [ ] CORS 按生产域名配置（上一节清单）；lifecycle 仅限派生前缀、主对象前缀禁配；bucket 未启用 SSE-KMS / SSE-C
+- [ ] CORS 按生产域名配置（上一节清单）；lifecycle 仅限派生前缀、主对象前缀与 `_renditions/`、`inspirations/` 禁配；bucket 未启用 SSE-KMS / SSE-C
 - [ ] bucket endpoint 自浏览器与上游 AI 网络均可达：浏览器读路径始终直连 bucket（签名直连，CORS 必需），上游引用在 `signed-url` 模式下同样需要可达。上游不可达时显式改配 `upstream_ref_delivery=base64` 并记录决策——两种模式均为显式设置，无自动兜底
 
 **冷启动切换**
@@ -408,7 +415,8 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
 - `canvas`：画布项目与节点数据
 - `upload` / `files` / `assets`：文件上传（本地中转或 S3 预签名直传）、文件访问（会话或签名 URL 凭据）与素材管理
 - `models`：当前用户可用的对外模型与前台选项目录（`GET /api/models`）
-- `admin`：管理后台接口（渠道、渠道模型、对外模型、任务与系统运维只读查询等）
+- `admin`：管理后台接口（渠道、渠道模型、对外模型、灵感来源管理、任务与系统运维只读查询等）
+- `inspirations`：灵感大厅条目查询与封面读取（`/api/inspirations/*`）
 - `generate`：生成任务创建、状态查询、取消与 SSE 订阅
 - `agent`：Agent 会话、消息、技能与工具结果
 - `capture-frame`、`detach-audio`、`video-previews`：媒体处理与预览产物能力
