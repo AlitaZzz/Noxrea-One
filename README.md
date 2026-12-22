@@ -358,12 +358,12 @@ Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初�
    - `MaxAgeSeconds`：86400。
    - 配置入口：MinIO 用 `mc cors set` / 控制台，R2 与各云 S3 网关用各自仪表盘 / API。
 2. **lifecycle 规则（可选）**：可按前缀自动过期替代 `_cache` / `_posters` 的代码内 30 天 TTL 清扫；**禁止**对主对象前缀、`_renditions/` 与 `inspirations/` 配置 lifecycle（主对象删除只能由引用计数 GC 驱动，媒体在册产物不得按龄消失；`inspirations/` 封面由灵感域同步替换与 24h 孤立清理自行管理，lifecycle 若配置必须排除该前缀，详见 [`specs/platform/inspiration-hub.md`](specs/platform/inspiration-hub.md) 规则 5「封面镜像与存储生命周期」）。
-   - `inspirations/` 前缀不写入 `file_objects` / `file_refs`，不计入用户配额，不参与现有用户文件 GC；备份责任随整个 bucket。`npm run storage:audit` 与存储迁移工具当前将该前缀按未知形态列入人工清单（只读列举、不自动删除），不作为用户文件账本的一部分。
+   - `inspirations/` 前缀不写入 `file_objects` / `file_refs`，不计入用户配额，不参与现有用户文件 GC；备份责任随整个 bucket。`npm run storage:audit` 将 `inspirations/covers/` 与 `inspiration_entries.cover_key` 只读对账（孤儿 / 缺失计入异常，其余 `inspirations/` 路径仍按未知列出）；存储迁移工具仍将该前缀按未知形态列入人工清单（只读列举、不自动删除），不作为用户文件账本的一部分。
 3. **服务端加密**：bucket 不得启用 SSE-KMS / SSE-C（MinIO/R2 默认关闭）；启用会使 ETag≠MD5，迁移校验自动降级为 size 比对 + 重读哈希并告警（直传复验以服务端重算 SHA256 为准，不受影响）。
 
 ### 对账与维护
 
-低频维护命令：`npm run storage:provider-check` 验证对象存储提供方连通性、写读一致性与 `response-*`/CORS 能力（只写 `_probe/` 并删除）；`npm run storage:audit` 对 bucket 与 `file_objects` / `media_renditions` 全量对账（孤儿 / 缺失 / 超龄 staging / 旧产物根 / 未知对象清单，只读不修改，发现异常退出码 1）；`npm run storage:gc` 手动触发一轮 GC（与进程内定时任务共用同一周期实现，受 `storage.gc_dry_run` 护栏约束）。
+低频维护命令：`npm run storage:provider-check` 验证对象存储提供方连通性、写读一致性与 `response-*`/CORS 能力（只写 `_probe/` 并删除）；`npm run storage:audit` 对 bucket 与 `file_objects` / `media_renditions` / `inspiration_entries.cover_key` 全量对账（孤儿 / 缺失 / 超龄 staging / 旧产物根 / 未知对象清单，只读不修改，发现异常退出码 1）；`npm run storage:gc` 手动触发一轮 GC（与进程内定时任务共用同一周期实现，受 `storage.gc_dry_run` 护栏约束）。
 
 `npm run storage:purge-legacy-cache` 是一次性迁移，不是日常维护：删除 `_cache/` 下旧的无版本档位目录（v1 的 8 档），只用于 [`specs/canvas/canvas-media-resolution-lod.md`](specs/canvas/canvas-media-resolution-lod.md) 的 `_cache v2` 升级。**破坏性操作**，执行前需确认服务端已全量升级到 v2；幂等可重试，不触碰 `_cache/v2/`、`_posters/`、`_renditions/`、`_sprite/`、`_proxy/`、`_tmp/` 与源文件。任一枚举失败或存在删除失败的键时退出码 1，可重试。
 
