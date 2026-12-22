@@ -41,7 +41,7 @@
 - 现有服务端路由 [server/http/routes/canvas.ts](../../server/http/routes/canvas.ts)：
   - `GET /api/canvas/prompt-templates` 经 `authenticateRequest` 鉴权，经 `loadJson("prompt-template.json")` 读取并筛选 `kind === "preset"`，按条目 `order` 返回 `{ groups, entries }`；分组只保留含预设的分组；条目字段为 `id / kind / target / group / label / description / order / template`。
   - `GET /api/canvas/prompt-template?type=...` 经 `authenticateRequest` 鉴权；缺 `type` 返回 400 `canvas.missing_type_param`，条目不存在返回 404 `canvas.template_not_found`；仅 `type === "lighting"` 调用 `renderLightingTemplate`、`type === "angle"` 调用 `renderAngleTemplate`，其余条目返回原模板。
-- `loadJson`（[server/services/json-loader.ts](../../server/services/json-loader.ts)）按文件 mtime 缓存；部署入口 `docker-entrypoint.sh` 以 `cp -rn` 将 `server/resources/` 播种到 `/data/resources`。
+- 旧 `loadJson`（原 `server/services/json-loader.ts`，已随旧模型配置链路删除）按文件 mtime 缓存；原部署入口 `docker-entrypoint.sh` 的 `cp -rn` 播种块亦已移除。
 - 前端画布现状：
   - [web/src/features/canvas/panels/ImageGenerationPanel.tsx](../../web/src/features/canvas/panels/ImageGenerationPanel.tsx) 与 [web/src/features/canvas/nodes/NodeToolbar.tsx](../../web/src/features/canvas/nodes/NodeToolbar.tsx) 的「创作」菜单都使用 `usePromptTemplateCatalog("image")` 并渲染同一个 [PresetMenuContent.tsx](../../web/src/features/canvas/shared/PresetMenuContent.tsx)，二者本质上是同一份图片预设面板；[TextGenerationPanel.tsx](../../web/src/features/canvas/panels/TextGenerationPanel.tsx) 使用 `usePromptTemplateCatalog("text")` 渲染同一组件。
   - `NodeToolbar.tsx` 图片节点操作区存在硬编码反推按钮 `dispatchNodeAction(nodeId, "create-template", { templateId: "reverse" })`，直接使用 `ImageToPromptIcon`；该按钮不受目录配置控制。

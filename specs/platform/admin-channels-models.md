@@ -1,6 +1,6 @@
 # 管理后台渠道与模型（Admin Channels & Models）
 
-状态：已确认（2026-12-22 用户回复「确认，三项都按你说的做」确认自定义参数改为渠道模型本地完整定义 + 顶层原样透传并移除全局定义 / 页面 / 表 / 迁移；规则 20、统一字段顺序 `ParamSchema.fieldOrder` 与模型本地自定义参数同步更新，实现与自动化检查已完成，**未提交**，待用户验收；既有规则 1–19 的确认、实现与验收进度见下方及文末「当前状态」）
+状态：已实现（2026-12-22 用户指示「把 Spec 状态改为已实现」；实现与审查修复随 `c3fd442d` 提交并推送。2026-12-22 用户回复「确认，三项都按你说的做」确认自定义参数改为渠道模型本地完整定义 + 顶层原样透传并移除全局定义 / 页面 / 表 / 迁移；规则 20、统一字段顺序 `ParamSchema.fieldOrder` 与模型本地自定义参数同步更新；既有规则 1–19 的实现与验证进度见文末「当前状态」）
 
 ## 目标
 
@@ -531,3 +531,5 @@
 2026-12-22（自定义参数改为模型本地定义与顶层透传：实现与自动化验证完成；状态保持「已确认」，**工作区未提交、未推送，待用户验收**）：按 D12 完成共享、服务端、Web 与数据库清理（详细实现与验证记录见 [admin-custom-param-fields.md](admin-custom-param-fields.md)「当前状态」）。已验证事实（均串行执行通过）：`npm run typecheck` 无诊断；`npm run lint` 0 errors（9 条既有无关 warnings）；根 Vitest 176 文件 / 2357 用例通过（3 文件 / 14 用例按既有配置跳过）；Web 全量 Vitest 392 文件 / 4050 用例通过；`npm run check:spec-links` 通过（Markdown 链接 718 条，路径引用 1524 处）；开发库 `leosa` 与测试库 `leosa_test` 的 `prisma migrate status` 均报告 schema 已最新（14 条迁移全部已应用、无 pending / 无已删除迁移残留），`custom_param_fields` 表在两库均不存在。浏览器走查（开发环境 3000 / 9211，仅草稿、未保存）：渠道模型抽屉内新增 / 编辑（改 key 同步顺序）/ 删除本地自定义参数、请求预览顶层 `output_format: "jpg"` 与物化 schema、映射页签仅内置字段行与顶层透传说明、保留键冲突内联错误与聚焦均正常；走查未修改开发库数据，未做保存后重开的管理端保存走查与前台生成端到端浏览器走查（由自动化测试覆盖）。未验证 / 待确认：全部验收标准的人工确认与用户验收待完成；状态保持「已确认」，实现代码提交后由用户确认是否设为「已实现」。另按用户 2026-12-22 指示（见 D13）：历史表 `model_providers` / `model_infos` 后续一并删除，本轮不处理。
 
 2026-12-22（管理后台渠道与模型审查修复；状态保持「已确认」，**工作区未提交、未推送**）：按用户「检查一下后台，有没有bug，死代码，不需要向后兼容」完成只读审查并修复确认项：① `shared/channels.ts` 修复 `intersectCapabilitySchema` 文本类字段交集只取首个来源默认值的边界缺陷（最小 `maxLength` 收缩后默认值可能超限并导致 `normalizeSchemaParams` 拒绝缺省提交），改为首个默认值超限时按来源顺序取首个合法默认值、均超限时按 code point 截断，同步修订本 Spec 规则 8 与 [admin-custom-param-fields.md](admin-custom-param-fields.md) 规则 6 的表述；② 清理 `shared/channels.ts` 自定义字段校验 / 归一化 / 读取的重复解析（合并为单次解析 `parseCustomParamFieldDefinition`）与 `customParamFieldToParamField` 中校验已保证不可达的选项标签回退分支，同步更新 [admin-custom-param-fields.md](admin-custom-param-fields.md) 规则 4 物化说明；③ `PublicModelSheet` 能力锁定改为同时依据已保存模型线路与草稿线路（修复删除草稿全部线路后能力选择解锁但服务端按已保存线路仍返回 409 的界面不一致）。已补共享回归（文本交集默认值回退 / 截断与缺省规范化）与 Web 回归（清空草稿线路后能力仍锁定）。自动化检查（已验证事实，均串行执行通过）：`npm run typecheck` 无诊断；`npm run lint` 0 errors（9 条既有无关 warnings）；根 Vitest 176 文件 / 2358 用例通过（3 文件 / 14 用例按既有配置跳过）；Web 全量 Vitest 392 文件 / 4051 用例通过；`npm run check:spec-links` 通过（Markdown 链接 720 条，路径引用 1524 处）。未做浏览器走查；Spec 规则 8 / 自定义参数规则 4、6 的修订文字已于 2026-12-22 经用户确认。
+
+2026-12-22（状态更新）：用户指示「把 Spec 状态改为已实现」；全部实现与审查修复已随 `c3fd442d feat(platform): 切换用户端模型网关并完善渠道模型配置` 提交并推送至 `origin/main`，Spec 状态更新为「已实现」。
