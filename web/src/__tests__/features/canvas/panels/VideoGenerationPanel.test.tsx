@@ -479,6 +479,24 @@ describe("VideoGenerationPanel presets", () => {
     expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
   });
 
+  it("切换目标节点时关闭已打开的预设菜单", async () => {
+    const { container, rerender } = render(
+      <TooltipProvider>
+        <VideoGenerationPanel nodeId="video-node-a" active />
+      </TooltipProvider>,
+    );
+    openPresetMenu(container);
+    expect(screen.getByRole("button", { name: "视频模板 视频说明" })).toBeTruthy();
+
+    rerender(
+      <TooltipProvider>
+        <VideoGenerationPanel nodeId="video-node-b" active />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "视频模板 视频说明" })).toBeNull());
+  });
+
   it("closes an open preset menu when the catalog becomes empty and keeps it closed after presets return", async () => {
     const { container } = renderPanel();
     const triggers = container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]');

@@ -65,10 +65,13 @@ describe("ModelSelector", () => {
     const groupButtons = screen.getAllByRole("button", { pressed: true });
     expect(groupButtons).toHaveLength(1);
     expect(groupButtons[0]).toHaveTextContent("Seedream 4.0");
+    expect(groupButtons[0].firstElementChild?.className).not.toContain("bg-background");
 
     const options = screen.getAllByRole("option");
     expect(options).toHaveLength(2);
     expect(options[0]).toHaveAttribute("aria-selected", "true");
+    expect(options[0].className).toContain("bg-primary/5");
+    expect(options[0].className).not.toContain("border-primary");
     expect(options[0]).toHaveTextContent("极速");
     expect(options[0]).toHaveTextContent("最快出图");
     expect(options[0]).toHaveTextContent("快速");

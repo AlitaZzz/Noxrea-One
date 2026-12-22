@@ -29,6 +29,7 @@ import MentionPrompt from "../shared/MentionPrompt";
 import { EMPTY_ORDER, mergeOrder, swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import type { ReferenceItem } from "../shared/reference";
 import { cancelGeneration } from "./generation-cancel";
+import GenerationPanelActionBar from "./GenerationPanelActionBar";
 import { runGeneration } from "./run-generation";
 import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
 import { useGenerationPanelState } from "./use-generation-panel-state";
@@ -155,7 +156,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
           placeholder={t("generation.promptPlaceholderText")}
         />
         {active && (
-        <div className="flex items-center gap-2">
+        <GenerationPanelActionBar nodeId={nodeId}>
           <ModelSelector
             groups={groups}
             value={modelKey}
@@ -180,7 +181,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
             title={timelineBlocked ?? undefined}
             onClick={isGenerating || submitting ? handleCancel : handleGenerate}
           />
-        </div>
+        </GenerationPanelActionBar>
         )}
         </Card>
       </WheelGuard>

@@ -144,7 +144,7 @@ export function ModelSelector({
                   )}
                   onClick={() => setActiveGroupKey(group.key)}
                 >
-                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border bg-background">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center">
                     <ModelIcon model={group.name} className="size-3.5" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -179,10 +179,8 @@ export function ModelSelector({
                     role="option"
                     aria-selected={selected}
                     className={cn(
-                      "flex w-full cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 text-left transition-colors",
-                      selected
-                        ? "border-primary/40 bg-primary/5"
-                        : "border-transparent hover:bg-muted/50",
+                      "flex w-full cursor-pointer items-start gap-2 rounded-md border border-transparent px-2.5 py-2 text-left transition-colors",
+                      selected ? "bg-primary/5" : "hover:bg-muted/50",
                     )}
                     onClick={() => {
                       onValueChange(option.value);

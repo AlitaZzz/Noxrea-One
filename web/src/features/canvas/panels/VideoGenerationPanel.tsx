@@ -50,6 +50,7 @@ import { hasPromptMenuEntries, usePromptTemplateCatalog } from "../shared/prompt
 import { swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import { applyGenerationPreset } from "./apply-generation-preset";
 import { cancelGeneration } from "./generation-cancel";
+import GenerationPanelActionBar from "./GenerationPanelActionBar";
 import { runGeneration } from "./run-generation";
 import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
 import { useGenerationPanelState } from "./use-generation-panel-state";
@@ -254,7 +255,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
           placeholder={t("generation.promptPlaceholderVideo")}
         />
         {active && (
-        <div className="flex items-center gap-2">
+        <GenerationPanelActionBar nodeId={nodeId}>
           <ModelSelector
             groups={groups}
             value={modelKey}
@@ -345,7 +346,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
             title={timelineBlocked ?? undefined}
             onClick={isGenerating || submitting ? handleCancel : handleGenerate}
           />
-        </div>
+        </GenerationPanelActionBar>
         )}
         </Card>
       </WheelGuard>
