@@ -119,7 +119,7 @@
 - [frontend-next-nginx-gateway.md](web/frontend-next-nginx-gateway.md)：Web 前端 Next.js + Nginx 网关（Frontend Next + Nginx Gateway）
 - [session-identity-authority.md](web/session-identity-authority.md)：会话身份单一权威（Session Identity Authority）
 - [web-compact-number-input.md](web/web-compact-number-input.md)：Web 共享紧凑数字输入框（Compact NumberInput）
-- [web-studio-home-shell.md](web/web-studio-home-shell.md)：创作台首页与左侧导航布局（Studio Home Shell）
+- [web-studio-home-shell.md](web/web-studio-home-shell.md)：创作台左侧导航壳（Studio Sidebar）
 - [web-module-contracts.md](web/web-module-contracts.md)：Web Module Contracts（前端模块契约与依赖边界）
 
 ## 归档（`archive/`）
