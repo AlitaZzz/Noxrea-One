@@ -160,6 +160,40 @@ describe("project store 删除与列表", () => {
 
     expect(useProjectStore.getState().projects).toHaveLength(0);
   });
+
+  it("空列表首次拉取期间 isInitialLoad 为 true，成功或失败后均收口", async () => {
+    useProjectStore.setState({ projects: [], isInitialLoad: false });
+    let resolveList!: (value: unknown[]) => void;
+    mocks.listProjects.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+
+    const pending = useProjectStore.getState().refreshProjects();
+    expect(useProjectStore.getState().isInitialLoad).toBe(true);
+    resolveList([]);
+    await pending;
+    expect(useProjectStore.getState().isInitialLoad).toBe(false);
+
+    mocks.listProjects.mockRejectedValue(new ApiError(0, "网络不可达"));
+    await useProjectStore.getState().refreshProjects();
+    expect(useProjectStore.getState().isInitialLoad).toBe(false);
+  });
+
+  it("已有列表刷新时不触发首屏骨架", async () => {
+    let resolveList!: (value: unknown[]) => void;
+    mocks.listProjects.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+
+    const pending = useProjectStore.getState().refreshProjects();
+    expect(useProjectStore.getState().isInitialLoad).toBe(false);
+    resolveList([]);
+    await pending;
+  });
 });
 
 describe("project store 创建", () => {

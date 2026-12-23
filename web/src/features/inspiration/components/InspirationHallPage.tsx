@@ -7,35 +7,31 @@ import {
   type InspirationMode,
   type InspirationPublicEntry,
 } from "@leosa/shared/inspirations";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   CloseOutlined,
-  LeftOutlined,
   PictureOutlined,
   ReloadOutlined,
-  RightOutlined,
   SearchOutlined,
-  Type,
-  VideoCameraOutlined,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 
 import { fetchInspirationEntries } from "../api";
 import { InspirationCard } from "./InspirationCard";
 import { InspirationDetailDialog } from "./InspirationDetailDialog";
 
-const MODE_ICON = {
-  image: PictureOutlined,
-  video: VideoCameraOutlined,
-  text: Type,
-} as const;
-
+const GRID_CLASS =
+  "grid grid-cols-1 min-[900px]:grid-cols-2 min-[1200px]:grid-cols-3 min-[1560px]:grid-cols-4 min-[2064px]:grid-cols-5 justify-items-center gap-4 mx-auto max-w-[2064px]";
 const CHIP_CLASS = "h-7 shrink-0 rounded-full px-2.5 text-xs";
+const INITIAL_SKELETON_COUNT = 8;
+const NEXT_PAGE_SKELETON_COUNT = 4;
+const LOAD_MORE_ROOT_MARGIN = "400px";
 
 interface EmptyBlockProps {
   icon: ReactNode;
@@ -57,127 +53,127 @@ function EmptyBlock({ icon, title, description, action }: EmptyBlockProps) {
   );
 }
 
-/** 灵感大厅页面（/inspirations）：搜索、分面筛选、分页、卡片与详情弹窗。 */
+function CardSkeleton() {
+  return (
+    <div
+      className="flex h-[290px] w-full max-w-[400px] flex-col overflow-hidden rounded-xl border border-transparent bg-card"
+      aria-hidden="true"
+    >
+      <Skeleton className="h-[246px] w-full shrink-0 rounded-none" />
+      <div className="flex h-[44px] shrink-0 items-center gap-2 px-3">
+        <Skeleton className="h-3.5 flex-1" />
+        <Skeleton className="h-3 w-12" />
+      </div>
+    </div>
+  );
+}
+
+/** 灵感大厅页面（/inspirations）：紧凑筛选带、轻量卡片与向下滚动懒加载。 */
 export default function InspirationHallPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
 
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  // 本地保留选中来源的名称：来源中途被停用后仍能在筛选条中显示并取消
-  const [selectedSource, setSelectedSource] = useState<{ id: string; name: string } | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedMode, setSelectedMode] = useState<InspirationMode | null>(null);
-  const [page, setPage] = useState(1);
   const [detailEntry, setDetailEntry] = useState<InspirationPublicEntry | null>(null);
-
-  const numberFormatter = useMemo(
-    () => new Intl.NumberFormat(i18n.language === "zh" ? "zh-CN" : "en-US"),
-    [i18n.language],
-  );
-  const formatNumber = (value: number) => numberFormatter.format(value);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   // 搜索防抖 300ms，trim 后最多 100 字符
   useEffect(() => {
     const trimmed = searchInput.trim().slice(0, INSPIRATION_SEARCH_MAX_LENGTH);
     if (trimmed === search) return;
-    const timer = window.setTimeout(() => {
-      setSearch(trimmed);
-      setPage(1);
-    }, 300);
+    const timer = window.setTimeout(() => setSearch(trimmed), 300);
     return () => window.clearTimeout(timer);
   }, [searchInput, search]);
 
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: [
       "inspirations",
       "entries",
-      {
-        q: search,
-        source: selectedSource?.id ?? "",
-        category: selectedCategory ?? "",
-        mode: selectedMode ?? "",
-        page,
-      },
+      { q: search, category: selectedCategory ?? "", mode: selectedMode ?? "" },
     ],
-    queryFn: ({ signal }) =>
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }) =>
       fetchInspirationEntries(
         {
           q: search || undefined,
-          source: selectedSource?.id,
           category: selectedCategory ?? undefined,
           mode: selectedMode ?? undefined,
-          page,
+          page: pageParam,
           pageSize: INSPIRATION_PAGE_SIZE_DEFAULT,
         },
         signal,
       ),
-    placeholderData: keepPreviousData,
+    getNextPageParam: (lastPage) =>
+      lastPage.page * lastPage.pageSize < lastPage.total ? lastPage.page + 1 : undefined,
   });
 
-  const data = query.data;
-  const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / INSPIRATION_PAGE_SIZE_DEFAULT));
-
-  // 数据减少（如来源停用 / 条目删除）后页码回落到最后一页
-  if (data && !query.isPlaceholderData && page > totalPages) {
-    setPage(totalPages);
-  }
-
-  const rawSourceFacets = data?.facets.sources ?? [];
-  const sourceFacets = selectedSource && !rawSourceFacets.some((facet) => facet.id === selectedSource.id)
-    ? [{ id: selectedSource.id, name: selectedSource.name, count: 0 }, ...rawSourceFacets]
-    : rawSourceFacets;
-  const rawCategoryFacets = data?.facets.categories ?? [];
+  const pages = query.data?.pages;
+  const items = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
+  const total = pages?.[0]?.total ?? 0;
+  const hasEnabledSources = (pages?.[0]?.facets.sources.length ?? 0) > 0;
+  const rawCategoryFacets = pages?.[0]?.facets.categories ?? [];
   const categoryFacets = selectedCategory && !rawCategoryFacets.some((facet) => facet.name === selectedCategory)
     ? [{ name: selectedCategory, count: 0 }, ...rawCategoryFacets]
     : rawCategoryFacets;
-  const modeFacets = data?.facets.modes ?? { image: 0, video: 0, text: 0 };
-  const sourceFacetTotal = sourceFacets.reduce((sum, facet) => sum + facet.count, 0);
-  const categoryFacetTotal = categoryFacets.reduce((sum, facet) => sum + facet.count, 0);
-  const modeFacetTotal = INSPIRATION_MODES.reduce((sum, mode) => sum + modeFacets[mode], 0);
+  const modeFacetTotal = INSPIRATION_MODES.reduce(
+    (sum, mode) => sum + (pages?.[0]?.facets.modes[mode] ?? 0),
+    0,
+  );
 
-  const hasFilters = search !== "" || selectedSource !== null || selectedCategory !== null || selectedMode !== null;
-  const hasEnabledSources = rawSourceFacets.length > 0;
+  const hasFilters =
+    search !== "" || selectedCategory !== null || selectedMode !== null;
   const showFilters =
-    hasFilters || rawSourceFacets.length > 0 || categoryFacets.length > 0 || modeFacetTotal > 0;
+    hasFilters || hasEnabledSources || categoryFacets.length > 0 || modeFacetTotal > 0;
 
   const resetFilters = () => {
     setSearchInput("");
     setSearch("");
-    setSelectedSource(null);
     setSelectedCategory(null);
     setSelectedMode(null);
-    setPage(1);
   };
 
-  const clearSearchInput = () => {
-    setSearchInput("");
+  const triggerSearch = () => {
+    setSearch(searchInput.trim().slice(0, INSPIRATION_SEARCH_MAX_LENGTH));
   };
 
-  const loadErrorText = query.error instanceof Error && query.error.message
-    ? query.error.message
-    : String(t("inspirations.errors.loadFailed"));
+  const loadErrorText =
+    query.error instanceof Error && query.error.message
+      ? query.error.message
+      : String(t("inspirations.errors.loadFailed"));
+
+  const canLoadMore = query.hasNextPage && !query.isFetchingNextPage && !query.isError;
+  const fetchNextPage = query.fetchNextPage;
+
+  useEffect(() => {
+    const target = loadMoreRef.current;
+    if (!canLoadMore || !target || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void fetchNextPage();
+        }
+      },
+      { rootMargin: LOAD_MORE_ROOT_MARGIN },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [canLoadMore, fetchNextPage]);
 
   const renderContent = () => {
     if (query.isPending) {
       return (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, index) => (
-            <div key={index} className="overflow-hidden rounded-xl border bg-card">
-              <Skeleton className="aspect-[4/3] w-full rounded-none" />
-              <div className="space-y-2 p-3.5">
-                <Skeleton className="h-3 w-1/3" />
-                <Skeleton className="h-4 w-5/6" />
-                <Skeleton className="h-3 w-full" />
-                <Skeleton className="h-3 w-2/3" />
-              </div>
-            </div>
+        <div className={GRID_CLASS}>
+          {Array.from({ length: INITIAL_SKELETON_COUNT }).map((_, index) => (
+            <CardSkeleton key={index} />
           ))}
         </div>
       );
     }
 
-    if (query.isError && !data) {
+    if (query.isError && !pages) {
       return (
         <EmptyBlock
           icon={<PictureOutlined className="size-5" />}
@@ -193,7 +189,7 @@ export default function InspirationHallPage() {
       );
     }
 
-    if (!data) return null;
+    if (!pages) return null;
 
     if (total === 0) {
       if (hasFilters) {
@@ -228,70 +224,44 @@ export default function InspirationHallPage() {
       );
     }
 
-    const rangeStart = (page - 1) * INSPIRATION_PAGE_SIZE_DEFAULT + 1;
-    const rangeEnd = Math.min(page * INSPIRATION_PAGE_SIZE_DEFAULT, total);
-
     return (
       <>
-        {query.isError ? (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
+        <div
+          className={cn(GRID_CLASS, query.isFetching && !query.isFetchingNextPage && "opacity-60")}
+          aria-busy={query.isFetchingNextPage || undefined}
+        >
+          {items.map((entry) => (
+            <InspirationCard key={entry.id} entry={entry} onOpen={setDetailEntry} />
+          ))}
+          {query.isFetchingNextPage
+            ? Array.from({ length: NEXT_PAGE_SKELETON_COUNT }).map((_, index) => (
+                <CardSkeleton key={`skeleton-${index}`} />
+              ))
+            : null}
+        </div>
+
+        <div ref={loadMoreRef} className="h-4" aria-hidden="true" />
+
+        {query.isFetchNextPageError ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
             <span>{loadErrorText}</span>
-            <Button type="button" variant="outline" size="xs" onClick={() => void query.refetch()}>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void query.fetchNextPage()}
+            >
               <ReloadOutlined />
               {String(t("inspirations.detail.retry"))}
             </Button>
           </div>
         ) : null}
 
-        <div
-          className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 ${
-            query.isFetching && !query.isPending ? "opacity-60" : ""
-          }`}
-          aria-busy={query.isFetching || undefined}
-        >
-          {data.items.map((entry) => (
-            <InspirationCard key={entry.id} entry={entry} onOpen={setDetailEntry} />
-          ))}
-        </div>
-
-        <div className="mt-6 flex flex-col gap-3 border-t pt-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <span className="tabular-nums">
-            {String(
-              t("inspirations.pagination.summary", {
-                start: formatNumber(rangeStart),
-                end: formatNumber(rangeEnd),
-                total: formatNumber(total),
-              }),
-            )}
-          </span>
-          {totalPages > 1 ? (
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={page <= 1 || query.isFetching}
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-              >
-                <LeftOutlined />
-                {String(t("inspirations.pagination.prev"))}
-              </Button>
-              <span className="px-1 tabular-nums">
-                {String(t("inspirations.pagination.page", { page, totalPages }))}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={page >= totalPages || query.isFetching}
-                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-              >
-                {String(t("inspirations.pagination.next"))}
-                <RightOutlined />
-              </Button>
-            </div>
-          ) : null}
-        </div>
+        {!query.hasNextPage ? (
+          <p className="mt-6 text-center text-xs text-muted-foreground">
+            {String(t("inspirations.listEnd"))}
+          </p>
+        ) : null}
       </>
     );
   };
@@ -299,206 +269,126 @@ export default function InspirationHallPage() {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto">
-        <main className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 md:py-8">
-          <p className="mb-5 text-sm text-muted-foreground">{t("inspirations.subtitle")}</p>
-
-          <div className="relative">
-            <SearchOutlined className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="text"
-              value={searchInput}
-              maxLength={INSPIRATION_SEARCH_MAX_LENGTH}
-              enterKeyHint="search"
-              aria-label={String(t("inspirations.searchLabel"))}
-              placeholder={String(t("inspirations.searchPlaceholder"))}
-              onChange={(event) =>
-                setSearchInput(event.target.value.slice(0, INSPIRATION_SEARCH_MAX_LENGTH))
-              }
-              className="h-10 pr-9 pl-9 text-sm"
-            />
-            {searchInput ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={String(t("inspirations.clearSearch"))}
-                onClick={clearSearchInput}
-                className="absolute top-1/2 right-2 -translate-y-1/2"
-              >
-                <CloseOutlined />
-              </Button>
-            ) : null}
-          </div>
+        <main className="mx-auto max-w-[2064px] px-4 py-6 sm:px-6 md:py-8">
+          <h1 className="text-2xl font-semibold tracking-tight">{t("inspirations.title")}</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">{t("inspirations.subtitle")}</p>
 
           {showFilters ? (
-            <div className="mt-3 flex flex-col gap-2 rounded-xl border bg-card/60 p-3">
-              {sourceFacets.length > 0 ? (
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="w-16 shrink-0 text-xs font-medium text-muted-foreground">
-                    {t("inspirations.filters.sourceLabel")}
-                  </span>
-                  <div className="scrollbar-ui flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={selectedSource === null ? "default" : "outline"}
-                      aria-pressed={selectedSource === null}
-                      onClick={() => {
-                        setSelectedSource(null);
-                        setPage(1);
-                      }}
-                      className={CHIP_CLASS}
-                    >
-                      {t("inspirations.filters.all")}
-                      <span className="text-[11px] tabular-nums opacity-70">
-                        {formatNumber(sourceFacetTotal)}
-                      </span>
-                    </Button>
-                    {sourceFacets.map((facet) => {
-                      const active = selectedSource?.id === facet.id;
-                      return (
-                        <Button
-                          key={facet.id}
-                          type="button"
-                          size="xs"
-                          variant={active ? "default" : "outline"}
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSelectedSource(active ? null : { id: facet.id, name: facet.name });
-                            setPage(1);
-                          }}
-                          className={CHIP_CLASS}
-                        >
-                          <span className="max-w-40 truncate">{facet.name}</span>
-                          <span className="text-[11px] tabular-nums opacity-70">
-                            {formatNumber(facet.count)}
-                          </span>
-                        </Button>
-                      );
-                    })}
-                  </div>
+            <div className="mt-6 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("inspirations.filters.modeLabel")}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={selectedMode === null ? "default" : "outline"}
+                    aria-pressed={selectedMode === null}
+                    onClick={() => setSelectedMode(null)}
+                    className={CHIP_CLASS}
+                  >
+                    {t("inspirations.filters.all")}
+                  </Button>
+                  {INSPIRATION_MODES.map((mode) => {
+                    const active = selectedMode === mode;
+                    return (
+                      <Button
+                        key={mode}
+                        type="button"
+                        size="xs"
+                        variant={active ? "default" : "outline"}
+                        aria-pressed={active}
+                        onClick={() => setSelectedMode(active ? null : mode)}
+                        className={CHIP_CLASS}
+                      >
+                        {t(`inspirations.modes.${mode}`)}
+                      </Button>
+                    );
+                  })}
                 </div>
-              ) : null}
+              </div>
 
-              {categoryFacets.length > 0 ? (
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="w-16 shrink-0 text-xs font-medium text-muted-foreground">
-                    {t("inspirations.filters.categoryLabel")}
-                  </span>
-                  <div className="scrollbar-ui flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={selectedCategory === null ? "default" : "outline"}
-                      aria-pressed={selectedCategory === null}
-                      onClick={() => {
-                        setSelectedCategory(null);
-                        setPage(1);
-                      }}
-                      className={CHIP_CLASS}
-                    >
-                      {t("inspirations.filters.all")}
-                      <span className="text-[11px] tabular-nums opacity-70">
-                        {formatNumber(categoryFacetTotal)}
-                      </span>
-                    </Button>
-                    {categoryFacets.map((facet) => {
-                      const active = selectedCategory === facet.name;
-                      return (
-                        <Button
-                          key={facet.name}
-                          type="button"
-                          size="xs"
-                          variant={active ? "default" : "outline"}
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSelectedCategory(active ? null : facet.name);
-                            setPage(1);
-                          }}
-                          className={CHIP_CLASS}
-                        >
-                          <span className="max-w-40 truncate">{facet.name}</span>
-                          <span className="text-[11px] tabular-nums opacity-70">
-                            {formatNumber(facet.count)}
-                          </span>
-                        </Button>
-                      );
-                    })}
-                  </div>
+              <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="scrollbar-ui scrollbar-ui-hidden flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={selectedCategory === null ? "default" : "outline"}
+                    aria-pressed={selectedCategory === null}
+                    onClick={() => setSelectedCategory(null)}
+                    className={CHIP_CLASS}
+                  >
+                    {t("inspirations.filters.all")}
+                  </Button>
+                  {categoryFacets.map((facet) => {
+                    const active = selectedCategory === facet.name;
+                    return (
+                      <Button
+                        key={facet.name}
+                        type="button"
+                        size="xs"
+                        variant={active ? "default" : "outline"}
+                        aria-pressed={active}
+                        onClick={() => setSelectedCategory(active ? null : facet.name)}
+                        className={CHIP_CLASS}
+                      >
+                        <span className="max-w-40 truncate">{facet.name}</span>
+                      </Button>
+                    );
+                  })}
                 </div>
-              ) : null}
 
-              {modeFacetTotal > 0 || selectedMode !== null ? (
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="w-16 shrink-0 text-xs font-medium text-muted-foreground">
-                    {t("inspirations.filters.modeLabel")}
-                  </span>
-                  <div className="scrollbar-ui flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={selectedMode === null ? "default" : "outline"}
-                      aria-pressed={selectedMode === null}
-                      onClick={() => {
-                        setSelectedMode(null);
-                        setPage(1);
-                      }}
-                      className={CHIP_CLASS}
-                    >
-                      {t("inspirations.filters.all")}
-                      <span className="text-[11px] tabular-nums opacity-70">
-                        {formatNumber(modeFacetTotal)}
-                      </span>
+                <div className="relative flex h-9 w-full shrink-0 items-center sm:w-72">
+                  <SearchOutlined className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
+                  <Input
+                    type="text"
+                    value={searchInput}
+                    maxLength={INSPIRATION_SEARCH_MAX_LENGTH}
+                    enterKeyHint="search"
+                    aria-label={String(t("inspirations.searchLabel"))}
+                    placeholder={String(t("inspirations.searchPlaceholder"))}
+                    onChange={(event) =>
+                      setSearchInput(event.target.value.slice(0, INSPIRATION_SEARCH_MAX_LENGTH))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") triggerSearch();
+                    }}
+                    className="h-9 pr-[5.25rem] pl-9 text-sm"
+                  />
+                  <div className="absolute right-1.5 flex items-center gap-1">
+                    {searchInput ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={String(t("inspirations.clearSearch"))}
+                        onClick={() => {
+                          setSearchInput("");
+                          setSearch("");
+                        }}
+                      >
+                        <CloseOutlined />
+                      </Button>
+                    ) : null}
+                    <Button type="button" variant="secondary" size="xs" onClick={triggerSearch}>
+                      {t("inspirations.searchButton")}
                     </Button>
-                    {INSPIRATION_MODES.map((mode) => {
-                      const active = selectedMode === mode;
-                      const ModeIcon = MODE_ICON[mode];
-                      return (
-                        <Button
-                          key={mode}
-                          type="button"
-                          size="xs"
-                          variant={active ? "default" : "outline"}
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSelectedMode(active ? null : mode);
-                            setPage(1);
-                          }}
-                          className={CHIP_CLASS}
-                        >
-                          <ModeIcon className="size-3" />
-                          {t(`inspirations.modes.${mode}`)}
-                          <span className="text-[11px] tabular-nums opacity-70">
-                            {formatNumber(modeFacets[mode])}
-                          </span>
-                        </Button>
-                      );
-                    })}
                   </div>
                 </div>
-              ) : null}
+              </div>
             </div>
           ) : null}
 
-          {data ? (
-            <div className="mt-4 mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="tabular-nums">
-                {String(
-                  t(hasFilters ? "inspirations.resultSummaryFiltered" : "inspirations.resultSummary", {
-                    total: formatNumber(total),
-                    sources: formatNumber(data.sourceCount),
-                  }),
-                )}
-              </span>
-              {hasFilters ? (
-                <Button type="button" variant="ghost" size="xs" onClick={resetFilters}>
-                  {String(t("inspirations.resetFilters"))}
-                </Button>
-              ) : null}
+          {hasFilters ? (
+            <div className="mt-4 flex justify-end">
+              <Button type="button" variant="ghost" size="xs" onClick={resetFilters}>
+                {String(t("inspirations.resetFilters"))}
+              </Button>
             </div>
           ) : null}
 
-          {renderContent()}
+          <div className="mt-6">{renderContent()}</div>
         </main>
       </div>
 

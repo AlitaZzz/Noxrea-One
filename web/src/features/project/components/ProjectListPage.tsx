@@ -19,6 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { uploadMany } from "@/entities/asset";
 import type { ProjectSummary } from "@/entities/project";
@@ -30,6 +31,7 @@ import {
   renameProject,
   updateCover,
   useProjects,
+  useProjectsInitialLoad,
 } from "@/entities/project";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
 import { formatDateTimeYmd } from "@/lib/utils/format";
@@ -40,6 +42,7 @@ const PROJECT_CARD_PREVIEW_CLASS = "h-[190px]";
 const PROJECT_CARD_INFO_CLASS = "h-[100px] shrink-0 p-3";
 const PROJECT_GRID_CLASS = "grid grid-cols-1 min-[900px]:grid-cols-2 min-[1200px]:grid-cols-3 min-[1560px]:grid-cols-4 min-[2064px]:grid-cols-5 justify-items-center gap-4 mx-auto max-w-[2064px]";
 const PROJECT_CARD_CLASS = "group relative flex h-[290px] w-full max-w-[400px] flex-col gap-0 overflow-hidden p-0";
+const INITIAL_SKELETON_COUNT = 8;
 
 interface ProjectListPageProps {
   /** app 注入：等待画布未落盘的保存完成（项目列表不导入 canvas） */
@@ -70,6 +73,7 @@ export default function ProjectListPage({
   const user = useCurrentUser();
   const { t, i18n } = useTranslation();
   const projects = useProjects();
+  const isInitialLoad = useProjectsInitialLoad();
 
   const pathname = usePathname();
 
@@ -222,103 +226,117 @@ export default function ProjectListPage({
             </Button>
           </Card>
 
-          {projects.map((p) => (
-            <Card
-              key={p.id}
-              className={`${PROJECT_CARD_CLASS} border-transparent bg-card`}
-            >
-              {/* Preview area（服务端投影：自定义封面优先，否则画布首图）；跳转由整卡 stretched-link 承担 */}
-              <div className={`flex w-full shrink-0 items-center justify-center overflow-hidden rounded-none bg-popover p-0 text-foreground ${PROJECT_CARD_PREVIEW_CLASS}`}>
-                {p.thumbnail ? (
-                  <ResolvedImage
-                    value={p.thumbnail}
-                    width={480}
-                    alt=""
-                    className="block h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                ) : (
-                  <FolderOpenOutlined className="text-3xl text-muted-foreground" />
-                )}
-              </div>
-
-              {/* Info */}
-              <CardContent className={PROJECT_CARD_INFO_CLASS}>
-                <div className="flex h-9 min-w-0 items-center justify-between gap-2">
-                  {editingId === p.id ? (
-                    <Input
-                      ref={editInputRef}
-                      className="relative z-10 flex-1 min-w-0 text-sm font-medium"
-                      value={editName}
-                      maxLength={PROJECT_NAME_MAX_LENGTH}
-                      onChange={(e) => setEditName(e.target.value)}
-                      onBlur={() => { commitRename(p.id, editName); setEditingId(null); }}
-                      onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+          {isInitialLoad
+            ? Array.from({ length: INITIAL_SKELETON_COUNT }).map((_, index) => (
+                <Card
+                  key={`skeleton-${index}`}
+                  className={`${PROJECT_CARD_CLASS} border-transparent bg-card`}
+                  aria-hidden="true"
+                >
+                  <Skeleton className={`w-full shrink-0 rounded-none ${PROJECT_CARD_PREVIEW_CLASS}`} />
+                  <div className={`flex min-w-0 flex-col gap-2 ${PROJECT_CARD_INFO_CLASS}`}>
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                </Card>
+              ))
+            : projects.map((p) => (
+              <Card
+                key={p.id}
+                className={`${PROJECT_CARD_CLASS} border-transparent bg-card`}
+              >
+                {/* Preview area（服务端投影：自定义封面优先，否则画布首图）；跳转由整卡 stretched-link 承担 */}
+                <div className={`flex w-full shrink-0 items-center justify-center overflow-hidden rounded-none bg-popover p-0 text-foreground ${PROJECT_CARD_PREVIEW_CLASS}`}>
+                  {p.thumbnail ? (
+                    <ResolvedImage
+                      value={p.thumbnail}
+                      width={480}
+                      alt=""
+                      className="block h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
+                      loading="lazy"
+                      decoding="async"
                     />
                   ) : (
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{p.name}</span>
+                    <FolderOpenOutlined className="text-3xl text-muted-foreground" />
                   )}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label={t("common.moreActions")}
-                        className="relative z-10"
-                      >
-                        <EllipsisOutlined />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-auto min-w-36">
-                      <DropdownMenuItem disabled={coverUploadingId !== null} onSelect={() => handlePickCover(p.id)}>
-                        <PictureOutlined />
-                        {t("project.setCover")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          if (editingId === p.id) {
-                            commitRename(p.id, editName);
-                            setEditingId(null);
-                          } else {
-                            setEditingId(p.id);
-                            setEditName(p.name);
-                          }
-                        }}
-                      >
-                        {editingId === p.id ? <CheckOutlined /> : <EditOutlined />}
-                        {editingId === p.id ? t("common.save") : t("common.rename")}
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onSelect={() => setDeleteTarget(p)}>
-                        <DeleteOutlined />
-                        {t("common.delete")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
                 </div>
-                <div className="mt-1.5 flex min-h-8 items-end justify-between gap-3">
-                  <div className="min-w-0 text-xs text-muted-foreground">
-                    <div className="flex items-center gap-1 truncate">
-                      <ClockCircleOutlined className="shrink-0 text-[10px]" />
-                      <span className="truncate">{formatDateTimeYmd(p.updatedAt)}</span>
-                    </div>
-                    <div className="mt-0.5 truncate">
-                      {p.nodeCount}{t("canvas.nodesCount")}
+
+                {/* Info */}
+                <CardContent className={PROJECT_CARD_INFO_CLASS}>
+                  <div className="flex h-9 min-w-0 items-center justify-between gap-2">
+                    {editingId === p.id ? (
+                      <Input
+                        ref={editInputRef}
+                        className="relative z-10 flex-1 min-w-0 text-sm font-medium"
+                        value={editName}
+                        maxLength={PROJECT_NAME_MAX_LENGTH}
+                        onChange={(e) => setEditName(e.target.value)}
+                        onBlur={() => { commitRename(p.id, editName); setEditingId(null); }}
+                        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                      />
+                    ) : (
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{p.name}</span>
+                    )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={t("common.moreActions")}
+                          className="relative z-10"
+                        >
+                          <EllipsisOutlined />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-auto min-w-36">
+                        <DropdownMenuItem disabled={coverUploadingId !== null} onSelect={() => handlePickCover(p.id)}>
+                          <PictureOutlined />
+                          {t("project.setCover")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            if (editingId === p.id) {
+                              commitRename(p.id, editName);
+                              setEditingId(null);
+                            } else {
+                              setEditingId(p.id);
+                              setEditName(p.name);
+                            }
+                          }}
+                        >
+                          {editingId === p.id ? <CheckOutlined /> : <EditOutlined />}
+                          {editingId === p.id ? t("common.save") : t("common.rename")}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onSelect={() => setDeleteTarget(p)}>
+                          <DeleteOutlined />
+                          {t("common.delete")}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                  <div className="mt-1.5 flex min-h-8 items-end justify-between gap-3">
+                    <div className="min-w-0 text-xs text-muted-foreground">
+                      <div className="flex items-center gap-1 truncate">
+                        <ClockCircleOutlined className="shrink-0 text-[10px]" />
+                        <span className="truncate">{formatDateTimeYmd(p.updatedAt)}</span>
+                      </div>
+                      <div className="mt-0.5 truncate">
+                        {p.nodeCount}{t("canvas.nodesCount")}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </CardContent>
+                </CardContent>
 
-              {/* 整卡跳转（stretched-link）：铺满卡片承担导航，菜单/重命名等交互控件以 relative z-10 浮于其上 */}
-              <Link
-                href={`/canvas/${p.id}`}
-                onClick={() => activateProject(p.id)}
-                aria-label={p.name}
-                className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] outline-none focus-visible:inset-ring-3 focus-visible:inset-ring-ring/50"
-              />
-            </Card>
-          ))}
+                {/* 整卡跳转（stretched-link）：铺满卡片承担导航，菜单/重命名等交互控件以 relative z-10 浮于其上 */}
+                <Link
+                  href={`/canvas/${p.id}`}
+                  onClick={() => activateProject(p.id)}
+                  aria-label={p.name}
+                  className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] outline-none focus-visible:inset-ring-3 focus-visible:inset-ring-ring/50"
+                />
+              </Card>
+            ))}
         </div>
 
         {/* 改封面：隐藏 file input，卡片按钮触发选择 */}

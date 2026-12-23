@@ -21,26 +21,14 @@ const mocks = vi.hoisted(() => ({
   fetchEntries: vi.fn(),
   fetchDetail: vi.fn(),
   copyText: vi.fn(),
-  push: vi.fn(),
-  savePreference: vi.fn(),
-  logout: vi.fn(),
   feedback: {
     message: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
     notification: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
   },
 }));
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
-  usePathname: () => "/inspirations",
-}));
 vi.mock("@/components/ui/use-app-feedback", () => ({
   useAppFeedback: () => mocks.feedback,
-}));
-vi.mock("@/entities/user", () => ({
-  useCurrentUser: () => ({ username: "tester", avatarKey: null }),
-  savePreference: mocks.savePreference,
-  logout: mocks.logout,
 }));
 vi.mock("@/lib/utils/text-export", () => ({
   copyText: mocks.copyText,
@@ -52,7 +40,41 @@ vi.mock("@/features/inspiration/api", () => ({
 
 import { InspirationHallPage } from "@/features/inspiration";
 
-afterEach(cleanup);
+class FakeIntersectionObserver {
+  static instances: FakeIntersectionObserver[] = [];
+  readonly callback: IntersectionObserverCallback;
+  readonly options?: IntersectionObserverInit;
+  disconnected = false;
+
+  constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+    this.callback = callback;
+    this.options = options;
+    FakeIntersectionObserver.instances.push(this);
+  }
+
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = () => {
+    this.disconnected = true;
+  };
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+
+  trigger(isIntersecting = true) {
+    const target = this.observe.mock.calls[0]?.[0] as Element;
+    this.callback(
+      [{ isIntersecting, target } as unknown as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  FakeIntersectionObserver.instances = [];
+});
 
 function makeEntry(overrides: Partial<InspirationPublicEntry> = {}): InspirationPublicEntry {
   return {
@@ -107,15 +129,16 @@ function renderPage() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
   mocks.copyText.mockResolvedValue(true);
   mocks.fetchEntries.mockResolvedValue(makeResponse());
 });
 
 describe("灵感大厅列表与卡片", () => {
-  it("展示卡片与来源摘要，不提前请求详情；封面加载失败显示占位且不回退上游", async () => {
+  it("展示大标题与大封面轻量卡片，仅来源角标与标题/分类；不提前请求详情；封面失败显示占位且不回退上游", async () => {
     renderPage();
 
-    expect(await screen.findByText("测试灵感标题")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "灵感大厅", level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /返回项目/ })).toBeNull();
     expect(mocks.fetchDetail).not.toHaveBeenCalled();
     expect(mocks.fetchEntries).toHaveBeenCalledWith(
@@ -123,19 +146,19 @@ describe("灵感大厅列表与卡片", () => {
       expect.any(AbortSignal),
     );
 
-    const card = screen.getByRole("button", { name: "查看灵感详情：测试灵感标题" });
-    expect(within(card).getByText("灵感描述摘要")).toBeInTheDocument();
-    expect(within(card).getByText("分类A")).toBeInTheDocument();
+    const card = await screen.findByRole("button", { name: "查看灵感详情：测试灵感标题" });
     expect(within(card).getByText("来源一")).toBeInTheDocument();
-    expect(within(card).getByText("作者甲")).toBeInTheDocument();
-    expect(within(card).getByText("#t1")).toBeInTheDocument();
-    expect(within(card).getByText("+1")).toBeInTheDocument();
+    expect(within(card).getByText("分类A")).toBeInTheDocument();
+    expect(within(card).queryByText("灵感描述摘要")).toBeNull();
+    expect(within(card).queryByText("作者甲")).toBeNull();
+    expect(within(card).queryByText("#t1")).toBeNull();
     const img = card.querySelector("img");
     expect(img).not.toBeNull();
     expect(img).toHaveAttribute("src", "/api/inspirations/covers/ent_1?v=abc123");
     fireEvent.error(img!);
     expect(within(card).getByText("封面不可用")).toBeInTheDocument();
     expect(card.querySelector("img")).toBeNull();
+    expect(within(card).getByText("来源一")).toBeInTheDocument();
   });
 
   it("无封面条目使用无图布局", async () => {
@@ -212,8 +235,34 @@ describe("灵感详情弹窗", () => {
   });
 });
 
-describe("搜索、分面与空态", () => {
-  it("搜索输入防抖 300ms 后带 q 查询并回到第一页", async () => {
+describe("搜索、分类与类型筛选", () => {
+  it("仅展示分类与类型筛选，不显示来源筛选与任何计数数字", async () => {
+    mocks.fetchEntries.mockResolvedValue(
+      makeResponse({
+        total: 21,
+        sourceCount: 3,
+        facets: {
+          sources: [
+            { id: "src_1", name: "来源一", count: 10 },
+            { id: "src_2", name: "来源二", count: 11 },
+          ],
+          categories: [{ name: "分类A", count: 21 }],
+          modes: { image: 21, video: 0, text: 0 },
+        },
+      }),
+    );
+    renderPage();
+    await screen.findByText("测试灵感标题");
+
+    expect(screen.queryByRole("button", { name: /来源一/ })).toBeNull();
+    expect(screen.queryByText("21")).toBeNull();
+    expect(screen.queryByText("3")).toBeNull();
+    expect(screen.queryByText("共 21 条灵感 · 来自 3 个来源")).toBeNull();
+    expect(screen.getByRole("button", { name: "分类A" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "图片" })).toBeInTheDocument();
+  });
+
+  it("搜索输入防抖 300ms 后带 q 查询；点击搜索或回车立即触发", async () => {
     renderPage();
     await screen.findByText("测试灵感标题");
 
@@ -223,46 +272,55 @@ describe("搜索、分面与空态", () => {
 
     await waitFor(
       () => {
-        const lastQuery = mocks.fetchEntries.mock.calls.at(-1)?.[0];
-        expect(lastQuery).toMatchObject({ q: "太空", page: 1 });
+        expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ q: "太空", page: 1 });
       },
       { timeout: 1500 },
     );
     expect(mocks.fetchEntries).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(input, { target: { value: "建筑" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ q: "建筑", page: 1 }),
+    );
+
+    fireEvent.change(input, { target: { value: "人物" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ q: "人物", page: 1 }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "搜索灵感" })).toHaveValue(""));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ q: undefined, page: 1 }),
+    );
   });
 
-  it("点击来源 / 分类 / 类型分面携带参数并可从本地重置", async () => {
+  it("点击分类 / 类型分面携带参数并可从本地重置", async () => {
     renderPage();
     await screen.findByText("测试灵感标题");
 
-    fireEvent.click(screen.getByRole("button", { name: /来源一/ }));
-    await waitFor(() =>
-      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ source: "src_1", page: 1 }),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /分类A/ }));
+    fireEvent.click(screen.getByRole("button", { name: "分类A" }));
     await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
-        source: "src_1",
         category: "分类A",
+        page: 1,
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /视频/ }));
+    fireEvent.click(screen.getByRole("button", { name: "视频" }));
     await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
-        source: "src_1",
         category: "分类A",
         mode: "video",
       }),
     );
 
-    fireEvent.click(screen.getAllByRole("button", { name: "重置筛选" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
     await waitFor(() => {
-      const query = mocks.fetchEntries.mock.calls.at(-1)?.[0];
-      expect(query).toMatchObject({
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
         q: undefined,
-        source: undefined,
         category: undefined,
         mode: undefined,
         page: 1,
@@ -281,7 +339,6 @@ describe("搜索、分面与空态", () => {
     );
     const first = renderPage();
     expect(await screen.findByText("暂无灵感来源")).toBeInTheDocument();
-    expect(screen.queryByText("按来源筛选")).toBeNull();
     first.unmount();
 
     mocks.fetchEntries.mockResolvedValueOnce(
@@ -298,7 +355,6 @@ describe("搜索、分面与空态", () => {
     );
     const second = renderPage();
     expect(await screen.findByText("暂时还没有灵感内容")).toBeInTheDocument();
-    expect(screen.getByText("按来源筛选")).toBeInTheDocument();
     second.unmount();
 
     mocks.fetchEntries
@@ -314,7 +370,7 @@ describe("搜索、分面与空态", () => {
       .mockResolvedValue(makeResponse());
     renderPage();
     await screen.findByText("测试灵感标题");
-    fireEvent.click(screen.getByRole("button", { name: /分类A/ }));
+    fireEvent.click(screen.getByRole("button", { name: "分类A" }));
     expect(await screen.findByText("没有找到匹配的灵感")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "重置筛选" }).length).toBeGreaterThan(0);
     const callsBeforeReset = mocks.fetchEntries.mock.calls.length;
@@ -326,49 +382,78 @@ describe("搜索、分面与空态", () => {
   });
 });
 
-describe("分页", () => {
-  it("服务端分页展示摘要并切换上下页，首页上一页禁用", async () => {
+describe("向下滚动懒加载与骨架", () => {
+  it("首次加载展示 8 张骨架卡，滚动到底部追加下一页并展示 4 张追加骨架卡", async () => {
     const page1Items = Array.from({ length: 20 }, (_, index) =>
       makeEntry({ id: `ent_${index + 1}`, title: `灵感 ${index + 1}` }),
     );
     const page2Entry = makeEntry({ id: "ent_21", title: "灵感 21" });
-    mocks.fetchEntries.mockImplementation(async (query: { page?: number }) => {
-      if (query.page === 2) {
-        return makeResponse({
-          items: [page2Entry],
-          total: 21,
-          page: 2,
-          facets: {
-            sources: [{ id: "src_1", name: "来源一", count: 21 }],
-            categories: [{ name: "分类A", count: 21 }],
-            modes: { image: 21, video: 0, text: 0 },
-          },
-        });
-      }
-      return makeResponse({
-        items: page1Items,
-        total: 21,
-        page: 1,
-        facets: {
-          sources: [{ id: "src_1", name: "来源一", count: 21 }],
-          categories: [{ name: "分类A", count: 21 }],
-          modes: { image: 21, video: 0, text: 0 },
-        },
-      });
-    });
+    let resolvePage2!: (value: InspirationEntriesResponse) => void;
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ items: page1Items, total: 21 }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolvePage2 = resolve;
+          }),
+      );
+
     renderPage();
+    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse').length).toBeGreaterThan(0);
+    expect(await screen.findByText("灵感 1")).toBeInTheDocument();
 
-    expect(await screen.findByText("第 1–20 条，共 21 条")).toBeInTheDocument();
-    expect(screen.getByText("第 1 / 2 页")).toBeInTheDocument();
-    expect(screen.getByText("共 21 条灵感 · 来自 1 个来源")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /上一页/ })).toBeDisabled();
+    const observer = FakeIntersectionObserver.instances.at(-1)!;
+    expect(observer.options?.rootMargin).toBe("400px");
+    observer.trigger(true);
 
-    fireEvent.click(screen.getByRole("button", { name: /下一页/ }));
     await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2, pageSize: 20 }),
     );
-    expect(await screen.findByText("第 21–21 条，共 21 条")).toBeInTheDocument();
-    expect(screen.getByText("第 2 / 2 页")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /下一页/ })).toBeDisabled();
+    expect(screen.getByText("灵感 1")).toBeInTheDocument();
+    expect(screen.queryByText("灵感 21")).toBeNull();
+    expect(observer.disconnected).toBe(true);
+
+    resolvePage2(makeResponse({ items: [page2Entry], total: 21, page: 2 }));
+    expect(await screen.findByText("灵感 21")).toBeInTheDocument();
+    expect(screen.getByText("已经到底了")).toBeInTheDocument();
+    expect(FakeIntersectionObserver.instances.every((instance) => instance.disconnected)).toBe(true);
+  });
+
+  it("下一页请求失败保留已加载卡片并提供重试", async () => {
+    const page1Items = Array.from({ length: 20 }, (_, index) =>
+      makeEntry({ id: `ent_${index + 1}`, title: `灵感 ${index + 1}` }),
+    );
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ items: page1Items, total: 21 }))
+      .mockRejectedValueOnce(new Error("网络异常"))
+      .mockResolvedValueOnce(
+        makeResponse({
+          items: [makeEntry({ id: "ent_21", title: "灵感 21" })],
+          total: 21,
+          page: 2,
+        }),
+      );
+
+    renderPage();
+    expect(await screen.findByText("灵感 1")).toBeInTheDocument();
+    FakeIntersectionObserver.instances.at(-1)!.trigger(true);
+
+    expect(await screen.findByText("网络异常")).toBeInTheDocument();
+    expect(screen.getByText("灵感 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    expect(await screen.findByText("灵感 21")).toBeInTheDocument();
+  });
+
+  it("无 IntersectionObserver 时不自动加载下一页", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const page1Items = Array.from({ length: 20 }, (_, index) =>
+      makeEntry({ id: `ent_${index + 1}`, title: `灵感 ${index + 1}` }),
+    );
+    mocks.fetchEntries.mockResolvedValue(makeResponse({ items: page1Items, total: 21 }));
+
+    renderPage();
+    expect(await screen.findByText("灵感 1")).toBeInTheDocument();
+    expect(mocks.fetchEntries).toHaveBeenCalledTimes(1);
   });
 });

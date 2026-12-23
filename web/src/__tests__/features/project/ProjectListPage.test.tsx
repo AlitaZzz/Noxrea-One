@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
       nodeCount: 57,
     },
   ],
+  isInitialLoad: false,
   push: vi.fn(),
   flushPendingCanvasSaves: vi.fn(() => Promise.resolve()),
   activateProject: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock("@/components/ui/use-app-feedback", () => ({
 // 项目摘要与命令归 entity；本页只消费公共 API
 vi.mock("@/entities/project", () => ({
   useProjects: () => mocks.projects,
+  useProjectsInitialLoad: () => mocks.isInitialLoad,
   activateProject: mocks.activateProject,
   createProject: mocks.createProject,
   deleteProject: mocks.deleteProject,
@@ -85,6 +87,18 @@ describe("项目页头部", () => {
 
     expect(screen.getByRole("heading", { name: "project.all" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /inspiration|灵感/ })).toBeNull();
+  });
+
+  it("首屏加载时显示 8 张同尺寸骨架卡，保留新建项目卡且不显示项目卡", () => {
+    mocks.isInitialLoad = true;
+    renderPage();
+    mocks.isInitialLoad = false;
+
+    expect(screen.getByRole("button", { name: "project.new" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Test1" })).toBeNull();
+    const skeletons = document.querySelectorAll('[aria-hidden="true"] [data-slot="skeleton"]');
+    expect(skeletons.length).toBe(8 * 3);
+    expect(skeletons[0].className).toContain("h-[190px]");
   });
 });
 

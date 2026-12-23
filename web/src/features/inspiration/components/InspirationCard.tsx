@@ -9,9 +9,6 @@ import {
   Type,
   VideoCameraOutlined,
 } from "@/components/ui/AppIcon";
-import { formatDateYmd } from "@/lib/utils/format";
-
-import { inspirationDateOf } from "./inspiration-format";
 
 const MODE_ICON = {
   image: PictureOutlined,
@@ -24,7 +21,7 @@ interface InspirationCardProps {
   onOpen: (entry: InspirationPublicEntry) => void;
 }
 
-/** 灵感卡片：自有镜像封面（失败占位 / 无图布局）、类型、标题、描述摘要、分类 / 标签、来源与署名。 */
+/** 灵感卡片：400×290 大封面 + 来源角标 + 单行标题/分类，完整信息在详情弹窗展示。 */
 export function InspirationCard({ entry, onOpen }: InspirationCardProps) {
   const { t } = useTranslation();
   const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
@@ -32,21 +29,17 @@ export function InspirationCard({ entry, onOpen }: InspirationCardProps) {
   const hasCoverUrl = entry.coverUrl !== null;
   const showCover = hasCoverUrl && failedCoverUrl !== entry.coverUrl;
   const ModeIcon = MODE_ICON[entry.mode];
-  const dateMs = inspirationDateOf(entry);
-  const dateText = dateMs === null ? "" : formatDateYmd(dateMs);
-  const visibleTags = entry.tags.slice(0, 3);
-  const hiddenTagCount = entry.tags.length - visibleTags.length;
 
   return (
     <button
       type="button"
       onClick={() => onOpen(entry)}
-      className="group flex w-full flex-col overflow-hidden rounded-xl border bg-card text-left text-card-foreground transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="group flex h-[290px] w-full max-w-[400px] flex-col overflow-hidden rounded-xl border border-transparent bg-card text-left text-card-foreground transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       aria-label={String(t("inspirations.card.viewDetail", { title: entry.title }))}
     >
-      {showCover && entry.coverUrl ? (
-        <span className="block aspect-[4/3] w-full overflow-hidden bg-muted">
-          {/* eslint-disable-next-line @next/next/no-img-element -- 仅使用自有封面接口流，不经 Next 图片优化 */}
+      <span className="relative block h-[246px] w-full shrink-0 overflow-hidden bg-muted">
+        {showCover && entry.coverUrl ? (
+          /* eslint-disable-next-line @next/next/no-img-element -- 仅使用自有封面接口流，不经 Next 图片优化 */
           <img
             src={entry.coverUrl}
             alt=""
@@ -55,56 +48,25 @@ export function InspirationCard({ entry, onOpen }: InspirationCardProps) {
             className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
             onError={() => setFailedCoverUrl(entry.coverUrl)}
           />
-        </span>
-      ) : hasCoverUrl ? (
-        <span className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-1.5 bg-muted/60 text-muted-foreground">
-          <PictureOutlined className="size-7 opacity-60" />
-          <span className="text-xs">{t("inspirations.card.coverPlaceholder")}</span>
-        </span>
-      ) : (
-        <span className="flex h-20 w-full items-center justify-center border-b bg-muted/40 text-muted-foreground">
-          <ModeIcon className="size-6 opacity-60" />
-        </span>
-      )}
-
-      <span className="flex min-w-0 flex-1 flex-col p-3.5">
-        <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-            <ModeIcon className="size-3" />
-            {t(`inspirations.modes.${entry.mode}`)}
+        ) : hasCoverUrl ? (
+          <span className="flex size-full flex-col items-center justify-center gap-1.5 bg-muted/60 text-muted-foreground">
+            <PictureOutlined className="size-7 opacity-60" />
+            <span className="text-xs">{t("inspirations.card.coverPlaceholder")}</span>
           </span>
-          <span className="truncate">{entry.category}</span>
-          {dateText ? <span className="ml-auto shrink-0 tabular-nums">{dateText}</span> : null}
-        </span>
-
-        <span className="mt-2 line-clamp-2 text-sm leading-snug font-semibold break-words">
-          {entry.title}
-        </span>
-        {entry.description ? (
-          <span className="mt-1 line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
-            {entry.description}
+        ) : (
+          <span className="flex size-full items-center justify-center bg-muted/40 text-muted-foreground">
+            <ModeIcon className="size-6 opacity-60" />
           </span>
-        ) : null}
+        )}
+        <span className="absolute top-2.5 left-2.5 max-w-[calc(100%-20px)] truncate rounded-md bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+          {entry.sourceName}
+        </span>
+      </span>
 
-        {visibleTags.length > 0 ? (
-          <span className="mt-2 flex flex-wrap gap-1">
-            {visibleTags.map((tag) => (
-              <span
-                key={tag}
-                className="max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-              >
-                #{tag}
-              </span>
-            ))}
-            {hiddenTagCount > 0 ? (
-              <span className="text-[11px] text-muted-foreground">+{hiddenTagCount}</span>
-            ) : null}
-          </span>
-        ) : null}
-
-        <span className="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-[11px] text-muted-foreground">
-          <span className="min-w-0 truncate">{entry.sourceName}</span>
-          {entry.credit ? <span className="min-w-0 truncate">{entry.credit}</span> : null}
+      <span className="flex h-[44px] min-w-0 shrink-0 items-center gap-2 px-3 text-sm">
+        <span className="min-w-0 flex-1 truncate font-medium">{entry.title}</span>
+        <span className="max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">
+          {entry.category}
         </span>
       </span>
     </button>

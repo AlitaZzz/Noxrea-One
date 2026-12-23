@@ -4318,13 +4318,11 @@
   "inspirations": {
     "title": "Inspiration Hall",
     "subtitle": "Browse image, video, and text ideas synced from subscription sources",
-    "backToProjects": "Back to projects",
-    "accountMenu": "Account menu",
     "searchPlaceholder": "Search titles, descriptions, prompts, tags, or sources…",
     "searchLabel": "Search inspiration",
+    "searchButton": "Search",
     "clearSearch": "Clear search",
     "filters": {
-      "sourceLabel": "Filter by source",
       "categoryLabel": "Filter by category",
       "modeLabel": "Filter by type",
       "all": "All"
@@ -4334,9 +4332,8 @@
       "video": "Video",
       "text": "Text"
     },
-    "resultSummary": "{{total}} ideas · from {{sources}} sources",
-    "resultSummaryFiltered": "{{total}} filtered ideas · from {{sources}} sources",
     "resetFilters": "Reset filters",
+    "listEnd": "You've reached the end",
     "card": {
       "viewDetail": "View inspiration: {{title}}",
       "coverPlaceholder": "Cover unavailable",
@@ -4372,12 +4369,6 @@
     },
     "errors": {
       "loadFailed": "Failed to load inspiration"
-    },
-    "pagination": {
-      "summary": "{{start}}–{{end}} of {{total}}",
-      "prev": "Previous",
-      "next": "Next",
-      "page": "Page {{page}} / {{totalPages}}"
     }
   },
   "studio": {

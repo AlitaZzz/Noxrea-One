@@ -52,13 +52,14 @@
 
 - `ProjectListPage` 仅移除与侧栏重复的「灵感大厅」链接与 `project.inspirationHall` 文案：保留标题「全部项目」+ 项目数量 + 右上角 `AccountMenu` + 新建项目卡片 + 项目网格。
 - 项目卡片高 290（封面预览 190 + 信息区 100）、宽 `min(100%, 400px)`；网格居中自适应 1/2/3/4/5 列（断点 900 / 1200 / 1560 / 2064px），容器上限 2064px（5×400 + 4×16），保证任意列数下卡片宽度不低于 335px，超宽屏封顶 400×290；普通项目卡无可见边框（靠 `bg-card` 与背景对比），「新建项目」卡保留淡虚线 `border-border/40` 作为可创建暗示。
+- 首屏项目列表首次拉取完成前，在「新建项目」卡之后展示 8 张与正式卡片同尺寸（400×290、190px 预览 + 100px 信息）的 `components/ui/skeleton` 骨架卡，避免数据到达时布局跳动；首次拉取成功（含空列表）或失败后收口骨架，后续刷新已有列表不重复闪骨架。加载态由 `entities/project` 公共 selector `useProjectsInitialLoad` 提供。
 - 路由壳仅在外层包裹 `StudioSidebar`（`hideHeader` 模式，仅提供折叠触发按钮，不渲染共享顶栏或第二份账号菜单）；移动端触发按钮独立置于顶部操作区，不与页面标题/账号菜单重叠。
 - 既有项目卡片能力（设置封面、重命名、删除、整卡跳转、未落盘保存 flush 后再刷新）不因布局调整而退化。
 
 ### 3. 灵感大厅页调整
 
 - 移除 `InspirationHallPage` 顶部「返回项目」链接与右侧 `AccountMenu` 及其相关本地状态（`avatarOpen` / `settingsOpen` / `router` / `useCurrentUser` 等仅服务于已移除 UI 的依赖）；账号菜单由 `StudioSidebar` 在共享顶栏右上角统一提供。
-- 搜索、分面筛选、卡片、详情弹窗、分页、空态、明暗主题与移动端行为全部保持不变。
+- 本次仅移除重复入口；灵感大厅后续的筛选带、卡片呈现与滚动加载调整由 [inspiration-hall-layout.md](inspiration-hall-layout.md) 规则 2「筛选带结构」、规则 3「卡片与网格」与规则 4「无限滚动与骨架」定义，详情弹窗与业务规则保持不变。
 
 ## 技术影响
 
@@ -83,9 +84,9 @@
 
 1. `/project` 与 `/inspirations` 左侧仅显示「灵感」「画布」两项导航，当前页高亮，点击可在两页间切换；`/canvas/[projectId]` 与 `/admin` 布局不受影响。
 2. 侧栏支持折叠 / 展开、偏好刷新保持、折叠态图标 Tooltip 正常、移动端抽屉可用且无横向溢出。
-3. `/project` 页面内容与改造前一致（仅多出左侧导航、移除「灵感大厅」入口），右上角账号菜单唯一；`/inspirations` 右上角账号菜单唯一且无「返回项目」重复入口。
+3. `/project` 页面内容与改造前一致（仅多出左侧导航、移除「灵感大厅」入口、首屏加载态显示 8 张同尺寸骨架卡），右上角账号菜单唯一；`/inspirations` 右上角账号菜单唯一且无「返回项目」重复入口。
 4. `/project` 项目卡片原有能力（新建、重命名、改封面、删除、跳转）全部通过；「灵感大厅」由侧栏「灵感」导航进入。
-5. `/inspirations` 搜索、分面、分页、详情与复制行为保持通过。
+5. `/inspirations` 搜索、分面、详情与复制行为保持通过；列表加载方式按 [inspiration-hall-layout.md](inspiration-hall-layout.md) 规则 4「无限滚动与骨架」执行。
 6. 明暗主题、窄屏响应式、中英文 i18n 文案完整；`npm run typecheck`、`npm run lint`、web 相关 Vitest 用例与 `npm run check:spec-links` 通过（按项目规则串行、单 worker 执行）。
 
 ## 已确认决策

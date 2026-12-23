@@ -759,6 +759,13 @@ body { font-size: 14px; background: var(--background); color: var(--foreground);
 .scrollbar-ui-hover:hover {
   scrollbar-color: var(--input) transparent;
 }
+/* 横向 chips 等仍可滚动但不应露出滚动条的窄条容器。 */
+.scrollbar-ui-hidden {
+  scrollbar-width: none;
+}
+.scrollbar-ui-hidden::-webkit-scrollbar {
+  display: none;
+}
 
 /* 统一青柠流光描边：生成浮层 / 连接目标 / Agent 入口共用（LimeRing）。
    外层只做静态裁切（padding 1.5px + mask 挖空中间），内层是一块足够大的

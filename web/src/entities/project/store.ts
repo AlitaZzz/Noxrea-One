@@ -100,6 +100,8 @@ function rejectOffline(): boolean {
 interface ProjectState {
   projects: ProjectSummary[];
   activeProjectId: string | null;
+  /** 首屏项目列表尚未完成首次拉取；失败亦收口，避免无限骨架。 */
+  isInitialLoad: boolean;
 
   refreshProjects: () => Promise<void>;
   createProject: (name?: string) => Promise<ProjectSummary | null>;
@@ -167,15 +169,20 @@ export const useProjectStore = create<ProjectState>((set, get) => {
   return {
     projects: [],
     activeProjectId: null,
+    isInitialLoad: false,
 
     refreshProjects: async () => {
       const session = captureSession();
+      const firstLoad = get().projects.length === 0;
+      if (firstLoad) set({ isInitialLoad: true });
       const projects = await fetchProjects();
-      if (session.signal.aborted) return;
+      if (session.signal.aborted) {
+        if (firstLoad) set({ isInitialLoad: false });
+        return;
+      }
       // 拉取失败：保留现有列表，宁可展示过期数据也不能清空
       // （空列表会让用户以为项目被删）
-      if (!projects) return;
-      set({ projects });
+      set(projects ? { projects, isInitialLoad: false } : { isInitialLoad: false });
     },
 
     createProject: async (name) => {

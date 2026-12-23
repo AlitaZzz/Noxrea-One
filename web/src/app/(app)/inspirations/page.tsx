@@ -5,21 +5,13 @@
  */
 "use client";
 
-import { useTranslation } from "react-i18next";
-
 import StudioSidebar from "@/components/layout/StudioSidebar";
 import { SettingsModal, UserMenuPopover } from "@/features/auth";
 import { InspirationHallPage } from "@/features/inspiration";
 
 export default function InspirationsPage() {
-  const { t } = useTranslation();
-
   return (
-    <StudioSidebar
-      accountMenu={UserMenuPopover}
-      accountSettings={SettingsModal}
-      headerContent={<h1 className="truncate text-sm font-medium">{t("inspirations.title")}</h1>}
-    >
+    <StudioSidebar accountMenu={UserMenuPopover} accountSettings={SettingsModal}>
       <InspirationHallPage />
     </StudioSidebar>
   );

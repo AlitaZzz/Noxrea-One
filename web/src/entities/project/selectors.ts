@@ -9,6 +9,10 @@ export function useProjects(): ProjectSummary[] {
   return useProjectStore((state) => state.projects);
 }
 
+export function useProjectsInitialLoad(): boolean {
+  return useProjectStore((state) => state.isInitialLoad);
+}
+
 export function useActiveProjectId(): string | null {
   return useProjectStore((state) => state.activeProjectId);
 }
