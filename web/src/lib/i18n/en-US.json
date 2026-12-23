@@ -3345,6 +3345,12 @@
         "kindAria": "mapping structure",
         "pairFirstPlaceholder": "First frame field",
         "pairSecondPlaceholder": "Last frame field",
+        "singleTargetPlaceholder": "Single-file field (optional), e.g. image",
+        "singleTargetAria": "{{label}} single-file field",
+        "filePairFirstPlaceholder": "First-frame file field",
+        "filePairSecondPlaceholder": "Last-frame file field",
+        "jsonFileMappingConflict": "The reference endpoint is currently JSON and cannot use file mappings: {{sources}}; switch the request body format to multipart/form-data first",
+        "multipartTextMappingConflict": "The reference endpoint is currently multipart/form-data and only supports file mappings: {{sources}}; change the mapping structures to file array or two-file parts (first / last frame)",
         "byVideoMode": {
           "static": "Configure per video mode (below)",
           "noModes": "None of the exposed video modes use {{label}}; no per-mode mapping is needed."
@@ -3379,7 +3385,14 @@
           "title": "Advanced (endpoint overrides / fixed upstream fields)",
           "endpointDefaultPlaceholder": "Leave empty to use the protocol default {{path}}",
           "constantsLabel": "Fixed upstream fields (JSON object)",
-          "constantsHint": "Fixed fields merged into the top level of every request body, e.g. {\"response_format\":\"url\"}; they do not change with user input."
+          "constantsHint": "Fixed fields merged into the top level of every request body, e.g. {\"response_format\":\"url\"}; they do not change with user input. Sent as text parts in multipart requests.",
+          "requestFormatAria": "Request body format for {{endpoint}}",
+          "requestFormatJson": "JSON (application/json)",
+          "requestFormatMultipart": "multipart/form-data",
+          "requestFormatDefault": "Protocol default",
+          "requestFormatOverridden": "Overridden",
+          "requestFormatHint": "Request body format is set per endpoint: JSON uses application/json; in multipart/form-data, regular and fixed fields are written as text parts, while reference mappings support only file structures and are streamed as binary file parts.",
+          "refDeliveryMultipartHint": "File-based reference mappings are streamed as multipart file parts and ignore the URL / Base64 setting here."
         },
         "preview": {
           "title": "Sample request from current config",
@@ -3409,15 +3422,13 @@
           "single": "Single value",
           "array": "Array (URL list)",
           "imageUrl": "Object array · image_url",
-          "videoUrl": "Object array · video_url",
-          "audioUrl": "Object array · audio_url",
           "slotFirst": "First item (first frame)",
-          "slotLast": "Last item (last frame)",
           "pair": "Two fields (first / last frame)",
-          "roleFirstLast": "First / last frame with roles",
           "byVideoMode": "Dispatch by video mode",
           "content": "content[] items",
-          "imageSlotFirst": "Single image (first one)"
+          "imageSlotFirst": "Single image (first one)",
+          "fileArray": "File array (repeated fields)",
+          "filePair": "Two file parts (first / last frame)"
         },
         "customParamsInfo": "Custom params are passed through as top-level request fields under their exact keys; no mapping is needed."
       },
@@ -3556,7 +3567,18 @@
         "refDelivery": "Reference delivery",
         "sample": "Sample request: {{name}}",
         "sampleWithMode": "Sample request: {{name}} · {{label}}",
-        "warningsTitle": "Request preview notes"
+        "warningsTitle": "Request preview notes",
+        "multipartFormatBadge": "multipart/form-data",
+        "multipartTitle": "multipart/form-data body parts",
+        "multipartPartCounts": "{{text}} text parts · {{file}} file parts",
+        "multipartColumnName": "Part name",
+        "multipartColumnType": "Type",
+        "multipartColumnValue": "Value / sample file",
+        "multipartTextType": "Text",
+        "multipartFileType": "File",
+        "multipartFileValue": "{{filename}} · {{contentType}} · {{sizeLabel}} · source {{source}}",
+        "multipartSampleStructure": "Sample message structure",
+        "multipartBinaryPlaceholder": "<binary stream · {{filename}} · {{contentType}} · source {{source}}>"
       },
       "videoModes": {
         "plannedBadge": "Planned",
@@ -3979,6 +4001,7 @@
         "exec_mapping_value_map_invalid": "Invalid upstream value map for \"{{source}}\"",
         "exec_mappings_invalid": "Invalid mappings format",
         "exec_ref_delivery_invalid": "Invalid reference delivery config",
+        "exec_request_formats_invalid": "Invalid endpoint request body format config",
         "exec_size_cell_invalid": "Pixel size {{cell}} width/height must be integers between 1 and 16384",
         "exec_size_table_empty": "Configure at least one resolution × ratio pixel size",
         "headers_format": "Custom headers must be a JSON array of { name, value } string pairs",

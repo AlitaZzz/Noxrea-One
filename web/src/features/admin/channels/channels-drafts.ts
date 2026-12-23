@@ -13,11 +13,14 @@ import {
   effectiveParamSchemaFieldOrder,
   type ExecutionConfig,
   type ExecutionRouteRecord,
+  isFileMappingKind,
+  isRefField,
   type ModelOptionRecord,
   normalizeExecutionConfig,
   normalizeMapping,
   normalizeProtocolId,
   normalizeRefDelivery,
+  normalizeRequestFormats,
   normalizeTags,
   normalizeVideoModes,
   optionTagsOf,
@@ -26,6 +29,8 @@ import {
   type ParamSchema,
   type PublicModelRecord,
   type PublicModelWriteInput,
+  type RequestBodyFormat,
+  resolveReferenceEndpoint,
   routeEffective,
   schemaCanonicalFields,
   schemaFieldSeed,
@@ -182,6 +187,46 @@ export function channelModelDraftOf(cm: ChannelModelRecord): ChannelModelDraft {
     executionConfig,
     constantsText: JSON.stringify(executionConfig.constants ?? {}, null, 2),
   };
+}
+
+/** 草稿当前引用端点的有效请求体格式（图片取配置了 image.edits 端点的引用端点，其余能力取各自提交端点）。 */
+export function draftReferenceFormat(
+  draft: Pick<ChannelModelDraft, "capability" | "executionConfig">,
+): RequestBodyFormat {
+  return resolveReferenceEndpoint(draft.capability, draft.executionConfig).referenceFormat;
+}
+
+export interface MappingFormatConflict {
+  referenceFormat: RequestBodyFormat;
+  /** 映射结构与引用端点格式冲突的参考素材源（按映射顺序去重） */
+  sources: string[];
+}
+
+/** 参考素材映射与引用端点有效格式的冲突：JSON 端点出现文件类结构，或 multipart 端点出现非文件类结构（含 byVideoMode 分支）。 */
+export function mappingFormatConflict(
+  draft: Pick<ChannelModelDraft, "capability" | "paramSchema" | "executionConfig">,
+): MappingFormatConflict {
+  const referenceFormat = draftReferenceFormat(draft);
+  const sources: string[] = [];
+  for (const mapping of draft.executionConfig.mappings ?? []) {
+    if (!isRefField({ key: mapping.source })) continue;
+    const branchKinds = mapping.kind === "byVideoMode" && mapping.byVideoMode
+      && typeof mapping.byVideoMode === "object" && !Array.isArray(mapping.byVideoMode)
+      ? Object.values(mapping.byVideoMode as Record<string, unknown>).map((branch) => {
+          if (!branch || typeof branch !== "object" || Array.isArray(branch)) return "array";
+          return (branch as { kind?: string }).kind || "array";
+        })
+      : [];
+    const conflict = referenceFormat === "json"
+      ? (mapping.kind === "byVideoMode"
+        ? branchKinds.some((kind) => isFileMappingKind(kind))
+        : isFileMappingKind(mapping.kind || "array"))
+      : (mapping.kind === "byVideoMode"
+        ? branchKinds.some((kind) => !isFileMappingKind(kind))
+        : !isFileMappingKind(mapping.kind || "array"));
+    if (conflict && !sources.includes(mapping.source)) sources.push(mapping.source);
+  }
+  return { referenceFormat, sources };
 }
 
 /** 当前草稿的生效字段顺序（内置规范字段与本地自定义字段混排，受 fieldOrder 控制）。 */
@@ -348,10 +393,12 @@ export function buildChannelModelWriteInput(
   draft: ChannelModelDraft,
   constants: Record<string, unknown>,
 ): ChannelModelWriteInput {
+  const protocol = normalizeProtocolId(draft.protocol, draft.capability);
+  const requestFormats = normalizeRequestFormats(draft.executionConfig.requestFormats, protocol);
   return {
     upstreamModelKey: draft.upstreamModelKey.trim(),
     capability: draft.capability,
-    protocol: normalizeProtocolId(draft.protocol, draft.capability),
+    protocol,
     enabled: draft.enabled,
     paramSchema: cloneData(draft.paramSchema),
     videoModes:
@@ -362,6 +409,7 @@ export function buildChannelModelWriteInput(
       mappings: (draft.executionConfig.mappings ?? []).map((mapping) => normalizeMapping(mapping)),
       constants: cloneData(constants),
       refDelivery: normalizeRefDelivery(draft.executionConfig.refDelivery),
+      ...(requestFormats ? { requestFormats } : {}),
     },
   };
 }

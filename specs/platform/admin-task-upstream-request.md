@@ -49,7 +49,7 @@
      - `attempt_index`：本次尝试在当次执行快照中的序号，取 `snapshot.attempts` 当前尝试的 `index`（从 0 起，与执行日志 `attemptIndex` 对齐）。
      - `method`：`"POST"`。
      - `url`：经规则 4 脱敏后的实际请求端点 URL。
-     - `body`：实际发送请求体经规则 4 脱敏与截断后的 JSON 值（保留对象 / 数组结构，存为结构化 JSON，不存字符串化原文）。
+     - `body`：实际发送请求体经规则 4 脱敏与截断后的 JSON 值（保留对象 / 数组结构，存为结构化 JSON，不存字符串化原文）；multipart 提交的 `{ "parts": [...] }` 表示见 [admin-channels-multipart-request.md](admin-channels-multipart-request.md) 规则 6「上游请求记录」。
      - `created_at`：记录入库时间（内部字段，本 Spec 接口不返回）。
    - 不记录请求头、响应、凭据、渠道内部 id / 线路 id、代理 URL 或快照原文。
    - 同一任务每次尝试恰有一行，按 `attempt_index` 升序对应「第 N 次尝试」；同一任务存在多条记录时全部保留并展示。
@@ -71,7 +71,7 @@
      - Base64 方式：`[storage-ref <kind> #<n>: base64 omitted]`
      - `<kind>` 为 `image | video | audio`，`<n>` 为该类参考素材在任务列表中的 1-based 序号。
      - 用户传入的外链 http(s) URL 不是能力凭据（已可在任务参考素材区查看），按原值保留；任何以 `data:` 开头的字符串（包括用户提供的 data URL 与 `constants` 中的 data URL）一律替换为 `[data-url omitted]`。
-   - 请求体敏感字段：递归遍历对象 / 数组；键名大小写不敏感并将 `-` 归一为 `_` 后，若等于 `authorization`、`proxy_authorization`、`cookie`、`set_cookie`、`token`、`secret`、`password`、`passwd`、`api_key`、`apikey`、`x_api_key`、`client_secret`、`access_token`、`refresh_token`、`id_token`、`auth_token`、`credential`、`credentials`、`session`，或以 `_api_key`、`_secret`、`_password`、`_access_token`、`_refresh_token`、`_id_token`、`_auth_token`、`_credential`、`_credentials` 结尾，其值替换为字符串 `[redacted]`（对象 / 数组整体替换）；`max_tokens` 等正常参数名不在此列，保持原值。
+   - 请求体敏感字段：递归遍历对象 / 数组；键名大小写不敏感并将 `-` 归一为 `_` 后，若等于 `authorization`、`proxy_authorization`、`cookie`、`set_cookie`、`token`、`secret`、`password`、`passwd`、`api_key`、`apikey`、`x_api_key`、`client_secret`、`access_token`、`refresh_token`、`id_token`、`auth_token`、`credential`、`credentials`、`session`，或以 `_api_key`、`_secret`、`_password`、`_access_token`、`_refresh_token`、`_id_token`、`_auth_token`、`_credential`、`_credentials` 结尾，其值替换为字符串 `[redacted]`（对象 / 数组整体替换）；`max_tokens` 等正常参数名不在此列，保持原值。multipart 文本 / 文件 Part 的值脱敏见 [admin-channels-multipart-request.md](admin-channels-multipart-request.md) 规则 6「上游请求记录」。
    - URL 脱敏：移除 userinfo（用户名 / 密码）；保留协议、主机、端口、路径与普通查询参数；查询参数名命中敏感键规则（另含 `key`、`signature`、`sig`、`credential`、`token`、`secret`、`password`）时其值替换为 `[redacted]`。若 URL 无法解析，记录占位 `[invalid-url omitted]`。
    - 体积上限：脱敏后的单个字符串值超过 4096 字符时截断为前 4096 字符并追加 `…[truncated, <N> chars omitted]`（`<N>` 为省略字符数）；序列化后的 `body` UTF-8 字节数超过 64 KiB 时，在不破坏 JSON 结构的前提下继续缩短最长字符串直至满足上限，仍超过则将 `body` 替换为 `{ "__truncated__": "request body exceeds capture limit" }`。截断仅影响诊断记录，不影响实际发送请求；完整提示词仍可在详情的提示词分区查看。
    - 脱敏与截断在写入记录表前完成；读取接口只做结构白名单投影，不二次返回未列入契约的字段。写入 / 读取日志不得打印请求体、凭据或签名 URL。

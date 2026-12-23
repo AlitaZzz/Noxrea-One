@@ -17,6 +17,7 @@ import {
   ensurePixelTable,
   type ExecutionMapping,
   hasPixelCell,
+  isFileMappingKind,
   isRefField,
   mappingFor,
   mappingKindOptionsFor,
@@ -30,7 +31,9 @@ import {
   pixelTableRatiosFor,
   pixelTableResolutions,
   protocolById,
+  type ProtocolReferenceLayout,
   removePixelCell,
+  type RequestBodyFormat,
   setPixelCell,
   VIDEO_INPUT_ROLES,
   VIDEO_MODES,
@@ -60,7 +63,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 
 import { AdminFieldError } from "../components/AdminFieldError";
-import { type ChannelModelDraft, filterMappingsForDraft } from "./channels-drafts";
+import {
+  type ChannelModelDraft,
+  draftReferenceFormat,
+  filterMappingsForDraft,
+  mappingFormatConflict,
+} from "./channels-drafts";
 import {
   canonicalFieldLabel,
   mappingKindLabel,
@@ -104,6 +112,85 @@ function contentRoleLabel(t: ReturnType<typeof useTranslation>["t"], token: stri
     (key) => contentRoleToken(key) === token,
   );
   return roleKey ? videoRoleLabel(t, roleKey) : token;
+}
+
+/** 文件类映射的目标字段：file[]（含可选单文件字段名）/ file-pair。 */
+function FileMappingTargetEditor({
+  kind,
+  label,
+  target,
+  pair,
+  singleTarget,
+  errorProps,
+  onTarget,
+  onPair,
+  onSingleTarget,
+}: {
+  kind: string;
+  label: string;
+  target: string;
+  pair: readonly string[];
+  singleTarget: string;
+  errorProps: Record<string, unknown>;
+  onTarget: (value: string) => void;
+  onPair: (index: number, value: string) => void;
+  onSingleTarget: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (kind === "file-pair") {
+    return (
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1.5">
+          <Input
+            type="text"
+            className="h-7 min-w-0 flex-1 font-mono text-xs"
+            value={pair[0] ?? ""}
+            placeholder={String(t("admin.channels.mapping.filePairFirstPlaceholder"))}
+            aria-label={`${label} ${String(t("admin.channels.mapping.filePairFirstPlaceholder"))}`}
+            autoComplete="off"
+            {...errorProps}
+            onChange={(event) => onPair(0, event.target.value.trim())}
+          />
+          <Input
+            type="text"
+            className="h-7 min-w-0 flex-1 font-mono text-xs"
+            value={pair[1] ?? ""}
+            placeholder={String(t("admin.channels.mapping.filePairSecondPlaceholder"))}
+            aria-label={`${label} ${String(t("admin.channels.mapping.filePairSecondPlaceholder"))}`}
+            autoComplete="off"
+            {...errorProps}
+            onChange={(event) => onPair(1, event.target.value.trim())}
+          />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1.5">
+      <Input
+        type="text"
+        className="h-7 font-mono text-xs"
+        value={target}
+        placeholder={String(t("admin.channels.mapping.targetPlaceholder"))}
+        aria-label={`${label} ${String(t("admin.channels.mapping.upstreamFieldSuffix"))}`}
+        autoComplete="off"
+        {...errorProps}
+        onChange={(event) => onTarget(event.target.value.trim())}
+      />
+      {kind === "file[]" ? (
+        <Input
+          type="text"
+          className="h-7 font-mono text-xs"
+          value={singleTarget}
+          placeholder={String(t("admin.channels.mapping.singleTargetPlaceholder"))}
+          aria-label={String(t("admin.channels.mapping.singleTargetAria", { label }))}
+          autoComplete="off"
+          {...errorProps}
+          onChange={(event) => onSingleTarget(event.target.value.trim())}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function Disclosure({
@@ -492,11 +579,13 @@ function ByVideoModeEditor({
   draft,
   sourceKey,
   mapping,
+  referenceFormat,
   mutate,
 }: {
   draft: ChannelModelDraft;
   sourceKey: string;
   mapping: ExecutionMapping | null | undefined;
+  referenceFormat: RequestBodyFormat;
   mutate: MutateDraft;
 }) {
   const { t } = useTranslation();
@@ -511,7 +600,9 @@ function ByVideoModeEditor({
       </FieldDescription>
     );
   }
-  const kinds = mappingKindOptionsFor("video", sourceKey, "field").filter((kind) => kind !== "byVideoMode");
+  const kinds = mappingKindOptionsFor("video", sourceKey, "field", referenceFormat).filter(
+    (kind) => kind !== "byVideoMode",
+  );
   const field = canonicalField("video", sourceKey) ?? ({ key: sourceKey } as ParamField);
 
   return (
@@ -520,16 +611,17 @@ function ByVideoModeEditor({
         const mode = videoModeByKey(modeKey);
         const modeLabel = videoModeLabelOf(t, modeKey);
         const branch = mapping?.byVideoMode?.[modeKey];
-        const kind = branch?.kind || defaultVideoBranchKind(modeKey, sourceKey);
+        const kind = branch?.kind || defaultVideoBranchKind(modeKey, sourceKey, referenceFormat);
         const kindList = kinds.includes(kind) ? kinds : [kind, ...kinds];
         const updateBranch = (update: (branch: VideoModeBranch) => void) => {
           mutate((next) => {
             const m = ensureMapping(next, sourceKey, field);
-            const b = ensureByVideoModeBranch(m, sourceKey, modeKey);
+            const b = ensureByVideoModeBranch(m, sourceKey, modeKey, referenceFormat);
             if (!Array.isArray(b.pair)) b.pair = ["", ""];
             update(b);
           });
         };
+        const branchPair = Array.isArray(branch?.pair) ? branch.pair : ["", ""];
         return (
           <div key={modeKey} className="space-y-1.5 rounded-md border bg-background px-2.5 py-2">
             <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
@@ -540,14 +632,26 @@ function ByVideoModeEditor({
             </div>
             <div className="grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_170px]">
               <div className="min-w-0">
-                {kind === "pair" ? (
+                {kind === "pair" || kind === "file-pair" ? (
                   <div className="flex items-center gap-1.5">
                     <Input
                       type="text"
-                      className="h-7 font-mono text-xs"
-                      value={branch?.pair?.[0] ?? ""}
-                      placeholder={String(t("admin.channels.mapping.pairFirstPlaceholder"))}
-                      aria-label={`${modeLabel} ${String(t("admin.channels.mapping.pairFirstPlaceholder"))}`}
+                      className="h-7 min-w-0 flex-1 font-mono text-xs"
+                      value={branchPair[0] ?? ""}
+                      placeholder={String(
+                        t(
+                          kind === "file-pair"
+                            ? "admin.channels.mapping.filePairFirstPlaceholder"
+                            : "admin.channels.mapping.pairFirstPlaceholder",
+                        ),
+                      )}
+                      aria-label={`${modeLabel} ${String(
+                        t(
+                          kind === "file-pair"
+                            ? "admin.channels.mapping.filePairFirstPlaceholder"
+                            : "admin.channels.mapping.pairFirstPlaceholder",
+                        ),
+                      )}`}
                       autoComplete="off"
                       onChange={(event) =>
                         updateBranch((b) => {
@@ -557,10 +661,22 @@ function ByVideoModeEditor({
                     />
                     <Input
                       type="text"
-                      className="h-7 font-mono text-xs"
-                      value={branch?.pair?.[1] ?? ""}
-                      placeholder={String(t("admin.channels.mapping.pairSecondPlaceholder"))}
-                      aria-label={`${modeLabel} ${String(t("admin.channels.mapping.pairSecondPlaceholder"))}`}
+                      className="h-7 min-w-0 flex-1 font-mono text-xs"
+                      value={branchPair[1] ?? ""}
+                      placeholder={String(
+                        t(
+                          kind === "file-pair"
+                            ? "admin.channels.mapping.filePairSecondPlaceholder"
+                            : "admin.channels.mapping.pairSecondPlaceholder",
+                        ),
+                      )}
+                      aria-label={`${modeLabel} ${String(
+                        t(
+                          kind === "file-pair"
+                            ? "admin.channels.mapping.filePairSecondPlaceholder"
+                            : "admin.channels.mapping.pairSecondPlaceholder",
+                        ),
+                      )}`}
                       autoComplete="off"
                       onChange={(event) =>
                         updateBranch((b) => {
@@ -570,19 +686,42 @@ function ByVideoModeEditor({
                     />
                   </div>
                 ) : (
-                  <Input
-                    type="text"
-                    className="h-7 font-mono text-xs"
-                    value={branch?.target ?? ""}
-                    placeholder={String(t("admin.channels.mapping.targetPlaceholder"))}
-                    aria-label={`${modeLabel} ${String(t("admin.channels.mapping.upstreamFieldSuffix"))}`}
-                    autoComplete="off"
-                    onChange={(event) =>
-                      updateBranch((b) => {
-                        b.target = event.target.value.trim();
-                      })
-                    }
-                  />
+                  <div className="space-y-1.5">
+                    <Input
+                      type="text"
+                      className="h-7 font-mono text-xs"
+                      value={branch?.target ?? ""}
+                      placeholder={String(t("admin.channels.mapping.targetPlaceholder"))}
+                      aria-label={`${modeLabel} ${String(t("admin.channels.mapping.upstreamFieldSuffix"))}`}
+                      autoComplete="off"
+                      onChange={(event) =>
+                        updateBranch((b) => {
+                          b.target = event.target.value.trim();
+                        })
+                      }
+                    />
+                    {kind === "file[]" ? (
+                      <Input
+                        type="text"
+                        className="h-7 font-mono text-xs"
+                        value={branch?.singleTarget ?? ""}
+                        placeholder={String(t("admin.channels.mapping.singleTargetPlaceholder"))}
+                        aria-label={`${modeLabel} ${String(
+                          t("admin.channels.mapping.singleTargetAria", {
+                            label: videoSourceLabelOf(t, sourceKey as VideoSourceKey),
+                          }),
+                        )}`}
+                        autoComplete="off"
+                        onChange={(event) =>
+                          updateBranch((b) => {
+                            const value = event.target.value.trim();
+                            if (value) b.singleTarget = value;
+                            else delete b.singleTarget;
+                          })
+                        }
+                      />
+                    ) : null}
+                  </div>
                 )}
               </div>
               <Select
@@ -590,6 +729,10 @@ function ByVideoModeEditor({
                 onValueChange={(value) =>
                   updateBranch((b) => {
                     b.kind = value;
+                    if (value !== "file[]") delete b.singleTarget;
+                    if (value === "file-pair" || value === "pair") {
+                      if (!Array.isArray(b.pair)) b.pair = ["", ""];
+                    }
                   })
                 }
               >
@@ -620,6 +763,8 @@ function MappingRow({
   draft,
   canonical,
   contentLayout,
+  referenceFormat,
+  referenceLayout,
   mutate,
   onMessage,
   error,
@@ -627,6 +772,8 @@ function MappingRow({
   draft: ChannelModelDraft;
   canonical: ParamField;
   contentLayout: boolean;
+  referenceFormat: RequestBodyFormat;
+  referenceLayout: ProtocolReferenceLayout;
   mutate: MutateDraft;
   onMessage: (kind: "info" | "success", text: string) => void;
   error: string | null;
@@ -726,9 +873,25 @@ function MappingRow({
     );
   }
 
-  const kind = mapping?.kind || (isRefField(canonical) ? "array" : "single");
-  const kinds = mappingKindOptionsFor(capability, canonical.key, "field");
+  const kinds = mappingKindOptionsFor(capability, canonical.key, referenceLayout, referenceFormat);
+  const defaultRefKind = kinds.find((item) => item !== "byVideoMode") ?? kinds[0] ?? "array";
+  const kind = mapping?.kind || (
+    isRefField(canonical) ? (referenceFormat === "multipart" ? defaultRefKind : "array") : "single"
+  );
   const kindList = kinds.includes(kind) ? kinds : [kind, ...kinds];
+  const ensureRowMapping = (next: ChannelModelDraft): ExecutionMapping => {
+    const existed = Boolean(mappingFor(next, canonical.key));
+    const m = ensureMapping(next, canonical.key, field);
+    if (!existed && isRefField(field) && !kinds.includes(m.kind)) {
+      m.kind = defaultRefKind;
+      if (m.kind === "byVideoMode") {
+        for (const modeKey of videoModesUsingSource(canonical.key)) {
+          ensureByVideoModeBranch(m, canonical.key, modeKey, referenceFormat);
+        }
+      }
+    }
+    return m;
+  };
   const target = mapping?.target ?? "";
   const isImageRatio = canonical.key === "ratio" && capability === "image";
   const ratioPixels = isImageRatio && mappingFor(draft, "ratio")?.sizeMode === "pixels";
@@ -737,11 +900,42 @@ function MappingRow({
   const fieldLabel = label;
 
   let targetControl: ReactNode;
-  if (kind === "pair") {
+  if (isFileMappingKind(kind)) {
+    const pair = Array.isArray(mapping?.pair) ? mapping.pair : ["", ""];
+    targetControl = (
+      <FileMappingTargetEditor
+        kind={kind}
+        label={label}
+        target={target}
+        pair={pair}
+        singleTarget={mapping?.singleTarget ?? ""}
+        errorProps={errorProps}
+        onTarget={(value) =>
+          mutate((next) => {
+            ensureRowMapping(next).target = value;
+          })
+        }
+        onPair={(index, value) =>
+          mutate((next) => {
+            const m = ensureRowMapping(next);
+            if (!Array.isArray(m.pair)) m.pair = ["", ""];
+            m.pair[index] = value;
+          })
+        }
+        onSingleTarget={(value) =>
+          mutate((next) => {
+            const m = ensureRowMapping(next);
+            if (value) m.singleTarget = value;
+            else delete m.singleTarget;
+          })
+        }
+      />
+    );
+  } else if (kind === "pair") {
     const pair = Array.isArray(mapping?.pair) ? mapping.pair : ["", ""];
     const setPair = (index: number, value: string) => {
       mutate((next) => {
-        const m = ensureMapping(next, canonical.key, field);
+        const m = ensureRowMapping(next);
         if (!Array.isArray(m.pair)) m.pair = ["", ""];
         m.pair[index] = value.trim();
       });
@@ -795,7 +989,7 @@ function MappingRow({
         onChange={(event) => {
           const value = event.target.value.trim();
           mutate((next) => {
-            ensureMapping(next, canonical.key, field).target = value;
+            ensureRowMapping(next).target = value;
           });
         }}
       />
@@ -803,17 +997,18 @@ function MappingRow({
   }
 
   const kindControl =
-    kinds.length > 1 ? (
+    kindList.length > 1 ? (
       <Select
         value={kind}
         onValueChange={(value) => {
           mutate((next) => {
-            const m = ensureMapping(next, canonical.key, field);
+            const m = ensureRowMapping(next);
             m.kind = value;
-            if (m.kind === "pair" && !Array.isArray(m.pair)) m.pair = ["", ""];
+            if ((m.kind === "pair" || m.kind === "file-pair") && !Array.isArray(m.pair)) m.pair = ["", ""];
+            if (m.kind !== "file[]") delete m.singleTarget;
             if (m.kind === "byVideoMode") {
               for (const modeKey of videoModesUsingSource(canonical.key)) {
-                ensureByVideoModeBranch(m, canonical.key, modeKey);
+                ensureByVideoModeBranch(m, canonical.key, modeKey, referenceFormat);
               }
             }
           });
@@ -915,7 +1110,13 @@ function MappingRow({
 
   const byVideoBox =
     kind === "byVideoMode" ? (
-      <ByVideoModeEditor draft={draft} sourceKey={canonical.key} mapping={mapping} mutate={mutate} />
+      <ByVideoModeEditor
+        draft={draft}
+        sourceKey={canonical.key}
+        mapping={mapping}
+        referenceFormat={referenceFormat}
+        mutate={mutate}
+      />
     ) : null;
 
   return (
@@ -971,7 +1172,24 @@ export function ChannelMappingEditor({
   const { t } = useTranslation();
 
   const protocol = protocolById(draft.protocol) ?? protocolById(defaultProtocolForCapability(draft.capability));
-  const contentLayout = draft.capability === "video" && protocol?.referenceLayout === "content";
+  const referenceLayout: ProtocolReferenceLayout = protocol?.referenceLayout ?? "field";
+  const contentLayout = draft.capability === "video" && referenceLayout === "content";
+  const referenceFormat = draftReferenceFormat(draft);
+  const conflict = mappingFormatConflict(draft);
+  const localError: string | null = conflict.sources.length
+    ? String(
+        t(
+          conflict.referenceFormat === "json"
+            ? "admin.channels.mapping.jsonFileMappingConflict"
+            : "admin.channels.mapping.multipartTextMappingConflict",
+          {
+            sources: conflict.sources
+              .map((key) => canonicalFieldLabel(t, draft.capability, key))
+              .join("、"),
+          },
+        ),
+      )
+    : null;
   const canonicalList = CANONICAL_FIELDS[draft.capability] ?? [];
   const canonicalByKey = new Map(canonicalList.map((field) => [field.key, field]));
   const effectiveSchema = materializeParamSchema(draft.capability, draft.paramSchema);
@@ -990,7 +1208,7 @@ export function ChannelMappingEditor({
       seen.add(canonical.key);
     }
   }
-  const sectionMappingError = mappingError && mappingError.source === null ? mappingError.message : null;
+  const sectionMappingError = localError ?? (mappingError && mappingError.source === null ? mappingError.message : null);
   const copyTargets = channelModels.filter(
     (cm) => cm.id !== draft.id && cm.capability === draft.capability && cm.protocol === draft.protocol,
   );
@@ -1110,9 +1328,19 @@ export function ChannelMappingEditor({
                   draft={draft}
                   canonical={field}
                   contentLayout={contentLayout}
+                  referenceFormat={referenceFormat}
+                  referenceLayout={referenceLayout}
                   mutate={mutate}
                   onMessage={onMessage}
-                  error={mappingError?.source === field.key ? mappingError.message : null}
+                  error={
+                    localError
+                      ? conflict.sources.includes(field.key)
+                        ? localError
+                        : null
+                      : mappingError?.source === field.key
+                        ? mappingError.message
+                        : null
+                  }
                 />
               ))}
             </div>

@@ -9,7 +9,9 @@ import { describe, expect, it } from "vitest";
 import {
   addCustomParamField,
   channelModelDraftOf,
+  draftReferenceFormat,
   filterMappingsForDraft,
+  mappingFormatConflict,
   moveSchemaField,
   moveSchemaFieldBy,
   removeCustomParamField,
@@ -302,5 +304,53 @@ describe("渠道模型本地自定义参数草稿", () => {
     expect(filtered.some((mapping) => mapping.source === "enableCache")).toBe(false);
     expect(filtered.some((mapping) => mapping.source === "ratio")).toBe(true);
     expect(filtered.every((mapping) => mapping.source !== "outputFormat")).toBe(true);
+  });
+
+  it("引用端点格式取 image.edits 配置与 requestFormats，映射冲突按端点格式双向判定", () => {
+    const template = buildExecutionTemplate("openai-image", "image", "flux-pro");
+    const multipartConfig = { ...template, requestFormats: { "image.edits": "multipart" as const } };
+    const openDraft = channelModelDraftOf(channelModelRecord({ executionConfig: multipartConfig }));
+    expect(draftReferenceFormat(openDraft)).toBe("multipart");
+    expect(mappingFormatConflict(openDraft)).toEqual({ referenceFormat: "multipart", sources: ["refImages"] });
+
+    // refImages 字段未开放时引用端点格式仍由 image.edits 配置决定
+    const schema = defaultChannelSchema("image", "flux-pro");
+    const closedDraft = channelModelDraftOf(channelModelRecord({
+      executionConfig: multipartConfig,
+      paramSchema: { ...schema, fields: schema.fields.filter((field) => field.key !== "refImages") },
+    }));
+    expect(draftReferenceFormat(closedDraft)).toBe("multipart");
+    expect(mappingFormatConflict(closedDraft)).toEqual({ referenceFormat: "multipart", sources: ["refImages"] });
+
+    const fileMappingDraft = channelModelDraftOf(channelModelRecord({
+      executionConfig: {
+        ...multipartConfig,
+        mappings: [{ source: "refImages", kind: "file[]", target: "image[]", singleTarget: "image" }],
+      },
+    }));
+    expect(mappingFormatConflict(fileMappingDraft)).toEqual({ referenceFormat: "multipart", sources: [] });
+
+    const jsonDraft = channelModelDraftOf(channelModelRecord({
+      executionConfig: {
+        ...template,
+        mappings: [{ source: "refImages", kind: "file[]", target: "image[]", singleTarget: "image" }],
+      },
+    }));
+    expect(draftReferenceFormat(jsonDraft)).toBe("json");
+    expect(mappingFormatConflict(jsonDraft)).toEqual({ referenceFormat: "json", sources: ["refImages"] });
+
+    const malformedBranchDraft = channelModelDraftOf(channelModelRecord({
+      executionConfig: {
+        ...multipartConfig,
+        mappings: [{
+          source: "refImages",
+          kind: "byVideoMode",
+          target: "",
+          byVideoMode: { broken: null },
+        } as never],
+      },
+    }));
+    expect(() => mappingFormatConflict(malformedBranchDraft)).not.toThrow();
+    expect(mappingFormatConflict(malformedBranchDraft)).toEqual({ referenceFormat: "multipart", sources: ["refImages"] });
   });
 });

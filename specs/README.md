@@ -95,6 +95,7 @@
 
 - [admin-audit-log-viewer.md](platform/admin-audit-log-viewer.md)：管理后台审计日志查看（Admin Audit Log Viewer）
 - [admin-channels-models.md](platform/admin-channels-models.md)：管理后台渠道与模型（Admin Channels & Models）
+- [admin-channels-multipart-request.md](platform/admin-channels-multipart-request.md)：渠道模型请求体格式与 multipart/form-data（Admin Channel Multipart Request）
 - [admin-console.md](platform/admin-console.md)：管理后台（Admin Console）
 - [admin-custom-param-fields.md](platform/admin-custom-param-fields.md)：自定义参数字段与渠道透传（Admin Custom Param Fields）
 - [admin-task-upstream-request.md](platform/admin-task-upstream-request.md)：生成任务上游请求记录（Admin Task Upstream Request）

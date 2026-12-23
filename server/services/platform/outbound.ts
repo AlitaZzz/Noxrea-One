@@ -105,11 +105,18 @@ export function buildChannelRequestHeaders(
   return headers;
 }
 
+export interface OutboundRequestBody {
+  createStream: () => ReadableStream<Uint8Array>;
+  dispose: () => Promise<void>;
+}
+
 export interface ChannelFetchInput {
   url: string;
   method: string;
   headers: Record<string, string>;
   body?: unknown;
+  /** multipart 流式请求体；与 body 互斥，重定向时按跳调用 createStream 重建 */
+  requestBody?: OutboundRequestBody;
   dispatcher?: unknown;
   scene?: HttpTimeoutScene;
   timeoutMs?: number;
@@ -164,13 +171,16 @@ export async function fetchChannel(input: ChannelFetchInput): Promise<Response> 
   let method = input.method;
   let headers = input.headers;
   let body = input.body;
+  let requestBody = input.requestBody;
 
   for (let redirects = 0; ; redirects += 1) {
     const response = await fetchWithTimeout(url, {
       method,
       headers,
       redirect: "manual",
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(requestBody && method !== "GET"
+        ? { body: requestBody.createStream(), duplex: "half" }
+        : body === undefined || method === "GET" ? {} : { body: JSON.stringify(body) }),
       ...(input.scene ? { scene: input.scene } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
@@ -203,9 +213,13 @@ export async function fetchChannel(input: ChannelFetchInput): Promise<Response> 
     const upperMethod = method.toUpperCase();
     const toGet = ((response.status === 301 || response.status === 302) && upperMethod === "POST")
       || (response.status === 303 && upperMethod !== "GET" && upperMethod !== "HEAD");
+    if (toGet && requestBody) {
+      await requestBody.dispose();
+    }
     if (toGet) {
       method = "GET";
       body = undefined;
+      requestBody = undefined;
       headers = stripHeaders(headers, REQUEST_BODY_HEADERS);
     }
     url = nextUrlString;

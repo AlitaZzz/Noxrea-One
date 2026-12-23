@@ -2,6 +2,7 @@
 
 import {
   defaultProtocolForCapability,
+  endpointBodyFormat,
   MODEL_CAPABILITIES,
   normalizeRefDelivery,
   protocolById,
@@ -25,7 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 import { AdminFieldError } from "../components/AdminFieldError";
-import type { ChannelModelDraft } from "./channels-drafts";
+import { type ChannelModelDraft, draftReferenceFormat } from "./channels-drafts";
 import {
   capabilityLabel,
   protocolEndpointHintOf,
@@ -100,39 +101,84 @@ function ProtocolEndpointsEditor({
         const endpointError =
           error?.kind === "endpoint" && error.endpointKey === endpoint.key ? error.message : null;
         const endpointErrorId = `cm-endpoint-${endpoint.key}-error`;
+        const format = endpointBodyFormat(draft.executionConfig, endpoint.key);
+        const overridden = draft.executionConfig.requestFormats?.[endpoint.key] === "multipart";
         return (
           <Field key={endpoint.key} className="min-w-0 gap-1.5">
             <FieldLabel htmlFor={`cm-endpoint-${endpoint.key}`} className="text-xs font-medium">
               {epLabel}{" "}
               <span className="font-mono text-[10px] font-normal text-muted-foreground">{endpoint.key}</span>
             </FieldLabel>
-            <Input
-              id={`cm-endpoint-${endpoint.key}`}
-              type="text"
-              className="h-8 font-mono text-xs"
-              value={draft.executionConfig.endpoints?.[endpoint.key] ?? ""}
-              placeholder={
-                endpoint.fill
-                  ? "/path"
-                  : String(t("admin.channels.mapping.advanced.endpointDefaultPlaceholder", { path: endpoint.default }))
-              }
-              autoComplete="off"
-              aria-invalid={endpointError ? true : undefined}
-              aria-describedby={endpointError ? endpointErrorId : undefined}
-              onChange={(event) => {
-                const value = event.target.value.trim();
-                mutate((prev) => {
-                  const next = {
+            <div className="flex min-w-0 items-center gap-2">
+              <Input
+                id={`cm-endpoint-${endpoint.key}`}
+                type="text"
+                className="h-8 min-w-0 flex-1 font-mono text-xs"
+                value={draft.executionConfig.endpoints?.[endpoint.key] ?? ""}
+                placeholder={
+                  endpoint.fill
+                    ? "/path"
+                    : String(t("admin.channels.mapping.advanced.endpointDefaultPlaceholder", { path: endpoint.default }))
+                }
+                autoComplete="off"
+                aria-invalid={endpointError ? true : undefined}
+                aria-describedby={endpointError ? endpointErrorId : undefined}
+                onChange={(event) => {
+                  const value = event.target.value.trim();
+                  mutate((prev) => ({
                     ...prev,
                     executionConfig: {
                       ...prev.executionConfig,
                       endpoints: { ...(prev.executionConfig.endpoints ?? {}), [endpoint.key]: value },
                     },
-                  };
-                  return next;
-                });
-              }}
-            />
+                  }));
+                }}
+              />
+              {endpoint.allowMultipart ? (
+                <>
+                  <Select
+                    value={format}
+                    onValueChange={(value) =>
+                      mutate((prev) => {
+                        const nextFormats = { ...(prev.executionConfig.requestFormats ?? {}) };
+                        if (value === "multipart") nextFormats[endpoint.key] = "multipart";
+                        else delete nextFormats[endpoint.key];
+                        return {
+                          ...prev,
+                          executionConfig: {
+                            ...prev.executionConfig,
+                            requestFormats: Object.keys(nextFormats).length ? nextFormats : undefined,
+                          },
+                        };
+                      })
+                    }
+                  >
+                    <SelectTrigger
+                      id={`cm-endpoint-format-${endpoint.key}`}
+                      size="sm"
+                      className="h-8 w-auto shrink-0 gap-1 text-xs"
+                      aria-label={String(t("admin.channels.mapping.advanced.requestFormatAria", { endpoint: epLabel }))}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="json">
+                        {t("admin.channels.mapping.advanced.requestFormatJson")}
+                      </SelectItem>
+                      <SelectItem value="multipart">
+                        {t("admin.channels.mapping.advanced.requestFormatMultipart")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Badge variant="outline" className="shrink-0 font-normal text-[10px]">
+                    {format === "multipart" ? "multipart" : "JSON"} ·{" "}
+                    {overridden
+                      ? t("admin.channels.mapping.advanced.requestFormatOverridden")
+                      : t("admin.channels.mapping.advanced.requestFormatDefault")}
+                  </Badge>
+                </>
+              ) : null}
+            </div>
             <AdminFieldError id={endpointErrorId} message={endpointError} />
             {epHint ? <FieldDescription className="text-xs leading-relaxed">{epHint}</FieldDescription> : null}
           </Field>
@@ -169,6 +215,10 @@ export function ChannelBasicTab({
   const systemShort = refDeliveryShortLabel(t, systemRefDelivery);
   const endpointsError = advancedError?.kind === "endpoints" ? advancedError.message : null;
   const constantsError = advancedError?.kind === "constants" ? advancedError.message : null;
+  const hasMultipartEndpoint = Boolean(protocol?.endpoints.some((endpoint) => endpoint.allowMultipart));
+  const referenceFormat = draftReferenceFormat(draft);
+  const showRefDeliveryMultipartHint =
+    referenceFormat === "multipart" && protocol?.referenceLayout === "field";
 
   return (
     <div className="space-y-4">
@@ -359,6 +409,11 @@ export function ChannelBasicTab({
               ))}
             </div>
             <AdminFieldError id="cm-ref-delivery-section-error" message={refDeliveryError} />
+            {showRefDeliveryMultipartHint ? (
+              <FieldDescription className="text-xs leading-relaxed">
+                {t("admin.channels.mapping.advanced.refDeliveryMultipartHint")}
+              </FieldDescription>
+            ) : null}
             <FieldDescription className="text-xs leading-relaxed">
               {t("admin.channels.mapping.refDelivery.hint", { current: systemShort })}
             </FieldDescription>
@@ -386,6 +441,11 @@ export function ChannelBasicTab({
             <CardContent className="space-y-4 border-t px-4 py-4">
               {protocolExecutionHintOf(t, protocol) ? (
                 <InfoNote>{protocolExecutionHintOf(t, protocol)}</InfoNote>
+              ) : null}
+              {hasMultipartEndpoint ? (
+                <FieldDescription className="text-xs leading-relaxed">
+                  {t("admin.channels.mapping.advanced.requestFormatHint")}
+                </FieldDescription>
               ) : null}
               <div className="grid gap-4 sm:grid-cols-2">
                 {protocol ? (

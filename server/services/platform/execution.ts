@@ -5,14 +5,18 @@
  * refDelivery）→ 构建上游请求 → SSRF 校验 → 提交闸门（所有权 + not_sent→in_flight）
  * → 发送请求 → 同步结果 / 异步受理 / 明确拒绝换路 / 结果不确定失败。
  */
+import { randomBytes } from "node:crypto";
+
 import {
   channelById,
   channelModelById,
   userAvailableRoutesOfOption,
+  multipartFileSources,
   type ChannelCapability,
   type ExecutionRouteRecord,
   type ModelOptionRecord,
   type PublicModelRecord,
+  type RefSourceKey,
 } from "@leosa/shared/channels";
 import { getSetting } from "@server/core/settings";
 import { secondsToMs } from "@server/core/duration";
@@ -56,6 +60,7 @@ import {
   readChatTaskResponse,
   type ResolvedTaskReferences,
 } from "./protocols";
+import { createMultipartRequestBody, openMultipartFileHandle, type MultipartFileHandle } from "./multipart";
 import { recordRouteCooldown, isRouteCooling, isCooldownStatus } from "./cooldown";
 import { selectRouteForOption } from "./scheduler";
 import {
@@ -298,14 +303,29 @@ function markPendingAttemptSkipped(snapshot: ExecutionSnapshot): ExecutionSnapsh
   return withAttemptOutcome(snapshot, last.index, "failed");
 }
 
+const MULTIPART_BOUNDARY_BYTES = 24;
+
+function newMultipartBoundary(): string {
+  return `----Noxrea${randomBytes(MULTIPART_BOUNDARY_BYTES).toString("hex")}`;
+}
+
+async function disposeMultipartHandles(handles: ReadonlyMap<string, MultipartFileHandle>): Promise<void> {
+  if (handles.size === 0) return;
+  await Promise.all([...handles.values()].map((handle) => handle.dispose()));
+}
+
 async function resolveSnapshotReferences(
   snapshot: ExecutionSnapshot,
   task: HydratedGenerationTask,
+  rawRefs?: Record<RefSourceKey, readonly string[]>,
 ): Promise<ResolvedTaskReferences> {
+  const imagesInput = rawRefs?.refImages ? [...rawRefs.refImages] : task.refImages;
+  const videosInput = rawRefs?.refVideos ? [...rawRefs.refVideos] : task.refVideos;
+  const audiosInput = rawRefs?.refAudios ? [...rawRefs.refAudios] : task.refAudios;
   try {
-    const images = await resolveRefImages(task.refImages, snapshot.refDelivery.image);
-    const videos = await resolveRefVideo(task.refVideos, snapshot.refDelivery.video);
-    const audios = await resolveRefAudio(task.refAudios, snapshot.refDelivery.audio);
+    const images = await resolveRefImages(imagesInput, snapshot.refDelivery.image);
+    const videos = await resolveRefVideo(videosInput, snapshot.refDelivery.video);
+    const audios = await resolveRefAudio(audiosInput, snapshot.refDelivery.audio);
     return { images, videos, audios };
   } catch (err: unknown) {
     if (err instanceof GenerationFailureError) throw err;
@@ -622,10 +642,38 @@ async function runAttempt(
 ): Promise<AttemptAction> {
   if (signal.aborted) return abortAttempt(task, "attempt_aborted");
 
-  // 1. 解析参考素材（按快照 refDelivery；失败不切换后备）
+  const hasRefImages = task.refImages.length > 0;
+  const fileSources = multipartFileSources(
+    snapshot.protocol,
+    snapshot.capability,
+    snapshot.executionConfig,
+    hasRefImages,
+    snapshot.videoMode,
+  );
+  const fileRefs: Record<RefSourceKey, readonly string[]> = {
+    refImages: task.refImages,
+    refVideos: task.refVideos,
+    refAudios: task.refAudios,
+  };
+
+  // 1. 解析参考素材（文件类不按 refDelivery 解析；失败不切换后备）
   let refs: ResolvedTaskReferences;
   try {
-    refs = await resolveSnapshotReferences(snapshot, task);
+    if (fileSources.size > 0) {
+      const textRefs: Record<RefSourceKey, readonly string[]> = {
+        refImages: fileSources.has("refImages") ? [] : task.refImages,
+        refVideos: fileSources.has("refVideos") ? [] : task.refVideos,
+        refAudios: fileSources.has("refAudios") ? [] : task.refAudios,
+      };
+      refs = await resolveSnapshotReferences(snapshot, task, textRefs);
+      // 文件类素材在源数组中保留原始长度与下标占位，Part 计划索引直接对应原始素材
+      const targetKey = { refImages: "images", refVideos: "videos", refAudios: "audios" } as const;
+      for (const source of fileSources) {
+        refs[targetKey[source]] = fileRefs[source].map(() => "");
+      }
+    } else {
+      refs = await resolveSnapshotReferences(snapshot, task);
+    }
   } catch (err: unknown) {
     if (signal.aborted) return abortAttempt(task, "reference_aborted");
     if (err instanceof GenerationFailureError) {
@@ -656,14 +704,54 @@ async function runAttempt(
   }
   if (signal.aborted) return abortAttempt(task, "request_build_aborted");
 
-  // 3. 出站准备（SSRF 校验与代理 dispatcher 均在闸门前完成）
-  const headers = buildChannelRequestHeaders(snapshot.channel);
+  // 端点有效格式为 multipart 即走 multipart，即使没有文件类映射（文本类映射按文本 Part 发送）
+  const multipart = request.format === "multipart";
+
+  // 3. 按实际 Part 计划在提交闸门前按顺序打开文件类引用（未进入计划的素材不预检、不打开）
+  const fileHandles = new Map<string, MultipartFileHandle>();
+  if (multipart) {
+    try {
+      for (const part of request.parts) {
+        if (part.type !== "file") continue;
+        const key = `${part.source}:${part.index}`;
+        if (fileHandles.has(key)) continue;
+        if (signal.aborted) break;
+        const rawValue: unknown = fileRefs[part.source][part.index];
+        if (typeof rawValue !== "string") throw new Error("Missing multipart file reference");
+        const handle = await openMultipartFileHandle(part.source, part.index, rawValue, { signal });
+        fileHandles.set(key, handle);
+      }
+    } catch (err: unknown) {
+      await disposeMultipartHandles(fileHandles);
+      if (signal.aborted) return abortAttempt(task, "reference_aborted");
+      if (err instanceof GenerationFailureError) {
+        await failTask(task, err.message, err.errorCode, "reference_unavailable");
+      } else {
+        await failTask(task, "参考素材读取失败", "generation.reference_unavailable", "reference_unavailable");
+      }
+      return { kind: "done" };
+    }
+    if (signal.aborted) {
+      await disposeMultipartHandles(fileHandles);
+      return abortAttempt(task, "reference_aborted");
+    }
+  }
+
+  // 4. 出站准备（SSRF 校验与代理 dispatcher 均在闸门前完成）
+  const contentType = multipart
+    ? `multipart/form-data; boundary=${newMultipartBoundary()}`
+    : "application/json";
+  const headers = buildChannelRequestHeaders(snapshot.channel, { extra: { "Content-Type": contentType } });
   let dispatcher: ReturnType<typeof createChannelDispatcher>;
   try {
     await validateChannelTarget(request.url);
-    if (signal.aborted) return abortAttempt(task, "outbound_validate_aborted");
+    if (signal.aborted) {
+      await disposeMultipartHandles(fileHandles);
+      return abortAttempt(task, "outbound_validate_aborted");
+    }
     dispatcher = createChannelDispatcher(snapshot.channel.proxyUrl);
   } catch (err: unknown) {
+    await disposeMultipartHandles(fileHandles);
     if (signal.aborted) return abortAttempt(task, "outbound_validate_aborted");
     if (err instanceof OutboundError && err.code === "ssrf_blocked") {
       await failTask(task, "上游地址被 SSRF 防护拦截", "generation.ssrf_blocked", "ssrf_blocked");
@@ -673,11 +761,12 @@ async function runAttempt(
     return { kind: "done" };
   }
   if (signal.aborted) {
+    await disposeMultipartHandles(fileHandles);
     await dispatcher.close();
     return abortAttempt(task, "outbound_prepare_aborted");
   }
 
-  // 4. 提交闸门：紧贴 fetch 之前，之后不再有异步前置调用。
+  // 5. 提交闸门：紧贴 fetch 之前，之后不再有异步前置调用。
   // 请求记录在事务前构造（脱敏纯函数不抛错），并与闸门更新同事务写入。
   const attemptIndex = snapshot.attempts[snapshot.attempts.length - 1]?.index ?? 0;
   const logCaptureError = (error: unknown): void => {
@@ -695,7 +784,7 @@ async function runAttempt(
       attemptIndex,
       method: UPSTREAM_SUBMIT_METHOD,
       url: request.url,
-      body: request.body,
+      body: multipart ? request.parts : request.body,
       taskRefs: {
         images: task.refImages,
         videos: task.refVideos,
@@ -707,6 +796,21 @@ async function runAttempt(
         audios: refs.audios,
       },
       refDelivery: snapshot.refDelivery,
+      ...(multipart
+        ? {
+          multipartFileParts: request.parts
+            .filter((part) => part.type === "file")
+            .map((part) => {
+              const handle = fileHandles.get(`${part.source}:${part.index}`);
+              return {
+                name: part.name,
+                filename: handle?.filename ?? "",
+                contentType: handle?.contentType ?? "application/octet-stream",
+                source: handle?.captureSource ?? "[data-url omitted]",
+              };
+            }),
+        }
+        : {}),
       onCaptureError: logCaptureError,
     });
   } catch (error: unknown) {
@@ -719,6 +823,7 @@ async function runAttempt(
     });
   }
   if (signal.aborted) {
+    await disposeMultipartHandles(fileHandles);
     await dispatcher.close();
     return abortAttempt(task, "submission_aborted");
   }
@@ -726,10 +831,12 @@ async function runAttempt(
   try {
     gated = await takeSubmissionGate(task.id, task.startedAt, upstreamRequest);
   } catch (err: unknown) {
+    await disposeMultipartHandles(fileHandles);
     await dispatcher.close();
     throw err;
   }
   if (!gated) {
+    await disposeMultipartHandles(fileHandles);
     await dispatcher.close();
     logEvent("executor", { stage: "submission_gate_rejected", taskId: task.id });
     return { kind: "done" };
@@ -747,49 +854,58 @@ async function runAttempt(
         errorName: err instanceof Error ? err.name : "unknown",
       });
     }
+    await disposeMultipartHandles(fileHandles);
     await dispatcher.close();
     return abortAttempt(task, released ? "submission_aborted_unsent" : "submission_abort_release_lost");
   }
 
-  let response: Response;
+  let requestBody: ReturnType<typeof createMultipartRequestBody> | null = null;
   try {
-    response = await fetchChannel({
-      url: request.url,
-      method: UPSTREAM_SUBMIT_METHOD,
-      headers,
-      body: request.body,
-      dispatcher: dispatcher.dispatcher,
-      timeoutMs: getWorkerApiTimeout(),
-      signal,
-    });
-  } catch (err: unknown) {
-    await dispatcher.close();
-    const name = err instanceof Error ? err.name : "unknown";
-    logEvent("executor", {
-      level: "warn",
-      stage: "submit_fetch_failed",
-      taskId: task.id,
-      errorName: name,
-    });
-    return failSubmissionUncertain(
-      task,
-      "上游提交结果不确定（网络异常或超时），为避免重复提交已放弃重试",
-    );
-  }
+    if (multipart) requestBody = createMultipartRequestBody(request.parts, fileHandles, contentType);
+    let response: Response;
+    try {
+      response = await fetchChannel({
+        url: request.url,
+        method: UPSTREAM_SUBMIT_METHOD,
+        headers,
+        ...(requestBody ? { requestBody } : { body: request.body }),
+        dispatcher: dispatcher.dispatcher,
+        timeoutMs: getWorkerApiTimeout(),
+        signal,
+      });
+    } catch (err: unknown) {
+      const name = err instanceof Error ? err.name : "unknown";
+      logEvent("executor", {
+        level: "warn",
+        stage: "submit_fetch_failed",
+        taskId: task.id,
+        errorName: name,
+      });
+      return failSubmissionUncertain(
+        task,
+        "上游提交结果不确定（网络异常或超时），为避免重复提交已放弃重试",
+      );
+    }
 
-  try {
-    return await interpretResponse(task, snapshot, response);
-  } catch (err: unknown) {
-    // 响应处理期间出现意外错误：请求可能已在上游受理，按结果不确定收口
-    logEvent("executor", {
-      level: "error",
-      stage: "response_interpret_failed",
-      taskId: task.id,
-      errorName: err instanceof Error ? err.name : "unknown",
-    });
-    return failSubmissionUncertain(task, "上游提交结果不确定，为避免重复提交已放弃重试");
+    try {
+      return await interpretResponse(task, snapshot, response);
+    } catch (err: unknown) {
+      // 响应处理期间出现意外错误：请求可能已在上游受理，按结果不确定收口
+      logEvent("executor", {
+        level: "error",
+        stage: "response_interpret_failed",
+        taskId: task.id,
+        errorName: err instanceof Error ? err.name : "unknown",
+      });
+      return failSubmissionUncertain(task, "上游提交结果不确定，为避免重复提交已放弃重试");
+    }
   } finally {
-    await dispatcher.close();
+    try {
+      if (requestBody) await requestBody.dispose();
+      else await disposeMultipartHandles(fileHandles);
+    } finally {
+      await dispatcher.close();
+    }
   }
 }
 

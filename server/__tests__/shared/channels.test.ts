@@ -253,16 +253,16 @@ describe("PROTOCOL_CATALOG 与协议辅助函数", () => {
     });
     expect(bySource.refVideos?.byVideoMode).toEqual({
       omni_reference: { target: "video_urls", kind: "array" },
-      video_extend: { target: "video_url", kind: "slot:first" },
-      video_edit: { target: "video_url", kind: "slot:first" },
-      video_to_video: { target: "video_url", kind: "slot:first" },
+      video_extend: { target: "video_urls", kind: "array" },
+      video_edit: { target: "video_urls", kind: "array" },
+      video_to_video: { target: "video_urls", kind: "array" },
     });
     expect(bySource.refAudios?.byVideoMode).toEqual({ omni_reference: { target: "audio_urls", kind: "array" } });
     expect(defaultVideoBranchKind("image_to_video", "refImages")).toBe("slot:first");
     expect(defaultVideoBranchKind("first_last_frame", "refImages")).toBe("pair");
     expect(defaultVideoBranchKind("omni_reference", "refImages")).toBe("array");
     expect(defaultVideoBranchKind("omni_reference", "refVideos")).toBe("array");
-    expect(defaultVideoBranchKind("video_extend", "refVideos")).toBe("slot:first");
+    expect(defaultVideoBranchKind("video_extend", "refVideos")).toBe("array");
     expect(defaultVideoBranchKind("omni_reference", "refAudios")).toBe("array");
   });
 
@@ -1630,9 +1630,10 @@ describe("validateChannelModelFields / validateVideoModesInput", () => {
   it("映射结构：图片 / 视频素材类型限制、content[] 布局、pair 与 byVideoMode 分支", () => {
     strictEqual(mappingKindOptionsFor("image", "refImages", "field"), ["array", "array[].image_url", "slot:first"]);
     strictEqual(mappingKindOptionsFor("image", "refImages", "content"), ["array", "array[].image_url", "slot:first"]);
-    strictEqual(mappingKindOptionsFor("video", "refImages", "field"), ["array", "array[].image_url", "slot:first", "slot:last", "pair", "role:first-last", "byVideoMode"]);
+    strictEqual(mappingKindOptionsFor("video", "refImages", "field"), ["array", "array[].image_url", "slot:first", "pair", "byVideoMode"]);
     strictEqual(mappingKindOptionsFor("video", "refImages", "content"), ["content[]"]);
-    strictEqual(mappingKindOptionsFor("video", "refVideos", "field"), ["byVideoMode", "array", "array[].video_url", "slot:first", "single"]);
+    strictEqual(mappingKindOptionsFor("video", "refVideos", "field"), ["byVideoMode", "array"]);
+    strictEqual(mappingKindOptionsFor("video", "refAudios", "field"), ["byVideoMode", "array"]);
     strictEqual(mappingKindOptionsFor("video", "refAudios", "content"), ["content[]"]);
     strictEqual(mappingKindOptionsFor("video", "ratio", "content"), ["single"]);
 
@@ -1707,6 +1708,42 @@ describe("validateChannelModelFields / validateVideoModesInput", () => {
         },
       })?.code,
       "exec.mapping_branch_invalid",
+    );
+    // JSON 映射收窄后不再接受 slot:last / role:first-last / refVideos 的 slot:first 与 single / 对象数组 / refAudios 的 single 与对象数组
+    const withMapping = (source: string, mapping: ExecutionMapping) => ({
+      ...toWrite(openaiVideo),
+      executionConfig: {
+        ...openaiVideo.executionConfig,
+        mappings: openaiVideo.executionConfig.mappings.map((m) => (m.source === source ? mapping : m)),
+      },
+    });
+    strictEqual(
+      validateChannelModelFields(withMapping("refImages", { source: "refImages", target: "end_image", kind: "slot:last" }))?.code,
+      "exec.mapping_kind_invalid",
+    );
+    strictEqual(
+      validateChannelModelFields(withMapping("refImages", { source: "refImages", target: "frames", kind: "role:first-last" }))?.code,
+      "exec.mapping_kind_invalid",
+    );
+    strictEqual(
+      validateChannelModelFields(withMapping("refVideos", { source: "refVideos", target: "video", kind: "single" }))?.code,
+      "exec.mapping_kind_invalid",
+    );
+    strictEqual(
+      validateChannelModelFields(withMapping("refVideos", { source: "refVideos", target: "video", kind: "slot:first" }))?.code,
+      "exec.mapping_kind_invalid",
+    );
+    strictEqual(
+      validateChannelModelFields(withMapping("refVideos", { source: "refVideos", target: "videos", kind: "array[].video_url" }))?.code,
+      "exec.mapping_kind_invalid",
+    );
+    strictEqual(
+      validateChannelModelFields(withMapping("refAudios", { source: "refAudios", target: "audio", kind: "single" }))?.code,
+      "exec.mapping_kind_invalid",
+    );
+    strictEqual(
+      validateChannelModelFields(withMapping("refAudios", { source: "refAudios", target: "audios", kind: "array[].audio_url" }))?.code,
+      "exec.mapping_kind_invalid",
     );
     // 顶层 pair 长度必须为 2
     strictEqual(

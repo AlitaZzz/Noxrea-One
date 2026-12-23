@@ -669,6 +669,52 @@ describe("渠道模型保存校验：本地字段、统一顺序、映射 source
       }),
     ).toBeNull();
   });
+
+  it("multipart 的 file[] singleTarget 与 file-pair 首尾帧字段名同样参与自定义 key 冲突", () => {
+    const videoBase = defaultVideoModes();
+    const videoSchema = (custom: CustomParamField[]): ParamSchema => ({
+      ...defaultChannelSchema("video", "sora-2"),
+      customFields: custom,
+    });
+    const template = buildExecutionTemplate("openai-video", "video", "sora-2");
+    const multipartConfig = (mappings: ExecutionConfig["mappings"]): ExecutionConfig => ({
+      ...template,
+      requestFormats: { "video.generations": "multipart" },
+      mappings,
+    });
+    const input = (executionConfig: ExecutionConfig): ChannelModelWriteInput => ({
+      upstreamModelKey: "sora-2",
+      capability: "video",
+      protocol: "openai-video",
+      enabled: true,
+      paramSchema: videoSchema([{ ...outputFormatField(), type: "text", options: undefined, maxLength: 10, default: "" }]),
+      videoModes: videoBase,
+      executionConfig,
+    });
+    expect(validateChannelModelFields(input(multipartConfig([
+      { source: "refImages", kind: "file[]", target: "image[]", singleTarget: "output_format" },
+    ])))).toEqual({ code: "custom_param.key_conflict", params: { key: "output_format" } });
+    expect(validateChannelModelFields(input(multipartConfig([
+      {
+        source: "refImages",
+        kind: "byVideoMode",
+        target: "",
+        byVideoMode: {
+          image_to_video: { target: "image", kind: "file[]", singleTarget: "output_format" },
+        },
+      },
+    ])))).toEqual({ code: "custom_param.key_conflict", params: { key: "output_format" } });
+    expect(validateChannelModelFields(input(multipartConfig([
+      {
+        source: "refImages",
+        kind: "byVideoMode",
+        target: "",
+        byVideoMode: {
+          first_last_frame: { target: "", kind: "file-pair", pair: ["first_frame", "output_format"] },
+        },
+      },
+    ])))).toEqual({ code: "custom_param.key_conflict", params: { key: "output_format" } });
+  });
 });
 
 // ── 规则 5：顶层原样透传、预览与映射覆盖 ──

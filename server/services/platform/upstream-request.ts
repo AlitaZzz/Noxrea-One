@@ -34,6 +34,8 @@ export interface TaskUpstreamRequestCaptureInput {
   /** 本次线路按 refDelivery 解析后的参考列表（与 taskRefs 同序等长） */
   resolvedRefs: TaskUpstreamRequestRefs;
   refDelivery: SnapshotRefDelivery;
+  /** multipart 文件 Part 的脱敏描述（按 Part 顺序与 file Part 一一对应） */
+  multipartFileParts?: Array<{ name: string; filename: string; contentType: string; source: string }>;
   onCaptureError?: (error: unknown) => void;
 }
 
@@ -323,6 +325,43 @@ export function buildFallbackUpstreamRequestRecord(
   };
 }
 
+/** multipart 请求体脱敏：文本 Part 沿用既有字符串 / 敏感键 / 截断规则，文件 Part 仅记录元数据与脱敏来源 */
+function sanitizeMultipartBody(
+  parts: unknown,
+  fileParts: Array<{ name: string; filename: string; contentType: string; source: string }>,
+  context: SanitizeContext,
+): unknown {
+  if (!Array.isArray(parts)) return { parts: [] };
+  let fileIndex = 0;
+  const out: Array<Record<string, unknown>> = [];
+  for (const part of parts) {
+    if (!isRecord(part)) continue;
+    const name = typeof part.name === "string" ? sanitizeString(truncateChars(part.name), context) : "";
+    if (part.type === "file") {
+      const meta = fileParts[fileIndex];
+      fileIndex += 1;
+      if (!meta) continue;
+      out.push({
+        name: isSensitiveKey(typeof part.name === "string" ? part.name : "") ? UPSTREAM_REQUEST_REDACTED : name,
+        type: "file",
+        filename: truncateChars(meta.filename),
+        contentType: truncateChars(meta.contentType),
+        source: sanitizeString(meta.source, context),
+      });
+    } else if (part.type === "text") {
+      const value = part.value === undefined || part.value === null
+        ? ""
+        : sanitizeValue(String(part.value), typeof part.name === "string" ? part.name : null, context);
+      out.push({
+        name: isSensitiveKey(typeof part.name === "string" ? part.name : "") ? UPSTREAM_REQUEST_REDACTED : name,
+        type: "text",
+        value,
+      });
+    }
+  }
+  return { parts: out };
+}
+
 /**
  * 构造写入 `generation_task_upstream_requests` 的脱敏记录。
  * 纯函数且不抛错：任何异常（含回调失败）都回退为安全占位记录。
@@ -336,7 +375,9 @@ export function buildTaskUpstreamRequestRecord(
       placeholders,
       placeholderByResolved: new Map(placeholders.map((item) => [item.resolved, item.placeholder])),
     };
-    const sanitizedBody = sanitizeValue(input.body, null, context);
+    const sanitizedBody = input.multipartFileParts
+      ? sanitizeMultipartBody(input.body, input.multipartFileParts, context)
+      : sanitizeValue(input.body, null, context);
     return {
       attemptIndex: input.attemptIndex,
       method: input.method,

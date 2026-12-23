@@ -10,6 +10,7 @@ import {
   isChannelCapability,
   normalizeMapping,
   normalizeRefDelivery,
+  normalizeRequestFormats,
   normalizeTags,
   normalizeVideoModes,
   parseCustomParamField,
@@ -148,12 +149,14 @@ export function parseExecutionConfig(
     const mappings = Array.isArray(parsed.mappings)
       ? (parsed.mappings as ExecutionMapping[]).map((mapping) => normalizeMapping(mapping))
       : [];
+    const requestFormats = normalizeRequestFormats(parsed.requestFormats, protocol);
     return {
       version: 1,
       endpoints: isRecord(parsed.endpoints) ? stringRecord(parsed.endpoints) : {},
       mappings,
       constants: isRecord(parsed.constants) ? cloneData(parsed.constants) : {},
       refDelivery: normalizeRefDelivery(parsed.refDelivery),
+      ...(requestFormats ? { requestFormats } : {}),
     };
   }
   return buildExecutionTemplate(protocol, capability, upstreamModelKey);

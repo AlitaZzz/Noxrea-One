@@ -91,6 +91,8 @@ describe("buildTaskUpstreamRequest", () => {
       url: "https://api.test/v1/images/generations",
       endpointKey: "image.generations",
       capability: "image",
+      format: "json",
+      parts: [],
       body: {
         model: "img-model",
         prompt: "a cat",

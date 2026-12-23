@@ -43,6 +43,7 @@ import {
   buildChannelModelWriteInput,
   type ChannelModelDraft,
   channelModelDraftOf,
+  mappingFormatConflict,
   parseConstantsText,
   refreshAfterWriteConflict,
   replaceSchemaForCapability,
@@ -304,6 +305,9 @@ export function ChannelModelSheet({
     if (code === "exec.ref_delivery_invalid") {
       return { scope: "refDelivery", message };
     }
+    if (code === "exec.request_formats_invalid") {
+      return { scope: "advanced", kind: "endpoints", message };
+    }
     if (code === "exec.size_table_empty" || code === "exec.size_cell_invalid") {
       const hasRatio = (CANONICAL_FIELDS[draft.capability] ?? []).some((field) => field.key === "ratio");
       return { scope: "mapping", source: hasRatio ? "ratio" : null, message };
@@ -394,6 +398,26 @@ export function ChannelModelSheet({
   const handleSave = async () => {
     if (saving) return;
     const current = draft;
+    const conflict = mappingFormatConflict(current);
+    if (conflict.sources.length) {
+      failField({
+        scope: "mapping",
+        source: conflict.sources[0]!,
+        message: String(
+          t(
+            conflict.referenceFormat === "json"
+              ? "admin.channels.mapping.jsonFileMappingConflict"
+              : "admin.channels.mapping.multipartTextMappingConflict",
+            {
+              sources: conflict.sources
+                .map((source) => canonicalFieldLabel(t, current.capability, source))
+                .join("、"),
+            },
+          ),
+        ),
+      });
+      return;
+    }
     const key = current.upstreamModelKey.trim();
     if (!key) {
       failField({

@@ -3345,6 +3345,12 @@
         "kindAria": "映射结构",
         "pairFirstPlaceholder": "首帧字段",
         "pairSecondPlaceholder": "尾帧字段",
+        "singleTargetPlaceholder": "单文件字段名（可选），如 image",
+        "singleTargetAria": "{{label}} 单文件字段名",
+        "filePairFirstPlaceholder": "首帧文件字段",
+        "filePairSecondPlaceholder": "尾帧文件字段",
+        "jsonFileMappingConflict": "参考素材端点当前为 JSON，不能使用文件类映射：{{sources}}；请先将请求体格式切换为 multipart/form-data",
+        "multipartTextMappingConflict": "参考素材端点当前为 multipart/form-data，参考素材只能使用文件类映射：{{sources}}；请将映射结构改为文件数组或首尾帧两文件 Part",
         "byVideoMode": {
           "static": "按视频模式分别配置（下方）",
           "noModes": "当前开放的视频模式均未使用{{label}}，无需配置按模式映射。"
@@ -3379,7 +3385,14 @@
           "title": "高级配置（端点覆盖 / 固定上游字段）",
           "endpointDefaultPlaceholder": "留空使用协议默认 {{path}}",
           "constantsLabel": "固定上游字段（JSON 对象）",
-          "constantsHint": "每次请求都会合并进请求体顶层的固定字段，例如 {\"response_format\":\"url\"}；不随前台参数变化。"
+          "constantsHint": "每次请求都会合并进请求体顶层的固定字段，例如 {\"response_format\":\"url\"}；不随前台参数变化。multipart 请求下按文本 Part 发送。",
+          "requestFormatAria": "{{endpoint}} 的请求体格式",
+          "requestFormatJson": "JSON（application/json）",
+          "requestFormatMultipart": "multipart/form-data",
+          "requestFormatDefault": "协议默认",
+          "requestFormatOverridden": "已覆盖",
+          "requestFormatHint": "请求体格式按端点设置：JSON 使用 application/json；multipart/form-data 下普通字段与固定字段写入文本 Part，参考素材映射只支持文件类结构并以二进制文件 Part 流式发送。",
+          "refDeliveryMultipartHint": "文件类参考素材映射作为 multipart 文件 Part 直传，不参与这里的 URL / Base64 设置。"
         },
         "preview": {
           "title": "按当前配置生成的样例请求",
@@ -3409,15 +3422,13 @@
           "single": "单值",
           "array": "数组（URL 列表）",
           "imageUrl": "对象数组 · image_url",
-          "videoUrl": "对象数组 · video_url",
-          "audioUrl": "对象数组 · audio_url",
           "slotFirst": "取第一项（首帧）",
-          "slotLast": "取最后一项（尾帧）",
           "pair": "首尾帧两字段",
-          "roleFirstLast": "首尾帧带角色",
           "byVideoMode": "按视频模式分派",
           "content": "content[] 项式",
-          "imageSlotFirst": "单张图片（取第一张）"
+          "imageSlotFirst": "单张图片（取第一张）",
+          "fileArray": "文件数组（重复字段）",
+          "filePair": "首尾帧两文件 Part"
         },
         "customParamsInfo": "自定义参数按字段名原样透传到上游请求体顶层，无需映射配置。"
       },
@@ -3556,7 +3567,18 @@
         "refDelivery": "参考素材发送",
         "sample": "{{name}} 请求样例",
         "sampleWithMode": "{{name}} · {{label}} 请求样例",
-        "warningsTitle": "请求预览提示"
+        "warningsTitle": "请求预览提示",
+        "multipartFormatBadge": "multipart/form-data",
+        "multipartTitle": "multipart/form-data 请求体清单",
+        "multipartPartCounts": "文本 Part {{text}} 个 · 文件 Part {{file}} 个",
+        "multipartColumnName": "Part 名",
+        "multipartColumnType": "类型",
+        "multipartColumnValue": "值 / 样例文件",
+        "multipartTextType": "文本",
+        "multipartFileType": "文件",
+        "multipartFileValue": "{{filename}} · {{contentType}} · {{sizeLabel}} · 来源 {{source}}",
+        "multipartSampleStructure": "样例报文结构",
+        "multipartBinaryPlaceholder": "<二进制流 · {{filename}} · {{contentType}} · 来源 {{source}}>"
       },
       "videoModes": {
         "plannedBadge": "规划中",
@@ -3979,6 +4001,7 @@
         "exec_mapping_value_map_invalid": "「{{source}}」的上游取值映射无效",
         "exec_mappings_invalid": "参数映射格式无效",
         "exec_ref_delivery_invalid": "参考素材发送方式配置无效",
+        "exec_request_formats_invalid": "端点请求体格式配置无效",
         "exec_size_cell_invalid": "像素尺寸 {{cell}} 的宽高需为 1–16384 的整数",
         "exec_size_table_empty": "像素尺寸对照至少需要配置一个比例并填写宽高",
         "headers_format": "自定义请求头必须是 JSON 数组，每项包含 name 与 value 字符串",

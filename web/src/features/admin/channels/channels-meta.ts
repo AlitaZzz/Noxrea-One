@@ -100,14 +100,12 @@ const MAPPING_KIND_I18N: Record<string, string> = {
   single: "single",
   array: "array",
   "array[].image_url": "imageUrl",
-  "array[].video_url": "videoUrl",
-  "array[].audio_url": "audioUrl",
   "slot:first": "slotFirst",
-  "slot:last": "slotLast",
   pair: "pair",
-  "role:first-last": "roleFirstLast",
   byVideoMode: "byVideoMode",
   "content[]": "content",
+  "file[]": "fileArray",
+  "file-pair": "filePair",
 };
 
 /** 映射结构标签；image 能力的 refImages + slot:first 是「单张图片（取第一张）」。 */

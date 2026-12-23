@@ -331,15 +331,21 @@ export function videoModeMaxImages(videoModes: VideoModes | null | undefined, mo
   return typeof configured === "number" && Number.isInteger(configured) ? configured : mode.imageLimit.default;
 }
 
-export function defaultVideoBranchKind(modeKey: string, sourceKey: string): string {
+export function defaultVideoBranchKind(
+  modeKey: string,
+  sourceKey: string,
+  format: RequestBodyFormat = "json",
+): string {
+  if (format === "multipart") {
+    if (sourceKey === "refImages" && modeKey === "first_last_frame") return "file-pair";
+    return "file[]";
+  }
   if (sourceKey === "refImages") {
     if (modeKey === "image_to_video") return "slot:first";
     if (modeKey === "first_last_frame") return "pair";
     return "array";
   }
-  if (sourceKey === "refVideos") {
-    return modeKey === "omni_reference" ? "array" : "slot:first";
-  }
+  if (sourceKey === "refVideos") return "array";
   return "array";
 }
 
@@ -1119,6 +1125,8 @@ export interface ProtocolEndpointDefinition {
   default: string;
   fill: boolean;
   hint?: string;
+  /** 该提交端点是否允许以 multipart/form-data 发送（缺省 false） */
+  allowMultipart?: boolean;
 }
 
 export interface ProtocolDefinition {
@@ -1148,8 +1156,8 @@ export const PROTOCOL_CATALOG: readonly ProtocolDefinition[] = [
     referenceLayout: "field",
     summary: "OpenAI Images 兼容接口：无参考图调用图片生成，有参考图调用图片编辑；上游直接返回产物即同步完成，返回任务 ID 时再按异步轮询地址查询。",
     endpoints: [
-      { key: "image.generations", label: "图片生成", default: "/images/generations", fill: true },
-      { key: "image.edits", label: "图片编辑（带参考图）", default: "/images/edits", fill: true },
+      { key: "image.generations", label: "图片生成", default: "/images/generations", fill: true, allowMultipart: true },
+      { key: "image.edits", label: "图片编辑（带参考图）", default: "/images/edits", fill: true, allowMultipart: true },
       { key: "image.poll", label: "图片异步轮询（可选）", default: "/tasks/{task_id}", fill: false, hint: "仅当上游返回任务 ID 时调用；留空使用协议默认 /tasks/{task_id}。" },
     ],
   },
@@ -1163,7 +1171,7 @@ export const PROTOCOL_CATALOG: readonly ProtocolDefinition[] = [
     referenceLayout: "field",
     summary: "OpenAI Videos 兼容接口：请求体走字段映射；上游直接返回产物即同步完成，返回任务 ID 时再按异步轮询地址查询。",
     endpoints: [
-      { key: "video.generations", label: "视频生成", default: "/videos/generations", fill: true },
+      { key: "video.generations", label: "视频生成", default: "/videos/generations", fill: true, allowMultipart: true },
       { key: "video.poll", label: "视频异步轮询（可选）", default: "/tasks/{task_id}", fill: false, hint: "仅当上游返回任务 ID 时调用；留空使用协议默认 /tasks/{task_id}。" },
     ],
   },
@@ -1268,6 +1276,8 @@ export interface VideoModeBranch {
   target: string;
   kind?: string;
   pair?: string[];
+  /** 仅 file[] 分支生效：单文件 Part 名（同 ExecutionMapping.singleTarget） */
+  singleTarget?: string;
 }
 
 export interface SizeCell {
@@ -1276,6 +1286,15 @@ export interface SizeCell {
 }
 
 export type SizeTable = Record<string, Record<string, SizeCell>>;
+
+export type RequestBodyFormat = "json" | "multipart";
+/** multipart 文件 Part 的来源素材键 */
+export type RefSourceKey = "refImages" | "refVideos" | "refAudios";
+
+const FILE_MAPPING_KINDS = ["file[]", "file-pair"] as const;
+export function isFileMappingKind(kind: string | null | undefined): boolean {
+  return (FILE_MAPPING_KINDS as readonly string[]).includes(String(kind ?? ""));
+}
 
 export interface ExecutionMapping {
   source: string;
@@ -1287,6 +1306,8 @@ export interface ExecutionMapping {
   omitFalse?: boolean;
   pair?: string[];
   byVideoMode?: Record<string, VideoModeBranch>;
+  /** 仅 file[] 生效：当实际仅 1 项素材时使用的单文件 Part 名（如 image） */
+  singleTarget?: string;
 }
 
 export interface ExecutionConfig {
@@ -1295,6 +1316,8 @@ export interface ExecutionConfig {
   mappings: ExecutionMapping[];
   constants: Record<string, unknown>;
   refDelivery: RefDelivery;
+  /** 端点级请求体格式覆盖：仅允许 multipart 的端点可设为 "multipart"，缺省 / "json" 为 JSON */
+  requestFormats?: Record<string, RequestBodyFormat>;
 }
 
 function baseMapping(source: string, target: string, extra: Partial<ExecutionMapping> = {}): ExecutionMapping {
@@ -1380,9 +1403,9 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
           kind: "byVideoMode",
           byVideoMode: {
             omni_reference: { target: "video_urls", kind: "array" },
-            video_extend: { target: "video_url", kind: "slot:first" },
-            video_edit: { target: "video_url", kind: "slot:first" },
-            video_to_video: { target: "video_url", kind: "slot:first" },
+            video_extend: { target: "video_urls", kind: "array" },
+            video_edit: { target: "video_urls", kind: "array" },
+            video_to_video: { target: "video_urls", kind: "array" },
           },
         }),
         baseMapping("refAudios", "", {
@@ -1409,7 +1432,61 @@ export function normalizeMapping(mapping: ExecutionMapping): ExecutionMapping {
   if (out.source === "ratio" && !out.sizeMode) out.sizeMode = "ratio";
   if (out.sizeMode === "pixels" && (!out.sizeTable || typeof out.sizeTable !== "object" || Array.isArray(out.sizeTable))) out.sizeTable = {};
   if (out.valueMap && (typeof out.valueMap !== "object" || Array.isArray(out.valueMap))) delete out.valueMap;
+  if (out.kind === "file[]") {
+    if (typeof out.singleTarget === "string") {
+      const trimmed = out.singleTarget.trim();
+      if (trimmed) out.singleTarget = trimmed;
+      else delete out.singleTarget;
+    } else {
+      delete out.singleTarget;
+    }
+  } else {
+    delete out.singleTarget;
+  }
+  if (out.kind === "file-pair" && !Array.isArray(out.pair)) out.pair = ["", ""];
+  if (out.kind === "byVideoMode" && out.byVideoMode && typeof out.byVideoMode === "object" && !Array.isArray(out.byVideoMode)) {
+    for (const rawBranch of Object.values(out.byVideoMode as Record<string, unknown>)) {
+      if (!rawBranch || typeof rawBranch !== "object" || Array.isArray(rawBranch)) continue;
+      const branch = rawBranch as ExecutionMapping;
+      if (branch.kind === "file[]") {
+        if (typeof branch.singleTarget === "string") {
+          const trimmed = branch.singleTarget.trim();
+          if (trimmed) branch.singleTarget = trimmed;
+          else delete branch.singleTarget;
+        } else {
+          delete branch.singleTarget;
+        }
+      } else {
+        delete branch.singleTarget;
+      }
+      if (branch.kind === "file-pair" && !Array.isArray(branch.pair)) branch.pair = ["", ""];
+    }
+  }
   return out;
+}
+
+/** 仅保留当前协议允许 multipart 端点上的显式 multipart 覆盖；json 等于默认，归一化删除 */
+export function normalizeRequestFormats(
+  value: unknown,
+  protocol: string,
+): Record<string, RequestBodyFormat> | undefined {
+  const allowed = new Set(
+    (protocolById(protocol)?.endpoints ?? []).filter((ep) => ep.allowMultipart).map((ep) => ep.key),
+  );
+  const out: Record<string, RequestBodyFormat> = {};
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const [key, format] of Object.entries(value as Record<string, unknown>)) {
+      if (allowed.has(key) && format === "multipart") out[key] = "multipart";
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function endpointBodyFormat(
+  executionConfig: Pick<ExecutionConfig, "requestFormats"> | null | undefined,
+  endpointKey: string,
+): RequestBodyFormat {
+  return executionConfig?.requestFormats?.[endpointKey] === "multipart" ? "multipart" : "json";
 }
 
 export function normalizeExecutionConfig(
@@ -1422,12 +1499,14 @@ export function normalizeExecutionConfig(
   if (!config || typeof config !== "object") return base;
   const raw = config as Partial<ExecutionConfig>;
   const endpoints = raw.endpoints && typeof raw.endpoints === "object" && !Array.isArray(raw.endpoints) ? raw.endpoints : {};
+  const requestFormats = normalizeRequestFormats(raw.requestFormats, protocol);
   return {
     version: 1,
     endpoints: { ...base.endpoints, ...endpoints },
     mappings: Array.isArray(raw.mappings) ? raw.mappings.map((m) => normalizeMapping(m)) : base.mappings,
     constants: raw.constants && typeof raw.constants === "object" && !Array.isArray(raw.constants) ? cloneData(raw.constants) : {},
     refDelivery: normalizeRefDelivery(raw.refDelivery),
+    ...(requestFormats ? { requestFormats } : {}),
   };
 }
 
@@ -1845,7 +1924,10 @@ export function optionCapabilityReport(
 
 function branchHasTarget(branch: VideoModeBranch | null | undefined): boolean {
   if (!branch) return false;
-  if (branch.kind === "pair") return Array.isArray(branch.pair) && branch.pair.some(Boolean);
+  if (branch.kind === "pair" || branch.kind === "file-pair") {
+    return Array.isArray(branch.pair) && branch.pair.some(Boolean);
+  }
+  if (branch.kind === "file[]") return Boolean(branch.target) || Boolean(branch.singleTarget?.trim());
   return Boolean(branch.target);
 }
 
@@ -1855,7 +1937,8 @@ export function mappingHasTarget(m: ExecutionMapping | null | undefined): boolea
   if (m.kind === "byVideoMode") {
     return Object.values(m.byVideoMode ?? {}).some((b) => branchHasTarget(b));
   }
-  if (m.kind === "pair") return Array.isArray(m.pair) && m.pair.some(Boolean);
+  if (m.kind === "pair" || m.kind === "file-pair") return Array.isArray(m.pair) && m.pair.some(Boolean);
+  if (m.kind === "file[]") return Boolean(m.target) || Boolean(m.singleTarget?.trim());
   return Boolean(m.target);
 }
 
@@ -2043,14 +2126,19 @@ export function ensureMapping(
 }
 
 /** 取或补建 byVideoMode 的某个模式分支（按模式与素材源给出默认结构） */
-export function ensureByVideoModeBranch(mapping: ExecutionMapping, sourceKey: string, modeKey: string): VideoModeBranch {
+export function ensureByVideoModeBranch(
+  mapping: ExecutionMapping,
+  sourceKey: string,
+  modeKey: string,
+  format: RequestBodyFormat = "json",
+): VideoModeBranch {
   if (!mapping.byVideoMode) mapping.byVideoMode = {};
   if (!mapping.byVideoMode[modeKey]) {
-    const kind = defaultVideoBranchKind(modeKey, sourceKey || mapping.source);
+    const kind = defaultVideoBranchKind(modeKey, sourceKey || mapping.source, format);
     mapping.byVideoMode[modeKey] = {
       target: "",
       kind,
-      ...(kind === "pair" ? { pair: ["", ""] } : {}),
+      ...(kind === "pair" || kind === "file-pair" ? { pair: ["", ""] } : {}),
     };
   }
   return mapping.byVideoMode[modeKey]!;
@@ -2218,25 +2306,12 @@ function applyKindToBody(
     if (path && arr.length) setNestedValue(body, path, arr[0]);
     return;
   }
-  if (kind === "slot:last") {
-    const arr = Array.isArray(value) ? value : [value];
-    if (path && arr.length) setNestedValue(body, path, arr[arr.length - 1]);
-    return;
-  }
   if (kind === "pair") {
     const arr = Array.isArray(value) ? value : [value];
     const paths = Array.isArray(pair) ? pair : [];
     if (paths[0] && arr[0] !== undefined) setNestedValue(body, paths[0], arr[0]);
     if (paths[1] && arr[1] !== undefined) setNestedValue(body, paths[1], arr[1]);
     return;
-  }
-  if (kind === "role:first-last") {
-    if (!path) return;
-    const arr = Array.isArray(value) ? value : [value];
-    const out: Array<{ role: string; url: unknown }> = [];
-    if (arr[0] !== undefined) out.push({ role: "first_frame", url: arr[0] });
-    if (arr[1] !== undefined) out.push({ role: "last_frame", url: arr[1] });
-    setNestedValue(body, path, out);
   }
 }
 
@@ -2290,11 +2365,17 @@ export interface ChannelModelPreviewInput {
   systemRefDelivery: RefDeliveryKind;
 }
 
+export type MultipartPartPlan =
+  | { type: "text"; name: string; value: string }
+  | { type: "file"; name: string; source: RefSourceKey; index: number };
+
 export interface ChannelModelPreview {
   url: string;
   method: "POST";
   endpointKey: string;
+  format: RequestBodyFormat;
   body: Record<string, unknown>;
+  parts: MultipartPartPlan[];
   warnings: string[];
   sampleSummary: string;
   refDeliverySummary: string;
@@ -2317,13 +2398,85 @@ export interface ChannelModelRequestBodyInput {
   values: Record<string, unknown>;
   /** 固定字段对象；缺省取 executionConfig.constants */
   constants?: Record<string, unknown>;
+  /** 显式指定本次请求使用的端点键（缺省按能力与 hasRefImages 选择） */
+  endpointKey?: string;
+  /** 本次是否带参考图（image 且有参考图时优先选择 image.edits） */
+  hasRefImages?: boolean;
 }
 
 export interface ChannelModelRequestBody {
   body: Record<string, unknown>;
+  parts: MultipartPartPlan[];
+  format: RequestBodyFormat;
   warnings: string[];
   /** 实际生效的视频模式（仅 video） */
   videoMode: string | null;
+}
+
+/** 引用端点（承载参考素材的提交端点）及其有效请求体格式 */
+export function resolveReferenceEndpoint(
+  capability: ChannelCapability,
+  executionConfig: Pick<ExecutionConfig, "endpoints" | "requestFormats">,
+  hasRefImages = false,
+): { endpointKey: string; format: RequestBodyFormat; referenceFormat: RequestBodyFormat } {
+  const endpointKey = resolveChannelModelEndpoint({
+    capability,
+    executionConfig,
+    baseUrl: "",
+    hasRefImages,
+  }).endpointKey;
+  const referenceEndpoint = (executionConfig.endpoints ?? {})["image.edits"];
+  const referenceKey = capability === "image"
+    ? (String(referenceEndpoint ?? "").trim() ? "image.edits" : "image.generations")
+    : capability === "video" ? "video.generations" : "text.completions";
+  return {
+    endpointKey,
+    format: endpointBodyFormat(executionConfig, endpointKey),
+    referenceFormat: endpointBodyFormat(executionConfig, referenceKey),
+  };
+}
+
+function textPartValue(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value) ?? null;
+}
+
+const MULTIPART_FILE_META: Record<RefSourceKey, { filename: string; contentType: string; sizeLabel: string }> = {
+  refImages: { filename: "ref.png", contentType: "image/png", sizeLabel: "24 KB" },
+  refVideos: { filename: "ref.mp4", contentType: "video/mp4", sizeLabel: "1.2 MB" },
+  refAudios: { filename: "ref.mp3", contentType: "audio/mpeg", sizeLabel: "320 KB" },
+};
+
+export function multipartSampleFileMeta(source: RefSourceKey): { filename: string; contentType: string; sizeLabel: string } {
+  return MULTIPART_FILE_META[source];
+}
+
+/** 当前执行配置与视频模式下，哪些参考素材源以 multipart 文件 Part 发送（运行时按此分流解析） */
+export function multipartFileSources(
+  protocol: string,
+  capability: ChannelCapability,
+  executionConfig: Pick<ExecutionConfig, "endpoints" | "requestFormats" | "mappings">,
+  hasRefImages = false,
+  videoMode: string | null = null,
+): Set<RefSourceKey> {
+  const { endpointKey, format } = resolveReferenceEndpoint(capability, executionConfig, hasRefImages);
+  const out = new Set<RefSourceKey>();
+  const allowMultipart = protocolById(protocol)?.endpoints.some(
+    (endpoint) => endpoint.key === endpointKey && endpoint.allowMultipart,
+  ) === true;
+  if (format !== "multipart" || !allowMultipart) return out;
+  for (const m of executionConfig.mappings ?? []) {
+    if (m.source !== "refImages" && m.source !== "refVideos" && m.source !== "refAudios") continue;
+    if (m.kind === "byVideoMode") {
+      const branch = videoMode ? m.byVideoMode?.[videoMode] : undefined;
+      if (branch && isFileMappingKind(branch.kind ?? "")) out.add(m.source);
+    } else if (isFileMappingKind(m.kind)) {
+      out.add(m.source);
+    }
+  }
+  return out;
 }
 
 /** 按执行配置把参数与素材源值编译为上游请求体（管理端预览与平台运行时共用） */
@@ -2338,13 +2491,115 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
   if (videoModes && modeKey) values.videoMode = modeKey;
   const warnings: string[] = [];
   const body: Record<string, unknown> = {};
+  const parts: MultipartPartPlan[] = [];
+  const endpointKey = input.endpointKey
+    ?? resolveChannelModelEndpoint({
+      capability: input.capability,
+      executionConfig: input.executionConfig,
+      baseUrl: "",
+      hasRefImages: input.hasRefImages ?? (Array.isArray(values.refImages) && values.refImages.length > 0),
+    }).endpointKey;
+  const format = endpointBodyFormat(input.executionConfig, endpointKey);
+  const multipart = format === "multipart"
+    && protocolById(input.protocol)?.endpoints.some((ep) => ep.key === endpointKey && ep.allowMultipart) === true;
+  const effectiveFormat: RequestBodyFormat = multipart ? "multipart" : "json";
+  // 后写权威字段按 JSON 覆盖语义抑制 constants 中的同名文本 Part
+  const authoritativeTextNames = new Set<string>(["model", "prompt"]);
+  const partName = (name: unknown): string => {
+    if (typeof name !== "string") return "";
+    const trimmed = name.trim();
+    return /[\r\n]/.test(trimmed) ? "" : trimmed;
+  };
+  // 与 JSON 后写覆盖先写同名字段一致：写入前移除已有同名 Part（同一映射内的 array / file[] 重复属显式重复）
+  const removePartsByName = (name: string): void => {
+    for (let i = parts.length - 1; i >= 0; i -= 1) {
+      if (parts[i]!.name === name) parts.splice(i, 1);
+    }
+  };
+  const appendText = (name: string, value: unknown, replace = false): void => {
+    const text = textPartValue(value);
+    const trimmed = partName(name);
+    if (text === null || !trimmed) return;
+    if (replace) removePartsByName(trimmed);
+    parts.push({ type: "text", name: trimmed, value: text });
+  };
+  const appendFile = (name: string, source: RefSourceKey, index: number): void => {
+    const trimmed = partName(name);
+    if (trimmed) parts.push({ type: "file", name: trimmed, source, index });
+  };
+  const appendFieldText = (name: string, value: unknown): void => {
+    const text = textPartValue(value);
+    if (text === null || /[\r\n]/.test(name) || UNSAFE_PATH_SEGMENTS.has(name) || authoritativeTextNames.has(name)) return;
+    removePartsByName(name);
+    parts.push({ type: "text", name, value: text });
+  };
+  const appendJsonKindText = (target: string, kind: string, pair: readonly string[] | undefined, value: unknown): void => {
+    const arr = Array.isArray(value) ? value : [value];
+    if (kind === "single") {
+      appendText(target, value, true);
+    } else if (kind === "array") {
+      const name = partName(target);
+      if (!name) return;
+      removePartsByName(name);
+      for (const item of arr) appendText(target, item);
+    } else if (kind.startsWith("array[].")) {
+      const key = kind.slice("array[].".length);
+      appendText(target, arr.map((item) => (item && typeof item === "object" ? item : { [key]: item })), true);
+    } else if (kind === "slot:first") {
+      if (arr.length) appendText(target, arr[0], true);
+    } else if (kind === "pair") {
+      const paths = Array.isArray(pair) ? pair : [];
+      if (paths[0] && arr[0] !== undefined) appendText(paths[0], arr[0], true);
+      if (paths[1] && arr[1] !== undefined) appendText(paths[1], arr[1], true);
+    }
+  };
+  const refFieldLabel = (source: RefSourceKey): string =>
+    REF_KIND_LABELS[source === "refImages" ? "image" : source === "refVideos" ? "video" : "audio"];
+  const appendFileKind = (source: RefSourceKey, kind: string, target: string, pair: readonly string[] | undefined, singleTarget: string | undefined, value: unknown): void => {
+    const arr = Array.isArray(value) ? value : value === undefined ? [] : [value];
+    const fieldLabel = refFieldLabel(source);
+    if (kind === "file[]") {
+      if (arr.length === 0) return;
+      const singleName = arr.length === 1 && typeof singleTarget === "string" && singleTarget.trim() ? partName(singleTarget) : "";
+      const name = singleName || partName(target);
+      if (!name) {
+        warnings.push(`「${fieldLabel}」的多文件字段名未填写，不会下发。`);
+        return;
+      }
+      removePartsByName(name);
+      for (let i = 0; i < arr.length; i += 1) {
+        if (arr[i] !== undefined) appendFile(name, source, i);
+      }
+    } else if (kind === "file-pair") {
+      const paths = Array.isArray(pair) ? pair : [];
+      const first = partName(paths[0]);
+      const second = partName(paths[1]);
+      if (!first || !second) {
+        warnings.push(`「${fieldLabel}」的首尾帧文件字段名未填写完整，不会完整下发。`);
+      }
+      if (first && arr[0] !== undefined) {
+        removePartsByName(first);
+        appendFile(first, source, 0);
+      }
+      if (second && arr[1] !== undefined) {
+        removePartsByName(second);
+        appendFile(second, source, 1);
+      }
+    }
+  };
+  const appendMappingText = (target: string, kind: string, pair: readonly string[] | undefined, value: unknown): void => {
+    if (multipart) appendJsonKindText(target, kind, pair, value);
+    else applyKindToBody(body, target, kind, pair, value);
+  };
+
   // 本地自定义参数：key 即上游请求体顶层字段名，原样透传；先写，后续 constants / 结构字段 / 内置映射可覆盖
   for (const f of fields) {
     if (!f.labels) continue;
     const value = values[f.key];
     if (value === undefined) continue;
     if (UNSAFE_PATH_SEGMENTS.has(f.key)) continue;
-    Object.defineProperty(body, f.key, {
+    if (multipart) appendFieldText(f.key, value);
+    else Object.defineProperty(body, f.key, {
       value,
       writable: true,
       enumerable: true,
@@ -2355,31 +2610,38 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
   if (constants && typeof constants === "object" && !Array.isArray(constants)) {
     for (const [key, value] of Object.entries(cloneData(constants) as Record<string, unknown>)) {
       if (UNSAFE_PATH_SEGMENTS.has(key)) continue;
-      Object.defineProperty(body, key, { value, writable: true, enumerable: true, configurable: true });
+      if (multipart) appendFieldText(key, value);
+      else Object.defineProperty(body, key, { value, writable: true, enumerable: true, configurable: true });
     }
   }
-  body.model = input.upstreamModelKey || "upstream-model";
-  if (input.capability === "text") {
-    const textRefs = Array.isArray(values.refImages)
-      ? (values.refImages as unknown[]).filter((item): item is string => typeof item === "string" && item.length > 0)
-      : [];
-    if (textRefs.length > 0 && input.protocol === "openai-chat") {
-      body.messages = [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: input.prompt },
-            ...textRefs.map((url) => ({ type: "image_url", image_url: { url } })),
-          ],
-        },
-      ];
-    } else {
-      body.messages = [{ role: "user", content: input.prompt }];
-    }
-  } else if (input.capability === "video" && protocolReferenceLayout(input.protocol) === "content") {
-    body.content = [{ type: "text", text: input.prompt }];
+  if (multipart) {
+    parts.push({ type: "text", name: "model", value: input.upstreamModelKey || "upstream-model" });
+    const promptText = textPartValue(input.prompt);
+    if (promptText !== null) parts.push({ type: "text", name: "prompt", value: promptText });
   } else {
-    body.prompt = input.prompt;
+    body.model = input.upstreamModelKey || "upstream-model";
+    if (input.capability === "text") {
+      const textRefs = Array.isArray(values.refImages)
+        ? (values.refImages as unknown[]).filter((item): item is string => typeof item === "string" && item.length > 0)
+        : [];
+      if (textRefs.length > 0 && input.protocol === "openai-chat") {
+        body.messages = [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: input.prompt },
+              ...textRefs.map((url) => ({ type: "image_url", image_url: { url } })),
+            ],
+          },
+        ];
+      } else {
+        body.messages = [{ role: "user", content: input.prompt }];
+      }
+    } else if (input.capability === "video" && protocolReferenceLayout(input.protocol) === "content") {
+      body.content = [{ type: "text", text: input.prompt }];
+    } else {
+      body.prompt = input.prompt;
+    }
   }
   const mappings = input.executionConfig.mappings ?? [];
   const consumed = consumedSourcesOf({ executionConfig: input.executionConfig });
@@ -2395,17 +2657,23 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
       const branch = m.byVideoMode?.[modeKey];
       if (!branch || !branchHasTarget(branch)) continue;
       const branchKind = branch.kind ?? "array";
+      if (multipart && !isFileMappingKind(branchKind)) {
+        warnings.push(`「${refFieldLabel(m.source as RefSourceKey)}」的映射结构不适用于 multipart，不会下发。`);
+        continue;
+      }
       const sourceValue = values[m.source];
       // 本次未提供该素材源（如无参考图 / 无参考视频）：不下发任何映射字段
       if (sourceValue === undefined) continue;
-      if (branchKind === "pair") {
+      if (isFileMappingKind(branchKind)) {
+        if (multipart) appendFileKind(m.source as RefSourceKey, branchKind, branch.target, branch.pair, branch.singleTarget, sourceValue);
+      } else if (branchKind === "pair") {
         const arr = Array.isArray(sourceValue) ? sourceValue : [];
         const pair = branch.pair ?? [];
         if (!pair[0] || !pair[1]) warnings.push(`视频模式「${videoModeLabel(modeKey)}」的首尾帧字段名未填写完整，${m.source} 不会完整下发。`);
         if (pair[0] && arr[0] !== undefined) setNestedValue(body, pair[0], arr[0]);
         if (pair[1] && arr[1] !== undefined) setNestedValue(body, pair[1], arr[1]);
       } else if (branch.target) {
-        applyKindToBody(body, branch.target, branchKind, branch.pair, sourceValue);
+        appendMappingText(branch.target, branchKind, branch.pair, sourceValue);
       }
       continue;
     }
@@ -2414,6 +2682,14 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
       if (input.capability === "video" && protocolReferenceLayout(input.protocol) === "content" && isRefSource && videoModes && modeKey) {
         appendContentItems(body, m, values[m.source], modeKey);
       }
+      continue;
+    }
+    if (isFileMappingKind(m.kind)) {
+      if (isRefSource && multipart) appendFileKind(m.source as RefSourceKey, m.kind, m.target, m.pair, m.singleTarget, values[m.source]);
+      continue;
+    }
+    if (multipart && isRefSource) {
+      warnings.push(`「${refFieldLabel(m.source as RefSourceKey)}」的映射结构不适用于 multipart，不会下发。`);
       continue;
     }
     if (m.kind !== "pair" && !m.target) continue;
@@ -2440,7 +2716,7 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
     }
     // 未提供的字段（例如未开放或本次为空的素材源）不写入上游请求体
     if (outValue === undefined) continue;
-    applyKindToBody(body, m.target, m.kind || "single", m.pair, outValue);
+    appendMappingText(m.target, m.kind || "single", m.pair, outValue);
   }
   const pixelMapping = mappings.find((m) => m.source === "ratio" && m.sizeMode === "pixels" && mappingHasTarget(m));
   if (pixelMapping) {
@@ -2495,7 +2771,7 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
       }
     }
   }
-  return { body, warnings, videoMode: videoModes && modeKey ? modeKey : null };
+  return { body, parts, format: effectiveFormat, warnings, videoMode: videoModes && modeKey ? modeKey : null };
 }
 
 export interface ChannelModelEndpointInput {
@@ -2592,6 +2868,8 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
       constantsWarnings.push("固定字段 JSON 无法解析，预览已忽略。");
     }
   }
+  const hasRefImages = fields.some((f) => f.key === "refImages");
+  const resolvedEndpoint = resolveReferenceEndpoint(draft.capability, draft.executionConfig, hasRefImages);
   const built = buildChannelModelRequestBody({
     capability: draft.capability,
     protocol: draft.protocol,
@@ -2603,12 +2881,14 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
     prompt,
     values,
     constants,
+    endpointKey: resolvedEndpoint.endpointKey,
+    hasRefImages,
   });
   const resolved = resolveChannelModelEndpoint({
     capability: draft.capability,
     executionConfig: draft.executionConfig,
     baseUrl: draft.baseUrl,
-    hasRefImages: fields.some((f) => f.key === "refImages"),
+    hasRefImages,
   });
   const summaryParts: string[] = [];
   if (videoModes && modeKey) summaryParts.push(`videoMode=${modeKey}（${videoModeLabel(modeKey)}）`);
@@ -2624,16 +2904,20 @@ export function buildChannelModelPreview(draft: ChannelModelPreviewInput): Chann
   }
   const sampleSummary = summaryParts.join(" · ");
   const refDelivery = normalizeRefDelivery(draft.executionConfig.refDelivery);
-  const refDeliverySummary = refDeliveryKindsFor(draft.capability).map((kind) => {
-    const configured = refDelivery[kind];
-    const effective = REF_DELIVERY_SHORT_LABELS[refDeliveryKind(configured, draft.systemRefDelivery)];
-    return `${REF_KIND_LABELS[kind]}：${configured === "inherit" ? `跟随系统（${effective}）` : `覆盖为 ${effective}`}`;
-  }).join(" · ");
+  const refDeliverySummary = resolvedEndpoint.referenceFormat === "multipart"
+    ? "文件类参考素材：multipart/form-data 文件 Part（存储后端流式直传，不使用 URL / Base64）"
+    : refDeliveryKindsFor(draft.capability).map((kind) => {
+      const configured = refDelivery[kind];
+      const effective = REF_DELIVERY_SHORT_LABELS[refDeliveryKind(configured, draft.systemRefDelivery)];
+      return `${REF_KIND_LABELS[kind]}：${configured === "inherit" ? `跟随系统（${effective}）` : `覆盖为 ${effective}`}`;
+    }).join(" · ");
   return {
     url: resolved.url || "（未配置端点）",
     method: "POST",
     endpointKey: resolved.endpointKey,
+    format: built.format,
     body: built.body,
+    parts: built.parts,
     warnings: [...constantsWarnings, ...built.warnings],
     sampleSummary,
     refDeliverySummary,
@@ -3062,37 +3346,55 @@ export function validateVideoModesInput(capability: ChannelCapability, raw: unkn
   return null;
 }
 
-/** 按能力、字段与协议素材布局约束映射行可选结构（规则 6） */
-export function mappingKindOptionsFor(capability: ChannelCapability, fieldKey: string, referenceLayout: ProtocolReferenceLayout = "field"): string[] {
+/** 按能力、字段与协议素材布局约束映射行可选结构（规则 6）；referenceFormat 为引用端点有效请求体格式 */
+export function mappingKindOptionsFor(
+  capability: ChannelCapability,
+  fieldKey: string,
+  referenceLayout: ProtocolReferenceLayout = "field",
+  referenceFormat: RequestBodyFormat = "json",
+): string[] {
+  if (referenceFormat === "multipart" && referenceLayout === "field") {
+    if (fieldKey === "refImages") {
+      if (capability === "image") return ["file[]"];
+      if (capability === "video") return ["byVideoMode", "file[]", "file-pair"];
+    }
+    if (fieldKey === "refVideos" && capability === "video") return ["byVideoMode", "file[]"];
+    if (fieldKey === "refAudios" && capability === "video") return ["byVideoMode", "file[]"];
+  }
   if (fieldKey === "refImages") {
     if (capability === "image") return ["array", "array[].image_url", "slot:first"];
-    const base = ["array", "array[].image_url", "slot:first", "slot:last", "pair", "role:first-last", "byVideoMode"];
-    return referenceLayout === "content" ? ["content[]"] : base;
+    if (referenceLayout === "content") return ["content[]"];
+    return ["array", "array[].image_url", "slot:first", "pair", "byVideoMode"];
   }
   if (fieldKey === "refVideos" && capability === "video") {
-    const base = ["byVideoMode", "array", "array[].video_url", "slot:first", "single"];
-    return referenceLayout === "content" ? ["content[]"] : base;
+    if (referenceLayout === "content") return ["content[]"];
+    return ["byVideoMode", "array"];
   }
   if (fieldKey === "refAudios" && capability === "video") {
-    const base = ["byVideoMode", "array", "array[].audio_url", "single"];
-    return referenceLayout === "content" ? ["content[]"] : base;
+    if (referenceLayout === "content") return ["content[]"];
+    return ["byVideoMode", "array"];
   }
   return ["single"];
 }
 
 const REF_SOURCE_KEYS: ReadonlySet<string> = new Set(["refImages", "refVideos", "refAudios"]);
 
+function isSafePartName(name: string): boolean {
+  return isSafeMappingPath(name) && !/[\r\n]/.test(name) && name.length <= MAPPING_TARGET_MAX;
+}
+
 function validateMapping(
   raw: unknown,
   capability: ChannelCapability,
   capabilityFields: ReadonlySet<string>,
   referenceLayout: ProtocolReferenceLayout,
+  referenceFormat: RequestBodyFormat = "json",
 ): ValidationIssue | null {
   if (!isRecord(raw)) return issue("exec.mappings_invalid");
   const m = raw as unknown as ExecutionMapping;
   const source = typeof m.source === "string" ? m.source : "";
   if (!capabilityFields.has(source)) return issue("exec.mapping_source_invalid", { source: source || "?" });
-  const allowed = mappingKindOptionsFor(capability, source, referenceLayout);
+  const allowed = mappingKindOptionsFor(capability, source, referenceLayout, referenceFormat);
   const kind = typeof m.kind === "string" ? m.kind : "";
   if (!allowed.includes(kind)) {
     if (kind === "content[]" && REF_SOURCE_KEYS.has(source)) return issue("exec.content_layout_invalid", { source });
@@ -3101,13 +3403,22 @@ function validateMapping(
   if (m.target !== undefined && typeof m.target !== "string") return issue("exec.mapping_target_invalid", { source });
   const target = typeof m.target === "string" ? m.target.trim() : "";
   if (target.length > MAPPING_TARGET_MAX) return issue("exec.mapping_target_too_long", { source });
-  if (target && !isSafeMappingPath(target)) return issue("exec.mapping_target_invalid", { source });
-  if (kind === "pair") {
+  if (target && !isSafePartName(target)) return issue("exec.mapping_target_invalid", { source });
+  if (kind === "pair" || kind === "file-pair") {
     const pair = m.pair;
     if (!Array.isArray(pair) || pair.length !== 2 || pair.some((p) => typeof p !== "string")) {
       return issue("exec.mapping_pair_invalid", { source });
     }
-    if (pair.some((p) => p.trim().length > MAPPING_TARGET_MAX || !isSafeMappingPath(p))) {
+    if (kind === "pair") {
+      if (pair.some((p) => !isSafePartName(p.trim()))) {
+        return issue("exec.mapping_target_invalid", { source });
+      }
+    } else if (pair.some((p) => p.trim() && !isSafePartName(p.trim()))) {
+      return issue("exec.mapping_target_invalid", { source });
+    }
+  }
+  if (kind === "file[]" && m.singleTarget !== undefined) {
+    if (typeof m.singleTarget !== "string" || (m.singleTarget.trim() && !isSafePartName(m.singleTarget.trim()))) {
       return issue("exec.mapping_target_invalid", { source });
     }
   }
@@ -3124,13 +3435,22 @@ function validateMapping(
       if (typeof b.target !== "string") return issue("exec.mapping_branch_invalid", { source });
       const branchTarget = b.target.trim();
       if (branchTarget.length > MAPPING_TARGET_MAX) return issue("exec.mapping_branch_invalid", { source });
-      if (branchTarget && !isSafeMappingPath(branchTarget)) return issue("exec.mapping_target_invalid", { source });
-      if (branchKind === "pair") {
+      if (branchTarget && !isSafePartName(branchTarget)) return issue("exec.mapping_target_invalid", { source });
+      if (branchKind === "pair" || branchKind === "file-pair") {
         if (!Array.isArray(b.pair) || b.pair.length !== 2 || b.pair.some((p) => typeof p !== "string")) {
           return issue("exec.mapping_branch_invalid", { source });
         }
-        if (b.pair.some((p) => p.trim().length > MAPPING_TARGET_MAX || !isSafeMappingPath(p))) {
+        if (branchKind === "pair") {
+          if (b.pair.some((p) => !isSafePartName((p as string).trim()))) {
+            return issue("exec.mapping_target_invalid", { source });
+          }
+        } else if (b.pair.some((p) => (p as string).trim() && !isSafePartName((p as string).trim()))) {
           return issue("exec.mapping_target_invalid", { source });
+        }
+      }
+      if (branchKind === "file[]" && b.singleTarget !== undefined) {
+        if (typeof b.singleTarget !== "string" || (b.singleTarget.trim() && !isSafePartName(b.singleTarget.trim()))) {
+          return issue("exec.mapping_branch_invalid", { source });
         }
       }
     }
@@ -3199,6 +3519,18 @@ function validateExecutionConfigInput(
       return issue("exec.endpoint_value_invalid", { key });
     }
   }
+  const requestFormats = config.requestFormats;
+  if (requestFormats !== undefined) {
+    if (!isRecord(requestFormats)) return issue("exec.request_formats_invalid");
+    const allowedFormats = new Set(
+      (protocol?.endpoints ?? []).filter((ep) => ep.allowMultipart).map((ep) => ep.key),
+    );
+    for (const [key, format] of Object.entries(requestFormats)) {
+      if (!allowedFormats.has(key) || (format !== "json" && format !== "multipart")) {
+        return issue("exec.request_formats_invalid");
+      }
+    }
+  }
   const constants = config.constants;
   if (!isRecord(constants)) return issue("exec.constants_invalid");
   const refDelivery = config.refDelivery;
@@ -3208,8 +3540,12 @@ function validateExecutionConfigInput(
   const capabilityFields = new Set((CANONICAL_FIELDS[capability] ?? []).map((f) => f.key));
   const seenSources = new Set<string>();
   const referenceLayout: ProtocolReferenceLayout = protocol?.referenceLayout ?? "field";
+  const { referenceFormat } = resolveReferenceEndpoint(capability, {
+    endpoints: endpoints as Record<string, string>,
+    requestFormats: requestFormats as Record<string, RequestBodyFormat> | undefined,
+  });
   for (const raw of mappings) {
-    const result = validateMapping(raw, capability, capabilityFields, referenceLayout);
+    const result = validateMapping(raw, capability, capabilityFields, referenceLayout, referenceFormat);
     if (result) return result;
     const source = (raw as ExecutionMapping).source;
     if (seenSources.has(source)) return issue("exec.mapping_source_duplicate", { source });
@@ -3232,17 +3568,23 @@ function builtinMappingTopLevelNames(mappings: readonly ExecutionMapping[] | nul
     if (m.kind === "byVideoMode") {
       for (const branch of Object.values(m.byVideoMode ?? {})) {
         if (!branch || typeof branch !== "object") continue;
-        if ((branch.kind ?? "array") === "pair") {
+        if (branch.kind === "pair" || branch.kind === "file-pair") {
           if (Array.isArray(branch.pair)) branch.pair.forEach(addPath);
         } else {
+          if (branch.kind === "file[]" && typeof branch.singleTarget === "string" && branch.singleTarget.trim()) {
+            addPath(branch.singleTarget);
+          }
           addPath(branch.target);
         }
       }
       continue;
     }
-    if (m.kind === "pair") {
+    if (m.kind === "pair" || m.kind === "file-pair") {
       if (Array.isArray(m.pair)) m.pair.forEach(addPath);
       continue;
+    }
+    if (m.kind === "file[]" && typeof m.singleTarget === "string" && m.singleTarget.trim()) {
+      addPath(m.singleTarget);
     }
     addPath(m.target);
   }

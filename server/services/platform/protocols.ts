@@ -9,6 +9,8 @@ import {
   resolveChannelModelEndpoint,
   resolveChannelModelPollUrl,
   type ChannelCapability,
+  type MultipartPartPlan,
+  type RequestBodyFormat,
   type VideoModes,
 } from "@leosa/shared/channels";
 
@@ -56,6 +58,8 @@ export interface TaskUpstreamRequest {
   url: string;
   endpointKey: string;
   body: Record<string, unknown>;
+  format: RequestBodyFormat;
+  parts: MultipartPartPlan[];
   capability: ChannelCapability;
 }
 
@@ -78,6 +82,7 @@ export function buildTaskUpstreamRequest(
     videoModes = { supported: [snapshot.videoMode], default: snapshot.videoMode, limits: {} };
   }
 
+  const hasRefImages = task.refs.images.length > 0;
   const built = buildChannelModelRequestBody({
     capability: snapshot.capability,
     protocol: snapshot.protocol,
@@ -88,6 +93,7 @@ export function buildTaskUpstreamRequest(
     videoMode: snapshot.videoMode,
     prompt: task.prompt,
     values,
+    hasRefImages,
   });
 
   const endpoint = resolveChannelModelEndpoint({
@@ -106,6 +112,8 @@ export function buildTaskUpstreamRequest(
     url: endpoint.url,
     endpointKey: endpoint.endpointKey,
     body: built.body,
+    format: built.format,
+    parts: built.parts,
     capability: snapshot.capability,
   };
 }

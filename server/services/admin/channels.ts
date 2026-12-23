@@ -26,6 +26,7 @@ import {
   normalizeMapping,
   normalizePublicModelCode,
   normalizeRefDelivery,
+  normalizeRequestFormats,
   normalizeTags,
   normalizeVideoModes,
   protocolById,
@@ -677,9 +678,12 @@ function trimmedPair(pair: readonly string[] | undefined): string[] | undefined 
 function cleanBranch(branch: VideoModeBranch): VideoModeBranch {
   const kind = branch.kind === undefined || branch.kind === "" ? "array" : branch.kind;
   const out: VideoModeBranch = { target: branch.target.trim(), kind };
-  if (kind === "pair") {
+  if (kind === "pair" || kind === "file-pair") {
     const pair = trimmedPair(branch.pair);
     if (pair) out.pair = pair;
+  }
+  if (kind === "file[]" && typeof branch.singleTarget === "string" && branch.singleTarget.trim()) {
+    out.singleTarget = branch.singleTarget.trim();
   }
   return out;
 }
@@ -712,7 +716,7 @@ function cleanMappingForSave(mapping: ExecutionMapping): ExecutionMapping {
     target: typeof mapping.target === "string" ? mapping.target.trim() : "",
     kind: mapping.kind,
   };
-  if (mapping.kind === "pair") {
+  if (mapping.kind === "pair" || mapping.kind === "file-pair") {
     const pair = trimmedPair(mapping.pair);
     if (pair) out.pair = pair;
   }
@@ -735,6 +739,9 @@ function cleanMappingForSave(mapping: ExecutionMapping): ExecutionMapping {
     const valueMap: Record<string, string> = {};
     for (const [key, value] of Object.entries(mapping.valueMap)) valueMap[key] = value;
     if (Object.keys(valueMap).length > 0) out.valueMap = valueMap;
+  }
+  if (mapping.kind === "file[]" && typeof mapping.singleTarget === "string" && mapping.singleTarget.trim()) {
+    out.singleTarget = mapping.singleTarget.trim();
   }
   if (mapping.omitFalse === true) out.omitFalse = true;
   return normalizeMapping(out);
@@ -789,12 +796,14 @@ export async function updateAdminChannelModel(
       const paramSchema = normalizeParamSchemaForSave(raw.paramSchema, capability);
       const videoModes: VideoModes | null = capability === "video" ? normalizeVideoModes(raw.videoModes) : null;
       const config = raw.executionConfig;
+      const requestFormats = normalizeRequestFormats(config.requestFormats, protocol);
       const executionConfig: ExecutionConfig = {
         version: 1,
         endpoints: cleanEndpoints(config.endpoints),
         mappings: config.mappings.map(cleanMappingForSave),
         constants: cloneData(config.constants),
         refDelivery: normalizeRefDelivery(config.refDelivery),
+        ...(requestFormats ? { requestFormats } : {}),
       };
 
       if (existing.capability !== capability) {
