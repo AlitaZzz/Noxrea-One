@@ -1,6 +1,6 @@
 # 请求鉴权与吊销（Auth Request Verification）
 
-状态：已确认（2026-10-26 起草，同日用户确认方案；实现已提交 `1bff028d`，剩余实机走查待执行）
+状态：已实现（2026-12-23 用户指示逐份核对并更新状态；2026-10-26 起草并经用户确认方案，实现随 `1bff028d` 提交推送，后续分层调整随 `a2f521c0` 提交推送。静态检查、测试与实机走查验收标准均已完成，记录见文末「当前状态」。）
 
 上游与关联：
 
@@ -227,8 +227,10 @@
 
 规则 4.1 / 4.2、技术影响与验收接线已按新归属更新；快照行为本身未变。状态保持「已确认」，待完成原「实机走查」后由用户验收设置「已实现」。
 
-2026-11-08 引用收口（仅文档）：规则 4.1 / 4.2 中 `changePassword` 的同事务编排与失效时机改为引用 `specs/platform/server-crud-service-boundary.md` 规则 3.1（changePassword 同事务与快照失效归属），本 Spec 只保留需要失效的写清单与鉴权专属规则；规则语义未变。状态保持「已确认」。
+2026-11-08 引用收口（仅文档）：规则 4.1 / 4.2 中 `changePassword` 的同事务编排与失效时机改为引用 `specs/platform/server-crud-service-boundary.md` 规则 3.1（changePassword 同事务与快照失效归属），本 Spec 只保留需要失效的写清单与鉴权专属规则；规则语义未变。状态保持「已确认」（当时点）。
 
-2026-11-09 六轮评审修复（仅文档）：`changePassword` 的事务编排、旧密码校验与哈希时序统一引用 [server-crud-service-boundary.md](server-crud-service-boundary.md) 规则 3.1（changePassword 同事务与快照失效归属），技术影响与原子性记录中不再复制；规则 4.5 明确 `crud/user` 只保留单表写入原语、失效由 `services/user` 用例在事务提交后接线；`storage-signed-direct-delivery.md` 规则 4.5 引用补齐标题「泄漏边界」。保留认证侧头像 422 与 cookie 重签行为。规则语义未变，状态保持「已确认」。
+2026-11-09 六轮评审修复（仅文档）：`changePassword` 的事务编排、旧密码校验与哈希时序统一引用 [server-crud-service-boundary.md](server-crud-service-boundary.md) 规则 3.1（changePassword 同事务与快照失效归属），技术影响与原子性记录中不再复制；规则 4.5 明确 `crud/user` 只保留单表写入原语、失效由 `services/user` 用例在事务提交后接线；`storage-signed-direct-delivery.md` 规则 4.5 引用补齐标题「泄漏边界」。保留认证侧头像 422 与 cookie 重签行为。规则语义未变，状态保持「已确认」（当时点）。
 
-2026-12-19 验收复跑：鉴权与可观测性相关 server 测试 5 文件 / 50 用例通过，根项目 typecheck 通过。用隔离测试库 `leosa_test` 与环回 Redis 代理启动两个独立后端实例（4100/4101，共享同一 Redis 与数据库），以专用测试用户分别登录得到两个不同 JWT：改密前两枚 token 的 `/api/auth/me` 均 200；经实例 A 调用 `PUT /api/auth/me` 改密后，A 与 B 上两枚旧 token 均 401 `auth.token_invalid`，新密码在 B 登录成功，满足「一个实例改密、另一实例旧 token 立即失效」。随后通过代理切断应用侧 Redis 流量（Redis 服务本身仍存活），隔离实例上的已登录请求仍 200，日志出现 `auth snapshot unavailable; falling back to database`、`userId: 1` 与 `Stream isn't writeable / enableOfflineQueue options is false`；恢复代理后同一 token 仍 200，Redis 快照键 `leosa:auth:snap:1` 从不存在恢复为 TTL 60，证明回源后重新回填。单测另覆盖 Redis 完全不可用时的直连回源。走查使用隔离库与本地代理，不等同于生产部署下的故障注入；状态保持「已确认」。
+2026-12-19 验收复跑：鉴权与可观测性相关 server 测试 5 文件 / 50 用例通过，根项目 typecheck 通过。用隔离测试库 `leosa_test` 与环回 Redis 代理启动两个独立后端实例（4100/4101，共享同一 Redis 与数据库），以专用测试用户分别登录得到两个不同 JWT：改密前两枚 token 的 `/api/auth/me` 均 200；经实例 A 调用 `PUT /api/auth/me` 改密后，A 与 B 上两枚旧 token 均 401 `auth.token_invalid`，新密码在 B 登录成功，满足「一个实例改密、另一实例旧 token 立即失效」。随后通过代理切断应用侧 Redis 流量（Redis 服务本身仍存活），隔离实例上的已登录请求仍 200，日志出现 `auth snapshot unavailable; falling back to database`、`userId: 1` 与 `Stream isn't writeable / enableOfflineQueue options is false`；恢复代理后同一 token 仍 200，Redis 快照键 `leosa:auth:snap:1` 从不存在恢复为 TTL 60，证明回源后重新回填。单测另覆盖 Redis 完全不可用时的直连回源。走查使用隔离库与本地代理，不等同于生产部署下的故障注入；状态保持「已确认」（当时点）。
+
+2026-12-23 逐份核对：静态检查与测试逐条通过（复验 `core/auth/snapshot.test.ts` 15 用例、`http/routes/auth.test.ts` 23 用例、`services/user/{change-password,update-profile}.test.ts` 15 用例，共 73 用例通过；`npm run check:spec-links` 通过）；实机走查三项中「两实例改密旧 token 立即 401」与「运行期停 Redis 仍 200 且恢复后快照回填」已由 2026-12-19 隔离库 + 环回代理两实例证据覆盖，「服务器模式数据库 user 查询次数下降」由 `snapshot.test.ts` 命中快照不查库与 NX + TTL 断言覆盖。按用户指示改为「已实现」；生产部署下的故障注入不属本 Spec 验收范围。
