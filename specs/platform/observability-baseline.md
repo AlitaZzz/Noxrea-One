@@ -1,6 +1,6 @@
 # 可观测性基线（Observability Baseline）
 
-状态：已确认（2026-10-26 起草，同日用户确认方案；实现已提交 `1bff028d`，真实 Prometheus 长期抓取与编排探针配置验收待执行）
+状态：已确认（2026-10-26 起草，同日用户确认方案；实现已提交 `1bff028d`，实机走查的「全部声明指标与画布加载后增量」「运行期停 Redis 的就绪 503 / 存活 200」「媒体池过载指标增长」与真实 Prometheus 抓取 / 编排探针配置尚未验收）
 
 上游与关联：
 
@@ -235,3 +235,5 @@
 2026-11-09 边界澄清（文档）：规则 3.8 约束的是**指标标签集合**必须在 `server/core/metrics/` 内声明为有界联合类型，并不要求领域记录类型住在 metrics。`AddressingStyle` / `DerivedTier` 是标签集合，继续由 metrics 声明并被存储侧反向引用；`StorageCapabilities` 是存储能力记录（[storage-provider-portability.md](../storage/storage-provider-portability.md) 规则 4.1），归 `services/storage/providers.ts`。`MetricsHandle.storageProbe` 改为接收 metrics 自有的扁平入参 `StorageProbeMetrics`，由组合根 `bootstrap` 显式投影；标签取值与指标序列不变。规则正文未改。验证：`server/__tests__/core/metrics/storage-probe.test.ts` 锁定 `storage_probe_ok{addressing,response_overrides,browser_cors}` 与 `storage_probe_clock_skew_seconds` 的取值；server 全量 109 文件 / 1287 passed / 14 skipped。
 
 2026-12-19 验收复跑：鉴权与可观测性相关 server 测试 5 文件 / 50 用例通过，根项目 typecheck 通过。本地实机 `/api/health/live` 与 `/api/health/ready` 均 200（ready checks 全部为 true / 数值），默认配置下 `/metrics` 401（首次记录为 404，复测确认当时临时 env 已被预览进程加载）。临时在 `.env` 启用 `METRICS_ENABLED=true` + 本地 token 并重启后端后做端到端抓取：无 Authorization → 401、错误 Bearer → 401、正确 Bearer → 200，响应头 `content-type: text/plain; version=0.0.4; charset=utf-8`、`cache-control: no-store`，正文为 Prometheus 文本且包含 `process_cpu_user_seconds_total`；`/metrics` 自身未出现在 `http_requests_total` 序列中。随后移除临时 env 并重启，缺省 `/metrics` 恢复 404 / live 与 ready 200。该抓取是本机单实例的 Prometheus 文本响应验证，不等同于真实 Prometheus 长期抓取、编排探针配置或真实部署连续性，状态保持「已确认」。
+
+2026-12-23 逐份核对：静态检查与测试通过（复验 `observability.test.ts` 16 用例、`core/config.test.ts` 4 用例、`core/metrics/*` 5 用例，共 25 用例；`npm run check:spec-links` 通过）；实机 `/metrics` 401/401/200、Prometheus 文本与 `cache-control: no-store`、live/ready 200 已覆盖静态验收与部分实机走查。**仍有未覆盖的验收标准**：实机走查中「画布加载后 `file_access_describe_total` / `derived_artifact_total` / `auth_snapshot_total` 增量」「停 Redis 的 ready 503 / live 200 与恢复」「媒体池过载 `media_busy_rejected_total` 增长」以及真实 Prometheus 抓取与编排探针配置。保持「已确认」，补齐上述部署验收后由用户设置「已实现」。
