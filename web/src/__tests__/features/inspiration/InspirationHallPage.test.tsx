@@ -94,23 +94,13 @@ function makeResponse(
   };
 }
 
-function FakeAccountMenu({ trigger }: { trigger?: React.ReactNode }) {
-  return <div data-testid="account-menu">{trigger}</div>;
-}
-function FakeAccountSettings() {
-  return null;
-}
-
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <InspirationHallPage
-        accountMenu={FakeAccountMenu}
-        accountSettings={FakeAccountSettings}
-      />
+      <InspirationHallPage />
     </QueryClientProvider>,
   );
 }
@@ -126,7 +116,7 @@ describe("灵感大厅列表与卡片", () => {
     renderPage();
 
     expect(await screen.findByText("测试灵感标题")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /返回项目/ })).toHaveAttribute("href", "/project");
+    expect(screen.queryByRole("link", { name: /返回项目/ })).toBeNull();
     expect(mocks.fetchDetail).not.toHaveBeenCalled();
     expect(mocks.fetchEntries).toHaveBeenCalledWith(
       expect.objectContaining({ page: 1, pageSize: 20 }),

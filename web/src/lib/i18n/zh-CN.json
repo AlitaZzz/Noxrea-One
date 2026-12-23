@@ -253,8 +253,7 @@
     "untitled": "未命名",
     "defaultName": "项目 {{n}}",
     "setCover": "设置封面",
-    "deleteConfirm": "删除「{{name}}」后将无法继续访问，项目中的生成内容也会被全部删除，且不可恢复。确定要删除吗？",
-    "inspirationHall": "灵感大厅"
+    "deleteConfirm": "删除「{{name}}」后将无法继续访问，项目中的生成内容也会被全部删除，且不可恢复。确定要删除吗？"
   },
   "auth": {
     "logout": "退出登录",
@@ -4379,6 +4378,17 @@
       "prev": "上一页",
       "next": "下一页",
       "page": "第 {{page}} / {{totalPages}} 页"
+    }
+  },
+  "studio": {
+    "brand": "Leosa",
+    "nav": {
+      "label": "创作台导航",
+      "inspirations": "灵感",
+      "canvas": "画布",
+      "openNav": "打开导航",
+      "expand": "展开侧栏",
+      "collapse": "收起侧栏"
     }
   }
 }

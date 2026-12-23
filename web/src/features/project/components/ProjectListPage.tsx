@@ -13,7 +13,7 @@ import { type ComponentType, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
-import { CheckOutlined, ChevronDownIcon, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOpenOutlined, PictureOutlined, PlusOutlined, StarOutlined } from "@/components/ui/AppIcon";
+import { CheckOutlined, ChevronDownIcon, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOpenOutlined, PictureOutlined, PlusOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
@@ -35,8 +35,11 @@ import { logout, savePreference, useCurrentUser } from "@/entities/user";
 import { formatDateTimeYmd } from "@/lib/utils/format";
 import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
 
-// 固定信息区高度，让空列表首帧与项目数据加载后的网格行保持同一尺寸。
+// 固定卡片 400×290（预览 190 + 信息区 100），让空列表首帧与项目数据加载后的网格行保持同一尺寸。
+const PROJECT_CARD_PREVIEW_CLASS = "h-[190px]";
 const PROJECT_CARD_INFO_CLASS = "h-[100px] shrink-0 p-3";
+const PROJECT_GRID_CLASS = "grid grid-cols-1 min-[900px]:grid-cols-2 min-[1200px]:grid-cols-3 min-[1560px]:grid-cols-4 min-[2064px]:grid-cols-5 justify-items-center gap-4 mx-auto max-w-[2064px]";
+const PROJECT_CARD_CLASS = "group relative flex h-[290px] w-full max-w-[400px] flex-col gap-0 overflow-hidden p-0";
 
 interface ProjectListPageProps {
   /** app 注入：等待画布未落盘的保存完成（项目列表不导入 canvas） */
@@ -140,16 +143,10 @@ export default function ProjectListPage({
   return (
     <div className="ui-select-none h-full overflow-y-auto p-6 text-foreground md:p-10">
       {/* Header */}
-      <div className="flex items-center justify-between mb-8 max-w-6xl mx-auto">
+      <div className="flex items-center justify-between mb-8 mx-auto max-w-[2064px]">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-lg font-semibold m-0">{t("project.all")}</h1>
           <span className="text-sm text-muted-foreground">{projects.length}</span>
-          <Button type="button" variant="ghost" size="sm" asChild>
-            <Link href="/inspirations" className="gap-1.5 text-muted-foreground hover:text-foreground">
-              <StarOutlined />
-              {t("project.inspirationHall")}
-            </Link>
-          </Button>
         </div>
 
         <AccountMenu
@@ -202,10 +199,10 @@ export default function ProjectListPage({
       </div>
 
       {/* Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 max-w-6xl mx-auto">
+        <div className={PROJECT_GRID_CLASS}>
           {/* Create new project card — always first */}
           <Card
-            className="group relative flex flex-col gap-0 overflow-hidden border-dashed border-border bg-card p-0"
+            className={`${PROJECT_CARD_CLASS} border-dashed border-border/40 bg-card`}
           >
             <Button
               type="button"
@@ -214,7 +211,7 @@ export default function ProjectListPage({
               onClick={handleCreate}
               className="relative flex h-full w-full flex-col gap-0 rounded-none p-0"
             >
-              <span className="block aspect-video w-full shrink-0" aria-hidden="true" />
+              <span className={`block w-full shrink-0 ${PROJECT_CARD_PREVIEW_CLASS}`} aria-hidden="true" />
               <span aria-hidden="true" className={`block w-full ${PROJECT_CARD_INFO_CLASS}`} />
               <span className="absolute inset-0 z-10 flex flex-col items-center justify-center p-6">
                 <span className="flex size-12 items-center justify-center rounded-full border border-dashed border-muted-foreground/50 bg-muted/30 transition-colors group-hover:border-primary group-hover:bg-primary/10">
@@ -228,10 +225,10 @@ export default function ProjectListPage({
           {projects.map((p) => (
             <Card
               key={p.id}
-              className="group relative flex h-full flex-col gap-0 overflow-hidden border-border bg-card p-0"
+              className={`${PROJECT_CARD_CLASS} border-transparent bg-card`}
             >
               {/* Preview area（服务端投影：自定义封面优先，否则画布首图）；跳转由整卡 stretched-link 承担 */}
-              <div className="flex aspect-video h-auto w-full shrink-0 items-center justify-center overflow-hidden rounded-none bg-popover p-0 text-foreground">
+              <div className={`flex w-full shrink-0 items-center justify-center overflow-hidden rounded-none bg-popover p-0 text-foreground ${PROJECT_CARD_PREVIEW_CLASS}`}>
                 {p.thumbnail ? (
                   <ResolvedImage
                     value={p.thumbnail}

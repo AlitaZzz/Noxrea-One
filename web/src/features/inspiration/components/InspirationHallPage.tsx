@@ -8,15 +8,10 @@ import {
   type InspirationPublicEntry,
 } from "@leosa/shared/inspirations";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ResolvedImage } from "@/components/media/ResolvedMedia";
 import {
-  ArrowLeftOutlined,
-  ChevronDownIcon,
   CloseOutlined,
   LeftOutlined,
   PictureOutlined,
@@ -29,8 +24,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { logout, savePreference, useCurrentUser } from "@/entities/user";
-import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
 
 import { fetchInspirationEntries } from "../api";
 import { InspirationCard } from "./InspirationCard";
@@ -43,13 +36,6 @@ const MODE_ICON = {
 } as const;
 
 const CHIP_CLASS = "h-7 shrink-0 rounded-full px-2.5 text-xs";
-
-interface InspirationHallPageProps {
-  /** app 注入：用户菜单 UI（features/auth） */
-  accountMenu: ComponentType<UserMenuProps>;
-  /** app 注入：账号设置弹窗 UI（features/auth） */
-  accountSettings: ComponentType<AccountSettingsProps>;
-}
 
 interface EmptyBlockProps {
   icon: ReactNode;
@@ -72,15 +58,8 @@ function EmptyBlock({ icon, title, description, action }: EmptyBlockProps) {
 }
 
 /** 灵感大厅页面（/inspirations）：搜索、分面筛选、分页、卡片与详情弹窗。 */
-export default function InspirationHallPage({
-  accountMenu: AccountMenu,
-  accountSettings: AccountSettings,
-}: InspirationHallPageProps) {
-  const router = useRouter();
+export default function InspirationHallPage() {
   const { t, i18n } = useTranslation();
-  const user = useCurrentUser();
-  const [avatarOpen, setAvatarOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -319,82 +298,9 @@ export default function InspirationHallPage({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-      <header className="shrink-0 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
-        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Button type="button" variant="ghost" size="sm" asChild>
-              <Link href="/project" className="gap-1.5">
-                <ArrowLeftOutlined />
-                {t("inspirations.backToProjects")}
-              </Link>
-            </Button>
-            <span className="hidden h-4 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
-            <span className="hidden truncate text-sm font-medium text-muted-foreground sm:block">
-              {t("inspirations.title")}
-            </span>
-          </div>
-
-          <AccountMenu
-            open={avatarOpen}
-            onOpenChange={setAvatarOpen}
-            side="bottom"
-            align="end"
-            showAdminEntry
-            items={[
-              { key: "settings", label: t("auth.accountSettings") },
-              {
-                key: "lang",
-                label: i18n.language === "zh" ? "简体中文" : "English",
-                extra: (
-                  <span className="text-xs font-semibold opacity-60">
-                    {i18n.language === "zh" ? "中" : "EN"}
-                  </span>
-                ),
-              },
-            ]}
-            onItemClick={(key) => {
-              if (key === "settings") {
-                setSettingsOpen(true);
-              } else if (key === "lang") {
-                void savePreference("language", i18n.language === "zh" ? "en" : "zh");
-              }
-            }}
-            onLogout={() => logout().finally(() => router.push("/login"))}
-            trigger={
-              <Button
-                type="button"
-                variant="ghost"
-                aria-label={String(t("inspirations.accountMenu"))}
-                className="h-auto gap-2 rounded-lg bg-popover px-2 py-1 text-foreground hover:bg-muted"
-              >
-                <div className="flex size-8 items-center justify-center overflow-hidden rounded-full text-xs font-bold">
-                  <ResolvedImage
-                    value={user?.avatarKey}
-                    alt=""
-                    className="h-full w-full object-cover"
-                    fallback={(
-                      <span className="flex size-full items-center justify-center bg-primary text-primary-foreground">
-                        {(user?.username || t("auth.defaultUser"))[0].toUpperCase()}
-                      </span>
-                    )}
-                  />
-                </div>
-                <span className="max-w-28 truncate text-sm font-medium text-foreground sm:max-w-none">
-                  {user?.username || t("auth.defaultUser")}
-                </span>
-                <ChevronDownIcon className="size-3 text-muted-foreground" />
-              </Button>
-            }
-          />
-        </div>
-      </header>
-
       <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto">
         <main className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 md:py-8">
-          <div className="mb-5">
-            <h1 className="text-xl font-semibold sm:text-2xl">{t("inspirations.title")}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{t("inspirations.subtitle")}</p>
-          </div>
+          <p className="mb-5 text-sm text-muted-foreground">{t("inspirations.subtitle")}</p>
 
           <div className="relative">
             <SearchOutlined className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -597,7 +503,6 @@ export default function InspirationHallPage({
       </div>
 
       <InspirationDetailDialog entry={detailEntry} onClose={() => setDetailEntry(null)} />
-      <AccountSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

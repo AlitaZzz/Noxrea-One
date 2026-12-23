@@ -74,17 +74,17 @@ function renderPage() {
   );
 }
 
-describe("灵感大厅入口", () => {
+describe("项目页头部", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.flushPendingCanvasSaves.mockResolvedValue(undefined);
   });
 
-  it("头部提供进入灵感大厅的链接", () => {
+  it("仅显示标题与项目数量，不重复提供灵感大厅入口", () => {
     renderPage();
 
-    const link = screen.getByRole("link", { name: "project.inspirationHall" });
-    expect(link.getAttribute("href")).toBe("/inspirations");
+    expect(screen.getByRole("heading", { name: "project.all" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /inspiration|灵感/ })).toBeNull();
   });
 });
 

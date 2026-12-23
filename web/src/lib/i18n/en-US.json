@@ -253,8 +253,7 @@
     "untitled": "Untitled",
     "defaultName": "Project {{n}}",
     "setCover": "Set cover",
-    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this project, and all generated content in it will be permanently deleted. This cannot be undone. Continue?",
-    "inspirationHall": "Inspiration Hall"
+    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this project, and all generated content in it will be permanently deleted. This cannot be undone. Continue?"
   },
   "auth": {
     "logout": "Logout",
@@ -4379,6 +4378,17 @@
       "prev": "Previous",
       "next": "Next",
       "page": "Page {{page}} / {{totalPages}}"
+    }
+  },
+  "studio": {
+    "brand": "Leosa",
+    "nav": {
+      "label": "Studio navigation",
+      "inspirations": "Inspiration",
+      "canvas": "Canvas",
+      "openNav": "Open navigation",
+      "expand": "Expand sidebar",
+      "collapse": "Collapse sidebar"
     }
   }
 }

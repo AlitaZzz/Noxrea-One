@@ -1,0 +1,90 @@
+/**
+ * 创作台页面右上角的账号菜单（/project 与 /inspirations 共用）。
+ * 菜单实现由 app 层从 features/auth 注入，保持页面与账号能力的边界。
+ */
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type ComponentType, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ResolvedImage } from "@/components/media/ResolvedMedia";
+import { ChevronDownIcon } from "@/components/ui/AppIcon";
+import { Button } from "@/components/ui/button";
+import { logout, savePreference, useCurrentUser } from "@/entities/user";
+import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
+
+export interface StudioAccountMenuProps {
+  accountMenu: ComponentType<UserMenuProps>;
+  accountSettings: ComponentType<AccountSettingsProps>;
+}
+
+export default function StudioAccountMenu({
+  accountMenu: AccountMenu,
+  accountSettings: AccountSettings,
+}: StudioAccountMenuProps) {
+  const router = useRouter();
+  const { t, i18n } = useTranslation();
+  const user = useCurrentUser();
+  const [open, setOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  return (
+    <>
+      <AccountMenu
+        open={open}
+        onOpenChange={setOpen}
+        side="bottom"
+        align="end"
+        showAdminEntry
+        items={[
+          { key: "settings", label: t("auth.accountSettings") },
+          {
+            key: "lang",
+            label: i18n.language === "zh" ? "简体中文" : "English",
+            extra: (
+              <span className="text-xs font-semibold opacity-60">
+                {i18n.language === "zh" ? "中" : "EN"}
+              </span>
+            ),
+          },
+        ]}
+        onItemClick={(key) => {
+          if (key === "settings") {
+            setSettingsOpen(true);
+          } else if (key === "lang") {
+            void savePreference("language", i18n.language === "zh" ? "en" : "zh");
+          }
+        }}
+        onLogout={() => logout().finally(() => router.push("/login"))}
+        trigger={
+          /* 用户信息 SSR 直出（根布局注入 cookie 缓存），水合后由 /me 校正 */
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={t("auth.accountSettings")}
+            className="h-auto gap-2 rounded-lg bg-popover px-2 py-1 text-foreground hover:bg-muted"
+          >
+            <div className="flex size-8 items-center justify-center overflow-hidden rounded-full text-xs font-bold">
+              <ResolvedImage
+                value={user?.avatarKey}
+                alt=""
+                className="h-full w-full object-cover"
+                fallback={(
+                  <span className="flex size-full items-center justify-center bg-primary text-primary-foreground">
+                    {(user?.username || t("auth.defaultUser"))[0].toUpperCase()}
+                  </span>
+                )}
+              />
+            </div>
+            <span className="max-w-28 truncate text-sm font-medium text-foreground sm:max-w-none">
+              {user?.username || t("auth.defaultUser")}
+            </span>
+            <ChevronDownIcon className="size-3 text-muted-foreground" />
+          </Button>
+        }
+      />
+      <AccountSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+    </>
+  );
+}
