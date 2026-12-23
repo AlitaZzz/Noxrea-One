@@ -16,6 +16,7 @@ import {
 
 import { parseJsonArray, parseJsonObject } from "@server/crud/json-column";
 import { prisma } from "@server/core/database/client";
+import { projectExecutionSnapshotChannel } from "@server/services/platform/snapshot";
 import { publicTaskConfig } from "@server/utils/task-config";
 import type { Prisma } from "@server/core/database/generated/client";
 
@@ -39,6 +40,8 @@ export interface AdminTaskListItem {
   username: string;
   type: string;
   model: string | null;
+  /** 任务执行快照冻结的渠道名；旧快照回退当前渠道名，无法解析时为 null */
+  channelName: string | null;
   status: string;
   retryCount: number;
   promptPreview: string;
@@ -73,6 +76,8 @@ export interface AdminTaskDetail {
   nodeId: string;
   type: string;
   model: string | null;
+  /** 任务执行快照冻结的渠道名；旧快照回退当前渠道名，无法解析时为 null */
+  channelName: string | null;
   protocol: string | null;
   prompt: string;
   config: Record<string, unknown>;
@@ -101,6 +106,7 @@ const LIST_TASK_SELECT = {
   id: true,
   type: true,
   model: true,
+  executionSnapshot: true,
   status: true,
   retryCount: true,
   prompt: true,
@@ -115,6 +121,7 @@ const DETAIL_TASK_SELECT = {
   nodeId: true,
   type: true,
   model: true,
+  executionSnapshot: true,
   protocol: true,
   prompt: true,
   config: true,
@@ -195,6 +202,34 @@ function compareFailureCodes(a: AdminTaskFailureCode, b: AdminTaskFailureCode): 
   return a.errorCode < b.errorCode ? -1 : 1;
 }
 
+/**
+ * 投影任务渠道名：优先使用快照冻结的 channel.name；
+ * 旧快照缺少 name 时按 channelId 批量回查当前渠道名，缺失 / 已删除为 null。
+ */
+async function resolveTaskChannelNames(
+  snapshots: readonly (string | null)[],
+): Promise<(string | null)[]> {
+  const refs = snapshots.map((snapshot) => projectExecutionSnapshotChannel(snapshot));
+  const missingIds = [
+    ...new Set(
+      refs.flatMap((ref) =>
+        !ref.channelName && ref.channelId ? [ref.channelId] : [],
+      ),
+    ),
+  ];
+  const namesById = new Map<string, string>();
+  if (missingIds.length > 0) {
+    const channels = await prisma.channel.findMany({
+      where: { id: { in: missingIds } },
+      select: { id: true, name: true },
+    });
+    for (const channel of channels) namesById.set(channel.id, channel.name);
+  }
+  return refs.map(
+    (ref) => ref.channelName ?? (ref.channelId ? namesById.get(ref.channelId) ?? null : null),
+  );
+}
+
 export async function listAdminTasks(
   params: AdminTaskListParams,
 ): Promise<AdminTaskListResponse> {
@@ -213,12 +248,17 @@ export async function listAdminTasks(
     }),
   ]);
 
+  const channelNames = await resolveTaskChannelNames(
+    rows.map((row) => row.executionSnapshot),
+  );
+
   return {
-    items: rows.map((row): AdminTaskListItem => ({
+    items: rows.map((row, index): AdminTaskListItem => ({
       id: row.id,
       username: row.user.username,
       type: row.type,
       model: row.model,
+      channelName: channelNames[index] ?? null,
       status: row.status,
       retryCount: row.retryCount,
       promptPreview: promptPreview(row.prompt),
@@ -330,6 +370,8 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
   });
   if (!row) throw new AdminError(404, "admin.task_not_found");
 
+  const [channelName] = await resolveTaskChannelNames([row.executionSnapshot]);
+
   return {
     id: row.id,
     username: row.user.username,
@@ -337,6 +379,7 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
     nodeId: row.nodeId,
     type: row.type,
     model: row.model,
+    channelName: channelName ?? null,
     protocol: row.protocol,
     prompt: row.prompt,
     config: publicTaskConfig(parseJsonObject(row.config)) ?? {},

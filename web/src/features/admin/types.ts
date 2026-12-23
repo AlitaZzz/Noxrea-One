@@ -410,6 +410,7 @@ export interface AdminTaskListItem {
   username: string;
   type: string;
   model: string | null;
+  channelName: string | null;
   status: string;
   retryCount: number;
   /** 空白折叠、最多 120 字符（超长追加 …）的提示词摘要 */
@@ -460,6 +461,7 @@ export interface AdminTaskDetail {
   nodeId: string;
   type: string;
   model: string | null;
+  channelName: string | null;
   protocol: string | null;
   prompt: string;
   config: Record<string, unknown>;

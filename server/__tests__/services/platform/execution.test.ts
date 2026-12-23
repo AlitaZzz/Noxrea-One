@@ -432,7 +432,7 @@ describe("executePlatformSubmission：首次提交", () => {
       route: { id: "r-a" },
       channelModelId: "cm-a",
       channelId: "ch-1",
-      channel: { baseUrl: "https://ch-1.test/v1", apiKey: "key-a", headers: [{ name: "X-A", value: "1" }], proxyUrl: "" },
+      channel: { name: "ch-1", baseUrl: "https://ch-1.test/v1", apiKey: "key-a", headers: [{ name: "X-A", value: "1" }], proxyUrl: "" },
       refDelivery: { image: "url", video: "url", audio: "url" },
       attempts: [{ index: 0, routeId: "r-a", channelModelId: "cm-a", channelId: "ch-1", outcome: "pending" }],
     });
@@ -814,7 +814,7 @@ describe("executePlatformSubmission：明确拒绝与冷却切换", () => {
     const next = advanceSnapshotArg();
     expect(next.channelId).toBe("ch-2");
     expect(next.channelModelId).toBe("cm-b");
-    expect(next.channel).toEqual({ baseUrl: "https://ch-2.test/v1", apiKey: "key-b", headers: [], proxyUrl: "http://proxy.test:8080" });
+    expect(next.channel).toEqual({ name: "ch-2", baseUrl: "https://ch-2.test/v1", apiKey: "key-b", headers: [], proxyUrl: "http://proxy.test:8080" });
     expect(next.route.id).toBe("r-b");
     expect(next.attempts).toEqual([
       { index: 0, routeId: "r-a", channelModelId: "cm-a", channelId: "ch-1", outcome: "rejected" },

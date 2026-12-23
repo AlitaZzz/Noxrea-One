@@ -30,6 +30,7 @@ import {
   buildExecutionSnapshot,
   parseExecutionSnapshot,
   parseExecutionSnapshotResult,
+  projectExecutionSnapshotChannel,
   resolveRefDeliveryForSnapshot,
   serializeExecutionSnapshot,
   withAttemptOutcome,
@@ -171,6 +172,7 @@ describe("buildExecutionSnapshot", () => {
       channelModelId: "cm-1",
       channelId: "ch-1",
       channel: {
+        name: "渠道一",
         baseUrl: "https://api.test/v1",
         apiKey: "sk-secret",
         headers: [{ name: "X-Custom", value: "trace-1" }],
@@ -330,6 +332,8 @@ describe("serializeExecutionSnapshot / parseExecutionSnapshot", () => {
       { ...base, channel: { ...base.channel, headers: "x" } },
       { ...base, channel: { ...base.channel, headers: [{ name: "X-A" }] } },
       { ...base, channel: { ...base.channel, apiKey: undefined } },
+      { ...base, channel: { ...base.channel, name: "" } },
+      { ...base, channel: { ...base.channel, name: 1 } },
       { ...base, refDelivery: null },
       { ...base, refDelivery: { image: "inherit", video: "url", audio: "url" } },
       { ...base, attempts: {} },
@@ -340,6 +344,43 @@ describe("serializeExecutionSnapshot / parseExecutionSnapshot", () => {
     for (const value of broken) {
       expect(parseExecutionSnapshot(JSON.stringify(value))).toBeNull();
     }
+  });
+});
+
+describe("旧快照兼容与渠道名投影", () => {
+  it("缺少 channel.name 的旧快照仍可解析，新快照冻结渠道名", () => {
+    const snapshot = sampleSnapshot();
+    expect(snapshot.channel.name).toBe("渠道一");
+    const legacy = { ...snapshot, channel: { ...snapshot.channel, name: undefined } };
+    const parsed = parseExecutionSnapshot(JSON.stringify(legacy));
+    expect(parsed).not.toBeNull();
+    expect(parsed?.channel.name).toBeUndefined();
+  });
+
+  it("projectExecutionSnapshotChannel 仅投影 channelId 与冻结渠道名", () => {
+    const snapshot = sampleSnapshot();
+    expect(projectExecutionSnapshotChannel(serializeExecutionSnapshot(snapshot))).toEqual({
+      channelId: "ch-1",
+      channelName: "渠道一",
+    });
+    const legacy = { ...snapshot, channel: { ...snapshot.channel, name: undefined } };
+    expect(projectExecutionSnapshotChannel(JSON.stringify(legacy))).toEqual({
+      channelId: "ch-1",
+      channelName: null,
+    });
+    expect(projectExecutionSnapshotChannel(JSON.stringify({ version: 1, channelId: "ch-2" }))).toEqual({
+      channelId: "ch-2",
+      channelName: null,
+    });
+    expect(projectExecutionSnapshotChannel("{not json")).toEqual({
+      channelId: null,
+      channelName: null,
+    });
+    expect(projectExecutionSnapshotChannel(JSON.stringify({ ...snapshot, version: 2 }))).toEqual({
+      channelId: null,
+      channelName: null,
+    });
+    expect(projectExecutionSnapshotChannel(null)).toEqual({ channelId: null, channelName: null });
   });
 });
 

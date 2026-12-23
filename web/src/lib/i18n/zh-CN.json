@@ -1981,7 +1981,7 @@
       "columns": {
         "task": "任务",
         "type": "类型",
-        "model": "模型",
+        "model": "模型 / 渠道",
         "user": "用户",
         "status": "状态",
         "retries": "重试",
@@ -2007,6 +2007,7 @@
         "overview": "任务概览",
         "taskId": "任务 ID",
         "typeModel": "类型与模型",
+        "channel": "渠道",
         "protocol": "协议",
         "user": "用户",
         "nodeId": "画布节点",
@@ -3733,11 +3734,6 @@
         "layout": {
           "field": "字段式",
           "content": "content[] 项式"
-        },
-        "executionHint": {
-          "auto": "同步 / 异步由上游响应决定，不是这里的开关。响应直接返回结果即同步完成；返回任务 ID 时才会自动调用「异步轮询」地址查询直到完成。轮询地址留空时使用协议默认 /tasks/{task_id}。",
-          "async": "当前协议为异步任务：创建任务后返回任务 ID，系统按「任务查询」地址轮询直到完成或失败。",
-          "sync": "当前协议为同步返回：上游直接返回结果，不需要配置轮询地址。"
         }
       },
       "protocolInfo": {

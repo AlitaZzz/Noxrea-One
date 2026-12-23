@@ -13,11 +13,8 @@ import {
 } from "@leosa/shared/channels";
 import { useTranslation } from "react-i18next";
 
-import { CaretDownOutlined } from "@/components/ui/AppIcon";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -31,7 +28,6 @@ import {
   capabilityLabel,
   protocolEndpointHintOf,
   protocolEndpointLabelOf,
-  protocolExecutionHintOf,
   protocolExecutionLabel,
   protocolLayoutLabel,
   protocolOptionLabel,
@@ -40,7 +36,7 @@ import {
   refKindLabel,
 } from "./channels-meta";
 import type { DraftUpdater } from "./ChannelSchemaEditor";
-import { InfoNote, ProtocolBadge } from "./ChannelsUi";
+import { ProtocolBadge } from "./ChannelsUi";
 
 export type ChannelModelBasicField = "key" | "capability" | "protocol";
 
@@ -58,8 +54,6 @@ interface ChannelBasicTabProps {
   protocolError: string | null;
   refDeliveryError: string | null;
   advancedError: ChannelAdvancedFieldError | null;
-  advancedOpen: boolean;
-  onAdvancedOpenChange: (open: boolean) => void;
   onKeyChange: (value: string) => void;
   onCapabilityChange: (value: string) => void;
   onProtocolChange: (value: string) => void;
@@ -197,8 +191,6 @@ export function ChannelBasicTab({
   protocolError,
   refDeliveryError,
   advancedError,
-  advancedOpen,
-  onAdvancedOpenChange,
   onKeyChange,
   onCapabilityChange,
   onProtocolChange,
@@ -421,76 +413,58 @@ export function ChannelBasicTab({
         </Card>
       ) : null}
 
-      <Collapsible open={advancedOpen} onOpenChange={onAdvancedOpenChange}>
-        <Card className="gap-0 py-0">
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-auto w-full justify-between gap-2 rounded-xl px-4 py-3.5 text-left text-sm font-semibold hover:bg-muted/40"
-            >
-              <span>{t("admin.channels.mapping.advanced.title")}</span>
-              <CaretDownOutlined
-                className={
-                  advancedOpen ? "size-3.5 rotate-180 transition-transform" : "size-3.5 transition-transform"
-                }
+      <Card className="gap-0 py-0">
+        <CardHeader className="gap-1 border-b px-4 py-3.5">
+          <CardTitle className="text-sm">{t("admin.channels.mapping.advanced.title")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 px-4 py-4">
+          {hasMultipartEndpoint ? (
+            <FieldDescription className="text-xs leading-relaxed">
+              {t("admin.channels.mapping.advanced.requestFormatHint")}
+            </FieldDescription>
+          ) : null}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {protocol ? (
+              <ProtocolEndpointsEditor
+                protocol={protocol}
+                draft={draft}
+                mutate={updateAdvancedDraft}
+                error={advancedError}
               />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down">
-            <CardContent className="space-y-4 border-t px-4 py-4">
-              {protocolExecutionHintOf(t, protocol) ? (
-                <InfoNote>{protocolExecutionHintOf(t, protocol)}</InfoNote>
-              ) : null}
-              {hasMultipartEndpoint ? (
-                <FieldDescription className="text-xs leading-relaxed">
-                  {t("admin.channels.mapping.advanced.requestFormatHint")}
-                </FieldDescription>
-              ) : null}
-              <div className="grid gap-4 sm:grid-cols-2">
-                {protocol ? (
-                  <ProtocolEndpointsEditor
-                    protocol={protocol}
-                    draft={draft}
-                    mutate={updateAdvancedDraft}
-                    error={advancedError}
-                  />
-                ) : null}
-                <Field className="min-w-0 gap-1.5 sm:col-span-2" data-invalid={constantsError ? true : undefined}>
-                  <FieldLabel htmlFor="cm-constants" className="text-xs font-medium">
-                    {t("admin.channels.mapping.advanced.constantsLabel")}
-                  </FieldLabel>
-                  <Textarea
-                    id="cm-constants"
-                    rows={3}
-                    className="font-mono text-xs"
-                    value={draft.constantsText}
-                    placeholder={'{ "response_format": "url" }'}
-                    aria-invalid={constantsError ? true : undefined}
-                    aria-describedby={constantsError ? "cm-constants-error" : undefined}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      updateAdvancedDraft((prev) => ({ ...prev, constantsText: value }));
-                    }}
-                  />
-                  <AdminFieldError id="cm-constants-error" message={constantsError} />
-                  <FieldDescription className="text-xs leading-relaxed">
-                    {t("admin.channels.mapping.advanced.constantsHint")}
-                  </FieldDescription>
-                </Field>
-              </div>
-              <div
-                id="cm-endpoints"
-                tabIndex={-1}
-                aria-describedby={endpointsError ? "cm-endpoints-error" : undefined}
-                className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <AdminFieldError id="cm-endpoints-error" message={endpointsError} />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Card>
-      </Collapsible>
+            ) : null}
+            <Field className="min-w-0 gap-1.5 sm:col-span-2" data-invalid={constantsError ? true : undefined}>
+              <FieldLabel htmlFor="cm-constants" className="text-xs font-medium">
+                {t("admin.channels.mapping.advanced.constantsLabel")}
+              </FieldLabel>
+              <Textarea
+                id="cm-constants"
+                rows={3}
+                className="font-mono text-xs"
+                value={draft.constantsText}
+                placeholder={'{ "response_format": "url" }'}
+                aria-invalid={constantsError ? true : undefined}
+                aria-describedby={constantsError ? "cm-constants-error" : undefined}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  updateAdvancedDraft((prev) => ({ ...prev, constantsText: value }));
+                }}
+              />
+              <AdminFieldError id="cm-constants-error" message={constantsError} />
+              <FieldDescription className="text-xs leading-relaxed">
+                {t("admin.channels.mapping.advanced.constantsHint")}
+              </FieldDescription>
+            </Field>
+          </div>
+          <div
+            id="cm-endpoints"
+            tabIndex={-1}
+            aria-describedby={endpointsError ? "cm-endpoints-error" : undefined}
+            className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AdminFieldError id="cm-endpoints-error" message={endpointsError} />
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

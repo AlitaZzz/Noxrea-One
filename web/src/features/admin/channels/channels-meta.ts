@@ -12,7 +12,6 @@ import {
   PROTOCOL_EXECUTION_LABELS,
   type ProtocolDefinition,
   type ProtocolEndpointDefinition,
-  protocolExecutionHint,
   REF_DELIVERY_SHORT_LABELS,
   REF_KIND_LABELS,
   type RefDeliveryKind,
@@ -223,15 +222,6 @@ export function protocolEndpointHintOf(
   return String(
     t(`admin.channels.protocolCatalog.${protocolId}.endpoints.${endpoint.key}.hint`, {
       defaultValue: endpoint.hint ?? "",
-    }),
-  );
-}
-
-export function protocolExecutionHintOf(t: TFunction, protocol: ProtocolDefinition | null): string {
-  if (!protocol) return "";
-  return String(
-    t(`admin.channels.protocol.executionHint.${protocol.execution}`, {
-      defaultValue: protocolExecutionHint(protocol.id),
     }),
   );
 }

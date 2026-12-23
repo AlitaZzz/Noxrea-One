@@ -156,6 +156,7 @@ describe("来源列表与操作", () => {
 
     expect(await screen.findByText("来源一")).toBeInTheDocument();
     expect(screen.getByText(/3 个来源 · 5 条条目/)).toBeInTheDocument();
+    expect(within(sourceRow("来源一")).queryByText("src_1")).not.toBeInTheDocument();
 
     const enabledSync = within(sourceRow("来源一")).getByRole("button", { name: "立即同步" });
     expect(enabledSync).toBeEnabled();
@@ -604,6 +605,7 @@ describe("只读条目视图", () => {
     );
     expect(await screen.findByText("管理端条目")).toBeInTheDocument();
     expect(screen.getByText("不安全原帖条目")).toBeInTheDocument();
+    expect(screen.queryByText("ent_1")).not.toBeInTheDocument();
     expect(screen.getByText(/条目视图为只读/)).toBeInTheDocument();
     expect(screen.getByText("失败 3 次")).toBeInTheDocument();
     expect(screen.getByText("+1")).toBeInTheDocument();

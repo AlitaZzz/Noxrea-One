@@ -40,7 +40,6 @@ import {
   optionValueForSchema,
   parseChannelHeadersText,
   protocolEndpointDefaults,
-  protocolExecutionHint,
   protocolReferenceLayout,
   refDeliveryKindsFor,
   resolveChannelModelEndpoint,
@@ -162,7 +161,7 @@ describe("PROTOCOL_CATALOG 与协议辅助函数", () => {
     expect(defaultProtocolForCapability("image")).toBe("openai-image");
   });
 
-  it("protocolEndpointDefaults 只取 fill=true 的端点；protocolReferenceLayout 与执行提示", () => {
+  it("protocolEndpointDefaults 只取 fill=true 的端点；protocolReferenceLayout 返回引用布局", () => {
     expect(protocolEndpointDefaults("openai-image")).toEqual({
       "image.generations": "/images/generations",
       "image.edits": "/images/edits",
@@ -177,10 +176,6 @@ describe("PROTOCOL_CATALOG 与协议辅助函数", () => {
     expect(protocolReferenceLayout("ark-video")).toBe("content");
     expect(protocolReferenceLayout("openai-video")).toBe("field");
     expect(protocolReferenceLayout("missing")).toBe("field");
-    expect(protocolExecutionHint("ark-video")).toContain("异步任务");
-    expect(protocolExecutionHint("openai-chat")).toContain("同步返回");
-    expect(protocolExecutionHint("openai-image")).not.toContain("<b>");
-    expect(protocolExecutionHint("openai-image")).toContain("同步 / 异步由上游响应决定");
   });
 
   it("buildExecutionTemplate：openai-image 按上游模型区分像素尺寸与比例模式", () => {

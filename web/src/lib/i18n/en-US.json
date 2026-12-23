@@ -1981,7 +1981,7 @@
       "columns": {
         "task": "Task",
         "type": "Type",
-        "model": "Model",
+        "model": "Model / Channel",
         "user": "User",
         "status": "Status",
         "retries": "Retries",
@@ -2007,6 +2007,7 @@
         "overview": "Overview",
         "taskId": "Task ID",
         "typeModel": "Type & model",
+        "channel": "Channel",
         "protocol": "Protocol",
         "user": "User",
         "nodeId": "Canvas node",
@@ -3733,11 +3734,6 @@
         "layout": {
           "field": "Field",
           "content": "content[] items"
-        },
-        "executionHint": {
-          "auto": "Sync or async is decided by the upstream response, not by a switch here. A direct result completes synchronously; a task ID triggers automatic polling of the async poll endpoint until completion. An empty poll path uses the protocol default /tasks/{task_id}.",
-          "async": "This protocol is an async task: creating the task returns a task ID, and the system polls the task query endpoint until it completes or fails.",
-          "sync": "This protocol returns synchronously: the upstream returns the result directly, so no poll endpoint is needed."
         }
       },
       "protocolInfo": {

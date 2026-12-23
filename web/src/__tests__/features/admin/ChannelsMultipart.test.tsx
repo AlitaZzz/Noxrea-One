@@ -159,8 +159,8 @@ async function openModelSheet() {
   if (!row) throw new Error("未找到 gpt-image-1 行");
   fireEvent.click(row);
   expect(await screen.findByRole("dialog")).toBeInTheDocument();
-  const advanced = screen.getByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" });
-  if (advanced.getAttribute("aria-expanded") !== "true") fireEvent.click(advanced);
+  expect(screen.queryByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" })).not.toBeInTheDocument();
+  expect(document.getElementById("cm-constants")).not.toBeNull();
 }
 
 beforeEach(() => {

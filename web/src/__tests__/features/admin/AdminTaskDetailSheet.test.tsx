@@ -33,6 +33,7 @@ function detailBase(overrides: Partial<AdminTaskDetail> = {}): AdminTaskDetail {
     nodeId: "node-42",
     type: "video",
     model: "kling-v2",
+    channelName: "Exellome",
     protocol: "kling",
     prompt: "a cat surfing\nsecond line",
     config: { duration: 5, ratio: "16:9" },
@@ -90,6 +91,7 @@ describe("AdminTaskDetailSheet", () => {
 
     // 概览字段
     expect(screen.getByText("视频 · kling-v2")).toBeInTheDocument();
+    expect(screen.getByText("渠道").nextElementSibling).toHaveTextContent("Exellome");
     expect(screen.getByText("@alice · Alice Wang")).toBeInTheDocument();
     expect(screen.getByText("node-42")).toBeInTheDocument();
     // 概览不重复展示状态，仅保留标题旁状态徽章；展示派生上游调用方式

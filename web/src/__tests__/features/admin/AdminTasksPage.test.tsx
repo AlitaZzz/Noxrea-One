@@ -39,6 +39,7 @@ const TASK_COMPLETED: AdminTaskListItem = {
   username: "alice",
   type: "image",
   model: "flux-pro",
+  channelName: "APIMart",
   status: "completed",
   retryCount: 0,
   promptPreview: "a red fox in snow",
@@ -52,6 +53,7 @@ const TASK_FAILED: AdminTaskListItem = {
   username: "bob",
   type: "video",
   model: "kling-v2",
+  channelName: "Exellome",
   status: "failed",
   retryCount: 2,
   promptPreview: "city night drive",
@@ -81,6 +83,7 @@ const DETAIL: AdminTaskDetail = {
   nodeId: "node-9",
   type: "video",
   model: "kling-v2",
+  channelName: "Exellome",
   protocol: "kling",
   prompt: "city night drive",
   config: {},
@@ -198,7 +201,9 @@ describe("AdminTasksPage", () => {
     expect(within(rows[1]!).getByText("11111111…")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("a red fox in snow")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("图像")).toBeInTheDocument();
+    expect(within(table).getByText("模型 / 渠道")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("flux-pro")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("APIMart")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("alice")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("已完成")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("10.0 s")).toBeInTheDocument();
@@ -206,6 +211,7 @@ describe("AdminTasksPage", () => {
     expect(within(rows[2]!).getByText("city night drive")).toBeInTheDocument();
     expect(within(rows[2]!).getByText("视频")).toBeInTheDocument();
     expect(within(rows[2]!).getByText("kling-v2")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("Exellome")).toBeInTheDocument();
     expect(within(rows[2]!).getByText("bob")).toBeInTheDocument();
     expect(within(rows[2]!).getByText("失败")).toBeInTheDocument();
     expect(within(rows[2]!).getByText("2")).toBeInTheDocument();

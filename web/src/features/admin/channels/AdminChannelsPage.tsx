@@ -791,9 +791,6 @@ export function AdminChannelsPage() {
                           <div className="max-w-[200px] truncate text-[13px] font-medium">
                             {channel.name}
                           </div>
-                          <div className="max-w-[200px] truncate text-xs text-muted-foreground">
-                            <span className="font-mono">{channel.id}</span>
-                          </div>
                         </div>
                       </div>
                     </td>
@@ -1054,18 +1051,12 @@ export function AdminChannelsPage() {
                           <div className="max-w-[200px] truncate font-mono text-[13px] font-medium">
                             {cm.upstreamModelKey}
                           </div>
-                          <div className="max-w-[200px] truncate text-xs text-muted-foreground">
-                            <span className="font-mono">{cm.id}</span>
-                          </div>
                         </div>
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="max-w-[160px] truncate text-[13px] font-medium">
                         {channel ? channel.name : t("admin.channels.common.unknownChannel")}
-                      </div>
-                      <div className="max-w-[160px] truncate text-xs text-muted-foreground">
-                        <span className="font-mono">{cm.channelId}</span>
                       </div>
                     </td>
                     <td className="px-3 py-2.5">

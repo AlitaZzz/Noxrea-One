@@ -167,6 +167,9 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                   <AdminInfoField label={t("admin.tasks.detail.typeModel")}>
                     {typeLabel} · {detail.model ?? "—"}
                   </AdminInfoField>
+                  <AdminInfoField label={t("admin.tasks.detail.channel")}>
+                    {detail.channelName ?? "—"}
+                  </AdminInfoField>
                   <AdminInfoField label={t("admin.tasks.detail.protocol")}>
                     {detail.protocol ?? "—"}
                   </AdminInfoField>

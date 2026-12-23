@@ -99,7 +99,6 @@ export function ChannelModelSheet({
   const [activeTab, setActiveTab] = useState<SheetTab>("basic");
   const [openFields, setOpenFields] = useState<Set<string>>(() => new Set());
   const [localSchemaError, setLocalSchemaError] = useState<LocalSchemaError | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [copyFromId, setCopyFromId] = useState("");
   const [previewVideoMode, setPreviewVideoMode] = useState("");
@@ -199,7 +198,6 @@ export function ChannelModelSheet({
       }
       case "advanced": {
         setActiveTab("basic");
-        setAdvancedOpen(true);
         if (error.kind === "constants") {
           targetId = "cm-constants";
         } else if (error.kind === "endpoint" && error.endpointKey) {
@@ -543,13 +541,6 @@ export function ChannelModelSheet({
               protocolError={basicError("protocol")}
               refDeliveryError={refDeliveryError}
               advancedError={advancedError}
-              advancedOpen={advancedOpen}
-              onAdvancedOpenChange={(nextOpen) => {
-                setAdvancedOpen(nextOpen);
-                if (!nextOpen) {
-                  setFieldError((prev) => (prev?.scope === "advanced" ? null : prev));
-                }
-              }}
               onKeyChange={(value) => {
                 setFieldError((prev) =>
                   prev?.scope === "basic" && prev.field === "key" ? null : prev,

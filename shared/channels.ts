@@ -1262,14 +1262,6 @@ export function protocolEndpointDefaults(protocol: string | null | undefined): R
   return out;
 }
 
-export function protocolExecutionHint(protocol: string | null | undefined): string {
-  const found = protocolById(protocol);
-  if (!found) return "";
-  if (found.execution === "async") return "当前协议为异步任务：创建任务后返回任务 ID，系统按「任务查询」地址轮询直到完成或失败。";
-  if (found.execution === "sync") return "当前协议为同步返回：上游直接返回结果，不需要配置轮询地址。";
-  return "同步 / 异步由上游响应决定，不是这里的开关。响应直接返回结果即同步完成；返回任务 ID 时才会自动调用「异步轮询」地址查询直到完成。轮询地址留空时使用协议默认 /tasks/{task_id}。";
-}
-
 // ── 执行配置与模板 ──
 
 export interface VideoModeBranch {

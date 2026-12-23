@@ -389,9 +389,6 @@ export function AdminInspirationsPage() {
                                 <span className="text-[13px] font-medium break-words">{source.name}</span>
                                 <KindBadge kind={source.kind} />
                               </div>
-                              <div className="mt-0.5 font-mono text-[11px] break-all text-muted-foreground">
-                                {source.id}
-                              </div>
                               <div className="mt-1 text-[11px] text-muted-foreground">
                                 {inspirationIntervalLabel(t, source.intervalMinutes)}
                               </div>

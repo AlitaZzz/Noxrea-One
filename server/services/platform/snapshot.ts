@@ -58,6 +58,8 @@ export interface ExecutionSnapshot {
   channelModelId: string;
   channelId: string;
   channel: {
+    /** 提交时冻结的渠道名；旧快照可能缺少该字段 */
+    name?: string;
     baseUrl: string;
     apiKey: string;
     headers: ChannelHeader[];
@@ -114,6 +116,7 @@ export function buildExecutionSnapshot(input: BuildSnapshotInput): ExecutionSnap
     channelModelId: cm.id,
     channelId: channel.id,
     channel: {
+      name: channel.name,
       baseUrl: connection.baseUrl,
       apiKey: connection.apiKey,
       headers: connection.headers.map((header) => ({ ...header })),
@@ -251,6 +254,8 @@ function isValidSnapshotBody(raw: Record<string, unknown>): boolean {
     typeof raw.channelModelId === "string" &&
     typeof raw.channelId === "string" &&
     isRecord(channel) &&
+    (channel.name === undefined ||
+      (typeof channel.name === "string" && channel.name.length > 0)) &&
     typeof channel.baseUrl === "string" &&
     typeof channel.apiKey === "string" &&
     Array.isArray(channel.headers) &&
@@ -291,6 +296,36 @@ export function parseExecutionSnapshotResult(
 export function parseExecutionSnapshot(text: string | null | undefined): ExecutionSnapshot | null {
   const result = parseExecutionSnapshotResult(text);
   return result.ok ? result.snapshot : null;
+}
+
+export interface ExecutionSnapshotChannelRef {
+  channelId: string | null;
+  channelName: string | null;
+}
+
+/**
+ * 管理后台展示用：仅从快照文本投影渠道标识与冻结渠道名。
+ * 不校验完整快照结构（旧快照缺少 paramSchema / channel.name 仍需投影），不返回快照原文。
+ */
+export function projectExecutionSnapshotChannel(
+  text: string | null | undefined,
+): ExecutionSnapshotChannelRef {
+  if (!text) return { channelId: null, channelName: null };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { channelId: null, channelName: null };
+  }
+  if (!isRecord(raw) || raw.version !== 1) return { channelId: null, channelName: null };
+  const channelId =
+    typeof raw.channelId === "string" && raw.channelId.length > 0 ? raw.channelId : null;
+  const channel = isRecord(raw.channel) ? raw.channel : null;
+  const channelName =
+    channel && typeof channel.name === "string" && channel.name.length > 0
+      ? channel.name
+      : null;
+  return { channelId, channelName };
 }
 
 export function withAttemptOutcome(

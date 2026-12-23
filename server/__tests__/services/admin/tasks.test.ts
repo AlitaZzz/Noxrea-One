@@ -127,8 +127,28 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await prisma.generationTask.deleteMany();
+  await prisma.channel.deleteMany();
   await prisma.user.deleteMany();
 });
+
+async function seedChannel(input: { id: string; name: string }) {
+  return prisma.channel.create({
+    data: {
+      id: input.id,
+      name: input.name,
+      baseUrl: "https://channel.test/v1",
+      apiKey: "sk-channel-secret",
+    },
+  });
+}
+
+function snapshotWithChannel(channelId: string, channelName?: string): string {
+  return JSON.stringify({
+    version: 1,
+    channelId,
+    ...(channelName !== undefined ? { channel: { name: channelName } } : {}),
+  });
+}
 
 describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库）", () => {
   it("按 createdAt DESC, id DESC 排序并返回摘要字段（不含全文 / config / refs / 结果）", async () => {
@@ -189,6 +209,7 @@ describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库�
       username: "alice",
       type: "image",
       model: "flux-pro",
+      channelName: null,
       status: "completed",
       retryCount: 0,
       promptPreview: "Hello world second line",
@@ -198,6 +219,7 @@ describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库�
     });
     expect(Object.keys(old).sort()).toEqual(
       [
+        "channelName",
         "completedAt",
         "createdAt",
         "id",
@@ -216,6 +238,57 @@ describe.skipIf(!databaseTestsEnabled)("listAdminTasks（真实 PostgreSQL 库�
     expect(mid.promptPreview).toBe(`${"😀".repeat(120)}…`);
     expect(Array.from(mid.promptPreview)).toHaveLength(121);
     expect(mid.retryCount).toBe(2);
+  });
+
+  it("channelName 优先取快照冻结渠道名，旧快照回退当前渠道名，缺失或损坏为 null", async () => {
+    const user = await seedUser({ username: "alice" });
+    await seedChannel({ id: "ch-frozen", name: "改名后的渠道" });
+    await seedChannel({ id: "ch-legacy", name: "旧快照当前渠道" });
+    const base = Date.now();
+    await seedTask({
+      id: "t-frozen",
+      userId: user.id,
+      type: "image",
+      createdAt: new Date(base - 5_000),
+      executionSnapshot: snapshotWithChannel("ch-frozen", "提交时渠道名"),
+    });
+    await seedTask({
+      id: "t-legacy",
+      userId: user.id,
+      type: "image",
+      createdAt: new Date(base - 4_000),
+      executionSnapshot: snapshotWithChannel("ch-legacy"),
+    });
+    await seedTask({
+      id: "t-deleted",
+      userId: user.id,
+      type: "image",
+      createdAt: new Date(base - 3_000),
+      executionSnapshot: snapshotWithChannel("ch-missing"),
+    });
+    await seedTask({
+      id: "t-broken",
+      userId: user.id,
+      type: "image",
+      createdAt: new Date(base - 2_000),
+      executionSnapshot: "{not json",
+    });
+    await seedTask({
+      id: "t-none",
+      userId: user.id,
+      type: "image",
+      createdAt: new Date(base - 1_000),
+    });
+
+    const page = await listAdminTasks({ page: 1, pageSize: 20, range: "all" });
+    const names = Object.fromEntries(page.items.map((item) => [item.id, item.channelName]));
+    expect(names).toEqual({
+      "t-none": null,
+      "t-broken": null,
+      "t-deleted": null,
+      "t-legacy": "旧快照当前渠道",
+      "t-frozen": "提交时渠道名",
+    });
   });
 
   it("搜索不区分大小写匹配 ID / 提示词 / 模型 / 用户名 / 显示名", async () => {
@@ -581,6 +654,7 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       nodeId: "node-task-rich",
       type: "video",
       model: "kling-v2",
+      channelName: null,
       protocol: "kling",
       prompt: "a cat surfing",
       config: { duration: 5, ratio: "16:9", nested: { a: 1 } },
@@ -673,6 +747,38 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
     ]) {
       expect(serialized, secret).not.toContain(secret);
     }
+  });
+
+  it("channelName 取快照冻结名，旧快照回退当前渠道名，缺失为 null，不泄露 channelId", async () => {
+    const user = await seedUser({ username: "dora" });
+    await seedChannel({ id: "ch-frozen", name: "改名后的渠道" });
+    await seedChannel({ id: "ch-legacy", name: "旧快照当前渠道" });
+    await seedTask({
+      id: "task-frozen",
+      userId: user.id,
+      type: "image",
+      executionSnapshot: snapshotWithChannel("ch-frozen", "提交时渠道名"),
+    });
+    await seedTask({
+      id: "task-legacy",
+      userId: user.id,
+      type: "image",
+      executionSnapshot: snapshotWithChannel("ch-legacy"),
+    });
+    await seedTask({
+      id: "task-missing",
+      userId: user.id,
+      type: "image",
+      executionSnapshot: snapshotWithChannel("ch-deleted"),
+    });
+
+    const frozen = await getAdminTaskDetail("task-frozen");
+    expect(frozen.channelName).toBe("提交时渠道名");
+    expect(JSON.stringify(frozen)).not.toContain("ch-frozen");
+    expect(JSON.stringify(frozen)).not.toContain("channelId");
+
+    expect((await getAdminTaskDetail("task-legacy")).channelName).toBe("旧快照当前渠道");
+    expect((await getAdminTaskDetail("task-missing")).channelName).toBeNull();
   });
 
   it("displayName 为空时回退 username；JSON 列损坏或为空时降级为空对象 / 空数组", async () => {

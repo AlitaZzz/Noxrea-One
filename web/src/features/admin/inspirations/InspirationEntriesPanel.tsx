@@ -278,9 +278,6 @@ export function InspirationEntriesPanel({ sources }: InspirationEntriesPanelProp
                             <EntryThumb entry={entry} />
                             <div className="min-w-0">
                               <div className="line-clamp-2 text-[13px] font-medium">{entry.title}</div>
-                              <div className="mt-0.5 font-mono text-[11px] break-all text-muted-foreground">
-                                {entry.id}
-                              </div>
                               {entry.tags.length > 0 ? (
                                 <div className="mt-1 flex flex-wrap gap-1">
                                   {visibleTags.map((tag) => (

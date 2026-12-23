@@ -603,7 +603,7 @@ describe("AdminChannelsPage 渠道列表", () => {
     expect(screen.getByText("共 4 个")).toBeInTheDocument();
 
     const apimart = within(rowOf("APIMart 主站"));
-    expect(apimart.getByText("ch_apimart")).toBeInTheDocument();
+    expect(apimart.queryByText("ch_apimart")).not.toBeInTheDocument();
     expect(apimart.getByText("https://api.apimart.ai")).toBeInTheDocument();
     expect(apimart.getByText("sk-a…wxyz")).toBeInTheDocument();
     expect(apimart.getByText("已加密保存")).toBeInTheDocument();
@@ -1195,9 +1195,9 @@ describe("AdminChannelsPage 渠道模型列表", () => {
     expect(screen.getByText("共 7 个")).toBeInTheDocument();
 
     const gpt = within(rowOf("gpt-image-1"));
-    expect(gpt.getByText("cm_img1")).toBeInTheDocument();
+    expect(gpt.queryByText("cm_img1")).not.toBeInTheDocument();
     expect(gpt.getByText("APIMart 主站")).toBeInTheDocument();
-    expect(gpt.getByText("ch_apimart")).toBeInTheDocument();
+    expect(gpt.queryByText("ch_apimart")).not.toBeInTheDocument();
     expect(gpt.getByText("OpenAI 图片")).toBeInTheDocument();
     expect(gpt.getByText("开放 5 项参数")).toBeInTheDocument();
     expect(gpt.getByText("映射完整")).toBeInTheDocument();
@@ -1677,9 +1677,6 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     ).toBeInTheDocument();
 
     fireEvent.mouseDown(tabOf("基本"), { button: 0 });
-    fireEvent.click(
-      screen.getByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" }),
-    );
     expect(byId<HTMLInputElement>("cm-endpoint-video.generations")).toHaveValue(
       "/videos/generations",
     );
@@ -1798,15 +1795,8 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(activeDialog()).toHaveTextContent("当前预设：文本 · 对话");
     fireEvent.mouseDown(tabOf("基本"), { button: 0 });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" }),
-    );
     const constants = byId<HTMLTextAreaElement>("cm-constants");
     fireEvent.change(constants, { target: { value: "[]" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "高级配置（端点覆盖 / 固定上游字段）" }),
-    );
-    expect(document.getElementById("cm-constants")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect(
       await screen.findByText("固定上游字段必须是 JSON 对象（字符串值）。"),

@@ -572,8 +572,13 @@ export function AdminTasksPage() {
                         <td className="px-4 py-2.5">
                           <TaskTypeBadge type={task.type} />
                         </td>
-                        <td className="max-w-[160px] truncate px-4 py-2.5 text-[13px]">
-                          {task.model ?? "—"}
+                        <td className="px-4 py-2.5">
+                          <div className="max-w-[160px] truncate text-[13px]">
+                            {task.model ?? "—"}
+                          </div>
+                          <div className="mt-0.5 max-w-[160px] truncate text-xs text-muted-foreground">
+                            {task.channelName ?? "—"}
+                          </div>
                         </td>
                         <td className="max-w-[140px] truncate px-4 py-2.5 text-[13px]">
                           {task.username}
