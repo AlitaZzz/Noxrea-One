@@ -46,7 +46,7 @@ function TooltipTrigger({
 
 function TooltipContent({
   className,
-  sideOffset = 0,
+  sideOffset = 8,
   children,
   style,
   ...props
@@ -66,7 +66,6 @@ function TooltipContent({
         {...props}
       >
         {children}
-        <TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-[#404040] fill-[#404040]" />
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   )

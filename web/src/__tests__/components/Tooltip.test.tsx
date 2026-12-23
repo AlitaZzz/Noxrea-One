@@ -17,6 +17,7 @@ describe("Tooltip", () => {
     fireEvent.pointerMove(trigger, { pointerType: "mouse" });
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Helpful text"));
     expect(screen.getByRole("tooltip")).toHaveAttribute("data-side", "bottom");
+    expect(screen.getByRole("tooltip").querySelector("[data-slot='tooltip-arrow']")).toBeNull();
   });
 
   it("supports controlled visibility", () => {
