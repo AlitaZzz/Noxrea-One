@@ -398,6 +398,26 @@ describe("NodeToolbar video creation menu", () => {
   });
 });
 
+describe("NodeToolbar grid picker", () => {
+  it("uses accent hover on grid options and custom cells", async () => {
+    render(
+      <TooltipProvider>
+        <NodeToolbar nodeId="image-1" nodeType="image-node" gridOpen dismissSignal={0}
+          onShowInspector={vi.fn()} onOpenFrameStrip={vi.fn()} onOpenClipStrip={vi.fn()}
+          onOpenAudioClip={vi.fn()} onOpenLighting={vi.fn()} onGridOpenChange={vi.fn()} />
+      </TooltipProvider>,
+    );
+
+    const quick = (await screen.findAllByRole("button", { name: /2×2/ }))
+      .find((button) => button.getAttribute("data-variant") === "outline");
+    expect(quick).toHaveClass("hover:bg-accent", "dark:hover:bg-accent");
+    expect(quick).not.toHaveClass("dark:hover:bg-control-surface-hover");
+    const cell = document.querySelector('[data-grid-cell="true"]');
+    expect(cell).toHaveClass("hover:bg-accent", "dark:hover:bg-accent");
+    expect(cell).not.toHaveClass("dark:hover:bg-muted/50");
+  });
+});
+
 describe("NodeToolbar group color picker", () => {
   it("previews the opaque group surface for default and colored swatches", async () => {
     const { container, unmount } = renderNode("group-node", { color: "blue" });

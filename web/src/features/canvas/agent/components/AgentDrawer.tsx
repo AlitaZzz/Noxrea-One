@@ -233,12 +233,12 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
                     <div className="px-3 py-6 text-center text-[13px] text-muted-foreground">{t("agent.historyEmpty")}</div>
                   ) : (
                     sessions.map((s) => (
-                      <div key={s.id} className="group flex w-full min-w-0 items-center rounded-md transition-colors hover:bg-accent">
+                      <div key={s.id} className="group flex w-full min-w-0 items-center rounded-md transition-colors hover:bg-accent focus-within:bg-accent">
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="min-w-0 flex-1 justify-start px-3 text-[13px] font-normal text-foreground"
+                          className="min-w-0 flex-1 justify-start px-3 text-[13px] font-normal text-foreground hover:bg-transparent dark:hover:bg-transparent"
                           onClick={() => {
                             void loadHistory(s.id);
                             setHistoryOpen(false);
@@ -255,7 +255,7 @@ function CanvasAgentDrawer({ open, onClose, projectId }: Props) {
                                 type="button"
                                 variant="ghost"
                                 size="icon-xs"
-                                className="pointer-events-none absolute inset-0 flex items-center justify-end pr-1.5 p-0 text-muted-foreground opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                                className="pointer-events-none absolute inset-0 flex items-center justify-end pr-1.5 p-0 text-muted-foreground opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-transparent dark:hover:bg-transparent"
                                 aria-label={t("agent.deleteChatAria", { title: s.title || t("agent.newChat") })}
                                 onClick={() => void deleteChat(s.id)}
                               >

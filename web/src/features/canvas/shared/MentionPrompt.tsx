@@ -853,7 +853,7 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
             <Button
               type="button"
               variant="ghost"
-              className="h-auto min-h-0 max-w-full justify-start gap-2 rounded-sm px-2 py-1 text-xs font-normal"
+              className="h-auto min-h-0 max-w-full justify-start gap-2 rounded-sm px-2 py-1 text-xs font-normal hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent"
               aria-label={t("generation.smartReference.candidateAria", { label: autoLinkCandidateLabel })}
               onMouseDown={(event) => event.preventDefault()}
               onClick={acceptAutoLink}

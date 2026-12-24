@@ -32,7 +32,7 @@ function MentionOption({ item, selected, onHover, onSelect }: {
       type="button"
       variant="ghost"
       data-selected={selected ? "true" : undefined}
-      className="h-auto min-h-14 w-full justify-start gap-3 rounded-sm px-3 py-2 text-left data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+      className="h-auto min-h-14 w-full justify-start gap-3 rounded-sm px-3 py-2 text-left hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
       onPointerMove={onHover}
       onClick={onSelect}
     >

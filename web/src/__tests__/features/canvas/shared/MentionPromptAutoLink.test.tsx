@@ -155,6 +155,8 @@ describe("MentionPrompt 内联智能引用", () => {
     await waitFor(() => expect(container.querySelector(".ProseMirror")).not.toBeNull());
     placeCaretAtEnd(container);
     const candidate = await waitFor(() => screen.getByRole("button", { name: CANDIDATE_LABEL }));
+    expect(candidate).toHaveClass("hover:bg-accent", "dark:hover:bg-accent");
+    expect(candidate).not.toHaveClass("dark:hover:bg-muted/50");
     const editorDom = editorDomOf(container);
     onChange.mockClear();
 

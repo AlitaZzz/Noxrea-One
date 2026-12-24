@@ -49,6 +49,8 @@ describe("MentionDropdown", () => {
     );
 
     const button = screen.getByRole("button", { name: /refImageLabel/ });
+    expect(button).toHaveClass("hover:bg-accent", "dark:hover:bg-accent", "data-[selected=true]:bg-accent");
+    expect(button).not.toHaveClass("dark:hover:bg-muted/50");
     fireEvent.click(button);
 
     expect(onSelect).toHaveBeenCalledWith({ kind: "image", src: "image-1", index: 0 });

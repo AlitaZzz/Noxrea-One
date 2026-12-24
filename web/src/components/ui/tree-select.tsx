@@ -94,6 +94,7 @@ export function TreeSelect({
               variant="ghost"
               size="icon-xs"
               aria-label={isExpanded ? t("common.collapse") : t("common.expand")}
+              className="hover:bg-accent dark:hover:bg-accent"
               onClick={() => toggleExpanded(node)}
             >
               {isExpanded ? <ChevronDownIcon /> : <RightOutlined />}

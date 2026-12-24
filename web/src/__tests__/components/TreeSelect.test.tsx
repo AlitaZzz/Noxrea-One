@@ -67,4 +67,23 @@ describe("TreeSelect", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith(undefined);
     expect(screen.queryByRole("tree")).toBeNull();
   });
+
+  it("uses accent hover on tree row controls", () => {
+    render(
+      <TreeSelect
+        nodes={[{
+          value: "folder",
+          label: "Folder",
+          title: "Folder",
+          children: [{ value: "child", label: "Child", title: "Child" }],
+        }]}
+        placeholder="Empty"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox"));
+    const expand = document.querySelector('[role="treeitem"] button');
+    expect(expand).toHaveClass("hover:bg-accent", "dark:hover:bg-accent");
+    expect(expand).not.toHaveClass("dark:hover:bg-muted/50");
+  });
 });

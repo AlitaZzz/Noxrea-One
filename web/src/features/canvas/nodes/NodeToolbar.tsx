@@ -152,7 +152,7 @@ function GridPicker({ nodeId, onSelect }: { nodeId: string; onSelect: () => void
           type="button"
           variant="outline"
           size="sm"
-          className="h-14 justify-start gap-2 rounded-lg border-border/70 bg-background/60 px-2.5 font-normal shadow-none hover:bg-accent hover:text-accent-foreground"
+          className="h-14 justify-start gap-2 rounded-lg border-border/70 bg-background/60 px-2.5 font-normal shadow-none hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent"
           onClick={() => handleSelect(n, n)}
         >
           <GridPreview size={n} />
@@ -166,11 +166,11 @@ function GridPicker({ nodeId, onSelect }: { nodeId: string; onSelect: () => void
       <div className="space-y-2 rounded-lg border border-border/70 bg-muted/30 p-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-medium">{t("node.gridCustom")}</span>
-          <span className="inline-flex h-6 w-36 shrink-0 items-center justify-center rounded-md bg-background px-2 text-sm font-medium tabular-nums text-foreground">
+          <span className="inline-flex h-6 w-36 shrink-0 items-center justify-center rounded-md bg-card px-2 text-sm font-medium tabular-nums text-foreground">
             {hover.rows > 0 && hover.cols > 0 ? `${hover.rows}×${hover.cols}` : t("node.gridSelect")}
           </span>
         </div>
-        <div className="flex justify-center rounded-md border border-border/70 bg-background p-2">
+        <div className="flex justify-center rounded-md border border-border/70 bg-card p-2">
           <div
             className="inline-grid gap-px rounded-sm border border-border bg-border p-px"
             style={{ gridTemplateColumns: `repeat(${MAX}, 16px)` }}
@@ -193,7 +193,7 @@ function GridPicker({ nodeId, onSelect }: { nodeId: string; onSelect: () => void
                   aria-label={`${row}×${col}`}
                   onFocus={() => updateHover(row, col)}
                   onClick={() => handleSelect(row, col)}
-                  className={`size-4 rounded-[1px] border-0 p-0 transition-colors focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring ${active ? "hover:bg-primary" : "bg-muted hover:bg-accent"}`}
+                  className={`size-4 rounded-[1px] border-0 p-0 transition-colors focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring ${active ? "hover:bg-primary" : "bg-muted hover:bg-accent dark:hover:bg-accent"}`}
                 />
               );
             })}
