@@ -1,6 +1,6 @@
 # 创作台左侧导航壳（Studio Sidebar）
 
-状态：已确认（2026-12-23 首次实现并随 `5d5eee18` 提交、经用户验收；2026-12-24 游客态右上角「登录」按钮与「画布」导航拦截按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」修订并实现；2026-12-24 用户确认按即梦首页式统一壳修订并实现：壳级唯一内容滚动容器 + 顶部操作浮层 + 两页共用统一内容容器，右上角账号菜单固定，两页内容结构各自保持；待用户验收后由用户设为「已实现」，验证记录与缺口见文末「当前状态」；2026-12-24 按用户反馈对齐侧栏横向留白（D10）。；2026-12-24 创作台账号菜单弹层宽 320px 并显示 UUID 复制入口（D11）；2026-12-24 下拉菜单 / 表面容器描边与分隔线统一收敛（D12–D15）。）
+状态：已实现（2026-12-23 首次实现并随 `5d5eee18` 提交、经用户验收；2026-12-24 游客态右上角「登录」按钮与「画布」导航拦截按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」修订并实现；同日完成即梦首页式统一壳、侧栏横向留白（D10）、账号菜单宽度与 UUID 复制入口（D11）及下拉菜单 / 表面容器描边与分隔线统一收敛（D12–D15），实现已提交（壳修订 `f1afaa82`、账号菜单与描边收敛 `e1f1dcbd`）；2026-12-24 用户验收通过并设为「已实现」。验证记录见文末「当前状态」。）
 
 ## 目标
 
@@ -136,14 +136,14 @@
 
 ## 当前状态
 
-- 状态：**已确认**（2026-12-23 首次实现、随 `5d5eee18` 提交并经用户验收；2026-12-24 按用户要求完成统一壳修订——壳级唯一内容滚动容器 + 顶部操作浮层固定账号菜单 + 两页共用统一内容容器 + 统一页头层级 + 前台副标题文案；D1–D9 已落地，待用户验收后由用户设为「已实现」）。
+- 状态：**已实现**（2026-12-23 首次实现、随 `5d5eee18` 提交并经用户验收；2026-12-24 按用户要求完成统一壳修订——壳级唯一内容滚动容器 + 顶部操作浮层固定账号菜单 + 两页共用统一内容容器 + 统一页头层级 + 前台副标题文案，并完成 D10–D15 侧栏留白、账号菜单与浮层描边 / 分隔线调整；D1–D15 已落地并提交（`f1afaa82`、`e1f1dcbd`）；2026-12-24 用户验收通过并设为「已实现」）。
 - 已验证（2026-12-24，均已实测）：
   - `npm run typecheck` 通过；`npm run lint:web` 0 error / 9 既有 warning；`npm run check:spec-links` 通过（Markdown 链接 782 条，路径引用 1569 处）。
   - 相关 Vitest 3 文件 / 33 用例通过：`StudioSidebar.test.tsx` 5、`ProjectListPage.test.tsx` 16、`InspirationHallPage.test.tsx` 12；全量 web Vitest（单 worker）397 文件 / 4095 用例全部通过（452.81s）。
   - 浏览器预览（视口 1530×1077）：`/project` 与 `/inspirations` 均无整行顶栏（`header` 0 个）、仅 1 个 `main`；两页内容容器均为 x=280 / right=1490 / 宽 1210（相对 240px 侧栏与视口右缘视觉边距同为 40px；桌面计算内边距 `80px 30px 80px 40px`，滚动条槽位宽 10px）；`/project` 主标题 24px/600、副标题 14px 新文案「查看并管理你的全部画布项目」、数量 7；`/inspirations` 主标题 24px/600、副标题 14px「浏览图片、视频与文本创作灵感」；`scrollbar-gutter: stable` 生效（隐藏内容前后 `clientWidth` 恒为 1280、`offsetWidth` 1290）。账号菜单药丸按钮 123×42，位置恒为 top 20 / right 20（距视口右缘 20px）：`/project` 滚动到底（scrollTop 75）与 `/inspirations` 滚动 400 后按钮矩形不变、内容从下方经过；浮层 `pointer-events: none`，浮层下方可命中页面内容；点击账号按钮可打开下拉菜单（账号设置 / 简体中文 / 管理后台 / 退出登录）。
   - 移动端 375×812：`/project` 与 `/inspirations` 内容容器均 x=16 / right=359 / y=72，抽屉触发按钮 x=20、账号药丸 right=355（距右 20px），标题与浮层不重叠，页面与滚动容器均无横向溢出。
   - 明暗主题：切换 `html` 的 dark/light class 后主标题、副标题与账号药丸（`bg-popover`）均随主题 token 切换对比度正常。
-- 未覆盖：此前记录的折叠徽标 Tooltip 真实鼠标悬停、完整逐页人工走查等非阻塞人工观感项；统一壳 / 内容容器 / 页头修订的最终视觉验收待用户确认。
+- 未覆盖：此前记录的折叠徽标 Tooltip 真实鼠标悬停、完整逐页人工走查等非阻塞人工观感项保留为技术验证备注；用户已于 2026-12-24 验收通过并设为「已实现」。
 - 2026-12-24（D10 侧栏横向留白调整，已验证）：共享 `SidebarGroup` / `SidebarMenuButton` 默认样式提供 12px 横向内边距与 12px 图标文字间距（折叠态 8px 居中）；创作台展开态导航项 x=12 / right=227（宽 215）、图标 x=24、文字 x=52，品牌 img 容器 x=18（可见内容左缘约 21px）、收起按钮 right=221，折叠态侧栏宽 48、图标与头部按钮中心 x=24；后台 `AdminShell` 继承同一间距、头部品牌标志 x=20；`StudioSidebar.test.tsx` 6 用例、`AdminShell.test.tsx` 通过，`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。
 - 2026-12-24（D11 账号菜单宽度与 UUID 复制入口，已验证）：创作台账号菜单弹层 320px（`w-80`），共享用户信息行显示 `UUID` + 复制按钮，`title` 为完整 UUID，点击复制 `user.id`（成功 `common.copied` / 失败 `common.copyFailed`）；`UserMenuPopover.test.tsx` 3 用例、`StudioAccountMenu.test.tsx` 6 用例通过，`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过；未做已登录态浏览器走查（预览为游客态）。
 - 2026-12-24（D12 / D13 下拉菜单分隔线与外框统一减淡并内缩，已验证）：共享 `DropdownMenuSeparator` 为 `mx-3 my-1 h-px bg-border/40`、`DropdownMenuContent` / `DropdownMenuSubContent` 为 `ring-1 ring-border/40`；`UserMenuPopover.test.tsx`（3 用例）、`StudioAccountMenu.test.tsx`（6 用例）、`DropdownMenu.test.tsx`（13 用例）通过；`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过；预览计算样式确认 `w-80`=320px、分隔线左右 margin 12px + `bg-border/40`（暗色主题约 4% 白）、外框 `ring-border/40` 1px 同色；未做已登录态菜单目视走查（预览为游客态）。
