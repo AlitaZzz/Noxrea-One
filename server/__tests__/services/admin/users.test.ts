@@ -5,6 +5,8 @@
  * - 写操作语义（幂等无操作不写审计）、管理员自我保护与最后管理员保护（含并发互降）
  * - 审计与业务同事务写入、启停与吊销会话提交后失效鉴权快照
  */
+import { testUid } from "../../helpers/test-ids";
+import { newUuidV7 } from "@server/utils/uuid";
 import { MAX_QUOTA_MB } from "@leosa/shared/quota";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,7 +58,7 @@ interface SeedUser {
 
 async function seedUser(input: SeedUser) {
   return prisma.user.create({
-    data: {
+    data: { id: newUuidV7(),
       username: input.username,
       hashedPassword: "h",
       role: input.role ?? "user",
@@ -71,17 +73,17 @@ async function seedUser(input: SeedUser) {
   });
 }
 
-async function seedTask(userId: number, id: string, status: string, type = "image") {
+async function seedTask(userId: string, id: string, status: string, type = "image") {
   return prisma.generationTask.create({
     data: { id, userId, nodeId: `node-${id}`, type, status },
   });
 }
 
-async function seedProject(userId: number, id: string) {
+async function seedProject(userId: string, id: string) {
   return prisma.canvasProject.create({ data: { id, userId } });
 }
 
-async function seedFile(userId: number, hash: string, size: number) {
+async function seedFile(userId: string, hash: string, size: number) {
   return prisma.fileObject.create({ data: { userId, hash, size: BigInt(size) } });
 }
 
@@ -293,7 +295,7 @@ describe.skipIf(!databaseTestsEnabled)("getAdminUserDetail（真实 PostgreSQL �
     expect(detail.lastLoginAt).toBeNull();
     expect(detail.createdAt).toBeInstanceOf(Date);
 
-    const err = await getAdminUserDetail(999_999).catch((e: unknown) => e);
+    const err = await getAdminUserDetail(testUid(999999)).catch((e: unknown) => e);
     expectAdminError(err, 404, "admin.user_not_found");
   });
 });
@@ -397,8 +399,8 @@ describe.skipIf(!databaseTestsEnabled)("setAdminUserActive（真实 PostgreSQL �
 
   it("目标不存在：404 admin.user_not_found", async () => {
     const err = await setAdminUserActive({
-      operatorId: 1,
-      targetId: 123_456,
+      operatorId: "01900000-0000-7000-8000-000000000001",
+      targetId: testUid(123456),
       active: false,
       ip: null,
     }).catch((e: unknown) => e);
@@ -530,8 +532,8 @@ describe.skipIf(!databaseTestsEnabled)("setAdminUserRole（真实 PostgreSQL 库
 
   it("目标不存在：404 admin.user_not_found", async () => {
     const err = await setAdminUserRole({
-      operatorId: 1,
-      targetId: 654_321,
+      operatorId: "01900000-0000-7000-8000-000000000001",
+      targetId: testUid(654321),
       role: "user",
       ip: null,
     }).catch((e: unknown) => e);
@@ -566,7 +568,7 @@ describe.skipIf(!databaseTestsEnabled)("setAdminUserQuota（真实 PostgreSQL �
     const target = await seedUser({ username: "quota-target" });
 
     const err = await setAdminUserQuota({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       targetId: target.id,
       quotaMb,
       ip: IP,
@@ -675,8 +677,8 @@ describe.skipIf(!databaseTestsEnabled)("setAdminUserQuota（真实 PostgreSQL �
 
   it("目标不存在：404 admin.user_not_found", async () => {
     const err = await setAdminUserQuota({
-      operatorId: 1,
-      targetId: 888_888,
+      operatorId: "01900000-0000-7000-8000-000000000001",
+      targetId: testUid(888888),
       quotaMb: 10,
       ip: null,
     }).catch((e: unknown) => e);
@@ -710,7 +712,7 @@ describe.skipIf(!databaseTestsEnabled)("revokeAdminUserSessions（真实 Postgre
 
     const err = await revokeAdminUserSessions({
       operatorId: admin.id,
-      targetId: 777_777,
+      targetId: testUid(777777),
       ip: null,
     }).catch((e: unknown) => e);
     expectAdminError(err, 404, "admin.user_not_found");

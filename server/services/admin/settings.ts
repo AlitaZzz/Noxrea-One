@@ -73,7 +73,7 @@ export async function listAdminSettings(): Promise<AdminSettingsResponse> {
 }
 
 export interface SaveAdminSettingsInput {
-  operatorId: number;
+  operatorId: string;
   changes: Record<string, string>;
   ip: string | null;
 }

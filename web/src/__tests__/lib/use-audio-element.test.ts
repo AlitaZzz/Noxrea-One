@@ -47,7 +47,7 @@ async function flushRetry(): Promise<void> {
 
 describe("元素生命周期（规则 4.2 / 4.8）", () => {
   it("创建脱离文档的 preload=metadata 元素并写入当前地址", () => {
-    const { result } = renderHook(() => useAudioElement("1/aa/a.mp3"));
+    const { result } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/aa/a.mp3"));
     const element = result.current.mediaRef.current!;
 
     expect(element).toBeInstanceOf(HTMLAudioElement);
@@ -58,7 +58,7 @@ describe("元素生命周期（规则 4.2 / 4.8）", () => {
   });
 
   it("卸载时暂停、清空地址并重新加载（中止在途请求）", () => {
-    const { result, unmount } = renderHook(() => useAudioElement("1/bb/b.mp3"));
+    const { result, unmount } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/bb/b.mp3"));
     const element = result.current.mediaRef.current!;
     const load = vi.mocked(HTMLMediaElement.prototype.load);
 
@@ -73,7 +73,7 @@ describe("元素生命周期（规则 4.2 / 4.8）", () => {
 describe("地址同步（规则 4.3）", () => {
   it("新地址只写 src，重建元素后才会强制 load", () => {
     const load = vi.mocked(HTMLMediaElement.prototype.load);
-    const { result, rerender } = renderHook(() => useAudioElement("1/cc/c.mp3"));
+    const { result, rerender } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/cc/c.mp3"));
     const element = result.current.mediaRef.current!;
     expect(load).not.toHaveBeenCalled();
 
@@ -87,7 +87,7 @@ describe("地址同步（规则 4.3）", () => {
 
   it("同地址且重挂令牌递增时调用 load() 强制重载", () => {
     const load = vi.mocked(HTMLMediaElement.prototype.load);
-    const { rerender } = renderHook(() => useAudioElement("1/dd/d.mp3"));
+    const { rerender } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/dd/d.mp3"));
 
     accessState.set({ reloadToken: 1 });
     rerender();
@@ -97,18 +97,18 @@ describe("地址同步（规则 4.3）", () => {
 
   it("换源后新地址未就绪时清空上一段音频", () => {
     const { result, rerender } = renderHook(({ value }) => useAudioElement(value), {
-      initialProps: { value: "1/ee/e.mp3" },
+      initialProps: { value: "01900000-0000-7000-8000-000000000001/ee/e.mp3" },
     });
     const element = result.current.mediaRef.current!;
 
     accessState.set({ url: undefined, reloadToken: 0 });
-    rerender({ value: "1/ff/f.mp3" });
+    rerender({ value: "01900000-0000-7000-8000-000000000001/ff/f.mp3" });
 
     expect(element.hasAttribute("src")).toBe(false);
   });
 
   it("同一逻辑源的地址失效（会话切换）时同样清空，旧账号的音频不能继续播放", () => {
-    const { result, rerender } = renderHook(() => useAudioElement("1/nn/n.mp3"));
+    const { result, rerender } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/nn/n.mp3"));
     const element = result.current.mediaRef.current!;
     expect(element.getAttribute("src")).toBe("/audio.mp3");
 
@@ -123,12 +123,12 @@ describe("地址同步（规则 4.3）", () => {
 describe("地址状态（规则 4.3）", () => {
   it("暴露当前应挂到元素上的地址，未解析时为 null", () => {
     const { result, rerender } = renderHook(({ value }) => useAudioElement(value), {
-      initialProps: { value: "1/jj/j.mp3" },
+      initialProps: { value: "01900000-0000-7000-8000-000000000001/jj/j.mp3" },
     });
     expect(result.current.src).toBe("/audio.mp3");
 
     accessState.set({ url: undefined });
-    rerender({ value: "1/kk/k.mp3" });
+    rerender({ value: "01900000-0000-7000-8000-000000000001/kk/k.mp3" });
 
     expect(result.current.src).toBeNull();
   });
@@ -136,7 +136,7 @@ describe("地址状态（规则 4.3）", () => {
 
 describe("失败记账与重试（规则 4.6 / 4.7）", () => {
   it("元素 error 先重新描述一次，拿不到新地址才进入失败态", async () => {
-    const { result } = renderHook(() => useAudioElement("1/gg/g.mp3"));
+    const { result } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/gg/g.mp3"));
 
     fireError(result.current.mediaRef.current);
     // 重描述在途：覆盖层不能先闪出来
@@ -150,7 +150,7 @@ describe("失败记账与重试（规则 4.6 / 4.7）", () => {
 
   it("重描述拿到新地址时保持非失败态；新地址再次失败才置位，且只重描述一次", async () => {
     accessState.set({ retrySigned: vi.fn(async () => "https://signed.example/h.mp3?sig=2") });
-    const { result, rerender } = renderHook(() => useAudioElement("1/hh/h.mp3"));
+    const { result, rerender } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/hh/h.mp3"));
 
     fireError(result.current.mediaRef.current);
     await flushRetry();
@@ -167,7 +167,7 @@ describe("失败记账与重试（规则 4.6 / 4.7）", () => {
   });
 
   it("元数据加载成功即清掉失败态（旧地址的迟到 error 不会永久误记新地址）", async () => {
-    const { result } = renderHook(() => useAudioElement("1/ll/l.mp3"));
+    const { result } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/ll/l.mp3"));
     fireError(result.current.mediaRef.current);
     await flushRetry();
     expect(result.current.mediaFailed).toBe(true);
@@ -180,7 +180,7 @@ describe("失败记账与重试（规则 4.6 / 4.7）", () => {
   });
 
   it("同地址重挂（未签出新地址）同样让失败态失效", async () => {
-    const { result, rerender } = renderHook(() => useAudioElement("1/ii/i.mp3"));
+    const { result, rerender } = renderHook(() => useAudioElement("01900000-0000-7000-8000-000000000001/ii/i.mp3"));
     fireError(result.current.mediaRef.current);
     await flushRetry();
     expect(result.current.mediaFailed).toBe(true);
@@ -198,7 +198,7 @@ describe("失败记账与重试（规则 4.6 / 4.7）", () => {
     );
     accessState.set({ retrySigned });
     const { result, rerender } = renderHook(({ value }) => useAudioElement(value), {
-      initialProps: { value: "1/oo/o.mp3" },
+      initialProps: { value: "01900000-0000-7000-8000-000000000001/oo/o.mp3" },
     });
     const element = result.current.mediaRef.current!;
 
@@ -206,7 +206,7 @@ describe("失败记账与重试（规则 4.6 / 4.7）", () => {
     expect(retrySigned).toHaveBeenCalledTimes(1);
 
     accessState.set({ url: "/other.mp3", reloadToken: 0 });
-    rerender({ value: "1/pp/p.mp3" });
+    rerender({ value: "01900000-0000-7000-8000-000000000001/pp/p.mp3" });
 
     await act(async () => { resolveRetry(null); });
 

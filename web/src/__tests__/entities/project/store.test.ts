@@ -93,7 +93,7 @@ describe("project store 删除与列表", () => {
 
   it("改封面成功时乐观更新封面与缩略图", async () => {
     mocks.updateProject.mockResolvedValue({ revision: 1 });
-    const cover = "1/ab/abcd.png";
+    const cover = "01900000-0000-7000-8000-000000000001/ab/abcd.png";
 
     useProjectStore.getState().updateCover("p1", cover);
 
@@ -114,7 +114,7 @@ describe("project store 删除与列表", () => {
     });
     mocks.updateProject.mockRejectedValue(new ApiError(500, "服务内部错误"));
 
-    useProjectStore.getState().updateCover("p1", "1/ab/new.png");
+    useProjectStore.getState().updateCover("p1", "01900000-0000-7000-8000-000000000001/ab/new.png");
 
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
     const project = useProjectStore.getState().projects.find((p) => p.id === "p1");

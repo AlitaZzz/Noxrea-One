@@ -10,6 +10,9 @@
 - [task-queue-bullmq.md](task-queue-bullmq.md)（已实现）：Redis 依赖、启动探测口径（本 Spec 沿用同一口径）。
 - [observability-baseline.md](observability-baseline.md)（已确认）：快照命中率、回源与失效失败指标。
 
+
+> 2026-12-24 修订（[user-id-uuidv7.md](user-id-uuidv7.md) 规则 3「鉴权、会话与运行时键」）：`AuthUser.id` 与 JWT `sub` 为用户 UUID 字符串；规范 UUID 校验取代数字解析，旧数字 `sub` 一律按无效令牌拒绝（401），Redis 快照键 `leosa:auth:snap:<userId>` 的 userId 段为 UUID 文本。
+
 ## 目标
 
 1. **稳态请求路径零数据库查询**：每个已登录请求的账号状态校验不再依赖一次 `user` 主键查询（当前每次请求一次）。
@@ -78,7 +81,7 @@
 
 ### 3. 数据形态
 
-3.1 `AuthUser` 收缩为 `{ id: number }`。理由：全部消费点只读 `id`（已核实），现有 6 个字段中 4 个是可能陈旧的画像字段，保留它们等于把「中间件给新鲜用户」的错觉写进类型。画像需求由 `/api/auth/me` 等查库接口承担。
+3.1 `AuthUser` 收缩为 `{ id: string }`（用户 UUID，见 [user-id-uuidv7.md](user-id-uuidv7.md) 规则 3「鉴权、会话与运行时键」）。理由：全部消费点只读 `id`（已核实），现有 6 个字段中 4 个是可能陈旧的画像字段，保留它们等于把「中间件给新鲜用户」的错觉写进类型。画像需求由 `/api/auth/me` 等查库接口承担。
 
 3.2 `toAuthUser` 删除；`authenticateRequest` 直接返回 `{ user: { id } }`。
 

@@ -3,6 +3,7 @@
  * 锁定：同用户同 scope 的第二个 kind='uncategorized' 目录被部分唯一索引拒绝、
  * 普通目录不受部分索引限制（同用户同 scope 可多个）、跨 scope 互不影响。
  */
+import { testUid } from "../helpers/test-ids";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -18,7 +19,7 @@ beforeAll(async () => {
   const client = await import("@server/core/database/client");
   prisma = client.prisma;
 
-  await prisma.user.create({ data: { username: "folder-u1", hashedPassword: "h" } });
+  await prisma.user.create({ data: { id: testUid(1), username: "folder-u1", hashedPassword: "h" } });
 }, 60_000);
 
 // afterAll 必须在顶层注册：嵌套在 beforeAll 内注册不会生效，测试库连接与环境变量永远不会被清理
@@ -28,7 +29,7 @@ afterAll(async () => {
 
 describe.skipIf(!databaseTestsEnabled)("asset_folders 部分唯一索引（真实 PostgreSQL 库）", () => {
   it("同用户同 scope 的第二个「未分类」目录被拒绝，冲突字段为 user_id+scope", async () => {
-    const userId = 1;
+    const userId = testUid(1);
     await prisma!.assetFolder.create({
       data: { userId, scope: "personal", name: "Uncategorized", kind: "uncategorized", parentId: null },
     });
@@ -38,7 +39,7 @@ describe.skipIf(!databaseTestsEnabled)("asset_folders 部分唯一索引（真�
   });
 
   it("普通目录不受部分索引限制：同用户同 scope 可建多个", async () => {
-    const userId = 1;
+    const userId = testUid(1);
     await prisma!.assetFolder.create({
       data: { userId, scope: "personal", name: "常规一", kind: "normal", parentId: null },
     });
@@ -48,7 +49,7 @@ describe.skipIf(!databaseTestsEnabled)("asset_folders 部分唯一索引（真�
   });
 
   it("不同 scope 的「未分类」目录互不影响", async () => {
-    const userId = 1;
+    const userId = testUid(1);
     await expect(prisma!.assetFolder.create({
       data: { userId, scope: "shared", name: "Uncategorized", kind: "uncategorized", parentId: null },
     })).resolves.toMatchObject({ scope: "shared" });

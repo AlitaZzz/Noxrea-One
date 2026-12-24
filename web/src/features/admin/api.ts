@@ -72,7 +72,7 @@ function buildQuery(params: Record<string, string | number | undefined>): string
   return qs ? `?${qs}` : "";
 }
 
-function userPath(id: number, action?: string): string {
+function userPath(id: string, action?: string): string {
   return `/api/admin/users/${id}${action ? `/${action}` : ""}`;
 }
 
@@ -122,32 +122,32 @@ export const adminApi = {
     );
   },
 
-  getUser(id: number, signal?: AbortSignal): Promise<AdminUserDetail> {
+  getUser(id: string, signal?: AbortSignal): Promise<AdminUserDetail> {
     return api<AdminUserDetail>(userPath(id), signal ? { signal } : undefined);
   },
 
-  setUserActive(id: number, active: boolean): Promise<AdminUserDetail> {
+  setUserActive(id: string, active: boolean): Promise<AdminUserDetail> {
     return api<AdminUserDetail>(userPath(id, "active"), {
       method: "PUT",
       body: JSON.stringify({ active }),
     });
   },
 
-  setUserRole(id: number, role: AdminRole): Promise<AdminUserDetail> {
+  setUserRole(id: string, role: AdminRole): Promise<AdminUserDetail> {
     return api<AdminUserDetail>(userPath(id, "role"), {
       method: "PUT",
       body: JSON.stringify({ role }),
     });
   },
 
-  setUserQuota(id: number, quotaMb: number | null): Promise<AdminUserDetail> {
+  setUserQuota(id: string, quotaMb: number | null): Promise<AdminUserDetail> {
     return api<AdminUserDetail>(userPath(id, "quota"), {
       method: "PUT",
       body: JSON.stringify({ quotaMb }),
     });
   },
 
-  revokeUserSessions(id: number): Promise<AdminUserDetail> {
+  revokeUserSessions(id: string): Promise<AdminUserDetail> {
     return api<AdminUserDetail>(userPath(id, "revoke-sessions"), { method: "POST" });
   },
 

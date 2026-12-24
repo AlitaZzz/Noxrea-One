@@ -750,7 +750,7 @@ async function requireProxyReady(id: string, fallback: ProxyMetadata): Promise<P
 
 async function sourceDeclaredDuration(
   sourceKey: string,
-  userId: number,
+  userId: string,
 ): Promise<number | null> {
   const hash = hashFromStorageKey(sourceKey);
   if (!hash) return null;
@@ -830,7 +830,7 @@ function classifyRenditionError(err: unknown): RenditionFailure {
 
 async function acquireLease(
   conn: Redis,
-  userId: number,
+  userId: string,
   controller: AbortController,
 ): Promise<LeaseContext | null> {
   const key = `leosa:rendition:user:${userId}`;

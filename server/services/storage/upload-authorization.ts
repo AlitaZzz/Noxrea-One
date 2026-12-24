@@ -46,7 +46,7 @@ export class DerivedAuthorizationError extends Error {
 }
 
 export interface IssueDerivedAuthorizationInput {
-  userId: number;
+  userId: string;
   projectId: string;
   timelineNodeId: string;
   intentId: string;
@@ -97,7 +97,7 @@ export async function issueDerivedAuthorization(input: IssueDerivedAuthorization
  * 失效只由有效期控制；调用方不得因为一次失败就要求用户重新导出。
  */
 export async function resolveDerivedAuthorization(
-  userId: number,
+  userId: string,
   token: string,
 ): Promise<DerivedUploadAuthorization> {
   const redis = getRequestPathRedis();

@@ -28,7 +28,7 @@ import { resetTestSettings } from "../../helpers/settings";
 let root = "";
 let seq = 0;
 /** 每个用例独占源键；产物键经生产构造器派生——档位由 key 推导，测试键必须是真实命名空间 */
-const sourceKey = () => `1/ab/${(seq++).toString(16).padStart(64, "0")}.png`;
+const sourceKey = () => `01900000-0000-7000-8000-000000000001/ab/${(seq++).toString(16).padStart(64, "0")}.png`;
 const nextKey = () => cacheKeyOf(sourceKey(), 480);
 const abs = (key: string) => path.join(root, key);
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
@@ -213,7 +213,7 @@ describe("ensureArtifact", () => {
     const gate = deferred<void>();
     const acquireSpy = vi.spyOn(mediaPool, "acquireHeavySlot");
     const produce = async (tmpPath: string, signal: AbortSignal) => {
-      const release = await mediaPool.acquireHeavySlot(1, signal);
+      const release = await mediaPool.acquireHeavySlot("01900000-0000-7000-8000-000000000001", signal);
       try {
         await gate.promise;
         await fs.writeFile(tmpPath, "kept");

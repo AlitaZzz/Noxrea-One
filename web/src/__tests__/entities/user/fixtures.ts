@@ -7,12 +7,12 @@
 const AVATAR_HASH = "b".repeat(64);
 
 export const PUBLIC_USER = {
-  id: 1,
+  id: "01900000-0000-7000-8000-000000000001",
   username: "alice",
   displayName: "Alice P",
   email: "alice@example.com",
   role: "admin",
-  avatarKey: `1/${AVATAR_HASH.slice(0, 2)}/${AVATAR_HASH}.png`,
+  avatarKey: `01900000-0000-7000-8000-000000000001/${AVATAR_HASH.slice(0, 2)}/${AVATAR_HASH}.png`,
   theme: "light",
   language: "en",
   isActive: true,

@@ -27,18 +27,18 @@ async function write(root: string, key: string, body = "x"): Promise<void> {
 }
 
 const LEGACY_KEYS = [
-  "_cache/64/1/ab/one.webp",
-  "_cache/1280/1/ab/two.webp",
-  "_cache/200/staging/7/123e4567-e89b-12d3-a456-426614174000.webp",
+  "_cache/64/01900000-0000-7000-8000-000000000001/ab/one.webp",
+  "_cache/1280/01900000-0000-7000-8000-000000000001/ab/two.webp",
+  "_cache/200/staging/01900000-0000-7000-8000-000000000007/123e4567-e89b-12d3-a456-426614174000.webp",
 ];
 const KEPT_KEYS = [
-  "_cache/v2/64/1/ab/one.webp",
-  "_cache/v2/2560/1/ab/two.webp",
-  "_posters/v1/1/ab/one.webp",
-  "_sprite/1/ab/one_c20v2.webp",
-  "_proxy/1/ab/one_w480v3.mp4",
+  "_cache/v2/64/01900000-0000-7000-8000-000000000001/ab/one.webp",
+  "_cache/v2/2560/01900000-0000-7000-8000-000000000001/ab/two.webp",
+  "_posters/v1/01900000-0000-7000-8000-000000000001/ab/one.webp",
+  "_sprite/01900000-0000-7000-8000-000000000001/ab/one_c20v2.webp",
+  "_proxy/01900000-0000-7000-8000-000000000001/ab/one_w480v3.mp4",
   "_tmp/in-flight",
-  "1/ab/one.png",
+  "01900000-0000-7000-8000-000000000001/ab/one.png",
 ];
 
 describe("purgeLegacyResizeCache", () => {
@@ -70,7 +70,7 @@ describe("purgeLegacyResizeCache", () => {
       ...LEGACY_KEYS.map((key) => [key, "x"] as const),
       ...KEPT_KEYS.map((key) => [key, "x"] as const),
     ]);
-    const failing = new Set(["_cache/1280/1/ab/two.webp"]);
+    const failing = new Set(["_cache/1280/01900000-0000-7000-8000-000000000001/ab/two.webp"]);
     const backend = {
       async list(prefix: string) {
         return [...objects.keys()]
@@ -86,15 +86,15 @@ describe("purgeLegacyResizeCache", () => {
     const first = await purgeLegacyResizeCache(backend);
     expect(first.deleted).toBe(LEGACY_KEYS.length - 1);
     expect(first.failed).toEqual([
-      { key: "_cache/1280/1/ab/two.webp", error: "simulated delete failure" },
+      { key: "_cache/1280/01900000-0000-7000-8000-000000000001/ab/two.webp", error: "simulated delete failure" },
     ]);
     expect([...objects.keys()]).toEqual(expect.arrayContaining(KEPT_KEYS));
-    expect(objects.has("_cache/1280/1/ab/two.webp")).toBe(true);
+    expect(objects.has("_cache/1280/01900000-0000-7000-8000-000000000001/ab/two.webp")).toBe(true);
 
     failing.clear();
     const retry = await purgeLegacyResizeCache(backend);
     expect(retry.failed).toEqual([]);
-    expect(objects.has("_cache/1280/1/ab/two.webp")).toBe(false);
+    expect(objects.has("_cache/1280/01900000-0000-7000-8000-000000000001/ab/two.webp")).toBe(false);
     expect([...objects.keys()].every((key) => !key.startsWith("_cache/64/") && !key.startsWith("_cache/112/") && !key.startsWith("_cache/200/") && !key.startsWith("_cache/300/") && !key.startsWith("_cache/320/") && !key.startsWith("_cache/400/") && !key.startsWith("_cache/480/") && !key.startsWith("_cache/1280/"))).toBe(true);
   });
 });

@@ -10,7 +10,7 @@ import { ensureVideoMasterPoster } from "./resize-cache";
 import { logEvent } from "@server/core/logger/utils";
 
 export interface FilePersistenceInput {
-  userId: number;
+  userId: string;
   hash: string;
   size: number;
   mimeType: string;

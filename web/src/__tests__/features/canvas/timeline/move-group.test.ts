@@ -24,7 +24,7 @@ import {
 } from "@/features/canvas/timeline/operations";
 import type { ProbedSource } from "@/features/canvas/timeline/source-probe";
 
-const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
+const keyOf = (index: number) => `01900000-0000-7000-8000-000000000001/aa/${index.toString(16).padStart(64, "0")}`;
 
 function expectOk<T>(result: TimelineEditResult<T>): Extract<TimelineEditResult<T>, { ok: true }> {
   if (!result.ok) throw new Error(`edit failed: ${result.reason}`);

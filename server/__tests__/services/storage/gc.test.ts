@@ -57,7 +57,7 @@ const HASH_B = "b".repeat(64);
 const OLD_UPDATED_AT = new Date(Date.now() - 48 * 3600_000);
 
 const row = (hash: string, overrides: Record<string, unknown> = {}) => ({
-  user_id: 3,
+  user_id: "01900000-0000-7000-8000-000000000003",
   hash,
   size: 100n,
   ext: ".png",
@@ -176,7 +176,7 @@ describe("runStorageGc 候选池与上报", () => {
     const report = await runStorageGc();
     expect(report.dryRun).toBe(true);
     expect(report.reclaimed).toEqual([
-      { userId: 3, hash: HASH_A, key: `3/${HASH_A.slice(0, 2)}/${HASH_A}.png`, size: 100 },
+      { userId: "01900000-0000-7000-8000-000000000003", hash: HASH_A, key: `01900000-0000-7000-8000-000000000003/${HASH_A.slice(0, 2)}/${HASH_A}.png`, size: 100 },
     ]);
     expect(mocks.fileObjectDelete).not.toHaveBeenCalled();
     expect(mocks.del).not.toHaveBeenCalled();
@@ -204,9 +204,9 @@ describe("runStorageGc 实删", () => {
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(txCalls()[0].opts).toEqual({ timeout: 60_000 });
     expect(seenTxDelete).toHaveBeenCalledWith({
-      where: { userId_hash: { userId: 3, hash: HASH_A } },
+      where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000003", hash: HASH_A } },
     });
-    expect(mocks.del).toHaveBeenCalledWith(`3/${HASH_A.slice(0, 2)}/${HASH_A}.png`);
+    expect(mocks.del).toHaveBeenCalledWith(`01900000-0000-7000-8000-000000000003/${HASH_A.slice(0, 2)}/${HASH_A}.png`);
     expect(mocks.fileObjectDelete).toHaveBeenCalledTimes(1);
     // 第 1 次查询锁行终检（FOR UPDATE + 用户/hash），第 2 次查账本与 Agent 引用
     const queryRaw = seenQueryRaw as unknown as ReturnType<typeof vi.fn>;
@@ -314,12 +314,12 @@ describe("runStorageGc 实删", () => {
     expect(report.failed).toBe(1);
     expect(report.skipped).toBe(0);
     expect(report.reclaimed).toEqual([
-      { userId: 3, hash: HASH_B, key: `3/${HASH_B.slice(0, 2)}/${HASH_B}.png`, size: 100 },
+      { userId: "01900000-0000-7000-8000-000000000003", hash: HASH_B, key: `01900000-0000-7000-8000-000000000003/${HASH_B.slice(0, 2)}/${HASH_B}.png`, size: 100 },
     ]);
     // 第一个候选中 delete 抛错后未执行 tx.fileObject.delete；第二个候选正常删除
     expect(mocks.fileObjectDelete).toHaveBeenCalledTimes(1);
     expect(mocks.fileObjectDelete).toHaveBeenCalledWith({
-      where: { userId_hash: { userId: 3, hash: HASH_B } },
+      where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000003", hash: HASH_B } },
     });
     // 失败的候选不触发源对象后的产物回收 / 残留 stat 检查之外的副作用
     expect(mocks.del).toHaveBeenCalledTimes(2);

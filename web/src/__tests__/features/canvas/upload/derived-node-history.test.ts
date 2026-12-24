@@ -34,7 +34,7 @@ function makeSourceNode(): AnyNode {
     id: "source",
     type: NODE_TYPE.VIDEO,
     position: { x: 100, y: 200 },
-    data: { label: "clip.mp4", src: "1/ab/source.mp4", naturalWidth: 640, naturalHeight: 360 },
+    data: { label: "clip.mp4", src: "01900000-0000-7000-8000-000000000001/ab/source.mp4", naturalWidth: 640, naturalHeight: 360 },
     style: { width: 300, height: 170 },
   } as AnyNode;
 }
@@ -59,7 +59,7 @@ const FACTORIES: ReadonlyArray<readonly [string, DerivedFactory]> = [
     (storeApi) =>
       createImageNodeFromRef({
         sourceId: "source",
-        ref: "1/ab/image.png",
+        ref: "01900000-0000-7000-8000-000000000001/ab/image.png",
         naturalWidth: 800,
         naturalHeight: 600,
         labelSuffix: " (image)",
@@ -71,7 +71,7 @@ const FACTORIES: ReadonlyArray<readonly [string, DerivedFactory]> = [
     (storeApi) =>
       createAudioNodeFromRef({
         sourceId: "source",
-        ref: "1/ab/audio.mp3",
+        ref: "01900000-0000-7000-8000-000000000001/ab/audio.mp3",
         labelSuffix: " (audio)",
         storeApi,
       }),
@@ -81,7 +81,7 @@ const FACTORIES: ReadonlyArray<readonly [string, DerivedFactory]> = [
     (storeApi) =>
       createVideoNodeFromRef({
         sourceId: "source",
-        ref: "1/ab/video.mp4",
+        ref: "01900000-0000-7000-8000-000000000001/ab/video.mp4",
         naturalWidth: 640,
         naturalHeight: 360,
         labelSuffix: " (video)",
@@ -129,7 +129,7 @@ describe("commitDerivedNodes 批量守卫", () => {
     const store = useCanvasStore.getState();
     const image = createImageNodeFromRef({
       sourceId: "source",
-      ref: "1/ab/image.png",
+      ref: "01900000-0000-7000-8000-000000000001/ab/image.png",
       naturalWidth: 800,
       naturalHeight: 600,
       labelSuffix: " (image)",
@@ -138,7 +138,7 @@ describe("commitDerivedNodes 批量守卫", () => {
     });
     const video = createVideoNodeFromRef({
       sourceId: "source",
-      ref: "1/ab/video.mp4",
+      ref: "01900000-0000-7000-8000-000000000001/ab/video.mp4",
       naturalWidth: 640,
       naturalHeight: 360,
       labelSuffix: " (video)",

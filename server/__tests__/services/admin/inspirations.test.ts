@@ -65,7 +65,7 @@ import { InspirationFetchError } from "@server/services/inspiration/errors";
 import { coverKeyFor, sourceCoverPrefix } from "@server/services/inspiration/cover";
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
 
-const CTX = { operatorId: 7, ip: "198.51.100.1" };
+const CTX = { operatorId: "01900000-0000-7000-8000-000000000007", ip: "198.51.100.1" };
 const SECRET_FEED_URL = "https://Feed.Example:8443/path/feed.json?token=SECRET&key=SECRET";
 const REDACTED_FEED_URL = "https://feed.example:8443/path/feed.json";
 

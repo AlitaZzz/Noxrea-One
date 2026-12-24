@@ -41,7 +41,7 @@ const CATALOG: PublicModelCatalogEntry[] = [
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.listPublicCatalogModels.mockResolvedValue(CATALOG);
 });
 

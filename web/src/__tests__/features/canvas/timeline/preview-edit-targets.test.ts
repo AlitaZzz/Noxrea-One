@@ -39,7 +39,7 @@ function transformOf(overrides: Partial<TimelineClipTransform>): TimelineClipTra
 function videoSource(): TimelineVideoSource {
   return {
     id: "s-video",
-    src: `1/aa/${"1".repeat(64)}`,
+    src: `01900000-0000-7000-8000-000000000001/aa/${"1".repeat(64)}`,
     label: "视频",
     kind: "video",
     duration: 20,
@@ -53,7 +53,7 @@ function videoSource(): TimelineVideoSource {
 function imageSource(): TimelineImageSource {
   return {
     id: "s-image",
-    src: `1/ab/${"2".repeat(64)}`,
+    src: `01900000-0000-7000-8000-000000000001/ab/${"2".repeat(64)}`,
     label: "竖图",
     kind: "image",
     width: 1080,
@@ -64,7 +64,7 @@ function imageSource(): TimelineImageSource {
 function audioSource(): TimelineAudioSource {
   return {
     id: "s-audio",
-    src: `1/ac/${"3".repeat(64)}`,
+    src: `01900000-0000-7000-8000-000000000001/ac/${"3".repeat(64)}`,
     label: "音频",
     kind: "audio",
     duration: 20,

@@ -164,13 +164,13 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
   });
 
   it("空变更 / 仅密钥空串 → 422 common.invalid_request，不写库不通知", async () => {
-    const empty = await saveAdminSettings({ operatorId: 1, changes: {}, ip: IP }).catch(
+    const empty = await saveAdminSettings({ operatorId: "01900000-0000-7000-8000-000000000001", changes: {}, ip: IP }).catch(
       (e: unknown) => e,
     );
     expectAdminError(empty, 422, "common.invalid_request");
 
     const secretEmpty = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: { "network.outbound_proxy_url": "" },
       ip: IP,
     }).catch((e: unknown) => e);
@@ -183,7 +183,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
 
   it("未知键 → 422 admin.settings_invalid，ctx.keys 列出全部未知键", async () => {
     const err = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: { "nope.one": "1", "nope.two": "2" },
       ip: IP,
     }).catch((e: unknown) => e);
@@ -197,7 +197,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
 
   it("非法值 → 422 admin.settings_invalid，ctx.keys 只列非法键，不写库不通知", async () => {
     const err = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: {
         "worker.max_concurrency": "0",
         "worker.max_retries": "3",
@@ -218,7 +218,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
 
   it("配额 MB 超过上限被注册表 schema 拒绝", async () => {
     const err = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: { "storage.quota.default_mb": String(MAX_QUOTA_MB + 1) },
       ip: IP,
     }).catch((e: unknown) => e);
@@ -230,7 +230,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
 
   it("规范小数按十进制文本入库：科学计数法输入被拒绝，极小值保存后仍为规范文本", async () => {
     const rejected = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: { "worker.async_poll_initial_delay_seconds": "1e-7" },
       ip: IP,
     }).catch((e: unknown) => e);
@@ -239,7 +239,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     });
 
     const saved = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: { "worker.async_poll_initial_delay_seconds": "0.0000001" },
       ip: IP,
     });
@@ -258,12 +258,12 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
   it("并发保存由事务级 advisory 锁串行化：审计前后值首尾相接，最终库值等于后提交者", async () => {
     const results = await Promise.allSettled([
       saveAdminSettings({
-        operatorId: 1,
+        operatorId: "01900000-0000-7000-8000-000000000001",
         changes: { "worker.max_concurrency": "11" },
         ip: IP,
       }),
       saveAdminSettings({
-        operatorId: 2,
+        operatorId: "01900000-0000-7000-8000-000000000002",
         changes: { "worker.max_concurrency": "12" },
         ip: IP,
       }),
@@ -287,7 +287,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
 
   it("S3 跨项校验：backend=s3 缺连接键 → 422 admin.s3_settings_missing 并列出缺失键", async () => {
     const err = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: { "storage.backend": "s3", "storage.s3.prefix": "p/" },
       ip: IP,
     }).catch((e: unknown) => e);
@@ -314,7 +314,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     await seed("storage.s3.access_key_id", "ak1");
 
     const result = await saveAdminSettings({
-      operatorId: 9,
+      operatorId: "01900000-0000-7000-8000-000000000009",
       changes: {
         "storage.backend": "s3",
         "storage.s3.secret_access_key": "sk-new-secret",
@@ -337,7 +337,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     const log = await audits();
     expect(log).toHaveLength(1);
     expect(log[0]).toMatchObject({
-      operatorId: 9,
+      operatorId: "01900000-0000-7000-8000-000000000009",
       action: "settings.save",
       targetType: "settings",
       targetId: "system_settings",
@@ -364,7 +364,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     await seed("worker.max_concurrency", "3");
 
     const result = await saveAdminSettings({
-      operatorId: 4,
+      operatorId: "01900000-0000-7000-8000-000000000004",
       changes: {
         "worker.max_concurrency": "3",
         "worker.max_retries": "5",
@@ -393,7 +393,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     expect(mocks.notifySettingsChanged).toHaveBeenCalledTimes(1);
 
     const noop = await saveAdminSettings({
-      operatorId: 4,
+      operatorId: "01900000-0000-7000-8000-000000000004",
       changes: { "worker.max_retries": "5" },
       ip: IP,
     }).catch((e: unknown) => e);
@@ -406,7 +406,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     await seed("network.outbound_proxy_url", "http://127.0.0.1:7897");
 
     const result = await saveAdminSettings({
-      operatorId: 2,
+      operatorId: "01900000-0000-7000-8000-000000000002",
       changes: {
         "network.outbound_proxy_url": "",
         "worker.max_concurrency": "6",
@@ -430,7 +430,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     await seed("network.outbound_proxy_url", "http://old-proxy:8080");
 
     await saveAdminSettings({
-      operatorId: 3,
+      operatorId: "01900000-0000-7000-8000-000000000003",
       changes: {
         "network.outbound_proxy_url": "http://new-proxy:9090",
         "network.outbound_proxy_enabled": "true",
@@ -471,7 +471,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
     await seed("storage.s3.secret_access_key", "sk1");
 
     const result = await saveAdminSettings({
-      operatorId: 1,
+      operatorId: "01900000-0000-7000-8000-000000000001",
       changes: { "worker.max_concurrency": "8" },
       ip: IP,
     });
@@ -481,7 +481,7 @@ describe.skipIf(!databaseTestsEnabled)("saveAdminSettings（真实 PostgreSQL �
 
   it("重启键与热更新键同批：restartRequired = true，日志记录键集合", async () => {
     const result = await saveAdminSettings({
-      operatorId: 5,
+      operatorId: "01900000-0000-7000-8000-000000000005",
       changes: {
         "storage.gc_startup_delay_seconds": "120",
         "storage.gc_dry_run": "false",

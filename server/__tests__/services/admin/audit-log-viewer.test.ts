@@ -1,6 +1,7 @@
 /**
  * 管理后台审计日志只读查询（specs/platform/admin-audit-log-viewer.md）真实 PostgreSQL 库回归测试。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -26,10 +27,10 @@ beforeEach(async () => {
 
 async function seed() {
   const alice = await prisma.user.create({
-    data: { username: "alice", hashedPassword: "h", role: "admin" },
+    data: { id: newUuidV7(), username: "alice", hashedPassword: "h", role: "admin" },
   });
   const bob = await prisma.user.create({
-    data: { username: "bob", hashedPassword: "h", role: "user" },
+    data: { id: newUuidV7(), username: "bob", hashedPassword: "h", role: "user" },
   });
   const first = await prisma.adminAuditLog.create({
     data: {
@@ -122,13 +123,13 @@ describe.skipIf(!databaseTestsEnabled)("审计日志只读查询（真实 Postgr
       }),
     ).rejects.toMatchObject({ status: 422, code: "common.invalid_request" });
 
-    // 数字必须按规范十进制文本匹配 ID；前导零和 int4 越界只走 targetId 文本搜索。
-    const padded = await listAdminAuditLogs({
+    // 仅规范小写 UUID 文本可作为操作者 ID 精确匹配；非规范形态只走 targetId 文本搜索。
+    const nonCanonical = await listAdminAuditLogs({
       page: 1,
       pageSize: 20,
-      search: String(bob.id).padStart(10, "0"),
+      search: `0${bob.id}`,
     });
-    expect(padded.items).toEqual([]);
+    expect(nonCanonical.items).toEqual([]);
 
     const outOfRange = await listAdminAuditLogs({
       page: 1,

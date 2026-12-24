@@ -39,7 +39,7 @@ const startedAt = new Date("2026-09-27T00:00:00Z");
 function input(overrides: Partial<Parameters<typeof finalizeGeneratedResult>[0]> = {}) {
   return {
     taskId: "task-1",
-    userId: 1,
+    userId: "01900000-0000-7000-8000-000000000001",
     startedAt,
     urls: ["http://cdn.test/a.png", "http://cdn.test/b.png"],
     text: undefined as string | undefined,

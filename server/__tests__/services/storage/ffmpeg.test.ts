@@ -1,3 +1,4 @@
+import { testUid } from "../../helpers/test-ids";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -295,10 +296,10 @@ describe("FFmpeg 并发门集成", () => {
   it("重型任务按属主取两级名额，进程结束后释放", async () => {
     const release = vi.fn();
     poolMocks.acquireHeavySlot.mockResolvedValue(release);
-    const result = runFfmpegHeavy([], 100, { owner: 7 });
+    const result = runFfmpegHeavy([], 100, { owner: testUid(7) });
     await Promise.resolve();
     await Promise.resolve();
-    expect(poolMocks.acquireHeavySlot).toHaveBeenCalledWith(7, undefined);
+    expect(poolMocks.acquireHeavySlot).toHaveBeenCalledWith(testUid(7), undefined);
     expect(poolMocks.acquireMediaSlot).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
     child.emit("close", 0);
@@ -309,10 +310,10 @@ describe("FFmpeg 并发门集成", () => {
   it("全量解码入口（probeFfmpegDecode）按属主占重型池，结束后释放", async () => {
     const release = vi.fn();
     poolMocks.acquireHeavySlot.mockResolvedValue(release);
-    const result = probeFfmpegDecode([], 100, { owner: 3 });
+    const result = probeFfmpegDecode([], 100, { owner: testUid(3) });
     await Promise.resolve();
     await Promise.resolve();
-    expect(poolMocks.acquireHeavySlot).toHaveBeenCalledWith(3, undefined);
+    expect(poolMocks.acquireHeavySlot).toHaveBeenCalledWith(testUid(3), undefined);
     expect(release).not.toHaveBeenCalled();
     child.emit("close", 0);
     await result;
@@ -324,14 +325,14 @@ describe("FFmpeg 并发门集成", () => {
     ["global", "wait_timeout"] as const,
   ])("重型池过载（scope=%s）时不启动子进程，错误原样向上抛", async (scope, reason) => {
     poolMocks.acquireHeavySlot.mockRejectedValue(new MediaPoolBusyError("ffmpeg_heavy", scope, reason));
-    await expect(runFfmpegHeavy([], 100, { owner: 1 })).rejects.toMatchObject({ scope, reason });
+    await expect(runFfmpegHeavy([], 100, { owner: testUid(1) })).rejects.toMatchObject({ scope, reason });
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 
   it("排队中止不启动子进程也不泄漏槽位", async () => {
     const abort = new DOMException("Aborted", "AbortError");
     poolMocks.acquireHeavySlot.mockRejectedValue(abort);
-    await expect(runFfmpegHeavy([], 100, { owner: 1 })).rejects.toBe(abort);
+    await expect(runFfmpegHeavy([], 100, { owner: testUid(1) })).rejects.toBe(abort);
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 

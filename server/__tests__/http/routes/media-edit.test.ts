@@ -1,3 +1,4 @@
+import { testUid } from "../../helpers/test-ids";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs/promises";
 import os from "os";
@@ -9,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   authenticate: vi.fn(),
   root: "",
   quotaGate: vi.fn(),
-  rateLimitCounts: new Map<number, number>(),
+  rateLimitCounts: new Map<string, number>(),
 }));
 
 vi.mock("@server/core/config", () => ({
@@ -39,7 +40,7 @@ vi.mock("@server/core/ratelimit", async () => {
   const limit = SETTING_DEFS["rate_limit.media_edit_user_max_requests"].default;
   const windowSeconds = SETTING_DEFS["rate_limit.media_edit_window_seconds"].default;
   return {
-    checkMediaEditRateLimit: async (userId: number) => {
+    checkMediaEditRateLimit: async (userId: string) => {
       const count = (mocks.rateLimitCounts.get(userId) ?? 0) + 1;
       mocks.rateLimitCounts.set(userId, count);
       return count <= limit
@@ -59,11 +60,11 @@ import { MediaPoolBusyError } from "@server/services/storage/media-pool";
 const MEDIA_EDIT_LIMIT = SETTING_DEFS["rate_limit.media_edit_user_max_requests"].default;
 const MEDIA_EDIT_WINDOW_SECONDS = SETTING_DEFS["rate_limit.media_edit_window_seconds"].default;
 
-const USER_ID = 3;
+const USER_ID = testUid(3);
 // 归属校验（specs/storage/file-access-ownership.md）要求源键为严格形态：规范内容 key
 const HASH = "ab".repeat(32);
 const HASH_MISSING = "cd".repeat(32);
-const contentKey = (userId: number, hash = HASH) => `${userId}/${hash.slice(0, 2)}/${hash}.png`;
+const contentKey = (userId: string, hash = HASH) => `${userId}/${hash.slice(0, 2)}/${hash}.png`;
 const schema = z.object({ video_key: z.string().min(1) });
 
 type Ctx = MediaEditContext<{ video_key: string }>;
@@ -114,7 +115,7 @@ const post = (app: Hono, body: unknown) =>
     headers: { "Content-Type": "application/json" },
   });
 
-async function writeSource(userId = 3): Promise<void> {
+async function writeSource(userId: string = USER_ID): Promise<void> {
   const key = contentKey(userId);
   await fs.mkdir(path.dirname(path.join(root, key)), { recursive: true });
   await fs.writeFile(path.join(root, key), "x");
@@ -132,14 +133,14 @@ describe("createMediaEditRoute 前置链路", () => {
   });
 
   it("源键不属于当前用户时 403（归属校验）", async () => {
-    const res = await post(buildApp(vi.fn()), { video_key: contentKey(999) });
+    const res = await post(buildApp(vi.fn()), { video_key: contentKey(testUid(999)) });
     expect(res.status).toBe(403);
     expect(await errorOf(res)).toBe("files.access_denied");
   });
 
   it("解析不出属主的畸形 key（含穿越形态）一律 403（fail-closed）", async () => {
     // 严格形态 key 不可能包含 ..：穿越/畸形键在归属处即被拒，到不了后端穿越守卫
-    for (const key of ["3/../../outside.png", "3/ab/notahash.png", "_unknown/3/foo"]) {
+    for (const key of ["3/../../outside.png", "01900000-0000-7000-8000-000000000003/ab/notahash.png", "_unknown/3/foo"]) {
       const res = await post(buildApp(vi.fn()), { video_key: key });
       expect(res.status, key).toBe(403);
       expect(await errorOf(res), key).toBe("files.access_denied");
@@ -206,7 +207,7 @@ describe("createMediaEditRoute 前置链路", () => {
 describe("createMediaEditRoute 请求次数限流（specs/media/media-processing-concurrency.md 规则 5）", () => {
   // 独立用户与源文件：与前面用例的 user 3 共享同一限流键会互相消耗额度，
   // 源键归属也必须与请求者一致（否则 403 先于限流触发）
-  const RATE_LIMIT_USER = 42;
+  const RATE_LIMIT_USER = testUid(42);
   const RATE_LIMIT_KEY = contentKey(RATE_LIMIT_USER);
 
   beforeEach(async () => {
@@ -243,7 +244,7 @@ describe("createMediaEditRoute 请求次数限流（specs/media/media-processing
 
 describe("createMediaEditRoute 存储配额二元门槛（specs/storage/storage-user-quota.md 规则 3）", () => {
   // 独立用户：与前述 describe 共享限流键会互相消耗额度；源键归属须与请求者一致
-  const QUOTA_USER = 44;
+  const QUOTA_USER = testUid(44);
 
   beforeEach(() => {
     mocks.authenticate.mockResolvedValue({ user: { id: QUOTA_USER } });
@@ -279,7 +280,7 @@ describe("createMediaEditRoute 存储配额二元门槛（specs/storage/storage-
 describe("createMediaEditRoute 错误映射", () => {
   // 独立用户与源文件：限流键按「业务名 + userId」隔离，避免与其他 describe
   // 共享 user 3 的限流窗口（其计数已贴近上限）
-  const ERROR_USER = 5;
+  const ERROR_USER = testUid(5);
   const ERROR_KEY = contentKey(ERROR_USER);
 
   beforeEach(async () => {
@@ -342,7 +343,7 @@ describe("createMediaEditRoute 错误映射", () => {
     mocks.authenticate.mockResolvedValue({
       error: Response.json({ error: "auth.token_invalid" }, { status: 401 }),
     });
-    const res = await post(buildApp(vi.fn()), { video_key: contentKey(3) });
+    const res = await post(buildApp(vi.fn()), { video_key: contentKey(USER_ID) });
     expect(res.status).toBe(401);
   });
 });

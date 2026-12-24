@@ -47,7 +47,7 @@ export interface DownloadOutcome {
  */
 async function downloadResultsWithHeartbeat(
   taskId: string,
-  userId: number,
+  userId: string,
   urls: string[],
   logLabel: string,
   startedAt: Date | null
@@ -104,7 +104,7 @@ async function downloadResultsWithHeartbeat(
 
 export interface FinalizeGeneratedResultInput {
   taskId: string;
-  userId: number;
+  userId: string;
   startedAt: Date | null;
   /** 上游产物 URL 列表 */
   urls: string[];

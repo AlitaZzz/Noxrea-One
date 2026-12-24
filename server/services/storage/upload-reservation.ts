@@ -23,8 +23,8 @@ export const STAGING_RESERVATION_TTL_SECONDS = CAPABILITY_URL_TTL_SECONDS + 5 * 
 const TTL_MS = STAGING_RESERVATION_TTL_SECONDS * 1000;
 
 const KEY_PREFIX = "leosa:upload-staging-reservation";
-const zKeyOf = (userId: number): string => `${KEY_PREFIX}:{${userId}}:z`;
-const hKeyOf = (userId: number): string => `${KEY_PREFIX}:{${userId}}:h`;
+const zKeyOf = (userId: string): string => `${KEY_PREFIX}:{${userId}}:z`;
+const hKeyOf = (userId: string): string => `${KEY_PREFIX}:{${userId}}:h`;
 
 const RESERVE_SCRIPT = `
 local zkey = KEYS[1]
@@ -71,7 +71,7 @@ export type StagingReservationResult =
 
 /** 原子预占 staging 申报字节；不足时返回 quota，Redis 故障返回 unavailable */
 export async function reserveStagingUpload(params: {
-  userId: number;
+  userId: string;
   stagingKey: string;
   size: number;
   usedBytes: number;
@@ -111,7 +111,7 @@ export async function reserveStagingUpload(params: {
 }
 
 /** 释放预留（幂等；缺失记录视为成功）。失败只留痕，预留会按 TTL 自动过期 */
-export async function releaseStagingUpload(userId: number, stagingKey: string): Promise<void> {
+export async function releaseStagingUpload(userId: string, stagingKey: string): Promise<void> {
   const redis = getRequestPathRedis();
   if (!redis) return;
   try {

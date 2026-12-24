@@ -8,7 +8,7 @@ import type { DbTx } from "@server/core/database/transaction";
 
 // FileObject upsert（去重：hash 碰撞时更新）
 export async function upsertFileObject(data: {
-  userId: number;
+  userId: string;
   hash: string;
   size: number;
   mimeType: string;
@@ -60,7 +60,7 @@ export async function upsertFileObject(data: {
  */
 export async function adjustFileRefCountTx(
   tx: DbTx,
-  userId: number,
+  userId: string,
   hash: string,
   delta: number,
 ): Promise<void> {
@@ -100,7 +100,7 @@ export async function adjustFileRefCountTx(
 }
 
 /** 事务内查询用户是否持有该内容对象；供业务用例做引用接受边界的“存在性”校验。 */
-export async function hasFileObjectTx(tx: DbTx, userId: number, hash: string): Promise<boolean> {
+export async function hasFileObjectTx(tx: DbTx, userId: string, hash: string): Promise<boolean> {
   const object = await tx.fileObject.findUnique({
     where: { userId_hash: { userId, hash } },
     select: { hash: true },

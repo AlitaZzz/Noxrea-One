@@ -10,7 +10,7 @@ import { updateUserPasswordTx, type UpdatableUserFields } from "@server/crud/use
 import { hasProfileFields, updateUserTx } from "@server/services/user/update-profile";
 
 export async function changePassword(
-  id: number,
+  id: string,
   hashedPassword: string,
   profile: UpdatableUserFields = {},
 ) {

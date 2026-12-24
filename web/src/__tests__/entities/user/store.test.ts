@@ -45,7 +45,7 @@ import { setAppLanguage } from "@/lib/i18n/config";
 
 import { PUBLIC_USER } from "./fixtures";
 
-const USER = { id: 1, username: "u", avatarKey: null, theme: "dark", language: "zh" };
+const USER = { id: "01900000-0000-7000-8000-000000000001", username: "u", avatarKey: null, theme: "dark", language: "zh" };
 
 describe("auth store initialize 并发去重", () => {
   beforeEach(() => {

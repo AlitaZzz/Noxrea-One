@@ -56,7 +56,7 @@ async function fire(n: number, signals: Array<AbortSignal | undefined> = []) {
   const { MediaPoolBusyError } = await import("@server/services/storage/media-pool");
   const startedAt = Date.now();
   const results = await Promise.allSettled(
-    Array.from({ length: n }, (_, i) => runFfmpegHeavy(JOB_ARGS, 30_000, { signal: signals[i], owner: 1 })),
+    Array.from({ length: n }, (_, i) => runFfmpegHeavy(JOB_ARGS, 30_000, { signal: signals[i], owner: "01900000-0000-7000-8000-000000000001" })),
   );
   const busyReasons = results.flatMap((r) =>
     r.status === "rejected" && r.reason instanceof MediaPoolBusyError ? [r.reason.reason] : [],

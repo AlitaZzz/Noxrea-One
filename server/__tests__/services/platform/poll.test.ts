@@ -108,7 +108,7 @@ function snapshotJson(overrides: {
 function makeTask(overrides: Partial<HydratedGenerationTask> = {}): HydratedGenerationTask {
   return {
     id: "task-p",
-    userId: 3,
+    userId: "01900000-0000-7000-8000-000000000003",
     nodeId: "",
     type: "image",
     model: "image-public",
@@ -230,7 +230,7 @@ describe("runPlatformPollAttempt：完成与失败", () => {
     expect(mocks.closeDispatcher).toHaveBeenCalledTimes(1);
     expect(mocks.finalizeGeneratedResult).toHaveBeenCalledWith({
       taskId: "task-p",
-      userId: 3,
+      userId: "01900000-0000-7000-8000-000000000003",
       startedAt: STARTED,
       urls: ["https://cdn.test/out.png"],
       text: undefined,

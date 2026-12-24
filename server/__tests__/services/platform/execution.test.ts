@@ -238,7 +238,7 @@ function textGraph(): RuntimeCatalogGraph {
 function makeTask(overrides: Partial<HydratedGenerationTask> = {}): HydratedGenerationTask {
   return {
     id: "task-1",
-    userId: 7,
+    userId: "01900000-0000-7000-8000-000000000007",
     nodeId: "",
     type: "image",
     model: "image-public",
@@ -473,7 +473,7 @@ describe("executePlatformSubmission：首次提交", () => {
     expect(mocks.closeDispatcher).toHaveBeenCalledTimes(1);
     expect(mocks.finalizeGeneratedResult).toHaveBeenCalledWith({
       taskId: "task-1",
-      userId: 7,
+      userId: "01900000-0000-7000-8000-000000000007",
       startedAt: STARTED,
       urls: ["https://cdn.test/out.png"],
       logLabel: "Failed to download result",
@@ -495,7 +495,7 @@ describe("executePlatformSubmission：首次提交", () => {
     mocks.loadRuntimeCatalogGraph.mockResolvedValue(imageGraph());
     mocks.resolveRefImages.mockResolvedValue(["data:image/png;base64,QUFB"]);
     mocks.fetchChannel.mockResolvedValue(jsonResponse({ data: [{ url: "https://cdn.test/out.png" }] }));
-    await run(makeTask({ refImages: ["1/ab/abc.png"] }));
+    await run(makeTask({ refImages: ["01900000-0000-7000-8000-000000000001/ab/abc.png"] }));
     expect(mocks.fetchChannel.mock.calls[0]![0].url).toBe("https://ch-1.test/v1/images/edits");
     expect(mocks.fetchChannel.mock.calls[0]![0].body.image_urls).toEqual(["data:image/png;base64,QUFB"]);
   });
@@ -724,7 +724,7 @@ describe("executePlatformSubmission：上游请求记录", () => {
   });
 
   it("存储 key 参考素材按线路解析结果发送，记录只保存占位符", async () => {
-    const storageKey = `1/aa/${"a".repeat(64)}.png`;
+    const storageKey = `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}.png`;
     mocks.resolveRefImages.mockResolvedValue(["https://bucket.test/signed?signature=secret-ref"]);
     mocks.fetchChannel.mockResolvedValue(jsonResponse({ data: [{ url: "https://cdn.test/out.png" }] }));
     await run(makeTask({ refImages: [storageKey] }));
@@ -980,7 +980,7 @@ describe("executePlatformSubmission：结果不确定（不冷却、不切换、
 describe("executePlatformSubmission：提交前失败", () => {
   it("参考素材解析失败按 generation.reference_unavailable 失败且不切换", async () => {
     mocks.resolveRefImages.mockRejectedValue(new Error("missing file"));
-    await run(makeTask({ refImages: ["1/ab/abc.png"] }));
+    await run(makeTask({ refImages: ["01900000-0000-7000-8000-000000000001/ab/abc.png"] }));
     expect(failCall()).toEqual({ error: "参考素材读取失败", errorCode: "generation.reference_unavailable" });
     expect(mocks.takeSubmissionGate).not.toHaveBeenCalled();
     expect(mocks.fetchChannel).not.toHaveBeenCalled();
@@ -988,7 +988,7 @@ describe("executePlatformSubmission：提交前失败", () => {
 
   it("参考素材解析抛出 GenerationFailureError 时保留其文案与错误码", async () => {
     mocks.resolveRefImages.mockRejectedValue(new GenerationFailureError("参考图签名失败", "generation.reference_unavailable"));
-    await run(makeTask({ refImages: ["1/ab/abc.png"] }));
+    await run(makeTask({ refImages: ["01900000-0000-7000-8000-000000000001/ab/abc.png"] }));
     expect(failCall()).toEqual({ error: "参考图签名失败", errorCode: "generation.reference_unavailable" });
   });
 

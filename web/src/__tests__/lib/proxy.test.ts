@@ -26,7 +26,7 @@ function expiredToken(): string {
   return `${b64url({ alg: "HS256" })}.${b64url({ exp: Math.floor(Date.now() / 1000) - 10 })}.sig`;
 }
 
-const CACHED_USER = JSON.stringify({ id: 1, username: "cached", avatarKey: null, theme: "dark", language: "zh" });
+const CACHED_USER = JSON.stringify({ id: "01900000-0000-7000-8000-000000000001", username: "cached", avatarKey: null, theme: "dark", language: "zh" });
 
 function req(pathname: string, token?: string, withUserCache = false): NextRequest {
   const headers = new Headers();

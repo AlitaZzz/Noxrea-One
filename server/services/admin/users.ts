@@ -38,7 +38,7 @@ export interface AdminUserListParams {
 }
 
 export interface AdminUserListItem {
-  id: number;
+  id: string;
   username: string;
   displayName: string;
   email: string | null;
@@ -62,7 +62,7 @@ export interface AdminUserListResponse {
 }
 
 export interface AdminUserDetail {
-  id: number;
+  id: string;
   username: string;
   displayName: string;
   email: string | null;
@@ -179,7 +179,7 @@ export async function listAdminUsers(params: AdminUserListParams): Promise<Admin
   return { items, total };
 }
 
-export async function getAdminUserDetail(userId: number): Promise<AdminUserDetail> {
+export async function getAdminUserDetail(userId: string): Promise<AdminUserDetail> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: LIST_USER_SELECT });
   if (!user) throw new AdminError(404, "admin.user_not_found");
 
@@ -236,8 +236,8 @@ async function countActiveAdminsTx(tx: DbTx): Promise<number> {
 }
 
 export interface AdminUserActionInput {
-  operatorId: number;
-  targetId: number;
+  operatorId: string;
+  targetId: string;
   ip: string | null;
 }
 
@@ -267,7 +267,7 @@ export async function setAdminUserActive(
       operatorId,
       action: active ? "user.enable" : "user.disable",
       targetType: "user",
-      targetId: String(targetId),
+      targetId,
       before: { isActive: target.isActive },
       after: { isActive: user.isActive },
       ip,
@@ -302,7 +302,7 @@ export async function setAdminUserRole(
       operatorId,
       action: "user.role_change",
       targetType: "user",
-      targetId: String(targetId),
+      targetId,
       before: { role: target.role },
       after: { role: user.role },
       ip,
@@ -344,7 +344,7 @@ export async function setAdminUserQuota(
       operatorId,
       action: quotaMb === null ? "user.quota_override_clear" : "user.quota_override_set",
       targetType: "user",
-      targetId: String(targetId),
+      targetId,
       before: { quotaBytes: toNumberOrNull(previous) },
       after: { quotaBytes: toNumberOrNull(user.quotaBytes) },
       ip,
@@ -372,7 +372,7 @@ export async function revokeAdminUserSessions(
       operatorId,
       action: "user.revoke_sessions",
       targetType: "user",
-      targetId: String(targetId),
+      targetId,
       before: { tokenVersion: target.tokenVersion },
       after: { tokenVersion: updated.tokenVersion },
       ip,

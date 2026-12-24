@@ -46,7 +46,7 @@ export function hasProfileFields(data: UpdatableUserFields): boolean {
  */
 export async function updateUserTx(
   tx: DbTx,
-  id: number,
+  id: string,
   data: UpdatableUserFields,
 ): Promise<User> {
   // 白名单过滤收敛于此：仅允许安全字段更新，防止直接设置 hashedPassword 等敏感字段
@@ -79,7 +79,7 @@ export async function updateUserTx(
   return user;
 }
 
-export async function updateUser(id: number, data: UpdatableUserFields) {
+export async function updateUser(id: string, data: UpdatableUserFields) {
   const user = await withUserWriteTx(id, (tx) => updateUserTx(tx, id, data));
 
   // 账号状态变更必须在提交后覆盖鉴权快照（specs/platform/auth-request-verification.md 规则 4.2）；

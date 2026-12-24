@@ -18,6 +18,7 @@
  * 用例分别用 file_objects 行锁、旧目录行锁把批事务停在目录准备之后，断言此时
  * 目录已对独立连接可见。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import { Client } from "pg";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -59,12 +60,12 @@ type Outcome = { ok: true; summary: Summary } | { ok: false; error: unknown };
 async function createUser() {
   sequence += 1;
   return prisma!.user.create({
-    data: { username: `uncategorized-race-${sequence}`, hashedPassword: "h" },
+    data: { id: newUuidV7(), username: `uncategorized-race-${sequence}`, hashedPassword: "h" },
   });
 }
 
 /** 胜方：独立连接插入未提交的「未分类」行，返回事务 xid 与后端 pid 供门闩匹配。 */
-async function startBlocker(userId: number) {
+async function startBlocker(userId: string) {
   const blocker = new Client({ connectionString: testDatabaseUrl!, connectionTimeoutMillis: 8_000 });
   await blocker.connect();
   await blocker.query("BEGIN");
@@ -92,7 +93,7 @@ async function startBlocker(userId: number) {
   }
 }
 
-async function uncategorizedRows(userId: number) {
+async function uncategorizedRows(userId: string) {
   return prisma!.assetFolder.findMany({
     where: { userId, scope: "personal", kind: "uncategorized" },
     select: { id: true },

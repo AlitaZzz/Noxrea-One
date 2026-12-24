@@ -29,7 +29,7 @@ import {
 const fetchMock = vi.mocked(fetchVideoPreviews);
 
 function sourceKey(): string {
-  return `1/ab/${Math.random().toString(16).slice(2).padStart(64, "0")}`;
+  return `01900000-0000-7000-8000-000000000001/ab/${Math.random().toString(16).slice(2).padStart(64, "0")}`;
 }
 
 function response(data: unknown): Response {
@@ -42,7 +42,7 @@ function proxyReady(url: string) {
     proxy: { status: "ready", url, duration: 8, width: 480, height: 270, fps: 24 },
     sprite: {
       status: "ready",
-      url: "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp",
+      url: "/api/files/_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/x_ffeeddcc.webp",
       count: 8,
       cell_width: 228,
       cell_height: 128,
@@ -69,7 +69,7 @@ function createStore(): TimelineProxySources {
 function videoSource(id: string) {
   return {
     id,
-    src: `1/ab/${id}.mp4`,
+    src: `01900000-0000-7000-8000-000000000001/ab/${id}.mp4`,
     label: id,
     kind: "video" as const,
     duration: 20,
@@ -125,7 +125,7 @@ describe("页面级代理状态预取（timeline-proxy-first-media 规则 3.9）
   it("页面缓存只有代理就绪、雪碧图未结算时继续查询同一接口", async () => {
     const key = sourceKey();
     const proxy = `/api/files/${key}`;
-    const spriteUrl = "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp";
+    const spriteUrl = "/api/files/_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/x_ffeeddcc.webp";
     fetchMock
       .mockResolvedValueOnce(response({
         proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },

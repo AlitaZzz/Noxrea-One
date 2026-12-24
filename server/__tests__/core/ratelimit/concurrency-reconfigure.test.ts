@@ -88,7 +88,7 @@ describe("BoundedGate.reconfigure", () => {
 describe("waitForUserConcurrency 按最新设置调容", () => {
   it("已有门的用户并发上限被后续请求提高后，排队者立即放行", async () => {
     const name = "reconf-user-gate";
-    const userId = 9001;
+    const userId = "9001";
     const releaseA = await waitForUserConcurrency(name, userId, 1);
 
     let releaseB: (() => void) | null = null;

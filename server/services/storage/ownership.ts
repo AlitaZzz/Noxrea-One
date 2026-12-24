@@ -15,17 +15,17 @@ import { derivedSourceStemOf } from "./derived-keys";
 /**
  * 内容键（整键或去扩展名 stem）或 staging key 的属主；整键归属与派生 key 内嵌
  * 源键归属共用的同一两步判定（AGENTS 三.3）。staging key 无扩展名，stem 归一
- * 对其为无害空操作。userId 段匹配 \d+，Number 恒为有效整数（含 0）。
+ * 对其为无害空操作。userId 段为规则 1 的 UUID 文本。
  */
-function ownerOfContentOrStaging(value: string): number | null {
+function ownerOfContentOrStaging(value: string): string | null {
   const content = STORAGE_KEY_STEM_PATTERN.exec(storageKeyStem(value));
-  if (content) return Number(content[1]);
+  if (content) return content[1];
   const staging = STAGING_KEY_PATTERN.exec(value);
-  return staging ? Number(staging[1]) : null;
+  return staging ? staging[1] : null;
 }
 
 /** 解析存储 key 的属主 userId；非托管命名空间 / 畸形 key 返回 null（调用方 fail-closed）。 */
-export function resolveKeyOwner(key: string): number | null {
+export function resolveKeyOwner(key: string): string | null {
   const owner = ownerOfContentOrStaging(key);
   if (owner !== null) return owner;
 
@@ -38,7 +38,7 @@ export function resolveKeyOwner(key: string): number | null {
  * 解析不出属主（null）按无归属拒绝的 fail-closed 语义内聚于此，
  * 调用方（files 读路由、media-edit 工厂、avatarKey 接受边界）共用同一判定。
  */
-export function isKeyOwner(key: string, userId: number): boolean {
+export function isKeyOwner(key: string, userId: string): boolean {
   const owner = resolveKeyOwner(key);
   return owner !== null && owner === userId;
 }

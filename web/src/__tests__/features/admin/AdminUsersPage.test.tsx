@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   listUsers: vi.fn(),
   getUser: vi.fn(),
   setUserActive: vi.fn(),
-  sessionUser: { id: 1, username: "admin" } as { id: number; username: string } | null,
+  sessionUser: { id: "01900000-0000-7000-8000-000000000001", username: "admin" } as { id: string; username: string } | null,
   feedback: {
     message: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
     notification: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -42,7 +42,7 @@ import { AdminUsersPage } from "@/features/admin/components/AdminUsersPage";
 const MB = 1024 * 1024;
 
 const ADMIN_USER: AdminUserListItem = {
-  id: 1,
+  id: "01900000-0000-7000-8000-000000000001",
   username: "admin",
   displayName: "管理员A",
   email: "admin@example.com",
@@ -59,7 +59,7 @@ const ADMIN_USER: AdminUserListItem = {
 };
 
 const BOB: AdminUserListItem = {
-  id: 2,
+  id: "01900000-0000-7000-8000-000000000002",
   username: "bob",
   displayName: "Bob",
   email: "bob@example.com",
@@ -76,7 +76,7 @@ const BOB: AdminUserListItem = {
 };
 
 const CHARLIE: AdminUserListItem = {
-  id: 3,
+  id: "01900000-0000-7000-8000-000000000003",
   username: "charlie",
   displayName: "Charlie",
   email: null,

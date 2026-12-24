@@ -112,7 +112,7 @@ function timelineData(): TimelineNodeData {
   data.sources.push(
     {
       id: "s1",
-      src: `1/ab/${"a".repeat(64)}.mp4`,
+      src: `01900000-0000-7000-8000-000000000001/ab/${"a".repeat(64)}.mp4`,
       label: "素材",
       kind: "video",
       duration: 10,
@@ -123,7 +123,7 @@ function timelineData(): TimelineNodeData {
     },
     {
       id: "s2",
-      src: `1/ab/${"b".repeat(64)}.mp3`,
+      src: `01900000-0000-7000-8000-000000000001/ab/${"b".repeat(64)}.mp3`,
       label: "音频",
       kind: "audio",
       duration: 10,

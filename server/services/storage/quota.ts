@@ -36,7 +36,7 @@ export interface StorageSummary {
 }
 
 /** 已用量：file_objects 按用户聚合；BigInt 列聚合结果转 Number（安全域内比较，见 Spec 边界） */
-export async function getUserUsage(userId: number): Promise<number> {
+export async function getUserUsage(userId: string): Promise<number> {
   const agg = await prisma.fileObject.aggregate({
     _sum: { size: true },
     where: { userId },
@@ -49,7 +49,7 @@ export async function getUserUsage(userId: number): Promise<number> {
  * storage.quota.default_mb（COALESCE(user, global)，specs/storage/storage-user-quota.md 规则 2/6）。
  * 0 = 不限量。写入口（管理端覆盖 / 全局默认热更新）后下一请求即读取新值。
  */
-export async function getQuotaBytes(userId: number): Promise<number> {
+export async function getQuotaBytes(userId: string): Promise<number> {
   const row = await prisma.user.findUnique({
     where: { id: userId },
     select: { quotaBytes: true },
@@ -71,7 +71,7 @@ export async function getQuotaBytes(userId: number): Promise<number> {
  * （computeBufferHash）后携带于此（见 upload.ts processFile）。
  */
 export async function findQuotaViolation(
-  userId: number,
+  userId: string,
   incomingBytes: number,
   opts?: { dedupeHash?: string },
 ): Promise<QuotaExceeded | null> {
@@ -94,7 +94,7 @@ export async function findQuotaViolation(
  * 大小未知通道的二元门槛：配额启用且已无余量（used ≥ quota）即违规。
  * 不限量配置下永不触发；恰好占满同样拒绝（增量写入已无空间）。
  */
-export async function findQuotaGateViolation(userId: number): Promise<QuotaExceeded | null> {
+export async function findQuotaGateViolation(userId: string): Promise<QuotaExceeded | null> {
   const quotaBytes = await getQuotaBytes(userId);
   if (quotaBytes <= 0) return null; // 不限量
   const usedBytes = await getUserUsage(userId);
@@ -102,7 +102,7 @@ export async function findQuotaGateViolation(userId: number): Promise<QuotaExcee
 }
 
 /** me 响应的 storage 摘要（GET/PUT /api/auth/me 共用）：不限量序列化为 null */
-export async function getStorageSummary(userId: number): Promise<StorageSummary> {
+export async function getStorageSummary(userId: string): Promise<StorageSummary> {
   const [usedBytes, quotaBytes] = await Promise.all([getUserUsage(userId), getQuotaBytes(userId)]);
   return { usedBytes, quotaBytes: quotaDisplayBytes(quotaBytes) };
 }

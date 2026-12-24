@@ -14,7 +14,7 @@ export type { AdminAuditAction, AdminAuditTargetType };
 export const AUDIT_REDACTED = "[redacted]";
 
 export interface AdminAuditInput {
-  operatorId: number;
+  operatorId: string;
   action: AdminAuditAction;
   targetType: AdminAuditTargetType;
   targetId: string;

@@ -74,26 +74,26 @@ describe("档位纯函数（specs/canvas/canvas-media-resolution-lod.md 规则 3
 
 describe("LOD 资格与任务重量（specs/canvas/canvas-media-resolution-lod.md 规则 2/7）", () => {
   it("只有托管 PNG/JPEG 参与 LOD；GIF/WebP/未知扩展名与外部 URL 不参与", () => {
-    expect(isLodEligibleImageUrl("/api/files/1/ab/x.png")).toBe(true);
-    expect(isLodEligibleImageUrl("/api/files/1/ab/x.jpg")).toBe(true);
-    expect(isLodEligibleImageUrl("/api/files/1/ab/x.JPEG")).toBe(true);
-    expect(isLodEligibleImageUrl("/api/files/1/ab/x.gif")).toBe(false);
-    expect(isLodEligibleImageUrl("/api/files/1/ab/x.webp")).toBe(false);
-    expect(isLodEligibleImageUrl("/api/files/1/ab/noext")).toBe(false);
+    expect(isLodEligibleImageUrl("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png")).toBe(true);
+    expect(isLodEligibleImageUrl("/api/files/01900000-0000-7000-8000-000000000001/ab/x.jpg")).toBe(true);
+    expect(isLodEligibleImageUrl("/api/files/01900000-0000-7000-8000-000000000001/ab/x.JPEG")).toBe(true);
+    expect(isLodEligibleImageUrl("/api/files/01900000-0000-7000-8000-000000000001/ab/x.gif")).toBe(false);
+    expect(isLodEligibleImageUrl("/api/files/01900000-0000-7000-8000-000000000001/ab/x.webp")).toBe(false);
+    expect(isLodEligibleImageUrl("/api/files/01900000-0000-7000-8000-000000000001/ab/noext")).toBe(false);
     expect(isLodEligibleImageUrl("https://cdn.example.com/x.png")).toBe(false);
     expect(isLodEligibleImageUrl("blob:https://example.com/x")).toBe(false);
     expect(isLodEligibleImageUrl("data:image/png;base64,xxx")).toBe(false);
   });
 
   it("重量：≤1280 档 1、≥1920 档 2、托管原图 3、外部/data/blob 1", () => {
-    expect(imageLoadWeight("/api/files/1/ab/x.png?w=200")).toBe(1);
-    expect(imageLoadWeight("/api/files/1/ab/x.png?w=1280")).toBe(1);
-    expect(imageLoadWeight("/api/files/1/ab/x.png?w=1920")).toBe(2);
-    expect(imageLoadWeight("/api/files/1/ab/x.png?w=2560")).toBe(2);
+    expect(imageLoadWeight("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png?w=200")).toBe(1);
+    expect(imageLoadWeight("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png?w=1280")).toBe(1);
+    expect(imageLoadWeight("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png?w=1920")).toBe(2);
+    expect(imageLoadWeight("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png?w=2560")).toBe(2);
     // 非规范宽度按服务端归一化后的档位计费
-    expect(imageLoadWeight("/api/files/1/ab/x.png?w=2048")).toBe(2);
-    expect(imageLoadWeight("/api/files/1/ab/x.png")).toBe(3);
-    expect(imageLoadWeight("/api/files/1/ab/x.png?w=0")).toBe(3);
+    expect(imageLoadWeight("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png?w=2048")).toBe(2);
+    expect(imageLoadWeight("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png")).toBe(3);
+    expect(imageLoadWeight("/api/files/01900000-0000-7000-8000-000000000001/ab/x.png?w=0")).toBe(3);
     expect(imageLoadWeight("https://cdn.example.com/x.png?w=2560")).toBe(1);
     expect(imageLoadWeight("blob:preview")).toBe(1);
     expect(imageLoadWeight("data:image/png;base64,xxx")).toBe(1);

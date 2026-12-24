@@ -63,7 +63,7 @@ describe("LoginPage 注册密码字节上限", () => {
   });
 
   it("恰好 72 字节的多字节密码正常提交注册", async () => {
-    mocks.register.mockResolvedValue({ user: { id: 1, username: "tester" } });
+    mocks.register.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001", username: "tester" } });
     render(<LoginPage />);
     switchToSignup();
     const password = "中".repeat(24); // 72 字节

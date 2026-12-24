@@ -27,7 +27,7 @@ import {
 } from "@server/services/storage/file-object-reservation";
 
 const INPUT = {
-  userId: 3,
+  userId: "01900000-0000-7000-8000-000000000003",
   hash: "a".repeat(64),
   size: 123,
   mimeType: "image/png",

@@ -3,6 +3,7 @@
  * （specs/media/media-processing-concurrency.md）。设置默认值取自真实注册表
  * （heavy 2/4/60s + 每人 1/2，light 2/16/10s，sharp 2/64/10s）。
  */
+import { testUid } from "../../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
@@ -116,10 +117,10 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
   it("个人排队满立即拒绝（scope=user，回 429 语义），其他用户不受影响", async () => {
     // 个人排队取 0：用户 1 持有名额后，同一用户的下一个请求立即被拒
     resetTestSettings({ "media.ffmpeg_heavy_user_max_pending": 0 });
-    const first = await acquireHeavySlot(1);
-    const other = await acquireHeavySlot(2);
+    const first = await acquireHeavySlot(testUid(1));
+    const other = await acquireHeavySlot(testUid(2));
 
-    await expect(acquireHeavySlot(1)).rejects.toMatchObject({
+    await expect(acquireHeavySlot(testUid(1))).rejects.toMatchObject({
       name: "MediaPoolBusyError",
       pool: "ffmpeg_heavy",
       scope: "user",
@@ -129,7 +130,7 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
       stage: "media_pool_rejected",
       pool: "ffmpeg_heavy",
       scope: "user",
-      userId: 1,
+      userId: "01900000-0000-7000-8000-000000000001",
       reason: "queue_full",
     }));
 
@@ -139,9 +140,9 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
 
   it("个人阶段等待超时同样 scope=user", async () => {
     resetTestSettings({ "media.ffmpeg_heavy_max_wait_seconds": 0.05 });
-    const first = await acquireHeavySlot(1);
+    const first = await acquireHeavySlot(testUid(1));
     // 用户 1 的第二个请求在个人队列等待（默认排队 2），超过等待时限被拒
-    await expect(acquireHeavySlot(1)).rejects.toMatchObject({
+    await expect(acquireHeavySlot(testUid(1))).rejects.toMatchObject({
       name: "MediaPoolBusyError",
       scope: "user",
       reason: "wait_timeout",
@@ -151,10 +152,10 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
 
   it("全局排队满拒绝（scope=global，回 503 语义），此前个人名额已释放不阻塞他人", async () => {
     resetTestSettings({ "media.ffmpeg_heavy_user_max_pending": 0, "media.ffmpeg_heavy_max_pending": 0 });
-    const a = await acquireHeavySlot(1);
-    const b = await acquireHeavySlot(2);
+    const a = await acquireHeavySlot(testUid(1));
+    const b = await acquireHeavySlot(testUid(2));
 
-    await expect(acquireHeavySlot(3)).rejects.toMatchObject({
+    await expect(acquireHeavySlot(testUid(3))).rejects.toMatchObject({
       name: "MediaPoolBusyError",
       scope: "global",
       reason: "queue_full",
@@ -162,17 +163,17 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
 
     // 全局拒绝时个人名额已回退：同一用户立即重试仍能正常进入（并在此处拿到空出的槽位）
     a();
-    const again = await acquireHeavySlot(3);
+    const again = await acquireHeavySlot(testUid(3));
     again();
     b();
   });
 
   it("每人至多 1 个任务进入全局阶段：第二个在个人队列等待，不占全局槽位", async () => {
-    const a = await acquireHeavySlot(1);
-    const b = await acquireHeavySlot(2);
+    const a = await acquireHeavySlot(testUid(1));
+    const b = await acquireHeavySlot(testUid(2));
     // 用户 1 的第二个请求进入个人队列（不占第 3 个全局位——全局只有 2 个槽位，已满）
     let secondGlobalRejected = false;
-    const queued = acquireHeavySlot(1).catch((err: unknown) => {
+    const queued = acquireHeavySlot(testUid(1)).catch((err: unknown) => {
       if (err instanceof MediaPoolBusyError && err.scope === "global") secondGlobalRejected = true;
       throw err;
     });
@@ -187,19 +188,19 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
     released();
 
     // 清理后一切可重新获取
-    const c = await acquireHeavySlot(3);
+    const c = await acquireHeavySlot(testUid(3));
     c();
     expect(secondGlobalRejected).toBe(false);
   });
 
   it("个人排队边界：user_max_pending=2 时第 2、3 个排队，第 4 个立即拒绝（scope=user）", async () => {
-    const a = await acquireHeavySlot(1); // 用户1：运行中（个人名额 + 全局槽位1）
-    const b = await acquireHeavySlot(2); // 用户2：运行中（全局槽位2）
-    const r2 = acquireHeavySlot(1); // 用户1：个人队列 pending=1
-    const r3 = acquireHeavySlot(1); // 用户1：个人队列 pending=2
+    const a = await acquireHeavySlot(testUid(1)); // 用户1：运行中（个人名额 + 全局槽位1）
+    const b = await acquireHeavySlot(testUid(2)); // 用户2：运行中（全局槽位2）
+    const r2 = acquireHeavySlot(testUid(1)); // 用户1：个人队列 pending=1
+    const r3 = acquireHeavySlot(testUid(1)); // 用户1：个人队列 pending=2
 
     await new Promise((resolve) => setTimeout(resolve, 0));
-    await expect(acquireHeavySlot(1)).rejects.toMatchObject({
+    await expect(acquireHeavySlot(testUid(1))).rejects.toMatchObject({
       name: "MediaPoolBusyError",
       scope: "user",
       reason: "queue_full",
@@ -215,11 +216,11 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
 
   it("全局阶段排队超时拒绝（scope=global），个人名额一并释放", async () => {
     resetTestSettings({ "media.ffmpeg_heavy_max_wait_seconds": 0.05 });
-    const a = await acquireHeavySlot(1);
-    const b = await acquireHeavySlot(2);
+    const a = await acquireHeavySlot(testUid(1));
+    const b = await acquireHeavySlot(testUid(2));
 
     // 用户 3：个人名额立即可得（全局槽位被 A/B 占用），在全局阶段等待超时
-    await expect(acquireHeavySlot(3)).rejects.toMatchObject({
+    await expect(acquireHeavySlot(testUid(3))).rejects.toMatchObject({
       name: "MediaPoolBusyError",
       scope: "global",
       reason: "wait_timeout",
@@ -227,7 +228,7 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
 
     // 个人名额已随失败释放：用户 3 立即重试仍能进入个人阶段（此处拿到 a 释放的全局槽位）
     a();
-    const c = await acquireHeavySlot(3);
+    const c = await acquireHeavySlot(testUid(3));
     c();
     b();
   });
@@ -239,11 +240,11 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
     });
     const startedAt = Date.now();
     // 两个长期持有者占满全局；r1/r2 在全局队列排队（个人名额即得）；q 在用户1 的个人阶段排队
-    const holder2P = acquireHeavySlot(2);
-    const holder3P = acquireHeavySlot(3);
-    const r1p = acquireHeavySlot(1);
-    const r2p = acquireHeavySlot(1);
-    const qP = acquireHeavySlot(1);
+    const holder2P = acquireHeavySlot(testUid(2));
+    const holder3P = acquireHeavySlot(testUid(3));
+    const r1p = acquireHeavySlot(testUid(1));
+    const r2p = acquireHeavySlot(testUid(1));
+    const qP = acquireHeavySlot(testUid(1));
     const holder2 = await holder2P;
     const holder3 = await holder3P;
 
@@ -268,15 +269,15 @@ describe("重型池两级准入（个人名额 → 全局槽位）", () => {
   });
 
   it("排队中途中止：不占名额、不占槽位、不启动处理", async () => {
-    const a = await acquireHeavySlot(1);
+    const a = await acquireHeavySlot(testUid(1));
     const controller = new AbortController();
-    const queued = acquireHeavySlot(2, controller.signal);
+    const queued = acquireHeavySlot(testUid(2), controller.signal);
     const rejected = expect(queued).rejects.toMatchObject({ name: "AbortError" });
     controller.abort();
     await rejected;
 
     // 中止不泄漏：全局 2 槽中仍有一个空闲，用户 3 立即获取成功
-    const c = await acquireHeavySlot(3);
+    const c = await acquireHeavySlot(testUid(3));
     c();
     a();
   });

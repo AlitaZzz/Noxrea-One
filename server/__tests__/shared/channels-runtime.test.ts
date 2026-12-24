@@ -1,5 +1,5 @@
 /**
- * shared/channels 平台运行时纯函数测试（specs/platform/admin-channels-models.md 规则 12/13/15/17）：
+ * shared/channels 平台运行时纯函数测试（specs/platform/admin-channels-models.md 规则 12/01900000-0000-7000-8000-00000000000d/15/17）：
  * 用户可用线路过滤、端点 / 轮询地址解析、运行时请求体构建、视频模式与素材判定、
  * 参数 schema 严格规范化（默认值 / 越界 / 未知键 / 非法选项与布尔）。
  */

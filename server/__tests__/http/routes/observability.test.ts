@@ -180,7 +180,7 @@ describe("指标端点（规则 2）", () => {
 
 describe("访问日志与 HTTP 指标（规则 3.1 / 4）", () => {
   it("一条日志：方法 / 路由模板 / 状态 / 耗时；查询串（含签名参数）不落日志", async () => {
-    const res = await observedApp.request("/api/files/9/ab/deadbeef.png?download=1&signature=secret-sig");
+    const res = await observedApp.request("/api/files/01900000-0000-7000-8000-000000000009/ab/deadbeef.png?download=1&signature=secret-sig");
     expect(res.status).toBe(200);
     expect(mocks.logEvent).toHaveBeenCalledTimes(1);
     const [module, fields] = mocks.logEvent.mock.calls[0] as [string, Record<string, unknown>];

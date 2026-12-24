@@ -6,6 +6,7 @@
  * 退避 30s / 2m / 10m 与尝试上限；手动重试保留 attempts；源删除先删对象后删行；
  * 行内配方快照与 digest 同源，配方 UPDATE 不影响既有行；superseded 宽限期回收。
  */
+import { testUid } from "../../helpers/test-ids";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -31,7 +32,7 @@ type PrismaClient = import("@server/core/database/generated/client").PrismaClien
 type ProfilesModule = typeof import("@server/services/media/profiles");
 type RenditionsModule = typeof import("@server/services/media/renditions");
 
-const USER_ID = 3;
+const USER_ID = testUid(3);
 let prisma: PrismaClient;
 let profiles: ProfilesModule;
 let renditions: RenditionsModule;

@@ -21,7 +21,7 @@ function getSecret(): Uint8Array {
 
 /** 签发 access token（ver 为签发时的凭据版本号） */
 export async function createAccessToken(
-  userId: number,
+  userId: string,
   username: string,
   ver = 0
 ): Promise<string> {
@@ -29,7 +29,7 @@ export async function createAccessToken(
   const secret = getSecret();
 
   const token = await new jose.SignJWT({
-    sub: String(userId),
+    sub: userId,
     username,
     ver,
   })

@@ -3,6 +3,7 @@
  * 用真实租约临界区与纯函数，锁定：元数据写免门禁、内容写租约/版本双闸、
  * 封面严格解析、内容与封面账本的条件写入，以及行读写只经 crud 原语。
  */
+import { testUid } from "../../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -38,7 +39,8 @@ import {
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
-const key = (hash: string) => `1/${hash.slice(0, 2)}/${hash}.png`;
+const USER_ID = testUid(1);
+const key = (hash: string) => `${USER_ID}/${hash.slice(0, 2)}/${hash}.png`;
 const TX = { name: "tx", $queryRaw: vi.fn(async () => []) };
 
 const row = {
@@ -51,7 +53,7 @@ const row = {
 function updatedRow(patch: { name?: string; canvasData?: Record<string, unknown>; coverKey?: string | null }) {
   return {
     id: row.id,
-    userId: 1,
+    userId: "01900000-0000-7000-8000-000000000001",
     name: patch.name ?? "Demo",
     revision: patch.canvasData !== undefined ? row.revision + 1 : row.revision,
     canvasData: patch.canvasData ?? row.canvasData,
@@ -81,10 +83,10 @@ beforeEach(() => {
 
 describe("元数据写（改名 / 封面，免租约）", () => {
   it("纯改名：不进租约校验，只写 name 且不触碰账本", async () => {
-    const result = await updateProject("p1", 1, { name: "renamed" });
+    const result = await updateProject("p1", USER_ID, { name: "renamed" });
 
     expect(mocks.getProjectRevision).not.toHaveBeenCalled();
-    expect(mocks.getProjectRowForWriteTx).toHaveBeenCalledWith(TX, "p1", 1);
+    expect(mocks.getProjectRowForWriteTx).toHaveBeenCalledWith(TX, "p1", USER_ID);
     expect(mocks.updateProjectRowTx).toHaveBeenCalledWith(TX, expect.objectContaining({ id: "p1" }), {
       name: "renamed",
       coverKey: undefined,
@@ -95,7 +97,7 @@ describe("元数据写（改名 / 封面，免租约）", () => {
   });
 
   it("设置封面：按 canvas_cover 来源登记，不写内容账本", async () => {
-    await updateProject("p1", 1, { coverKey: key(HASH_B) });
+    await updateProject("p1", USER_ID, { coverKey: key(HASH_B) });
 
     expect(mocks.updateProjectRowTx.mock.calls[0]![2]).toEqual({
       name: undefined,
@@ -104,23 +106,23 @@ describe("元数据写（改名 / 封面，免租约）", () => {
     expect(mocks.replaceSourceFileRefsTx).not.toHaveBeenCalled();
     expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
       TX,
-      { userId: 1, sourceType: "canvas_cover", sourceId: "p1" },
+      { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas_cover", sourceId: "p1" },
       key(HASH_B),
     );
   });
 
   it("清除封面（null）：登记空引用，不解析 key", async () => {
-    await updateProject("p1", 1, { coverKey: null });
+    await updateProject("p1", USER_ID, { coverKey: null });
 
     expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
       TX,
-      { userId: 1, sourceType: "canvas_cover", sourceId: "p1" },
+      { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas_cover", sourceId: "p1" },
       null,
     );
   });
 
   it("封面不是存储 key：写行前抛 CanvasCoverKeyError，零写入", async () => {
-    await expect(updateProject("p1", 1, { coverKey: "https://evil.example/x.png" }))
+    await expect(updateProject("p1", USER_ID, { coverKey: "https://evil.example/x.png" }))
       .rejects.toBeInstanceOf(CanvasCoverKeyError);
 
     expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
@@ -130,7 +132,7 @@ describe("元数据写（改名 / 封面，免租约）", () => {
   it("项目不存在：返回 null，不写账本", async () => {
     mocks.getProjectRowForWriteTx.mockResolvedValue(null);
 
-    await expect(updateProject("p1", 1, { coverKey: key(HASH_B) })).resolves.toBeNull();
+    await expect(updateProject("p1", USER_ID, { coverKey: key(HASH_B) })).resolves.toBeNull();
     expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
     expect(mocks.replaceSourceFileRefTx).not.toHaveBeenCalled();
   });
@@ -142,7 +144,7 @@ describe("内容写（租约 + 版本双闸）", () => {
 
     const result = await updateProject(
       "p1",
-      1,
+      USER_ID,
       { name: "saved", canvasData },
       { baseRevision: 3, lease: joinAs() },
     );
@@ -166,7 +168,7 @@ describe("内容写（租约 + 版本双闸）", () => {
   it("仅布局变化（引用集合与数量一致）不写内容账本", async () => {
     await updateProject(
       "p1",
-      1,
+      USER_ID,
       { canvasData: { nodes: [{ position: { x: 9, y: 9 }, data: { src: key(HASH_A) } }] } },
       { baseRevision: 3, lease: joinAs() },
     );
@@ -177,7 +179,7 @@ describe("内容写（租约 + 版本双闸）", () => {
 
   it("内容写缺 baseRevision：service 入口 fail-closed 拒绝", async () => {
     await expect(
-      updateProject("p1", 1, { canvasData: { nodes: [] } }, { lease: joinAs() }),
+      updateProject("p1", USER_ID, { canvasData: { nodes: [] } }, { lease: joinAs() }),
     ).rejects.toThrow("requires baseRevision");
 
     expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
@@ -187,10 +189,10 @@ describe("内容写（租约 + 版本双闸）", () => {
     mocks.getProjectRevision.mockResolvedValue(5);
 
     await expect(
-      updateProject("p1", 1, { canvasData: { nodes: [] } }, { baseRevision: 3 }),
+      updateProject("p1", USER_ID, { canvasData: { nodes: [] } }, { baseRevision: 3 }),
     ).rejects.toMatchObject({ currentRevision: 5 });
 
-    expect(mocks.getProjectRevision).toHaveBeenCalledWith("p1", 1);
+    expect(mocks.getProjectRevision).toHaveBeenCalledWith("p1", USER_ID);
     expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
   });
 
@@ -200,7 +202,7 @@ describe("内容写（租约 + 版本双闸）", () => {
     mocks.getProjectRevision.mockResolvedValue(7);
 
     await expect(
-      updateProject("p1", 1, { canvasData: { nodes: [] } }, { baseRevision: 3, lease: staleToken }),
+      updateProject("p1", USER_ID, { canvasData: { nodes: [] } }, { baseRevision: 3, lease: staleToken }),
     ).rejects.toBeInstanceOf(CanvasLeaseLostError);
 
     expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
@@ -208,7 +210,7 @@ describe("内容写（租约 + 版本双闸）", () => {
 
   it("baseRevision 与行版本不一致：抛 CanvasRevisionConflictError 并携带当前版本", async () => {
     await expect(
-      updateProject("p1", 1, { canvasData: { nodes: [] } }, { baseRevision: 2, lease: joinAs() }),
+      updateProject("p1", USER_ID, { canvasData: { nodes: [] } }, { baseRevision: 2, lease: joinAs() }),
     ).rejects.toMatchObject({ currentRevision: 3 });
 
     expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
@@ -219,7 +221,7 @@ describe("内容写（租约 + 版本双闸）", () => {
     mocks.getProjectRowForWriteTx.mockResolvedValue(null);
 
     await expect(
-      updateProject("p1", 1, { canvasData: { nodes: [] } }, { baseRevision: 3, lease: joinAs() }),
+      updateProject("p1", USER_ID, { canvasData: { nodes: [] } }, { baseRevision: 3, lease: joinAs() }),
     ).resolves.toBeNull();
     expect(mocks.replaceSourceFileRefsTx).not.toHaveBeenCalled();
   });
@@ -230,7 +232,7 @@ describe("内容写（租约 + 版本双闸）", () => {
     await expect(
       updateProject(
         "p1",
-        1,
+        USER_ID,
         { canvasData: { nodes: [{ data: { src: key(HASH_B) } }] }, coverKey: key(HASH_B) },
         { baseRevision: 3, lease: joinAs() },
       ),
@@ -245,19 +247,19 @@ describe("内容写（租约 + 版本双闸）", () => {
 
     await updateProject(
       "p1",
-      1,
+      USER_ID,
       { canvasData, coverKey: key(HASH_A) },
       { baseRevision: 3, lease: joinAs() },
     );
 
     expect(mocks.replaceSourceFileRefsTx).toHaveBeenCalledWith(
       TX,
-      { userId: 1, sourceType: "canvas", sourceId: "p1" },
+      { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas", sourceId: "p1" },
       expect.any(Map),
     );
     expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
       TX,
-      { userId: 1, sourceType: "canvas_cover", sourceId: "p1" },
+      { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas_cover", sourceId: "p1" },
       key(HASH_A),
     );
   });
@@ -283,7 +285,7 @@ describe("增量写（租约 + 版本 + 纯函数合并）", () => {
   });
 
   it("按 ID 合并节点/边并重算引用账本，不写 name/封面", async () => {
-    await updateProjectDelta("p1", 1, {
+    await updateProjectDelta("p1", USER_ID, {
       nodes: { upsert: [{ id: "n1", data: { src: key(HASH_B) } }], delete: ["old"] },
       edges: { upsert: [], delete: ["e1"] },
     }, { baseRevision: 3, lease: joinAs() });
@@ -301,7 +303,7 @@ describe("增量写（租约 + 版本 + 纯函数合并）", () => {
   });
 
   it("缺 baseRevision：service 入口 fail-closed 拒绝，不读行不合并", async () => {
-    await expect(updateProjectDelta("p1", 1, {
+    await expect(updateProjectDelta("p1", USER_ID, {
       nodes: { upsert: [], delete: [] },
       edges: { upsert: [], delete: [] },
     }, { lease: joinAs() })).rejects.toThrow("requires baseRevision");
@@ -311,7 +313,7 @@ describe("增量写（租约 + 版本 + 纯函数合并）", () => {
   });
 
   it("revision 不一致：抛冲突且不合并", async () => {
-    await expect(updateProjectDelta("p1", 1, {
+    await expect(updateProjectDelta("p1", USER_ID, {
       nodes: { upsert: [], delete: [] },
       edges: { upsert: [], delete: [] },
     }, { baseRevision: 2, lease: joinAs() })).rejects.toBeInstanceOf(CanvasRevisionConflictError);
@@ -324,7 +326,7 @@ describe("增量写（租约 + 版本 + 纯函数合并）", () => {
     joinAs("B");
     mocks.getProjectRevision.mockResolvedValue(9);
 
-    await expect(updateProjectDelta("p1", 1, {
+    await expect(updateProjectDelta("p1", USER_ID, {
       nodes: { upsert: [], delete: [] },
       edges: { upsert: [], delete: [] },
     }, { baseRevision: 3, lease: staleToken })).rejects.toMatchObject({ currentRevision: 9 });
@@ -335,7 +337,7 @@ describe("增量写（租约 + 版本 + 纯函数合并）", () => {
   it("项目不存在：返回 null", async () => {
     mocks.getProjectRowForWriteTx.mockResolvedValue(null);
 
-    await expect(updateProjectDelta("p1", 1, {
+    await expect(updateProjectDelta("p1", USER_ID, {
       nodes: { upsert: [], delete: [] },
       edges: { upsert: [], delete: [] },
     }, { baseRevision: 3, lease: joinAs() })).resolves.toBeNull();

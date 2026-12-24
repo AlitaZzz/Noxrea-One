@@ -31,7 +31,7 @@ import {
 import { buildChannelRequestHeaders, fetchChannel, OutboundError } from "@server/services/platform/outbound";
 import { buildTaskUpstreamRequestRecord } from "@server/services/platform/upstream-request";
 
-const STORAGE_KEY = `1/ab/${"a".repeat(64)}.png`;
+const STORAGE_KEY = `01900000-0000-7000-8000-000000000001/ab/${"a".repeat(64)}.png`;
 
 function responseOf(body: string, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(body, { status, headers });

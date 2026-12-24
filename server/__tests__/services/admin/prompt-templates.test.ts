@@ -42,7 +42,7 @@ import {
 import { resetAndSeedPromptCatalog } from "../../helpers/prompt-catalog";
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
 
-const CTX = { operatorId: 7, ip: "198.51.100.7" };
+const CTX = { operatorId: "01900000-0000-7000-8000-000000000007", ip: "198.51.100.7" };
 
 let prisma: PrismaClient = null!;
 let cleanup: (() => Promise<void>) | null = null;

@@ -12,7 +12,7 @@ import { failCode, ok } from "@server/core/response";
 import { requireAdmin } from "@server/http/middleware/admin-auth";
 import { pickQuery } from "@server/http/query-params";
 import { parseJsonBody } from "@server/http/request-body";
-import { parseIdParam, parsePositiveInt } from "@server/http/route-params";
+import { parseIdParam, parsePositiveInt, parseUuidParam } from "@server/http/route-params";
 import { requestRateLimitIp } from "@server/http/request-ip";
 import {
   adminAuditLogListQuerySchema,
@@ -174,7 +174,7 @@ router.get("/api/admin/users/:id", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parsePositiveInt(c.req.param("id"));
+  const targetId = parseUuidParam(c);
   if (targetId === null) return failCode(422, "common.invalid_request");
   try {
     return c.json(ok(await getAdminUserDetail(targetId)));
@@ -187,7 +187,7 @@ router.put("/api/admin/users/:id/active", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parsePositiveInt(c.req.param("id"));
+  const targetId = parseUuidParam(c);
   if (targetId === null) return failCode(422, "common.invalid_request");
   const body = await parseJsonBody(c, adminUserActiveSchema);
   if ("error" in body) return body.error;
@@ -209,7 +209,7 @@ router.put("/api/admin/users/:id/role", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parsePositiveInt(c.req.param("id"));
+  const targetId = parseUuidParam(c);
   if (targetId === null) return failCode(422, "common.invalid_request");
   const body = await parseJsonBody(c, adminUserRoleSchema);
   if ("error" in body) return body.error;
@@ -231,7 +231,7 @@ router.put("/api/admin/users/:id/quota", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parsePositiveInt(c.req.param("id"));
+  const targetId = parseUuidParam(c);
   if (targetId === null) return failCode(422, "common.invalid_request");
   const body = await parseJsonBody(c, adminUserQuotaSchema);
   if ("error" in body) return body.error;
@@ -253,7 +253,7 @@ router.post("/api/admin/users/:id/revoke-sessions", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  const targetId = parsePositiveInt(c.req.param("id"));
+  const targetId = parseUuidParam(c);
   if (targetId === null) return failCode(422, "common.invalid_request");
 
   try {

@@ -31,7 +31,7 @@ export type FileHashCounts = Map<string, number>;
 
 /** 文件引用来源定位信息。 */
 export interface FileRefSource {
-  userId: number;
+  userId: string;
   sourceType: FileRefSourceType;
   sourceId: string;
 }

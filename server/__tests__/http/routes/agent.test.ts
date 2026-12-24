@@ -36,7 +36,7 @@ import { router } from "@server/http/routes/agent";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticateRequest.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.resolveAgentSelection.mockResolvedValue({ model: "text-public", optionId: "opt-1" });
 });
 
@@ -54,7 +54,7 @@ describe("Agent 请求校验", () => {
   });
 
   it("无效流式载荷返回 422，不创建 SSE 响应", async () => {
-    mocks.getSession.mockResolvedValue({ id: 1, userId: 1 });
+    mocks.getSession.mockResolvedValue({ id: 1, userId: "01900000-0000-7000-8000-000000000001" });
     const response = await router.request("/api/agent/sessions/1/stream", {
       method: "POST",
       body: JSON.stringify({ refImages: "not-an-array" }),
@@ -96,7 +96,7 @@ describe("Agent 响应契约", () => {
 
 describe("Agent 项目绑定（R-AGENT-01 第二道防线）", () => {
   /** createSession 已绑定 pA 的项目级会话 */
-  const BOUND = { id: 1, userId: 1, projectId: "pA" };
+  const BOUND = { id: 1, userId: "01900000-0000-7000-8000-000000000001", projectId: "pA" };
 
   beforeEach(() => {
     // 流式端点放行路径的最小闭环依赖
@@ -125,7 +125,7 @@ describe("Agent 项目绑定（R-AGENT-01 第二道防线）", () => {
   });
 
   it("未绑定项目的会话（projectId null）不受约束：无参数放行", async () => {
-    mocks.getSession.mockResolvedValue({ id: 2, userId: 1, projectId: null });
+    mocks.getSession.mockResolvedValue({ id: 2, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
 
     const response = await router.request("/api/agent/sessions/2/messages");
 
@@ -273,7 +273,7 @@ describe("Agent 项目绑定（R-AGENT-01 第二道防线）", () => {
 
 describe("Agent 路径参数严格解析", () => {
   const invalidIds = ["12abc", "0", "-1", "1.5", "%20"];
-  const BOUND = { id: 1, userId: 1, projectId: "pA" };
+  const BOUND = { id: 1, userId: "01900000-0000-7000-8000-000000000001", projectId: "pA" };
 
   beforeEach(() => {
     mocks.listMessages.mockResolvedValue([]);
@@ -478,7 +478,7 @@ describe("Agent 会话标题契约", () => {
   });
 
   it("重命名会话标题超过 100 码元返回 422，不落改名", async () => {
-    mocks.getSession.mockResolvedValue({ id: 1, userId: 1, projectId: null });
+    mocks.getSession.mockResolvedValue({ id: 1, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
     const response = await router.request("/api/agent/sessions/1", {
       method: "PATCH",
       body: JSON.stringify({ title: "x".repeat(101) }),
@@ -489,7 +489,7 @@ describe("Agent 会话标题契约", () => {
   });
 
   it("首条消息自动标题与前端共用 derive 规则（trim + 30 码元 + 不拆代理对）", async () => {
-    mocks.getSession.mockResolvedValue({ id: 1, userId: 1, projectId: null });
+    mocks.getSession.mockResolvedValue({ id: 1, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
     mocks.listMessages.mockResolvedValue([]);
     mocks.createMessage.mockResolvedValue({ id: 1 });
     mocks.touchSession.mockResolvedValue(undefined);
@@ -505,12 +505,12 @@ describe("Agent 会话标题契约", () => {
 
     expect(response.status).toBe(200);
     await vi.waitFor(() =>
-      expect(mocks.renameSession).toHaveBeenCalledWith(1, 1, "a".repeat(29)),
+      expect(mocks.renameSession).toHaveBeenCalledWith(1, "01900000-0000-7000-8000-000000000001", "a".repeat(29)),
     );
   });
 
   it("非首条消息（已有历史）不自动改标题", async () => {
-    mocks.getSession.mockResolvedValue({ id: 1, userId: 1, projectId: null });
+    mocks.getSession.mockResolvedValue({ id: 1, userId: "01900000-0000-7000-8000-000000000001", projectId: null });
     mocks.listMessages.mockResolvedValue([{ role: "user", content: "old" }]);
     mocks.createMessage.mockResolvedValue({ id: 1 });
     mocks.touchSession.mockResolvedValue(undefined);

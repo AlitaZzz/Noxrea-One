@@ -73,8 +73,8 @@ describe("业务维度与配额映射", () => {
   it("生成 / 媒体编辑按用户计数，读取各自配额", async () => {
     await initRateLimit();
 
-    await checkGenerateRateLimit(42);
-    await checkMediaEditRateLimit(42);
+    await checkGenerateRateLimit("42");
+    await checkMediaEditRateLimit("42");
 
     expect(store.calls).toEqual([
       { key: "generate:42", quota: { maxRequests: 20, windowSeconds: 60 } },
@@ -92,7 +92,7 @@ describe("业务维度与配额映射", () => {
     await initRateLimit();
 
     await checkLoginRateLimit("198.51.100.1");
-    await checkGenerateRateLimit(7);
+    await checkGenerateRateLimit("7");
 
     expect(store.calls).toEqual([
       { key: "login:198.51.100.1", quota: { maxRequests: 9, windowSeconds: 120 } },

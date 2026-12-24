@@ -41,13 +41,13 @@ export class AssetOperationError extends Error {
 /** deleteAssetItemsTx 所需的资产条目最小字段集：按主键与归属定位待删除行。 */
 export interface AssetItemLedgerRef {
   id: number;
-  userId: number;
+  userId: string;
 }
 
 /** 实际删除的资产行：账本清理与目录计数只认它，不认调用前的快照。 */
 export interface DeletedAssetRow {
   id: number;
-  userId: number;
+  userId: string;
   folderId: number;
   fileKey: string | null;
 }
@@ -72,7 +72,7 @@ export async function deleteAssetItemsTx(
   // 「他人 id × 本批其他 userId」交叉命中的行。
   const deleted = await tx.$queryRaw<Array<{
     id: number;
-    user_id: number;
+    user_id: string;
     folder_id: number;
     file_key: string | null;
   }>>(Prisma.sql`
@@ -92,7 +92,7 @@ export async function deleteAssetItemsTx(
   }));
 
   // 账本清理只针对实际删除的来源；并发删掉的行不会重复扣减聚合计数。
-  const byUser = new Map<number, string[]>();
+  const byUser = new Map<string, string[]>();
   for (const row of deletedRows) {
     byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), String(row.id)]);
   }
@@ -138,7 +138,7 @@ function identityKey(scope: string, fileKey: string): string {
 /** 按 scope 分组查询库内已存在的来源引用，返回 (scope, fileKey) 键集合。 */
 async function findExistingIdentityKeys(
   tx: DbTx,
-  userId: number,
+  userId: string,
   items: Array<{ scope?: string; fileKey?: string | null }>
 ): Promise<Set<string>> {
   const keysByScope = new Map<string, Set<string>>();
@@ -186,7 +186,7 @@ export interface AssetMediaMeta {
  */
 async function mediaMetaMapFor(
   db: Pick<DbTx, "fileObject">,
-  userId: number,
+  userId: string,
   items: Array<{ fileKey?: string | null }>,
 ): Promise<Map<string, AssetMediaMeta>> {
   const hashes = new Set<string>();
@@ -249,7 +249,7 @@ function withMediaMeta<T extends { fileKey?: string | null }>(
  */
 async function getOrCreateUncategorizedFolder(
   tx: DbTx,
-  userId: number,
+  userId: string,
   scope = "personal"
 ) {
   const existing = await tx.assetFolder.findFirst({
@@ -282,14 +282,14 @@ async function getOrCreateUncategorizedFolder(
  * 代价：主事务回滚时目录仍保留。未分类目录是固定不变量，首次访问也会创建它；
  * 用短事务持有该行是并发首访不等待长事务的前提。
  */
-async function ensureUncategorizedFolder(userId: number, scope = "personal") {
+async function ensureUncategorizedFolder(userId: string, scope = "personal") {
   await prisma.$transaction((tx) => getOrCreateUncategorizedFolder(tx, userId, scope));
 }
 
 /** 校验目录归属与 scope，避免任意目录 ID 越权或跨库移动。 */
 async function requireFolder(
   tx: DbTx,
-  userId: number,
+  userId: string,
   folderId: number,
   scope = "personal"
 ) {
@@ -303,7 +303,7 @@ async function requireFolder(
 /** 读取当前用户当前 scope 的全部目录计数；资产总数由所有目录直属计数求和得出。 */
 async function readCounters(
   tx: DbTx,
-  userId: number,
+  userId: string,
   scope = "personal"
 ): Promise<AssetCounters> {
   const folders = await tx.assetFolder.findMany({
@@ -326,7 +326,7 @@ function serializeFolder(folder: { directCount: number } & Record<string, unknow
 
 // Folders
 
-export async function getFolders(userId: number, scope = "personal") {
+export async function getFolders(userId: string, scope = "personal") {
   const folders = await prisma.assetFolder.findMany({
     where: { userId, scope },
     orderBy: [{ kind: "asc" }, { createdAt: "desc" }],
@@ -335,7 +335,7 @@ export async function getFolders(userId: number, scope = "personal") {
 }
 
 export async function createFolder(
-  userId: number,
+  userId: string,
   data: { name: string; scope?: string; parentId?: number | null }
 ) {
   const scope = data.scope ?? "personal";
@@ -377,7 +377,7 @@ export async function createFolder(
   });
 }
 
-export async function updateFolder(userId: number, id: number, name: string) {
+export async function updateFolder(userId: string, id: number, name: string) {
   return withUserWriteTx(userId, async (tx) => {
     const folder = await tx.assetFolder.findFirst({ where: { id, userId } });
     if (!folder) throw new AssetOperationError("folder_not_found");
@@ -405,7 +405,7 @@ export async function updateFolder(userId: number, id: number, name: string) {
   });
 }
 
-export async function deleteFolder(userId: number, id: number) {
+export async function deleteFolder(userId: string, id: number) {
   return withUserWriteTx(userId, async (tx) => {
     const root = await tx.assetFolder.findFirst({ where: { id, userId } });
     if (!root) throw new AssetOperationError("folder_not_found");
@@ -486,7 +486,7 @@ export function collectSubtreeIds(rootId: number, folders: { id: number; parentI
 }
 
 export async function getAssets(params: {
-  userId: number;
+  userId: string;
   folderId?: number;
   type?: string;
   search?: string;
@@ -564,7 +564,7 @@ export async function getAssets(params: {
 
 /** 批量创建时单行插入的精确值域：默认值由调用方给出，原语不做业务默认。 */
 export interface NewAssetItemRow {
-  userId: number;
+  userId: string;
   folderId: number;
   scope: string;
   fileKey: string | null;
@@ -623,7 +623,7 @@ export async function insertAssetItemRowTx(
 
 export async function createAssetsBatch(
   items: Array<{
-    userId: number;
+    userId: string;
     name: string;
     type?: string;
     mediaType?: string;
@@ -765,7 +765,7 @@ export async function createAssetsBatch(
  */
 async function lockAssetRowsTx(
   tx: DbTx,
-  userId: number,
+  userId: string,
   ids: number[],
 ): Promise<Array<{ id: number; folderId: number; scope: string }>> {
   if (ids.length === 0) return [];
@@ -780,7 +780,7 @@ async function lockAssetRowsTx(
 }
 
 export async function updateAsset(
-  userId: number,
+  userId: string,
   id: number,
   updates: {
     name?: string;
@@ -833,7 +833,7 @@ export async function updateAsset(
 }
 
 export async function updateAssetsBatch(
-  userId: number,
+  userId: string,
   ids: number[],
   updates: { folderId?: number | null; type?: string }
 ) {
@@ -902,7 +902,7 @@ export async function updateAssetsBatch(
   });
 }
 
-export async function deleteAssetsBatch(userId: number, ids: number[]) {
+export async function deleteAssetsBatch(userId: string, ids: number[]) {
   return withUserWriteTx(userId, async (tx) => {
     const currentItems = await tx.assetItem.findMany({
       where: { id: { in: ids }, userId },
@@ -932,7 +932,7 @@ export async function deleteAssetsBatch(userId: number, ids: number[]) {
  * 仅删个人库中 URL 精确匹配的条目（画布收藏只写个人库）；
  * 宽松语义：无匹配条目也算成功（count = 0），方便前端幂等取消。
  */
-export async function deleteAssetsByFileKeys(userId: number, fileKeys: string[]) {
+export async function deleteAssetsByFileKeys(userId: string, fileKeys: string[]) {
   return withUserWriteTx(userId, async (tx) => {
     const currentItems = await tx.assetItem.findMany({
       where: { userId, scope: "personal", fileKey: { in: fileKeys } },
@@ -954,7 +954,7 @@ export async function deleteAssetsByFileKeys(userId: number, fileKeys: string[])
   });
 }
 
-async function listFileKeys(userId: number, scope = "personal") {
+async function listFileKeys(userId: string, scope = "personal") {
   const items = await prisma.assetItem.findMany({
     where: { userId, scope, fileKey: { not: null } },
     select: { fileKey: true },
@@ -963,7 +963,7 @@ async function listFileKeys(userId: number, scope = "personal") {
 }
 
 /** 初始化资产库：固定目录、来源集合和总数一次返回。 */
-export async function getAssetLibrarySummary(userId: number, scope = "personal") {
+export async function getAssetLibrarySummary(userId: string, scope = "personal") {
   if (scope === "personal") {
     await ensureUncategorizedFolder(userId, scope);
   }

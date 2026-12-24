@@ -106,7 +106,7 @@ function findKind(rows: MediaRendition[], kind: "proxy" | "sprite"): MediaRendit
  * 两行在同一事务内完成，避免只创建一件产物。
  */
 export async function ensureRenditionsForSource(params: {
-  userId: number;
+  userId: string;
   sourceKey: string;
   profiles: ActiveMediaProfiles;
 }): Promise<EnsuredRenditions> {

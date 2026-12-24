@@ -7,7 +7,7 @@ import type { User } from "@server/core/database/generated/client";
 /** 登录/序列化路径用的 User 行夹具；overrides 覆盖本用例关心的字段。 */
 export function makeUser(overrides: Partial<User> = {}): User {
   return {
-    id: 7,
+    id: "01900000-0000-7000-8000-000000000007",
     username: "alice",
     hashedPassword: "h",
     role: "user",

@@ -45,7 +45,7 @@ export default function SettingsModal({ open, onClose }: Props) {
 
   // Resync form fields from user when the modal (re)opens, adjusted during
   // render to avoid cascading renders from the effect.
-  const [prevUserKey, setPrevUserKey] = useState<number | null>(null);
+  const [prevUserKey, setPrevUserKey] = useState<string | null>(null);
   const userKey = open && user ? (user.id ?? null) : null;
   if (userKey !== prevUserKey) {
     setPrevUserKey(userKey);

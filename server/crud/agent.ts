@@ -19,7 +19,7 @@ export interface PersistedToolCall {
 // ── Session ──
 
 export async function createSession(data: {
-  userId: number;
+  userId: string;
   projectId?: string | null;
   title?: string;
 }) {
@@ -45,7 +45,7 @@ export async function createSession(data: {
   });
 }
 
-export async function listSessions(userId: number, projectId?: string | null) {
+export async function listSessions(userId: string, projectId?: string | null) {
   const sessions = await prisma.agentSession.findMany({
     where: { userId, projectId: projectId ?? null },
     orderBy: { updatedAt: "desc" },
@@ -53,14 +53,14 @@ export async function listSessions(userId: number, projectId?: string | null) {
   return sessions.map(deserializeSession);
 }
 
-export async function getSession(id: number, userId: number) {
+export async function getSession(id: number, userId: string) {
   const session = await prisma.agentSession.findFirst({
     where: { id, userId },
   });
   return session ? deserializeSession(session) : null;
 }
 
-export async function renameSession(id: number, userId: number, title: string) {
+export async function renameSession(id: number, userId: string, title: string) {
   const session = await prisma.agentSession.updateMany({
     where: { id, userId },
     data: { title, updatedAt: new Date() },
@@ -68,7 +68,7 @@ export async function renameSession(id: number, userId: number, title: string) {
   return session.count === 1;
 }
 
-export async function deleteSession(id: number, userId: number) {
+export async function deleteSession(id: number, userId: string) {
   return prisma.agentSession.deleteMany({
     where: { id, userId },
   });

@@ -2,6 +2,9 @@
 
 状态：已实现（2026-12-12 修订：用户确认按「单行可更新配方 + 产物配方快照」与「7 天宽限期 superseded GC」实施；用户 2026-12-12 确认验收通过并改为「已实现」。2026-12-13 用户「按推荐定稿」确认 `timeline-proxy-first-media.md`：`proxy.scrub` 目标升级为编辑档（`maxShortSide=720`、CRF28、AAC 128k、1s GOP），消费方扩至预览/播放/音频/波形/胶片条；2026-12-13 阶段 A 已实现 schema、默认播种、worker 宽度计算与 `media_profiles.proxy.scrub` 行更新，已随 `7f33fac5` 提交并推送）。2026-12-13 用户确认 `timeline-proxy-only-editing.md`：时间线消费方改为编辑期单一代理源，生成触发前移到「视频源加入时间线」；本文 5.3 / 5.4、非目标、关系段与当前状态已按该 Spec 修订，配方、schema、digest、队列与接口契约不变。
 
+
+> 2026-12-24 修订（[user-id-uuidv7.md](../platform/user-id-uuidv7.md) 规则 2「数据库用户引用」、规则 3「鉴权、会话与运行时键」）：`media_renditions.user_id` 与 `media_profiles.created_by` 改为 UUID（`String @db.Uuid`），按用户租约键 `leosa:rendition:user:<userId>` 的 userId 段为 UUID 文本；其余登记/状态机语义不变。
+
 ## 目标
 
 1. 把画布视频节点编辑面板使用的预览代理（proxy）与帧序列雪碧图（storyboard sprite）从「请求链路里的临时缓存」改为「DB 登记、队列生成、可查询状态的媒体产物（rendition）」。
@@ -81,7 +84,7 @@
 | `params` | `String` | 否 | — | 规范化 JSON 文本；只放影响输出的参数；按 kind 的 zod schema 校验；不得包含凭据、URL 或用户数据；修改直接 UPDATE，后续请求按新摘要创建产物 |
 | `runtime` | `String` | 否 | — | 运行参数 JSON 文本（如 `timeoutSeconds`）；按 kind 的 zod schema 校验；不参与摘要；不得包含凭据、URL 或用户数据 |
 | `note` | `String` | 是 | `null` | 当前配方的说明（播种 / 管理端备注）；不参与摘要 |
-| `createdBy` | `Int` | 是 | `null` | 最近一次修改的管理员 userId；`null` = 系统播种 |
+| `createdBy` | `String`（UUID） | 是 | `null` | 最近一次修改的管理员 userId；`null` = 系统播种 |
 | `createdAt` | `DateTime` | 否 | `now()` | 行创建时间 |
 | `updatedAt` | `DateTime` | 否 | `now()` | 最近一次修改时间；UPDATE 时自动更新 |
 
@@ -140,7 +143,7 @@
 | 字段 | 类型 | 可空 | 默认 | 含义与约束 |
 | --- | --- | --- | --- | --- |
 | `id` | `String` | 否 | `cuid()` | 行 id；日志与任务载荷使用；跨重试稳定 |
-| `userId` | `Int` | 否 | — | 源对象归属用户；创建时由源键解析；必须等于源键首段；用于按用户调度与清理 |
+| `userId` | `String`（UUID） | 否 | — | 源对象归属用户；创建时由源键解析；必须等于源键首段；用于按用户调度与清理 |
 | `sourceKey` | `String` | 否 | — | 源内容对象的存储键（内容寻址）；必须是合法内容键，不接受 URL、staging、派生键；不存签名参数 |
 | `kind` | `String` | 否 | — | `proxy` 或 `sprite` |
 | `profileId` | `String` | 否 | — | 创建时采用的配方 id；仅记录来源，不建外键 |

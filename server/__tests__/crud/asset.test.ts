@@ -30,11 +30,11 @@ import {
 
 const HASH_A = "a".repeat(64);
 // 资产源引用入库形态 = 存储 key（specs/storage/storage-reference-key-unification.md）
-const fileKey = (hash: string) => `1/${hash.slice(0, 2)}/${hash}.png`;
+const fileKey = (hash: string) => `01900000-0000-7000-8000-000000000001/${hash.slice(0, 2)}/${hash}.png`;
 
 function assetRow(overrides: Record<string, unknown> = {}) {
   return {
-    id: 1, userId: 1, folderId: 2, scope: "personal",
+    id: 1, userId: "01900000-0000-7000-8000-000000000001", folderId: 2, scope: "personal",
     fileKey: fileKey(HASH_A), sourceType: "upload",
     name: "n", type: "image", mediaType: "image",
     description: "", tags: "[]", prompt: "",
@@ -106,10 +106,10 @@ describe("getAssets（mock prisma 编排）", () => {
       { hash: HASH_A, size: 10n, width: 100, height: 50, duration: null },
     ]);
 
-    const result = await getAssets({ userId: 1 });
+    const result = await getAssets({ userId: "01900000-0000-7000-8000-000000000001" });
 
     const args = mocks.assetItem.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ userId: 1, scope: "personal" });
+    expect(args.where).toEqual({ userId: "01900000-0000-7000-8000-000000000001", scope: "personal" });
     expect(args.take).toBe(21);
     expect(args.orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
     expect(result.total).toBe(1);
@@ -125,7 +125,7 @@ describe("getAssets（mock prisma 编排）", () => {
     mocks.assetItem.findMany.mockResolvedValue([]);
     mocks.assetItem.count.mockResolvedValue(0);
 
-    await getAssets({ userId: 1, type: "image, video , " });
+    await getAssets({ userId: "01900000-0000-7000-8000-000000000001", type: "image, video , " });
 
     const where = mocks.assetItem.findMany.mock.calls[0][0].where;
     expect(where.AND).toEqual([{ type: { in: ["image", "video"] } }]);
@@ -145,7 +145,7 @@ describe("getAssets（mock prisma 编排）", () => {
     ]);
     mocks.assetItem.count.mockResolvedValue(3);
 
-    const result = await getAssets({ userId: 1, limit: 2, cursor: "1728000000000_10" });
+    const result = await getAssets({ userId: "01900000-0000-7000-8000-000000000001", limit: 2, cursor: "1728000000000_10" });
 
     const listWhere = mocks.assetItem.findMany.mock.calls[0][0].where;
     const cursorClause = listWhere.AND.find(
@@ -164,7 +164,7 @@ describe("getAssets（mock prisma 编排）", () => {
     mocks.assetItem.findMany.mockResolvedValue([]);
     mocks.assetItem.count.mockResolvedValue(0);
 
-    await getAssets({ userId: 1, limit: 1000 });
+    await getAssets({ userId: "01900000-0000-7000-8000-000000000001", limit: 1000 });
 
     expect(mocks.assetItem.findMany.mock.calls[0][0].take).toBe(201);
   });

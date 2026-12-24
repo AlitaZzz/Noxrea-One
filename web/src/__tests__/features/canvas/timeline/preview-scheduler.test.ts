@@ -915,7 +915,7 @@ describe("PreviewScheduler retained frame ownership", () => {
     const original = source("source-a");
     const proxy: MediaSourceHandle = {
       ...original,
-      variant: "proxy:/api/files/proxy/1/aa/file",
+      variant: "proxy:/api/files/proxy/01900000-0000-7000-8000-000000000001/aa/file",
     };
 
     h.scheduler.beginScrub(target(0, [original]));

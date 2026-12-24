@@ -35,10 +35,11 @@ vi.mock("@server/services/storage/ownership", () => ({
 
 import { updateUser, UserAvatarKeyError } from "@server/services/user/update-profile";
 
+const USER_ID = "01900000-0000-7000-8000-000000000007";
 const HASH = "a".repeat(64);
-const AVATAR_KEY = `7/${HASH.slice(0, 2)}/${HASH}.png`;
+const AVATAR_KEY = `${USER_ID}/${HASH.slice(0, 2)}/${HASH}.png`;
 const TX = { name: "tx", $queryRaw: vi.fn(async () => []) };
-const userRow = { id: 7, isActive: true, tokenVersion: 3 };
+const userRow = { id: USER_ID, isActive: true, tokenVersion: 3 };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -52,26 +53,26 @@ beforeEach(() => {
 
 describe("字段白名单", () => {
   it("白名单外字段被丢弃，仅透传画像字段", async () => {
-    await updateUser(7, {
+    await updateUser(USER_ID, {
       theme: "light",
       hashedPassword: "evil",
       role: "admin",
     } as Parameters<typeof updateUser>[1]);
 
-    expect(mocks.updateUserFieldsTx).toHaveBeenCalledWith(TX, 7, { theme: "light" });
+    expect(mocks.updateUserFieldsTx).toHaveBeenCalledWith(TX, USER_ID, { theme: "light" });
   });
 });
 
 describe("头像校验链（先验后写）", () => {
   it("合法 key：校验归属与对象存在性后才写行，并同事务整替账本", async () => {
-    await updateUser(7, { avatarKey: AVATAR_KEY });
+    await updateUser(USER_ID, { avatarKey: AVATAR_KEY });
 
-    expect(mocks.isKeyOwner).toHaveBeenCalledWith(AVATAR_KEY, 7);
-    expect(mocks.hasFileObjectTx).toHaveBeenCalledWith(TX, 7, HASH);
-    expect(mocks.updateUserFieldsTx).toHaveBeenCalledWith(TX, 7, { avatarKey: AVATAR_KEY });
+    expect(mocks.isKeyOwner).toHaveBeenCalledWith(AVATAR_KEY, USER_ID);
+    expect(mocks.hasFileObjectTx).toHaveBeenCalledWith(TX, USER_ID, HASH);
+    expect(mocks.updateUserFieldsTx).toHaveBeenCalledWith(TX, USER_ID, { avatarKey: AVATAR_KEY });
     expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
       TX,
-      { userId: 7, sourceType: "avatar", sourceId: "7" },
+      { userId: "01900000-0000-7000-8000-000000000007", sourceType: "avatar", sourceId: USER_ID },
       AVATAR_KEY,
     );
     // 校验先于写库
@@ -85,7 +86,7 @@ describe("头像校验链（先验后写）", () => {
 
   it("非存储 key 形态（外部 URL）：写库前抛 UserAvatarKeyError", async () => {
     await expect(
-      updateUser(7, { avatarKey: "https://example.com/a.png" }),
+      updateUser(USER_ID, { avatarKey: "https://example.com/a.png" }),
     ).rejects.toBeInstanceOf(UserAvatarKeyError);
 
     expect(mocks.updateUserFieldsTx).not.toHaveBeenCalled();
@@ -96,7 +97,7 @@ describe("头像校验链（先验后写）", () => {
   it("key 内嵌属主不是当前用户：写库前抛 UserAvatarKeyError", async () => {
     mocks.isKeyOwner.mockReturnValue(false);
 
-    await expect(updateUser(7, { avatarKey: AVATAR_KEY })).rejects.toBeInstanceOf(
+    await expect(updateUser(USER_ID, { avatarKey: AVATAR_KEY })).rejects.toBeInstanceOf(
       UserAvatarKeyError,
     );
 
@@ -107,7 +108,7 @@ describe("头像校验链（先验后写）", () => {
   it("对象行缺失：写库前抛 UserAvatarKeyError，不造惰性聚合行", async () => {
     mocks.hasFileObjectTx.mockResolvedValue(false);
 
-    await expect(updateUser(7, { avatarKey: AVATAR_KEY })).rejects.toBeInstanceOf(
+    await expect(updateUser(USER_ID, { avatarKey: AVATAR_KEY })).rejects.toBeInstanceOf(
       UserAvatarKeyError,
     );
 
@@ -116,18 +117,18 @@ describe("头像校验链（先验后写）", () => {
   });
 
   it("avatarKey=null 表示清空：跳过解析与存在性校验，账本整替传入 null", async () => {
-    await updateUser(7, { avatarKey: null });
+    await updateUser(USER_ID, { avatarKey: null });
 
     expect(mocks.hasFileObjectTx).not.toHaveBeenCalled();
     expect(mocks.replaceSourceFileRefTx).toHaveBeenCalledWith(
       TX,
-      { userId: 7, sourceType: "avatar", sourceId: "7" },
+      { userId: "01900000-0000-7000-8000-000000000007", sourceType: "avatar", sourceId: USER_ID },
       null,
     );
   });
 
   it("未携带 avatarKey：不触碰头像账本", async () => {
-    await updateUser(7, { theme: "dark" });
+    await updateUser(USER_ID, { theme: "dark" });
 
     expect(mocks.hasFileObjectTx).not.toHaveBeenCalled();
     expect(mocks.replaceSourceFileRefTx).not.toHaveBeenCalled();
@@ -136,9 +137,9 @@ describe("头像校验链（先验后写）", () => {
 
 describe("提交后鉴权快照失效", () => {
   it("写入 isActive 时提交后失效快照", async () => {
-    await updateUser(7, { isActive: false });
+    await updateUser(USER_ID, { isActive: false });
 
-    expect(mocks.updateUserFieldsTx).toHaveBeenCalledWith(TX, 7, { isActive: false });
+    expect(mocks.updateUserFieldsTx).toHaveBeenCalledWith(TX, USER_ID, { isActive: false });
     expect(mocks.invalidate).toHaveBeenCalledWith(userRow);
     expect(mocks.updateUserFieldsTx.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.invalidate.mock.invocationCallOrder[0],
@@ -146,7 +147,7 @@ describe("提交后鉴权快照失效", () => {
   });
 
   it("只改画像字段（主题 / 语言 / 头像）时不失效：它们不参与鉴权判定", async () => {
-    await updateUser(7, { theme: "dark", language: "zh-CN", avatarKey: AVATAR_KEY });
+    await updateUser(USER_ID, { theme: "dark", language: "zh-CN", avatarKey: AVATAR_KEY });
 
     expect(mocks.invalidate).not.toHaveBeenCalled();
   });
@@ -154,7 +155,7 @@ describe("提交后鉴权快照失效", () => {
   it("事务回滚时不失效快照", async () => {
     mocks.updateUserFieldsTx.mockRejectedValue(new Error("rollback"));
 
-    await expect(updateUser(7, { isActive: false })).rejects.toThrow("rollback");
+    await expect(updateUser(USER_ID, { isActive: false })).rejects.toThrow("rollback");
     expect(mocks.invalidate).not.toHaveBeenCalled();
   });
 });

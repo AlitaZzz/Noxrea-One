@@ -34,7 +34,7 @@ import { AdminAuditLogsPage } from "@/features/admin/components/AdminAuditLogsPa
 
 const ITEM: AdminAuditLogListItem = {
   id: 17,
-  operatorId: 7,
+  operatorId: "01900000-0000-7000-8000-000000000007",
   operatorUsername: "alice",
   action: "user.disable",
   targetType: "user",

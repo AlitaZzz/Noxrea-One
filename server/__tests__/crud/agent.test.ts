@@ -29,10 +29,10 @@ describe("createSession", () => {
     mocks.findFirst.mockResolvedValue(null);
 
     await expect(
-      createSession({ userId: 1, projectId: "missing", title: "New Chat" }),
+      createSession({ userId: "01900000-0000-7000-8000-000000000001", projectId: "missing", title: "New Chat" }),
     ).resolves.toBeNull();
     expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { id: "missing", userId: 1 },
+      where: { id: "missing", userId: "01900000-0000-7000-8000-000000000001" },
       select: { id: true },
     });
     expect(mocks.create).not.toHaveBeenCalled();
@@ -41,7 +41,7 @@ describe("createSession", () => {
   it("项目归属校验通过后在同一事务中创建会话", async () => {
     const session = {
       id: 1,
-      userId: 1,
+      userId: "01900000-0000-7000-8000-000000000001",
       projectId: "project-1",
       title: "New Chat",
       createdAt: new Date("2026-01-01T00:00:00Z"),
@@ -51,11 +51,11 @@ describe("createSession", () => {
     mocks.create.mockResolvedValue(session);
 
     await expect(
-      createSession({ userId: 1, projectId: "project-1", title: "New Chat" }),
+      createSession({ userId: "01900000-0000-7000-8000-000000000001", projectId: "project-1", title: "New Chat" }),
     ).resolves.toEqual(session);
     expect(mocks.create).toHaveBeenCalledWith({
       data: {
-        userId: 1,
+        userId: "01900000-0000-7000-8000-000000000001",
         projectId: "project-1",
         title: "New Chat",
       },
@@ -63,10 +63,10 @@ describe("createSession", () => {
   });
 
   it("未绑定项目时不做项目预检查", async () => {
-    const session = { id: 1, userId: 1, projectId: null, title: "New Chat" };
+    const session = { id: 1, userId: "01900000-0000-7000-8000-000000000001", projectId: null, title: "New Chat" };
     mocks.create.mockResolvedValue(session);
 
-    await expect(createSession({ userId: 1 })).resolves.toEqual(session);
+    await expect(createSession({ userId: "01900000-0000-7000-8000-000000000001" })).resolves.toEqual(session);
     expect(mocks.findFirst).not.toHaveBeenCalled();
   });
 });

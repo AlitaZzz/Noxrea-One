@@ -8,7 +8,7 @@ import {
 } from "@/lib/file-url";
 
 const HASH = "a".repeat(64);
-const KEY = `1/${HASH.slice(0, 2)}/${HASH}.png`;
+const KEY = `01900000-0000-7000-8000-000000000001/${HASH.slice(0, 2)}/${HASH}.png`;
 
 describe("storage key 派生访问 URL（持久化值域的唯一出口）", () => {
   it("key 派生 /api/files/{key}", () => {

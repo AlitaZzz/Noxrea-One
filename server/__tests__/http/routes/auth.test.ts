@@ -1,3 +1,4 @@
+import { testUid } from "../../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -207,11 +208,11 @@ describe("登录写入最后登录时间", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(mocks.touchLastLogin).toHaveBeenCalledWith(7);
+    expect(mocks.touchLastLogin).toHaveBeenCalledWith(testUid(7));
   });
 
   it("写最后登录时间失败只记日志，不阻断凭据正确的登录", async () => {
-    mocks.getUserByUsername.mockResolvedValue(makeUser({ id: 9, username: "carol" }));
+    mocks.getUserByUsername.mockResolvedValue(makeUser({ id: testUid(9), username: "carol" }));
     mocks.verifyPassword.mockResolvedValue(true);
     mocks.createAccessToken.mockResolvedValue("token");
     mocks.touchLastLogin.mockRejectedValue(new Error("database is locked"));
@@ -223,13 +224,13 @@ describe("登录写入最后登录时间", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.loggerWarn).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 9 }),
+      expect.objectContaining({ userId: "01900000-0000-7000-8000-000000000009" }),
       "Failed to record last login time",
     );
   });
 
   it("账户被禁用（isActive=false）不写最后登录时间", async () => {
-    mocks.getUserByUsername.mockResolvedValue(makeUser({ id: 10, username: "dave", isActive: false }));
+    mocks.getUserByUsername.mockResolvedValue(makeUser({ id: testUid(10), username: "dave", isActive: false }));
 
     const response = await router.request("/api/auth/login", {
       method: "POST",
@@ -242,7 +243,7 @@ describe("登录写入最后登录时间", () => {
   });
 
   it("登录失败（密码错误）不写最后登录时间", async () => {
-    mocks.getUserByUsername.mockResolvedValue(makeUser({ id: 8, username: "bob" }));
+    mocks.getUserByUsername.mockResolvedValue(makeUser({ id: testUid(8), username: "bob" }));
     mocks.verifyPassword.mockResolvedValue(false);
 
     const response = await router.request("/api/auth/login", {
@@ -257,10 +258,10 @@ describe("登录写入最后登录时间", () => {
 
 describe("me 存储摘要（specs/storage/storage-user-quota.md 规则 5）", () => {
   beforeEach(() => {
-    mocks.authenticateRequest.mockResolvedValue({ user: { id: 7 } });
+    mocks.authenticateRequest.mockResolvedValue({ user: { id: testUid(7) } });
     mocks.getUserById.mockResolvedValue(makeUser());
     mocks.updateUser.mockResolvedValue(undefined);
-    mocks.toPublicUser.mockImplementation((user: { id: number; username: string }) => ({
+    mocks.toPublicUser.mockImplementation((user: { id: string; username: string }) => ({
       id: user.id,
       username: user.username,
     }));
@@ -308,11 +309,11 @@ describe("me 存储摘要（specs/storage/storage-user-quota.md 规则 5）", ()
 
 describe("PUT me：密码与画像更新", () => {
   const HASH = "a".repeat(64);
-  const AVATAR_KEY = `7/${HASH.slice(0, 2)}/${HASH}.png`;
+  const AVATAR_KEY = `${testUid(7)}/${HASH.slice(0, 2)}/${HASH}.png`;
 
   beforeEach(() => {
-    mocks.authenticateRequest.mockResolvedValue({ user: { id: 7 } });
-    mocks.toPublicUser.mockImplementation((user: { id: number; username: string }) => ({
+    mocks.authenticateRequest.mockResolvedValue({ user: { id: testUid(7) } });
+    mocks.toPublicUser.mockImplementation((user: { id: string; username: string }) => ({
       id: user.id,
       username: user.username,
     }));
@@ -329,8 +330,8 @@ describe("PUT me：密码与画像更新", () => {
   });
 
   it("旧密码校验通过后委托 changePassword，并用新版本号重签会话", async () => {
-    const current = makeUser({ id: 7, username: "alice", hashedPassword: "old-hash", tokenVersion: 3 });
-    const fresh = makeUser({ id: 7, username: "alice", tokenVersion: 4 });
+    const current = makeUser({ id: testUid(7), username: "alice", hashedPassword: "old-hash", tokenVersion: 3 });
+    const fresh = makeUser({ id: testUid(7), username: "alice", tokenVersion: 4 });
     mocks.getUserById.mockResolvedValueOnce(current).mockResolvedValueOnce(fresh);
     mocks.verifyPassword.mockResolvedValue(true);
 
@@ -338,14 +339,14 @@ describe("PUT me：密码与画像更新", () => {
 
     expect(res.status).toBe(200);
     expect(mocks.verifyPassword).toHaveBeenCalledWith("old-secret", "old-hash");
-    expect(mocks.changePassword).toHaveBeenCalledWith(7, "hashed-new", {});
-    expect(mocks.createAccessToken).toHaveBeenCalledWith(7, "alice", 4);
+    expect(mocks.changePassword).toHaveBeenCalledWith(testUid(7), "hashed-new", {});
+    expect(mocks.createAccessToken).toHaveBeenCalledWith(testUid(7), "alice", 4);
     expect(mocks.setAuthCookie).toHaveBeenCalledWith(expect.anything(), "fresh-token");
   });
 
   it("密码与画像同改：资料随同一事务提交，成功后重签会话", async () => {
-    const current = makeUser({ id: 7, username: "alice", hashedPassword: "old-hash", tokenVersion: 3 });
-    const fresh = makeUser({ id: 7, username: "alice", tokenVersion: 4 });
+    const current = makeUser({ id: testUid(7), username: "alice", hashedPassword: "old-hash", tokenVersion: 3 });
+    const fresh = makeUser({ id: testUid(7), username: "alice", tokenVersion: 4 });
     mocks.getUserById.mockResolvedValueOnce(current).mockResolvedValueOnce(fresh);
     mocks.verifyPassword.mockResolvedValue(true);
     mocks.changePassword.mockResolvedValue(fresh);
@@ -358,7 +359,7 @@ describe("PUT me：密码与画像更新", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(mocks.changePassword).toHaveBeenCalledWith(7, "hashed-new", {
+    expect(mocks.changePassword).toHaveBeenCalledWith(testUid(7), "hashed-new", {
       avatarKey: AVATAR_KEY,
       theme: "dark",
     });
@@ -379,7 +380,7 @@ describe("PUT me：密码与画像更新", () => {
 
     expect(res.status).toBe(422);
     expect(((await res.json()) as { error: string }).error).toBe("common.invalid_request");
-    expect(mocks.changePassword).toHaveBeenCalledWith(7, "hashed-new", { avatarKey: AVATAR_KEY });
+    expect(mocks.changePassword).toHaveBeenCalledWith(testUid(7), "hashed-new", { avatarKey: AVATAR_KEY });
     expect(mocks.updateUser).not.toHaveBeenCalled();
     expect(mocks.setAuthCookie).not.toHaveBeenCalled();
   });

@@ -74,7 +74,7 @@ import { currentXid, waitForXidLock, type Settled } from "../../helpers/pg-locks
 import { resetTestSettings } from "../../helpers/settings";
 import { databaseTestsEnabled, setupTestDatabase, testDatabaseUrl } from "../../helpers/test-database";
 
-const CTX = { operatorId: 7, ip: "198.51.100.7" };
+const CTX = { operatorId: "01900000-0000-7000-8000-000000000007", ip: "198.51.100.7" };
 const SECRET_KEY = "sk-live-secret-0123456789";
 const PROXY_SECRET = "http://user:pass@127.0.0.1:7890";
 const SECRET_MASK = `sk-l${"*".repeat(SECRET_KEY.length - 8)}6789`;
@@ -339,7 +339,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道 CRUD（真实 PostgreSQL 库）",
     expect(logs).toHaveLength(1);
     const log = logs[0]!;
     expect(log).toMatchObject({
-      operatorId: 7,
+      operatorId: "01900000-0000-7000-8000-000000000007",
       action: "channel.create",
       targetType: "channel",
       targetId: channel.id,
@@ -889,7 +889,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型批量应用（真实 Postgr
     expect(logs).toHaveLength(3);
     for (const log of logs) {
       expect(log).toMatchObject({
-        operatorId: 7,
+        operatorId: "01900000-0000-7000-8000-000000000007",
         action: "channel_model.create",
         targetType: "channel_model",
         before: null,
@@ -1147,7 +1147,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
       action: "channel_model.update",
       targetType: "channel_model",
       targetId: cm.id,
-      operatorId: 7,
+      operatorId: "01900000-0000-7000-8000-000000000007",
       ip: CTX.ip,
     });
     expect(logs[0]!.before).toEqual(channelModelAudit(cm));
@@ -1878,7 +1878,7 @@ describe.skipIf(!databaseTestsEnabled)("对外模型与执行线路（真实 Pos
     expect(logs[0]).toMatchObject({
       targetType: "public_model",
       targetId: first.publicModel.id,
-      operatorId: 7,
+      operatorId: "01900000-0000-7000-8000-000000000007",
       ip: CTX.ip,
       before: null,
     });

@@ -44,7 +44,7 @@ import { router } from "@server/http/routes/assets";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.getAssets.mockResolvedValue({ items: [], total: 0, nextCursor: null });
   mocks.updateFolder.mockResolvedValue({ id: 12, name: "x" });
   mocks.deleteFolder.mockResolvedValue({ removedCount: 0, fileKeys: [], counters: { folders: {}, total: 0 } });
@@ -119,7 +119,7 @@ describe("资产/目录路径参数严格解析", () => {
   it("合法 id 与 folder_id 原样传递数字", async () => {
     const deleted = await router.request("/api/assets/folders/12", { method: "DELETE" });
     expect(deleted.status).toBe(200);
-    expect(mocks.deleteFolder).toHaveBeenCalledWith(1, 12);
+    expect(mocks.deleteFolder).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001", 12);
 
     const listed = await router.request("/api/assets/items?folder_id=7");
     expect(listed.status).toBe(200);
@@ -146,7 +146,7 @@ describe("已删除的单条/只读端点", () => {
 
 describe("POST /api/assets/items 单条重复语义", () => {
   it("CRUD 返回空 items（来源已存在）时仍返回 409", async () => {
-    const fileKey = `1/aa/${"a".repeat(64)}.png`;
+    const fileKey = `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}.png`;
     vi.mocked(createAssetsBatch).mockResolvedValueOnce({
       items: [],
       counters: { folders: {}, total: 0 },
@@ -182,7 +182,7 @@ describe("DELETE /api/assets/items/batch 批次上限", () => {
     });
     expect(res.status).toBe(200);
     expect(deleteAssetsBatch).toHaveBeenCalledTimes(1);
-    expect(deleteAssetsBatch).toHaveBeenCalledWith(1, ids);
+    expect(deleteAssetsBatch).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001", ids);
   });
 });
 

@@ -63,7 +63,7 @@ vi.mock("@/features/canvas/timeline/media-session/url-source", () => ({
 
 import { WorkerFilmstripFrameSource } from "@/features/canvas/timeline/editor/filmstrip-frame-source";
 
-const SRC = `1/aa/${"a".repeat(64)}`;
+const SRC = `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}`;
 
 function bitmap(): ImageBitmap {
   return { close: vi.fn() } as unknown as ImageBitmap;

@@ -73,7 +73,7 @@ function row(overrides: Record<string, unknown>) {
     kind: "sprite",
     status: "running",
     attempts: 1,
-    sourceKey: "3/ab/hash.mp4",
+    sourceKey: "01900000-0000-7000-8000-000000000003/ab/hash.mp4",
     storageKey: "_renditions/sprite/x.webp",
     ...overrides,
   };
@@ -167,17 +167,17 @@ describe("sweepMediaRenditions", () => {
 
   it("failed 行的源对象仍存在则保留；缺失才删行与对象", async () => {
     mocks.listFailedRenditions.mockResolvedValue([
-      row({ id: "f1", sourceKey: "3/aa/keep.mp4", kind: "proxy" }),
-      row({ id: "f2", sourceKey: "3/bb/drop.mp4", kind: "sprite" }),
+      row({ id: "f1", sourceKey: "01900000-0000-7000-8000-000000000003/aa/keep.mp4", kind: "proxy" }),
+      row({ id: "f2", sourceKey: "01900000-0000-7000-8000-000000000003/bb/drop.mp4", kind: "sprite" }),
     ]);
     mocks.stat.mockImplementation(async (key: string) =>
-      key === "3/aa/keep.mp4" ? { size: 1, mtimeMs: 0 } : null,
+      key === "01900000-0000-7000-8000-000000000003/aa/keep.mp4" ? { size: 1, mtimeMs: 0 } : null,
     );
 
     await sweepMediaRenditions();
 
     expect(mocks.deleteRenditionsForSource).toHaveBeenCalledTimes(1);
-    expect(mocks.deleteRenditionsForSource).toHaveBeenCalledWith("3/bb/drop.mp4");
+    expect(mocks.deleteRenditionsForSource).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000003/bb/drop.mp4");
   });
 
   it("单行异常不阻断本轮其余处置；重入调用直接返回", async () => {

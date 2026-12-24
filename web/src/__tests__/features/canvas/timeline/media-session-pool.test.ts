@@ -30,7 +30,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "filmstrip:1/aa/file",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "url-1",
       url: "https://cdn.example/file.mp4",
       credentials: "omit",
@@ -68,7 +68,7 @@ describe("MediaSessionPool", () => {
     const original = pool.register({
       id: "media-a",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "url-1",
       url: "https://cdn.example/file.mp4",
     });
@@ -76,7 +76,7 @@ describe("MediaSessionPool", () => {
       type: "blob",
       id: "media-a",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "proxy:/api/files/proxy",
       blob: new Blob(["proxy"]),
     }, { variant: "proxy:/api/files/proxy" });
@@ -140,7 +140,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "filmstrip:1/aa/file",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "url-1",
       url: "https://cdn.example/file.mp4",
       credentials: "omit",
@@ -196,7 +196,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "filmstrip:1/aa/file",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "url-1",
       url: "https://cdn.example/file.mp4",
     });
@@ -237,7 +237,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "filmstrip:1/aa/file",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "url-1",
       url: "https://cdn.example/file.mp4",
     });
@@ -266,7 +266,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "filmstrip:1/aa/file",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "url-1",
       url: "https://cdn.example/file.mp4",
     });
@@ -301,7 +301,7 @@ describe("MediaSessionPool", () => {
     const handle = pool.register({
       id: "filmstrip:1/aa/file",
       kind: "video",
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       version: "url-1",
       url: "https://cdn.example/file.mp4",
     });

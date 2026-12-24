@@ -198,7 +198,7 @@ const gateRegistry = new Map<string, Map<string, UserGate>>();
 /** 读取某用户当前门的活动数与等待数（过载日志的可观测性用）；该用户无门时返回 undefined */
 export function getUserGateCounts(
   name: string,
-  userId: number,
+  userId: string,
 ): { active: number; pending: number } | undefined {
   return gateRegistry.get(name)?.get(String(userId))?.stats();
 }
@@ -212,7 +212,7 @@ export function getUserGateCounts(
  */
 export async function waitForUserConcurrency(
   name: string,
-  userId: number,
+  userId: string,
   maxConcurrent: number,
   signal?: AbortSignal,
   maxPending?: number,

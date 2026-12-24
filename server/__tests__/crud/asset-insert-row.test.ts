@@ -11,7 +11,7 @@ vi.mock("@server/core/database/client", () => ({ prisma: {} }));
 import { insertAssetItemRowTx, type NewAssetItemRow } from "@server/crud/asset";
 
 const baseRow: NewAssetItemRow = {
-  userId: 1,
+  userId: "01900000-0000-7000-8000-000000000001",
   folderId: 2,
   scope: "personal",
   fileKey: null,
@@ -32,7 +32,7 @@ function makeTx(rows: unknown[]) {
 describe("insertAssetItemRowTx", () => {
   it("有来源键的空结果按唯一索引冲突返回来源键", async () => {
     const { tx } = makeTx([]);
-    const fileKey = "1/aa/asset.png";
+    const fileKey = "01900000-0000-7000-8000-000000000001/aa/asset.png";
 
     await expect(insertAssetItemRowTx(tx, { ...baseRow, fileKey })).resolves.toEqual({
       status: "conflict",
@@ -49,7 +49,7 @@ describe("insertAssetItemRowTx", () => {
   });
 
   it("返回行按插入成功返回", async () => {
-    const record = { id: 9, fileKey: "1/aa/asset.png" };
+    const record = { id: 9, fileKey: "01900000-0000-7000-8000-000000000001/aa/asset.png" };
     const { tx } = makeTx([record]);
 
     await expect(

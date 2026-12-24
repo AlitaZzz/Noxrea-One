@@ -30,16 +30,16 @@ describe("persistFileObject 海报母版", () => {
     upsertFileObject.mockResolvedValue(undefined);
     ensureVideoMasterPoster.mockResolvedValue(undefined);
 
-    await persistFileObject({ userId: 3, hash: "ab12", size: 1, mimeType: "video/mp4", ext: ".mp4" });
+    await persistFileObject({ userId: "01900000-0000-7000-8000-000000000003", hash: "ab12", size: 1, mimeType: "video/mp4", ext: ".mp4" });
 
-    expect(ensureVideoMasterPoster).toHaveBeenCalledWith("3/ab/ab12.mp4");
+    expect(ensureVideoMasterPoster).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000003/ab/ab12.mp4");
   });
 
   it("母版生成失败不阻塞落盘，记日志后继续（档位首次请求时按需补生成）", async () => {
     upsertFileObject.mockResolvedValue(undefined);
     ensureVideoMasterPoster.mockRejectedValue(new Error("ffmpeg exploded"));
 
-    const meta = await persistFileObject({ userId: 3, hash: "ab12", size: 1, mimeType: "video/mp4", ext: ".mp4" });
+    const meta = await persistFileObject({ userId: "01900000-0000-7000-8000-000000000003", hash: "ab12", size: 1, mimeType: "video/mp4", ext: ".mp4" });
 
     expect(meta).toEqual({ width: 1, height: 1, duration: 1 });
     expect(upsertFileObject).toHaveBeenCalledOnce();
@@ -53,13 +53,13 @@ describe("persistFileObject 海报母版", () => {
     upsertFileObject.mockResolvedValue(undefined);
     ensureVideoMasterPoster.mockRejectedValue(new MediaPoolBusyError("ffmpeg_light", "global", "wait_timeout"));
 
-    const meta = await persistFileObject({ userId: 3, hash: "ab12", size: 1, mimeType: "video/mp4", ext: ".mp4" });
+    const meta = await persistFileObject({ userId: "01900000-0000-7000-8000-000000000003", hash: "ab12", size: 1, mimeType: "video/mp4", ext: ".mp4" });
 
     expect(meta).toEqual({ width: 1, height: 1, duration: 1 });
     expect(upsertFileObject).toHaveBeenCalledOnce();
     expect(logEvent).toHaveBeenCalledWith("media", expect.objectContaining({
       stage: "poster_master_deferred",
-      video: "3/ab/ab12.mp4",
+      video: "01900000-0000-7000-8000-000000000003/ab/ab12.mp4",
       error: expect.stringContaining("wait_timeout"),
     }));
   });
@@ -67,7 +67,7 @@ describe("persistFileObject 海报母版", () => {
   it("非视频文件不生成母版", async () => {
     upsertFileObject.mockResolvedValue(undefined);
 
-    await persistFileObject({ userId: 3, hash: "ab12", size: 1, mimeType: "image/png", ext: ".png" });
+    await persistFileObject({ userId: "01900000-0000-7000-8000-000000000003", hash: "ab12", size: 1, mimeType: "image/png", ext: ".png" });
 
     expect(ensureVideoMasterPoster).not.toHaveBeenCalled();
   });

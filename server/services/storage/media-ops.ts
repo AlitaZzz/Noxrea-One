@@ -68,7 +68,7 @@ export async function extractAudioTrack(
   videoPath: string,
   outputDir: string,
   baseName: string,
-  owner: number,
+  owner: string,
   signal?: AbortSignal,
 ): Promise<ExtractedAudio> {
   await fs.mkdir(outputDir, { recursive: true });
@@ -175,7 +175,7 @@ export async function extractVideoClip(
   videoPath: string,
   outputPath: string,
   range: { start: number; end: number },
-  owner: number,
+  owner: string,
   signal?: AbortSignal,
 ): Promise<ExtractedClip> {
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
@@ -280,7 +280,7 @@ export async function changeAudioSpeed(
   audioPath: string,
   outputPath: string,
   speed: number,
-  owner: number,
+  owner: string,
   signal?: AbortSignal,
 ): Promise<{ path: string }> {
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
@@ -341,7 +341,7 @@ export async function cropVideoRegion(
   videoPath: string,
   outputPath: string,
   rect: { x: number; y: number; width: number; height: number },
-  owner: number,
+  owner: string,
   signal?: AbortSignal,
 ): Promise<ExtractedClip> {
   await fs.mkdir(path.dirname(outputPath), { recursive: true });

@@ -95,7 +95,7 @@ async function replaceUpload(nodeId: string) {
   return handle.settled;
 }
 
-const NEW_KEY = `1/ab/${"c".repeat(64)}.png`;
+const NEW_KEY = `01900000-0000-7000-8000-000000000001/ab/${"c".repeat(64)}.png`;
 
 beforeEach(() => {
   vi.clearAllMocks();

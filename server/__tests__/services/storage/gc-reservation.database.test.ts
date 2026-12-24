@@ -4,6 +4,7 @@
  * 预留插入/冲突刷新/条件清理，GC 候选排除、FOR UPDATE 锁行终检、对象与行同事务删除、
  * 删除失败保留行并计 failed。
  */
+import { testUid } from "../../helpers/test-ids";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
@@ -59,14 +60,14 @@ beforeEach(async () => {
   await prisma.agentSession.deleteMany();
   await prisma.fileRef.deleteMany();
   await prisma.fileObject.deleteMany();
-  await prisma.user.deleteMany({ where: { id: { gte: 9000 } } });
+  await prisma.user.deleteMany();
 });
 
 describe.skipIf(!databaseTestsEnabled)("文件对象写入预留（真实数据库）", () => {
   it("首次预留插入新建行；再次预留刷新 updated_at 并返回 created=false", async () => {
     const hash = hashOf(1);
     const input = {
-      userId: 9001,
+      userId: "01900000-0000-7000-8000-000000002329",
       hash,
       size: 123,
       mimeType: "image/png",
@@ -100,7 +101,7 @@ describe.skipIf(!databaseTestsEnabled)("文件对象写入预留（真实数据�
   });
 
   it("清理只删除本次新建且未被刷新/引用的行；账本引用存在时保留", async () => {
-    const userId = 9002;
+    const userId = testUid(9002);
     const deletable = {
       userId,
       hash: hashOf(2),
@@ -149,7 +150,7 @@ describe.skipIf(!databaseTestsEnabled)("文件对象写入预留（真实数据�
 });
 
 describe.skipIf(!databaseTestsEnabled)("GC 终检与对象行同事务删除（真实数据库）", () => {
-  async function createOldObject(userId: number, hash: string, ext = ".png"): Promise<void> {
+  async function createOldObject(userId: string, hash: string, ext = ".png"): Promise<void> {
     const old = new Date(Date.now() - 48 * 3600_000);
     await prisma.fileObject.create({
       data: {
@@ -167,7 +168,7 @@ describe.skipIf(!databaseTestsEnabled)("GC 终检与对象行同事务删除（�
   }
 
   it("锁行终检后在同一事务删对象与行，并清理关联登记产物", async () => {
-    const userId = 9003;
+    const userId = testUid(9003);
     const hash = hashOf(5);
     await createOldObject(userId, hash);
 
@@ -185,7 +186,7 @@ describe.skipIf(!databaseTestsEnabled)("GC 终检与对象行同事务删除（�
   });
 
   it("对象删除失败回滚保留行并计入 failed", async () => {
-    const userId = 9004;
+    const userId = testUid(9004);
     const hash = hashOf(6);
     await createOldObject(userId, hash);
     mocks.delete.mockRejectedValueOnce(new Error("s3 down"));
@@ -201,7 +202,7 @@ describe.skipIf(!databaseTestsEnabled)("GC 终检与对象行同事务删除（�
   });
 
   it("候选池排除账本引用与 Agent 引用行，并正确统计受保护数量", async () => {
-    const userId = 9005;
+    const userId = testUid(9005);
     const ledgerHash = hashOf(7);
     const agentHash = hashOf(8);
     await createOldObject(userId, ledgerHash);

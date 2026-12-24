@@ -18,7 +18,7 @@ datasource db {
 // 1. User
 // ──────────────────────────────────────────
 model User {
-  id              Int       @id @default(autoincrement())
+  id              String    @id @db.Uuid
   username        String    @unique @map("username")
   hashedPassword  String    @map("password_hash")
   // 角色：admin | user；首个注册用户自动为 admin（判定在注册事务内）
@@ -58,7 +58,7 @@ model User {
 // ──────────────────────────────────────────
 model GenerationTask {
   id             String    @id @map("id") // UUID 字符串主键
-  userId         Int       @map("user_id")
+  userId         String    @db.Uuid @map("user_id")
   nodeId         String    @map("node_id")
 
   type           String    @map("type") // 权威模态字段：image | video | llm
@@ -114,7 +114,7 @@ model GenerationTask {
 model CanvasProject {
   // 14 字符时间有序短 ID，应用层生成（见 server/utils/id.ts）
   id         String   @id @map("id")
-  userId     Int      @map("user_id")
+  userId     String   @db.Uuid @map("user_id")
   name       String   @default("Untitled") @map("name")
   canvasData String   @default("{}") @map("canvas_data") // JSON TEXT
   // 用户自定义封面（存储 key `{userId}/{hash[:2]}/{hash}{ext}`）；null 时列表页回退首图预览。
@@ -142,7 +142,7 @@ model CanvasProject {
 // ──────────────────────────────────────────
 model ModelProvider {
   id        Int       @id @default(autoincrement())
-  userId    Int       @map("user_id")
+  userId    String    @db.Uuid @map("user_id")
   name      String    @map("name")
   baseUrl   String    @map("base_url")
   apiKey    String    @default("") @map("api_key")
@@ -179,7 +179,7 @@ model ModelInfo {
 // ──────────────────────────────────────────
 model AssetFolder {
   id          Int      @id @default(autoincrement())
-  userId      Int      @map("user_id")
+  userId      String   @db.Uuid @map("user_id")
   name        String   @map("name")
   scope       String   @default("personal") @map("scope")
   kind        String   @default("normal") @map("kind")
@@ -204,7 +204,7 @@ model AssetFolder {
 // ──────────────────────────────────────────
 model AssetItem {
   id          Int      @id @default(autoincrement())
-  userId      Int      @map("user_id")
+  userId      String   @db.Uuid @map("user_id")
   folderId    Int      @map("folder_id")
   scope       String   @default("personal") @map("scope")
   // 来源引用：存储 key（`{userId}/{hash[:2]}/{hash}{ext}`）或外部 http(s) URL；
@@ -236,7 +236,7 @@ model AssetItem {
 // 8. FileObject
 // ──────────────────────────────────────────
 model FileObject {
-  userId    Int      @map("user_id")
+  userId    String   @db.Uuid @map("user_id")
   hash      String   @map("hash") // SHA256 hex
   size      BigInt   @default(0) @map("size")
   mimeType  String   @default("") @map("mime_type")
@@ -261,7 +261,7 @@ model FileObject {
 // file_objects.ref_count 只是聚合结果；账本才是删除、复制和对账时的事实来源。
 model FileRef {
   id         Int      @id @default(autoincrement())
-  userId     Int      @map("user_id")
+  userId     String   @db.Uuid @map("user_id")
   sourceType String   @map("source_type") // 来源类型：canvas / asset_item
   sourceId   String   @map("source_id") // 画布 ID 或资产条目 ID，统一存字符串
   hash       String // SHA256 hex
@@ -293,7 +293,7 @@ model MediaProfile {
   /// 当前配方的说明（播种 / 管理端备注）；不参与 digest。
   note      String?  @map("note")
   /// 最近一次修改的管理员 userId；null = 系统播种。
-  createdBy Int?     @map("created_by")
+  createdBy String?  @db.Uuid @map("created_by")
   /// 行创建时间。
   createdAt DateTime @default(now()) @map("created_at")
   /// 最近一次修改时间；UPDATE 时自动更新。
@@ -311,7 +311,7 @@ model MediaRendition {
   /// 行 id（cuid）；日志与任务载荷使用；跨重试稳定。
   id              String    @id @default(cuid()) @map("id")
   /// 源对象归属用户；创建时由源键解析，必须等于源键首段。
-  userId          Int       @map("user_id")
+  userId          String    @db.Uuid @map("user_id")
   /// 源内容对象存储键（内容寻址）；不接受 URL、staging 或派生键。
   sourceKey       String    @map("source_key")
   /// 产物种类：proxy | sprite。
@@ -365,7 +365,7 @@ model MediaRendition {
 // ──────────────────────────────────────────
 model AgentSession {
   id          Int      @id @default(autoincrement())
-  userId      Int      @map("user_id")
+  userId      String   @db.Uuid @map("user_id")
   // 关联画布项目的短 ID（与 CanvasProject.id 同为字符串）
   projectId   String?  @map("project_id")
   title       String   @default("New Chat") @map("title")
@@ -420,7 +420,7 @@ model SystemSetting {
 // 与业务写入同事务落库：审计失败即回滚业务写。before/after 只存脱敏快照（密钥键值以 [redacted] 占位）。
 model AdminAuditLog {
   id         Int      @id @default(autoincrement())
-  operatorId Int      @map("operator_id")
+  operatorId String   @db.Uuid @map("operator_id")
   action     String   @map("action") // settings.save | user.disable | user.enable | user.role_change | user.quota_override_set | user.quota_override_clear | user.revoke_sessions | prompt_template.create | prompt_template.update | prompt_template.reorder | prompt_template.delete | prompt_template_group.create | prompt_template_group.update | prompt_template_group.delete | prompt_feature_prompt.update | channel.create | channel.update | channel.delete | channel_model.create | channel_model.update | channel_model.delete | public_model.create | public_model.update | public_model.delete
   targetType String   @map("target_type") // settings | user | prompt_template | prompt_template_group | prompt_feature_prompt | channel | channel_model | public_model
   targetId   String   @map("target_id")

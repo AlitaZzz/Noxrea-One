@@ -25,7 +25,7 @@ export type HydratedGenerationTask = Omit<
 };
 
 export async function createTask(data: {
-  userId: number;
+  userId: string;
   type?: string;
   protocol?: string;
   model?: string;
@@ -492,7 +492,7 @@ const TERMINAL_FIELDS_SELECT = {
 
 function deserializeTerminalRow(
   t: { [K in keyof typeof TERMINAL_FIELDS_SELECT]: unknown }
-): TaskTerminalFields & { userId: number } {
+): TaskTerminalFields & { userId: string } {
   return {
     id: t.id as string,
     status: t.status as string,
@@ -502,7 +502,7 @@ function deserializeTerminalRow(
     errorCode: t.errorCode as string | null,
     prompt: t.prompt as string,
     config: parseJsonObject(t.config as string),
-    userId: t.userId as number,
+    userId: t.userId as string,
   };
 }
 
@@ -515,8 +515,8 @@ function deserializeTerminalRow(
  */
 export async function getTaskTerminalByIds(
   ids: string[],
-  opts?: { userId?: number }
-): Promise<(TaskTerminalFields & { userId: number })[]> {
+  opts?: { userId?: string }
+): Promise<(TaskTerminalFields & { userId: string })[]> {
   const tasks = await prisma.generationTask.findMany({
     where: {
       id: { in: ids },

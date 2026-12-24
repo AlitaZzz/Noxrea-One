@@ -36,7 +36,7 @@ describe("withUserWriteTx", () => {
       signalFirstBody = r;
     });
 
-    const first = withUserWriteTx(1, async () => {
+    const first = withUserWriteTx("1", async () => {
       signalFirstBody();
       await release.promise;
       return "first";
@@ -44,7 +44,7 @@ describe("withUserWriteTx", () => {
     await firstBody;
     expect(mocks.withTransaction).toHaveBeenCalledTimes(1);
 
-    const second = withUserWriteTx(1, async () => "second");
+    const second = withUserWriteTx("1", async () => "second");
     // 让微任务队列清空：闸门排队时第二个不应开启事务
     await Promise.resolve();
     await Promise.resolve();
@@ -70,8 +70,8 @@ describe("withUserWriteTx", () => {
       return value;
     };
 
-    const a = withUserWriteTx(1, () => body("a"));
-    const b = withUserWriteTx(2, () => body("b"));
+    const a = withUserWriteTx("1", () => body("a"));
+    const b = withUserWriteTx("2", () => body("b"));
     await both;
     expect(mocks.withTransaction).toHaveBeenCalledTimes(2);
     release.resolve();
@@ -80,11 +80,11 @@ describe("withUserWriteTx", () => {
 
   it("事务失败后释放闸门，后续同用户写继续执行", async () => {
     await expect(
-      withUserWriteTx(1, async () => {
+      withUserWriteTx("1", async () => {
         throw new Error("boom");
       }),
     ).rejects.toThrow("boom");
-    await expect(withUserWriteTx(1, async () => "next")).resolves.toBe("next");
+    await expect(withUserWriteTx("1", async () => "next")).resolves.toBe("next");
   });
 
   it("先获取用户锁，再执行事务体", async () => {
@@ -97,7 +97,7 @@ describe("withUserWriteTx", () => {
     };
     mocks.withTransaction.mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(tx));
 
-    await withUserWriteTx(1, async () => {
+    await withUserWriteTx("1", async () => {
       order.push("write");
       return 1;
     });

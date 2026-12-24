@@ -59,7 +59,7 @@ const STARTED_AT = new Date("2026-01-01T00:00:00.000Z");
 function makeRow(overrides: Record<string, unknown> = {}) {
   return {
     id: "task-1",
-    userId: 1,
+    userId: "01900000-0000-7000-8000-000000000001",
     type: "image",
     protocol: null,
     model: null,

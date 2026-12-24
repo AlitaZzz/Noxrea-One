@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   canvasToBlob: vi.fn(),
   feedback: { message: { error: vi.fn(), info: vi.fn(), success: vi.fn() } },
   userState: {
-    user: { id: 1, username: "tester", avatarKey: null, theme: "light", language: "zh" },
+    user: { id: "01900000-0000-7000-8000-000000000001", username: "tester", avatarKey: null, theme: "light", language: "zh" },
     storage: null,
     refreshStorage: vi.fn(),
   },

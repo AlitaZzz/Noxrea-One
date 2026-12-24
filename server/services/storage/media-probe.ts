@@ -289,7 +289,7 @@ export async function probeVideoIntegrity(
   videoPath: string,
   declaredDuration: number,
   { owner, timeoutMs = FFMPEG_INTEGRITY_TIMEOUT_MS, signal, cacheKey }: {
-    owner: number;
+    owner: string;
     timeoutMs?: number;
     signal?: AbortSignal;
     /** 稳定内容键；S3 租约临时路径每次请求不同，不能沿用 videoPath */
@@ -313,7 +313,7 @@ async function decodeIntegrity(
   videoPath: string,
   declaredDuration: number,
   timeoutMs: number,
-  owner: number,
+  owner: string,
   signal: AbortSignal,
   cacheId: string,
 ): Promise<VideoIntegrity> {
@@ -368,7 +368,7 @@ const UPLOAD_VIDEO_PROBE_TIMEOUT_MS = 1_500;
  * 调用方无需各自预判 isVideoExt。完整探测必须在当前批次返回前结束，
  * 确保并发租约覆盖整个媒体处理成本。
  */
-export async function probeUploadVideo(storageKey: string, owner: number): Promise<VideoUploadWarning | undefined> {
+export async function probeUploadVideo(storageKey: string, owner: string): Promise<VideoUploadWarning | undefined> {
   if (!isVideoExt(extOfName(storageKey))) return undefined;
   try {
     // 探测只读容器头 / 解码判定，不值得把远程文件整体下载到工作区：

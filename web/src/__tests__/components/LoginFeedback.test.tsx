@@ -17,7 +17,7 @@ import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { login, logout } from "@/entities/user";
 import { AppProviders } from "@/providers/AppProviders";
 
-const USER = { id: 1, username: "a", avatarKey: null, theme: "dark", language: "zh" };
+const USER = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, theme: "dark", language: "zh" };
 
 beforeEach(async () => {
   mocks.api.mockReset();

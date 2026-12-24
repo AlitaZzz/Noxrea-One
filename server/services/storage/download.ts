@@ -164,7 +164,7 @@ export async function fetchMediaBytes(candidate: string, taskId: string = ""): P
  * 字节 → 内容身份。key 由 SHA256 与 magic bytes 嗅探确定，
  * 因此「同用户同字节」必得同 key（与上游 URL、字段名无关）。
  */
-export async function identifyMediaBytes(buffer: Buffer, userId: number): Promise<MediaIdentity> {
+export async function identifyMediaBytes(buffer: Buffer, userId: string): Promise<MediaIdentity> {
   const fileHash = await computeBufferHash(buffer);
   const { mime, ext: sniffedExt } = sniffMime(buffer.subarray(0, SNIFF_WINDOW_BYTES));
   const fileExt = normalizeExt(sniffedExt);
@@ -183,7 +183,7 @@ export async function identifyMediaBytes(buffer: Buffer, userId: number): Promis
 export async function persistMediaBytes(
   buffer: Buffer,
   identity: MediaIdentity,
-  userId: number
+  userId: string
 ): Promise<void> {
   const writeInput = {
     userId,

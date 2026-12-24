@@ -116,7 +116,7 @@ function mockCatalogTexts() {
 
 const project = {
   id: "p1234567890123",
-  userId: 1,
+  userId: "01900000-0000-7000-8000-000000000001",
   name: "Demo",
   revision: 3,
   canvasData: { nodes: [] },
@@ -199,7 +199,7 @@ async function openSse(path: string): Promise<OpenSse> {
 beforeEach(() => {
   vi.clearAllMocks();
   resetCanvasPresence();
-  mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticateRequest.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.listPublicPromptTemplateCatalog.mockResolvedValue(catalogFixture);
   mockCatalogTexts();
   mocks.projectExists.mockResolvedValue(true);
@@ -306,7 +306,7 @@ describe("POST /api/canvas/projects（空画布创建契约）", () => {
     const response = await post({ name: "New" });
 
     expect(response.status).toBe(200);
-    expect(mocks.createProject).toHaveBeenCalledWith(1, { name: "New" });
+    expect(mocks.createProject).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001", { name: "New" });
   });
 
   it("携带 canvasData：422，且不进入创建用例", async () => {
@@ -329,7 +329,7 @@ describe("GET /api/canvas/projects/:id/events（原子握手）", () => {
     expect(frames[0]!.data.lease).toEqual(expect.any(Number));
     expect(frames[0]!.data.lease as number).toBeGreaterThan(0);
     // 权威快照在写临界区内读取（租约轮换之后）
-    expect(mocks.getProject).toHaveBeenCalledWith("p1234567890123", 1);
+    expect(mocks.getProject).toHaveBeenCalledWith("p1234567890123", "01900000-0000-7000-8000-000000000001");
     await sse.expectNoMoreFrames();
     await sse.close();
   });
@@ -383,7 +383,7 @@ describe("GET /api/canvas/projects/:id/events（原子握手）", () => {
     const response = await router.request("/api/canvas/projects/p1234567890123/events?sid=A");
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: "canvas.project_not_found" });
-    expect(mocks.projectExists).toHaveBeenCalledWith("p1234567890123", 1);
+    expect(mocks.projectExists).toHaveBeenCalledWith("p1234567890123", "01900000-0000-7000-8000-000000000001");
     expect(mocks.getProject).not.toHaveBeenCalled();
   });
 
@@ -417,7 +417,7 @@ describe("PUT /api/canvas/projects/:id（租约契约）", () => {
     expect(response.status).toBe(200);
     expect(mocks.updateProject).toHaveBeenCalledWith(
       "p1234567890123",
-      1,
+      "01900000-0000-7000-8000-000000000001",
       { name: undefined, canvasData: { nodes: [] }, coverKey: undefined },
       { baseRevision: 3, lease: 42 },
     );
@@ -429,7 +429,7 @@ describe("PUT /api/canvas/projects/:id（租约契约）", () => {
     expect(response.status).toBe(200);
     expect(mocks.updateProject).toHaveBeenCalledWith(
       "p1234567890123",
-      1,
+      "01900000-0000-7000-8000-000000000001",
       { name: "renamed", canvasData: undefined, coverKey: undefined },
       { baseRevision: undefined, lease: undefined },
     );
@@ -452,7 +452,7 @@ describe("PUT /api/canvas/projects/:id（租约契约）", () => {
 
   it("封面引用无法登记账本：映射 422，不透传为 500", async () => {
     mocks.updateProject.mockRejectedValueOnce(new CanvasCoverKeyError());
-    const response = await put("/api/canvas/projects/p1234567890123", { coverKey: `1/aa/${"a".repeat(64)}.png` });
+    const response = await put("/api/canvas/projects/p1234567890123", { coverKey: `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}.png` });
 
     expect(response.status).toBe(422);
     expect(((await response.json()) as { error: string }).error).toBe("common.invalid_request");
@@ -477,7 +477,7 @@ describe("PATCH /api/canvas/projects/:id（增量租约契约）", () => {
     expect(response.status).toBe(200);
     expect(mocks.updateProjectDelta).toHaveBeenCalledWith(
       "p1234567890123",
-      1,
+      "01900000-0000-7000-8000-000000000001",
       { ...delta },
       { baseRevision: 3, lease: 42 },
     );

@@ -12,7 +12,7 @@ import type { PeaksRecord } from "@/lib/audio-peaks/store";
 const { openDB } = vi.hoisted(() => ({ openDB: vi.fn() }));
 vi.mock("idb", () => ({ openDB }));
 
-const KEY = "1/aa/a.mp3";
+const KEY = "01900000-0000-7000-8000-000000000001/aa/a.mp3";
 
 interface FakeConnection {
   get: ReturnType<typeof vi.fn>;
@@ -142,7 +142,7 @@ describe("记录形状校验（规则 3.2 / 3.6）", () => {
   it("形状不符或主键不一致的记录按未命中处理", async () => {
     const invalid = [
       null,
-      record({ key: "1/bb/b.mp3" }),
+      record({ key: "01900000-0000-7000-8000-000000000001/bb/b.mp3" }),
       record({ channels: null }),
       record({ channels: [] }),
       record({ channels: [new Float32Array(0)] }),

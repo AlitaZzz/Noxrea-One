@@ -12,7 +12,7 @@ function canvasWithSrcs(srcs: string[]): Record<string, unknown> {
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
-const key = (hash: string, ext = ".png") => `1/${hash.slice(0, 2)}/${hash}${ext}`;
+const key = (hash: string, ext = ".png") => `01900000-0000-7000-8000-000000000001/${hash.slice(0, 2)}/${hash}${ext}`;
 
 describe("extractHashCountsFromCanvas", () => {
   it("提取存储 key 中的 64 位 hash，按节点数累加", () => {
@@ -24,8 +24,8 @@ describe("extractHashCountsFromCanvas", () => {
     const counts = extractHashCountsFromCanvas({
       nodes: [
         { data: { src: "https://example.com/a.png" } },
-        { data: { src: `1/ab/${"a".repeat(10)}.png` } },
-        { data: { src: `/api/files/1/ab/${HASH_A}.png` } },
+        { data: { src: `01900000-0000-7000-8000-000000000001/ab/${"a".repeat(10)}.png` } },
+        { data: { src: `/api/files/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.png` } },
         { data: {} },
       ],
     });

@@ -9,6 +9,9 @@
 
 历史说明：`role` 列并非首次出现——迁移 `20260926120000_drop_user_role_superuser`（提交 78ff68f2）曾因"用户体系实际未使用角色/超管位（单一用户群）"删除过 `role` 与 `is_superuser`。本次重新引入 `role` 是因为目标变为多用户运营与未来管理后台（需要区分 admin / user）；`is_superuser` 不恢复，角色统一由 `role` 表达。
 
+
+> 2026-12-24 修订（[user-id-uuidv7.md](user-id-uuidv7.md) 规则 1「用户唯一标识」、规则 3「鉴权、会话与运行时键」）：`users.id`、`toPublicUser().id`、`UserInfo.id` 与持久 cookie 中的 id 均为 UUID 字符串，cookie 严格校验规范 UUID；本 Spec 其余账号字段与展示回退约定不变。
+
 ## 目标
 
 升级 `users` 表以支撑未来的管理后台与多用户运营：角色、展示名、邮箱（预留验证位）、最后登录时间；首个注册用户自动成为 admin。本次只做表结构升级与注册/登录的最小逻辑改动，不含管理后台端点。

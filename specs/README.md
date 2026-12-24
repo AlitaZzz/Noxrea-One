@@ -108,6 +108,7 @@
 - [server-crud-service-boundary.md](platform/server-crud-service-boundary.md)：Server CRUD/Service Boundary（服务端 CRUD 与 Service 分层收敛）
 - [system-settings-db.md](platform/system-settings-db.md)：System Settings DB
 - [task-queue-bullmq.md](platform/task-queue-bullmq.md)：任务队列 Redis + BullMQ 化（Task Queue BullMQ Migration）
+- [user-id-uuidv7.md](platform/user-id-uuidv7.md)：用户主键 UUIDv7 化（User ID UUIDv7）
 - [user-table-upgrade.md](platform/user-table-upgrade.md)：User Table Upgrade
 
 ## Web 模块契约（`web/`）

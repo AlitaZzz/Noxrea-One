@@ -16,7 +16,7 @@ afterEach(cleanup);
 
 describe("SSR 用户缓存边界", () => {
   it("SSR 展示缓存不构成已确认会话", () => {
-    const cachedUser = { id: 1, username: "a", avatarKey: null, theme: "dark", language: "zh" };
+    const cachedUser = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, theme: "dark", language: "zh" };
     function Identity() {
       const current = useCurrentUser();
       const session = useSessionUser();
@@ -27,7 +27,7 @@ describe("SSR 用户缓存边界", () => {
   });
 
   it("会话确认未登录后不再回退到 SSR 缓存", async () => {
-    const cachedUser = { id: 1, username: "a", avatarKey: null, theme: "dark", language: "zh" };
+    const cachedUser = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, theme: "dark", language: "zh" };
     mocks.api.mockResolvedValue(null);
     function UserLabel() {
       const user = useCurrentUser();

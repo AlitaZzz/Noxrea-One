@@ -54,7 +54,7 @@ describe("内存缓存命中（规则 1.2）", () => {
   it("命中时首帧即 ready，不再发取数请求", () => {
     service.peek.mockReturnValue(PEAKS);
 
-    const { result } = renderHook(() => useAudioPeaks("1/aa/a.mp3"));
+    const { result } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/aa/a.mp3"));
 
     expect(result.current).toEqual({ peaks: PEAKS, duration: 19, status: "ready" });
     expect(service.get).not.toHaveBeenCalled();
@@ -63,9 +63,9 @@ describe("内存缓存命中（规则 1.2）", () => {
   it("命中后的使用时刻在提交阶段补记（规则 3.4：渲染期探测保持纯读）", () => {
     service.peek.mockReturnValue(PEAKS);
 
-    renderHook(() => useAudioPeaks("1/aa/a.mp3"));
+    renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/aa/a.mp3"));
 
-    expect(service.touch).toHaveBeenCalledWith("1/aa/a.mp3");
+    expect(service.touch).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001/aa/a.mp3");
     // 渲染期探测不得写缓存；服务路径（IndexedDB 命中 / 解码完成）自己记账
     expect(service.get).not.toHaveBeenCalled();
   });
@@ -73,7 +73,7 @@ describe("内存缓存命中（规则 1.2）", () => {
   it("本会话已确认不可解的托管值首帧即 unavailable，不闪占位、不再取数", () => {
     service.peekFailure.mockReturnValue({ status: "unavailable", duration: 12, error: "too_large" });
 
-    const { result } = renderHook(() => useAudioPeaks("1/aa/long.mp3"));
+    const { result } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/aa/long.mp3"));
 
     expect(result.current).toEqual({ peaks: null, duration: 12, status: "unavailable" });
     expect(service.get).not.toHaveBeenCalled();
@@ -85,9 +85,9 @@ describe("异步取数与换源（规则 4.6 / 1.5）", () => {
     const pending = deferred<{ status: "ready"; peaks: typeof PEAKS }>();
     service.get.mockReturnValue(pending.promise);
 
-    const { result } = renderHook(() => useAudioPeaks("1/bb/b.mp3"));
+    const { result } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/bb/b.mp3"));
     expect(result.current.status).toBe("loading");
-    expect(service.get).toHaveBeenCalledWith("1/bb/b.mp3");
+    expect(service.get).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001/bb/b.mp3");
     // 未命中内存：使用时刻由服务路径记账，Hook 不重复补记
     expect(service.touch).not.toHaveBeenCalled();
 
@@ -103,14 +103,14 @@ describe("异步取数与换源（规则 4.6 / 1.5）", () => {
     service.get.mockReturnValueOnce(second.promise);
 
     const { result, rerender } = renderHook(({ value }) => useAudioPeaks(value), {
-      initialProps: { value: "1/cc/c.mp3" },
+      initialProps: { value: "01900000-0000-7000-8000-000000000001/cc/c.mp3" },
     });
     first.resolve({ status: "ready", peaks: PEAKS });
     await waitFor(() => expect(result.current.status).toBe("ready"));
 
-    rerender({ value: "1/dd/d.mp3" });
+    rerender({ value: "01900000-0000-7000-8000-000000000001/dd/d.mp3" });
     expect(result.current).toEqual({ peaks: null, duration: null, status: "loading" });
-    expect(service.get).toHaveBeenLastCalledWith("1/dd/d.mp3");
+    expect(service.get).toHaveBeenLastCalledWith("01900000-0000-7000-8000-000000000001/dd/d.mp3");
 
     const other = { channels: [new Float32Array([0.4])], duration: 3 };
     second.resolve({ status: "ready", peaks: other });
@@ -127,17 +127,17 @@ describe("异步取数与换源（规则 4.6 / 1.5）", () => {
       .mockReturnValueOnce(first.promise);
 
     const { result, rerender } = renderHook(({ value }) => useAudioPeaks(value), {
-      initialProps: { value: "1/gg/a.mp3" },
+      initialProps: { value: "01900000-0000-7000-8000-000000000001/gg/a.mp3" },
     });
     expect(service.get).toHaveBeenCalledTimes(1);
 
-    rerender({ value: "1/hh/b.mp3" });
+    rerender({ value: "01900000-0000-7000-8000-000000000001/hh/b.mp3" });
     expect(service.get).toHaveBeenCalledTimes(2);
 
     // 切走时 A 的订阅已解除，但 A 尚未落定：切回必须重新订阅，否则结果无人接收
-    rerender({ value: "1/gg/a.mp3" });
+    rerender({ value: "01900000-0000-7000-8000-000000000001/gg/a.mp3" });
     expect(service.get).toHaveBeenCalledTimes(3);
-    expect(service.get).toHaveBeenLastCalledWith("1/gg/a.mp3");
+    expect(service.get).toHaveBeenLastCalledWith("01900000-0000-7000-8000-000000000001/gg/a.mp3");
     expect(result.current.status).toBe("loading");
 
     first.resolve({ status: "ready", peaks: PEAKS });
@@ -149,10 +149,10 @@ describe("异步取数与换源（规则 4.6 / 1.5）", () => {
     const pending = deferred<{ status: "ready"; peaks: typeof PEAKS }>();
     service.get.mockReturnValue(pending.promise);
 
-    const { unmount } = renderHook(() => useAudioPeaks("1/ee/e.mp3"));
+    const { unmount } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/ee/e.mp3"));
     // 只按引用值取数、不传 signal：单飞解码归服务层所有，卸载的组件不能把它一起取消，
     // 否则其他挂载同一文件的消费者拿不到结果
-    expect(service.get).toHaveBeenCalledWith("1/ee/e.mp3");
+    expect(service.get).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001/ee/e.mp3");
 
     unmount();
     pending.resolve({ status: "ready", peaks: PEAKS });
@@ -168,7 +168,7 @@ describe("不可用结果仍带时长（规则 5.3）", () => {
   it("超限降级时返回探测到的时长，供节点回填", async () => {
     service.get.mockResolvedValue({ status: "unavailable", error: "too_large", duration: 1500 });
 
-    const { result } = renderHook(() => useAudioPeaks("1/ff/f.mp3"));
+    const { result } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/ff/f.mp3"));
 
     await waitFor(() => expect(result.current.status).toBe("unavailable"));
     expect(result.current).toEqual({ peaks: null, duration: 1500, status: "unavailable" });
@@ -183,7 +183,7 @@ describe("取源变体与代理失败隔离", () => {
     service.get.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 
     const { result, rerender } = renderHook(
-      ({ token }: { token: string }) => useAudioPeaks("1/vv/v.mp4", {
+      ({ token }: { token: string }) => useAudioPeaks("01900000-0000-7000-8000-000000000001/vv/v.mp4", {
         mode: "range",
         duration: 10,
         getSource,
@@ -216,7 +216,7 @@ describe("取源变体与代理失败隔离", () => {
     });
     service.get.mockResolvedValue({ status: "ready", peaks: PEAKS });
 
-    const { result } = renderHook(() => useAudioPeaks("1/ww/w.mp4", {
+    const { result } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/ww/w.mp4", {
       mode: "blob",
       blob,
       duration: 8,
@@ -224,7 +224,7 @@ describe("取源变体与代理失败隔离", () => {
       transientFailure: true,
     }));
 
-    expect(service.get).toHaveBeenCalledWith("1/ww/w.mp4", {
+    expect(service.get).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001/ww/w.mp4", {
       blob: { blob, duration: 8 },
       transientFailure: true,
       variantKey: "proxy:blob",
@@ -238,20 +238,20 @@ describe("短代理 Blob 模式", () => {
     const blob = new Blob([new Uint8Array([1, 2, 3])]);
     service.get.mockResolvedValue({ status: "ready", peaks: PEAKS });
 
-    const { result } = renderHook(() => useAudioPeaks("1/aa/a.mp4", {
+    const { result } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/aa/a.mp4", {
       mode: "blob",
       blob,
       duration: 8,
     }));
 
     await waitFor(() => expect(result.current.status).toBe("ready"));
-    expect(service.get).toHaveBeenCalledWith("1/aa/a.mp4", {
+    expect(service.get).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001/aa/a.mp4", {
       blob: { blob, duration: 8 },
     });
   });
 
   it("Blob 或时长无效时落为不可用，不发起取数", () => {
-    const { result } = renderHook(() => useAudioPeaks("1/bb/b.mp4", {
+    const { result } = renderHook(() => useAudioPeaks("01900000-0000-7000-8000-000000000001/bb/b.mp4", {
       mode: "blob",
       blob: new Blob([]),
       duration: 0,

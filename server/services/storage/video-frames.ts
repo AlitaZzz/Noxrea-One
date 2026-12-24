@@ -379,7 +379,7 @@ export async function createFrameSprite(
   videoPath: string,
   outputPath: string,
   { count, cellWidth, cellHeight, columns, rows, duration, quality, timeoutMs }: FrameSpriteOptions,
-  owner: number,
+  owner: string,
   signal?: AbortSignal,
 ): Promise<void> {
   if (
@@ -486,7 +486,7 @@ export async function createScrubProxy(
   videoPath: string,
   outputPath: string,
   options: ScrubProxyOptions,
-  owner: number,
+  owner: string,
   signal?: AbortSignal,
 ): Promise<void> {
   await fs.mkdir(path.dirname(outputPath), { recursive: true });

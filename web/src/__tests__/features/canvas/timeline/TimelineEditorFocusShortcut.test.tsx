@@ -49,7 +49,7 @@ import { createEmptyTimelineData, type TimelineNodeData } from "@/features/canva
 import { NODE_TYPE } from "@/lib/constants";
 
 const NODE_ID = "timeline-focus-shortcut";
-const SOURCE_KEY = "1/aa/0000000000000000000000000000000000000000000000000000000000000002";
+const SOURCE_KEY = "01900000-0000-7000-8000-000000000001/aa/0000000000000000000000000000000000000000000000000000000000000002";
 
 function timelineData(): TimelineNodeData {
   return {

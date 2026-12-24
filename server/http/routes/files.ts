@@ -186,7 +186,7 @@ type ReadDeliveryDecision =
 async function describeItem(
   request: Request,
   item: FileAccessItem,
-  userId: number,
+  userId: string,
 ): Promise<DescribedItem> {
   // 形态判定属于逐条管线的一部分：后端解析失败等异常同样只能收敛到该条，
   // 不能因为它在 try 之外而把整批打回 500。
@@ -225,7 +225,7 @@ function deliveryDecisionOf(item: FileAccessItem): ReadDeliveryDecision {
 async function describeRead(
   request: Request,
   item: FileAccessItem,
-  userId: number,
+  userId: string,
   decision: ReadDeliveryDecision,
 ): Promise<DescribedItem> {
   const { delivery, wantsDownload } = decision;

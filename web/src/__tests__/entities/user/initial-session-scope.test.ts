@@ -33,7 +33,7 @@ vi.mock("@/lib/i18n/config", () => ({
 }));
 
 const USER_COOKIE = "leosa-user";
-const CACHED_USER = { id: 7, username: "cached", avatarKey: null, theme: "dark", language: "zh" };
+const CACHED_USER = { id: "01900000-0000-7000-8000-000000000007", username: "cached", avatarKey: null, theme: "dark", language: "zh" };
 
 function writeUserCookie(user: typeof CACHED_USER | null): void {
   document.cookie = user

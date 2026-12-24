@@ -89,9 +89,9 @@ export function AdminUsersPage() {
   const { page, setPage, pageSize, changePageSize, resetPage, clampPage } =
     useAdminPagination();
 
-  const [detailUserId, setDetailUserId] = useState<number | null>(null);
+  const [detailUserId, setDetailUserId] = useState<string | null>(null);
   const [pendingDisable, setPendingDisable] = useState<AdminUserListItem | null>(null);
-  const [rowBusyId, setRowBusyId] = useState<number | null>(null);
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
   const handleSearchCommit = useCallback(() => resetPage(), [resetPage]);
   const {

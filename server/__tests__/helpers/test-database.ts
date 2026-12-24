@@ -154,7 +154,7 @@ export async function setupTestDatabase(
  * 23503 并回滚整个 DELETE。必须先删资产条目再删目录。全部使用 deleteMany，
  * 目标行不存在时也不抛错，清理失败不会被静默吞掉。
  */
-export async function deleteTestUser(prisma: PrismaClient, userId: number): Promise<void> {
+export async function deleteTestUser(prisma: PrismaClient, userId: string): Promise<void> {
   await prisma.fileRef.deleteMany({ where: { userId } });
   await prisma.fileObject.deleteMany({ where: { userId } });
   await prisma.assetItem.deleteMany({ where: { userId } });

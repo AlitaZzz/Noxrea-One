@@ -324,7 +324,7 @@ describe("Web 存储 key 写入契约（持久化引用字段不落展示 URL）
       "class Factory { createAudioNode(position: { x: number; y: number }) {} }",
       "// createVideoNodeFromRef(id, video.url);",
       "/* node.data.src = result.url; */",
-      'const ok = createAudioNode({ x: 0, y: 0 }, "1/ab/abc.mp3");',
+      'const ok = createAudioNode({ x: 0, y: 0 }, "01900000-0000-7000-8000-000000000001/ab/abc.mp3");',
       "const bad = createVideoNodeFromRef(id, video.url, 1, 1, label, store);",
       "const node = { data: { src: fileRefUrl(key) } };",
       "node.data.src = managedFileUrl(key);",

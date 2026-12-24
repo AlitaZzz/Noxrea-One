@@ -20,7 +20,7 @@ let attachedClient: Redis | null = null;
 let store: RedisRateLimitStore | null = null;
 const shouldLogFailure = createFailureLogThrottle();
 
-export async function checkInspirationTestFetchLimit(adminId: number): Promise<RateLimitResult> {
+export async function checkInspirationTestFetchLimit(adminId: string): Promise<RateLimitResult> {
   const client = getRequestPathRedis();
   if (!client) {
     if (shouldLogFailure()) {

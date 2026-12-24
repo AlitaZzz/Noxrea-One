@@ -3,6 +3,7 @@
  * 真实 PostgreSQL 库回归测试：并发 / 重复闸门只有赢家插入一行、失权不插入、
  * 插入失败整事务回滚、换路保留前一条并新增 attempt_index、主键唯一约束与任务级联删除。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -19,7 +20,7 @@ let cleanup: (() => Promise<void>) | null = null;
 
 async function seedProcessingTask(): Promise<{ id: string; startedAt: Date }> {
   const user = await prisma.user.create({
-    data: { username: `gate-user-${Date.now()}-${Math.random()}`, hashedPassword: "h" },
+    data: { id: newUuidV7(), username: `gate-user-${Date.now()}-${Math.random()}`, hashedPassword: "h" },
   });
   const startedAt = new Date("2026-12-21T00:00:00.000Z");
   const task = await prisma.generationTask.create({

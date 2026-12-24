@@ -38,8 +38,8 @@ import { AdminErrorState } from "./AdminErrorState";
 import { AdminRoleBadge, AdminUserStatusBadge } from "./AdminUserBadges";
 
 interface Props {
-  userId: number | null;
-  currentUserId: number | null;
+  userId: string | null;
+  currentUserId: string | null;
   onClose: () => void;
   /** 写操作成功后的缓存同步（详情 + 列表刷新），可等待 */
   onChanged: (detail: AdminUserDetail) => Promise<void> | void;
@@ -76,7 +76,7 @@ export function AdminUserDetailSheet({ userId, currentUserId, onClose, onChanged
 
   const query = useQuery({
     queryKey: ["admin", "user", userId],
-    queryFn: ({ signal }) => adminApi.getUser(userId as number, signal),
+    queryFn: ({ signal }) => adminApi.getUser(userId as string, signal),
     enabled: userId !== null,
     staleTime: 0,
   });

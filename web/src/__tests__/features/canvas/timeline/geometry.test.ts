@@ -58,7 +58,7 @@ import {
   type TimelineVideoTrack,
 } from "@/features/canvas/timeline/model";
 
-const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
+const keyOf = (index: number) => `01900000-0000-7000-8000-000000000001/aa/${index.toString(16).padStart(64, "0")}`;
 
 function imageSource(): TimelineImageSource {
   return {

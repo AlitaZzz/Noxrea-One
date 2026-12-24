@@ -3,6 +3,7 @@
  * 锁定：首个注册用户自动 admin、并发首注册只有一个 admin、重名唯一约束识别、
  * lastLoginAt 写入、email 唯一约束、多个 NULL email 共存、toPublicUser 的 displayName 展示回退。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -68,7 +69,7 @@ describe.skipIf(!databaseTestsEnabled)("用户表升级（真实 PostgreSQL 库�
     // email 唯一冲突不是用户名冲突
     await prisma!.user.update({ where: { username: "dup-user" }, data: { email: "dup@example.com" } });
     const emailError = await prisma!.user.create({
-      data: { username: "other-name", hashedPassword: "h", email: "dup@example.com" },
+      data: { id: newUuidV7(), username: "other-name", hashedPassword: "h", email: "dup@example.com" },
     }).catch((e: unknown) => e);
     expect(isUsernameTakenError(emailError)).toBe(false);
   });
@@ -78,7 +79,7 @@ describe.skipIf(!databaseTestsEnabled)("用户表升级（真实 PostgreSQL 库�
     await prisma!.user.update({ where: { username: "with-mail-1" }, data: { email: "a@example.com" } });
 
     await expect(prisma!.user.create({
-      data: { username: "with-mail-2", hashedPassword: "h", email: "a@example.com" },
+      data: { id: newUuidV7(), username: "with-mail-2", hashedPassword: "h", email: "a@example.com" },
     })).rejects.toMatchObject({ code: "P2002" });
 
     // 两个未填 email（NULL）的用户共存不冲突

@@ -28,7 +28,7 @@ import { TimelineClipImagePoster } from "@/features/canvas/timeline/editor/Timel
 const TILE_16_9 = (FILMSTRIP_TILE_HEIGHT * 16) / 9;
 
 const PROPS = {
-  src: "1/aa/external",
+  src: "01900000-0000-7000-8000-000000000001/aa/external",
   posterWidth: 120,
   clipWidth: 400,
   clipOut: 5,

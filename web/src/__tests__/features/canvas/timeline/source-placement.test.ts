@@ -18,9 +18,9 @@ import {
 } from "@/features/canvas/timeline/operations";
 import { rememberTimelineVideoDisplaySize } from "@/features/canvas/timeline/source-probe";
 
-const IMAGE_SRC = `1/aa/${"4".repeat(64)}`;
-const AUDIO_SRC = `1/ab/${"5".repeat(64)}`;
-const VIDEO_SRC = `1/ad/${"6".repeat(64)}`;
+const IMAGE_SRC = `01900000-0000-7000-8000-000000000001/aa/${"4".repeat(64)}`;
+const AUDIO_SRC = `01900000-0000-7000-8000-000000000001/ab/${"5".repeat(64)}`;
+const VIDEO_SRC = `01900000-0000-7000-8000-000000000001/ad/${"6".repeat(64)}`;
 
 function withImage(width: number, height: number): {
   data: TimelineNodeData;

@@ -2,6 +2,9 @@
 
 状态：已实现
 
+
+> 2026-12-24 修订（[user-id-uuidv7.md](user-id-uuidv7.md)）：`operatorId` 为 UUID 字符串；统一搜索框仅在输入为规范小写 UUID 时精确匹配操作者 ID，其余输入仍按 `targetId` 文本包含匹配。
+
 ## 目标
 
 为管理后台增加 `admin_audit_logs` 的只读查看能力，使管理员能按操作者、动作、目标类型、目标 ID 与时间范围检索审计记录，并查看每条记录已脱敏的前后值摘要与 IP、时间；首期只做原型，不改变既有审计写入口径。
@@ -34,7 +37,7 @@
 4. 筛选条件：
    - `action`、`targetType` 为精确匹配，空字符串按未提供处理。查询接口仍支持 `targetId` 精确匹配，但当前页面不提供独立输入框；页面以统一搜索框按 `targetId` 片段定位记录。
    - `from` / `to` 为可选 ISO 8601 时间，必须为完整且真实存在的日期时间，带 `Z` 或 `+/-HH:mm` 偏移量；服务端用共享严格解析器换算后取 UTC 年月日时分秒毫秒作为无时区 `created_at` 的边界值，按半开区间 `[from, to)` 解释；非法时间格式返回 422 `common.invalid_request`。
-   - `search` 去除首尾空白后不超过 100 字符；空白视为未提供；仅匹配 `targetId` 与 `operatorId` 的文本表示，不做动作名 / IP / JSON 摘要搜索；与精确 `targetId` 同时传入时取交集，不静默丢弃任一条件。
+   - `search` 去除首尾空白后不超过 100 字符；空白视为未提供；仅匹配 `targetId` 与 `operatorId`（规范小写 UUID 精确匹配），不做动作名 / IP / JSON 摘要搜索；与精确 `targetId` 同时传入时取交集，不静默丢弃任一条件。
    - `action` / `targetType` 取值限定在 `@leosa/shared/admin` 导出的 `ADMIN_AUDIT_ACTIONS` / `ADMIN_AUDIT_TARGET_TYPES`；未知值返回 422，不静默忽略。
 5. 详情展示 `before` / `after` 时按 JSON 原样只读展示，不解析为可执行内容、不生成 HTML；密钥摘要沿用写入时 `[redacted]` 占位符，接口不尝试还原或解密。
 6. 操作者显示为 `operatorId` 对应的 `username`；用户不存在时显示 `未知用户（ID）`，不得回退 email 或其他账号字段。

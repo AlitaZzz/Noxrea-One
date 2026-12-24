@@ -16,7 +16,7 @@ export interface UnauthenticatedRead {
 
 /** 会话凭据：描述路由的唯一合法分支 */
 export type SessionReadCredential =
-  | { ok: true; credential: "session"; userId: number }
+  | { ok: true; credential: "session"; userId: string }
   | UnauthenticatedRead;
 
 /** 字节路由的凭据：会话，或该 key 的能力签名 */

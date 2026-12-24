@@ -7,8 +7,9 @@ import { USERS_USERNAME_KEY } from "@server/core/database/constraint-names";
 import { isUniqueConstraintViolation } from "@server/core/database/errors";
 import { type User } from "@server/core/database/generated/client";
 import type { DbTx } from "@server/core/database/transaction";
+import { newUuidV7 } from "@server/utils/uuid";
 
-export async function getUserById(id: number) {
+export async function getUserById(id: string) {
   return prisma.user.findUnique({ where: { id } });
 }
 
@@ -40,6 +41,7 @@ export async function createUser(data: {
     const role = (await tx.user.count()) === 0 ? "admin" : "user";
     return tx.user.create({
       data: {
+        id: newUuidV7(),
         // 用户名统一归一化存储，保证大小写不敏感且符合唯一约束
         username: normalizeUsername(data.username),
         hashedPassword: data.hashedPassword,
@@ -50,7 +52,7 @@ export async function createUser(data: {
 }
 
 /** 登录成功后写入最后登录时间。 */
-export async function touchLastLogin(id: number) {
+export async function touchLastLogin(id: string) {
   return prisma.user.update({ where: { id }, data: { lastLoginAt: new Date() } });
 }
 
@@ -90,7 +92,7 @@ export function toPublicUser(user: User) {
  */
 export async function updateUserPasswordTx(
   tx: DbTx,
-  id: number,
+  id: string,
   hashedPassword: string,
 ): Promise<User> {
   return tx.user.update({
@@ -102,7 +104,7 @@ export async function updateUserPasswordTx(
 /** 事务内按白名单字段更新用户行；调用方负责业务规则与跨聚合编排。 */
 export async function updateUserFieldsTx(
   tx: DbTx,
-  id: number,
+  id: string,
   fields: UpdatableUserFields,
 ): Promise<User> {
   return tx.user.update({ where: { id }, data: fields });

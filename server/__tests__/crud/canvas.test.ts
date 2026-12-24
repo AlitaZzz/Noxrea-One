@@ -1,3 +1,4 @@
+import { testUid } from "../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -37,7 +38,8 @@ import { stringifyJson } from "@server/crud/json-column";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
-const key = (hash: string) => `1/${hash.slice(0, 2)}/${hash}.png`;
+const USER_ID = testUid(1);
+const key = (hash: string) => `${USER_ID}/${hash.slice(0, 2)}/${hash}.png`;
 const TX = {
   $queryRaw: async () => [],
   canvasProject: {
@@ -57,7 +59,7 @@ const writeRow = {
 
 /** 带品牌的行只能由事务内 getter 产生：测试同样走真实读取原语，不伪造入参 */
 async function readWriteRow() {
-  const row = await getProjectRowForWriteTx(TX as never, "p1", 1);
+  const row = await getProjectRowForWriteTx(TX as never, "p1", USER_ID);
   if (!row) throw new Error("write row fixture missing");
   return row;
 }
@@ -75,7 +77,7 @@ let state: FakeState;
 
 const refKey = (source: { sourceType: string; sourceId: string }) => `${source.sourceType}:${source.sourceId}`;
 
-function seedProject(id: string, userId: number): void {
+function seedProject(id: string, userId: string): void {
   state.projects.set(id, {
     id, userId, name: "P", revision: 1, canvasData: stringifyJson({}), nodeCount: 0,
     thumbnailSrc: null, coverKey: null, createdAt: new Date(0), updatedAt: new Date(0),
@@ -112,7 +114,7 @@ beforeEach(() => {
   mocks.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
     const row = {
       id: data.id as string,
-      userId: data.userId as number,
+      userId: data.userId as string,
       name: data.name as string,
       revision: 1,
       canvasData: data.canvasData as string,
@@ -125,7 +127,7 @@ beforeEach(() => {
     state.projects.set(row.id, { ...row });
     return row;
   });
-  mocks.deleteMany.mockImplementation(async ({ where }: { where: { id: string; userId: number } }) => {
+  mocks.deleteMany.mockImplementation(async ({ where }: { where: { id: string; userId: string } }) => {
     const row = state.projects.get(where.id);
     if (!row || row.userId !== where.userId) return { count: 0 };
     state.projects.delete(where.id);
@@ -146,12 +148,12 @@ describe("读操作", () => {
       { id: "p2", name: "B", revision: 1, updatedAt, coverKey: null, nodeCount: 0, thumbnailSrc: null },
     ]);
 
-    await expect(getProjects(1)).resolves.toEqual([
+    await expect(getProjects(USER_ID)).resolves.toEqual([
       { id: "p1", name: "A", revision: 2, updatedAt, thumbnail: key(HASH_B), coverKey: key(HASH_B), nodeCount: 4 },
       { id: "p2", name: "B", revision: 1, updatedAt, thumbnail: null, coverKey: null, nodeCount: 0 },
     ]);
     expect(mocks.directFindMany).toHaveBeenCalledWith({
-      where: { userId: 1 },
+      where: { userId: "01900000-0000-7000-8000-000000000001" },
       orderBy: { updatedAt: "desc" },
       select: {
         id: true, name: true, revision: true, updatedAt: true,
@@ -163,42 +165,42 @@ describe("读操作", () => {
   it("getProject 解析 canvasData；不存在返回 null", async () => {
     mocks.directFindFirst.mockResolvedValue({ ...writeRow, canvasData: stringifyJson(writeRow.canvasData) });
 
-    await expect(getProject("p1", 1)).resolves.toMatchObject({
+    await expect(getProject("p1", USER_ID)).resolves.toMatchObject({
       id: "p1",
       canvasData: writeRow.canvasData,
     });
 
     mocks.directFindFirst.mockResolvedValue(null);
-    await expect(getProject("p1", 1)).resolves.toBeNull();
+    await expect(getProject("p1", USER_ID)).resolves.toBeNull();
   });
 
   it("projectExists 只查存在性", async () => {
     mocks.directFindFirst.mockResolvedValue({ id: "p1" });
-    await expect(projectExists("p1", 1)).resolves.toBe(true);
+    await expect(projectExists("p1", USER_ID)).resolves.toBe(true);
 
     mocks.directFindFirst.mockResolvedValue(null);
-    await expect(projectExists("p1", 1)).resolves.toBe(false);
+    await expect(projectExists("p1", USER_ID)).resolves.toBe(false);
 
-    expect(mocks.directFindFirst).toHaveBeenCalledWith({ where: { id: "p1", userId: 1 }, select: { id: true } });
+    expect(mocks.directFindFirst).toHaveBeenCalledWith({ where: { id: "p1", userId: "01900000-0000-7000-8000-000000000001" }, select: { id: true } });
   });
 
   it("getProjectRevision 只读 revision 列", async () => {
-    await expect(getProjectRevision("p1", 1)).resolves.toBe(3);
-    expect(mocks.directFindFirst).toHaveBeenCalledWith({ where: { id: "p1", userId: 1 }, select: { revision: true } });
+    await expect(getProjectRevision("p1", USER_ID)).resolves.toBe(3);
+    expect(mocks.directFindFirst).toHaveBeenCalledWith({ where: { id: "p1", userId: "01900000-0000-7000-8000-000000000001" }, select: { revision: true } });
 
     mocks.directFindFirst.mockResolvedValue(null);
-    await expect(getProjectRevision("p1", 1)).resolves.toBeNull();
+    await expect(getProjectRevision("p1", USER_ID)).resolves.toBeNull();
   });
 });
 
 describe("createProject", () => {
   it("只创建空画布：写入空文档与空摘要，不产生账本写入", async () => {
-    const result = await createProject(1, { name: "New" });
+    const result = await createProject(USER_ID, { name: "New" });
 
     expect(mocks.create).toHaveBeenCalledWith({
       data: {
         id: expect.any(String),
-        userId: 1,
+        userId: "01900000-0000-7000-8000-000000000001",
         name: "New",
         canvasData: stringifyJson({}),
         nodeCount: 0,
@@ -225,7 +227,7 @@ describe("createProject", () => {
   it("创建失败时不落库（事务整体回滚）", async () => {
     mocks.create.mockRejectedValue(new Error("insert failed"));
 
-    await expect(createProject(1, { name: "New" })).rejects.toThrow("insert failed");
+    await expect(createProject(USER_ID, { name: "New" })).rejects.toThrow("insert failed");
     expect(state.projects.size).toBe(0);
     expect(state.ledger.size).toBe(0);
   });
@@ -233,17 +235,17 @@ describe("createProject", () => {
 
 describe("getProjectRowForWriteTx", () => {
   it("按固定投影读取并解析 canvasData", async () => {
-    await expect(getProjectRowForWriteTx(TX as never, "p1", 1)).resolves.toEqual(writeRow);
+    await expect(getProjectRowForWriteTx(TX as never, "p1", USER_ID)).resolves.toEqual(writeRow);
 
     expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { id: "p1", userId: 1 },
+      where: { id: "p1", userId: "01900000-0000-7000-8000-000000000001" },
       select: { id: true, revision: true, canvasData: true, coverKey: true },
     });
   });
 
   it("行不存在返回 null", async () => {
     mocks.findFirst.mockResolvedValue(null);
-    await expect(getProjectRowForWriteTx(TX as never, "p1", 1)).resolves.toBeNull();
+    await expect(getProjectRowForWriteTx(TX as never, "p1", USER_ID)).resolves.toBeNull();
   });
 });
 
@@ -316,17 +318,17 @@ describe("updateProjectRowTx（单表写入原语）", () => {
 
 describe("deleteProject", () => {
   it("先删除项目行，再清理 canvas 与 canvas_cover 两个来源（同一事务客户端）", async () => {
-    seedProject("p1", 1);
+    seedProject("p1", USER_ID);
     seedLedger("canvas", "p1");
     seedLedger("canvas_cover", "p1");
 
-    await expect(deleteProject("p1", 1)).resolves.toEqual({ count: 1 });
+    await expect(deleteProject("p1", USER_ID)).resolves.toEqual({ count: 1 });
 
     const sources = mocks.removeSourceFileRefsTx.mock.calls.map(
       (call: unknown[]) => (call[1] as { sourceType: string }).sourceType,
     );
     expect(sources).toEqual(["canvas", "canvas_cover"]);
-    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: "p1", userId: 1 } });
+    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: "p1", userId: "01900000-0000-7000-8000-000000000001" } });
     // 行删除必须先于账本清理：并发的项目写会在行锁上等待并最终得到 P2025，
     // 不可能在清理之后插入新账本行。
     expect(mocks.deleteMany.mock.invocationCallOrder[0])
@@ -341,19 +343,19 @@ describe("deleteProject", () => {
     seedLedger("canvas", "p1");
     seedLedger("canvas_cover", "p1");
 
-    await expect(deleteProject("p1", 1)).resolves.toEqual({ count: 0 });
+    await expect(deleteProject("p1", USER_ID)).resolves.toEqual({ count: 0 });
 
     expect(mocks.removeSourceFileRefsTx).not.toHaveBeenCalled();
     expect([...state.ledger.keys()].sort()).toEqual(["canvas:p1", "canvas_cover:p1"]);
   });
 
   it("项目行删除失败时不触碰账本，整体回滚", async () => {
-    seedProject("p1", 1);
+    seedProject("p1", USER_ID);
     seedLedger("canvas", "p1");
     seedLedger("canvas_cover", "p1");
     mocks.deleteMany.mockRejectedValueOnce(new Error("delete failed"));
 
-    await expect(deleteProject("p1", 1)).rejects.toThrow("delete failed");
+    await expect(deleteProject("p1", USER_ID)).rejects.toThrow("delete failed");
 
     expect(mocks.removeSourceFileRefsTx).not.toHaveBeenCalled();
     expect(state.projects.has("p1")).toBe(true);

@@ -9,13 +9,13 @@ import type { Prisma } from "@server/core/database/generated/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const adjustCalls = vi.hoisted(() => ({
-  calls: [] as Array<{ userId: number; hash: string; delta: number }>,
+  calls: [] as Array<{ userId: string; hash: string; delta: number }>,
 }));
 
 vi.mock("@server/crud/file", () => ({
   adjustFileRefCountTx: async (
     _tx: unknown,
-    userId: number,
+    userId: string,
     hash: string,
     delta: number,
   ) => {
@@ -30,7 +30,7 @@ import {
 
 interface LedgerRow {
   id: number;
-  userId: number;
+  userId: string;
   sourceType: string;
   sourceId: string;
   hash: string;
@@ -38,7 +38,7 @@ interface LedgerRow {
 }
 
 type FindWhere = {
-  userId: number;
+  userId: string;
   sourceType: string;
   sourceId?: string;
   hash?: string;
@@ -103,7 +103,7 @@ function makeTx() {
   return { rows, fileRef, tx };
 }
 
-const source = { userId: 1, sourceType: "canvas" as const, sourceId: "p1" };
+const source = { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas" as const, sourceId: "p1" };
 
 beforeEach(() => {
   adjustCalls.calls = [];
@@ -118,8 +118,8 @@ describe("replaceSourceFileRefsTx", () => {
     expect(rows.find((r) => r.hash === "a")?.count).toBe(2);
     expect(rows.find((r) => r.hash === "b")?.count).toBe(1);
     expect(adjustCalls.calls).toEqual([
-      { userId: 1, hash: "a", delta: 2 },
-      { userId: 1, hash: "b", delta: 1 },
+      { userId: "01900000-0000-7000-8000-000000000001", hash: "a", delta: 2 },
+      { userId: "01900000-0000-7000-8000-000000000001", hash: "b", delta: 1 },
     ]);
   });
 
@@ -132,9 +132,9 @@ describe("replaceSourceFileRefsTx", () => {
 
     // a: 2→1 减 1；b: 1→0 删行并减 1；c: 0→3 增 3
     expect(adjustCalls.calls).toEqual([
-      { userId: 1, hash: "a", delta: -1 },
-      { userId: 1, hash: "b", delta: -1 },
-      { userId: 1, hash: "c", delta: 3 },
+      { userId: "01900000-0000-7000-8000-000000000001", hash: "a", delta: -1 },
+      { userId: "01900000-0000-7000-8000-000000000001", hash: "b", delta: -1 },
+      { userId: "01900000-0000-7000-8000-000000000001", hash: "c", delta: 3 },
     ]);
     expect(rows.find((r) => r.hash === "a")?.count).toBe(1);
     expect(rows.find((r) => r.hash === "b")).toBeUndefined();
@@ -146,7 +146,7 @@ describe("replaceSourceFileRefsTx", () => {
     await replaceSourceFileRefsTx(tx, source, new Map([["", 3], ["a", 0], ["b", -2], ["c", 1]]));
 
     expect(rows.map((r) => r.hash)).toEqual(["c"]);
-    expect(adjustCalls.calls).toEqual([{ userId: 1, hash: "c", delta: 1 }]);
+    expect(adjustCalls.calls).toEqual([{ userId: "01900000-0000-7000-8000-000000000001", hash: "c", delta: 1 }]);
   });
 
   it("引用集合不变时零聚合写入（布局保存不触发账本写入的前提）", async () => {
@@ -173,7 +173,7 @@ describe("replaceSourceFileRefsTx", () => {
 describe("removeSourceFileRefsBatchTx", () => {
   it("空来源列表直接返回，不获取用户锁、不触发任何 SQL", async () => {
     const { fileRef, tx } = makeTx();
-    await removeSourceFileRefsBatchTx(tx, { userId: 1, sourceType: "canvas", sourceIds: [] });
+    await removeSourceFileRefsBatchTx(tx, { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas", sourceIds: [] });
     expect(fileRef.$queryRaw).not.toHaveBeenCalled();
     expect(fileRef.$executeRaw).not.toHaveBeenCalled();
   });

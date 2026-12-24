@@ -7,6 +7,9 @@
 
 2026-12-12 媒体产物归属更新：代理 / 雪碧图迁到 `_renditions/{kind}/{源键去扩展名}_{digest16}.{ext}`，归属解析仍取内嵌源键（[media-rendition-pipeline.md](../media/media-rendition-pipeline.md) 2.3）；旧 `_sprite` / `_proxy` 根退场、不再属于可读键域。规则 3 与验收 2/7 中涉及旧两根的口径由该 Spec 取代，规则 7 保留为历史实现记录。
 
+
+> 2026-12-24 修订（[user-id-uuidv7.md](../platform/user-id-uuidv7.md) 规则 1「用户唯一标识」、规则 4「存储 key 与存储引用」）：存储 key 的属主段改为规范小写 UUID，`resolveKeyOwner` 返回 `string | null`，旧数字属主段按 fail-closed 拒绝；其余命名空间与解析规则不变。
+
 ## 目标
 
 关闭文件读取的跨用户越权（IDOR）：`/api/files/*` 的会话凭据当前只做认证（任意已登录用户可读任意对象），补充对象归属校验，使「登录」与「有权读该对象」同时成立。顺带闭合引用接受边界的幽灵聚合行问题（avatarKey 指向不存在对象时 `adjustFileRefCount` upsert 出的 GC 不可见惰性行），并把归属解析收敛为全仓单点实现。
@@ -52,7 +55,7 @@
 
 1. **会话凭据**：`/api/files/*` 请求经会话认证后，解析 requestedKey 的归属用户，归属 ≠ 会话用户 → 拒绝。拒绝响应与「对象不存在」完全一致（404 `files.file_not_found`，逐字节一致）。
 2. **签名 URL 凭据**：key 绑定能力凭据，不叠加归属比对（持有有效签名即授权；签发仅面向无会话上游消费方）。两类凭据互不影响（spec storage-s3-backend 规则 6 的会话分支语义由本 Spec 细化，实施时在该 Spec 规则 6 处补一句交叉引用）。**并存语义**：同一请求会话与签名并存时按会话路径处理——会话成立即执行归属校验，签名仅在会话缺失时作为凭据。依据：签名本就只签发给无会话上游消费方，已认证会话携带他人签名没有合法场景，从严拒绝（fail-closed），且签名 URL 无会话单独使用不受影响。
-3. **归属解析单点**：新增单一实现 `server/services/storage/ownership.ts`（`resolveKeyOwner(key): number | null`，依赖 backend.ts 前缀常量与 shared/url 的 key 形态知识），按命名空间返回归属 userId：
+3. **归属解析单点**：新增单一实现 `server/services/storage/ownership.ts`（`resolveKeyOwner(key): string | null`，依赖 backend.ts 前缀常量与 shared/url 的 key 形态知识），按命名空间返回归属用户 UUID：
    - 内容对象 → 首段（严格形态校验后）；
    - `staging/{userId}/{uuid}` → 第二段；
    - `_cache/v{N}/{tier}/{源键}`、`_posters/v{N}/{源键}` → 内嵌源键首段（内嵌源键可为内容键去扩展名，或 staging key——`w=` 对 staging 源的会话内缓存形态）；`_cache` 只识别当前版本段（`v2`），无版本旧形态不匹配 → 按畸形 fail-closed；
@@ -116,7 +119,7 @@
 | ext 在 key | `{hash}{ext}` | 两种主流形态之一（纯 CAS 不放 ext / CDN 类放 ext 换 MIME 直读）；换 ext 重传的旧 ext 孤儿由 audit 网兜底，可接受 |
 | staging 独立根 | `staging/{userId}/{uuid}` | 直传暂存与内容命名空间分离是直传系统惯例 |
 | 派生独立根 | `_cache/_posters/_renditions`（旧 `_sprite/_proxy` 已退场） | 可再生物与内容分离，迁移/备份不校验派生——本项目迁移脚本正是此设计 |
-| 顺序 id 可枚举 | userId 非随机 | key 非秘密（归属校验为防线），行业顺序租户 id 常见，不构成路径问题 |
+| 属主 id 可枚举 | userId 为 UUIDv7（不可枚举） | key 非秘密（归属校验为防线），不依赖 id 随机性 |
 | per-user 不去重 | (userId, hash) 命名空间 | 比 Dropbox 式全局块去重更安全（避免 dedup-oracle 确认数据攻击），属主流安全选择 |
 
 唯一与「key 应自描述归属」存在张力的是已退场的 `_sprite`/`_proxy` 单向哈希文件名（历史规则 7 曾改造为内嵌源键）；当前 `_renditions` 直接内嵌源键 stem。

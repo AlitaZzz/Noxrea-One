@@ -181,7 +181,7 @@ function timelineNodeWithBlendMode(
     ...empty,
     sources: [{
       id: "tl-source",
-      src: `1/aa/${"a".repeat(64)}.mp4`,
+      src: `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}.mp4`,
       label: "素材",
       kind: "video",
       duration: 2,

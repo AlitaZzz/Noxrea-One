@@ -16,6 +16,7 @@
  * 第三个用例直接验证单行插入原语的数据库裁决（绕过写闸门）：未提交的重复来源行
  * 提交后，`ON CONFLICT DO NOTHING` 返回空结果，由调用方按已存在跳过。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import { Client } from "pg";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -52,7 +53,7 @@ afterAll(async () => {
 async function createUser() {
   sequence += 1;
   return prisma!.user.create({
-    data: { username: `batch-create-race-${sequence}`, hashedPassword: "h" },
+    data: { id: newUuidV7(), username: `batch-create-race-${sequence}`, hashedPassword: "h" },
   });
 }
 

@@ -47,7 +47,7 @@ import {
 } from "@/features/canvas/timeline/model";
 import { addTimelineTrack } from "@/features/canvas/timeline/operations";
 
-const keyOf = (index: number) => `1/aa/${index.toString(16).padStart(64, "0")}`;
+const keyOf = (index: number) => `01900000-0000-7000-8000-000000000001/aa/${index.toString(16).padStart(64, "0")}`;
 
 function videoSource(overrides: Partial<TimelineVideoSource> = {}): TimelineVideoSource {
   return {
@@ -745,8 +745,8 @@ describe("parseTimelineData", () => {
       "https://example.com/a.mp4",
       "blob:https://example.com/a",
       "data:video/mp4;base64,AAAA",
-      "/api/files/1/aa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp4",
-      "1/aa/not-a-hash.mp4",
+      "/api/files/01900000-0000-7000-8000-000000000001/aa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp4",
+      "01900000-0000-7000-8000-000000000001/aa/not-a-hash.mp4",
       "",
     ]) {
       expectRejectedWithReason(makeData([videoSource({ src })]), "sources");

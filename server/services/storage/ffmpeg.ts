@@ -42,7 +42,7 @@ export interface FfmpegRunOptions {
 
 /** 重型入口的选项：两级准入按属主用户取个人名额 */
 export interface FfmpegHeavyRunOptions extends FfmpegRunOptions {
-  owner: number;
+  owner: string;
 }
 
 const DIAGNOSTIC_TAIL_CHARS = 64 * 1024;
@@ -76,7 +76,7 @@ interface ProcessOutcome {
 type ExecSpec =
   | { tool: "ffmpeg" | "ffprobe"; gate: "exempt"; diagnosticLimit?: number; consumeOutput?: (chunk: Buffer) => void }
   | { tool: "ffmpeg"; gate: "ffmpeg_light"; diagnosticLimit?: number; consumeOutput?: (chunk: Buffer) => void }
-  | { tool: "ffmpeg"; gate: "ffmpeg_heavy"; owner: number; diagnosticLimit?: number; consumeOutput?: (chunk: Buffer) => void };
+  | { tool: "ffmpeg"; gate: "ffmpeg_heavy"; owner: string; diagnosticLimit?: number; consumeOutput?: (chunk: Buffer) => void };
 
 async function executeMediaTool(
   args: string[],

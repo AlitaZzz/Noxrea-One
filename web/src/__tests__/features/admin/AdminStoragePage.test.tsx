@@ -44,9 +44,9 @@ const STORAGE_FIXTURE: AdminStorageResponse = {
   },
   totals: { usedBytes: 1.5 * TiB, fileCount: 1234 },
   topUsers: [
-    { userId: 3, username: "bob", displayName: "Bob", usedBytes: 1 * TiB, fileCount: 12 },
-    { userId: 1, username: "alice", displayName: "Alice", usedBytes: 512 * GiB, fileCount: 6 },
-    { userId: 2, username: "carol", displayName: "Carol", usedBytes: 256 * MiB, fileCount: 2 },
+    { userId: "01900000-0000-7000-8000-000000000003", username: "bob", displayName: "Bob", usedBytes: 1 * TiB, fileCount: 12 },
+    { userId: "01900000-0000-7000-8000-000000000001", username: "alice", displayName: "Alice", usedBytes: 512 * GiB, fileCount: 6 },
+    { userId: "01900000-0000-7000-8000-000000000002", username: "carol", displayName: "Carol", usedBytes: 256 * MiB, fileCount: 2 },
   ],
   renditions: {
     total: 14,

@@ -92,9 +92,9 @@ class PresignableLocalBackend extends LocalStorageBackend {
 // 归属校验（specs/storage/file-access-ownership.md）要求 key 为严格形态：用户 1 的规范 key
 const HASH_A = "ab".repeat(32);
 const HASH_B = "cd".repeat(32);
-const OWN_KEY = `1/ab/${HASH_A}.png`;
-const MISSING_KEY = `1/cd/${HASH_B}.png`;
-const OTHER_KEY = `2/ab/${HASH_A}.png`; // 同内容 hash、他人命名空间
+const OWN_KEY = `01900000-0000-7000-8000-000000000001/ab/${HASH_A}.png`;
+const MISSING_KEY = `01900000-0000-7000-8000-000000000001/cd/${HASH_B}.png`;
+const OTHER_KEY = `01900000-0000-7000-8000-000000000002/ab/${HASH_A}.png`; // 同内容 hash、他人命名空间
 
 let tmpDir = "";
 let backend: PresignableLocalBackend;
@@ -117,7 +117,7 @@ beforeEach(async () => {
   mocks.getResizedWebP.mockResolvedValue(null);
   mocks.getVideoPosterWebP.mockResolvedValue(null);
   // 默认会话凭据：双凭据的拒绝与签名路径由专用 describe 验证
-  mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
 });
 
 describe("GET /api/files/*", () => {
@@ -156,7 +156,7 @@ describe("GET /api/files/*", () => {
   });
 
   it("staging 未提交缓冲键 → 404（可读键域排除 staging，与 GET/描述路由同源）", async () => {
-    const res = await router.request("/api/files/staging/1/123e4567-e89b-12d3-a456-426614174000");
+    const res = await router.request("/api/files/staging/01900000-0000-7000-8000-000000000001/123e4567-e89b-12d3-a456-426614174000");
     expect(res.status).toBe(404);
     expect(((await res.json()) as { error: string }).error).toBe("files.file_not_found");
   });
@@ -177,8 +177,8 @@ describe("GET /api/files/*", () => {
   });
 
   it("缩放产物位于 base 内时放行并返回 webp", async () => {
-    const cacheKey = `_cache/v2/100/1/ab/${HASH_A}.webp`;
-    await fs.mkdir(path.join(tmpDir, "_cache/v2/100/1/ab"), { recursive: true });
+    const cacheKey = `_cache/v2/100/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`;
+    await fs.mkdir(path.join(tmpDir, "_cache/v2/100/01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, cacheKey), "x");
     mocks.getResizedWebP.mockResolvedValue(cacheKey);
 
@@ -190,7 +190,7 @@ describe("GET /api/files/*", () => {
   it.each(["100abc", "1.5", "0", "-5", "%20"])(
     "非法 w=%s 不触发派生缩放，按未传宽度返回原图",
     async (raw) => {
-      await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+      await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
       await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
 
       const res = await router.request(`/api/files/${OWN_KEY}?w=${raw}`);
@@ -204,8 +204,8 @@ describe("GET /api/files/*", () => {
   // 回归：下载名的扩展名必须取自实际服务的字节（派生读是 .webp），不是请求 key 的扩展名；
   // 否则 `photo.png` 会叠成 `photo.png.webp`（filename 缺省时同理）
   it("派生读的下载名以实际字节扩展名为准，不叠加源扩展名", async () => {
-    const cacheKey = `_cache/v2/480/1/ab/${HASH_A}.webp`;
-    await fs.mkdir(path.join(tmpDir, "_cache/v2/480/1/ab"), { recursive: true });
+    const cacheKey = `_cache/v2/480/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`;
+    await fs.mkdir(path.join(tmpDir, "_cache/v2/480/01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, cacheKey), "x");
     mocks.getResizedWebP.mockResolvedValue(cacheKey);
 
@@ -225,7 +225,7 @@ describe("GET /api/files/*", () => {
   });
 
   it("正常文件按扩展名返回 Content-Type", async () => {
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
 
     const res = await router.request(`/api/files/${OWN_KEY}`);
@@ -239,11 +239,11 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
   /** 他人（用户 2）全部命名空间的对象：beforeAll 落盘、用例遍历，单一清单防漂移 */
   const foreignKeys = [
     OTHER_KEY,
-    `staging/2/${uuid}`,
-    `_cache/v2/200/2/ab/${HASH_A}.webp`,
-    `_posters/v1/2/ab/${HASH_A}.webp`,
-    `_renditions/proxy/2/ab/${HASH_A}_${"d".repeat(16)}.mp4`,
-    `_renditions/sprite/2/ab/${HASH_A}_${"d".repeat(16)}.webp`,
+    `staging/01900000-0000-7000-8000-000000000002/${uuid}`,
+    `_cache/v2/200/01900000-0000-7000-8000-000000000002/ab/${HASH_A}.webp`,
+    `_posters/v1/01900000-0000-7000-8000-000000000002/ab/${HASH_A}.webp`,
+    `_renditions/proxy/01900000-0000-7000-8000-000000000002/ab/${HASH_A}_${"d".repeat(16)}.mp4`,
+    `_renditions/sprite/01900000-0000-7000-8000-000000000002/ab/${HASH_A}_${"d".repeat(16)}.webp`,
   ];
 
   beforeAll(async () => {
@@ -262,7 +262,7 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
     expect(await denied.text()).toBe(await missing.text());
     expect(mocks.logEvent).toHaveBeenCalledWith(
       "files",
-      expect.objectContaining({ stage: "ownership_denied", userId: 1, key: OTHER_KEY }),
+      expect.objectContaining({ stage: "ownership_denied", userId: "01900000-0000-7000-8000-000000000001", key: OTHER_KEY }),
     );
   });
 
@@ -290,10 +290,10 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
 
   it("本人 _cache / _posters / _renditions key 放行；旧根 fail-closed（staging 不可读，见可读键域用例）", async () => {
     const files: Array<[string, string]> = [
-      [`_cache/v2/200/1/ab/${HASH_A}.webp`, "x"],
-      [`_posters/v1/1/ab/${HASH_A}.webp`, "x"],
-      [`_renditions/proxy/1/ab/${HASH_A}_${"d".repeat(16)}.mp4`, "x"],
-      [`_renditions/sprite/1/ab/${HASH_A}_${"d".repeat(16)}.webp`, "x"],
+      [`_cache/v2/200/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`, "x"],
+      [`_posters/v1/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`, "x"],
+      [`_renditions/proxy/01900000-0000-7000-8000-000000000001/ab/${HASH_A}_${"d".repeat(16)}.mp4`, "x"],
+      [`_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/${HASH_A}_${"d".repeat(16)}.webp`, "x"],
     ];
     for (const [key, body] of files) {
       const abs = path.join(tmpDir, key);
@@ -305,8 +305,8 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
     }
     // 旧产物根已退场：即使是本人内嵌源键也不再可读
     for (const key of [
-      `_sprite/1/ab/${HASH_A}_c20v2.webp`,
-      `_proxy/1/ab/${HASH_A}_w480v3.mp4`,
+      `_sprite/01900000-0000-7000-8000-000000000001/ab/${HASH_A}_c20v2.webp`,
+      `_proxy/01900000-0000-7000-8000-000000000001/ab/${HASH_A}_w480v3.mp4`,
     ]) {
       const abs = path.join(tmpDir, key);
       await fs.mkdir(path.dirname(abs), { recursive: true });
@@ -317,7 +317,7 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
   });
 
   it("派生 key 带 w= 不再派生下一层（派生缓存是终点，防止嵌套放大）", async () => {
-    const derived = `_cache/v2/200/1/ab/${HASH_A}.webp`;
+    const derived = `_cache/v2/200/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`;
     const abs = path.join(tmpDir, derived);
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, "x");
@@ -350,11 +350,11 @@ describe("GET /api/files/* 归属校验（specs/storage/file-access-ownership.md
 });
 
 describe("GET /api/files/* Range 请求", () => {
-  const rangeKey = `1/ab/${HASH_A}.mp4`;
+  const rangeKey = `01900000-0000-7000-8000-000000000001/ab/${HASH_A}.mp4`;
 
   beforeEach(async () => {
     // 8 字节文件：Range 边界一目了然
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, rangeKey), "01234567");
   });
 
@@ -397,7 +397,7 @@ describe("GET /api/files/* 媒体池过载", () => {
   });
 
   it("图片缩放过载返回 503，不回退原图，指标记一次", async () => {
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
     mocks.getResizedWebP.mockRejectedValue(new MediaPoolBusyError("sharp", "global", "queue_full"));
     const res = await router.request(`/api/files/${OWN_KEY}?w=100`);
@@ -409,8 +409,8 @@ describe("GET /api/files/* 媒体池过载", () => {
   });
 
   it("视频海报过载返回 503（而非 404）", async () => {
-    const rangeKey = `1/ab/${HASH_A}.mp4`;
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    const rangeKey = `01900000-0000-7000-8000-000000000001/ab/${HASH_A}.mp4`;
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, rangeKey), "01234567");
     mocks.getVideoPosterWebP.mockRejectedValue(new MediaPoolBusyError("ffmpeg_heavy", "global", "wait_timeout"));
     const res = await router.request(`/api/files/${rangeKey}?w=100`);
@@ -422,7 +422,7 @@ describe("GET /api/files/* 媒体池过载", () => {
   });
 
   it("描述接口逐条过载 → 该条 media.busy，整批 200，指标同样只记一次", async () => {
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
     mocks.getResizedWebP.mockRejectedValue(new MediaPoolBusyError("sharp", "global", "queue_full"));
 
@@ -445,7 +445,7 @@ describe("GET /api/files/* 双凭据（spec 规则 6）", () => {
       // 与真实鉴权中间件同源：401 由 failCode 构造（no-store 在构造点单点给出）
       error: failCode(401, "auth.not_authenticated"),
     });
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
   });
 
@@ -489,7 +489,7 @@ describe("GET /api/files/* 双凭据（spec 规则 6）", () => {
   });
 
   it("会话请求不受签名逻辑影响", async () => {
-    mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
     const res = await router.request(`/api/files/${OWN_KEY}`);
     expect(res.status).toBe(200);
   });
@@ -520,7 +520,7 @@ describe("POST /api/files/access 描述接口（specs/storage/storage-signed-dir
   };
 
   beforeEach(async () => {
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
   });
 
@@ -586,8 +586,8 @@ describe("POST /api/files/access 描述接口（specs/storage/storage-signed-dir
   });
 
   it("w：签名派生缓存 key", async () => {
-    const cacheKey = `_cache/v2/100/1/ab/${HASH_A}.webp`;
-    await fs.mkdir(path.join(tmpDir, "_cache/v2/100/1/ab"), { recursive: true });
+    const cacheKey = `_cache/v2/100/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`;
+    await fs.mkdir(path.join(tmpDir, "_cache/v2/100/01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, cacheKey), "x");
     mocks.getResizedWebP.mockResolvedValue(cacheKey);
 
@@ -616,7 +616,7 @@ describe("POST /api/files/access 描述接口（specs/storage/storage-signed-dir
 
   it("派生 key 带 w：stream URL 不携带未生效的宽度（与 GET 管线一致）", async () => {
     backend.presignGet = undefined;
-    const derived = `_cache/v2/200/1/ab/${HASH_A}.webp`;
+    const derived = `_cache/v2/200/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`;
     const abs = path.join(tmpDir, derived);
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, "x");
@@ -655,7 +655,7 @@ describe("POST /api/files/access 描述接口（specs/storage/storage-signed-dir
     ]);
     expect(mocks.logEvent).toHaveBeenCalledWith(
       "files",
-      expect.objectContaining({ level: "error", stage: "describe_failed", key: OWN_KEY }),
+      expect.objectContaining({ level: "error", stage: "describe_failed", key: OWN_KEY.slice(0, 80) }),
     );
   });
 
@@ -796,9 +796,9 @@ describe("POST /api/files/access 描述接口（specs/storage/storage-signed-dir
   });
 
   it.each([
-    ["staging 未提交缓冲", "staging/1/123e4567-e89b-12d3-a456-426614174000"],
+    ["staging 未提交缓冲", "staging/01900000-0000-7000-8000-000000000001/123e4567-e89b-12d3-a456-426614174000"],
     ["非托管命名空间", "notes/1/readme.txt"],
-    ["派生键版本段错误", `_cache/v1/320/1/ab/${HASH_A}.webp`],
+    ["派生键版本段错误", `_cache/v1/320/01900000-0000-7000-8000-000000000001/ab/${HASH_A}.webp`],
   ])("%s → 该条 error（与对象不存在同响应），不签名", async (_label, key) => {
     const { res, payload } = await postItem({ key });
     expect(res.status).toBe(200);
@@ -807,7 +807,7 @@ describe("POST /api/files/access 描述接口（specs/storage/storage-signed-dir
   });
 
   it("派生产物在可读键域内：_renditions 雪碧图键本人可描述（规则 2.1）", async () => {
-    const spriteKey = `_renditions/sprite/1/ab/${HASH_A}_${"d".repeat(16)}.webp`;
+    const spriteKey = `_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/${HASH_A}_${"d".repeat(16)}.webp`;
     await fs.mkdir(path.join(tmpDir, "_renditions/sprite/1/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, spriteKey), "x");
 
@@ -865,7 +865,7 @@ describe("POST /api/files/access 请求体上限", () => {
 
 describe("GET /api/files/* 缓存语义（specs/storage/storage-signed-direct-delivery.md）", () => {
   beforeEach(async () => {
-    await fs.mkdir(path.join(tmpDir, "1/ab"), { recursive: true });
+    await fs.mkdir(path.join(tmpDir, "01900000-0000-7000-8000-000000000001/ab"), { recursive: true });
     await fs.writeFile(path.join(tmpDir, OWN_KEY), "x");
   });
 
@@ -898,7 +898,7 @@ describe("GET /api/files/* 缓存语义（specs/storage/storage-signed-direct-de
     expect(missing.status).toBe(404);
     expect(missing.headers.get("Cache-Control")).toBe("no-store");
 
-    const rangeKey = `1/ab/${HASH_A}.mp4`;
+    const rangeKey = `01900000-0000-7000-8000-000000000001/ab/${HASH_A}.mp4`;
     await fs.writeFile(path.join(tmpDir, rangeKey), "01234567");
     const beyond = await router.request(`/api/files/${rangeKey}`, {
       headers: { Range: "bytes=8-" },

@@ -178,7 +178,7 @@ export function derivedCandidatesOf(
   const stem = storageKeyStem(key);
   const m = STORAGE_KEY_STEM_PATTERN.exec(stem);
   if (!m) return [];
-  // stem 段域为 \d+/[0-9a-f]{2}/[0-9a-f]{64}（形态校验已过），无正则元字符，可直接拼入锚定正则
+  // stem 段域为 UUID/[0-9a-f]{2}/[0-9a-f]{64}（形态校验已过），无正则元字符，可直接拼入锚定正则
   const shard = `${m[1]}/${m[2]}/`;
   const candidates: DerivedCandidate[] = [];
 

@@ -4,7 +4,7 @@
  */
 
 export interface UserInfo {
-  id: number;
+  id: string;
   username: string;
   /** 头像引用：存储 key（{userId}/{hash[:2]}/{hash}{ext}，头像只来自上传）；访问地址由 useFileAccessUrl 换取 */
   avatarKey: string | null;

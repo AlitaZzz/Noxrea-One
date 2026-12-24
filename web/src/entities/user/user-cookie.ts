@@ -3,6 +3,8 @@
 // 服务端根布局导入它解析 cookie 实现 SSR 直出真实用户，
 // 浏览器端 store 导入它做读写——两端同一来源，头像/用户名不再占位闪变。
 // cookie 名常量归 shared `lib/user-cookie-name`，由根布局、本模块与 proxy.ts 共用。
+import { isUuid } from "@leosa/shared/uuid";
+
 import { USER_COOKIE } from "@/lib/user-cookie-name";
 
 import type { UserInfo } from "./types";
@@ -26,7 +28,7 @@ function isUserInfo(value: unknown): value is UserInfo {
   if (typeof value !== "object" || value === null) return false;
   const u = value as Record<string, unknown>;
   return (
-    typeof u.id === "number" &&
+    isUuid(u.id) &&
     typeof u.username === "string" &&
     (u.avatarKey === null || typeof u.avatarKey === "string") &&
     typeof u.theme === "string" &&

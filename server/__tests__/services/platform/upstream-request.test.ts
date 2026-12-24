@@ -9,9 +9,9 @@ import {
 } from "@server/services/platform/upstream-request";
 
 const REF_DELIVERY = { image: "url", video: "url", audio: "url" } as const;
-const KEY_IMG_A = `1/aa/${"a".repeat(64)}.png`;
-const KEY_VIDEO = `2/bb/${"b".repeat(64)}.mp4`;
-const KEY_AUDIO = `3/cc/${"c".repeat(64)}.mp3`;
+const KEY_IMG_A = `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}.png`;
+const KEY_VIDEO = `01900000-0000-7000-8000-000000000002/bb/${"b".repeat(64)}.mp4`;
+const KEY_AUDIO = `01900000-0000-7000-8000-000000000003/cc/${"c".repeat(64)}.mp3`;
 
 function input(overrides: Partial<TaskUpstreamRequestCaptureInput> = {}): TaskUpstreamRequestCaptureInput {
   return {

@@ -2,6 +2,9 @@
 
 状态：已实现（2026-10-17 实现完成、数据迁移双库执行完毕、经用户确认提交。下阶段见 [storage-s3-backend.md](storage-s3-backend.md)）
 
+
+> 2026-12-24 修订（[user-id-uuidv7.md](../platform/user-id-uuidv7.md) 规则 1「用户唯一标识」、规则 4「存储 key 与存储引用」）：存储 key 中 `{userId}` 为规范小写 UUID；其余 key 形态与持久化规则不变。
+
 ## 目标
 
 数据库与画布数据中对托管文件的引用统一为**存储 key**（`{userId}/{hash[:2]}/{hash}{ext}`），URL 降级为纯派生物——只在 API 响应（DTO）与前端渲染时由 key 构造。消除「key / URL 双表示」债：元数据联表不再解析 URL 字符串、GC 引用账本直接读 key、URL 路由与分发模式和持久化数据彻底解耦。

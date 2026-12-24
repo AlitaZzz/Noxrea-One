@@ -13,8 +13,8 @@ import { getSetting } from "@server/core/settings";
 import { decodeAccessToken } from "@server/core/auth/jwt";
 import { readAuthSnapshot } from "@server/core/auth/snapshot";
 import { failCode } from "@server/core/response";
-import { parsePositiveInt } from "@server/http/route-params";
 import { AUTH_COOKIE_NAME } from "@leosa/shared/auth";
+import { isUuid } from "@leosa/shared/uuid";
 
 /**
  * cookie 有效期与 JWT 过期时长保持一致：cookie 只是 JWT 的载体，
@@ -52,7 +52,7 @@ export function setAuthCookie(c: Context, token: string, maxAgeS = authCookieMax
  * 把画像字段挂在鉴权结果上会让调用方误以为它是新鲜值——快照缓存下它必然可陈旧。
  */
 export interface AuthUser {
-  id: number;
+  id: string;
 }
 
 /** 从 Authorization: Bearer 或鉴权 cookie 中提取 token */
@@ -91,8 +91,8 @@ export async function authenticateRequest(
     return { error: failCode(401, "auth.token_invalid") };
   }
 
-  const userId = parsePositiveInt(payload.sub);
-  if (userId === null) {
+  const userId = payload.sub;
+  if (!isUuid(userId)) {
     return { error: failCode(401, "auth.token_invalid") };
   }
 

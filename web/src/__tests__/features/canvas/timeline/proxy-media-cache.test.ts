@@ -27,8 +27,8 @@ import {
 const resolveMock = vi.mocked(resolveMediaUrlWithRetry);
 const credentialsMock = vi.mocked(credentialsForDelivery);
 
-const REF = { id: "media-a", src: "1/aa/file" };
-const PROXY_URL = "/api/files/proxy/1/aa/file?digest=abc";
+const REF = { id: "media-a", src: "01900000-0000-7000-8000-000000000001/aa/file" };
+const PROXY_URL = "/api/files/proxy/01900000-0000-7000-8000-000000000001/aa/file?digest=abc";
 
 async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -242,8 +242,8 @@ describe("ProxyMediaCache", () => {
     const fetcher = vi.fn(async () => blobResponse(1024));
     const cache = new ProxyMediaCache({ stats, fetcher, maxEntries: 1 });
     const first = proxyOf();
-    const second = proxyOf({ url: "/api/files/proxy/1/bb/file?digest=def" });
-    const third = proxyOf({ url: "/api/files/proxy/1/cc/file?digest=ghi" });
+    const second = proxyOf({ url: "/api/files/proxy/01900000-0000-7000-8000-000000000001/bb/file?digest=def" });
+    const third = proxyOf({ url: "/api/files/proxy/01900000-0000-7000-8000-000000000001/cc/file?digest=ghi" });
 
     await cache.sourceFor(REF, first);
     await flush();
@@ -394,7 +394,7 @@ describe("ProxyMediaCache", () => {
 
     expect(cache.blobFor(PROXY_URL)?.size).toBe(512);
     expect(resolveMock).toHaveBeenCalledTimes(1);
-    expect(cache.blobFor("/api/files/proxy/1/zz/unknown")).toBeNull();
+    expect(cache.blobFor("/api/files/proxy/01900000-0000-7000-8000-000000000001/zz/unknown")).toBeNull();
     expect(resolveMock).toHaveBeenCalledTimes(1);
     cache.dispose();
   });

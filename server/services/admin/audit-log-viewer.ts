@@ -9,6 +9,7 @@ import {
   type AdminAuditTargetType,
   parseUtcIsoDateTime,
 } from "@leosa/shared/admin";
+import { isUuid } from "@leosa/shared/uuid";
 
 import { prisma } from "@server/core/database/client";
 import type { Prisma } from "@server/core/database/generated/client";
@@ -28,7 +29,7 @@ export interface AdminAuditLogListParams {
 
 export interface AdminAuditLogListItem {
   id: number;
-  operatorId: number;
+  operatorId: string;
   operatorUsername: string | null;
   action: string;
   targetType: string;
@@ -71,15 +72,13 @@ function auditWhere(params: AdminAuditLogListParams): Prisma.AdminAuditLogWhereI
   const where: Prisma.AdminAuditLogWhereInput = {};
   const search = params.search?.trim();
   if (search) {
-    // 仅把规范十进制文本当作操作者 ID 精确匹配；前导零、超 int4 的值只按 targetId 文本搜索。
-    const operatorId = /^(?:0|[1-9]\d*)$/.test(search) ? Number(search) : null;
-    const canMatchOperatorId =
-      operatorId !== null && Number.isSafeInteger(operatorId) && operatorId <= 2_147_483_647;
+    // 仅把规范 UUID 文本当作操作者 ID 精确匹配；其余输入只按 targetId 文本搜索。
+    const operatorId = isUuid(search) ? search : null;
     where.AND = [
       {
         OR: [
           { targetId: { contains: search, mode: "insensitive" } },
-          ...(canMatchOperatorId ? [{ operatorId: { equals: operatorId } }] : []),
+          ...(operatorId ? [{ operatorId: { equals: operatorId } }] : []),
         ],
       },
     ];
@@ -102,7 +101,7 @@ function auditWhere(params: AdminAuditLogListParams): Prisma.AdminAuditLogWhereI
   return where;
 }
 
-function withOperatorUsername<T extends { operatorId: number }>(row: T, username: string | null) {
+function withOperatorUsername<T extends { operatorId: string }>(row: T, username: string | null) {
   return { ...row, operatorUsername: username };
 }
 

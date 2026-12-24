@@ -24,8 +24,8 @@ import {
 } from "@server/services/storage/upload-reservation";
 
 const PARAMS = {
-  userId: 7,
-  stagingKey: "staging/7/11111111-2222-3333-4444-555555555555",
+  userId: "01900000-0000-7000-8000-000000000007",
+  stagingKey: "staging/01900000-0000-7000-8000-000000000007/11111111-2222-3333-4444-555555555555",
   size: 500,
   usedBytes: 1000,
   quotaBytes: 10_000,
@@ -48,8 +48,8 @@ describe("reserveStagingUpload", () => {
     expect(script).toContain("ZADD");
     expect(script).toContain("EXPIRE");
     expect(keyCount).toBe(2);
-    expect(zkey).toBe("leosa:upload-staging-reservation:{7}:z");
-    expect(hkey).toBe("leosa:upload-staging-reservation:{7}:h");
+    expect(zkey).toBe("leosa:upload-staging-reservation:{01900000-0000-7000-8000-000000000007}:z");
+    expect(hkey).toBe("leosa:upload-staging-reservation:{01900000-0000-7000-8000-000000000007}:h");
     expect(args).toEqual([
       expect.any(String),
       String(STAGING_RESERVATION_TTL_SECONDS * 1000),
@@ -90,21 +90,21 @@ describe("reserveStagingUpload", () => {
 
 describe("releaseStagingUpload", () => {
   it("按用户键移除 staging 成员的分数与大小记录", async () => {
-    await releaseStagingUpload(7, PARAMS.stagingKey);
+    await releaseStagingUpload(PARAMS.userId, PARAMS.stagingKey);
     expect(mocks.redis.zrem).toHaveBeenCalledWith(
-      "leosa:upload-staging-reservation:{7}:z",
+      "leosa:upload-staging-reservation:{01900000-0000-7000-8000-000000000007}:z",
       PARAMS.stagingKey,
     );
     expect(mocks.redis.hdel).toHaveBeenCalledWith(
-      "leosa:upload-staging-reservation:{7}:h",
+      "leosa:upload-staging-reservation:{01900000-0000-7000-8000-000000000007}:h",
       PARAMS.stagingKey,
     );
   });
 
   it("Redis 缺失或命令失败不抛错（预留按 TTL 过期兜底）", async () => {
     mocks.getRequestPathRedis.mockReturnValueOnce(null);
-    await expect(releaseStagingUpload(7, PARAMS.stagingKey)).resolves.toBeUndefined();
+    await expect(releaseStagingUpload(PARAMS.userId, PARAMS.stagingKey)).resolves.toBeUndefined();
     mocks.redis.zrem.mockRejectedValueOnce(new Error("redis down"));
-    await expect(releaseStagingUpload(7, PARAMS.stagingKey)).resolves.toBeUndefined();
+    await expect(releaseStagingUpload(PARAMS.userId, PARAMS.stagingKey)).resolves.toBeUndefined();
   });
 });

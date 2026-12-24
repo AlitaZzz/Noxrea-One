@@ -3,6 +3,9 @@
 状态：已实现（2026-10-19 用户验收确认；实现提交 f19004d5，验收记录见「当前状态」末条；2026-12-17 按 [admin-console.md](../platform/admin-console.md) D7 / D11 同步修订：非目标、规则 2「配额值承载（已确认决策 2）」、规则 6「配额变更生效」更新为支持按用户覆盖与全局默认热更新——该扩展已随管理后台首期实现并验收（实现提交 eade8a35，2026-12-17 用户确认验收））
 上游 Spec：[storage-s3-backend.md](storage-s3-backend.md)（已实现）——本 Spec 补齐其非目标中点名的「per-user 存储配额与计费」之配额半边；计费/计划层仍为后续。
 
+
+> 2026-12-24 修订（[user-id-uuidv7.md](../platform/user-id-uuidv7.md)）：`userId` 为 UUID 字符串；`file_objects` 主键与计量查询语义不变。
+
 ## 已确认决策（2026-10-19，用户「全按推荐（必须符合行业内成熟方案）」逐条确认）
 
 1. **计量口径**：仅主对象行实占——用量为 `file_objects` 按用户 `SUM(size)` 聚合（不落库），派生产物与 staging 不计。

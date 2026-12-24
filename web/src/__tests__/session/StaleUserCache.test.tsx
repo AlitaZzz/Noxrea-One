@@ -22,8 +22,8 @@ vi.mock("@/lib/i18n/config", () => ({
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ i18n: { language: "zh" } }) }));
 
-const CACHED_USER = { id: 1, username: "cached", avatarKey: null, theme: "dark", language: "zh" };
-const CONFIRMED_USER = { id: 9, username: "confirmed", avatarKey: null, theme: "dark", language: "zh" };
+const CACHED_USER = { id: "01900000-0000-7000-8000-000000000001", username: "cached", avatarKey: null, theme: "dark", language: "zh" };
+const CONFIRMED_USER = { id: "01900000-0000-7000-8000-000000000009", username: "confirmed", avatarKey: null, theme: "dark", language: "zh" };
 
 function writeUserCookie(user: typeof CACHED_USER): void {
   document.cookie = `leosa-user=${encodeURIComponent(JSON.stringify(user))}; path=/`;

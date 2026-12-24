@@ -33,7 +33,7 @@ vi.mock("@/lib/file-access", async (importOriginal) => {
   };
 });
 
-const SRC = `1/aa/${"a".repeat(64)}`;
+const SRC = `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}`;
 const POSTER_URL = "https://media.test/poster.webp";
 
 const PLAN: FilmstripPlan = {
@@ -313,7 +313,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
   });
 
   it("代理就绪时以代理逻辑 URL 订阅；结算前不订阅，解码失败显示占位不回退", async () => {
-    const proxyUrl = `/api/files/9/bb/${"b".repeat(64)}`;
+    const proxyUrl = `/api/files/01900000-0000-7000-8000-000000000009/bb/${"b".repeat(64)}`;
     vi.mocked(fetchVideoPreviews).mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -1062,7 +1062,7 @@ describe("TimelineClipFilmstrip（10.15.3.4 / 10.15.12）", () => {
 });
 
 describe("TimelineClipFilmstrip 雪碧图基础层（timeline-sprite-filmstrip）", () => {
-  const SPRITE_URL = "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp";
+  const SPRITE_URL = "/api/files/_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/x_ffeeddcc.webp";
 
   class SpriteImage {
     naturalWidth = 400;
@@ -1082,7 +1082,7 @@ describe("TimelineClipFilmstrip 雪碧图基础层（timeline-sprite-filmstrip�
         data: {
           proxy: {
             status: "ready",
-            url: `/api/files/9/bb/${"b".repeat(64)}`,
+            url: `/api/files/01900000-0000-7000-8000-000000000009/bb/${"b".repeat(64)}`,
             duration: 2,
             width: 480,
             height: 270,

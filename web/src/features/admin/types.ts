@@ -50,7 +50,7 @@ export type AdminTaskStatus = TaskStatus;
 
 export interface AdminAuditLogListItem {
   id: number;
-  operatorId: number;
+  operatorId: string;
   /** null = 用户已不存在或非管理员；不回退 email 等账号字段 */
   operatorUsername: string | null;
   action: string;
@@ -81,7 +81,7 @@ export interface AdminAuditLogListQuery {
 }
 
 export interface AdminUserListItem {
-  id: number;
+  id: string;
   username: string;
   displayName: string;
   email: string | null;
@@ -342,7 +342,7 @@ export interface AdminStorageDisk {
 }
 
 export interface AdminStorageTopUser {
-  userId: number;
+  userId: string;
   username: string;
   displayName: string;
   usedBytes: number;

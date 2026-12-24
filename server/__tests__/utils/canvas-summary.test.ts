@@ -24,13 +24,13 @@ describe("deriveCanvasSummary（保存路径派生）", () => {
       nodes: [
         { type: "text-node", data: {} },
         { type: "image-node", data: {} },
-        { type: "image-node", data: { src: "1/aa/a.png" } },
-        { type: "image-node", data: { src: "1/bb/b.png" } },
+        { type: "image-node", data: { src: "01900000-0000-7000-8000-000000000001/aa/a.png" } },
+        { type: "image-node", data: { src: "01900000-0000-7000-8000-000000000001/bb/b.png" } },
       ],
     });
 
     expect(summary.nodeCount).toBe(4);
-    expect(summary.thumbnailSrc).toBe("1/aa/a.png");
+    expect(summary.thumbnailSrc).toBe("01900000-0000-7000-8000-000000000001/aa/a.png");
   });
 
   it("nodes 缺失或非数组时降级为空摘要", () => {
@@ -49,9 +49,9 @@ describe("deriveCanvasSummary（保存路径派生）", () => {
 
 describe("toProjectSummary（读取端投影）", () => {
   it("无封面时缩略图取冗余首图列", () => {
-    const summary = toProjectSummary(row({ nodeCount: 4, thumbnailSrc: "1/aa/a.png" }));
+    const summary = toProjectSummary(row({ nodeCount: 4, thumbnailSrc: "01900000-0000-7000-8000-000000000001/aa/a.png" }));
 
-    expect(summary.thumbnail).toBe("1/aa/a.png");
+    expect(summary.thumbnail).toBe("01900000-0000-7000-8000-000000000001/aa/a.png");
     expect(summary.nodeCount).toBe(4);
     expect(summary.coverKey).toBeNull();
   });
@@ -59,14 +59,14 @@ describe("toProjectSummary（读取端投影）", () => {
   it("自定义封面优先于画布首图", () => {
     const summary = toProjectSummary(
       row({
-        coverKey: "1/aa/cover.png",
+        coverKey: "01900000-0000-7000-8000-000000000001/aa/cover.png",
         nodeCount: 1,
-        thumbnailSrc: "1/bb/b.png",
+        thumbnailSrc: "01900000-0000-7000-8000-000000000001/bb/b.png",
       }),
     );
 
-    expect(summary.thumbnail).toBe("1/aa/cover.png");
-    expect(summary.coverKey).toBe("1/aa/cover.png");
+    expect(summary.thumbnail).toBe("01900000-0000-7000-8000-000000000001/aa/cover.png");
+    expect(summary.coverKey).toBe("01900000-0000-7000-8000-000000000001/aa/cover.png");
   });
 
   it("封面与首图皆无时缩略图为 null", () => {

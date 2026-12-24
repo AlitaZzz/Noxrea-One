@@ -36,12 +36,12 @@ export interface AuthSnapshot {
 
 /** 写路径掌握的权威状态（数据库提交后的用户行子集）。 */
 export interface AuthSnapshotSource extends AuthSnapshot {
-  readonly id: number;
+  readonly id: string;
 }
 
 const shouldLogFailure = createFailureLogThrottle();
 
-function keyOf(userId: number): string {
+function keyOf(userId: string): string {
   return `${KEY_PREFIX}${userId}`;
 }
 
@@ -63,12 +63,12 @@ function serialize(snapshot: AuthSnapshot): string {
   return JSON.stringify({ tokenVersion: snapshot.tokenVersion, isActive: snapshot.isActive });
 }
 
-function logFailure(err: unknown, userId: number): void {
+function logFailure(err: unknown, userId: string): void {
   if (!shouldLogFailure()) return;
   logger.warn({ err, userId }, "auth snapshot unavailable; falling back to database");
 }
 
-async function loadFromDatabase(userId: number): Promise<AuthSnapshot | null> {
+async function loadFromDatabase(userId: string): Promise<AuthSnapshot | null> {
   const row = await prisma.user.findUnique({
     where: { id: userId },
     select: { isActive: true, tokenVersion: true },
@@ -90,7 +90,7 @@ async function loadFromDatabase(userId: number): Promise<AuthSnapshot | null> {
  */
 async function writeIfAbsent(
   redis: Redis,
-  userId: number,
+  userId: string,
   snapshot: AuthSnapshot,
 ): Promise<AuthSnapshot> {
   try {
@@ -121,7 +121,7 @@ async function writeIfAbsent(
  * 同一用户的并发未命中在本进程内合并为一次回源：热点用户冷启动时不会因为
  * 一屏并发请求而放大成同等数量的数据库查询。
  */
-export async function readAuthSnapshot(userId: number): Promise<AuthSnapshot | null> {
+export async function readAuthSnapshot(userId: string): Promise<AuthSnapshot | null> {
   const startedAt = performance.now();
   try {
     const redis = getRequestPathRedis();

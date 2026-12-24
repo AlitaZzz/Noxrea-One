@@ -12,7 +12,7 @@ import type {
   ExportImageSource,
 } from "@/features/canvas/timeline/export/image-source";
 
-const SRC = `1/aa/${"a".repeat(64)}`;
+const SRC = `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}`;
 const BYTES_PER_PIXEL = 4;
 
 function pixels(width: number, height: number): number {

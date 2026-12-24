@@ -36,7 +36,7 @@ const UNAUTHORIZED = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.listEntries.mockResolvedValue({
     items: [],
     total: 0,
@@ -105,7 +105,7 @@ describe("GET /api/inspirations/entries/:id", () => {
     mocks.authenticate.mockResolvedValueOnce({ error: UNAUTHORIZED() });
     expect((await router.request("/api/inspirations/entries/ent_1")).status).toBe(401);
 
-    mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
     const missing = await router.request("/api/inspirations/entries/ent_missing");
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: "inspiration.entry_not_found" });
@@ -130,7 +130,7 @@ describe("GET /api/inspirations/covers/:entryId", () => {
     mocks.authenticate.mockResolvedValueOnce({ error: UNAUTHORIZED() });
     expect((await router.request("/api/inspirations/covers/ent_1")).status).toBe(401);
 
-    mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
     const missing = await router.request("/api/inspirations/covers/ent_1?v=abc");
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: "inspiration.cover_not_found" });

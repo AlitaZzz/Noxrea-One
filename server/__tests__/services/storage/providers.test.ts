@@ -85,7 +85,7 @@ describe("客户端配置（规则 2.1）", () => {
   });
 
   it("预签名 PUT 的查询串不含 checksum 参数，且 Content-Length 参与签名绑定申报大小", async () => {
-    const url = new URL(await makeBackend("aws").presignPut("staging/1/uuid", {
+    const url = new URL(await makeBackend("aws").presignPut("staging/01900000-0000-7000-8000-000000000001/uuid", {
       contentType: "image/png",
       contentLength: 123,
     }));

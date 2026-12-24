@@ -55,7 +55,7 @@ let sequence = 0;
 
 function sourceKey(): string {
   const hash = (++sequence).toString(16).padStart(64, "0");
-  return `1/${hash.slice(0, 2)}/${hash}`;
+  return `01900000-0000-7000-8000-000000000001/${hash.slice(0, 2)}/${hash}`;
 }
 
 function response(data: unknown): Response {
@@ -76,7 +76,7 @@ function proxyReady(url: string) {
     proxy: { status: "ready", url, duration: 8, width: 480, height: 270, fps: 24 },
     sprite: {
       status: "ready",
-      url: "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp",
+      url: "/api/files/_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/x_ffeeddcc.webp",
       count: 8,
       cell_width: 228,
       cell_height: 128,
@@ -815,7 +815,7 @@ describe("FilmstripProxySources（timeline-proxy-only-editing）", () => {
   it("代理就绪但雪碧图未结算时继续轮询，就绪后暴露描述与结算状态", async () => {
     const key = sourceKey();
     const proxy = `/api/files/${sourceKey()}`;
-    const spriteUrl = "/api/files/_renditions/sprite/1/ab/x_ffeeddcc.webp";
+    const spriteUrl = "/api/files/_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/x_ffeeddcc.webp";
     fetchMock
       .mockResolvedValueOnce(response({
         proxy: { status: "ready", url: proxy, duration: 8, width: 480, height: 270, fps: 24 },

@@ -2,6 +2,7 @@
  * 目录 CRUD 业务规则回归测试（mock prisma + 事务直通）：
  * 同级目录重名大小写不敏感（含服务端冲突分支）、最多两层目录深度、系统目录保护。
  */
+import { testUid } from "../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => {
   };
   return {
     tx,
-    withUserWriteTx: vi.fn(async (_userId: number, fn: (tx: unknown) => Promise<unknown>) => fn(tx)),
+    withUserWriteTx: vi.fn(async (_userId: string, fn: (tx: unknown) => Promise<unknown>) => fn(tx)),
   };
 });
 
@@ -51,7 +52,7 @@ describe("createFolder 规则", () => {
       return { id: 10, kind: "normal", parentId: 5, scope: "personal" };
     });
 
-    await expectCode(createFolder(1, { name: "L3", parentId: 10 }), "folder_depth_exceeded");
+    await expectCode(createFolder(testUid(1), { name: "L3", parentId: 10 }), "folder_depth_exceeded");
     expect(mocks.tx.assetFolder.create).not.toHaveBeenCalled();
   });
 
@@ -61,7 +62,7 @@ describe("createFolder 规则", () => {
       return UNCATEGORIZED;
     });
 
-    await expectCode(createFolder(1, { name: "Child", parentId: 1 }), "uncategorized_folder_protected");
+    await expectCode(createFolder(testUid(1), { name: "Child", parentId: 1 }), "uncategorized_folder_protected");
     expect(mocks.tx.assetFolder.create).not.toHaveBeenCalled();
   });
 
@@ -70,11 +71,11 @@ describe("createFolder 规则", () => {
       .mockResolvedValueOnce(UNCATEGORIZED)
       .mockResolvedValueOnce({ id: 9 });
 
-    await expectCode(createFolder(1, { name: "design", parentId: null }), "folder_name_conflict");
+    await expectCode(createFolder(testUid(1), { name: "design", parentId: null }), "folder_name_conflict");
 
     expect(mocks.tx.assetFolder.findFirst).toHaveBeenLastCalledWith({
       where: {
-        userId: 1,
+        userId: "01900000-0000-7000-8000-000000000001",
         scope: "personal",
         parentId: null,
         name: { equals: "design", mode: "insensitive" },
@@ -90,7 +91,7 @@ describe("createFolder 规则", () => {
       .mockResolvedValueOnce(null);
     mocks.tx.assetFolder.create.mockResolvedValue({
       id: 12,
-      userId: 1,
+      userId: "01900000-0000-7000-8000-000000000001",
       name: "Design",
       scope: "personal",
       kind: "normal",
@@ -98,11 +99,11 @@ describe("createFolder 规则", () => {
       directCount: 0,
     });
 
-    const folder = await createFolder(1, { name: "Design", parentId: null });
+    const folder = await createFolder(testUid(1), { name: "Design", parentId: null });
 
     expect(mocks.tx.assetFolder.create).toHaveBeenCalledWith({
       data: {
-        userId: 1,
+        userId: "01900000-0000-7000-8000-000000000001",
         name: "Design",
         scope: "personal",
         kind: "normal",
@@ -116,7 +117,7 @@ describe("createFolder 规则", () => {
 describe("updateFolder 规则", () => {
   const normalFolder = {
     id: 2,
-    userId: 1,
+    userId: "01900000-0000-7000-8000-000000000001",
     name: "Other",
     scope: "personal",
     kind: "normal",
@@ -126,14 +127,14 @@ describe("updateFolder 规则", () => {
   it("目录不存在返回 folder_not_found", async () => {
     mocks.tx.assetFolder.findFirst.mockResolvedValueOnce(null);
 
-    await expectCode(updateFolder(1, 2, "New"), "folder_not_found");
+    await expectCode(updateFolder(testUid(1), 2, "New"), "folder_not_found");
     expect(mocks.tx.assetFolder.update).not.toHaveBeenCalled();
   });
 
   it("系统未分类目录不可重命名", async () => {
     mocks.tx.assetFolder.findFirst.mockResolvedValueOnce(UNCATEGORIZED);
 
-    await expectCode(updateFolder(1, 1, "Renamed"), "uncategorized_folder_protected");
+    await expectCode(updateFolder(testUid(1), 1, "Renamed"), "uncategorized_folder_protected");
     expect(mocks.tx.assetFolder.update).not.toHaveBeenCalled();
   });
 
@@ -142,11 +143,11 @@ describe("updateFolder 规则", () => {
       .mockResolvedValueOnce(normalFolder)
       .mockResolvedValueOnce({ id: 3 });
 
-    await expectCode(updateFolder(1, 2, "design"), "folder_name_conflict");
+    await expectCode(updateFolder(testUid(1), 2, "design"), "folder_name_conflict");
 
     expect(mocks.tx.assetFolder.findFirst).toHaveBeenLastCalledWith({
       where: {
-        userId: 1,
+        userId: "01900000-0000-7000-8000-000000000001",
         scope: "personal",
         parentId: null,
         name: { equals: "design", mode: "insensitive" },
@@ -167,7 +168,7 @@ describe("updateFolder 规则", () => {
       directCount: 3,
     });
 
-    const updated = await updateFolder(1, 2, "Renamed");
+    const updated = await updateFolder(testUid(1), 2, "Renamed");
 
     expect(mocks.tx.assetFolder.update).toHaveBeenCalledWith({
       where: { id: 2 },

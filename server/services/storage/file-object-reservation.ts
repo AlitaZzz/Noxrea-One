@@ -15,7 +15,7 @@ import { prisma } from "@server/core/database/client";
 import { logger } from "@server/core/logger";
 
 export interface FileObjectWriteInput {
-  userId: number;
+  userId: string;
   hash: string;
   size: number;
   mimeType: string;

@@ -8,6 +8,7 @@
 import type { Readable } from "stream";
 
 import { isStorageKey } from "@leosa/shared/url";
+import { UUID_PATTERN_SOURCE } from "@leosa/shared/uuid";
 import { DERIVED_ROOT_PREFIX_BY_TIER, derivedCandidatesOf } from "./derived-keys";
 import type { StorageCapabilities, StorageProvider } from "./providers";
 
@@ -20,7 +21,7 @@ export const STAGING_PREFIX = "staging/";
  * 直传 ticket 校验与归属解析（ownership.ts）共用同一形态知识，防止两份拷贝漂移。
  */
 export const STAGING_KEY_PATTERN = new RegExp(
-  `^${STAGING_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\d+)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.(?:export|derived))?$`,
+  `^${STAGING_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(${UUID_PATTERN_SOURCE})/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.(?:export|derived))?$`,
 );
 
 /**

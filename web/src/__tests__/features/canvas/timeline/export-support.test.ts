@@ -268,7 +268,7 @@ function visualTimelineData(): TimelineNodeData {
     ...empty,
     sources: [{
       id: "source-image",
-      src: `1/aa/${"1".repeat(64)}`,
+      src: `01900000-0000-7000-8000-000000000001/aa/${"1".repeat(64)}`,
       label: "image",
       kind: "image",
       width: 1080,

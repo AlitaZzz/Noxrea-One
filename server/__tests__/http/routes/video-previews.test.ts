@@ -5,6 +5,7 @@
  * 失败可重试性来自服务端判定；手动重试按用户 + 源去重；旧接口已删除。
  * 真实 PostgreSQL 测试库（media_profiles / media_renditions 均在迁移内）。
  */
+import { testUid } from "../../helpers/test-ids";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { databaseTestsEnabled, setupTestDatabase } from "../../helpers/test-database";
@@ -43,8 +44,8 @@ vi.mock("@server/core/redis/client", () => ({
 type PrismaClient = import("@server/core/database/generated/client").PrismaClient;
 type Router = import("hono").Hono;
 
-const USER_ID = 3;
-const OTHER_USER_ID = 4;
+const USER_ID = testUid(3);
+const OTHER_USER_ID = testUid(4);
 
 let prisma: PrismaClient;
 let router: Router;

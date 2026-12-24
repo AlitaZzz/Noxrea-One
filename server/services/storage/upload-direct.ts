@@ -86,7 +86,7 @@ function cleanupStaging(stagingKey: string): Promise<void> {
 const EXPORT_TICKET_SUFFIX = ".export";
 const DERIVED_SOURCE_SUFFIX = ".derived";
 
-function stagingKeyOf(userId: number, opts: { privileged: boolean; provenance: "upload" | "derived" }): string {
+function stagingKeyOf(userId: string, opts: { privileged: boolean; provenance: "upload" | "derived" }): string {
   const suffix = opts.privileged
     ? EXPORT_TICKET_SUFFIX
     : opts.provenance === "derived"
@@ -111,7 +111,7 @@ function ticketFlags(stagingKey: string): { privileged: boolean; provenance: "up
  * 客户端 PUT 时须原样携带。
  */
 export async function createUploadTicket(
-  userId: number,
+  userId: string,
   input: {
     hash: string;
     size: number;
@@ -215,7 +215,7 @@ export async function createUploadTicket(
  * 不泄露他人 staging 的存在性）。
  */
 export async function completeDirectUpload(
-  userId: number,
+  userId: string,
   input: { stagingKey: string; hash: string; name: string; contentType?: string },
 ): Promise<DirectUploadResult> {
   const backend = getStorageBackend();
@@ -225,7 +225,7 @@ export async function completeDirectUpload(
   }
 
   const match = STAGING_KEY_PATTERN.exec(input.stagingKey);
-  if (!match || Number(match[1]) !== userId) {
+  if (!match || match[1] !== userId) {
     throw new UploadDirectError(404, "upload.staging_missing");
   }
   // 无论完成成功还是失败，本 staging 票据的 Redis 配额预占都在收尾释放；

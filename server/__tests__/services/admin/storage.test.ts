@@ -4,6 +4,7 @@
  * file_objects 总量与 Top 用户排序 / 截断、media_renditions 状态与近期失败、
  * 运行后端与本地磁盘、策略摘要与 GC 状态，以及只读边界与敏感信息不泄露。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -67,7 +68,7 @@ async function seedUser(input: {
   email?: string | null;
 }) {
   return prisma.user.create({
-    data: {
+    data: { id: newUuidV7(),
       username: input.username,
       hashedPassword: "hashed-secret-value",
       role: "user",
@@ -84,7 +85,7 @@ function nextHash(): string {
   return hashSeq.toString(16).padStart(64, "0");
 }
 
-async function seedFile(userId: number, size: number) {
+async function seedFile(userId: string, size: number) {
   return prisma.fileObject.create({
     data: {
       userId,
@@ -99,7 +100,7 @@ async function seedFile(userId: number, size: number) {
 
 let renditionSeq = 0;
 async function seedRendition(input: {
-  userId: number;
+  userId: string;
   status: string;
   kind?: string;
   errorCode?: string | null;
@@ -112,7 +113,7 @@ async function seedRendition(input: {
   return prisma.mediaRendition.create({
     data: {
       userId: input.userId,
-      sourceKey: input.sourceKey ?? `${input.userId}/00/${n.toString(16).padStart(64, "0")}.mp4`,
+      sourceKey: input.sourceKey ?? `${input.userId}/01900000-0000-7000-8000-000000000000/${n.toString(16).padStart(64, "0")}.mp4`,
       kind: input.kind ?? "proxy",
       profileId: "proxy.scrub",
       recipeParams: '{"secret":"recipe-params"}',
@@ -225,7 +226,7 @@ describe.skipIf(!databaseTestsEnabled)("getAdminStorage（真实 PostgreSQL 库�
         errorCode: i === 0 ? "render_timeout" : i === 1 ? null : "render_failed",
         attempts: i + 1,
         updatedAt: new Date(base + i * 60_000),
-        sourceKey: `${users[0].id}/00/${String(i).padStart(64, "a")}.mp4`,
+        sourceKey: `${users[0].id}/01900000-0000-7000-8000-000000000000/${String(i).padStart(64, "a")}.mp4`,
       });
     }
 
@@ -257,13 +258,13 @@ describe.skipIf(!databaseTestsEnabled)("getAdminStorage（真实 PostgreSQL 库�
     expect(result.renditions.failedRecent.map((item) => item.sourceKey)).toEqual(
       Array.from({ length: 8 }, (_, index) => {
         const i = 9 - index;
-        return `${users[0].id}/00/${String(i).padStart(64, "a")}.mp4`;
+        return `${users[0].id}/01900000-0000-7000-8000-000000000000/${String(i).padStart(64, "a")}.mp4`;
       }),
     );
     const newest = result.renditions.failedRecent[0];
     expect(newest).toEqual({
       id: expect.any(String),
-      sourceKey: `${users[0].id}/00/${"9".padStart(64, "a")}.mp4`,
+      sourceKey: `${users[0].id}/01900000-0000-7000-8000-000000000000/${"9".padStart(64, "a")}.mp4`,
       kind: "sprite",
       errorCode: "render_failed",
       attempts: 10,

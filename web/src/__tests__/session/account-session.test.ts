@@ -32,8 +32,8 @@ import { initializeSession, login, logout, savePreference, useSessionUser } from
 import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import { SessionChangedError } from "@/lib/session-lifecycle";
 
-const userA = { id: 1, username: "a", avatarKey: null, theme: "dark", language: "zh" };
-const userB = { ...userA, id: 2, username: "b" };
+const userA = { id: "01900000-0000-7000-8000-000000000001", username: "a", avatarKey: null, theme: "dark", language: "zh" };
+const userB = { ...userA, id: "01900000-0000-7000-8000-000000000002", username: "b" };
 function summary(id: number) {
   return { folders: [{ id, name: `Folder ${id}`, scope: "personal", kind: "normal", parentId: null,
     createdAt: "2026-10-01T00:00:00Z", count: 1 }], fileKeys: [`source-${id}`] };

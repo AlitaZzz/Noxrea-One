@@ -56,7 +56,7 @@ function savedPolicyValue<K extends StoragePolicyKey>(
 }
 
 export interface AdminStorageTopUser {
-  userId: number;
+  userId: string;
   username: string;
   displayName: string;
   usedBytes: number;

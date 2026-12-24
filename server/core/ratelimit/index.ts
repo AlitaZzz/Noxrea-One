@@ -47,7 +47,7 @@ const shouldLogFailure = createFailureLogThrottle();
 
 async function checkPolicy(
   policyName: RateLimitPolicyName,
-  identity: string | number,
+  identity: string,
 ): Promise<RateLimitResult> {
   // 未初始化属于启动流程不变量，必须抛出错误（async 入口会转成 rejection），
   // 不能落入 fail-open——否则忘记 bootstrap 时限流会静默失效。
@@ -100,10 +100,10 @@ export async function checkRegisterRateLimit(ip: string): Promise<RateLimitResul
   return checkPolicy("register", ip);
 }
 
-export async function checkGenerateRateLimit(userId: number): Promise<RateLimitResult> {
+export async function checkGenerateRateLimit(userId: string): Promise<RateLimitResult> {
   return checkPolicy("generate", userId);
 }
 
-export async function checkMediaEditRateLimit(userId: number): Promise<RateLimitResult> {
+export async function checkMediaEditRateLimit(userId: string): Promise<RateLimitResult> {
   return checkPolicy("media-edit", userId);
 }

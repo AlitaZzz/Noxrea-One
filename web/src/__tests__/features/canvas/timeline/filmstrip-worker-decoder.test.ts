@@ -71,13 +71,13 @@ describe("filmstrip-worker-decoder", () => {
   it("requests L1 thumbnails through the dedicated frame source and emits blob URLs", async () => {
     const source = new FakeFrameSource();
     const result = await decodeFilmstripTiles({
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       plan: plan([0, 15, 30]),
       frameSource: source,
     });
     expect(source.requests).toHaveLength(1);
     expect(source.requests[0]).toMatchObject({
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       width: 120,
       height: 64,
     });
@@ -98,7 +98,7 @@ describe("filmstrip-worker-decoder", () => {
     const source = new FakeFrameSource();
     source.failTicks.add(15);
     const result = await decodeFilmstripTiles({
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       plan: plan([0, 15, 30]),
       cachedKeys: new Set([0]),
       frameSource: source,
@@ -114,7 +114,7 @@ describe("filmstrip-worker-decoder", () => {
     const controller = new AbortController();
     controller.abort();
     const result = await decodeFilmstripTiles({
-      src: "1/aa/file",
+      src: "01900000-0000-7000-8000-000000000001/aa/file",
       plan: plan([0]),
       signal: controller.signal,
       frameSource: source,

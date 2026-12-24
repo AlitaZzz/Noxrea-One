@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
       name: "Test1",
       revision: 1,
       updatedAt: Date.UTC(2026, 9, 9, 4, 0),
-      thumbnail: "1/aa/x.png",
+      thumbnail: "01900000-0000-7000-8000-000000000001/aa/x.png",
       nodeCount: 57,
     },
   ],

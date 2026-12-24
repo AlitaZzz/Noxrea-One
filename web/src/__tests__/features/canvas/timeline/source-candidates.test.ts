@@ -5,7 +5,7 @@ import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
 const keyOf = (index: number, ext = "") =>
-  `1/aa/${index.toString(16).padStart(64, "0")}${ext}`;
+  `01900000-0000-7000-8000-000000000001/aa/${index.toString(16).padStart(64, "0")}${ext}`;
 
 function node(id: string, type: string, data: Record<string, unknown>): AnyNode {
   return {
@@ -23,7 +23,7 @@ describe("collectTimelineSourceCandidates", () => {
       node("a1", NODE_TYPE.AUDIO, { src: keyOf(2, ".mp3") }),
       node("i1", NODE_TYPE.IMAGE, { src: keyOf(3, ".png"), label: " 图片 " }),
       node("ext", NODE_TYPE.IMAGE, { src: "https://example.com/a.png" }),
-      node("api", NODE_TYPE.VIDEO, { src: "/api/files/1/aa/deadbeef" }),
+      node("api", NODE_TYPE.VIDEO, { src: "/api/files/01900000-0000-7000-8000-000000000001/aa/deadbeef" }),
       node("none", NODE_TYPE.VIDEO, {}),
       node("text", NODE_TYPE.TEXT, { src: keyOf(9) }),
       node("timeline", NODE_TYPE.TIMELINE, { src: keyOf(10) }),

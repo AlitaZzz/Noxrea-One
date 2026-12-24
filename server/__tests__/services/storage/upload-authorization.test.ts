@@ -1,3 +1,4 @@
+import { testUid } from "../../helpers/test-ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -20,7 +21,7 @@ import {
 } from "@server/services/storage/upload-authorization";
 
 const INPUT = {
-  userId: 7,
+  userId: "01900000-0000-7000-8000-000000000007",
   projectId: "project-1",
   timelineNodeId: "timeline-1",
   intentId: "intent-1",
@@ -28,7 +29,7 @@ const INPUT = {
 };
 
 const RECORD = {
-  userId: 7,
+  userId: "01900000-0000-7000-8000-000000000007",
   purpose: "timeline-export",
   projectId: "project-1",
   intentId: "intent-1",
@@ -51,7 +52,7 @@ describe("derived 上传授权", () => {
     const token = await issueDerivedAuthorization(INPUT);
     expect(token).toMatch(/^[0-9a-f-]{36}$/);
     expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { id: "project-1", userId: 7 },
+      where: { id: "project-1", userId: "01900000-0000-7000-8000-000000000007" },
       select: { canvasData: true },
     });
     expect(mocks.redis.set).toHaveBeenCalledWith(
@@ -88,13 +89,13 @@ describe("derived 上传授权", () => {
   it("有效期内可重试读取同一授权，不因一次失败被消费", async () => {
     const token = await issueDerivedAuthorization(INPUT);
     mocks.redis.get.mockResolvedValue(JSON.stringify(RECORD));
-    await expect(resolveDerivedAuthorization(7, token)).resolves.toEqual({
+    await expect(resolveDerivedAuthorization(INPUT.userId, token)).resolves.toEqual({
       purpose: "timeline-export",
       projectId: "project-1",
       intentId: "intent-1",
       timelineNodeId: "timeline-1",
     });
-    await expect(resolveDerivedAuthorization(7, token)).resolves.toEqual({
+    await expect(resolveDerivedAuthorization(INPUT.userId, token)).resolves.toEqual({
       purpose: "timeline-export",
       projectId: "project-1",
       intentId: "intent-1",
@@ -105,17 +106,17 @@ describe("derived 上传授权", () => {
 
   it("用户不匹配与畸形记录一律拒绝", async () => {
     mocks.redis.get.mockResolvedValueOnce(JSON.stringify(RECORD));
-    await expect(resolveDerivedAuthorization(8, "token")).rejects.toMatchObject({
+    await expect(resolveDerivedAuthorization(testUid(8), "token")).rejects.toMatchObject({
       status: 403,
       code: "upload.authorization_invalid",
     });
     mocks.redis.get.mockResolvedValueOnce("{}");
-    await expect(resolveDerivedAuthorization(7, "token")).rejects.toMatchObject({
+    await expect(resolveDerivedAuthorization(INPUT.userId, "token")).rejects.toMatchObject({
       status: 403,
       code: "upload.authorization_invalid",
     });
     mocks.redis.get.mockResolvedValueOnce(JSON.stringify({ ...RECORD, purpose: "other" }));
-    await expect(resolveDerivedAuthorization(7, "token")).rejects.toMatchObject({
+    await expect(resolveDerivedAuthorization(INPUT.userId, "token")).rejects.toMatchObject({
       status: 403,
       code: "upload.authorization_invalid",
     });
@@ -127,7 +128,7 @@ describe("derived 上传授权", () => {
       status: 503,
       code: "upload.authorization_unavailable",
     });
-    await expect(resolveDerivedAuthorization(7, "token")).rejects.toMatchObject({
+    await expect(resolveDerivedAuthorization(INPUT.userId, "token")).rejects.toMatchObject({
       status: 503,
       code: "upload.authorization_unavailable",
     });

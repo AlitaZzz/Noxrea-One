@@ -4,13 +4,13 @@ import { BoundedGate, waitForUserConcurrency } from "@server/core/ratelimit/conc
 
  describe("并发租约取消", () => {
   it("预取消请求立即拒绝，不占繁忙用户的 pending 名额", async () => {
-    const release = await waitForUserConcurrency("pre-abort", 1, 1, undefined, 1);
+    const release = await waitForUserConcurrency("pre-abort", "1", 1, undefined, 1);
     const controller = new AbortController();
     controller.abort();
     try {
-      await expect(waitForUserConcurrency("pre-abort", 1, 1, controller.signal, 1))
+      await expect(waitForUserConcurrency("pre-abort", "1", 1, controller.signal, 1))
         .rejects.toMatchObject({ name: "AbortError" });
-      const queued = waitForUserConcurrency("pre-abort", 1, 1, undefined, 1);
+      const queued = waitForUserConcurrency("pre-abort", "1", 1, undefined, 1);
       release();
       const releaseQueued = await queued;
       releaseQueued();
@@ -20,12 +20,12 @@ import { BoundedGate, waitForUserConcurrency } from "@server/core/ratelimit/conc
   });
 
   it("入队后取消同样立即拒绝，并可重新接纳等待者", async () => {
-    const release = await waitForUserConcurrency("queued-abort", 2, 1, undefined, 1);
+    const release = await waitForUserConcurrency("queued-abort", "2", 1, undefined, 1);
     const controller = new AbortController();
-    const cancelled = waitForUserConcurrency("queued-abort", 2, 1, controller.signal, 1);
+    const cancelled = waitForUserConcurrency("queued-abort", "2", 1, controller.signal, 1);
     controller.abort();
     await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
-    const queued = waitForUserConcurrency("queued-abort", 2, 1, undefined, 1);
+    const queued = waitForUserConcurrency("queued-abort", "2", 1, undefined, 1);
     release();
     (await queued)();
   });
@@ -141,13 +141,13 @@ describe("有界并发门（BoundedGate）", () => {
 
 describe("按用户并发租约的释放", () => {
   it("重复释放旧租约不会删掉同一用户随后新建的门，并发上限不被绕过", async () => {
-    const first = await waitForUserConcurrency("double-release", 9, 1);
+    const first = await waitForUserConcurrency("double-release", "9", 1);
     first();
-    const second = await waitForUserConcurrency("double-release", 9, 1);
+    const second = await waitForUserConcurrency("double-release", "9", 1);
     first();
 
     let thirdAcquired = false;
-    const third = waitForUserConcurrency("double-release", 9, 1).then((release) => {
+    const third = waitForUserConcurrency("double-release", "9", 1).then((release) => {
       thirdAcquired = true;
       return release;
     });
@@ -162,9 +162,9 @@ describe("按用户并发租约的释放", () => {
 
 describe("按用户并发租约的过载拒绝", () => {
   it("队列深度超限抛 GateRejectedError(queue_full)，调用方据此回 429", async () => {
-    const release = await waitForUserConcurrency("overload", 7, 1, undefined, 1);
-    const queued = waitForUserConcurrency("overload", 7, 1, undefined, 1);
-    await expect(waitForUserConcurrency("overload", 7, 1, undefined, 1)).rejects.toMatchObject({
+    const release = await waitForUserConcurrency("overload", "7", 1, undefined, 1);
+    const queued = waitForUserConcurrency("overload", "7", 1, undefined, 1);
+    await expect(waitForUserConcurrency("overload", "7", 1, undefined, 1)).rejects.toMatchObject({
       name: "GateRejectedError",
       reason: "queue_full",
     });

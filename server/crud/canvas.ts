@@ -42,7 +42,7 @@ export interface ProjectWritePatch {
   coverKey?: string | null;
 }
 
-export async function getProjects(userId: number) {
+export async function getProjects(userId: string) {
   // 摘要冗余列在保存路径维护，列表不再读取全量 canvasData（读放大根治）
   const rows = await prisma.canvasProject.findMany({
     where: { userId },
@@ -60,7 +60,7 @@ export async function getProjects(userId: number) {
   return rows.map(toProjectSummary);
 }
 
-export async function getProject(id: string, userId: number) {
+export async function getProject(id: string, userId: string) {
   const project = await prisma.canvasProject.findFirst({ where: { id, userId } });
   if (!project) return null;
   return {
@@ -74,7 +74,7 @@ export async function getProject(id: string, userId: number) {
  * 返回值不含 canvasData：创建接口只下发项目摘要所需列，画布内容由会话握手读取。
  * 空画布没有文件引用，因此不产生 file_refs 行；账本行由后续保存按 hash 按需创建。
  */
-export async function createProject(userId: number, data: { name: string }) {
+export async function createProject(userId: string, data: { name: string }) {
   return withTransaction(async (tx) => {
     const summary = deriveCanvasSummary({});
     const project = await tx.canvasProject.create({
@@ -107,7 +107,7 @@ export async function createProject(userId: number, data: { name: string }) {
  * 项目存在性探测（SSE 连接前的 404 语义检查）：只查存在性，不读全量 canvasData。
  * 权威快照由握手在写临界区内另行读取，此处重复读无意义。
  */
-export async function projectExists(id: string, userId: number): Promise<boolean> {
+export async function projectExists(id: string, userId: string): Promise<boolean> {
   const row = await prisma.canvasProject.findFirst({ where: { id, userId }, select: { id: true } });
   return row !== null;
 }
@@ -119,7 +119,7 @@ export async function projectExists(id: string, userId: number): Promise<boolean
 export async function getProjectRowForWriteTx(
   tx: DbTx,
   id: string,
-  userId: number,
+  userId: string,
 ): Promise<ProjectWriteRow | null> {
   const row = await tx.canvasProject.findFirst({
     where: { id, userId },
@@ -177,7 +177,7 @@ export async function updateProjectRowTx(
 }
 
 /** 只读当前版本；供写用例在进入事务前构造租约失效错误。 */
-export async function getProjectRevision(id: string, userId: number): Promise<number | null> {
+export async function getProjectRevision(id: string, userId: string): Promise<number | null> {
   const row = await prisma.canvasProject.findFirst({
     where: { id, userId },
     select: { revision: true },
@@ -185,7 +185,7 @@ export async function getProjectRevision(id: string, userId: number): Promise<nu
   return row?.revision ?? null;
 }
 
-export async function deleteProject(id: string, userId: number) {
+export async function deleteProject(id: string, userId: string) {
   return withUserWriteTx(userId, async (tx) => {
     // 先删除项目行并持有行锁，再清理账本：并发保存/封面写要么先提交
     // （随后被本次清理按最新账本回收），要么在行删除后得到 P2025 而不会写账本。

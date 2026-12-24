@@ -182,7 +182,7 @@ export async function acquireMediaSlot(pool: "ffmpeg_light" | "sharp", signal?: 
  * 全局阶段被拒 → scope="global"，回 503 media.busy。
  * 排队期间 AbortSignal 触发抛 AbortError，不占名额、不占槽位。
  */
-export async function acquireHeavySlot(owner: number, signal?: AbortSignal): Promise<() => void> {
+export async function acquireHeavySlot(owner: string, signal?: AbortSignal): Promise<() => void> {
   const budgetMs = secondsToMs(getSetting("media.ffmpeg_heavy_max_wait_seconds"));
   const userMaxConcurrent = getSetting("media.ffmpeg_heavy_user_max_concurrency");
   const userMaxPending = getSetting("media.ffmpeg_heavy_user_max_pending");

@@ -39,6 +39,8 @@ vi.mock("@/features/admin/api", async (importOriginal) => {
 
 import { AdminUserDetailSheet } from "@/features/admin/components/AdminUserDetailSheet";
 
+const USER_ID = "01900000-0000-7000-8000-000000000017";
+const OTHER_USER_ID = "01900000-0000-7000-8000-000000000016";
 const QUOTA_INVALID_TEXT = `配额需为 0–${MAX_QUOTA_MB} 的整数（单位 MB，0 表示不限量）`;
 
 function detailWithQuota(
@@ -46,7 +48,7 @@ function detailWithQuota(
   overrides: Partial<AdminUserDetail> = {},
 ): AdminUserDetail {
   return {
-    id: 23,
+    id: USER_ID,
     username: "walkuser01",
     displayName: "巡检用户一",
     email: null,
@@ -68,7 +70,7 @@ function detailWithQuota(
 }
 
 function renderSheet(
-  currentUserId = 22,
+  currentUserId: string = OTHER_USER_ID,
   options: {
     queryClient?: QueryClient;
     onChanged?: (detail: AdminUserDetail) => Promise<void> | void;
@@ -85,7 +87,7 @@ function renderSheet(
   render(
     <QueryClientProvider client={queryClient}>
       <AdminUserDetailSheet
-        userId={23}
+        userId={USER_ID}
         currentUserId={currentUserId}
         onClose={vi.fn()}
         onChanged={onChanged}
@@ -129,12 +131,12 @@ describe("AdminUserDetailSheet", () => {
     fireEvent.blur(input);
     fireEvent.click(screen.getByRole("button", { name: "设置" }));
     await waitFor(() => expect(input.value).toBe("15"));
-    expect(mocks.setUserQuota).toHaveBeenCalledWith(23, 15);
+    expect(mocks.setUserQuota).toHaveBeenCalledWith(USER_ID, 15);
     expect(screen.getByRole("button", { name: "恢复跟随" })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: "恢复跟随" }));
     await waitFor(() => expect(input.value).toBe(""));
-    expect(mocks.setUserQuota).toHaveBeenLastCalledWith(23, null);
+    expect(mocks.setUserQuota).toHaveBeenLastCalledWith(USER_ID, null);
     expect(screen.getByText(/配额跟随全局默认/)).toBeInTheDocument();
     expect(screen.queryByText("不限量", { exact: true })).toBeNull();
   });
@@ -189,7 +191,7 @@ describe("AdminUserDetailSheet", () => {
 
   it("自身账号的禁用开关与角色选择被禁用并展示提示", async () => {
     mocks.getUser.mockResolvedValue(detailWithQuota(15 * 1024 * 1024, { role: "admin" }));
-    renderSheet(23);
+    renderSheet(USER_ID);
 
     const statusSwitch = await screen.findByRole("switch", { name: "账号状态" });
     expect(statusSwitch).toBeDisabled();
@@ -211,7 +213,7 @@ describe("AdminUserDetailSheet", () => {
     expect(await screen.findByText("禁用用户 @walkuser01？")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "禁用用户" }));
 
-    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(23, false));
+    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(USER_ID, false));
     expect(onChanged).toHaveBeenCalledWith(disabled);
     expect(mocks.feedback.message.success).toHaveBeenCalledWith("已禁用 @walkuser01，会话已立即失效");
     await waitFor(() => expect(statusSwitch).toHaveAttribute("data-state", "unchecked"));
@@ -227,7 +229,7 @@ describe("AdminUserDetailSheet", () => {
     const statusSwitch = await screen.findByRole("switch", { name: "账号状态" });
     fireEvent.click(statusSwitch);
 
-    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(23, true));
+    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(USER_ID, true));
     expect(onChanged).toHaveBeenCalledWith(enabled);
     expect(mocks.feedback.message.success).toHaveBeenCalledWith("已启用 @walkuser01");
     expect(screen.queryByText("禁用用户 @walkuser01？")).toBeNull();
@@ -244,7 +246,7 @@ describe("AdminUserDetailSheet", () => {
     openSelect("角色");
     fireEvent.click(screen.getByRole("option", { name: "管理员" }));
 
-    await waitFor(() => expect(mocks.setUserRole).toHaveBeenCalledWith(23, "admin"));
+    await waitFor(() => expect(mocks.setUserRole).toHaveBeenCalledWith(USER_ID, "admin"));
     expect(onChanged).toHaveBeenCalledWith(promoted);
     expect(mocks.feedback.message.success).toHaveBeenCalledWith("已将 @walkuser01 设为管理员");
   });
@@ -259,7 +261,7 @@ describe("AdminUserDetailSheet", () => {
     const confirmDialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "吊销会话" }));
 
-    await waitFor(() => expect(mocks.revokeUserSessions).toHaveBeenCalledWith(23));
+    await waitFor(() => expect(mocks.revokeUserSessions).toHaveBeenCalledWith(USER_ID));
     expect(onChanged).toHaveBeenCalledWith(detail);
     expect(mocks.feedback.message.success).toHaveBeenCalledWith("已吊销 @walkuser01 的全部会话");
   });
@@ -295,7 +297,7 @@ describe("AdminUserDetailSheet", () => {
     expect(mocks.getUser.mock.calls[0]?.[1]).toBeInstanceOf(AbortSignal);
 
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: ["admin", "user", 23] });
+      await queryClient.refetchQueries({ queryKey: ["admin", "user", USER_ID] });
     });
 
     expect(
@@ -353,11 +355,11 @@ describe("AdminUserDetailSheet", () => {
     const onChanged = vi.fn(async () => {
       throw new ApiError(503, "列表刷新失败");
     });
-    renderSheet(22, { onChanged });
+    renderSheet(OTHER_USER_ID, { onChanged });
 
     fireEvent.click(await screen.findByRole("switch", { name: "账号状态" }));
 
-    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(23, true));
+    await waitFor(() => expect(mocks.setUserActive).toHaveBeenCalledWith(USER_ID, true));
     expect(mocks.feedback.message.success).toHaveBeenCalledWith("已启用 @walkuser01");
     await waitFor(() =>
       expect(mocks.feedback.notification.error).toHaveBeenCalledWith(

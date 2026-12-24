@@ -15,6 +15,7 @@
  * 持有者直接用 lockUserWriteTx 开事务（绕过进程闸门），因此观察到的是数据库
  * 锁等待；等待必须按持有者 pid + 锁键精确匹配（见 helpers/pg-locks）。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import { Client } from "pg";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -55,7 +56,7 @@ afterAll(async () => {
 async function createUser(prefix: string) {
   sequence += 1;
   return prisma!.user.create({
-    data: { username: `${prefix}-${sequence}`, hashedPassword: "h" },
+    data: { id: newUuidV7(), username: `${prefix}-${sequence}`, hashedPassword: "h" },
   });
 }
 
@@ -89,7 +90,7 @@ async function within<T>(promise: Promise<T>, ms: number, label: string): Promis
  * 独立事务持有该用户的写锁，返回持有者后端 pid 与释放函数。
  * 直接调用 lockUserWriteTx 而不是写入口：绕过进程闸门，模拟另一实例的写入。
  */
-async function startUserLockBlocker(userId: number) {
+async function startUserLockBlocker(userId: string) {
   let release!: () => void;
   const hold = new Promise<void>((resolve) => {
     release = resolve;

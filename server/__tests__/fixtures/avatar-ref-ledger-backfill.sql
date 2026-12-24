@@ -1,6 +1,6 @@
 -- 头像引用账本回填（specs/storage/storage-s3-backend.md 头像账本轮）：FileRefSourceType 新增
 -- avatar 来源后，为存量用户补齐账本行并同步聚合计数。守卫集合两条写操作完全一致：
---   1) avatar 为 key 严格形态（STORAGE_KEY_PATTERN 同款正则：任意数字 userId 段 +
+--   1) avatar 为 key 严格形态（STORAGE_KEY_PATTERN 同款正则：规范 UUID userId 段 +
 --      可选扩展名，与运行时判别完全同口径，不按实际用户 id 收窄）；
 --   2) file_objects 对象行在位——对象已回收/不存在的用户无可保护对象，跳过留待运行时
 --      下次设置头像时按整替语义自愈，避免幽灵账本行破坏 ref_count 聚合不变量；
@@ -11,7 +11,7 @@ WITH eligible AS (
   SELECT u.id AS user_id, m.hash AS hash
   FROM users u,
   LATERAL (
-    SELECT substring(u.avatar from '^(?:\d+)/[0-9a-f]{2}/([0-9a-f]{64})(?:\.[A-Za-z0-9]+)?$') AS hash
+    SELECT substring(u.avatar from '^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/[0-9a-f]{2}/([0-9a-f]{64})(?:\.[A-Za-z0-9]+)?$') AS hash
   ) m
   WHERE u.avatar IS NOT NULL
     AND m.hash IS NOT NULL

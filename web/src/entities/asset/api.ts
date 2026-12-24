@@ -6,7 +6,7 @@ import { api } from "@/lib/api/client";
 
 export interface AssetFolderDto {
   id: number;
-  userId: number;
+  userId: string;
   name: string;
   scope: string;
   kind: string;
@@ -17,7 +17,7 @@ export interface AssetFolderDto {
 
 export interface AssetItemDto {
   id: number;
-  userId: number;
+  userId: string;
   folderId: number;
   scope: string;
   /** 来源引用：存储 key 或外部 URL；收藏等入口写入的是节点 src 原值 */

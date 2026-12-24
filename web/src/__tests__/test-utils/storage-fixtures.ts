@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
     （isStorageKey / storageKeyOf）区分：这是构造器。 */
 export function makeStorageKey(seed: string, ext: string): string {
   const hash = createHash("sha256").update(seed).digest("hex");
-  return `1/${hash.slice(0, 2)}/${hash}${ext}`;
+  return `01900000-0000-7000-8000-000000000001/${hash.slice(0, 2)}/${hash}${ext}`;
 }
 
 /** 测试用真实 200 Response：信封 JSON。 */

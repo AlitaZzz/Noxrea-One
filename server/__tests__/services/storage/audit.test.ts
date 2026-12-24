@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 
 import { INSPIRATION_COVER_PREFIX } from "@leosa/shared/inspirations";
 import { auditStorageObjects, type StorageAuditInput } from "@server/services/storage/audit";
+import { testUid } from "../../helpers/test-ids";
 
-const mainKeyOf = (n: string, hashChar: string) => `${n}/${hashChar.repeat(2)}/${hashChar.repeat(64)}.png`;
+const mainKeyOf = (n: string, hashChar: string) => `${testUid(Number(n))}/${hashChar.repeat(2)}/${hashChar.repeat(64)}.png`;
 const coverKeyOf = (name: string) => `${INSPIRATION_COVER_PREFIX}src_a/${name}.webp`;
 
 function input(overrides: Partial<StorageAuditInput>): StorageAuditInput {
@@ -71,17 +72,17 @@ describe("auditStorageObjects", () => {
     const mainPresent = mainKeyOf("1", "a");
     const mainMissing = mainKeyOf("2", "b");
     const mainOrphan = mainKeyOf("3", "c");
-    const readyRendition = "_renditions/proxy/1/aa/abc_0123456789abcdef.mp4";
-    const missingRendition = "_renditions/sprite/1/aa/abc_fedcba9876543210.webp";
-    const orphanRendition = "_renditions/proxy/1/aa/orphan_0123456789abcdef.mp4";
+    const readyRendition = "_renditions/proxy/01900000-0000-7000-8000-000000000001/aa/abc_0123456789abcdef.mp4";
+    const missingRendition = "_renditions/sprite/01900000-0000-7000-8000-000000000001/aa/abc_fedcba9876543210.webp";
+    const orphanRendition = "_renditions/proxy/01900000-0000-7000-8000-000000000001/aa/orphan_0123456789abcdef.mp4";
     const legacyKey = "_sprite/old.jpg";
     const result = auditStorageObjects(
       input({
         objects: [
-          { key: "staging/1/fresh", lastModifiedMs: 5_000 },
-          { key: "staging/1/stale", lastModifiedMs: 500 },
-          { key: "_cache/v2/300/1/aa/abc.webp", lastModifiedMs: 2_000 },
-          { key: "_posters/v1/1/aa/abc.webp", lastModifiedMs: 2_000 },
+          { key: "staging/01900000-0000-7000-8000-000000000001/fresh", lastModifiedMs: 5_000 },
+          { key: "staging/01900000-0000-7000-8000-000000000001/stale", lastModifiedMs: 500 },
+          { key: "_cache/v2/300/01900000-0000-7000-8000-000000000001/aa/abc.webp", lastModifiedMs: 2_000 },
+          { key: "_posters/v1/01900000-0000-7000-8000-000000000001/aa/abc.webp", lastModifiedMs: 2_000 },
           { key: "_tmp/leftover.bin", lastModifiedMs: 2_000 },
           { key: readyRendition, lastModifiedMs: 2_000 },
           { key: orphanRendition, lastModifiedMs: 2_000 },
@@ -101,8 +102,8 @@ describe("auditStorageObjects", () => {
     expect(result.mainOk).toBe(1);
     expect(result.orphanMain).toEqual([mainOrphan]);
     expect(result.missingMain).toEqual([mainMissing]);
-    expect(result.stagingFresh).toEqual(["staging/1/fresh"]);
-    expect(result.stagingStale).toEqual(["staging/1/stale"]);
+    expect(result.stagingFresh).toEqual(["staging/01900000-0000-7000-8000-000000000001/fresh"]);
+    expect(result.stagingStale).toEqual(["staging/01900000-0000-7000-8000-000000000001/stale"]);
     expect(result.derivedCounts).toEqual([
       { prefix: "_cache/", count: 1 },
       { prefix: "_posters/", count: 1 },

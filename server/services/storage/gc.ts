@@ -48,7 +48,7 @@ export interface StorageGcReport {
   /** 终检/删除过程异常（对象存储或数据库错误）：回滚保留行并跳过该项，后续轮次重试 */
   failed: number;
   /** 实删成功的清单（dry-run 时为将要回收的清单） */
-  reclaimed: Array<{ userId: number; hash: string; key: string; size: number }>;
+  reclaimed: Array<{ userId: string; hash: string; key: string; size: number }>;
 }
 
 // 两个排除谓词的单一形状来源：候选池排除与排除量统计共用，列名漂移只改这里
@@ -57,7 +57,7 @@ const agentRefExists = Prisma.sql`EXISTS (SELECT 1 FROM agent_messages am WHERE 
 
 /** 候选查询的行投影（raw SQL 直取，字段为数据库列名映射后的最小集） */
 interface GcCandidateRow {
-  user_id: number;
+  user_id: string;
   hash: string;
   size: bigint;
   ext: string;
@@ -125,7 +125,7 @@ export async function runStorageGc(): Promise<StorageGcReport> {
   };
   if (rows.length === 0) return report;
 
-  const reclaimable: Array<{ userId: number; hash: string; key: string; size: number }> = rows.map(
+  const reclaimable: Array<{ userId: string; hash: string; key: string; size: number }> = rows.map(
     (row) => ({
       userId: row.user_id,
       hash: row.hash,

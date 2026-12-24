@@ -46,7 +46,7 @@ function itemError(
 async function processFile(
   file: File,
   index: number,
-  userId: number,
+  userId: string,
   source: "upload" | "derived",
   maxSizeMb: number,
   options: { derived: boolean },
@@ -118,7 +118,7 @@ async function processFile(
 
 export async function processUploadBatch(
   files: File[],
-  userId: number,
+  userId: string,
   source: "upload" | "derived",
   options: { derived: boolean } = { derived: false },
 ): Promise<UploadBatchResult> {

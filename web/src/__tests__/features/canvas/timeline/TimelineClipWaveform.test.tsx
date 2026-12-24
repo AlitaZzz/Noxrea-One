@@ -329,7 +329,7 @@ describe("TimelineClipWaveform", () => {
         <TimelineProxySourceProvider value={proxySources as unknown as TimelineProxySources}>
           <TimelineWaveformSourceProvider value={resolver}>
             <TimelineClipWaveform
-              src="1/aa/a.mp4"
+              src="01900000-0000-7000-8000-000000000001/aa/a.mp4"
               sourceKind="video"
               inPoint={0}
               outPoint={10}
@@ -371,7 +371,7 @@ describe("TimelineClipWaveform", () => {
         <TimelineProxySourceProvider value={proxySources as unknown as TimelineProxySources}>
           <TimelineWaveformSourceProvider value={resolver}>
             <TimelineClipWaveform
-              src="1/aa/a.mp4"
+              src="01900000-0000-7000-8000-000000000001/aa/a.mp4"
               sourceKind="video"
               inPoint={0}
               outPoint={10}

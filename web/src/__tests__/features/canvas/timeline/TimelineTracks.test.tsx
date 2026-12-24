@@ -193,9 +193,9 @@ afterEach(() => {
 
 const activeDragTokens: symbol[] = [];
 
-const VIDEO_SRC = `1/aa/${"1".repeat(64)}`;
-const AUDIO_SRC = `1/ab/${"2".repeat(64)}`;
-const IMAGE_SRC = `1/ac/${"3".repeat(64)}`;
+const VIDEO_SRC = `01900000-0000-7000-8000-000000000001/aa/${"1".repeat(64)}`;
+const AUDIO_SRC = `01900000-0000-7000-8000-000000000001/ab/${"2".repeat(64)}`;
+const IMAGE_SRC = `01900000-0000-7000-8000-000000000001/ac/${"3".repeat(64)}`;
 
 function withSource(duration: number): {
   data: TimelineNodeData;
@@ -1698,7 +1698,7 @@ describe("时间线模型修订：拖动新建轨热区", () => {
     const tailSource = ensureTimelineSource(
       added.data,
       createTimelineSource(
-        `1/ab/${"9".repeat(64)}`,
+        `01900000-0000-7000-8000-000000000001/ab/${"9".repeat(64)}`,
         { kind: "audio", duration: 1, hasAudio: true, channels: 1 },
         "尾声音频",
       ),
@@ -2799,7 +2799,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
 
   it("视频片段浮层在胶片计划缺失时按会话显示尺寸立即排临时逐块计划，不等探针 onLoad", () => {
     // 独立源 key：会话显示尺寸缓存是模块级，避免污染其它用例的 VIDEO_SRC
-    const displaySrc = `1/aa/${"9".repeat(64)}`;
+    const displaySrc = `01900000-0000-7000-8000-000000000001/aa/${"9".repeat(64)}`;
     const ensured = ensureTimelineSource(
       createEmptyTimelineData(),
       createTimelineSource(
@@ -2853,7 +2853,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
 
   it("视频片段浮层在会话显示尺寸缺失时以探针海报固有宽高兜底排临时逐块计划", () => {
     // 独立源 key：不写会话显示尺寸缓存，临时计划只能依赖探针海报固有宽高（10.15.12.3 兜底）
-    const posterSrc = `1/aa/${"7".repeat(64)}`;
+    const posterSrc = `01900000-0000-7000-8000-000000000001/aa/${"7".repeat(64)}`;
     const ensured = ensureTimelineSource(
       createEmptyTimelineData(),
       createTimelineSource(
@@ -2921,7 +2921,7 @@ describe("TimelineTracks 10.11.3 可视轨换位", () => {
   it("视频片段在显示尺寸与海报宽高均缺失时不排临时计划，胶片层保持空", () => {
     // 独立源 key：不写会话显示尺寸缓存，也不触发探针 onLoad：
     // planPosterStrip 收不到源尺寸返回 null，临时计划不渲染（修复前的灰底症状边界）
-    const coldSrc = `1/aa/${"6".repeat(64)}`;
+    const coldSrc = `01900000-0000-7000-8000-000000000001/aa/${"6".repeat(64)}`;
     const ensured = ensureTimelineSource(
       createEmptyTimelineData(),
       createTimelineSource(
@@ -5063,14 +5063,14 @@ describe("TimelineTracks 10.24 同类跨轨拖动", () => {
   it("多选整组跨轨：候选终点按整组最大终点扩展，不只按锚点片段", () => {
     const configured = twoVideoTwoAudioTracks(4);
     const small = createTimelineSource(
-      `1/ad/${"44".repeat(32)}`,
+      `01900000-0000-7000-8000-000000000001/ad/${"44".repeat(32)}`,
       { kind: "video", duration: 4, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "短片段",
     );
     const withSmall = ensureTimelineSource(configured.data, small);
     if (!withSmall.ok) throw new Error("短素材入箱失败");
     const long = createTimelineSource(
-      `1/ae/${"55".repeat(32)}`,
+      `01900000-0000-7000-8000-000000000001/ae/${"55".repeat(32)}`,
       { kind: "video", duration: 8, hasAudio: false, channels: 0, displayWidth: 1920, displayHeight: 1080 },
       "长片段",
     );

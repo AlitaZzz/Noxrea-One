@@ -45,7 +45,7 @@ import { UnauthorizedError } from "@/lib/api/client";
 
 import { PUBLIC_USER } from "./fixtures";
 
-const USER = { id: 1, username: "alice", avatarKey: null, theme: "dark", language: "zh" };
+const USER = { id: "01900000-0000-7000-8000-000000000001", username: "alice", avatarKey: null, theme: "dark", language: "zh" };
 const STORAGE = { usedBytes: 10, quotaBytes: null };
 
 /** 去掉服务端角色字段，模拟未扩展 role 的响应 */

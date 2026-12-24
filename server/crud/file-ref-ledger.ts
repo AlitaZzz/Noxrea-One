@@ -128,7 +128,7 @@ export async function removeSourceFileRefsTx(
 export async function removeSourceFileRefsBatchTx(
   tx: DbTx,
   params: {
-    userId: number;
+    userId: string;
     sourceType: FileRefSourceType;
     sourceIds: string[];
   },

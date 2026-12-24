@@ -35,67 +35,67 @@ describe.skipIf(!databaseTestsEnabled)("removeSourceFileRefsBatchTx（真实 Pos
   it("多来源同 hash 合并递减、缺失聚合行跳过、账本行清空", async () => {
     // hash a：两个来源共 3 个引用，file_objects 行存在 → 递减到 0（归零保留）
     // hash b：来源行存在但 file_objects 缺失 → 跳过不报错
-    await prisma!.fileObject.createMany({ data: [{ userId: 1, hash: "a", refCount: 3, size: 1 }] });
+    await prisma!.fileObject.createMany({ data: [{ userId: "01900000-0000-7000-8000-000000000001", hash: "a", refCount: 3, size: 1 }] });
     await prisma!.fileRef.createMany({ data: [
-      { userId: 1, sourceType: "canvas", sourceId: "p1", hash: "a", count: 2 },
-      { userId: 1, sourceType: "canvas", sourceId: "p2", hash: "a", count: 1 },
-      { userId: 1, sourceType: "canvas", sourceId: "p1", hash: "b", count: 1 },
+      { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas", sourceId: "p1", hash: "a", count: 2 },
+      { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas", sourceId: "p2", hash: "a", count: 1 },
+      { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas", sourceId: "p1", hash: "b", count: 1 },
     ] });
 
     await prisma!.$transaction((tx: Prisma.TransactionClient) =>
-      removeSourceFileRefsBatchTx(tx, { userId: 1, sourceType: "canvas", sourceIds: ["p1", "p2"] }),
+      removeSourceFileRefsBatchTx(tx, { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas", sourceIds: ["p1", "p2"] }),
     );
 
-    expect(await prisma!.fileRef.count({ where: { userId: 1 } })).toBe(0);
-    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: 1, hash: "a" } } }))
+    expect(await prisma!.fileRef.count({ where: { userId: "01900000-0000-7000-8000-000000000001" } })).toBe(0);
+    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000001", hash: "a" } } }))
       .toMatchObject({ refCount: 0 });
-    expect(await prisma!.fileObject.count({ where: { userId: 1, refCount: { lt: 0 } } })).toBe(0);
+    expect(await prisma!.fileObject.count({ where: { userId: "01900000-0000-7000-8000-000000000001", refCount: { lt: 0 } } })).toBe(0);
   });
 
   it("空来源列表无操作", async () => {
     await prisma!.$transaction((tx: Prisma.TransactionClient) =>
-      removeSourceFileRefsBatchTx(tx, { userId: 1, sourceType: "canvas", sourceIds: [] }),
+      removeSourceFileRefsBatchTx(tx, { userId: "01900000-0000-7000-8000-000000000001", sourceType: "canvas", sourceIds: [] }),
     );
-    expect(await prisma!.fileRef.count({ where: { userId: 1 } })).toBe(0);
+    expect(await prisma!.fileRef.count({ where: { userId: "01900000-0000-7000-8000-000000000001" } })).toBe(0);
   });
 
   it("跨分片的同一 hash 按片累加递减", async () => {
     // 5001 个来源各引用同一 hash：落在两个分片（5000 + 1），聚合递减必须累加而非覆盖
     const total = 5001;
-    await prisma!.fileObject.create({ data: { userId: 2, hash: "shared", refCount: total, size: 1 } });
+    await prisma!.fileObject.create({ data: { userId: "01900000-0000-7000-8000-000000000002", hash: "shared", refCount: total, size: 1 } });
     await prisma!.fileRef.createMany({
       data: Array.from({ length: total }, (_, i) => ({
-        userId: 2, sourceType: "asset_item", sourceId: String(i + 1), hash: "shared",
+        userId: "01900000-0000-7000-8000-000000000002", sourceType: "asset_item", sourceId: String(i + 1), hash: "shared",
       })),
     });
 
     await prisma!.$transaction((tx: Prisma.TransactionClient) =>
       removeSourceFileRefsBatchTx(tx, {
-        userId: 2,
+        userId: "01900000-0000-7000-8000-000000000002",
         sourceType: "asset_item",
         sourceIds: Array.from({ length: total }, (_, i) => String(i + 1)),
       }),
     );
 
-    expect(await prisma!.fileRef.count({ where: { userId: 2 } })).toBe(0);
-    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: 2, hash: "shared" } } }))
+    expect(await prisma!.fileRef.count({ where: { userId: "01900000-0000-7000-8000-000000000002" } })).toBe(0);
+    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000002", hash: "shared" } } }))
       .toMatchObject({ refCount: 0 });
   });
 
   it("sourceIds 含跨分片的重复 id 时只递减一次，不产生负计数", async () => {
-    await prisma!.fileObject.create({ data: { userId: 5, hash: "dup", refCount: 1, size: 1 } });
+    await prisma!.fileObject.create({ data: { userId: "01900000-0000-7000-8000-000000000005", hash: "dup", refCount: 1, size: 1 } });
     await prisma!.fileRef.create({
-      data: { userId: 5, sourceType: "asset_item", sourceId: "dup-src", hash: "dup", count: 1 },
+      data: { userId: "01900000-0000-7000-8000-000000000005", sourceType: "asset_item", sourceId: "dup-src", hash: "dup", count: 1 },
     });
     // "dup-src" 出现在第一片与第二片（5000 个填充 id 把它挤到分片边界之后）
     const sourceIds = ["dup-src", ...Array.from({ length: 5000 }, (_, i) => `filler-${i}`), "dup-src"];
 
     await prisma!.$transaction((tx: Prisma.TransactionClient) =>
-      removeSourceFileRefsBatchTx(tx, { userId: 5, sourceType: "asset_item", sourceIds }),
+      removeSourceFileRefsBatchTx(tx, { userId: "01900000-0000-7000-8000-000000000005", sourceType: "asset_item", sourceIds }),
     );
 
-    expect(await prisma!.fileRef.count({ where: { userId: 5 } })).toBe(0);
-    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: 5, hash: "dup" } } }))
+    expect(await prisma!.fileRef.count({ where: { userId: "01900000-0000-7000-8000-000000000005" } })).toBe(0);
+    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000005", hash: "dup" } } }))
       .toMatchObject({ refCount: 0 });
   });
 
@@ -107,11 +107,11 @@ describe.skipIf(!databaseTestsEnabled)("removeSourceFileRefsBatchTx（真实 Pos
         return { hash };
       });
       await prisma!.fileObject.createMany({
-        data: pairs.map((p) => ({ userId: 1, hash: p.hash, refCount: 1, size: 1 })),
+        data: pairs.map((p) => ({ userId: "01900000-0000-7000-8000-000000000001", hash: p.hash, refCount: 1, size: 1 })),
       });
       await prisma!.fileRef.createMany({
         data: pairs.map((p, i) => ({
-          userId: 1, sourceType: "asset_item",
+          userId: "01900000-0000-7000-8000-000000000001", sourceType: "asset_item",
           sourceId: String(offset + i + 1), hash: p.hash,
         })),
       });
@@ -120,12 +120,12 @@ describe.skipIf(!databaseTestsEnabled)("removeSourceFileRefsBatchTx（真实 Pos
 
     // 完成本身即断言：事务用 Prisma 默认 5s 预算，超时会抛 P2028 使本用例失败
     await prisma!.$transaction((tx: Prisma.TransactionClient) =>
-      removeSourceFileRefsBatchTx(tx, { userId: 1, sourceType: "asset_item", sourceIds }),
+      removeSourceFileRefsBatchTx(tx, { userId: "01900000-0000-7000-8000-000000000001", sourceType: "asset_item", sourceIds }),
     );
 
-    expect(await prisma!.fileRef.count({ where: { userId: 1, sourceType: "asset_item" } })).toBe(0);
-    expect(await prisma!.fileObject.count({ where: { userId: 1, refCount: { not: 0 } } })).toBe(0);
-    expect(await prisma!.fileObject.count({ where: { userId: 1, refCount: { lt: 0 } } })).toBe(0);
+    expect(await prisma!.fileRef.count({ where: { userId: "01900000-0000-7000-8000-000000000001", sourceType: "asset_item" } })).toBe(0);
+    expect(await prisma!.fileObject.count({ where: { userId: "01900000-0000-7000-8000-000000000001", refCount: { not: 0 } } })).toBe(0);
+    expect(await prisma!.fileObject.count({ where: { userId: "01900000-0000-7000-8000-000000000001", refCount: { lt: 0 } } })).toBe(0);
   // 数据准备本身约 20s；单 worker 全量运行叠加其他用例后 30s 上限会被环境抖动击穿。
   // 测试库连接统一带 90s 服务端 statement_timeout（helpers/test-database.ts）：
   // 即使本用例超时，PostgreSQL 也会取消在途语句并释放锁，不再连锁卡死后续文件。
@@ -135,39 +135,39 @@ describe.skipIf(!databaseTestsEnabled)("removeSourceFileRefsBatchTx（真实 Pos
 describe.skipIf(!databaseTestsEnabled)("removeSourceFileRefsTx（真实 PostgreSQL 库，单来源委托批量实现）", () => {
   it("按行数量递减聚合并清空该来源账本，其他来源与其他类型不受影响", async () => {
     await prisma!.fileObject.createMany({ data: [
-      { userId: 3, hash: "a", refCount: 4, size: 1 },
-      { userId: 3, hash: "b", refCount: 1, size: 1 },
+      { userId: "01900000-0000-7000-8000-000000000003", hash: "a", refCount: 4, size: 1 },
+      { userId: "01900000-0000-7000-8000-000000000003", hash: "b", refCount: 1, size: 1 },
     ] });
     await prisma!.fileRef.createMany({ data: [
-      { userId: 3, sourceType: "canvas", sourceId: "p1", hash: "a", count: 2 },
-      { userId: 3, sourceType: "canvas", sourceId: "p1", hash: "b", count: 1 },
-      { userId: 3, sourceType: "canvas", sourceId: "p2", hash: "a", count: 1 },
-      { userId: 3, sourceType: "canvas_cover", sourceId: "p1", hash: "a", count: 1 },
+      { userId: "01900000-0000-7000-8000-000000000003", sourceType: "canvas", sourceId: "p1", hash: "a", count: 2 },
+      { userId: "01900000-0000-7000-8000-000000000003", sourceType: "canvas", sourceId: "p1", hash: "b", count: 1 },
+      { userId: "01900000-0000-7000-8000-000000000003", sourceType: "canvas", sourceId: "p2", hash: "a", count: 1 },
+      { userId: "01900000-0000-7000-8000-000000000003", sourceType: "canvas_cover", sourceId: "p1", hash: "a", count: 1 },
     ] });
 
     await prisma!.$transaction((tx: Prisma.TransactionClient) =>
-      removeSourceFileRefsTx(tx, { userId: 3, sourceType: "canvas", sourceId: "p1" }),
+      removeSourceFileRefsTx(tx, { userId: "01900000-0000-7000-8000-000000000003", sourceType: "canvas", sourceId: "p1" }),
     );
 
-    const remaining = await prisma!.fileRef.findMany({ where: { userId: 3 }, orderBy: [{ sourceType: "asc" }, { sourceId: "asc" }] });
+    const remaining = await prisma!.fileRef.findMany({ where: { userId: "01900000-0000-7000-8000-000000000003" }, orderBy: [{ sourceType: "asc" }, { sourceId: "asc" }] });
     expect(remaining.map((r) => `${r.sourceType}:${r.sourceId}:${r.hash}`)).toEqual([
       "canvas:p2:a",
       "canvas_cover:p1:a",
     ]);
-    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: 3, hash: "a" } } }))
+    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000003", hash: "a" } } }))
       .toMatchObject({ refCount: 2 });
-    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: 3, hash: "b" } } }))
+    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000003", hash: "b" } } }))
       .toMatchObject({ refCount: 0 });
   });
 
   it("空来源（无账本行）无操作", async () => {
-    await prisma!.fileObject.create({ data: { userId: 4, hash: "x", refCount: 1, size: 1 } });
+    await prisma!.fileObject.create({ data: { userId: "01900000-0000-7000-8000-000000000004", hash: "x", refCount: 1, size: 1 } });
 
     await prisma!.$transaction((tx: Prisma.TransactionClient) =>
-      removeSourceFileRefsTx(tx, { userId: 4, sourceType: "canvas", sourceId: "none" }),
+      removeSourceFileRefsTx(tx, { userId: "01900000-0000-7000-8000-000000000004", sourceType: "canvas", sourceId: "none" }),
     );
 
-    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: 4, hash: "x" } } }))
+    expect(await prisma!.fileObject.findUnique({ where: { userId_hash: { userId: "01900000-0000-7000-8000-000000000004", hash: "x" } } }))
       .toMatchObject({ refCount: 1 });
   });
 });

@@ -19,7 +19,7 @@ import {
 } from "@leosa/shared/url";
 
 const HASH_A = "a".repeat(64);
-const key = (hash: string, ext = ".png") => `1/${hash.slice(0, 2)}/${hash}${ext}`;
+const key = (hash: string, ext = ".png") => `01900000-0000-7000-8000-000000000001/${hash.slice(0, 2)}/${hash}${ext}`;
 
 describe("isStorageKey / hashFromStorageKey（key 严格形态）", () => {
   it("合法 key 判定为 true，并提取末段扩展名前的 64 位 hash", () => {
@@ -31,12 +31,12 @@ describe("isStorageKey / hashFromStorageKey（key 严格形态）", () => {
   });
 
   it("旧托管 URL 形态、伪造段与非法值一律拒绝", () => {
-    expect(isStorageKey(`/api/files/1/aa/${HASH_A}.png`)).toBe(false);
-    expect(isStorageKey(`1/zz/${HASH_A}.png`)).toBe(false);
-    expect(isStorageKey(`1/aa/${"g".repeat(64)}.png`)).toBe(false);
-    expect(hashFromStorageKey(`/api/files/1/aa/${HASH_A}.png`)).toBeNull();
-    expect(hashFromStorageKey(`1/zz/${HASH_A}.png`)).toBeNull();
-    expect(hashFromStorageKey(`1/aa/${"g".repeat(64)}.png`)).toBeNull();
+    expect(isStorageKey(`/api/files/01900000-0000-7000-8000-000000000001/aa/${HASH_A}.png`)).toBe(false);
+    expect(isStorageKey(`01900000-0000-7000-8000-000000000001/zz/${HASH_A}.png`)).toBe(false);
+    expect(isStorageKey(`01900000-0000-7000-8000-000000000001/aa/${"g".repeat(64)}.png`)).toBe(false);
+    expect(hashFromStorageKey(`/api/files/01900000-0000-7000-8000-000000000001/aa/${HASH_A}.png`)).toBeNull();
+    expect(hashFromStorageKey(`01900000-0000-7000-8000-000000000001/zz/${HASH_A}.png`)).toBeNull();
+    expect(hashFromStorageKey(`01900000-0000-7000-8000-000000000001/aa/${"g".repeat(64)}.png`)).toBeNull();
     expect(hashFromStorageKey("https://example.com/a.png")).toBeNull();
   });
 });
@@ -68,7 +68,7 @@ describe("isFileRefValue（入库值域：key 或外部 http(s) URL）", () => {
     expect(isFileRefValue("data:image/png;base64,AAAA")).toBe(false);
     expect(isFileRefValue("blob:https://example.com/uuid")).toBe(false);
     expect(isFileRefValue("/uploads/a.png")).toBe(false);
-    expect(isFileRefValue(`/api/files/1/aa/${HASH_A}.png`)).toBe(false);
+    expect(isFileRefValue(`/api/files/01900000-0000-7000-8000-000000000001/aa/${HASH_A}.png`)).toBe(false);
     expect(isFileRefValue("")).toBe(false);
   });
 
@@ -85,8 +85,8 @@ describe("整键与 stem 模式一致性（hash 对片段单源派生，防双�
 
   it("内容键整键与 stem 形态互相归一，hash 提取与 stem 捕获组一致", () => {
     for (const ext of ["", ".png", ".abcdefghi"]) {
-      const full = `7/${H.slice(0, 2)}/${H}${ext}`;
-      const stem = `7/${H.slice(0, 2)}/${H}`;
+      const full = `01900000-0000-7000-8000-000000000007/${H.slice(0, 2)}/${H}${ext}`;
+      const stem = `01900000-0000-7000-8000-000000000007/${H.slice(0, 2)}/${H}`;
       expect(isStorageKey(full)).toBe(true);
       expect(STORAGE_KEY_STEM_PATTERN.test(storageKeyStem(full))).toBe(true);
       // stem 捕获组（userId, hash2, hash）与 hashFromStorageKey 同源一致
@@ -97,11 +97,11 @@ describe("整键与 stem 模式一致性（hash 对片段单源派生，防双�
 
   it("非法段在整键与 stem 两种形态下同样拒绝", () => {
     for (const bad of [
-      `7/zz/${H}.png`, // hash[:2] 非 hex
-      `7/aa/${"g".repeat(64)}`, // hash 段非 hex
-      `7/aa/${H.slice(1)}`, // hash 不足 64 位
-      "staging/7/123e4567-e89b-12d3-a456-426614174000", // staging 不是内容键
-      `_cache/v2/320/7/aa/${H}.webp`, // 派生 key 不是内容键
+      `01900000-0000-7000-8000-000000000007/zz/${H}.png`, // hash[:2] 非 hex
+      `01900000-0000-7000-8000-000000000007/aa/${"g".repeat(64)}`, // hash 段非 hex
+      `01900000-0000-7000-8000-000000000007/aa/${H.slice(1)}`, // hash 不足 64 位
+      "staging/01900000-0000-7000-8000-000000000007/123e4567-e89b-12d3-a456-426614174000", // staging 不是内容键
+      `_cache/v2/320/01900000-0000-7000-8000-000000000007/aa/${H}.webp`, // 派生 key 不是内容键
     ]) {
       expect(isStorageKey(bad), bad).toBe(false);
       expect(STORAGE_KEY_STEM_PATTERN.test(storageKeyStem(bad)), bad).toBe(false);

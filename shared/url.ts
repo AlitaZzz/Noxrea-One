@@ -1,3 +1,5 @@
+import { UUID_PATTERN_SOURCE } from "./uuid";
+
 /** 前后端共同使用的托管文件 URL 前缀。 */
 export const MANAGED_FILE_PATH = "/api/files/";
 
@@ -47,13 +49,13 @@ const STORAGE_KEY_HASH_PAIR = "([0-9a-f]{2})/([0-9a-f]{64})";
 
 /**
  * 存储 key 的严格形态：`{userId}/{hash[:2]}/{hash}{ext}`。
- * userId 为十进制数字，hash 为 64 位十六进制 SHA256，扩展名可有可无（含前导点）。
+ * userId 为规范小写 UUID，hash 为 64 位十六进制 SHA256，扩展名可有可无（含前导点）。
  * 这是托管文件在数据库与画布数据中的唯一持久化形态；`/api/files/` URL 一律为
  * 派生物（DTO 与前端渲染时由 buildManagedFileUrl 构造），不得入库。
  * 捕获组供 hashFromStorageKey 提取 hash，key 段结构知识单点于此。
  */
 export const STORAGE_KEY_PATTERN = new RegExp(
-  `^(?:\\d+)/${STORAGE_KEY_HASH_PAIR}(?:\\.[A-Za-z0-9]+)?$`,
+  `^(?:${UUID_PATTERN_SOURCE})/${STORAGE_KEY_HASH_PAIR}(?:\\.[A-Za-z0-9]+)?$`,
 );
 
 /**
@@ -65,10 +67,12 @@ export function storageKeyStem(key: string): string {
 }
 
 /**
- * 存储 key 的 stem 形态（内容键去掉扩展名，捕获组 1 = 属主 userId）：
+ * 存储 key 的 stem 形态（内容键去掉扩展名，捕获组 1 = 属主 UUID，组 2 = hash 前两位，组 3 = hash）：
  * 派生 key 内嵌源键与归属解析共用；内容键整键经 storageKeyStem 归一后同判。
  */
-export const STORAGE_KEY_STEM_PATTERN = new RegExp(`^(\\d+)/${STORAGE_KEY_HASH_PAIR}$`);
+export const STORAGE_KEY_STEM_PATTERN = new RegExp(
+  `^(${UUID_PATTERN_SOURCE})/${STORAGE_KEY_HASH_PAIR}$`,
+);
 
 /** 判断值是否为存储 key 严格形态（外部 URL、data: URL、blob: URL 均不匹配）。 */
 export function isStorageKey(value: unknown): value is string {

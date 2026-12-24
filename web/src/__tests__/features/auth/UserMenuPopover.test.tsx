@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
 }));
 vi.mock("@/entities/user", () => ({
-  useCurrentUser: () => ({ id: 1, username: "admin", avatarKey: null }),
+  useCurrentUser: () => ({ id: "01900000-0000-7000-8000-000000000001", username: "admin", avatarKey: null }),
   useUserRole: () => "admin",
 }));
 

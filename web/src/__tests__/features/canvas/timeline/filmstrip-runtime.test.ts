@@ -122,8 +122,8 @@ import {
   type FilmstripSubscriberSpec,
 } from "@/features/canvas/timeline/editor/filmstrip-runtime";
 
-const SRC = `1/aa/${"a".repeat(64)}`;
-const SRC_B = `1/ab/${"b".repeat(64)}`;
+const SRC = `01900000-0000-7000-8000-000000000001/aa/${"a".repeat(64)}`;
+const SRC_B = `01900000-0000-7000-8000-000000000001/ab/${"b".repeat(64)}`;
 
 function output(overrides: Partial<FilmstripSubscriberSpec> = {}) {
   const tiles = new Map<number, string>();

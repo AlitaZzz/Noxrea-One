@@ -81,7 +81,7 @@ describe("文本时间线导出计划", () => {
       ...withText,
       sources: [{
         id: "s-1",
-        src: `1/aa/${"1".repeat(64)}`,
+        src: `01900000-0000-7000-8000-000000000001/aa/${"1".repeat(64)}`,
         label: "视频",
         kind: "video",
         duration: 10,

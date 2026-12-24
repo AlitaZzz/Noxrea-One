@@ -38,8 +38,8 @@ beforeEach(() => {
 describe("sweepStaleDerivedObjects", () => {
   it("逐根枚举（根清单同源 DERIVED_ROOT_PREFIXES），超龄条目回收", async () => {
     mocks.list.mockImplementation(async (prefix: string) => {
-      if (prefix === "_cache/") return [{ key: "_cache/v2/64/3/ab/h.webp", size: 1, lastModifiedMs: oldMs() }];
-      if (prefix === "_posters/") return [{ key: "_posters/v1/3/ab/h.webp", size: 1, lastModifiedMs: oldMs() }];
+      if (prefix === "_cache/") return [{ key: "_cache/v2/64/01900000-0000-7000-8000-000000000003/ab/h.webp", size: 1, lastModifiedMs: oldMs() }];
+      if (prefix === "_posters/") return [{ key: "_posters/v1/01900000-0000-7000-8000-000000000003/ab/h.webp", size: 1, lastModifiedMs: oldMs() }];
       return [];
     });
 
@@ -58,15 +58,15 @@ describe("sweepStaleDerivedObjects", () => {
     mocks.list.mockImplementation(async (prefix: string) =>
       prefix === "_posters/"
         ? [
-            { key: "_posters/v1/3/ab/old-master.webp", size: 1, lastModifiedMs: oldMs() },
-            { key: "_posters/v2/3/ab/current.webp", size: 1, lastModifiedMs: FRESH_MS },
+            { key: "_posters/v1/01900000-0000-7000-8000-000000000003/ab/old-master.webp", size: 1, lastModifiedMs: oldMs() },
+            { key: "_posters/v2/01900000-0000-7000-8000-000000000003/ab/current.webp", size: 1, lastModifiedMs: FRESH_MS },
           ]
         : [],
     );
 
     await expect(sweepStaleDerivedObjects()).resolves.toBe(1);
     expect(mocks.del).toHaveBeenCalledTimes(1);
-    expect(mocks.del).toHaveBeenCalledWith("_posters/v1/3/ab/old-master.webp");
+    expect(mocks.del).toHaveBeenCalledWith("_posters/v1/01900000-0000-7000-8000-000000000003/ab/old-master.webp");
   });
 
   it("判龄口径：未到期与 lastModifiedMs 缺失（0）视为未到期，不删", async () => {

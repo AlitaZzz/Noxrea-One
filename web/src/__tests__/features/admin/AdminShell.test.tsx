@@ -42,7 +42,7 @@ vi.mock("next/link", () => ({
 vi.mock("@/entities/user", () => ({
   savePreference: mocks.savePreference,
   logout: mocks.logout,
-  useCurrentUser: () => ({ id: 1, username: "admin", avatarKey: null, theme: "dark", language: "zh" }),
+  useCurrentUser: () => ({ id: "01900000-0000-7000-8000-000000000001", username: "admin", avatarKey: null, theme: "dark", language: "zh" }),
 }));
 
 import { AdminShell } from "@/features/admin/components/AdminShell";

@@ -5,6 +5,7 @@
  * 存储用量、能力分布排序、需要关注项（近 24h 失败与 topErrorCode、失败产物、GC 试运行）、
  * 就绪摘要映射与最近 5 条任务。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -52,7 +53,7 @@ async function seedUser(input: {
   createdAt?: Date;
 }) {
   return prisma.user.create({
-    data: {
+    data: { id: newUuidV7(),
       username: input.username,
       hashedPassword: "h",
       role: input.role ?? "user",
@@ -64,7 +65,7 @@ async function seedUser(input: {
 
 async function seedTask(input: {
   id: string;
-  userId: number;
+  userId: string;
   type: string;
   status: string;
   errorCode?: string | null;
@@ -83,19 +84,19 @@ async function seedTask(input: {
   });
 }
 
-async function seedFile(userId: number, hashChar: string, size: number) {
+async function seedFile(userId: string, hashChar: string, size: number) {
   return prisma.fileObject.create({
     data: { userId, hash: hashChar.repeat(64), size: BigInt(size) },
   });
 }
 
 let renditionSeq = 0;
-async function seedRendition(userId: number, status: string) {
+async function seedRendition(userId: string, status: string) {
   const n = renditionSeq++;
   return prisma.mediaRendition.create({
     data: {
       userId,
-      sourceKey: `${userId}/00/${String(n).padStart(64, "a")}.mp4`,
+      sourceKey: `${userId}/01900000-0000-7000-8000-000000000000/${String(n).padStart(64, "a")}.mp4`,
       kind: "proxy",
       profileId: "proxy-default",
       recipeParams: "{}",
@@ -325,7 +326,7 @@ describe.skipIf(!databaseTestsEnabled)("getAdminOverview（真实 PostgreSQL 库
       username: "alice",
     });
     // 未进入最近任务的用户不影响聚合
-    expect(u3.id).toBeGreaterThan(0);
+    expect(typeof u3.id).toBe("string");
   });
 
   it("空库 30 天窗口：趋势全零补满、成功率 null、健康 ready 映射", async () => {

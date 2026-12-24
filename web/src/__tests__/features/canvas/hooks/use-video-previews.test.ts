@@ -30,8 +30,8 @@ import { useVideoPreviews } from "@/features/canvas/hooks/use-video-previews";
 
 const KEY = makeStorageKey("preview", ".mp4");
 const NEXT_KEY = makeStorageKey("preview-2", ".mp4");
-const PROXY_LOGICAL = "/api/files/_renditions/proxy/1/ab/x_a1b2c3d4e5f60718.mp4";
-const SPRITE_LOGICAL = "/api/files/_renditions/sprite/1/ab/x_ffeeddccbbaa9988.webp";
+const PROXY_LOGICAL = "/api/files/_renditions/proxy/01900000-0000-7000-8000-000000000001/ab/x_a1b2c3d4e5f60718.mp4";
+const SPRITE_LOGICAL = "/api/files/_renditions/sprite/01900000-0000-7000-8000-000000000001/ab/x_ffeeddccbbaa9988.webp";
 const SIGNED = "https://bucket.example/_renditions/proxy/x.mp4?X-Amz-Signature=abc";
 
 const PENDING = { status: "pending", retry_after_ms: 1500 } as const;

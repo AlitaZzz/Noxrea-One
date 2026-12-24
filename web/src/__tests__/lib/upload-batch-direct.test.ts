@@ -38,11 +38,11 @@ const FILE = new File(["hello"], "a.png", { type: "image/png" });
 const HASH = createHash("sha256").update("hello").digest("hex");
 const TICKET = {
   duplicate: false,
-  staging_key: "staging/3/11111111-2222-3333-4444-555555555555",
+  staging_key: "staging/01900000-0000-7000-8000-000000000003/11111111-2222-3333-4444-555555555555",
   upload_url: "https://s3.example/put",
   content_type: "image/png",
 };
-const COMPLETE = { file: { url: "https://s3.example/file", key: "3/ab/x.png", width: 10, height: 20 } };
+const COMPLETE = { file: { url: "https://s3.example/file", key: "01900000-0000-7000-8000-000000000003/ab/x.png", width: 10, height: 20 } };
 
 const apiError = (status: number, error?: string) =>
   new ApiError(status, "failed", error ? { error, ctx: {} } : null);

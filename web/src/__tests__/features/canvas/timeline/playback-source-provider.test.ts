@@ -10,7 +10,7 @@ import type {
 } from "@/features/canvas/timeline/source/proxy-media-cache";
 
 const proxy: ProxyMediaDescriptor = {
-  url: "http://localhost:3000/api/files/_renditions/proxy/1/aa/proxy_f7.mp4",
+  url: "http://localhost:3000/api/files/_renditions/proxy/01900000-0000-7000-8000-000000000001/aa/proxy_f7.mp4",
   duration: 10,
   width: 960,
   height: 540,

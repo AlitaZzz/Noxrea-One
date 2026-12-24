@@ -49,7 +49,7 @@ import { GenerationFailureError } from "@server/services/tasks/failure";
 import { StorageTraversalError } from "@server/services/storage/backend";
 import { resetTestSettings } from "../../helpers/settings";
 
-const KEY = `3/ab/${"a".repeat(64)}.png`;
+const KEY = `01900000-0000-7000-8000-000000000003/ab/${"a".repeat(64)}.png`;
 const CONTENT = "png-bytes";
 
 let fixtureFile = "";

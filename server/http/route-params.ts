@@ -5,11 +5,18 @@
  */
 import type { Context } from "hono";
 import { PG_INT_MAX, parsePositivePgIntText } from "@leosa/shared/integer";
+import { isUuid } from "@leosa/shared/uuid";
 
 export { PG_INT_MAX };
 
 /** 解析十进制正整数（含 PostgreSQL integer 上限），非法返回 null。 */
 export const parsePositiveInt = parsePositivePgIntText;
+
+/** 解析路径参数中的规范 UUID；非法返回 null。 */
+export function parseUuidParam(c: Context): string | null {
+  const raw = c.req.param("id")?.trim() ?? "";
+  return isUuid(raw) ? raw : null;
+}
 
 /**
  * 路径参数中的实体 id：非空且不超过给定最大长度，实际值是否存在由服务层查找决定。

@@ -184,7 +184,7 @@ describe("stat", () => {
 
 describe("delete", () => {
   const hash = "a".repeat(64);
-  const key = `3/ab/${hash}.png`;
+  const key = `01900000-0000-7000-8000-000000000003/ab/${hash}.png`;
 
   it("删除主对象并联动 _cache/_posters 派生：精准 shard list + 版本发现，零全前缀扫描（规则 1/2）", async () => {
     mocks.send.mockImplementation((cmd: {
@@ -197,8 +197,8 @@ describe("delete", () => {
         return Promise.resolve({ CommonPrefixes: [{ Prefix: "app/_posters/v1/" }] });
       }
       const contents: Record<string, Array<{ Key: string }>> = {
-        [`app/_cache/v2/64/3/ab/`]: [{ Key: `app/_cache/v2/64/3/ab/${hash}.webp` }],
-        [`app/_posters/v1/3/ab/`]: [{ Key: `app/_posters/v1/3/ab/${hash}.webp` }],
+        [`app/_cache/v2/64/01900000-0000-7000-8000-000000000003/ab/`]: [{ Key: `app/_cache/v2/64/01900000-0000-7000-8000-000000000003/ab/${hash}.webp` }],
+        [`app/_posters/v1/01900000-0000-7000-8000-000000000003/ab/`]: [{ Key: `app/_posters/v1/01900000-0000-7000-8000-000000000003/ab/${hash}.webp` }],
       };
       return Promise.resolve({ Contents: contents[cmd.input.Prefix ?? ""] ?? [] });
     });
@@ -207,8 +207,8 @@ describe("delete", () => {
 
     expect(sentCommands().filter(([kind]) => kind === "delete").map(([, input]) => input.Key)).toEqual([
       `app/${key}`,
-      `app/_cache/v2/64/3/ab/${hash}.webp`,
-      `app/_posters/v1/3/ab/${hash}.webp`,
+      `app/_cache/v2/64/01900000-0000-7000-8000-000000000003/ab/${hash}.webp`,
+      `app/_posters/v1/01900000-0000-7000-8000-000000000003/ab/${hash}.webp`,
     ]);
     const listInputs = sentCommands()
       .filter(([kind]) => kind === "list")
@@ -230,7 +230,7 @@ describe("delete", () => {
   });
 
   it("非内容 key（staging）无派生半边：只删对象，不枚举派生（清扫流量护栏，规则 3）", async () => {
-    await backend.delete("staging/3/uuid");
+    await backend.delete("staging/01900000-0000-7000-8000-000000000003/uuid");
     expect(sentCommands().map(([kind]) => kind)).toEqual(["delete"]);
   });
 });
@@ -366,11 +366,11 @@ describe("presign", () => {
 
   it("presignPut：expiresIn = ttl，透传 ContentType 与签名绑定的 ContentLength", async () => {
     mocks.getSignedUrl.mockResolvedValue("https://signed.example/put");
-    const url = await backend.presignPut("staging/3/uuid", { contentType: "image/png", contentLength: 123 });
+    const url = await backend.presignPut("staging/01900000-0000-7000-8000-000000000003/uuid", { contentType: "image/png", contentLength: 123 });
     expect(url).toBe("https://signed.example/put");
     const [, cmd, opts] = mocks.getSignedUrl.mock.calls[0];
     expect(cmd.input).toMatchObject({
-      Key: "app/staging/3/uuid",
+      Key: "app/staging/01900000-0000-7000-8000-000000000003/uuid",
       ContentType: "image/png",
       ContentLength: 123,
     });
@@ -709,9 +709,9 @@ describe("前缀归一化与映射", () => {
   it("首尾斜杠不产生错位 key：映射与构造共用 normalizeS3Prefix 单一实现", () => {
     expect(normalizeS3Prefix("/leosa/")).toBe("leosa");
     expect(normalizeS3Prefix("")).toBe("");
-    expect(applyS3Prefix("/leosa/", "3/ab/abc.png")).toBe("leosa/3/ab/abc.png");
-    expect(applyS3Prefix("leosa", "3/ab/abc.png")).toBe("leosa/3/ab/abc.png");
-    expect(applyS3Prefix("", "3/ab/abc.png")).toBe("3/ab/abc.png");
+    expect(applyS3Prefix("/leosa/", "01900000-0000-7000-8000-000000000003/ab/abc.png")).toBe("leosa/01900000-0000-7000-8000-000000000003/ab/abc.png");
+    expect(applyS3Prefix("leosa", "01900000-0000-7000-8000-000000000003/ab/abc.png")).toBe("leosa/01900000-0000-7000-8000-000000000003/ab/abc.png");
+    expect(applyS3Prefix("", "01900000-0000-7000-8000-000000000003/ab/abc.png")).toBe("01900000-0000-7000-8000-000000000003/ab/abc.png");
   });
 });
 

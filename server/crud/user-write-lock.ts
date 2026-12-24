@@ -34,7 +34,7 @@
 import { createKeyedGate } from "@server/core/keyed-gate";
 import { withTransaction, type DbTx } from "@server/core/database/transaction";
 
-const userWriteGate = createKeyedGate<number>();
+const userWriteGate = createKeyedGate<string>();
 
 /**
  * 获取当前用户的写事务锁，直到事务结束。
@@ -43,7 +43,7 @@ const userWriteGate = createKeyedGate<number>();
  * 测试库与生产库互相阻塞（与 server/crud/user.ts 的首用户注册锁同一口径）。
  * 子查询把 void 返回值包成可反序列化的 int：Prisma 无法反序列化 void 列。
  */
-export async function lockUserWriteTx(tx: DbTx, userId: number): Promise<void> {
+export async function lockUserWriteTx(tx: DbTx, userId: string): Promise<void> {
   // userId 以字符串参数参与拼接：text || text 不依赖参数类型推断。
   await tx.$queryRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('leosa:user-write:' || current_database() || ':' || ${String(userId)}, 0))) AS user_write_lock`;
 }
@@ -52,7 +52,7 @@ export async function lockUserWriteTx(tx: DbTx, userId: number): Promise<void> {
  * 用户写事务的唯一入口：先在本进程闸门内排队（不占连接），再开启事务并为该
  * 用户获取数据库写锁。所有会写资产/目录/账本的业务事务都必须经此进入。
  */
-export function withUserWriteTx<T>(userId: number, fn: (tx: DbTx) => Promise<T>): Promise<T> {
+export function withUserWriteTx<T>(userId: string, fn: (tx: DbTx) => Promise<T>): Promise<T> {
   return userWriteGate.run(userId, () =>
     withTransaction(async (tx) => {
       await lockUserWriteTx(tx, userId);

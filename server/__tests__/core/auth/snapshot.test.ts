@@ -30,7 +30,8 @@ import {
 } from "@server/core/auth/snapshot";
 import { metrics } from "@server/core/metrics";
 
-const SNAPSHOT_KEY = "leosa:auth:snap:7";
+const USER_ID = "01900000-0000-7000-8000-000000000007";
+const SNAPSHOT_KEY = `leosa:auth:snap:${USER_ID}`;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -44,14 +45,14 @@ describe("readAuthSnapshot", () => {
   it("命中快照时不再查询数据库", async () => {
     mocks.get.mockResolvedValue(JSON.stringify({ tokenVersion: 3, isActive: true }));
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 3, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 3, isActive: true });
     expect(mocks.findUnique).not.toHaveBeenCalled();
   });
 
   it("未命中时回源数据库并以 NX + TTL 回填", async () => {
     mocks.findUnique.mockResolvedValue({ isActive: true, tokenVersion: 2 });
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 2, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 2, isActive: true });
     expect(mocks.findUnique).toHaveBeenCalledTimes(1);
     expect(mocks.set).toHaveBeenCalledWith(
       SNAPSHOT_KEY,
@@ -70,14 +71,14 @@ describe("readAuthSnapshot", () => {
       JSON.stringify({ tokenVersion: 3, isActive: false }),
     );
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 3, isActive: false });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 3, isActive: false });
   });
 
   it("快照形态非法时按未命中处理并回源覆盖", async () => {
     mocks.get.mockResolvedValue("not-json");
     mocks.findUnique.mockResolvedValue({ isActive: true, tokenVersion: 5 });
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 5, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 5, isActive: true });
     expect(mocks.findUnique).toHaveBeenCalledTimes(1);
   });
 
@@ -88,7 +89,7 @@ describe("readAuthSnapshot", () => {
     mocks.get.mockResolvedValueOnce("not-json"); // NX 后回读：仍是脏值
     mocks.findUnique.mockResolvedValue({ isActive: true, tokenVersion: 5 });
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 5, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 5, isActive: true });
     // 只有那一次 NX，没有任何覆盖写
     expect(mocks.set).toHaveBeenCalledTimes(1);
     expect(mocks.set).toHaveBeenCalledWith(
@@ -100,7 +101,7 @@ describe("readAuthSnapshot", () => {
     );
 
     // 脏值仍在键内：下一次请求照常回源（代价有界，脏值被写路径或 TTL 清掉后恢复命中）
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 5, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 5, isActive: true });
     expect(mocks.findUnique).toHaveBeenCalledTimes(2);
   });
 
@@ -110,7 +111,7 @@ describe("readAuthSnapshot", () => {
     mocks.set.mockResolvedValueOnce(null); // NX 失败：键当时存在
     mocks.get.mockResolvedValue(null); // 回读：键已被写路径删除 / 已到期
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 2, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 2, isActive: true });
     // 本次请求用查库结果（鉴权正确），但绝不写回：只保留那一次失败的 NX
     expect(mocks.set).toHaveBeenCalledTimes(1);
     expect(mocks.set).toHaveBeenCalledWith(
@@ -125,17 +126,17 @@ describe("readAuthSnapshot", () => {
   it("用户不存在时返回 null 且不写负缓存", async () => {
     mocks.findUnique.mockResolvedValue(null);
 
-    await expect(readAuthSnapshot(7)).resolves.toBeNull();
+    await expect(readAuthSnapshot(USER_ID)).resolves.toBeNull();
     expect(mocks.set).not.toHaveBeenCalled();
   });
 
   it("并发未命中只回源一次、只回填一次", async () => {
     const results = await Promise.all([
-      readAuthSnapshot(7),
-      readAuthSnapshot(7),
-      readAuthSnapshot(7),
-      readAuthSnapshot(7),
-      readAuthSnapshot(7),
+      readAuthSnapshot(USER_ID),
+      readAuthSnapshot(USER_ID),
+      readAuthSnapshot(USER_ID),
+      readAuthSnapshot(USER_ID),
+      readAuthSnapshot(USER_ID),
     ]);
 
     expect(results.every((r) => r?.tokenVersion === 0)).toBe(true);
@@ -146,14 +147,14 @@ describe("readAuthSnapshot", () => {
   it("Redis 未初始化时直接回源数据库", async () => {
     mocks.redis = null;
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 0, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 0, isActive: true });
     expect(mocks.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it("Redis 读失败时回源数据库，且不写入缓存", async () => {
     mocks.get.mockRejectedValue(new Error("redis down"));
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 0, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 0, isActive: true });
     expect(mocks.findUnique).toHaveBeenCalledTimes(1);
     expect(mocks.set).not.toHaveBeenCalled();
   });
@@ -162,7 +163,7 @@ describe("readAuthSnapshot", () => {
     mocks.set.mockRejectedValue(new Error("redis down"));
     mocks.findUnique.mockResolvedValue({ isActive: true, tokenVersion: 4 });
 
-    await expect(readAuthSnapshot(7)).resolves.toEqual({ tokenVersion: 4, isActive: true });
+    await expect(readAuthSnapshot(USER_ID)).resolves.toEqual({ tokenVersion: 4, isActive: true });
   });
 });
 
@@ -178,7 +179,7 @@ describe("invalidateAuthSnapshot", () => {
   });
 
   it("写入提交后的权威状态（覆盖而非删除）", async () => {
-    await invalidateAuthSnapshot({ id: 7, isActive: false, tokenVersion: 4 });
+    await invalidateAuthSnapshot({ id: USER_ID, isActive: false, tokenVersion: 4 });
 
     expect(mocks.set).toHaveBeenCalledWith(
       SNAPSHOT_KEY,
@@ -193,7 +194,7 @@ describe("invalidateAuthSnapshot", () => {
   it("写入失败时退化为删除，让读路径回源", async () => {
     mocks.set.mockRejectedValue(new Error("redis down"));
 
-    await invalidateAuthSnapshot({ id: 7, isActive: true, tokenVersion: 1 });
+    await invalidateAuthSnapshot({ id: USER_ID, isActive: true, tokenVersion: 1 });
 
     expect(mocks.del).toHaveBeenCalledWith(SNAPSHOT_KEY);
     expect(snapshotMetric).toHaveBeenCalledWith("invalidated_fallback");
@@ -204,7 +205,7 @@ describe("invalidateAuthSnapshot", () => {
     mocks.del.mockRejectedValue(new Error("redis down"));
 
     await expect(
-      invalidateAuthSnapshot({ id: 7, isActive: true, tokenVersion: 1 }),
+      invalidateAuthSnapshot({ id: USER_ID, isActive: true, tokenVersion: 1 }),
     ).resolves.toBeUndefined();
     expect(snapshotMetric).toHaveBeenCalledWith("invalidate_error");
   });
@@ -213,7 +214,7 @@ describe("invalidateAuthSnapshot", () => {
     mocks.redis = null;
 
     await expect(
-      invalidateAuthSnapshot({ id: 7, isActive: true, tokenVersion: 1 }),
+      invalidateAuthSnapshot({ id: USER_ID, isActive: true, tokenVersion: 1 }),
     ).resolves.toBeUndefined();
     expect(mocks.set).not.toHaveBeenCalled();
     // 什么都没尝试；下一次读取自会记 db_fallback，这里补记会让回源比例虚高

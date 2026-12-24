@@ -40,7 +40,7 @@ function failDirect(err: unknown): Response {
  */
 function directHandler<T>(
   schema: ZodType<T>,
-  run: (userId: number, data: T) => Promise<unknown>,
+  run: (userId: string, data: T) => Promise<unknown>,
 ) {
   return async (c: Context<UploadEnv>) => {
     const body = await readJsonBody(c);

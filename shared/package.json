@@ -23,6 +23,10 @@
       "types": "./url.ts",
       "default": "./url.ts"
     },
+    "./uuid": {
+      "types": "./uuid.ts",
+      "default": "./uuid.ts"
+    },
     "./media-tiers": {
       "types": "./media-tiers.ts",
       "default": "./media-tiers.ts"

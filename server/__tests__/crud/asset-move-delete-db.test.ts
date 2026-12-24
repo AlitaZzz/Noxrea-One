@@ -8,6 +8,7 @@
  * 并发用例用独立 `pg` 连接持有资产行锁，再启动 `updateAssetsBatch`，确认它在行锁上等待后
  * 由持锁连接完成一次真实移动：未加锁时会按移动前的旧目录重复递减，加锁后按提交后的目录结算。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import { Client } from "pg";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -45,23 +46,23 @@ function uniqueName(prefix: string): string {
 
 async function createUser(prefix: string) {
   return prisma!.user.create({
-    data: { username: uniqueName(prefix), hashedPassword: "test-hash" },
+    data: { id: newUuidV7(), username: uniqueName(prefix), hashedPassword: "test-hash" },
   });
 }
 
-async function createFolder(userId: number, name: string, directCount = 0) {
+async function createFolder(userId: string, name: string, directCount = 0) {
   return prisma!.assetFolder.create({
     data: { userId, name: uniqueName(name), directCount },
   });
 }
 
-async function createAsset(userId: number, folderId: number) {
+async function createAsset(userId: string, folderId: number) {
   return prisma!.assetItem.create({
     data: { userId, folderId, name: uniqueName("asset") },
   });
 }
 
-async function folderCounts(userId: number): Promise<Record<number, number>> {
+async function folderCounts(userId: string): Promise<Record<number, number>> {
   const folders = await prisma!.assetFolder.findMany({
     where: { userId },
     select: { id: true, directCount: true },

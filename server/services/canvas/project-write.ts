@@ -48,7 +48,7 @@ export class CanvasLeaseLostError extends Error {
   }
 }
 
-async function leaseLostError(id: string, userId: number): Promise<CanvasLeaseLostError> {
+async function leaseLostError(id: string, userId: string): Promise<CanvasLeaseLostError> {
   const revision = await getProjectRevision(id, userId);
   return new CanvasLeaseLostError(revision);
 }
@@ -63,7 +63,7 @@ function assertCoverKey(coverKey: string | null | undefined): void {
 /** 事务内按账本对比写入画布内容来源；布局保存（引用集合未变）零账本写入。 */
 async function writeContentLedgerIfChanged(
   tx: DbTx,
-  userId: number,
+  userId: string,
   projectId: string,
   before: Record<string, unknown>,
   after: Record<string, unknown>,
@@ -87,7 +87,7 @@ async function writeContentLedgerIfChanged(
  */
 async function writeProjectRowWithLedgersTx(
   tx: DbTx,
-  userId: number,
+  userId: string,
   row: ProjectWriteRow,
   patch: ProjectWritePatch,
 ): Promise<ProjectRow | null> {
@@ -127,7 +127,7 @@ export interface CanvasWriteOptions {
  */
 async function withContentWriteTx<T>(
   id: string,
-  userId: number,
+  userId: string,
   options: CanvasWriteOptions | undefined,
   write: (tx: DbTx, row: ProjectWriteRow) => Promise<T>,
 ): Promise<T | null> {
@@ -152,7 +152,7 @@ async function withContentWriteTx<T>(
 
 export async function updateProject(
   id: string,
-  userId: number,
+  userId: string,
   data: ProjectWritePatch,
   options?: CanvasWriteOptions,
 ) {
@@ -184,7 +184,7 @@ export async function updateProject(
  */
 export async function updateProjectDelta(
   id: string,
-  userId: number,
+  userId: string,
   delta: CanvasDelta,
   options?: CanvasWriteOptions,
 ) {

@@ -166,78 +166,78 @@ describe("LocalStorageBackend.delete 派生产物清理", () => {
     // 内容寻址 key 严格形态（派生联动以 isStorageKey 门控，fixture 须对齐生产行态）
     const hash = "a".repeat(64);
     const otherHash = "b".repeat(64);
-    await fs.mkdir(path.join(root, "9/ef"), { recursive: true });
-    await fs.writeFile(path.join(root, `9/ef/${hash}.mp4`), "video");
+    await fs.mkdir(path.join(root, "01900000-0000-7000-8000-000000000009/ef"), { recursive: true });
+    await fs.writeFile(path.join(root, `01900000-0000-7000-8000-000000000009/ef/${hash}.mp4`), "video");
     for (const p of [
-      `_cache/v2/64/9/ef/${hash}.webp`,
-      `_cache/v2/480/9/ef/${hash}.webp`,
-      `_posters/v1/9/ef/${hash}.webp`,
+      `_cache/v2/64/01900000-0000-7000-8000-000000000009/ef/${hash}.webp`,
+      `_cache/v2/480/01900000-0000-7000-8000-000000000009/ef/${hash}.webp`,
+      `_posters/v1/01900000-0000-7000-8000-000000000009/ef/${hash}.webp`,
       // 其他源的派生文件不受影响
-      `_cache/v2/64/9/ef/${otherHash}.webp`,
+      `_cache/v2/64/01900000-0000-7000-8000-000000000009/ef/${otherHash}.webp`,
     ]) {
       await fs.mkdir(path.dirname(abs(p)), { recursive: true });
       await fs.writeFile(abs(p), "derived");
     }
 
-    await storage.delete(`9/ef/${hash}.mp4`);
+    await storage.delete(`01900000-0000-7000-8000-000000000009/ef/${hash}.mp4`);
 
-    await expect(fs.access(abs(`9/ef/${hash}.mp4`))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(fs.access(abs(`_cache/v2/64/9/ef/${hash}.webp`))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(fs.access(abs(`_cache/v2/480/9/ef/${hash}.webp`))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(fs.access(abs(`_posters/v1/9/ef/${hash}.webp`))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(fs.access(abs(`_cache/v2/64/9/ef/${otherHash}.webp`))).resolves.toBeUndefined();
+    await expect(fs.access(abs(`01900000-0000-7000-8000-000000000009/ef/${hash}.mp4`))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.access(abs(`_cache/v2/64/01900000-0000-7000-8000-000000000009/ef/${hash}.webp`))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.access(abs(`_cache/v2/480/01900000-0000-7000-8000-000000000009/ef/${hash}.webp`))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.access(abs(`_posters/v1/01900000-0000-7000-8000-000000000009/ef/${hash}.webp`))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.access(abs(`_cache/v2/64/01900000-0000-7000-8000-000000000009/ef/${otherHash}.webp`))).resolves.toBeUndefined();
     // 清空的分组目录被回收
     await expect(fs.access(abs("_posters/v1"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("内容源存在而无任何派生：联动枚举空集不报错（readdir 缺失=合法空集）", async () => {
     const hash = "f".repeat(64);
-    await fs.mkdir(path.join(root, "9/ef"), { recursive: true });
-    await fs.writeFile(abs(`9/ef/${hash}.bin`), "x");
+    await fs.mkdir(path.join(root, "01900000-0000-7000-8000-000000000009/ef"), { recursive: true });
+    await fs.writeFile(abs(`01900000-0000-7000-8000-000000000009/ef/${hash}.bin`), "x");
 
-    await expect(storage.delete(`9/ef/${hash}.bin`)).resolves.toBeUndefined();
-    await expect(fs.access(abs(`9/ef/${hash}.bin`))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(storage.delete(`01900000-0000-7000-8000-000000000009/ef/${hash}.bin`)).resolves.toBeUndefined();
+    await expect(fs.access(abs(`01900000-0000-7000-8000-000000000009/ef/${hash}.bin`))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("删除失败不是 ENOENT 时上抛（接口契约只把不存在视为成功）", async () => {
     const hash = "e".repeat(64);
     // 目录占位让 unlink 失败（Linux EISDIR / Windows EPERM）：失败必须上抛，不能被当作已删除
-    await fs.mkdir(abs(`9/ef/${hash}.bin`), { recursive: true });
-    await expect(storage.delete(`9/ef/${hash}.bin`)).rejects.toBeTruthy();
+    await fs.mkdir(abs(`01900000-0000-7000-8000-000000000009/ef/${hash}.bin`), { recursive: true });
+    await expect(storage.delete(`01900000-0000-7000-8000-000000000009/ef/${hash}.bin`)).rejects.toBeTruthy();
   });
 
   it("源删除只联动 _cache/_posters；_renditions 与旧根不在后端删除路径（specs/media/media-rendition-pipeline.md 7.1）", async () => {
     const hash = "c".repeat(64);
     const digest = "d".repeat(16);
-    await fs.mkdir(path.join(root, "7/cc"), { recursive: true });
-    await fs.writeFile(path.join(root, `7/cc/${hash}.mp4`), "video");
+    await fs.mkdir(path.join(root, "01900000-0000-7000-8000-000000000007/cc"), { recursive: true });
+    await fs.writeFile(path.join(root, `01900000-0000-7000-8000-000000000007/cc/${hash}.mp4`), "video");
     for (const p of [
-      `_cache/v2/64/7/cc/${hash}.webp`,
-      `_posters/v1/7/cc/${hash}.webp`,
+      `_cache/v2/64/01900000-0000-7000-8000-000000000007/cc/${hash}.webp`,
+      `_posters/v1/01900000-0000-7000-8000-000000000007/cc/${hash}.webp`,
       // _renditions 由 media_renditions 行编排删除，后端 delete 不按源键枚举
-      `_renditions/proxy/7/cc/${hash}_${digest}.mp4`,
-      `_renditions/sprite/7/cc/${hash}_${digest}.webp`,
+      `_renditions/proxy/01900000-0000-7000-8000-000000000007/cc/${hash}_${digest}.mp4`,
+      `_renditions/sprite/01900000-0000-7000-8000-000000000007/cc/${hash}_${digest}.webp`,
       // 旧根已退场：运行期不识别，交给一次性清理脚本
-      `_sprite/7/cc/${hash}_c20v2.webp`,
-      `_proxy/7/cc/${hash}_w480v3.mp4`,
+      `_sprite/01900000-0000-7000-8000-000000000007/cc/${hash}_c20v2.webp`,
+      `_proxy/01900000-0000-7000-8000-000000000007/cc/${hash}_w480v3.mp4`,
     ]) {
       await fs.mkdir(path.dirname(abs(p)), { recursive: true });
       await fs.writeFile(abs(p), "derived");
     }
 
-    await storage.delete(`7/cc/${hash}.mp4`);
+    await storage.delete(`01900000-0000-7000-8000-000000000007/cc/${hash}.mp4`);
 
     for (const p of [
-      `_cache/v2/64/7/cc/${hash}.webp`,
-      `_posters/v1/7/cc/${hash}.webp`,
+      `_cache/v2/64/01900000-0000-7000-8000-000000000007/cc/${hash}.webp`,
+      `_posters/v1/01900000-0000-7000-8000-000000000007/cc/${hash}.webp`,
     ]) {
       await expect(fs.access(abs(p)), p).rejects.toMatchObject({ code: "ENOENT" });
     }
     for (const p of [
-      `_renditions/proxy/7/cc/${hash}_${digest}.mp4`,
-      `_renditions/sprite/7/cc/${hash}_${digest}.webp`,
-      `_sprite/7/cc/${hash}_c20v2.webp`,
-      `_proxy/7/cc/${hash}_w480v3.mp4`,
+      `_renditions/proxy/01900000-0000-7000-8000-000000000007/cc/${hash}_${digest}.mp4`,
+      `_renditions/sprite/01900000-0000-7000-8000-000000000007/cc/${hash}_${digest}.webp`,
+      `_sprite/01900000-0000-7000-8000-000000000007/cc/${hash}_c20v2.webp`,
+      `_proxy/01900000-0000-7000-8000-000000000007/cc/${hash}_w480v3.mp4`,
     ]) {
       await expect(fs.access(abs(p)), p).resolves.toBeUndefined();
     }
@@ -249,13 +249,13 @@ describe("LocalStorageBackend.delete 派生产物清理", () => {
     try {
       const backend = new LocalStorageBackend(isolatedRoot);
       const hash = "1".repeat(64);
-      await fs.mkdir(path.join(isolatedRoot, "8/11"), { recursive: true });
-      await fs.writeFile(path.join(isolatedRoot, `8/11/${hash}.bin`), "x");
+      await fs.mkdir(path.join(isolatedRoot, "01900000-0000-7000-8000-000000000008/11"), { recursive: true });
+      await fs.writeFile(path.join(isolatedRoot, `01900000-0000-7000-8000-000000000008/11/${hash}.bin`), "x");
       for (const dir of ["_cache", "_posters", "_sprite", "_proxy"]) {
         await fs.mkdir(path.join(isolatedRoot, dir), { recursive: true });
       }
 
-      await backend.delete(`8/11/${hash}.bin`);
+      await backend.delete(`01900000-0000-7000-8000-000000000008/11/${hash}.bin`);
 
       for (const dir of ["_cache", "_posters"]) {
         await expect(fs.access(path.join(isolatedRoot, dir)), dir).rejects.toMatchObject({ code: "ENOENT" });
@@ -270,14 +270,14 @@ describe("LocalStorageBackend.delete 派生产物清理", () => {
 
   it("staging 源删除不触发派生枚举（门控短路），staging 源派生缓存由 TTL 兜底（规则 3）", async () => {
     const uuid = "123e4567-e89b-12d3-a456-426614174000";
-    await fs.mkdir(path.dirname(abs(`staging/9/${uuid}`)), { recursive: true });
-    await fs.writeFile(abs(`staging/9/${uuid}`), "partial");
-    await fs.mkdir(path.dirname(abs(`_cache/v2/64/staging/9/${uuid}.webp`)), { recursive: true });
-    await fs.writeFile(abs(`_cache/v2/64/staging/9/${uuid}.webp`), "cached");
+    await fs.mkdir(path.dirname(abs(`staging/01900000-0000-7000-8000-000000000009/${uuid}`)), { recursive: true });
+    await fs.writeFile(abs(`staging/01900000-0000-7000-8000-000000000009/${uuid}`), "partial");
+    await fs.mkdir(path.dirname(abs(`_cache/v2/64/staging/01900000-0000-7000-8000-000000000009/${uuid}.webp`)), { recursive: true });
+    await fs.writeFile(abs(`_cache/v2/64/staging/01900000-0000-7000-8000-000000000009/${uuid}.webp`), "cached");
 
-    await storage.delete(`staging/9/${uuid}`);
+    await storage.delete(`staging/01900000-0000-7000-8000-000000000009/${uuid}`);
 
-    await expect(fs.access(abs(`staging/9/${uuid}`))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(fs.access(abs(`_cache/v2/64/staging/9/${uuid}.webp`))).resolves.toBeUndefined();
+    await expect(fs.access(abs(`staging/01900000-0000-7000-8000-000000000009/${uuid}`))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.access(abs(`_cache/v2/64/staging/01900000-0000-7000-8000-000000000009/${uuid}.webp`))).resolves.toBeUndefined();
   });
 });

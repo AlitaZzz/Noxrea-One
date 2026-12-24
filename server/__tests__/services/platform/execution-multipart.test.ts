@@ -105,7 +105,7 @@ vi.mock("@server/services/platform/upstream-request", async (importOriginal) => 
 import { executePlatformSubmission } from "@server/services/platform/execution";
 
 const STARTED = new Date("2026-01-01T00:00:00.000Z");
-const STORAGE_KEY = `1/ab/${"a".repeat(64)}.png`;
+const STORAGE_KEY = `01900000-0000-7000-8000-000000000001/ab/${"a".repeat(64)}.png`;
 
 function channel(id: string): ChannelRecord {
   return {
@@ -227,7 +227,7 @@ function textOnlyMultipartModel(): ChannelModelRecord {
 function makeTask(overrides: Partial<HydratedGenerationTask> = {}): HydratedGenerationTask {
   return {
     id: "task-mp",
-    userId: 7,
+    userId: "01900000-0000-7000-8000-000000000007",
     nodeId: "",
     type: "image",
     model: "image-public",
@@ -355,7 +355,7 @@ describe("executePlatformSubmission：multipart 发送", () => {
 
   it("文件源预检失败在闸门前终止，不进闸门不发请求，已打开的源全部释放", async () => {
     mocks.stat.mockResolvedValue(null);
-    await run(makeTask({ refImages: [STORAGE_KEY, `1/cd/${"b".repeat(64)}.png`] }));
+    await run(makeTask({ refImages: [STORAGE_KEY, `01900000-0000-7000-8000-000000000001/cd/${"b".repeat(64)}.png`] }));
 
     expect(mocks.takeSubmissionGate).not.toHaveBeenCalled();
     expect(mocks.fetchChannel).not.toHaveBeenCalled();
@@ -374,7 +374,7 @@ describe("executePlatformSubmission：multipart 发送", () => {
       if (calls === 2) throw new Error("boom");
       return { size: 4 };
     });
-    await run(makeTask({ refImages: [STORAGE_KEY, `1/cd/${"b".repeat(64)}.png`] }));
+    await run(makeTask({ refImages: [STORAGE_KEY, `01900000-0000-7000-8000-000000000001/cd/${"b".repeat(64)}.png`] }));
 
     expect(mocks.takeSubmissionGate).not.toHaveBeenCalled();
     expect(mocks.safeFailTask).toHaveBeenCalledWith(
@@ -445,8 +445,8 @@ describe("executePlatformSubmission：multipart 发送", () => {
   });
 
   it("file-pair 仅打开实际进入 Part 计划的素材：首帧映射不预检/不读取第二项", async () => {
-    const first = `1/ab/${"a".repeat(64)}.png`;
-    const missingSecond = `1/cd/${"b".repeat(64)}.png`;
+    const first = `01900000-0000-7000-8000-000000000001/ab/${"a".repeat(64)}.png`;
+    const missingSecond = `01900000-0000-7000-8000-000000000001/cd/${"b".repeat(64)}.png`;
     mocks.loadRuntimeCatalogGraph.mockResolvedValue(graphWith(videoPairModel(["first_frame", ""])));
     mocks.stat.mockImplementation(async (key: string) => {
       expect(key).toBe(first);
@@ -469,8 +469,8 @@ describe("executePlatformSubmission：multipart 发送", () => {
   });
 
   it("file-pair 仅尾帧映射到下标的第二项时按原始下标读取对应素材", async () => {
-    const missingFirst = `1/ab/${"a".repeat(64)}.png`;
-    const second = `1/cd/${"b".repeat(64)}.png`;
+    const missingFirst = `01900000-0000-7000-8000-000000000001/ab/${"a".repeat(64)}.png`;
+    const second = `01900000-0000-7000-8000-000000000001/cd/${"b".repeat(64)}.png`;
     mocks.loadRuntimeCatalogGraph.mockResolvedValue(graphWith(videoPairModel(["", "last_frame"])));
     mocks.stat.mockImplementation(async (key: string) => {
       expect(key).toBe(second);

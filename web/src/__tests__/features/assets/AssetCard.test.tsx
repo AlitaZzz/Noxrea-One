@@ -40,7 +40,7 @@ const ASSET: AssetItem = {
   tags: [],
   prompt: "",
   scope: "personal",
-  fileKey: "1/ab/" + "a".repeat(64) + ".mp3",
+  fileKey: "01900000-0000-7000-8000-000000000001/ab/" + "a".repeat(64) + ".mp3",
 };
 
 /** 播放行为可变：媒体元素的 play 是实例自有属性，不能靠替换原型来改变结果 */

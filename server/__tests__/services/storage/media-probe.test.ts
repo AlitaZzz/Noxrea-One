@@ -3,6 +3,7 @@
  * 池过载按「无法体检」吞掉、不使上传失败；截断文件产出 declared/decodable 警告；
  * 探测预算与属主透传给完整解码探测。经 ./ffmpeg 跨模块缝打桩。
  */
+import { testUid } from "../../helpers/test-ids";
 import { Readable } from "node:stream";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,7 +62,7 @@ describe("probeUploadVideo（视频上传体检）", () => {
     ffmpegMocks.probeFfmpeg.mockResolvedValue({ stderr: META_STDERR, killed: false, spawnFailed: false });
     ffmpegMocks.probeFfmpegDecode.mockRejectedValue(new MediaPoolBusyError("ffmpeg_heavy", "global", "queue_full"));
 
-    await expect(probeUploadVideo("3/aa/busy.mp4", 7)).resolves.toBeUndefined();
+    await expect(probeUploadVideo("01900000-0000-7000-8000-000000000003/aa/busy.mp4", testUid(7))).resolves.toBeUndefined();
   });
 
   it("截断视频：返回 declared/decodable 警告，探测预算与属主透传", async () => {
@@ -72,14 +73,14 @@ describe("probeUploadVideo（视频上传体检）", () => {
       spawnFailed: false,
     });
 
-    await expect(probeUploadVideo("3/ab/truncated.mp4", 7)).resolves.toEqual({ declared: 10, decodable: 5 });
+    await expect(probeUploadVideo("01900000-0000-7000-8000-000000000003/ab/truncated.mp4", testUid(7))).resolves.toEqual({ declared: 10, decodable: 5 });
     const [, timeoutMs, opts] = ffmpegMocks.probeFfmpegDecode.mock.calls[0];
     expect(timeoutMs).toBe(1500);
-    expect(opts).toMatchObject({ owner: 7 });
+    expect(opts).toMatchObject({ owner: testUid(7) });
   });
 
   it("非视频 key：门槛内聚于探测入口，不探测直接 undefined", async () => {
-    await expect(probeUploadVideo("3/ad/pic.png", 7)).resolves.toBeUndefined();
+    await expect(probeUploadVideo("01900000-0000-7000-8000-000000000003/ad/pic.png", testUid(7))).resolves.toBeUndefined();
     expect(ffmpegMocks.probeFfmpeg).not.toHaveBeenCalled();
     expect(ffmpegMocks.probeFfmpegDecode).not.toHaveBeenCalled();
   });
@@ -87,7 +88,7 @@ describe("probeUploadVideo（视频上传体检）", () => {
   it("无时长元数据：跳过完整解码体检", async () => {
     ffmpegMocks.probeFfmpeg.mockResolvedValue({ stderr: "Duration: N/A", killed: false, spawnFailed: false });
 
-    await expect(probeUploadVideo("3/ac/metaless.mp4", 7)).resolves.toBeUndefined();
+    await expect(probeUploadVideo("01900000-0000-7000-8000-000000000003/ac/metaless.mp4", testUid(7))).resolves.toBeUndefined();
     expect(ffmpegMocks.probeFfmpegDecode).not.toHaveBeenCalled();
   });
 });
@@ -101,7 +102,7 @@ describe("probeVideoMeta（容器信息探测）", () => {
     // 视频行已在被杀前输出，但可能缺 Duration：此时解析结果会是半份元数据
     ffmpegMocks.probeFfmpeg.mockResolvedValue({ stderr: META_STDERR, killed: true, spawnFailed: false });
 
-    await expect(probeVideoMeta("3/ae/killed.mp4")).resolves.toBeNull();
+    await expect(probeVideoMeta("01900000-0000-7000-8000-000000000003/ae/killed.mp4")).resolves.toBeNull();
   });
 });
 
@@ -121,12 +122,12 @@ describe("probePersistedMediaMeta（图片探测走存储后端流）", () => {
     });
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not fetch"));
 
-    const meta = await probePersistedMediaMeta("3/af/image-stream.png", "image/png");
+    const meta = await probePersistedMediaMeta("01900000-0000-7000-8000-000000000003/af/image-stream.png", "image/png");
 
     expect(meta).toEqual({ width: 640, height: 480, duration: null });
     expect(storageMocks.get).toHaveBeenCalledTimes(1);
     const [key, opts] = storageMocks.get.mock.calls[0] as [string, { signal: AbortSignal }];
-    expect(key).toBe("3/af/image-stream.png");
+    expect(key).toBe("01900000-0000-7000-8000-000000000003/af/image-stream.png");
     expect(opts.signal).toBeInstanceOf(AbortSignal);
     expect(storageMocks.sharp).toHaveBeenCalledTimes(1);
     const input = storageMocks.sharp.mock.calls[0][0] as unknown;
@@ -142,7 +143,7 @@ describe("probePersistedMediaMeta（图片探测走存储后端流）", () => {
       metadata: async () => ({ width: 640, height: 480, orientation: 6 }),
     });
 
-    const meta = await probePersistedMediaMeta("3/af/image-rotated.png", "image/png");
+    const meta = await probePersistedMediaMeta("01900000-0000-7000-8000-000000000003/af/image-rotated.png", "image/png");
 
     expect(meta).toEqual({ width: 480, height: 640, duration: null });
   });
@@ -152,7 +153,7 @@ describe("probePersistedMediaMeta（图片探测走存储后端流）", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not fetch"));
 
     await expect(
-      probePersistedMediaMeta("3/af/image-fail.png", "image/png"),
+      probePersistedMediaMeta("01900000-0000-7000-8000-000000000003/af/image-fail.png", "image/png"),
     ).resolves.toEqual({ width: null, height: null, duration: null });
     expect(storageMocks.sharp).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -161,7 +162,7 @@ describe("probePersistedMediaMeta（图片探测走存储后端流）", () => {
 
   it("非媒体 MIME 直接返回空元数据，不访问存储", async () => {
     await expect(
-      probePersistedMediaMeta("3/af/text.txt", "text/plain"),
+      probePersistedMediaMeta("01900000-0000-7000-8000-000000000003/af/text.txt", "text/plain"),
     ).resolves.toEqual({ width: null, height: null, duration: null });
     expect(storageMocks.get).not.toHaveBeenCalled();
   });

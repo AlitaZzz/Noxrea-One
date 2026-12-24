@@ -10,7 +10,7 @@ import { parseUserCookie, toUserInfo } from "@/entities/user/user-cookie";
 import { PUBLIC_USER } from "./fixtures";
 
 const CONTRACT = {
-  id: 1,
+  id: "01900000-0000-7000-8000-000000000001",
   username: "alice",
   avatarKey: PUBLIC_USER.avatarKey,
   theme: "light",
@@ -41,6 +41,7 @@ describe("parseUserCookie 严格校验", () => {
   it("任一契约字段缺失或类型不符返回 null，不补默认值", () => {
     expect(parseUserCookie(encode({ id: 2, username: "bob" }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, id: "1" }))).toBeNull();
+    expect(parseUserCookie(encode({ ...CONTRACT, id: 1 }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, avatarKey: 5 }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, theme: 1 }))).toBeNull();
     expect(parseUserCookie(encode({ ...CONTRACT, language: null }))).toBeNull();

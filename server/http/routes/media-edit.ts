@@ -73,7 +73,7 @@ export interface MediaEditContext<T> {
    * direct 模式为源解析产物（local 存储路径 / S3 预签名 URL）。已通过归属与存在性校验。
    */
   sourceInput: string;
-  userId: number;
+  userId: string;
   /** 客户端断开信号：向下游 ffmpeg 传导取消 */
   signal: AbortSignal;
   /** 本次请求独享的临时目录：首次调用时创建，请求结束自动清理；用不到临时文件的路由不会创建 */
@@ -146,7 +146,7 @@ function mapMediaError(
 
 /** 按内容哈希落盘 + 登记文件对象，返回可访问地址与体积 */
 export async function persistDerived(params: {
-  userId: number;
+  userId: string;
   tmpPath: string;
   ext: string;
   mime: string;

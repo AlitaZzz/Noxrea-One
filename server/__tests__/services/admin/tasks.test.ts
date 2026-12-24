@@ -4,6 +4,7 @@
  * 列表搜索 / 筛选 / 排序 / 分页与摘要截断、UTC 日窗口、状态与失败分类统计口径、
  * 详情 JSON 列降级与 404，以及不泄露用户凭证。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import type { PrismaClient } from "@server/core/database/generated/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -34,7 +35,7 @@ interface SeedUser {
 
 async function seedUser(input: SeedUser) {
   return prisma.user.create({
-    data: {
+    data: { id: newUuidV7(),
       username: input.username,
       hashedPassword: "hashed-secret-value",
       role: "user",
@@ -47,7 +48,7 @@ async function seedUser(input: SeedUser) {
 
 interface SeedTask {
   id: string;
-  userId: number;
+  userId: string;
   type: string;
   status?: string;
   model?: string | null;

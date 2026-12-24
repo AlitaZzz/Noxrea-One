@@ -23,7 +23,7 @@ vi.mock("@/lib/i18n/config", () => ({ default: { t: (key: string) => key } }));
 
 import { downloadManagedFile } from "@/lib/utils/download";
 
-const KEY = "9/ab/" + "a".repeat(64) + ".png";
+const KEY = "01900000-0000-7000-8000-000000000009/ab/" + "a".repeat(64) + ".png";
 
 let anchors: HTMLAnchorElement[] = [];
 let frames: HTMLIFrameElement[] = [];

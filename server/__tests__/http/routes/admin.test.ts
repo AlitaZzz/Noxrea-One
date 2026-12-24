@@ -88,7 +88,8 @@ import { router } from "@server/http/routes/admin";
 import { AdminError } from "@server/services/admin/errors";
 import { resetTestSettings } from "../../helpers/settings";
 
-const OPERATOR = { id: 7, username: "root" };
+const OPERATOR = { id: "01900000-0000-7000-8000-000000000007", username: "root" };
+const TARGET_ID = "01900000-0000-7000-8000-000000000005";
 const IP = "203.0.113.10";
 
 async function request(
@@ -116,11 +117,11 @@ beforeEach(() => {
   mocks.getHealth.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "health" });
   mocks.getStorage.mockResolvedValue({ generatedAt: "2026-12-17T08:00:00.000Z", marker: "storage" });
   mocks.listUsers.mockResolvedValue({ items: [], total: 0 });
-  mocks.getUserDetail.mockResolvedValue({ id: 5, username: "target" });
-  mocks.setActive.mockResolvedValue({ id: 5, isActive: false });
-  mocks.setRole.mockResolvedValue({ id: 5, role: "admin" });
-  mocks.setQuota.mockResolvedValue({ id: 5, quotaOverrideBytes: 100 });
-  mocks.revokeSessions.mockResolvedValue({ id: 5 });
+  mocks.getUserDetail.mockResolvedValue({ id: TARGET_ID, username: "target" });
+  mocks.setActive.mockResolvedValue({ id: TARGET_ID, isActive: false });
+  mocks.setRole.mockResolvedValue({ id: TARGET_ID, role: "admin" });
+  mocks.setQuota.mockResolvedValue({ id: TARGET_ID, quotaOverrideBytes: 100 });
+  mocks.revokeSessions.mockResolvedValue({ id: TARGET_ID });
   mocks.listSettings.mockResolvedValue({ items: [], hotCount: 54, restartCount: 9 });
   mocks.saveSettings.mockResolvedValue({ saved: ["worker.max_concurrency"], restartRequired: false });
   mocks.listTasks.mockResolvedValue({ items: [], total: 0 });
@@ -156,11 +157,11 @@ describe("管理后台路由鉴权", () => {
     ["GET", "/api/admin/health"],
     ["GET", "/api/admin/storage"],
     ["GET", "/api/admin/users"],
-    ["GET", "/api/admin/users/5"],
-    ["PUT", "/api/admin/users/5/active"],
-    ["PUT", "/api/admin/users/5/role"],
-    ["PUT", "/api/admin/users/5/quota"],
-    ["POST", "/api/admin/users/5/revoke-sessions"],
+    ["GET", "/api/admin/users/01900000-0000-7000-8000-000000000005"],
+    ["PUT", "/api/admin/users/01900000-0000-7000-8000-000000000005/active"],
+    ["PUT", "/api/admin/users/01900000-0000-7000-8000-000000000005/role"],
+    ["PUT", "/api/admin/users/01900000-0000-7000-8000-000000000005/quota"],
+    ["POST", "/api/admin/users/01900000-0000-7000-8000-000000000005/revoke-sessions"],
     ["GET", "/api/admin/settings"],
     ["PUT", "/api/admin/settings"],
     ["GET", "/api/admin/tasks"],
@@ -368,13 +369,13 @@ describe("用户列表与详情路由", () => {
     },
   );
 
-  it("详情路径 id 必须为正整数（PostgreSQL int 范围）", async () => {
-    const ok = await request("/api/admin/users/42");
+  it("详情路径 id 必须为规范 UUID", async () => {
+    const ok = await request("/api/admin/users/01900000-0000-7000-8000-00000000002a");
     expect(ok.res.status).toBe(200);
-    expect(mocks.getUserDetail).toHaveBeenCalledWith(42);
-    expect(ok.body).toEqual({ code: 200, data: { id: 5, username: "target" }, msg: "success" });
+    expect(mocks.getUserDetail).toHaveBeenCalledWith("01900000-0000-7000-8000-00000000002a");
+    expect(ok.body).toEqual({ code: 200, data: { id: TARGET_ID, username: "target" }, msg: "success" });
 
-    for (const bad of ["abc", "0", "-1", "1.5", "2147483648"]) {
+    for (const bad of ["abc", "5", "0", "-1", "1.5", "2147483648"]) {
       const { res, body } = await request(`/api/admin/users/${bad}`);
       expect(res.status, bad).toBe(422);
       expect(body).toEqual({ error: "common.invalid_request" });
@@ -384,14 +385,14 @@ describe("用户列表与详情路由", () => {
 
   it("AdminError 映射为 failCode 状态码与 error / ctx", async () => {
     mocks.getUserDetail.mockRejectedValue(new AdminError(404, "admin.user_not_found"));
-    const notFound = await request("/api/admin/users/5");
+    const notFound = await request("/api/admin/users/01900000-0000-7000-8000-000000000005");
     expect(notFound.res.status).toBe(404);
     expect(notFound.body).toEqual({ error: "admin.user_not_found" });
 
     mocks.getUserDetail.mockRejectedValue(
       new AdminError(422, "admin.quota_invalid", { max: 123 }),
     );
-    const withCtx = await request("/api/admin/users/5");
+    const withCtx = await request("/api/admin/users/01900000-0000-7000-8000-000000000005");
     expect(withCtx.res.status).toBe(422);
     expect(withCtx.body).toEqual({ error: "admin.quota_invalid", ctx: { max: 123 } });
   });
@@ -399,7 +400,7 @@ describe("用户列表与详情路由", () => {
 
 describe("用户写操作路由", () => {
   it("PUT active：透传 operatorId / targetId / active / ip", async () => {
-    const { res } = await request("/api/admin/users/5/active", {
+    const { res } = await request("/api/admin/users/01900000-0000-7000-8000-000000000005/active", {
       method: "PUT",
       body: JSON.stringify({ active: false }),
     });
@@ -407,25 +408,25 @@ describe("用户写操作路由", () => {
     expect(res.status).toBe(200);
     expect(mocks.setActive).toHaveBeenCalledWith({
       operatorId: OPERATOR.id,
-      targetId: 5,
+      targetId: TARGET_ID,
       active: false,
       ip: IP,
     });
   });
 
   it("PUT role：透传 role；schema 校验拒绝非法值", async () => {
-    await request("/api/admin/users/5/role", {
+    await request("/api/admin/users/01900000-0000-7000-8000-000000000005/role", {
       method: "PUT",
       body: JSON.stringify({ role: "admin" }),
     });
     expect(mocks.setRole).toHaveBeenCalledWith({
       operatorId: OPERATOR.id,
-      targetId: 5,
+      targetId: TARGET_ID,
       role: "admin",
       ip: IP,
     });
 
-    const bad = await request("/api/admin/users/5/role", {
+    const bad = await request("/api/admin/users/01900000-0000-7000-8000-000000000005/role", {
       method: "PUT",
       body: JSON.stringify({ role: "owner" }),
     });
@@ -435,29 +436,29 @@ describe("用户写操作路由", () => {
   });
 
   it("PUT quota：接受数字与 null；拒绝非数字传输形态；服务层 422 ctx 透传", async () => {
-    await request("/api/admin/users/5/quota", {
+    await request("/api/admin/users/01900000-0000-7000-8000-000000000005/quota", {
       method: "PUT",
       body: JSON.stringify({ quotaMb: 100 }),
     });
     expect(mocks.setQuota).toHaveBeenLastCalledWith({
       operatorId: OPERATOR.id,
-      targetId: 5,
+      targetId: TARGET_ID,
       quotaMb: 100,
       ip: IP,
     });
 
-    await request("/api/admin/users/5/quota", {
+    await request("/api/admin/users/01900000-0000-7000-8000-000000000005/quota", {
       method: "PUT",
       body: JSON.stringify({ quotaMb: null }),
     });
     expect(mocks.setQuota).toHaveBeenLastCalledWith({
       operatorId: OPERATOR.id,
-      targetId: 5,
+      targetId: TARGET_ID,
       quotaMb: null,
       ip: IP,
     });
 
-    const bad = await request("/api/admin/users/5/quota", {
+    const bad = await request("/api/admin/users/01900000-0000-7000-8000-000000000005/quota", {
       method: "PUT",
       body: JSON.stringify({ quotaMb: "100" }),
     });
@@ -468,7 +469,7 @@ describe("用户写操作路由", () => {
     mocks.setQuota.mockRejectedValueOnce(
       new AdminError(422, "admin.quota_invalid", { max: 8589934591 }),
     );
-    const rejected = await request("/api/admin/users/5/quota", {
+    const rejected = await request("/api/admin/users/01900000-0000-7000-8000-000000000005/quota", {
       method: "PUT",
       body: JSON.stringify({ quotaMb: -1 }),
     });
@@ -480,25 +481,25 @@ describe("用户写操作路由", () => {
   });
 
   it("POST revoke-sessions：无请求体，透传 operatorId / targetId / ip", async () => {
-    const { res } = await request("/api/admin/users/5/revoke-sessions", { method: "POST" });
+    const { res } = await request("/api/admin/users/01900000-0000-7000-8000-000000000005/revoke-sessions", { method: "POST" });
 
     expect(res.status).toBe(200);
     expect(mocks.revokeSessions).toHaveBeenCalledWith({
       operatorId: OPERATOR.id,
-      targetId: 5,
+      targetId: TARGET_ID,
       ip: IP,
     });
   });
 
   it("请求体不是合法 JSON → 400 common.invalid_json；形态不符 → 422", async () => {
-    const malformed = await request("/api/admin/users/5/active", {
+    const malformed = await request("/api/admin/users/01900000-0000-7000-8000-000000000005/active", {
       method: "PUT",
       body: "{not-json",
     });
     expect(malformed.res.status).toBe(400);
     expect(malformed.body).toEqual({ error: "common.invalid_json" });
 
-    const wrongShape = await request("/api/admin/users/5/active", {
+    const wrongShape = await request("/api/admin/users/01900000-0000-7000-8000-000000000005/active", {
       method: "PUT",
       body: JSON.stringify({ active: "no" }),
     });

@@ -96,7 +96,7 @@ beforeEach(() => {
   mocks.stat.mockReset();
   mocks.stat.mockResolvedValue(null);
   mocks.toTerminalState.mockReset();
-  mocks.authenticateRequest.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticateRequest.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.checkGenerateRateLimit.mockResolvedValue({ allowed: true });
   mocks.validateGenerateSubmission.mockResolvedValue(VALIDATED);
   mocks.createTask.mockResolvedValue({ id: "task-1" });
@@ -208,9 +208,9 @@ describe("创建任务入参校验（规则 13）", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.validateGenerateSubmission).toHaveBeenCalledWith(body);
-    expect(mocks.quotaGate).toHaveBeenCalledWith(1);
+    expect(mocks.quotaGate).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001");
     expect(mocks.createTask).toHaveBeenCalledWith({
-      userId: 1,
+      userId: "01900000-0000-7000-8000-000000000001",
       type: "video",
       model: "video-model",
       optionId: "opt-video",
@@ -246,7 +246,7 @@ describe("创建任务入参校验（规则 13）", () => {
   it("创建成功响应只返回任务 ID，不泄露内部队列字段", async () => {
     mocks.createTask.mockResolvedValueOnce({
       id: "task-projected",
-      userId: 1,
+      userId: "01900000-0000-7000-8000-000000000001",
       nodeId: "node-1",
       type: "image",
       status: "pending",
@@ -310,7 +310,7 @@ describe("存储配额二元门槛（specs/storage/storage-user-quota.md 规则 
 describe("取消任务（规则 14/18）", () => {
   const TASK = {
     id: "task-1",
-    userId: 1,
+    userId: "01900000-0000-7000-8000-000000000001",
     status: "processing",
     upstreamTaskId: "up-1",
     executionSnapshot: "{\"version\":1}",
@@ -335,7 +335,7 @@ describe("取消任务（规则 14/18）", () => {
     mocks.getTask.mockResolvedValueOnce(null);
     expect((await app.request("/api/generate/task/missing/cancel", { method: "POST" })).status).toBe(404);
 
-    mocks.getTask.mockResolvedValueOnce({ ...TASK, userId: 2 });
+    mocks.getTask.mockResolvedValueOnce({ ...TASK, userId: "01900000-0000-7000-8000-000000000002" });
     expect((await app.request("/api/generate/task/task-1/cancel", { method: "POST" })).status).toBe(403);
 
     mocks.getTask.mockResolvedValueOnce({ ...TASK, status: "completed" });
@@ -386,7 +386,7 @@ describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
     const ids = Array.from({ length: 100 }, (_, i) => `task-${i}`);
     const response = await postBatch({ ids });
     expect(response.status).toBe(200);
-    expect(mocks.getTaskTerminalByIds).toHaveBeenCalledWith(ids, { userId: 1 });
+    expect(mocks.getTaskTerminalByIds).toHaveBeenCalledWith(ids, { userId: "01900000-0000-7000-8000-000000000001" });
   });
 
   it("请求体含非有限数（1e400）按非法 JSON 返回 400", async () => {
@@ -401,7 +401,7 @@ describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
     mocks.toTerminalState.mockReturnValue({
       taskId: "task-1",
       status: "completed",
-      resultUrls: ["1/aa/a.png", "1/bb/b.png"],
+      resultUrls: ["01900000-0000-7000-8000-000000000001/aa/a.png", "01900000-0000-7000-8000-000000000001/bb/b.png"],
     });
     mocks.stat.mockImplementation(async (key: string) => {
       if (key.endsWith("/a.png")) throw new Error("storage unavailable");
@@ -468,7 +468,7 @@ describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
   it("SSE 终态快照不包含上游请求记录等管理端字段", async () => {
     mocks.getTask.mockResolvedValue({
       id: "task-1",
-      userId: 1,
+      userId: "01900000-0000-7000-8000-000000000001",
       status: "completed",
       upstreamRequests: [{ attemptIndex: 0, method: "POST", url: "https://up.test/v1", body: {} }],
     });

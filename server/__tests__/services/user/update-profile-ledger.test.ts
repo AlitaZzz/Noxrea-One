@@ -3,6 +3,7 @@
  * 锁定：设置头像入账本（avatar 来源，ref_count 同步递增）、换头像旧减新增、
  * 置空清行减引用、白名单外字段丢弃、非 avatarKey 更新不触碰账本。
  */
+import { newUuidV7 } from "@server/utils/uuid";
 import fs from "fs";
 import path from "path";
 import type { PrismaClient } from "@server/core/database/generated/client";
@@ -33,8 +34,8 @@ const H1 = "a".repeat(64);
 const H2 = "b".repeat(64);
 
 /** 造用户与其头像对应的 file_objects 聚合行（模拟上传完成后的库内状态） */
-async function setupUserWithObjects(): Promise<{ id: number; key1: string; key2: string }> {
-  const user = await prisma!.user.create({ data: { username: `avatar-${Date.now()}-${Math.random()}`, hashedPassword: "h" } });
+async function setupUserWithObjects(): Promise<{ id: string; key1: string; key2: string }> {
+  const user = await prisma!.user.create({ data: { id: newUuidV7(), username: `avatar-${Date.now()}-${Math.random()}`, hashedPassword: "h" } });
   for (const hash of [H1, H2]) {
     await prisma!.fileObject.create({
       data: { userId: user.id, hash, size: 100, ext: ".png", mimeType: "image/png", refCount: 0 },
@@ -53,11 +54,11 @@ beforeEach(async () => {
   await prisma!.user.deleteMany();
 });
 
-const ledgerRow = (userId: number, hash: string) =>
+const ledgerRow = (userId: string, hash: string) =>
   prisma!.fileRef.findFirst({
     where: { userId, sourceType: "avatar", sourceId: String(userId), hash },
   });
-const objectRow = (userId: number, hash: string) =>
+const objectRow = (userId: string, hash: string) =>
   prisma!.fileObject.findUnique({ where: { userId_hash: { userId, hash } } });
 
 describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 PostgreSQL 库）", () => {
@@ -149,7 +150,7 @@ describe.skipIf(!databaseTestsEnabled)("updateUser 头像账本同步（真实 P
     await updateUser(u.id, { avatarKey: u.key1 });
 
     const [, pair, hash] = u.key1.split("/");
-    const foreignKey = `999/${pair}/${hash}`;
+    const foreignKey = `01900000-0000-7000-8000-0000000003e7/${pair}/${hash}`;
     await expect(updateUser(u.id, { avatarKey: foreignKey })).rejects.toBeInstanceOf(
       UserAvatarKeyError,
     );
@@ -182,7 +183,7 @@ describe.skipIf(!databaseTestsEnabled)("存量回填 SQL × 运行时判别交�
   /** 造用户（avatar 原文入库）+ 可选对象行/既有账本行 → 跑迁移 → 返回该 hash 的账本行与聚合 */
   async function backfill(avatar: string, opts: { withObject?: boolean; staleHash?: string } = {}) {
     const user = await prisma!.user.create({
-      data: { username: `mig-${Date.now()}-${Math.random()}`, hashedPassword: "h", avatarKey: avatar },
+      data: { id: newUuidV7(), username: `mig-${Date.now()}-${Math.random()}`, hashedPassword: "h", avatarKey: avatar },
     });
     const hash = hashFromStorageKey(avatar);
     if (opts.withObject && hash) {
@@ -214,7 +215,7 @@ describe.skipIf(!databaseTestsEnabled)("存量回填 SQL × 运行时判别交�
 
   it("有扩展名 key + 对象在位：SQL 登记结果与 hashFromStorageKey 期望一致", async () => {
     const { hash, row, refCount } = await backfill(
-      "1/ad/addc5abd0597a11c21f2c29fa4ec27010b2b253fad01fc5de4a4cef23dcb43f8.png",
+      "01900000-0000-7000-8000-000000000001/ad/addc5abd0597a11c21f2c29fa4ec27010b2b253fad01fc5de4a4cef23dcb43f8.png",
       { withObject: true },
     );
     expect(hash).toBe("addc5abd0597a11c21f2c29fa4ec27010b2b253fad01fc5de4a4cef23dcb43f8");
@@ -223,13 +224,13 @@ describe.skipIf(!databaseTestsEnabled)("存量回填 SQL × 运行时判别交�
   });
 
   it("无扩展名 key（canonical 允许）：迁移与运行时同口径登记", async () => {
-    const { row, refCount } = await backfill(`2/${H1.slice(0, 2)}/${H1}`, { withObject: true });
+    const { row, refCount } = await backfill(`01900000-0000-7000-8000-000000000002/${H1.slice(0, 2)}/${H1}`, { withObject: true });
     expect(row).toMatchObject({ count: 1 });
     expect(refCount).toBe(1);
   });
 
   it("超长扩展名（>8 位，前版正则漏登记处）：迁移与运行时同口径登记", async () => {
-    const { row, refCount } = await backfill(`3/${H2.slice(0, 2)}/${H2}.abcdefghi`, { withObject: true });
+    const { row, refCount } = await backfill(`01900000-0000-7000-8000-000000000003/${H2.slice(0, 2)}/${H2}.abcdefghi`, { withObject: true });
     expect(row).toMatchObject({ count: 1 });
     expect(refCount).toBe(1);
   });
@@ -240,13 +241,13 @@ describe.skipIf(!databaseTestsEnabled)("存量回填 SQL × 运行时判别交�
   });
 
   it("key 形态但对象行缺失：跳过登记（不造幽灵账本行）", async () => {
-    const { allRows } = await backfill(`4/${H1.slice(0, 2)}/${H1}.png`);
+    const { allRows } = await backfill(`01900000-0000-7000-8000-000000000004/${H1.slice(0, 2)}/${H1}.png`);
     expect(allRows).toEqual([]);
   });
 
   it("已有旧行（异 hash）：每用户守卫跳过，旧行保留待运行时自愈", async () => {
     const stale = "c".repeat(64);
-    const { allRows, refCount } = await backfill(`5/${H2.slice(0, 2)}/${H2}.png`, {
+    const { allRows, refCount } = await backfill(`01900000-0000-7000-8000-000000000005/${H2.slice(0, 2)}/${H2}.png`, {
       withObject: true,
       staleHash: stale,
     });

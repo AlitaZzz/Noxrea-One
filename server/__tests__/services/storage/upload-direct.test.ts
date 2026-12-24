@@ -48,9 +48,9 @@ vi.mock("@server/core/logger", () => ({
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
 vi.mock("@server/services/storage/service", () => ({
   getStorageBackend: mocks.getStorageBackend,
-  buildStorageKey: (userId: number, hash: string, ext: string) => `${userId}/${hash.slice(0, 2)}/${hash}${ext}`,
+  buildStorageKey: (userId: string, hash: string, ext: string) => `${userId}/${hash.slice(0, 2)}/${hash}${ext}`,
   buildFileUrl: (key: string) => `/api/files/${key}`,
-  storedFileView: (file: { userId: number; hash: string; ext: string; size: bigint | number; mimeType: string; width: number | null; height: number | null }) => {
+  storedFileView: (file: { userId: string; hash: string; ext: string; size: bigint | number; mimeType: string; width: number | null; height: number | null }) => {
     const key = `${file.userId}/${file.hash.slice(0, 2)}/${file.hash}${file.ext}`;
     return { key, url: `/api/files/${key}`, size: Number(file.size), mime_type: file.mimeType, hash: file.hash, width: file.width, height: file.height };
   },
@@ -83,7 +83,7 @@ import {
 } from "@server/services/storage/upload-direct";
 import { resetTestSettings } from "../../helpers/settings";
 
-const USER = 3;
+const USER = "01900000-0000-7000-8000-000000000003";
 const STAGING = `staging/${USER}/11111111-2222-3333-4444-555555555555`;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
@@ -341,8 +341,8 @@ describe("createUploadTicket", () => {
     mocks.presignPut.mockRejectedValueOnce(new Error("sign failed"));
     await expect(createUploadTicket(USER, input)).rejects.toThrow("sign failed");
     const [stagingKey] = mocks.presignPut.mock.calls[0];
-    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), stagingKey);
-    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), stagingKey);
+    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(`:{${"01900000-0000-7000-8000-000000000003"}}:`), stagingKey);
+    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(`:{${"01900000-0000-7000-8000-000000000003"}}:`), stagingKey);
   });
 });
 
@@ -352,10 +352,10 @@ describe("completeDirectUpload", () => {
 
   it("staging 归属不符（他人 key / 非法形态）：404 staging_missing 且不触碰存储", async () => {
     await expect(
-      completeDirectUpload(USER, { stagingKey: "staging/9/11111111-2222-3333-4444-555555555555", hash, name: "a.png" }),
+      completeDirectUpload(USER, { stagingKey: "staging/01900000-0000-7000-8000-000000000009/11111111-2222-3333-4444-555555555555", hash, name: "a.png" }),
     ).rejects.toMatchObject({ status: 404, code: "upload.staging_missing" });
     await expect(
-      completeDirectUpload(USER, { stagingKey: "3/he/whatever.png", hash, name: "a.png" }),
+      completeDirectUpload(USER, { stagingKey: "01900000-0000-7000-8000-000000000003/he/whatever.png", hash, name: "a.png" }),
     ).rejects.toMatchObject({ status: 404, code: "upload.staging_missing" });
     expect(mocks.stat).not.toHaveBeenCalled();
   });
@@ -436,8 +436,8 @@ describe("completeDirectUpload", () => {
       source: "upload",
     });
     expect(mocks.delete).toHaveBeenCalledWith(STAGING);
-    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
-    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
+    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(`:{${"01900000-0000-7000-8000-000000000003"}}:`), STAGING);
+    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(`:{${"01900000-0000-7000-8000-000000000003"}}:`), STAGING);
     // 体检门槛（仅视频）内聚于 probeUploadVideo，由 media-probe.test.ts 在探测缝隙覆盖；
     // 服务层无条件透传 content key（视频用例已断言透传参数）
   });
@@ -453,8 +453,8 @@ describe("completeDirectUpload", () => {
     expect(mocks.persist).not.toHaveBeenCalled();
     // 失败也释放配额预占（staging 保留供排查，不再继续占用用户额度）
     expect(mocks.delete).not.toHaveBeenCalledWith(STAGING);
-    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
-    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(":{3}:"), STAGING);
+    expect(mocks.redis.zrem).toHaveBeenCalledWith(expect.stringContaining(`:{${"01900000-0000-7000-8000-000000000003"}}:`), STAGING);
+    expect(mocks.redis.hdel).toHaveBeenCalledWith(expect.stringContaining(`:{${"01900000-0000-7000-8000-000000000003"}}:`), STAGING);
   });
 
   it("XML 文本（SVG 伪装）：422 verify_failed，不提升不落库", async () => {
@@ -622,31 +622,31 @@ describe("sweepStagingObjects", () => {
   it("仅删除超龄对象；mtime 缺失视为在途", async () => {
     const now = Date.now();
     mocks.list.mockResolvedValueOnce([
-      { key: "staging/3/old", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
-      { key: "staging/3/new", size: 1, lastModifiedMs: now - 1_000 },
-      { key: "staging/3/unknown", size: 1, lastModifiedMs: 0 },
+      { key: "staging/01900000-0000-7000-8000-000000000003/old", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
+      { key: "staging/01900000-0000-7000-8000-000000000003/new", size: 1, lastModifiedMs: now - 1_000 },
+      { key: "staging/01900000-0000-7000-8000-000000000003/unknown", size: 1, lastModifiedMs: 0 },
     ]);
     await expect(sweepStagingObjects()).resolves.toBe(1);
     expect(mocks.delete).toHaveBeenCalledTimes(1);
-    expect(mocks.delete).toHaveBeenCalledWith("staging/3/old");
+    expect(mocks.delete).toHaveBeenCalledWith("staging/01900000-0000-7000-8000-000000000003/old");
   });
 
   it("单个删除失败不中断清扫", async () => {
     const now = Date.now();
     mocks.list.mockResolvedValueOnce([
-      { key: "staging/3/old-a", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
-      { key: "staging/3/old-b", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
+      { key: "staging/01900000-0000-7000-8000-000000000003/old-a", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
+      { key: "staging/01900000-0000-7000-8000-000000000003/old-b", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
     ]);
     mocks.delete.mockRejectedValueOnce(new Error("s3 down"));
     await expect(sweepStagingObjects()).resolves.toBe(1);
-    expect(mocks.delete).toHaveBeenCalledWith("staging/3/old-b");
+    expect(mocks.delete).toHaveBeenCalledWith("staging/01900000-0000-7000-8000-000000000003/old-b");
   });
 
   it("gc_dry_run 开启：只统计不删除（与引用回收同一护栏）", async () => {
     resetTestSettings({ "upload.max_file_mb": 1, "storage.gc_dry_run": true });
     const now = Date.now();
     mocks.list.mockResolvedValueOnce([
-      { key: "staging/3/old", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
+      { key: "staging/01900000-0000-7000-8000-000000000003/old", size: 1, lastModifiedMs: now - 25 * 3_600_000 },
     ]);
     await expect(sweepStagingObjects()).resolves.toBe(1);
     expect(mocks.delete).not.toHaveBeenCalled();

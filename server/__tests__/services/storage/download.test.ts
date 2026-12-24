@@ -1,3 +1,4 @@
+import { testUid } from "../../helpers/test-ids";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
@@ -84,13 +85,13 @@ describe("identifyMediaBytes", () => {
     const same = Buffer.concat([PNG_SIGNATURE, Buffer.from([1, 2, 3])]);
     const other = Buffer.concat([PNG_SIGNATURE, Buffer.from([9])]);
 
-    const a = await identifyMediaBytes(same, 7);
-    const b = await identifyMediaBytes(Buffer.from(same), 7);
-    const c = await identifyMediaBytes(other, 7);
+    const a = await identifyMediaBytes(same, testUid(7));
+    const b = await identifyMediaBytes(Buffer.from(same), testUid(7));
+    const c = await identifyMediaBytes(other, testUid(7));
 
     expect(a.key).toBe(b.key);
     expect(a.key).not.toBe(c.key);
-    expect(a.key.startsWith("7/")).toBe(true);
+    expect(a.key.startsWith(`${testUid(7)}/`)).toBe(true);
     expect(a.key.endsWith(".png")).toBe(true);
     expect(a.mimeType).toBe("image/png");
   });

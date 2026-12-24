@@ -143,7 +143,7 @@ export function storageRuntimeInfo(): StorageRuntimeInfo | null {
  * 示例：3/04/04cfb9ad9ba34116ba7524bb9b15c600.png
  */
 export function buildStorageKey(
-  userId: number,
+  userId: string,
   hash: string,
   ext: string
 ): string {
@@ -173,7 +173,7 @@ export interface StoredFileView {
  * 入参形状即 file_objects 行的投影，行对象可直接传入。
  */
 export function storedFileView(file: {
-  userId: number;
+  userId: string;
   hash: string;
   ext: string;
   size: bigint | number;

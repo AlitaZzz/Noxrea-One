@@ -80,7 +80,7 @@ beforeEach(() => {
     "upload.batch_max_concurrent": 1,
     "upload.batch_max_pending": 2,
   });
-  mocks.authenticate.mockResolvedValue({ user: { id: 1 } });
+  mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
   mocks.persist.mockResolvedValue({ width: null, height: null, duration: null });
   mocks.probeUpload.mockResolvedValue(undefined);
   mocks.aggregate.mockResolvedValue({ _sum: { size: null } });
@@ -220,7 +220,7 @@ describe("POST /api/files/upload 体积校验", () => {
   });
 
   it("同一用户并发批次按 FIFO 排队，队列满时超额请求收到 429", async () => {
-    mocks.authenticate.mockResolvedValue({ user: { id: 99 } });
+    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000063" } });
     const saveOrder: string[] = [];
     let releaseSave!: () => void;
     let markSaveStarted!: () => void;
@@ -268,7 +268,7 @@ describe("POST /api/files/upload 体积校验", () => {
   describe("derived 中转授权", () => {
     const authHeader = { "x-leosa-derived-authorization": "server-issued-token" };
     const authRecord = JSON.stringify({
-      userId: 1,
+      userId: "01900000-0000-7000-8000-000000000001",
       purpose: "timeline-export",
       projectId: "p1",
       intentId: "intent-1",
@@ -457,11 +457,11 @@ describe("POST /api/files/upload 体积校验", () => {
 
   it("队列已满时 chunked 请求在读取任何 body 字节前返回 429", async () => {
     const { waitForUserConcurrency } = await import("@server/core/ratelimit/concurrency");
-    mocks.authenticate.mockResolvedValue({ user: { id: 201 } });
-    const release = await waitForUserConcurrency("upload", 201, 1, undefined, 2);
+    mocks.authenticate.mockResolvedValue({ user: { id: "201" } });
+    const release = await waitForUserConcurrency("upload", "201", 1, undefined, 2);
     const waiting = [
-      waitForUserConcurrency("upload", 201, 1, undefined, 2),
-      waitForUserConcurrency("upload", 201, 1, undefined, 2),
+      waitForUserConcurrency("upload", "201", 1, undefined, 2),
+      waitForUserConcurrency("upload", "201", 1, undefined, 2),
     ];
     let pulled = 0;
     const request = new Request("http://localhost/api/files/upload", {
@@ -505,7 +505,7 @@ describe("POST /api/files/upload 体积校验", () => {
   });
 
   it("视频探测完成前不释放批次租约，完成后保留截断提示", async () => {
-    mocks.authenticate.mockResolvedValue({ user: { id: 202 } });
+    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-0000000000ca" } });
     let finish!: (warning: { declared: number; decodable: number }) => void;
     // 门槛内聚于 probeUploadVideo 后调用方无条件调用：仅首个调用（视频）挂起，
     // 后续调用（非视频 key 即时 undefined / 同批其他文件）落回 mockResolvedValue(undefined)
@@ -515,7 +515,7 @@ describe("POST /api/files/upload 体积校验", () => {
     const video = router.request("/api/files/upload", { method: "POST", body: form });
     await vi.waitFor(() => expect(mocks.probeUpload).toHaveBeenCalledTimes(1));
     // 属主随体检透传（媒体池个人名额按用户计费）
-    expect(mocks.probeUpload.mock.calls[0][1]).toBe(202);
+    expect(mocks.probeUpload.mock.calls[0][1]).toBe("01900000-0000-7000-8000-0000000000ca");
     const imageForm = new FormData();
     imageForm.append("file", new File([new Uint8Array([2])], "image.png", { type: "image/png" }));
     const next = router.request("/api/files/upload", { method: "POST", body: imageForm });
@@ -530,7 +530,7 @@ describe("POST /api/files/upload 体积校验", () => {
   });
 
   it("视频体检未返回警告：上传成功且无截断提示（池过载跳过体检的下游语义）", async () => {
-    mocks.authenticate.mockResolvedValue({ user: { id: 203 } });
+    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-0000000000cb" } });
     mocks.probeUpload.mockResolvedValue(undefined);
     const form = new FormData();
     form.append("file", new File([new Uint8Array([1])], "video.mp4", { type: "video/mp4" }));
@@ -604,7 +604,7 @@ describe("POST /api/files/upload 存储配额（specs/storage/storage-user-quota
   it("超限用户重复添加既有内容：幂等重添加不产生净增占用，跳过判定直接落盘", async () => {
     resetTestSettings(quotaSettings);
     // findUnique 命中既有行（任意 hash 即视为同内容重添加），即便用量已恰好占满也放行
-    mocks.findUnique.mockResolvedValue({ userId: 1, hash: "dup", size: BigInt(100000) });
+    mocks.findUnique.mockResolvedValue({ userId: "01900000-0000-7000-8000-000000000001", hash: "dup", size: BigInt(100000) });
     mocks.aggregate.mockResolvedValue({ _sum: { size: BigInt(1048576) } });
     const form = new FormData();
     form.append("file", new File([new Uint8Array(100000)], "dup.png", { type: "image/png" }));
