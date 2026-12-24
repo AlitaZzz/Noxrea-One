@@ -13,7 +13,9 @@ import { useTranslation } from "react-i18next";
 
 import { AgentIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverAnchor, PopoverAnchorPortal, PopoverContent } from "@/components/ui/popover";
 import CanvasControls from "@/features/canvas/controls/CanvasControls";
+import { CanvasShortcutsHelp } from "@/features/canvas/controls/CanvasShortcutsHelp";
 import ProjectToolbar from "@/features/canvas/controls/ProjectToolbar";
 import { DRAWER_WIDTH } from "@/features/canvas/explorer/CanvasExplorer";
 import LimeRing from "@/features/canvas/shared/LimeRing";
@@ -97,7 +99,7 @@ export function CanvasLeftPanels({ slots }: { slots: CanvasSurfaceSlots }) {
 
 export function CanvasRightPanels({ slots }: { slots: CanvasSurfaceSlots }) {
   const { t } = useTranslation();
-  const { explorerOpen, openAgent } = useCanvasShell();
+  const { explorerOpen, openAgent, shortcutsOpen, openShortcuts, closeShortcuts } = useCanvasShell();
 
   return (
     <Panel position="top-right" style={{ margin: 0, paddingRight: 30, paddingTop: 30, pointerEvents: "none" }}>
@@ -118,8 +120,35 @@ export function CanvasRightPanels({ slots }: { slots: CanvasSurfaceSlots }) {
           <AgentIcon style={{ width: 22, height: 22 }} />
           <span className="text-base font-medium">{t("agent.title")}</span>
         </Button>
-        {slots.accountMenu()}
+        {slots.accountMenu({ openShortcuts })}
       </div>
+      {/* 快捷键面板固定在右上角头像按钮下方，高度延伸至画布底部附近，仅关闭按钮可关闭。 */}
+      <Popover open={shortcutsOpen} onOpenChange={(next) => { if (next) openShortcuts(); }}>
+        <PopoverAnchorPortal forceMount>
+          <PopoverAnchor asChild>
+            <span
+              aria-hidden="true"
+              tabIndex={-1}
+              className={cn(
+                "fixed right-[30px] top-[84px] size-px pointer-events-none max-md:top-[126px]",
+                explorerOpen && "max-lg:top-[126px]",
+              )}
+            />
+          </PopoverAnchor>
+        </PopoverAnchorPortal>
+        <PopoverContent
+          side="bottom"
+          align="end"
+          sideOffset={8}
+          collisionPadding={16}
+          className={cn(
+            "h-[calc(100dvh-123px)] w-auto overflow-hidden rounded-lg p-0 max-md:h-[calc(100dvh-165px)]",
+            explorerOpen && "max-lg:h-[calc(100dvh-165px)]",
+          )}
+        >
+          <CanvasShortcutsHelp onClose={closeShortcuts} />
+        </PopoverContent>
+      </Popover>
     </Panel>
   );
 }

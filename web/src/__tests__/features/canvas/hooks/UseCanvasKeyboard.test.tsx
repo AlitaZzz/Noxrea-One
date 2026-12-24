@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { useCanvasKeyboard } from "@/features/canvas/hooks/use-canvas-keyboard";
-import { CanvasPortsContext } from "@/features/canvas/root/CanvasPortsContext";
+import CanvasShellContext from "@/features/canvas/root/CanvasShellContext";
 import {
   buildCanvasClipboardHtml,
   CANVAS_CLIPBOARD_KIND,
@@ -19,6 +19,7 @@ import i18n from "@/lib/i18n/config";
 const mocks = vi.hoisted(() => ({
   readSystemClipboard: vi.fn(),
   errorMessage: vi.fn(),
+  openShortcuts: vi.fn(),
 }));
 vi.mock("@/features/canvas/shared/canvas-system-clipboard", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/canvas/shared/canvas-system-clipboard")>();
@@ -85,23 +86,26 @@ beforeEach(() => {
   useSelectionStore.setState({ clipboard: null });
   mocks.readSystemClipboard.mockReset();
   mocks.errorMessage.mockClear();
+  mocks.openShortcuts.mockClear();
 });
 afterEach(cleanup);
 
-// 快捷键需要页面注入的 ports（`?` 打开快捷键说明）；其余能力用 no-op 满足契约。
-const ports = {
-  onOpenAssets: vi.fn(),
-  onOpenShortcuts: vi.fn(),
-  onOpenDirector: vi.fn(),
+const shell = {
+  explorerOpen: false,
+  toggleExplorer: vi.fn(),
+  openAgent: vi.fn(),
+  shortcutsOpen: false,
+  openShortcuts: mocks.openShortcuts,
+  closeShortcuts: vi.fn(),
 };
 
-function PortsWrapper({ children }: { children: ReactNode }) {
-  return <CanvasPortsContext.Provider value={ports}>{children}</CanvasPortsContext.Provider>;
+function ShellWrapper({ children }: { children: ReactNode }) {
+  return <CanvasShellContext.Provider value={shell}>{children}</CanvasShellContext.Provider>;
 }
 
 describe("useCanvasKeyboard", () => {
   it("closes a Hover Card on Escape without clearing the canvas selection", () => {
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     render(
       <HoverCard defaultOpen>
         <HoverCardTrigger asChild><button type="button">Reference</button></HoverCardTrigger>
@@ -118,7 +122,7 @@ describe("useCanvasKeyboard", () => {
   });
 
   it("leaves Delete and arrow keys already consumed by a focused control to that control", () => {
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     render(<button type="button" onKeyDown={(event) => event.preventDefault()}>Control</button>);
     const control = screen.getByRole("button", { name: "Control" });
 
@@ -131,7 +135,7 @@ describe("useCanvasKeyboard", () => {
   });
 
   it("leaves shortcuts and paste to a focused floating layer", () => {
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     render(<div role="dialog"><button type="button">Close</button></div>);
     const close = screen.getByRole("button", { name: "Close" });
 
@@ -145,8 +149,16 @@ describe("useCanvasKeyboard", () => {
     expect(paste.defaultPrevented).toBe(false);
   });
 
+  it("opens the shortcuts panel through the canvas shell with ?", () => {
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
+
+    fireEvent.keyDown(document.body, { key: "?" });
+
+    expect(mocks.openShortcuts).toHaveBeenCalledOnce();
+  });
+
   it("still clears selection when Escape is owned by the canvas", () => {
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     fireEvent.keyDown(document.body, { key: "Escape" });
 
     expect(useCanvasStore.getState().nodes[0].selected).toBe(false);
@@ -155,7 +167,7 @@ describe("useCanvasKeyboard", () => {
 
   it("pastes marked clipboard HTML synchronously without reading the system clipboard", () => {
     resetCanvas();
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     const payload = clipboardPayload("Copied");
 
     const event = pasteEvent(window, {
@@ -170,7 +182,7 @@ describe("useCanvasKeyboard", () => {
 
   it("falls back to clipboard.read when the paste event exposes no standard content", async () => {
     resetCanvas();
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     mocks.readSystemClipboard.mockResolvedValue({
       payloadJson: JSON.stringify(clipboardPayload("Async")),
       imageFiles: [],
@@ -191,7 +203,7 @@ describe("useCanvasKeyboard", () => {
       [{ id: "internal", type: "text-node", position: { x: 0, y: 0 }, data: { label: "Internal", content: "", plainText: "" } }],
       [],
     );
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     mocks.readSystemClipboard.mockResolvedValue({ imageFiles: [], text: "" });
 
     pasteEvent(window, {});
@@ -212,7 +224,7 @@ describe("useCanvasKeyboard", () => {
       } as never],
       edges: [],
     });
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
 
     const event = new Event("keydown", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "key", { value: "c" });
@@ -226,7 +238,7 @@ describe("useCanvasKeyboard", () => {
 
   it("leaves paste events in editable targets to the browser", () => {
     resetCanvas();
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     const input = document.createElement("input");
     document.body.appendChild(input);
 
@@ -241,7 +253,7 @@ describe("useCanvasKeyboard", () => {
   it("leaves paste events to the open media editor instead of the canvas", () => {
     resetCanvas();
     useCanvasStore.setState({ timelineNodeId: "timeline-1" });
-    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     const payload = clipboardPayload("Blocked");
 
     const event = pasteEvent(window, { "text/html": buildCanvasClipboardHtml(payload) });

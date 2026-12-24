@@ -42,7 +42,6 @@ let seenPorts: CanvasPorts | null = null;
 
 const ports: CanvasPorts = {
   onOpenAssets: vi.fn(),
-  onOpenShortcuts: vi.fn(),
   onOpenDirector: vi.fn(),
 };
 

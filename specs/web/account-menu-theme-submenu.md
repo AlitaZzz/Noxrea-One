@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）；移除画布工具栏重复主题 / 语言按钮（D18）。）
+状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）；移除画布工具栏重复主题 / 语言按钮（D18）；画布页通过 extraItems 在头像菜单注入仅画布可见的快捷键入口（D19）。）
 
 ## 目标
 
@@ -69,6 +69,8 @@
 - D17（2026-12-24，用户要求继续检查其他自定义菜单 hover 与选中态）：审计其余自定义 Popover 菜单并修复 ghost 默认 `dark:hover:bg-muted/50` 覆盖 accent 的问题：`MentionDropdown` 选项显式补 `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent`（与 `data-[selected=true]:bg-accent` 一致）；`MentionPrompt` 智能引用候选按钮补同样覆盖；`AgentDrawer` 历史会话行统一由行容器 `hover:bg-accent focus-within:bg-accent` 提供底色，行内标题与删除按钮改 `hover:bg-transparent dark:hover:bg-transparent`；`TreeSelect` 行内展开按钮补 `hover:bg-accent dark:hover:bg-accent`；`NodeToolbar` 宫格选择器快捷按钮与自定义格补 `dark:hover:bg-accent`（覆盖 outline 的 `control-surface-hover` 与 ghost 的 `muted/50`）。其余检查项保持现状：GroupColorPicker 色块由内联背景与缩放 / 选中环表达；CanvasExplorer / Outliner 属列表面板（选中 accent、普通 hover muted 的层级保留）；共享 DropdownMenu / Select / ContextMenu、AssetToolbar / Dock `aria-pressed`、VideoGenerationPanel 模式选中已使用 accent。
 
 - D18（2026-12-25，用户要求删除画布工具栏重复的主题 / 语言按钮）：画布右上角账号头像菜单与项目页共用 `StudioAccountMenu`，已提供主题与语言二级菜单；移除 `CanvasControls` 的 `ThemeToggle` 与 `LanguageToggle`，`CanvasControls` 不再读取 `entities/user` 偏好，并删除不再使用的 `common.switchLanguage` i18n 键。
+
+- D19（2026-12-25，用户要求将快捷键入口移入右侧头像菜单且仅画布出现）：`StudioAccountMenu` 增加可选 `extraItems` / `onExtraItemClick`；仅画布页通过 `CanvasSlots.accountMenu({ openShortcuts })` 注入「快捷键」菜单项（`ShortcutIcon` + `shortcuts.title`），打开后由 `CanvasRoot` 的 `shortcutsOpen` 在右上角渲染快捷键面板；项目页 / 灵感大厅不传 `extraItems`，菜单中不出现该项。
 
 ## 主题 Token 基线
 

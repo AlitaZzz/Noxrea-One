@@ -209,6 +209,26 @@ describe("StudioAccountMenu 主题与语言二级菜单", () => {
     expect(mocks.savePreference).toHaveBeenCalledTimes(1);
   });
 
+  it("renders page-injected extra items and routes their clicks", () => {
+    const onExtraItemClick = vi.fn();
+    render(
+      <TooltipProvider>
+        <StudioAccountMenu
+          accountMenu={UserMenuPopover}
+          accountSettings={FakeAccountSettings}
+          extraItems={[{ key: "shortcuts", icon: <svg data-testid="shortcut-icon" />, label: "快捷键" }]}
+          onExtraItemClick={onExtraItemClick}
+        />
+      </TooltipProvider>,
+    );
+    const menu = openAccountMenu();
+    const item = within(menu).getByRole("menuitem", { name: "快捷键" });
+
+    expect(item.querySelector("[data-testid='shortcut-icon']")).not.toBeNull();
+    fireEvent.click(item);
+    expect(onExtraItemClick).toHaveBeenCalledWith("shortcuts");
+  });
+
   it("英文界面下一级显示 English + EN 缩写", () => {
     mocks.language = "en";
     void i18n.changeLanguage("en");

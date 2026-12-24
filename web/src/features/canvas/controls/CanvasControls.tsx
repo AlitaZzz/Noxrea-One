@@ -18,7 +18,6 @@ import { AssetsIcon } from "@/components/ui/AppIcon";
 import { MagnetIcon } from "@/components/ui/AppIcon";
 import { MapPinIcon } from "@/components/ui/AppIcon";
 import { PanelIcon } from "@/components/ui/AppIcon";
-import { ShortcutIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -30,16 +29,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { NumberInput } from "@/components/ui/number-input";
-import { Popover, PopoverAnchor, PopoverAnchorPortal, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CanvasShortcutsHelp } from "@/features/canvas/controls/CanvasShortcutsHelp";
 import { useCanvasPorts } from "@/features/canvas/root/CanvasPortsContext";
 import { useCanvasShell } from "@/features/canvas/root/CanvasShellContext";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { MAX_ZOOM,MIN_ZOOM } from "@/lib/constants";
-import { cn } from "@/lib/utils";
 
 function CanvasControls() {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
@@ -54,7 +50,6 @@ function CanvasControls() {
   const toggleSnapEnabled = useCanvasStore((s) => s.toggleSnapEnabled);
 
   const [zoomOpen, setZoomOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [inputZoom, setInputZoom] = useState(Math.round(viewport.zoom * 100));
 
   const handleZoomInput = useCallback(
@@ -129,46 +124,6 @@ function CanvasControls() {
 
       <Separator orientation="vertical" className="mx-1 h-[18px]" />
 
-      {/* Shortcuts — 快捷键速查；面板固定在右上角头像按钮下方，高度延伸至画布底部附近，仅关闭按钮可关闭。 */}
-      <Popover
-        open={shortcutsOpen}
-        // 仅面板内关闭按钮可关闭：忽略外部点击 / Esc 触发的 onOpenChange(false)
-        onOpenChange={(next) => { if (next) setShortcutsOpen(true); }}
-      >
-        <PopoverAnchorPortal forceMount>
-          <PopoverAnchor asChild>
-            <span
-              aria-hidden="true"
-              tabIndex={-1}
-              className={cn(
-                "fixed right-[30px] top-[84px] size-px pointer-events-none max-md:top-[126px]",
-                explorerOpen && "max-lg:top-[126px]",
-              )}
-            />
-          </PopoverAnchor>
-        </PopoverAnchorPortal>
-        <Tooltip><TooltipTrigger asChild>
-            <PopoverTrigger asChild>
-              <Button size="icon-sm" variant="ghost" aria-label={t("shortcuts.title")}>
-                <ShortcutIcon className="size-4" />
-              </Button>
-            </PopoverTrigger>
-          </TooltipTrigger><TooltipContent>{t("shortcuts.title")}</TooltipContent></Tooltip>
-        <PopoverContent
-          side="bottom"
-          align="end"
-          sideOffset={8}
-          collisionPadding={16}
-          className={cn(
-            "h-[calc(100dvh-123px)] w-auto overflow-hidden rounded-lg p-0 max-md:h-[calc(100dvh-165px)]",
-            explorerOpen && "max-lg:h-[calc(100dvh-165px)]",
-          )}
-        >
-          <CanvasShortcutsHelp layout="popover" onClose={() => setShortcutsOpen(false)} />
-        </PopoverContent>
-      </Popover>
-
-      {/* Agent 对话 */}
       {/* Zoom display + menu */}
       <DropdownMenu
         open={zoomOpen}

@@ -1,8 +1,8 @@
 /**
  * 画布页面（/canvas/[projectId]）。
- * 页面是唯一的组合根：持有画布会话、加载门、页面壳浮层（资产库、
- * 快捷键、Director、删除确认）与项目操作；画布本身通过 `CanvasRoot`
- * 的 ports / slots 契约装配，不反向依赖其它 feature。
+ * 页面是唯一的组合根：持有画布会话、加载门、页面壳浮层（资产库、Director、
+ * 删除确认）与项目操作；画布本身通过 `CanvasRoot` 的 ports / slots 契约装配，
+ * 不反向依赖其它 feature。
  *
  * 以 URL 上的项目 ID 作为项目身份的唯一真相源。画布初始内容由 SSE 原子握手
  * 下发（轮换租约 + 快照读，见 use-canvas-session）：会话 ready 才放行渲染，
@@ -20,10 +20,9 @@ import { useTranslation } from "react-i18next";
 import AppShell from "@/components/layout/AppShell";
 import CanvasLoader from "@/components/layout/CanvasLoader";
 import StudioAccountMenu from "@/components/layout/StudioAccountMenu";
-import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined } from "@/components/ui/AppIcon";
+import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined, ShortcutIcon } from "@/components/ui/AppIcon";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,7 +37,6 @@ import { SettingsModal, UserMenuPopover } from "@/features/auth";
 import {
   type CanvasPorts,
   CanvasRoot,
-  CanvasShortcutsHelp,
   type CanvasSlots,
   flushCanvasSave,
   preloadCanvasPromptTemplates,
@@ -47,6 +45,7 @@ import {
   useSessionExpired,
 } from "@/features/canvas";
 import { useModelCatalogStore } from "@/lib/model-catalog-store";
+import type { UserMenuItem } from "@/types/user-menu";
 
 const DirectorOverlay = dynamic(
   () => import("@/features/director").then((mod) => mod.DirectorOverlay),
@@ -95,19 +94,17 @@ export default function CanvasPage({
 
   // 页面壳开关：全部由 page 持有，折算为 inputBlocked 后交给画布阻断输入。
   const [assetsOpen, setAssetsOpen] = useState(false);
-  const [shortcutsVisible, setShortcutsVisible] = useState(false);
   const [directorNodeId, setDirectorNodeId] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const openAssets = useCallback(() => setAssetsOpen(true), []);
-  const openShortcuts = useCallback(() => setShortcutsVisible(true), []);
   const openDirector = useCallback((nodeId: string) => setDirectorNodeId(nodeId), []);
   const closeDirector = useCallback(() => setDirectorNodeId(null), []);
   const closeDeleteConfirm = useCallback(() => setDeleteConfirmOpen(false), []);
 
   const ports = useMemo<CanvasPorts>(
-    () => ({ onOpenAssets: openAssets, onOpenShortcuts: openShortcuts, onOpenDirector: openDirector }),
-    [openAssets, openDirector, openShortcuts],
+    () => ({ onOpenAssets: openAssets, onOpenDirector: openDirector }),
+    [openAssets, openDirector],
   );
 
   // URL 是项目身份的真相源：同步进 store 作为激活会话标记
@@ -219,9 +216,25 @@ export default function CanvasPage({
     [handleProjectMenuSelect, projectMenuItems],
   );
 
+  const accountMenuExtraItems = useMemo<UserMenuItem[]>(
+    () => [{
+      key: "shortcuts",
+      icon: <ShortcutIcon className="size-4 text-popover-foreground" />,
+      label: t("shortcuts.title"),
+    }],
+    [t],
+  );
+
   const accountMenuSlot = useCallback<CanvasSlots["accountMenu"]>(
-    () => <StudioAccountMenu accountMenu={UserMenuPopover} accountSettings={SettingsModal} />,
-    [],
+    (api) => (
+      <StudioAccountMenu
+        accountMenu={UserMenuPopover}
+        accountSettings={SettingsModal}
+        extraItems={accountMenuExtraItems}
+        onExtraItemClick={(key) => { if (key === "shortcuts") api.openShortcuts(); }}
+      />
+    ),
+    [accountMenuExtraItems],
   );
 
   const assetBrowserSlot = useCallback<CanvasSlots["assetBrowser"]>(
@@ -247,7 +260,7 @@ export default function CanvasPage({
   );
 
   // 页面壳任一浮层打开即阻断画布输入；画布内部编辑面板由 canvas 自行合并。
-  const inputBlocked = assetsOpen || shortcutsVisible || directorNodeId !== null || deleteConfirmOpen;
+  const inputBlocked = assetsOpen || directorNodeId !== null || deleteConfirmOpen;
 
   // Director 桥：节点身份由页面持有，快照读写与出图落位由 canvas 负责。
   const director = useDirectorBridge(directorNodeId);
@@ -268,16 +281,6 @@ export default function CanvasPage({
       <AppShell>
         <CanvasRoot projectId={projectId} ports={ports} slots={slots} inputBlocked={inputBlocked} />
       </AppShell>
-
-      {/* 快捷键说明弹窗 */}
-      <Dialog open={shortcutsVisible} onOpenChange={(nextOpen) => { if (!nextOpen) setShortcutsVisible(false); }}>
-        <DialogContent className="sm:max-w-[620px]">
-          <DialogHeader>
-            <DialogTitle>{t("shortcuts.title")}</DialogTitle>
-          </DialogHeader>
-          <CanvasShortcutsHelp layout="dialog" />
-        </DialogContent>
-      </Dialog>
 
       {/* Director 全屏编辑器：快照读写与出图经 canvas 桥接 */}
       {directorNodeId !== null && (

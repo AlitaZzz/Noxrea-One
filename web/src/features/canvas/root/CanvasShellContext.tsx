@@ -8,6 +8,10 @@ export interface CanvasShell {
   toggleExplorer: () => void;
   /** Agent 抽屉由 CanvasRoot 挂载，Surface 只提供入口按钮。 */
   openAgent: () => void;
+  /** 快捷键面板：由右上角账号菜单与 `?` 快捷键打开，关闭按钮关闭。 */
+  shortcutsOpen: boolean;
+  openShortcuts: () => void;
+  closeShortcuts: () => void;
 }
 
 const CanvasShellContext = createContext<CanvasShell | null>(null);

@@ -93,40 +93,30 @@ function ShortcutGroupView({ group }: { group: ShortcutGroup }) {
 }
 
 /**
- * 画布快捷键说明（单一内容源）：右上角快捷面板与 `?` 快捷键弹窗共用，
- * 两处只保留各自布局，避免列表内容各自维护导致分叉。
+ * 画布快捷键说明面板（画布右上角账号菜单与 `?` 快捷键共用）。
+ * 只负责列表内容与关闭按钮，定位与高度由宿主 Popover 决定。
  */
-export function CanvasShortcutsHelp({ layout, onClose }: { layout: "popover" | "dialog"; onClose?: () => void }) {
+export function CanvasShortcutsHelp({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const groups = useShortcutGroups();
 
-  if (layout === "popover") {
-    return (
-      <div className="flex h-full w-[240px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-3.5">
-          <span className="text-sm font-semibold text-foreground">{t("shortcuts.title")}</span>
-          {onClose && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={t("common.close")}
-              onClick={onClose}
-            >
-              <CloseOutlined className="size-3.5" />
-            </Button>
-          )}
-        </div>
-        <div className="scrollbar-ui min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pb-4">
-          {groups.map((group) => <ShortcutGroupView key={group.key} group={group} />)}
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="scrollbar-ui grid max-h-[70vh] grid-cols-1 gap-x-8 gap-y-5 overflow-y-auto pr-1 sm:grid-cols-2">
-      {groups.map((group) => <ShortcutGroupView key={group.key} group={group} />)}
+    <div className="flex h-full w-[240px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-3.5">
+        <span className="text-sm font-semibold text-foreground">{t("shortcuts.title")}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("common.close")}
+          onClick={onClose}
+        >
+          <CloseOutlined className="size-3.5" />
+        </Button>
+      </div>
+      <div className="scrollbar-ui min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pb-4">
+        {groups.map((group) => <ShortcutGroupView key={group.key} group={group} />)}
+      </div>
     </div>
   );
 }

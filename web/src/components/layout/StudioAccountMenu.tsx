@@ -20,11 +20,14 @@ import { Button } from "@/components/ui/button";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
 import { cn } from "@/lib/utils";
 import { useLoginDialog } from "@/providers/LoginDialogProvider";
-import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
+import type { AccountSettingsProps, UserMenuItem, UserMenuProps } from "@/types/user-menu";
 
 export interface StudioAccountMenuProps {
   accountMenu: ComponentType<UserMenuProps>;
   accountSettings: ComponentType<AccountSettingsProps>;
+  /** 页面附加菜单项（如画布页的快捷键入口），仅由该页面注入。 */
+  extraItems?: UserMenuItem[];
+  onExtraItemClick?: (key: string) => void;
 }
 
 /** 游客态右上角「登录」药丸按钮：沿用账号药丸槽位与底色，点击打开登录弹窗 */
@@ -48,6 +51,8 @@ function GuestLoginButton() {
 export default function StudioAccountMenu({
   accountMenu: AccountMenu,
   accountSettings: AccountSettings,
+  extraItems,
+  onExtraItemClick,
 }: StudioAccountMenuProps) {
   const router = useRouter();
   const { t, i18n } = useTranslation();
@@ -130,6 +135,7 @@ export default function StudioAccountMenu({
               },
             ],
           },
+          ...(extraItems ?? []),
         ]}
         onItemClick={(key) => {
           if (key === "settings") {
@@ -144,6 +150,8 @@ export default function StudioAccountMenu({
             if (next !== (isDark ? "dark" : "light")) {
               void savePreference("theme", next);
             }
+          } else {
+            onExtraItemClick?.(key);
           }
         }}
         onLogout={() => logout().finally(() => router.push("/inspirations"))}

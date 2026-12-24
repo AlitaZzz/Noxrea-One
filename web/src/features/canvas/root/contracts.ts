@@ -12,8 +12,6 @@ import type { AssetItem } from "@/entities/asset";
 export interface CanvasPorts {
   /** 打开资产库弹窗（显隐由页面持有）。 */
   onOpenAssets: () => void;
-  /** 打开快捷键说明弹窗（显隐由页面持有）。 */
-  onOpenShortcuts: () => void;
   /** 打开指定 Director 节点的全屏编辑器。 */
   onOpenDirector: (nodeId: string) => void;
 }
@@ -27,8 +25,8 @@ export interface CanvasSlots {
     open: boolean;
     onOpenChange: (open: boolean) => void;
   }) => ReactNode;
-  /** 右上角账号头像菜单：由页面注入与项目页一致的账号菜单（含账号设置/主题/语言/管理后台/退出）。 */
-  accountMenu: () => ReactNode;
+  /** 右上角账号头像菜单：由页面注入与项目页一致的账号菜单（含账号设置/主题/语言/管理后台/退出）；画布页可通过 api.openShortcuts 注入仅画布可见的快捷键入口。 */
+  accountMenu: (api: { openShortcuts: () => void }) => ReactNode;
   /** 资源管理器中的资产快捷区：只注入插入动作。 */
   assetBrowser: (api: { onInsertAsset: (asset: AssetItem) => void }) => ReactNode;
   /** 资产库弹窗：开合由页面闭包绑定，插槽 API 只含插入动作。 */

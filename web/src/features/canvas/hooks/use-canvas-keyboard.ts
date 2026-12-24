@@ -12,7 +12,7 @@ import { useEffect, useRef } from "react";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
 import { useCanvasInputBlocked } from "@/features/canvas/root/CanvasInputGateContext";
-import { useCanvasPorts } from "@/features/canvas/root/CanvasPortsContext";
+import { useCanvasShell } from "@/features/canvas/root/CanvasShellContext";
 import {
   clearSelection,
   deleteSelection,
@@ -42,7 +42,7 @@ export function useCanvasKeyboard() {
   const copySelection = useCopySelectionSnapshot();
   const { zoomIn, zoomOut, fitView, screenToFlowPosition } = useReactFlow();
   const inputBlocked = useCanvasInputBlocked();
-  const { onOpenShortcuts } = useCanvasPorts();
+  const { openShortcuts } = useCanvasShell();
 
   const resetViewport = useCanvasStore((s) => s.resetViewport);
 
@@ -239,11 +239,11 @@ export function useCanvasKeyboard() {
 
       // ---- Shortcuts help ----
       if (e.key === "?") {
-        onOpenShortcuts();
+        openShortcuts();
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [zoomIn, zoomOut, fitView, inputBlocked, message, copySelection, onOpenShortcuts, resetViewport, screenToFlowPosition]);
+  }, [zoomIn, zoomOut, fitView, inputBlocked, message, copySelection, openShortcuts, resetViewport, screenToFlowPosition]);
 }

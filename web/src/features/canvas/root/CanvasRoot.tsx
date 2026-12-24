@@ -37,14 +37,17 @@ export default function CanvasRoot({
 
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const toggleExplorer = useCallback(() => setExplorerOpen((open) => !open), []);
   const closeExplorer = useCallback(() => setExplorerOpen(false), []);
   const openAgent = useCallback(() => setAgentOpen(true), []);
   const closeAgent = useCallback(() => setAgentOpen(false), []);
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
 
   const shell = useMemo<CanvasShell>(
-    () => ({ explorerOpen, toggleExplorer, openAgent }),
-    [explorerOpen, toggleExplorer, openAgent],
+    () => ({ explorerOpen, toggleExplorer, openAgent, shortcutsOpen, openShortcuts, closeShortcuts }),
+    [explorerOpen, toggleExplorer, openAgent, shortcutsOpen, openShortcuts, closeShortcuts],
   );
 
   // 资产插入：视口中心为锚点，批量按 8 列错位，单次压栈。
