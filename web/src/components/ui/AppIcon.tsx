@@ -49,11 +49,13 @@ import {
   Image as LucideImage,
   Info as LucideInfo,
   Italic as LucideItalic,
+  LayoutDashboard as LucideLayoutDashboard,
   Link2 as LucideLink2,
   List as LucideList,
   ListOrdered as LucideListOrdered,
   LoaderCircle,
   Lock as LucideLock,
+  LogOut as LucideLogOut,
   Maximize as LucideMaximize,
   Minus as LucideMinus,
   Moon as LucideMoon,
@@ -297,6 +299,8 @@ const InfoCircleOutlined = adaptIcon(LucideInfo);
 const LeftOutlined = adaptIcon(LucideChevronLeft);
 const LinkOutlined = adaptIcon(LucideLink2);
 const LockOutlined = adaptIcon(LucideLock);
+const LogoutOutlined = adaptIcon(LucideLogOut);
+const DashboardOutlined = adaptIcon(LucideLayoutDashboard);
 const MinusOutlined = adaptIcon(LucideMinus);
 const PartitionOutlined = adaptIcon(LucideWaypoints);
 const PauseCircleFilled = adaptIcon(LucideCirclePause);
@@ -384,10 +388,10 @@ export {
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, ArrowUpOutlined, BlendOutlined, Bold,
   BorderInnerOutlined, BorderOutlined, CalendarOutlined, CameraOutlined, CaretDownOutlined, CaretRightOutlined,
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,
-  DatabaseOutlined, DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
+  DashboardOutlined, DatabaseOutlined, DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
-  Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
+  Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, LogoutOutlined, Minus,
   MinusOutlined, MoonOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,

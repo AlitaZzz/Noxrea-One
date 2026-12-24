@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import "@/lib/i18n/config";
-
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import i18n from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -9,13 +8,19 @@ const mocks = vi.hoisted(() => ({
   savePreference: vi.fn(),
   logout: vi.fn(),
   theme: "dark" as "dark" | "light",
+  language: "zh" as "zh" | "en",
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
 }));
 vi.mock("@/entities/user", () => ({
-  useCurrentUser: () => ({ username: "tester", avatarKey: null, theme: mocks.theme }),
+  useCurrentUser: () => ({
+    username: "tester",
+    avatarKey: null,
+    theme: mocks.theme,
+    language: mocks.language,
+  }),
   useUserRole: () => "admin",
   logout: () => mocks.logout(),
   savePreference: (key: string, value: string) => mocks.savePreference(key, value),
@@ -39,21 +44,23 @@ function mainMenu() {
   return document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
 }
 
-function themeSubmenu() {
-  return document.querySelector<HTMLElement>('[data-slot="dropdown-menu-sub-content"]');
+function submenuAt(index: number) {
+  return document.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-sub-content"]')[index];
 }
 
 function openAccountMenu() {
-  fireEvent.keyDown(screen.getByRole("button", { name: "账号设置" }), { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("button", { name: /Account Settings|账号设置/ }), {
+    key: "Enter",
+  });
   const menu = mainMenu();
   expect(menu).not.toBeNull();
   return menu!;
 }
 
-function openThemeSubmenu(menu: HTMLElement) {
-  const trigger = within(menu).getByRole("menuitem", { name: mocks.theme === "dark" ? "深色模式" : "浅色模式" });
+function openSubmenu(menu: HTMLElement, label: string) {
+  const trigger = within(menu).getByRole("menuitem", { name: new RegExp(label) });
   fireEvent.keyDown(trigger, { key: "Enter" });
-  const submenu = themeSubmenu();
+  const submenu = submenuAt(0);
   expect(submenu).not.toBeNull();
   return submenu!;
 }
@@ -61,19 +68,22 @@ function openThemeSubmenu(menu: HTMLElement) {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  mocks.savePreference.mockReset();
   mocks.theme = "dark";
+  mocks.language = "zh";
+  void i18n.changeLanguage("zh");
 });
 
-describe("StudioAccountMenu 主题二级菜单", () => {
+describe("StudioAccountMenu 主题与语言二级菜单", () => {
   it("一级显示当前模式，展开后可切换浅色/深色并按当前值决定是否保存", async () => {
     renderMenu();
     const menu = openAccountMenu();
 
-    expect(within(menu).getByRole("menuitem", { name: "账号设置" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "账号设置" }).querySelector("svg")).not.toBeNull();
     expect(within(menu).getByRole("menuitem", { name: "深色模式" })).toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "浅色模式" })).not.toBeInTheDocument();
 
-    const submenu = openThemeSubmenu(menu);
+    const submenu = openSubmenu(menu, "深色模式");
     const light = within(submenu).getByRole("menuitemradio", { name: "浅色模式" });
     const dark = within(submenu).getByRole("menuitemradio", { name: "深色模式" });
     expect(dark).toHaveAttribute("aria-checked", "true");
@@ -85,10 +95,10 @@ describe("StudioAccountMenu 主题二级菜单", () => {
     expect(mocks.savePreference).toHaveBeenCalledWith("theme", "light");
 
     const reopened = openAccountMenu();
-    const reopenedSubmenu = openThemeSubmenu(reopened);
+    const reopenedSubmenu = openSubmenu(reopened, "深色模式");
     fireEvent.click(within(reopenedSubmenu).getByRole("menuitemradio", { name: "深色模式" }));
     expect(mocks.savePreference).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(themeSubmenu()).toBeNull());
+    await waitFor(() => expect(submenuAt(0)).toBeUndefined());
   });
 
   it("浅色模式下一级显示浅色模式并勾选浅色项", () => {
@@ -97,12 +107,82 @@ describe("StudioAccountMenu 主题二级菜单", () => {
     const menu = openAccountMenu();
 
     expect(within(menu).getByRole("menuitem", { name: "浅色模式" })).toBeInTheDocument();
-    const submenu = openThemeSubmenu(menu);
+    const submenu = openSubmenu(menu, "浅色模式");
     expect(within(submenu).getByRole("menuitemradio", { name: "浅色模式" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
     expect(within(submenu).getByRole("menuitemradio", { name: "深色模式" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
+
+  it("语言一级显示当前语言与 CN/EN 缩写，展开后可切换并按当前值决定是否保存", async () => {
+    mocks.language = "zh";
+    renderMenu();
+    const menu = openAccountMenu();
+
+    const langTrigger = within(menu).getByRole("menuitem", { name: "CN 简体中文" });
+    expect(langTrigger).toHaveTextContent("CN");
+    expect(within(menu).getByRole("menuitem", { name: "深色模式" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "管理后台" }).querySelector("svg")).not.toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "退出登录" }).querySelector("svg")).not.toBeNull();
+
+    const submenu = openSubmenu(menu, "CN 简体中文");
+    const zh = within(submenu).getByRole("menuitemradio", { name: "CN 简体中文" });
+    const en = within(submenu).getByRole("menuitemradio", { name: "EN English" });
+    expect(zh).toHaveAttribute("aria-checked", "true");
+    expect(en).toHaveAttribute("aria-checked", "false");
+    expect(zh).toHaveTextContent("CN");
+    expect(en).toHaveTextContent("EN");
+
+    // 点击当前语言不重复保存（Radix 选中后关闭菜单，需重新打开才能继续操作）
+    fireEvent.click(zh);
+    expect(mocks.savePreference).not.toHaveBeenCalled();
+    await waitFor(() => expect(submenuAt(0)).toBeUndefined());
+
+    // user store 订阅在语言偏好保存成功后同步 i18n，菜单语言与选中态随之切换
+    mocks.savePreference.mockImplementation((key: string, value: string) => {
+      if (key === "language") void i18n.changeLanguage(value);
+    });
+    const reopened = openAccountMenu();
+    const enItem = within(openSubmenu(reopened, "CN 简体中文")).getByRole("menuitemradio", {
+      name: "EN English",
+    });
+    fireEvent.click(enItem);
+    expect(mocks.savePreference).toHaveBeenCalledWith("language", "en");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Account Settings" })).toBeInTheDocument(),
+    );
+    await waitFor(() => expect(mainMenu()).toBeNull());
+
+    const enMenu = openAccountMenu();
+    expect(within(enMenu).getByRole("menuitem", { name: "EN English" })).toBeInTheDocument();
+    expect(within(enMenu).getByRole("menuitem", { name: "Dark Mode" })).toBeInTheDocument();
+    const enSubmenu = openSubmenu(enMenu, "EN English");
+    expect(within(enSubmenu).getByRole("menuitemradio", { name: "EN English" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(within(enSubmenu).getByRole("menuitemradio", { name: "EN English" }));
+    expect(mocks.savePreference).toHaveBeenCalledTimes(1);
+  });
+
+  it("英文界面下一级显示 English + EN 缩写", () => {
+    mocks.language = "en";
+    void i18n.changeLanguage("en");
+    renderMenu();
+    const menu = openAccountMenu();
+
+    const langTrigger = within(menu).getByRole("menuitem", { name: "EN English" });
+    expect(langTrigger).toHaveTextContent("EN");
+    const submenu = openSubmenu(menu, "EN English");
+    expect(within(submenu).getByRole("menuitemradio", { name: "EN English" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(submenu).getByRole("menuitemradio", { name: "CN 简体中文" })).toHaveAttribute(
       "aria-checked",
       "false",
     );

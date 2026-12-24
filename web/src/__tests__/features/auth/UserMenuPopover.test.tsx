@@ -53,7 +53,9 @@ describe("UserMenuPopover", () => {
     render(<MenuHarness showAdminEntry={false} />);
     const menu = await openMenu();
 
-    expect(within(menu).getByRole("menuitem", { name: "账号设置" })).toBeInTheDocument();
+    const settings = within(menu).getByRole("menuitem", { name: "账号设置" });
+    expect(settings).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "退出登录" }).querySelector("svg")).not.toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: "管理后台" })).not.toBeInTheDocument();
 
     fireEvent.click(within(menu).getByRole("menuitem", { name: "账号设置" }));
@@ -69,6 +71,7 @@ describe("UserMenuPopover", () => {
     render(<MenuHarness />);
     const menu = await openMenu();
 
+    expect(within(menu).getByRole("menuitem", { name: "管理后台" }).querySelector("svg")).not.toBeNull();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "管理后台" }));
     expect(mocks.push).toHaveBeenCalledWith("/admin");
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());

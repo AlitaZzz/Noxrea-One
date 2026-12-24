@@ -17,6 +17,7 @@ export type UserMenuItem =
   | {
       type?: never;
       key: string;
+      icon?: ReactNode;
       label?: ReactNode;
       extra?: ReactNode;
       children?: UserMenuSubItem[];

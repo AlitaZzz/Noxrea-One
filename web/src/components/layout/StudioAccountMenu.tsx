@@ -10,7 +10,12 @@ import { type ComponentType, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
-import { ChevronDownIcon, SunOutlined, ThemeModeOutlined } from "@/components/ui/AppIcon";
+import {
+  ChevronDownIcon,
+  SunOutlined,
+  ThemeModeOutlined,
+  UserOutlined,
+} from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
 import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
@@ -28,9 +33,15 @@ export default function StudioAccountMenu({
   const { t, i18n } = useTranslation();
   const user = useCurrentUser();
   const isDark = user?.theme !== "light";
+  const isZh = i18n.language === "zh";
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const ThemeIcon = isDark ? ThemeModeOutlined : SunOutlined;
+  const languageBadge = (code: string) => (
+    <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-muted text-[10px] font-semibold text-muted-foreground">
+      {code}
+    </span>
+  );
 
   return (
     <>
@@ -41,15 +52,32 @@ export default function StudioAccountMenu({
         align="end"
         showAdminEntry
         items={[
-          { key: "settings", label: t("auth.accountSettings") },
+          {
+            key: "settings",
+            icon: <UserOutlined className="size-4 text-muted-foreground" />,
+            label: t("auth.accountSettings"),
+          },
           {
             key: "lang",
-            label: i18n.language === "zh" ? "简体中文" : "English",
-            extra: (
-              <span className="text-xs font-semibold opacity-60">
-                {i18n.language === "zh" ? "中" : "EN"}
+            label: (
+              <span className="inline-flex items-center gap-2">
+                {languageBadge(isZh ? "CN" : "EN")}
+                {isZh ? "简体中文" : "English"}
               </span>
             ),
+            selectedChildKey: isZh ? "lang:zh" : "lang:en",
+            children: [
+              {
+                key: "lang:zh",
+                label: "简体中文",
+                icon: languageBadge("CN"),
+              },
+              {
+                key: "lang:en",
+                label: "English",
+                icon: languageBadge("EN"),
+              },
+            ],
           },
           {
             key: "theme",
@@ -77,8 +105,11 @@ export default function StudioAccountMenu({
         onItemClick={(key) => {
           if (key === "settings") {
             setSettingsOpen(true);
-          } else if (key === "lang") {
-            void savePreference("language", i18n.language === "zh" ? "en" : "zh");
+          } else if (key === "lang:zh" || key === "lang:en") {
+            const next = key === "lang:zh" ? "zh" : "en";
+            if (next !== (isZh ? "zh" : "en")) {
+              void savePreference("language", next);
+            }
           } else if (key === "theme:light" || key === "theme:dark") {
             const next = key === "theme:light" ? "light" : "dark";
             if (next !== (isDark ? "dark" : "light")) {

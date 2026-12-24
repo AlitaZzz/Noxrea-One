@@ -19,6 +19,7 @@ import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
+import { DashboardOutlined, LogoutOutlined } from "@/components/ui/AppIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -93,6 +94,7 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
           </DropdownMenuSub>
         ) : (
           <DropdownMenuItem key={item.key} onSelect={() => onItemClick(item.key)}>
+            {item.icon}
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
             {item.extra && <span className="ml-auto shrink-0">{item.extra}</span>}
           </DropdownMenuItem>
@@ -101,12 +103,16 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
         {showAdminEntry && role === "admin" && (
           <>
             <DropdownMenuItem onSelect={() => router.push("/admin")}>
-              {t("admin.entry")}
+              <DashboardOutlined className="size-4 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{t("admin.entry")}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
         )}
-        <DropdownMenuItem onSelect={onLogout}>{t("auth.logout")}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onLogout}>
+          <LogoutOutlined className="size-4 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{t("auth.logout")}</span>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
