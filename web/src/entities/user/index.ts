@@ -6,13 +6,13 @@
  */
 
 // ── 类型 ──
-export type { ProfilePatch, StorageSummary, UserInfo } from "./types";
+export type { ProfilePatch, SessionStatus, StorageSummary, UserInfo } from "./types";
 
 // ── SSR 契约（Server Component 可用） ──
 export { parseUserCookie } from "./user-cookie";
 
 // ── 读取 ──
-export { useSessionUser, useUserRole, useUserStorage } from "./selectors";
+export { useSessionStatus, useSessionUser, useUserRole, useUserStorage } from "./selectors";
 export { useSessionBootstrap } from "./use-session-bootstrap";
 export { CachedUserProvider, useCurrentUser } from "./UserContext";
 

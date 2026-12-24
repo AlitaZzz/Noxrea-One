@@ -87,19 +87,19 @@ const UNITS: AdminSettingsUnit[] = [
 ];
 
 describe("settings-meta 与注册表一致性", () => {
-  it("注册表源码提取到 63 个键（提取逻辑自检）", () => {
-    expect(KEYS).toHaveLength(63);
-    expect(new Set(KEYS).size).toBe(63);
+  it("注册表源码提取到 65 个键（提取逻辑自检）", () => {
+    expect(KEYS).toHaveLength(65);
+    expect(new Set(KEYS).size).toBe(65);
   });
 
-  it("页签 / 分组恰好覆盖注册表全部 63 个键，无重复无遗漏", () => {
+  it("页签 / 分组恰好覆盖注册表全部 65 个键，无重复无遗漏", () => {
     const flattened = ADMIN_SETTINGS_TABS.flatMap((tab) =>
       tab.groups.flatMap((group) => group.keys.map((key) => ({ key, tab: tab.id, group: group.id }))),
     );
     const keys = flattened.map((entry) => entry.key);
 
-    expect(keys).toHaveLength(63);
-    expect(new Set(keys).size).toBe(63);
+    expect(keys).toHaveLength(65);
+    expect(new Set(keys).size).toBe(65);
     expect([...keys].sort()).toEqual([...KEYS].sort());
 
     for (const entry of flattened) {

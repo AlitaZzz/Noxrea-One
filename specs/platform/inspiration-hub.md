@@ -1,6 +1,6 @@
 # 灵感订阅来源与灵感大厅（Inspiration Hub）
 
-状态：已实现（2026-12-22 起草；同日用户确认「都按你建议的来，回写 Spec」，D1–D11 与同步 Worker 启动方式均按推荐方案确认并回写规则；同日按「开始实现」完成实现与验证；同日用户确认「扩展并实现」新增 `haohaoxue_prompts` 与 `youmind_readmes` 两类来源适配器并完成实现（D12）；2026-12-23 完成人工验收走查，实现随提交 `86e34c5f` 合并推送至 `main`，同日用户将状态设为「已实现」；进度见「当前状态」。）
+状态：已实现（2026-12-22 起草；同日用户确认「都按你建议的来，回写 Spec」，D1–D11 与同步 Worker 启动方式均按推荐方案确认并回写规则；同日按「开始实现」完成实现与验证；同日用户确认「扩展并实现」新增 `haohaoxue_prompts` 与 `youmind_readmes` 两类来源适配器并完成实现（D12）；2026-12-23 完成人工验收走查，实现随提交 `86e34c5f` 合并推送至 `main`，同日用户将状态设为「已实现」；2026-12-24 按 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」修订公开访问、缓存头与限流，实现与验收见该 Spec 当前状态；进度见「当前状态」。）
 
 ## 目标
 
@@ -17,7 +17,7 @@
 - 同步：按来源间隔定时 + 手动触发；单来源单飞；新增独立 BullMQ 队列 `inspiration-sync` 与 Worker 实例，按现有 `generation-tasks`、`media-renditions` 相同的方式在 `server/index.ts` 同进程启动（不新增独立进程或容器）；失败保留既有条目与错误信息；运行记录有界保留。
 - 条目归一化、`(sourceId, externalId)` 去重与基于内容哈希的增量更新；上游缺失条目保留展示。
 - 仅镜像封面（已确认方向）：受控下载、`sharp` 转 WebP 缩略图、独立前缀 `inspirations/covers/...` 存储、失败占位与有限重试、自有封面读取接口、来源删除 / 封面替换 / 孤立封面清理。
-- 前台灵感大厅 `/inspirations`：仅登录可见；仅启用来源条目；搜索、来源 / 分类 / 类型分面筛选、固定排序、服务端分页、空状态、详情弹窗、复制提示词、「查看原帖」、移动端与明暗主题；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」。
+- 前台灵感大厅 `/inspirations`：公开可读（游客无需登录即可访问；访问权限与公开只读接口见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」）；仅启用来源条目；搜索、来源 / 分类 / 类型分面筛选、固定排序、服务端分页、空状态、详情弹窗、复制提示词、「查看原帖」、移动端与明暗主题；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」。
 - 管理写操作写审计；管理端与前台接口分别鉴权；出站沿用项目 SSRF 与超时防护；原文语言原样展示。
 
 ### 非目标
@@ -125,7 +125,7 @@
 - **只镜像封面**（已确认方向）：对具备 `originalImageUrl` 的条目，在同步阶段由受控下载器拉取封面：仅 http / https，经 SSRF 校验，重定向逐跳校验且最多 3 跳；单图响应体 ≤ 8 MiB、单图超时 15s、像素总数 ≤ 32,000,000；接受 JPEG / PNG / WebP / GIF / AVIF 等可解码位图，GIF / APNG / 动态 WebP 取首帧转静态 WebP，拒绝 SVG、HTML、非图片与不可解码数据。使用已有 `sharp` 转码为 WebP 缩略图：限宽 640px、不放大、quality 80、去除元数据。视频本身不下载，只存封面缩略图。
 - **存储位置与隔离**：对象 key 为 `inspirations/covers/{sourceId}/{hash}.webp`，`hash` 为条目当前 `originalImageUrl` 的稳定哈希（SHA-256 前 16 位），因此可由条目当前地址直接推算目标 key。**不写入 `file_objects` / `file_refs`**，不计入任何用户配额与用量统计，不使用 `{userId}/...` 形态。现有用户文件 GC 的引用回收及 `staging/`、`_cache/`、`_posters/`、`_probe/` 清扫均不覆盖该前缀；部署文档须明确生产桶（MinIO / S3）的 lifecycle 规则排除或对齐 `inspirations/` 前缀，避免过期策略误删。
 - **封面状态与重试**：`cover_status ∈ { none, pending, ready, failed }`；`none` 用于无封面来源或纯文本条目，`cover_key` 仅在 `ready` 时有效，`cover_attempts` 记录目标封面连续失败次数。同步时若条目当前地址对应的目标 key 与现有 `cover_key` 不同（首次出现或 `originalImageUrl` 变化），抓取新封面：成功则更新 `cover_key` 为新 key、`cover_status = ready`、`cover_attempts = 0`，提交后删除旧 key；失败时若已有旧可用封面则保留旧 `cover_key` 与 `ready` 状态（不降级为占位），无旧封面则 `cover_status = failed`，`cover_attempts + 1`。封面结果逐张即时持久化（不等待整批运行结束），运行超时 / 中断保留已完成封面且不为中止导致的失败累加 attempts。封面失败不阻塞条目入库与其它条目同步，前台使用占位图。定时同步对目标 key 未就绪且 `cover_attempts < 3` 的条目重试一次；连续失败 3 次后暂停自动重试，直到 `originalImageUrl` 变化（计数清零）或管理员手动同步（计数清零并重试）；成功时 `cover_attempts` 清零。下载 / 转码共享全局有界并发 4。
-- **读取**：前台不输出 `originalImageUrl` 或存储内部 key，仅通过自有接口读取封面：`GET /api/inspirations/covers/:entryId?v=<coverKeyHash>`，仅当所属来源启用且 `cover_status = ready` 时返回 `Content-Type: image/webp` 流，带 `Cache-Control: private, max-age=31536000, immutable` 与 `X-Content-Type-Options: nosniff`，否则 404；`v` 仅用于缓存失效（封面变化后 URL 变化），查找以 `entryId` 当前 `cover_key` 为准。不向浏览器暴露上游图片 URL。
+- **读取**：前台不输出 `originalImageUrl` 或存储内部 key，仅通过自有接口读取封面：`GET /api/inspirations/covers/:entryId?v=<coverKeyHash>`，仅当所属来源启用且 `cover_status = ready` 时返回 `Content-Type: image/webp` 流，带公开不可变缓存头（见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」）与 `X-Content-Type-Options: nosniff`，否则 404；`v` 仅用于缓存失效（封面变化后 URL 变化），查找以 `entryId` 当前 `cover_key` 为准。不向浏览器暴露上游图片 URL。
 - **生命周期与回收**（不依赖用户文件 GC，D5）：
   - 来源删除：DB 级联删除条目与运行记录后，删除该来源前缀下全部对象；删除失败交给孤立封面清理。
   - 封面替换 / 清空：先更新 DB 指向新 key，再删除旧 key；对象删除失败不阻塞条目更新。
@@ -160,7 +160,7 @@
 
 ### 8. 前台灵感大厅
 
-- **路由与入口（D8）**：`web/src/app/(app)/inspirations/page.tsx`（`/inspirations`），仅登录用户可访问（`proxy.ts` matcher 增加 `/inspirations`；接口独立鉴权）。前台导航入口与账号菜单位置由 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」定义（左侧「灵感 / 画布」导航 + 页面右上角账号菜单）；大厅搜索、分面、卡片与详情业务规则仍归本 Spec，不影响画布与生成链路。
+- **路由与入口（D8）**：`web/src/app/(app)/inspirations/page.tsx`（`/inspirations`），公开可读（游客无需登录即可访问；`proxy.ts` 不拦截 `/inspirations`；游客态前台壳与登录弹窗见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 4「游客态前台壳」；公开接口鉴权、缓存头与限流见同文件规则 2「公开灵感大厅与公开接口」）。前台导航入口与账号菜单位置由 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」定义（左侧「灵感 / 画布」导航 + 页面右上角账号菜单）；大厅搜索、分面、卡片与详情业务规则仍归本 Spec，不影响画布与生成链路。
 - **内容范围**：仅展示 `enabled = true` 来源的条目；来源停用即隐藏。前台响应包含公开的来源标识与名称（`sourceId`、`sourceName` / 来源分面 `id`、`name`）供筛选使用，但不包含内部字段（来源配置、`cover_key`、`content_hash`、`originalImageUrl`、错误信息）。
 - **列表、搜索与分面（D8 / D9）**：
   - 搜索匹配标题、描述、提示词、标签、署名、来源名与分类，不区分大小写；查询去首尾空白且限制长度 ≤ 100 字符。
@@ -175,16 +175,16 @@
 
 ### 9. 前台接口与性能
 
-- **接口**（普通用户鉴权路由，前缀 `/api/inspirations`，均要求登录，未登录 401；D9）：
-  - `GET /api/inspirations/entries`：查询参数 `q`、`source`、`category`、`mode`、`page`、`pageSize`；返回 `items`（列表公开投影：`id`、`mode`、`title`、`description`、`category`、`tags`、`ratio`、`credit`、`license`、`sourceId`、`sourceName`、`sourceUrl`、`publishedAt`、`firstSeenAt`、`coverUrl`（含版本参数）；**不含 `prompt` 全文**）、`total`、`sourceCount`（去重来源数）、`page`、`pageSize` 与 `facets`（`sources: { id, name, count }[]`、`categories: { name, count }[]`、`modes` 各类型计数）；`Cache-Control: private, max-age=30`。
-  - `GET /api/inspirations/entries/:id`：详情，返回完整公开字段（含 `prompt`）；条目不存在或所属来源停用返回 404；`Cache-Control: private, max-age=30`。
+- **接口**（公开只读路由，前缀 `/api/inspirations`，不要求登录；D9；缓存头与按 IP 限流见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」）：
+  - `GET /api/inspirations/entries`：查询参数 `q`、`source`、`category`、`mode`、`page`、`pageSize`；返回 `items`（列表公开投影：`id`、`mode`、`title`、`description`、`category`、`tags`、`ratio`、`credit`、`license`、`sourceId`、`sourceName`、`sourceUrl`、`publishedAt`、`firstSeenAt`、`coverUrl`（含版本参数）；**不含 `prompt` 全文**）、`total`、`sourceCount`（去重来源数）、`page`、`pageSize` 与 `facets`（`sources: { id, name, count }[]`、`categories: { name, count }[]`、`modes` 各类型计数）。
+  - `GET /api/inspirations/entries/:id`：详情，返回完整公开字段（含 `prompt`）；条目不存在或所属来源停用返回 404。
   - `GET /api/inspirations/covers/:entryId?v=<coverKeyHash>`：封面 WebP 流，仅所属来源启用且封面就绪时返回，缓存头与 404 条件见规则 5。
 - **服务端化**：搜索、筛选、分面聚合、排序与分页均在服务端执行；非法参数按既有约定返回 422 或回退；不使用 SSE；同步写入与前台读取解耦，同步期间前台继续展示既有数据。
 - **性能与索引**：按公网多用户规模设计。迁移建立 `inspiration_entries (source_id, external_id)` 唯一索引、`source_id`、`category`、`mode` 索引，以及排序表达式索引 `COALESCE(published_at, first_seen_at) DESC, id DESC`（原始 SQL）；搜索首版使用 `ILIKE` 配合上述筛选索引，暂不引入 PostgreSQL 全文索引或 `pg_trgm`，当条目规模达到十万级或搜索明显变慢时再评估升级。
 
 ### 10. 权限、安全与数据边界
 
-- 管理接口全部经 `requireAdmin`（[admin-console.md](admin-console.md) 规则 1「访问控制」）；前台接口与封面接口全部要求登录（复用 `authenticateRequest`）。
+- 管理接口全部经 `requireAdmin`（[admin-console.md](admin-console.md) 规则 1「访问控制」）；前台接口与封面接口公开只读、不要求登录（按 IP 限流见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」）。
 - 所有出站抓取（试抓取、定时 / 手动同步、封面下载与重定向）经 SSRF 校验与超时控制；XML 拒绝 DOCTYPE / 实体；上游内容视为不可信数据，统一纯文本化，不执行上游脚本或指令；上游返回的 HTML 不得注入前台。
 - 错误、日志、审计只保留脱敏摘要与结构化错误码；不记录响应正文、堆栈或含凭据 / token 的完整 URL；前端不展示异常堆栈。
 - 灵感数据是平台共享内容，不归属用户、不进入用户存储配额统计与用户删除 / 文件 GC 逻辑；不因现有用户文件清理而被回收。
@@ -193,10 +193,10 @@
 ## 技术影响（实现前逐文件复核）
 
 - **数据库与迁移**（Prisma / PostgreSQL，`npm run db:migrate:new` + `db:migrate:deploy`）：新增三张表及索引——`inspiration_sources`、`inspiration_entries`（`@@unique([sourceId, externalId])`，`cover_attempts` INTEGER 默认 0，筛选 / 排序索引，`source_id` 外键 `ON DELETE CASCADE`）、`inspiration_sync_runs`（`@@index([sourceId, createdAt])`，`source_id` 外键 `ON DELETE CASCADE`）；迁移追加同来源活跃运行部分唯一索引与排序表达式索引。不修改既有表结构。
-- **服务端新增模块**：灵感域 Service（来源 CRUD、五类适配器、同步 handler、封面下载 / 转码 / 存储、孤立封面清理、前台查询与分面、封面读取）；新增 BullMQ 队列 `inspiration-sync`、Worker 与周期调度 / 对账清扫，按现有 Worker 模式在 [server/index.ts](../../server/index.ts) 同进程启动并在 `shutdown()` 中优雅停机（自持 Redis 连接；独立并发：来源同步 2、封面并发 4）；同步封面阶段按条目即时落库，运行超时 / 中断保留已完成封面。不新增独立进程 / 容器，不修改 `worker.max_concurrency` 与媒体并发设置。新增依赖 `fast-xml-parser`（拒绝 DOCTYPE / ENTITY 的安全配置）；复用已有 `sharp`、`resolveAndValidate`、`fetchWithTimeout`、存储后端 `put / get / delete / list`、`writeAdminAuditTx`、`requireAdmin`、`authenticateRequest`、Zod schema、共享分页契约；好好学 AI 解析只做内嵌 JSON 文本解析、不执行页面脚本，YouMind 解析 Markdown 纯文本。不修改现有用户文件 GC / 配额 / 账本代码。
+- **服务端新增模块**：灵感域 Service（来源 CRUD、五类适配器、同步 handler、封面下载 / 转码 / 存储、孤立封面清理、前台查询与分面、封面读取）；新增 BullMQ 队列 `inspiration-sync`、Worker 与周期调度 / 对账清扫，按现有 Worker 模式在 [server/index.ts](../../server/index.ts) 同进程启动并在 `shutdown()` 中优雅停机（自持 Redis 连接；独立并发：来源同步 2、封面并发 4）；同步封面阶段按条目即时落库，运行超时 / 中断保留已完成封面。不新增独立进程 / 容器，不修改 `worker.max_concurrency` 与媒体并发设置。新增依赖 `fast-xml-parser`（拒绝 DOCTYPE / ENTITY 的安全配置）；复用已有 `sharp`、`resolveAndValidate`、`fetchWithTimeout`、存储后端 `put / get / delete / list`、`writeAdminAuditTx`、`requireAdmin`、Zod schema、共享分页契约；好好学 AI 解析只做内嵌 JSON 文本解析、不执行页面脚本，YouMind 解析 Markdown 纯文本。不修改现有用户文件 GC / 配额 / 账本代码。
 - **服务端常量（不进 `system_settings`）**：调度 tick 60s；feed 单请求超时 30s、运行总超时 5 分钟；feed 响应体 ≤ 10 MiB；单次有效条目上限 500；封面单图超时 15s、≤ 8 MiB、≤ 32MP、宽 640px、WebP quality 80、并发 4；连续封面失败上限 3；滞留运行判定 10 分钟；孤立封面清理周期与宽限期均为 24h；运行记录每来源 50 条 / 30 天；试抓取限频每管理员 10 次/分钟。
 - **管理端前端**：新增 `web/src/app/(admin)/admin/inspirations/page.tsx`、`features/admin` 下类型 / API / 页面组件（来源管理 + 只读条目视图）/ i18n；`AdminShell.tsx` 的 `NAV_GROUPS` 配置组在提示词模板之后加入「灵感来源」；`AppIcon` 增补图标；复用现有 `AdminAlert`、分页、抽屉、确认框；`shared/admin.ts` 新增 `inspiration_source.*` 审计动作、`inspiration_source` 目标类型及审计查看页中英文标签。
-- **前台前端**：新增 `web/src/app/(app)/inspirations/page.tsx` 与大厅页面组件（搜索、分面、卡片、详情弹窗、复制、响应式、i18n）；前台导航壳与账号菜单位置见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 技术影响；`proxy.ts` matcher 增加 `/inspirations`；新增 API 客户端与类型；不修改 `(app)/layout.tsx` 全局顶栏、画布与生成链路；实现遵守 `web/AGENTS.md`。
+- **前台前端**：新增 `web/src/app/(app)/inspirations/page.tsx` 与大厅页面组件（搜索、分面、卡片、详情弹窗、复制、响应式、i18n）；前台导航壳与账号菜单位置见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 技术影响；`proxy.ts` 不拦截 `/inspirations`（公开页，见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 1「首页与访问分流」）；新增 API 客户端与类型；不修改 `(app)/layout.tsx` 全局顶栏、画布与生成链路；实现遵守 `web/AGENTS.md`。
 - **存储与部署**：封面对象位于 `inspirations/` 前缀；部署文档说明生产桶 lifecycle 必须排除或对齐该前缀、备份与清理责任；孤立封面清理为进程内 24h 周期任务（仅日志、无新指标）；现有用户文件 GC 与配额无需改动。
 - **文档**：实现时同步 [admin-console.md](admin-console.md) 的信息架构 / 导航与 [admin-audit-log-viewer.md](admin-audit-log-viewer.md) 的审计动作 / 目标类型；`specs/README.md` 索引已更新。
 
@@ -218,9 +218,9 @@
 3. 五类适配器使用 fixture / 模拟上游验证：`seedance_cases`（`assignments` 两种结构、真实样本结构、全部有效案例含缺封面、500 条截断）、`json_feed`、`rss_atom`（RSS 2.0 与 Atom）、`haohaoxue_prompts`（内嵌 JSON 块提取、11 项分类映射、固定封面 URL、tags / ratio / credit、缺 id / 短 prompt / 重复跳过、无数据 `invalid_payload`）、`youmind_readmes`（分类前缀拆分、代码块 / 描述 / 作者 / 来源 / 日期解析、多 README 按 ID 与标题去重、缺字段跳过、空 README `invalid_payload`）解析、字段映射、回退、类型与长度上限符合规则 2；非法 JSON、含 DOCTYPE / ENTITY 的 XML、超限响应、SSRF 地址、含凭据 URL 被拒绝且错误可读。
 4. 同步：新建启用立即触发 `create` 并成功；重新启用后在 tick 内被认领；定时到点自动触发；手动触发、重复触发返回 409；多实例只认领 / 执行一次；上游失败保留旧条目与原错误；滞留运行由清扫收口；Worker 崩溃 / 停机后可恢复且重跑幂等；停用 / 删除来源后前台与调度行为符合规则 1 / 3 / 4；Worker 与调度 / 清扫在 `server/index.ts` 同进程启动并在停机时优雅退出。
 5. 仅镜像封面：封面下载、WebP 转码（宽 ≤ 640、quality 80、去元数据、动图取首帧）、独立前缀存储、不写 `file_objects` / `file_refs`、不计入配额、不被现有用户文件 GC 清理；失败占位、3 次上限与手动同步 / 地址变化重试生效；替换封面后旧对象被清理；来源删除后对象清理与 24h 孤立封面清理任务（日志验证）生效。
-6. 前台大厅：未登录不可访问；仅展示启用来源条目；搜索、来源 / 分类 / 类型分面计数与联动、固定排序、服务端分页、三种空态符合规则 8 / 9；前台导航入口可用（见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」）；移动端单列、筛选横向滚动、明暗主题切换正常。
+6. 前台大厅：公开可读（游客无需登录即可访问列表、筛选 / 搜索、详情与封面，访问权限、缓存头与限流见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」）；仅展示启用来源条目；搜索、来源 / 分类 / 类型分面计数与联动、固定排序、服务端分页、三种空态符合规则 8 / 9；前台导航入口可用（见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」）；移动端单列、筛选横向滚动、明暗主题切换正常。
 7. 详情弹窗：按需获取 `prompt` 全文；头部「查看原帖」（无安全链接时不渲染）+「复制」顺序与行为正确；无底部重复复制、无「填入创作」与草稿条；Esc / 遮罩 / 关闭可用；复制成功反馈；封面只走自有带版本参数的 URL 且命中长缓存，无上游图片外链请求。
-8. 接口与安全：未登录前台接口 401；非 admin 管理接口 403；非法参数 422；重复手动同步 409；试抓取超限 429；封面接口对不存在 / 未就绪 / 来源停用条目 404；公开接口响应不含内部 key、上游图片原地址或敏感配置；管理接口不含响应正文与凭据；出站全部经 SSRF 校验及超时 / 大小 / 重定向限制。
+8. 接口与安全：前台只读接口公开（无需登录，超限 429）；非 admin 管理接口 403；非法参数 422；重复手动同步 409；试抓取超限 429；封面接口对不存在 / 未就绪 / 来源停用条目 404；公开接口响应不含内部 key、上游图片原地址或敏感配置；管理接口不含响应正文与凭据；出站全部经 SSRF 校验及超时 / 大小 / 重定向限制。
 9. 类型检查、lint 与相关测试通过（按项目规则串行、单 worker 执行）；错误码与中英文 i18n 完整。
 
 ## 原型与调研证据（已验证事实）
@@ -243,8 +243,8 @@
   - **D5 封面与运维**：宽 640px、WebP quality 80、去元数据、静态位图（GIF / 动态图取首帧，拒绝 SVG / HTML）；单图 ≤ 8 MiB、≤ 32MP、超时 15s；连续失败 3 次后暂停自动重试，地址变化或手动同步时重试；孤立封面清理为灵感域 24h 周期任务（宽限期 24h，仅日志）；XML 解析使用 `fast-xml-parser` 并拒绝 DOCTYPE / ENTITY；生产桶 lifecycle 须排除 / 对齐 `inspirations/` 前缀。
   - **D6 后台**：路由 `/admin/inspirations`，导航名「灵感来源」（配置组提示词模板之后）；首版含只读条目视图；不接入健康页 / 存储页观测。
   - **D7 解析与归一化**：`seedance_cases` 恒 `video`，`json_feed` / `rss_atom` 类型由来源 `defaults.mode` 决定；存储完整清洗文本（title ≤ 200、description ≤ 1000、prompt ≤ 20000，超限截断），展示层再截断；JSON Feed / RSS / Atom 字段映射与 Seedance 标题 / 描述回退按规则 2；原文不翻译。
-  - **D8 前台**：路由 `/inspirations`，仅登录可见；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」（不加全局顶栏）；固定按发布时间 / 首次发现时间倒序；卡片与详情展示署名，详情在有 `license` 时展示；不做条目级审核 / 隐藏 / 置顶。
-  - **D9 接口与性能**：服务端分页 + 分面聚合；搜索首版 `ILIKE` + 索引（暂不引入 FTS / `pg_trgm`）；列表不下发 `prompt` 全文、详情接口返回；封面 URL 为 `/api/inspirations/covers/:entryId?v=<coverKeyHash>` 并长缓存；条目接口 `private, max-age=30`。
+  - **D8 前台**：路由 `/inspirations`，公开可读（2026-12-24 按 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」修订）；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」（不加全局顶栏）；固定按发布时间 / 首次发现时间倒序；卡片与详情展示署名，详情在有 `license` 时展示；不做条目级审核 / 隐藏 / 置顶。
+  - **D9 接口与性能**：服务端分页 + 分面聚合；搜索首版 `ILIKE` + 索引（暂不引入 FTS / `pg_trgm`）；列表不下发 `prompt` 全文、详情接口返回；封面 URL 为 `/api/inspirations/covers/:entryId?v=<coverKeyHash>` 并长缓存；条目 / 封面公开缓存头与限流按 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」执行。
   - **D10 权限与审计**：审计动作 `inspiration_source.create / update / enable / disable / delete / sync`，`targetType = inspiration_source`；试抓取不写审计但限频每管理员 10 次/分钟；审计摘要 URL 仅保留 host + path。
   - **D11 版权与展示**：署名 / 许可有则展示；无安全链接不渲染「查看原帖」；原文原样展示；首版不做独立版权下架流程，通过后台删除来源处理。
   - **Worker 启动方式**：新增独立 BullMQ 队列 `inspiration-sync` 与 Worker 实例，按现有 `generation-tasks`、`media-renditions` 相同方式在 `server/index.ts` 同进程启动，不新增独立进程 / 容器；独立并发（来源同步 2、封面共享 4），不共用生成 / 媒体并发设置。

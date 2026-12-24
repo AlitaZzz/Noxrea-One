@@ -1,6 +1,6 @@
 # 创作台左侧导航壳（Studio Sidebar）
 
-状态：已确认（2026-12-23 首次实现并随 `5d5eee18` 提交、经用户验收；2026-12-24 用户确认按即梦首页式统一壳修订并实现：壳级唯一内容滚动容器 + 顶部操作浮层 + 两页共用统一内容容器，右上角账号菜单固定，两页内容结构各自保持；待用户验收后由用户设为「已实现」，验证记录与缺口见文末「当前状态」。）
+状态：已确认（2026-12-23 首次实现并随 `5d5eee18` 提交、经用户验收；2026-12-24 游客态右上角「登录」按钮与「画布」导航拦截按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」修订并实现；2026-12-24 用户确认按即梦首页式统一壳修订并实现：壳级唯一内容滚动容器 + 顶部操作浮层 + 两页共用统一内容容器，右上角账号菜单固定，两页内容结构各自保持；待用户验收后由用户设为「已实现」，验证记录与缺口见文末「当前状态」。）
 
 ## 目标
 
@@ -32,7 +32,7 @@
 
 ## 现状盘点（已验证事实，2026-12-23）
 
-- `(app)/layout.tsx` 仅调用 `useSessionBootstrap()`，无全局侧栏或顶栏；`proxy.ts` 对 `/`、`/project/:path*`、`/canvas/:path*`、`/inspirations/:path*` 做鉴权，已登录根路径与 `/login` 均重定向到 `/project`。
+- `(app)/layout.tsx` 仅调用 `useSessionBootstrap()`，无全局侧栏或顶栏；`proxy.ts` 对 `/`、`/project/:path*`、`/canvas/:path*`、`/inspirations/:path*` 做鉴权，已登录根路径与 `/login` 均重定向到 `/project`。（2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 1「首页与访问分流」修订：`/login` 页面移除，`/` 对游客与已登录均进入 `/inspirations`，`/inspirations` 公开、不在 proxy matcher 内，受保护路由未登录回落 `/inspirations?login=1&next=…`。）
 - `/project` 原路由壳组合 `AppShell` + `ProjectListPage`（`features/project`），页面为标题「全部项目」+ 数量 + 「灵感大厅」链接 + 右侧 `AccountMenu`，下方为「新建项目」卡片与项目网格，卡片支持设置封面、重命名、删除、整卡跳转到 `/canvas/[projectId]`；其中「灵感大厅」链接在本次调整中移除，由侧栏导航承接。
 - `/inspirations` 原路由壳组合 `AppShell` + `InspirationHallPage`（`features/inspiration`），页面顶部为「返回项目」+ `AccountMenu`，下方为搜索、来源 / 分类 / 类型分面、卡片网格、详情弹窗与分页。
 - 项目已有 `web/src/components/ui/sidebar.tsx`（shadcn 风格，含 `SidebarProvider` / `Sidebar` / `SidebarInset` / `SidebarTrigger` / `SidebarRail`、折叠 icon 模式、移动端 Sheet、Tooltip）；`AdminShell` 使用 `useSyncExternalStore` 将折叠偏好持久化到 `localStorage`（键 `noxrea-admin-sidebar-collapsed`）。
@@ -52,7 +52,7 @@
 - 当前路由对应项高亮；`/inspirations` 与 `/project` 均为精确匹配，`/project` 不匹配 `/canvas/*`。
 - 侧栏展开宽 240px（通过 `SidebarProvider` 的 `--sidebar-width` 覆盖，保证 gap 与主内容偏移同步），折叠宽 3rem。
 - 侧栏顶部展示品牌标识（`web/public/brand` 下的透明 PNG：展开用 `leosa-logo-horizontal-white-176.png`，折叠用圆形徽标 `leosa-emblem-96.png`）；「收起侧栏」按钮紧邻品牌标识，折叠后点击徽标展开（附 Tooltip）；不渲染 `SidebarRail`，侧栏不显示可见边框，仅靠背景对比区分。
-- 底部不放置账号菜单；账号菜单由壳的顶部操作浮层在右上角统一提供（两页共用 `StudioAccountMenu`）。
+- 底部不放置账号菜单；账号菜单由壳的顶部操作浮层在右上角统一提供（两页共用 `StudioAccountMenu`）。游客态该位置显示「登录」按钮，游客点击「画布」的拦截与登录弹窗行为见 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」。
 - 折叠状态独立持久化（键名与 `AdminShell` 区分，`noxrea-studio-sidebar-collapsed`），刷新后保持；折叠后仅显示图标并保留 Tooltip；移动端由 `Sidebar` 提供抽屉入口。
 - 项目 Tooltip 统一使用 `components/ui/tooltip.tsx` 的参考图配色（气泡 `#404040` + 白色文字，明暗主题一致），不显示箭头，默认 `sideOffset = 8px`。
 - 页面壳（2026-12-24 修订）：两页使用同一种壳结构，不再区分「共享顶栏 / `hideHeader`」分支，不渲染整行顶栏或底边框。
@@ -104,7 +104,7 @@
 
 1. `/project` 与 `/inspirations` 左侧仅显示「灵感」「画布」两项导航，当前页高亮，点击可在两页间切换；`/canvas/[projectId]` 与 `/admin` 布局不受影响。
 2. 侧栏支持折叠 / 展开、偏好刷新保持、折叠态图标 Tooltip 正常、移动端抽屉可用且无横向溢出。
-3. `/project` 页面内容与改造前一致（仅多出左侧导航、移除「灵感大厅」入口、首屏加载态显示 8 张同尺寸骨架卡、页头与灵感大厅统一为 `text-2xl` 主标题 + 一行副标题并保留数量），右上角账号菜单唯一且由壳浮层提供（保留现有药丸按钮，距内容区顶部 / 右侧 20px）；`/inspirations` 右上角账号菜单唯一且无「返回项目」重复入口与整行顶栏；两页主标题字号与副标题样式一致。
+3. `/project` 页面内容与改造前一致（仅多出左侧导航、移除「灵感大厅」入口、首屏加载态显示 8 张同尺寸骨架卡、页头与灵感大厅统一为 `text-2xl` 主标题 + 一行副标题并保留数量），右上角账号菜单唯一且由壳浮层提供（保留现有药丸按钮，距内容区顶部 / 右侧 20px；游客态该位置为「登录」按钮，见 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」）；`/inspirations` 右上角账号菜单唯一且无「返回项目」重复入口与整行顶栏；两页主标题字号与副标题样式一致。
 4. `/project` 项目卡片原有能力（新建、重命名、改封面、删除、跳转）全部通过；「灵感大厅」由侧栏「灵感」导航进入。
 5. `/inspirations` 搜索、分面、详情与复制行为保持通过；列表加载方式按 [inspiration-hall-layout.md](inspiration-hall-layout.md) 规则 4「无限滚动与骨架」执行。
 6. 两页共用同一壳：无整行顶栏 / 底边框，内容区由壳级唯一滚动容器承载（侧栏导航自带的侧栏内滚动区除外）；两页共用壳的统一内容容器，桌面端上下留白 80px、左右视觉边距同为 40px、内容宽度上限 2064px，移动端左右 16px、正文距视口顶部 72px，两页切换时标题与网格左缘不跳动；滚动内容时右上角账号菜单位置保持不变（固定）且内容从浮层下方经过；浮层不阻挡下方内容点击；内容区滚动条出现 / 消失（如灵感大厅骨架与正式卡片切换）时布局不横向跳动；移动端顶部触发区不与标题 / 账号菜单重叠、无横向溢出；明暗主题正常。

@@ -1,9 +1,10 @@
 /**
- * 登录 / 注册页面。
- * 左侧为品牌展示区（使用应用内置视频做轮播背景，叠加青柠极光带
- * 与逐字入场标题），右侧为登录/注册表单：自定义字段校验、密码可见切换、聚光卡片，
- * 提交后调用 entities/user 的登录/注册命令并跳转回根路由分流。
+ * 登录 / 注册弹窗（specs/web/public-home-login-modal.md 规则 3「登录弹窗」）。
+ * 左侧为品牌展示区（应用内置视频轮播背景，叠加青柠极光带与逐字入场标题），
+ * 右侧为登录/注册表单：自定义字段校验、密码可见切换、聚光卡片。
+ * 提交后调用 entities/user 的登录/注册命令，成功后由 app 层宿主负责关闭弹窗与跳转 next。
  * 视觉统一到应用品牌色（石墨深色 + 青柠 #c7f43d），动效均为纯 CSS/轻量 JS 自实现。
+ * 以居中大弹窗承载（桌面左右各半，lg 以下仅右栏表单），不再依赖视口单位。
  */
 
 "use client";
@@ -15,12 +16,17 @@ import {
   AUTH_USERNAME_MIN_LENGTH,
   passwordByteLength,
 } from "@leosa/shared/auth";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { SpinnerIcon } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -40,6 +46,13 @@ const limeAlpha = (alpha: number) =>
 
 type AuthMode = "signin" | "signup";
 
+interface LoginModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 登录 / 注册成功后的 app 层收尾（关闭弹窗、按 next 跳转） */
+  onSuccess: () => void;
+}
+
 // ── 逐字入场标题 ──
 
 function SplitText({ text, delay = 0, stagger = 55, className, style }: {
@@ -58,7 +71,7 @@ function SplitText({ text, delay = 0, stagger = 55, className, style }: {
           className="inline-block opacity-0 login-anim"
           style={{ animation: `loginCharIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) ${delay + i * stagger}ms forwards` }}
         >
-          {ch === " " ? " " : ch}
+          {ch === " " ? " " : ch}
         </span>
       ))}
     </span>
@@ -79,28 +92,28 @@ function VideoCarousel({ onReady }: { onReady: () => void }) {
   return (
     <>
       <video
-          key={currVideo}
-          className="login-anim absolute inset-0 w-full h-full object-cover opacity-0"
-          style={{ animation: "loginFadeIn 0.6s ease-out 0.1s forwards" }}
-          autoPlay
-          muted
-          playsInline
-          disablePictureInPicture
-          disableRemotePlayback
-          preload="auto"
-          src={`/${currVideo}.mp4`}
-          onCanPlay={onReady}
-          onError={() => {
-            onReady();
-            setCurrent((c) => (c + 1) % videos.length);
-          }}
-          onEnded={() => setCurrent((c) => (c + 1) % videos.length)}
-        />
+        key={currVideo}
+        className="login-anim absolute inset-0 h-full w-full object-cover opacity-0"
+        style={{ animation: "loginFadeIn 0.6s ease-out 0.1s forwards" }}
+        autoPlay
+        muted
+        playsInline
+        disablePictureInPicture
+        disableRemotePlayback
+        preload="auto"
+        src={`/${currVideo}.mp4`}
+        onCanPlay={onReady}
+        onError={() => {
+          onReady();
+          setCurrent((c) => (c + 1) % videos.length);
+        }}
+        onEnded={() => setCurrent((c) => (c + 1) % videos.length)}
+      />
       {/* The next clip is fetched only as metadata; the active clip remains the
           only decoder until the carousel is close to switching. */}
       <video
         key={`next-${nextVideo}`}
-        className="absolute h-px w-px opacity-0 pointer-events-none"
+        className="pointer-events-none absolute h-px w-px opacity-0"
         muted
         playsInline
         preload="metadata"
@@ -110,18 +123,18 @@ function VideoCarousel({ onReady }: { onReady: () => void }) {
   );
 }
 
-// ── 青柠极光带 ──
+// ── 青柠极光带（相对左栏尺寸，不依赖视口单位） ──
 
 function AuroraLayer() {
   return (
     <div
-      className="login-anim absolute inset-0 overflow-hidden pointer-events-none opacity-0"
+      className="login-anim pointer-events-none absolute inset-0 overflow-hidden opacity-0"
       style={{ animation: "loginFadeIn 0.6s ease-out 0.1s forwards" }}
     >
       <div
         className="login-anim absolute rounded-full"
         style={{
-          width: "70vw", height: "45vh", top: "16%", left: "-18%",
+          width: "140%", height: "45%", top: "16%", left: "-18%",
           background: `radial-gradient(closest-side, ${limeAlpha(0.26)}, transparent 70%)`,
           filter: "blur(70px)", mixBlendMode: "screen",
           animation: "loginAuroraDrift1 16s ease-in-out infinite",
@@ -130,7 +143,7 @@ function AuroraLayer() {
       <div
         className="login-anim absolute rounded-full"
         style={{
-          width: "55vw", height: "35vh", bottom: "6%", right: "-12%",
+          width: "110%", height: "35%", bottom: "6%", right: "-12%",
           background: `radial-gradient(closest-side, ${limeAlpha(0.14)}, transparent 70%)`,
           filter: "blur(90px)", mixBlendMode: "screen",
           animation: "loginAuroraDrift2 20s ease-in-out infinite",
@@ -168,8 +181,8 @@ function LeftPanel() {
           <div className="login-anim absolute inset-0 bg-black/35 opacity-0" style={{ animation: "loginFadeIn 0.6s ease-out 0.1s forwards" }} />
           <AuroraLayer />
 
-          <div className="relative z-20 text-center px-12">
-            <h1 className="text-4xl font-bold text-white mb-4 tracking-tight"
+          <div className="relative z-20 px-12 text-center">
+            <h1 className="mb-4 text-4xl font-bold tracking-tight text-white"
               style={{ textShadow: `0 0 24px ${limeAlpha(0.35)}`, perspective: 600 }}>
               <SplitText text={APP_NAME} />
             </h1>
@@ -186,7 +199,7 @@ function LeftPanel() {
             >
               {i18n.t("auth.login.tagline")}
               <span
-                className="absolute -bottom-2 left-1/2 -translate-x-1/2 h-px w-3/4 login-anim"
+                className="login-anim absolute -bottom-2 left-1/2 h-px w-3/4 -translate-x-1/2"
                 style={{
                   background: `linear-gradient(90deg, transparent, ${LIME}, transparent)`,
                   backgroundSize: "200% 100%",
@@ -200,8 +213,6 @@ function LeftPanel() {
     </div>
   );
 }
-
-// ── 整页鼠标跟随的青柠微光晕 ──
 
 // ── 右面板 ──
 
@@ -230,19 +241,16 @@ function RightPanel({
 
   return (
     <div
-      // 垂直方向用固定 padding 定位而非 flex 居中：任何首帧与稳定态之间的
-      // 内容高度差都会让居中布局整体上下回弹（顶栏对齐的页面则完全不可见），
-      // 固定 padding 让标题/表单位置与内容高度彻底解耦
-      className="relative flex w-full justify-center overflow-hidden bg-background px-8 lg:w-1/2"
+      // 弹窗内垂直居中（m-auto 在内容超出时回退为可滚动顶部对齐）；弹窗高度不足时
+      // 右栏自身滚动，不撑破弹窗，表单不再贴顶。
+      className="relative flex min-h-0 w-full overflow-y-auto bg-background px-6 py-10 sm:px-8 lg:w-1/2 lg:flex-none"
       style={{
-        paddingTop: "max(96px, calc(50vh - 200px))",
-        paddingBottom: "48px",
         backgroundImage: "radial-gradient(color-mix(in srgb, var(--foreground) 5%, transparent) 1px, transparent 1px)",
         backgroundSize: "26px 26px",
       }}
     >
-      <div className="relative w-full max-w-[420px]">
-        <div className="lg:hidden text-center mb-8">
+      <div className="relative m-auto w-full max-w-[420px]">
+        <div className="mb-8 text-center lg:hidden">
           <h1 className="text-2xl font-bold text-primary">{APP_NAME}</h1>
         </div>
 
@@ -251,12 +259,12 @@ function RightPanel({
           style={{ animation: "loginFadeUp 0.7s ease-out 0.3s forwards" }}
         >
           <CardHeader>
-            <CardTitle className="text-xl">
+            <DialogTitle className="text-xl font-semibold">
               {isSignin ? i18n.t("auth.login.title") : i18n.t("auth.login.createAccount")}
-            </CardTitle>
-            <CardDescription>
+            </DialogTitle>
+            <DialogDescription>
               {isSignin ? i18n.t("auth.login.subtitle", { name: APP_NAME }) : i18n.t("auth.login.createSubtitle")}
-            </CardDescription>
+            </DialogDescription>
             <CardAction>
               <Button
                 type="button"
@@ -272,38 +280,38 @@ function RightPanel({
 
           <form onSubmit={onSubmit} className="ui-select-none flex flex-col gap-6" noValidate>
             <CardContent className="space-y-5">
-            <div>
-            <Label htmlFor="login-username" className="mb-2 text-foreground">{i18n.t("auth.login.username")}</Label>
-            <Input
-              id="login-username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder={i18n.t("auth.login.usernamePlaceholder")}
-              aria-invalid={errors.username ? true : undefined}
-              aria-describedby={errors.username ? "login-username-error" : undefined}
-            />
-            {errors.username && (
-              <p id="login-username-error" className="mt-1.5 text-sm text-destructive">{errors.username}</p>
-            )}
-            </div>
+              <div>
+                <Label htmlFor="login-username" className="mb-2 text-foreground">{i18n.t("auth.login.username")}</Label>
+                <Input
+                  id="login-username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={i18n.t("auth.login.usernamePlaceholder")}
+                  aria-invalid={errors.username ? true : undefined}
+                  aria-describedby={errors.username ? "login-username-error" : undefined}
+                />
+                {errors.username && (
+                  <p id="login-username-error" className="mt-1.5 text-sm text-destructive">{errors.username}</p>
+                )}
+              </div>
 
-            <div>
-            <Label htmlFor="login-password" className="mb-2 text-foreground">{i18n.t("auth.login.password")}</Label>
-            <PasswordInput
-              id="login-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={i18n.t("auth.login.passwordPlaceholder")}
-              aria-invalid={errors.password ? true : undefined}
-              aria-describedby={errors.password ? "login-password-error" : undefined}
-              showLabel={i18n.t("auth.login.showPassword")}
-              hideLabel={i18n.t("auth.login.hidePassword")}
-            />
-            {errors.password && (
-              <p id="login-password-error" className="mt-1.5 text-sm text-destructive">{errors.password}</p>
-            )}
-            </div>
+              <div>
+                <Label htmlFor="login-password" className="mb-2 text-foreground">{i18n.t("auth.login.password")}</Label>
+                <PasswordInput
+                  id="login-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={i18n.t("auth.login.passwordPlaceholder")}
+                  aria-invalid={errors.password ? true : undefined}
+                  aria-describedby={errors.password ? "login-password-error" : undefined}
+                  showLabel={i18n.t("auth.login.showPassword")}
+                  hideLabel={i18n.t("auth.login.hidePassword")}
+                />
+                {errors.password && (
+                  <p id="login-password-error" className="mt-1.5 text-sm text-destructive">{errors.password}</p>
+                )}
+              </div>
             </CardContent>
 
             <CardFooter className="flex-col gap-2">
@@ -315,7 +323,7 @@ function RightPanel({
               >
                 {/* 斜向光泽周期性扫过 */}
                 <span
-                  className="login-anim absolute inset-0 pointer-events-none"
+                  className="login-anim pointer-events-none absolute inset-0"
                   style={{
                     background: "linear-gradient(115deg, transparent 35%, rgba(255,255,255,0.35) 50%, transparent 65%)",
                     animation: "loginSheen 3.8s ease-in-out infinite",
@@ -324,7 +332,7 @@ function RightPanel({
                 <span className="relative flex items-center justify-center gap-2">
                   {loading ? (
                     <>
-                      <SpinnerIcon className="animate-spin h-4 w-4" />
+                      <SpinnerIcon className="h-4 w-4 animate-spin" />
                       {i18n.t("common.processing")}
                     </>
                   ) : isSignin ? (
@@ -344,11 +352,10 @@ function RightPanel({
 
 // ── Main ──
 
-export default function LoginPage() {
-  const router = useRouter();
+export default function LoginModal({ open, onOpenChange, onSuccess }: LoginModalProps) {
   const { message } = useAppFeedback();
 
-  // 全局 401 登出跳转而来：读取 client.ts 留下的标记，展示一次性「会话过期」提示
+  // 会话过期跳转而来：读取 client.ts 留下的一次性标记，展示「会话过期」提示
   useEffect(() => {
     try {
       if (sessionStorage.getItem(SESSION_EXPIRED_FLAG) !== "1") return;
@@ -393,25 +400,21 @@ export default function LoginPage() {
       setLoading(true);
 
       try {
-        // 登录/注册成功后直达 /project：cookie 已下发，无需再经「/ → proxy 重定向」
-        // 二次跳转（客户端软导航 + middleware 重定向组合在部分环境下不可靠，
-        // 会出现「提示登录成功却停在登录页」）；全局提示渲染在 portal，不受导航影响
         if (mode === "signin") {
           await login(username, password);
           message.success(i18n.t("auth.login.welcomeBack"));
-          router.replace("/project");
         } else {
           await register(username, password);
           message.success(i18n.t("auth.login.accountCreated"));
-          router.replace("/project");
         }
+        onSuccess();
       } catch (err: unknown) {
         message.error((err as Error).message || i18n.t("error.unknown"));
       } finally {
         setLoading(false);
       }
     },
-    [mode, username, password, router, message]
+    [mode, username, password, onSuccess, message]
   );
 
   const toggleMode = useCallback(() => {
@@ -432,20 +435,31 @@ export default function LoginPage() {
     setErrors((prev) => (prev.password ? { ...prev, password: undefined } : prev));
   }, []);
 
+  // 提交中忽略关闭请求，防止迟到结果造成跳转或状态错乱
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen && loading) return;
+      onOpenChange(nextOpen);
+    },
+    [loading, onOpenChange]
+  );
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background">
-      <LeftPanel />
-      <RightPanel
-        mode={mode}
-        onToggle={toggleMode}
-        loading={loading}
-        onSubmit={handleSubmit}
-        username={username}
-        setUsername={handleUsernameChange}
-        password={password}
-        setPassword={handlePasswordChange}
-        errors={errors}
-      />
-    </div>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[min(1120px,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-none lg:h-[min(720px,calc(100dvh-2rem))] lg:flex-row">
+        <LeftPanel />
+        <RightPanel
+          mode={mode}
+          onToggle={toggleMode}
+          loading={loading}
+          onSubmit={handleSubmit}
+          username={username}
+          setUsername={handleUsernameChange}
+          password={password}
+          setPassword={handlePasswordChange}
+          errors={errors}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }

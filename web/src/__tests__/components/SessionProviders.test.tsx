@@ -39,6 +39,7 @@ afterEach(async () => {
   cleanup();
   await logout();
   document.documentElement.classList.remove("light", "dark");
+  vi.unstubAllGlobals();
 });
 
 describe("page session boundary", () => {
@@ -71,6 +72,45 @@ describe("page session boundary", () => {
       <AppProviders><span>Content</span></AppProviders>,
     );
 
+    await waitFor(() => {
+      expect(document.documentElement).toHaveClass("light");
+      expect(document.documentElement).not.toHaveClass("dark");
+    });
+  });
+
+  it("follows prefers-color-scheme for guests and lets the account theme win after login", async () => {
+    let dark = true;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+      matches: query === "(prefers-color-scheme: dark)" ? dark : false,
+      media: query,
+      addEventListener: (_event: string, listener: () => void) => { listeners.add(listener); },
+      removeEventListener: (_event: string, listener: () => void) => { listeners.delete(listener); },
+    })));
+
+    render(<AppProviders><span>Guest</span></AppProviders>);
+    await waitFor(() => {
+      expect(document.documentElement).toHaveClass("dark");
+      expect(document.documentElement).not.toHaveClass("light");
+    });
+
+    // 系统切换为浅色：游客实时跟随
+    dark = false;
+    await act(async () => { listeners.forEach((listener) => listener()); });
+    await waitFor(() => {
+      expect(document.documentElement).toHaveClass("light");
+      expect(document.documentElement).not.toHaveClass("dark");
+    });
+
+    // 登录后以账号主题偏好（userA 为 dark）为准
+    await act(async () => { await login("a", "password"); });
+    await waitFor(() => {
+      expect(document.documentElement).toHaveClass("dark");
+      expect(document.documentElement).not.toHaveClass("light");
+    });
+
+    // 登出后恢复跟随系统（浅色）
+    await act(async () => { await logout(); });
     await waitFor(() => {
       expect(document.documentElement).toHaveClass("light");
       expect(document.documentElement).not.toHaveClass("dark");

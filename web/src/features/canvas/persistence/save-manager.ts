@@ -260,7 +260,7 @@ class SaveManager {
   /** 相位订阅者；只在相位变化时通知。 */
   private statusListeners = new Set<() => void>();
   private lastPhase: CanvasSavePhase = "unknown";
-  /** 画布路由是否活跃：/login、/project 等非画布页面不得弹离开确认。 */
+  /** 画布路由是否活跃：/inspirations、/project 等非画布页面不得弹离开确认。 */
   private unloadPromptEligible = false;
   /**
    * 编辑器草稿是否存在未保存修改。草稿不写入节点、不进入服务端保存，

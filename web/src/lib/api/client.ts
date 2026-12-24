@@ -22,13 +22,15 @@ const BASE = "";
 // 请求自动携带，前端不再管理 token。
 // 会话清理动作来自 entities/user：lib 不得反向依赖 entity，故由上层注入处理函数
 // （注册方见 AppProviders），而非在此 import entity 实现。
-type UnauthorizedHandler = (context: { atLoginPage: boolean }) => Promise<void> | void;
+/** 401 处理结果：expired 按会话过期（写一次性标记并导航回公开首页弹窗）；silent 仅本地清理 */
+type UnauthorizedOutcome = "expired" | "silent";
+type UnauthorizedHandler = () => Promise<UnauthorizedOutcome> | UnauthorizedOutcome;
 type UnauthorizedNavigationHandler = () => void;
 
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 let unauthorizedNavigationHandler: UnauthorizedNavigationHandler | null = null;
 
-/** 注入 401 时的会话清理处理，由 app 层按页面分派 entities/user 的 invalidateSession / logout */
+/** 注入 401 时的会话清理处理，由 app 层按当前会话状态分派 logout（过期）/ invalidateSession（静默） */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
 }
@@ -46,44 +48,37 @@ export class UnauthorizedError extends Error {
 let isHandlingUnauthorized = false;
 onSessionChange(() => { isHandlingUnauthorized = false; });
 
-/** 会话过期跳转登录页的一次性提示标记：模块状态不跨整页导航存活，经 sessionStorage 传递 */
+/** 会话过期打开登录弹窗的一次性提示标记：模块状态不跨整页导航存活，经 sessionStorage 传递 */
 export const SESSION_EXPIRED_FLAG = "session_expired";
 
 async function handleUnauthorized() {
   if (isHandlingUnauthorized) return;
   isHandlingUnauthorized = true;
 
-  const atLoginPage = window.location.pathname === "/login";
-
-  // 已在登录页：不提示不跳转、不调用服务端登出，但仍执行本地失效清理，
-  // 清掉残留展示身份与缓存，避免每次刷新继续以缓存身份发起鉴权请求。
-  if (atLoginPage) {
+  let outcome: UnauthorizedOutcome = "silent";
+  try {
+    // 注入处理器先同步执行会话清理（过期 → logout 清凭据；游客/未确认 → 仅本地失效），
+    // 再捕获清理后的会话作用域：等待期间若账号已切换（如另一流程登录了新账号），
+    // 本轮迟到 401 不得写标记或导航新会话。
+    const pending = unauthorizedHandler?.();
+    const session = captureSession();
     try {
-      await unauthorizedHandler?.({ atLoginPage: true });
+      outcome = (await pending) ?? "silent";
     } catch {
-      // 本地清理失败不阻塞后续 401 处理
-    } finally {
-      isHandlingUnauthorized = false;
+      outcome = "silent";
     }
-    return;
-  }
+    if (session.signal.aborted || outcome !== "expired") return;
 
-  // 统一走注入的清理：服务端过期 httpOnly cookie（JS 无法清除）+ 清用户态与本地缓存。
-  // 必须等 cookie 清除完成再跳转：带着残留 cookie 进入受保护页会再次触发 401，形成跳转循环。
-  const logout = (async () => unauthorizedHandler?.({ atLoginPage: false }))();
-  const session = captureSession();
-  try {
-    await logout;
-  } catch {
-    // 登出清凭据失败不阻塞跳转
+    // 提示由登录弹窗打开时读取标记展示一次性「会话过期」，导航本身立即执行
+    try {
+      sessionStorage.setItem(SESSION_EXPIRED_FLAG, "1");
+    } catch { /* sessionStorage 不可用（隐私模式等）时静默跳过提示 */ }
+    unauthorizedNavigationHandler?.();
+  } finally {
+    // 过期流程保持处理中标记直到会话切换（onSessionChange 复位），避免重复触发；
+    // 静默分支立即复位，允许后续 401 重新处理。
+    if (outcome !== "expired") isHandlingUnauthorized = false;
   }
-  if (session.signal.aborted) return;
-
-  // 提示由登录页挂载时读取标记展示一次性「会话过期」，跳转本身立即执行
-  try {
-    sessionStorage.setItem(SESSION_EXPIRED_FLAG, "1");
-  } catch { /* sessionStorage 不可用（隐私模式等）时静默跳过提示 */ }
-  unauthorizedNavigationHandler?.();
 }
 
 /** 检查 HTTP 状态码，401 时触发全局登出流程。返回 true 表示已处理。 */

@@ -357,7 +357,7 @@ function AdminShellContent({
   const handleLogout = () => {
     closeMobileNav();
     setAccountMenuOpen(false);
-    void logout().finally(() => router.push("/login"));
+    void logout().finally(() => router.push("/inspirations"));
   };
 
   return (

@@ -24,6 +24,7 @@ import {
   checkGenerateRateLimit,
   checkLoginRateLimit,
   checkMediaEditRateLimit,
+  checkPublicInspirationRateLimit,
   checkRegisterRateLimit,
   closeRateLimit,
   initRateLimit,
@@ -67,6 +68,16 @@ describe("业务维度与配额映射", () => {
     expect(store.calls).toEqual([
       { key: "login:203.0.113.10", quota: { maxRequests: 5, windowSeconds: 60 } },
       { key: "register:203.0.113.10", quota: { maxRequests: 3, windowSeconds: 3600 } },
+    ]);
+  });
+
+  it("公开灵感只读按 IP 计数，读取各自配额", async () => {
+    await initRateLimit();
+
+    await checkPublicInspirationRateLimit("203.0.113.10");
+
+    expect(store.calls).toEqual([
+      { key: "public-inspiration:203.0.113.10", quota: { maxRequests: 600, windowSeconds: 60 } },
     ]);
   });
 

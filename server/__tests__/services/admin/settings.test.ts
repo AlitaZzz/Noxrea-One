@@ -1,7 +1,7 @@
 /**
  * 管理后台系统设置读写服务（specs/platform/admin-console.md 规则 6 / D3）
  * 真实 PostgreSQL 库回归测试：
- * - 列表：注册表顺序 63 项、热/重启计数、密钥返回原值、枚举 options
+ * - 列表：注册表顺序 65 项、热/重启计数、密钥返回原值、枚举 options
  * - 保存：未知键 / 非法值 / S3 跨项必填 / 空变更的 422 错误码与键名 ctx；
  *   仅实际变更键写库与审计；密钥空串忽略不可清空；审计密钥脱敏不落明文；
  *   重启键标记 restartRequired；保存后通知刷新快照
@@ -84,7 +84,7 @@ beforeEach(async () => {
 });
 
 describe.skipIf(!databaseTestsEnabled)("listAdminSettings（真实 PostgreSQL 库）", () => {
-  it("按注册表顺序返回 63 项与热/重启计数；密钥返回库中原值", async () => {
+  it("按注册表顺序返回 65 项与热/重启计数；密钥返回库中原值", async () => {
     await seed("worker.max_concurrency", "5");
     await seed("storage.s3.secret_access_key", "super-secret-value");
     await seed("storage.s3.access_key_id", "ak-test");
@@ -92,8 +92,8 @@ describe.skipIf(!databaseTestsEnabled)("listAdminSettings（真实 PostgreSQL �
     const result = await listAdminSettings();
 
     expect(result.items.map((item) => item.key)).toEqual(ALL_KEYS);
-    expect(result.items).toHaveLength(63);
-    expect(result.hotCount).toBe(54);
+    expect(result.items).toHaveLength(65);
+    expect(result.hotCount).toBe(56);
     expect(result.restartCount).toBe(9);
 
     const worker = result.items.find((item) => item.key === "worker.max_concurrency")!;

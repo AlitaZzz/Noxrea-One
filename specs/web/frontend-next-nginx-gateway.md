@@ -1,6 +1,6 @@
 # Web 前端 Next.js + Nginx 网关（Frontend Next + Nginx Gateway）
 
-状态：已实现（2026-12-17 用户确认验收；gateway / web / api 三容器拆分与网关端口、服务名约定已确认，实现代码已提交推送，本地 Docker / Nginx 端到端验证通过。生产 NAS 部署与公网走查属于部署验收，不改变本 Spec 的实现状态。）
+状态：已实现（2026-12-17 用户确认验收；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 1「首页与访问分流」修订健康检查与未登录跳转目标（`/login` 移除、公开首页 `/inspirations`）；gateway / web / api 三容器拆分与网关端口、服务名约定已确认，实现代码已提交推送，本地 Docker / Nginx 端到端验证通过。生产 NAS 部署与公网走查属于部署验收，不改变本 Spec 的实现状态。）
 
 ## 目标
 
@@ -35,7 +35,7 @@
    - `WEB_AUTH_GATE_MODE`：本地由 `next.config.ts` 从根 `.env` 回填（进程环境优先）；容器由 `docker-web-entrypoint.sh` 启动时读取 `/data/.env`（只读挂载，由 api 首次启动生成），仅 `fail-closed` 生效，其余回落 `fail-open`。修改 `/data/.env` 后重启 `web` 容器。
 6. **容器与编排**：
    - `api` 容器入口仅执行 `npm run server`（初始化 `/data/.env`、等待 PG/Redis、执行迁移）；健康检查 `/api/health/live`。
-   - `web` 容器监听 `0.0.0.0:3000`，不映射宿主端口；健康检查 `GET /login` 返回 2xx。
+   - `web` 容器监听 `0.0.0.0:3000`，不映射宿主端口；健康检查 `GET /inspirations` 返回 2xx（公开首页；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 1「首页与访问分流」修订，原 `/login` 已移除）。
    - `gateway` 基于 `nginx:1.29-alpine`，通过 compose 服务名 `web:3000` / `api:9211` 解析上游；仅 `gateway` 映射 `3000:3000`。
    - `gateway` 直连 `api` 后后端看到的对端 IP 为网关容器 IP；按真实客户端 IP 限流需在 `network.trusted_proxy_cidrs` 配置网关所在容器网段。
 7. **镜像与发布**：Dockerfile 共用 `deps` 安装与 Linux 原生包补齐；`builder` 构建 Next 产物；`web` 与 `api` 为 Node 运行镜像（`api` 安装 ffmpeg）；`gateway` 为 Nginx 镜像。CI 矩阵分别推送 `ghcr.io/alitazzz/leosa-api`、`leosa-web`、`leosa-gateway`。
@@ -52,7 +52,7 @@
 1. `web/` 恢复 Next.js App Router 依赖与构建；`npm run build` 产出 `web/.next`，无 Vite/React Router 残留。
 2. 类型检查、ESLint、相关 Vitest（含 `next-config`、`proxy`、上传路由）与 `npm run check:spec-links` 通过。
 3. `nginx.conf` 语法合法（`nginx -t`，需容器/宿主有 Nginx 环境）且能按设计路由 `/api` 与页面、SSE、大文件上传。
-4. Docker 三镜像可构建；compose 五服务下 `gateway:3000` 提供登录页 SSR、`/api/health/live` 200、路由门跳转与生产登录流程正常。
+4. Docker 三镜像可构建；compose 五服务下 `gateway:3000` 提供公开首页 SSR、`/api/health/live` 200、路由门跳转与生产登录流程正常。
 5. 旧 Vite 迁移 Spec 已归档为「已废弃」，`env-config-layout.md` 与 README 同步。
 
 ## 已确认决策（2026-12-16）

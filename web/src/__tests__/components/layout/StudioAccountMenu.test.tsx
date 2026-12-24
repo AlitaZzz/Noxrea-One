@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   savePreference: vi.fn(),
   logout: vi.fn(),
+  openLogin: vi.fn(),
+  hasUser: true,
   theme: "dark" as "dark" | "light",
   language: "zh" as "zh" | "en",
 }));
@@ -15,15 +17,18 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
 }));
 vi.mock("@/entities/user", () => ({
-  useCurrentUser: () => ({
+  useCurrentUser: () => (mocks.hasUser ? {
     username: "tester",
     avatarKey: null,
     theme: mocks.theme,
     language: mocks.language,
-  }),
+  } : null),
   useUserRole: () => "admin",
   logout: () => mocks.logout(),
   savePreference: (key: string, value: string) => mocks.savePreference(key, value),
+}));
+vi.mock("@/providers/LoginDialogProvider", () => ({
+  useLoginDialog: () => ({ openLogin: mocks.openLogin }),
 }));
 
 import StudioAccountMenu from "@/components/layout/StudioAccountMenu";
@@ -71,7 +76,19 @@ afterEach(() => {
   mocks.savePreference.mockReset();
   mocks.theme = "dark";
   mocks.language = "zh";
+  mocks.hasUser = true;
   void i18n.changeLanguage("zh");
+});
+
+describe("StudioAccountMenu 游客态", () => {
+  it("未登录时右上角显示登录按钮并打开登录弹窗", () => {
+    mocks.hasUser = false;
+    renderMenu();
+
+    const button = screen.getByRole("button", { name: i18n.t("auth.login.signIn") });
+    fireEvent.click(button);
+    expect(mocks.openLogin).toHaveBeenCalledWith();
+  });
 });
 
 describe("StudioAccountMenu 主题与语言二级菜单", () => {

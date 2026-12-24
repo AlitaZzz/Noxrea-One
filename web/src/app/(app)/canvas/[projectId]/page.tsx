@@ -183,7 +183,7 @@ export default function CanvasPage({
   const handleLogout = useCallback(() => {
     setLogoutConfirmOpen(false);
     // 等 cookie 清除完成再导航，否则 proxy.ts 仍凭 cookie 放行并弹回应用
-    void logout().finally(() => router.push("/"));
+    void logout().finally(() => router.push("/inspirations"));
   }, [router]);
 
   // ── slots：画布只提供分发点，内容与状态全部由页面决定 ──

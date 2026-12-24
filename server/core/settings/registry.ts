@@ -213,7 +213,7 @@ export const SETTING_DEFS = {
   "auth.registration_enabled": bool(true),
   "auth.token_ttl_minutes": int(1440, 1, MAX_MINUTES_WITHIN_SAFE_MS),
 
-  // 限流（Redis 滑动窗口，多副本共享同一配额；登录/注册按 IP，生成/媒体编辑按用户）。
+  // 限流（Redis 滑动窗口，多副本共享同一配额；登录/注册按 IP，生成/媒体编辑按用户，公开灵感只读按 IP）。
   // 窗口用整数秒：写入 Redis 前换算成毫秒，PEXPIRE 只接受整数毫秒，小数秒会因浮点尾差报错
   "rate_limit.login_ip_max_requests": int(5),
   "rate_limit.login_window_seconds": int(60, 1, MAX_SECONDS_WITHIN_SAFE_MS),
@@ -223,6 +223,8 @@ export const SETTING_DEFS = {
   "rate_limit.generate_window_seconds": int(60, 1, MAX_SECONDS_WITHIN_SAFE_MS),
   "rate_limit.media_edit_user_max_requests": int(20),
   "rate_limit.media_edit_window_seconds": int(60, 1, MAX_SECONDS_WITHIN_SAFE_MS),
+  "rate_limit.public_inspiration_ip_max_requests": int(600),
+  "rate_limit.public_inspiration_window_seconds": int(60, 1, MAX_SECONDS_WITHIN_SAFE_MS),
 
   // 网络
   /** 可信反向代理网段（逗号分隔 IP/CIDR）；只有直连 peer 命中时才解析 X-Forwarded-For */

@@ -120,6 +120,7 @@
 - [font-library.md](web/font-library.md)：Web 共享字体库（Font Library）
 - [frontend-next-nginx-gateway.md](web/frontend-next-nginx-gateway.md)：Web 前端 Next.js + Nginx 网关（Frontend Next + Nginx Gateway）
 - [inspiration-hall-layout.md](web/inspiration-hall-layout.md)：灵感大厅页面结构对齐（Inspiration Hall Layout）
+- [public-home-login-modal.md](web/public-home-login-modal.md)：公开灵感首页与登录弹窗（Public Inspiration Home & Login Modal）
 - [session-identity-authority.md](web/session-identity-authority.md)：会话身份单一权威（Session Identity Authority）
 - [web-compact-number-input.md](web/web-compact-number-input.md)：Web 共享紧凑数字输入框（Compact NumberInput）
 - [web-studio-home-shell.md](web/web-studio-home-shell.md)：创作台左侧导航壳（Studio Sidebar）

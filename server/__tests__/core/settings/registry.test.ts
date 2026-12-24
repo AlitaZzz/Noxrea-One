@@ -29,15 +29,15 @@ const EXPECTED_SECRET_KEYS = [
 ];
 
 describe("设置注册表元数据", () => {
-  it("共 63 个键，无重复", () => {
-    expect(KEYS).toHaveLength(63);
+  it("共 65 个键，无重复", () => {
+    expect(KEYS).toHaveLength(65);
     expect(new Set(KEYS).size).toBe(KEYS.length);
   });
 
-  it("重启生效键恰为 9 个，其余 54 个为热更新", () => {
+  it("重启生效键恰为 9 个，其余 56 个为热更新", () => {
     const restartKeys = KEYS.filter((key) => SETTING_DEFS[key].apply === "restart").sort();
     expect(restartKeys).toEqual(EXPECTED_RESTART_KEYS);
-    expect(KEYS.length - restartKeys.length).toBe(54);
+    expect(KEYS.length - restartKeys.length).toBe(56);
   });
 
   it("密钥键恰为 3 个", () => {

@@ -63,6 +63,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: "/canvas", destination: "/project", permanent: false },
+      // 登录已改为公开首页上的弹窗：旧登录地址统一回到公开首页（不自动弹窗）
+      { source: "/login", destination: "/inspirations", permanent: false },
     ];
   },
   // 生产由 Nginx 网关把 /api/* 直连后端；以下 fallback rewrite 供本地 next dev / next start

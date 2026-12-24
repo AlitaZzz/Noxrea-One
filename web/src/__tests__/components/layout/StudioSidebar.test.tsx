@@ -10,6 +10,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 const mocks = vi.hoisted(() => ({
   pathname: "/project",
   push: vi.fn(),
+  sessionStatus: "authenticated" as "unknown" | "authenticated" | "guest",
+  openLogin: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -18,8 +20,12 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/entities/user", () => ({
   useCurrentUser: () => ({ username: "tester", avatarKey: null }),
+  useSessionStatus: () => mocks.sessionStatus,
   logout: vi.fn(),
   savePreference: vi.fn(),
+}));
+vi.mock("@/providers/LoginDialogProvider", () => ({
+  useLoginDialog: () => ({ openLogin: mocks.openLogin }),
 }));
 
 const FakeAccountMenu = ({ trigger }: { trigger?: React.ReactNode }) => (
@@ -35,6 +41,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.pathname = "/project";
+  mocks.sessionStatus = "authenticated";
 });
 
 function renderShell() {
@@ -92,6 +99,16 @@ describe("创作台侧栏导航", () => {
     fireEvent.click(container.querySelector("[data-sidebar='trigger']") as HTMLElement);
 
     expect(window.localStorage.getItem("noxrea-studio-sidebar-collapsed")).toBe("1");
+  });
+
+  it("游客点击画布不导航，改为打开登录弹窗并记录回跳目标", () => {
+    mocks.pathname = "/inspirations";
+    mocks.sessionStatus = "guest";
+    renderShell();
+
+    fireEvent.click(screen.getByRole("link", { name: "画布" }));
+    expect(mocks.openLogin).toHaveBeenCalledWith({ next: "/project" });
+    expect(mocks.push).not.toHaveBeenCalled();
   });
 
   it("从 localStorage 恢复折叠偏好", () => {

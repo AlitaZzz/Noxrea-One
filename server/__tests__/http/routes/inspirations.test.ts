@@ -1,21 +1,27 @@
 /**
- * 前台灵感大厅路由契约：登录鉴权、查询参数校验、缓存头、详情 404、
- * 封面前缀与响应头（仅按 entryId 当前 cover_key 读取，v 仅缓存失效）。
+ * 前台灵感大厅路由契约（specs/platform/inspiration-hub.md 规则 9；
+ * 公开只读、缓存头与限流见 specs/web/public-home-login-modal.md 规则 2「公开灵感大厅与公开接口」）：
+ * 公开可读（不要求登录）、查询参数校验、public 缓存头、按 IP 限流 429、
+ * 详情 404、封面前缀与响应头（仅按 entryId 当前 cover_key 读取，v 仅缓存失效）。
  */
 import { Readable } from "node:stream";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  authenticate: vi.fn(),
+  rateLimit: vi.fn(),
+  rateLimitIp: vi.fn(() => "203.0.113.5"),
   listEntries: vi.fn(),
   getDetail: vi.fn(),
   getCoverKey: vi.fn(),
   backendGet: vi.fn(),
 }));
 
-vi.mock("@server/http/middleware/auth", () => ({
-  authenticateRequest: mocks.authenticate,
+vi.mock("@server/core/ratelimit", () => ({
+  checkPublicInspirationRateLimit: mocks.rateLimit,
+}));
+vi.mock("@server/http/request-ip", () => ({
+  requestRateLimitIp: mocks.rateLimitIp,
 }));
 vi.mock("@server/services/inspiration/query", () => ({
   listInspirationEntries: mocks.listEntries,
@@ -28,15 +34,10 @@ vi.mock("@server/services/storage/service", () => ({
 
 import { router } from "@server/http/routes/inspirations";
 
-const UNAUTHORIZED = () =>
-  new Response(JSON.stringify({ error: "auth.unauthorized" }), {
-    status: 401,
-    headers: { "Cache-Control": "no-store" },
-  });
-
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
+  mocks.rateLimit.mockResolvedValue({ allowed: true });
+  mocks.rateLimitIp.mockReturnValue("203.0.113.5");
   mocks.listEntries.mockResolvedValue({
     items: [],
     total: 0,
@@ -50,20 +51,45 @@ beforeEach(() => {
   mocks.backendGet.mockResolvedValue(Readable.from([Buffer.from("webp")]));
 });
 
-describe("GET /api/inspirations/entries", () => {
-  it("未登录原样返回鉴权错误，不查询", async () => {
-    mocks.authenticate.mockResolvedValueOnce({ error: UNAUTHORIZED() });
-    const res = await router.request("/api/inspirations/entries");
-    expect(res.status).toBe(401);
-    expect(mocks.listEntries).not.toHaveBeenCalled();
+describe("公开只读访问与限流", () => {
+  it.each([
+    "/api/inspirations/entries",
+    "/api/inspirations/entries/ent_1",
+    "/api/inspirations/covers/ent_1",
+  ])("%s 不要求登录，按客户端 IP 执行公开读限流", async (path) => {
+    mocks.rateLimit.mockResolvedValue({ allowed: true });
+    const res = await router.request(path);
+    expect(res.status).not.toBe(401);
+    expect(mocks.rateLimit).toHaveBeenCalledWith("203.0.113.5");
   });
 
-  it("解析查询、返回 envelope 与 private max-age=30 缓存头", async () => {
+  it("超限返回 429 common.rate_limited + Retry-After，不查询数据与存储", async () => {
+    mocks.rateLimit.mockResolvedValue({ allowed: false, retryAfterSeconds: 12 });
+
+    for (const path of [
+      "/api/inspirations/entries",
+      "/api/inspirations/entries/ent_1",
+      "/api/inspirations/covers/ent_1",
+    ]) {
+      const res = await router.request(path);
+      expect(res.status, path).toBe(429);
+      expect(res.headers.get("Retry-After")).toBe("12");
+      expect(await res.json()).toMatchObject({ error: "common.rate_limited" });
+    }
+    expect(mocks.listEntries).not.toHaveBeenCalled();
+    expect(mocks.getDetail).not.toHaveBeenCalled();
+    expect(mocks.getCoverKey).not.toHaveBeenCalled();
+    expect(mocks.backendGet).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/inspirations/entries", () => {
+  it("解析查询、返回 envelope 与 public max-age=30 缓存头", async () => {
     const res = await router.request(
       "/api/inspirations/entries?q=%20cat%20&source=src_a&category=%E5%8A%A8%E6%BC%AB&mode=image&page=2&pageSize=10",
     );
     expect(res.status).toBe(200);
-    expect(res.headers.get("Cache-Control")).toBe("private, max-age=30");
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=30");
     expect(await res.json()).toMatchObject({ code: 200, msg: "success" });
     expect(mocks.listEntries).toHaveBeenCalledWith({
       q: "cat",
@@ -101,11 +127,7 @@ describe("GET /api/inspirations/entries", () => {
 });
 
 describe("GET /api/inspirations/entries/:id", () => {
-  it("鉴权、404 与成功缓存头", async () => {
-    mocks.authenticate.mockResolvedValueOnce({ error: UNAUTHORIZED() });
-    expect((await router.request("/api/inspirations/entries/ent_1")).status).toBe(401);
-
-    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
+  it("详情 404 与成功 public 缓存头", async () => {
     const missing = await router.request("/api/inspirations/entries/ent_missing");
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: "inspiration.entry_not_found" });
@@ -117,7 +139,7 @@ describe("GET /api/inspirations/entries/:id", () => {
     mocks.getDetail.mockResolvedValueOnce({ id: "ent_1", prompt: "full prompt", title: "t" });
     const found = await router.request("/api/inspirations/entries/ent_1");
     expect(found.status).toBe(200);
-    expect(found.headers.get("Cache-Control")).toBe("private, max-age=30");
+    expect(found.headers.get("Cache-Control")).toBe("public, max-age=30");
     expect(await found.json()).toMatchObject({
       code: 200,
       data: { id: "ent_1", prompt: "full prompt" },
@@ -126,11 +148,7 @@ describe("GET /api/inspirations/entries/:id", () => {
 });
 
 describe("GET /api/inspirations/covers/:entryId", () => {
-  it("鉴权、未就绪/不存在 404", async () => {
-    mocks.authenticate.mockResolvedValueOnce({ error: UNAUTHORIZED() });
-    expect((await router.request("/api/inspirations/covers/ent_1")).status).toBe(401);
-
-    mocks.authenticate.mockResolvedValue({ user: { id: "01900000-0000-7000-8000-000000000001" } });
+  it("未就绪 / 不存在 404", async () => {
     const missing = await router.request("/api/inspirations/covers/ent_1?v=abc");
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: "inspiration.cover_not_found" });
@@ -142,7 +160,7 @@ describe("GET /api/inspirations/covers/:entryId", () => {
     expect(tooLong.status).toBe(404);
   });
 
-  it("存储读取失败返回 404；成功返回 WebP 与不可变私有缓存头", async () => {
+  it("存储读取失败返回 404；成功返回 WebP 与不可变公开缓存头", async () => {
     mocks.getCoverKey.mockResolvedValueOnce("inspirations/covers/src_a/hash.webp");
     mocks.backendGet.mockRejectedValueOnce(new Error("missing object"));
     const notFound = await router.request("/api/inspirations/covers/ent_1");
@@ -156,7 +174,7 @@ describe("GET /api/inspirations/covers/:entryId", () => {
     const res = await router.request("/api/inspirations/covers/ent_1?v=old");
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("image/webp");
-    expect(res.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable");
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("webp");
   });

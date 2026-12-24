@@ -6,14 +6,14 @@
  */
 import { create } from "zustand";
 
-import { UnauthorizedError } from "@/lib/api/client";
+import { ApiError, UnauthorizedError } from "@/lib/api/client";
 import { resolveApiError } from "@/lib/api/error-message";
 import { failureMessage, notifyFailure } from "@/lib/global-notification";
 import { setAppLanguage } from "@/lib/i18n/config";
 import { captureSession, changeSession, onSessionChange, SessionChangedError } from "@/lib/session-lifecycle";
 
 import { authApi } from "./api";
-import type { ProfilePatch, SessionUserPayload, StorageSummary, UserInfo } from "./types";
+import type { ProfilePatch, SessionStatus, SessionUserPayload, StorageSummary, UserInfo } from "./types";
 import { cacheUser, readCachedUser, toUserInfo } from "./user-cookie";
 
 // 用户信息缓存在非 httpOnly cookie（stale-while-revalidate）：刷新后首帧
@@ -31,8 +31,6 @@ let authInitInFlight: Promise<void> | null = null;
 
 /** refreshStorage 的在途 promise：并发调用（弹窗快速关-开、StrictMode 双触发 effect）共享同一次 /me */
 let storageRefreshInFlight: Promise<void> | null = null;
-
-type SessionStatus = "unknown" | "authenticated" | "guest";
 
 /** 账号语言只接受受支持的两种取值，其余按默认中文处理 */
 function appLanguageOf(raw: string): "zh" | "en" {
@@ -82,8 +80,10 @@ export const useUserStore = create<UserState>((set, get) => ({
     const pending = (async () => {
       set({ loading: true });
       try {
+        // 会话探测不触发全局 401（公开首页游客冷启动属正常态）：401/空响应按未登录收口，
+        // 不调用服务端登出、不提示、不导航（specs/web/public-home-login-modal.md 规则 5）。
         // api() 对空/无法解析的响应体返回 null：视为无登录用户，与其余入口一样先判空再转换
-        const me = await session.run(() => authApi.me());
+        const me = await session.run(() => authApi.me({ skipUnauthorized: true }));
         session.assertCurrent();
         const verifiedUser = me ? toUserInfo(me) : null;
         set({
@@ -96,7 +96,7 @@ export const useUserStore = create<UserState>((set, get) => ({
         });
       } catch (e) {
         if (session.signal.aborted) return;
-        const unauthorized = e instanceof UnauthorizedError;
+        const unauthorized = e instanceof UnauthorizedError || (e instanceof ApiError && e.status === 401);
         set({
           ...(unauthorized ? { user: null, storage: null, role: null, sessionStatus: "guest" as const } : {}),
           loading: false,

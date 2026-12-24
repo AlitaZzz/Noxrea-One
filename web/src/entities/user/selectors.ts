@@ -3,7 +3,12 @@
  * 只暴露渲染所需的薄选择器；store 与内部状态形状不对外。
  */
 import { useUserStore } from "./store";
-import type { StorageSummary, UserInfo } from "./types";
+import type { SessionStatus, StorageSummary, UserInfo } from "./types";
+
+/** 当前会话确认状态（unknown / authenticated / guest）；用于游客态 UI 分流与 401 处理分派。 */
+export function useSessionStatus(): SessionStatus {
+  return useUserStore((state) => state.sessionStatus);
+}
 
 /**
  * 已确认会话中的当前用户；仅 /me 或登录/注册确认成功后返回用户，

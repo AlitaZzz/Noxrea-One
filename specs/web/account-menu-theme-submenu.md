@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D5 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口。）
+状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D5 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口。）（2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径。）
 
 ## 目标
 
@@ -34,7 +34,7 @@
 
 ## 异常与边界
 
-- 未登录/展示缓存占位用户（`user === undefined`）仍按 `AppProviders` 现有 `user?.theme === "light" ? "light" : "dark"` 口径显示深色模式；`savePreference` 在无用户时提前返回，不报错。
+- 未登录（无用户主题）时不再显示账号菜单（右上角为「登录」按钮），主题按系统 `prefers-color-scheme` 跟随，登录后以账号主题为准（见 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」；本条取代原「未登录固定深色模式」口径）。展示缓存占位用户仍按账号缓存主题显示；`savePreference` 在无用户时提前返回，不报错。
 - 服务端偏好保存失败时沿用 `entities/user/store.ts` 现有回滚与失败通知机制，子菜单勾选态随 `user.theme` / `user.language` 回滚，界面语言与 `<html lang>` 随订阅回滚。
 - 语言切换后子菜单文案随 i18n 实时更新，无需刷新。
 - 键盘操作：一级项可通过方向键 / Enter 展开子菜单，子项可上下选择与勾选，Escape 与焦点恢复沿用 `components/ui/dropdown-menu` 与 Radix 原生行为；不传递 `onCloseAutoFocus` / `onInteractOutside` / `onPointerDown`。

@@ -1,7 +1,7 @@
 /**
  * 系统设置页面元数据：页签 / 分组 / 键归属 / 单位与数值约束校验。
  *
- * 服务端注册表（server/core/settings/registry.ts）是全部 63 个键的唯一权威：
+ * 服务端注册表（server/core/settings/registry.ts）是全部 65 个键的唯一权威：
  * 控件类型、枚举选项、生效方式、密钥标记与数值约束一律取自接口返回的 AdminSettingItem，
  * 本文件只负责展示层的分组归属、文案键、单位与输入合法性判定；未知键归入「其他」页签，绝不隐藏。
  */
@@ -44,6 +44,8 @@ export const ADMIN_SETTINGS_TABS: readonly AdminSettingsTabDef[] = [
           "rate_limit.generate_window_seconds",
           "rate_limit.media_edit_user_max_requests",
           "rate_limit.media_edit_window_seconds",
+          "rate_limit.public_inspiration_ip_max_requests",
+          "rate_limit.public_inspiration_window_seconds",
         ],
       },
     ],
@@ -192,6 +194,7 @@ export const ADMIN_SETTING_UNITS: Readonly<Record<string, AdminSettingsUnit>> = 
   "rate_limit.register_window_seconds": "seconds",
   "rate_limit.generate_window_seconds": "seconds",
   "rate_limit.media_edit_window_seconds": "seconds",
+  "rate_limit.public_inspiration_window_seconds": "seconds",
   "upload.max_file_mb": "mb",
   "upload.batch_max_files": "items",
   "upload.batch_max_concurrent": "batches",

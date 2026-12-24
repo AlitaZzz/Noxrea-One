@@ -283,7 +283,7 @@ describe("AdminShell", () => {
     expect(mocks.push).toHaveBeenCalledWith("/project");
 
     fireEvent.click(screen.getByRole("button", { name: "fake-logout" }));
-    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/inspirations"));
     expect(mocks.logout).toHaveBeenCalledTimes(1);
   });
 

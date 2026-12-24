@@ -1,6 +1,6 @@
 # System Settings DB
 
-状态：已实现（2026-10-22 用户确认验收并提交 f2577a07；此前 2026-10-12 确认，2026-10-21 确认规则 5「定时器类时长上限」与「硬编码业务策略落库与 Redis 限流」扩展；2026-12-17 按 [admin-console.md](admin-console.md) D3 / D11 同步修订：非目标、规则 4「读取」、规则 7「生效时机」更新并新增规则 8「设置快照刷新机制」——该运行期热更新扩展已随管理后台首期实现并验收（实现提交 eade8a35，2026-12-17 用户确认验收））
+状态：已实现（2026-10-22 用户确认验收并提交 f2577a07；2026-12-24 按 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」新增公开灵感只读限流两键（见上表）；此前 2026-10-12 确认，2026-10-21 确认规则 5「定时器类时长上限」与「硬编码业务策略落库与 Redis 限流」扩展；2026-12-17 按 [admin-console.md](admin-console.md) D3 / D11 同步修订：非目标、规则 4「读取」、规则 7「生效时机」更新并新增规则 8「设置快照刷新机制」——该运行期热更新扩展已随管理后台首期实现并验收（实现提交 eade8a35，2026-12-17 用户确认验收））
 
 ## 目标
 
@@ -151,6 +151,8 @@
 | `rate_limit.generate_window_seconds` | 60 | 生成限流窗口（整数秒） |
 | `rate_limit.media_edit_user_max_requests` | 20 | 媒体编辑按用户窗口内最大请求数 |
 | `rate_limit.media_edit_window_seconds` | 60 | 媒体编辑限流窗口（整数秒） |
+| `rate_limit.public_inspiration_ip_max_requests` | 600 | 公开灵感只读接口（列表 / 详情 / 封面共享配额）按 IP 窗口内最大请求数 |
+| `rate_limit.public_inspiration_window_seconds` | 60 | 公开灵感只读限流窗口（整数秒） |
 | `storage.gc_interval_seconds` | 86400 | GC 周期（整数秒定时器，沿用 1 天上限） |
 | `storage.gc_startup_delay_seconds` | 60 | 启动后首次 GC 延迟（整数秒定时器，沿用 1 天上限） |
 | `storage.gc_batch_size` | 500（上限 10000） | 单轮引用回收扫描上限；上限防止误配置退化为单个长事务 |

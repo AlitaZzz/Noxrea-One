@@ -7,8 +7,11 @@ import { api } from "@/lib/api/client";
 import type { MeResponse, ProfilePatch } from "./types";
 
 export const authApi = {
-  /** 获取当前用户信息（GET /api/auth/me）。空响应体（无登录态）返回 null。 */
-  me: () => api<MeResponse | null>("/api/auth/me"),
+  /**
+   * 获取当前用户信息（GET /api/auth/me）。空响应体（无登录态）返回 null。
+   * skipUnauthorized 供会话探测使用：401 作为普通错误返回，不触发全局未授权流程。
+   */
+  me: (options?: { skipUnauthorized?: boolean }) => api<MeResponse | null>("/api/auth/me", options),
 
   /** 登录（POST /api/auth/login）。返回类型由调用方泛型指定。 */
   login: <T = unknown>(username: string, password: string) =>

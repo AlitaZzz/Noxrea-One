@@ -26,6 +26,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSessionStatus } from "@/entities/user";
+import { useLoginDialog } from "@/providers/LoginDialogProvider";
 import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
 
 import StudioAccountMenu from "./StudioAccountMenu";
@@ -75,6 +77,8 @@ function StudioNavLink({ item, active }: {
 }) {
   const { t } = useTranslation();
   const { state, isMobile, setOpenMobile } = useSidebar();
+  const sessionStatus = useSessionStatus();
+  const { openLogin } = useLoginDialog();
   const Icon = item.icon;
   const label = t(item.labelKey);
   const showTooltip = state === "collapsed" && !isMobile;
@@ -89,7 +93,14 @@ function StudioNavLink({ item, active }: {
       <Link
         href={item.href}
         aria-current={active ? "page" : undefined}
-        onClick={() => {
+        onClick={(event) => {
+          // 游客点击受保护入口（画布）不导航：直接弹出登录弹窗并记录回跳目标
+          if (item.href === "/project" && sessionStatus === "guest") {
+            event.preventDefault();
+            if (isMobile) setOpenMobile(false);
+            openLogin({ next: item.href });
+            return;
+          }
           if (isMobile) setOpenMobile(false);
         }}
       >

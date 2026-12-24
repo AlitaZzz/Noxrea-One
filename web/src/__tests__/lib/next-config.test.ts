@@ -78,6 +78,15 @@ describe("Next 配置与服务端环境一致性", () => {
     });
   });
 
+  it("redirects 将旧登录地址与 /canvas 分别重定向到公开首页与项目列表", async () => {
+    rootEnv.content = "";
+    const { default: config } = await import("../../../next.config");
+    await expect(config.redirects!()).resolves.toEqual([
+      { source: "/canvas", destination: "/project", permanent: false },
+      { source: "/login", destination: "/inspirations", permanent: false },
+    ]);
+  });
+
   it("根 .env 中的 WEB_AUTH_GATE_MODE 回填到进程环境，供 proxy.ts 运行时读取", async () => {
     rootEnv.content = "WEB_AUTH_GATE_MODE=fail-closed\n";
     delete process.env.WEB_AUTH_GATE_MODE;

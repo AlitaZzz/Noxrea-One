@@ -2238,6 +2238,14 @@
           "media_edit_window_seconds": {
             "label": "Media editing · window",
             "desc": "Sliding window length for media-editing rate limiting (integer seconds)."
+          },
+          "public_inspiration_ip_max_requests": {
+            "label": "Public inspiration (read-only) · max requests per IP",
+            "desc": "Maximum combined requests per IP to the public inspiration list, detail and cover endpoints within the window (shared quota)."
+          },
+          "public_inspiration_window_seconds": {
+            "label": "Public inspiration (read-only) · window",
+            "desc": "Sliding window length for public inspiration read rate limiting (integer seconds)."
           }
         },
         "network": {

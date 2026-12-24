@@ -3,6 +3,12 @@
  * 只包含身份与储量契约，不依赖 React 或浏览器 API。
  */
 
+/**
+ * 会话确认状态（specs/web/session-identity-authority.md 规则 1）：
+ * unknown 未经 /me 或登录确认；authenticated 已确认登录；guest 确认未登录或已失效。
+ */
+export type SessionStatus = "unknown" | "authenticated" | "guest";
+
 export interface UserInfo {
   id: string;
   username: string;

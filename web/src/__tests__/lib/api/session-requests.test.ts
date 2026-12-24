@@ -6,6 +6,7 @@ import {
   api,
   apiRaw,
   apiUploadWithProgress,
+  SESSION_EXPIRED_FLAG,
   setUnauthorizedHandler,
   setUnauthorizedNavigationHandler,
   UnauthorizedError,
@@ -70,31 +71,29 @@ describe("request session ownership", () => {
 
   it("does not redirect B when A's unauthorized logout finishes late", async () => {
     const logout = deferred<void>();
-    const location = { pathname: "/project", href: "/project" };
+    const navigate = vi.fn();
     const setItem = vi.fn();
-    vi.stubGlobal("window", { location });
     vi.stubGlobal("sessionStorage", { setItem });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
     const handler = vi.fn(() => {
       changeSession();
-      return logout.promise;
+      return logout.promise.then(() => "expired" as const);
     });
     setUnauthorizedHandler(handler);
+    setUnauthorizedNavigationHandler(navigate);
     await expect(api("/api/assets")).rejects.toBeInstanceOf(UnauthorizedError);
     changeSession();
     logout.resolve();
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(handler).toHaveBeenCalledExactlyOnceWith({ atLoginPage: false });
-    expect(location.href).toBe("/project");
+    expect(handler).toHaveBeenCalledExactlyOnceWith();
+    expect(navigate).not.toHaveBeenCalled();
     expect(setItem).not.toHaveBeenCalled();
   });
 
-  it("clears the local session on a login-page 401 without expiry flag or navigation", async () => {
-    const handler = vi.fn();
+  it("writes the expiry flag and navigates when the handler reports an expired session", async () => {
+    const handler = vi.fn(() => "expired" as const);
     const navigate = vi.fn();
     const setItem = vi.fn();
-    const location = { pathname: "/login", href: "/login" };
-    vi.stubGlobal("window", { location });
     vi.stubGlobal("sessionStorage", { setItem });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
     setUnauthorizedHandler(handler);
@@ -103,10 +102,26 @@ describe("request session ownership", () => {
     await expect(api("/api/assets")).rejects.toBeInstanceOf(UnauthorizedError);
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(handler).toHaveBeenCalledExactlyOnceWith({ atLoginPage: true });
+    expect(handler).toHaveBeenCalledExactlyOnceWith();
+    expect(setItem).toHaveBeenCalledWith(SESSION_EXPIRED_FLAG, "1");
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles a silent unauthorized outcome without expiry flag or navigation", async () => {
+    const handler = vi.fn(() => "silent" as const);
+    const navigate = vi.fn();
+    const setItem = vi.fn();
+    vi.stubGlobal("sessionStorage", { setItem });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+    setUnauthorizedHandler(handler);
+    setUnauthorizedNavigationHandler(navigate);
+
+    await expect(api("/api/assets")).rejects.toBeInstanceOf(UnauthorizedError);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(handler).toHaveBeenCalledExactlyOnceWith();
     expect(setItem).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
-    expect(location.href).toBe("/login");
   });
 
   it("cancels uploads and releases their timers and event listeners on session change", async () => {

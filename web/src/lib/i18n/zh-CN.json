@@ -2238,6 +2238,14 @@
           "media_edit_window_seconds": {
             "label": "媒体编辑 · 统计窗口",
             "desc": "媒体编辑限流的滑动窗口长度（整数秒）。"
+          },
+          "public_inspiration_ip_max_requests": {
+            "label": "公开灵感只读 · 单 IP 最大请求数",
+            "desc": "统计窗口内同一 IP 访问公开灵感列表、详情与封面接口的总请求上限（三接口共享配额）。"
+          },
+          "public_inspiration_window_seconds": {
+            "label": "公开灵感只读 · 统计窗口",
+            "desc": "公开灵感只读接口限流的滑动窗口长度（整数秒）。"
           }
         },
         "network": {

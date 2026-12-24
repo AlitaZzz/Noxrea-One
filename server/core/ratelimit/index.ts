@@ -38,6 +38,10 @@ const RATE_LIMIT_POLICIES = {
     maxRequestsKey: "rate_limit.media_edit_user_max_requests",
     windowSecondsKey: "rate_limit.media_edit_window_seconds",
   },
+  "public-inspiration": {
+    maxRequestsKey: "rate_limit.public_inspiration_ip_max_requests",
+    windowSecondsKey: "rate_limit.public_inspiration_window_seconds",
+  },
 } as const;
 
 type RateLimitPolicyName = keyof typeof RATE_LIMIT_POLICIES;
@@ -106,4 +110,8 @@ export async function checkGenerateRateLimit(userId: string): Promise<RateLimitR
 
 export async function checkMediaEditRateLimit(userId: string): Promise<RateLimitResult> {
   return checkPolicy("media-edit", userId);
+}
+
+export async function checkPublicInspirationRateLimit(ip: string): Promise<RateLimitResult> {
+  return checkPolicy("public-inspiration", ip);
 }

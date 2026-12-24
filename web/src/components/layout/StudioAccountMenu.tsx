@@ -19,11 +19,30 @@ import {
 import { Button } from "@/components/ui/button";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
 import { cn } from "@/lib/utils";
+import { useLoginDialog } from "@/providers/LoginDialogProvider";
 import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
 
 export interface StudioAccountMenuProps {
   accountMenu: ComponentType<UserMenuProps>;
   accountSettings: ComponentType<AccountSettingsProps>;
+}
+
+/** 游客态右上角「登录」药丸按钮：沿用账号药丸槽位与底色，点击打开登录弹窗 */
+function GuestLoginButton() {
+  const { t } = useTranslation();
+  const { openLogin } = useLoginDialog();
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      aria-label={t("auth.login.signIn")}
+      className="h-auto gap-2 rounded-lg bg-popover px-3 py-2 text-foreground hover:bg-muted"
+      onClick={() => openLogin()}
+    >
+      <UserOutlined className="size-4" />
+      <span className="text-sm font-medium text-foreground">{t("auth.login.signIn")}</span>
+    </Button>
+  );
 }
 
 export default function StudioAccountMenu({
@@ -48,6 +67,9 @@ export default function StudioAccountMenu({
       {code}
     </span>
   );
+
+  // 未登录（无展示用户）显示登录入口；已登录保留账号菜单与设置弹窗
+  if (!user) return <GuestLoginButton />;
 
   return (
     <>
@@ -123,7 +145,7 @@ export default function StudioAccountMenu({
             }
           }
         }}
-        onLogout={() => logout().finally(() => router.push("/login"))}
+        onLogout={() => logout().finally(() => router.push("/inspirations"))}
         trigger={
           /* 用户信息 SSR 直出（根布局注入 cookie 缓存），水合后由 /me 校正 */
           <Button
