@@ -1733,7 +1733,7 @@
     "users": {
       "title": "Users",
       "description": "Manage platform accounts, roles, and status. Disabling a user immediately revokes their sessions.",
-      "searchPlaceholder": "Search username, display name, email…",
+      "searchPlaceholder": "Search username, display name, email, UUID…",
       "searchLabel": "Search users",
       "roleFilter": "Filter by role",
       "statusFilter": "Filter by status",

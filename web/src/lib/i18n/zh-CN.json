@@ -1733,7 +1733,7 @@
     "users": {
       "title": "用户管理",
       "description": "管理平台账号、角色与账号状态。禁用用户会立即吊销其会话。",
-      "searchPlaceholder": "搜索用户名、显示名、邮箱…",
+      "searchPlaceholder": "搜索用户名、显示名、邮箱、UUID…",
       "searchLabel": "搜索用户",
       "roleFilter": "按角色筛选",
       "statusFilter": "按状态筛选",

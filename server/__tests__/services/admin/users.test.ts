@@ -217,7 +217,7 @@ describe.skipIf(!databaseTestsEnabled)("listAdminUsers（真实 PostgreSQL 库�
     });
   });
 
-  it("search 对用户名 / 显示名 / 邮箱做大小写不敏感模糊匹配", async () => {
+  it("search 对用户名 / 显示名 / 邮箱做大小写不敏感模糊匹配，并支持 UUID 精确匹配", async () => {
     const { charlie } = await seedRoster();
 
     const byUsername = await listAdminUsers({ page: 1, pageSize: 20, search: "CHAR" });
@@ -232,6 +232,13 @@ describe.skipIf(!databaseTestsEnabled)("listAdminUsers（真实 PostgreSQL 库�
 
     const trimmed = await listAdminUsers({ page: 1, pageSize: 20, search: "  bob  " });
     expect(trimmed.items.map((u) => u.username)).toEqual(["bob"]);
+
+    const byId = await listAdminUsers({ page: 1, pageSize: 20, search: `  ${charlie.id.toUpperCase()}  ` });
+    expect(byId.total).toBe(1);
+    expect(byId.items[0]!.id).toBe(charlie.id);
+
+    const byIdPrefix = await listAdminUsers({ page: 1, pageSize: 20, search: charlie.id.slice(0, 8) });
+    expect(byIdPrefix.total).toBe(0);
   });
 
   it("role / status 筛选与组合筛选", async () => {

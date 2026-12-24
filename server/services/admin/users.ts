@@ -19,6 +19,7 @@ import {
   resolveEffectiveQuota,
 } from "@leosa/shared/quota";
 import type { AdminRole, AdminUserStatus } from "@leosa/shared/admin";
+import { isUuid } from "@leosa/shared/uuid";
 import { invalidateAuthSnapshot } from "@server/core/auth/snapshot";
 import { prisma } from "@server/core/database/client";
 import type { Prisma, User } from "@server/core/database/generated/client";
@@ -101,7 +102,9 @@ export async function listAdminUsers(params: AdminUserListParams): Promise<Admin
   const search = params.search?.trim();
   const where: Prisma.UserWhereInput = {};
   if (search) {
+    const normalizedUuid = search.toLowerCase();
     where.OR = [
+      ...(isUuid(normalizedUuid) ? [{ id: normalizedUuid }] : []),
       { username: { contains: search, mode: "insensitive" } },
       { displayName: { contains: search, mode: "insensitive" } },
       { email: { contains: search, mode: "insensitive" } },
