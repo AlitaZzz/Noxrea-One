@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
+import { cn } from "@/lib/utils";
 import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
 
 export interface StudioAccountMenuProps {
@@ -37,8 +38,13 @@ export default function StudioAccountMenu({
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const ThemeIcon = isDark ? ThemeModeOutlined : SunOutlined;
-  const languageBadge = (code: string) => (
-    <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-muted text-[10px] font-semibold text-muted-foreground">
+  const languageBadge = (code: string, muted = true) => (
+    <span
+      className={cn(
+        "flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-muted text-[10px] font-semibold",
+        muted ? "text-muted-foreground" : "text-popover-foreground",
+      )}
+    >
       {code}
     </span>
   );
@@ -54,14 +60,14 @@ export default function StudioAccountMenu({
         items={[
           {
             key: "settings",
-            icon: <UserOutlined className="size-4 text-muted-foreground" />,
+            icon: <UserOutlined className="size-4 text-popover-foreground" />,
             label: t("auth.accountSettings"),
           },
           {
             key: "lang",
             label: (
               <span className="inline-flex items-center gap-2">
-                {languageBadge(isZh ? "CN" : "EN")}
+                {languageBadge(isZh ? "CN" : "EN", false)}
                 {isZh ? "简体中文" : "English"}
               </span>
             ),
@@ -83,7 +89,7 @@ export default function StudioAccountMenu({
             key: "theme",
             label: (
               <span className="inline-flex items-center gap-2">
-                <ThemeIcon className="size-4 text-muted-foreground" />
+                <ThemeIcon className="size-4 text-popover-foreground" />
                 {isDark ? t("theme.dark") : t("theme.light")}
               </span>
             ),

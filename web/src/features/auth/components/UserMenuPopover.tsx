@@ -103,14 +103,14 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
         {showAdminEntry && role === "admin" && (
           <>
             <DropdownMenuItem onSelect={() => router.push("/admin")}>
-              <DashboardOutlined className="size-4 text-muted-foreground" />
+              <DashboardOutlined className="size-4 text-popover-foreground" />
               <span className="min-w-0 flex-1 truncate">{t("admin.entry")}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
         )}
         <DropdownMenuItem onSelect={onLogout}>
-          <LogoutOutlined className="size-4 text-muted-foreground" />
+          <LogoutOutlined className="size-4 text-popover-foreground" />
           <span className="min-w-0 flex-1 truncate">{t("auth.logout")}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>

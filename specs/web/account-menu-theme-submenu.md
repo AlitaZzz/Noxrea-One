@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已确认（2026-12-24 用户确认「开始实现」并按 D1–D4 反馈完成实现，工作区改动尚未提交；待用户验收后由用户设为「已实现」，「已实现」仅由用户明确设置。）
+状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D5 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口。）
 
 ## 目标
 
@@ -45,7 +45,7 @@
 1. `/project` 与 `/inspirations` 右上角账号菜单中，语言与主题均为当前值一级项（文字左侧带图标、最右侧带展开箭头）；展开后分别显示「简体中文 / English」（`CN` / `EN` 缩写徽标）与「浅色模式 / 深色模式」（太阳 / 月亮图标）两个单选项，当前项显示勾选标记。
 2. 点击另一语言时通过 `savePreference("language", "zh" | "en")` 保存并实时切换界面语言与 `<html lang>`；点击另一主题时通过 `savePreference("theme", value)` 保存并切换 `<html>` 的 `dark` / `light` class 与主题 token；点击当前值不发起保存请求。
 3. 中英文文案完整，复用 `theme.light` / `theme.dark` 与既有语言名；画布左上角菜单、画布工具栏主题按钮与管理后台主题入口保持原行为。
-4. 键盘展开、选择、Escape 关闭与焦点恢复正常；明暗主题下子菜单对比度正常；一级项与二级项图标均位于文字左侧，一级右向箭头与二级勾选标记位于最右。
+4. 键盘展开、选择、Escape 关闭与焦点恢复正常；明暗主题下一级项图标与语言缩写徽标文字跟随 `text-popover-foreground`（深色模式下为白色，浅色模式下为深色前景），二级项图标保持 `text-muted-foreground`，对比度正常；一级项与二级项图标均位于文字左侧，一级右向箭头与二级勾选标记位于最右。
 5. 相关 Vitest、`npm run typecheck`、`npm run lint`、`npm run check:spec-links` 通过（按项目规则串行、单 worker 执行）。
 
 ## 已确认决策
@@ -54,20 +54,19 @@
 - D2（2026-12-24，用户反馈「一级菜单里，图标显示在左侧」「二级菜单也要图标」）：一级项的图标位于文字左侧，右向箭头位于最右侧；二级各选项同样带对应图标（文字左侧），勾选标记位于最右侧。
 - D3（2026-12-24，用户要求「简体中文那里也是这么改，加图标，加二级菜单，图标可以用语言缩写吧，比如ZH，或者CN，英语用EN？」）：语言入口改为与主题一致的二级单选菜单，一级与二级语言项均带 `CN` / `EN` 缩写徽标图标；选择 `简体中文` / `English` 经 `savePreference("language", "zh" | "en")` 保存，点击当前语言不重复保存。采用 `CN` 而非 `ZH` 以对应「简体中文 / Chinese」的常见两字母地区缩写习惯。
 - D4（2026-12-24，用户反馈「一级里每个选项都加个图标」「退出登录换一个图标…后台管理也换」）：账号菜单一级所有选项均带文字左侧图标——「账号设置」用 `UserOutlined`（个人图标），共享外壳的「管理后台」用 `DashboardOutlined`（Lucide `LayoutDashboard`）、「退出登录」用 `LogoutOutlined`（Lucide `LogOut`），语言与主题沿用各自徽标/月亮太阳图标；二级与右侧箭头/勾选布局不变。
+- D5（2026-12-24，用户反馈「一级菜单改下图标，白色」「深色模式下是白色，现在是灰色吧」）：一级项的图标与语言缩写徽标文字统一改用 `text-popover-foreground`（深色模式白色、浅色模式深色前景），不再使用 `text-muted-foreground`；二级主题/语言图标仍保持 `text-muted-foreground`，触发按钮箭头未调整。
 
 ## 待确认事项
 
-- 无（按参考图与 D1–D4 定稿，等待用户验收后确认状态）。
+- 无（按参考图与 D1–D5 定稿并全部实现、提交）。
 
 ## 当前状态
 
-- 状态：**已确认**（2026-12-24 用户确认实现，按 D1/D2/D3/D4 实现并验证，工作区改动尚未提交；待用户验收后由用户设为「已实现」）。
-- 已实现内容（工作区未提交）：
-  - `web/src/types/user-menu.ts`：`UserMenuItem` 联合新增可选子菜单条目 `{ key、label、children、selectedChildKey }` 与可选 `icon`，与平铺条目互斥，复用 `onItemClick(key)`。
-  - `web/src/features/auth/components/UserMenuPopover.tsx`：带 `children` 的条目以 `DropdownMenuSub` / `DropdownMenuSubTrigger` / `DropdownMenuSubContent` / `DropdownMenuRadioGroup` / `DropdownMenuRadioItem` 渲染；平铺条目与「管理后台」「退出登录」统一在文字左侧渲染图标；不读写主题或偏好状态。
-  - `web/src/components/layout/StudioAccountMenu.tsx`：语言与主题为当前值一级入口（左侧 `CN`/`EN` 徽标或太阳/月亮图标 + 右向箭头）及对应二级单选菜单；「账号设置」带 `UserOutlined`；`onItemClick` 在语言/主题与当前值不同时调用 `savePreference("language" | "theme", next)`。
-  - `web/src/components/ui/AppIcon.tsx`：新增导出 `SunOutlined`、`ThemeModeOutlined`、`LogoutOutlined`、`DashboardOutlined`，业务层不直接依赖图标库。
-  - `web/src/__tests__/components/layout/StudioAccountMenu.test.tsx`（4 用例）与 `web/src/__tests__/features/auth/UserMenuPopover.test.tsx`（2 用例）：覆盖一级项图标、语言与主题二级单选勾选、切换保存、点击当前值不重复保存与中英文界面切换。
-- 已验证事实（2026-12-24）：定向 6 用例通过；`npm run typecheck`、`npm run lint`（0 error / 9 既有 web warning）、`npm run check:spec-links` 通过；浏览器预览 `/project` 与 `/inspirations`：一级五项均带左侧图标（个人 / CN 徽标 / 太阳或月亮 / 仪表盘 / 出门箭头），语言与主题带右侧箭头；展开语言显示「简体中文（CN）/ English（EN）」勾选当前项，点击 English 后 `<html lang>` 切为 `en` 且重开显示 `EN English` 勾选，切回简体中文恢复 `zh`；展开主题显示「浅色模式（太阳）/ 深色模式（月亮）」勾选当前项，点击浅色后 `<html>` 从 `dark` 切为 `light`，重开显示「浅色模式」勾选，切回深色恢复 `dark`；明暗主题下对比度正常。
+- 状态：**已实现**（2026-12-24 用户确认「开始实现」并确认「spec 可以改为已实现了吧」，按 D1–D5 完成实现与验收；D1–D4 随 `4455ead6` 提交并推送，D5 随本次提交收口）。
+- 已实现内容：
+  - `4455ead6`：`web/src/types/user-menu.ts` 的 `UserMenuItem` 可选子菜单与 `icon` 契约；`web/src/features/auth/components/UserMenuPopover.tsx` 的 `DropdownMenuSub` 单选渲染与平铺项图标；`web/src/components/layout/StudioAccountMenu.tsx` 的语言/主题当前值一级入口与二级单选、`savePreference` 同步；`web/src/components/ui/AppIcon.tsx` 新增 `SunOutlined` / `ThemeModeOutlined` / `LogoutOutlined` / `DashboardOutlined`；`web/src/__tests__/components/layout/StudioAccountMenu.test.tsx`（4 用例）与 `web/src/__tests__/features/auth/UserMenuPopover.test.tsx`（2 用例）。
+  - 本次提交（D5）：`web/src/components/layout/StudioAccountMenu.tsx` 一级项图标与一级 `CN`/`EN` 徽标文字改用 `text-popover-foreground`；`web/src/features/auth/components/UserMenuPopover.tsx` 共享「管理后台」「退出登录」图标改用 `text-popover-foreground`。
+- 已验证事实（2026-12-24）：定向 6 用例通过；`npm run typecheck`、`npm run lint`（0 error / 9 既有 web warning）、`npm run check:spec-links` 通过；浏览器预览 `/project` 与 `/inspirations`：一级五项均带左侧图标（个人 / CN 徽标 / 太阳或月亮 / 仪表盘 / 出门箭头），语言与主题带右侧箭头；展开语言显示「简体中文（CN）/ English（EN）」勾选当前项，点击 English 后 `<html lang>` 切为 `en` 且重开显示 `EN English` 勾选，切回简体中文恢复 `zh`；展开主题显示「浅色模式（太阳）/ 深色模式（月亮）」勾选当前项，点击浅色后 `<html>` 从 `dark` 切为 `light`，重开显示「浅色模式」勾选，切回深色恢复 `dark`。
+- 已验证事实（D5 明暗配色，2026-12-24）：浏览器预览 `/project` 计算样式确认深色模式一级五项图标、SVG 与 `CN` 徽标文字均为白色 `lab(98.26 0 0)`，二级主题图标保持 `text-muted-foreground`；切换浅色模式后一级五项图标与 `CN` 徽标文字均为深色 `lab(2.75381 0 0)`，二级未选中图标为 `lab(48.496 0 0)`；切回深色模式正常。
 - 已验证事实（既有链路）：`AppProviders` 的 `ThemeModeSync` 由 `user.theme` 同步 `<html>` class 与 `ThemeModeProvider`，`entities/user` 订阅由 `user.language` 同步 i18n 与 `<html lang>`；`savePreference` 乐观更新并在失败时回滚。
 - 已验证（全量 web Vitest，单 worker，2026-12-24）：398 个测试文件 / 4105 个用例全部通过（450.11s）。
