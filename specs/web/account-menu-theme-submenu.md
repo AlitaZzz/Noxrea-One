@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）。）
+状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）。）
 
 ## 目标
 
@@ -65,6 +65,7 @@
 - D13（2026-12-24，用户追问输入框底色是否受影响并要求拆成独立 token）：`--input` 只保留边框色（暗色白 8%）；新增独立控件底色 `--control-surface`（亮色透明，暗色 `oklch(1 0 0 / 4.5%)`，即 shadcn 原 `15% × 30%` 等效值）与 `--control-surface-hover`（亮色透明，暗色 `oklch(1 0 0 / 7.5%)`，原 `15% × 50%` 等效值），并在 `@theme inline` 映射 `--color-control-surface` / `--color-control-surface-hover`。原使用 `dark:bg-input/30` / `dark:hover:bg-input/50` 的共享控件（`Input`、`Textarea`、`InputGroup`、`SelectTrigger`、`TreeSelect` 触发按钮、`Button` outline 变体、`Tabs` 激活项、`Checkbox`）统一迁移到新底色 token，避免调整边框时连带压暗输入框底色。
 - D14（2026-12-24，用户选择「恢复 shadcn 层次」）：暗色 `--popover` 保持 `#262626`，`--accent` 由 `#2f2f2f` 调整为 `#353535`，使 `focus:bg-accent` / `bg-accent` 的菜单项 hover / 选中背景与浮层面板差值恢复为 shadcn 默认的 +15（原 `#262626` 叠 `#171717` 为 +15，D7 的 `#2f2f2f` 仅 +9）；覆盖 `DropdownMenu`、`ContextMenu`、`Select`、`TreeSelect`、`Toggle` 默认选中态及业务中使用 `bg-accent` 的菜单 / 悬停面。
 - D15（2026-12-24，用户确认按主题收口建议执行）：完成剩余共享 token 的角色审计并收口为「主题 Token 基线」（见下节）。`Switch` 未选中轨道改用新增 `--control-track`（亮色 `oklch(0.922 0 0)`、暗色 `oklch(1 0 0 / 6.4%)`，等效原 `--input` 8% × 80% 旧观感），滚动条滑块改用新增 `--scrollbar-thumb`（亮色 `oklch(0.922 0 0)`、暗色 8% 白，等效旧 `--input`）；Markdown 与文本编辑器引用左线改用 `--border`；`--accent` 仅保留交互 hover / focus / selected / pressed 用途，Markdown 代码块、AssetInspector 标签与提示词块、ChatActionRow 工具块、ChatSectionView 确认结果块、MentionDropdown 缩略占位及四类引用卡（Audio / Image / Text / VideoRefCard）底色迁回 `--muted`，避免 `--accent` 抬升导致静态中性面连带变亮。
+- D16（2026-12-24，用户指出模型选择器与预设菜单的 hover 颜色与其它菜单不一致）：自定义 Popover 菜单项统一走 `--accent`（暗色 `#353535`，与 DropdownMenu / Select / ContextMenu / TreeSelect 的 `focus:bg-accent` 一致）。`ModelSelector` 分组激活/选项选中由 `bg-muted` / `bg-primary/5` 改为 `bg-accent text-accent-foreground`，未选中项由 `hover:bg-muted/50` 改为 `hover:bg-accent hover:text-accent-foreground`；`ChannelsPreviewSection` 同构两级选择器同步；`PresetMenuContent` 的 ghost 菜单项覆盖 `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent`，避免继承 ghost 默认的 `dark:hover:bg-muted/50`。
 
 ## 主题 Token 基线
 
@@ -94,7 +95,7 @@
 
 1. 一个 token 只承担一个视觉角色；新增填充需求优先使用已有语义 token，确需新增时先定义独立 token 并同步本表，禁止用 opacity 特判绕过。
 2. `--input` 只做边框；控件填充使用 `--control-surface` / `--control-surface-hover` / `--control-track`；滚动条使用 `--scrollbar-thumb`。
-3. `--accent` 只表达交互状态；静态中性面使用 `--muted`。
+3. `--accent` 只表达交互状态；静态中性面使用 `--muted`；所有菜单项（含自定义 Popover 菜单：ModelSelector / 预设菜单 / 渠道预览）的 hover / focus / selected 统一使用 `--accent`。
 4. 浅色主题保持 shadcn 默认；即梦校准仅用于暗色高曝光表面，后台 / 画布 / 时间线以信息清晰优先，不逐组件抄色。
 5. 修改任一 token 必须审计全部消费方、更新本表，并在明暗主题下验证 hover / focus / selected / disabled 对比度；菜单 hover 与浮层的层次差保持与 shadcn 默认一致（+15）。
 
@@ -131,3 +132,5 @@
 2026-12-24（D14 暗色 `--accent` 恢复 shadcn 菜单 hover 层次）：`web/src/styles/globals.css` 暗色 `--accent` 由 `#2f2f2f` 调整为 `#353535`，`--popover` 保持 `#262626`；预览确认 `--accent` 计算值 `rgb(53, 53, 53)`、`bg-popover` `rgb(38, 38, 38)`，hover/focus 差值 +15 恢复 shadcn 默认层次，`--control-surface` 与 `--input` 不受影响。定向 5 个测试文件 18 用例（Select、Toggle、ToggleGroup、ContextMenu、StudioAccountMenu）通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。
 
 2026-12-24（D15 token 角色审计与基线收口）：`Switch` 未选中轨道迁移到 `data-[state=unchecked]:bg-control-track`，滚动条 CSS 改用 `var(--scrollbar-thumb)`，Markdown / 文本编辑器引用左线改用 `var(--border)`；静态 `bg-accent` 面迁回 `bg-muted`。浏览器明暗探测：暗色 `--control-track` `lab(100 0 0 / 0.064)`、`--scrollbar-thumb` `lab(100 0 0 / 0.08)`、`--input` `lab(100 0 0 / 0.08)`、`--control-surface` `lab(100 0 0 / 0.045)`；亮色 `--control-track` / `--scrollbar-thumb` / `--input` 均为 `rgb(229, 229, 229)`，`--control-surface` 透明；CSSOM 确认全局与 `.scrollbar-ui` 规则均引用 `var(--scrollbar-thumb)`，compact 仍为 `var(--border)`。定向 9 个测试文件 56 用例通过；全量 Web Vitest（单 worker，402 文件 / 4158 用例，477.62s）全部通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。
+
+2026-12-24（D16 自定义 Popover 菜单 hover 统一）：`ModelSelector` 分组激活与选项选中改为 `bg-accent text-accent-foreground`、未选中项改为 `hover:bg-accent hover:text-accent-foreground`；`ChannelsPreviewSection` 同构选择器同步（选中项保留 `border-primary/40` 并改 `bg-accent`）；`PresetMenuContent` 的 ghost 菜单项覆盖 `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent`，移除 ghost 默认 `hover:bg-muted` / `dark:hover:bg-muted/50`。定向 4 个测试文件 61 用例（ModelSelector、PanelPresetMenu、GenerationPanelActionBar、AdminChannelsPage）通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过；浏览器 `--accent` 计算值 `rgb(53, 53, 53)`，与其它菜单一致。

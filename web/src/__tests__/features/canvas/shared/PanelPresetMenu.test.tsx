@@ -53,7 +53,10 @@ describe("PanelPresetMenu", () => {
     );
     expect(container.querySelectorAll('button[aria-haspopup="dialog"]')).toHaveLength(1);
     expect(container.querySelector('[data-slot="separator"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "模板 说明" }));
+    const presetButton = screen.getByRole("button", { name: "模板 说明" });
+    expect(presetButton).toHaveClass("hover:bg-accent", "dark:hover:bg-accent");
+    expect(presetButton).not.toHaveClass("hover:bg-muted", "dark:hover:bg-muted/50");
+    fireEvent.click(presetButton);
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onSelect).toHaveBeenCalledWith("p1");
   });

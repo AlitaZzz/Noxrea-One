@@ -39,7 +39,7 @@ export default function PresetMenuContent({ catalog, onSelect }: Props) {
                 .map((entry) => {
                   const Icon = promptTemplateIconOf(entry.iconKey);
                   return (
-                    <Button key={entry.id} type="button" variant="ghost" size="sm" className="h-auto w-full justify-start whitespace-normal rounded-md px-3 py-1.5 text-left font-normal" onClick={() => onSelect(entry.id)}>
+                    <Button key={entry.id} type="button" variant="ghost" size="sm" className="h-auto w-full justify-start whitespace-normal rounded-md px-3 py-1.5 text-left font-normal hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent" onClick={() => onSelect(entry.id)}>
                       <span className="flex min-w-0 items-center gap-2">
                         <Icon className="size-4 shrink-0" />
                         <span className="flex min-w-0 flex-col leading-tight">
