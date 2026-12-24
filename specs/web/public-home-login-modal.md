@@ -1,6 +1,6 @@
 # 公开灵感首页与登录弹窗（Public Inspiration Home & Login Modal）
 
-状态：已确认（2026-12-24 起草；同日用户确认 Spec 及建议默认参数。实现进度与验收结果见文末「当前状态」。）
+状态：已实现（2026-12-24 起草，同日用户确认 Spec 并完成实现；实现随提交 `2f2374b2` 提交，同日用户验收通过并设为「已实现」。实现与验证记录见文末「当前状态」。）
 
 ## 目标
 
@@ -254,7 +254,7 @@
 
 ## 当前状态
 
-- 状态：**已确认**（2026-12-24 起草并由用户同日确认，含 D6 默认参数与 D7 复核反馈）；已按 Spec 完成实现、测试与浏览器走查自检，实现已随提交 `2f2374b2` 提交到 `main`（未推送）；待用户验收（验收通过后由用户设为「已实现」）。
+- 状态：**已实现**（2026-12-24 起草并由用户同日确认，含 D6 默认参数与 D7 复核反馈；同日完成实现、测试与浏览器走查自检，实现随提交 `2f2374b2` 提交到 `main`；2026-12-24 用户验收通过并将状态设为「已实现」；代码未推送至远端）。
 - 已实现内容（提交 `2f2374b2`）：
   - 公开首页与路由门：`/` 对游客与已登录均 307 → `/inspirations`（游客 `?login=1`）；`/project`、`/canvas/*`、`/admin/*` 未登录 307 → `/inspirations?login=1&next=<encoded 原路径+查询>`；`proxy.ts` matcher 改为 `["/", "/project/:path*", "/canvas/:path*", "/admin/:path*"]`；删除 `(auth)` 路由组与 `/login` 页面，`next.config.ts` 增加 `/login` → `/inspirations`；Dockerfile 健康检查改 `/inspirations`。
   - 登录弹窗：`features/auth` 新增公共导出 `LoginModal`（保留左右布局、视频轮播、极光、表单校验与错误提示；居中大弹窗 `min(1120px, 100vw-2rem) × min(720px, 100dvh-2rem)`，`<1024px` 仅右栏；右栏 `m-auto` 垂直居中且可滚动；内置关闭按钮 / Esc / 遮罩可关闭，提交中忽略关闭请求；`DialogTitle` / `DialogDescription` 与初始焦点用户名输入框；`SESSION_EXPIRED_FLAG` 一次性提示）；app 层新增 `LoginDialogProvider`（跨账号切换持有弹窗与 `next`，仅打开时挂载重置表单，成功后关闭并按白名单 `next` `router.replace`）与 `/inspirations` 页内 `LoginEntryBridge`（消费 `login=1` / `next`，`history.replaceState` 清理 URL 不重载）。
@@ -271,6 +271,6 @@
   - 浏览器预览（既有 noxrea-app 预览服务器）：游客从 `/` 进入自动打开登录弹窗，地址栏清理为 `/inspirations`，初始焦点 `login-username`；弹窗 1120×720（x=205/y=79），左栏 560×720，卡片 420×328 在弹窗内上下留白各 196px（垂直居中）；关闭弹窗留在 `/inspirations` 且不再弹出，右上角「登录」按钮可重新打开；游客点击侧栏「画布」不导航并打开弹窗；直接访问 `/project` 经重定向回落并从 URL 清理 `login`/`next` 后打开弹窗；提交错误账号显示「用户名或密码错误」toast、弹窗保持且按钮恢复；`prefers-color-scheme` 模拟浅色后刷新为 `light` 类 / 白色背景 / 浅色弹窗，运行中切回深色无需刷新即更新为 `dark` 类与深色背景，首屏无持久错误；375×812 移动端弹窗 343×472、左栏隐藏、卡片 295×328、无横向溢出；登出前预览中的 `/inspirations` 显示已登录账号菜单（noxrea）。
 - 复查清理（2026-12-24）：移除未使用导出与上下文能力（`LoginDialogProvider` 的 `closeLogin`、`features/auth` 的 `LoginModalProps` 类型导出、`lib/api/client` 的 `UnauthorizedOutcome` 导出、`LoginDialogOptions` / `LoginDialogContextValue` 收为模块内部）；`ThemeModeSync` 未登录首帧的 `<html>` 主题类改为直接读取系统当前偏好，避免水合瞬间以服务端快照覆盖内联脚本已设置的主题类；复查后 `npm run typecheck`、`npm run lint:web`、`npm run lint:server`、`npm run check:spec-links` 与 web 全量 401 文件 / 4151 用例再次通过。
 - 未验证 / 剩余缺口：
-  - 实现已提交（`2f2374b2`，未推送），Spec 状态保持「已确认」，待用户验收后由用户设为「已实现」。
+  - 实现已提交（`2f2374b2`，未推送）；2026-12-24 用户验收通过并设为「已实现」。
   - 未在浏览器走查：公开接口 429 限流表现、管理后台系统设置页新键显示 / 保存、真实账号登录成功后的 `next` 回跳与已登录 `/` 重定向（均由单测覆盖，未做浏览器端到端）；`npm run build` 未执行（开发服务器占用 `.next`，避免干扰）；Dockerfile 健康检查仅改文件未构建镜像验证。
-  - 需要用户人工验收的视觉 / 交互项（弹窗在明暗主题与桌面 / 移动端的观感、主题跟随系统偏好、游客公开浏览与登录流程）待确认。
+  - 浏览器走查已覆盖弹窗明暗主题、桌面 / 移动端、主题跟随系统与游客公开浏览 / 登录弹窗流程；用户已人工验收通过。

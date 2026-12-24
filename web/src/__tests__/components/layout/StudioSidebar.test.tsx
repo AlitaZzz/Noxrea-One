@@ -66,6 +66,11 @@ describe("创作台侧栏导航", () => {
     expect(canvasLink.getAttribute("href")).toBe("/project");
     expect(canvasLink.getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("navigation", { name: "创作台导航" }).querySelectorAll("a")).toHaveLength(2);
+    // 横向留白由共享 Sidebar 默认样式提供（对齐即梦参考）：导航组 12px 内边距、图标与文字间距 12px
+    const group = canvasLink.closest('[data-slot="sidebar-group"]');
+    expect(group?.className).toContain("px-3");
+    expect(group?.className).toContain("group-data-[collapsible=icon]:px-2");
+    expect(canvasLink.className).toContain("gap-3");
   });
 
   it("在灵感大厅页高亮灵感项", () => {

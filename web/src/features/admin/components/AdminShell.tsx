@@ -368,7 +368,7 @@ function AdminShellContent({
         mobileDescription={t("admin.shell.title")}
       >
         <SidebarHeader className="h-[52px] flex-row items-center border-b border-sidebar-border p-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 px-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
             <BrandMark />
             <div className="min-w-0 leading-tight group-data-[collapsible=icon]:hidden">
               <div className="truncate text-sm font-semibold">{t("admin.shell.brand")}</div>

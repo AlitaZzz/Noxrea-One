@@ -212,6 +212,12 @@ describe("AdminShell", () => {
     expect(activeLink.className).toContain("bg-sidebar-accent");
     expect(activeLink.className).not.toMatch(/\bfont-(medium|semibold|bold)\b/);
     expect(inactiveLink.className).not.toMatch(/\bfont-(medium|semibold|bold)\b/);
+    // 侧栏导航横向留白由共享 Sidebar 默认样式提供（与创作台侧栏一致）
+    const group = activeLink.closest('[data-slot="sidebar-group"]');
+    expect(group?.className).toContain("px-3");
+    expect(group?.className).toContain("group-data-[collapsible=icon]:px-2");
+    expect(activeLink.className).toContain("gap-3");
+    expect(activeLink.className).toContain("px-3");
   });
 
   it("提示词模板路由高亮对应导航项", () => {

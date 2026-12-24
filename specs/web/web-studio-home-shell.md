@@ -1,6 +1,6 @@
 # 创作台左侧导航壳（Studio Sidebar）
 
-状态：已确认（2026-12-23 首次实现并随 `5d5eee18` 提交、经用户验收；2026-12-24 游客态右上角「登录」按钮与「画布」导航拦截按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」修订并实现；2026-12-24 用户确认按即梦首页式统一壳修订并实现：壳级唯一内容滚动容器 + 顶部操作浮层 + 两页共用统一内容容器，右上角账号菜单固定，两页内容结构各自保持；待用户验收后由用户设为「已实现」，验证记录与缺口见文末「当前状态」。）
+状态：已确认（2026-12-23 首次实现并随 `5d5eee18` 提交、经用户验收；2026-12-24 游客态右上角「登录」按钮与「画布」导航拦截按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」修订并实现；2026-12-24 用户确认按即梦首页式统一壳修订并实现：壳级唯一内容滚动容器 + 顶部操作浮层 + 两页共用统一内容容器，右上角账号菜单固定，两页内容结构各自保持；待用户验收后由用户设为「已实现」，验证记录与缺口见文末「当前状态」；2026-12-24 按用户反馈对齐侧栏横向留白（D10）。）
 
 ## 目标
 
@@ -52,6 +52,7 @@
 - 当前路由对应项高亮；`/inspirations` 与 `/project` 均为精确匹配，`/project` 不匹配 `/canvas/*`。
 - 侧栏展开宽 240px（通过 `SidebarProvider` 的 `--sidebar-width` 覆盖，保证 gap 与主内容偏移同步），折叠宽 3rem。
 - 侧栏顶部展示品牌标识（`web/public/brand` 下的透明 PNG：展开用 `leosa-logo-horizontal-white-176.png`，折叠用圆形徽标 `leosa-emblem-96.png`）；「收起侧栏」按钮紧邻品牌标识，折叠后点击徽标展开（附 Tooltip）；不渲染 `SidebarRail`，侧栏不显示可见边框，仅靠背景对比区分。
+- 导航横向留白对齐即梦首页参考（2026-12-24 修订）：展开态导航组水平内边距 12px（折叠态 8px 保持图标居中）、导航项按钮水平内边距 12px 且图标与文字间距 12px（图标左缘 24px、文字左缘 52px）；顶部品牌区内层左右内边距 10px（品牌可见左缘约 20px）。横向留白由共享 `components/ui/sidebar.tsx` 默认样式统一提供（`SidebarGroup` 为 `px-3 py-2` + 折叠 `px-2`，`SidebarMenuButton` 为 `px-3 py-2 gap-3` + 折叠 `p-2`），`AdminShell` 后台侧栏同步继承同一间距，其头部内层左右内边距同步调为 12px（品牌标志左缘 20px）。
 - 底部不放置账号菜单；账号菜单由壳的顶部操作浮层在右上角统一提供（两页共用 `StudioAccountMenu`）。游客态该位置显示「登录」按钮，游客点击「画布」的拦截与登录弹窗行为见 [public-home-login-modal.md](public-home-login-modal.md) 规则 4「游客态前台壳」。
 - 折叠状态独立持久化（键名与 `AdminShell` 区分，`noxrea-studio-sidebar-collapsed`），刷新后保持；折叠后仅显示图标并保留 Tooltip；移动端由 `Sidebar` 提供抽屉入口。
 - 项目 Tooltip 统一使用 `components/ui/tooltip.tsx` 的参考图配色（气泡 `#404040` + 白色文字，明暗主题一致），不显示箭头，默认 `sideOffset = 8px`。
@@ -121,6 +122,7 @@
 - D7（2026-12-24，用户要求统一两页内容容器并参照即梦）：原来 `/project` 为 `p-6 md:p-10`、`/inspirations` 为 `px-4 py-6 sm:px-6 md:py-8`，桌面端左右相差 16px（移动端 8px）、顶距相差 8px，属于两页各自维护造成的漂移；改为由 `StudioSidebar` 壳提供统一内容容器，两页根节点不再各自声明内边距 / 最大宽度。实测即梦首页内容区 `.content-QIjBZ9` 为 `padding: 80px 24px 80px 40px`、`max-width: 2108px`，滚动容器原生滚动条 16px（240px 侧栏外，内容 x 280–1384，左右视觉边距同为 40px），故桌面端采用上下 80px、左 40px、右 30px（+ 本项目实测 10px 预留滚动条槽位 = 视觉 40px；`scrollbar-width: thin` 下 Chrome 槽位为 10px，`::-webkit-scrollbar` 的 6px 不生效）；移动端取左右 16px、上下 24px；宽度上限沿用网格上限 2064px；不在页面组件内重复声明。
 - D8（2026-12-24，用户要求统一页头层级）：项目页原为 `text-lg` 标题且无副标题，灵感大厅为 `text-2xl` + 副标题；统一为 `text-2xl font-semibold tracking-tight` 主标题 + `mt-1.5 text-sm text-muted-foreground` 副标题，项目页新增 `project.subtitle`（中文「查看并管理你的全部画布项目」/ 英文「View and manage all your canvas projects」）并保留数量。
 - D9（2026-12-24，用户指出前台文案不应出现后台概念）：灵感大厅副标题删去「订阅来源同步的」，中文改为「浏览图片、视频与文本创作灵感」，英文改为「Browse image, video, and text ideas」。
+- D10（2026-12-24，用户反馈侧栏导航图标离左侧太近并对照即梦参考图，随后要求同步后台侧栏并下沉共享组件）：导航组水平内缩由 8px 调为 12px（折叠态保持 8px）、导航项图标与文字间距由 8px 调为 12px、按钮水平内边距 12px，统一由 `components/ui/sidebar.tsx` 默认样式提供；`AdminShell` 侧栏继承同一间距并将头部品牌区间距对齐 20px；创作台导航项高度 36px 暂不变。
 
 ## 待确认事项
 
@@ -136,3 +138,4 @@
   - 移动端 375×812：`/project` 与 `/inspirations` 内容容器均 x=16 / right=359 / y=72，抽屉触发按钮 x=20、账号药丸 right=355（距右 20px），标题与浮层不重叠，页面与滚动容器均无横向溢出。
   - 明暗主题：切换 `html` 的 dark/light class 后主标题、副标题与账号药丸（`bg-popover`）均随主题 token 切换对比度正常。
 - 未覆盖：此前记录的折叠徽标 Tooltip 真实鼠标悬停、完整逐页人工走查等非阻塞人工观感项；统一壳 / 内容容器 / 页头修订的最终视觉验收待用户确认。
+- 2026-12-24（D10 侧栏横向留白调整，已验证）：共享 `SidebarGroup` / `SidebarMenuButton` 默认样式提供 12px 横向内边距与 12px 图标文字间距（折叠态 8px 居中）；创作台展开态导航项 x=12 / right=227（宽 215）、图标 x=24、文字 x=52，品牌 img 容器 x=18（可见内容左缘约 21px）、收起按钮 right=221，折叠态侧栏宽 48、图标与头部按钮中心 x=24；后台 `AdminShell` 继承同一间距、头部品牌标志 x=20；`StudioSidebar.test.tsx` 6 用例、`AdminShell.test.tsx` 通过，`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。

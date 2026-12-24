@@ -88,7 +88,7 @@ function StudioNavLink({ item, active }: {
       asChild
       isActive={active}
       tooltip={showTooltip ? { children: label, side: "right", align: "center" } : undefined}
-      className="h-9 px-3"
+      className="h-9"
     >
       <Link
         href={item.href}
@@ -149,7 +149,7 @@ function StudioSidebarHeader() {
 
   return (
     <SidebarHeader className="flex h-[68px] flex-row items-center p-2">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
         {collapsed ? (
           <Tooltip>
             <TooltipTrigger asChild>
