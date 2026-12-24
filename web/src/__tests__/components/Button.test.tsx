@@ -25,6 +25,26 @@ describe("Button", () => {
     expect(button.querySelector("svg")).toHaveClass("animate-spin");
   });
 
+  it("gives the secondary variant a soft container border", () => {
+    render(<Button variant="secondary">Secondary</Button>);
+
+    const button = screen.getByRole("button", { name: "Secondary" });
+    expect(button.className).toContain("bg-secondary");
+    expect(button.className).toContain("border-border/40");
+  });
+
+  it("uses the shared control surface on dark outline buttons", () => {
+    render(<Button variant="outline">Outline</Button>);
+
+    const button = screen.getByRole("button", { name: "Outline" });
+    expect(button).toHaveClass(
+      "dark:border-input",
+      "dark:bg-control-surface",
+      "dark:hover:bg-control-surface-hover",
+    );
+    expect(button).not.toHaveClass("dark:bg-input/30");
+  });
+
   it("keeps icon-only buttons square at the selected size", () => {
     render(<Button size="icon-sm" aria-label="More" />);
 

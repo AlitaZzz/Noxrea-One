@@ -28,6 +28,8 @@ vi.mock("@/entities/user", () => ({
     language: mocks.language,
   } : null),
   useUserRole: () => "admin",
+  useUserStorage: () => ({ usedBytes: 1024 * 1024, quotaBytes: 4 * 1024 * 1024 }),
+  refreshStorage: () => Promise.resolve(),
   logout: () => mocks.logout(),
   savePreference: (key: string, value: string) => mocks.savePreference(key, value),
 }));
@@ -85,22 +87,32 @@ afterEach(() => {
 });
 
 describe("StudioAccountMenu 游客态", () => {
-  it("未登录时右上角显示登录按钮并打开登录弹窗", () => {
+  it("未登录时右上角显示登录按钮并打开登录弹窗，暗色 hover 保持实心背景", () => {
     mocks.hasUser = false;
     renderMenu();
 
     const button = screen.getByRole("button", { name: i18n.t("auth.login.signIn") });
+    expect(button.className).toContain("dark:hover:bg-muted");
+    expect(button.className).not.toContain("dark:hover:bg-muted/50");
     fireEvent.click(button);
     expect(mocks.openLogin).toHaveBeenCalledWith();
   });
 });
 
 describe("StudioAccountMenu 主题与语言二级菜单", () => {
-  it("创作台账号菜单弹层宽 320px，用户信息行显示 UUID 复制入口", () => {
+  it("创作台账号菜单弹层与后台菜单同宽规则，用户信息行显示 UUID 复制入口与存储用量卡", () => {
     renderMenu();
+    const trigger = screen.getByRole("button", { name: /Account Settings|账号设置/ });
+    expect(trigger.className).toContain("dark:hover:bg-muted");
+    expect(trigger.className).not.toContain("dark:hover:bg-muted/50");
     const menu = openAccountMenu();
-    expect(menu.className).toContain("w-80");
+    expect(menu.className).toContain("w-(--radix-dropdown-menu-trigger-width)");
+    expect(menu.className).toContain("min-w-56");
+    expect(menu.className).toContain("rounded-lg");
+    expect(menu.className).not.toContain("w-80");
     expect(within(menu).getByRole("button", { name: "复制 UUID" })).toHaveTextContent("UUID");
+    expect(within(menu).getByText("存储用量")).toBeInTheDocument();
+    expect(within(menu).getByText("1.0 MB / 4.0 MB")).toBeInTheDocument();
   });
 
   it("一级显示当前模式，展开后可切换浅色/深色并按当前值决定是否保存", async () => {

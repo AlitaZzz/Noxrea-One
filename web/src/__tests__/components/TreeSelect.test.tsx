@@ -44,7 +44,12 @@ describe("TreeSelect", () => {
     const trigger = screen.getByRole("combobox");
     expect(trigger.tagName).toBe("BUTTON");
     expect(trigger).toHaveAttribute("data-slot", "popover-trigger");
-    expect(trigger).toHaveClass("cursor-pointer");
+    expect(trigger).toHaveClass(
+      "cursor-pointer",
+      "dark:bg-control-surface",
+      "dark:hover:bg-control-surface-hover",
+    );
+    expect(trigger).not.toHaveClass("dark:bg-input/30");
   });
 
   it("clears the value without opening the menu", () => {

@@ -22,7 +22,14 @@ describe("Select", () => {
 
     const trigger = screen.getByRole("combobox");
     expect(trigger).toHaveAttribute("data-slot", "select-trigger");
-    expect(trigger).toHaveClass("h-9", "rounded-md", "border-input");
+    expect(trigger).toHaveClass(
+      "h-9",
+      "rounded-md",
+      "border-input",
+      "dark:bg-control-surface",
+      "dark:hover:bg-control-surface-hover",
+    );
+    expect(trigger).not.toHaveClass("dark:bg-input/30");
 
     fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
     fireEvent.click(trigger);

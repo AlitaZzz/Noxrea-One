@@ -36,7 +36,7 @@ function GuestLoginButton() {
       type="button"
       variant="ghost"
       aria-label={t("auth.login.signIn")}
-      className="h-auto gap-2 rounded-lg bg-popover px-3 py-2 text-foreground hover:bg-muted"
+      className="h-auto gap-2 rounded-lg bg-popover px-3 py-2 text-foreground hover:bg-muted dark:hover:bg-muted"
       onClick={() => openLogin()}
     >
       <UserOutlined className="size-4" />
@@ -78,7 +78,7 @@ export default function StudioAccountMenu({
         onOpenChange={setOpen}
         side="bottom"
         align="end"
-        contentClassName="w-80 max-w-[calc(100vw-2rem)]"
+        contentClassName="w-(--radix-dropdown-menu-trigger-width) min-w-56 max-w-[calc(100vw-2rem)] rounded-lg"
         showAdminEntry
         items={[
           {
@@ -153,7 +153,7 @@ export default function StudioAccountMenu({
             type="button"
             variant="ghost"
             aria-label={t("auth.accountSettings")}
-            className="h-auto gap-2 rounded-lg bg-popover px-2 py-1 text-foreground hover:bg-muted"
+            className="h-auto gap-2 rounded-lg bg-popover px-2 py-1 text-foreground hover:bg-muted dark:hover:bg-muted"
           >
             <div className="flex size-8 items-center justify-center overflow-hidden rounded-full text-xs font-bold">
               <ResolvedImage

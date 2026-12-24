@@ -50,6 +50,7 @@ import { hasPromptMenuEntries, usePromptTemplateCatalog } from "../shared/prompt
 import { swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import { applyGenerationPreset } from "./apply-generation-preset";
 import { cancelGeneration } from "./generation-cancel";
+import { GENERATION_PANEL_SURFACE_CLASS } from "./generation-panel-surface";
 import GenerationPanelActionBar from "./GenerationPanelActionBar";
 import { runGeneration } from "./run-generation";
 import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
@@ -240,7 +241,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
   return (
     <>
       <WheelGuard asChild>
-        <Card className="ui-select-none nodrag nopan w-[640px] gap-2 px-4 py-3">
+        <Card className={`${GENERATION_PANEL_SURFACE_CLASS} w-[640px]`}>
         {/* 参考区常驻显示：文生视频（无参考）时也要能看到素材并上传，否则没有入口加参考。
             文本参考不可拖动，按连线顺序排在首位。
             参考区与操作区随面板显隐：隐藏时整组卸载（Radix 浮层随之关闭、参考卡片

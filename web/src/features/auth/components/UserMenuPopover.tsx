@@ -15,7 +15,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { memo } from "react";
+import { memo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
@@ -34,7 +34,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
-import { useCurrentUser, useUserRole } from "@/entities/user";
+import { refreshStorage, useCurrentUser, useUserRole, useUserStorage } from "@/entities/user";
+import { formatBytes } from "@/lib/utils/format";
 import { copyText } from "@/lib/utils/text-export";
 import type { UserMenuProps } from "@/types/user-menu";
 
@@ -44,7 +45,27 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
   const router = useRouter();
   const user = useCurrentUser();
   const role = useUserRole();
+  const storage = useUserStorage();
   const userId = user?.id;
+
+  // 打开菜单时刷新存储摘要（与账号设置弹窗一致，避免展示旧用量）
+  useEffect(() => {
+    if (open && userId) void refreshStorage();
+  }, [open, userId]);
+
+  const storageText = storage
+    ? `${formatBytes(storage.usedBytes) || "0 B"} / ${
+        storage.quotaBytes === null ? String(t("auth.storageUnlimited")) : formatBytes(storage.quotaBytes) || "0 B"
+      }`
+    : "—";
+  const storageHasQuota = storage !== null && storage.quotaBytes !== null && storage.quotaBytes > 0;
+  let storagePercent = 0;
+  if (storage) {
+    if (storage.quotaBytes === null) storagePercent = 100;
+    else if (storage.quotaBytes > 0) {
+      storagePercent = Math.min(100, Math.max(0, (storage.usedBytes / storage.quotaBytes) * 100));
+    }
+  }
 
   const copyUserId = async () => {
     if (!userId) return;
@@ -98,6 +119,28 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
             </div>
           </div>
         </DropdownMenuLabel>
+        {userId && (
+          <div className="mx-3 my-1.5 rounded-lg border border-border/40 bg-muted px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">{t("auth.storageUsage")}</span>
+              <span className="font-medium tabular-nums text-foreground">{storageText}</span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={String(t("auth.storageUsage"))}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(storagePercent)}
+              aria-valuetext={storageText}
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-foreground/10"
+            >
+              <div
+                className={`h-full rounded-full ${storageHasQuota ? "bg-primary" : "bg-foreground/25"}`}
+                style={{ width: `${storagePercent}%` }}
+              />
+            </div>
+          </div>
+        )}
         <DropdownMenuSeparator />
         {items.map((item, index) => item.type === "divider" ? (
           <DropdownMenuSeparator key={item.key ?? `divider-${index}`} />

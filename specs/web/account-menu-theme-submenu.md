@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D5 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口。）（2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径。）
+状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）。）
 
 ## 目标
 
@@ -55,10 +55,53 @@
 - D3（2026-12-24，用户要求「简体中文那里也是这么改，加图标，加二级菜单，图标可以用语言缩写吧，比如ZH，或者CN，英语用EN？」）：语言入口改为与主题一致的二级单选菜单，一级与二级语言项均带 `CN` / `EN` 缩写徽标图标；选择 `简体中文` / `English` 经 `savePreference("language", "zh" | "en")` 保存，点击当前语言不重复保存。采用 `CN` 而非 `ZH` 以对应「简体中文 / Chinese」的常见两字母地区缩写习惯。
 - D4（2026-12-24，用户反馈「一级里每个选项都加个图标」「退出登录换一个图标…后台管理也换」）：账号菜单一级所有选项均带文字左侧图标——「账号设置」用 `UserOutlined`（个人图标），共享外壳的「管理后台」用 `DashboardOutlined`（Lucide `LayoutDashboard`）、「退出登录」用 `LogoutOutlined`（Lucide `LogOut`），语言与主题沿用各自徽标/月亮太阳图标；二级与右侧箭头/勾选布局不变。
 - D5（2026-12-24，用户反馈「一级菜单改下图标，白色」「深色模式下是白色，现在是灰色吧」）：一级项的图标与语言缩写徽标文字统一改用 `text-popover-foreground`（深色模式白色、浅色模式深色前景），不再使用 `text-muted-foreground`；二级主题/语言图标仍保持 `text-muted-foreground`，触发按钮箭头未调整。
+- D6（2026-12-24，用户反馈整体页面背景过深并询问 `#121212`）：暗色主题 `--background` 由 `oklch(0.145 0 0)` 调整为 `#121212`（仅页面底色，不改画布专用 `--canvas-bg` `#0d0d0d` 与 `--card` / `--popover` / `--sidebar` 约 `#171717`；卡片与浮层继续通过 `border-border/40`、`ring-border/40` 与阴影保持层次）。
+- D7（2026-12-24，用户反馈账号菜单底色改为参考图底色更好）：暗色主题 `--popover` 由 `oklch(0.205 0 0)`（约 `#171717`）调整为 `#262626`，`bg-popover` 浮层（账号菜单 / Dropdown / Popover / Dialog / AlertDialog / Select / ContextMenu / HoverCard / TreeSelect / FeedbackHost 通知等）同步采用参考图面板底色；因原 `--muted` / `--accent` / `--secondary`（约 `#262626`）会与浮层底色同值导致悬停 / 选中背景不可见，同步将三者暗色值调整为 `#2f2f2f`（对齐参考图卡片 / 悬停面）；存储用量卡背景改用 `bg-muted`（`#2f2f2f`）；`--background` 保持 `#121212`，`--card` / `--sidebar` 保持约 `#171717`。
+- D8（2026-12-24，用户反馈抽屉颜色太浅，要求保持 shadcn 默认）：新增 `--sheet` 令牌（亮色白色 / 暗色 `oklch(0.205 0 0)` ≈ `#171717`，即原 shadcn 默认浮层 / 抽屉底色），`SheetContent` 使用 `bg-sheet text-foreground`，独立于 `--card`（`#1a1a1a`）与 `--popover`（`#262626`）；移动端侧栏抽屉（`Sidebar`）使用 `bg-sidebar`（`#171717`），不受影响。
+- D9（2026-12-24，用户确认按即梦实测继续对齐组件颜色）：暗色 `--secondary` 改为 `#1a1a1a` 且 `Button` secondary 增加 `border-border/40`（对齐即梦次级胶囊 `#1a1a1a` + 4% 白边）；`Toggle` `chip` 变体 hover / 选中 / aria-pressed 背景保持 `bg-muted`（`#2f2f2f`，见 D11），`ToggleGroupItem` 基础 `data-[state=on]:bg-muted` 保持；`--primary` `#fafafa`、`--primary-foreground` `#1a1a1a`；`--input` 白 8%；新增 `--placeholder`（亮色沿用 muted-foreground，暗色白 35%），`Input` / `Textarea` / `Select` 占位改用 `text-placeholder`；`--sidebar-accent` `#2a2a2a`（白 8% 叠 `#171717` 的等效值）；生成提示词面板（Image / Text / VideoGenerationPanel）暗色改用共享 `.generation-panel-surface`（`#181818 → #232323` 渐变 + 8% 内描边 + 24px 圆角，亮色保持 Card 默认）。
+- D10（2026-12-24，用户追问卡片是否对齐）：暗色 `--card` 由 `oklch(0.205 0 0)`（约 `#171717`）调整为 `#1a1a1a`，对齐即梦实测的基础卡片 / 胶囊表面 `rgb(26,26,26)`；`--sidebar` 保持 `#171717`、`--background` `#121212`、`--popover` `#262626`、`--muted` / `--accent` `#2f2f2f` 不变。
+- D11（2026-12-24，用户反馈筛选 chip 选中底色与背景太近）：将 `Toggle` `chip` 变体与 `ToggleGroupItem` 基础选中 / hover 背景改回 `bg-muted`（`#2f2f2f`），并恢复 `ToggleGroupItem` 的 `data-[state=on]:bg-muted`；即梦筛选 tab 带图标所以 4% 白仍清晰，本项目 chip 为纯文字，需要更高的选中对比度。
+- D12（2026-12-24，用户反馈账号药丸 hover 变透明不合适）：`StudioAccountMenu` 已登录账号药丸与游客态「登录」按钮补 `dark:hover:bg-muted`，暗色 hover 使用实心 `bg-muted`（`#2f2f2f`）覆盖 ghost 变体默认的 `dark:hover:bg-muted/50`，避免药丸覆盖在滚动内容 / 图片上时透出底色；展开态 `aria-expanded:bg-muted` 不变。
+- D13（2026-12-24，用户追问输入框底色是否受影响并要求拆成独立 token）：`--input` 只保留边框色（暗色白 8%）；新增独立控件底色 `--control-surface`（亮色透明，暗色 `oklch(1 0 0 / 4.5%)`，即 shadcn 原 `15% × 30%` 等效值）与 `--control-surface-hover`（亮色透明，暗色 `oklch(1 0 0 / 7.5%)`，原 `15% × 50%` 等效值），并在 `@theme inline` 映射 `--color-control-surface` / `--color-control-surface-hover`。原使用 `dark:bg-input/30` / `dark:hover:bg-input/50` 的共享控件（`Input`、`Textarea`、`InputGroup`、`SelectTrigger`、`TreeSelect` 触发按钮、`Button` outline 变体、`Tabs` 激活项、`Checkbox`）统一迁移到新底色 token，避免调整边框时连带压暗输入框底色。
+- D14（2026-12-24，用户选择「恢复 shadcn 层次」）：暗色 `--popover` 保持 `#262626`，`--accent` 由 `#2f2f2f` 调整为 `#353535`，使 `focus:bg-accent` / `bg-accent` 的菜单项 hover / 选中背景与浮层面板差值恢复为 shadcn 默认的 +15（原 `#262626` 叠 `#171717` 为 +15，D7 的 `#2f2f2f` 仅 +9）；覆盖 `DropdownMenu`、`ContextMenu`、`Select`、`TreeSelect`、`Toggle` 默认选中态及业务中使用 `bg-accent` 的菜单 / 悬停面。
+- D15（2026-12-24，用户确认按主题收口建议执行）：完成剩余共享 token 的角色审计并收口为「主题 Token 基线」（见下节）。`Switch` 未选中轨道改用新增 `--control-track`（亮色 `oklch(0.922 0 0)`、暗色 `oklch(1 0 0 / 6.4%)`，等效原 `--input` 8% × 80% 旧观感），滚动条滑块改用新增 `--scrollbar-thumb`（亮色 `oklch(0.922 0 0)`、暗色 8% 白，等效旧 `--input`）；Markdown 与文本编辑器引用左线改用 `--border`；`--accent` 仅保留交互 hover / focus / selected / pressed 用途，Markdown 代码块、AssetInspector 标签与提示词块、ChatActionRow 工具块、ChatSectionView 确认结果块、MentionDropdown 缩略占位及四类引用卡（Audio / Image / Text / VideoRefCard）底色迁回 `--muted`，避免 `--accent` 抬升导致静态中性面连带变亮。
+
+## 主题 Token 基线
+
+> 2026-12-24 按「自有语义 token + 高曝光区域参考即梦 + 可用性优先」收口；本表是 Web 主题色值的单一权威，D6–D15 的最终结果以本表为准。
+
+| Token | 亮色 | 暗色 | 语义职责与主要使用方 |
+| --- | --- | --- | --- |
+| `--background` | `oklch(1 0 0)` | `#121212` | 页面 / body 底色；画布使用独立 `--canvas-bg`（`#0d0d0d`） |
+| `--sidebar` | `oklch(0.985 0 0)` | `oklch(0.205 0 0)`（≈ `#171717`） | 侧栏底；`--sidebar-accent` 暗色 `#2a2a2a` |
+| `--sheet` | `oklch(1 0 0)` | `oklch(0.205 0 0)`（≈ `#171717`） | Sheet / 抽屉 |
+| `--card` | `oklch(1 0 0)` | `#1a1a1a` | Card 卡片表面 |
+| `--popover` | `oklch(1 0 0)` | `#262626` | 菜单 / Dropdown / Select / Popover / Dialog / AlertDialog / ContextMenu / HoverCard / FeedbackHost 等浮层 |
+| `--muted` | `oklch(0.97 0 0)` | `#2f2f2f` | 静态中性面：Tabs 轨道、Toggle chip 选中、Skeleton / Progress / Slider 轨道、设置分组标题 `bg-muted/30`、存储用量卡、代码块 / 标签 / 引用卡占位等 |
+| `--accent` | `oklch(0.97 0 0)` | `#353535` | 仅交互 hover / focus / selected / pressed / 选中态（菜单项、Select / ContextMenu 选项、列表选中行、Toggle 默认选中、`aria-pressed` 等），不得用于静态中性面 |
+| `--border` | `oklch(0.922 0 0)` | 白 10% | 通用边框、分隔线、文本引用左线 |
+| `--input` | `oklch(0.922 0 0)` | 白 8% | 仅表单 / 控件边框（Input / Textarea / Select / InputGroup / Checkbox / Toggle outline / Button outline 深色边框 / ColorPicker 等），不承担填充 |
+| `--control-surface` | `transparent` | 白 4.5% | 深色输入类控件填充（Input / Textarea / InputGroup / SelectTrigger / TreeSelect / Button outline / Tabs 激活项 / Checkbox） |
+| `--control-surface-hover` | `transparent` | 白 7.5% | SelectTrigger / TreeSelect / Button outline 深色 hover 填充 |
+| `--control-track` | `oklch(0.922 0 0)` | 白 6.4% | Switch 未选中轨道 |
+| `--scrollbar-thumb` | `oklch(0.922 0 0)` | 白 8% | 全局与 `.scrollbar-ui` 滚动条滑块；compact 变体使用 `--border` |
+| `--placeholder` | `oklch(0.556 0 0)` | 白 35% | Input / Textarea / Select 占位文本 |
+| `--primary` / `--primary-foreground` | `oklch(0.205 0 0)` / `oklch(0.985 0 0)` | `#fafafa` / `#1a1a1a` | 主按钮、Checkbox / Switch 选中、主色状态 |
+| `--secondary` | `oklch(0.97 0 0)` | `#1a1a1a` | secondary Button / Badge 表面 |
+| `--composer-surface` / `--composer-ring` | 未定义（沿用 Card 默认） | `#181818 → #232323` 渐变 / 8% 白内描边 | 生成提示词面板 `.generation-panel-surface` |
+
+使用规则：
+
+1. 一个 token 只承担一个视觉角色；新增填充需求优先使用已有语义 token，确需新增时先定义独立 token 并同步本表，禁止用 opacity 特判绕过。
+2. `--input` 只做边框；控件填充使用 `--control-surface` / `--control-surface-hover` / `--control-track`；滚动条使用 `--scrollbar-thumb`。
+3. `--accent` 只表达交互状态；静态中性面使用 `--muted`。
+4. 浅色主题保持 shadcn 默认；即梦校准仅用于暗色高曝光表面，后台 / 画布 / 时间线以信息清晰优先，不逐组件抄色。
+5. 修改任一 token 必须审计全部消费方、更新本表，并在明暗主题下验证 hover / focus / selected / disabled 对比度；菜单 hover 与浮层的层次差保持与 shadcn 默认一致（+15）。
+
 
 ## 待确认事项
 
-- 无（按参考图与 D1–D5 定稿并全部实现、提交）。
+- 无（按参考图与 D1–D15 定稿并全部实现、提交）。
 
 ## 当前状态
 
@@ -70,3 +113,21 @@
 - 已验证事实（D5 明暗配色，2026-12-24）：浏览器预览 `/project` 计算样式确认深色模式一级五项图标、SVG 与 `CN` 徽标文字均为白色 `lab(98.26 0 0)`，二级主题图标保持 `text-muted-foreground`；切换浅色模式后一级五项图标与 `CN` 徽标文字均为深色 `lab(2.75381 0 0)`，二级未选中图标为 `lab(48.496 0 0)`；切回深色模式正常。
 - 已验证事实（既有链路）：`AppProviders` 的 `ThemeModeSync` 由 `user.theme` 同步 `<html>` class 与 `ThemeModeProvider`，`entities/user` 订阅由 `user.language` 同步 i18n 与 `<html lang>`；`savePreference` 乐观更新并在失败时回滚。
 - 已验证（全量 web Vitest，单 worker，2026-12-24）：398 个测试文件 / 4105 个用例全部通过（450.11s）。
+
+2026-12-24（D6 暗色页面底色）：`web/src/styles/globals.css` 的 `.dark --background` 改为 `#121212`；浏览器预览计算样式确认 body 背景 `rgb(18, 18, 18)`、卡片 / 浮层 / 侧栏仍为 `rgb(23, 23, 23)`，卡片与浮层由 `border-border/40` / `ring-border/40` 与阴影保持层次；`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过。
+
+2026-12-24（D7 浮层底色 `#262626`）：`web/src/styles/globals.css` 暗色 `--popover: #262626`、`--muted` / `--accent` / `--secondary: #2f2f2f`；浏览器预览确认账号菜单面板 `rgb(38, 38, 38)`、存储用量卡 / 悬停面 `rgb(47, 47, 47)`、分隔线在菜单上约 `rgb(47, 47, 47)`、页面 `#121212`、卡片 `#171717`；`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过。
+
+2026-12-24（D8 抽屉底色 + D9 组件色值对齐）：`SheetContent` 背景使用新增 `--sheet` 令牌（暗色 `#171717`，独立于 `--card` / `--popover`）；暗色 `--secondary` `#1a1a1a`、`--primary` `#fafafa` / `--primary-foreground` `#1a1a1a`、`--input` 白 8%、`--placeholder` 白 35%、`--sidebar-accent` `#2a2a2a`；`Toggle` chip 选中/悬停 `bg-foreground/4`、`Button` secondary 增加 `border-border/40`；生成提示词面板暗色 `.generation-panel-surface` 渐变 + 8% 内描边 + 24px 圆角；定向测试、`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过。
+
+2026-12-24（D10 暗色卡片底色 `#1a1a1a`）：`web/src/styles/globals.css` `.dark --card: #1a1a1a`；预览确认卡片 `rgb(26, 26, 26)`、侧栏 `rgb(23, 23, 23)`、页面 `rgb(18, 18, 18)`、浮层 `rgb(38, 38, 38)`、菜单卡片 / 选中面 `rgb(47, 47, 47)`；`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过。
+
+2026-12-24（D11 筛选 chip 选中色回退）：`Toggle` `chip` 与 `ToggleGroupItem` 恢复 `bg-muted`（`#2f2f2f`）选中 / hover 背景；预览确认灵感大厅筛选选中 chip 计算背景 `rgb(47, 47, 47)`；`ToggleGroup.test.tsx`、`InspirationHallPage.test.tsx` 通过，`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过。
+
+2026-12-24（D12 账号药丸暗色 hover 实心化）：`StudioAccountMenu` 两条触发按钮补 `dark:hover:bg-muted`，`StudioAccountMenu.test.tsx` 断言不再残留 `dark:hover:bg-muted/50` 并通过；`npm run typecheck`、`npm run lint:web`、`npm run check:spec-links` 通过。
+
+2026-12-24（D13 控件底色独立 token）：`web/src/styles/globals.css` 新增 `--control-surface`（亮色透明，暗色 `oklch(1 0 0 / 4.5%)`）与 `--control-surface-hover`（亮色透明，暗色 `oklch(1 0 0 / 7.5%)`）并映射到 Tailwind 颜色；`Input`、`Textarea`、`InputGroup`、`SelectTrigger`、`TreeSelect`、`Button` outline、`Tabs` 激活项、`Checkbox` 由 `dark:bg-input/30`（及 `dark:hover:bg-input/50`）迁移到 `dark:bg-control-surface`（及 `dark:hover:bg-control-surface-hover`），`--input` 仅承担边框色。定向 6 个测试文件 47 用例通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过；浏览器预览 `/inspirations` 暗色下 `InputGroup` 计算背景 `lab(100 0 0 / 0.045)`、边框 `lab(100 0 0 / 0.08)`，内层 input 保持透明，亮色探测背景透明。
+
+2026-12-24（D14 暗色 `--accent` 恢复 shadcn 菜单 hover 层次）：`web/src/styles/globals.css` 暗色 `--accent` 由 `#2f2f2f` 调整为 `#353535`，`--popover` 保持 `#262626`；预览确认 `--accent` 计算值 `rgb(53, 53, 53)`、`bg-popover` `rgb(38, 38, 38)`，hover/focus 差值 +15 恢复 shadcn 默认层次，`--control-surface` 与 `--input` 不受影响。定向 5 个测试文件 18 用例（Select、Toggle、ToggleGroup、ContextMenu、StudioAccountMenu）通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。
+
+2026-12-24（D15 token 角色审计与基线收口）：`Switch` 未选中轨道迁移到 `data-[state=unchecked]:bg-control-track`，滚动条 CSS 改用 `var(--scrollbar-thumb)`，Markdown / 文本编辑器引用左线改用 `var(--border)`；静态 `bg-accent` 面迁回 `bg-muted`。浏览器明暗探测：暗色 `--control-track` `lab(100 0 0 / 0.064)`、`--scrollbar-thumb` `lab(100 0 0 / 0.08)`、`--input` `lab(100 0 0 / 0.08)`、`--control-surface` `lab(100 0 0 / 0.045)`；亮色 `--control-track` / `--scrollbar-thumb` / `--input` 均为 `rgb(229, 229, 229)`，`--control-surface` 透明；CSSOM 确认全局与 `.scrollbar-ui` 规则均引用 `var(--scrollbar-thumb)`，compact 仍为 `var(--border)`。定向 9 个测试文件 56 用例通过；全量 Web Vitest（单 worker，402 文件 / 4158 用例，477.62s）全部通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。

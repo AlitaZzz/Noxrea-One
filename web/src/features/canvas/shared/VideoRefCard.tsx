@@ -56,7 +56,7 @@ function VideoRefCard({
       mediaType="video"
     >
       <Card
-        className={`group relative flex h-14 w-14 flex-row cursor-grab rounded-md border-border bg-accent p-0 shadow-none transition-shadow active:cursor-grabbing ${dragOver ? "ring-2 ring-white shadow-lg" : ""}`}
+        className={`group relative flex h-14 w-14 flex-row cursor-grab rounded-md border-border bg-muted p-0 shadow-none transition-shadow active:cursor-grabbing ${dragOver ? "ring-2 ring-white shadow-lg" : ""}`}
         draggable
         onDoubleClick={() => {
           const n = findReferenceNode(nodeId, NODE_TYPE.VIDEO, src);

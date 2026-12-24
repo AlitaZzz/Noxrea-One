@@ -38,7 +38,7 @@ function MentionOption({ item, selected, onHover, onSelect }: {
     >
       {item.kind === "audio" ? (
         <div
-          className="flex size-10 shrink-0 items-center justify-center rounded border border-border bg-accent text-primary"
+          className="flex size-10 shrink-0 items-center justify-center rounded border border-border bg-muted text-primary"
         >
           <WaveIcon className="size-[22px]" />
         </div>
@@ -49,15 +49,15 @@ function MentionOption({ item, selected, onHover, onSelect }: {
           muted
           preload="metadata"
           playsInline
-          className="size-10 shrink-0 rounded border border-border bg-accent object-cover"
-          fallback={<span className="size-10 shrink-0 rounded border border-border bg-accent" aria-hidden="true" />}
+          className="size-10 shrink-0 rounded border border-border bg-muted object-cover"
+          fallback={<span className="size-10 shrink-0 rounded border border-border bg-muted" aria-hidden="true" />}
         />
       ) : (
         <ResolvedImage
           value={thumbnail}
           alt={t(refLabelKey(item), { index: item.index + 1 })}
           className="size-10 shrink-0 rounded border border-border object-cover"
-          fallback={<span className="size-10 shrink-0 rounded border border-border bg-accent" aria-hidden="true" />}
+          fallback={<span className="size-10 shrink-0 rounded border border-border bg-muted" aria-hidden="true" />}
         />
       )}
       <span className="text-sm font-medium">

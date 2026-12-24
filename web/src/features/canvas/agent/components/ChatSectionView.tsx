@@ -42,7 +42,7 @@ export const ChatSectionView = memo(function ChatSectionView({ section, isStream
       )}
 
       {section.confirmResult && (
-        <div className={`mb-2 w-fit max-w-[88%] rounded-lg px-2.5 py-1.5 text-xs leading-[1.4] ${section.confirmResult.approved ? "bg-accent text-muted-foreground" : "bg-destructive/10 text-destructive"}`}>
+        <div className={`mb-2 w-fit max-w-[88%] rounded-lg px-2.5 py-1.5 text-xs leading-[1.4] ${section.confirmResult.approved ? "bg-muted text-muted-foreground" : "bg-destructive/10 text-destructive"}`}>
           {section.confirmResult.approved
             ? section.confirmResult.skippedCount > 0
               ? t("agent.confirmExecuted", { executed: section.confirmResult.executedCount, skipped: section.confirmResult.skippedCount })

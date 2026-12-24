@@ -179,7 +179,7 @@ function TagEditor({
       <div className="mb-1.5 text-xs text-muted-foreground">{label}</div>
       <div className={`flex flex-wrap items-center gap-1.5 ${busy ? "pointer-events-none opacity-60" : ""}`}>
         {asset.tags.map((tag) => (
-          <span key={tag} className="inline-flex items-center gap-1 rounded-md border border-border bg-accent px-2 py-0.5 text-xs text-accent-foreground">
+          <span key={tag} className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs text-foreground">
             <span className="max-w-[150px] truncate">{tag}</span>
             <Button
               type="button"
@@ -358,7 +358,7 @@ function PromptEditor({
           className="min-h-32 w-full resize-y bg-popover text-xs leading-[1.6]"
         />
       ) : (
-        <div className="max-h-[120px] min-h-[30px] overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-accent px-2 py-1.5 text-xs leading-[1.5] text-muted-foreground">
+        <div className="max-h-[120px] min-h-[30px] overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted px-2 py-1.5 text-xs leading-[1.5] text-muted-foreground">
           {asset.prompt || emptyHint}
         </div>
       )}

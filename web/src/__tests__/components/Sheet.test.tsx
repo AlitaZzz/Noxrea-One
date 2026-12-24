@@ -45,6 +45,9 @@ describe("Sheet", () => {
     );
 
     expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toHaveClass("bg-sheet");
+    expect(screen.getByRole("dialog")).not.toHaveClass("bg-popover");
+    expect(screen.getByRole("dialog")).not.toHaveClass("bg-card");
     expect(screen.getByText("Settings")).toBeTruthy();
     expect(screen.getByText("Account settings")).toBeTruthy();
     const defaultCloseButton = screen.getByRole("button", { name: "common.close" });

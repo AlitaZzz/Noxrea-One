@@ -120,7 +120,7 @@ export function TreeSelect({
           aria-controls="tree-select-options"
           aria-haspopup="tree"
           className={cn(
-            "h-9 w-full min-w-0 justify-between border-input bg-transparent px-2.5 py-2 text-sm shadow-xs dark:bg-input/30 dark:hover:bg-input/50",
+            "h-9 w-full min-w-0 justify-between border-input bg-transparent px-2.5 py-2 text-sm shadow-xs dark:bg-control-surface dark:hover:bg-control-surface-hover",
             allowClear && value != null ? "pr-1" : undefined,
             className,
           )}

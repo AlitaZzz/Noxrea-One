@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   onItemClick: vi.fn(),
   onLogout: vi.fn(),
   copyText: vi.fn(),
+  refreshStorage: vi.fn(() => Promise.resolve()),
+  storage: { usedBytes: 1.5 * 1024 * 1024, quotaBytes: 5 * 1024 * 1024 } as { usedBytes: number; quotaBytes: number | null },
   feedback: { message: { success: vi.fn(), error: vi.fn() } },
 }));
 
@@ -19,6 +21,8 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/entities/user", () => ({
   useCurrentUser: () => ({ id: "01900000-0000-7000-8000-000000000001", username: "admin", avatarKey: null }),
   useUserRole: () => "admin",
+  useUserStorage: () => mocks.storage,
+  refreshStorage: () => mocks.refreshStorage(),
 }));
 vi.mock("@/components/ui/use-app-feedback", () => ({ useAppFeedback: () => mocks.feedback }));
 vi.mock("@/lib/utils/text-export", () => ({ copyText: (...args: unknown[]) => mocks.copyText(...args) }));
@@ -50,6 +54,7 @@ async function openMenu() {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  mocks.storage = { usedBytes: 1.5 * 1024 * 1024, quotaBytes: 5 * 1024 * 1024 };
 });
 
 describe("UserMenuPopover", () => {
@@ -75,6 +80,32 @@ describe("UserMenuPopover", () => {
     const reopened = await openMenu();
     fireEvent.click(within(reopened).getByRole("menuitem", { name: "退出登录" }));
     await waitFor(() => expect(mocks.onLogout).toHaveBeenCalledTimes(1));
+  });
+
+  it("打开菜单时刷新并显示存储用量卡与进度条", async () => {
+    render(<MenuHarness />);
+    const menu = await openMenu();
+
+    expect(mocks.refreshStorage).toHaveBeenCalledTimes(1);
+    expect(within(menu).getByText("存储用量")).toBeInTheDocument();
+    expect(within(menu).getByText("1.5 MB / 5.0 MB")).toBeInTheDocument();
+    const progress = within(menu).getByRole("progressbar", { name: "存储用量" });
+    expect(progress).toHaveAttribute("aria-valuenow", "30");
+    expect(progress.firstElementChild).toHaveStyle({ width: "30%" });
+    expect(progress.firstElementChild?.className).toContain("bg-primary");
+  });
+
+  it("不限量存储显示满宽中性进度条，不塌缩高度", async () => {
+    mocks.storage = { usedBytes: 2048, quotaBytes: null };
+    render(<MenuHarness />);
+    const menu = await openMenu();
+
+    expect(within(menu).getByText("2.0 KB / 不限量")).toBeInTheDocument();
+    const progress = within(menu).getByRole("progressbar", { name: "存储用量" });
+    expect(progress).toHaveAttribute("aria-valuenow", "100");
+    expect(progress).toHaveAttribute("aria-valuetext", "2.0 KB / 不限量");
+    expect(progress.firstElementChild).toHaveStyle({ width: "100%" });
+    expect(progress.firstElementChild?.className).toContain("bg-foreground/25");
   });
 
   it("用户信息行显示 UUID 复制入口，复制成功与失败分别给出提示", async () => {

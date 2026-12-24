@@ -59,7 +59,7 @@ function ImageRefCard({
       mediaType="image"
     >
       <Card
-        className={`group relative h-14 w-14 rounded-md border-border bg-accent p-0 shadow-none ${dragOver ? "ring-2 ring-white shadow-lg" : ""}`}
+        className={`group relative h-14 w-14 rounded-md border-border bg-muted p-0 shadow-none ${dragOver ? "ring-2 ring-white shadow-lg" : ""}`}
         draggable
         onDoubleClick={() => {
           const n = findReferenceNode(nodeId, NODE_TYPE.IMAGE, src);

@@ -49,7 +49,7 @@ export function ChatActionRow({ call, result, isStreaming }: Props) {
   }
 
   return (
-    <Collapsible open={detailOpen} onOpenChange={setDetailOpen} className="flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-md bg-accent px-2 py-1.5 text-xs leading-none text-muted-foreground">
+    <Collapsible open={detailOpen} onOpenChange={setDetailOpen} className="flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-md bg-muted px-2 py-1.5 text-xs leading-none text-muted-foreground">
       <span className="inline-flex text-xs text-primary">{meta?.icon}</span>
       <Tooltip><TooltipTrigger asChild>
           <span className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap">{text}</span>

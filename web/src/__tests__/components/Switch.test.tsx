@@ -12,7 +12,8 @@ describe("Switch", () => {
     const toggle = screen.getByRole("switch");
 
     expect(toggle).toHaveAttribute("data-slot", "switch");
-    expect(toggle).toHaveClass("rounded-full", "data-[state=checked]:bg-primary", "data-[state=unchecked]:bg-input");
+    expect(toggle).toHaveClass("rounded-full", "data-[state=checked]:bg-primary", "data-[state=unchecked]:bg-control-track");
+    expect(toggle).not.toHaveClass("data-[state=unchecked]:bg-input");
     const thumb = toggle.querySelector('[data-slot="switch-thumb"]');
     expect(thumb).toHaveAttribute("data-state", "unchecked");
     expect(thumb).toHaveClass("data-[state=checked]:translate-x-[calc(100%-2px)]", "data-[state=unchecked]:translate-x-0");

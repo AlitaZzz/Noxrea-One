@@ -586,7 +586,7 @@ describe("NumberInput compact", () => {
     const group = container.querySelector('[data-slot="input-group"]') as HTMLElement;
 
     expect(group).toHaveAttribute("data-variant", "compact");
-    expect(group).toHaveClass("h-7", "border-0", "bg-transparent", "shadow-none");
+    expect(group).toHaveClass("h-7", "border-0", "bg-transparent", "dark:bg-control-surface", "shadow-none");
     expect(group.className).toContain("[&>input]:text-xs");
     expect(input.value).toBe("45");
     expect(screen.getByText("°")).toBeInTheDocument();

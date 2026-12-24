@@ -12,6 +12,8 @@ describe("Checkbox", () => {
     render(<label><Checkbox checked={false} onCheckedChange={onChange} />Images</label>);
     const checkbox = screen.getByRole("checkbox", { name: "Images" });
 
+    expect(checkbox).toHaveClass("border-input", "dark:bg-control-surface");
+    expect(checkbox).not.toHaveClass("dark:bg-input/30");
     fireEvent.click(checkbox);
 
     expect(onChange).toHaveBeenCalledExactlyOnceWith(true);

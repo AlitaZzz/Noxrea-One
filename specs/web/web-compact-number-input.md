@@ -44,7 +44,7 @@
 ### 2. 紧凑外观
 
 1. 组容器高度固定 28px（`h-7`），无边框、无阴影、无内边距；圆角沿用 `InputGroup` 的 `rounded-md`（当前主题下为 8px），与普通 `Input`、`ToggleGroup` 项一致。
-2. 背景：暗色主题使用 `InputGroup` 基类的 `dark:bg-input/30`，不得以 `dark:bg-transparent` 覆盖；亮色主题保持透明（与迁移前的紧凑输入一致）。
+2. 背景：暗色主题使用 `InputGroup` 基类的 `dark:bg-control-surface`（独立控件底色 token，不再复用边框 token `--input`），不得以 `dark:bg-transparent` 覆盖；亮色主题保持透明（与迁移前的紧凑输入一致）。
 3. 输入文本高度 `h-7`、水平内边距 0、字号 12px、右对齐；数字右对齐便于与相邻滑杆读数对照。
 4. 单位使用 `InputGroupText` 渲染，字号 12px、muted 色；单位不进入输入值，不参与步进、校验或提交。
 5. `compact` 不渲染上下步进按钮、拖拽手柄与重置按钮；键盘 ↑/↓ 与聚焦滚轮仍可用于调值。
@@ -151,7 +151,7 @@ export interface NumberInputProps {
   - 2026-12-11 焦点补充（58bdde2c）：compact 组增加 `has-[[data-slot=input-group-control]:focus-visible]:ring-1` 与 `has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50`（初版为 `ring-2`，用户反馈偏粗后改为 1px）；`tailwind-merge` 已移除 `InputGroup` 基类的 `has-[[data-slot=input-group-control]:focus-visible]:ring-0`。真实多角度面板 DOM 中 compact 组类名已包含 ring 规则；浏览器同源复刻已验证 1px ring 与 ring token 在明暗主题下的渲染。
   - 2026-12-11 用户要求将 focus ring 调淡（ce3ff74f）：`ring-ring/50` → `ring-ring/40` → `ring-ring/20` → `ring-ring/30`（用户逐次调淡后定为 30%）；单测断言同步更新，相关测试、`tsc --noEmit` 与变更文件 ESLint 通过。本次透明度调整尚未重复浏览器走查（预览端口由另一会话占用）。
   - 浏览器走查（dev 项目 `mtxij9lscl5m0a`，视频参数弹层 agnes-video-2.5-flash）：时长字段 50×28、圆角 8px、单位「秒」在框内、输入文本右对齐（文本区 36px）；滚轮在 `max=12` 时钳位吞滚，下滚为 11，上滚恢复 12，参数摘要同步。
-  - 暗色主题下 compact 计算背景非透明（`dark:bg-input/30` 生效）；圆角实测 8px，与普通 `Input`、`ToggleGroup` 项一致。
+  - 暗色主题下 compact 计算背景非透明（2026-12-24 起由 `InputGroup` 基类的 `dark:bg-control-surface` 提供，原 `dark:bg-input/30` 随控件底色 token 拆分迁移）；圆角实测 8px，与普通 `Input`、`ToggleGroup` 项一致。
   - 提交 `d05604ac`（2026-12-11 22:57 +0800，`feat(web): 新增紧凑数字输入框并统一三处参数面板`），8 个文件、462+/87-，已推送至 `origin/main`；工作区干净。
 - 未验证 / 缺口：
   - 明暗两套主题下多角度与打光面板的完整浏览器走查（单位、焦点、溢出）未逐项记录；两处由组件测试覆盖。

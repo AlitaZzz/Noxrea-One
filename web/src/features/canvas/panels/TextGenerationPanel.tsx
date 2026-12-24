@@ -29,6 +29,7 @@ import MentionPrompt from "../shared/MentionPrompt";
 import { EMPTY_ORDER, mergeOrder, swapOrderItems, writeOrderPref } from "../shared/ref-order";
 import type { ReferenceItem } from "../shared/reference";
 import { cancelGeneration } from "./generation-cancel";
+import { GENERATION_PANEL_SURFACE_CLASS } from "./generation-panel-surface";
 import GenerationPanelActionBar from "./GenerationPanelActionBar";
 import { runGeneration } from "./run-generation";
 import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
@@ -143,7 +144,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
   return (
     <>
       <WheelGuard asChild>
-        <Card className="ui-select-none nodrag nopan w-[580px] gap-2 px-4 py-3">
+        <Card className={`${GENERATION_PANEL_SURFACE_CLASS} w-[580px]`}>
         {/* 参考区与操作区随面板显隐：隐藏时整组卸载（Radix 浮层随之关闭、
             参考卡片停止媒体订阅）；编辑器实例与内容常驻，重新可见时只挂这层 chrome */}
         <GenerationRefChrome active={active} groups={refGroups} onUpload={handleRefUpload} />

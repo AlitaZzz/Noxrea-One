@@ -86,7 +86,7 @@ function AudioRefCard({
 
   return (
     <Card
-      className={`group relative flex h-14 w-14 flex-row items-center justify-center rounded-md border-border bg-accent p-0 shadow-none transition-shadow cursor-grab active:cursor-grabbing ${dragOver ? "ring-2 ring-white shadow-lg" : ""}`}
+      className={`group relative flex h-14 w-14 flex-row items-center justify-center rounded-md border-border bg-muted p-0 shadow-none transition-shadow cursor-grab active:cursor-grabbing ${dragOver ? "ring-2 ring-white shadow-lg" : ""}`}
       draggable
       onDoubleClick={() => {
         const s = useCanvasStore.getState();

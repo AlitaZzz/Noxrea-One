@@ -31,7 +31,7 @@ function TextRefChip({ id, content, nodeId }: TextRefChipProps) {
   const reveal = useRevealCanvasNode();
 
   return (
-    <Card className="group relative flex size-14 shrink-0 flex-row items-center justify-center gap-0 rounded-md border-border bg-accent p-0 shadow-none">
+    <Card className="group relative flex size-14 shrink-0 flex-row items-center justify-center gap-0 rounded-md border-border bg-muted p-0 shadow-none">
       <HoverCard>
         <HoverCardTrigger asChild>
           <div

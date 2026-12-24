@@ -22,7 +22,15 @@ describe("Input", () => {
     const input = screen.getByRole("textbox");
 
     expect(input).toHaveAttribute("data-slot", "input");
-    expect(input).toHaveClass("h-9", "rounded-md", "border-input", "aria-invalid:border-destructive");
+    expect(input).toHaveClass(
+      "h-9",
+      "rounded-md",
+      "border-input",
+      "dark:bg-control-surface",
+      "placeholder:text-placeholder",
+      "aria-invalid:border-destructive",
+    );
+    expect(input).not.toHaveClass("dark:bg-input/30");
   });
 
   it("updates an uncontrolled value and reports changes", () => {
@@ -62,6 +70,7 @@ describe("Input", () => {
     expect(screen.getByText("5 / 12")).toBeTruthy();
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAttribute("data-slot", "input-group-control");
+    expect(input.closest('[data-slot="input-group"]')).toHaveClass("dark:bg-control-surface");
     fireEvent.click(screen.getByRole("button", { name: "common.clearInput" }));
     expect(onClear).toHaveBeenCalledOnce();
   });
