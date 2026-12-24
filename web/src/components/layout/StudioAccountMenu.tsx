@@ -78,6 +78,7 @@ export default function StudioAccountMenu({
         onOpenChange={setOpen}
         side="bottom"
         align="end"
+        contentClassName="w-80 max-w-[calc(100vw-2rem)]"
         showAdminEntry
         items={[
           {

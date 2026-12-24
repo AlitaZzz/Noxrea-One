@@ -327,7 +327,7 @@ export function AdminTrendChart({ trend, rangeDays }: Props) {
 
           {activeHover && hoverPoint && (
             <div
-              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-lg border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap text-popover-foreground shadow-md"
+              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-lg border border-border/40 bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap text-popover-foreground shadow-md"
               style={{ left: activeHover.left, top: activeHover.top }}
             >
               <b className="block text-[12.5px] font-semibold">{hoverValueText}</b>

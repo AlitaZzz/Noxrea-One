@@ -38,6 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -335,7 +336,7 @@ export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapsho
                   ) : (
                     <div className="flex max-h-[360px] min-h-[180px]">
                       <div
-                        className="scrollbar-ui w-[210px] shrink-0 space-y-1 overflow-y-auto border-r p-1.5"
+                        className="scrollbar-ui w-[210px] shrink-0 space-y-1 overflow-y-auto p-1.5"
                         role="listbox"
                         aria-label={String(t("admin.channels.preview.groupsAria"))}
                       >
@@ -367,6 +368,7 @@ export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapsho
                           );
                         })}
                       </div>
+                      <Separator orientation="vertical" className="my-2 bg-border/40" />
                       <div
                         className="scrollbar-ui min-w-0 flex-1 overflow-y-auto p-2"
                         role="listbox"

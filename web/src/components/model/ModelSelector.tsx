@@ -8,6 +8,7 @@ import { CheckOutlined, ChevronDownIcon } from "@/components/ui/AppIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
 import { ModelIcon } from "./ModelIcon";
@@ -128,7 +129,7 @@ export function ModelSelector({
           <div
             role="group"
             aria-label={t("modelConfig.modelGroupsAria")}
-            className="scrollbar-ui w-[190px] shrink-0 space-y-1 overflow-y-auto border-r p-1.5"
+            className="scrollbar-ui w-[190px] shrink-0 space-y-1 overflow-y-auto p-1.5"
           >
             {groups.map((group) => {
               const active = activeGroup?.key === group.key;
@@ -160,6 +161,7 @@ export function ModelSelector({
               );
             })}
           </div>
+          <Separator orientation="vertical" className="my-2 bg-border/40" />
           <div
             role="listbox"
             aria-label={activeGroup ? activeGroup.name : placeholder}

@@ -265,6 +265,8 @@
     "logoutConfirm": "确定退出登录？",
     "accountSettings": "账号设置",
     "username": "用户名",
+    "userIdLabel": "UUID",
+    "copyUserId": "复制 UUID",
     "storageUsage": "存储用量",
     "storageUnlimited": "不限量",
     "defaultUser": "用户",

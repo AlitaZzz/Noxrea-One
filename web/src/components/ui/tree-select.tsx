@@ -149,7 +149,7 @@ export function TreeSelect({
       </div>
         <PopoverContent
           align="start"
-          className="w-[var(--radix-popover-trigger-width)] min-w-56 border-0 bg-popover p-0 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+          className="w-[var(--radix-popover-trigger-width)] min-w-56 border-0 bg-popover p-0 text-popover-foreground shadow-md ring-1 ring-border/40"
         >
         <div className="overflow-auto p-1" style={{ maxHeight: popupHeight }}>
           {searchable && (

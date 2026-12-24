@@ -31,6 +31,8 @@ describe("Dialog", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeTruthy();
     expect(dialog.className).toContain("relative");
+    expect(dialog.className).toContain("ring-border/40");
+    expect(dialog.className).not.toContain("ring-foreground/10");
     expect(dialog.className).not.toContain("-translate-x-1/2");
     expect(document.querySelector('[data-slot="dialog-positioner"]')).toHaveClass("fixed", "place-items-center");
     expect(document.querySelector('[data-slot="dialog-positioner"]')).toHaveStyle({ zIndex: "1000" });

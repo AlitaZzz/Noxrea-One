@@ -1200,7 +1200,7 @@ export function ChannelSchemaEditor({
               </SortableGroup>
               <SortableOverlay>
                 {draggedItem ? (
-                  <div className="flex h-full w-full items-center gap-2 rounded-xl border bg-popover px-3 py-2.5 text-foreground shadow-lg">
+                  <div className="flex h-full w-full items-center gap-2 rounded-xl border border-border/40 bg-popover px-3 py-2.5 text-foreground shadow-lg">
                     <HolderOutlined className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="text-xs font-medium">{draggedItem.label}</span>
                     <span className="font-mono text-[10px] text-muted-foreground">{draggedItem.key}</span>

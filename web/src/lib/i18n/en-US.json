@@ -265,6 +265,8 @@
     "logoutConfirm": "Are you sure you want to logout?",
     "accountSettings": "Account Settings",
     "username": "Username",
+    "userIdLabel": "UUID",
+    "copyUserId": "Copy UUID",
     "storageUsage": "Storage usage",
     "storageUnlimited": "Unlimited",
     "defaultUser": "User",

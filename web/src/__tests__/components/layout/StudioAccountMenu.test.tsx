@@ -16,8 +16,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
 }));
+vi.mock("@/components/ui/use-app-feedback", () => ({
+  useAppFeedback: () => ({ message: { success: vi.fn(), error: vi.fn() } }),
+}));
 vi.mock("@/entities/user", () => ({
   useCurrentUser: () => (mocks.hasUser ? {
+    id: "01900000-0000-7000-8000-000000000001",
     username: "tester",
     avatarKey: null,
     theme: mocks.theme,
@@ -92,6 +96,13 @@ describe("StudioAccountMenu 游客态", () => {
 });
 
 describe("StudioAccountMenu 主题与语言二级菜单", () => {
+  it("创作台账号菜单弹层宽 320px，用户信息行显示 UUID 复制入口", () => {
+    renderMenu();
+    const menu = openAccountMenu();
+    expect(menu.className).toContain("w-80");
+    expect(within(menu).getByRole("button", { name: "复制 UUID" })).toHaveTextContent("UUID");
+  });
+
   it("一级显示当前模式，展开后可切换浅色/深色并按当前值决定是否保存", async () => {
     renderMenu();
     const menu = openAccountMenu();

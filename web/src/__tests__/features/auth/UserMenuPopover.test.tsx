@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   onItemClick: vi.fn(),
   onLogout: vi.fn(),
+  copyText: vi.fn(),
+  feedback: { message: { success: vi.fn(), error: vi.fn() } },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -18,6 +20,8 @@ vi.mock("@/entities/user", () => ({
   useCurrentUser: () => ({ id: "01900000-0000-7000-8000-000000000001", username: "admin", avatarKey: null }),
   useUserRole: () => "admin",
 }));
+vi.mock("@/components/ui/use-app-feedback", () => ({ useAppFeedback: () => mocks.feedback }));
+vi.mock("@/lib/utils/text-export", () => ({ copyText: (...args: unknown[]) => mocks.copyText(...args) }));
 
 import { UserMenuPopover } from "@/features/auth";
 
@@ -55,6 +59,12 @@ describe("UserMenuPopover", () => {
 
     const settings = within(menu).getByRole("menuitem", { name: "账号设置" });
     expect(settings).toBeInTheDocument();
+    expect(menu.className).toContain("ring-border/40");
+    expect(menu.className).not.toContain("ring-foreground/10");
+    const separator = menu.querySelector('[data-slot="dropdown-menu-separator"]');
+    expect(separator?.className).toContain("mx-3");
+    expect(separator?.className).toContain("bg-border/40");
+    expect(separator?.className).not.toContain("-mx-1");
     expect(within(menu).getByRole("menuitem", { name: "退出登录" }).querySelector("svg")).not.toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: "管理后台" })).not.toBeInTheDocument();
 
@@ -65,6 +75,27 @@ describe("UserMenuPopover", () => {
     const reopened = await openMenu();
     fireEvent.click(within(reopened).getByRole("menuitem", { name: "退出登录" }));
     await waitFor(() => expect(mocks.onLogout).toHaveBeenCalledTimes(1));
+  });
+
+  it("用户信息行显示 UUID 复制入口，复制成功与失败分别给出提示", async () => {
+    mocks.copyText.mockResolvedValue(true);
+    render(<MenuHarness />);
+    const menu = await openMenu();
+
+    const copyButton = within(menu).getByRole("button", { name: "复制 UUID" });
+    expect(copyButton).toHaveAttribute("title", "01900000-0000-7000-8000-000000000001");
+    expect(copyButton).toHaveTextContent("UUID");
+    expect(copyButton.querySelector("svg")).not.toBeNull();
+
+    fireEvent.click(copyButton);
+    await waitFor(() =>
+      expect(mocks.copyText).toHaveBeenCalledWith("01900000-0000-7000-8000-000000000001"),
+    );
+    await waitFor(() => expect(mocks.feedback.message.success).toHaveBeenCalledWith("已复制到剪贴板"));
+
+    mocks.copyText.mockResolvedValue(false);
+    fireEvent.click(copyButton);
+    await waitFor(() => expect(mocks.feedback.message.error).toHaveBeenCalledWith("复制失败"));
   });
 
   it("默认方向下管理员仍可进入管理后台", async () => {

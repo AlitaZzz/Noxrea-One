@@ -20,7 +20,7 @@ describe("Card", () => {
       </Card>,
     );
 
-    expect(document.querySelector('[data-slot="card"]')).toHaveClass("bg-card", "rounded-xl");
+    expect(document.querySelector('[data-slot="card"]')).toHaveClass("bg-card", "rounded-xl", "border-border/40");
     expect(document.querySelector('[data-slot="card-header"]')).toHaveClass("grid");
     expect(document.querySelector('[data-slot="card-title"]')).toHaveTextContent("Title");
     expect(document.querySelector('[data-slot="card-description"]')).toHaveTextContent("Description");

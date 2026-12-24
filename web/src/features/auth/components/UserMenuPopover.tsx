@@ -19,7 +19,7 @@ import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
-import { DashboardOutlined, LogoutOutlined } from "@/components/ui/AppIcon";
+import { CopyOutlined, DashboardOutlined, LogoutOutlined } from "@/components/ui/AppIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,14 +33,25 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { useCurrentUser, useUserRole } from "@/entities/user";
+import { copyText } from "@/lib/utils/text-export";
 import type { UserMenuProps } from "@/types/user-menu";
 
 function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, contentClassName, items, onItemClick, onLogout, showAdminEntry }: UserMenuProps) {
   const { t } = useTranslation();
+  const { message } = useAppFeedback();
   const router = useRouter();
   const user = useCurrentUser();
   const role = useUserRole();
+  const userId = user?.id;
+
+  const copyUserId = async () => {
+    if (!userId) return;
+    const ok = await copyText(userId);
+    if (ok) message.success(String(t("common.copied")));
+    else message.error(String(t("common.copyFailed")));
+  };
 
   return (
     <DropdownMenu
@@ -67,6 +78,23 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
               <div className="text-sm font-medium truncate">
                 {user?.username || t("auth.defaultUser")}
               </div>
+              {userId && (
+                <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                  <button
+                    type="button"
+                    aria-label={t("auth.copyUserId")}
+                    title={userId}
+                    className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void copyUserId();
+                    }}
+                  >
+                    <span>{t("auth.userIdLabel")}</span>
+                    <CopyOutlined className="size-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </DropdownMenuLabel>

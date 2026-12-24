@@ -74,7 +74,7 @@ function CrowdForm({ runtime }: { runtime: DirectorRuntime }) {
   const MAX = 6;
 
   return (
-    <Card className="w-[216px] gap-0 border-border bg-card p-0 shadow-sm">
+    <Card className="w-[216px] gap-0 bg-card p-0 shadow-sm">
       <CardContent className="p-3">
       <div className="mb-2 text-xs text-muted-foreground">
         {t("director.crowdArrayInfo", { count: rows * cols })}
@@ -170,7 +170,7 @@ export default function Dock() {
   const closeAddMenu = () => setAddMenuOpen(false);
 
   return (
-    <Card className="absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 flex-row items-center gap-1 rounded-2xl border-border bg-card px-3 py-2 shadow-lg">
+    <Card className="absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 flex-row items-center gap-1 rounded-2xl bg-card px-3 py-2 shadow-lg">
       {/* 变换模式 */}
       {dockBtn(TF_ICON.translate, t("director.tool.move"), () => runtime?.setTransformMode("translate"), transformMode === "translate")}
       {dockBtn(TF_ICON.rotate, t("director.tool.rotate"), () => runtime?.setTransformMode("rotate"), transformMode === "rotate")}

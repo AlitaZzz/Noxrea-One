@@ -54,7 +54,7 @@ const ProjectToolbar = memo(function ProjectToolbar({ userMenu, trailing }: Proj
 
   return (
     // 320px 下卡片触达 min-w 下限，收紧水平内边距为完整状态文字留出空间
-    <Card className="pointer-events-auto flex h-9 w-fit min-w-[280px] max-w-[calc(100vw-42px)] flex-row items-center gap-1 overflow-hidden rounded-lg border-border bg-card/70 px-2 py-0 backdrop-blur-[10px] max-[340px]:px-1.5">
+    <Card className="pointer-events-auto flex h-9 w-fit min-w-[280px] max-w-[calc(100vw-42px)] flex-row items-center gap-1 overflow-hidden rounded-lg bg-card/70 px-2 py-0 backdrop-blur-[10px] max-[340px]:px-1.5">
       {userMenu({ trigger: menuTrigger, open: menuOpen, onOpenChange: setMenuOpen })}
       <Separator orientation="vertical" className="mx-0.5 h-5" />
       <div className="@container/name flex w-40 min-w-0 shrink items-center">

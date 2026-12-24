@@ -62,6 +62,11 @@ describe("ModelSelector", () => {
 
     const groupBar = screen.getByRole("group", { name: "modelConfig.modelGroupsAria" });
     expect(groupBar).toHaveTextContent("2 options");
+    expect(groupBar.className).not.toContain("border-r");
+    const divider = groupBar.parentElement?.querySelector('[data-slot="separator"]');
+    expect(divider).toHaveAttribute("data-orientation", "vertical");
+    expect(divider?.className).toContain("my-2");
+    expect(divider?.className).toContain("bg-border/40");
     const groupButtons = screen.getAllByRole("button", { pressed: true });
     expect(groupButtons).toHaveLength(1);
     expect(groupButtons[0]).toHaveTextContent("Seedream 4.0");

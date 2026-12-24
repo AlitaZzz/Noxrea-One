@@ -68,7 +68,7 @@ function FeedbackViewport({
         {messages.map((item) => (
           <div
             key={item.id}
-            className="pointer-events-auto flex min-w-0 items-center gap-2.5 rounded-lg border border-input bg-popover px-3 py-2.5 text-popover-foreground shadow-lg"
+            className="pointer-events-auto flex min-w-0 items-center gap-2.5 rounded-lg border border-border/40 bg-popover px-3 py-2.5 text-popover-foreground shadow-lg"
             role="status"
           >
             <ToneIcon kind={item.kind} />
@@ -90,7 +90,7 @@ function FeedbackViewport({
         {notifications.map((item) => (
           <div
             key={item.id}
-            className="pointer-events-auto flex min-w-0 items-start gap-2.5 rounded-lg border border-input bg-popover px-3 py-2.5 text-popover-foreground shadow-lg"
+            className="pointer-events-auto flex min-w-0 items-start gap-2.5 rounded-lg border border-border/40 bg-popover px-3 py-2.5 text-popover-foreground shadow-lg"
             role="alert"
           >
             <ToneIcon kind={item.kind} />

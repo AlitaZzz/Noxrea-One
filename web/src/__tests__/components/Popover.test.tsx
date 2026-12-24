@@ -22,7 +22,9 @@ describe("Popover", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
 
     expect(screen.getByText("Panel")).toBeTruthy();
-    expect(screen.getByText("Panel").closest("[data-slot='popover-content']")).toHaveAttribute("data-side", "bottom");
+    const content = screen.getByText("Panel").closest("[data-slot='popover-content']");
+    expect(content).toHaveAttribute("data-side", "bottom");
+    expect(content?.className).toContain("border-border/40");
   });
 
   it("composes a tooltip trigger with the popover trigger on one control", () => {
