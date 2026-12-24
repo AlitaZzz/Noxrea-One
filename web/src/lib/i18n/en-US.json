@@ -235,7 +235,11 @@
     "promptPlaceholder": "Describe the image you want to generate...",
     "promptPlaceholderVideo": "Describe the video you want to generate...",
     "promptPlaceholderText": "Enter your prompt, AI will generate text...",
-    "refImagesUnsupported": "This model does not support reference images. Remove connected reference images or switch models."
+    "refImagesUnsupported": "This model does not support reference images. Remove connected reference images or switch models.",
+    "smartReference": {
+      "candidate": "Reference \"{{query}}\" → {{label}}",
+      "candidateAria": "Reference {{label}}"
+    }
   },
   "modelConfig": {
     "selectModel": "Select model",

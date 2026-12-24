@@ -25,6 +25,7 @@
 - [canvas-media-resolution-lod.md](canvas/canvas-media-resolution-lod.md)：Canvas Media Resolution LOD（画布图片分辨率分级）
 - [canvas-multi-selection-layout.md](canvas/canvas-multi-selection-layout.md)：画布多选布局（智能 / 宫格 / 水平 / 垂直）
 - [canvas-multi-selection-toolbar.md](canvas/canvas-multi-selection-toolbar.md)：画布多选聚合工具条
+- [canvas-prompt-smart-reference.md](canvas/canvas-prompt-smart-reference.md)：画布提示词智能引用（Canvas Prompt Smart Reference）
 - [prompt-template-catalog.md](canvas/prompt-template-catalog.md)：画布提示词模板库与功能提示词管理（Prompt Template Catalog & Feature Prompts）
 - [canvas-resize-gesture-session.md](canvas/canvas-resize-gesture-session.md)：画布缩放手势会话（Resize Gesture Session）
 - [canvas-root-decomposition.md](canvas/canvas-root-decomposition.md)：Canvas Root Decomposition（画布根组件拆分）

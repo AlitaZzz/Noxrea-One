@@ -17,8 +17,9 @@
 import type { JSONContent } from "@tiptap/core";
 import { Mention } from "@tiptap/extension-mention";
 import Placeholder from "@tiptap/extension-placeholder";
-import type { Node as PMNode } from "@tiptap/pm/model";
-import { EditorState } from "@tiptap/pm/state";
+import type { Node as PMNode, NodeType } from "@tiptap/pm/model";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import type { SuggestionProps } from "@tiptap/suggestion";
@@ -26,9 +27,13 @@ import { exitSuggestion } from "@tiptap/suggestion";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverAnchor, PopoverAnchorPortal, PopoverContent } from "@/components/ui/popover";
+
 import { GenerationPanelActiveProvider } from "./generation-panel-active";
 import MentionChip from "./MentionChip";
 import MentionDropdown from "./MentionDropdown";
+import { createAutoLinkMatcher, type PromptAutoLinkMatcher } from "./prompt-auto-link";
 import { PROMPT_EDITOR_CLASS } from "./prompt-editor";
 import { PRESET_TOKEN_PATTERN, presetTokenOf } from "./prompt-presets";
 import { type ReferenceItem, type ReferenceItemAttrs, refLabel, refLabelKey } from "./reference";
@@ -74,6 +79,165 @@ const bridges = new WeakMap<object, SuggestionBridge>();
 
 /** chip 在纯文本中的存储形式：图片N / 音频N / 视频N */
 const MENTION_PATTERN = /(图片|音频|视频)(\d+)/g;
+
+/** 内联智能引用候选：仅在一次光标定位内有效，不持久化。 */
+interface InlineAutoLinkCandidate {
+  ownerNodeId: string;
+  reference: ReferenceItem;
+  query: string;
+  /** mention 将被替换的文档区间（光标前别名文本）。 */
+  from: number;
+  to: number;
+}
+
+interface AutoLinkAnchor {
+  x: number;
+  y: number;
+}
+
+/** 候选浮层底部预留：候选高度（约 36px）+ 视口边距与偏移余量。 */
+const AUTO_LINK_VIEWPORT_MARGIN = 48;
+
+/**
+ * 光标可见时才返回候选锚点（规则 3.5）：
+ * - 光标滚出提示词滚动容器可见区或窗口视口时返回 null（滚动回来后会重新出现）；
+ * - 纵向位置夹在窗口视口内，避免光标贴近底部时浮层被推出视口。
+ */
+function visibleCaretAnchor(view: EditorView, pos: number, scrollElement: HTMLElement | null): AutoLinkAnchor | null {
+  if (pos < 0 || pos > view.state.doc.content.size) return null;
+  let coords: { left: number; right: number; top: number; bottom: number };
+  try {
+    coords = view.coordsAtPos(pos);
+  } catch {
+    return null;
+  }
+  const bounds = scrollElement?.getBoundingClientRect() ?? null;
+  const insideScroll =
+    !bounds ||
+    bounds.width <= 0 ||
+    bounds.height <= 0 ||
+    (coords.bottom > bounds.top &&
+      coords.top < bounds.bottom &&
+      coords.right > bounds.left &&
+      coords.left < bounds.right);
+  const insideWindow =
+    coords.bottom >= 0 &&
+    coords.top <= window.innerHeight &&
+    coords.right >= 0 &&
+    coords.left <= window.innerWidth;
+  if (!insideScroll || !insideWindow) return null;
+  const maxY = Math.max(8, window.innerHeight - AUTO_LINK_VIEWPORT_MARGIN);
+  return { x: coords.right, y: Math.min(Math.max(coords.bottom, 8), maxY) };
+}
+
+function sameAutoLinkCandidate(previous: InlineAutoLinkCandidate | null, next: InlineAutoLinkCandidate | null): boolean {
+  if (previous === next) return true;
+  if (!previous || !next) return false;
+  return (
+    previous.ownerNodeId === next.ownerNodeId &&
+    previous.from === next.from &&
+    previous.to === next.to &&
+    previous.query === next.query &&
+    previous.reference.kind === next.reference.kind &&
+    previous.reference.src === next.reference.src &&
+    previous.reference.index === next.reference.index
+  );
+}
+
+function sameAutoLinkAnchor(previous: AutoLinkAnchor | null, next: AutoLinkAnchor | null): boolean {
+  if (previous === next) return true;
+  if (!previous || !next) return false;
+  return previous.x === next.x && previous.y === next.y;
+}
+
+/**
+ * 光标前紧邻的连续纯文本段：取光标所在文本节点内、光标之前的文本，
+ * 遇到 mention chip / 换行 / 段落起点或文本节点边界即截止（规则 3.2）。
+ */
+function locateTextRunBeforeCaret(view: EditorView): { text: string; nextChar: string; start: number } | null {
+  const { selection } = view.state;
+  if (!selection.empty) return null;
+  const $from = selection.$from;
+  if (!$from.parent.isTextblock) return null;
+  const caretOffset = $from.parentOffset;
+  let found: { text: string; nextChar: string; start: number } | null = null;
+
+  $from.parent.forEach((child, childOffset) => {
+    if (found || !child.isText || child.text == null) return;
+    const childEnd = childOffset + child.nodeSize;
+    if (caretOffset <= childOffset || caretOffset > childEnd) return;
+    const localOffset = caretOffset - childOffset;
+    found = {
+      text: child.text.slice(0, localOffset),
+      nextChar: localOffset < child.text.length ? child.text.charAt(localOffset) : "",
+      start: $from.start() + childOffset,
+    };
+  });
+
+  return found;
+}
+
+function resolveInlineAutoLinkCandidate(
+  view: EditorView,
+  references: readonly ReferenceItem[],
+  ownerNodeId: string,
+): InlineAutoLinkCandidate | null {
+  const run = locateTextRunBeforeCaret(view);
+  if (!run || run.text.length === 0) return null;
+  const match = createAutoLinkMatcher(references).findInline(run.text, run.nextChar);
+  if (!match) return null;
+  return {
+    ownerNodeId,
+    reference: match.reference,
+    query: match.query,
+    from: run.start + match.start,
+    to: run.start + match.end,
+  };
+}
+
+/** 把候选区间文本替换为 mention chip（正常事务，进入撤销栈），光标落在 chip 之后。 */
+function applyInlineAutoLinkCandidate(view: EditorView, candidate: InlineAutoLinkCandidate): boolean {
+  const mentionType = view.state.schema.nodes.mention;
+  if (!mentionType) return false;
+  if (candidate.from < 0 || candidate.from >= candidate.to || candidate.to > view.state.doc.content.size) return false;
+  const node = mentionType.create({
+    src: candidate.reference.src,
+    index: candidate.reference.index,
+    kind: candidate.reference.kind,
+  });
+  const tr = view.state.tr.replaceWith(candidate.from, candidate.to, node);
+  tr.setSelection(TextSelection.create(tr.doc, candidate.from + node.nodeSize));
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+/**
+ * 粘贴后的整篇转换（规则 5）：遍历事务文档中的普通文本节点，把所有合法别名
+ * 替换为 mention 节点。替换按位置从后往前应用，保证区间坐标不被前面的替换影响。
+ */
+function applyWholeDocumentAutoLink(tr: Transaction, mentionType: NodeType, matcher: PromptAutoLinkMatcher): number {
+  const replacements: Array<{ from: number; to: number; reference: ReferenceItem }> = [];
+  tr.doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return;
+    for (const match of matcher.findMatches(node.text)) {
+      replacements.push({ from: pos + match.start, to: pos + match.end, reference: match.reference });
+    }
+  });
+  if (replacements.length === 0) return 0;
+  replacements.sort((left, right) => right.from - left.from);
+  for (const replacement of replacements) {
+    tr.replaceWith(
+      replacement.from,
+      replacement.to,
+      mentionType.create({
+        src: replacement.reference.src,
+        index: replacement.reference.index,
+        kind: replacement.reference.kind,
+      }),
+    );
+  }
+  return replacements.length;
+}
 
 /** 纯文本 → 文档：chip 文本还原为 mention 节点，换行切分为段落。
  *  预设令牌按语法还原（匹配 PRESET_TOKEN_PATTERN 即建节点，不查目录）——
@@ -206,6 +370,14 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
 
   const [mention, setMention] = useState<MentionState | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [autoLinkCandidate, setAutoLinkCandidate] = useState<InlineAutoLinkCandidate | null>(null);
+  const [autoLinkAnchor, setAutoLinkAnchor] = useState<AutoLinkAnchor | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  // 编辑器事件回调在 useEditor 配置期创建，跨渲染读取最新 props 一律经 ref
+  const activeRef = useRef(active);
+  const nodeIdRef = useRef(nodeId);
+  const referencesRef = useRef(references);
+  const autoLinkRecomputeRef = useRef<() => void>(() => {});
 
   const editor = useEditor({
     extensions: [
@@ -301,16 +473,52 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
           }
           return false;
         },
+        // 输入法组字期间不显示候选、不消费 Tab；组字起止后（等 ProseMirror 更新
+        // composing 标志）在微任务里重新评估候选。
+        compositionstart: () => {
+          queueMicrotask(() => autoLinkRecomputeRef.current());
+          return false;
+        },
+        compositionend: () => {
+          queueMicrotask(() => autoLinkRecomputeRef.current());
+          return false;
+        },
       },
       handleTextInput: (view) => {
         const bridge = bridges.get(view.dom);
         if (bridge) bridge.dismissed = false;
         return false;
       },
-      handlePaste: (view) => {
+      handleKeyDown: (view, event) => {
+        if (event.key !== "Tab" || event.shiftKey || event.isComposing || event.keyCode === 229 || view.composing) return false;
+        if (!activeRef.current || !view.editable) return false;
+        const bridge = bridges.get(view.dom);
+        if (bridge?.mention) return false;
+        const candidate = resolveInlineAutoLinkCandidate(view, referencesRef.current, nodeIdRef.current);
+        if (!candidate) return false;
+        // 光标滚出可见区时候选已隐藏，Tab 不得对不可见候选生效
+        if (!visibleCaretAnchor(view, candidate.to, scrollContainerRef.current)) return false;
+        event.preventDefault();
+        applyInlineAutoLinkCandidate(view, candidate);
+        return true;
+      },
+      handlePaste: (view, _event, slice) => {
         const bridge = bridges.get(view.dom);
         if (bridge) bridge.dismissed = false;
-        return false;
+        if (!activeRef.current || !view.editable) return false;
+        const mentionType = view.state.schema.nodes.mention;
+        if (!mentionType) return false;
+        // 与 ProseMirror 默认粘贴相同的插入口径，再在**同一事务**里做整篇转换，
+        // 保证粘贴 + 转换合并为单次可撤销编辑（规则 5.4）。
+        const singleNode =
+          slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1 ? slice.content.firstChild : null;
+        const tr = singleNode
+          ? view.state.tr.replaceSelectionWith(singleNode, false)
+          : view.state.tr.replaceSelection(slice);
+        const matcher = createAutoLinkMatcher(referencesRef.current);
+        if (applyWholeDocumentAutoLink(tr, mentionType, matcher) === 0) return false;
+        view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+        return true;
       },
     },
     immediatelyRender: false,
@@ -358,6 +566,112 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
   // 「已移除的引用」删除，并把空文本回写成新目标的提示词）。
   const contentTargetRef = useRef(nodeId);
 
+  // 事件回调（handleKeyDown / handlePaste / DOM 监听）跨渲染读取最新 props；
+  // 布局阶段更新，保证随后的被动副作用与编辑器事件都看到本次值。
+  useLayoutEffect(() => {
+    activeRef.current = active;
+    nodeIdRef.current = nodeId;
+    referencesRef.current = references;
+  });
+
+  const recomputeAutoLink = useCallback(() => {
+    if (!editor || editor.isDestroyed) return;
+    const view = editor.view;
+    const bridge = bridges.get(view.dom);
+    let next: InlineAutoLinkCandidate | null = null;
+    if (
+      activeRef.current &&
+      view.editable &&
+      !view.composing &&
+      view.hasFocus() &&
+      !bridge?.mention &&
+      contentTargetRef.current === nodeIdRef.current
+    ) {
+      next = resolveInlineAutoLinkCandidate(view, referencesRef.current, nodeIdRef.current);
+    }
+    setAutoLinkCandidate((previous) => (sameAutoLinkCandidate(previous, next) ? previous : next));
+  }, [editor]);
+
+  useLayoutEffect(() => {
+    autoLinkRecomputeRef.current = recomputeAutoLink;
+  }, [recomputeAutoLink]);
+
+  // 候选点击（鼠标按下已阻止夺焦，选区仍停留在编辑器内）：按当前编辑器状态重新解析
+  // 再转换，避免文本在渲染间隙被外部改动后使用过期区间。
+  const acceptAutoLink = useCallback(() => {
+    if (!editor || editor.isDestroyed) return;
+    const view = editor.view;
+    if (!activeRef.current || !view.editable || view.composing) return;
+    const bridge = bridges.get(view.dom);
+    if (bridge?.mention) return;
+    const candidate = resolveInlineAutoLinkCandidate(view, referencesRef.current, nodeIdRef.current);
+    if (!candidate || !visibleCaretAnchor(view, candidate.to, scrollContainerRef.current)) return;
+    applyInlineAutoLinkCandidate(view, candidate);
+  }, [editor]);
+
+  // 编辑器事务（含选区变化、撤销/重做、引用同步）与 DOM 聚焦变化后重新评估候选。
+  // 失焦立即清空（blur 时 activeElement 的更新时机不可依赖，不等待 hasFocus 判断）。
+  useEffect(() => {
+    if (!editor) return;
+    const handle = () => autoLinkRecomputeRef.current();
+    const handleBlur = () => setAutoLinkCandidate(null);
+    editor.on("transaction", handle);
+    const dom = editor.view.dom;
+    dom.addEventListener("focus", handle);
+    dom.addEventListener("blur", handleBlur);
+    return () => {
+      editor.off("transaction", handle);
+      dom.removeEventListener("focus", handle);
+      dom.removeEventListener("blur", handleBlur);
+    };
+  }, [editor]);
+
+  // 引用、面板显隐、目标或 @ 候选状态变化时重新评估（例如 @ 候选关闭后恢复）。
+  useEffect(() => {
+    autoLinkRecomputeRef.current();
+  }, [references, active, nodeId, mention]);
+
+  // 候选锚点跟随光标：编辑器滚动、容器尺寸、窗口滚动/缩放，以及画布平移/缩放
+  // （滚轮/指针移动后再取一帧坐标）时重新计算光标位置。
+  useLayoutEffect(() => {
+    if (!editor || !autoLinkCandidate) return;
+    const view = editor.view;
+    const scrollElement = scrollContainerRef.current;
+    const updateAnchor = () => {
+      const next = visibleCaretAnchor(view, autoLinkCandidate.to, scrollElement);
+      setAutoLinkAnchor((previous) => (sameAutoLinkAnchor(previous, next) ? previous : next));
+    };
+    let frame = 0;
+    const scheduleUpdate = () => {
+      if (frame !== 0 || typeof requestAnimationFrame === "undefined") return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        updateAnchor();
+      });
+    };
+    updateAnchor();
+    scrollElement?.addEventListener("scroll", updateAnchor, { passive: true });
+    window.addEventListener("resize", updateAnchor);
+    window.addEventListener("scroll", updateAnchor, true);
+    window.addEventListener("wheel", scheduleUpdate, { capture: true, passive: true });
+    window.addEventListener("pointermove", scheduleUpdate, { capture: true, passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateAnchor);
+      if (scrollElement) observer.observe(scrollElement);
+      observer.observe(view.dom);
+    }
+    return () => {
+      if (frame !== 0 && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(frame);
+      scrollElement?.removeEventListener("scroll", updateAnchor);
+      window.removeEventListener("resize", updateAnchor);
+      window.removeEventListener("scroll", updateAnchor, true);
+      window.removeEventListener("wheel", scheduleUpdate, true);
+      window.removeEventListener("pointermove", scheduleUpdate, true);
+      observer?.disconnect();
+    };
+  }, [autoLinkCandidate, editor]);
+
   // 关闭 @ 候选：bridge 交互态 + body 级 Portal 下拉。目标切换与面板隐藏共用。
   const closeMentionUi = useCallback(() => {
     if (!editor) return;
@@ -386,7 +700,10 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
       const source = rebuildSourceRef.current;
       // 切回原目标：文档在此期间从未离开该目标（旧目标的清理与同步 effect 都被
       // contentTargetRef 挡住），无需重建——重建会清空撤销栈并重置选区。
-      if (source.nodeId === contentTargetRef.current) return;
+      if (source.nodeId === contentTargetRef.current) {
+        autoLinkRecomputeRef.current();
+        return;
+      }
       editor.view.updateState(
         EditorState.create({
           schema: editor.state.schema,
@@ -396,6 +713,7 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
       );
       contentTargetRef.current = source.nodeId;
       editor.commands.blur();
+      autoLinkRecomputeRef.current();
     });
   }, [editor, nodeId, value, references, closeMentionUi]);
 
@@ -424,6 +742,7 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
       if (cancelled || editor.isDestroyed) return;
       if (editor.getText({ blockSeparator: "\n" }) === value) return;
       editor.commands.setContent(textToDoc(value, references), { emitUpdate: false });
+      autoLinkRecomputeRef.current();
     }, 0);
     return () => {
       cancelled = true;
@@ -483,13 +802,73 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
     bridges.get(editor.view.dom)?.onChange(editor.getText({ blockSeparator: "\n" }));
   }, [active, nodeId, references, editor]);
 
+  const liveAutoLinkCandidate =
+    active &&
+    !mention &&
+    autoLinkCandidate &&
+    autoLinkCandidate.ownerNodeId === nodeId &&
+    references.some(
+      (reference) =>
+        reference.kind === autoLinkCandidate.reference.kind &&
+        reference.src === autoLinkCandidate.reference.src &&
+        reference.index === autoLinkCandidate.reference.index,
+    )
+      ? autoLinkCandidate
+      : null;
+  const autoLinkCandidateLabel = liveAutoLinkCandidate
+    ? t(refLabelKey(liveAutoLinkCandidate.reference), { index: liveAutoLinkCandidate.reference.index + 1 })
+    : "";
+
   return (
     <div className="relative">
-      <div className="scrollbar-ui w-full min-h-[100px] max-h-[240px] overflow-y-auto rounded-md border-0 bg-transparent p-0">
+      <div
+        ref={scrollContainerRef}
+        className="scrollbar-ui w-full min-h-[100px] max-h-[240px] overflow-y-auto rounded-md border-0 bg-transparent p-0"
+      >
         <GenerationPanelActiveProvider value={active}>
           <EditorContent editor={editor} />
         </GenerationPanelActiveProvider>
       </div>
+      {liveAutoLinkCandidate && autoLinkAnchor ? (
+        <Popover open modal={false}>
+          <PopoverAnchorPortal>
+            <PopoverAnchor asChild>
+              <span
+                aria-hidden="true"
+                tabIndex={-1}
+                className="fixed size-px pointer-events-none"
+                style={{ left: autoLinkAnchor.x, top: autoLinkAnchor.y }}
+              />
+            </PopoverAnchor>
+          </PopoverAnchorPortal>
+          <PopoverContent
+            side="right"
+            align="start"
+            sideOffset={4}
+            collisionPadding={8}
+            focusOnOpen={false}
+            restoreFocus={false}
+            className="w-auto max-w-[min(360px,calc(100vw-24px))] p-1"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto min-h-0 max-w-full justify-start gap-2 rounded-sm px-2 py-1 text-xs font-normal"
+              aria-label={t("generation.smartReference.candidateAria", { label: autoLinkCandidateLabel })}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={acceptAutoLink}
+            >
+              <span className="truncate">
+                {t("generation.smartReference.candidate", {
+                  query: liveAutoLinkCandidate.query,
+                  label: autoLinkCandidateLabel,
+                })}
+              </span>
+              <kbd className="shrink-0 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground">Tab</kbd>
+            </Button>
+          </PopoverContent>
+        </Popover>
+      ) : null}
       {active && mention && mention.items.length > 0 && (
         <MentionDropdown
           items={mention.items}

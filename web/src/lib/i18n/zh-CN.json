@@ -235,7 +235,11 @@
     "promptPlaceholder": "描述你想要生成的图片...",
     "promptPlaceholderVideo": "描述你想要生成的视频...",
     "promptPlaceholderText": "输入提示词，AI 将生成文本内容...",
-    "refImagesUnsupported": "当前模型不支持参考图，请移除已连接的参考图或切换模型"
+    "refImagesUnsupported": "当前模型不支持参考图，请移除已连接的参考图或切换模型",
+    "smartReference": {
+      "candidate": "引用「{{query}}」→ {{label}}",
+      "candidateAria": "引用{{label}}"
+    }
   },
   "modelConfig": {
     "selectModel": "选择模型",
