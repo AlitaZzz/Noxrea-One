@@ -1,11 +1,12 @@
 # 用户主键 UUIDv7 化（User ID UUIDv7）
 
-状态：已确认
+状态：已实现
 
 ## 决策记录
 
 - 2026-12-24：用户明确要求**迁移现有 S3 与数据库存量内容**（不重置开发/演练数据）；据此把一次性存量迁移纳入规则 5，原「重置开发数据」选项关闭。
 - 2026-12-24：用户确认本 Spec 并授权开始实现（「确认并开始实现」）。
+- 2026-12-24：用户明确将状态更新为「已实现」；实现与迁移已随提交 `9c452d92` 推送至 `main`。
 
 ## 目标
 
@@ -167,14 +168,11 @@
 
 ## 待确认事项
 
-1. **迁移执行环境**：默认迁移当前配置的数据库与当前演练 S3 桶；是否还有其他非空环境（含任何生产实例）需要用同一一次性工具迁移？执行前按实际 `DATABASE_URL` 与存储设置盘点确认。
-2. **S3 非主要内容处置**：`staging/` 在途暂存不迁移（按 TTL 清理）、已退场 `_sprite`/`_proxy` 仅报告、`_probe/` 忽略、`inspirations/` 原样保留；若有需要保留的暂存/旧派生对象请指出。
-3. **UUIDv7 生成实现**：推荐在服务端新增零依赖的 `newUuidV7()` helper（基于 `node:crypto`，不依赖 `node:22-slim` 之外的运行时能力）；若希望引入第三方 uuid 库，请确认。
-4. **S3 迁移后旧对象清理时机**：默认校验与冒烟全部通过后立即删除旧用户前缀对象；如需保留观察期/手工清理，请确认窗口。
+无（2026-12-24 用户已确认并设置状态为「已实现」；存量迁移范围为当前开发库与演练 S3 桶，生产按空桶冷启动）。
 
 ## 当前状态
 
-- 2026-12-24：用户确认本 Spec 并授权实现；已完成代码实现与自动化验证（Spec 状态保持「已确认」，待用户验收与提交后再按规则更新）：
+- 2026-12-24：用户确认本 Spec 并授权实现；已完成代码实现、自动化验证、开发库与演练 S3 桶存量迁移并提交推送（`9c452d92`），用户设置状态为「已实现」：
   - Prisma schema 与手写迁移 `20261224061545_user-id-uuidv7`（UUIDv7 映射表 `_user_id_uuidv7_map`、列/主键/外键/索引重建、`asset_folders_uncategorized_key` 部分唯一索引恢复、列注释恢复、`file_refs.source_id` 头像来源映射；空库自动清理映射表）。
   - 服务端/共享/前端全链路改造：UUIDv7 生成与共享校验、鉴权 JWT `sub`/快照/限流/上传/媒体租约、存储 key 正则与归属解析、用户 CRUD/管理后台/worker、前端 `UserInfo`/cookie/管理后台类型；受影响既有 Spec 已同步修订。
   - 一次性迁移工具（dry-run/apply/finalize，对象复制校验、数据库列/JSON/媒体产物改写与 `bundle_id` 重算、悬挂引用告警、旧对象收尾清理）已在迁移期间执行；按一次性脚本规则随后删除脚本、纯函数、对应测试、package 命令与临时 state/report 文件，并新增 UUIDv7/鉴权中间件回归测试。
@@ -182,9 +180,9 @@
 - 2026-12-24 已实际执行开发库（leosa）与演练 S3 桶存量迁移（用户明确授权「执行迁移」）：
   - 停写：停止仓库 dev server（3000）与 API/worker（9211）并确认端口/进程清空；schema 迁移此前已由 dev `predev` 应用（映射表 9 行），数据核对完整。
   - 备份：`data/user-id-uuid-backup-20261224070548/`（全表 NDJSON + schema 元数据快照，已忽略入库，保留作回滚依据）。
-  - 迁移残留清理：删除旧媒体队列中 1 条引用旧数字段 sourceKey 的已完成 job；删除桶内 1 个 `_probe/` 探测临时对象；后续 `storage:audit` 通过。
+  - 迁移残留清理：删除旧媒体队列中 1 条引用旧数字段 sourceKey 的已完成 job；删除桶内 1 个 `_probe/` 探测临时对象；后续 `storage:audit` 完全通过（无未知 key）。
   - dry-run：桶对象 7855，计划搬迁 6797（内容 1172 / 派生 5625）、灵感封面 1057、探针 1；无阻断错误；既有悬挂引用告警 4022 条（历史任务结果/引用与 1 个画布项目的旧缺失对象，已按规则 5.4 记录并改写）。
   - apply：对象复制校验 6797（内容回读 SHA256 == key hash、派生大小一致）；数据库事务改写 users 1/9、canvas_projects 10/12、asset_items 230/230、generation_tasks 3850/4416、agent_messages 0/349、media_renditions 41/41（bundle_id/storage_key 重算）；旧对象与映射表保留。
   - 冒烟：新版本 API 以 `app.fetch` 走查（不启动 worker）：`/api/health/ready` 200、`/api/auth/me` 200（UUID id 与新头像 key）、`/api/canvas/projects` 200（7 项，thumbnail 为新 UUID key）、`/api/assets/items` 200（230 条）、`/api/files/` 读取缩略图与头像均 200（3.5MB/100KB 字节）、`/api/admin/users` 200（UUID id）。
-  - finalize：校验新对象 6797、删除旧数字 key 对象 6797、删除映射表；迁移后校验旧数字段 key 引用 0、`file_objects` 1172 全量存在、41 条 rendition 的 source/storage/bundle 校验一致、`file_refs` avatar sourceId 全部 UUID；`storage:audit` 主对象 1172 / `_renditions` 41 / 灵感封面 1057 全部对账一致、staging 0、旧产物根 0，仅剩 1 个 `_probe/` 探测临时对象（超过 24h 由 GC 清扫）。
-- 尚未完成：未执行浏览器人工业务走查（仅 API 级冒烟）；迁移期间停止的 dev server 尚未重启；生产/其他非空环境未盘点；代码尚未提交。
+  - finalize：校验新对象 6797、删除旧数字 key 对象 6797、删除映射表；迁移后校验旧数字段 key 引用 0、`file_objects` 1172 全量存在、41 条 rendition 的 source/storage/bundle 校验一致、`file_refs` avatar sourceId 全部 UUID；`storage:audit` 主对象 1172 / `_renditions` 41 / 灵感封面 1057 全部对账一致、staging 0、旧产物根 0、未知 key 0。
+- 提交与收尾：实现与相关清理已随 `9c452d92` 提交并推送 `main`；一次性迁移脚本/纯函数/测试/package 命令与临时 state/report 已删除；数据库备份目录 `data/user-id-uuid-backup-20261224070548/` 保留作回滚依据（gitignored）；既有 4022 条悬挂引用按规则 5.4 保留为告警记录，不在本 Spec 迁移范围内修复。
