@@ -1,6 +1,6 @@
 /**
- * 创作台侧栏壳（/project 与 /inspirations 共用）。
- * 仅承载品牌与两项导航；账号菜单由各页面右上角提供，不在此处重复。
+ * 创作台统一页面壳（/project 与 /inspirations 共用）。
+ * 承载品牌、两项导航、壳级唯一滚动容器与顶部操作浮层（右上角账号菜单固定，不随内容滚动）。
  * 折叠偏好通过 useSyncExternalStore 与 localStorage 同步，服务端快照固定为展开。
  */
 "use client";
@@ -174,22 +174,16 @@ function StudioSidebarHeader() {
 
 export interface StudioSidebarProps {
   children: ReactNode;
-  /** app 注入：页面右上角用户菜单 UI（features/auth） */
+  /** app 注入：右上角顶部操作浮层内的用户菜单 UI（features/auth） */
   accountMenu?: ComponentType<UserMenuProps>;
   /** app 注入：账号设置弹窗 UI（features/auth） */
   accountSettings?: ComponentType<AccountSettingsProps>;
-  /** 页面右上角附加操作（如灵感大厅的页头标题） */
-  headerContent?: ReactNode;
-  /** 页面自带顶部操作（如项目页的账号菜单）时，不额外渲染共享顶栏 */
-  hideHeader?: boolean;
 }
 
 function StudioShellContent({
   children,
   accountMenu: AccountMenu,
   accountSettings: AccountSettings,
-  headerContent,
-  hideHeader,
 }: StudioSidebarProps) {
   const { t } = useTranslation();
   const { isMobile } = useSidebar();
@@ -205,35 +199,33 @@ function StudioShellContent({
         <StudioNav />
       </Sidebar>
 
-      <SidebarInset className="h-dvh min-h-0 min-w-0 overflow-hidden">
-        {hideHeader ? (
-          <div className="relative min-h-0 min-w-0 flex-1 pt-12 md:pt-0">
-            {isMobile ? (
-              <div className="absolute top-2 left-3 z-10">
-                <StudioMobileTrigger />
-              </div>
-            ) : null}
-            {children}
-          </div>
-        ) : (
-          <>
-            <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-3 sm:px-4 lg:px-6">
-              <div className="flex min-w-0 items-center gap-2">
-                {isMobile ? <StudioMobileTrigger /> : null}
-                {headerContent}
-              </div>
-              {AccountMenu && AccountSettings ? (
-                <StudioAccountMenu
-                  accountMenu={AccountMenu}
-                  accountSettings={AccountSettings}
-                />
-              ) : null}
-            </header>
-            <div className="scrollbar-ui min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+      <SidebarInset className="relative h-dvh min-h-0 min-w-0 overflow-hidden">
+        {/* 壳级唯一滚动容器：两页内容都在此滚动，顶部操作浮层在其外固定 */}
+        <div className="scrollbar-ui scrollbar-ui-stable min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-12 md:pt-0">
+          {/* 统一内容容器（两页共用）：对齐即梦首页内容区留白——上/下 80px、左 40px、右侧通过 24px 内边距 + 16px 原生滚动条得到 40px 视觉边距；
+              本项目 scrollbar-width: thin 预留槽位实测 10px（scrollbar-ui-stable），故右内边距取 30px 保持同等视觉边距。移动端沿用 16px 左右 / 24px 上下。 */}
+          <div className="px-4 pb-6 pt-6 md:py-20 md:pl-10 md:pr-[30px]">
+            <div data-slot="studio-content" className="mx-auto w-full max-w-[2064px]">
               {children}
             </div>
-          </>
-        )}
+          </div>
+        </div>
+        {/* 顶部操作浮层：绝对定位在滚动容器之外，距顶部/右侧 20px，内容滚动时从下方经过（对齐即梦首页模式） */}
+        <div className="pointer-events-none absolute inset-x-0 top-5 z-10 flex items-center justify-between gap-3 px-5">
+          {isMobile ? (
+            <div className="pointer-events-auto">
+              <StudioMobileTrigger />
+            </div>
+          ) : null}
+          {AccountMenu && AccountSettings ? (
+            <div className="pointer-events-auto ml-auto">
+              <StudioAccountMenu
+                accountMenu={AccountMenu}
+                accountSettings={AccountSettings}
+              />
+            </div>
+          ) : null}
+        </div>
       </SidebarInset>
     </>
   );

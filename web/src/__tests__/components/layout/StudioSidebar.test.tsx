@@ -69,10 +69,21 @@ describe("创作台侧栏导航", () => {
     expect(screen.getByRole("link", { name: "画布" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("提供账号菜单注入位，但不放在侧栏导航中", () => {
+  it("账号菜单由顶部浮层提供，位于滚动容器之外，侧栏内不重复渲染", () => {
     const { container } = renderShell();
 
-    expect(screen.getByTestId("account-menu")).toBeTruthy();
+    const menu = screen.getByTestId("account-menu");
+    const scroller = container.querySelector("[data-slot='sidebar-inset'] .scrollbar-ui");
+
+    expect(scroller).toBeTruthy();
+    expect(scroller?.className).toContain("scrollbar-ui-stable");
+    expect(scroller?.textContent).toContain("main content");
+    const content = scroller?.querySelector("[data-slot='studio-content']");
+    expect(content).toBeTruthy();
+    expect(content?.className).toContain("max-w-[2064px]");
+    expect(content?.textContent).toBe("main content");
+    expect(scroller?.contains(menu)).toBe(false);
+    expect(container.querySelector("header")).toBeNull();
     expect(container.querySelector("[data-slot='sidebar'] [data-testid='account-menu']")).toBeNull();
   });
 

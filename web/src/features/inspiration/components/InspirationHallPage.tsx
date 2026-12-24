@@ -7,19 +7,36 @@ import {
   type InspirationMode,
   type InspirationPublicEntry,
 } from "@leosa/shared/inspirations";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  CloseOutlined,
-  PictureOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-} from "@/components/ui/AppIcon";
+import { ReloadOutlined, SearchOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupClearButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toggleVariants } from "@/components/ui/toggle";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
 import { fetchInspirationEntries } from "../api";
@@ -28,27 +45,282 @@ import { InspirationDetailDialog } from "./InspirationDetailDialog";
 
 const GRID_CLASS =
   "grid grid-cols-1 min-[900px]:grid-cols-2 min-[1200px]:grid-cols-3 min-[1560px]:grid-cols-4 min-[2064px]:grid-cols-5 justify-items-center gap-4 mx-auto max-w-[2064px]";
-const CHIP_CLASS = "h-7 shrink-0 rounded-full px-2.5 text-xs";
+const ALL_MODE_VALUE = "all";
+const ALL_CATEGORY_VALUE = "all";
+const CATEGORY_VALUE_PREFIX = "category:";
 const INITIAL_SKELETON_COUNT = 8;
 const NEXT_PAGE_SKELETON_COUNT = 4;
 const LOAD_MORE_ROOT_MARGIN = "400px";
+const CATEGORY_GAP_PX = 8;
+const CATEGORY_MAX_ROWS = 2;
+
+function categoryToggleValue(name: string) {
+  return `${CATEGORY_VALUE_PREFIX}${name}`;
+}
+
+interface CategoryLayout {
+  visibleNames: string[];
+  hiddenNames: string[];
+}
+
+function countWrappedRows(widths: number[], availableWidth: number) {
+  if (widths.length === 0) return 0;
+  let rows = 1;
+  let rowWidth = 0;
+  for (const width of widths) {
+    if (rowWidth === 0) {
+      rowWidth = width;
+    } else if (rowWidth + CATEGORY_GAP_PX + width <= availableWidth) {
+      rowWidth += CATEGORY_GAP_PX + width;
+    } else {
+      rows += 1;
+      rowWidth = width;
+    }
+  }
+  return rows;
+}
+
+function computeCategoryLayout(
+  categories: string[],
+  categoryWidths: number[],
+  moreWidth: number,
+  availableWidth: number,
+  selected: string | null,
+): CategoryLayout {
+  const allIndices = categories.map((_, index) => index);
+  const widthsOf = (indices: number[]) => indices.map((index) => categoryWidths[index]);
+  if (countWrappedRows(widthsOf(allIndices), availableWidth) <= CATEGORY_MAX_ROWS) {
+    return { visibleNames: categories, hiddenNames: [] };
+  }
+
+  let prefixCount = 0;
+  for (let count = categories.length - 1; count >= 0; count -= 1) {
+    if (
+      countWrappedRows([...widthsOf(allIndices.slice(0, count)), moreWidth], availableWidth) <=
+      CATEGORY_MAX_ROWS
+    ) {
+      prefixCount = count;
+      break;
+    }
+  }
+
+  let visibleIndices = allIndices.slice(0, prefixCount);
+  const selectedIndex = selected ? categories.indexOf(selected) : -1;
+  if (selectedIndex >= 0 && !visibleIndices.includes(selectedIndex)) {
+    let candidate = [...visibleIndices];
+    let placed = false;
+    while (candidate.length > 0) {
+      const withSelected = [...candidate, selectedIndex];
+      if (
+        countWrappedRows([...widthsOf(withSelected), moreWidth], availableWidth) <=
+        CATEGORY_MAX_ROWS
+      ) {
+        visibleIndices = withSelected;
+        placed = true;
+        break;
+      }
+      candidate = candidate.slice(0, -1);
+    }
+    if (!placed) visibleIndices = [selectedIndex];
+  }
+
+  const visibleSet = new Set(visibleIndices);
+  return {
+    visibleNames: visibleIndices.map((index) => categories[index]),
+    hiddenNames: categories.filter((_, index) => !visibleSet.has(index)),
+  };
+}
+
+interface CategoryChipBarProps {
+  categories: string[];
+  selected: string | null;
+  allLabel: string;
+  moreLabel: string;
+  ariaLabel: string;
+  className?: string;
+  onSelectedChange: (category: string | null) => void;
+}
+
+/** 分类标签条：「全部」位于首列，其余分类在右侧折行最多两行，超出项收进「更多」菜单。 */
+function CategoryChipBar({
+  categories,
+  selected,
+  allLabel,
+  moreLabel,
+  ariaLabel,
+  className,
+  onSelectedChange,
+}: CategoryChipBarProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLDivElement | null>(null);
+  const [categoryLayout, setCategoryLayout] = useState<CategoryLayout>(() => ({
+    visibleNames: categories,
+    hiddenNames: [],
+  }));
+
+  const recalcLayout = useCallback(() => {
+    const list = listRef.current;
+    const measure = measureRef.current;
+    const fallback: CategoryLayout = { visibleNames: categories, hiddenNames: [] };
+    if (!list || !measure || categories.length === 0) {
+      setCategoryLayout((previous) =>
+        previous.visibleNames === categories && previous.hiddenNames.length === 0
+          ? previous
+          : fallback,
+      );
+      return;
+    }
+
+    const categoryWidths = Array.from(
+      measure.querySelectorAll<HTMLElement>('[data-measure="category"]'),
+      (element) => element.getBoundingClientRect().width,
+    );
+    const moreWidth =
+      measure.querySelector<HTMLElement>('[data-measure="more"]')?.getBoundingClientRect().width ??
+      0;
+    const availableWidth = list.clientWidth;
+    const canMeasure =
+      availableWidth > 0 &&
+      categoryWidths.length === categories.length &&
+      categoryWidths.every((width) => width > 0) &&
+      moreWidth > 0;
+    const next = canMeasure
+      ? computeCategoryLayout(categories, categoryWidths, moreWidth, availableWidth, selected)
+      : fallback;
+    setCategoryLayout((previous) =>
+      previous.visibleNames.length === next.visibleNames.length &&
+      previous.hiddenNames.length === next.hiddenNames.length &&
+      previous.visibleNames.every((name, index) => name === next.visibleNames[index]) &&
+      previous.hiddenNames.every((name, index) => name === next.hiddenNames[index])
+        ? previous
+        : next,
+    );
+  }, [categories, selected]);
+
+  useLayoutEffect(() => {
+    recalcLayout();
+    const list = listRef.current;
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(recalcLayout);
+    if (list) observer?.observe(list);
+    window.addEventListener("resize", recalcLayout);
+    let cancelled = false;
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    void fonts?.ready.then(() => {
+      if (!cancelled) recalcLayout();
+    });
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      window.removeEventListener("resize", recalcLayout);
+    };
+  }, [recalcLayout, allLabel, moreLabel]);
+
+  const value =
+    selected === null ? ALL_CATEGORY_VALUE : categoryToggleValue(selected);
+
+  const handleValueChange = (nextValue: string) => {
+    if (!nextValue || nextValue === ALL_CATEGORY_VALUE) {
+      onSelectedChange(null);
+      return;
+    }
+    if (nextValue.startsWith(CATEGORY_VALUE_PREFIX)) {
+      onSelectedChange(nextValue.slice(CATEGORY_VALUE_PREFIX.length));
+    }
+  };
+
+  const visibleNames = categoryLayout.visibleNames.filter((name) => categories.includes(name));
+  const hiddenNames = categoryLayout.hiddenNames.filter((name) => categories.includes(name));
+
+  return (
+    <div className={cn("relative w-full min-w-0", className)}>
+      <ToggleGroup
+        type="single"
+        variant="chip"
+        spacing={2}
+        value={value}
+        onValueChange={handleValueChange}
+        aria-label={ariaLabel}
+        className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-start"
+      >
+        <ToggleGroupItem value={ALL_CATEGORY_VALUE}>{allLabel}</ToggleGroupItem>
+        <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-2">
+          {visibleNames.map((name) => (
+            <ToggleGroupItem key={name} value={categoryToggleValue(name)}>
+              <span className="max-w-40 truncate">{name}</span>
+            </ToggleGroupItem>
+          ))}
+          {hiddenNames.length > 0 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="default"
+                  className="rounded-lg px-3.5 text-muted-foreground"
+                >
+                  {moreLabel}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {hiddenNames.map((name) => (
+                  <DropdownMenuItem key={name} onSelect={() => onSelectedChange(name)}>
+                    <span className="max-w-60 truncate">{name}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </div>
+      </ToggleGroup>
+      <div
+        ref={measureRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 h-0 w-0 overflow-hidden"
+      >
+        <div className="flex w-max flex-nowrap gap-2">
+          {categories.map((name) => (
+            <span
+              key={name}
+              data-measure="category"
+              className={cn(toggleVariants({ variant: "chip", size: "default" }), "shrink-0")}
+            >
+              <span className="max-w-40 truncate">{name}</span>
+            </span>
+          ))}
+          <span
+            data-measure="more"
+            className={cn(
+              toggleVariants({ variant: "chip", size: "default" }),
+              "shrink-0 border border-transparent",
+            )}
+          >
+            {moreLabel}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface EmptyBlockProps {
-  icon: ReactNode;
   title: string;
-  description: string;
+  description?: string;
   action?: ReactNode;
 }
 
-function EmptyBlock({ icon, title, description, action }: EmptyBlockProps) {
+function EmptyBlock({ title, description, action }: EmptyBlockProps) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-6 py-14 text-center">
-      <div className="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        {icon}
+    <div className="flex flex-col items-center justify-center gap-4 px-6 py-16 text-center">
+      <div className="space-y-1.5">
+        <p className="text-sm text-muted-foreground">{title}</p>
+        {description ? (
+          <p className="mx-auto max-w-md text-xs leading-relaxed text-muted-foreground">
+            {description}
+          </p>
+        ) : null}
       </div>
-      <p className="text-sm font-medium text-foreground">{title}</p>
-      <p className="max-w-md text-xs leading-relaxed text-muted-foreground">{description}</p>
-      {action ? <div className="mt-2">{action}</div> : null}
+      {action ? <div>{action}</div> : null}
     </div>
   );
 }
@@ -105,6 +377,8 @@ export default function InspirationHallPage() {
         },
         signal,
       ),
+    // 筛选切换请求未返回时保留上一份响应，分类选项与选中态不塌缩；渲染层据 isPlaceholderData 展示骨架
+    placeholderData: keepPreviousData,
     getNextPageParam: (lastPage) =>
       lastPage.page * lastPage.pageSize < lastPage.total ? lastPage.page + 1 : undefined,
   });
@@ -113,10 +387,31 @@ export default function InspirationHallPage() {
   const items = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
   const total = pages?.[0]?.total ?? 0;
   const hasEnabledSources = (pages?.[0]?.facets.sources.length ?? 0) > 0;
-  const rawCategoryFacets = pages?.[0]?.facets.categories ?? [];
-  const categoryFacets = selectedCategory && !rawCategoryFacets.some((facet) => facet.name === selectedCategory)
-    ? [{ name: selectedCategory, count: 0 }, ...rawCategoryFacets]
-    : rawCategoryFacets;
+  // 仅把真实分类（计数 > 0）视为可用分类；服务端回显的 0 计数选中项由下方选中分类回落补齐
+  const responseCategoryNames = useMemo(
+    () =>
+      pages?.[0]?.facets.categories
+        .filter((facet) => facet.count > 0)
+        .map((facet) => facet.name) ?? [],
+    [pages],
+  );
+  // 已加载响应显示当前分类在所选类型下不存在时，清除分类筛选回到「全部」。
+  // 使用渲染期条件更新（React 支持的派生状态调整），避免先提交无效选中态或额外特效请求。
+  const selectedCategoryUnavailable =
+    selectedCategory !== null &&
+    selectedMode !== null &&
+    pages?.[0] !== undefined &&
+    !query.isPlaceholderData &&
+    !responseCategoryNames.includes(selectedCategory);
+  if (selectedCategoryUnavailable) {
+    setSelectedCategory(null);
+  }
+  const categoryNames = useMemo(() => {
+    if (selectedCategory && !responseCategoryNames.includes(selectedCategory)) {
+      return [selectedCategory, ...responseCategoryNames];
+    }
+    return responseCategoryNames;
+  }, [responseCategoryNames, selectedCategory]);
   const modeFacetTotal = INSPIRATION_MODES.reduce(
     (sum, mode) => sum + (pages?.[0]?.facets.modes[mode] ?? 0),
     0,
@@ -125,7 +420,7 @@ export default function InspirationHallPage() {
   const hasFilters =
     search !== "" || selectedCategory !== null || selectedMode !== null;
   const showFilters =
-    hasFilters || hasEnabledSources || categoryFacets.length > 0 || modeFacetTotal > 0;
+    hasFilters || hasEnabledSources || categoryNames.length > 0 || modeFacetTotal > 0;
 
   const resetFilters = () => {
     setSearchInput("");
@@ -136,6 +431,26 @@ export default function InspirationHallPage() {
 
   const triggerSearch = () => {
     setSearch(searchInput.trim().slice(0, INSPIRATION_SEARCH_MAX_LENGTH));
+  };
+
+  const handleModeValueChange = (value: string) => {
+    if (!value || value === ALL_MODE_VALUE) {
+      setSelectedMode(null);
+      return;
+    }
+    const nextMode = INSPIRATION_MODES.find((mode) => mode === value) ?? null;
+    setSelectedMode(nextMode);
+    // 当前响应（未处于占位数据）能给出该分类各类型的计数；目标类型计数为 0 说明该类型没有这个分类，原子清除分类避免请求无效组合
+    if (
+      nextMode &&
+      selectedCategory &&
+      pages?.[0] &&
+      !query.isPending &&
+      !query.isPlaceholderData &&
+      pages[0].facets.modes[nextMode] === 0
+    ) {
+      setSelectedCategory(null);
+    }
   };
 
   const loadErrorText =
@@ -163,7 +478,7 @@ export default function InspirationHallPage() {
   }, [canLoadMore, fetchNextPage]);
 
   const renderContent = () => {
-    if (query.isPending) {
+    if (query.isPending || query.isPlaceholderData) {
       return (
         <div className={GRID_CLASS}>
           {Array.from({ length: INITIAL_SKELETON_COUNT }).map((_, index) => (
@@ -176,11 +491,15 @@ export default function InspirationHallPage() {
     if (query.isError && !pages) {
       return (
         <EmptyBlock
-          icon={<PictureOutlined className="size-5" />}
           title={String(t("inspirations.errors.loadFailed"))}
           description={loadErrorText}
           action={
-            <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="default"
+              onClick={() => void query.refetch()}
+            >
               <ReloadOutlined />
               {String(t("inspirations.detail.retry"))}
             </Button>
@@ -195,11 +514,15 @@ export default function InspirationHallPage() {
       if (hasFilters) {
         return (
           <EmptyBlock
-            icon={<SearchOutlined className="size-5" />}
             title={String(t("inspirations.empty.filteredTitle"))}
-            description={String(t("inspirations.empty.filteredDesc"))}
             action={
-              <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="default"
+                className="px-4"
+                onClick={resetFilters}
+              >
                 {String(t("inspirations.empty.reset"))}
               </Button>
             }
@@ -209,7 +532,6 @@ export default function InspirationHallPage() {
       if (!hasEnabledSources) {
         return (
           <EmptyBlock
-            icon={<PictureOutlined className="size-5" />}
             title={String(t("inspirations.empty.noSourcesTitle"))}
             description={String(t("inspirations.empty.noSourcesDesc"))}
           />
@@ -217,7 +539,6 @@ export default function InspirationHallPage() {
       }
       return (
         <EmptyBlock
-          icon={<PictureOutlined className="size-5" />}
           title={String(t("inspirations.empty.noEntriesTitle"))}
           description={String(t("inspirations.empty.noEntriesDesc"))}
         />
@@ -267,132 +588,88 @@ export default function InspirationHallPage() {
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-      <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto">
-        <main className="mx-auto max-w-[2064px] px-4 py-6 sm:px-6 md:py-8">
-          <h1 className="text-2xl font-semibold tracking-tight">{t("inspirations.title")}</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">{t("inspirations.subtitle")}</p>
+    <>
+      <div className="text-foreground">
+        <h1 className="text-2xl font-semibold tracking-tight">{t("inspirations.title")}</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">{t("inspirations.subtitle")}</p>
 
-          {showFilters ? (
-            <div className="mt-6 flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("inspirations.filters.modeLabel")}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={selectedMode === null ? "default" : "outline"}
-                    aria-pressed={selectedMode === null}
-                    onClick={() => setSelectedMode(null)}
-                    className={CHIP_CLASS}
-                  >
-                    {t("inspirations.filters.all")}
-                  </Button>
-                  {INSPIRATION_MODES.map((mode) => {
-                    const active = selectedMode === mode;
-                    return (
-                      <Button
-                        key={mode}
-                        type="button"
-                        size="xs"
-                        variant={active ? "default" : "outline"}
-                        aria-pressed={active}
-                        onClick={() => setSelectedMode(active ? null : mode)}
-                        className={CHIP_CLASS}
-                      >
-                        {t(`inspirations.modes.${mode}`)}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
+        {showFilters ? (
+          // 工具条：移动端按 DOM 顺序三行（类型 / 分类 / 搜索）；桌面用网格重排为两行（第一行类型 + 右置搜索，第二行通栏分类）
+          <div className="mt-6 grid grid-cols-1 gap-3 md:grid-cols-[auto_minmax(0,1fr)] md:items-center">
+            <ToggleGroup
+              type="single"
+              variant="chip"
+              spacing={2}
+              value={selectedMode ?? ALL_MODE_VALUE}
+              onValueChange={handleModeValueChange}
+              aria-label={String(t("inspirations.filters.modeAriaLabel"))}
+              className="w-fit max-w-full md:col-start-1 md:row-start-1"
+            >
+              <ToggleGroupItem value={ALL_MODE_VALUE}>
+                {t("inspirations.filters.all")}
+              </ToggleGroupItem>
+              {INSPIRATION_MODES.map((mode) => (
+                <ToggleGroupItem key={mode} value={mode}>
+                  {t(`inspirations.modes.${mode}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
 
-              <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="scrollbar-ui scrollbar-ui-hidden flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={selectedCategory === null ? "default" : "outline"}
-                    aria-pressed={selectedCategory === null}
-                    onClick={() => setSelectedCategory(null)}
-                    className={CHIP_CLASS}
-                  >
-                    {t("inspirations.filters.all")}
-                  </Button>
-                  {categoryFacets.map((facet) => {
-                    const active = selectedCategory === facet.name;
-                    return (
-                      <Button
-                        key={facet.name}
-                        type="button"
-                        size="xs"
-                        variant={active ? "default" : "outline"}
-                        aria-pressed={active}
-                        onClick={() => setSelectedCategory(active ? null : facet.name)}
-                        className={CHIP_CLASS}
-                      >
-                        <span className="max-w-40 truncate">{facet.name}</span>
-                      </Button>
-                    );
-                  })}
-                </div>
+            <CategoryChipBar
+              categories={categoryNames}
+              selected={selectedCategory}
+              allLabel={String(t("inspirations.filters.all"))}
+              moreLabel={String(t("common.more"))}
+              ariaLabel={String(t("inspirations.filters.categoryAriaLabel"))}
+              className="md:col-span-2 md:row-start-2"
+              onSelectedChange={setSelectedCategory}
+            />
 
-                <div className="relative flex h-9 w-full shrink-0 items-center sm:w-72">
-                  <SearchOutlined className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
-                  <Input
-                    type="text"
-                    value={searchInput}
-                    maxLength={INSPIRATION_SEARCH_MAX_LENGTH}
-                    enterKeyHint="search"
-                    aria-label={String(t("inspirations.searchLabel"))}
-                    placeholder={String(t("inspirations.searchPlaceholder"))}
-                    onChange={(event) =>
-                      setSearchInput(event.target.value.slice(0, INSPIRATION_SEARCH_MAX_LENGTH))
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") triggerSearch();
+            <InputGroup className="md:col-start-2 md:row-start-1 md:w-64 md:justify-self-end">
+              <InputGroupAddon align="inline-start">
+                <SearchOutlined />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="text"
+                value={searchInput}
+                maxLength={INSPIRATION_SEARCH_MAX_LENGTH}
+                enterKeyHint="search"
+                aria-label={String(t("inspirations.searchLabel"))}
+                placeholder={String(t("inspirations.searchPlaceholder"))}
+                onChange={(event) =>
+                  setSearchInput(event.target.value.slice(0, INSPIRATION_SEARCH_MAX_LENGTH))
+                }
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") triggerSearch();
+                }}
+              />
+              <InputGroupAddon align="inline-end" className="gap-0.5 py-0">
+                {searchInput ? (
+                  <InputGroupClearButton
+                    onClear={() => {
+                      setSearchInput("");
+                      setSearch("");
                     }}
-                    className="h-9 pr-[5.25rem] pl-9 text-sm"
                   />
-                  <div className="absolute right-1.5 flex items-center gap-1">
-                    {searchInput ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={String(t("inspirations.clearSearch"))}
-                        onClick={() => {
-                          setSearchInput("");
-                          setSearch("");
-                        }}
-                      >
-                        <CloseOutlined />
-                      </Button>
-                    ) : null}
-                    <Button type="button" variant="secondary" size="xs" onClick={triggerSearch}>
-                      {t("inspirations.searchButton")}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : null}
+                ) : null}
+                <InputGroupButton
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="h-7 px-2.5"
+                  onClick={triggerSearch}
+                >
+                  {String(t("inspirations.searchButton"))}
+                </InputGroupButton>
+              </InputGroupAddon>
+            </InputGroup>
+          </div>
+        ) : null}
 
-          {hasFilters ? (
-            <div className="mt-4 flex justify-end">
-              <Button type="button" variant="ghost" size="xs" onClick={resetFilters}>
-                {String(t("inspirations.resetFilters"))}
-              </Button>
-            </div>
-          ) : null}
-
-          <div className="mt-6">{renderContent()}</div>
-        </main>
+        <div className="mt-6">{renderContent()}</div>
       </div>
 
       <InspirationDetailDialog entry={detailEntry} onClose={() => setDetailEntry(null)} />
-    </div>
+    </>
   );
 }

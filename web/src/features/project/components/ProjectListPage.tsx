@@ -1,7 +1,7 @@
 /**
  * 项目列表页 UI（挂载于 /project 路由壳）。
  * 展示当前用户的全部画布项目（新建卡片 + 项目网格），支持新建、打开、重命名、删除；
- * 顶部头像菜单提供账户设置入口与语言偏好切换、退出登录。
+ * 右上角账号菜单与页面滚动由 StudioSidebar 壳统一提供。
  */
 
 "use client";
@@ -9,11 +9,11 @@
 import { PROJECT_NAME_MAX_LENGTH } from "@leosa/shared/project";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ComponentType, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
-import { CheckOutlined, ChevronDownIcon, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOpenOutlined, PictureOutlined, PlusOutlined } from "@/components/ui/AppIcon";
+import { CheckOutlined, ClockCircleOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, FolderOpenOutlined, PictureOutlined, PlusOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
@@ -33,9 +33,7 @@ import {
   useProjects,
   useProjectsInitialLoad,
 } from "@/entities/project";
-import { logout, savePreference, useCurrentUser } from "@/entities/user";
 import { formatDateTimeYmd } from "@/lib/utils/format";
-import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
 
 // 固定卡片 400×290（预览 190 + 信息区 100），让空列表首帧与项目数据加载后的网格行保持同一尺寸。
 const PROJECT_CARD_PREVIEW_CLASS = "h-[190px]";
@@ -47,21 +45,11 @@ const INITIAL_SKELETON_COUNT = 8;
 interface ProjectListPageProps {
   /** app 注入：等待画布未落盘的保存完成（项目列表不导入 canvas） */
   flushPendingCanvasSaves: () => Promise<void>;
-  /** app 注入：用户菜单 UI（features/auth） */
-  accountMenu: ComponentType<UserMenuProps>;
-  /** app 注入：账号设置弹窗 UI（features/auth） */
-  accountSettings: ComponentType<AccountSettingsProps>;
 }
 
-export default function ProjectListPage({
-  flushPendingCanvasSaves,
-  accountMenu: AccountMenu,
-  accountSettings: AccountSettings,
-}: ProjectListPageProps) {
+export default function ProjectListPage({ flushPendingCanvasSaves }: ProjectListPageProps) {
   const router = useRouter();
   const { notification } = useAppFeedback();
-  const [avatarOpen, setAvatarOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
@@ -70,8 +58,7 @@ export default function ProjectListPage({
   const coverInputRef = useRef<HTMLInputElement>(null);
   const coverTargetRef = useRef<string | null>(null);
   const [coverUploadingId, setCoverUploadingId] = useState<string | null>(null);
-  const user = useCurrentUser();
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const projects = useProjects();
   const isInitialLoad = useProjectsInitialLoad();
 
@@ -145,61 +132,14 @@ export default function ProjectListPage({
   };
 
   return (
-    <div className="ui-select-none h-full overflow-y-auto p-6 text-foreground md:p-10">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-8 mx-auto max-w-[2064px]">
+    <div className="ui-select-none text-foreground">
+      {/* Header：与灵感大厅统一为同一主标题字号 + 一行副标题，项目页额外保留数量 */}
+      <div className="mb-8">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-lg font-semibold m-0">{t("project.all")}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("project.all")}</h1>
           <span className="text-sm text-muted-foreground">{projects.length}</span>
         </div>
-
-        <AccountMenu
-          open={avatarOpen}
-          onOpenChange={setAvatarOpen}
-          side="bottom"
-          align="end"
-          showAdminEntry
-          items={[
-            { key: "settings", label: t("auth.accountSettings") },
-            {
-              key: "lang",
-              label: i18n.language === "zh" ? "简体中文" : "English",
-              extra: <span className="text-xs font-semibold opacity-60">{i18n.language === "zh" ? "中" : "EN"}</span>,
-            },
-          ]}
-          onItemClick={(key) => {
-            if (key === "settings") {
-              setSettingsOpen(true);
-            } else if (key === "lang") {
-              void savePreference("language", i18n.language === "zh" ? "en" : "zh");
-            }
-          }}
-          onLogout={() => logout().finally(() => router.push("/login"))}
-          trigger={
-            /* 用户信息 SSR 直出（根布局注入 cookie 缓存），水合后由 /me 校正 */
-            <Button
-              type="button"
-              variant="ghost"
-              aria-label={t("auth.accountSettings")}
-              className="h-auto gap-2 rounded-lg bg-popover px-2 py-1 text-foreground hover:bg-muted"
-            >
-              <div className="flex size-8 items-center justify-center overflow-hidden rounded-full text-xs font-bold">
-                <ResolvedImage
-                  value={user?.avatarKey}
-                  alt=""
-                  className="h-full w-full object-cover"
-                  fallback={(
-                    <span className="flex size-full items-center justify-center bg-primary text-primary-foreground">
-                      {(user?.username || t("auth.defaultUser"))[0].toUpperCase()}
-                    </span>
-                  )}
-                />
-              </div>
-              <span className="text-sm font-medium text-foreground">{user?.username || t("auth.defaultUser")}</span>
-              <ChevronDownIcon className="size-3 text-muted-foreground" />
-            </Button>
-          }
-        />
+        <p className="mt-1.5 text-sm text-muted-foreground">{t("project.subtitle")}</p>
       </div>
 
       {/* Grid */}
@@ -347,8 +287,6 @@ export default function ProjectListPage({
           className="hidden"
           onChange={handleCoverChange}
         />
-
-      <AccountSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <DestructiveConfirmModal
         open={!!deleteTarget}

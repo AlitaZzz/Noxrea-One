@@ -1,10 +1,12 @@
 # 创作台左侧导航壳（Studio Sidebar）
 
-状态：已实现（2026-12-23 用户确认验收并指示更新状态；实现随 `5d5eee18` 提交。左侧仅「灵感 / 画布」两项、画布指向现有 `/project`、账号菜单保留页面右上角、侧栏支持折叠与持久化；用户撤销首页内容改造，要求 `/project` 页面内容保持原样、仅保留左侧菜单，并进一步移除项目页「灵感大厅」入口、侧栏边轨与可见边框、统一 Tooltip 配色、侧栏宽 240px、项目卡片高 290 宽上限 400 五列自适应无边框、修复窄屏触发按钮与标题重叠。验收与验证记录见文末「当前状态」。）
+状态：已确认（2026-12-23 首次实现并随 `5d5eee18` 提交、经用户验收；2026-12-24 用户确认按即梦首页式统一壳修订并实现：壳级唯一内容滚动容器 + 顶部操作浮层 + 两页共用统一内容容器，右上角账号菜单固定，两页内容结构各自保持；待用户验收后由用户设为「已实现」，验证记录与缺口见文末「当前状态」。）
 
 ## 目标
 
 将用户端创作台的入口页（`/project`）与灵感大厅（`/inspirations`）改为「左侧双项导航 + 右侧原有页面」布局。参考图只用于左侧导航布局：`/project` 主内容保持原有形态（标题、数量、右上角账号菜单、新建项目卡片与项目网格），不新增 Hero、静态提示词区、亮点功能或作品展示区；原「灵感大厅」链接由侧栏导航承接并移除。
+
+2026-12-24 修订：两页共用同一个页面壳（侧栏 + 壳级唯一内容滚动容器 + 顶部操作浮层 + 统一内容容器），右上角账号菜单固定在内容之上、不随滚动移动。该结构参考即梦首页（主内容区独立滚动，右上角操作区绝对定位在主滚动容器之外）；两页内容结构各自保持，但共用壳提供的同一内容容器（内边距与宽度上限一致，对齐即梦首页内容区留白），不互相靠齐。
 
 ## 范围
 
@@ -15,11 +17,17 @@
 - 用户头像与 `AccountMenu` 保留在页面右上角，不移到侧栏底部；不做参考图的积分 / 升级会员 / 通知 / 快捷入口。
 - `/project` 页面内容原样保留（仅移除与侧栏重复的「灵感大厅」入口），不添加任何新区块；`/inspirations` 仅移除顶部「返回项目」与重复账号菜单，搜索、分面、卡片、详情与分页保持原样。
 - 不接入 `/canvas/[projectId]`（画布页保持全屏与现有顶栏）、不改动 `/admin` 侧栏与任何管理端能力。
+- 2026-12-24（用户确认并指示实现）：`StudioSidebar` 仅保留一种壳结构，移除 `hideHeader` / `headerContent` 分支与 52px 共享顶栏；两页内容由壳级唯一内容滚动容器承载（侧栏导航自带的侧栏内滚动区除外），顶部操作浮层绝对定位在滚动容器之外（透明、无底栏/边框），右上角 `StudioAccountMenu` 在任意滚动位置固定；移动端抽屉触发位于浮层左侧。
+- 浮层相对内容区定位对齐即梦首页（顶部 20px、右侧 20px），保留现有「头像 + 用户名 + 下拉箭头」药丸触发按钮（按钮样式与交互不变）；滚动内容从浮层下方经过，不阻挡下方内容点击与滚动。
+- 两页内容结构保持：`/project` 保留标题「全部项目」+ 数量 + 网格；`/inspirations` 保留大标题 + 副标题 + 筛选带 + 网格；不将项目页内容向灵感页靠齐。
+- 2026-12-24（用户要求统一内容容器并参照即梦）：两页共用壳提供的内容容器，统一桌面端与移动端的内边距和内容宽度上限（取值见规则 1「侧栏与页面壳」）；页面组件不再各自声明内边距 / 最大宽度。
+- 2026-12-24（用户要求统一页头层级）：两页页头统一为同一主标题字号（`text-2xl font-semibold tracking-tight`）+ 一行副标题（`mt-1.5 text-sm text-muted-foreground`）；项目页补上副标题并保留项目数量。
 
 ### 非目标
 
 - 不做作品发布、公开作品流、点赞 / 收藏 / 评论、积分、会员、通知中心；不新增数据库表、迁移或服务端接口。
 - 不复制参考图的图片素材与第三方文案，不改造首页主内容。
+- 不引入即梦首页的促销横幅、积分 / 会员 / 通知 / CLI / 桌面端等入口，不改变账号菜单按钮形态。
 - 不改动画布编辑器内部、生成链路、灵感订阅同步与详情弹窗业务规则。
 
 ## 现状盘点（已验证事实，2026-12-23）
@@ -35,7 +43,7 @@
 
 > 规则编号供其他 Spec 引用（格式：`规则 N「标题」`）。
 
-### 1. 侧栏范围与导航
+### 1. 侧栏与页面壳
 
 - 侧栏仅挂载于 `/project` 与 `/inspirations` 的路由壳；`/canvas/[projectId]` 与 `/admin` 保持各自现有壳，不共享导航组件状态。
 - 导航项固定两项，顺序与参考图一致：
@@ -44,32 +52,42 @@
 - 当前路由对应项高亮；`/inspirations` 与 `/project` 均为精确匹配，`/project` 不匹配 `/canvas/*`。
 - 侧栏展开宽 240px（通过 `SidebarProvider` 的 `--sidebar-width` 覆盖，保证 gap 与主内容偏移同步），折叠宽 3rem。
 - 侧栏顶部展示品牌标识（`web/public/brand` 下的透明 PNG：展开用 `leosa-logo-horizontal-white-176.png`，折叠用圆形徽标 `leosa-emblem-96.png`）；「收起侧栏」按钮紧邻品牌标识，折叠后点击徽标展开（附 Tooltip）；不渲染 `SidebarRail`，侧栏不显示可见边框，仅靠背景对比区分。
-- 底部不放置账号菜单（`AccountMenu` 仍由两页各自在右上角渲染）。
+- 底部不放置账号菜单；账号菜单由壳的顶部操作浮层在右上角统一提供（两页共用 `StudioAccountMenu`）。
 - 折叠状态独立持久化（键名与 `AdminShell` 区分，`noxrea-studio-sidebar-collapsed`），刷新后保持；折叠后仅显示图标并保留 Tooltip；移动端由 `Sidebar` 提供抽屉入口。
 - 项目 Tooltip 统一使用 `components/ui/tooltip.tsx` 的参考图配色（气泡 `#404040` + 白色文字，明暗主题一致），不显示箭头，默认 `sideOffset = 8px`。
+- 页面壳（2026-12-24 修订）：两页使用同一种壳结构，不再区分「共享顶栏 / `hideHeader`」分支，不渲染整行顶栏或底边框。
+  - `SidebarInset` 内唯一的内容滚动容器（`.scrollbar-ui scrollbar-ui-stable`、`flex-1 min-h-0 overflow-y-auto`）占满内容区；`scrollbar-ui-stable` 预留纵向滚动条槽位，骨架 / 正式卡片切换、筛选结果增减或项目列表加载导致滚动条出现或消失时内容区不横向跳动；侧栏导航 `SidebarContent` 自带的侧栏内滚动区独立存在、不承载页面内容；两页页面组件本身不再各自声明纵向滚动容器。
+  - 顶部操作浮层相对 `SidebarInset` 绝对定位（`absolute inset-x-0 top-5 px-5`，叠于滚动容器之上且位于滚动容器之外；对齐即梦首页把 `.top-actions-host` 绝对定位在主滚动容器之外的模式）：移动端左侧为侧栏抽屉触发按钮，右上角为 `StudioAccountMenu`（桌面端仅右上角账号菜单）。浮层无背景、无边框/底栏，内容滚动时从浮层下方经过。
+  - 浮层容器 `pointer-events-none`、各控件 `pointer-events-auto`，不阻挡下方内容的点击与滚动。
+  - 浮层位置对齐即梦首页：相对 `SidebarInset` 顶部 20px、右侧 20px（`top-5 right-5`，移动端抽屉触发同样距左侧 20px），滚动任意距离后右上角账号菜单位置不变。
+  - 账号菜单触发按钮保留现有「头像 + 用户名 + 下拉箭头」药丸样式（`bg-popover` 药丸底）：即梦右上角由积分 / 会员 / 消息 / CLI 等一排控件支撑，本项目仅有账号入口，保留用户名更清晰、点击区也更大；按钮样式、菜单条目、设置弹窗与登出逻辑不变。
+  - 移动端滚动容器顶部预留 48px 触发区（`pt-12`，仅移动端；桌面端不额外留白），避免抽屉触发按钮 / 账号菜单与页面标题重叠。
+  - 统一内容容器（2026-12-24 用户要求统一，参照即梦首页）：滚动容器内由壳包裹内容容器——外层内边距 `px-4 pb-6 pt-6 md:py-20 md:pl-10 md:pr-[30px]`，内层 `mx-auto w-full max-w-[2064px]`（`data-slot="studio-content"`）；两页页面组件根节点不再声明内边距或宽度上限。桌面端留白对齐即梦首页内容区（实测 `.content-QIjBZ9`：`padding: 80px 24px 80px 40px`、`max-width: 2108px`，左侧栏 240px，滚动容器原生滚动条 16px，左右视觉边距同为 40px，上下各 80px）；本项目滚动条为 `scrollbar-width: thin`（自定义 `::-webkit-scrollbar` 宽度在声明 `scrollbar-width` 后不生效），`scrollbar-ui-stable` 槽位实测宽 10px（`offsetWidth - clientWidth`），故右内边距取 `40 - 10 = 30px`，使左右视觉边距同为 40px；上下 80px，内容宽度上限沿用网格上限 2064px。移动端左右 16px、上下 24px（叠加滚动容器顶部 `pt-12` 后正文距视口顶部 72px）。
 
 ### 2. 项目页（`/project`）
 
-- `ProjectListPage` 仅移除与侧栏重复的「灵感大厅」链接与 `project.inspirationHall` 文案：保留标题「全部项目」+ 项目数量 + 右上角 `AccountMenu` + 新建项目卡片 + 项目网格。
+- `ProjectListPage` 仅移除与侧栏重复的「灵感大厅」链接与 `project.inspirationHall` 文案：保留标题「全部项目」+ 项目数量 + 右上角账号菜单（由壳的顶部操作浮层统一提供）+ 新建项目卡片 + 项目网格。
 - 项目卡片高 290（封面预览 190 + 信息区 100）、宽 `min(100%, 400px)`；网格居中自适应 1/2/3/4/5 列（断点 900 / 1200 / 1560 / 2064px），容器上限 2064px（5×400 + 4×16），保证任意列数下卡片宽度不低于 335px，超宽屏封顶 400×290；普通项目卡无可见边框（靠 `bg-card` 与背景对比），「新建项目」卡保留淡虚线 `border-border/40` 作为可创建暗示。
 - 首屏项目列表首次拉取完成前，在「新建项目」卡之后展示 8 张与正式卡片同尺寸（400×290、190px 预览 + 100px 信息）的 `components/ui/skeleton` 骨架卡，避免数据到达时布局跳动；首次拉取成功（含空列表）或失败后收口骨架，后续刷新已有列表不重复闪骨架。加载态由 `entities/project` 公共 selector `useProjectsInitialLoad` 提供。
-- 路由壳仅在外层包裹 `StudioSidebar`（`hideHeader` 模式，仅提供折叠触发按钮，不渲染共享顶栏或第二份账号菜单）；移动端触发按钮独立置于顶部操作区，不与页面标题/账号菜单重叠。
+- 路由壳在外层包裹与灵感大厅相同的 `StudioSidebar` 壳（传入 `accountMenu` / `accountSettings`，由壳在右上角浮层渲染唯一的账号菜单）；`ProjectListPage` 不再自行渲染账号菜单、不再接收 `accountMenu` / `accountSettings` props，也不再自行承担纵向滚动或内容容器留白（根节点仅保留 `ui-select-none text-foreground`，滚动与内边距 / 宽度上限由壳统一提供）。
+- 项目页页头（2026-12-24 统一）：与灵感大厅使用同一主标题样式（`text-2xl font-semibold tracking-tight`）与副标题样式（`mt-1.5 text-sm text-muted-foreground`）；标题行保留左侧「全部项目」+ 数量，下方补一行副标题 `project.subtitle`（中文「查看并管理你的全部画布项目」/ 英文「View and manage all your canvas projects」）。
 - 既有项目卡片能力（设置封面、重命名、删除、整卡跳转、未落盘保存 flush 后再刷新）不因布局调整而退化。
 
 ### 3. 灵感大厅页调整
 
-- 移除 `InspirationHallPage` 顶部「返回项目」链接与右侧 `AccountMenu` 及其相关本地状态（`avatarOpen` / `settingsOpen` / `router` / `useCurrentUser` 等仅服务于已移除 UI 的依赖）；账号菜单由 `StudioSidebar` 在共享顶栏右上角统一提供。
+- 移除 `InspirationHallPage` 顶部「返回项目」链接与右侧 `AccountMenu` 及其相关本地状态（`avatarOpen` / `settingsOpen` / `router` / `useCurrentUser` 等仅服务于已移除 UI 的依赖）；账号菜单由 `StudioSidebar` 在壳的右上角顶部操作浮层统一提供。
+- 2026-12-24 修订：`/inspirations` 不再有 52px 共享顶栏，`InspirationHallPage` 不再自持纵向滚动容器或内容容器留白 / 宽度上限（均由壳提供，根节点仅保留 `text-foreground`）；大标题、副标题、筛选带、网格与详情弹窗等页面内容保持不变。
 - 本次仅移除重复入口；灵感大厅后续的筛选带、卡片呈现与滚动加载调整由 [inspiration-hall-layout.md](inspiration-hall-layout.md) 规则 2「筛选带结构」、规则 3「卡片与网格」与规则 4「无限滚动与骨架」定义，详情弹窗与业务规则保持不变。
 
 ## 技术影响
 
-- 新增 app 层布局组件 `web/src/components/layout/StudioSidebar.tsx`（仅导航与壳，不含业务逻辑）；共享账号菜单 `StudioAccountMenu.tsx` 供灵感大厅顶栏使用；由 `(app)/project/page.tsx` 与 `(app)/inspirations/page.tsx` 组合 `SidebarProvider` + `StudioSidebar` + `SidebarInset`。
-- `ProjectListPage.tsx` 移除「灵感大厅」链接及 `StarOutlined` 引用，同步更新 `ProjectListPage.test.tsx`；`/project` 路由壳通过 `hideHeader` 避免与页面自带右上角账号菜单重复。
-- 修改 `InspirationHallPage.tsx`：移除顶部返回与账号菜单相关 UI / 状态，主内容区保持。
+- app 层布局组件 `web/src/components/layout/StudioSidebar.tsx`（仅导航与壳，不含业务逻辑）统一为侧栏 + 内容区唯一滚动容器 + 统一内容容器 + 顶部操作浮层，移除 `hideHeader` / `headerContent` props；`StudioAccountMenu.tsx` 由壳浮层渲染（按钮样式、下拉菜单与交互不变）；`(app)/project/page.tsx` 与 `(app)/inspirations/page.tsx` 均以 `accountMenu` / `accountSettings` 注入账号能力。
+- `ProjectListPage.tsx`：移除「灵感大厅」链接及 `StarOutlined` 引用；2026-12-24 再移除自带的 `AccountMenu` 实现、`accountMenu` / `accountSettings` props 及仅服务它的状态 / 导入（`avatarOpen` / `settingsOpen` / `useCurrentUser` / `logout` / `savePreference`），根节点去掉 `h-full overflow-y-auto` 与 `p-6 md:p-10` 内边距（改由壳统一内容容器提供），标题行去掉自身 `max-w-[2064px]` 并只保留「全部项目」+ 数量；同步更新 `ProjectListPage.test.tsx`。
+- `InspirationHallPage.tsx`：移除顶部返回与账号菜单相关 UI / 状态，主内容区保持；2026-12-24 去掉自身 `overflow-hidden` / `overflow-y-auto` 包裹，改由壳滚动；随后去掉根节点 `mx-auto max-w-[2064px] px-4 py-6 sm:px-6 md:py-8`，改由壳统一内容容器提供留白与宽度上限；根节点同时由 `<main>` 改为 `<div>`，避免在 `SidebarInset`（`<main>`）内嵌套 `<main>`。
 - 更新 `web/src/components/ui/tooltip.tsx`：统一气泡与箭头配色为 `#404040` + 白色文字。
-- 更新 `web/src/lib/i18n/zh-CN.json` 与 `en-US.json`：仅新增 `studio.nav.*` 与 `studio.brand` 键；移除 `inspirations.backToProjects` / `inspirations.accountMenu` / `project.inspirationHall`。
+- 更新 `web/src/lib/i18n/zh-CN.json` 与 `en-US.json`：新增 `studio.nav.*`、`studio.brand` 与 `project.subtitle` 键；移除 `inspirations.backToProjects` / `inspirations.accountMenu` / `project.inspirationHall`；`inspirations.subtitle` 改为前台文案（中文「浏览图片、视频与文本创作灵感」/ 英文「Browse image, video, and text ideas」）。
 - 新增压缩后的品牌资源 `web/public/brand/leosa-emblem-96.png` 与 `leosa-logo-horizontal-white-176.png`。
-- 更新 `InspirationHallPage.test.tsx`；新增 `StudioSidebar.test.tsx` 覆盖导航项、高亮、折叠偏好持久化与账号菜单位置。
+- 更新 `InspirationHallPage.test.tsx`（新增不自行声明内容容器宽度 / 内边距断言）与 `ProjectListPage.test.tsx`（断言根节点不再含内边距类）；`StudioSidebar.test.tsx` 覆盖导航项、高亮、折叠偏好持久化，以及账号菜单位于滚动容器之外、内容由 `data-slot="studio-content"` 统一内容容器包裹的壳结构。
 - 同步修订 `specs/platform/inspiration-hub.md` 规则 8 与技术影响中的导航入口描述，保持条款单一权威：入口归属由本 Spec 定义，灵感业务规则仍归 `inspiration-hub.md`。
 - 遵守 `web/AGENTS.md` 八.1 / 八.2：app 层可组合 feature 公共 API；`features/*` 之间不得互导；图标仅从 `components/ui/AppIcon` 获取；通用控件走 `components/ui`。
 
@@ -77,17 +95,20 @@
 
 - 侧栏折叠偏好读取 `localStorage` 时需 try/catch，服务端快照固定为展开，避免 hydration 不一致（沿用 `AdminShell` 模式）。
 - 折叠态下导航项 Tooltip 依赖全局 `TooltipProvider`；`AppProviders` 已提供，独立测试需显式包裹。
-- 移动端（宽度 < 768px）侧栏为抽屉，`StudioSidebar` 为主内容预留 48px 顶部触发区，避免抽屉触发按钮与页面标题 / 账号菜单重叠；主内容单列且无横向溢出；折叠态下导航项 Tooltip 可用、`focus-visible` 可见。
+- 移动端（宽度 < 768px）侧栏为抽屉，壳的滚动容器顶部预留 48px 触发区（`pt-12 md:pt-0`），抽屉触发按钮与账号菜单浮于内容上方、在浮层行内居中，不与页面标题重叠（移动端叠加内容容器 `pt-6` 后正文距视口顶部 72px）；主内容单列、左右 16px 内边距且无横向溢出；折叠态下导航项 Tooltip 可用、`focus-visible` 可见。
+- 桌面端内容从距顶 80px 开始，初始不与顶部 20px 起的账号菜单浮层重叠；两页共用壳内容容器，切换页面时内容左缘与最大宽度一致（视觉左右边距同为 40px，右侧 30px 内边距 + 10px 预留滚动条槽位）；滚动条槽位始终预留，内容区宽度不随滚动条出现 / 消失变化。
+- 浮层覆盖区域不拦截指针事件（容器 `pointer-events-none`、控件 `pointer-events-auto`），下方卡片 / 按钮可正常点击与滚动；两页顶部标题均在左侧，初始位置不与右上角浮层重叠；滚动时内容从浮层下方经过属预期（与即梦一致）；浮层距右侧 20px，不与纵向滚动条重叠；账号菜单按钮保留 `bg-popover` 药丸底，明暗主题下与滚动内容保持对比度。
 - 明暗两套主题下侧栏对比度一致；主题 token 优先。
 
 ## 验收标准
 
 1. `/project` 与 `/inspirations` 左侧仅显示「灵感」「画布」两项导航，当前页高亮，点击可在两页间切换；`/canvas/[projectId]` 与 `/admin` 布局不受影响。
 2. 侧栏支持折叠 / 展开、偏好刷新保持、折叠态图标 Tooltip 正常、移动端抽屉可用且无横向溢出。
-3. `/project` 页面内容与改造前一致（仅多出左侧导航、移除「灵感大厅」入口、首屏加载态显示 8 张同尺寸骨架卡），右上角账号菜单唯一；`/inspirations` 右上角账号菜单唯一且无「返回项目」重复入口。
+3. `/project` 页面内容与改造前一致（仅多出左侧导航、移除「灵感大厅」入口、首屏加载态显示 8 张同尺寸骨架卡、页头与灵感大厅统一为 `text-2xl` 主标题 + 一行副标题并保留数量），右上角账号菜单唯一且由壳浮层提供（保留现有药丸按钮，距内容区顶部 / 右侧 20px）；`/inspirations` 右上角账号菜单唯一且无「返回项目」重复入口与整行顶栏；两页主标题字号与副标题样式一致。
 4. `/project` 项目卡片原有能力（新建、重命名、改封面、删除、跳转）全部通过；「灵感大厅」由侧栏「灵感」导航进入。
 5. `/inspirations` 搜索、分面、详情与复制行为保持通过；列表加载方式按 [inspiration-hall-layout.md](inspiration-hall-layout.md) 规则 4「无限滚动与骨架」执行。
-6. 明暗主题、窄屏响应式、中英文 i18n 文案完整；`npm run typecheck`、`npm run lint`、web 相关 Vitest 用例与 `npm run check:spec-links` 通过（按项目规则串行、单 worker 执行）。
+6. 两页共用同一壳：无整行顶栏 / 底边框，内容区由壳级唯一滚动容器承载（侧栏导航自带的侧栏内滚动区除外）；两页共用壳的统一内容容器，桌面端上下留白 80px、左右视觉边距同为 40px、内容宽度上限 2064px，移动端左右 16px、正文距视口顶部 72px，两页切换时标题与网格左缘不跳动；滚动内容时右上角账号菜单位置保持不变（固定）且内容从浮层下方经过；浮层不阻挡下方内容点击；内容区滚动条出现 / 消失（如灵感大厅骨架与正式卡片切换）时布局不横向跳动；移动端顶部触发区不与标题 / 账号菜单重叠、无横向溢出；明暗主题正常。
+7. 明暗主题、窄屏响应式、中英文 i18n 文案完整；`npm run typecheck`、`npm run lint`、web 相关 Vitest 用例与 `npm run check:spec-links` 通过（按项目规则串行、单 worker 执行）。
 
 ## 已确认决策
 
@@ -95,6 +116,11 @@
 - D2（2026-12-23，实现中修订）：用户明确要求 `/project` 页面只显示原来的页面，不要后续添加的 Hero、静态提示词区与亮点功能；撤销首页内容改造，仅保留左侧菜单。
 - D3（2026-12-23，实现中修订）：移除项目页头部的「灵感大厅」入口（与侧栏重复）；移除侧栏边轨与可见边框；品牌图使用 `web/public/brand` 透明 PNG（压缩派生），展开时按钮置于 Leosa 右侧、折叠时点击徽标展开；项目 Tooltip 统一为参考图 2 的 `#404040` + 白色文字（明暗主题一致）。
 - D4（2026-12-23，实现中修订）：侧栏展开宽 240px；项目卡片高 290、宽上限 400，1/2/3/4/5 列断点自适应居中（5 列在视口 ≥2064px 生效，1440px 为 3 列约 361px 宽），普通卡无可见边框（新建卡保留淡虚线）；修复窄屏抽屉触发按钮与页面标题重叠。
+- D5（2026-12-24，用户确认并指示实现）：参考即梦首页统一两页的页面壳——移除 52px 共享顶栏与 `hideHeader` / `headerContent` 分支，改为壳级唯一内容滚动容器 + 绝对定位顶部操作浮层（透明、无底栏 / 边框），右上角账号菜单固定在滚动容器之外；两页内容布局各自保持不变，不将项目页向灵感页靠齐；不引入即梦的促销 / 积分 / 会员 / 通知 / CLI / 桌面端入口。
+- D6（2026-12-24，实现中用户要求按即梦修订）：浮层位置由「对齐旧顶栏」改为对齐即梦首页——相对 `SidebarInset` 顶部 20px、右侧 20px（`top-5 right-5`，移动端抽屉触发距左侧 20px）；账号菜单保留现有「头像 + 用户名 + 下拉箭头」药丸触发按钮，不缩成纯头像（即梦右上角由积分 / 会员 / 消息 / CLI 等一排控件支撑，本项目仅有账号入口，保留名字更合适）；滚动时位置固定不变。
+- D7（2026-12-24，用户要求统一两页内容容器并参照即梦）：原来 `/project` 为 `p-6 md:p-10`、`/inspirations` 为 `px-4 py-6 sm:px-6 md:py-8`，桌面端左右相差 16px（移动端 8px）、顶距相差 8px，属于两页各自维护造成的漂移；改为由 `StudioSidebar` 壳提供统一内容容器，两页根节点不再各自声明内边距 / 最大宽度。实测即梦首页内容区 `.content-QIjBZ9` 为 `padding: 80px 24px 80px 40px`、`max-width: 2108px`，滚动容器原生滚动条 16px（240px 侧栏外，内容 x 280–1384，左右视觉边距同为 40px），故桌面端采用上下 80px、左 40px、右 30px（+ 本项目实测 10px 预留滚动条槽位 = 视觉 40px；`scrollbar-width: thin` 下 Chrome 槽位为 10px，`::-webkit-scrollbar` 的 6px 不生效）；移动端取左右 16px、上下 24px；宽度上限沿用网格上限 2064px；不在页面组件内重复声明。
+- D8（2026-12-24，用户要求统一页头层级）：项目页原为 `text-lg` 标题且无副标题，灵感大厅为 `text-2xl` + 副标题；统一为 `text-2xl font-semibold tracking-tight` 主标题 + `mt-1.5 text-sm text-muted-foreground` 副标题，项目页新增 `project.subtitle`（中文「查看并管理你的全部画布项目」/ 英文「View and manage all your canvas projects」）并保留数量。
+- D9（2026-12-24，用户指出前台文案不应出现后台概念）：灵感大厅副标题删去「订阅来源同步的」，中文改为「浏览图片、视频与文本创作灵感」，英文改为「Browse image, video, and text ideas」。
 
 ## 待确认事项
 
@@ -102,6 +128,11 @@
 
 ## 当前状态
 
-- 状态：**已实现**（2026-12-23 用户确认验收并指示更新；实现随 `5d5eee18` 提交，D1 / D2 / D3 / D4 全部落地）。
-- 已验证：验收标准 1–6 通过。`npm run typecheck`、`npm run lint`（0 error / 9 既有 warning）、`npm run check:spec-links`（771 Markdown 链接 / 1567 路径引用）、全量 web Vitest（397 文件 / 4087 用例）均通过；浏览器预览实测 240px 展开侧栏、折叠徽标点击展开、400×290 卡片与 1/2/3/4/5 列断点、Tooltip `rgb(64,64,64)` + 白字、375px 窄屏无重叠与无横向溢出。
-- 未覆盖：折叠徽标按钮自身 Tooltip 的真实鼠标悬停弹出、浅色主题下整页无边框卡片的完整视觉走查；两项非阻塞人工观感项，不影响标准 1–6 的通过结论。
+- 状态：**已确认**（2026-12-23 首次实现、随 `5d5eee18` 提交并经用户验收；2026-12-24 按用户要求完成统一壳修订——壳级唯一内容滚动容器 + 顶部操作浮层固定账号菜单 + 两页共用统一内容容器 + 统一页头层级 + 前台副标题文案；D1–D9 已落地，待用户验收后由用户设为「已实现」）。
+- 已验证（2026-12-24，均已实测）：
+  - `npm run typecheck` 通过；`npm run lint:web` 0 error / 9 既有 warning；`npm run check:spec-links` 通过（Markdown 链接 782 条，路径引用 1569 处）。
+  - 相关 Vitest 3 文件 / 33 用例通过：`StudioSidebar.test.tsx` 5、`ProjectListPage.test.tsx` 16、`InspirationHallPage.test.tsx` 12；全量 web Vitest（单 worker）397 文件 / 4095 用例全部通过（452.81s）。
+  - 浏览器预览（视口 1530×1077）：`/project` 与 `/inspirations` 均无整行顶栏（`header` 0 个）、仅 1 个 `main`；两页内容容器均为 x=280 / right=1490 / 宽 1210（相对 240px 侧栏与视口右缘视觉边距同为 40px；桌面计算内边距 `80px 30px 80px 40px`，滚动条槽位宽 10px）；`/project` 主标题 24px/600、副标题 14px 新文案「查看并管理你的全部画布项目」、数量 7；`/inspirations` 主标题 24px/600、副标题 14px「浏览图片、视频与文本创作灵感」；`scrollbar-gutter: stable` 生效（隐藏内容前后 `clientWidth` 恒为 1280、`offsetWidth` 1290）。账号菜单药丸按钮 123×42，位置恒为 top 20 / right 20（距视口右缘 20px）：`/project` 滚动到底（scrollTop 75）与 `/inspirations` 滚动 400 后按钮矩形不变、内容从下方经过；浮层 `pointer-events: none`，浮层下方可命中页面内容；点击账号按钮可打开下拉菜单（账号设置 / 简体中文 / 管理后台 / 退出登录）。
+  - 移动端 375×812：`/project` 与 `/inspirations` 内容容器均 x=16 / right=359 / y=72，抽屉触发按钮 x=20、账号药丸 right=355（距右 20px），标题与浮层不重叠，页面与滚动容器均无横向溢出。
+  - 明暗主题：切换 `html` 的 dark/light class 后主标题、副标题与账号药丸（`bg-popover`）均随主题 token 切换对比度正常。
+- 未覆盖：此前记录的折叠徽标 Tooltip 真实鼠标悬停、完整逐页人工走查等非阻塞人工观感项；统一壳 / 内容容器 / 页头修订的最终视觉验收待用户确认。

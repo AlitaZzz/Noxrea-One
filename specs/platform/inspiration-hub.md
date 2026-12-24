@@ -17,7 +17,7 @@
 - 同步：按来源间隔定时 + 手动触发；单来源单飞；新增独立 BullMQ 队列 `inspiration-sync` 与 Worker 实例，按现有 `generation-tasks`、`media-renditions` 相同的方式在 `server/index.ts` 同进程启动（不新增独立进程或容器）；失败保留既有条目与错误信息；运行记录有界保留。
 - 条目归一化、`(sourceId, externalId)` 去重与基于内容哈希的增量更新；上游缺失条目保留展示。
 - 仅镜像封面（已确认方向）：受控下载、`sharp` 转 WebP 缩略图、独立前缀 `inspirations/covers/...` 存储、失败占位与有限重试、自有封面读取接口、来源删除 / 封面替换 / 孤立封面清理。
-- 前台灵感大厅 `/inspirations`：仅登录可见；仅启用来源条目；搜索、来源 / 分类 / 类型分面筛选、固定排序、服务端分页、空状态、详情弹窗、复制提示词、「查看原帖」、移动端与明暗主题；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏范围与导航」。
+- 前台灵感大厅 `/inspirations`：仅登录可见；仅启用来源条目；搜索、来源 / 分类 / 类型分面筛选、固定排序、服务端分页、空状态、详情弹窗、复制提示词、「查看原帖」、移动端与明暗主题；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」。
 - 管理写操作写审计；管理端与前台接口分别鉴权；出站沿用项目 SSRF 与超时防护；原文语言原样展示。
 
 ### 非目标
@@ -160,7 +160,7 @@
 
 ### 8. 前台灵感大厅
 
-- **路由与入口（D8）**：`web/src/app/(app)/inspirations/page.tsx`（`/inspirations`），仅登录用户可访问（`proxy.ts` matcher 增加 `/inspirations`；接口独立鉴权）。前台导航入口与账号菜单位置由 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏范围与导航」定义（左侧「灵感 / 画布」导航 + 页面右上角账号菜单）；大厅搜索、分面、卡片与详情业务规则仍归本 Spec，不影响画布与生成链路。
+- **路由与入口（D8）**：`web/src/app/(app)/inspirations/page.tsx`（`/inspirations`），仅登录用户可访问（`proxy.ts` matcher 增加 `/inspirations`；接口独立鉴权）。前台导航入口与账号菜单位置由 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」定义（左侧「灵感 / 画布」导航 + 页面右上角账号菜单）；大厅搜索、分面、卡片与详情业务规则仍归本 Spec，不影响画布与生成链路。
 - **内容范围**：仅展示 `enabled = true` 来源的条目；来源停用即隐藏。前台响应包含公开的来源标识与名称（`sourceId`、`sourceName` / 来源分面 `id`、`name`）供筛选使用，但不包含内部字段（来源配置、`cover_key`、`content_hash`、`originalImageUrl`、错误信息）。
 - **列表、搜索与分面（D8 / D9）**：
   - 搜索匹配标题、描述、提示词、标签、署名、来源名与分类，不区分大小写；查询去首尾空白且限制长度 ≤ 100 字符。
@@ -218,7 +218,7 @@
 3. 五类适配器使用 fixture / 模拟上游验证：`seedance_cases`（`assignments` 两种结构、真实样本结构、全部有效案例含缺封面、500 条截断）、`json_feed`、`rss_atom`（RSS 2.0 与 Atom）、`haohaoxue_prompts`（内嵌 JSON 块提取、11 项分类映射、固定封面 URL、tags / ratio / credit、缺 id / 短 prompt / 重复跳过、无数据 `invalid_payload`）、`youmind_readmes`（分类前缀拆分、代码块 / 描述 / 作者 / 来源 / 日期解析、多 README 按 ID 与标题去重、缺字段跳过、空 README `invalid_payload`）解析、字段映射、回退、类型与长度上限符合规则 2；非法 JSON、含 DOCTYPE / ENTITY 的 XML、超限响应、SSRF 地址、含凭据 URL 被拒绝且错误可读。
 4. 同步：新建启用立即触发 `create` 并成功；重新启用后在 tick 内被认领；定时到点自动触发；手动触发、重复触发返回 409；多实例只认领 / 执行一次；上游失败保留旧条目与原错误；滞留运行由清扫收口；Worker 崩溃 / 停机后可恢复且重跑幂等；停用 / 删除来源后前台与调度行为符合规则 1 / 3 / 4；Worker 与调度 / 清扫在 `server/index.ts` 同进程启动并在停机时优雅退出。
 5. 仅镜像封面：封面下载、WebP 转码（宽 ≤ 640、quality 80、去元数据、动图取首帧）、独立前缀存储、不写 `file_objects` / `file_refs`、不计入配额、不被现有用户文件 GC 清理；失败占位、3 次上限与手动同步 / 地址变化重试生效；替换封面后旧对象被清理；来源删除后对象清理与 24h 孤立封面清理任务（日志验证）生效。
-6. 前台大厅：未登录不可访问；仅展示启用来源条目；搜索、来源 / 分类 / 类型分面计数与联动、固定排序、服务端分页、三种空态符合规则 8 / 9；前台导航入口可用（见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏范围与导航」）；移动端单列、筛选横向滚动、明暗主题切换正常。
+6. 前台大厅：未登录不可访问；仅展示启用来源条目；搜索、来源 / 分类 / 类型分面计数与联动、固定排序、服务端分页、三种空态符合规则 8 / 9；前台导航入口可用（见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」）；移动端单列、筛选横向滚动、明暗主题切换正常。
 7. 详情弹窗：按需获取 `prompt` 全文；头部「查看原帖」（无安全链接时不渲染）+「复制」顺序与行为正确；无底部重复复制、无「填入创作」与草稿条；Esc / 遮罩 / 关闭可用；复制成功反馈；封面只走自有带版本参数的 URL 且命中长缓存，无上游图片外链请求。
 8. 接口与安全：未登录前台接口 401；非 admin 管理接口 403；非法参数 422；重复手动同步 409；试抓取超限 429；封面接口对不存在 / 未就绪 / 来源停用条目 404；公开接口响应不含内部 key、上游图片原地址或敏感配置；管理接口不含响应正文与凭据；出站全部经 SSRF 校验及超时 / 大小 / 重定向限制。
 9. 类型检查、lint 与相关测试通过（按项目规则串行、单 worker 执行）；错误码与中英文 i18n 完整。
@@ -243,7 +243,7 @@
   - **D5 封面与运维**：宽 640px、WebP quality 80、去元数据、静态位图（GIF / 动态图取首帧，拒绝 SVG / HTML）；单图 ≤ 8 MiB、≤ 32MP、超时 15s；连续失败 3 次后暂停自动重试，地址变化或手动同步时重试；孤立封面清理为灵感域 24h 周期任务（宽限期 24h，仅日志）；XML 解析使用 `fast-xml-parser` 并拒绝 DOCTYPE / ENTITY；生产桶 lifecycle 须排除 / 对齐 `inspirations/` 前缀。
   - **D6 后台**：路由 `/admin/inspirations`，导航名「灵感来源」（配置组提示词模板之后）；首版含只读条目视图；不接入健康页 / 存储页观测。
   - **D7 解析与归一化**：`seedance_cases` 恒 `video`，`json_feed` / `rss_atom` 类型由来源 `defaults.mode` 决定；存储完整清洗文本（title ≤ 200、description ≤ 1000、prompt ≤ 20000，超限截断），展示层再截断；JSON Feed / RSS / Atom 字段映射与 Seedance 标题 / 描述回退按规则 2；原文不翻译。
-  - **D8 前台**：路由 `/inspirations`，仅登录可见；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏范围与导航」（不加全局顶栏）；固定按发布时间 / 首次发现时间倒序；卡片与详情展示署名，详情在有 `license` 时展示；不做条目级审核 / 隐藏 / 置顶。
+  - **D8 前台**：路由 `/inspirations`，仅登录可见；前台导航入口见 [web-studio-home-shell.md](../web/web-studio-home-shell.md) 规则 1「侧栏与页面壳」（不加全局顶栏）；固定按发布时间 / 首次发现时间倒序；卡片与详情展示署名，详情在有 `license` 时展示；不做条目级审核 / 隐藏 / 置顶。
   - **D9 接口与性能**：服务端分页 + 分面聚合；搜索首版 `ILIKE` + 索引（暂不引入 FTS / `pg_trgm`）；列表不下发 `prompt` 全文、详情接口返回；封面 URL 为 `/api/inspirations/covers/:entryId?v=<coverKeyHash>` 并长缓存；条目接口 `private, max-age=30`。
   - **D10 权限与审计**：审计动作 `inspiration_source.create / update / enable / disable / delete / sync`，`targetType = inspiration_source`；试抓取不写审计但限频每管理员 10 次/分钟；审计摘要 URL 仅保留 host + path。
   - **D11 版权与展示**：署名 / 许可有则展示；无安全链接不渲染「查看原帖」；原文原样展示；首版不做独立版权下架流程，通过后台删除来源处理。

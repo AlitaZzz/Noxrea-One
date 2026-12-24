@@ -249,6 +249,7 @@
     "new": "New Project",
     "delete": "Delete Project",
     "all": "All Projects",
+    "subtitle": "View and manage all your canvas projects",
     "home": "Home",
     "untitled": "Untitled",
     "defaultName": "Project {{n}}",
@@ -4317,14 +4318,13 @@
   },
   "inspirations": {
     "title": "Inspiration Hall",
-    "subtitle": "Browse image, video, and text ideas synced from subscription sources",
+    "subtitle": "Browse image, video, and text ideas",
     "searchPlaceholder": "Search titles, descriptions, prompts, tags, or sources…",
     "searchLabel": "Search inspiration",
     "searchButton": "Search",
-    "clearSearch": "Clear search",
     "filters": {
-      "categoryLabel": "Filter by category",
-      "modeLabel": "Filter by type",
+      "categoryAriaLabel": "Filter by category",
+      "modeAriaLabel": "Filter by type",
       "all": "All"
     },
     "modes": {
@@ -4332,7 +4332,6 @@
       "video": "Video",
       "text": "Text"
     },
-    "resetFilters": "Reset filters",
     "listEnd": "You've reached the end",
     "card": {
       "viewDetail": "View inspiration: {{title}}",
@@ -4363,9 +4362,8 @@
       "noSourcesDesc": "An administrator has not enabled any inspiration subscription sources yet. Content will appear here once one is enabled.",
       "noEntriesTitle": "No inspiration content yet",
       "noEntriesDesc": "Enabled sources have not synced any content yet. Check back later.",
-      "filteredTitle": "No matching inspiration",
-      "filteredDesc": "Try another keyword or reset the filters.",
-      "reset": "Reset filters"
+      "filteredTitle": "No matching works",
+      "reset": "Clear filters"
     },
     "errors": {
       "loadFailed": "Failed to load inspiration"

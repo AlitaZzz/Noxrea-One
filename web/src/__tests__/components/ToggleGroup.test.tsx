@@ -33,4 +33,26 @@ describe("ToggleGroup", () => {
     expect(front).toHaveAttribute("aria-checked", "true");
     expect(perspective).toHaveAttribute("aria-checked", "false");
   });
+
+  it("renders chip variant with the hover surface applied to the selected state", () => {
+    render(
+      <ToggleGroup type="single" variant="chip" defaultValue="all" aria-label="Category">
+        <ToggleGroupItem value="all">All</ToggleGroupItem>
+        <ToggleGroupItem value="art">Art</ToggleGroupItem>
+      </ToggleGroup>,
+    );
+
+    const active = screen.getByRole("radio", { name: "All" });
+    const inactive = screen.getByRole("radio", { name: "Art" });
+    expect(active).toHaveAttribute("data-state", "on");
+    expect(active).toHaveClass(
+      "rounded-lg",
+      "hover:bg-muted",
+      "hover:text-foreground",
+      "data-[state=on]:bg-muted",
+      "data-[state=on]:text-foreground",
+    );
+    expect(inactive).toHaveClass("text-muted-foreground", "hover:bg-muted", "hover:text-foreground");
+    expect(inactive).not.toHaveClass("data-[state=on]:bg-primary");
+  });
 });

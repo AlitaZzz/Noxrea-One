@@ -161,6 +161,15 @@ describe("灵感大厅列表与卡片", () => {
     expect(within(card).getByText("来源一")).toBeInTheDocument();
   });
 
+  it("不自行设置内容容器宽度与内边距，由 StudioSidebar 壳统一提供；副标题为前台文案", () => {
+    const { container } = renderPage();
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.tagName).toBe("DIV");
+    expect(root.className).toBe("text-foreground");
+    expect(screen.getByText("浏览图片、视频与文本创作灵感")).toBeTruthy();
+  });
+
   it("无封面条目使用无图布局", async () => {
     mocks.fetchEntries.mockResolvedValue(
       makeResponse({ items: [makeEntry({ id: "ent_2", coverUrl: null })] }),
@@ -255,18 +264,173 @@ describe("搜索、分类与类型筛选", () => {
     await screen.findByText("测试灵感标题");
 
     expect(screen.queryByRole("button", { name: /来源一/ })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /来源一/ })).toBeNull();
     expect(screen.queryByText("21")).toBeNull();
     expect(screen.queryByText("3")).toBeNull();
     expect(screen.queryByText("共 21 条灵感 · 来自 3 个来源")).toBeNull();
-    expect(screen.getByRole("button", { name: "分类A" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "图片" })).toBeInTheDocument();
+    expect(screen.queryByText("按类型筛选")).toBeNull();
+    expect(screen.queryByText("按分类筛选")).toBeNull();
+
+    const typeGroup = screen.getByRole("radiogroup", { name: "按类型筛选" });
+    expect(within(typeGroup).getByRole("radio", { name: "全部" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(typeGroup).getByRole("radio", { name: "图片" })).toBeInTheDocument();
+    expect(within(typeGroup).getByRole("radio", { name: "视频" })).toBeInTheDocument();
+    expect(within(typeGroup).getByRole("radio", { name: "文本" })).toBeInTheDocument();
+    expect(within(typeGroup).getByRole("radio", { name: "图片" })).toHaveAttribute(
+      "data-variant",
+      "chip",
+    );
+
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    expect(within(categoryGroup).getByRole("radio", { name: "全部" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(categoryGroup).getByRole("radio", { name: "分类A" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(categoryGroup).toHaveClass("grid", "grid-cols-[auto_minmax(0,1fr)]", "items-start");
+    const categoryList = categoryGroup.children[1];
+    expect(categoryList).toHaveClass("flex", "min-w-0", "flex-wrap", "items-center", "gap-2");
+    expect(within(categoryGroup).getByRole("radio", { name: "全部" }).parentElement).toBe(
+      categoryGroup,
+    );
+    expect(categoryList).toContainElement(
+      within(categoryGroup).getByRole("radio", { name: "分类A" }),
+    );
+
+    const toolbar = typeGroup.closest(".mt-6");
+    expect(toolbar).toHaveClass("grid", "md:grid-cols-[auto_minmax(0,1fr)]");
+    expect(typeGroup).toHaveClass("md:col-start-1", "md:row-start-1");
+    expect(categoryGroup.parentElement).toHaveClass(
+      "md:col-span-2",
+      "md:row-start-2",
+    );
+    expect(screen.getByRole("textbox", { name: "搜索灵感" }).parentElement).toHaveClass(
+      "md:col-start-2",
+      "md:row-start-1",
+      "md:justify-self-end",
+    );
   });
 
-  it("搜索输入防抖 300ms 后带 q 查询；点击搜索或回车立即触发", async () => {
+  it("分类最多占两行，超出项收进更多菜单，选择隐藏分类后仍保持可见", async () => {
+    const names = ["未分类", "A", "B", "C", "D", "E", "F", "G"];
+    mocks.fetchEntries.mockResolvedValue(
+      makeResponse({
+        facets: {
+          sources: [{ id: "src_1", name: "来源一", count: 1 }],
+          categories: names.map((name) => ({ name, count: 1 })),
+          modes: { image: 1, video: 0, text: 0 },
+        },
+      }),
+    );
+    renderPage();
+    await screen.findByText("测试灵感标题");
+
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    const categoryList = categoryGroup.children[1] as HTMLElement;
+    Object.defineProperty(categoryList, "clientWidth", { configurable: true, value: 300 });
+    document
+      .querySelectorAll<HTMLElement>('[data-measure="category"]')
+      .forEach((element) => {
+        vi.spyOn(element, "getBoundingClientRect").mockReturnValue({ width: 80 } as DOMRect);
+      });
+    const moreMeasure = document.querySelector<HTMLElement>('[data-measure="more"]');
+    expect(moreMeasure).not.toBeNull();
+    vi.spyOn(moreMeasure!, "getBoundingClientRect").mockReturnValue({ width: 50 } as DOMRect);
+
+    fireEvent(window, new Event("resize"));
+    const moreButton = await screen.findByRole("button", { name: "更多" });
+    expect(within(categoryGroup).queryByRole("radio", { name: "E" })).toBeNull();
+    expect(within(categoryGroup).queryByRole("radio", { name: "F" })).toBeNull();
+    expect(within(categoryGroup).queryByRole("radio", { name: "G" })).toBeNull();
+
+    fireEvent.keyDown(moreButton, { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: "E" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "F" }));
+
+    await waitFor(() =>
+      expect(within(categoryGroup).getByRole("radio", { name: "F" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+    expect(within(categoryGroup).getByRole("button", { name: "更多" })).toBeInTheDocument();
+  });
+
+  it("切换分类加载期间保留全部分类选项与选中态，不闪回未分类", async () => {
+    const categories = [
+      { name: "未分类", count: 1 },
+      { name: "分类A", count: 1 },
+      { name: "分类B", count: 1 },
+    ];
+    const facets = {
+      sources: [{ id: "src_1", name: "来源一", count: 1 }],
+      categories,
+      modes: { image: 1, video: 0, text: 0 },
+    };
+    let resolveNext!: (value: InspirationEntriesResponse) => void;
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ facets }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveNext = resolve;
+          }),
+      );
+    renderPage();
+    await screen.findByText("测试灵感标题");
+
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    expect(within(categoryGroup).getByRole("radio", { name: "未分类" })).toBeInTheDocument();
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类A" }));
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("测试灵感标题")).toBeNull();
+    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse').length).toBeGreaterThan(
+      0,
+    );
+
+    expect(within(categoryGroup).getByRole("radio", { name: "分类A" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(categoryGroup).getByRole("radio", { name: "未分类" })).toBeInTheDocument();
+    expect(within(categoryGroup).getByRole("radio", { name: "分类B" })).toBeInTheDocument();
+    expect(
+      within(categoryGroup)
+        .getAllByRole("radio")
+        .filter((radio) => radio.getAttribute("aria-checked") === "true")
+        .map((radio) => radio.textContent),
+    ).toEqual(["分类A"]);
+
+    resolveNext(makeResponse({ facets }));
+    await waitFor(() =>
+      expect(within(categoryGroup).getByRole("radio", { name: "分类A" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+    expect(within(categoryGroup).getByRole("radio", { name: "未分类" })).toBeInTheDocument();
+    expect(await screen.findByText("测试灵感标题")).toBeInTheDocument();
+  });
+
+  it("搜索输入防抖 300ms 后带 q 查询；回车或搜索按钮立即触发，清空立即重置", async () => {
     renderPage();
     await screen.findByText("测试灵感标题");
 
     const input = screen.getByRole("textbox", { name: "搜索灵感" });
+    expect(input.parentElement).toHaveAttribute("data-slot", "input-group");
+    expect(input.parentElement?.firstElementChild).toHaveAttribute(
+      "data-align",
+      "inline-start",
+    );
+    const searchButton = screen.getByRole("button", { name: "搜索" });
+    expect(searchButton).toHaveAttribute("data-variant", "secondary");
+    expect(searchButton).toHaveTextContent("搜索");
     fireEvent.change(input, { target: { value: "  太空  " } });
     expect(mocks.fetchEntries).toHaveBeenCalledTimes(1);
 
@@ -290,18 +454,31 @@ describe("搜索、分类与类型筛选", () => {
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ q: "人物", page: 1 }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除输入" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "搜索灵感" })).toHaveValue(""));
     await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({ q: undefined, page: 1 }),
     );
   });
 
-  it("点击分类 / 类型分面携带参数并可从本地重置", async () => {
+  it("点击分类 / 类型分面携带参数并保留有效组合，不展示独立重置入口", async () => {
+    mocks.fetchEntries.mockResolvedValue(
+      makeResponse({
+        facets: {
+          sources: [{ id: "src_1", name: "来源一", count: 1 }],
+          categories: [{ name: "分类A", count: 1 }],
+          modes: { image: 1, video: 1, text: 0 },
+        },
+      }),
+    );
     renderPage();
     await screen.findByText("测试灵感标题");
+    const typeOption = (name: string) =>
+      within(screen.getByRole("radiogroup", { name: "按类型筛选" })).getByRole("radio", { name });
+    const categoryOption = (name: string) =>
+      within(screen.getByRole("radiogroup", { name: "按分类筛选" })).getByRole("radio", { name });
 
-    fireEvent.click(screen.getByRole("button", { name: "分类A" }));
+    fireEvent.click(categoryOption("分类A"));
     await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
         category: "分类A",
@@ -309,23 +486,272 @@ describe("搜索、分类与类型筛选", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "视频" }));
+    fireEvent.click(typeOption("视频"));
     await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
         category: "分类A",
         mode: "video",
       }),
     );
+    expect(typeOption("视频")).toHaveAttribute("aria-checked", "true");
+    expect(categoryOption("分类A")).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("button", { name: "重置筛选" })).not.toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
-    await waitFor(() => {
+  it("再次点击已选类型或分类回到全部", async () => {
+    renderPage();
+    await screen.findByText("测试灵感标题");
+    const typeOption = (name: string) =>
+      within(screen.getByRole("radiogroup", { name: "按类型筛选" })).getByRole("radio", { name });
+    const categoryOption = (name: string) =>
+      within(screen.getByRole("radiogroup", { name: "按分类筛选" })).getByRole("radio", { name });
+
+    fireEvent.click(typeOption("视频"));
+    await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
-        q: undefined,
-        category: undefined,
+        mode: "video",
+        page: 1,
+      }),
+    );
+    expect(typeOption("视频")).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(typeOption("视频"));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
         mode: undefined,
         page: 1,
+      }),
+    );
+    expect(typeOption("全部")).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(typeOption("文本"));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        mode: "text",
+        page: 1,
+      }),
+    );
+    fireEvent.click(typeOption("文本"));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        mode: undefined,
+        page: 1,
+      }),
+    );
+    expect(typeOption("全部")).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(categoryOption("分类A"));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        category: "分类A",
+        page: 1,
+      }),
+    );
+    expect(categoryOption("分类A")).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(categoryOption("分类A"));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        category: undefined,
+        page: 1,
+      }),
+    );
+    expect(categoryOption("全部")).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("切换类型后当前分类在新类型中不存在时清除分类并回到全部", async () => {
+    const imageEntry = makeEntry({
+      id: "ent_image",
+      mode: "image",
+      title: "图片灵感",
+      category: "奇幻科幻",
+    });
+    const textEntry = makeEntry({
+      id: "ent_text",
+      mode: "text",
+      title: "文本灵感",
+      category: "文案",
+    });
+    const sources = [{ id: "src_1", name: "来源一", count: 2 }];
+    const allCategories = [
+      { name: "奇幻科幻", count: 1 },
+      { name: "文案", count: 1 },
+    ];
+    mocks.fetchEntries.mockImplementation(async (params: { category?: string; mode?: string }) => {
+      if (params.category === "奇幻科幻") {
+        return makeResponse({
+          items: [imageEntry],
+          facets: {
+            sources,
+            categories: allCategories,
+            modes: { image: 1, video: 0, text: 0 },
+          },
+        });
+      }
+      if (params.mode === "text") {
+        return makeResponse({
+          items: [textEntry],
+          facets: {
+            sources,
+            categories: [{ name: "文案", count: 1 }],
+            modes: { image: 1, video: 0, text: 1 },
+          },
+        });
+      }
+      return makeResponse({
+        items: [imageEntry, textEntry],
+        facets: {
+          sources,
+          categories: allCategories,
+          modes: { image: 1, video: 0, text: 1 },
+        },
       });
     });
+    renderPage();
+    await screen.findByText("图片灵感");
+
+    const typeGroup = screen.getByRole("radiogroup", { name: "按类型筛选" });
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "奇幻科幻" }));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        category: "奇幻科幻",
+        page: 1,
+      }),
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse')).toHaveLength(0),
+    );
+
+    fireEvent.click(within(typeGroup).getByRole("radio", { name: "文本" }));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        mode: "text",
+        category: undefined,
+        page: 1,
+      }),
+    );
+    expect(
+      mocks.fetchEntries.mock.calls.some(
+        (call) => call[0]?.category === "奇幻科幻" && call[0]?.mode === "text",
+      ),
+    ).toBe(false);
+    expect(await screen.findByText("文本灵感")).toBeInTheDocument();
+    expect(within(typeGroup).getByRole("radio", { name: "文本" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(categoryGroup).getByRole("radio", { name: "全部" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(categoryGroup).queryByRole("radio", { name: "奇幻科幻" })).toBeNull();
+    expect(within(categoryGroup).getByRole("radio", { name: "文案" })).toBeInTheDocument();
+  });
+
+  it("分类加载中切换类型时，响应表明该类型无此分类后自动清除分类并补拉结果", async () => {
+    const imageEntry = makeEntry({
+      id: "ent_image",
+      mode: "image",
+      title: "图片灵感",
+      category: "奇幻科幻",
+    });
+    const textEntry = makeEntry({
+      id: "ent_text",
+      mode: "text",
+      title: "文本灵感",
+      category: "文案",
+    });
+    const sources = [{ id: "src_1", name: "来源一", count: 2 }];
+    let resolveInvalid!: (value: InspirationEntriesResponse) => void;
+    let resolveText!: (value: InspirationEntriesResponse) => void;
+    mocks.fetchEntries.mockImplementation((params: { category?: string; mode?: string }) => {
+      if (params.category === "奇幻科幻" && params.mode === "text") {
+        return new Promise<InspirationEntriesResponse>((resolve) => {
+          resolveInvalid = resolve;
+        });
+      }
+      if (params.mode === "text") {
+        return new Promise<InspirationEntriesResponse>((resolve) => {
+          resolveText = resolve;
+        });
+      }
+      if (params.category === "奇幻科幻") {
+        return new Promise<InspirationEntriesResponse>(() => {});
+      }
+      return Promise.resolve(
+        makeResponse({
+          items: [imageEntry, textEntry],
+          facets: {
+            sources,
+            categories: [
+              { name: "奇幻科幻", count: 1 },
+              { name: "文案", count: 1 },
+            ],
+            modes: { image: 1, video: 0, text: 1 },
+          },
+        }),
+      );
+    });
+    renderPage();
+    await screen.findByText("图片灵感");
+
+    const typeGroup = screen.getByRole("radiogroup", { name: "按类型筛选" });
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "奇幻科幻" }));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        category: "奇幻科幻",
+      }),
+    );
+    fireEvent.click(within(typeGroup).getByRole("radio", { name: "文本" }));
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        category: "奇幻科幻",
+        mode: "text",
+      }),
+    );
+
+    resolveInvalid(
+      makeResponse({
+        items: [],
+        total: 0,
+        facets: {
+          sources,
+          categories: [
+            { name: "文案", count: 1 },
+            { name: "奇幻科幻", count: 0 },
+          ],
+          modes: { image: 1, video: 0, text: 0 },
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.fetchEntries.mock.calls.at(-1)?.[0]).toMatchObject({
+        mode: "text",
+        category: undefined,
+        page: 1,
+      }),
+    );
+    expect(resolveText).toBeTypeOf("function");
+    resolveText(
+      makeResponse({
+        items: [textEntry],
+        facets: {
+          sources,
+          categories: [{ name: "文案", count: 1 }],
+          modes: { image: 1, video: 0, text: 1 },
+        },
+      }),
+    );
+
+    expect(await screen.findByText("文本灵感")).toBeInTheDocument();
+    expect(within(categoryGroup).getByRole("radio", { name: "全部" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(categoryGroup).queryByRole("radio", { name: "奇幻科幻" })).toBeNull();
+    expect(within(categoryGroup).getByRole("radio", { name: "文案" })).toBeInTheDocument();
   });
 
   it("三种空态：无启用来源 / 已启用但暂无内容 / 筛选无结果可重置", async () => {
@@ -370,11 +796,13 @@ describe("搜索、分类与类型筛选", () => {
       .mockResolvedValue(makeResponse());
     renderPage();
     await screen.findByText("测试灵感标题");
-    fireEvent.click(screen.getByRole("button", { name: "分类A" }));
-    expect(await screen.findByText("没有找到匹配的灵感")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "重置筛选" }).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("radio", { name: "分类A" }));
+    expect(await screen.findByText("没有找到符合条件的作品")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重置筛选" })).not.toBeInTheDocument();
+    const resetButton = screen.getByRole("button", { name: "清除筛选" });
+    expect(resetButton).toHaveAttribute("data-variant", "secondary");
     const callsBeforeReset = mocks.fetchEntries.mock.calls.length;
-    fireEvent.click(screen.getAllByRole("button", { name: "重置筛选" })[0]);
+    fireEvent.click(resetButton);
     await waitFor(() =>
       expect(mocks.fetchEntries.mock.calls.length).toBeGreaterThan(callsBeforeReset),
     );

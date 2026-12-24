@@ -12,6 +12,7 @@ const toggleVariants = cva(
       variant: {
         default: "bg-transparent",
         outline: "border border-input bg-transparent shadow-xs hover:bg-muted",
+        chip: "rounded-lg border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground data-[state=on]:bg-muted data-[state=on]:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground",
       },
       size: {
         default: "h-9 min-w-9 px-2.5",
@@ -19,6 +20,11 @@ const toggleVariants = cva(
         lg: "h-10 min-w-10 px-2.5",
       },
     },
+    compoundVariants: [
+      { variant: "chip", size: "default", class: "px-3.5" },
+      { variant: "chip", size: "sm", class: "px-3" },
+      { variant: "chip", size: "lg", class: "px-4" },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",

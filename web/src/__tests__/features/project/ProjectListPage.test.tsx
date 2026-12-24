@@ -39,11 +39,6 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/components/layout/AppShell", () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("@/entities/user", () => ({
-  useCurrentUser: () => ({ username: "tester", avatarKey: null }),
-  savePreference: vi.fn(),
-  logout: vi.fn(),
-}));
 vi.mock("@/components/ui/DestructiveConfirmModal", () => ({
   default: ({ open, onConfirm }: { open: boolean; onConfirm: () => Promise<boolean> | boolean }) =>
     open ? <button onClick={() => void onConfirm()}>confirm-delete</button> : null,
@@ -68,11 +63,7 @@ afterEach(cleanup);
 
 function renderPage() {
   return render(
-    <ProjectListPage
-      flushPendingCanvasSaves={mocks.flushPendingCanvasSaves}
-      accountMenu={() => null}
-      accountSettings={() => null}
-    />,
+    <ProjectListPage flushPendingCanvasSaves={mocks.flushPendingCanvasSaves} />,
   );
 }
 
@@ -82,11 +73,26 @@ describe("项目页头部", () => {
     mocks.flushPendingCanvasSaves.mockResolvedValue(undefined);
   });
 
-  it("仅显示标题与项目数量，不重复提供灵感大厅入口", () => {
+  it("显示统一页头（主标题、副标题、项目数量），不重复提供灵感大厅入口", () => {
     renderPage();
 
-    expect(screen.getByRole("heading", { name: "project.all" })).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: "project.all" });
+    expect(heading).toBeTruthy();
+    expect(heading.className).toContain("text-2xl");
+    expect(screen.getByText("project.subtitle")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /inspiration|灵感/ })).toBeNull();
+  });
+
+  it("不自行渲染账号菜单或纵向滚动容器，由 StudioSidebar 壳承担", () => {
+    const { container } = renderPage();
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).toContain("ui-select-none");
+    expect(root.className).not.toContain("overflow-y-auto");
+    expect(root.className).not.toContain("p-6");
+    expect(root.className).not.toContain("md:p-10");
+    expect(screen.queryByRole("button", { name: "auth.accountSettings" })).toBeNull();
+    expect(container.querySelector("header")).toBeNull();
   });
 
   it("首屏加载时显示 8 张同尺寸骨架卡，保留新建项目卡且不显示项目卡", () => {
