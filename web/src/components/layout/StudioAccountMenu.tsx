@@ -12,13 +12,13 @@ import { useTranslation } from "react-i18next";
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
 import {
   ChevronDownIcon,
+  GlobeOutlined,
   SunOutlined,
   ThemeModeOutlined,
   UserOutlined,
 } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
-import { cn } from "@/lib/utils";
 import { useLoginDialog } from "@/providers/LoginDialogProvider";
 import type { AccountSettingsProps, UserMenuItem, UserMenuProps } from "@/types/user-menu";
 
@@ -62,13 +62,8 @@ export default function StudioAccountMenu({
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const ThemeIcon = isDark ? ThemeModeOutlined : SunOutlined;
-  const languageBadge = (code: string, muted = true) => (
-    <span
-      className={cn(
-        "flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-muted text-[10px] font-semibold",
-        muted ? "text-muted-foreground" : "text-popover-foreground",
-      )}
-    >
+  const languageBadge = (code: string) => (
+    <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-muted text-[10px] font-semibold text-muted-foreground">
       {code}
     </span>
   );
@@ -95,7 +90,7 @@ export default function StudioAccountMenu({
             key: "lang",
             label: (
               <span className="inline-flex items-center gap-2">
-                {languageBadge(isZh ? "CN" : "EN", false)}
+                <GlobeOutlined className="size-4 text-popover-foreground" />
                 {isZh ? "简体中文" : "English"}
               </span>
             ),

@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
 import AppShell from "@/components/layout/AppShell";
 import CanvasLoader from "@/components/layout/CanvasLoader";
 import StudioAccountMenu from "@/components/layout/StudioAccountMenu";
-import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined, ShortcutIcon } from "@/components/ui/AppIcon";
+import { ArrowLeftOutlined, DeleteOutlined, KeyboardOutlined, PlusOutlined } from "@/components/ui/AppIcon";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
 import {
@@ -219,7 +219,7 @@ export default function CanvasPage({
   const accountMenuExtraItems = useMemo<UserMenuItem[]>(
     () => [{
       key: "shortcuts",
-      icon: <ShortcutIcon className="size-4 text-popover-foreground" />,
+      icon: <KeyboardOutlined className="size-4 text-popover-foreground" />,
       label: t("shortcuts.title"),
     }],
     [t],

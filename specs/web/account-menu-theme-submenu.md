@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）；移除画布工具栏重复主题 / 语言按钮（D18）；画布页通过 extraItems 在头像菜单注入仅画布可见的快捷键入口（D19）。）
+状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）；移除画布工具栏重复主题 / 语言按钮（D18）；画布页通过 extraItems 在头像菜单注入仅画布可见的快捷键入口（D19）；一级语言项改用地球图标（D20）。）
 
 ## 目标
 
@@ -15,8 +15,8 @@
 #### 1. 创作台账号菜单主题与语言入口
 
 - 仅 `/project` 与 `/inspirations` 共用的创作台账号菜单（`StudioAccountMenu`）将「语言」与「主题」统一为带图标的二级单选菜单；菜单结构沿用 [web-studio-home-shell.md](web-studio-home-shell.md) 规则 1「侧栏与页面壳」定义的右上角固定账号浮层与触发按钮样式，不改变按钮形状、位置与其他入口。
-- 一级菜单保留现有「账号设置」及管理员的「管理后台」「退出登录」，每个一级项均在文字左侧带图标；语言与主题一级项分别显示当前语言 / 当前模式与对应图标，最右侧为展开箭头；悬停或键盘展开二级菜单，二级菜单为 Radix `DropdownMenuSub` + `DropdownMenuRadioGroup` / `DropdownMenuRadioItem` 单选，每项带对应图标，当前项显示勾选标记。
-  - **语言二级菜单**：一级显示当前语言名 + 语言缩写徽标（`CN` / `EN`）；二级为「简体中文」（`CN` 徽标）与「English」（`EN` 徽标），选择语言通过 `savePreference("language", "zh" | "en")` 保存，与当前语言相同时不触发保存。语言名称为固定语言名（不随界面语言翻译），复用现有 `i18n.language` 判定（`"zh"` 以外均视为 `"en"`）。
+- 一级菜单保留现有「账号设置」及管理员的「管理后台」「退出登录」，每个一级项均在文字左侧带图标；语言与主题一级项分别显示当前语言 / 当前模式与对应图标（语言为地球图标），最右侧为展开箭头；悬停或键盘展开二级菜单，二级菜单为 Radix `DropdownMenuSub` + `DropdownMenuRadioGroup` / `DropdownMenuRadioItem` 单选，每项带对应图标，当前项显示勾选标记。
+  - **语言二级菜单**：一级显示地球图标 + 当前语言名（不再显示 `CN` / `EN` 缩写徽标）；二级为「简体中文」（`CN` 徽标）与「English」（`EN` 徽标），选择语言通过 `savePreference("language", "zh" | "en")` 保存，与当前语言相同时不触发保存。语言名称为固定语言名（不随界面语言翻译），复用现有 `i18n.language` 判定（`"zh"` 以外均视为 `"en"`）。
   - **主题二级菜单**：一级显示当前模式名 + 对应主题图标（浅色太阳、深色月亮，复用 `components/ui/AppIcon` 现有图标出口）；二级为「浅色模式」（太阳图标）与「深色模式」（月亮图标）。
 - 主题权威来源仍为用户偏好 `user.theme`（由 `entities/user` 的 `savePreference("theme", value)` 保存并由 `AppProviders` 的 `ThemeModeSync` 同步 `<html>` 与 `ThemeModeProvider`）；语言权威来源为 `user.language`（由 `savePreference("language", value)` 保存并由 `entities/user` 订阅同步 i18n 与 `<html lang>`）；选择当前已生效的值时不触发保存请求。
 - 文案复用现有 i18n 键 `theme.light`「浅色模式 / Light Mode」与 `theme.dark`「深色模式 / Dark Mode」，语言名沿用既有「简体中文」「English」，不新增 i18n 键，不硬编码其他用户可见文案。
@@ -70,7 +70,9 @@
 
 - D18（2026-12-25，用户要求删除画布工具栏重复的主题 / 语言按钮）：画布右上角账号头像菜单与项目页共用 `StudioAccountMenu`，已提供主题与语言二级菜单；移除 `CanvasControls` 的 `ThemeToggle` 与 `LanguageToggle`，`CanvasControls` 不再读取 `entities/user` 偏好，并删除不再使用的 `common.switchLanguage` i18n 键。
 
-- D19（2026-12-25，用户要求将快捷键入口移入右侧头像菜单且仅画布出现）：`StudioAccountMenu` 增加可选 `extraItems` / `onExtraItemClick`；仅画布页通过 `CanvasSlots.accountMenu({ openShortcuts })` 注入「快捷键」菜单项（`ShortcutIcon` + `shortcuts.title`），打开后由 `CanvasRoot` 的 `shortcutsOpen` 在右上角渲染快捷键面板；项目页 / 灵感大厅不传 `extraItems`，菜单中不出现该项。
+- D19（2026-12-25，用户要求将快捷键入口移入右侧头像菜单且仅画布出现）：`StudioAccountMenu` 增加可选 `extraItems` / `onExtraItemClick`；仅画布页通过 `CanvasSlots.accountMenu({ openShortcuts })` 注入「快捷键」菜单项（`KeyboardOutlined` + `shortcuts.title`），打开后由 `CanvasRoot` 的 `shortcutsOpen` 在右上角渲染快捷键面板；项目页 / 灵感大厅不传 `extraItems`，菜单中不出现该项。
+
+- D20（2026-12-25，用户反馈一级语言项用地球图标更合适）：`StudioAccountMenu` 语言一级项由 `CN` / `EN` 缩写徽标改为 `GlobeOutlined` 地球图标，文案保留当前语言名；二级「简体中文 / English」继续保留 `CN` / `EN` 缩写徽标。默认新增 `GlobeOutlined`（Lucide `Globe`）图标出口。
 
 ## 主题 Token 基线
 

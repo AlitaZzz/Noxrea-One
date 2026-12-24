@@ -158,18 +158,20 @@ describe("StudioAccountMenu 主题与语言二级菜单", () => {
     );
   });
 
-  it("语言一级显示当前语言与 CN/EN 缩写，展开后可切换并按当前值决定是否保存", async () => {
+  it("语言一级显示当前语言与地球图标，二级保留 CN/EN 缩写，展开后可切换并按当前值决定是否保存", async () => {
     mocks.language = "zh";
     renderMenu();
     const menu = openAccountMenu();
 
-    const langTrigger = within(menu).getByRole("menuitem", { name: "CN 简体中文" });
-    expect(langTrigger).toHaveTextContent("CN");
+    const langTrigger = within(menu).getByRole("menuitem", { name: "简体中文" });
+    expect(langTrigger).toHaveTextContent("简体中文");
+    expect(langTrigger).not.toHaveTextContent("CN");
+    expect(langTrigger.querySelector("svg")).not.toBeNull();
     expect(within(menu).getByRole("menuitem", { name: "深色模式" })).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "管理后台" }).querySelector("svg")).not.toBeNull();
     expect(within(menu).getByRole("menuitem", { name: "退出登录" }).querySelector("svg")).not.toBeNull();
 
-    const submenu = openSubmenu(menu, "CN 简体中文");
+    const submenu = openSubmenu(menu, "简体中文");
     const zh = within(submenu).getByRole("menuitemradio", { name: "CN 简体中文" });
     const en = within(submenu).getByRole("menuitemradio", { name: "EN English" });
     expect(zh).toHaveAttribute("aria-checked", "true");
@@ -187,7 +189,7 @@ describe("StudioAccountMenu 主题与语言二级菜单", () => {
       if (key === "language") void i18n.changeLanguage(value);
     });
     const reopened = openAccountMenu();
-    const enItem = within(openSubmenu(reopened, "CN 简体中文")).getByRole("menuitemradio", {
+    const enItem = within(openSubmenu(reopened, "简体中文")).getByRole("menuitemradio", {
       name: "EN English",
     });
     fireEvent.click(enItem);
@@ -198,9 +200,9 @@ describe("StudioAccountMenu 主题与语言二级菜单", () => {
     await waitFor(() => expect(mainMenu()).toBeNull());
 
     const enMenu = openAccountMenu();
-    expect(within(enMenu).getByRole("menuitem", { name: "EN English" })).toBeInTheDocument();
+    expect(within(enMenu).getByRole("menuitem", { name: "English" })).toBeInTheDocument();
     expect(within(enMenu).getByRole("menuitem", { name: "Dark Mode" })).toBeInTheDocument();
-    const enSubmenu = openSubmenu(enMenu, "EN English");
+    const enSubmenu = openSubmenu(enMenu, "English");
     expect(within(enSubmenu).getByRole("menuitemradio", { name: "EN English" })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -229,15 +231,17 @@ describe("StudioAccountMenu 主题与语言二级菜单", () => {
     expect(onExtraItemClick).toHaveBeenCalledWith("shortcuts");
   });
 
-  it("英文界面下一级显示 English + EN 缩写", () => {
+  it("英文界面下一级显示 English + 地球图标，二级保留 EN 缩写", () => {
     mocks.language = "en";
     void i18n.changeLanguage("en");
     renderMenu();
     const menu = openAccountMenu();
 
-    const langTrigger = within(menu).getByRole("menuitem", { name: "EN English" });
-    expect(langTrigger).toHaveTextContent("EN");
-    const submenu = openSubmenu(menu, "EN English");
+    const langTrigger = within(menu).getByRole("menuitem", { name: "English" });
+    expect(langTrigger).toHaveTextContent("English");
+    expect(langTrigger).not.toHaveTextContent("EN");
+    expect(langTrigger.querySelector("svg")).not.toBeNull();
+    const submenu = openSubmenu(menu, "English");
     expect(within(submenu).getByRole("menuitemradio", { name: "EN English" })).toHaveAttribute(
       "aria-checked",
       "true",

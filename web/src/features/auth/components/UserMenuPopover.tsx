@@ -104,7 +104,6 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
                   <button
                     type="button"
                     aria-label={t("auth.copyUserId")}
-                    title={userId}
                     className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
                     onClick={(event) => {
                       event.stopPropagation();

@@ -8,7 +8,7 @@
 
 import { useTranslation } from "react-i18next";
 
-import { ShortcutIcon } from "@/components/ui/AppIcon";
+import { KeyboardOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { MOD_KEY } from "@/lib/platform";
@@ -72,7 +72,7 @@ export function TimelineShortcutsControl() {
           size="icon-sm"
           aria-label={label}
         >
-          <ShortcutIcon />
+          <KeyboardOutlined />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" side="bottom" className="w-80">

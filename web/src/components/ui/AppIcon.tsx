@@ -41,6 +41,7 @@ import {
   FolderOpen as LucideFolderOpen,
   FolderPlus as LucideFolderPlus,
   Gauge as LucideGauge,
+  Globe as LucideGlobe,
   Grid2X2 as LucideGrid2X2,
   GripVertical as LucideGripVertical,
   Heading1 as LucideHeading1,
@@ -49,6 +50,7 @@ import {
   Image as LucideImage,
   Info as LucideInfo,
   Italic as LucideItalic,
+  Keyboard as LucideKeyboard,
   LayoutDashboard as LucideLayoutDashboard,
   Link2 as LucideLink2,
   List as LucideList,
@@ -159,7 +161,6 @@ export * from './icons/canvas/ProductThreeViewIcon';
 export * from './icons/canvas/RedoIcon';
 export * from './icons/canvas/ResetIcon';
 export * from './icons/canvas/ResizeCornerIcon';
-export * from './icons/canvas/ShortcutIcon';
 export * from './icons/canvas/SmartEditBrushToolIcon';
 export * from './icons/canvas/SmartLayoutIcon';
 export * from './icons/canvas/SpeedIcon';
@@ -294,8 +295,10 @@ const FolderOutlined = adaptIcon(LucideFolder);
 const FontSizeOutlined = adaptIcon(LucideType);
 const HealthOutlined = adaptIcon(LucideActivity);
 const HolderOutlined = adaptIcon(LucideGripVertical);
+const GlobeOutlined = adaptIcon(LucideGlobe);
 const FullscreenOutlined = adaptIcon(LucideMaximize);
 const InfoCircleOutlined = adaptIcon(LucideInfo);
+const KeyboardOutlined = adaptIcon(LucideKeyboard);
 const LeftOutlined = adaptIcon(LucideChevronLeft);
 const LinkOutlined = adaptIcon(LucideLink2);
 const LockOutlined = adaptIcon(LucideLock);
@@ -390,8 +393,8 @@ export {
   CaretUpOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, Copy, CopyOutlined, Crop, CrownOutlined,
   DashboardOutlined, DatabaseOutlined, DeleteNodeIcon, DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EllipsisOutlined,
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
-  FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
-  Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, LogoutOutlined, Minus,
+  FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, GlobeOutlined, Heading1, Heading2,
+  Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, KeyboardOutlined, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, LogoutOutlined, Minus,
   MinusOutlined, MoonOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
