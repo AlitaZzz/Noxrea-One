@@ -129,7 +129,7 @@ export function ModelSelector({
           <div
             role="group"
             aria-label={t("modelConfig.modelGroupsAria")}
-            className="scrollbar-ui w-[190px] shrink-0 space-y-1 overflow-y-auto p-1.5"
+            className="scrollbar-ui w-auto max-w-[min(280px,55%)] shrink-0 space-y-1 overflow-y-auto p-1.5"
           >
             {groups.map((group) => {
               const active = activeGroup?.key === group.key;

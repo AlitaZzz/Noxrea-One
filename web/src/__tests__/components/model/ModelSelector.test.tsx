@@ -62,6 +62,9 @@ describe("ModelSelector", () => {
 
     const groupBar = screen.getByRole("group", { name: "modelConfig.modelGroupsAria" });
     expect(groupBar).toHaveTextContent("2 options");
+    expect(groupBar.className).toContain("w-auto");
+    expect(groupBar.className).toContain("max-w-[min(280px,55%)]");
+    expect(groupBar.className).not.toContain("w-[190px]");
     expect(groupBar.className).not.toContain("border-r");
     const divider = groupBar.parentElement?.querySelector('[data-slot="separator"]');
     expect(divider).toHaveAttribute("data-orientation", "vertical");

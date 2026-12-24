@@ -336,7 +336,7 @@ export function ChannelsPreviewSection({ snapshot }: { snapshot: ChannelsSnapsho
                   ) : (
                     <div className="flex max-h-[360px] min-h-[180px]">
                       <div
-                        className="scrollbar-ui w-[210px] shrink-0 space-y-1 overflow-y-auto p-1.5"
+                        className="scrollbar-ui w-auto max-w-[min(280px,55%)] shrink-0 space-y-1 overflow-y-auto p-1.5"
                         role="listbox"
                         aria-label={String(t("admin.channels.preview.groupsAria"))}
                       >
