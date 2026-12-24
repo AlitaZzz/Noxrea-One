@@ -24,7 +24,12 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser, useUserRole } from "@/entities/user";
@@ -67,6 +72,25 @@ function UserMenuPopoverImpl({ open, onOpenChange, trigger, side, align, content
         <DropdownMenuSeparator />
         {items.map((item, index) => item.type === "divider" ? (
           <DropdownMenuSeparator key={item.key ?? `divider-${index}`} />
+        ) : item.children ? (
+          <DropdownMenuSub key={item.key}>
+            <DropdownMenuSubTrigger>
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup
+                value={item.selectedChildKey}
+                onValueChange={(value) => onItemClick(value)}
+              >
+                {item.children.map((child) => (
+                  <DropdownMenuRadioItem key={child.key} value={child.key}>
+                    {child.icon}
+                    <span className="min-w-0 flex-1 truncate">{child.label}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
         ) : (
           <DropdownMenuItem key={item.key} onSelect={() => onItemClick(item.key)}>
             <span className="min-w-0 flex-1 truncate">{item.label}</span>

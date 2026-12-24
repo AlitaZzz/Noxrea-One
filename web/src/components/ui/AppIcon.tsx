@@ -56,6 +56,8 @@ import {
   Lock as LucideLock,
   Maximize as LucideMaximize,
   Minus as LucideMinus,
+  Moon as LucideMoon,
+  MoonStar as LucideMoonStar,
   MoreHorizontal as LucideMoreHorizontal,
   MousePointer2 as LucideMousePointer2,
   Pencil as LucidePencil,
@@ -73,6 +75,7 @@ import {
   StepBack as LucideStepBack,
   StepForward as LucideStepForward,
   Strikethrough as LucideStrikethrough,
+  Sun as LucideSun,
   TriangleAlert as LucideTriangleAlert,
   Type as LucideType,
   Underline as LucideUnderline,
@@ -315,6 +318,9 @@ const StarFilled = adaptIcon(LucideStar);
 const StarOutlined = adaptIcon(LucideStar);
 const StepBackwardOutlined = adaptIcon(LucideStepBack);
 const StepForwardOutlined = adaptIcon(LucideStepForward);
+const SunOutlined = adaptIcon(LucideSun);
+const MoonOutlined = adaptIcon(LucideMoon);
+const ThemeModeOutlined = adaptIcon(LucideMoonStar);
 const SwapOutlined = adaptIcon(LucideArrowLeftRight);
 const UndoOutlined = adaptIcon(LucideUndo2);
 const UploadOutlined = adaptIcon(LucideUpload);
@@ -382,11 +388,11 @@ export {
   ExclamationCircleOutlined, ExpandOutlined, FlipHorizontal, FlipVertical, FolderAddOutlined,
   FolderOpenOutlined, FolderOutlined, FontSizeOutlined, FullscreenOutlined, Heading1, Heading2,
   Heading3, HealthOutlined, HolderOutlined, InfoCircleOutlined, Italic, LeftOutlined, LinkOutlined, List, ListOrdered, LockOutlined, Minus,
-  MinusOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
+  MinusOutlined, MoonOutlined, PartitionOutlined, PauseCircleFilled, PictureOutlined,
   PlayCircleFilled, PlayCircleOutlined, PlusOutlined, Quote, RedoOutlined,
   ReloadOutlined, RightOutlined, RobotOutlined, RotateRightOutlined, ScissorOutlined,
   SearchOutlined, SelectOutlined, SettingOutlined, SnippetsOutlined, SpeedOutlined, StarFilled, StarOutlined, StepBackwardOutlined,
-  StepForwardOutlined, Strikethrough, SwapOutlined, Type, Underline, UndoOutlined, UploadOutlined, UserOutlined,
+  StepForwardOutlined, Strikethrough, SunOutlined, SwapOutlined, ThemeModeOutlined, Type, Underline, UndoOutlined, UploadOutlined, UserOutlined,
   VideoCameraOutlined, Wand2, WarningOutlined, ZoomInOutlined, ZoomOutOutlined,
 };
 

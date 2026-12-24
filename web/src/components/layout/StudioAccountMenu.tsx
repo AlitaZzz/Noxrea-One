@@ -1,5 +1,6 @@
 /**
  * 创作台页面右上角的账号菜单（/project 与 /inspirations 共用）。
+ * 菜单位于壳的顶部操作浮层（距内容区顶部 / 右侧 20px，固定不随滚动）；
  * 菜单实现由 app 层从 features/auth 注入，保持页面与账号能力的边界。
  */
 "use client";
@@ -9,7 +10,7 @@ import { type ComponentType, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ResolvedImage } from "@/components/media/ResolvedMedia";
-import { ChevronDownIcon } from "@/components/ui/AppIcon";
+import { ChevronDownIcon, SunOutlined, ThemeModeOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { logout, savePreference, useCurrentUser } from "@/entities/user";
 import type { AccountSettingsProps, UserMenuProps } from "@/types/user-menu";
@@ -26,8 +27,10 @@ export default function StudioAccountMenu({
   const router = useRouter();
   const { t, i18n } = useTranslation();
   const user = useCurrentUser();
+  const isDark = user?.theme !== "light";
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const ThemeIcon = isDark ? ThemeModeOutlined : SunOutlined;
 
   return (
     <>
@@ -48,12 +51,39 @@ export default function StudioAccountMenu({
               </span>
             ),
           },
+          {
+            key: "theme",
+            label: (
+              <span className="inline-flex items-center gap-2">
+                <ThemeIcon className="size-4 text-muted-foreground" />
+                {isDark ? t("theme.dark") : t("theme.light")}
+              </span>
+            ),
+            selectedChildKey: isDark ? "theme:dark" : "theme:light",
+            children: [
+              {
+                key: "theme:light",
+                label: t("theme.light"),
+                icon: <SunOutlined className="size-4 text-muted-foreground" />,
+              },
+              {
+                key: "theme:dark",
+                label: t("theme.dark"),
+                icon: <ThemeModeOutlined className="size-4 text-muted-foreground" />,
+              },
+            ],
+          },
         ]}
         onItemClick={(key) => {
           if (key === "settings") {
             setSettingsOpen(true);
           } else if (key === "lang") {
             void savePreference("language", i18n.language === "zh" ? "en" : "zh");
+          } else if (key === "theme:light" || key === "theme:dark") {
+            const next = key === "theme:light" ? "light" : "dark";
+            if (next !== (isDark ? "dark" : "light")) {
+              void savePreference("theme", next);
+            }
           }
         }}
         onLogout={() => logout().finally(() => router.push("/login"))}

@@ -5,9 +5,23 @@
  */
 import type { ReactElement, ReactNode } from "react";
 
+export interface UserMenuSubItem {
+  key: string;
+  label: ReactNode;
+  icon?: ReactNode;
+  extra?: ReactNode;
+}
+
 export type UserMenuItem =
   | { type: "divider"; key?: string }
-  | { type?: never; key: string; label?: ReactNode; extra?: ReactNode };
+  | {
+      type?: never;
+      key: string;
+      label?: ReactNode;
+      extra?: ReactNode;
+      children?: UserMenuSubItem[];
+      selectedChildKey?: string;
+    };
 
 export type UserMenuSide = "top" | "right" | "bottom";
 export type UserMenuAlign = "start" | "end";
