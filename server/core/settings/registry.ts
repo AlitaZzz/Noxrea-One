@@ -6,7 +6,7 @@ import {
   ADMIN_STORAGE_BACKENDS,
   ADMIN_STORAGE_UPSTREAM_REF_DELIVERIES,
 } from "@leosa/shared/admin";
-import { MAX_QUOTA_MB } from "@leosa/shared/quota";
+import { DEFAULT_STORAGE_QUOTA_MB, MAX_QUOTA_MB } from "@leosa/shared/quota";
 import { isHttpUrl } from "@leosa/shared/url";
 import {
   DEFAULT_UPLOAD_MAX_BATCH_FILES,
@@ -338,8 +338,8 @@ export const SETTING_DEFS = {
     "signed-url",
   ),
   // 存储配额（specs/storage/storage-user-quota.md）：MB 与同族 upload.max_file_mb 同口径，读取时换算字节
-  /** 每用户存储配额（MB，全局默认）；0 = 不限量。单用户覆盖见 users.quota_bytes。上限保证换算字节后仍在 Number 安全域 */
-  "storage.quota.default_mb": int(0, 0, MAX_QUOTA_MB),
+  /** 普通用户存储配额（MB，全局默认，20 GB = 20480 MB）；0 = 不限量。单用户覆盖见 users.quota_bytes。上限保证换算字节后仍在 Number 安全域 */
+  "storage.quota.default_mb": int(DEFAULT_STORAGE_QUOTA_MB, 0, MAX_QUOTA_MB),
 };
 
 export type SettingKey = keyof typeof SETTING_DEFS;

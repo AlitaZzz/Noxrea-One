@@ -6,10 +6,12 @@
 
 > 2026-12-24 修订（[user-id-uuidv7.md](../platform/user-id-uuidv7.md)）：`userId` 为 UUID 字符串；`file_objects` 主键与计量查询语义不变。
 
+> 2026-12-25 修订：用户要求普通用户存储上限默认改为 20 GB，`storage.quota.default_mb` 注册表默认值由 `0`（不限量）调整为 `20480`（MB）；`0` 仍保留为显式不限量语义。已有数据库中的已保存值不会被启动播种覆盖。
+
 ## 已确认决策（2026-10-19，用户「全按推荐（必须符合行业内成熟方案）」逐条确认）
 
 1. **计量口径**：仅主对象行实占——用量为 `file_objects` 按用户 `SUM(size)` 聚合（不落库），派生产物与 staging 不计。
-2. **默认值语义**：`storage.quota.default_mb`（int MB）默认 `0` = 不限量，生产按需设值启用。
+2. **默认值语义**：`storage.quota.default_mb`（int MB）默认 `20480` = 20 GB（2026-12-25 用户要求普通用户默认存储上限 20 GB）；`0` 仍为一等「不限量」语义，管理员可显式设为 0。
 3. **可见性**：扩展 `/api/auth/me`——GET 与 PUT 为同一资源的两份表示，**两处理器均组合** storage 摘要，响应增 `storage: { usedBytes, quotaBytes }`；`quotaBytes: number | null`，`null` = 不限量；配置键哨兵 `0` 不出配置域，由 API 序列化单点转译为 `null`（对齐 Google Drive `storageQuota.limit` 缺席即不限量的契约惯例）。
 4. **超限语义**：409 Conflict + `upload.quota_exceeded`（上传通道）/ `generate.quota_exceeded`（生成任务提交）/ `media.quota_exceeded`（媒体编辑提交），同族并列、前端映射同一提示，响应携带用量上下文。（错误码命名经实现期核对按仓库错误族事实订正：同步 SSE 族为 `generation.*`，生成任务同步接口族为 `generate.*`，媒体编辑族为 `media.*`——见当前状态实现期记录。）
 5. **per-user 覆盖**：仅预留 `users.quota_bytes BIGINT NULL` 级联形状（`COALESCE(user, global)`），本期不实现、零迁移。
@@ -45,7 +47,7 @@
 ## 业务规则
 
 1. **计量口径（已确认决策 1）**：用量 = `SELECT COALESCE(SUM(size),0) FROM file_objects WHERE user_id = ?`——主对象行实占，每用户为自己的引用付费；派生产物与 staging 不计（派生可再生、体积由 TTL/联动机制治理；staging 在途短命）。用量**不落库**：单一事实来源是 `file_objects`，杜绝计数器漂移；GC 宽限期内行未删、对象在桶，计入用量（语义自洽）。
-2. **配额值承载（已确认决策 2）**：新设置键 `storage.quota.default_mb`（int MB，默认 `0` = 不限量）——默认不限量保证功能上线对现有用户零影响，生产按需设值；`0` 是一等语义而非缺省漏配；MB 与同族 `upload.max_file_mb` 同口径，读取时换算为字节参与比较（配置单位与契约单位分离）。per-user 覆盖列 `users.quota_bytes BIGINT NULL`（NULL = 跟随全局）由管理后台首期迁移落地（已确认，见 [admin-console.md](../platform/admin-console.md) D7 / D11）；有效配额 = `COALESCE(users.quota_bytes, 全局默认字节数)`，覆盖值 `0` 与全局 `0` 同义（不限量）；覆盖值以 MB 编辑、换算为字节存储，判定与 `/api/auth/me` 可见性同源读取该有效配额。
+2. **配额值承载（已确认决策 2）**：新设置键 `storage.quota.default_mb`（int MB，默认 `20480` = 20 GB，2026-12-25 用户将原默认 `0` 调整为 `20480`；`0` 仍是一等「不限量」语义，管理员可显式设为 0）；MB 与同族 `upload.max_file_mb` 同口径，读取时换算为字节参与比较（配置单位与契约单位分离）。per-user 覆盖列 `users.quota_bytes BIGINT NULL`（NULL = 跟随全局）由管理后台首期迁移落地（已确认，见 [admin-console.md](../platform/admin-console.md) D7 / D11）；有效配额 = `COALESCE(users.quota_bytes, 全局默认字节数)`，覆盖值 `0` 与全局 `0` 同义（不限量）；覆盖值以 MB 编辑、换算为字节存储，判定与 `/api/auth/me` 可见性同源读取该有效配额。
 3. **执行点（大小已知的通道预检，未知通道二元门槛 + 落库计入）**：
    - **直传（双点执行 + Redis staging 预占，与单文件限额 `max_file_mb` 同构）**：ticket 在签发预签名前以申报 size 与 `file_objects` 当前用量预检（快速路径：超限即拒绝，staging 票据不产生、预签名不签发，省用户上传带宽）；配额启用（`quota > 0`）时再经 Redis Lua **原子预占**该 staging 票据的申报字节数（把在途票据计入同一用户额度，Redis 不可用 fail-closed 返回 503 `upload.reservation_unavailable`，见规则 4）；complete 在提升前以 staging 真实字节数（`stat.size`，与拉流复验同源）**权威复检**，超限拒绝并清走 staging——申报值仅用于提前拒绝与并发预占，真实字节数是限额执行的最终依据，客户端失真申报无法绕过（预签名 PUT 另以 `Content-Length` 绑定申报大小，见 [storage-s3-backend.md](storage-s3-backend.md) 规则 3「目标接口」/ 规则 6「上传」）；复检点与既有 `upload.max_file_mb` 的 complete 真实 size 检查（upload-direct.ts:146-150）完全同址扩展；complete 释放 staging 预占（写入 DB 预留行后提前释放避免双重计入；其余路径收尾释放）；
    - **中转**：批次内逐文件在内容哈希算出后做**去重感知预检**（`processFile` 内 `computeBufferHash` 之后、落盘之前；`findQuotaViolation` 携带 `dedupeHash`——同 hash 既有行即幂等重添加跳过判定，与直传秒传豁免同口径；净增内容按 multipart 解析的 `file.size` 即真实接收字节数判定，单点即权威，无需直传式双点），超限文件失败（错误码 `upload.quota_exceeded`，已确认决策 4；批次以 200 信封逐条返回 itemError，HTTP 409 为直传端点专属语义）、批次其余文件不受牵连（`itemError` 结构性隔离）；批内按 3 路分块并发（`FILE_PROCESS_CONCURRENCY`），跨块顺序推进——先前块的落库增量计入后续块预检，块内并发共享用量快照的竞态由规则 4 容忍立场覆盖；
@@ -80,7 +82,7 @@
 2. 中转批次：超限文件失败且错误码正确，同批其余文件正常落库。
 3. 秒传 / 幂等完成不重复计费、不做预检（用户既有内容永远可访问）。
 4. 用量聚合：上传 / 删除 / GC 回收后 `SUM(size)` 语义正确（含 BigInt 大值用例）。
-5. `storage.quota.default_mb=0` 回归：现有全部测试绿（默认不限量零影响）。
+5. 默认配额 20 GB（20480 MB）与 `storage.quota.default_mb=0` 回归均通过。
 6. `GET` 与 `PUT /api/auth/me` 表示一致，均返回 `storage.usedBytes/quotaBytes`，与预检同源同值；不限量（配置 `0`）序列化为 `quotaBytes: null`。
 7. 生成/编辑任务提交二元门槛：配额已启用且已达/超限的用户被拒（`generate.quota_exceeded`；媒体编辑提交为 `media.quota_exceeded`）；不限量（配置 `0`）永不触发；未超限提交、完成时越过的结果照常落库；结果计入后续判定。
 8. typecheck / lint / 全量测试串行通过。
@@ -140,3 +142,4 @@
 2026-10-19 验收通过，状态置「已实现」（用户确认）。实现提交 f19004d5 `feat(server,web): per-user 存储配额计量与超限拦截`（22 文件，854+/30−，含本 Spec；已推送 origin/main）。验收依据：①六轮双轴代码审查收敛（连续三轮零硬违规、零实质发现，处置记录见上）；②串行验证链全绿（typecheck / lint 0 错误 / server 874/874 / web 930 已知 flaky 隔离全绿）；③实弹测试 11 项全过（dev 环境 NAS PG + MinIO S3 真实链路、浏览器实测：me 摘要契约与哨兵转译、中转/直传全链路落库计入、超限三通道拒绝与 409/200 信封语义、票面失真兜底含 staging 清理实弹、幂等重添加双通道豁免不产生净增占用、余量内放行、设置弹窗实显与打开即拉新）；④测试现场已完全恢复（测试文件与 S3 对象、配额设置复位、测试账号删除均验证）。遗留延后项维持原登记：settings 管理界面、日志脱敏、media-edit schema 收紧、历史 Spec 盘点；生成/媒体编辑门槛实弹未覆盖（单元测试覆盖，需模型渠道配置）。
 
 2026-10-19 验收提交审查留痕（code-review 双轴，对象 docs(spec) 提交 697b9f30「状态置为已实现」，为验收后复审）：两轴零硬违规、零违规，无需修复。Standards：提交信息合十一.1/.2/.3（type/scope 先例 52de5e99、中文描述与 diff 实况对应、无署名行）；状态语义合十二.3/.4（「已实现」双前提如实呈现、验收记录归位当前状态、归因用户明确）。Spec 五项核查全过：翻转前提（AC1–3/5–6 实弹覆盖、AC4/8 串行链覆盖、AC7 如实披露未覆盖而非声称全覆盖）；登记与实况相符（f19004d5 哈希 / 22 文件 854+/30− / 推送状态独立复核一致）；内部一致（状态行与本条互指、各轮「状态保持已确认」与翻转时序自洽、测试数字三处无矛盾）；归因正确（无 Agent 判断冒充用户确认）；scope 纪律（diff 仅状态行 + 验收记录 3+/1−，零夹带）。判断题两项评估后无需处置：AC7 实弹未覆盖与「全部验收标准通过」的字面张力按十二.4.4「人工走查项由用户确认完成」口径成立（记录已透明披露）；会话内测试数字属已验证事实且推送 / 统计等关键项已独立复核。spec 保持「已实现」，实现审查序列至此闭环（第一/二轮合并登记、第三至六轮、本条验收后复审）。
+2026-12-25（默认存储上限 20 GB）：按用户要求将普通用户默认存储配额调整为 20 GB——`shared/quota.ts` 新增 `DEFAULT_STORAGE_QUOTA_MB = 20 * 1024`，`server/core/settings/registry.ts` 中 `storage.quota.default_mb` 默认值改为该常量（20480 MB）；`0` 仍为显式「不限量」语义，已有 `system_settings` 中已保存值不自动覆盖。测试同步：默认配额断言与显式 `default_mb=0` 回归；全量 server 189 文件 / 2512 用例通过（3 文件 / 14 用例既有跳过），`typecheck`、`lint:web`、`lint:server`、`check:spec-links` 通过。

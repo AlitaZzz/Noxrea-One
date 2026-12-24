@@ -89,7 +89,7 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 
 beforeEach(() => {
   vi.clearAllMocks();
-  resetTestSettings({ "upload.max_file_mb": 1, "storage.gc_dry_run": false });
+  resetTestSettings({ "upload.max_file_mb": 1, "storage.quota.default_mb": 0, "storage.gc_dry_run": false });
   mocks.getStorageBackend.mockReturnValue({
     presignPut: mocks.presignPut,
     copy: mocks.copy,

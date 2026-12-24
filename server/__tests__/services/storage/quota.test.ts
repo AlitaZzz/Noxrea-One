@@ -64,7 +64,12 @@ describe("getQuotaBytes", () => {
     });
   });
 
+  it("默认全局配额为 20 GB（20480 MB）", async () => {
+    await expect(getQuotaBytes(testUid(7))).resolves.toBe(20 * 1024 * MB);
+  });
+
   it("全局不限量哨兵 0 即 0 字节", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 0 });
     await expect(getQuotaBytes(testUid(7))).resolves.toBe(0);
   });
 
@@ -89,6 +94,7 @@ describe("getQuotaBytes", () => {
 
 describe("findQuotaViolation（大小已知通道）", () => {
   it("不限量（0）短路放行，不触聚合查询", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 0 });
     await expect(findQuotaViolation(testUid(7), 100)).resolves.toBeNull();
     expect(mocks.aggregate).not.toHaveBeenCalled();
   });
@@ -140,6 +146,7 @@ describe("findQuotaViolation（大小已知通道）", () => {
   });
 
   it("专属覆盖生效：全局不限量但用户被设 1 MB 时仍按覆盖判定", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 0 });
     mocks.userFindUnique.mockResolvedValueOnce({ quotaBytes: BigInt(MB) });
     mocks.aggregate.mockResolvedValueOnce({ _sum: { size: BigInt(819200) } });
     await expect(findQuotaViolation(testUid(7), 300000)).resolves.toEqual({
@@ -158,6 +165,7 @@ describe("findQuotaViolation（大小已知通道）", () => {
 
 describe("findQuotaGateViolation（大小未知通道二元门槛）", () => {
   it("不限量（0）永不触发，不触聚合查询", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 0 });
     await expect(findQuotaGateViolation(testUid(7))).resolves.toBeNull();
     expect(mocks.aggregate).not.toHaveBeenCalled();
   });
@@ -189,6 +197,7 @@ describe("getStorageSummary（me 响应摘要）", () => {
   });
 
   it("不限量：配置哨兵 0 转译为 null，不出配置域", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 0 });
     mocks.aggregate.mockResolvedValueOnce({ _sum: { size: 1000n } });
     await expect(getStorageSummary(testUid(7))).resolves.toEqual({ usedBytes: 1000, quotaBytes: null });
   });

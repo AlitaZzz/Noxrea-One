@@ -283,7 +283,17 @@ describe("me 存储摘要（specs/storage/storage-user-quota.md 规则 5）", ()
     await expect(storageOf(res)).resolves.toEqual({ usedBytes: 1000, quotaBytes: 2 * 1024 * 1024 });
   });
 
+  it("GET：默认配额为 20 GB（20480 MB）", async () => {
+    mocks.aggregate.mockResolvedValueOnce({ _sum: { size: 1000n } });
+
+    const res = await router.request("/api/auth/me");
+
+    expect(res.status).toBe(200);
+    await expect(storageOf(res)).resolves.toEqual({ usedBytes: 1000, quotaBytes: 20 * 1024 * 1024 * 1024 });
+  });
+
   it("GET：不限量（配置 0）序列化为 quotaBytes null，配置哨兵不出配置域", async () => {
+    resetTestSettings({ "storage.quota.default_mb": 0 });
     mocks.aggregate.mockResolvedValueOnce({ _sum: { size: 1000n } });
 
     const res = await router.request("/api/auth/me");

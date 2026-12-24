@@ -3,7 +3,7 @@
  * 键总数、重启生效键、密钥键与默认值合法性是管理端页面与热刷新测试的契约基线，
  * 注册表增删键或改标记时此处同步报警。
  */
-import { MAX_QUOTA_MB, quotaMbToBytes } from "@leosa/shared/quota";
+import { DEFAULT_STORAGE_QUOTA_MB, MAX_QUOTA_MB, quotaMbToBytes } from "@leosa/shared/quota";
 import { describe, expect, it } from "vitest";
 
 import { SETTING_DEFS, settingValueText, type SettingKey } from "@server/core/settings/registry";
@@ -107,6 +107,8 @@ describe("设置注册表元数据", () => {
       min: 0,
       max: MAX_QUOTA_MB,
     });
+    expect(SETTING_DEFS["storage.quota.default_mb"].default).toBe(DEFAULT_STORAGE_QUOTA_MB);
+    expect(DEFAULT_STORAGE_QUOTA_MB).toBe(20 * 1024);
     expect(SETTING_DEFS["worker.async_poll_initial_delay_seconds"].numeric).toEqual({
       integer: false,
       min: 0,

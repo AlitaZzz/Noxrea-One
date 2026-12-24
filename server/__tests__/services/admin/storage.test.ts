@@ -52,7 +52,7 @@ const GC_CUMULATIVE = {
 const POLICY_DEFAULTS = {
   backend: "local",
   upstreamRefDelivery: "signed-url",
-  defaultQuotaMb: 0,
+  defaultQuotaMb: 20 * 1024,
   gcDryRun: true,
   gcGraceHours: 48,
   gcIntervalSeconds: 86_400,
