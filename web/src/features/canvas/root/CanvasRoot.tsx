@@ -33,7 +33,7 @@ export default function CanvasRoot({
 }: CanvasRootProps) {
   const modalOpen = useCanvasStore((s) => s.modalOpen);
   const addNodes = useCanvasStore((s) => s.addNodes);
-  const { userMenu, assetBrowser, assetsDialog } = slots;
+  const { projectMenu, accountMenu, assetBrowser, assetsDialog } = slots;
 
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
@@ -78,7 +78,7 @@ export default function CanvasRoot({
 
   // assetsDialog 是唯一随开合变化的插槽：只交给 CanvasRoot 挂载，
   // 不进入 CanvasSurface 的 props，避免弹窗开合重渲染节点树。
-  const surfaceSlots = useMemo(() => ({ userMenu }), [userMenu]);
+  const surfaceSlots = useMemo(() => ({ projectMenu, accountMenu }), [projectMenu, accountMenu]);
   const assetBrowserNode = useMemo(
     () => assetBrowser(assetBrowserApi),
     [assetBrowser, assetBrowserApi],

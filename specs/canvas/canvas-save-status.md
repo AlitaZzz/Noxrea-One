@@ -24,11 +24,11 @@
 6. **卸载现状**：`beforeunload` 只调用 `flushOnUnload`（`:637`），不调用 `preventDefault`，当前没有任何离开确认；`pagehide` 与 `visibilitychange` 同样只保存。
 7. **saving 期间卸载**：`flush` 在 `saving` 且 keepalive 路径下直接返回，不发第二个请求（`:390-398`，注释：与在途请求同 `baseRevision` 并发必然 409）。因此卸载时在途普通请求可能被浏览器取消，而 keepalive 兜底被有意跳过——`saving` 同样属于无法确认落库的状态。
 8. **唯一外露状态是 expired**：`markExpired`（`:586`）写 `useSessionExpiredStore`；画布页 `web/src/app/(app)/canvas/[projectId]/page.tsx:66` 读取，并由不可关闭弹窗呈现（`:337-346`），唯一动作是刷新。
-9. **右上角现状**：`root/CanvasPanels.tsx:74-96` 的 `CanvasAgentEntry` 为 `Panel position="top-right"`（`paddingRight:30`、`paddingTop:30`、外层 `pointerEvents:none`），内部 flex 行为 `OfflineIndicator` + Agent 按钮；由 `CanvasSurface.tsx:467` 挂载，`CanvasSurface` 在 `:480` 使用 `memo`。
+9. **右上角现状**：`root/CanvasPanels.tsx:74-96` 的 `CanvasRightPanels` 为 `Panel position="top-right"`（`paddingRight:30`、`paddingTop:30`、外层 `pointerEvents:none`），内部 flex 行为 `OfflineIndicator` + Agent 按钮；由 `CanvasSurface.tsx:467` 挂载，`CanvasSurface` 在 `:480` 使用 `memo`。
 10. **两套离线真相**：`root/OfflineIndicator.tsx` 直接用 `lib/use-online-status.ts` 的 `navigator.onLine` 判断离线，不使用 SaveManager 的 `offline`；文案 `offline.label` 为「网络异常，离线待保存」，`offline.tooltip` 当前无引用。`useOnlineStatus` 除该组件外无其它消费方。
 11. **失败不可见**：401 / 409 / 5xx / 无租约 / keepalive 超 64KB 只写 console（`save-manager.ts:460-479`、`:550-573`）；`flushAndWait` 超时只 warn（`:85-93`、`:307-341`）。
 12. **i18n**：`web/src/lib/i18n/zh-CN.json` 与 `en-US.json` 的 `canvas` 段均存在（`zh-CN.json:109`），`conflict` 在 `:606`、`offline` 在 `:611`；`common.saved` 已存在但只被设置场景使用；仓库没有语言键一致性测试。
-13. **测试布局**：`web/src/__tests__/features/canvas/persistence/` 现有 `save-manager.test.ts`、`save-manager-concurrency.test.ts`、`save-manager-lifecycle.test.ts`、`save-intent.test.ts`；`root` 下只有契约测试，`OfflineIndicator` / `CanvasAgentEntry` 无测试。
+13. **测试布局**：`web/src/__tests__/features/canvas/persistence/` 现有 `save-manager.test.ts`、`save-manager-concurrency.test.ts`、`save-manager-lifecycle.test.ts`、`save-intent.test.ts`；`root` 下只有契约测试，`OfflineIndicator` / `CanvasRightPanels` 无测试。
 
 ### 实现时需一并核对的顺序问题
 
@@ -53,7 +53,7 @@
 
 - `web/src/features/canvas/persistence/save-manager.ts`：派生只读相位、`savingProjectId`、订阅接口、同租约握手按项目归属清除 `authBlocked` 的 `notifySessionValid(projectId)`、基线建立时注册生命周期与网络监听、`beforeunload` 离开确认。
 - `web/src/features/canvas/session/session-events.ts`：`held === lease` adopted 分支调用 `saveManager.notifySessionValid(projectId)`；evict 路径同样把 `projectId` 交给 SaveManager，旧项目迟到事件不得污染新画布。
-- `web/src/features/canvas/root/CanvasPanels.tsx`：左上区域以新指示器替换 `OfflineIndicator`，经 `ProjectToolbar` 的 `trailing` 槽位渲染在项目名之后；`CanvasAgentEntry` 只保留 Agent，窄屏与抽屉打开时下移。
+- `web/src/features/canvas/root/CanvasPanels.tsx`：左上区域以新指示器替换 `OfflineIndicator`，经 `ProjectToolbar` 的 `trailing` 槽位渲染在项目名之后；`CanvasRightPanels` 渲染 Agent 入口与账号头像菜单，窄屏与抽屉打开时下移。
 - `web/src/features/canvas/controls/ProjectToolbar.tsx`：新增 `trailing: ReactNode` 槽位；项目名区域改为固定宽度上限的容器查询宿主（宽 `10rem`、可收缩），悬停编辑入口在名称区不足 `6rem` 时隐藏；卡片改为自适应宽度（`w-fit`、`min-w-[280px]`、`max-w-[calc(100vw-42px)]`）并保留 `overflow-hidden`。
 - `web/src/lib/i18n/zh-CN.json`、`web/src/lib/i18n/en-US.json`：新增 `canvas.save.*`。
 - `web/src/__tests__/features/canvas/persistence/save-manager*.test.ts`：相位、归属、卸载条件。
@@ -251,11 +251,11 @@
 
 - `useSyncExternalStore(saveManager.subscribeSavePhase, saveManager.getSavePhase, () => "unknown")`；服务端快照固定 `unknown`，不访问 window。
 - 内部只保留显示状态（上一非 `saving` 显示相位 + `saving` 是否已可见，均为纯显示状态）与 500ms / 200ms 计时器；实现规则 7 的显示矩阵、规则 8 的延迟与最短显示、规则 16 的 sr-only 播报；卸载与相位离开时清除计时器。`data-phase` 直接取 SaveManager 相位，不取显示相位。
-- `memo` 导出；不接收 props；由 `CanvasPanels` 以模块级稳定的 `trailing` 元素传给 `ProjectToolbar`，渲染在卡片内部、项目名之后；`ProjectToolbar` 只提供布局槽位、不读取相位，其 `memo` 在资源管理器 / 小地图重渲染时仍可命中；`ProjectToolbar` 自身不再提供 30px 外边距，由左上容器统一提供；`CanvasAgentEntry` 只保留 Agent 按钮，`<768px` 时整行下移。
+- `memo` 导出；不接收 props；由 `CanvasPanels` 以模块级稳定的 `trailing` 元素传给 `ProjectToolbar`，渲染在卡片内部、项目名之后；`ProjectToolbar` 只提供布局槽位、不读取相位，其 `memo` 在资源管理器 / 小地图重渲染时仍可命中；`ProjectToolbar` 自身不再提供 30px 外边距，由左上容器统一提供；`CanvasRightPanels` 渲染 Agent 按钮与账号头像菜单，`<768px` 时整行下移。
 
 ### 删除与替换
 
-- `CanvasPanels.tsx` 左上区域渲染 `ProjectToolbar`，并以其 `trailing` 槽位传入 `CanvasSaveStatusIndicator`；右上只保留 Agent 入口；`CanvasAgentEntry` 的下移由行 `margin-top` 实现：`<768px` 始终下移，资源管理器打开且 `<1024px` 时同样下移。
+- `CanvasPanels.tsx` 左上区域渲染 `ProjectToolbar`，并以其 `trailing` 槽位传入 `CanvasSaveStatusIndicator`；右上渲染 Agent 入口与账号头像菜单；`CanvasRightPanels` 的下移由行 `margin-top` 实现：`<768px` 始终下移，资源管理器打开且 `<1024px` 时同样下移。
 - `OfflineIndicator.tsx` 与 `use-online-status.ts` 删除；不保留兼容导出或转发文件。
 
 ### 测试
@@ -407,7 +407,7 @@
   - 测试补齐：同租约 / 旧项目 `notifySessionValid` 订阅与无通知断言、非法载荷与协议不一致不调用 `notifySessionValid`、`pagehide` 在途保存不发第二个 keepalive 请求、A→B→A 不再误报 `saving`、旧项目迟到 evict 不污染新画布、监听注册用例改为 `vi.resetModules()` 隔离；生命周期用例不再改私有 `offline` 字段。
   - 修复后验证：`npx tsc --noEmit` 通过；`npm run lint` 0 error（6 个既有 `@next/next/no-img-element` warning）；聚焦 6 个用例文件 101 个用例通过；完整 web 套件 225 个文件 / 1821 个用例全部通过（`npx vitest run --maxWorkers=1 --minWorkers=1`，242.67s）；浏览器复验派生宽度：1558 关闭 1546px、800 抽屉 428px、768 抽屉 396px、767/768 关闭 755/756px、375/320 363/308px，Agent 在 `<768px` 与抽屉打开 `<1024px` 时下移一行，320 无横向滚动。热更新中途的旧模块实例曾报 `isSaveOwnedBy is not a function`，硬刷新后事件回放无错误（开发态残留，非代码缺陷）。
 - 第二轮独立审查与修复（2026-11-13，四维只读审查 + 对抗复核，8 个 agent）：确认并修复以下问题：
-  - **Agent 入口命中回归**：`CanvasAgentEntry` 内层行在删除 `OfflineIndicator` 时一并丢失 `pointerEvents:"auto"`，外层 Panel 的 `none` 继承到整棵按钮子树，鼠标 / 触摸无法打开 Agent 抽屉（仅键盘可用）。已恢复行内 `pointer-events: auto`；浏览器实测按钮计算值 `auto`、命中点落在按钮内、点击后 Agent 抽屉打开。
+  - **Agent 入口命中回归**：`CanvasRightPanels` 内层行在删除 `OfflineIndicator` 时一并丢失 `pointerEvents:"auto"`，外层 Panel 的 `none` 继承到整棵按钮子树，鼠标 / 触摸无法打开 Agent 抽屉（仅键盘可用）。已恢复行内 `pointer-events: auto`；浏览器实测按钮计算值 `auto`、命中点落在按钮内、点击后 Agent 抽屉打开。
   - **同项目重进的会话归属**：`projectId` 无法区分 A→B→A / A→列表→A 的前后会话，上一会话在途请求的迟到 409 会误置新会话 `expired`、迟到 401 误置 `blocked`、迟到失败误置 `dirty`。新增 `sessionEpoch`（`resetForProjectSwitch` 递增），派发时定格；`dirty` 恢复、401、409 与基线回写统一经 `isCurrentSession(projectId, sessionEpoch)` 判定。revision 回写保持单调保护，不受代际过滤影响。
   - **测试缺口**：A→B→A 用例补齐迟到成功 / 409 / 401 / 5xx 四种终态断言；`use-canvas-session.test.ts` 断言 `notifyEvicted(projectId)` 实参且同租约重连不重建基线；新增 `save-manager-ownerless.test.ts` 覆盖无所有者时的离开确认与保存派发；`CanvasRoot.contract.test.tsx` 覆盖卸载提示资格的挂载 / 卸载 wiring。
   - **Spec 文本矛盾**：转换表 `project-restored` 行与异常表「无主 dirty」行的相位结论已对齐规则 2/3 与实现（`unknown`）。

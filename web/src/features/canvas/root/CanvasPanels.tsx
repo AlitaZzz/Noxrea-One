@@ -1,8 +1,8 @@
 /**
  * CanvasSurface 内常驻的 React Flow Panel 外壳。
  *
- * 左上面板（项目/用户菜单 + 保存状态）、左下控制条与右上 Agent 入口只依赖页面端口与
- * 画布壳层状态；独立成组件后，资源管理器开合只重渲染这些 Panel，
+ * 左上面板（项目菜单 + 保存状态）、左下控制条与右上 Agent 入口 / 账号头像菜单只依赖
+ * 页面端口与画布壳层状态；独立成组件后，资源管理器开合只重渲染这些 Panel，
  * 不波及 CanvasSurface 的节点/边渲染。
  */
 "use client";
@@ -53,7 +53,7 @@ export function CanvasLeftPanels({ slots }: { slots: CanvasSurfaceSlots }) {
       {/* Top-left panel: project toolbar（尾部含保存状态） */}
       {/* pointer-events: none —— Panel 是绝对定位块，其透明留白（含 30px 内边距）会拦截画布点击与框选；仅项目卡片恢复 auto */}
       <Panel position="top-left" style={explorerMargin(explorerOpen)}>
-        {/* 抽屉打开且 <1024px 时 Agent 下移到下一行；左上行随抽屉收窄并保留右侧间距 */}
+        {/* 抽屉打开且 <1024px 时右上控件下移到下一行；左上行随抽屉收窄并保留右侧间距 */}
         <div
           className={cn(
             "flex max-w-[var(--left-row-max)] items-center pl-[30px] pt-[30px]",
@@ -61,7 +61,7 @@ export function CanvasLeftPanels({ slots }: { slots: CanvasSurfaceSlots }) {
           )}
           style={leftRowStyle}
         >
-          <ProjectToolbar userMenu={slots.userMenu} trailing={saveStatusTrailing} />
+          <ProjectToolbar projectMenu={slots.projectMenu} trailing={saveStatusTrailing} />
         </div>
       </Panel>
 
@@ -95,7 +95,7 @@ export function CanvasLeftPanels({ slots }: { slots: CanvasSurfaceSlots }) {
   );
 }
 
-export function CanvasAgentEntry() {
+export function CanvasRightPanels({ slots }: { slots: CanvasSurfaceSlots }) {
   const { t } = useTranslation();
   const { explorerOpen, openAgent } = useCanvasShell();
 
@@ -104,7 +104,7 @@ export function CanvasAgentEntry() {
       {/* 窄屏（<768px）下移；资源管理器打开时左上整行右移，1024px 以下同样下移，避免覆盖保存状态 */}
       {/* Panel 的 pointer-events:none 会继承到子树，行内控件必须自行恢复命中 */}
       <div
-        className={cn("flex items-center max-md:mt-11", explorerOpen && "max-lg:mt-11")}
+        className={cn("flex items-center gap-2 max-md:mt-11", explorerOpen && "max-lg:mt-11")}
         style={{ pointerEvents: "auto" }}
       >
         <Button
@@ -118,6 +118,7 @@ export function CanvasAgentEntry() {
           <AgentIcon style={{ width: 22, height: 22 }} />
           <span className="text-base font-medium">{t("agent.title")}</span>
         </Button>
+        {slots.accountMenu()}
       </div>
     </Panel>
   );

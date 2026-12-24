@@ -23,11 +23,14 @@ function PopoverAnchor({ ...props }: React.ComponentProps<typeof PopoverPrimitiv
 function PopoverAnchorPortal({
   children,
   container,
+  forceMount,
 }: {
   children: React.ReactNode
   container?: Element | DocumentFragment | null
+  /** 保持虚拟锚点在浮层退出动画期间不卸载，避免锚点回退到触发器导致面板闪跳 */
+  forceMount?: true
 }) {
-  return <PopoverPrimitive.Portal container={container}>{children}</PopoverPrimitive.Portal>
+  return <PopoverPrimitive.Portal container={container} forceMount={forceMount}>{children}</PopoverPrimitive.Portal>
 }
 
 type PopoverContentProps = Omit<

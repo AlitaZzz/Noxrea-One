@@ -1,7 +1,7 @@
 /**
- * 画布右下角控制条。
- * 提供缩放调节、适应视图、主题与语言切换、吸附总开关，
- * 以及资产库 / 侧边栏的打开入口；偏好项变更会同步保存到用户配置。
+ * 画布左下角控制条。
+ * 提供缩放调节、适应视图、吸附总开关，以及资产库 / 侧边栏的打开入口；
+ * 主题与语言切换已收敛到右上角账号头像菜单。
  */
 "use client";
 
@@ -11,7 +11,6 @@ import { useTranslation } from "react-i18next";
 
 import {
   ExpandOutlined,
-  ThemeModeIcon,
   ZoomInOutlined,
   ZoomOutOutlined,
 } from "@/components/ui/AppIcon";
@@ -31,66 +30,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { NumberInput } from "@/components/ui/number-input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverAnchorPortal, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Toggle } from "@/components/ui/toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { savePreference, useCurrentUser } from "@/entities/user";
 import { CanvasShortcutsHelp } from "@/features/canvas/controls/CanvasShortcutsHelp";
 import { useCanvasPorts } from "@/features/canvas/root/CanvasPortsContext";
 import { useCanvasShell } from "@/features/canvas/root/CanvasShellContext";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { MAX_ZOOM,MIN_ZOOM } from "@/lib/constants";
-
-function LanguageToggle() {
-  const { t, i18n } = useTranslation();
-  const lang = i18n.language;
-  const toggle = () => {
-    const next = lang === "zh" ? "en" : "zh";
-    void savePreference("language", next);
-  };
-  return (
-    <Tooltip><TooltipTrigger asChild>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="min-w-7 text-xs font-semibold"
-          onClick={toggle}
-        >
-          {lang === "zh" ? "EN" : "中"}
-        </Button>
-      </TooltipTrigger><TooltipContent>{t("common.switchLanguage")}</TooltipContent></Tooltip>
-  );
-}
-
-function ThemeToggle() {
-  const { t } = useTranslation();
-  const user = useCurrentUser();
-  const isDark = user?.theme !== "light";
-
-  const toggle = (pressed: boolean) => {
-    const next = pressed ? "dark" : "light";
-    if (next !== (isDark ? "dark" : "light")) {
-      void savePreference("theme", next);
-    }
-  };
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t(isDark ? "theme.light" : "theme.dark")}
-          onClick={() => toggle(!isDark)}
-        >
-          <ThemeModeIcon className="size-4.5" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{t(isDark ? "theme.light" : "theme.dark")}</TooltipContent>
-    </Tooltip>
-  );
-}
+import { cn } from "@/lib/utils";
 
 function CanvasControls() {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
@@ -173,32 +122,49 @@ function CanvasControls() {
             </Toggle>
           </TooltipTrigger><TooltipContent>{snapEnabled ? t("canvas.snap.on") : t("canvas.snap.off")}</TooltipContent></Tooltip>
 
-      {/* Theme toggle */}
-      <ThemeToggle />
-      {/* Language toggle */}
-      <LanguageToggle />
-
       {/* My Assets */}
       <Tooltip><TooltipTrigger asChild>
-          <Button size="icon-sm" variant="ghost" onClick={onOpenAssets}><AssetsIcon /></Button>
+          <Button size="icon-sm" variant="ghost" aria-label={t("common.assets")} onClick={onOpenAssets}><AssetsIcon /></Button>
         </TooltipTrigger><TooltipContent>{t("common.assets")}</TooltipContent></Tooltip>
 
       <Separator orientation="vertical" className="mx-1 h-[18px]" />
 
-      {/* Shortcuts — 快捷键速查，使用标准 Popover 锚定工具栏按钮。 */}
+      {/* Shortcuts — 快捷键速查；面板固定在右上角头像按钮下方，高度延伸至画布底部附近，仅关闭按钮可关闭。 */}
       <Popover
         open={shortcutsOpen}
-        onOpenChange={setShortcutsOpen}
+        // 仅面板内关闭按钮可关闭：忽略外部点击 / Esc 触发的 onOpenChange(false)
+        onOpenChange={(next) => { if (next) setShortcutsOpen(true); }}
       >
+        <PopoverAnchorPortal forceMount>
+          <PopoverAnchor asChild>
+            <span
+              aria-hidden="true"
+              tabIndex={-1}
+              className={cn(
+                "fixed right-[30px] top-[84px] size-px pointer-events-none max-md:top-[126px]",
+                explorerOpen && "max-lg:top-[126px]",
+              )}
+            />
+          </PopoverAnchor>
+        </PopoverAnchorPortal>
         <Tooltip><TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <Button size="icon-sm" variant="ghost">
+              <Button size="icon-sm" variant="ghost" aria-label={t("shortcuts.title")}>
                 <ShortcutIcon className="size-4" />
               </Button>
             </PopoverTrigger>
           </TooltipTrigger><TooltipContent>{t("shortcuts.title")}</TooltipContent></Tooltip>
-        <PopoverContent side="top" align="center" className="w-auto p-6">
-          <CanvasShortcutsHelp layout="popover" />
+        <PopoverContent
+          side="bottom"
+          align="end"
+          sideOffset={8}
+          collisionPadding={16}
+          className={cn(
+            "h-[calc(100dvh-123px)] w-auto overflow-hidden rounded-lg p-0 max-md:h-[calc(100dvh-165px)]",
+            explorerOpen && "max-lg:h-[calc(100dvh-165px)]",
+          )}
+        >
+          <CanvasShortcutsHelp layout="popover" onClose={() => setShortcutsOpen(false)} />
         </PopoverContent>
       </Popover>
 

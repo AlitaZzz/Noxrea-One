@@ -2,7 +2,7 @@
  * 画布主体：装配 React Flow 实例（节点/边类型注册、视口与选区行为），
  * 编排节点增删改、连线、编组、对齐吸附、文件拖入等交互 hook；图层浮层由
  * CanvasOverlays 统一编排（节点级/全局级分文件），本组件只持有浮层状态。
- * 页面壳（项目/用户菜单、资产库、设置、快捷键、Director）不在本组件内，
+ * 页面壳（项目菜单、账号菜单、资产库、设置、快捷键、Director）不在本组件内，
  * 由 CanvasRoot 与页面层通过端口/插槽装配。
  */
 
@@ -65,7 +65,7 @@ import {
 
 import CanvasKeyboardBridge from "./CanvasKeyboardBridge";
 import CanvasOverlays from "./CanvasOverlays";
-import { CanvasAgentEntry, CanvasLeftPanels } from "./CanvasPanels";
+import { CanvasLeftPanels, CanvasRightPanels } from "./CanvasPanels";
 import type { CanvasSurfaceSlots } from "./contracts";
 
 // edgeTypes 必须是稳定引用。定义在组件外可彻底避免 React Flow #002 警告：
@@ -481,9 +481,9 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
             全子树光标规则重算；显隐与光标见 globals.css「光标」段 */}
         <div className="canvas-gesture-cursor" aria-hidden="true" />
 
-        {/* 左上工具条 / 左下控制条 / 右上 Agent 入口：只消费端口与壳层状态 */}
+        {/* 左上工具条 / 左下控制条 / 右上 Agent 入口与账号头像菜单：只消费端口与壳层状态 */}
         <CanvasLeftPanels slots={slots} />
-        <CanvasAgentEntry />
+        <CanvasRightPanels slots={slots} />
 
         {/* 快捷键由叶组件挂载：输入门变化只重渲染它，不波及节点树 */}
         <CanvasKeyboardBridge />

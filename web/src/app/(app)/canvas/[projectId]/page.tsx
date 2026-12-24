@@ -1,7 +1,7 @@
 /**
  * 画布页面（/canvas/[projectId]）。
  * 页面是唯一的组合根：持有画布会话、加载门、页面壳浮层（资产库、
- * 快捷键、Director、退出 / 删除确认）与项目操作；画布本身通过 `CanvasRoot`
+ * 快捷键、Director、删除确认）与项目操作；画布本身通过 `CanvasRoot`
  * 的 ports / slots 契约装配，不反向依赖其它 feature。
  *
  * 以 URL 上的项目 ID 作为项目身份的唯一真相源。画布初始内容由 SSE 原子握手
@@ -19,14 +19,22 @@ import { useTranslation } from "react-i18next";
 
 import AppShell from "@/components/layout/AppShell";
 import CanvasLoader from "@/components/layout/CanvasLoader";
+import StudioAccountMenu from "@/components/layout/StudioAccountMenu";
+import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined } from "@/components/ui/AppIcon";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { getAssetsInitialized, initialize as initializeAssets } from "@/entities/asset";
 import { activateProject, createProject, deleteProject, useActiveProjectSummary } from "@/entities/project";
-import { logout } from "@/entities/user";
 import { AssetBrowserPanel, AssetsDialog } from "@/features/assets";
-import { UserMenuPopover } from "@/features/auth";
+import { SettingsModal, UserMenuPopover } from "@/features/auth";
 import {
   type CanvasPorts,
   CanvasRoot,
@@ -39,12 +47,22 @@ import {
   useSessionExpired,
 } from "@/features/canvas";
 import { useModelCatalogStore } from "@/lib/model-catalog-store";
-import type { UserMenuItem } from "@/types/user-menu";
 
 const DirectorOverlay = dynamic(
   () => import("@/features/director").then((mod) => mod.DirectorOverlay),
   { ssr: false },
 );
+
+type ProjectMenuActionKey = "back" | "new" | "delete";
+type ProjectMenuItem =
+  | { key: ProjectMenuActionKey; label: string }
+  | { key: "divider"; divider: true };
+
+const PROJECT_MENU_ICONS = {
+  back: ArrowLeftOutlined,
+  new: PlusOutlined,
+  delete: DeleteOutlined,
+} as const;
 
 export default function CanvasPage({
   params,
@@ -79,15 +97,12 @@ export default function CanvasPage({
   const [assetsOpen, setAssetsOpen] = useState(false);
   const [shortcutsVisible, setShortcutsVisible] = useState(false);
   const [directorNodeId, setDirectorNodeId] = useState<string | null>(null);
-  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const openAssets = useCallback(() => setAssetsOpen(true), []);
   const openShortcuts = useCallback(() => setShortcutsVisible(true), []);
   const openDirector = useCallback((nodeId: string) => setDirectorNodeId(nodeId), []);
   const closeDirector = useCallback(() => setDirectorNodeId(null), []);
-  const openLogoutConfirm = useCallback(() => setLogoutConfirmOpen(true), []);
-  const closeLogoutConfirm = useCallback(() => setLogoutConfirmOpen(false), []);
   const closeDeleteConfirm = useCallback(() => setDeleteConfirmOpen(false), []);
 
   const ports = useMemo<CanvasPorts>(
@@ -142,19 +157,19 @@ export default function CanvasPage({
   // 鉴权初始化已由 (app)/layout.tsx 统一完成；项目内容不在页面拉取：
   // SSE 握手首帧即权威快照（use-canvas-session 内完成采纳与恢复）。
 
-  // ── 项目菜单：条目随语言变化，动作归页面 ──
-  const projectMenuItems = useMemo<UserMenuItem[]>(
+  // ── 项目菜单：仅画布操作（返回 / 新建画布 / 删除画布），条目随语言变化，动作归页面 ──
+  const projectMenuItems = useMemo<ProjectMenuItem[]>(
     () => [
-      { key: "home", label: t("project.home") },
-      { type: "divider" },
+      { key: "back", label: t("project.back") },
+      { key: "divider", divider: true },
       { key: "new", label: t("project.new") },
       { key: "delete", label: t("project.delete") },
     ],
     [t],
   );
 
-  const handleUserMenuSelect = useCallback((key: string) => {
-    if (key === "home") {
+  const handleProjectMenuSelect = useCallback((key: ProjectMenuActionKey) => {
+    if (key === "back") {
       void (async () => {
         await flushCanvasSave();
         router.push("/project");
@@ -180,30 +195,33 @@ export default function CanvasPage({
     return deleted;
   }, [projectId, router]);
 
-  const handleLogout = useCallback(() => {
-    setLogoutConfirmOpen(false);
-    // 等 cookie 清除完成再导航，否则 proxy.ts 仍凭 cookie 放行并弹回应用
-    void logout().finally(() => router.push("/inspirations"));
-  }, [router]);
-
   // ── slots：画布只提供分发点，内容与状态全部由页面决定 ──
   // assetsDialog 是唯一随开合变化的插槽：渲染函数捕获 assetsOpen，
   // 其余插槽保持稳定引用，页面壳开关变化不波及画布节点树。
-  const userMenuSlot = useCallback<CanvasSlots["userMenu"]>(
+  const projectMenuSlot = useCallback<CanvasSlots["projectMenu"]>(
     (api) => (
-      <UserMenuPopover
-        side="bottom"
-        align="start"
-        showAdminEntry
-        items={projectMenuItems}
-        onItemClick={handleUserMenuSelect}
-        onLogout={openLogoutConfirm}
-        trigger={api.trigger}
-        open={api.open}
-        onOpenChange={api.onOpenChange}
-      />
+      <DropdownMenu open={api.open} onOpenChange={api.onOpenChange}>
+        <DropdownMenuTrigger asChild>{api.trigger}</DropdownMenuTrigger>
+        <DropdownMenuContent side="bottom" align="start">
+          {projectMenuItems.map((item) => {
+            if ("divider" in item) return <DropdownMenuSeparator key={item.key} />;
+            const Icon = PROJECT_MENU_ICONS[item.key];
+            return (
+              <DropdownMenuItem key={item.key} onSelect={() => handleProjectMenuSelect(item.key)}>
+                <Icon className="size-4 text-popover-foreground" />
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
     ),
-    [handleUserMenuSelect, openLogoutConfirm, projectMenuItems],
+    [handleProjectMenuSelect, projectMenuItems],
+  );
+
+  const accountMenuSlot = useCallback<CanvasSlots["accountMenu"]>(
+    () => <StudioAccountMenu accountMenu={UserMenuPopover} accountSettings={SettingsModal} />,
+    [],
   );
 
   const assetBrowserSlot = useCallback<CanvasSlots["assetBrowser"]>(
@@ -224,12 +242,12 @@ export default function CanvasPage({
   );
 
   const slots = useMemo<CanvasSlots>(
-    () => ({ userMenu: userMenuSlot, assetBrowser: assetBrowserSlot, assetsDialog: assetsDialogSlot }),
-    [assetBrowserSlot, assetsDialogSlot, userMenuSlot],
+    () => ({ projectMenu: projectMenuSlot, accountMenu: accountMenuSlot, assetBrowser: assetBrowserSlot, assetsDialog: assetsDialogSlot }),
+    [accountMenuSlot, assetBrowserSlot, assetsDialogSlot, projectMenuSlot],
   );
 
   // 页面壳任一浮层打开即阻断画布输入；画布内部编辑面板由 canvas 自行合并。
-  const inputBlocked = assetsOpen || shortcutsVisible || directorNodeId !== null || logoutConfirmOpen || deleteConfirmOpen;
+  const inputBlocked = assetsOpen || shortcutsVisible || directorNodeId !== null || deleteConfirmOpen;
 
   // Director 桥：节点身份由页面持有，快照读写与出图落位由 canvas 负责。
   const director = useDirectorBridge(directorNodeId);
@@ -279,16 +297,6 @@ export default function CanvasPage({
         cancelText={t("common.cancel")}
         onConfirm={handleDeleteProject}
         onCancel={closeDeleteConfirm}
-      />
-
-      <ConfirmModal
-        open={logoutConfirmOpen}
-        title={t("auth.logout")}
-        content={t("auth.logoutConfirm")}
-        okText={t("auth.logout")}
-        cancelText={t("common.cancel")}
-        onOk={handleLogout}
-        onCancel={closeLogoutConfirm}
       />
     </ReactFlowProvider>
   );

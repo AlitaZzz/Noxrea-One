@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）。）
+状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）；移除画布工具栏重复主题 / 语言按钮（D18）。）
 
 ## 目标
 
@@ -20,7 +20,7 @@
   - **主题二级菜单**：一级显示当前模式名 + 对应主题图标（浅色太阳、深色月亮，复用 `components/ui/AppIcon` 现有图标出口）；二级为「浅色模式」（太阳图标）与「深色模式」（月亮图标）。
 - 主题权威来源仍为用户偏好 `user.theme`（由 `entities/user` 的 `savePreference("theme", value)` 保存并由 `AppProviders` 的 `ThemeModeSync` 同步 `<html>` 与 `ThemeModeProvider`）；语言权威来源为 `user.language`（由 `savePreference("language", value)` 保存并由 `entities/user` 订阅同步 i18n 与 `<html lang>`）；选择当前已生效的值时不触发保存请求。
 - 文案复用现有 i18n 键 `theme.light`「浅色模式 / Light Mode」与 `theme.dark`「深色模式 / Dark Mode」，语言名沿用既有「简体中文」「English」，不新增 i18n 键，不硬编码其他用户可见文案。
-- 画布页左上角 `UserMenuPopover` 与画布工具栏 `ThemeToggle`、管理后台 `AdminShell` 的主题切换入口均保持不变，本次不调整其交互。
+- 画布页左上角项目菜单与管理后台 `AdminShell` 的主题切换入口保持不变；画布工具栏原 `ThemeToggle` / `LanguageToggle` 因右上角账号头像菜单已提供主题与语言二级菜单而移除（D18）。
 
 ### 技术影响
 
@@ -44,7 +44,7 @@
 
 1. `/project` 与 `/inspirations` 右上角账号菜单中，语言与主题均为当前值一级项（文字左侧带图标、最右侧带展开箭头）；展开后分别显示「简体中文 / English」（`CN` / `EN` 缩写徽标）与「浅色模式 / 深色模式」（太阳 / 月亮图标）两个单选项，当前项显示勾选标记。
 2. 点击另一语言时通过 `savePreference("language", "zh" | "en")` 保存并实时切换界面语言与 `<html lang>`；点击另一主题时通过 `savePreference("theme", value)` 保存并切换 `<html>` 的 `dark` / `light` class 与主题 token；点击当前值不发起保存请求。
-3. 中英文文案完整，复用 `theme.light` / `theme.dark` 与既有语言名；画布左上角菜单、画布工具栏主题按钮与管理后台主题入口保持原行为。
+3. 中英文文案完整，复用 `theme.light` / `theme.dark` 与既有语言名；画布左上角项目菜单与管理后台主题入口保持原行为；画布工具栏不再重复提供主题 / 语言按钮（D18）。
 4. 键盘展开、选择、Escape 关闭与焦点恢复正常；明暗主题下一级项图标与语言缩写徽标文字跟随 `text-popover-foreground`（深色模式下为白色，浅色模式下为深色前景），二级项图标保持 `text-muted-foreground`，对比度正常；一级项与二级项图标均位于文字左侧，一级右向箭头与二级勾选标记位于最右。
 5. 相关 Vitest、`npm run typecheck`、`npm run lint`、`npm run check:spec-links` 通过（按项目规则串行、单 worker 执行）。
 
@@ -67,6 +67,8 @@
 - D15（2026-12-24，用户确认按主题收口建议执行）：完成剩余共享 token 的角色审计并收口为「主题 Token 基线」（见下节）。`Switch` 未选中轨道改用新增 `--control-track`（亮色 `oklch(0.922 0 0)`、暗色 `oklch(1 0 0 / 6.4%)`，等效原 `--input` 8% × 80% 旧观感），滚动条滑块改用新增 `--scrollbar-thumb`（亮色 `oklch(0.922 0 0)`、暗色 8% 白，等效旧 `--input`）；Markdown 与文本编辑器引用左线改用 `--border`；`--accent` 仅保留交互 hover / focus / selected / pressed 用途，Markdown 代码块、AssetInspector 标签与提示词块、ChatActionRow 工具块、ChatSectionView 确认结果块、MentionDropdown 缩略占位及四类引用卡（Audio / Image / Text / VideoRefCard）底色迁回 `--muted`，避免 `--accent` 抬升导致静态中性面连带变亮。
 - D16（2026-12-24，用户指出模型选择器与预设菜单的 hover 颜色与其它菜单不一致）：自定义 Popover 菜单项统一走 `--accent`（暗色 `#353535`，与 DropdownMenu / Select / ContextMenu / TreeSelect 的 `focus:bg-accent` 一致）。`ModelSelector` 分组激活/选项选中由 `bg-muted` / `bg-primary/5` 改为 `bg-accent text-accent-foreground`，未选中项由 `hover:bg-muted/50` 改为 `hover:bg-accent hover:text-accent-foreground`；`ChannelsPreviewSection` 同构两级选择器同步；`PresetMenuContent` 的 ghost 菜单项覆盖 `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent`，避免继承 ghost 默认的 `dark:hover:bg-muted/50`。
 - D17（2026-12-24，用户要求继续检查其他自定义菜单 hover 与选中态）：审计其余自定义 Popover 菜单并修复 ghost 默认 `dark:hover:bg-muted/50` 覆盖 accent 的问题：`MentionDropdown` 选项显式补 `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent`（与 `data-[selected=true]:bg-accent` 一致）；`MentionPrompt` 智能引用候选按钮补同样覆盖；`AgentDrawer` 历史会话行统一由行容器 `hover:bg-accent focus-within:bg-accent` 提供底色，行内标题与删除按钮改 `hover:bg-transparent dark:hover:bg-transparent`；`TreeSelect` 行内展开按钮补 `hover:bg-accent dark:hover:bg-accent`；`NodeToolbar` 宫格选择器快捷按钮与自定义格补 `dark:hover:bg-accent`（覆盖 outline 的 `control-surface-hover` 与 ghost 的 `muted/50`）。其余检查项保持现状：GroupColorPicker 色块由内联背景与缩放 / 选中环表达；CanvasExplorer / Outliner 属列表面板（选中 accent、普通 hover muted 的层级保留）；共享 DropdownMenu / Select / ContextMenu、AssetToolbar / Dock `aria-pressed`、VideoGenerationPanel 模式选中已使用 accent。
+
+- D18（2026-12-25，用户要求删除画布工具栏重复的主题 / 语言按钮）：画布右上角账号头像菜单与项目页共用 `StudioAccountMenu`，已提供主题与语言二级菜单；移除 `CanvasControls` 的 `ThemeToggle` 与 `LanguageToggle`，`CanvasControls` 不再读取 `entities/user` 偏好，并删除不再使用的 `common.switchLanguage` i18n 键。
 
 ## 主题 Token 基线
 

@@ -145,12 +145,12 @@ web/src/
 
 - 读取 URL `projectId`，调用 canvas 公共 `useCanvasSession(projectId): CanvasSessionStatus`（`"connecting" | "ready" | "missing" | "error"`，存量实现从 `features/project` 迁入）；会话未 ready 或设置未就绪时只渲染 `components/layout/CanvasLoader`。设置门与现有实现一致：并行执行模型库 `useModelStore.initialize()`、资产库 `entities/asset.initialize()` 与 `preloadCanvasPromptTemplates(queryClient)`；两个 store 的 `initialize()` 均返回 `Promise<void>`，settle 后读取各自 `initialized`（失败时保持 `false` 以允许重试）；`preloadCanvasPromptTemplates` 返回 `true` 当且仅当“当前存在可用提示词目录”（刷新成功，或刷新失败但 `queryClient` 已有缓存数据）。三个结果全为真才 ready；任一为假进入 failed，`CanvasLoader` 展示失败文案与重试按钮（`failed` / `onRetry`），重试时先同步置回 loading。
 - 持有 `ReactFlowProvider` 唯一实例、`AppShell` 与 `CanvasRoot`。
-- 持有页面级开关与浮层：`assetsOpen`、`settingsOpen`、`shortcutsVisible`、`directorNodeId`、`logoutConfirmOpen`、`deleteConfirmOpen`；渲染 `ApiSettingsDrawer`、快捷键弹窗、`DirectorOverlay`、退出/删除确认框与会话过期弹窗。`AssetsDialog` 的内容由 page 构造：page 闭包同时持有 `assetsOpen`、开关回调与对话框其余 props，slot 渲染函数只把 canvas 注入的插入动作合入（`<AssetsDialog open={assetsOpen} onOpenChange={setAssetsOpen} {...api} />`），因此 `CanvasRoot` / `CanvasSurface` 不持有资产弹窗开关。
+- 持有页面级开关与浮层：`assetsOpen`、`settingsOpen`、`shortcutsVisible`、`directorNodeId`、`deleteConfirmOpen`；渲染 `ApiSettingsDrawer`、快捷键弹窗、`DirectorOverlay`、删除确认框与会话过期弹窗。右上账号头像菜单的账号设置弹窗由注入的 `StudioAccountMenu` 自行管理，退出登录与项目页一致。`AssetsDialog` 的内容由 page 构造：page 闭包同时持有 `assetsOpen`、开关回调与对话框其余 props，slot 渲染函数只把 canvas 注入的插入动作合入（`<AssetsDialog open={assetsOpen} onOpenChange={setAssetsOpen} {...api} />`），因此 `CanvasRoot` / `CanvasSurface` 不持有资产弹窗开关。
 - 用 `entities/project` 的 `activateProject(projectId)` 标记当前项目；用 `entities/asset` 的初始化命令拉齐资产库；用 canvas 公共 `preloadCanvasPromptTemplates(queryClient): Promise<boolean>` 拉齐提示词目录并返回当前是否存在可用目录（刷新失败但已有缓存仍为 `true`）。页面不再导入 assets/project/canvas 的 store 或 query key。
-- 用 `entities/user`、`entities/project` 的公共 API 构造用户菜单项与项目删除/退出动作，通过 `slots.userMenu` 注入 canvas；页面不把 entity store 传给 canvas。
+- 用 `entities/project` 的公共 API 构造项目菜单项（仅返回 / 新建画布 / 删除画布）与删除动作，通过 `slots.projectMenu` 注入 canvas；右上角账号头像菜单通过 `slots.accountMenu` 注入与项目页一致的 `StudioAccountMenu`（`UserMenuPopover` + `SettingsModal`）；页面不把 entity store 传给 canvas。
 - 用 canvas 公共 `useSessionExpired(): boolean` 读取编辑权过期状态；用 `useDirectorBridge(directorNodeId)` 取得 `DirectorOverlay` 所需的 `initialState` / `onSaveState` / `onCreateImageNode`，`onOpenDirector(nodeId)` 只负责把 `directorNodeId` 写为 page 本地 state。
-- 把 `ports`（打开资产库/设置/快捷键/Director）与 `slots`（用户菜单、资产浏览器、资产弹窗）传给 `CanvasRoot`。
-- 把页面浮层的打开状态（`assetsOpen`、`settingsOpen`、`shortcutsVisible`、`directorNodeId !== null`、`logoutConfirmOpen`、`deleteConfirmOpen`）折算为 `inputBlocked`，传给 `CanvasRoot`；canvas 内部把它与 `modalOpen` 合并后统一阻断画布快捷键与编辑面板输入。
+- 把 `ports`（打开资产库/设置/快捷键/Director）与 `slots`（项目菜单、账号头像菜单、资产浏览器、资产弹窗）传给 `CanvasRoot`。
+- 把页面浮层的打开状态（`assetsOpen`、`settingsOpen`、`shortcutsVisible`、`directorNodeId !== null`、`deleteConfirmOpen`）折算为 `inputBlocked`，传给 `CanvasRoot`；canvas 内部把它与 `modalOpen` 合并后统一阻断画布快捷键与编辑面板输入。
 
 页面不得直接导入 `features/canvas` 内部路径；只从 `@/features/canvas` 公共入口导入 `CanvasRoot`、`useCanvasSession`、`useSessionExpired`、`useDirectorBridge`、`preloadCanvasPromptTemplates`、`flushCanvasSave` 与公开类型。
 
@@ -178,11 +178,12 @@ interface CanvasPorts {
 }
 
 interface CanvasSlots {
-  userMenu: (api: {
+  projectMenu: (api: {
     trigger: React.ReactElement;
     open: boolean;
     onOpenChange: (open: boolean) => void;
   }) => React.ReactNode;
+  accountMenu: () => React.ReactNode;
   assetBrowser: (api: {
     onInsertAsset: (asset: AssetItem) => void;
   }) => React.ReactNode;
@@ -198,9 +199,9 @@ interface CanvasSlots {
 - `CanvasMediaLoadingProvider key={projectId}`；`projectId` 来自 props，不读 project store 的 `activeProjectId`。
 - `CanvasSurface`（内含 `CanvasOverlays`）、`CanvasExplorer`、`CanvasAgentDrawer`、拖动预览浮层等 canvas 内部 UI。
 - 用 canvas 内部 `CanvasPortsContext` 提供 `ports`：`CanvasSurface`、`ProjectToolbar`、`CanvasControls` 与节点组件（如 `DirectorNode`）通过 `useCanvasPorts()` 读取，`CanvasSurface` 不再接收 `ports` prop；`CanvasSurface` 只接收收窄后的 `CanvasSurfaceSlots`（当前仅 `userMenu`）。
-- slot 分发：`slots.userMenu` 交给 `ProjectToolbar`（只渲染该 slot，不导入 auth UI）；`slots.assetBrowser` 由 `CanvasRoot` 直接交给 `CanvasExplorer`；`slots.assetsDialog` 由 `CanvasRoot` 自己渲染（资产弹窗需要 canvas 的插入动作），只有这一个挂载点，page 不得再渲染一份。`CanvasSurface` 的插槽类型收窄为 `CanvasSurfaceSlots = Pick<CanvasSlots, "userMenu">`，`assetBrowser` / `assetsDialog` 不得经 `CanvasSurface` 透传。
+- slot 分发：`slots.projectMenu` 交给 `ProjectToolbar`（左上项目菜单，只渲染该 slot，不导入 auth UI）；`slots.accountMenu` 交给 `CanvasRightPanels`（右上账号头像菜单，与 Agent 入口同排）；`slots.assetBrowser` 由 `CanvasRoot` 直接交给 `CanvasExplorer`；`slots.assetsDialog` 由 `CanvasRoot` 自己渲染（资产弹窗需要 canvas 的插入动作），只有这一个挂载点，page 不得再渲染一份。`CanvasSurface` 的插槽类型收窄为 `CanvasSurfaceSlots = Pick<CanvasSlots, "userMenu">`，`assetBrowser` / `assetsDialog` 不得经 `CanvasSurface` 透传。
 - 通过 canvas 内部 `CanvasInputGateContext` 把 `inputBlocked` 与 canvas store 的 `modalOpen` 合并为 `inputBlocked || modalOpen`，向 canvas 读者暴露 `useCanvasInputBlocked(): boolean`；不把页面壳开关写入 canvas store。
-- 通过 canvas 内部 `CanvasShellContext` 向 `CanvasControls`、`CanvasLeftPanels`、`CanvasAgentEntry` 等提供 `explorerOpen` 与稳定的 `toggleExplorer` / `openAgent`；shell 值以 `useMemo` 稳定，页面壳开关的权威状态仍由 page 持有，canvas 不复制或持久化该状态。
+- 通过 canvas 内部 `CanvasShellContext` 向 `CanvasControls`、`CanvasLeftPanels`、`CanvasRightPanels` 等提供 `explorerOpen` 与稳定的 `toggleExplorer` / `openAgent`；shell 值以 `useMemo` 稳定，页面壳开关的权威状态仍由 page 持有，canvas 不复制或持久化该状态。
 
 `CanvasRoot` 不负责项目加载/切换/卸载、用户菜单内容、资产弹窗内容、API 设置、快捷键弹窗、DirectorOverlay 或退出/删除确认；这些属于 page 组合层。`CanvasRoot` 不持有 `directorNodeId`，也不挂载 `DirectorOverlay`；`ports.onOpenDirector(nodeId)` 经 `CanvasPortsContext` 下发，由 `DirectorNode` 等节点组件调用上报。
 
@@ -241,7 +242,7 @@ function useDirectorBridge(directorNodeId: string | null): DirectorBridge;
 - 创建并持有 `DragPreviewSession`、`MarqueeSession`、`ResizeSession` 实例，并在 surface 内提供 `ResizeSessionContext` / `BatchConnectContext`，覆盖 ReactFlow 与 surface 级控件。
 - 视口动作（reset view / fit / tidy）从 hook 取得。
 - `nodeTypes` / `edgeTypes` 在模块级稳定创建（模块级常量），不随渲染重建；节点需要的 page 注入动作（如 `onOpenDirector`）经 `CanvasPortsContext` 的 `useCanvasPorts()` 读取，不写入持久化 `node.data`。
-- 直接渲染 canvas 自有的 `ProjectToolbar`、`CanvasControls`；两者通过 `useCanvasPorts()` 读取页面动作，`ProjectToolbar` 另接收 `slots.userMenu`，`CanvasSurface` 不再接收 `ports` prop，也不再接收 `surfaceControls` 整棵控件树。`ProjectToolbar` 的项目名/重命名使用 `entities/project` 公共契约；`CanvasControls` 的当前用户/主题/语言偏好使用 `entities/user` 公共契约。
+- 直接渲染 canvas 自有的 `ProjectToolbar`、`CanvasControls`、`CanvasRightPanels`；三者通过 `useCanvasPorts()` / `useCanvasShell()` 读取页面动作与壳层状态，`ProjectToolbar` 接收 `slots.projectMenu`，`CanvasRightPanels` 接收 `slots.accountMenu` 并渲染右上角 Agent 入口与账号头像菜单，`CanvasSurface` 不再接收 `ports` prop，也不再接收 `surfaceControls` 整棵控件树。`ProjectToolbar` 的项目名/重命名使用 `entities/project` 公共契约；主题 / 语言 / 账号偏好由右上角 `StudioAccountMenu`（经 `slots.accountMenu` 注入）通过 `entities/user` 公共契约处理，`CanvasControls` 不再读取用户偏好。
 - React Flow 的 `colorMode` 通过 shared `components/ui/theme-mode` 的 `useThemeMode()` 读取；`ThemeModeProvider` 由 app 组合根挂载，`CanvasSurface` 不得导入 auth feature 或用户 store 来推导主题。
 - 三个 session 与两个 context 的嵌套顺序不承载业务语义；`CanvasSurface` 整体位于 `CanvasMediaLoadingProvider` 内层。
 
@@ -278,10 +279,11 @@ function useDirectorBridge(directorNodeId: string | null): DirectorBridge;
 | 项目加载/切换/卸载、编辑权会话建立 | page（canvas 公共 `useCanvasSession`） | 项目切换由 page 重新渲染/重挂 canvas 子树；会话过期状态经 canvas 公共 `useSessionExpired` 暴露 |
 | 项目名、重命名、项目列表 | `entities/project` | `ProjectToolbar` 通过公共 selector/命令读取；不进入 canvas store |
 | 画布文档、保存管理、租约 | `features/canvas` 的 `stores/`、`persistence/` 与 `session/` | `save-manager` 通过 `entities/project` 的 revision/元数据命令落库；写互斥与保存依赖方向见 [web-module-contracts.md](../web/web-module-contracts.md) 规则 1（项目写互斥与项目 API 拆分）、规则 2（画布文档与保存的静态分层） |
-| 当前用户、主题/语言偏好 | `entities/user` | `CanvasControls` 通过公共 selector/命令读取；不进入 canvas store |
+| 当前用户、主题/语言偏好 | `entities/user` | 由右上角 `StudioAccountMenu`（经 `slots.accountMenu` 注入）通过公共 selector/命令读取；`CanvasControls` 不再读取；不进入 canvas store |
 | 资产列表、文件夹、资产选择数据 | `entities/asset` | 资产 UI 与 Explorer 只读公共 selector/命令；不复制资产列表到 canvas store |
-| `assetsOpen` / `settingsOpen` / `shortcutsVisible` / `directorNodeId` / logout / delete 页面壳开关 | page | 不写入 canvas store（store 删除 `shortcutsVisible` / `directorOverlayOpen`）；以 `inputBlocked` 折算输入阻断；`assetsDialog` 只通过 slot 挂载，slot 只注入插入动作，`open` / `onOpenChange` 由 page 闭包绑定 |
-| 用户菜单开关（`menuOpen`） | `ProjectToolbar` 局部 state | `CanvasSlots.userMenu` 的 `open` / `onOpenChange` 由 `ProjectToolbar` 提供；不提升到 page，也不写入 canvas store |
+| `assetsOpen` / `settingsOpen` / `shortcutsVisible` / `directorNodeId` / delete 页面壳开关 | page | 不写入 canvas store（store 删除 `shortcutsVisible` / `directorOverlayOpen`）；以 `inputBlocked` 折算输入阻断；`assetsDialog` 只通过 slot 挂载，slot 只注入插入动作，`open` / `onOpenChange` 由 page 闭包绑定 |
+| 用户菜单开关（`menuOpen`） | `ProjectToolbar` 局部 state | 左上 `CanvasSlots.projectMenu` 的 `open` / `onOpenChange` 由 `ProjectToolbar` 提供；不提升到 page，也不写入 canvas store |
+| 账号头像菜单开关 / 设置弹窗 | `StudioAccountMenu` 局部 state（页面经 `slots.accountMenu` 注入） | 右上账号头像菜单与项目页共用 `StudioAccountMenu`，菜单/设置状态不进入 canvas store |
 | `canvasExplorerOpen`、`chatOpen`、拖动预览等 canvas 自有浮层 | `CanvasRoot` 局部 state | 变化不得触发 `CanvasSurface` 重挂或 ReactFlow 额外提交 |
 | `nodes` / `edges` / selection / interaction | 现有 canvas store | 拆分不修改节点/边/selection/undo/save 的数据契约与 action 语义 |
 | `modalOpen`（canvas 内部编辑面板输入闸门） | canvas store（只写）；合并值经 `CanvasInputGateContext` 暴露 | `useCanvasInputBlocked()` 返回 `inputBlocked \|\| modalOpen`；快捷键、截取/波形面板、Escape 关闭 hook 只读该值；page 的 `settingsOpen` / `shortcutsVisible` / `directorNodeId` 等折算进 `inputBlocked`，不写 canvas store |
@@ -310,8 +312,9 @@ page.tsx
                       CanvasOverlays（节点工具条等需要 RF context 的浮层）
                       ReactFlow
                         ...节点 / 边 / 框选层
-                        ProjectToolbar（slots.userMenu；ports 经 context）
-                        CanvasControls（ports / shell 经 context + entities/user）
+                        ProjectToolbar（slots.projectMenu；ports 经 context）
+                        CanvasControls（ports / shell 经 context）
+                        CanvasRightPanels（slots.accountMenu；ports / shell 经 context）
               CanvasExplorer（slots.assetBrowser）
               CanvasAgentRuntimeBridge
               CanvasAgentDrawer
@@ -348,7 +351,7 @@ canvas 试点遵循 `specs/web/web-module-contracts.md` 的通用规则，本节
 
 1. `app` 只从 `@/features/canvas` 公共入口导入页面级契约：`CanvasRoot`、`useCanvasSession`、`useSessionExpired`、`useDirectorBridge`、`preloadCanvasPromptTemplates`、`flushCanvasSave` 与公开类型；不得深导入 `features/canvas/root/*`、`stores/*`、`hooks/*`、`session/*`、`persistence/*`。
 2. `features/canvas` 不得导入任何其它 feature；跨 feature 领域数据只从 `@/entities/asset`、`@/entities/project`、`@/entities/user`、`@/entities/director` 的公共 API 获取；共享媒体与模型 UI 从 `@/components/media`、`@/components/model` 获取。
-3. 页面级 UI 能力通过 `CanvasPorts` / `CanvasSlots` 由 page 注入；`CanvasRoot` 以 `CanvasPortsContext` 向 canvas 内部下发 `ports`，slot 按 `CanvasRoot` 声明的分发点下发（`slots.userMenu` → `ProjectToolbar`，`slots.assetBrowser` → `CanvasExplorer`，`slots.assetsDialog` → canvas 根）；`CanvasSurface` 只接收 `CanvasSurfaceSlots`（`userMenu`），不得透传其它 slot；不导入其它 feature 的 Context、store 或组件。
+3. 页面级 UI 能力通过 `CanvasPorts` / `CanvasSlots` 由 page 注入；`CanvasRoot` 以 `CanvasPortsContext` 向 canvas 内部下发 `ports`，slot 按 `CanvasRoot` 声明的分发点下发（`slots.projectMenu` → `ProjectToolbar`，`slots.accountMenu` → `CanvasRightPanels`，`slots.assetBrowser` → `CanvasExplorer`，`slots.assetsDialog` → canvas 根）；`CanvasSurface` 只接收 `CanvasSurfaceSlots`（`projectMenu`、`accountMenu`），不得透传其它 slot；不导入其它 feature 的 Context、store 或组件。
 4. `features/canvas/index.ts` 只导出页面级契约：`CanvasRoot`、`CanvasRootProps` / `CanvasPorts` / `CanvasSlots`、`useCanvasSession`、`useSessionExpired`、`useDirectorBridge`、`preloadCanvasPromptTemplates`、`flushCanvasSave`，以及页面/导演桥接所需的公开类型；不导出 store、内部 hook、内部组件。
 5. `entities/project` 不导出画布文档、保存编排或会话类型，但导出全项目唯一的 `runProjectWrite`（互斥范围见 [web-module-contracts.md](../web/web-module-contracts.md) 规则 1（项目写互斥与项目 API 拆分））；`entities/asset` 的 `uploadMany` / `uploadOne` 符合规则 6.3（无画布副作用与 `uploadOne` 包装）；`entities/director` 不导出 canvas 节点类型；canvas 不另建写互斥。
 6. 类型-only 导入与运行时导入使用同一规则；禁止 `import type` 绕过边界。
@@ -524,7 +527,7 @@ canvas 试点遵循 `specs/web/web-module-contracts.md` 的通用规则，本节
 - 2026-11-05 浏览器走查（自动化；headless Chrome + React DevTools commit hook + PerformanceObserver，非用户手工走查）：覆盖注册、建项目、建文本节点、自动保存、刷新与跨路由恢复、SPA 项目切换、撤销/重做、明暗主题、页面壳（设置/资产库/快捷键）开合、拖动、框选、缩放。干净加载基线 19 次 root commit、1 个 `.react-flow__renderer`；拖动 6 次 commit（1 次 `nodes` 身份变化）、框选 3 次（1 次）、缩放 4 次（0 次），均无 longtask；空闲 1.2s 内 0 commit。SPA 项目切换 27 次 commit（1 次 88ms longtask），旧 React Flow 实例脱离 DOM，新页面仅 1 个 renderer；返回 Project 1 后节点变换与视口保持。
 - 2026-11-05 走查发现并根因修复：页面壳开合会让 `CanvasSurface` 随 `CanvasRoot` 重渲染（每次开合 3–6 次 commit），与「页面壳状态只经输入门送达叶组件」的设计不符；根因是 `CanvasSurface` 未 `memo`，而其唯一 prop `slots` 引用稳定。改为 `export default memo(CanvasSurface)`。修复后以临时渲染计数（已移除）验证：设置/资产库/快捷键各阶段 `CanvasSurface` 渲染次数保持不变（8），`CanvasKeyboardBridge` 每次输入门变化 +2（StrictMode 双调用同一次渲染），即只重渲染叶组件；`nodes`/`edges` 身份变化 0、renderer 恒为 1、无重挂、无 console/page error。资产库打开仍有 62–72ms longtask，属弹窗自身渲染，不来自画布提交。
 - 2026-11-05 验证：`npx tsc --noEmit` 通过；`npx eslint src` 0 error（6 个既有 `<img>` warning）；web `npx vitest run --maxWorkers=1 --minWorkers=1` 199 文件 / 1591 测试通过。未覆盖：文件拖入、连线/批量接驳、编组/取消编组、编辑面板语义（点击节点「编辑」未出现 dialog/sheet/textarea，疑似行内编辑，未判定）、StrictMode 双 effect 的直接计数、验收 12 的用户手工走查。实现代码仍未提交，状态保持「已确认」。
-- 2026-11-05 根因修复（工作区未提交）：项目列表自定义封面改走 `entities/asset.uploadMany`（离线/不支持类型/体积超限的前置校验与逐项 outcome 统一由 entity 承担），页面只提交返回的 key 并展示错误，删除对 `lib/utils/upload` 的直接依赖，新增成功与前置校验失败的回归测试；`CanvasSlots.userMenu.trigger` 契约更正为 `React.ReactElement`（Radix `DropdownMenuTrigger asChild` 要求单一元素）；补齐画布路由测试：原子握手首帧（全量快照 + 租约令牌）、握手完成后才驱逐他人、同 sid 重连不轮换租约、superseded 只补发 evict、连接前 404 与缺失 sid 422，以及 `CanvasCoverKeyError` → 422 映射。
+- 2026-11-05 根因修复（工作区未提交）：项目列表自定义封面改走 `entities/asset.uploadMany`（离线/不支持类型/体积超限的前置校验与逐项 outcome 统一由 entity 承担），页面只提交返回的 key 并展示错误，删除对 `lib/utils/upload` 的直接依赖，新增成功与前置校验失败的回归测试；`CanvasSlots.projectMenu.trigger` 契约更正为 `React.ReactElement`（Radix `DropdownMenuTrigger asChild` 要求单一元素）；补齐画布路由测试：原子握手首帧（全量快照 + 租约令牌）、握手完成后才驱逐他人、同 sid 重连不轮换租约、superseded 只补发 evict、连接前 404 与缺失 sid 422，以及 `CanvasCoverKeyError` → 422 映射。
 - 2026-11-05 边界清理（工作区未提交）：`module-boundaries.baseline.json` 的违规与循环条目全部清零——`ProjectListPage` 不再包裹 `AppShell`（页面壳由 `app/(app)/project/page.tsx` 组合），`features/settings` 删除 `modelApi` 转发；canvas 专用 `OfflineIndicator` 由 app 层 `components/layout` 移入 `features/canvas/root/`（2026-11-14 更正：原记录误写为 `components/ui`；该文件后于 `e3e4ec82` 删除，保存状态展示改由 `CanvasSaveStatusIndicator` 承担，见 [canvas-save-status.md](canvas-save-status.md)），共享 `AudioWaveform` 的句柄类型统一为 `AudioPlayerHandle`。状态保持「已确认」，实现代码未提交（后随 `a2f521c0` 提交）。
 - 2026-11-06 文档校正（工作区未提交）：Provider 树补入 `CanvasInputGateContext` / `CanvasShellContext`，与 `CanvasRoot` 实际装配一致；明确 `CanvasShellContext` 承载 `explorerOpen` 与稳定的 `toggleExplorer` / `openAgent`，页面壳状态权威仍在 page；`CanvasSurface` 的 React Flow `colorMode` 经 shared `components/ui/theme-mode` 的 `useThemeMode()` 读取，Provider 由 app 组合根挂载；验收 15 同步为三个 canvas context，并将“不得用额外 provider”收敛为“不得新增表外 provider”。状态保持「已确认」，实现代码未提交。
 - 2026-11-06 契约清理（工作区未提交）：`CanvasSurfaceSlots` 收窄为 `Pick<CanvasSlots, "userMenu">`——`CanvasRoot` 不再把无消费方的 `assetBrowser` 透传给 `CanvasSurface`，`assetBrowser` 仍直接下发给 `CanvasExplorer`，`assetsDialog` 仍由 `CanvasRoot` 单独挂载；运行时契约测试改为断言 `CanvasSurface` 只收到 `userMenu`、不含 `assetBrowser` / `assetsDialog`。同时把派生节点的“节点 + 源连线”提交抽为 `features/canvas/upload` 的 `commitDerivedNodes`，替换上传管道与视频编辑动作中的 5 处重复批次，并补充节点/边同批写入的单元测试。验证：`npx tsc --noEmit` 通过；`npm run lint` 0 error（6 个既有 `<img>` warning）；`CanvasRoot.contract`、`derived-node-commit` 与 `VideoNode` 相关测试通过。状态保持「已确认」，实现代码未提交。
@@ -564,3 +567,4 @@ canvas 试点遵循 `specs/web/web-module-contracts.md` 的通用规则，本节
   - 自动保存：编辑后多次 `PUT /api/canvas/projects/<id>` 均为 200，状态按「未保存 → 保存中 → 已保存」流转。
   - 明暗主题：切换后 `html` class、`body` 背景与 React Flow `colorMode` 在 dark ↔ light 间同步切换并保持。
   - 结论：验收 12 的十项均通过，未发现功能问题；生成面板（`GenerationPanelHost`）不在验收 12 范围，本轮未纳入判定。实现代码已随 `a2f521c0` 提交，验收 12 由用户授权助手代行确认；据用户授权将状态改为「已实现」。上方各条中的「验收 12 未确认 / 状态保持已确认」自本条起不再代表当前状态。
+- 2026-12-25 画布右上角账号头像菜单：保留左上 `ProjectToolbar` 的 `slots.projectMenu`（logo + 项目菜单，菜单内仅返回 / 新建画布 / 删除画布）原位，新增 `slots.accountMenu` 由 `CanvasRightPanels` 在右上角渲染与项目页一致的 `StudioAccountMenu`（头像 pill + 账号设置/主题/语言/管理后台/退出），位于 Agent 入口右侧；`CanvasSurfaceSlots` 收窄为 `Pick<CanvasSlots, "projectMenu" | "accountMenu">`。验证：`CanvasRoot.contract` 4 用例、`typecheck`、`lint:web`（0 error / 9 既有 warning）、`check:spec-links` 通过；浏览器 1530px 与 375px 宽度核验左上工具栏、右上 Agent 与头像 pill 无重叠且菜单右对齐。

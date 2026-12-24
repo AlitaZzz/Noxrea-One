@@ -20,13 +20,15 @@ export interface CanvasPorts {
 
 /** 外部 UI 插槽：画布只负责在正确位置渲染，内容与状态由页面提供。 */
 export interface CanvasSlots {
-  /** 左上角用户菜单：触发元素与开合状态由 ProjectToolbar 提供。 */
-  userMenu: (api: {
+  /** 左上角项目菜单：触发元素与开合状态由 ProjectToolbar 提供；页面只注入返回 / 新建画布 / 删除画布等条目。 */
+  projectMenu: (api: {
     /** 菜单触发器（按钮元素），由工具栏构造、页面插槽贴到菜单上。 */
     trigger: ReactElement;
     open: boolean;
     onOpenChange: (open: boolean) => void;
   }) => ReactNode;
+  /** 右上角账号头像菜单：由页面注入与项目页一致的账号菜单（含账号设置/主题/语言/管理后台/退出）。 */
+  accountMenu: () => ReactNode;
   /** 资源管理器中的资产快捷区：只注入插入动作。 */
   assetBrowser: (api: { onInsertAsset: (asset: AssetItem) => void }) => ReactNode;
   /** 资产库弹窗：开合由页面闭包绑定，插槽 API 只含插入动作。 */
@@ -45,5 +47,5 @@ export interface CanvasRootProps {
   inputBlocked?: boolean;
 }
 
-/** CanvasSurface 只接收 userMenu；assetBrowser 由 CanvasRoot 直接下发给 CanvasExplorer，assetsDialog 由 CanvasRoot 单独挂载。 */
-export type CanvasSurfaceSlots = Pick<CanvasSlots, "userMenu">;
+/** CanvasSurface 只接收 projectMenu / accountMenu；assetBrowser 由 CanvasRoot 直接下发给 CanvasExplorer，assetsDialog 由 CanvasRoot 单独挂载。 */
+export type CanvasSurfaceSlots = Pick<CanvasSlots, "projectMenu" | "accountMenu">;

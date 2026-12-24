@@ -64,6 +64,33 @@ describe("Popover", () => {
     expect(screen.getByText("Panel")).toBeTruthy();
   });
 
+  it("keeps a forceMounted virtual anchor mounted while the content closes", () => {
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverAnchorPortal forceMount>
+            <PopoverAnchor asChild>
+              <span data-testid="persistent-anchor" />
+            </PopoverAnchor>
+          </PopoverAnchorPortal>
+          <PopoverTrigger asChild>
+            <button type="button">Open</button>
+          </PopoverTrigger>
+          <PopoverContent>
+            <button type="button" onClick={() => setOpen(false)}>Close</button>
+          </PopoverContent>
+        </Popover>
+      );
+    }
+
+    render(<Harness />);
+    expect(document.body.querySelector("[data-testid='persistent-anchor']")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Close")).toBeNull();
+    expect(document.body.querySelector("[data-testid='persistent-anchor']")).toBeTruthy();
+  });
+
   it("restores trigger focus when Escape follows a pointer action inside the popover", async () => {
     function PopoverHarness() {
       const [open, setOpen] = useState(false);

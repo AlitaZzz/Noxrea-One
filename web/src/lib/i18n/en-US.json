@@ -3,7 +3,6 @@
     "description": "AI-powered infinite canvas workspace"
   },
   "common": {
-    "switchLanguage": "Switch language",
     "copy": "Copy",
     "copied": "Copied to clipboard",
     "copyFailed": "Copy failed",
@@ -250,19 +249,19 @@
     "modelGroupsAria": "Model groups"
   },
   "project": {
-    "new": "New Project",
-    "delete": "Delete Project",
-    "all": "All Projects",
-    "subtitle": "View and manage all your canvas projects",
-    "home": "Home",
+    "new": "New Canvas",
+    "delete": "Delete Canvas",
+    "all": "All Canvases",
+    "subtitle": "View and manage all your canvases",
+    "back": "Back",
+    "menu": "Canvas menu",
     "untitled": "Untitled",
     "defaultName": "Project {{n}}",
     "setCover": "Set cover",
-    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this project, and all generated content in it will be permanently deleted. This cannot be undone. Continue?"
+    "deleteConfirm": "Deleting \"{{name}}\" means you will no longer be able to access this canvas, and all generated content in it will be permanently deleted. This cannot be undone. Continue?"
   },
   "auth": {
     "logout": "Logout",
-    "logoutConfirm": "Are you sure you want to logout?",
     "accountSettings": "Account Settings",
     "username": "Username",
     "userIdLabel": "UUID",

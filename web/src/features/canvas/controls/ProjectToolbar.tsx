@@ -1,7 +1,7 @@
 /**
  * 画布左上角项目工具栏（常驻 Panel 内容）。
- * 菜单开合与项目名编辑是局部交互状态，内聚在此；用户菜单由页面插槽注入，
- * 项目菜单条目与动作也归页面（本组件只提供触发器）。
+ * 菜单开合与项目名编辑是局部交互状态，内聚在此；项目菜单由页面插槽注入，
+ * 菜单条目与动作也归页面（本组件只提供触发器）。
  */
 import { PROJECT_NAME_MAX_LENGTH } from "@leosa/shared/project";
 import { memo, type ReactNode, useMemo, useState } from "react";
@@ -20,13 +20,13 @@ import {
 import type { CanvasSlots } from "@/features/canvas/root/contracts";
 
 export interface ProjectToolbarProps {
-  /** 页面注入的用户菜单；触发器与开合状态由本组件提供。 */
-  userMenu: CanvasSlots["userMenu"];
+  /** 页面注入的项目菜单；触发器与开合状态由本组件提供。 */
+  projectMenu: CanvasSlots["projectMenu"];
   /** 标题后的常驻尾部内容（保存状态）；由左上区域注入，工具栏不感知其状态。 */
   trailing: ReactNode;
 }
 
-const ProjectToolbar = memo(function ProjectToolbar({ userMenu, trailing }: ProjectToolbarProps) {
+const ProjectToolbar = memo(function ProjectToolbar({ projectMenu, trailing }: ProjectToolbarProps) {
   const { t } = useTranslation();
   const activeProjectId = useActiveProjectId();
   const projectName = useActiveProjectSummary()?.name ?? "";
@@ -41,7 +41,7 @@ const ProjectToolbar = memo(function ProjectToolbar({ userMenu, trailing }: Proj
 
   const menuTrigger = useMemo(
     () => (
-      <Button type="button" variant="ghost" size="sm" aria-label={t("auth.accountSettings")} className="h-7 shrink-0 gap-1 rounded px-1">
+      <Button type="button" variant="ghost" size="sm" aria-label={t("project.menu")} className="h-7 shrink-0 gap-1 rounded px-1">
         <img src="/favicon.ico" alt="Leosa" style={{ width: 24, height: 24 }} />
         <ChevronDownIcon
           className="shrink-0 transition-transform duration-200"
@@ -55,7 +55,7 @@ const ProjectToolbar = memo(function ProjectToolbar({ userMenu, trailing }: Proj
   return (
     // 320px 下卡片触达 min-w 下限，收紧水平内边距为完整状态文字留出空间
     <Card className="pointer-events-auto flex h-9 w-fit min-w-[280px] max-w-[calc(100vw-42px)] flex-row items-center gap-1 overflow-hidden rounded-lg bg-card/70 px-2 py-0 backdrop-blur-[10px] max-[340px]:px-1.5">
-      {userMenu({ trigger: menuTrigger, open: menuOpen, onOpenChange: setMenuOpen })}
+      {projectMenu({ trigger: menuTrigger, open: menuOpen, onOpenChange: setMenuOpen })}
       <Separator orientation="vertical" className="mx-0.5 h-5" />
       <div className="@container/name flex w-40 min-w-0 shrink items-center">
         {isEditingName ? (

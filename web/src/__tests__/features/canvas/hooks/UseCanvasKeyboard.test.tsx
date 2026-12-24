@@ -130,6 +130,21 @@ describe("useCanvasKeyboard", () => {
     expect(useCanvasStore.getState().edges).toHaveLength(1);
   });
 
+  it("leaves shortcuts and paste to a focused floating layer", () => {
+    renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
+    render(<div role="dialog"><button type="button">Close</button></div>);
+    const close = screen.getByRole("button", { name: "Close" });
+
+    fireEvent.keyDown(close, { key: "Delete" });
+    fireEvent.keyDown(close, { key: "ArrowRight" });
+    const paste = pasteEvent(close, { "text/plain": "hello" });
+
+    expect(useCanvasStore.getState().nodes).toHaveLength(1);
+    expect(useCanvasStore.getState().nodes[0].position).toEqual({ x: 0, y: 0 });
+    expect(useCanvasStore.getState().nodes[0].selected).toBe(true);
+    expect(paste.defaultPrevented).toBe(false);
+  });
+
   it("still clears selection when Escape is owned by the canvas", () => {
     renderHook(() => useCanvasKeyboard(), { wrapper: PortsWrapper });
     fireEvent.keyDown(document.body, { key: "Escape" });

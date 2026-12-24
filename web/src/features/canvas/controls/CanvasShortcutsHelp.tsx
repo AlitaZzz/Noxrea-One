@@ -2,6 +2,8 @@
 
 import { useTranslation } from "react-i18next";
 
+import { CloseOutlined } from "@/components/ui/AppIcon";
+import { Button } from "@/components/ui/button";
 import { modKey } from "@/lib/platform";
 
 interface ShortcutItem {
@@ -72,50 +74,59 @@ function useShortcutGroups(): ShortcutGroup[] {
   ];
 }
 
+function ShortcutGroupView({ group }: { group: ShortcutGroup }) {
+  return (
+    <section>
+      <div className="mb-1.5 text-xs font-medium text-muted-foreground">{group.title}</div>
+      <div className="space-y-0.5">
+        {group.items.map((item, j) => (
+          <div key={`${group.key}-${j}`} className="flex items-center justify-between gap-4 py-1">
+            <span className="min-w-0 truncate text-[13px] text-foreground">{item.desc}</span>
+            {item.keys !== null && (
+              <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground">{item.keys}</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /**
- * 画布快捷键说明（单一内容源）：工具栏 Popover 速查与页面快捷键弹窗共用，
+ * 画布快捷键说明（单一内容源）：右上角快捷面板与 `?` 快捷键弹窗共用，
  * 两处只保留各自布局，避免列表内容各自维护导致分叉。
  */
-export function CanvasShortcutsHelp({ layout }: { layout: "popover" | "dialog" }) {
+export function CanvasShortcutsHelp({ layout, onClose }: { layout: "popover" | "dialog"; onClose?: () => void }) {
+  const { t } = useTranslation();
   const groups = useShortcutGroups();
 
   if (layout === "popover") {
     return (
-      <div className="flex select-none gap-10 text-muted-foreground">
-        {groups.map((group, i) => (
-          <div key={group.key} className={`w-[200px] shrink-0 ${i < groups.length - 1 ? "border-r pr-10" : ""}`}>
-            <div className="mb-3 text-sm font-medium">{group.title}</div>
-            {group.items.map((item, j) => (
-              <div key={`${group.key}-${j}`} className="flex items-center justify-between gap-3 py-2">
-                {item.keys !== null && (
-                  <kbd className="whitespace-nowrap rounded bg-secondary px-2.5 py-1 font-mono text-sm text-secondary-foreground">{item.keys}</kbd>
-                )}
-                <span className="text-right text-sm">{item.desc}</span>
-              </div>
-            ))}
-          </div>
-        ))}
+      <div className="flex h-full w-[240px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-3.5">
+          <span className="text-sm font-semibold text-foreground">{t("shortcuts.title")}</span>
+          {onClose && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("common.close")}
+              onClick={onClose}
+            >
+              <CloseOutlined className="size-3.5" />
+            </Button>
+          )}
+        </div>
+        <div className="scrollbar-ui min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pb-4">
+          {groups.map((group) => <ShortcutGroupView key={group.key} group={group} />)}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-3 text-foreground">
-      {groups.map((group) => (
-        <div key={group.key}>
-          <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{group.title}</div>
-          <div className="grid grid-cols-2 gap-1.5 text-sm">
-            {group.items.map((item, j) => (
-              <div key={`${group.key}-${j}`}>
-                {item.keys !== null && (
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{item.keys}</kbd>
-                )}{" "}
-                {item.desc}
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
+    <div className="scrollbar-ui grid max-h-[70vh] grid-cols-1 gap-x-8 gap-y-5 overflow-y-auto pr-1 sm:grid-cols-2">
+      {groups.map((group) => <ShortcutGroupView key={group.key} group={group} />)}
     </div>
   );
 }

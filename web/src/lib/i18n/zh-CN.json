@@ -3,7 +3,6 @@
     "description": "AI 驱动的无限画布创作工作台"
   },
   "common": {
-    "switchLanguage": "切换语言",
     "copy": "复制",
     "copied": "已复制到剪贴板",
     "copyFailed": "复制失败",
@@ -250,19 +249,19 @@
     "modelGroupsAria": "模型分组"
   },
   "project": {
-    "new": "新建项目",
-    "delete": "删除项目",
-    "all": "全部项目",
-    "subtitle": "查看并管理你的全部画布项目",
-    "home": "首页",
+    "new": "新建画布",
+    "delete": "删除画布",
+    "all": "全部画布",
+    "subtitle": "查看并管理你的全部画布",
+    "back": "返回",
+    "menu": "画布菜单",
     "untitled": "未命名",
     "defaultName": "项目 {{n}}",
     "setCover": "设置封面",
-    "deleteConfirm": "删除「{{name}}」后将无法继续访问，项目中的生成内容也会被全部删除，且不可恢复。确定要删除吗？"
+    "deleteConfirm": "删除「{{name}}」后将无法继续访问，画布中的生成内容也会被全部删除，且不可恢复。确定要删除吗？"
   },
   "auth": {
     "logout": "退出登录",
-    "logoutConfirm": "确定退出登录？",
     "accountSettings": "账号设置",
     "username": "用户名",
     "userIdLabel": "UUID",

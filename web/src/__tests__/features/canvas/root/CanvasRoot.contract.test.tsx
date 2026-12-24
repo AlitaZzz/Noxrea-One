@@ -2,7 +2,7 @@
  * CanvasRoot 公共契约的运行时校验：
  * - ports 经 Context 正常注入，缺失 Provider 时 fail-closed；
  * - assetBrowser / assetsDialog 插槽被调用且收到声明参数；
- * - assetsDialog 引用变化不进入 CanvasSurface，userMenu 变化才触发重渲染。
+ * - assetsDialog 引用变化不进入 CanvasSurface，projectMenu / accountMenu 变化才触发重渲染。
  */
 // @vitest-environment jsdom
 
@@ -48,7 +48,8 @@ const ports: CanvasPorts = {
 
 function makeSlots(): CanvasSlots {
   return {
-    userMenu: vi.fn(() => null),
+    projectMenu: vi.fn(() => null),
+    accountMenu: vi.fn(() => null),
     assetBrowser: vi.fn(() => null),
     assetsDialog: vi.fn(() => null),
   };
@@ -94,7 +95,8 @@ describe("CanvasRoot 公共契约", () => {
     });
 
     const surfaceSlots = lastSurfaceSlots();
-    expect(surfaceSlots.userMenu).toBe(slots.userMenu);
+    expect(surfaceSlots.projectMenu).toBe(slots.projectMenu);
+    expect(surfaceSlots.accountMenu).toBe(slots.accountMenu);
     expect(surfaceSlots).not.toHaveProperty("assetBrowser");
     expect(surfaceSlots).not.toHaveProperty("assetsDialog");
   });
@@ -123,7 +125,7 @@ describe("CanvasRoot 公共契约", () => {
     consoleError.mockRestore();
   });
 
-  it("assetsDialog 引用变化不触发 CanvasSurface 重渲染，userMenu 变化才触发", () => {
+  it("assetsDialog 引用变化不触发 CanvasSurface 重渲染，projectMenu / accountMenu 变化才触发", () => {
     const slots = makeSlots();
     const { rerender } = render(<CanvasRoot projectId="p1" ports={ports} slots={slots} />);
     const callsAfterMount = mocks.surface.mock.calls.length;
@@ -137,15 +139,27 @@ describe("CanvasRoot 公共契约", () => {
     );
     expect(mocks.surface.mock.calls.length).toBe(callsAfterMount);
 
-    const nextUserMenu = vi.fn(() => null);
+    const nextProjectMenu = vi.fn(() => null);
     rerender(
       <CanvasRoot
         projectId="p1"
         ports={ports}
-        slots={{ ...slots, assetsDialog: vi.fn(() => null), userMenu: nextUserMenu }}
+        slots={{ ...slots, assetsDialog: vi.fn(() => null), projectMenu: nextProjectMenu }}
       />,
     );
     expect(mocks.surface.mock.calls.length).toBeGreaterThan(callsAfterMount);
-    expect(lastSurfaceSlots().userMenu).toBe(nextUserMenu);
+    expect(lastSurfaceSlots().projectMenu).toBe(nextProjectMenu);
+
+    const callsAfterProjectMenu = mocks.surface.mock.calls.length;
+    const nextAccountMenu = vi.fn(() => null);
+    rerender(
+      <CanvasRoot
+        projectId="p1"
+        ports={ports}
+        slots={{ ...slots, assetsDialog: vi.fn(() => null), projectMenu: nextProjectMenu, accountMenu: nextAccountMenu }}
+      />,
+    );
+    expect(mocks.surface.mock.calls.length).toBeGreaterThan(callsAfterProjectMenu);
+    expect(lastSurfaceSlots().accountMenu).toBe(nextAccountMenu);
   });
 });

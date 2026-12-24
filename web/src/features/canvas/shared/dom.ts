@@ -16,3 +16,10 @@ export function isEditableTarget(target: EventTarget | null): boolean {
     Boolean(target.closest('input, textarea, [role="textbox"]'))
   );
 }
+
+const FLOATING_LAYER_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], [role="tree"]';
+
+/** 焦点在浮层内时，按键与粘贴归浮层所有，不触发画布全局快捷键 */
+export function isFloatingLayerTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(FLOATING_LAYER_SELECTOR));
+}

@@ -29,7 +29,7 @@ import {
   undoAction,
 } from "@/features/canvas/shared/canvas-edit-actions";
 import { parsePasteEventContent, readSystemClipboard } from "@/features/canvas/shared/canvas-system-clipboard";
-import { isEditableTarget } from "@/features/canvas/shared/dom";
+import { isEditableTarget, isFloatingLayerTarget } from "@/features/canvas/shared/dom";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { EventNames } from "@/lib/constants";
 import i18n from "@/lib/i18n/config";
@@ -67,7 +67,7 @@ export function useCanvasKeyboard() {
     function onPaste(e: ClipboardEvent) {
       // 媒体编辑面板打开时画布整体让出键盘与剪贴板；面板内输入框自行处理粘贴
       if (inputBlocked || isMediaEditorOpen()) return;
-      if (isEditableTarget(e.target)) return;
+      if (isEditableTarget(e.target) || isFloatingLayerTarget(e.target)) return;
 
       if (!e.clipboardData) return;
 
@@ -124,6 +124,7 @@ export function useCanvasKeyboard() {
       // or when a media editor panel (标注/裁剪/选帧/片段截取) owns the keyboard
       const state = useCanvasStore.getState();
       if (inputBlocked || isMediaEditorOpen()) return;
+      if (isFloatingLayerTarget(e.target)) return;
 
       const mod = e.ctrlKey || e.metaKey;
       // 文本节点编辑态例外：Tiptap 内部历史被禁用（undoRedo: false），画布 store
