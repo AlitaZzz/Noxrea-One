@@ -25,6 +25,7 @@ import {
   failLegacyTask,
 } from "@server/services/platform/execution";
 import { runPlatformPollAttempt } from "@server/services/platform/poll";
+import { finalizeGeneratedResult } from "./download-results";
 import type { TickDeferContext } from "./queue";
 
 export async function processTaskJob(
@@ -40,6 +41,36 @@ export async function processTaskJob(
 
   // 终态（completed / failed / cancelled）：job 是迟到或重复投递，无事可做
   if (isTerminalTaskStatus(task.status)) return;
+
+  // 前台重试下载（specs/platform/generation-download-recovery.md 规则 5）：
+  // 仅下载路径，直接用保存的上游结果链接重新下载，不轮询 / 不重提上游。
+  // 优先于轮询与租约 / 接管分支（同步任务无 upstreamTaskId 也走这里）。
+  if (task.status === "processing" && task.downloadRetryPending) {
+    if (task.upstreamResultUrls.length === 0) {
+      logEvent("download_retry", { level: "warn", stage: "missing_upstream_urls", taskId });
+      await safeFailTask(
+        taskId,
+        { error: "生成结果下载失败", errorCode: "generation.download_failed" },
+        task.startedAt,
+      );
+      return;
+    }
+    logEvent("download_retry", {
+      stage: "started",
+      taskId,
+      urls: task.upstreamResultUrls.length,
+    });
+    await finalizeGeneratedResult({
+      taskId,
+      userId: task.userId,
+      startedAt: task.startedAt,
+      urls: task.upstreamResultUrls,
+      logLabel: "Download retry failed",
+      logChannel: "download_retry",
+      signal,
+    });
+    return;
+  }
 
   // 旧格式任务（option_id 为 NULL）：平台运行时不再支持，直接失败，不重试、不调用上游
   if (!task.optionId) {

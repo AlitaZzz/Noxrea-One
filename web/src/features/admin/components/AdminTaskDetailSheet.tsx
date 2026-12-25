@@ -4,7 +4,8 @@ import { isAdminTaskType } from "@leosa/shared/admin";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { ExclamationCircleOutlined } from "@/components/ui/AppIcon";
+import { DownloadOutlined, ExclamationCircleOutlined } from "@/components/ui/AppIcon";
+import { buttonVariants } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 import { adminApi } from "../api";
@@ -254,6 +255,78 @@ export function AdminTaskDetailSheet({ taskId, onClose }: Props) {
                   <div className="flex flex-col gap-1 text-xs text-muted-foreground">
                     <p>{t("admin.tasks.detail.noUpstreamRequests")}</p>
                     <p>{t("admin.tasks.detail.noUpstreamRequestsHint")}</p>
+                  </div>
+                )}
+              </AdminSheetSection>
+
+              <AdminSheetSection title={t("admin.tasks.detail.upstreamResultUrls")}>
+                {detail.upstreamResultUrls.length > 0 ? (
+                  <div className="flex flex-col gap-2">
+                    {detail.upstreamResultUrls.map((url, index) => (
+                      <div
+                        key={`${index}-${url}`}
+                        className="flex min-w-0 flex-col gap-2 rounded-lg border bg-muted/40 p-3 sm:flex-row sm:items-center"
+                      >
+                        <span className="min-w-0 flex-1 font-mono text-xs leading-relaxed break-all">
+                          {url}
+                        </span>
+                        <a
+                          href={url}
+                          download
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={buttonVariants({ variant: "outline", size: "sm", className: "shrink-0" })}
+                        >
+                          <DownloadOutlined className="size-3.5" />
+                          {t("common.download")}
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    <p>{t("admin.tasks.detail.noUpstreamResultUrls")}</p>
+                    <p>{t("admin.tasks.detail.noUpstreamResultUrlsHint")}</p>
+                  </div>
+                )}
+              </AdminSheetSection>
+
+              <AdminSheetSection title={t("admin.tasks.detail.upstreamResponses")}>
+                {detail.upstreamResponses.length > 0 ? (
+                  <div className="flex flex-col gap-3">
+                    {detail.upstreamResponses.map((response) => (
+                      <div
+                        key={`${response.kind}-${response.attemptIndex}-${response.createdAt}`}
+                        className="flex min-w-0 flex-col gap-1.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                          <span className="font-medium">
+                            {t(
+                              response.kind === "submit"
+                                ? "admin.tasks.detail.upstreamResponseSubmit"
+                                : "admin.tasks.detail.upstreamResponsePoll",
+                            )}
+                          </span>
+                          <span>
+                            {t("admin.tasks.detail.upstreamResponseAttempt", {
+                              index: formatCount(response.attemptIndex + 1),
+                            })}
+                          </span>
+                          <span>
+                            {t("admin.tasks.detail.upstreamResponseStatus", {
+                              status: response.statusCode,
+                            })}
+                          </span>
+                          <span>{formatIsoDateTime(response.createdAt)}</span>
+                        </div>
+                        <MonoBlock>{JSON.stringify(response.body, null, 2) ?? "null"}</MonoBlock>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    <p>{t("admin.tasks.detail.noUpstreamResponses")}</p>
+                    <p>{t("admin.tasks.detail.noUpstreamResponsesHint")}</p>
                   </div>
                 )}
               </AdminSheetSection>

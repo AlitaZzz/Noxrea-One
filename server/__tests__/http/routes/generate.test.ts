@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   createTask: vi.fn(),
   getTask: vi.fn(),
   cancelTask: vi.fn(),
+  retryDownloadTask: vi.fn(),
   getTaskTerminalByIds: vi.fn(),
   toTerminalState: vi.fn(),
   validateGenerateSubmission: vi.fn(),
@@ -35,6 +36,9 @@ vi.mock("@server/crud/task", () => ({
 vi.mock("@server/services/tasks/terminal", () => ({
   cancelTask: mocks.cancelTask,
   toTerminalState: mocks.toTerminalState,
+}));
+vi.mock("@server/services/tasks/download-retry", () => ({
+  retryDownloadTask: mocks.retryDownloadTask,
 }));
 vi.mock("@server/services/platform/submission", () => ({
   validateGenerateSubmission: mocks.validateGenerateSubmission,
@@ -104,6 +108,7 @@ beforeEach(() => {
   mocks.reactivateBestEffort.mockResolvedValue("added");
   mocks.cancelQueuedTask.mockResolvedValue(undefined);
   mocks.cancelUpstreamTask.mockResolvedValue(undefined);
+  mocks.retryDownloadTask.mockResolvedValue(true);
 });
 
 describe("生成任务请求体限制", () => {
@@ -350,6 +355,53 @@ describe("取消任务（规则 14/18）", () => {
   });
 });
 
+describe("重试下载（specs/platform/generation-download-recovery.md 规则 5）", () => {
+  const TASK = {
+    id: "task-1",
+    userId: "01900000-0000-7000-8000-000000000001",
+    status: "failed",
+    errorCode: "generation.download_timeout",
+    upstreamResultUrls: ["https://cdn.test/a.mp4"],
+  };
+
+  it("下载失败任务重试成功：调用重试用例并返回成功", async () => {
+    mocks.getTask.mockResolvedValue(TASK);
+    mocks.retryDownloadTask.mockResolvedValue(true);
+
+    const response = await app.request("/api/generate/task/task-1/retry-download", { method: "POST" });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ code: 200, data: null, msg: "success" });
+    expect(mocks.retryDownloadTask).toHaveBeenCalledWith("task-1");
+  });
+
+  it("任务不存在 404；非本人 403；不可重试 / 并发失败 400", async () => {
+    mocks.getTask.mockResolvedValueOnce(null);
+    expect((await app.request("/api/generate/task/missing/retry-download", { method: "POST" })).status).toBe(404);
+
+    mocks.getTask.mockResolvedValueOnce({ ...TASK, userId: "01900000-0000-7000-8000-000000000002" });
+    expect((await app.request("/api/generate/task/task-1/retry-download", { method: "POST" })).status).toBe(403);
+
+    mocks.getTask.mockResolvedValueOnce(TASK);
+    mocks.retryDownloadTask.mockResolvedValueOnce(false);
+    const response = await app.request("/api/generate/task/task-1/retry-download", { method: "POST" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "generate.task_not_retryable" });
+  });
+
+  it.each([
+    ["已完成", { ...TASK, status: "completed" }],
+    ["非下载失败错误码", { ...TASK, errorCode: "generation.poll_timeout" }],
+    ["缺少上游链接", { ...TASK, upstreamResultUrls: [] }],
+  ])("不可重试任务（%s）→ 400 且不调用切换", async (_label, task) => {
+    mocks.getTask.mockResolvedValueOnce(task);
+    const response = await app.request("/api/generate/task/task-1/retry-download", { method: "POST" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "generate.task_not_retryable" });
+    expect(mocks.retryDownloadTask).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
   beforeEach(() => {
     mocks.getTaskTerminalByIds.mockResolvedValue([]);
@@ -451,6 +503,7 @@ describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { data: Array<Record<string, unknown>> };
     expect(Object.keys(body.data[0]).sort()).toEqual([
+      "canRetryDownload",
       "config",
       "error",
       "errorCode",
@@ -506,6 +559,7 @@ describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
     expect(payload.type).toBe("status");
     expect(payload).not.toHaveProperty("upstreamRequests");
     expect(Object.keys(payload).sort()).toEqual([
+      "canRetryDownload",
       "config",
       "error",
       "errorCode",
@@ -518,6 +572,25 @@ describe("POST /api/generate/tasks/batch-status 请求体校验", () => {
       "taskId",
       "type",
     ]);
+  });
+
+  it("canRetryDownload 透传终端态布尔值且不暴露上游链接", async () => {
+    mocks.getTaskTerminalByIds.mockResolvedValue([{ id: "task-1" }]);
+    mocks.toTerminalState.mockReturnValue({
+      taskId: "task-1",
+      status: "failed",
+      error: "生成结果下载超时",
+      errorCode: "generation.download_timeout",
+      canRetryDownload: true,
+    });
+
+    const response = await postBatch({ ids: ["task-1"] });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: Array<Record<string, unknown>> };
+    expect(body.data[0].canRetryDownload).toBe(true);
+    expect(body.data[0]).not.toHaveProperty("upstreamResultUrls");
+    expect(body.data[0]).not.toHaveProperty("upstreamResponses");
   });
 
   it("终态 payload 无用户参数时 config 返回空对象", async () => {

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   createUpstreamRequest: vi.fn(),
   deleteManyUpstreamRequests: vi.fn(),
+  upsertResponse: vi.fn(),
   withTransaction: vi.fn(),
   logEvent: vi.fn(),
 }));
@@ -24,6 +25,9 @@ vi.mock("@server/core/database/client", () => ({
       update: mocks.update,
       findMany: mocks.findMany,
       findUnique: mocks.findUnique,
+    },
+    generationTaskUpstreamResponse: {
+      upsert: mocks.upsertResponse,
     },
   },
 }));
@@ -50,6 +54,9 @@ import {
   requeueProcessingAsyncTask,
   stuckLeaseCutoff,
   writeTaskTerminal,
+  beginTaskDownload,
+  upsertTaskUpstreamResponse,
+  retryTaskDownload,
 } from "@server/crud/task";
 import { Prisma } from "@server/core/database/generated/client";
 import { resetTestSettings } from "../helpers/settings";
@@ -70,6 +77,8 @@ function makeRow(overrides: Record<string, unknown> = {}) {
     refVideos: null,
     resultUrls: "[]",
     resultText: null,
+    upstreamResultUrls: null,
+    downloadRetryPending: false,
     error: null,
     errorCode: null,
     status: "processing",
@@ -95,6 +104,7 @@ beforeEach(() => {
   mocks.findUnique.mockResolvedValue(null);
   mocks.createUpstreamRequest.mockResolvedValue({});
   mocks.deleteManyUpstreamRequests.mockResolvedValue({ count: 1 });
+  mocks.upsertResponse.mockResolvedValue({});
   mocks.withTransaction.mockImplementation((fn: (tx: unknown) => Promise<unknown>) =>
     fn({
       generationTask: { updateMany: mocks.updateMany },
@@ -330,11 +340,12 @@ describe("findReconcileCandidates（清扫候选窗口）", () => {
   const leaseCutoff = new Date("2026-01-01T00:15:00.000Z");
   const now = new Date("2026-01-01T00:20:00.000Z");
 
-  it("三类窗口分别查询并映射 ID", async () => {
+  it("四类窗口分别查询并映射 ID", async () => {
     mocks.findMany
       .mockResolvedValueOnce([{ id: "p-1" }])
       .mockResolvedValueOnce([{ id: "e-1" }])
-      .mockResolvedValueOnce([{ id: "o-1" }]);
+      .mockResolvedValueOnce([{ id: "o-1" }])
+      .mockResolvedValueOnce([{ id: "d-1" }]);
 
     const result = await findReconcileCandidates(pendingCutoff, leaseCutoff, now);
 
@@ -342,8 +353,9 @@ describe("findReconcileCandidates（清扫候选窗口）", () => {
       pendingStaleIds: ["p-1"],
       executionExpiredIds: ["e-1"],
       pollOverdueIds: ["o-1"],
+      downloadRetryIds: ["d-1"],
     });
-    const [pendingWhere, leaseWhere, pollWhere] = mocks.findMany.mock.calls.map(
+    const [pendingWhere, leaseWhere, pollWhere, downloadRetryWhere] = mocks.findMany.mock.calls.map(
       (c) => (c[0] as { where: Record<string, unknown> }).where
     );
     expect(pendingWhere).toEqual({ status: "pending", updatedAt: { lt: pendingCutoff } });
@@ -357,6 +369,7 @@ describe("findReconcileCandidates（清扫候选窗口）", () => {
       upstreamTaskId: { not: null },
       OR: [{ nextPollAt: { lte: now } }, { nextPollAt: null }],
     });
+    expect(downloadRetryWhere).toEqual({ status: "processing", downloadRetryPending: true });
   });
 });
 
@@ -396,6 +409,7 @@ describe("requeueProcessingAsyncTask（轮询预算耗尽重入队）", () => {
         startedAt: null,
         nextPollAt: null,
         asyncPollAttempts: 0,
+        downloadRetryPending: false,
         updatedAt: expect.any(Date),
       },
     });
@@ -428,6 +442,7 @@ describe("writeTaskTerminal（单条守卫写库原语）", () => {
         status: "completed",
         completedAt: expect.any(Date),
         nextPollAt: null,
+        downloadRetryPending: false,
         updatedAt: expect.any(Date),
         resultUrls: '["k1","k2"]',
         resultText: "done",
@@ -478,5 +493,95 @@ describe("writeTaskTerminal（单条守卫写库原语）", () => {
     await expect(
       writeTaskTerminal("task-1", "completed", {}, STARTED_AT)
     ).rejects.toThrow("db unavailable");
+  });
+});
+
+describe("上游结果链接与响应记录 / 重试下载原语", () => {
+  it("beginTaskDownload 带所有权守卫写入 JSON 数组并置仅下载阶段标记；无链接也置标记", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    await expect(
+      beginTaskDownload("task-1", STARTED_AT, ["https://cdn.test/a.mp4"])
+    ).resolves.toBe(true);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "task-1", status: "processing", startedAt: STARTED_AT },
+      data: {
+        downloadRetryPending: true,
+        upstreamResultUrls: '["https://cdn.test/a.mp4"]',
+        updatedAt: expect.any(Date),
+      },
+    });
+
+    mocks.updateMany.mockClear();
+    await expect(beginTaskDownload("task-1", STARTED_AT, [])).resolves.toBe(true);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "task-1", status: "processing", startedAt: STARTED_AT },
+      data: { downloadRetryPending: true, updatedAt: expect.any(Date) },
+    });
+
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(beginTaskDownload("task-1", STARTED_AT, ["https://cdn.test/a.mp4"])).resolves.toBe(false);
+  });
+
+  it("upsertTaskUpstreamResponse 按复合主键幂等写入（null 正文转 JsonNull）", async () => {
+    await upsertTaskUpstreamResponse({
+      taskId: "task-1",
+      kind: "submit",
+      attemptIndex: 0,
+      statusCode: 200,
+      body: { task_id: "up-1" },
+    });
+    expect(mocks.upsertResponse).toHaveBeenCalledWith({
+      where: { taskId_kind_attemptIndex: { taskId: "task-1", kind: "submit", attemptIndex: 0 } },
+      create: {
+        taskId: "task-1",
+        kind: "submit",
+        attemptIndex: 0,
+        statusCode: 200,
+        body: { task_id: "up-1" },
+      },
+      update: { statusCode: 200, body: { task_id: "up-1" } },
+    });
+
+    mocks.upsertResponse.mockClear();
+    await upsertTaskUpstreamResponse({
+      taskId: "task-1",
+      kind: "poll",
+      attemptIndex: 0,
+      statusCode: 200,
+      body: null,
+    });
+    expect(mocks.upsertResponse.mock.calls[0]![0].create.body).toBe(Prisma.JsonNull);
+  });
+
+  it("retryTaskDownload 只允许下载失败三码之一且存在上游链接的 failed 行", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    await expect(retryTaskDownload("task-1")).resolves.toBe(true);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "task-1",
+        status: "failed",
+        errorCode: {
+          in: [
+            "generation.download_failed",
+            "generation.download_timeout",
+            "generation.download_expired",
+          ],
+        },
+        upstreamResultUrls: { not: null, notIn: ["", "[]"] },
+      },
+      data: {
+        status: "processing",
+        startedAt: expect.any(Date),
+        completedAt: null,
+        error: null,
+        errorCode: null,
+        nextPollAt: null,
+        downloadRetryPending: true,
+        updatedAt: expect.any(Date),
+      },
+    });
+
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(retryTaskDownload("task-1")).resolves.toBe(false);
   });
 });

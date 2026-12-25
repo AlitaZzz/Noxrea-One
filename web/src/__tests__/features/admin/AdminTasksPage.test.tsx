@@ -92,6 +92,8 @@ const DETAIL: AdminTaskDetail = {
   refVideos: [],
   resultUrls: [],
   resultText: null,
+  upstreamResultUrls: [],
+  upstreamResponses: [],
   status: "failed",
   error: "upstream 502",
   errorCode: "generation.upstream_http_error",

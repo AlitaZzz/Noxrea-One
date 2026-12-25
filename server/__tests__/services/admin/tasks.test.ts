@@ -16,6 +16,7 @@ import {
   getAdminTaskSummary,
   listAdminTasks,
   projectAdminTaskUpstreamRequests,
+  projectAdminTaskUpstreamResponses,
 } from "@server/services/admin/tasks";
 
 let prisma: PrismaClient = null!;
@@ -64,6 +65,7 @@ interface SeedTask {
   refVideos?: string | null;
   resultUrls?: string | null;
   resultText?: string | null;
+  upstreamResultUrls?: string | null;
   error?: string | null;
   protocol?: string | null;
   upstreamTaskId?: string | null;
@@ -94,6 +96,9 @@ async function seedTask(input: SeedTask) {
       ...(input.refVideos !== undefined ? { refVideos: input.refVideos } : {}),
       ...(input.resultUrls !== undefined ? { resultUrls: input.resultUrls } : {}),
       ...(input.resultText !== undefined ? { resultText: input.resultText } : {}),
+      ...(input.upstreamResultUrls !== undefined
+        ? { upstreamResultUrls: input.upstreamResultUrls }
+        : {}),
       ...(input.error !== undefined ? { error: input.error } : {}),
       ...(input.protocol !== undefined ? { protocol: input.protocol } : {}),
       ...(input.upstreamTaskId !== undefined ? { upstreamTaskId: input.upstreamTaskId } : {}),
@@ -664,6 +669,8 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       refVideos: ["u/1/v.mp4"],
       resultUrls: ["u/1/out.mp4"],
       resultText: "partial text",
+      upstreamResultUrls: [],
+      upstreamResponses: [],
       status: "failed",
       error: "upstream returned 502",
       errorCode: "upstream_http_error",
@@ -794,6 +801,7 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
       refAudios: "oops",
       refVideos: null,
       resultUrls: '{"not":"array"}',
+      upstreamResultUrls: '{"not":"array"}',
     });
 
     const detail = await getAdminTaskDetail("task-broken-json");
@@ -805,6 +813,8 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
     expect(detail.refAudios).toEqual([]);
     expect(detail.refVideos).toEqual([]);
     expect(detail.resultUrls).toEqual([]);
+    expect(detail.upstreamResultUrls).toEqual([]);
+    expect(detail.upstreamResponses).toEqual([]);
   });
 
   it("upstreamMode 按 upstreamTaskId 与 status 派生", async () => {
@@ -893,6 +903,47 @@ describe.skipIf(!databaseTestsEnabled)("getAdminTaskDetail（真实 PostgreSQL �
     }
   });
 
+  it("返回上游结果链接与按时间排序的上游响应记录（同时间 submit 先于 poll）", async () => {
+    const user = await seedUser({ username: "resp-user" });
+    await seedTask({
+      id: "task-responses",
+      userId: user.id,
+      type: "video",
+      status: "failed",
+      errorCode: "generation.download_timeout",
+      error: "生成结果下载超时",
+      upstreamResultUrls: JSON.stringify(["https://cdn.test/v.mp4?sign=abc"]),
+    });
+    const t1 = new Date("2026-12-20T10:00:00.000Z");
+    const t2 = new Date("2026-12-20T10:01:00.000Z");
+    await prisma.generationTaskUpstreamResponse.createMany({
+      data: [
+        { taskId: "task-responses", kind: "poll", attemptIndex: 0, statusCode: 200, body: { status: "succeeded" }, createdAt: t2 },
+        { taskId: "task-responses", kind: "submit", attemptIndex: 0, statusCode: 200, body: { task_id: "up-1" }, createdAt: t1 },
+      ],
+    });
+
+    const detail = await getAdminTaskDetail("task-responses");
+
+    expect(detail.upstreamResultUrls).toEqual(["https://cdn.test/v.mp4?sign=abc"]);
+    expect(detail.upstreamResponses).toEqual([
+      {
+        kind: "submit",
+        attemptIndex: 0,
+        statusCode: 200,
+        body: { task_id: "up-1" },
+        createdAt: t1.toISOString(),
+      },
+      {
+        kind: "poll",
+        attemptIndex: 0,
+        statusCode: 200,
+        body: { status: "succeeded" },
+        createdAt: t2.toISOString(),
+      },
+    ]);
+  });
+
   it("任务不存在返回 404 admin.task_not_found", async () => {
     let caught: unknown;
     try {
@@ -928,5 +979,51 @@ describe("projectAdminTaskUpstreamRequests（读取侧白名单投影）", () =>
     expect(JSON.stringify(projected)).not.toContain("task-weird");
     expect(projectAdminTaskUpstreamRequests(null)).toEqual([]);
     expect(projectAdminTaskUpstreamRequests("not-array" as unknown as unknown[])).toEqual([]);
+  });
+});
+
+describe("projectAdminTaskUpstreamResponses（读取侧白名单投影）", () => {
+  it("跳过异常条目，按时间升序、同时间 submit 先于 poll 排序，并丢弃未知字段", () => {
+    const t1 = new Date("2026-12-10T08:00:01.000Z");
+    const t2 = new Date("2026-12-10T08:00:02.000Z");
+    const projected = projectAdminTaskUpstreamResponses([
+      { kind: "poll", attemptIndex: 0, statusCode: 200, body: { status: "ok" }, createdAt: t2, extra: "leak" },
+      { kind: "submit", attemptIndex: 1, statusCode: 202, body: { task_id: "up-2" }, createdAt: t1 },
+      { kind: "submit", attemptIndex: 0, statusCode: 200, body: { task_id: "up-1" }, createdAt: t1 },
+      { kind: "other", attemptIndex: 0, statusCode: 200, body: {}, createdAt: t1 },
+      { kind: "submit", attemptIndex: -1, statusCode: 200, body: {}, createdAt: t1 },
+      { kind: "submit", attemptIndex: 0, statusCode: "200", body: {}, createdAt: t1 },
+      { kind: "submit", attemptIndex: 0, statusCode: 200, createdAt: t1 },
+      { kind: "submit", attemptIndex: 0, statusCode: 200, body: {}, createdAt: "not-date" },
+      null,
+      "garbage",
+    ]);
+
+    expect(projected).toEqual([
+      {
+        kind: "submit",
+        attemptIndex: 0,
+        statusCode: 200,
+        body: { task_id: "up-1" },
+        createdAt: t1.toISOString(),
+      },
+      {
+        kind: "submit",
+        attemptIndex: 1,
+        statusCode: 202,
+        body: { task_id: "up-2" },
+        createdAt: t1.toISOString(),
+      },
+      {
+        kind: "poll",
+        attemptIndex: 0,
+        statusCode: 200,
+        body: { status: "ok" },
+        createdAt: t2.toISOString(),
+      },
+    ]);
+    expect(JSON.stringify(projected)).not.toContain("leak");
+    expect(projectAdminTaskUpstreamResponses(null)).toEqual([]);
+    expect(projectAdminTaskUpstreamResponses("not-array" as unknown as unknown[])).toEqual([]);
   });
 });

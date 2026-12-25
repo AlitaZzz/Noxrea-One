@@ -11,12 +11,15 @@ import { isStorageKey } from "@leosa/shared/url";
 import type { Prisma } from "@server/core/database/generated/client";
 
 import type { SnapshotRefDelivery } from "./snapshot";
+import {
+  enforceCaptureBodyByteLimit,
+  isSensitiveCaptureKey,
+  truncateCaptureString,
+  UPSTREAM_CAPTURE_DATA_URL,
+  UPSTREAM_CAPTURE_REDACTED,
+} from "./upstream-capture";
 
-const UPSTREAM_REQUEST_MAX_STRING_CHARS = 4096;
-const UPSTREAM_REQUEST_MAX_BODY_BYTES = 64 * 1024;
 const UPSTREAM_REQUEST_INVALID_URL = "[invalid-url omitted]";
-const UPSTREAM_REQUEST_DATA_URL = "[data-url omitted]";
-const UPSTREAM_REQUEST_REDACTED = "[redacted]";
 
 export interface TaskUpstreamRequestRefs {
   images: readonly string[];
@@ -46,66 +49,15 @@ export interface CapturedUpstreamRequestRecord {
   body: Prisma.InputJsonValue | null;
 }
 
-const SENSITIVE_KEYS = new Set([
-  "authorization",
-  "proxy_authorization",
-  "cookie",
-  "set_cookie",
-  "token",
-  "secret",
-  "password",
-  "passwd",
-  "api_key",
-  "apikey",
-  "x_api_key",
-  "client_secret",
-  "access_token",
-  "refresh_token",
-  "id_token",
-  "auth_token",
-  "credential",
-  "credentials",
-  "session",
-]);
-
-const SENSITIVE_KEY_SUFFIXES = [
-  "_api_key",
-  "_secret",
-  "_password",
-  "_access_token",
-  "_refresh_token",
-  "_id_token",
-  "_auth_token",
-  "_credential",
-  "_credentials",
-];
-
 const SENSITIVE_QUERY_KEYS = new Set(["key", "signature", "sig"]);
 
 const SENSITIVE_QUERY_KEY_SUFFIXES = ["_signature", "_sig", "_token"];
 
-function normalizeKey(key: string): string {
-  return key.toLowerCase().replace(/-/g, "_");
-}
-
-function isSensitiveKey(key: string): boolean {
-  const normalized = normalizeKey(key);
-  if (SENSITIVE_KEYS.has(normalized)) return true;
-  return SENSITIVE_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
-}
-
 function isSensitiveQueryKey(key: string): boolean {
-  const normalized = normalizeKey(key);
-  return isSensitiveKey(key)
+  const normalized = key.toLowerCase().replace(/-/g, "_");
+  return isSensitiveCaptureKey(key)
     || SENSITIVE_QUERY_KEYS.has(normalized)
     || SENSITIVE_QUERY_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
-}
-
-function truncateChars(value: string): string {
-  const chars = Array.from(value);
-  if (chars.length <= UPSTREAM_REQUEST_MAX_STRING_CHARS) return value;
-  const omitted = chars.length - UPSTREAM_REQUEST_MAX_STRING_CHARS;
-  return `${chars.slice(0, UPSTREAM_REQUEST_MAX_STRING_CHARS).join("")}…[truncated, ${omitted} chars omitted]`;
 }
 
 /** 仅替换敏感查询参数值，保留原始 query 编码与普通参数顺序 */
@@ -123,7 +75,7 @@ function redactQueryPreservingEncoding(search: string): string {
       decodedKey = rawKey;
     }
     if (!isSensitiveQueryKey(decodedKey)) return segment;
-    return `${rawKey}=${encodeURIComponent(UPSTREAM_REQUEST_REDACTED)}`;
+    return `${rawKey}=${encodeURIComponent(UPSTREAM_CAPTURE_REDACTED)}`;
   }).join("&");
 }
 
@@ -193,7 +145,7 @@ interface SanitizeContext {
 function sanitizeString(value: string, context: SanitizeContext): string {
   const exact = context.placeholderByResolved.get(value);
   if (exact) return exact;
-  if (/^data:/i.test(value)) return UPSTREAM_REQUEST_DATA_URL;
+  if (/^data:/i.test(value)) return UPSTREAM_CAPTURE_DATA_URL;
   let sanitized = value;
   for (const { resolved, placeholder } of context.placeholders) {
     if (sanitized.includes(resolved)) {
@@ -203,12 +155,12 @@ function sanitizeString(value: string, context: SanitizeContext): string {
   if (/^https?:\/\//i.test(sanitized)) {
     sanitized = sanitizeUpstreamRequestUrl(sanitized);
   }
-  return truncateChars(sanitized);
+  return truncateCaptureString(sanitized);
 }
 
 function sanitizeValue(value: unknown, key: string | null, context: SanitizeContext): unknown {
-  if (key !== null && isSensitiveKey(key)) {
-    return UPSTREAM_REQUEST_REDACTED;
+  if (key !== null && isSensitiveCaptureKey(key)) {
+    return UPSTREAM_CAPTURE_REDACTED;
   }
   if (typeof value === "string") return sanitizeString(value, context);
   if (Array.isArray(value)) {
@@ -230,75 +182,6 @@ function sanitizeValue(value: unknown, key: string | null, context: SanitizeCont
     return result;
   }
   return value;
-}
-
-interface StringSlot {
-  get: () => string;
-  set: (value: string) => void;
-}
-
-function collectStringSlots(value: unknown, slots: StringSlot[]): void {
-  if (typeof value === "string") return;
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => {
-      if (typeof item === "string") {
-        slots.push({
-          get: () => value[index] as string,
-          set: (next) => { value[index] = next; },
-        });
-      } else {
-        collectStringSlots(item, slots);
-      }
-    });
-    return;
-  }
-  if (isRecord(value)) {
-    for (const key of Object.keys(value)) {
-      const child = value[key];
-      if (typeof child === "string") {
-        slots.push({ get: () => value[key] as string, set: (next) => { value[key] = next; } });
-      } else {
-        collectStringSlots(child, slots);
-      }
-    }
-  }
-}
-
-function serializedBodyBytes(body: unknown): number {
-  const serialized = JSON.stringify(body);
-  return Buffer.byteLength(serialized ?? "null", "utf8");
-}
-
-/**
- * 请求体序列化超过 64 KiB 时反复缩短最长字符串；字符串已无法继续缩短仍超限则
- * 整体替换为固定截断标记，保证单条记录有界且结构合法。
- */
-function enforceBodyByteLimit(body: unknown): unknown {
-  if (serializedBodyBytes(body) <= UPSTREAM_REQUEST_MAX_BODY_BYTES) return body;
-  if (!Array.isArray(body) && !isRecord(body)) {
-    return { __truncated__: "request body exceeds capture limit" };
-  }
-  const slots: StringSlot[] = [];
-  collectStringSlots(body, slots);
-  let guard = 0;
-  while (serializedBodyBytes(body) > UPSTREAM_REQUEST_MAX_BODY_BYTES) {
-    guard += 1;
-    if (guard > 64 || slots.length === 0) {
-      return { __truncated__: "request body exceeds capture limit" };
-    }
-    const entries = slots.map((slot) => ({ slot, chars: Array.from(slot.get()) }));
-    const maxLength = entries.reduce((max, entry) => Math.max(max, entry.chars.length), 0);
-    if (maxLength === 0) {
-      return { __truncated__: "request body exceeds capture limit" };
-    }
-    const nextLength = Math.floor(maxLength / 2);
-    for (const entry of entries) {
-      if (entry.chars.length === maxLength) {
-        entry.slot.set(entry.chars.slice(0, nextLength).join(""));
-      }
-    }
-  }
-  return body;
 }
 
 export interface UpstreamRequestFallbackInput {
@@ -336,16 +219,16 @@ function sanitizeMultipartBody(
   const out: Array<Record<string, unknown>> = [];
   for (const part of parts) {
     if (!isRecord(part)) continue;
-    const name = typeof part.name === "string" ? sanitizeString(truncateChars(part.name), context) : "";
+    const name = typeof part.name === "string" ? sanitizeString(truncateCaptureString(part.name), context) : "";
     if (part.type === "file") {
       const meta = fileParts[fileIndex];
       fileIndex += 1;
       if (!meta) continue;
       out.push({
-        name: isSensitiveKey(typeof part.name === "string" ? part.name : "") ? UPSTREAM_REQUEST_REDACTED : name,
+        name: isSensitiveCaptureKey(typeof part.name === "string" ? part.name : "") ? UPSTREAM_CAPTURE_REDACTED : name,
         type: "file",
-        filename: truncateChars(meta.filename),
-        contentType: truncateChars(meta.contentType),
+        filename: truncateCaptureString(meta.filename),
+        contentType: truncateCaptureString(meta.contentType),
         source: sanitizeString(meta.source, context),
       });
     } else if (part.type === "text") {
@@ -353,7 +236,7 @@ function sanitizeMultipartBody(
         ? ""
         : sanitizeValue(String(part.value), typeof part.name === "string" ? part.name : null, context);
       out.push({
-        name: isSensitiveKey(typeof part.name === "string" ? part.name : "") ? UPSTREAM_REQUEST_REDACTED : name,
+        name: isSensitiveCaptureKey(typeof part.name === "string" ? part.name : "") ? UPSTREAM_CAPTURE_REDACTED : name,
         type: "text",
         value,
       });
@@ -382,7 +265,10 @@ export function buildTaskUpstreamRequestRecord(
       attemptIndex: input.attemptIndex,
       method: input.method,
       url: sanitizeUpstreamRequestUrl(input.url),
-      body: enforceBodyByteLimit(sanitizedBody) as Prisma.InputJsonValue | null,
+      body: enforceCaptureBodyByteLimit(
+        sanitizedBody,
+        "request body exceeds capture limit",
+      ) as Prisma.InputJsonValue | null,
     };
   } catch (error) {
     try {

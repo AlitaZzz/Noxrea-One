@@ -7,6 +7,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@server/core/settings", async () => (await import("../../helpers/settings")).settingsModuleMock());
+
 const mocks = vi.hoisted(() => ({
   getTaskStatus: vi.fn(),
   safeCompleteTask: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock("@server/services/storage/download", () => ({
 }));
 
 import { finalizeGeneratedResult } from "@server/services/worker/download-results";
+import { resetTestSettings } from "../../helpers/settings";
 
 const startedAt = new Date("2026-09-27T00:00:00Z");
 
@@ -56,9 +59,10 @@ function bytesByUrl(url: string): Buffer {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  resetTestSettings();
   mocks.getTaskStatus.mockResolvedValue("processing");
   // 身份 = 字节内容（等价于真实实现里的内容哈希）
-  mocks.fetchMediaBytes.mockImplementation(async (url: string) => bytesByUrl(url));
+  mocks.fetchMediaBytes.mockImplementation(async (url: string) => ({ ok: true, bytes: bytesByUrl(url) }));
   mocks.identifyMediaBytes.mockImplementation(async (buffer: Buffer) => ({
     key: `u1/${buffer.toString()}`,
     hash: buffer.toString(),
@@ -84,7 +88,7 @@ describe("finalizeGeneratedResult", () => {
   });
 
   it("上游有产物但全部下载失败 → 显式 failTask download_failed", async () => {
-    mocks.fetchMediaBytes.mockResolvedValue(null);
+    mocks.fetchMediaBytes.mockResolvedValue({ ok: false, failure: { kind: "network" } });
     mocks.safeFailTask.mockResolvedValue({ id: "task-1" });
 
     const ok = await finalizeGeneratedResult(input());
@@ -98,9 +102,61 @@ describe("finalizeGeneratedResult", () => {
     expect(mocks.safeCompleteTask).not.toHaveBeenCalled();
   });
 
+  it("下载超时耗尽 → generation.download_timeout", async () => {
+    mocks.fetchMediaBytes.mockResolvedValue({ ok: false, failure: { kind: "timeout" } });
+    mocks.safeFailTask.mockResolvedValue({ id: "task-1" });
+
+    const ok = await finalizeGeneratedResult(input({ urls: ["http://cdn.test/a.png"] }));
+
+    expect(ok).toBe(false);
+    expect(mocks.safeFailTask).toHaveBeenCalledWith(
+      "task-1",
+      { error: "生成结果下载超时", errorCode: "generation.download_timeout" },
+      startedAt
+    );
+  });
+
+  it("上游返回不可重试 4xx → generation.download_expired（含状态码）", async () => {
+    mocks.fetchMediaBytes.mockResolvedValue({
+      ok: false,
+      failure: { kind: "http_error", httpStatus: 404 },
+    });
+    mocks.safeFailTask.mockResolvedValue({ id: "task-1" });
+
+    const ok = await finalizeGeneratedResult(input({ urls: ["http://cdn.test/a.png"] }));
+
+    expect(ok).toBe(false);
+    expect(mocks.safeFailTask).toHaveBeenCalledWith(
+      "task-1",
+      { error: "上游下载链接已失效（HTTP 404）", errorCode: "generation.download_expired" },
+      startedAt
+    );
+  });
+
+  it("下载中被取消（getTaskStatus 返回 cancelled 且中止信号触发）→ 不写终态", async () => {
+    const ctrl = new AbortController();
+    mocks.getTaskStatus
+      .mockResolvedValueOnce("processing")
+      .mockResolvedValue("cancelled");
+    mocks.fetchMediaBytes.mockImplementation(async (_url: string, opts?: { signal?: AbortSignal }) => {
+      ctrl.abort();
+      return opts?.signal?.aborted
+        ? { ok: false, failure: { kind: "aborted" } }
+        : { ok: true, bytes: bytesByUrl(_url) };
+    });
+
+    const ok = await finalizeGeneratedResult(
+      input({ urls: ["http://cdn.test/a.png"], signal: ctrl.signal })
+    );
+
+    expect(ok).toBe(false);
+    expect(mocks.safeFailTask).not.toHaveBeenCalled();
+    expect(mocks.safeCompleteTask).not.toHaveBeenCalled();
+  });
+
   it("部分下载成功 → completed 只含成功产物", async () => {
     mocks.fetchMediaBytes.mockImplementation(async (url: string) =>
-      url.endsWith("a.png") ? bytesByUrl(url) : null
+      url.endsWith("a.png") ? { ok: true, bytes: bytesByUrl(url) } : { ok: false, failure: { kind: "network" } }
     );
     mocks.safeCompleteTask.mockResolvedValue({ id: "task-1" });
 
@@ -164,7 +220,7 @@ describe("产物身份收口", () => {
   });
 
   it("同字节不同表示（url + data URL）→ 合并且只落盘一次", async () => {
-    mocks.fetchMediaBytes.mockImplementation(async () => Buffer.from("image-a"));
+    mocks.fetchMediaBytes.mockImplementation(async () => ({ ok: true, bytes: Buffer.from("image-a") }));
     mocks.safeCompleteTask.mockResolvedValue({ id: "task-1" });
 
     await finalizeGeneratedResult(
@@ -181,7 +237,7 @@ describe("产物身份收口", () => {
   });
 
   it("同一 b64 出现两次（原串相同）→ 一条结果", async () => {
-    mocks.fetchMediaBytes.mockImplementation(async () => Buffer.from("image-b"));
+    mocks.fetchMediaBytes.mockImplementation(async () => ({ ok: true, bytes: Buffer.from("image-b") }));
     mocks.safeCompleteTask.mockResolvedValue({ id: "task-1" });
 
     await finalizeGeneratedResult(
@@ -197,7 +253,7 @@ describe("产物身份收口", () => {
   });
 
   it("data URL 前缀 label 不同、载荷相同 → 按字节合并", async () => {
-    mocks.fetchMediaBytes.mockImplementation(async () => Buffer.from("image-c"));
+    mocks.fetchMediaBytes.mockImplementation(async () => ({ ok: true, bytes: Buffer.from("image-c") }));
     mocks.safeCompleteTask.mockResolvedValue({ id: "task-1" });
 
     await finalizeGeneratedResult(
@@ -228,8 +284,8 @@ describe("产物身份收口", () => {
 
   it("首次取字节失败不登记候选：同串重复候选会重试", async () => {
     mocks.fetchMediaBytes
-      .mockResolvedValueOnce(null)
-      .mockImplementation(async () => Buffer.from("retry-ok"));
+      .mockResolvedValueOnce({ ok: false, failure: { kind: "network" } })
+      .mockImplementation(async () => ({ ok: true, bytes: Buffer.from("retry-ok") }));
     mocks.safeCompleteTask.mockResolvedValue({ id: "task-1" });
 
     await finalizeGeneratedResult(input({ urls: ["http://cdn.test/a", "http://cdn.test/a"] }));
@@ -244,7 +300,7 @@ describe("产物身份收口", () => {
   });
 
   it("落盘失败不把身份记成已存在：同字节的后续候选可以补上", async () => {
-    mocks.fetchMediaBytes.mockImplementation(async () => Buffer.from("same"));
+    mocks.fetchMediaBytes.mockImplementation(async () => ({ ok: true, bytes: Buffer.from("same") }));
     mocks.persistMediaBytes.mockRejectedValueOnce(new Error("db down"));
     mocks.safeCompleteTask.mockResolvedValue({ id: "task-1" });
 

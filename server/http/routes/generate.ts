@@ -13,7 +13,9 @@ import {
   TASK_STATUS_BATCH_LIMIT,
   isTerminalTaskStatus,
 } from "@leosa/shared";
+import { isGenerationDownloadRetryErrorCode } from "@leosa/shared/admin";
 import { cancelTask, toTerminalState } from "@server/services/tasks/terminal";
+import { retryDownloadTask } from "@server/services/tasks/download-retry";
 import type { TerminalTaskState } from "@server/services/tasks/terminal-state";
 import { validateGenerateSubmission } from "@server/services/platform/submission";
 import { publicTaskConfig } from "@server/utils/task-config";
@@ -56,6 +58,7 @@ async function toTaskPayload(state: TerminalTaskState) {
     resultText: state.resultText,
     error: state.error,
     errorCode: state.errorCode,
+    canRetryDownload: state.canRetryDownload === true,
     prompt: state.prompt,
     config: publicTaskConfig(state.config) ?? {},
   };
@@ -162,6 +165,35 @@ router.on(["POST", "DELETE"], "/api/generate/task/:id/cancel", async (c) => {
   // 队列侧：waiting/delayed job 尽力移除（规则 6）；active 不动，handler 读到
   // 终态 no-op 兜底。内部自带 try/catch，失败仅记日志
   await cancelQueuedTask(taskId);
+
+  return c.json(ok(null));
+});
+
+// POST /api/generate/task/:id/retry-download
+// 下载失败任务重试：仅重新下载已保存的上游结果链接，不重新提交上游（specs/platform/generation-download-recovery.md 规则 5）
+router.post("/api/generate/task/:id/retry-download", async (c) => {
+  const request = c.req.raw;
+  const auth = await authenticateRequest(request);
+  if ("error" in auth) return auth.error;
+
+  const taskId = c.req.param("id");
+
+  const task = await getTask(taskId);
+  if (!task) return failCode(404, "generate.task_not_found");
+  if (task.userId !== auth.user.id) return failCode(403, "common.forbidden");
+
+  if (
+    task.status !== "failed" ||
+    !isGenerationDownloadRetryErrorCode(task.errorCode) ||
+    task.upstreamResultUrls.length === 0
+  ) {
+    return failCode(400, "generate.task_not_retryable");
+  }
+
+  const retried = await retryDownloadTask(taskId);
+  if (!retried) return failCode(400, "generate.task_not_retryable");
+
+  logEvent("http.generate", { stage: "retry_download", taskId: task.id });
 
   return c.json(ok(null));
 });

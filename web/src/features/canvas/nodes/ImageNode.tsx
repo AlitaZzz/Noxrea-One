@@ -49,6 +49,7 @@ import { mediaAspect } from "@/lib/utils/media-utils";
 
 import AgentGhostOverlay from "./AgentGhostOverlay";
 import GeneratingOverlay from "./GeneratingOverlay";
+import GenerationDownloadFailedOverlay from "./GenerationDownloadFailedOverlay";
 import NodeTitle from "./NodeTitle";
 import UploadFailedOverlay from "./UploadFailedOverlay";
 
@@ -305,6 +306,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
 
   const hasImage = src && src.length > 0;
   const generating = isGenerating(data.taskBinding);
+  const downloadFailed = data.taskBinding?.status === "failed" && data.taskBinding.retryable === true;
 
   // 烘焙模式：图片本身就是旋转/翻转后的成品，无需 CSS transform
 
@@ -384,6 +386,8 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
             <UploadFailedOverlay nodeId={id} error={data.upload.error} previewUrl={data.upload.previewUrl} />
           ) : generating ? (
             <GeneratingOverlay absolute startedAt={data.taskBinding?.startedAt} />
+          ) : downloadFailed && data.taskBinding ? (
+            <GenerationDownloadFailedOverlay nodeId={id} taskBinding={data.taskBinding} />
           ) : isMulti && hasImage ? (
               expanded ? (
                 // 展开平铺：卡片同尺寸 2 列排列，溢出节点边界。

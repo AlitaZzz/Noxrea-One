@@ -174,6 +174,18 @@ export interface AdminTaskUpstreamRequest {
   body: unknown;
 }
 
+/** 生成任务上游响应记录类别（specs/platform/generation-download-recovery.md 规则 1/3） */
+export type AdminTaskUpstreamResponseKind = "submit" | "poll";
+
+/** 生成任务上游响应记录（已脱敏截断；仅管理员只读诊断使用） */
+export interface AdminTaskUpstreamResponse {
+  kind: AdminTaskUpstreamResponseKind;
+  attemptIndex: number;
+  statusCode: number;
+  body: unknown;
+  createdAt: string;
+}
+
 /** 任务摘要失败分类返回条数上限 */
 export const ADMIN_FAILURE_CODE_LIMIT = 10;
 /** 任务列表提示词摘要长度上限（Unicode 码点，超长追加 …） */
@@ -242,6 +254,22 @@ export const ADMIN_STORAGE_POLICY_KEYS = [
 
 export const GENERATION_ERROR_PREFIX = "generation.";
 export const VIDEO_PREVIEW_ERROR_PREFIX = "video_previews.";
+
+/** 允许前台重试下载的失败错误码（specs/platform/generation-download-recovery.md 规则 5） */
+export const GENERATION_DOWNLOAD_RETRY_ERROR_CODES = [
+  `${GENERATION_ERROR_PREFIX}download_failed`,
+  `${GENERATION_ERROR_PREFIX}download_timeout`,
+  `${GENERATION_ERROR_PREFIX}download_expired`,
+] as const;
+
+export function isGenerationDownloadRetryErrorCode(
+  value: string | null | undefined,
+): boolean {
+  return (
+    value != null &&
+    (GENERATION_DOWNLOAD_RETRY_ERROR_CODES as readonly string[]).includes(value)
+  );
+}
 const ADMIN_ERROR_CODE_SUFFIX_PATTERN = /^[a-z0-9_]+$/;
 
 /** 取指定前缀后的 a-z0-9_ 后缀；不匹配返回 null（调用方回退原始错误码展示）。 */

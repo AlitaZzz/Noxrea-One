@@ -13,6 +13,7 @@ import TaskErrorDetail from "@/components/ui/TaskErrorDetail";
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { generationApi, type TaskStatusEvent } from "@/features/canvas/api/generation-api";
 import { discardPreGenSnapshot, popPreGenSnapshot } from "@/features/canvas/panels/use-generation-submit";
+import { resolveTaskError } from "@/features/canvas/shared/task-error";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
 import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { MediaGenFields } from "@/features/canvas/types";
@@ -22,29 +23,9 @@ import i18n from "@/lib/i18n/config";
 import { readSseStream,SSE_CONNECT_TIMEOUT_MS, SSE_WATCHDOG_CHECK_MS, SSE_WATCHDOG_TIMEOUT_MS } from "@/lib/sse";
 import { computeNodeSize, loadMediaDimensions } from "@/lib/utils/image-utils";
 
-/** 失败详情的长度上限：仅用于拦截上游返回整页 HTML 等失控内容 */
-const MAX_ERROR_LEN = 1000;
-
-/**
- * 截断错误文案。
- * 常规失败原因由 TaskErrorDetail 折叠为两行摘要并可展开全文，
- * 这里只兜底超长内容，避免通知区被撑破。
- */
-function truncateError(text: string): string {
-  return text.length > MAX_ERROR_LEN ? `${text.slice(0, MAX_ERROR_LEN - 1)}…` : text;
-}
-
-/**
- * 生成任务失败通知的描述文案。
- * 服务端对自身可判定的失败（超时、网络不可达、任务取消等）会附带错误码，据此取本地化文案；
- * 上游返回的原因无法翻译，截断后原样展示。
- */
-function resolveTaskError(evt: { error?: string; errorCode?: string }): string {
-  if (evt.errorCode) {
-    const key = `error.${evt.errorCode}`;
-    if (i18n.exists(key)) return i18n.t(key);
-  }
-  return truncateError(evt.error ?? "");
+/** 通知去重键：同一任务每次重试（startedAt 变化）视为新轮次，可再次通知 */
+function notifyAttemptKey(taskId: string, startedAt: number | undefined): string {
+  return `${taskId}:${startedAt ?? 0}`;
 }
 
 /**
@@ -75,29 +56,44 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
      * 节点已删除或绑定已换绑（重新生成）时静默忽略。
      */
     const handleTerminal = (nodeId: string, taskId: string, evt: TaskStatusEvent) => {
-      // 预生成快照生命周期（注册表见 use-generation-submit）：失败/取消弹出，
-      // 撤销不再出现「恢复到上传/提交瞬态」的无效步；成功保留在撤销栈（撤销一次
-      // = 移除生成结果），仅丢弃条目。放在节点守卫之前：节点已删除/换绑时条目
-      // 同样要收敛（此时 popIfTop 按引用比对天然不误弹）
-      if (evt.status === "cancelled" || evt.status === "failed") popPreGenSnapshot(taskId);
-      else discardPreGenSnapshot(taskId);
-
+      // 任务已到终态：立即断开该任务残留的 SSE 连接（例如终态由对账先送达、原流仍挂起）。
+      // 否则可重试失败绑定保留期间旧 controller 会被视为活跃，重试切回 processing 后
+      // scanAndConnect 因 Map 已有条目而跳过重连，且旧流迟到的终态帧会覆盖新绑定。
+      const stuckController = sseControllers.get(taskId);
+      if (stuckController) {
+        sseControllers.delete(taskId);
+        stuckController.abort();
+      }
       const cur = useCanvasStore.getState().nodes.find(n => n.id === nodeId);
       const curBinding = cur ? (cur.data as MediaGenFields).taskBinding : undefined;
+      const bindingMatches = Boolean(cur && curBinding?.taskId === taskId);
+      // 预生成快照生命周期（注册表见 use-generation-submit）：失败/取消弹出，
+      // 撤销不再出现「恢复到上传/提交瞬态」的无效步；成功保留在撤销栈（撤销一次
+      // = 移除生成结果），仅丢弃条目。下载失败且可重试、且节点仍绑定该任务时暂不弹出：
+      // 任务仍可能重试成功，保留快照使重试成功后的结果仍可由撤销移除；后续成功丢弃条目、取消再弹出。
+      // 放在节点守卫之前：节点已删除/换绑时条目同样要收敛（此时 popIfTop 按引用比对天然不误弹）
+      const keepForRetry =
+        evt.status === "failed" && evt.canRetryDownload === true && bindingMatches;
+      if (!keepForRetry) {
+        if (evt.status === "cancelled" || evt.status === "failed") popPreGenSnapshot(taskId);
+        else discardPreGenSnapshot(taskId);
+      }
       if (!cur || curBinding?.taskId !== taskId) return;
 
       const isVideoNode = cur.type === "video-node";
       const isTextNode = cur.type === "text-node";
       const t = i18n.t;
-      // 同一任务只弹一次通知（SSE 与对账可能先后送达同一终态）；
+      const attemptKey = notifyAttemptKey(taskId, curBinding?.startedAt);
+      // 同一任务同一轮次只弹一次通知（SSE 与对账可能先后送达同一终态）；
+      // 重试下载会重置 startedAt，新一轮终态可再次通知。
       // 失败类通知必须走 error 通道（红色/错误图标），不能与成功混用
       const notifyOnce = (
         kind: "success" | "error",
         payload: NotificationOptions
       ) => {
-        if (notifiedTasksRef.current.has(taskId)) return;
-        notifiedTasksRef.current.add(taskId);
-        const options = { ...payload, key: `generation-result-${nodeId}-${taskId}` };
+        if (notifiedTasksRef.current.has(attemptKey)) return;
+        notifiedTasksRef.current.add(attemptKey);
+        const options = { ...payload, key: `generation-result-${nodeId}-${taskId}-${curBinding?.startedAt ?? 0}` };
         if (kind === "success") notifRef.current.success(options);
         else notifRef.current.error(options);
       };
@@ -165,6 +161,32 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
         return;
       }
 
+      // 下载失败且保存了上游结果链接：保留 failed 态 taskBinding，节点显示下载失败遮罩与「重试」按钮；
+      // 刷新后遮罩与重试仍在，不设重试次数上限（由 GenerationDownloadFailedOverlay 负责点击重试）。
+      if (evt.status === "failed" && evt.canRetryDownload === true) {
+        useCanvasStore.getState().updateNodeData(nodeId, {
+          taskBinding: {
+            taskId,
+            status: "failed",
+            pendingAction: curBinding?.pendingAction,
+            startedAt: curBinding?.startedAt,
+            errorCode: evt.errorCode,
+            error: evt.error,
+            retryable: true,
+          },
+        }, undefined, { skipHistory: true });
+        markDirtyImmediate();
+        notifyOnce("error", {
+          title: t(isVideoNode ? "generation.videoFailed" : isTextNode ? "generation.failed" : "generation.imageFailed"),
+          description: createElement(TaskErrorDetail, {
+            message: evt.error || evt.errorCode ? resolveTaskError(evt) : t("error.unknown"),
+          }),
+          placement: "bottomRight",
+          duration: 15,
+        });
+        return;
+      }
+
       // 失败 / 取消 / completed 但无结果（上游未回传 resultText/resultKeys）：
       // 三种情况都必须清理 taskBinding，否则节点永久停留在「生成中」遮罩，
       // 且 hasGeneratingNode() 会全局禁用撤销 / 重做，用户只能刷新页面才能恢复。
@@ -190,14 +212,21 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
 
     const scanAndConnect = () => {
       const allNodes = useCanvasStore.getState().nodes;
-      // 清理 notifiedTasksRef：只保留当前节点中仍存在的任务 ID，避免 Set 无界增长
-      const activeTaskIds = new Set<string>();
+      // 清理 notifiedTasksRef：只保留当前节点中仍存在的任务轮次，避免 Set 无界增长
+      const activeStreamTaskIds = new Set<string>();
+      const activeNotifyKeys = new Set<string>();
       for (const n of allNodes) {
         const tb = (n.data as MediaGenFields).taskBinding;
-        if (tb?.taskId) activeTaskIds.add(tb.taskId);
+        if (tb?.taskId) {
+          activeNotifyKeys.add(notifyAttemptKey(tb.taskId, tb.startedAt));
+          // 仅 pending/processing 需要保持 SSE；failed 绑定（含可重试下载失败）不应占用连接
+          if (tb.status === "pending" || tb.status === "processing") {
+            activeStreamTaskIds.add(tb.taskId);
+          }
+        }
       }
       for (const id of notifiedTasksRef.current) {
-        if (!activeTaskIds.has(id)) notifiedTasksRef.current.delete(id);
+        if (!activeNotifyKeys.has(id)) notifiedTasksRef.current.delete(id);
       }
       // 任务已从画布消失（节点被删 / taskBinding 被清/换）：这些流已无人消费，
       // 但服务端会一直推送心跳，必须主动断开，否则连接与内存都挂着。
@@ -219,7 +248,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
       // 语义锁定测试：__tests__/features/canvas/hooks/use-sse-task-monitor.test.ts
       // 「GEN-02 语义锁定」组。
       for (const [id, ctrl] of sseControllers) {
-        if (activeTaskIds.has(id)) continue;
+        if (activeStreamTaskIds.has(id)) continue;
         ctrl.abort();
         sseControllers.delete(id);
       }
@@ -281,11 +310,11 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
     // SSE 推送全部丢失（连接挂死期间任务完成、token 过期等）时，这是唯一能收敛状态的路径。
     const reconcile = async () => {
       const nodes = useCanvasStore.getState().nodes;
-      const watching: { nodeId: string; taskId: string }[] = [];
+      const watching: { nodeId: string; taskId: string; startedAt: number | undefined }[] = [];
       for (const n of nodes) {
         const b = (n.data as MediaGenFields).taskBinding;
         if (b?.taskId && (b.status === "pending" || b.status === "processing")) {
-          watching.push({ nodeId: n.id, taskId: b.taskId });
+          watching.push({ nodeId: n.id, taskId: b.taskId, startedAt: b.startedAt });
         }
       }
       if (watching.length === 0) return;
@@ -310,11 +339,23 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
             byId.set(t.taskId, t);
           }
         }
-        for (const { nodeId, taskId } of watching) {
+        for (const { nodeId, taskId, startedAt } of watching) {
           const evt = byId.get(taskId);
-          if (evt && isTerminalTaskStatus(evt.status)) {
-            handleTerminal(nodeId, taskId, evt);
+          if (!evt || !isTerminalTaskStatus(evt.status)) continue;
+          // 请求在途期间节点绑定可能已换绑 / 重试（startedAt 变化）：
+          // 对账返回的是旧轮次终态，不得覆盖当前轮次绑定
+          const current = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
+          const currentBinding = current
+            ? (current.data as MediaGenFields).taskBinding
+            : undefined;
+          if (
+            !currentBinding ||
+            currentBinding.taskId !== taskId ||
+            currentBinding.startedAt !== startedAt
+          ) {
+            continue;
           }
+          handleTerminal(nodeId, taskId, evt);
         }
       } catch { /* 网络不可达：等下次对账 */ }
     };

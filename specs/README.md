@@ -102,6 +102,7 @@
 - [admin-task-upstream-request.md](platform/admin-task-upstream-request.md)：生成任务上游请求记录（Admin Task Upstream Request）
 - [auth-request-verification.md](platform/auth-request-verification.md)：请求鉴权与吊销（Auth Request Verification）
 - [env-config-layout.md](platform/env-config-layout.md)：Env Config Layout
+- [generation-download-recovery.md](platform/generation-download-recovery.md)：生成任务上游响应留存与下载恢复（Generation Download Recovery）
 - [inspiration-hub.md](platform/inspiration-hub.md)：灵感订阅来源与灵感大厅（Inspiration Hub）
 - [observability-baseline.md](platform/observability-baseline.md)：可观测性基线（Observability Baseline）
 - [pglite-removal.md](platform/pglite-removal.md)：PGlite 本地库模式移除（PGlite Removal）

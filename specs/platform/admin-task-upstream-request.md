@@ -17,7 +17,7 @@
 
 ## 非目标
 
-- 不捕获上游响应正文、HTTP 状态码、响应头或耗时；结果与失败原因继续使用任务既有 `result*` / `error` / `errorCode` 字段。
+- 不捕获上游响应正文、HTTP 状态码、响应头或耗时；结果与失败原因继续使用任务既有 `result*` / `error` / `errorCode` 字段。上游响应正文与上游返回链接的记录见 [generation-download-recovery.md](generation-download-recovery.md)，不属于本 Spec 的请求记录范围。
 - 不捕获任何请求头（包括 `Authorization`、`Content-Type`、渠道自定义请求头），不返回渠道 `apiKey`、`proxyUrl`、认证头或 `execution_snapshot` 原文。
 - 不捕获轮询、取消、结果下载等其他上游请求；不捕获 Agent 对话的模型请求（Agent 不属于生成任务）。
 - 不提供重新发送、重放、编辑、复制到剪贴板、导出等写操作或新接口；不写审计日志。
@@ -65,7 +65,7 @@
    - 记录构建与脱敏在闸门事务前完成，且必须是全函数：即使遇到意外输入或内部异常，也写不含请求内容或凭据的 warn 日志并生成安全占位记录（`url` 为脱敏结果或 `[invalid-url omitted]`，`body` 为 `{ "__capture_failed__": true }`），不得阻断提交链路。
 
 4. 脱敏与安全边界（写入时单一实现）：
-   - 任何情况下不得持久化或返回：渠道 `apiKey`、`Authorization` / `Cookie` 等请求头值或请求头集合、渠道自定义请求头值、`proxyUrl`、存储签名 URL（能力凭据）、完整 `data:` URL 媒体内容、`execution_snapshot` 原文。`upstreamRequests` 不是快照的投影或替代，不返回快照字段。
+   - 任何情况下不得持久化或返回：渠道 `apiKey`、`Authorization` / `Cookie` 等请求头值或请求头集合、渠道自定义请求头值、`proxyUrl`、存储签名 URL（能力凭据）、完整 `data:` URL 媒体内容、`execution_snapshot` 原文。`upstreamRequests` 不是快照的投影或替代，不返回快照字段。本规则约束 `upstreamRequests` 请求记录；上游返回的结果下载链接按 [generation-download-recovery.md](generation-download-recovery.md) 单独保存为仅管理员可见数据。
    - 参考素材：任务参考列表（`refImages` / `refAudios` / `refVideos`）中源自存储 key 的条目，其解析结果（对应当前线路 `refDelivery`）在 `body` 中出现时替换为占位符，不保留签名 URL 或 base64 内容：
      - URL 方式：`[storage-ref <kind> #<n>: signed-url omitted]`
      - Base64 方式：`[storage-ref <kind> #<n>: base64 omitted]`

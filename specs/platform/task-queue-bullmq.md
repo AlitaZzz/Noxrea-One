@@ -59,6 +59,7 @@ Redis job 载荷仅 `{ taskId }`。handler 每次执行从 DB 加载任务：
   - `submissionState=not_sent` 且租约过期 ⇒ 先查中断重试预算（`retryCount >= worker.max_retries` ⇒ 判失败「中断重试预算耗尽」，不重提上游）；预算内 ⇒ 执行**接管 CAS**（`where status=processing & submissionState=not_sent & 租约过期 → startedAt=now, retryCount+1`）：成功则进入执行段（闸门未占，可安全提交；若已有执行快照则沿用/续用，见规则 3）；失败则本轮跳过；
   - 租约未过期 ⇒ 本轮跳过——不凭一次读到的状态写他实例的任务；
 - 终态 → job no-op 完成。
+- 下载重试任务（`status = processing && download_retry_pending = true`）走仅下载路径，优先于轮询与租约 / 接管分支，分派与状态切换见 [generation-download-recovery.md](generation-download-recovery.md) 规则 5「前台重试下载接口与 worker 分派」。
 
 handler 对业务失败**一律自行写 DB 终态并正常完成 job**，不依赖 BullMQ 重试。失败分类按**性质**定义：
 

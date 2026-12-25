@@ -40,6 +40,7 @@ beforeEach(() => {
     pendingStaleIds: [],
     executionExpiredIds: [],
     pollOverdueIds: [],
+    downloadRetryIds: [],
   });
 });
 
@@ -49,17 +50,18 @@ describe("reconcileSweep", () => {
     expect(mocks.reactivateTask).not.toHaveBeenCalled();
   });
 
-  it("三类候选（pending 逾期 / 执行段租约过期 / 轮询 tick 逾期）逐行重激活", async () => {
+  it("四类候选（pending 逾期 / 执行段租约过期 / 轮询 tick 逾期 / 仅下载重试）去重后逐行重激活", async () => {
     mocks.findReconcileCandidates.mockResolvedValue({
       pendingStaleIds: ["p-1"],
       executionExpiredIds: ["e-1"],
       pollOverdueIds: ["o-1", "o-2"],
+      downloadRetryIds: ["d-1", "o-2"],
     });
 
     await reconcileSweep();
 
-    expect(mocks.reactivateTask).toHaveBeenCalledTimes(4);
-    for (const id of ["p-1", "e-1", "o-1", "o-2"]) {
+    expect(mocks.reactivateTask).toHaveBeenCalledTimes(5);
+    for (const id of ["p-1", "e-1", "o-1", "o-2", "d-1"]) {
       expect(mocks.reactivateTask).toHaveBeenCalledWith(id);
     }
   });
@@ -69,6 +71,7 @@ describe("reconcileSweep", () => {
       pendingStaleIds: [],
       executionExpiredIds: [],
       pollOverdueIds: [],
+      downloadRetryIds: [],
     });
     const before = Date.now();
 
@@ -87,6 +90,7 @@ describe("reconcileSweep", () => {
       pendingStaleIds: ["p-1", "p-2"],
       executionExpiredIds: [],
       pollOverdueIds: [],
+      downloadRetryIds: [],
     });
     mocks.reactivateTask.mockImplementation(async (id: string) => {
       if (id === "p-1") throw new Error("redis down");
@@ -103,7 +107,7 @@ describe("reconcileSweep", () => {
     const gate = new Promise<void>((r) => (release = r));
     mocks.findReconcileCandidates.mockImplementation(async () => {
       await gate;
-      return { pendingStaleIds: ["p-1"], executionExpiredIds: [], pollOverdueIds: [] };
+      return { pendingStaleIds: ["p-1"], executionExpiredIds: [], pollOverdueIds: [], downloadRetryIds: [] };
     });
 
     const first = reconcileSweep();

@@ -18,6 +18,10 @@ import type { TickDeferContext } from "@server/services/worker/queue";
 const mocks = vi.hoisted(() => ({
   deferPollTick: vi.fn(),
   requeueProcessingAsyncTask: vi.fn(),
+  beginTaskDownload: vi.fn(),
+  upsertTaskUpstreamResponse: vi.fn(),
+  recordTaskUpstreamResponse: vi.fn(),
+  beginTaskDownloadBestEffort: vi.fn(),
   safeFailTask: vi.fn(),
   finalizeGeneratedResult: vi.fn(),
   deferActiveTickOrThrow: vi.fn(),
@@ -32,6 +36,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@server/crud/task", () => ({
   deferPollTick: mocks.deferPollTick,
   requeueProcessingAsyncTask: mocks.requeueProcessingAsyncTask,
+  beginTaskDownload: mocks.beginTaskDownload,
+  upsertTaskUpstreamResponse: mocks.upsertTaskUpstreamResponse,
 }));
 vi.mock("@server/services/tasks/terminal", () => ({
   safeFailTask: mocks.safeFailTask,
@@ -54,6 +60,14 @@ vi.mock("@server/services/platform/outbound", async (importOriginal) => {
 vi.mock("@server/services/platform/execution", () => ({
   failLegacyTask: mocks.failLegacyTask,
 }));
+vi.mock("@server/services/platform/upstream-response", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@server/services/platform/upstream-response")>();
+  return {
+    ...actual,
+    recordTaskUpstreamResponse: mocks.recordTaskUpstreamResponse,
+    beginTaskDownloadBestEffort: mocks.beginTaskDownloadBestEffort,
+  };
+});
 vi.mock("@server/core/settings", () => ({
   getSetting: mocks.getSetting,
 }));
@@ -164,6 +178,10 @@ beforeEach(() => {
   mocks.requeueProcessingAsyncTask.mockResolvedValue(true);
   mocks.safeFailTask.mockResolvedValue(true);
   mocks.finalizeGeneratedResult.mockResolvedValue(undefined);
+  mocks.beginTaskDownload.mockResolvedValue(true);
+  mocks.upsertTaskUpstreamResponse.mockResolvedValue(undefined);
+  mocks.recordTaskUpstreamResponse.mockResolvedValue(true);
+  mocks.beginTaskDownloadBestEffort.mockResolvedValue(undefined);
   mocks.deferActiveTickOrThrow.mockResolvedValue(undefined);
   mocks.validateChannelTarget.mockResolvedValue(undefined);
   mocks.createChannelDispatcher.mockImplementation(() => ({ dispatcher: { tag: "disp" }, close: mocks.closeDispatcher }));
@@ -236,7 +254,20 @@ describe("runPlatformPollAttempt：完成与失败", () => {
       text: undefined,
       logLabel: "Poll download failed",
       logChannel: "poll_tick",
+      signal: expect.any(AbortSignal),
     });
+    expect(mocks.recordTaskUpstreamResponse).toHaveBeenCalledWith({
+      taskId: "task-p",
+      kind: "poll",
+      attemptIndex: 0,
+      statusCode: 200,
+      body: { status: "succeeded", data: [{ url: "https://cdn.test/out.png" }] },
+    });
+    expect(mocks.beginTaskDownloadBestEffort).toHaveBeenCalledWith(
+      "task-p",
+      STARTED,
+      ["https://cdn.test/out.png"],
+    );
     expect(mocks.deferPollTick).not.toHaveBeenCalled();
     expect(mocks.safeFailTask).not.toHaveBeenCalled();
   });

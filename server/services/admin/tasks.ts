@@ -12,6 +12,8 @@ import {
   type AdminTaskType,
   type AdminTaskUpstreamMode,
   type AdminTaskUpstreamRequest,
+  type AdminTaskUpstreamResponse,
+  type AdminTaskUpstreamResponseKind,
 } from "@leosa/shared/admin";
 
 import { parseJsonArray, parseJsonObject } from "@server/crud/json-column";
@@ -86,6 +88,10 @@ export interface AdminTaskDetail {
   refVideos: string[];
   resultUrls: string[];
   resultText: string | null;
+  /** 上游返回的结果下载链接（http(s) 原样保留，仅管理员可见；旧任务为空数组） */
+  upstreamResultUrls: string[];
+  /** 上游响应记录（提交返回 / 最终轮询返回；仅管理员可见，旧任务为空数组） */
+  upstreamResponses: AdminTaskUpstreamResponse[];
   status: string;
   error: string | null;
   errorCode: string | null;
@@ -130,6 +136,7 @@ const DETAIL_TASK_SELECT = {
   refVideos: true,
   resultUrls: true,
   resultText: true,
+  upstreamResultUrls: true,
   status: true,
   error: true,
   errorCode: true,
@@ -145,6 +152,16 @@ const DETAIL_TASK_SELECT = {
   upstreamRequests: {
     select: { attemptIndex: true, method: true, url: true, body: true },
     orderBy: { attemptIndex: "asc" },
+  },
+  upstreamResponses: {
+    select: {
+      kind: true,
+      attemptIndex: true,
+      statusCode: true,
+      body: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "asc" },
   },
 } as const satisfies Prisma.GenerationTaskSelect;
 
@@ -363,6 +380,52 @@ export function projectAdminTaskUpstreamRequests(
   return projected;
 }
 
+/**
+ * 上游响应记录读取侧白名单投影（specs/platform/generation-download-recovery.md 规则 3）：
+ * 只输出契约字段；结构异常条目跳过，避免详情 500；同一时间 submit 先于 poll。
+ */
+export function projectAdminTaskUpstreamResponses(
+  rows: readonly unknown[] | null | undefined,
+): AdminTaskUpstreamResponse[] {
+  if (!Array.isArray(rows)) return [];
+  const projected: AdminTaskUpstreamResponse[] = [];
+  for (const entry of rows) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    const { kind, attemptIndex, statusCode, body, createdAt } = row;
+    if (kind !== "submit" && kind !== "poll") continue;
+    if (
+      typeof attemptIndex !== "number" ||
+      !Number.isInteger(attemptIndex) ||
+      attemptIndex < 0 ||
+      typeof statusCode !== "number" ||
+      !Number.isInteger(statusCode) ||
+      !("body" in row) ||
+      body === undefined ||
+      !(createdAt instanceof Date) ||
+      Number.isNaN(createdAt.getTime())
+    ) {
+      continue;
+    }
+    projected.push({
+      kind: kind as AdminTaskUpstreamResponseKind,
+      attemptIndex,
+      statusCode,
+      body,
+      createdAt: createdAt.toISOString(),
+    });
+  }
+  const kindOrder: Record<AdminTaskUpstreamResponseKind, number> = { submit: 0, poll: 1 };
+  projected.sort((a, b) => {
+    const byTime = a.createdAt.localeCompare(b.createdAt);
+    if (byTime !== 0) return byTime;
+    const byKind = kindOrder[a.kind] - kindOrder[b.kind];
+    if (byKind !== 0) return byKind;
+    return a.attemptIndex - b.attemptIndex;
+  });
+  return projected;
+}
+
 export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetail> {
   const row = await prisma.generationTask.findUnique({
     where: { id: taskId },
@@ -388,6 +451,8 @@ export async function getAdminTaskDetail(taskId: string): Promise<AdminTaskDetai
     refVideos: parseJsonArray(row.refVideos),
     resultUrls: parseJsonArray(row.resultUrls),
     resultText: row.resultText,
+    upstreamResultUrls: parseJsonArray(row.upstreamResultUrls),
+    upstreamResponses: projectAdminTaskUpstreamResponses(row.upstreamResponses),
     status: row.status,
     error: row.error,
     errorCode: row.errorCode,

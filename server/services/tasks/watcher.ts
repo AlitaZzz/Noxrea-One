@@ -122,7 +122,7 @@ export class TaskWatcher {
     try {
       const ids = [...this.pending.keys()];
 
-      // 投影查询：轮询兜底只消费 toTerminalState 的 8 个字段，不拉大 JSON 列；
+      // 投影查询：轮询兜底只消费 toTerminalState 的事件字段，不拉大 JSON 列；
       // 查询本身只返回终态行，无需再内存过滤
       const terminalTasks = await getTaskTerminalByIds(ids);
 

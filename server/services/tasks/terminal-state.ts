@@ -13,6 +13,8 @@ export interface TerminalTaskState {
   error?: string;
   /** 机器可读的失败分类，前端据此取本地化文案 */
   errorCode?: string;
+  /** 下载失败且保存了上游结果链接时前台显示「重试」；不暴露链接原文 */
+  canRetryDownload?: boolean;
   prompt?: string;
   config?: unknown;
 }

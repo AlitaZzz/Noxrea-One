@@ -68,9 +68,12 @@ export async function reconcileSweep(): Promise<void> {
     const leaseCutoff = stuckLeaseCutoff(now);
     const candidates = await findReconcileCandidates(pendingCutoff, leaseCutoff, now);
     const all = [
-      ...candidates.pendingStaleIds,
-      ...candidates.executionExpiredIds,
-      ...candidates.pollOverdueIds,
+      ...new Set([
+        ...candidates.pendingStaleIds,
+        ...candidates.executionExpiredIds,
+        ...candidates.pollOverdueIds,
+        ...candidates.downloadRetryIds,
+      ]),
     ];
     if (all.length === 0) return;
 

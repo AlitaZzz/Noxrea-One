@@ -78,6 +78,12 @@ import {
   buildTaskUpstreamRequestRecord,
   type CapturedUpstreamRequestRecord,
 } from "./upstream-request";
+import {
+  currentAttemptIndexFromSnapshot,
+  parseRawResponseText,
+  recordTaskUpstreamResponse,
+  beginTaskDownloadBestEffort,
+} from "./upstream-response";
 
 const LEGACY_TASK_MESSAGE = "旧格式任务不受支持，已停止执行";
 const MODEL_UNAVAILABLE_MESSAGE = "所选模型或前台选项当前不可用";
@@ -519,8 +525,10 @@ async function interpretResponse(
   task: HydratedGenerationTask,
   snapshot: ExecutionSnapshot,
   response: Response,
+  signal: AbortSignal,
 ): Promise<AttemptAction> {
   const capability = snapshot.capability;
+  const attemptIndex = currentAttemptIndexFromSnapshot(snapshot);
 
   if (!response.ok) {
     const rawErrText = await response.text().catch(() => "");
@@ -534,6 +542,33 @@ async function interpretResponse(
       // 上游错误正文可能回显签名 URL 或用户输入，只记录长度，不写入日志
       bodyLength: rawErrText.length,
     });
+    if (capability === "text") {
+      // LLM 仅记录 JSON 响应（非流式）；非 JSON 错误正文（如 HTML 页）不记录
+      let parsedErr: unknown;
+      let isJson = true;
+      try {
+        parsedErr = JSON.parse(rawErrText);
+      } catch {
+        isJson = false;
+      }
+      if (isJson) {
+        await recordTaskUpstreamResponse({
+          taskId: task.id,
+          kind: "submit",
+          attemptIndex,
+          statusCode: status,
+          body: parsedErr,
+        });
+      }
+    } else {
+      await recordTaskUpstreamResponse({
+        taskId: task.id,
+        kind: "submit",
+        attemptIndex,
+        statusCode: status,
+        body: parseRawResponseText(rawErrText),
+      });
+    }
     if (!explicitReject) {
       return failSubmissionUncertain(
         task,
@@ -560,11 +595,21 @@ async function interpretResponse(
   }
 
   if (capability === "text") {
-    let parsed: { text: string; data: unknown };
+    let parsed: Awaited<ReturnType<typeof readChatTaskResponse>>;
     try {
       parsed = await readChatTaskResponse(response);
     } catch {
       return failSubmissionUncertain(task, "上游响应读取失败，提交结果不确定，已放弃重试");
+    }
+    // 仅完整 JSON（非流式）响应记录正文；SSE 流式 / 非 JSON 文本不捕获
+    if (parsed.format === "json") {
+      await recordTaskUpstreamResponse({
+        taskId: task.id,
+        kind: "submit",
+        attemptIndex,
+        statusCode: response.status,
+        body: parsed.data,
+      });
     }
     if (parsed.text) {
       const finalized = await safeCompleteTask(
@@ -593,11 +638,31 @@ async function interpretResponse(
   }
 
   let data: unknown;
+  let rawText: string;
   try {
-    data = await response.json();
+    rawText = await response.text();
   } catch {
     return failSubmissionUncertain(task, "上游响应解析失败，提交结果不确定，已放弃重试");
   }
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    await recordTaskUpstreamResponse({
+      taskId: task.id,
+      kind: "submit",
+      attemptIndex,
+      statusCode: response.status,
+      body: parseRawResponseText(rawText),
+    });
+    return failSubmissionUncertain(task, "上游响应解析失败，提交结果不确定，已放弃重试");
+  }
+  await recordTaskUpstreamResponse({
+    taskId: task.id,
+    kind: "submit",
+    attemptIndex,
+    statusCode: response.status,
+    body: data,
+  });
   const sync = parseSyncResult(snapshot, data);
   if (sync.urls.length > 0) {
     logEvent("executor", {
@@ -607,6 +672,7 @@ async function interpretResponse(
       taskId: task.id,
       urls: sync.urls.length,
     });
+    await beginTaskDownloadBestEffort(task.id, task.startedAt, sync.urls);
     await finalizeGeneratedResult({
       taskId: task.id,
       userId: task.userId,
@@ -614,6 +680,7 @@ async function interpretResponse(
       urls: sync.urls,
       logLabel: "Failed to download result",
       logChannel: "executor",
+      signal,
     });
     return { kind: "done" };
   }
@@ -888,7 +955,7 @@ async function runAttempt(
     }
 
     try {
-      return await interpretResponse(task, snapshot, response);
+      return await interpretResponse(task, snapshot, response, signal);
     } catch (err: unknown) {
       // 响应处理期间出现意外错误：请求可能已在上游受理，按结果不确定收口
       logEvent("executor", {

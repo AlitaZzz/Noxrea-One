@@ -18,6 +18,7 @@ import type {
   AdminTaskType,
   AdminTaskUpstreamMode,
   AdminTaskUpstreamRequest,
+  AdminTaskUpstreamResponse,
   AdminUserStatus,
 } from "@leosa/shared/admin";
 import type {
@@ -44,6 +45,7 @@ export type {
   AdminTaskType,
   AdminTaskUpstreamMode,
   AdminTaskUpstreamRequest,
+  AdminTaskUpstreamResponse,
   AdminUserStatus,
 };
 export type AdminTaskStatus = TaskStatus;
@@ -471,6 +473,10 @@ export interface AdminTaskDetail {
   /** 存储 key 原值（管理端不签发访问 URL） */
   resultUrls: string[];
   resultText: string | null;
+  /** 上游返回的结果下载链接（http(s) 原样保留，仅管理员可见） */
+  upstreamResultUrls: string[];
+  /** 上游响应记录（提交返回 / 最终轮询返回） */
+  upstreamResponses: AdminTaskUpstreamResponse[];
   status: string;
   error: string | null;
   errorCode: string | null;

@@ -297,7 +297,7 @@ router.get("/api/admin/tasks/:id", async (c) => {
   const auth = await requireAdmin(c.req.raw);
   if ("error" in auth) return auth.error;
 
-  // 详情含脱敏后的上游请求诊断数据：禁止浏览器 / 中间缓存留存。
+  // 详情含脱敏后的上游请求 / 响应诊断数据：禁止浏览器 / 中间缓存留存。
   c.header("Cache-Control", "no-store");
   const taskId = parseIdParam(c, 128);
   if (taskId === null) return failCode(422, "common.invalid_request");

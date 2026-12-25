@@ -44,6 +44,7 @@ import { clamp01 } from "@/lib/utils/number";
 import AgentGhostOverlay from "./AgentGhostOverlay";
 import BusyOverlay from "./BusyOverlay";
 import GeneratingOverlay from "./GeneratingOverlay";
+import GenerationDownloadFailedOverlay from "./GenerationDownloadFailedOverlay";
 import NodeTitle from "./NodeTitle";
 import UploadFailedOverlay from "./UploadFailedOverlay";
 import { useVideoNodeActions } from "./video/use-video-node-actions";
@@ -65,6 +66,7 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
   // 元素消费用最终访问地址（key → 描述接口 → 签名直连 / 流式）；媒体接口入参直接使用持久化值域的 key
   const src = data.src || "";
   const generating = isGenerating(data.taskBinding);
+  const downloadFailed = data.taskBinding?.status === "failed" && data.taskBinding.retryable === true;
   let logicalSrc = fileRefUrl(src);
   if (data.upload?.uploading) logicalSrc = data.upload.previewUrl || "";
   else if (data.upload?.error || generating) logicalSrc = "";
@@ -506,6 +508,8 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
           <UploadFailedOverlay nodeId={id} error={data.upload.error} previewUrl={data.upload.previewUrl} />
         ) : generating ? (
           <GeneratingOverlay absolute={false} startedAt={data.taskBinding?.startedAt} />
+        ) : downloadFailed && data.taskBinding ? (
+          <GenerationDownloadFailedOverlay nodeId={id} taskBinding={data.taskBinding} />
         ) : hasVideo && sessionActive ? (
           <div className="w-full h-full relative">
             {/* 海报已由上方跨模式常驻元素垫底；无海报时保留黑底兜底 */}

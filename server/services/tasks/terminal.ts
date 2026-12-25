@@ -5,12 +5,17 @@
  * 广播只使用本次写入返回的行，不使用重读结果。
  */
 import type { TerminalTaskStatus } from "@leosa/shared";
+import { isGenerationDownloadRetryErrorCode } from "@leosa/shared/admin";
 import { logEvent, errText } from "@server/core/logger/utils";
 import { type TaskTerminalFields, writeTaskTerminal } from "@server/crud/task";
 import { publishTaskTerminal } from "./event-bus";
 import type { TerminalTaskState } from "./terminal-state";
 
 export function toTerminalState(task: TaskTerminalFields): TerminalTaskState {
+  const canRetryDownload =
+    task.status === "failed" &&
+    isGenerationDownloadRetryErrorCode(task.errorCode) &&
+    task.upstreamResultUrls.length > 0;
   return {
     taskId: task.id,
     status: task.status as TerminalTaskStatus,
@@ -18,6 +23,7 @@ export function toTerminalState(task: TaskTerminalFields): TerminalTaskState {
     resultText: task.resultText ?? undefined,
     error: task.error ?? undefined,
     errorCode: task.errorCode ?? undefined,
+    canRetryDownload,
     prompt: task.prompt || undefined,
     config: task.config,
   };

@@ -38,6 +38,11 @@ export async function cancelGenerationTask(taskId: string): Promise<Response> {
   return apiRaw(`/api/generate/task/${taskId}/cancel`, { method: "DELETE" });
 }
 
+/** 重试下载：仅重新下载已保存的上游结果链接，不重新提交上游。 */
+export async function retryGenerationDownload(taskId: string): Promise<null> {
+  return api<null>(`/api/generate/task/${taskId}/retry-download`, { method: "POST" });
+}
+
 /** 流式监听生成任务进度（SSE / 分块流）。 */
 export async function streamGenerationTask(taskId: string, signal?: AbortSignal): Promise<Response> {
   return apiStream(`/api/generate/task/${taskId}/stream`, { signal });
@@ -59,6 +64,8 @@ export interface TaskStatusEvent {
   resultText?: string;
   error?: string;
   errorCode?: string;
+  /** 下载失败且保存了上游结果链接时为 true（前台显示「重试」；不暴露链接原文） */
+  canRetryDownload?: boolean;
   prompt?: string;
   config?: unknown;
 }
@@ -75,6 +82,7 @@ export async function fetchTasksStatus(taskIds: string[]): Promise<TaskStatusEve
 export const generationApi = {
   submitGenerationTask,
   cancelGenerationTask,
+  retryGenerationDownload,
   streamGenerationTask,
   fetchTasksStatus,
 };

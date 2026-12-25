@@ -21,6 +21,12 @@ import {
 import { parsePollResult, resolveSnapshotPollUrl } from "./protocols";
 import { parseExecutionSnapshotResult, SNAPSHOT_INVALID_POLL_MESSAGE, type ExecutionSnapshot } from "./snapshot";
 import { failLegacyTask } from "./execution";
+import {
+  currentAttemptIndexFromSnapshot,
+  parseRawResponseText,
+  recordTaskUpstreamResponse,
+  beginTaskDownloadBestEffort,
+} from "./upstream-response";
 
 /** 长轮询尾部降频阈值：达到该尝试次数后轮询间隔翻倍 */
 const POLL_BACKOFF_TRIGGER_ATTEMPT = 60;
@@ -39,6 +45,7 @@ async function pollUpstreamOncePlatform(
 ): Promise<PollOutcome> {
   const taskId = task.id;
   const logChannel = "poll_tick";
+  const attemptIndex = currentAttemptIndexFromSnapshot(snapshot);
 
   let pollUrl: string;
   try {
@@ -77,6 +84,13 @@ async function pollUpstreamOncePlatform(
       if (permanent) {
         logEvent(logChannel, { level: "warn", stage: "poll_permanent_error", taskId, status: pollResp.status });
         const rawErrText = await pollResp.text().catch(() => "");
+        await recordTaskUpstreamResponse({
+          taskId,
+          kind: "poll",
+          attemptIndex,
+          statusCode: pollResp.status,
+          body: parseRawResponseText(rawErrText),
+        });
         const upstreamMsg = extractUpstreamMessage(rawErrText);
         return {
           kind: "failed",
@@ -106,10 +120,24 @@ async function pollUpstreamOncePlatform(
       urls: parsed.urls.length,
     });
     if (parsed.status === "completed") {
+      await recordTaskUpstreamResponse({
+        taskId,
+        kind: "poll",
+        attemptIndex,
+        statusCode: pollResp.status,
+        body: pollData,
+      });
       return { kind: "completed", urls: parsed.urls, text: parsed.text };
     }
     if (parsed.status === "failed") {
       logEvent(logChannel, { level: "warn", stage: "poll_upstream_failed", taskId, error: parsed.error });
+      await recordTaskUpstreamResponse({
+        taskId,
+        kind: "poll",
+        attemptIndex,
+        statusCode: pollResp.status,
+        body: pollData,
+      });
       return { kind: "failed", error: parsed.error ?? "Upstream task failed" };
     }
     return { kind: "pending" };
@@ -169,6 +197,7 @@ export async function runPlatformPollAttempt(
 
   if (outcome.kind === "completed") {
     logEvent("poll_tick", { stage: "completed", taskId, urls: outcome.urls.length });
+    await beginTaskDownloadBestEffort(taskId, task.startedAt, outcome.urls);
     await finalizeGeneratedResult({
       taskId,
       userId: task.userId,
@@ -177,6 +206,7 @@ export async function runPlatformPollAttempt(
       text: outcome.text,
       logLabel: "Poll download failed",
       logChannel: "poll_tick",
+      signal,
     });
     return;
   }

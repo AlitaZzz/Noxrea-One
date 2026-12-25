@@ -42,6 +42,7 @@ function makeTerminalRow(overrides: Record<string, unknown> = {}) {
     errorCode: null,
     prompt: "p",
     config: { providerId: 1 },
+    upstreamResultUrls: [],
     ...overrides,
   };
 }
@@ -166,7 +167,7 @@ describe("cancelTask（用户取消终态）", () => {
 });
 
 describe("终态投影与判定", () => {
-  it("toTerminalState 保留 8 个事件字段，空 prompt 归一为 undefined", () => {
+  it("toTerminalState 保留事件字段，空 prompt 归一为 undefined", () => {
     const state = toTerminalState(
       makeTerminalRow({
         status: "failed",
@@ -185,9 +186,44 @@ describe("终态投影与判定", () => {
       resultText: undefined,
       error: "boom",
       errorCode: "generation.failed",
+      canRetryDownload: false,
       prompt: undefined,
       config: { providerId: 1 },
     });
+  });
+
+  it("下载失败且保存了上游结果链接 → canRetryDownload = true；无链接或其他错误码为 false", () => {
+    const retryable = toTerminalState(
+      makeTerminalRow({
+        status: "failed",
+        resultUrls: [],
+        resultText: null,
+        error: "生成结果下载超时",
+        errorCode: "generation.download_timeout",
+        upstreamResultUrls: ["https://cdn.test/a.mp4"],
+      })
+    );
+    expect(retryable.canRetryDownload).toBe(true);
+    // 不暴露上游链接原文
+    expect("upstreamResultUrls" in retryable).toBe(false);
+
+    const noUrls = toTerminalState(
+      makeTerminalRow({
+        status: "failed",
+        errorCode: "generation.download_failed",
+        upstreamResultUrls: [],
+      })
+    );
+    expect(noUrls.canRetryDownload).toBe(false);
+
+    const otherError = toTerminalState(
+      makeTerminalRow({
+        status: "failed",
+        errorCode: "generation.poll_timeout",
+        upstreamResultUrls: ["https://cdn.test/a.mp4"],
+      })
+    );
+    expect(otherError.canRetryDownload).toBe(false);
   });
 
   it("isTerminalTaskStatus 只认三个终态", () => {

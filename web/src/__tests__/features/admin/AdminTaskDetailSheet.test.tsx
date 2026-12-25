@@ -42,6 +42,8 @@ function detailBase(overrides: Partial<AdminTaskDetail> = {}): AdminTaskDetail {
     refVideos: ["u/1/v.mp4"],
     resultUrls: ["u/1/out.mp4"],
     resultText: "partial text",
+    upstreamResultUrls: [],
+    upstreamResponses: [],
     status: "failed",
     error: "HTTP 502: upstream bad gateway",
     errorCode: "generation.upstream_http_error",
@@ -139,6 +141,67 @@ describe("AdminTaskDetailSheet", () => {
     for (const button of buttons) {
       expect(button.textContent ?? "").not.toMatch(/取消任务|重试任务|删除/);
     }
+  });
+
+  it("展示上游返回链接（单一下载按钮直指上游）与上游返回内容 JSON", async () => {
+    const url = "https://cdn.test/v.mp4?sign=abc";
+    mocks.getTask.mockResolvedValue(
+      detailBase({
+        id: "task-download-failed",
+        errorCode: "generation.download_timeout",
+        error: "生成结果下载超时",
+        upstreamResultUrls: [url],
+        upstreamResponses: [
+          {
+            kind: "submit",
+            attemptIndex: 0,
+            statusCode: 200,
+            body: { task_id: "up-1" },
+            createdAt: "2026-12-20T10:00:00.000Z",
+          },
+          {
+            kind: "poll",
+            attemptIndex: 0,
+            statusCode: 200,
+            body: { status: "succeeded", video_url: url },
+            createdAt: "2026-12-20T10:01:00.000Z",
+          },
+        ],
+      }),
+    );
+    renderSheet("task-download-failed");
+
+    expect(await screen.findByText("上游返回链接")).toBeInTheDocument();
+    expect(screen.getByText(url)).toBeInTheDocument();
+    const downloadLink = screen.getByRole("link", { name: /下载/ });
+    expect(downloadLink).toHaveAttribute("href", url);
+    expect(downloadLink).toHaveAttribute("download");
+    expect(downloadLink).toHaveAttribute("target", "_blank");
+    expect(downloadLink).toHaveAttribute("rel", "noopener noreferrer");
+    // 仅一个下载入口，无复制/重试等额外按钮
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+
+    expect(screen.getByText("上游返回内容")).toBeInTheDocument();
+    expect(screen.getByText("提交返回")).toBeInTheDocument();
+    expect(screen.getByText("最终轮询返回")).toBeInTheDocument();
+    expect(screen.getAllByText("HTTP 200")).toHaveLength(2);
+    expect(
+      screen.getByText(
+        (_content, element) =>
+          element?.tagName === "PRE" && element.textContent?.includes('"video_url"') === true,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("无上游链接与响应记录时显示空态", async () => {
+    mocks.getTask.mockResolvedValue(detailBase({ id: "task-no-upstream" }));
+    renderSheet("task-no-upstream");
+
+    expect(await screen.findByText("暂无上游返回链接")).toBeInTheDocument();
+    expect(screen.getByText("历史任务或上游未返回链接不追溯。")).toBeInTheDocument();
+    expect(screen.getByText("暂无上游返回内容")).toBeInTheDocument();
+    expect(screen.getByText("仅记录提交返回与最终轮询返回；历史任务不追溯。")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("同步返回任务展示调用方式为同步返回，异步轮询字段显示占位", async () => {
@@ -337,6 +400,8 @@ describe("AdminTaskDetailSheet", () => {
       "提示词",
       "参数配置（JSON）",
       "上游请求",
+      "上游返回链接",
+      "上游返回内容",
       "参考素材",
       "生成结果",
     ]);

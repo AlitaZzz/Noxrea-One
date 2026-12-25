@@ -2,6 +2,7 @@ import { prisma } from "@server/core/database/client";
 import { withTransaction, type DbTx } from "@server/core/database/transaction";
 import { Prisma } from "@server/core/database/generated/client";
 import { TASK_TERMINAL_STATUSES, type TerminalTaskStatus } from "@leosa/shared";
+import { GENERATION_DOWNLOAD_RETRY_ERROR_CODES } from "@leosa/shared/admin";
 import { stringifyJson, parseJsonObject, parseJsonArray } from "./json-column";
 import { logEvent, errText } from "@server/core/logger/utils";
 import { minutesToMs } from "@server/core/duration";
@@ -15,13 +16,14 @@ import type { GenerationTask } from "@server/core/database/generated/client";
 
 export type HydratedGenerationTask = Omit<
   GenerationTask,
-  "config" | "refImages" | "refAudios" | "refVideos" | "resultUrls"
+  "config" | "refImages" | "refAudios" | "refVideos" | "resultUrls" | "upstreamResultUrls"
 > & {
   config: Record<string, unknown>;
   refImages: string[];
   refAudios: string[];
   refVideos: string[];
   resultUrls: string[];
+  upstreamResultUrls: string[];
 };
 
 export async function createTask(data: {
@@ -199,6 +201,7 @@ function asyncRequeueData() {
     startedAt: null,
     nextPollAt: null,
     asyncPollAttempts: 0,
+    downloadRetryPending: false,
     updatedAt: new Date(),
   };
 }
@@ -386,24 +389,114 @@ export async function deferPollTick(
 }
 
 /**
- * 对账清扫候选查询（specs/platform/task-queue-bullmq.md 规则 4）。
+ * 进入结果下载阶段（specs/platform/generation-download-recovery.md 规则 2/5）。
+ * 写入上游返回的结果下载链接（仅 http(s)）并置 downloadRetryPending = true：
+ * - 正常同步结果 / 轮询完成进入下载时调用，供停机 / 崩溃后按仅下载路径恢复；
+ * - 终态写入清零该标记；所有权守卫与轮询 tick 一致；返回 false 表示失权 / 已取消 / 终态。
+ */
+export async function beginTaskDownload(
+  id: string,
+  expectedStartedAt: Date | null,
+  urls: string[],
+): Promise<boolean> {
+  const res = await prisma.generationTask.updateMany({
+    where: { id, status: "processing", startedAt: expectedStartedAt },
+    data: {
+      downloadRetryPending: true,
+      ...(urls.length > 0 ? { upstreamResultUrls: stringifyJson(urls) } : {}),
+      updatedAt: new Date(),
+    },
+  });
+  return res.count === 1;
+}
+
+export interface TaskUpstreamResponseRecordInput {
+  taskId: string;
+  kind: string;
+  attemptIndex: number;
+  statusCode: number;
+  body: Prisma.InputJsonValue | null;
+}
+
+/**
+ * 上游响应记录幂等写入（规则 1/7）：同一 (task_id, kind, attempt_index) 重复处理覆盖。
+ */
+export async function upsertTaskUpstreamResponse(
+  input: TaskUpstreamResponseRecordInput,
+): Promise<void> {
+  const body = input.body === null ? Prisma.JsonNull : input.body;
+  await prisma.generationTaskUpstreamResponse.upsert({
+    where: {
+      taskId_kind_attemptIndex: {
+        taskId: input.taskId,
+        kind: input.kind,
+        attemptIndex: input.attemptIndex,
+      },
+    },
+    create: {
+      taskId: input.taskId,
+      kind: input.kind,
+      attemptIndex: input.attemptIndex,
+      statusCode: input.statusCode,
+      body,
+    },
+    update: {
+      statusCode: input.statusCode,
+      body,
+    },
+  });
+}
+
+/**
+ * 重试下载原子切换（规则 5）：仅下载失败三码之一、仍有上游结果链接且处于 failed 的任务
+ * 切回 processing 并标记仅下载路径；新 startedAt 作为所有权令牌。返回是否切换成功。
+ */
+export async function retryTaskDownload(id: string): Promise<boolean> {
+  const now = new Date();
+  const res = await prisma.generationTask.updateMany({
+    where: {
+      id,
+      status: "failed",
+      errorCode: { in: [...GENERATION_DOWNLOAD_RETRY_ERROR_CODES] },
+      upstreamResultUrls: { not: null, notIn: ["", "[]"] },
+    },
+    data: {
+      status: "processing",
+      startedAt: now,
+      completedAt: null,
+      error: null,
+      errorCode: null,
+      nextPollAt: null,
+      downloadRetryPending: true,
+      updatedAt: now,
+    },
+  });
+  return res.count === 1;
+}
+
+/**
+ * 对账清扫候选查询（specs/platform/task-queue-bullmq.md 规则 4；
+ * specs/platform/generation-download-recovery.md 规则 5）。
  * 只选 ID 与分类所需最小列，处置全部由 handler 按状态分派完成：
  * - pendingStaleIds：停留超阈值的 pending 行（enqueue 丢失窗口，重激活兜底）
  * - executionExpiredIds：执行段租约过期的 processing 行（无 upstreamTaskId，
  *   含提交前中断的 not_sent 与提交在途中断的 in_flight，handler 分类处置）
  * - pollOverdueIds：轮询 tick 逾期的 processing 行（有 upstreamTaskId 且
  *   nextPollAt 已到期或异常缺失——tick job 丢失的自愈入口）
+ * - downloadRetryIds：处于仅下载重试路径的 processing 行（重试切换瞬间旧 job 仍 active
+ *   会被重激活原语跳过，旧 job 结束后由本类候选重新入队；stalled 恢复同理）
  */
 export async function findReconcileCandidates(
   pendingCutoff: Date,
   leaseCutoff: Date,
-  now: Date
+  now: Date,
 ): Promise<{
   pendingStaleIds: string[];
   executionExpiredIds: string[];
   pollOverdueIds: string[];
+  downloadRetryIds: string[];
 }> {
-  const [pendingStale, executionExpired, pollOverdue] = await Promise.all([
+  const [pendingStale, executionExpired, pollOverdue, downloadRetry] = await Promise.all([
     prisma.generationTask.findMany({
       where: { status: "pending", updatedAt: { lt: pendingCutoff } },
       select: { id: true },
@@ -424,11 +517,16 @@ export async function findReconcileCandidates(
       },
       select: { id: true },
     }),
+    prisma.generationTask.findMany({
+      where: { status: "processing", downloadRetryPending: true },
+      select: { id: true },
+    }),
   ]);
   return {
     pendingStaleIds: pendingStale.map((t) => t.id),
     executionExpiredIds: executionExpired.map((t) => t.id),
     pollOverdueIds: pollOverdue.map((t) => t.id),
+    downloadRetryIds: downloadRetry.map((t) => t.id),
   };
 }
 
@@ -474,7 +572,7 @@ export async function touchTaskHeartbeat(
 /** 终态事件映射所需的字段集：完整任务行与对账投影查询的行均满足此结构 */
 export type TaskTerminalFields = Pick<
   HydratedGenerationTask,
-  "id" | "status" | "resultUrls" | "resultText" | "error" | "errorCode" | "prompt" | "config"
+  "id" | "status" | "resultUrls" | "resultText" | "error" | "errorCode" | "prompt" | "config" | "upstreamResultUrls"
 >;
 
 /** 终态回填/广播所需的投影列：避免拉取 refImages/refAudios/refVideos 等大 JSON 列后丢弃 */
@@ -487,6 +585,7 @@ const TERMINAL_FIELDS_SELECT = {
   errorCode: true,
   prompt: true,
   config: true,
+  upstreamResultUrls: true,
   userId: true,
 } as const;
 
@@ -502,6 +601,7 @@ function deserializeTerminalRow(
     errorCode: t.errorCode as string | null,
     prompt: t.prompt as string,
     config: parseJsonObject(t.config as string),
+    upstreamResultUrls: parseJsonArray(t.upstreamResultUrls as string | null),
     userId: t.userId as string,
   };
 }
@@ -559,6 +659,7 @@ export async function writeTaskTerminal(
         completedAt: now,
         // 终态不再等待轮询：清空 nextPollAt，保持「null = 未进入轮询等待」的字段不变量
         nextPollAt: null,
+        downloadRetryPending: false,
         updatedAt: now,
         ...(data.resultUrls !== undefined ? { resultUrls: stringifyJson(data.resultUrls) } : {}),
         ...(data.resultText !== undefined ? { resultText: data.resultText } : {}),
@@ -586,5 +687,6 @@ function deserializeTask(task: GenerationTask): HydratedGenerationTask {
     refAudios: parseJsonArray(task.refAudios),
     refVideos: parseJsonArray(task.refVideos),
     resultUrls: parseJsonArray(task.resultUrls),
+    upstreamResultUrls: parseJsonArray(task.upstreamResultUrls),
   };
 }

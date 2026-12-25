@@ -376,13 +376,20 @@ export function extractChatToolCalls(data: unknown): ProtocolToolCall[] {
  * 流式读取，SSE 遇 `data: [DONE]` 立即停止并取消上游流，不等待连接关闭。
  * 返回累积文本与用于失败文案提取的原始数据。
  */
+export interface ChatTaskResponse {
+  text: string;
+  data: unknown;
+  /** 响应格式：完整 JSON（非流式）或 SSE / 其他文本；用于决定是否记录提交响应正文 */
+  format: "json" | "sse";
+}
+
 export async function readChatTaskResponse(
   response: Response,
-): Promise<{ text: string; data: unknown }> {
-  const parseText = (raw: string): { text: string; data: unknown } => {
+): Promise<ChatTaskResponse> {
+  const parseText = (raw: string): ChatTaskResponse => {
     try {
       const parsed = JSON.parse(raw) as unknown;
-      return { text: extractChatCompletionText(parsed), data: parsed };
+      return { text: extractChatCompletionText(parsed), data: parsed, format: "json" };
     } catch {
       // 非完整 JSON：按 SSE 行累积增量文本
       let text = "";
@@ -399,7 +406,11 @@ export async function readChatTaskResponse(
           // 忽略无法解析的行
         }
       }
-      return { text, data: chunks.length > 0 ? chunks[chunks.length - 1] : raw };
+      return {
+        text,
+        data: chunks.length > 0 ? chunks[chunks.length - 1] : raw,
+        format: "sse",
+      };
     }
   };
   if (!response.body) return parseText(await response.text());
@@ -480,7 +491,6 @@ export async function readChatTaskResponse(
     reader.releaseLock();
   }
 
-  if (mode === "json") return parseText(raw);
-  if (mode === "unknown") return parseText(raw);
-  return { text, data: hasChunk ? lastChunk : raw };
+  if (mode === "json" || mode === "unknown") return parseText(raw);
+  return { text, data: hasChunk ? lastChunk : raw, format: "sse" };
 }

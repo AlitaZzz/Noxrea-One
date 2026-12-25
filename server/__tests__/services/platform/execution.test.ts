@@ -30,6 +30,10 @@ const mocks = vi.hoisted(() => ({
   releaseUnsentSubmission: vi.fn(),
   acceptUpstreamTask: vi.fn(),
   isTaskCancelled: vi.fn(),
+  beginTaskDownload: vi.fn(),
+  upsertTaskUpstreamResponse: vi.fn(),
+  recordTaskUpstreamResponse: vi.fn(),
+  beginTaskDownloadBestEffort: vi.fn(),
   resolveRefImages: vi.fn(),
   resolveRefVideo: vi.fn(),
   resolveRefAudio: vi.fn(),
@@ -61,6 +65,8 @@ vi.mock("@server/crud/task", () => ({
   releaseUnsentSubmission: mocks.releaseUnsentSubmission,
   acceptUpstreamTask: mocks.acceptUpstreamTask,
   isTaskCancelled: mocks.isTaskCancelled,
+  beginTaskDownload: mocks.beginTaskDownload,
+  upsertTaskUpstreamResponse: mocks.upsertTaskUpstreamResponse,
 }));
 vi.mock("@server/services/resolvers/reference", () => ({
   resolveRefImages: mocks.resolveRefImages,
@@ -110,6 +116,14 @@ vi.mock("@server/services/platform/upstream-request", async (importOriginal) => 
   return {
     ...actual,
     buildTaskUpstreamRequestRecord: mocks.buildTaskUpstreamRequestRecord,
+  };
+});
+vi.mock("@server/services/platform/upstream-response", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@server/services/platform/upstream-response")>();
+  return {
+    ...actual,
+    recordTaskUpstreamResponse: mocks.recordTaskUpstreamResponse,
+    beginTaskDownloadBestEffort: mocks.beginTaskDownloadBestEffort,
   };
 });
 
@@ -320,6 +334,10 @@ beforeEach(() => {
   mocks.releaseUnsentSubmission.mockResolvedValue(true);
   mocks.acceptUpstreamTask.mockResolvedValue(true);
   mocks.isTaskCancelled.mockResolvedValue(false);
+  mocks.beginTaskDownload.mockResolvedValue(true);
+  mocks.upsertTaskUpstreamResponse.mockResolvedValue(undefined);
+  mocks.recordTaskUpstreamResponse.mockResolvedValue(true);
+  mocks.beginTaskDownloadBestEffort.mockResolvedValue(undefined);
   mocks.resolveRefImages.mockImplementation(async (refs: string[]) => refs);
   mocks.resolveRefVideo.mockResolvedValue([]);
   mocks.resolveRefAudio.mockResolvedValue([]);
@@ -478,7 +496,20 @@ describe("executePlatformSubmission：首次提交", () => {
       urls: ["https://cdn.test/out.png"],
       logLabel: "Failed to download result",
       logChannel: "executor",
+      signal: expect.any(AbortSignal),
     });
+    expect(mocks.recordTaskUpstreamResponse).toHaveBeenCalledWith({
+      taskId: "task-1",
+      kind: "submit",
+      attemptIndex: 0,
+      statusCode: 200,
+      body: { data: [{ url: "https://cdn.test/out.png" }] },
+    });
+    expect(mocks.beginTaskDownloadBestEffort).toHaveBeenCalledWith(
+      "task-1",
+      STARTED,
+      ["https://cdn.test/out.png"],
+    );
     expect(mocks.deferActiveTickOrThrow).not.toHaveBeenCalled();
     expect(mocks.safeFailTask).not.toHaveBeenCalled();
   });
@@ -596,10 +627,17 @@ describe("executePlatformSubmission：text 任务", () => {
     mocks.loadRuntimeCatalogGraph.mockResolvedValue(textGraph());
   });
 
-  it("非流式 JSON 文本写入 resultText", async () => {
+  it("非流式 JSON 文本写入 resultText 并记录提交响应 JSON", async () => {
     mocks.fetchChannel.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "你好世界" } }] }));
     await run(makeTextTask());
     expect(mocks.safeCompleteTask).toHaveBeenCalledWith("task-t", { resultText: "你好世界" }, STARTED);
+    expect(mocks.recordTaskUpstreamResponse).toHaveBeenCalledWith({
+      taskId: "task-t",
+      kind: "submit",
+      attemptIndex: 0,
+      statusCode: 200,
+      body: { choices: [{ message: { content: "你好世界" } }] },
+    });
     expect(mocks.fetchChannel.mock.calls[0]![0].url).toBe("https://chat.test/v1/chat/completions");
     expect(mocks.fetchChannel.mock.calls[0]![0].body).toMatchObject({
       model: "gpt-4o",
@@ -608,6 +646,33 @@ describe("executePlatformSubmission：text 任务", () => {
       max_tokens: 100,
       stream: true,
     });
+  });
+
+  it("非流式 JSON 文本响应缺少 application/json 头时仍按 JSON 内容记录", async () => {
+    mocks.fetchChannel.mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: "你好世界" } }] })),
+    );
+    await run(makeTextTask());
+    expect(mocks.recordTaskUpstreamResponse).toHaveBeenCalledWith({
+      taskId: "task-t",
+      kind: "submit",
+      attemptIndex: 0,
+      statusCode: 200,
+      body: { choices: [{ message: { content: "你好世界" } }] },
+    });
+  });
+
+  it("text 4xx 非 JSON 错误页不记录响应；SSE 流式响应也不记录", async () => {
+    mocks.fetchChannel.mockResolvedValue(new Response("<html>bad request</html>", { status: 400 }));
+    await run(makeTextTask());
+    expect(mocks.recordTaskUpstreamResponse).not.toHaveBeenCalled();
+
+    mocks.recordTaskUpstreamResponse.mockClear();
+    mocks.fetchChannel.mockResolvedValue(
+      new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'),
+    );
+    await run(makeTextTask());
+    expect(mocks.recordTaskUpstreamResponse).not.toHaveBeenCalled();
   });
 
   it("SSE 流式响应累积增量文本", async () => {
@@ -629,6 +694,7 @@ describe("executePlatformSubmission：text 任务", () => {
   it("读取响应体失败时按结果不确定失败", async () => {
     mocks.fetchChannel.mockResolvedValue({
       ok: true,
+      headers: new Headers(),
       text: async () => {
         throw new Error("socket closed");
       },
@@ -966,14 +1032,34 @@ describe("executePlatformSubmission：结果不确定（不冷却、不切换、
     expect(mocks.fetchChannel).toHaveBeenCalledTimes(1);
   });
 
-  it("2xx 响应体无法解析为 JSON 时失败 submission_uncertain", async () => {
+  it("2xx 响应体无法解析为 JSON 时失败 submission_uncertain，并记录 raw 提交返回", async () => {
     mocks.fetchChannel.mockResolvedValue(new Response("not json", { status: 200 }));
     await run();
     expect(failCall()).toEqual({
       error: "上游响应解析失败，提交结果不确定，已放弃重试",
       errorCode: "generation.submission_uncertain",
     });
+    expect(mocks.recordTaskUpstreamResponse).toHaveBeenCalledWith({
+      taskId: "task-1",
+      kind: "submit",
+      attemptIndex: 0,
+      statusCode: 200,
+      body: { raw: "not json" },
+    });
     expect(mocks.advanceTaskRoute).not.toHaveBeenCalled();
+  });
+
+  it("非 2xx 错误响应记录提交返回原始正文（非 JSON 存 raw）", async () => {
+    mocks.fetchChannel.mockResolvedValue(new Response("<html>bad request</html>", { status: 400 }));
+    await run();
+    expect(mocks.recordTaskUpstreamResponse).toHaveBeenCalledWith({
+      taskId: "task-1",
+      kind: "submit",
+      attemptIndex: 0,
+      statusCode: 400,
+      body: { raw: "<html>bad request</html>" },
+    });
+    expect(mocks.safeFailTask).toHaveBeenCalled();
   });
 });
 

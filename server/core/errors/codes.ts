@@ -86,7 +86,7 @@ export const ERROR_CODES = [
   /** 上游模型调用失败 */
   "agent.upstream_failed",
 
-  // ── 生成任务执行（异步，错误码经 SSE 传给前端，不落库） ──
+  // ── 生成任务执行（异步，错误码经 SSE 传给前端并落库用于失败分类） ──
   /** 调用上游超时 */
   `${GENERATION_ERROR_PREFIX}timeout`,
   /** 轮询上游任务超时 */
@@ -117,6 +117,10 @@ export const ERROR_CODES = [
   `${GENERATION_ERROR_PREFIX}interrupted_retry_exhausted`,
   /** 生成结果下载失败 */
   `${GENERATION_ERROR_PREFIX}download_failed`,
+  /** 生成结果下载超时（下载阶段总预算耗尽或重试耗尽时仍为超时） */
+  `${GENERATION_ERROR_PREFIX}download_timeout`,
+  /** 上游返回的结果下载链接已失效（不可重试 4xx） */
+  `${GENERATION_ERROR_PREFIX}download_expired`,
   /** 参考素材无法读取或已失效 */
   `${GENERATION_ERROR_PREFIX}reference_unavailable`,
 
@@ -129,6 +133,8 @@ export const ERROR_CODES = [
   "generate.task_not_found",
   /** 任务已处于终态 */
   "generate.task_already_finished",
+  /** 任务当前状态不允许重试下载（非下载失败、缺少上游链接或状态已变化） */
+  "generate.task_not_retryable",
   /** 用户存储配额已满，无法发起新的生成任务 */
   "generate.quota_exceeded",
 

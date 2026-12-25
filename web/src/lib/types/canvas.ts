@@ -23,8 +23,13 @@ export interface TaskBinding {
   status: TaskStatus;
   /** 异步任务的语义动作 */
   pendingAction?: string;
-  /** 任务开始时间戳（ms），用于生成中遮罩显示实时耗时 */
+  /** 任务开始时间戳（ms），用于生成中遮罩显示实时耗时；重试下载时重置 */
   startedAt?: number;
+  /** 失败原因（下载失败保留失败态遮罩时展示） */
+  errorCode?: string;
+  error?: string;
+  /** 下载失败且可重试时为 true，节点显示「重试」按钮 */
+  retryable?: boolean;
 }
 
 export interface UploadState {

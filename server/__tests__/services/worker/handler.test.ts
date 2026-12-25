@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   executePlatformSubmission: vi.fn(),
   runPlatformPollAttempt: vi.fn(),
   failLegacyTask: vi.fn(),
+  finalizeGeneratedResult: vi.fn(),
   logEvent: vi.fn(),
 }));
 
@@ -37,6 +38,9 @@ vi.mock("@server/services/platform/execution", () => ({
 }));
 vi.mock("@server/services/platform/poll", () => ({
   runPlatformPollAttempt: mocks.runPlatformPollAttempt,
+}));
+vi.mock("@server/services/worker/download-results", () => ({
+  finalizeGeneratedResult: mocks.finalizeGeneratedResult,
 }));
 vi.mock("@server/core/logger/utils", () => ({
   logEvent: mocks.logEvent,
@@ -65,6 +69,8 @@ function makeTask(overrides: Partial<Record<string, unknown>> = {}): HydratedGen
     retryCount: 0,
     optionId: "opt-1",
     config: {},
+    downloadRetryPending: false,
+    upstreamResultUrls: [],
     ...overrides,
   } as unknown as HydratedGenerationTask;
 }
@@ -79,6 +85,7 @@ beforeEach(() => {
   mocks.executePlatformSubmission.mockResolvedValue(undefined);
   mocks.runPlatformPollAttempt.mockResolvedValue(undefined);
   mocks.failLegacyTask.mockResolvedValue(undefined);
+  mocks.finalizeGeneratedResult.mockResolvedValue(true);
   mocks.safeFailTask.mockResolvedValue({ id: "task-1" });
 });
 
@@ -236,5 +243,43 @@ describe("processTaskJob", () => {
 
     expect(mocks.safeFailTask).not.toHaveBeenCalled();
     expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
+  });
+
+  it("processing + downloadRetryPending → 仅下载已保存的上游链接，不轮询不提交", async () => {
+    const task = makeTask({
+      downloadRetryPending: true,
+      upstreamTaskId: "up-1",
+      upstreamResultUrls: ["https://cdn.test/a.mp4"],
+    });
+    mocks.getTask.mockResolvedValue(task);
+    const signal = new AbortController().signal;
+
+    await processTaskJob("task-1", signal, CTX);
+
+    expect(mocks.finalizeGeneratedResult).toHaveBeenCalledWith({
+      taskId: "task-1",
+      userId: task.userId,
+      startedAt: STARTED_AT,
+      urls: ["https://cdn.test/a.mp4"],
+      logLabel: "Download retry failed",
+      logChannel: "download_retry",
+      signal,
+    });
+    expect(mocks.runPlatformPollAttempt).not.toHaveBeenCalled();
+    expect(mocks.executePlatformSubmission).not.toHaveBeenCalled();
+    expect(mocks.safeFailTask).not.toHaveBeenCalled();
+  });
+
+  it("processing + downloadRetryPending 但缺少上游链接 → 失败 download_failed", async () => {
+    mocks.getTask.mockResolvedValue(makeTask({ downloadRetryPending: true, upstreamResultUrls: [] }));
+
+    await processTaskJob("task-1", new AbortController().signal, CTX);
+
+    expect(mocks.finalizeGeneratedResult).not.toHaveBeenCalled();
+    expect(mocks.safeFailTask).toHaveBeenCalledWith(
+      "task-1",
+      { error: "生成结果下载失败", errorCode: "generation.download_failed" },
+      STARTED_AT
+    );
   });
 });

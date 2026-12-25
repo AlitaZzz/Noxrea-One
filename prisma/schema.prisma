@@ -76,6 +76,10 @@ model GenerationTask {
 
   resultUrls     String?   @map("result_urls") // JSON TEXT
   resultText     String?   @map("result_text")
+  // JSON TEXT：上游返回的结果下载链接数组（http(s) 原样保留，仅管理员任务详情可见；用于展示下载与下载重试）
+  upstreamResultUrls String? @map("upstream_result_urls")
+  // 重试下载标记：为 true 时 worker 按仅下载路径用 upstream_result_urls 重新下载，不轮询上游；终态写入清零
+  downloadRetryPending Boolean @default(false) @map("download_retry_pending")
 
   status         String    @default("pending") @map("status")
   error          String?   @map("error")
@@ -101,6 +105,7 @@ model GenerationTask {
   // 关系
   user             User                             @relation(fields: [userId], references: [id])
   upstreamRequests GenerationTaskUpstreamRequest[]
+  upstreamResponses GenerationTaskUpstreamResponse[]
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
@@ -627,6 +632,24 @@ model GenerationTaskUpstreamRequest {
 
   @@id([taskId, attemptIndex])
   @@map("generation_task_upstream_requests")
+}
+
+// ──────────────────────────────────────────
+// 生成任务上游响应记录（specs/platform/generation-download-recovery.md 规则 1/7）
+// 提交返回与最终轮询返回各一条（脱敏截断后的 JSON）；仅管理员只读诊断使用
+// ──────────────────────────────────────────
+model GenerationTaskUpstreamResponse {
+  taskId       String   @map("task_id")
+  kind         String   @map("kind") // submit | poll
+  attemptIndex Int      @map("attempt_index")
+  statusCode   Int      @map("status_code")
+  body         Json     @map("body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  task GenerationTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, kind, attemptIndex])
+  @@map("generation_task_upstream_responses")
 }
 
 // ──────────────────────────────────────────
