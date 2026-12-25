@@ -65,6 +65,8 @@ async function seed() {
         category: "动漫",
         coverStatus: "ready",
         coverKey: "inspirations/covers/src_a/abcdef1234567890.webp",
+        coverWidth: 640,
+        coverHeight: 360,
         publishedAt: day(1),
         firstSeenAt: day(5),
         lastSeenAt: day(5),
@@ -158,6 +160,8 @@ describe.skipIf(!databaseTestsEnabled)("灵感大厅查询（真实库）", () =
       tags: ["Cat"],
       credit: "作者A",
       coverUrl: "/api/inspirations/covers/ent_a1?v=abcdef1234567890",
+      coverWidth: 640,
+      coverHeight: 360,
       publishedAt: "2026-01-01T00:00:00.000Z",
     });
     expect(first && "prompt" in first).toBe(false);
@@ -167,6 +171,11 @@ describe.skipIf(!databaseTestsEnabled)("灵感大厅查询（真实库）", () =
 
     const failedCover = result.items.find((item) => item.id === "ent_b1");
     expect(failedCover?.coverUrl).toBeNull();
+    // 未就绪封面不下发宽高；已就绪但缺少宽高的历史数据保持 null，由前端按 4:3 占位
+    expect(failedCover?.coverWidth).toBeNull();
+    expect(failedCover?.coverHeight).toBeNull();
+    const noCover = result.items.find((item) => item.id === "ent_b2");
+    expect(noCover).toMatchObject({ coverUrl: null, coverWidth: null, coverHeight: null });
 
     expect(result.facets.sources).toEqual([
       { id: SOURCE_A.id, name: "来源甲", count: 2 },
@@ -270,6 +279,7 @@ describe.skipIf(!databaseTestsEnabled)("灵感大厅查询（真实库）", () =
     const detail = await getInspirationEntryDetail("ent_a1");
     expect(detail?.prompt).toBe("secret prompt\nSecond line");
     expect(detail?.sourceName).toBe("来源甲");
+    expect(detail).toMatchObject({ coverWidth: 640, coverHeight: 360 });
     expect(await getInspirationEntryDetail("ent_disabled")).toBeNull();
     expect(await getInspirationEntryDetail("missing")).toBeNull();
 

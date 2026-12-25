@@ -35,6 +35,7 @@
     "storage:purge-legacy-cache": "tsx --env-file=.env scripts/storage/purge-legacy-cache.mts",
     "storage:purge-legacy-renditions": "tsx --env-file=.env scripts/storage/purge-legacy-renditions.mts",
     "storage:provider-check": "tsx --env-file=.env scripts/storage/provider-check.mts",
+    "inspirations:backfill-cover-dims": "tsx --env-file=.env scripts/inspirations/backfill-cover-dimensions.mts",
     "postinstall": "prisma generate"
   },
   "overrides": {

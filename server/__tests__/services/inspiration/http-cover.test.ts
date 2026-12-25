@@ -206,18 +206,20 @@ describe("封面 key 与转码", () => {
     expect(sourceCoverPrefix("src_abc")).toBe("inspirations/covers/src_abc/");
   });
 
-  it("WebP 转码限宽 640 不放大并去除元数据", async () => {
+  it("WebP 转码限宽 640 不放大并去除元数据，返回输出实际宽高", async () => {
     const large = await sharp({
       create: { width: 1200, height: 600, channels: 3, background: { r: 200, g: 100, b: 50 } },
     })
       .png()
       .toBuffer();
     const out = await transcodeCoverToWebp(large);
-    const meta = await sharp(out).metadata();
+    const meta = await sharp(out.buffer).metadata();
     expect(meta.format).toBe("webp");
     expect(meta.width).toBe(640);
     expect(meta.height).toBe(320);
     expect(meta.exif).toBeUndefined();
+    expect(out.width).toBe(640);
+    expect(out.height).toBe(320);
 
     const small = await sharp({
       create: { width: 300, height: 200, channels: 3, background: { r: 10, g: 20, b: 30 } },
@@ -225,15 +227,17 @@ describe("封面 key 与转码", () => {
       .png()
       .toBuffer();
     const smallOut = await transcodeCoverToWebp(small);
-    const smallMeta = await sharp(smallOut).metadata();
+    const smallMeta = await sharp(smallOut.buffer).metadata();
     expect(smallMeta.width).toBe(300);
     expect(smallMeta.height).toBe(200);
+    expect(smallOut.width).toBe(300);
+    expect(smallOut.height).toBe(200);
   });
 
   it("GIF 取首帧；拒绝 SVG / HTML / 非图片数据", async () => {
     const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
     const out = await transcodeCoverToWebp(gif);
-    expect((await sharp(out).metadata()).format).toBe("webp");
+    expect((await sharp(out.buffer).metadata()).format).toBe("webp");
 
     await expect(
       transcodeCoverToWebp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>')),
@@ -258,7 +262,8 @@ describe("封面 key 与转码", () => {
       new Response(new Uint8Array(png), { status: 200, headers: { "content-type": "image/png" } }),
     );
     const out = await downloadAndTranscodeCover("https://img.example/a.png");
-    expect((await sharp(out).metadata()).format).toBe("webp");
+    expect(out).toMatchObject({ width: 80, height: 60 });
+    expect((await sharp(out.buffer).metadata()).format).toBe("webp");
     expect(mocks.fetchWithTimeout).toHaveBeenCalledWith(
       "https://img.example/a.png",
       expect.objectContaining({ method: "GET", redirect: "manual" }),

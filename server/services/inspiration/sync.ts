@@ -31,6 +31,7 @@ import {
   deleteCoverObjectBestEffort,
   downloadAndTranscodeCover,
   putCoverObject,
+  type TranscodedCover,
 } from "./cover";
 import {
   InspirationFetchError,
@@ -215,18 +216,28 @@ async function deleteCoverObjectsIfUnreferenced(
   );
 }
 
-/** 单张封面成功：先切 DB 指向新 key，再尽力删除无引用的旧 key（来源 / 条目已被删除时不动对象） */
-async function persistCoverSuccess(sourceId: string, plan: CoverPlan): Promise<void> {
+/** 单张封面成功：先切 DB 指向新 key 并写入新封面宽高，再尽力删除无引用的旧 key（来源 / 条目已被删除时不动对象） */
+async function persistCoverSuccess(
+  sourceId: string,
+  plan: CoverPlan,
+  cover: Pick<TranscodedCover, "width" | "height">,
+): Promise<void> {
   const res = await prisma.inspirationEntry.updateMany({
     where: { id: plan.entryId, sourceId },
-    data: { coverKey: plan.targetKey, coverStatus: "ready", coverAttempts: 0 },
+    data: {
+      coverKey: plan.targetKey,
+      coverStatus: "ready",
+      coverAttempts: 0,
+      coverWidth: cover.width,
+      coverHeight: cover.height,
+    },
   });
   if (res.count > 0 && plan.previousKey && plan.previousKey !== plan.targetKey) {
     await deleteCoverObjectsIfUnreferenced(sourceId, [plan.previousKey]);
   }
 }
 
-/** 单张封面失败：已有旧可用封面时保留 ready 仅累加 attempts，否则置 failed */
+/** 单张封面失败：已有旧可用封面时保留 ready 与旧宽高仅累加 attempts，否则置 failed 并清空宽高 */
 async function persistCoverFailure(sourceId: string, plan: CoverPlan): Promise<void> {
   const where = { id: plan.entryId, sourceId };
   if (plan.oldReadyKey) {
@@ -242,6 +253,8 @@ async function persistCoverFailure(sourceId: string, plan: CoverPlan): Promise<v
       coverKey: null,
       coverStatus: "failed",
       coverAttempts: plan.baseAttempts + 1,
+      coverWidth: null,
+      coverHeight: null,
     },
   });
 }
@@ -488,6 +501,11 @@ export async function executeInspirationRun(
             updateData.coverKey = decision.nextCoverKey;
             updateData.coverStatus = decision.nextCoverStatus;
             updateData.coverAttempts = decision.nextCoverAttempts;
+            // 封面被清空（无图）或进入 pending（无旧可用封面）时，旧宽高不再代表当前封面
+            if (decision.nextCoverKey === null) {
+              updateData.coverWidth = null;
+              updateData.coverHeight = null;
+            }
           }
           updateData.lastSeenAt = now;
           await tx.inspirationEntry.update({
@@ -537,9 +555,9 @@ export async function executeInspirationRun(
       await Promise.all(
         tx1.plans.map(async (plan) => {
           if (controller.signal.aborted) return;
-          let webp: Buffer;
+          let cover: TranscodedCover;
           try {
-            webp = await downloadAndTranscodeCover(plan.imageUrl, {
+            cover = await downloadAndTranscodeCover(plan.imageUrl, {
               signal: controller.signal,
             });
           } catch {
@@ -555,7 +573,7 @@ export async function executeInspirationRun(
           }
           if (controller.signal.aborted) return;
           try {
-            await putCoverObject(plan.targetKey, webp);
+            await putCoverObject(plan.targetKey, cover.buffer);
           } catch {
             if (!controller.signal.aborted) {
               try {
@@ -568,7 +586,7 @@ export async function executeInspirationRun(
           }
           if (controller.signal.aborted) return;
           try {
-            await persistCoverSuccess(sourceId, plan);
+            await persistCoverSuccess(sourceId, plan, cover);
             coversReady += 1;
           } catch (err: unknown) {
             failPersistence(err);

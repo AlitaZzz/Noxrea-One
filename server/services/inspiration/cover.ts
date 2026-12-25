@@ -2,7 +2,8 @@
  * 封面镜像（specs/platform/inspiration-hub.md 规则 5）。
  * - key：inspirations/covers/{sourceId}/{sha256(originalImageUrl)[:16]}.webp
  * - 下载：http/https、SSRF 逐跳校验、≤3 跳重定向、≤8 MiB、15s、≤32,000,000 像素
- * - 转码：sharp → WebP（限宽 640、不放大、quality 80、去元数据、动图取首帧），拒绝 SVG / 非图片
+ * - 转码：sharp → WebP（限宽 640、不放大、quality 80、去元数据、动图取首帧），拒绝 SVG / 非图片；
+ *   同时返回输出 WebP 的实际宽高，由调用方写入 inspiration_entries.cover_width / cover_height
  * - 下载与转码共享全局有界并发 4
  * - 封面对象独立前缀存储，不写 file_objects / file_refs，不进入用户文件 GC
  */
@@ -113,8 +114,16 @@ function abortErrorOf(signal?: AbortSignal): Error {
 
 const coverSemaphore = new Semaphore(INSPIRATION_COVER_CONCURRENCY);
 
-/** 将已下载的图片数据转为静态 WebP 缩略图（拒绝 SVG / HTML / 非图片 / 损坏 / 超像素） */
-export async function transcodeCoverToWebp(input: Buffer): Promise<Buffer> {
+export interface TranscodedCover {
+  buffer: Buffer;
+  /** 输出 WebP 的实际像素宽度 */
+  width: number;
+  /** 输出 WebP 的实际像素高度 */
+  height: number;
+}
+
+/** 将已下载的图片数据转为静态 WebP 缩略图（拒绝 SVG / HTML / 非图片 / 损坏 / 超像素），返回输出实际宽高 */
+export async function transcodeCoverToWebp(input: Buffer): Promise<TranscodedCover> {
   let meta: Metadata;
   try {
     meta = await sharp(input, {
@@ -141,7 +150,7 @@ export async function transcodeCoverToWebp(input: Buffer): Promise<Buffer> {
 
   try {
     // 动图（GIF / 动态 WebP / APNG）默认只解码首帧；rotate() 应用 EXIF 方向后不保留元数据
-    const output = await sharp(input, {
+    const { data, info } = await sharp(input, {
       animated: false,
       limitInputPixels: INSPIRATION_COVER_MAX_PIXELS,
       failOn: "error",
@@ -149,8 +158,8 @@ export async function transcodeCoverToWebp(input: Buffer): Promise<Buffer> {
       .rotate()
       .resize({ width: INSPIRATION_COVER_WIDTH, withoutEnlargement: true })
       .webp({ quality: INSPIRATION_COVER_WEBP_QUALITY })
-      .toBuffer();
-    return output;
+      .toBuffer({ resolveWithObject: true });
+    return { buffer: data, width: info.width, height: info.height };
   } catch {
     throw new InspirationFetchError("invalid_payload", "Cover image could not be transcoded");
   }
@@ -164,7 +173,7 @@ export interface CoverDownloadOptions {
 export async function downloadAndTranscodeCover(
   originalImageUrl: string,
   options: CoverDownloadOptions = {},
-): Promise<Buffer> {
+): Promise<TranscodedCover> {
   if (!isSafeHttpUrl(originalImageUrl)) {
     throw new InspirationFetchError("invalid_url");
   }

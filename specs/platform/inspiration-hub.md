@@ -1,6 +1,6 @@
 # 灵感订阅来源与灵感大厅（Inspiration Hub）
 
-状态：已实现（2026-12-22 起草；同日用户确认「都按你建议的来，回写 Spec」，D1–D11 与同步 Worker 启动方式均按推荐方案确认并回写规则；同日按「开始实现」完成实现与验证；同日用户确认「扩展并实现」新增 `haohaoxue_prompts` 与 `youmind_readmes` 两类来源适配器并完成实现（D12）；2026-12-23 完成人工验收走查，实现随提交 `86e34c5f` 合并推送至 `main`，同日用户将状态设为「已实现」；2026-12-24 按 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」修订公开访问、缓存头与限流，实现与验收见该 Spec 当前状态；进度见「当前状态」。）
+状态：已实现（2026-12-22 起草；同日用户确认「都按你建议的来，回写 Spec」，D1–D11 与同步 Worker 启动方式均按推荐方案确认并回写规则；同日按「开始实现」完成实现与验证；同日用户确认「扩展并实现」新增 `haohaoxue_prompts` 与 `youmind_readmes` 两类来源适配器并完成实现（D12）；2026-12-23 完成人工验收走查，实现随提交 `86e34c5f` 合并推送至 `main`，同日用户将状态设为「已实现」；2026-12-24 按 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」修订公开访问、缓存头与限流，实现与验收见该 Spec 当前状态；2026-12-25 按 [inspiration-hall-layout.md](../web/inspiration-hall-layout.md) 规则 3「卡片与网格」D16 瀑布流修订补充封面宽高字段与公开投影，见「当前状态」；进度见「当前状态」。）
 
 ## 目标
 
@@ -87,7 +87,7 @@
 
 ### 2. 解析、归一化与内容安全
 
-- **统一条目字段**：`externalId`、`mode`（`image | video | text`）、`title`、`description`、`prompt`（全文）、`originalImageUrl`（上游封面地址，仅记录与诊断，不直接下发给前台 `<img>`）、`cover_key`、`cover_status`、`cover_attempts`、`category`（缺省取来源 `defaults.category`，空则「未分类」）、`tags`（上游 tags + 适配器派生，去重 ≤ 6）、`ratio`（由 prompt / 元数据推断的宽高比，仅展示）、`credit`（缺省取来源 `defaults.credit`）、`license`（缺省取来源 `defaults.license`）、`source_url`（仅接受 http / https，无效置空）、`published_at`（ISO 8601，无法解析置空）、`first_seen_at`、`last_seen_at`、`content_hash`、`source_id`。
+- **统一条目字段**：`externalId`、`mode`（`image | video | text`）、`title`、`description`、`prompt`（全文）、`originalImageUrl`（上游封面地址，仅记录与诊断，不直接下发给前台 `<img>`）、`cover_key`、`cover_status`、`cover_attempts`、`cover_width`、`cover_height`（镜像封面转码后的实际像素宽高，仅 `cover_status = ready` 时有效，供前台瀑布流在图片加载前确定比例；无封面 / 未就绪 / 比例缺失为空）、`category`（缺省取来源 `defaults.category`，空则「未分类」）、`tags`（上游 tags + 适配器派生，去重 ≤ 6）、`ratio`（由 prompt / 元数据推断的宽高比，仅展示）、`credit`（缺省取来源 `defaults.credit`）、`license`（缺省取来源 `defaults.license`）、`source_url`（仅接受 http / https，无效置空）、`published_at`（ISO 8601，无法解析置空）、`first_seen_at`、`last_seen_at`、`content_hash`、`source_id`。
 - **内容哈希**：对规范化后的 `title`、`prompt`、`originalImageUrl` 计算 SHA-256 并截取前 16 位，仅用于判断内容是否变化与生成封面 key，不作为展示字段。
 - **文本归一化**：上游文本一律视为不可信数据。HTML 实体解码后转纯文本：`title` / `description` 去标签并折叠空白，`prompt` 去标签与脚本但保留换行；不存储或渲染上游 HTML、脚本、内联样式；前台按纯文本渲染。存储保留完整清洗文本并设安全上限（超限截断）：`title` ≤ 200、`description` ≤ 1000、`prompt` ≤ 20000 字符；前台展示层再做视觉截断。编码以响应头 / XML / JSON 声明为准，缺省 UTF-8，转码失败按解析失败处理。
 - **字段映射（D7）**：
@@ -122,9 +122,9 @@
 
 ### 5. 封面镜像与存储生命周期
 
-- **只镜像封面**（已确认方向）：对具备 `originalImageUrl` 的条目，在同步阶段由受控下载器拉取封面：仅 http / https，经 SSRF 校验，重定向逐跳校验且最多 3 跳；单图响应体 ≤ 8 MiB、单图超时 15s、像素总数 ≤ 32,000,000；接受 JPEG / PNG / WebP / GIF / AVIF 等可解码位图，GIF / APNG / 动态 WebP 取首帧转静态 WebP，拒绝 SVG、HTML、非图片与不可解码数据。使用已有 `sharp` 转码为 WebP 缩略图：限宽 640px、不放大、quality 80、去除元数据。视频本身不下载，只存封面缩略图。
+- **只镜像封面**（已确认方向）：对具备 `originalImageUrl` 的条目，在同步阶段由受控下载器拉取封面：仅 http / https，经 SSRF 校验，重定向逐跳校验且最多 3 跳；单图响应体 ≤ 8 MiB、单图超时 15s、像素总数 ≤ 32,000,000；接受 JPEG / PNG / WebP / GIF / AVIF 等可解码位图，GIF / APNG / 动态 WebP 取首帧转静态 WebP，拒绝 SVG、HTML、非图片与不可解码数据。使用已有 `sharp` 转码为 WebP 缩略图：限宽 640px、不放大、quality 80、去除元数据，并记录输出 WebP 的实际像素宽高作为 `cover_width` / `cover_height`。视频本身不下载，只存封面缩略图。
 - **存储位置与隔离**：对象 key 为 `inspirations/covers/{sourceId}/{hash}.webp`，`hash` 为条目当前 `originalImageUrl` 的稳定哈希（SHA-256 前 16 位），因此可由条目当前地址直接推算目标 key。**不写入 `file_objects` / `file_refs`**，不计入任何用户配额与用量统计，不使用 `{userId}/...` 形态。现有用户文件 GC 的引用回收及 `staging/`、`_cache/`、`_posters/`、`_probe/` 清扫均不覆盖该前缀；部署文档须明确生产桶（MinIO / S3）的 lifecycle 规则排除或对齐 `inspirations/` 前缀，避免过期策略误删。
-- **封面状态与重试**：`cover_status ∈ { none, pending, ready, failed }`；`none` 用于无封面来源或纯文本条目，`cover_key` 仅在 `ready` 时有效，`cover_attempts` 记录目标封面连续失败次数。同步时若条目当前地址对应的目标 key 与现有 `cover_key` 不同（首次出现或 `originalImageUrl` 变化），抓取新封面：成功则更新 `cover_key` 为新 key、`cover_status = ready`、`cover_attempts = 0`，提交后删除旧 key；失败时若已有旧可用封面则保留旧 `cover_key` 与 `ready` 状态（不降级为占位），无旧封面则 `cover_status = failed`，`cover_attempts + 1`。封面结果逐张即时持久化（不等待整批运行结束），运行超时 / 中断保留已完成封面且不为中止导致的失败累加 attempts。封面失败不阻塞条目入库与其它条目同步，前台使用占位图。定时同步对目标 key 未就绪且 `cover_attempts < 3` 的条目重试一次；连续失败 3 次后暂停自动重试，直到 `originalImageUrl` 变化（计数清零）或管理员手动同步（计数清零并重试）；成功时 `cover_attempts` 清零。下载 / 转码共享全局有界并发 4。
+- **封面状态与重试**：`cover_status ∈ { none, pending, ready, failed }`；`none` 用于无封面来源或纯文本条目，`cover_key` 仅在 `ready` 时有效，`cover_attempts` 记录目标封面连续失败次数。同步时若条目当前地址对应的目标 key 与现有 `cover_key` 不同（首次出现或 `originalImageUrl` 变化），抓取新封面：成功则更新 `cover_key` 为新 key、`cover_status = ready`、`cover_attempts = 0`，同时写入本次转码输出的 `cover_width` / `cover_height`，提交后删除旧 key；失败时若已有旧可用封面则保留旧 `cover_key`、`ready` 状态与旧宽高（不降级为占位），无旧封面则 `cover_status = failed`、`cover_attempts + 1` 并清空 `cover_width` / `cover_height`。封面被清空（`originalImageUrl` 移除或封面对象缺失兜底置回 `failed`）时同步清空 `cover_width` / `cover_height`。封面结果逐张即时持久化（不等待整批运行结束），运行超时 / 中断保留已完成封面且不为中止导致的失败累加 attempts。封面失败不阻塞条目入库与其它条目同步，前台使用占位图。定时同步对目标 key 未就绪且 `cover_attempts < 3` 的条目重试一次；连续失败 3 次后暂停自动重试，直到 `originalImageUrl` 变化（计数清零）或管理员手动同步（计数清零并重试）；成功时 `cover_attempts` 清零。下载 / 转码共享全局有界并发 4。
 - **读取**：前台不输出 `originalImageUrl` 或存储内部 key，仅通过自有接口读取封面：`GET /api/inspirations/covers/:entryId?v=<coverKeyHash>`，仅当所属来源启用且 `cover_status = ready` 时返回 `Content-Type: image/webp` 流，带公开不可变缓存头（见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」）与 `X-Content-Type-Options: nosniff`，否则 404；`v` 仅用于缓存失效（封面变化后 URL 变化），查找以 `entryId` 当前 `cover_key` 为准。不向浏览器暴露上游图片 URL。
 - **生命周期与回收**（不依赖用户文件 GC，D5）：
   - 来源删除：DB 级联删除条目与运行记录后，删除该来源前缀下全部对象；删除失败交给孤立封面清理。
@@ -176,7 +176,7 @@
 ### 9. 前台接口与性能
 
 - **接口**（公开只读路由，前缀 `/api/inspirations`，不要求登录；D9；缓存头与按 IP 限流见 [public-home-login-modal.md](../web/public-home-login-modal.md) 规则 2「公开灵感大厅与公开接口」）：
-  - `GET /api/inspirations/entries`：查询参数 `q`、`source`、`category`、`mode`、`page`、`pageSize`；返回 `items`（列表公开投影：`id`、`mode`、`title`、`description`、`category`、`tags`、`ratio`、`credit`、`license`、`sourceId`、`sourceName`、`sourceUrl`、`publishedAt`、`firstSeenAt`、`coverUrl`（含版本参数）；**不含 `prompt` 全文**）、`total`、`sourceCount`（去重来源数）、`page`、`pageSize` 与 `facets`（`sources: { id, name, count }[]`、`categories: { name, count }[]`、`modes` 各类型计数）。
+  - `GET /api/inspirations/entries`：查询参数 `q`、`source`、`category`、`mode`、`page`、`pageSize`；返回 `items`（列表公开投影：`id`、`mode`、`title`、`description`、`category`、`tags`、`ratio`、`credit`、`license`、`sourceId`、`sourceName`、`sourceUrl`、`publishedAt`、`firstSeenAt`、`coverUrl`（含版本参数）、`coverWidth`、`coverHeight`（封面就绪时为镜像封面的实际像素宽高，否则 `null`）；**不含 `prompt` 全文**）、`total`、`sourceCount`（去重来源数）、`page`、`pageSize` 与 `facets`（`sources: { id, name, count }[]`、`categories: { name, count }[]`、`modes` 各类型计数）。
   - `GET /api/inspirations/entries/:id`：详情，返回完整公开字段（含 `prompt`）；条目不存在或所属来源停用返回 404。
   - `GET /api/inspirations/covers/:entryId?v=<coverKeyHash>`：封面 WebP 流，仅所属来源启用且封面就绪时返回，缓存头与 404 条件见规则 5。
 - **服务端化**：搜索、筛选、分面聚合、排序与分页均在服务端执行；非法参数按既有约定返回 422 或回退；不使用 SSE；同步写入与前台读取解耦，同步期间前台继续展示既有数据。
@@ -192,7 +192,7 @@
 
 ## 技术影响（实现前逐文件复核）
 
-- **数据库与迁移**（Prisma / PostgreSQL，`npm run db:migrate:new` + `db:migrate:deploy`）：新增三张表及索引——`inspiration_sources`、`inspiration_entries`（`@@unique([sourceId, externalId])`，`cover_attempts` INTEGER 默认 0，筛选 / 排序索引，`source_id` 外键 `ON DELETE CASCADE`）、`inspiration_sync_runs`（`@@index([sourceId, createdAt])`，`source_id` 外键 `ON DELETE CASCADE`）；迁移追加同来源活跃运行部分唯一索引与排序表达式索引。不修改既有表结构。
+- **数据库与迁移**（Prisma / PostgreSQL，`npm run db:migrate:new` + `db:migrate:deploy`）：新增三张表及索引——`inspiration_sources`、`inspiration_entries`（`@@unique([sourceId, externalId])`，`cover_attempts` INTEGER 默认 0，封面宽高 `cover_width` / `cover_height` 可空 INTEGER（2026-12-25 瀑布流修订 D16 新增，现有就绪封面按存储对象元数据回填一次），筛选 / 排序索引，`source_id` 外键 `ON DELETE CASCADE`）、`inspiration_sync_runs`（`@@index([sourceId, createdAt])`，`source_id` 外键 `ON DELETE CASCADE`）；迁移追加同来源活跃运行部分唯一索引与排序表达式索引。不修改既有表结构。
 - **服务端新增模块**：灵感域 Service（来源 CRUD、五类适配器、同步 handler、封面下载 / 转码 / 存储、孤立封面清理、前台查询与分面、封面读取）；新增 BullMQ 队列 `inspiration-sync`、Worker 与周期调度 / 对账清扫，按现有 Worker 模式在 [server/index.ts](../../server/index.ts) 同进程启动并在 `shutdown()` 中优雅停机（自持 Redis 连接；独立并发：来源同步 2、封面并发 4）；同步封面阶段按条目即时落库，运行超时 / 中断保留已完成封面。不新增独立进程 / 容器，不修改 `worker.max_concurrency` 与媒体并发设置。新增依赖 `fast-xml-parser`（拒绝 DOCTYPE / ENTITY 的安全配置）；复用已有 `sharp`、`resolveAndValidate`、`fetchWithTimeout`、存储后端 `put / get / delete / list`、`writeAdminAuditTx`、`requireAdmin`、Zod schema、共享分页契约；好好学 AI 解析只做内嵌 JSON 文本解析、不执行页面脚本，YouMind 解析 Markdown 纯文本。不修改现有用户文件 GC / 配额 / 账本代码。
 - **服务端常量（不进 `system_settings`）**：调度 tick 60s；feed 单请求超时 30s、运行总超时 5 分钟；feed 响应体 ≤ 10 MiB；单次有效条目上限 500；封面单图超时 15s、≤ 8 MiB、≤ 32MP、宽 640px、WebP quality 80、并发 4；连续封面失败上限 3；滞留运行判定 10 分钟；孤立封面清理周期与宽限期均为 24h；运行记录每来源 50 条 / 30 天；试抓取限频每管理员 10 次/分钟。
 - **管理端前端**：新增 `web/src/app/(admin)/admin/inspirations/page.tsx`、`features/admin` 下类型 / API / 页面组件（来源管理 + 只读条目视图）/ i18n；`AdminShell.tsx` 的 `NAV_GROUPS` 配置组在提示词模板之后加入「灵感来源」；`AppIcon` 增补图标；复用现有 `AdminAlert`、分页、抽屉、确认框；`shared/admin.ts` 新增 `inspiration_source.*` 审计动作、`inspiration_source` 目标类型及审计查看页中英文标签。
@@ -259,6 +259,7 @@
 ## 当前状态
 
 - 状态：**已实现**（2026-12-22 起草；同日用户确认后回写规则；同日用户指示「开始实现」完成实现与自检；同日用户确认「扩展并实现」后按 D12 扩展并实现 `haohaoxue_prompts` / `youmind_readmes`；2026-12-23 完成人工验收走查，实现随提交 `86e34c5f` 合并推送至 `main`，同日用户将状态设为「已实现」）。
+- 2026-12-25 瀑布流修订（D16，规则 2 / 5 / 9，布局与展示见 [inspiration-hall-layout.md](../web/inspiration-hall-layout.md) D16–D19）：`inspiration_entries` 新增 `cover_width` / `cover_height`（迁移 `20261224172617_add-inspiration-cover-dimensions`，开发库已 `db:migrate:deploy`），转码返回输出 WebP 实际宽高并在封面成功 / 清空 / 置回 `failed` 时同步维护；前台公开投影新增 `coverWidth` / `coverHeight`（仅封面就绪时非空）；新增维护脚本 `scripts/inspirations/backfill-cover-dimensions.mts`（`npm run inspirations:backfill-cover-dims`），开发库回填 1057 个封面 / 1057 条条目，失败 0（`cover_status = ready` 宽高缺失 0）。
 - 已完成实现（提交 `86e34c5f`，已合并推送至 `main`）：三张表与迁移 `20261222132924_add-inspiration-hub`；共享契约（`shared/inspirations.ts`、审计动作与目标类型）；五类适配器（含 `haohaoxue_prompts` 与 `youmind_readmes`）、文本清洗、受控 HTTP / SSRF 校验、封面转码与生命周期、同步服务（封面逐张即时持久化）、队列 `inspiration-sync`、调度器、Worker 与孤立封面清理；管理接口与管理后台 `/admin/inspirations`（来源管理、试抓取、立即同步、运行记录、只读条目视图）；前台接口与 `/inspirations` 灵感大厅、项目页入口及 `proxy.ts` 鉴权匹配；README 与管理后台 / 存储切换文档同步。
 - 已验证事实：
   - 开发库已执行 `npm run db:migrate:deploy`，应用 `20261222132924_add-inspiration-hub`（15 migrations）。

@@ -507,6 +507,9 @@ export interface InspirationPublicEntry {
   publishedAt: string | null;
   firstSeenAt: string;
   coverUrl: string | null;
+  /** 封面就绪时为镜像封面的实际像素宽高；无封面或未就绪为 null */
+  coverWidth: number | null;
+  coverHeight: number | null;
 }
 
 export interface InspirationPublicEntryDetail extends InspirationPublicEntry {

@@ -668,6 +668,8 @@ model InspirationEntry {
   coverKey         String?   @map("cover_key")
   coverStatus      String    @default("none") @map("cover_status") // none | pending | ready | failed
   coverAttempts    Int       @default(0) @map("cover_attempts")
+  coverWidth       Int?      @map("cover_width")
+  coverHeight      Int?      @map("cover_height")
   category         String    @map("category")
   tags             String    @default("[]") @map("tags") // JSON TEXT：string[]
   ratio            String?   @map("ratio")

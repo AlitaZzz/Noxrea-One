@@ -51,7 +51,7 @@ export async function cleanupOrphanedInspirationCovers(
     if (exists) continue;
     const updated = await prisma.inspirationEntry.updateMany({
       where: { id: row.id, coverKey: row.coverKey, coverStatus: "ready" },
-      data: { coverKey: null, coverStatus: "failed" },
+      data: { coverKey: null, coverStatus: "failed", coverWidth: null, coverHeight: null },
     });
     if (updated.count > 0) {
       missingReady += 1;

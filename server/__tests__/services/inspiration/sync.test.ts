@@ -135,6 +135,10 @@ function adapterResult(entries: InspirationNormalizedEntry[], skipped = 0) {
   };
 }
 
+function coverResult(bytes: string, width = 800, height = 600) {
+  return { buffer: Buffer.from(bytes), width, height };
+}
+
 async function runOnce(sourceId: string, trigger = "manual", status = "queued"): Promise<string> {
   const run = await createRun(sourceId, trigger, status);
   await executeInspirationRun(run.id);
@@ -152,7 +156,7 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     mocks.runAdapter.mockResolvedValue(adapterResult(entries, 1));
     mocks.downloadCover.mockImplementation(async (url: string) => {
       if (url.includes("/3.jpg")) throw new InspirationFetchError("fetch_timeout");
-      return Buffer.from("webp-bytes");
+      return coverResult("webp-bytes", 640, 480);
     });
     mocks.putCover.mockResolvedValue(undefined);
 
@@ -182,11 +186,13 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
       coverStatus: "ready",
       coverKey: coverKeyFor(source.id, "https://img.example/1.jpg"),
       coverAttempts: 0,
+      coverWidth: 640,
+      coverHeight: 480,
       originalImageUrl: "https://img.example/1.jpg",
       title: "有图",
     });
-    expect(e2).toMatchObject({ coverStatus: "none", coverKey: null, coverAttempts: 0 });
-    expect(e3).toMatchObject({ coverStatus: "failed", coverKey: null, coverAttempts: 1 });
+    expect(e2).toMatchObject({ coverStatus: "none", coverKey: null, coverAttempts: 0, coverWidth: null, coverHeight: null });
+    expect(e3).toMatchObject({ coverStatus: "failed", coverKey: null, coverAttempts: 1, coverWidth: null, coverHeight: null });
     expect(mocks.putCover).toHaveBeenCalledTimes(1);
     expect(mocks.putCover).toHaveBeenCalledWith(e1.coverKey, Buffer.from("webp-bytes"));
 
@@ -222,7 +228,7 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     const e1 = makeEntry({ externalId: "e1", title: "旧标题", originalImageUrl: "https://img.example/1.jpg" });
     const e2 = makeEntry({ externalId: "e2", title: "会被移除" });
     mocks.runAdapter.mockResolvedValue(adapterResult([e1, e2]));
-    mocks.downloadCover.mockResolvedValue(Buffer.from("webp"));
+    mocks.downloadCover.mockResolvedValue(coverResult("webp", 640, 360));
     await runOnce(source.id);
 
     const oldKey = coverKeyFor(source.id, "https://img.example/1.jpg");
@@ -243,6 +249,8 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     expect(e1Row.coverStatus).toBe("none");
     expect(e1Row.coverKey).toBeNull();
     expect(e1Row.coverAttempts).toBe(0);
+    expect(e1Row.coverWidth).toBeNull();
+    expect(e1Row.coverHeight).toBeNull();
     expect(mocks.backend.delete).toHaveBeenCalledWith(oldKey);
     // absent 条目未被删除
     expect(
@@ -257,7 +265,7 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     mocks.runAdapter.mockResolvedValue(
       adapterResult([makeEntry({ externalId: "e1", originalImageUrl: imageA })]),
     );
-    mocks.downloadCover.mockResolvedValueOnce(Buffer.from("a-webp"));
+    mocks.downloadCover.mockResolvedValueOnce(coverResult("a-webp", 640, 360));
     await runOnce(source.id);
     const keyA = coverKeyFor(source.id, imageA);
     expect(mocks.putCover).toHaveBeenCalledWith(keyA, Buffer.from("a-webp"));
@@ -277,7 +285,13 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
       const row = await prisma.inspirationEntry.findFirstOrThrow({
         where: { sourceId: source.id, externalId: "e1" },
       });
-      expect(row).toMatchObject({ coverStatus: "ready", coverKey: keyA, coverAttempts: attempt });
+      expect(row).toMatchObject({
+        coverStatus: "ready",
+        coverKey: keyA,
+        coverAttempts: attempt,
+        coverWidth: 640,
+        coverHeight: 360,
+      });
     }
 
     // 第 4 次常规同步：已连续失败 3 次，不再尝试，保留旧封面
@@ -287,18 +301,30 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     const paused = await prisma.inspirationEntry.findFirstOrThrow({
       where: { sourceId: source.id, externalId: "e1" },
     });
-    expect(paused).toMatchObject({ coverStatus: "ready", coverKey: keyA, coverAttempts: 3 });
+    expect(paused).toMatchObject({
+      coverStatus: "ready",
+      coverKey: keyA,
+      coverAttempts: 3,
+      coverWidth: 640,
+      coverHeight: 360,
+    });
 
-    // 手动同步：即使 attempts=3 也重试；成功切到 keyB 并在提交后删除旧 keyA
+    // 手动同步：即使 attempts=3 也重试；成功切到 keyB 并替换宽高，在提交后删除旧 keyA
     mocks.downloadCover.mockClear();
-    mocks.downloadCover.mockResolvedValueOnce(Buffer.from("b-webp"));
+    mocks.downloadCover.mockResolvedValueOnce(coverResult("b-webp", 360, 640));
     await runOnce(source.id, "manual");
     expect(mocks.downloadCover).toHaveBeenCalledTimes(1);
     expect(mocks.putCover).toHaveBeenCalledWith(keyB, Buffer.from("b-webp"));
     const replaced = await prisma.inspirationEntry.findFirstOrThrow({
       where: { sourceId: source.id, externalId: "e1" },
     });
-    expect(replaced).toMatchObject({ coverStatus: "ready", coverKey: keyB, coverAttempts: 0 });
+    expect(replaced).toMatchObject({
+      coverStatus: "ready",
+      coverKey: keyB,
+      coverAttempts: 0,
+      coverWidth: 360,
+      coverHeight: 640,
+    });
     expect(mocks.backend.delete).toHaveBeenCalledWith(keyA);
   });
 
@@ -312,8 +338,8 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     mocks.putCover.mockResolvedValue(undefined);
     mocks.downloadCover.mockImplementation(
       (url: string, options: { signal?: AbortSignal }) => {
-        if (url.includes("/1.jpg")) return Promise.resolve(Buffer.from("one"));
-        return new Promise<Buffer>((_resolve, reject) => {
+        if (url.includes("/1.jpg")) return Promise.resolve(coverResult("one", 640, 400));
+        return new Promise<ReturnType<typeof coverResult>>((_resolve, reject) => {
           const signal = options.signal;
           if (signal?.aborted) {
             reject(new Error("aborted"));
@@ -349,6 +375,8 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
       coverStatus: "ready",
       coverKey: coverKeyFor(source.id, "https://img.example/1.jpg"),
       coverAttempts: 0,
+      coverWidth: 640,
+      coverHeight: 400,
     });
     const e2AfterFail = await prisma.inspirationEntry.findFirstOrThrow({
       where: { sourceId: source.id, externalId: "e2" },
@@ -356,7 +384,7 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     expect(e2AfterFail).toMatchObject({ coverStatus: "pending", coverKey: null, coverAttempts: 0 });
 
     mocks.downloadCover.mockReset();
-    mocks.downloadCover.mockResolvedValue(Buffer.from("two"));
+    mocks.downloadCover.mockResolvedValue(coverResult("two", 512, 512));
     const run2Id = await runOnce(source.id, "manual");
     const run2 = await prisma.inspirationSyncRun.findUniqueOrThrow({ where: { id: run2Id } });
     expect(run2.status).toBe("success");
@@ -367,6 +395,8 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
       coverStatus: "ready",
       coverKey: coverKeyFor(source.id, "https://img.example/2.jpg"),
       coverAttempts: 0,
+      coverWidth: 512,
+      coverHeight: 512,
     });
   });
 
@@ -382,7 +412,7 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
         makeEntry({ externalId: "e2", originalImageUrl: sharedUrl }),
       ]),
     );
-    mocks.downloadCover.mockResolvedValue(Buffer.from("webp"));
+    mocks.downloadCover.mockResolvedValue(coverResult("webp"));
     mocks.putCover.mockResolvedValue(undefined);
     await runOnce(source.id);
 
@@ -399,11 +429,11 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     const e1Row = await prisma.inspirationEntry.findFirstOrThrow({
       where: { sourceId: source.id, externalId: "e1" },
     });
-    expect(e1Row).toMatchObject({ coverStatus: "none", coverKey: null });
+    expect(e1Row).toMatchObject({ coverStatus: "none", coverKey: null, coverWidth: null, coverHeight: null });
 
     // e2 换图并成功：旧共享 key 已无引用，删除旧对象
     mocks.backend.delete.mockClear();
-    mocks.downloadCover.mockResolvedValue(Buffer.from("next-webp"));
+    mocks.downloadCover.mockResolvedValue(coverResult("next-webp", 480, 640));
     mocks.runAdapter.mockResolvedValue(
       adapterResult([
         makeEntry({ externalId: "e1", originalImageUrl: null }),
@@ -414,7 +444,7 @@ describe.skipIf(!databaseTestsEnabled)("灵感同步执行（真实库）", () =
     const e2Row = await prisma.inspirationEntry.findFirstOrThrow({
       where: { sourceId: source.id, externalId: "e2" },
     });
-    expect(e2Row).toMatchObject({ coverStatus: "ready", coverKey: nextKey });
+    expect(e2Row).toMatchObject({ coverStatus: "ready", coverKey: nextKey, coverWidth: 480, coverHeight: 640 });
     expect(mocks.backend.delete).toHaveBeenCalledTimes(1);
     expect(mocks.backend.delete).toHaveBeenCalledWith(sharedKey);
   });
@@ -713,7 +743,7 @@ describe.skipIf(!databaseTestsEnabled)("调度认领、滞留收口、运行保�
 
     await prisma.inspirationEntry.createMany({
       data: [
-        { ...baseEntry, id: "ent_ready", externalId: "r", coverStatus: "ready", coverKey: readyKey },
+        { ...baseEntry, id: "ent_ready", externalId: "r", coverStatus: "ready", coverKey: readyKey, coverWidth: 640, coverHeight: 480 },
         {
           ...baseEntry,
           id: "ent_missing",
@@ -721,6 +751,8 @@ describe.skipIf(!databaseTestsEnabled)("调度认领、滞留收口、运行保�
           coverStatus: "ready",
           coverKey: missingKey,
           coverAttempts: 1,
+          coverWidth: 640,
+          coverHeight: 480,
         },
       ],
     });
@@ -745,8 +777,14 @@ describe.skipIf(!databaseTestsEnabled)("调度认领、滞留收口、运行保�
     expect(mocks.backend.delete).not.toHaveBeenCalledWith(userKey);
 
     const readyRow = await prisma.inspirationEntry.findUniqueOrThrow({ where: { id: "ent_ready" } });
-    expect(readyRow).toMatchObject({ coverStatus: "ready", coverKey: readyKey });
+    expect(readyRow).toMatchObject({ coverStatus: "ready", coverKey: readyKey, coverWidth: 640, coverHeight: 480 });
     const missingRow = await prisma.inspirationEntry.findUniqueOrThrow({ where: { id: "ent_missing" } });
-    expect(missingRow).toMatchObject({ coverStatus: "failed", coverKey: null, coverAttempts: 1 });
+    expect(missingRow).toMatchObject({
+      coverStatus: "failed",
+      coverKey: null,
+      coverAttempts: 1,
+      coverWidth: null,
+      coverHeight: null,
+    });
   });
 });

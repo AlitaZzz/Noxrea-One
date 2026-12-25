@@ -90,9 +90,11 @@ function buildWhereSql(filter: InspirationFilter, exclude: FacetDimension | null
   return andSql(conditions);
 }
 
-function publicCoverUrl(entry: { id: string; coverKey: string | null; coverStatus: string }): string | null {
-  if (entry.coverStatus !== "ready" || !entry.coverKey) return null;
-  return inspirationCoverUrl(entry.id, coverKeyVersion(entry.coverKey));
+function hasReadyCover(entry: {
+  coverKey: string | null;
+  coverStatus: string;
+}): entry is { coverKey: string; coverStatus: string } {
+  return entry.coverStatus === "ready" && entry.coverKey !== null && entry.coverKey !== "";
 }
 
 interface PublicEntryRow {
@@ -112,9 +114,12 @@ interface PublicEntryRow {
   firstSeenAt: Date;
   coverKey: string | null;
   coverStatus: string;
+  coverWidth: number | null;
+  coverHeight: number | null;
 }
 
 function toPublicEntry(row: PublicEntryRow): InspirationPublicEntry {
+  const readyCover = hasReadyCover(row);
   return {
     id: row.id,
     mode: isInspirationMode(row.mode) ? row.mode : "image",
@@ -130,7 +135,9 @@ function toPublicEntry(row: PublicEntryRow): InspirationPublicEntry {
     sourceUrl: row.sourceUrl,
     publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
     firstSeenAt: row.firstSeenAt.toISOString(),
-    coverUrl: publicCoverUrl(row),
+    coverUrl: readyCover ? inspirationCoverUrl(row.id, coverKeyVersion(row.coverKey)) : null,
+    coverWidth: readyCover ? row.coverWidth : null,
+    coverHeight: readyCover ? row.coverHeight : null,
   };
 }
 
@@ -151,6 +158,8 @@ const PUBLIC_ENTRY_SELECT = {
   firstSeenAt: true,
   coverKey: true,
   coverStatus: true,
+  coverWidth: true,
+  coverHeight: true,
 } as const;
 
 async function querySourceFacets(filter: InspirationFilter): Promise<InspirationSourceFacet[]> {
