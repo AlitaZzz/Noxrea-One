@@ -40,10 +40,23 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
 import { fetchInspirationEntries } from "../api";
+import {
+  coverRatioOf,
+  distributeMasonry,
+  INSPIRATION_COLUMN_MAX_WIDTH,
+  masonryColumnCount,
+  masonryColumnWidth,
+  type MasonryLayoutEntry,
+  type MasonrySlot,
+  skeletonRatioAt,
+} from "./inspiration-masonry";
 import { InspirationCard } from "./InspirationCard";
 import { InspirationDetailDialog } from "./InspirationDetailDialog";
 
-const GRID_CLASS =
+type MasonryCell = { kind: "entry"; entry: InspirationPublicEntry } | { kind: "skeleton" };
+
+/** 初始 / 筛选切换骨架的响应式网格：不依赖客户端测量，SSR 首屏列数即与最终布局一致 */
+const INITIAL_SKELETON_GRID_CLASS =
   "grid grid-cols-1 min-[900px]:grid-cols-2 min-[1200px]:grid-cols-3 min-[1560px]:grid-cols-4 min-[2064px]:grid-cols-5 justify-items-center gap-4 mx-auto max-w-[2064px]";
 const ALL_MODE_VALUE = "all";
 const ALL_CATEGORY_VALUE = "all";
@@ -325,17 +338,24 @@ function EmptyBlock({ title, description, action }: EmptyBlockProps) {
   );
 }
 
-function CardSkeleton() {
+function CardSkeleton({ ratio, className }: { ratio: number; className?: string }) {
   return (
-    <div
-      className="flex h-[290px] w-full max-w-[400px] flex-col overflow-hidden rounded-xl border border-transparent bg-card"
-      aria-hidden="true"
-    >
-      <Skeleton className="h-[246px] w-full shrink-0 rounded-none" />
-      <div className="flex h-[44px] shrink-0 items-center gap-2 px-3">
-        <Skeleton className="h-3.5 flex-1" />
-        <Skeleton className="h-3 w-12" />
-      </div>
+    <div aria-hidden="true" className={cn("w-full", className)}>
+      <Skeleton className="w-full rounded-xl" style={{ aspectRatio: ratio }} />
+    </div>
+  );
+}
+
+function InitialSkeletonGrid() {
+  return (
+    <div className={INITIAL_SKELETON_GRID_CLASS}>
+      {Array.from({ length: INITIAL_SKELETON_COUNT }, (_, index) => (
+        <CardSkeleton
+          key={`initial-skeleton-${index}`}
+          ratio={skeletonRatioAt(index)}
+          className="max-w-[400px]"
+        />
+      ))}
     </div>
   );
 }
@@ -350,6 +370,45 @@ export default function InspirationHallPage() {
   const [selectedMode, setSelectedMode] = useState<InspirationMode | null>(null);
   const [detailEntry, setDetailEntry] = useState<InspirationPublicEntry | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [masonry, setMasonry] = useState(() => ({
+    columnCount: 1,
+    columnWidth: INSPIRATION_COLUMN_MAX_WIDTH,
+  }));
+
+  // 列数按视口断点、列宽按内容容器实测宽度；无布局宽度（如测试环境）退化为单列 400px
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    const measure = () => {
+      const containerWidth = content.clientWidth;
+      const next =
+        containerWidth > 0
+          ? (() => {
+              const columnCount = masonryColumnCount(window.innerWidth);
+              return {
+                columnCount,
+                columnWidth: masonryColumnWidth(containerWidth, columnCount),
+              };
+            })()
+          : { columnCount: 1, columnWidth: INSPIRATION_COLUMN_MAX_WIDTH };
+      setMasonry((previous) =>
+        previous.columnCount === next.columnCount &&
+        Math.abs(previous.columnWidth - next.columnWidth) < 0.5
+          ? previous
+          : next,
+      );
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(content);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   // 搜索防抖 300ms，trim 后最多 100 字符
   useEffect(() => {
@@ -417,10 +476,32 @@ export default function InspirationHallPage() {
     0,
   );
 
+  const masonryColumns = useMemo(() => {
+    const entries: MasonryLayoutEntry<MasonryCell>[] = items.map((entry) => ({
+      key: entry.id,
+      ratio: coverRatioOf(entry),
+      item: { kind: "entry", entry },
+    }));
+    if (query.isFetchingNextPage) {
+      for (let index = 0; index < NEXT_PAGE_SKELETON_COUNT; index += 1) {
+        entries.push({
+          key: `next-skeleton-${index}`,
+          ratio: skeletonRatioAt(index),
+          item: { kind: "skeleton" },
+        });
+      }
+    }
+    return distributeMasonry(entries, masonry.columnCount, masonry.columnWidth);
+  }, [items, query.isFetchingNextPage, masonry.columnCount, masonry.columnWidth]);
+
   const hasFilters =
     search !== "" || selectedCategory !== null || selectedMode !== null;
   const showFilters =
-    hasFilters || hasEnabledSources || categoryNames.length > 0 || modeFacetTotal > 0;
+    query.isPending ||
+    hasFilters ||
+    hasEnabledSources ||
+    categoryNames.length > 0 ||
+    modeFacetTotal > 0;
 
   const resetFilters = () => {
     setSearchInput("");
@@ -477,15 +558,35 @@ export default function InspirationHallPage() {
     return () => observer.disconnect();
   }, [canLoadMore, fetchNextPage]);
 
+  const renderMasonry = (
+    columns: MasonrySlot<MasonryCell>[][],
+    options: { className?: string; busy?: boolean } = {},
+  ) => (
+    <div
+      className={cn("mx-auto grid w-full max-w-[2064px] items-start gap-4", options.className)}
+      style={{
+        gridTemplateColumns: `repeat(${masonry.columnCount}, minmax(0, ${INSPIRATION_COLUMN_MAX_WIDTH}px))`,
+        justifyContent: "center",
+      }}
+      aria-busy={options.busy || undefined}
+    >
+      {columns.map((column, columnIndex) => (
+        <div key={columnIndex} className="flex min-w-0 flex-col gap-4">
+          {column.map((slot) =>
+            slot.item.kind === "skeleton" ? (
+              <CardSkeleton key={slot.key} ratio={slot.ratio} />
+            ) : (
+              <InspirationCard key={slot.key} entry={slot.item.entry} onOpen={setDetailEntry} />
+            ),
+          )}
+        </div>
+      ))}
+    </div>
+  );
+
   const renderContent = () => {
     if (query.isPending || query.isPlaceholderData) {
-      return (
-        <div className={GRID_CLASS}>
-          {Array.from({ length: INITIAL_SKELETON_COUNT }).map((_, index) => (
-            <CardSkeleton key={index} />
-          ))}
-        </div>
-      );
+      return <InitialSkeletonGrid />;
     }
 
     if (query.isError && !pages) {
@@ -547,19 +648,10 @@ export default function InspirationHallPage() {
 
     return (
       <>
-        <div
-          className={cn(GRID_CLASS, query.isFetching && !query.isFetchingNextPage && "opacity-60")}
-          aria-busy={query.isFetchingNextPage || undefined}
-        >
-          {items.map((entry) => (
-            <InspirationCard key={entry.id} entry={entry} onOpen={setDetailEntry} />
-          ))}
-          {query.isFetchingNextPage
-            ? Array.from({ length: NEXT_PAGE_SKELETON_COUNT }).map((_, index) => (
-                <CardSkeleton key={`skeleton-${index}`} />
-              ))
-            : null}
-        </div>
+        {renderMasonry(masonryColumns, {
+          className: cn(query.isFetching && !query.isFetchingNextPage && "opacity-60"),
+          busy: query.isFetchingNextPage,
+        })}
 
         <div ref={loadMoreRef} className="h-4" aria-hidden="true" />
 
@@ -666,7 +758,7 @@ export default function InspirationHallPage() {
           </div>
         ) : null}
 
-        <div className="mt-6">{renderContent()}</div>
+        <div ref={contentRef} className="mt-6">{renderContent()}</div>
       </div>
 
       <InspirationDetailDialog entry={detailEntry} onClose={() => setDetailEntry(null)} />

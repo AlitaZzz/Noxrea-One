@@ -93,6 +93,8 @@ function makeEntry(overrides: Partial<InspirationPublicEntry> = {}): Inspiration
     publishedAt: "2026-12-01T00:00:00.000Z",
     firstSeenAt: "2026-12-02T00:00:00.000Z",
     coverUrl: "/api/inspirations/covers/ent_1?v=abc123",
+    coverWidth: 640,
+    coverHeight: 360,
     ...overrides,
   };
 }
@@ -135,7 +137,7 @@ beforeEach(() => {
 });
 
 describe("灵感大厅列表与卡片", () => {
-  it("展示大标题与大封面轻量卡片，仅来源角标与标题/分类；不提前请求详情；封面失败显示占位且不回退上游", async () => {
+  it("展示纯封面卡片与左上角标题角标，不显示来源/分类/描述/署名/标签；不提前请求详情；封面失败显示占位且不回退上游", async () => {
     renderPage();
 
     expect(await screen.findByRole("heading", { name: "灵感大厅", level: 1 })).toBeInTheDocument();
@@ -147,18 +149,21 @@ describe("灵感大厅列表与卡片", () => {
     );
 
     const card = await screen.findByRole("button", { name: "查看灵感详情：测试灵感标题" });
-    expect(within(card).getByText("来源一")).toBeInTheDocument();
-    expect(within(card).getByText("分类A")).toBeInTheDocument();
+    const titleBadge = within(card).getByText("测试灵感标题");
+    expect(titleBadge).toHaveClass("absolute", "bg-black/60", "text-white", "truncate");
+    expect(within(card).queryByText("来源一")).toBeNull();
+    expect(within(card).queryByText("分类A")).toBeNull();
     expect(within(card).queryByText("灵感描述摘要")).toBeNull();
     expect(within(card).queryByText("作者甲")).toBeNull();
     expect(within(card).queryByText("#t1")).toBeNull();
+    expect(card.querySelector(".h-\\[44px\\]")).toBeNull();
     const img = card.querySelector("img");
     expect(img).not.toBeNull();
     expect(img).toHaveAttribute("src", "/api/inspirations/covers/ent_1?v=abc123");
     fireEvent.error(img!);
     expect(within(card).getByText("封面不可用")).toBeInTheDocument();
     expect(card.querySelector("img")).toBeNull();
-    expect(within(card).getByText("来源一")).toBeInTheDocument();
+    expect(within(card).getByText("测试灵感标题")).toBeInTheDocument();
   });
 
   it("不自行设置内容容器宽度与内边距，由 StudioSidebar 壳统一提供；副标题为前台文案", () => {
@@ -178,6 +183,148 @@ describe("灵感大厅列表与卡片", () => {
     const card = await screen.findByRole("button", { name: "查看灵感详情：测试灵感标题" });
     expect(card.querySelector("img")).toBeNull();
     expect(within(card).queryByText("封面不可用")).toBeNull();
+  });
+});
+
+describe("瀑布流卡片与骨架", () => {
+  it("视频条目封面右上角显示播放标识，图片条目无此标识", async () => {
+    mocks.fetchEntries.mockResolvedValue(
+      makeResponse({
+        items: [
+          makeEntry({ id: "ent_video", mode: "video", title: "视频灵感" }),
+          makeEntry({ id: "ent_image", mode: "image", title: "图片灵感" }),
+        ],
+      }),
+    );
+    renderPage();
+    const videoCard = await screen.findByRole("button", { name: "查看灵感详情：视频灵感" });
+    const imageCard = screen.getByRole("button", { name: "查看灵感详情：图片灵感" });
+    const videoIndicator = videoCard.querySelector("span.absolute.right-2\\.5");
+    expect(videoIndicator).not.toBeNull();
+    expect(videoIndicator).toHaveClass("top-2.5", "right-2.5", "bg-black/60", "text-white");
+    expect(videoIndicator).toHaveAttribute("aria-hidden", "true");
+    expect(videoIndicator?.querySelector("svg")).not.toBeNull();
+    expect(videoCard.querySelector("img")).not.toBeNull();
+    expect(within(videoCard).getByText("视频灵感")).toHaveClass("max-w-[calc(100%-56px)]");
+    expect(within(imageCard).getByText("图片灵感")).toHaveClass("max-w-[calc(100%-20px)]");
+    expect(imageCard.querySelector("span.absolute.right-2\\.5")).toBeNull();
+    expect(imageCard.querySelector("svg")).toBeNull();
+  });
+
+  it("封面按真实比例完整展示（不裁剪）；无封面 / 宽高缺失 / 加载失败按 4:3 占位", async () => {
+    mocks.fetchEntries.mockResolvedValue(
+      makeResponse({
+        items: [
+          makeEntry({ id: "ent_wide", title: "超宽图", coverWidth: 1600, coverHeight: 600 }),
+          makeEntry({ id: "ent_tall", title: "9:16 竖图", coverWidth: 360, coverHeight: 640 }),
+          makeEntry({ id: "ent_plain", title: "缺比例", coverWidth: null, coverHeight: null }),
+          makeEntry({ id: "ent_noimg", title: "无封面", coverUrl: null }),
+        ],
+      }),
+    );
+    renderPage();
+    await screen.findByRole("button", { name: "查看灵感详情：超宽图" });
+    const coverOf = (title: string) =>
+      screen.getByRole("button", { name: `查看灵感详情：${title}` }).firstElementChild as HTMLElement;
+
+    expect(coverOf("超宽图").style.aspectRatio).toBe(String(1600 / 600));
+    expect(coverOf("9:16 竖图").style.aspectRatio).toBe(String(360 / 640));
+    expect(coverOf("缺比例").style.aspectRatio).toBe(String(4 / 3));
+    expect(coverOf("无封面").style.aspectRatio).toBe(String(4 / 3));
+    expect(coverOf("超宽图")).not.toHaveClass("h-[246px]");
+    expect(screen.getByRole("button", { name: "查看灵感详情：超宽图" })).not.toHaveClass(
+      "h-[290px]",
+    );
+
+    // 封面加载失败后回落 4:3 占位
+    const wideImg = coverOf("超宽图").querySelector("img")!;
+    fireEvent.error(wideImg);
+    expect(coverOf("超宽图").style.aspectRatio).toBe(String(4 / 3));
+    expect(within(coverOf("超宽图") as HTMLElement).getByText("封面不可用")).toBeInTheDocument();
+  });
+
+  it("首次加载展示 8 张不等高纯封面骨架卡，采用响应式 CSS 网格（SSR 首屏列数即与最终一致）且筛选带立即可见", () => {
+    mocks.fetchEntries.mockImplementation(() => new Promise<InspirationEntriesResponse>(() => {}));
+    const { container } = renderPage();
+    const skeletons = document.querySelectorAll('[aria-hidden="true"] .animate-pulse');
+    expect(skeletons.length).toBeGreaterThan(0);
+    const skeletonCovers = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-slot="skeleton"]'),
+    ).filter((element) => element.style.aspectRatio !== "");
+    expect(skeletonCovers).toHaveLength(8);
+    const ratios = new Set(skeletonCovers.map((element) => element.style.aspectRatio));
+    expect(ratios.size).toBe(4);
+    // 不依赖客户端测量：SSR HTML 即包含按视口断点分列的网格
+    const grid = skeletonCovers[0].closest(".grid");
+    expect(grid).toHaveClass(
+      "grid-cols-1",
+      "min-[900px]:grid-cols-2",
+      "min-[1200px]:grid-cols-3",
+      "min-[1560px]:grid-cols-4",
+      "min-[2064px]:grid-cols-5",
+      "justify-items-center",
+      "gap-4",
+      "mx-auto",
+      "max-w-[2064px]",
+    );
+    expect(skeletonCovers[0].parentElement).toHaveClass("w-full", "max-w-[400px]");
+    // 数据未返回时工具条即渲染，不等待加载完成
+    expect(screen.getByRole("radiogroup", { name: "按类型筛选" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "按分类筛选" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "搜索灵感" })).toBeInTheDocument();
+  });
+
+  it("按视口断点分列并按最矮列分配条目", async () => {
+    const originalInnerWidth = window.innerWidth;
+    const originalDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1300 });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => 1200,
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    try {
+      mocks.fetchEntries.mockResolvedValue(
+        makeResponse({
+          items: [
+            makeEntry({ id: "ent_a", title: "综合 A", coverWidth: 640, coverHeight: 360 }),
+            makeEntry({ id: "ent_b", title: "竖图 B", coverWidth: 360, coverHeight: 640 }),
+            makeEntry({ id: "ent_c", title: "方图 C", coverWidth: 640, coverHeight: 640 }),
+            makeEntry({ id: "ent_d", title: "综合 D", coverWidth: 640, coverHeight: 360 }),
+          ],
+        }),
+      );
+      renderPage();
+      await screen.findByText("综合 A");
+
+      const grid = document.querySelector<HTMLElement>(".mx-auto.grid");
+      expect(grid).not.toBeNull();
+      expect(grid!.style.gridTemplateColumns).toBe("repeat(3, minmax(0, 400px))");
+      expect(grid!.style.justifyContent).toBe("center");
+      expect(grid!.children).toHaveLength(3);
+      expect(within(grid!.children[0] as HTMLElement).getByText("综合 A")).toBeInTheDocument();
+      expect(within(grid!.children[0] as HTMLElement).getByText("综合 D")).toBeInTheDocument();
+      expect(within(grid!.children[1] as HTMLElement).getByText("竖图 B")).toBeInTheDocument();
+      expect(within(grid!.children[2] as HTMLElement).getByText("方图 C")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: originalInnerWidth,
+      });
+      if (originalDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", originalDescriptor);
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: unknown }).clientWidth;
+      }
+    }
   });
 });
 

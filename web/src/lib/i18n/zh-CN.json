@@ -4348,9 +4348,7 @@
     "listEnd": "已经到底了",
     "card": {
       "viewDetail": "查看灵感详情：{{title}}",
-      "coverPlaceholder": "封面不可用",
-      "publishedAt": "{{time}}",
-      "source": "来源：{{name}}"
+      "coverPlaceholder": "封面不可用"
     },
     "detail": {
       "title": "灵感详情",

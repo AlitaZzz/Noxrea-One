@@ -4348,9 +4348,7 @@
     "listEnd": "You've reached the end",
     "card": {
       "viewDetail": "View inspiration: {{title}}",
-      "coverPlaceholder": "Cover unavailable",
-      "publishedAt": "{{time}}",
-      "source": "Source: {{name}}"
+      "coverPlaceholder": "Cover unavailable"
     },
     "detail": {
       "title": "Inspiration details",
