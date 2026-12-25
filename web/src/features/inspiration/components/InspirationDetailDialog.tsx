@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   CopyOutlined,
+  InfoCircleOutlined,
   LinkOutlined,
   PictureOutlined,
   ReloadOutlined,
@@ -23,6 +24,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { formatDateYmd } from "@/lib/utils/format";
@@ -43,11 +45,13 @@ interface InspirationDetailDialogProps {
   onClose: () => void;
 }
 
-function MetaItem({ label, children }: { label: string; children: ReactNode }) {
+function MoreInfoItem({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 gap-1.5">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 break-words text-foreground">{children}</span>
+    <div className="space-y-1">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+        {children}
+      </div>
     </div>
   );
 }
@@ -77,6 +81,11 @@ function InspirationDetailContent({
   const dateText = dateMs === null ? "" : formatDateYmd(dateMs);
   const safeSourceUrl = isSafeInspirationSourceUrl(entry.sourceUrl) ? entry.sourceUrl : null;
   const showCover = entry.coverUrl !== null && !failedCover;
+  const hasMoreInfo =
+    Boolean(entry.description) ||
+    entry.tags.length > 0 ||
+    Boolean(entry.credit) ||
+    Boolean(entry.license);
 
   const handleCopy = async () => {
     if (!prompt) return;
@@ -96,142 +105,163 @@ function InspirationDetailContent({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="flex max-h-[min(90dvh,880px)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[820px]">
-        <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="p-4 pb-3 sm:px-5 sm:pt-5">
-            <div className="flex flex-wrap items-center gap-1.5 pr-10 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                <ModeIcon className="size-3" />
-                {t(`inspirations.modes.${entry.mode}`)}
-              </span>
-              <span className="truncate">{entry.sourceName}</span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate">{entry.category}</span>
-            </div>
-            <DialogTitle className="mt-2 text-base leading-snug font-semibold break-words sm:text-lg">
-              {entry.title}
-            </DialogTitle>
-            <DialogDescription className="sr-only">
-              {String(t("inspirations.detail.title", { title: entry.title }))}
-            </DialogDescription>
-
-            {entry.tags.length > 0 ? (
-              <div className="mt-2.5 flex flex-wrap gap-1">
-                {entry.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-                  >
-                    #{tag}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-
-            <div className="mt-3 grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
-              <MetaItem label={String(t("inspirations.detail.source"))}>{entry.sourceName}</MetaItem>
-              <MetaItem label={String(t("inspirations.detail.category"))}>{entry.category}</MetaItem>
-              {entry.credit ? (
-                <MetaItem label={String(t("inspirations.detail.credit"))}>{entry.credit}</MetaItem>
-              ) : null}
-              {entry.license ? (
-                <MetaItem label={String(t("inspirations.detail.license"))}>{entry.license}</MetaItem>
-              ) : null}
-              {dateText ? (
-                <MetaItem label={String(t("inspirations.detail.publishedAt"))}>
-                  <span className="tabular-nums">{dateText}</span>
-                </MetaItem>
-              ) : null}
-            </div>
-          </div>
-
-          {entry.coverUrl ? (
-            <div className="px-4 sm:px-5">
-              {showCover ? (
-                <div className="overflow-hidden rounded-lg border bg-muted">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- 仅使用自有封面接口流，不经 Next 图片优化 */}
-                  <img
-                    src={entry.coverUrl}
-                    alt=""
-                    className="block max-h-[360px] w-full object-contain"
-                    decoding="async"
-                    onError={() => setFailedCover(true)}
-                  />
-                </div>
+      <DialogContent className="flex h-[min(90dvh,880px)] max-h-[min(90dvh,880px)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[1280px]">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          {/* 左栏：媒体舞台 */}
+          <div className="flex min-h-0 w-full shrink-0 items-center justify-center bg-muted/20 p-4 md:min-w-0 md:flex-1 md:p-6">
+            {entry.coverUrl ? (
+              showCover ? (
+                /* eslint-disable-next-line @next/next/no-img-element -- 仅使用自有封面接口流，不经 Next 图片优化 */
+                <img
+                  src={entry.coverUrl}
+                  alt=""
+                  className="block max-h-[calc(46dvh-2rem)] w-full object-contain md:max-h-full md:max-w-full md:w-auto"
+                  decoding="async"
+                  onError={() => setFailedCover(true)}
+                />
               ) : (
                 <div className="flex aspect-video w-full flex-col items-center justify-center gap-1.5 rounded-lg border bg-muted/60 text-muted-foreground">
                   <PictureOutlined className="size-7 opacity-60" />
                   <span className="text-xs">{t("inspirations.card.coverPlaceholder")}</span>
                 </div>
-              )}
+              )
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-1.5 text-muted-foreground">
+                <ModeIcon className="size-10 opacity-60" />
+                <span className="text-xs">{t(`inspirations.modes.${entry.mode}`)}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 右栏：信息面板（固定头部 + 固定提示词标题行 + 正文独立滚动） */}
+          <div className="flex min-h-0 w-full flex-1 flex-col border-t md:w-[440px] md:flex-none md:shrink-0 md:border-t-0 md:border-l">
+            <div className="shrink-0 px-5 pt-5 pb-3 pr-12">
+              <DialogTitle className="text-base leading-snug font-semibold break-words">
+                {entry.title}
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                {String(t("inspirations.detail.title", { title: entry.title }))}
+              </DialogDescription>
+              <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <ModeIcon className="size-3.5 shrink-0" />
+                <span className="truncate">{entry.sourceName}</span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{entry.category}</span>
+                {dateText ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0 tabular-nums">{dateText}</span>
+                  </>
+                ) : null}
+                {hasMoreInfo ? (
+                  <div className="ml-auto shrink-0">
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button type="button" variant="ghost" size="xs">
+                          <InfoCircleOutlined />
+                          {t("inspirations.detail.more")}
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent
+                        align="end"
+                        className="scrollbar-ui max-h-[min(60dvh,480px)] w-[320px] max-w-[calc(100vw-2rem)] space-y-3 overflow-y-auto overscroll-contain"
+                      >
+                        <div className="text-sm font-medium">
+                          {t("inspirations.detail.moreInfo")}
+                        </div>
+                        {entry.description ? (
+                          <MoreInfoItem label={String(t("inspirations.detail.description"))}>
+                            {entry.description}
+                          </MoreInfoItem>
+                        ) : null}
+                        {entry.tags.length > 0 ? (
+                          <MoreInfoItem label={String(t("inspirations.detail.tags"))}>
+                            <span className="flex flex-wrap gap-1 whitespace-normal">
+                              {entry.tags.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="max-w-full rounded-full bg-muted px-2 py-0.5 text-[11px] break-words text-muted-foreground"
+                                >
+                                  #{tag}
+                                </span>
+                              ))}
+                            </span>
+                          </MoreInfoItem>
+                        ) : null}
+                        {entry.credit ? (
+                          <MoreInfoItem label={String(t("inspirations.detail.credit"))}>
+                            {entry.credit}
+                          </MoreInfoItem>
+                        ) : null}
+                        {entry.license ? (
+                          <MoreInfoItem label={String(t("inspirations.detail.license"))}>
+                            {entry.license}
+                          </MoreInfoItem>
+                        ) : null}
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                ) : null}
+              </div>
             </div>
-          ) : null}
 
-          <div className="space-y-4 p-4 sm:px-5 sm:pb-5">
-            {entry.description ? (
-              <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
-                {entry.description}
-              </p>
-            ) : null}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t px-5 py-3">
+              <h3 className="text-sm font-medium text-foreground">
+                {t("inspirations.detail.promptTitle")}
+              </h3>
+              <div className="flex items-center gap-1">
+                {safeSourceUrl ? (
+                  <Button variant="ghost" size="xs" asChild>
+                    <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer">
+                      <LinkOutlined />
+                      {t("inspirations.detail.viewOriginal")}
+                    </a>
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={detailQuery.isPending || !prompt}
+                  onClick={() => void handleCopy()}
+                >
+                  <CopyOutlined />
+                  {t("inspirations.detail.copyPrompt")}
+                </Button>
+              </div>
+            </div>
 
-            <section className="overflow-hidden rounded-lg border bg-muted/20">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5">
-                <h3 className="text-sm font-medium text-foreground">
-                  {t("inspirations.detail.promptTitle")}
-                </h3>
-                <div className="flex items-center gap-1">
-                  {safeSourceUrl ? (
-                    <Button variant="ghost" size="xs" asChild>
-                      <a href={safeSourceUrl} target="_blank" rel="noopener noreferrer">
-                        <LinkOutlined />
-                        {t("inspirations.detail.viewOriginal")}
-                      </a>
-                    </Button>
-                  ) : null}
+            <div className="scrollbar-ui min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+              {detailQuery.isPending ? (
+                <div className="space-y-2" aria-busy="true">
+                  <span className="sr-only">{t("inspirations.detail.loading")}</span>
+                  <Skeleton className="h-3.5 w-full" />
+                  <Skeleton className="h-3.5 w-11/12" />
+                  <Skeleton className="h-3.5 w-3/4" />
+                </div>
+              ) : detailQuery.isError ? (
+                <div className="flex flex-col items-start gap-2 text-xs">
+                  <p className="text-destructive">{errorDescription}</p>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     size="xs"
-                    disabled={detailQuery.isPending || !prompt}
-                    onClick={() => void handleCopy()}
+                    onClick={() => void detailQuery.refetch()}
                   >
-                    <CopyOutlined />
-                    {t("inspirations.detail.copyPrompt")}
+                    <ReloadOutlined />
+                    {t("inspirations.detail.retry")}
                   </Button>
                 </div>
-              </div>
-              <div className="px-3.5 py-3">
-                {detailQuery.isPending ? (
-                  <div className="space-y-2" aria-busy="true">
-                    <span className="sr-only">{t("inspirations.detail.loading")}</span>
-                    <Skeleton className="h-3.5 w-full" />
-                    <Skeleton className="h-3.5 w-11/12" />
-                    <Skeleton className="h-3.5 w-3/4" />
-                  </div>
-                ) : detailQuery.isError ? (
-                  <div className="flex flex-col items-start gap-2 text-xs">
-                    <p className="text-destructive">{errorDescription}</p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => void detailQuery.refetch()}
-                    >
-                      <ReloadOutlined />
-                      {t("inspirations.detail.retry")}
-                    </Button>
-                  </div>
-                ) : prompt ? (
-                  <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
-                    {prompt}
-                  </p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {t("inspirations.detail.promptEmpty")}
-                  </p>
-                )}
-              </div>
-            </section>
+              ) : prompt ? (
+                <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+                  {prompt}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {t("inspirations.detail.promptEmpty")}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </DialogContent>
@@ -239,7 +269,7 @@ function InspirationDetailContent({
   );
 }
 
-/** 灵感详情弹窗：按需加载 prompt，头部右上角提供「查看原帖」与「复制」。 */
+/** 灵感详情弹窗：左右两栏大面板，按需加载 prompt，提示词标题行提供「查看原帖」与「复制提示词」。 */
 export function InspirationDetailDialog({ entry, onClose }: InspirationDetailDialogProps) {
   if (!entry) return null;
   // key 保证切换条目时重置封面失败状态与详情请求

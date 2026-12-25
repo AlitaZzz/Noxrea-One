@@ -4358,15 +4358,15 @@
       "promptTitle": "提示词",
       "promptEmpty": "该灵感没有提供提示词。",
       "viewOriginal": "查看原帖",
-      "copyPrompt": "复制",
+      "copyPrompt": "复制提示词",
       "copied": "已复制提示词",
       "copyFailed": "复制失败，请手动选择提示词复制",
+      "more": "更多",
+      "moreInfo": "更多信息",
+      "description": "描述",
       "license": "许可协议",
       "credit": "署名",
-      "category": "分类",
-      "tags": "标签",
-      "source": "来源",
-      "publishedAt": "发布时间"
+      "tags": "标签"
     },
     "empty": {
       "noSourcesTitle": "暂无灵感来源",

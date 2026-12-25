@@ -329,7 +329,7 @@ describe("瀑布流卡片与骨架", () => {
 });
 
 describe("灵感详情弹窗", () => {
-  it("打开时按需加载 prompt，头部右上角提供查看原帖与复制，不出现填入创作或底部重复操作", async () => {
+  it("两栏详情按需加载 prompt，提示词标题行同行提供查看原帖与复制提示词，不出现填入创作或重复按钮", async () => {
     const entry = makeEntry();
     let resolveDetail!: (value: InspirationPublicEntryDetail) => void;
     mocks.fetchDetail.mockReturnValue(
@@ -343,10 +343,14 @@ describe("灵感详情弹窗", () => {
     const dialog = await screen.findByRole("dialog");
     expect(mocks.fetchDetail).toHaveBeenCalledWith("ent_1", expect.any(AbortSignal));
     expect(within(dialog).getByText("正在加载提示词…")).toBeInTheDocument();
-    expect(within(dialog).getAllByText("来源一").length).toBeGreaterThan(0);
-    expect(within(dialog).getByText("作者甲")).toBeInTheDocument();
-    expect(within(dialog).getByText("CC BY 4.0")).toBeInTheDocument();
-    const copyButton = within(dialog).getByRole("button", { name: /复制/ });
+    expect(within(dialog).getAllByText("来源一")).toHaveLength(1);
+    expect(within(dialog).getAllByText("分类A")).toHaveLength(1);
+    expect(within(dialog).getByText("2026-12-01")).toBeInTheDocument();
+    expect(within(dialog).queryByText("灵感描述摘要")).toBeNull();
+    expect(within(dialog).queryByText("作者甲")).toBeNull();
+    expect(within(dialog).queryByText("CC BY 4.0")).toBeNull();
+    expect(within(dialog).queryByText("#t1")).toBeNull();
+    const copyButton = within(dialog).getByRole("button", { name: "复制提示词" });
     expect(copyButton).toBeDisabled();
 
     resolveDetail({ ...entry, prompt: "第一行提示词\n第二行提示词" });
@@ -357,6 +361,7 @@ describe("灵感详情弹窗", () => {
     expect(originalLink).toHaveAttribute("href", "https://origin.example/posts/1");
     expect(originalLink).toHaveAttribute("target", "_blank");
     expect(originalLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(originalLink.parentElement).toBe(copyButton.parentElement);
     expect(within(dialog).queryByText(/填入创作/)).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "填入创作" })).toBeNull();
     expect(within(dialog).getAllByRole("button", { name: /复制/ })).toHaveLength(1);
@@ -377,6 +382,57 @@ describe("灵感详情弹窗", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("「更多」Popover 按需展示描述、标签、署名与许可，四项全空时不渲染触发按钮", async () => {
+    const entry = makeEntry();
+    mocks.fetchEntries.mockResolvedValue(makeResponse({ items: [entry] }));
+    mocks.fetchDetail.mockResolvedValue({ ...entry, prompt: "p" });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看灵感详情：测试灵感标题" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "更多" }));
+    const moreTitle = await screen.findByText("更多信息");
+    const popover = moreTitle.parentElement!;
+    expect(within(popover).getByText("灵感描述摘要")).toBeInTheDocument();
+    for (const tag of entry.tags) {
+      expect(within(popover).getByText(`#${tag}`)).toBeInTheDocument();
+    }
+    expect(within(popover).getByText("作者甲")).toBeInTheDocument();
+    expect(within(popover).getByText("CC BY 4.0")).toBeInTheDocument();
+    expect(within(popover).queryByText("来源一")).toBeNull();
+    expect(within(popover).queryByText("分类A")).toBeNull();
+  });
+
+  it("无描述、标签、署名、许可时详情不渲染「更多」按钮", async () => {
+    const entry = makeEntry({
+      description: "",
+      tags: [],
+      credit: null,
+      license: null,
+    });
+    mocks.fetchEntries.mockResolvedValue(makeResponse({ items: [entry] }));
+    mocks.fetchDetail.mockResolvedValue({ ...entry, prompt: "p" });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看灵感详情：测试灵感标题" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("p")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "更多" })).toBeNull();
+  });
+
+  it("无封面条目详情使用无图布局，不渲染封面图片", async () => {
+    const entry = makeEntry({ mode: "text", coverUrl: null, coverWidth: null, coverHeight: null });
+    mocks.fetchEntries.mockResolvedValue(makeResponse({ items: [entry] }));
+    mocks.fetchDetail.mockResolvedValue({ ...entry, prompt: "p" });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看灵感详情：测试灵感标题" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("p")).toBeInTheDocument();
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(within(dialog).getByText("文本")).toBeInTheDocument();
+  });
+
   it("不安全原帖地址不渲染查看原帖链接", async () => {
     const entry = makeEntry({ sourceUrl: "javascript:alert(1)" });
     mocks.fetchEntries.mockResolvedValue(makeResponse({ items: [entry] }));
@@ -387,7 +443,7 @@ describe("灵感详情弹窗", () => {
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText("p")).toBeInTheDocument();
     expect(within(dialog).queryByRole("link", { name: /查看原帖/ })).toBeNull();
-    expect(within(dialog).getByRole("button", { name: /复制/ })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "复制提示词" })).toBeEnabled();
   });
 });
 

@@ -4358,15 +4358,15 @@
       "promptTitle": "Prompt",
       "promptEmpty": "This inspiration has no prompt.",
       "viewOriginal": "View original",
-      "copyPrompt": "Copy",
+      "copyPrompt": "Copy prompt",
       "copied": "Prompt copied",
       "copyFailed": "Copy failed. Select the prompt text and copy it manually.",
+      "more": "More",
+      "moreInfo": "More info",
+      "description": "Description",
       "license": "License",
       "credit": "Credit",
-      "category": "Category",
-      "tags": "Tags",
-      "source": "Source",
-      "publishedAt": "Published"
+      "tags": "Tags"
     },
     "empty": {
       "noSourcesTitle": "No inspiration sources yet",
