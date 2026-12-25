@@ -3333,8 +3333,7 @@
         "keyDuplicate": "Model {{key}} already exists in this channel",
         "capabilityLocked": "This model is referenced by public models ({{names}}) and cannot switch to an incompatible capability. Remove the references in Public models first.",
         "constantsInvalid": "Fixed upstream fields must be a JSON object with string values.",
-        "back": "Back to channel",
-        "save": "Save config"
+        "save": "Save"
       },
       "mapping": {
         "sectionTitle": "Front-end params to upstream request mapping",

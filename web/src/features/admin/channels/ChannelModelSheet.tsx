@@ -22,7 +22,6 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ArrowLeftOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -606,10 +605,9 @@ export function ChannelModelSheet({
           </TabsContent>
         </Tabs>
 
-        <SheetFooter className="mt-0 flex-row items-center justify-between gap-2 border-t px-5 py-3">
+        <SheetFooter className="mt-0 flex-row items-center justify-end gap-2 border-t px-5 py-3">
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-            <ArrowLeftOutlined className="size-3.5" />
-            {t("admin.channels.channelModelSheet.back")}
+            {t("common.cancel")}
           </Button>
           <Button type="button" loading={saving} disabled={saving} onClick={() => void handleSave()}>
             {t("admin.channels.channelModelSheet.save")}

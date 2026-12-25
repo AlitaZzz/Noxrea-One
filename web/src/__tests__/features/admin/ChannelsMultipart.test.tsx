@@ -189,7 +189,7 @@ describe("AdminChannelsPage multipart 配置", () => {
     expect(screen.getByText(/文件类参考素材映射作为 multipart 文件 Part 直传/)).toBeInTheDocument();
 
     // 模板中的文本类 array 映射在 multipart 下会本地拦截并定位到映射页
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }));
     expect(mocks.updateChannelModel).not.toHaveBeenCalled();
     expect(screen.getAllByText(/参考素材端点当前为 multipart\/form-data，参考素材只能使用文件类映射：参考图/).length).toBeGreaterThan(0);
 
@@ -198,7 +198,7 @@ describe("AdminChannelsPage multipart 配置", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "参考图 单文件字段名" }), { target: { value: "image" } });
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: BASE_MODEL });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
     expect(payload.executionConfig.requestFormats).toEqual({ "image.edits": "multipart" });
@@ -248,7 +248,7 @@ describe("AdminChannelsPage multipart 配置", () => {
 
     fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     expect(screen.getAllByText(/参考素材端点当前为 multipart\/form-data，参考素材只能使用文件类映射：参考图/).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }));
     expect(mocks.updateChannelModel).not.toHaveBeenCalled();
   });
 
@@ -264,7 +264,7 @@ describe("AdminChannelsPage multipart 配置", () => {
 
     fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     expect(screen.getAllByText(/参考素材端点当前为 JSON，不能使用文件类映射/).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }));
     expect(mocks.updateChannelModel).not.toHaveBeenCalled();
   });
 });

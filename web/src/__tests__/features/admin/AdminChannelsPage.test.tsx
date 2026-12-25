@@ -1387,7 +1387,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.change(ratioInput, { target: { value: "aspect_ratio" } });
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_VID_SEEDANCE });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     expect(mocks.updateChannelModel.mock.calls[0]![0]).toBe("cm_vid1");
@@ -1555,7 +1555,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(customRatioInput).not.toHaveAttribute("aria-invalid");
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
     expect(payload.paramSchema.fields.map((field) => field.key)).toEqual([
@@ -1636,7 +1636,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "1k 1:1" }));
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
     const ratioField = payload.paramSchema.fields.find((field) => field.key === "ratio");
@@ -1742,7 +1742,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     );
 
     fireEvent.change(byId("cm-upstream-key"), { target: { value: "doubao-seedream" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("当前渠道已存在模型 doubao-seedream")).toBeInTheDocument();
     const keyInput = byId<HTMLInputElement>("cm-upstream-key");
     expect(keyInput).toHaveAttribute("aria-invalid", "true");
@@ -1754,7 +1754,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.change(keyInput, { target: { value: "" } });
     expect(document.getElementById("cm-upstream-key-error")).toBeNull();
     expect(keyInput).not.toHaveAttribute("aria-invalid");
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("请输入上游模型 Key")).toBeInTheDocument();
     expect(keyInput).toHaveAttribute("aria-invalid", "true");
     expect(document.activeElement).toBe(keyInput);
@@ -1764,7 +1764,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "能力" })),
     );
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(
       await screen.findByText(
         "该模型被对外模型引用（GPT Image、Legacy Image），无法切换为不匹配的能力；请先在对外模型中移除引用。",
@@ -1797,7 +1797,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
 
     const constants = byId<HTMLTextAreaElement>("cm-constants");
     fireEvent.change(constants, { target: { value: "[]" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(
       await screen.findByText("固定上游字段必须是 JSON 对象（字符串值）。"),
     ).toBeInTheDocument();
@@ -1818,7 +1818,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     );
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_TXT });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     expect(mocks.updateChannelModel.mock.calls[0]![0]).toBe("cm_txt");
@@ -1871,7 +1871,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(secondsConfig).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("spinbutton", { name: "时长 最小值" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("「时长」的范围或默认值无效")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "配置 时长" })).toHaveAttribute(
       "aria-expanded",
@@ -1902,7 +1902,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     const ratioInput = screen.getByRole("textbox", { name: "画幅比例 上游字段" });
     fireEvent.change(ratioInput, { target: { value: "__proto__.polluted" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
 
     expect(await screen.findByText("「ratio」的上游字段路径无效")).toBeInTheDocument();
     const row = byId("cm-mapping-row-ratio");
@@ -1986,7 +1986,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     // gpt-image-1 模板使用像素尺寸对照，至少填写一个像素单元格才能通过保存校验
     fireEvent.click(screen.getByRole("checkbox", { name: "1k 1:1" }));
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     expect(mocks.updateChannelModel.mock.calls[0]![0]).toBe("cm_img1");
@@ -2100,7 +2100,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     fireEvent.click(screen.getByRole("checkbox", { name: "1k 1:1" }));
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
@@ -2220,7 +2220,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(byId<HTMLInputElement>("cm-upstream-key")).toHaveValue("seedance-2.0-v2");
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_VID_SEEDANCE });
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
     expect(mocks.updateChannelModel.mock.calls[0]![0]).toBe("cm_vid1");
     const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
@@ -2557,7 +2557,7 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
     expect(mocks.getChannelsSnapshot).toHaveBeenCalledTimes(2);
   });
 
-  it("从对外模型抽屉打开渠道模型配置并可返回", async () => {
+  it("从对外模型抽屉打开渠道模型配置并可取消返回", async () => {
     renderPage();
     await waitForChannelsData();
     openStep(2);
@@ -2568,8 +2568,9 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
 
     expect(await screen.findByText("模型与协议")).toBeInTheDocument();
     expect(screen.getByText(/渠道模型执行配置/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "返回渠道" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "返回渠道" }));
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByText("模型与协议")).toBeNull());
     await waitFor(() =>
       expect(activeDialog()).toHaveTextContent("对外模型与前台选项配置"),
