@@ -1,6 +1,6 @@
 # 生成任务上游响应留存与下载恢复（Generation Download Recovery）
 
-状态：已确认（2026-12-26 按用户确认的最终口径起草并定稿：后台任务详情只保留一个「下载」按钮，由浏览器直接下载上游链接；前台重试不设次数上限；上游响应记录提交返回与最终轮询返回两条 JSON，中间 pending 轮询不存；48 小时/过期不做限制。用户已确认「确认，开始实现」。）
+状态：已实现（2026-12-26 按用户确认的最终口径起草并定稿：后台任务详情只保留一个「下载」按钮，由浏览器直接下载上游链接；前台重试不设次数上限；上游响应记录提交返回与最终轮询返回两条 JSON，中间 pending 轮询不存；48 小时/过期不做限制。用户确认「确认，开始实现」并完成实现；同日用户指示「把 Spec 状态改为已实现」，实现随 `0ff25aff` 提交并推送至 `main`。）
 
 ## 目标
 
@@ -189,13 +189,13 @@
 
 ## 当前状态
 
-2026-12-26：已按用户确认的最终口径起草本 Spec；用户确认「确认，开始实现」后状态改为「已确认」，按规则 1–8 完成实现（工作区未提交，状态保持「已确认」待验收与提交）：
+2026-12-26：已按用户确认的最终口径起草本 Spec；用户确认「确认，开始实现」后按规则 1–8 完成实现；实现随 `0ff25aff feat(platform): 留存生成任务上游响应并支持下载超时重试` 提交并推送至 `main`；同日用户指示「把 Spec 状态改为已实现」，状态更新为「已实现」：
 
 - 数据与迁移：`prisma/schema.prisma` 新增 `GenerationTaskUpstreamResponse` 模型与 `GenerationTask.upstreamResponses` 关系，`generation_tasks` 新增 `upstream_result_urls`、`download_retry_pending` 两列；新增 additive 迁移 `20261225161044_add-generation-download-recovery`（含表 / 列注释），已应用开发库 `leosa`；测试库由 Vitest 全局准备自动应用迁移。
 - 服务端：新增 `server/services/platform/upstream-capture.ts`（请求 / 响应共用脱敏截断原语，`upstream-request.ts` 同步复用）与 `upstream-response.ts`（提交响应 / 最终轮询响应记录、结果链接提取、幂等 best-effort 写入与结果链接保存）；`execution.ts` / `poll.ts` 在解析响应后记录 `submit` / 终态 `poll` 响应并保存 http(s) 上游结果链接；`storage/download.ts` 改为结构化失败结果并支持共享截止时间与中止信号；`worker/download-results.ts` 使用任务级下载总预算（所有候选与重试共享）、取消监听（≤2s 轮询任务状态并中止在途请求）与失败分类（`generation.download_timeout` / `download_expired` / `download_failed`）；`worker/handler.ts` 增加 `downloadRetryPending` 仅下载分派；新增 `services/tasks/download-retry.ts` 与 `POST /api/generate/task/:id/retry-download`；`toTaskPayload` 增加 `canRetryDownload`（不返回链接原文）；`admin/tasks.ts` 详情投影 `upstreamResultUrls` 与 `upstreamResponses`；`shared/admin.ts`、错误码与中英文 i18n 同步。
 - 管理后台：`AdminTaskDetailSheet` 在「上游请求」后新增只读「上游返回链接」（链接原文 + 单一「下载」按钮直指上游链接）与「上游返回内容」（提交返回 / 最终轮询返回、尝试序号、HTTP 状态码、时间、格式化 JSON）；任务列表与统计未改动。
-- 前台：`TaskBinding` 扩展失败原因与 `retryable`；`use-sse-task-monitor` 对 `failed && canRetryDownload` 保留 failed 态绑定并支持重试轮次通知去重；新增 `GenerationDownloadFailedOverlay`（下载失败原因 + 重试按钮，重试后切回 `processing` 重新订阅 SSE），接入图片 / 视频 / 文本 / 音频节点；`generation-api.ts` 新增 `retryGenerationDownload`。
-- 已验证事实：`npm run typecheck` 通过；`npm run lint` 0 error（9 条既有 warning）；`npm run test:server` 191 文件通过 / 3 文件跳过（2546 passed / 14 skipped）；Web 全量 Vitest 404 文件 4187 用例通过；`npm run check:spec-links` 通过；`git diff --check` 无空白错误；浏览器（dev，`/admin/tasks`）以临时种子任务走查详情抽屉：新分区与下载链接（`href` 直指上游、`download` / `target=_blank` / `rel=noopener noreferrer`）、两条响应 JSON 与空态均正常，种子任务已删除。
-- 未覆盖 / 缺口：前台下载失败遮罩与重试按钮仅由 jsdom 组件 / hook 测试覆盖，未在真实浏览器对画布节点做点击走查；重试下载未用真实可达上游链接做端到端下载验证（离线 / 上游不可达）；生产库未应用本次迁移（随发布流程执行）；待用户验收后提交并将状态改为「已实现」。
+- 前台：`TaskBinding` 扩展失败原因与 `retryable`；`use-sse-task-monitor` 对 `failed && canRetryDownload` 保留 failed 态绑定并支持重试轮次通知去重；新增 `GenerationDownloadFailedOverlay`（下载失败原因 + 重试按钮，重试后切回 `processing` 重新订阅 SSE），接入图片 / 视频 / 文本节点；`generation-api.ts` 新增 `retryGenerationDownload`。
+- 已验证事实：`npm run typecheck` 通过；`npm run lint` 0 error（9 条既有 warning）；`npm run test:server` 191 文件通过 / 3 文件跳过（**2553 passed / 14 skipped**）；Web 全量 Vitest 404 文件 4187 用例通过；定向 Web 测试（SSE monitor 17、下载失败遮罩 4、AudioNode 4）通过；`npm run check:spec-links` 通过；`git diff --check` 无空白错误；浏览器（dev，`/admin/tasks`）以临时种子任务走查详情抽屉：新分区与下载链接（`href` 直指上游、`download` / `target=_blank` / `rel=noopener noreferrer`）、两条响应 JSON 与空态均正常，种子任务已删除。
+- 未覆盖 / 缺口：前台下载失败遮罩与重试按钮仅由 jsdom 组件 / hook 测试覆盖，未在真实浏览器对画布节点做点击走查；重试下载未用真实可达上游链接做端到端下载验证（离线 / 上游不可达）；生产库未应用本次迁移（随发布流程执行）。
 - 2026-12-26 审查修复：提交 2xx 非 JSON 响应补记 `{ raw }`；下载超时识别覆盖 undici `ConnectTimeoutError` / `HeadersTimeoutError` / `BodyTimeoutError` 及 cause 链；对账清扫候选新增 `downloadRetryIds`（`processing && download_retry_pending`），修复重试切换瞬间旧 job 仍 active 被跳过后的恢复延迟（同步任务原需等满 15 分钟租约）；下载前 SSRF / DNS 解析可被取消信号立即中止（`awaitWithAbort`），下载预算已耗尽时跳过后续候选的 DNS 解析与请求；下载流超限取消的异常兜底；前台可重试的下载失败保留预生成快照（重试成功后撤销一次可移除结果，取消时再弹出）；清理未使用的导出与陈旧注释。复跑定向服务端测试通过。
 - 2026-12-26 深度审查修复（第二轮）：正常同步结果 / 轮询完成进入下载阶段时也置 `download_retry_pending = true`（`beginTaskDownload`），停机 / 崩溃后按仅下载路径恢复，修复同步任务下载被 worker 停机中止后误判 `submission_uncertain`；SSE 终态处理立即断开该任务残留连接、failed 绑定不占用 SSE、重试可立即重新订阅；通知 key 纳入任务轮次；重试接口返回后校验节点仍绑定同一失败任务，避免旧响应覆盖新绑定；LLM 提交响应按 `readChatTaskResponse` 的 `format === "json"` 判定（含非 2xx JSON），SSE / 非 JSON 文本不记录；DNS 解析同时受下载剩余预算约束，data URL 亦检查预算；重试 CAS 增加 `upstream_result_urls notIn ["", "[]"]`；移除不可达的 AudioNode 下载失败遮罩分支；按导出声明架构约束保留公开函数签名类型的导出（`MediaFetchResult` / `FinalizeGeneratedResultInput` / `RecordTaskUpstreamResponseInput` 等）；对账请求在途期间绑定已换轮次（`startedAt` 变化）时丢弃旧终态响应，避免旧对账结果覆盖重试后的绑定。
