@@ -70,6 +70,8 @@
   /* 控件底色：与边框 --input 解耦；亮色维持无底色外观 */
   --control-surface: transparent;
   --control-surface-hover: transparent;
+  /* 表面无关 hover 叠加：亮色黑 5%，暗色白 8%；ghost 按钮 hover / aria-expanded 使用 */
+  --hover-overlay: oklch(0 0 0 / 5%);
   /* Switch 未选中轨道 / 滚动条滑块：独立中性色，不再复用边框 token */
   --control-track: oklch(0.922 0 0);
   --scrollbar-thumb: oklch(0.922 0 0);
@@ -137,6 +139,8 @@
   /* 控件底色：独立于边框，暗色恢复 shadcn 输入框等效底色（15% × 30% = 4.5% 白），hover 为 7.5% 白（15% × 50%） */
   --control-surface: oklch(1 0 0 / 4.5%);
   --control-surface-hover: oklch(1 0 0 / 7.5%);
+  /* 表面无关 hover 叠加：白 8% 叠在 --popover #262626 上约 #373737，与即梦次级按钮叠加思路一致 */
+  --hover-overlay: oklch(1 0 0 / 8%);
   /* 原 bg-input/80（8% × 80%）与滚动条原 --input 8% 的等效值，保持既有明暗外观 */
   --control-track: oklch(1 0 0 / 6.4%);
   --scrollbar-thumb: oklch(1 0 0 / 8%);
@@ -217,6 +221,7 @@
   --color-input: var(--input);
   --color-control-surface: var(--control-surface);
   --color-control-surface-hover: var(--control-surface-hover);
+  --color-hover-overlay: var(--hover-overlay);
   --color-control-track: var(--control-track);
   --color-ring: var(--ring);
   --color-chart-1: var(--chart-1);

@@ -45,6 +45,14 @@ describe("Button", () => {
     expect(button).not.toHaveClass("dark:bg-input/30");
   });
 
+  it("uses the surface-independent hover overlay on ghost buttons", () => {
+    render(<Button variant="ghost">Ghost</Button>);
+
+    const button = screen.getByRole("button", { name: "Ghost" });
+    expect(button).toHaveClass("hover:bg-hover-overlay", "aria-expanded:bg-hover-overlay");
+    expect(button).not.toHaveClass("hover:bg-muted", "dark:hover:bg-muted/50");
+  });
+
   it("keeps icon-only buttons square at the selected size", () => {
     render(<Button size="icon-sm" aria-label="More" />);
 

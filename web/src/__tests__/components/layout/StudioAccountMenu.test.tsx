@@ -87,13 +87,14 @@ afterEach(() => {
 });
 
 describe("StudioAccountMenu 游客态", () => {
-  it("未登录时右上角显示登录按钮并打开登录弹窗，暗色 hover 保持实心背景", () => {
+  it("未登录时右上角显示登录按钮并打开登录弹窗，hover 使用表面无关叠加 token", () => {
     mocks.hasUser = false;
     renderMenu();
 
     const button = screen.getByRole("button", { name: i18n.t("auth.login.signIn") });
-    expect(button.className).toContain("dark:hover:bg-muted");
-    expect(button.className).not.toContain("dark:hover:bg-muted/50");
+    expect(button.className).toContain("hover:bg-hover-overlay");
+    expect(button.className).not.toContain("dark:hover:bg-muted");
+    expect(button.className).not.toContain("hover:bg-muted");
     fireEvent.click(button);
     expect(mocks.openLogin).toHaveBeenCalledWith();
   });
@@ -103,8 +104,9 @@ describe("StudioAccountMenu 主题与语言二级菜单", () => {
   it("创作台账号菜单弹层与后台菜单同宽规则，用户信息行显示 UUID 复制入口与存储用量卡", () => {
     renderMenu();
     const trigger = screen.getByRole("button", { name: /Account Settings|账号设置/ });
-    expect(trigger.className).toContain("dark:hover:bg-muted");
-    expect(trigger.className).not.toContain("dark:hover:bg-muted/50");
+    expect(trigger.className).toContain("hover:bg-hover-overlay");
+    expect(trigger.className).not.toContain("dark:hover:bg-muted");
+    expect(trigger.className).not.toContain("hover:bg-muted");
     const menu = openAccountMenu();
     expect(menu.className).toContain("w-(--radix-dropdown-menu-trigger-width)");
     expect(menu.className).toContain("min-w-56");

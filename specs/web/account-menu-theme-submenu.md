@@ -1,6 +1,6 @@
 # 账号菜单主题与语言二级菜单（Account Menu Theme & Language Submenus）
 
-状态：已实现（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）；移除画布工具栏重复主题 / 语言按钮（D18）；画布页通过 extraItems 在头像菜单注入仅画布可见的快捷键入口（D19）；一级语言项改用地球图标（D20）。）
+状态：已确认（2026-12-24 用户确认「开始实现」并按 D1–D6 完成实现与验收；D1–D4 随 `4455ead6` 提交推送，D5 图标配色随本次提交收口；2026-12-24 按 [public-home-login-modal.md](public-home-login-modal.md) 规则 4.4「主题跟随系统」修订未登录主题口径；同日暗色页面底色 `--background` 调整为 `#121212`（D6），浮层底色 `--popover` 调整为 `#262626` 并同步抬升暗色 `--muted` / `--accent` / `--secondary`（D7）；抽屉保持 `bg-card` 默认（D8）；按即梦实测继续对齐组件色值（D9）；暗色卡片底色调整为 `#1a1a1a`（D10）；筛选 chip 选中色按反馈回退 `bg-muted`（D11）；账号药丸暗色 hover 改为实心 `bg-muted`（D12）；输入框等控件底色拆为独立 `--control-surface` token（D13）；暗色 `--accent` 调整为 `#353535` 恢复 shadcn 菜单 hover 层次（D14）；完成剩余 token 角色审计并固化「主题 Token 基线」作为色值单一权威（D15）；自定义 Popover 菜单项 hover / selected 统一使用 `--accent`（D16）；审计其余自定义菜单并修复 ghost hover 覆盖（D17）；移除画布工具栏重复主题 / 语言按钮（D18）；画布页通过 extraItems 在头像菜单注入仅画布可见的快捷键入口（D19）；一级语言项改用地球图标（D20）；2026-12-25 用户选定方案一新增表面无关的 `--hover-overlay` 并统一 ghost 按钮 hover（D21），代码已实现，待验收与提交后由用户设为「已实现」。）
 
 ## 目标
 
@@ -74,6 +74,8 @@
 
 - D20（2026-12-25，用户反馈一级语言项用地球图标更合适）：`StudioAccountMenu` 语言一级项由 `CN` / `EN` 缩写徽标改为 `GlobeOutlined` 地球图标，文案保留当前语言名；二级「简体中文 / English」继续保留 `CN` / `EN` 缩写徽标。默认新增 `GlobeOutlined`（Lucide `Globe`）图标出口。
 
+- D21（2026-12-25，用户反馈详情弹窗 ghost 按钮 hover 与卡片底色太接近并选定「方案一：统一叠加 token」）：新增表面无关的 `--hover-overlay`（亮色 `oklch(0 0 0 / 5%)`、暗色 `oklch(1 0 0 / 8%)`，`@theme inline` 映射 `--color-hover-overlay`），`Button` ghost 变体 hover 与 `aria-expanded` 由 `bg-muted` / `dark:hover:bg-muted/50` 改为 `bg-hover-overlay`：叠在页面（`#121212`）、卡片（`#1a1a1a`）、浮层 / 弹窗（`#262626`）上稳定提亮约 +17～19 级（即梦实测面板 `#121212`，文本按钮 hover 不加背景仅文字 0.6→0.85 白，次级实心按钮白 8%→12%）。`StudioAccountMenu`（D12 药丸）、`FolderCard`、`CanvasExplorer` 为补偿 ghost 暗色 hover 而加的 `dark:hover:bg-muted` 覆盖移除并回收为统一行为；`--accent` 菜单项 hover（D16 / D17）与 `Toggle` / `ToggleGroup`（D11）保持不变，媒体覆盖层固定白叠加不动；不修改 `--muted` / `--popover` / `--card` 与 `Card`。
+
 ## 主题 Token 基线
 
 > 2026-12-24 按「自有语义 token + 高曝光区域参考即梦 + 可用性优先」收口；本表是 Web 主题色值的单一权威，D6–D15 的最终结果以本表为准。
@@ -91,6 +93,7 @@
 | `--input` | `oklch(0.922 0 0)` | 白 8% | 仅表单 / 控件边框（Input / Textarea / Select / InputGroup / Checkbox / Toggle outline / Button outline 深色边框 / ColorPicker 等），不承担填充 |
 | `--control-surface` | `transparent` | 白 4.5% | 深色输入类控件填充（Input / Textarea / InputGroup / SelectTrigger / TreeSelect / Button outline / Tabs 激活项 / Checkbox） |
 | `--control-surface-hover` | `transparent` | 白 7.5% | SelectTrigger / TreeSelect / Button outline 深色 hover 填充 |
+| `--hover-overlay` | `oklch(0 0 0 / 5%)` | `oklch(1 0 0 / 8%)` | 表面无关 hover 叠加：`Button` ghost 变体 hover / `aria-expanded`（页面 / 卡片 / 浮层一致提亮，暗色 `#262626` → 约 `#373737`） |
 | `--control-track` | `oklch(0.922 0 0)` | 白 6.4% | Switch 未选中轨道 |
 | `--scrollbar-thumb` | `oklch(0.922 0 0)` | 白 8% | 全局与 `.scrollbar-ui` 滚动条滑块；compact 变体使用 `--border` |
 | `--placeholder` | `oklch(0.556 0 0)` | 白 35% | Input / Textarea / Select 占位文本 |
@@ -105,15 +108,16 @@
 3. `--accent` 只表达交互状态；静态中性面使用 `--muted`；所有菜单项（含自定义 Popover 菜单：ModelSelector / 预设菜单 / 渠道预览）的 hover / focus / selected 统一使用 `--accent`。
 4. 浅色主题保持 shadcn 默认；即梦校准仅用于暗色高曝光表面，后台 / 画布 / 时间线以信息清晰优先，不逐组件抄色。
 5. 修改任一 token 必须审计全部消费方、更新本表，并在明暗主题下验证 hover / focus / selected / disabled 对比度；菜单 hover 与浮层的层次差保持与 shadcn 默认一致（+15）。
+6. 表面无关的 ghost / 文本按钮 hover 使用 `--hover-overlay`；不透明固定色（`--muted` / `--accent`）仅用于表达选中或菜单项语义。
 
 
 ## 待确认事项
 
-- 无（按参考图与 D1–D15 定稿并全部实现、提交）。
+- 无（D1–D20 已按确认实现并提交；D21 已确认并实现，待验收与提交）。
 
 ## 当前状态
 
-- 状态：**已实现**（2026-12-24 用户确认「开始实现」并确认「spec 可以改为已实现了吧」，按 D1–D5 完成实现与验收；D1–D4 随 `4455ead6` 提交并推送，D5 随本次提交收口）。
+- 状态：**已确认**（2026-12-24 用户确认「开始实现」并确认「spec 可以改为已实现了吧」，按 D1–D5 完成实现与验收；D1–D4 随 `4455ead6` 提交并推送，D5 随本次提交收口；D6–D20 已实现并提交；2026-12-25 新增 D21 hover 叠加 token 已实现，待验收与提交后由用户设为「已实现」）。
 - 已实现内容：
   - `4455ead6`：`web/src/types/user-menu.ts` 的 `UserMenuItem` 可选子菜单与 `icon` 契约；`web/src/features/auth/components/UserMenuPopover.tsx` 的 `DropdownMenuSub` 单选渲染与平铺项图标；`web/src/components/layout/StudioAccountMenu.tsx` 的语言/主题当前值一级入口与二级单选、`savePreference` 同步；`web/src/components/ui/AppIcon.tsx` 新增 `SunOutlined` / `ThemeModeOutlined` / `LogoutOutlined` / `DashboardOutlined`；`web/src/__tests__/components/layout/StudioAccountMenu.test.tsx`（4 用例）与 `web/src/__tests__/features/auth/UserMenuPopover.test.tsx`（2 用例）。
   - 本次提交（D5）：`web/src/components/layout/StudioAccountMenu.tsx` 一级项图标与一级 `CN`/`EN` 徽标文字改用 `text-popover-foreground`；`web/src/features/auth/components/UserMenuPopover.tsx` 共享「管理后台」「退出登录」图标改用 `text-popover-foreground`。
@@ -143,3 +147,5 @@
 2026-12-24（D16 自定义 Popover 菜单 hover 统一）：`ModelSelector` 分组激活与选项选中改为 `bg-accent text-accent-foreground`、未选中项改为 `hover:bg-accent hover:text-accent-foreground`；`ChannelsPreviewSection` 同构选择器同步（选中项保留 `border-primary/40` 并改 `bg-accent`）；`PresetMenuContent` 的 ghost 菜单项覆盖 `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent`，移除 ghost 默认 `hover:bg-muted` / `dark:hover:bg-muted/50`。定向 4 个测试文件 61 用例（ModelSelector、PanelPresetMenu、GenerationPanelActionBar、AdminChannelsPage）通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过；浏览器 `--accent` 计算值 `rgb(53, 53, 53)`，与其它菜单一致。
 
 2026-12-24（D17 其余自定义菜单 hover/选中态审计）：`MentionDropdown` 与 `MentionPrompt` 候选按钮显式覆盖 `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent`；`AgentDrawer` 历史行容器使用 `hover:bg-accent focus-within:bg-accent`，行内标题 / 删除按钮 hover 透明；`TreeSelect` 行内展开按钮与 `NodeToolbar` 宫格选择器快捷按钮 / 自定义格补齐 `dark:hover:bg-accent`。定向 5 个测试文件 43 用例（MentionDropdown、MentionPromptAutoLink、TreeSelect、NodeToolbar、AgentDrawer.send）通过；`npm run typecheck`、`npm run lint:web`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。
+
+2026-12-25（D21 表面无关 hover 叠加 token）：`web/src/styles/globals.css` 新增 `--hover-overlay`（亮色 `oklch(0 0 0 / 5%)`、暗色 `oklch(1 0 0 / 8%)`）并在 `@theme inline` 映射 `--color-hover-overlay`；`Button` ghost 变体改为 `hover:bg-hover-overlay hover:text-foreground aria-expanded:bg-hover-overlay aria-expanded:text-foreground`（移除 `hover:bg-muted` / `aria-expanded:bg-muted` / `dark:hover:bg-muted/50`）；移除 `StudioAccountMenu`（D12 药丸）、`FolderCard`、`CanvasExplorer` 中为补偿 ghost 暗色 hover 而加的 `dark:hover:bg-muted` 覆盖，`dark:hover:bg-accent` 菜单项覆盖（D16 / D17）保持。定向 11 个测试文件 114 用例（含新增 `Button.test.tsx` ghost overlay 断言与 `StudioAccountMenu.test.tsx` 更新）通过；`npm run typecheck`、`npm run lint`（0 error / 9 既有 warning）、`npm run check:spec-links` 通过。浏览器实测（headless Chrome + CDP，明暗系统主题，`/inspirations` 详情弹窗）：暗色 `--hover-overlay` 计算值 `lab(100% 0 0 / .08)`、弹窗底色 `rgb(38, 38, 38)`，复制提示词与关闭按钮 hover 计算背景 `lab(100 0 0 / 0.08)`（约 `#373737`）；亮色 `--hover-overlay` `lab(0% 0 0 / .05)`、弹窗底色白色，两按钮 hover 背景 `lab(0 0 0 / 0.05)`（约 `#f2f2f2`）；预览页 reload 后复制提示词 / 关闭按钮 className 含 `hover:bg-hover-overlay`，无控制台错误。
