@@ -101,6 +101,7 @@
 - [admin-custom-param-fields.md](platform/admin-custom-param-fields.md)：自定义参数字段与渠道透传（Admin Custom Param Fields）
 - [admin-task-upstream-request.md](platform/admin-task-upstream-request.md)：生成任务上游请求记录（Admin Task Upstream Request）
 - [auth-request-verification.md](platform/auth-request-verification.md)：请求鉴权与吊销（Auth Request Verification）
+- [docker-compose-split-deployment.md](platform/docker-compose-split-deployment.md)：Docker 基础设施与应用拆分部署（Docker Compose Split Deployment）
 - [env-config-layout.md](platform/env-config-layout.md)：Env Config Layout
 - [generation-download-recovery.md](platform/generation-download-recovery.md)：生成任务上游响应留存与下载恢复（Generation Download Recovery）
 - [inspiration-hub.md](platform/inspiration-hub.md)：灵感订阅来源与灵感大厅（Inspiration Hub）

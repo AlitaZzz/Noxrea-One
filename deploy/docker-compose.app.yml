@@ -1,0 +1,74 @@
+# ============================================================
+# Leosa 应用编排：api（Hono + Worker）+ web（Next.js SSR）+ gateway（Nginx 网关）
+# - 先启动基础设施编排 docker-compose.infra.yml（PostgreSQL / Redis 与共享密钥）
+#   两个文件放在同一目录；零配置直接执行 `docker compose -f docker-compose.app.yml up -d`
+# - 依赖通过共享 Docker 网络按服务名互通（postgres / redis / api / web）
+# - 连接串默认由 api 入口从共享数据目录 /data/secrets 推导；
+#   如需指向外部 PostgreSQL / Redis，用环境变量 DATABASE_URL / REDIS_URL 覆盖
+# - 数据目录默认 ./leosa-data（与 infra 编排一致，可用 LEOSA_DATA_DIR 覆盖）
+# - gateway 是唯一对外入口：页面/静态资源 -> web，/api -> api；web / api 仅容器网络内可达
+# ============================================================
+name: leosa-app
+
+services:
+  api:
+    image: ghcr.io/alitazzz/leosa-api:latest
+    container_name: leosa-api
+    # PID 1 使用 Docker 内置 init：转发 SIGTERM（entrypoint 以 exec 启动 npm，
+    # npm run-script 再向子进程转发）并回收孤儿进程，保证优雅停机链路可达。
+    init: true
+    # 停机窗口必须覆盖服务端排空：进程退出兜底 = worker.drain_timeout_seconds × 3
+    # （默认 15s × 3 = 45s）再加 HTTP / 队列 / 数据库收尾。Docker 默认 10s 会在排空
+    # 完成前 SIGKILL，使规则 9 的优雅停机失效；调整 drain 设置时同步放大本值。
+    stop_grace_period: 60s
+    environment:
+      # 可选覆盖：留空时由入口脚本从 /data/secrets 读取基础设施生成的密码推导默认连接串。
+      # 显式设置后：首次启动写入 /data/.env 并固化（此后修改需编辑 /data/.env 并重启）。
+      DATABASE_URL: ${DATABASE_URL:-}
+      REDIS_URL: ${REDIS_URL:-}
+      # 单副本由 entrypoint 自动执行迁移；多副本部署设 RUN_MIGRATIONS=0 并用独立迁移 Job。
+      # DATABASE_POOL_MAX 可选（默认 10），多副本按「副本数 × 该值 + 余量 ≤ max_connections」规划。
+    volumes:
+      - ${LEOSA_DATA_DIR:-./leosa-data}:/data
+    restart: unless-stopped
+    networks:
+      - leosa
+
+  web:
+    image: ghcr.io/alitazzz/leosa-web:latest
+    container_name: leosa-web
+    # 等 api 就绪（含首次生成的 /data/.env、迁移完成）后再启动 Next SSR
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      # Next 服务端路由门（proxy.ts）与内部 /api rewrite 直连后端容器；
+      # 生产浏览器侧 /api 请求由 gateway 直接转发到 api，不经过 web
+      WEB_API_ORIGIN: http://api:9211
+    volumes:
+      # 只读挂载：启动入口仅读取 .env 中的 WEB_AUTH_GATE_MODE
+      - ${LEOSA_DATA_DIR:-./leosa-data}:/data:ro
+    restart: unless-stopped
+    networks:
+      - leosa
+
+  gateway:
+    image: ghcr.io/alitazzz/leosa-gateway:latest
+    container_name: leosa-gateway
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    ports:
+      # 唯一对外端口：Nginx 网关（页面/静态资源 -> web:3000，/api -> api:9211）
+      - "3000:3000"
+    restart: unless-stopped
+    networks:
+      - leosa
+
+# 加入基础设施编排创建/拥有的同名外部网络（默认 leosa-net，可用 LEOSA_NETWORK 覆盖，两侧取同值）
+networks:
+  leosa:
+    name: ${LEOSA_NETWORK:-leosa-net}
+    external: true

@@ -80,3 +80,5 @@
 - 验证后已停止并删除本地验证用容器、网络、数据卷与 `leosa-*-verify` 镜像；验证脚本与凭据均在仓库外临时目录，未进入版本控制。
 - 提交与验收：2026-12-17 用户确认验收并授权提交推送；提交 `ab95975b`（`refactor(web): 恢复 Next.js 并引入 Nginx 三容器部署`）已推送到 `origin/main`，工作区干净。提交前再次串行执行 typecheck、lint、spec-links、server 全量 Vitest 与 web 全量 Vitest，全部通过（lint 为 0 error / 9 个存量 warning）。用户确认验收后，本 Spec 状态更新为「已实现」。
 - 部署验收（不属于本 Spec 实现状态）：NAS 生产 compose（`3000:3000` 宿主端口、`/share/Container/leosa` 卷、`mihomo_shared_network` 外部网络）与公网环境尚未实际部署走查；GitHub Actions 三镜像发布结果需在推送后确认。
+
+2026-12-26 增量（见 [docker-compose-split-deployment.md](../platform/docker-compose-split-deployment.md)）：原 `docker-compose.nas.yml` 五服务编排拆为 `deploy/docker-compose.infra.yml`（postgres / redis / secrets-init）与 `deploy/docker-compose.app.yml`（api / web / gateway）两个独立 compose 项目，默认零配置执行（共享网络 `leosa-net` 由基础设施创建、应用以外部网络加入）。本 Spec 规则 6「容器与编排」中的三镜像、容器名、服务名 `web` / `api`、网关上游 `web:3000` / `api:9211`、健康检查与 `gateway` 唯一对外 `3000:3000` 均保持不变；仅应用的依赖注入方式改为从共享密钥推导连接串（可用环境变量覆盖）。

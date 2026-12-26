@@ -65,11 +65,14 @@ Leosa 是一个面向创意生产流程的 AI Canvas 应用。你可以在画布
 ├── prisma/               # Prisma schema 与迁移
 ├── data/                 # 本地运行时数据（已 gitignore）
 │   └── uploads/          # 本地上传文件
+├── deploy/               # 拆分部署编排（基础设施 / 应用两个 compose 项目）
+│   ├── docker-compose.infra.yml  # 基础设施：PostgreSQL + Redis（自动生成密钥与网络）
+│   ├── docker-compose.app.yml    # 应用：api + web + gateway
+│   └── .env.example      # 可选覆盖项模板（默认执行无需）
 ├── Dockerfile            # 三目标镜像（--target gateway / web / api）
 ├── nginx.conf            # Nginx 网关配置（页面 -> web，/api -> api）
 ├── docker-entrypoint.sh  # api 容器初始化与启动入口
-├── docker-web-entrypoint.sh # web 容器入口（读取路由门策略并启动 Next）
-└── docker-compose.nas.yml # NAS 部署示例（postgres / redis / api / web / gateway）
+└── docker-web-entrypoint.sh # web 容器入口（读取路由门策略并启动 Next）
 ```
 
 ## 快速开始
@@ -201,45 +204,73 @@ UPDATE system_settings SET value = 'false' WHERE key = 'auth.registration_enable
 
 ## Docker 部署
 
-镜像拆分为三个独立容器（同一 `Dockerfile` 的 `gateway` / `web` / `api` 构建目标）：Nginx 网关是唯一对外入口（`3000`），页面与静态资源转发到 Next.js SSR（`web`），`/api/*` 直连 Hono（`api`）。配置与上传文件统一持久化到 `/data`；数据库为外置 PostgreSQL（compose 示例内置 postgres 服务，也可指向自备实例），`api` entrypoint 会等待数据库就绪并自动执行 `prisma migrate deploy`。任务队列与分布式限流使用 compose 示例内置的 Redis 7 服务（AOF 持久化 + noeviction，本应用专用实例），entrypoint 同样等待其就绪。
+镜像拆分为三个独立容器（同一 `Dockerfile` 的 `gateway` / `web` / `api` 构建目标）：Nginx 网关是唯一对外入口（`3000`），页面与静态资源转发到 Next.js SSR（`web`），`/api/*` 直连 Hono（`api`）。部署编排拆为两个独立 compose 项目（文件都在 `deploy/`，必须放在同一目录）：
+
+- `deploy/docker-compose.infra.yml`（项目 `leosa-infra`）：PostgreSQL 17 + Redis 7 + 一次性 `secrets-init`。
+- `deploy/docker-compose.app.yml`（项目 `leosa-app`）：`api` + `web` + `gateway`。
+
+**零配置执行即用**：不需要手写 `.env`、不需要预建网络或填写密码。首次启动基础设施编排时，`secrets-init` 自动生成随机 PostgreSQL / Redis 密码并持久化到数据目录的 `secrets/`；应用编排的 `api` 入口从同一数据目录读取密码并拼出连接串。应用编排不声明也不依赖 PostgreSQL / Redis，只通过共享 Docker 网络（默认 `leosa-net`，由基础设施编排创建）按服务名 `postgres` / `redis` 访问，两者可分别启停、重建、升级。`api` entrypoint 会等待数据库/Redis 就绪并自动执行 `prisma migrate deploy`。
 
 - `gateway`：基于 `nginx:1.29-alpine`，对外监听 `3000`；页面、Next 静态资源（`/_next/static`）反代到 `web:3000`，`/api/*` 反代到 `api:9211`。SSE 关闭缓冲并放长超时，`/api/files/upload` 关闭请求/响应缓冲且不设长度上限，其余普通请求体上限 16 MiB。
-- `web`：基于 `node:22-slim` 运行 Next.js 生产服务（`next start`，`0.0.0.0:3000`），不对外映射端口；启动入口从只读挂载的 `/data/.env` 读取 `WEB_AUTH_GATE_MODE` 注入进程环境，`WEB_API_ORIGIN` 由 compose 注入 `http://api:9211` 供服务端路由门直连后端。
-- `api`：基于 `node:22-slim`（含 ffmpeg）运行 Hono HTTP + Worker（`npm run server`），容器内固定 `0.0.0.0:9211`，不对外映射端口；`/data` 读写挂载。
+- `web`：基于 `node:22-slim` 运行 Next.js 生产服务（`next start`，`0.0.0.0:3000`），不对外映射端口；启动入口从只读挂载的 `/data/.env` 读取 `WEB_AUTH_GATE_MODE` 注入进程环境，`WEB_API_ORIGIN` 由应用 compose 注入 `http://api:9211` 供服务端路由门直连后端。
+- `api`：基于 `node:22-slim`（含 ffmpeg）运行 Hono HTTP + Worker（`npm run server`），容器内固定 `0.0.0.0:9211`，不对外映射端口；`/data` 读写挂载。连接串默认由共享密钥文件推导；显式设置 `DATABASE_URL` / `REDIS_URL` 可覆盖并指向自备 PostgreSQL / Redis。
+- 端口：宿主机 `3000` → `gateway` 容器 `3000`（唯一对外入口）；`web` / `api` 仅在容器网络内暴露；Redis 宿主机 `9835` → 容器 `6379`（内网开发/运维与集成测试直达，compose 注释为基准；收紧部署可删除该映射，仅容器网络内互通）。
+- 数据目录：默认 `deploy/leosa-data`（相对 compose 文件所在目录），由基础设施与应用编排分别挂载其子目录；`api` 将整个目录挂为 `/data` 读写，`web` 只读挂载 `/data`。
 
-1. 准备 `docker-compose.nas.yml`
+### 首次部署
 
-   默认 compose 文件包含 `postgres`、`redis`、`api`、`web`、`gateway` 五个服务，使用以下配置：
+在 `deploy/` 目录执行（两个文件同目录；无需创建 `.env`）：
 
-   - 镜像：`ghcr.io/alitazzz/leosa-api:latest`、`ghcr.io/alitazzz/leosa-web:latest` 与 `ghcr.io/alitazzz/leosa-gateway:latest`
-   - 端口：宿主机 `3000` → `gateway` 容器 `3000`（唯一对外入口）；`web` / `api` 仅在容器网络内暴露；Redis 宿主机 `9835` → 容器 `6379`（内网开发/运维与集成测试直达，compose 注释为基准；收紧部署可删除该映射，仅容器网络内互通）
-   - 数据目录：`/share/Container/leosa` → `api` 容器 `/data` 读写、`web` 容器 `/data` 只读（含 PG 数据与 Redis AOF 子目录）
-   - 网络：外部网络 `mihomo_shared_network`（`gateway` 通过服务名访问 `web` / `api`，`web` 通过 `api` 访问后端）
-   - 首次启动前需在 compose 同目录 `.env` 写入 `POSTGRES_PASSWORD=...` 与 `REDIS_PASSWORD=...`（`DATABASE_URL` / `REDIS_URL` 由 compose 注入 `api` 容器）
+```bash
+docker compose -f docker-compose.infra.yml up -d
+# 等 leosa-postgres / leosa-redis 变为 healthy（docker compose -f docker-compose.infra.yml ps）
+docker compose -f docker-compose.app.yml up -d
+```
 
-   如果不需要连接已有共享网络，请将 `networks` 部分调整为你的实际 Docker 网络（并保证 `gateway` / `web` / `api` 处于同一网络）。
+务必先起基础设施再起应用。应用先于基础设施启动时，`api` 因找不到连接串立即退出并按重启策略重试，基础设施就绪后恢复；必要时重新执行 app 的 `up -d`。应用编排 `down` / 重建不会影响基础设施容器与数据；基础设施编排 `down` 会移除网络，需先停应用或随后重建基础设施。
 
-2. 启动服务
+### 可选覆盖
 
-   ```bash
-   docker compose -f docker-compose.nas.yml up -d
-   ```
+默认值适用于零配置部署；需要自定义或接入外部依赖时，可在 `deploy/` 目录复制 `.env.example` 为 `.env` 并按需取消注释（或直接通过环境变量传入，Compose 自动读取同目录 `.env`）：
 
-3. 首次启动后修改配置
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LEOSA_DATA_DIR` | `./leosa-data` | 宿主机持久化根目录（相对 compose 目录或绝对路径，如 NAS 可设 `/share/Container/leosa`） |
+| `LEOSA_NETWORK` | `leosa-net` | 共享网络名；基础设施创建、应用以外部网络加入，两侧必须取同值 |
+| `POSTGRES_PASSWORD` / `REDIS_PASSWORD` | 随机生成 | 可选初始密码：仅在 `secrets/` 下对应密码文件不存在时生效（迁移旧部署时沿用旧密码） |
+| `DATABASE_URL` / `REDIS_URL` | 由共享密钥推导 | 指向自备 PostgreSQL / Redis 时显式设置；首次启动写入 `/data/.env` 并固化 |
 
-   `api` 容器首次启动会在持久化目录中生成：
+> 可选的部署 `.env` 仅用于 compose 插值，不要放进数据目录（`LEOSA_DATA_DIR`），与运行期 `/data/.env` 区分。
 
-   ```text
-   /share/Container/leosa/.env
-   ```
+### 日常操作与配置修改
 
-   文件包含自动生成的 `JWT_SECRET_KEY` 和容器内路径配置；`web` 容器只读同一文件读取 `WEB_AUTH_GATE_MODE`。修改配置后重启对应容器：
+仅升级/重启应用（不影响数据库与 Redis）：
 
-   ```bash
-   docker compose -f docker-compose.nas.yml restart api web
-   ```
+```bash
+docker compose -f docker-compose.app.yml up -d --pull always
+docker compose -f docker-compose.app.yml restart api web
+```
 
-   仅修改 `WEB_AUTH_GATE_MODE` 时可只重启 `web`。
+仅操作基础设施：
+
+```bash
+docker compose -f docker-compose.infra.yml ps
+docker compose -f docker-compose.infra.yml up -d
+```
+
+`api` 容器首次启动会在数据目录中生成 `<数据目录>/.env`（宿主机路径 `LEOSA_DATA_DIR/.env`），包含自动生成的 `JWT_SECRET_KEY`、连接串与容器内路径配置；`web` 容器只读同一文件读取 `WEB_AUTH_GATE_MODE`。修改配置后重启对应容器：
+
+```bash
+docker compose -f docker-compose.app.yml restart api web
+```
+
+仅修改 `WEB_AUTH_GATE_MODE` 时可只重启 `web`。注意：`DATABASE_URL` / `REDIS_URL` 在首次启动时写入 `<数据目录>/.env` 并固化，之后修改可选覆盖项不会生效，需同步修改该文件并重启 `api`；`secrets/` 是持久化状态，请随数据目录一并备份且不要删除（删除后下次启动基础设施会生成新密码，与已有数据/配置不一致）。已有 PostgreSQL 数据目录时，初始密码变量不会改变库内密码（官方镜像仅在初始化时使用）。
+
+### 从旧单文件部署切换
+
+1. 停掉并移除旧 `docker-compose.nas.yml` 项目的容器（保留数据目录与 `/data/.env`），避免容器名冲突。
+2. 如需复用旧数据目录 `/share/Container/leosa`，在首次启动基础设施前设置 `LEOSA_DATA_DIR=/share/Container/leosa`，并提供旧密码 `POSTGRES_PASSWORD=<旧密码>`、`REDIS_PASSWORD=<旧密码>`（环境变量或可选 `deploy/.env`），使 `secrets/` 与既有 `/data/.env` 中的连接串保持一致。
+3. 按上文依次启动基础设施与应用；PG 数据、Redis AOF、上传文件与 `/data/.env` 全部沿用，无数据迁移。
 
 需要自行构建镜像时分别指定目标：
 
@@ -249,7 +280,7 @@ docker build --target web --build-arg WEB_APP_NAME=Leosa --build-arg WEB_API_ORI
 docker build --target gateway -t leosa-gateway .
 ```
 
-如需替换 NAS compose 中的镜像名，可将 `image` 字段改为本地构建的镜像名称。
+如需替换 compose 中的镜像名，可将 `image` 字段改为本地构建的镜像名称。
 
 容器内后端固定监听 `0.0.0.0:9211`，Nginx 网关固定反代 `api:9211` 与 `web:3000`，不读取 `API_HOST` / `API_PORT` / `WEB_API_ORIGIN` 环境变量（`web` 的服务端路由门读取 compose 注入的 `WEB_API_ORIGIN`）。若部署在其它编排中，需保证服务名 `api` 与 `web` 在网关容器内可解析；应用名与 `WEB_API_ORIGIN` 可用构建参数 `--build-arg` 指定。
 
@@ -273,23 +304,27 @@ docker build --target gateway -t leosa-gateway .
 - **failed 计数**（基础设施级瞬断重试耗尽）用 `redis-cli` 查看：
 
   ```bash
-  docker exec <redis 容器名> redis-cli -a "$REDIS_PASSWORD" --no-auth-warning zcard leosa:queue:generation-tasks:failed
+  docker exec leosa-redis sh -c 'REDISCLI_AUTH=$(cat /secrets/redis_password) redis-cli --no-auth-warning zcard leosa:queue:generation-tasks:failed'
   ```
 
   持续增长说明存在反复崩溃的任务（毒任务），结合后端日志 `task_row_missing` / `submission_uncertain` 事件定位。
 
 ## 数据与持久化
 
-Docker 环境推荐只挂载 `/data`，入口脚本会使用容器默认值初始化以下路径：
+Docker 部署的持久化由 `LEOSA_DATA_DIR`（默认 `deploy/leosa-data`，相对 compose 文件所在目录）统一承载：
 
-| 容器路径 | 内容 |
-| --- | --- |
-| `/data/.env` | 运行配置 |
-| `/data/uploads` | 上传与生成结果 |
+| 宿主机路径（相对 `LEOSA_DATA_DIR`） | 容器内路径 | 内容 |
+| --- | --- | --- |
+| `secrets/` | 基础设施 `/secrets`、api `/data/secrets` | 自动生成的 PostgreSQL / Redis 密码与 `redis.conf`（持久化状态，随数据目录备份，勿删） |
+| `.env` | api `/data/.env`、web `/data/.env`（只读） | 应用运行配置（首次由 api 生成） |
+| `uploads/` | api `/data/uploads` | 上传与生成结果 |
+| `pgdata/` | postgres `/var/lib/postgresql/data` | PostgreSQL 数据 |
+| `redisdata/` | redis `/data` | Redis AOF 数据 |
 
-数据库在外置 PostgreSQL 中（compose 示例使用独立数据卷），不落在 `/data` 卷内。Redis 数据（AOF）落在数据卷的 `redisdata` 子目录。
+- 可选的部署 `.env`（`deploy/.env`）只用于 compose 插值，与上表运行期 `.env` 不是同一个文件，不要放进 `LEOSA_DATA_DIR`。
+- `docker compose down` 不会删除宿主机目录；删除 `secrets/` 会导致下次基础设施启动生成新密码，与已有 PG / Redis 数据及应用配置不一致。
 
-升级镜像前建议先备份整个数据目录。
+升级镜像前建议先备份整个数据目录（含 `secrets/`）。
 
 ## 对象存储（S3 兼容后端）
 

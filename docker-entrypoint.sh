@@ -2,19 +2,43 @@
 set -e
 
 # ------------------------------------------------------------
-# 配置来源：/data/.env（数据卷内，即 NAS 的 /share/Container/leosa/.env）
+# 配置来源：/data/.env（数据卷内，宿主机为 LEOSA_DATA_DIR/.env）
 # 不存在则自动生成初始配置（幂等：已存在则原样使用，绝不覆盖用户修改）：
 #   - 已通过 -e 传入的变量原样写入（环境变量优先）
-#   - 未传入的使用 Docker 默认值
+#   - 未传入的使用默认值
 #   - JWT_SECRET_KEY 缺失时自动生成随机密钥并持久化（重启不变）
-# 数据库固定为服务器模式（真 PostgreSQL，连接串由 compose 注入 DATABASE_URL）；
-# 任务队列与分布式限流共用的 Redis 连接串由 compose 注入 REDIS_URL（不可达时启动失败）。
+# 数据库固定为服务器模式（真 PostgreSQL，连接串取自 DATABASE_URL）；
+# 任务队列与分布式限流共用 REDIS_URL（不可达时启动失败）。
+# 零配置部署：未显式注入 DATABASE_URL / REDIS_URL 时，从基础设施 compose
+# 在共享数据目录生成的 /data/secrets/{postgres_password,redis_password}
+# 拼出默认连接串（主机名 postgres / redis 由共享 Docker 网络解析）。
 # ------------------------------------------------------------
+resolve_default_urls() {
+  if [ -z "${DATABASE_URL:-}" ] && [ -s /data/secrets/postgres_password ]; then
+    DATABASE_URL="postgres://leosa:$(cat /data/secrets/postgres_password)@postgres:5432/leosa"
+  fi
+  if [ -z "${REDIS_URL:-}" ] && [ -s /data/secrets/redis_password ]; then
+    REDIS_URL="redis://:$(cat /data/secrets/redis_password)@redis:6379"
+  fi
+}
+
 if [ ! -f /data/.env ]; then
+  # 生成配置前先完成连接串推导与校验，避免写出不完整的 /data/.env
+  resolve_default_urls
+  if [ -z "${DATABASE_URL:-}" ]; then
+    echo "ERROR: 未找到 DATABASE_URL，且共享密码文件 /data/secrets/postgres_password 不存在。" >&2
+    echo "       请先启动基础设施编排（deploy/docker-compose.infra.yml），或显式设置 DATABASE_URL。" >&2
+    exit 1
+  fi
+  if [ -z "${REDIS_URL:-}" ]; then
+    echo "ERROR: 未找到 REDIS_URL，且共享密码文件 /data/secrets/redis_password 不存在。" >&2
+    echo "       请先启动基础设施编排（deploy/docker-compose.infra.yml），或显式设置 REDIS_URL。" >&2
+    exit 1
+  fi
   cat > /data/.env <<EOF
 # ============================================================
 # Leosa 配置（容器首次启动自动生成）
-# 宿主机路径: /share/Container/leosa/.env
+# 宿主机路径: LEOSA_DATA_DIR/.env（容器内 /data/.env）
 # 修改后重启容器生效
 # 运行期业务参数（注册开关、上传限制、Worker、超时、代理等）不在此文件，
 # 存放在数据库 system_settings 表，首次启动自动写入默认值
@@ -25,12 +49,14 @@ if [ ! -f /data/.env ]; then
 # JWT 签名密钥（首次启动自动生成；更换：openssl rand -hex 32）
 JWT_SECRET_KEY="${JWT_SECRET_KEY:-$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")}"
 
-# ---------- 后端：数据库（服务器模式：真 PostgreSQL，由 compose 注入） ----------
+# ---------- 后端：数据库（服务器模式：真 PostgreSQL） ----------
+# 由部署环境显式注入，或由零配置共享密钥推导（见 docker-entrypoint.sh）
 DATABASE_URL="${DATABASE_URL}"
 # 每个进程的 PostgreSQL 连接池上限；未设置时应用默认 10，多副本时按 max_connections 规划
 # DATABASE_POOL_MAX=10
 
-# ---------- 后端：任务队列（BullMQ）与分布式限流，由 compose 注入；Redis 不可达时启动失败 ----------
+# ---------- 后端：任务队列（BullMQ）与分布式限流；Redis 不可达时启动失败 ----------
+# 由部署环境显式注入，或由零配置共享密钥推导（见 docker-entrypoint.sh）
 REDIS_URL="${REDIS_URL}"
 
 # ---------- 后端：服务 ----------
@@ -70,6 +96,10 @@ set -a
 . /app/.env
 set +a
 
+# /data/.env 已存在但连接串为空时，同样从共享密钥补全并导出
+resolve_default_urls
+export DATABASE_URL REDIS_URL
+
 # ------------------------------------------------------------
 # 默认值（环境变量优先）
 # ------------------------------------------------------------
@@ -85,14 +115,15 @@ export ALLOW_INSECURE_SECRETS="${ALLOW_INSECURE_SECRETS:-false}"
 # ------------------------------------------------------------
 if [ -z "$JWT_SECRET_KEY" ]; then
   echo "ERROR: 必须设置 JWT_SECRET_KEY。" >&2
-  echo "       在 /data/.env（NAS 宿主机: /share/Container/leosa/.env）中设置，" >&2
+  echo "       在 /data/.env 中设置（或删除该文件让容器首次启动自动生成），" >&2
   echo "       或 docker run -e JWT_SECRET_KEY=... 传入。" >&2
   echo "       生成方式：openssl rand -hex 32" >&2
   exit 1
 fi
 if [ -z "$DATABASE_URL" ]; then
   echo "ERROR: 必须设置 DATABASE_URL（服务器模式连接串，形如 postgres://user:pass@postgres:5432/leosa）。" >&2
-  echo "       NAS compose 已自动注入；手工 docker run 时请用 -e DATABASE_URL=... 传入。" >&2
+  echo "       请先启动基础设施编排（deploy/docker-compose.infra.yml）生成共享密钥，" >&2
+  echo "       或用环境变量 / -e 显式设置 DATABASE_URL 指向可达的 PostgreSQL。" >&2
   exit 1
 fi
 case "$DATABASE_URL" in
@@ -104,7 +135,8 @@ case "$DATABASE_URL" in
 esac
 if [ -z "$REDIS_URL" ]; then
   echo "ERROR: 必须设置 REDIS_URL（任务队列与分布式限流共用，形如 redis://:pass@redis:6379）。" >&2
-  echo "       NAS compose 已自动注入；手工 docker run 时请用 -e REDIS_URL=... 传入。" >&2
+  echo "       请先启动基础设施编排（deploy/docker-compose.infra.yml）生成共享密钥，" >&2
+  echo "       或用环境变量 / -e 显式设置 REDIS_URL 指向可达的 Redis。" >&2
   exit 1
 fi
 

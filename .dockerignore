@@ -52,7 +52,8 @@ models
 
 # 镜像自身的编排文件（不打进镜像）
 Dockerfile
-docker-compose.yml
+docker-compose*.yml
+deploy
 .dockerignore
 
 # 开发期工具（迁移授权只发生在开发机，部署侧只做 migrate deploy）

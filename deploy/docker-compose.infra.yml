@@ -1,0 +1,123 @@
+# ============================================================
+# Leosa 基础设施编排：PostgreSQL 17 + Redis 7
+# - 先启动本文件（基础设施独立生命周期），再启动 docker-compose.app.yml
+# - 零配置执行即用：在本目录执行 `docker compose -f docker-compose.infra.yml up -d`
+#   - 数据默认落在本目录 ./leosa-data（可用 LEOSA_DATA_DIR 覆盖）
+#   - 网络默认 leosa-net，由本文件自动创建（可用 LEOSA_NETWORK 覆盖，应用侧取同值）
+#   - 首次启动自动生成随机数据库/Redis 密码并持久化到 <数据目录>/secrets/ 下，
+#     应用容器从同一数据目录读取并自动拼出连接串，无需手写 .env 或密码
+# - 可选覆盖（环境变量或同目录 .env，仅在首次生成密钥/需要自定义时设置）：
+#   POSTGRES_PASSWORD / REDIS_PASSWORD 作为初始密码；LEOSA_DATA_DIR / LEOSA_NETWORK
+# ============================================================
+name: leosa-infra
+
+services:
+  # 一次性密钥初始化：仅补齐缺失的密码文件与派生 redis.conf（幂等），完成后退出
+  secrets-init:
+    image: postgres:17-alpine
+    container_name: leosa-secrets-init
+    restart: "no"
+    environment:
+      # 可选初始密码（留空则随机生成）；容器内 shell 读取时用 $$ 转义
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p /secrets
+        if [ ! -s /secrets/postgres_password ]; then
+          if [ -n "$${POSTGRES_PASSWORD:-}" ]; then
+            printf '%s' "$$POSTGRES_PASSWORD" > /secrets/postgres_password
+          else
+            head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > /secrets/postgres_password
+          fi
+        fi
+        if [ ! -s /secrets/redis_password ]; then
+          if [ -n "$${REDIS_PASSWORD:-}" ]; then
+            printf '%s' "$$REDIS_PASSWORD" > /secrets/redis_password
+          else
+            head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > /secrets/redis_password
+          fi
+        fi
+        chmod 600 /secrets/postgres_password /secrets/redis_password
+        printf 'requirepass %s\n' "$$(cat /secrets/redis_password)" > /secrets/redis.conf
+        chmod 644 /secrets/redis.conf
+    volumes:
+      - ${LEOSA_DATA_DIR:-./leosa-data}/secrets:/secrets
+    networks:
+      - leosa
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: leosa-postgres
+    depends_on:
+      secrets-init:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: leosa
+      # 密码取自 secrets-init 生成/种子写入的共享密码文件
+      POSTGRES_PASSWORD_FILE: /secrets/postgres_password
+      POSTGRES_DB: leosa
+    # 2核2G 内存约束：shared_buffers 128MB、连接收敛、autovacuum 收敛
+    command: >
+      postgres -c shared_buffers=128MB -c max_connections=20
+               -c work_mem=8MB -c maintenance_work_mem=64MB
+               -c autovacuum_max_workers=2
+    volumes:
+      - ${LEOSA_DATA_DIR:-./leosa-data}/pgdata:/var/lib/postgresql/data
+      - ${LEOSA_DATA_DIR:-./leosa-data}/secrets:/secrets:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U leosa -d leosa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - leosa
+
+  redis:
+    image: redis:7-alpine
+    container_name: leosa-redis
+    depends_on:
+      secrets-init:
+        condition: service_completed_successfully
+    # 本应用专用实例（任务队列 + 分布式限流；specs/platform/task-queue-bullmq.md 规则 8）：
+    # - requirepass 取自 secrets-init 派生的 redis.conf（密钥来自共享密码文件）
+    # - appendonly yes + everysec：队列派发状态崩溃后可恢复
+    # - maxmemory 256MB + noeviction：队列键被驱逐 = 派发丢失，宁可写失败（由
+    #   DB 行 + 对账清扫兜底自愈），不可静默丢数据
+    command:
+      - redis-server
+      - /secrets/redis.conf
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - ${LEOSA_DATA_DIR:-./leosa-data}/redisdata:/data
+      - ${LEOSA_DATA_DIR:-./leosa-data}/secrets:/secrets:ro
+    ports:
+      # 本地开发机与运维直达（内网）；不需要时删掉这两行，仅容器网络内可达
+      - "9835:6379"
+    healthcheck:
+      # 密码从共享密码文件读取（容器内无部署期环境变量）
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - leosa
+
+# 基础设施创建共享网络（默认 leosa-net，可用 LEOSA_NETWORK 覆盖）；
+# 应用编排以外部网络加入同名网络
+networks:
+  leosa:
+    name: ${LEOSA_NETWORK:-leosa-net}

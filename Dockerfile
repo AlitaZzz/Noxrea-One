@@ -1,5 +1,5 @@
 # ============================================================
-# Leosa - 三镜像构建（数据库为外置 PostgreSQL，见 docker-compose.nas.yml）
+# Leosa - 三镜像构建（部署编排见 deploy/docker-compose.infra.yml 与 deploy/docker-compose.app.yml）
 #   - gateway : Nginx 网关，唯一对外入口 3000 -> web:3000（页面）/ api:9211（API）
 #   - web     : Next.js SSR（next start），容器内 3000（仅容器网络）
 #   - api     : Hono HTTP + Worker，容器内 9211（仅容器网络）

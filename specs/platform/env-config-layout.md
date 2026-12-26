@@ -109,3 +109,9 @@
 - `WEB_APP_NAME` 与 Next rewrite 的 `WEB_API_ORIGIN` 在 `web` 构建期固化（Dockerfile ARG，`WEB_API_ORIGIN` 默认 `http://api:9211`）；运行期 `proxy.ts` 读取进程环境中的 `WEB_API_ORIGIN`。`WEB_AUTH_GATE_MODE` 容器内仍运行期可调：`/data/.env` 文件值 > 容器环境变量 > 默认 `fail-open`，仅 `fail-closed` 生效，修改后重启 `web` 容器。
 - `UPLOAD_BATCH_MAX_MB` 由后端校验与本地 Next 开发代理（`proxyClientMaxBodySize`）共用；生产 Nginx 上传入口 `location = /api/files/upload` 设 `client_max_body_size 0` 并关闭请求/响应缓冲，不设固定长度上限，修改后重启 `api` 容器即可。
 - `.env.example`、`docker-entrypoint.sh` 生成模板注释与 `README.md` 同步为 Next.js + Nginx 网关口径。验证结果见新 Spec「当前状态」。
+
+增量（2026-12-26，拆分部署与零配置连接串，见 [docker-compose-split-deployment.md](docker-compose-split-deployment.md)）：
+
+- 编排拆分为 `deploy/docker-compose.infra.yml`（基础设施）与 `deploy/docker-compose.app.yml`（应用），变量命名不变。
+- `DATABASE_URL` / `REDIS_URL` 仍可由部署环境显式注入（优先，指向外部实例时使用）；未注入或为空时，`api` 入口从基础设施生成的共享密钥 `/data/secrets/{postgres_password,redis_password}` 推导默认连接串（主机名 `postgres` / `redis`）。两条连接串在首次启动时写入 `/data/.env` 并固化，此后修改注入项不生效。
+- 新增部署级可选覆盖变量 `LEOSA_DATA_DIR`（默认 `./leosa-data`）与 `LEOSA_NETWORK`（默认 `leosa-net`），仅由 compose 读取；部署 `.env` 与运行期 `/data/.env` 职责分离。

@@ -42,7 +42,7 @@
 | 5 | 迁移授权 `npm run db:migrate:new` 依赖 `prisma-pglite` 的 `createPgliteMigration`（影子 PGlite + schema 差分），不启动任何数据库 | [author-migration.mts:1-28](../../scripts/db/author-migration.mts)、[prisma.config.ts:1-23](../../prisma.config.ts) |
 | 6 | 存储类 CLI 的 `bootstrapCliCore` 调用 `ensureLocalMigrations`（服务器模式下为 no-op，但形成本地模式依赖） | [cli-bootstrap.mts:12-18](../../scripts/storage/cli-bootstrap.mts) |
 | 7 | 5 个真实库测试使用临时目录 `file:` URL + `ensureLocalMigrations` + `closeLocalDatabase`：settings、user、user-avatar-ledger、asset-folder-constraint、file-ref-ledger-bulk | [settings/index.test.ts:14-45](../../server/__tests__/core/settings/index.test.ts) 等 |
-| 8 | 生产容器固定服务器模式：compose 注入 `DATABASE_URL`，entrypoint 执行 `prisma migrate deploy` 后启动 | [docker-entrypoint.sh:150-170](../../docker-entrypoint.sh)、[docker-compose.nas.yml](../../docker-compose.nas.yml) |
+| 8 | 生产容器固定服务器模式：compose 注入 `DATABASE_URL`，entrypoint 执行 `prisma migrate deploy` 后启动 | [docker-entrypoint.sh:150-170](../../docker-entrypoint.sh)、[deploy/docker-compose.infra.yml](../../deploy/docker-compose.infra.yml)、[deploy/docker-compose.app.yml](../../deploy/docker-compose.app.yml) |
 | 9 | README 与 `.env.example` 仍将“不设置 DATABASE_URL 即本地模式”作为快速开始路径 | [README.md:96](../../README.md)、[:149](../../README.md)、[.env.example:36-41](../../.env.example) |
 | 10 | 当前开发环境已使用 NAS PostgreSQL 与 S3 演练桶，日常不使用 PGlite | 用户 2026-10-21 陈述 |
 | 11 | 本地存储后端被至少 9 个存储/上传测试文件使用，是测试基座；生产为 S3，且启动探测失败即失败、无静默降级 | `grep LocalStorageBackend server/__tests__`；[bootstrap.ts:56-64](../../server/bootstrap.ts) |
