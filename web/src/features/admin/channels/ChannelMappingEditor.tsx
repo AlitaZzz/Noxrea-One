@@ -165,29 +165,47 @@ function FileMappingTargetEditor({
       </div>
     );
   }
+  const isFileArray = kind === "file[]";
   return (
     <div className="space-y-1.5">
       <Input
         type="text"
         className="h-7 font-mono text-xs"
         value={target}
-        placeholder={String(t("admin.channels.mapping.targetPlaceholder"))}
-        aria-label={`${label} ${String(t("admin.channels.mapping.upstreamFieldSuffix"))}`}
+        placeholder={String(
+          t(
+            isFileArray
+              ? "admin.channels.mapping.fileArrayTargetPlaceholder"
+              : "admin.channels.mapping.targetPlaceholder",
+          ),
+        )}
+        aria-label={`${label} ${String(
+          t(
+            isFileArray
+              ? "admin.channels.mapping.fileArrayTargetSuffix"
+              : "admin.channels.mapping.upstreamFieldSuffix",
+          ),
+        )}`}
         autoComplete="off"
         {...errorProps}
         onChange={(event) => onTarget(event.target.value.trim())}
       />
-      {kind === "file[]" ? (
-        <Input
-          type="text"
-          className="h-7 font-mono text-xs"
-          value={singleTarget}
-          placeholder={String(t("admin.channels.mapping.singleTargetPlaceholder"))}
-          aria-label={String(t("admin.channels.mapping.singleTargetAria", { label }))}
-          autoComplete="off"
-          {...errorProps}
-          onChange={(event) => onSingleTarget(event.target.value.trim())}
-        />
+      {isFileArray ? (
+        <>
+          <Input
+            type="text"
+            className="h-7 font-mono text-xs"
+            value={singleTarget}
+            placeholder={String(t("admin.channels.mapping.singleTargetPlaceholder"))}
+            aria-label={String(t("admin.channels.mapping.singleTargetAria", { label }))}
+            autoComplete="off"
+            {...errorProps}
+            onChange={(event) => onSingleTarget(event.target.value.trim())}
+          />
+          <FieldDescription className="text-xs leading-relaxed">
+            {t("admin.channels.mapping.fileArrayHint")}
+          </FieldDescription>
+        </>
       ) : null}
     </div>
   );
@@ -691,8 +709,20 @@ function ByVideoModeEditor({
                       type="text"
                       className="h-7 font-mono text-xs"
                       value={branch?.target ?? ""}
-                      placeholder={String(t("admin.channels.mapping.targetPlaceholder"))}
-                      aria-label={`${modeLabel} ${String(t("admin.channels.mapping.upstreamFieldSuffix"))}`}
+                      placeholder={String(
+                        t(
+                          kind === "file[]"
+                            ? "admin.channels.mapping.fileArrayTargetPlaceholder"
+                            : "admin.channels.mapping.targetPlaceholder",
+                        ),
+                      )}
+                      aria-label={`${modeLabel} ${String(
+                        t(
+                          kind === "file[]"
+                            ? "admin.channels.mapping.fileArrayTargetSuffix"
+                            : "admin.channels.mapping.upstreamFieldSuffix",
+                        ),
+                      )}`}
                       autoComplete="off"
                       onChange={(event) =>
                         updateBranch((b) => {
@@ -701,25 +731,30 @@ function ByVideoModeEditor({
                       }
                     />
                     {kind === "file[]" ? (
-                      <Input
-                        type="text"
-                        className="h-7 font-mono text-xs"
-                        value={branch?.singleTarget ?? ""}
-                        placeholder={String(t("admin.channels.mapping.singleTargetPlaceholder"))}
-                        aria-label={`${modeLabel} ${String(
-                          t("admin.channels.mapping.singleTargetAria", {
-                            label: videoSourceLabelOf(t, sourceKey as VideoSourceKey),
-                          }),
-                        )}`}
-                        autoComplete="off"
-                        onChange={(event) =>
-                          updateBranch((b) => {
-                            const value = event.target.value.trim();
-                            if (value) b.singleTarget = value;
-                            else delete b.singleTarget;
-                          })
-                        }
-                      />
+                      <>
+                        <Input
+                          type="text"
+                          className="h-7 font-mono text-xs"
+                          value={branch?.singleTarget ?? ""}
+                          placeholder={String(t("admin.channels.mapping.singleTargetPlaceholder"))}
+                          aria-label={`${modeLabel} ${String(
+                            t("admin.channels.mapping.singleTargetAria", {
+                              label: videoSourceLabelOf(t, sourceKey as VideoSourceKey),
+                            }),
+                          )}`}
+                          autoComplete="off"
+                          onChange={(event) =>
+                            updateBranch((b) => {
+                              const value = event.target.value.trim();
+                              if (value) b.singleTarget = value;
+                              else delete b.singleTarget;
+                            })
+                          }
+                        />
+                        <FieldDescription className="text-xs leading-relaxed">
+                          {t("admin.channels.mapping.fileArrayHint")}
+                        </FieldDescription>
+                      </>
                     ) : null}
                   </div>
                 )}
@@ -1159,6 +1194,7 @@ export function ChannelMappingEditor({
   onCopyFromIdChange,
   mappingError,
   onMessage,
+  onConfigCopied,
 }: {
   draft: ChannelModelDraft;
   updateDraft: DraftUpdater;
@@ -1168,6 +1204,7 @@ export function ChannelMappingEditor({
   onCopyFromIdChange: (id: string) => void;
   mappingError: ChannelMappingFieldError | null;
   onMessage: (kind: "info" | "success", text: string) => void;
+  onConfigCopied: () => void;
 }) {
   const { t } = useTranslation();
 
@@ -1237,6 +1274,7 @@ export function ChannelMappingEditor({
       next.constantsText = JSON.stringify(next.executionConfig.constants ?? {}, null, 2);
       return next;
     });
+    onConfigCopied();
     onMessage("success", String(t("admin.channels.messages.configCopied", { key: source.upstreamModelKey })));
   };
 

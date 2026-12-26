@@ -10,6 +10,7 @@ import {
   protocolsForCapability,
   REF_KINDS,
   type RefDeliveryKind,
+  type RequestBodyFormat,
 } from "@leosa/shared/channels";
 import { useTranslation } from "react-i18next";
 
@@ -57,6 +58,7 @@ interface ChannelBasicTabProps {
   onKeyChange: (value: string) => void;
   onCapabilityChange: (value: string) => void;
   onProtocolChange: (value: string) => void;
+  onEndpointFormatChange: (endpointKey: string, format: RequestBodyFormat) => void;
   onEnabledChange: (checked: boolean) => void;
   updateRefDeliveryDraft: DraftUpdater;
   updateAdvancedDraft: DraftUpdater;
@@ -79,11 +81,13 @@ function ProtocolEndpointsEditor({
   protocol,
   draft,
   mutate,
+  onFormatChange,
   error,
 }: {
   protocol: NonNullable<ReturnType<typeof protocolById>>;
   draft: ChannelModelDraft;
   mutate: DraftUpdater;
+  onFormatChange: (endpointKey: string, format: RequestBodyFormat) => void;
   error: ChannelAdvancedFieldError | null;
 }) {
   const { t } = useTranslation();
@@ -132,20 +136,7 @@ function ProtocolEndpointsEditor({
                 <>
                   <Select
                     value={format}
-                    onValueChange={(value) =>
-                      mutate((prev) => {
-                        const nextFormats = { ...(prev.executionConfig.requestFormats ?? {}) };
-                        if (value === "multipart") nextFormats[endpoint.key] = "multipart";
-                        else delete nextFormats[endpoint.key];
-                        return {
-                          ...prev,
-                          executionConfig: {
-                            ...prev.executionConfig,
-                            requestFormats: Object.keys(nextFormats).length ? nextFormats : undefined,
-                          },
-                        };
-                      })
-                    }
+                    onValueChange={(value) => onFormatChange(endpoint.key, value as RequestBodyFormat)}
                   >
                     <SelectTrigger
                       id={`cm-endpoint-format-${endpoint.key}`}
@@ -194,6 +185,7 @@ export function ChannelBasicTab({
   onKeyChange,
   onCapabilityChange,
   onProtocolChange,
+  onEndpointFormatChange,
   onEnabledChange,
   updateRefDeliveryDraft,
   updateAdvancedDraft,
@@ -429,6 +421,7 @@ export function ChannelBasicTab({
                 protocol={protocol}
                 draft={draft}
                 mutate={updateAdvancedDraft}
+                onFormatChange={onEndpointFormatChange}
                 error={advancedError}
               />
             ) : null}

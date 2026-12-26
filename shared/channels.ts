@@ -1288,6 +1288,11 @@ export function isFileMappingKind(kind: string | null | undefined): boolean {
   return (FILE_MAPPING_KINDS as readonly string[]).includes(String(kind ?? ""));
 }
 
+const REF_SOURCE_KEYS: ReadonlySet<string> = new Set(["refImages", "refVideos", "refAudios"]);
+function isRefSourceKey(value: string): value is RefSourceKey {
+  return REF_SOURCE_KEYS.has(value);
+}
+
 export interface ExecutionMapping {
   source: string;
   target: string;
@@ -1316,12 +1321,258 @@ function baseMapping(source: string, target: string, extra: Partial<ExecutionMap
   return { source, target, kind: "single", ...extra };
 }
 
+type ReferenceMappingTemplate = Omit<ExecutionMapping, "source">;
+
+interface ProtocolReferenceDefaults {
+  json?: Partial<Record<RefSourceKey, ReferenceMappingTemplate>>;
+  multipart?: Partial<Record<RefSourceKey, ReferenceMappingTemplate>>;
+}
+
+/** 协议默认参考素材映射（JSON / multipart 单一来源）；没有默认字段名的源 / 分支不在目录中声明。 */
+const PROTOCOL_REFERENCE_DEFAULTS: Readonly<Record<string, ProtocolReferenceDefaults>> = {
+  "openai-image": {
+    json: {
+      refImages: { target: "image_urls", kind: "array" },
+    },
+    multipart: {
+      refImages: { target: "image[]", kind: "file[]", singleTarget: "image" },
+    },
+  },
+  "ark-image": {
+    json: {
+      refImages: { target: "image", kind: "array" },
+    },
+  },
+  "ark-video": {
+    json: {
+      refImages: { target: "image_url", kind: "content[]" },
+      refVideos: { target: "video_url", kind: "content[]" },
+      refAudios: { target: "audio_url", kind: "content[]" },
+    },
+  },
+  "openai-video": {
+    json: {
+      refImages: {
+        target: "",
+        kind: "byVideoMode",
+        byVideoMode: {
+          image_to_video: { target: "first_frame_image", kind: "slot:first" },
+          first_last_frame: { target: "", kind: "pair", pair: ["first_frame_image", "last_frame_image"] },
+          omni_reference: { target: "image_urls", kind: "array" },
+          video_edit: { target: "image_urls", kind: "array" },
+          video_to_video: { target: "image_urls", kind: "array" },
+        },
+      },
+      refVideos: {
+        target: "",
+        kind: "byVideoMode",
+        byVideoMode: {
+          omni_reference: { target: "video_urls", kind: "array" },
+          video_extend: { target: "video_urls", kind: "array" },
+          video_edit: { target: "video_urls", kind: "array" },
+          video_to_video: { target: "video_urls", kind: "array" },
+        },
+      },
+      refAudios: {
+        target: "",
+        kind: "byVideoMode",
+        byVideoMode: {
+          omni_reference: { target: "audio_urls", kind: "array" },
+        },
+      },
+    },
+    multipart: {
+      refImages: {
+        target: "",
+        kind: "byVideoMode",
+        byVideoMode: {
+          image_to_video: { target: "first_frame", kind: "file[]" },
+          first_last_frame: { target: "", kind: "file-pair", pair: ["first_frame", "last_frame"] },
+          omni_reference: { target: "image[]", kind: "file[]" },
+          video_edit: { target: "image[]", kind: "file[]" },
+          video_to_video: { target: "image[]", kind: "file[]" },
+        },
+      },
+      refVideos: {
+        target: "",
+        kind: "byVideoMode",
+        byVideoMode: {
+          omni_reference: { target: "video[]", kind: "file[]" },
+          video_extend: { target: "video[]", kind: "file[]" },
+          video_edit: { target: "video[]", kind: "file[]" },
+          video_to_video: { target: "video[]", kind: "file[]" },
+        },
+      },
+      refAudios: {
+        target: "",
+        kind: "byVideoMode",
+        byVideoMode: {
+          omni_reference: { target: "audio[]", kind: "file[]" },
+        },
+      },
+    },
+  },
+};
+
+function blankVideoBranch(modeKey: string, source: RefSourceKey, format: RequestBodyFormat): VideoModeBranch {
+  const kind = defaultVideoBranchKind(modeKey, source, format);
+  return {
+    target: "",
+    kind,
+    ...(kind === "pair" || kind === "file-pair" ? { pair: ["", ""] } : {}),
+  };
+}
+
+function orderedVideoModesForSource(modes: readonly string[], source: RefSourceKey): string[] {
+  const wanted = new Set(modes);
+  return VIDEO_MODES
+    .filter((mode) => wanted.has(mode.key) && videoModeUsesSource(mode.key, source))
+    .map((mode) => mode.key);
+}
+
+/** 协议在指定请求体格式下的参考素材默认映射（返回新对象；可传入视频模式列表过滤并补齐 byVideoMode 分支）。 */
+export function defaultReferenceMappingForFormat(
+  protocol: string | null | undefined,
+  capability: ChannelCapability,
+  source: RefSourceKey,
+  format: RequestBodyFormat = "json",
+  videoModes?: readonly string[] | null,
+): ExecutionMapping | null {
+  const protocolId = normalizeProtocolId(protocol, capability);
+  const defaults = PROTOCOL_REFERENCE_DEFAULTS[protocolId]?.[format]?.[source];
+  if (!defaults) return null;
+  const result: ExecutionMapping = { source, ...(cloneData(defaults) as ReferenceMappingTemplate) };
+  if (result.kind === "byVideoMode" && Array.isArray(videoModes)) {
+    const branches = result.byVideoMode ?? {};
+    const filtered: Record<string, VideoModeBranch> = {};
+    for (const modeKey of orderedVideoModesForSource(videoModes, source)) {
+      const existing = branches[modeKey];
+      filtered[modeKey] = existing ? cloneData(existing) : blankVideoBranch(modeKey, source, format);
+    }
+    result.byVideoMode = filtered;
+  }
+  return normalizeMapping(result);
+}
+
+function referenceMappingConflictsWithFormat(mapping: ExecutionMapping, format: RequestBodyFormat): boolean {
+  if (mapping.kind === "byVideoMode" && mapping.byVideoMode && typeof mapping.byVideoMode === "object" && !Array.isArray(mapping.byVideoMode)) {
+    const branchKinds = Object.values(mapping.byVideoMode as Record<string, unknown>).map((branch) => {
+      if (!branch || typeof branch !== "object" || Array.isArray(branch)) return "array";
+      return (branch as { kind?: string }).kind || "array";
+    });
+    return format === "json"
+      ? branchKinds.some((kind) => isFileMappingKind(kind))
+      : branchKinds.some((kind) => !isFileMappingKind(kind));
+  }
+  const kind = mapping.kind || "array";
+  return format === "json" ? isFileMappingKind(kind) : !isFileMappingKind(kind);
+}
+
+/** 映射结构与指定引用端点格式冲突的参考素材源（按映射顺序去重）。 */
+export function referenceMappingConflictSources(
+  mappings: readonly ExecutionMapping[] | null | undefined,
+  format: RequestBodyFormat,
+): string[] {
+  const sources: string[] = [];
+  for (const mapping of mappings ?? []) {
+    if (!isRefSourceKey(mapping.source)) continue;
+    if (!referenceMappingConflictsWithFormat(mapping, format) || sources.includes(mapping.source)) continue;
+    sources.push(mapping.source);
+  }
+  return sources;
+}
+
+export interface ReferenceMappingChange {
+  source: RefSourceKey;
+  before: ExecutionMapping;
+  after: ExecutionMapping;
+}
+
+export interface ReferenceMappingConversionInput {
+  protocol: string | null | undefined;
+  capability: ChannelCapability;
+  mappings: readonly ExecutionMapping[];
+  format: RequestBodyFormat;
+  videoModes?: readonly string[] | null;
+}
+
+export interface ReferenceMappingConversionResult {
+  mappings: ExecutionMapping[];
+  changes: ReferenceMappingChange[];
+}
+
+function fallbackReferenceMapping(
+  input: ReferenceMappingConversionInput,
+  mapping: ExecutionMapping,
+  videoModes: readonly string[] | null | undefined,
+): ExecutionMapping {
+  const source = mapping.source as RefSourceKey;
+  const format = input.format;
+  const byVideoModeFallback = mapping.kind === "byVideoMode" || (input.capability === "video" && source === "refImages");
+  if (byVideoModeFallback) {
+    const oldBranches = mapping.kind === "byVideoMode"
+      && mapping.byVideoMode && typeof mapping.byVideoMode === "object" && !Array.isArray(mapping.byVideoMode)
+      ? (mapping.byVideoMode as Record<string, VideoModeBranch>)
+      : null;
+    const modes = Array.isArray(videoModes)
+      ? orderedVideoModesForSource(videoModes, source)
+      : oldBranches
+        ? orderedVideoModesForSource(Object.keys(oldBranches), source)
+        : videoModesUsingSource(source);
+    const byVideoMode: Record<string, VideoModeBranch> = {};
+    for (const modeKey of modes) byVideoMode[modeKey] = blankVideoBranch(modeKey, source, format);
+    return normalizeMapping({ source, target: "", kind: "byVideoMode", byVideoMode });
+  }
+  return normalizeMapping({
+    source,
+    target: "",
+    kind: format === "multipart" ? "file[]" : "array",
+  });
+}
+
+/** 按目标请求体格式的协议默认模板重写草稿映射中的参考素材源；非参考映射与行顺序不变。 */
+export function convertReferenceMappingsForFormat(
+  input: ReferenceMappingConversionInput,
+): ReferenceMappingConversionResult {
+  const mappings: ExecutionMapping[] = [];
+  const changes: ReferenceMappingChange[] = [];
+  // JSON 目标始终恢复协议既有 JSON 默认模板（完整 byVideoMode 分支）；multipart 目标按当前开放视频模式生成分支。
+  const videoModes = input.format === "multipart" ? input.videoModes : null;
+  for (const mapping of input.mappings ?? []) {
+    if (!isRefSourceKey(mapping.source)) {
+      mappings.push(cloneData(mapping));
+      continue;
+    }
+    const after = defaultReferenceMappingForFormat(
+      input.protocol,
+      input.capability,
+      mapping.source,
+      input.format,
+      videoModes,
+    ) ?? fallbackReferenceMapping(input, mapping, videoModes);
+    mappings.push(after);
+    changes.push({ source: mapping.source, before: cloneData(mapping), after: cloneData(after) });
+  }
+  return { mappings, changes };
+}
+
+function templateReferenceMapping(
+  protocolId: string,
+  capability: ChannelCapability,
+  source: RefSourceKey,
+): ExecutionMapping {
+  const mapping = defaultReferenceMappingForFormat(protocolId, capability, source, "json");
+  if (!mapping) throw new Error(`missing reference template mapping: ${protocolId}/${source}`);
+  return mapping;
+}
+
 export function buildExecutionTemplate(protocol: string | null | undefined, capability: ChannelCapability, upstreamModelKey: string): ExecutionConfig {
   const protocolId = normalizeProtocolId(protocol, capability);
   const endpoints = protocolEndpointDefaults(protocolId);
   const key = String(upstreamModelKey || "").toLowerCase();
   const base = { version: 1 as const, endpoints, constants: {}, refDelivery: defaultRefDelivery() };
   if (protocolId === "openai-image") {
+    const refImages = templateReferenceMapping(protocolId, capability, "refImages");
     if (/gpt-image/.test(key)) {
       return {
         ...base,
@@ -1330,7 +1581,7 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
           baseMapping("resolution", "resolution"),
           baseMapping("quality", "quality"),
           baseMapping("n", "n"),
-          baseMapping("refImages", "image_urls", { kind: "array" }),
+          refImages,
         ],
       };
     }
@@ -1341,7 +1592,7 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
         baseMapping("resolution", "resolution"),
         baseMapping("quality", "quality"),
         baseMapping("n", "n"),
-        baseMapping("refImages", "image_urls", { kind: "array" }),
+        refImages,
       ],
     };
   }
@@ -1353,7 +1604,7 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
         baseMapping("resolution", ""),
         baseMapping("quality", ""),
         baseMapping("n", ""),
-        baseMapping("refImages", "image", { kind: "array" }),
+        templateReferenceMapping(protocolId, capability, "refImages"),
       ],
     };
   }
@@ -1366,9 +1617,9 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
         baseMapping("seconds", "duration"),
         baseMapping("generateAudio", "generate_audio", { omitFalse: true }),
         baseMapping("videoMode", ""),
-        baseMapping("refImages", "image_url", { kind: "content[]" }),
-        baseMapping("refVideos", "video_url", { kind: "content[]" }),
-        baseMapping("refAudios", "audio_url", { kind: "content[]" }),
+        templateReferenceMapping(protocolId, capability, "refImages"),
+        templateReferenceMapping(protocolId, capability, "refVideos"),
+        templateReferenceMapping(protocolId, capability, "refAudios"),
       ],
     };
   }
@@ -1381,31 +1632,9 @@ export function buildExecutionTemplate(protocol: string | null | undefined, capa
         baseMapping("seconds", "duration"),
         baseMapping("generateAudio", "generate_audio"),
         baseMapping("videoMode", "mode", { valueMap: { first_last_frame: "first_last" } }),
-        baseMapping("refImages", "", {
-          kind: "byVideoMode",
-          byVideoMode: {
-            image_to_video: { target: "first_frame_image", kind: "slot:first" },
-            first_last_frame: { target: "", kind: "pair", pair: ["first_frame_image", "last_frame_image"] },
-            omni_reference: { target: "image_urls", kind: "array" },
-            video_edit: { target: "image_urls", kind: "array" },
-            video_to_video: { target: "image_urls", kind: "array" },
-          },
-        }),
-        baseMapping("refVideos", "", {
-          kind: "byVideoMode",
-          byVideoMode: {
-            omni_reference: { target: "video_urls", kind: "array" },
-            video_extend: { target: "video_urls", kind: "array" },
-            video_edit: { target: "video_urls", kind: "array" },
-            video_to_video: { target: "video_urls", kind: "array" },
-          },
-        }),
-        baseMapping("refAudios", "", {
-          kind: "byVideoMode",
-          byVideoMode: {
-            omni_reference: { target: "audio_urls", kind: "array" },
-          },
-        }),
+        templateReferenceMapping(protocolId, capability, "refImages"),
+        templateReferenceMapping(protocolId, capability, "refVideos"),
+        templateReferenceMapping(protocolId, capability, "refAudios"),
       ],
     };
   }
@@ -2405,6 +2634,17 @@ export interface ChannelModelRequestBody {
   videoMode: string | null;
 }
 
+/** 承载参考素材的引用端点 key（图片按是否配置 image.edits 选择，视频固定 video.generations）。 */
+export function referenceEndpointKey(
+  capability: ChannelCapability,
+  executionConfig: Pick<ExecutionConfig, "endpoints">,
+): string {
+  const referenceEndpoint = (executionConfig.endpoints ?? {})["image.edits"];
+  return capability === "image"
+    ? (String(referenceEndpoint ?? "").trim() ? "image.edits" : "image.generations")
+    : capability === "video" ? "video.generations" : "text.completions";
+}
+
 /** 引用端点（承载参考素材的提交端点）及其有效请求体格式 */
 export function resolveReferenceEndpoint(
   capability: ChannelCapability,
@@ -2417,10 +2657,7 @@ export function resolveReferenceEndpoint(
     baseUrl: "",
     hasRefImages,
   }).endpointKey;
-  const referenceEndpoint = (executionConfig.endpoints ?? {})["image.edits"];
-  const referenceKey = capability === "image"
-    ? (String(referenceEndpoint ?? "").trim() ? "image.edits" : "image.generations")
-    : capability === "video" ? "video.generations" : "text.completions";
+  const referenceKey = referenceEndpointKey(capability, executionConfig);
   return {
     endpointKey,
     format: endpointBodyFormat(executionConfig, endpointKey),
@@ -3368,8 +3605,6 @@ export function mappingKindOptionsFor(
   }
   return ["single"];
 }
-
-const REF_SOURCE_KEYS: ReadonlySet<string> = new Set(["refImages", "refVideos", "refAudios"]);
 
 function isSafePartName(name: string): boolean {
   return isSafeMappingPath(name) && !/[\r\n]/.test(name) && name.length <= MAPPING_TARGET_MAX;

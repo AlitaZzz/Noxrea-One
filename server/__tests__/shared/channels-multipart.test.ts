@@ -8,7 +8,9 @@ import {
   buildChannelModelPreview,
   buildChannelModelRequestBody,
   buildExecutionTemplate,
+  convertReferenceMappingsForFormat,
   defaultChannelSchema,
+  defaultReferenceMappingForFormat,
   endpointBodyFormat,
   type ExecutionConfig,
   type ExecutionMapping,
@@ -17,6 +19,8 @@ import {
   normalizeExecutionConfig,
   normalizeMapping,
   normalizeRequestFormats,
+  referenceEndpointKey,
+  referenceMappingConflictSources,
   resolveReferenceEndpoint,
   validateChannelModelFields,
   type ChannelModelRecord,
@@ -609,5 +613,230 @@ describe("multipart Part 计划与预览（规则 3）", () => {
     expect(preview.format).toBe("multipart");
     expect(preview.parts.some((part) => part.type === "file")).toBe(false);
     expect(preview.refDeliverySummary).toContain("multipart/form-data");
+  });
+});
+
+describe("请求体格式切换的参考素材映射转换（规则 4.1）", () => {
+  it("协议默认模板单一来源：JSON 模板与默认参考映射一致，openai-image multipart 默认 file[] / image[] / image", () => {
+    const imageTemplate = buildExecutionTemplate("openai-image", "image", "flux-pro");
+    expect(imageTemplate.mappings.find((mapping) => mapping.source === "refImages")).toEqual(
+      defaultReferenceMappingForFormat("openai-image", "image", "refImages", "json"),
+    );
+    expect(defaultReferenceMappingForFormat("openai-image", "image", "refImages", "multipart")).toEqual({
+      source: "refImages",
+      target: "image[]",
+      kind: "file[]",
+      singleTarget: "image",
+    });
+
+    const videoTemplate = buildExecutionTemplate("openai-video", "video", "sora-2");
+    for (const source of ["refImages", "refVideos", "refAudios"] as const) {
+      expect(videoTemplate.mappings.find((mapping) => mapping.source === source)).toEqual(
+        defaultReferenceMappingForFormat("openai-video", "video", source, "json"),
+      );
+    }
+    const videoMultipartImages = defaultReferenceMappingForFormat("openai-video", "video", "refImages", "multipart");
+    expect(videoMultipartImages).toMatchObject({
+      kind: "byVideoMode",
+      byVideoMode: {
+        image_to_video: { target: "first_frame", kind: "file[]" },
+        first_last_frame: { target: "", kind: "file-pair", pair: ["first_frame", "last_frame"] },
+        omni_reference: { target: "image[]", kind: "file[]" },
+      },
+    });
+    expect(
+      defaultReferenceMappingForFormat("openai-video", "video", "refVideos", "multipart")?.byVideoMode?.video_extend,
+    ).toEqual({ target: "video[]", kind: "file[]" });
+    expect(
+      defaultReferenceMappingForFormat("openai-video", "video", "refAudios", "multipart")?.byVideoMode?.omni_reference,
+    ).toEqual({ target: "audio[]", kind: "file[]" });
+  });
+
+  it("默认参考映射可传入视频模式列表过滤并补齐 byVideoMode 分支", () => {
+    const mapping = defaultReferenceMappingForFormat(
+      "openai-video",
+      "video",
+      "refImages",
+      "multipart",
+      ["first_last_frame", "image_to_video", "text_to_video"],
+    );
+    expect(mapping?.kind).toBe("byVideoMode");
+    expect(Object.keys(mapping?.byVideoMode ?? {})).toEqual(["image_to_video", "first_last_frame"]);
+    expect(mapping?.byVideoMode?.first_last_frame).toEqual({
+      target: "",
+      kind: "file-pair",
+      pair: ["first_frame", "last_frame"],
+    });
+  });
+
+  it("referenceMappingConflictSources 检测 JSON / multipart 双向冲突（含 byVideoMode 分支）", () => {
+    const jsonMappings: ExecutionMapping[] = [
+      { source: "ratio", target: "size", kind: "single" },
+      { source: "refImages", target: "image_urls", kind: "array" },
+    ];
+    expect(referenceMappingConflictSources(jsonMappings, "json")).toEqual([]);
+    expect(referenceMappingConflictSources(jsonMappings, "multipart")).toEqual(["refImages"]);
+
+    const mixedVideo: ExecutionMapping[] = [
+      {
+        source: "refImages",
+        target: "",
+        kind: "byVideoMode",
+        byVideoMode: {
+          image_to_video: { target: "first_frame", kind: "file[]" },
+          first_last_frame: { target: "frame", kind: "array" },
+        },
+      },
+    ];
+    expect(referenceMappingConflictSources(mixedVideo, "json")).toEqual(["refImages"]);
+    expect(referenceMappingConflictSources(mixedVideo, "multipart")).toEqual(["refImages"]);
+    expect(
+      referenceEndpointKey("image", { endpoints: { "image.edits": "/images/edits" } }),
+    ).toBe("image.edits");
+    expect(referenceEndpointKey("image", { endpoints: {} })).toBe("image.generations");
+    expect(referenceEndpointKey("video", { endpoints: {} })).toBe("video.generations");
+  });
+
+  it("JSON → multipart 仅重写参考素材映射、清空不适用字段并保持非参考映射与行顺序", () => {
+    const beforeRef: ExecutionMapping = {
+      source: "refImages",
+      target: "image_urls",
+      kind: "array",
+      pair: ["stale_first", "stale_second"],
+      valueMap: { a: "b" },
+      sizeMode: "ratio",
+      singleTarget: "old_single",
+    };
+    const ratio: ExecutionMapping = { source: "ratio", target: "size", kind: "single", sizeMode: "ratio" };
+    const quality: ExecutionMapping = { source: "quality", target: "quality", kind: "single" };
+    const result = convertReferenceMappingsForFormat({
+      protocol: "openai-image",
+      capability: "image",
+      format: "multipart",
+      mappings: [ratio, beforeRef, quality],
+    });
+    expect(result.mappings.map((mapping) => mapping.source)).toEqual(["ratio", "refImages", "quality"]);
+    expect(result.mappings[0]).toEqual(ratio);
+    expect(result.mappings[2]).toEqual(quality);
+    expect(result.mappings[1]).toEqual({
+      source: "refImages",
+      target: "image[]",
+      kind: "file[]",
+      singleTarget: "image",
+    });
+    expect(result.changes).toHaveLength(1);
+    expect(result.changes[0]?.source).toBe("refImages");
+    expect(result.changes[0]?.before).toEqual(beforeRef);
+    expect(result.changes[0]?.after).toEqual(result.mappings[1]);
+  });
+
+  it("openai-video JSON → multipart 按开放模式重写 byVideoMode 分支；multipart → JSON 清除 singleTarget / file 结构", () => {
+    const videoTemplate = buildExecutionTemplate("openai-video", "video", "sora-2");
+    const videoModes = ["image_to_video", "first_last_frame", "omni_reference", "video_edit", "video_extend"];
+    const toMultipart = convertReferenceMappingsForFormat({
+      protocol: "openai-video",
+      capability: "video",
+      format: "multipart",
+      videoModes,
+      mappings: videoTemplate.mappings,
+    });
+    const multipartImages = toMultipart.mappings.find((mapping) => mapping.source === "refImages");
+    expect(multipartImages).toMatchObject({
+      kind: "byVideoMode",
+      byVideoMode: {
+        image_to_video: { target: "first_frame", kind: "file[]" },
+        first_last_frame: { target: "", kind: "file-pair", pair: ["first_frame", "last_frame"] },
+        omni_reference: { target: "image[]", kind: "file[]" },
+        video_edit: { target: "image[]", kind: "file[]" },
+      },
+    });
+    expect(multipartImages?.byVideoMode?.video_to_video).toBeUndefined();
+    const multipartVideos = toMultipart.mappings.find((mapping) => mapping.source === "refVideos");
+    expect(multipartVideos?.byVideoMode?.video_extend).toEqual({ target: "video[]", kind: "file[]" });
+    const multipartAudios = toMultipart.mappings.find((mapping) => mapping.source === "refAudios");
+    expect(multipartAudios?.byVideoMode?.omni_reference).toEqual({ target: "audio[]", kind: "file[]" });
+    expect(multipartAudios?.byVideoMode?.video_edit).toBeUndefined();
+    expect(toMultipart.changes.map((change) => change.source)).toEqual(["refImages", "refVideos", "refAudios"]);
+
+    const fromMultipart = convertReferenceMappingsForFormat({
+      protocol: "openai-video",
+      capability: "video",
+      format: "json",
+      videoModes: ["first_last_frame", "omni_reference"],
+      mappings: [
+        {
+          source: "refImages",
+          target: "",
+          kind: "byVideoMode",
+          byVideoMode: {
+            first_last_frame: { target: "", kind: "file-pair", pair: ["first", "last"], singleTarget: "stale" },
+            omni_reference: { target: "image[]", kind: "file[]", singleTarget: "image" },
+          },
+        },
+        { source: "ratio", target: "size", kind: "single" },
+      ],
+    });
+    const jsonImages = fromMultipart.mappings.find((mapping) => mapping.source === "refImages");
+    expect(jsonImages).toEqual(defaultReferenceMappingForFormat("openai-video", "video", "refImages", "json"));
+    expect(Object.keys(jsonImages?.byVideoMode ?? {})).toEqual([
+      "image_to_video",
+      "first_last_frame",
+      "omni_reference",
+      "video_edit",
+      "video_to_video",
+    ]);
+    expect(JSON.stringify(jsonImages)).not.toContain("singleTarget");
+    expect(fromMultipart.mappings[1]).toEqual({ source: "ratio", target: "size", kind: "single" });
+  });
+
+  it("multipart → JSON（openai-image）恢复默认 array → image_urls 并移除 singleTarget", () => {
+    const result = convertReferenceMappingsForFormat({
+      protocol: "openai-image",
+      capability: "image",
+      format: "json",
+      mappings: [
+        { source: "ratio", target: "size", kind: "single", sizeMode: "ratio" },
+        { source: "refImages", target: "image[]", kind: "file[]", singleTarget: "image", pair: ["stale", "pair"] },
+      ],
+    });
+    expect(result.mappings[1]).toEqual({ source: "refImages", target: "image_urls", kind: "array" });
+    expect(result.mappings[0]).toEqual({ source: "ratio", target: "size", kind: "single", sizeMode: "ratio" });
+  });
+
+  it("协议没有对应格式默认字段名时目标名 / pair 留空，不沿用旧 JSON 字段", () => {
+    const imageFallback = convertReferenceMappingsForFormat({
+      protocol: "ark-image",
+      capability: "image",
+      format: "multipart",
+      mappings: [{ source: "refImages", target: "image", kind: "array" }],
+    });
+    expect(imageFallback.mappings[0]).toEqual({ source: "refImages", target: "", kind: "file[]" });
+
+    const videoFallback = convertReferenceMappingsForFormat({
+      protocol: "ark-video",
+      capability: "video",
+      format: "multipart",
+      videoModes: ["image_to_video", "first_last_frame"],
+      mappings: [
+        {
+          source: "refImages",
+          target: "",
+          kind: "byVideoMode",
+          byVideoMode: {
+            image_to_video: { target: "image_url", kind: "slot:first" },
+            first_last_frame: { target: "", kind: "pair", pair: ["first_frame_image", "last_frame_image"] },
+          },
+        },
+      ],
+    });
+    expect(videoFallback.mappings[0]).toEqual({
+      source: "refImages",
+      target: "",
+      kind: "byVideoMode",
+      byVideoMode: {
+        image_to_video: { target: "", kind: "file[]" },
+        first_last_frame: { target: "", kind: "file-pair", pair: ["", ""] },
+      },
+    });
   });
 });

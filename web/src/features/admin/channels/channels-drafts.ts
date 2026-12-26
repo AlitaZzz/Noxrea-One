@@ -8,12 +8,16 @@ import {
   type ChannelsGraph,
   type ChannelsSnapshot,
   cloneData,
+  convertReferenceMappingsForFormat,
   type CustomParamField,
   defaultChannelSchema,
+  defaultReferenceMappingForFormat,
+  defaultVideoBranchKind,
+  draftVideoModes,
   effectiveParamSchemaFieldOrder,
   type ExecutionConfig,
+  type ExecutionMapping,
   type ExecutionRouteRecord,
-  isFileMappingKind,
   isRefField,
   type ModelOptionRecord,
   normalizeExecutionConfig,
@@ -29,12 +33,17 @@ import {
   type ParamSchema,
   type PublicModelRecord,
   type PublicModelWriteInput,
+  type ReferenceMappingChange,
+  referenceMappingConflictSources,
+  type RefSourceKey,
   type RequestBodyFormat,
   resolveReferenceEndpoint,
   routeEffective,
   schemaCanonicalFields,
   schemaFieldSeed,
+  videoModeByKey,
   type VideoModes,
+  videoModeUsesSource,
 } from "@leosa/shared/channels";
 
 import { ApiError } from "@/lib/api/client";
@@ -207,26 +216,167 @@ export function mappingFormatConflict(
   draft: Pick<ChannelModelDraft, "capability" | "paramSchema" | "executionConfig">,
 ): MappingFormatConflict {
   const referenceFormat = draftReferenceFormat(draft);
-  const sources: string[] = [];
-  for (const mapping of draft.executionConfig.mappings ?? []) {
-    if (!isRefField({ key: mapping.source })) continue;
-    const branchKinds = mapping.kind === "byVideoMode" && mapping.byVideoMode
-      && typeof mapping.byVideoMode === "object" && !Array.isArray(mapping.byVideoMode)
-      ? Object.values(mapping.byVideoMode as Record<string, unknown>).map((branch) => {
-          if (!branch || typeof branch !== "object" || Array.isArray(branch)) return "array";
-          return (branch as { kind?: string }).kind || "array";
-        })
-      : [];
-    const conflict = referenceFormat === "json"
-      ? (mapping.kind === "byVideoMode"
-        ? branchKinds.some((kind) => isFileMappingKind(kind))
-        : isFileMappingKind(mapping.kind || "array"))
-      : (mapping.kind === "byVideoMode"
-        ? branchKinds.some((kind) => !isFileMappingKind(kind))
-        : !isFileMappingKind(mapping.kind || "array"));
-    if (conflict && !sources.includes(mapping.source)) sources.push(mapping.source);
+  return {
+    referenceFormat,
+    sources: referenceMappingConflictSources(draft.executionConfig.mappings, referenceFormat),
+  };
+}
+
+/** 设置指定端点的请求体格式覆盖（multipart 写入覆盖，json 删除覆盖）。 */
+export function setDraftEndpointFormat(
+  draft: ChannelModelDraft,
+  endpointKey: string,
+  format: RequestBodyFormat,
+): ChannelModelDraft {
+  const next = cloneData(draft);
+  const requestFormats = { ...(next.executionConfig.requestFormats ?? {}) };
+  if (format === "multipart") requestFormats[endpointKey] = "multipart";
+  else delete requestFormats[endpointKey];
+  if (Object.keys(requestFormats).length) next.executionConfig.requestFormats = requestFormats;
+  else delete next.executionConfig.requestFormats;
+  return next;
+}
+
+/** 当前草稿参考素材源映射快照（深拷贝，按映射顺序）。 */
+export function referenceMappingsSnapshot(
+  draft: Pick<ChannelModelDraft, "executionConfig">,
+): ExecutionMapping[] {
+  return (draft.executionConfig.mappings ?? [])
+    .filter((mapping) => isRefField({ key: mapping.source }))
+    .map((mapping) => cloneData(mapping));
+}
+
+/** 用指定参考素材映射快照替换草稿中的参考素材映射，保留非参考映射及其位置。 */
+export function withReferenceMappings(
+  draft: ChannelModelDraft,
+  referenceMappings: readonly ExecutionMapping[],
+): ChannelModelDraft {
+  const incoming = new Map<string, ExecutionMapping>();
+  for (const mapping of referenceMappings) {
+    if (isRefField({ key: mapping.source })) incoming.set(mapping.source, cloneData(mapping));
   }
-  return { referenceFormat, sources };
+  const mappings: ExecutionMapping[] = [];
+  const used = new Set<string>();
+  for (const mapping of draft.executionConfig.mappings ?? []) {
+    if (!isRefField({ key: mapping.source })) {
+      mappings.push(cloneData(mapping));
+      continue;
+    }
+    const replacement = incoming.get(mapping.source);
+    if (!replacement) continue;
+    mappings.push(replacement);
+    used.add(mapping.source);
+  }
+  for (const [source, mapping] of incoming) {
+    if (!used.has(source)) mappings.push(cloneData(mapping));
+  }
+  const next = cloneData(draft);
+  next.executionConfig.mappings = mappings;
+  return next;
+}
+
+/** 快照恢复时按当前开放视频模式补齐参考映射缺失的 byVideoMode 分支（保留已有分支编辑）。 */
+export function reconcileReferenceVideoModes(
+  draft: Pick<ChannelModelDraft, "capability" | "protocol" | "videoModes">,
+  referenceMappings: readonly ExecutionMapping[],
+  format: RequestBodyFormat,
+): ExecutionMapping[] {
+  if (draft.capability !== "video") return referenceMappings.map((mapping) => cloneData(mapping));
+  const protocol = normalizeProtocolId(draft.protocol, draft.capability);
+  const supported = (draftVideoModes(draft)?.supported ?? []).filter((modeKey) => Boolean(videoModeByKey(modeKey)));
+  const defaultsCache = new Map<string, ExecutionMapping | null>();
+  return referenceMappings.map((raw) => {
+    const mapping = cloneData(raw);
+    if (!isRefField({ key: mapping.source }) || mapping.kind !== "byVideoMode") return mapping;
+    if (!mapping.byVideoMode || typeof mapping.byVideoMode !== "object" || Array.isArray(mapping.byVideoMode)) {
+      mapping.byVideoMode = {};
+    }
+    const source = mapping.source as RefSourceKey;
+    const wantedModes = supported.filter((modeKey) => videoModeUsesSource(modeKey, source));
+    if (!wantedModes.length) return normalizeMapping(mapping);
+    let defaults = defaultsCache.get(source);
+    if (defaults === undefined) {
+      defaults = defaultReferenceMappingForFormat(protocol, draft.capability, source, format);
+      defaultsCache.set(source, defaults);
+    }
+    const defaultBranches = defaults?.kind === "byVideoMode" ? defaults.byVideoMode : undefined;
+    for (const modeKey of wantedModes) {
+      if (mapping.byVideoMode[modeKey]) continue;
+      const defaultBranch = defaultBranches?.[modeKey];
+      if (defaultBranch) {
+        mapping.byVideoMode[modeKey] = cloneData(defaultBranch);
+        continue;
+      }
+      const kind = defaultVideoBranchKind(modeKey, source, format);
+      mapping.byVideoMode[modeKey] = {
+        target: "",
+        kind,
+        ...(kind === "pair" || kind === "file-pair" ? { pair: ["", ""] } : {}),
+      };
+    }
+    return normalizeMapping(mapping);
+  });
+}
+
+/** 按目标请求体格式的协议默认模板转换草稿中的参考素材映射（非参考映射与顺序不变）。 */
+export function convertDraftReferenceMappingsForFormat(
+  draft: ChannelModelDraft,
+  format: RequestBodyFormat,
+): { draft: ChannelModelDraft; changes: ReferenceMappingChange[] } {
+  const protocol = normalizeProtocolId(draft.protocol, draft.capability);
+  const videoModes = draft.capability === "video" ? (draftVideoModes(draft)?.supported ?? null) : null;
+  const result = convertReferenceMappingsForFormat({
+    protocol,
+    capability: draft.capability,
+    mappings: draft.executionConfig.mappings ?? [],
+    format,
+    videoModes,
+  });
+  const next = cloneData(draft);
+  next.executionConfig.mappings = result.mappings;
+  return { draft: next, changes: result.changes };
+}
+
+/** 转换后缺少必填目标字段名（target / pair）的参考素材源（按映射顺序去重）。 */
+export function missingReferenceTargetSources(
+  mappings: readonly ExecutionMapping[],
+  videoModes?: readonly string[] | null,
+): string[] {
+  const sources: string[] = [];
+  const targetMissing = (mapping: Pick<ExecutionMapping, "kind" | "target" | "pair">): boolean => {
+    if (mapping.kind === "pair" || mapping.kind === "file-pair") {
+      const pair = Array.isArray(mapping.pair) ? mapping.pair : [];
+      return !(pair[0] ?? "").trim() || !(pair[1] ?? "").trim();
+    }
+    return !(mapping.target ?? "").trim();
+  };
+  for (const mapping of mappings) {
+    if (!isRefField({ key: mapping.source })) continue;
+    let missing = false;
+    if (mapping.kind === "byVideoMode") {
+      const branches = mapping.byVideoMode && typeof mapping.byVideoMode === "object" && !Array.isArray(mapping.byVideoMode)
+        ? (mapping.byVideoMode as Record<string, unknown>) : {};
+      const modes = Array.isArray(videoModes)
+        ? videoModes.filter((modeKey) => videoModeUsesSource(modeKey, mapping.source))
+        : null;
+      for (const [modeKey, branch] of Object.entries(branches)) {
+        if (modes && !modes.includes(modeKey)) continue;
+        if (!branch || typeof branch !== "object" || Array.isArray(branch)) {
+          missing = true;
+          break;
+        }
+        if (targetMissing(branch as ExecutionMapping)) {
+          missing = true;
+          break;
+        }
+      }
+      if (!missing && modes) missing = modes.some((modeKey) => !branches[modeKey]);
+    } else {
+      missing = targetMissing(mapping);
+    }
+    if (missing && !sources.includes(mapping.source)) sources.push(mapping.source);
+  }
+  return sources;
 }
 
 /** 当前草稿的生效字段顺序（内置规范字段与本地自定义字段混排，受 fieldOrder 控制）。 */
