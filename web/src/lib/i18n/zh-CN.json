@@ -3429,8 +3429,6 @@
           "requestFormatAria": "{{endpoint}} 的请求体格式",
           "requestFormatJson": "JSON（application/json）",
           "requestFormatMultipart": "multipart/form-data",
-          "requestFormatDefault": "协议默认",
-          "requestFormatOverridden": "已覆盖",
           "requestFormatHint": "请求体格式按端点设置：JSON 使用 application/json；multipart/form-data 下普通字段与固定字段写入文本 Part，参考素材映射只支持文件类结构并以二进制文件 Part 流式发送。",
           "refDeliveryMultipartHint": "文件类参考素材映射作为 multipart 文件 Part 直传，不参与这里的 URL / Base64 设置。"
         },

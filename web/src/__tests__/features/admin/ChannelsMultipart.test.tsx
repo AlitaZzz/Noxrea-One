@@ -180,7 +180,6 @@ describe("AdminChannelsPage multipart 配置", () => {
   it("高级配置端点选择 multipart 时弹确认并转换参考映射，保存 requestFormats 与文件类映射", async () => {
     await openModelSheet();
     expect(screen.getByRole("combobox", { name: "图片编辑（带参考图） 的请求体格式" })).toHaveTextContent("JSON（application/json）");
-    expect(screen.getAllByText("JSON · 协议默认").length).toBeGreaterThan(0);
 
     selectOption("图片编辑（带参考图） 的请求体格式", "multipart/form-data");
     const convertDialog = await screen.findByRole("dialog", { name: "切换请求体格式并转换参考素材映射？" });
@@ -193,7 +192,6 @@ describe("AdminChannelsPage multipart 配置", () => {
     );
 
     expect(screen.getByRole("combobox", { name: "图片编辑（带参考图） 的请求体格式" })).toHaveTextContent("multipart/form-data");
-    expect(screen.getAllByText("multipart · 已覆盖").length).toBeGreaterThan(0);
     expect(screen.getByText(/文件类参考素材映射作为 multipart 文件 Part 直传/)).toBeInTheDocument();
 
     fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });

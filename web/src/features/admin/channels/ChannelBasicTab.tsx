@@ -100,18 +100,23 @@ function ProtocolEndpointsEditor({
           error?.kind === "endpoint" && error.endpointKey === endpoint.key ? error.message : null;
         const endpointErrorId = `cm-endpoint-${endpoint.key}-error`;
         const format = endpointBodyFormat(draft.executionConfig, endpoint.key);
-        const overridden = draft.executionConfig.requestFormats?.[endpoint.key] === "multipart";
         return (
           <Field key={endpoint.key} className="min-w-0 gap-1.5">
             <FieldLabel htmlFor={`cm-endpoint-${endpoint.key}`} className="text-xs font-medium">
               {epLabel}{" "}
               <span className="font-mono text-[10px] font-normal text-muted-foreground">{endpoint.key}</span>
             </FieldLabel>
-            <div className="flex min-w-0 items-center gap-2">
+            <div
+              className={
+                endpoint.allowMultipart
+                  ? "grid min-w-0 grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_12.25rem]"
+                  : "grid min-w-0 grid-cols-1 items-center gap-2"
+              }
+            >
               <Input
                 id={`cm-endpoint-${endpoint.key}`}
                 type="text"
-                className="h-8 min-w-0 flex-1 font-mono text-xs"
+                className="h-8 min-w-0 w-full font-mono text-xs"
                 value={draft.executionConfig.endpoints?.[endpoint.key] ?? ""}
                 placeholder={
                   endpoint.fill
@@ -133,35 +138,27 @@ function ProtocolEndpointsEditor({
                 }}
               />
               {endpoint.allowMultipart ? (
-                <>
-                  <Select
-                    value={format}
-                    onValueChange={(value) => onFormatChange(endpoint.key, value as RequestBodyFormat)}
+                <Select
+                  value={format}
+                  onValueChange={(value) => onFormatChange(endpoint.key, value as RequestBodyFormat)}
+                >
+                  <SelectTrigger
+                    id={`cm-endpoint-format-${endpoint.key}`}
+                    size="sm"
+                    className="h-8 w-full gap-1 text-xs"
+                    aria-label={String(t("admin.channels.mapping.advanced.requestFormatAria", { endpoint: epLabel }))}
                   >
-                    <SelectTrigger
-                      id={`cm-endpoint-format-${endpoint.key}`}
-                      size="sm"
-                      className="h-8 w-auto shrink-0 gap-1 text-xs"
-                      aria-label={String(t("admin.channels.mapping.advanced.requestFormatAria", { endpoint: epLabel }))}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="json">
-                        {t("admin.channels.mapping.advanced.requestFormatJson")}
-                      </SelectItem>
-                      <SelectItem value="multipart">
-                        {t("admin.channels.mapping.advanced.requestFormatMultipart")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Badge variant="outline" className="shrink-0 font-normal text-[10px]">
-                    {format === "multipart" ? "multipart" : "JSON"} ·{" "}
-                    {overridden
-                      ? t("admin.channels.mapping.advanced.requestFormatOverridden")
-                      : t("admin.channels.mapping.advanced.requestFormatDefault")}
-                  </Badge>
-                </>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="json">
+                      {t("admin.channels.mapping.advanced.requestFormatJson")}
+                    </SelectItem>
+                    <SelectItem value="multipart">
+                      {t("admin.channels.mapping.advanced.requestFormatMultipart")}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               ) : null}
             </div>
             <AdminFieldError id={endpointErrorId} message={endpointError} />
@@ -415,7 +412,7 @@ export function ChannelBasicTab({
               {t("admin.channels.mapping.advanced.requestFormatHint")}
             </FieldDescription>
           ) : null}
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4">
             {protocol ? (
               <ProtocolEndpointsEditor
                 protocol={protocol}
@@ -425,7 +422,7 @@ export function ChannelBasicTab({
                 error={advancedError}
               />
             ) : null}
-            <Field className="min-w-0 gap-1.5 sm:col-span-2" data-invalid={constantsError ? true : undefined}>
+            <Field className="min-w-0 gap-1.5" data-invalid={constantsError ? true : undefined}>
               <FieldLabel htmlFor="cm-constants" className="text-xs font-medium">
                 {t("admin.channels.mapping.advanced.constantsLabel")}
               </FieldLabel>

@@ -3429,8 +3429,6 @@
           "requestFormatAria": "Request body format for {{endpoint}}",
           "requestFormatJson": "JSON (application/json)",
           "requestFormatMultipart": "multipart/form-data",
-          "requestFormatDefault": "Protocol default",
-          "requestFormatOverridden": "Overridden",
           "requestFormatHint": "Request body format is set per endpoint: JSON uses application/json; in multipart/form-data, regular and fixed fields are written as text parts, while reference mappings support only file structures and are streamed as binary file parts.",
           "refDeliveryMultipartHint": "File-based reference mappings are streamed as multipart file parts and ignore the URL / Base64 setting here."
         },
