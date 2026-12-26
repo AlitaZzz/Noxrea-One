@@ -33,7 +33,6 @@ import {
   type ParamSchema,
   type PublicModelRecord,
   type PublicModelWriteInput,
-  type ReferenceMappingChange,
   referenceMappingConflictSources,
   type RefSourceKey,
   type RequestBodyFormat,
@@ -322,19 +321,18 @@ export function reconcileReferenceVideoModes(
 export function convertDraftReferenceMappingsForFormat(
   draft: ChannelModelDraft,
   format: RequestBodyFormat,
-): { draft: ChannelModelDraft; changes: ReferenceMappingChange[] } {
+): ChannelModelDraft {
   const protocol = normalizeProtocolId(draft.protocol, draft.capability);
   const videoModes = draft.capability === "video" ? (draftVideoModes(draft)?.supported ?? null) : null;
-  const result = convertReferenceMappingsForFormat({
+  const next = cloneData(draft);
+  next.executionConfig.mappings = convertReferenceMappingsForFormat({
     protocol,
     capability: draft.capability,
     mappings: draft.executionConfig.mappings ?? [],
     format,
     videoModes,
   });
-  const next = cloneData(draft);
-  next.executionConfig.mappings = result.mappings;
-  return { draft: next, changes: result.changes };
+  return next;
 }
 
 /** 转换后缺少必填目标字段名（target / pair）的参考素材源（按映射顺序去重）。 */

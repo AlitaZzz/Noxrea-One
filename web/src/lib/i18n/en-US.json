@@ -3383,13 +3383,6 @@
         "filePairSecondPlaceholder": "Last-frame file field",
         "jsonFileMappingConflict": "The reference endpoint is currently JSON and cannot use file mappings: {{sources}}; switch the request body format to multipart/form-data first",
         "multipartTextMappingConflict": "The reference endpoint is currently multipart/form-data and only supports file mappings: {{sources}}; change the mapping structures to file array or two-file parts (first / last frame)",
-        "formatConversionTitle": "Switch request body format and convert reference mappings?",
-        "formatConversionDescription": "The reference endpoint request body format will switch from {{from}} to {{to}}; the reference mappings below will be rewritten from the protocol defaults, while non-reference mappings stay unchanged.",
-        "formatConversionConfirm": "Convert and switch",
-        "formatConversionLabelSeparator": ": ",
-        "formatConversionSingleTarget": " (single-file {{field}})",
-        "formatConversionBranch": "{{mode}}: {{structure}}",
-        "formatConversionBranchSeparator": "; ",
         "referenceTargetRequired": "A reference mapping target field name is empty. Fill in the required field.",
         "byVideoMode": {
           "static": "Configure per video mode (below)",

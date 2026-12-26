@@ -15,22 +15,18 @@ import {
   normalizeVideoModes,
   protocolById,
   referenceEndpointKey,
-  type ReferenceMappingChange,
   referenceMappingConflictSources,
   type RequestBodyFormat,
   schemaFieldByKey,
   validateChannelModelFields,
   type ValidationIssue,
   VIDEO_MODES,
-  type VideoModeBranch,
   videoModeByKey,
 } from "@leosa/shared/channels";
-import type { TFunction } from "i18next";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
@@ -87,50 +83,6 @@ export interface ChannelModelSheetProps {
 
 type SheetTab = "basic" | "capability" | "mapping" | "preview";
 
-interface MappingStructureSource {
-  kind?: string;
-  target?: string;
-  pair?: string[];
-  singleTarget?: string;
-}
-
-function describeReferenceMappingTarget(t: TFunction, mapping: MappingStructureSource): string {
-  const kind = mapping.kind || "array";
-  if (kind === "pair" || kind === "file-pair") {
-    const pair = Array.isArray(mapping.pair) ? mapping.pair : [];
-    const first = (pair[0] ?? "").trim() || "—";
-    const second = (pair[1] ?? "").trim() || "—";
-    return `${kind} → ${first} / ${second}`;
-  }
-  const target = (mapping.target ?? "").trim() || "—";
-  const single = (mapping.singleTarget ?? "").trim();
-  if (kind !== "file[]" || !single) return `${kind} → ${target}`;
-  return `${kind} → ${target}${String(t("admin.channels.mapping.formatConversionSingleTarget", { field: single }))}`;
-}
-
-function formatReferenceMappingStructure(t: TFunction, mapping: ExecutionMapping): string {
-  if (
-    mapping.kind === "byVideoMode"
-    && mapping.byVideoMode
-    && typeof mapping.byVideoMode === "object"
-    && !Array.isArray(mapping.byVideoMode)
-  ) {
-    const branches = Object.entries(mapping.byVideoMode as Record<string, VideoModeBranch>).map(
-      ([modeKey, branch]) =>
-        String(
-          t("admin.channels.mapping.formatConversionBranch", {
-            mode: videoModeLabelOf(t, modeKey),
-            structure: describeReferenceMappingTarget(t, branch ?? {}),
-          }),
-        ),
-    );
-    return branches.length
-      ? `byVideoMode [${branches.join(String(t("admin.channels.mapping.formatConversionBranchSeparator")))}]`
-      : "byVideoMode";
-  }
-  return describeReferenceMappingTarget(t, mapping);
-}
-
 function withCompatibleReferenceSnapshot(
   snapshots: Partial<Record<RequestBodyFormat, ExecutionMapping[]>>,
   format: RequestBodyFormat,
@@ -138,13 +90,6 @@ function withCompatibleReferenceSnapshot(
 ): Partial<Record<RequestBodyFormat, ExecutionMapping[]>> {
   if (referenceMappingConflictSources(references, format).length) return snapshots;
   return { ...snapshots, [format]: references };
-}
-
-interface PendingFormatConversion {
-  endpointKey: string;
-  fromFormat: RequestBodyFormat;
-  toFormat: RequestBodyFormat;
-  changes: ReferenceMappingChange[];
 }
 
 type ModelSaveError =
@@ -179,7 +124,6 @@ export function ChannelModelSheet({
   const [fieldError, setFieldError] = useState<ModelSaveError | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [pendingConversion, setPendingConversion] = useState<PendingFormatConversion | null>(null);
   const referenceSnapshotsRef = useRef<Partial<Record<RequestBodyFormat, ExecutionMapping[]>>>({});
   const referenceSnapshotEndpointRef = useRef<string | null>(null);
 
@@ -426,7 +370,6 @@ export function ChannelModelSheet({
   const resetReferenceDraftState = () => {
     referenceSnapshotsRef.current = {};
     referenceSnapshotEndpointRef.current = null;
-    setPendingConversion(null);
   };
 
   const referenceSnapshotsFor = (referenceKey: string) => {
@@ -527,27 +470,11 @@ export function ChannelModelSheet({
       setFieldError((prev) => (prev?.scope === "mapping" || prev?.scope === "advanced" ? null : prev));
       return;
     }
-    const conversion = convertDraftReferenceMappingsForFormat(draft, nextFormat);
-    setPendingConversion({
-      endpointKey,
-      fromFormat,
-      toFormat: nextFormat,
-      changes: conversion.changes,
-    });
-  };
-
-  const confirmFormatConversion = () => {
-    const pending = pendingConversion;
-    if (!pending) return;
-    const converted = convertDraftReferenceMappingsForFormat(draft, pending.toFormat);
-    const next = setDraftEndpointFormat(converted.draft, pending.endpointKey, pending.toFormat);
-    const referenceKey = referenceEndpointKey(next.capability, next.executionConfig);
-    const snapshots = referenceSnapshotsFor(referenceKey);
-    const currentReferences = referenceMappingsSnapshot(draft);
-    referenceSnapshotsRef.current = withCompatibleReferenceSnapshot(snapshots, pending.fromFormat, currentReferences);
+    const converted = convertDraftReferenceMappingsForFormat(draft, nextFormat);
+    const next = setDraftEndpointFormat(converted, endpointKey, nextFormat);
+    referenceSnapshotsRef.current = withCompatibleReferenceSnapshot(snapshots, fromFormat, currentReferences);
     setDraft(next);
     setActionError(null);
-    setPendingConversion(null);
     setFieldError((prev) => (prev?.scope === "mapping" || prev?.scope === "advanced" ? null : prev));
     failMissingReferenceTargets(next);
   };
@@ -775,70 +702,6 @@ export function ChannelModelSheet({
             {t("admin.channels.channelModelSheet.save")}
           </Button>
         </SheetFooter>
-
-        <Dialog
-          open={pendingConversion !== null}
-          onOpenChange={(open) => {
-            if (!open) setPendingConversion(null);
-          }}
-        >
-          <DialogContent className="gap-4 sm:max-w-[640px]">
-            <DialogHeader className="gap-1">
-              <DialogTitle className="text-base">
-                {t("admin.channels.mapping.formatConversionTitle")}
-              </DialogTitle>
-              <DialogDescription className="text-xs leading-relaxed">
-                {pendingConversion
-                  ? t("admin.channels.mapping.formatConversionDescription", {
-                      from: String(
-                        t(
-                          pendingConversion.fromFormat === "multipart"
-                            ? "admin.channels.mapping.advanced.requestFormatMultipart"
-                            : "admin.channels.mapping.advanced.requestFormatJson",
-                        ),
-                      ),
-                      to: String(
-                        t(
-                          pendingConversion.toFormat === "multipart"
-                            ? "admin.channels.mapping.advanced.requestFormatMultipart"
-                            : "admin.channels.mapping.advanced.requestFormatJson",
-                        ),
-                      ),
-                    })
-                  : null}
-              </DialogDescription>
-            </DialogHeader>
-            {pendingConversion ? (
-              <div className="rounded-md border bg-muted/30 px-3 py-2.5 text-xs">
-                <ul className="space-y-2">
-                  {pendingConversion.changes.map((change) => (
-                    <li key={change.source} className="break-words">
-                      <span className="font-medium">
-                        {canonicalFieldLabel(t, draft.capability, change.source)}
-                      </span>
-                      {String(t("admin.channels.mapping.formatConversionLabelSeparator"))}
-                      <code className="rounded bg-background px-1 py-0.5 font-mono text-[11px]">
-                        {formatReferenceMappingStructure(t, change.before)}
-                      </code>
-                      {" → "}
-                      <code className="rounded bg-background px-1 py-0.5 font-mono text-[11px]">
-                        {formatReferenceMappingStructure(t, change.after)}
-                      </code>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-            <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" onClick={() => setPendingConversion(null)}>
-                {t("common.cancel")}
-              </Button>
-              <Button type="button" onClick={confirmFormatConversion}>
-                {t("admin.channels.mapping.formatConversionConfirm")}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       </SheetContent>
     </Sheet>
   );

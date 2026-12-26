@@ -92,8 +92,8 @@ describe("渠道模型格式切换草稿辅助", () => {
         executionConfig: videoTemplate,
       }),
     );
-    const result = convertDraftReferenceMappingsForFormat(draft, "multipart");
-    const refImages = result.draft.executionConfig.mappings.find((mapping) => mapping.source === "refImages");
+    const converted = convertDraftReferenceMappingsForFormat(draft, "multipart");
+    const refImages = converted.executionConfig.mappings.find((mapping) => mapping.source === "refImages");
     expect(refImages).toMatchObject({
       kind: "byVideoMode",
       byVideoMode: {
@@ -101,7 +101,7 @@ describe("渠道模型格式切换草稿辅助", () => {
         first_last_frame: { target: "", kind: "file-pair", pair: ["first_frame", "last_frame"] },
       },
     });
-    expect(result.changes.map((change) => change.source)).toEqual(["refImages", "refVideos", "refAudios"]);
+    expect(converted.executionConfig.mappings.filter((mapping) => mapping.source.startsWith("ref")).length).toBe(3);
     expect(draft.executionConfig.mappings.find((mapping) => mapping.source === "refImages")?.kind).toBe("byVideoMode");
   });
 

@@ -93,10 +93,10 @@
 
 - **协议默认模板（单一来源）**：共享层协议定义同时维护 JSON 与 multipart 两套参考素材默认映射，`buildExecutionTemplate` 的 JSON 默认与新 multipart 默认由同一协议默认来源派生。`openai-image` 的 `refImages`：JSON 默认 `array → image_urls`；multipart 默认 `file[] → image[]`（`singleTarget: "image"`）。其余内置协议（含 `openai-video` 的 `byVideoMode` 各分支及 `refVideos` / `refAudios`）的 multipart 参考默认同样集中在协议默认模板；没有默认字段名的分支留空。切换转换、共享请求构建与保存校验必须使用同一默认来源，禁止按旧 JSON 目标名猜测或沿用新格式字段名。
 - **触发条件**：用户在渠道模型编辑抽屉基本页切换端点请求体格式，且引用端点的有效格式发生变化（JSON ↔ multipart）时，检测当前草稿中的参考素材映射（`refImages` / `refVideos` / `refAudios`，含 `byVideoMode` 分支）是否与新格式兼容：
-  - 已兼容或无参考素材映射：仅更新 `requestFormats`，不弹转换确认；
-  - 存在不兼容结构：先展示受控转换确认，确认后才在同一草稿变更中同时更新 `requestFormats` 与参考素材映射；取消则不改变请求体格式，草稿保持原状；
+  - 已兼容或无参考素材映射：仅更新 `requestFormats`；
+  - 存在不兼容结构：在同一次草稿变更中直接按下方转换规则重写参考素材映射并更新 `requestFormats`，不弹确认对话框；
   - 切换非引用端点（不改变引用端点有效格式）的格式不触发转换。
-- **确认交互**：弹出确认对话框 / 变更预览，列出将转换的参考素材源与结构（如「参考图：`array → image_urls` → `file[] → image[]`（单文件 `image`）」），说明非参考素材映射保持不变；提供「取消」与「转换并切换」操作。沿用既有 Dialog 组件，不新增原生 `title`。
+- **直接转换**：选择请求体格式即视为确认切换，不增加二次确认弹窗；转换后若缺少必填目标字段，定位到映射页提示必填。
 - **转换规则**：
   - JSON → multipart：对每个参考素材源映射按协议 multipart 默认模板重写结构：图片 `refImages` 为 `file[]`；视频 `refImages` 按当前开放的视频模式补齐 `byVideoMode` 分支（首尾帧 `file-pair`、其余 `file[]`）；`refVideos` / `refAudios` 按协议默认为 `byVideoMode` 或 `file[]`。目标字段 / `pair` / `singleTarget` 取新格式默认值，不保留旧 `image_urls` 等 JSON 字段名；清空新 kind 不适用的字段（`singleTarget` 仅 `file[]`、`pair` 仅 `file-pair`、`byVideoMode` 仅该 kind，参考源上的 `valueMap` / `sizeMode` 等 JSON 专属字段移除）。
   - multipart → JSON：对参考素材源映射按协议 JSON 默认模板重写（图片 `array → image_urls`；视频按既有 JSON 默认 `byVideoMode` / `array` 分支），删除 `singleTarget` 等 multipart 专属字段，不残留 `file[]` / `file-pair`。
@@ -140,7 +140,7 @@
 
 - **共享层** `shared/channels.ts`：端点定义增加 `allowMultipart`；`ExecutionConfig` 增加可选 `requestFormats`；`ExecutionMapping` 增加 `singleTarget`；`normalizeExecutionConfig` / `normalizeMapping` 保留对应字段；`mappingKindOptionsFor` 按引用端点有效格式给出文件类 kind；`validateMapping` / `validateExecutionConfigInput` 增加文件类 kind 与 `exec.request_formats_invalid`；`buildChannelModelRequestBody` 与 `buildChannelModelPreview` 按有效格式输出 JSON 或 multipart Part 计划（共用映射求值）；增加引用端点有效格式共享查询函数。2026-12-26 增补：协议定义集中提供 JSON / multipart 两套参考素材默认映射（`buildExecutionTemplate` 与格式切换转换共用同一默认来源），并新增纯函数计算切换后的参考映射（含 `byVideoMode` 分支），供管理端与单测复用；不改变执行配置与快照的持久化结构。
 - **服务端**：`server/utils/channel-config.ts` 与 `server/services/admin/channels.ts` 读写 `requestFormats`（不改变配置版本）；`server/services/platform/protocols.ts` 传递所选端点格式；`execution.ts` 按映射分流文本 / 文件素材并传入 Part 计划；新增文件源打开辅助（存储流 / `data:` / 受控外链）；`outbound.ts` 的 `fetchChannel` 支持流式请求体与 `Content-Type` 必需头；`upstream-request.ts` 支持 multipart `body` 脱敏结构。无数据库结构变更、无迁移。
-- **Web 管理端**：基本页高级配置格式选择、参数映射页文件类 kind 与输入、预览页 multipart 清单及 i18n 文案、测试；2026-12-26 增补：基本页切换引用端点格式时调用共享转换函数并弹确认对话框（变更预览 / 取消 / 转换并切换），编辑抽屉草稿按格式保留参考素材映射快照，参数映射页定位 / 提示转换结果；其他页面不变。
+- **Web 管理端**：基本页高级配置格式选择、参数映射页文件类 kind 与输入、预览页 multipart 清单及 i18n 文案、测试；2026-12-26 增补：基本页切换引用端点格式时直接调用共享转换函数并同步更新格式与参考映射（不弹确认对话框），编辑抽屉草稿按格式保留参考素材映射快照，参数映射页定位 / 提示转换结果；其他页面不变。
 - **测试**：共享单测（归一化、校验、Part 计划、警告、预览）、服务端运行时测试（模拟上游解析 multipart、预检失败、重定向 / 重放、资源释放、JSON 回归）、上游请求记录脱敏测试、Web 组件测试与浏览器走查。
 
 ## 异常与边界
@@ -148,7 +148,7 @@
 - 旧配置 / 旧快照无 `requestFormats`：按 JSON 执行，无迁移。
 - `requestFormats` 非对象、端点键不属于 `allowMultipart` 或值非法：保存 422 `exec.request_formats_invalid`；归一化丢弃无效项。
 - JSON 引用端点 + 文件类映射：保存 422 `exec.mapping_kind_invalid`，界面本地拦截并提示切换格式；multipart 引用端点 + 文本类参考映射：保存 422 `exec.mapping_kind_invalid`，界面本地拦截并提示改为文件类。
-- 引用端点格式切换时参考映射不兼容：弹确认并列出转换内容，确认后同时更新 `requestFormats` 与参考映射；取消不改变格式与映射；转换后仍不合法或协议无默认字段名时目标留空并提示必填，保存仍由规则 2 校验拦截。
+- 引用端点格式切换时参考映射不兼容：直接按协议默认模板转换并同时更新 `requestFormats` 与参考映射（不弹确认对话框）；转换后仍不合法或协议无默认字段名时目标留空并提示必填，保存仍由规则 2 校验拦截。
 - 草稿内 JSON ↔ multipart 来回切换：切回已编辑格式时恢复该格式映射快照；未保存关闭抽屉不保留任何草稿；保存后只落当前生效格式映射，不持久化双套映射。
 - `file[]` 仅 1 个素材且 `singleTarget` 非空取 `singleTarget`，否则 `target`；0 个素材不下发；多素材以同名 Part 重复；`singleTarget` 仅 `file[]` 生效。
 - `file-pair` 缺名称或对应素材时仅发送可发送项并警告。
@@ -162,11 +162,11 @@
 1. **格式配置**：`allowMultipart` 端点生效；`requestFormats` 归一化（缺省 / 非法 / 默认值清理）与保存校验（422 `exec.request_formats_invalid`）；`parseExecutionConfig`、管理端保存与快照往返保留 `requestFormats`；JSON 模板与 `video` 端点默认不变。
 2. **映射与校验**：共享单测覆盖 `file[]`（`singleTarget` 归一化）/ `file-pair` 的允许与禁止矩阵（JSON 引用端点拒绝文件类、multipart 引用端点只接受 `file[]` / `file-pair` 并拒绝文本类与已删除的 `file`、`byVideoMode` 分支只接受文件类、字段长度与 CR/LF 限制）；既有 JSON 校验回归通过。
 3. **构建与预览**：multipart Part 顺序、文本编码（`valueMap`、像素尺寸、`auto`、`omitFalse`、重复字段、点号不拆嵌套）、文件 Part 命名（`file[]` 单 / 多文件与 `singleTarget`、`file-pair`）、警告；JSON 构建与预览逐字段回归一致；`buildChannelModelPreview` 输出 `format` 与 `parts`。
-4. **管理端界面**（组件测试 + 浏览器走查）：格式选择位于基本页高级配置端点输入框后并带状态徽章；映射页在 multipart 引用端点只提供文件类 kind 与对应输入（JSON 引用端点选项不变）；格式与映射结构冲突双向本地拦截并定位；预览页显示格式与 multipart Part 清单；无原生 `title`、1280 宽度无溢出、无控制台错误。
+4. **管理端界面**（组件测试 + 浏览器走查）：端点配置按单列排列，格式选择位于基本页高级配置端点输入框后（不显示状态徽章）；映射页在 multipart 引用端点只提供文件类 kind 与对应输入（JSON 引用端点选项不变）；格式与映射结构冲突双向本地拦截并定位；预览页显示格式与 multipart Part 清单；无原生 `title`、1280 宽度无溢出、无控制台错误。
 5. **发送端运行时**（服务端测试 + 模拟上游）：multipart 提交的 `Content-Type` 与 boundary 正确，模拟上游按 RFC 7578 解析得到与 Part 计划一致的文本字段与文件字节（单图 `image`、多图 `image[]`、`file-pair`）；存储 key 素材流式上传、不签发 URL、不产生 base64；`data:` 与受控外链可用且不带渠道凭据；预检失败不进闸门且 `generation.reference_unavailable`；流错误、取消、307 重放、302 改 GET、资源释放符合规则 5；JSON 发送回归不变。
 6. **上游请求记录**：multipart `body` 为 `{ "parts": [...] }`（文本脱敏 / 截断、文件来源占位、无二进制 / boundary / 请求头），表结构与管理接口无变化；JSON 记录回归通过。
 7. **工程检查**：`npm run typecheck`、`npm run lint`、根目录与 Web Vitest（单 worker 串行）通过；`npm run check:spec-links` 通过；规则 7 所列既有 Spec 已同步；新增文案中英文齐全。
-8. **格式切换受控转换**（共享单测 + Web 组件测试 + 浏览器走查）：协议默认模板同时提供 JSON / multipart 参考默认（`openai-image` multipart `refImages` 为 `file[]` / `image[]` / `image`）；JSON → multipart 与 multipart → JSON 仅转换参考素材映射，清空新 kind 不适用字段、保留非参考映射与顺序；引用端点有效格式变化且映射不兼容时弹确认，确认后同时更新 `requestFormats` 与参考映射，取消不改变格式与映射；非引用端点切换不触发转换；草稿内按格式恢复已编辑映射；无默认字段名时留空并提示必填；草稿预览与保存校验兜底仍通过。切换后参考映射不再残留旧 JSON 字段（如 `array → image_urls`）。
+8. **格式切换受控转换**（共享单测 + Web 组件测试 + 浏览器走查）：协议默认模板同时提供 JSON / multipart 参考默认（`openai-image` multipart `refImages` 为 `file[]` / `image[]` / `image`）；JSON → multipart 与 multipart → JSON 仅转换参考素材映射，清空新 kind 不适用字段、保留非参考映射与顺序；引用端点有效格式变化且映射不兼容时直接转换并同时更新 `requestFormats` 与参考映射（不弹确认对话框）；非引用端点切换不触发转换；草稿内按格式恢复已编辑映射；无默认字段名时留空并提示必填；草稿预览与保存校验兜底仍通过。切换后参考映射不再残留旧 JSON 字段（如 `array → image_urls`）。
 
 ## 已确认决策
 
@@ -174,6 +174,7 @@
 - **D-M2（2026-12-23，用户反馈「把 spec 收缩一下，只保留发送端 multipart 能力」）**：仅在上游发送端增加 multipart 能力（覆盖图片 / 视频等不接受 JSON 传图的上游接口）；不做执行配置 v2、迁移、端点角色、元数据目录、`video.content` 下载或记录表结构改造。参考项目亦仅在发往上游的请求上使用 FormData。
 - **D-M3（2026-12-23，用户确认）**：确认本 Spec 收缩版；用户明确要求暂不实现，开始实现以用户后续指示为准。
 - **D-M4（2026-12-26，用户确认「就按这个方案，先更新 Spec」）**：引用端点请求体格式切换时按「协议默认模板 + 确认转换」方案受控转换参考素材映射（不保留旧 JSON 映射结构，不靠隐藏字段打补丁）；草稿内按格式保留映射快照，非参考映射与持久化结构不变；先更新 Spec，代码实现待后续指示。
+- **D-M5（2026-12-26，用户反馈「有必要弹窗吗？直接转换不就完了吗？我都选协议了」）**：引用端点格式切换且参考映射不兼容时直接按协议默认模板转换并同步更新 `requestFormats`，移除确认弹窗与取消交互；其余转换规则、按格式草稿快照与缺必填目标提示不变。
 
 ## 待确认事项
 
@@ -202,3 +203,5 @@
 2026-12-26 复审未提交实现（按用户「检查下是否有bug，死代码，不需要向后兼容，不要以打补丁的方式修复」）；独立审查与自查修复 3 项问题：① 参考映射快照绑定引用端点上下文（编辑端点地址导致引用端点切换时失效旧端点快照），且只缓存与来源格式兼容的快照、只恢复与目标格式兼容的快照，避免无效映射快照跨格式恢复；② 快照恢复时按当前开放视频模式补齐缺失的 `byVideoMode` 分支（保留已有分支编辑），并在确认转换与恢复快照后统一执行缺必填目标字段的定位提示；③ 转换确认弹窗的结构描述、单文件提示、分支分隔与标签分隔全部改走 i18n，修复英文界面中英混排。共享 `multipart → JSON` 恢复协议完整 JSON `byVideoMode` 默认模板（不按开放模式裁剪）。新增回归：Web 组件测试补端点引用切换快照失效、无效快照不缓存、英文弹窗本地化（`ChannelsMultipart.test.tsx` 共 11 用例）；草稿单测补视频模式分支补齐（`channels-format-conversion.test.ts` 共 5 用例）；共享测试更新 JSON 目标完整分支断言（`channels-multipart.test.ts` 共 24 用例）。复核通过（串行执行）：`npm run typecheck`、`npm run lint:server`、`npm run lint:web -- --quiet`（0 errors，9 条既有无关 warning）、`npm run check:spec-links`；根定向 5 文件 198 passed（`channels*` 3 文件、`services/admin/channels.test.ts`、`architecture/exported-signatures.test.ts`）；Web 定向 7 文件 115 passed（`AdminChannelsPage.test.tsx`、`ChannelsMultipart.test.tsx`、`channels-format-conversion.test.ts`、`channels-drafts-custom.test.ts`、`locale-keys.test.ts`、`module-boundaries.test.ts`、`ui-boundaries.test.ts`）；浏览器检查 `/admin/channels` 正常渲染。未发现规则 4.1 新增死代码或旧格式兼容层；全量根 / Web Vitest 仍未执行；代码未提交，Spec 状态保持「已确认」。
 
 2026-12-26 界面调整（当前工作区未提交）：基本页端点配置区改为单列（每个端点独占一行），移除 `allowMultipart` 端点行内重复显示格式的「协议默认 / 已覆盖」状态徽章及对应 i18n 死键 `requestFormatDefault` / `requestFormatOverridden`，端点行仅保留输入框与固定宽度的格式 `Select`（各端点输入框与格式下拉宽度对齐）；同步更新规则 7「基本页 · 高级配置」、`ChannelsMultipart.test.tsx` 与中英文文案。
+
+2026-12-26 直接转换调整（当前工作区未提交，D-M5）：按用户反馈移除引用端点格式切换时的确认对话框，不兼容时直接按协议默认模板转换并同步更新 `requestFormats`；删除 `referenceTargetRequired` 以外的弹窗文案死键与弹窗组件 / 变化预览代码，共享转换函数简化返回映射数组（移除无调用方的 `changes` 投影）；同步更新规则 4.1、规则 7 基本页、异常与边界、验收 4/8、D-M5 与 `ChannelsMultipart.test.tsx`（移除取消 / 英文弹窗用例，断言直接转换）。验证：`npm run typecheck`、`npm run lint:server`、`npm run lint:web -- --quiet`、`npm run check:spec-links`；根定向 `channels-multipart.test.ts` 24 passed；Web 定向 `ChannelsMultipart.test.tsx`（9）、`channels-format-conversion.test.ts`（5）、`locale-keys.test.ts`（2）16 passed；浏览器走查 `localhost:3000/admin/channels` 将 multipart 切换为 JSON 无确认弹窗、格式即时切换且映射页参考图字段为 `image_urls`（未保存）。

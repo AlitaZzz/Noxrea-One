@@ -1482,23 +1482,12 @@ export function referenceMappingConflictSources(
   return sources;
 }
 
-export interface ReferenceMappingChange {
-  source: RefSourceKey;
-  before: ExecutionMapping;
-  after: ExecutionMapping;
-}
-
 export interface ReferenceMappingConversionInput {
   protocol: string | null | undefined;
   capability: ChannelCapability;
   mappings: readonly ExecutionMapping[];
   format: RequestBodyFormat;
   videoModes?: readonly string[] | null;
-}
-
-export interface ReferenceMappingConversionResult {
-  mappings: ExecutionMapping[];
-  changes: ReferenceMappingChange[];
 }
 
 function fallbackReferenceMapping(
@@ -1533,9 +1522,8 @@ function fallbackReferenceMapping(
 /** 按目标请求体格式的协议默认模板重写草稿映射中的参考素材源；非参考映射与行顺序不变。 */
 export function convertReferenceMappingsForFormat(
   input: ReferenceMappingConversionInput,
-): ReferenceMappingConversionResult {
+): ExecutionMapping[] {
   const mappings: ExecutionMapping[] = [];
-  const changes: ReferenceMappingChange[] = [];
   // JSON 目标始终恢复协议既有 JSON 默认模板（完整 byVideoMode 分支）；multipart 目标按当前开放视频模式生成分支。
   const videoModes = input.format === "multipart" ? input.videoModes : null;
   for (const mapping of input.mappings ?? []) {
@@ -1543,17 +1531,17 @@ export function convertReferenceMappingsForFormat(
       mappings.push(cloneData(mapping));
       continue;
     }
-    const after = defaultReferenceMappingForFormat(
-      input.protocol,
-      input.capability,
-      mapping.source,
-      input.format,
-      videoModes,
-    ) ?? fallbackReferenceMapping(input, mapping, videoModes);
-    mappings.push(after);
-    changes.push({ source: mapping.source, before: cloneData(mapping), after: cloneData(after) });
+    mappings.push(
+      defaultReferenceMappingForFormat(
+        input.protocol,
+        input.capability,
+        mapping.source,
+        input.format,
+        videoModes,
+      ) ?? fallbackReferenceMapping(input, mapping, videoModes),
+    );
   }
-  return { mappings, changes };
+  return mappings;
 }
 
 function templateReferenceMapping(

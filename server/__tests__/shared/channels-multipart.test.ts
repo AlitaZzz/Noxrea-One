@@ -709,25 +709,21 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
     };
     const ratio: ExecutionMapping = { source: "ratio", target: "size", kind: "single", sizeMode: "ratio" };
     const quality: ExecutionMapping = { source: "quality", target: "quality", kind: "single" };
-    const result = convertReferenceMappingsForFormat({
+    const mappings = convertReferenceMappingsForFormat({
       protocol: "openai-image",
       capability: "image",
       format: "multipart",
       mappings: [ratio, beforeRef, quality],
     });
-    expect(result.mappings.map((mapping) => mapping.source)).toEqual(["ratio", "refImages", "quality"]);
-    expect(result.mappings[0]).toEqual(ratio);
-    expect(result.mappings[2]).toEqual(quality);
-    expect(result.mappings[1]).toEqual({
+    expect(mappings.map((mapping) => mapping.source)).toEqual(["ratio", "refImages", "quality"]);
+    expect(mappings[0]).toEqual(ratio);
+    expect(mappings[2]).toEqual(quality);
+    expect(mappings[1]).toEqual({
       source: "refImages",
       target: "image[]",
       kind: "file[]",
       singleTarget: "image",
     });
-    expect(result.changes).toHaveLength(1);
-    expect(result.changes[0]?.source).toBe("refImages");
-    expect(result.changes[0]?.before).toEqual(beforeRef);
-    expect(result.changes[0]?.after).toEqual(result.mappings[1]);
   });
 
   it("openai-video JSON → multipart 按开放模式重写 byVideoMode 分支；multipart → JSON 清除 singleTarget / file 结构", () => {
@@ -740,7 +736,7 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
       videoModes,
       mappings: videoTemplate.mappings,
     });
-    const multipartImages = toMultipart.mappings.find((mapping) => mapping.source === "refImages");
+    const multipartImages = toMultipart.find((mapping) => mapping.source === "refImages");
     expect(multipartImages).toMatchObject({
       kind: "byVideoMode",
       byVideoMode: {
@@ -751,12 +747,11 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
       },
     });
     expect(multipartImages?.byVideoMode?.video_to_video).toBeUndefined();
-    const multipartVideos = toMultipart.mappings.find((mapping) => mapping.source === "refVideos");
+    const multipartVideos = toMultipart.find((mapping) => mapping.source === "refVideos");
     expect(multipartVideos?.byVideoMode?.video_extend).toEqual({ target: "video[]", kind: "file[]" });
-    const multipartAudios = toMultipart.mappings.find((mapping) => mapping.source === "refAudios");
+    const multipartAudios = toMultipart.find((mapping) => mapping.source === "refAudios");
     expect(multipartAudios?.byVideoMode?.omni_reference).toEqual({ target: "audio[]", kind: "file[]" });
     expect(multipartAudios?.byVideoMode?.video_edit).toBeUndefined();
-    expect(toMultipart.changes.map((change) => change.source)).toEqual(["refImages", "refVideos", "refAudios"]);
 
     const fromMultipart = convertReferenceMappingsForFormat({
       protocol: "openai-video",
@@ -776,7 +771,7 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
         { source: "ratio", target: "size", kind: "single" },
       ],
     });
-    const jsonImages = fromMultipart.mappings.find((mapping) => mapping.source === "refImages");
+    const jsonImages = fromMultipart.find((mapping) => mapping.source === "refImages");
     expect(jsonImages).toEqual(defaultReferenceMappingForFormat("openai-video", "video", "refImages", "json"));
     expect(Object.keys(jsonImages?.byVideoMode ?? {})).toEqual([
       "image_to_video",
@@ -786,11 +781,11 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
       "video_to_video",
     ]);
     expect(JSON.stringify(jsonImages)).not.toContain("singleTarget");
-    expect(fromMultipart.mappings[1]).toEqual({ source: "ratio", target: "size", kind: "single" });
+    expect(fromMultipart[1]).toEqual({ source: "ratio", target: "size", kind: "single" });
   });
 
   it("multipart → JSON（openai-image）恢复默认 array → image_urls 并移除 singleTarget", () => {
-    const result = convertReferenceMappingsForFormat({
+    const mappings = convertReferenceMappingsForFormat({
       protocol: "openai-image",
       capability: "image",
       format: "json",
@@ -799,8 +794,8 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
         { source: "refImages", target: "image[]", kind: "file[]", singleTarget: "image", pair: ["stale", "pair"] },
       ],
     });
-    expect(result.mappings[1]).toEqual({ source: "refImages", target: "image_urls", kind: "array" });
-    expect(result.mappings[0]).toEqual({ source: "ratio", target: "size", kind: "single", sizeMode: "ratio" });
+    expect(mappings[1]).toEqual({ source: "refImages", target: "image_urls", kind: "array" });
+    expect(mappings[0]).toEqual({ source: "ratio", target: "size", kind: "single", sizeMode: "ratio" });
   });
 
   it("协议没有对应格式默认字段名时目标名 / pair 留空，不沿用旧 JSON 字段", () => {
@@ -810,7 +805,7 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
       format: "multipart",
       mappings: [{ source: "refImages", target: "image", kind: "array" }],
     });
-    expect(imageFallback.mappings[0]).toEqual({ source: "refImages", target: "", kind: "file[]" });
+    expect(imageFallback[0]).toEqual({ source: "refImages", target: "", kind: "file[]" });
 
     const videoFallback = convertReferenceMappingsForFormat({
       protocol: "ark-video",
@@ -829,7 +824,7 @@ describe("请求体格式切换的参考素材映射转换（规则 4.1）", () 
         },
       ],
     });
-    expect(videoFallback.mappings[0]).toEqual({
+    expect(videoFallback[0]).toEqual({
       source: "refImages",
       target: "",
       kind: "byVideoMode",
