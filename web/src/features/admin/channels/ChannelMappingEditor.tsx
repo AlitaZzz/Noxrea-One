@@ -23,12 +23,10 @@ import {
   mappingKindOptionsFor,
   materializeParamSchema,
   normalizeExecutionConfig,
-  normalizeRatioKey,
   normalizeVideoModes,
   type ParamField,
   pixelSizeFor,
   pixelTableModelRatios,
-  pixelTableRatiosFor,
   pixelTableResolutions,
   protocolById,
   type ProtocolReferenceLayout,
@@ -53,7 +51,7 @@ import {
 } from "@/components/ui/AppIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -333,25 +331,20 @@ function ValueMapEditor({
   );
 }
 
-/** 像素尺寸对照：按分辨率档位勾选比例并填写宽高（比例换算为像素尺寸时使用）。 */
+/** 像素尺寸对照：档位与比例均取自当前前台能力（开放的分辨率 × 数字比例），按组合勾选并填写宽高。 */
 function PixelTableEditor({
   draft,
   mapping,
   mutate,
-  onMessage,
 }: {
   draft: ChannelModelDraft;
   mapping: ExecutionMapping | null | undefined;
   mutate: MutateDraft;
-  onMessage: (kind: "info", text: string) => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(true);
-  const [customRatio, setCustomRatio] = useState<Record<string, string>>({});
-  const [customError, setCustomError] = useState<Record<string, string>>({});
-  const modelRatios = pixelTableModelRatios(draft);
-  const ratios = pixelTableRatiosFor(draft, mapping);
-  const resolutions = pixelTableResolutions(draft, mapping);
+  const ratios = pixelTableModelRatios(draft);
+  const resolutions = pixelTableResolutions(draft);
   const hasAny = resolutions.some((res) => ratios.some((ratio) => hasPixelCell(mapping, res, ratio)));
   const activeTiers = resolutions.filter((res) => ratios.some((ratio) => hasPixelCell(mapping, res, ratio))).length;
   const ratioField = canonicalField(draft.capability, "ratio");
@@ -373,39 +366,11 @@ function PixelTableEditor({
     });
   };
 
-  const addCustomRatio = (resolution: string) => {
-    const raw = customRatio[resolution] ?? "";
-    const ratio = normalizeRatioKey(raw);
-    if (!ratio) {
-      setCustomError((prev) => ({
-        ...prev,
-        [resolution]: String(t("admin.channels.mapping.ratioInvalid")),
-      }));
-      return;
-    }
-    if (hasPixelCell(mapping, resolution, ratio)) {
-      onMessage(
-        "info",
-        String(t("admin.channels.mapping.ratioExists", { resolution: resolution.toUpperCase(), ratio })),
-      );
-      return;
-    }
-    mutate((next) => {
-      const m = ensureRatioMapping(next);
-      if (m) ensurePixelCell(m, resolution, ratio);
-    });
-    setCustomError((prev) => {
-      if (!(resolution in prev)) return prev;
-      const next = { ...prev };
-      delete next[resolution];
-      return next;
-    });
-    setCustomRatio((prev) => ({ ...prev, [resolution]: "" }));
-  };
-
-  const hint = modelRatios.length
-    ? String(t("admin.channels.mapping.pixelTable.hint"))
-    : String(t("admin.channels.mapping.pixelTable.hintNoModelRatios"));
+  const hint = !resolutions.length
+    ? String(t("admin.channels.mapping.pixelTable.emptyResolutionsHint"))
+    : ratios.length
+      ? String(t("admin.channels.mapping.pixelTable.hint"))
+      : String(t("admin.channels.mapping.pixelTable.hintNoModelRatios"));
 
   return (
     <Disclosure
@@ -421,172 +386,139 @@ function PixelTableEditor({
       }
     >
       <FieldDescription className="text-xs leading-relaxed">{hint}</FieldDescription>
-      <div className="grid gap-3 lg:grid-cols-2">
-        {resolutions.map((resolution) => {
-          const selectedRatios = ratios.filter((ratio) => hasPixelCell(mapping, resolution, ratio));
-          const missingModelRatios = modelRatios.filter((ratio) => !hasPixelCell(mapping, resolution, ratio));
-          return (
-            <Card key={resolution} className="min-w-0 gap-0 overflow-hidden rounded-lg py-0 shadow-none">
-              <CardHeader className="flex flex-row items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
-                <CardTitle className="font-mono text-xs font-medium">{resolution.toUpperCase()}</CardTitle>
-                <Badge
-                  variant={selectedRatios.length ? "secondary" : "outline"}
-                  className={
-                    selectedRatios.length
-                      ? "px-1.5 font-normal"
-                      : "bg-transparent px-1.5 font-normal text-muted-foreground"
-                  }
-                >
-                  {selectedRatios.length
-                    ? t("admin.channels.mapping.pixelTable.ratioCount", { count: selectedRatios.length })
-                    : t("admin.channels.mapping.pixelTable.notEnabled")}
-                </Badge>
-              </CardHeader>
-              <CardContent className="space-y-2.5 px-3 py-2.5">
-                {ratios.length ? (
-                  <div
-                    role="group"
-                    aria-label={String(t("admin.channels.mapping.pixelTable.ratiosAria", { resolution }))}
-                    className="grid grid-cols-5 gap-x-2 gap-y-2"
-                  >
-                    {ratios.map((ratio) => {
-                      const selected = hasPixelCell(mapping, resolution, ratio);
-                      return (
-                        <label
-                          key={ratio}
-                          className="flex min-h-6 min-w-0 cursor-pointer items-center gap-1.5 font-mono text-xs text-muted-foreground transition-colors select-none has-[[data-state=checked]]:text-foreground"
-                        >
-                          <Checkbox
-                            checked={selected}
-                            aria-label={`${resolution} ${ratio}`}
-                            onCheckedChange={(next) => setRatioSelected(resolution, ratio, next === true)}
-                          />
-                          <span className="truncate">{ratio}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <FieldDescription className="text-xs leading-relaxed">{t("admin.channels.mapping.pixelTable.emptyHint")}</FieldDescription>
-                )}
-                {selectedRatios.length ? (
-                  <div className="space-y-1.5 rounded-md border bg-muted/20 p-1.5">
-                    {selectedRatios.map((ratio) => {
-                      const cell = pixelSizeFor(mapping, resolution, ratio);
-                      return (
-                        <div key={ratio} className="flex items-center gap-1.5">
-                          <span className="w-[44px] shrink-0 pl-1 font-mono text-[11px] text-muted-foreground">
-                            {ratio}
-                          </span>
-                          <NumberInput
-                            controls={false}
-                            className="h-7 min-w-0 flex-1 [&>input]:h-7 [&>input]:px-2 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
-                            min={1}
-                            max={16384}
-                            step={1}
-                            precision={0}
-                            value={cell?.width || null}
-                            placeholder={String(t("admin.channels.mapping.pixelTable.width"))}
-                            aria-label={`${resolution} ${ratio} ${String(t("admin.channels.mapping.pixelTable.width"))}`}
-                            onChange={(parsed) =>
-                              mutate((next) => {
-                                const m = ensureRatioMapping(next);
-                                if (!m) return;
-                                const current = pixelSizeFor(m, resolution, ratio) ?? { width: 0, height: 0 };
-                                const value = parsed !== null && parsed > 0 ? Math.round(parsed) : 0;
-                                setPixelCell(m, resolution, ratio, value, current.height);
-                              })
-                            }
-                          />
-                          <span aria-hidden="true" className="text-xs text-muted-foreground">
-                            ×
-                          </span>
-                          <NumberInput
-                            controls={false}
-                            className="h-7 min-w-0 flex-1 [&>input]:h-7 [&>input]:px-2 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
-                            min={1}
-                            max={16384}
-                            step={1}
-                            precision={0}
-                            value={cell?.height || null}
-                            placeholder={String(t("admin.channels.mapping.pixelTable.height"))}
-                            aria-label={`${resolution} ${ratio} ${String(t("admin.channels.mapping.pixelTable.height"))}`}
-                            onChange={(parsed) =>
-                              mutate((next) => {
-                                const m = ensureRatioMapping(next);
-                                if (!m) return;
-                                const current = pixelSizeFor(m, resolution, ratio) ?? { width: 0, height: 0 };
-                                const value = parsed !== null && parsed > 0 ? Math.round(parsed) : 0;
-                                setPixelCell(m, resolution, ratio, current.width, value);
-                              })
-                            }
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : null}
-                {missingModelRatios.length ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="h-7 w-full border border-dashed border-border text-xs font-normal text-muted-foreground"
-                    onClick={() =>
-                      mutate((next) => {
-                        const m = ensureRatioMapping(next);
-                        if (!m) return;
-                        for (const ratio of pixelTableModelRatios(next)) ensurePixelCell(m, resolution, ratio);
-                      })
+      {resolutions.length ? (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {resolutions.map((resolution) => {
+            const selectedRatios = ratios.filter((ratio) => hasPixelCell(mapping, resolution, ratio));
+            const missingRatios = ratios.filter((ratio) => !hasPixelCell(mapping, resolution, ratio));
+            return (
+              <Card key={resolution} className="min-w-0 gap-0 overflow-hidden rounded-lg py-0 shadow-none">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+                  <CardTitle className="font-mono text-xs font-medium">{resolution.toUpperCase()}</CardTitle>
+                  <Badge
+                    variant={selectedRatios.length ? "secondary" : "outline"}
+                    className={
+                      selectedRatios.length
+                        ? "px-1.5 font-normal"
+                        : "bg-transparent px-1.5 font-normal text-muted-foreground"
                     }
                   >
-                    <PlusOutlined className="size-3" />
-                    {t("admin.channels.mapping.pixelTable.fillModelRatios", { count: missingModelRatios.length })}
-                  </Button>
-                ) : null}
-                <AdminFieldError
-                  id={`cm-pixel-custom-${resolution}-error`}
-                  message={customError[resolution] ?? null}
-                />
-              </CardContent>
-              <CardFooter className="gap-1.5 border-t bg-muted/20 px-3 py-2">
-                <Input
-                  id={`cm-pixel-custom-${resolution}`}
-                  type="text"
-                  className="h-7 flex-1 font-mono text-xs"
-                  value={customRatio[resolution] ?? ""}
-                  placeholder={String(t("admin.channels.mapping.pixelTable.customPlaceholder"))}
-                  aria-label={t("admin.channels.mapping.pixelTable.customAria", { resolution })}
-                  aria-invalid={customError[resolution] ? true : undefined}
-                  aria-describedby={
-                    customError[resolution] ? `cm-pixel-custom-${resolution}-error` : undefined
-                  }
-                  autoComplete="off"
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setCustomRatio((prev) => ({ ...prev, [resolution]: value }));
-                    setCustomError((prev) => {
-                      if (!(resolution in prev)) return prev;
-                      const next = { ...prev };
-                      delete next[resolution];
-                      return next;
-                    });
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                    event.preventDefault();
-                    addCustomRatio(resolution);
-                  }}
-                />
-                <Button type="button" variant="outline" size="xs" className="h-7" onClick={() => addCustomRatio(resolution)}>
-                  {t("admin.channels.schemaEditor.add")}
-                </Button>
-              </CardFooter>
-            </Card>
-          );
-        })}
-      </div>
-      {hasAny ? null : <FieldDescription className="text-xs leading-relaxed">{t("admin.channels.mapping.pixelTable.emptyNote")}</FieldDescription>}
+                    {selectedRatios.length
+                      ? t("admin.channels.mapping.pixelTable.ratioCount", { count: selectedRatios.length })
+                      : t("admin.channels.mapping.pixelTable.notEnabled")}
+                  </Badge>
+                </CardHeader>
+                <CardContent className="space-y-2.5 px-3 py-2.5">
+                  {ratios.length ? (
+                    <div
+                      role="group"
+                      aria-label={String(t("admin.channels.mapping.pixelTable.ratiosAria", { resolution }))}
+                      className="grid grid-cols-5 gap-x-2 gap-y-2"
+                    >
+                      {ratios.map((ratio) => {
+                        const selected = hasPixelCell(mapping, resolution, ratio);
+                        return (
+                          <label
+                            key={ratio}
+                            className="flex min-h-6 min-w-0 cursor-pointer items-center gap-1.5 font-mono text-xs text-muted-foreground transition-colors select-none has-[[data-state=checked]]:text-foreground"
+                          >
+                            <Checkbox
+                              checked={selected}
+                              aria-label={`${resolution} ${ratio}`}
+                              onCheckedChange={(next) => setRatioSelected(resolution, ratio, next === true)}
+                            />
+                            <span className="truncate">{ratio}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <FieldDescription className="text-xs leading-relaxed">{t("admin.channels.mapping.pixelTable.emptyHint")}</FieldDescription>
+                  )}
+                  {selectedRatios.length ? (
+                    <div className="space-y-1.5 rounded-md border bg-muted/20 p-1.5">
+                      {selectedRatios.map((ratio) => {
+                        const cell = pixelSizeFor(mapping, resolution, ratio);
+                        return (
+                          <div key={ratio} className="flex items-center gap-1.5">
+                            <span className="w-[44px] shrink-0 pl-1 font-mono text-[11px] text-muted-foreground">
+                              {ratio}
+                            </span>
+                            <NumberInput
+                              controls={false}
+                              className="h-7 min-w-0 flex-1 [&>input]:h-7 [&>input]:px-2 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
+                              min={1}
+                              max={16384}
+                              step={1}
+                              precision={0}
+                              value={cell?.width || null}
+                              placeholder={String(t("admin.channels.mapping.pixelTable.width"))}
+                              aria-label={`${resolution} ${ratio} ${String(t("admin.channels.mapping.pixelTable.width"))}`}
+                              onChange={(parsed) =>
+                                mutate((next) => {
+                                  const m = ensureRatioMapping(next);
+                                  if (!m) return;
+                                  const current = pixelSizeFor(m, resolution, ratio) ?? { width: 0, height: 0 };
+                                  const value = parsed !== null && parsed > 0 ? Math.round(parsed) : 0;
+                                  setPixelCell(m, resolution, ratio, value, current.height);
+                                })
+                              }
+                            />
+                            <span aria-hidden="true" className="text-xs text-muted-foreground">
+                              ×
+                            </span>
+                            <NumberInput
+                              controls={false}
+                              className="h-7 min-w-0 flex-1 [&>input]:h-7 [&>input]:px-2 [&>input]:py-0 [&>input]:font-mono [&>input]:text-xs [&>input]:tabular-nums"
+                              min={1}
+                              max={16384}
+                              step={1}
+                              precision={0}
+                              value={cell?.height || null}
+                              placeholder={String(t("admin.channels.mapping.pixelTable.height"))}
+                              aria-label={`${resolution} ${ratio} ${String(t("admin.channels.mapping.pixelTable.height"))}`}
+                              onChange={(parsed) =>
+                                mutate((next) => {
+                                  const m = ensureRatioMapping(next);
+                                  if (!m) return;
+                                  const current = pixelSizeFor(m, resolution, ratio) ?? { width: 0, height: 0 };
+                                  const value = parsed !== null && parsed > 0 ? Math.round(parsed) : 0;
+                                  setPixelCell(m, resolution, ratio, current.width, value);
+                                })
+                              }
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  {missingRatios.length ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-7 w-full border border-dashed border-border text-xs font-normal text-muted-foreground"
+                      onClick={() =>
+                        mutate((next) => {
+                          const m = ensureRatioMapping(next);
+                          if (!m) return;
+                          for (const ratio of pixelTableModelRatios(next)) ensurePixelCell(m, resolution, ratio);
+                        })
+                      }
+                    >
+                      <PlusOutlined className="size-3" />
+                      {t("admin.channels.mapping.pixelTable.fillModelRatios", { count: missingRatios.length })}
+                    </Button>
+                  ) : null}
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      ) : null}
+      {resolutions.length && !hasAny ? (
+        <FieldDescription className="text-xs leading-relaxed">{t("admin.channels.mapping.pixelTable.emptyNote")}</FieldDescription>
+      ) : null}
       <FieldDescription className="text-xs leading-relaxed">{t("admin.channels.mapping.pixelTable.footHint")}</FieldDescription>
     </Disclosure>
   );
@@ -801,7 +733,6 @@ function MappingRow({
   referenceFormat,
   referenceLayout,
   mutate,
-  onMessage,
   error,
 }: {
   draft: ChannelModelDraft;
@@ -810,7 +741,6 @@ function MappingRow({
   referenceFormat: RequestBodyFormat;
   referenceLayout: ProtocolReferenceLayout;
   mutate: MutateDraft;
-  onMessage: (kind: "info" | "success", text: string) => void;
   error: string | null;
 }) {
   const { t } = useTranslation();
@@ -1088,9 +1018,7 @@ function MappingRow({
   let valueBox: ReactNode = null;
   if (!isRefField(canonical) && kind !== "byVideoMode") {
     if (isImageRatio && ratioPixels) {
-      valueBox = (
-        <PixelTableEditor draft={draft} mapping={mapping} mutate={mutate} onMessage={onMessage} />
-      );
+      valueBox = <PixelTableEditor draft={draft} mapping={mapping} mutate={mutate} />;
     } else if (resolutionInPixels && !target) {
       valueBox = <FieldDescription className="text-xs leading-relaxed">{t("admin.channels.mapping.resolutionInPixelsHint")}</FieldDescription>;
     } else if (canonical.key === "videoMode" && target) {
@@ -1369,7 +1297,6 @@ export function ChannelMappingEditor({
                   referenceFormat={referenceFormat}
                   referenceLayout={referenceLayout}
                   mutate={mutate}
-                  onMessage={onMessage}
                   error={
                     localError
                       ? conflict.sources.includes(field.key)

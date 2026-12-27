@@ -39,7 +39,11 @@ import {
   optionTiers,
   optionValueForSchema,
   parseChannelHeadersText,
+  pixelTableModelRatios,
+  pixelTableResolutions,
   protocolEndpointDefaults,
+  pruneExecutionConfigForSchema,
+  prunePixelTableForSchema,
   protocolReferenceLayout,
   refDeliveryKindsFor,
   resolveChannelModelEndpoint,
@@ -51,6 +55,7 @@ import {
   schemaFieldSeed,
   sortSchemaOptionValues,
   suggestPixelDimensions,
+  suggestPublicModelCodeFromName,
   validateChannelFields,
   validateChannelModelFields,
   validatePublicModelCode,
@@ -428,6 +433,117 @@ describe("像素尺寸换算与选项值归一", () => {
     expect(optionValueForSchema({ key: "resolution", options: [] }, null, "1080P")).toBe("1080p");
     expect(optionValueForSchema({ key: "n", options: [1, 2, 4] }, { options: [] }, "4")).toBe(4);
     expect(optionValueForSchema({ key: "quality", options: ["auto", "high"] }, { options: [] }, " high ")).toBe("high");
+  });
+});
+
+describe("像素尺寸对照作用域与保存裁剪", () => {
+  const schema = (resolution: string[], ratio: string[]) =>
+    schemaFromPreset("image_gpt", {
+      resolution: { options: resolution, default: resolution[0] },
+      ratio: { options: ratio, default: ratio[0] },
+    });
+
+  it("档位与比例只取当前前台能力开放的选项（auto 等非数字比例不参与）", () => {
+    const draft = { paramSchema: schema(["1k"], ["auto", "1:1", "16:9"]) };
+    expect(pixelTableResolutions(draft)).toEqual(["1k"]);
+    expect(pixelTableModelRatios(draft)).toEqual(["1:1", "16:9"]);
+    expect(pixelTableResolutions({ paramSchema: { version: 1, fields: [] } })).toEqual([]);
+    expect(pixelTableModelRatios({ paramSchema: { version: 1, fields: [] } })).toEqual([]);
+  });
+
+  it("按当前前台能力裁剪像素尺寸对照：移除未开放档位行与比例列，保留开放组合", () => {
+    const draft = { paramSchema: schema(["1k"], ["1:1", "16:9"]) };
+    const mapping: ExecutionMapping = {
+      source: "ratio",
+      target: "size",
+      kind: "single",
+      sizeMode: "pixels",
+      sizeTable: {
+        "1k": {
+          "1:1": { width: 1024, height: 1024 },
+          "16:9": { width: 1536, height: 864 },
+          "3:2": { width: 1536, height: 1024 },
+        },
+        "2k": { "1:1": { width: 2048, height: 2048 } },
+        "4k": { "1:1": { width: 4096, height: 4096 } },
+      },
+    };
+    prunePixelTableForSchema(mapping, draft);
+    expect(mapping.sizeTable).toEqual({
+      "1k": {
+        "1:1": { width: 1024, height: 1024 },
+        "16:9": { width: 1536, height: 864 },
+      },
+    });
+    // 非 pixels 映射不受影响
+    const ratioMapping: ExecutionMapping = {
+      source: "ratio",
+      target: "size",
+      kind: "single",
+      sizeMode: "ratio",
+      sizeTable: { "2k": { "1:1": { width: 1, height: 1 } } },
+    };
+    prunePixelTableForSchema(ratioMapping, draft);
+    expect(ratioMapping.sizeTable).toEqual({ "2k": { "1:1": { width: 1, height: 1 } } });
+  });
+
+  it("pruneExecutionConfigForSchema 不修改入参，按 schema 裁剪 pixels 映射并保留其它映射", () => {
+    const paramSchema = schema(["1k"], ["1:1"]);
+    const config: ExecutionConfig = {
+      version: 1,
+      endpoints: {},
+      constants: {},
+      refDelivery: defaultRefDelivery(),
+      mappings: [
+        {
+          source: "ratio",
+          target: "size",
+          kind: "single",
+          sizeMode: "pixels",
+          sizeTable: {
+            "1k": { "1:1": { width: 1024, height: 1024 } },
+            "2k": { "1:1": { width: 2048, height: 2048 } },
+          },
+        },
+        { source: "resolution", target: "resolution", kind: "single" },
+      ],
+    };
+    const pruned = pruneExecutionConfigForSchema(config, paramSchema);
+    expect(pruned).not.toBe(config);
+    expect(pruned.mappings[0]?.sizeTable).toEqual({ "1k": { "1:1": { width: 1024, height: 1024 } } });
+    expect(config.mappings[0]?.sizeTable).toHaveProperty("2k");
+    expect(pruned.mappings[1]).toBe(config.mappings[1]);
+    // 非法 schema 原样返回，交由字段校验报错
+    expect(pruneExecutionConfigForSchema(config, null)).toBe(config);
+  });
+
+  it("请求预览的像素警告只检查当前前台能力内的组合，未开放档位的残留单元格不产生警告", () => {
+    const cm = makeChannelModel({ capability: "image", upstreamModelKey: "gpt-image-1" });
+    const preview = buildChannelModelPreview({
+      systemRefDelivery: "signed-url",
+      channelId: cm.channelId,
+      baseUrl: "https://api.example.com/v1",
+      upstreamModelKey: cm.upstreamModelKey,
+      capability: cm.capability,
+      protocol: cm.protocol,
+      paramSchema: schema(["1k"], ["1:1"]),
+      videoModes: null,
+      executionConfig: {
+        ...cm.executionConfig,
+        mappings: cm.executionConfig.mappings.map((m) =>
+          m.source === "ratio"
+            ? {
+                ...m,
+                sizeTable: {
+                  "1k": { "1:1": { width: 1024, height: 1024 }, "3:2": { width: 0, height: 0 } },
+                  "2k": { "1:1": { width: 0, height: 0 } },
+                },
+              }
+            : m,
+        ),
+      },
+    });
+    expect(preview.warnings).toEqual([]);
   });
 });
 
@@ -1914,6 +2030,23 @@ describe("validatePublicModelFields / validatePublicModelCode", () => {
     expect(validatePublicModelCode("-start")).toEqual({ code: "public.code_invalid" });
     expect(validatePublicModelCode("")).toEqual({ code: "public.code_invalid" });
     expect(validatePublicModelCode("a".repeat(65))).toEqual({ code: "public.code_invalid" });
+  });
+
+  it("按 ASCII 名称推导建议编码，非 ASCII 与无法成码的名称返回 null", () => {
+    expect(suggestPublicModelCodeFromName("Seedance 2.0")).toBe("seedance-2.0");
+    expect(suggestPublicModelCodeFromName("  GPT Image 1.5  ")).toBe("gpt-image-1.5");
+    expect(suggestPublicModelCodeFromName("Sora 2 Pro!")).toBe("sora-2-pro");
+    expect(suggestPublicModelCodeFromName("(Pro) Model")).toBe("pro-model");
+    expect(suggestPublicModelCodeFromName("Seedance-2.0")).toBe("seedance-2.0");
+    expect(suggestPublicModelCodeFromName("v1.2_beta")).toBe("v1.2_beta");
+    expect(suggestPublicModelCodeFromName("2.0 model")).toBe("2.0-model");
+    expect(suggestPublicModelCodeFromName("视频模型")).toBeNull();
+    expect(suggestPublicModelCodeFromName("Seedance 2.0（视频）")).toBeNull();
+    expect(suggestPublicModelCodeFromName("   ")).toBeNull();
+    expect(suggestPublicModelCodeFromName("!!!")).toBeNull();
+    const truncated = suggestPublicModelCodeFromName(`${"a".repeat(63)} b`);
+    expect(truncated).toBe("a".repeat(63));
+    expect(truncated && validatePublicModelCode(truncated)).toBeNull();
   });
 
   it("选项与线路校验", () => {

@@ -31,6 +31,7 @@ import {
   type OptionTier,
   optionTiers,
   type ParamSchema,
+  pruneExecutionConfigForSchema,
   type PublicModelRecord,
   type PublicModelWriteInput,
   referenceMappingConflictSources,
@@ -502,20 +503,6 @@ export function moveSchemaField(
   return next;
 }
 
-/** 按步长移动字段（上移 / 下移按钮）；越界时返回原草稿。 */
-export function moveSchemaFieldBy(
-  draft: ChannelModelDraft,
-  key: string,
-  delta: number,
-): ChannelModelDraft {
-  const order = effectiveParamSchemaFieldOrder(draft.capability, draft.paramSchema);
-  const currentIndex = order.indexOf(key);
-  if (currentIndex < 0) return draft;
-  const target = currentIndex + delta;
-  if (target < 0 || target >= order.length) return draft;
-  return moveSchemaField(draft, key, target);
-}
-
 /** 复制执行配置时只保留内置规范字段映射（自定义参数不走映射）。 */
 export function filterMappingsForDraft(
   draft: ChannelModelDraft,
@@ -543,22 +530,25 @@ export function buildChannelModelWriteInput(
 ): ChannelModelWriteInput {
   const protocol = normalizeProtocolId(draft.protocol, draft.capability);
   const requestFormats = normalizeRequestFormats(draft.executionConfig.requestFormats, protocol);
+  const paramSchema = cloneData(draft.paramSchema);
+  const executionConfig: ExecutionConfig = {
+    version: 1,
+    endpoints: cloneData(draft.executionConfig.endpoints ?? {}),
+    mappings: (draft.executionConfig.mappings ?? []).map((mapping) => normalizeMapping(mapping)),
+    constants: cloneData(constants),
+    refDelivery: normalizeRefDelivery(draft.executionConfig.refDelivery),
+    ...(requestFormats ? { requestFormats } : {}),
+  };
   return {
     upstreamModelKey: draft.upstreamModelKey.trim(),
     capability: draft.capability,
     protocol,
     enabled: draft.enabled,
-    paramSchema: cloneData(draft.paramSchema),
+    paramSchema,
     videoModes:
       draft.capability === "video" ? normalizeVideoModes(draft.videoModes) : null,
-    executionConfig: {
-      version: 1,
-      endpoints: cloneData(draft.executionConfig.endpoints ?? {}),
-      mappings: (draft.executionConfig.mappings ?? []).map((mapping) => normalizeMapping(mapping)),
-      constants: cloneData(constants),
-      refDelivery: normalizeRefDelivery(draft.executionConfig.refDelivery),
-      ...(requestFormats ? { requestFormats } : {}),
-    },
+    // 保存时按当前前台能力裁剪像素尺寸对照，清理未开放档位 / 比例的历史残留
+    executionConfig: pruneExecutionConfigForSchema(executionConfig, paramSchema),
   };
 }
 

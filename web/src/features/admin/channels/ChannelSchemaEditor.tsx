@@ -33,7 +33,6 @@ import { useTranslation } from "react-i18next";
 
 import {
   CaretDownOutlined,
-  CaretUpOutlined,
   CheckOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -80,6 +79,7 @@ import {
 } from "./channels-drafts";
 import {
   canonicalFieldLabel,
+  canonicalParamTypeLabel,
   capabilityFieldParts,
   customParamTypeLabel,
   plannedVideoModeLabels,
@@ -817,10 +817,6 @@ export function ChannelSchemaEditor({
     setCustomDialog(null);
   };
 
-  const moveField = (key: string, targetIndex: number) => {
-    updateDraft((prev) => moveSchemaField(prev, key, targetIndex));
-  };
-
   const openItems: OpenFieldItem[] = [];
   for (const key of orderKeys) {
     const canonicalItem = canonicalByKey.get(key) ?? null;
@@ -830,7 +826,7 @@ export function ChannelSchemaEditor({
         key,
         kind: "canonical",
         label: canonicalFieldLabel(t, capability, key) || canonicalItem.label || key,
-        typeLabel: customParamTypeLabel(t, canonicalItem.type),
+        typeLabel: canonicalParamTypeLabel(t, canonicalItem),
         summary: capabilityFieldParts(t, capability, [field], locale)[0] ?? "",
         field,
         canonical: canonicalItem,
@@ -1016,7 +1012,7 @@ export function ChannelSchemaEditor({
             >
               <SortableGroup items={openItems.map((item) => item.key)}>
                 <div className="space-y-1.5">
-                  {openItems.map((item, index) => {
+                  {openItems.map((item) => {
                     const fieldError = fieldErrorFor(item.key);
                     const isOpen = openFields.has(item.key);
                     return (
@@ -1078,48 +1074,6 @@ export function ChannelSchemaEditor({
                                   ) : null}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-0.5">
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-xs"
-                                        disabled={index === 0}
-                                        aria-label={t("admin.channels.channelModelSheet.moveUpAria", {
-                                          label: item.label,
-                                        })}
-                                        onClick={() => moveField(item.key, index - 1)}
-                                      >
-                                        <CaretUpOutlined className="size-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      {t("admin.channels.channelModelSheet.moveUpAria", {
-                                        label: item.label,
-                                      })}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-xs"
-                                        disabled={index === openItems.length - 1}
-                                        aria-label={t("admin.channels.channelModelSheet.moveDownAria", {
-                                          label: item.label,
-                                        })}
-                                        onClick={() => moveField(item.key, index + 1)}
-                                      >
-                                        <CaretDownOutlined className="size-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      {t("admin.channels.channelModelSheet.moveDownAria", {
-                                        label: item.label,
-                                      })}
-                                    </TooltipContent>
-                                  </Tooltip>
                                   <CollapsibleTrigger asChild>
                                     <Button
                                       type="button"
@@ -1241,7 +1195,7 @@ export function ChannelSchemaEditor({
                             variant="outline"
                             className="h-4 px-1.5 font-mono text-[10px] font-normal"
                           >
-                            {customParamTypeLabel(t, item.type)}
+                            {canonicalParamTypeLabel(t, item)}
                           </Badge>
                         </div>
                         {summary ? (

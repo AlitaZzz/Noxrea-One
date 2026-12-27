@@ -66,6 +66,18 @@ function isRefFieldType(type: ParamField["type"]): boolean {
   return type === "refImages" || type === "refVideos" || type === "refAudios";
 }
 
+/**
+ * 前台参数控件视图类型：
+ * - ratio（画幅比例）固定为比例图标分段网格；
+ * - resolution（清晰度）固定为分段选择按钮，不受选项数量与文案长度影响；
+ * - 其余字段沿用 schema 字段类型（自定义 select 仍由 ParamFields 按选项数量 / 文案长度自适应）。
+ */
+export function paramFieldViewType(field: Pick<ParamField, "key" | "type">): ParamFieldView["type"] {
+  if (field.type === "select" && field.key === "ratio") return "ratio";
+  if (field.key === "resolution") return "segmented";
+  return field.type as Exclude<ParamField["type"], "refImages" | "refVideos" | "refAudios">;
+}
+
 /** Resolve the model schema into UI data, including translation and adaptive ratio semantics. */
 export function toParamFieldViews(
   fields: readonly ParamField[],
@@ -122,12 +134,9 @@ export function toParamFieldViews(
           : { width: 1, height: 1 };
         return { value, label, aspectRatio };
       });
-    const viewType: ParamFieldView["type"] = field.type === "select" && isRatio
-      ? "ratio"
-      : field.type as Exclude<ParamField["type"], "refImages" | "refVideos" | "refAudios">;
     return [{
       name: field.key,
-      type: viewType,
+      type: paramFieldViewType(field),
       label: field.labels
         ? localizedFieldLabel(field, locale)
         : String(t(`param.${field.key}`, { defaultValue: field.label })),

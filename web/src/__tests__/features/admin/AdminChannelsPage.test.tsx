@@ -1456,6 +1456,12 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
     expect(activeDialog()).toHaveTextContent("5 项");
     expect(activeDialog()).toHaveTextContent("当前预设：自定义");
+    // 内置清晰度 / 画幅比例前台固定为分段控件，字段类型徽章按前台实际控件显示
+    for (const key of ["resolution", "ratio", "quality"]) {
+      const card = byId(`cm-schema-field-${key}`);
+      expect(within(card).getByText("分段选择")).toBeInTheDocument();
+      expect(within(card).queryByText("下拉选择")).toBeNull();
+    }
 
     fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     const upstreamFieldInputs = screen
@@ -1541,18 +1547,8 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.change(height, { target: { value: "900" } });
     expect(width).toHaveValue("1600");
     expect(height).toHaveValue("900");
-
-    const customRatioInput = within(oneKCard).getByLabelText("1k 自定义比例");
-    fireEvent.change(customRatioInput, { target: { value: "abc" } });
-    fireEvent.click(within(oneKCard).getByRole("button", { name: "添加" }));
-    expect(await screen.findByText("比例格式无效，请输入形如 16:9 的比例")).toBeInTheDocument();
-    expect(customRatioInput).toHaveAttribute("aria-invalid", "true");
-    expect(customRatioInput).toHaveAttribute("aria-describedby", "cm-pixel-custom-1k-error");
-    expect(byId("cm-pixel-custom-1k-error")).toHaveAttribute("role", "alert");
-    expect(mocks.feedback.message.error).not.toHaveBeenCalled();
-    fireEvent.change(customRatioInput, { target: { value: "" } });
-    expect(document.getElementById("cm-pixel-custom-1k-error")).toBeNull();
-    expect(customRatioInput).not.toHaveAttribute("aria-invalid");
+    // 像素表比例列只来自当前前台能力，不再提供自定义比例输入
+    expect(within(oneKCard).queryByLabelText("1k 自定义比例")).toBeNull();
 
     mocks.updateChannelModel.mockResolvedValue({ channelModel: CM_IMG_GPT });
     fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
@@ -1650,6 +1646,99 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     await waitFor(() =>
       expect(mocks.feedback.message.success).toHaveBeenCalledWith("已保存渠道模型 gpt-image-1"),
     );
+    await waitForClosedDialogs();
+  });
+
+  it("像素尺寸对照只跟随当前前台能力：未开放档位与比例不显示，保存时裁剪历史残留", async () => {
+    const base = CM_IMG_GPT;
+    const paramSchema = {
+      ...base.paramSchema,
+      fields: base.paramSchema.fields.map((field) =>
+        field.key === "resolution"
+          ? { ...field, options: ["1k"], default: "1k" }
+          : field.key === "ratio"
+            ? { ...field, options: ["auto", "1:1", "16:9"], default: "1:1" }
+            : field,
+      ),
+    };
+    const executionConfig = {
+      ...base.executionConfig,
+      mappings: base.executionConfig.mappings.map((mapping) =>
+        mapping.source === "ratio"
+          ? {
+              ...mapping,
+              sizeMode: "pixels" as const,
+              sizeTable: {
+                "1k": {
+                  "1:1": { width: 1024, height: 1024 },
+                  "16:9": { width: 1536, height: 864 },
+                  "3:2": { width: 1536, height: 1024 },
+                },
+                "2k": { "1:1": { width: 2048, height: 2048 } },
+                "4k": { "1:1": { width: 4096, height: 4096 } },
+              },
+            }
+          : mapping,
+      ),
+    };
+    const cm = { ...base, paramSchema, executionConfig };
+    mocks.getChannelsSnapshot.mockResolvedValue({
+      ...SNAPSHOT,
+      channelModels: SNAPSHOT.channelModels.map((item) => (item.id === base.id ? cm : item)),
+    });
+    renderPage();
+    await waitForChannelsData();
+    openStep(1);
+    fireEvent.click(rowOf("gpt-image-1"));
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+
+    // 只显示当前前台能力开放的 1k 档位与数字比例（auto 不参与）；2k/4k 与 3:2 残留单元格不显示、不计数
+    const group = screen.getByRole("group", { name: "1k 可选比例" });
+    expect(screen.queryByRole("group", { name: "2k 可选比例" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "4k 可选比例" })).toBeNull();
+    expect(
+      within(group)
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.getAttribute("aria-label")),
+    ).toEqual(["1k 1:1", "1k 16:9"]);
+    expect(activeDialog()).toHaveTextContent("已配置 1 个分辨率档位");
+    const oneKCard = group.closest('[data-slot="card"]') as HTMLElement;
+    expect(within(oneKCard).getByText("2 个比例")).toBeInTheDocument();
+    expect(within(oneKCard).queryByLabelText("1k 自定义比例")).toBeNull();
+
+    // 前台能力取消勾选 16:9：像素表列立即隐藏；重新勾选恢复草稿中已填像素值
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "配置 画幅比例" }));
+    fireEvent.click(screen.getByRole("button", { name: "16:9" }));
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+    expect(
+      within(screen.getByRole("group", { name: "1k 可选比例" }))
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.getAttribute("aria-label")),
+    ).toEqual(["1k 1:1"]);
+    expect(activeDialog()).toHaveTextContent("已配置 1 个分辨率档位");
+    expect(screen.getByRole("group", { name: "1k 可选比例" }).closest('[data-slot="card"]')).toHaveTextContent(
+      "1 个比例",
+    );
+
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "16:9" }));
+    fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
+    expect(screen.getByRole("spinbutton", { name: "1k 16:9 宽" })).toHaveValue("1536");
+    expect(screen.getByRole("spinbutton", { name: "1k 16:9 高" })).toHaveValue("864");
+
+    // 再次取消 16:9 后保存：未开放档位 / 比例的残留单元格不进入提交数据
+    fireEvent.mouseDown(tabOf("前台能力"), { button: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "16:9" }));
+    mocks.updateChannelModel.mockResolvedValue({ channelModel: cm });
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(mocks.updateChannelModel).toHaveBeenCalledTimes(1));
+    const payload = mocks.updateChannelModel.mock.calls[0]![1] as ChannelModelWriteInput;
+    expect(payload.paramSchema.fields.find((field) => field.key === "resolution")?.options).toEqual(["1k"]);
+    expect(payload.paramSchema.fields.find((field) => field.key === "ratio")?.options).toEqual(["auto", "1:1"]);
+    expect(
+      payload.executionConfig.mappings.find((mapping) => mapping.source === "ratio")?.sizeTable,
+    ).toEqual({ "1k": { "1:1": { width: 1024, height: 1024 } } });
     await waitForClosedDialogs();
   });
 
@@ -2148,7 +2237,7 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(keyInput).not.toHaveAttribute("aria-invalid");
   });
 
-  it("前台能力页：上移 / 下移与移除 / 添加维护 fieldOrder，切换页签保留未保存输入与展开状态", async () => {
+  it("前台能力页：移除 / 添加维护 fieldOrder，切换页签保留未保存输入与展开状态", async () => {
     const openFieldIds = () =>
       Array.from(document.querySelectorAll<HTMLElement>('[id^="cm-schema-field-"]'))
         .map((element) => element.id)
@@ -2170,30 +2259,23 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
       "cm-schema-field-seconds",
       "cm-schema-field-generateAudio",
     ]);
-    expect(screen.getByRole("button", { name: "上移 画幅比例" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "下移 生成音频" })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "上移 时长" }));
-    expect(openFieldIds()).toEqual([
-      "cm-schema-field-ratio",
-      "cm-schema-field-seconds",
-      "cm-schema-field-resolution",
-      "cm-schema-field-generateAudio",
-    ]);
+    // 排序仅保留拖拽手柄，不再渲染上移 / 下移按钮
+    expect(screen.queryByRole("button", { name: /上移|下移/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /拖拽排序/ })).toHaveLength(4);
 
     // 取消勾选即移除，添加按钮重新追加到末尾并自动展开配置
     fireEvent.click(screen.getByRole("checkbox", { name: "生成音频" }));
     expect(openFieldIds()).toEqual([
       "cm-schema-field-ratio",
-      "cm-schema-field-seconds",
       "cm-schema-field-resolution",
+      "cm-schema-field-seconds",
     ]);
     expect(activeDialog()).toHaveTextContent("3 项");
     fireEvent.click(screen.getByRole("button", { name: "添加 生成音频" }));
     expect(openFieldIds()).toEqual([
       "cm-schema-field-ratio",
-      "cm-schema-field-seconds",
       "cm-schema-field-resolution",
+      "cm-schema-field-seconds",
       "cm-schema-field-generateAudio",
     ]);
     expect(screen.getByRole("button", { name: "配置 生成音频" })).toHaveAttribute(
@@ -2204,8 +2286,8 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     fireEvent.mouseDown(tabOf("参数映射"), { button: 0 });
     expect(openMappingRowIds().slice(0, 4)).toEqual([
       "cm-mapping-row-ratio",
-      "cm-mapping-row-seconds",
       "cm-mapping-row-resolution",
+      "cm-mapping-row-seconds",
       "cm-mapping-row-generateAudio",
     ]);
 
@@ -2227,8 +2309,8 @@ describe("AdminChannelsPage 渠道模型抽屉", () => {
     expect(payload.upstreamModelKey).toBe("seedance-2.0-v2");
     expect(payload.paramSchema.fieldOrder).toEqual([
       "ratio",
-      "seconds",
       "resolution",
+      "seconds",
       "generateAudio",
     ]);
     await waitForClosedDialogs();
@@ -2432,6 +2514,45 @@ describe("AdminChannelsPage 对外模型抽屉", () => {
     ).toBeInTheDocument();
     expect(byId<HTMLInputElement>("model-code")).toBeDisabled();
     expect(byId<HTMLInputElement>("model-code")).toHaveValue("seedance-lite");
+  });
+
+  it("新建对外模型时按 ASCII 名称预填编码，手动修改后不再跟随，中文名称不预填", async () => {
+    renderPage();
+    await waitForChannelsData();
+    openStep(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "新建对外模型" }));
+    expect(activeDialog()).toHaveTextContent("接口调用时作为 model 参数传入，不必与上游模型 ID 相同");
+    expect(activeDialog()).toHaveTextContent("新建时可按名称自动预填");
+    const codeInput = byId<HTMLInputElement>("model-code");
+    const nameInput = byId<HTMLInputElement>("model-name");
+    expect(codeInput).toHaveAttribute("placeholder", "如 video-fast（自定，可用模型名）");
+
+    // 未手动编辑编码时跟随 ASCII 名称推导；中文等非 ASCII 名称不推导并保留已预填值
+    fireEvent.change(nameInput, { target: { value: "Seedance 2.0" } });
+    expect(codeInput).toHaveValue("seedance-2.0");
+    fireEvent.change(nameInput, { target: { value: "Seedance 2.0 Pro" } });
+    expect(codeInput).toHaveValue("seedance-2.0-pro");
+    fireEvent.change(nameInput, { target: { value: "Seedance 2.0 视频版" } });
+    expect(codeInput).toHaveValue("seedance-2.0-pro");
+
+    // 手动修改编码后，后续名称变化不再覆盖编码
+    fireEvent.change(codeInput, { target: { value: "video-fast" } });
+    fireEvent.change(nameInput, { target: { value: "Sora 2" } });
+    expect(codeInput).toHaveValue("video-fast");
+
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "取消" }));
+    await waitForClosedDialogs();
+
+    // 全新抽屉：中文名称不预填，编码保持为空并触发必填校验；再改 ASCII 名称后预填并清除编码错误
+    fireEvent.click(screen.getByRole("button", { name: "新建对外模型" }));
+    fireEvent.change(byId("model-name"), { target: { value: "视频模型" } });
+    expect(byId<HTMLInputElement>("model-code")).toHaveValue("");
+    fireEvent.click(within(activeDialog()).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("请输入模型编码")).toBeInTheDocument();
+    fireEvent.change(byId("model-name"), { target: { value: "Seedance Lite" } });
+    expect(byId<HTMLInputElement>("model-code")).toHaveValue("seedance-lite");
+    expect(document.getElementById("model-code-error")).toBeNull();
   });
 
   it("对外模型已有保存线路时，清空草稿线路后仍锁定能力选择", async () => {

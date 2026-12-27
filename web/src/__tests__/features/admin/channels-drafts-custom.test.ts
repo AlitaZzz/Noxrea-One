@@ -13,7 +13,6 @@ import {
   filterMappingsForDraft,
   mappingFormatConflict,
   moveSchemaField,
-  moveSchemaFieldBy,
   removeCustomParamField,
   replaceSchemaForCapability,
   schemaFieldOrderOf,
@@ -251,15 +250,6 @@ describe("渠道模型本地自定义参数草稿", () => {
       schemaFieldOrderOf(moved),
     );
     expect(moveSchemaField(moved, "outputFormat", 1)).toBe(moved);
-    expect(moveSchemaFieldBy(moved, "quality", 1)).toBe(moved);
-    expect(schemaFieldOrderOf(moveSchemaFieldBy(moved, "outputFormat", -1))).toEqual([
-      "outputFormat",
-      "resolution",
-      "ratio",
-      "n",
-      "refImages",
-      "quality",
-    ]);
     expect(schemaFieldOrderOf(moveSchemaField(moved, "resolution", 99))).toEqual([
       "outputFormat",
       "ratio",

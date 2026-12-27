@@ -27,6 +27,8 @@ import {
 } from "@leosa/shared/channels";
 import type { TFunction } from "i18next";
 
+import { paramFieldViewType } from "@/components/model/param-fields";
+
 export const CAPABILITIES: readonly ChannelCapability[] = ["image", "video", "text"];
 
 /** 管理端 schema 选项显示文案：自定义选项标签优先，其次图片 ratio 的 auto 特判，其余原值。 */
@@ -73,6 +75,15 @@ export function customParamTypeLabel(t: TFunction, type: CustomParamFieldType | 
       defaultValue: fallback[type] ?? type,
     }),
   );
+}
+
+/** 内置规范字段的前台控件类型显示名：按前台实际控件（ratio / resolution 固定分段）而非 schema 存储类型显示。 */
+export function canonicalParamTypeLabel(
+  t: TFunction,
+  field: Pick<ParamField, "key" | "type">,
+): string {
+  const viewType = paramFieldViewType(field);
+  return customParamTypeLabel(t, viewType === "ratio" ? "segmented" : viewType);
 }
 
 /** 能力中文名（i18n 优先，缺省回落共享元数据）。 */

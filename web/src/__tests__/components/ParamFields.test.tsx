@@ -120,6 +120,19 @@ describe("generic parameter rendering", () => {
     expect(screen.getByRole("radiogroup")).toHaveStyle({ "grid-template-columns": "repeat(5, minmax(0, 1fr))" });
   });
 
+  it("renders segmented resolution views as ToggleGroup regardless of option count", () => {
+    const resolutionField: ParamFieldView = {
+      name: "resolution",
+      type: "segmented",
+      label: "清晰度",
+      options: ["1k", "2k", "4k", "8k", "16k"].map((value) => ({ value, label: value })),
+      formatValue: (value) => String(value),
+    };
+    render(<ParamFields fields={[resolutionField]} values={{ resolution: "1k" }} onChange={vi.fn()} />);
+    expect(screen.getByRole("radiogroup")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
   it("keeps longer select lists as a Select", () => {
     const field: ParamFieldView = {
       ...clarityField,

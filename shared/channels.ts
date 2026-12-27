@@ -399,10 +399,6 @@ export function canonicalField(capability: ChannelCapability, key: string): Para
   return (CANONICAL_FIELDS[capability] ?? []).find((f) => f.key === key) ?? null;
 }
 
-function canonicalFieldDefault(capability: ChannelCapability, key: string): ParamFieldValue | undefined {
-  return canonicalField(capability, key)?.default;
-}
-
 export interface SchemaPresetDefinition {
   label: string;
   capability: ChannelCapability;
@@ -2400,42 +2396,65 @@ export function ensurePixelCell(mapping: ExecutionMapping, resolution: unknown, 
   return pixelSizeFor(mapping, resolution, ratio);
 }
 
-/** 像素尺寸对照：当前渠道模型开放的比例（规范化后的 key） */
+/** 像素尺寸对照：当前渠道模型开放的数字比例（规范化后的 key；auto 等非数字比例不参与） */
 export function pixelTableModelRatios(draft: { paramSchema?: ParamSchema | null }): string[] {
   const field = draftSchemaField(draft, "ratio");
   const options = field && Array.isArray(field.options) ? field.options : [];
   return uniqueValues(options.map((o) => normalizeRatioKey(o)).filter(Boolean));
 }
 
-/** 像素尺寸对照：可选分辨率列 = 当前模型开放的分辨率 + 表中已有列 */
-export function pixelTableResolutions(
-  draft: { paramSchema?: ParamSchema | null },
-  mapping: ExecutionMapping | null | undefined,
-): string[] {
+/** 像素尺寸对照：当前渠道模型开放的分辨率档位（未开放清晰度时为空） */
+export function pixelTableResolutions(draft: { paramSchema?: ParamSchema | null }): string[] {
   const field = draftSchemaField(draft, "resolution");
-  const schemaOptions = field && Array.isArray(field.options) ? field.options.map(String).filter(Boolean) : [];
-  const existing: string[] = [];
-  for (const [res, row] of Object.entries(mapping?.sizeTable ?? {})) {
-    if (row && typeof row === "object" && Object.keys(row).length) existing.push(String(res));
-  }
-  const list = uniqueValues([...schemaOptions, ...existing]);
-  if (list.length) return list;
-  const fallback = field && field.default != null && String(field.default).trim()
-    ? String(field.default)
-    : String(canonicalFieldDefault("image", "resolution") ?? "1k");
-  return [fallback];
+  const options = field && Array.isArray(field.options) ? field.options.map(String).filter(Boolean) : [];
+  return uniqueValues(options);
 }
 
-/** 像素尺寸对照：可选比例列 = 当前模型开放的比例 + 表中已有比例 */
-export function pixelTableRatiosFor(
+/**
+ * 按当前前台能力裁剪像素尺寸对照：移除未开放分辨率行与未开放数字比例列（保存时清理历史残留）。
+ * 仅处理 pixels 模式的 ratio 映射；sizeTable 原地修改。
+ */
+export function prunePixelTableForSchema(
+  mapping: ExecutionMapping,
   draft: { paramSchema?: ParamSchema | null },
-  mapping: ExecutionMapping | null | undefined,
-): string[] {
-  const existing: string[] = [];
-  for (const row of Object.values(mapping?.sizeTable ?? {})) {
-    if (row && typeof row === "object") existing.push(...Object.keys(row).map(normalizeRatioKey).filter(Boolean));
+): void {
+  if (mapping.source !== "ratio" || mapping.sizeMode !== "pixels" || !mapping.sizeTable) return;
+  const resolutions = new Set(pixelTableResolutions(draft));
+  const ratios = new Set(pixelTableModelRatios(draft));
+  for (const [resolution, row] of Object.entries(mapping.sizeTable)) {
+    if (!isRecord(row) || !resolutions.has(resolution)) {
+      delete mapping.sizeTable[resolution];
+      continue;
+    }
+    for (const key of Object.keys(row)) {
+      if (!ratios.has(normalizeRatioKey(key))) delete row[key];
+    }
+    if (Object.keys(row).length === 0) delete mapping.sizeTable[resolution];
   }
-  return uniqueValues([...pixelTableModelRatios(draft), ...existing]);
+}
+
+/**
+ * 保存前按当前前台能力裁剪执行配置中的像素尺寸对照（不修改入参）。
+ * schema 或 mappings 非法时原样返回，由字段校验报错。
+ */
+export function pruneExecutionConfigForSchema(
+  config: ExecutionConfig,
+  schema: ParamSchema | null | undefined,
+): ExecutionConfig {
+  if (!config || typeof config !== "object" || !Array.isArray(config.mappings)) return config;
+  if (!isRecord(schema) || !Array.isArray(schema.fields)) return config;
+  const draft = { paramSchema: schema };
+  return {
+    ...config,
+    mappings: config.mappings.map((mapping) => {
+      if (!mapping || mapping.source !== "ratio" || mapping.sizeMode !== "pixels" || !mapping.sizeTable) {
+        return mapping;
+      }
+      const next = cloneData(mapping);
+      prunePixelTableForSchema(next, draft);
+      return next;
+    }),
+  };
 }
 
 /** content[] 项式素材布局：按当前视频模式的素材角色把参考素材追加到 content 数组 */
@@ -2940,17 +2959,14 @@ export function buildChannelModelRequestBody(input: ChannelModelRequestBodyInput
     const ratioField = fields.find((f) => f.key === "ratio");
     const resField = fields.find((f) => f.key === "resolution");
     const modelRatios = ((ratioField?.options as unknown[] | undefined) ?? []).map(normalizeRatioKey).filter(Boolean);
-    const resOptions = resField && Array.isArray(resField.options) && resField.options.length
-      ? resField.options.map(String)
-      : resField?.default != null && String(resField.default).trim()
-        ? [String(resField.default)]
-        : [];
+    const resOptions = resField && Array.isArray(resField.options) ? resField.options.map(String).filter(Boolean) : [];
     const incomplete: string[] = [];
     const invalidKeys = new Set<string>();
-    for (const [res, row] of Object.entries(pixelMapping.sizeTable ?? {})) {
-      if (!row || typeof row !== "object") continue;
-      for (const [ratio, cell] of Object.entries(row)) {
-        if (input.capability === "image" && isImageAutoRatio(ratio)) continue;
+    // 仅检查当前前台能力内的「分辨率 × 数字比例」组合；未开放档位的历史单元格不参与警告
+    for (const res of resOptions) {
+      for (const ratio of modelRatios) {
+        if (!hasPixelCell(pixelMapping, res, ratio)) continue;
+        const cell = pixelSizeFor(pixelMapping, res, ratio);
         if (!cell || !(cell.width > 0) || !(cell.height > 0)) {
           incomplete.push(`${String(res).toUpperCase()} ${ratio}`);
           invalidKeys.add(`${res}|${ratio}`);
@@ -3956,4 +3972,21 @@ export function validatePublicModelCode(code: string): ValidationIssue | null {
     return issue("public.code_invalid");
   }
   return null;
+}
+
+/**
+ * 由对外模型名称推导建议编码（新建抽屉预填用）：仅处理纯 ASCII 名称，非 ASCII（如中文）返回 null 不自动生成；
+ * 转小写、把连续非法字符折叠为 "-"、去掉开头非字母数字与末尾分隔符，截断到最大长度后按编码规则校验。
+ */
+export function suggestPublicModelCodeFromName(name: string): string | null {
+  const trimmed = String(name ?? "").trim();
+  if (!trimmed || /[^\x20-\x7E]/.test(trimmed)) return null;
+  const candidate = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .slice(0, PUBLIC_MODEL_CODE_MAX)
+    .replace(/[-._]+$/, "");
+  if (!candidate || validatePublicModelCode(candidate)) return null;
+  return candidate;
 }

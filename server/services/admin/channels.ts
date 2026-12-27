@@ -30,6 +30,7 @@ import {
   normalizeTags,
   normalizeVideoModes,
   protocolById,
+  pruneExecutionConfigForSchema,
   sameOption,
   schemaCanonicalFields,
   validateChannelFields,
@@ -765,7 +766,11 @@ export async function updateAdminChannelModel(
     enabled: input.enabled,
     paramSchema: input.paramSchema as ParamSchema,
     videoModes: input.videoModes as VideoModes | null | undefined,
-    executionConfig: input.executionConfig as ExecutionConfig,
+    // 保存前按当前前台能力裁剪像素尺寸对照（清理未开放档位 / 比例的历史残留），再按裁剪后的配置校验与落库
+    executionConfig: pruneExecutionConfigForSchema(
+      input.executionConfig as ExecutionConfig,
+      input.paramSchema as ParamSchema,
+    ),
   };
   const capability = input.capability;
   const key = String(input.upstreamModelKey ?? "").trim();

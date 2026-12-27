@@ -92,6 +92,35 @@ describe("model parameter presentation", () => {
     expect(fields[0].key).toBe("seconds");
   });
 
+  it("resolution 与 ratio 固定为分段视图（不受选项数量与文案长度影响），自定义 select 保持原类型", () => {
+    const resolution: ParamField = {
+      key: "resolution",
+      label: "清晰度",
+      type: "select",
+      options: ["1k", "2k", "4k", "8k", "16k"],
+      default: "1k",
+    };
+    const longResolution: ParamField = {
+      key: "resolution",
+      label: "清晰度",
+      type: "select",
+      options: ["标准清晰度 1024 像素", "高清清晰度 2048 像素"],
+      default: "标准清晰度 1024 像素",
+    };
+    expect(toParamFieldViews([resolution], i18n.t)[0]).toMatchObject({ type: "segmented" });
+    expect(toParamFieldViews([longResolution], i18n.t)[0]).toMatchObject({ type: "segmented" });
+    const [ratio] = toParamFieldViews(
+      [{ key: "ratio", label: "比例", type: "select", options: ["1:1", "16:9", "9:16", "4:3", "3:4", "2:1"] }],
+      i18n.t,
+    );
+    expect(ratio).toMatchObject({ type: "ratio" });
+    const [customSelect] = toParamFieldViews(
+      [{ key: "output_format", label: "输出格式", type: "select", options: ["png", "jpg", "webp", "gif", "bmp"] }],
+      i18n.t,
+    );
+    expect(customSelect).toMatchObject({ type: "select" });
+  });
+
   it("resolves ratio auto as an auto-icon option without a placeholder aspect ratio", () => {
     const ratio: ParamField = { key: "ratio", label: "比例", type: "select", options: ["auto", "16:9"], default: "auto" };
     const [view] = toParamFieldViews([ratio], i18n.t);

@@ -24,6 +24,7 @@ import {
   ROUTE_PRIORITY_MIN,
   ROUTE_WEIGHT_MAX,
   ROUTE_WEIGHT_MIN,
+  suggestPublicModelCodeFromName,
   validatePublicModelCode,
   validatePublicModelFieldsWithLocation,
 } from "@leosa/shared/channels";
@@ -935,6 +936,7 @@ export function PublicModelSheet({
   const [actionError, setActionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [codeTouched, setCodeTouched] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [selectedCmByOption, setSelectedCmByOption] = useState<Record<string, string>>({});
 
@@ -967,10 +969,27 @@ export function PublicModelSheet({
     };
   };
 
-  const updateModelField = (field: "code" | "name" | "description", value: string) => {
+  const updateModelField = (field: "code" | "description", value: string) => {
     setDraft((prev) => ({ ...prev, [field]: value }));
     setActionError(null);
     clearFieldError((error) => error.scope === "model" && error.field === field);
+  };
+
+  // 新建态编码未被手动修改时随 ASCII 名称推导预填（中文等非 ASCII 名称不推导，保留已填值）；手动改过编码后不再跟随
+  const updateNameField = (value: string) => {
+    const suggestedCode =
+      !isEdit && !codeTouched ? suggestPublicModelCodeFromName(value) : null;
+    setDraft((prev) => ({
+      ...prev,
+      name: value,
+      ...(suggestedCode !== null ? { code: suggestedCode } : {}),
+    }));
+    setActionError(null);
+    clearFieldError(
+      (error) =>
+        error.scope === "model" &&
+        (error.field === "name" || (suggestedCode !== null && error.field === "code")),
+    );
   };
 
   const updateOption = (optionKey: string, patch: Partial<PublicOptionDraft>) => {
@@ -1332,8 +1351,9 @@ export function PublicModelSheet({
                     autoComplete="off"
                     {...modelErrorProps("code")}
                     onChange={(event) => {
-                      const value = event.target.value;
-                      if (!isEdit) updateModelField("code", value);
+                      if (isEdit) return;
+                      setCodeTouched(true);
+                      updateModelField("code", event.target.value);
                     }}
                   />
                   <AdminFieldError id="model-code-error" message={modelError("code")} />
@@ -1355,8 +1375,7 @@ export function PublicModelSheet({
                     autoComplete="off"
                     {...modelErrorProps("name")}
                     onChange={(event) => {
-                      const value = event.target.value;
-                      updateModelField("name", value);
+                      updateNameField(event.target.value);
                     }}
                   />
                   <AdminFieldError id="model-name-error" message={modelError("name")} />

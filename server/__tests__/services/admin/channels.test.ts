@@ -1591,7 +1591,7 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
     expect(await audits()).toHaveLength(0);
   });
 
-  it("图片 ratio 自动尺寸：保存 auto 选项与默认值；非法选项返回 422 param.options_invalid；像素表不接受 auto 单元格", async () => {
+  it("图片 ratio 自动尺寸：保存 auto 选项与默认值；非法选项返回 422 param.options_invalid；像素表 auto 单元格保存时裁剪", async () => {
     const channel = await seedChannel();
     const cm = await addChannelModel(channel.id, "flux-pro", "image");
     await clearAudits();
@@ -1635,24 +1635,76 @@ describe.skipIf(!databaseTestsEnabled)("渠道模型保存与删除（真实 Pos
     ).not.toContain("foo");
     expect(await audits()).toHaveLength(0);
 
-    // 映射像素表含 auto 单元格 → 422 common.invalid_request（由共享映射校验返回 exec.size_cell_invalid）
+    // 像素表含 auto 单元格（旧数据 / 手工构造）：保存时按当前前台能力裁剪，仅保留数字比例单元格
+    const pruned = await updateAdminChannelModel(
+      CTX,
+      cm.id,
+      savePayload(saved.channelModel, {
+        executionConfig: {
+          ...saved.channelModel.executionConfig,
+          mappings: saved.channelModel.executionConfig.mappings.map((m) =>
+            m.source === "ratio"
+              ? {
+                  ...m,
+                  sizeMode: "pixels",
+                  sizeTable: { "1k": { "1:1": { width: 1024, height: 1024 }, auto: { width: 1024, height: 1024 } } },
+                }
+              : m,
+          ),
+        },
+      }),
+    );
+    expect(
+      pruned.channelModel.executionConfig.mappings.find((m) => m.source === "ratio")?.sizeTable,
+    ).toEqual({ "1k": { "1:1": { width: 1024, height: 1024 } } });
+  });
+
+  it("保存渠道模型时按当前前台能力裁剪像素尺寸对照：移除未开放档位与比例的残留单元格", async () => {
+    const channel = await seedChannel();
+    const cm = await addChannelModel(channel.id, "gpt-image-1", "image");
+    await clearAudits();
+    const schema = {
+      ...cm.paramSchema,
+      fields: cm.paramSchema.fields.map((f) =>
+        f.key === "resolution"
+          ? ({ ...f, options: ["1k"], default: "1k" } as typeof f)
+          : f.key === "ratio"
+            ? ({ ...f, options: ["1:1"], default: "1:1" } as typeof f)
+            : f,
+      ),
+    };
+    const ratioPixelsWith = (sizeTable: Record<string, Record<string, { width: number; height: number }>>) => ({
+      ...cm.executionConfig,
+      mappings: cm.executionConfig.mappings.map((m) =>
+        m.source === "ratio" ? { ...m, sizeMode: "pixels" as const, sizeTable } : m,
+      ),
+    });
+
+    const saved = await updateAdminChannelModel(
+      CTX,
+      cm.id,
+      savePayload(cm, {
+        paramSchema: schema,
+        executionConfig: ratioPixelsWith({
+          "1k": { "1:1": { width: 1024, height: 1024 }, "3:2": { width: 1536, height: 1024 } },
+          "2k": { "1:1": { width: 0, height: 0 } },
+          "4k": { "1:1": { width: 4096, height: 4096 } },
+        }),
+      }),
+    );
+    const savedRatio = saved.channelModel.executionConfig.mappings.find((m) => m.source === "ratio");
+    expect(savedRatio?.sizeMode).toBe("pixels");
+    expect(savedRatio?.sizeTable).toEqual({ "1k": { "1:1": { width: 1024, height: 1024 } } });
+    await clearAudits();
+
+    // 裁剪后没有任何当前能力内的单元格：按缺像素表校验失败，不落库不写审计
     await expectAdminError(
       updateAdminChannelModel(
         CTX,
         cm.id,
-        savePayload(saved.channelModel, {
-          executionConfig: {
-            ...saved.channelModel.executionConfig,
-            mappings: saved.channelModel.executionConfig.mappings.map((m) =>
-              m.source === "ratio"
-                ? {
-                    ...m,
-                    sizeMode: "pixels",
-                    sizeTable: { "1k": { "1:1": { width: 1024, height: 1024 }, auto: { width: 1024, height: 1024 } } },
-                  }
-                : m,
-            ),
-          },
+        savePayload(cm, {
+          paramSchema: schema,
+          executionConfig: ratioPixelsWith({ "2k": { "1:1": { width: 2048, height: 2048 } } }),
         }),
       ),
       422,
