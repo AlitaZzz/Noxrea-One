@@ -50,10 +50,13 @@ import {
   type MasonrySlot,
   skeletonRatioAt,
 } from "./inspiration-masonry";
+import { useResultPresentation } from "./inspiration-presentation";
 import { InspirationCard } from "./InspirationCard";
 import { InspirationDetailDialog } from "./InspirationDetailDialog";
 
-type MasonryCell = { kind: "entry"; entry: InspirationPublicEntry } | { kind: "skeleton" };
+type MasonryCell =
+  | { kind: "entry"; entry: InspirationPublicEntry; entrance: boolean }
+  | { kind: "skeleton" };
 
 /** 初始 / 筛选切换骨架的响应式网格：不依赖客户端测量，SSR 首屏列数即与最终布局一致 */
 const INITIAL_SKELETON_GRID_CLASS =
@@ -66,6 +69,14 @@ const NEXT_PAGE_SKELETON_COUNT = 4;
 const LOAD_MORE_ROOT_MARGIN = "400px";
 const CATEGORY_GAP_PX = 8;
 const CATEGORY_MAX_ROWS = 2;
+/** 首屏卡片入场错峰：每级间隔与最大错峰步数 */
+const CARD_ENTRANCE_STAGGER_MS = 30;
+const CARD_ENTRANCE_MAX_STEPS = 5;
+/** 筛选结果首屏入场：网格整体淡入上移，卡片逐级错峰淡入上移；减少动态效果时禁用 */
+const GRID_ENTRANCE_CLASS =
+  "animate-in fade-in-0 slide-in-from-bottom-1 duration-200 ease-out fill-mode-backwards motion-reduce:animate-none";
+const CARD_ENTRANCE_CLASS =
+  "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-out fill-mode-backwards motion-reduce:animate-none";
 
 function categoryToggleValue(name: string) {
   return `${CATEGORY_VALUE_PREFIX}${name}`;
@@ -348,7 +359,12 @@ function CardSkeleton({ ratio, className }: { ratio: number; className?: string 
 
 function InitialSkeletonGrid() {
   return (
-    <div className={INITIAL_SKELETON_GRID_CLASS}>
+    <div
+      className={cn(
+        INITIAL_SKELETON_GRID_CLASS,
+        "animate-in fade-in-0 duration-200 motion-reduce:animate-none",
+      )}
+    >
       {Array.from({ length: INITIAL_SKELETON_COUNT }, (_, index) => (
         <CardSkeleton
           key={`initial-skeleton-${index}`}
@@ -369,6 +385,7 @@ export default function InspirationHallPage() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedMode, setSelectedMode] = useState<InspirationMode | null>(null);
   const [detailEntry, setDetailEntry] = useState<InspirationPublicEntry | null>(null);
+  const filterSignature = JSON.stringify([search, selectedCategory, selectedMode]);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [masonry, setMasonry] = useState(() => ({
@@ -436,14 +453,29 @@ export default function InspirationHallPage() {
         },
         signal,
       ),
-    // 筛选切换请求未返回时保留上一份响应，分类选项与选中态不塌缩；渲染层据 isPlaceholderData 展示骨架
+    // 筛选切换请求未返回时保留上一份响应，分类选项与选中态不塌缩；内容区按呈现模型保留旧结果并淡化，延迟后显示骨架
     placeholderData: keepPreviousData,
     getNextPageParam: (lastPage) =>
       lastPage.page * lastPage.pageSize < lastPage.total ? lastPage.page + 1 : undefined,
   });
 
   const pages = query.data?.pages;
+  const firstPage = pages?.[0];
+  const firstPageEntryIds = useMemo(
+    () => firstPage?.items.map((item) => item.id) ?? [],
+    [firstPage],
+  );
   const items = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
+  const presentation = useResultPresentation({
+    signature: filterSignature,
+    isPending: query.isPending,
+    isPlaceholderData: query.isPlaceholderData,
+    isFetching: query.isFetching,
+    isFetchingNextPage: query.isFetchingNextPage,
+    hasData: pages !== undefined,
+    hasRetainedEntries: items.length > 0,
+    firstPageEntryIds,
+  });
   const total = pages?.[0]?.total ?? 0;
   const hasEnabledSources = (pages?.[0]?.facets.sources.length ?? 0) > 0;
   // 仅把真实分类（计数 > 0）视为可用分类；服务端回显的 0 计数选中项由下方选中分类回落补齐
@@ -480,7 +512,11 @@ export default function InspirationHallPage() {
     const entries: MasonryLayoutEntry<MasonryCell>[] = items.map((entry) => ({
       key: entry.id,
       ratio: coverRatioOf(entry),
-      item: { kind: "entry", entry },
+      item: {
+        kind: "entry",
+        entry,
+        entrance: presentation.entranceEntryIds.has(entry.id),
+      },
     }));
     if (query.isFetchingNextPage) {
       for (let index = 0; index < NEXT_PAGE_SKELETON_COUNT; index += 1) {
@@ -492,7 +528,13 @@ export default function InspirationHallPage() {
       }
     }
     return distributeMasonry(entries, masonry.columnCount, masonry.columnWidth);
-  }, [items, query.isFetchingNextPage, masonry.columnCount, masonry.columnWidth]);
+  }, [
+    items,
+    presentation.entranceEntryIds,
+    query.isFetchingNextPage,
+    masonry.columnCount,
+    masonry.columnWidth,
+  ]);
 
   const hasFilters =
     search !== "" || selectedCategory !== null || selectedMode !== null;
@@ -560,10 +602,24 @@ export default function InspirationHallPage() {
 
   const renderMasonry = (
     columns: MasonrySlot<MasonryCell>[][],
-    options: { className?: string; busy?: boolean } = {},
+    options: {
+      /** 切换占位：淡化旧结果并禁止交互 */
+      switching?: boolean;
+      /** 已落定结果的后台刷新：淡化提示 */
+      refreshing?: boolean;
+      busy?: boolean;
+    } = {},
   ) => (
+    // 入场类只属于已呈现结果集：网格始终携带，按入场令牌作 key 重挂载才重播动画；
+    // 占位 / 刷新只叠加淡化类，避免同类结果集切换视图时增删入场类导致动画重播
     <div
-      className={cn("mx-auto grid w-full max-w-[2064px] items-start gap-4", options.className)}
+      key={presentation.entranceToken}
+      className={cn(
+        "mx-auto grid w-full max-w-[2064px] items-start gap-4 transition-opacity duration-200 motion-reduce:transition-none",
+        GRID_ENTRANCE_CLASS,
+        options.switching && "pointer-events-none opacity-40",
+        options.refreshing && "opacity-60",
+      )}
       style={{
         gridTemplateColumns: `repeat(${masonry.columnCount}, minmax(0, ${INSPIRATION_COLUMN_MAX_WIDTH}px))`,
         justifyContent: "center",
@@ -572,21 +628,43 @@ export default function InspirationHallPage() {
     >
       {columns.map((column, columnIndex) => (
         <div key={columnIndex} className="flex min-w-0 flex-col gap-4">
-          {column.map((slot) =>
-            slot.item.kind === "skeleton" ? (
-              <CardSkeleton key={slot.key} ratio={slot.ratio} />
-            ) : (
-              <InspirationCard key={slot.key} entry={slot.item.entry} onOpen={setDetailEntry} />
-            ),
-          )}
+          {column.map((slot, slotIndex) => {
+            if (slot.item.kind === "skeleton") {
+              return <CardSkeleton key={slot.key} ratio={slot.ratio} />;
+            }
+            return (
+              <div
+                key={slot.key}
+                className={cn("w-full", slot.item.entrance && CARD_ENTRANCE_CLASS)}
+                style={
+                  slot.item.entrance
+                    ? {
+                        animationDelay: `${Math.min(slotIndex, CARD_ENTRANCE_MAX_STEPS) * CARD_ENTRANCE_STAGGER_MS}ms`,
+                      }
+                    : undefined
+                }
+              >
+                <InspirationCard entry={slot.item.entry} onOpen={setDetailEntry} />
+              </div>
+            );
+          })}
         </div>
       ))}
     </div>
   );
 
   const renderContent = () => {
-    if (query.isPending || query.isPlaceholderData) {
+    const { view } = presentation;
+    if (view.kind === "initial-skeleton") {
       return <InitialSkeletonGrid />;
+    }
+
+    if (view.kind === "switching") {
+      if (view.showSkeleton) {
+        return <InitialSkeletonGrid />;
+      }
+      // 与已落定分支保持同构（Fragment + 同 key 网格），占位期间复用旧网格 DOM，不重播入场动画
+      return <>{renderMasonry(masonryColumns, { switching: true, busy: true })}</>;
     }
 
     if (query.isError && !pages) {
@@ -649,7 +727,7 @@ export default function InspirationHallPage() {
     return (
       <>
         {renderMasonry(masonryColumns, {
-          className: cn(query.isFetching && !query.isFetchingNextPage && "opacity-60"),
+          refreshing: view.refreshing,
           busy: query.isFetchingNextPage,
         })}
 

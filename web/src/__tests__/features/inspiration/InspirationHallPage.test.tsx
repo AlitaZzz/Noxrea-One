@@ -8,6 +8,7 @@ import type {
 } from "@leosa/shared/inspirations";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -118,15 +119,22 @@ function makeResponse(
   };
 }
 
-function renderPage() {
+function renderPage(options: { gcTime?: number; staleTime?: number } = {}) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    defaultOptions: {
+      queries: {
+        retry: false,
+        gcTime: options.gcTime ?? 0,
+        staleTime: options.staleTime ?? 0,
+      },
+    },
   });
-  return render(
+  const result = render(
     <QueryClientProvider client={client}>
       <InspirationHallPage />
     </QueryClientProvider>,
   );
+  return { ...result, client };
 }
 
 beforeEach(() => {
@@ -565,7 +573,7 @@ describe("搜索、分类与类型筛选", () => {
     expect(within(categoryGroup).getByRole("button", { name: "更多" })).toBeInTheDocument();
   });
 
-  it("切换分类加载期间保留全部分类选项与选中态，不闪回未分类", async () => {
+  it("切换分类加载期间保留旧结果并淡化、选中态不闪回未分类，超过延迟仍未返回才显示骨架", async () => {
     const categories = [
       { name: "未分类", count: 1 },
       { name: "分类A", count: 1 },
@@ -592,10 +600,19 @@ describe("搜索、分类与类型筛选", () => {
     expect(within(categoryGroup).getByRole("radio", { name: "未分类" })).toBeInTheDocument();
     fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类A" }));
     await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText("测试灵感标题")).toBeNull();
-    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse').length).toBeGreaterThan(
-      0,
-    );
+    // 旧结果保留并淡化，不立即闪骨架
+    const oldGrid = screen
+      .getByRole("button", { name: "查看灵感详情：测试灵感标题" })
+      .closest(".mx-auto.grid");
+    expect(oldGrid).not.toBeNull();
+    expect(oldGrid).toHaveClass("pointer-events-none", "opacity-40");
+    expect(oldGrid).toHaveAttribute("aria-busy", "true");
+    // 入场类属于已呈现结果集，占位只叠加淡化类，不增删入场类
+    expect(oldGrid).toHaveClass("animate-in");
+    expect(
+      screen.getByRole("button", { name: "查看灵感详情：测试灵感标题" }).parentElement,
+    ).toHaveClass("animate-in");
+    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse')).toHaveLength(0);
 
     expect(within(categoryGroup).getByRole("radio", { name: "分类A" })).toHaveAttribute(
       "aria-checked",
@@ -610,6 +627,16 @@ describe("搜索、分类与类型筛选", () => {
         .map((radio) => radio.textContent),
     ).toEqual(["分类A"]);
 
+    // 超过延迟仍未返回才切换为骨架
+    await waitFor(
+      () =>
+        expect(
+          document.querySelectorAll('[aria-hidden="true"] .animate-pulse').length,
+        ).toBeGreaterThan(0),
+      { timeout: 1000 },
+    );
+    expect(screen.queryByText("测试灵感标题")).toBeNull();
+
     resolveNext(makeResponse({ facets }));
     await waitFor(() =>
       expect(within(categoryGroup).getByRole("radio", { name: "分类A" })).toHaveAttribute(
@@ -619,6 +646,317 @@ describe("搜索、分类与类型筛选", () => {
     );
     expect(within(categoryGroup).getByRole("radio", { name: "未分类" })).toBeInTheDocument();
     expect(await screen.findByText("测试灵感标题")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse')).toHaveLength(0),
+    );
+  });
+
+  it("筛选切换响应快速时不出现骨架，新结果首屏入场", async () => {
+    const facets = {
+      sources: [{ id: "src_1", name: "来源一", count: 1 }],
+      categories: [
+        { name: "分类A", count: 1 },
+        { name: "分类B", count: 1 },
+      ],
+      modes: { image: 1, video: 0, text: 0 },
+    };
+    let resolveNext!: (value: InspirationEntriesResponse) => void;
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ facets }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveNext = resolve;
+          }),
+      );
+    renderPage();
+    await screen.findByText("测试灵感标题");
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类B" }));
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(2));
+    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse')).toHaveLength(0);
+
+    resolveNext(makeResponse({ facets }));
+    expect(await screen.findByText("测试灵感标题")).toBeInTheDocument();
+    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse')).toHaveLength(0);
+  });
+
+  it("首屏结果入场：网格整体淡入上移，卡片按列内顺序错峰淡入并尊重减少动态效果", async () => {
+    mocks.fetchEntries.mockResolvedValue(
+      makeResponse({
+        items: [
+          makeEntry({ id: "ent_1", title: "卡片一" }),
+          makeEntry({ id: "ent_2", title: "卡片二" }),
+          makeEntry({ id: "ent_3", title: "卡片三" }),
+        ],
+      }),
+    );
+    renderPage();
+    await screen.findByText("卡片一");
+
+    const grid = document.querySelector<HTMLElement>(".mx-auto.grid");
+    expect(grid).toHaveClass(
+      "animate-in",
+      "fade-in-0",
+      "slide-in-from-bottom-1",
+      "duration-200",
+      "ease-out",
+      "fill-mode-backwards",
+      "motion-reduce:animate-none",
+    );
+    const wrapperOf = (title: string) =>
+      screen.getByRole("button", { name: `查看灵感详情：${title}` }).parentElement!;
+    expect(["卡片一", "卡片二", "卡片三"].map((title) => wrapperOf(title).style.animationDelay)).toEqual([
+      "0ms",
+      "30ms",
+      "60ms",
+    ]);
+    for (const title of ["卡片一", "卡片二", "卡片三"]) {
+      expect(wrapperOf(title)).toHaveClass(
+        "animate-in",
+        "fade-in-0",
+        "slide-in-from-bottom-2",
+        "duration-200",
+        "ease-out",
+        "fill-mode-backwards",
+        "motion-reduce:animate-none",
+      );
+    }
+  });
+
+  it("同一结果集后台刷新新增的首屏条目不参与入场动画，已有卡片不重挂载", async () => {
+    const first = makeEntry({ id: "ent_1", title: "灵感一" });
+    const second = makeEntry({ id: "ent_2", title: "灵感二" });
+    const added = makeEntry({ id: "ent_3", title: "新增灵感" });
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ items: [first, second], total: 3 }))
+      .mockResolvedValueOnce(makeResponse({ items: [first, second, added], total: 3 }));
+    const { client } = renderPage();
+    await screen.findByText("灵感一");
+    const firstWrapper = screen.getByRole("button", { name: "查看灵感详情：灵感一" }).parentElement!;
+    expect(firstWrapper).toHaveClass("animate-in");
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["inspirations", "entries"] });
+    });
+
+    expect(await screen.findByText("新增灵感")).toBeInTheDocument();
+    const addedWrapper = screen.getByRole("button", { name: "查看灵感详情：新增灵感" })
+      .parentElement!;
+    expect(addedWrapper).not.toHaveClass("animate-in");
+    expect(addedWrapper.style.animationDelay).toBe("");
+    expect(
+      screen.getByRole("button", { name: "查看灵感详情：灵感一" }).parentElement,
+    ).toBe(firstWrapper);
+  });
+
+  it("切回已缓存筛选：缓存结果立即入场、后台校验期间不淡化，结果静止后的再次刷新才淡化", async () => {
+    const facets = {
+      sources: [{ id: "src_1", name: "来源一", count: 2 }],
+      categories: [
+        { name: "分类A", count: 1 },
+        { name: "分类B", count: 1 },
+      ],
+      modes: { image: 2, video: 0, text: 0 },
+    };
+    const allEntry = makeEntry({ id: "ent_all", title: "全部灵感" });
+    const otherEntry = makeEntry({ id: "ent_other", title: "其它灵感", category: "分类B" });
+    const categoryEntry = makeEntry({ id: "ent_cat", title: "分类灵感", category: "分类A" });
+    let resolveRevalidate!: (value: InspirationEntriesResponse) => void;
+    let resolveRefresh!: (value: InspirationEntriesResponse) => void;
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ items: [allEntry, otherEntry], total: 2, facets }))
+      .mockResolvedValueOnce(makeResponse({ items: [categoryEntry], total: 1, facets }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveRevalidate = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveRefresh = resolve;
+          }),
+      );
+    const { client } = renderPage({ gcTime: 60_000 });
+    await screen.findByText("全部灵感");
+
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类A" }));
+    expect(await screen.findByText("分类灵感")).toBeInTheDocument();
+    expect(screen.queryByText("全部灵感")).toBeNull();
+
+    // 切回「全部」：命中缓存立即展示并入场，同时后台校验（校验未返回期间不淡化）
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "全部" }));
+    expect(await screen.findByText("全部灵感")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(3));
+    const grid = document.querySelector<HTMLElement>(".mx-auto.grid")!;
+    expect(grid).toHaveClass("animate-in", "slide-in-from-bottom-1");
+    expect(grid).not.toHaveClass("opacity-60");
+    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse')).toHaveLength(0);
+
+    resolveRevalidate(makeResponse({ items: [allEntry, otherEntry], total: 2, facets }));
+    await waitFor(() =>
+      expect(
+        client.getQueryState(["inspirations", "entries", { q: "", category: "", mode: "" }])
+          ?.fetchStatus,
+      ).toBe("idle"),
+    );
+    expect(grid).not.toHaveClass("opacity-60");
+    expect(screen.getByText("全部灵感")).toBeInTheDocument();
+
+    // 结果静止后的再次刷新（如窗口聚焦重新校验）才以淡化提示
+    act(() => {
+      void client.invalidateQueries({ queryKey: ["inspirations", "entries"] });
+    });
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(grid).toHaveClass("opacity-60"));
+    resolveRefresh(makeResponse({ items: [allEntry, otherEntry], total: 2, facets }));
+    await waitFor(() => expect(grid).not.toHaveClass("opacity-60"));
+  });
+
+  it("占位期间切回仍有效的已缓存筛选：复用同一网格 DOM，不重挂载也不重播入场", async () => {
+    const facets = {
+      sources: [{ id: "src_1", name: "来源一", count: 1 }],
+      categories: [
+        { name: "分类A", count: 1 },
+        { name: "分类B", count: 1 },
+      ],
+      modes: { image: 1, video: 0, text: 0 },
+    };
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ facets }))
+      .mockImplementationOnce(() => new Promise<InspirationEntriesResponse>(() => {}));
+    renderPage({ gcTime: 60_000, staleTime: 60_000 });
+    await screen.findByText("测试灵感标题");
+    const grid = document.querySelector(".mx-auto.grid");
+    const cardWrapper = screen.getByRole("button", { name: "查看灵感详情：测试灵感标题" })
+      .parentElement;
+
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类A" }));
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "查看灵感详情：测试灵感标题" })).toBeInTheDocument();
+    expect(grid).toHaveClass("animate-in", "pointer-events-none", "opacity-40");
+
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "全部" }));
+    await waitFor(() =>
+      expect(within(categoryGroup).getByRole("radio", { name: "全部" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+    expect(mocks.fetchEntries).toHaveBeenCalledTimes(2);
+    expect(document.querySelector(".mx-auto.grid")).toBe(grid);
+    expect(
+      screen.getByRole("button", { name: "查看灵感详情：测试灵感标题" }).parentElement,
+    ).toBe(cardWrapper);
+    expect(grid).toHaveClass("animate-in");
+    expect(grid).not.toHaveClass("pointer-events-none");
+  });
+
+  it("延迟骨架标记只属于当轮占位：再次切到曾超时的分类仍先保留旧结果淡化", async () => {
+    const facets = {
+      sources: [{ id: "src_1", name: "来源一", count: 2 }],
+      categories: [
+        { name: "分类A", count: 1 },
+        { name: "分类B", count: 1 },
+      ],
+      modes: { image: 2, video: 0, text: 0 },
+    };
+    const entryA = makeEntry({ id: "ent_a", title: "分类A灵感", category: "分类A" });
+    const entryB = makeEntry({ id: "ent_b", title: "分类B灵感", category: "分类B" });
+    let resolveA!: (value: InspirationEntriesResponse) => void;
+    let resolveB!: (value: InspirationEntriesResponse) => void;
+    let resolveA2!: (value: InspirationEntriesResponse) => void;
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ facets }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveA = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveB = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveA2 = resolve;
+          }),
+      );
+    renderPage();
+    await screen.findByText("测试灵感标题");
+    const categoryGroup = screen.getByRole("radiogroup", { name: "按分类筛选" });
+
+    // 第一轮切到分类A：超过延迟显示骨架（记录本轮延迟骨架标记）
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类A" }));
+    await waitFor(
+      () =>
+        expect(
+          document.querySelectorAll('[aria-hidden="true"] .animate-pulse').length,
+        ).toBeGreaterThan(0),
+      { timeout: 1000 },
+    );
+    resolveA(makeResponse({ items: [entryA], total: 1, facets }));
+    expect(await screen.findByText("分类A灵感")).toBeInTheDocument();
+
+    // 切到分类B并在延迟内返回（B 未超时）
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类B" }));
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(3));
+    resolveB(makeResponse({ items: [entryB], total: 1, facets }));
+    expect(await screen.findByText("分类B灵感")).toBeInTheDocument();
+
+    // 再次切回分类A（缓存已回收）：仍应先保留旧结果淡化，不沿用上一轮的延迟骨架标记
+    fireEvent.click(within(categoryGroup).getByRole("radio", { name: "分类A" }));
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(4));
+    const oldGrid = screen
+      .getByRole("button", { name: "查看灵感详情：分类B灵感" })
+      .closest(".mx-auto.grid");
+    expect(oldGrid).toHaveClass("pointer-events-none", "opacity-40");
+    expect(document.querySelectorAll('[aria-hidden="true"] .animate-pulse')).toHaveLength(0);
+    resolveA2(makeResponse({ items: [entryA], total: 1, facets }));
+    expect(await screen.findByText("分类A灵感")).toBeInTheDocument();
+  });
+
+  it("从空结果切换筛选时没有可保留的旧条目，直接显示骨架而非空白网格", async () => {
+    let resolveNext!: (value: InspirationEntriesResponse) => void;
+    mocks.fetchEntries
+      .mockResolvedValueOnce(
+        makeResponse({
+          items: [],
+          total: 0,
+          facets: {
+            sources: [{ id: "src_1", name: "来源一", count: 0 }],
+            categories: [],
+            modes: { image: 0, video: 0, text: 0 },
+          },
+        }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<InspirationEntriesResponse>((resolve) => {
+            resolveNext = resolve;
+          }),
+      );
+    renderPage();
+    expect(await screen.findByText("暂时还没有灵感内容")).toBeInTheDocument();
+
+    const typeGroup = screen.getByRole("radiogroup", { name: "按类型筛选" });
+    fireEvent.click(within(typeGroup).getByRole("radio", { name: "图片" }));
+    await waitFor(() => expect(mocks.fetchEntries).toHaveBeenCalledTimes(2));
+    expect(
+      document.querySelectorAll('[aria-hidden="true"] .animate-pulse').length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("暂时还没有灵感内容")).toBeNull();
+
+    resolveNext(makeResponse({ items: [makeEntry({ title: "图片灵感" })], total: 1 }));
+    expect(await screen.findByText("图片灵感")).toBeInTheDocument();
   });
 
   it("搜索输入防抖 300ms 后带 q 查询；回车或搜索按钮立即触发，清空立即重置", async () => {
@@ -1048,6 +1386,37 @@ describe("向下滚动懒加载与骨架", () => {
     expect(await screen.findByText("灵感 21")).toBeInTheDocument();
     expect(screen.getByText("已经到底了")).toBeInTheDocument();
     expect(FakeIntersectionObserver.instances.every((instance) => instance.disconnected)).toBe(true);
+  });
+
+  it("加载更多追加的卡片不参与首屏入场动画且不重挂载已有卡片", async () => {
+    const page1Items = Array.from({ length: 20 }, (_, index) =>
+      makeEntry({ id: `ent_${index + 1}`, title: `灵感 ${index + 1}` }),
+    );
+    mocks.fetchEntries
+      .mockResolvedValueOnce(makeResponse({ items: page1Items, total: 21 }))
+      .mockResolvedValueOnce(
+        makeResponse({
+          items: [makeEntry({ id: "ent_21", title: "灵感 21" })],
+          total: 21,
+          page: 2,
+        }),
+      );
+
+    renderPage();
+    await screen.findByText("灵感 1");
+    const firstWrapper = screen.getByRole("button", { name: "查看灵感详情：灵感 1" }).parentElement!;
+    expect(firstWrapper).toHaveClass("animate-in", "slide-in-from-bottom-2");
+
+    FakeIntersectionObserver.instances.at(-1)!.trigger(true);
+    expect(await screen.findByText("灵感 21")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("button", { name: "查看灵感详情：灵感 1" }).parentElement,
+    ).toBe(firstWrapper);
+    const appendedWrapper = screen.getByRole("button", { name: "查看灵感详情：灵感 21" })
+      .parentElement!;
+    expect(appendedWrapper).not.toHaveClass("animate-in");
+    expect(appendedWrapper.style.animationDelay).toBe("");
   });
 
   it("下一页请求失败保留已加载卡片并提供重试", async () => {
