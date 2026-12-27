@@ -52,7 +52,13 @@ describe("ToggleGroup", () => {
       "data-[state=on]:bg-muted",
       "data-[state=on]:text-foreground",
     );
-    expect(inactive).toHaveClass("text-muted-foreground", "hover:bg-muted", "hover:text-foreground");
+    expect(inactive).toHaveClass(
+      "text-muted-foreground",
+      "hover:bg-muted",
+      "hover:text-foreground",
+      "transition-[color,box-shadow,background-color]",
+      "motion-reduce:transition-none",
+    );
     expect(inactive).not.toHaveClass("data-[state=on]:bg-primary");
   });
 });
