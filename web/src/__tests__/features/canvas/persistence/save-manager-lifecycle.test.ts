@@ -35,6 +35,20 @@ function okResponse(revision: number): Response {
   return new Response(JSON.stringify({ code: 0, data: { revision, mutationId: "m" } }), { status: 200 });
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function dispatchBeforeUnload(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 function textNode(id: string, label = id): AnyNode {
   return { id, type: "text-node", position: { x: 0, y: 0 }, data: { label } } as unknown as AnyNode;
 }
@@ -181,36 +195,65 @@ describe("页面生命周期（无 keepalive）", () => {
   it("beforeunload 离开确认：dirty / 在途 / 编辑器草稿时提示；saved、无路由、过期时不提示", async () => {
     await adopt("p1", [textNode("n1")]);
 
-    const dispatch = () => {
-      const event = new Event("beforeunload", { cancelable: true });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
-
     // saved：不提示
-    expect(dispatch()).toBe(false);
+    expect(dispatchBeforeUnload()).toBe(false);
 
     // 编辑器草稿未保存：即便已保存也提示
     saveManager.setTransientUnsaved(true);
-    expect(dispatch()).toBe(true);
+    expect(dispatchBeforeUnload()).toBe(true);
     saveManager.setTransientUnsaved(false);
 
-    // dirty：提示；且卸载 flush 不改写 dirty
+    // dirty 且最新编辑尚未写入本地记录：提示；且卸载 flush 不改写 dirty
     useCanvasStore.setState({ nodes: [textNode("n1", "changed")] });
     saveManager.markDirty();
-    expect(dispatch()).toBe(true);
+    expect(dispatchBeforeUnload()).toBe(true);
     await flush();
     expect(mocks.saveProjectOperationsRaw).not.toHaveBeenCalled();
     expect(saveManager.getSavePhase()).toBe("unsaved");
+    // 本地记录已被 flushOnUnload 覆盖：刷新可恢复，不再提示
+    expect(dispatchBeforeUnload()).toBe(false);
 
     // 非画布路由不提示
     saveManager.setUnloadPromptEligible(false);
-    expect(dispatch()).toBe(false);
+    expect(dispatchBeforeUnload()).toBe(false);
     saveManager.setUnloadPromptEligible(true);
 
     // 过期态不提示（过期弹窗独占语义）
     saveManager.notifyEvicted("p1");
     expect(saveManager.getSavePhase()).toBe("expired");
-    expect(dispatch()).toBe(false);
+    expect(dispatchBeforeUnload()).toBe(false);
+  });
+
+  it("beforeunload：本地记录写入失败时仍提示", async () => {
+    await adopt("p1", [textNode("n1")]);
+    journal.writeCanvasSaveRecord.mockResolvedValueOnce(false);
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "changed")] });
+    saveManager.markDirty();
+    expect(dispatchBeforeUnload()).toBe(true);
+    await flush();
+    expect(journal.journalRecords.has("user-1:p1")).toBe(false);
+    expect(dispatchBeforeUnload()).toBe(true);
+    await flush();
+  });
+
+  it("beforeunload：在途保存的 pending 已 write-ahead 落盘时不提示", async () => {
+    await adopt("p1", [textNode("n1")]);
+    const pending = deferred<Response>();
+    mocks.saveProjectOperationsRaw.mockImplementationOnce(() => pending.promise);
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "changed")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+
+    expect(saveManager.getSavePhase()).toBe("saving");
+    expect(journal.journalRecords.get("user-1:p1")?.pending).not.toBeNull();
+    expect(dispatchBeforeUnload()).toBe(false);
+
+    pending.resolve(okResponse(8));
+    await flush();
+    expect(saveManager.getSavePhase()).toBe("saved");
+    expect(dispatchBeforeUnload()).toBe(false);
   });
 });

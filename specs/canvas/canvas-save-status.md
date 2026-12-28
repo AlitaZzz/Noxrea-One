@@ -190,14 +190,16 @@
 
 ### 12. 卸载提示条件
 
-`beforeunload` 仅在「当前画布存在无法确认落库的改动」时调用 `preventDefault` 并设置 `returnValue`。提示只在画布路由活跃时生效：`CanvasRoot` 挂载时调用 `saveManager.setUnloadPromptEligible(true)`，卸载时 `false`；`_canvasProjectId` 在 SPA 路由切换后仍保留，不能只凭 owner 判定，否则 `/login`、`/project` 也会弹窗。`hasUnsafeLocalChanges()` 先检查该标记，下表所有「是」都隐含画布路由活跃。
+`beforeunload` 仅在「当前画布存在离开后确实可能丢失的改动」时调用 `preventDefault` 并设置 `returnValue`。提示只在画布路由活跃时生效：`CanvasRoot` 挂载时调用 `saveManager.setUnloadPromptEligible(true)`，卸载时 `false`；`_canvasProjectId` 在 SPA 路由切换后仍保留，不能只凭 owner 判定，否则 `/login`、`/project` 也会弹窗。`hasUnsafeLocalChanges()` 先检查该标记，下表所有「是」都隐含画布路由活跃。
+
+本地记录已成功落盘（`writeCanvasSaveRecord` / `deleteCanvasSaveRecord` 成功，或会话开始 hydration 已从本地记录恢复）且当前内存 `document` 与 `pending` 与该落盘状态一致时，刷新/关闭后可由本地记录恢复并自动重放/补存，不弹浏览器提示。本地记录写入失败、IndexedDB 不可用 / 读取失败降级（`journalSyncDisabled`）、尚无覆盖状态，或最新编辑仍在 400ms 本地文档节流窗口内尚未写入本地记录时仍提示；`transientUnsaved` 编辑器草稿始终提示。
 
 | 条件 | 提示 | 说明 |
 | --- | --- | --- |
-| `transientUnsaved && 有所有者 && !expired` | 是 | 编辑器草稿（如时间线）有未保存修改；草稿未写入节点、不参与 flush |
-| `dirty && 有所有者 && !expired` | 是 | 未派发或失败待重试 |
-| `savingProjectId === 所有者 && (saving \|\| pendingSave !== null) && !expired` | 是 | 在途或排队补存的请求可能被浏览器取消；`flush` 在 `saving` 时有意不补发第二个请求 |
-| `offline && !dirty && !saving` | 否 | 没有未落库内容 |
+| `transientUnsaved && 有所有者 && !expired` | 是 | 编辑器草稿（如时间线）有未保存修改；草稿未写入节点、不参与本地记录 |
+| 存在本地未确认改动（`dirty \|\| pendingBatch !== null \|\| 当前项目 saving`）且（`journalSyncDisabled` / 无成功落盘覆盖状态 / 当前内存 `document` 或 `pending` 与最近成功落盘状态不一致） | 是 | 本地记录未覆盖当前改动（写入失败 / 不可用 / 节流窗口内尚未落盘） |
+| 存在本地未确认改动且当前内存 `document`、`pending` 已被最近一次成功落盘（或 hydration 读取）的本地记录覆盖 | 否 | 刷新/关闭后可由本地记录恢复并自动重放/补存 |
+| `offline && !dirty && pendingBatch === null && !saving` | 否 | 没有未确认内容 |
 | `saved` / `unknown` | 否 | — |
 | `expired` | 否 | 弹窗已说明刷新即放弃本地改动 |
 | 无所有者 | 否 | 列表页、登录页等不得弹窗 |

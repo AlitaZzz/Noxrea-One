@@ -40,7 +40,7 @@
   - 「范围 → 不改动」与「技术影响 → SaveManager」中关于保存协议（请求形状、`baseRevision`、keepalive 64KB 与增量回落）与 409 处理的描述由本文规则 1–6 取代；`runProjectWrite` 串行写通道、revision 单调推进与三档防抖保持不变。
   - 规则 4「状态转换」中的 409 行、以及所属「异常与边界」表中的 keepalive / 409 / 内部路由切换结论，按本文规则 6「错误原因拆分」与规则 7「本地记录、重放与恢复」执行。
   - 规则 13「卸载提示与 flush 的关系」中关于 `flushOnUnload` keepalive 的描述被本文规则 11 取代（不再存在卸载网络请求）。
-  - 规则 12「卸载提示条件」保持不变（已确认事项 2 选择保持现状）。
+  - 规则 12「卸载提示条件」由本文规则 11.4 与 [canvas-save-status.md](canvas-save-status.md) 修订为按本地记录覆盖状态判断：仅在本地记录未安全覆盖当前改动（写入失败 / IndexedDB 不可用 / 最新编辑尚未落盘）或存在编辑器草稿时提示。
   - 规则 1–3、5–11、14–18（单一状态源、相位枚举、归属过滤、状态通知、显示矩阵、防闪烁、离线/过期、项目切换、通知分工、「已保存」语义边界、视觉、窄视口、i18n）继续有效；规则 19「分层与公共 API」的分层与无环约束继续有效，其中「`saveManager` 只新增只读方法与观察字段」仅限该 Spec 当时的增量，本文新增的保存管线入口按本文规则 12 约束。
 - [canvas-autosave-history-semantics.md](canvas-autosave-history-semantics.md)
   - 非目标 2「不新增本地 journal、outbox、离线编辑副本或关闭后重放；服务端仍是内容唯一真相源」被本文取代：引入本地记录；服务端仍是**已确认内容**的唯一权威。
@@ -79,7 +79,7 @@
 以下 4 项于 2026-12-28 由用户确认方案时按推荐 A 裁定：
 
 1. **viewport 继续远端保存**：`viewport` 仍作为 `canvasData` 顶层字段经 `set_field` 写入 operations；仅平移/缩放沿用既有 `syncLiveViewport` → `debounced` 保存语义，跨设备恢复视口的行为不变。
-2. **卸载提示保持现状**：`canvas-save-status.md` 规则 12 的 `beforeunload` 提示条件不变；本地记录作为额外保障，不改变浏览器离开提示。
+2. **卸载提示随本地记录覆盖状态调整**（2026-12-28 后续优化更新）：`beforeunload` 仅当存在离开后确实可能丢失的改动时提示——`transientUnsaved` 编辑器草稿，或当前内存 `document` / `pending` 未被最近一次成功落盘 / 读取的本地记录覆盖（写入失败、IndexedDB 不可用、最新编辑尚未落盘）；本地记录已安全覆盖当前改动时不提示，刷新/关闭后由本地记录恢复并自动重放 / 补存。
 3. **基线校验强度**：只保留 `baseRevision` 全局 CAS（`row.revision === baseRevision`，内容写 `updateProjectRowTx` 的 where 同时附带读取时 revision 作数据库层 CAS）+ 对象存在性/存在冲突校验；不引入字段级 `before` 基线（单写者前提下足够）。
 4. **回执保留期与本地记录有效期**：服务端回执保留 7 天后周期清理；超过 7 天的本地记录（`updatedAt`）或待同步批次（`pending.createdAt`）不再自动恢复 / 重放，按规则 7.4 进入恢复提示。
 
@@ -255,7 +255,7 @@
 1. 不再使用 `fetch(..., { keepalive: true })`；删除 `KEEPALIVE_BODY_LIMIT`、`KeepaliveBodyTooLargeError`、卸载 `keepalive` 网络请求与卸载增量回落（`createCanvasDataDelta` / `saveProjectDeltaRaw`）。
 2. `visibilitychange(hidden)`：先 flush 本地记录，再经普通请求触发一次保存（页面存活，不设 keepalive）。
 3. `pagehide` / `beforeunload`：只尝试 flush 本地记录到 IndexedDB，不发网络请求。
-4. `beforeunload` 离开确认保持 `canvas-save-status.md` 规则 12 现状（已确认事项 2）。
+4. `beforeunload` 离开确认按本地记录覆盖状态判断：`transientUnsaved` 或本地记录未成功覆盖当前内存 `document` / `pending`（写入失败 / IndexedDB 不可用 / 最新编辑尚未落盘）时提示；当前改动已被最近一次成功落盘或 hydration 恢复的本地记录覆盖时不提示（刷新后可恢复并自动重放 / 补存）。判定仍先于 `flushOnUnload`。
 
 ### 12. 不变量与分层
 
@@ -421,4 +421,8 @@
   - **恢复提示页内重开入口**：`CanvasSaveStatusIndicator` 在恢复提示被关闭后显示「处理未保存修改」按钮，调用 `saveManager.reopenSaveRecovery()` 重新打开同一恢复提示；保持冻结记录与不自动提交语义（同步修订规则 7.4），补充中英文文案与组件测试。
   - **服务端文档最小结构校验**：新增 `@leosa/shared/canvas-document` 的 `isValidCanvasDocument`（节点 id/type/position/data、边 id/source/target、唯一 id、viewport 与顶层字段类型），web `parseCanvasDocument` 与服务端 `applyCanvasProjectOperations` 应用后共用同一校验；不符合客户端加载信任边界的写入按 422 `canvas.invalid_operation` 拒绝整批（同步修订规则 4.1、4.3），补充共享校验与服务端写入测试。
   - 验证：`npm run typecheck`、变更文件 ESLint、`npx prisma validate`、`npm run check:spec-links`（948 条链接 / 1636 处路径引用）通过；服务端定向 5 文件 / 70 用例通过；服务端全量（单 worker，217.34s）194 文件通过 + 3 跳过，2593 用例通过 + 14 跳过（首次运行出现 PostgreSQL 连接槽位 53300 的 4 个 admin overview 用例资源性失败，隔离重跑通过，整轮重跑全绿）；web 全量（`--maxWorkers=1 --minWorkers=1`，470.31s）410 文件 / 4234 用例通过。
-- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。本轮「处理未保存修改」重开按钮与 408/429 分支已由组件 / 单元测试覆盖，未在真实浏览器再次走查。
+- 离开确认按本地记录覆盖状态收敛（2026-12-28，用户确认「按方案实现」）：
+  - `save-manager.ts` 增加 `persistedJournalState`：本地记录成功写入 / 删除或 hydration 读取恢复后更新；写入失败、读取失败降级、reset / expired 清空。`hasUnsafeLocalChanges` 仅在 `transientUnsaved`，或存在本地未确认改动且当前内存 `document` / `pending` 未被最近落盘状态覆盖（含 400ms 节流窗口内尚未落盘、写入失败、`journalSyncDisabled`）时返回 true；已被本地记录覆盖时不再触发浏览器离开提示。
+  - 同步修订 [canvas-save-status.md](canvas-save-status.md) 规则 12 与本文规则 11.4、已确认事项 2；补生命周期测试（未落盘提示、flush 落盘后不提示、写入失败提示、在途 pending write-ahead 落盘后不提示）。
+  - 验证：`npm run typecheck`、变更文件 ESLint、`npm run check:spec-links`（950 条链接 / 1636 处路径引用）通过；web 定向 3 文件 / 52 用例、web 全量（单 worker，468.65s）411 文件 / 4238 用例通过；真实浏览器验证：刚编辑后合成 `beforeunload` 被阻止，等待 550ms 本地文档写入后同一事件不再被阻止且状态仍为「未保存」（2s 防抖服务端保存尚未触发），临时项目已删除。
+- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。「处理未保存修改」重开按钮、恢复提示链路与本次 beforeunload 覆盖判断均已在真实浏览器验证。

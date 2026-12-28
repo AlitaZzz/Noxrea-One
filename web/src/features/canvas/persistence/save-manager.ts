@@ -253,6 +253,12 @@ type PendingOrigin = "journal" | "save";
 
 type SendAttemptResult = { kind: "skipped" } | { kind: "response"; res: Response | null };
 
+/** 最近一次成功落盘 / 读取的本地记录覆盖状态（beforeunload 只比较该状态与当前内存状态） */
+interface PersistedJournalState {
+  document: CanvasData;
+  pending: CanvasSavePendingBatch | null;
+}
+
 class SaveManager {
   private dirty = false;
   private saving = false;
@@ -286,6 +292,11 @@ class SaveManager {
   private sizePaused = false;
   /** 本地记录读取失败（IndexedDB 不可用 / 超时 / 读取异常）：本页停用本地记录读写，不覆盖已有记录 */
   private journalSyncDisabled = false;
+  /**
+   * 最近一次成功落盘（或读取）的本地记录覆盖状态；null 表示无法确认本地记录覆盖当前内存状态。
+   * beforeunload 据此判断离开是否真的可能丢改动，而不是仅凭内存 dirty / pending / saving。
+   */
+  private persistedJournalState: PersistedJournalState | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private visibilitySaveTimer: ReturnType<typeof setTimeout> | null = null;
   private journalDocTimer: ReturnType<typeof setTimeout> | null = null;
@@ -382,6 +393,7 @@ class SaveManager {
     this.recoveryRequired = false;
     this.sizePaused = false;
     this.journalSyncDisabled = false;
+    this.persistedJournalState = null;
     this.transientUnsaved = false;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
@@ -484,6 +496,7 @@ class SaveManager {
     this.sizePaused = false;
     this.retryAttempt = 0;
     this.journalSyncDisabled = false;
+    this.persistedJournalState = null;
     this.hydrating = true;
     useSaveRecoveryStore.getState().reset();
     const epoch = this.sessionEpoch;
@@ -713,7 +726,14 @@ class SaveManager {
       const pending = this.pendingBatch;
       if (pending === null && baseline !== null && jsonValueEqual(document, baseline)) {
         const ok = await deleteCanvasSaveRecord(userId, projectId);
-        if (!ok) console.warn("[SaveManager] journal delete failed:", projectId);
+        if (!ok) {
+          console.warn("[SaveManager] journal delete failed:", projectId);
+          if (this.isCurrentSession(projectId, epoch)) this.persistedJournalState = null;
+          return;
+        }
+        if (this.isCurrentSession(projectId, epoch)) {
+          this.persistedJournalState = { document, pending: null };
+        }
         return;
       }
       const ok = await writeCanvasSaveRecord({
@@ -723,9 +743,17 @@ class SaveManager {
         pending,
         updatedAt: Date.now(),
       });
-      if (!ok) console.warn("[SaveManager] journal write failed:", projectId);
+      if (!ok) {
+        console.warn("[SaveManager] journal write failed:", projectId);
+        if (this.isCurrentSession(projectId, epoch)) this.persistedJournalState = null;
+        return;
+      }
+      if (this.isCurrentSession(projectId, epoch)) {
+        this.persistedJournalState = { document, pending };
+      }
     }).catch((error) => {
       console.warn("[SaveManager] journal sync failed:", projectId, error);
+      if (this.isCurrentSession(projectId, epoch)) this.persistedJournalState = null;
     });
   }
 
@@ -762,6 +790,7 @@ class SaveManager {
 
   /** 按当前内存状态入队一次本地记录同步（写入或删除），不检查恢复 / 代际门控 */
   private enqueueJournalSnapshot(projectId: string, userId: string, stage: "reset" | "recovery"): void {
+    const epoch = this.sessionEpoch;
     const baseline = this.baselineDocument;
     const document = readCurrentDocument();
     const pending = this.pendingBatch;
@@ -769,7 +798,14 @@ class SaveManager {
     void this.runJournalTask(async () => {
       if (shouldDelete) {
         const ok = await deleteCanvasSaveRecord(userId, projectId);
-        if (!ok) console.warn(`[SaveManager] journal delete failed on ${stage}:`, projectId);
+        if (!ok) {
+          console.warn(`[SaveManager] journal delete failed on ${stage}:`, projectId);
+          if (this.isCurrentSession(projectId, epoch)) this.persistedJournalState = null;
+          return;
+        }
+        if (this.isCurrentSession(projectId, epoch)) {
+          this.persistedJournalState = { document, pending: null };
+        }
         return;
       }
       const ok = await writeCanvasSaveRecord({
@@ -779,9 +815,17 @@ class SaveManager {
         pending,
         updatedAt: Date.now(),
       });
-      if (!ok) console.warn(`[SaveManager] journal write failed on ${stage}:`, projectId);
+      if (!ok) {
+        console.warn(`[SaveManager] journal write failed on ${stage}:`, projectId);
+        if (this.isCurrentSession(projectId, epoch)) this.persistedJournalState = null;
+        return;
+      }
+      if (this.isCurrentSession(projectId, epoch)) {
+        this.persistedJournalState = { document, pending };
+      }
     }).catch((error) => {
       console.warn(`[SaveManager] journal flush on ${stage} failed:`, projectId, error);
+      if (this.isCurrentSession(projectId, epoch)) this.persistedJournalState = null;
     });
   }
 
@@ -805,12 +849,14 @@ class SaveManager {
       // 读取失败（IndexedDB 不可用 / 打开超时 / 读取异常）：无法判断是否有未同步改动。
       // 本页停用本地记录读写，避免用当前（服务端）文档覆盖已有记录；在线保存照常。
       this.journalSyncDisabled = true;
+      this.persistedJournalState = null;
       this.hydrating = false;
       this.publishSavePhase();
       return;
     }
     if (!record || this.expired) {
       // 无本地记录，或检查期间已被驱逐（过期弹窗接管）：结束加载门
+      this.persistedJournalState = null;
       this.hydrating = false;
       this.publishSavePhase();
       return;
@@ -834,6 +880,7 @@ class SaveManager {
     const parsedDocument = parseCanvasDocument(record.document);
     if (parsedDocument === null) {
       console.warn("[SaveManager] discarding corrupt save journal record:", projectId);
+      this.persistedJournalState = null;
       this.hydrating = false;
       // 未替换当前（服务端）文档：文档与基线一致 → 删除损坏记录（异步，不阻塞加载门）
       void this.syncJournalRecord();
@@ -851,6 +898,7 @@ class SaveManager {
     if (!this.isCurrentSession(projectId, epoch) || !this.hydrating) return;
     if (!restored) {
       // 无法落位（归一化失败）：按损坏记录处理，删除记录并按服务端快照继续（异步，不阻塞加载门）
+      this.persistedJournalState = null;
       this.hydrating = false;
       void this.syncJournalRecord();
       this.publishSavePhase();
@@ -865,6 +913,9 @@ class SaveManager {
       this.pendingBatch = validPending;
       this.pendingOrigin = "journal";
     }
+    // 本地记录已成功读取并恢复为当前内存状态：覆盖当前 document / pending
+    // （即使随后进入过期恢复提示或立即重放，刷新也能从同一条记录恢复相同状态）
+    this.persistedJournalState = { document: current, pending: validPending };
 
     // 超过 7 天的记录（或过期待同步批次）：不自动恢复 / 重放，进入恢复提示；
     // 过期记录没有待同步批次且本地文档与基线一致时没有任何可恢复差异，直接清理并保持 saved
@@ -1352,6 +1403,7 @@ class SaveManager {
     this.pendingSaveRequested = false;
     this.recoveryRequired = false;
     this.hydrating = false;
+    this.persistedJournalState = null;
     this.clearSaveTimer();
     if (this.journalDocTimer) {
       clearTimeout(this.journalDocTimer);
@@ -1389,15 +1441,25 @@ class SaveManager {
   }
 
   /**
-   * 是否存在「离开会丢失」的本地改动（canvas-save-status.md 规则 12 保持现状）。
+   * 是否存在「离开会丢失」的本地改动（canvas-save-status.md 规则 12）：
+   * 编辑器草稿始终提示；其余改动只有在本地记录写入失败 / 不可用，或当前内存
+   * document / pending 尚未被最近一次成功落盘的本地记录覆盖时才提示。
    */
   private hasUnsafeLocalChanges(): boolean {
     if (!this.unloadPromptEligible) return false;
     const projectId = getCanvasProjectId();
     if (!projectId || this.expired) return false;
     if (this.transientUnsaved) return true;
-    if (this.dirty || this.pendingBatch !== null) return true;
-    return this.saving && this.savingProjectId === projectId;
+    const hasLocalChanges =
+      this.dirty ||
+      this.pendingBatch !== null ||
+      (this.saving && this.savingProjectId === projectId);
+    if (!hasLocalChanges) return false;
+    if (this.journalSyncDisabled) return true;
+    const persisted = this.persistedJournalState;
+    if (persisted === null) return true;
+    if (!jsonValueEqual(this.pendingBatch, persisted.pending)) return true;
+    return !jsonValueEqual(readCurrentDocument(), persisted.document);
   }
 
   /** 全局只注册一次页面生命周期与网络状态监听 */
