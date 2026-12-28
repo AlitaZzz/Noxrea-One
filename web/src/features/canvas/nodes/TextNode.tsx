@@ -110,10 +110,13 @@ function TextNode({ id, data }: NodeProps<TextNodeType>) {
     if (html !== current) editor.commands.setContent(html, { emitUpdate: false });
   }, [editor, content]);
 
-  // 编辑态切换：setEditable + 聚焦到末尾
+  // 编辑态切换：setEditable + 聚焦到末尾。
+  // Tiptap 的 setEditable 默认 emitUpdate=true，会在进入/退出编辑时伪造一次 update，
+  // 经 onUpdate 回写 store 并发出 2s debounced 保存意图，覆盖退出编辑时刚发的
+  // immediate 意图（表现为「点画布后仍等 2s 才保存」）；这里必须显式关闭 emitUpdate。
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(editingContent);
+    editor.setEditable(editingContent, false);
     if (editingContent) {
       requestAnimationFrame(() => editor.commands.focus("end"));
     }

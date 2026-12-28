@@ -85,6 +85,9 @@ describe("TextNode 停止即存", () => {
     );
     const editingArea = container.querySelector('[data-editing="true"]');
     expect(editingArea).not.toBeNull();
+    const setEditable = (mocks.fakeEditor as { setEditable: ReturnType<typeof vi.fn> }).setEditable;
+    // 进入编辑不得触发 Tiptap 伪造的 update（否则会回写 store 并排 2s 保存）
+    expect(setEditable).toHaveBeenCalledWith(true, false);
 
     // 未编辑直接退出：不触发 immediate
     fireEvent.blur(editingArea!);
@@ -103,6 +106,7 @@ describe("TextNode 停止即存", () => {
     expect(editingAgain).not.toBeNull();
     fireEvent.blur(editingAgain!);
     expect(useCanvasStore.getState().editingTextNodeId).toBeNull();
+    expect(setEditable).toHaveBeenCalledWith(false, false);
     expect(saveManager.markDirtyImmediate).toHaveBeenCalledTimes(1);
   });
 });
