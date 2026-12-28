@@ -32,7 +32,7 @@ import { getProjectRevision, runProjectWrite, updateProjectRevision } from "@/en
 import { parseErrorBody } from "@/lib/api/error-message";
 import { showGlobalNotification } from "@/lib/global-notification";
 import i18n from "@/lib/i18n/config";
-import { currentAccountKey } from "@/lib/session-lifecycle";
+import { currentAccountKey, onSessionChange } from "@/lib/session-lifecycle";
 import { parseRetryAfterMs } from "@/lib/utils/retry-after";
 
 import { parseCanvasDocument } from "../session/project-payload";
@@ -46,7 +46,7 @@ import {
   takeCanvasSnapshot,
 } from "../stores/canvas-document-store";
 import type { AnyEdge, AnyNode, CanvasData, HistorySnapshot } from "../types";
-import { getCanvasLease } from "./canvas-lease";
+import { clearCanvasLease, getCanvasLease } from "./canvas-lease";
 import {
   diffCanvasDocuments,
   jsonValueEqual,
@@ -288,6 +288,8 @@ class SaveManager {
   private sizePaused = false;
   /** 本地记录读取失败（IndexedDB 不可用 / 超时 / 读取异常）：本页停用本地记录读写，不覆盖已有记录 */
   private journalSyncDisabled = false;
+  /** 当前保存会话所属账号：建立基线时捕获，账号退出 / 切换时用于按旧账号收尾本地记录 */
+  private ownerUserId: string | null = null;
   /**
    * 最近一次成功落盘（或读取）的本地记录覆盖状态；null 表示无法确认本地记录覆盖当前内存状态。
    * beforeunload 据此判断离开是否真的可能丢改动，而不是仅凭内存 dirty / pending / saving。
@@ -407,7 +409,23 @@ class SaveManager {
       useSessionExpiredStore.getState().resetExpired();
     }
     useSaveRecoveryStore.getState().reset();
+    this.ownerUserId = null;
     this.publishSavePhase();
+  }
+
+  /**
+   * 账号退出 / 切换（含 401 全局登出）：
+   * 1. 先按旧账号把当前文档与待同步批次快照写入旧账号本地记录（resetForProjectSwitch 的
+   *    flushJournalBeforeReset 使用 ownerUserId，不依赖已经变化的当前账号）；
+   * 2. 结束旧会话（中止在途保存、清定时器、递增代际、清基线 / pending / 恢复态），
+   *    避免旧内容在新账号登录后被定时器 / flushOnHide 写入新账号 scope 记录或发往旧项目。
+   * 仅在确实存在已建立会话时执行；未建立基线的登录 / 登出不触碰任何状态。
+   */
+  handleSessionChange(): void {
+    if (this.ownerUserId === null) return;
+    const projectId = getCanvasProjectId();
+    this.resetForProjectSwitch();
+    if (projectId !== null) clearCanvasLease(projectId);
   }
 
   /**
@@ -481,6 +499,7 @@ class SaveManager {
     }
     this.baselineDocument = readCurrentDocument();
     this.baselineRevision = currentRevision(projectId);
+    this.ownerUserId = currentAccountKey();
     this.baselineReady = true;
     this.dirty = false;
     this.dirtySince = null;
@@ -715,7 +734,7 @@ class SaveManager {
         return;
       }
       if (getCanvasLease(projectId) === null) return;
-      const userId = currentAccountKey();
+      const userId = this.ownerUserId ?? currentAccountKey();
       if (!userId) return;
       const baseline = this.baselineDocument;
       const document = readCurrentDocument();
@@ -765,7 +784,7 @@ class SaveManager {
     if (this.journalSyncDisabled || this.recoveryRequired) return;
     if (!this.baselineReady || this.hydrating || this.expired) return;
     const projectId = getCanvasProjectId();
-    const userId = currentAccountKey();
+    const userId = this.ownerUserId ?? currentAccountKey();
     if (!projectId || !userId) return;
     this.enqueueJournalSnapshot(projectId, userId, "reset");
   }
@@ -778,7 +797,7 @@ class SaveManager {
   private persistJournalSnapshotForRecovery(): void {
     if (this.journalSyncDisabled) return;
     const projectId = getCanvasProjectId();
-    const userId = currentAccountKey();
+    const userId = this.ownerUserId ?? currentAccountKey();
     if (!projectId || !userId) return;
     if (getCanvasLease(projectId) === null) return;
     this.enqueueJournalSnapshot(projectId, userId, "recovery");
@@ -828,7 +847,7 @@ class SaveManager {
   // ==================== 会话开始时的本地记录重放（规则 7.3 / 7.4） ====================
 
   private async hydrateFromJournal(projectId: string, epoch: number): Promise<void> {
-    const userId = currentAccountKey();
+    const userId = this.ownerUserId ?? currentAccountKey();
     let record: Awaited<ReturnType<typeof readCanvasSaveRecord>> = null;
     let readFailed = false;
     if (userId) {
@@ -1537,6 +1556,12 @@ subscribeCanvasSaveIntent((intent) => {
       saveManager.resetForProjectSwitch({ clearExpired: intent.clearExpired });
       break;
   }
+});
+
+// 账号退出 / 切换（含 401 触发的全局登出）：先按旧账号落盘并在旧会话内收尾，
+// 防止旧画布状态在新账号登录后继续写本地记录或重试发送。
+onSessionChange(() => {
+  saveManager.handleSessionChange();
 });
 
 /** 页面级契约：等待当前画布保存落盘（项目列表页切走前调用） */

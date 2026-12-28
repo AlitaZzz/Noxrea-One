@@ -426,6 +426,55 @@ describe("失败重试与错误分流", () => {
     expect(JSON.stringify(lastBody())).toBe(firstBody);
   });
 
+  it("账号退出 / 切换：先按旧账号落盘当前文档并结束旧会话，新账号不写入旧项目记录", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    useCanvasStore.setState({ nodes: [textNode("n1", "latest")] });
+    saveManager.markDirty();
+
+    // 模拟 401 全局登出 / 切换账号触发的会话变更
+    changeSession(null);
+    await flush();
+    const oldRecord = journal.journalRecords.get("user-1:p1");
+    expect(oldRecord?.document.nodes[0]?.data.label).toBe("latest");
+    expect(oldRecord?.pending).toBeNull();
+    expect(saveManager.getSavePhase()).toBe("unknown");
+
+    changeSession("user-2");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flush();
+    expect(Array.from(journal.journalRecords.keys())).toEqual(["user-1:p1"]);
+    expect(mocks.saveProjectOperationsRaw).not.toHaveBeenCalled();
+  });
+
+  it("在途保存遇到 401 全局登出：旧账号记录保留最新文档与 pending，迟到响应不污染新账号", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    let resolveResponse!: (response: Response) => void;
+    mocks.saveProjectOperationsRaw.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => { resolveResponse = resolve; }),
+    );
+    useCanvasStore.setState({ nodes: [textNode("n1", "sent")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+
+    // 请求在途期间又有编辑：尚未进入 pending 批次，只能靠本地记录 document 兜底
+    useCanvasStore.setState({ nodes: [textNode("n1", "after")] });
+    saveManager.markDirtyImmediate();
+    changeSession(null);
+    await flush();
+    const record = journal.journalRecords.get("user-1:p1");
+    expect(record?.document.nodes[0]?.data.label).toBe("after");
+    expect(record?.pending).not.toBeNull();
+
+    changeSession("user-2");
+    resolveResponse(errorResponse(401, "common.unauthorized"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flush();
+    expect(saveManager.getSavePhase()).toBe("unknown");
+    expect(Array.from(journal.journalRecords.keys())).toEqual(["user-1:p1"]);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+  });
+
   it("未列出的 4xx 明确拒绝不自动重试，进入刷新提示", async () => {
     await adopt("p1", { nodes: [textNode("n1")] });
     mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
