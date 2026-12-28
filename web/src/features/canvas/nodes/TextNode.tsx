@@ -21,7 +21,7 @@ import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import ConnectionSideRail from "@/features/canvas/controls/ConnectionSideRail";
 import RichTextPanel from "@/features/canvas/editing/RichTextPanel";
 import LimeRing from "@/features/canvas/shared/LimeRing";
-import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { TextNode as TextNodeType } from "@/features/canvas/types";
 import { EventNames, isGenerating, TEXT_NODE_MIN_HEIGHT, TEXT_NODE_MIN_WIDTH } from "@/lib/constants";
 import { sanitizeFileName } from "@/lib/utils/file-name";
@@ -49,6 +49,8 @@ function TextNode({ id, data }: NodeProps<TextNodeType>) {
   // 编辑器初始化（含内容规范化事务）不算用户编辑：不回写数据、不压历史，
   // 否则节点挂载会幽灵压栈把 redo 栈清空，表现为撤销「按了一下没反应」
   const editorReadyRef = useRef(false);
+  // 本次编辑会话是否实际发生过用户内容更新（用于退出编辑时触发停止即存）
+  const editedRef = useRef(false);
 
   const editor = useEditor({
     extensions: [
@@ -87,6 +89,7 @@ function TextNode({ id, data }: NodeProps<TextNodeType>) {
       useCanvasStore.getState().updateNodeVisual(id, {
         data: { content: html, plainText: editor.getText({ blockSeparator: "\n" }) },
       });
+      editedRef.current = true;
     },
   });
 
@@ -117,8 +120,12 @@ function TextNode({ id, data }: NodeProps<TextNodeType>) {
   }, [editor, editingContent]);
 
   const exitEditing = useCallback(() => {
+    const edited = editedRef.current;
+    editedRef.current = false;
     useCanvasStore.getState().setEditingTextNodeId(null);
     window.getSelection()?.removeAllRanges();
+    // 文本退出编辑：本次编辑有实际内容更新时触发 immediate（100ms）保存，停手即存
+    if (edited) markDirtyImmediate();
   }, []);
 
   // 焦点仍在编辑态 UI 内（编辑器自身 / 富文本工具条）时保持编辑态，

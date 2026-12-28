@@ -171,11 +171,12 @@ export function markDirtyUndo() {
  * 与当前值相同的同步（React Flow 挂载/程序化 setRfViewport 后的回声）不标脏——
  * 否则零编辑进画布也会被标脏，造成「刚进画布就触发保存」的误报。
  */
-export function syncLiveViewport(vp: ViewportState) {
+export function syncLiveViewport(vp: ViewportState): boolean {
   const prev = _liveViewport;
   _liveViewport = vp;
-  if (prev.x === vp.x && prev.y === vp.y && prev.zoom === vp.zoom) return;
+  if (prev.x === vp.x && prev.y === vp.y && prev.zoom === vp.zoom) return false;
   emitCanvasSaveIntent({ kind: "debounced" });
+  return true;
 }
 
 /** 读取最新 viewport（供 save / snapshot / getViewportCenter 使用） */

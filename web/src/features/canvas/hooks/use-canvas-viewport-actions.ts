@@ -7,11 +7,15 @@
  */
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { applyTidyLayout } from "@/features/canvas/hooks/use-tidy-animation";
 import { isGroupNode, memberParentId } from "@/features/canvas/shared/group-membership";
-import { syncLiveViewport, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import {
+  markDirtyImmediate,
+  syncLiveViewport,
+  useCanvasStore,
+} from "@/features/canvas/stores/canvas-store";
 
 export interface UseCanvasViewportActionsOptions {
   root: React.RefObject<HTMLDivElement | null>;
@@ -39,12 +43,23 @@ export function useCanvasViewportActions({
     setViewport(useCanvasStore.getState().viewport, { duration: 0 });
   }, [viewportSyncCount, setViewport]);
 
+  const viewportChangedRef = useRef(false);
   const handleViewportChange = useCallback(
     (vp: { x: number; y: number; zoom: number }) => {
-      syncLiveViewport({ x: vp.x, y: vp.y, zoom: vp.zoom });
+      if (syncLiveViewport({ x: vp.x, y: vp.y, zoom: vp.zoom })) {
+        viewportChangedRef.current = true;
+      }
     },
     [],
   );
+
+  // 视口移动结束：本次确实发生过视口变化时触发 immediate（100ms）落库，缩短停手后的等待；
+  // 连续移动期间仍由 syncLiveViewport 的 debounced（2s）+ MAX_SAVE_WAIT（10s）兜底。
+  const handleViewportMoveEnd = useCallback(() => {
+    if (!viewportChangedRef.current) return;
+    viewportChangedRef.current = false;
+    markDirtyImmediate();
+  }, []);
 
   const handleResetView = useCallback(() => {
     const s = useCanvasStore.getState();
@@ -104,6 +119,7 @@ export function useCanvasViewportActions({
   return {
     defaultViewport,
     handleViewportChange,
+    handleViewportMoveEnd,
     handleResetView,
     handleTidyCanvas,
     tidyDisabled,

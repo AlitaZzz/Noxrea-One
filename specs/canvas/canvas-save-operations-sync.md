@@ -102,7 +102,7 @@
    - **顶层字段**（白名单 `viewport`、`minimapVisible`、`snapEnabled`、`agentModel`）：值变化 → `set_field`。
    - 无变化的字段不产生操作；一次 diff 中同一对象至多一个节点/边操作。
 3. 一次 diff 内同一节点/边的 `patch_node` 条目覆盖该对象全部叶子差异；客户端在生成时保证最终文档满足服务端约束：`create_edge` 的端点存在于应用后的节点集合、`remove_node` 的节点不被任何残留边引用（客户端删除节点时同时生成受影响的 `remove_edge`；服务端不自动级联）。操作输出顺序固定为「节点新增/修改 → 连线新增/替换 → 连线删除 → 节点删除 → 顶层字段」，使分批后的任意批次前缀本身满足服务端对象约束（先有节点再有连线、先删连线再删节点）。
-4. 视口变化沿用现有 `syncLiveViewport` → `debounced` 意图；`viewport` 仍进入远端 `set_field`（已确认事项 1）。
+4. 视口变化在移动期间沿用现有 `syncLiveViewport` → `debounced` 意图；视口移动结束（React Flow `onMoveEnd` 且本次确实发生过视口变化）与文本节点退出编辑（本次编辑确实产生过内容更新）额外触发一次 `immediate`（100ms）保存意图，使停止交互后尽快落库；连续移动 / 输入期间仍由 `debounced`（2s）与 `MAX_SAVE_WAIT`（10s）兜底。`viewport` 仍进入远端 `set_field`（已确认事项 1）。
 5. 撤销/重做恢复出的文档仍经同一 diff 路径保存，不保存历史本身；拖动预览、时间线草稿不进入保存的既有规则不变。
 6. 空 diff：当前待保存快照与已确认基线没有任何 operations 差异时（例如只有选中态、面板开关等不进入快照的字段变化，或清洗后与基线一致），不发送请求、不写 `pending`；若本地记录存在且 `document` 与已确认基线一致则删除记录，相位为 `saved`。
 7. Agent 工具写入：服务端下发的画布 Agent 工具经前端执行器写入同一份画布文档 store，与用户编辑走同一保存意图、diff、本地记录与 operations 链路，不另设通道。每个工具轮次只要有任一工具产生画布变更（`mutated`），即触发一次 `immediate` 保存意图（无论工具内部是否已触发）：自动执行类工具在**执行完成后立即触发**，需用户确认的删除/整理类工具在**确认并执行完成后立即触发**；不等待等待确认窗口或后续流式续轮结束，避免等待期间停止 / 异常中断丢失保存意图。由此修复既有缺口：`connect_nodes` 只调用 `setEdges`、未发保存意图，单独调用时不会触发保存。Agent 回合合并为一次撤销的既有历史语义不变。
@@ -246,7 +246,7 @@
 
 ### 10. 保存意图、防抖与历史（不变部分）
 
-1. 三档保存意图与延迟（`debounced` 2000ms、`immediate` 100ms、`undo` 500ms）与 `MAX_SAVE_WAIT=10000ms` 保持不变；批次生成仍在既有防抖到点之后。
+1. 三档保存意图与延迟（`debounced` 2000ms、`immediate` 100ms、`undo` 500ms）与 `MAX_SAVE_WAIT=10000ms` 保持不变；批次生成仍在既有防抖到点之后。视口移动结束与文本退出编辑在确实发生实际变化时额外触发 `immediate`（规则 2.4），连续交互期间仍以 `debounced` 与 `MAX_SAVE_WAIT` 为准。
 2. `project-restored` 语义保持：真正切换项目清空上一项目未派发的内存编辑与基线（本地记录已落盘，不随切换删除）；同项目恢复保留 `expired`。
 3. 拖动预览、时间线草稿不进入保存的既有边界不变（[canvas-autosave-history-semantics.md](canvas-autosave-history-semantics.md) 规则 5）。
 
@@ -425,4 +425,9 @@
   - `save-manager.ts` 增加 `persistedJournalState`：本地记录成功写入 / 删除或 hydration 读取恢复后更新；写入失败、读取失败降级、reset / expired 清空。`hasUnsafeLocalChanges` 仅在 `transientUnsaved`，或存在本地未确认改动且当前内存 `document` / `pending` 未被最近落盘状态覆盖（含 400ms 节流窗口内尚未落盘、写入失败、`journalSyncDisabled`）时返回 true；已被本地记录覆盖时不再触发浏览器离开提示。
   - 同步修订 [canvas-save-status.md](canvas-save-status.md) 规则 12 与本文规则 11.4、已确认事项 2；补生命周期测试（未落盘提示、flush 落盘后不提示、写入失败提示、在途 pending write-ahead 落盘后不提示）。
   - 验证：`npm run typecheck`、变更文件 ESLint、`npm run check:spec-links`（950 条链接 / 1636 处路径引用）通过；web 定向 3 文件 / 52 用例、web 全量（单 worker，468.65s）411 文件 / 4238 用例通过；真实浏览器验证：刚编辑后合成 `beforeunload` 被阻止，等待 550ms 本地文档写入后同一事件不再被阻止且状态仍为「未保存」（2s 防抖服务端保存尚未触发），临时项目已删除。
-- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。「处理未保存修改」重开按钮、恢复提示链路与本次 beforeunload 覆盖判断均已在真实浏览器验证。
+- 停止即存优化（2026-12-28，用户确认「优化停止即存」）：
+  - 视口：`syncLiveViewport` 返回是否实际变化；`useCanvasViewportActions` 在 React Flow `onMoveEnd` 且本次实际变化时触发 `markDirtyImmediate()`（100ms），`CanvasSurface` 接入 `onMoveEnd`；连续移动期间仍由 `debounced` 2s / `MAX_SAVE_WAIT` 10s 兜底。
+  - 文本：`TextNode` 记录本次编辑是否发生实际 `onUpdate`；退出编辑（失焦 / 完成）且实际编辑过时触发 `markDirtyImmediate()`，未发生编辑直接退出不触发。
+  - 同步修订规则 2.4、10.1；补 `use-canvas-viewport-actions.test.ts` 与 `TextNode.test.tsx` 回归测试。
+  - 验证：`npm run typecheck`、变更文件 ESLint、`npm run check:spec-links`（950 条链接 / 1636 处路径引用）通过；web 定向 2 文件 / 2 用例、web 全量（单 worker，470.01s）413 文件 / 4240 用例通过；真实浏览器验证：新建项目滚轮缩放后 884ms 内状态为「已保存」且项目 revision 1→2（原先需等 2s 防抖），临时项目已删除。
+- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。「处理未保存修改」重开按钮、恢复提示链路、beforeunload 覆盖判断与视口停止即存均已在真实浏览器验证；文本退出编辑即存由组件测试覆盖。

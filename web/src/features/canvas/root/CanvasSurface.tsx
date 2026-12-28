@@ -328,6 +328,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   const {
     defaultViewport,
     handleViewportChange,
+    handleViewportMoveEnd,
     handleResetView,
     handleTidyCanvas,
     tidyDisabled,
@@ -414,6 +415,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         onConnectEnd={handleConnectEnd}
         isValidConnection={isValidConnection}
         onViewportChange={handleViewportChange}
+        onMoveEnd={handleViewportMoveEnd}
         onNodeDrag={handleNodeDrag}
         onNodeDragStart={handleNodeDragStart}
         onNodeDragStop={handleNodeDragStop}
