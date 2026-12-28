@@ -37,6 +37,7 @@ import { cancelGeneration } from "./generation-cancel";
 import { GENERATION_PANEL_SURFACE_CLASS } from "./generation-panel-surface";
 import GenerationPanelActionBar from "./GenerationPanelActionBar";
 import { runGeneration } from "./run-generation";
+import { useGenPromptSave } from "./use-gen-prompt-save";
 import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
 import { useGenerationPanelState } from "./use-generation-panel-state";
 import { useGenerationSubmit } from "./use-generation-submit";
@@ -52,7 +53,8 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
 
   // ── 受控模式：genSettings 是唯一数据源 ──
   // useGenSettings 反应式读取，外部写入（画布 Agent update_node 等）即时可见；
-  // 编辑经 writeGenSettings 立即写回（skipHistory：连续编辑不压 undo 栈，保存由 SaveManager 合并）。
+  // 提示词输入走 2s 防抖，失焦/关闭/提交触发 100ms 立即保存；离散设置立即写回
+  // （均 skipHistory：连续编辑不压 undo 栈，保存由 SaveManager 合并）。
   // 未持久化的字段回退到当前选项的目录默认值。
   const genSettings = useGenSettings(nodeId, active) as Partial<ImageGenSettings> | undefined;
   const prompt = genSettings?.prompt ?? "";
@@ -68,7 +70,7 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
   const refImagesUnsupported = Boolean(selected) && !allowsRefImages;
 
   // write-through setters：编辑立即落 store
-  const setPrompt = useCallback((v: string) => writeGenSettings(nodeId, { prompt: v }), [nodeId]);
+  const { setPrompt, flushPromptSave } = useGenPromptSave(nodeId, active);
 
   // 预设目录来自后端（与创作菜单同一份数据源），按 image-preset-menu 投放入口投影
   const { data: promptTemplateCatalog } = usePromptTemplateCatalog("image-preset-menu");
@@ -128,6 +130,7 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
   const handleGenerate = async () => {
     if (isGenerating || submitting || refImagesBlocked) return;
     if ((!prompt.trim() && upstreamTexts.length === 0) || !modelKey || !selected) return;
+    flushPromptSave();
     const submitParamsSnapshot = submitParams();
     await runGeneration({
       nodeId,
@@ -163,7 +166,8 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
       setPrompt,
       createNode: createImageNode,
     });
-  }, [nodeId, prompt, setPrompt, i18n.language, presets]);
+    flushPromptSave();
+  }, [nodeId, prompt, setPrompt, flushPromptSave, i18n.language, presets]);
 
   // 参考区分组（文本 → 图片）：图片节点上游只有文本与图片，最多两组；
   // 只收集非空组，渲染时组间插竖线分隔。
@@ -198,6 +202,7 @@ const ImageGenerationPanel = memo(function ImageGenerationPanel({ nodeId, active
           references={references}
           value={prompt}
           onChange={setPrompt}
+          onBlur={flushPromptSave}
           placeholder={t("generation.promptPlaceholder")}
         />
         {active && (

@@ -32,6 +32,7 @@ import { cancelGeneration } from "./generation-cancel";
 import { GENERATION_PANEL_SURFACE_CLASS } from "./generation-panel-surface";
 import GenerationPanelActionBar from "./GenerationPanelActionBar";
 import { runGeneration } from "./run-generation";
+import { useGenPromptSave } from "./use-gen-prompt-save";
 import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
 import { useGenerationPanelState } from "./use-generation-panel-state";
 import { useGenerationSubmit } from "./use-generation-submit";
@@ -47,7 +48,8 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
 
   // ── 受控模式：genSettings 是唯一数据源 ──
   // useGenSettings 反应式读取，外部写入（画布 Agent update_node 等）即时可见；
-  // 编辑经 writeGenSettings 立即写回（skipHistory，保存由 SaveManager 合并）。
+  // 提示词输入走 2s 防抖，失焦/关闭/提交触发 100ms 立即保存；离散设置立即写回
+  // （均 skipHistory，保存由 SaveManager 合并）。
   const genSettings = useGenSettings(nodeId, active) as Partial<TextGenSettings> | undefined;
   const prompt = genSettings?.prompt ?? "";
   const { modelKey, selected, groups, fields, defaults } =
@@ -58,7 +60,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
     genSettings as Record<string, unknown> | undefined,
     defaults,
   );
-  const setPrompt = useCallback((v: string) => writeGenSettings(nodeId, { prompt: v }), [nodeId]);
+  const { setPrompt, flushPromptSave } = useGenPromptSave(nodeId, active);
 
   // 悬空选项 id 纠偏统一在数据层完成（writeGenSettings 写入口 + 画布级归一化），
   // 挂载面板不再写回节点数据；展示层仍由 resolveModelKey 回退。
@@ -117,6 +119,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
 
   const handleGenerate = async () => {
     if ((!prompt.trim() && upstreamTexts.length === 0) || !modelKey || !selected || isGenerating || submitting) return;
+    flushPromptSave();
     const submitParamsSnapshot = submitParams();
     await runGeneration({
       nodeId,
@@ -154,6 +157,7 @@ const TextGenerationPanel = memo(function TextGenerationPanel({ nodeId, active }
           references={references}
           value={prompt}
           onChange={setPrompt}
+          onBlur={flushPromptSave}
           placeholder={t("generation.promptPlaceholderText")}
         />
         {active && (

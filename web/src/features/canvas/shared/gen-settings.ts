@@ -51,14 +51,25 @@ function contextFor(
   return { models: modelsForCapability(models, kind), nodes, edges };
 }
 
+export interface GenSettingsWriteOptions {
+  /** 默认 immediate（离散设置 100ms）；提示词连续输入传 debounced（2s） */
+  saveIntent?: "debounced" | "immediate";
+}
+
 /**
  * 受控写入口：合并 patch 后整体写回 genSettings（skipHistory，连续编辑不压栈）。
  * 生成面板的提示词 / 模型 / 参数编辑统一走此函数——store 是唯一数据源，
  * 外部通道（如画布 Agent update_node）的写入经由 useGenSettings 反应式透出。
  *
  * 归一化与 patch 在同一次写回内完成：模型切换时字段纠偏不会产生第二次提交。
+ * 保存意图由调用方决定：离散设置默认 immediate；提示词输入由面板 hook 传
+ * debounced，并在失焦 / 关闭 / 提交时另行触发 immediate。
  */
-export function writeGenSettings(nodeId: string, patch: Record<string, unknown>): void {
+export function writeGenSettings(
+  nodeId: string,
+  patch: Record<string, unknown>,
+  options?: GenSettingsWriteOptions,
+): void {
   const store = useCanvasStore.getState();
   const node = store.nodes.find((n) => n.id === nodeId);
   const current = (genSettingsOf(node) ?? {}) as Record<string, unknown>;
@@ -76,7 +87,7 @@ export function writeGenSettings(nodeId: string, patch: Record<string, unknown>)
   }
 
   store.updateNodeData(nodeId, { genSettings }, undefined, { skipHistory: true });
-  markDirtyImmediate();
+  if ((options?.saveIntent ?? "immediate") === "immediate") markDirtyImmediate();
   // 生效模型变化 / 比例被纠偏时，空节点占位框跟随（有内容节点由 applyRatioToNode 内部跳过）
   if (applyRatio) applyRatioToNode(nodeId, applyRatio);
 }

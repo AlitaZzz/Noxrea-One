@@ -53,6 +53,7 @@ import { cancelGeneration } from "./generation-cancel";
 import { GENERATION_PANEL_SURFACE_CLASS } from "./generation-panel-surface";
 import GenerationPanelActionBar from "./GenerationPanelActionBar";
 import { runGeneration } from "./run-generation";
+import { useGenPromptSave } from "./use-gen-prompt-save";
 import { useGenerationCatalog, useGenerationFieldState } from "./use-generation-catalog";
 import { useGenerationPanelState } from "./use-generation-panel-state";
 import { useGenerationSubmit } from "./use-generation-submit";
@@ -76,7 +77,8 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
 
   // ── 受控模式：genSettings 是唯一数据源 ──
   // useGenSettings 反应式读取，外部写入（画布 Agent update_node 等）即时可见；
-  // 编辑经 writeGenSettings 立即写回（skipHistory：连续编辑不压 undo 栈，保存由 SaveManager 合并）。
+  // 提示词输入走 2s 防抖，失焦/关闭/提交触发 100ms 立即保存；离散设置立即写回
+  // （均 skipHistory：连续编辑不压 undo 栈，保存由 SaveManager 合并）。
   // 未持久化的字段回退到当前选项的目录默认值。
   const genSettings = useGenSettings(nodeId, active) as Partial<VideoGenSettings> | undefined;
   const prompt = genSettings?.prompt ?? "";
@@ -90,7 +92,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
   );
 
   // write-through setters：编辑立即落 store
-  const setPrompt = useCallback((v: string) => writeGenSettings(nodeId, { prompt: v }), [nodeId]);
+  const { setPrompt, flushPromptSave } = useGenPromptSave(nodeId, active);
 
   // 预设目录来自后端（与视频节点创作菜单同一份数据源），按 video-preset-menu 投放入口投影
   const { data: promptTemplateCatalog } = usePromptTemplateCatalog("video-preset-menu");
@@ -204,13 +206,15 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
       setPrompt,
       createNode: createVideoNode,
     });
-  }, [nodeId, prompt, setPrompt, i18n.language, presets]);
+    flushPromptSave();
+  }, [nodeId, prompt, setPrompt, flushPromptSave, i18n.language, presets]);
 
   const hasPromptInput = Boolean(prompt.trim()) || upstreamTexts.length > 0;
   const canGenerate = hasPromptInput && Boolean(modelKey) && Boolean(selected) && videoMode !== null;
 
   const handleGenerate = async () => {
     if (!canGenerate || !selected || !videoMode || isGenerating || submitting) return;
+    flushPromptSave();
     const submitParamsSnapshot = submitParams();
     await runGeneration({
       nodeId,
@@ -253,6 +257,7 @@ const VideoGenerationPanel = memo(function VideoGenerationPanel({ nodeId, active
           references={references}
           value={prompt}
           onChange={setPrompt}
+          onBlur={flushPromptSave}
           placeholder={t("generation.promptPlaceholderVideo")}
         />
         {active && (

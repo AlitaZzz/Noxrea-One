@@ -50,7 +50,9 @@ interface Props {
   active: boolean;
   references: ReferenceItem[];
   value: string;
-  onChange: (text: string) => void;
+  onChange: (text: string, options?: { immediate?: boolean }) => void;
+  /** 编辑器失焦（含面板隐藏触发的失焦）：宿主据此把连续输入转入立即保存 */
+  onBlur?: () => void;
   placeholder: string;
 }
 
@@ -62,7 +64,8 @@ interface MentionState {
 /** 编辑器回调与 React 之间的桥接数据 */
 interface SuggestionBridge {
   references: ReferenceItem[];
-  onChange: (text: string) => void;
+  onChange: (text: string, options?: { immediate?: boolean }) => void;
+  onBlur?: () => void;
   translate: (key: string, options?: Record<string, unknown>) => string;
   mention: MentionState | null;
   /** 当前 @ 查询被用户主动关闭；直到再次输入内容前，Suggestion 不应重开。 */
@@ -365,7 +368,7 @@ function dismissMention(bridge: SuggestionBridge, setMention: (state: MentionSta
   closeMention(bridge, setMention);
 }
 
-const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholder }: Props) => {
+const MentionPrompt = ({ nodeId, active, references, value, onChange, onBlur, placeholder }: Props) => {
   const { t } = useTranslation();
 
   const [mention, setMention] = useState<MentionState | null>(null);
@@ -530,6 +533,7 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
     const bridge: SuggestionBridge = bridges.get(editor.view.dom) ?? {
       references,
       onChange,
+      onBlur,
       translate: t as SuggestionBridge["translate"],
       mention: null,
       dismissed: false,
@@ -538,9 +542,10 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
     };
     bridge.references = references;
     bridge.onChange = onChange;
+    bridge.onBlur = onBlur;
     bridge.translate = t as SuggestionBridge["translate"];
     bridges.set(editor.view.dom, bridge);
-  }, [editor, references, onChange, t]);
+  }, [editor, references, onChange, onBlur, t]);
 
   // 目标切换：以新目标的文本重建编辑器状态。EditorState.create 会重新初始化
   // 全部插件状态（含 history）——旧目标的撤销栈不会作用到新目标的内容上；
@@ -610,11 +615,15 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
   }, [editor]);
 
   // 编辑器事务（含选区变化、撤销/重做、引用同步）与 DOM 聚焦变化后重新评估候选。
-  // 失焦立即清空（blur 时 activeElement 的更新时机不可依赖，不等待 hasFocus 判断）。
+  // 失焦立即清空（blur 时 activeElement 的更新时机不可依赖，不等待 hasFocus 判断），
+  // 并通知宿主把本次输入转入立即保存。
   useEffect(() => {
     if (!editor) return;
     const handle = () => autoLinkRecomputeRef.current();
-    const handleBlur = () => setAutoLinkCandidate(null);
+    const handleBlur = () => {
+      setAutoLinkCandidate(null);
+      bridges.get(editor.view.dom)?.onBlur?.();
+    };
     editor.on("transaction", handle);
     const dom = editor.view.dom;
     dom.addEventListener("focus", handle);
@@ -799,7 +808,8 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, placeholde
     if (!changed) return;
     tr.setMeta("addToHistory", false);
     editor.view.dispatch(tr);
-    bridges.get(editor.view.dom)?.onChange(editor.getText({ blockSeparator: "\n" }));
+    // 引用增删/序号变化是程序化离散同步，不能落回输入防抖窗口
+    bridges.get(editor.view.dom)?.onChange(editor.getText({ blockSeparator: "\n" }), { immediate: true });
   }, [active, nodeId, references, editor]);
 
   const liveAutoLinkCandidate =

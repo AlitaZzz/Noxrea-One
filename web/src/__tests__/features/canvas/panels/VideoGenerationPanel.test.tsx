@@ -395,9 +395,11 @@ describe("VideoGenerationPanel presets", () => {
     openPresetMenu(container);
     fireEvent.click(screen.getByRole("button", { name: "视频模板 视频说明" }));
 
-    expect(writeGenSettings).toHaveBeenCalledWith("video-node", {
-      prompt: "prompt\n@[preset:v1]",
-    });
+    expect(writeGenSettings).toHaveBeenCalledWith(
+      "video-node",
+      { prompt: "prompt\n@[preset:v1]" },
+      { saveIntent: "debounced" },
+    );
     expect(spawnPromptDerivedNode).not.toHaveBeenCalled();
   });
 

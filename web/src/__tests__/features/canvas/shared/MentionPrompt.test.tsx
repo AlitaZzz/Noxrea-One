@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ReferenceItem } from "@/features/canvas/shared/reference";
@@ -207,5 +207,41 @@ describe("MentionPrompt 目标切换", () => {
 
     expect(window.getSelection()!.anchorNode).toBe(paragraph);
     expect(window.getSelection()!.anchorOffset).toBe(paragraph.childNodes.length);
+  });
+
+  it("失焦通知宿主；引用移除的程序化同步按 immediate 变更回写", async () => {
+    const onChange = vi.fn();
+    const onBlur = vi.fn();
+    const refs = [references[0]!];
+    const { container, rerender } = render(
+      <MentionPrompt
+        nodeId="t1"
+        active
+        references={refs}
+        value="图片1 hi"
+        onChange={onChange}
+        onBlur={onBlur}
+        placeholder="prompt"
+      />,
+    );
+
+    await waitFor(() => expect(container.querySelector('[data-testid="chip"]')).not.toBeNull());
+    const editorDom = container.querySelector(".ProseMirror") as HTMLElement;
+    fireEvent.blur(editorDom);
+    expect(onBlur).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MentionPrompt
+        nodeId="t1"
+        active
+        references={[]}
+        value="图片1 hi"
+        onChange={onChange}
+        onBlur={onBlur}
+        placeholder="prompt"
+      />,
+    );
+
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith("hi", { immediate: true }));
   });
 });
