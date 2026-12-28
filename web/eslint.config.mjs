@@ -143,6 +143,7 @@ const eslintConfig = defineConfig([
       "src/entities/project/store.ts",
       "src/lib/utils/download.ts",
       "src/features/canvas/upload/upload-pipeline.ts",
+      "src/features/canvas/persistence/save-manager.ts",
     ],
     rules: {
       "no-restricted-imports": [

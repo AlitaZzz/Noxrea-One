@@ -1,43 +1,24 @@
 /**
  * 画布内容保存传输（原始 Response）。
- * 项目元数据接口归 `entities/project`；这里只承载画布文档的保存协议与
- * keepalive 语义，不重新定义任何元数据接口。
+ * 项目元数据接口归 `entities/project`；这里只承载画布 operations 保存协议。
+ * （specs/canvas/canvas-save-operations-sync.md 规则 1、3；旧整快照 PUT 与
+ * 卸载 keepalive 增量 PATCH 已下线，不保留兼容路径。）
  */
 import { apiRaw } from "@/lib/api/client";
 
 /**
- * 保存项目数据（原始 Response）。
- *
- * keepalive 仅在页面真正卸载时使用：它让请求活过页面销毁，
- * 但浏览器对 keepalive 请求体有约 64KB 的硬上限，超出会直接抛
- * TypeError: Failed to fetch。因此页面仍存活的场景（切标签页等）
- * 必须用普通请求，避免大画布保存静默失败。
+ * 保存一批画布 operations：`PATCH /api/canvas/projects/{id}/operations`。
+ * 请求体由保存器按请求合同序列化（`mutationId` / `baseRevision` / `lease` / `operations`）；
+ * 不做 keepalive（本地保存记录是「不丢」的根，页面卸载不发网络请求）。
  */
-export function saveProjectRaw(
+export function saveProjectOperationsRaw(
   id: string | number,
   body: string,
-  keepalive = false,
-  skipUnauthorized = false,
+  signal?: AbortSignal,
 ): Promise<Response> {
-  return apiRaw(`/api/canvas/projects/${id}`, {
-    method: "PUT",
-    body,
-    keepalive,
-    skipUnauthorized: keepalive || skipUnauthorized,
-  });
-}
-
-/** 保存画布增量；仅用于卸载阶段整量请求超过 keepalive 配额时。 */
-export function saveProjectDeltaRaw(
-  id: string | number,
-  body: string,
-  keepalive = false,
-  skipUnauthorized = false,
-): Promise<Response> {
-  return apiRaw(`/api/canvas/projects/${id}`, {
+  return apiRaw(`/api/canvas/projects/${id}/operations`, {
     method: "PATCH",
     body,
-    keepalive,
-    skipUnauthorized: keepalive || skipUnauthorized,
+    signal,
   });
 }

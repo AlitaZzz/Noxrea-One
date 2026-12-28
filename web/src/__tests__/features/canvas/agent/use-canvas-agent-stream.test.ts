@@ -150,6 +150,85 @@ describe("useCanvasAgentStream", () => {
       .find((r) => r.toolCallId === "c1");
     expect(c1Result?.result).toBe("消息已展示给用户。");
   });
+
+  it("工具轮次有画布变更（mutated）时触发一次保存意图：connect_nodes 只 setEdges 也能保存（规则 2.7）", async () => {
+    const { useCanvasStore } = await import("@/features/canvas/stores/canvas-store");
+    const { saveManager } = await import("@/features/canvas/persistence/save-manager");
+    const node = (id: string) => ({
+      id,
+      type: "text-node",
+      position: { x: 0, y: 0 },
+      data: { label: id, content: "", plainText: "" },
+    });
+    useCanvasStore.setState({ nodes: [node("s1"), node("s2")] as never, edges: [] });
+    const dirtySpy = vi.spyOn(saveManager, "markDirtyImmediate").mockImplementation(() => {});
+
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    mocks.streamAgent.mockResolvedValueOnce(
+      sseResponse(doneFrame([
+        { id: "c1", name: "connect_nodes", args: JSON.stringify({ edges: [{ source: "s1", target: "s2" }] }) },
+      ])),
+    );
+    mocks.submitToolResults.mockResolvedValueOnce(sseResponse(doneFrame([])));
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+    await act(async () => {
+      await result.current.sendChat("连线");
+    });
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+
+    expect(useCanvasStore.getState().edges.some((e) => e.source === "s1" && e.target === "s2")).toBe(true);
+    expect(dirtySpy).toHaveBeenCalledTimes(1);
+    dirtySpy.mockRestore();
+    useCanvasStore.setState({ nodes: [], edges: [] });
+  });
+
+  it("同轮含确认类工具且等待确认期间停止：已执行自动工具的保存意图在停止前立即触发", async () => {
+    const { useCanvasStore } = await import("@/features/canvas/stores/canvas-store");
+    const { saveManager } = await import("@/features/canvas/persistence/save-manager");
+    const node = (id: string) => ({
+      id,
+      type: "text-node",
+      position: { x: 0, y: 0 },
+      data: { label: id, content: "", plainText: "" },
+    });
+    useCanvasStore.setState({ nodes: [node("s1"), node("s2")] as never, edges: [] });
+    const dirtySpy = vi.spyOn(saveManager, "markDirtyImmediate").mockImplementation(() => {});
+
+    mocks.createSession.mockResolvedValue({ id: 7, title: "hi" });
+    const stream = controllableSse();
+    const pending = deferred<Response>();
+    mocks.streamAgent.mockReturnValueOnce(pending.promise);
+
+    const { result } = renderHook(() => useCanvasAgentStream("model-x", "opt-x"), { wrapper: TestFeedbackProvider });
+    await act(async () => {
+      void result.current.sendChat("连线并删除");
+    });
+    await act(async () => {
+      pending.resolve(stream.response);
+    });
+    await act(async () => {
+      stream.send(doneFrame([
+        { id: "c1", name: "connect_nodes", args: JSON.stringify({ edges: [{ source: "s1", target: "s2" }] }) },
+        { id: "c2", name: "delete_nodes", args: JSON.stringify({ nodeIds: ["s2"] }) },
+      ])[0]);
+      stream.close();
+    });
+    await waitFor(() => expect(result.current.pendingConfirm).not.toBeNull());
+
+    // 自动工具执行后立即触发（不等待确认结果）
+    expect(dirtySpy).toHaveBeenCalledTimes(1);
+    expect(mocks.submitToolResults).not.toHaveBeenCalled();
+
+    act(() => result.current.stopStream());
+    await waitFor(() => expect(result.current.isStreaming).toBe(false));
+    expect(dirtySpy).toHaveBeenCalledTimes(1);
+    expect(mocks.submitToolResults).not.toHaveBeenCalled();
+    expect(useCanvasStore.getState().edges.some((e) => e.source === "s1" && e.target === "s2")).toBe(true);
+
+    dirtySpy.mockRestore();
+    useCanvasStore.setState({ nodes: [], edges: [] });
+  });
 });
 
 /**

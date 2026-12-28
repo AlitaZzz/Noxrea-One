@@ -1,85 +1,95 @@
 /**
- * SaveManager - 画布保存的唯一入口。
+ * SaveManager - 画布保存的唯一入口（specs/canvas/canvas-save-operations-sync.md）。
+ *
+ * 协议：相对「已确认基线」生成 operations → 写前落盘本地记录（write-ahead）→
+ * `PATCH /api/canvas/projects/{id}/operations`（携带 mutationId / baseRevision / lease）。
+ * 服务端以 mutationId 回执幂等重放；响应丢失、断网、刷新后按原批次重放。
  *
  * 不变量：
- *  1. 内容有主 —— 按 canvasProjectId（画布内容所属项目）寻址，
- *     与 UI 激活态（activeProjectId）解耦；派发即定格（快照/所有者在同一同步 tick 捕获），
- *     互斥锁内只做网络请求，项目切换窗口期不可能把 A 的内容发给 B。
- *  2. 写通道单飞 —— 服务端写请求任意时刻至多一个（entities/project.runProjectWrite 串行）；
- *     卸载兜底不再并发第二个 PUT（同 baseRevision 并发必然 409）。
- *  3. 服务端是唯一真相源 —— 未落库的改动只存在于内存（dirty），保存失败则
- *     保持 dirty 继续重试，不写入任何本地持久化副本。
+ *  1. 内容有主 —— 按 canvasProjectId（画布内容所属项目）寻址，与 UI 激活态解耦；
+ *     派发即定格（批次与所有者同一同步 tick 捕获），项目切换窗口期不可能把 A 的内容发给 B。
+ *  2. 写通道单飞 —— 服务端写请求任意时刻至多一个（entities/project.runProjectWrite 串行）。
+ *  3. 服务端是「已确认内容」的唯一权威；未确认改动先进入本地记录（IndexedDB），
+ *     不再只存在于内存——刷新 / 关闭 / 崩溃 / 断网 / 被抢占后由本地记录重放恢复。
+ *  4. 只有持有编辑权租约的页面写本地记录与重放；expired 后停止写入与提交。
  *
- * 职责：
- *  - dirty 状态管理（trailing save queue，只保存最终最新状态）
- *  - save: PUT /api/canvas/projects/{id}（携带 baseRevision + 编辑权租约令牌）
- *  - flushAndWait / flushOnHide：页面存活场景的紧急保存（普通请求，无 64KB 限制）
- *  - flushOnUnload：页面真正卸载前的兜底（keepalive，受 64KB 请求体上限约束）
- *  - 错误处理：失败保持 dirty 继续重试；409 即租约失效，无条件进入过期态
- *
- * 依赖方向：直接读取 canvas-document-store 的所有者 / 快照 / agentModel，并订阅
- * 有界保存意图；不导入 canvas-store 的 React 适配层，也不存在运行期注册表。
- *
- * 不依赖 React component 生命周期。
- * 仅支持登录用户，画布不允许游客访问。
+ * 页面卸载不发网络请求（无 keepalive / 无卸载增量）；本地记录 flush 才是「不丢」的根。
+ * 不依赖 React component 生命周期，仅支持登录用户。
  */
+
+import {
+  applyCanvasOperations,
+  CANVAS_MUTATION_ID_MAX_LENGTH,
+  CANVAS_MUTATION_ID_MIN_LENGTH,
+  CANVAS_MUTATION_RECEIPT_TTL_MS,
+  CANVAS_OPERATIONS_MAX_PER_REQUEST,
+  type CanvasOperation,
+  type CanvasOperationsRequest,
+  type CanvasOperationsResponse,
+} from "@leosa/shared/canvas-operations";
 
 import { getProjectRevision, runProjectWrite, updateProjectRevision } from "@/entities/project";
 import { parseErrorBody } from "@/lib/api/error-message";
+import { showGlobalNotification } from "@/lib/global-notification";
+import i18n from "@/lib/i18n/config";
+import { currentAccountKey } from "@/lib/session-lifecycle";
 
+import { parseCanvasDocument } from "../session/project-payload";
+import { useSaveRecoveryStore } from "../session/save-recovery-store";
 import { useSessionExpiredStore } from "../session/session-expired-store";
 import {
   getCanvasAgentModel,
   getCanvasProjectId,
+  replaceDocumentFromLocalRecord,
   takeCanvasSnapshot,
 } from "../stores/canvas-document-store";
-import type {
-  AnyEdge,
-  AnyNode,
-  CanvasData,
-  CanvasDataDelta,
-  HistorySnapshot,
-} from "../types";
+import type { AnyEdge, AnyNode, CanvasData, HistorySnapshot } from "../types";
 import { getCanvasLease } from "./canvas-lease";
-import { saveProjectDeltaRaw, saveProjectRaw } from "./project-transport";
+import {
+  diffCanvasDocuments,
+  jsonValueEqual,
+  normalizeCanvasDocument,
+  splitCanvasOperations,
+} from "./canvas-operations";
+import { saveProjectOperationsRaw } from "./project-transport";
 import { subscribeCanvasSaveIntent } from "./save-intent";
+import {
+  type CanvasSavePendingBatch,
+  deleteCanvasSaveRecord,
+  readCanvasSaveRecord,
+  writeCanvasSaveRecord,
+} from "./save-journal";
 
 const SAVE_DELAY = 2000;
 const SAVE_DELAY_IMMEDIATE = 100;
 /** undo/redo 专用延迟，比 immediate 稍长以合并连续撤销/重做 */
 const SAVE_DELAY_UNDO = 500;
 /**
- * 持续操作时的强制保存上限（ms）。
- * 防抖定时器会被每次改动不断重置，若用户一直操作（长时间拖拽、连续摆放节点），
- * 保存会被无限推迟、服务端数据长期落后。它保证距本轮首次改脏不超过该值必存一次。
+ * 持续操作时的强制保存上限（ms）：保证距本轮首次改脏不超过该值必存一次。
  */
 const MAX_SAVE_WAIT = 10000;
 /** flushAndWait 单次等待当前保存的上限（ms）：宁可超时放行，也不能让项目切换永久挂起 */
 const FLUSH_WAIT_TIMEOUT = 5000;
+/** 本地文档节流写入窗口（ms，≤500ms，规则 7.2） */
+const JOURNAL_DOC_PERSIST_DELAY = 400;
+/** 可重试失败退避（规则 9.1）：2s / 4s / 8s / 16s / 30s 上限，带 ±20% 抖动 */
+const RETRY_BASE_DELAYS_MS = [2000, 4000, 8000, 16000, 30000] as const;
+const RETRY_JITTER_MIN = 0.8;
+const RETRY_JITTER_MAX = 1.2;
 /**
- * 浏览器 keepalive 请求体配额。超过配额的请求会在 fetch 层直接抛 TypeError，
- * 服务端根本收不到；卸载阶段只能交给此前的普通保存完成。
+ * 单次保存请求超时（ms）：超时中止请求并按可重试失败退避。
+ * 同批次重试沿用同一 mutationId，服务端可能已提交的结果由幂等回执保证不重复应用。
  */
-const KEEPALIVE_BODY_LIMIT = 64 * 1024;
+const SAVE_REQUEST_TIMEOUT_MS = 30_000;
 
-class KeepaliveBodyTooLargeError extends Error {
-  constructor(bytes: number) {
-    super(`Keepalive canvas payload is ${bytes} bytes`);
-    this.name = "KeepaliveBodyTooLargeError";
-  }
-}
-
-/**
- * 会话失效（401）。保存未落库，但不能按「已处理」放行：
- * 与 409 的编辑权失效不同，重新登录后同一份内容仍可写回，因此必须保留 dirty。
- * `skipUnauthorized` 路径（切标签页 / 卸载兜底）不触发全局失效流程，更需要在这里兜住。
- */
-class SaveUnauthorizedError extends Error {
-  constructor() {
-    super("Canvas save unauthorized");
-    this.name = "SaveUnauthorizedError";
-  }
-}
+/** 非租约类明确拒绝（规则 6.2）：保留本地记录、停止自动提交，进入恢复流程 */
+const NON_LEASE_REJECTION_REASONS = new Set([
+  "canvas.project_revision_conflict",
+  "canvas.mutation_id_reused",
+  "canvas.object_missing",
+  "canvas.object_conflict",
+  "canvas.invalid_operation",
+]);
 
 /** 给等待加超时上限；超时后放行调用方并记录告警，其余失败原样传播 */
 function withTimeout(p: Promise<void>, ms: number): Promise<void> {
@@ -113,9 +123,54 @@ function currentRevision(projectId: string): number {
   return getProjectRevision(projectId) ?? 1;
 }
 
+function createMutationId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function isPendingFresh(pending: CanvasSavePendingBatch): boolean {
+  const createdAt = pending.createdAt;
+  if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return false;
+  return Date.now() - createdAt <= CANVAS_MUTATION_RECEIPT_TTL_MS;
+}
+
+function isValidPendingShape(value: unknown): value is CanvasSavePendingBatch {
+  if (typeof value !== "object" || value === null) return false;
+  const pending = value as Partial<CanvasSavePendingBatch>;
+  if (
+    typeof pending.mutationId !== "string" ||
+    pending.mutationId.length < CANVAS_MUTATION_ID_MIN_LENGTH ||
+    pending.mutationId.length > CANVAS_MUTATION_ID_MAX_LENGTH
+  ) {
+    return false;
+  }
+  if (
+    typeof pending.baseRevision !== "number" ||
+    !Number.isInteger(pending.baseRevision) ||
+    pending.baseRevision < 1
+  ) {
+    return false;
+  }
+  if (typeof pending.createdAt !== "number" || !Number.isFinite(pending.createdAt)) return false;
+  if (
+    !Array.isArray(pending.operations) ||
+    pending.operations.length === 0 ||
+    pending.operations.length > CANVAS_OPERATIONS_MAX_PER_REQUEST ||
+    !pending.operations.every(
+      (op) => typeof op === "object" && op !== null && typeof (op as { type?: unknown }).type === "string",
+    )
+  ) {
+    return false;
+  }
+  // 快照必须是一份合法画布文档（与握手快照同一信任边界），否则确认后无法推进基线
+  return parseCanvasDocument(pending.snapshot) !== null;
+}
+
 /**
  * 上传失败且尚未落库的占位节点：留在画布上供用户重试，但没有有效 src。
- * 落库会留下空节点，且刷新后重试上下文失效会变成无法处理的僵尸节点，故保存时剔除。
+ * 不进入保存（否则刷新后变成无法处理的僵尸节点）。
  */
 function isUnresolvedUploadNode(node: unknown): boolean {
   const data = (node as { data?: Record<string, unknown> } | undefined)?.data;
@@ -159,7 +214,7 @@ function stripRuntimeFields(snapshot: HistorySnapshot) {
   };
 }
 
-/** 从当前画布构建待保存的画布数据（同步） */
+/** 从当前画布构建已清洗的待保存快照（未规范化） */
 function buildCanvasData(): CanvasData {
   const clean = stripRuntimeFields(takeCanvasSnapshot());
   return {
@@ -172,39 +227,15 @@ function buildCanvasData(): CanvasData {
   };
 }
 
-function cloneCanvasData(data: CanvasData): CanvasData {
-  return structuredClone(data);
-}
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/** 以最后一次已落库快照为基线计算节点、边和画布设置增量。 */
-function createCanvasDataDelta(base: CanvasData, current: CanvasData): CanvasDataDelta {
-  const baseNodes = new Map(base.nodes.map((node) => [node.id, node]));
-  const currentNodes = new Map(current.nodes.map((node) => [node.id, node]));
-  const baseEdges = new Map(base.edges.map((edge) => [edge.id, edge]));
-  const currentEdges = new Map(current.edges.map((edge) => [edge.id, edge]));
-  const nodeUpsert = current.nodes.filter((node) => !sameJson(baseNodes.get(node.id), node));
-  const edgeUpsert = current.edges.filter((edge) => !sameJson(baseEdges.get(edge.id), edge));
-  const nodeDelete = base.nodes.filter((node) => !currentNodes.has(node.id)).map((node) => node.id);
-  const edgeDelete = base.edges.filter((edge) => !currentEdges.has(edge.id)).map((edge) => edge.id);
-  const delta: CanvasDataDelta = {
-    nodes: { upsert: nodeUpsert, delete: nodeDelete },
-    edges: { upsert: edgeUpsert, delete: edgeDelete },
-  };
-  if (!sameJson(base.viewport, current.viewport)) delta.viewport = current.viewport;
-  if (base.minimapVisible !== current.minimapVisible) delta.minimapVisible = current.minimapVisible;
-  if (base.snapEnabled !== current.snapEnabled) delta.snapEnabled = current.snapEnabled;
-  if (base.agentModel !== current.agentModel) delta.agentModel = current.agentModel ?? null;
-  return delta;
+/** 当前本地文档（按 JSON 值语义规范化，与服务端存储 / 本地记录形态一致） */
+function readCurrentDocument(): CanvasData {
+  return normalizeCanvasDocument(buildCanvasData());
 }
 
 /**
  * 保存相位：SaveManager 既有字段的纯函数派生，供项目工具条卡片内的保存状态指示器订阅。
- * unknown = 无所有者或基线未建立；expired / blocked / offline 为保存停用态；
- * saving = 在途或有补存排队；unsaved = 有未落库改动；saved = 当前快照已落库。
+ * unknown = 无所有者 / 基线未建立 / 本地记录检查中；expired / blocked / offline 为保存停用态；
+ * saving = 批次请求在途；unsaved = 存在未确认差异或待重试批次；saved = 当前快照已落库。
  */
 export type CanvasSavePhase =
   | "unknown"
@@ -215,57 +246,71 @@ export type CanvasSavePhase =
   | "unsaved"
   | "saved";
 
+type PendingOrigin = "journal" | "save";
+
+type SendAttemptResult = { kind: "skipped" } | { kind: "response"; res: Response | null };
+
 class SaveManager {
   private dirty = false;
   private saving = false;
   /** 是否离线：离线时暂停自动保存，恢复在线后立即补存 */
   private offline = false;
   /**
-   * 编辑权已失效：其他页面实例的握手轮换了租约令牌（保存收到 409 或 SSE 收到
-   * evict）。同页写通道已由 runProjectWrite 串行化且卸载兜底不再并发第二个请求，
-   * 而持有效租约期间服务端 revision 只因本页写入前进——409 结构上只能来自
-   * 租约失效。此后内容无处可写（服务端会拒绝旧令牌），停用一切后续保存，
-   * 由过期弹窗引导刷新。刷新即新页面实例，重新握手取得编辑权并以服务端
-   * 内容为准，故期间的本地改动不作保留。
+   * 编辑权已失效：其他页面实例的握手轮换了租约令牌（收到 `canvas.editor_lease_lost` /
+   * evict）。此后内容无处可写，停用一切后续保存与本地记录写入，由过期弹窗引导刷新。
+   * 本地记录中已有内容保留，刷新后由新会话重放/恢复。
    */
   private expired = false;
-  /**
-   * 会话失效（401）：内容仍 dirty、等待重新登录后写回。
-   * 置位后停用自动重试（定时器 / 在线补存都不再发必 401 的请求），
-   * 由下一次编辑、显式 flush 或重新握手清除并重试。
-   */
+  /** 会话失效（401）：内容保留在本地记录与内存，等待重新登录后写回 */
   private authBlocked = false;
+  /** 握手基线已建立（服务端快照已采纳） */
+  private baselineReady = false;
+  /** 本地记录读取 / 重放进行中：完成前不得发布 saved */
+  private hydrating = false;
+  /** 已确认基线文档与对应 revision */
+  private baselineDocument: CanvasData | null = null;
+  private baselineRevision = 0;
+  /** 当前未确认批次（同一时刻至多一个在途 / 待重试批次） */
+  private pendingBatch: CanvasSavePendingBatch | null = null;
+  private pendingOrigin: PendingOrigin | null = null;
+  /** 下一个新建批次（attemptSave 生成）的来源：恢复本地修改重建的批次沿用 journal，其余为 save */
+  private nextBatchOrigin: PendingOrigin = "save";
+  /** 会话开始时本地记录检查的 promise（页面在它完成前保持加载门，不暴露画布） */
+  private hydrationPromise: Promise<void> | null = null;
+  /** 非租约类拒绝后停止自动提交（保留记录；用户选择恢复/放弃或关闭提示后仍不自动提交） */
+  private recoveryRequired = false;
+  /** 单条操作导致请求体超限：停止自动提交；新的编辑解除暂停并重新计算 diff（规则 6.2） */
+  private sizePaused = false;
+  /** 本地记录读取失败（IndexedDB 不可用 / 超时 / 读取异常）：本页停用本地记录读写，不覆盖已有记录 */
+  private journalSyncDisabled = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private visibilitySaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private journalDocTimer: ReturnType<typeof setTimeout> | null = null;
   private registered = false;
-  private savePromise: Promise<void> = Promise.resolve();
-  private resolveSave: (() => void) | null = null;
-  /** saving 期间收到的保存诉求：由当前保存收尾后补存，避免并发 save 互相覆盖 */
-  private pendingSave: { keepalive: boolean; skipUnauthorized: boolean } | null = null;
-  /** saving 期间被跳过的最紧急 delay，恢复时用此值而非默认值 */
-  private pendingDelay: number = SAVE_DELAY;
+  private savePromise: Promise<void> | null = null;
+  /** 当前在途保存请求的中止控制器（请求超时 / 会话切换 / 过期时中止） */
+  private activeAbort: AbortController | null = null;
+  /** 在途期间收到的保存诉求 / 新编辑：当前批次收尾后补跑 */
+  private pendingSaveRequested = false;
   /** 本轮 dirty 的起始时刻（ms），配合 MAX_SAVE_WAIT 限制保存延迟上限 */
   private dirtySince: number | null = null;
-  /** 当前项目最近一次确认落库的画布快照，仅用于卸载增量请求。 */
-  private persistedCanvas: { projectId: string; data: CanvasData } | null = null;
-  /** 派发保存时的所有者；用于相位归属过滤与卸载提示。 */
+  /** 当前批次请求在途时的所有者（相位归属过滤）；resetForProjectSwitch 清空 */
   private savingProjectId: string | null = null;
+  private retryAttempt = 0;
   /**
    * 画布内容代际：每次 resetForProjectSwitch 递增。
-   * projectId 无法区分同一项目的前后两个会话（A→B→A、A→项目列表→A），
-   * 上一会话在途保存的迟到 409 / 401 / 失败必须按代际丢弃，
+   * 上一会话在途保存 / 本地记录异步回调的迟到结果必须按代际丢弃，
    * 不得污染重进后新会话的相位、基线与 dirty。
    */
   private sessionEpoch = 0;
+  /** 本地记录写入串行链（保证顺序：write-ahead 先于后续覆盖） */
+  private journalTail: Promise<void> = Promise.resolve();
   /** 相位订阅者；只在相位变化时通知。 */
   private statusListeners = new Set<() => void>();
   private lastPhase: CanvasSavePhase = "unknown";
   /** 画布路由是否活跃：/inspirations、/project 等非画布页面不得弹离开确认。 */
   private unloadPromptEligible = false;
-  /**
-   * 编辑器草稿是否存在未保存修改。草稿不写入节点、不进入服务端保存，
-   * 但关闭/刷新页面同样会丢失，必须并入唯一 beforeunload 谓词。
-   */
+  /** 编辑器草稿是否存在未保存修改（关闭/刷新会丢，并入离开确认）。 */
   private transientUnsaved = false;
 
   // ==================== 公开接口 ====================
@@ -286,42 +331,54 @@ class SaveManager {
   }
 
   private setDirty(delay: number): void {
-    // 编辑权已失效：本地改动无处可写，保存请求一律停用，等待刷新
     if (this.expired) return;
-
     // 新的编辑意味着内容再次变化：允许重新尝试保存（会话可能已恢复）
     this.authBlocked = false;
+    // 请求体超限暂停：新的编辑解除暂停，下一次保存会按当前文档重新计算 diff
+    this.sizePaused = false;
 
     if (!this.dirty) {
       this.dirty = true;
-      this.dirtySince = Date.now();
       this.registerFlushOnce();
     }
-    this.pendingDelay = Math.min(this.pendingDelay, delay);
-    this.resetTimer(delay);
+    if (this.dirtySince === null) this.dirtySince = Date.now();
+    this.persistJournalDocumentSoon();
+    if (!this.hydrating && !this.recoveryRequired) this.resetTimer(delay);
     this.publishSavePhase();
   }
 
   /**
    * 切换 / 重载画布内容前调用（restoreFromProject 换 owner 之前）。
    * 语义：未派发的尾部编辑不随新内容派发保存——清空全部派发状态。
-   * 过期态默认一并解除（真正的项目切换：旧项目的冲突语义不随导航带到新项目）；
-   * 同项目的服务端数据恢复必须传 clearExpired: false——编辑权过期属于
-   * 「窗口 × 项目」关系，内容恢复不收回过期，否则在途恢复完成会把
-   * 加载期间收到的 evict 冲掉（弹窗闪现即消，过期语义失效）。
+   * 过期态默认一并解除（真正的项目切换）；同项目的服务端数据恢复必须传
+   * clearExpired: false。
    */
   resetForProjectSwitch(options?: { clearExpired?: boolean }): void {
     const clearExpired = options?.clearExpired ?? true;
+    // 切换前把尚未落盘的本地文档 / 在途批次写入旧项目的本地记录（离线 / 节流窗口内离开不丢）
+    this.flushJournalBeforeReset();
+    // 旧会话在途保存立即中止（服务端可能已提交，重放由同 mutationId 回执保证幂等）
+    this.activeAbort?.abort();
+    this.activeAbort = null;
     this.dirty = false;
     this.expired = clearExpired ? false : this.expired;
     this.authBlocked = false;
     this.dirtySince = null;
-    this.pendingSave = null;
-    // 在途请求仍由 saving / savePromise 标识；旧会话的派发所有者与响应归属不得留给新会话
+    this.pendingSaveRequested = false;
     this.savingProjectId = null;
     this.sessionEpoch += 1;
-    this.pendingDelay = SAVE_DELAY;
-    this.persistedCanvas = null;
+    this.retryAttempt = 0;
+    this.baselineReady = false;
+    this.hydrating = false;
+    this.baselineDocument = null;
+    this.baselineRevision = 0;
+    this.pendingBatch = null;
+    this.pendingOrigin = null;
+    this.nextBatchOrigin = "save";
+    this.hydrationPromise = null;
+    this.recoveryRequired = false;
+    this.sizePaused = false;
+    this.journalSyncDisabled = false;
     this.transientUnsaved = false;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
@@ -331,49 +388,55 @@ class SaveManager {
       clearTimeout(this.visibilitySaveTimer);
       this.visibilitySaveTimer = null;
     }
+    if (this.journalDocTimer) {
+      clearTimeout(this.journalDocTimer);
+      this.journalDocTimer = null;
+    }
     if (clearExpired) {
       useSessionExpiredStore.getState().resetExpired();
     }
+    useSaveRecoveryStore.getState().reset();
     this.publishSavePhase();
   }
 
   /**
-   * 等待当前保存完成并确保最终状态已落盘。
-   * 用于项目切换等需要保证数据完整性的场景。
-   * 有整体截止时间兜底：持久失败或保存迟迟不结束时放行调用方，
-   * 避免项目切换流程被无限阻塞（未落库的改动仍保留 dirty，后续继续重试）。
+   * 等待当前保存收敛（有整体截止时间兜底）。失败 / 超时不阻塞调用方：
+   * 本地记录已保障「不丢」，它不再是防丢手段。
    */
   async flushAndWait(): Promise<void> {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    // 显式 flush 是重新尝试的时机：会话可能已经恢复。
-    // 若仍是 401，save() 会重新置位 authBlocked，循环立即收敛，不会空转重试。
+    // 显式 flush 是重新尝试的时机：会话可能已经恢复；并按规则 9.1 重置退避
     this.authBlocked = false;
+    this.retryAttempt = 0;
+    // 无论网络保存是否被暂停（离线 / 登录失效 / 超限 / 冲突），先把最新本地文档写入本地记录；
+    // 本地记录写入与网络保存同样受截止时间保护，不能因 IndexedDB 异常挂起导航
+    await withTimeout(this.syncJournalRecord(), FLUSH_WAIT_TIMEOUT);
     this.publishSavePhase();
-    // 整体截止时间：等待中（saving）不消耗重试次数，若只按次数收敛，
-    // 保存迟迟不结束时会退化成「每 5s 重试一次」的无限循环。
-    // 每次等待取「单次上限 5s」与剩余预算的较小值，同时约束单次与总耗时。
     const deadline = Date.now() + FLUSH_WAIT_TIMEOUT * 3;
     const remaining = () => deadline - Date.now();
-    while ((this.saving || this.dirty) && !this.authBlocked && remaining() > 0) {
+    while ((this.saving || this.dirty || this.pendingBatch !== null) && remaining() > 0) {
+      if (this.expired || this.hydrating || this.recoveryRequired || this.sizePaused) break;
+      if (!this.canAutoSave()) break;
       try {
-        if (this.saving) {
-          // 加超时：savePromise 理论上必被 resolve，但任何意外都不该让项目切换卡死
+        if (this.saving && this.savePromise) {
           await withTimeout(this.savePromise, Math.min(FLUSH_WAIT_TIMEOUT, remaining()));
+          if (this.pendingBatch && !this.saving) break;
+          continue;
         }
         const budget = remaining();
-        if (this.dirty && budget > 0) {
-          // 项目切换场景需要读取响应确认落库，故用普通请求（keepalive 无法读响应体）
-          // 同样要加超时：save() 在保存进行中会直接返回尚未完成的 savePromise，
-          // 裸 await 会退化成原来的无限期挂起
-          await withTimeout(this.save(false), Math.min(FLUSH_WAIT_TIMEOUT, budget));
+        if (budget <= 0) break;
+        if (this.dirty || this.pendingBatch) {
+          this.clearSaveTimer();
+          await withTimeout(this.attemptSave(), Math.min(FLUSH_WAIT_TIMEOUT, budget));
+          // 本次尝试失败已排程退避时不再空转（调用方不再等待；本地记录已落盘）
+          if (this.pendingBatch && !this.saving) break;
+        } else {
+          break;
         }
       } catch (e) {
-        // 确定性失败（如无编辑权租约）：重试只会在截止时间内空转。
-        // flushAndWait 的契约是「不阻塞调用方」，记录后立即放行；
-        // dirty 保留，交给后续保存链路或刷新后的新会话处理。
         console.error("[SaveManager] flushAndWait failed:", e);
         return;
       }
@@ -381,44 +444,82 @@ class SaveManager {
   }
 
   /**
-   * 页面进入后台时的保存（切换标签页、最小化、关闭前的 visibilitychange）。
-   *
-   * 此刻页面仍然存活，普通请求完全可以正常收发，因此**不走 keepalive**：
-   * keepalive 有约 64KB 请求体上限，画布稍大就会抛 TypeError: Failed to fetch，
-   * 导致保存静默丢失。放在这里保存，绝大多数关闭场景都能可靠落库。
+   * 页面进入后台（切换标签页、最小化、关闭前）：先 flush 本地记录，
+   * 再经普通请求（页面仍存活，不用 keepalive）触发一次保存。
    */
   flushOnHide(): void {
-    // 页面仍存活：每次进入后台都是一次重试机会（cookie 可能已由其他标签页刷新）
     this.authBlocked = false;
-    this.flush({ keepalive: false, skipUnauthorized: true });
+    this.retryAttempt = 0;
+    void this.syncJournalRecord();
+    if (this.canAutoSave() && (this.dirty || this.pendingBatch !== null) && !this.saving) {
+      this.clearSaveTimer();
+      void this.attemptSave();
+    }
     this.publishSavePhase();
   }
 
-  /** 握手采纳服务端快照后建立增量保存基线。 */
+  /** 握手采纳服务端快照后：建立基线并启动本地记录检查 / 重放（异步）。 */
   setBaselineFromCurrent(projectId: string): void {
     if (getCanvasProjectId() !== projectId) return;
     // 握手成功 = 会话与编辑权均有效，解除 401 暂停
     this.authBlocked = false;
-    // 首先建立页面生命周期监听：基线建立前发生的离线/卸载事件不能丢失。
     this.registerFlushOnce();
-    this.persistedCanvas = { projectId, data: cloneCanvasData(buildCanvasData()) };
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.baselineDocument = readCurrentDocument();
+    this.baselineRevision = currentRevision(projectId);
+    this.baselineReady = true;
+    this.dirty = false;
+    this.dirtySince = null;
+    this.pendingBatch = null;
+    this.pendingOrigin = null;
+    this.nextBatchOrigin = "save";
+    this.pendingSaveRequested = false;
+    this.recoveryRequired = false;
+    this.sizePaused = false;
+    this.retryAttempt = 0;
+    this.journalSyncDisabled = false;
+    this.hydrating = true;
+    useSaveRecoveryStore.getState().reset();
+    const epoch = this.sessionEpoch;
     this.publishSavePhase();
+    const hydration = this.hydrateFromJournal(projectId, epoch);
+    this.hydrationPromise = hydration;
+    // 防御：本地记录检查意外抛出时仍结束加载门并恢复相位
+    void hydration.catch((error) => {
+      console.error("[SaveManager] journal hydration failed:", error);
+      if (this.isCurrentSession(projectId, epoch) && this.hydrating) {
+        this.hydrating = false;
+        this.publishSavePhase();
+      }
+    });
   }
 
   /**
-   * 页面真正卸载前的兜底保存（pagehide / beforeunload）。
-   *
-   * 只有这时才需要 keepalive 让请求活过页面销毁；超过浏览器上限的会失败，
-   * 属预期行为——dirty 标记会被保留，下次进入继续保存。
+   * 等待会话开始时的本地记录检查完成（恢复本地文档或进入恢复提示；未登录 / 无记录也 resolve）。
+   * 页面在本地阶段完成前保持加载门：避免先露出服务端快照再被本地文档替换，
+   * 也避免用户在检查窗口的编辑被随后恢复覆盖。
    */
+  async waitForHydration(projectId: string): Promise<void> {
+    if (getCanvasProjectId() !== projectId) return;
+    const pending = this.hydrationPromise;
+    if (!pending) return;
+    try {
+      await pending;
+    } catch {
+      // setBaselineFromCurrent 已兜底记录并复位相位
+    }
+  }
+
+  /** 页面真正卸载前：只尝试 flush 本地记录到 IndexedDB，不发网络请求（规则 11.3）。 */
   flushOnUnload(): void {
     if (this.visibilitySaveTimer) {
       clearTimeout(this.visibilitySaveTimer);
       this.visibilitySaveTimer = null;
     }
-    // 卸载前最后一次机会：会话可能已恢复，携带 dirty 再尝试一次
-    this.authBlocked = false;
-    this.flush({ keepalive: true, skipUnauthorized: true });
+    void this.syncJournalRecord();
     this.publishSavePhase();
   }
 
@@ -429,9 +530,10 @@ class SaveManager {
     if (this.expired) return "expired";
     if (this.authBlocked) return "blocked";
     if (this.offline) return "offline";
-    if (this.isSaveOwnedBy(projectId)) return "saving";
-    if (this.dirty) return "unsaved";
-    if (this.persistedCanvas?.projectId === projectId) return "saved";
+    if (this.hydrating) return "unknown";
+    if (this.saving && this.savingProjectId === projectId) return "saving";
+    if (this.dirty || this.pendingBatch !== null) return "unsaved";
+    if (this.baselineReady && this.baselineDocument !== null) return "saved";
     return "unknown";
   };
 
@@ -443,10 +545,7 @@ class SaveManager {
   };
 
   /**
-   * 同一租约重新握手成功：只解除 401 暂停。
-   * 事件必须归属当前画布所有者；旧项目的迟到握手不得解除新项目的会话阻塞。
-   * 不覆盖持久化基线（当前内容可能比服务端新），不自动发起保存；
-   * 内容仍 dirty 时由下一次编辑或显式 flush 走既有重试路径。
+   * 同一租约重新握手成功：只解除 401 暂停；不重建基线、不自动发起保存。
    */
   notifySessionValid(projectId: string): void {
     if (getCanvasProjectId() !== projectId) return;
@@ -454,56 +553,393 @@ class SaveManager {
     this.publishSavePhase();
   }
 
-  /** 画布路由活跃性由组合根维护：非画布页面不得因残留 owner 弹离开确认。 */
+  /** 画布路由活跃性由组合根维护。 */
   setUnloadPromptEligible(active: boolean): void {
     this.unloadPromptEligible = active;
   }
 
   /**
-   * 编辑器草稿的未保存标记（如时间线编辑器）。
-   * 只参与离开确认，不改变保存相位、不触发服务端保存；
-   * 草稿有变更时置 true，撤销回初始/保存/放弃/关闭/卸载时置 false。
+   * 编辑器草稿（如时间线编辑器）的未保存标记；只参与离开确认。
    */
   setTransientUnsaved(active: boolean): void {
     this.transientUnsaved = active;
   }
 
-  /** 兜底保存的公共实现 */
-  private flush(opts: { keepalive: boolean; skipUnauthorized: boolean }): void {
-    if (this.expired || !this.dirty) return;
+  /**
+   * 恢复提示的用户动作（规则 7.4）。
+   * - `restore`：以本次握手基线重新 diff 当前本地文档并提交（全新 mutationId）；
+   * - `discard`：删除本地记录，以服务端快照替换当前画布文档。
+   */
+  async resolveSaveRecovery(action: "restore" | "discard"): Promise<void> {
+    const projectId = getCanvasProjectId();
+    if (!projectId || !this.baselineReady || this.baselineDocument === null) return;
+    const epoch = this.sessionEpoch;
+    if (action === "discard") {
+      if (!replaceDocumentFromLocalRecord(projectId, this.baselineDocument)) return;
+      this.pendingBatch = null;
+      this.pendingOrigin = null;
+      this.nextBatchOrigin = "save";
+      this.dirty = false;
+      this.dirtySince = null;
+      this.recoveryRequired = false;
+      this.retryAttempt = 0;
+      await this.syncJournalRecord();
+      if (!this.isCurrentSession(projectId, epoch)) return;
+      useSaveRecoveryStore.getState().reset();
+      this.publishSavePhase();
+      return;
+    }
+
+    // 恢复本地修改：丢弃旧 pending（保留本地文档不变），按握手基线重新生成批次。
+    // 新批次来源沿用 journal：再次被拒时仍显示 restore 提示（可再试或放弃）。
+    this.recoveryRequired = false;
+    useSaveRecoveryStore.getState().reset();
+    this.pendingBatch = null;
+    this.pendingOrigin = null;
+    this.nextBatchOrigin = "journal";
+    this.retryAttempt = 0;
+    const current = readCurrentDocument();
+    this.dirty = !jsonValueEqual(current, this.baselineDocument);
+    this.dirtySince = this.dirty ? Date.now() : null;
+    if (!this.dirty) {
+      this.nextBatchOrigin = "save";
+      await this.syncJournalRecord();
+      this.publishSavePhase();
+      return;
+    }
+    this.publishSavePhase();
+    // 先清除旧 pending 的本地记录，再尝试提交新批次（离线 / 鉴权暂停时记录也不残留被拒批次）
+    await this.syncJournalRecord();
+    if (!this.isCurrentSession(projectId, epoch)) return;
+    await this.attemptSave();
+  }
+
+  /** 恢复提示被关闭（不算作出选择）：保持停止自动提交与本地记录保留。 */
+  dismissSaveRecovery(): void {
+    useSaveRecoveryStore.getState().close();
+  }
+
+  /**
+   * 握手终态为项目不存在 / 无权访问（404 missing）：清除该项目本地记录（规则 7.5）。
+   * 不依赖当前所有者与代际（终态可能发生在采纳之前 / 切换窗口）。
+   */
+  clearJournalForMissingProject(projectId: string): void {
+    // 终态：若当前画布正是该项目，立即结束本页保存会话（清定时器、递增代际），
+    // 使已排队的节流 / 卸载写入全部失效，避免在删除之后又写回该项目的本地记录
+    if (getCanvasProjectId() === projectId) {
+      this.resetForProjectSwitch({ clearExpired: false });
+    }
+    const userId = currentAccountKey();
+    if (!userId) return;
+    void this.runJournalTask(async () => {
+      const ok = await deleteCanvasSaveRecord(userId, projectId);
+      if (!ok) console.warn("[SaveManager] journal delete failed for missing project:", projectId);
+    }).catch((error) => {
+      console.warn("[SaveManager] journal delete failed for missing project:", projectId, error);
+    });
+  }
+
+  // ==================== 本地记录（journal） ====================
+
+  /** 本地记录任务串行队列：读取 / 写入 / 删除按入队顺序执行（写入状态在任务执行时即时读取） */
+  private runJournalTask<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.journalTail.then(task, task);
+    this.journalTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** 节流持久化本地文档（窗口 ≤500ms；首次改脏后触发一次） */
+  private persistJournalDocumentSoon(): void {
+    if (this.journalDocTimer) return;
+    if (
+      !this.baselineReady ||
+      this.expired ||
+      this.hydrating ||
+      this.recoveryRequired ||
+      this.journalSyncDisabled
+    ) {
+      return;
+    }
+    const epoch = this.sessionEpoch;
+    this.journalDocTimer = setTimeout(() => {
+      this.journalDocTimer = null;
+      if (this.sessionEpoch !== epoch) return;
+      void this.syncJournalRecord();
+    }, JOURNAL_DOC_PERSIST_DELAY);
+  }
+
+  /**
+   * 让本地记录与当前内存状态一致（唯一写入口，串行执行；读取状态在队列内即时进行，
+   * 后写覆盖前写且总是最新）：
+   * - 未建立基线 / 本地记录检查中 / 读取失败降级 / 恢复待决策 / expired / 未持有租约 / 未登录 → 不写
+   *   （恢复待决策期间冻结记录：保留触发恢复提示的原始内容，不被关闭提示 / 卸载 / 新编辑覆盖）；
+   * - 无待同步批次且当前文档与已确认基线一致 → 删除记录；
+   * - 否则写入 `{ document, pending, updatedAt }`（发送前 write-ahead 与本地文档节流共用）。
+   */
+  private syncJournalRecord(): Promise<void> {
+    const projectId = getCanvasProjectId();
+    const epoch = this.sessionEpoch;
+    if (!projectId || !this.baselineReady || this.hydrating || this.journalSyncDisabled) {
+      return Promise.resolve();
+    }
+    return this.runJournalTask(async () => {
+      if (!this.isCurrentSession(projectId, epoch)) return;
+      if (
+        this.expired ||
+        this.hydrating ||
+        this.recoveryRequired ||
+        this.journalSyncDisabled
+      ) {
+        return;
+      }
+      if (getCanvasLease(projectId) === null) return;
+      const userId = currentAccountKey();
+      if (!userId) return;
+      const baseline = this.baselineDocument;
+      const document = readCurrentDocument();
+      const pending = this.pendingBatch;
+      if (pending === null && baseline !== null && jsonValueEqual(document, baseline)) {
+        const ok = await deleteCanvasSaveRecord(userId, projectId);
+        if (!ok) console.warn("[SaveManager] journal delete failed:", projectId);
+        return;
+      }
+      const ok = await writeCanvasSaveRecord({
+        userId,
+        projectId,
+        document,
+        pending,
+        updatedAt: Date.now(),
+      });
+      if (!ok) console.warn("[SaveManager] journal write failed:", projectId);
+    }).catch((error) => {
+      console.warn("[SaveManager] journal sync failed:", projectId, error);
+    });
+  }
+
+  /**
+   * 切换项目 / 重置会话前：把旧项目尚未落盘的本地文档与在途批次写入其本地记录
+   * （离线 / 节流窗口内离开 / 切项目不丢）。此时旧会话尚未清理，直接快照入队，
+   * 不经过 syncJournalRecord 的代际与租约校验（同项目重新进入时 useCanvasSession
+   * 已先清空本地租约，仍必须保留旧内存文档）。
+   * 即使内存已干净也入队一次（干净时删除记录）：可能仍有排队中的旧写入任务因
+   * 代际递增被跳过，必须由本次快照确保旧项目记录与离开时状态一致。
+   */
+  private flushJournalBeforeReset(): void {
+    if (this.journalSyncDisabled || this.recoveryRequired) return;
+    if (!this.baselineReady || this.hydrating || this.expired) return;
+    const projectId = getCanvasProjectId();
+    const userId = currentAccountKey();
+    if (!projectId || !userId) return;
+    this.enqueueJournalSnapshot(projectId, userId, "reset");
+  }
+
+  /**
+   * 进入恢复提示前：把触发提示时的最新内存文档与待同步批次落盘，随后冻结记录。
+   * 避免节流窗口内尚未写入的编辑在提示期间刷新 / 关闭时丢失；过期记录进入恢复
+   * 流程不走这里（保留原记录内容与时间戳，确保下次进入仍按过期规则再次提示）。
+   */
+  private persistJournalSnapshotForRecovery(): void {
+    if (this.journalSyncDisabled) return;
+    const projectId = getCanvasProjectId();
+    const userId = currentAccountKey();
+    if (!projectId || !userId) return;
+    if (getCanvasLease(projectId) === null) return;
+    this.enqueueJournalSnapshot(projectId, userId, "recovery");
+  }
+
+  /** 按当前内存状态入队一次本地记录同步（写入或删除），不检查恢复 / 代际门控 */
+  private enqueueJournalSnapshot(projectId: string, userId: string, stage: "reset" | "recovery"): void {
+    const baseline = this.baselineDocument;
+    const document = readCurrentDocument();
+    const pending = this.pendingBatch;
+    const shouldDelete = pending === null && baseline !== null && jsonValueEqual(document, baseline);
+    void this.runJournalTask(async () => {
+      if (shouldDelete) {
+        const ok = await deleteCanvasSaveRecord(userId, projectId);
+        if (!ok) console.warn(`[SaveManager] journal delete failed on ${stage}:`, projectId);
+        return;
+      }
+      const ok = await writeCanvasSaveRecord({
+        userId,
+        projectId,
+        document,
+        pending,
+        updatedAt: Date.now(),
+      });
+      if (!ok) console.warn(`[SaveManager] journal write failed on ${stage}:`, projectId);
+    }).catch((error) => {
+      console.warn(`[SaveManager] journal flush on ${stage} failed:`, projectId, error);
+    });
+  }
+
+  // ==================== 会话开始时的本地记录重放（规则 7.3 / 7.4） ====================
+
+  private async hydrateFromJournal(projectId: string, epoch: number): Promise<void> {
+    const userId = currentAccountKey();
+    let record: Awaited<ReturnType<typeof readCanvasSaveRecord>> = null;
+    let readFailed = false;
+    if (userId) {
+      try {
+        // 读取与后续写入共用同一串行队列，顺序严格
+        record = await this.runJournalTask(() => readCanvasSaveRecord(userId, projectId));
+      } catch (error) {
+        readFailed = true;
+        console.warn("[SaveManager] failed to read save journal:", projectId, error);
+      }
+    }
+    if (!this.isCurrentSession(projectId, epoch) || !this.hydrating) return;
+    if (readFailed) {
+      // 读取失败（IndexedDB 不可用 / 打开超时 / 读取异常）：无法判断是否有未同步改动。
+      // 本页停用本地记录读写，避免用当前（服务端）文档覆盖已有记录；在线保存照常。
+      this.journalSyncDisabled = true;
+      this.hydrating = false;
+      this.publishSavePhase();
+      return;
+    }
+    if (!record || this.expired) {
+      // 无本地记录，或检查期间已被驱逐（过期弹窗接管）：结束加载门
+      this.hydrating = false;
+      this.publishSavePhase();
+      return;
+    }
+
+    const TTL = CANVAS_MUTATION_RECEIPT_TTL_MS;
+    const recordFresh = typeof record.updatedAt === "number"
+      && Number.isFinite(record.updatedAt)
+      && Date.now() - record.updatedAt <= TTL;
+    let validPending: CanvasSavePendingBatch | null = null;
+    if (record.pending !== null) {
+      if (isValidPendingShape(record.pending)) {
+        validPending = record.pending;
+      } else {
+        console.warn("[SaveManager] ignoring invalid pending batch in save journal:", projectId);
+      }
+    }
+    const pendingFresh = validPending !== null && isPendingFresh(validPending);
+
+    // 本地记录文档是未验证 JSON：与握手快照共用同一解析 / 校验信任边界
+    const parsedDocument = parseCanvasDocument(record.document);
+    if (parsedDocument === null) {
+      console.warn("[SaveManager] discarding corrupt save journal record:", projectId);
+      this.hydrating = false;
+      // 未替换当前（服务端）文档：文档与基线一致 → 删除损坏记录（异步，不阻塞加载门）
+      void this.syncJournalRecord();
+      this.publishSavePhase();
+      return;
+    }
+
+    // 以记录中的本地文档作为当前画布文档（替代握手恢复的服务端快照内容）
+    let restored = false;
+    try {
+      restored = replaceDocumentFromLocalRecord(projectId, parsedDocument);
+    } catch (error) {
+      console.warn("[SaveManager] failed to restore local document:", projectId, error);
+    }
+    if (!this.isCurrentSession(projectId, epoch) || !this.hydrating) return;
+    if (!restored) {
+      // 无法落位（归一化失败）：按损坏记录处理，删除记录并按服务端快照继续（异步，不阻塞加载门）
+      this.hydrating = false;
+      void this.syncJournalRecord();
+      this.publishSavePhase();
+      return;
+    }
+
+    const baseline = this.baselineDocument;
+    const current = readCurrentDocument();
+    this.dirty = baseline !== null && !jsonValueEqual(current, baseline);
+    this.dirtySince = this.dirty ? Date.now() : null;
+    if (validPending !== null) {
+      this.pendingBatch = validPending;
+      this.pendingOrigin = "journal";
+    }
+
+    // 超过 7 天的记录（或过期待同步批次）：不自动恢复 / 重放，进入恢复提示；
+    // 过期记录没有待同步批次且本地文档与基线一致时没有任何可恢复差异，直接清理并保持 saved
+    const stale = !recordFresh || (validPending !== null && !pendingFresh);
+    if (stale) {
+      this.hydrating = false;
+      if (validPending === null && !this.dirty) {
+        void this.syncJournalRecord();
+        this.publishSavePhase();
+        return;
+      }
+      // 过期记录保留原记录内容与时间戳，不刷新快照，确保下次进入仍按过期规则提示
+      this.enterRecovery("restore", { persist: false });
+      return;
+    }
+
+    this.hydrating = false;
+    this.publishSavePhase();
+
+    if (this.pendingBatch !== null) {
+      // 原批次重放（同 mutationId / baseRevision / operations，携带当前租约）；
+      // 网络阶段在加载门放行后继续，不阻塞页面就绪
+      void this.attemptSave().catch((error) => {
+        console.error("[SaveManager] journal replay failed:", error);
+      });
+      return;
+    }
+    if (this.dirty) {
+      this.resetTimer(SAVE_DELAY_IMMEDIATE);
+      return;
+    }
+    // 与基线一致：清除记录（异步，不阻塞加载门）
+    void this.syncJournalRecord();
+  }
+
+  // ==================== 保存管线 ====================
+
+  private clearSaveTimer(): void {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-
-    if (this.saving) {
-      if (opts.keepalive) {
-        // 页面即将卸载：绝不发第二个写请求（与在途请求同 baseRevision 并发必然 409）。
-        // 在途请求已携带其派发快照，此后的增量随页面销毁一起丢失——保持 dirty，
-        // 下次进入画布时若内容已变则以服务端为准。
-        return;
-      }
-      // 页面仍存活：记录诉求，由当前保存收尾后补存
-      this.pendingSave = {
-        keepalive: false,
-        skipUnauthorized: this.pendingSave?.skipUnauthorized || opts.skipUnauthorized,
-      };
-      this.dirty = true;
-      return;
-    }
-
-    void this.save(opts.keepalive, opts.skipUnauthorized);
   }
 
-  // ==================== 内部实现 ====================
+  private armTimer(delay: number): void {
+    this.clearSaveTimer();
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.attemptSave();
+    }, delay);
+  }
+
+  private canAutoSave(): boolean {
+    return (
+      !this.offline &&
+      !this.expired &&
+      !this.authBlocked &&
+      !this.hydrating &&
+      !this.recoveryRequired &&
+      !this.sizePaused &&
+      this.baselineReady
+    );
+  }
+
+  private scheduleRetryTimer(): void {
+    if (!this.canAutoSave()) return;
+    const base = RETRY_BASE_DELAYS_MS[Math.min(this.retryAttempt, RETRY_BASE_DELAYS_MS.length - 1)]!;
+    this.retryAttempt += 1;
+    const jitter = RETRY_JITTER_MIN + Math.random() * (RETRY_JITTER_MAX - RETRY_JITTER_MIN);
+    this.armTimer(Math.round(base * jitter));
+  }
 
   private resetTimer(delay: number = SAVE_DELAY): void {
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = null;
-    // 离线 / 编辑权失效 / 会话失效：不排定时器，保持 dirty 等待显式时机
-    if (this.offline || this.expired || this.authBlocked) return;
+    if (!this.canAutoSave()) {
+      this.clearSaveTimer();
+      return;
+    }
     if (this.saving) {
-      this.pendingDelay = Math.min(this.pendingDelay, delay);
+      this.pendingSaveRequested = true;
+      return;
+    }
+    if (this.pendingBatch !== null) {
+      // 待重试批次已有退避定时则保持节奏（新编辑不改写退避）；没有定时器时
+      // （如 401 暂停解除后）由本次编辑触发一次按 delay 的尝试
+      if (this.saveTimer === null) this.armTimer(delay);
       return;
     }
     // maxWait：用「距本轮首次改脏的剩余额度」压缩延迟，超过上限则立即保存
@@ -512,200 +948,400 @@ class SaveManager {
       const remain = MAX_SAVE_WAIT - (Date.now() - this.dirtySince);
       wait = remain <= 0 ? 0 : Math.min(delay, remain);
     }
-    this.saveTimer = setTimeout(() => {
-      this.saveTimer = null;
-      void this.save(false);
-    }, wait);
+    this.armTimer(wait);
   }
 
-  private async save(keepalive: boolean, skipUnauthorized = false): Promise<void> {
-    if (this.expired || this.authBlocked) return;
-    if (this.saving) {
-      // 并发保护：保存进行中绝不启动第二次。
-      // 此前每次调用都重建 savePromise 并覆盖 resolveSave，先前的 flushAndWait()
-      // 会永远等不到 resolve；后来的 save 还会提前消费 dirty，让它空返回。
-      if (this.dirty) {
-        this.pendingSave = {
-          keepalive: this.pendingSave?.keepalive || keepalive,
-          skipUnauthorized: this.pendingSave?.skipUnauthorized || skipUnauthorized,
-        };
-      }
-      return this.savePromise;
+  private attemptSave(): Promise<void> {
+    if (
+      this.expired ||
+      this.authBlocked ||
+      this.offline ||
+      this.hydrating ||
+      this.recoveryRequired ||
+      this.sizePaused
+    ) {
+      return Promise.resolve();
     }
-    if (!this.dirty) return;
-    // 派发即定格：所有者与快照在同一同步 tick 捕获，之后任何 await 都不重读全局状态。
-    // 内容无主（画布未加载）时没有可保存对象，保持 dirty 等待加载完成。
+    if (this.saving) {
+      this.pendingSaveRequested = true;
+      return this.savePromise ?? Promise.resolve();
+    }
     const projectId = getCanvasProjectId();
-    if (!projectId) return;
-    const sessionEpoch = this.sessionEpoch;
-    const canvasData = buildCanvasData();
-    this.dirty = false;
+    if (!projectId || !this.baselineReady || this.baselineDocument === null) return Promise.resolve();
+
+    let batch = this.pendingBatch;
+    let origin: PendingOrigin = this.pendingOrigin ?? "save";
+    if (batch === null) {
+      const current = readCurrentDocument();
+      const operations: CanvasOperation[] = jsonValueEqual(current, this.baselineDocument)
+        ? []
+        : diffCanvasDocuments(this.baselineDocument, current);
+      if (operations.length === 0) {
+        // 空 diff：不发送请求、不写 pending；一致则删除本地记录（规则 2.6）
+        this.dirty = false;
+        this.dirtySince = null;
+        void this.syncJournalRecord();
+        this.publishSavePhase();
+        return Promise.resolve();
+      }
+      const firstBatch = splitCanvasOperations(operations)[0]!;
+      // 批次来源在快照投影前确定：投影失败进入恢复流程时也按正确来源选择提示模式
+      origin = this.nextBatchOrigin;
+      this.nextBatchOrigin = "save";
+      let snapshot: CanvasData;
+      try {
+        snapshot = normalizeCanvasDocument(
+          applyCanvasOperations(
+            structuredClone(this.baselineDocument) as unknown as Record<string, unknown>,
+            firstBatch,
+          ) as unknown as CanvasData,
+        );
+      } catch (error) {
+        // 本地生成的差异本身无法应用（客户端不变量破坏）：按需人工恢复处理，避免空转
+        console.error("[SaveManager] failed to project pending snapshot:", error);
+        this.enterRecovery(origin === "journal" ? "restore" : "refresh");
+        return Promise.resolve();
+      }
+      batch = {
+        mutationId: createMutationId(),
+        baseRevision: this.baselineRevision,
+        operations: firstBatch,
+        snapshot,
+        createdAt: Date.now(),
+      };
+      this.pendingBatch = batch;
+      this.pendingOrigin = origin;
+    }
+
+    const lease = getCanvasLease(projectId);
+    if (lease === null) {
+      // 无租约即无编辑权：不发出必被拒绝的请求，保留本地记录并按退避重试
+      this.scheduleRetryTimer();
+      return Promise.resolve();
+    }
+    const request: CanvasOperationsRequest = {
+      mutationId: batch.mutationId,
+      baseRevision: batch.baseRevision,
+      lease,
+      operations: batch.operations,
+    };
+    const body = JSON.stringify(request);
+    const epoch = this.sessionEpoch;
     this.saving = true;
     this.savingProjectId = projectId;
-    this.savePromise = new Promise((r) => { this.resolveSave = r; });
     this.publishSavePhase();
+    const run = this.runAttempt(projectId, epoch, batch, origin, body, lease);
+    this.savePromise = run;
+    return run;
+  }
 
+  /** 批次请求发出前的门控：响应归属、保存未停用、仍持有派发时的租约 */
+  private canSendBatch(projectId: string, epoch: number, lease: number): boolean {
+    return (
+      this.isCurrentSession(projectId, epoch) &&
+      !this.expired &&
+      !this.offline &&
+      !this.authBlocked &&
+      getCanvasLease(projectId) === lease
+    );
+  }
+
+  private async runAttempt(
+    projectId: string,
+    epoch: number,
+    batch: CanvasSavePendingBatch,
+    origin: PendingOrigin,
+    body: string,
+    lease: number,
+  ): Promise<void> {
     try {
-      // 网络段进入写互斥锁：与项目重命名共用同一条串行通道，
-      // baseRevision 在锁内发请求前一刻读取，同页 409 从构造上不可能发生。
-      await runProjectWrite(() =>
-        this.saveToApi(projectId, canvasData, { keepalive, skipUnauthorized, sessionEpoch }),
-      );
-    } catch (e) {
-      // 页面卸载时浏览器拒绝超出 keepalive 配额的请求是确定性边界，
-      // 不是网络故障；此前的普通保存仍按 dirty 语义留待下一次页面会话处理。
-      if (!(e instanceof KeepaliveBodyTooLargeError) && !(e instanceof SaveUnauthorizedError)) {
-        console.error("[SaveManager] save failed:", e);
+      // write-ahead：先落盘本地记录（pending = 本批），再发请求
+      await this.syncJournalRecord();
+      if (!this.canSendBatch(projectId, epoch, lease)) {
+        // 仍属当前会话（离线 / 鉴权暂停 / 租约变化）才在本次收尾里重排；
+        // 会话已切换（代际变化）时由新会话自行接管，不得把旧会话的重试排进新会话
+        if (this.isCurrentSession(projectId, epoch)) this.onAttemptSkipped();
+        return;
       }
-      // 失败的对象属于派发时锁定的项目与代际；已切换项目或同一项目已重进时，
-      // 都不再把 dirty 记到新会话头上
-      if (this.isCurrentSession(projectId, sessionEpoch)) {
-        this.dirty = true;
+      let result: SendAttemptResult;
+      try {
+        result = await runProjectWrite<SendAttemptResult>(async () => {
+          if (!this.canSendBatch(projectId, epoch, lease)) return { kind: "skipped" };
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), SAVE_REQUEST_TIMEOUT_MS);
+          (timeout as { unref?: () => void }).unref?.();
+          this.activeAbort = controller;
+          try {
+            return {
+              kind: "response",
+              res: await saveProjectOperationsRaw(projectId, body, controller.signal),
+            };
+          } catch (error) {
+            if (controller.signal.aborted) {
+              console.warn("[SaveManager] save request aborted:", projectId);
+            } else {
+              console.error("[SaveManager] save failed:", error);
+            }
+            return { kind: "response", res: null };
+          } finally {
+            clearTimeout(timeout);
+            if (this.activeAbort === controller) this.activeAbort = null;
+          }
+        });
+      } catch (error) {
+        console.error("[SaveManager] save failed:", error);
+        result = { kind: "response", res: null };
       }
-      if (e instanceof SaveUnauthorizedError) {
-        // 401 不是「已处理」：保留 dirty，停止自动重试，等下一次编辑 / flush / 握手。
-        // 非 skipUnauthorized 路径的全局失效流程已由 apiRaw 触发；这里只负责不再丢改动。
-        // 归属过滤：响应到达前已切换项目 / 已重进同一项目时，旧请求的 401 不得把
-        // 新画布置为 blocked；新会话若确实未登录，它自己的保存/握手会得到 401。
-        // 此时继续走下方收尾逻辑，让新会话在旧请求在途期间产生的补存诉求得到处理。
-        if (this.isCurrentSession(projectId, sessionEpoch)) {
-          this.authBlocked = true;
-          this.pendingSave = null;
-          this.pendingDelay = SAVE_DELAY;
-          console.warn("[SaveManager] save unauthorized; canvas changes stay dirty");
-          return;
-        }
+      if (!this.isCurrentSession(projectId, epoch)) return;
+      if (result.kind === "skipped") {
+        this.onAttemptSkipped();
+        return;
       }
+      const res = result.res;
+      if (res === null) {
+        this.onRetryableFailure();
+        return;
+      }
+      if (res.ok) {
+        await this.onBatchSuccess(projectId, epoch, res, batch);
+        return;
+      }
+      await this.onBatchRejected(projectId, epoch, res, origin);
     } finally {
       this.saving = false;
-      this.resolveSave?.();
-      if (!this.pendingSave) this.savingProjectId = null;
+      if (this.savingProjectId === projectId) this.savingProjectId = null;
+      this.savePromise = null;
       this.publishSavePhase();
+      this.afterAttemptSettled();
     }
+  }
 
-    if (this.pendingSave) {
-      // 保存期间又有新改动：尽快补存（走防抖而非立即再发请求）。
-      // 直接 save 的话，持续改动画布时会退化成「一次保存结束立刻发起下一次」，
-      // 请求频率只受 RTT 限制；resetTimer 保留原来的合并窗口。
-      this.pendingSave = null;
-      this.dirty = true;
-      // 重新计时：不让过旧的 dirtySince 把这次补存压成 0 延迟
+  /**
+   * 请求未发出（发送前会话已停用 / 离线 / 鉴权暂停 / 租约变化）：
+   * 保留待同步批次；仍可自动保存时按退避重排（如租约令牌轮换后取得新租约重发），
+   * 否则由 online / 新编辑 / 握手解除阻塞后继续。
+   */
+  private onAttemptSkipped(): void {
+    if (!this.canAutoSave()) return;
+    if (this.saveTimer !== null) return;
+    this.scheduleRetryTimer();
+  }
+
+  private afterAttemptSettled(): void {
+    const hadPendingRequest = this.pendingSaveRequested;
+    this.pendingSaveRequested = false;
+    if (!this.canAutoSave()) return;
+    if (this.pendingBatch !== null) {
+      // 待重试批次：已排退避定时则保持；没有定时器时——退避计次为 0 说明是
+      // 被上一会话在途请求挡住的会话开始重放（如 A→B→A），立即补跑；否则按退避继续
+      if (this.saveTimer === null) {
+        if (this.retryAttempt === 0) this.armTimer(0);
+        else this.scheduleRetryTimer();
+      }
+      return;
+    }
+    if (hadPendingRequest || this.dirty) {
       this.dirtySince = Date.now();
-      this.pendingDelay = SAVE_DELAY_IMMEDIATE;
-      this.resetTimer(this.pendingDelay);
-      this.pendingDelay = SAVE_DELAY;
-      this.publishSavePhase();
+      this.armTimer(SAVE_DELAY_IMMEDIATE);
+    }
+  }
+
+  private async onBatchSuccess(
+    projectId: string,
+    epoch: number,
+    res: Response,
+    batch: CanvasSavePendingBatch,
+  ): Promise<void> {
+    const payload = (await res.json().catch(() => null)) as
+      | { data?: Partial<CanvasOperationsResponse> }
+      | null;
+    if (!this.isCurrentSession(projectId, epoch) || this.expired) return;
+    const revision = payload?.data?.revision;
+    if (
+      typeof revision !== "number" ||
+      !Number.isInteger(revision) ||
+      revision < 1 ||
+      // 回执结果必然晚于批次基线：不大于 baseRevision 属协议异常
+      revision <= batch.baseRevision
+    ) {
+      // 协议异常按可重试失败处理（保留批次与本地记录）
+      console.error("[SaveManager] invalid operations response revision:", revision);
+      this.onRetryableFailure();
       return;
     }
 
-    if (this.dirty) {
-      // 重新计时：不让过旧的 dirtySince 使下一次重试被 maxWait 压成 0（避免紧密重试）
-      this.dirtySince = Date.now();
-      this.resetTimer(this.pendingDelay);
-    } else {
-      this.dirtySince = null;
+    // 回执版本领先当前基线才推进基线；否则是握手已给出更新版本（如 rev 10）后
+    // 重放旧批次命中的较早回执（如 rev 8）：不得回退已确认内容与版本，也不得
+    // 用旧批次的本地快照覆盖更新的服务端内容（规则 3.4）。
+    const staleReceipt = revision <= this.baselineRevision;
+    if (!staleReceipt) {
+      this.baselineDocument = normalizeCanvasDocument(batch.snapshot);
+      this.baselineRevision = revision;
+      updateProjectRevision(projectId, revision);
     }
-    this.pendingDelay = SAVE_DELAY;
+    this.retryAttempt = 0;
+
+    if (staleReceipt) {
+      const baseline = this.baselineDocument;
+      const current = readCurrentDocument();
+      if (baseline !== null && jsonValueEqual(current, baseline)) {
+        // 本地文档已与当前服务端基线一致：无需恢复，直接清除 pending 与记录
+        if (this.pendingBatch === batch) {
+          this.pendingBatch = null;
+          this.pendingOrigin = null;
+        }
+        this.dirty = false;
+        this.dirtySince = null;
+        await this.syncJournalRecord();
+        this.publishSavePhase();
+        return;
+      }
+      // 记录中的 pending.snapshot 可能来自旧版本 / 未规范化，比较前统一规范化
+      if (baseline !== null && jsonValueEqual(current, normalizeCanvasDocument(batch.snapshot))) {
+        // 本地没有额外修改：该批次已包含在服务端历史中，直接采纳服务端基线并清除记录
+        if (this.pendingBatch === batch) {
+          this.pendingBatch = null;
+          this.pendingOrigin = null;
+        }
+        if (!replaceDocumentFromLocalRecord(projectId, baseline)) return;
+        this.dirty = false;
+        this.dirtySince = null;
+        await this.syncJournalRecord();
+        this.publishSavePhase();
+        return;
+      }
+      // 本地在该批次之后还有修改：不得自动覆盖服务端，交由用户决定恢复或放弃；
+      // 保留该批 pending（供下次进入再次命中旧回执并提示），enterRecovery 会先落盘再冻结
+      this.dirty = true;
+      if (this.dirtySince === null) this.dirtySince = Date.now();
+      this.enterRecovery("restore");
+      return;
+    }
+
+    if (this.pendingBatch === batch) {
+      this.pendingBatch = null;
+      this.pendingOrigin = null;
+    }
+    const baseline = this.baselineDocument;
+    const current = readCurrentDocument();
+    if (baseline !== null && jsonValueEqual(current, baseline)) {
+      this.dirty = false;
+      this.dirtySince = null;
+    } else {
+      this.dirty = true;
+      if (this.dirtySince === null) this.dirtySince = Date.now();
+    }
+
+    // 本地记录与最新内存状态对齐：无剩余差异删除记录，否则写入 pending=null 的新文档
+    await this.syncJournalRecord();
     this.publishSavePhase();
   }
 
-  private async saveToApi(
+  private async onBatchRejected(
     projectId: string,
-    canvasData: CanvasData,
-    opts: { keepalive: boolean; skipUnauthorized: boolean; sessionEpoch: number },
+    epoch: number,
+    res: Response,
+    origin: PendingOrigin,
   ): Promise<void> {
-    // 写锁内发送前再校验代际：save() 派发后可能先被其他写请求堵在队列里，
-    // 期间项目切换 / 同一项目重进会换上新会话的租约与 revision。
-    // 旧快照若携带新凭据发出，会被服务端接受并覆盖刚采纳的内容，响应端的
-    // 代际过滤无法挽回，因此必须在发送前放弃。
-    if (!this.isCurrentSession(projectId, opts.sessionEpoch)) return;
-    // 文件引用账本的重算由服务端权威判定（updateProject 内比较新旧画布引用），
-    // 前端不再携带引用指纹，避免客户端 bug 影响服务端账本正确性。
-    // 每次更新都携带保存前的版本与编辑权租约令牌（fencing token）；服务端
-    // 在写临界区内校验后递增，被接管的旧持有者的迟到请求会被结构性拒绝。
-    // 在互斥锁内、请求发出前一刻读取，保证同页写通道严格串行。
-    const baseRevision = currentRevision(projectId);
-    const lease = getCanvasLease(projectId);
-    // 无租约即无编辑权：理论上不可达（画布有主必先经握手取得租约），
-    // 抛错走 save() 的 catch 恢复 dirty，绝不发出必被拒绝的请求。
-    if (lease === null) {
-      throw new Error(`[SaveManager] no editor lease for project ${projectId}`);
+    if (!this.isCurrentSession(projectId, epoch) || this.expired) return;
+    if (res.status === 401) {
+      // 会话失效：内容保留在本地记录与内存，停止自动重试，等下一次编辑 / flush / 握手重试
+      this.authBlocked = true;
+      this.pendingSaveRequested = false;
+      this.clearSaveTimer();
+      console.warn("[SaveManager] save unauthorized; canvas changes stay pending");
+      this.publishSavePhase();
+      return;
     }
+    const errorBody = parseErrorBody(await res.json().catch(() => null));
+    if (!this.isCurrentSession(projectId, epoch) || this.expired) return;
+    const reason = errorBody?.error;
 
-    const fullBody = JSON.stringify({ baseRevision, lease, canvasData });
-    let body = fullBody;
-    let incremental = false;
-    if (opts.keepalive) {
-      const fullBytes = new TextEncoder().encode(fullBody).byteLength;
-      if (fullBytes > KEEPALIVE_BODY_LIMIT) {
-        const baseline = this.persistedCanvas?.projectId === projectId ? this.persistedCanvas.data : null;
-        if (baseline === null) throw new KeepaliveBodyTooLargeError(fullBytes);
-        const delta = createCanvasDataDelta(baseline, canvasData);
-        body = JSON.stringify({ baseRevision, lease, ...delta });
-        const deltaBytes = new TextEncoder().encode(body).byteLength;
-        if (deltaBytes > KEEPALIVE_BODY_LIMIT) {
-          throw new KeepaliveBodyTooLargeError(deltaBytes);
-        }
-        incremental = true;
+    if (reason === "canvas.editor_lease_lost") {
+      const conflictRevision = errorBody?.ctx?.revision;
+      if (typeof conflictRevision === "number") {
+        updateProjectRevision(projectId, conflictRevision);
       }
+      this.markExpired();
+      return;
     }
-
-    const res = incremental
-      ? await saveProjectDeltaRaw(projectId, body, opts.keepalive, opts.skipUnauthorized)
-      : await saveProjectRaw(projectId, body, opts.keepalive, opts.skipUnauthorized);
-
-    // 落库失败（5xx 等）必须抛错 —— 否则 save() 开头的 dirty=false 不会被撤销、
-    // 也不重排定时器，改动静默丢失。
-    if (!res.ok) {
-      // 401：不是成功。交给 save() 保留 dirty 并暂停自动重试；
-      // 非 skipUnauthorized 路径的全局失效流程已由 apiRaw 在返回前触发。
-      if (res.status === 401) throw new SaveUnauthorizedError();
-
-      if (res.status === 409) {
-        // 409 即租约令牌已被其他页面实例的握手轮换（持有效租约期间服务端
-        // revision 只因本页写入前进，冲突在结构上不可能发生）。同步服务端
-        // 版本，并按派发所有者归属结局：owner 未变 → 无条件进入过期态，
-        // 停用本窗口后续保存；owner 已切换（409 迟到）→ 冲突属于旧项目，
-        // 绝不把过期态带给新进入的画布。不存在任何重试路径。
-        const respBody = parseErrorBody(await res.json().catch(() => null));
-        const conflictRevision = respBody?.ctx?.revision;
-        if (typeof conflictRevision === "number") {
-          updateProjectRevision(projectId, conflictRevision);
-        }
-        if (this.isCurrentSession(projectId, opts.sessionEpoch)) {
-          this.markExpired();
-        }
-        return;
-      }
-      throw new Error(`[SaveManager] save failed: HTTP ${res.status}`);
+    if (res.status === 413 || reason === "common.body_too_large") {
+      this.onTooLargeRejection();
+      return;
     }
-
-    // 服务端更新成功必然 revision + 1；本地同步后下一次保存才能携带正确版本。
-    updateProjectRevision(projectId, baseRevision + 1);
-    // 基线是「当前画布」的单槽快照：旧项目、或同一项目上一会话的在途保存晚到
-    // 都不得覆盖当前基线，否则新画布卸载时取不到增量基线，超限请求只能失败。
-    if (this.isCurrentSession(projectId, opts.sessionEpoch)) {
-      this.persistedCanvas = { projectId, data: cloneCanvasData(canvasData) };
+    const recoveryMode = origin === "journal" ? "restore" : "refresh";
+    if (typeof reason === "string" && NON_LEASE_REJECTION_REASONS.has(reason)) {
+      this.enterRecovery(recoveryMode);
+      return;
     }
+    if (res.status >= 400 && res.status < 500) {
+      // 其余明确 4xx 拒绝同样不自动重试（规则 9.2），按非租约拒绝进入恢复流程
+      this.enterRecovery(recoveryMode);
+      return;
+    }
+    this.onRetryableFailure();
   }
 
-  /** 进入过期态：停用全部保存路径，交由过期弹窗引导刷新（刷新即重新取得编辑权）。 */
+  private onRetryableFailure(): void {
+    if (!this.canAutoSave()) return;
+    if (this.saveTimer !== null) return;
+    this.scheduleRetryTimer();
+  }
+
+  private onTooLargeRejection(): void {
+    // 单条操作导致请求体超限：无法通过重试解决，停止自动提交并告知用户；
+    // 保留本地记录（清掉 pending，避免下次重放同一超限批次），新编辑后按当前文档重新 diff。
+    this.pendingBatch = null;
+    this.pendingOrigin = null;
+    this.dirty = true;
+    this.dirtySince = Date.now();
+    this.sizePaused = true;
+    this.clearSaveTimer();
+    showGlobalNotification().error({
+      title: i18n.t("canvas.saveRecovery.tooLarge"),
+      placement: "bottomRight",
+      duration: 8,
+      key: "canvas-save-too-large",
+    });
+    void this.syncJournalRecord();
+    this.publishSavePhase();
+  }
+
+  private enterRecovery(mode: "restore" | "refresh", options?: { persist?: boolean }): void {
+    // 先落盘触发提示时的最新内存文档与 pending，再冻结记录写入（过期记录路径传 persist:false）
+    if (options?.persist !== false) this.persistJournalSnapshotForRecovery();
+    this.recoveryRequired = true;
+    this.clearSaveTimer();
+    useSaveRecoveryStore.getState().show(mode);
+    this.publishSavePhase();
+  }
+
+  /** 进入过期态：停用全部保存与本地记录写入，交由过期弹窗引导刷新。 */
   private markExpired(): void {
     this.expired = true;
+    this.activeAbort?.abort();
+    this.activeAbort = null;
     this.dirty = false;
-    this.pendingSave = null;
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
+    this.dirtySince = null;
+    this.pendingBatch = null;
+    this.pendingOrigin = null;
+    this.nextBatchOrigin = "save";
+    this.pendingSaveRequested = false;
+    this.recoveryRequired = false;
+    this.hydrating = false;
+    this.clearSaveTimer();
+    if (this.journalDocTimer) {
+      clearTimeout(this.journalDocTimer);
+      this.journalDocTimer = null;
     }
+    useSaveRecoveryStore.getState().reset();
     useSessionExpiredStore.getState().markExpired();
     this.publishSavePhase();
   }
 
   /**
-   * SSE 过期事件（evict / 握手判定租约已易主）联动：编辑权已被其他页面实例
-   * 取得，本窗口尚未撞 409。与 409 路径同等收尾——停用全部保存路径，
-   * 避免过期弹窗出现后仍发出必 409 的保存请求。
+   * SSE 过期事件（evict / 握手判定租约已易主）联动：编辑权已被其他页面实例取得，
+   * 与 `canvas.editor_lease_lost` 路径同等收尾。
    */
   notifyEvicted(projectId: string): void {
     const owner = getCanvasProjectId();
@@ -714,21 +1350,14 @@ class SaveManager {
     this.markExpired();
   }
 
-  /** 在途保存或排队补存是否属于当前项目。 */
-  private isSaveOwnedBy(projectId: string): boolean {
-    return this.savingProjectId === projectId && (this.saving || this.pendingSave !== null);
-  }
-
   /**
    * 响应归属：派发时的项目与代际都必须仍是当前画布。
-   * 仅比较 projectId 无法区分同一项目的前后两个会话，上一会话在途请求的
-   * 迟到 409 / 401 / 失败会污染重进后的新会话。
    */
   private isCurrentSession(projectId: string, sessionEpoch: number): boolean {
     return this.sessionEpoch === sessionEpoch && getCanvasProjectId() === projectId;
   }
 
-  /** 只在相位真正变化时通知订阅者，避免无关状态更新触发组件重渲染。 */
+  /** 只在相位真正变化时通知订阅者。 */
   private publishSavePhase(): void {
     const phase = this.getSavePhase();
     if (phase === this.lastPhase) return;
@@ -737,17 +1366,15 @@ class SaveManager {
   }
 
   /**
-   * 是否存在「离开会丢失」的本地改动。
-   * 编辑权过期时内容已无处可写，由过期弹窗处理，不弹离开确认；
-   * 非画布路由（owner 可能残留）不得弹窗。
+   * 是否存在「离开会丢失」的本地改动（canvas-save-status.md 规则 12 保持现状）。
    */
   private hasUnsafeLocalChanges(): boolean {
     if (!this.unloadPromptEligible) return false;
     const projectId = getCanvasProjectId();
     if (!projectId || this.expired) return false;
     if (this.transientUnsaved) return true;
-    if (this.dirty) return true;
-    return this.isSaveOwnedBy(projectId);
+    if (this.dirty || this.pendingBatch !== null) return true;
+    return this.saving && this.savingProjectId === projectId;
   }
 
   /** 全局只注册一次页面生命周期与网络状态监听 */
@@ -760,8 +1387,8 @@ class SaveManager {
     // 校正初始在线状态（SSR / 首屏时 navigator 可能尚未就绪）
     this.offline = typeof navigator !== "undefined" && navigator.onLine === false;
 
-    // 切标签页 / 关闭前会先触发 visibilitychange(hidden)，此时页面仍存活，
-    // 用普通请求保存可以承载大画布；pagehide/beforeunload 才是真正的卸载兜底
+    // 切标签页 / 关闭前会先触发 visibilitychange(hidden)：此时页面仍存活，先 flush 本地记录，
+    // 再经普通请求触发一次保存；pagehide/beforeunload 才是真正的卸载（只 flush 本地记录）
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "hidden") {
         if (this.visibilitySaveTimer) {
@@ -771,9 +1398,6 @@ class SaveManager {
         return;
       }
       if (this.visibilitySaveTimer) return;
-      // pagehide follows visibilitychange during a real unload. Defer the normal
-      // request one task so pagehide can take ownership before the browser tears
-      // down the document; tab switches still flush through the normal channel.
       this.visibilitySaveTimer = setTimeout(() => {
         this.visibilitySaveTimer = null;
         this.flushOnHide();
@@ -783,8 +1407,7 @@ class SaveManager {
       if (!event.persisted) this.flushOnUnload();
     });
     window.addEventListener("beforeunload", (event) => {
-      // 先判定再 flush：flushOnUnload 会同步把 dirty 置 false，判定必须在其之前。
-      // pagehide / visibilitychange 从不弹确认，只有真正可取消的 beforeunload 弹。
+      // 先判定再 flush：flushOnUnload 期间本地记录照写；判定必须在其之前。
       if (this.hasUnsafeLocalChanges()) {
         event.preventDefault();
         event.returnValue = "";
@@ -795,18 +1418,17 @@ class SaveManager {
     // 离线暂停自动保存：清掉已排的定时器，避免离线瞬间再触发一次必失败的请求
     window.addEventListener("offline", () => {
       this.offline = true;
-      if (this.saveTimer) {
-        clearTimeout(this.saveTimer);
-        this.saveTimer = null;
-      }
+      this.clearSaveTimer();
       this.publishSavePhase();
     });
 
-    // 恢复在线立即补存：dirty 且未在保存中则直接保存
+    // 恢复在线立即补存（提前结束退避等待）
     window.addEventListener("online", () => {
       this.offline = false;
-      if (this.dirty && !this.saving) {
-        void this.save(false);
+      this.retryAttempt = 0;
+      if (this.canAutoSave() && !this.saving && (this.dirty || this.pendingBatch !== null)) {
+        this.clearSaveTimer();
+        void this.attemptSave();
       }
       this.publishSavePhase();
     });

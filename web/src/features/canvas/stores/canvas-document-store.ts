@@ -310,7 +310,7 @@ export interface CanvasState {
    * 同项目的内容恢复不换项目 ID，靠订阅此计数把恢复出的视口应用到 React Flow。
    */
   viewportSyncCount: number;
-  restoreFromProject: (projectId: string, data: { nodes?: AnyNode[]; edges?: Edge[]; viewport?: ViewportState; minimapVisible?: boolean; snapEnabled?: boolean; agentModel?: string }) => void;
+  restoreFromProject: (projectId: string, data: CanvasDocumentPayload) => void;
 }
 
 /**
@@ -688,20 +688,9 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
   snapGridSize: DEFAULT_SNAP_GRID_SIZE,
 
   /** 从项目恢复画布状态（内容所有者随之切换；未落库的尾部编辑不随新内容派发保存） */
-  restoreFromProject: (projectId: string, data: { nodes?: AnyNode[]; edges?: Edge[]; viewport?: ViewportState; minimapVisible?: boolean; snapEnabled?: boolean; agentModel?: string }) => {
-    const vp = data.viewport || DEFAULT_VIEWPORT;
-    // 边界归一化：服务端数据在进画布的唯一入口清洗一次。
-    // 分组直接使用 parentId + 相对坐标，不进行格式转换。
-    // 1. 空组清洗：保证组必有成员。
-    // 2. className 剥离：渲染挂钩类随 type 由 React Flow 自动派生，属于运行时外观。
-    // 3. 边能力清洗：保证 target 可接受输入，避免 xyflow 找不到 Handle（error #008）。
-    const nodes = orderGroupsBeforeMembers(
-      pruneEmptyGroups(
-        (data.nodes || []).map(({ className: _stale, ...n }) => ({ ...n, data: { ...n.data } }) as AnyNode),
-      ),
-    );
-    assertUniqueNodeIds(nodes);
-    const edges = pruneEdgesToCapability(nodes, (data.edges || []) as Edge[]);
+  restoreFromProject: (projectId: string, data: CanvasDocumentPayload) => {
+    // 边界归一化：服务端 / 本地记录数据在进画布的唯一入口清洗一次。
+    const normalized = normalizeDocumentPayload(data);
 
     // 过期态只在「真正的项目切换」时随切换清除；同项目 / 首次加载的服务端数据
     // 恢复保留过期态——加载在途时收到的 evict 不能被恢复完成冲掉
@@ -712,14 +701,14 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
     // 先于内容所有者切换派发：保存器据此清理上一项目的未派发编辑与基线
     emitCanvasSaveIntent({ kind: "project-restored", clearExpired: isProjectSwitch });
     _canvasProjectId = projectId;
-    _liveViewport = vp;
+    _liveViewport = normalized.viewport;
     set({
-      nodes,
-      edges,
-      viewport: vp,
-      minimapVisible: data.minimapVisible !== false,
-      snapEnabled: data.snapEnabled ?? DEFAULT_SNAP_ENABLED,
-      agentModel: data.agentModel ?? null,
+      nodes: normalized.nodes,
+      edges: normalized.edges,
+      viewport: normalized.viewport,
+      minimapVisible: normalized.minimapVisible,
+      snapEnabled: normalized.snapEnabled,
+      agentModel: normalized.agentModel,
       viewportSyncCount: get().viewportSyncCount + 1,
       // 真正切换项目时旧文档的编辑态宿主全部失效；同项目恢复保留，避免
       // 加载在途时的 evict/恢复冲掉已有过期态（时间线宿主也不得误报节点删除）
@@ -727,6 +716,81 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
     });
   },
 }));
+
+/** 画布文档载荷（服务端快照 / 本地保存记录共用结构）。 */
+interface CanvasDocumentPayload {
+  nodes?: AnyNode[];
+  edges?: Edge[];
+  viewport?: ViewportState;
+  minimapVisible?: boolean;
+  snapEnabled?: boolean;
+  agentModel?: string | null;
+}
+
+interface NormalizedDocumentPayload {
+  nodes: AnyNode[];
+  edges: Edge[];
+  viewport: ViewportState;
+  minimapVisible: boolean;
+  snapEnabled: boolean;
+  agentModel: string | null;
+}
+
+/**
+ * 文档载荷归一化（纯函数，先校验后落位）：
+ * 1. 空组清洗：保证组必有成员；
+ * 2. className 剥离：渲染挂钩类随 type 由 React Flow 自动派生，属于运行时外观；
+ * 3. 组先于成员排序与节点 id 唯一断言；
+ * 4. 边能力清洗：保证 target 可接受输入，避免 xyflow 找不到 Handle（error #008）。
+ */
+function normalizeDocumentPayload(data: CanvasDocumentPayload): NormalizedDocumentPayload {
+  const viewport = data.viewport || DEFAULT_VIEWPORT;
+  const nodes = orderGroupsBeforeMembers(
+    pruneEmptyGroups(
+      (data.nodes || []).map(({ className: _stale, ...n }) => ({ ...n, data: { ...n.data } }) as AnyNode),
+    ),
+  );
+  assertUniqueNodeIds(nodes);
+  const edges = pruneEdgesToCapability(nodes, (data.edges || []) as Edge[]);
+  return {
+    nodes,
+    edges,
+    viewport,
+    minimapVisible: data.minimapVisible !== false,
+    snapEnabled: data.snapEnabled ?? DEFAULT_SNAP_ENABLED,
+    agentModel: data.agentModel ?? null,
+  };
+}
+
+/**
+ * 以本地保存记录中的文档替换当前画布内容（保存器握手恢复 / 放弃恢复时使用）。
+ *
+ * 与 restoreFromProject 使用同一套归一化，但不切换内容所有者、不派发 project-restored
+ * （不重置保存器自身状态）、不清除过期态；调用方负责租约、历史清空与保存状态。
+ * 返回 false 表示所有者不匹配（已切换项目），未改动任何状态；归一化失败会抛错且不落位。
+ */
+export function replaceDocumentFromLocalRecord(
+  projectId: string,
+  data: CanvasDocumentPayload,
+): boolean {
+  if (_canvasProjectId !== projectId) return false;
+  const normalized = normalizeDocumentPayload(data);
+  _liveViewport = normalized.viewport;
+  // 会话恢复 / 放弃恢复后的文档不允许跨状态撤销（撤销历史保持清空）
+  useHistoryStore.getState().clear();
+  canvasDocumentStore.setState({
+    nodes: normalized.nodes,
+    edges: normalized.edges,
+    viewport: normalized.viewport,
+    minimapVisible: normalized.minimapVisible,
+    snapEnabled: normalized.snapEnabled,
+    agentModel: normalized.agentModel,
+    viewportSyncCount: canvasDocumentStore.getState().viewportSyncCount + 1,
+    // 整份文档已被替换：旧文档节点 id 对应的编辑态宿主全部失效
+    ...clearedNodeUiState(),
+  });
+  return true;
+}
 
 /** 获取当前画布快照（供 undo/redo 使用） */
 export function takeCanvasSnapshot(): HistorySnapshot {

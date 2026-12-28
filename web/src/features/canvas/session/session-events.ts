@@ -88,8 +88,8 @@ export function handleCanvasHandshake(
   // 采纳路径自愈），再持有租约。摘要 upsert 与内容恢复之间不插入 await。
   upsertProjectSummary(toProjectSummary(project));
   runSuppressed(() => useCanvasStore.getState().restoreFromProject(projectId, project));
-  // 增量卸载保存必须以清洗后的画布状态为基线，避免把服务端已存在的节点
-  // 误判为新增。
+  // 以清洗、规范化后的握手快照作为已确认基线（后续 operations diff 的比较起点），
+  // 并启动本地保存记录检查 / 待同步批次重放。
   saveManager.setBaselineFromCurrent(projectId);
   setCanvasLease(projectId, lease);
   useHistoryStore.getState().clear();

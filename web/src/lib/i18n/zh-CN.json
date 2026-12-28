@@ -157,6 +157,18 @@
       "saving": "保存中",
       "unsaved": "未保存",
       "saved": "已保存"
+    },
+    "saveRecovery": {
+      "title": "发现本机未保存的修改",
+      "description": "这份画布的本地待同步修改无法自动合并到服务器（服务器内容已被更新）。你可以恢复本机修改，或放弃本机修改以服务器内容为准。",
+      "restore": "恢复本地修改",
+      "discard": "放弃本地修改",
+      "restoring": "正在恢复…",
+      "discarding": "正在放弃…",
+      "refreshTitle": "画布保存遇到冲突",
+      "refreshDescription": "当前页面的待同步修改无法提交到服务器。请刷新页面，系统会在重新进入画布后按本地记录恢复或提示你处理。",
+      "refresh": "刷新页面",
+      "tooLarge": "本次画布改动过大，无法保存，请在撤销部分改动后重试"
     }
   },
   "node": {
@@ -1053,7 +1065,12 @@
       "invalid_project_id": "项目 ID 非法",
       "project_not_found": "项目不存在",
       "node_not_found": "画布节点不存在或无权访问",
-      "project_revision_conflict": "画布已被更新，请刷新后重试"
+      "editor_lease_lost": "画布编辑权已被其他页面接管，请刷新后继续",
+      "project_revision_conflict": "画布已被更新，请刷新后重试",
+      "mutation_id_reused": "画布保存请求重复使用了不同的内容",
+      "object_missing": "画布中的节点或连线已不存在",
+      "object_conflict": "画布中的节点或连线已存在",
+      "invalid_operation": "画布保存内容不合法"
     },
     "assets": {
       "invalid_folder_id": "分类 ID 非法",

@@ -14,7 +14,7 @@
  * @vitest-environment jsdom
  */
 
-import { renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   notifyEvicted: vi.fn(),
   notifySessionValid: vi.fn(),
   setBaselineFromCurrent: vi.fn(),
+  clearJournalForMissingProject: vi.fn(),
+  waitForHydration: vi.fn<(projectId: string) => Promise<void>>(async () => {}),
   updateProjectRevision: vi.fn(),
   upsertProjectSummary: vi.fn(),
 }));
@@ -49,6 +51,8 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
     notifyEvicted: (...args: unknown[]) => mocks.notifyEvicted(...args),
     notifySessionValid: (...args: unknown[]) => mocks.notifySessionValid(...args),
     setBaselineFromCurrent: (...args: unknown[]) => mocks.setBaselineFromCurrent(...args),
+    clearJournalForMissingProject: (...args: unknown[]) => mocks.clearJournalForMissingProject(...args),
+    waitForHydration: (projectId: unknown) => mocks.waitForHydration(projectId as string),
   },
 }));
 
@@ -72,6 +76,8 @@ vi.mock("@/lib/sse", () => ({
 import { clearCanvasLease, getCanvasLease, setCanvasLease } from "@/features/canvas/persistence/canvas-lease";
 import { handleCanvasHandshake, handleEvictEvent } from "@/features/canvas/session/session-events";
 import { useCanvasSession } from "@/features/canvas/session/use-canvas-session";
+import { apiStream } from "@/lib/api/client";
+import { readSseStream } from "@/lib/sse";
 
 const VALID_PAYLOAD = {
   lease: 42,
@@ -262,7 +268,7 @@ describe("画布会话事件处理", () => {
       expect(mocks.notifyEvicted).not.toHaveBeenCalled();
       // 同租约重连：只解除 401 暂停，不覆盖基线；归属项目必须随事件传入
       expect(mocks.notifySessionValid).toHaveBeenCalledWith("p1");
-      // 重连误重建增量基线会让后续 keepalive 增量丢失，必须保持“只清除暂停”语义
+      // 同租约重连不得重建基线 / 覆盖内容（保护本地未保存编辑），必须保持“只清除暂停”语义
       expect(mocks.setBaselineFromCurrent).not.toHaveBeenCalled();
     });
 
@@ -318,6 +324,14 @@ describe("画布会话事件处理", () => {
   });
 
   describe("useCanvasSession（会话边界）", () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    }
+
     it("会话开始即作废同项目残留租约：重进不可能无缝续接（RR-02 根因）", () => {
       setCanvasLease("p1", 10); // 模拟上次会话残留的令牌
 
@@ -325,6 +339,79 @@ describe("画布会话事件处理", () => {
 
       // effect setup 同步清租约——本次握手的 held 必为 null，走采纳路径
       expect(getCanvasLease("p1")).toBeNull();
+    });
+
+    it("握手采纳后等待本地记录检查（waitForHydration）完成才进入 ready", async () => {
+      vi.mocked(apiStream).mockResolvedValue({ status: 200, ok: true, body: {} } as unknown as Response);
+      const hydration = deferred<void>();
+      mocks.waitForHydration.mockImplementationOnce(() => hydration.promise);
+      vi.mocked(readSseStream).mockImplementationOnce(async (_body, onEvent) => {
+        onEvent("handshake", VALID_PAYLOAD);
+      });
+
+      const { result, unmount } = renderHook(() => useCanvasSession("p1"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mocks.waitForHydration).toHaveBeenCalledWith("p1");
+      expect(result.current).toBe("connecting");
+
+      await act(async () => {
+        hydration.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(result.current).toBe("ready"));
+      unmount();
+    });
+
+    it("记录检查挂起期间会话失效（过期）：检查迟到完成不得把状态改为 ready", async () => {
+      vi.mocked(apiStream).mockResolvedValue({ status: 200, ok: true, body: {} } as unknown as Response);
+      const hydration = deferred<void>();
+      mocks.waitForHydration.mockImplementationOnce(() => hydration.promise);
+      vi.mocked(readSseStream).mockImplementationOnce(async (_body, onEvent) => {
+        onEvent("handshake", VALID_PAYLOAD);
+        onEvent("handshake", { ...VALID_PAYLOAD, lease: 43 });
+      });
+
+      const { result, unmount } = renderHook(() => useCanvasSession("p1"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mocks.notifyEvicted).toHaveBeenCalledWith("p1");
+      expect(result.current).toBe("connecting");
+
+      await act(async () => {
+        hydration.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(result.current).toBe("connecting");
+      unmount();
+    });
+
+    it("记录检查挂起期间收到 evict：进入终态，检查迟到完成不得把状态改为 ready", async () => {
+      vi.mocked(apiStream).mockResolvedValue({ status: 200, ok: true, body: {} } as unknown as Response);
+      const hydration = deferred<void>();
+      mocks.waitForHydration.mockImplementationOnce(() => hydration.promise);
+      vi.mocked(readSseStream).mockImplementationOnce(async (_body, onEvent) => {
+        onEvent("handshake", VALID_PAYLOAD);
+        onEvent("evict", { revision: 10 });
+      });
+
+      const { result, unmount } = renderHook(() => useCanvasSession("p1"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mocks.notifyEvicted).toHaveBeenCalledWith("p1");
+      expect(result.current).toBe("connecting");
+
+      await act(async () => {
+        hydration.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(result.current).toBe("connecting");
+      unmount();
     });
   });
 });

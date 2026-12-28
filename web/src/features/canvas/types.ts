@@ -237,15 +237,7 @@ export interface CanvasData {
   viewport: ViewportState;
   minimapVisible: boolean;
   snapEnabled: boolean;
-  agentModel?: string;
-}
-
-export interface CanvasDataDelta {
-  nodes: { upsert: AnyNode[]; delete: string[] };
-  edges: { upsert: AnyEdge[]; delete: string[] };
-  viewport?: ViewportState;
-  minimapVisible?: boolean;
-  snapEnabled?: boolean;
+  /** 规范化文档始终包含该键（未设置时为 null，与服务端 set_field 清除后的形态一致） */
   agentModel?: string | null;
 }
 

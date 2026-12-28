@@ -1,603 +1,537 @@
+// @vitest-environment jsdom
+/**
+ * SaveManager 核心保存管线（specs/canvas/canvas-save-operations-sync.md 规则 2–6、9）：
+ * operations diff / 分批 / 写前落盘本地记录 / 幂等重试 / 错误分流 / 恢复提示 / 退避。
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearCanvasLease, setCanvasLease } from "@/features/canvas/persistence/canvas-lease";
-import { saveManager } from "@/features/canvas/persistence/save-manager";
-import { syncLiveViewport, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import type { AnyEdge, CanvasData, GroupNode, ImageNode, TextNode } from "@/features/canvas/types";
-import { NODE_TYPE } from "@/lib/constants";
-
 const mocks = vi.hoisted(() => ({
-  saveProjectRaw: vi.fn(),
-  saveProjectDeltaRaw: vi.fn(),
+  saveProjectOperationsRaw: vi.fn(),
   revision: 7 as number | null,
+  notificationError: vi.fn(),
 }));
 
 vi.mock("@/features/canvas/persistence/project-transport", () => ({
-  saveProjectRaw: (...args: unknown[]) => mocks.saveProjectRaw(...args),
-  saveProjectDeltaRaw: (...args: unknown[]) => mocks.saveProjectDeltaRaw(...args),
+  saveProjectOperationsRaw: (...args: unknown[]) => mocks.saveProjectOperationsRaw(...args),
 }));
-
+vi.mock("@/features/canvas/persistence/save-journal", async () => await import("./journal-mock"));
 vi.mock("@/entities/project", () => ({
   getProjectRevision: () => mocks.revision,
-  updateProjectRevision: (_id: string, revision: number) => { mocks.revision = revision; },
+  updateProjectRevision: (_id: string, revision: number) => {
+    mocks.revision = revision;
+  },
   runProjectWrite: <T,>(fn: () => Promise<T>) => fn(),
 }));
+vi.mock("@/lib/global-notification", () => ({
+  showGlobalNotification: () => ({
+    error: mocks.notificationError,
+    success: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+  }),
+}));
 
-function textNode(id: string): TextNode {
-  return {
-    id,
-    type: NODE_TYPE.TEXT,
-    position: { x: 100, y: 200 },
-    data: { label: id, content: "", plainText: "" },
-  };
+import { clearCanvasLease, setCanvasLease } from "@/features/canvas/persistence/canvas-lease";
+import { saveManager } from "@/features/canvas/persistence/save-manager";
+import { useSaveRecoveryStore } from "@/features/canvas/session/save-recovery-store";
+import { useSessionExpiredStore } from "@/features/canvas/session/session-expired-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import type { AnyEdge, AnyNode, CanvasData } from "@/features/canvas/types";
+import { changeSession } from "@/lib/session-lifecycle";
+
+import * as journal from "./journal-mock";
+
+const EMPTY_DOC = {
+  nodes: [] as AnyNode[],
+  edges: [] as AnyEdge[],
+  viewport: { x: 0, y: 0, zoom: 1 },
+  minimapVisible: true,
+  snapEnabled: false,
+};
+
+function okResponse(revision: number, mutationId = "m"): Response {
+  return new Response(JSON.stringify({ code: 0, data: { revision, mutationId } }), { status: 200 });
+}
+
+function errorResponse(status: number, error: string, ctx?: Record<string, unknown>): Response {
+  return new Response(JSON.stringify({ code: status, error, ...(ctx ? { ctx } : {}) }), { status });
+}
+
+function textNode(id: string, label = id): AnyNode {
+  return { id, type: "text-node", position: { x: 0, y: 0 }, data: { label } } as unknown as AnyNode;
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 30; i += 1) await Promise.resolve();
+}
+
+async function adopt(projectId = "p1", data: Partial<CanvasData> = {}): Promise<void> {
+  useCanvasStore.getState().restoreFromProject(projectId, { ...EMPTY_DOC, ...data });
+  setCanvasLease(projectId, 42);
+  saveManager.setBaselineFromCurrent(projectId);
+  await flush();
+}
+
+function lastBody(): Record<string, unknown> {
+  const call = mocks.saveProjectOperationsRaw.mock.calls.at(-1)!;
+  return JSON.parse(call[1] as string) as Record<string, unknown>;
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  journal.resetJournalMock();
   mocks.revision = 7;
-  mocks.saveProjectRaw.mockResolvedValue({ ok: true, status: 200 });
-  mocks.saveProjectDeltaRaw.mockResolvedValue({ ok: true, status: 200 });
+  mocks.saveProjectOperationsRaw.mockImplementation(async () =>
+    okResponse((mocks.revision ?? 1) + 1),
+  );
+  changeSession("user-1");
   saveManager.resetForProjectSwitch();
-  setCanvasLease("p1", 42);
-  useCanvasStore.getState().restoreFromProject("p1", {
-    nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 },
-    minimapVisible: true, snapEnabled: false,
-  });
 });
 
 afterEach(() => {
+  saveManager.setUnloadPromptEligible(false);
   saveManager.resetForProjectSwitch();
   clearCanvasLease("p1");
   clearCanvasLease("p2");
+  changeSession(null);
   vi.useRealTimers();
 });
 
-async function saveCanvas(): Promise<CanvasData> {
-  saveManager.markDirty();
-  await saveManager.flushAndWait();
-  expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-  return (JSON.parse(mocks.saveProjectRaw.mock.calls[0][1] as string) as { canvasData: CanvasData }).canvasData;
-}
+describe("operations 增量保存", () => {
+  it("编辑后按 2s 防抖发送 operations 增量并推进基线与 revision", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    expect(saveManager.getSavePhase()).toBe("saved");
 
-async function drainMicrotasks(): Promise<void> {
-  for (let i = 0; i < 20; i += 1) await Promise.resolve();
-}
-
-describe("SaveManager snapshot serialization", () => {
-  it("卸载时跳过超出 keepalive 配额的画布请求", async () => {
-    useCanvasStore.setState({
-      nodes: [{
-        ...textNode("large"),
-        data: { ...textNode("large").data, plainText: "x".repeat(70 * 1024) },
-      }],
-    });
-
+    useCanvasStore.setState({ nodes: [textNode("n1", "changed")] });
     saveManager.markDirty();
-    saveManager.flushOnUnload();
-    await Promise.resolve();
-    await Promise.resolve();
+    expect(saveManager.getSavePhase()).toBe("unsaved");
 
-    expect(mocks.saveProjectRaw).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(mocks.saveProjectOperationsRaw).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    const [projectId, raw] = mocks.saveProjectOperationsRaw.mock.calls[0]!;
+    expect(projectId).toBe("p1");
+    const body = JSON.parse(raw as string) as {
+      mutationId: string;
+      baseRevision: number;
+      lease: number;
+      operations: unknown[];
+    };
+    expect(body.baseRevision).toBe(7);
+    expect(body.lease).toBe(42);
+    expect(body.mutationId.length).toBeGreaterThanOrEqual(8);
+    expect(body.operations).toEqual([
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "changed" }] },
+    ]);
+    expect(mocks.revision).toBe(8);
+    expect(saveManager.getSavePhase()).toBe("saved");
+    expect(journal.journalRecords.size).toBe(0);
   });
 
-  it("removes runtime fields and edge appearance without mutating canvas state", async () => {
-    const node = {
-      ...textNode("n1"),
-      style: { width: 600, height: 366 },
-      selected: true, dragging: true, positionAbsolute: { x: 100, y: 200 },
-      measured: { width: 600, height: 366 }, resizing: true,
-      deletable: false, connectable: true,
-    };
-    const edge: AnyEdge = {
-      id: "e1", source: "n1", target: "n2", type: "deletable",
-      sourceHandle: "output", targetHandle: "input", selected: true, deletable: false,
-      data: { purpose: "reference" },
-      style: { stroke: "var(--canvas-text-muted)", strokeWidth: 0, opacity: 0 },
-      markerEnd: "arrow",
-    };
-    useCanvasStore.setState({ nodes: [node, textNode("n2")], edges: [edge] });
-    const before = takeCanvasSnapshot();
+  it("离散操作 100ms、撤销/重做 500ms；持续编辑由 MAX_SAVE_WAIT=10s 强制保存", async () => {
+    await adopt("p1");
 
-    const saved = await saveCanvas();
+    useCanvasStore.setState({ nodes: [textNode("a")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
 
-    expect(saved.nodes[0]).toEqual({
-      ...textNode("n1"), style: { width: 600, height: 366 }, deletable: false, connectable: true,
-    });
-    expect(saved.edges).toEqual([{
-      id: "e1", source: "n1", target: "n2", type: "deletable",
-      sourceHandle: "output", targetHandle: "input", deletable: false,
-      data: { purpose: "reference" },
-    }]);
-    expect(takeCanvasSnapshot()).toEqual(before);
+    useCanvasStore.setState({ nodes: [textNode("b")] });
+    saveManager.markDirtyUndo();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+
+    // 持续编辑：每 1.5s 编辑一次，防抖不断重置；距首次改脏 10s 必须强制保存
+    let time = 0;
+    for (; time < 9000; time += 1500) {
+      useCanvasStore.setState({ nodes: [textNode(`c${time}`)] });
+      saveManager.markDirty();
+      await vi.advanceTimersByTimeAsync(1500);
+    }
+    // 9000 时再编辑一次 → MAX_SAVE_WAIT 剩余 1000ms
+    useCanvasStore.setState({ nodes: [textNode("c-final")] });
+    saveManager.markDirty();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(3);
   });
 
-  it("omits unresolved upload nodes and their incoming and outgoing edges", async () => {
-    const failed: ImageNode = {
-      id: "failed", type: NODE_TYPE.IMAGE, position: { x: 0, y: 0 },
+  it("清洗运行时字段：选中态等变化为空 diff 不发请求；未解决上传占位节点不进入 operations", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+
+    // 仅选中态变化（不进入快照）→ 空 diff
+    useCanvasStore.setState({ nodes: [{ ...textNode("n1"), selected: true } as AnyNode] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).not.toHaveBeenCalled();
+    expect(saveManager.getSavePhase()).toBe("saved");
+
+    const failed = {
+      id: "failed",
+      type: "image-node",
+      position: { x: 0, y: 0 },
       data: {
-        label: "failed", src: "", lockAspectRatio: true, naturalWidth: 100, naturalHeight: 100,
-        upload: { uploading: false, version: 1, error: { category: "unknown", message: "Upload failed", retryable: true } },
+        label: "failed",
+        src: "",
+        upload: { uploading: false, version: 1, error: { category: "unknown", message: "x", retryable: true } },
       },
-    };
+    } as unknown as AnyNode;
     useCanvasStore.setState({
-      nodes: [textNode("n1"), failed, textNode("n2")],
+      nodes: [
+        { ...textNode("n1"), selected: true, dragging: true, measured: { width: 1, height: 1 }, positionAbsolute: { x: 0, y: 0 } } as unknown as AnyNode,
+        failed,
+        textNode("n2"),
+      ],
       edges: [
-        { id: "in", source: "n1", target: "failed" },
-        { id: "out", source: "failed", target: "n2" },
-        { id: "kept", source: "n1", target: "n2" },
+        { id: "e-in", source: "n1", target: "failed" },
+        { id: "e-kept", source: "n1", target: "n2", selected: true, style: { stroke: "x" }, markerEnd: "arrow" } as AnyEdge,
       ],
     });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
 
-    const saved = await saveCanvas();
-
-    expect(saved.nodes.map((n) => n.id)).toEqual(["n1", "n2"]);
-    expect(saved.edges).toEqual([{ id: "kept", source: "n1", target: "n2" }]);
-    expect(useCanvasStore.getState().nodes).toHaveLength(3);
-    expect(useCanvasStore.getState().edges).toHaveLength(3);
+    const body = lastBody() as { operations: Array<Record<string, unknown>> };
+    expect(body.operations).toEqual([
+      { type: "create_node", node: { id: "n2", type: "text-node", position: { x: 0, y: 0 }, data: { label: "n2" } } },
+      { type: "create_edge", edge: { id: "e-kept", source: "n1", target: "n2" } },
+    ]);
   });
 
-  it("keeps an existing resource when a replacement upload fails", async () => {
-    const image: ImageNode = {
-      id: "image", type: NODE_TYPE.IMAGE, position: { x: 0, y: 0 },
-      data: {
-        label: "image", src: "/api/files/image.png", lockAspectRatio: true,
-        naturalWidth: 100, naturalHeight: 100,
-        upload: { uploading: false, version: 1, error: { category: "unknown", message: "Upload failed", retryable: true } },
-      },
-    };
-    useCanvasStore.setState({
-      nodes: [image, textNode("n2")],
-      edges: [{ id: "e1", source: "image", target: "n2" }],
-    });
-
-    const saved = await saveCanvas();
-
-    expect(saved.nodes).toEqual([image, textNode("n2")]);
-    expect(saved.edges).toEqual([{ id: "e1", source: "image", target: "n2" }]);
-  });
-
-  it("saves empty canvas data and the latest viewport and settings", async () => {
-    useCanvasStore.setState({ minimapVisible: false, snapEnabled: true, agentModel: "test-model" });
-    const viewport = { x: -50, y: -100, zoom: 1.5 };
-    syncLiveViewport(viewport);
-
-    expect(await saveCanvas()).toEqual({
-      nodes: [], edges: [], viewport, minimapVisible: false, snapEnabled: true, agentModel: "test-model",
-    });
-  });
-
-  it("preserves parentId and relative coordinates through load, save and reload", async () => {
-    const group: GroupNode = {
-      id: "g1", type: NODE_TYPE.GROUP, position: { x: 10000, y: -3000 },
-      data: { label: "Group" }, style: { width: 1000, height: 800 },
-    };
-    const child: TextNode = { ...textNode("n1"), parentId: group.id, position: { x: 40, y: 60 } };
-    const nodes = [group, child, textNode("n2")];
-    const edges = [{ id: "e1", type: "deletable", source: "n1", target: "n2" }];
-    const original = structuredClone({ nodes, edges });
-    useCanvasStore.getState().restoreFromProject("p1", { nodes, edges });
-
-    const saved = await saveCanvas();
-    expect(saved.nodes).toEqual(original.nodes);
-    expect(saved.edges).toEqual(original.edges);
-
-    useCanvasStore.getState().restoreFromProject("p1", saved);
-    expect(takeCanvasSnapshot()).toMatchObject(original);
-    expect({ nodes, edges }).toEqual(original);
-  });
-});
-
-describe("画布增量保存", () => {
-  it("整量 keepalive 超限时发送相对已落库基线的增量", async () => {
-    const baseline = Array.from({ length: 100 }, (_, index) => ({
-      ...textNode(`n${index}`),
-      data: { ...textNode(`n${index}`).data, plainText: "x".repeat(900) },
-    }));
-    useCanvasStore.setState({ nodes: baseline });
-    saveManager.setBaselineFromCurrent("p1");
-    const changed = { ...baseline[0]!, data: { ...baseline[0]!.data, plainText: "changed" } };
-    useCanvasStore.setState({ nodes: [changed, ...baseline.slice(1)] });
-
+  it("本地文档节流写入（≤500ms）；写入失败不阻断在线保存", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    useCanvasStore.setState({ nodes: [textNode("n1", "edited")] });
     saveManager.markDirty();
-    saveManager.flushOnUnload();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(399);
+    expect(journal.writeCanvasSaveRecord).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(journal.writeCanvasSaveRecord).toHaveBeenCalledTimes(1);
+    expect(journal.journalRecords.get("user-1:p1")?.document.nodes[0]).toMatchObject({
+      data: { label: "edited" },
+    });
 
-    expect(mocks.saveProjectRaw).not.toHaveBeenCalled();
-    expect(mocks.saveProjectDeltaRaw).toHaveBeenCalledTimes(1);
-    const body = JSON.parse(mocks.saveProjectDeltaRaw.mock.calls[0]![1] as string) as {
-      nodes: { upsert: Array<{ id: string }>; delete: string[] };
-    };
-    expect(body.nodes.upsert.map((node) => node.id)).toEqual(["n0"]);
-    expect(body.nodes.delete).toEqual([]);
+    // 下一次本地记录写入失败（IndexedDB 不可用 / 配额不足）：不阻断在线保存
+    journal.writeCanvasSaveRecord.mockResolvedValueOnce(false);
+    useCanvasStore.setState({ nodes: [textNode("n1", "second")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    expect(saveManager.getSavePhase()).toBe("saved");
   });
 
-  it("增量保存覆盖边增删和画布级设置差异", async () => {
-    const nodes = Array.from({ length: 100 }, (_, index) => ({
-      ...textNode(`n${index}`),
-      data: { ...textNode(`n${index}`).data, plainText: "x".repeat(900) },
-    }));
-    const oldEdge: AnyEdge = { id: "old", source: "n0", target: "n1" };
-    useCanvasStore.setState({
-      nodes,
-      edges: [oldEdge],
-      minimapVisible: true,
-      snapEnabled: false,
-      agentModel: "base-model",
-    });
-    syncLiveViewport({ x: 0, y: 0, zoom: 1 });
-    saveManager.setBaselineFromCurrent("p1");
-
-    const newEdge: AnyEdge = { id: "new", source: "n1", target: "n2" };
-    useCanvasStore.setState({
-      edges: [newEdge],
-      minimapVisible: false,
-      snapEnabled: true,
-      agentModel: "next-model",
-    });
-    syncLiveViewport({ x: -80, y: 40, zoom: 1.25 });
-
-    saveManager.markDirty();
-    saveManager.flushOnUnload();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(mocks.saveProjectDeltaRaw).toHaveBeenCalledTimes(1);
-    const body = JSON.parse(mocks.saveProjectDeltaRaw.mock.calls[0]![1] as string) as {
-      edges: { upsert: AnyEdge[]; delete: string[] };
-      viewport: { x: number; y: number; zoom: number };
-      minimapVisible: boolean;
-      snapEnabled: boolean;
-      agentModel: string;
-    };
-    expect(body.edges).toEqual({ upsert: [newEdge], delete: ["old"] });
-    expect(body.viewport).toEqual({ x: -80, y: 40, zoom: 1.25 });
-    expect(body.minimapVisible).toBe(false);
-    expect(body.snapEnabled).toBe(true);
-    expect(body.agentModel).toBe("next-model");
-  });
-
-  it("旧项目在途保存晚到时不覆盖新项目的卸载增量基线", async () => {
-    const largeNodes = (prefix: string) =>
-      Array.from({ length: 100 }, (_, index) => ({
-        ...textNode(`${prefix}${index}`),
-        data: { ...textNode(`${prefix}${index}`).data, plainText: "x".repeat(900) },
+  it("写前落盘（write-ahead）：请求发出时本地记录已含 pending；确认后删除记录", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    let during: Array<{ pending: { mutationId: string; operations: unknown[] } | null }> = [];
+    mocks.saveProjectOperationsRaw.mockImplementation(async () => {
+      during = [...journal.journalRecords.values()].map((record) => ({
+        pending: record.pending ? { mutationId: record.pending.mutationId, operations: record.pending.operations } : null,
       }));
+      return okResponse(8);
+    });
 
-    const p1Nodes = largeNodes("p1-");
-    useCanvasStore.setState({ nodes: p1Nodes });
-    saveManager.setBaselineFromCurrent("p1");
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
 
-    let resolveP1Save!: (value: unknown) => void;
-    mocks.saveProjectRaw.mockReturnValueOnce(
-      new Promise((resolve) => { resolveP1Save = resolve; })
+    const body = lastBody() as { mutationId: string; operations: unknown[] };
+    expect(during).toHaveLength(1);
+    expect(during[0]!.pending).toMatchObject({ mutationId: body.mutationId, operations: body.operations });
+    expect(journal.journalRecords.size).toBe(0);
+  });
+
+  it("超过 500 条 operations 拆批串行：前一批确认后才发下一批，baseRevision 随响应推进", async () => {
+    await adopt("p1");
+    const nodes = Array.from({ length: 501 }, (_, index) => textNode(`n${index}`));
+    useCanvasStore.setState({ nodes });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    const first = lastBody() as { mutationId: string; baseRevision: number; operations: Array<{ type: string }> };
+    expect(first.operations).toHaveLength(500);
+    expect(first.baseRevision).toBe(7);
+
+    // 第一批确认后进入下一批（100ms 后）
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    const second = lastBody() as { mutationId: string; baseRevision: number; operations: Array<{ type: string }> };
+    expect(second.operations).toHaveLength(1);
+    expect(second.baseRevision).toBe(8);
+    expect(second.mutationId).not.toBe(first.mutationId);
+    expect(saveManager.getSavePhase()).toBe("saved");
+  });
+});
+
+describe("失败重试与错误分流", () => {
+  it("网络失败保留同一批次（同 mutationId / 同请求体）并按退避重试", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockRejectedValueOnce(new TypeError("network"));
+    const bodies: string[] = [];
+    mocks.saveProjectOperationsRaw.mockImplementation(async (_id: unknown, raw: unknown) => {
+      bodies.push(raw as string);
+      return okResponse(8);
+    });
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "changed")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+    expect(journal.journalRecords.get("user-1:p1")?.pending).not.toBeNull();
+
+    // 第一次退避：2s × [0.8, 1.2] → 1.6s~2.4s
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(bodies[0]!) as Record<string, unknown>;
+    const retryCall = mocks.saveProjectOperationsRaw.mock.calls[1]!;
+    const retryBody = JSON.parse(retryCall[1] as string) as Record<string, unknown>;
+    expect(retryBody).toEqual(firstBody);
+    expect(saveManager.getSavePhase()).toBe("saved");
+  });
+
+  it("5xx 同样重试；online 事件重置退避并立即重试", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(errorResponse(500, "common.internal_error"));
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+
+    window.dispatchEvent(new Event("online"));
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    expect(saveManager.getSavePhase()).toBe("saved");
+  });
+
+  it("401 → blocked：保留本地记录，停止自动重试；新编辑清除阻塞并重试同一批次", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(errorResponse(401, "common.unauthorized"));
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(saveManager.getSavePhase()).toBe("blocked");
+    const firstBody = JSON.stringify(lastBody());
+    expect(journal.journalRecords.get("user-1:p1")?.pending).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "y")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    // 待重放批次保持原内容（不因新编辑改写已入 pending 的批次）
+    expect(JSON.stringify(lastBody())).toBe(firstBody);
+    // 该批确认后，阻塞期间的新编辑（y）与基线（x）的差异进入下一轮 diff
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(3);
+    const followUp = lastBody() as { baseRevision: number; operations: unknown[] };
+    expect(followUp.baseRevision).toBe(8);
+    expect(followUp.operations).toEqual([
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "y" }] },
+    ]);
+    expect(saveManager.getSavePhase()).toBe("saved");
+  });
+
+  it("401 后同租约握手解除暂停：下一次编辑按防抖重试同一待同步批次（不自动保存）", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(errorResponse(401, "common.unauthorized"));
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(saveManager.getSavePhase()).toBe("blocked");
+    const firstBody = JSON.stringify(lastBody());
+
+    saveManager.notifySessionValid("p1");
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "y")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(lastBody())).toBe(firstBody);
+  });
+
+  it("未列出的 4xx 明确拒绝不自动重试，进入刷新提示", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
+      errorResponse(404, "canvas.project_not_found"),
     );
-    saveManager.markDirty();
-    saveManager.flushOnHide();
-    await drainMicrotasks();
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
 
-    setCanvasLease("p2", 42);
-    const p2Nodes = largeNodes("p2-");
-    useCanvasStore.getState().restoreFromProject("p2", {
-      nodes: p2Nodes,
-      edges: [],
-      viewport: { x: 0, y: 0, zoom: 1 },
-      minimapVisible: true,
-      snapEnabled: false,
-    });
-    saveManager.setBaselineFromCurrent("p2");
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
 
-    resolveP1Save({ ok: true, status: 200 });
-    await drainMicrotasks();
-
-    const changed = { ...p2Nodes[0]!, data: { ...p2Nodes[0]!.data, plainText: "changed" } };
-    useCanvasStore.setState({ nodes: [changed, ...p2Nodes.slice(1)] });
-    saveManager.markDirty();
-    saveManager.flushOnUnload();
-    await drainMicrotasks();
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-    expect(mocks.saveProjectDeltaRaw).toHaveBeenCalledTimes(1);
-    const body = JSON.parse(mocks.saveProjectDeltaRaw.mock.calls[0]![1] as string) as {
-      nodes: { upsert: Array<{ id: string }> };
-    };
-    expect(body.nodes.upsert.map((node) => node.id)).toEqual(["p2-0"]);
-  });
-});
-
-describe("takeCanvasSnapshot", () => {
-  it("isolates nested node and edge data and appearance from subsequent edits", () => {
-    const node: TextNode = {
-      ...textNode("n1"), style: { width: 600, height: 366 },
-      data: { ...textNode("n1").data, genSettings: {
-        kind: "text", prompt: "before", modelKey: "model", refOrder: ["ref1"],
-      } },
-    };
-    const edge = {
-      id: "e1", source: "n1", target: "n2", data: { nested: { label: "before" } },
-      style: { stroke: "#abcdef" },
-    };
-    useCanvasStore.setState({ nodes: [node], edges: [edge] });
-
-    const snapshot = takeCanvasSnapshot();
-    expect(snapshot.nodes[0]).toBe(node);
-    expect(snapshot.edges[0]).toBe(edge);
-
-    useCanvasStore.getState().updateNodeData("n1", {
-      genSettings: { ...node.data.genSettings!, refOrder: ["ref1", "ref2"] },
-    }, { width: 200, height: 366 }, { skipHistory: true });
-    useCanvasStore.getState().setEdges([{ ...edge, data: { nested: { label: "after" } }, style: { stroke: "none" } }]);
-
-    expect(snapshot.nodes[0].data).toMatchObject({ genSettings: { refOrder: ["ref1"] } });
-    expect(snapshot.nodes[0].style).toEqual({ width: 600, height: 366 });
-    expect(snapshot.edges[0].data).toEqual({ nested: { label: "before" } });
-    expect(snapshot.edges[0].style).toEqual({ stroke: "#abcdef" });
-  });
-
-  it("captures the live viewport and settings without sharing viewport references", () => {
-    const viewport = { x: -200, y: -300, zoom: 2 };
-    syncLiveViewport(viewport);
-    useCanvasStore.setState({ minimapVisible: false, snapEnabled: true });
-
-    const snapshot = takeCanvasSnapshot();
-    viewport.x = 500;
-
-    expect(snapshot).toEqual({
-      nodes: [], edges: [], viewport: { x: -200, y: -300, zoom: 2 },
-      minimapVisible: false, snapEnabled: true,
-    });
-  });
-});
-
-describe("SaveManager 401 语义", () => {
-  it("401 保留 dirty、暂停自动重试，下一次编辑携带原 baseRevision 重新保存", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.saveProjectRaw.mockResolvedValueOnce({ ok: false, status: 401 });
-
-    saveManager.markDirty();
-    await saveManager.flushAndWait();
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-    const firstBody = JSON.parse(mocks.saveProjectRaw.mock.calls[0]![1] as string) as { baseRevision: number };
-    expect(firstBody.baseRevision).toBe(7);
-    expect(mocks.revision).toBe(7);
-    expect(warnSpy).toHaveBeenCalledWith("[SaveManager] save unauthorized; canvas changes stay dirty");
-
-    // 401 后不排任何自动重试
+    expect(useSaveRecoveryStore.getState()).toMatchObject({ open: true, mode: "refresh" });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-
-    // 新编辑解除暂停：同一份 dirty 内容重新保存
-    saveManager.markDirty();
-    await vi.advanceTimersByTimeAsync(2_000);
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(2);
-    const secondBody = JSON.parse(mocks.saveProjectRaw.mock.calls[1]![1] as string) as { baseRevision: number };
-    expect(secondBody.baseRevision).toBe(7);
-    expect(mocks.revision).toBe(8);
-    warnSpy.mockRestore();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
   });
 
-  it("flushOnHide 的 401 不走全局失效但保留 dirty，下次进入后台可重试", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.saveProjectRaw.mockResolvedValueOnce({ ok: false, status: 401 });
+  it("409 editor_lease_lost → expired 过期态，停用后续保存", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
+      errorResponse(409, "canvas.editor_lease_lost", { revision: 9 }),
+    );
 
-    saveManager.markDirty();
-    saveManager.flushOnHide();
-    await drainMicrotasks();
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
 
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-    expect(mocks.saveProjectRaw.mock.calls[0]![3]).toBe(true);
-    expect(mocks.revision).toBe(7);
-
-    // 仍处于 dirty：下一次 visibilitychange(hidden) 再尝试，成功后 revision 前进
-    saveManager.flushOnHide();
-    await drainMicrotasks();
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(2);
-    expect(mocks.saveProjectRaw.mock.calls[1]![3]).toBe(true);
-    expect(mocks.revision).toBe(8);
-    warnSpy.mockRestore();
-  });
-
-  it("flushOnUnload 的 401 保留 dirty 并走 keepalive，下次卸载前兜底可重试", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.saveProjectRaw.mockResolvedValueOnce({ ok: false, status: 401 });
-
-    saveManager.markDirty();
-    saveManager.flushOnUnload();
-    await drainMicrotasks();
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-    expect(mocks.saveProjectRaw.mock.calls[0]![2]).toBe(true);
-    expect(mocks.saveProjectRaw.mock.calls[0]![3]).toBe(true);
-    expect(mocks.revision).toBe(7);
-
-    // dirty 仍在：pagehide 再次触发时携带原 baseRevision 重试，成功后 revision 前进
-    saveManager.flushOnUnload();
-    await drainMicrotasks();
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(2);
-    const secondBody = JSON.parse(mocks.saveProjectRaw.mock.calls[1]![1] as string) as { baseRevision: number };
-    expect(secondBody.baseRevision).toBe(7);
-    expect(mocks.revision).toBe(8);
-    warnSpy.mockRestore();
-  });
-
-  it("flushAndWait 的 401 立即收敛，再次 flushAndWait 重试成功后 revision 前进", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.saveProjectRaw.mockResolvedValueOnce({ ok: false, status: 401 });
-
-    saveManager.markDirty();
-    await saveManager.flushAndWait();
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-    expect(mocks.revision).toBe(7);
-
-    // 第二次显式 flush 是恢复时机：清除 authBlocked 后重发同一份 dirty
-    await saveManager.flushAndWait();
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(2);
-    const secondBody = JSON.parse(mocks.saveProjectRaw.mock.calls[1]![1] as string) as { baseRevision: number };
-    expect(secondBody.baseRevision).toBe(7);
-    expect(mocks.revision).toBe(8);
-    warnSpy.mockRestore();
-  });
-
-  it("握手采纳快照后解除 401 暂停，下一次编辑保存成功", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.saveProjectRaw.mockResolvedValueOnce({ ok: false, status: 401 });
-
-    saveManager.markDirty();
-    await saveManager.flushAndWait();
-    expect(mocks.revision).toBe(7);
-
-    // 新会话握手成功：以服务端快照重建基线并解除暂停
-    saveManager.setBaselineFromCurrent("p1");
-    saveManager.markDirty();
-    await vi.advanceTimersByTimeAsync(2_000);
-
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(2);
-    expect(mocks.revision).toBe(8);
-    warnSpy.mockRestore();
-  });
-});
-
-describe("SaveManager save phase", () => {
-  it("同一租约重新握手只解除 401，不自动保存、不建立新基线", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.saveProjectRaw.mockResolvedValueOnce({ ok: false, status: 401 });
-
-    saveManager.markDirty();
-    await saveManager.flushAndWait();
-    expect(saveManager.getSavePhase()).toBe("blocked");
-
-    const calls = mocks.saveProjectRaw.mock.calls.length;
-    const listener = vi.fn();
-    const unsubscribe = saveManager.subscribeSavePhase(listener);
-
-    // 旧项目 / 迟到事件的会话有效性通知不得解除当前画布的阻塞
-    saveManager.notifySessionValid("p2");
-    expect(saveManager.getSavePhase()).toBe("blocked");
-    expect(listener).not.toHaveBeenCalled();
-
-    // 当前项目：解除阻塞并按真实相位变化通知一次
-    saveManager.notifySessionValid("p1");
-    expect(saveManager.getSavePhase()).toBe("unsaved");
-    expect(listener).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    // 不自动发请求；内容仍 dirty，等下一次编辑 / 显式 flush
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(calls);
-    expect(mocks.revision).toBe(7);
-    unsubscribe();
-    warnSpy.mockRestore();
-  });
-
-  it("无基线时重新握手不会把当前内容伪装成已保存", () => {
-    expect(saveManager.getSavePhase()).toBe("unknown");
-    saveManager.notifySessionValid("p1");
-    expect(saveManager.getSavePhase()).toBe("unknown");
-  });
-
-  it("相位随防抖派发在 unsaved → saving → saved 间迁移，整周期一次 PUT", async () => {
-    saveManager.setBaselineFromCurrent("p1");
-    expect(saveManager.getSavePhase()).toBe("saved");
-
-    saveManager.markDirty();
-    expect(saveManager.getSavePhase()).toBe("unsaved");
-    expect(mocks.saveProjectRaw).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(2_000);
-    expect(saveManager.getSavePhase()).toBe("saving");
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-
-    await drainMicrotasks();
-    expect(saveManager.getSavePhase()).toBe("saved");
-  });
-
-  it("5xx 回到 unsaved 并保持 dirty 重试，不出现 saved", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    mocks.saveProjectRaw.mockResolvedValueOnce({ ok: false, status: 500 });
-    saveManager.setBaselineFromCurrent("p1");
-
-    saveManager.markDirty();
-    vi.advanceTimersByTime(2_000);
-    await drainMicrotasks();
-
-    expect(saveManager.getSavePhase()).toBe("unsaved");
-    expect(mocks.revision).toBe(7);
-
-    // 下一次重试仍按既有防抖延迟，不紧密重试
-    vi.advanceTimersByTime(1_999);
-    await drainMicrotasks();
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-    errorSpy.mockRestore();
-  });
-
-  it("409 进入 expired 且不再派发保存", async () => {
-    mocks.saveProjectRaw.mockResolvedValueOnce({
-      ok: false,
-      status: 409,
-      json: async () => ({ error: "canvas_revision_conflict" }),
-    });
-
-    saveManager.markDirty();
-    await saveManager.flushAndWait();
     expect(saveManager.getSavePhase()).toBe("expired");
+    expect(useSessionExpiredStore.getState().expired).toBe(true);
+    expect(mocks.revision).toBe(9);
 
-    const calls = mocks.saveProjectRaw.mock.calls.length;
-    saveManager.markDirty();
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("非租约类拒绝（会话内）：不进入 expired、保留记录、停止自动提交并打开刷新提示", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
+      errorResponse(409, "canvas.project_revision_conflict", { revision: 9 }),
+    );
+
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+    expect(useSessionExpiredStore.getState().expired).toBe(false);
+    expect(useSaveRecoveryStore.getState()).toMatchObject({ open: true, mode: "refresh" });
+    expect(journal.journalRecords.get("user-1:p1")?.pending).not.toBeNull();
+
+    // 自动提交停止：新编辑与时间流逝都不会再发请求
+    useCanvasStore.setState({ nodes: [textNode("n1", "y")] });
+    saveManager.markDirtyImmediate();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(calls);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+
+    // 关闭提示不算选择：记录保留、仍不自动提交，下次进入再提示
+    saveManager.dismissSaveRecovery();
+    expect(useSaveRecoveryStore.getState().open).toBe(false);
+    expect(journal.journalRecords.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
   });
 
-  it("相同相位重复发布不通知，相位变化各通知一次", () => {
-    const listener = vi.fn();
-    const unsubscribe = saveManager.subscribeSavePhase(listener);
+  it("请求体超限（413）：告知用户、停止自动提交、清 pending 并保留本地文档；新编辑按当前文档重新 diff", async () => {
+    await adopt("p1");
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
+      errorResponse(413, "common.body_too_large"),
+    );
+    useCanvasStore.setState({ nodes: [textNode("big")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
 
-    saveManager.setBaselineFromCurrent("p1");
-    expect(listener).toHaveBeenCalledTimes(1);
+    expect(mocks.notificationError).toHaveBeenCalledTimes(1);
+    expect(useSaveRecoveryStore.getState().open).toBe(false);
+    expect(journal.journalRecords.get("user-1:p1")?.pending).toBeNull();
+    expect(saveManager.getSavePhase()).toBe("unsaved");
 
-    saveManager.setBaselineFromCurrent("p1");
-    saveManager.markDirty();
-    expect(listener).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
 
-    saveManager.markDirty();
-    expect(listener).toHaveBeenCalledTimes(2);
-
-    unsubscribe();
-    saveManager.resetForProjectSwitch();
-    expect(listener).toHaveBeenCalledTimes(2);
-  });
-
-  it("notifySessionValid 不覆盖持久化基线", () => {
-    saveManager.setBaselineFromCurrent("p1");
-    const internals = saveManager as unknown as { persistedCanvas: unknown };
-    const baseline = internals.persistedCanvas;
-    expect(baseline).not.toBeNull();
-
-    saveManager.notifySessionValid("p1");
-    expect(internals.persistedCanvas).toBe(baseline);
+    // 新编辑解除暂停并重新计算 diff
+    useCanvasStore.setState({ nodes: [textNode("small")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    expect(saveManager.getSavePhase()).toBe("saved");
   });
 });
 
-describe("SaveManager 初始 revision", () => {
-  it("项目缺项（revision 为 null）时以 baseRevision 1 提交，null 不进入请求", async () => {
-    useCanvasStore.setState({ nodes: [textNode("n1")], edges: [] });
-    mocks.revision = null;
+describe("补充回归", () => {
+  it("清除 agentModel（set_field null）后可正常收敛为 saved，不产生假差异或重试", async () => {
+    await adopt("p1", { nodes: [textNode("n1")], agentModel: "model-a" });
 
-    saveManager.markDirty();
-    await saveManager.flushAndWait();
+    useCanvasStore.setState({ agentModel: null });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
 
-    expect(mocks.saveProjectRaw).toHaveBeenCalledTimes(1);
-    const body = JSON.parse(mocks.saveProjectRaw.mock.calls[0]![1] as string) as {
-      baseRevision: number;
-    };
-    expect(body.baseRevision).toBe(1);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    const body = lastBody() as { operations: unknown[] };
+    expect(body.operations).toEqual([{ type: "set_field", field: "agentModel", value: null }]);
+    expect(saveManager.getSavePhase()).toBe("saved");
+    expect(journal.journalRecords.size).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("可重试失败退避序列 2/4/8/16/30/30s（±20% 抖动），online 立即重试并重置退避", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockRejectedValue(new TypeError("network"));
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      useCanvasStore.setState({ nodes: [textNode("n1", "retry")] });
+      saveManager.markDirtyImmediate();
+      await vi.advanceTimersByTimeAsync(100);
+      await flush();
+      expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+
+      const delays = [2000, 4000, 8000, 16000, 30000, 30000];
+      for (let i = 0; i < delays.length; i += 1) {
+        const delay = delays[i]!;
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        await flush();
+        expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(i + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        await flush();
+        expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(i + 2);
+      }
+
+      // online 事件重置退避并立即重试
+      mocks.saveProjectOperationsRaw.mockResolvedValueOnce(okResponse(8));
+      window.dispatchEvent(new Event("online"));
+      await flush();
+      expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(8);
+      expect(saveManager.getSavePhase()).toBe("saved");
+      expect(journal.journalRecords.size).toBe(0);
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 });

@@ -62,6 +62,55 @@ function parseEdges(value: unknown): AnyEdge[] | null {
   return edges;
 }
 
+/** 解析并校验后的画布文档（握手快照与本地保存记录共用的文档结构）。 */
+export interface ParsedCanvasDocument {
+  nodes: AnyNode[];
+  edges: AnyEdge[];
+  viewport: ViewportState;
+  minimapVisible: boolean;
+  snapEnabled: boolean;
+  agentModel?: string;
+}
+
+/**
+ * 校验并映射画布文档（画布内容的信任边界：服务端 canvasData 与本地保存记录的 document
+ * 都是未验证 JSON）。节点/边最小结构或视口数值非法返回 null。
+ */
+export function parseCanvasDocument(value: unknown): ParsedCanvasDocument | null {
+  if (!isRecord(value)) return null;
+  const nodes = parseNodes(value.nodes);
+  const edges = parseEdges(value.edges);
+  if (nodes === null || edges === null) return null;
+
+  let viewport: ViewportState = DEFAULT_VIEWPORT;
+  if (value.viewport !== undefined) {
+    const raw = value.viewport;
+    if (!isRecord(raw)) return null;
+    const { x, y, zoom } = raw;
+    if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(zoom) || zoom <= 0) return null;
+    viewport = { x, y, zoom };
+  }
+
+  let minimapVisible = true;
+  if (value.minimapVisible !== undefined) {
+    if (typeof value.minimapVisible !== "boolean") return null;
+    minimapVisible = value.minimapVisible;
+  }
+  let snapEnabled = DEFAULT_SNAP_ENABLED;
+  if (value.snapEnabled !== undefined) {
+    if (typeof value.snapEnabled !== "boolean") return null;
+    snapEnabled = value.snapEnabled;
+  }
+  // 保存文档允许用 null 清除 agentModel（见 canvas.save-operations-sync 规则 4）
+  let agentModel: string | undefined;
+  if (value.agentModel !== undefined && value.agentModel !== null) {
+    if (typeof value.agentModel !== "string") return null;
+    agentModel = value.agentModel;
+  }
+
+  return { nodes, edges, viewport, minimapVisible, snapEnabled, agentModel };
+}
+
 /**
  * 校验并映射握手项目快照。非法载荷返回 null（调用方按协议错误处理）。
  * `revision` 缺省折算为 1；类型或取值错误视为非法，避免把脏值写进 revision 账本。
@@ -81,51 +130,22 @@ export function parseCanvasProject(payload: unknown): CanvasProject | null {
   if (coverKey !== undefined && coverKey !== null && typeof coverKey !== "string") return null;
   const canvasData = payload.canvasData;
   if (canvasData !== undefined && !isRecord(canvasData)) return null;
-  const data = canvasData ?? {};
-
-  const nodes = parseNodes(data.nodes);
-  const edges = parseEdges(data.edges);
-  if (nodes === null || edges === null) return null;
-
-  let viewport: ViewportState = DEFAULT_VIEWPORT;
-  if (data.viewport !== undefined) {
-    const raw = data.viewport;
-    if (!isRecord(raw)) return null;
-    const { x, y, zoom } = raw;
-    if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(zoom) || zoom <= 0) return null;
-    viewport = { x, y, zoom };
-  }
-
-  let minimapVisible = true;
-  if (data.minimapVisible !== undefined) {
-    if (typeof data.minimapVisible !== "boolean") return null;
-    minimapVisible = data.minimapVisible;
-  }
-  let snapEnabled = DEFAULT_SNAP_ENABLED;
-  if (data.snapEnabled !== undefined) {
-    if (typeof data.snapEnabled !== "boolean") return null;
-    snapEnabled = data.snapEnabled;
-  }
-  // 增量保存允许用 null 清除 agentModel（见服务端 applyCanvasDelta）
-  let agentModel: string | undefined;
-  if (data.agentModel !== undefined && data.agentModel !== null) {
-    if (typeof data.agentModel !== "string") return null;
-    agentModel = data.agentModel;
-  }
+  const doc = parseCanvasDocument(canvasData ?? {});
+  if (doc === null) return null;
 
   return {
     id: payload.id,
     name: payload.name,
     revision,
     updatedAt: toTimestamp(payload.updatedAt, Date.now()),
-    thumbnail: coverKey ?? firstImageSrc(nodes),
+    thumbnail: coverKey ?? firstImageSrc(doc.nodes),
     coverKey: coverKey ?? undefined,
-    nodeCount: nodes.length,
-    viewport,
-    minimapVisible,
-    snapEnabled,
-    agentModel,
-    nodes,
-    edges,
+    nodeCount: doc.nodes.length,
+    viewport: doc.viewport,
+    minimapVisible: doc.minimapVisible,
+    snapEnabled: doc.snapEnabled,
+    agentModel: doc.agentModel,
+    nodes: doc.nodes,
+    edges: doc.edges,
   };
 }

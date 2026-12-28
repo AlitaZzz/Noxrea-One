@@ -1,31 +1,22 @@
 // @vitest-environment jsdom
-
+/**
+ * 生命周期监听注册时机：基线建立时注册并采样 navigator.onLine；
+ * 注册前的事件不得影响状态。
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  saveProjectRaw: vi.fn(),
-  saveProjectDeltaRaw: vi.fn(),
+  saveProjectOperationsRaw: vi.fn(),
 }));
 
 vi.mock("@/features/canvas/persistence/project-transport", () => ({
-  saveProjectRaw: (...args: unknown[]) => mocks.saveProjectRaw(...args),
-  saveProjectDeltaRaw: (...args: unknown[]) => mocks.saveProjectDeltaRaw(...args),
+  saveProjectOperationsRaw: (...args: unknown[]) => mocks.saveProjectOperationsRaw(...args),
 }));
-
+vi.mock("@/features/canvas/persistence/save-journal", async () => await import("./journal-mock"));
 vi.mock("@/entities/project", () => ({
   getProjectRevision: () => 1,
   updateProjectRevision: vi.fn(),
   runProjectWrite: <T,>(fn: () => Promise<T>) => fn(),
-}));
-
-vi.mock("@/features/canvas/session/session-expired-store", () => ({
-  useSessionExpiredStore: {
-    getState: () => ({ markExpired: vi.fn(), resetExpired: vi.fn() }),
-  },
-}));
-
-vi.mock("@/lib/api/error-message", () => ({
-  parseErrorBody: () => null,
 }));
 
 interface SaveManagerInternals {
@@ -57,6 +48,10 @@ function restoreProject(): void {
   });
 }
 
+async function flush(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+}
+
 beforeEach(async () => {
   vi.clearAllMocks();
   vi.resetModules();
@@ -70,14 +65,14 @@ afterEach(() => {
 });
 
 describe("SaveManager lifecycle registration", () => {
-  it("registers when the baseline is established and samples navigator.onLine", () => {
+  it("registers when the baseline is established and samples navigator.onLine", async () => {
     setOnline(true);
     restoreProject();
 
     const internals = app.saveManager as unknown as SaveManagerInternals;
     expect(internals.registered).toBe(false);
 
-    // 注册前的事件不得影响状态；owner 已存在但基线未建立 → unknown
+    // 注册前的事件不得影响状态；owner 已存在但基线未建立（且本地记录未检查）→ unknown
     window.dispatchEvent(new Event("offline"));
     expect(internals.offline).toBe(false);
     expect(app.saveManager.getSavePhase()).toBe("unknown");
@@ -88,12 +83,13 @@ describe("SaveManager lifecycle registration", () => {
     expect(internals.registered).toBe(true);
     expect(internals.offline).toBe(true);
     expect(app.saveManager.getSavePhase()).toBe("offline");
+    await flush();
 
     setOnline(true);
     window.dispatchEvent(new Event("online"));
+    await flush();
     expect(app.saveManager.getSavePhase()).toBe("saved");
-    expect(mocks.saveProjectRaw).not.toHaveBeenCalled();
-    expect(mocks.saveProjectDeltaRaw).not.toHaveBeenCalled();
+    expect(mocks.saveProjectOperationsRaw).not.toHaveBeenCalled();
   });
 
   it("registers on the first setDirty before the baseline exists", () => {

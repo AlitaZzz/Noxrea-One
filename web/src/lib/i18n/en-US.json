@@ -157,6 +157,18 @@
       "saving": "Saving",
       "unsaved": "Unsaved",
       "saved": "Saved"
+    },
+    "saveRecovery": {
+      "title": "Unsaved local changes found",
+      "description": "Local changes for this canvas could not be synced automatically because the server version has moved on. You can restore your local changes or discard them and keep the server version.",
+      "restore": "Restore local changes",
+      "discard": "Discard local changes",
+      "restoring": "Restoring…",
+      "discarding": "Discarding…",
+      "refreshTitle": "Canvas save conflict",
+      "refreshDescription": "Pending changes on this page cannot be submitted to the server. Refresh the page; after re-entering the canvas, local changes will be restored or prompted for recovery.",
+      "refresh": "Refresh page",
+      "tooLarge": "This canvas change is too large to save. Undo some changes and try again."
     }
   },
   "node": {
@@ -1053,7 +1065,12 @@
       "invalid_project_id": "Invalid project ID",
       "project_not_found": "Project not found",
       "node_not_found": "The canvas node does not exist or is not accessible",
-      "project_revision_conflict": "The canvas was updated elsewhere. Refresh and try again."
+      "editor_lease_lost": "Canvas editing was taken over by another page. Refresh to continue.",
+      "project_revision_conflict": "The canvas was updated elsewhere. Refresh and try again.",
+      "mutation_id_reused": "A canvas save request reused the same mutation id with different content.",
+      "object_missing": "A canvas node or connection no longer exists.",
+      "object_conflict": "A canvas node or connection already exists.",
+      "invalid_operation": "The canvas save content is invalid."
     },
     "assets": {
       "invalid_folder_id": "Invalid folder ID",

@@ -20,6 +20,7 @@ import type { Edge } from "@xyflow/react";
 import { beforeEach,describe, expect, it, vi } from "vitest";
 
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
+import { replaceDocumentFromLocalRecord } from "@/features/canvas/stores/canvas-document-store";
 import {
   beginSessionHistoryBatch,
   endSessionHistoryBatch,
@@ -573,6 +574,21 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
     const s = useCanvasStore.getState();
     expect(s.timelineNodeId).toBe("tl");
     expect(s.croppingNodeId).toBe("n1");
+  });
+
+  it("replaceDocumentFromLocalRecord 替换整份文档时清空节点编辑态宿主", () => {
+    useCanvasStore.getState().restoreFromProject("owner-a", { nodes: [] });
+    useCanvasStore.setState({
+      timelineNodeId: "tl",
+      croppingNodeId: "n1",
+      timelineSyncState: { status: "synced", nodeId: "tl" },
+    });
+
+    expect(replaceDocumentFromLocalRecord("owner-a", { nodes: [] })).toBe(true);
+
+    const s = useCanvasStore.getState();
+    for (const key of NODE_UI_STATE_KEYS) expect(s[key]).toBeNull();
+    expect(s.timelineSyncState).toEqual({ status: "unknown", nodeId: null });
   });
 
   it("运行时写入口拒绝重复节点 ID，避免把非法状态交给 React Flow", () => {

@@ -17,6 +17,7 @@ import {
 
 import CanvasInputGateContext from "./CanvasInputGateContext";
 import { CanvasPortsContext } from "./CanvasPortsContext";
+import CanvasSaveRecoveryDialog from "./CanvasSaveRecoveryDialog";
 import CanvasShellContext, { type CanvasShell } from "./CanvasShellContext";
 import CanvasSurface from "./CanvasSurface";
 import type { CanvasRootProps } from "./contracts";
@@ -108,6 +109,7 @@ export default function CanvasRoot({
             assetBrowser={assetBrowserNode}
           />
           <CanvasAgentRuntimeBridge />
+          <CanvasSaveRecoveryDialog />
           <CanvasAgentDrawer
             open={agentOpen}
             onClose={closeAgent}

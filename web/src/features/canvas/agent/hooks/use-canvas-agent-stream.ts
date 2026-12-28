@@ -42,7 +42,7 @@ import type {
 } from "@/features/canvas/agent/types";
 import { drainUserActions } from "@/features/canvas/agent/user-action-tracker";
 import { applyConfirmSelections, collectConfirmTargetNodeIds, expandGroupDeletionIds } from "@/features/canvas/agent/utils/confirm-selection";
-import { takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { markDirtyImmediate, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { resolveResponseError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
@@ -388,7 +388,13 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
           const autoCalls = displayCalls.filter((c) => !CONFIRM_REQUIRED_TOOLS.has(c.name));
           const confirmCalls = displayCalls.filter((c) => CONFIRM_REQUIRED_TOOLS.has(c.name));
           const results = autoCalls.map(executeCanvasToolCall);
-          if (results.some((r) => r.mutated)) turn.mutated = true;
+          if (results.some((r) => r.mutated)) {
+            // 规则 2.7：工具轮次只要有画布变更（mutated）即触发一次保存意图，覆盖只写 store
+            // 不发意图的路径（如 connect_nodes 仅 setEdges）。执行后立即触发，不等后续确认
+            // 弹窗或流式续轮——等待期间停止 / 异常导致回合中断也不丢失保存意图。
+            turn.mutated = true;
+            markDirtyImmediate();
+          }
           if (confirmCalls.length > 0) {
             const decision = await requestConfirmation(confirmCalls);
             // 等待确认期间被 新对话/停止/切换 会话失效则不再续轮：
@@ -409,7 +415,10 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
               for (const id of dropped) {
                 results.push({ toolCallId: id, content: "用户取消了此操作的全部勾选项，未执行。", mutated: false, skipped: true });
               }
-              if (confirmedResults.some((r) => r.mutated)) turn.mutated = true;
+              if (confirmedResults.some((r) => r.mutated)) {
+                turn.mutated = true;
+                markDirtyImmediate();
+              }
               appendMessage({
                 id: crypto.randomUUID(),
                 role: "system",

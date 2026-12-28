@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  diffCanvasDocuments,
+  normalizeCanvasDocument,
+  splitCanvasOperations,
+} from "@/features/canvas/persistence/canvas-operations";
+import type { AnyEdge, AnyNode, CanvasData } from "@/features/canvas/types";
+
+function doc(nodes: unknown[] = [], edges: unknown[] = [], extra: Partial<CanvasData> = {}): CanvasData {
+  return {
+    nodes: nodes as AnyNode[],
+    edges: edges as AnyEdge[],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    minimapVisible: true,
+    snapEnabled: false,
+    ...extra,
+  };
+}
+
+describe("diffCanvasDocuments", () => {
+  it("无差异返回空数组（对象键序无关）", () => {
+    const before = doc([{ id: "n1", type: "text-node", position: { x: 1, y: 2 }, data: { label: "a", b: 1 } }]);
+    const after = normalizeCanvasDocument({
+      ...before,
+      nodes: [{ id: "n1", type: "text-node", data: { b: 1, label: "a" }, position: { y: 2, x: 1 } }] as unknown as AnyNode[],
+    });
+    expect(diffCanvasDocuments(before, after)).toEqual([]);
+  });
+
+  it("节点新增 / 叶子字段修改 / 删除，顺序为新增修改→删除→顶层字段", () => {
+    const before = doc(
+      [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { src: "a", genSettings: { prompt: "p", ratio: "1:1" } } }],
+      [{ id: "e1", source: "n1", target: "n2" }, { id: "e-old", source: "n1", target: "n2" }],
+    );
+    const after = doc(
+      [
+        {
+          id: "n1",
+          type: "image-node",
+          position: { x: 10, y: 0 },
+          data: { src: "b", genSettings: { prompt: "p2" } },
+        },
+        { id: "n2", type: "text-node", position: { x: 0, y: 0 }, data: { label: "new" } },
+      ],
+      [],
+      { minimapVisible: false },
+    );
+
+    const ops = diffCanvasDocuments(before, after);
+    expect(ops).toEqual([
+      {
+        type: "patch_node",
+        id: "n1",
+        set: [
+          { path: ["data", "genSettings", "prompt"], value: "p2" },
+          { path: ["data", "src"], value: "b" },
+          { path: ["position", "x"], value: 10 },
+        ],
+        unset: [["data", "genSettings", "ratio"]],
+      },
+      { type: "create_node", node: { id: "n2", type: "text-node", position: { x: 0, y: 0 }, data: { label: "new" } } },
+      { type: "remove_edge", id: "e1" },
+      { type: "remove_edge", id: "e-old" },
+      { type: "set_field", field: "minimapVisible", value: false },
+    ]);
+  });
+
+  it("数组按叶子整值替换（不进入数组内部）；对象新增整值 set", () => {
+    const before = doc([{ id: "n1", type: "timeline-node", data: { clips: [{ id: "a" }], nested: { x: 1 } } }]);
+    const after = doc([{ id: "n1", type: "timeline-node", data: { clips: [{ id: "a" }, { id: "b" }], nested: { x: 1, y: 2 } } }]);
+    expect(diffCanvasDocuments(before, after)).toEqual([
+      {
+        type: "patch_node",
+        id: "n1",
+        set: [
+          { path: ["data", "clips"], value: [{ id: "a" }, { id: "b" }] },
+          { path: ["data", "nested", "y"], value: 2 },
+        ],
+      },
+    ]);
+  });
+
+  it("边新增 / 替换 / 删除", () => {
+    const before = doc(
+      [{ id: "n1" }, { id: "n2" }, { id: "n3" }],
+      [{ id: "e1", source: "n1", target: "n2" }, { id: "e2", source: "n1", target: "n2" }],
+    );
+    const after = doc(
+      [{ id: "n1" }, { id: "n2" }, { id: "n3" }],
+      [
+        { id: "e1", source: "n1", target: "n3" },
+        { id: "e3", source: "n2", target: "n3" },
+      ],
+    );
+    expect(diffCanvasDocuments(before, after)).toEqual([
+      { type: "replace_edge", id: "e1", edge: { id: "e1", source: "n1", target: "n3" } },
+      { type: "create_edge", edge: { id: "e3", source: "n2", target: "n3" } },
+      { type: "remove_edge", id: "e2" },
+    ]);
+  });
+
+  it("顶层字段：viewport / snapEnabled / agentModel（缺失按 null 比较）", () => {
+    const before = doc([], [], { agentModel: "m1" });
+    const after = normalizeCanvasDocument({
+      ...doc([], [], { viewport: { x: 5, y: 6, zoom: 2 }, snapEnabled: true }),
+    });
+    expect(diffCanvasDocuments(before, after)).toEqual([
+      { type: "set_field", field: "viewport", value: { x: 5, y: 6, zoom: 2 } },
+      { type: "set_field", field: "snapEnabled", value: true },
+      { type: "set_field", field: "agentModel", value: null },
+    ]);
+  });
+
+  it("undefined 与缺失键等价：规范化后不产生差异", () => {
+    const before = normalizeCanvasDocument(doc([{ id: "n1", data: {} }]));
+    const after = normalizeCanvasDocument({ ...doc([{ id: "n1", data: { maybe: undefined } }]) });
+    expect(diffCanvasDocuments(before, after)).toEqual([]);
+  });
+});
+
+describe("splitCanvasOperations", () => {
+  const ops = Array.from({ length: 501 }, (_, index) => ({ type: "create_node" as const, node: { id: `n${index}` } }));
+
+  it("超过 500 条按原顺序分批", () => {
+    const batches = splitCanvasOperations(ops);
+    expect(batches).toHaveLength(2);
+    expect(batches[0]).toHaveLength(500);
+    expect(batches[1]).toEqual([ops[500]]);
+  });
+
+  it("按字节预算分批；单条超限仍单独成批", () => {
+    const large = [
+      { type: "create_node" as const, node: { id: "a", data: { blob: "x".repeat(120) } } },
+      { type: "create_node" as const, node: { id: "b", data: { blob: "y".repeat(120) } } },
+      { type: "create_node" as const, node: { id: "c", data: { blob: "z".repeat(400) } } },
+    ];
+    const batches = splitCanvasOperations(large, 500, 300);
+    expect(batches.map((batch) => batch.length)).toEqual([1, 1, 1]);
+    expect(batches.flat()).toEqual(large);
+  });
+});

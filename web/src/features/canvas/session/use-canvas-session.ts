@@ -27,6 +27,7 @@ import {
 } from "@/lib/sse";
 
 import { clearCanvasLease } from "../persistence/canvas-lease";
+import { saveManager } from "../persistence/save-manager";
 import { handleCanvasHandshake, handleEvictEvent } from "./session-events";
 
 /**
@@ -70,8 +71,8 @@ export function useCanvasSession(projectId: string): CanvasSessionStatus {
     // 本项目）：离开期间服务端令牌可能已被轮换（他人 fresh join / 空置宽限后
     // 房间重建），本地内存的画布内容不再对应权威快照——旧凭证绝不允许「无缝
     // 续接」，重进必然经握手采纳（restore 服务端快照）。放在 effect 开始而非
-    // unmount cleanup：离开后项目列表页的 flushAndWait、pagehide 的 keepalive
-    // 兜底都发生在租约仍有效时（清得太早会让离开路径的兜底保存拿不到租约），
+    // unmount cleanup：离开后项目列表页的 flushAndWait、pagehide 的本地记录
+    // flush 都发生在租约仍有效时（清得太早会让离开路径的保存拿不到租约），
     // 而「再次进入」时这些保存早已收尾，时序安全。同一会话内的断线重连不重建
     // effect，租约保留——这正是「活跃会话重连」与「新会话开始」的分界线。
     clearCanvasLease(projectId);
@@ -82,6 +83,8 @@ export function useCanvasSession(projectId: string): CanvasSessionStatus {
     // 本连接生命周期内是否已采纳握手：区分「首帧即被拒」（协议错误）与
     // 「会话建立后被拒」（令牌易主，过期弹窗接管）
     let sessionReady = false;
+    // 会话已进入终态（missing / error / 过期 / 401）：本地记录检查的迟到完成不得再把状态改为 ready
+    let terminal = false;
 
     const connect = () => {
       if (disposed) return;
@@ -110,13 +113,16 @@ export function useCanvasSession(projectId: string): CanvasSessionStatus {
           // 页面卸载即断开，本流不再安排重连
           if (res.status === 401) {
             stopReconnect = true;
+            terminal = true;
             await res.body?.cancel().catch(() => {});
             return;
           }
 
-          // 404：项目不存在 / 不属于当前用户，终态
+          // 404：项目不存在 / 不属于当前用户，终态；清除该项目的本地保存记录（规则 7.5）
           if (res.status === 404) {
             stopReconnect = true;
+            terminal = true;
+            saveManager.clearJournalForMissingProject(projectId);
             setStatus("missing");
             await res.body?.cancel().catch(() => {});
             return;
@@ -127,6 +133,7 @@ export function useCanvasSession(projectId: string): CanvasSessionStatus {
           if (!res.ok || !res.body) {
             // 非 ok 响应（5xx 等）：会话无法建立，终态交由页面回退项目列表
             stopReconnect = true;
+            terminal = true;
             setStatus("error");
             await res.body?.cancel().catch(() => {});
             return;
@@ -136,20 +143,32 @@ export function useCanvasSession(projectId: string): CanvasSessionStatus {
             res.body,
             (event, data) => {
               if (event === "evict") {
+                // 编辑权已被接管：终态，不再重连；本地记录检查的迟到完成也不得把状态改为 ready
+                stopReconnect = true;
+                terminal = true;
                 handleEvictEvent(projectId, data);
+                connection?.abort();
                 return;
               }
               if (event === "handshake") {
                 const outcome = handleCanvasHandshake(projectId, data);
                 if (outcome === "adopted") {
                   sessionReady = true;
-                  setStatus("ready");
+                  // 加载门等待本地保存记录检查完成（恢复本地文档 / 进入恢复提示），
+                  // 避免先露出服务端快照再被本地文档替换，也避免检查窗口内的编辑被覆盖
+                  void saveManager.waitForHydration(projectId).then(() => {
+                    if (!disposed && !terminal) setStatus("ready");
+                  });
                 } else if (outcome === "expired") {
                   // 已知编辑权失效：不再重连（重连也不会被接受），过期弹窗接管
                   stopReconnect = true;
+                  terminal = true;
+                  connection?.abort();
                 } else if (!sessionReady) {
                   // 首帧即被拒（载荷异常）：会话无法建立，终态
                   stopReconnect = true;
+                  terminal = true;
+                  connection?.abort();
                   setStatus("error");
                 }
                 // 会话建立后的协议错误帧：忽略（理论不可达）
