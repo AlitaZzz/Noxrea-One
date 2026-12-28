@@ -139,21 +139,19 @@
 
    | type | 字段 | 语义 |
    | --- | --- | --- |
-   | `create_node` | `node` | 追加到 `nodes` 末尾；`node` 必须为 JSON 对象且 `id` 为非空字符串，当前节点集合中不存在同 id |
+   | `create_node` | `node` | 追加到 `nodes` 末尾；`node` 必须为 JSON 对象且 `id` 为非空字符串，当前节点集合中不存在同 id；最终文档须满足规则 4.3 文档最小结构 |
    | `patch_node` | `id`、`set?`、`unset?`（至少一个非空） | 节点必须存在；`set` 为 `[{ path: string[], value }]` 列表，沿 `path` 下钻，中间层缺失时逐级创建普通对象，末段赋值为 `value`（可为 `null`，按 JSON 原样保存）；`unset` 为 `string[][]` 列表，删除末段键（路径不存在视为无操作）；`path` 不得为空数组或含非字符串/空字符串段；中间层不是普通对象时按 422 `canvas.invalid_operation` 拒绝（不得穿过数组）；末段的旧值可为任意 JSON 值（set 直接覆盖，unset 删除）；`set` 与 `unset` 不能同时为空（`canvas.invalid_operation`） |
    | `remove_node` | `id` | 节点必须存在；不自动删除关联边；应用后不得存在以该节点为端点的边 |
-   | `create_edge` | `edge` | 追加到 `edges` 末尾；`edge` 必须为 JSON 对象且 `id` 为非空字符串、当前边集合中不存在同 id；端点校验见规则 4.3 |
+   | `create_edge` | `edge` | 追加到 `edges` 末尾；`edge` 必须为 JSON 对象且 `id`、`source`、`target` 为非空字符串、当前边集合中不存在同 id；最终文档须满足规则 4.3 文档最小结构，端点校验见规则 4.3 |
    | `replace_edge` | `id`、`edge` | 边必须存在；`edge.id` 必须等于 `id`；整对象原位替换 |
    | `remove_edge` | `id` | 边必须存在；从 `edges` 移除 |
    | `set_field` | `field`、`value` | `field` 仅限 `viewport`（`{x,y,zoom}` 均为有限数且 `zoom > 0`）、`minimapVisible`（boolean）、`snapEnabled`（boolean）、`agentModel`（string 或 `null` 清空）；其他字段 422 |
 
    `create_node` / `create_edge` 追加到数组末尾；`patch_node` 与 `replace_edge` 原位修改；`remove_*` 原位删除；数组顺序是文档的一部分。
 2. 一批 operations 在同一数据库事务内按数组顺序应用到当前 `canvasData`（缺失的 `nodes` / `edges` 视为空数组；白名单以外的存量顶层字段原样保留，不校验、不修改）。任何一条失败（对象缺失 `canvas.object_missing`、对象已存在 `canvas.object_conflict`、非法操作/字段值/路径 `canvas.invalid_operation`）整批回滚：不写内容、不递增 revision、不写回执、不更新账本。
-3. 应用后的校验只约束本批操作引入或改变的约束（不对存量未触碰内容做全量重校验，避免历史脏数据阻断保存）：
-   - `create_node` / `create_edge` 的对象形状与 id 规则（规则 4.1）；`create_edge` 的 `source`、`target` 必须存在于应用后的节点 id 集合；
-   - `remove_node` / `replace_edge` / `remove_edge` 的目标存在性；`replace_edge` 的 id 一致性；
-   - `remove_node` 后不得存在引用该节点的残留边（本批未一并移除则整批拒绝）；
-   - `set_field` 的值与字段白名单（规则 4.1）。
+3. 应用后的校验：
+   - 最终文档必须通过 `@leosa/shared/canvas-document` 的 `isValidCanvasDocument`（客户端握手 / 本地记录解析与服务端写入共用同一信任边界）：节点 `id` / `type` 非空字符串、`position.x` / `position.y` 有限数、`data` 为对象、`parentId` 为字符串或缺省、节点 id 唯一；边 `id` / `source` / `target` 非空字符串且 id 唯一；`viewport` 为有限 `x` / `y` 且 `zoom > 0`；`minimapVisible` / `snapEnabled` 为布尔；`agentModel` 为字符串、`null` 或缺省。不满足（含 `create_node` 初始形状非法、`patch_node` 把节点字段改为非法形状）按 422 `canvas.invalid_operation` 拒绝整批，保证写入的任何文档都能被前端加载。
+   - 批内对象约束（只约束本批引入或改变的约束，不对存量悬空边等语义做全量重校验）：`create_edge` 的 `source`、`target` 必须存在于应用后的节点 id 集合；`remove_node` / `replace_edge` / `remove_edge` 的目标存在性；`replace_edge` 的 id 一致性；`remove_node` 后不得存在引用该节点的残留边（本批未一并移除则整批拒绝）；`set_field` 的值与字段白名单（规则 4.1）。
 4. 校验通过后在同一事务内：写 `canvasData`、`revision + 1`、派生摘要列（`deriveCanvasSummary`，`nodeCount` / `thumbnailSrc`）、按现有 `extractHashCountsFromCanvas` / `hashCountsEqual` 比较新旧文件引用计数并调用 `replaceSourceFileRefsTx` 更新账本（字段清单与语义按 [canvas-file-ref-ledger-coverage.md](canvas-file-ref-ledger-coverage.md) 规则 1–5，不在此复制）、写入回执（规则 5）。
 
 ### 5. `mutationId` 幂等回执
@@ -186,7 +184,8 @@
    - `canvas.project_revision_conflict` / `canvas.object_missing` / `canvas.object_conflict` / `canvas.mutation_id_reused` / `canvas.invalid_operation` → **不进入 `expired`**；保留本地记录与本地文档，停止该页后续自动提交，按规则 7.4 处理。
    - `common.body_too_large`（413 语义的请求体超限）→ 无法通过重试解决，停止自动提交、保留本地记录（清掉 `pending`、保留本地文档）并告知用户（不进入恢复循环弹窗）；新的编辑解除暂停并按当前文档重新 diff。
   - 请求发出前的门控：批次在写前落盘本地记录之后、真正发出前再次校验「仍属当前会话代际、未过期、未离线、未被 401 暂停、仍持有派发时的同一租约令牌」；不满足时不发请求，保留待同步批次，由会话仍存活时按退避重排或由 `online` / 新编辑 / 握手解除阻塞后继续。
-   - 其余未列出的 4xx 明确拒绝 → 同样不自动重试（规则 9.2），按非租约类拒绝进入规则 7.4 的恢复流程。
+  - 408 / 429 → 不进入恢复提示；保留批次按规则 9.1 退避重试（429 优先遵守 `Retry-After`，上限 30s）。
+  - 除 408 / 429 外其余未列出的 4xx 明确拒绝 → 同样不自动重试（规则 9.2），按非租约类拒绝进入规则 7.4 的恢复流程。
    - 401 → 既有 `blocked`（保留本地记录，清除阻塞后不自动派发；由下一次编辑 / `flushOnHide` / `flushAndWait` 重放同一待同步批次）。
    - 5xx / 网络错误 / 超时 → 保留记录，按规则 9 退避重试。
 
@@ -220,7 +219,7 @@
      - **恢复本地修改**：以本次握手快照为基线，把本地 `document` 与该基线重新 diff 生成新的批次（全新 `mutationId`，`baseRevision = 握手 revision`），先用新批次替换 `pending` 落盘（write-ahead）再提交，成功后回到正常流程。再次被拒时重新显示同一 `restore` 提示（不降级为刷新提示），不自动循环。
      - **放弃本地修改**：删除本地记录，以服务端快照替换当前画布文档（撤销历史清空、节点编辑态宿主清空），回到正常保存。
    - 会话内正常提交收到非租约类拒绝：保留记录与本地文档，停止自动提交，提示刷新页面；刷新后由规则 7.3 / 7.4 处理（不自动丢记录）。
-   - 恢复提示可关闭但不算作出选择：本地记录与本地文档保留、不自动提交、本地记录冻结（规则 7.2），下次进入该画布时再次按规则 7.3 处理并提示。
+   - 恢复提示可关闭但不算作出选择：本地记录与本地文档保留、不自动提交、本地记录冻结（规则 7.2），下次进入该画布时再次按规则 7.3 处理并提示。关闭后保存状态指示器显示「处理未保存修改」入口，可重新打开同一恢复提示（不改变冻结记录与不自动提交语义）。
 5. 握手终态为项目不存在 / 无权访问（404 `missing`）时：清除该项目本地记录。若当前画布正是该项目，同时立即结束本页保存会话（清定时器、递增代际、清空派发状态），使已排队的节流 / 卸载本地记录写入全部失效，避免删除之后又写回该项目的记录；删除写入在队列中位于已排队写入之后。删除项目由现有流程完成，服务端同事务删除回执（规则 5.5）。
 6. 账号退出 / 切换：不读写、不重放、不删除其他账号的记录（只按当前账号 scope 读写）。
 7. 同一浏览器同账号多标签页：只有持有租约的页面写本地记录；新的页面握手抢占后读取同一本地记录并重放旧页未确认的批次（视为同账号顺序接管，不是并发编辑）；被抢占的旧页进入 `expired` 并停止写入。
@@ -240,8 +239,8 @@
 
 ### 9. 重试与退避
 
-1. 可重试失败（网络错误、超时、5xx）：保持当前批次（同一 `mutationId`、同一请求体）在本地记录中，按指数退避重试：2s、4s、8s、16s、30s 上限（带抖动）；成功、`online` 事件、显式 flush、新会话开始时重置退避。单次保存请求 30s 超时中止（`AbortController`），超时按可重试失败处理；项目切换 / 过期时中止在途请求（服务端可能已提交，重放由同 `mutationId` 回执保证幂等）。共用写通道的项目元数据写请求同样必须有界超时，避免挂起请求阻塞画布保存（见 [web-module-contracts.md](../web/web-module-contracts.md) 规则 1「项目写互斥与项目 API 拆分」）。取代现行固定 2s 无限重试。
-2. 服务端明确拒绝（4xx，含各 409 原因与 422）不自动重试，按规则 6.2 分流。
+1. 可重试失败（网络错误、超时、408、429、5xx）：保持当前批次（同一 `mutationId`、同一请求体）在本地记录中，按指数退避重试：2s、4s、8s、16s、30s 上限（带抖动）；成功、`online` 事件、显式 flush、新会话开始时重置退避。408 按普通退避重试；429 若携带有效 `Retry-After`（秒数或 HTTP 日期）则等待至少该值（上限 30s），否则按普通退避。单次保存请求 30s 超时中止（`AbortController`），超时按可重试失败处理；项目切换 / 过期时中止在途请求（服务端可能已提交，重放由同 `mutationId` 回执保证幂等）。共用写通道的项目元数据写请求同样必须有界超时，避免挂起请求阻塞画布保存（见 [web-module-contracts.md](../web/web-module-contracts.md) 规则 1「项目写互斥与项目 API 拆分」）。取代现行固定 2s 无限重试。
+2. 服务端明确拒绝（除 408 / 429 外的其他 4xx，含各 409 原因与 422）不自动重试，按规则 6.2 分流。
 3. 新编辑不修改正在重试或已入 `pending` 的批次内容；该批确认后新差异进入下一轮 diff。
 4. `online` 事件立即触发待同步批次的发送（提前结束退避等待）。
 
@@ -304,6 +303,7 @@
 | 请求在途时刷新 / 关闭标签页 / 崩溃 | `pagehide` / `visibilitychange(hidden)` 尝试 flush 本地记录；记录已落盘则下次进入重放同一批次。边界：崩溃发生在本地记录节流窗口（≤500ms）内时，窗口内的最后编辑可能未落盘（已知边界，与参考实现同量级） |
 | 保存响应丢失后重试 / 刷新 | 同 `mutationId` 重放命中回执，返回首次结果，不重复应用、revision 不变 |
 | 5xx / 断网 / 超时 | 保留记录，按 2/4/8/16/30s±抖动退避重试同一批次；`online` 立即重试；相位 `unsaved` / `offline` |
+| 408 / 429 | 保留记录按退避重试同一批次；429 遵守 `Retry-After`（上限 30s）；不进入恢复提示 / 过期 |
 | 401 | `blocked`；本地记录保留；重新登录或同租约握手清除阻塞后不自动派发，由下一次编辑 / `flushOnHide` / `flushAndWait` 重放同一待同步批次 |
 | 409 `canvas.editor_lease_lost` / SSE `evict` | `expired` 过期弹窗（唯一出口刷新）；本地记录保留，刷新后进入规则 7.3 重放 |
 | 409 `canvas.project_revision_conflict` / `object_missing` / `object_conflict` / `mutation_id_reused` / 422 `invalid_operation` | 不进入 `expired`；保留记录与本地文档，停止自动提交，进入规则 7.4 恢复流程 |
@@ -416,4 +416,9 @@
   - 浏览器走查（dev 预览 `localhost:3000`，临时项目 `my7dqafhjahcmu` 已删除，未改动既有画布）：验收 24 连续缩放编辑后 520ms 本地记录已落盘（`pending=null`、`document.viewport` 已更新），立即刷新后视口恢复并最终 `saved`；验收 25 模拟 operations 请求失败形成 pending 批次（含 `mutationId` / `baseRevision`），刷新后自动重放成功、revision 4→5、记录删除、`saved`；验收 26 用同源新页面（iframe 模拟第二标签页）加入，旧页出现「会话已过期」弹窗，新页读取并重放旧页 pending 改动保存成功（revision 5→6），旧页刷新后恢复该改动；验收 27 构造旧 `baseRevision` 的 pending 批次触发 409 冲突，restore 路径保存本地修改成功（revision 7→8、本地节点保留），discard 路径丢弃本地追加节点并以服务端快照覆盖、记录清除、revision 9 不变。
   - 数据库迁移：`npm run db:migrate:deploy` 在开发库 `leosa`（10.10.10.2:9832）执行，19 个迁移无待应用（含新回执迁移）；`.claude/qnap-app.yml` 生产编排与开发 `.env` 指向同一 PostgreSQL 账号 / 库 / 密码（`postgres:5432/leosa`），该库迁移状态一致；测试库 19 个迁移已应用。
   - 提交：实现代码分两批提交：`ce7ca8ed`（服务端 / 共享契约与 Prisma 迁移）、`7c017fcc`（前端 operations 保存与本地记录恢复），随后提交 Spec 与相关文档更新。
-- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。既有未纳入本期的可选优化（需另行 Spec 确认）：408/429 按可重试失败处理、恢复提示关闭后的页内重开入口、服务端对 operations 结果文档的完整形状校验。
+- 后续优化（2026-12-28，用户确认「继续优化三项」）：
+  - **408 / 429 可重试**：`onBatchRejected` 将 408 / 429 归入可重试失败（保留 pending 批次按 2/4/8/16/30s±抖动退避重试），429 解析 `Retry-After`（秒数 / HTTP 日期）并至少等待该值（上限 30s）；不再进入恢复提示（同步修订规则 6.2、9.1、9.2 与异常表）。
+  - **恢复提示页内重开入口**：`CanvasSaveStatusIndicator` 在恢复提示被关闭后显示「处理未保存修改」按钮，调用 `saveManager.reopenSaveRecovery()` 重新打开同一恢复提示；保持冻结记录与不自动提交语义（同步修订规则 7.4），补充中英文文案与组件测试。
+  - **服务端文档最小结构校验**：新增 `@leosa/shared/canvas-document` 的 `isValidCanvasDocument`（节点 id/type/position/data、边 id/source/target、唯一 id、viewport 与顶层字段类型），web `parseCanvasDocument` 与服务端 `applyCanvasProjectOperations` 应用后共用同一校验；不符合客户端加载信任边界的写入按 422 `canvas.invalid_operation` 拒绝整批（同步修订规则 4.1、4.3），补充共享校验与服务端写入测试。
+  - 验证：`npm run typecheck`、变更文件 ESLint、`npx prisma validate`、`npm run check:spec-links`（948 条链接 / 1636 处路径引用）通过；服务端定向 5 文件 / 70 用例通过；服务端全量（单 worker，217.34s）194 文件通过 + 3 跳过，2593 用例通过 + 14 跳过（首次运行出现 PostgreSQL 连接槽位 53300 的 4 个 admin overview 用例资源性失败，隔离重跑通过，整轮重跑全绿）；web 全量（`--maxWorkers=1 --minWorkers=1`，470.31s）410 文件 / 4234 用例通过。
+- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。本轮「处理未保存修改」重开按钮与 408/429 分支已由组件 / 单元测试覆盖，未在真实浏览器再次走查。
