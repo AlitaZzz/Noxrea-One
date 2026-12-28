@@ -57,7 +57,7 @@ const TX = { name: "tx", $queryRaw: vi.fn(async () => []) };
 const MUTATION_ID = "mutation-0001";
 
 const baseCanvas = {
-  nodes: [{ id: "n1", type: "image-node", data: { src: key(HASH_A) } }],
+  nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { src: key(HASH_A) } }],
   edges: [] as unknown[],
 };
 
@@ -185,7 +185,7 @@ describe("operations 写（租约 + 回执 + 版本三闸）", () => {
     expect(patch.name).toBeUndefined();
     expect(patch.coverKey).toBeUndefined();
     expect(patch.canvasData).toEqual({
-      nodes: [{ id: "n1", type: "image-node", data: { src: key(HASH_B) } }],
+      nodes: [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { src: key(HASH_B) } }],
       edges: [],
     });
     expect(mocks.replaceSourceFileRefsTx).toHaveBeenCalledTimes(1);
@@ -221,7 +221,7 @@ describe("operations 写（租约 + 回执 + 版本三闸）", () => {
       "p1",
       USER_ID,
       opsInput([
-        { type: "create_node", node: { id: "n2", type: "text-node", data: {} } },
+        { type: "create_node", node: { id: "n2", type: "text-node", position: { x: 10, y: 20 }, data: {} } },
         { type: "create_edge", edge: { id: "e1", source: "n1", target: "n2" } },
       ]),
     );
@@ -230,6 +230,22 @@ describe("operations 写（租约 + 回执 + 版本三闸）", () => {
     expect((patch.canvasData.nodes as Array<{ id: string }>).map((n) => n.id)).toEqual(["n1", "n2"]);
     expect(patch.canvasData.edges).toEqual([{ id: "e1", source: "n1", target: "n2" }]);
     expect(mocks.createCanvasMutationReceiptTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("应用结果不符合客户端文档最小结构：整批拒绝且不写行/账本/回执", async () => {
+    await expect(
+      applyCanvasProjectOperations("p1", USER_ID, opsInput([
+        { type: "patch_node", id: "n1", set: [{ path: ["data"], value: 1 }] },
+      ])),
+    ).rejects.toMatchObject({ reason: "canvas.invalid_operation" });
+    await expect(
+      applyCanvasProjectOperations("p1", USER_ID, opsInput([
+        { type: "create_node", node: { id: "n2", type: "text-node", data: {} } },
+      ])),
+    ).rejects.toMatchObject({ reason: "canvas.invalid_operation" });
+    expect(mocks.updateProjectRowTx).not.toHaveBeenCalled();
+    expect(mocks.replaceSourceFileRefsTx).not.toHaveBeenCalled();
+    expect(mocks.createCanvasMutationReceiptTx).not.toHaveBeenCalled();
   });
 
   it("缺租约令牌：拒绝落库，错误携带当前版本，事务不进入", async () => {

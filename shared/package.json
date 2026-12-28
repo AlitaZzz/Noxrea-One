@@ -55,6 +55,10 @@
       "types": "./canvas-operations.ts",
       "default": "./canvas-operations.ts"
     },
+    "./canvas-document": {
+      "types": "./canvas-document.ts",
+      "default": "./canvas-document.ts"
+    },
     "./canonical-json": {
       "types": "./canonical-json.ts",
       "default": "./canonical-json.ts"

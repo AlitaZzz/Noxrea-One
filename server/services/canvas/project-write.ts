@@ -12,9 +12,11 @@ import { hashFromStorageKey } from "@leosa/shared/url";
 import { Prisma } from "@server/core/database/generated/client";
 import {
   applyCanvasOperations,
+  CanvasOperationRejectedError,
   type CanvasOperationsRequest,
   type CanvasOperationsResponse,
 } from "@leosa/shared/canvas-operations";
+import { isValidCanvasDocument } from "@leosa/shared/canvas-document";
 import type { DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "@server/crud/user-write-lock";
 import {
@@ -176,6 +178,13 @@ export async function applyCanvasProjectOperations(
         }
         // 克隆后应用：`row.canvasData` 必须保持保存前形态供引用账本 diff 比较
         const nextCanvasData = applyCanvasOperations(structuredClone(row.canvasData), input.operations);
+        // 写入后的文档必须仍可被客户端加载（与握手 / 本地记录解析同一信任边界）
+        if (!isValidCanvasDocument(nextCanvasData)) {
+          throw new CanvasOperationRejectedError(
+            "canvas.invalid_operation",
+            "operations 应用后的画布文档不符合最小结构",
+          );
+        }
         const updated = await writeProjectRowWithLedgersTx(tx, userId, row, {
           canvasData: nextCanvasData,
         });
