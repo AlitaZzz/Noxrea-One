@@ -1264,6 +1264,17 @@ class SaveManager {
       this.publishSavePhase();
       return;
     }
+    if (res.status === 408 || res.status === 429) {
+      // 408 / 429 属瞬时失败：不依赖响应体内容，保留批次按退避重试；
+      // 429 优先遵守 Retry-After（上限 30s）
+      const retryAfter = res.status === 429
+        ? parseRetryAfterMs(res.headers.get("Retry-After"))
+        : undefined;
+      this.onRetryableFailure(
+        retryAfter === undefined ? undefined : Math.min(MAX_SAVE_RETRY_AFTER_MS, retryAfter),
+      );
+      return;
+    }
     const errorBody = parseErrorBody(await res.json().catch(() => null));
     if (!this.isCurrentSession(projectId, epoch) || this.expired) return;
     const reason = errorBody?.error;
@@ -1278,16 +1289,6 @@ class SaveManager {
     }
     if (res.status === 413 || reason === "common.body_too_large") {
       this.onTooLargeRejection();
-      return;
-    }
-    if (res.status === 408 || res.status === 429) {
-      // 408 / 429 属瞬时失败：保留批次按退避重试；429 优先遵守 Retry-After（上限 30s）
-      const retryAfter = res.status === 429
-        ? parseRetryAfterMs(res.headers.get("Retry-After"))
-        : undefined;
-      this.onRetryableFailure(
-        retryAfter === undefined ? undefined : Math.min(MAX_SAVE_RETRY_AFTER_MS, retryAfter),
-      );
       return;
     }
     const recoveryMode = origin === "journal" ? "restore" : "refresh";
