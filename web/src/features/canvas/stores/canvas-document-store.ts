@@ -18,6 +18,7 @@ import {
   pruneEmptyGroups,
 } from "@/features/canvas/shared/group-membership";
 import { assertUniqueNodeIds } from "@/features/canvas/shared/node-identity";
+import { isUnresolvedUploadNode, withoutUploadState } from "@/features/canvas/shared/upload-state";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { AnyNode, HistorySnapshot } from "@/features/canvas/types";
 import { useUploadProgressStore } from "@/features/canvas/upload/upload-progress-store";
@@ -211,9 +212,11 @@ interface NodeVisualPatch extends NodeWriteOptions {
 }
 
 export interface CanvasState {
-  // Viewport
+  /**
+   * 最近一次从服务端快照 / 本地记录恢复出的视口（仅用于挂载与恢复同步）。
+   * 用户平移缩放只更新模块级 live viewport，不写回此字段，避免逐帧渲染。
+   */
   viewport: ViewportState;
-  setViewport: (viewport: ViewportState) => void;
 
   // Nodes and edges (controlled mode)
   nodes: AnyNode[];
@@ -238,9 +241,6 @@ export interface CanvasState {
   // Minimap visibility
   minimapVisible: boolean;
   toggleMinimap: () => void;
-
-  // Reset viewport
-  resetViewport: () => void;
 
   // Modal open (blocks canvas keyboard shortcuts)
   modalOpen: boolean;
@@ -483,11 +483,6 @@ function clearedNodeUiState(): Partial<CanvasState> {
 
 export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
   viewport: DEFAULT_VIEWPORT,
-  setViewport: (viewport) => {
-    _liveViewport = viewport;
-    set({ viewport });
-    emitCanvasSaveIntent({ kind: "debounced" });
-  },
 
   nodes: [],
   edges: [],
@@ -609,11 +604,6 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
   toggleMinimap: () => {
     set((s) => ({ minimapVisible: !s.minimapVisible }));
     emitCanvasSaveIntent({ kind: "immediate" });
-  },
-
-  resetViewport: () => {
-    _liveViewport = DEFAULT_VIEWPORT;
-    set({ viewport: DEFAULT_VIEWPORT });
   },
 
   modalOpen: false,
@@ -742,20 +732,37 @@ interface NormalizedDocumentPayload {
 
 /**
  * 文档载荷归一化（纯函数，先校验后落位）：
- * 1. 空组清洗：保证组必有成员；
- * 2. className 剥离：渲染挂钩类随 type 由 React Flow 自动派生，属于运行时外观；
- * 3. 组先于成员排序与节点 id 唯一断言；
- * 4. 边能力清洗：保证 target 可接受输入，避免 xyflow 找不到 Handle（error #008）。
+ * 1. 未解决上传占位（无有效 src 的上传中/失败占位）及其连线丢弃；
+ * 2. 空组清洗：保证组必有成员；
+ * 3. className 与 data.upload 瞬时态剥离：渲染挂钩类随 type 由 React Flow 自动派生，
+ *    上传会话状态（blob 预览 / 进度版本 / 失败上下文）不跨刷新存在；
+ * 4. 组先于成员排序与节点 id 唯一断言；
+ * 5. 边能力清洗：保证 target 可接受输入，避免 xyflow 找不到 Handle（error #008）。
  */
 function normalizeDocumentPayload(data: CanvasDocumentPayload): NormalizedDocumentPayload {
   const viewport = data.viewport || DEFAULT_VIEWPORT;
+  const rawNodes = data.nodes || [];
+  const rawEdges = data.edges || [];
+  const removedUploadIds = new Set<string>();
+  for (const n of rawNodes) {
+    if (isUnresolvedUploadNode(n) && typeof n.id === "string" && n.id.length > 0) {
+      removedUploadIds.add(n.id);
+    }
+  }
   const nodes = orderGroupsBeforeMembers(
     pruneEmptyGroups(
-      (data.nodes || []).map(({ className: _stale, ...n }) => ({ ...n, data: { ...n.data } }) as AnyNode),
+      rawNodes
+        .filter((n) => !(typeof n.id === "string" && removedUploadIds.has(n.id)))
+        .map(({ className: _stale, ...n }) => withoutUploadState({ ...n, data: { ...n.data } }) as AnyNode),
     ),
   );
   assertUniqueNodeIds(nodes);
-  const edges = pruneEdgesToCapability(nodes, (data.edges || []) as Edge[]);
+  const edges = pruneEdgesToCapability(
+    nodes,
+    (rawEdges as Edge[]).filter(
+      (e) => !removedUploadIds.has(e.source) && !removedUploadIds.has(e.target),
+    ),
+  );
   return {
     nodes,
     edges,

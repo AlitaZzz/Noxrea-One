@@ -45,4 +45,27 @@ describe("useCanvasViewportActions 停止即存", () => {
     result.current.handleViewportMoveEnd();
     expect(saveManager.markDirtyImmediate).toHaveBeenCalledTimes(1);
   });
+
+  it("重置视图只由 fitView 驱动，不预先改写 live viewport；后续视口事件正常保存", () => {
+    const fitView = vi.fn();
+    const before = { ...getLiveViewport() };
+    const { result } = renderHook(() =>
+      useCanvasViewportActions({
+        root: createRef<HTMLDivElement>(),
+        setViewport: vi.fn(),
+        fitView,
+      }),
+    );
+
+    result.current.handleResetView();
+    expect(fitView).toHaveBeenCalledWith({ duration: 300 });
+    expect(getLiveViewport()).toEqual(before);
+    expect(saveManager.markDirtyImmediate).not.toHaveBeenCalled();
+
+    const next = { x: before.x + 40, y: before.y - 30, zoom: 1.25 };
+    result.current.handleViewportChange(next);
+    result.current.handleViewportMoveEnd();
+    expect(saveManager.markDirty).toHaveBeenCalledTimes(1);
+    expect(saveManager.markDirtyImmediate).toHaveBeenCalledTimes(1);
+  });
 });

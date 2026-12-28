@@ -67,7 +67,7 @@ import {
   undoAction,
 } from "@/features/canvas/shared/canvas-edit-actions";
 import type { CanvasClipboardWriteResult } from "@/features/canvas/shared/canvas-system-clipboard";
-import { getLiveViewport, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { getLiveViewport, syncLiveViewport, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
 import {
@@ -807,21 +807,19 @@ describe("撤销/重做不恢复视口", () => {
     resetUndoBaseline();
   });
 
-  it("撤销恢复节点/连线，但 store viewport 与 _liveViewport 保持用户当前视角", () => {
+  it("撤销恢复节点/连线，但 live 视口保持用户当前视角", () => {
     const vpAtEdit = { x: 10, y: 20, zoom: 1.5 };
     const vpNow = { x: -100, y: -50, zoom: 2 };
-    useCanvasStore.getState().setViewport(vpAtEdit);
+    syncLiveViewport(vpAtEdit);
     select("vidA");
     deleteSelection();
-    // 撤销前用户又平移缩放了画布（React Flow 实际视口经 setViewport/syncLiveViewport 同步）
-    useCanvasStore.getState().setViewport(vpNow);
+    // 撤销前用户又平移缩放了画布（React Flow 实际视口经 onViewportChange 同步到 live viewport）
+    syncLiveViewport(vpNow);
 
     expect(undoAction()).toBe(true);
     expect(useCanvasStore.getState().nodes.some((n) => n.id === "vidA")).toBe(true);
-    expect(useCanvasStore.getState().viewport).toEqual(vpNow);
     expect(getLiveViewport()).toEqual(vpNow);
     expect(redoAction()).toBe(true);
-    expect(useCanvasStore.getState().viewport).toEqual(vpNow);
     expect(getLiveViewport()).toEqual(vpNow);
   });
 });

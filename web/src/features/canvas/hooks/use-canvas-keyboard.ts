@@ -44,8 +44,6 @@ export function useCanvasKeyboard() {
   const inputBlocked = useCanvasInputBlocked();
   const { openShortcuts } = useCanvasShell();
 
-  const resetViewport = useCanvasStore((s) => s.resetViewport);
-
   // 跟踪光标位置：Ctrl+V 粘贴跟随光标（Figma / tldraw 约定）。
   // null = 尚未捕获到任何鼠标移动（如刷新后直接键盘操作），粘贴走视口中心兜底
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -139,7 +137,6 @@ export function useCanvasKeyboard() {
       if (mod && e.key === "-") { e.preventDefault(); zoomOut(); }
       if (mod && e.key === "0") {
         e.preventDefault();
-        resetViewport();
         fitView({ duration: 300 });
       }
 
@@ -245,5 +242,5 @@ export function useCanvasKeyboard() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [zoomIn, zoomOut, fitView, inputBlocked, message, copySelection, openShortcuts, resetViewport, screenToFlowPosition]);
+  }, [zoomIn, zoomOut, fitView, inputBlocked, message, copySelection, openShortcuts, screenToFlowPosition]);
 }

@@ -171,7 +171,7 @@ describe("operations 增量保存", () => {
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(3);
   });
 
-  it("清洗运行时字段：选中态等变化为空 diff 不发请求；未解决上传占位节点不进入 operations", async () => {
+  it("清洗运行时字段：选中态等变化为空 diff 不发请求；未解决上传占位不进入 operations，保留节点剥离 upload 状态", async () => {
     await adopt("p1", { nodes: [textNode("n1")] });
 
     // 仅选中态变化（不进入快照）→ 空 diff
@@ -192,14 +192,38 @@ describe("operations 增量保存", () => {
         upload: { uploading: false, version: 1, error: { category: "unknown", message: "x", retryable: true } },
       },
     } as unknown as AnyNode;
+    const uploading = {
+      id: "uploading",
+      type: "video-node",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "uploading",
+        src: "",
+        upload: { uploading: true, version: 2, previewUrl: "blob:http://localhost/preview" },
+      },
+    } as unknown as AnyNode;
+    const replacing = {
+      id: "replacing",
+      type: "image-node",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "replacing",
+        src: "u/hash/existing.png",
+        upload: { uploading: true, version: 3, previewUrl: "blob:http://localhost/replace" },
+      },
+    } as unknown as AnyNode;
     useCanvasStore.setState({
       nodes: [
         { ...textNode("n1"), selected: true, dragging: true, measured: { width: 1, height: 1 }, positionAbsolute: { x: 0, y: 0 } } as unknown as AnyNode,
         failed,
+        uploading,
+        replacing,
         textNode("n2"),
       ],
       edges: [
         { id: "e-in", source: "n1", target: "failed" },
+        { id: "e-uploading", source: "n1", target: "uploading" },
+        { id: "e-replacing", source: "n1", target: "replacing" },
         { id: "e-kept", source: "n1", target: "n2", selected: true, style: { stroke: "x" }, markerEnd: "arrow" } as AnyEdge,
       ],
     });
@@ -209,7 +233,17 @@ describe("operations 增量保存", () => {
 
     const body = lastBody() as { operations: Array<Record<string, unknown>> };
     expect(body.operations).toEqual([
+      {
+        type: "create_node",
+        node: {
+          id: "replacing",
+          type: "image-node",
+          position: { x: 0, y: 0 },
+          data: { label: "replacing", src: "u/hash/existing.png" },
+        },
+      },
       { type: "create_node", node: { id: "n2", type: "text-node", position: { x: 0, y: 0 }, data: { label: "n2" } } },
+      { type: "create_edge", edge: { id: "e-replacing", source: "n1", target: "replacing" } },
       { type: "create_edge", edge: { id: "e-kept", source: "n1", target: "n2" } },
     ]);
   });

@@ -38,6 +38,7 @@ import { parseRetryAfterMs } from "@/lib/utils/retry-after";
 import { parseCanvasDocument } from "../session/project-payload";
 import { useSaveRecoveryStore } from "../session/save-recovery-store";
 import { useSessionExpiredStore } from "../session/session-expired-store";
+import { isUnresolvedUploadNode, withoutUploadState } from "../shared/upload-state";
 import {
   getCanvasAgentModel,
   getCanvasProjectId,
@@ -172,18 +173,10 @@ function isValidPendingShape(value: unknown): value is CanvasSavePendingBatch {
 }
 
 /**
- * 上传失败且尚未落库的占位节点：留在画布上供用户重试，但没有有效 src。
- * 不进入保存（否则刷新后变成无法处理的僵尸节点）。
+ * 剔除 React Flow 运行时字段、上传会话瞬时态与连线外观；保留节点尺寸等项目数据。
  */
-function isUnresolvedUploadNode(node: unknown): boolean {
-  const data = (node as { data?: Record<string, unknown> } | undefined)?.data;
-  const upload = data?.upload as { error?: unknown } | undefined;
-  return Boolean(upload?.error) && !data?.src;
-}
-
-/** 剔除 React Flow 运行时字段与连线外观；保留节点尺寸等项目数据。 */
 function stripRuntimeFields(snapshot: HistorySnapshot) {
-  // 悬空边（任一端指向被剔除的失败节点）一并剔除，避免存下指向空节点的连线
+  // 悬空边（任一端指向被剔除的未解决上传占位）一并剔除，避免存下指向空节点的连线
   const removed = new Set(
     snapshot.nodes.filter(isUnresolvedUploadNode).map((n) => (n as { id: string }).id),
   );
@@ -201,7 +194,10 @@ function stripRuntimeFields(snapshot: HistorySnapshot) {
         // after loading the canvas.
         delete rest.measured;
         delete rest.resizing;
-        return rest;
+        // data.upload 是上传会话的瞬时状态（blob: 预览 URL、进度版本、失败上下文），
+        // 不属于项目数据；有旧 src 的原地替换节点保留旧内容但剥离该字段，
+        // 避免刷新后以失效 blob 预览卡在上传中/失败遮罩。
+        return withoutUploadState(rest as { data?: Record<string, unknown> });
       }),
     edges: snapshot.edges
       .filter((e) => !removed.has(e.source) && !removed.has(e.target))
@@ -1308,6 +1304,7 @@ class SaveManager {
     if (!this.isCurrentSession(projectId, epoch) || this.expired) return;
     if (res.status === 401) {
       // 会话失效：内容保留在本地记录与内存，停止自动重试，等下一次编辑 / flush / 握手重试
+      void res.body?.cancel().catch(() => {});
       this.authBlocked = true;
       this.pendingSaveRequested = false;
       this.clearSaveTimer();

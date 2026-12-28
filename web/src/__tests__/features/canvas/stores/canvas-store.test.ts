@@ -499,6 +499,53 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
     expect(useCanvasStore.getState().viewportSyncCount).toBeGreaterThan(0);
   });
 
+  it("restoreFromProject 丢弃未解决上传占位并剥离保留节点的 upload 瞬时态", () => {
+    const uploading = {
+      id: "up",
+      type: "video-node",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "up",
+        src: "",
+        upload: { uploading: true, version: 1, previewUrl: "blob:http://localhost/up" },
+      },
+    } as unknown as AnyNode;
+    const failed = {
+      id: "failed",
+      type: "image-node",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "failed",
+        src: "",
+        upload: { uploading: false, version: 2, error: { category: "unknown", message: "x", retryable: true } },
+      },
+    } as unknown as AnyNode;
+    const replacing = {
+      id: "rep",
+      type: "image-node",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "rep",
+        src: "u/hash/file.png",
+        upload: { uploading: true, version: 3, previewUrl: "blob:http://localhost/rep" },
+      },
+    } as unknown as AnyNode;
+
+    useCanvasStore.getState().restoreFromProject("p1", {
+      nodes: [uploading, failed, replacing],
+      edges: [
+        { id: "e1", source: "rep", target: "up" },
+        { id: "e2", source: "rep", target: "failed" },
+        { id: "e3", source: "up", target: "rep" },
+      ],
+    });
+
+    const loaded = useCanvasStore.getState();
+    expect(loaded.nodes.map((n) => n.id)).toEqual(["rep"]);
+    expect(loaded.nodes[0].data).toEqual({ label: "rep", src: "u/hash/file.png" });
+    expect(loaded.edges).toEqual([]);
+  });
+
   it("restoreFromProject 保留 parentId、成员相对坐标及连线，重复加载不改变位置", () => {
     const groupNode = { ...group("g"), position: { x: 10000, y: -3000 } };
     const child = { ...member("child", "g"), position: { x: 40, y: 60 } };

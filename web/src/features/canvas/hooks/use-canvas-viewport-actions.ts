@@ -28,9 +28,10 @@ export function useCanvasViewportActions({
   setViewport,
   fitView,
 }: UseCanvasViewportActionsOptions) {
-  // 冻结 defaultViewport 引用——React Flow 仅在首次挂载时读取此值，
-  // 后续 viewport 变更走 store + setViewport，绝不能让此 prop 随渲染更新，
-  // 否则会触发 onViewportChange -> setViewport -> 重渲染 -> defaultViewport 变 -> ∞
+  // 冻结 defaultViewport 引用——React Flow 仅在首次挂载时读取此值；
+  // 用户视口变更直接发生在 React Flow（实时镜像到 _liveViewport），恢复时经
+  // viewportSyncCount 调用 React Flow setViewport 同步。绝不能让此 prop 随渲染更新，
+  // 否则会触发 onViewportChange -> 重渲染 -> defaultViewport 变 -> ∞
   const defaultViewport = useMemo(() => useCanvasStore.getState().viewport, []);
   const nodes = useCanvasStore((s) => s.nodes);
 
@@ -62,8 +63,9 @@ export function useCanvasViewportActions({
   }, []);
 
   const handleResetView = useCallback(() => {
-    const s = useCanvasStore.getState();
-    s.resetViewport();
+    // 只由 React Flow fitView 驱动真实视口变化；onViewportChange / onMoveEnd 会把新视口
+    // 同步到 _liveViewport 并发保存意图。不得先改 store / live viewport 重置为默认值，
+    // 否则 fitView 目标恰为默认视口时同值守卫会吞掉全部保存意图。
     fitView({ duration: 300 });
   }, [fitView]);
 
