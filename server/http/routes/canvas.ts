@@ -5,7 +5,12 @@
 import { Hono } from "hono";
 import { INVALID_JSON, readJsonBody } from "@server/http/json-body";
 import { authenticateRequest } from "@server/http/middleware/auth";
-import { canvasCreateSchema, canvasDeltaSchema, canvasUpdateSchema } from "@server/schemas/canvas";
+import {
+  canvasCreateSchema,
+  canvasOperationsEnvelopeSchema,
+  canvasOperationsListSchema,
+  canvasUpdateSchema,
+} from "@server/schemas/canvas";
 import {
   getProjects,
   createProject,
@@ -15,11 +20,16 @@ import {
 } from "@server/crud/canvas";
 import {
   updateProject,
-  updateProjectDelta,
+  applyCanvasProjectOperations,
   CanvasRevisionConflictError,
   CanvasLeaseLostError,
   CanvasCoverKeyError,
+  CanvasMutationIdReusedError,
 } from "@server/services/canvas/project-write";
+import {
+  CanvasOperationRejectedError,
+  type CanvasOperationsRequest,
+} from "@leosa/shared/canvas-operations";
 import { ok, failCode } from "@server/core/response";
 import { logEvent } from "@server/core/logger/utils";
 import { isValidId } from "@server/utils/id";
@@ -123,7 +133,8 @@ router.post("/api/canvas/projects", async (c) => {
   return c.json(ok(project));
 });
 
-// PUT /api/canvas/projects/:id
+// PUT /api/canvas/projects/:id：项目元数据（改名 / 封面）；画布内容只走 operations 接口。
+// 严格 schema 拒绝携带 canvasData / baseRevision / lease 的请求（422 common.invalid_request）。
 router.put("/api/canvas/projects/:id", async (c) => {
   const request = c.req.raw;
   const auth = await authenticateRequest(request);
@@ -139,75 +150,69 @@ router.put("/api/canvas/projects/:id", async (c) => {
   if (!parsed.success) {
     return failCode(422, "common.invalid_request");
   }
-  // 版本校验只服务画布内容：带 canvasData 的保存必须携带 baseRevision + lease
-  // （编辑权租约令牌），否则会绕过冲突检查直写；纯改名不参与版本判定，允许省略。
-  if (
-    parsed.data.canvasData !== undefined &&
-    (parsed.data.baseRevision === undefined || parsed.data.lease === undefined)
-  ) {
-    return failCode(422, "common.invalid_request");
-  }
 
   try {
     const project = await updateProject(id, auth.user.id, {
       name: parsed.data.name,
-      canvasData: parsed.data.canvasData,
       coverKey: parsed.data.coverKey,
-    }, {
-      baseRevision: parsed.data.baseRevision,
-      lease: parsed.data.lease,
     });
     if (!project) return failCode(404, "canvas.project_not_found");
     return c.json(ok(project));
   } catch (error) {
-    // 409 携带当前 revision。租约有效期间服务端 revision 只因本页自己的写入
-    // 前进，因此 409 结构上只可能来自租约失效（被其他页面实例接管）：
-    // 前端无条件同步版本并进入过期态，不存在任何重试路径。
-    // （revision 冲突分支是纵深防御，与租约失效同形收敛为同一语义。）
-    if (error instanceof CanvasRevisionConflictError) {
-      return failCode(409, "canvas.project_revision_conflict", {
-        revision: error.currentRevision,
-      });
-    }
-    // 租约失效但项目恰被删除（删除不校验租约的窄竞态）：无版本可回传，
-    // 省略 ctx——前端按无版本过期处理，随后 SSE 重连 404 收敛为 missing
-    if (error instanceof CanvasLeaseLostError) {
-      return failCode(409, "canvas.project_revision_conflict",
-        error.currentRevision !== null ? { revision: error.currentRevision } : undefined);
-    }
     // 封面引用不是存储 key 严格形态：无法登记引用账本（GC 会回收），直接拒绝
     if (error instanceof CanvasCoverKeyError) {
       return failCode(422, "common.invalid_request");
     }
     throw error;
   }
-
 });
 
-// PATCH /api/canvas/projects/:id：合并画布增量（仅卸载 keepalive 使用）
-router.patch("/api/canvas/projects/:id", async (c) => {
-  const auth = await authenticateRequest(c.req.raw);
+// PATCH /api/canvas/projects/:id/operations：画布内容保存唯一接口
+// （specs/canvas/canvas-save-operations-sync.md 规则 1、3–6）。
+router.patch("/api/canvas/projects/:id/operations", async (c) => {
+  const request = c.req.raw;
+  const auth = await authenticateRequest(request);
   if ("error" in auth) return auth.error;
+
   const id = c.req.param("id");
   if (!isValidId(id)) return failCode(400, "canvas.invalid_project_id");
+
   const body = await readJsonBody(c);
   if (body === INVALID_JSON) return failCode(400, "common.invalid_json");
-  const parsed = canvasDeltaSchema.safeParse(body);
-  if (!parsed.success) return failCode(422, "common.invalid_request");
+
+  // 两级校验：信封（mutationId / baseRevision / lease / operations 数组与上限）失败
+  // 属请求契约错误 → common.invalid_request；逐条操作结构 / 路径 / 字段值非法 → canvas.invalid_operation
+  const envelope = canvasOperationsEnvelopeSchema.safeParse(body);
+  if (!envelope.success) return failCode(422, "common.invalid_request");
+  const parsedOperations = canvasOperationsListSchema.safeParse(envelope.data.operations);
+  if (!parsedOperations.success) return failCode(422, "canvas.invalid_operation");
+
   try {
-    const project = await updateProjectDelta(id, auth.user.id, parsed.data, {
-      baseRevision: parsed.data.baseRevision,
-      lease: parsed.data.lease,
-    });
-    if (!project) return failCode(404, "canvas.project_not_found");
-    return c.json(ok(project));
+    const result = await applyCanvasProjectOperations(id, auth.user.id, {
+      mutationId: envelope.data.mutationId,
+      baseRevision: envelope.data.baseRevision,
+      lease: envelope.data.lease,
+      operations: parsedOperations.data,
+    } satisfies CanvasOperationsRequest);
+    if (!result) return failCode(404, "canvas.project_not_found");
+    return c.json(ok(result));
   } catch (error) {
+    if (error instanceof CanvasLeaseLostError) {
+      return failCode(
+        409,
+        "canvas.editor_lease_lost",
+        error.currentRevision !== null ? { revision: error.currentRevision } : undefined,
+      );
+    }
     if (error instanceof CanvasRevisionConflictError) {
       return failCode(409, "canvas.project_revision_conflict", { revision: error.currentRevision });
     }
-    if (error instanceof CanvasLeaseLostError) {
-      return failCode(409, "canvas.project_revision_conflict",
-        error.currentRevision !== null ? { revision: error.currentRevision } : undefined);
+    if (error instanceof CanvasMutationIdReusedError) {
+      return failCode(409, "canvas.mutation_id_reused");
+    }
+    if (error instanceof CanvasOperationRejectedError) {
+      const status = error.reason === "canvas.invalid_operation" ? 422 : 409;
+      return failCode(status, error.reason);
     }
     throw error;
   }

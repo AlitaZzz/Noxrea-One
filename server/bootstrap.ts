@@ -114,6 +114,11 @@ export async function bootstrap(): Promise<void> {
   startStorageGc();
   logEvent("bootstrap", { stage: "storage_gc_scheduled" });
 
+  // 8b. 画布 operations 幂等回执周期清理（specs/canvas/canvas-save-operations-sync.md 规则 5.5）
+  const { startCanvasMutationReceiptCleanup } = await import("@server/services/canvas/receipt-cleanup");
+  startCanvasMutationReceiptCleanup();
+  logEvent("bootstrap", { stage: "canvas_receipt_cleanup_scheduled" });
+
   // 队列与 worker 是抓取时读数（Gauge collect）：核心指标层不反向依赖 services，
   // 读取函数由引导期注入一次
   metrics.registerQueueGauges(async () => {

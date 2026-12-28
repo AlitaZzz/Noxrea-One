@@ -7,6 +7,7 @@
  * 摘要：雪碧图配方单独更新时代理行按唯一键复用，新旧雪碧图行仍共享同一 bundleId，
  * 清扫器才能成组加载；不再活跃的旧 digest 行由 superseded GC 回收。
  */
+import { canonicalJson } from "@leosa/shared/canonical-json";
 import { createHash } from "node:crypto";
 
 import { z } from "zod";
@@ -18,7 +19,6 @@ import { getStorageBackend } from "@server/services/storage/service";
 import { renditionKeyOf } from "@server/services/storage/derived-keys";
 import { logEvent } from "@server/core/logger/utils";
 import {
-  canonicalJson,
   proxyDigestOf,
   spriteDigestOf,
   type ActiveMediaProfiles,

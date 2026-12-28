@@ -49,8 +49,18 @@ export const ERROR_CODES = [
   "canvas.project_not_found",
   /** 画布中不存在指定的时间线节点 */
   "canvas.node_not_found",
-  /** 项目版本已变化，通常是请求迟到或并发保存 */
+  /** 编辑权租约令牌已失效（被其他页面实例抢占 / 握手轮换） */
+  "canvas.editor_lease_lost",
+  /** 项目版本已变化（baseRevision 与当前 revision 不一致，且非回执重放） */
   "canvas.project_revision_conflict",
+  /** 同一 mutationId 携带了不同的请求内容 */
+  "canvas.mutation_id_reused",
+  /** operations 的目标节点/连线不存在 */
+  "canvas.object_missing",
+  /** operations 新增的节点/连线 id 已存在 */
+  "canvas.object_conflict",
+  /** operations 结构、路径、字段值非法或应用后校验失败 */
+  "canvas.invalid_operation",
 
   // ── 素材 ──
   /** 素材分类 ID 非法 */

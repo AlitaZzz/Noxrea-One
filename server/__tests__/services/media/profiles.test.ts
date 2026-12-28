@@ -5,12 +5,12 @@
  * digest 是产物身份：参数任一变化、rendererVersion 变化、雪碧图代理依赖变化
  * 都必须产生新摘要；配方 id 不参与，避免配方管理方式影响复用。
  */
+import { canonicalJson } from "@leosa/shared/canonical-json";
 import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_PROXY_PARAMS,
   DEFAULT_SPRITE_PARAMS,
-  canonicalJson,
   profileRuntimeSchema,
   proxyDigestOf,
   proxyParamsSchema,
@@ -32,6 +32,16 @@ describe("canonicalJson", () => {
     expect(canonicalJson(null)).toBe("null");
     expect(canonicalJson("x")).toBe('"x"');
     expect(canonicalJson(1.5)).toBe("1.5");
+  });
+
+  it("拒绝非 JSON 值：非有限数、稀疏数组、非普通对象与 undefined 属性", () => {
+    expect(() => canonicalJson(Number.NaN)).toThrow();
+    expect(() => canonicalJson(Number.POSITIVE_INFINITY)).toThrow();
+    const sparse: unknown[] = new Array(2);
+    sparse[1] = 1;
+    expect(() => canonicalJson(sparse)).toThrow();
+    expect(() => canonicalJson(new Date())).toThrow();
+    expect(() => canonicalJson({ a: undefined })).toThrow();
   });
 });
 

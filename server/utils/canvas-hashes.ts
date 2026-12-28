@@ -1,6 +1,6 @@
 /**
  * 托管文件引用的 hash 提取（画布保存链路的唯一实现）。
- * 服务端在 updateProject 保存事务中比较新旧画布引用，决定是否重算 file_refs 账本。
+ * 服务端在画布保存事务（operations 写入）中比较新旧画布引用，决定是否重算 file_refs 账本。
  * hash 提取单点在 shared/url.ts：资产 CRUD 同样用它从引用值定位 file_objects 行。
  *
  * 引用值域 = 存储 key（`{userId}/{hash[:2]}/{hash}{ext}`，严格形态与 hash 提取单点在

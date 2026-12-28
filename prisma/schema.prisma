@@ -135,8 +135,9 @@ model CanvasProject {
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
 
   // 关系
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
   agentSessions AgentSession[]
+  mutationReceipts CanvasMutationReceipt[]
 
   @@index([userId])
   @@map("canvas_projects")
@@ -738,4 +739,22 @@ model InspirationSyncRun {
 
   @@index([sourceId, createdAt])
   @@map("inspiration_sync_runs")
+}
+
+// ──────────────────────────────────────────
+// 27. CanvasMutationReceipt（画布保存 operations 幂等回执，specs/canvas/canvas-save-operations-sync.md 规则 5）
+// ──────────────────────────────────────────
+model CanvasMutationReceipt {
+  id            String   @id @map("id") // 14 字符时间有序短 ID，应用层生成
+  projectId     String   @map("project_id")
+  mutationId    String   @map("mutation_id")
+  payloadDigest String   @map("payload_digest") // 请求 { baseRevision, operations } 规范化 JSON 的 SHA-256
+  revision      Int      @map("revision") // 首次提交成功后的项目 revision；重放原样返回
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  project CanvasProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, mutationId])
+  @@index([createdAt])
+  @@map("canvas_mutation_receipts")
 }

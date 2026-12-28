@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   createProject: vi.fn(),
   getProject: vi.fn(),
   updateProject: vi.fn(),
-  updateProjectDelta: vi.fn(),
+  applyCanvasProjectOperations: vi.fn(),
   deleteProject: vi.fn(),
   projectExists: vi.fn(),
 }));
@@ -36,13 +36,19 @@ vi.mock("@server/services/canvas/project-write", async (importOriginal) => {
   return {
     ...actual,
     updateProject: mocks.updateProject,
-    updateProjectDelta: mocks.updateProjectDelta,
+    applyCanvasProjectOperations: mocks.applyCanvasProjectOperations,
   };
 });
 
 import { router } from "@server/http/routes/canvas";
 import { connectionCount, resetCanvasPresence } from "@server/services/canvas/editor-lease";
-import { CanvasCoverKeyError, CanvasLeaseLostError, CanvasRevisionConflictError } from "@server/services/canvas/project-write";
+import {
+  CanvasCoverKeyError,
+  CanvasLeaseLostError,
+  CanvasMutationIdReusedError,
+  CanvasRevisionConflictError,
+} from "@server/services/canvas/project-write";
+import { CanvasOperationRejectedError } from "@leosa/shared/canvas-operations";
 
 interface CatalogEntryResponse {
   id: string;
@@ -404,50 +410,46 @@ describe("GET /api/canvas/projects/:id/events（原子握手）", () => {
   });
 });
 
-describe("PUT /api/canvas/projects/:id（租约契约）", () => {
-  it("带 canvasData 的保存必须同时携带 baseRevision 与 lease：缺一即 422", async () => {
-    expect((await put("/api/canvas/projects/p1234567890123", { canvasData: { nodes: [] }, baseRevision: 3 })).status).toBe(422);
-    expect((await put("/api/canvas/projects/p1234567890123", { canvasData: { nodes: [] }, lease: 5 })).status).toBe(422);
+function patchOperations(body: unknown) {
+  return router.request("/api/canvas/projects/p1234567890123/operations", {
+    method: "PATCH",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const operationsBody = {
+  mutationId: "mutation-0001",
+  baseRevision: 3,
+  lease: 42,
+  operations: [
+    { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "x" }] },
+  ],
+};
+
+describe("PUT /api/canvas/projects/:id（元数据契约）", () => {
+  it("携带 canvasData 的旧整快照保存：422 且不进入写用例", async () => {
+    const response = await put("/api/canvas/projects/p1234567890123", { canvasData: { nodes: [] } });
+    expect(response.status).toBe(422);
+    expect(((await response.json()) as { error: string }).error).toBe("common.invalid_request");
     expect(mocks.updateProject).not.toHaveBeenCalled();
   });
 
-  it("合法保存：baseRevision 与 lease 原样传入写用例", async () => {
-    mocks.updateProject.mockResolvedValue(project);
-    const response = await put("/api/canvas/projects/p1234567890123", { canvasData: { nodes: [] }, baseRevision: 3, lease: 42 });
-    expect(response.status).toBe(200);
-    expect(mocks.updateProject).toHaveBeenCalledWith(
-      "p1234567890123",
-      "01900000-0000-7000-8000-000000000001",
-      { name: undefined, canvasData: { nodes: [] }, coverKey: undefined },
-      { baseRevision: 3, lease: 42 },
-    );
+  it("携带 baseRevision / lease 的旧内容字段：严格 schema 拒绝 422", async () => {
+    expect((await put("/api/canvas/projects/p1234567890123", { canvasData: { nodes: [] }, baseRevision: 3, lease: 42 })).status).toBe(422);
+    expect((await put("/api/canvas/projects/p1234567890123", { name: "x", lease: 42 })).status).toBe(422);
+    expect(mocks.updateProject).not.toHaveBeenCalled();
   });
 
-  it("纯改名不要求租约", async () => {
+  it("纯改名：进入元数据写用例（不携带内容字段）", async () => {
     mocks.updateProject.mockResolvedValue(project);
     const response = await put("/api/canvas/projects/p1234567890123", { name: "renamed" });
     expect(response.status).toBe(200);
     expect(mocks.updateProject).toHaveBeenCalledWith(
       "p1234567890123",
       "01900000-0000-7000-8000-000000000001",
-      { name: "renamed", canvasData: undefined, coverKey: undefined },
-      { baseRevision: undefined, lease: undefined },
+      { name: "renamed", coverKey: undefined },
     );
-  });
-
-  it("租约失效与版本冲突同形映射 409 并携带当前版本", async () => {
-    mocks.updateProject.mockRejectedValueOnce(new CanvasLeaseLostError(7));
-    const leaseLost = await put("/api/canvas/projects/p1234567890123", { canvasData: { nodes: [] }, baseRevision: 3, lease: 42 });
-    expect(leaseLost.status).toBe(409);
-    expect(await leaseLost.json()).toMatchObject({
-      error: "canvas.project_revision_conflict",
-      ctx: { revision: 7 },
-    });
-
-    mocks.updateProject.mockRejectedValueOnce(new CanvasRevisionConflictError(9));
-    const conflict = await put("/api/canvas/projects/p1234567890123", { canvasData: { nodes: [] }, baseRevision: 3, lease: 42 });
-    expect(conflict.status).toBe(409);
-    expect(((await conflict.json()) as { ctx?: Record<string, number> }).ctx).toEqual({ revision: 9 });
   });
 
   it("封面引用无法登记账本：映射 422，不透传为 500", async () => {
@@ -459,51 +461,117 @@ describe("PUT /api/canvas/projects/:id（租约契约）", () => {
   });
 });
 
-describe("PATCH /api/canvas/projects/:id（增量租约契约）", () => {
-  const delta = {
-    nodes: { upsert: [{ id: "n1", type: "text-node" }], delete: ["n2"] },
-    edges: { upsert: [], delete: [] },
-    baseRevision: 3,
-    lease: 42,
-  };
-
-  it("合法增量原样传入写用例", async () => {
-    mocks.updateProjectDelta.mockResolvedValue(project);
-    const response = await router.request("/api/canvas/projects/p1234567890123", {
-      method: "PATCH",
-      body: JSON.stringify(delta),
-      headers: { "Content-Type": "application/json" },
-    });
+describe("PATCH /api/canvas/projects/:id/operations（operations 保存契约）", () => {
+  it("合法请求原样传入写用例并返回 revision / mutationId", async () => {
+    mocks.applyCanvasProjectOperations.mockResolvedValue({ revision: 4, mutationId: "mutation-0001" });
+    const response = await patchOperations(operationsBody);
     expect(response.status).toBe(200);
-    expect(mocks.updateProjectDelta).toHaveBeenCalledWith(
+    expect(await response.json()).toMatchObject({
+      data: { revision: 4, mutationId: "mutation-0001" },
+    });
+    expect(mocks.applyCanvasProjectOperations).toHaveBeenCalledWith(
       "p1234567890123",
       "01900000-0000-7000-8000-000000000001",
-      { ...delta },
-      { baseRevision: 3, lease: 42 },
+      {
+        mutationId: "mutation-0001",
+        baseRevision: 3,
+        lease: 42,
+        operations: operationsBody.operations,
+      },
     );
   });
 
-  it("拒绝没有节点 ID 的增量", async () => {
-    const response = await router.request("/api/canvas/projects/p1234567890123", {
-      method: "PATCH",
-      body: JSON.stringify({ ...delta, nodes: { upsert: [{ type: "text-node" }], delete: [] } }),
-      headers: { "Content-Type": "application/json" },
-    });
-    expect(response.status).toBe(422);
-    expect(mocks.updateProjectDelta).not.toHaveBeenCalled();
+  it("请求信封非法（缺 lease / baseRevision 缺失或非正 / mutationId 非法 / operations 为空或超 500）：422 common.invalid_request", async () => {
+    const envelopeCases = [
+      { ...operationsBody, operations: [] },
+      { ...operationsBody, operations: Array.from({ length: 501 }, () => operationsBody.operations[0]) },
+      { mutationId: "mutation-0001", baseRevision: 3, operations: operationsBody.operations },
+      { ...operationsBody, mutationId: "short" },
+      { ...operationsBody, baseRevision: 0 },
+      { mutationId: "mutation-0001", lease: 42, operations: operationsBody.operations },
+      { ...operationsBody, extra: 1 },
+    ];
+    for (const body of envelopeCases) {
+      const response = await patchOperations(body);
+      expect(response.status).toBe(422);
+      expect(((await response.json()) as { error: string }).error).toBe("common.invalid_request");
+    }
+    expect(mocks.applyCanvasProjectOperations).not.toHaveBeenCalled();
   });
 
-  it("租约失效映射为 409 并返回当前 revision", async () => {
-    mocks.updateProjectDelta.mockRejectedValueOnce(new CanvasLeaseLostError(8));
-    const response = await router.request("/api/canvas/projects/p1234567890123", {
-      method: "PATCH",
-      body: JSON.stringify(delta),
-      headers: { "Content-Type": "application/json" },
+  it("操作结构非法（未知类型 / 空路径 / 缺 value / 未知顶层字段）：422 canvas.invalid_operation", async () => {
+    const operationCases = [
+      { ...operationsBody, operations: [{ type: "unknown_op" }] },
+      { ...operationsBody, operations: [{ type: "patch_node", id: "n1", set: [{ path: [], value: 1 }] }] },
+      { ...operationsBody, operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data"] }] }] },
+      { ...operationsBody, operations: [{ type: "set_field", field: "title", value: 1 }] },
+    ];
+    for (const body of operationCases) {
+      const response = await patchOperations(body);
+      expect(response.status).toBe(422);
+      expect(((await response.json()) as { error: string }).error).toBe("canvas.invalid_operation");
+    }
+    expect(mocks.applyCanvasProjectOperations).not.toHaveBeenCalled();
+  });
+
+  it("项目不存在：404 canvas.project_not_found", async () => {
+    mocks.applyCanvasProjectOperations.mockResolvedValue(null);
+    const response = await patchOperations(operationsBody);
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { error: string }).error).toBe("canvas.project_not_found");
+  });
+
+  it("租约失效：409 canvas.editor_lease_lost 并携带当前版本", async () => {
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(new CanvasLeaseLostError(7));
+    const response = await patchOperations(operationsBody);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: "canvas.editor_lease_lost",
+      ctx: { revision: 7 },
     });
+  });
+
+  it("版本冲突：409 canvas.project_revision_conflict 并携带当前版本", async () => {
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(new CanvasRevisionConflictError(9));
+    const response = await patchOperations(operationsBody);
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
       error: "canvas.project_revision_conflict",
-      ctx: { revision: 8 },
+      ctx: { revision: 9 },
     });
+  });
+
+  it("同 mutationId 不同内容：409 canvas.mutation_id_reused", async () => {
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(new CanvasMutationIdReusedError());
+    const response = await patchOperations(operationsBody);
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: string }).error).toBe("canvas.mutation_id_reused");
+  });
+
+  it("对象不存在 / 已存在：409 + 对应原因；非法操作：422 canvas.invalid_operation", async () => {
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(new CanvasOperationRejectedError("canvas.object_missing", "missing"));
+    const missing = await patchOperations(operationsBody);
+    expect(missing.status).toBe(409);
+    expect(((await missing.json()) as { error: string }).error).toBe("canvas.object_missing");
+
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(new CanvasOperationRejectedError("canvas.object_conflict", "exists"));
+    const conflict = await patchOperations(operationsBody);
+    expect(conflict.status).toBe(409);
+    expect(((await conflict.json()) as { error: string }).error).toBe("canvas.object_conflict");
+
+    mocks.applyCanvasProjectOperations.mockRejectedValueOnce(new CanvasOperationRejectedError("canvas.invalid_operation", "bad"));
+    const invalid = await patchOperations(operationsBody);
+    expect(invalid.status).toBe(422);
+    expect(((await invalid.json()) as { error: string }).error).toBe("canvas.invalid_operation");
+  });
+
+  it("旧整快照 PATCH 路由已下线（404）", async () => {
+    const response = await router.request("/api/canvas/projects/p1234567890123", {
+      method: "PATCH",
+      body: JSON.stringify({ nodes: { upsert: [], delete: [] }, baseRevision: 3, lease: 42 }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(404);
+    expect(mocks.applyCanvasProjectOperations).not.toHaveBeenCalled();
   });
 });

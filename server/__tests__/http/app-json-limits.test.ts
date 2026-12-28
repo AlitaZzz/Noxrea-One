@@ -1,7 +1,7 @@
 /**
- * 文件域 JSON 端点 64KB 请求体上限回归测试。
- * app.ts 对 upload-ticket / upload-complete / 媒体编辑等 8 个 JSON 端点统一挂
- * jsonBodyLimit(64KB)，避免绕过全局分级上限读入任意大请求体。
+ * JSON 请求体上限回归测试：
+ * - 文件域 8 个端点统一挂 jsonBodyLimit(64KB)；
+ * - 画布域（含 operations 保存）挂 jsonBodyLimit(10MiB)（specs/canvas/canvas-save-operations-sync.md 规则 3）。
  */
 import { describe, expect, it } from "vitest";
 
@@ -37,5 +37,23 @@ describe("文件域 JSON 端点 64KB 请求体上限", () => {
       body: "{}",
     });
     expect(res.status).not.toBe(413);
+  });
+});
+
+describe("画布域 JSON 端点 10MiB 请求体上限", () => {
+  it("operations 请求体超过 10MiB → 413 common.body_too_large", async () => {
+    const body = JSON.stringify({
+      mutationId: "mutation-limit-0001",
+      baseRevision: 1,
+      lease: 1,
+      operations: [{ type: "create_node", node: { id: "n1", data: { pad: "x".repeat(10 * 1024 * 1024) } } }],
+    });
+    const res = await app.request("/api/canvas/projects/p123/operations", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: string }).error).toBe("common.body_too_large");
   });
 });

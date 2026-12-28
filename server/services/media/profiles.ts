@@ -15,6 +15,7 @@ import type { MediaProfile, MediaRendition } from "@server/core/database/generat
 import { prisma } from "@server/core/database/client";
 import { logEvent } from "@server/core/logger/utils";
 import type { RenditionKind } from "@server/services/storage/derived-keys";
+import { canonicalJson } from "@leosa/shared/canonical-json";
 
 /** 产物种类；与数据库 kind、对象键目录一致（key 域单点在 derived-keys）。 */
 export type { RenditionKind };
@@ -176,26 +177,6 @@ export const DEFAULT_SPRITE_PARAMS: SpriteParams = {
 
 export const DEFAULT_PROXY_RUNTIME: ProfileRuntime = { timeoutSeconds: 900 };
 export const DEFAULT_SPRITE_RUNTIME: ProfileRuntime = { timeoutSeconds: 120 };
-
-/**
- * 稳定 canonical JSON：对象键排序、数组保序、字符串转义交给 JSON.stringify。
- * 只接受 JSON 值（配方经 zod 校验后不会出现 undefined / 函数）。
- */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
-    if (encoded === undefined) throw new Error("canonicalJson received a non-JSON value");
-    return encoded;
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(",")}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return `{${keys
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-    .join(",")}}`;
-}
 
 function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");

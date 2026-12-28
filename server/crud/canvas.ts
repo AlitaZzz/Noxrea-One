@@ -8,6 +8,7 @@ import { Prisma, type CanvasProject } from "@server/core/database/generated/clie
 import { withTransaction, type DbTx } from "@server/core/database/transaction";
 import { withUserWriteTx } from "./user-write-lock";
 import { newId } from "@server/utils/id";
+import { CANVAS_MUTATION_RECEIPT_TTL_MS } from "@leosa/shared/canvas-operations";
 import { deriveCanvasSummary, toProjectSummary } from "@server/utils/canvas-summary";
 import { removeSourceFileRefsTx } from "./file-ref-ledger";
 import { stringifyJson, parseJsonObject } from "./json-column";
@@ -163,7 +164,10 @@ export async function updateProjectRowTx(
   }
 
   try {
-    const updated = await tx.canvasProject.update({ where: { id: row.id }, data });
+    // 内容写附带读取时的 revision 作为条件（数据库层 CAS，纵深防御）：
+    // 即使未来出现绕过用户写锁的写方，也不会把旧 revision 的快照覆盖到新内容上
+    const where = patch.canvasData !== undefined ? { id: row.id, revision: row.revision } : { id: row.id };
+    const updated = await tx.canvasProject.update({ where, data });
     return {
       ...updated,
       canvasData: parseJsonObject(updated.canvasData),
@@ -183,6 +187,62 @@ export async function getProjectRevision(id: string, userId: string): Promise<nu
     select: { revision: true },
   });
   return row?.revision ?? null;
+}
+
+function isCanvasMutationReceiptFresh(createdAt: Date, now: number): boolean {
+  return now - createdAt.getTime() <= CANVAS_MUTATION_RECEIPT_TTL_MS;
+}
+
+/** 事务内读取 operations 幂等回执（specs/canvas/canvas-save-operations-sync.md 规则 5）。 */
+export async function findCanvasMutationReceiptTx(
+  tx: DbTx,
+  projectId: string,
+  mutationId: string,
+): Promise<{ payloadDigest: string; revision: number } | null> {
+  const row = await tx.canvasMutationReceipt.findUnique({
+    where: { projectId_mutationId: { projectId, mutationId } },
+    select: { payloadDigest: true, revision: true, createdAt: true },
+  });
+  if (!row) return null;
+  const now = Date.now();
+  // 超过保留期的回执不再命中（规则 5.5）：即使清理任务尚未删除，也按无回执处理
+  if (isCanvasMutationReceiptFresh(row.createdAt, now)) {
+    return { payloadDigest: row.payloadDigest, revision: row.revision };
+  }
+  // 同时在事务内删除过期行，释放 (projectId, mutationId) 唯一键；
+  // 否则后续插入新回执会撞唯一约束，被误判为 500
+  await tx.canvasMutationReceipt.deleteMany({
+    where: {
+      projectId,
+      mutationId,
+      createdAt: { lt: new Date(now - CANVAS_MUTATION_RECEIPT_TTL_MS) },
+    },
+  });
+  return null;
+}
+
+/** 事务内写入 operations 幂等回执（与画布内容、revision 递增同一事务）。 */
+export async function createCanvasMutationReceiptTx(
+  tx: DbTx,
+  data: { projectId: string; mutationId: string; payloadDigest: string; revision: number },
+): Promise<void> {
+  await tx.canvasMutationReceipt.create({
+    data: { id: newId(), ...data },
+  });
+}
+
+/** 事务外只读查询回执（唯一约束冲突后的兜底重读，见 project-write 回执幂等）。 */
+export async function findCanvasMutationReceipt(
+  projectId: string,
+  mutationId: string,
+): Promise<{ payloadDigest: string; revision: number } | null> {
+  const row = await prisma.canvasMutationReceipt.findUnique({
+    where: { projectId_mutationId: { projectId, mutationId } },
+    select: { payloadDigest: true, revision: true, createdAt: true },
+  });
+  if (!row) return null;
+  if (!isCanvasMutationReceiptFresh(row.createdAt, Date.now())) return null;
+  return { payloadDigest: row.payloadDigest, revision: row.revision };
 }
 
 export async function deleteProject(id: string, userId: string) {

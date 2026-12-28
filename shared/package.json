@@ -51,6 +51,14 @@
       "types": "./canvas-summary.ts",
       "default": "./canvas-summary.ts"
     },
+    "./canvas-operations": {
+      "types": "./canvas-operations.ts",
+      "default": "./canvas-operations.ts"
+    },
+    "./canonical-json": {
+      "types": "./canonical-json.ts",
+      "default": "./canonical-json.ts"
+    },
     "./prompt-catalog": {
       "types": "./prompt-catalog.ts",
       "default": "./prompt-catalog.ts"

@@ -9,6 +9,8 @@
 import { testUid } from "../../helpers/test-ids";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { canonicalJson } from "@leosa/shared/canonical-json";
+
 import {
   databaseTestsEnabled,
   setupTestDatabase,
@@ -84,8 +86,8 @@ async function resetProfiles(): Promise<void> {
       seed.kind === "proxy" ? profiles.DEFAULT_PROXY_PARAMS : profiles.DEFAULT_SPRITE_PARAMS;
     const data = {
       kind: seed.kind,
-      params: profiles.canonicalJson(params),
-      runtime: profiles.canonicalJson(seed.runtime),
+      params: canonicalJson(params),
+      runtime: canonicalJson(seed.runtime),
     };
     await prisma.mediaProfile.upsert({
       where: { id: seed.id },
@@ -357,7 +359,7 @@ describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回�
     await prisma.mediaProfile.update({
       where: { id: profiles.PROXY_PROFILE_ID },
       data: {
-        params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 }),
+        params: canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 }),
       },
     });
     expect((await profiles.loadActiveMediaProfiles()).proxy.params.maxShortSide).toBe(640);
@@ -390,8 +392,8 @@ describe.skipIf(!databaseTestsEnabled)("配方播种、快照与 superseded 回�
     await prisma.mediaProfile.update({
       where: { id: profiles.PROXY_PROFILE_ID },
       data: {
-        params: profiles.canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 }),
-        runtime: profiles.canonicalJson({ timeoutSeconds: 300 }),
+        params: canonicalJson({ ...profiles.DEFAULT_PROXY_PARAMS, maxShortSide: 640 }),
+        runtime: canonicalJson({ timeoutSeconds: 300 }),
       },
     });
 
