@@ -53,7 +53,8 @@ export default function CanvasSaveRecoveryDialog() {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) saveManager.dismissSaveRecovery();
+        // 正在执行恢复 / 放弃时不允许关闭：避免请求进行中关闭后出现无决策状态的重开入口
+        if (!open && busy === null) saveManager.dismissSaveRecovery();
       }}
     >
       <DialogContent className="sm:max-w-[440px]">

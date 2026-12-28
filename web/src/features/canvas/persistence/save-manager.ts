@@ -1270,6 +1270,7 @@ class SaveManager {
       const retryAfter = res.status === 429
         ? parseRetryAfterMs(res.headers.get("Retry-After"))
         : undefined;
+      void res.body?.cancel().catch(() => {});
       this.onRetryableFailure(
         retryAfter === undefined ? undefined : Math.min(MAX_SAVE_RETRY_AFTER_MS, retryAfter),
       );
