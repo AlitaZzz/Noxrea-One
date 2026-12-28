@@ -95,7 +95,7 @@
 
 ### 2. operations 生成（客户端 diff）
 
-1. 保存器以「已确认基线文档」与「当前待保存快照」比较生成 operations。待保存快照沿用现有清洗规则（剔除 React Flow 运行时字段、连线 `style` / `markerEnd`、未解决上传占位节点及其悬空连线等）；清洗剔除的内容不产生 operations。比较与提交均按 JSON 值语义：对象键序无关、数组有序、`undefined` 与缺失键等价（快照在比较前按 JSON 序列化语义规范化，丢弃 `undefined` 值与函数）；值域内不得出现非有限数。
+1. 保存器以「已确认基线文档」与「当前待保存快照」比较生成 operations。待保存快照沿用现有清洗规则（剔除 React Flow 运行时字段、连线 `style` / `markerEnd`、未解决上传占位节点及其悬空连线等）：未解决上传占位指带瞬时 `data.upload`（上传中或失败）且没有有效 `src` 的节点，不进入快照且其连线一并剔除；保留节点上的 `data.upload`（`blob:` 预览 URL、进度版本、失败上下文）属于会话运行时状态，保存与加载归一化时一律整体剥离，不得进入快照、本地记录或服务端文档。清理剔除的内容不产生 operations。比较与提交均按 JSON 值语义：对象键序无关、数组有序、`undefined` 与缺失键等价（快照在比较前按 JSON 序列化语义规范化，丢弃 `undefined` 值与函数）；值域内不得出现非有限数。
 2. 差异按对象生成，不提交整批画布快照：
    - **节点**：基线不存在的节点 → `create_node`；存在的节点按叶子字段比较，有差异 → `patch_node`（对象逐层下钻比较；数组与非对象按叶子整值替换，不进入数组内部；仅重排数组元素属于叶子整值变化，按整数组替换提交）；基线存在而当前不存在的节点 → `remove_node`。
    - **边**：基线不存在 → `create_edge`；对象有任何差异 → `replace_edge`；基线存在而当前不存在 → `remove_edge`。
@@ -444,9 +444,15 @@
   - 同步修订规则 2.4、10.1 与 [canvas-autosave-history-semantics.md](canvas-autosave-history-semantics.md) 规则 4.1；补 `TimelineEditorTrimPreview.test.tsx` 立即保存意图断言与 `PublicApi.test.tsx` Director 关闭写回断言。
   - 验证：`npm run typecheck` 通过；变更文件 ESLint 通过（`TimelineEditor.tsx` 仅保留 2 条既有 hooks 警告）；`npm run check:spec-links`（954 条链接 / 1636 处路径引用）通过；web 定向 4 文件 / 87 用例（TimelineEditorTrimPreview、PublicApi、TextInlineEditor、TimelineInspector）通过；`TimelineEditor*.test.tsx` 全套 8 文件 / 39 用例通过。
 - 节点写入口显式 `saveIntent` 契约收口（2026-12-28，用户确认按该方案实现）：
-  - `canvas-document-store` 新增 `NodeSaveIntent` / `NodeWriteOptions` / `NodeVisualPatch`；`updateNodeData` 与 `updateNodeVisual` 接受 `saveIntent` 并只发出一次对应意图（默认 `debounced`）；`updateNodeVisual` 的 `immediate` 布尔参数删除，position 合并分支与非 position 委托分支统一走 `saveIntent`。
+  - `canvas-document-store` 新增 `NodeSaveIntent`（经 `canvas-store` 导出）与内部 `NodeWriteOptions` / `NodeVisualPatch`；`updateNodeData` 与 `updateNodeVisual` 接受 `saveIntent` 并只发出一次对应意图（默认 `debounced`）；`updateNodeVisual` 的 `immediate` 布尔参数删除，position 合并分支与非 position 委托分支统一走 `saveIntent`。
   - 迁移直接组合：`gen-settings`、`ratio-size`（含动画结束清理写回，避免立即保存被压回 2s）、`ref-order`、`ImageNode` 主图切换与尺寸回填、`GenerationDownloadFailedOverlay`、`generation-cancel`、`use-sse-task-monitor`、`TimelineEditor.syncToNode`、`useDirectorBridge.onSaveState`、`useEditableTitle`、`NodeToolbar` 分组配色、`upload-pipeline` replace sink 与重试成功回填、视频分离音频后的音轨结论、Agent `update_node`、提交阶段任务绑定写回。
   - 清理派生节点写入后的重复 `markDirtyImmediate()`：`commitDerivedNodes` 的 `addNodes` / `addEdges` 已发出 immediate，派生动作不再额外补发。`markDirtyImmediate()` 仅保留用于无直接节点写入的交互收尾（视口移动结束、文本退出编辑、提示词 flush）、异步 / 批量聚合（上传批次收尾、Agent 工具轮次）以及 `setNodes` / `applySelection` 等整体写回路径。
   - 补 `save-intent.test.ts` 单次意图断言（`updateNodeData` 与 `updateNodeVisual` 的 position / 非 position 分支）并更新 `use-editable-title.test.ts`、`PublicApi.test.tsx` 的写入参数与 no-debounced 断言。
   - 验证：`npm run typecheck` 通过；变更文件 ESLint 通过（`TimelineEditor.tsx` 仅保留 2 条既有 hooks 警告）；`npm run check:spec-links`（954 条链接 / 1636 处路径引用）通过；web 定向 20 文件 / 216 用例通过（含 store / save-intent、标题 / Director 桥、提示词与参数、上传管道、SSE 监控、时间线裁剪预览、节点测试、三生成面板与架构分层）；`TimelineEditor*.test.tsx` 全套 8 文件 / 39 用例通过；后续复核清理后再跑 11 文件 / 84 用例通过（Agent 执行器、生成提交、上传管道、打光 / 多视角、音频 / 图片节点、三生成面板）。
+- 整条保存链路复查与根因修复（2026-12-28）：
+  - 上传瞬时态污染：原清洗仅剔除「有 error 且无 src」的失败占位，上传中占位（无 src、带 `blob:` 预览）与原地替换节点的 `data.upload` 会进入保存快照 / 本地记录，刷新后可能带着失效 blob 预览卡在上传遮罩（进度版本与重试上下文均已丢失）。修复新增 `shared/upload-state.ts` 统一 `isUnresolvedUploadNode` / `withoutUploadState`：`save-manager.stripRuntimeFields` 剔除全部未解决上传占位（上传中或失败且无有效 src）及其悬空连线，保留节点剥离 `data.upload`；`canvas-document-store.normalizeDocumentPayload` 在握手 / 本地记录加载时执行同一清洗，历史或本地记录中的失效上传会话也不会复活；规则 2.1 同步补充。
+  - 视口重置与死代码：`resetViewport` 在 `fitView` 前直接改 `store.viewport` / `_liveViewport` 且不发保存意图；当 `fitView` 目标恰为默认视口时 `syncLiveViewport` 同值守卫会吞掉全部保存意图，且 store `viewport` 与 React Flow 实际视口脱节。`setViewport` store 写入无生产调用方（仅测试使用）。已删除两方法，Ctrl+0 / 重置视图只调用 React Flow `fitView`，由 `onViewportChange`（debounced）与 `onMoveEnd`（immediate）统一驱动保存。
+  - 401 响应体未释放：`onBatchRejected` 的 401 分支补充 `res.body?.cancel()`，与 408 / 429 分支一致。
+  - 同步更新测试：`save-manager.test.ts` 覆盖上传中 / 失败占位剔除与保留节点剥离 `upload` 状态；`canvas-store.test.ts` 覆盖加载归一化丢弃未解决占位 / 连线并剥离 `upload`；`use-canvas-viewport-actions.test.ts` 覆盖重置视图不预改 live viewport 且后续视口事件仍正常保存；`canvas-edit-actions.test.ts` 改用 `syncLiveViewport` 模拟用户视角。
+  - 验证：`npm run typecheck` 通过；变更文件 ESLint 通过；`npm run check:spec-links`（954 条链接 / 1636 处路径引用）通过；save-manager / journal 全套 8 文件 / 73 用例通过；store / 操作 / 视口 / 键盘 / 上传 / 架构 8 文件 / 161 用例通过；会话测试 1 文件 / 40 用例通过。
 - 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。「处理未保存修改」重开按钮、恢复提示链路、beforeunload 覆盖判断、视口停止即存、文本退出编辑即存与生成面板提示词保存均已在真实浏览器验证；时间线与 Director 的立即保存意图及写入口 `saveIntent` 契约由组件 / 公共 API 测试覆盖，未做本轮浏览器走查。
