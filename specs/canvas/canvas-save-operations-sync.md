@@ -249,6 +249,7 @@
 1. 三档保存意图与延迟（`debounced` 2000ms、`immediate` 100ms、`undo` 500ms）与 `MAX_SAVE_WAIT=10000ms` 保持不变；批次生成仍在既有防抖到点之后。视口移动结束、文本退出编辑、生成面板提示词结束交互、时间线合法提交与 Director 关闭写回在确实发生实际编辑时额外触发 `immediate`（规则 2.4），连续交互期间仍以 `debounced` 与 `MAX_SAVE_WAIT` 为准。
 2. `project-restored` 语义保持：真正切换项目清空上一项目未派发的内存编辑与基线（本地记录已落盘，不随切换删除）；同项目恢复保留 `expired`。
 3. 拖动预览、时间线草稿不进入保存的既有边界不变（[canvas-autosave-history-semantics.md](canvas-autosave-history-semantics.md) 规则 5）。
+4. 节点写入入口显式携带保存意图：`canvas-document-store` 的 `updateNodeData` 与 `updateNodeVisual` 接受 `saveIntent: "debounced" | "immediate"`（默认 `debounced`），一次节点写入只发出一次对应保存意图；`updateNodeVisual` 不再接受独立 `immediate` 布尔参数，position 合并写分支同样按 `saveIntent` 单次发出意图。规则 2.4 的停止交互立即写回由写入口直接声明 `saveIntent: "immediate"`，不得先发 `debounced` 再由调用方补发 `immediate`；`markDirtyImmediate()` 仅保留给无直接节点写入的交互收尾（视口移动结束、文本退出编辑、提示词 flush）、派生 / 异步 / 批量写入聚合以及 `setNodes` / `applySelection` 等整体写回路径。
 
 ### 11. 页面生命周期（替代 keepalive）
 
@@ -442,4 +443,10 @@
   - 其余输入框核查结果：生成参数（`ParamFields` 的 text / textarea / number / slider / select / switch）经 `writeGenSettings` 默认 `immediate` 保存；`AnnotationPanel`、`AudioSpeedPanel`、`LightingPanel`、`MultiAngleEditor` 等面板输入只写本地草稿，确认动作经派生节点 / 上传管道写回并已触发 `markDirtyImmediate`；`ProjectToolbar` 项目名与 `AgentDrawer` 会话标题不属于画布文档保存链路（项目 / 会话 API）。
   - 同步修订规则 2.4、10.1 与 [canvas-autosave-history-semantics.md](canvas-autosave-history-semantics.md) 规则 4.1；补 `TimelineEditorTrimPreview.test.tsx` 立即保存意图断言与 `PublicApi.test.tsx` Director 关闭写回断言。
   - 验证：`npm run typecheck` 通过；变更文件 ESLint 通过（`TimelineEditor.tsx` 仅保留 2 条既有 hooks 警告）；`npm run check:spec-links`（954 条链接 / 1636 处路径引用）通过；web 定向 4 文件 / 87 用例（TimelineEditorTrimPreview、PublicApi、TextInlineEditor、TimelineInspector）通过；`TimelineEditor*.test.tsx` 全套 8 文件 / 39 用例通过。
-- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。「处理未保存修改」重开按钮、恢复提示链路、beforeunload 覆盖判断、视口停止即存、文本退出编辑即存与生成面板提示词保存均已在真实浏览器验证；时间线与 Director 的立即保存意图由组件 / 公共 API 测试覆盖，未做本轮浏览器走查。
+- 节点写入口显式 `saveIntent` 契约收口（2026-12-28，用户确认按该方案实现）：
+  - `canvas-document-store` 新增 `NodeSaveIntent` / `NodeWriteOptions` / `NodeVisualPatch`；`updateNodeData` 与 `updateNodeVisual` 接受 `saveIntent` 并只发出一次对应意图（默认 `debounced`）；`updateNodeVisual` 的 `immediate` 布尔参数删除，position 合并分支与非 position 委托分支统一走 `saveIntent`。
+  - 迁移直接组合：`gen-settings`、`ratio-size`（含动画结束清理写回，避免把立即保存压回 2s）、`ref-order`、`ImageNode` 主图切换与尺寸回填、`GenerationDownloadFailedOverlay`、`generation-cancel`、`use-sse-task-monitor`、`TimelineEditor.syncToNode`、`useDirectorBridge.onSaveState`、`useEditableTitle`、`NodeToolbar` 分组配色、`upload-pipeline` replace sink。
+  - `markDirtyImmediate()` 仅保留用于无直接节点写入的交互收尾（视口移动结束、文本退出编辑、提示词 flush）、派生 / 异步 / 批量聚合（上传批次、派生节点后 mark、图 / 视频派生动作）以及 `setNodes` / `applySelection` 等整体写回路径。
+  - 补 `save-intent.test.ts` 单次意图断言（`updateNodeData` 与 `updateNodeVisual` 的 position / 非 position 分支）并更新 `use-editable-title.test.ts`、`PublicApi.test.tsx` 的写入参数与 no-debounced 断言。
+  - 验证：`npm run typecheck` 通过；变更文件 ESLint 通过（`TimelineEditor.tsx` 仅保留 2 条既有 hooks 警告）；`npm run check:spec-links`（954 条链接 / 1636 处路径引用）通过；web 定向 20 文件 / 216 用例通过（含 store / save-intent、标题 / Director 桥、提示词与参数、上传管道、SSE 监控、时间线裁剪预览、节点测试、三生成面板与架构分层）；`TimelineEditor*.test.tsx` 全套 8 文件 / 39 用例通过。
+- 未验证 / 未完成：本期无阻断性缺口；未在生产容器内单独执行迁移命令（开发 / 生产配置指向同一 PostgreSQL 库，`migrate deploy` 已确认无待应用迁移，部署 entrypoint 仍会幂等执行）。「处理未保存修改」重开按钮、恢复提示链路、beforeunload 覆盖判断、视口停止即存、文本退出编辑即存与生成面板提示词保存均已在真实浏览器验证；时间线与 Director 的立即保存意图及写入口 `saveIntent` 契约由组件 / 公共 API 测试覆盖，未做本轮浏览器走查。
