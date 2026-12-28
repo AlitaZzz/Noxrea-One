@@ -72,6 +72,7 @@ const ports = vi.hoisted(() => ({
     seekToEdge?: boolean,
   ) => void),
   seekCommit: null as null | ((seconds: number) => void),
+  setTrackMuted: null as null | ((trackId: string, muted: boolean) => void),
 }));
 vi.mock("@/features/canvas/timeline/editor/TimelineTracks", () => ({
   TimelineTracks: (props: {
@@ -82,9 +83,11 @@ vi.mock("@/features/canvas/timeline/editor/TimelineTracks", () => ({
       seekToEdge?: boolean,
     ) => void;
     onSeekCommit: (seconds: number) => void;
+    onSetTrackMuted: (trackId: string, muted: boolean) => void;
   }) => {
     ports.trimPreview = props.onTrimPreview;
     ports.seekCommit = props.onSeekCommit;
+    ports.setTrackMuted = props.onSetTrackMuted;
     return null;
   },
 }));
@@ -117,6 +120,7 @@ vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   checkTimelineExportSupport,
 }));
 
+import { subscribeCanvasSaveIntent } from "@/features/canvas/persistence/save-intent";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {
@@ -179,8 +183,7 @@ function trimmedPreview(data: TimelineNodeData): TimelineNodeData {
   };
 }
 
-function mountEditor(): void {
-  const data = timelineData();
+function mountEditor(data: TimelineNodeData = timelineData()): void {
   act(() => {
     useCanvasStore.setState({
       nodes: [{
@@ -205,6 +208,7 @@ beforeEach(() => {
   player.state.data = null;
   ports.trimPreview = null;
   ports.seekCommit = null;
+  ports.setTrackMuted = null;
   checkTimelineExportSupport.mockReset();
   checkTimelineExportSupport.mockReturnValue(new Promise(() => {}));
   useCanvasStore.setState({ timelineNodeId: null, timelineSyncState: { status: "unknown", nodeId: null } });
@@ -241,6 +245,23 @@ describe("TimelineEditor 可视裁剪松手后的预览定位", () => {
 
     act(() => { ports.trimPreview?.(null, null); });
     expect(player.state.time).toBe(1.2);
+  });
+
+  it("合法提交写回节点时触发立即保存意图", () => {
+    const intents: string[] = [];
+    const unsubscribe = subscribeCanvasSaveIntent((intent) => intents.push(intent.kind));
+    try {
+      mountEditor(createEmptyTimelineData("保存意图测试"));
+      const trackId = (useCanvasStore.getState().nodes[0]!.data as TimelineNodeData).tracks[0]!.id;
+      act(() => { ports.setTrackMuted?.(trackId, true); });
+      expect(useCanvasStore.getState().timelineSyncState).toEqual({
+        status: "synced",
+        nodeId: NODE_ID,
+      });
+      expect(intents).toContain("immediate");
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("文本裁剪只更新预览文档，画面保持在播放头帧", () => {

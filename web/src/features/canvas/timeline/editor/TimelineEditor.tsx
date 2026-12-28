@@ -52,6 +52,7 @@ import { pauseAllVideos } from "@/features/canvas/shared/video-playback-registry
 import {
   beginSessionHistoryBatch,
   endSessionHistoryBatch,
+  markDirtyImmediate,
   TIMELINE_SYNC_HISTORY_SCOPE,
   useCanvasStore,
 } from "@/features/canvas/stores/canvas-store";
@@ -935,6 +936,9 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
         forceHistory: true,
         historyScope: TIMELINE_SYNC_HISTORY_SCOPE,
       });
+    // 每次合法提交（含检查器 / 就地文本失焦、步进、内部撤销重做）都是停止编辑的写回点：
+    // 与文本节点、标题一致触发 100ms 立即保存，不等待节点写入默认的 2s 防抖
+    markDirtyImmediate();
     lastSyncedDataRef.current = writtenData;
     markSyncState("synced");
     return true;
