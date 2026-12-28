@@ -195,7 +195,7 @@ export interface HistoryPushOptions {
 /** 节点写入的保存意图；默认 debounced（连续编辑），离散提交显式传 immediate */
 export type NodeSaveIntent = "debounced" | "immediate";
 
-export interface NodeWriteOptions extends HistoryPushOptions {
+interface NodeWriteOptions extends HistoryPushOptions {
   /**
    * 写入后的保存意图。默认 debounced（2s trailing，连续编辑）；
    * 失焦 / 提交 / 离散操作等停止交互写回传 immediate（100ms），
@@ -204,7 +204,7 @@ export interface NodeWriteOptions extends HistoryPushOptions {
   saveIntent?: NodeSaveIntent;
 }
 
-export interface NodeVisualPatch extends NodeWriteOptions {
+interface NodeVisualPatch extends NodeWriteOptions {
   data?: Record<string, unknown>;
   style?: Record<string, unknown>;
   position?: { x: number; y: number };

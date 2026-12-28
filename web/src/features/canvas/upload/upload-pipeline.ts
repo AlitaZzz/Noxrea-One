@@ -16,7 +16,7 @@
  * - 每个占位带 version，异步回调前校验 version 与节点是否仍存在，
  *   不匹配说明节点已被撤销 / 删除，直接放弃写入。
  * - 所有 blob: 预览 URL 由管道统一释放，无论成功、失败还是节点被移除。
- * - replace sink 成功走 updateNodeVisual(saveIntent=immediate) 写回，保持原有
+ * - replace sink 成功走 updateNodeVisual({ ..., saveIntent: "immediate" }) 写回，保持原有
  *   「上传完成即落盘」语义；失败回滚到上传前的 data / style 快照。
  */
 "use client";
@@ -566,7 +566,7 @@ async function runUploads(
       if (p.node) {
         applyUploadResult(p.node.id, r.value, retryContextOf(p, source));
       } else {
-        // 原地替换：走事件通道 + immediate，保持「上传完成立即落盘」语义
+        // 原地替换：走 updateNodeVisual + saveIntent immediate，保持「上传完成立即落盘」语义
         const clear: Record<string, undefined> = {};
         if (sink.kind === "replace-node") {
           for (const f of sink.clearFields ?? []) clear[f] = undefined;
