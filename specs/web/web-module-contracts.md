@@ -91,14 +91,14 @@ export function runProjectWrite<T>(fn: () => Promise<T>): Promise<T>;
 ```
 
 - 全局单实例、FIFO；同一时刻只允许一个项目域服务端写请求。项目改名/封面命令与 canvas `save-manager` 的保存都调用它，不得各自创建互斥锁。
-- 互斥范围只包网络写请求，不包 UI 乐观更新、历史压栈、画布快照生成；长任务不得进入临界区。
+- 互斥范围只包网络写请求，不包 UI 乐观更新、历史压栈、画布快照生成；长任务不得进入临界区。共用写通道内的网络请求必须有界超时（项目元数据写 30s 中止、画布保存 30s 中止），挂起请求不得长期占用串行通道阻塞后续写；超时按普通请求失败处理（元数据写回滚并提示，画布保存按可重试失败退避）。
 - 现状语义必须保留：元数据写不参与 revision 门禁、不递增 revision；同页并发写被串行化，因此 409 只可能来自跨页/租约失效。
 - 互斥边界只覆盖携带 `revision` / 租约的项目写：画布保存、项目改名、封面。`createProject` / `deleteProject` 不经过 `runProjectWrite`——创建产生新的项目身份，不与既有项目的 revision 交互；删除的现有调用点（画布页与项目列表页）都在删除前先 `await flushCanvasSave()`，删除时不可能有保存在飞。后续调用方若绕过该前置条件，在途或迟到保存会收到 404 并进入失败重试，不会被误判为会话过期（409 语义专属于租约失效）。
 
 `projectApi` 按职责拆开，禁止在 entity 与 canvas 各留一份：
 
 - `entities/project` 内部使用 `listProjects` / `createProject` / `updateProject` / `deleteProject` 元数据接口，不导出 API 对象。
-- canvas 持久化层使用 `saveProjectRaw` / `saveProjectDeltaRaw`（含 keepalive 语义），不得重新实现保存协议。
+- canvas 持久化层使用 operations 保存传输（原 `saveProjectRaw` / `saveProjectDeltaRaw`，含 keepalive 语义；2026-12-28 起由 [canvas-save-operations-sync.md](../canvas/canvas-save-operations-sync.md) 取代为 operations 传输），不得重新实现保存协议。
 - `entities/project.createProject(name?: string): Promise<ProjectSummary | null>`：省略名称时使用 `Project ${当前列表长度 + 1}`（沿用现有默认命名），成功后写入 `activeProjectId` 并返回摘要；请求失败或接口未返回数据时由 store 统一提示并返回 `null`，不向调用方抛错，调用方收到 `null` 不得导航。会话已切换时丢弃迟到响应，不提示也不写列表。不接收、不返回画布内容。服务端以空 `canvasData` 创建，读取端 `restoreFromProject` 对缺失字段使用既有默认值；不新增/修改任何持久化字段。
 - `getProjectRevision(id): number | null` 是同步只读 selector：列表无此项目时返回 `null`，由 canvas `save-manager` 折算为初始 revision `1`（与现状 `?? 1` 等价）；禁止把 `null` 写进保存请求。
 - `activateProject(projectId)` 只写内存会话标记，不请求、不持久化；项目身份的唯一真相源仍是 URL。
@@ -126,7 +126,7 @@ export type CanvasSaveIntent =
 - `canvas-document-store` 只允许被 `canvas-store`（React 适配/命令面）与 `save-manager`（读取 + 意图订阅）导入；其他画布内部代码一律经 `canvas-store` 访问。该不变量保证保存器在任一动作可达前已完成订阅，由架构测试锁定。
 - 删除 `canvas-save-source.ts` / `canvas-save-registration.ts` 与 `features/canvas/index.ts` 的副作用导入。不存在注册表、注册时机、未注册抛错或空快照兜底。意图订阅在 `save-manager` 模块求值时建立；保存器是意图的唯一订阅者，不依赖任何组件生命周期。
 - `restoreFromProject` 在切换内容所有者前发出 `project-restored` 意图，保存器据此清理未派发编辑与基线；`clearExpired` 语义保持现行为（仅真正项目切换清除过期态，同项目/首次加载保留）。
-- 保存器的其余协作者按层归属：`getCanvasLease` / `useSessionExpiredStore` 随会话迁入 canvas；revision 读取走 `entities/project.getProjectRevision`；写互斥走 `entities/project.runProjectWrite`；`projectApi.saveProjectRaw` / `saveProjectDeltaRaw` 是 canvas 内部保存传输。
+- 保存器的其余协作者按层归属：`getCanvasLease` / `useSessionExpiredStore` 随会话迁入 canvas；revision 读取走 `entities/project.getProjectRevision`；写互斥走 `entities/project.runProjectWrite`；`project-transport.saveProjectOperationsRaw` 是 canvas 内部保存传输（2026-12-28 起，原 `saveProjectRaw` / `saveProjectDeltaRaw` 已删除）。
 - 架构测试按文件级 import 图判定无环，`import type` 边同样计入；不得以运行期注册、模块级可替换槽位或动态导入规避静态依赖。
 
 ### 规则 3：`adoptProject` 拆分
@@ -311,7 +311,7 @@ export function uploadOne(
 8. **公共 API 清理**：是否确认 feature barrel 中的 store/内部组件/内部 hook 导出随 entity 迁移直接删除，不保留旧导出兼容？
 9. **画布会话/保存归属**：是否确认把 `use-canvas-session`、`save-manager`、`canvas-lease`、`session-expired-store` 与画布文档类型从 `features/project` 迁入 `features/canvas`；`save-mutex` 以 `runProjectWrite` 留在 `entities/project` 供双方共用；`ProjectListPage` 的 flush 由 app 注入 `flushCanvasSave`，且项目路由壳作为客户端组件或客户端桥完成注入？
 10. **导演台/上传边界**：是否确认 `DirectorOverlay` 改为公开 props + page 级 `useDirectorBridge`，`uploadMany` / `uploadOne` 下沉 `entities/asset`、canvas 删除 raw sink，`features/director` / `features/auth` / `features/assets` 不再导入 canvas；`DirectorEntityMeta` 与可序列化状态迁入 entity，只有运行时联合 `DirectorEntity` 留在 feature？
-11. **项目 API 与采纳拆分**：是否确认 `projectApi` 元数据接口留在 `entities/project`、`saveProjectRaw` / `saveProjectDeltaRaw` 归 canvas；`createProject` 成功时只返回 `ProjectSummary`、失败时提示并返回 `null`；SSE 握手按“canvas 校验 → entity 摘要 upsert → canvas 恢复”拆分？
+11. **项目 API 与采纳拆分**：是否确认 `projectApi` 元数据接口留在 `entities/project`、保存传输（现为 `saveProjectOperationsRaw`）归 canvas；`createProject` 成功时只返回 `ProjectSummary`、失败时提示并返回 `null`；SSE 握手按“canvas 校验 → entity 摘要 upsert → canvas 恢复”拆分？
 12. **用户契约**：是否确认 `entities/user` 按“关键契约”承接 `UserInfo`、会话命令、偏好命令、SSR cookie 契约与 `CachedUserProvider`，并删除 `useAuthStore` 对外导出？
 13. **导演类型**：是否确认只迁 `Shot` / `SceneState` / `DirectorEntityMeta` / `DirectorEntityState` / `DirectorStateData` 到 `entities/director`，只有运行时联合 `DirectorEntity` 留在 feature？
 14. **ports/slots**：是否确认全部必填、由 app 显式提供 no-op / `() => null`，并要求稳定引用与契约测试，而不是在 canvas 内部做可选链兜底？
@@ -364,3 +364,5 @@ export function uploadOne(
 - 2026-11-24 规则 7.1 实现与根因修复（工作区未提交；用户要求音量 UI 及项目内同类 UI 使用手形指针，未另行立 Spec，按 AGENTS.md 十二.1 简化流程并在本 Spec 记录唯一权威规则）。初版在 `web/src/components/ui/slider.tsx` 的 Root 加入 `cursor-pointer disabled:cursor-not-allowed`，当时 `tsc --noEmit`、变更文件 ESLint、定向 3 文件 63 用例、全量 web Vitest `--maxWorkers=1` 267 文件 / 2412 用例通过，浏览器实测启用态 thumb/root 与静音按钮为 `cursor: pointer`。反证复核发现 `disabled:` 变体只匹配原生 `:disabled`，不会命中 Radix 输出的 `data-disabled`，禁用态仍显示手形；初版验证结论不代表当前实现。当前根因修复按规则 7.1 改用 `data-disabled:cursor-not-allowed`，Root 与 Thumb 都显式声明启用/禁用光标，并由 `Slider.test.tsx` 断言真实 `data-disabled` 属性与有效变体，不保留无效 `disabled:` 光标类；静音按钮与检查器原生 range 的既有契约不变。修复后验证：web `tsc --noEmit` 通过；修改文件 ESLint 通过；定向 4 文件 46 用例通过；全量 web Vitest `--maxWorkers=1` 267 文件 / 2413 用例通过。未验证：真实浏览器中的禁用态计算样式（本会话浏览器预览被另一会话的 3000 端口服务占用，未以该页面作为证据）；用户验收与 commit/push 未进行。
 
 - 2026-11-25 规则 7.1 审查补齐（工作区未提交）：双轴审查指出共享 Slider 只在 Root/Thumb 声明指针契约，Track/Range 缺显式 `cursor-pointer` / `data-disabled:cursor-not-allowed`。现四个部分的类名同源，并由 `Slider.test.tsx` 断言启用态全部为手形、禁用态全部用 `data-disabled` 变体且无无效的 `disabled:` 变体。独立复核进一步指出 Thumb 上 `data-disabled:cursor-not-allowed` 与基础 `cursor-pointer` 等优先级，若生成顺序靠前会被覆盖；现把禁用变体排在基础手形类之后，并由测试锁定顺序，确保禁用态真实生效。自动化（串行）：web `tsc --noEmit` 通过；变更文件 ESLint 0 error；Slider 定向 7 用例复验通过；全量 web Vitest 单 worker 271 文件 / 2466 用例全部通过。2026-11-25 浏览器预览补验（已验证事实）：在真实 Chrome 时间线编辑器的预览监听音量 Slider 上读取四部分计算样式，启用态 Root/Track/Range/Thumb 均为 `cursor: pointer`；按 Radix 实际 `data-disabled` 表达设置禁用态后四部分均为 `cursor: not-allowed`，Thumb 命中测试落到非 Thumb 元素。未验证：由业务状态自然触发的禁用态（本次通过 `data-disabled` 属性注入验证计算样式）；用户验收与 commit/push 未进行。
+
+- 2026-12-28 写通道超时（工作区未提交，保存同步复查衍生修复）：共用 `runProjectWrite` 串行通道的项目元数据写请求（`entities/project/api.ts` 的 `updateProject`）增加 30s 超时中止，避免挂起请求长期占用写通道阻塞画布保存；超时按普通请求失败由 store 回滚并提示。新增 `__tests__/entities/project/api.test.ts` 锁定超时信号；规则 1「项目写互斥与项目 API 拆分」已补该约束；该约束已由用户于 2026-12-28 确认，状态保持「已实现」不变。

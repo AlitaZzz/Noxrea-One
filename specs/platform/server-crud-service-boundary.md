@@ -2,6 +2,13 @@
 
 状态：已实现（2026-11-04 起草；2026-11-04 修订：补全 `http → crud` 白名单、澄清聚合与账本边界、修正事务计数；2026-11-04 二次修订：按审核结论修正终态写入原子性、账本批量原语改名、画布写原语签名与增量合并归属；2026-11-04 三次修订：按二次审核结论修正画布写原语返回值与 P2025 语义、`applyCanvasDelta` 合并语义、账本调用方清单、头像校验链、终态返回投影与 `adjustFileRefCountTx` 改名；2026-11-04 四次修订：按三次审核结论修正封面账本条件写入与 P2025 早退、全量/增量统一的 revision 冲突判定与原子递增、内容账本短路；2026-11-04 用户确认；2026-11-09 用户确认全部验收并指示改为「已实现」，实现随本次提交入库）
 
+> 2026-12-28 画布内容保存改为 operations 写入（[canvas-save-operations-sync.md](../canvas/canvas-save-operations-sync.md)）：
+> `updateProjectDelta`、`applyCanvasDelta`、`server/utils/canvas-delta.ts` 与 `withContentWriteTx` 已删除；
+> `project-write` 的写用例为 `updateProject`（元数据）与 `applyCanvasProjectOperations`（operations 内容写，
+> 幂等回执写入同事务）；`crud/canvas.ts` 新增回执原语 `findCanvasMutationReceiptTx` / `createCanvasMutationReceiptTx` /
+> `findCanvasMutationReceipt`，`updateProjectRowTx` 的内容写 where 附带读取时 revision 作数据库层 CAS。
+> 本文其余涉及旧写路径的历史迁移记录保持原样，现行规则以本节与验收 5 / 22 的更新文本为准。
+
 ## 背景
 
 2026-11-04 的服务端结构盘点确认：HTTP 路由整体是薄的“鉴权 → 校验 → 调用 → 错误映射”层，`services` 承担队列、存储、任务、Agent、网关等编排职责，但 `crud` 已不是单向的数据访问层：多个 `crud` 模块直接导入 `services`，同时 `services` 又导入 `crud`，形成包级双向依赖。
@@ -103,7 +110,7 @@
 - `file_ref` / `file_ref_count` 账本不是独立业务聚合，而是跨聚合共享的**事务内引用完整性原语**，由 `crud/file-ref-ledger` 提供。宿主聚合（资产、画布、用户头像）可以在自己的事务内写入账本，这不构成跨聚合编排；账本函数不得访问外部系统、发布事件或自行开事务。
 - 聚合创建事务内允许对父级聚合做**只读**归属/存在性校验（如 `createSession` 校验 `canvasProject` 归属），但不得写入父级聚合。
 - 跨聚合写入、租约/fencing、存储 key 归属与存在性校验、外部 I/O、队列投递、事件发布、提交后鉴权快照失效，必须由 `services` 编排；对应用例错误随用例移动到 `services`。
-- `createProject`/`deleteProject` 只涉及宿主 `canvasProject` 聚合，保留 `crud`；`deleteProject` 在同一事务内回收引用账本，`createProject` 建立空画布、没有引用可登记。`updateProject`/`updateProjectDelta` 依赖编辑权租约与 fencing，上移 `services/canvas/project-write`。
+- `createProject`/`deleteProject` 只涉及宿主 `canvasProject` 聚合，保留 `crud`；`deleteProject` 在同一事务内回收引用账本，`createProject` 建立空画布、没有引用可登记。`updateProject`（元数据）与 `applyCanvasProjectOperations`（operations 内容写）依赖编辑权租约与 fencing，上移 `services/canvas/project-write`。
 - `updateUser` 需要存储 key 归属/存在性校验与提交后鉴权快照失效，上移 `services/user/update-profile`；头像账本本身仍是 `crud` 原语。
 
 ### `http → crud` 白名单（闭集）
@@ -161,17 +168,14 @@
 
 - 将 `server/services/canvas/extract-hashes.ts` 的纯函数移动到 `server/utils/canvas-hashes.ts`。
 - 将 `server/services/canvas/project-summary.ts` 的纯投影移动到 `server/utils/canvas-summary.ts`。
-- 将 `updateProject`、`updateProjectDelta`、`leaseLostError` 以及 `CanvasRevisionConflictError`、`CanvasCoverKeyError`、`CanvasLeaseLostError` 移动到 `server/services/canvas/project-write.ts`。
-- 将 `updateProjectDelta` 中的节点/边合并与 viewport/开关字段覆盖抽为纯函数 `applyCanvasDelta(base, delta)`，放在 `server/utils/canvas-delta.ts`；函数只做 JSON 结构合并，不读库、不派生摘要、不写账本。合并语义必须逐项保持现状：
-  - 先以 `base.nodes` 中的 id 集合（删除前）与 id→upsert 映射计算：`nodes` = 基础节点过滤掉 `delta.nodes.delete` 后、对命中 id 用 upsert 节点替换，再追加“id 不在基础集合中”的 upsert 节点；`edges` 同理。同一 id 的 delete 与 upsert 同时出现时删除优先；upsert 中重复的新 id 会各追加一次，不额外去重。
-  - `viewport` / `minimapVisible` / `snapEnabled` / `agentModel` 只在 `delta` 中对应字段 `!== undefined` 时覆盖（`agentModel: null` 是有效覆盖，不是缺省）。
-  - 其余顶层字段从 `base` 原样保留（`{ ...base, nodes, edges }`），不重建未知字段。
-- `updateProjectRow` 不整体上移，避免 `services` 直接写单表 SQL：拆为 `crud/canvas.ts` 的三个原语——`getProjectRowForWriteTx(tx: DbTx, id: string, userId: string): Promise<ProjectWriteRow | null>`（返回 `{ id, revision, canvasData（已解析对象）, coverKey }`，不得扩大投影）、`updateProjectRowTx(tx: DbTx, row: ProjectWriteRow, patch: ProjectWritePatch): Promise<ProjectRow | null>`（`ProjectWritePatch` 由 `crud/canvas.ts` 导出：`name?: string` / `canvasData?: Record<string, unknown>` / `coverKey?: string | null`；字段缺省表示不更新，`coverKey: null` 表示清空）（按 `row.id` 单条 `update` 写入；仅当 `patch.canvasData !== undefined` 时派生摘要并以数据库原子递增 `revision: { increment: 1 }` 写入（以数据库当前值为基准，不采用事务内读到的绝对值）；返回完整更新行 `ProjectRow`（`CanvasProject` 全列且 `canvasData` 已解析），保持 HTTP 响应形状；捕获 Prisma `P2025` 映射为 `null`，覆盖事务内行被并发删除的窄窗口）、只读非事务的 `getProjectRevision(id: string, userId: string): Promise<number | null>`（服务端原语，供 `leaseLostError` 在进入 `withTransaction` 前读取当前版本；与 web `entities/project` 的同步 selector 同名但位于不同层，两者语义各自以本层 Spec 为准）。`updateProjectRowTx` 不做版本冲突判定、不解析或校验 `coverKey`、不写账本、不抛业务错误，保证画布行写入只有一处；`row` 只能来自同一事务内的 `getProjectRowForWriteTx`，不接受任意外部构造的行。
-- `project-write` 的内容写流程（请求携带 `canvasData` 或增量）固定为：`withProjectGate` 内租约校验 → `withTransaction` 内 `getProjectRowForWriteTx`（`null` → 返回 `null`，路由映射 404）→ revision 冲突判定（全量写与增量写统一：`row.revision !== baseRevision` 时抛 `CanvasRevisionConflictError`；路由与 service 入口均要求内容写必带 `baseRevision`，缺失即拒绝，不静默跳过判定）→（增量写）`applyCanvasDelta` →（`coverKey !== undefined && coverKey !== null`）`hashFromStorageKey` 严格解析，失败抛 `CanvasCoverKeyError`；`coverKey === null` 表示清空封面，跳过解析 → `updateProjectRowTx`（`null` → 返回 `null`，路由映射 404，跳过后续账本写入；全量写同时写入 `name`，增量写不写 `name`）→ `extractHashCountsFromCanvas` 新旧对比，仅当 `!hashCountsEqual` 时 `replaceSourceFileRefsTx`（布局保存零账本写入）→（`coverKey !== undefined`）封面账本 `replaceSourceFileRefTx`（`null` 清空）；service 内不出现 `tx.canvasProject.*`、JSON 合并实现或 `stringifyJson` 调用。
-- `project-write` 的元数据（改名/封面）流程固定为：请求不含 `canvasData` 时不进门禁、独立 `withTransaction` → `getProjectRowForWriteTx`（`null` → 404）→（`coverKey !== undefined && coverKey !== null`）`hashFromStorageKey` 严格解析，失败抛 `CanvasCoverKeyError`；`coverKey === null` 表示清空封面，跳过解析 → `updateProjectRowTx`（`null` → 返回 `null`，路由映射 404，跳过封面账本写入）→（`coverKey !== undefined`）封面账本 `replaceSourceFileRefTx(tx, { userId, sourceType: "canvas_cover", sourceId: id }, coverKey ?? null)`；纯改名（`coverKey === undefined`）不解析、不触碰封面账本；不改 revision、不写内容账本。同一请求同时携带内容与封面时整体按内容写路径处理，门禁、行更新、内容账本与封面账本在同一 `withTransaction` 内完成，保持现有原子性；`withTransaction` 内不得调用会自行开事务的旧 `crud` 函数。
-- `server/crud/canvas.ts` 保留 `getProjects`、`getProject`、`createProject`、`projectExists`、`deleteProject`；除 `@server/core/database/client`、`@server/core/database/generated/client`、`@server/core/database/transaction` 与 `./json-column` 外，只从 `utils` 与 `crud/file-ref-ledger` 取依赖。
+- 将 `updateProject`（元数据）、`applyCanvasProjectOperations`（operations 内容写）、`leaseLostError` 以及 `CanvasRevisionConflictError`、`CanvasCoverKeyError`、`CanvasLeaseLostError`、`CanvasMutationIdReusedError` 移动到 `server/services/canvas/project-write.ts`。
+- 内容写应用不使用增量合并：`applyCanvasOperations(document, operations)` 纯函数位于 `shared/canvas-operations.ts`（前后端共用同一语义；失败抛带 `CanvasOperationRejectionReason` 的 `CanvasOperationRejectedError`，不读库、不派生摘要、不写账本）；`server/utils/canvas-operations.ts` 只提供请求摘要 `canvasOperationsDigest`（规范化 JSON 在 `shared/canonical-json.ts`）。
+- `updateProjectRow` 不整体上移，避免 `services` 直接写单表 SQL：拆为 `crud/canvas.ts` 的三个原语——`getProjectRowForWriteTx(tx: DbTx, id: string, userId: string): Promise<ProjectWriteRow | null>`（返回 `{ id, revision, canvasData（已解析对象）, coverKey }`，不得扩大投影）、`updateProjectRowTx(tx: DbTx, row: ProjectWriteRow, patch: ProjectWritePatch): Promise<ProjectRow | null>`（`ProjectWritePatch` 由 `crud/canvas.ts` 导出：`name?: string` / `canvasData?: Record<string, unknown>` / `coverKey?: string | null`；字段缺省表示不更新，`coverKey: null` 表示清空）（按 `row.id` 单条 `update` 写入；仅当 `patch.canvasData !== undefined` 时 where 附带读取时的 `revision` 作为数据库层 CAS（纵深防御），派生摘要并以数据库原子递增 `revision: { increment: 1 }` 写入（以数据库当前值为基准，不采用事务内读到的绝对值）；返回完整更新行 `ProjectRow`（`CanvasProject` 全列且 `canvasData` 已解析），保持 HTTP 响应形状；捕获 Prisma `P2025` 映射为 `null`，覆盖事务内行被并发删除或 revision CAS 不匹配的窄窗口）、只读非事务的 `getProjectRevision(id: string, userId: string): Promise<number | null>`（服务端原语，供 `leaseLostError` 在进入 `withTransaction` 前读取当前版本；与 web `entities/project` 的同步 selector 同名但位于不同层，两者语义各自以本层 Spec 为准）。`updateProjectRowTx` 不做版本冲突判定、不解析或校验 `coverKey`、不写账本、不抛业务错误，保证画布行写入只有一处；`row` 只能来自同一事务内的 `getProjectRowForWriteTx`，不接受任意外部构造的行。
+- `project-write` 的 operations 内容写流程（`applyCanvasProjectOperations`）固定为：`withProjectGate` 内租约校验 → `withUserWriteTx` 事务内 `getProjectRowForWriteTx`（`null` → 返回 `null`，路由映射 404）→ 回执查询（同 `mutationId` 同摘要回放首次结果；不同摘要抛 `CanvasMutationIdReusedError`；超过 7 天保留期的回执视为不存在）→ `row.revision !== baseRevision` 时抛 `CanvasRevisionConflictError` → `structuredClone(row.canvasData)` 后 `applyCanvasOperations` 应用（保留 `row.canvasData` 保存前形态供账本 diff 比较；失败 `CanvasOperationRejectedError` 整批回滚）→ `updateProjectRowTx`（`null` 时重读行：仍存在 → `CanvasRevisionConflictError`，已删除 → 返回 `null`/404，跳过后续账本与回执）→ 摘要列与 `revision: { increment: 1 }` → `extractHashCountsFromCanvas` 新旧对比，仅当 `!hashCountsEqual` 时 `replaceSourceFileRefsTx`（布局保存零账本写入）→ `createCanvasMutationReceiptTx` 写回执（与内容、revision、账本同一事务；`(projectId, mutationId)` 唯一约束冲突 P2002 回滚后按已提交回执判定：同摘要返回首次结果、不同摘要 `CanvasMutationIdReusedError`）；service 内不出现 `tx.canvasProject.*`、operations 应用实现或 `stringifyJson` 调用。
+- `project-write` 的元数据（改名/封面）流程固定为：请求不含 `canvasData` 时不进门禁、独立 `withTransaction` → `getProjectRowForWriteTx`（`null` → 404）→（`coverKey !== undefined && coverKey !== null`）`hashFromStorageKey` 严格解析，失败抛 `CanvasCoverKeyError`；`coverKey === null` 表示清空封面，跳过解析 → `updateProjectRowTx`（`null` → 返回 `null`，路由映射 404，跳过封面账本写入）→（`coverKey !== undefined`）封面账本 `replaceSourceFileRefTx(tx, { userId, sourceType: "canvas_cover", sourceId: id }, coverKey ?? null)`；纯改名（`coverKey === undefined`）不解析、不触碰封面账本；不改 revision、不写内容账本。元数据请求严格拒绝 `canvasData` / `baseRevision` / `lease`（路由 schema `.strict()` → 422），不存在内容与封面同请求路径；`withTransaction` 内不得调用会自行开事务的旧 `crud` 函数。
+- `server/crud/canvas.ts` 保留 `getProjects`、`getProject`、`createProject`、`projectExists`、`deleteProject`，并新增 operations 幂等回执原语 `findCanvasMutationReceiptTx` / `createCanvasMutationReceiptTx`（事务内）与 `findCanvasMutationReceipt`（事务外只读兜底）；除 `@server/core/database/client`、`@server/core/database/generated/client`、`@server/core/database/transaction` 与 `./json-column` 外，只从 `utils` 与 `crud/file-ref-ledger` 取依赖。
 - `http/routes/canvas.ts`：创建/读/删除继续从 `crud/canvas` 取（均在白名单内）；更新写接口与错误类型改从 `services/canvas/project-write` 取。
-- 理由：更新写路径需要编辑权租约、fencing 与项目写临界区，属于跨聚合/外部状态编排；摘要派生、增量合并与引用计数是纯函数，放在 `utils` 让 `crud` 与 `services` 共用而不形成反向依赖。`createProject`/`deleteProject` 只写宿主 `canvasProject` 聚合；删除在同一事务内回收引用账本，创建空画布无引用可登记、不写账本，二者都不依赖租约、事件、队列或外部 I/O，按「聚合与账本边界」保留在 `crud`，并列入路由白名单。
+- 理由：更新写路径需要编辑权租约、fencing 与项目写临界区，属于跨聚合/外部状态编排；摘要派生、operations 应用与引用计数是纯函数（operations 应用在 `shared/canvas-operations.ts` 供前后端共用），让 `crud` 与 `services` 共用而不形成反向依赖。`createProject`/`deleteProject` 只写宿主 `canvasProject` 聚合；删除在同一事务内回收引用账本，创建空画布无引用可登记、不写账本，二者都不依赖租约、事件、队列或外部 I/O，按「聚合与账本边界」保留在 `crud`，并列入路由白名单。
 - 若后续创建/删除需要跨聚合编排（例如创建默认资产、投递队列、发布事件），必须整体上移到 `services/canvas/project-write`，不得在 `crud` 内增加外部依赖。
 - 测试调整：`server/__tests__/crud/canvas.test.ts` 中更新写路径用例迁移到 `server/__tests__/services/canvas/project-write.test.ts`；纯函数测试迁移到 `server/__tests__/utils/canvas-{hashes,summary,delta}.test.ts`；读/创建/删除用例保留在 crud 测试，并覆盖删除的账本同事务回滚；创建空画布不写账本。
 
@@ -249,7 +253,7 @@
 3. **账本**：`file-ref-ledger` → `server/crud`；更新 `crud/{asset,canvas}`、`services/canvas/project-write`、`services/user/update-profile` 与测试（`crud/user` 迁移后不再调用账本）。
 4. **任务终态**：新增 `terminal-state.ts` / `terminal.ts` / `writeTaskTerminal`；迁移 worker、watcher、event-bus 与 generate 路由；补守卫、cancelled、safe 兜底与广播时序测试。
 5. **用户更新**：`updateUser` → `services/user/update-profile`；新增 `updateUserFieldsTx`；迁移 avatar ledger、auth snapshot 测试与 auth 路由 mock。
-6. **画布写用例**：`updateProject` / `updateProjectDelta` / 错误类 → `services/canvas/project-write`；增量合并抽到 `server/utils/canvas-delta.ts`，`crud/canvas` 新增 `getProjectRowForWriteTx` / `updateProjectRowTx` / `getProjectRevision`；`createProject` / `getProject(s)` / `projectExists` / `deleteProject` 保留在 `crud/canvas`；迁移 canvas 路由与测试；补 metadata-only 绕过 gate、revision conflict、cover key、增量合并纯函数，以及删除的账本同事务回滚用例；创建空画布断言不产生账本写入。
+6. **画布写用例**：`updateProject` / 内容写用例（2026-12-28 起为 `applyCanvasProjectOperations`；原 `updateProjectDelta` 与 `canvas-delta.ts` 已删除）/ 错误类 → `services/canvas/project-write`；`crud/canvas` 新增 `getProjectRowForWriteTx` / `updateProjectRowTx` / `getProjectRevision`；`createProject` / `getProject(s)` / `projectExists` / `deleteProject` 保留在 `crud/canvas`；迁移 canvas 路由与测试；补 metadata-only 绕过 gate、revision conflict、cover key、增量合并纯函数，以及删除的账本同事务回滚用例；创建空画布断言不产生账本写入。
 7. **启动组装根**：`bootstrap` → `server/bootstrap.ts`；检查 `package.json`、启动脚本、构建入口与测试导入。
 8. **收紧规则**：删除架构测试中的临时允许项，启用完整边界规则，跑全量检查。
 
@@ -279,7 +283,7 @@
 
 ## 技术影响
 
-- 新增 `server/services/canvas/project-write.ts`、`server/services/user/update-profile.ts`、`server/services/tasks/terminal.ts`、`server/services/tasks/terminal-state.ts`、`server/utils/canvas-hashes.ts`、`server/utils/canvas-summary.ts`、`server/utils/canvas-delta.ts`、`server/bootstrap.ts`。
+- 新增 `server/services/canvas/project-write.ts`、`server/services/user/update-profile.ts`、`server/services/tasks/terminal.ts`、`server/services/tasks/terminal-state.ts`、`server/utils/canvas-hashes.ts`、`server/utils/canvas-summary.ts`、`server/bootstrap.ts`、`shared/canvas-operations.ts`、`shared/canonical-json.ts`、`server/utils/canvas-operations.ts`。
 - 新增 `server/core/database/transaction.ts`，导出 `withTransaction` 与 `DbTx`；迁移涉及的 `crud` 原语按 `*Tx` 约定调整签名。`crud/canvas` 新增 `getProjectRowForWriteTx(tx, id, userId)`、`updateProjectRowTx(tx, row, patch): Promise<ProjectRow | null>`、`getProjectRevision(id, userId)`；`crud/user` 新增 `updateUserFieldsTx(tx, id, fields: UpdatableUserFields)`；`crud/file` 新增 `hasFileObjectTx(tx, userId, hash)`，并将 `adjustFileRefCount` 更名为 `adjustFileRefCountTx`；`crud/file-ref-ledger` 导出 `replaceSourceFileRefsTx` / `replaceSourceFileRefTx` / `removeSourceFileRefsTx` / `removeSourceFileRefsBatchTx`。
 - 删除/迁移 `server/services/storage/file-ref-ledger.ts`、`server/services/canvas/extract-hashes.ts`、`server/services/canvas/project-summary.ts`、`server/core/bootstrap.ts` 的原位置实现。
 - 修改 `crud/{asset,canvas,task,user}.ts`、`http/routes/{agent,assets,auth,canvas,generate,models}.ts`、`server/index.ts` 及相关测试；`agent`/`models` 路由只核对导入并登记白名单，不改变行为。
@@ -305,7 +309,7 @@
 | service 已持有 `DbTx` 又调用自行开事务的 crud 函数 | 禁止；只能调用 `*Tx` 原语，否则视为嵌套事务缺陷 |
 | `writeTaskTerminal` 守卫未命中返回 `null` | 不广播、不重试、不伪造终态行；`safe*` 记 `skipped_terminal_write` |
 | `writeTaskTerminal` 采用 `updateMany` + 无条件 `findUnique` / `findFirst` | 视为并发缺陷；改为单条可返回行语句，重读不得冒充本次写入 |
-| `project-write` 内联节点/边合并，或直接访问 `tx.canvasProject.*` | 视为分层违规；合并走 `server/utils/canvas-delta.ts`，读写走 `getProjectRowForWriteTx` / `updateProjectRowTx` |
+| `project-write` 内联 operations 应用实现，或直接访问 `tx.canvasProject.*` | 视为分层违规；应用走 `shared/canvas-operations.ts`，读写走 `getProjectRowForWriteTx` / `updateProjectRowTx` / 回执 `*Tx` 原语 |
 | `coverKey === undefined` 时解析或写封面账本 | 视为缺陷；纯改名不触碰封面；`coverKey === null` 只清空、不解析 |
 | `updateProjectRowTx` 返回 `null` 后仍写内容或封面账本 | 视为缺陷；`null` 表示行已不存在，必须在账本写入前早退 |
 | 内容写只对增量做 revision 冲突判定，或 `revision` 用事务内绝对值写入 | 视为并发回归；全量/增量统一判定，`revision` 必须 `{ increment: 1 }` |
@@ -326,7 +330,7 @@
 2. `server/services/**` 中不存在 `@server/http` 导入。
 3. `server/core/**` 中不存在 `@server/crud`、`@server/services`、`@server/http` 导入；组装根 `server/index.ts` 与 `server/bootstrap.ts` 位于 `core` 之外，在架构扫描中显式豁免。
 4. `file-ref-ledger` 位于 `server/crud/file-ref-ledger.ts`，所有导入已迁移，无兼容导出。
-5. `crud/canvas` 不再导入 `editor-lease`、`extract-hashes`、`project-summary` 或任何 `services` 模块；更新写用例位于 `services/canvas/project-write.ts`，创建/读/删除与账本维护保留在 `crud/canvas`；增量合并位于 `server/utils/canvas-delta.ts`，`project-write` 只通过 `getProjectRowForWriteTx` / `updateProjectRowTx` / `getProjectRevision` 读写画布行。
+5. `crud/canvas` 不再导入 `editor-lease`、`extract-hashes`、`project-summary` 或任何 `services` 模块；更新写用例位于 `services/canvas/project-write.ts`，创建/读/删除、账本维护与回执原语保留在 `crud/canvas`；operations 应用位于 `shared/canvas-operations.ts`，`project-write` 只通过 `getProjectRowForWriteTx` / `updateProjectRowTx` / `getProjectRevision` / 回执原语读写画布行。
 6. `crud/user` 不再导入 `file-ref-ledger`、`ownership` 或 `invalidateAuthSnapshot`；`updateUser` 位于 `services/user/update-profile.ts`，`changePassword` 位于 `services/user/change-password.ts`。
 7. `crud/task` 不再导入 `event-bus` 或 `watcher`；终态写库原语与事件编排分离，`crud/task` 只写库。
 8. `AssetOperationError` 与 `deleteAssetItemsTx` 仍在 `crud/asset`，HTTP 映射与错误表一致；重复来源 409 由单条创建的空 items 分支直接返回，不属于该错误类；`crud/asset` 无 `services` 导入。
@@ -343,7 +347,7 @@
 19. 日志 channel/stage/字段、事件广播次数与提交后副作用语义无变化；`updateUser` 仅在 `isActive` 出现在更新字段时失效快照，且提交后失败语义与现状一致。
 20. 白名单与实际导入逐项一致：路由文件（阶段 B 后为 `agent` / `assets` / `auth` / `canvas` / `generate` 5 个）的实际 `crud` 导入集合等于「`http → crud` 白名单」表格；不存在未登记符号、未使用白名单项或模块级放行；`agent`/`assets` 未新增仅为转发的 service 包装。
 21. 聚合边界可验证：`createSession` 在事务内只读校验项目归属，不写 `canvasProject`；`createProject` 只写项目行（空画布无引用，不写账本），`deleteProject` 的项目删除与账本回收在同一事务内且回滚一致；`crud` 内无外部 I/O、事件发布或队列投递。
-22. `services/canvas/project-write.ts` 与 `services/user/update-profile.ts` 不直接调用 `tx.canvasProject.*`、`tx.user.*`、`tx.fileObject.*`；分别经 `getProjectRowForWriteTx`/`updateProjectRowTx`/`getProjectRevision` 与 `updateUserFieldsTx`/`hasFileObjectTx` 组合，事务内单表 SQL 全部留在 `crud`；`updateProjectRowTx(tx, row, patch)`（`patch` 类型为导出的 `ProjectWritePatch`）只接受同事务 `getProjectRowForWriteTx` 返回的行，按 `row.id` 单条写入、返回完整且 `canvasData` 已解析的更新行，`P2025` → `null`，不做 revision 冲突判定、不解析/校验 `coverKey`、不写账本、不抛业务错误；`applyCanvasDelta` 只存在于 `server/utils/canvas-delta.ts`，其节点/边合并、删除优先、重复新 id 追加与 `!== undefined` 覆盖语义由纯函数测试逐项锁定；全量/增量内容写在写行前统一判定 `row.revision !== baseRevision`，`revision` 由 `updateProjectRowTx` 以 `{ increment: 1 }` 原子递增，不使用事务内读到的绝对值。
+22. `services/canvas/project-write.ts` 与 `services/user/update-profile.ts` 不直接调用 `tx.canvasProject.*`、`tx.user.*`、`tx.fileObject.*`；分别经 `getProjectRowForWriteTx`/`updateProjectRowTx`/`getProjectRevision` 与 `updateUserFieldsTx`/`hasFileObjectTx` 组合，事务内单表 SQL 全部留在 `crud`；`updateProjectRowTx(tx, row, patch)`（`patch` 类型为导出的 `ProjectWritePatch`）只接受同事务 `getProjectRowForWriteTx` 返回的行，按 `row.id` 单条写入（内容写 where 附带读取时 `revision` 作数据库层 CAS）、返回完整且 `canvasData` 已解析的更新行，`P2025` → `null`，不做业务 revision 冲突判定、不解析/校验 `coverKey`、不写账本、不抛业务错误；`applyCanvasOperations` 只存在于 `shared/canvas-operations.ts`（前后端共用），其各操作语义由纯函数测试逐项锁定；operations 内容写在写行前判定 `row.revision !== baseRevision`，`revision` 由 `updateProjectRowTx` 以 `{ increment: 1 }` 原子递增，不使用事务内读到的绝对值；回执与内容、revision、账本在同一事务写入。
 23. 账本原语导出与调用方一致：`crud/file-ref-ledger.ts` 只导出 `replaceSourceFileRefsTx`、`replaceSourceFileRefTx`、`removeSourceFileRefsTx`、`removeSourceFileRefsBatchTx`；`crud/asset.ts` 的批量删除使用 `removeSourceFileRefsBatchTx`，`crud/canvas.ts` 只在 `deleteProject` 使用账本（`createProject` 空画布无引用，不写账本），`crud/user.ts` 迁移后不再导入账本，各调用方无旧名导入、无转发导出；`removeSourceFileRefsTx` 委托批量实现；`crud/file.ts` 的引用计数增减原语更名 `adjustFileRefCountTx` 并同步账本内部调用与直测。
 24. 公开契约可命名：`server/**` 生产代码的导出函数（含导出常量中的函数）、导出接口、类型别名、类与变量单例，其公开签名/成员/推断类型不得引用未导出的本文件类型；架构测试覆盖函数、接口成员、类型别名、类公开成员、变量初始化器（`as`/`satisfies`、对象字面量、class 表达式、`new`、解构与推断返回）以及 `typeof`/限定名，并覆盖私有类型负例、导出类型正例与 `export { Type }` 具名导出。推断类型另以 TypeScript 声明发射为事实来源：编译整个项目生成 `.d.ts` 后用同一检查器复扫（负例覆盖推断返回与对象简写），纯源码 AST 无法推断的形状同样受约束。
 

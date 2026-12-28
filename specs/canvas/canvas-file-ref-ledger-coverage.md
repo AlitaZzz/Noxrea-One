@@ -12,7 +12,7 @@
 
 ## 范围
 
-- 画布内容保存（`updateProject` / `updateProjectDelta`）的引用提取与账本 diff。
+- 画布内容保存的引用提取与账本 diff（2026-12-28 起保存入口为 operations 写入，见 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 4.4；原 `updateProject` / `updateProjectDelta` 入口已移除）。
 - 画布数据 JSON 内的托管文件引用字段。
 - 对应回归测试与字段清单文档。
 

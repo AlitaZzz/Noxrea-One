@@ -29,6 +29,7 @@
 - [prompt-template-catalog.md](canvas/prompt-template-catalog.md)：画布提示词模板库与功能提示词管理（Prompt Template Catalog & Feature Prompts）
 - [canvas-resize-gesture-session.md](canvas/canvas-resize-gesture-session.md)：画布缩放手势会话（Resize Gesture Session）
 - [canvas-root-decomposition.md](canvas/canvas-root-decomposition.md)：Canvas Root Decomposition（画布根组件拆分）
+- [canvas-save-operations-sync.md](canvas/canvas-save-operations-sync.md)：Canvas Save Operations Sync（画布保存操作同步与本地记录）
 - [canvas-save-status.md](canvas/canvas-save-status.md)：Canvas Save Status
 - [canvas-selection-chrome-scheduling.md](canvas/canvas-selection-chrome-scheduling.md)：画布选中与起拖交互卡顿治理（原：选中反馈与生成面板调度）
 - [canvas-shared-module-convergence.md](canvas/canvas-shared-module-convergence.md)：Canvas Shared Module Convergence

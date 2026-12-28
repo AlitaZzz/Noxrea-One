@@ -2,7 +2,7 @@
 
 状态：已实现
 
-决策记录：2026-11-13 起草并只读调查 SaveManager、画布右上状态行、i18n 与既有 Spec。同日用户确认本 Spec，并裁定 8 项待确认事项：能对齐即梦画布语义的按对齐处理，其余采用有据可查的行业成熟方案（裁定结果见「已确认事项」）。随后根据实现前对抗核验回写 4 处事实修订：卸载提示增加画布路由活跃门、指示器内容行 `pointer-events` 结构调整、内部导航保护声明改为已知限制、同租约测试分工；用户确认先回写再实施。同日用户提出将指示器移出独立行、改为项目卡片内标题之后的尾部槽位（见已确认事项 13），已按此实现，布局规则与指针语义随之修订。「已确认」仅表示方案获批、可以开始实现，不代表已实现或已验收。2026-11-14 用户确认走查结果与当前布局，实现代码已提交（e3e4ec82），状态回写为「已实现」。2026-11-22 新增 `transientUnsaved`（时间线编辑器草稿未保存接入离开确认）规则与实现，工作区未提交；提交与验收前，该增量不视为已实现。
+决策记录：2026-11-13 起草并只读调查 SaveManager、画布右上状态行、i18n 与既有 Spec。同日用户确认本 Spec，并裁定 8 项待确认事项：能对齐即梦画布语义的按对齐处理，其余采用有据可查的行业成熟方案（裁定结果见「已确认事项」）。随后根据实现前对抗核验回写 4 处事实修订：卸载提示增加画布路由活跃门、指示器内容行 `pointer-events` 结构调整、内部导航保护声明改为已知限制、同租约测试分工；用户确认先回写再实施。同日用户提出将指示器移出独立行、改为项目卡片内标题之后的尾部槽位（见已确认事项 13），已按此实现，布局规则与指针语义随之修订。「已确认」仅表示方案获批、可以开始实现，不代表已实现或已验收。2026-11-14 用户确认走查结果与当前布局，实现代码已提交（e3e4ec82），状态回写为「已实现」。2026-11-22 新增 `transientUnsaved`（时间线编辑器草稿未保存接入离开确认）规则与实现，工作区未提交；提交与验收前，该增量不视为已实现。2026-12-28 保存协议、本地记录、409 分流与卸载 keepalive 相关条款被 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 取代（范围见该文「与现有 Spec 的关系」）；规则 12 卸载提示保持不变。
 
 ## 目标
 
@@ -67,9 +67,9 @@
 
 ### 不改动
 
-- 保存协议：请求形状、`baseRevision`、lease、`runProjectWrite` 串行、revision 单调推进、keepalive 64KB 与增量回落。
+- 保存协议：请求形状、`baseRevision`、lease、`runProjectWrite` 串行、revision 单调推进、keepalive 64KB 与增量回落（保存协议与 keepalive 已被 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 取代；`runProjectWrite` 串行与 revision 单调推进不变）。
 - 三档防抖 2000/100/500ms、`MAX_SAVE_WAIT=10000ms`、`flushAndWait` 单次 5s / 整体 15s。
-- 401 保留 dirty、409 零重试、SSE evict、`clearExpired:false` 的既有语义。
+- 401 保留 dirty、409 零重试、SSE evict、`clearExpired:false` 的既有语义（409 分流以 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 6 为准）。
 - `canvas-document-store` 叶子地位、`CanvasSaveIntent`、`features/canvas/index.ts` 公共契约。
 - `CanvasRoot` / `CanvasSurface` 的 props、slots、ports、memo 边界。
 - 节点上传进度、生成中遮罩、全局通知的既有用法。
@@ -77,7 +77,7 @@
 
 ## 非目标
 
-1. 不实现本地 journal / outbox、离线编辑副本、关闭后重放；服务端仍是唯一真相源。
+1. 不实现本地 journal / outbox、离线编辑副本、关闭后重放；服务端仍是唯一真相源。（2026-12-28 起被 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 取代：引入本地记录，服务端仍是已确认内容的唯一权威。）
 2. 不提供手动重试按钮、失败次数、最近失败时间。
 3. 不改变过期弹窗的内容、动作与关闭语义；唯一出口仍是刷新。
 4. 不实现多标签页合并；编辑权竞争继续由租约 + 过期弹窗处理。
@@ -130,11 +130,11 @@
 | 保存成功且有补存诉求 | `saving` → `unsaved` → `saving` | 补存由 100ms 防抖重新派发 |
 | 5xx / 网络错误 / 无租约 | `unsaved` | 保持 dirty 并按既有延迟重试 |
 | 401 | `blocked` | 保留 dirty，停止自动重试 |
-| 409 / SSE evict / 握手令牌轮换 | `expired` | 零重试，`dirty=false` |
+| 409 `canvas.editor_lease_lost` / SSE evict / 握手令牌轮换 | `expired` | 零重试，`dirty=false`；其余 409 按 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 6 分流 |
 | `offline` 事件 | `offline` | 清定时器，保留 dirty 与计时基准 |
 | `online` 事件（有 dirty） | `saving` | 立即补存 |
 | `online` 事件（无 dirty） | `saved`（已建立基线时） | 仅解除离线相位 |
-| `visibilitychange(hidden)` / `pagehide` 的 flush | `saving` | 页面仍存活走普通请求，卸载走 keepalive |
+| `visibilitychange(hidden)` / `pagehide` 的 flush | `saving` | 页面仍存活走普通请求，卸载走本地记录 flush（[canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 11） |
 | `project-restored` / `resetForProjectSwitch` | `unknown`（基线随后重建时为 `saved`；上一会话在途保存不再计入当前相位） | 派发状态与代际归属清空，旧会话结局不继承 |
 | 首次握手采纳并建立基线 | `saved` | 内容与服务端一致 |
 | 同租约重新握手（`held === lease`） | `unsaved`（有 dirty）或 `saved` | 只清除 `authBlocked` 并发布；不重建基线、不自动派发保存 |
@@ -208,7 +208,7 @@
 
 ### 13. 卸载提示与 flush 的关系
 
-提示不是保存手段。命中提示时仍按既有语义执行 `flushOnUnload`（keepalive），提示与 flush 同时发生；必须先判定并设置提示，再调用 `flushOnUnload`——`flush` 会在派发时同步把 `dirty` 置为 false，反序会让提示被跳过。keepalive 因 64KB 或网络失败时，内容保持 dirty，提示是用户唯一可见的警告；不得在该路径追加 toast / notification。用户取消离开后页面继续存活，既有重试路径接管；不得因一次未完成 flush 进入 `blocked` / `expired`。`pagehide` 与 `beforeunload` 在同一关闭流程中写请求至多一次（`saving` 时 keepalive 分支直接返回）。
+提示不是保存手段。命中提示时仍按既有语义执行 `flushOnUnload`（keepalive），提示与 flush 同时发生；必须先判定并设置提示，再调用 `flushOnUnload`——`flush` 会在派发时同步把 `dirty` 置为 false，反序会让提示被跳过。keepalive 因 64KB 或网络失败时，内容保持 dirty，提示是用户唯一可见的警告；不得在该路径追加 toast / notification。用户取消离开后页面继续存活，既有重试路径接管；不得因一次未完成 flush 进入 `blocked` / `expired`。`pagehide` 与 `beforeunload` 在同一关闭流程中写请求至多一次（`saving` 时 keepalive 分支直接返回）。（2026-12-28 起：`flushOnUnload` 的 keepalive 网络请求被本地记录 flush 取代，见 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 规则 11；本规则中「必须先判定并设置提示再 flush」的时序约束保持不变。）
 
 ### 14. 通知与徽标分工
 
@@ -279,6 +279,8 @@
 5. 手工走查（明暗主题、离线、过期、窄视口、关闭 / 取消关闭）。
 
 ## 异常与边界
+
+> 2026-12-28 起：keepalive、409 分流与内部路由切换相关行的协议结论由 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 取代（本地记录使内部导航不再丢数据，见该文规则 7）。
 
 | 场景 | 行为 |
 | --- | --- |

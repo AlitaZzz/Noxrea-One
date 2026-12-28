@@ -25,8 +25,8 @@
 ## 非目标
 
 - 不实现操作历史的服务端持久化或跨设备/跨刷新恢复。
-- 不新增本地 journal、outbox、离线编辑副本或关闭后重放；服务端仍是内容唯一真相源。
-- 不改变现有保存协议、`baseRevision`、租约、写互斥、增量保存、keepalive 或 401/409/SSE 处置。
+- 不新增本地 journal、outbox、离线编辑副本或关闭后重放；服务端仍是内容唯一真相源。（2026-12-28 起被 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 取代：引入本地记录，服务端仍是已确认内容的唯一权威。）
+- 不改变现有保存协议、`baseRevision`、租约、写互斥、增量保存、keepalive 或 401/409/SSE 处置。（2026-12-28 起被 [canvas-save-operations-sync.md](canvas-save-operations-sync.md) 取代：保存协议改为 operations 增量与 `mutationId` 回执。）
 - 不改变 `specs/canvas/canvas-undo-redo-integrity.md` 已定义的离散操作压栈、原子批量、回合快照和上传撤销粒度。
 - 不改变时间线模型、轨道、片段拖动几何、导出或文件引用台账。
 - 不实现多标签页历史合并、协同撤销或历史冲突解决；编辑权竞争继续由租约和过期弹窗处理。
