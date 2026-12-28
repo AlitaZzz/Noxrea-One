@@ -33,7 +33,7 @@ import {
 } from "@/features/canvas/editing/client-media/client-video";
 import { useMediaEditTask } from "@/features/canvas/editing/use-media-edit-task";
 import { localizeText, presetTokenOf, usePromptPresets } from "@/features/canvas/shared/prompt-presets";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { type NodeSaveIntent, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { VideoNodeData } from "@/features/canvas/types";
 import {
   commitDerivedNodes,
@@ -87,15 +87,16 @@ export function useVideoNodeActions({
   /**
    * 回填音轨结论到节点数据。
    * skipHistory：探测属于渲染副产物，不该占用撤销栈。
+   * 探测静默回填走默认 debounced；分离音频成功后的写回由调用方声明 immediate。
    */
   const commitHasAudio = useCallback(
-    (value: boolean) => {
+    (value: boolean, saveIntent: NodeSaveIntent = "debounced") => {
       if (hasAudio === value) return;
       useCanvasStore.getState().updateNodeData(
         id,
         { hasAudio: value } as Partial<VideoNodeData>,
         undefined,
-        { skipHistory: true },
+        { skipHistory: true, saveIntent },
       );
     },
     [hasAudio, id],
@@ -223,11 +224,10 @@ export function useVideoNodeActions({
           options: { write: false },
         });
 
-        // 2. 两个产物节点都直接连回原视频，节点与边同批写入。
+        // 2. 两个产物节点都直接连回原视频，节点与边同批写入；
+        // commitDerivedNodes 的 addNodes/addEdges 已发 immediate，音轨结论写回也声明 immediate
         commitDerivedNodes(id, [mutedNode, audioNode], store);
-
-        commitHasAudio(true);
-        markDirtyImmediate();
+        commitHasAudio(true, "immediate");
       },
       errorKey: "detach.failed",
       logLabel: "Audio detach failed:",
@@ -297,8 +297,6 @@ export function useVideoNodeActions({
         });
 
         commitDerivedNodes(id, [clipNode], store);
-
-        markDirtyImmediate();
       },
       errorKey: "error.clip.extract_failed",
       logLabel: "Clip extraction failed:",
@@ -365,8 +363,6 @@ export function useVideoNodeActions({
         });
 
         commitDerivedNodes(id, [cropNode], store);
-
-        markDirtyImmediate();
       },
       errorKey: "error.crop.failed",
       logLabel: "Video crop failed:",
@@ -384,16 +380,15 @@ export function useVideoNodeActions({
   const handleApplyTemplate = useCallback((templateId: string) => {
     const entry = (promptTemplates ?? []).find((p) => p.id === templateId);
     if (!entry) return;
-    // 产物类型只决定派生节点类型（图片/文本/视频），不限制来源节点与工具栏入口
-    const created = spawnPromptDerivedNode(
+    // 产物类型只决定派生节点类型（图片/文本/视频），不限制来源节点与工具栏入口；
+    // spawnPromptDerivedNode 经 commitDerivedNodes 写入，已由 addNodes/addEdges 发出 immediate
+    spawnPromptDerivedNode(
       id,
       presetTokenOf(entry.id),
       promptNodeFactoryForType(entry.outputType),
       useCanvasStore.getState(),
       { label: localizeText(entry.label, i18n.language) },
     );
-    if (!created) return;
-    markDirtyImmediate();
   }, [id, promptTemplates, i18n]);
 
   const handleSaveToAssets = useCallback(async () => {

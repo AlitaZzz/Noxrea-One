@@ -21,7 +21,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { getPromptTemplate } from "@/features/canvas/api/canvas-api";
 import { createImageNode } from "@/features/canvas/node-defaults";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { spawnPromptDerivedNode } from "@/features/canvas/upload";
 import { useFileAccessUrl } from "@/lib/use-file-access-url";
 
@@ -114,7 +114,6 @@ export default function MultiAngleEditor({ src, nodeId, onClose }: Props) {
         label: t("angle.editor"),
       });
       if (!node) return;
-      markDirtyImmediate();
       onClose();
     } finally {
       setSubmitting(false);

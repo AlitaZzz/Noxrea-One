@@ -563,7 +563,10 @@ function execUpdateNode(args: ToolArgs): ExecOutcome {
     };
   }
 
-  useCanvasStore.getState().updateNodeData(nodeId, patch, undefined, { skipHistory: true });
+  useCanvasStore.getState().updateNodeData(nodeId, patch, undefined, {
+    skipHistory: true,
+    saveIntent: "immediate",
+  });
   let result = `已更新节点 ${nodeId}。`;
   if (allLines.length > 0) result += `\n${allLines.join("\n")}`;
   return { content: result, mutated: true };

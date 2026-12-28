@@ -28,7 +28,7 @@ import { resolveBusyLabelKey, useMediaEditTask } from "@/features/canvas/editing
 import { useNodeSelectionChange } from "@/features/canvas/hooks/use-node-selected";
 import { pauseAudio, registerAudioPlayer } from "@/features/canvas/shared/audio-playback-registry";
 import LimeRing from "@/features/canvas/shared/LimeRing";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { type AudioNode as AudioNodeType, type AudioNodeData } from "@/features/canvas/types";
 import { createAudioNodeFromRef } from "@/features/canvas/upload";
 import { useNodeUpload } from "@/features/canvas/upload";
@@ -141,7 +141,6 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
             storeApi: useCanvasStore.getState(),
             extraNodeData: { source: "derived" },
           });
-          markDirtyImmediate();
         },
         errorKey: "error.clip.extract_failed",
         logLabel: "Audio clip extraction failed:",
@@ -184,7 +183,6 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
             storeApi: useCanvasStore.getState(),
             extraNodeData: { source: "derived" },
           });
-          markDirtyImmediate();
         },
         errorKey: "error.speed.failed",
         logLabel: "Audio speed change failed:",

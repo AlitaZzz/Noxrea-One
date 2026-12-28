@@ -24,7 +24,7 @@
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { createAudioNode, createEdge, createImageNode, createVideoNode } from "@/features/canvas/node-defaults";
 import { absoluteNodeOf, buildNodeIndex, nodeAbsolutePosition, toAbsoluteNodes } from "@/features/canvas/shared/group-bounds";
-import { markDirtyImmediate, takeCanvasSnapshot, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
+import { markDirtyImmediate, type NodeSaveIntent, takeCanvasSnapshot, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
 import type { HistorySnapshot } from "@/features/canvas/types";
@@ -469,7 +469,12 @@ function markUploadFailed(nodeId: string, version: number, error: UploadErrorInf
 }
 
 /** 上传成功落库：写入存储 key（URL 由渲染期派生）并清除上传态，同时释放本地预览 */
-function applyUploadResult(nodeId: string, result: UploadResult, ctx: RetryContext) {
+function applyUploadResult(
+  nodeId: string,
+  result: UploadResult,
+  ctx: RetryContext,
+  saveIntent: NodeSaveIntent = "debounced",
+) {
   const data: Record<string, unknown> = {
     src: result.key,
     label: ctx.label,
@@ -487,7 +492,10 @@ function applyUploadResult(nodeId: string, result: UploadResult, ctx: RetryConte
     data.naturalHeight = nh;
     style = computeNodeSize(nw, nh);
   }
-  runSuppressed(() => useCanvasStore.getState().updateNodeData(nodeId, data, style, { skipHistory: true }));
+  runSuppressed(() => useCanvasStore.getState().updateNodeData(nodeId, data, style, {
+    skipHistory: true,
+    saveIntent,
+  }));
   useUploadProgressStore.getState().clear(nodeId);
   if (ctx.previewUrl) URL.revokeObjectURL(ctx.previewUrl);
 }
@@ -729,13 +737,12 @@ export async function retryNodeUpload(nodeId: string): Promise<boolean> {
     reporter.flush();
     if (session.signal.aborted) return false;
     if (isCurrentUpload(findNode(nodeId), version)) {
-      applyUploadResult(nodeId, result, ctx);
+      applyUploadResult(nodeId, result, ctx, "immediate");
     } else if (ctx.previewUrl) {
       // 节点在上传期间被撤销：预览无人接管，直接释放
       URL.revokeObjectURL(ctx.previewUrl);
     }
     retryStore.delete(nodeId);
-    markDirtyImmediate();
     return true;
   } catch (err) {
     if (session.signal.aborted) return false;
@@ -761,7 +768,6 @@ export function discardNodeUpload(nodeId: string): void {
   retryStore.delete(nodeId);
   if (findNode(nodeId)) {
     runSuppressed(() => useCanvasStore.getState().removeNodes([nodeId], { skipHistory: true }));
-    markDirtyImmediate();
   }
 }
 

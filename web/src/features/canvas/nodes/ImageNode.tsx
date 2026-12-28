@@ -30,7 +30,7 @@ import { imagePlacementStyle, layoutMultiImages } from "@/features/canvas/shared
 import LimeRing from "@/features/canvas/shared/LimeRing";
 import MediaPreviewOverlay, { type PreviewItem } from "@/features/canvas/shared/MediaPreviewOverlay";
 import { localizeText, presetTokenOf, usePromptPresets } from "@/features/canvas/shared/prompt-presets";
-import { markDirtyImmediate,useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { ImageNode as ImageNodeType, ImageNodeData } from "@/features/canvas/types";
 import {
   promptNodeFactoryForType,
@@ -232,7 +232,6 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
         items: [{ blob, filename: "transform.png", naturalWidth: cw, naturalHeight: ch, labelSuffix: suffix }],
         sink: { kind: "derived-node", sourceId: id },
       });
-      markDirtyImmediate();
     } catch (e) {
       // 本链路不占用 taskBinding，无需回滚生成态；仅记录日志
       console.error("transform failed:", e);
@@ -264,16 +263,15 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
     if (!src) return;
     const entry = (promptTemplates ?? []).find((p) => p.id === templateId);
     if (!entry) return;
-    // 产物类型只决定派生节点类型（图片/文本/视频），不限制来源节点与工具栏入口
-    const created = spawnPromptDerivedNode(
+    // 产物类型只决定派生节点类型（图片/文本/视频），不限制来源节点与工具栏入口；
+    // spawnPromptDerivedNode 经 commitDerivedNodes 写入，已由 addNodes/addEdges 发出 immediate
+    spawnPromptDerivedNode(
       id,
       presetTokenOf(entry.id),
       promptNodeFactoryForType(entry.outputType),
       useCanvasStore.getState(),
       { label: localizeText(entry.label, i18n.language) },
     );
-    if (!created) return;
-    markDirtyImmediate();
   }, [id, src, promptTemplates, i18n]);
 
   // Listen for node action events from NodeToolbar

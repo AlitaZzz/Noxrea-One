@@ -167,7 +167,7 @@ export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } 
         // 经注册表按引用精确回滚（popIfTop，见 preGenSnapshots）；成功终态保留
         // 快照（撤销一次 = 移除生成结果）。
         const depthBefore = useHistoryStore.getState().undoStack.length;
-        useCanvasStore.getState().updateNodeData(nodeId, { taskBinding: { taskId, status: "pending", startedAt: Date.now() } }, undefined, { forceHistory: true });
+        useCanvasStore.getState().updateNodeData(nodeId, { taskBinding: { taskId, status: "pending", startedAt: Date.now() } }, undefined, { forceHistory: true, saveIntent: "immediate" });
         const stack = useHistoryStore.getState().undoStack;
         if (stack.length > depthBefore) registerPreGenSnapshot(taskId, stack[stack.length - 1]);
         await flushAndWait();
