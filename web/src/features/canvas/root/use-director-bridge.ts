@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from "react";
 
 import type { DirectorImageNodeInput, DirectorStateData } from "@/entities/director";
-import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { createImageNodeFromRef } from "@/features/canvas/upload/derived-node";
 
 export interface DirectorBridge {
@@ -30,6 +30,8 @@ export function useDirectorBridge(directorNodeId: string | null): DirectorBridge
       const store = useCanvasStore.getState();
       if (!store.nodes.some((n) => n.id === directorNodeId)) return;
       store.updateNodeData(directorNodeId, { directorState: state });
+      // 关闭 Director 全屏编辑器时写回整份场景快照，属于离散提交：立即保存
+      markDirtyImmediate();
     },
     [directorNodeId],
   );

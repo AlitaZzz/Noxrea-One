@@ -125,8 +125,9 @@ describe("useDirectorBridge", () => {
     expect(result.current.initialState).toBe(STATE);
   });
 
-  it("onSaveState 写回节点数据；节点删除后为 no-op", () => {
+  it("onSaveState 写回节点数据并触发立即保存；节点删除后为 no-op", () => {
     useCanvasStore.setState({ nodes: [seedDirectorNode()] });
+    const dirtySpy = vi.spyOn(saveManager, "markDirtyImmediate").mockImplementation(() => {});
     const { result } = renderHook(() => useDirectorBridge("director-1"));
     const next = { shots: [{ id: "s1" }] } as unknown as DirectorStateData;
 
@@ -135,10 +136,12 @@ describe("useDirectorBridge", () => {
       (useCanvasStore.getState().nodes[0].data as { directorState?: DirectorStateData })
         .directorState,
     ).toBe(next);
+    expect(dirtySpy).toHaveBeenCalledTimes(1);
 
     act(() => useCanvasStore.setState({ nodes: [] }));
     expect(() => result.current.onSaveState(STATE)).not.toThrow();
     expect(useCanvasStore.getState().nodes).toEqual([]);
+    expect(dirtySpy).toHaveBeenCalledTimes(1);
   });
 
   it("onCreateImageNode 由节点身份派生出图；节点不存在时 no-op", async () => {
