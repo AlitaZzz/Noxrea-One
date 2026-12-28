@@ -15,7 +15,9 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Button } from "@/components/ui/button";
 import { type CanvasSavePhase, saveManager } from "@/features/canvas/persistence/save-manager";
+import { useDismissedSaveRecoveryMode } from "@/features/canvas/session/save-recovery-store";
 import { cn } from "@/lib/utils";
 
 const SAVING_DISPLAY_DELAY_MS = 500;
@@ -58,6 +60,7 @@ function CanvasSaveStatusIndicator() {
     saveManager.getSavePhase,
     getServerPhase,
   );
+  const dismissedRecovery = useDismissedSaveRecoveryMode();
 
   // 延迟窗口内要显示的上一相位；saving 本身不写入。
   const [heldPhase, setHeldPhase] = useState<CanvasSavePhase>("unknown");
@@ -148,6 +151,18 @@ function CanvasSaveStatusIndicator() {
             />
           )}
           <span>{t(LABEL_KEYS[displayPhase])}</span>
+          {dismissedRecovery !== null && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              data-testid="canvas-save-recovery-reopen"
+              className="pointer-events-auto h-auto px-0 py-0 text-xs"
+              onClick={() => saveManager.reopenSaveRecovery()}
+            >
+              {t("canvas.saveRecovery.reopen")}
+            </Button>
+          )}
         </div>
       )}
       {/* 始终挂载同一 live region 节点：隐藏态不卸载，恢复时才能可靠播报一次 */}

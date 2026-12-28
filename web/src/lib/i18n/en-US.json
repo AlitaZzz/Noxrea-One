@@ -168,6 +168,7 @@
       "refreshTitle": "Canvas save conflict",
       "refreshDescription": "Pending changes on this page cannot be submitted to the server. Refresh the page; after re-entering the canvas, local changes will be restored or prompted for recovery.",
       "refresh": "Refresh page",
+      "reopen": "Review unsaved changes",
       "tooLarge": "This canvas change is too large to save. Undo some changes and try again."
     }
   },

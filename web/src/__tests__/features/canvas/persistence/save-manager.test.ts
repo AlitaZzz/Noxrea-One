@@ -53,8 +53,13 @@ function okResponse(revision: number, mutationId = "m"): Response {
   return new Response(JSON.stringify({ code: 0, data: { revision, mutationId } }), { status: 200 });
 }
 
-function errorResponse(status: number, error: string, ctx?: Record<string, unknown>): Response {
-  return new Response(JSON.stringify({ code: status, error, ...(ctx ? { ctx } : {}) }), { status });
+function errorResponse(
+  status: number,
+  error: string,
+  ctx?: Record<string, unknown>,
+  headers?: Record<string, string>,
+): Response {
+  return new Response(JSON.stringify({ code: status, error, ...(ctx ? { ctx } : {}) }), { status, headers });
 }
 
 function textNode(id: string, label = id): AnyNode {
@@ -401,6 +406,56 @@ describe("失败重试与错误分流", () => {
     expect(useSaveRecoveryStore.getState()).toMatchObject({ open: true, mode: "refresh" });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("恢复提示关闭后可重新打开，且保持冻结不自动提交", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
+      errorResponse(409, "canvas.object_missing"),
+    );
+    useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(useSaveRecoveryStore.getState()).toMatchObject({ open: true, mode: "refresh" });
+
+    saveManager.dismissSaveRecovery();
+    expect(useSaveRecoveryStore.getState().open).toBe(false);
+    saveManager.reopenSaveRecovery();
+    expect(useSaveRecoveryStore.getState()).toMatchObject({ open: true, mode: "refresh" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("408 / 429 按可重试失败退避重试，429 遵守 Retry-After", async () => {
+    await adopt("p1", { nodes: [textNode("n1")] });
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
+      errorResponse(408, "common.request_timeout"),
+    );
+    useCanvasStore.setState({ nodes: [textNode("n1", "timeout")] });
+    saveManager.markDirtyImmediate();
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(useSaveRecoveryStore.getState().open).toBe(false);
+    expect(saveManager.getSavePhase()).toBe("unsaved");
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+
+    mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
+      errorResponse(429, "common.rate_limited", undefined, { "Retry-After": "5" }),
+    );
+    await vi.advanceTimersByTimeAsync(2500);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    expect(useSaveRecoveryStore.getState().open).toBe(false);
+
+    // Retry-After: 5s 大于普通退避（≤2.4s），4s 内不得重试，约 5s 后才重试
+    await vi.advanceTimersByTimeAsync(4000);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(3);
+    expect(saveManager.getSavePhase()).toBe("saved");
   });
 
   it("409 editor_lease_lost → expired 过期态，停用后续保存", async () => {

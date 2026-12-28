@@ -31,3 +31,8 @@ export const useSaveRecoveryStore = create<SaveRecoveryState>((set) => ({
 export function useSaveRecoveryMode(): SaveRecoveryMode | null {
   return useSaveRecoveryStore((state) => (state.open ? state.mode : null));
 }
+
+/** 被关闭但仍待决策的恢复提示模式（用于保存状态指示器提供重新打开入口）。 */
+export function useDismissedSaveRecoveryMode(): SaveRecoveryMode | null {
+  return useSaveRecoveryStore((state) => (state.open ? null : state.mode));
+}

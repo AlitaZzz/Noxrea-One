@@ -33,6 +33,7 @@ import { parseErrorBody } from "@/lib/api/error-message";
 import { showGlobalNotification } from "@/lib/global-notification";
 import i18n from "@/lib/i18n/config";
 import { currentAccountKey } from "@/lib/session-lifecycle";
+import { parseRetryAfterMs } from "@/lib/utils/retry-after";
 
 import { parseCanvasDocument } from "../session/project-payload";
 import { useSaveRecoveryStore } from "../session/save-recovery-store";
@@ -76,6 +77,8 @@ const JOURNAL_DOC_PERSIST_DELAY = 400;
 const RETRY_BASE_DELAYS_MS = [2000, 4000, 8000, 16000, 30000] as const;
 const RETRY_JITTER_MIN = 0.8;
 const RETRY_JITTER_MAX = 1.2;
+/** 429 的 Retry-After 等待上限（ms）：与退避上限一致，网关值不得无限拉长等待 */
+const MAX_SAVE_RETRY_AFTER_MS = 30_000;
 /**
  * 单次保存请求超时（ms）：超时中止请求并按可重试失败退避。
  * 同批次重试沿用同一 mutationId，服务端可能已提交的结果由幂等回执保证不重复应用。
@@ -619,6 +622,13 @@ class SaveManager {
     useSaveRecoveryStore.getState().close();
   }
 
+  /** 重新打开被关闭的恢复提示（不改变冻结记录与不自动提交语义）。 */
+  reopenSaveRecovery(): void {
+    if (!this.recoveryRequired) return;
+    const mode = useSaveRecoveryStore.getState().mode;
+    if (mode !== null) useSaveRecoveryStore.getState().show(mode);
+  }
+
   /**
    * 握手终态为项目不存在 / 无权访问（404 missing）：清除该项目本地记录（规则 7.5）。
    * 不依赖当前所有者与代际（终态可能发生在采纳之前 / 切换窗口）。
@@ -919,12 +929,13 @@ class SaveManager {
     );
   }
 
-  private scheduleRetryTimer(): void {
+  private scheduleRetryTimer(minDelayMs?: number): void {
     if (!this.canAutoSave()) return;
     const base = RETRY_BASE_DELAYS_MS[Math.min(this.retryAttempt, RETRY_BASE_DELAYS_MS.length - 1)]!;
     this.retryAttempt += 1;
     const jitter = RETRY_JITTER_MIN + Math.random() * (RETRY_JITTER_MAX - RETRY_JITTER_MIN);
-    this.armTimer(Math.round(base * jitter));
+    const delay = Math.round(base * jitter);
+    this.armTimer(minDelayMs === undefined ? delay : Math.max(delay, minDelayMs));
   }
 
   private resetTimer(delay: number = SAVE_DELAY): void {
@@ -1269,6 +1280,16 @@ class SaveManager {
       this.onTooLargeRejection();
       return;
     }
+    if (res.status === 408 || res.status === 429) {
+      // 408 / 429 属瞬时失败：保留批次按退避重试；429 优先遵守 Retry-After（上限 30s）
+      const retryAfter = res.status === 429
+        ? parseRetryAfterMs(res.headers.get("Retry-After"))
+        : undefined;
+      this.onRetryableFailure(
+        retryAfter === undefined ? undefined : Math.min(MAX_SAVE_RETRY_AFTER_MS, retryAfter),
+      );
+      return;
+    }
     const recoveryMode = origin === "journal" ? "restore" : "refresh";
     if (typeof reason === "string" && NON_LEASE_REJECTION_REASONS.has(reason)) {
       this.enterRecovery(recoveryMode);
@@ -1282,10 +1303,10 @@ class SaveManager {
     this.onRetryableFailure();
   }
 
-  private onRetryableFailure(): void {
+  private onRetryableFailure(minDelayMs?: number): void {
     if (!this.canAutoSave()) return;
     if (this.saveTimer !== null) return;
-    this.scheduleRetryTimer();
+    this.scheduleRetryTimer(minDelayMs);
   }
 
   private onTooLargeRejection(): void {

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import CanvasSaveStatusIndicator from "@/features/canvas/root/CanvasSaveStatusIndicator";
+import { useSaveRecoveryStore } from "@/features/canvas/session/save-recovery-store";
 
 const mocks = vi.hoisted(() => {
   let phase = "unknown";
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => {
       phase = next;
       for (const listener of listeners) listener();
     },
+    reopenSaveRecovery: vi.fn(),
   };
 });
 
@@ -29,6 +31,7 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
   saveManager: {
     subscribeSavePhase: mocks.subscribe,
     getSavePhase: mocks.get,
+    reopenSaveRecovery: () => mocks.reopenSaveRecovery(),
   },
 }));
 
@@ -43,7 +46,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useSaveRecoveryStore.getState().reset();
   mocks.listeners.clear();
+  vi.clearAllMocks();
   vi.useRealTimers();
 });
 
@@ -217,5 +222,16 @@ describe("CanvasSaveStatusIndicator", () => {
     expect(vi.getTimerCount()).toBe(0);
     act(() => vi.advanceTimersByTime(1_000));
     expect(screen.queryByTestId("canvas-save-status")).toBeNull();
+  });
+
+  it("shows reopen action when recovery prompt is dismissed", () => {
+    useSaveRecoveryStore.getState().show("restore");
+    useSaveRecoveryStore.getState().close();
+    render(<CanvasSaveStatusIndicator />);
+    act(() => mocks.set("unsaved"));
+    const reopen = screen.getByTestId("canvas-save-recovery-reopen");
+    expect(reopen).toHaveTextContent("canvas.saveRecovery.reopen");
+    fireEvent.click(reopen);
+    expect(mocks.reopenSaveRecovery).toHaveBeenCalledTimes(1);
   });
 });
