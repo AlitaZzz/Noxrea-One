@@ -34,7 +34,7 @@ import { GenerationPanelActiveProvider } from "./generation-panel-active";
 import MentionChip from "./MentionChip";
 import MentionDropdown from "./MentionDropdown";
 import { createAutoLinkMatcher, type PromptAutoLinkMatcher } from "./prompt-auto-link";
-import { PROMPT_EDITOR_CLASS } from "./prompt-editor";
+import { PROMPT_EDITOR_CLASS, type PromptChangeSource } from "./prompt-editor";
 import { PRESET_TOKEN_PATTERN, presetTokenOf } from "./prompt-presets";
 import { type ReferenceItem, type ReferenceItemAttrs, refLabel, refLabelKey } from "./reference";
 
@@ -50,7 +50,7 @@ interface Props {
   active: boolean;
   references: ReferenceItem[];
   value: string;
-  onChange: (text: string, options?: { immediate?: boolean }) => void;
+  onChange: (text: string, source?: PromptChangeSource) => void;
   /** 编辑器失焦（含面板隐藏触发的失焦）：宿主据此把连续输入转入立即保存 */
   onBlur?: () => void;
   placeholder: string;
@@ -64,7 +64,7 @@ interface MentionState {
 /** 编辑器回调与 React 之间的桥接数据 */
 interface SuggestionBridge {
   references: ReferenceItem[];
-  onChange: (text: string, options?: { immediate?: boolean }) => void;
+  onChange: (text: string, source?: PromptChangeSource) => void;
   onBlur?: () => void;
   translate: (key: string, options?: Record<string, unknown>) => string;
   mention: MentionState | null;
@@ -807,9 +807,12 @@ const MentionPrompt = ({ nodeId, active, references, value, onChange, onBlur, pl
 
     if (!changed) return;
     tr.setMeta("addToHistory", false);
+    // 抑制 Tiptap 的 update 事件：下方显式以 sync 来源回写一次即可，
+    // 否则 onUpdate 会先按 input 来源重复写回一遍（多一次 store 更新且误标输入防抖）
+    tr.setMeta("preventUpdate", true);
     editor.view.dispatch(tr);
     // 引用增删/序号变化是程序化离散同步，不能落回输入防抖窗口
-    bridges.get(editor.view.dom)?.onChange(editor.getText({ blockSeparator: "\n" }), { immediate: true });
+    bridges.get(editor.view.dom)?.onChange(editor.getText({ blockSeparator: "\n" }), "sync");
   }, [active, nodeId, references, editor]);
 
   const liveAutoLinkCandidate =

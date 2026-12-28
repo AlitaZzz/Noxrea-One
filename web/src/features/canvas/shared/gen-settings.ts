@@ -51,7 +51,7 @@ function contextFor(
   return { models: modelsForCapability(models, kind), nodes, edges };
 }
 
-export interface GenSettingsWriteOptions {
+interface GenSettingsWriteOptions {
   /** 默认 immediate（离散设置 100ms）；提示词连续输入传 debounced（2s） */
   saveIntent?: "debounced" | "immediate";
 }

@@ -209,7 +209,7 @@ describe("MentionPrompt 目标切换", () => {
     expect(window.getSelection()!.anchorOffset).toBe(paragraph.childNodes.length);
   });
 
-  it("失焦通知宿主；引用移除的程序化同步按 immediate 变更回写", async () => {
+  it("失焦通知宿主；引用移除的程序化同步标记为 sync 变更", async () => {
     const onChange = vi.fn();
     const onBlur = vi.fn();
     const refs = [references[0]!];
@@ -242,6 +242,7 @@ describe("MentionPrompt 目标切换", () => {
       />,
     );
 
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith("hi", { immediate: true }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith("hi", "sync"));
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 });

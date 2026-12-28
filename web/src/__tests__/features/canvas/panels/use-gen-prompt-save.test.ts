@@ -56,10 +56,10 @@ describe("useGenPromptSave", () => {
     expect(markDirtyImmediate).toHaveBeenCalledTimes(1);
   });
 
-  it("程序化同步变更立即保存，并清除未 flush 的编辑标记", () => {
+  it("程序化同步变更（source=sync）立即保存，并清除未 flush 的编辑标记", () => {
     const { result } = renderHook(() => useGenPromptSave("node-1", true));
     act(() => result.current.setPrompt("typing"));
-    act(() => result.current.setPrompt("图片已移除", { immediate: true }));
+    act(() => result.current.setPrompt("图片已移除", "sync"));
     expect(writeGenSettings).toHaveBeenLastCalledWith(
       "node-1",
       { prompt: "图片已移除" },
