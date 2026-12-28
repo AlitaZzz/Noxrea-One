@@ -46,10 +46,11 @@ export function useEditableTitle(
     // trim 防止纯空格被当成有效标题（空格串是真值，显示层回退会失效）
     const next = normalizeTitle(draft.trim());
     if (next === currentTitle) return;
-    // 标题改名是离散操作：必定压栈
+    // 标题改名是离散操作：必定压栈并触发立即保存（失焦 / Enter 即存，不等 2s 防抖）
     useCanvasStore.getState().updateNodeVisual(nodeId, {
       data: { label: next },
       forceHistory: true,
+      immediate: true,
     });
   }, [nodeId, draft, currentTitle, normalizeTitle]);
 
