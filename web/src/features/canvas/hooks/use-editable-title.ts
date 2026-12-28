@@ -50,7 +50,7 @@ export function useEditableTitle(
     useCanvasStore.getState().updateNodeVisual(nodeId, {
       data: { label: next },
       forceHistory: true,
-      immediate: true,
+      saveIntent: "immediate",
     });
   }, [nodeId, draft, currentTitle, normalizeTitle]);
 

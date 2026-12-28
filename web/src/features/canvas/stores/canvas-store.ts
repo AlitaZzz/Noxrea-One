@@ -19,7 +19,10 @@ export type {
   CanvasState,
   HistoryPushOptions,
   InteractionAction,
+  NodeSaveIntent,
   NodeUiStateSnapshot,
+  NodeVisualPatch,
+  NodeWriteOptions,
 } from "@/features/canvas/stores/canvas-document-store";
 export {
   beginSessionHistoryBatch,

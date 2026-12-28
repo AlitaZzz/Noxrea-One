@@ -26,7 +26,7 @@ describe("useEditableTitle 标题规范化", () => {
     expect(updateNodeVisual).toHaveBeenCalledWith("node-1", {
       data: { label: "这是一个很" },
       forceHistory: true,
-      immediate: true,
+      saveIntent: "immediate",
     });
   });
 

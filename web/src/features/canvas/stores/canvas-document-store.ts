@@ -192,6 +192,24 @@ export interface HistoryPushOptions {
   historyScope?: string;
 }
 
+/** 节点写入的保存意图；默认 debounced（连续编辑），离散提交显式传 immediate */
+export type NodeSaveIntent = "debounced" | "immediate";
+
+export interface NodeWriteOptions extends HistoryPushOptions {
+  /**
+   * 写入后的保存意图。默认 debounced（2s trailing，连续编辑）；
+   * 失焦 / 提交 / 离散操作等停止交互写回传 immediate（100ms），
+   * 由写入与意图同一次提交，避免调用方先写 debounced 再补发 immediate。
+   */
+  saveIntent?: NodeSaveIntent;
+}
+
+export interface NodeVisualPatch extends NodeWriteOptions {
+  data?: Record<string, unknown>;
+  style?: Record<string, unknown>;
+  position?: { x: number; y: number };
+}
+
 export interface CanvasState {
   // Viewport
   viewport: ViewportState;
@@ -207,26 +225,13 @@ export interface CanvasState {
   addNodes: (nodes: AnyNode[], options?: HistoryPushOptions) => void;
   /** 追加连线并保留现有连线；由 store 在写入时读取最新 edges，调用方无需持有快照 */
   addEdges: (edges: Edge[], options?: HistoryPushOptions) => void;
-  updateNodeData: (nodeId: string, data: Record<string, unknown>, style?: Record<string, unknown>, options?: HistoryPushOptions) => void;
+  updateNodeData: (nodeId: string, data: Record<string, unknown>, style?: Record<string, unknown>, options?: NodeWriteOptions) => void;
   /**
    * 节点视觉态单写通道（position/style/data 一次性合并写入）。position 存在时
    * 单次 setNodes 合并（分两次 set 触发两轮全画布重渲染，缩放逐帧操作下掉帧），
-   * 否则走 updateNodeData（含历史压栈语义）。
+   * 否则走 updateNodeData（含历史压栈与保存意图语义）。
    */
-  updateNodeVisual: (
-    nodeId: string,
-    patch: {
-      data?: Record<string, unknown>;
-      style?: Record<string, unknown>;
-      position?: { x: number; y: number };
-      /** 透传 updateNodeData 的历史压栈选项（仅非 position 路径） */
-      skipHistory?: boolean;
-      /** 离散操作绕过节流必定压栈（仅非 position 路径） */
-      forceHistory?: boolean;
-      /** 写入后额外 markDirtyImmediate（上传回填、配色即时生效等场景） */
-      immediate?: boolean;
-    },
-  ) => void;
+  updateNodeVisual: (nodeId: string, patch: NodeVisualPatch) => void;
   removeNodes: (nodeIds: string[], options?: HistoryPushOptions) => void;
   removeEdges: (edgeIds: string[], options?: HistoryPushOptions) => void;
 
@@ -526,10 +531,10 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
           : n
       ),
     }));
-    emitCanvasSaveIntent({ kind: "debounced" });
+    emitCanvasSaveIntent({ kind: options?.saveIntent ?? "debounced" });
   },
   updateNodeVisual: (nodeId, patch) => {
-    const { data, style, position, skipHistory, forceHistory, immediate } = patch;
+    const { data, style, position, skipHistory, forceHistory, historyScope, saveIntent } = patch;
     if (position) {
       // 位置、尺寸、数据同批写入一次：分两次 set 会触发两轮全画布重渲染，
       // 缩放这类逐帧操作下掉帧会直接表现为「框不跟手」（原事件总线合并写语义）
@@ -546,12 +551,10 @@ export const canvasDocumentStore = createStore<CanvasState>()((set, get) => ({
             : n,
         ),
       }));
-      emitCanvasSaveIntent({ kind: "debounced" });
-      if (immediate) emitCanvasSaveIntent({ kind: "immediate" });
+      emitCanvasSaveIntent({ kind: saveIntent ?? "debounced" });
       return;
     }
-    get().updateNodeData(nodeId, data ?? {}, style, { skipHistory, forceHistory });
-    if (immediate) emitCanvasSaveIntent({ kind: "immediate" });
+    get().updateNodeData(nodeId, data ?? {}, style, { skipHistory, forceHistory, historyScope, saveIntent });
   },
   removeNodes: (nodeIds, options) => {
     maybePushHistory(options);

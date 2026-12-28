@@ -15,7 +15,7 @@ import { generationApi, type TaskStatusEvent } from "@/features/canvas/api/gener
 import { discardPreGenSnapshot, popPreGenSnapshot } from "@/features/canvas/panels/use-generation-submit";
 import { resolveTaskError } from "@/features/canvas/shared/task-error";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { MediaGenFields } from "@/features/canvas/types";
 import type { NotificationApi, NotificationOptions } from "@/lib/feedback";
 import { resolveMediaUrlString } from "@/lib/file-access";
@@ -106,8 +106,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
           content: textToTiptapHtml(resultText),
           plainText: resultText,
           taskBinding: undefined,
-        }, undefined, { skipHistory: true }));
-        markDirtyImmediate();
+        }, undefined, { skipHistory: true, saveIntent: "immediate" }));
         notifyOnce("success", { title: t("generation.textSuccess"), placement: "bottomRight", duration: 5 });
         return;
       }
@@ -132,8 +131,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
           // （必须无条件处理，否则重新生成只返回 1 张时旧的 multiResultKeys 会残留，导致仍层叠）
           multiResultKeys: completedKeys.length >= 2 ? completedKeys : undefined,
           multiResultTotalCount: completedKeys.length >= 2 ? completedKeys.length : undefined,
-        }, undefined, { skipHistory: true }));
-        markDirtyImmediate();
+        }, undefined, { skipHistory: true, saveIntent: "immediate" }));
         notifyOnce("success", { title: t(isVideoNode ? "generation.videoSuccess" : "generation.imageSuccess"), placement: "bottomRight", duration: 5 });
 
         // 异步回填真实分辨率与节点尺寸：与上传共用 computeNodeSize(真实宽高) 同一算法，
@@ -152,8 +150,10 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
             if ((n.data as { src?: string }).src !== firstKey) return;
             const natural = { naturalWidth: dims.w, naturalHeight: dims.h };
             const { width, height } = computeNodeSize(dims.w, dims.h);
-            runSuppressed(() => s.updateNodeData(nodeId, natural, { width, height }, { skipHistory: true }));
-            markDirtyImmediate();
+            runSuppressed(() => s.updateNodeData(nodeId, natural, { width, height }, {
+              skipHistory: true,
+              saveIntent: "immediate",
+            }));
           })
           .catch(() => {
             // 描述接口失败：尺寸回填放弃，节点仍以占位尺寸展示
@@ -174,8 +174,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
             error: evt.error,
             retryable: true,
           },
-        }, undefined, { skipHistory: true });
-        markDirtyImmediate();
+        }, undefined, { skipHistory: true, saveIntent: "immediate" });
         notifyOnce("error", {
           title: t(isVideoNode ? "generation.videoFailed" : isTextNode ? "generation.failed" : "generation.imageFailed"),
           description: createElement(TaskErrorDetail, {
@@ -192,8 +191,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
       // 且 hasGeneratingNode() 会全局禁用撤销 / 重做，用户只能刷新页面才能恢复。
       useCanvasStore.getState().updateNodeData(nodeId, {
         taskBinding: undefined,
-      }, undefined, { skipHistory: true });
-      markDirtyImmediate();
+      }, undefined, { skipHistory: true, saveIntent: "immediate" });
       // 取消是用户主动操作，只清遮罩不弹「生成失败」——误导性通知比没有通知更糟
       if (evt.status === "cancelled") return;
       notifyOnce("error", {

@@ -168,8 +168,10 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
     const node = store.nodes.find((n) => n.id === id);
     const d = node?.data as ImageNodeData | undefined;
     const { width, height } = computeNodeSize(d?.naturalWidth || 1024, d?.naturalHeight || 1024);
-    store.updateNodeData(id, { src: ref, pendingNaturalSize: { width, height } }, { width, height }, { skipHistory: true });
-    markDirtyImmediate();
+    store.updateNodeData(id, { src: ref, pendingNaturalSize: { width, height } }, { width, height }, {
+      skipHistory: true,
+      saveIntent: "immediate",
+    });
     setExpanded(false);
   }, [id, setExpanded]);
 
@@ -186,8 +188,10 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
     if (!node || !pending) return;
     const st = node.style as { width?: number; height?: number } | undefined;
     if (!st || st.width !== pending.width || st.height !== pending.height) {
-      useCanvasStore.getState().updateNodeData(id, { pendingNaturalSize: undefined }, undefined, { skipHistory: true });
-      markDirtyImmediate();
+      useCanvasStore.getState().updateNodeData(id, { pendingNaturalSize: undefined }, undefined, {
+        skipHistory: true,
+        saveIntent: "immediate",
+      });
       return;
     }
     const { width, height } = computeNodeSize(img.naturalWidth, img.naturalHeight);
@@ -195,9 +199,8 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
       id,
       { naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, pendingNaturalSize: undefined },
       { width, height },
-      { skipHistory: true },
+      { skipHistory: true, saveIntent: "immediate" },
     );
-    markDirtyImmediate();
   }, [id, src]);
 
   /** 多图模式：展开/收起——浮层展示，节点尺寸不变 */

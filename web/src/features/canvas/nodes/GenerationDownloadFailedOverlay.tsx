@@ -16,7 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { generationApi } from "@/features/canvas/api/generation-api";
 import { resolveTaskError } from "@/features/canvas/shared/task-error";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { TaskBinding } from "@/lib/types/canvas";
 
 interface Props {
@@ -67,9 +67,8 @@ export default function GenerationDownloadFailedOverlay({ nodeId, taskBinding }:
           },
         },
         undefined,
-        { skipHistory: true },
+        { skipHistory: true, saveIntent: "immediate" },
       );
-      markDirtyImmediate();
     } catch (err: unknown) {
       message.error(err instanceof Error ? err.message : t("generation.failed"));
     } finally {

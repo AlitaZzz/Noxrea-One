@@ -1,6 +1,6 @@
 import { IMAGE_AUTO_RATIO } from "@leosa/shared/channels";
 
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { NODE_DISPLAY_MAX } from "@/lib/constants";
 import { computeNodeSize } from "@/lib/utils/image-utils";
 
@@ -69,11 +69,12 @@ export function applyRatioToNode(nodeId: string, ratio: string) {
       height,
       transition: `width ${ANIM_MS}ms ease, height ${ANIM_MS}ms ease`,
     },
-    { skipHistory: true },
+    { skipHistory: true, saveIntent: "immediate" },
   );
-  markDirtyImmediate();
 
-  // 动画结束后移除 transition，拖拽调整大小不受影响
+  // 动画结束后移除 transition，拖拽调整大小不受影响。
+  // 该清理也是同一次比例切换写回的收尾，继续以 immediate 落盘，避免把刚落盘的
+  // 立即保存重新压回 2s 防抖（否则节点样式在服务端延迟收敛）。
   transitionTimers.set(nodeId, setTimeout(() => {
     transitionTimers.delete(nodeId);
     const n = useCanvasStore.getState().nodes.find((x) => x.id === nodeId);
@@ -82,7 +83,7 @@ export function applyRatioToNode(nodeId: string, ratio: string) {
       nodeId,
       {},
       { ...(n.style ?? {}), transition: undefined },
-      { skipHistory: true },
+      { skipHistory: true, saveIntent: "immediate" },
     );
   }, ANIM_MS + 60));
 }

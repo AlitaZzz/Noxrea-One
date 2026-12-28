@@ -18,7 +18,7 @@
 import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import type { ModelCapability } from "@/lib/types/models";
 
-import { markDirtyImmediate, useCanvasStore } from "../stores/canvas-store";
+import { markDirtyImmediate, type NodeSaveIntent, useCanvasStore } from "../stores/canvas-store";
 import type { AnyNode } from "../types";
 import { genKindOfNode, genSettingsOf } from "./gen-settings-node";
 import {
@@ -53,7 +53,7 @@ function contextFor(
 
 interface GenSettingsWriteOptions {
   /** 默认 immediate（离散设置 100ms）；提示词连续输入传 debounced（2s） */
-  saveIntent?: "debounced" | "immediate";
+  saveIntent?: NodeSaveIntent;
 }
 
 /**
@@ -86,8 +86,10 @@ export function writeGenSettings(
     applyRatio = result?.applyRatio;
   }
 
-  store.updateNodeData(nodeId, { genSettings }, undefined, { skipHistory: true });
-  if ((options?.saveIntent ?? "immediate") === "immediate") markDirtyImmediate();
+  store.updateNodeData(nodeId, { genSettings }, undefined, {
+    skipHistory: true,
+    saveIntent: options?.saveIntent ?? "immediate",
+  });
   // 生效模型变化 / 比例被纠偏时，空节点占位框跟随（有内容节点由 applyRatioToNode 内部跳过）
   if (applyRatio) applyRatioToNode(nodeId, applyRatio);
 }

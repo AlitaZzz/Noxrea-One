@@ -19,7 +19,7 @@
 "use client";
 
 import { genKindOfNode, genSettingsOf } from "@/features/canvas/shared/gen-settings-node";
-import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
@@ -98,8 +98,10 @@ export function writeOrderPref(
   const store = useCanvasStore.getState();
   const node = store.nodes.find((n) => n.id === nodeId);
   const cur = (genSettingsOf(node) ?? {}) as Record<string, unknown>;
-  store.updateNodeData(nodeId, { genSettings: { ...cur, ...patch } }, undefined, { skipHistory: true });
-  markDirtyImmediate();
+  store.updateNodeData(nodeId, { genSettings: { ...cur, ...patch } }, undefined, {
+    skipHistory: true,
+    saveIntent: "immediate",
+  });
 }
 
 /** 从当前 nodes/edges 派生某节点的三类实时参考 src 列表（与面板派生逻辑一致，含 src 去重）。
@@ -147,7 +149,6 @@ export function bumpRefOrderToTail(newEdges: ReadonlyArray<{ source: string; tar
   }
   if (byTarget.size === 0) return;
 
-  let dirty = false;
   for (const [targetId, added] of byTarget) {
     const targetNode = store.nodes.find((n) => n.id === targetId);
     const kind = targetNode ? genKindOfNode(targetNode) : null;
@@ -170,9 +171,10 @@ export function bumpRefOrderToTail(newEdges: ReadonlyArray<{ source: string; tar
       patch[field] = ordered;
     }
     if (Object.keys(patch).length === 0) continue;
-    store.updateNodeData(targetId, { genSettings: { ...cur, ...patch } }, undefined, { skipHistory: true });
-    dirty = true;
+    store.updateNodeData(targetId, { genSettings: { ...cur, ...patch } }, undefined, {
+      skipHistory: true,
+      saveIntent: "immediate",
+    });
   }
-  if (dirty) markDirtyImmediate();
 }
 

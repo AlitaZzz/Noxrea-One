@@ -47,6 +47,33 @@ describe("画布保存意图", () => {
     expect(saveManager.markDirty).toHaveBeenCalledTimes(1);
   });
 
+  it("节点写入口按 saveIntent 只发出一次对应意图（不先发 debounced 再补 immediate）", () => {
+    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    vi.mocked(saveManager.markDirty).mockClear();
+    vi.mocked(saveManager.markDirtyImmediate).mockClear();
+
+    useCanvasStore.getState().updateNodeData("a", { label: "A" }, undefined, {
+      saveIntent: "immediate",
+    });
+    expect(saveManager.markDirtyImmediate).toHaveBeenCalledTimes(1);
+    expect(saveManager.markDirty).not.toHaveBeenCalled();
+
+    vi.mocked(saveManager.markDirty).mockClear();
+    vi.mocked(saveManager.markDirtyImmediate).mockClear();
+    useCanvasStore.getState().updateNodeVisual("a", {
+      position: { x: 10, y: 20 },
+      saveIntent: "immediate",
+    });
+    expect(saveManager.markDirtyImmediate).toHaveBeenCalledTimes(1);
+    expect(saveManager.markDirty).not.toHaveBeenCalled();
+
+    vi.mocked(saveManager.markDirty).mockClear();
+    vi.mocked(saveManager.markDirtyImmediate).mockClear();
+    useCanvasStore.getState().updateNodeVisual("a", { data: { label: "B" } });
+    expect(saveManager.markDirty).toHaveBeenCalledTimes(1);
+    expect(saveManager.markDirtyImmediate).not.toHaveBeenCalled();
+  });
+
   it("恢复项目在切换内容所有者前发出 project-restored", () => {
     let ownerAtReset: string | null = null;
     vi.mocked(saveManager.resetForProjectSwitch).mockImplementation(() => {

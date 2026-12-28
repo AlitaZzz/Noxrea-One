@@ -213,7 +213,7 @@ function GroupColorPicker({ nodeId, current }: { nodeId: string; current: string
       useCanvasStore.getState().updateNodeVisual(nodeId, {
         data: { color: key },
         forceHistory: true,
-        immediate: true,
+        saveIntent: "immediate",
       });
     },
     [nodeId]
