@@ -52,23 +52,34 @@ let databasePromise: Promise<IDBPDatabase<CanvasSaveDB> | null> | null = null;
 const JOURNAL_OPEN_TIMEOUT_MS = 3000;
 
 function openJournalDatabase(): Promise<IDBPDatabase<CanvasSaveDB> | null> {
-  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  try {
+    if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  } catch {
+    // 受限环境访问 indexedDB 可能抛 SecurityError：按不可用降级
+    return Promise.resolve(null);
+  }
   if (databasePromise) return databasePromise;
 
   let clearCurrent: (() => void) | null = null;
-  const opening = openDB<CanvasSaveDB>(DB_NAME, DB_VERSION, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
-    },
-    blocking() {
-      // 其他标签页请求升级 / 删除数据库：让出连接并丢弃缓存，后续读写重新打开
-      clearCurrent?.();
-    },
-    terminated() {
-      // 连接被浏览器意外关闭：丢弃缓存，避免后续读写一直落在已关闭连接上
-      clearCurrent?.();
-    },
-  });
+  let opening: Promise<IDBPDatabase<CanvasSaveDB>>;
+  try {
+    opening = openDB<CanvasSaveDB>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+      },
+      blocking() {
+        // 其他标签页请求升级 / 删除数据库：让出连接并丢弃缓存，后续读写重新打开
+        clearCurrent?.();
+      },
+      terminated() {
+        // 连接被浏览器意外关闭：丢弃缓存，避免后续读写一直落在已关闭连接上
+        clearCurrent?.();
+      },
+    });
+  } catch {
+    // indexedDB.open 同步抛错（如浏览器禁用存储）时同样按不可用降级
+    return Promise.resolve(null);
+  }
   const settled = new Promise<IDBPDatabase<CanvasSaveDB> | null>((resolve) => {
     let done = false;
     const timer = setTimeout(() => {

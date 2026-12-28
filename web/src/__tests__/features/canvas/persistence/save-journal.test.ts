@@ -32,6 +32,42 @@ describe("save-journal（IndexedDB 不可用）", () => {
   });
 });
 
+describe("save-journal（打开同步抛错）", () => {
+  it("indexedDB 打开同步抛错时读抛不可用、写与删返回 false", async () => {
+    vi.resetModules();
+    vi.doMock("idb", () => ({
+      openDB: () => {
+        throw new Error("storage disabled");
+      },
+    }));
+    vi.stubGlobal("indexedDB", {});
+    try {
+      const journal = await import("@/features/canvas/persistence/save-journal");
+      await expect(journal.readCanvasSaveRecord("u1", "p1")).rejects.toThrow(
+        "canvas save journal is unavailable",
+      );
+      await expect(journal.writeCanvasSaveRecord({
+        userId: "u1",
+        projectId: "p1",
+        document: {
+          nodes: [],
+          edges: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
+          minimapVisible: true,
+          snapEnabled: false,
+        },
+        pending: null,
+        updatedAt: Date.now(),
+      })).resolves.toBe(false);
+      await expect(journal.deleteCanvasSaveRecord("u1", "p1")).resolves.toBe(false);
+    } finally {
+      vi.doUnmock("idb");
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+});
+
 describe("save-journal（连接生命周期）", () => {
   it("连接意外关闭或阻塞升级后丢弃缓存连接，下次读写重新打开", async () => {
     vi.resetModules();
