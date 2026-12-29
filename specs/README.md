@@ -18,6 +18,7 @@
 - [canvas-editing-panel-pointer-sessions.md](canvas/canvas-editing-panel-pointer-sessions.md)：画布编辑面板的 window 指针会话（Editing Panel Pointer Sessions）
 - [canvas-file-ref-ledger-coverage.md](canvas/canvas-file-ref-ledger-coverage.md)：Canvas File Ref Ledger Coverage
 - [canvas-flow-layer.md](canvas/canvas-flow-layer.md)：画布流光层（Canvas Flow Layer）
+- [canvas-generation-completion-notice.md](canvas/canvas-generation-completion-notice.md)：Canvas Generation Completion Notice（生成完成提醒与标签页标题计数）
 - [canvas-group-layout.md](canvas/canvas-group-layout.md)：画布组内布局（宫格 / 水平 / 垂直 / 智能）
 - [canvas-image-http-url-rendering.md](canvas/canvas-image-http-url-rendering.md)：Canvas Image HTTP URL Rendering
 - [canvas-marquee-gesture-session.md](canvas/canvas-marquee-gesture-session.md)：画布框选手势会话（Marquee Gesture Session）

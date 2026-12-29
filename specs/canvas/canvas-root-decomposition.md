@@ -43,7 +43,7 @@
 3. `VideoNode` 只负责节点展示与子组件组合；播放控件、媒体编辑动作、上传/裁剪/截取/分离音频流程分别下沉。
 4. 保持所有用户可见行为、store 数据契约、持久化数据、接口契约与性能特征不变。
 5. 为拆分后的模块补充针对性的回归测试，避免只靠“大组件快照”覆盖。
-6. canvas 试点落地模块契约：canvas 不导入其它 feature；跨 feature 数据只经 `entities/*` 公共 API；跨 feature UI 能力经 page 注入的 ports/slots；公共入口只导出页面级 canvas 契约（`CanvasRoot`、会话/加载/保存/导演桥接 hook 与公开类型），不导出 store/内部组件。
+6. canvas 试点落地模块契约：canvas 不导入其它 feature；跨 feature 数据只经 `entities/*` 公共 API；跨 feature UI 能力经 page 注入的 ports/slots；公共入口只导出页面级 canvas 契约（`CanvasRoot`、会话/加载/保存/导演桥接 hook、`GenerationSuccessNotifier` 与公开类型），不导出 store/内部组件。
 
 ## 范围
 
@@ -152,7 +152,7 @@ web/src/
 - 把 `ports`（打开资产库/Director）与 `slots`（项目菜单、账号头像菜单、资产浏览器、资产弹窗）传给 `CanvasRoot`。
 - 把页面浮层的打开状态（`assetsOpen`、`settingsOpen`、`directorNodeId !== null`、`deleteConfirmOpen`）折算为 `inputBlocked`，传给 `CanvasRoot`；canvas 内部把它与 `modalOpen` 合并后统一阻断画布快捷键与编辑面板输入。
 
-页面不得直接导入 `features/canvas` 内部路径；只从 `@/features/canvas` 公共入口导入 `CanvasRoot`、`useCanvasSession`、`useSessionExpired`、`useDirectorBridge`、`preloadCanvasPromptTemplates`、`flushCanvasSave` 与公开类型。
+页面不得直接导入 `features/canvas` 内部路径；只从 `@/features/canvas` 公共入口导入 `CanvasRoot`、`useCanvasSession`、`useSessionExpired`、`useDirectorBridge`、`preloadCanvasPromptTemplates`、`flushCanvasSave`、`GenerationSuccessNotifier`（全局生成完成提醒，由 `(app)/layout` 挂载）与公开类型。
 
 `web/src/app/(app)/project/page.tsx` 是项目页组合根：从 `@/features/canvas` 公共入口取得 `flushCanvasSave`，以 `flushPendingCanvasSaves` prop 传给 `ProjectListPage`。`features/project` 不再导入 canvas；`ProjectListPage` 只调用注入的回调。该路由壳必须是客户端组件（`"use client"`）或由一个最小客户端桥组件注入——Server Component 不能把函数 prop 传给 Client Component。
 
