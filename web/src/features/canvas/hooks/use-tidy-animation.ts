@@ -14,8 +14,8 @@ import { useCallback, useEffect } from "react";
 
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { computeTidyLayout } from "@/features/canvas/shared/tidy-layout";
-import { markDirtyImmediate, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { useHistoryStore } from "@/features/canvas/stores/history-store";
+import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction } from "@/features/canvas/stores/history-recorder";
 import { TIDY_ANIMATION_DURATION, TIDY_MAX_ANIMATED_NODES } from "@/lib/constants";
 
 /** 是否正在播放整理动画（供画布交互判断是否需要让路） */
@@ -23,6 +23,8 @@ let _animating = false;
 
 /** 当前活动动画的 rAF 句柄（模块级：同一时刻至多一个动画在跑，animateTo 会先取消上一个） */
 let _activeRaf: number | null = null;
+/** 动画期间的 absorbAll 历史事务 token；取消动画时取消该事务（不产生条目） */
+let _animationHistoryToken: object | null = null;
 
 /** 读取动画进行中标志 */
 export function isTidyAnimating(): boolean {
@@ -40,6 +42,11 @@ export function cancelTidyAnimation(): void {
     _activeRaf = null;
   }
   _animating = false;
+  if (_animationHistoryToken) {
+    const token = _animationHistoryToken;
+    _animationHistoryToken = null;
+    cancelHistoryTransaction(token);
+  }
 }
 
 /** easeOutCubic：起步快、收尾稳，位移类动画的常用曲线 */
@@ -57,6 +64,10 @@ export interface AnimateNodesOptions {
    * 动画可能被拖拽中途取消（onDone 不触发），因此按帧包裹而非整段包裹。
    */
   suppressTracking?: boolean;
+  /** applyTidyLayout 传入的历史事务 token（absorbAll）；无 token 时逐帧写入不记录历史 */
+  historyToken?: object;
+  /** 跳过逐帧历史写入（agent 回合内由外层 token 吸收） */
+  skipHistory?: boolean;
 }
 
 /**
@@ -70,6 +81,7 @@ export function animateNodesTo(
   cancelTidyAnimation();
 
   const { duration = 300, onDone } = options;
+  _animationHistoryToken = options.historyToken ?? null;
   const store = useCanvasStore.getState();
 
   // 冻结起点
@@ -78,6 +90,9 @@ export function animateNodesTo(
     if (targets.has(n.id)) from.set(n.id, { x: n.position.x, y: n.position.y });
   }
   if (from.size === 0) {
+    // 没有可动画节点：立即释放调用方为本动画预留的 absorbAll 事务
+    if (options.historyToken) cancelHistoryTransaction(options.historyToken);
+    _animationHistoryToken = null;
     onDone?.();
     return;
   }
@@ -101,10 +116,13 @@ export function animateNodesTo(
       };
     });
 
+    const skipFrameHistory = options.skipHistory || !options.historyToken;
+    const write = () =>
+      useCanvasStore.getState().setNodes(next, skipFrameHistory ? { skipHistory: true } : undefined);
     if (options.suppressTracking) {
-      runSuppressed(() => useCanvasStore.getState().setNodes(next));
+      runSuppressed(write);
     } else {
-      useCanvasStore.getState().setNodes(next);
+      write();
     }
 
     if (raw < 1) {
@@ -112,6 +130,9 @@ export function animateNodesTo(
     } else {
       _activeRaf = null;
       _animating = false;
+      const token = _animationHistoryToken;
+      _animationHistoryToken = null;
+      if (token) commitHistoryTransaction(token);
       onDone?.();
     }
   };
@@ -155,6 +176,8 @@ export interface ApplyTidyLayoutOptions {
  * 返回是否实际移动了节点；skipHistory 时不自压快照，由调用方把整理并入整批变更的撤销。
  */
 export function applyTidyLayout(rf: TidyRfLike, opts: ApplyTidyLayoutOptions = {}): boolean {
+  // 重新整理先取消进行中的动画（同时取消其 absorbAll 历史事务），避免双事务交错
+  cancelTidyAnimation();
   const store = useCanvasStore.getState();
   if (store.nodes.length < 2) return false;
 
@@ -164,27 +187,28 @@ export function applyTidyLayout(rf: TidyRfLike, opts: ApplyTidyLayoutOptions = {
   });
   if (result.movedCount === 0) return false;
 
-  // setNodes/animateTo 不自动压栈；未跳过时整理前显式压一次，保证整块布局可一步撤销
-  if (!opts.skipHistory) {
-    useHistoryStore.getState().push(takeCanvasSnapshot());
-  }
+  const nextNodes = store.nodes.map((n) => {
+    const p = result.positions.get(n.id);
+    return p ? { ...n, position: p } : n;
+  });
 
   // 节点过多时直接落位，避免每帧 setNodes 掉帧
   if (result.movedCount > TIDY_MAX_ANIMATED_NODES) {
     store.setNodes(
-      store.nodes.map((n) => {
-        const p = result.positions.get(n.id);
-        return p ? { ...n, position: p } : n;
-      }),
+      nextNodes,
+      opts.skipHistory ? { skipHistory: true } : { forceHistory: true },
     );
     markDirtyImmediate();
     void rf.fitView({ duration: 300 });
     return true;
   }
 
+  const historyToken = opts.skipHistory ? undefined : beginHistoryTransaction({ absorbAll: true });
   animateNodesTo(result.positions, {
     duration: TIDY_ANIMATION_DURATION,
     suppressTracking: !!opts.suppressTracking,
+    historyToken,
+    skipHistory: !!opts.skipHistory,
     onDone: () => {
       markDirtyImmediate();
       void rf.fitView({ duration: 300 });

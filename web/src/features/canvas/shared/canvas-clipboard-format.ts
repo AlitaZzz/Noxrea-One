@@ -11,10 +11,11 @@
  */
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@leosa/shared/object";
 
+import { canConnect } from "@/features/canvas/registry/node-registry";
 import { acceptsInput } from "@/features/canvas/shared/connection-rules";
 import { parseTimelineData } from "@/features/canvas/timeline/model";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
-import { canConnect, NODE_TYPE } from "@/lib/constants";
+import { NODE_TYPE } from "@/lib/constants";
 import { getUtf8ByteLength } from "@/lib/utils/utf8";
 
 /** 自定义 MIME 的裸类型（Blob.type / clipboard.read() 中的类型） */

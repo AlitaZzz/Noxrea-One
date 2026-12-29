@@ -29,8 +29,7 @@ import {
   observeActiveGenerationTask,
 } from "@/features/canvas/notifications/generation-completion-tracker";
 import { flushAndWait, getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { useHistoryStore } from "@/features/canvas/stores/history-store";
-import type { HistorySnapshot } from "@/features/canvas/types";
+import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, withHistoryToken } from "@/features/canvas/stores/history-recorder";
 import { ApiError } from "@/lib/api/client";
 import { parseErrorBody, resolveApiError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
@@ -43,34 +42,46 @@ export type GenerationSubmitOutcome =
   | { status: "failed"; error: string };
 
 /**
- * 预生成快照注册表：taskId → 提交时压入的「预绑定」快照。
- * - 成功终态：快照保留在撤销栈（撤销一次 = 移除生成结果），注册表条目随即丢弃；
- * - 失败 / 取消终态：popIfTop 弹出（非栈顶则放弃弹出，保持栈序单调），条目丢弃；
+ * 预生成历史条目注册表：taskId → 提交时开启的活动事务 token。
+ * - 成功终态：提交事务（撤销一次 = 移除生成结果与任务绑定）；
+ * - 失败 / 取消终态：回滚绑定写入后取消事务（自动移除无净变化占位条目）；
  * - 项目采纳清历史时整体清空。
- * 条目持有撤销栈同款结构化共享引用，量级为页面生命周期内的提交次数，有界。
  */
-const preGenSnapshots = new Map<string, HistorySnapshot>();
+const preGenTokens = new Map<string, object>();
 
-export function registerPreGenSnapshot(taskId: string, snapshot: HistorySnapshot): void {
-  preGenSnapshots.set(taskId, snapshot);
+export function registerPreGenEntry(taskId: string, token: object): void {
+  preGenTokens.set(taskId, token);
 }
 
-/** 任务到达失败 / 取消终态：弹出对应预生成快照（若仍是栈顶），避免撤销出现无效步 */
+export function getPreGenHistoryToken(taskId: string): object | undefined {
+  return preGenTokens.get(taskId);
+}
+
+/** 在预生成事务作用域内执行同步写入（结果回填归入该条目补丁）。 */
+export function withPreGenHistoryToken<T>(taskId: string, fn: () => T): T {
+  const token = preGenTokens.get(taskId);
+  return token ? withHistoryToken(token, fn) : fn();
+}
+
+/** 任务到达失败 / 取消终态：取消对应预生成事务（占位条目无净变化自动移除） */
 export function popPreGenSnapshot(taskId: string): void {
-  const snapshot = preGenSnapshots.get(taskId);
-  if (!snapshot) return;
-  preGenSnapshots.delete(taskId);
-  useHistoryStore.getState().popIfTop(snapshot);
+  const token = preGenTokens.get(taskId);
+  if (!token) return;
+  preGenTokens.delete(taskId);
+  cancelHistoryTransaction(token, { force: true });
 }
 
-/** 任务到达成功终态：快照保留在撤销栈，仅丢弃注册表条目 */
+/** 任务到达成功终态：定稿并保留该撤销步，仅丢弃注册表条目 */
 export function discardPreGenSnapshot(taskId: string): void {
-  preGenSnapshots.delete(taskId);
+  const token = preGenTokens.get(taskId);
+  if (!token) return;
+  preGenTokens.delete(taskId);
+  commitHistoryTransaction(token);
 }
 
 /** 项目采纳（撤销历史归零）时清空注册表，避免跨项目残留 */
 export function clearPreGenSnapshots(): void {
-  preGenSnapshots.clear();
+  preGenTokens.clear();
 }
 
 /**
@@ -167,14 +178,13 @@ export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } 
           return { status: "stale" };
         }
 
-        // 拿到 taskId 才写绑定：taskId 与状态同步落地，不存在「空 taskId 落库」中间态。
-        // forceHistory 先压入不含绑定的干净快照并按 taskId 登记，取消 / 失败终态
-        // 经注册表按引用精确回滚（popIfTop，见 preGenSnapshots）；成功终态保留
-        // 快照（撤销一次 = 移除生成结果）。
-        const depthBefore = useHistoryStore.getState().undoStack.length;
-        useCanvasStore.getState().updateNodeData(nodeId, { taskBinding: { taskId, status: "pending", startedAt: Date.now() } }, undefined, { forceHistory: true, saveIntent: "immediate" });
-        const stack = useHistoryStore.getState().undoStack;
-        if (stack.length > depthBefore) registerPreGenSnapshot(taskId, stack[stack.length - 1]);
+        // 拿到 taskId 才开启预生成事务并写绑定：事务占位先于写入，绑定 / 结果回填
+        // 归入同一实体补丁条目；失败 / 取消回滚后取消事务，成功定稿保留撤销步。
+        const historyToken = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+        withHistoryToken(historyToken, () => {
+          useCanvasStore.getState().updateNodeData(nodeId, { taskBinding: { taskId, status: "pending", startedAt: Date.now() } }, undefined, { skipHistory: true, saveIntent: "immediate" });
+        });
+        registerPreGenEntry(taskId, historyToken);
         // 提交成功即登记到本标签页的运行中任务：即便下一轮扫描前离开画布，
         // 全局完成提醒仍能通过低频轮询收到这个任务的完成通知
         const noticeKind = generationNoticeKindForNodeType(submittedNode.type);

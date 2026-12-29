@@ -16,6 +16,7 @@ import {
   createVideoNode,
 } from "@/features/canvas/node-defaults";
 import { saveManager } from "@/features/canvas/persistence/save-manager";
+import { getNodeUpload, useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode } from "@/features/canvas/types";
@@ -106,13 +107,13 @@ describe("parseRatioValue", () => {
 });
 
 describe("duplicate_node", () => {
-  it("上传失败节点副本不继承 upload 会话", () => {
+  it("上传失败节点副本不继承运行态 upload 会话", () => {
     const node = createImageNode(at);
-    node.data.upload = {
+    useCanvasRuntimeStore.getState().setUpload(node.id, {
       uploading: false,
       version: 1,
       error: { category: "network" as const, message: "网络错误", retryable: true },
-    };
+    });
     useCanvasStore.setState({ nodes: [node], edges: [] });
 
     const result = executeCanvasToolCall({
@@ -124,19 +125,18 @@ describe("duplicate_node", () => {
     expect(result.failed).toBeFalsy();
     const nodes = useCanvasStore.getState().nodes;
     expect(nodes).toHaveLength(2);
-    expect(nodes[1].data).not.toHaveProperty("upload");
+    expect(getNodeUpload(nodes[1].id)).toBeUndefined();
   });
 });
 
 describe("select_nodes", () => {
-  function textNode(id: string, selected = false): AnyNode {
+  function textNode(id: string): AnyNode {
     return {
       id,
       type: "text-node",
       position: at,
       data: {},
       style: { width: 120, height: 80 },
-      selected,
     } as unknown as AnyNode;
   }
 
@@ -146,46 +146,48 @@ describe("select_nodes", () => {
 
   beforeEach(() => {
     useCanvasStore.setState({ nodes: [], edges: [] });
+    useCanvasRuntimeStore.getState().resetRuntime();
     vi.mocked(saveManager.markDirtyImmediate).mockClear();
   });
 
-  it("只克隆选中态变化的节点，未变化节点保持引用", () => {
-    const nodes = [textNode("a"), textNode("b"), textNode("c", true)];
+  it("写入运行态选区，不改动文档节点", () => {
+    const nodes = [textNode("a"), textNode("b"), textNode("c")];
     useCanvasStore.setState({ nodes });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["c"]);
 
     const result = select(["a"]);
 
-    const next = useCanvasStore.getState().nodes;
     expect(result.content).toBe("已选中 1 个节点。");
     expect(result.failed).toBeFalsy();
-    expect(next.map((n) => n.selected)).toEqual([true, false, false]);
-    expect(next[0]).not.toBe(nodes[0]); // 选中 → 克隆
-    expect(next[1]).toBe(nodes[1]); // 保持未选中 → 引用不变
-    expect(next[2]).not.toBe(nodes[2]); // 被取消选中 → 克隆
-    expect(saveManager.markDirtyImmediate).toHaveBeenCalledTimes(1);
+    expect([...useCanvasRuntimeStore.getState().selectedNodeIds]).toEqual(["a"]);
+    expect(useCanvasStore.getState().nodes).toBe(nodes);
+    expect(saveManager.markDirtyImmediate).not.toHaveBeenCalled();
   });
 
-  it("选区未变时不写回 store，也不标记改脏", () => {
-    const nodes = [textNode("a", true), textNode("b", true)];
+  it("选区未变时不写状态", () => {
+    const nodes = [textNode("a"), textNode("b")];
     useCanvasStore.setState({ nodes });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["a", "b"]);
+    const before = useCanvasRuntimeStore.getState();
 
     const result = select(["a", "b"]);
 
     expect(result.failed).toBeFalsy();
-    expect(useCanvasStore.getState().nodes).toBe(nodes);
+    expect(useCanvasRuntimeStore.getState()).toBe(before);
     expect(saveManager.markDirtyImmediate).not.toHaveBeenCalled();
   });
 
   it("所有节点都不存在时失败且不写回", () => {
     const nodes = [textNode("a")];
     useCanvasStore.setState({ nodes });
+    const before = useCanvasRuntimeStore.getState();
 
     const result = select(["x"]);
 
     expect(result.failed).toBe(true);
     expect(result.content).toBe("所有节点都不存在：x");
     expect(useCanvasStore.getState().nodes).toBe(nodes);
-    expect(saveManager.markDirtyImmediate).not.toHaveBeenCalled();
+    expect(useCanvasRuntimeStore.getState()).toBe(before);
   });
 });
 

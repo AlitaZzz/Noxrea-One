@@ -28,7 +28,7 @@ describe("diffCanvasDocuments", () => {
     expect(diffCanvasDocuments(before, after)).toEqual([]);
   });
 
-  it("节点新增 / 叶子字段修改 / 删除，顺序为新增修改→删除→顶层字段", () => {
+  it("节点新增 / 叶子字段修改 / 删除，条目携带 before / expected，顺序为新增修改→删除→顶层字段", () => {
     const before = doc(
       [{ id: "n1", type: "image-node", position: { x: 0, y: 0 }, data: { src: "a", genSettings: { prompt: "p", ratio: "1:1" } } }],
       [{ id: "e1", source: "n1", target: "n2" }, { id: "e-old", source: "n1", target: "n2" }],
@@ -53,20 +53,20 @@ describe("diffCanvasDocuments", () => {
         type: "patch_node",
         id: "n1",
         set: [
-          { path: ["data", "genSettings", "prompt"], value: "p2" },
-          { path: ["data", "src"], value: "b" },
-          { path: ["position", "x"], value: 10 },
+          { path: ["data", "genSettings", "prompt"], before: "p", value: "p2" },
+          { path: ["data", "src"], before: "a", value: "b" },
+          { path: ["position", "x"], before: 0, value: 10 },
         ],
-        unset: [["data", "genSettings", "ratio"]],
+        unset: [{ path: ["data", "genSettings", "ratio"], before: "1:1" }],
       },
       { type: "create_node", node: { id: "n2", type: "text-node", position: { x: 0, y: 0 }, data: { label: "new" } } },
-      { type: "remove_edge", id: "e1" },
-      { type: "remove_edge", id: "e-old" },
-      { type: "set_field", field: "minimapVisible", value: false },
+      { type: "remove_edge", id: "e1", expected: { id: "e1", source: "n1", target: "n2" } },
+      { type: "remove_edge", id: "e-old", expected: { id: "e-old", source: "n1", target: "n2" } },
+      { type: "set_field", field: "minimapVisible", before: true, value: false },
     ]);
   });
 
-  it("数组按叶子整值替换（不进入数组内部）；对象新增整值 set", () => {
+  it("数组按叶子整值替换（不进入数组内部）；对象新增整值 set（基线不存在省略 before）", () => {
     const before = doc([{ id: "n1", type: "timeline-node", data: { clips: [{ id: "a" }], nested: { x: 1 } } }]);
     const after = doc([{ id: "n1", type: "timeline-node", data: { clips: [{ id: "a" }, { id: "b" }], nested: { x: 1, y: 2 } } }]);
     expect(diffCanvasDocuments(before, after)).toEqual([
@@ -74,7 +74,7 @@ describe("diffCanvasDocuments", () => {
         type: "patch_node",
         id: "n1",
         set: [
-          { path: ["data", "clips"], value: [{ id: "a" }, { id: "b" }] },
+          { path: ["data", "clips"], before: [{ id: "a" }], value: [{ id: "a" }, { id: "b" }] },
           { path: ["data", "nested", "y"], value: 2 },
         ],
       },
@@ -94,21 +94,34 @@ describe("diffCanvasDocuments", () => {
       ],
     );
     expect(diffCanvasDocuments(before, after)).toEqual([
-      { type: "replace_edge", id: "e1", edge: { id: "e1", source: "n1", target: "n3" } },
+      {
+        type: "replace_edge",
+        id: "e1",
+        edge: { id: "e1", source: "n1", target: "n3" },
+        expected: { id: "e1", source: "n1", target: "n2" },
+      },
       { type: "create_edge", edge: { id: "e3", source: "n2", target: "n3" } },
-      { type: "remove_edge", id: "e2" },
+      { type: "remove_edge", id: "e2", expected: { id: "e2", source: "n1", target: "n2" } },
     ]);
   });
 
-  it("顶层字段：viewport / snapEnabled / agentModel（缺失按 null 比较）", () => {
+  it("删除节点不生成其关联边的 remove_edge（由 remove_node 级联删除）", () => {
+    const before = doc([{ id: "n1" }, { id: "n2" }], [{ id: "e1", source: "n1", target: "n2" }]);
+    const after = doc([{ id: "n1" }], []);
+    expect(diffCanvasDocuments(before, after)).toEqual([
+      { type: "remove_node", id: "n2", expected: { id: "n2" } },
+    ]);
+  });
+
+  it("顶层字段：viewport / snapEnabled / agentModel（缺失按 null 比较）携带 before", () => {
     const before = doc([], [], { agentModel: "m1" });
     const after = normalizeCanvasDocument({
       ...doc([], [], { viewport: { x: 5, y: 6, zoom: 2 }, snapEnabled: true }),
     });
     expect(diffCanvasDocuments(before, after)).toEqual([
-      { type: "set_field", field: "viewport", value: { x: 5, y: 6, zoom: 2 } },
-      { type: "set_field", field: "snapEnabled", value: true },
-      { type: "set_field", field: "agentModel", value: null },
+      { type: "set_field", field: "viewport", before: { x: 0, y: 0, zoom: 1 }, value: { x: 5, y: 6, zoom: 2 } },
+      { type: "set_field", field: "snapEnabled", before: false, value: true },
+      { type: "set_field", field: "agentModel", before: "m1", value: null },
     ]);
   });
 

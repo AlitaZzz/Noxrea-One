@@ -23,20 +23,22 @@
 
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { createAudioNode, createEdge, createImageNode, createVideoNode } from "@/features/canvas/node-defaults";
+import { getNodeDefaultSize } from "@/features/canvas/registry/node-registry";
 import { absoluteNodeOf, buildNodeIndex, nodeAbsolutePosition, toAbsoluteNodes } from "@/features/canvas/shared/group-bounds";
-import { markDirtyImmediate, type NodeSaveIntent, takeCanvasSnapshot, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
-import { useHistoryStore } from "@/features/canvas/stores/history-store";
+import { getNodeUpload, useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
+import { markDirtyImmediate, type NodeSaveIntent, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
+import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, withHistoryToken } from "@/features/canvas/stores/history-recorder";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
-import type { HistorySnapshot } from "@/features/canvas/types";
 import { useUploadProgressStore } from "@/features/canvas/upload/upload-progress-store";
 import {
-  AUDIO_NODE_HEIGHT,
-  AUDIO_NODE_WIDTH,
   DEFAULT_NODE_CONTENT_HEIGHT,
   DEFAULT_NODE_WIDTH,
+  NODE_TYPE,
   VIDEO_FALLBACK_HEIGHT,
   VIDEO_FALLBACK_WIDTH,
 } from "@/lib/constants";
+
+const AUDIO_NODE_SIZE = { ...getNodeDefaultSize(NODE_TYPE.AUDIO) };
 import { showGlobalMessage } from "@/lib/global-message";
 import i18n from "@/lib/i18n/config";
 import { captureSession, onSessionChange } from "@/lib/session-lifecycle";
@@ -141,7 +143,8 @@ interface Prepared {
   replaceId?: string;
   snapshot?: { data: Record<string, unknown>; style?: Record<string, unknown> };
   /** replace sink 压入的「替换前」撤销快照：失败回滚后按引用弹出补偿 */
-  preUploadHistory?: HistorySnapshot;
+  /** 上传替换的占位历史条目 token（吸收瞬态与回填写入，成功定稿 / 失败取消） */
+  preUploadHistoryToken?: object;
 }
 
 /** 锚点落位游标：多个节点沿锚点一侧依次排开 */
@@ -186,7 +189,7 @@ function findNode(id: string): AnyNode | undefined {
 /** 该节点的上传态是否仍归属本次上传（节点存在且 version 匹配） */
 function isCurrentUpload(node: AnyNode | undefined, version: number): node is AnyNode {
   if (!node) return false;
-  return (node.data as { upload?: UploadState }).upload?.version === version;
+  return getNodeUpload(node.id)?.version === version;
 }
 
 /**
@@ -313,26 +316,29 @@ export async function runMediaUpload(plan: UploadPlan): Promise<UploadHandle> {
           p.replaceId = undefined;
           continue;
         }
-        p.snapshot = { data: { ...target.data }, style: { ...(target.style ?? {}) } };
-        // 更换内容是离散用户操作，必须有自己的撤销步：在写入上传瞬态「之前」压入
-        // 替换前快照（此刻节点仍是旧内容/空态，未被瞬态污染）。此后的瞬态写入与
-        // 成功回填全部 skipHistory——僵尸进度条态永不入栈；撤销一次即回到替换前
-        // 内容，节点保留。失败回滚后由 popIfTop 弹出补偿（见失败分支）。
-        p.preUploadHistory = takeCanvasSnapshot();
-        useHistoryStore.getState().push(p.preUploadHistory);
-        const data: Record<string, unknown> = { upload, source };
+        p.snapshot = { data: { ...target.data }, style: target.style ? { ...target.style } : undefined };
+        // 更换内容是离散用户操作，必须有自己的撤销步：在写入上传瞬态「之前」开启
+        // 预留历史事务（基线为替换前内容，此刻节点未被瞬态污染）。此后的瞬态写入与
+        // 成功回填经 withHistoryToken 归入该条目——僵尸进度条态永不入栈；成功定稿，
+        // 撤销一次即回到替换前内容且节点保留；失败回滚后取消该占位条目（见失败分支）。
+        const historyToken = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+        p.preUploadHistoryToken = historyToken;
+        const data: Record<string, unknown> = { source };
         if (p.kind !== "audio") {
           data.naturalWidth = p.nw;
           data.naturalHeight = p.nh;
         }
-        store.updateNodeData(
-          sink.nodeId,
-          data,
-          p.kind === "audio"
-            ? { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT }
-            : computeNodeSize(p.nw, p.nh),
-          { skipHistory: true },
-        );
+        useCanvasRuntimeStore.getState().setUpload(sink.nodeId, upload);
+        withHistoryToken(historyToken, () => {
+          store.updateNodeData(
+            sink.nodeId,
+            data,
+            p.kind === "audio"
+              ? AUDIO_NODE_SIZE
+              : computeNodeSize(p.nw, p.nh),
+            { skipHistory: true },
+          );
+        });
         continue;
       }
 
@@ -343,13 +349,12 @@ export async function runMediaUpload(plan: UploadPlan): Promise<UploadHandle> {
       }
 
       if (p.kind === "audio") {
-        Object.assign(node.data, { label: p.label, source, upload, ...(p.item.extraData ?? {}) });
-        node.style = { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT };
+        Object.assign(node.data, { label: p.label, source, ...(p.item.extraData ?? {}) });
+        node.style = AUDIO_NODE_SIZE;
       } else {
         Object.assign(node.data, {
           label: p.label,
           source,
-          upload,
           naturalWidth: p.nw,
           naturalHeight: p.nh,
           ...(p.item.extraData ?? {}),
@@ -359,6 +364,7 @@ export async function runMediaUpload(plan: UploadPlan): Promise<UploadHandle> {
 
       p.node = node;
       newNodes.push(node);
+      useCanvasRuntimeStore.getState().setUpload(node.id, upload);
 
       if (sink.kind === "derived-node") {
         if (sink.connect !== false && sourceNode) newEdges.push(createEdge(sink.sourceId, node.id));
@@ -403,14 +409,14 @@ function resolvePosition(
       {
         nodes: toAbsoluteNodes([...storeNodes, ...batchNodes]),
         size: p.kind === "audio"
-          ? { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT }
+          ? AUDIO_NODE_SIZE
           : computeNodeSize(p.nw, p.nh),
       },
     );
   }
   if (cursor) {
     const { width, height } = p.kind === "audio"
-      ? { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT }
+      ? AUDIO_NODE_SIZE
       : computeNodeSize(p.nw, p.nh);
     return anchorPosition(cursor, width, height);
   }
@@ -438,6 +444,16 @@ const retryStore = new Map<string, RetryContext>();
 onSessionChange(() => {
   for (const nodeId of retryStore.keys()) releaseRetryContext(nodeId);
   useUploadProgressStore.getState().clearAll();
+  useCanvasRuntimeStore.getState().clearUploads();
+});
+
+// 节点被删除 / 撤销 / 会话清空后运行态上传条目消失：同步释放对应重试上下文
+// （File 与本地预览 URL 不再有人可重试，不能等下一次上传才惰性回收）
+useCanvasRuntimeStore.subscribe((state, previous) => {
+  if (state.uploadsByNodeId === previous.uploadsByNodeId || retryStore.size === 0) return;
+  for (const nodeId of [...retryStore.keys()]) {
+    if (!state.uploadsByNodeId.has(nodeId)) releaseRetryContext(nodeId);
+  }
 });
 
 /**
@@ -460,12 +476,7 @@ function retryContextOf(p: Prepared, source: "upload" | "derived"): RetryContext
 /** 把节点标记为上传失败：保留本地预览，UI 依此渲染失败遮罩与重试入口 */
 function markUploadFailed(nodeId: string, version: number, error: UploadErrorInfo, previewUrl?: string) {
   useUploadProgressStore.getState().clear(nodeId, version);
-  runSuppressed(() => useCanvasStore.getState().updateNodeData(
-    nodeId,
-    { upload: { uploading: false, version, previewUrl, error } },
-    undefined,
-    { skipHistory: true },
-  ));
+  useCanvasRuntimeStore.getState().setUpload(nodeId, { uploading: false, version, previewUrl, error });
 }
 
 /** 上传成功落库：写入存储 key（URL 由渲染期派生）并清除上传态，同时释放本地预览 */
@@ -479,7 +490,6 @@ function applyUploadResult(
     src: result.key,
     label: ctx.label,
     fileSize: ctx.size,
-    upload: undefined,
     source: ctx.source,
   };
   // 尺寸以服务端 file_objects 探测值为权威（EXIF 旋转已归一）；
@@ -496,6 +506,7 @@ function applyUploadResult(
     skipHistory: true,
     saveIntent,
   }));
+  useCanvasRuntimeStore.getState().setUpload(nodeId, null);
   useUploadProgressStore.getState().clear(nodeId);
   if (ctx.previewUrl) URL.revokeObjectURL(ctx.previewUrl);
 }
@@ -584,7 +595,6 @@ async function runUploads(
           src: r.value.key,
           label: p.label,
           fileSize: p.file.size,
-          upload: undefined,
           source,
           ...clear,
         };
@@ -597,17 +607,27 @@ async function runUploads(
         }
         // runSuppressed 抑制的是 Agent 动作感知，不抑制撤销历史——回填必须显式
         // skipHistory：「上传中」瞬态一旦入栈，撤销就会回到僵尸进度条态。
-        // 撤销目标（替换前内容）是 replace 分支在上传开始时压入的 preUploadHistory 快照
-        runSuppressed(() =>
-          useCanvasStore.getState().updateNodeVisual(targetId, {
-            data,
-            style: p.kind === "audio"
-              ? { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT }
-              : computeNodeSize(nw, nh),
-            skipHistory: true,
-            saveIntent: "immediate",
-          }),
-        );
+        // 撤销目标（替换前内容）是 replace 分支在上传开始时预留的历史事务基线
+        const replaceToken = p.preUploadHistoryToken;
+        const writeReplace = () =>
+          runSuppressed(() =>
+            useCanvasStore.getState().updateNodeVisual(targetId, {
+              data,
+              style: p.kind === "audio"
+                ? AUDIO_NODE_SIZE
+                : computeNodeSize(nw, nh),
+              skipHistory: true,
+              saveIntent: "immediate",
+            }),
+          );
+        if (replaceToken) {
+          withHistoryToken(replaceToken, writeReplace);
+          commitHistoryTransaction(replaceToken);
+          p.preUploadHistoryToken = undefined;
+        } else {
+          writeReplace();
+        }
+        useCanvasRuntimeStore.getState().setUpload(targetId, null);
         releasePreview();
       }
       return;
@@ -627,15 +647,29 @@ async function runUploads(
     } else if (p.replaceId && p.snapshot) {
       const { snapshot } = p;
       // 替换失败：回滚到上传前的 data / style，避免节点尺寸停留在待上传文件的值
-      runSuppressed(() => useCanvasStore.getState().updateNodeData(
-        targetId,
-        { ...snapshot.data, upload: undefined },
-        snapshot.style,
-        { skipHistory: true },
-      ));
-      // 回滚已把节点还原为替换前内容：上传开始时压入的「替换前」快照成了冗余
-      // 撤销步，弹出补偿（上传期间用户另有操作入栈时放弃弹出，保持栈序单调）
-      if (p.preUploadHistory) useHistoryStore.getState().popIfTop(p.preUploadHistory);
+      const rollback = () => {
+        useCanvasRuntimeStore.getState().setUpload(targetId, null);
+        runSuppressed(() => {
+          const store = useCanvasStore.getState();
+          // 精确恢复替换前的 data / style：merge 写回会残留上传期间新增的字段
+          store.setNodes(
+            store.nodes.map((node) =>
+              node.id === targetId
+                ? ({ ...node, data: { ...snapshot.data }, style: snapshot.style } as AnyNode)
+                : node,
+            ),
+            { skipHistory: true },
+          );
+        });
+      };
+      const replaceToken = p.preUploadHistoryToken;
+      if (replaceToken) {
+        withHistoryToken(replaceToken, rollback);
+        cancelHistoryTransaction(replaceToken, { force: true });
+        p.preUploadHistoryToken = undefined;
+      } else {
+        rollback();
+      }
       releasePreview();
     } else {
       releasePreview();
@@ -672,6 +706,32 @@ async function runUploads(
   });
 
   if (status === "aborted") {
+    // 会话中止：未完成的上传占位节点与原地替换的临时内容不得留在文档中
+    // （运行态上传表已随会话清空，空占位节点会被当成普通节点保存 / 展示）
+    const placeholderIds = prepared
+      .map((p) => p.node?.id)
+      .filter((id): id is string => Boolean(id));
+    const replaceRollbacks = prepared.filter((p) => p.replaceId && p.snapshot);
+    if (placeholderIds.length > 0) {
+      useCanvasStore.getState().removeNodes(placeholderIds, { skipHistory: true });
+    }
+    if (replaceRollbacks.length > 0) {
+      const snapshots = new Map(replaceRollbacks.map((p) => [p.replaceId!, p.snapshot!]));
+      const nodes = useCanvasStore.getState().nodes.map((node) => {
+        const snapshot = snapshots.get(node.id);
+        return snapshot
+          ? ({ ...node, data: { ...snapshot.data }, style: snapshot.style } as AnyNode)
+          : node;
+      });
+      useCanvasStore.getState().setNodes(nodes, { skipHistory: true });
+      for (const p of replaceRollbacks) {
+        useCanvasRuntimeStore.getState().setUpload(p.replaceId!, null);
+        if (p.preUploadHistoryToken) {
+          cancelHistoryTransaction(p.preUploadHistoryToken, { force: true });
+          p.preUploadHistoryToken = undefined;
+        }
+      }
+    }
     releasePreviews(prepared);
     return {
       succeeded: 0,
@@ -715,12 +775,11 @@ export async function retryNodeUpload(nodeId: string): Promise<boolean> {
 
   const version = nextVersion();
   useUploadProgressStore.getState().begin(nodeId, version);
-  runSuppressed(() => useCanvasStore.getState().updateNodeData(
-    nodeId,
-    { upload: { uploading: true, version, previewUrl: ctx.previewUrl } },
-    undefined,
-    { skipHistory: true },
-  ));
+  useCanvasRuntimeStore.getState().setUpload(nodeId, {
+    uploading: true,
+    version,
+    previewUrl: ctx.previewUrl,
+  });
 
   const reporter = createProgressReporter(nodeId, version);
   try {
@@ -762,7 +821,7 @@ export async function retryNodeUpload(nodeId: string): Promise<boolean> {
 /** 移除失败的上传节点：释放本地预览并删除节点（级联删除其关联边） */
 export function discardNodeUpload(nodeId: string): void {
   const ctx = retryStore.get(nodeId);
-  const nodePreview = (findNode(nodeId)?.data as { upload?: UploadState } | undefined)?.upload?.previewUrl;
+  const nodePreview = getNodeUpload(nodeId)?.previewUrl;
   if (ctx?.previewUrl) URL.revokeObjectURL(ctx.previewUrl);
   if (nodePreview && nodePreview !== ctx?.previewUrl) URL.revokeObjectURL(nodePreview);
   retryStore.delete(nodeId);

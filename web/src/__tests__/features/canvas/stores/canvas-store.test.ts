@@ -19,37 +19,24 @@
 import type { Edge } from "@xyflow/react";
 import { beforeEach,describe, expect, it, vi } from "vitest";
 
+import { redoAction, undoAction } from "@/features/canvas/shared/canvas-edit-actions";
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
 import { replaceDocumentFromLocalRecord } from "@/features/canvas/stores/canvas-document-store";
+import { getNodeUpload, useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import {
   beginSessionHistoryBatch,
   endSessionHistoryBatch,
   isNodeInUiState,
   NODE_UI_STATE_KEYS,
-  takeCanvasSnapshot,
   TIMELINE_SYNC_HISTORY_SCOPE,
   useCanvasStore,
   withHistoryBatch,
 } from "@/features/canvas/stores/canvas-store";
+import { resetHistoryRecorderForTests } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { AnyNode, ImageNodeData } from "@/features/canvas/types";
-import type { HistorySnapshot } from "@/features/canvas/types";
 import { useUploadProgressStore } from "@/features/canvas/upload/upload-progress-store";
 import { NODE_TYPE } from "@/lib/constants";
-
-function makeSnapshot(nodesCount: number, label = "", edges: Record<string, unknown>[] = []): HistorySnapshot {
-  const nodes = Array.from({ length: nodesCount }, (_, i) => ({
-    id: `n${i}`, position: { x: i * 100, y: i * 50 },
-    data: { label: `${label || "node"} ${i}` },
-  }));
-  return {
-    nodes,
-    edges,
-    viewport: { x: 0, y: 0, zoom: 1 },
-    minimapVisible: true,
-    snapEnabled: false,
-  } as HistorySnapshot;
-}
 
 /** 组成员：position 为组内相对坐标，parentId 指向组 */
 function member(id: string, groupId?: string): AnyNode {
@@ -79,138 +66,102 @@ function topLevel(id: string): AnyNode {
 }
 
 beforeEach(() => {
-  useHistoryStore.getState().clear();
-  useCanvasStore.setState({ nodes: [], edges: [] });
+  const clearedUi = Object.fromEntries(NODE_UI_STATE_KEYS.map((key) => [key, null]));
+  useCanvasStore.setState({
+    nodes: [],
+    edges: [],
+    ...clearedUi,
+    timelineSyncState: { status: "unknown", nodeId: null },
+  });
+  resetHistoryRecorderForTests({ nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
   useUploadProgressStore.getState().clearAll();
 });
 
-describe("undo：弹出即应用（栈顶 = 最近一次改动前的状态）", () => {
-  it("undo 返回的正是压入的栈顶对象本身", () => {
-    const store = useHistoryStore.getState();
-    const before = makeSnapshot(0, "before_change");
-    store.push(before);                    // 改动前压栈
-    const live = makeSnapshot(1, "live"); // 改动后的现场
+describe("实体补丁撤销 / 重做", () => {
+  it("离散新增 → 撤销移除节点 → 重做恢复，同一实体引用保持", () => {
+    const a = topLevel("a");
+    useCanvasStore.getState().addNodes([a], { forceHistory: true });
+    expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["a"]);
+    expect(useHistoryStore.getState().undoStack.length).toBe(1);
 
-    const restored = store.undo(live);
-    expect(restored).toBe(before);         // 引用相等：弹出的就是应用的
-    expect(useHistoryStore.getState().undoStack.length).toBe(0);
-    // 现场快照进了 redoStack（不是被弹出的旧快照）
-    const redo = useHistoryStore.getState().redoStack;
-    expect(redo.length).toBe(1);
-    expect(redo[0]).toBe(live);
-  });
-
-  it("空栈 undo 返回 null，且不向 redoStack 写入任何东西", () => {
-    const store = useHistoryStore.getState();
-    expect(store.undo(makeSnapshot(1, "live"))).toBeNull();
-    expect(useHistoryStore.getState().redoStack.length).toBe(0);
-  });
-
-  it("空栈 redo 返回 null，且不向 undoStack 写入任何东西", () => {
-    const store = useHistoryStore.getState();
-    expect(store.redo(makeSnapshot(1, "live"))).toBeNull();
-    expect(useHistoryStore.getState().undoStack.length).toBe(0);
-  });
-
-  it("新改动（push）清空 redoStack", () => {
-    const store = useHistoryStore.getState();
-    store.push(makeSnapshot(0));
-    store.undo(makeSnapshot(1));
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes).toHaveLength(0);
     expect(useHistoryStore.getState().redoStack.length).toBe(1);
-    store.push(makeSnapshot(2));
-    expect(useHistoryStore.getState().redoStack.length).toBe(0);
-  });
-});
 
-describe("回归锁定：历史上的两个偏移症状", () => {
-  it("连线 → 删边 → 一次 Ctrl+Z 恢复这条边（本次修复的核心场景）", () => {
-    const store = useHistoryStore.getState();
-    const edge = { id: "e1", source: "n0", target: "n1" };
-
-    const beforeConnect = makeSnapshot(2, "no_edge");          // 连线前：无边
-    store.push(beforeConnect);                                  // handleConnect → setEdges 自动压栈
-    const beforeDelete = makeSnapshot(2, "with_edge", [edge]);  // 删除前：有边
-    store.push(beforeDelete);                                   // removeEdges 自动压栈
-    const liveAfterDelete = makeSnapshot(2, "deleted");         // 现场：边已删
-
-    // 一次撤销必须恢复这条边
-    const step1 = store.undo(liveAfterDelete);
-    expect(step1).toBe(beforeDelete);
-    expect(step1!.edges.length).toBe(1);
-    expect(step1!.edges[0].id).toBe("e1");
-
-    // 重做回到"边已删"的现场
-    const redone = store.redo(step1!);
-    expect(redone).toBe(liveAfterDelete);
-    expect(redone!.edges.length).toBe(0);
+    expect(redoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["a"]);
+    expect(useCanvasStore.getState().nodes[0]).toBe(a);
   });
 
-  it("创建 → 拖拽 → 第一次撤销只回退拖拽（节点在原位置），第二次才回退创建", () => {
-    const store = useHistoryStore.getState();
+  it("连线 → 删边 → 一次撤销恢复边、重做回到无边", () => {
+    useCanvasStore.getState().addNodes([topLevel("n0"), topLevel("n1")], { skipHistory: true });
+    const edge = { id: "e1", source: "n0", target: "n1" } as Edge;
+    useCanvasStore.getState().setEdges([edge], { forceHistory: true });
+    useCanvasStore.getState().removeEdges(["e1"], { forceHistory: true });
+    expect(useCanvasStore.getState().edges).toHaveLength(0);
 
-    const beforeAdd = makeSnapshot(0, "empty");     // 创建前压栈（addNodes 自动）
-    store.push(beforeAdd);
-    const beforeDrag: HistorySnapshot = {            // 拖拽开始压栈（onNodeDragStart，只压一次）
-      ...makeSnapshot(1, "at_origin"),
-      nodes: [{ id: "n0", position: { x: 100, y: 200 }, data: { label: "a" } }],
-    } as HistorySnapshot;
-    store.push(beforeDrag);
-    const liveAfterDrag: HistorySnapshot = {         // 现场：已拖到新位置
-      ...makeSnapshot(1, "moved"),
-      nodes: [{ id: "n0", position: { x: 500, y: 200 }, data: { label: "a" } }],
-    } as HistorySnapshot;
-
-    // 第一次撤销：节点还在，位置回到拖拽前 —— 不允许"整个节点消失"
-    const step1 = store.undo(liveAfterDrag);
-    expect(step1).toBe(beforeDrag);
-    expect(step1!.nodes.length).toBe(1);
-    expect(step1!.nodes[0].position.x).toBe(100);
-
-    // 第二次撤销：回退创建，画布为空
-    const step2 = store.undo(step1!);
-    expect(step2).toBe(beforeAdd);
-    expect(step2!.nodes.length).toBe(0);
-
-    // 两次重做完整回到最新状态
-    expect(store.redo(step2!)).toBe(beforeDrag);
-    expect(store.redo(beforeDrag)).toBe(liveAfterDrag);
-    expect(useHistoryStore.getState().redoStack.length).toBe(0);
-  });
-});
-
-describe("撤销 ↔ 重做完整回环（不丢数据、不错位）", () => {
-  it("多步撤销后逐步重做，每一步都精确复原，最终回到撤销前现场", () => {
-    const store = useHistoryStore.getState();
-    // 时间线：S0 → S1 → S2 → live(S3)，每次改动前压栈
-    const s0 = makeSnapshot(0, "s0");
-    const s1 = makeSnapshot(1, "s1");
-    const s2 = makeSnapshot(2, "s2");
-    const s3 = makeSnapshot(3, "s3-live");
-    store.push(s0);
-    store.push(s1);
-    store.push(s2);
-
-    // 连续撤销到底
-    expect(store.undo(s3)).toBe(s2);
-    expect(store.undo(s2)).toBe(s1);
-    expect(store.undo(s1)).toBe(s0);
-    expect(useHistoryStore.getState().undoStack.length).toBe(0);
-    expect(useHistoryStore.getState().redoStack.length).toBe(3);
-
-    // 连续重做到底：逐步回放，最终 = 撤销前现场 s3
-    expect(store.redo(s0)).toBe(s1);
-    expect(store.redo(s1)).toBe(s2);
-    expect(store.redo(s2)).toBe(s3);
-    expect(useHistoryStore.getState().redoStack.length).toBe(0);
-    // undoStack 完整复原，还能继续撤销
-    expect(useHistoryStore.getState().undoStack.length).toBe(3);
-    expect(store.undo(s3)).toBe(s2);
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().edges.map((e) => e.id)).toEqual(["e1"]);
+    expect(redoAction()).toBe(true);
+    expect(useCanvasStore.getState().edges).toHaveLength(0);
   });
 
-  it("集成：上传图片改 data.src → 撤销回旧值 → 重做回新值（走真实快照与应用流程）", () => {
-    const historyStore = useHistoryStore.getState();
-    const canvasStore = useCanvasStore.getState();
+  it("创建 → 位移：第一次撤销只回退位移，第二次回退创建；重做逐步前进", () => {
+    useCanvasStore.getState().addNodes([topLevel("n0")], { forceHistory: true });
+    useCanvasStore.getState().updateNodeVisual("n0", { position: { x: 500, y: 200 } });
+    expect(useCanvasStore.getState().nodes[0]!.position).toEqual({ x: 500, y: 200 });
+    expect(useHistoryStore.getState().undoStack.length).toBe(2);
 
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes).toHaveLength(1);
+    expect(useCanvasStore.getState().nodes[0]!.position).toEqual({ x: 0, y: 0 });
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes).toHaveLength(0);
+    expect(redoAction()).toBe(true);
+    expect(redoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes[0]!.position).toEqual({ x: 500, y: 200 });
+    expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+  });
+
+  it("多步撤销 / 重做回环：不丢节点数据、顺序与连线", () => {
+    useCanvasStore.getState().addNodes([topLevel("a"), topLevel("b")], { forceHistory: true });
+    useCanvasStore.getState().setEdges([{ id: "e1", source: "a", target: "b" } as Edge], { forceHistory: true });
+    useCanvasStore.getState().updateNodeData("a", { label: "changed" }, undefined, { forceHistory: true });
+    useCanvasStore.getState().removeNodes(["b"], { forceHistory: true });
+    expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["a"]);
+    expect(useCanvasStore.getState().edges).toHaveLength(0);
+
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["a", "b"]);
+    expect(useCanvasStore.getState().edges.map((e) => e.id)).toEqual(["e1"]);
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes.find((n) => n.id === "a")!.data as { label: string }).label).toBe("a");
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().edges).toHaveLength(0);
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes).toHaveLength(0);
+
+    expect(redoAction()).toBe(true);
+    expect(redoAction()).toBe(true);
+    expect(redoAction()).toBe(true);
+    expect(redoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["a"]);
+    expect(useCanvasStore.getState().edges).toHaveLength(0);
+    expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+  });
+
+  it("运行态选区 / 测量变化不产生历史条目，也不进入文档节点", () => {
+    useCanvasStore.getState().addNodes([topLevel("n0")], { forceHistory: true });
+    const depth = useHistoryStore.getState().undoStack.length;
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["n0"]);
+    useCanvasRuntimeStore.getState().setMeasured("n0", { width: 20, height: 20 });
+    expect(useHistoryStore.getState().undoStack.length).toBe(depth);
+    expect(useCanvasStore.getState().nodes[0]).not.toHaveProperty("selected");
+    expect(useCanvasStore.getState().nodes[0]).not.toHaveProperty("measured");
+  });
+
+  it("集成：上传改 data.src → 撤销回旧值 → 重做回新值", () => {
     const node = {
       id: "img1", type: "image-node",
       position: { x: 100, y: 200 },
@@ -218,41 +169,21 @@ describe("撤销 ↔ 重做完整回环（不丢数据、不错位）", () => {
       style: { width: 480, height: 360 },
     };
     useCanvasStore.setState({ nodes: [node as unknown as AnyNode] });
+    resetHistoryRecorderForTests({ nodes: [node as unknown as AnyNode], edges: [] });
+    useCanvasStore.getState().updateNodeData("img1", { src: "new_url" }, undefined, { forceHistory: true });
+    expect((useCanvasStore.getState().nodes[0]!.data as ImageNodeData).src).toBe("new_url");
 
-    // 上传写入 src 前：改动前压栈（生产中由 updateNodeData 自动完成）
-    historyStore.push(takeCanvasSnapshot());
-    canvasStore.updateNodeData("img1", { src: "new_url" }, undefined, { skipHistory: true });
-    expect((useCanvasStore.getState().nodes[0].data as ImageNodeData).src).toBe("new_url");
-
-    // Ctrl+Z：捕获现场 → 弹出目标 → 按键盘 handler 的方式应用
-    const liveBeforeUndo = takeCanvasSnapshot();
-    const snapshot = historyStore.undo(liveBeforeUndo);
-    expect(snapshot).not.toBeNull();
-    const s = useCanvasStore.getState();
-    s.setNodes(snapshot!.nodes.map((n) => ({ ...n, selected: false })));
-    s.setEdges(snapshot!.edges.map((e) => ({ ...e, selected: false })), { skipHistory: true });
-
-    const restored = useCanvasStore.getState().nodes[0];
-    expect((restored.data as ImageNodeData).src).toBe("old_url");   // src 彻底回退
+    expect(undoAction()).toBe(true);
+    const restored = useCanvasStore.getState().nodes[0]!;
+    expect((restored.data as ImageNodeData).src).toBe("old_url");
     expect(restored.data.label).toBe("test");
     expect(restored.position.x).toBe(100);
 
-    // Ctrl+Y：回到撤销前的现场（src = new_url）
-    const next = historyStore.redo(takeCanvasSnapshot());
-    expect(next).toBe(liveBeforeUndo);
-    const st = useCanvasStore.getState();
-    st.setNodes(next!.nodes.map((n) => ({ ...n, selected: false })));
-    st.setEdges(next!.edges.map((e) => ({ ...e, selected: false })), { skipHistory: true });
-    expect((useCanvasStore.getState().nodes[0].data as ImageNodeData).src).toBe("new_url");
+    expect(redoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes[0]!.data as ImageNodeData).src).toBe("new_url");
   });
-});
 
-describe("异步上传竞态", () => {
-  it("版本标记机制阻止过期回调覆盖撤销结果", async () => {
-    const historyStore = useHistoryStore.getState();
-    const canvasStore = useCanvasStore.getState();
-
-    // 节点已存在（src 为空、无版本标记），此前的创建操作压过一条"节点干净"快照
+  it("异步上传：撤销后迟到的版本化回填被阻挡", async () => {
     const cleanNode = {
       id: "img1", type: "image-node",
       position: { x: 100, y: 200 },
@@ -260,45 +191,32 @@ describe("异步上传竞态", () => {
       style: { width: 480, height: 360 },
     };
     useCanvasStore.setState({ nodes: [cleanNode as unknown as AnyNode] });
-    historyStore.push(takeCanvasSnapshot()); // 模拟"下一次改动前"的压栈（快照里节点是干净的）
-
-    // 上传开始：写入版本标记（内部状态，skipHistory，与生产一致）
+    resetHistoryRecorderForTests({ nodes: [cleanNode as unknown as AnyNode], edges: [] });
     const uploadVersion = 1001;
-    canvasStore.updateNodeData("img1", { upload: { uploading: false, version: uploadVersion } }, undefined, { skipHistory: true });
-    expect((useCanvasStore.getState().nodes[0].data as ImageNodeData).upload?.version).toBe(1001);
+    useCanvasRuntimeStore.getState().setUpload("img1", { uploading: false, version: uploadVersion });
+    useCanvasStore.getState().updateNodeData("img1", { label: "uploading" }, undefined, { forceHistory: true });
+    expect(getNodeUpload("img1")?.version).toBe(1001);
 
-    // 构造飞行中的上传
-    let resolveUpload: (value: string) => void;
+    let resolveUpload!: (value: string) => void;
     const uploadPromise = new Promise<string>((r) => { resolveUpload = r; });
     const uploadTask = (async () => {
       const imgUrl = await uploadPromise;
-      // === 模拟 img.onload 回调 ===
       const store = useCanvasStore.getState();
       const currentNode = store.nodes.find((n) => n.id === "img1");
-      if (!currentNode) return;                                       // 节点不存在则丢弃
-      if ((currentNode.data as ImageNodeData).upload?.version !== uploadVersion) return;  // 版本不匹配则丢弃
-      canvasStore.updateNodeData("img1",
-        { ...currentNode.data, src: imgUrl, label: "uploaded" },
-        { width: 300, height: 200 },
-      );
+      if (!currentNode) return;
+      if (getNodeUpload("img1")?.version !== uploadVersion) return;
+      store.updateNodeData("img1", { src: imgUrl, label: "uploaded" }, { width: 300, height: 200 });
     })();
 
-    // 上传完成前用户按了 Ctrl+Z：恢复到干净快照（无 _uploadVersion）
-    const snap = historyStore.undo(takeCanvasSnapshot());
-    const st = useCanvasStore.getState();
-    st.setNodes(snap!.nodes.map((n) => ({ ...n, selected: false })));
-    st.setEdges(snap!.edges.map((e) => ({ ...e, selected: false })), { skipHistory: true });
-    expect((useCanvasStore.getState().nodes[0].data as ImageNodeData).src).toBe("");
-    expect((useCanvasStore.getState().nodes[0].data as ImageNodeData).upload?.version).toBeUndefined();
+    expect(undoAction()).toBe(true);
+    expect((useCanvasStore.getState().nodes[0]!.data as ImageNodeData).src).toBe("");
+    expect(getNodeUpload("img1")).toBeUndefined();
 
-    // 网络响应到达：回调应被版本标记阻挡
     resolveUpload!("http://example.com/new_uploaded.png");
     await uploadTask;
-
-    const final = useCanvasStore.getState().nodes[0];
+    const final = useCanvasStore.getState().nodes[0]!;
     expect((final.data as ImageNodeData).src).toBe("");
-    expect(final.data.label).toBe("test");
-    expect((final.data as ImageNodeData).upload?.version).toBeUndefined();
+    expect(getNodeUpload("img1")).toBeUndefined();
   });
 });
 
@@ -472,17 +390,14 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual([]);
   });
 
-  it("撤销快照完整回放级联删除前的现场（组与成员一起复活）", () => {
+  it("撤销补丁完整回放级联删除前的现场（组与成员一起复活）", () => {
     useCanvasStore.setState({ nodes: [group("g"), member("a", "g")] });
-    const before = takeCanvasSnapshot();
-    useHistoryStore.getState().push(before);
-
-    useCanvasStore.getState().removeNodes(["a"], { skipHistory: true });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    useCanvasStore.getState().removeNodes(["a"], { forceHistory: true });
     expect(useCanvasStore.getState().nodes).toHaveLength(0);
 
-    const restored = useHistoryStore.getState().undo(takeCanvasSnapshot());
-    expect(restored).toBe(before);
-    expect(restored!.nodes.map((n: AnyNode) => n.id)).toEqual(["g", "a"]);
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(["g", "a"]);
   });
 
   it("restoreFromProject 保持空组即删的不变量，有成员的组保留", () => {
@@ -640,7 +555,7 @@ describe("removeNodes 级联：空组即删与删组连带成员（容器型）"
 
   it("运行时写入口拒绝重复节点 ID，避免把非法状态交给 React Flow", () => {
     const node = { id: "n1", position: { x: 0, y: 0 }, data: { label: "node" } } as AnyNode;
-    useCanvasStore.getState().setNodes([node]);
+    useCanvasStore.setState({ nodes: [node] });
 
     expect(() => useCanvasStore.getState().setNodes([{ ...node }, { ...node }])).toThrow(
       'duplicate node id "n1"',
@@ -911,6 +826,16 @@ describe("压栈通道二分与批量守卫（Spec: canvas-undo-redo-integrity�
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
   });
 
+  it("批量内写入后回滚到基线：移除空条目，不残留无效撤销步", () => {
+    useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
+    withHistoryBatch(() => {
+      useCanvasStore.getState().addNodes([node("b")]);
+      useCanvasStore.getState().removeNodes(["b"]);
+    });
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+  });
+
   it("批量内全为 skipHistory 写入时不产生任何压栈", () => {
     useCanvasStore.getState().addNodes([node("a")], { skipHistory: true });
     withHistoryBatch(() => {
@@ -973,9 +898,10 @@ describe("压栈通道二分与批量守卫（Spec: canvas-undo-redo-integrity�
       forceHistory: true,
       historyScope: "session-c",
     });
-    // 会话批量写回必须吃到「打开编辑器前」的快照，而不是无关写入之后的快照。
-    const sessionSnapshot = useHistoryStore.getState().undoStack[1];
-    expect(sessionSnapshot?.nodes.find((item) => item.id === "a")?.data).toEqual({ label: "a" });
+    // 会话批量写回必须从「打开编辑器前」的文档基线起算，而不是无关写入之后的状态。
+    const sessionEntry = useHistoryStore.getState().undoStack[1];
+    const change = sessionEntry?.patch.nodes?.changes.find((item) => item.id === "a");
+    expect(change?.before?.data).toEqual({ label: "a" });
     expect(useHistoryStore.getState().undoStack.length).toBe(2);
     endSessionHistoryBatch(owner, "session-c");
   });

@@ -42,7 +42,8 @@ import type {
 } from "@/features/canvas/agent/types";
 import { drainUserActions } from "@/features/canvas/agent/user-action-tracker";
 import { applyConfirmSelections, collectConfirmTargetNodeIds, expandGroupDeletionIds } from "@/features/canvas/agent/utils/confirm-selection";
-import { markDirtyImmediate, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { beginHistoryTransaction, cancelHistoryTransaction, commitHistoryTransaction, withHistoryToken } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { resolveResponseError } from "@/lib/api/error-message";
 import i18n from "@/lib/i18n/config";
@@ -54,10 +55,9 @@ const MAX_TOOL_ROUNDS = 12;
 /** 需要用户确认后才执行的工具（提议-确认流程）：破坏性删除类与全画布重排 */
 const CONFIRM_REQUIRED_TOOLS = new Set(["delete_nodes", "delete_edges", "arrange_canvas"]);
 
-/** 回合撤销记录：回合推送历史快照成功后登记，供末尾 section 渲染「撤销此轮」按钮 */
+/** 回合撤销记录：回合推送历史条目成功后登记，供末尾 section 渲染「撤销此轮」按钮 */
 interface TurnUndoRecord {
   turnId: string;
-  snapshot: ReturnType<typeof takeCanvasSnapshot>;
   version: number;
 }
 
@@ -283,36 +283,33 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
       // 快照在首次要执行画布工具时拍下并「即时入栈」：入栈先于任何工具写入，
       // 与用户回合中途的编辑入栈按时间自然交错，栈序始终单调（若回合末统一入栈，
       // 更旧的回合快照会压到用户中途快照之上，一次撤销吞掉用户编辑、再按一次
-      // 时间倒流）。回合结束（含中途出错/停止）时若未产生任何画布变更，popIfTop
-      // 补偿弹出，不留无效撤销步。
+      // 时间倒流）。回合结束（含中途出错/停止）时若未产生任何画布变更，按 token
+      // 取消活动占位条目，不留无效撤销步。
       const turn = {
-        snapshot: null as ReturnType<typeof takeCanvasSnapshot> | null,
-        /** 压栈时的历史版本号：回合撤销按钮以「版本未变」判定记录仍有效 */
+        token: null as object | null,
+        /** 占位时的历史版本号：回合撤销按钮以「版本未变」判定记录仍有效 */
         pushVersion: 0,
         mutated: false,
       };
       const ensureTurnSnapshot = () => {
-        if (turn.snapshot) return;
-        turn.snapshot = takeCanvasSnapshot();
-        useHistoryStore.getState().push(turn.snapshot);
+        if (turn.token) return;
+        // 首个工具前立即占位：后续用户中途编辑压在其上（栈序单调）；工具写入以
+        // 本回合 token 为作用域归入同一条目
+        turn.token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
         turn.pushVersion = useHistoryStore.getState().version;
       };
       const finishTurnHistory = () => {
-        if (!turn.snapshot) return;
+        if (!turn.token) return;
         if (!turn.mutated) {
-          // 未产生画布变更：仅当快照仍是栈顶才补偿弹出（新回合/用户已压入更新的快照时不动）
-          useHistoryStore.getState().popIfTop(turn.snapshot);
+          cancelHistoryTransaction(turn.token);
           return;
         }
-        // 回合已失格（停止 / 新对话 / 切会话）：已执行工具产生的快照留在通用撤销栈中
+        commitHistoryTransaction(turn.token);
+        // 回合已失格（停止 / 新对话 / 切会话）：已执行工具产生的条目留在通用撤销栈中
         // 供 Ctrl+Z 回退，但绝不再登记为「最近回合撤销」，否则旧回合迟到收尾会覆盖
-        // 新回合的 lastTurnUndo，让新回合的撤销按钮指向旧快照。
+        // 新回合的 lastTurnUndo，让新回合的撤销按钮指向旧条目。
         if (!isMyTurn()) return;
-        setLastTurnUndo({
-          turnId,
-          snapshot: turn.snapshot,
-          version: turn.pushVersion,
-        });
+        setLastTurnUndo({ turnId, version: turn.pushVersion });
       };
 
       try {
@@ -387,7 +384,9 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
           if (preSnapshot) ensureTurnSnapshot();
           const autoCalls = displayCalls.filter((c) => !CONFIRM_REQUIRED_TOOLS.has(c.name));
           const confirmCalls = displayCalls.filter((c) => CONFIRM_REQUIRED_TOOLS.has(c.name));
-          const results = autoCalls.map(executeCanvasToolCall);
+          const results = autoCalls.map((call) =>
+            turn.token ? withHistoryToken(turn.token, () => executeCanvasToolCall(call)) : executeCanvasToolCall(call),
+          );
           if (results.some((r) => r.mutated)) {
             // 规则 2.7：工具轮次只要有画布变更（mutated）即触发一次保存意图，覆盖只写 store
             // 不发意图的路径（如 connect_nodes 仅 setEdges）。执行后立即触发，不等后续确认
@@ -406,7 +405,9 @@ export function useCanvasAgentStream(model: string, optionId: string, projectId?
                 decision.selections,
                 useCanvasStore.getState().nodes,
               );
-              const confirmedResults = execCalls.map(executeCanvasToolCall);
+              const confirmedResults = execCalls.map((call) =>
+                turn.token ? withHistoryToken(turn.token, () => executeCanvasToolCall(call)) : executeCanvasToolCall(call),
+              );
               // 被勾掉的子项在结果文本里说明，供模型了解只执行了勾选部分
               for (const r of confirmedResults) {
                 const n = skipped[r.toolCallId] ?? 0;

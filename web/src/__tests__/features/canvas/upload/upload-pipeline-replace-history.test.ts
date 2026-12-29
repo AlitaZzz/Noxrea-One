@@ -54,7 +54,8 @@ vi.mock("@/lib/global-message", () => ({
 }));
 
 import { undoAction } from "@/features/canvas/shared/canvas-edit-actions";
-import { takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { resetHistoryRecorderForTests } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { AnyNode } from "@/features/canvas/types";
 import { runMediaUpload } from "@/features/canvas/upload/upload-pipeline";
@@ -107,6 +108,7 @@ beforeEach(() => {
     { status: "fulfilled", value: { url: `http://test/api/files/${NEW_KEY}`, key: NEW_KEY, width: 120, height: 90 } },
   ]);
   useHistoryStore.getState().clear();
+  resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: useCanvasStore.getState().edges });
   useUploadProgressStore.getState().clearAll();
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 });
@@ -118,6 +120,7 @@ afterEach(() => {
 describe("replace 上传的撤销语义", () => {
   it("有内容节点更换图片：撤销一次回到替换前内容，节点保留", async () => {
     useCanvasStore.setState({ nodes: [makeImageNode("n1", "http://old.png")], edges: [] });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
     const depth = useHistoryStore.getState().undoStack.length;
 
     await replaceUpload("n1");
@@ -135,14 +138,13 @@ describe("replace 上传的撤销语义", () => {
   });
 
   it("空节点上传：撤销回到空节点（而非删除节点），再撤销才回到创建前", async () => {
-    // 创建前（画布为空）压一条，再让空节点出现并压一条
-    useCanvasStore.setState({ nodes: [] });
-    useHistoryStore.getState().push(takeCanvasSnapshot());
-    useCanvasStore.setState({ nodes: [makeImageNode("n1")] });
-    useHistoryStore.getState().push(takeCanvasSnapshot());
+    useCanvasStore.setState({ nodes: [], edges: [] });
+    resetHistoryRecorderForTests({ nodes: [], edges: [] });
+    useCanvasStore.getState().addNodes([makeImageNode("n1")], { forceHistory: true });
 
     await replaceUpload("n1");
     expect(srcOf("n1")).toBe(NEW_KEY);
+    expect(useHistoryStore.getState().undoStack.length).toBe(2);
 
     // 第一次撤销：撤销上传，空节点保留
     expect(undoAction()).toBe(true);
@@ -150,17 +152,15 @@ describe("replace 上传的撤销语义", () => {
     expect(srcOf("n1")).toBeUndefined();
     expect((nodeOf("n1")!.data as { upload?: unknown }).upload).toBeUndefined();
 
-    // 第二次撤销：回到「空节点已存在」的快照（内容与上传前一致，节点仍在）
-    expect(undoAction()).toBe(true);
-    expect(nodeOf("n1")).toBeDefined();
-
-    // 第三次撤销：回到创建前，节点消失
+    // 第二次撤销：撤销空节点创建，节点整体消失（无冗余空步）
     expect(undoAction()).toBe(true);
     expect(nodeOf("n1")).toBeUndefined();
+    expect(undoAction()).toBe(false);
   });
 
   it("replace 失败回滚后弹出补偿快照：撤销栈不留冗余步", async () => {
     useCanvasStore.setState({ nodes: [makeImageNode("n1", "http://old.png")], edges: [] });
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
     const depth = useHistoryStore.getState().undoStack.length;
     // 上传契约是全 settled：失败以 rejected 结果表达，不 reject 整批
     mocks.uploadBatchWithRetry.mockResolvedValue([

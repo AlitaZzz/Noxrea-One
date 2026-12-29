@@ -18,12 +18,12 @@
  * - 空组即删（pruneEmptyGroups，成员归属减少的入口统一调用）。
  * - 尺寸取值链与 tidy-layout 一致：measured > style > 兜底。
  */
+import { getNodeMinSize } from "@/features/canvas/registry/node-registry";
 import type { AnyNode } from "@/features/canvas/types";
 import {
   GROUP_BODY_TOP_INSET,
-  GROUP_NODE_MIN_HEIGHT,
-  GROUP_NODE_MIN_WIDTH,
   GROUP_NODE_PADDING,
+  NODE_TYPE,
 } from "@/lib/constants";
 
 import type { Rect } from "./geometry";
@@ -132,8 +132,9 @@ export function computeFittedGroupRect(
     }
   }
 
-  const width = Math.max(GROUP_NODE_MIN_WIDTH, relMaxX - relX);
-  const height = Math.max(GROUP_NODE_MIN_HEIGHT, relMaxY - relY);
+  const groupMinSize = getNodeMinSize(NODE_TYPE.GROUP);
+  const width = Math.max(groupMinSize.width, relMaxX - relX);
+  const height = Math.max(groupMinSize.height, relMaxY - relY);
   if (
     Math.abs(relX - 0) < 0.5 &&
     Math.abs(relY - 0) < 0.5 &&

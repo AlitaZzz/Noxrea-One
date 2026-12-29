@@ -30,6 +30,7 @@ import LimeRing from "@/features/canvas/shared/LimeRing";
 import MediaPreviewOverlay from "@/features/canvas/shared/MediaPreviewOverlay";
 import { notifyActionFailed } from "@/features/canvas/shared/notify";
 import { registerVideoElement } from "@/features/canvas/shared/video-playback-registry";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { VideoNode as VideoNodeType, VideoNodeData } from "@/features/canvas/types";
 import { useUploadProgress } from "@/features/canvas/upload/upload-progress-store";
@@ -54,6 +55,7 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
   const { t } = useTranslation();
   // Agent 提议-确认的幻影蒙层（删除/整理预览）
   const agentGhost = useCanvasStore((s) => s.agentPreviewNodeIds.includes(id));
+  const upload = useCanvasRuntimeStore((s) => s.uploadsByNodeId.get(id));
   const uploadProgress = useUploadProgress(id);
   const uploadPct = uploadProgress?.phase === "uploading" ? uploadProgress.pct : null;
   const uploadHashBytes = uploadProgress?.phase === "hashing" && uploadProgress.loadedBytes > 0
@@ -68,8 +70,8 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
   const generating = isGenerating(data.taskBinding);
   const downloadFailed = data.taskBinding?.status === "failed" && data.taskBinding.retryable === true;
   let logicalSrc = fileRefUrl(src);
-  if (data.upload?.uploading) logicalSrc = data.upload.previewUrl || "";
-  else if (data.upload?.error || generating) logicalSrc = "";
+  if (upload?.uploading) logicalSrc = upload?.previewUrl || "";
+  else if (upload?.error || generating) logicalSrc = "";
   const {
     url: accessSrc,
     failed: accessFailed,
@@ -455,7 +457,7 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
       >
         <LimeRing />
         {agentGhost && <AgentGhostOverlay />}
-        {data.source === "upload" && hasVideo && !data.upload?.uploading && !generating && (
+        {data.source === "upload" && hasVideo && !upload?.uploading && !generating && (
           <div className="absolute top-2 right-2 z-20 nodrag">
             <Tooltip><TooltipTrigger asChild>
                 <Button
@@ -485,10 +487,10 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
             placeholderIcon={VideoCameraOutlined}
           />
         )}
-        {data.upload?.uploading ? (
+        {upload?.uploading ? (
           <div className="absolute inset-0 rounded-lg overflow-hidden">
-            {data.upload?.previewUrl && (
-              <video src={data.upload.previewUrl} crossOrigin="anonymous" muted playsInline className="absolute inset-0 w-full h-full object-cover" style={{ filter: "blur(24px)", animation: "breathe 3s ease-in-out infinite" }} />
+            {upload?.previewUrl && (
+              <video src={upload?.previewUrl} crossOrigin="anonymous" muted playsInline className="absolute inset-0 w-full h-full object-cover" style={{ filter: "blur(24px)", animation: "breathe 3s ease-in-out infinite" }} />
             )}
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/35 px-8">
               {/* 哈希/未开始阶段只有空轨道：确定态填充只随真实传输出现，进度永不回退 */}
@@ -504,8 +506,8 @@ function VideoNode({ id, data }: NodeProps<VideoNodeType>) {
               </span>
             </div>
           </div>
-        ) : data.upload?.error ? (
-          <UploadFailedOverlay nodeId={id} error={data.upload.error} previewUrl={data.upload.previewUrl} />
+        ) : upload?.error ? (
+          <UploadFailedOverlay nodeId={id} error={upload?.error} previewUrl={upload?.previewUrl} />
         ) : generating ? (
           <GeneratingOverlay absolute={false} startedAt={data.taskBinding?.startedAt} />
         ) : downloadFailed && data.taskBinding ? (

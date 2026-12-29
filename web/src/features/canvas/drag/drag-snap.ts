@@ -16,6 +16,7 @@ import {
   type SnapSessionState,
   type SnapTarget,
 } from "@/features/canvas/shared/snap-engine";
+import { getNodeMeasured } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
 
 export interface DragSnapSettings {
@@ -52,9 +53,10 @@ const EMPTY_MOVING_BOUNDS: SnapBounds = { x: 0, y: 0, width: 0, height: 0 };
  * 规则 2.6 明确吸附沿用本取值链，不改为 tidy-layout 的 measured-first 链。
  */
 function nodeBoxSize(node: AnyNode): { width: number; height: number } {
+  const measured = getNodeMeasured(node.id);
   return {
-    width: Number(node.style?.width) || Number(node.measured?.width) || 200,
-    height: Number(node.style?.height) || Number(node.measured?.height) || 120,
+    width: Number(node.style?.width) || Number(measured?.width) || 200,
+    height: Number(node.style?.height) || Number(measured?.height) || 120,
   };
 }
 

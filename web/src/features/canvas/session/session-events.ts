@@ -10,6 +10,7 @@ import { toProjectSummary, updateProjectRevision, upsertProjectSummary } from "@
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { clearPreGenSnapshots } from "@/features/canvas/panels/use-generation-submit";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { resetHistoryRecorder } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 
 import { getCanvasLease, setCanvasLease } from "../persistence/canvas-lease";
@@ -93,8 +94,9 @@ export function handleCanvasHandshake(
   saveManager.setBaselineFromCurrent(projectId);
   setCanvasLease(projectId, lease);
   useHistoryStore.getState().clear();
-  // 预生成快照注册表随撤销历史一并归零：条目引用的是旧项目栈内快照，
-  // popIfTop 按引用比对本就不会误弹新栈，清空只为收敛内存
+  // restoreFromProject 已同步记录器文档基线；此处清空事务 / 合并窗口与历史栈
+  resetHistoryRecorder();
+  // 预生成事务 token 注册表随撤销历史一并归零（旧 token 在记录器重置后已失效）
   clearPreGenSnapshots();
   return "adopted";
 }

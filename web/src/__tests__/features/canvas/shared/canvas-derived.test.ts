@@ -7,27 +7,29 @@ import {
 } from "@/features/canvas/shared/canvas-derived";
 import type { AnyNode } from "@/features/canvas/types";
 
-function node(id: string, x: number, selected = false, parentId?: string): AnyNode {
+function node(id: string, x: number, parentId?: string): AnyNode {
   return {
     id,
     type: "text-node",
     position: { x, y: 0 },
-    selected,
     parentId,
     data: { label: id },
     style: { width: 100, height: 60 },
   } as AnyNode;
 }
 
+const sel = (...ids: string[]): ReadonlySet<string> => new Set(ids);
+
 describe("canvas-derived", () => {
   it("reuses the projection and stable set references for position-only updates", () => {
     const edges = [{ id: "e1", source: "a", target: "b" }];
-    const nodes = [node("a", 0, true), node("b", 240)];
-    const first = getCanvasDerived(nodes, edges);
+    const selected = sel("a");
+    const nodes = [node("a", 0), node("b", 240)];
+    const first = getCanvasDerived(nodes, edges, selected);
     const moved = nodes.map((item) => ({ ...item, position: { ...item.position, x: item.position.x + 12 } }));
-    const second = getCanvasDerived(moved, edges);
+    const second = getCanvasDerived(moved, edges, selected);
 
-    expect(getCanvasDerived(nodes, edges)).toBe(first);
+    expect(getCanvasDerived(nodes, edges, selected)).toBe(first);
     expect(second.selectedNodeIds).toBe(first.selectedNodeIds);
     expect(second.highlightedEdgeIds).toBe(first.highlightedEdgeIds);
     expect(second.selectionFrame).toBeNull();
@@ -40,12 +42,11 @@ describe("canvas-derived", () => {
       id: "g",
       type: "group-node",
       position: { x: 10, y: 20 },
-      selected: true,
       data: { label: "group" },
       style: { width: 300, height: 200 },
     } as AnyNode;
-    const member = node("m", 40, true, "g");
-    const derived = getCanvasDerived([group, member], []);
+    const member = node("m", 40, "g");
+    const derived = getCanvasDerived([group, member], [], sel("g", "m"));
 
     expect(derived.selectionChromeBounds).toEqual({
       count: 2,
@@ -64,13 +65,12 @@ describe("canvas-derived", () => {
       id: "g",
       type: "group-node",
       position: { x: 400, y: 50 },
-      selected: true,
       data: { label: "group" },
       style: { width: 200, height: 100 },
     } as AnyNode;
-    const loose: AnyNode = { ...node("n", 0, true), position: { x: 0, y: 0 } };
+    const loose: AnyNode = { ...node("n", 0), position: { x: 0, y: 0 } };
     const unselected = node("x", 900);
-    const derived = getCanvasDerived([group, loose, unselected], []);
+    const derived = getCanvasDerived([group, loose, unselected], [], sel("g", "n"));
 
     expect(derived.selectionChromeBounds).toEqual({
       count: 2,
@@ -82,7 +82,7 @@ describe("canvas-derived", () => {
   });
 
   it("reserves a title band above the visible frame for the toolbar anchor", () => {
-    const derived = getCanvasDerived([node("a", 100, true), node("b", 300, true)], []);
+    const derived = getCanvasDerived([node("a", 100), node("b", 300)], [], sel("a", "b"));
 
     expect(derived.selectionChromeBounds).toEqual({
       count: 2,
@@ -98,7 +98,6 @@ describe("canvas-derived", () => {
       id: "g1",
       type: "group-node",
       position: { x: 0, y: 0 },
-      selected: true,
       data: { label: "g1" },
       style: { width: 200, height: 100 },
     } as AnyNode;
@@ -106,11 +105,10 @@ describe("canvas-derived", () => {
       id: "g2",
       type: "group-node",
       position: { x: 400, y: 50 },
-      selected: true,
       data: { label: "g2" },
       style: { width: 200, height: 100 },
     } as AnyNode;
-    const derived = getCanvasDerived([first, second], []);
+    const derived = getCanvasDerived([first, second], [], sel("g1", "g2"));
 
     expect(derived.selectionChromeBounds).toEqual({
       count: 2,
@@ -122,12 +120,12 @@ describe("canvas-derived", () => {
   });
 
   it("returns no aggregate bounds for fewer than two selected nodes", () => {
-    expect(getCanvasDerived([node("a", 0, true), node("b", 200)], []).selectionChromeBounds).toBeNull();
-    expect(getCanvasDerived([node("a", 0)], []).selectionChromeBounds).toBeNull();
+    expect(getCanvasDerived([node("a", 0), node("b", 200)], [], sel("a")).selectionChromeBounds).toBeNull();
+    expect(getCanvasDerived([node("a", 0)], [], sel()).selectionChromeBounds).toBeNull();
   });
 
   it("selects the toolbar mode from interaction gating and the aggregate projection", () => {
-    const bounds = getCanvasDerived([node("a", 0, true), node("b", 200, true)], [])
+    const bounds = getCanvasDerived([node("a", 0), node("b", 200)], [], sel("a", "b"))
       .selectionChromeBounds!;
 
     // 交互门控关闭（框选手势 / 拖动）优先于选区状态
@@ -147,8 +145,8 @@ describe("canvas-derived", () => {
       data: { label: "group" },
       style: { width: 300, height: 200 },
     } as AnyNode;
-    const member = node("m", 140, false, "g");
-    const derived = getCanvasDerived([group, member], []);
+    const member = node("m", 140, "g");
+    const derived = getCanvasDerived([group, member], [], sel());
 
     expect(derived.railWidths.get("m:right")).toBe(60);
     expect(derived.railWidths.get("m:left")).toBe(80);

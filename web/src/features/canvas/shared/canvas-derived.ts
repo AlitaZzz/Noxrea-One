@@ -7,7 +7,7 @@
  */
 import type { Edge } from "@xyflow/react";
 
-import { NODE_TYPE_ORDER } from "@/features/canvas/NodeTypeDisplayMeta";
+import { NODE_TYPE_ORDER } from "@/features/canvas/registry/NodeDisplay";
 import type { AnyNode } from "@/features/canvas/types";
 import { GROUP_NODE_PADDING, RAIL_WIDTH } from "@/lib/constants";
 
@@ -73,8 +73,10 @@ export interface CanvasDerived {
   railWidths: ReadonlyMap<string, number>;
 }
 
-const derivedCache = new WeakMap<AnyNode[], WeakMap<Edge[], CanvasDerived>>();
-const selectedSetCache = new Map<string, ReadonlySet<string>>();
+const derivedCache = new WeakMap<
+  AnyNode[],
+  WeakMap<Edge[], WeakMap<ReadonlySet<string>, CanvasDerived>>
+>();
 const outlineCache = new Map<string, CanvasOutline>();
 const membershipCache = new WeakMap<AnyNode[], GroupMembership>();
 const edgeSetCache = new WeakMap<Edge[], Map<string, ReadonlySet<string>>>();
@@ -97,14 +99,6 @@ function cacheValue<T>(cache: Map<string, T>, key: string, value: T, limit: numb
 
 function railKey(nodeId: string, side: "left" | "right"): string {
   return `${nodeId}:${side}`;
-}
-
-function stableSelectedIds(nodes: AnyNode[]): ReadonlySet<string> {
-  const ids = nodes.filter((node) => node.selected).map((node) => node.id).sort();
-  const key = JSON.stringify(ids);
-  const cached = selectedSetCache.get(key);
-  if (cached) return cached;
-  return cacheValue(selectedSetCache, key, new Set(ids), 128);
 }
 
 function nodeDataIdentity(node: AnyNode): number {
@@ -228,8 +222,9 @@ function unionBounds(nodes: AnyNode[], nodeById: Map<string, AnyNode>): Rect {
 function computeSelectionFrame(
   nodes: AnyNode[],
   nodeById: Map<string, AnyNode>,
+  selectedNodeIds: ReadonlySet<string>,
 ): SelectionFrame | null {
-  const selected = nodes.filter((node) => node.selected && !isGroupNode(node));
+  const selected = nodes.filter((node) => selectedNodeIds.has(node.id) && !isGroupNode(node));
   if (selected.length < 2) return null;
   return {
     ids: selected.map((node) => node.id),
@@ -240,12 +235,13 @@ function computeSelectionFrame(
 function computeSelectionChromeBounds(
   nodes: AnyNode[],
   nodeById: Map<string, AnyNode>,
+  selectedNodeIds: ReadonlySet<string>,
 ): SelectionChromeBounds | null {
   const selected: AnyNode[] = [];
   let hasGroup = false;
   let allGroups = true;
   for (const node of nodes) {
-    if (!node.selected) continue;
+    if (!selectedNodeIds.has(node.id)) continue;
     selected.push(node);
     if (isGroupNode(node)) hasGroup = true;
     else allGroups = false;
@@ -346,13 +342,16 @@ function stableHighlightedEdges(edges: Edge[], selectedNodeIds: ReadonlySet<stri
   return cacheValue(bySelection, key, highlighted, 32);
 }
 
-function derive(nodes: AnyNode[], edges: Edge[]): CanvasDerived {
+function derive(
+  nodes: AnyNode[],
+  edges: Edge[],
+  selectedNodeIds: ReadonlySet<string>,
+): CanvasDerived {
   const nodeById = buildNodeIndex(nodes);
-  const selectedNodeIds = stableSelectedIds(nodes);
-  const selectionFrame = computeSelectionFrame(nodes, nodeById);
+  const selectionFrame = computeSelectionFrame(nodes, nodeById, selectedNodeIds);
   return {
     selectionFrame,
-    selectionChromeBounds: computeSelectionChromeBounds(nodes, nodeById),
+    selectionChromeBounds: computeSelectionChromeBounds(nodes, nodeById, selectedNodeIds),
     selectedNodeIds,
     highlightedEdgeIds: stableHighlightedEdges(edges, selectedNodeIds),
     railWidths: buildRailWidths(nodes, nodeById, selectionFrame),
@@ -360,16 +359,25 @@ function derive(nodes: AnyNode[], edges: Edge[]): CanvasDerived {
 }
 
 /** Return one shared projection for all subscribers of the same immutable state. */
-export function getCanvasDerived(nodes: AnyNode[], edges: Edge[]): CanvasDerived {
+export function getCanvasDerived(
+  nodes: AnyNode[],
+  edges: Edge[],
+  selectedNodeIds: ReadonlySet<string>,
+): CanvasDerived {
   let byEdges = derivedCache.get(nodes);
   if (!byEdges) {
-    byEdges = new WeakMap<Edge[], CanvasDerived>();
+    byEdges = new WeakMap<Edge[], WeakMap<ReadonlySet<string>, CanvasDerived>>();
     derivedCache.set(nodes, byEdges);
   }
-  const cached = byEdges.get(edges);
+  let bySelection = byEdges.get(edges);
+  if (!bySelection) {
+    bySelection = new WeakMap<ReadonlySet<string>, CanvasDerived>();
+    byEdges.set(edges, bySelection);
+  }
+  const cached = bySelection.get(selectedNodeIds);
   if (cached) return cached;
-  const value = derive(nodes, edges);
-  byEdges.set(edges, value);
+  const value = derive(nodes, edges, selectedNodeIds);
+  bySelection.set(selectedNodeIds, value);
   return value;
 }
 

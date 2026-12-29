@@ -30,7 +30,7 @@ import type { AnyNode } from "@/features/canvas/types";
 import { genKindOfNode, mediaNodeHasContent } from "./gen-settings-node";
 import { resolveModelKey } from "./last-model";
 import type { CatalogModelOption } from "./model-catalog";
-import { ratioToNodeSize } from "./ratio-size";
+import { ratioToNodeSize } from "./ratio-size-pure";
 import { collectLiveRefs } from "./ref-order";
 
 export interface GenSettingsContext {

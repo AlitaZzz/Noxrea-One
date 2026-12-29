@@ -29,10 +29,12 @@ import { SearchInput } from "@/components/ui/input-group";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { getNodeTypeColor, getNodeTypeIcon, NODE_TYPE_I18N } from "@/features/canvas/NodeTypeDisplayMeta";
-import { getCanvasDerived, getCanvasOutline } from "@/features/canvas/shared/canvas-derived";
+import { getNodeLabelKey } from "@/features/canvas/registry/node-registry";
+import { getNodeTypeIcon } from "@/features/canvas/registry/NodeDisplay";
+import { getCanvasOutline } from "@/features/canvas/shared/canvas-derived";
 import { useCenterNode } from "@/features/canvas/shared/center-node";
-import { applySelection } from "@/features/canvas/shared/selection";
+import { setNodeSelection } from "@/features/canvas/shared/selection";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import {
   parseTimelineData,
@@ -41,7 +43,7 @@ import {
 import type { AnyNode } from "@/features/canvas/types";
 import { isGenerating, NODE_TYPE } from "@/lib/constants";
 import { withManagedFileWidth } from "@/lib/file-url";
-import type { TaskBinding, UploadState } from "@/lib/types/canvas";
+import type { TaskBinding } from "@/lib/types/canvas";
 import { formatBytes, formatDateTime, formatTime } from "@/lib/utils/format";
 
 export const DRAWER_WIDTH = 360;
@@ -116,7 +118,7 @@ function CanvasExplorer({ open, onClose, assetBrowser }: CanvasExplorerProps) {
 function CanvasElementsView() {
   const { t } = useTranslation();
   const outline = useCanvasStore((s) => getCanvasOutline(s.nodes));
-  const selectedNodeIds = useCanvasStore((s) => getCanvasDerived(s.nodes, s.edges).selectedNodeIds);
+  const selectedNodeIds = useCanvasRuntimeStore((s) => s.selectedNodeIds);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const tree = outline;
@@ -128,7 +130,7 @@ function CanvasElementsView() {
     if (!q) return tree;
     const matches = (n: AnyNode) => {
       const d = n.data as { label?: string; plainText?: string; genSettings?: { prompt?: string } };
-      const typeKey = NODE_TYPE_I18N[n.type || ""];
+      const typeKey = getNodeLabelKey(n.type || "");
       return [d.label, d.plainText, d.genSettings?.prompt, typeKey ? t(typeKey) : ""].some(
         (v) => typeof v === "string" && v.toLowerCase().includes(q),
       );
@@ -207,7 +209,7 @@ function CanvasElementsView() {
             {visible.ungroupedGroups.map((group) => (
               <div key={group.type} className="mb-3">
                 <div className="mb-1 px-2 text-xs text-muted-foreground">
-                  {NODE_TYPE_I18N[group.type] ? t(NODE_TYPE_I18N[group.type]) : group.type}
+                  {getNodeLabelKey(group.type) ? t(getNodeLabelKey(group.type)) : group.type}
                 </div>
                 {group.nodes.map((node) => (
                   <ElementItem
@@ -274,15 +276,12 @@ function GroupItem({ group, members, selected, collapsed, onToggle, selectedNode
           aria-current={selected ? "true" : undefined}
           onClick={() => {
             const s = useCanvasStore.getState();
-            applySelection(s.nodes, (n) => n.id === group.id, s.setNodes);
+            setNodeSelection([group.id]);
             centerNode(s.nodes.find((n) => n.id === group.id) ?? group);
           }}
           className={`h-auto min-w-0 flex-1 justify-start gap-2 rounded-md py-1.5 text-left text-sm font-normal text-foreground${selected ? " bg-accent text-accent-foreground" : ""}`}
         >
-          <div
-            className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded"
-            style={{ background: `${getNodeTypeColor(NODE_TYPE.GROUP)}18` }}
-          >
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded bg-muted text-muted-foreground">
             {getNodeTypeIcon(NODE_TYPE.GROUP)}
           </div>
           <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>
@@ -307,7 +306,7 @@ function ElementItemImpl(props: ElementItemProps) {
   const { t } = useTranslation();
   const centerNode = useCenterNode();
   const nodeType = node.type || "";
-  const typeLabel = nodeType && NODE_TYPE_I18N[nodeType] ? t(NODE_TYPE_I18N[nodeType]) : "";
+  const typeLabel = nodeType && getNodeLabelKey(nodeType) ? t(getNodeLabelKey(nodeType)) : "";
   const rawLabel = (node.data as { label?: string })?.label;
   // 显式标注 string：nodeType 是字面量联合（全非空），不标注会让 TS 判定
   // 下方 `label || ...` 的右支永不可达，从而把 node 收窄成 never
@@ -332,9 +331,9 @@ function ElementItemImpl(props: ElementItemProps) {
   );
 
   // 状态点：生成/处理中转圈，失败（任务失败或上传失败）红点，其余不显示
-  const { taskBinding, upload, createdAt, fileSize } = node.data as {
+  const upload = useCanvasRuntimeStore((s) => s.uploadsByNodeId.get(node.id));
+  const { taskBinding, createdAt, fileSize } = node.data as {
     taskBinding?: TaskBinding;
-    upload?: UploadState;
     createdAt?: number;
     fileSize?: number;
   };
@@ -376,9 +375,9 @@ function ElementItemImpl(props: ElementItemProps) {
   const timeText = formatDateTime(createdAt);
 
   const handleClick = useCallback(() => {
-    // 与画布点选节点同一语义：单选该节点（列表选中态来自 nodes 的 selected 标记）并定位居中
+    // 与画布点选节点同一语义：单选该节点（列表选中态来自运行态选区）并定位居中
     const s = useCanvasStore.getState();
-    applySelection(s.nodes, (n) => n.id === node.id, s.setNodes);
+    setNodeSelection([node.id]);
     centerNode(s.nodes.find((n) => n.id === node.id) ?? node);
   }, [node, centerNode]);
 
@@ -414,9 +413,8 @@ function ElementItemImpl(props: ElementItemProps) {
       {/* 缩略图/图标：等高正方形卡片（高度 = 标题 20 + 元数据 16 + 时间 16 三行） */}
       <div
         className={`relative flex h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden rounded ${
-          hasPreview ? "border border-border bg-popover" : ""
+          hasPreview ? "border border-border bg-popover" : "bg-muted text-muted-foreground"
         }`}
-        style={hasPreview ? undefined : { background: `${getNodeTypeColor(nodeType)}18` }}
       >
         {nodeType === NODE_TYPE.IMAGE && src ? (
           <ResolvedImage value={src} width={64} alt={label} className="w-full h-full object-cover" />

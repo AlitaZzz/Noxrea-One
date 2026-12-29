@@ -8,12 +8,12 @@
  * 供右键菜单「上传」与 use-file-drop 拖放两个入口复用。
  */
 
+import { getNodeDefaultSize } from "@/features/canvas/registry/node-registry";
 import {
-  AUDIO_NODE_HEIGHT,
-  AUDIO_NODE_WIDTH,
   DEFAULT_NODE_CONTENT_HEIGHT,
   DEFAULT_NODE_WIDTH,
   LAYOUT_GAP,
+  NODE_TYPE,
   VIDEO_FALLBACK_HEIGHT,
   VIDEO_FALLBACK_WIDTH,
 } from "@/lib/constants";
@@ -57,8 +57,9 @@ export async function createNodesFromFiles(
     let previewUrl: string | undefined;
     let nw = 0;
     let nh = 0;
-    let nodeW = AUDIO_NODE_WIDTH;
-    let nodeH = AUDIO_NODE_HEIGHT;
+    const audioSize = getNodeDefaultSize(NODE_TYPE.AUDIO);
+    let nodeW = audioSize.width;
+    let nodeH = audioSize.height;
 
     // 离线时 runMediaUpload 会立即以「离线」语义返回，不会接管任何预览 URL，
     // 因此这里也不创建，避免 blob URL 无人 revoke 而泄漏（此情况下尺寸探测也无意义）

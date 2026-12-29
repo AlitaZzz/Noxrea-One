@@ -1,17 +1,17 @@
 /**
- * 节点变更流 hook：React Flow 的 NodeChange 在这里分流。
+ * 节点变更流 hook：React Flow 的 NodeChange 在这里分流到文档与运行态仓库。
  *
  * - 位置帧：拖动过程帧交给 DragPreviewSession 预览（只写 DOM），终态帧提交；
- *   会话未激活（程序化位置变更）时直接写 store；
- * - 其余变更（选中、实测尺寸）：写受控 store；缩放会话活动节点的尺寸回传由
- *   会话消费，不在这里重复写 store。
+ *   会话未激活（程序化位置变更）时直接写文档 store；
+ * - 选中变更：写运行态选区（不进入文档、不进入历史）；
+ * - 实测尺寸：写运行态实测尺寸；缩放会话活动节点的尺寸回传由会话消费。
  *
  * 处理器始终读取 store 实时状态：同一渲染帧内 React Flow 可能连续派发多次
  * 变更（选中 + 位置/尺寸），用渲染期闭包作基底会覆盖前一次写入。
  */
 "use client";
 
-import { applyNodeChanges, type NodeChange } from "@xyflow/react";
+import type { NodeChange } from "@xyflow/react";
 import { useCallback } from "react";
 
 import type { DragPreviewSession } from "@/features/canvas/drag/drag-preview-session";
@@ -24,6 +24,7 @@ import {
   type PositionFrame,
   toPositionMap,
 } from "@/features/canvas/shared/node-positions";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { markDirty, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -72,19 +73,38 @@ export function useCanvasNodeChanges({
       // 过程帧只进会话预览（不写 store），终态帧是提交点（规则 1.2、1.4）
       routePositionFrames(positionChanges, dragSession, applyPositionFrames);
 
-      // 选中 / 实测尺寸等其余变更照常写 store；位置变更已由会话或兜底路径处理。
-      // 缩放会话活动的节点：ResizeObserver 的尺寸回传由会话消费，否则预览期
-      // 会再写一次 store（规则 3.1）
-      const otherChanges = stateChanges.filter(
-        (c) =>
-          c.type !== "position" &&
-          !(c.type === "dimensions" && resizeSession.isResizingNode(c.id)),
+      // 选中变更 → 运行态选区（不进入文档与历史）
+      const selectChanges = stateChanges.filter(
+        (c): c is Extract<NodeChange<AnyNode>, { type: "select" }> => c.type === "select",
       );
-      if (otherChanges.length > 0) {
-        setNodes(applyNodeChanges(otherChanges, useCanvasStore.getState().nodes));
+      if (selectChanges.length > 0) {
+        const runtime = useCanvasRuntimeStore.getState();
+        const existingNodeIds = new Set(useCanvasStore.getState().nodes.map((node) => node.id));
+        const next = new Set(runtime.selectedNodeIds);
+        for (const change of selectChanges) {
+          if (change.selected && existingNodeIds.has(change.id)) next.add(change.id);
+          else next.delete(change.id);
+        }
+        runtime.setSelectedNodeIds(next);
+      }
+
+      // 实测尺寸 → 运行态；缩放会话活动节点由会话消费，避免预览期重复写
+      const dimensionChanges = stateChanges.filter(
+        (c): c is Extract<NodeChange<AnyNode>, { type: "dimensions" }> =>
+          c.type === "dimensions" && !resizeSession.isResizingNode(c.id),
+      );
+      if (dimensionChanges.length > 0) {
+        const runtime = useCanvasRuntimeStore.getState();
+        for (const change of dimensionChanges) {
+          if (!change.dimensions) continue;
+          runtime.setMeasured(change.id, {
+            width: change.dimensions.width,
+            height: change.dimensions.height,
+          });
+        }
       }
     },
-    [applyPositionFrames, cancelTidy, dragSession, resizeSession, setNodes],
+    [applyPositionFrames, cancelTidy, dragSession, resizeSession],
   );
 
   return { handleNodesChange };

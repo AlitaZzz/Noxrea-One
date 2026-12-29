@@ -58,7 +58,7 @@
 
 ## 技术影响
 
-- `HistorySnapshot` 类型不变（viewport 字段保留、恢复侧忽略）；`save-manager` 无改动，undo 保存延迟（`SAVE_DELAY_UNDO`）不变。
+- 历史条目结构已由 [canvas-entity-patch-history.md](canvas-entity-patch-history.md) 的实体补丁条目取代；保存快照独立为 `CanvasSaveSnapshot`（viewport 字段保留、恢复侧忽略），`save-manager` 的 undo 保存延迟（`SAVE_DELAY_UNDO`）不变。
 - Agent 执行器全部 `skipHistory` 的现状不变；`user-action-tracker` 的 suppress / agentActing 语义不受压栈时机影响。
 - 现有依赖节流合并行为的单测（canvas-store.test、use-sse-task-monitor.test GEN 语义锁定组等）按新口径调整，GEN-02 锁定用例必须继续通过。
 

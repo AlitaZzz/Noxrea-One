@@ -16,9 +16,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ClientUnsupportedError } from "@/features/canvas/editing/client-media/client-video";
 import AudioNode from "@/features/canvas/nodes/AudioNode";
 import { saveManager } from "@/features/canvas/persistence/save-manager";
+import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AudioNodeData } from "@/features/canvas/types";
-import { EventNames } from "@/lib/constants";
 vi.mock("@/lib/use-file-access-url", () => import("@/__tests__/test-utils/file-access-mock"));
 
 const {
@@ -82,15 +82,15 @@ async function openNode(): Promise<void> {
 }
 
 function dispatchClip(): void {
-  act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, {
-    detail: { nodeId: "audio", action: "extract-audio-clip", start: 0, end: 11 },
-  })));
+  act(() => {
+    dispatchNodeAction("audio", { type: "extract-audio-clip", start: 0, end: 11 });
+  });
 }
 
 function dispatchSpeed(speed: number): void {
-  act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, {
-    detail: { nodeId: "audio", action: "apply-audio-speed", speed },
-  })));
+  act(() => {
+    dispatchNodeAction("audio", { type: "apply-audio-speed", speed });
+  });
 }
 
 beforeEach(() => {

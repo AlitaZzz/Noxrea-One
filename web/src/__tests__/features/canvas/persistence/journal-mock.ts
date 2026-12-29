@@ -6,6 +6,8 @@ import { vi } from "vitest";
 
 import type { CanvasSaveRecord } from "@/features/canvas/persistence/save-journal";
 
+export const CANVAS_SAVE_PENDING_VERSION = 2 as const;
+
 export const journalRecords = new Map<string, CanvasSaveRecord>();
 
 export const readCanvasSaveRecord = vi.fn(async (userId: string, projectId: string) => {

@@ -34,14 +34,16 @@ import {
   directorNode as createDirectorNode,
   duplicateNode,
 } from "@/features/canvas/node-defaults";
+import { canConnect, getNodeConnectionOutputTypes } from "@/features/canvas/registry/node-registry";
 import { nodeAcceptsInput } from "@/features/canvas/shared/connection-rules";
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
 import { isGroupNode, memberParentId } from "@/features/canvas/shared/group-membership";
 import { resolveModelKey } from "@/features/canvas/shared/last-model";
 import { modelsForCapability } from "@/features/canvas/shared/model-catalog";
-import { applyRatioToNode, ratioToNodeSize } from "@/features/canvas/shared/ratio-size";
+import { applyRatioToNode } from "@/features/canvas/shared/ratio-size";
+import { ratioToNodeSize } from "@/features/canvas/shared/ratio-size-pure";
 import { collectLiveRefs } from "@/features/canvas/shared/ref-order";
-import { applySelection } from "@/features/canvas/shared/selection";
+import { applyNodeSelection } from "@/features/canvas/shared/selection";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
 import { computeTidyLayout } from "@/features/canvas/shared/tidy-layout";
 import {
@@ -52,7 +54,7 @@ import {
 } from "@/features/canvas/stores/canvas-store";
 import { timelineLabelFrom } from "@/features/canvas/timeline/model";
 import type { AnyNode, ImageGenSettings, TextGenSettings, TextNodeData, VideoGenSettings } from "@/features/canvas/types";
-import { canConnect, NODE_TYPE, VALID_CONNECTION_OUTPUTS } from "@/lib/constants";
+import { NODE_TYPE } from "@/lib/constants";
 import { useModelCatalogStore } from "@/lib/model-catalog-store";
 import type { ModelCapability } from "@/lib/types/models";
 
@@ -622,7 +624,7 @@ function execConnectNodes(args: ToolArgs): ExecOutcome {
     }
     // 与画布交互（isValidConnection）同一套规则：连线方向即数据流向
     if (!canConnect(sourceNode.type, targetNode.type)) {
-      const allowed = VALID_CONNECTION_OUTPUTS[sourceNode.type ?? ""] ?? [];
+      const allowed = getNodeConnectionOutputTypes(sourceNode.type);
       errors.push(`${source} → ${target} 不符合连线规则（${sourceNode.type} 可连出：${allowed.join("/")}）`);
       continue;
     }
@@ -949,8 +951,8 @@ function execSelectNodes(args: ToolArgs): ExecOutcome {
   const found = ids.filter((id) => store.nodes.some((n) => n.id === id));
   if (found.length === 0) return { content: `所有节点都不存在：${ids.join(", ")}`, mutated: false, failed: true };
 
-  // 选中写入统一走 applySelection：只克隆选中态变化的节点，选区未变时不写回。
-  if (applySelection(store.nodes, (n) => idSet.has(n.id), store.setNodes)) markDirtyImmediate();
+  // 选区写入运行态仓库；选区未变时不写回。
+  applyNodeSelection(store.nodes.map((n) => n.id), (id) => idSet.has(id));
 
   if (args.focus === true) {
     getCanvasAgentRuntime()?.focusNodes(found);

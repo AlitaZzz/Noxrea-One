@@ -11,6 +11,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getNodeUpload, useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { retryNodeUpload, runMediaUpload } from "@/features/canvas/upload";
 import { useUploadProgressStore } from "@/features/canvas/upload/upload-progress-store";
@@ -58,7 +59,11 @@ function item(name: string) {
 
 function dataOf(nodeId: string) {
   const node = useCanvasStore.getState().getNodes().find((n) => n.id === nodeId);
-  return node?.data as { upload?: { error?: UploadErrorInfo }; src?: string } | undefined;
+  return node?.data as { src?: string } | undefined;
+}
+
+function uploadOf(nodeId: string) {
+  return getNodeUpload(nodeId) as { error?: UploadErrorInfo; uploading?: boolean } | undefined;
 }
 
 describe("上传管道的失败与落库行为", () => {
@@ -68,6 +73,7 @@ describe("上传管道的失败与落库行为", () => {
 
   beforeEach(() => {
     useCanvasStore.setState({ nodes: [], edges: [] });
+    useCanvasRuntimeStore.getState().resetRuntime();
     useUploadProgressStore.getState().clearAll();
     vi.mocked(loadUploadLimits).mockReset();
     vi.mocked(loadUploadLimits).mockResolvedValue({
@@ -93,10 +99,9 @@ describe("上传管道的失败与落库行为", () => {
     const summary = await settled;
 
     expect(summary.failed).toBe(1);
-    const data = dataOf(nodeIds[0]);
-    expect(data).toBeTruthy();
-    expect(data?.upload?.error).toBeTruthy();
-    expect(data?.upload?.error?.retryable).toBe(true);
+    expect(dataOf(nodeIds[0])).toBeTruthy();
+    expect(uploadOf(nodeIds[0])?.error).toBeTruthy();
+    expect(uploadOf(nodeIds[0])?.error?.retryable).toBe(true);
     expect(useUploadProgressStore.getState().byNodeId.size).toBe(0);
   });
 
@@ -133,6 +138,8 @@ describe("上传管道的失败与落库行为", () => {
     expect(result).toMatchObject({ succeeded: 0, failed: 2, results: [null, null] });
     expect(vi.mocked(uploadBatchWithRetry)).toHaveBeenCalledTimes(1);
     for (const id of nodeIds) expect(dataOf(id)?.src).toBeFalsy();
+    // 中止后未完成占位节点不得残留为普通空节点
+    expect(useCanvasStore.getState().nodes).toHaveLength(0);
   });
 
   it("会话结束后释放失败文件的重试上下文", async () => {
@@ -182,9 +189,8 @@ describe("上传管道的失败与落库行为", () => {
 
     expect(summary.failed).toBe(1);
     expect(vi.mocked(uploadBatchWithRetry)).not.toHaveBeenCalled();
-    const data = dataOf(nodeIds[0]);
-    expect(data?.upload?.error).toBeTruthy();
-    expect(data?.upload?.error?.retryable).toBe(false);
+    expect(uploadOf(nodeIds[0])?.error).toBeTruthy();
+    expect(uploadOf(nodeIds[0])?.error?.retryable).toBe(false);
   });
 
   it("单文件超过体积上限但仍在批次字节上限内时按业务失败落库，不发注定被拒的请求", async () => {
@@ -206,9 +212,8 @@ describe("上传管道的失败与落库行为", () => {
 
     expect(summary.failed).toBe(1);
     expect(vi.mocked(uploadBatchWithRetry)).not.toHaveBeenCalled();
-    const data = dataOf(nodeIds[0]);
-    expect(data?.upload?.error).toBeTruthy();
-    expect(data?.upload?.error?.retryable).toBe(false);
+    expect(uploadOf(nodeIds[0])?.error).toBeTruthy();
+    expect(uploadOf(nodeIds[0])?.error?.retryable).toBe(false);
   });
 
   it("断网后未开始的批次不发送，剩余文件都结算为失败而非一直排队", async () => {
@@ -231,8 +236,8 @@ describe("上传管道的失败与落库行为", () => {
     expect(summary).toMatchObject({ succeeded: 1, failed: 2 });
     expect(summary.errors[1]).toMatchObject({ category: "offline", message: "error.upload.offline", retryable: false });
     expect(summary.errors[2]).toMatchObject({ category: "offline", message: "error.upload.offline", retryable: false });
-    expect(dataOf(nodeIds[1])?.upload?.error).toBeTruthy();
-    expect(dataOf(nodeIds[2])?.upload?.error).toBeTruthy();
+    expect(uploadOf(nodeIds[1])?.error).toBeTruthy();
+    expect(uploadOf(nodeIds[2])?.error).toBeTruthy();
     expect(useUploadProgressStore.getState().byNodeId.size).toBe(0);
   });
 
@@ -248,7 +253,7 @@ describe("上传管道的失败与落库行为", () => {
     const summary = await settled;
 
     expect(summary.failed).toBe(1);
-    const error = dataOf(nodeIds[0])?.upload?.error;
+    const error = uploadOf(nodeIds[0])?.error;
     expect(error).toMatchObject({ category: "unknown", message: "error.unknown", retryable: false });
     expect(error?.message).not.toContain("secret raw detail");
     expect(summary.errors[0]).toMatchObject({
@@ -272,7 +277,7 @@ describe("上传管道的失败与落库行为", () => {
 
     expect(summary.succeeded).toBe(1);
     expect(summary.failed).toBe(1);
-    expect(dataOf(nodeIds[0])?.upload?.error).toBeTruthy();
+    expect(uploadOf(nodeIds[0])?.error).toBeTruthy();
     expect(dataOf(nodeIds[1])?.src).toBe("good.png");
     expect(useUploadProgressStore.getState().byNodeId.size).toBe(0);
   });

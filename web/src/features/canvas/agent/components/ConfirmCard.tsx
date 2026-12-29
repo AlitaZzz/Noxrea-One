@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { ConfirmDecision, PendingConfirmation } from "@/features/canvas/agent/types";
 import { nodeLabelOf } from "@/features/canvas/agent/utils/node-display";
-import { NODE_TYPE_I18N } from "@/features/canvas/NodeTypeDisplayMeta";
+import { getNodeLabelKey } from "@/features/canvas/registry/node-registry";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { NODE_TYPE } from "@/lib/constants";
 
@@ -131,7 +131,7 @@ export function ConfirmCard({ pending, onResolve }: Props) {
                       >
                         {thumb && <ResolvedImage className="size-7 shrink-0 rounded-md border border-border object-cover" value={thumb} alt="" />}
                         <span className="min-w-0 truncate font-medium text-foreground">{nodeLabel(id)}</span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">{n?.type && NODE_TYPE_I18N[n.type] ? t(NODE_TYPE_I18N[n.type]) : t("agent.nodeTypeFallback")}</span>
+                        <span className="shrink-0 text-[11px] text-muted-foreground">{n?.type && getNodeLabelKey(n.type) ? t(getNodeLabelKey(n.type)) : t("agent.nodeTypeFallback")}</span>
                       </Button>
                     </div>
                   );

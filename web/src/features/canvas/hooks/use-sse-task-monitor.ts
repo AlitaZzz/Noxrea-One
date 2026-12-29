@@ -18,7 +18,7 @@ import {
   observeActiveGenerationTask,
   observeTerminalGenerationTask,
 } from "@/features/canvas/notifications/generation-completion-tracker";
-import { discardPreGenSnapshot, popPreGenSnapshot } from "@/features/canvas/panels/use-generation-submit";
+import { discardPreGenSnapshot, popPreGenSnapshot, withPreGenHistoryToken } from "@/features/canvas/panels/use-generation-submit";
 import { resolveTaskError } from "@/features/canvas/shared/task-error";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
 import { getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";
@@ -79,14 +79,16 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "error">) {
       // 撤销不再出现「恢复到上传/提交瞬态」的无效步；成功保留在撤销栈（撤销一次
       // = 移除生成结果），仅丢弃条目。下载失败且可重试、且节点仍绑定该任务时暂不弹出：
       // 任务仍可能重试成功，保留快照使重试成功后的结果仍可由撤销移除；后续成功丢弃条目、取消再弹出。
-      // 放在节点守卫之前：节点已删除/换绑时条目同样要收敛（此时 popIfTop 按引用比对天然不误弹）
+      // 放在节点守卫之前：节点已删除/换绑时条目同样要收敛（按 taskId token 取消不会误删其他条目）
       const keepForRetry =
         evt.status === "failed" && evt.canRetryDownload === true && bindingMatches;
-      if (!keepForRetry) {
-        if (evt.status === "cancelled" || evt.status === "failed") popPreGenSnapshot(taskId);
-        else discardPreGenSnapshot(taskId);
+      if (!cur || curBinding?.taskId !== taskId) {
+        if (!keepForRetry) {
+          if (evt.status === "cancelled" || evt.status === "failed") popPreGenSnapshot(taskId);
+          else discardPreGenSnapshot(taskId);
+        }
+        return;
       }
-      if (!cur || curBinding?.taskId !== taskId) return;
 
       const isVideoNode = cur.type === "video-node";
       const isTextNode = cur.type === "text-node";
@@ -108,11 +110,14 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "error">) {
       if (evt.status === "completed" && evt.resultText) {
         const resultText = evt.resultText;
         // 生成结果回填是程序化写回，不算用户操作（用户操作感知不应记录）
-        runSuppressed(() => useCanvasStore.getState().updateNodeData(nodeId, {
-          content: textToTiptapHtml(resultText),
-          plainText: resultText,
-          taskBinding: undefined,
-        }, undefined, { skipHistory: true, saveIntent: "immediate" }));
+        withPreGenHistoryToken(taskId, () => {
+          runSuppressed(() => useCanvasStore.getState().updateNodeData(nodeId, {
+            content: textToTiptapHtml(resultText),
+            plainText: resultText,
+            taskBinding: undefined,
+          }, undefined, { skipHistory: true, saveIntent: "immediate" }));
+        });
+        discardPreGenSnapshot(taskId);
         return;
       }
 
@@ -126,17 +131,19 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "error">) {
         // naturalWidth/naturalHeight 先置 0（标题栏暂不显示），节点尺寸保持占位框不变，
         // 异步探测到真实分辨率后再统一回填真实尺寸。
         // fileSize 由服务端终态事件直接给出（resultSizes 与 resultKeys 对齐），重新生成时覆盖旧值。
-        runSuppressed(() => useCanvasStore.getState().updateNodeData(nodeId, {
-          src: firstKey,
-          naturalWidth: 0, naturalHeight: 0,
-          lockAspectRatio: true, taskBinding: undefined,
-          source: "generate",
-          fileSize: evt.resultSizes?.[0] ?? undefined,
-          // 多图结果：>=2 张写入 multiResultKeys 进入堆叠/网格模式；否则清空，回到单图
-          // （必须无条件处理，否则重新生成只返回 1 张时旧的 multiResultKeys 会残留，导致仍层叠）
-          multiResultKeys: completedKeys.length >= 2 ? completedKeys : undefined,
-          multiResultTotalCount: completedKeys.length >= 2 ? completedKeys.length : undefined,
-        }, undefined, { skipHistory: true, saveIntent: "immediate" }));
+        withPreGenHistoryToken(taskId, () => {
+          runSuppressed(() => useCanvasStore.getState().updateNodeData(nodeId, {
+            src: firstKey,
+            naturalWidth: 0, naturalHeight: 0,
+            lockAspectRatio: true, taskBinding: undefined,
+            source: "generate",
+            fileSize: evt.resultSizes?.[0] ?? undefined,
+            // 多图结果：>=2 张写入 multiResultKeys 进入堆叠/网格模式；否则清空，回到单图
+            // （必须无条件处理，否则重新生成只返回 1 张时旧的 multiResultKeys 会残留，导致仍层叠）
+            multiResultKeys: completedKeys.length >= 2 ? completedKeys : undefined,
+            multiResultTotalCount: completedKeys.length >= 2 ? completedKeys.length : undefined,
+          }, undefined, { skipHistory: true, saveIntent: "immediate" }));
+        });
 
         // 异步回填真实分辨率与节点尺寸：与上传共用 computeNodeSize(真实宽高) 同一算法，
         // 内容区比例与真实内容严格一致（无留白/无裁切）。与显示共享浏览器缓存，不双倍下载；
@@ -154,13 +161,18 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "error">) {
             if ((n.data as { src?: string }).src !== firstKey) return;
             const natural = { naturalWidth: dims.w, naturalHeight: dims.h };
             const { width, height } = computeNodeSize(dims.w, dims.h);
-            runSuppressed(() => s.updateNodeData(nodeId, natural, { width, height }, {
-              skipHistory: true,
-              saveIntent: "immediate",
-            }));
+            withPreGenHistoryToken(taskId, () => {
+              runSuppressed(() => s.updateNodeData(nodeId, natural, { width, height }, {
+                skipHistory: true,
+                saveIntent: "immediate",
+              }));
+            });
           })
           .catch(() => {
             // 描述接口失败：尺寸回填放弃，节点仍以占位尺寸展示
+          })
+          .finally(() => {
+            discardPreGenSnapshot(taskId);
           });
         return;
       }
@@ -168,17 +180,19 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "error">) {
       // 下载失败且保存了上游结果链接：保留 failed 态 taskBinding，节点显示下载失败遮罩与「重试」按钮；
       // 刷新后遮罩与重试仍在，不设重试次数上限（由 GenerationDownloadFailedOverlay 负责点击重试）。
       if (evt.status === "failed" && evt.canRetryDownload === true) {
-        useCanvasStore.getState().updateNodeData(nodeId, {
-          taskBinding: {
-            taskId,
-            status: "failed",
-            pendingAction: curBinding?.pendingAction,
-            startedAt: curBinding?.startedAt,
-            errorCode: evt.errorCode,
-            error: evt.error,
-            retryable: true,
-          },
-        }, undefined, { skipHistory: true, saveIntent: "immediate" });
+        withPreGenHistoryToken(taskId, () => {
+          useCanvasStore.getState().updateNodeData(nodeId, {
+            taskBinding: {
+              taskId,
+              status: "failed",
+              pendingAction: curBinding?.pendingAction,
+              startedAt: curBinding?.startedAt,
+              errorCode: evt.errorCode,
+              error: evt.error,
+              retryable: true,
+            },
+          }, undefined, { skipHistory: true, saveIntent: "immediate" });
+        });
         notifyErrorOnce({
           title: t(isVideoNode ? "generation.videoFailed" : isTextNode ? "generation.failed" : "generation.imageFailed"),
           description: createElement(TaskErrorDetail, {
@@ -193,9 +207,13 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "error">) {
       // 失败 / 取消 / completed 但无结果（上游未回传 resultText/resultKeys）：
       // 三种情况都必须清理 taskBinding，否则节点永久停留在「生成中」遮罩，
       // 且 hasGeneratingNode() 会全局禁用撤销 / 重做，用户只能刷新页面才能恢复。
-      useCanvasStore.getState().updateNodeData(nodeId, {
-        taskBinding: undefined,
-      }, undefined, { skipHistory: true, saveIntent: "immediate" });
+      withPreGenHistoryToken(taskId, () => {
+        useCanvasStore.getState().updateNodeData(nodeId, {
+          taskBinding: undefined,
+        }, undefined, { skipHistory: true, saveIntent: "immediate" });
+      });
+      if (evt.status === "cancelled" || evt.status === "failed") popPreGenSnapshot(taskId);
+      else discardPreGenSnapshot(taskId);
       // 取消是用户主动操作，只清遮罩不弹「生成失败」——误导性通知比没有通知更糟
       if (evt.status === "cancelled") return;
       notifyErrorOnce({

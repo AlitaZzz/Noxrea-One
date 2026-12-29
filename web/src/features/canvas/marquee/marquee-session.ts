@@ -18,8 +18,7 @@ import type { RefObject } from "react";
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { edgeTouchesSelection } from "@/features/canvas/shared/edge-selection";
 import type { Point, Rect } from "@/features/canvas/shared/geometry";
-import { applySelection } from "@/features/canvas/shared/selection";
-import type { HistoryPushOptions, InteractionAction } from "@/features/canvas/stores/canvas-store";
+import type { InteractionAction } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
 import {
@@ -58,8 +57,10 @@ export interface MarqueeSessionDeps {
   root: RefObject<HTMLElement | null>;
   getNodes: () => AnyNode[];
   getEdges: () => Edge[];
-  setNodes: (nodes: AnyNode[]) => void;
-  setEdges: (edges: Edge[], options?: HistoryPushOptions) => void;
+  getSelectedNodeIds: () => ReadonlySet<string>;
+  getSelectedEdgeIds: () => ReadonlySet<string>;
+  setSelectedNodeIds: (ids: ReadonlySet<string>) => void;
+  setSelectedEdgeIds: (ids: ReadonlySet<string>) => void;
   /** 画布交互状态机；激活进入 box-selecting，提交进入 box-selected，取消回到 idle。 */
   dispatchInteraction: (action: MarqueeInteractionAction) => void;
   /** 当前画布内容所属项目；用于取消时避免把旧项目选区恢复到新项目。 */
@@ -198,19 +199,24 @@ export class MarqueeSession {
       y: (event.clientY - bounds.top - viewport.y) / viewport.zoom,
     };
     const nodes = this.deps.getNodes();
-    const edges = this.deps.getEdges();
+    const selectedNodeIds = this.deps.getSelectedNodeIds();
+    const selectedEdgeIds = this.deps.getSelectedEdgeIds();
     const additive = event.shiftKey || event.ctrlKey || event.metaKey;
     this.baseline = additive
       ? new Set(
           nodes
-            .filter((node) => node.selected === true && node.selectable !== false)
+            .filter((node) => selectedNodeIds.has(node.id) && node.selectable !== false)
             .map((node) => node.id),
         )
       : EMPTY_SELECTION;
     // 快照取按下时状态：取消恢复与项目切换保护都以手势起点为准
     this.snapshot = {
-      nodeIds: new Set(nodes.filter((node) => node.selected === true).map((node) => node.id)),
-      edgeIds: new Set(edges.filter((edge) => edge.selected === true).map((edge) => edge.id)),
+      nodeIds: new Set(
+        nodes.filter((node) => selectedNodeIds.has(node.id)).map((node) => node.id),
+      ),
+      edgeIds: new Set(
+        this.deps.getEdges().filter((edge) => selectedEdgeIds.has(edge.id)).map((edge) => edge.id),
+      ),
       nodesSelectionActive: this.deps.getNodesSelectionActive(),
       projectId: this.deps.getProjectId(),
     };
@@ -386,11 +392,13 @@ export class MarqueeSession {
       if (this.previewedIds.has(node.id) && node.selectable !== false) selectedIds.add(node.id);
     }
 
-    const nodesChanged = this.writeSelection(
-      (node) => selectedIds.has(node.id),
-      (edge) => edge.selectable !== false && edgeTouchesSelection(edge, selectedIds),
-      selectedIds.size > 0,
+    const selectedEdgeIds = new Set(
+      this.deps
+        .getEdges()
+        .filter((edge) => edge.selectable !== false && edgeTouchesSelection(edge, selectedIds))
+        .map((edge) => edge.id),
     );
+    const nodesChanged = this.writeSelection(selectedIds, selectedEdgeIds, selectedIds.size > 0);
 
     // 手势结束、选区已提交：从「框选进行中」进入「框选已提交」，
     // 聚合工具条据此在松手后出现（spec 7.2），无需等待下一次点击
@@ -432,11 +440,7 @@ export class MarqueeSession {
   }
 
   private restoreSnapshot(snapshot: GestureSnapshot): void {
-    this.writeSelection(
-      (node) => snapshot.nodeIds.has(node.id),
-      (edge) => snapshot.edgeIds.has(edge.id),
-      snapshot.nodesSelectionActive,
-    );
+    this.writeSelection(snapshot.nodeIds, snapshot.edgeIds, snapshot.nodesSelectionActive);
   }
 
   /**
@@ -444,14 +448,25 @@ export class MarqueeSession {
    * 返回节点是否发生变化——预览释放只等待节点渲染采用。
    */
   private writeSelection(
-    isNodeSelected: (node: AnyNode) => boolean,
-    isEdgeSelected: (edge: Edge) => boolean,
+    nodeIds: ReadonlySet<string>,
+    edgeIds: ReadonlySet<string>,
     nodesSelectionActive: boolean,
   ): boolean {
-    const nodesChanged = applySelection(this.deps.getNodes(), isNodeSelected, this.deps.setNodes);
-    applySelection(this.deps.getEdges(), isEdgeSelected, (next) =>
-      this.deps.setEdges(next, { skipHistory: true }),
-    );
+    // 取消 / 恢复快照可能携带手势期间已被删除的实体：写选区前按当前文档过滤，
+    // 避免运行态选区复活已删除节点 / 连线（后续工具条会挂到不存在的宿主）
+    const liveNodeIds = new Set(this.deps.getNodes().map((node) => node.id));
+    const nextNodeIds = new Set([...nodeIds].filter((id) => liveNodeIds.has(id)));
+    const liveEdgeIds = new Set(this.deps.getEdges().map((edge) => edge.id));
+    const nextEdgeIds = new Set([...edgeIds].filter((id) => liveEdgeIds.has(id)));
+
+    const prevNodes = this.deps.getSelectedNodeIds();
+    const nodesChanged =
+      prevNodes.size !== nextNodeIds.size || [...nextNodeIds].some((id) => !prevNodes.has(id));
+    if (nodesChanged) this.deps.setSelectedNodeIds(nextNodeIds);
+    const prevEdges = this.deps.getSelectedEdgeIds();
+    const edgesChanged =
+      prevEdges.size !== nextEdgeIds.size || [...nextEdgeIds].some((id) => !prevEdges.has(id));
+    if (edgesChanged) this.deps.setSelectedEdgeIds(nextEdgeIds);
 
     if (this.deps.getNodesSelectionActive() !== nodesSelectionActive) {
       this.deps.setNodesSelectionActive(nodesSelectionActive);
@@ -495,7 +510,7 @@ export class MarqueeSession {
         // 取消/提交/卸载都会撤销尚未触发的帧；仍以 phase 兜底，避免会话已结束
         // 或已进入下一次手势时写入旧清空
         if (this.phase !== "active") return;
-        this.writeSelection(() => false, () => false, false);
+        this.writeSelection(EMPTY_SELECTION, EMPTY_SELECTION, false);
       });
     });
   }

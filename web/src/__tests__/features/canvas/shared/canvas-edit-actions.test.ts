@@ -67,7 +67,9 @@ import {
   undoAction,
 } from "@/features/canvas/shared/canvas-edit-actions";
 import type { CanvasClipboardWriteResult } from "@/features/canvas/shared/canvas-system-clipboard";
-import { getLiveViewport, syncLiveViewport, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
+import { getLiveViewport, syncLiveViewport, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { beginHistoryTransaction, commitHistoryTransaction, resetHistoryRecorderForTests, withHistoryToken } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
 import {
@@ -133,7 +135,7 @@ function createAndCopySelection(
 }
 
 function makeNode(id: string, type: string, x: number, y: number): AnyNode {
-  return { id, type, position: { x, y }, data: { label: id }, selected: false } as AnyNode;
+  return { id, type, position: { x, y }, data: { label: id } } as AnyNode;
 }
 
 function makeEdge(source: string, target: string): AnyEdge {
@@ -233,10 +235,7 @@ function seedCanvas(): void {
 
 /** 选中指定 id 的节点（其余去选中） */
 function select(...ids: string[]): void {
-  const idSet = new Set(ids);
-  useCanvasStore.setState((s) => ({
-    nodes: s.nodes.map((n) => ({ ...n, selected: idSet.has(n.id) })),
-  }));
+  useCanvasRuntimeStore.getState().setSelectedNodeIds(ids);
 }
 
 /** 按 label 取「最新一个」节点（副本追加在数组尾部，原节点在前——
@@ -254,6 +253,7 @@ function edgePairs(): string[] {
 }
 
 beforeEach(() => {
+  useCanvasRuntimeStore.getState().resetRuntime();
   seedCanvas();
   useSelectionStore.setState({ clipboard: null });
 });
@@ -294,7 +294,7 @@ describe("复制：捕获任一端在选中集内的连线", () => {
     expect(clip.nodes.filter((n) => n.parentId === "group")).toHaveLength(2);
   });
 
-  it("内部剪贴板保存规范快照：剥离运行时字段与嵌套共享引用", () => {
+  it("内部剪贴板保存规范快照：剥离运行态与嵌套共享引用", () => {
     const base = validImage("img", { x: 0, y: 0 }, {
       taskBinding: { taskId: "task-1", status: "pending" },
     });
@@ -302,21 +302,22 @@ describe("复制：捕获任一端在选中集内的连线", () => {
       nodes: [
         {
           ...base,
-          selected: true,
-          measured: { width: 320, height: 240 },
           data: {
             ...base.data,
-            upload: { uploading: true, previewUrl: "blob:http://x/1" },
             rotation: 90,
           },
         } as AnyNode,
       ],
       edges: [],
     });
+    select("img");
+    useCanvasRuntimeStore.getState().setMeasured("img", { width: 320, height: 240 });
+    useCanvasRuntimeStore.getState().setUpload("img", { uploading: true, version: 1, previewUrl: "blob:http://x/1" });
 
     expect(createAndCopySelection()).toBe(true);
     const clip = useSelectionStore.getState().clipboard!;
     expect(clip.nodes[0]).not.toHaveProperty("measured");
+    expect(clip.nodes[0]).not.toHaveProperty("selected");
     expect(clip.nodes[0].data).not.toHaveProperty("taskBinding");
     expect(clip.nodes[0].data).not.toHaveProperty("upload");
     expect(clip.nodes[0].data).not.toHaveProperty("rotation");
@@ -372,9 +373,11 @@ describe("上传失败节点：复制与创建副本只继承已落定内容", (
     error: { category: "network" as const, message: "网络错误", retryable: true },
   };
 
-  it("复制失败节点：内部快照与系统载荷都不含 upload", () => {
-    const failed = validImage("failed", { x: 0, y: 0 }, { upload: failedUpload });
-    useCanvasStore.setState({ nodes: [{ ...failed, selected: true }], edges: [] });
+  it("复制失败节点：内部快照与系统载荷都不含运行态 upload", () => {
+    const failed = validImage("failed", { x: 0, y: 0 });
+    useCanvasStore.setState({ nodes: [failed], edges: [] });
+    select("failed");
+    useCanvasRuntimeStore.getState().setUpload("failed", failedUpload);
     const { write } = stubSystemClipboard();
 
     expect(createAndCopySelection()).toBe(true);
@@ -384,17 +387,13 @@ describe("上传失败节点：复制与创建副本只继承已落定内容", (
     expect(systemPayloadOf(writtenItem(write)).nodes[0].data).not.toHaveProperty("upload");
   });
 
-  it("创建副本：剥离上传会话，保留已落定 src；没有 src 时得到空占位节点", () => {
-    const withSrc = validImage("withSrc", { x: 0, y: 0 }, {
-      src: "/api/files/old.png",
-      upload: failedUpload,
-    });
-    const withoutSrc = validImage("withoutSrc", { x: 200, y: 0 }, {
-      src: "",
-      upload: failedUpload,
-    });
+  it("创建副本：保留已落定 src，不继承运行态上传会话；没有 src 时得到空占位节点", () => {
+    const withSrc = validImage("withSrc", { x: 0, y: 0 }, { src: "/api/files/old.png" });
+    const withoutSrc = validImage("withoutSrc", { x: 200, y: 0 }, { src: "" });
     useCanvasStore.setState({ nodes: [withSrc, withoutSrc], edges: [] });
     select("withSrc", "withoutSrc");
+    useCanvasRuntimeStore.getState().setUpload("withSrc", failedUpload);
+    useCanvasRuntimeStore.getState().setUpload("withoutSrc", failedUpload);
 
     expect(duplicateSelection()).toBe(true);
 
@@ -408,11 +407,11 @@ describe("上传失败节点：复制与创建副本只继承已落定内容", (
 
     expect(withSrcCopy.id).not.toBe("withSrc");
     expect((withSrcCopy.data as { src: string }).src).toBe("/api/files/old.png");
-    expect(withSrcCopy.data).not.toHaveProperty("upload");
+    expect(useCanvasRuntimeStore.getState().uploadsByNodeId.has(withSrcCopy.id)).toBe(false);
 
     expect(withoutSrcCopy.id).not.toBe("withoutSrc");
     expect((withoutSrcCopy.data as { src: string }).src).toBe("");
-    expect(withoutSrcCopy.data).not.toHaveProperty("upload");
+    expect(useCanvasRuntimeStore.getState().uploadsByNodeId.has(withoutSrcCopy.id)).toBe(false);
   });
 });
 
@@ -424,7 +423,8 @@ describe("系统剪贴板：规范载荷", () => {
     { type: NODE_TYPE.AUDIO, node: validAudio("node") },
     { type: NODE_TYPE.DIRECTOR, node: validDirector("node") },
   ])("真实 $type 节点经过复制和系统粘贴后保留内容", ({ type, node }) => {
-    useCanvasStore.setState({ nodes: [{ ...node, selected: true }], edges: [] });
+    useCanvasStore.setState({ nodes: [node], edges: [] });
+    select(node.id);
     const { write } = stubSystemClipboard();
     expect(createAndCopySelection()).toBe(true);
     const payload = systemPayloadOf(writtenItem(write));
@@ -445,8 +445,8 @@ describe("系统剪贴板：规范载荷", () => {
     expect(copy.position).toEqual({ x: 500, y: 500 });
     expect(copy.data).toEqual(canonical.data);
     expect(copy.style).toEqual(canonical.style);
-    expect(copy.selected).toBe(true);
-    expect(useCanvasStore.getState().nodes[0].selected).toBe(false);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has(copy.id)).toBe(true);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has(node.id)).toBe(false);
   });
 
   it("非文本选择不写 text/plain，节点 JSON 不进入可读文本", () => {
@@ -787,7 +787,8 @@ describe("场景5：多选图片A+视频A创建副本 → 集内边还原、下�
 /** 本组用例共用基线：撤销栈归零 + 节点编辑态清空
  *  （文件内其余用例会累积撤销栈；守卫与悬空清理断言依赖干净基线） */
 function resetUndoBaseline(): void {
-  useHistoryStore.getState().clear();
+  const current = useCanvasStore.getState();
+  resetHistoryRecorderForTests({ nodes: current.nodes, edges: current.edges });
   useCanvasStore.setState({
     annotatingNodeId: null,
     croppingNodeId: null,
@@ -830,18 +831,44 @@ describe("撤销/重做恢复归属快照时的节点顺序", () => {
   });
 
   it("历史快照中成员排在组之前时，恢复经 setNodes 归一化为组先于成员", () => {
-    // 模拟旧数据写入的快照：直接 setState 绕过 store 写入边界
+    // 模拟旧数据写入的文档（成员排在组之前）作为历史基线，再删除成员形成一步历史
     const group = makeNode("g1", NODE_TYPE.GROUP, 100, 100);
     const member = { ...makeNode("m1", NODE_TYPE.TEXT, 20, 40), parentId: "g1" };
     useCanvasStore.setState({ nodes: [member, group] });
-    useHistoryStore.getState().push(takeCanvasSnapshot());
-    // 当前现场：成员已删除，仅剩组
+    const token = beginHistoryTransaction({ absorbAll: true });
     useCanvasStore.getState().setNodes([group]);
+    commitHistoryTransaction(token);
 
     expect(undoAction()).toBe(true);
     const nodes = useCanvasStore.getState().nodes;
     expect(nodes.map((n) => n.id)).toEqual(["g1", "m1"]);
     expect(nodes.find((n) => n.id === "m1")?.parentId).toBe("g1");
+  });
+});
+
+describe("absorbAll 手势与并发作用域事务隔离", () => {
+  beforeEach(() => {
+    resetUndoBaseline();
+  });
+
+  it("手势期间的 scoped 写入归入各自条目，不从手势补丁重复回滚", () => {
+    const scoped = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+    const gesture = beginHistoryTransaction({ absorbAll: true });
+    useCanvasStore.getState().updateNodeData("imgA", { label: "gesture" }, undefined, { skipHistory: true });
+    withHistoryToken(scoped, () => {
+      useCanvasStore.getState().updateNodeData("imgB", { label: "scoped" }, undefined, { skipHistory: true });
+    });
+    commitHistoryTransaction(gesture);
+    commitHistoryTransaction(scoped);
+
+    expect(useHistoryStore.getState().undoStack).toHaveLength(2);
+    expect(undoAction()).toBe(true);
+    let nodes = useCanvasStore.getState().nodes;
+    expect((nodes.find((n) => n.id === "imgA")?.data as { label: string }).label).toBe("imgA");
+    expect((nodes.find((n) => n.id === "imgB")?.data as { label: string }).label).toBe("scoped");
+    expect(undoAction()).toBe(true);
+    nodes = useCanvasStore.getState().nodes;
+    expect((nodes.find((n) => n.id === "imgB")?.data as { label: string }).label).toBe("imgB");
   });
 });
 
@@ -853,13 +880,14 @@ describe("恢复快照的悬空编辑态清理", () => {
   it("宿主随快照消失的文本编辑态被清理（文本编辑态是唯一可穿透守卫的编辑面板）", () => {
     // 时刻一：textC 尚不存在
     useCanvasStore.setState((s) => ({ nodes: s.nodes.filter((n) => n.id !== "textC") }));
-    useHistoryStore.getState().push(takeCanvasSnapshot());
+    const token = beginHistoryTransaction({ absorbAll: true });
     // 时刻二：textC 出现并进入文本编辑态（编辑面板打开不拦截画布级撤销，
     // Ctrl+Z 路由到画布撤销——撤销后宿主随快照消失，编辑态必须一并退出）
     useCanvasStore.setState((s) => ({
       nodes: [...s.nodes, makeNode("textC", NODE_TYPE.TEXT, 200, 200)],
       editingTextNodeId: "textC",
     }));
+    commitHistoryTransaction(token);
     expect(canUndoNow()).toBe(true);
 
     expect(undoAction()).toBe(true);
@@ -869,7 +897,7 @@ describe("恢复快照的悬空编辑态清理", () => {
   });
 
   it("宿主仍在的编辑态随撤销保留", () => {
-    useHistoryStore.getState().push(takeCanvasSnapshot());
+    useCanvasStore.getState().updateNodeData("imgA", { label: "changed-for-undo" }, undefined, { forceHistory: true });
     useCanvasStore.setState({ editingTextNodeId: "textC" });
 
     expect(undoAction()).toBe(true);
@@ -884,7 +912,7 @@ describe("画布级撤销/重做统一守卫（canUndoNow）", () => {
   });
 
   it("生成中不可撤销/重做", () => {
-    useHistoryStore.getState().push(takeCanvasSnapshot());
+    useCanvasStore.getState().updateNodeData("imgA", { label: "guard-baseline" }, undefined, { forceHistory: true });
     expect(canUndoNow()).toBe(true);
     useCanvasStore.setState((s) => ({
       nodes: s.nodes.map((n) =>
@@ -898,7 +926,7 @@ describe("画布级撤销/重做统一守卫（canUndoNow）", () => {
   });
 
   it("媒体编辑面板打开时不可撤销/重做；文本编辑态不拦截（Ctrl+Z 路由到画布撤销）", () => {
-    useHistoryStore.getState().push(takeCanvasSnapshot());
+    useCanvasStore.getState().updateNodeData("imgA", { label: "guard-baseline" }, undefined, { forceHistory: true });
     useCanvasStore.setState({ annotatingNodeId: "imgA" });
     expect(canUndoNow()).toBe(false);
     expect(undoAction()).toBe(false);
@@ -983,7 +1011,7 @@ describe("方向键微调入栈", () => {
 
 describe("选区布局：arrangeSelection", () => {
   beforeEach(() => {
-    useHistoryStore.getState().clear();
+    resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: useCanvasStore.getState().edges });
   });
 
   function seedLayoutSelection() {
@@ -1021,11 +1049,9 @@ describe("选区布局：arrangeSelection", () => {
     expect(memberAfter.position).toEqual(memberBefore.position);
     expect(groupAfter.style).toEqual(groupBefore.style);
     expect(after.edges).toBe(edgesBefore);
-    expect(after.nodes.filter((n) => n.selected).map((n) => n.id).sort()).toEqual([
-      "group",
-      "member",
-      "top",
-    ]);
+    expect(
+      [...useCanvasRuntimeStore.getState().selectedNodeIds].sort(),
+    ).toEqual(["group", "member", "top"]);
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
   });
 
@@ -1079,20 +1105,18 @@ describe("选区布局：arrangeSelection", () => {
 });
 
 describe("清空选区（画布空白点击与 Esc 共用）", () => {
-  it("同时清空节点与连线选中态；无选中项时不重建数组", () => {
+  it("同时清空节点与连线选中态；无选中项时不写状态", () => {
     select("imgA");
-    useCanvasStore.setState((s) => ({ edges: s.edges.map((e) => ({ ...e, selected: true })) }));
+    useCanvasRuntimeStore.getState().setSelectedEdgeIds(["e-imgA-imgB"]);
 
     clearSelection();
 
-    const cleared = useCanvasStore.getState();
-    expect(cleared.nodes.some((n) => n.selected)).toBe(false);
-    expect(cleared.edges.some((e) => e.selected)).toBe(false);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.size).toBe(0);
+    expect(useCanvasRuntimeStore.getState().selectedEdgeIds.size).toBe(0);
 
-    // 已无选中项：再次调用保持数组引用不变（否则每次点击空白都会触发下游派生重算）
-    const { nodes, edges } = cleared;
+    // 已无选中项：再次调用不改变运行态对象
+    const before = useCanvasRuntimeStore.getState();
     clearSelection();
-    expect(useCanvasStore.getState().nodes).toBe(nodes);
-    expect(useCanvasStore.getState().edges).toBe(edges);
+    expect(useCanvasRuntimeStore.getState()).toBe(before);
   });
 });

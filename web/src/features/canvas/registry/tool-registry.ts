@@ -1,0 +1,122 @@
+/**
+ * 命令 / placement 注册与解析（specs/canvas/canvas-node-tool-registry.md 规则 2.4）。
+ */
+import type { ComponentType, ReactNode } from "react";
+
+import type { CanvasCommandControlProps,CanvasCommandMenuItem } from "./command-definition";
+import type {
+  CanvasCommandContext,
+  CanvasCommandDefinition,
+  CanvasSurface,
+  CanvasToolPlacement,
+} from "./command-definition";
+import { CANVAS_CONTROL_COMMANDS, CANVAS_CONTROL_PLACEMENTS } from "./definitions/CanvasControlCommands";
+import {
+  COMMON_COMMANDS,
+  COMMON_CONTEXT_PLACEMENTS,
+  COMMON_SELECTION_PLACEMENTS,
+} from "./definitions/CommonCommands";
+import { CONTEXT_MENU_COMMANDS, CONTEXT_MENU_PLACEMENTS } from "./definitions/ContextMenuCommands";
+import { NODE_TOOLBAR_COMMANDS, NODE_TOOLBAR_PLACEMENTS } from "./definitions/NodeToolbarCommands";
+import {
+  isPlacementHidden,
+  resolveOrderedPlacements,
+} from "./tool-persistence";
+
+const COMMAND_LIST: readonly CanvasCommandDefinition[] = [
+  ...COMMON_COMMANDS,
+  ...NODE_TOOLBAR_COMMANDS,
+  ...CONTEXT_MENU_COMMANDS,
+  ...CANVAS_CONTROL_COMMANDS,
+];
+
+const PLACEMENT_LIST: readonly CanvasToolPlacement[] = [
+  ...COMMON_SELECTION_PLACEMENTS,
+  ...COMMON_CONTEXT_PLACEMENTS,
+  ...NODE_TOOLBAR_PLACEMENTS,
+  ...CONTEXT_MENU_PLACEMENTS,
+  ...CANVAS_CONTROL_PLACEMENTS,
+];
+
+const commandById = new Map<string, CanvasCommandDefinition>();
+for (const command of COMMAND_LIST) {
+  if (commandById.has(command.id)) {
+    throw new Error(`Duplicate canvas command id: ${command.id}`);
+  }
+  commandById.set(command.id, command);
+}
+
+const placementByKey = new Map<string, CanvasToolPlacement>();
+for (const placement of PLACEMENT_LIST) {
+  if (!commandById.has(placement.command)) {
+    throw new Error(`Canvas placement ${placement.surface}:${placement.command} references unknown command`);
+  }
+  const key = placement.placementId ?? `${placement.surface}:${placement.command}`;
+  if (placementByKey.has(key)) {
+    throw new Error(`Duplicate canvas placement key: ${key}`);
+  }
+  placementByKey.set(key, placement);
+}
+
+export interface ResolvedTool {
+  key: string;
+  placement: CanvasToolPlacement;
+  command: CanvasCommandDefinition;
+  label: string;
+  icon?: ReactNode;
+  extra?: ReactNode;
+  disabledReasonKey: string | null;
+  danger: boolean;
+  children?: CanvasCommandMenuItem[];
+  run?: () => void | Promise<void>;
+  render?: ComponentType<CanvasCommandControlProps>;
+}
+
+export function getCanvasCommand(id: string): CanvasCommandDefinition | undefined {
+  return commandById.get(id);
+}
+
+export function getPlacementsForSurface(surface: CanvasSurface): CanvasToolPlacement[] {
+  return PLACEMENT_LIST.filter((placement) => placement.surface === surface);
+}
+
+/**
+ * 解析某界面当前应渲染的命令（按偏好隐藏 / 排序、按上下文适用与 scope 过滤）。
+ * category 相同的相邻项为一组，渲染器在 category 变化处插入分隔符。
+ */
+export function resolveSurface(surface: CanvasSurface, ctx: CanvasCommandContext): ResolvedTool[] {
+  const all = getPlacementsForSurface(surface);
+  const ordered = resolveOrderedPlacements(all, surface);
+  const resolved: ResolvedTool[] = [];
+  for (const placement of ordered) {
+    if (placement.scope && placement.scope !== ctx.menuKind) continue;
+    if (isPlacementHidden(surface, placement)) continue;
+    const command = commandById.get(placement.command);
+    if (!command) continue;
+    if (command.applicable && !command.applicable(ctx)) continue;
+    const disabled = command.disabled?.(ctx) ?? false;
+    const label = command.label ? command.label(ctx) : ctx.t(command.labelKey ?? command.id);
+    resolved.push({
+      key: placement.placementId ?? `${surface}:${placement.command}`,
+      placement,
+      command,
+      label,
+      icon: command.icon?.(ctx),
+      extra: command.extra?.(ctx),
+      disabledReasonKey: disabled === false ? null : disabled,
+      danger: Boolean(command.danger),
+      children: command.children?.(ctx),
+      run: command.run ? () => command.run!(ctx) : undefined,
+      render: command.render,
+    });
+  }
+  return resolved;
+}
+
+/** 测试 / 自定义对话框用：命令展示名（不依赖具体上下文）。 */
+export function commandDisplayLabel(
+  command: CanvasCommandDefinition,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  return command.labelKey ? t(command.labelKey) : command.id;
+}

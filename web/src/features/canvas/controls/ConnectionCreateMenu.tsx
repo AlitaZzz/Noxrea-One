@@ -17,7 +17,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { canConnect, canConnectToInput, NODE_TYPE } from "@/lib/constants";
+import { canConnect, canConnectToInput } from "@/features/canvas/registry/node-registry";
+import { NODE_TYPE } from "@/lib/constants";
 
 export interface PendingConnectionCreate {
   /** 参与本次连线的全部节点 id 与类型（单节点连线时长度为 1；

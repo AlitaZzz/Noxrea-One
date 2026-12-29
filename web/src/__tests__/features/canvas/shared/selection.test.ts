@@ -1,69 +1,47 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-import { applySelection, updateSelection } from "@/features/canvas/shared/selection";
+import {
+  applyNodeSelection,
+  clearSelectionState,
+  setNodeSelection,
+} from "@/features/canvas/shared/selection";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 
-interface Item {
-  id: string;
-  selected?: boolean;
-}
-
-describe("updateSelection", () => {
-  it("选区未变时返回原数组（引用相等）", () => {
-    const items: Item[] = [{ id: "a", selected: true }, { id: "b", selected: false }];
-    expect(updateSelection(items, (item) => item.id === "a")).toBe(items);
-  });
-
-  it("只克隆选中态变化的条目，其余条目保持引用", () => {
-    const a: Item = { id: "a" };
-    const b: Item = { id: "b", selected: true };
-    const c: Item = { id: "c" };
-    const next = updateSelection([a, b, c], (item) => item.id === "a");
-
-    // 新选中的节点：必须是新对象，React Flow 才能看到 selected 变化
-    expect(next[0]).not.toBe(a);
-    expect(next[0]).toEqual({ id: "a", selected: true });
-    // 被取消选中的节点：同样换成新对象
-    expect(next[1]).not.toBe(b);
-    expect(next[1]).toEqual({ id: "b", selected: false });
-    // 选中态未变的节点保持原引用：React Flow 复用内部实例，不重渲染
-    expect(next[2]).toBe(c);
-  });
-
-  it("以选中态而非键是否存在判定：undefined 视为未选中", () => {
-    const items: Item[] = [{ id: "a" }, { id: "b", selected: false }];
-    expect(updateSelection(items, () => false)).toBe(items);
-  });
-
-  it("空数组同样返回原引用", () => {
-    const items: Item[] = [];
-    expect(updateSelection(items, () => true)).toBe(items);
-  });
-
-  it("全选时只克隆尚未选中的条目", () => {
-    const a: Item = { id: "a", selected: true };
-    const b: Item = { id: "b" };
-    const next = updateSelection([a, b], () => true);
-    expect(next[0]).toBe(a);
-    expect(next[1]).toEqual({ id: "b", selected: true });
-  });
+beforeEach(() => {
+  useCanvasRuntimeStore.getState().resetRuntime();
 });
 
-describe("applySelection", () => {
-  it("选区未变时不写入，返回 false", () => {
-    const items: Item[] = [{ id: "a", selected: true }];
-    const write = vi.fn();
-    expect(applySelection(items, (item) => item.id === "a", write)).toBe(false);
-    expect(write).not.toHaveBeenCalled();
+describe("selection runtime store", () => {
+  it("选区未变时不写状态", () => {
+    setNodeSelection(["a"]);
+    const before = useCanvasRuntimeStore.getState().selectedNodeIds;
+    expect(applyNodeSelection(["a", "b"], (id) => id === "a")).toBe(false);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds).toBe(before);
   });
 
-  it("选区变化时写入新数组并返回 true", () => {
-    const items: Item[] = [{ id: "a" }, { id: "b", selected: true }];
-    const write = vi.fn();
-    expect(applySelection(items, (item) => item.id === "a", write)).toBe(true);
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(write.mock.calls[0][0]).toEqual([
-      { id: "a", selected: true },
-      { id: "b", selected: false },
-    ]);
+  it("applyNodeSelection 按节点表重建选区并返回是否变化", () => {
+    setNodeSelection(["b"]);
+    expect(applyNodeSelection(["a", "b"], (id) => id === "a")).toBe(true);
+    expect([...useCanvasRuntimeStore.getState().selectedNodeIds]).toEqual(["a"]);
+  });
+
+  it("clearSelectionState 同时清空节点与连线选区", () => {
+    setNodeSelection(["a"]);
+    useCanvasRuntimeStore.getState().setSelectedEdgeIds(["e1"]);
+    clearSelectionState();
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.size).toBe(0);
+    expect(useCanvasRuntimeStore.getState().selectedEdgeIds.size).toBe(0);
+  });
+
+  it("pruneEntities 清理已删除节点与连线的运行态", () => {
+    setNodeSelection(["a", "b"]);
+    useCanvasRuntimeStore.getState().setSelectedEdgeIds(["e1", "e2"]);
+    useCanvasRuntimeStore.getState().setMeasured("a", { width: 10, height: 10 });
+    useCanvasRuntimeStore.getState().setMeasured("b", { width: 10, height: 10 });
+    useCanvasRuntimeStore.getState().pruneEntities(new Set(["a"]), new Set(["e1"]));
+    const state = useCanvasRuntimeStore.getState();
+    expect([...state.selectedNodeIds]).toEqual(["a"]);
+    expect([...state.selectedEdgeIds]).toEqual(["e1"]);
+    expect([...state.measuredByNodeId.keys()]).toEqual(["a"]);
   });
 });

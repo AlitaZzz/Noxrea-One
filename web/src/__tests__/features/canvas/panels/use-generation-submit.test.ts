@@ -45,10 +45,11 @@ import {
   discardPreGenSnapshot,
   type GenerationSubmitOutcome,
   popPreGenSnapshot,
-  registerPreGenSnapshot,
+  registerPreGenEntry,
   useGenerationSubmit,
 } from "@/features/canvas/panels/use-generation-submit";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { beginHistoryTransaction } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -364,7 +365,7 @@ describe("预生成快照注册表（Spec: canvas-undo-redo-integrity）", () =>
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
   });
 
-  it("成功终态：快照保留在撤销栈（撤销一次 = 移除生成结果），仅弃条目", async () => {
+  it("成功终态：条目保留在撤销栈（撤销一次 = 移除生成结果），仅弃条目", async () => {
     mocks.submitGenerationTask.mockResolvedValue(okResponse("task-1"));
     const { result } = renderHook(() => useGenerationSubmit());
     await act(async () => {
@@ -374,31 +375,30 @@ describe("预生成快照注册表（Spec: canvas-undo-redo-integrity）", () =>
     discardPreGenSnapshot("task-1");
     expect(useHistoryStore.getState().undoStack.length).toBe(1);
 
-    // 栈顶 = 预绑定快照：其节点不含 taskBinding（撤销即回退到生成前）
-    const stack = useHistoryStore.getState().undoStack;
-    const boundNode = stack[stack.length - 1].nodes.find((n) => n.id === "n1");
-    expect((boundNode!.data as { taskBinding?: unknown }).taskBinding).toBeUndefined();
+    const entry = useHistoryStore.getState().undoStack[0]!;
+    const change = entry.patch.nodes?.changes.find((item) => item.id === "n1");
+    expect(change).toBeDefined();
+    expect((change!.before?.data as { taskBinding?: unknown }).taskBinding).toBeUndefined();
   });
 
-  it("非栈顶（提交后另有操作入栈）时放弃弹出，栈序不受影响", () => {
+  it("非栈顶（提交后另有操作入栈）时仍可按 token 移除空占位条目，其他条目不受影响", () => {
     const depth = useHistoryStore.getState().undoStack.length;
-    useCanvasStore.getState().updateNodeData("n1", { probe: "a" }, undefined, { forceHistory: true });
-    const stack = useHistoryStore.getState().undoStack;
-    registerPreGenSnapshot("task-x", stack[stack.length - 1]);
-    // 又一次操作入栈：注册的快照不再位于栈顶
+    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+    registerPreGenEntry("task-x", token);
+    // 空占位条目已入栈；随后另有离散操作压在它上面
     useCanvasStore.getState().updateNodeData("n1", { probe: "b" }, undefined, { forceHistory: true });
+    expect(useHistoryStore.getState().undoStack.length).toBe(depth + 2);
 
     popPreGenSnapshot("task-x");
-    expect(useHistoryStore.getState().undoStack.length).toBe(depth + 2);
+    expect(useHistoryStore.getState().undoStack.length).toBe(depth + 1);
+    expect(useHistoryStore.getState().undoStack.at(-1)?.patch.nodes?.changes[0]?.id).toBe("n1");
   });
 
   it("clearPreGenSnapshots 清空注册表：pop 不再产生任何效果", () => {
-    useCanvasStore.getState().updateNodeData("n1", { probe: "a" }, undefined, { forceHistory: true });
-    const stack = useHistoryStore.getState().undoStack;
-    registerPreGenSnapshot("task-x", stack[stack.length - 1]);
-
-    clearPreGenSnapshots();
+    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+    registerPreGenEntry("task-x", token);
     const depth = useHistoryStore.getState().undoStack.length;
+    clearPreGenSnapshots();
     popPreGenSnapshot("task-x");
     expect(useHistoryStore.getState().undoStack.length).toBe(depth);
   });

@@ -30,7 +30,7 @@ import {
   unregisterEdgeGeometry,
 } from "@/features/canvas/drag/edge-geometry-registry";
 import { removeFlowEdge, setFlowEdge } from "@/features/canvas/flow/flow-registry";
-import { getCanvasDerived } from "@/features/canvas/shared/canvas-derived";
+import { useCanvasDerivedSelector } from "@/features/canvas/hooks/use-canvas-derived";
 import { computeEdgePath } from "@/features/canvas/shared/edge-geometry";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { EDGE_BASE_STYLE } from "@/lib/constants";
@@ -101,8 +101,9 @@ export default function DeletableEdge(props: EdgeProps) {
   // 选中节点关联的边高亮：逐边订阅派生出的布尔值，只有高亮态真正翻转的边才重渲染。
   // 不能用整表下发的选中集合（Context/数组）——它的引用每次选中都会变，会把一次
   // 点选放大成全部连线重渲染，边越多选中越慢。
-  const isHighlighted = useCanvasStore((s) =>
-    getCanvasDerived(s.nodes, s.edges).highlightedEdgeIds.has(id));
+  const isHighlighted = useCanvasDerivedSelector((derived) =>
+    derived.highlightedEdgeIds.has(id),
+  );
   const isConnected = isHighlighted || selected;
 
   // hover 与选中/高亮共用同一强调判定（只决定是否登记流光，见头注释三态说明）

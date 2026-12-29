@@ -11,8 +11,6 @@
  */
 "use client";
 
-import { useEffect } from "react";
-
 import { createGroupNode } from "@/features/canvas/node-defaults";
 import {
   buildNodeIndex,
@@ -23,10 +21,10 @@ import { arrangeGroup } from "@/features/canvas/shared/group-layout";
 import { groupMembers, isGroupMember, isGroupNode, pruneEmptyGroups } from "@/features/canvas/shared/group-membership";
 import type { CanvasLayoutMode } from "@/features/canvas/shared/layout-modes";
 import { measureNode } from "@/features/canvas/shared/node-size";
-import { markDirtyImmediate, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { useHistoryStore } from "@/features/canvas/stores/history-store";
+import { setNodeSelection } from "@/features/canvas/shared/selection";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
+import { markDirtyImmediate, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
-import { EventNames } from "@/lib/constants";
 
 // ============================================================
 // 归属变换纯函数（导出供单测）
@@ -53,7 +51,6 @@ export function attachNodesToGroup(
         x: abs.x - group.position.x,
         y: abs.y - group.position.y,
       },
-      selected: false,
     } as AnyNode;
   });
 }
@@ -75,141 +72,110 @@ export function detachGroupMembers(
         x: n.position.x + group.position.x,
         y: n.position.y + group.position.y,
       },
-      selected: true,
     } as AnyNode;
   });
 }
 
 // ============================================================
-// Hook：监听编组 / 解组 / 组内布局事件
+// 直接动作（替代旧 window CustomEvent 事件桥）
 // ============================================================
 
-/**
- * 编组/取消编组 hook。
- *
- * 监听 canvas:group-nodes / canvas:ungroup-nodes / canvas:node-action 事件，
- * 处理包围盒计算、成员归属与坐标变换、边清理与历史压栈。
- */
-export function useGroupOperations() {
-  const pushHistory = useHistoryStore((s) => s.push);
+/** 编组当前选中节点（≥2 个非组节点）。 */
+export function groupSelectedNodes(): void {
+  const allNodes = useCanvasStore.getState().nodes;
+  const selectedIds = useCanvasRuntimeStore.getState().selectedNodeIds;
+  const selected = allNodes.filter((n) => selectedIds.has(n.id) && !isGroupNode(n));
+  if (selected.length < 2) return;
 
-  useEffect(() => {
-    function onGroupNodes() {
-      const allNodes = useCanvasStore.getState().nodes;
-      const selected = allNodes.filter((n) => n.selected && !isGroupNode(n));
-      if (selected.length < 2) return;
+  const nodeById = buildNodeIndex(allNodes);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const n of selected) {
+    const { width: w, height: h } = measureNode(n);
+    const abs = nodeAbsolutePosition(n, nodeById);
+    minX = Math.min(minX, abs.x);
+    minY = Math.min(minY, abs.y);
+    maxX = Math.max(maxX, abs.x + w);
+    maxY = Math.max(maxY, abs.y + h);
+  }
 
-      // Calculate bounding box of selected nodes（绝对坐标：选中节点可能原属
-      // 另一组，position 是旧组的相对坐标，必须先换算）
-      const nodeById = buildNodeIndex(allNodes);
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const n of selected) {
-        const { width: w, height: h } = measureNode(n);
-        const abs = nodeAbsolutePosition(n, nodeById);
-        minX = Math.min(minX, abs.x);
-        minY = Math.min(minY, abs.y);
-        maxX = Math.max(maxX, abs.x + w);
-        maxY = Math.max(maxY, abs.y + h);
-      }
+  const groupRect = groupRectFromContent({
+    x: minX,
+    y: minY,
+    width: maxX - minX,
+    height: maxY - minY,
+  });
 
-      // 组框口径与组内布局共用；成员绝对位置不变。
-      const groupRect = groupRectFromContent({
-        x: minX,
-        y: minY,
-        width: maxX - minX,
-        height: maxY - minY,
-      });
+  const groupNode = createGroupNode(
+    { x: groupRect.x, y: groupRect.y },
+    { width: groupRect.width, height: groupRect.height },
+  );
 
-      pushHistory(takeCanvasSnapshot());
+  const store = useCanvasStore.getState();
+  const updatedNodes = attachNodesToGroup(
+    store.nodes,
+    new Set(selected.map((n) => n.id)),
+    groupNode,
+    nodeById,
+  );
 
-      const groupNode = createGroupNode(
-        { x: groupRect.x, y: groupRect.y },
-        { width: groupRect.width, height: groupRect.height }
-      );
+  store.setNodes(pruneEmptyGroups([groupNode, ...updatedNodes]), {
+    forceHistory: true,
+  });
+  setNodeSelection([groupNode.id]);
+  markDirtyImmediate();
+}
 
-      const store = useCanvasStore.getState();
-      // 成员挂入新组：parentId 结构关系 + 相对坐标（attachNodesToGroup）；
-      // 编组把选中节点从原组带走后，变空的旧组按「空组即删」清理
-      const updatedNodes = attachNodesToGroup(
-        store.nodes,
-        new Set(selected.map((n) => n.id)),
-        groupNode,
-        nodeById,
-      );
+/** 解组当前选中的组节点。 */
+export function ungroupSelectedNodes(): void {
+  const allNodes = useCanvasStore.getState().nodes;
+  const selectedIds = useCanvasRuntimeStore.getState().selectedNodeIds;
+  const selectedGroup = allNodes.filter((n) => selectedIds.has(n.id) && isGroupNode(n));
+  if (selectedGroup.length === 0) return;
+  const detachedMemberIds = selectedGroup.flatMap((group) =>
+    groupMembers(allNodes, group.id).map((member) => member.id),
+  );
 
-      store.setNodes(pruneEmptyGroups([{ ...groupNode, selected: true }, ...updatedNodes]));
-      markDirtyImmediate();
+  withHistoryBatch(() => {
+    const store = useCanvasStore.getState();
+    let newNodes = [...store.nodes];
+
+    for (const group of selectedGroup) {
+      newNodes = detachGroupMembers(newNodes, group);
+      newNodes = newNodes.filter((n) => n.id !== group.id);
     }
 
-    function onUngroupNodes() {
-      const allNodes = useCanvasStore.getState().nodes;
-      const selectedGroup = allNodes.filter((n) => n.selected && isGroupNode(n));
-      if (selectedGroup.length === 0) return;
+    const removedIds = new Set(selectedGroup.map((g) => g.id));
+    const newEdges = store.edges.filter(
+      (e) => !removedIds.has(e.source) && !removedIds.has(e.target),
+    );
 
-      pushHistory(takeCanvasSnapshot());
+    store.setNodes(newNodes);
+    store.setEdges(newEdges);
+  });
+  setNodeSelection(detachedMemberIds);
+  markDirtyImmediate();
+}
 
-      const store = useCanvasStore.getState();
-      let newNodes = [...store.nodes];
+/** 组内布局（宫格 / 水平 / 垂直 / 智能），组框按内容收缩到最小包围。 */
+export function arrangeGroupLayout(nodeId: string, mode?: CanvasLayoutMode): void {
+  const store = useCanvasStore.getState();
+  const group = store.nodes.find((n) => n.id === nodeId);
+  if (!group || !isGroupNode(group)) return;
 
-      for (const group of selectedGroup) {
-        // 成员解出到顶层（绝对坐标还原），保持选中以便继续操作
-        newNodes = detachGroupMembers(newNodes, group);
-        // Remove the group node
-        newNodes = newNodes.filter((n) => n.id !== group.id);
-      }
+  const members = groupMembers(store.nodes, group.id);
+  if (members.length === 0) return;
 
-      // Clear all edges connected to removed group nodes
-      const removedIds = new Set(selectedGroup.map((g) => g.id));
-      const newEdges = store.edges.filter(
-        (e) => !removedIds.has(e.source) && !removedIds.has(e.target)
-      );
+  const { positions, width, height } = arrangeGroup(members, store.edges, mode);
 
-      store.setNodes(newNodes);
-      store.setEdges(newEdges, { skipHistory: true });
-      markDirtyImmediate();
+  const newNodes = store.nodes.map((n) => {
+    if (n.id === group.id) {
+      return { ...n, style: { ...n.style, width, height } };
     }
+    const pos = positions.get(n.id);
+    if (pos) return { ...n, position: pos };
+    return n;
+  });
 
-    function onNodeAction(e: Event) {
-      const detail = (e as CustomEvent).detail as {
-        nodeId?: string;
-        action?: string;
-        mode?: CanvasLayoutMode;
-      };
-      if (detail.action !== "layout" || !detail.nodeId) return;
-
-      const store = useCanvasStore.getState();
-      const group = store.nodes.find((n) => n.id === detail.nodeId);
-      if (!group || !isGroupNode(group)) return;
-
-      const members = groupMembers(store.nodes, group.id);
-      if (members.length === 0) return;
-
-      // 算法在 shared/group-layout 中：hook 只负责取连线与提交（模式缺省由算法决定）
-      const { positions, width, height } = arrangeGroup(members, store.edges, detail.mode);
-
-      pushHistory(takeCanvasSnapshot());
-
-      // 成员位置是组内相对坐标；组框按内容收缩到最小包围（布局是唯一允许收缩的路径）
-      const newNodes = store.nodes.map((n) => {
-        if (n.id === group.id) {
-          return { ...n, style: { ...n.style, width, height } };
-        }
-        const pos = positions.get(n.id);
-        if (pos) return { ...n, position: pos };
-        return n;
-      });
-
-      store.setNodes(newNodes);
-      markDirtyImmediate();
-    }
-
-    window.addEventListener(EventNames.CANVAS_GROUP_NODES, onGroupNodes);
-    window.addEventListener(EventNames.CANVAS_UNGROUP_NODES, onUngroupNodes);
-    window.addEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-    return () => {
-      window.removeEventListener(EventNames.CANVAS_GROUP_NODES, onGroupNodes);
-      window.removeEventListener(EventNames.CANVAS_UNGROUP_NODES, onUngroupNodes);
-      window.removeEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-    };
-  }, [pushHistory]);
+  store.setNodes(newNodes, { forceHistory: true });
+  markDirtyImmediate();
 }

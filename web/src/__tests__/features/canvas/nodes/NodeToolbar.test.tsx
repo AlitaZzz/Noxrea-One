@@ -34,7 +34,12 @@ interface CatalogFixture {
   }>;
 }
 
-const { dispatchNodeAction, canvasState, promptState, defaultCatalogs } = vi.hoisted(() => {
+const { dispatchNodeAction, groupOpsMocks, canvasState, promptState, defaultCatalogs } = vi.hoisted(() => {
+  const groupOpsMocks = {
+    arrangeGroupLayout: vi.fn(),
+    groupSelectedNodes: vi.fn(),
+    ungroupSelectedNodes: vi.fn(),
+  };
   const defaultCatalogs: Record<"image" | "video", CatalogFixture> = {
     image: {
       groups: [{ id: "views", label: { en: "Views", zh: "Views" }, column: 1, order: 1 }],
@@ -67,6 +72,7 @@ const { dispatchNodeAction, canvasState, promptState, defaultCatalogs } = vi.hoi
   };
   return {
     dispatchNodeAction: vi.fn(),
+    groupOpsMocks,
     canvasState: {
       nodes: [{ id: "image-1", data: { src: "/image.png" } }] as NodeFixture[],
     },
@@ -99,6 +105,7 @@ vi.mock("@/features/canvas/stores/canvas-store", () => {
   };
 });
 vi.mock("@/features/canvas/shared/node-action", () => ({ dispatchNodeAction }));
+vi.mock("@/features/canvas/hooks/use-group-operations", () => groupOpsMocks);
 vi.mock("@/features/canvas/shared/prompt-presets", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/features/canvas/shared/prompt-presets")>(),
   usePromptTemplateCatalog: (surface: "image-preset-menu" | "video-preset-menu") => ({
@@ -200,7 +207,7 @@ describe("NodeToolbar group layout menu", () => {
     await act(async () => {});
     fireEvent.click(screen.getByRole("menuitem", { name: label }));
 
-    expect(dispatchNodeAction).toHaveBeenCalledWith("node-1", "layout", { mode });
+    expect(groupOpsMocks.arrangeGroupLayout).toHaveBeenCalledWith("node-1", mode);
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     unmount();
   });
@@ -213,7 +220,7 @@ describe("NodeToolbar creation menu", () => {
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "Character views Reference" }));
     await waitFor(() => expect(screen.queryByText("Views")).toBeNull());
-    expect(dispatchNodeAction).toHaveBeenCalledWith("image-1", "create-template", { templateId: "characterThreeView" });
+    expect(dispatchNodeAction).toHaveBeenCalledWith("image-1", { type: "create-template", templateId: "characterThreeView" });
     expect(warn.mock.calls.flat().join(" ")).not.toContain("Tooltip is changing");
   });
 
@@ -312,10 +319,12 @@ describe("NodeToolbar quick template buttons", () => {
 
     fireEvent.click(first);
     fireEvent.click(second);
-    expect(dispatchNodeAction).toHaveBeenNthCalledWith(1, "node-1", "create-template", {
+    expect(dispatchNodeAction).toHaveBeenNthCalledWith(1, "node-1", {
+      type: "create-template",
       templateId: "quick-1",
     });
-    expect(dispatchNodeAction).toHaveBeenNthCalledWith(2, "node-1", "create-template", {
+    expect(dispatchNodeAction).toHaveBeenNthCalledWith(2, "node-1", {
+      type: "create-template",
       templateId: "quick-2",
     });
   });
@@ -363,7 +372,8 @@ describe("NodeToolbar quick template buttons", () => {
     expect(button.textContent).toBe("");
     fireEvent.click(button);
 
-    expect(dispatchNodeAction).toHaveBeenCalledWith("node-1", "create-template", {
+    expect(dispatchNodeAction).toHaveBeenCalledWith("node-1", {
+      type: "create-template",
       templateId: "video-quick",
     });
   });
@@ -391,7 +401,8 @@ describe("NodeToolbar video creation menu", () => {
     fireEvent.click(screen.getByRole("button", { name: "Video views Video reference" }));
 
     await waitFor(() => expect(screen.queryByText("Video Views")).toBeNull());
-    expect(dispatchNodeAction).toHaveBeenCalledWith("node-1", "create-template", {
+    expect(dispatchNodeAction).toHaveBeenCalledWith("node-1", {
+      type: "create-template",
       templateId: "videoPreset",
     });
     expect(screen.queryByText("Character views")).toBeNull();

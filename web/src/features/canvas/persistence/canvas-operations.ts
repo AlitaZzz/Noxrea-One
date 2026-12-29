@@ -10,6 +10,7 @@ import {
   type CanvasJsonValue,
   type CanvasOperation,
   type CanvasPatchSetEntry,
+  type CanvasPatchUnsetEntry,
 } from "@leosa/shared/canvas-operations";
 
 import type { CanvasData } from "../types";
@@ -60,7 +61,7 @@ export function normalizeCanvasDocument(data: CanvasData): CanvasData {
 
 interface ObjectDiff {
   set: CanvasPatchSetEntry[];
-  unset: string[][];
+  unset: CanvasPatchUnsetEntry[];
 }
 
 function diffObjects(
@@ -80,12 +81,13 @@ function diffObjects(
       if (isPlainObject(beforeValue) && isPlainObject(afterValue)) {
         diffObjects(beforeValue, afterValue, path, out);
       } else if (!jsonValueEqual(beforeValue, afterValue)) {
-        out.set.push({ path, value: afterValue as CanvasJsonValue });
+        out.set.push({ path, before: beforeValue as CanvasJsonValue, value: afterValue as CanvasJsonValue });
       }
     } else if (inAfter) {
+      // 基线不存在该路径：省略 before（区别于 before: null）
       out.set.push({ path, value: after[key] as CanvasJsonValue });
     } else {
-      out.unset.push(path);
+      out.unset.push({ path, before: before[key] as CanvasJsonValue });
     }
   }
 }
@@ -113,10 +115,10 @@ function topLevelFieldValue(doc: Record<string, unknown>, field: (typeof CANVAS_
 }
 
 /**
- * 相对「已确认基线」生成最小 operations。
+ * 相对「已确认基线」生成最小 operations，并为每个条目附带基线（before / expected）。
  *
- * 生成顺序固定为「节点新增/修改 → 连线新增/替换 → 连线删除 → 节点删除 → 顶层字段」，
- * 使任意批次前缀本身满足服务端对象约束（先有节点再有连线、先删连线再删节点）。
+ * 生成顺序固定为「节点新增/修改 → 连线新增/替换 → 连线删除 → 节点删除 → 顶层字段」。
+ * 被删除节点的关联边不生成 `remove_edge`（由服务端 `remove_node` 级联删除）。
  * 无差异时返回空数组（调用方不发送请求）。
  */
 export function diffCanvasDocuments(before: CanvasData, after: CanvasData): CanvasOperation[] {
@@ -131,6 +133,11 @@ export function diffCanvasDocuments(before: CanvasData, after: CanvasData): Canv
   const afterNodeById = indexObjectsById(afterNodes);
   const beforeEdgeById = indexObjectsById(beforeEdges);
   const afterEdgeById = indexObjectsById(afterEdges);
+  const removedNodeIds = new Set<string>();
+  for (const node of beforeNodes) {
+    const id = idOf(node);
+    if (id !== null && !afterNodeById.has(id)) removedNodeIds.add(id);
+  }
 
   const nodeUpserts: CanvasOperation[] = [];
   for (const node of afterNodes) {
@@ -161,20 +168,30 @@ export function diffCanvasDocuments(before: CanvasData, after: CanvasData): Canv
     if (!previous) {
       edgeUpserts.push({ type: "create_edge", edge });
     } else if (!jsonValueEqual(previous, edge)) {
-      edgeUpserts.push({ type: "replace_edge", id, edge });
+      edgeUpserts.push({ type: "replace_edge", id, edge, expected: previous });
     }
   }
 
   const edgeRemovals: CanvasOperation[] = [];
   for (const edge of beforeEdges) {
     const id = idOf(edge);
-    if (id !== null && !afterEdgeById.has(id)) edgeRemovals.push({ type: "remove_edge", id });
+    if (id === null || !isPlainObject(edge) || afterEdgeById.has(id)) continue;
+    // 端点节点被删除时由 remove_node 级联；仅两端节点仍保留时显式 remove_edge
+    if (
+      (typeof edge.source === "string" && removedNodeIds.has(edge.source)) ||
+      (typeof edge.target === "string" && removedNodeIds.has(edge.target))
+    ) {
+      continue;
+    }
+    edgeRemovals.push({ type: "remove_edge", id, expected: edge });
   }
 
   const nodeRemovals: CanvasOperation[] = [];
   for (const node of beforeNodes) {
     const id = idOf(node);
-    if (id !== null && !afterNodeById.has(id)) nodeRemovals.push({ type: "remove_node", id });
+    if (id !== null && isPlainObject(node) && !afterNodeById.has(id)) {
+      nodeRemovals.push({ type: "remove_node", id, expected: node });
+    }
   }
 
   const fieldOps: CanvasOperation[] = [];
@@ -182,7 +199,13 @@ export function diffCanvasDocuments(before: CanvasData, after: CanvasData): Canv
     const beforeValue = topLevelFieldValue(beforeDoc, field);
     const afterValue = topLevelFieldValue(afterDoc, field);
     if (!jsonValueEqual(beforeValue, afterValue)) {
-      fieldOps.push({ type: "set_field", field, value: afterValue as CanvasJsonValue });
+      const beforePresent = field === "agentModel" || hasOwn(beforeDoc, field);
+      fieldOps.push({
+        type: "set_field",
+        field,
+        value: afterValue as CanvasJsonValue,
+        ...(beforePresent ? { before: beforeValue as CanvasJsonValue } : {}),
+      });
     }
   }
 

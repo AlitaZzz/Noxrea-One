@@ -13,32 +13,38 @@ import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
 /** 构造仅含连接判定所需字段的最小节点 */
+type TestNode = AnyNode & { selected: boolean };
+
 function makeNode(
   id: string,
   type: string = NODE_TYPE.TEXT,
   selected = false,
   data: Record<string, unknown> = {}
-): AnyNode {
-  return { id, type, selected, position: { x: 0, y: 0 }, data } as unknown as AnyNode;
+): TestNode {
+  return { id, type, selected, position: { x: 0, y: 0 }, data } as unknown as TestNode;
+}
+
+function selectedIdsOf(nodes: readonly TestNode[]): ReadonlySet<string> {
+  return new Set(nodes.filter((node) => node.selected).map((node) => node.id));
 }
 
 function makeState(
-  nodes: AnyNode[],
+  nodes: TestNode[],
   edges: { source: string; target: string }[] = []
 ): ConnectionRuleState {
-  return { nodes, edges };
+  return { nodes, edges, selectedNodeIds: selectedIdsOf(nodes) };
 }
 
 describe("buildConnectionPairs", () => {
   it("单个合法对：返回 src → tgt", () => {
     const nodes = [makeNode("a"), makeNode("c")];
-    expect(buildConnectionPairs("a", "c", nodes)).toEqual([{ source: "a", target: "c" }]);
+    expect(buildConnectionPairs("a", "c", nodes, selectedIdsOf(nodes))).toEqual([{ source: "a", target: "c" }]);
   });
 
   it("类型不可连或自连：无候选对", () => {
     const nodes = [makeNode("a", NODE_TYPE.AUDIO), makeNode("img", NODE_TYPE.IMAGE), makeNode("b")];
-    expect(buildConnectionPairs("a", "img", nodes)).toEqual([]); // audio 不输出到 image
-    expect(buildConnectionPairs("a", "a", nodes)).toEqual([]);
+    expect(buildConnectionPairs("a", "img", nodes, selectedIdsOf(nodes))).toEqual([]); // audio 不输出到 image
+    expect(buildConnectionPairs("a", "a", nodes, selectedIdsOf(nodes))).toEqual([]);
   });
 
   it("多选扇出全部类型可连：返回全部选中节点 → 对端（组节点不参与扇出）", () => {
@@ -48,7 +54,7 @@ describe("buildConnectionPairs", () => {
       makeNode("group", NODE_TYPE.GROUP, true), // 组节点不参与扇出
       makeNode("c", NODE_TYPE.IMAGE),
     ];
-    expect(buildConnectionPairs("a", "c", nodes)).toEqual([
+    expect(buildConnectionPairs("a", "c", nodes, selectedIdsOf(nodes))).toEqual([
       { source: "a", target: "c" },
       { source: "b", target: "c" },
     ]);
@@ -60,7 +66,7 @@ describe("buildConnectionPairs", () => {
       makeNode("audio", NODE_TYPE.AUDIO, true), // audio 不输出到 image
       makeNode("img", NODE_TYPE.IMAGE),
     ];
-    expect(buildConnectionPairs("a", "img", nodes)).toEqual([]);
+    expect(buildConnectionPairs("a", "img", nodes, selectedIdsOf(nodes))).toEqual([]);
   });
 
   it("多选扇出：tgt 在多选集合中 → 对端 → 全部选中节点", () => {
@@ -69,7 +75,7 @@ describe("buildConnectionPairs", () => {
       makeNode("a", NODE_TYPE.IMAGE, true),
       makeNode("b", NODE_TYPE.VIDEO, true),
     ];
-    expect(buildConnectionPairs("x", "a", nodes)).toEqual([
+    expect(buildConnectionPairs("x", "a", nodes, selectedIdsOf(nodes))).toEqual([
       { source: "x", target: "a" },
       { source: "x", target: "b" },
     ]);
@@ -81,18 +87,18 @@ describe("buildConnectionPairs", () => {
       makeNode("a", NODE_TYPE.IMAGE, true), // audio 不输出到 image
       makeNode("b", NODE_TYPE.VIDEO, true),
     ];
-    expect(buildConnectionPairs("x", "a", nodes)).toEqual([]);
+    expect(buildConnectionPairs("x", "a", nodes, selectedIdsOf(nodes))).toEqual([]);
   });
 
   it("两端都在多选集合中：退化为单对（拖回选区的取消语义由调用方处理）", () => {
     const nodes = [makeNode("a", NODE_TYPE.TEXT, true), makeNode("b", NODE_TYPE.TEXT, true)];
-    expect(buildConnectionPairs("a", "b", nodes)).toEqual([{ source: "a", target: "b" }]);
+    expect(buildConnectionPairs("a", "b", nodes, selectedIdsOf(nodes))).toEqual([{ source: "a", target: "b" }]);
   });
 
   it("时间线节点不参与连线：输入与输出两侧都无候选对", () => {
     const nodes = [makeNode("text"), makeNode("timeline", NODE_TYPE.TIMELINE)];
-    expect(buildConnectionPairs("text", "timeline", nodes)).toEqual([]);
-    expect(buildConnectionPairs("timeline", "text", nodes)).toEqual([]);
+    expect(buildConnectionPairs("text", "timeline", nodes, selectedIdsOf(nodes))).toEqual([]);
+    expect(buildConnectionPairs("timeline", "text", nodes, selectedIdsOf(nodes))).toEqual([]);
   });
 });
 
@@ -247,9 +253,9 @@ describe("connectionWouldCreate", () => {
       makeNode("b", NODE_TYPE.TEXT, true),
       makeNode("up-img", NODE_TYPE.IMAGE, false, { source: "upload" }),
     ]);
-    expect(buildConnectionPairs("a", "up-img", state.nodes)).toEqual([]);
+    expect(buildConnectionPairs("a", "up-img", state.nodes, selectedIdsOf(state.nodes as TestNode[]))).toEqual([]);
     expect(buildFanoutPairs(
-      state.nodes.filter((n) => n.selected),
+      state.nodes.filter((n) => state.selectedNodeIds.has(n.id)),
       state.nodes.find((n) => n.id === "up-img")!
     )).toEqual([]);
   });
@@ -260,8 +266,8 @@ describe("connectionWouldCreate", () => {
       makeNode("a", NODE_TYPE.IMAGE, true),
       makeNode("up-img", NODE_TYPE.IMAGE, true, { source: "upload" }),
     ]);
-    expect(buildConnectionPairs("txt", "a", state.nodes)).toEqual([]);
-    expect(buildFanInPairs(src, state.nodes.filter((n) => n.selected))).toEqual([]);
+    expect(buildConnectionPairs("txt", "a", state.nodes, selectedIdsOf(state.nodes as TestNode[]))).toEqual([]);
+    expect(buildFanInPairs(src, state.nodes.filter((n) => state.selectedNodeIds.has(n.id)))).toEqual([]);
   });
 });
 

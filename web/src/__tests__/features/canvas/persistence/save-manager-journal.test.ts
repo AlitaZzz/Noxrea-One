@@ -147,28 +147,26 @@ describe("会话开始重放", () => {
 
     const body = lastBody() as {
       mutationId: string;
-      baseRevision: number;
       operations: unknown[];
     };
-    expect(body.baseRevision).toBe(7);
     expect(body.mutationId.length).toBeGreaterThanOrEqual(8);
     expect(body.operations).toEqual([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "local" }] },
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "local" }] },
     ]);
     expect(saveManager.getSavePhase()).toBe("saved");
     expect(journal.journalRecords.size).toBe(0);
   });
 
-  it("存在有效 pending：以原 mutationId / baseRevision / operations 重放，成功后推进基线", async () => {
+  it("存在有效 pending：以原 mutationId / operations 重放，成功后推进基线", async () => {
     const snapshot = localDocWithLabel("pending");
     seedRecord({
       userId: "user-1",
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -181,16 +179,43 @@ describe("会话开始重放", () => {
     await flush();
 
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
-    const body = lastBody() as { mutationId: string; baseRevision: number; operations: unknown[] };
+    const body = lastBody() as { mutationId: string; operations: unknown[] };
     expect(body.mutationId).toBe("m-12345678");
-    expect(body.baseRevision).toBe(7);
     expect(body.operations).toEqual([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] },
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] },
     ]);
     expect(saveManager.getSavePhase()).toBe("saved");
     expect(mocks.revision).toBe(8);
     expect(journal.journalRecords.size).toBe(0);
     expect(useCanvasStore.getState().nodes[0]).toMatchObject({ data: { label: "pending" } });
+  });
+
+  it("缺少 version 的旧 pending 视为无效：不重放旧批次，按本地文档重新 diff", async () => {
+    const snapshot = localDocWithLabel("pending");
+    seedRecord({
+      userId: "user-1",
+      projectId: "p1",
+      document: snapshot,
+      pending: {
+        // 旧协议待同步批次（缺 version）
+        mutationId: "m-12345678",
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
+        snapshot,
+        createdAt: Date.now(),
+      } as never,
+      updatedAt: Date.now(),
+    });
+
+    await adoptWithServerDoc([textNode("n1", "server")]);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await flush();
+    expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
+    const body = lastBody() as { mutationId: string; operations: unknown[] };
+    expect(body.mutationId).not.toBe("m-12345678");
+    expect(body.operations).toEqual([
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] },
+    ]);
   });
 
   it("重放确认后本地文档仍有更新：以新批次继续提交剩余差异", async () => {
@@ -201,9 +226,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: ahead,
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -217,9 +242,8 @@ describe("会话开始重放", () => {
     await vi.advanceTimersByTimeAsync(100);
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
-    const body = lastBody() as { mutationId: string; baseRevision: number; operations: unknown[] };
+    const body = lastBody() as { mutationId: string; operations: unknown[] };
     expect(body.mutationId).not.toBe("m-12345678");
-    expect(body.baseRevision).toBe(8);
     expect(body.operations).toEqual([
       { type: "create_node", node: { id: "n2", type: "text-node", position: { x: 0, y: 0 }, data: { label: "n2" } } },
     ]);
@@ -267,9 +291,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -298,19 +322,19 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-old-0001",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
       updatedAt: Date.now(),
     });
     mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
-      errorResponse(409, "canvas.project_revision_conflict", { revision: 9 }),
+      errorResponse(409, "canvas.field_conflict", { revision: 9 }),
     );
     mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
-      errorResponse(409, "canvas.project_revision_conflict", { revision: 9 }),
+      errorResponse(409, "canvas.field_conflict", { revision: 9 }),
     );
 
     await adoptWithServerDoc([textNode("n1", "server")]);
@@ -330,16 +354,16 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-old-0001",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
       updatedAt: Date.now(),
     });
     mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
-      errorResponse(409, "canvas.project_revision_conflict", { revision: 9 }),
+      errorResponse(409, "canvas.field_conflict", { revision: 9 }),
     );
 
     await adoptWithServerDoc([textNode("n1", "server")]);
@@ -356,11 +380,10 @@ describe("会话开始重放", () => {
     await saveManager.resolveSaveRecovery("restore");
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
-    const body = lastBody() as { mutationId: string; baseRevision: number; operations: unknown[] };
+    const body = lastBody() as { mutationId: string; operations: unknown[] };
     expect(body.mutationId).not.toBe("m-old-0001");
-    expect(body.baseRevision).toBe(7);
     expect(body.operations).toEqual([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] },
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] },
     ]);
     expect(useSaveRecoveryStore.getState().open).toBe(false);
     expect(saveManager.getSavePhase()).toBe("saved");
@@ -374,9 +397,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-old-0001",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -406,9 +429,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-old-0001",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now() - 8 * 24 * 60 * 60 * 1000,
       },
@@ -430,9 +453,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -460,9 +483,9 @@ describe("会话开始重放", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -532,14 +555,14 @@ describe("本地记录边界与降级", () => {
     expect(journal.writeCanvasSaveRecord).toHaveBeenCalledTimes(1);
   });
 
-  it("pending 形状非法（mutationId / baseRevision / operations / snapshot）：按无 pending 处理，保留本地文档并重 diff 保存", async () => {
+  it("pending 形状非法（mutationId / operations / snapshot）：按无 pending 处理，保留本地文档并重 diff 保存", async () => {
     seedRecord({
       userId: "user-1",
       projectId: "p1",
       document: localDocWithLabel("local"),
       pending: {
+        version: 2,
         mutationId: "short",
-        baseRevision: 0,
         operations: [],
         snapshot: doc([textNode("dup"), textNode("dup")]),
         createdAt: Date.now(),
@@ -555,12 +578,11 @@ describe("本地记录边界与降级", () => {
     await vi.advanceTimersByTimeAsync(100);
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
-    const body = lastBody() as { mutationId: string; baseRevision: number; operations: unknown[] };
+    const body = lastBody() as { mutationId: string; operations: unknown[] };
     expect(body.mutationId).not.toBe("short");
     expect(body.mutationId.length).toBeGreaterThanOrEqual(8);
-    expect(body.baseRevision).toBe(7);
     expect(body.operations).toEqual([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "local" }] },
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "local" }] },
     ]);
     expect(saveManager.getSavePhase()).toBe("saved");
     expect(journal.journalRecords.size).toBe(0);
@@ -626,9 +648,9 @@ describe("本地记录边界与降级", () => {
       projectId: "p1",
       document: snapshot,
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -658,9 +680,9 @@ describe("本地记录边界与降级", () => {
       projectId: "p1",
       document: localDocWithLabel("server"),
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -684,9 +706,9 @@ describe("本地记录边界与降级", () => {
       projectId: "p1",
       document: localDocWithLabel("local-extra"),
       pending: {
+        version: 2,
         mutationId: "m-12345678",
-        baseRevision: 7,
-        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "pending" }] }],
+        operations: [{ type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "server", value: "pending" }] }],
         snapshot,
         createdAt: Date.now(),
       },
@@ -723,7 +745,7 @@ describe("本地记录边界与降级", () => {
     useCanvasStore.setState({ nodes: [textNode("n1", "second")] });
     saveManager.markDirtyImmediate();
 
-    pending.resolve(errorResponse(409, "canvas.project_revision_conflict", { revision: 8 }));
+    pending.resolve(errorResponse(409, "canvas.field_conflict", { revision: 8 }));
     await flush();
 
     const record = journal.journalRecords.get("user-1:p1");

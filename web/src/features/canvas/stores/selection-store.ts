@@ -17,8 +17,8 @@ export const useSelectionStore = create<SelectionState>((set) => ({
   copySelected: (selectedNodes, innerEdges = []) => {
     set({
       clipboard: {
-        nodes: selectedNodes.map((n) => ({ ...n, selected: false })),
-        edges: innerEdges.map((e) => ({ ...e, selected: false })),
+        nodes: selectedNodes,
+        edges: innerEdges,
       },
     });
   },

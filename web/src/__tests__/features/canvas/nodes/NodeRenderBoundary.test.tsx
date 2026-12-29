@@ -2,7 +2,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CANVAS_NODE_TYPES } from "@/features/canvas/nodes/canvas-node-types";
+import { CANVAS_NODE_TYPES } from "@/features/canvas/nodes/CanvasNodeTypes";
 import { memoCanvasNode } from "@/features/canvas/shared/memo-canvas-node";
 import { NODE_TYPE } from "@/lib/constants";
 

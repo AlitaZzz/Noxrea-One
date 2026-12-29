@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
 import AppShell from "@/components/layout/AppShell";
 import CanvasLoader from "@/components/layout/CanvasLoader";
 import StudioAccountMenu from "@/components/layout/StudioAccountMenu";
-import { ArrowLeftOutlined, DeleteOutlined, KeyboardOutlined, PlusOutlined } from "@/components/ui/AppIcon";
+import { ArrowLeftOutlined, DeleteOutlined, KeyboardOutlined, PlusOutlined, Settings05Icon } from "@/components/ui/AppIcon";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import DestructiveConfirmModal from "@/components/ui/DestructiveConfirmModal";
 import {
@@ -39,6 +39,7 @@ import {
   CanvasRoot,
   type CanvasSlots,
   flushCanvasSave,
+  openToolbarCustomizer,
   preloadCanvasPromptTemplates,
   useCanvasSession,
   useDirectorBridge,
@@ -217,11 +218,18 @@ export default function CanvasPage({
   );
 
   const accountMenuExtraItems = useMemo<UserMenuItem[]>(
-    () => [{
-      key: "shortcuts",
-      icon: <KeyboardOutlined className="size-4 text-popover-foreground" />,
-      label: t("shortcuts.title"),
-    }],
+    () => [
+      {
+        key: "customize-toolbar",
+        icon: <Settings05Icon className="size-4 text-popover-foreground" />,
+        label: t("canvas.toolbar.customize"),
+      },
+      {
+        key: "shortcuts",
+        icon: <KeyboardOutlined className="size-4 text-popover-foreground" />,
+        label: t("shortcuts.title"),
+      },
+    ],
     [t],
   );
 
@@ -231,7 +239,10 @@ export default function CanvasPage({
         accountMenu={UserMenuPopover}
         accountSettings={SettingsModal}
         extraItems={accountMenuExtraItems}
-        onExtraItemClick={(key) => { if (key === "shortcuts") api.openShortcuts(); }}
+        onExtraItemClick={(key) => {
+          if (key === "customize-toolbar") openToolbarCustomizer();
+          else if (key === "shortcuts") api.openShortcuts();
+        }}
       />
     ),
     [accountMenuExtraItems],

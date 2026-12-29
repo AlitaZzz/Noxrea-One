@@ -1,228 +1,99 @@
 /**
- * 节点与连线的工厂方法。
- * 集中定义各类节点的默认数据、默认尺寸与 ID 生成规则，
- * 并提供节点再制（duplicate）与连线创建函数。
+ * 节点与连线工厂入口（specs/canvas/canvas-node-tool-registry.md 规则 1.4）。
+ * 各类型节点创建统一委托给 `node-registry` 的 `createNode`；类型专属默认值只存在于
+ * `registry/builtin-nodes.tsx`，本文件不再维护第二份尺寸 / data / id 前缀映射。
  */
+import type { NodeCreateContext } from "@/features/canvas/registry/node-definition";
+import { createNodeOfType, getNodeDefinition, getNodeIdPrefix } from "@/features/canvas/registry/node-registry";
 import { resolveModelDefaultField } from "@/features/canvas/shared/model-defaults";
 import { createNodeId } from "@/features/canvas/shared/node-id-registry";
-import { ratioToNodeSize } from "@/features/canvas/shared/ratio-size";
-import { createEmptyTimelineData } from "@/features/canvas/timeline/model";
-import {
-  type AnyNode,
-  type AudioNode,
-  type AudioNodeData,
-  type DirectorNode,
-  type GroupNode,
-  type GroupNodeData,
-  type ImageGenSettings,
-  type ImageNode,
-  type ImageNodeData,
-  type TextGenSettings,
-  type TextNode,
-  type TextNodeData,
-  type TimelineNode,
-  type VideoGenSettings,
-  type VideoNode,
-  type VideoNodeData,
+import { ratioToNodeSize } from "@/features/canvas/shared/ratio-size-pure";
+import type {
+  AnyNode,
+  AudioNode,
+  DirectorNode,
+  GroupNode,
+  ImageNode,
+  TextNode,
+  TimelineNode,
+  VideoNode,
 } from "@/features/canvas/types";
-import {
-  AUDIO_NODE_HEIGHT,
-  AUDIO_NODE_WIDTH,
-  DEFAULT_NODE_CONTENT_HEIGHT,
-  DEFAULT_NODE_HEIGHT,
-  DEFAULT_NODE_WIDTH,
-  DIRECTOR_NODE_DEFAULT_HEIGHT,
-  DIRECTOR_NODE_DEFAULT_WIDTH,
-  TEXT_NODE_DEFAULT_HEIGHT,
-  TEXT_NODE_DEFAULT_WIDTH,
-  TEXT_NODE_MIN_HEIGHT,
-  TEXT_NODE_MIN_WIDTH,
-  TIMELINE_NODE_HEIGHT,
-  TIMELINE_NODE_WIDTH,
-} from "@/lib/constants";
 import { NODE_TYPE } from "@/lib/constants";
 
-// id 形如 "t-3xK9qP2mAbZc1"：单字母类型前缀便于一眼识别归属，
-// 随机段不泄露创建时间；会话内去重守卫兜底极小概率的随机碰撞。
 const uid = createNodeId;
 
-/**
- * 空媒体节点占位框尺寸：跟随当前默认选项的默认比例（平台模型目录 schema 为唯一
- * 默认值来源，经 resolveModelDefaultField 解析）；"adaptive" / "auto" 或目录未就绪
- * 返回 null，由调用方回退到结构默认尺寸。有内容节点不适用（尺寸由真实分辨率决定）。
- */
-function placeholderStyleFor(kind: "image" | "video"): { width: number; height: number } | null {
+/** 通用创建入口：按节点定义创建，并为空媒体节点补上模型默认比例占位尺寸（定义本身不读全局 store）。 */
+export function createDefaultNode(type: string, ctx: NodeCreateContext): AnyNode {
+  const definition = getNodeDefinition(type);
+  if (!definition) throw new Error(`Unknown canvas node type: ${type}`);
+  const needsPlaceholder =
+    (type === NODE_TYPE.IMAGE || type === NODE_TYPE.VIDEO) &&
+    !ctx.src &&
+    ctx.placeholderSize === undefined;
+  return createNodeOfType(type, {
+    ...ctx,
+    ...(needsPlaceholder
+      ? { placeholderSize: placeholderSizeFor(type === NODE_TYPE.VIDEO ? "video" : "image") }
+      : {}),
+  });
+}
+
+export function createTextNode(position: { x: number; y: number }): TextNode {
+  return createNodeOfType(NODE_TYPE.TEXT, { position }) as TextNode;
+}
+
+function placeholderSizeFor(kind: "image" | "video"): { width: number; height: number } | null {
   const ratio = resolveModelDefaultField(kind, "ratio");
   return typeof ratio === "string" ? ratioToNodeSize(ratio) : null;
 }
 
-export function createTextNode(position: { x: number; y: number }): TextNode {
-  return {
-    id: uid("t"),
-    type: NODE_TYPE.TEXT,
-    position,
-    data: {
-      label: "",
-      content: "",
-      plainText: "",
-      createdAt: Date.now(),
-      genSettings: { kind: "text", prompt: "", modelKey: "", refOrder: [] } satisfies TextGenSettings,
-    } as TextNodeData,
-    style: {
-      width: TEXT_NODE_DEFAULT_WIDTH,
-      height: TEXT_NODE_DEFAULT_HEIGHT,
-      minWidth: TEXT_NODE_MIN_WIDTH,
-      minHeight: TEXT_NODE_MIN_HEIGHT,
-    },
-  };
+export function createImageNode(position: { x: number; y: number }, src?: string): ImageNode {
+  return createDefaultNode(NODE_TYPE.IMAGE, { position, src }) as ImageNode;
 }
 
-export function createImageNode(
-  position: { x: number; y: number },
-  src?: string
-): ImageNode {
-  return {
-    id: uid("i"),
-    type: NODE_TYPE.IMAGE,
-    position,
-    data: {
-      label: "",
-      src: src || "",
-      lockAspectRatio: true,
-      naturalWidth: DEFAULT_NODE_WIDTH,
-      naturalHeight: DEFAULT_NODE_CONTENT_HEIGHT,
-      createdAt: Date.now(),
-      // 参数字段不预置空值：未设置的参数不持久化，由生成面板回退到当前选项的目录默认值
-      genSettings: { kind: "image", prompt: "", modelKey: "", refOrder: [] } satisfies ImageGenSettings,
-    } as ImageNodeData,
-    style: (src ? null : placeholderStyleFor("image")) ?? { width: DEFAULT_NODE_WIDTH, height: DEFAULT_NODE_HEIGHT },
-  };
+export function createVideoNode(position: { x: number; y: number }, src?: string): VideoNode {
+  return createDefaultNode(NODE_TYPE.VIDEO, { position, src }) as VideoNode;
 }
 
-export function createVideoNode(
-  position: { x: number; y: number },
-  src?: string
-): VideoNode {
-  return {
-    id: uid("v"),
-    type: NODE_TYPE.VIDEO,
-    position,
-    data: {
-      label: "",
-      src: src || "",
-      naturalWidth: 320,
-      naturalHeight: 180,
-      createdAt: Date.now(),
-      genSettings: { kind: "video", prompt: "", modelKey: "", refOrder: [], refAudioOrder: [], refVideoOrder: [] } satisfies VideoGenSettings,
-    } as VideoNodeData,
-    style: (src ? null : placeholderStyleFor("video")) ?? { width: DEFAULT_NODE_WIDTH, height: DEFAULT_NODE_HEIGHT },
-  };
-}
-
-export function createAudioNode(
-  position: { x: number; y: number },
-  src?: string
-): AudioNode {
-  return {
-    id: uid("a"),
-    type: NODE_TYPE.AUDIO,
-    position,
-    data: {
-      label: "",
-      src: src || "",
-      createdAt: Date.now(),
-    } as AudioNodeData,
-    style: { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT },
-  };
+export function createAudioNode(position: { x: number; y: number }, src?: string): AudioNode {
+  return createNodeOfType(NODE_TYPE.AUDIO, { position, src }) as AudioNode;
 }
 
 export function directorNode(position: { x: number; y: number }): DirectorNode {
-  return {
-    id: uid("d"),
-    type: NODE_TYPE.DIRECTOR,
-    position,
-    data: { label: "", createdAt: Date.now() },
-    style: { width: DIRECTOR_NODE_DEFAULT_WIDTH, height: DIRECTOR_NODE_DEFAULT_HEIGHT },
-  };
+  return createNodeOfType(NODE_TYPE.DIRECTOR, { position }) as DirectorNode;
 }
 
 export function createTimelineNode(position: { x: number; y: number }): TimelineNode {
-  return {
-    id: uid("l"),
-    type: NODE_TYPE.TIMELINE,
-    position,
-    data: createEmptyTimelineData(),
-    style: { width: TIMELINE_NODE_WIDTH, height: TIMELINE_NODE_HEIGHT },
-  };
+  return createNodeOfType(NODE_TYPE.TIMELINE, { position }) as TimelineNode;
 }
 
 export function createGroupNode(
   position: { x: number; y: number },
   size: { width: number; height: number },
-  label?: string
+  label?: string,
 ): GroupNode {
-  return {
-    id: uid("g"),
-    type: NODE_TYPE.GROUP,
-    position,
-    data: { label: label || "" } as GroupNodeData,
-    style: { width: size.width, height: size.height },
-  };
+  return createNodeOfType(NODE_TYPE.GROUP, { position, size, label }) as GroupNode;
 }
 
-// 复制节点时复用新建节点的 id 前缀约定，保持副本与原节点同一类型字母
-const NODE_ID_PREFIX: Record<string, string> = {
-  [NODE_TYPE.IMAGE]: "i",
-  [NODE_TYPE.VIDEO]: "v",
-  [NODE_TYPE.AUDIO]: "a",
-  [NODE_TYPE.TEXT]: "t",
-  [NODE_TYPE.GROUP]: "g",
-  [NODE_TYPE.DIRECTOR]: "d",
-  [NODE_TYPE.TIMELINE]: "l",
-};
-
 /**
- * 克隆节点供创建副本使用：深拷贝内容，剥离不属于副本的瞬时/结构状态。
- * 系统剪贴板走独立的规范快照（canvas-clipboard-format），字段口径不同，不共用。
- *
- * - taskBinding：生成任务归属原节点，副本没有对应任务，保留会让副本永远
- *   停在「生成中」遮罩，并连带全局禁用撤销 / 重做。
- * - upload：上传进度、失败原因与 previewUrl（blob: URL）都属于原节点的
- *   本地上传会话；重试上下文按原节点 id 保存，副本无法重试。保留失败原因
- *   只会让副本显示一个不可用的失败/重试 UI，因此整字段剥离。有 src 的副本
- *   保留已落定内容；没有 src 的失败节点副本成为空占位节点。
- * - parentId：结构归属与几何绑定（相对坐标随归属失效），统一剥离；需要
- *   归属的调用方（如整组粘贴）显式重映射到副本组，避免副本「串」到画布上
- *   的原组（拖原组带着副本跑、原组成员计数虚增）。
- *
- * 已完成的静态内容（src / content / genSettings 等）保持不变。
+ * 克隆节点供创建副本使用：深拷贝内容，剥离不属于副本的瞬时 / 结构状态。
  */
-function cloneNodeForTransfer(
-  node: AnyNode
-): AnyNode & { data: Record<string, unknown> } {
+function cloneNodeForTransfer(node: AnyNode): AnyNode & { data: Record<string, unknown> } {
   const cloned = JSON.parse(JSON.stringify(node)) as AnyNode & { data: Record<string, unknown> };
   delete cloned.parentId;
-  delete cloned.selected;
   if (cloned.data) {
     delete cloned.data.taskBinding;
-    // 上传会话（进度、失败原因、blob 预览）不能迁移：重试上下文按原节点 id
-    // 保存，副本无法重试；保留失败原因只会得到一个不可用的重试入口
-    delete cloned.data.upload;
   }
   return cloned;
 }
 
-export function duplicateNode(
-  node: AnyNode,
-  offset: { x: number; y: number }
-): AnyNode {
-  const prefix = NODE_ID_PREFIX[node.type] ?? node.type ?? "copy";
+export function duplicateNode(node: AnyNode, offset: { x: number; y: number }): AnyNode {
+  const prefix = getNodeIdPrefix(node.type);
   const cloned = cloneNodeForTransfer(node);
   return {
     ...cloned,
     id: uid(prefix),
     position: { x: node.position.x + offset.x, y: node.position.y + offset.y },
-    selected: false,
   };
 }
 
@@ -230,7 +101,7 @@ export function duplicateNode(
 export function createEdge(
   source: string,
   target: string,
-  options?: { id?: string; type?: string }
+  options?: { id?: string; type?: string },
 ) {
   const edgeId = options?.id || uid("e");
   return {

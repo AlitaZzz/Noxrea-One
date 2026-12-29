@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { GenerationPanelTarget } from "@/features/canvas/panels/GenerationPanelHost";
 import { selectMediaEditorNodeId } from "@/features/canvas/shared/canvas-edit-actions";
 import { genKindOfNode } from "@/features/canvas/shared/gen-settings-node";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { isNodeInUiState } from "@/features/canvas/stores/canvas-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type {
@@ -60,18 +61,20 @@ function isCropHost(node: AnyNode): node is ImageNode | VideoNode {
  */
 function usePanelHost<T extends AnyNode>(
   nodes: readonly AnyNode[],
+  selectedNodeIds: ReadonlySet<string>,
   nodeId: string | null,
   isHost: (node: AnyNode) => node is T,
 ): T | null {
   return useMemo(() => {
     if (!nodeId) return null;
     const node = nodes.find((candidate) => candidate.id === nodeId);
-    return node && node.selected && isHost(node) ? node : null;
-  }, [nodes, nodeId, isHost]);
+    return node && selectedNodeIds.has(node.id) && isHost(node) ? node : null;
+  }, [nodes, selectedNodeIds, nodeId, isHost]);
 }
 
 export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions) {
   const nodes = useCanvasStore((s) => s.nodes);
+  const selectedNodeIds = useCanvasRuntimeStore((s) => s.selectedNodeIds);
   const annotatingNodeId = useCanvasStore((s) => s.annotatingNodeId);
   const croppingNodeId = useCanvasStore((s) => s.croppingNodeId);
   const editingTextNodeId = useCanvasStore((s) => s.editingTextNodeId);
@@ -96,12 +99,12 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
 
   // 媒体编辑面板的宿主节点：任何一项宿主条件失效（删除 / 取消选中 / 换类型 /
   // 清空 src）都让面板随宿主卸载，避免旧源状态残留
-  const frameStripNode = usePanelHost(nodes, frameCaptureNodeId, isVideoWithSrc);
-  const clipStripNode = usePanelHost(nodes, clipCaptureNodeId, isVideoWithSrc);
-  const lightingNode = usePanelHost(nodes, lightingNodeId, isImageWithSrc);
-  const angleEditorNode = usePanelHost(nodes, angleEditorNodeId, isImageWithSrc);
-  const panoramaNode = usePanelHost(nodes, panoramaNodeId, isImageWithSrc);
-  const audioClipNode = usePanelHost(nodes, audioClipNodeId, isAudioWithSrc);
+  const frameStripNode = usePanelHost(nodes, selectedNodeIds, frameCaptureNodeId, isVideoWithSrc);
+  const clipStripNode = usePanelHost(nodes, selectedNodeIds, clipCaptureNodeId, isVideoWithSrc);
+  const lightingNode = usePanelHost(nodes, selectedNodeIds, lightingNodeId, isImageWithSrc);
+  const angleEditorNode = usePanelHost(nodes, selectedNodeIds, angleEditorNodeId, isImageWithSrc);
+  const panoramaNode = usePanelHost(nodes, selectedNodeIds, panoramaNodeId, isImageWithSrc);
+  const audioClipNode = usePanelHost(nodes, selectedNodeIds, audioClipNodeId, isAudioWithSrc);
   // 三个编辑面板的 key 与引用值共用同一取值：源变化即重挂载，
   // 不残留旧源的播放 / 选区 / 代理状态
   const frameStripRef = mediaSrcOf(frameStripNode);
@@ -112,7 +115,7 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
   // 清理与其它编辑面板一致（裁剪确认不自关，关闭由节点侧/这里的校验驱动）。
   // croppingNodeId 由视频与图片两个裁剪面板共用，两类宿主都必须放行，
   // 否则图片裁剪会在打开的同一帧被这里的校验清掉
-  const cropNode = usePanelHost(nodes, croppingNodeId, isCropHost);
+  const cropNode = usePanelHost(nodes, selectedNodeIds, croppingNodeId, isCropHost);
 
   // 宿主校验兜底：右键菜单撤销 / 框选改选等路径不经过 pane 与节点点击，
   // 必须在这里清掉残留的面板宿主 id，否则面板卸载后 id 悬空——
@@ -155,7 +158,7 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
   const generationPanelTarget = useMemo<GenerationPanelTarget | null>(() => {
     if (!showSelectionChrome) return null;
     if (editingNodeId) return null;
-    const sel = nodes.filter((n) => n.selected);
+    const sel = nodes.filter((n) => selectedNodeIds.has(n.id));
     if (sel.length !== 1) return null;
     const node: AnyNode = sel[0];
     const kind = genKindOfNode(node);
@@ -168,7 +171,7 @@ export function useCanvasPanels({ showSelectionChrome }: UseCanvasPanelsOptions)
       return null;
     }
     return { kind, nodeId: node.id };
-  }, [nodes, showSelectionChrome, editingNodeId]);
+  }, [nodes, selectedNodeIds, showSelectionChrome, editingNodeId]);
 
   /** 节点工具条让位判定：该节点正被某种编辑模式占用时隐藏工具条。 */
   const isNodeInEditorUiState = useCallback(

@@ -8,6 +8,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 
 import ConnectionFlowLine from "@/features/canvas/controls/ConnectionFlowLine";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 import {
@@ -20,15 +21,15 @@ import {
 afterEach(() => {
   cleanup();
   useCanvasStore.setState({ nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
 });
 
-function makeNode(id: string, selected = false): AnyNode {
+function makeNode(id: string): AnyNode {
   return {
     id,
     type: NODE_TYPE.TEXT,
     position: { x: 0, y: 0 },
     data: {},
-    selected,
     style: { width: 120, height: 80 },
   } as unknown as AnyNode;
 }
@@ -88,10 +89,11 @@ describe("ConnectionFlowLine", () => {
 
   it("draws every multi-select bundle base path with the same width contract", () => {
     useCanvasStore.setState({
-      nodes: [makeNode("n1", true), makeNode("n2", true)],
+      nodes: [makeNode("n1"), makeNode("n2")],
     });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["n1", "n2"]);
 
-    const { container } = renderLine(makeNode("n1", true));
+    const { container } = renderLine(makeNode("n1"));
     expectBasePaths(container, 2);
   });
 });

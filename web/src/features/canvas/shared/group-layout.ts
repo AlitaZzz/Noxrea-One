@@ -8,11 +8,9 @@
  */
 import type { Edge } from "@xyflow/react";
 
+import { getNodeMinSize } from "@/features/canvas/registry/node-registry";
 import type { AnyNode } from "@/features/canvas/types";
-import {
-  GROUP_NODE_MIN_HEIGHT,
-  GROUP_NODE_MIN_WIDTH,
-} from "@/lib/constants";
+import { NODE_TYPE } from "@/lib/constants";
 
 import { groupRectFromContent } from "./group-bounds";
 import { collectLinks, type LayoutBox } from "./layered-layout";
@@ -52,7 +50,7 @@ function toGroupLayout(
     maxY = Math.max(maxY, p.y + box.height);
   }
   if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
-    return { positions: new Map(), width: GROUP_NODE_MIN_WIDTH, height: GROUP_NODE_MIN_HEIGHT };
+    return { positions: new Map(), width: getNodeMinSize(NODE_TYPE.GROUP).width, height: getNodeMinSize(NODE_TYPE.GROUP).height };
   }
 
   // 布局原点即组框原点：成员相对坐标 = 绝对位置 − 组框位置。
@@ -72,8 +70,8 @@ function toGroupLayout(
 
   return {
     positions,
-    width: Math.max(GROUP_NODE_MIN_WIDTH, groupRect.width),
-    height: Math.max(GROUP_NODE_MIN_HEIGHT, groupRect.height),
+    width: Math.max(getNodeMinSize(NODE_TYPE.GROUP).width, groupRect.width),
+    height: Math.max(getNodeMinSize(NODE_TYPE.GROUP).height, groupRect.height),
   };
 }
 
@@ -87,7 +85,7 @@ export function arrangeGroup(
 ): GroupLayoutResult {
   const boxes = toBoxes(members);
   if (boxes.length === 0) {
-    return { positions: new Map(), width: GROUP_NODE_MIN_WIDTH, height: GROUP_NODE_MIN_HEIGHT };
+    return { positions: new Map(), width: getNodeMinSize(NODE_TYPE.GROUP).width, height: getNodeMinSize(NODE_TYPE.GROUP).height };
   }
 
   const memberIds = new Set(boxes.map((box) => box.id));

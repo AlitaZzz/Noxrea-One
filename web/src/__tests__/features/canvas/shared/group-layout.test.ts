@@ -9,6 +9,7 @@
 import type { Edge } from "@xyflow/react";
 import { describe, expect, it } from "vitest";
 
+import { getNodeMinSize } from "@/features/canvas/registry/node-registry";
 import {
   arrangeGroup,
   type GroupLayoutResult,
@@ -17,8 +18,6 @@ import type { AnyNode } from "@/features/canvas/types";
 import {
   GROUP_LAYOUT_COLUMN_GAP,
   GROUP_LAYOUT_GAP,
-  GROUP_NODE_MIN_HEIGHT,
-  GROUP_NODE_MIN_WIDTH,
   GROUP_NODE_PADDING,
   NODE_TITLE_HEIGHT,
   NODE_TYPE,
@@ -116,15 +115,15 @@ describe("arrangeGroup 宫格", () => {
   it("内容小于最小组框时按下限取值", () => {
     const r = arrangeGroup([member("tiny", 0, 0, 100, 10)], [], "grid");
 
-    expect(r.width).toBe(GROUP_NODE_MIN_WIDTH);
-    expect(r.height).toBe(GROUP_NODE_MIN_HEIGHT);
+    expect(r.width).toBe(getNodeMinSize(NODE_TYPE.GROUP).width);
+    expect(r.height).toBe(getNodeMinSize(NODE_TYPE.GROUP).height);
   });
 
   it("空成员返回最小组框、无坐标", () => {
     const r = arrangeGroup([], [], "grid");
     expect(r.positions.size).toBe(0);
-    expect(r.width).toBe(GROUP_NODE_MIN_WIDTH);
-    expect(r.height).toBe(GROUP_NODE_MIN_HEIGHT);
+    expect(r.width).toBe(getNodeMinSize(NODE_TYPE.GROUP).width);
+    expect(r.height).toBe(getNodeMinSize(NODE_TYPE.GROUP).height);
   });
 });
 

@@ -15,6 +15,7 @@ import { connectionWouldCreate } from "@/features/canvas/shared/connection-rules
 import { buildNodeIndex } from "@/features/canvas/shared/group-bounds";
 import { isGroupNode } from "@/features/canvas/shared/group-membership";
 import { findNodeAtFlowPoint, getNodeBox, nodeEdgeAnchor } from "@/features/canvas/shared/node-hit-test";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { getLiveViewport, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { EDGE_BASE_STYLE, insetHandleCenter } from "@/lib/constants";
 
@@ -109,7 +110,11 @@ export default function ConnectionFlowLine({
         connectionWouldCreate(
           isReverseDrag ? hit.id : fromNodeId,
           isReverseDrag ? fromNodeId : hit.id,
-          { nodes, edges }
+          {
+            nodes,
+            edges,
+            selectedNodeIds: useCanvasRuntimeStore.getState().selectedNodeIds,
+          }
         );
       const box = getNodeBox(hit, nodeById)!;
       applyConnectionTilt(
@@ -128,13 +133,14 @@ export default function ConnectionFlowLine({
   // 从右缘出线、反向拖拽从左缘出线）。单选或发起节点未入选时无束线。
   // 选中集与节点位置在拖线期间不变，直接在渲染时读取即可（组件每帧随指针重渲染）。
   const bundlePaths: string[] = [];
-  if (fromNode?.id && fromNode.selected) {
+  const selectedNodeIds = useCanvasRuntimeStore((s) => s.selectedNodeIds);
+  if (fromNode?.id && selectedNodeIds.has(fromNode.id)) {
     const side = isReverseDrag ? "left" : "right";
     const bundleEnd = toPosition ?? (fromPosition === Position.Right ? Position.Left : Position.Right);
     const bundleNodes = useCanvasStore.getState().nodes;
     const bundleById = buildNodeIndex(bundleNodes);
     for (const n of bundleNodes) {
-      if (!n.selected || isGroupNode(n) || n.id === fromNode.id) continue;
+      if (!selectedNodeIds.has(n.id) || isGroupNode(n) || n.id === fromNode.id) continue;
       const a = nodeEdgeAnchor(n, side, bundleById);
       if (!a) continue;
       const [p] = getBezierPath({

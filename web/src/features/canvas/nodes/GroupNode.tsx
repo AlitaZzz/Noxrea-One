@@ -12,10 +12,11 @@ import { useShallow } from "zustand/react/shallow";
 
 import { GroupIcon } from "@/components/ui/AppIcon";
 import GroupConnectRail from "@/features/canvas/controls/GroupConnectRail";
+import { getNodeMinSize } from "@/features/canvas/registry/node-registry";
 import { getGroupMembership } from "@/features/canvas/shared/canvas-derived";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { GroupNode as GroupNodeType } from "@/features/canvas/types";
-import { getGroupSurfaceBackground,GROUP_NODE_MIN_HEIGHT,GROUP_NODE_MIN_WIDTH,GROUP_NODE_PADDING } from "@/lib/constants";
+import { getGroupSurfaceBackground, GROUP_NODE_PADDING, NODE_TYPE } from "@/lib/constants";
 
 import AgentGhostOverlay from "./AgentGhostOverlay";
 import NodeTitle from "./NodeTitle";
@@ -60,8 +61,9 @@ function GroupNode({ id, data }: NodeProps<GroupNodeType>) {
       return { childMaxX: maxX, childMaxY: maxY, memberCount: members.length };
     })
   );
-  const dynMinWidth = Math.max(GROUP_NODE_MIN_WIDTH, childMaxX + GROUP_NODE_PADDING);
-  const dynMinHeight = Math.max(GROUP_NODE_MIN_HEIGHT, childMaxY + GROUP_NODE_PADDING);
+  const groupMinSize = getNodeMinSize(NODE_TYPE.GROUP);
+  const dynMinWidth = Math.max(groupMinSize.width, childMaxX + GROUP_NODE_PADDING);
+  const dynMinHeight = Math.max(groupMinSize.height, childMaxY + GROUP_NODE_PADDING);
 
   return (
     <div className="group relative w-full h-full flex flex-col">

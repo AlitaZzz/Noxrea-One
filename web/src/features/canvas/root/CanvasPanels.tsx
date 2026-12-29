@@ -17,6 +17,7 @@ import { Popover, PopoverAnchor, PopoverAnchorPortal, PopoverContent } from "@/c
 import CanvasControls from "@/features/canvas/controls/CanvasControls";
 import { CanvasShortcutsHelp } from "@/features/canvas/controls/CanvasShortcutsHelp";
 import ProjectToolbar from "@/features/canvas/controls/ProjectToolbar";
+import { ToolbarCustomizer } from "@/features/canvas/controls/ToolbarCustomizer";
 import { DRAWER_WIDTH } from "@/features/canvas/explorer/CanvasExplorer";
 import LimeRing from "@/features/canvas/shared/LimeRing";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
@@ -91,6 +92,7 @@ export function CanvasLeftPanels({ slots }: { slots: CanvasSurfaceSlots }) {
             />
           )}
           <CanvasControls />
+          <ToolbarCustomizer />
         </div>
       </Panel>
     </>

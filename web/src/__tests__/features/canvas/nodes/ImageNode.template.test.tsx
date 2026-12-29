@@ -11,9 +11,9 @@ import { flushMicrotasks, nodeViewProps } from "@/__tests__/test-utils/canvas-no
 import { makeStorageKey } from "@/__tests__/test-utils/storage-fixtures";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import ImageNode from "@/features/canvas/nodes/ImageNode";
+import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { ImageNodeData } from "@/features/canvas/types";
-import { EventNames } from "@/lib/constants";
 
 vi.mock("@/lib/use-file-access-url", () => import("@/__tests__/test-utils/file-access-mock"));
 
@@ -128,11 +128,7 @@ function NodeView() {
 
 function dispatchCreateTemplate(templateId: string) {
   act(() => {
-    window.dispatchEvent(
-      new CustomEvent(EventNames.CANVAS_NODE_ACTION, {
-        detail: { nodeId: "image", action: "create-template", templateId },
-      }),
-    );
+    dispatchNodeAction("image", { type: "create-template", templateId });
   });
 }
 
@@ -198,11 +194,7 @@ describe("ImageNode.handleApplyTemplate", () => {
     await flushMicrotasks();
 
     act(() => {
-      window.dispatchEvent(
-        new CustomEvent(EventNames.CANVAS_NODE_ACTION, {
-          detail: { nodeId: "other", action: "create-template", templateId: "reverse" },
-        }),
-      );
+      dispatchNodeAction("other", { type: "create-template", templateId: "reverse" });
     });
     expect(spawnPromptDerivedNode).not.toHaveBeenCalled();
   });

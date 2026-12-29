@@ -20,6 +20,7 @@ import { useCanvasEdgeChanges } from "@/features/canvas/hooks/use-canvas-edge-ch
 import { useCanvasNodeChanges } from "@/features/canvas/hooks/use-canvas-node-changes";
 import { saveManager } from "@/features/canvas/persistence/save-manager";
 import type { ResizeSession } from "@/features/canvas/resize/resize-session";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -60,6 +61,7 @@ function renderNodeChanges(options?: { dragActive?: boolean; resizingNodeId?: st
 
 beforeEach(() => {
   useCanvasStore.setState({ nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
   saveManager.resetForProjectSwitch();
 });
 
@@ -80,7 +82,7 @@ describe("同帧连续两次 onNodesChange（生产 hook）", () => {
     act(() => result.current.handleNodesChange(changes));
 
     const stored = useCanvasStore.getState().nodes[0];
-    expect(stored.selected).toBe(true);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("n0")).toBe(true);
     expect(stored.position).toEqual({ x: 500, y: 500 });
   });
 
@@ -98,7 +100,7 @@ describe("同帧连续两次 onNodesChange（生产 hook）", () => {
 
     const stored = useCanvasStore.getState().nodes[0];
     // 若第二次以过期闭包基底计算，选中会被覆盖回 false
-    expect(stored.selected).toBe(true);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("n0")).toBe(true);
     expect(stored.position).toEqual({ x: 500, y: 500 });
   });
 
@@ -115,8 +117,9 @@ describe("同帧连续两次 onNodesChange（生产 hook）", () => {
     );
 
     const stored = useCanvasStore.getState().nodes[0];
-    expect(stored.selected).toBe(true);
-    expect(stored.measured).toEqual({ width: 320, height: 180 });
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("n0")).toBe(true);
+    expect(useCanvasRuntimeStore.getState().measuredByNodeId.get("n0")).toEqual({ width: 320, height: 180 });
+    expect(stored).not.toHaveProperty("measured");
   });
 
   it("选中节点的尺寸回传在建会话中消费：store 不重复写入尺寸", () => {
@@ -132,8 +135,9 @@ describe("同帧连续两次 onNodesChange（生产 hook）", () => {
     );
 
     const stored = useCanvasStore.getState().nodes[0];
-    expect(stored.selected).toBe(true);
-    expect(stored.measured).toBeUndefined();
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("n0")).toBe(true);
+    expect(useCanvasRuntimeStore.getState().measuredByNodeId.get("n0")).toBeUndefined();
+    expect(stored).not.toHaveProperty("measured");
   });
 });
 
@@ -153,9 +157,10 @@ describe("同帧连续两次 onEdgesChange（生产 hook）", () => {
       result.current.handleEdgesChange([{ type: "select", id: "e1", selected: true }]);
     });
 
-    const edges = useCanvasStore.getState().edges;
-    expect(edges.find((e) => e.id === "e0")?.selected).toBe(true);
-    expect(edges.find((e) => e.id === "e1")?.selected).toBe(true);
+    const selectedEdgeIds = useCanvasRuntimeStore.getState().selectedEdgeIds;
+    expect(selectedEdgeIds.has("e0")).toBe(true);
+    expect(selectedEdgeIds.has("e1")).toBe(true);
+    expect(useCanvasStore.getState().edges.every((e) => !("selected" in e))).toBe(true);
   });
 
   it("单次派发内两条 select 都落地", () => {
@@ -168,6 +173,6 @@ describe("同帧连续两次 onEdgesChange（生产 hook）", () => {
     ];
     act(() => result.current.handleEdgesChange(changes));
 
-    expect(useCanvasStore.getState().edges.every((e) => e.selected === true)).toBe(true);
+    expect([...useCanvasRuntimeStore.getState().selectedEdgeIds].sort()).toEqual(["e0", "e1"]);
   });
 });

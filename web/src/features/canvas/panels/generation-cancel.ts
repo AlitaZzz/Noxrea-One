@@ -10,7 +10,7 @@ import { generationApi } from "@/features/canvas/api/generation-api";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { MediaGenFields } from "@/features/canvas/types";
 
-import { popPreGenSnapshot } from "./use-generation-submit";
+import { popPreGenSnapshot, withPreGenHistoryToken } from "./use-generation-submit";
 
 interface CancelGenerationOptions {
   nodeId: string;
@@ -31,14 +31,23 @@ export function cancelGeneration({
     const tid = (node?.data as MediaGenFields)?.taskBinding?.taskId;
     if (tid) {
       generationApi.cancelGenerationTask(tid).catch(() => {});
+      withPreGenHistoryToken(tid, () => {
+        useCanvasStore.getState().updateNodeData(
+          nodeId,
+          { taskBinding: undefined },
+          undefined,
+          { skipHistory: true, saveIntent: "immediate" },
+        );
+      });
       popPreGenSnapshot(tid);
+    } else {
+      useCanvasStore.getState().updateNodeData(
+        nodeId,
+        { taskBinding: undefined },
+        undefined,
+        { skipHistory: true, saveIntent: "immediate" },
+      );
     }
-    useCanvasStore.getState().updateNodeData(
-      nodeId,
-      { taskBinding: undefined },
-      undefined,
-      { skipHistory: true, saveIntent: "immediate" },
-    );
   }
   setSubmitting(false);
 }

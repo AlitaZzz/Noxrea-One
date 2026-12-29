@@ -26,14 +26,17 @@ import ConnectionSideRail from "@/features/canvas/controls/ConnectionSideRail";
 import { tryApplyAudioSpeedOnClient, tryExtractAudioClipOnClient } from "@/features/canvas/editing/client-media/client-video";
 import { resolveBusyLabelKey, useMediaEditTask } from "@/features/canvas/editing/use-media-edit-task";
 import { useNodeSelectionChange } from "@/features/canvas/hooks/use-node-selected";
+import { getNodeDefaultSize } from "@/features/canvas/registry/node-registry";
 import { pauseAudio, registerAudioPlayer } from "@/features/canvas/shared/audio-playback-registry";
 import LimeRing from "@/features/canvas/shared/LimeRing";
+import { useNodeActionHandler } from "@/features/canvas/shared/node-action";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { type AudioNode as AudioNodeType, type AudioNodeData } from "@/features/canvas/types";
 import { createAudioNodeFromRef } from "@/features/canvas/upload";
 import { useNodeUpload } from "@/features/canvas/upload";
 import { useUploadProgress } from "@/features/canvas/upload/upload-progress-store";
-import { AUDIO_NODE_HEIGHT, AUDIO_NODE_WIDTH, EventNames, isGenerating } from "@/lib/constants";
+import { isGenerating, NODE_TYPE } from "@/lib/constants";
 import { fileRefUrl } from "@/lib/file-url";
 import { downloadManagedFile } from "@/lib/utils/download";
 import { formatBytes, formatTime } from "@/lib/utils/format";
@@ -50,6 +53,7 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
   const { t } = useTranslation();
   // Agent 提议-确认的幻影蒙层（删除/整理预览）
   const agentGhost = useCanvasStore((s) => s.agentPreviewNodeIds.includes(id));
+  const upload = useCanvasRuntimeStore((s) => s.uploadsByNodeId.get(id));
   const uploadProgress = useUploadProgress(id);
   const uploadPct = uploadProgress?.phase === "uploading" ? uploadProgress.pct : null;
   const uploadHashBytes = uploadProgress?.phase === "hashing" && uploadProgress.loadedBytes > 0
@@ -191,26 +195,21 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
     [src, id, notification, t, runEditTask, expectSource],
   );
 
-  // Listen for node action events from NodeToolbar
-  useEffect(() => {
-    function onNodeAction(e: Event) {
-      const detail = (e as CustomEvent).detail;
-      if (detail.nodeId !== id) return;
-      switch (detail.action) {
-        case "download":
-          handleDownload();
-          break;
-        case "apply-audio-speed":
-          void handleApplyAudioSpeed(detail.speed as number);
-          break;
-        case "extract-audio-clip":
-          void handleExtractAudioClip(detail.start as number, detail.end as number);
-          break;
-      }
+  useNodeActionHandler(id, (action) => {
+    switch (action.type) {
+      case "download":
+        handleDownload();
+        break;
+      case "apply-audio-speed":
+        void handleApplyAudioSpeed(action.speed);
+        break;
+      case "extract-audio-clip":
+        void handleExtractAudioClip(action.start, action.end);
+        break;
+      default:
+        break;
     }
-    window.addEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-    return () => window.removeEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-  }, [id, handleDownload, handleApplyAudioSpeed, handleExtractAudioClip]);
+  });
 
   const hasAudio = src && src.length > 0;
   const generating = isGenerating(data.taskBinding);
@@ -218,7 +217,7 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
   return (
     <div
       className="group relative w-full h-full flex flex-col node-tilt"
-      style={{ width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT }}
+      style={{ width: getNodeDefaultSize(NODE_TYPE.AUDIO).width, height: getNodeDefaultSize(NODE_TYPE.AUDIO).height }}
     >
       {/* 拖入连接点 */}
       <ConnectionSideRail side="left" type="target" />
@@ -241,7 +240,7 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
       >
         <LimeRing />
         {agentGhost && <AgentGhostOverlay />}
-        {data.upload?.uploading ? (
+        {upload?.uploading ? (
           <div className="relative h-full w-full flex flex-col items-center justify-center gap-2 px-8">
             {/* 哈希/未开始阶段只有空轨道：确定态填充只随真实传输出现，进度永不回退 */}
             <div className="w-3/4 h-1.5 rounded-full bg-muted overflow-hidden">
@@ -255,8 +254,8 @@ function AudioNode({ id, data }: NodeProps<AudioNodeType>) {
                 : t("common.uploading") + (uploadPct != null ? ` ${Math.round(uploadPct)}%` : "")}
             </span>
           </div>
-        ) : data.upload?.error ? (
-          <UploadFailedOverlay nodeId={id} error={data.upload.error} previewUrl={data.upload.previewUrl} />
+        ) : upload?.error ? (
+          <UploadFailedOverlay nodeId={id} error={upload?.error} previewUrl={upload?.previewUrl} />
         ) : generating ? (
           <GeneratingOverlay absolute={false} startedAt={data.taskBinding?.startedAt} />
         ) : hasAudio ? (

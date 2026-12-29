@@ -1,10 +1,7 @@
-import { IMAGE_AUTO_RATIO } from "@leosa/shared/channels";
-
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { NODE_DISPLAY_MAX } from "@/lib/constants";
-import { computeNodeSize } from "@/lib/utils/image-utils";
 
 import { mediaNodeHasContent } from "./gen-settings-node";
+import { ratioToNodeSize } from "./ratio-size-pure";
 
 /**
  * 面板比例选择 -> 空节点占位框跟随。
@@ -28,23 +25,6 @@ import { mediaNodeHasContent } from "./gen-settings-node";
 
 const ANIM_MS = 200;
 const transitionTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-/**
- * 比例字符串 -> 节点显示尺寸（长边归一到 NODE_DISPLAY_MAX 后补标题栏高度）。
- *
- * 仅用于生成前占位框：节点大小只由所选比例决定，不由真实分辨率决定
- * （computeNodeSize 内部只缩不放、长边归一到 600）。
- * 生成完成后节点尺寸由真实分辨率决定（见 use-sse-task-monitor），不再经过此函数。
- * 解析失败或 "adaptive" / "auto"（无确定比例）返回 null。
- */
-export function ratioToNodeSize(ratio: string): { width: number; height: number } | null {
-  if (!ratio || ratio === "adaptive" || ratio === IMAGE_AUTO_RATIO) return null;
-  const [w, h] = ratio.split(":").map(Number);
-  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
-  // 长边归一到 NODE_DISPLAY_MAX，再走 computeNodeSize（补标题栏高度）
-  const scale = NODE_DISPLAY_MAX / Math.max(w, h);
-  return computeNodeSize(w * scale, h * scale);
-}
 
 export function applyRatioToNode(nodeId: string, ratio: string) {
   const size = ratioToNodeSize(ratio);

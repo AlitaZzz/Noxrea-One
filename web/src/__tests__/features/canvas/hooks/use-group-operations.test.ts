@@ -5,18 +5,20 @@
  * - Hook：canvas:node-action(layout) 写入组框尺寸与成员坐标的分支与忽略条件。
  */
 
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  arrangeGroupLayout,
   attachNodesToGroup,
   detachGroupMembers,
-  useGroupOperations,
+  groupSelectedNodes,
 } from "@/features/canvas/hooks/use-group-operations";
 import { buildNodeIndex } from "@/features/canvas/shared/group-bounds";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
-import { EventNames, GROUP_NODE_PADDING, NODE_TITLE_HEIGHT, NODE_TYPE } from "@/lib/constants";
+import { GROUP_NODE_PADDING, NODE_TITLE_HEIGHT, NODE_TYPE } from "@/lib/constants";
 
 // 布局动作会触发落库；单测只关心 store 写入，隔离保存副作用
 vi.mock("@/features/canvas/persistence/save-manager", () => ({
@@ -48,7 +50,7 @@ function groupNode(id: string, x: number, y: number, w = 400, h = 300): AnyNode 
 // ── attachNodesToGroup：成员挂入新组 ─────────────────────
 
 describe("attachNodesToGroup", () => {
-  it("选中节点写入 parentId，绝对坐标换算为组内相对坐标，成员取消选中", () => {
+  it("选中节点写入 parentId，绝对坐标换算为组内相对坐标", () => {
     const g = groupNode("g1", 160, 110);
     const nodes = [
       node("a", 200, 150),
@@ -59,7 +61,7 @@ describe("attachNodesToGroup", () => {
 
     expect(result[0].parentId).toBe("g1");
     expect(result[0].position).toEqual({ x: 200 - 160, y: 150 - 110 });
-    expect(result[0].selected).toBe(false);
+    expect(result[0]).not.toHaveProperty("selected");
 
     expect(result[1].parentId).toBe("g1");
     expect(result[1].position).toEqual({ x: 600 - 160, y: 300 - 110 });
@@ -85,10 +87,10 @@ describe("attachNodesToGroup", () => {
 // ── detachGroupMembers：成员解出到顶层 ───────────────────
 
 describe("detachGroupMembers", () => {
-  it("成员剥离 parentId，绝对坐标 = 组原点 + 相对坐标，保持选中", () => {
+  it("成员剥离 parentId，绝对坐标 = 组原点 + 相对坐标", () => {
     const g = groupNode("g1", 160, 110);
-    const memberA = { ...node("a", 40, 40), parentId: "g1", selected: false } as AnyNode;
-    const memberB = { ...node("b", 100, 80), parentId: "g1", selected: false } as AnyNode;
+    const memberA = { ...node("a", 40, 40), parentId: "g1" } as AnyNode;
+    const memberB = { ...node("b", 100, 80), parentId: "g1" } as AnyNode;
     const other = { ...node("c", 0, 0), parentId: "g2" } as AnyNode;
     const nodes = [g, memberA, memberB, other];
 
@@ -96,7 +98,7 @@ describe("detachGroupMembers", () => {
 
     expect(result[1].parentId).toBeUndefined();
     expect(result[1].position).toEqual({ x: 160 + 40, y: 110 + 40 });
-    expect(result[1].selected).toBe(true);
+    expect(result[1]).not.toHaveProperty("selected");
 
     expect(result[2].parentId).toBeUndefined();
     expect(result[2].position).toEqual({ x: 160 + 100, y: 110 + 80 });
@@ -118,13 +120,9 @@ function member(id: string, x: number, y: number, w = 200, h = 120): AnyNode {
   return { ...node(id, x, y, w, h), parentId: "g" } as AnyNode;
 }
 
-/** 挂载 hook、派发一次布局动作，返回写入后的 store 快照 */
-function runLayout(detail: Record<string, unknown>) {
-  const { unmount } = renderHook(() => useGroupOperations());
-  act(() => {
-    window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail }));
-  });
-  unmount();
+/** 执行一次布局动作，返回写入后的 store 快照 */
+function runLayout(detail: { nodeId: string; mode?: "grid" | "horizontal" | "vertical" | "smart" }) {
+  arrangeGroupLayout(detail.nodeId, detail.mode);
   return useCanvasStore.getState();
 }
 
@@ -144,12 +142,13 @@ describe("useGroupOperations onNodeAction(layout)", () => {
   afterEach(() => {
     cleanup();
     useCanvasStore.setState({ nodes: [], edges: [] });
+    useCanvasRuntimeStore.getState().resetRuntime();
   });
 
   it("四种模式都写入组框尺寸与成员组内坐标，组节点自身不动", () => {
     for (const mode of ["grid", "horizontal", "vertical", "smart"] as const) {
       const seeded = seedGroup();
-      const { nodes } = runLayout({ nodeId: "g", action: "layout", mode });
+      const { nodes } = runLayout({ nodeId: "g", mode });
 
       const group = nodes.find((n) => n.id === "g")!;
       const width = Number(group.style?.width);
@@ -177,25 +176,21 @@ describe("useGroupOperations onNodeAction(layout)", () => {
 
   it("缺省 mode 等同于宫格", () => {
     seedGroup();
-    const implicit = runLayout({ nodeId: "g", action: "layout" });
+    const implicit = runLayout({ nodeId: "g" });
     seedGroup();
-    const grid = runLayout({ nodeId: "g", action: "layout", mode: "grid" });
+    const grid = runLayout({ nodeId: "g", mode: "grid" });
 
     expect(implicit.nodes).toEqual(grid.nodes);
   });
 
-  it("非组节点、未知节点与非 layout 动作都被忽略", () => {
-    for (const detail of [
-      { nodeId: "free", action: "layout", mode: "grid" },
-      { nodeId: "ghost", action: "layout", mode: "grid" },
-      { nodeId: "g", action: "align" },
-    ]) {
+  it("非组节点与未知节点都被忽略", () => {
+    for (const nodeId of ["free", "ghost"]) {
       useCanvasStore.setState({
         nodes: [groupNode("g", 0, 0), member("a", 40, 60), node("free", 500, 500)],
         edges: [],
       });
       const before = useCanvasStore.getState().nodes;
-      expect(runLayout(detail).nodes).toBe(before);
+      expect(runLayout({ nodeId, mode: "grid" }).nodes).toBe(before);
     }
   });
 
@@ -203,7 +198,7 @@ describe("useGroupOperations onNodeAction(layout)", () => {
     useCanvasStore.setState({ nodes: [groupNode("g", 0, 0)], edges: [] });
     const before = useCanvasStore.getState().nodes;
 
-    expect(runLayout({ nodeId: "g", action: "layout", mode: "grid" }).nodes).toBe(before);
+    expect(runLayout({ nodeId: "g", mode: "grid" }).nodes).toBe(before);
   });
 });
 
@@ -213,29 +208,25 @@ describe("useGroupOperations onGroupNodes", () => {
   afterEach(() => {
     cleanup();
     useCanvasStore.setState({ nodes: [], edges: [] });
+    useCanvasRuntimeStore.getState().resetRuntime();
   });
 
-  /** 挂载 hook、派发一次编组动作，返回写入后的 store 快照 */
+  /** 执行一次编组动作，返回写入后的 store 快照 */
   function runGroup() {
-    const { unmount } = renderHook(() => useGroupOperations());
-    act(() => {
-      window.dispatchEvent(new CustomEvent(EventNames.CANVAS_GROUP_NODES));
-    });
-    unmount();
+    groupSelectedNodes();
     return useCanvasStore.getState();
   }
 
   it("组 body 四边保持 40px：组框向上多扩标题带，成员绝对位置不变", () => {
     useCanvasStore.setState({
-      nodes: [
-        { ...node("a", 100, 100), selected: true },
-        { ...node("b", 400, 300), selected: true },
-      ],
+      nodes: [node("a", 100, 100), node("b", 400, 300)],
       edges: [],
     });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["a", "b"]);
 
     const { nodes } = runGroup();
     const group = nodes.find((n) => n.type === NODE_TYPE.GROUP)!;
+    expect([...useCanvasRuntimeStore.getState().selectedNodeIds]).toEqual([group.id]);
     const memberA = nodes.find((n) => n.id === "a")!;
     const memberB = nodes.find((n) => n.id === "b")!;
 

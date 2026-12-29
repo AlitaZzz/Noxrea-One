@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildNodeIndex } from "@/features/canvas/shared/group-bounds";
 import { findNodeAtFlowPoint, getNodeBox, nodeEdgeAnchor } from "@/features/canvas/shared/node-hit-test";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
@@ -44,16 +45,20 @@ describe("getNodeBox", () => {
     expect(getNodeBox(noSize, buildNodeIndex([noSize]))).toBeNull();
   });
 
-  it("style 未声明尺寸时兜底 xyflow 实测尺寸（上传媒体加载窗口期）", () => {
+  it("style 未声明尺寸时兜底运行态实测尺寸（上传媒体加载窗口期）", () => {
     const measuring = {
       id: "m",
       type: "image-node",
       position: { x: 5, y: 8 },
-      measured: { width: 320, height: 180 },
       data: {},
     } as unknown as AnyNode;
-    expect(getNodeBox(measuring, buildNodeIndex([measuring]))).toEqual({ x: 5, y: 8, width: 320, height: 180 });
-    expect(findNodeAtFlowPoint([measuring], { x: 100, y: 90 })?.id).toBe("m");
+    useCanvasRuntimeStore.getState().setMeasured("m", { width: 320, height: 180 });
+    try {
+      expect(getNodeBox(measuring, buildNodeIndex([measuring]))).toEqual({ x: 5, y: 8, width: 320, height: 180 });
+      expect(findNodeAtFlowPoint([measuring], { x: 100, y: 90 })?.id).toBe("m");
+    } finally {
+      useCanvasRuntimeStore.getState().resetRuntime();
+    }
   });
 });
 

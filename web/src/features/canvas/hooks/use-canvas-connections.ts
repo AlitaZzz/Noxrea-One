@@ -32,6 +32,7 @@ import {
 } from "@/features/canvas/shared/group-bounds";
 import { findNodeAtFlowPoint, nodeEdgeAnchor } from "@/features/canvas/shared/node-hit-test";
 import { bumpRefOrderToTail } from "@/features/canvas/shared/ref-order";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import {
   markDirtyImmediate,
   useCanvasStore,
@@ -88,6 +89,7 @@ export function useCanvasConnections({
         connection.source,
         connection.target,
         useCanvasStore.getState().nodes,
+        useCanvasRuntimeStore.getState().selectedNodeIds,
       );
       batchConnect(pairs);
     },
@@ -106,7 +108,11 @@ export function useCanvasConnections({
     const known =
       state.nodes.some((n) => n.id === srcId) && state.nodes.some((n) => n.id === tgtId);
     if (!known) return true;
-    return connectionWouldCreate(srcId, tgtId, state);
+    return connectionWouldCreate(srcId, tgtId, {
+      nodes: state.nodes,
+      edges: state.edges,
+      selectedNodeIds: useCanvasRuntimeStore.getState().selectedNodeIds,
+    });
   }, []);
 
   // ── 拖拽连线到空白处弹出「创建连接节点」菜单 ──
@@ -167,7 +173,13 @@ export function useCanvasConnections({
           direction === "output"
             ? { source: sourceNode.id, target: hit.id }
             : { source: hit.id, target: sourceNode.id };
-        if (connectionWouldCreate(connection.source, connection.target, state)) {
+        if (
+          connectionWouldCreate(connection.source, connection.target, {
+            nodes: state.nodes,
+            edges: state.edges,
+            selectedNodeIds: useCanvasRuntimeStore.getState().selectedNodeIds,
+          })
+        ) {
           handleConnect(connection);
         }
         return;

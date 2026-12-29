@@ -76,8 +76,26 @@ interface HarnessOptions {
 }
 
 function createHarness(options: HarnessOptions) {
-  let nodes = options.nodes;
-  let edges = options.edges ?? [];
+  const initialNodes = options.nodes;
+  const initialEdges = options.edges ?? [];
+  let selectedNodeIds = new Set(
+    initialNodes
+      .filter((item) => (item as { selected?: boolean }).selected === true)
+      .map((item) => item.id),
+  );
+  let selectedEdgeIds = new Set(
+    initialEdges
+      .filter((item) => item.selected === true)
+      .map((item) => item.id),
+  );
+  let nodes = initialNodes.map(({ ...item }) => {
+    delete (item as { selected?: boolean }).selected;
+    return item as AnyNode;
+  });
+  const edges = initialEdges.map(({ ...item }) => {
+    delete (item as { selected?: boolean }).selected;
+    return item as Edge;
+  });
   let transform = options.transform ?? ([0, 0, 1] as [number, number, number]);
   let projectId = options.projectId ?? "p1";
   let nodesSelectionActive = options.nodesSelectionActive ?? false;
@@ -104,11 +122,11 @@ function createHarness(options: HarnessOptions) {
     wrappers.set(item.id, wrapper);
   }
 
-  const setNodes = vi.fn((next: AnyNode[]) => {
-    nodes = next;
+  const setSelectedNodeIds = vi.fn((ids: ReadonlySet<string>) => {
+    selectedNodeIds = new Set(ids);
   });
-  const setEdges = vi.fn<(next: Edge[], options?: { skipHistory?: boolean }) => void>((next) => {
-    edges = next;
+  const setSelectedEdgeIds = vi.fn((ids: ReadonlySet<string>) => {
+    selectedEdgeIds = new Set(ids);
   });
   const dispatchInteraction = vi.fn();
   const panBy = vi.fn<(delta: { x: number; y: number }) => Promise<boolean>>(() =>
@@ -122,8 +140,10 @@ function createHarness(options: HarnessOptions) {
     root: { current: container },
     getNodes: () => nodes,
     getEdges: () => edges,
-    setNodes,
-    setEdges,
+    getSelectedNodeIds: () => selectedNodeIds,
+    getSelectedEdgeIds: () => selectedEdgeIds,
+    setSelectedNodeIds,
+    setSelectedEdgeIds,
     dispatchInteraction,
     getProjectId: () => projectId,
     getTransform: () => transform,
@@ -141,13 +161,15 @@ function createHarness(options: HarnessOptions) {
     pane,
     marquee,
     wrappers,
-    setNodes,
-    setEdges,
+    setSelectedNodeIds,
+    setSelectedEdgeIds,
     dispatchInteraction,
     panBy,
     setNodesSelectionActive,
     getNodes: () => nodes,
     getEdges: () => edges,
+    getSelectedNodeIds: () => selectedNodeIds,
+    getSelectedEdgeIds: () => selectedEdgeIds,
     getProjectId: () => projectId,
     getNodesSelectionActive: () => nodesSelectionActive,
     setProjectId: (next: string) => {
@@ -191,7 +213,7 @@ describe("MarqueeSession", () => {
     harness.release({ x: 200.5, y: 200 });
     harness.pane.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
     expect(harness.marquee.dataset.active).toBeUndefined();
     expect(harness.wrappers.get("a")?.hasAttribute("data-marquee-hit")).toBe(false);
     // 候选阶段没有点击抑制：空白点击照常派发
@@ -294,7 +316,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 500, y: 500 });
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
   });
 
   it("候选阶段切换项目后不再激活，也不写入新项目", () => {
@@ -308,7 +330,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 500, y: 500 });
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
     expect(harness.dispatchInteraction).not.toHaveBeenCalled();
   });
 
@@ -324,7 +346,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 500, y: 500 });
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
     expect(harness.dispatchInteraction).not.toHaveBeenCalled();
   });
 
@@ -338,15 +360,15 @@ describe("MarqueeSession", () => {
     flushActivationClear(raf);
 
     expect(harness.marquee.dataset.active).toBe("true");
-    expect(harness.setNodes).not.toHaveBeenCalled();
-    expect(harness.setEdges).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
+    expect(harness.setSelectedEdgeIds).not.toHaveBeenCalled();
     expect(harness.setNodesSelectionActive).not.toHaveBeenCalled();
 
     harness.release({ x: 210, y: 210 });
 
     // 提交无命中、且节点/边/外框状态本就一致：同样不写 store
-    expect(harness.setNodes).not.toHaveBeenCalled();
-    expect(harness.setEdges).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
+    expect(harness.setSelectedEdgeIds).not.toHaveBeenCalled();
     expect(harness.setNodesSelectionActive).not.toHaveBeenCalled();
   });
 
@@ -362,8 +384,8 @@ describe("MarqueeSession", () => {
     harness.move({ x: 150, y: 150 });
 
     // 激活任务内只写选框与预览、进入框选交互态；清空 store 延后到首帧之后
-    expect(harness.setNodes).not.toHaveBeenCalled();
-    expect(harness.setEdges).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
+    expect(harness.setSelectedEdgeIds).not.toHaveBeenCalled();
     expect(harness.dispatchInteraction).toHaveBeenCalledWith("selection-start");
     expect(harness.marquee.dataset.active).toBe("true");
     expect(harness.marquee.style.width).toBe("100px");
@@ -373,23 +395,21 @@ describe("MarqueeSession", () => {
 
     // 首帧只推进预览；清空落在首帧绘制之后（第二层 rAF）
     raf.flush();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
     raf.flush();
 
     // 一次清空节点/边选中与外框，不压历史
-    expect(harness.setNodes).toHaveBeenCalledTimes(1);
-    const cleared = harness.setNodes.mock.calls[0][0] as AnyNode[];
-    expect(cleared.every((item) => !item.selected)).toBe(true);
-    expect(harness.setEdges).toHaveBeenCalledTimes(1);
-    expect(harness.setEdges.mock.calls[0][1]).toEqual({ skipHistory: true });
+    expect(harness.setSelectedNodeIds).toHaveBeenCalledTimes(1);
+    expect(harness.getSelectedNodeIds().size).toBe(0);
+    expect(harness.setSelectedEdgeIds).toHaveBeenCalledTimes(1);
     expect(harness.getNodesSelectionActive()).toBe(false);
 
     // 预览帧扩大命中：只写 DOM，不再写 store
     harness.move({ x: 500, y: 500 });
     raf.flush();
     expect(harness.wrappers.get("b")?.hasAttribute("data-marquee-hit")).toBe(true);
-    expect(harness.setNodes).toHaveBeenCalledTimes(1);
-    expect(harness.setEdges).toHaveBeenCalledTimes(1);
+    expect(harness.setSelectedNodeIds).toHaveBeenCalledTimes(1);
+    expect(harness.setSelectedEdgeIds).toHaveBeenCalledTimes(1);
 
     // 收缩：差量移除
     harness.move({ x: 80, y: 80 });
@@ -400,12 +420,9 @@ describe("MarqueeSession", () => {
     harness.release({ x: 80, y: 80 });
 
     // 提交：节点与边各再写一次，节点选中只落在 a
-    expect(harness.setNodes).toHaveBeenCalledTimes(2);
-    const committed = harness.setNodes.mock.calls[1][0] as AnyNode[];
-    expect(committed.find((item) => item.id === "a")?.selected).toBe(true);
-    expect(committed.find((item) => item.id === "b")?.selected).toBeFalsy();
-    expect(harness.setEdges).toHaveBeenCalledTimes(2);
-    expect(harness.setEdges.mock.calls[1][1]).toEqual({ skipHistory: true });
+    expect(harness.setSelectedNodeIds).toHaveBeenCalledTimes(2);
+    expect([...harness.getSelectedNodeIds()]).toEqual(["a"]);
+    expect(harness.setSelectedEdgeIds).toHaveBeenCalledTimes(2);
     expect(harness.getNodesSelectionActive()).toBe(true);
     // 提交后离开「框选进行中」：聚合工具条据此在松手后出现（spec 7.2）
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("selection-commit");
@@ -434,9 +451,9 @@ describe("MarqueeSession", () => {
     flushActivationClear(raf);
 
     // 只发生一次节点写入（提交），延后帧没有再把提交结果清掉
-    expect(harness.setNodes).toHaveBeenCalledTimes(1);
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
-    expect(harness.getNodes().find((item) => item.id === "b")?.selected).toBeFalsy();
+    expect(harness.setSelectedNodeIds).toHaveBeenCalledTimes(1);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
+    expect(harness.getSelectedNodeIds().has("b")).toBeFalsy();
     expect(harness.setNodesSelectionActive).toHaveBeenCalledTimes(1);
     expect(harness.getNodesSelectionActive()).toBe(true);
   });
@@ -454,7 +471,7 @@ describe("MarqueeSession", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     flushActivationClear(raf);
 
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
   });
 
@@ -467,8 +484,8 @@ describe("MarqueeSession", () => {
     harness.session.dispose();
     flushActivationClear(raf);
 
-    expect(harness.setNodes).not.toHaveBeenCalled();
-    expect(harness.setEdges).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
+    expect(harness.setSelectedEdgeIds).not.toHaveBeenCalled();
     expect(harness.setNodesSelectionActive).not.toHaveBeenCalled();
   });
 
@@ -505,7 +522,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 150, y: 150 });
     harness.release({ x: 150, y: 150 });
 
-    expect(harness.getEdges().find((item) => item.id === "e1")?.selected).toBe(true);
+    expect(harness.getSelectedEdgeIds().has("e1")).toBe(true);
   });
 
   it.each(["shiftKey", "ctrlKey", "metaKey"] as const)(
@@ -523,9 +540,7 @@ describe("MarqueeSession", () => {
       expect(harness.wrappers.get("b")?.hasAttribute("data-marquee-hit")).toBe(true);
 
       harness.release({ x: 500, y: 150 });
-      const committed = harness.setNodes.mock.calls.at(-1)?.[0] as AnyNode[];
-      expect(committed.find((item) => item.id === "a")?.selected).toBe(true);
-      expect(committed.find((item) => item.id === "b")?.selected).toBe(true);
+      expect([...harness.getSelectedNodeIds()].sort()).toEqual(["a", "b"]);
     },
   );
 
@@ -557,22 +572,21 @@ describe("MarqueeSession", () => {
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
     flushActivationClear(raf);
-    expect(harness.getNodes().every((item) => item.selected !== true)).toBe(true);
+    expect(harness.getSelectedNodeIds().size).toBe(0);
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
-    const restored = harness.setNodes.mock.calls.at(-1)?.[0] as AnyNode[];
-    expect(restored.find((item) => item.id === "a")?.selected).toBe(true);
-    expect(harness.getEdges().find((item) => item.id === "e1")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
+    expect(harness.getSelectedEdgeIds().has("e1")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
     expect(harness.wrappers.get("a")?.hasAttribute("data-marquee-hit")).toBe(false);
 
     // 取消后指针抬起不再提交
-    const callsAfterCancel = harness.setNodes.mock.calls.length;
+    const callsAfterCancel = harness.setSelectedNodeIds.mock.calls.length;
     harness.release({ x: 500, y: 500 });
-    expect(harness.setNodes.mock.calls.length).toBe(callsAfterCancel);
+    expect(harness.setSelectedNodeIds.mock.calls.length).toBe(callsAfterCancel);
 
     // 取消恢复的选区不能被紧随的 pane click 清掉
     harness.pane.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
@@ -591,7 +605,7 @@ describe("MarqueeSession", () => {
     // 模拟 use-canvas-keyboard：冒泡阶段未见 defaultPrevented 即清空选区
     const globalEscape = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      harness.setNodes(harness.getNodes().map((item) => ({ ...item, selected: false })));
+      harness.setSelectedNodeIds(new Set());
     };
     window.addEventListener("keydown", globalEscape);
 
@@ -609,11 +623,9 @@ describe("MarqueeSession", () => {
       // 会话不消费 Esc：取消恢复完成后，冒泡阶段的全局快捷键仍会清空选区
       expect(escape.defaultPrevented).toBe(false);
       expect(
-        harness.setNodes.mock.calls.some((call) =>
-          (call[0] as AnyNode[]).some((item) => item.id === "a" && item.selected === true),
-        ),
+        harness.setSelectedNodeIds.mock.calls.some((call) => call[0].has("a")),
       ).toBe(true);
-      expect(harness.getNodes().every((item) => item.selected !== true)).toBe(true);
+      expect(harness.getSelectedNodeIds().size).toBe(0);
     } finally {
       window.removeEventListener("keydown", globalEscape);
     }
@@ -631,7 +643,7 @@ describe("MarqueeSession", () => {
     flushActivationClear(raf);
     window.dispatchEvent(pointerEvent("pointercancel", { x: 500, y: 500 }));
 
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
@@ -647,12 +659,12 @@ describe("MarqueeSession", () => {
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
     flushActivationClear(raf);
-    expect(harness.getNodes().every((item) => item.selected !== true)).toBe(true);
+    expect(harness.getSelectedNodeIds().size).toBe(0);
 
     // 不同 pointerId 的按下（触屏/手写笔第二指针）：取消当前手势
     harness.press({ x: 300, y: 300, pointerId: 2, pointerType: "touch" });
 
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
@@ -668,14 +680,14 @@ describe("MarqueeSession", () => {
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
     flushActivationClear(raf);
-    expect(harness.getNodes().every((item) => item.selected !== true)).toBe(true);
+    expect(harness.getSelectedNodeIds().size).toBe(0);
 
     // 第二根手指可能落在画布外（侧栏、工具条）：仍按规则 9.1 取消
     document.body.dispatchEvent(
       pointerEvent("pointerdown", { x: 10, y: 10, pointerId: 2, pointerType: "touch" }),
     );
 
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
@@ -691,11 +703,11 @@ describe("MarqueeSession", () => {
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
     flushActivationClear(raf);
-    expect(harness.getNodes().every((item) => item.selected !== true)).toBe(true);
+    expect(harness.getSelectedNodeIds().size).toBe(0);
 
     harness.move({ x: 510, y: 500, buttons: 0 });
 
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
@@ -711,14 +723,14 @@ describe("MarqueeSession", () => {
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
     flushActivationClear(raf);
-    const writesAfterActivation = harness.setNodes.mock.calls.length;
+    const writesAfterActivation = harness.setSelectedNodeIds.mock.calls.length;
 
     harness.setProjectId("p2");
     harness.release({ x: 500, y: 500 });
 
     // 激活时已清空旧选区；项目不匹配时不恢复、不提交，写入次数不再增加
-    expect(harness.setNodes.mock.calls.length).toBe(writesAfterActivation);
-    expect(harness.getNodes().every((item) => item.selected !== true)).toBe(true);
+    expect(harness.setSelectedNodeIds.mock.calls.length).toBe(writesAfterActivation);
+    expect(harness.getSelectedNodeIds().size).toBe(0);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
   });
@@ -735,7 +747,7 @@ describe("MarqueeSession", () => {
     flushActivationClear(raf);
     harness.pane.dispatchEvent(new Event("lostpointercapture"));
 
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
@@ -747,15 +759,15 @@ describe("MarqueeSession", () => {
 
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
-    const callsAfterActivate = harness.setNodes.mock.calls.length;
+    const callsAfterActivate = harness.setSelectedNodeIds.mock.calls.length;
 
     harness.release({ x: 500, y: 500, button: 2 });
-    expect(harness.setNodes.mock.calls.length).toBe(callsAfterActivate);
+    expect(harness.setSelectedNodeIds.mock.calls.length).toBe(callsAfterActivate);
     expect(harness.marquee.dataset.active).toBe("true");
 
     harness.release({ x: 500, y: 500 });
-    expect(harness.setNodes).toHaveBeenCalledTimes(callsAfterActivate + 1);
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.setSelectedNodeIds).toHaveBeenCalledTimes(callsAfterActivate + 1);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
   });
 
   it("手势中按下右键不解除 click 抑制", () => {
@@ -785,19 +797,19 @@ describe("MarqueeSession", () => {
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
     flushActivationClear(raf);
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBeFalsy();
+    expect(harness.getSelectedNodeIds().has("a")).toBe(false);
 
     window.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.getNodesSelectionActive()).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
 
     // 取消后松手不再提交
-    const callsAfterCancel = harness.setNodes.mock.calls.length;
+    const callsAfterCancel = harness.setSelectedNodeIds.mock.calls.length;
     harness.release({ x: 500, y: 500 });
-    expect(harness.setNodes.mock.calls.length).toBe(callsAfterCancel);
+    expect(harness.setSelectedNodeIds.mock.calls.length).toBe(callsAfterCancel);
   });
 
   it("窗口失焦取消会话", () => {
@@ -812,7 +824,7 @@ describe("MarqueeSession", () => {
     window.dispatchEvent(new Event("blur"));
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.getNodes().find((item) => item.id === "a")?.selected).toBe(true);
+    expect(harness.getSelectedNodeIds().has("a")).toBe(true);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
   });
 
@@ -826,13 +838,13 @@ describe("MarqueeSession", () => {
     harness.press({ x: 50, y: 50 });
     harness.move({ x: 500, y: 500 });
     flushActivationClear(raf);
-    const callsBeforeSwitch = harness.setNodes.mock.calls.length;
+    const callsBeforeSwitch = harness.setSelectedNodeIds.mock.calls.length;
 
     harness.setProjectId("p2");
     harness.session.syncRenderedNodes();
 
     // 只有激活时的清空；取消不再写回旧选区
-    expect(harness.setNodes.mock.calls.length).toBe(callsBeforeSwitch);
+    expect(harness.setSelectedNodeIds.mock.calls.length).toBe(callsBeforeSwitch);
     expect(harness.getNodesSelectionActive()).toBe(false);
     expect(harness.dispatchInteraction).toHaveBeenLastCalledWith("click");
     expect(harness.marquee.dataset.active).toBeUndefined();
@@ -868,7 +880,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 500, y: 500 });
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
 
     window.dispatchEvent(new KeyboardEvent("keyup", { code: "Space", key: " ", bubbles: true }));
   });
@@ -884,7 +896,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 500, y: 500 });
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
   });
 
   it("手写笔正常启动框选（规则 1.1）", () => {
@@ -909,7 +921,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 500, y: 500 });
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
   });
 
   it("连线进行中（canStartMarquee=false）不启动框选（规则 1.1）", () => {
@@ -923,7 +935,7 @@ describe("MarqueeSession", () => {
     harness.move({ x: 500, y: 500 });
 
     expect(harness.marquee.dataset.active).toBeUndefined();
-    expect(harness.setNodes).not.toHaveBeenCalled();
+    expect(harness.setSelectedNodeIds).not.toHaveBeenCalled();
   });
 
   it("手势中节点变为不可选中：提交不选中它，也不激活聚合外框（规则 8.3）", () => {
@@ -943,8 +955,8 @@ describe("MarqueeSession", () => {
     );
     harness.release({ x: 150, y: 150 });
 
-    expect(harness.getNodes().find((node) => node.id === "a")?.selected).toBeFalsy();
-    expect(harness.getEdges().find((item) => item.id === "e1")?.selected).toBeFalsy();
+    expect(harness.getSelectedNodeIds().has("a")).toBe(false);
+    expect(harness.getSelectedEdgeIds().has("e1")).toBe(false);
     expect(harness.getNodesSelectionActive()).toBe(false);
     expect(harness.setNodesSelectionActive).not.toHaveBeenCalledWith(true);
   });

@@ -15,11 +15,12 @@ import {
   createTextNode,
   createVideoNode,
 } from "@/features/canvas/node-defaults";
+import { getNodeDefaultSize } from "@/features/canvas/registry/node-registry";
 import { toAbsoluteNodes } from "@/features/canvas/shared/group-bounds";
 import type { HistoryPushOptions } from "@/features/canvas/stores/canvas-store";
 import { withHistoryBatch } from "@/features/canvas/stores/canvas-store";
 import type { AnyEdge, AnyNode, ImageNode, TextNode, VideoNode } from "@/features/canvas/types";
-import { AUDIO_NODE_HEIGHT, AUDIO_NODE_WIDTH } from "@/lib/constants";
+import { NODE_TYPE } from "@/lib/constants";
 import i18n from "@/lib/i18n/config";
 import { stripMediaExtension } from "@/lib/utils/file-name";
 import {
@@ -265,7 +266,7 @@ export function createAudioNodeFromRef(params: CreateDerivedNodeParams): AnyNode
   return finishDerivedNode(
     createAudioNode({ x: 0, y: 0 }, params.ref),
     params,
-    { width: AUDIO_NODE_WIDTH, height: AUDIO_NODE_HEIGHT },
+    getNodeDefaultSize(NODE_TYPE.AUDIO),
   );
 }
 

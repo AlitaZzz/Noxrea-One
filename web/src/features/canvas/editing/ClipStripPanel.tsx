@@ -497,7 +497,7 @@ function ClipStripPanel({ nodeId, videoRef, onClose }: ClipStripPanelProps) {
       自动清除 clipCaptureNodeId 关闭面板；Esc / 点空白是通用退出路径 */
   const handleConfirm = useCallback(() => {
     if (!rangeValid || !videoKey) return;
-    dispatchNodeAction(nodeId, "extract-clip", { start: inTime, end: outTime });
+    dispatchNodeAction(nodeId, { type: "extract-clip", start: inTime, end: outTime });
   }, [rangeValid, videoKey, nodeId, inTime, outTime]);
 
   /** 整段平移：按住亮带中段拖动，时长不变地平移整个区间（两端同步钳在轨道内）。

@@ -62,6 +62,8 @@ export interface DragPreviewSessionDeps {
   root: RefObject<HTMLElement | null>;
   /** 受控 store 的实时节点 */
   getNodes: () => AnyNode[];
+  /** 运行态选区（拖动期用于判断哪些节点需要同步预览偏移） */
+  getSelectedNodeIds: () => ReadonlySet<string>;
   /** 提交入口（会话唯一的 store 写入口，规则 1.8） */
   setNodes: (nodes: AnyNode[]) => void;
   /** 提交后立即落库（拖动期不 markDirty，规则 6.2） */
@@ -544,7 +546,10 @@ export class DragPreviewSession {
     this.baseById = new Map();
     this.affectedIds = new Set();
     this.memberGroupByNode = new Map();
-    this.selectedIds = nodes.filter((node) => node.selected).map((node) => node.id);
+    const selectedNodeIds = this.deps.getSelectedNodeIds();
+    this.selectedIds = nodes
+      .filter((node) => selectedNodeIds.has(node.id))
+      .map((node) => node.id);
     for (const id of this.dragItemIds) {
       const node = nodeById.get(id);
       if (!node) continue;

@@ -19,8 +19,8 @@
 import { Handle, Position, useNodeId } from "@xyflow/react";
 import type { CSSProperties } from "react";
 
-import { canvasRailKey, getCanvasDerived } from "@/features/canvas/shared/canvas-derived";
-import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { useCanvasDerivedSelector } from "@/features/canvas/hooks/use-canvas-derived";
+import { canvasRailKey } from "@/features/canvas/shared/canvas-derived";
 import { RAIL_WIDTH, RAIL_Z_INDEX } from "@/lib/constants";
 
 import { type RailSide, useRailDotFollow } from "./use-rail-dot-follow";
@@ -31,11 +31,11 @@ interface Props {
 }
 
 export default function ConnectionSideRail({ side, type }: Props) {
-  // 宽度来自 canvas store 的一次性几何投影；每个轨道只做 Map 读取。
+  // 宽度来自文档 + 运行态选区的共享几何投影，仅订阅本轨道宽度原语。
   const id = useNodeId();
-  const width = useCanvasStore((s) => {
+  const width = useCanvasDerivedSelector((derived) => {
     const key = canvasRailKey(id, side);
-    return key ? (getCanvasDerived(s.nodes, s.edges).railWidths.get(key) ?? RAIL_WIDTH) : RAIL_WIDTH;
+    return key ? derived.railWidths.get(key) ?? RAIL_WIDTH : RAIL_WIDTH;
   });
   const { dotRef, restTransform, onPointerEnter, onPointerMove, onPointerLeave } =
     useRailDotFollow(side, width);

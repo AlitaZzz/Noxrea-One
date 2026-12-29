@@ -35,6 +35,7 @@ import { clearCanvasLease, setCanvasLease } from "@/features/canvas/persistence/
 import { saveManager } from "@/features/canvas/persistence/save-manager";
 import { useSaveRecoveryStore } from "@/features/canvas/session/save-recovery-store";
 import { useSessionExpiredStore } from "@/features/canvas/session/session-expired-store";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyEdge, AnyNode, CanvasData } from "@/features/canvas/types";
 import { changeSession } from "@/lib/session-lifecycle";
@@ -91,6 +92,7 @@ beforeEach(() => {
     okResponse((mocks.revision ?? 1) + 1),
   );
   changeSession("user-1");
+  useCanvasRuntimeStore.getState().resetRuntime();
   saveManager.resetForProjectSwitch();
 });
 
@@ -122,15 +124,13 @@ describe("operations 增量保存", () => {
     expect(projectId).toBe("p1");
     const body = JSON.parse(raw as string) as {
       mutationId: string;
-      baseRevision: number;
       lease: number;
       operations: unknown[];
     };
-    expect(body.baseRevision).toBe(7);
     expect(body.lease).toBe(42);
     expect(body.mutationId.length).toBeGreaterThanOrEqual(8);
     expect(body.operations).toEqual([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "changed" }] },
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "n1", value: "changed" }] },
     ]);
     expect(mocks.revision).toBe(8);
     expect(saveManager.getSavePhase()).toBe("saved");
@@ -171,11 +171,11 @@ describe("operations 增量保存", () => {
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(3);
   });
 
-  it("清洗运行时字段：选中态等变化为空 diff 不发请求；未解决上传占位不进入 operations，保留节点剥离 upload 状态", async () => {
+  it("规范快照：运行态变化为空 diff；未解决上传占位不进入 operations", async () => {
     await adopt("p1", { nodes: [textNode("n1")] });
 
-    // 仅选中态变化（不进入快照）→ 空 diff
-    useCanvasStore.setState({ nodes: [{ ...textNode("n1"), selected: true } as AnyNode] });
+    // 仅运行态选区变化（不进入文档快照）→ 空 diff
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["n1"]);
     saveManager.markDirtyImmediate();
     await vi.advanceTimersByTimeAsync(100);
     await flush();
@@ -186,47 +186,35 @@ describe("operations 增量保存", () => {
       id: "failed",
       type: "image-node",
       position: { x: 0, y: 0 },
-      data: {
-        label: "failed",
-        src: "",
-        upload: { uploading: false, version: 1, error: { category: "unknown", message: "x", retryable: true } },
-      },
+      data: { label: "failed", src: "" },
     } as unknown as AnyNode;
     const uploading = {
       id: "uploading",
       type: "video-node",
       position: { x: 0, y: 0 },
-      data: {
-        label: "uploading",
-        src: "",
-        upload: { uploading: true, version: 2, previewUrl: "blob:http://localhost/preview" },
-      },
+      data: { label: "uploading", src: "" },
     } as unknown as AnyNode;
     const replacing = {
       id: "replacing",
       type: "image-node",
       position: { x: 0, y: 0 },
-      data: {
-        label: "replacing",
-        src: "u/hash/existing.png",
-        upload: { uploading: true, version: 3, previewUrl: "blob:http://localhost/replace" },
-      },
+      data: { label: "replacing", src: "u/hash/existing.png" },
     } as unknown as AnyNode;
     useCanvasStore.setState({
-      nodes: [
-        { ...textNode("n1"), selected: true, dragging: true, measured: { width: 1, height: 1 }, positionAbsolute: { x: 0, y: 0 } } as unknown as AnyNode,
-        failed,
-        uploading,
-        replacing,
-        textNode("n2"),
-      ],
+      nodes: [textNode("n1"), failed, uploading, replacing, textNode("n2")],
       edges: [
         { id: "e-in", source: "n1", target: "failed" },
         { id: "e-uploading", source: "n1", target: "uploading" },
         { id: "e-replacing", source: "n1", target: "replacing" },
-        { id: "e-kept", source: "n1", target: "n2", selected: true, style: { stroke: "x" }, markerEnd: "arrow" } as AnyEdge,
+        { id: "e-kept", source: "n1", target: "n2" },
       ],
     });
+    const runtime = useCanvasRuntimeStore.getState();
+    runtime.setSelectedNodeIds(["n1"]);
+    runtime.setMeasured("n1", { width: 1, height: 1 });
+    runtime.setUpload("failed", { uploading: false, version: 1, error: { category: "unknown", message: "x", retryable: true } });
+    runtime.setUpload("uploading", { uploading: true, version: 2, previewUrl: "blob:http://localhost/preview" });
+    runtime.setUpload("replacing", { uploading: true, version: 3, previewUrl: "blob:http://localhost/replace" });
     saveManager.markDirtyImmediate();
     await vi.advanceTimersByTimeAsync(100);
     await flush();
@@ -292,7 +280,7 @@ describe("operations 增量保存", () => {
     expect(journal.journalRecords.size).toBe(0);
   });
 
-  it("超过 500 条 operations 拆批串行：前一批确认后才发下一批，baseRevision 随响应推进", async () => {
+  it("超过 500 条 operations 拆批串行：前一批确认后才发下一批", async () => {
     await adopt("p1");
     const nodes = Array.from({ length: 501 }, (_, index) => textNode(`n${index}`));
     useCanvasStore.setState({ nodes });
@@ -301,17 +289,15 @@ describe("operations 增量保存", () => {
     await flush();
 
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
-    const first = lastBody() as { mutationId: string; baseRevision: number; operations: Array<{ type: string }> };
+    const first = lastBody() as { mutationId: string; operations: Array<{ type: string }> };
     expect(first.operations).toHaveLength(500);
-    expect(first.baseRevision).toBe(7);
 
     // 第一批确认后进入下一批（100ms 后）
     await vi.advanceTimersByTimeAsync(100);
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
-    const second = lastBody() as { mutationId: string; baseRevision: number; operations: Array<{ type: string }> };
+    const second = lastBody() as { mutationId: string; operations: Array<{ type: string }> };
     expect(second.operations).toHaveLength(1);
-    expect(second.baseRevision).toBe(8);
     expect(second.mutationId).not.toBe(first.mutationId);
     expect(saveManager.getSavePhase()).toBe("saved");
   });
@@ -393,10 +379,9 @@ describe("失败重试与错误分流", () => {
     await vi.advanceTimersByTimeAsync(100);
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(3);
-    const followUp = lastBody() as { baseRevision: number; operations: unknown[] };
-    expect(followUp.baseRevision).toBe(8);
+    const followUp = lastBody() as { operations: unknown[] };
     expect(followUp.operations).toEqual([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "y" }] },
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "x", value: "y" }] },
     ]);
     expect(saveManager.getSavePhase()).toBe("saved");
   });
@@ -564,7 +549,7 @@ describe("失败重试与错误分流", () => {
   it("非租约类拒绝（会话内）：不进入 expired、保留记录、停止自动提交并打开刷新提示", async () => {
     await adopt("p1", { nodes: [textNode("n1")] });
     mocks.saveProjectOperationsRaw.mockResolvedValueOnce(
-      errorResponse(409, "canvas.project_revision_conflict", { revision: 9 }),
+      errorResponse(409, "canvas.field_conflict", { revision: 9 }),
     );
 
     useCanvasStore.setState({ nodes: [textNode("n1", "x")] });
@@ -630,7 +615,7 @@ describe("补充回归", () => {
 
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(1);
     const body = lastBody() as { operations: unknown[] };
-    expect(body.operations).toEqual([{ type: "set_field", field: "agentModel", value: null }]);
+    expect(body.operations).toEqual([{ type: "set_field", field: "agentModel", before: "model-a", value: null }]);
     expect(saveManager.getSavePhase()).toBe("saved");
     expect(journal.journalRecords.size).toBe(0);
 

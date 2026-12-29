@@ -14,6 +14,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useCallback } from "react";
 
 import { absoluteNodeOf } from "@/features/canvas/shared/group-bounds";
+import { getNodeMeasured } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -22,10 +23,9 @@ const FALLBACK_SIZE = 200;
 
 /** 计算节点的几何中心（世界坐标）。尺寸缺省时回退到一个合理猜测。 */
 function getNodeCenter(node: AnyNode): { x: number; y: number } {
-  const width =
-    node.measured?.width ?? ((node.width as number | undefined) ?? FALLBACK_SIZE);
-  const height =
-    node.measured?.height ?? ((node.height as number | undefined) ?? FALLBACK_SIZE);
+  const measured = getNodeMeasured(node.id);
+  const width = measured?.width ?? ((node.width as number | undefined) ?? FALLBACK_SIZE);
+  const height = measured?.height ?? ((node.height as number | undefined) ?? FALLBACK_SIZE);
   return {
     x: node.position.x + width / 2,
     y: node.position.y + height / 2,

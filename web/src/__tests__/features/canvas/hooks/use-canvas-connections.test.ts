@@ -17,6 +17,7 @@ import {
   subscribeCanvasSaveIntent,
 } from "@/features/canvas/persistence/save-intent";
 import { saveManager } from "@/features/canvas/persistence/save-manager";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
@@ -68,6 +69,7 @@ let unsubscribe: (() => void) | null = null;
 
 beforeEach(() => {
   useCanvasStore.setState({ nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
   saveManager.resetForProjectSwitch();
   intents = [];
   unsubscribe = subscribeCanvasSaveIntent((intent) => intents.push(intent));
@@ -94,12 +96,9 @@ describe("松手建边", () => {
 
   it("多选扇出：所有选中节点与对端建边", () => {
     useCanvasStore.setState({
-      nodes: [
-        node("a", { selected: true }),
-        node("b", { selected: true }),
-        node("c"),
-      ],
+      nodes: [node("a"), node("b"), node("c")],
     });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["a", "b"]);
     const { result } = renderConnections();
 
     act(() => result.current.handleConnect({ source: "a", target: "c" }));

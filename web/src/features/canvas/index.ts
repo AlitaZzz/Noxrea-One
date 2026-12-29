@@ -6,6 +6,7 @@
  */
 export { default as GenerationSuccessNotifier } from "./notifications/GenerationSuccessNotifier";
 export { flushCanvasSave } from "./persistence/save-manager";
+export { openToolbarCustomizer } from "./registry/toolbar-customizer-store";
 export { default as CanvasRoot } from "./root/CanvasRoot";
 export type { CanvasPorts, CanvasRootProps, CanvasSlots } from "./root/contracts";
 export type { DirectorBridge } from "./root/use-director-bridge";

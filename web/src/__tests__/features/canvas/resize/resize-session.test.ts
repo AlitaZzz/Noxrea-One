@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { stubRaf } from "@/__tests__/test-utils/raf";
 import { ResizeSession } from "@/features/canvas/resize/resize-session";
+import { getNodeMeasured, useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
-import type { HistorySnapshot } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
 interface PointerInit {
@@ -38,19 +38,9 @@ const node = (id: string, extra: Record<string, unknown> = {}): AnyNode =>
     type: NODE_TYPE.TEXT,
     position: { x: 10, y: 20 },
     data: {},
-    selected: true,
     style: { width: 200, height: 100 },
-    measured: { width: 200, height: 100 },
     ...extra,
   }) as unknown as AnyNode;
-
-const snapshotOf = (nodes: AnyNode[]): HistorySnapshot => ({
-  nodes,
-  edges: [],
-  viewport: { x: 0, y: 0, zoom: 1 },
-  minimapVisible: true,
-  snapEnabled: true,
-});
 
 const sessions: ResizeSession[] = [];
 
@@ -68,9 +58,6 @@ function createHarness(options: HarnessOptions = {}) {
     store = next;
   });
   const markDirtyImmediate = vi.fn();
-  const pushHistory = vi.fn();
-  const snapshot = snapshotOf(initialNodes);
-  const takeSnapshot = vi.fn(() => snapshot);
 
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -97,13 +84,16 @@ function createHarness(options: HarnessOptions = {}) {
     wrappers.set(item.id, wrapper);
   }
 
+  for (const item of initialNodes) {
+    const measured = (item as unknown as { measured?: { width: number; height: number } }).measured;
+    if (measured) useCanvasRuntimeStore.getState().setMeasured(item.id, measured);
+  }
+
   const session = new ResizeSession({
     root: { current: container },
     getNodes: () => store,
     setNodes,
     markDirtyImmediate,
-    takeSnapshot,
-    pushHistory,
   });
   sessions.push(session);
 
@@ -113,9 +103,6 @@ function createHarness(options: HarnessOptions = {}) {
     wrappers,
     setNodes,
     markDirtyImmediate,
-    pushHistory,
-    takeSnapshot,
-    snapshot,
     initialNodes,
     getNodes: () => store,
     /** 直接替换节点数组（不经过 setNodes mock），模拟外部写入 */
@@ -156,6 +143,7 @@ function wrapperSize(wrapper: HTMLElement) {
 
 afterEach(() => {
   for (const session of sessions.splice(0)) session.dispose();
+  useCanvasRuntimeStore.getState().resetRuntime();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -179,7 +167,6 @@ describe("ResizeSession 预览", () => {
     expect(wrapperSize(wrapper)).toEqual({ width: "250px", height: "160px" });
     expect(h.setNodes).not.toHaveBeenCalled();
     expect(h.markDirtyImmediate).not.toHaveBeenCalled();
-    expect(h.pushHistory).not.toHaveBeenCalled();
     expect(h.getNodes()).toBe(h.initialNodes);
   });
 
@@ -246,14 +233,12 @@ describe("ResizeSession 提交", () => {
     const next = h.setNodes.mock.calls[0][0];
     const resized = next.find((n) => n.id === "n1")!;
     expect(resized.style).toMatchObject({ width: 250, height: 160 });
-    expect(resized.measured).toEqual({ width: 250, height: 160 });
+    expect(getNodeMeasured("n1")).toEqual({ width: 250, height: 160 });
+    expect(resized).not.toHaveProperty("measured");
     expect(resized.position).toEqual({ x: 10, y: 20 });
     // 其它节点保持原引用
     expect(next.find((n) => n.id === "n2")).toBe(h.initialNodes[1]);
     expect(h.markDirtyImmediate).toHaveBeenCalledTimes(1);
-    expect(h.takeSnapshot).toHaveBeenCalledTimes(1);
-    expect(h.pushHistory).toHaveBeenCalledTimes(1);
-    expect(h.pushHistory).toHaveBeenCalledWith(h.snapshot);
   });
 
   it("pointerup 坐标就是最终帧，未执行的 rAF 被取消", () => {
@@ -299,7 +284,6 @@ describe("ResizeSession 提交", () => {
 
     expect(h.setNodes).not.toHaveBeenCalled();
     expect(h.markDirtyImmediate).not.toHaveBeenCalled();
-    expect(h.pushHistory).not.toHaveBeenCalled();
     expect(h.session.isResizingNode("n1")).toBe(false);
     expect(wrapperSize(h.wrappers.get("n1")!)).toEqual({ width: "200px", height: "100px" });
   });
@@ -316,7 +300,6 @@ describe("ResizeSession 提交", () => {
     h.release({ x: 0, y: 0 });
 
     expect(h.setNodes).not.toHaveBeenCalled();
-    expect(h.pushHistory).not.toHaveBeenCalled();
     expect(wrapperSize(wrapper)).toEqual({ width: "200px", height: "100px" });
   });
 
@@ -395,7 +378,6 @@ describe("ResizeSession 外部写入与生命周期", () => {
     h.session.syncRenderedNodes();
     expect(h.session.isResizingNode("n1")).toBe(false);
     expect(h.setNodes).not.toHaveBeenCalled();
-    expect(h.pushHistory).not.toHaveBeenCalled();
     expect(wrapperSize(wrapper)).toEqual({ width: "320px", height: "180px" });
 
     // 监听已移除：后续指针事件不再产生写入
@@ -428,7 +410,6 @@ describe("ResizeSession 外部写入与生命周期", () => {
 
     h.session.syncRenderedNodes();
     expect(h.session.isResizingNode("n1")).toBe(false);
-    expect(h.pushHistory).toHaveBeenCalledTimes(1);
   });
 
   it("dispose 取消未执行的帧、移除监听且不写 store", () => {
@@ -444,7 +425,6 @@ describe("ResizeSession 外部写入与生命周期", () => {
     h.release({ x: 50, y: 60 });
     expect(h.setNodes).not.toHaveBeenCalled();
     expect(h.markDirtyImmediate).not.toHaveBeenCalled();
-    expect(h.pushHistory).not.toHaveBeenCalled();
   });
 
   it("StrictMode 双挂载：effect 清理 dispose 后尺寸与帧队列无残留", () => {
@@ -468,7 +448,6 @@ describe("ResizeSession 外部写入与生命周期", () => {
     expect(h.session.isResizingNode("n1")).toBe(false);
     h.release({ x: 50, y: 60 });
     expect(h.setNodes).not.toHaveBeenCalled();
-    expect(h.pushHistory).not.toHaveBeenCalled();
   });
 
   it("活动期收到新的 begin：先提交上一会话，再按最新 store 建立新会话", () => {
@@ -490,7 +469,7 @@ describe("ResizeSession 外部写入与生命周期", () => {
   it("缺失显式 style 时按 wrapper 实测 / zoom 作为起始尺寸", () => {
     const raf = stubRaf();
     const h = createHarness({
-      nodes: [node("n1", { style: undefined, measured: undefined })],
+      nodes: [node("n1", { style: undefined })],
       rect: { width: 300, height: 200 },
     });
     h.begin({ x: 0, y: 0 }, { zoom: 2 });

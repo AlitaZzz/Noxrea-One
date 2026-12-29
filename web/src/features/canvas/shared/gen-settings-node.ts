@@ -7,20 +7,13 @@
  * 取，避免重复定义，也避免 ref-order 反向依赖归一化模块。
  */
 
+import { getNodeGenerationKind } from "@/features/canvas/registry/node-registry";
 import type { AnyNode, GenSettings, MediaGenFields } from "@/features/canvas/types";
-import { NODE_TYPE } from "@/lib/constants";
 import type { ModelCapability } from "@/lib/types/models";
 
-/** 生成面板节点类型 → 生成能力；新增生成节点类型只改这一处 */
-const GEN_KIND_BY_NODE_TYPE: Partial<Record<string, ModelCapability>> = {
-  [NODE_TYPE.IMAGE]: "image",
-  [NODE_TYPE.VIDEO]: "video",
-  [NODE_TYPE.TEXT]: "text",
-};
-
-/** 节点类型 → 生成能力；非生成面板节点返回 null */
+/** 节点类型 → 生成能力（来自节点注册表）；非生成面板节点返回 null */
 export function genKindOfNode(node: Pick<AnyNode, "type">): ModelCapability | null {
-  return GEN_KIND_BY_NODE_TYPE[node.type ?? ""] ?? null;
+  return getNodeGenerationKind(node.type ?? "");
 }
 
 /**

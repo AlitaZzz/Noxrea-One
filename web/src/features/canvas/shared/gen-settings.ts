@@ -26,7 +26,8 @@ import {
   normalizeGenSettings,
 } from "./gen-settings-normalize";
 import { modelsForCapability } from "./model-catalog";
-import { applyRatioToNode, ratioToNodeSize } from "./ratio-size";
+import { applyRatioToNode } from "./ratio-size";
+import { ratioToNodeSize } from "./ratio-size-pure";
 
 /**
  * 响应式读取节点 genSettings（引用稳定：仅在 genSettings 整体被替换时变化）。

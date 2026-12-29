@@ -8,6 +8,7 @@ import {
   nodeAbsoluteBounds,
 } from "@/features/canvas/drag/drag-snap";
 import { buildNodeIndex } from "@/features/canvas/shared/group-bounds";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 
@@ -31,16 +32,19 @@ const moving = (x: number, y: number, delta: { x: number; y: number }): MovingBo
 });
 
 describe("drag-snap 适配层", () => {
-  it("盒尺寸取值链：显式 style > measured > 兜底", () => {
+  it("盒尺寸取值链：显式 style > 运行态 measured > 兜底", () => {
     const boundsOf = (n: AnyNode) => nodeAbsoluteBounds(n, buildNodeIndex([n]));
-    expect(
-      boundsOf(node("a", 0, 0, { style: { width: 80, height: 40 }, measured: { width: 90, height: 50 } })),
-    ).toMatchObject({ width: 80, height: 40 });
-    expect(boundsOf(node("a", 0, 0, { measured: { width: 90, height: 50 } }))).toMatchObject({
-      width: 90,
-      height: 50,
-    });
-    expect(boundsOf(node("a", 0, 0))).toMatchObject({ width: 200, height: 120 });
+    useCanvasRuntimeStore.getState().setMeasured("a", { width: 90, height: 50 });
+    try {
+      expect(
+        boundsOf(node("a", 0, 0, { style: { width: 80, height: 40 } })),
+      ).toMatchObject({ width: 80, height: 40 });
+      expect(boundsOf(node("a", 0, 0))).toMatchObject({ width: 90, height: 50 });
+      useCanvasRuntimeStore.getState().setMeasured("a", null);
+      expect(boundsOf(node("a", 0, 0))).toMatchObject({ width: 200, height: 120 });
+    } finally {
+      useCanvasRuntimeStore.getState().resetRuntime();
+    }
   });
 
   it("成员绝对盒经组原点换算", () => {

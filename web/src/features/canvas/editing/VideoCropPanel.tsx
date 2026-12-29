@@ -77,7 +77,7 @@ export default function VideoCropPanel({ nodeId, videoSize, onClose }: Props) {
       videoSize.h,
     );
 
-    dispatchNodeAction(nodeId, "crop-video-apply", { rect });
+    dispatchNodeAction(nodeId, { type: "crop-video-apply", rect });
   }, [videoSize, crop, nodeId]);
 
   // 信息展示：输出像素尺寸（源尺寸未就绪时占位，不产 NaN）

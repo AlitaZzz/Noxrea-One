@@ -1,48 +1,122 @@
 /**
- * history-store version 计数测试：任何改变栈的动作都 +1（单调递增），
- * 供回合撤销按钮判定记录有效性。
+ * history-store 实体补丁双栈 API 测试（token / version / 空条目取消）。
  */
 import { beforeEach, describe, expect, it } from "vitest";
 
+import type { CanvasHistoryPatch, HistoryEntry } from "@/features/canvas/stores/history-patch";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 
-const snap = (label: string) => ({ label }) as never;
+function patchWithNode(id = "n1"): CanvasHistoryPatch {
+  const node = { id, type: "text-node", position: { x: 0, y: 0 }, data: {} } as never;
+  return { nodes: { changes: [{ id, after: node }] } };
+}
 
-describe("useHistoryStore version", () => {
+function makeEntry(label = "a", patch: CanvasHistoryPatch = patchWithNode(label)): HistoryEntry {
+  return { token: {}, patch };
+}
+
+describe("useHistoryStore 实体补丁双栈", () => {
   beforeEach(() => {
     useHistoryStore.getState().clear();
   });
 
-  it("push / undo / redo 各 +1", () => {
+  it("pushEntry / undo / redo 各递增 version，并在双栈间移动同一条目", () => {
     const v0 = useHistoryStore.getState().version;
-    const s = useHistoryStore.getState();
-    s.push(snap("a"));
+    const entry = makeEntry();
+    useHistoryStore.getState().pushEntry(entry);
     expect(useHistoryStore.getState().version).toBe(v0 + 1);
-    const restored = useHistoryStore.getState().undo(snap("live"));
-    expect(restored).not.toBeNull();
+    expect(useHistoryStore.getState().undoStack[0]).toBe(entry);
+
+    const undone = useHistoryStore.getState().undo();
+    expect(undone).toBe(entry);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(useHistoryStore.getState().redoStack[0]).toBe(entry);
     expect(useHistoryStore.getState().version).toBe(v0 + 2);
-    useHistoryStore.getState().redo(snap("live2"));
+
+    const redone = useHistoryStore.getState().redo();
+    expect(redone).toBe(entry);
+    expect(useHistoryStore.getState().undoStack[0]).toBe(entry);
     expect(useHistoryStore.getState().version).toBe(v0 + 3);
   });
 
-  it("popIfTop 成功 +1，失败不变", () => {
-    const v0 = useHistoryStore.getState().version;
-    const s = useHistoryStore.getState();
-    const a = snap("a");
-    s.push(a);
-    expect(useHistoryStore.getState().version).toBe(v0 + 1);
-    const foreign = snap("foreign");
-    expect(useHistoryStore.getState().popIfTop(foreign)).toBe(false);
-    expect(useHistoryStore.getState().version).toBe(v0 + 1);
-    expect(useHistoryStore.getState().popIfTop(a)).toBe(true);
-    expect(useHistoryStore.getState().version).toBe(v0 + 2);
+  it("活动事务空占位不可被 undo / redo 弹出", () => {
+    const token = {};
+    useHistoryStore.getState().reserveEntry(token);
+    const v = useHistoryStore.getState().version;
+    expect(useHistoryStore.getState().undo()).toBeNull();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+    expect(useHistoryStore.getState().version).toBe(v);
+
+    useHistoryStore.getState().updateEntryPatch(token, patchWithNode("n1"));
+    // 尚未定稿仍不可撤销
+    expect(useHistoryStore.getState().undo()).toBeNull();
+    useHistoryStore.getState().commitEntry(token, patchWithNode("n1"));
+    expect(useHistoryStore.getState().undo()).not.toBeNull();
+    expect(useHistoryStore.getState().redo()).not.toBeNull();
   });
 
-  it("clear 也 +1（清空撤销记录后按钮应失效）", () => {
-    const s = useHistoryStore.getState();
-    s.push(snap("a"));
+  it("空栈 undo / redo 返回 null 且不改动栈", () => {
+    expect(useHistoryStore.getState().undo()).toBeNull();
+    expect(useHistoryStore.getState().redo()).toBeNull();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+  });
+
+  it("新条目清空 redoStack；空补丁 pushEntry 被忽略", () => {
+    useHistoryStore.getState().pushEntry(makeEntry("a"));
+    useHistoryStore.getState().undo();
+    expect(useHistoryStore.getState().redoStack).toHaveLength(1);
+    useHistoryStore.getState().pushEntry(makeEntry("b"));
+    expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+
+    const v = useHistoryStore.getState().version;
+    useHistoryStore.getState().pushEntry({ token: {}, patch: {} });
+    expect(useHistoryStore.getState().version).toBe(v);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+  });
+
+  it("reserveEntry 立即占位并可更新补丁；updateEntryPatch 不递增 version", () => {
+    const v0 = useHistoryStore.getState().version;
+    const token = {};
+    useHistoryStore.getState().reserveEntry(token);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(useHistoryStore.getState().version).toBe(v0 + 1);
+    const patch = patchWithNode("n1");
+    useHistoryStore.getState().updateEntryPatch(token, patch);
+    expect(useHistoryStore.getState().undoStack[0]?.patch).toBe(patch);
+    expect(useHistoryStore.getState().version).toBe(v0 + 1);
+  });
+
+  it("cancelEntry 仅移除无净变化的任意栈位条目；非空条目拒绝取消", () => {
+    const tokenA = {};
+    const tokenB = {};
+    useHistoryStore.getState().reserveEntry(tokenA);
+    useHistoryStore.getState().pushEntry(makeEntry("b"));
+    useHistoryStore.getState().reserveEntry(tokenB);
+    const v = useHistoryStore.getState().version;
+
+    expect(useHistoryStore.getState().cancelEntry({})).toBe(false);
+    expect(useHistoryStore.getState().cancelEntry(tokenA)).toBe(true);
+    expect(useHistoryStore.getState().undoStack.map((entry) => entry.token)).not.toContain(tokenA);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(2);
+    expect(useHistoryStore.getState().version).toBe(v + 1);
+
+    // tokenB 已有补丁 → 拒绝取消
+    useHistoryStore.getState().updateEntryPatch(tokenB, patchWithNode("n2"));
+    expect(useHistoryStore.getState().cancelEntry(tokenB)).toBe(false);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(2);
+  });
+
+  it("50 条上限淘汰最旧条目；clear 递增 version", () => {
+    for (let i = 0; i < 55; i += 1) {
+      useHistoryStore.getState().pushEntry(makeEntry(`n${i}`));
+    }
+    expect(useHistoryStore.getState().undoStack).toHaveLength(50);
+    expect(useHistoryStore.getState().undoStack[0]?.patch.nodes?.changes[0]?.id).toBe("n5");
     const before = useHistoryStore.getState().version;
-    s.clear();
+    useHistoryStore.getState().clear();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
     expect(useHistoryStore.getState().version).toBe(before + 1);
   });
 });

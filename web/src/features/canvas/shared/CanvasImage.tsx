@@ -15,6 +15,30 @@ import { fileRefUrl } from "@/lib/file-url";
 import { useFileAccessUrl } from "@/lib/use-file-access-url";
 import { cn } from "@/lib/utils";
 
+/**
+ * 最近一次已就绪图片 URL（按 nodeId + 逻辑 src 缓存，有界 LRU）。
+ * 渐进挂载卸载节点外壳后重新挂载（shell → preview / full）时，CanvasImage 可先渲染
+ * 上次已就绪的旧图（浏览器 HTTP 缓存命中），再由分辨率 LOD 换档，避免骨架闪现。
+ */
+const LAST_READY_IMAGE_LIMIT = 500;
+const lastReadyImageUrls = new Map<string, string>();
+function readyImageCacheKey(nodeId: string, src: string): string {
+  return `${nodeId}\u0000${src}`;
+}
+function readCachedImageUrl(nodeId: string, src: string): string | null {
+  return lastReadyImageUrls.get(readyImageCacheKey(nodeId, src)) ?? null;
+}
+function rememberReadyImageUrl(nodeId: string, src: string, url: string): void {
+  const key = readyImageCacheKey(nodeId, src);
+  if (lastReadyImageUrls.get(key) === url) return;
+  lastReadyImageUrls.delete(key);
+  lastReadyImageUrls.set(key, url);
+  if (lastReadyImageUrls.size > LAST_READY_IMAGE_LIMIT) {
+    const oldest = lastReadyImageUrls.keys().next().value;
+    if (oldest !== undefined) lastReadyImageUrls.delete(oldest);
+  }
+}
+
 type Props = Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "loading"> & {
   nodeId: string;
   /** 引用值：存储 key 或外部 URL / data: / blob: 预览；URL 在此派生（渲染期唯一入口） */
@@ -72,10 +96,20 @@ function CanvasImageBody({ nodeId, src, displayUrl, suspend = false, placement =
   // 比较对象必须是访问地址：stale.url 与 accessUrl 同域，displayUrl 是逻辑 URL（signed 下永不相等）。
   // 渲染期同步（React 官方「依据 props 调整 state」写法）：新档位就绪与本次渲染
   // 同批提交，不会出现「已 ready 但还渲染旧骨架」的中间帧
-  const [stale, setStale] = useState<{ src: string; url: string } | null>(null);
+  const [stale, setStale] = useState<{ src: string; url: string } | null>(() => {
+    const cached = readCachedImageUrl(nodeId, src);
+    return cached ? { src, url: cached } : null;
+  });
+  if (stale === null) {
+    const cached = readCachedImageUrl(nodeId, src);
+    if (cached) setStale({ src, url: cached });
+  }
   if (result?.status === "ready" && (stale === null || stale.src !== src || stale.url !== result.url)) {
     setStale({ src, url: result.url });
   }
+  useEffect(() => {
+    if (result?.status === "ready") rememberReadyImageUrl(nodeId, src, result.url);
+  }, [nodeId, src, result]);
   const staleUrl = stale && stale.src === src ? stale.url : null;
 
   const Icon = PlaceholderIcon ?? PictureOutlined;

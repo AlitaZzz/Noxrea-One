@@ -13,9 +13,11 @@ import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 
 import type { CanvasData } from "../types";
 
+export const CANVAS_SAVE_PENDING_VERSION = 2;
+
 export interface CanvasSavePendingBatch {
+  version: typeof CANVAS_SAVE_PENDING_VERSION;
   mutationId: string;
-  baseRevision: number;
   operations: CanvasOperation[];
   /** 已确认基线 + operations 所得的文档（确认后推进基线用）。 */
   snapshot: CanvasData;

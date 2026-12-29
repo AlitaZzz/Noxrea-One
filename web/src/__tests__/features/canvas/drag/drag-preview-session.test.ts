@@ -74,6 +74,12 @@ function createHarness(nodes: AnyNode[], zoom = 1) {
   const session = new DragPreviewSession({
     root: { current: container },
     getNodes: () => store,
+    getSelectedNodeIds: () =>
+      new Set(
+        store
+          .filter((node) => (node as { selected?: boolean }).selected === true)
+          .map((node) => node.id),
+      ),
     setNodes,
     markDirtyImmediate,
     getZoom: () => zoom,

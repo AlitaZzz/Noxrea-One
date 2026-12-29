@@ -7,6 +7,7 @@ import {
   useNodeSelected,
   useNodeSelectionChange,
 } from "@/features/canvas/hooks/use-node-selected";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -17,13 +18,12 @@ import type { AnyNode } from "@/features/canvas/types";
  * - useNodeSelectionChange 挂载不回调，只在真正翻转时回调最新函数。
  */
 
-function node(id: string, selected = false): AnyNode {
+function node(id: string): AnyNode {
   return {
     id,
     type: "text-node",
     position: { x: 0, y: 0 },
     data: {},
-    selected,
     style: { width: 120, height: 80 },
   } as unknown as AnyNode;
 }
@@ -32,14 +32,20 @@ function setNodes(...nodes: AnyNode[]): void {
   useCanvasStore.setState({ nodes, edges: [] });
 }
 
+function select(...ids: string[]): void {
+  useCanvasRuntimeStore.getState().setSelectedNodeIds(ids);
+}
+
 afterEach(() => {
   cleanup();
   useCanvasStore.setState({ nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
 });
 
 describe("useNodeSelected", () => {
   it("只在目标节点选中态翻转时重渲染", () => {
     setNodes(node("a"), node("b"));
+    select();
     let renders = 0;
     const { result } = renderHook(() => {
       renders += 1;
@@ -49,7 +55,7 @@ describe("useNodeSelected", () => {
     expect(renders).toBe(1);
 
     // 其他节点选中：目标节点布尔不变，不重渲染
-    act(() => setNodes(node("a"), node("b", true)));
+    act(() => select("b"));
     expect(result.current).toBe(false);
     expect(renders).toBe(1);
 
@@ -58,26 +64,27 @@ describe("useNodeSelected", () => {
     expect(renders).toBe(1);
 
     // 目标节点选中：翻转一次、重渲染一次
-    act(() => setNodes(node("a", true), node("b", true)));
+    act(() => select("a", "b"));
     expect(result.current).toBe(true);
     expect(renders).toBe(2);
 
     // 已选中状态下节点列表被替换（拖动帧等）：布尔不变，不重渲染
-    act(() => setNodes(node("a", true), node("b", true)));
+    act(() => setNodes(node("a"), node("b")));
     expect(renders).toBe(2);
   });
 });
 
 describe("useMultiSelect", () => {
   it("按选中节点数是否 ≥2 翻转", () => {
-    setNodes(node("a", true), node("b"));
+    setNodes(node("a"), node("b"));
+    select("a");
     const { result } = renderHook(() => useMultiSelect());
     expect(result.current).toBe(false);
 
-    act(() => setNodes(node("a", true), node("b", true)));
+    act(() => select("a", "b"));
     expect(result.current).toBe(true);
 
-    act(() => setNodes(node("a"), node("b", true)));
+    act(() => select("b"));
     expect(result.current).toBe(false);
   });
 });
@@ -85,6 +92,7 @@ describe("useMultiSelect", () => {
 describe("useNodeSelectionChange", () => {
   it("挂载不回调，只在翻转时回调最新函数", () => {
     setNodes(node("a"), node("b"));
+    select();
     const first = vi.fn();
     const second = vi.fn();
     const { rerender } = renderHook(
@@ -95,15 +103,15 @@ describe("useNodeSelectionChange", () => {
     expect(first).not.toHaveBeenCalled();
 
     // 其他节点选中：目标节点未翻转，不回调
-    act(() => setNodes(node("a"), node("b", true)));
+    act(() => select("b"));
     expect(first).not.toHaveBeenCalled();
 
-    act(() => setNodes(node("a", true), node("b", true)));
+    act(() => select("a", "b"));
     expect(first).toHaveBeenCalledTimes(1);
     expect(first).toHaveBeenLastCalledWith(true);
 
     rerender({ onChange: second });
-    act(() => setNodes(node("a"), node("b", true)));
+    act(() => select("b"));
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenLastCalledWith(false);

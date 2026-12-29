@@ -25,7 +25,7 @@ export interface CanvasSlots {
     open: boolean;
     onOpenChange: (open: boolean) => void;
   }) => ReactNode;
-  /** 右上角账号头像菜单：由页面注入与项目页一致的账号菜单（含账号设置/主题/语言/管理后台/退出）；画布页可通过 api.openShortcuts 注入仅画布可见的快捷键入口。 */
+  /** 右上角账号头像菜单：由页面注入与项目页一致的账号菜单（含账号设置/主题/语言/管理后台/退出）；画布页可注入仅画布可见的快捷键与自定义工具栏入口。 */
   accountMenu: (api: { openShortcuts: () => void }) => ReactNode;
   /** 资源管理器中的资产快捷区：只注入插入动作。 */
   assetBrowser: (api: { onInsertAsset: (asset: AssetItem) => void }) => ReactNode;

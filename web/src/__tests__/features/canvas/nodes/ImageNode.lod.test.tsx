@@ -11,6 +11,7 @@ import { flushMicrotasks, nodeViewProps } from "@/__tests__/test-utils/canvas-no
 import { makeStorageKey } from "@/__tests__/test-utils/storage-fixtures";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import ImageNode from "@/features/canvas/nodes/ImageNode";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { ImageNodeData } from "@/features/canvas/types";
 vi.mock("@/lib/use-file-access-url", () => import("@/__tests__/test-utils/file-access-mock"));
@@ -63,6 +64,7 @@ function NodeView() {
 
 beforeEach(() => {
   canvasImages.length = 0;
+  useCanvasRuntimeStore.getState().resetRuntime();
   useCanvasStore.setState({
     ...useCanvasStore.getInitialState(),
     nodes: [{ id: "image", type: "image-node", position: { x: 0, y: 0 }, data: { ...data } }],
@@ -121,9 +123,10 @@ describe("ImageNode 的 LOD 接入", () => {
         id: "image",
         type: "image-node",
         position: { x: 0, y: 0 },
-        data: { ...data, upload: { uploading: true, previewUrl: "blob:preview", version: 1 } as ImageNodeData["upload"] },
+        data: { ...data },
       }],
     });
+    useCanvasRuntimeStore.getState().setUpload("image", { uploading: true, previewUrl: "blob:preview", version: 1 });
     render(<NodeView />);
     await flushMicrotasks();
     const preview = canvasImages.find((item) => item.src === "blob:preview");

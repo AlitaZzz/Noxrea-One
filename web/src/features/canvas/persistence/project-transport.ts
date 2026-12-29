@@ -8,7 +8,7 @@ import { apiRaw } from "@/lib/api/client";
 
 /**
  * 保存一批画布 operations：`PATCH /api/canvas/projects/{id}/operations`。
- * 请求体由保存器按请求合同序列化（`mutationId` / `baseRevision` / `lease` / `operations`）；
+ * 请求体由保存器按请求合同序列化（`mutationId` / `lease` / `operations`）；
  * 不做 keepalive（本地保存记录是「不丢」的根，页面卸载不发网络请求）。
  */
 export function saveProjectOperationsRaw(

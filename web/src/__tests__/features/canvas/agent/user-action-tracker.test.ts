@@ -28,7 +28,6 @@ function textNode(id: string, x = 0, y = 0, plainText = "hello"): AnyNode {
     position: { x, y },
     data: { label: `节点${id}`, plainText },
     style: { width: 200, height: 120 },
-    selected: false,
   } as unknown as AnyNode;
 }
 
@@ -139,13 +138,12 @@ describe("用户操作感知 tracker", () => {
     expect(drainOnce()?.updated[0].changes.position).toEqual({ from: [200, 0], to: [300, 0] });
   });
 
-  it("纯 selection 翻转不产生 diff", () => {
+  it("结构等价的对象重建不产生 diff", () => {
     const n = textNode("t1");
     setNodes([n]);
     drainOnce();
 
-    setNodes([{ ...n, selected: true }]);
-    setNodes([{ ...n, selected: false }]);
+    setNodes([{ ...n, data: { ...n.data } } as unknown as AnyNode]);
 
     expect(drainOnce()).toBeNull();
   });

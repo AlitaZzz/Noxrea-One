@@ -14,10 +14,11 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ClientUnsupportedError } from "@/features/canvas/editing/client-media/client-video";
 import VideoNode from "@/features/canvas/nodes/VideoNode";
+import { dispatchNodeAction } from "@/features/canvas/shared/node-action";
 import { playVideo, swapVideoSource } from "@/features/canvas/shared/video-playback-registry";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { VideoNodeData } from "@/features/canvas/types";
-import { EventNames } from "@/lib/constants";
 vi.mock("@/lib/use-file-access-url", () => import("@/__tests__/test-utils/file-access-mock"));
 
 const {
@@ -492,11 +493,12 @@ describe("VideoNode poster-first", () => {
   });
 
   it("上传中预览直接挂 blob 源，完成后回到海报（StrictMode 重挂不崩）", async () => {
-    setNodeData({ upload: { uploading: true, previewUrl: "blob:upload", version: 1 } as VideoNodeData["upload"] });
+    act(() => useCanvasRuntimeStore.getState().setUpload("video", { uploading: true, previewUrl: "blob:upload", version: 1 }));
     const view = render(<StrictMode><Scene /></StrictMode>);
     await flushMicrotasks();
     const preview = view.container.querySelector("video")!;
     expect(preview).toHaveAttribute("src", "blob:upload");
+    act(() => useCanvasRuntimeStore.getState().setUpload("video", null));
     setNodeData({});
     await flushMicrotasks();
     expect(view.container.querySelector("video")).toBeNull();
@@ -569,7 +571,7 @@ describe("VideoNode 编辑会话", () => {
   it("抽帧是服务端操作，静止态没有视频元素也能完成", async () => {
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "capture-frame", selection: { kind: "last" } } })));
+    act(() => { dispatchNodeAction("video", { type: "capture-frame", selection: { kind: "last" } }); });
     await flushMicrotasks();
     expect(captureFrameApi).toHaveBeenCalledWith(SOURCE_KEY, { kind: "last" }, expect.any(AbortSignal));
     expect(createImageNodeFromRef).toHaveBeenCalledWith({
@@ -589,7 +591,7 @@ describe("VideoNode 编辑会话", () => {
     captureFrameApi.mockImplementation(() => new Promise((resolve) => { resolveCapture = resolve; }));
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "capture-frame", selection: { kind: "last" } } })));
+    act(() => { dispatchNodeAction("video", { type: "capture-frame", selection: { kind: "last" } }); });
     await flushMicrotasks();
     setNodeData({ src: REPLACEMENT_KEY });
     await flushMicrotasks();
@@ -608,7 +610,7 @@ describe("VideoNode 编辑会话", () => {
     );
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "capture-frame", selection: { kind: "last" } } })));
+    act(() => { dispatchNodeAction("video", { type: "capture-frame", selection: { kind: "last" } }); });
     await flushMicrotasks();
     expect(createImageNodeFromRef).not.toHaveBeenCalled();
     expect(playbackError).toHaveBeenCalled();
@@ -619,7 +621,7 @@ describe("VideoNode 编辑会话", () => {
     stubNode(createVideoNodeFromRef, "clip-node", { x: 0, y: 0 });
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "extract-clip", start: 0, end: 2 } })));
+    act(() => { dispatchNodeAction("video", { type: "extract-clip", start: 0, end: 2 }); });
     await flushMicrotasks();
     expect(serverExtractClip).not.toHaveBeenCalled();
     expectDerivedVideoNode(CLIP_KEY);
@@ -632,7 +634,7 @@ describe("VideoNode 编辑会话", () => {
     stubNode(createVideoNodeFromRef, "clip-node", { x: 0, y: 0 });
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "extract-clip", start: 0, end: 2 } })));
+    act(() => { dispatchNodeAction("video", { type: "extract-clip", start: 0, end: 2 }); });
     await flushMicrotasks();
     expect(serverExtractClip).toHaveBeenCalledWith(SOURCE_KEY, 0, 2, expect.any(AbortSignal));
     expectDerivedVideoNode(CLIP_KEY);
@@ -652,7 +654,7 @@ describe("VideoNode 编辑会话", () => {
     );
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "extract-clip", start: 0, end: 2 } })));
+    act(() => { dispatchNodeAction("video", { type: "extract-clip", start: 0, end: 2 }); });
     await flushMicrotasks();
 
     fireEvent.click(screen.getByRole("button", { name: "busy-cancel" }));
@@ -671,7 +673,7 @@ describe("VideoNode 编辑会话", () => {
     stubNode(createVideoNodeFromRef, "crop-node", { x: 0, y: 0 });
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "crop-video-apply", rect } })));
+    act(() => { dispatchNodeAction("video", { type: "crop-video-apply", rect }); });
     await flushMicrotasks();
     expect(serverCropVideo).not.toHaveBeenCalled();
     expectDerivedVideoNode(CROP_KEY, rect.width, rect.height);
@@ -685,7 +687,7 @@ describe("VideoNode 编辑会话", () => {
     stubNode(createVideoNodeFromRef, "crop-node", { x: 0, y: 0 });
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "crop-video-apply", rect } })));
+    act(() => { dispatchNodeAction("video", { type: "crop-video-apply", rect }); });
     await flushMicrotasks();
     expect(serverCropVideo).toHaveBeenCalledWith(SOURCE_KEY, rect, expect.any(AbortSignal));
     expectDerivedVideoNode(CROP_KEY, rect.width, rect.height);
@@ -701,7 +703,7 @@ describe("VideoNode 编辑会话", () => {
     stubNode(createAudioNodeFromRef, "audio-node", { x: 5000, y: 220 });
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "detach-audio" } })));
+    act(() => { dispatchNodeAction("video", { type: "detach-audio" }); });
     await flushMicrotasks();
     expect(serverDetachAudio).not.toHaveBeenCalled();
     expectDerivedVideoNode(DETACH_VIDEO_KEY);
@@ -722,7 +724,7 @@ describe("VideoNode 编辑会话", () => {
     stubNode(createAudioNodeFromRef, "audio-node", { x: 5000, y: 220 });
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "detach-audio" } })));
+    act(() => { dispatchNodeAction("video", { type: "detach-audio" }); });
     await flushMicrotasks();
     expect(serverDetachAudio).toHaveBeenCalledWith(SOURCE_KEY, expect.any(AbortSignal));
     expectDerivedVideoNode(DETACH_VIDEO_KEY);
@@ -740,7 +742,7 @@ describe("VideoNode 编辑会话", () => {
     }));
     render(<Scene />);
     await flushMicrotasks();
-    act(() => window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, { detail: { nodeId: "video", action: "detach-audio" } })));
+    act(() => { dispatchNodeAction("video", { type: "detach-audio" }); });
     await flushMicrotasks();
     expect(createVideoNodeFromRef).not.toHaveBeenCalled();
     expect(createAudioNodeFromRef).not.toHaveBeenCalled();
@@ -766,9 +768,7 @@ describe("VideoNode create-template", () => {
   }
   function dispatchCreateTemplate(templateId: string) {
     act(() => {
-      window.dispatchEvent(new CustomEvent(EventNames.CANVAS_NODE_ACTION, {
-        detail: { nodeId: "video", action: "create-template", templateId },
-      }));
+      dispatchNodeAction("video", { type: "create-template", templateId });
     });
   }
 

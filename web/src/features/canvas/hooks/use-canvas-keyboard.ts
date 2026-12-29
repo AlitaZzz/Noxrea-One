@@ -11,6 +11,7 @@ import { useEffect, useRef } from "react";
 
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
+import { groupSelectedNodes, ungroupSelectedNodes } from "@/features/canvas/hooks/use-group-operations";
 import { useCanvasInputBlocked } from "@/features/canvas/root/CanvasInputGateContext";
 import { useCanvasShell } from "@/features/canvas/root/CanvasShellContext";
 import {
@@ -31,7 +32,6 @@ import {
 import { parsePasteEventContent, readSystemClipboard } from "@/features/canvas/shared/canvas-system-clipboard";
 import { isEditableTarget, isFloatingLayerTarget } from "@/features/canvas/shared/dom";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { EventNames } from "@/lib/constants";
 import i18n from "@/lib/i18n/config";
 
 /**
@@ -201,11 +201,11 @@ export function useCanvasKeyboard() {
       // 注意：按下 Shift 时 e.key 返回大写 'G'，必须用 toLowerCase() 匹配
       if (mod && e.key.toLowerCase() === "g" && !e.shiftKey) {
         e.preventDefault();
-        window.dispatchEvent(new CustomEvent(EventNames.CANVAS_GROUP_NODES));
+        groupSelectedNodes();
       }
       if (mod && e.key.toLowerCase() === "g" && e.shiftKey) {
         e.preventDefault();
-        window.dispatchEvent(new CustomEvent(EventNames.CANVAS_UNGROUP_NODES));
+        ungroupSelectedNodes();
       }
 
       // ---- Undo / Redo ----

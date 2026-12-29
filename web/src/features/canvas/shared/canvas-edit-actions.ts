@@ -19,6 +19,7 @@
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { cancelTidyAnimation } from "@/features/canvas/hooks/use-tidy-animation";
 import { createEdge, createTextNode, duplicateNode } from "@/features/canvas/node-defaults";
+import { canConnect } from "@/features/canvas/registry/node-registry";
 import {
   type CanvasClipboardEdge,
   type CanvasClipboardNode,
@@ -37,33 +38,39 @@ import { nodeAcceptsInput } from "@/features/canvas/shared/connection-rules";
 import { toAbsoluteNodes } from "@/features/canvas/shared/group-bounds";
 import { isGroupNode, memberParentId } from "@/features/canvas/shared/group-membership";
 import type { CanvasLayoutMode } from "@/features/canvas/shared/layout-modes";
-import { applySelection, updateSelection } from "@/features/canvas/shared/selection";
+import { clearSelectionState, setNodeSelection } from "@/features/canvas/shared/selection";
 import { computeSelectionLayout } from "@/features/canvas/shared/selection-layout";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { CanvasState } from "@/features/canvas/stores/canvas-store";
-import { markDirtyImmediate, markDirtyUndo, pushHistoryThrottled, takeCanvasSnapshot, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
+import { markDirtyImmediate, markDirtyUndo, useCanvasStore, withHistoryBatch } from "@/features/canvas/stores/canvas-store";
 import { MEDIA_EDITOR_NODE_ID_KEYS, NODE_UI_STATE_KEYS } from "@/features/canvas/stores/canvas-store";
+import { applyHistoryPatch, type HistoryEntry } from "@/features/canvas/stores/history-patch";
+import { resetHistoryCoalesce } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
 import type { AnyEdge, AnyNode, MediaGenFields } from "@/features/canvas/types";
-import type { HistorySnapshot } from "@/features/canvas/types";
 import { createNodesFromFiles } from "@/features/canvas/upload";
-import { canConnect, isGenerating, LAYOUT_GAP } from "@/lib/constants";
+import { isGenerating, LAYOUT_GAP } from "@/lib/constants";
 import { loadMediaImage } from "@/lib/load-media-image";
 
-/** 当前选中的节点 id */
+/** 当前选中的节点 id（按文档顺序返回，自动过滤已不存在的 id） */
 export function getSelectedNodeIds(): string[] {
+  const selected = useCanvasRuntimeStore.getState().selectedNodeIds;
+  if (selected.size === 0) return [];
   return useCanvasStore
     .getState()
-    .nodes.filter((n) => n.selected)
+    .nodes.filter((n) => selected.has(n.id))
     .map((n) => n.id);
 }
 
-/** 当前选中的边 id */
+/** 当前选中的边 id（按文档顺序返回，自动过滤已不存在的 id） */
 export function getSelectedEdgeIds(): string[] {
+  const selected = useCanvasRuntimeStore.getState().selectedEdgeIds;
+  if (selected.size === 0) return [];
   return useCanvasStore
     .getState()
-    .edges.filter((e) => e.selected)
+    .edges.filter((e) => selected.has(e.id))
     .map((e) => e.id);
 }
 
@@ -110,15 +117,13 @@ function toCanvasEdges(edges: CanvasClipboardEdge[]): AnyEdge[] {
  */
 export function nudgeSelectedNodes(direction: { x: number; y: number }, factor: number): boolean {
   const s = useCanvasStore.getState();
-  const selected = s.nodes.filter((n) => n.selected);
-  if (selected.length === 0) return false;
+  const ids = useCanvasRuntimeStore.getState().selectedNodeIds;
+  if (ids.size === 0) return false;
   const step = s.snapEnabled ? s.snapGridSize : 5;
   const dx = direction.x * step * factor;
   const dy = direction.y * step * factor;
   if (dx === 0 && dy === 0) return false;
-  const ids = new Set(selected.map((n) => n.id));
-  // 整段连续微调合并为一条撤销：首次微调压「微调前」快照，窗口内的后续微调并入
-  pushHistoryThrottled();
+  // 整段连续微调经记录器 300ms 合并为一条撤销
   s.setNodes(
     s.nodes.map((n) =>
       ids.has(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n
@@ -274,9 +279,7 @@ export function duplicateSelection(): boolean {
  */
 export function arrangeSelection(mode: CanvasLayoutMode): boolean {
   const state = useCanvasStore.getState();
-  const selectedIds = new Set(
-    state.nodes.filter((node) => node.selected).map((node) => node.id),
-  );
+  const selectedIds = new Set(useCanvasRuntimeStore.getState().selectedNodeIds);
   const { positions, movedCount } = computeSelectionLayout(
     state.nodes,
     state.edges,
@@ -286,12 +289,12 @@ export function arrangeSelection(mode: CanvasLayoutMode): boolean {
   if (positions.size === 0 || movedCount === 0) return false;
 
   // 离散操作必须绕过 300ms 节流；一次 setNodes 提交全部单元位置
-  useHistoryStore.getState().push(takeCanvasSnapshot());
   state.setNodes(
     state.nodes.map((node) => {
       const position = positions.get(node.id);
       return position ? { ...node, position } : node;
     }),
+    { forceHistory: true },
   );
   markDirtyImmediate();
   return true;
@@ -453,9 +456,7 @@ function pasteNodes(
     if (newEdges.length > 0) store.setEdges([...useCanvasStore.getState().edges, ...newEdges]);
   });
   // 粘贴后选中新节点，与键盘 Ctrl+V 行为保持一致
-  const latest = useCanvasStore.getState();
-  const pastedIds = new Set(newNodes.map((n) => n.id));
-  applySelection(latest.nodes, (n) => pastedIds.has(n.id), latest.setNodes);
+  setNodeSelection(newNodes.map((n) => n.id));
   markDirtyImmediate();
   return true;
 }
@@ -470,8 +471,7 @@ function createTextNodeWithContent(text: string, at: { x: number; y: number }): 
   (node.data as { content: string; plainText: string }).content = html;
   (node.data as { content: string; plainText: string }).plainText = text;
   useCanvasStore.getState().addNodes([node], { forceHistory: true });
-  const latest = useCanvasStore.getState();
-  applySelection(latest.nodes, (n) => n.id === node.id, latest.setNodes);
+  setNodeSelection([node.id]);
   markDirtyImmediate();
   return node;
 }
@@ -508,13 +508,12 @@ export function pasteFromClipboardContent(
 export function selectAllNodes(): void {
   const store = useCanvasStore.getState();
   if (store.nodes.length === 0) return;
-  applySelection(store.nodes, () => true, store.setNodes);
+  setNodeSelection(store.nodes.map((node) => node.id));
 }
 
 /** 单选：把选区收敛为指定节点（打开时间线编辑器前保证宿主是当前单选） */
 export function selectOnlyNode(nodeId: string): void {
-  const store = useCanvasStore.getState();
-  applySelection(store.nodes, (node) => node.id === nodeId, store.setNodes);
+  setNodeSelection([nodeId]);
 }
 
 /** 打开时间线编辑器：先收敛选区，再设置编辑器宿主 */
@@ -532,9 +531,7 @@ export function openTimelineEditor(nodeId: string): void {
  * 画布空白点击与 Esc 共用本实现。
  */
 export function clearSelection(): void {
-  const store = useCanvasStore.getState();
-  applySelection(store.nodes, () => false, store.setNodes);
-  applySelection(store.edges, () => false, (next) => store.setEdges(next, { skipHistory: true }));
+  clearSelectionState();
 }
 
 /** 删除当前选中的节点与连线。
@@ -574,67 +571,58 @@ export function canUndoNow(): boolean {
   return !hasGeneratingNode() && !isMediaEditorOpen();
 }
 
-/** 把历史快照恢复为画布当前状态（节点/边去选中，避免遗留悬空选区） */
-function restoreSnapshot(snapshot: HistorySnapshot): void {
-  // 整理动画每帧都在写节点位置，先停掉，否则下一帧会覆盖恢复出的布局
+/** 应用一条历史补丁并执行统一恢复副作用（守卫、动画取消、悬空宿主清理、清选中）。 */
+function restoreHistoryEntry(entry: HistoryEntry, direction: "undo" | "redo"): void {
   cancelTidyAnimation();
-  // 撤销/重做是程序化恢复，不算用户对画布内容做的增量修改，不进动作历史
   runSuppressed(() => {
     const s = useCanvasStore.getState();
-    // 编辑态宿主已随快照消失则退出对应编辑态（否则面板悬空指向不存在的节点）；
-    // 宿主仍在则面板保留，内容随快照恢复
-    const snapshotIds = new Set(snapshot.nodes.map((n) => n.id));
+    const next = applyHistoryPatch({ nodes: s.nodes, edges: s.edges }, entry.patch, direction);
+    const nextIds = new Set(next.nodes.map((node) => node.id));
     const uiPatch: Partial<CanvasState> = {};
     for (const key of NODE_UI_STATE_KEYS) {
       const hostId = s[key];
-      if (hostId && !snapshotIds.has(hostId)) {
+      if (hostId && !nextIds.has(hostId)) {
         (uiPatch as Record<string, null>)[key] = null;
       }
     }
     if (Object.keys(uiPatch).length > 0) useCanvasStore.setState(uiPatch);
-    // 历史快照恢复不属于时间线编辑器的合法写回；宿主仍打开时必须按未同步处理，
-    // 否则内部草稿与节点内容分叉后仍被当作「已同步」放行关闭或生成。
-    // 快照已删除时间线宿主时同步状态一并清空，避免残留旧 nodeId 永久阻断生成。
-    const timelineHostSurvives =
-      s.timelineNodeId !== null && snapshotIds.has(s.timelineNodeId);
+    const timelineHostSurvives = s.timelineNodeId !== null && nextIds.has(s.timelineNodeId);
     useCanvasStore.getState().setTimelineSyncState({
       status: "unknown",
       nodeId: timelineHostSurvives ? s.timelineNodeId : null,
     });
-    // 快照节点来自历史记录，引用天然是新的：这里只需清除选中态，
-    // 不必再克隆整表（updateSelection 对未变化项原样返回）。
-    // 写入必须无条件执行：快照恢复本身就要整表替换 store，与选区是否变化无关。
-    s.setNodes(updateSelection(snapshot.nodes, () => false));
-    s.setEdges(updateSelection(snapshot.edges, () => false), { skipHistory: true });
-    // 撤销/重做不恢复视口：相机跟随用户（与 Figma 等主流画布一致）。快照中的
-    // viewport 仅服务保存链路；写回会造成 store 与 React Flow 实际视口脱节
-    // （React Flow 只在挂载与 viewportSyncCount 变化时同步），进而把旧视口落库、
-    // 视口中心类锚点计算错位
-    if (snapshot.minimapVisible !== undefined) useCanvasStore.setState({ minimapVisible: snapshot.minimapVisible });
-    if (snapshot.snapEnabled !== undefined) useCanvasStore.setState({ snapEnabled: snapshot.snapEnabled });
+    // 内容回滚使被改动节点的在途上传会话失效（迟到的版本化回填不得再写入），
+    // 同时丢弃旧实测尺寸，让 React Flow 按恢复后的文档重新测量
+    const runtime = useCanvasRuntimeStore.getState();
+    for (const change of entry.patch.nodes?.changes ?? []) {
+      if (runtime.uploadsByNodeId.has(change.id)) runtime.setUpload(change.id, null);
+      if (runtime.measuredByNodeId.has(change.id)) runtime.setMeasured(change.id, null);
+    }
+    // 恢复出的节点 / 边清空选中态；skipHistory 避免恢复写回再次进入历史
+    s.setNodes([...next.nodes], { skipHistory: true });
+    s.setEdges([...next.edges], { skipHistory: true });
+    clearSelectionState();
   });
   markDirtyUndo();
 }
 
-/** 撤销：恢复到最近一次改动前的状态。@returns 是否实际执行了撤销 */
+/** 撤销：应用最近一条历史补丁的 before 状态。@returns 是否实际执行了撤销 */
 export function undoAction(): boolean {
-  // 统一守卫：生成期间 undo 全局快照会波及生成中节点的 taskBinding，导致 SSE
-  // 结果落在过期节点上或白等后 scanAndConnect 复活僵尸任务；媒体编辑面板打开
-  // 时面板拥有编辑现场，画布级恢复不得穿透
   if (!canUndoNow()) return false;
-  // 先捕获现场快照（进 redoStack，供 redo 回到撤销前），再弹出恢复目标
-  const prev = useHistoryStore.getState().undo(takeCanvasSnapshot());
-  if (!prev) return false;
-  restoreSnapshot(prev);
+  resetHistoryCoalesce();
+  const entry = useHistoryStore.getState().undo();
+  if (!entry) return false;
+  restoreHistoryEntry(entry, "undo");
   return true;
 }
 
-/** 重做：回到撤销前的现场状态。@returns 是否实际执行了重做 */
+/** 重做：应用刚撤销条目的 after 状态。@returns 是否实际执行了重做 */
 export function redoAction(): boolean {
   if (!canUndoNow()) return false;
-  // 先捕获现场快照（存回 undoStack，保证 redo 后还能再 undo），再弹出恢复目标
-  const next = useHistoryStore.getState().redo(takeCanvasSnapshot());
-  if (!next) return false;
-  restoreSnapshot(next);
+  resetHistoryCoalesce();
+  const entry = useHistoryStore.getState().redo();
+  if (!entry) return false;
+  restoreHistoryEntry(entry, "redo");
   return true;
 }
+

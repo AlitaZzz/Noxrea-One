@@ -14,8 +14,8 @@
 import type { RefObject } from "react";
 
 import type { Point } from "@/features/canvas/shared/geometry";
+import { getNodeMeasured, useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
-import type { HistorySnapshot } from "@/features/canvas/types";
 
 import { computeResizeSize, type ResizeSize, type ResizeStart } from "./resize-geometry";
 
@@ -28,9 +28,6 @@ export interface ResizeSessionDeps {
   setNodes: (nodes: AnyNode[]) => void;
   /** 提交后立即落库（缩放期不 markDirty） */
   markDirtyImmediate: () => void;
-  /** 按下时的历史快照：有变化时提交一条 */
-  takeSnapshot: () => HistorySnapshot;
-  pushHistory: (snapshot: HistorySnapshot) => void;
 }
 
 export interface ResizeBeginOptions {
@@ -78,13 +75,14 @@ function toCssSize(value: unknown): string | null {
 }
 
 function captureStoreGeometry(node: AnyNode): StoreGeometry {
+  const measured = getNodeMeasured(node.id);
   return {
     width: numericStyleSize(node.style?.width),
     height: numericStyleSize(node.style?.height),
     x: node.position.x,
     y: node.position.y,
-    measuredWidth: node.measured?.width ?? null,
-    measuredHeight: node.measured?.height ?? null,
+    measuredWidth: measured?.width ?? null,
+    measuredHeight: measured?.height ?? null,
   };
 }
 
@@ -92,13 +90,14 @@ function captureStoreGeometry(node: AnyNode): StoreGeometry {
 function sameStoreGeometry(node: AnyNode, base: StoreGeometry): boolean {
   const width = numericStyleSize(node.style?.width);
   const height = numericStyleSize(node.style?.height);
+  const measured = getNodeMeasured(node.id);
   return (
     width === base.width &&
     height === base.height &&
     node.position.x === base.x &&
     node.position.y === base.y &&
-    (node.measured?.width ?? null) === base.measuredWidth &&
-    (node.measured?.height ?? null) === base.measuredHeight
+    (measured?.width ?? null) === base.measuredWidth &&
+    (measured?.height ?? null) === base.measuredHeight
   );
 }
 
@@ -112,7 +111,6 @@ export class ResizeSession {
   private storeGeometry: StoreGeometry | null = null;
   private originalInline: InlineSize | null = null;
   private min: ResizeSize = { width: 0, height: 0 };
-  private snapshot: HistorySnapshot | null = null;
   private lastPointer: Point | null = null;
   private pendingPointer: Point | null = null;
   private lastApplied: ResizeSize | null = null;
@@ -124,6 +122,11 @@ export class ResizeSession {
   /** 活动期（含提交后等待渲染层采用）内，本节点的尺寸回传由会话消费 */
   isResizingNode(nodeId: string): boolean {
     return this.active && this.nodeId === nodeId;
+  }
+
+  /** 是否存在活动缩放会话（含提交后等待渲染层采用） */
+  isActive(): boolean {
+    return this.active;
   }
 
   /**
@@ -158,7 +161,6 @@ export class ResizeSession {
     this.storeGeometry = captureStoreGeometry(node);
     this.originalInline = { width: wrapper.style.width, height: wrapper.style.height };
     this.min = { width: options.minWidth, height: options.minHeight };
-    this.snapshot = this.deps.takeSnapshot();
     this.lastPointer = options.pointer;
     this.pendingPointer = null;
     this.lastApplied = null;
@@ -299,21 +301,20 @@ export class ResizeSession {
       return;
     }
 
+    // 提交必须同时写运行态实测：预览期 DOM 已到终值，不会再触发 ResizeObserver，
+    // 缺 measured 时 adoptUserNodes 会用投影旧值覆盖内部实测（规则 4.3）
+    useCanvasRuntimeStore.getState().setMeasured(this.nodeId, {
+      width: size.width,
+      height: size.height,
+    });
     const next = nodes.map((n) =>
       n.id === this.nodeId
-        ? ({
-            ...n,
-            style: { ...n.style, width: size.width, height: size.height },
-            // 提交必须同时写实测：预览期 DOM 已到终值，不会再触发 ResizeObserver，
-            // 缺 measured 时 adoptUserNodes 会用 store 旧值覆盖内部实测（规则 4.3）
-            measured: { width: size.width, height: size.height },
-          } as AnyNode)
+        ? ({ ...n, style: { ...n.style, width: size.width, height: size.height } } as AnyNode)
         : n,
     );
     this.commitPending = true;
     this.deps.setNodes(next);
     this.deps.markDirtyImmediate();
-    if (this.snapshot) this.deps.pushHistory(this.snapshot);
   }
 
   private restoreOriginalInline(): void {
@@ -364,7 +365,6 @@ export class ResizeSession {
     this.storeGeometry = null;
     this.originalInline = null;
     this.min = { width: 0, height: 0 };
-    this.snapshot = null;
     this.lastPointer = null;
     this.pendingPointer = null;
     this.lastApplied = null;

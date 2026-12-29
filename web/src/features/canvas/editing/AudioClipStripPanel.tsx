@@ -410,7 +410,7 @@ export default function AudioClipStripPanel({ nodeId, audioRef, onClose }: Audio
       自动清除 audioClipNodeId 关闭面板；Esc / 点空白是通用退出路径 */
   const handleConfirm = useCallback(() => {
     if (!rangeValid || !audioKey) return;
-    dispatchNodeAction(nodeId, "extract-audio-clip", { start: inTime, end: outTime });
+    dispatchNodeAction(nodeId, { type: "extract-audio-clip", start: inTime, end: outTime });
   }, [rangeValid, audioKey, nodeId, inTime, outTime]);
 
   const clipHandleRenderer = (which: "in" | "out", ratio: number) => (

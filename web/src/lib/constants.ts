@@ -1,7 +1,7 @@
 /**
  * 全局常量集中定义。
  * 包含节点类型枚举、资产分类等运行时常量，视口与缩放默认值、
- * 历史栈上限、各类节点默认 / 最小尺寸、布局间距以及自定义事件名 EventNames。
+ * 历史栈上限、各类节点默认 / 最小尺寸、布局间距。
  *
  * 注意：本文件承载所有「运行时常量 / 函数」，类型定义请放在 lib/types/*。
  */
@@ -39,21 +39,12 @@ export const NODE_TITLE_HEIGHT = 28;
  *  创建空节点 / 清空回退 / 面板选比例 / 生成落地四处统一，避免节点尺寸跳变 */
 export const DEFAULT_NODE_HEIGHT = DEFAULT_NODE_CONTENT_HEIGHT + NODE_TITLE_HEIGHT;
 
-// 文本节点：无媒体内容区压缩问题，保持 16:9 内容区口径（不含标题栏补偿），不跟随媒体节点
-export const TEXT_NODE_DEFAULT_WIDTH = DEFAULT_NODE_WIDTH;
-export const TEXT_NODE_DEFAULT_HEIGHT = DEFAULT_NODE_CONTENT_HEIGHT;
-export const TEXT_NODE_MIN_WIDTH = DEFAULT_NODE_WIDTH;
-export const TEXT_NODE_MIN_HEIGHT = DEFAULT_NODE_CONTENT_HEIGHT;
 
-export const DIRECTOR_NODE_DEFAULT_WIDTH = 350;
-export const DIRECTOR_NODE_DEFAULT_HEIGHT = 400;
 
 // Group node
 export const GROUP_NODE_PADDING = 40;
 /** 组 body 顶部内缩：标题带 + body 内边距。编组创建、refit 与组内布局共用。 */
 export const GROUP_BODY_TOP_INSET = NODE_TITLE_HEIGHT + GROUP_NODE_PADDING;
-export const GROUP_NODE_MIN_WIDTH = 200;
-export const GROUP_NODE_MIN_HEIGHT = 120;
 
 // 布局节点间距 & 磁吸边对边间距
 export const LAYOUT_GAP = 60;
@@ -89,13 +80,7 @@ export const TIDY_ANIMATION_DURATION = 300;
 /** 超过该节点数直接落位不播动画，避免每帧 setNodes 掉帧 */
 export const TIDY_MAX_ANIMATED_NODES = 80;
 
-// Audio node (fixed size, ~0.7x of image default, no resize)
-export const AUDIO_NODE_WIDTH = 420;
-export const AUDIO_NODE_HEIGHT = 237;
 
-// Timeline node (fixed-size card, editor is a full-screen modal)
-export const TIMELINE_NODE_WIDTH = 480;
-export const TIMELINE_NODE_HEIGHT = 300;
 
 // Image/video thumbnail display (short side max pixels)
 /** 节点显示尺寸上限（长边约束，px） */
@@ -130,20 +115,6 @@ export function isGenerating(binding: TaskBinding | undefined): boolean {
   return binding?.status === "pending" || binding?.status === "processing";
 }
 
-// ── Node colors（原 node-colors.ts，合并至此） ──
-// 节点类型对应的语义色，用于类型图标与 handle 着色（小地图不再按类型区分颜色）。
-// 取值属于「分类色板」：与青柠主题同屏和谐（明度接近、饱和度克制），
-// 但彼此色相拉开，保证一眼能区分类型。
-// 文本节点直接复用品牌青柠，因为它是画布里最常出现的类型。
-export const NODE_TYPE_COLOR: Record<string, string> = {
-  [NODE_TYPE.TEXT]: "#c7f43d",
-  [NODE_TYPE.IMAGE]: "#4ade80",
-  [NODE_TYPE.VIDEO]: "#38bdf8",
-  [NODE_TYPE.AUDIO]: "#ffb020",
-  [NODE_TYPE.GROUP]: "#a78bfa",
-  [NODE_TYPE.DIRECTOR]: "#a78bfa",
-  [NODE_TYPE.TIMELINE]: "#f472b6",
-};
 
 // ── 连接轨道（Handle）与连线端点 ──
 // 连接轨道悬浮于节点边缘外侧：宽 RAIL_WIDTH（组内成员按组边界夹窄，见
@@ -245,45 +216,6 @@ export const EDGE_BASE_STYLE = {
 /** 节点之间连线上的动态流光色，固定使用品牌青柠以保持画布语义一致。 */
 export const EDGE_FLOW_COLOR = "#c7f43d";
 
-// ── 节点连接规则 ──
-// 连接规则区分「输入」与「输出」两个方向：
-//   • 输出规则：从某节点右侧 source Handle 拖出时，可创建的目标节点类型。
-//   • 输入规则：从某节点左侧 target Handle 拉入时，可接受的来源节点类型。
-// 规则（依据产品定义）：
-//   文本节点 输入 → 文本、音频、图片、视频    输出 → 文本、音频、图片、视频
-//   图片节点 输入 → 文本、图片               输出 → 文本、图片、视频
-//   视频节点 输入 → 文本、图片、音频、视频    输出 → 文本、视频
-//   音频节点 输入 → 文本、音频               输出 → 文本、音频、视频
-export const VALID_CONNECTION_OUTPUTS: Record<string, readonly string[]> = {
-  [NODE_TYPE.TEXT]:  [NODE_TYPE.TEXT, NODE_TYPE.AUDIO, NODE_TYPE.IMAGE, NODE_TYPE.VIDEO],
-  [NODE_TYPE.IMAGE]: [NODE_TYPE.TEXT, NODE_TYPE.IMAGE, NODE_TYPE.VIDEO],
-  [NODE_TYPE.VIDEO]: [NODE_TYPE.TEXT, NODE_TYPE.VIDEO],
-  [NODE_TYPE.AUDIO]: [NODE_TYPE.TEXT, NODE_TYPE.AUDIO, NODE_TYPE.VIDEO],
-};
-
-const VALID_CONNECTION_INPUTS: Record<string, readonly string[]> = {
-  [NODE_TYPE.TEXT]:  [NODE_TYPE.TEXT, NODE_TYPE.AUDIO, NODE_TYPE.IMAGE, NODE_TYPE.VIDEO],
-  [NODE_TYPE.IMAGE]: [NODE_TYPE.TEXT, NODE_TYPE.IMAGE],
-  [NODE_TYPE.VIDEO]: [NODE_TYPE.TEXT, NODE_TYPE.IMAGE, NODE_TYPE.AUDIO, NODE_TYPE.VIDEO],
-  [NODE_TYPE.AUDIO]: [NODE_TYPE.TEXT, NODE_TYPE.AUDIO],
-};
-
-/**
- * 判断从 sourceType 到 targetType 的连接是否合法。
- * @param sourceType 连接起点（source Handle 所在）节点类型
- * @param targetType 连接终点（target Handle 所在）节点类型
- */
-export function canConnect(sourceType: string | undefined, targetType: string | undefined): boolean {
-  if (!sourceType || !targetType) return false;
-  return VALID_CONNECTION_OUTPUTS[sourceType]?.includes(targetType) ?? false;
-}
-
-/** 判断从某节点输入框（target）可以接受的目标节点类型是否合法 */
-export function canConnectToInput(inputType: string | undefined, sourceType: string | undefined): boolean {
-  if (!inputType || !sourceType) return false;
-  return VALID_CONNECTION_INPUTS[inputType]?.includes(sourceType) ?? false;
-}
-
 // ── 分组节点配色 ──
 // 分组节点的可选配色，用于视觉归类。每个色项提供色板描边色与表面叠色；
 // 组表面 = 不透明组底色 --canvas-group-bg + 16% 叠色（对齐即梦
@@ -338,14 +270,3 @@ export function getGroupSurfaceBackground(key?: string): string {
     : "var(--canvas-group-bg)";
 }
 
-// ── 画布自定义事件名（原 event-names.ts，合并至此） ──
-// 仅承载「跨组件命令」类事件（节点操作 / 成组取消成组）；节点数据写入已
-// 拆除事件总线，由节点组件直调 store.updateNodeVisual 单写通道。
-export const EventNames = {
-  /** 节点操作（来自 NodeToolbar，由节点组件处理） */
-  CANVAS_NODE_ACTION: "canvas:node-action",
-  /** 编组 */
-  CANVAS_GROUP_NODES: "canvas:group-nodes",
-  /** 取消编组 */
-  CANVAS_UNGROUP_NODES: "canvas:ungroup-nodes",
-} as const;

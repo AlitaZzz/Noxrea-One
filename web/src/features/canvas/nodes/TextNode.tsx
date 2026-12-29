@@ -20,10 +20,12 @@ import { TextIcon } from "@/components/ui/AppIcon";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import ConnectionSideRail from "@/features/canvas/controls/ConnectionSideRail";
 import RichTextPanel from "@/features/canvas/editing/RichTextPanel";
+import { getNodeMinSize } from "@/features/canvas/registry/node-registry";
 import LimeRing from "@/features/canvas/shared/LimeRing";
+import { useNodeActionHandler } from "@/features/canvas/shared/node-action";
 import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { TextNode as TextNodeType } from "@/features/canvas/types";
-import { EventNames, isGenerating, TEXT_NODE_MIN_HEIGHT, TEXT_NODE_MIN_WIDTH } from "@/lib/constants";
+import { isGenerating, NODE_TYPE } from "@/lib/constants";
 import { sanitizeFileName } from "@/lib/utils/file-name";
 import { copyText, downloadTextFile } from "@/lib/utils/text-export";
 
@@ -157,23 +159,10 @@ function TextNode({ id, data }: NodeProps<TextNodeType>) {
     downloadTextFile(`${name}.md`, md);
   }, [getMarkdown, data.label, t]);
 
-  // Listen for node action events from NodeToolbar
-  const actionRefs = useRef({ handleCopy, handleDownload });
-  useEffect(() => {
-    actionRefs.current = { handleCopy, handleDownload };
-  }, [handleCopy, handleDownload]);
-  useEffect(() => {
-    function onNodeAction(e: Event) {
-      const ce = e as CustomEvent;
-      if (ce.detail?.nodeId !== id) return;
-      switch (ce.detail?.action) {
-        case "copy": void actionRefs.current.handleCopy(); break;
-        case "download": actionRefs.current.handleDownload(); break;
-      }
-    }
-    window.addEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-    return () => window.removeEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-  }, [id]);
+  useNodeActionHandler(id, (action) => {
+    if (action.type === "copy") void handleCopy();
+    else if (action.type === "download") handleDownload();
+  });
 
   // 编辑状态下阻止 mousedown 冒泡到 React Flow 画布，避免拖动节点/触发框选
   useEffect(() => {
@@ -250,8 +239,8 @@ function TextNode({ id, data }: NodeProps<TextNodeType>) {
 
       <SelectionResizeHandle
         nodeId={id}
-        minWidth={TEXT_NODE_MIN_WIDTH}
-        minHeight={TEXT_NODE_MIN_HEIGHT}
+        minWidth={getNodeMinSize(NODE_TYPE.TEXT).width}
+        minHeight={getNodeMinSize(NODE_TYPE.TEXT).height}
       />
 
       <ConnectionSideRail side="left" type="target" />

@@ -17,7 +17,9 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
   },
 }));
 
+import { undoAction } from "@/features/canvas/shared/canvas-edit-actions";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { resetHistoryRecorderForTests } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { AnyEdge, AnyNode } from "@/features/canvas/types";
 import {
@@ -93,6 +95,7 @@ const FACTORIES: ReadonlyArray<readonly [string, DerivedFactory]> = [
 beforeEach(() => {
   useHistoryStore.getState().clear();
   useCanvasStore.setState({ nodes: [makeSourceNode()], edges: [] });
+  resetHistoryRecorderForTests({ nodes: useCanvasStore.getState().nodes, edges: [] });
 });
 
 afterEach(() => {
@@ -117,9 +120,14 @@ for (const [name, create] of FACTORIES) {
         useCanvasStore.getState().edges.some((e) => e.source === "source" && e.target === node.id),
       ).toBe(true);
 
-      const snapshot = useHistoryStore.getState().undoStack.at(-1)!;
-      expect(snapshot.nodes.some((n) => n.id === node.id)).toBe(false);
-      expect(snapshot.edges.some((e) => e.source === "source" && e.target === node.id)).toBe(false);
+      const entry = useHistoryStore.getState().undoStack.at(-1)!;
+      const nodeChange = entry.patch.nodes?.changes.find((change) => change.id === node.id);
+      expect(nodeChange?.before).toBeUndefined();
+      expect(nodeChange?.after).toBeDefined();
+      // 撤销回退派生节点与连线；重做恢复
+      expect(undoAction()).toBe(true);
+      expect(useCanvasStore.getState().nodes.some((n) => n.id === node.id)).toBe(false);
+      expect(useCanvasStore.getState().edges.some((e) => e.target === node.id)).toBe(false);
     });
   });
 }
@@ -170,8 +178,11 @@ describe("commitDerivedNodes 批量守卫", () => {
     expect(edges.filter((e) => e.source === "source" && ids.has(e.target))).toHaveLength(2);
     expect(edges.some((e) => e.id === "existing")).toBe(true);
 
-    const snapshot = useHistoryStore.getState().undoStack.at(-1)!;
-    expect(snapshot.nodes.some((n) => ids.has(n.id))).toBe(false);
-    expect(snapshot.edges.some((e) => e.source === "source" && ids.has(e.target))).toBe(false);
+    const entry = useHistoryStore.getState().undoStack.at(-1)!;
+    expect(entry.patch.nodes?.changes.filter((change) => ids.has(change.id)).every((change) => change.before === undefined)).toBe(true);
+    expect(undoAction()).toBe(true);
+    expect(useCanvasStore.getState().nodes.some((n) => ids.has(n.id))).toBe(false);
+    expect(useCanvasStore.getState().edges.some((e) => ids.has(e.target))).toBe(false);
+    expect(useCanvasStore.getState().edges.some((e) => e.id === "existing")).toBe(true);
   });
 });

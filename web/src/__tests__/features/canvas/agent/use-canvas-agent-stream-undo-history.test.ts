@@ -112,12 +112,12 @@ describe("Agent 回合撤销快照时序", () => {
     // 恰好两条：回合快照（先）+ 用户中途编辑快照（后），执行器写入零压栈
     const stack = useHistoryStore.getState().undoStack;
     expect(stack.length).toBe(2);
-    // 栈底是回合快照：回合开始前的状态（n1 在原位、无 user-node）
-    expect(stack[0].nodes.find((n) => n.id === "n1")!.position).toEqual({ x: 0, y: 0 });
-    expect(stack[0].nodes.some((n) => n.id === "user-node")).toBe(false);
-    // 其上是用户编辑快照：n1 已移动、user-node 尚未加入
-    expect(stack[1].nodes.find((n) => n.id === "n1")!.position).toEqual({ x: 500, y: 500 });
-    expect(stack[1].nodes.some((n) => n.id === "user-node")).toBe(false);
+    // 栈底是回合补丁：只覆盖回合自身触达的 n1（before 原位 → after 位移），不包含用户新增实体的补丁
+    const turnChange = stack[0].patch.nodes?.changes.find((change) => change.id === "n1");
+    expect(turnChange?.before?.position).toEqual({ x: 0, y: 0 });
+    expect(turnChange?.after?.position).toEqual({ x: 500, y: 500 });
+    // 其上是用户编辑补丁：新增 user-node
+    expect(stack[1].patch.nodes?.changes.some((change) => change.id === "user-node" && change.before === undefined && change.after)).toBe(true);
 
     // 撤销逐级回退：先用户编辑、再整撤回合
     expect(undoAction()).toBe(true);

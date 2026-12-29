@@ -340,6 +340,21 @@ describe("CanvasImage", () => {
   });
 });
 
+  it("卸载重挂（shell → preview）先渲染最近已就绪旧图，不闪骨架", async () => {
+    const item = { nodeId: "near", src: "/cached-remount.png", alt: "cached" };
+    const first = render(<Scene items={[item]} />);
+    await flush();
+    await loaded(BrowserImage.instances[0]);
+    expect(screen.getByRole("img", { name: "cached" }).tagName).toBe("IMG");
+    first.unmount();
+
+    render(<Scene items={[item]} />);
+    await flush();
+    const image = screen.getByRole("img", { name: "cached" });
+    expect(image.tagName).toBe("IMG");
+    expect(image.getAttribute("src")).toBe("/cached-remount.png");
+  });
+
 describe("CanvasImage LOD（specs/canvas/canvas-media-resolution-lod.md 规则 6）", () => {
   async function settled() {
     await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });

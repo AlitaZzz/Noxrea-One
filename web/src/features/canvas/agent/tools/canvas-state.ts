@@ -7,6 +7,7 @@
 "use client";
 
 import { buildNodeIndex, nodeAbsolutePosition } from "@/features/canvas/shared/group-bounds";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { getLiveViewport, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 
 /** 标题兜底截断（标题一般很短，仅防异常超长） */
@@ -41,10 +42,13 @@ export interface SerializedCanvasState {
  */
 export function serializeCanvasState(): SerializedCanvasState {
   const store = useCanvasStore.getState();
+  const selectedNodeIds = useCanvasRuntimeStore.getState().selectedNodeIds;
   const vp = getLiveViewport();
 
   // 选中节点排最前：结构性截断时选中节点详情永不丢失，其余保持原顺序
-  const ordered = [...store.nodes].sort((a, b) => Number(b.selected ?? false) - Number(a.selected ?? false));
+  const ordered = [...store.nodes].sort(
+    (a, b) => Number(selectedNodeIds.has(b.id)) - Number(selectedNodeIds.has(a.id)),
+  );
   const nodeById = buildNodeIndex(store.nodes);
   const nodes = ordered.map((n) => {
     const data = n.data as Record<string, unknown>;
@@ -60,13 +64,13 @@ export function serializeCanvasState(): SerializedCanvasState {
     const label = typeof data.label === "string" ? data.label : "";
     if (label) out.label = truncate(label, LABEL_MAX);
     if (typeof data.src === "string" && data.src) out.hasSrc = true;
-    if (n.selected) out.selected = true;
+    if (selectedNodeIds.has(n.id)) out.selected = true;
     return out;
   });
 
   return {
     viewport: { x: Math.round(vp.x), y: Math.round(vp.y), zoom: Math.round(vp.zoom * 100) / 100 },
-    selection: store.nodes.filter((n) => n.selected).map((n) => n.id),
+    selection: store.nodes.filter((n) => selectedNodeIds.has(n.id)).map((n) => n.id),
     nodes,
     edges: store.edges.map((e) => ({ source: e.source, target: e.target })),
   };

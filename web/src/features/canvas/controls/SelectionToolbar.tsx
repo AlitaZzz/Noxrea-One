@@ -13,22 +13,10 @@
 "use client";
 
 import { Panel, useStore, useViewport } from "@xyflow/react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  CopyOutlined,
-  DeleteOutlined,
-  DuplicateIcon,
-  EllipsisOutlined,
-  GridLayoutIcon,
-  GroupGridIcon,
-  GroupIcon,
-  HorizontalLayoutIcon,
-  SmartLayoutIcon,
-  UngroupIcon,
-  VerticalLayoutIcon,
-} from "@/components/ui/AppIcon";
+import { EllipsisOutlined } from "@/components/ui/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -41,6 +29,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { useCopySelectionSnapshot } from "@/features/canvas/hooks/use-canvas-clipboard-feedback";
+import {
+  arrangeGroupLayout,
+  groupSelectedNodes,
+  ungroupSelectedNodes,
+} from "@/features/canvas/hooks/use-group-operations";
+import {
+  type CanvasCommandContext,
+  type CanvasCommandMenuItem,
+  NOOP_COMMAND_PORTS,
+} from "@/features/canvas/registry/command-definition";
+import { useToolPrefs } from "@/features/canvas/registry/tool-persistence";
+import { type ResolvedTool,resolveSurface } from "@/features/canvas/registry/tool-registry";
 import type { SelectionChromeBounds } from "@/features/canvas/shared/canvas-derived";
 import {
   arrangeSelection,
@@ -49,7 +49,7 @@ import {
 } from "@/features/canvas/shared/canvas-edit-actions";
 import type { Rect } from "@/features/canvas/shared/geometry";
 import type { CanvasLayoutMode } from "@/features/canvas/shared/layout-modes";
-import { EventNames, SELECTION_LAYOUT_SMART_MAX_UNITS } from "@/lib/constants";
+import { SELECTION_LAYOUT_SMART_MAX_UNITS } from "@/lib/constants";
 import { clamp } from "@/lib/utils/number";
 
 /** 工具条与选区包围盒的固定视觉间距（屏幕像素） */
@@ -83,6 +83,33 @@ interface SelectionToolbarProps {
   onDelete: () => void;
 }
 
+function renderChildItems(items: CanvasCommandMenuItem[]) {
+  return items.map((item) => {
+    if (item.type === "divider") return <DropdownMenuSeparator key={item.key} />;
+    if (item.type === "label") {
+      return (
+        <DropdownMenuLabel
+          key={item.key}
+          className="max-w-56 whitespace-normal font-normal leading-snug"
+        >
+          {item.label}
+        </DropdownMenuLabel>
+      );
+    }
+    return (
+      <DropdownMenuItem
+        key={item.key}
+        disabled={item.disabled}
+        variant={item.danger ? "destructive" : "default"}
+        onSelect={() => item.onSelect?.()}
+      >
+        {item.icon}
+        {item.label}
+      </DropdownMenuItem>
+    );
+  });
+}
+
 export const SelectionToolbar = memo(function SelectionToolbar({
   count,
   hasGroup,
@@ -97,6 +124,71 @@ export const SelectionToolbar = memo(function SelectionToolbar({
   onDelete,
 }: SelectionToolbarProps) {
   const { t } = useTranslation();
+  useToolPrefs();
+  const ctx: CanvasCommandContext = {
+    surface: "selection-toolbar",
+    t: t as unknown as (key: string, options?: Record<string, unknown>) => string,
+    state: {
+      hasGroup,
+      canLayout,
+      smartLayoutDisabled,
+      tidyDisabled: false,
+      canUndo: false,
+      canRedo: false,
+      undoBlocked: false,
+      hasNodes: count > 0,
+      hasSelection: count > 0,
+      canGroup: !hasGroup && count >= 2,
+      singleImageSrc: null,
+      gridOpen: false,
+      speedMode: false,
+      dismissSignal: 0,
+      editableKey: null,
+    },
+    ports: {
+      ...NOOP_COMMAND_PORTS,
+      copySelection: onCopy,
+      duplicateSelection: onDuplicate,
+      deleteSelection: onDelete,
+      groupSelection: onGroup,
+      ungroupSelection: onUngroup,
+      arrangeSelection: (mode) => onLayout(mode),
+      arrangeGroupLayout: (nodeId, mode) => arrangeGroupLayout(nodeId, mode),
+    },
+  };
+  const tools = resolveSurface("selection-toolbar", ctx);
+  const primary = tools.filter((tool) => tool.placement.category !== "more");
+  const more = tools.filter((tool) => tool.placement.category === "more");
+
+  const renderPrimary = (tool: ResolvedTool) => {
+    if (tool.children) {
+      return (
+        <DropdownMenu key={`layout:${selectionKey}`}>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="ghost">
+              {tool.icon}
+              {tool.label}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="bottom" align="center" closeAnimation={false}>
+            {renderChildItems(tool.children)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      );
+    }
+    return (
+      <Button
+        key={tool.key}
+        size="sm"
+        variant="ghost"
+        disabled={Boolean(tool.disabledReasonKey)}
+        onClick={() => void tool.run?.()}
+      >
+        {tool.icon}
+        {tool.label}
+      </Button>
+    );
+  };
 
   return (
     <Card
@@ -107,85 +199,36 @@ export const SelectionToolbar = memo(function SelectionToolbar({
         {t("canvas.selection.count", { count })}
       </span>
       <Separator orientation="vertical" className="mx-1 h-5 self-center" />
-      {hasGroup ? (
-        <Button size="sm" variant="ghost" onClick={onUngroup}>
-          <UngroupIcon style={{ width: 16, height: 16 }} />
-          {t("common.ungroup")}
-        </Button>
-      ) : (
-        <Button size="sm" variant="ghost" onClick={onGroup}>
-          <GroupIcon style={{ width: 16, height: 16 }} />
-          {t("common.group")}
-        </Button>
-      )}
-      {canLayout && (
-        <DropdownMenu key={`layout:${selectionKey}`}>
-          {/* 与「更多」同样不使用 Tooltip：Radix Tooltip 会吞掉下一次 Esc，
-              破坏「第一次 Esc 关菜单、第二次 Esc 清空选区」的约定。 */}
+      {primary.map((tool) => (
+        <Fragment key={tool.key}>{renderPrimary(tool)}</Fragment>
+      ))}
+      {more.length > 0 && (
+        <DropdownMenu key={`more:${selectionKey}`}>
           <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="ghost">
-              <GroupGridIcon style={{ width: 16, height: 16 }} />
-              {t("common.organize")}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t("common.moreActions")}
+              title={t("common.moreActions")}
+            >
+              <EllipsisOutlined />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent side="bottom" align="center" closeAnimation={false}>
-            <DropdownMenuItem onSelect={() => onLayout("grid")}>
-              <GridLayoutIcon />
-              {t("node.gridLayout")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={smartLayoutDisabled}
-              onSelect={() => onLayout("smart")}
-            >
-              <SmartLayoutIcon />
-              {t("node.smartLayout")}
-            </DropdownMenuItem>
-            {smartLayoutDisabled && (
-              <DropdownMenuLabel className="max-w-56 whitespace-normal font-normal leading-snug">
-                {t("common.smartLayoutLimit", { limit: SELECTION_LAYOUT_SMART_MAX_UNITS })}
-              </DropdownMenuLabel>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => onLayout("horizontal")}>
-              <HorizontalLayoutIcon />
-              {t("node.horizontalLayout")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onLayout("vertical")}>
-              <VerticalLayoutIcon />
-              {t("node.verticalLayout")}
-            </DropdownMenuItem>
+          <DropdownMenuContent side="bottom" align="center">
+            {more.map((tool) => (
+              <DropdownMenuItem
+                key={tool.key}
+                variant={tool.danger ? "destructive" : "default"}
+                disabled={Boolean(tool.disabledReasonKey)}
+                onSelect={() => void tool.run?.()}
+              >
+                {tool.icon}
+                {tool.label}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <Button size="sm" variant="ghost" onClick={onDuplicate}>
-        <DuplicateIcon style={{ width: 16, height: 16 }} />
-        {t("common.duplicate")}
-      </Button>
-      <DropdownMenu key={`more:${selectionKey}`}>
-        {/* 这里刻意不用 Tooltip：Radix Tooltip 在焦点回到触发器时会立即打开，
-            并用 preventDefault 吞掉下一次 Esc，破坏「第一次 Esc 关菜单、第二次 Esc
-            清空选区」的约定。title 提供悬停提示，aria-label 提供可访问名称。 */}
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={t("common.moreActions")}
-            title={t("common.moreActions")}
-          >
-            <EllipsisOutlined />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="bottom" align="center">
-          <DropdownMenuItem onSelect={onCopy}>
-            <CopyOutlined />
-            {t("common.copy")}
-          </DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-            <DeleteOutlined />
-            {t("common.delete")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
     </Card>
   );
 });
@@ -326,10 +369,10 @@ export function SelectionToolbarLayer({
   );
 
   const handleGroup = useCallback(() => {
-    window.dispatchEvent(new CustomEvent(EventNames.CANVAS_GROUP_NODES));
+    groupSelectedNodes();
   }, []);
   const handleUngroup = useCallback(() => {
-    window.dispatchEvent(new CustomEvent(EventNames.CANVAS_UNGROUP_NODES));
+    ungroupSelectedNodes();
   }, []);
   const handleLayout = useCallback((mode: CanvasLayoutMode) => {
     arrangeSelection(mode);

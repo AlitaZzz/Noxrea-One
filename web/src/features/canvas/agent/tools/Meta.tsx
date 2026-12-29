@@ -21,7 +21,7 @@ import { ViewportFocusIcon } from "@/components/ui/AppIcon";
 import type { ToolCallView } from "@/features/canvas/agent/types";
 import { expandGroupDeletionIds } from "@/features/canvas/agent/utils/confirm-selection";
 import { nodeLabelOf } from "@/features/canvas/agent/utils/node-display";
-import { NODE_KIND_I18N } from "@/features/canvas/NodeTypeDisplayMeta";
+import { getNodeKindLabelKey } from "@/features/canvas/registry/node-registry";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import i18n from "@/lib/i18n/config";
 
@@ -33,7 +33,7 @@ export const TERMINAL_TOOLS = new Set<string>(["message_user"]);
     与 server definitions.ts 的 promoteTextToContent 标志保持同步，由 consistency.test 锁定 */
 export const PROMOTE_TEXT_TOOLS = new Set<string>(["message_user"]);
 
-const kindName = (k: string): string => (NODE_KIND_I18N[k] ? i18n.t(NODE_KIND_I18N[k]) : k);
+const kindName = (k: string): string => (getNodeKindLabelKey(k) ? i18n.t(getNodeKindLabelKey(k)) : k);
 
 /** 按节点 id 查标题；查不到回退 id 前 6 位 */
 function nodeLabel(id: string): string {

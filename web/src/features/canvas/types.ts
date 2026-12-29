@@ -12,13 +12,35 @@ import type { DirectorStateData } from "@/entities/director";
 import type { ProjectSummary } from "@/entities/project";
 import type { TimelineNodeData } from "@/features/canvas/timeline/model";
 import type { NODE_TYPE } from "@/lib/constants";
-import type { TaskBinding, UploadState, ViewportState } from "@/lib/types/canvas";
+import type { TaskBinding, ViewportState } from "@/lib/types/canvas";
 
 // ============================================================
 // Canvas 基础类型（画布状态、节点类型枚举）
 // ============================================================
 
-export type AnyEdge = Edge<Record<string, unknown>, string>;
+type NodeRuntimeKey = "selected" | "dragging" | "measured" | "className" | "resizing";
+type EdgeRuntimeKey = "selected" | "style" | "markerEnd" | "className";
+
+/** 文档节点：剥离 React Flow 运行态字段后的规范实体。 */
+export type CanvasDocumentNode<
+  NodeData extends Record<string, unknown>,
+  NodeType extends string,
+> = Omit<Node<NodeData, NodeType>, NodeRuntimeKey>;
+
+/** 渲染节点：文档实体 + React Flow 运行态投影。 */
+export type FlowNode = AnyNode & {
+  selected?: boolean;
+  dragging?: boolean;
+  resizing?: boolean;
+  measured?: { width?: number; height?: number };
+  className?: string;
+};
+
+/** 文档连线：只保存结构关系，不携带选中与外观运行态。 */
+export type AnyEdge = Omit<Edge<Record<string, unknown>, string>, EdgeRuntimeKey>;
+
+/** 渲染连线：文档连线 + React Flow 运行态投影。 */
+export type FlowEdge = AnyEdge & Pick<Edge<Record<string, unknown>, string>, EdgeRuntimeKey>;
 
 // ============================================================
 // 生成面板设置（持久化到节点）
@@ -73,7 +95,6 @@ export type GenSettings = TextGenSettings | ImageGenSettings | VideoGenSettings;
 /** 图片/视频节点共享的生成相关子字段 */
 export interface MediaGenFields {
   taskBinding?: TaskBinding;
-  upload?: UploadState;
   genSettings?: GenSettings;
 }
 
@@ -116,7 +137,6 @@ export type ImageNodeData = {
   /** CSS 垂直翻转，仅影响显示，不修改原图文件 */
   flipV?: boolean;
   taskBinding?: TaskBinding;
-  upload?: UploadState;
   genSettings?: ImageGenSettings;
   /** 多图结果：所有结果图的存储 key 列表（值域同 src：key 或外部 URL）。存在且长度>=2 时，节点以「堆叠卡片/展开网格」模式展示 */
   multiResultKeys?: string[];
@@ -142,7 +162,6 @@ export type VideoNodeData = {
   /** 源文件大小（字节），上传/生成落库时回填，资源管理器展示用 */
   fileSize?: number;
   taskBinding?: TaskBinding;
-  upload?: UploadState;
   genSettings?: VideoGenSettings;
   /** 内容来源：upload = 用户上传/资产库添加（素材），generate = AI 生成，derived = 从已有资源派生 */
   source?: "upload" | "generate" | "derived";
@@ -165,7 +184,6 @@ export type AudioNodeData = {
   /** 源文件大小（字节），上传/生成落库时回填，资源管理器展示用 */
   fileSize?: number;
   taskBinding?: TaskBinding;
-  upload?: UploadState;
 };
 
 export type GroupNodeData = {
@@ -191,13 +209,13 @@ export type DirectorNodeData = {
 // 判别联合节点类型（discriminator = type 字段）
 // ============================================================
 
-export type TextNode = Node<TextNodeData, typeof NODE_TYPE.TEXT>;
-export type ImageNode = Node<ImageNodeData, typeof NODE_TYPE.IMAGE>;
-export type VideoNode = Node<VideoNodeData, typeof NODE_TYPE.VIDEO>;
-export type AudioNode = Node<AudioNodeData, typeof NODE_TYPE.AUDIO>;
-export type DirectorNode = Node<DirectorNodeData, typeof NODE_TYPE.DIRECTOR>;
-export type GroupNode = Node<GroupNodeData, typeof NODE_TYPE.GROUP>;
-export type TimelineNode = Node<TimelineNodeData, typeof NODE_TYPE.TIMELINE>;
+export type TextNode = CanvasDocumentNode<TextNodeData, typeof NODE_TYPE.TEXT>;
+export type ImageNode = CanvasDocumentNode<ImageNodeData, typeof NODE_TYPE.IMAGE>;
+export type VideoNode = CanvasDocumentNode<VideoNodeData, typeof NODE_TYPE.VIDEO>;
+export type AudioNode = CanvasDocumentNode<AudioNodeData, typeof NODE_TYPE.AUDIO>;
+export type DirectorNode = CanvasDocumentNode<DirectorNodeData, typeof NODE_TYPE.DIRECTOR>;
+export type GroupNode = CanvasDocumentNode<GroupNodeData, typeof NODE_TYPE.GROUP>;
+export type TimelineNode = CanvasDocumentNode<TimelineNodeData, typeof NODE_TYPE.TIMELINE>;
 
 export type AnyNode =
   | TextNode
@@ -241,8 +259,8 @@ export interface CanvasData {
   agentModel?: string | null;
 }
 
-/** undo/redo 历史快照。 */
-export interface HistorySnapshot {
+/** 保存器待提交的文档快照（只含规范文档实体与文档级状态）。 */
+export interface CanvasSaveSnapshot {
   nodes: AnyNode[];
   edges: AnyEdge[];
   viewport: ViewportState;

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { type Edge, type EdgeProps, Position, ReactFlowProvider } from "@xyflow/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import DeletableEdge from "@/features/canvas/controls/DeletableEdge";
 import { getFlowDrawable } from "@/features/canvas/flow/flow-registry";
 import { computeEdgePath } from "@/features/canvas/shared/edge-geometry";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 import {
@@ -19,6 +20,7 @@ vi.mock("react-i18next", () => import("@/__tests__/test-utils/react-i18next-mock
 afterEach(() => {
   cleanup();
   useCanvasStore.setState({ nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
 });
 
 const props: EdgeProps = {
@@ -83,11 +85,11 @@ describe("DeletableEdge", () => {
         type: "text-node",
         position: { x: 0, y: 0 },
         data: {},
-        selected: true,
         style: { width: 120, height: 80 },
       } as unknown as AnyNode],
       edges: [{ id: props.id, source: props.source, target: props.target } as Edge],
     });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["n1"]);
 
     const { container } = renderEdge();
 
@@ -103,5 +105,27 @@ describe("DeletableEdge", () => {
       length: geometry.length,
     });
     expect(container.querySelector("animate")).toBeNull();
+  });
+
+  it("选中态变化时更新关联边高亮（跨 store 订阅不读过期闭包）", () => {
+    useCanvasStore.setState({
+      nodes: [{
+        id: "n1",
+        type: "text-node",
+        position: { x: 0, y: 0 },
+        data: {},
+        style: { width: 120, height: 80 },
+      } as unknown as AnyNode],
+      edges: [{ id: props.id, source: props.source, target: props.target } as Edge],
+    });
+
+    renderEdge();
+    expect(getFlowDrawable(props.id)).toBeUndefined();
+
+    act(() => useCanvasRuntimeStore.getState().setSelectedNodeIds(["n1"]));
+    expect(getFlowDrawable(props.id)).toBeDefined();
+
+    act(() => useCanvasRuntimeStore.getState().setSelectedNodeIds([]));
+    expect(getFlowDrawable(props.id)).toBeUndefined();
   });
 });

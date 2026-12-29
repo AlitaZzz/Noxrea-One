@@ -1,45 +1,40 @@
 /**
- * 撤销 / 重做历史仓库。
- * 以双栈保存画布快照，限制最大深度，只负责栈的进出，不感知画布内部结构。
+ * 撤销 / 重做历史仓库（specs/canvas/canvas-entity-patch-history.md）。
+ * 双栈保存实体级补丁条目（token + patch）；只负责栈进出与版本号，
+ * 不感知 document store；栈内条目可被活动事务按 token 更新补丁或取消空条目。
  */
 import { create } from "zustand";
 
-import type { HistorySnapshot } from "@/features/canvas/types";
 import { HISTORY_MAX_SIZE } from "@/lib/constants";
 
+import { type CanvasHistoryPatch, type HistoryEntry,isHistoryPatchEmpty } from "./history-patch";
+
 interface HistoryState {
-  undoStack: HistorySnapshot[];
-  redoStack: HistorySnapshot[];
+  undoStack: HistoryEntry[];
+  redoStack: HistoryEntry[];
   /**
-   * 单调递增的版本号：push/undo/redo/popIfTop/clear 任一改动栈的动作都 +1。
-   * 供「回合撤销」按钮判定记录是否仍然有效（popIfTop 补偿式回滚不改变栈顶内容
-   * 却改变可用性，仅靠栈内容比对会误判，故用版本号兜底）。
+   * 单调递增版本号：push / reserve / undo / redo / cancelEntry / clear 递增；
+   * 活动条目更新补丁不递增（Agent 回合内自身写入不使「撤销此轮」失效）。
    */
   version: number;
 
-  /** Push current state before making a change */
-  push: (snapshot: HistorySnapshot) => void;
+  /** 压入已定稿条目（空补丁忽略），清空 redo 栈 */
+  pushEntry: (entry: HistoryEntry) => void;
+  /** 为活动事务立即占栈位（Agent 回合 / 预生成 / 上传替换），清空 redo 栈 */
+  reserveEntry: (token: object) => void;
   /**
-   * 弹出并返回 undoStack 栈顶（= 最近一次改动前的状态，即撤销要恢复的目标）。
-   * `current` 必须是调用瞬间的现场快照，会被存入 redoStack —— redo 用它回到撤销前的状态。
-   * 无可撤销时返回 null 且不改动任何栈。
+   * 更新活动条目补丁：非空补丁原地替换（不改变 version / 栈序）；
+   * 补丁变为空（连续合并 / 批内回滚到基线）时移除该条目并递增 version。
    */
-  undo: (current: HistorySnapshot) => HistorySnapshot | null;
-  /**
-   * 弹出并返回 redoStack 栈顶（= 上一次撤销前的现场状态）。
-   * `current` 是调用瞬间的现场快照，会被存回 undoStack，保证 redo 之后还能再 undo 回来。
-   * 无可重做时返回 null 且不改动任何栈。
-   */
-  redo: (current: HistorySnapshot) => HistorySnapshot | null;
-  /**
-   * 仅当 snapshot 仍位于 undoStack 栈顶时弹出，返回是否真的弹出了。
-   * 用于「补偿式回滚」场景（如生成失败 / 取消时撤销刚压入的预生成快照）：
-   * 期间若已有其他操作入栈，snapshot 不再是栈顶，此时放弃弹出，
-   * 避免误删无关快照导致撤销行为错乱。
-   */
-  popIfTop: (snapshot: HistorySnapshot) => boolean;
-  canUndo: () => boolean;
-  canRedo: () => boolean;
+  updateEntryPatch: (token: object, patch: CanvasHistoryPatch) => void;
+  /** 定稿占位事务条目：写入最终补丁并解除 pending（不改变 version / 栈序）。 */
+  commitEntry: (token: object, patch: CanvasHistoryPatch) => void;
+  /** 取消无净变化的活动条目：按 token 从 undo 栈任意位置移除；条目不存在或非空返回 false */
+  cancelEntry: (token: object) => boolean;
+  /** 弹出 undo 栈顶并移入 redo 栈；返回该条目（undo 恢复其 before） */
+  undo: () => HistoryEntry | null;
+  /** 弹出 redo 栈顶并移回 undo 栈；返回该条目（redo 恢复其 after） */
+  redo: () => HistoryEntry | null;
   clear: () => void;
 }
 
@@ -48,45 +43,102 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
   redoStack: [],
   version: 0,
 
-  push: (snapshot) =>
+  pushEntry: (entry) => {
+    if (isHistoryPatchEmpty(entry.patch)) return;
     set((s) => {
-      const newUndo = [...s.undoStack, snapshot];
-      if (newUndo.length > HISTORY_MAX_SIZE) newUndo.shift();
-      return { undoStack: newUndo, redoStack: [], version: s.version + 1 };
+      const nextUndo = [...s.undoStack, entry];
+      if (nextUndo.length > HISTORY_MAX_SIZE) nextUndo.shift();
+      return { undoStack: nextUndo, redoStack: [], version: s.version + 1 };
+    });
+  },
+
+  reserveEntry: (token) =>
+    set((s) => {
+      const nextUndo = [...s.undoStack, { token, patch: {}, pending: true }];
+      if (nextUndo.length > HISTORY_MAX_SIZE) nextUndo.shift();
+      return { undoStack: nextUndo, redoStack: [], version: s.version + 1 };
     }),
 
-  undo: (current) => {
-    const { undoStack } = get();
-    if (undoStack.length === 0) return null;
-    const target = undoStack[undoStack.length - 1];
+  updateEntryPatch: (token, patch) =>
+    set((s) => {
+      const index = s.undoStack.findIndex((entry) => entry.token === token);
+      if (index < 0) return s;
+      if (isHistoryPatchEmpty(patch)) {
+        return {
+          undoStack: s.undoStack.filter((entry) => entry.token !== token),
+          version: s.version + 1,
+        };
+      }
+      const nextUndo = s.undoStack.map((entry, i) =>
+        i === index ? { ...entry, patch } : entry,
+      );
+      return { undoStack: nextUndo };
+    }),
+
+  commitEntry: (token, patch) =>
+    set((s) => {
+      const index = s.undoStack.findIndex((entry) => entry.token === token);
+      if (index < 0) return s;
+      if (isHistoryPatchEmpty(patch)) {
+        return {
+          undoStack: s.undoStack.filter((entry) => entry.token !== token),
+          version: s.version + 1,
+        };
+      }
+      const nextUndo = s.undoStack.map((entry, i) =>
+        i === index ? { token: entry.token, patch } : entry,
+      );
+      return { undoStack: nextUndo };
+    }),
+
+  cancelEntry: (token) => {
+    const state = get();
+    const index = state.undoStack.findIndex((entry) => entry.token === token);
+    if (index < 0) return false;
+    if (!isHistoryPatchEmpty(state.undoStack[index]!.patch)) return false;
     set((s) => ({
-      undoStack: s.undoStack.slice(0, -1),
-      redoStack: [...s.redoStack, current],
+      undoStack: s.undoStack.filter((entry) => entry.token !== token),
       version: s.version + 1,
     }));
-    return target;
-  },
-
-  redo: (current) => {
-    const { redoStack } = get();
-    if (redoStack.length === 0) return null;
-    const target = redoStack[redoStack.length - 1];
-    set((s) => ({
-      redoStack: s.redoStack.slice(0, -1),
-      undoStack: [...s.undoStack, current],
-      version: s.version + 1,
-    }));
-    return target;
-  },
-
-  popIfTop: (snapshot) => {
-    const { undoStack } = get();
-    if (undoStack.length === 0 || undoStack[undoStack.length - 1] !== snapshot) return false;
-    set((s) => ({ undoStack: s.undoStack.slice(0, -1), version: s.version + 1 }));
     return true;
   },
 
-  canUndo: () => get().undoStack.length > 0,
-  canRedo: () => get().redoStack.length > 0,
+  undo: () => {
+    const { undoStack } = get();
+    const entry = undoStack[undoStack.length - 1];
+    // 活动事务占位尚未定稿：不可弹出，否则事务定稿将失去栈位
+    if (!entry || entry.pending || isHistoryPatchEmpty(entry.patch)) return null;
+    set((s) => ({
+      undoStack: s.undoStack.slice(0, -1),
+      redoStack: [...s.redoStack, entry],
+      version: s.version + 1,
+    }));
+    return entry;
+  },
+
+  redo: () => {
+    const { redoStack } = get();
+    const entry = redoStack[redoStack.length - 1];
+    if (!entry || entry.pending || isHistoryPatchEmpty(entry.patch)) return null;
+    set((s) => ({
+      redoStack: s.redoStack.slice(0, -1),
+      undoStack: [...s.undoStack, entry],
+      version: s.version + 1,
+    }));
+    return entry;
+  },
+
   clear: () => set((s) => ({ undoStack: [], redoStack: [], version: s.version + 1 })),
 }));
+
+/** 是否存在可撤销条目（栈顶非活动事务空占位）。 */
+export function selectCanUndo(state: Pick<HistoryState, "undoStack">): boolean {
+  const top = state.undoStack[state.undoStack.length - 1];
+  return Boolean(top && !top.pending && !isHistoryPatchEmpty(top.patch));
+}
+
+/** 是否存在可重做条目。 */
+export function selectCanRedo(state: Pick<HistoryState, "redoStack">): boolean {
+  const top = state.redoStack[state.redoStack.length - 1];
+  return Boolean(top && !top.pending && !isHistoryPatchEmpty(top.patch));
+}

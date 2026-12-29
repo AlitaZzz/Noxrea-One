@@ -1,9 +1,10 @@
 /**
- * SaveManager - 画布保存的唯一入口（specs/canvas/canvas-save-operations-sync.md）。
+ * SaveManager - 画布保存的唯一入口（specs/canvas/canvas-save-operations-sync.md、
+ * specs/canvas/canvas-operations-convergence.md）。
  *
- * 协议：相对「已确认基线」生成 operations → 写前落盘本地记录（write-ahead）→
- * `PATCH /api/canvas/projects/{id}/operations`（携带 mutationId / baseRevision / lease）。
- * 服务端以 mutationId 回执幂等重放；响应丢失、断网、刷新后按原批次重放。
+ * 协议：相对「已确认基线」生成带 before / expected 基线的 operations → 写前落盘本地记录 →
+ * `PATCH /api/canvas/projects/{id}/operations`（携带 mutationId / lease / operations）。
+ * 服务端按逐操作目标值收敛；响应丢失、断网、刷新后按原批次重放（mutationId 回执幂等）。
  *
  * 不变量：
  *  1. 内容有主 —— 按 canvasProjectId（画布内容所属项目）寻址，与 UI 激活态解耦；
@@ -38,14 +39,15 @@ import { parseRetryAfterMs } from "@/lib/utils/retry-after";
 import { parseCanvasDocument } from "../session/project-payload";
 import { useSaveRecoveryStore } from "../session/save-recovery-store";
 import { useSessionExpiredStore } from "../session/session-expired-store";
-import { isUnresolvedUploadNode, withoutUploadState } from "../shared/upload-state";
+import { isUnresolvedUploadNode } from "../shared/upload-state";
 import {
   getCanvasAgentModel,
   getCanvasProjectId,
   replaceDocumentFromLocalRecord,
   takeCanvasSnapshot,
 } from "../stores/canvas-document-store";
-import type { AnyEdge, AnyNode, CanvasData, HistorySnapshot } from "../types";
+import { getNodeUpload } from "../stores/canvas-runtime-store";
+import type { CanvasData, CanvasSaveSnapshot } from "../types";
 import { clearCanvasLease, getCanvasLease } from "./canvas-lease";
 import {
   diffCanvasDocuments,
@@ -56,6 +58,7 @@ import {
 import { saveProjectOperationsRaw } from "./project-transport";
 import { subscribeCanvasSaveIntent } from "./save-intent";
 import {
+  CANVAS_SAVE_PENDING_VERSION,
   type CanvasSavePendingBatch,
   deleteCanvasSaveRecord,
   readCanvasSaveRecord,
@@ -88,7 +91,7 @@ const SAVE_REQUEST_TIMEOUT_MS = 30_000;
 
 /** 非租约类明确拒绝（规则 6.2）：保留本地记录、停止自动提交，进入恢复流程 */
 const NON_LEASE_REJECTION_REASONS = new Set([
-  "canvas.project_revision_conflict",
+  "canvas.field_conflict",
   "canvas.mutation_id_reused",
   "canvas.object_missing",
   "canvas.object_conflict",
@@ -140,20 +143,58 @@ function isPendingFresh(pending: CanvasSavePendingBatch): boolean {
   return Date.now() - createdAt <= CANVAS_MUTATION_RECEIPT_TTL_MS;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isPathArray(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0 && value.every((segment) => typeof segment === "string" && segment.length > 0);
+}
+
+/** 待同步批次的 operations 必须符合当前协议形状（不含 before/expected 的旧形状视为无效 pending）。 */
+function isValidPendingOperation(value: unknown): boolean {
+  if (!isPlainRecord(value) || typeof value.type !== "string") return false;
+  switch (value.type) {
+    case "create_node":
+      return isPlainRecord(value.node);
+    case "create_edge":
+      return isPlainRecord(value.edge);
+    case "patch_node": {
+      if (typeof value.id !== "string") return false;
+      const set = value.set;
+      const unset = value.unset;
+      if (set !== undefined && (!Array.isArray(set) || !set.every((entry) =>
+        isPlainRecord(entry) && isPathArray(entry.path) &&
+        Object.prototype.hasOwnProperty.call(entry, "value") && entry.value !== undefined &&
+        (entry.before === undefined || "before" in entry)
+      ))) return false;
+      if (unset !== undefined && (!Array.isArray(unset) || !unset.every((entry) =>
+        isPlainRecord(entry) && isPathArray(entry.path)
+      ))) return false;
+      return true;
+    }
+    case "remove_node":
+      return typeof value.id === "string" && isPlainRecord(value.expected);
+    case "replace_edge":
+      return typeof value.id === "string" && isPlainRecord(value.edge) && isPlainRecord(value.expected);
+    case "remove_edge":
+      return typeof value.id === "string" && isPlainRecord(value.expected);
+    case "set_field":
+      return typeof value.field === "string" &&
+        Object.prototype.hasOwnProperty.call(value, "value") && value.value !== undefined;
+    default:
+      return false;
+  }
+}
+
 function isValidPendingShape(value: unknown): value is CanvasSavePendingBatch {
   if (typeof value !== "object" || value === null) return false;
   const pending = value as Partial<CanvasSavePendingBatch>;
   if (
+    pending.version !== CANVAS_SAVE_PENDING_VERSION ||
     typeof pending.mutationId !== "string" ||
     pending.mutationId.length < CANVAS_MUTATION_ID_MIN_LENGTH ||
     pending.mutationId.length > CANVAS_MUTATION_ID_MAX_LENGTH
-  ) {
-    return false;
-  }
-  if (
-    typeof pending.baseRevision !== "number" ||
-    !Number.isInteger(pending.baseRevision) ||
-    pending.baseRevision < 1
   ) {
     return false;
   }
@@ -162,9 +203,7 @@ function isValidPendingShape(value: unknown): value is CanvasSavePendingBatch {
     !Array.isArray(pending.operations) ||
     pending.operations.length === 0 ||
     pending.operations.length > CANVAS_OPERATIONS_MAX_PER_REQUEST ||
-    !pending.operations.every(
-      (op) => typeof op === "object" && op !== null && typeof (op as { type?: unknown }).type === "string",
-    )
+    !pending.operations.every(isValidPendingOperation)
   ) {
     return false;
   }
@@ -173,52 +212,28 @@ function isValidPendingShape(value: unknown): value is CanvasSavePendingBatch {
 }
 
 /**
- * 剔除 React Flow 运行时字段、上传会话瞬时态与连线外观；保留节点尺寸等项目数据。
+ * 从规范保存快照中剔除未解决上传占位（只存在于当前页面会话的临时节点）及悬空边。
+ * 文档实体已在 store 边界剥离全部运行态字段，保存器不再做第二套字段清洗。
  */
-function stripRuntimeFields(snapshot: HistorySnapshot) {
-  // 悬空边（任一端指向被剔除的未解决上传占位）一并剔除，避免存下指向空节点的连线
+function savableDocument(snapshot: CanvasSaveSnapshot) {
   const removed = new Set(
-    snapshot.nodes.filter(isUnresolvedUploadNode).map((n) => (n as { id: string }).id),
+    snapshot.nodes
+      .filter((n) => isUnresolvedUploadNode(n, getNodeUpload(n.id)))
+      .map((n) => n.id),
   );
   return {
     ...snapshot,
-    nodes: snapshot.nodes
-      .filter((n) => !isUnresolvedUploadNode(n))
-      .map((n) => {
-        const rest = { ...(n as Record<string, unknown>) };
-        delete rest.selected;
-        delete rest.dragging;
-        delete rest.positionAbsolute;
-        // React Flow measures DOM geometry at runtime. It is required by the
-        // controlled renderer but is not project data and must be recomputed
-        // after loading the canvas.
-        delete rest.measured;
-        delete rest.resizing;
-        // data.upload 是上传会话的瞬时状态（blob: 预览 URL、进度版本、失败上下文），
-        // 不属于项目数据；有旧 src 的原地替换节点保留旧内容但剥离该字段，
-        // 避免刷新后以失效 blob 预览卡在上传中/失败遮罩。
-        return withoutUploadState(rest as { data?: Record<string, unknown> });
-      }),
-    edges: snapshot.edges
-      .filter((e) => !removed.has(e.source) && !removed.has(e.target))
-      .map((e) => {
-        const rest = { ...(e as Record<string, unknown>) };
-        delete rest.selected;
-        // 连线外观由渲染组件与当前主题管理，不属于项目数据。
-        delete rest.style;
-        // 已废弃的箭头字段：新版连线不渲染箭头，保存时主动剔除旧数据残留
-        delete rest.markerEnd;
-        return rest;
-      }),
+    nodes: snapshot.nodes.filter((n) => !removed.has(n.id)),
+    edges: snapshot.edges.filter((e) => !removed.has(e.source) && !removed.has(e.target)),
   };
 }
 
-/** 从当前画布构建已清洗的待保存快照（未规范化） */
+/** 从当前画布构建待保存快照（规范实体，未规范化） */
 function buildCanvasData(): CanvasData {
-  const clean = stripRuntimeFields(takeCanvasSnapshot());
+  const clean = savableDocument(takeCanvasSnapshot());
   return {
-    nodes: clean.nodes as AnyNode[],
-    edges: clean.edges as AnyEdge[],
+    nodes: clean.nodes,
+    edges: clean.edges,
     viewport: clean.viewport,
     minimapVisible: clean.minimapVisible,
     snapEnabled: clean.snapEnabled,
@@ -928,6 +943,7 @@ class SaveManager {
       this.pendingBatch = validPending;
       this.pendingOrigin = "journal";
     }
+    // 旧版本本地记录中的 pending 缺少新协议字段（before / expected）已于上一步按无效处理
     // 本地记录已成功读取并恢复为当前内存状态：覆盖当前 document / pending
     // （即使随后进入过期恢复提示或立即重放，刷新也能从同一条记录恢复相同状态）
     this.persistedJournalState = { document: current, pending: validPending };
@@ -951,7 +967,7 @@ class SaveManager {
     this.publishSavePhase();
 
     if (this.pendingBatch !== null) {
-      // 原批次重放（同 mutationId / baseRevision / operations，携带当前租约）；
+      // 原批次重放（同 mutationId / operations，携带当前租约）；
       // 网络阶段在加载门放行后继续，不阻塞页面就绪
       void this.attemptSave().catch((error) => {
         console.error("[SaveManager] journal replay failed:", error);
@@ -1067,12 +1083,11 @@ class SaveManager {
       this.nextBatchOrigin = "save";
       let snapshot: CanvasData;
       try {
-        snapshot = normalizeCanvasDocument(
-          applyCanvasOperations(
-            structuredClone(this.baselineDocument) as unknown as Record<string, unknown>,
-            firstBatch,
-          ) as unknown as CanvasData,
+        const applied = applyCanvasOperations(
+          structuredClone(this.baselineDocument) as unknown as Record<string, unknown>,
+          firstBatch,
         );
+        snapshot = normalizeCanvasDocument(applied.document as unknown as CanvasData);
       } catch (error) {
         // 本地生成的差异本身无法应用（客户端不变量破坏）：按需人工恢复处理，避免空转
         console.error("[SaveManager] failed to project pending snapshot:", error);
@@ -1080,8 +1095,8 @@ class SaveManager {
         return Promise.resolve();
       }
       batch = {
+        version: CANVAS_SAVE_PENDING_VERSION,
         mutationId: createMutationId(),
-        baseRevision: this.baselineRevision,
         operations: firstBatch,
         snapshot,
         createdAt: Date.now(),
@@ -1098,7 +1113,6 @@ class SaveManager {
     }
     const request: CanvasOperationsRequest = {
       mutationId: batch.mutationId,
-      baseRevision: batch.baseRevision,
       lease,
       operations: batch.operations,
     };
@@ -1234,13 +1248,7 @@ class SaveManager {
       | null;
     if (!this.isCurrentSession(projectId, epoch) || this.expired) return;
     const revision = payload?.data?.revision;
-    if (
-      typeof revision !== "number" ||
-      !Number.isInteger(revision) ||
-      revision < 1 ||
-      // 回执结果必然晚于批次基线：不大于 baseRevision 属协议异常
-      revision <= batch.baseRevision
-    ) {
+    if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) {
       // 协议异常按可重试失败处理（保留批次与本地记录）
       console.error("[SaveManager] invalid operations response revision:", revision);
       this.onRetryableFailure();

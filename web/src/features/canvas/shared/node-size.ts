@@ -4,6 +4,7 @@
  * 独立于任何布局模块：画布整理、组内布局、编组包围盒与拖拽几何都只用这一份
  * 口径，测量逻辑不寄居在布局模块里被反向依赖。
  */
+import { getNodeMeasured } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
 
 /** 节点尺寸兜底（未测量到时的猜测值） */
@@ -23,8 +24,9 @@ function toNumber(v: unknown): number | undefined {
 
 /** 取节点尺寸：实测值 > style 显式值 > 兜底猜测 */
 export function measureNode(node: AnyNode): Size {
+  const measured = getNodeMeasured(node.id);
   return {
-    width: toNumber(node.measured?.width) ?? toNumber(node.style?.width) ?? FALLBACK_WIDTH,
-    height: toNumber(node.measured?.height) ?? toNumber(node.style?.height) ?? FALLBACK_HEIGHT,
+    width: toNumber(measured?.width) ?? toNumber(node.style?.width) ?? FALLBACK_WIDTH,
+    height: toNumber(measured?.height) ?? toNumber(node.style?.height) ?? FALLBACK_HEIGHT,
   };
 }

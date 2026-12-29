@@ -12,7 +12,7 @@ import { useCallback, useRef } from "react";
 import { dragInputFromEvent } from "@/features/canvas/drag/drag-input";
 import type { DragPreviewSession } from "@/features/canvas/drag/drag-preview-session";
 import { pointerClientPoint } from "@/features/canvas/drag/pointer-position";
-import { type AddNodeType, useAddNode } from "@/features/canvas/hooks/use-add-node";
+import { cancelTidyAnimation } from "@/features/canvas/hooks/use-tidy-animation";
 import { clearSelection } from "@/features/canvas/shared/canvas-edit-actions";
 import {
   buildGroupHitIndex,
@@ -24,10 +24,11 @@ import {
 } from "@/features/canvas/shared/group-bounds";
 import { isGroupNode, memberParentId, pruneEmptyGroups } from "@/features/canvas/shared/group-membership";
 import { prewarmPromptForNode } from "@/features/canvas/shared/prompt-shaping-prewarm";
-import { applySelection } from "@/features/canvas/shared/selection";
-import { markDirtyImmediate, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { setNodeSelection } from "@/features/canvas/shared/selection";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
+import { markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useContextMenuStore } from "@/features/canvas/stores/context-menu-store";
-import { useHistoryStore } from "@/features/canvas/stores/history-store";
+import { beginHistoryTransaction, commitHistoryTransaction } from "@/features/canvas/stores/history-recorder";
 import type { AnyNode } from "@/features/canvas/types";
 
 export interface UseCanvasPointerOptions {
@@ -35,7 +36,6 @@ export interface UseCanvasPointerOptions {
   onClick: () => void;
   onNodeDragStart: () => void;
   onNodeDragStop: () => void;
-  screenToFlowPosition: (position: { x: number; y: number }) => { x: number; y: number };
   /** 点击画布 / 节点时收起网格菜单与工具条弹层。 */
   resetTransientPanels: () => void;
 }
@@ -45,11 +45,8 @@ export function useCanvasPointer({
   onClick,
   onNodeDragStart,
   onNodeDragStop,
-  screenToFlowPosition,
   resetTransientPanels,
 }: UseCanvasPointerOptions) {
-  const pushHistory = useHistoryStore((s) => s.push);
-  const { addNode } = useAddNode();
 
   // 拖动参考点的按下点：React Flow 在越过拖动阈值的首个指针事件才建立拖动
   // 参考点，按下到该事件之间的指针位移会永久丢失（节点整段拖动落后指针）。
@@ -58,6 +55,7 @@ export function useCanvasPointer({
   // 补偿里留下亚像素误差。捕获阶段记录，拖拽开始时按差值补偿（规则 2.7）。
   const pressPointRef = useRef<{ x: number; y: number } | null>(null);
   const dragGroupIndexRef = useRef<GroupHitIndex | null>(null);
+  const dragHistoryTokenRef = useRef<object | null>(null);
 
   const handleCanvasPressCapture = useCallback(
     (event: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => {
@@ -77,6 +75,8 @@ export function useCanvasPointer({
       // 阈值事件发生在按下点之后：这段指针位移由会话补回（规则 2.7）
       const pointerDown = pressPointRef.current;
       const pointerAtStart = pointerClientPoint(event);
+      cancelTidyAnimation();
+      dragHistoryTokenRef.current = beginHistoryTransaction({ absorbAll: true });
       dragSession.begin(dragItems.map((node) => node.id), { snapEnabled, snapGridSize }, {
         preThresholdOffset:
           pointerDown && pointerAtStart
@@ -84,13 +84,12 @@ export function useCanvasPointer({
             : undefined,
         ...dragInputFromEvent(event),
       });
-      pushHistory(takeCanvasSnapshot());
       dragGroupIndexRef.current = buildGroupHitIndex(useCanvasStore.getState().nodes);
       onNodeDragStart();
       // 拖入高亮随每次拖拽重新开始计算（上一轮残留即刻清空）
       useCanvasStore.getState().setDragOverGroup(null);
     },
-    [pushHistory, onNodeDragStart, dragSession],
+    [onNodeDragStart, dragSession],
   );
 
   // 拖入组高亮：拖拽中实时以「落点归属」同口径（resolveDropGroupId）计算
@@ -112,17 +111,24 @@ export function useCanvasPointer({
       dragSession.stop();
       useCanvasStore.getState().setDragOverGroup(null);
 
+      const historyToken = dragHistoryTokenRef.current;
+      dragHistoryTokenRef.current = null;
+      const commitDragHistory = () => {
+        if (historyToken) commitHistoryTransaction(historyToken);
+      };
       const allNodes = useCanvasStore.getState().nodes;
       // 拖动位置已由预览会话在终态帧一次提交到 store，拖拽停止只负责处理
       // 最终归属和组几何，不再从 React Flow 内部复制第二份节点数组。
       const draggedNode = allNodes.find((n) => n.id === rawNode.id);
       if (!draggedNode) {
         dragGroupIndexRef.current = null;
+        commitDragHistory();
         return;
       }
       if (isGroupNode(draggedNode)) {
         // 位置提交（含落库）已由会话完成
         dragGroupIndexRef.current = null;
+        commitDragHistory();
         return;
       }
 
@@ -135,11 +141,12 @@ export function useCanvasPointer({
 
       if (nextParentId === oldParentId) {
         // 位置提交（含落库）已由会话完成，归属未变时无额外写入
+        commitDragHistory();
         return;
       }
 
-      // 不在此处 pushHistory：拖拽开始（handleNodeDragStart）已压入拖拽前快照，
-      // 否则会把"拖动前"状态重复压栈，导致撤销/重做丢失真正的组外状态。
+      // 归属变化与位置提交同属拖拽开始开启的 absorbAll 历史事务，在松手时统一
+      // 定稿为一条补丁，不在此处另起历史条目。
       // 归属变化伴随坐标换算：加入新组 → 绝对位置换算为组内相对；脱离 → 换算回绝对
       const nodeById = buildNodeIndex(allNodes);
       const absPos = nodeAbsolutePosition(draggedNode, nodeById);
@@ -164,6 +171,7 @@ export function useCanvasPointer({
       const finalNodes = refitGroupRects(pruneEmptyGroups(withMembership), touchedGroupIds);
 
       useCanvasStore.getState().setNodes(finalNodes);
+      commitDragHistory();
       markDirtyImmediate();
     },
     [onNodeDragStop, dragSession],
@@ -200,9 +208,8 @@ export function useCanvasPointer({
     // 供复制 / 粘贴 / 拼写检查。与 use-canvas-events 的 preventCtx 同一套豁免选择器。
     if (target.closest("input, textarea, [contenteditable='true'], [contenteditable='']")) return;
     e.preventDefault();
-    const store = useCanvasStore.getState();
-    if (!node.selected) {
-      applySelection(store.nodes, (n) => n.id === node.id, store.setNodes);
+    if (!useCanvasRuntimeStore.getState().selectedNodeIds.has(node.id)) {
+      setNodeSelection([node.id]);
     }
     useContextMenuStore.getState().show(e.clientX, e.clientY, "node");
   }, []);
@@ -222,9 +229,7 @@ export function useCanvasPointer({
         return;
       }
 
-      // 只写选中态真正变化的节点：整表克隆会让 React Flow 重建全部内部实例，
-      // 工具条要等整画布提交才能出现（节点越多越明显）
-      applySelection(useCanvasStore.getState().nodes, (n) => n.id === nodeId, useCanvasStore.getState().setNodes);
+      setNodeSelection([nodeId]);
     },
     [onClick, resetTransientPanels],
   );
@@ -235,20 +240,6 @@ export function useCanvasPointer({
     prewarmPromptForNode(node);
   }, []);
 
-  // 从右键/双击菜单新增节点时，锚定到触发菜单的点击点（世界坐标）
-  const addNodeAtMenu = useCallback(
-    (type: AddNodeType) => {
-      const { x, y } = useContextMenuStore.getState();
-      addNode(type, screenToFlowPosition({ x, y }));
-    },
-    [addNode, screenToFlowPosition],
-  );
-  const handleAddText = useCallback(() => addNodeAtMenu("text"), [addNodeAtMenu]);
-  const handleAddImage = useCallback(() => addNodeAtMenu("image"), [addNodeAtMenu]);
-  const handleAddVideo = useCallback(() => addNodeAtMenu("video"), [addNodeAtMenu]);
-  const handleAddAudio = useCallback(() => addNodeAtMenu("audio"), [addNodeAtMenu]);
-  const handleAddTimeline = useCallback(() => addNodeAtMenu("timeline"), [addNodeAtMenu]);
-  const handleAddDirector = useCallback(() => addNodeAtMenu("director"), [addNodeAtMenu]);
 
   return {
     handleCanvasPressCapture,
@@ -260,11 +251,5 @@ export function useCanvasPointer({
     handleNodeContextMenu,
     handleNodeClick,
     handleNodeMouseEnter,
-    handleAddText,
-    handleAddImage,
-    handleAddVideo,
-    handleAddAudio,
-    handleAddTimeline,
-    handleAddDirector,
   };
 }

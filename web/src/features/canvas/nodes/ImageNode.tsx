@@ -29,7 +29,9 @@ import { acceptsInput } from "@/features/canvas/shared/connection-rules";
 import { imagePlacementStyle, layoutMultiImages } from "@/features/canvas/shared/image-visibility";
 import LimeRing from "@/features/canvas/shared/LimeRing";
 import MediaPreviewOverlay, { type PreviewItem } from "@/features/canvas/shared/MediaPreviewOverlay";
+import { useNodeActionHandler } from "@/features/canvas/shared/node-action";
 import { localizeText, presetTokenOf, usePromptPresets } from "@/features/canvas/shared/prompt-presets";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { ImageNode as ImageNodeType, ImageNodeData } from "@/features/canvas/types";
 import {
@@ -39,7 +41,7 @@ import {
   useNodeUpload,
 } from "@/features/canvas/upload";
 import { useUploadProgress } from "@/features/canvas/upload/upload-progress-store";
-import { EventNames, isGenerating, NODE_TYPE } from "@/lib/constants";
+import { isGenerating, NODE_TYPE } from "@/lib/constants";
 import { fileRefUrl } from "@/lib/file-url";
 import { loadMediaImage } from "@/lib/load-media-image";
 import { downloadManagedFile } from "@/lib/utils/download";
@@ -59,6 +61,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
   const { t, i18n } = useTranslation();
   // Agent 提议-确认的幻影蒙层（删除/整理预览）
   const agentGhost = useCanvasStore((s) => s.agentPreviewNodeIds.includes(id));
+  const upload = useCanvasRuntimeStore((s) => s.uploadsByNodeId.get(id));
   const uploadProgress = useUploadProgress(id);
   const uploadPct = uploadProgress?.phase === "uploading" ? uploadProgress.pct : null;
   const uploadHashBytes = uploadProgress?.phase === "hashing" && uploadProgress.loadedBytes > 0
@@ -274,36 +277,30 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
     );
   }, [id, src, promptTemplates, i18n]);
 
-  // Listen for node action events from NodeToolbar
-  const actionRefs = useRef({ handleDownload, handleSaveToAssets, handleTransform, handleGridSplit, handleApplyTemplate, openPreview });
-  useEffect(() => {
-    actionRefs.current = { handleDownload, handleSaveToAssets, handleTransform, handleGridSplit, handleApplyTemplate, openPreview };
-  }, [handleDownload, handleSaveToAssets, handleTransform, handleGridSplit, handleApplyTemplate, openPreview]);
-  useEffect(() => {
-    function onNodeAction(e: Event) {
-      const detail = (e as CustomEvent).detail;
-      if (detail.nodeId !== id) return;
-      const a = actionRefs.current;
-      switch (detail.action) {
-        case "download": a.handleDownload(); break;
-        case "save-asset": a.handleSaveToAssets(); break;
-        // 编辑面板互斥由 store 的 setter 统一收口（激活即清空其余编辑态）
-        case "crop-interactive": if (src) setCroppingNodeId(id); break;
-        case "angle-editor": if (src) useCanvasStore.getState().setAngleEditorNodeId(id); break;
-        case "annotate": if (src) setAnnotateOpen(true); break;
-        case "panorama":
-          // 走 store 互斥键：applyNodeUiState 打开即清其余编辑态，无需手工收口
-          if (src) setPanoramaOpen(true);
-          break;
-        case "preview-fullscreen": a.openPreview(); break;
-        case "transform": a.handleTransform(detail.op); break;
-        case "grid-split": a.handleGridSplit(detail.rows, detail.cols); break;
-        case "create-template": a.handleApplyTemplate(detail.templateId); break;
-      }
+  useNodeActionHandler(id, (action) => {
+    switch (action.type) {
+      case "download":
+        handleDownload();
+        break;
+      case "save-asset":
+        void handleSaveToAssets();
+        break;
+      case "preview-fullscreen":
+        openPreview();
+        break;
+      case "transform":
+        void handleTransform(action.op);
+        break;
+      case "grid-split":
+        handleGridSplit(action.rows, action.cols);
+        break;
+      case "create-template":
+        handleApplyTemplate(action.templateId);
+        break;
+      default:
+        break;
     }
-    window.addEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-    return () => window.removeEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-  }, [id, src, setCroppingNodeId, setAnnotateOpen, setPanoramaOpen, handleApplyTemplate]);
+  });
 
   const hasImage = src && src.length > 0;
   const generating = isGenerating(data.taskBinding);
@@ -349,7 +346,7 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
                 </TooltipTrigger><TooltipContent>{t("common.expand")}</TooltipContent></Tooltip>
             </div>
           )}
-          {data.source === "upload" && hasImage && !data.upload?.uploading && !generating && (
+          {data.source === "upload" && hasImage && !upload?.uploading && !generating && (
             <div className="absolute top-2 right-2 z-20 nodrag">
               <Tooltip><TooltipTrigger asChild>
                   <Button
@@ -364,10 +361,10 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
                 </TooltipTrigger><TooltipContent>{t("common.replace")}</TooltipContent></Tooltip>
             </div>
           )}
-          {data.upload?.uploading ? (
+          {upload?.uploading ? (
             <div className="absolute inset-0 rounded-lg overflow-hidden">
-              {data.upload?.previewUrl && (
-                <CanvasImage nodeId={id} src={data.upload.previewUrl} alt="" className="absolute inset-0 w-full h-full object-cover" style={{ filter: "blur(24px)", animation: "breathe 3s ease-in-out infinite" }} />
+              {upload?.previewUrl && (
+                <CanvasImage nodeId={id} src={upload?.previewUrl} alt="" className="absolute inset-0 w-full h-full object-cover" style={{ filter: "blur(24px)", animation: "breathe 3s ease-in-out infinite" }} />
               )}
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/35 px-8">
                 {/* 哈希/未开始阶段只有空轨道：确定态填充只随真实传输出现，进度永不回退 */}
@@ -383,8 +380,8 @@ function ImageNode({ id, data }: NodeProps<ImageNodeType>) {
                 </span>
               </div>
             </div>
-          ) : data.upload?.error ? (
-            <UploadFailedOverlay nodeId={id} error={data.upload.error} previewUrl={data.upload.previewUrl} />
+          ) : upload?.error ? (
+            <UploadFailedOverlay nodeId={id} error={upload?.error} previewUrl={upload?.previewUrl} />
           ) : generating ? (
             <GeneratingOverlay absolute startedAt={data.taskBinding?.startedAt} />
           ) : downloadFailed && data.taskBinding ? (

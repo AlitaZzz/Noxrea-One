@@ -21,8 +21,8 @@
  * 显式参与集调用 buildFanoutPairs / buildFanInPairs + pairsWouldCreate
  * （见 use-batch-connect-drag）。
  */
+import { acceptsNodeInput, acceptsNodeOutput, canConnect } from "@/features/canvas/registry/node-registry";
 import type { AnyNode } from "@/features/canvas/types";
-import { canConnect, NODE_TYPE } from "@/lib/constants";
 
 import { isGroupNode } from "./group-membership";
 
@@ -30,6 +30,7 @@ import { isGroupNode } from "./group-membership";
 export interface ConnectionRuleState {
   nodes: AnyNode[];
   edges: ReadonlyArray<{ source: string; target: string }>;
+  selectedNodeIds: ReadonlySet<string>;
 }
 
 /**
@@ -38,14 +39,12 @@ export interface ConnectionRuleState {
  * 输入轨渲染共用本函数。
  */
 export function acceptsInput(type: string | undefined, source: string | undefined): boolean {
-  if (type === NODE_TYPE.TIMELINE) return false;
-  if (type !== NODE_TYPE.IMAGE && type !== NODE_TYPE.VIDEO) return true;
-  return source !== "upload";
+  return acceptsNodeInput(type, source);
 }
 
 /** 节点能否作为连线起点：时间线节点不参与连线（无输出轨） */
 function acceptsOutput(type: string | undefined): boolean {
-  return type !== NODE_TYPE.TIMELINE;
+  return acceptsNodeOutput(type);
 }
 
 /** acceptsInput 的节点形态便捷封装（连线判定路径用） */
@@ -122,7 +121,8 @@ export function buildFanInPairs(
 export function buildConnectionPairs(
   srcId: string,
   tgtId: string,
-  nodes: AnyNode[]
+  nodes: AnyNode[],
+  selectedNodeIds: ReadonlySet<string>,
 ): { source: string; target: string }[] {
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const src = nodeById.get(srcId);
@@ -132,7 +132,7 @@ export function buildConnectionPairs(
 
   // 多选扇出：拖线起点/终点在多选集合（≥2 非组节点）中时，
   // 扩展为「所有选中节点 ↔ 对端节点」的批量连线，任一类型不可连则整体拒绝
-  const selected = nodes.filter((n) => n.selected && !isGroupNode(n));
+  const selected = nodes.filter((n) => selectedNodeIds.has(n.id) && !isGroupNode(n));
   const inSelection = (n: AnyNode) => selected.some((s) => s.id === n.id);
   const pairs: { source: string; target: string }[] = [];
   if (selected.length > 1 && inSelection(src) && !inSelection(tgt)) {
@@ -162,5 +162,8 @@ export function pairsWouldCreate(
 
 /** 多选拖线口径的「会产生新边」判定（候选对由选中集派生） */
 export function connectionWouldCreate(srcId: string, tgtId: string, state: ConnectionRuleState): boolean {
-  return pairsWouldCreate(buildConnectionPairs(srcId, tgtId, state.nodes), state.edges);
+  return pairsWouldCreate(
+    buildConnectionPairs(srcId, tgtId, state.nodes, state.selectedNodeIds),
+    state.edges,
+  );
 }

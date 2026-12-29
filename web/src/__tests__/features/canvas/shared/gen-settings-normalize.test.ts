@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { type GenSettingsContext, normalizeGenSettings } from "@/features/canvas/shared/gen-settings-normalize";
 import type { CatalogModelOption } from "@/features/canvas/shared/model-catalog";
-import { ratioToNodeSize } from "@/features/canvas/shared/ratio-size";
+import { ratioToNodeSize } from "@/features/canvas/shared/ratio-size-pure";
 import type { AnyNode } from "@/features/canvas/types";
 import { NODE_TYPE } from "@/lib/constants";
 import type { VideoModes } from "@/lib/types/models";

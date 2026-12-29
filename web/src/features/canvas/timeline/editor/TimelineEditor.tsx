@@ -49,6 +49,7 @@ import { pauseAllAudioNodes } from "@/features/canvas/shared/audio-playback-regi
 import { selectOnlyNode } from "@/features/canvas/shared/canvas-edit-actions";
 import { isEditableTarget } from "@/features/canvas/shared/dom";
 import { pauseAllVideos } from "@/features/canvas/shared/video-playback-registry";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import {
   beginSessionHistoryBatch,
   endSessionHistoryBatch,
@@ -301,8 +302,7 @@ function TimelineEditor({ nodeId, initialData, onClose }: TimelineEditorProps) {
   // 事件期读取权威草稿：异步提交可能已发布但尚未渲染，渲染 props 会落后一拍。
   const { getData: getDraftData, getSnapshot } = draft;
   const nodes = useCanvasStore((state) => state.nodes);
-  const node = nodes.find((candidate) => candidate.id === nodeId);
-  const nodeSelected = node?.selected === true;
+  const nodeSelected = useCanvasRuntimeStore((state) => state.selectedNodeIds.has(nodeId));
   const layout = useTimelineLayout(draft.data.tracks.map((track) => track.kind));
 
   const [selection, setSelection] = useState<readonly TimelineClipRef[]>([]);

@@ -32,6 +32,7 @@ import {
   tryDetachAudioOnClient,
 } from "@/features/canvas/editing/client-media/client-video";
 import { useMediaEditTask } from "@/features/canvas/editing/use-media-edit-task";
+import { useNodeActionHandler } from "@/features/canvas/shared/node-action";
 import { localizeText, presetTokenOf, usePromptPresets } from "@/features/canvas/shared/prompt-presets";
 import { type NodeSaveIntent, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { VideoNodeData } from "@/features/canvas/types";
@@ -45,7 +46,6 @@ import {
   spawnPromptDerivedNode,
   useNodeUpload,
 } from "@/features/canvas/upload";
-import { EventNames } from "@/lib/constants";
 import { downloadManagedFile } from "@/lib/utils/download";
 import { formatTime } from "@/lib/utils/format";
 import { nodeRectOf } from "@/lib/utils/image-utils";
@@ -407,41 +407,36 @@ export function useVideoNodeActions({
     });
   }, [src, label, id, t]);
 
-  // Listen for node action events from NodeToolbar
-  useEffect(() => {
-    function onNodeAction(e: Event) {
-      const detail = (e as CustomEvent).detail;
-      if (detail.nodeId !== id) return;
-      switch (detail.action) {
-        case "download": handleDownload(); break;
-        case "save-asset": void handleSaveToAssets(); break;
-        case "preview-fullscreen": if (src) onPreview(); break;
-        case "capture-frame": {
-          void captureFrame(detail.selection);
-          break;
-        }
-        case "create-template":
-          handleApplyTemplate(detail.templateId);
-          break;
-        case "detach-audio":
-          void handleDetachAudio();
-          break;
-        case "extract-clip":
-          void handleExtractClip(detail.start as number, detail.end as number);
-          break;
-        case "crop-video":
-          // 打开画面裁剪面板（复用 croppingNodeId，与图片裁剪互斥天然成立）；
-          // 编辑面板互斥由 store 的 setter 统一收口
-          if (src) useCanvasStore.getState().setCroppingNodeId(id);
-          break;
-        case "crop-video-apply":
-          void handleCropVideoApply(detail.rect as CropRectPx);
-          break;
-      }
+  useNodeActionHandler(id, (action) => {
+    switch (action.type) {
+      case "download":
+        handleDownload();
+        break;
+      case "save-asset":
+        void handleSaveToAssets();
+        break;
+      case "preview-fullscreen":
+        if (src) onPreview();
+        break;
+      case "capture-frame":
+        void captureFrame(action.selection);
+        break;
+      case "create-template":
+        handleApplyTemplate(action.templateId);
+        break;
+      case "detach-audio":
+        void handleDetachAudio();
+        break;
+      case "extract-clip":
+        void handleExtractClip(action.start, action.end);
+        break;
+      case "crop-video-apply":
+        void handleCropVideoApply(action.rect);
+        break;
+      default:
+        break;
     }
-    window.addEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-    return () => window.removeEventListener(EventNames.CANVAS_NODE_ACTION, onNodeAction);
-  }, [id, src, onPreview, handleDownload, handleSaveToAssets, handleApplyTemplate, captureFrame, handleDetachAudio, handleExtractClip, handleCropVideoApply]);
+  });
 
   return { busy, commitHasAudio, handleUpload };
 }

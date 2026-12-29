@@ -10,6 +10,7 @@
  * 自后向前找第一个命中；尺寸优先取 style 声明值、缺失时兜底 xyflow 实测
  * 尺寸（measured），两者皆无（未渲染）的节点不参与命中。
  */
+import { getNodeMeasured } from "@/features/canvas/stores/canvas-runtime-store";
 import type { AnyNode } from "@/features/canvas/types";
 
 import { buildNodeIndex, nodeAbsolutePosition } from "./group-bounds";
@@ -32,10 +33,11 @@ export function getNodeBox(
   n: AnyNode,
   nodeById: Map<string, AnyNode>,
 ): NodeBox | null {
+  const measured = getNodeMeasured(n.id);
   const width =
-    typeof n.style?.width === "number" ? n.style.width : (n.measured?.width ?? 0);
+    typeof n.style?.width === "number" ? n.style.width : (measured?.width ?? 0);
   const height =
-    typeof n.style?.height === "number" ? n.style.height : (n.measured?.height ?? 0);
+    typeof n.style?.height === "number" ? n.style.height : (measured?.height ?? 0);
   if (width <= 0 || height <= 0) return null;
   const abs = nodeAbsolutePosition(n, nodeById);
   return { x: abs.x, y: abs.y, width, height };

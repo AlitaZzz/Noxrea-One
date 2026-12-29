@@ -53,6 +53,7 @@ vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
   prepareTimelineExport,
   renderTimelineExport,
 }));
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import type { TimelineExportSupport } from "@/features/canvas/timeline/export/plan";
@@ -118,10 +119,10 @@ function mountEditor(onClose: () => void = vi.fn()): ReturnType<typeof render> {
       type: NODE_TYPE.TIMELINE,
       position: { x: 0, y: 0 },
       data,
-      selected: true,
     } as never],
     timelineNodeId: NODE_ID,
   });
+  useCanvasRuntimeStore.getState().setSelectedNodeIds([NODE_ID]);
   });
   return render(
     <TooltipProvider>
@@ -506,7 +507,7 @@ describe("导出前持久化", () => {
     fireEvent.click(locate);
     expect(onClose).not.toHaveBeenCalled();
     const selected = useCanvasStore.getState().nodes
-      .filter((node) => node.selected)
+      .filter((node) => useCanvasRuntimeStore.getState().selectedNodeIds.has(node.id))
       .map((node) => node.id);
     expect(selected).toHaveLength(1);
     expect(selected[0]).not.toBe(NODE_ID);
@@ -559,7 +560,9 @@ describe("导出前持久化", () => {
     fireEvent.click(close);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(
-      useCanvasStore.getState().nodes.filter((node) => node.selected).map((node) => node.id),
+      useCanvasStore.getState().nodes
+        .filter((node) => useCanvasRuntimeStore.getState().selectedNodeIds.has(node.id))
+        .map((node) => node.id),
     ).toEqual([NODE_ID]);
   });
 });

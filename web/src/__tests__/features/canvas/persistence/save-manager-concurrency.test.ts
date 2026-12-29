@@ -117,13 +117,9 @@ describe("写通道单飞", () => {
     await vi.advanceTimersByTimeAsync(100);
     await flush();
     expect(mocks.saveProjectOperationsRaw).toHaveBeenCalledTimes(2);
-    const second = JSON.parse(mocks.saveProjectOperationsRaw.mock.calls[1]![1] as string) as {
-      baseRevision: number;
-      operations: unknown[];
-    };
-    expect(second.baseRevision).toBe(8);
-    expect(second.operations).toEqual([
-      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], value: "y" }] },
+    const second = JSON.parse(mocks.saveProjectOperationsRaw.mock.calls[1]![1] as string) as {      operations: unknown[];
+    };    expect(second.operations).toEqual([
+      { type: "patch_node", id: "n1", set: [{ path: ["data", "label"], before: "x", value: "y" }] },
     ]);
     expect(saveManager.getSavePhase()).toBe("saved");
   });

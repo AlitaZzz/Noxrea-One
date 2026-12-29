@@ -42,8 +42,9 @@ import {
   type GenerationNoticeTask,
   subscribeGenerationTaskSuccess,
 } from "@/features/canvas/notifications/generation-completion-tracker";
-import { registerPreGenSnapshot } from "@/features/canvas/panels/use-generation-submit";
+import { registerPreGenEntry } from "@/features/canvas/panels/use-generation-submit";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { beginHistoryTransaction, withHistoryToken } from "@/features/canvas/stores/history-recorder";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import { changeSession } from "@/lib/session-lifecycle";
 
@@ -234,10 +235,12 @@ describe("useSseTaskMonitor", () => {
 
   it("SSE 失败终态弹出预生成快照（注册表接线，Spec: canvas-undo-redo-integrity 规则 5）", async () => {
     addWatchedNode("n1", "t1");
-    // 模拟提交收尾：绑定写入（forceHistory 压栈）+ 注册表登记
-    useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, { forceHistory: true });
-    const stack = useHistoryStore.getState().undoStack;
-    registerPreGenSnapshot("t1", stack[stack.length - 1]);
+    // 模拟提交收尾：开启预生成占位事务 + 绑定写入（skipHistory 归入事务）+ 注册表登记
+    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+    withHistoryToken(token, () => {
+      useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, { skipHistory: true });
+    });
+    registerPreGenEntry("t1", token);
     const depth = useHistoryStore.getState().undoStack.length;
     expect(depth).toBe(1);
 
@@ -257,9 +260,11 @@ describe("useSseTaskMonitor", () => {
 
   it("下载失败可重试时保留预生成快照，重试成功后仍可由撤销移除结果", async () => {
     addWatchedNode("n1", "t1");
-    useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, { forceHistory: true });
-    const stack = useHistoryStore.getState().undoStack;
-    registerPreGenSnapshot("t1", stack[stack.length - 1]);
+    const token = beginHistoryTransaction({ reserve: true, absorbSkip: true });
+    withHistoryToken(token, () => {
+      useCanvasStore.getState().updateNodeData("n1", { probe: "bound" }, undefined, { skipHistory: true });
+    });
+    registerPreGenEntry("t1", token);
     const depth = useHistoryStore.getState().undoStack.length;
     expect(depth).toBe(1);
 

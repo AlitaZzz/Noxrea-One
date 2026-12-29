@@ -1,170 +1,49 @@
 /**
- * 画布左下角控制条。
- * 提供缩放调节、适应视图、吸附总开关，以及资产库 / 侧边栏的打开入口；
- * 主题与语言切换已收敛到右上角账号头像菜单。
+ * 画布左下角控制条（渲染器）。
+ * 按 `canvas-controls` 界面解析命令 placement；各控件实现见 CanvasControlItems。
  */
 "use client";
 
-import { useReactFlow, useViewport } from "@xyflow/react";
-import { memo, useCallback, useState } from "react";
+import { Fragment, memo } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  ExpandOutlined,
-  ZoomInOutlined,
-  ZoomOutOutlined,
-} from "@/components/ui/AppIcon";
-import { AssetsIcon } from "@/components/ui/AppIcon";
-import { MagnetIcon } from "@/components/ui/AppIcon";
-import { MapPinIcon } from "@/components/ui/AppIcon";
-import { PanelIcon } from "@/components/ui/AppIcon";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { NumberInput } from "@/components/ui/number-input";
 import { Separator } from "@/components/ui/separator";
-import { Toggle } from "@/components/ui/toggle";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useCanvasPorts } from "@/features/canvas/root/CanvasPortsContext";
-import { useCanvasShell } from "@/features/canvas/root/CanvasShellContext";
-import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { MAX_ZOOM,MIN_ZOOM } from "@/lib/constants";
+import {
+  type CanvasCommandContext,
+  EMPTY_COMMAND_STATE,
+  NOOP_COMMAND_PORTS,
+} from "@/features/canvas/registry/command-definition";
+import { useToolPrefs } from "@/features/canvas/registry/tool-persistence";
+import { resolveSurface } from "@/features/canvas/registry/tool-registry";
 
 function CanvasControls() {
-  const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   const { t } = useTranslation();
-  const { onOpenAssets } = useCanvasPorts();
-  const { explorerOpen, toggleExplorer } = useCanvasShell();
-
-  const viewport = useViewport();
-  const minimapVisible = useCanvasStore((s) => s.minimapVisible);
-  const toggleMinimap = useCanvasStore((s) => s.toggleMinimap);
-  const snapEnabled = useCanvasStore((s) => s.snapEnabled);
-  const toggleSnapEnabled = useCanvasStore((s) => s.toggleSnapEnabled);
-
-  const [zoomOpen, setZoomOpen] = useState(false);
-  const [inputZoom, setInputZoom] = useState(Math.round(viewport.zoom * 100));
-
-  const handleZoomInput = useCallback(
-    (value: number | null) => {
-      if (value == null) return;
-      const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value / 100));
-      zoomTo(clamped);
-      setZoomOpen(false);
-    },
-    [zoomTo]
-  );
-
-  const handleZoomTo = useCallback(
-    (percent: number) => {
-      zoomTo(percent / 100);
-      setZoomOpen(false);
-    },
-    [zoomTo]
-  );
-
-  const zoomPercent = Math.round(viewport.zoom * 100);
-
+  useToolPrefs();
+  const ctx: CanvasCommandContext = {
+    surface: "canvas-controls",
+    t: t as unknown as (key: string, options?: Record<string, unknown>) => string,
+    state: EMPTY_COMMAND_STATE,
+    ports: NOOP_COMMAND_PORTS,
+  };
+  const tools = resolveSurface("canvas-controls", ctx);
   return (
-    <>
-      <Card className="pointer-events-auto flex h-10 w-fit flex-row items-center gap-1 rounded-lg bg-card/70 px-1.5 py-0 backdrop-blur-[10px]">
-        {/* Canvas Explorer — 最左侧主面板开关。
-            按钮同时有图标和文字「面板」，再挂 tooltip 属于重复提示，去掉 */}
-        <Toggle
-          size="sm"
-          variant="default"
-          pressed={explorerOpen}
-          onPressedChange={(pressed) => {
-            if (pressed !== explorerOpen) toggleExplorer();
-          }}
-        >
-          <PanelIcon />
-          {t("canvas.panel")}
-        </Toggle>
-
-        {/* Minimap toggle */}
-        <Tooltip><TooltipTrigger asChild>
-            <Toggle
-              size="sm"
-              variant="default"
-              className="size-8 p-0"
-              pressed={minimapVisible}
-              aria-label={minimapVisible ? t("canvas.minimap.hide") : t("canvas.minimap.show")}
-              onPressedChange={toggleMinimap}
-            >
-              <MapPinIcon />
-            </Toggle>
-          </TooltipTrigger><TooltipContent>{minimapVisible ? t("canvas.minimap.hide") : t("canvas.minimap.show")}</TooltipContent></Tooltip>
-
-        {/* 吸附总开关：关闭时对齐与网格都不生效 */}
-        <Tooltip><TooltipTrigger asChild>
-            <Toggle
-              size="sm"
-              variant="default"
-              className="size-8 p-0"
-              pressed={snapEnabled}
-              aria-label={snapEnabled ? t("canvas.snap.off") : t("canvas.snap.on")}
-              onPressedChange={toggleSnapEnabled}
-            >
-              <MagnetIcon />
-            </Toggle>
-          </TooltipTrigger><TooltipContent>{snapEnabled ? t("canvas.snap.on") : t("canvas.snap.off")}</TooltipContent></Tooltip>
-
-      {/* My Assets */}
-      <Tooltip><TooltipTrigger asChild>
-          <Button size="icon-sm" variant="ghost" aria-label={t("common.assets")} onClick={onOpenAssets}><AssetsIcon /></Button>
-        </TooltipTrigger><TooltipContent>{t("common.assets")}</TooltipContent></Tooltip>
-
-      <Separator orientation="vertical" className="mx-1 h-[18px]" />
-
-      {/* Zoom display + menu */}
-      <DropdownMenu
-        open={zoomOpen}
-        onOpenChange={(v) => {
-          setZoomOpen(v);
-          if (v) setInputZoom(Math.round(viewport.zoom * 100));
-        }}
-      >
-        <DropdownMenuTrigger asChild>
-          <Button size="sm" variant="ghost" className="min-w-12 tabular-nums">
-            {zoomPercent}%
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="center">
-          <DropdownMenuLabel className="p-1.5">
-            <div className="w-[170px] pb-1">
-              <NumberInput
-                controls={false}
-                min={Math.round(MIN_ZOOM * 100)}
-                max={Math.round(MAX_ZOOM * 100)}
-                value={inputZoom}
-                placeholder="100"
-                autoFocus
-                className="w-full"
-                suffix={<span className="text-[13px] text-muted-foreground">%</span>}
-                onChange={(v) => { if (v != null) setInputZoom(v); }}
-                onPressEnter={() => handleZoomInput(inputZoom)}
-              />
-            </div>
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => zoomIn()}><ZoomInOutlined />{t("canvas.zoom.in")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => zoomOut()}><ZoomOutOutlined />{t("canvas.zoom.out")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => fitView({ duration: 300 })}><ExpandOutlined />{t("canvas.fit")}</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => handleZoomTo(50)}>{t("canvas.zoom.to50")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => handleZoomTo(100)}>{t("canvas.zoom.to100")}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+    <Card className="pointer-events-auto flex h-10 w-fit flex-row items-center gap-1 rounded-lg bg-card/70 px-1.5 py-0 backdrop-blur-[10px]">
+      {tools.map((tool, index) => {
+        const previousCategory = index > 0 ? tools[index - 1]!.placement.category : null;
+        const separator =
+          previousCategory !== null && previousCategory !== tool.placement.category ? (
+            <Separator key={`separator:${tool.key}`} orientation="vertical" className="mx-1 h-[18px]" />
+          ) : null;
+        const Control = tool.render;
+        return (
+          <Fragment key={tool.key}>
+            {separator}
+            {Control ? <Control ctx={ctx} /> : null}
+          </Fragment>
+        );
+      })}
     </Card>
-    </>
   );
 }
 

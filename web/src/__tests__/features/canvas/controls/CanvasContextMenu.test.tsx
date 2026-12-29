@@ -7,6 +7,7 @@ import {
   CANVAS_CLIPBOARD_KIND,
   CANVAS_CLIPBOARD_VERSION,
 } from "@/features/canvas/shared/canvas-clipboard-format";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useContextMenuStore } from "@/features/canvas/stores/context-menu-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
@@ -31,18 +32,14 @@ afterEach(() => {
   act(() => useContextMenuStore.getState().hide());
   mocks.readSystemClipboard.mockReset();
   useSelectionStore.setState({ clipboard: null });
+  useCanvasStore.setState({ ...useCanvasStore.getInitialState(), nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
 });
 
 describe("CanvasContextMenu", () => {
   it.each(["create", "canvas", "node"] as const)("renders the %s menu when its store state opens", async (kind) => {
     render(
       <CanvasContextMenu
-        onAddText={vi.fn()}
-        onAddImage={vi.fn()}
-        onAddVideo={vi.fn()}
-        onAddAudio={vi.fn()}
-        onAddDirector={vi.fn()}
-        onAddTimeline={vi.fn()}
         onTidy={vi.fn()}
         tidyDisabled={false}
         onResetView={vi.fn()}
@@ -57,12 +54,6 @@ describe("CanvasContextMenu", () => {
   it("uses the filmstrip icon for the add-timeline entry", async () => {
     render(
       <CanvasContextMenu
-        onAddText={vi.fn()}
-        onAddImage={vi.fn()}
-        onAddVideo={vi.fn()}
-        onAddAudio={vi.fn()}
-        onAddDirector={vi.fn()}
-        onAddTimeline={vi.fn()}
         onTidy={vi.fn()}
         tidyDisabled={false}
         onResetView={vi.fn()}
@@ -75,6 +66,37 @@ describe("CanvasContextMenu", () => {
       name: new RegExp(i18n.t("node.timeline")),
     });
     expect(item.querySelector('svg[data-icon="timeline-film"]')).not.toBeNull();
+  });
+
+  it("node 菜单的删除命令实际删除选中节点（端口已接线，不退化为 NOOP）", async () => {
+    useCanvasStore.setState({
+      ...useCanvasStore.getInitialState(),
+      nodes: [{
+        id: "n1",
+        type: "text-node",
+        position: { x: 0, y: 0 },
+        data: { label: "Text", content: "", plainText: "" },
+      }],
+      edges: [],
+    });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["n1"]);
+
+    render(
+      <CanvasContextMenu
+        onTidy={vi.fn()}
+        tidyDisabled={false}
+        onResetView={vi.fn()}
+      />,
+    );
+
+    act(() => useContextMenuStore.getState().show(120, 240, "node"));
+    const deleteItem = await screen.findByRole("menuitem", {
+      name: new RegExp(i18n.t("common.delete")),
+    });
+    fireEvent.click(deleteItem);
+
+    await waitFor(() => expect(useCanvasStore.getState().nodes).toHaveLength(0));
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.size).toBe(0);
   });
 
   it("pastes the newest system clipboard content instead of the stale internal snapshot", async () => {
@@ -107,12 +129,6 @@ describe("CanvasContextMenu", () => {
 
     render(
       <CanvasContextMenu
-        onAddText={vi.fn()}
-        onAddImage={vi.fn()}
-        onAddVideo={vi.fn()}
-        onAddAudio={vi.fn()}
-        onAddDirector={vi.fn()}
-        onAddTimeline={vi.fn()}
         onTidy={vi.fn()}
         tidyDisabled={false}
         onResetView={vi.fn()}

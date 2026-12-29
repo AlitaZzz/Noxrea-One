@@ -16,6 +16,7 @@
 - [canvas-dot-grid.md](canvas/canvas-dot-grid.md)：画布点阵与底色（Canvas Dot Grid）
 - [canvas-drag-preview-session.md](canvas/canvas-drag-preview-session.md)：画布拖动预览会话（Drag Preview Session）
 - [canvas-editing-panel-pointer-sessions.md](canvas/canvas-editing-panel-pointer-sessions.md)：画布编辑面板的 window 指针会话（Editing Panel Pointer Sessions）
+- [canvas-entity-patch-history.md](canvas/canvas-entity-patch-history.md)：Canvas Entity Patch History（实体级 patch 撤销 / 重做）
 - [canvas-file-ref-ledger-coverage.md](canvas/canvas-file-ref-ledger-coverage.md)：Canvas File Ref Ledger Coverage
 - [canvas-flow-layer.md](canvas/canvas-flow-layer.md)：画布流光层（Canvas Flow Layer）
 - [canvas-generation-completion-notice.md](canvas/canvas-generation-completion-notice.md)：Canvas Generation Completion Notice（生成完成提醒与标签页标题计数）
@@ -26,6 +27,9 @@
 - [canvas-media-resolution-lod.md](canvas/canvas-media-resolution-lod.md)：Canvas Media Resolution LOD（画布图片分辨率分级）
 - [canvas-multi-selection-layout.md](canvas/canvas-multi-selection-layout.md)：画布多选布局（智能 / 宫格 / 水平 / 垂直）
 - [canvas-multi-selection-toolbar.md](canvas/canvas-multi-selection-toolbar.md)：画布多选聚合工具条
+- [canvas-node-tool-registry.md](canvas/canvas-node-tool-registry.md)：Canvas Node & Tool Registry（声明式节点与工具注册表）
+- [canvas-operations-convergence.md](canvas/canvas-operations-convergence.md)：Canvas Operations Convergence（目标值幂等收敛）
+- [canvas-progressive-node-mounting.md](canvas/canvas-progressive-node-mounting.md)：Canvas Progressive Node Mounting（渐进挂载与帧预算渲染）
 - [canvas-prompt-smart-reference.md](canvas/canvas-prompt-smart-reference.md)：画布提示词智能引用（Canvas Prompt Smart Reference）
 - [prompt-template-catalog.md](canvas/prompt-template-catalog.md)：画布提示词模板库与功能提示词管理（Prompt Template Catalog & Feature Prompts）
 - [canvas-resize-gesture-session.md](canvas/canvas-resize-gesture-session.md)：画布缩放手势会话（Resize Gesture Session）

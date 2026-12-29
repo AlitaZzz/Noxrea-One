@@ -35,7 +35,7 @@
 
 - 新增 `web/src/entities/*` 及其公共契约：至少覆盖 canvas 直接依赖的 `asset`、`project`、`director`、`user`；`task` 是否独立成 entity 由实现盘点后决定。
 - 调整 `features/*/index.ts` 的公共 API：移除 store、内部组件、内部 hook 的对外导出；feature UI 改为消费 entities 公共 API。
-- 画布文档与会话归属纠正：`use-canvas-session`、`save-manager`、`canvas-lease`、`session-expired-store` 与画布文档类型（`CanvasProject` / `CanvasData` / `CanvasDataDelta` / `HistorySnapshot` / `ClipboardData`）从 `features/project` 迁入 `features/canvas`；`features/project/store.ts` 的 `adoptProject` 拆为 entity 的项目摘要 upsert 与 canvas 的文档校验/采纳；`entities/project` 只保留项目摘要、列表、`activeProjectId`、revision 与项目 API/命令。`ProjectListPage` 的保存 flush 由 app 注入，project feature 不再导入 canvas。
+- 画布文档与会话归属纠正：`use-canvas-session`、`save-manager`、`canvas-lease`、`session-expired-store` 与画布文档类型（`CanvasProject` / `CanvasData` / `CanvasDataDelta` / `CanvasSaveSnapshot` / `ClipboardData`）从 `features/project` 迁入 `features/canvas`；`features/project/store.ts` 的 `adoptProject` 拆为 entity 的项目摘要 upsert 与 canvas 的文档校验/采纳；`entities/project` 只保留项目摘要、列表、`activeProjectId`、revision 与项目 API/命令。`ProjectListPage` 的保存 flush 由 app 注入，project feature 不再导入 canvas。
 - 项目写互斥归属：`save-mutex` 不迁入 canvas。项目改名/封面与画布内容保存共用同一条写通道，互斥原语归 `entities/project`，以 `runProjectWrite<T>(fn: () => Promise<T>): Promise<T>` 暴露；`entities/project` 的项目命令与 canvas `save-manager` 都只使用这一实例，禁止第二个互斥锁。`features/project/store.ts` 不再直接持有互斥实现。
 - 画布能力出口纠正：`features/canvas/upload` 的原始上传能力下沉 `entities/asset`，公共契约为批量 `uploadMany(items, options)`（并发/重试/限制/进度/错误分类，无画布副作用）与单文件包装 `uploadOne`；canvas `runMediaUpload` 删除 `{ kind: "raw" }` sink，只保留占位节点/替换/派生节点等画布语义，批量拆分与超限判定复用到 `lib/utils/upload`，禁止两份底层上传实现。`expandAccept` 迁入 `lib/upload-formats`。`createImageNodeFromRef` 等画布命令留在 canvas，并通过 page 级 `useDirectorBridge` 注入导演台。`features/auth` / `features/director` / `features/assets` 不再导入 canvas 内部。
 - 共享能力下沉：`features/media` 整体迁到 `components/media`（或等价的 shared UI 目录），作为无业务状态的共享媒体渲染层；canvas 的 `VideoPlayer`、`media-playback`、`useAudioWaveformInstance` 与通用 `AudioWaveform` 一并下沉，`AudioWaveform` 的画布播放注册表/截取锁/`nodrag` 通过 `registerPlayer` / `controlsLocked` / `interactionClassName` 由 canvas 适配层注入，`audio-playback-registry` 仍留 canvas。`features/model` 的 `ModelSelector` / `ModelParamFields` / `ModelIcon` / `param-fields` 迁到 `components/model`，作为无状态模型 UI；资产/画布共用的悬浮预览泛化为 `components/media/MediaHoverPreview`（props 为 `{ name; mediaType; fileKey?; plainText?; enabled?; children }`），`features/assets` 的 `AssetHoverPreview` 删除，资产卡片与 canvas Explorer 资产视图都改用该组件；`MediaType` 从 `features/assets/types.ts` 上移到 `src/types/media.ts`（shared），shared 不反向导入 feature/entity 类型。
@@ -111,7 +111,7 @@ export function runProjectWrite<T>(fn: () => Promise<T>): Promise<T>;
 // features/canvas/stores/canvas-document-store.ts（叶子：文档状态 + 纯写入 + 保存意图）
 export const canvasDocumentStore: StoreApi<CanvasState>;
 export function getCanvasProjectId(): string | null;
-export function takeCanvasSnapshot(): HistorySnapshot;
+export function takeCanvasSnapshot(): CanvasSaveSnapshot;
 export function getCanvasAgentModel(): string | undefined;
 
 // features/canvas/persistence/save-intent.ts（叶子：有界保存意图）

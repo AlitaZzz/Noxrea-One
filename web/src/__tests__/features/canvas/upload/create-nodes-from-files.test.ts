@@ -6,7 +6,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AUDIO_NODE_HEIGHT, AUDIO_NODE_WIDTH, LAYOUT_GAP } from "@/lib/constants";
+import { getNodeDefaultSize } from "@/features/canvas/registry/node-registry";
+import { LAYOUT_GAP, NODE_TYPE } from "@/lib/constants";
+
+const AUDIO_SIZE = getNodeDefaultSize(NODE_TYPE.AUDIO);
+const AUDIO_NODE_WIDTH = AUDIO_SIZE.width;
+const AUDIO_NODE_HEIGHT = AUDIO_SIZE.height;
 
 const mocks = vi.hoisted(() => ({
   detectMediaKind: vi.fn(),

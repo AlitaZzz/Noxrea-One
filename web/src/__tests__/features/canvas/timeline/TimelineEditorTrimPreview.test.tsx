@@ -121,6 +121,7 @@ vi.mock("@/features/canvas/timeline/export/render", async (importOriginal) => ({
 }));
 
 import { subscribeCanvasSaveIntent } from "@/features/canvas/persistence/save-intent";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import TimelineEditor from "@/features/canvas/timeline/editor/TimelineEditor";
 import {
@@ -191,10 +192,10 @@ function mountEditor(data: TimelineNodeData = timelineData()): void {
         type: NODE_TYPE.TIMELINE,
         position: { x: 0, y: 0 },
         data,
-        selected: true,
       } as never],
       timelineNodeId: NODE_ID,
     });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds([NODE_ID]);
   });
   render(
     <TooltipProvider>

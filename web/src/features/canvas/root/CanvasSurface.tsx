@@ -42,10 +42,10 @@ import { useCanvasPointer } from "@/features/canvas/hooks/use-canvas-pointer";
 import { useCanvasViewportActions } from "@/features/canvas/hooks/use-canvas-viewport-actions";
 import { useFileDrop } from "@/features/canvas/hooks/use-file-drop";
 import { useGenSettingsNormalization } from "@/features/canvas/hooks/use-gen-settings-normalization";
-import { useGroupOperations } from "@/features/canvas/hooks/use-group-operations";
 import { useSseTaskMonitor } from "@/features/canvas/hooks/use-sse-task-monitor";
 import { MarqueeSession } from "@/features/canvas/marquee/marquee-session";
-import { CANVAS_NODE_TYPES } from "@/features/canvas/nodes/canvas-node-types";
+import { CANVAS_NODE_TYPES } from "@/features/canvas/nodes/CanvasNodeTypes";
+import { useCanvasRendering } from "@/features/canvas/rendering/use-canvas-rendering";
 import { ResizeSession } from "@/features/canvas/resize/resize-session";
 import { ResizeSessionContext } from "@/features/canvas/resize/resize-session-context";
 import {
@@ -53,9 +53,10 @@ import {
   selectCanvasToolbarMode,
 } from "@/features/canvas/shared/canvas-derived";
 import { selectMediaEditorNodeId } from "@/features/canvas/shared/canvas-edit-actions";
+import { projectFlowEdges, projectFlowNodes } from "@/features/canvas/shared/flow-projection";
 import { collectSelectionLayoutUnits } from "@/features/canvas/shared/selection-layout";
-import { findFreePosition, getCanvasProjectId, markDirtyImmediate, takeCanvasSnapshot, useCanvasStore } from "@/features/canvas/stores/canvas-store";
-import { useHistoryStore } from "@/features/canvas/stores/history-store";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
+import { findFreePosition, getCanvasProjectId, markDirtyImmediate, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 import {
   GROUP_NODE_PADDING,
@@ -70,7 +71,7 @@ import type { CanvasSurfaceSlots } from "./contracts";
 
 // edgeTypes 必须是稳定引用。定义在组件外可彻底避免 React Flow #002 警告：
 // 组件内的 useMemo 在热更新等「重挂载」场景下仍会重新求值，产生新对象。
-// （nodeTypes 的稳定引用与节点渲染边界见 nodes/canvas-node-types.ts。）
+// （nodeTypes 的稳定引用与节点渲染边界见 nodes/CanvasNodeTypes.ts。）
 const RF_EDGE_TYPES = {
   deletable: DeletableEdge,
 };
@@ -110,10 +111,17 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   // 不再依赖节点被选中，选中与面板挂载都不写节点数据。
   useGenSettingsNormalization();
 
-  // Canvas state
+  // Canvas state（文档实体与运行态分离）
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const addNodes = useCanvasStore((s) => s.addNodes);
+  const selectedNodeIds = useCanvasRuntimeStore((s) => s.selectedNodeIds);
+  const selectedEdgeIds = useCanvasRuntimeStore((s) => s.selectedEdgeIds);
+  const measuredByNodeId = useCanvasRuntimeStore((s) => s.measuredByNodeId);
+  const flowNodes = useMemo(
+    () => projectFlowNodes(nodes, selectedNodeIds, measuredByNodeId),
+    [nodes, selectedNodeIds, measuredByNodeId],
+  );
   // 媒体编辑面板（含时间线）打开时画布整体让出键盘：面板自己的快捷键之外，
   // React Flow 的 panActivationKeyCode（Space）也必须在窗口级停用，否则它会
   // preventDefault，令面板内以 Space 触发的命令被当成已被消费而失效。
@@ -123,8 +131,10 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   // every frame; drag previews bypass the store entirely. Keep all cross-node
   // projections in one cached derivation so rail and edge consumers do not
   // independently scan the full canvas.
-  const canvasDerived = useCanvasStore((s) => getCanvasDerived(s.nodes, s.edges));
-  const selectedNodeIds = canvasDerived.selectedNodeIds;
+  const canvasDerived = useMemo(
+    () => getCanvasDerived(nodes, edges, selectedNodeIds),
+    [nodes, edges, selectedNodeIds],
+  );
   // selectionKey 用于聚合工具条在选区变化时关闭仍打开的「更多」菜单。
   const selectionKey = useMemo(() => Array.from(selectedNodeIds).join("\u0000"), [selectedNodeIds]);
 
@@ -143,6 +153,21 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
   // 因此拖动期间本组件不再随每帧重渲染（规则见 drag/drag-preview-session.ts）。
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const rfStore = useStoreApi();
+  // 缩放手势会话先于渲染控制器创建：控制器需要在手势期间暂停非强制层级升级
+  const [resizeSession] = useState(
+    () =>
+      new ResizeSession({
+        root: canvasContainerRef,
+        getNodes: () => useCanvasStore.getState().nodes,
+        setNodes: (next) => useCanvasStore.getState().setNodes(next, { forceHistory: true }),
+        markDirtyImmediate,
+      }),
+  );
+  const projectedEdges = useCanvasRendering(rfStore, resizeSession);
+  const renderedEdges = useMemo(
+    () => projectFlowEdges(projectedEdges, selectedEdgeIds),
+    [projectedEdges, selectedEdgeIds],
+  );
   // React Flow store 的 nodes：受控同步（StoreUpdater 的 passive effect）完成后才
   // 变化，是「渲染层已采用新位置」的唯一信号；拖动帧只更新 internals，不会触发。
   const renderedNodes = useStore((state) => state.nodes);
@@ -152,6 +177,7 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
       new DragPreviewSession({
         root: canvasContainerRef,
         getNodes: () => useCanvasStore.getState().nodes,
+        getSelectedNodeIds: () => useCanvasRuntimeStore.getState().selectedNodeIds,
         setNodes: (next) => useCanvasStore.getState().setNodes(next),
         markDirtyImmediate,
         getZoom: () => rfStore.getState().transform[2],
@@ -175,8 +201,10 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         root: canvasContainerRef,
         getNodes: () => useCanvasStore.getState().nodes,
         getEdges: () => useCanvasStore.getState().edges,
-        setNodes: (next) => useCanvasStore.getState().setNodes(next),
-        setEdges: (next, options) => useCanvasStore.getState().setEdges(next, options),
+        getSelectedNodeIds: () => useCanvasRuntimeStore.getState().selectedNodeIds,
+        getSelectedEdgeIds: () => useCanvasRuntimeStore.getState().selectedEdgeIds,
+        setSelectedNodeIds: (ids) => useCanvasRuntimeStore.getState().setSelectedNodeIds(ids),
+        setSelectedEdgeIds: (ids) => useCanvasRuntimeStore.getState().setSelectedEdgeIds(ids),
         dispatchInteraction: (action) =>
           useCanvasStore.getState().dispatchInteraction({ type: action }),
         getProjectId: getCanvasProjectId,
@@ -201,21 +229,6 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
     marqueeSession.attach();
     return () => marqueeSession.dispose();
   }, [marqueeSession]);
-
-  // ---- 缩放手势会话 ----
-  // 缩放期尺寸帧不写受控 store：会话按 rAF 合并后只写节点 wrapper 行内尺寸，
-  // 松手一次提交；活动期接管本节点的尺寸回传（规则见 resize/resize-session.ts）。
-  const [resizeSession] = useState(
-    () =>
-      new ResizeSession({
-        root: canvasContainerRef,
-        getNodes: () => useCanvasStore.getState().nodes,
-        setNodes: (next) => useCanvasStore.getState().setNodes(next),
-        markDirtyImmediate,
-        takeSnapshot: takeCanvasSnapshot,
-        pushHistory: (snapshot) => useHistoryStore.getState().push(snapshot),
-      }),
-  );
 
   // 渲染层采用新节点后：提交路径释放会话，外部写入按几何是否被改写决定继续/取消
   useLayoutEffect(() => {
@@ -288,18 +301,11 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
     handleNodeContextMenu,
     handleNodeClick,
     handleNodeMouseEnter,
-    handleAddText,
-    handleAddImage,
-    handleAddVideo,
-    handleAddAudio,
-    handleAddTimeline,
-    handleAddDirector,
   } = useCanvasPointer({
     dragSession,
     onClick: canvasInteraction.onClick,
     onNodeDragStart: canvasInteraction.onNodeDragStart,
     onNodeDragStop: canvasInteraction.onNodeDragStop,
-    screenToFlowPosition,
     resetTransientPanels,
   });
 
@@ -338,7 +344,6 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
     fitView,
   });
 
-  useGroupOperations();
 
   // ---- File drop on canvas → create image node ----
   // 落点判定（只接受画布容器内的 DOM 落点，覆盖画布的 Portal 浮层自动排除）
@@ -388,12 +393,6 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         onSelectConnectionNode={handleCreateConnectedNode}
         onCloseConnectionCreate={closeConnectionCreate}
         contextMenuProps={{
-          onAddText: handleAddText,
-          onAddImage: handleAddImage,
-          onAddVideo: handleAddVideo,
-          onAddAudio: handleAddAudio,
-          onAddTimeline: handleAddTimeline,
-          onAddDirector: handleAddDirector,
           onTidy: handleTidyCanvas,
           tidyDisabled,
           onResetView: handleResetView,
@@ -404,8 +403,8 @@ function CanvasSurface({ slots }: CanvasSurfaceProps) {
         {...canvasRootInteractionAttrs(canvasInteraction.mode)}
         data-multiselect={selectionFrame ? "true" : undefined}
         style={RF_STYLE}
-        nodes={nodes}
-        edges={edges}
+        nodes={flowNodes}
+        edges={renderedEdges}
         nodeTypes={CANVAS_NODE_TYPES}
         edgeTypes={RF_EDGE_TYPES}
         onNodesChange={handleNodesChange}

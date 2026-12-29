@@ -252,7 +252,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       set((s) => ({
         projects: s.projects.map((p) => {
           if (p.id !== id) return p;
-          // 单调保护：版本只许前进。迟到的保存成功回写（baseRevision + 1）可能
+          // 单调保护：版本只许前进。迟到的保存成功回写（旧 revision）可能
           // 晚于重命名等已推高版本的响应到达，放行会把版本开倒车、引发下次 409。
           return revision > p.revision ? { ...p, revision } : p;
         }),

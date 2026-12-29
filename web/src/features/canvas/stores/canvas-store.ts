@@ -35,7 +35,6 @@ export {
   markDirtyUndo,
   MEDIA_EDITOR_NODE_ID_KEYS,
   NODE_UI_STATE_KEYS,
-  pushHistoryThrottled,
   syncLiveViewport,
   takeCanvasSnapshot,
   TIMELINE_SYNC_HISTORY_SCOPE,

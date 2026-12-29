@@ -12,6 +12,7 @@ import {
   CANVAS_CLIPBOARD_VERSION,
   type CanvasClipboardPayload,
 } from "@/features/canvas/shared/canvas-clipboard-format";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useSelectionStore } from "@/features/canvas/stores/selection-store";
 import i18n from "@/lib/i18n/config";
@@ -75,14 +76,18 @@ function resetCanvas(): void {
     nodes: [],
     edges: [],
   });
+  useCanvasRuntimeStore.getState().resetRuntime();
 }
 
 beforeEach(() => {
   useCanvasStore.setState({
     ...useCanvasStore.getInitialState(),
-    nodes: [{ id: "selected", type: "text-node", position: { x: 0, y: 0 }, data: { label: "Text", content: "", plainText: "" }, selected: true }],
-    edges: [{ id: "edge", source: "selected", target: "other", selected: true }],
+    nodes: [{ id: "selected", type: "text-node", position: { x: 0, y: 0 }, data: { label: "Text", content: "", plainText: "" } }],
+    edges: [{ id: "edge", source: "selected", target: "other" }],
   });
+  useCanvasRuntimeStore.getState().resetRuntime();
+  useCanvasRuntimeStore.getState().setSelectedNodeIds(["selected"]);
+  useCanvasRuntimeStore.getState().setSelectedEdgeIds(["edge"]);
   useSelectionStore.setState({ clipboard: null });
   mocks.readSystemClipboard.mockReset();
   mocks.errorMessage.mockClear();
@@ -117,8 +122,8 @@ describe("useCanvasKeyboard", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Reference" }), { key: "Escape" });
 
     expect(screen.queryByText("Preview")).not.toBeInTheDocument();
-    expect(useCanvasStore.getState().nodes[0].selected).toBe(true);
-    expect(useCanvasStore.getState().edges[0].selected).toBe(true);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("selected")).toBe(true);
+    expect(useCanvasRuntimeStore.getState().selectedEdgeIds.has("edge")).toBe(true);
   });
 
   it("leaves Delete and arrow keys already consumed by a focused control to that control", () => {
@@ -145,7 +150,7 @@ describe("useCanvasKeyboard", () => {
 
     expect(useCanvasStore.getState().nodes).toHaveLength(1);
     expect(useCanvasStore.getState().nodes[0].position).toEqual({ x: 0, y: 0 });
-    expect(useCanvasStore.getState().nodes[0].selected).toBe(true);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("selected")).toBe(true);
     expect(paste.defaultPrevented).toBe(false);
   });
 
@@ -161,8 +166,8 @@ describe("useCanvasKeyboard", () => {
     renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
     fireEvent.keyDown(document.body, { key: "Escape" });
 
-    expect(useCanvasStore.getState().nodes[0].selected).toBe(false);
-    expect(useCanvasStore.getState().edges[0].selected).toBe(false);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.size).toBe(0);
+    expect(useCanvasRuntimeStore.getState().selectedEdgeIds.size).toBe(0);
   });
 
   it("pastes marked clipboard HTML synchronously without reading the system clipboard", () => {
@@ -220,10 +225,10 @@ describe("useCanvasKeyboard", () => {
         type: "timeline-node",
         position: { x: 0, y: 0 },
         data: { schemaVersion: 2, width: 1, height: 1, fps: 30, tracks: [], sources: [] },
-        selected: true,
       } as never],
       edges: [],
     });
+    useCanvasRuntimeStore.getState().setSelectedNodeIds(["broken"]);
     renderHook(() => useCanvasKeyboard(), { wrapper: ShellWrapper });
 
     const event = new Event("keydown", { bubbles: true, cancelable: true });

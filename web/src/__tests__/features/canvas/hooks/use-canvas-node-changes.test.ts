@@ -26,6 +26,7 @@ import {
 } from "@/features/canvas/persistence/save-intent";
 import { saveManager } from "@/features/canvas/persistence/save-manager";
 import type { ResizeSession } from "@/features/canvas/resize/resize-session";
+import { useCanvasRuntimeStore } from "@/features/canvas/stores/canvas-runtime-store";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { AnyNode } from "@/features/canvas/types";
 
@@ -67,6 +68,7 @@ let unsubscribe: (() => void) | null = null;
 
 beforeEach(() => {
   useCanvasStore.setState({ nodes: [], edges: [] });
+  useCanvasRuntimeStore.getState().resetRuntime();
   saveManager.resetForProjectSwitch();
   intents = [];
   unsubscribe = subscribeCanvasSaveIntent((intent) => intents.push(intent));
@@ -171,13 +173,14 @@ describe("位置帧分流", () => {
 });
 
 describe("选中、尺寸与结构变更", () => {
-  it("select 直接写 store，不标脏、不经过位置会话", () => {
+  it("select 写入运行态选区，不写文档、不标脏、不经过位置会话", () => {
     useCanvasStore.setState({ nodes: [node("n0")] });
     const { result, spies } = renderChanges({ dragActive: true });
 
     act(() => result.current.handleNodesChange([{ type: "select", id: "n0", selected: true }]));
 
-    expect(useCanvasStore.getState().nodes[0].selected).toBe(true);
+    expect(useCanvasRuntimeStore.getState().selectedNodeIds.has("n0")).toBe(true);
+    expect(useCanvasStore.getState().nodes[0]).not.toHaveProperty("selected");
     expect(spies.preview).not.toHaveBeenCalled();
     expect(spies.commit).not.toHaveBeenCalled();
     expect(intents).toEqual([]);
@@ -193,7 +196,7 @@ describe("选中、尺寸与结构变更", () => {
       ]),
     );
 
-    expect(useCanvasStore.getState().nodes[0].measured).toBeUndefined();
+    expect(useCanvasRuntimeStore.getState().measuredByNodeId.get("n0")).toBeUndefined();
   });
 
   it("其它节点的尺寸回传照常写入 store", () => {
@@ -206,7 +209,7 @@ describe("选中、尺寸与结构变更", () => {
       ]),
     );
 
-    expect(useCanvasStore.getState().nodes.find((n) => n.id === "n0")?.measured).toEqual({
+    expect(useCanvasRuntimeStore.getState().measuredByNodeId.get("n0")).toEqual({
       width: 320,
       height: 180,
     });
