@@ -17,8 +17,10 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
+import { Switch } from "@/components/ui/switch";
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { type ProfilePatch, refreshStorage, updateProfile, useCurrentUser, useUserStorage } from "@/entities/user";
+import { useNotificationPreferences } from "@/lib/notification-preferences";
 import { formatBytes } from "@/lib/utils/format";
 
 import AvatarCropModal from "./AvatarCropModal";
@@ -33,6 +35,10 @@ export default function SettingsModal({ open, onClose }: Props) {
   const { message } = useAppFeedback();
   const user = useCurrentUser();
   const storage = useUserStorage();
+  const generationNotice = useNotificationPreferences((state) => state.generationNotice);
+  const generationSound = useNotificationPreferences((state) => state.generationSound);
+  const setGenerationNotice = useNotificationPreferences((state) => state.setGenerationNotice);
+  const setGenerationSound = useNotificationPreferences((state) => state.setGenerationSound);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // 头像以存储 key 为真相：提交 key，展示 URL 由渲染期派生
@@ -165,6 +171,42 @@ export default function SettingsModal({ open, onClose }: Props) {
                   hideLabel={t("auth.login.hidePassword")}
                 />
               </div>
+            </div>
+          </section>
+
+          <section className="mt-6 space-y-3 border-t border-border pt-6">
+            <div className="space-y-1">
+              <h3 className="text-sm font-medium text-foreground">{t("notifications.title")}</h3>
+              <p className="text-xs text-muted-foreground">{t("notifications.description")}</p>
+            </div>
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="settings-generation-notice" className="text-sm text-foreground">
+                  {t("notifications.generationNotice")}
+                </Label>
+                <p className="text-xs text-muted-foreground">{t("notifications.generationNoticeDescription")}</p>
+              </div>
+              <Switch
+                id="settings-generation-notice"
+                checked={generationNotice}
+                onCheckedChange={setGenerationNotice}
+                aria-label={t("notifications.generationNotice")}
+              />
+            </div>
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="settings-generation-sound" className="text-sm text-foreground">
+                  {t("notifications.generationSound")}
+                </Label>
+                <p className="text-xs text-muted-foreground">{t("notifications.generationSoundDescription")}</p>
+              </div>
+              <Switch
+                id="settings-generation-sound"
+                checked={generationNotice && generationSound}
+                disabled={!generationNotice}
+                onCheckedChange={setGenerationSound}
+                aria-label={t("notifications.generationSound")}
+              />
             </div>
           </section>
         </div>

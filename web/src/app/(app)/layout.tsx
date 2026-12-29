@@ -9,6 +9,7 @@
 "use client";
 
 import { useSessionBootstrap } from "@/entities/user";
+import { GenerationSuccessNotifier } from "@/features/canvas";
 
 export default function AppLayout({
   children,
@@ -17,5 +18,10 @@ export default function AppLayout({
 }) {
   useSessionBootstrap();
 
-  return <>{children}</>;
+  return (
+    <>
+      <GenerationSuccessNotifier />
+      {children}
+    </>
+  );
 }

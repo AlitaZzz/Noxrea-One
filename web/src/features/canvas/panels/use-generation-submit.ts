@@ -23,6 +23,11 @@ import { useTranslation } from "react-i18next";
 
 import { useAppFeedback } from "@/components/ui/use-app-feedback";
 import { generationApi } from "@/features/canvas/api/generation-api";
+import {
+  generationNoticeKindForNodeType,
+  generationPromptFromNodeData,
+  observeActiveGenerationTask,
+} from "@/features/canvas/notifications/generation-completion-tracker";
 import { flushAndWait, getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
 import type { HistorySnapshot } from "@/features/canvas/types";
@@ -156,8 +161,8 @@ export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } 
         // + 目标节点仍存在。任一失效：本前端实体已无资格消费该任务，主动取消
         // 后端任务避免孤儿；绝不写绑定——写进已删节点是 no-op，却会压入
         // 空撤销快照并误标保存脏（GEN-01 根因）
-        const nodeStillExists = useCanvasStore.getState().nodes.some((n) => n.id === nodeId);
-        if (!isCurrent(runId) || getCanvasProjectId() !== ownerProjectId || !nodeStillExists) {
+        const submittedNode = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
+        if (!isCurrent(runId) || getCanvasProjectId() !== ownerProjectId || !submittedNode) {
           void generationApi.cancelGenerationTask(taskId).catch(() => {});
           return { status: "stale" };
         }
@@ -170,6 +175,17 @@ export function useGenerationSubmit(options: { requiresTimelineSync?: boolean } 
         useCanvasStore.getState().updateNodeData(nodeId, { taskBinding: { taskId, status: "pending", startedAt: Date.now() } }, undefined, { forceHistory: true, saveIntent: "immediate" });
         const stack = useHistoryStore.getState().undoStack;
         if (stack.length > depthBefore) registerPreGenSnapshot(taskId, stack[stack.length - 1]);
+        // 提交成功即登记到本标签页的运行中任务：即便下一轮扫描前离开画布，
+        // 全局完成提醒仍能通过低频轮询收到这个任务的完成通知
+        const noticeKind = generationNoticeKindForNodeType(submittedNode.type);
+        if (noticeKind) {
+          observeActiveGenerationTask({
+            taskId,
+            kind: noticeKind,
+            projectId: ownerProjectId,
+            prompt: generationPromptFromNodeData(submittedNode.data),
+          });
+        }
         await flushAndWait();
         return { status: "submitted" };
       } catch (e: unknown) {

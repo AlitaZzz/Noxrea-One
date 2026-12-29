@@ -12,10 +12,16 @@ import { createElement, useEffect, useRef } from "react";
 import TaskErrorDetail from "@/components/ui/TaskErrorDetail";
 import { runSuppressed } from "@/features/canvas/agent/user-action-tracker";
 import { generationApi, type TaskStatusEvent } from "@/features/canvas/api/generation-api";
+import {
+  generationNoticeKindForNodeType,
+  generationPromptFromNodeData,
+  observeActiveGenerationTask,
+  observeTerminalGenerationTask,
+} from "@/features/canvas/notifications/generation-completion-tracker";
 import { discardPreGenSnapshot, popPreGenSnapshot } from "@/features/canvas/panels/use-generation-submit";
 import { resolveTaskError } from "@/features/canvas/shared/task-error";
 import { textToTiptapHtml } from "@/features/canvas/shared/text-to-html";
-import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
+import { getCanvasProjectId, useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import type { MediaGenFields } from "@/features/canvas/types";
 import type { NotificationApi, NotificationOptions } from "@/lib/feedback";
 import { resolveMediaUrlString } from "@/lib/file-access";
@@ -34,9 +40,9 @@ function notifyAttemptKey(taskId: string, startedAt: number | undefined): string
  * 扫描画布中有 pendingAction/task_id 标记的节点，建立 SSE 流
  * 监听生成任务完成/失败，自动更新节点数据。
  *
- * @param notif 项目通知接口，用于展示生成结果通知
+ * @param notif 项目通知接口，用于展示生成失败通知（成功提醒由全局 GenerationSuccessNotifier 统一发出）
  */
-export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "error">) {
+export function useSseTaskMonitor(notif: Pick<NotificationApi, "error">) {
   const notifRef = useRef(notif);
   useEffect(() => { notifRef.current = notif; }, [notif]);
   const sseCtrlsRef = useRef<Map<string, AbortController>>(new Map());
@@ -64,6 +70,8 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
         sseControllers.delete(taskId);
         stuckController.abort();
       }
+      // 先喂全局完成跟踪：即使节点已删除 / 绑定已换绑，本标签页见过的任务成功仍可提醒
+      observeTerminalGenerationTask(evt);
       const cur = useCanvasStore.getState().nodes.find(n => n.id === nodeId);
       const curBinding = cur ? (cur.data as MediaGenFields).taskBinding : undefined;
       const bindingMatches = Boolean(cur && curBinding?.taskId === taskId);
@@ -84,18 +92,16 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
       const isTextNode = cur.type === "text-node";
       const t = i18n.t;
       const attemptKey = notifyAttemptKey(taskId, curBinding?.startedAt);
-      // 同一任务同一轮次只弹一次通知（SSE 与对账可能先后送达同一终态）；
+      // 同一任务同一轮次只弹一次失败通知（SSE 与对账可能先后送达同一终态）；
       // 重试下载会重置 startedAt，新一轮终态可再次通知。
-      // 失败类通知必须走 error 通道（红色/错误图标），不能与成功混用
-      const notifyOnce = (
-        kind: "success" | "error",
-        payload: NotificationOptions
-      ) => {
+      // 成功提醒由全局 GenerationSuccessNotifier 统一发出（含合并同批 / 后台计数 / 提示音）。
+      const notifyErrorOnce = (payload: NotificationOptions) => {
         if (notifiedTasksRef.current.has(attemptKey)) return;
         notifiedTasksRef.current.add(attemptKey);
-        const options = { ...payload, key: `generation-result-${nodeId}-${taskId}-${curBinding?.startedAt ?? 0}` };
-        if (kind === "success") notifRef.current.success(options);
-        else notifRef.current.error(options);
+        notifRef.current.error({
+          ...payload,
+          key: `generation-result-${nodeId}-${taskId}-${curBinding?.startedAt ?? 0}`,
+        });
       };
 
       // LLM 文本结果：从 resultText 更新 content
@@ -107,7 +113,6 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
           plainText: resultText,
           taskBinding: undefined,
         }, undefined, { skipHistory: true, saveIntent: "immediate" }));
-        notifyOnce("success", { title: t("generation.textSuccess"), placement: "bottomRight", duration: 5 });
         return;
       }
 
@@ -132,7 +137,6 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
           multiResultKeys: completedKeys.length >= 2 ? completedKeys : undefined,
           multiResultTotalCount: completedKeys.length >= 2 ? completedKeys.length : undefined,
         }, undefined, { skipHistory: true, saveIntent: "immediate" }));
-        notifyOnce("success", { title: t(isVideoNode ? "generation.videoSuccess" : "generation.imageSuccess"), placement: "bottomRight", duration: 5 });
 
         // 异步回填真实分辨率与节点尺寸：与上传共用 computeNodeSize(真实宽高) 同一算法，
         // 内容区比例与真实内容严格一致（无留白/无裁切）。与显示共享浏览器缓存，不双倍下载；
@@ -175,7 +179,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
             retryable: true,
           },
         }, undefined, { skipHistory: true, saveIntent: "immediate" });
-        notifyOnce("error", {
+        notifyErrorOnce({
           title: t(isVideoNode ? "generation.videoFailed" : isTextNode ? "generation.failed" : "generation.imageFailed"),
           description: createElement(TaskErrorDetail, {
             message: evt.error || evt.errorCode ? resolveTaskError(evt) : t("error.unknown"),
@@ -194,7 +198,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
       }, undefined, { skipHistory: true, saveIntent: "immediate" });
       // 取消是用户主动操作，只清遮罩不弹「生成失败」——误导性通知比没有通知更糟
       if (evt.status === "cancelled") return;
-      notifyOnce("error", {
+      notifyErrorOnce({
         title: t(
           evt.status === "completed"
             ? "generation.failed"
@@ -210,6 +214,7 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
 
     const scanAndConnect = () => {
       const allNodes = useCanvasStore.getState().nodes;
+      const projectId = getCanvasProjectId();
       // 清理 notifiedTasksRef：只保留当前节点中仍存在的任务轮次，避免 Set 无界增长
       const activeStreamTaskIds = new Set<string>();
       const activeNotifyKeys = new Set<string>();
@@ -220,6 +225,16 @@ export function useSseTaskMonitor(notif: Pick<NotificationApi, "success" | "erro
           // 仅 pending/processing 需要保持 SSE；failed 绑定（含可重试下载失败）不应占用连接
           if (tb.status === "pending" || tb.status === "processing") {
             activeStreamTaskIds.add(tb.taskId);
+            // 本标签页见到的运行中任务登记到全局完成跟踪：离开画布 / 切后台仍可收到完成提醒
+            const kind = generationNoticeKindForNodeType(n.type);
+            if (kind) {
+              observeActiveGenerationTask({
+                taskId: tb.taskId,
+                kind,
+                projectId,
+                prompt: generationPromptFromNodeData(n.data),
+              });
+            }
           }
         }
       }

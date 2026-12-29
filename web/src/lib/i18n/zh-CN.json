@@ -254,6 +254,17 @@
       "candidateAria": "引用{{label}}"
     }
   },
+  "notifications": {
+    "title": "通知",
+    "description": "生成完成时的提醒方式，只保存在本设备。",
+    "generationNotice": "生成完成提醒",
+    "generationNoticeDescription": "图片、视频或文本生成完成时弹出通知；标签页在后台时改为在标题显示完成数量。",
+    "generationSound": "提示音",
+    "generationSoundDescription": "生成完成时播放一声短提示音；关闭生成完成提醒时不生效。",
+    "batchDone": "{{count}} 项生成已完成",
+    "awayDone": "离开期间完成了 {{count}} 项生成",
+    "tabTitle": "生成完成"
+  },
   "modelConfig": {
     "selectModel": "选择模型",
     "emptyModels": "暂无可用模型",

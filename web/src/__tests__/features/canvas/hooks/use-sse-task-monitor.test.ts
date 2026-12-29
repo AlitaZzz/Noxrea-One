@@ -38,9 +38,14 @@ vi.mock("@/features/canvas/persistence/save-manager", () => ({
 
 import type { TaskStatusEvent } from "@/features/canvas/api/generation-api";
 import { useSseTaskMonitor } from "@/features/canvas/hooks/use-sse-task-monitor";
+import {
+  type GenerationNoticeTask,
+  subscribeGenerationTaskSuccess,
+} from "@/features/canvas/notifications/generation-completion-tracker";
 import { registerPreGenSnapshot } from "@/features/canvas/panels/use-generation-submit";
 import { useCanvasStore } from "@/features/canvas/stores/canvas-store";
 import { useHistoryStore } from "@/features/canvas/stores/history-store";
+import { changeSession } from "@/lib/session-lifecycle";
 
 const encoder = new TextEncoder();
 
@@ -90,15 +95,22 @@ function addWatchedNode(nodeId: string, taskId: string, extra: Record<string, un
 }
 
 const notif = { success: vi.fn(), error: vi.fn() };
+let notices: GenerationNoticeTask[] = [];
+let unsubscribeNotices: (() => void) | null = null;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  changeSession();
+  notices = [];
+  unsubscribeNotices = subscribeGenerationTaskSuccess((task) => notices.push(task));
   useCanvasStore.setState({ nodes: [], edges: [] });
   useHistoryStore.getState().clear();
   mocks.loadMediaDimensions.mockResolvedValue({ w: 100, h: 50 });
 });
 
 afterEach(() => {
+  unsubscribeNotices?.();
+  unsubscribeNotices = null;
   useCanvasStore.setState({ nodes: [], edges: [] });
 });
 
@@ -128,8 +140,15 @@ describe("useSseTaskMonitor", () => {
       expect(data.naturalHeight).toBe(50);
       expect(data.label).toBe(label);
     });
-    await waitFor(() => expect(notif.success).toHaveBeenCalledTimes(1));
-    expect(notif.success).toHaveBeenCalledWith(expect.objectContaining({ key: "generation-result-n1-t1-0" }));
+    // 成功提醒由全局完成提醒统一发出：monitor 只登记完成事件，不再直接弹成功 toast
+    await waitFor(() => expect(notices).toHaveLength(1));
+    expect(notices[0]).toMatchObject({
+      taskId: "t1",
+      kind: "image",
+      prompt: "pp",
+      thumbnailKey: "01900000-0000-7000-8000-000000000001/aa/x.png",
+    });
+    expect(notif.success).not.toHaveBeenCalled();
     expect(notif.error).not.toHaveBeenCalled();
     // 终态回填走 skipHistory：不产生撤销历史
     expect(useHistoryStore.getState().undoStack.length).toBe(0);
@@ -158,6 +177,8 @@ describe("useSseTaskMonitor", () => {
       expect(data.plainText).toBe("你好\n世界");
       expect(data.taskBinding).toBeUndefined();
     });
+    await waitFor(() => expect(notices).toHaveLength(1));
+    expect(notices[0]).toMatchObject({ taskId: "t2", kind: "text", thumbnailKey: null });
   });
 
   it("SSE 失败终态：清 taskBinding 并走 error 通知", async () => {
@@ -471,7 +492,13 @@ describe("useSseTaskMonitor", () => {
       expect(data.src).toBe("01900000-0000-7000-8000-000000000001/dd/retry.png");
       expect(data.taskBinding).toBeUndefined();
     });
-    await waitFor(() => expect(notif.success).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(notices).toHaveLength(1));
+    expect(notices[0]).toMatchObject({
+      taskId: "t1",
+      kind: "image",
+      thumbnailKey: "01900000-0000-7000-8000-000000000001/dd/retry.png",
+    });
+    expect(notif.success).not.toHaveBeenCalled();
     expect(notif.error).toHaveBeenCalledTimes(1);
   }, 15_000);
 

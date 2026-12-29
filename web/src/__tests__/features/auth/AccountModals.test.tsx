@@ -26,6 +26,7 @@ vi.mock("@/entities/user", () => ({
 
 import AvatarCropModal from "@/features/auth/components/AvatarCropModal";
 import SettingsModal from "@/features/auth/components/SettingsModal";
+import { useNotificationPreferences } from "@/lib/notification-preferences";
 
 afterEach(() => {
   cleanup();
@@ -218,5 +219,33 @@ describe("AvatarCropModal 边界处理", () => {
     const firstCall = drawImage.mock.calls[0] as unknown[];
     expect(firstCall[3]).toBeCloseTo(220 / 3, 5);
     expect(firstCall[4]).toBeCloseTo(220 / 3, 5);
+  });
+});
+
+describe("SettingsModal 通知偏好", () => {
+  it("生成完成提醒与提示音开关更新本设备偏好并持久化", () => {
+    localStorage.removeItem("noxrea-notification-preferences");
+    useNotificationPreferences.setState({ generationNotice: true, generationSound: true });
+    render(<SettingsModal open onClose={vi.fn()} />);
+
+    const noticeSwitch = screen.getByRole("switch", { name: "生成完成提醒" });
+    const soundSwitch = screen.getByRole("switch", { name: "提示音" });
+    expect(noticeSwitch).toHaveAttribute("data-state", "checked");
+    expect(soundSwitch).toHaveAttribute("data-state", "checked");
+
+    fireEvent.click(noticeSwitch);
+    expect(useNotificationPreferences.getState().generationNotice).toBe(false);
+    expect(noticeSwitch).toHaveAttribute("data-state", "unchecked");
+    expect(soundSwitch).toHaveAttribute("data-state", "unchecked");
+    expect(soundSwitch).toBeDisabled();
+    const stored = JSON.parse(localStorage.getItem("noxrea-notification-preferences") ?? "{}") as {
+      state?: { generationNotice?: boolean; generationSound?: boolean };
+    };
+    expect(stored.state?.generationNotice).toBe(false);
+
+    fireEvent.click(noticeSwitch);
+    expect(useNotificationPreferences.getState().generationNotice).toBe(true);
+    expect(soundSwitch).not.toBeDisabled();
+    expect(soundSwitch).toHaveAttribute("data-state", "checked");
   });
 });

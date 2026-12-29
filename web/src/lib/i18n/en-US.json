@@ -254,6 +254,17 @@
       "candidateAria": "Reference {{label}}"
     }
   },
+  "notifications": {
+    "title": "Notifications",
+    "description": "How to remind you when generations complete. Saved on this device only.",
+    "generationNotice": "Completion alerts",
+    "generationNoticeDescription": "Show a notification when an image, video, or text generation completes; while the tab is in the background, show the completed count in the tab title.",
+    "generationSound": "Sound",
+    "generationSoundDescription": "Play a short chime when a generation completes. Inactive when completion alerts are off.",
+    "batchDone": "{{count}} generations completed",
+    "awayDone": "{{count}} generations completed while you were away",
+    "tabTitle": "Generation complete"
+  },
   "modelConfig": {
     "selectModel": "Select model",
     "emptyModels": "No models available",
